@@ -3,22 +3,48 @@
 # /opt/remlab/backups/db-*.sql.gz и держит 14 последних в ~/remlab-backups. Сервер умрёт целиком — база
 # не потеряна. Проверка: дамп не старше 30 ч, gzip целый, размер не меньше половины прошлого.
 # Крон DEV: 15 4 * * *  (дамп на сервере — 03:30 UTC). Сбой — тревога через tools/scout/alert.sh.
+#
+# Z101 (блокер Astra Б3): ходит ТОЛЬКО через rsync под ограниченным ключом. На сервере ключ стоит в authorized_keys так:
+#   restrict,command="rrsync -ro /opt/remlab/backups" ssh-ed25519 AAAA… backup-pull
+# `rrsync -ro` пускает один rsync на чтение каталога бэкапов — ни ls, ни stat, ни date, ни scp, ни root-оболочки.
+# Поэтому список и свежесть — `rsync --list-only` (имя и время из ответа), забор — `rsync` того же ключа. Удалённых команд нет.
+#   SRV       пользователь@сервер (по умолчанию backup@89.167.127.0 — свой пользователь для ключа, НЕ root)
+#   SSH_PORT  порт ssh (22222)         SSH_KEY  файл ключа (если нужен)
+#   RSYNC_RSH полная команда транспорта вместо ssh (тесты: подмена на локальный rrsync)
+#   ALERT     скрипт тревоги (по умолчанию tools/scout/alert.sh)
+#   FRESH=1   приёмка Б3: DST должен быть без дампов, иначе отказ; после забора в pull.log стоит «скачан» (не «сверен»). Восстановление — из этого файла.
+# Файл уже в DST не пропускается: сверяется с серверным (`rsync --checksum`) — «сверен»; нет — «скачан».
 set -uo pipefail
-SRV=${SRV:-root@89.167.127.0}
+SRV=${SRV:-backup@89.167.127.0}
 DST=${DST:-$HOME/remlab-backups}
-ALERT="$(dirname "$0")/../scout/alert.sh"
+SSH_PORT=${SSH_PORT:-22222}
+ALERT=${ALERT:-"$(dirname "$0")/../scout/alert.sh"}
+if [ -n "${RSYNC_RSH:-}" ]; then RSH=$RSYNC_RSH
+else RSH="ssh -p $SSH_PORT -o ConnectTimeout=20 -o BatchMode=yes${SSH_KEY:+ -i $SSH_KEY -o IdentitiesOnly=yes}"; fi
 mkdir -p "$DST"
 fail() { echo "$(date -u +%FT%TZ) FAIL $1" >> "$DST/pull.log"; bash "$ALERT" "🔴 бэкап прод-базы не скопирован на DEV: $1" || true; exit 1; }
+# FRESH=1 — приёмка Б3 «новым ключом в пустой каталог»: в DST не должно быть дампов (иначе «успех» мог бы быть чужим старым файлом), качает всегда.
+if [ "${FRESH:-0}" = 1 ] && compgen -G "$DST/db-*.sql.gz" >/dev/null; then fail "FRESH=1: в $DST уже есть дампы — нужен пустой каталог (DST=<новый>)"; fi
 
-latest=$(ssh -o ConnectTimeout=20 -p 22222 "$SRV" 'ls -t /opt/remlab/backups/db-*.sql.gz 2>/dev/null | head -1') || fail "сервер не ответил"
+# `rsync --list-only` печатает «права размер ГГГГ/ММ/ДД ЧЧ:ММ:СС имя»; время — в поясе этой машины. Берём самый свежий db-*.sql.gz по времени.
+listing=$(rsync --list-only --no-h -e "$RSH" "$SRV:./") || fail "сервер не ответил (rsync --list-only)"
+latest=$(printf '%s\n' "$listing" | awk '$NF ~ /^db-[^\/]*\.sql\.gz$/ && $1 ~ /^-/ {print $3" "$4" "$2" "$NF}' | sort | tail -1)
 [ -n "$latest" ] || fail "на сервере нет дампов"
-age_h=$(ssh -p 22222 "$SRV" "echo \$(( (\$(date +%s) - \$(stat -c %Y $latest)) / 3600 ))") || fail "не прочитал возраст дампа"
-[ "${age_h:-99}" -le 30 ] || fail "свежему дампу на сервере $age_h ч (ночной бэкап не идёт?)"
-name=$(basename "$latest")
-if [ ! -s "$DST/$name" ]; then
-  scp -q -P 22222 "$SRV:$latest" "$DST/$name.part" || fail "scp $name"
+name=${latest##* }; rest=${latest% *}; rsize=${rest##* }
+mtime_s=$(date -d "${rest% *}" +%s 2>/dev/null) || fail "не разобрал время дампа: $latest"
+age_h=$(( ($(date +%s) - mtime_s) / 3600 ))
+[ "$age_h" -le 30 ] || fail "свежему дампу на сервере $age_h ч (ночной бэкап не идёт?)"
+# Z101 (Astra v3.6 § 2): существующий файл НЕ пропускается молча — иначе успешный повторный запуск не доказывает, что копию отдал именно этот ключ.
+# Файл уже есть → его сверяют с серверным (`rsync --checksum`, атомарная замена, если разошёлся); нет → качают через `.part`. Размер потом сверяется со списком.
+if [ -s "$DST/$name" ]; then
+  rsync -t --checksum --no-h -e "$RSH" "$SRV:$name" "$DST/$name" || fail "rsync (сверка) $name"
+  how=сверен
+else
+  rsync -t --partial --no-h -e "$RSH" "$SRV:$name" "$DST/$name.part" || fail "rsync $name"
   mv "$DST/$name.part" "$DST/$name"
+  how=скачан
 fi
+[ "$(stat -c %s "$DST/$name")" = "$rsize" ] || { rm -f "$DST/$name"; fail "$name: размер у нас не равен серверному ($rsize)"; }
 gzip -t "$DST/$name" 2>/dev/null || { rm -f "$DST/$name"; fail "$name битый (gzip -t)"; }
 prev=$(ls -t "$DST"/db-*.sql.gz | sed -n 2p)
 if [ -n "$prev" ]; then
@@ -26,4 +52,4 @@ if [ -n "$prev" ]; then
   [ $(( a * 2 )) -ge "$b" ] || fail "$name вдвое меньше прошлого ($a против $b байт)"
 fi
 ls -t "$DST"/db-*.sql.gz | tail -n +15 | xargs -r rm -f
-echo "$(date -u +%FT%TZ) ok $name $(du -h "$DST/$name" | cut -f1)" >> "$DST/pull.log"
+echo "$(date -u +%FT%TZ) ok $name $(du -h "$DST/$name" | cut -f1) $how" >> "$DST/pull.log"

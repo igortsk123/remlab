@@ -91,7 +91,7 @@ export function requestGate(req: Request, access = tourAccess): TourGate {
   const k = new URL(req.url).searchParams.get("k");
   return { access, secure: isSecure(req),
     creds: { urlKey: k !== null && TOKEN_RE.test(k) ? k : null, cookieKey: cookieKey(req.headers.get("cookie")),
-      worker: workerAuth(req.headers) === "ok" } };
+      worker: workerAuth(req.headers, process.env, "any") === "ok" } };
 }
 
 /** API данных задания (`/api/trial/<id>/bundle`, `/result`, Codex 12.11 п.6 — иначе обход ворот тура): тот же закон, без cookie

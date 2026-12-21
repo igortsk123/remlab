@@ -6,6 +6,7 @@ import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-d
 
 import { askDbTests } from "./_trial-ask-db";
 import { workerAliveDbTests } from "./_trial-worker-alive-db";
+import { workerBindDbTests } from "./_trial-worker-bind-db";
 import { autoPhotoDbTests } from "./_trial-auto-photos-db";
 import { fonFotoDbTests } from "./_trial-fon-foto-db";
 import { bundleDbTests } from "./_trial-bundle-db";
@@ -519,6 +520,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   autoPhotoDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   fonFotoDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   workerAliveDbTests(() => ({ pg, repo: L.repo, pub: L.pub, seed }));
+  workerBindDbTests(() => ({ pg, seed }));
   sourceDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));
   askDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   marksDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));

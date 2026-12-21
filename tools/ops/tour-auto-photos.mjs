@@ -14,9 +14,11 @@
 // `--claim`: партия берётся под аренду ДО очереди тяжёлых прогонов (срочная — `--prio 1 --short`, догон — обычная); пока ждём слот, аренда
 // продлевается. `--dry` — снять кадры без загрузки и заказа и вернуть партию в очередь (`dry_run`, попытка не тратится). `--max-tasks N` —
 // после N комнат вернуть партию (остальные ждут в очереди). Тур не готов (TOUR_READY) или версия не та — партия возвращается (exit 3).
-// Ключ воркера — из окружения (`TRIAL_WORKER_TOKEN`, юнит берёт из `~/.config/remlab/env`), не печатается и не пишется в файлы.
+// Ключ съёмщика — из окружения (`TRIAL_PHOTO_TOKEN`, юнит берёт из `~/.config/remlab/photos-env`; запасной — `TRIAL_WORKER_TOKEN`), не печатается и не пишется в файлы.
+// Id съёмщика — постоянный (`TRIAL_PHOTO_WORKER_ID` или `dev-<машина>-photos`, Z101): именной токен прода привязан к имени, PID в id ломал бы его.
 // Выход: 0 — партия снята (или очередь пуста); 3 — хоть одна комната не снята / партия возвращена; 2 — неверный вызов; 4 — ручки недоступны.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -243,7 +245,19 @@ export function batchJob(batch, base) {
     poses: (t.cams ?? []).slice(0, 2).map((c) => ({ ...c })) })) });
 }
 
-/** Ручки исполнителя на проде (`/api/trial/worker/photos/*`, Bearer воркера). Ключ — только в заголовке. → {status, body} */
+/** Постоянный id съёмщика (Z101): `TRIAL_PHOTO_WORKER_ID` или `dev-<машина>-photos`. НЕ PID: именной токен на сервере привязан к имени
+ *  (`TRIAL_PHOTO_TOKENS` = `имя=sha256`), с id, меняющимся на каждый запуск, он давал бы 403 `worker_id_mismatch`. */
+export function photoWorkerId(env = process.env, host = hostname()) {
+  const own = String(env.TRIAL_PHOTO_WORKER_ID ?? "").trim();
+  if (own) { if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(own)) throw new Error("TRIAL_PHOTO_WORKER_ID: буквы, цифры, _ . : - (до 64 знаков)"); return own; }
+  return `dev-${String(host).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").slice(0, 48)}-photos`;
+}
+/** Секрет съёмщика — ОТДЕЛЬНЫЙ от токена воркера заданий (`TRIAL_PHOTO_TOKEN`); пока его нет в окружении — прежний `TRIAL_WORKER_TOKEN` (переход). */
+export const photoToken = (env = process.env) => env.TRIAL_PHOTO_TOKEN || env.TRIAL_WORKER_TOKEN || "";
+/** Случайный номер ЭТОГО запуска: при `TRIAL_WORKER_SINGLE=1` сервер не даёт второму запуску того же id взять партию, пока первый держит свою. */
+export const newInstance = () => randomBytes(12).toString("base64url");
+
+/** Ручки исполнителя на проде (`/api/trial/worker/photos/*`, Bearer съёмщика). Ключ — только в заголовке. → {status, body} */
 export function workerApi(base, token, fetchFn = fetch) {
   const post = async (path, body) => {
     try {
@@ -254,7 +268,7 @@ export function workerApi(base, token, fetchFn = fetch) {
   };
   const lease = (b) => ({ batchId: b.batchId, leaseToken: b.leaseToken });
   return {
-    claim: (workerId) => post("claim", { workerId }),
+    claim: (workerId, instance) => post("claim", { workerId, ...(instance ? { instance } : {}) }),
     mark: async (b, taskId, status, code) => {
       const r = await post("task", { ...lease(b), taskId, status, ...(code ? { code } : {}) });
       return { ok: r.status === 200, lost: r.body?.error === "lease_lost", error: r.body?.error ?? (r.status === 200 ? "" : `http_${r.status}`) };
@@ -327,7 +341,7 @@ async function mainDry() {
   const errs = [], t0 = Date.now();
   let res, page = null, browser = null;
   try {
-    const o = await openTour(job.base, job.tour, process.env.TRIAL_WORKER_TOKEN || "", errs);
+    const o = await openTour(job.base, job.tour, photoToken(process.env), errs);
     browser = o.browser; page = o.page;
     await openLivePage(page, tourUrl(job), { gl: true, ready: TOUR_READY });
     const pageMs = Date.now() - t0;
@@ -385,7 +399,7 @@ const photoFetcher = (base, token, out) => async (urls, roomId, variant) => {
  * обратно в очередь (взятые и не заказанные задачи снова ждут), всё прошло — партия закрыта (`finish`).
  */
 async function shootBatch(batch, out, opt) {
-  const token = process.env.TRIAL_WORKER_TOKEN || "", base = opt.base, api = workerApi(base, token);
+  const token = photoToken(process.env), base = opt.base, api = workerApi(base, token);
   writeFileSync(join(out, "started"), new Date().toISOString());   // внешний процесс перестаёт продлевать аренду сам
   const errs = [], t0 = Date.now();
   let res, page = null, browser = null, back = "";
@@ -426,7 +440,7 @@ async function shootBatch(batch, out, opt) {
 
 /** `--claim`: партия под аренду → съёмка в слоте тяжёлых прогонов (пока ждём слот — продлеваем аренду) → итог. */
 async function mainClaim() {
-  const token = process.env.TRIAL_WORKER_TOKEN || "";
+  const token = photoToken(process.env);
   const base = String(arg("--base") ?? process.env.TRIAL_API_URL ?? PROD).replace(/\/+$/, "");
   const dry = process.argv.includes("--dry"), maxTasks = arg("--max-tasks") ? Number(arg("--max-tasks")) : Infinity;
   if (!(maxTasks === Infinity || (Number.isInteger(maxTasks) && maxTasks > 0))) { console.error("--max-tasks — целое > 0"); process.exit(2); }
@@ -437,9 +451,9 @@ async function mainClaim() {
     const batch = JSON.parse(readFileSync(file, "utf8"));
     process.exit(await shootBatch(batch, arg("--out"), { base, dry, maxTasks }));
   }
-  if (!token) { console.error("нет TRIAL_WORKER_TOKEN в окружении — партию не беру"); process.exit(2); }
+  if (!token) { console.error("нет TRIAL_PHOTO_TOKEN (или TRIAL_WORKER_TOKEN) в окружении — партию не беру"); process.exit(2); }
   const api = workerApi(base, token);
-  const got = await api.claim(`dev-${hostname()}-${process.pid}`.slice(0, 80));
+  const got = await api.claim(photoWorkerId(process.env), newInstance());   // постоянный id службы, не PID: именной токен привязан к имени (Z101)
   if (got.status !== 200) { console.error(`очередь: claim ${got.status} ${got.body?.error ?? ""}`); process.exit(4); }
   const batch = got.body?.batch;
   if (!batch) { console.log("очередь автофото пуста"); process.exit(0); }
@@ -630,6 +644,17 @@ async function selftest() {
     && calls.every((x) => x.auth === "Bearer секрет-123" && x.url.startsWith(`${PROD}/api/trial/worker/photos/`))
     && calls[1].body.leaseToken === B.leaseToken && calls[1].body.code === "capture_failed" && calls[2].body.code === "dry_run",
   "ручки исполнителя: claim/task/release с Bearer воркера; 409 lease_lost распознан", calls.map((x) => x.url));
+  // Z101: постоянный id (не PID), отдельный секрет, номер запуска — случайный и годный для контракта
+  const hostile = photoWorkerId({}, "Dev Host_1.local");
+  const i1 = newInstance(), i2 = newInstance();
+  const c1 = await api.claim("dev-x-photos", i1);
+  check(photoWorkerId({}, "pakardev") === "dev-pakardev-photos" && photoWorkerId({}, "pakardev") === photoWorkerId({}, "pakardev")
+    && photoWorkerId({ TRIAL_PHOTO_WORKER_ID: "photos-main" }, "x") === "photos-main" && /^[A-Za-z0-9_.:-]{1,64}$/.test(hostile)
+    && photoWorkerId({}, "h".repeat(200)).length <= 64
+    && (() => { try { photoWorkerId({ TRIAL_PHOTO_WORKER_ID: "плохо id" }, "x"); return false; } catch { return true; } })()
+    && photoToken({ TRIAL_PHOTO_TOKEN: "p", TRIAL_WORKER_TOKEN: "w" }) === "p" && photoToken({ TRIAL_WORKER_TOKEN: "w" }) === "w" && photoToken({}) === ""
+    && /^[A-Za-z0-9_-]{8,64}$/.test(i1) && i1 !== i2 && calls.at(-1).body.workerId === "dev-x-photos" && calls.at(-1).body.instance === i1 && c1.status === 200,
+  "съёмщик: id постоянный (из машины или TRIAL_PHOTO_WORKER_ID, без PID); токен — свой TRIAL_PHOTO_TOKEN, запасной — прежний; номер запуска случайный и уходит в claim", { hostile });
   // ключ воркера — только к адресам этого тура и нигде не печатается
   const routes = [];
   const ctx = { route: async (mm, h) => routes.push({ m: mm, h }) };

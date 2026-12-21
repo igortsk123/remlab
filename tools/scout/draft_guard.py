@@ -1,8 +1,10 @@
 """Защита сервиса кадров (`draft_service.py`, план b2b-01): CORS, частота с адреса, безопасные
 ссылки в страницах подборок и передача контакта в базу. Отдельным модулем — чтобы проверять
 без тяжёлого рендера: `python tools/scout/draft_guard.py --selftest`."""
+import hashlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -19,7 +21,7 @@ INTERNAL_TOKEN = os.environ.get('INTERNAL_API_TOKEN', '')
 # Частота с одного адреса: рендер и подборки бесплатны для человека, но не для нас. Потолок с
 # запасом: менеджеры застройщика в одном офисе выходят в сеть с ОДНОГО адреса и показывают демо
 # нескольким покупателям сразу — лимит ловит скрипт-перебор, а не живой показ. Деньги держит HOURLY_CAP.
-IP_LIMITS = {'render': (120, 600), 'share': (20, 600), 'cycles': (30, 600), 'cycles-check': (240, 60)}   # cycles — заказы бесплатного рендера фото (T-20261117-19)   # (сколько, за сколько секунд)
+IP_LIMITS = {'render': (120, 600), 'share': (20, 600), 'cycles': (30, 600), 'cycles-check': (240, 60), 'job': (120, 60)}   # cycles — заказы бесплатного рендера фото (T-20261117-19)   # (сколько, за сколько секунд)
 _IP_HITS: dict = {}
 _IP_LOCK = threading.Lock()
 
@@ -39,22 +41,88 @@ def safe_url(u) -> str:
     return ''
 
 
-def ip_allowed(ip: str, kind: str, now: float | None = None) -> bool:
-    """Скользящее окно в памяти процесса: сервис один, перезапуск сбрасывает счёт — это приемлемо,
-    дневной потолок денег держат `HOURLY_CAP` и лимиты приложения."""
-    limit, win = IP_LIMITS[kind]
+IP_KEYS_MAX = 5000      # предел числа ИНДИВИДУАЛЬНЫХ счётчиков (адрес, код посетителя): самые давние по обращению вытесняются, без прохода по всему словарю
+_PINNED: dict = {}      # общие счётчики (потолок имени `ru-agg:*`, корзина `ru:none`): их немного (имена × виды) и вытеснять их нельзя
+_PIN_PREFIX = ('ru-agg:', 'ru:none')
+
+
+def _allow_all(checks: list, now: float | None = None) -> bool:
+    """Все счётчики сразу: `checks` — [(ключ, вид, во сколько раз шире)] в порядке проверки (ОБЩИЕ потолки — первыми). Нигде не отказано — во всех пишется обращение;
+    отказано хоть где-то — не пишется нигде и НОВЫЙ индивидуальный счётчик не создаётся (поток выдуманных кодов после исчерпания потолка память не занимает).
+    Вытеснение — O(1) на счётчик: самый давний по обращению уходит первым (словарь Python помнит порядок вставки, обновлённый ключ переставляется в конец)."""
     now = time.time() if now is None else now
     with _IP_LOCK:
-        if len(_IP_HITS) > 5000:                    # не копим адреса бесконечно
-            for k in [k for k, v in _IP_HITS.items() if not v or now - v[-1] > 3600]:
-                _IP_HITS.pop(k, None)
-        hits = [t for t in _IP_HITS.get((kind, ip), []) if now - t < win]
-        if len(hits) >= limit:
-            _IP_HITS[(kind, ip)] = hits
-            return False
-        hits.append(now)
-        _IP_HITS[(kind, ip)] = hits
+        todo = []
+        for key, kind, factor in checks:
+            limit, win = IP_LIMITS[kind]
+            store = _PINNED if key.startswith(_PIN_PREFIX) else _IP_HITS
+            hits = [t for t in store.get((kind, key), ()) if now - t < win]
+            if len(hits) >= limit * max(1, int(factor)):
+                if (kind, key) in store:
+                    store[(kind, key)] = hits               # просроченное чистим; нового ключа отказ не создаёт
+                return False
+            todo.append((store, (kind, key), hits))
+        for store, k, hits in todo:
+            hits.append(now)
+            store.pop(k, None)
+            store[k] = hits
+            while store is _IP_HITS and len(store) > IP_KEYS_MAX:
+                store.pop(next(iter(store)))
         return True
+
+
+def ip_allowed(ip: str, kind: str, now: float | None = None, factor: int = 1) -> bool:
+    """Скользящее окно в памяти процесса: сервис один, перезапуск сбрасывает счёт — это приемлемо,
+    дневной потолок денег держат `HOURLY_CAP` и лимиты приложения. `ip` — любой ключ счёта (адрес, `ru:v:…`, `ru-agg:…`);
+    `factor` — во сколько раз лимит шире обычного (русский вход, см. `limit_allowed`)."""
+    return _allow_all([(ip, kind, factor)], now)
+
+
+# ── Русский вход `ruapi.*` (Z101-Г, Astra v3.6 § 6.2; владелец ❓229: адрес посетителя через вход не передаём, в журнале его нет) ──────────
+# Через вход `proxy` все запросы приходят с адреса самого входа — лимит «с адреса» стал бы ОДНИМ на всю Россию. На имени `ruapi.*` счёт идёт по КОДУ
+# ПОСЕТИТЕЛЯ (его ставит `embed.js`, заголовок `X-Visitor-Id`, ровно 32 hex); нет кода или он битый — общая корзина имени `ru:none` (лимит ×RUAPI_NONE_FACTOR, 5);
+# общий потолок имени `ru-agg:<имя>` (×RUAPI_NAME_FACTOR, 20) не даёт выдуманным кодам отключить лимит. Вызов из приложения несёт в `X-Forwarded-For` готовый
+# ключ `ru:…` (приложение видело Host `ruapi.*`; Caddy снаружи заголовок ЗАМЕНЯЕТ реальным адресом, так что подделать `ru:` с улицы нельзя) — считаем по нему
+# и общий потолок имени. Прямой `api.*` и основное имя — без изменений (счёт по адресу). Адрес входа и код в журнал не пишем.
+RU_HOSTS = {h.strip().lower() for h in os.environ.get('RUAPI_HOSTS', 'ruapi.rem-lab.online').split(',') if h.strip()}
+_VISITOR_RE = re.compile(r'^[0-9a-f]{32}$')
+
+
+def _factor(name: str, dflt: int) -> int:
+    try:
+        v = int(os.environ.get(name, ''))
+        return v if v >= 1 else dflt
+    except ValueError:
+        return dflt
+
+
+def limit_key(headers) -> tuple[str, str, str]:
+    """(ключ счёта, имя русского входа, способ) запроса. Способ: `ip` | `visitor` | `none` | `app` (ключ `ru:…` пришёл от приложения).
+    Адреса нет (внутренний вызов) — пустой ключ: счёта нет, как раньше."""
+    xff = (headers.get('X-Forwarded-For') or '').split(',')[0].strip()
+    if not xff:
+        return '', '', 'ip'
+    if xff.startswith('ru:'):
+        return xff, next(iter(sorted(RU_HOSTS)), 'ruapi'), 'app'
+    host = (headers.get('Host') or '').split(',')[0].strip().lower()
+    host = host.rsplit(':', 1)[0] if ':' in host else host
+    if host not in RU_HOSTS:
+        return xff, '', 'ip'
+    vid = (headers.get('X-Visitor-Id') or '').strip().lower()
+    return (f'ru:v:{vid}', host, 'visitor') if _VISITOR_RE.match(vid) else ('ru:none', host, 'none')
+
+
+def limit_allowed(headers, kind: str, now: float | None = None, ru_only: bool = False) -> bool:
+    """Можно ли запросу (по `kind`)? Обычные имена — по адресу, как раньше; русский вход — по коду посетителя + общий потолок имени.
+    `ru_only` — лимит только для русского входа, у обычных имён поведение прежнее (опрос `/job`: у прямого api лимита не было и нет)."""
+    key, ru, how = limit_key(headers)
+    if not key:
+        return True
+    if how == 'ip':
+        return True if ru_only else ip_allowed(key, kind, now)
+    # общий потолок имени — ПЕРВЫМ: исчерпан — отказ, индивидуальный счётчик (новый код посетителя) не создаётся; пишется всё разом или ничего
+    own = (key, kind, _factor('RUAPI_NONE_FACTOR', 5) if key == 'ru:none' else 1)
+    return _allow_all([('ru-agg:' + ru, kind, _factor('RUAPI_NAME_FACTOR', 20)), own], now)
 
 
 def save_share_request(body: dict) -> bool:
@@ -220,6 +288,29 @@ def _selftest() -> int:
     ok(all(res[:lim]) and not res[lim], f'share: {lim} проходят, {lim + 1}-й — нет')
     ok(ip_allowed('8.8.8.8', 'share', t0 + 1), 'другой адрес считается отдельно')
     ok(ip_allowed('9.9.9.9', 'share', t0 + win + 1), 'после окна снова можно')
+    # Z101-Г: русский вход `ruapi.*` — счёт по коду посетителя, не по адресу входа; прямой api — как было
+    lim = IP_LIMITS['share'][0]
+    va, vb = 'a' * 32, 'b' * 32
+    ru = lambda vid=None, ip='193.187.96.6', host='ruapi.rem-lab.online': {'X-Forwarded-For': ip, 'Host': host, **({'X-Visitor-Id': vid} if vid else {})}
+    ok(limit_key(ru(va)) == ('ru:v:' + va, 'ruapi.rem-lab.online', 'visitor'), 'ruapi: ключ счёта — код посетителя, а не адрес входа')
+    t1 = 2_000_000.0
+    ra = [limit_allowed(ru(va), 'share', t1 + i) for i in range(lim + 1)]
+    ok(all(ra[:lim]) and not ra[lim], 'ruapi: один посетитель упирается в обычный лимит')
+    ok(limit_allowed(ru(vb), 'share', t1 + 1), 'ruapi: другой посетитель за тем же адресом входа не страдает')
+    ok(limit_key({'X-Forwarded-For': '5.5.5.5', 'Host': 'api.rem-lab.online', 'X-Visitor-Id': va}) == ('5.5.5.5', '', 'ip'),
+       'прямой api: счёт по адресу, код посетителя не действует')
+    ok(limit_key({'X-Forwarded-For': '5.5.5.5', 'Host': 'remont-lab.online'})[2] == 'ip', 'основное имя: счёт по адресу')
+    ok(limit_key(ru('плохой'))[0] == 'ru:none' and limit_key(ru('a' * 31))[0] == 'ru:none' and limit_key(ru())[0] == 'ru:none',
+       'ruapi: нет кода или код битый (не 32 hex) — общая корзина имени')
+    ok(limit_key({'X-Forwarded-For': 'ru:v:' + va, 'Host': 'draft:8099'})[::2] == ('ru:v:' + va, 'app'), 'ключ от приложения принимается как есть')
+    ok(limit_key({'Host': 'ruapi.rem-lab.online'}) == ('', '', 'ip') and limit_allowed({'Host': 'x'}, 'share'), 'внутренний вызов без адреса — без счёта, как раньше')
+    t2 = 3_000_000.0
+    cap = lim * 20
+    got = sum(1 for i in range(cap + 5) if limit_allowed(ru(f'{i:032x}'), 'share', t2 + i * 0.001))
+    ok(got == cap, f'ruapi: перебор выдуманных кодов упирается в общий потолок имени ({got} из {cap + 5})')
+    t3 = 4_000_000.0
+    none = [limit_allowed(ru(), 'share', t3 + i) for i in range(lim * 5 + 1)]
+    ok(all(none[:lim * 5]) and not none[-1], 'ruapi: без кода — общая корзина с запасом ×5, потом отказ')
     ok(queue_eta(1, 'draft', {}) == 25, 'очередь: без замеров — типичное время черновика')
     ok(queue_eta(2, 'draft', {'draft': [10, 20]}) == 15, 'очередь: второй идёт в том же круге (два кадра разом)')
     ok(queue_eta(3, 'draft', {'draft': [10, 20]}) == 30, 'очередь: третий ждёт круг')

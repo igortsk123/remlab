@@ -36,7 +36,7 @@ TG_BOT = os.environ.get('SHARE_TG_BOT', '')        # имя бота без @; �
 MAX_BOT = os.environ.get('SHARE_MAX_BOT', '')
 SMS_GATE = os.environ.get('SHARE_SMS_GATE', '')   # шлюз СМС; пусто — канал не подключён
 esc = html.escape
-from draft_guard import (ALLOWED_ORIGINS, PUB_FILE, TRIM_STATS_FILE, ip_allowed, load_pub,  # noqa: E402
+from draft_guard import (ALLOWED_ORIGINS, PUB_FILE, TRIM_STATS_FILE, ip_allowed, limit_allowed, load_pub,  # noqa: E402
                          queue_eta, registry_room_fields, registry_trim, safe_url, save_share_request, trim_stats_update)
 from draft_jobs import JobStore, public_view  # noqa: E402
 import draft_trial as DT  # noqa: E402
@@ -658,7 +658,7 @@ class H(BaseHTTPRequestHandler):
         sha256 содержимого; в задании «реалистично» потом только имена (не Base64 в JSON и не в `jobs.json`). Кадр проверяется как
         картинка разумного размера; старше двух суток — удаляются здесь же."""
         ip = self.client_ip
-        if ip and not ip_allowed(ip, 'render'):
+        if ip and not limit_allowed(self.headers, 'render'):
             return self._send(429, {'error': 'слишком много кадров подряд, попробуйте через 10 минут'})
         if n <= 0 or n > FRAME_MAX:
             return self._send(413, {'error': 'кадр пустой или слишком большой'})
@@ -744,6 +744,8 @@ class H(BaseHTTPRequestHandler):
         from urllib.parse import parse_qs, urlparse
         path = self.route.split('?')[0]
         if path == '/render/cycles/job':
+            if not limit_allowed(self.headers, 'job', ru_only=True):
+                return self._send(429, {'error': 'слишком частые опросы, подождите немного', 'code': 'job_rate', 'retry_after': 15})
             jid = (parse_qs(urlparse(self.path).query).get('id') or [''])[0]
             if _proxy_url():
                 return self._cy_proxy('GET', '/job?id=' + jid)
@@ -783,7 +785,7 @@ class H(BaseHTTPRequestHandler):
         marks = [('вход', t_in)]                          # линейка заказа на POST: где ушло время (строка в журнал, если дольше 1 с — T-20261118-10/8)
         ip = self.client_ip
         check = payload.get('check') is True            # «проверка»: хеш текущей расстановки и есть ли готовые кадры — без постановки и без счёта заказов
-        if ip and not ip_allowed(ip, 'cycles-check' if check else 'cycles'):
+        if ip and not limit_allowed(self.headers, 'cycles-check' if check else 'cycles'):
             return self._send(429, {'error': 'Слишком много заказов фото подряд. Попробуйте через 10 минут.',
                                     'error_en': 'Too many photo requests in a row. Try again in 10 minutes.', 'code': 'render_rate', 'retry_after': 600})
         if _proxy_url():
@@ -881,6 +883,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {'avg_sec': avg, 'n': {q: len(d) for q, d in _DURS.items()},
                                     'queue': JOBS.waiting_n(), 'running': {q: JOBS.running(q) for q in _DURS}})
         if self.route.startswith('/job'):
+            if not limit_allowed(self.headers, 'job', ru_only=True):      # опрос с русского входа: свой лимит по коду посетителя и потолок имени (Z101-Г)
+                return self._send(429, {'error': 'слишком частые опросы, подождите немного', 'code': 'job_rate', 'retry_after': 15})
             from urllib.parse import parse_qs, urlparse
             jid = (parse_qs(urlparse(self.path).query).get('id') or [''])[0]
             j = JOBS.get(jid)
@@ -926,7 +930,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {'sec': 0, 'started': True})
         ip = self.client_ip
         if self.route.startswith('/share'):
-            if ip and not ip_allowed(ip, 'share'):
+            if ip and not limit_allowed(self.headers, 'share'):
                 return self._send(429, {'error': 'слишком много подборок подряд, попробуйте через 10 минут'})
             return self._share(payload)
         if self.route.startswith(('/render/sheet-check', '/draft/sheet-check')):
@@ -948,7 +952,7 @@ class H(BaseHTTPRequestHandler):
             _tar = DT.auto_tariff(payload, auto) or DT.internal_tariff(payload, ip, self.headers.get('x-internal-token'))
             if _tar:
                 payload['_tariff'] = _tar
-        if ip and not ip_allowed('auto' if auto else ip, 'render'):
+        if ip and not (ip_allowed('auto', 'render') if auto else limit_allowed(self.headers, 'render')):
             return self._send(429, {'error': 'слишком много кадров подряд, попробуйте через 10 минут'})
         day = TRIAL_AUTO_DAY if auto else TRIAL_DAY
         if payload.get('render_key') is None:

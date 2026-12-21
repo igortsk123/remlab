@@ -586,6 +586,8 @@ const spent = z.number().nonnegative().max(100).optional();
 
 export const trialClaimIn = z.object({
   workerId,
+  /** случайный номер ЭТОГО запуска воркера (Z101): при `TRIAL_WORKER_SINGLE=1` второй живой запуск с тем же `workerId` получает 409. */
+  instance: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
   version: z.string().max(64).optional(),
   /** true — воркер сам себя притормозил: только отметиться «жив», задание не брать. */
   paused: z.boolean().optional(),

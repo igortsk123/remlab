@@ -1,0 +1,381 @@
+{
+ "_doc": "Z101-Г (Astra v3.6): что русский вход ruapi.rem-lab.online пропускает — ИСЧЕРПЫВАЮЩЕ, по методам и путям. rows — открыто (метод × путь, куда идёт: app = remlab-app:3000, draft = сервис кадров draft:8099, site = тот же обработчик, что на основном имени в боевом Caddyfile, в релизе 1 выносится в сниппет site_<id>); routes — решение по каждой ручке приложения (app/**/route.ts) и каждому методу: open или closed: причина. Всё, чего нет в rows, на ruapi. — 404. Проверка и сборка сниппета: node tools/ops/ruapi-paths.mjs --check | --write (тест tests/unit/ruapi-paths.test.ts). К боевому Caddyfile не подключено (релиз 1, Д3 — по кнопке владельца). Вебхуки (ЮKassa и др.) и платные ручки сюда не ставим: ЮKassa проверяет адрес отправителя, а через вход proxy он был бы чужим (план Д4).",
+ "host": "ruapi.rem-lab.online",
+ "rows": [
+  {"id": "embed", "methods": ["GET", "HEAD"], "path": "/embed/*", "to": "app", "route": "app/embed/[partner]/[flat]", "why": "рамка партнёра"},
+  {"id": "embedjs", "methods": ["GET", "HEAD"], "path": "/embed.js", "to": "app", "why": "загрузчик рамки (public/embed.js); партнёру выдаётся с имени его frameHost"},
+  {"id": "tour", "methods": ["GET", "HEAD"], "path_regexp": "^/try/[A-Za-z0-9_-]+/tour(?:/.*)?$", "to": "app", "route": "app/try/[id]/tour/[[...path]]", "why": "тур внутри рамки; /try/<id> (страница задания) не открываем — рамка её не открывает"},
+  {"id": "demo", "methods": ["GET", "HEAD"], "path": "/demo/*", "to": "site", "why": "ресурсы тура (тур — та же страница /demo)"},
+  {"id": "rt", "methods": ["GET", "HEAD"], "path": "/rt/*", "to": "site", "why": "комнаты тура (.glb)"},
+  {"id": "nextstatic", "methods": ["GET", "HEAD"], "path": "/_next/static/*", "to": "app", "why": "скрипты и стили Next"},
+  {"id": "icon", "methods": ["GET", "HEAD"], "path": "/icon.png", "to": "app", "why": "иконка"},
+  {"id": "appleicon", "methods": ["GET", "HEAD"], "path": "/apple-icon.png", "to": "app", "why": "иконка"},
+  {"id": "health", "methods": ["GET"], "path": "/api/health", "to": "app", "route": "app/api/health", "nolimit": "проба живости: короткий ответ, платного и записи нет", "why": "проверка пути"},
+  {"id": "ruproba", "methods": ["GET", "POST"], "path": "/api/ru-proba", "to": "app", "route": "app/api/ru-proba", "planned": true, "nolimit": "служебная страница пробы на 256 КБ, платного и записи нет", "why": "проба большой передачи через вход (раздел В)"},
+  {"id": "frame", "methods": ["POST"], "path": "/api/render/frame", "to": "draft", "why": "кадр из 3D для «Сделать фото»; лимит сервиса кадров — по коду посетителя (draft_guard.limit_allowed)"},
+  {"id": "job", "methods": ["GET"], "path": "/api/job", "to": "draft", "why": "ход фонового задания рендера (?id=)"},
+  {"id": "apartments", "methods": ["GET"], "path_regexp": "^/api/apartments/[a-z0-9-]{2,40}$", "to": "app", "route": "app/api/apartments/[id]", "why": "чтение карточки квартиры для отделки тура (без записи и счётчиков)"},
+  {"id": "photos", "methods": ["GET"], "path_regexp": "^/api/trial/[A-Za-z0-9_-]+/photos$", "to": "app", "route": "app/api/trial/[id]/photos", "why": "готовые фото задания для покупателя в рамке (чтение)"}
+ ],
+ "draft_closed": ["/api/draft*", "/api/warm*", "/api/render/* кроме /api/render/frame", "/api/job/* кроме /api/job", "/api/share*"],
+ "routes": {
+  "app/api/apartments/[id]": {
+   "GET": "open"
+  },
+  "app/api/calc/parse-link": {
+   "POST": "closed: платная (ИИ, прокси)"
+  },
+  "app/api/collections": {
+   "GET": "closed: страницы сайта; рамка через песочницу их не вызывает (по HAR 6.1 — открыть строкой в rows)",
+   "POST": "closed: страницы сайта; рамка через песочницу их не вызывает (по HAR 6.1 — открыть строкой в rows)"
+  },
+  "app/api/collections/[id]": {
+   "GET": "closed: страницы сайта; рамка через песочницу их не вызывает (по HAR 6.1 — открыть строкой в rows)",
+   "PATCH": "closed: страницы сайта; рамка через песочницу их не вызывает (по HAR 6.1 — открыть строкой в rows)"
+  },
+  "app/api/etazhi/dorabotka": {
+   "GET": "closed: ручка владельца (ключ o): не для рамки",
+   "POST": "closed: ручка владельца (ключ o): не для рамки"
+  },
+  "app/api/etazhi/dorabotka/reshenie": {
+   "POST": "closed: ручка владельца (ключ o): не для рамки"
+  },
+  "app/api/etazhi/dorabotka/ruchnaya": {
+   "POST": "closed: ручка владельца (ключ o): не для рамки"
+  },
+  "app/api/etazhi/dorabotka/worker": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)",
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/etazhi/dorabotka/worker/plan1": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)",
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/events": {
+   "POST": "closed: страницы сайта; рамка через песочницу их не вызывает (по HAR 6.1 — открыть строкой в rows)"
+  },
+  "app/api/flat/config": {
+   "POST": "closed: страницы сайта; рамка через песочницу их не вызывает (по HAR 6.1 — открыть строкой в rows)"
+  },
+  "app/api/flat/config/[id]": {
+   "GET": "closed: страницы сайта; рамка через песочницу их не вызывает (по HAR 6.1 — открыть строкой в rows)"
+  },
+  "app/api/health": {
+   "GET": "open"
+  },
+  "app/api/internal/retention": {
+   "POST": "closed: служебная: внутренний ключ приложения, снаружи 404"
+  },
+  "app/api/internal/share-request": {
+   "POST": "closed: служебная: внутренний ключ приложения, снаружи 404"
+  },
+  "app/api/internal/signals/flush": {
+   "POST": "closed: служебная: внутренний ключ приложения, снаружи 404"
+  },
+  "app/api/lab/count": {
+   "GET": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/cutout-check/export": {
+   "GET": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/cutout-check/items": {
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/cutout-check/marks": {
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/cutout-check/notes": {
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/cutout-check/views": {
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/demo-modeli/marks": {
+   "GET": "closed: служебная: страницы владельца и рабочих",
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/mesh-audit/batch": {
+   "GET": "closed: служебная: страницы владельца и рабочих",
+   "POST": "closed: служебная: страницы владельца и рабочих",
+   "PATCH": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/mesh-audit/cancellations": {
+   "GET": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/mesh-audit/decisions": {
+   "GET": "closed: служебная: страницы владельца и рабочих",
+   "POST": "closed: служебная: страницы владельца и рабочих",
+   "DELETE": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/mesh-audit/items": {
+   "GET": "closed: служебная: страницы владельца и рабочих",
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/mesh-audit/marks": {
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/mesh-audit/notes": {
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/mesh-audit/seen": {
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/mesh-review/decisions": {
+   "GET": "closed: служебная: страницы владельца и рабочих",
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/mesh-review/session": {
+   "GET": "closed: служебная: страницы владельца и рабочих",
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/mesh-review/tasks": {
+   "GET": "closed: служебная: страницы владельца и рабочих",
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/review": {
+   "GET": "closed: служебная: страницы владельца и рабочих",
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/z44-nekorrektnye/[id]": {
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/lab/z44-nekorrektnye/[id]/foto": {
+   "GET": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/leads/cities": {
+   "GET": "closed: вебхук: только api.* (Д4)"
+  },
+  "app/api/leads/max": {
+   "POST": "closed: вебхук: только api.* (Д4)"
+  },
+  "app/api/leads/tg-admin": {
+   "POST": "closed: вебхук: только api.* (Д4)"
+  },
+  "app/api/leads/tg-client": {
+   "POST": "closed: вебхук: только api.* (Д4)"
+  },
+  "app/api/manager": {
+   "GET": "closed: менеджерская цепочка (Д1, ❓217): откроется решением, не по умолчанию"
+  },
+  "app/api/manager-bot": {
+   "POST": "closed: вебхук: только api.* (Д4)"
+  },
+  "app/api/manager/sends": {
+   "POST": "closed: менеджерская цепочка (Д1, ❓217): откроется решением, не по умолчанию"
+  },
+  "app/api/manager/sends/[id]": {
+   "POST": "closed: менеджерская цепочка (Д1, ❓217): откроется решением, не по умолчанию"
+  },
+  "app/api/p/[id]/analyze": {
+   "POST": "closed: платная (ИИ, прокси)"
+  },
+  "app/api/p/[id]/generate": {
+   "POST": "closed: платная (ИИ, прокси)"
+  },
+  "app/api/partner/report": {
+   "GET": "closed: страницы сайта; рамка через песочницу их не вызывает (по HAR 6.1 — открыть строкой в rows)"
+  },
+  "app/api/pay/yookassa/webhook": {
+   "POST": "closed: вебхук: только api.* (Д4)"
+  },
+  "app/api/sends/[id]": {
+   "GET": "closed: менеджерская цепочка (Д1, ❓217): откроется решением, не по умолчанию"
+  },
+  "app/api/sends/[id]/event": {
+   "POST": "closed: менеджерская цепочка (Д1, ❓217): откроется решением, не по умолчанию"
+  },
+  "app/api/trace/[seq]": {
+   "GET": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/trace/asset/[id]": {
+   "GET": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/trace/report": {
+   "POST": "closed: служебная: страницы владельца и рабочих"
+  },
+  "app/api/trial": {
+   "POST": "closed: платная — загрузка плана (чтение ИИ), лимиты paid; на ruapi нельзя (v3.7: уточняет Д4 «/api/trial»)"
+  },
+  "app/api/trial/[id]": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/areas": {
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/ask-sheet": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/bundle": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/confirm": {
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/dorabotka": {
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/edits": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/komnaty": {
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/listing": {
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/mark": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна",
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/nekorrektna": {
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/opening-edit": {
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/owner-opening-edit": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна",
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/photo": {
+   "POST": "closed: платная: фото нейросети и бесплатный рендер — одна ручка, Caddy тело не разделяет"
+  },
+  "app/api/trial/[id]/photos": {
+   "GET": "open"
+  },
+  "app/api/trial/[id]/plan": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/pulse": {
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/rebuild": {
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/rebuild-status": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/result": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/room-edit": {
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/sheet": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/sluzhebny": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/[id]/zadaniya": {
+   "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна",
+   "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/worker/[id]/input": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/[id]/photo": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/[id]/plan": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)",
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/[id]/source": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/ask": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/bundle": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/cards": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/claim": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/fail": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/heartbeat": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/komnaty": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/komnaty/sverka": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/marks": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)",
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/photos/claim": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/photos/finish": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/photos/release": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/photos/task": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/queue": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/rebuild/[id]/base": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/rebuild/[id]/input": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/rebuild/[id]/oblast": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/rebuild/[id]/zhurnal": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/rebuild/fail": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/rebuild/heartbeat": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/rebuild/publish": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/reissue": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/reissue/[id]": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)",
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/reparse": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)",
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/reparse/[id]": {
+   "GET": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/result": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/api/trial/worker/trace": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен)"
+  },
+  "app/embed/[partner]/[flat]": {
+   "GET": "open"
+  },
+  "app/go/[eid]/[iid]": {
+   "GET": "closed: реф-переход страниц старого сайта, рамке не нужен"
+  },
+  "app/try/[id]/tour/[[...path]]": {
+   "GET": "open"
+  }
+ }
+}

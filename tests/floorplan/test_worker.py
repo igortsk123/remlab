@@ -419,7 +419,8 @@ def test_happy_path_claim_input_heartbeat_result(prod, mk):
     w.loop(max_iter=2)
     assert w.done == [(JID, 'done')]
     claims = prod.by('/api/trial/worker/claim')
-    assert claims[0] == {'workerId': 'dev-test', 'version': wk.VERSION, 'paused': False}
+    assert {k: v for k, v in claims[0].items() if k != 'instance'} == {'workerId': 'dev-test', 'version': wk.VERSION, 'paused': False}
+    assert claims[0]['instance'] == wk.INSTANCE and len(wk.INSTANCE) == 32   # Z101: номер запуска — один на процесс
     hbs = prod.by('/api/trial/worker/heartbeat')
     assert len(hbs) >= 3 and {h['stage'] for h in hbs} <= set(wk.STAGES)
     assert hbs[0]['stage'] == 'raster' and {'labels', 'walls'} & {h['stage'] for h in hbs}

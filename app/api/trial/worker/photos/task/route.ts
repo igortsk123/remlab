@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 // Отметка задачи автофото (T-20261112-115 Ф2) под арендой партии; продлевает аренду. 409 `lease_lost` — партию забрали или закрыли
 // (исполнитель бросает её, ничего не заказывает); 409 `bad_transition` — задача уже заказана/закрыта; 404 — нет такой задачи в партии.
 export async function POST(req: Request): Promise<Response> {
-  const denied = workerGuard(req);
+  const denied = workerGuard(req, "photos");
   if (denied) return denied;
   const body = await parseBody(req, autoTaskIn);
   if (body instanceof Response) return body;
