@@ -3,12 +3,12 @@
   "shtatnaya": "/mnt/hdd/remlab-logs/T-20261212-konvejery/stranica",
   "sayt": {"host": "root@89.167.127.0", "papka": "/opt/remlab/test/share/konvejery", "url": "https://remont-lab.online/test/share/konvejery/"},
   "foto_mcp": "/mnt/hdd/remlab-logs/T-20261212-konvejery/foto-mcp",
-  "pered": ["/home/pakar/remlab-logs/T-20261212-24/postavit/res/*.json"],
+  "pered": ["/home/pakar/remlab-inputs/T-20261212-24/postavit/res/*.json"],
   "kartochki": [
     "~/remlab-logs/T-20261211-konveyer/progon-B/dop-B2.json",
     "~/remlab-logs/T-20261211-konveyer/os/dop-dognat.json",
     "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/vhod/dop.json",
-    "~/remlab-logs/T-20261212-25/vhod-1a/dop.json"
+    "~/remlab-inputs/T-20261212-25/vhod-1a/dop.json"
   ],
   "kesh": ["/mnt/hdd/remlab-logs/T-20261212-11/stranica/modeli"],
   "konvejery": [
@@ -68,7 +68,7 @@
         {"papka": "~/remlab-logs/konveyer-75/k4-suho75", "prichina": "холостой прогон 13.12, моделей нет", "do": "2026-12-15 05:00"},
         {"papka": "~/remlab-logs/konveyer-75/k4b", "prichina": "проба 13.12 на один товар, модели нет", "do": "2026-12-15 05:00"}
       ],
-      "modeli": ["~/remlab-logs/T-20261212-24/k4/clore/paket/*-kraska-*.glb"],
+      "modeli": ["~/remlab-inputs/T-20261212-24/k4/clore/paket/*-kraska-*.glb"],
       "syrye_modeli": true,
       "itogi": ["~/remlab-logs/konveyer-75/k4/itogi.jsonl", "~/remlab-logs/T-20261214-r5-glaz/itogi.jsonl"]
     },

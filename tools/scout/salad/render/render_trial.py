@@ -174,7 +174,7 @@ def main() -> int:
     ap.add_argument('--catalog', default='', help='выгрузка каталога [{sid,name,role,params}]: роль для сторожа «ковёр — не 3D» (иначе — из БД)')
     ap.add_argument('--skus', default='', help='ключи товаров через запятую (список — аргументом, в код не зашит)')
     ap.add_argument('--seats', default='', help='из --skus: сидячие (диван/кресло/стул/кушетка) — им добавляется низкий боковой вид')
-    ap.add_argument('--glb-dir', default=os.path.expanduser('~/remlab-logs/t178-forms-1122/forms-out'))
+    ap.add_argument('--glb-dir', default=os.path.expanduser('~/remlab-inputs/t178-forms-1122/forms-out'))
     ap.add_argument('--glb-name', default='{sku}-hd.glb')
     ap.add_argument('--out', default=os.path.expanduser('~/remlab-logs/t184-1122/render-out'))
     ap.add_argument('--tier', default='low', type=KD.tier_arg, help='только low (владелец TG 5947)')
