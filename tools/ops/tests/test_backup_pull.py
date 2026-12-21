@@ -1,0 +1,177 @@
+"""Z101 (блокер Astra Б3): `tools/ops/backup-pull.sh` работает ТОЛЬКО через rsync под ограниченным ключом (`rrsync -ro <каталог бэкапов>`).
+
+Стенд без сети: вместо ssh — оболочка-подмена, которая отдаёт команду настоящему `rrsync -ro` на локальном каталоге
+(так же, как sshd отдаёт SSH_ORIGINAL_COMMAND ключу с `command="rrsync -ro …"`). Всё, что не rsync-чтение, rrsync отвергает.
+Восстановление копии в Postgres — по желанию: задайте Z101_PG=<имя контейнера с postgres> (user remlab, как в e2e-стенде).
+Запуск: python3 -m pytest tools/ops/tests/test_backup_pull.py"""
+from __future__ import annotations
+
+import gzip
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "backup-pull.sh"
+pytestmark = pytest.mark.skipif(not (shutil.which("rrsync") and shutil.which("rsync")), reason="нужны rsync и rrsync")
+
+SHIM = """#!/bin/bash
+# подмена ssh: всё после имени хоста — команда; её получает rrsync -ro, как у ключа с command="rrsync -ro …"
+while [ $# -gt 0 ] && [ "$1" != rsync ]; do shift; done
+echo "$*" >> "$SHIM_LOG"
+SSH_ORIGINAL_COMMAND="$*" exec rrsync -ro "$SHIM_ROOT"
+"""
+SHIM_RAW = """#!/bin/bash
+# то же, но команду берёт целиком (как делал прежний скрипт: ssh host 'ls -t …') — для проверки, что rrsync такое не пускает
+args=("$@"); cmd="${args[$#-1]}"
+echo "$cmd" >> "$SHIM_LOG"
+SSH_ORIGINAL_COMMAND="$cmd" exec rrsync -ro "$SHIM_ROOT"
+"""
+
+
+@pytest.fixture()
+def st(tmp_path: Path):
+    root, dst, log = tmp_path / "srv", tmp_path / "dst", tmp_path / "shim.log"
+    root.mkdir()
+    shim = tmp_path / "shim.sh"
+    shim.write_text(SHIM)
+    shim.chmod(0o755)
+    raw = tmp_path / "ssh"          # назван ssh — для проверки прежнего вида команд
+    raw.write_text(SHIM_RAW)
+    raw.chmod(0o755)
+    alert = tmp_path / "alert.sh"
+    alert.write_text('#!/bin/bash\necho "$1" >> "$ALERT_LOG"\n')
+    env = {**os.environ, "SRV": "backup@test", "DST": str(dst), "RSYNC_RSH": str(shim), "SHIM_LOG": str(log), "SHIM_ROOT": str(root),
+           "ALERT": str(alert), "ALERT_LOG": str(tmp_path / "alert.log")}
+    return type("S", (), {"root": root, "dst": dst, "log": log, "env": env, "tmp": tmp_path, "raw": raw, "alert": tmp_path / "alert.log"})
+
+
+def dump(root: Path, name: str, body: bytes, age_h: float):
+    p = root / name
+    p.write_bytes(gzip.compress(body))
+    t = time.time() - age_h * 3600
+    os.utime(p, (t, t))
+    return p
+
+
+def run(st, **extra):
+    return subprocess.run(["bash", str(SCRIPT)], env={**st.env, **extra}, capture_output=True, text=True, timeout=120)
+
+
+def plog(st) -> str:
+    return (st.dst / "pull.log").read_text()
+
+
+def test_zabor_svezhej_kopii_cherez_rsync(st):
+    dump(st.root, "db-20261205-033001.sql.gz", b"-- old\n" * 3000, 70)
+    dump(st.root, "db-20261207-033001.sql.gz", b"-- new\n" * 3000, 5)
+    (st.root / "crontab-x.bak").write_text("не дамп")
+    r = run(st)
+    assert r.returncode == 0, r.stderr
+    got = st.dst / "db-20261207-033001.sql.gz"
+    assert got.is_file() and gzip.decompress(got.read_bytes()).startswith(b"-- new")
+    assert not (st.dst / "db-20261205-033001.sql.gz").exists()         # берётся только самая свежая
+    assert not (st.dst / "crontab-x.bak").exists()
+    assert " ok db-20261207-033001.sql.gz " in plog(st)
+    assert not st.alert.exists()
+
+
+def test_tolko_rsync_chtenie_nikakih_udalyonnyh_komand(st):
+    dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
+    assert run(st).returncode == 0
+    cmds = st.log.read_text().strip().splitlines()
+    assert len(cmds) == 2                                                # список + забор
+    assert all(c.startswith("rsync --server --sender ") for c in cmds), cmds
+    assert not any(w in c for c in cmds for w in (" ls ", "stat", "date", "scp", "sudo"))
+
+
+def test_rrsync_ro_ne_pustit_prezhnie_komandy(st):
+    """Контроль: прежние `ssh host 'ls -t …'`, `stat`, `scp -f` (так ходил старый скрипт) под rrsync -ro не работают."""
+    dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
+    for cmd in ("ls -t /opt/remlab/backups/db-*.sql.gz | head -1", "stat -c %Y /opt/remlab/backups/x", "echo $(date +%s)", "scp -f /opt/remlab/backups/x"):
+        r = subprocess.run([str(st.raw), "-p", "22222", "root@x", cmd], env=st.env, capture_output=True, text=True)
+        assert r.returncode != 0 and "does not run rsync" in (r.stdout + r.stderr), (cmd, r.stdout, r.stderr)
+
+
+def test_rrsync_ro_ne_dast_pisat_i_vyjti_iz_kataloga(st):
+    dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
+    (st.tmp / "tajna.txt").write_text("вне каталога бэкапов")
+    out = subprocess.run(["rsync", "-e", st.env["RSYNC_RSH"], "backup@test:../tajna.txt", str(st.tmp / "x.txt")], env=st.env, capture_output=True, text=True)
+    assert out.returncode != 0 and not (st.tmp / "x.txt").exists()
+    up = subprocess.run(["rsync", "-e", st.env["RSYNC_RSH"], str(st.tmp / "tajna.txt"), "backup@test:zalito.txt"], env=st.env, capture_output=True, text=True)
+    assert up.returncode != 0 and not (st.root / "zalito.txt").exists()   # -ro: запись запрещена
+
+
+def test_staryj_dump_trevoga(st):
+    dump(st.root, "db-20261205-033001.sql.gz", b"x" * 5000, 40)
+    r = run(st)
+    assert r.returncode == 1 and "FAIL свежему дампу на сервере 40 ч" in plog(st)
+    assert "бэкап прод-базы не скопирован" in st.alert.read_text()
+    assert not list(st.dst.glob("db-*"))
+
+
+def test_net_dampov_trevoga(st):
+    (st.root / "crontab-x.bak").write_text("x")
+    r = run(st)
+    assert r.returncode == 1 and "FAIL на сервере нет дампов" in plog(st) and st.alert.exists()
+
+
+def test_server_ne_otvetil(st):
+    r = run(st, SHIM_ROOT=str(st.tmp / "net-takoj-papki"))
+    assert r.returncode == 1 and "FAIL сервер не ответил" in plog(st) and st.alert.exists()
+
+
+def test_bityj_gzip_ne_ostayotsya(st):
+    p = st.root / "db-20261207-033001.sql.gz"
+    p.write_bytes(b"not gzip at all" * 100)
+    r = run(st)
+    assert r.returncode == 1 and "битый (gzip -t)" in plog(st)
+    assert not (st.dst / p.name).exists()
+
+
+def test_vdvoe_menshe_proshlogo_trevoga(st):
+    dump(st.root, "db-20261207-033001.sql.gz", b"a", 3)                      # крошечный
+    st.dst.mkdir()
+    big = st.dst / "db-20261206-033001.sql.gz"
+    big.write_bytes(gzip.compress(os.urandom(20000)))
+    t = time.time() - 30 * 3600
+    os.utime(big, (t, t))
+    r = run(st)
+    assert r.returncode == 1 and "вдвое меньше прошлого" in plog(st)
+
+
+def test_povtornyj_zapusk_ne_kachaet_zanovo(st):
+    dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
+    assert run(st).returncode == 0
+    n = len(st.log.read_text().splitlines())
+    assert run(st).returncode == 0
+    assert len(st.log.read_text().splitlines()) == n + 1                    # только список, забора нет
+
+
+def test_vosstanovlenie_v_postgres(st):
+    """Свежая копия, забранная новым путём, разворачивается в чистую базу (нужен контейнер: Z101_PG=<имя>, пользователь remlab)."""
+    pg = os.environ.get("Z101_PG")
+    if not pg:
+        pytest.skip("задайте Z101_PG=<контейнер postgres>")
+    d = lambda *a, **k: subprocess.run(["docker", "exec", "-i", pg, *a], capture_output=True, **k)
+    d("psql", "-U", "remlab", "-d", "postgres", "-c", "drop database if exists z101_src").check_returncode()
+    d("psql", "-U", "remlab", "-d", "postgres", "-c", "create database z101_src").check_returncode()
+    d("psql", "-U", "remlab", "-d", "z101_src", "-v", "ON_ERROR_STOP=1", "-c",
+      "create table kv(k int primary key, v text); insert into kv select g, 'v'||g from generate_series(1,500) g").check_returncode()
+    sql = d("pg_dump", "-U", "remlab", "-d", "z101_src")
+    sql.check_returncode()
+    (st.root / "db-20261207-033001.sql.gz").write_bytes(gzip.compress(sql.stdout))
+    assert run(st).returncode == 0
+    got = st.dst / "db-20261207-033001.sql.gz"
+    d("psql", "-U", "remlab", "-d", "postgres", "-c", "drop database if exists z101_restore").check_returncode()
+    d("psql", "-U", "remlab", "-d", "postgres", "-c", "create database z101_restore").check_returncode()
+    rest = subprocess.run(["docker", "exec", "-i", pg, "psql", "-U", "remlab", "-d", "z101_restore", "-v", "ON_ERROR_STOP=1", "-q"],
+                          input=gzip.decompress(got.read_bytes()), capture_output=True)
+    assert rest.returncode == 0, rest.stderr
+    cnt = d("psql", "-U", "remlab", "-d", "z101_restore", "-tA", "-c", "select count(*), min(v), max(k) from kv")
+    assert cnt.stdout.decode().strip() == "500|v1|500"
+    for db in ("z101_restore", "z101_src"):
+        d("psql", "-U", "remlab", "-d", "postgres", "-c", f"drop database if exists {db}")

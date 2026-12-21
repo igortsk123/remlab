@@ -689,6 +689,8 @@ export const trialWorkers = pgTable("trial_workers", {
   id: text("id").primaryKey(),
   lastSeen: timestamp("last_seen", { withTimezone: true }).notNull().defaultNow(),
   version: text("version"),
+  // Z101: номер запуска воркера, занявшего id (только при TRIAL_WORKER_SINGLE=1; `db/init/065-trial-workers-instance.sql`)
+  instance: text("instance"),
 });
 
 // Очередь «Обустроить» (`db/init/024-trial-rebuilds.sql`; запросы — `lib/trial/repo-rebuild.ts`, сырой SQL): своя аренда и ограждение,

@@ -55,6 +55,7 @@ import sys
 import threading
 import time
 import traceback
+import uuid
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -68,6 +69,7 @@ import try_trace  # noqa: E402 — запись шагов /try и копия ф
 from conveyor import child_failure  # noqa: E402
 
 VERSION = 'trial-worker/1'
+INSTANCE = uuid.uuid4().hex   # номер ЭТОГО запуска: при TRIAL_WORKER_SINGLE=1 сервер пускает один живой запуск на workerId (Z101)
 TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{22}$')       # = lib/token.ts:TOKEN_RE — id задания (и имя папки)
 EXT = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/avif': '.avif', 'application/pdf': '.pdf'}
 
@@ -692,7 +694,7 @@ class Worker:
             pause = reason or hold
             try:
                 st, body = self.api.call('POST', '/api/trial/worker/claim',
-                                         {'workerId': self.cfg.worker_id, 'version': VERSION, 'paused': bool(pause), **({'pauseReason': str(pause)[:200]} if pause else {}),
+                                         {'workerId': self.cfg.worker_id, 'instance': INSTANCE, 'version': VERSION, 'paused': bool(pause), **({'pauseReason': str(pause)[:200]} if pause else {}),
                                           **self.rebuild_skills()},
                                          read_max=CLAIM_READ_MAX)
             except NetError as e:

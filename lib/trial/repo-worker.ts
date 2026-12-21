@@ -23,6 +23,19 @@ export async function touchWorker(id: string, version?: string, pausedReason?: s
     on conflict (id) do update set last_seen = now(), version = excluded.version, paused_reason = excluded.paused_reason`);
 }
 
+/** Z101, `TRIAL_WORKER_SINGLE=1`: то же «жив», но строка принадлежит ОДНОМУ запуску (`instance`). Другой запуск того же id принимается, только если
+ *  прежний молчит дольше `TRIAL_WORKER_INSTANCE_SEC` (60 с; перезапуск после сбоя). Одним оператором — гонки нет. `false` — id занят другим живым запуском.
+ *  Нужна колонка `trial_workers.instance` (`db/init/065-trial-workers-instance.sql`); без флага запрос не выполняется. */
+export async function touchWorkerSingle(id: string, instance: string, version?: string, pausedReason?: string, windowSec = 60): Promise<boolean> {
+  const r = await rows<{ id: string }>(sql`insert into trial_workers (id, last_seen, version, paused_reason, instance)
+    values (${id}, now(), ${version ?? null}, ${pausedReason ?? null}, ${instance})
+    on conflict (id) do update set last_seen = now(), version = excluded.version, paused_reason = excluded.paused_reason, instance = excluded.instance
+    where trial_workers.instance is null or trial_workers.instance = excluded.instance
+       or trial_workers.last_seen < now() - make_interval(secs => ${windowSec}::int)
+    returning id`);
+  return r.length > 0;
+}
+
 /** Исчерпанные попытки с истёкшей арендой → failed/lease_lost (иначе висели бы «running» навсегда). */
 export async function exhaustExpired(): Promise<number> {
   const r = await rows<{ id: string }>(sql`update trial_jobs set status = 'failed', error_code = 'lease_lost', ${terminalSet()}

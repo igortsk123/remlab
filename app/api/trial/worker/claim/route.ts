@@ -1,8 +1,8 @@
 import { trialClaimIn } from "@/contracts/trial";
-import { workerGuard } from "@/lib/trial/auth";
+import { workerBound, workerGuard, workerInstanceConflict, workerInstanceRequired, workerInstanceSec, workerSingleOn } from "@/lib/trial/auth";
 import { parseBody, trialJson } from "@/lib/trial/http";
 import { claimRebuild, rebuildFirst } from "@/lib/trial/repo-rebuild-worker";
-import { claim, touchWorker } from "@/lib/trial/repo-worker";
+import { claim, touchWorker, touchWorkerSingle } from "@/lib/trial/repo-worker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +16,16 @@ export async function POST(req: Request): Promise<Response> {
   if (denied) return denied;
   const body = await parseBody(req, trialClaimIn);
   if (body instanceof Response) return body;
-  await touchWorker(body.workerId, body.version, body.paused ? body.pauseReason : undefined);
+  // Z101: именной токен — только со своим workerId; при TRIAL_WORKER_SINGLE=1 ещё и один живой экземпляр на id (второй — 409)
+  const unbound = workerBound(req, body.workerId);
+  if (unbound) return unbound;
+  const pausedReason = body.paused ? body.pauseReason : undefined;
+  if (workerSingleOn()) {
+    if (!body.instance) return workerInstanceRequired();
+    if (!(await touchWorkerSingle(body.workerId, body.instance, body.version, pausedReason, workerInstanceSec()))) return workerInstanceConflict();
+  } else {
+    await touchWorker(body.workerId, body.version, pausedReason);
+  }
   if (body.paused) return trialJson({ ok: true, job: null });
   if (!body.rebuilds) return trialJson({ ok: true, job: await claim(body.workerId) });
   const first = await rebuildFirst();

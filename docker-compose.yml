@@ -105,6 +105,11 @@ services:
       # как его видит лимитер (`lib/ratelimit/http.ts:clientIp`) — тоже без лимитов; пусто → пропуска по адресу нет.
       - TRIAL_DIR=/app/data/trial
       - TRIAL_WORKER_TOKEN=${TRIAL_WORKER_TOKEN:-}
+      # Z101: именные токены воркеров `имя=sha256(токен)` через запятую (имя = workerId службы; `lib/trial/auth.ts`). Непусто → общий TRIAL_WORKER_TOKEN
+      # не действует (кроме TRIAL_WORKER_LEGACY=1 на время перехода). TRIAL_WORKER_SINGLE=1 — один живой запуск на workerId (нужна колонка 065).
+      - TRIAL_WORKER_TOKENS=${TRIAL_WORKER_TOKENS:-}
+      - TRIAL_WORKER_LEGACY=${TRIAL_WORKER_LEGACY:-}
+      - TRIAL_WORKER_SINGLE=${TRIAL_WORKER_SINGLE:-}
       - TRIAL_OWN_KEY=${TRIAL_OWN_KEY:-}
       - TRIAL_OWN_IPS=${TRIAL_OWN_IPS:-}
       - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-300}
