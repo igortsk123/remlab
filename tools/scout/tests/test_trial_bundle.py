@@ -1063,6 +1063,70 @@ def test_podpis_komnaty_bez_imeni_pustaya_tolko_ploshchad():
     assert (s_imenem['title_ru'], s_imenem['title_en']) == ('Спальня 20.0 м²', 'Bedroom 20.0 m²')
 
 
+def _vse_podpisi(d):
+    """Всё, что страница показывает человеку из названий комнат: список, подписи 3D, строка плана."""
+    out = [(r['id'], r['titleRu'], r['titleEn']) for r in d['apartment_rooms']]
+    for rid, g in d['rooms_geo'].items():
+        out.append((rid, g['title'], g['title_ru'] + '|' + g['title_en']))
+    for p in d['trial']['panels']:
+        out += [(r['id'], r['name'], '') for r in p['rooms']]
+    return out
+
+
+def _plan_pustye(names):
+    """`_plan`, но имя комнаты остаётся как задано — пустым (помощник `room` подставляет вместо пустого имени вид комнаты)."""
+    res = _plan(names)
+    for r, (n, _k) in zip(res['panels'][0]['rooms'], names):
+        r['name'] = n
+    return res
+
+
+def test_komnata_bez_imeni_nazvanie_vida_s_nomerom_id_ne_vidno():
+    """п.6, правка директора 20.12 00:55: имени от нейросети нет → «Спальня» (EN «Bedroom»), вторая такая — «Спальня 2», вид не из словаря —
+    «Помещение N» (EN «Room N»); `bedroom-1` и прочие id — ни в списке, ни в подписи 3D, ни в строке плана; `name_src` пуст."""
+    d = build(_plan_pustye([('Гостиная', 'living'), ('', 'bedroom'), ('', 'bedroom'), ('', 'other')]))
+    by = {r['kind']: [] for r in d['apartment_rooms']}
+    for r in d['apartment_rooms']:
+        by[r['kind']].append(r)
+    b1, b2 = by['bedroom']
+    assert (b1['titleRu'], b1['titleEn'], b1['name_src']) == ('Спальня', 'Bedroom', '')
+    assert (b2['titleRu'], b2['titleEn']) == ('Спальня 2', 'Bedroom 2')
+    o = by['other'][0]
+    assert (o['titleRu'], o['titleEn']) == ('Помещение 1', 'Room 1')
+    g1, g2 = d['rooms_geo'][b1['id']], d['rooms_geo'][b2['id']]
+    assert (g1['title_ru'], g1['title_en'], g1['title']) == ('Спальня 17.1 м²', 'Bedroom 17.1 m²', 'Спальня 17.1 м²')
+    assert (g2['title_ru'], g2['title_en']) == ('Спальня 2 17.1 м²', 'Bedroom 2 17.1 m²')
+    assert o['id'] not in d['rooms_geo']                     # комната вида `other` без коробки — подписи 3D у неё нет, список и план есть
+    names = {r['id']: r['name'] for p in d['trial']['panels'] for r in p['rooms']}
+    assert (names[b1['id']], names[b2['id']], names[o['id']]) == ('Спальня', 'Спальня 2', 'Помещение 1')
+    assert by['living'][0]['titleRu'] == 'Гостиная' and names[by['living'][0]['id']] == 'Гостиная'
+    ids = {r['id'] for r in d['apartment_rooms']}
+    for rid, a, b in _vse_podpisi(d):
+        assert not any(i in f'{a} {b}' for i in ids), (rid, a, b)
+
+
+def test_komnata_bez_imeni_bedroom_1_spalnya_ru_en_odna():
+    d = build(_plan_pustye([('Гостиная', 'living'), ('', 'bedroom')]))
+    r = next(x for x in d['apartment_rooms'] if x['kind'] == 'bedroom')
+    assert r['id'] == 'bedroom-1' and (r['titleRu'], r['titleEn']) == ('Спальня', 'Bedroom')
+    assert d['rooms_geo']['bedroom-1']['title_ru'].startswith('Спальня ') and d['rooms_geo']['bedroom-1']['title_en'].startswith('Bedroom ')
+
+
+def test_imya_nejroseti_bez_perevoda_en_nazvanie_vida_ne_pusto_i_ne_id():
+    """Имя нейросети есть (RU), перевода нет → RU как сказала нейросеть, EN — «Room N» (кириллицы в EN нет, пустоты и id тоже)."""
+    d = build(_plan_pustye([('Гостиная', 'living'), ('Кладовка у лестницы', 'other')]))
+    r = next(x for x in d['apartment_rooms'] if x['kind'] == 'other')
+    assert (r['titleRu'], r['titleEn']) == ('Кладовка у лестницы', 'Room 1')
+
+
+def test_komnata_bez_imeni_pod_vyklyuchatelem_kak_ranshe(monkeypatch, tmp_path):
+    f = tmp_path / 'r.json'
+    f.write_text('{"imya_tolko_nejroseti": false}', encoding='utf-8')
+    monkeypatch.setattr(TB.sovetnik(), 'RULES', f)
+    d = build(_plan_pustye([('Гостиная', 'living'), ('', 'bedroom'), ('', 'bedroom')]))
+    assert [r['titleRu'] for r in d['apartment_rooms'] if r['kind'] == 'bedroom'] == ['Спальня', 'Спальня']
+
+
 def _plan(names):
     xs = [0, 600, 1100, 1600]
     rooms, ops = [], []
