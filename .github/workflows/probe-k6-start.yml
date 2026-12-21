@@ -1,0 +1,94 @@
+# ПРОБА СТАРТА контейнера к6 без видеокарты — бесплатно, вместо платной пробы на Salad (Z99, ❓8 директора 21.12).
+# На Salad контейнер к6 v2 доходит до «Instance Running» и сразу Exited:255, логов Salad не отдаёт. Здесь — та же команда и то же окружение,
+# что драйвер кладёт в группу (tools/scout/salad/trellis/probe_k6_start.py: shag_gen.komanda по shag_gen_k6.NASTROJKI → trellis_trial.build_body),
+# и запуск контейнера без видеокарты с печатью всего вывода и кода выхода. Две пробы: «точно как Salad» и контроль «код воркера файлом» (что дальше после старта).
+# Только вручную: gh workflow run probe-k6-start.yml --ref trial/k6 [-f image=…@sha256:…]. Ничего не публикует, секретов в контейнер не кладёт.
+name: probe-k6-start
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: 'образ по digest (имя@sha256:…)'
+        required: true
+        default: 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:0f5b04672879604339b6320d016093afe544ae22b947ebda747c4b29e064d663'
+      timeout_s:
+        description: 'сколько секунд ждать каждую пробу'
+        required: false
+        default: '900'
+
+concurrency:
+  group: probe-k6-start
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  IMAGE: ${{ inputs.image }}
+  PROBE: ${{ github.workspace }}/probe-out
+  TIMEOUT_S: ${{ inputs.timeout_s }}
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Освободить диск сборщика (как build-k6-trial)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      /usr/share/swift /usr/local/share/powershell /usr/local/julia* || true
+          sudo docker system prune -af || true
+          sudo apt-get clean || true
+          df -h / /mnt || true
+          # образ ≈ 30 ГиБ сжато, ≈ 42 распаковано: на время скачивания нужно около 60 ГБ — Docker кладём туда, где места больше (/ или /mnt)
+          ROOT_GB=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
+          MNT_GB=$(df -BG --output=avail /mnt 2>/dev/null | tail -1 | tr -dc 0-9); MNT_GB=${MNT_GB:-0}
+          if [ "$MNT_GB" -gt "$ROOT_GB" ]; then
+            sudo systemctl stop docker docker.socket
+            sudo mkdir -p /mnt/docker
+            sudo python3 -c "import json,os; p='/etc/docker/daemon.json'; d=json.load(open(p)) if os.path.exists(p) else {}; d['data-root']='/mnt/docker'; json.dump(d, open(p,'w'))"
+            sudo systemctl start docker
+            FREE_GB=$MNT_GB; echo "Docker → /mnt/docker (свободно $MNT_GB ГБ, на / — $ROOT_GB)"
+          else
+            FREE_GB=$ROOT_GB; echo "Docker остаётся на / (свободно $ROOT_GB ГБ, на /mnt — $MNT_GB)"
+          fi
+          [ "$FREE_GB" -ge 60 ] || { echo "::error::под Docker меньше 60 ГБ ($FREE_GB) — образ к6 может не поместиться"; exit 1; }
+
+      - name: Вход в GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Скачать образ
+        run: |
+          case "$IMAGE" in *@sha256:*) ;; *) echo "::error::только по digest: $IMAGE"; exit 1;; esac
+          t0=$(date +%s)
+          docker pull -q "$IMAGE"
+          echo "скачан за $(( $(date +%s) - t0 )) с"
+          df -h / /mnt || true
+
+      - name: Образ — ENTRYPOINT, CMD, python, папки
+        run: |
+          docker inspect --format 'ENTRYPOINT={{json .Config.Entrypoint}} CMD={{json .Config.Cmd}} WORKDIR={{json .Config.WorkingDir}} USER={{json .Config.User}}' "$IMAGE"
+          docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE" | grep -v -i -E 'token|key|secret|pass' || true
+          docker run --rm --network none --entrypoint bash "$IMAGE" -c 'python3 --version; which python3 bash; echo "--- ls /app"; ls -la /app 2>&1; echo "--- ls /opt"; ls -la /opt 2>&1; echo "--- BUILD_INFO"; tail -5 /opt/BUILD_INFO_PIXAL3D_BW.txt 2>&1; echo "--- предел строки окружения"; getconf ARG_MAX'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Команда и окружение — как драйвер для Salad (конвейер 6)
+        run: |
+          python -m pip install -q numpy
+          python tools/scout/salad/trellis/probe_k6_start.py gen --out "$PROBE" --image "$IMAGE"
+          echo "--- komanda.json"; python -c "import json; k=json.load(open('$PROBE/komanda.json')); k['command']=[c if len(c)<400 else c[:200]+'…' for c in k['command']]; print(json.dumps(k, ensure_ascii=False, indent=1))"
+          echo "--- probe.env (без длинных: $(python -c "import json; print(json.load(open('$PROBE/komanda.json'))['env_dlinnye'])"))"; cat "$PROBE/probe.env"
+
+      - name: Проба 1 — точно как Salad, без видеокарты
+        run: python tools/scout/salad/trellis/probe_k6_start.py run --out "$PROBE" --timeout "$TIMEOUT_S"
+
+      - name: Проба 2 — контроль, код воркера файлом (что дальше после старта)
+        if: always()
+        run: python tools/scout/salad/trellis/probe_k6_start.py run --out "$PROBE" --timeout "$TIMEOUT_S" --kontrol
