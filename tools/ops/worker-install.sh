@@ -19,19 +19,22 @@
 #   tree/            — код воркера и съёмщика, ИНТЕРПРЕТАТОРЫ (venv/bin/python и node/bin/node — копии внутри сборки, не ссылки наружу), правила, промпты,
 #                      юниты systemd, колёса зависимостей (ставятся --no-index --require-hashes), ничего вне манифеста.
 # Отказ, если: подпись неверна; sha256 любого файла не совпал; в дереве есть файл вне манифеста или в манифесте нет файла; есть не обычный файл (ссылка,
-# устройство); есть бит setuid/setgid; commit в манифесте ≠ имени папки; юнит нарушает фиксированные правила (User= — ровно служебный пользователь этого юнита,
-# полный набор защитных свойств REQ_PROPS, ReadWritePaths= только /var/lib/<пользователь>, ExecStart= ровно ожидаемый интерпретатор и путь из /opt/remlab-worker/current/).
+# устройство); есть бит setuid/setgid; commit в манифесте ≠ имени папки; юнит не укладывается в СТРОГИЙ РАЗРЕШИТЕЛЬНЫЙ шаблон (unit_template_check: допустимы только перечисленные секции, ключи и значения;
+# любой лишний ключ, в том числе ExecStartPre/Post, ExecStop*, ExecReload, Environment вне списка, — отказ; User= — ровно служебный пользователь, полный набор
+# защитных свойств REQ_PROPS, ReadWritePaths= ровно /var/lib/<пользователь>, ExecStart= ровно ожидаемый интерпретатор и путь из /opt/remlab-worker/current/).
+# Граница доверия (verify_release_trust): сам релиз и ВСЕ его родители, а также ключ владельца и его каталог — root:root без записи у группы и прочих.
 #
 # Уже стоящая сборка /opt/remlab-worker/<commit> НЕ принимается «как есть» (verify_installed): сверяются хеши, режимы, владельцы, лишние файлы и каталоги,
 # ссылки, setuid; расхождение — стоп. Остаток прерванной установки (.new-*) — стоп, владелец убирает вручную.
 #
 # Что делает (фиксированные назначения): пользователи remlab-trial-worker и remlab-photos (системные, без входа, без домашней папки директора, без групп docker/sudo);
 #   /opt/remlab-worker/<commit>/ (root:root, неизменяемая), ссылка /opt/remlab-worker/current — атомарно (mv -T);
-#   юниты в /etc/systemd/system/ (из проверенного дерева), daemon-reload; секреты — /etc/remlab-worker/env и /etc/remlab-worker-photos/env (root:служба, 0640):
-#   токен ГЕНЕРИРУЕТСЯ тут же, прямо в защищённом файле (set -C, без перезаписи), на экран идёт только «имя=sha256»; /proc с hidepid=2; прежние пользовательские
+#   юниты в /etc/systemd/system/ (из проверенной копии В СБОРКЕ, не из исходного релиза), daemon-reload; секреты — /etc/remlab-worker/env и /etc/remlab-worker-photos/env (root:служба, 0640):
+#   токен ГЕНЕРИРУЕТСЯ тут же, прямо в защищённом файле (set -C, без перезаписи), на экран идёт только «имя=sha256»; прежние пользовательские
 #   юниты директора (remlab-trial-worker, remlab-tour-photos) отключаются и маскируются, linger директору снимается — ЛЮБАЯ ошибка здесь — стоп.
-#   Потом итоговая проверка (proverka ustanovka): не прошла — установка заканчивается ОШИБКОЙ и службы НЕ включаются. Запуск служб — после того, как на сервере
-#   выкладки заданы TRIAL_WORKER_TOKENS / TRIAL_PHOTO_TOKENS / TRIAL_WORKER_SINGLE=1; после запуска владелец делает --proverka (требует MainPID>0 и сверяет процесс).
+#   hidepid=2 на /proc установщик только ПРОВЕРЯЕТ (/proc и /etc/fstab не меняет): нет — отказ до любых изменений («сначала шаг владельца hidepid», план Г6, шаг 0).
+#   Ошибка связи с systemd (пользовательским директора и системным) — отказ, не «служб нет». Потом итоговая проверка (proverka ustanovka): не прошла — установка заканчивается ОШИБКОЙ и службы НЕ включаются. Запуск служб — после того, как на сервере
+#   выкладки заданы TRIAL_WORKER_TOKENS / TRIAL_PHOTO_TOKENS / TRIAL_WORKER_SINGLE=1; после запуска владелец делает --proverka (демон: ActiveState=active, MainPID>0, /proc/<pid>/exe и cmdline; таймерная служба: таймер и последний запуск).
 set -euo pipefail
 umask 022
 
@@ -72,18 +75,125 @@ fail() { echo "ОТКАЗ: $*" >&2; exit 1; }
 note() { echo "== $*"; }
 
 # у каждой службы: пользователь, интерпретатор (внутри сборки) и аргументы — ровно эти
-unit_spec() {   # unit_spec <юнит> → U, INTERP (путь от корня сборки), ARGS (абсолютные, через current)
+unit_spec() {   # unit_spec <юнит> → U, INTERP (путь от корня сборки), ARGS (абсолютные, через current), KIND (daemon|timer), KTYPE (Type=), ENVF
+  KIND=daemon
   case "$1" in
-    remlab-trial-worker.service) U=remlab-trial-worker; INTERP=venv/bin/python; ARGS="-u $CUR_LINK/tools/floorplan/worker.py" ;;
-    remlab-tour-photos.service) U=remlab-photos; INTERP=node/bin/node; ARGS="$CUR_LINK/tools/ops/tour-auto-photos.mjs" ;;
+    remlab-trial-worker.service) U=remlab-trial-worker; INTERP=venv/bin/python; ARGS="-u $CUR_LINK/tools/floorplan/worker.py"; KTYPE=simple; ENVF=/etc/remlab-worker/env ;;
+    remlab-tour-photos.service) U=remlab-photos; INTERP=node/bin/node; ARGS="$CUR_LINK/tools/ops/tour-auto-photos.mjs --claim"; KTYPE=oneshot; ENVF=/etc/remlab-worker-photos/env; KIND=timer ;;
     *) fail "нет описания юнита $1" ;;
   esac
+}
+
+# ---------- строгий РАЗРЕШИТЕЛЬНЫЙ шаблон юнита (Astra v3.9): допустимы только перечисленные секции, ключи и значения; всё прочее — отказ ----------
+unit_value_ok() {   # unit_value_ok <юнит> <Секция.Ключ> <значение> → 0, если ЭТО значение этого ключа есть в шаблоне
+  local u="$1" k="$2" v="$3" U INTERP ARGS KTYPE ENVF KIND tok name val
+  case "$u" in
+    *.service)
+      unit_spec "$u"
+      if [ "${k%%.*}" = Service ]; then for tok in $REQ_PROPS; do [ "$tok" = "${k#Service.}=$v" ] && return 0; done; fi
+      case "$k" in
+        Unit.Description) [[ "$v" != *[\`\$\\%]* ]] && [ -n "$v" ] ;;
+        Unit.After|Unit.Wants) [ "$v" = network-online.target ] ;;
+        Unit.StartLimitIntervalSec) [ "$v" = 0 ] ;;
+        Service.Type) [ "$v" = "$KTYPE" ] ;;
+        Service.User|Service.Group) [ "$v" = "$U" ] ;;
+        Service.WorkingDirectory|Service.ReadWritePaths) [ "$v" = "/var/lib/$U" ] ;;
+        Service.EnvironmentFile) [ "$v" = "$ENVF" ] ;;
+        Service.ExecStart) [ "$v" = "$CUR_LINK/$INTERP $ARGS" ] ;;     # ExecStartPre/Post, ExecStop*, ExecReload, ExecCondition — шаблоном не предусмотрены: ключа нет
+        Service.CapabilityBoundingSet) [ -z "$v" ] ;;
+        Service.Environment)
+          [[ "$v" =~ ^[A-Za-z0-9_.:/=@\ -]+$ ]] || return 1          # без кавычек, %, $ и знаков раскрытия
+          for tok in $v; do
+            name="${tok%%=*}"; val="${tok#*=}"
+            case "$name" in
+              TRIAL_API_URL) [[ "$val" =~ ^https://[A-Za-z0-9.-]+$ ]] || return 1 ;;
+              TRIAL_WORK_DIR|TMPDIR) [[ "$val" =~ ^/var/lib/$U(/[A-Za-z0-9._-]+)*$ ]] || return 1 ;;
+              PYTHONUNBUFFERED|TRIAL_WORKER_SINGLE) [ "$val" = 1 ] || return 1 ;;
+              TRIAL_TOUR_WARM) [[ "$val" =~ ^[01]$ ]] || return 1 ;;
+              TOUR_SLOT_CORES) [[ "$val" =~ ^[0-9]$ ]] || return 1 ;;
+              TRIAL_WORKER_ID|TRIAL_PHOTO_WORKER_ID) [[ "$val" =~ ^[A-Za-z0-9_.:-]{1,64}$ ]] || return 1 ;;
+              *) return 1 ;;
+            esac
+            [ "$tok" != "$name" ] || return 1
+          done ;;
+        Service.Restart) [[ "$v" =~ ^(always|on-failure|no)$ ]] ;;
+        Service.RestartSec|Service.TimeoutStopSec|Service.TimeoutStartSec) [[ "$v" =~ ^[0-9]+(s|min|h)?$ ]] ;;
+        Service.KillMode) [[ "$v" =~ ^(mixed|control-group|process)$ ]] ;;
+        Service.Nice) [[ "$v" =~ ^[0-9]{1,2}$ ]] ;;
+        Service.IOSchedulingClass) [[ "$v" =~ ^(idle|best-effort)$ ]] ;;
+        Service.CPUQuota) [[ "$v" =~ ^[0-9]+%$ ]] ;;
+        Service.MemoryHigh|Service.MemoryMax|Service.MemorySwapMax) [[ "$v" =~ ^([0-9]+[KMG]?|infinity)$ ]] ;;
+        Service.OOMScoreAdjust) [[ "$v" =~ ^[0-9]{1,4}$ ]] ;;
+        Service.StandardOutput|Service.StandardError) [[ "$v" =~ ^(journal|null)$ ]] ;;
+        Service.SyslogIdentifier) [[ "$v" =~ ^remlab-[a-z-]+$ ]] ;;
+        Service.UMask) [[ "$v" =~ ^00[0-7]7$ ]] ;;
+        Service.PrivateDevices) [ "$v" = yes ] ;;
+        Service.SystemCallArchitectures) [ "$v" = native ] ;;
+        Service.RestrictAddressFamilies) [ "$v" = "AF_UNIX AF_INET AF_INET6" ] ;;
+        Install.WantedBy) [ "$v" = multi-user.target ] ;;
+        *) return 1 ;;
+      esac ;;
+    remlab-tour-photos.timer)
+      case "$k" in
+        Unit.Description) [[ "$v" != *[\`\$\\%]* ]] && [ -n "$v" ] ;;
+        Timer.OnBootSec|Timer.OnUnitInactiveSec|Timer.OnUnitActiveSec|Timer.AccuracySec|Timer.RandomizedDelaySec) [[ "$v" =~ ^[0-9]+(s|min|h)?$ ]] ;;
+        Timer.OnCalendar) [[ "$v" =~ ^[A-Za-z0-9\ :*,./-]+$ ]] ;;
+        Timer.Persistent) [[ "$v" =~ ^(yes|no)$ ]] ;;
+        Timer.Unit) [ "$v" = remlab-tour-photos.service ] ;;
+        Install.WantedBy) [ "$v" = timers.target ] ;;
+        *) return 1 ;;
+      esac ;;
+    *) return 1 ;;
+  esac
+}
+
+unit_template_check() {   # unit_template_check <юнит> <файл>
+  local u="$1" f="$2" line sect="" key val
+  local -A cnt=()
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in ""|"#"*) continue ;; esac
+    [[ "$line" != *\\ ]] || fail "$u: перенос строки «\\» не допускается шаблоном"
+    [[ ! "$line" =~ ^[[:space:]]|[[:space:]]$ ]] || fail "$u: пробел в начале или в конце строки не допускается: «$line»"
+    if [[ "$line" =~ ^\[([A-Za-z]+)\]$ ]]; then
+      sect="${BASH_REMATCH[1]}"
+      case "$sect" in Unit|Service|Install|Timer) ;; *) fail "$u: секция [$sect] не из шаблона" ;; esac
+      continue
+    fi
+    [[ "$line" == *=* ]] || fail "$u: строка не вида ключ=значение: «$line»"
+    [ -n "$sect" ] || fail "$u: ключ вне секции: «$line»"
+    key="${line%%=*}"; val="${line#*=}"
+    unit_value_ok "$u" "$sect.$key" "$val" || fail "$u: ключ [$sect] $key= или его значение «$val» не из разрешительного шаблона (лишний ключ — отказ)"
+    cnt["$sect.$key"]=$(( ${cnt["$sect.$key"]:-0} + 1 ))
+    if [ "${cnt["$sect.$key"]}" -gt 1 ] && [ "$sect.$key" != Service.Environment ]; then fail "$u: ключ [$sect] $key= повторяется"; fi
+  done < "$f"
+}
+
+# ---------- граница доверия релиза: сам релиз и ВСЕ его родители — root:root, без записи для группы и прочих ----------
+verify_release_trust() {   # verify_release_trust <папка релиза>
+  local dir="$1" p stop real
+  real="$(readlink -f "$dir")"; [ -n "$real" ] && [ -d "$real" ] || fail "нет папки релиза $dir"
+  stop="$(readlink -f "${FIX_ROOT:-/}")"
+  [ -z "$(find "$real" ! -type f ! -type d -print -quit)" ] || fail "в релизе есть ссылка или не обычный файл: $(find "$real" ! -type f ! -type d -print -quit)"
+  [ -z "$(find "$real" \( ! -user "$OWN_U" -o ! -group "$OWN_G" -o -perm /022 \) -print -quit)" ] \
+    || fail "релиз не root:root без записи у группы и прочих (нельзя доверять подписанному, но подменяемому): $(find "$real" \( ! -user "$OWN_U" -o ! -group "$OWN_G" -o -perm /022 \) -print -quit)"
+  p="$real"
+  while :; do
+    [ -z "$(find "$p" -maxdepth 0 \( ! -user "$OWN_U" -o ! -group "$OWN_G" -o -perm /022 \) -print -quit)" ] \
+      || fail "родитель релиза $p не root:root или доступен на запись группе/прочим"
+    { [ "$p" = "$stop" ] || [ "$p" = / ]; } && break
+    p="$(dirname "$p")"
+  done
+  for p in "$SIGNERS" "$(dirname "$SIGNERS")"; do
+    [ -z "$(find "$p" -maxdepth 0 \( ! -user "$OWN_U" -o ! -group "$OWN_G" -o -perm /022 \) -print -quit)" ] || fail "$p (ключ владельца) не root:root или доступен на запись группе/прочим"
+  done
 }
 
 # ---------- проверка релиза (без изменений на диске) ----------
 verify_release() {
   local dir="$1" commit
   [ -d "$dir" ] || fail "нет папки релиза $dir"
+  [ -f "$SIGNERS" ] || fail "нет $SIGNERS (ключ владельца)"
+  verify_release_trust "$dir"
   [ -f "$dir/MANIFEST" ] && [ -f "$dir/MANIFEST.sig" ] && [ -d "$dir/tree" ] || fail "в $dir нет MANIFEST, MANIFEST.sig или tree/"
   [ -f "$SIGNERS" ] || fail "нет $SIGNERS (ключ владельца)"
   ssh-keygen -Y verify -f "$SIGNERS" -I owner -n "$NS" -s "$dir/MANIFEST.sig" < "$dir/MANIFEST" >/dev/null 2>&1 || fail "подпись манифеста неверна"
@@ -99,31 +209,20 @@ verify_release() {
   diff <(cd "$dir/tree" && find . -type f -printf '%P\n' | LC_ALL=C sort) <(grep -v '^#' "$dir/MANIFEST" | awk '{print $3}' | LC_ALL=C sort) >/dev/null \
     || fail "файлы дерева и манифеста не совпадают (лишний или пропавший)"
   (cd "$dir/tree" && grep -v '^#' "$dir/MANIFEST" | awk '{print $1"  "$3}' | sha256sum -c --quiet - >/dev/null 2>&1) || fail "sha256 файла не совпал с манифестом"
-  # юниты — фиксированные правила
-  local u f U INTERP ARGS prop v p
+  # юниты — строгий разрешительный шаблон (unit_template_check), затем обязательные свойства
+  local u f U INTERP ARGS KIND KTYPE ENVF prop
   for u in $UNITS; do
     f="$dir/tree/systemd/$u"
     [ -f "$f" ] || fail "в дереве нет systemd/$u"
+    unit_template_check "$u" "$f"
     case "$u" in
       *.service)
         unit_spec "$u"
         grep -qxF "User=$U" "$f" || fail "$u: User= ровно $U"
         for prop in $REQ_PROPS; do grep -qxF "$prop" "$f" || fail "$u: нет обязательного свойства $prop"; done
         grep -qxF "CapabilityBoundingSet=" "$f" || fail "$u: нужно пустое CapabilityBoundingSet="
+        grep -qxF "ReadWritePaths=/var/lib/$U" "$f" || fail "$u: нужно ReadWritePaths=/var/lib/$U"
         [ "$(grep -c '^ExecStart=' "$f")" = 1 ] && grep -qxF "ExecStart=$CUR_LINK/$INTERP $ARGS" "$f" || fail "$u: ExecStart= только ровно «$CUR_LINK/$INTERP $ARGS»"
-        if grep -qE '^(ExecStart[A-Za-z]*|ExecStop[A-Za-z]*|ExecReload)=[-@:!]*\+|^PermissionsStartOnly=|^User=root|^SupplementaryGroups=.*(docker|sudo|root)' "$f"; then
-          fail "$u: запрещённая директива (+, PermissionsStartOnly, root, docker)"
-        fi
-        # запись разрешена ТОЛЬКО в собственную папку службы /var/lib/<пользователь>; любое другое значение (и «..») — отказ
-        while read -r v; do
-          for p in $v; do
-            case "$p" in
-              *..*) fail "$u: ReadWritePaths с «..»" ;;
-              "/var/lib/$U"|"/var/lib/$U"/*) ;;
-              *) fail "$u: ReadWritePaths только внутри /var/lib/$U (получено $p)" ;;
-            esac
-          done
-        done < <(sed -n 's/^ReadWritePaths=//p' "$f")
         ;;
     esac
   done
@@ -175,26 +274,77 @@ c_user() {   # системный пользователь: без входа, �
   [ "$(getent passwd "$1" | cut -d: -f7)" = /usr/sbin/nologin ] && ! id -nG "$1" | grep -qwE "docker|sudo|adm|root"
 }
 c_secret() { local g="$2"; [ -z "$FIX_ROOT" ] || g="$OWN_G"; [ "$(stat -c '%U:%G %a' "$1")" = "$OWN_U:$g 640" ]; }
-c_unit_file() {   # установленный юнит = юнит из проверенного дерева, root 0644
-  [ -f "$UNIT_DIR/$1" ] && cmp -s "$UNIT_DIR/$1" "$REL/tree/systemd/$1" && [ "$(stat -c '%U:%G %a' "$UNIT_DIR/$1")" = "$OWN_U:$OWN_G 644" ]
+c_unit_file() {   # установленный юнит = юнит из ПРОВЕРЕННОЙ СБОРКИ (/opt/remlab-worker/<commit>/systemd), root 0644
+  [ -f "$UNIT_DIR/$1" ] && cmp -s "$UNIT_DIR/$1" "$OPT/$COMMIT/systemd/$1" && [ "$(stat -c '%U:%G %a' "$UNIT_DIR/$1")" = "$OWN_U:$OWN_G 644" ]
 }
-c_old_units_off() {
+userbus_ok() {   # есть ли живая связь с пользовательским systemd директора; нет — это отказ, а не «служб нет»
+  systemctl --machine="$DIRECTOR"@.host --user show -p Version --value >/dev/null 2>&1
+}
+USERBUS_MSG="нет связи с пользовательским systemd директора ($DIRECTOR): состояние его служб неизвестно, это НЕ «служб нет». Запустите менеджер (sudo systemctl start user@\$(id -u $DIRECTOR).service) и запустите установщик снова"
+c_old_units_off() {   # все три прежних юнита обязаны быть masked; любой иной ответ (включая сбой связи) — не успех
+  local out n
+  userbus_ok || return 1
+  out="$(systemctl --machine="$DIRECTOR"@.host --user is-enabled remlab-trial-worker.service remlab-tour-photos.service remlab-tour-photos.timer 2>&1 || true)"
+  n="$(printf '%s\n' "$out" | grep -cE '^masked(-runtime)?$' || true)"
+  [ "$n" = 3 ] && [ "$(printf '%s\n' "$out" | wc -l)" = 3 ]
+}
+c_director_sudo() {   # ответ sudo должен быть распознан: сбой sudo — не «прав нет»
   local out
-  out="$(systemctl --machine="$DIRECTOR"@.host --user is-enabled remlab-trial-worker.service remlab-tour-photos.service remlab-tour-photos.timer 2>/dev/null || true)"
-  ! printf '%s\n' "$out" | grep -qE '^(enabled|linked|alias)'
+  out="$(sudo -l -U "$DIRECTOR" 2>&1 || true)"
+  printf '%s\n' "$out" | grep -qE "may run the following|is not allowed to run sudo" || return 1
+  ! printf '%s\n' "$out" | grep -qE "remlab-|NOPASSWD: *ALL|\(ALL(:ALL)?\) *ALL"
 }
-c_director_sudo() { ! sudo -l -U "$DIRECTOR" 2>/dev/null | grep -qE "remlab-|NOPASSWD: *ALL|\(ALL(:ALL)?\) *ALL"; }
-c_director_groups() { ! id -nG "$DIRECTOR" | grep -qwE "docker|sudo|adm" && ! sudo -u "$DIRECTOR" test -r "$FIX_ROOT/etc/remlab-worker/env"; }
-c_hidepid() { findmnt -no OPTIONS /proc | grep -qE "hidepid=(2|invisible)"; }
+c_director_groups() {   # директор вне docker/sudo/adm и вне групп служб — секреты (root:служба 0640) ему не читаются
+  local g
+  g="$(id -nG "$DIRECTOR")" || return 1
+  [ -n "$g" ] || return 1
+  ! printf '%s\n' "$g" | grep -qwE "docker|sudo|adm|remlab-trial-worker|remlab-photos"
+}
+hidepid_on() { local o; o="$(findmnt -no OPTIONS /proc 2>/dev/null)" || return 1; printf '%s\n' "$o" | grep -qE "(^|,)hidepid=(2|invisible)(,|$)"; }
+c_hidepid() { hidepid_on; }
+require_hidepid() {   # установщик /proc и fstab НЕ меняет: только проверяет; нет — отказ ДО любых изменений
+  hidepid_on || fail "/proc смонтирован без hidepid=2 (или параметры /proc не прочитались). Нужно сначала шаг владельца hidepid (план Г6, шаг 0: копия fstab, проверка совместимости, откат одной строкой), потом установщик. Установка не начата, ничего не изменено"
+}
 
 # службы: фактически загруженные свойства, а не только файл юнита
+timer_check() {   # timer_check <служба> <MainPID службы>: таймер включён и ждёт, последний запуск закончился успехом (вместо живого MainPID между запусками)
+  local svc="$1" spid="$2" t="${1%.service}.timer" tp sp nr nm last
+  tp="$(systemctl show -p LoadState -p ActiveState -p UnitFileState -p Unit -p NextElapseUSecRealtime -p NextElapseUSecMonotonic -p LastTriggerUSec \
+        -p FragmentPath -p DropInPaths -p NeedDaemonReload "$t" 2>/dev/null)" || { bad "$t: systemctl show не ответил"; return; }
+  tget() { printf '%s\n' "$tp" | sed -n "s/^$1=//p" | head -1; }
+  [ "$(tget LoadState)" = loaded ] && ok "$t: загружен" || bad "$t: LoadState=$(tget LoadState)"
+  [ "$(tget ActiveState)" = active ] && ok "$t: таймер active" || bad "$t: ActiveState=$(tget ActiveState) (таймер должен быть active)"
+  [ "$(tget UnitFileState)" = enabled ] && ok "$t: включён (enabled)" || bad "$t: UnitFileState=$(tget UnitFileState)"
+  [ "$(tget Unit)" = "$svc" ] && ok "$t: запускает ровно $svc" || bad "$t: Unit=$(tget Unit) (ожидалось $svc)"
+  [ "$(tget FragmentPath)" = "/etc/systemd/system/$t" ] && ok "$t: юнит из /etc/systemd/system" || bad "$t: FragmentPath=$(tget FragmentPath)"
+  [ -z "$(tget DropInPaths)" ] && ok "$t: нет drop-in файлов" || bad "$t: есть drop-in: $(tget DropInPaths)"
+  [ "$(tget NeedDaemonReload)" = no ] && ok "$t: daemon-reload не требуется" || bad "$t: NeedDaemonReload=$(tget NeedDaemonReload)"
+  nr="$(tget NextElapseUSecRealtime)"; nm="$(tget NextElapseUSecMonotonic)"; last="$(tget LastTriggerUSec)"
+  case "$nr$nm" in
+    ""|n/an/a|n/a0|0n/a|00|0|n/a) [ "${spid:-0}" -gt 0 ] 2>/dev/null && ok "$t: сейчас идёт запуск" || bad "$t: следующий запуск не назначен" ;;
+    *) ok "$t: следующий запуск назначен" ;;
+  esac
+  case "$last" in
+    ""|n/a|0) echo "--   $t: ещё ни разу не срабатывал — результат последнего запуска проверить нечем" ;;
+    *)
+      if [ "${spid:-0}" -gt 0 ] 2>/dev/null; then echo "--   $svc: запуск идёт сейчас; итог предыдущего проверяется после его конца"
+      else
+        sp="$(systemctl show -p Result -p ExecMainStatus "$svc" 2>/dev/null)" || { bad "$svc: systemctl show (последний запуск) не ответил"; return; }
+        [ "$(printf '%s\n' "$sp" | sed -n 's/^Result=//p' | head -1)" = success ] && [ "$(printf '%s\n' "$sp" | sed -n 's/^ExecMainStatus=//p' | head -1)" = 0 ] \
+          && ok "$svc: последний запуск завершился успешно (Result=success, статус 0)" \
+          || bad "$svc: последний запуск не успешен ($(printf '%s' "$sp" | tr '\n' ' '))"
+      fi ;;
+  esac
+}
+
 svc_check() {   # svc_check <юнит> <ustanovka|polnaya>
-  local u="$1" mode="$2" U INTERP ARGS props pid exe want want_path ex prop
+  local u="$1" mode="$2" U INTERP ARGS KIND KTYPE ENVF props pid st exe want want_path ex prop cmd wantcmd
   unit_spec "$u"
-  props="$(systemctl show -p User -p MainPID -p ActiveState -p FragmentPath -p DropInPaths -p NeedDaemonReload -p ExecStart -p SupplementaryGroups \
+  props="$(systemctl show -p LoadState -p User -p MainPID -p ActiveState -p FragmentPath -p DropInPaths -p NeedDaemonReload -p ExecStart -p SupplementaryGroups \
            -p CapabilityBoundingSet -p ReadWritePaths -p NoNewPrivileges -p ProtectSystem -p ProtectHome -p PrivateTmp -p ProtectKernelTunables \
-           -p ProtectKernelModules -p ProtectControlGroups -p RestrictSUIDSGID -p LockPersonality "$u" 2>/dev/null)" || { bad "$u: systemctl show не ответил"; return; }
+           -p ProtectKernelModules -p ProtectControlGroups -p RestrictSUIDSGID -p LockPersonality "$u" 2>/dev/null)" || { bad "$u: systemctl show не ответил (нет связи с systemd — это отказ)"; return; }
   get() { printf '%s\n' "$props" | sed -n "s/^$1=//p" | head -1; }
+  [ "$(get LoadState)" = loaded ] && ok "$u: загружен" || { bad "$u: LoadState=$(get LoadState) (юнит не загружен)"; return; }
   [ "$(get User)" = "$U" ] && ok "$u: User=$U" || bad "$u: User=$(get User) (ожидалось ровно $U)"
   for prop in $REQ_PROPS; do
     [ "$(get "${prop%%=*}")" = "${prop#*=}" ] && ok "$u: $prop" || bad "$u: $prop (загружено: «$(get "${prop%%=*}")»)"
@@ -214,17 +364,31 @@ svc_check() {   # svc_check <юнит> <ustanovka|polnaya>
   else
     bad "$u: ExecStart не тот (ожидалось ровно «$want_path $ARGS»; загружено: $ex)"
   fi
-  pid="$(get MainPID)"
+  pid="$(get MainPID)"; st="$(get ActiveState)"
   if [ "${pid:-0}" -gt 0 ] 2>/dev/null; then
+    # служба работает: ActiveState (у oneshot во время запуска — activating), фактическая командная строка процесса, образ из утверждённой сборки, пользователь
+    case "$KIND:$st" in
+      daemon:active|timer:active|timer:activating) ok "$u: ActiveState=$st, MainPID=$pid" ;;
+      *) bad "$u: MainPID=$pid, но ActiveState=$st" ;;
+    esac
     exe="$(readlink "$PROC/$pid/exe" 2>/dev/null || true)"
     want="$(readlink -f "$OPT")/$COMMIT/$INTERP"
     [ "$exe" = "$want" ] && ok "$u: процесс $pid запущен из утверждённой сборки ($COMMIT)" || bad "$u: процесс $pid запущен из «$exe», ожидалось $want"
+    cmd="$({ tr '\0' ' ' < "$PROC/$pid/cmdline"; } 2>/dev/null | sed 's/ $//' || true)"
+    wantcmd="$want_path $ARGS"
+    [ "$cmd" = "$wantcmd" ] && ok "$u: фактическая командная строка процесса — ровно утверждённая" || bad "$u: командная строка процесса $pid «$cmd» ≠ утверждённой «$wantcmd»"
     [ "$(awk '/^Uid:/{print $2" "$3}' "$PROC/$pid/status" 2>/dev/null)" = "$(id -u "$U") $(id -u "$U")" ] && ok "$u: процесс от пользователя $U" || bad "$u: процесс $pid не от пользователя $U"
-  elif [ "$mode" = polnaya ]; then
-    bad "$u: MainPID=${pid:-?} — служба не запущена (--proverka проверяет работающую)"
   else
-    echo "--   $u: не запущена — проверка процесса после запуска: sudo /usr/local/sbin/remlab-worker-install --proverka"
+    case "$KIND:$mode" in
+      daemon:polnaya) bad "$u: служба не работает (MainPID=${pid:-?}, ActiveState=$st) — --proverka проверяет работающую" ;;
+      daemon:ustanovka)
+        if [ "$st" = failed ] || [ "$st" = active ]; then bad "$u: до запуска ожидалось inactive, получено ActiveState=$st"
+        else echo "--   $u: не запущена (ActiveState=$st) — проверка процесса после запуска: sudo /usr/local/sbin/remlab-worker-install --proverka"; fi ;;
+      timer:polnaya) [ "$st" = failed ] && bad "$u: ActiveState=failed" || ok "$u: между запусками (ActiveState=$st) — проверяю таймер и последний запуск" ;;
+      timer:ustanovka) echo "--   $u: запускается таймером; до включения таймера не проверяется" ;;
+    esac
   fi
+  if [ "$KIND" = timer ] && [ "$mode" = polnaya ]; then timer_check "$u" "${pid:-0}"; fi
 }
 
 proverka() {   # proverka <ustanovka|polnaya>; возвращает 1, если есть хоть один FAIL
@@ -268,21 +432,27 @@ install_tree() {
   ln -sfn "$COMMIT" "$OPT/.current.new" && mv -T "$OPT/.current.new" "$OPT/current"
 }
 
-stop_old_unit() {   # прежний пользовательский юнит директора: отключить и замаскировать; ошибка — стоп с понятным текстом
-  local u="$1" st
+stop_old_unit() {   # прежний пользовательский юнит директора: отключить и замаскировать; ошибка или непонятный ответ systemd — стоп
+  local u="$1" st act
+  userbus_ok || fail "$USERBUS_MSG"
   st="$(systemctl --machine="$DIRECTOR"@.host --user is-enabled "$u" 2>&1 || true)"
   case "$st" in
-    masked*) ;;      # уже замаскирован; работает ли он ещё — проверяется ниже
-    *)
-      case "$st" in
-        enabled*|linked*|alias*|static*)
-          systemctl --machine="$DIRECTOR"@.host --user disable --now "$u" || fail "не удалось отключить прежнюю службу директора $u. Установка остановлена; отключите её вручную (systemctl --user -M $DIRECTOR@ disable --now $u) и запустите установщик снова — он повторяем" ;;
-      esac
+    masked|masked-runtime) ;;      # уже замаскирован; работает ли он ещё — проверяется ниже
+    enabled|enabled-runtime|linked|linked-runtime|alias)
+      systemctl --machine="$DIRECTOR"@.host --user disable --now "$u" || fail "не удалось отключить прежнюю службу директора $u. Установка остановлена; отключите её вручную (systemctl --user -M $DIRECTOR@ disable --now $u) и запустите установщик снова — он повторяем"
       systemctl --machine="$DIRECTOR"@.host --user mask "$u" || fail "не удалось замаскировать прежнюю службу директора $u. Установка остановлена; замаскируйте вручную (systemctl --user -M $DIRECTOR@ mask $u) и запустите установщик снова" ;;
+    disabled|static|indirect|generated|not-found|"Failed to get unit file state for $u: No such file or directory")
+      systemctl --machine="$DIRECTOR"@.host --user mask "$u" || fail "не удалось замаскировать прежнюю службу директора $u. Установка остановлена; замаскируйте вручную (systemctl --user -M $DIRECTOR@ mask $u) и запустите установщик снова" ;;
+    *) fail "непонятный ответ пользовательского systemd директора на is-enabled $u: «$st» — это НЕ «служб нет». Разберите вручную и запустите установщик снова" ;;
   esac
-  if systemctl --machine="$DIRECTOR"@.host --user is-active "$u" >/dev/null 2>&1; then
-    fail "прежняя служба директора $u всё ещё работает — остановите её вручную и запустите установщик снова"
-  fi
+  st="$(systemctl --machine="$DIRECTOR"@.host --user is-enabled "$u" 2>&1 || true)"
+  case "$st" in masked|masked-runtime) ;; *) fail "после mask прежняя служба директора $u не в состоянии masked («$st») — разберите вручную и запустите установщик снова" ;; esac
+  act="$(systemctl --machine="$DIRECTOR"@.host --user is-active "$u" 2>&1 || true)"
+  case "$act" in
+    inactive|failed|unknown) ;;
+    active|activating|reloading|deactivating) fail "прежняя служба директора $u всё ещё работает ($act) — остановите её вручную и запустите установщик снова" ;;
+    *) fail "непонятный ответ пользовательского systemd директора на is-active $u: «$act» — это НЕ «не работает». Разберите вручную и запустите установщик снова" ;;
+  esac
 }
 
 disable_old() {
@@ -291,15 +461,10 @@ disable_old() {
   loginctl disable-linger "$DIRECTOR" || fail "не удалось снять linger у $DIRECTOR (loginctl disable-linger $DIRECTOR) — сделайте вручную и запустите установщик снова"
 }
 
-set_hidepid() {   # /proc с hidepid=2: сразу и в fstab (только если строки proc там ещё нет; иная — владельцу)
-  if ! findmnt -no OPTIONS /proc | grep -qE "hidepid=(2|invisible)"; then
-    mount -o remount,hidepid=2 /proc || fail "не удалось смонтировать /proc с hidepid=2"
-  fi
-  if ! grep -qE '^[^#]*[[:space:]]/proc[[:space:]]' /etc/fstab; then
-    printf 'proc /proc proc defaults,hidepid=2 0 0\n' >> /etc/fstab
-  elif ! grep -E '^[^#]*[[:space:]]/proc[[:space:]]' /etc/fstab | grep -qE "hidepid=(2|invisible)"; then
-    fail "в /etc/fstab есть строка /proc без hidepid=2 — допишите вручную (hidepid=2) и запустите установщик снова"
-  fi
+install_units() {   # юниты — из проверенной копии В СБОРКЕ (verify_installed уже сверил её с манифестом), НЕ из исходного дерева релиза
+  local u
+  for u in $UNITS; do install -o "$OWN_U" -g "$OWN_G" -m 0644 "$OPT/$COMMIT/systemd/$u" "$UNIT_DIR/$u"; done
+  systemctl daemon-reload
 }
 
 finish_install() {   # итоговая проверка: не прошла — ошибка установки, службы не включаются
@@ -328,11 +493,16 @@ if [ "$SUHO" = 1 ]; then
   fi
   note "--suho: будет сделано (ничего не изменено):"
   echo "  пользователи $SVC_W, $SVC_P; $OPT/$COMMIT; ссылка $OPT/current; юниты $UNITS в $UNIT_DIR;"
-  echo "  секреты /etc/remlab-worker/env, /etc/remlab-worker-photos/env (создаются, если нет); /proc с hidepid=2; отключение пользовательских юнитов $DIRECTOR; снятие linger"
+  echo "  секреты /etc/remlab-worker/env, /etc/remlab-worker-photos/env (создаются, если нет); отключение пользовательских юнитов $DIRECTOR; снятие linger"
+  if hidepid_on; then echo "  hidepid=2 на /proc: есть"; else echo "  ВНИМАНИЕ: hidepid=2 на /proc нет — установка откажет до шага владельца hidepid (план Г6, шаг 0)"; fi
   exit 0
 fi
 
 [ "$(id -u)" = 0 ] || fail "нужен root (запускает владелец: sudo /usr/local/sbin/remlab-worker-install)"
+
+note "hidepid (только проверка; /proc и fstab установщик не меняет)"
+require_hidepid
+userbus_ok || fail "$USERBUS_MSG"
 
 note "пользователи"
 for s in "$SVC_W" "$SVC_P"; do
@@ -343,9 +513,8 @@ done
 note "сборка $OPT/$COMMIT"
 install_tree
 
-note "юниты"
-for u in $UNITS; do install -o root -g root -m 0644 "$REL/tree/systemd/$u" "$UNIT_DIR/$u"; done
-systemctl daemon-reload
+note "юниты (из проверенной копии в сборке)"
+install_units
 
 note "секреты (токен создаётся прямо в защищённом файле; на экран — только имя=sha256)"
 make_secret() {   # make_secret <папка> <служба> <переменная> <имя на сервере>
@@ -362,9 +531,6 @@ make_secret() {   # make_secret <папка> <служба> <переменна�
 }
 make_secret /etc/remlab-worker "$SVC_W" TRIAL_WORKER_TOKEN "$(hostname -s)-worker"
 make_secret /etc/remlab-worker-photos "$SVC_P" TRIAL_PHOTO_TOKEN "dev-$(hostname -s)-photos"
-
-note "/proc с hidepid=2"
-set_hidepid
 
 note "прежние службы директора отключаются"
 disable_old
