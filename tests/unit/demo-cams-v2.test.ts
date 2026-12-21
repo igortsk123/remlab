@@ -51,6 +51,7 @@ const FX = {
   hallMain: "tests/fixtures/demo-hall-glavnoe-1221.json",
   livingSofa: "tests/fixtures/demo-living-sofa-u-dveri-1221.json",
   bathTight: "tests/fixtures/demo-bathroom-tesnaya-1221.json",
+  kladovaya: "tests/fixtures/demo-kladovaya-nisha-1221.json",
 };
 // вид 1 в проёме входа: глубина от плоскости двери, сдвиг вдоль неё, взгляд внутрь; `band` — полоса у стены двери (ступень
 // `CAM_V2_BAND`, T-73/5): до `band.side` см от края проёма, глубина `band.depth`
@@ -390,6 +391,26 @@ describe("кадр упирается в мебель", () => {
     expect(m ? Number(m[1]) : 1, p.how).toBeGreaterThanOrEqual(0.3);
     const e = a.camLiveSpot({ name: "C1", x: 3, y: 3, rot: 0, fov: 90 }, w, d);
     expect(e, "угол комнаты: глаз в 25 см от обеих стен").toEqual({ x: 25, y: 25 });
+  });
+  it("кладовая 191×62 см (018, 1,2 м²): вид 1 не в голую стену — сетка глаз×поворот, угол 100–110°, стеллаж в кадре (доля ≥ 0,15, было 0); WARN tiny_room, упора нет", () => {
+    const g = load(FX.kladovaya), a = apiOf(g.room), { w, d } = g.room, l = its(g.variants[0]!);
+    expect(w * d / 1e4, "крошечная: < 2 м²").toBeLessThan(2);
+    const p = a.camPairAll([l], w, d, corners(w, d)), wr = p.warns.join(" "), m = /tiny_room share=([0-9.]+) was=([0-9.]+)/.exec(wr);
+    expect(m, wr).not.toBeNull();
+    expect(Number(m![1]), p.how).toBeGreaterThanOrEqual(0.15);
+    expect(Number(m![2]), "до правки мебели в кадре не было").toBeLessThan(0.05);
+    expect(p.cams[0]!.fov).toBeGreaterThan(90);
+    expect(p.cams[0]!.fov).toBeLessThanOrEqual(110);
+    expect(a.camFrameBlock(p.cams[0]!, l, w, d), "упор в крошечной комнате не считается").toBe(0);
+    const e = a.camLiveSpot({ name: "C1", x: 3, y: 3, rot: 0, fov: 90 }, w, d);
+    expect(e, "угол: глаз в 25 см от стен").toEqual({ x: 25, y: 25 });
+  });
+  it("кладовая вдвое больше (≥ 2 м²) — как раньше: глаз 50 см, угол ≤ 90°, без tiny_room", () => {
+    const g0 = load(FX.kladovaya), big = { ...g0.room, w: g0.room.w * 2, d: g0.room.d * 2 }, ab = apiOf(big);
+    expect(ab.camLiveSpot({ name: "C1", x: 3, y: 3, rot: 0, fov: 90 }, big.w, big.d)).toEqual({ x: 50, y: 50 });
+    const pb = ab.camPairAll([its(g0.variants[0]!)], big.w, big.d, corners(big.w, big.d));
+    expect(pb.warns.join(" ")).not.toContain("tiny_room");
+    expect(Math.max(...pb.cams.map((c) => c.fov))).toBeLessThanOrEqual(90);
   });
   it("не тесная ванная и не ванная: угол ≤ 90°, глаз в 50 см от стены, без WARN wide_fov (спальни, прихожие, гостиные 07.11; ванная 096, увеличенная вдвое)", () => {
     const g0 = load(FX.bathTight), big = { ...g0.room, w: g0.room.w * 2, d: g0.room.d * 2 }, ab = apiOf(big);

@@ -32,6 +32,8 @@ export const LIVE_WALL_CM = 50;
  */
 export const LIVE_WALL_TIGHT_CM = 25;
 export const LIVE_TIGHT_M2 = 6;
+/** Крошечная комната любого вида (кладовая 0,5–1,9 м²; просмотрщик знает её как «гостиную»): глаз тоже в `LIVE_WALL_TIGHT_CM`. Зеркало — `CAM_TINY_M2`. */
+export const LIVE_TINY_M2 = 2;
 
 /** Точка глаза «3D»: внутри комнаты точки (нет такой — ближайшей), не ближе `LIVE_WALL_CM` к стенам; узкая — посередине. */
 export function liveSpot(
@@ -44,7 +46,8 @@ export function liveSpot(
   let room: (typeof rooms)[number] | undefined;
   for (const r of rooms) if (!room || gap(r) < gap(room)) room = r;
   if (!room) return { x: p.x, y: p.y };
-  const wall = room.kind === "bathroom" && (room.w * room.d) / 10_000 < LIVE_TIGHT_M2 ? Math.min(wallCm, LIVE_WALL_TIGHT_CM) : wallCm;
+  const area = (room.w * room.d) / 10_000;
+  const wall = area < LIVE_TINY_M2 || (room.kind === "bathroom" && area < LIVE_TIGHT_M2) ? Math.min(wallCm, LIVE_WALL_TIGHT_CM) : wallCm;
   const fit = (v: number, a: number, len: number): number => {
     const m = Math.min(wall, len / 2);
     return Math.min(Math.max(v, a + m), a + len - m);
