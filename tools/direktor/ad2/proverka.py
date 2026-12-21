@@ -314,41 +314,32 @@ DEKLARACIYA = re.compile(r'^[ \t>*#-]*ПЛАТНОЕ[ \t]*:[ \t]*(\S+)[ \t]*$', 
 
 PRIZNAKI_PLATNOGO = re.compile(r'аренд|машин|долл|деньг|бюджет|бакс|\$|€|£|₽|\b(?:usd|eur|gbp|rub)\b|рубл|руб(?!\w)|евро(?!\w)|оплат|плат[иь]|заплат|платн|salad|салад|clore|клор|vercel|версел|gpu|гпу', re.I)   # слова платного действия (аудит-4 К3)
 
-# аудит-6 п.4: СУММА с валютой в тексте — читаем по классу записей, а не по примерам. Валюта: символ ($ € £ ₽ ¥ ₴ ₸ ₹ ₺), слово (долл., руб., евро, юань, фунт, цент, коп. …), код ISO
-# (USD, CNY … — заглавными; usd/eur/rub/gbp/cny — любым регистром), одинокое «р.» сразу после числа. Число рядом с валютой — ДО неё («5$», «5 000 ₽», «5к руб», «0,5 евро»)
-# или ПОСЛЕ символа/кода («$5», «USD 5», «$2k»); множитель «к/k/тыс/млн» читается. Число, которое прочесть однозначно нельзя («1.000» — тысяча или один?), и валюта БЕЗ числа
-# («пять долларов», «в долларах») — НЕ угадываются: это «без читаемой суммы» = стоп. Деньги считаем Decimal, без float.
+# аудит-7 п.1 (К3, «закрыто по умолчанию»): УВЕРЕННО читаются только простые записи — «N <валюта>» и «<знак>N», с пробелом или без («500USD», «500р.», «$5», «5$», «USD 5»).
+# Валюта, которую читаем уверенно: $ € £ ₽, USD EUR GBP RUB, слова доллар / бакс / рубль / копейка / евро / фунт / цент и «р.». Всё остальное рядом с числом — «непонятная сумма»
+# (стоп): диапазон («2–5»), множитель между числом и валютой или после числа («к», «k», «тыс», «млн», «миллиона»), число, склеенное с буквами, незнакомая валюта (CNY, юань, USDT,
+# ¥ …), число, которое прочесть однозначно нельзя, и валюта БЕЗ числа рядом («пять долларов», «в долларах»). Деньги считаем Decimal, без float.
 _SIMV = '$€£₽¥₴₸₹₺'
 _ISO = 'USD|EUR|GBP|RUB|CNY|JPY|CHF|UAH|KZT|BYN|AUD|CAD|PLN|CZK|SEK|NOK|DKK|TRY|INR|AED|USDT|RMB'
 _CUR_SLOVA = (r'долл\w*|бакс\w*|рубл\w*|руб(?![\w])\.?|копейк\w*|коп(?![\w])\.?|евро(?![\w])|фунт(?:а|ов|ы)?(?![\w])|юан\w*|иен(?:а|ы|у)?(?![\w])|франк(?:а|ов|и)?(?![\w])|'
               r'гривн\w*|грн(?![\w])\.?|тенге(?![\w])|цент(?:а|ов|ы)?(?![\w])|usd|eur|rub|gbp|cny|usdt')
-_CUR = re.compile(r'(?:[' + _SIMV + r'])|(?<![\w])(?:' + _ISO + r')(?![\w])|(?<![\w])(?i:' + _CUR_SLOVA + r')|(?<![\w])(?i:р)(?:\.|(?![\w]))')
+_BEZ_BUKV = r'(?<![^\W\d])'                                       # слева не буква (цифра можно: «500USD», «500р.»)
+_CUR = re.compile(r'(?:[' + _SIMV + r'])|' + _BEZ_BUKV + r'(?:' + _ISO + r')(?![\w])|' + _BEZ_BUKV + r'(?i:' + _CUR_SLOVA + r')|' + _BEZ_BUKV + r'(?i:р)(?:\.|(?![\w]))')
 _NUM = (r'(?<![\d.,])(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d{1,3}(?:[.,\']\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)(?![\d])')
-_MNOZH = r'(?i:тыс\w*\.?|млн\w*\.?|mln|кк|kk|к|k|m)(?![\w])'
-_NUM_PERED = re.compile('(' + _NUM + r')[ \u00a0]{0,2}(' + _MNOZH + r')?[ \u00a0]{0,2}\Z')
-_NUM_POSLE = re.compile(r'\A[ \u00a0]{0,2}(' + _NUM + r')[ \u00a0]{0,2}(' + _MNOZH + r')?')
-_KRATNOST = {'тыс': 1000, 'млн': 1_000_000, 'mln': 1_000_000, 'кк': 1_000_000, 'kk': 1_000_000, 'к': 1000, 'k': 1000, 'm': 1_000_000}
-_ISO_SLOVO = (('долл', 'USD'), ('бакс', 'USD'), ('usdt', 'USDT'), ('usd', 'USD'), ('рубл', 'RUB'), ('руб', 'RUB'), ('rub', 'RUB'), ('копейк', 'RUBc'), ('коп', 'RUBc'),
-              ('евро', 'EUR'), ('eur', 'EUR'), ('фунт', 'GBP'), ('gbp', 'GBP'), ('юан', 'CNY'), ('cny', 'CNY'), ('иен', 'JPY'), ('франк', 'CHF'), ('гривн', 'UAH'),
-              ('грн', 'UAH'), ('тенге', 'KZT'), ('цент', 'USDc'), ('р', 'RUB'))
-_ISO_SIMV = {'$': 'USD', '€': 'EUR', '£': 'GBP', '₽': 'RUB', '¥': 'CNY', '₴': 'UAH', '₸': 'KZT', '₹': 'INR', '₺': 'TRY'}
+_UVERENNO = {'$': 'USD', '€': 'EUR', '£': 'GBP', '₽': 'RUB', 'usd': 'USD', 'eur': 'EUR', 'gbp': 'GBP', 'rub': 'RUB', 'долл': 'USD', 'бакс': 'USD', 'рубл': 'RUB', 'руб': 'RUB',
+             'копейк': 'RUBc', 'коп': 'RUBc', 'евро': 'EUR', 'фунт': 'GBP', 'цент': 'USDc', 'р': 'RUB'}
+_MNOZH_SLOVO = re.compile(r'(?i:тыс\w*|тыщ\w*|млн\w*|млрд\w*|мил\w*|лям\w*|штук\w*|k|к|m|м|кк|kk|mln)')
+_DIAPAZON = '-–—−~'
 
 
 def _valyuta_iso(slovo):
-    if slovo in _ISO_SIMV:
-        return _ISO_SIMV[slovo]
-    if slovo.isupper() and slovo.isascii():
-        return slovo
+    """Валюта записи → ISO (+ «c» у центов и копеек) | None, если читать её уверенно нельзя (CNY, юань, ¥ …)."""
     low = slovo.lower().rstrip('.')
-    for k, iso in _ISO_SLOVO:
-        if low.startswith(k):
-            return iso
+    if low in _UVERENNO:
+        return _UVERENNO[low]
+    for k in sorted(_UVERENNO, key=len, reverse=True):
+        if not k.isascii() and len(k) > 1 and low.startswith(k):
+            return _UVERENNO[k]
     return None
-
-
-def _kratnost(mn):
-    low = mn.lower()
-    return next(_KRATNOST[k] for k in sorted(_KRATNOST, key=len, reverse=True) if low.startswith(k))
 
 
 def _chislo(tekst):
@@ -375,32 +366,68 @@ def _chislo(tekst):
     return Decimal(celoe + '.' + drob)
 
 
+def _diapazon_posle(tekst, i):
+    """После позиции i (с пробелами) идёт тире и цифра — диапазон («2–5»)."""
+    return bool(re.match(r'[ \u00a0]{0,2}[' + _DIAPAZON + r'][ \u00a0]{0,2}\d', tekst[i:i + 8]))
+
+
+def _chislo_pered(tekst, i):
+    """Число прямо перед позицией i (до двух пробелов). → None (числа рядом нет) | 'ploho' (число есть, но читать его уверенно нельзя) | Decimal."""
+    pered = tekst[max(0, i - 40):i]
+    b = pered.rstrip(' \u00a0')
+    if len(pered) - len(b) > 2:
+        return None
+    m = re.search('(' + _NUM + r')\Z', b)
+    if not m:
+        return None
+    nach = len(b) - len(m.group(1))
+    levee = b[:nach]
+    if levee[-1:].isalpha() or levee[-1:] == '_':                          # «k5 USD», «x500USD» — число склеено со словом
+        return 'ploho'
+    l2 = levee.rstrip(' \u00a0')
+    if len(levee) - len(l2) <= 1 and l2[-1:] in _DIAPAZON and l2[:-1].rstrip(' \u00a0')[-1:].isdigit():      # «2–5 $»
+        return 'ploho'
+    n = _chislo(m.group(1))
+    return 'ploho' if n is None else n
+
+
+def _chislo_posle(tekst, i):
+    """Число прямо после позиции i (до двух пробелов). → None | 'ploho' (диапазон, множитель, склеено с буквами, неоднозначное число) | Decimal."""
+    posle = tekst[i:i + 60]
+    m = re.match(r'[ \u00a0]{0,2}(' + _NUM + ')', posle)
+    if not m:
+        return None
+    kon = m.end()
+    sled = posle[kon:]
+    if sled[:1].isalpha() or sled[:1] == '_':                              # «$2k», «$2abc»
+        return 'ploho'
+    s2 = sled.lstrip(' \u00a0')
+    if s2[:1] in _DIAPAZON and s2[:1] != '' and s2[1:].lstrip(' \u00a0')[:1].isdigit():
+        return 'ploho'
+    w = re.match(r'\w+', s2)
+    if w and _MNOZH_SLOVO.fullmatch(w.group(0)):                              # «$2 миллиона», «$2 к»
+        return 'ploho'
+    n = _chislo(m.group(1))
+    return 'ploho' if n is None else n
+
+
 def summy_v_tekste(tekst):
-    """Все суммы с валютой в тексте → ([(валюта ISO, сумма в минимальных единицах — центы/копейки, округление вверх)], число упоминаний валюты БЕЗ однозначно читаемой суммы).
-    «500 руб.» → ('RUB', 50000); «$2k» → ('USD', 200000); «1.000» рядом с валютой и «пять долларов» → в счётчик «без суммы»."""
+    """Все суммы с валютой в тексте → ([(валюта ISO, сумма в минимальных единицах — центы/копейки, округление вверх)], число упоминаний валюты и чисел БЕЗ уверенного чтения).
+    «500 руб.» → ('RUB', 50000); «500USD» → ('USD', 50000); «$2k», «$2–5», «5к руб», «500 CNY», «пять долларов» → в счётчик «без суммы» (стоп)."""
     nashli, bez = [], 0
     for m in _CUR.finditer(tekst):
-        slovo = m.group(0)
-        iso = _valyuta_iso(slovo)
-        pered = _NUM_PERED.search(tekst[max(0, m.start() - 40):m.start()])
-        posle = None if (slovo.lower().rstrip('.') not in _ISO_SIMV and not slovo.isupper() and slovo.lower() not in ('usd', 'eur', 'rub', 'gbp', 'cny', 'usdt')) \
-            else _NUM_POSLE.match(tekst[m.end():m.end() + 40])
-        if slovo.lower().rstrip('.') == 'р' and not pered:               # одинокое «р» не около числа — не деньги
+        tok = m.group(0)
+        iso = _valyuta_iso(tok)
+        pered = _chislo_pered(tekst, m.start())
+        prefiks = tok in _SIMV or (tok.isascii() and tok.upper() in _ISO.split('|'))
+        if pered is None and tok.lower().rstrip('.') == 'р':             # одинокое «р» не около числа — не деньги
             continue
-        naideno = [x for x in (pered, posle) if x]
-        if not naideno or iso is None:
+        chislo = pered if pered is not None else (_chislo_posle(tekst, m.end()) if prefiks else None)
+        if chislo is None or chislo == 'ploho' or iso is None or _diapazon_posle(tekst, m.end()):
             bez += 1
             continue
-        for x in naideno:
-            n = _chislo(x.group(1))
-            if n is None:
-                bez += 1
-                continue
-            mn = x.group(2)
-            if mn:
-                n *= _kratnost(mn)
-            minor = n if iso.endswith('c') else n * 100
-            nashli.append((iso.rstrip('c') if iso in ('USDc', 'RUBc') else iso, int(minor.to_integral_value(rounding=ROUND_CEILING))))
+        minor = chislo if iso.endswith('c') else chislo * 100
+        nashli.append((iso[:3], int(minor.to_integral_value(rounding=ROUND_CEILING))))
     return nashli, bez
 
 

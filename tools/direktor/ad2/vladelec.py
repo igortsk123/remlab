@@ -134,6 +134,8 @@ def _zapisat(c, msg, tip, provajder, *, summa=None, valyuta=None, cel=None, srok
         z = c.execute("SELECT details FROM history WHERE kind=? AND subject=?", (KIND, zamenyaet)).fetchone()
         if z:                                                        # события может ещё не быть (дозапись шла в обратном порядке): тогда — на проверку
             _zamena_ok(json.loads(z[0]) | dict(klyuch=zamenyaet), dict(tip=tip, provajder=provajder, cel=cel, msg=msg), pri_zapisi=True)
+    if msg and otpechatok is None:                                    # аудит-7 п.2: любое событие по слову хранит отпечаток слова на момент записи (без него разрешение недействительно)
+        otpechatok = otpechatok_inbox(c, msg)
     k = _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik, na_moment, posle_arkhiva, otpechatok)
     det = dict(msg=msg, tip=tip, provajder=provajder, summa=summa, valyuta=valyuta, cel=cel, srok=srok, zamenyaet=zamenyaet,
                na_moment=na_moment, osnovanie=osnovanie)
@@ -211,16 +213,18 @@ def sobytiya(c):
         else:
             nov = bool(_est_slovo(c, bot, chat, mid, max(rev, po_slovu.get(_klyuch_pokrytiya(e, cel_po_klyuchu, bot, chat, mid), 0))))    # есть редакция новее без своего решения
             mertvo = bool(gr and e['tip'] == 'razreshenie' and not (seq > gr[1] and (rid > gr[0] or e.get('posle_arkhiva'))))
-            if e.get('otpechatok'):                                   # аудит-6 п.2: слово получило расшифровку (или иначе изменилось) ПОСЛЕ записи решения — решение к нему не относится
+            if 'otpechatok' in e:                                     # аудит-6 п.2: слово получило расшифровку (или иначе изменилось) ПОСЛЕ записи решения — решение к нему не относится
                 import proverka
                 stroki_j = proverka.stroki_zhurnalov(c) if stroki_j is None else stroki_j
                 tek = c.execute('SELECT body_ref FROM inbox WHERE id=?', (e['msg'],)).fetchone()
                 otp_ustarel = not tek or e['otpechatok'] != proverka.otpechatok_slova(c, tek[0], stroki_j, e['msg'])
+            elif e['tip'] == 'razreshenie':                           # аудит-7 п.2: разрешение прежнего формата (без отпечатка слова) недействительно, пока его не внесли заново по слову
+                otp_ustarel = True
             vr = vremena.get((bot, chat, str(mid)), {})                   # аудит-6 п.3: внутри слова порядок — по номеру редакции: время не раньше времени прежних редакций
             t = max([x for r_, x in vr.items() if r_ <= rev] + [vremya(rec, 'время слова')])
         out.append(dict(e, klyuch=k, seq=seq, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, t=t or vremya(rec, 'время слова'), perepisano=nov or otp_ustarel, rowid=rid,
                         arkhiv_mertvo=mertvo, otp_ustarel=otp_ustarel, protivorechie=(bot, chat, str(mid)) in protiv))
-    svezhie = {(e['msg'], e['tip'], e['provajder'], e['cel']) for e in out if e.get('otpechatok') and not e['otp_ustarel']}
+    svezhie = {(e['msg'], e['tip'], e['provajder'], e['cel']) for e in out if 'otpechatok' in e and not e['otp_ustarel']}
     out = [e for e in out if not (e['otp_ustarel'] and (e['msg'], e['tip'], e['provajder'], e['cel']) in svezhie)]    # то же решение внесено заново по слову с расшифровкой — прежняя запись заменена
     out.sort(key=lambda e: (e['t'], e['bot'], e['mid'], e['rev'], TIPY.index(e['tip']), e['cel'] or '', e['klyuch']))   # не по порядку записи: итог от него не зависит
     return out
@@ -240,7 +244,7 @@ def protivorechiya_redakcij(c):
     out = set()
     for k, vr in _vremena_redakcij(c).items():
         lst = [vr[r_] for r_ in sorted(vr)]
-        if any(b < a for a, b in zip(lst, lst[1:])) or any(lst[i] > lst[j] for i in range(len(lst)) for j in range(i + 1, len(lst))):
+        if any(b < a for a, b in zip(lst, lst[1:])):
             out.add(k)
     return out
 
@@ -265,7 +269,8 @@ def sostoyanie(c, na=None, provajder=None):
     for e in vse:
         p = P(e)
         if e['perepisano']:
-            p['proverit'].append(dict(sobytie=e['klyuch'], prichina='слово владельца переписано или получило расшифровку после записи события — перечитать и подтвердить' if e['otp_ustarel']
+            p['proverit'].append(dict(sobytie=e['klyuch'], prichina='слово владельца переписано или получило расшифровку после записи события — перечитать и подтвердить' if e['otp_ustarel'] and 'otpechatok' in e
+                                      else 'разрешение записано в прежнем формате (без отпечатка слова) — внести заново по слову с отпечатком' if e['otp_ustarel']
                                       else 'слово владельца переписано после записи события — перечитать и подтвердить'))
         if e['protivorechie']:
             p['proverit'].append(dict(sobytie=e['klyuch'], prichina='номер редакции слова и его время противоречат (новая редакция датирована раньше прежней) — какая правда, неизвестно'))
