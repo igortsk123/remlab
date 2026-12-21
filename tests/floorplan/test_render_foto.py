@@ -26,6 +26,9 @@ DATA = {
         {'id': 'opus-other-1', 'room_id': 'other-1', 'items': []},
     ],
 }
+PARA = [{'name': 'C1', 'x': 100, 'y': 100, 'rot': 0, 'fov': 60}, {'name': 'C2', 'x': 200, 'y': 100, 'rot': 90, 'fov': 60}]
+for _v in DATA['variants']:       # как у сотни и перевыпуска: пара ракурсов в данных есть (Z87)
+    _v['cams'] = copy.deepcopy(PARA)
 
 
 def test_prepare_photo_ok_tolko_obstavlennym():
@@ -202,3 +205,76 @@ def test_posle_rasstanovki_vkl_v_pravilah_i_net_vtorogo_puti():
     assert int(RULES['posle_rasstanovki']) == 1 and int(RF.DEFAULTS['enabled']) == 1
     src = (ROOT / 'tools' / 'floorplan' / 'etazhi' / 'render_foto.py').read_text(encoding='utf-8')
     assert src.count('RT.publish(') == 0 and src.count('rt.publish(') == 1      # заказ кадров ставит только zakaz_kadrov
+
+
+# ── Z87 (21.12, тур eULbxMEy): версия с расстановки воркера /try без ракурсов — снимок отказывал по всем комнатам, машину включали зря ──
+BEZ = {'apartment_rooms': [{'id': 'living'}, {'id': 'hall-1'}],
+       'variants': [{'id': 'opus-living', 'room_id': 'living', 'items': [{'role': 'диван', 'sku': {'sid': 's1'}}]},
+                    {'id': 'opus-hall-1', 'room_id': 'hall-1', 'items': [{'role': 'шкаф', 'sku': {'pid': 'p1:x'}}]},
+                    {'id': 'opus-pusto', 'room_id': 'other-1', 'items': []}]}
+
+
+def _cams_fn(calls, fail=False):
+    def fn(root, path, jobs, budget):
+        calls.append((jobs, budget))
+        if fail:
+            raise RuntimeError('node не нашёлся')
+        d = json.load(open(path, encoding='utf-8'))
+        for v in d['variants']:
+            if v.get('items'):
+                v.update({'cams': copy.deepcopy(PARA), 'cam_level': 1})
+        json.dump(d, open(path, 'w', encoding='utf-8'))
+        return 'ракурсы окна в данных: вариантов 2 из 3'
+    return fn
+
+
+def test_dopisat_rakursy_pary_uzhe_est_nichego_ne_schitaet():
+    calls = []
+    got, left = RF.dopisat_rakursy(DATA, cams_fn=_cams_fn(calls, fail=True), log=lambda *a: None)
+    assert got is DATA and left == 0 and calls == []            # сотня / перевыпуск: данные те же, расчёт не зовут
+
+
+def test_dopisat_rakursy_dopisyvaet_variantam_s_predmetami_ishodnik_cel():
+    calls, log = [], []
+    src = copy.deepcopy(BEZ)
+    got, left = RF.dopisat_rakursy(src, cams_fn=_cams_fn(calls), log=log.append)
+    assert left == 0 and len(calls) == 1
+    assert [len(v.get('cams') or []) for v in got['variants']] == [2, 2, 0]       # у пустой комнаты пары нет и не нужна
+    assert src == BEZ and any('ракурсы окна' in x for x in log)                  # исходные данные не тронуты, строка расчёта в журнале
+
+
+def test_dopisat_rakursy_sboj_ne_valit_zakaz_a_viden_v_zhurnale():
+    log = []
+    got, left = RF.dopisat_rakursy(copy.deepcopy(BEZ), cams_fn=_cams_fn([], fail=True), log=log.append)
+    assert left == 2 and any('не досчитаны' in x and 'node' in x for x in log)
+
+
+def test_kontrakt_snimka_pare_beretsya_iz_varianta():
+    """Корень Z87: `eligible_snaps` на данных воркера — 0 снимков (bad_cams). Настоящая проверка на данных тура eULbxMEy — вручную (отчёт Z87): здесь — контракт снимка читает `cams` варианта."""
+    src = (ROOT / 'tools' / 'scout' / 'render_snapshot.py').read_text(encoding='utf-8')
+    assert "base.get('cams')" in src and 'bad_cams' in src            # снимок берёт пару из варианта и без неё отказывает: поэтому пара нужна до заказа
+
+
+def test_zakaz_kadrov_bez_rakursov_mashinu_ne_budit_stroka_v_zhurnale(monkeypatch):
+    log, rt = [], _RT()
+    monkeypatch.setattr(RF, 'dopisat_rakursy', lambda d, log=print, **k: (d, 2))
+    assert RF.zakaz_kadrov('J' * 22, copy.deepcopy(BEZ), rt, 'py', RULES, log=log.append) == 0
+    assert rt.calls == [] and any('автофото не заказано: нет ракурсов' in x for x in log)
+
+
+def test_zakaz_kadrov_dopisal_rakursy_zakaz_ushel_s_paroj(monkeypatch):
+    import types
+    rt = _RT()
+    calls = []
+    fake = types.ModuleType('cams_par')
+    fake.cams = _cams_fn(calls)
+    monkeypatch.setitem(sys.modules, 'cams_par', fake)              # расчёт ракурсов — подмена модуля (без node)
+    n = RF.zakaz_kadrov('J' * 22, copy.deepcopy(BEZ), rt, 'py', RULES, log=lambda *a: None)
+    assert n == 2 and [c[0] for c in rt.calls] == ['begin', 'publish'] and len(calls) == 1
+    assert [len(v.get('cams') or []) for v in rt.calls[1][3]['variants']] == [2, 2, 0]    # служба кадров получила данные с парой
+
+
+def test_zakaz_kadrov_rakursy_do_vklyucheniya_mashiny():
+    src = (ROOT / 'tools' / 'floorplan' / 'etazhi' / 'render_foto.py').read_text(encoding='utf-8')
+    body = src[src.index('def zakaz_kadrov'):]
+    assert body.index('dopisat_rakursy(') < body.index('rt.begin(')                          # сперва пара, потом машина

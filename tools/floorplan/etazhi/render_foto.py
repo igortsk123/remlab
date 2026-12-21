@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,6 +60,36 @@ def prepare(data: dict, r: dict) -> tuple:
                     if isinstance(x, str) and x.startswith(old):
                         sku[k] = new + x[len(old):]
     return data, have
+
+
+CAMS_BUDGET_S = 90.0       # срок досчёта ракурсов перед заказом фото (7 вариантов — около 6 с, `cams_par`)
+
+
+def dopisat_rakursy(data: dict, log=print, budget_s: float = CAMS_BUDGET_S, jobs: int = 2, cams_fn=None) -> tuple:
+    """Z87 (21.12, тур eULbxMEy): снимок кадра (`render_snapshot.canonicalize`) не принимает вариант без пары ракурсов C1/C2 (`bad_cams`), а версия, что воркер /try кладёт в
+    спул, их не имеет: сборка отдаёт ракурсам срок стадии, которого после мебели нет («на ракурсы не осталось срока стадии (0 с)»). Все 5 комнат тура отказались, кадры не
+    встали в очередь, машина включилась зря. Здесь ракурсы досчитываются тем же `cams_par.cams` (то же, что у витрины и перевыпуска) для вариантов с предметами без пары.
+    → (данные, сколько вариантов с предметами без пары осталось). Пара уже есть (сотня, перевыпуск) — данные те же, ничего не считается. Сбой — строка в журнал, не исключение."""
+    need = [v for v in data.get('variants') or [] if v.get('items') and not v.get('cams')]
+    if not need:
+        return data, 0
+    try:
+        if cams_fn is None:
+            sc = os.path.join(REPO, 'tools', 'scout')
+            if sc not in sys.path:
+                sys.path.append(sc)
+            import cams_par
+            cams_fn = cams_par.cams
+        with tempfile.TemporaryDirectory(prefix='foto-cams-', dir=os.environ.get('TMPDIR') or None) as tmp:
+            path = os.path.join(tmp, 'data.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
+            log('  ' + str(cams_fn(REPO, path, jobs, budget_s)))
+            with open(path, encoding='utf-8') as f:
+                data = json.load(f)
+    except Exception as e:  # noqa: BLE001 — досчёт не роняет заказ: без пары снимок сам откажет, и это будет видно строкой
+        log(f'  ракурсы для фото не досчитаны: {e!r}')
+    return data, sum(1 for v in data.get('variants') or [] if v.get('items') and not v.get('cams'))
 
 
 def frames_of(data: dict, name: str, log=print) -> tuple:
@@ -150,6 +181,10 @@ def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, l
         return 0
     prep, have = prepare(data, r)
     if not have:
+        return 0
+    prep, bez = dopisat_rakursy(prep, log)                 # до включения машины: без пары снимок не принят — машину не греем зря
+    if bez and not any(v.get('items') and v.get('cams') for v in prep.get('variants') or []):      # ни у одного — заказывать нечего; у части — остальные снимок отсеет сам, строкой
+        log(f'{jid}: автофото не заказано: нет ракурсов у {bez} вариантов с предметами (снимок кадра без пары C1/C2 не принимается)')
         return 0
     rt.begin(jid, python, log)
     if not rt.publish(jid, json.dumps(prep, ensure_ascii=False).encode('utf-8'), 'etazhi', log):

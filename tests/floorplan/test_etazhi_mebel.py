@@ -119,6 +119,8 @@ def test_furnish_off_empty_confirm_no_match(prod, mk, tmp_path):
 _S_PREDMETAMI = {'apartment_rooms': [{'id': 'living'}, {'id': 'bedroom-1'}],
                  'variants': [{'id': 'opus-living', 'room_id': 'living', 'items': [{'role': 'диван', 'sku': {'sid': 's1'}}]},
                               {'id': 'opus-bedroom-1', 'room_id': 'bedroom-1', 'items': []}]}
+for _v in _S_PREDMETAMI['variants']:       # пара ракурсов в данных (Z87): без неё заказ фото не уходит
+    _v['cams'] = [{'name': 'C1'}, {'name': 'C2'}]
 
 
 def test_rasstavil_zakaz_kadrov_est_vo_vseh_vetkah(prod, mk, tur, monkeypatch):
