@@ -21,6 +21,6 @@ def test_all_points_present_and_complete():
 
 def test_limits_and_owner_fields():
     r = recipe()
-    assert r['predely'] == {'max_layer_gib': 5.2, 'max_compressed_gib': 28}
+    assert r['predely'] == {'max_layer_gib': 5.2, 'max_compressed_gib': 33, 'max_file_gib': 10}       # otvet-308 §0 (владелец TG 3944) и §1
     assert r['_sovetnik'].startswith('otvet-')
     assert '_seal' in r

@@ -95,14 +95,14 @@ WF = '''
           python3 tools/ops/image_recipe_check.py \\
             --history h.tsv
           docker push "$IMAGE"
-          python3 -c "import sys; sys.exit(1 if $N/2**30 > 28 else 0)"
+          python3 -c "import sys; sys.exit(1 if $N/2**30 > 33 else 0)"
 '''
 
 
 def test_workflow_rules():
     assert IRC.check_workflow(WF) == []
     broken = {'4.8': ('--label "remlab.recipe=$SEAL" ', ''), '4.2': (' --network none', ''),
-              '4.3': ('--history h.tsv', '--print-seal'), '4.6': ('> 28', '> 35')}
+              '4.3': ('--history h.tsv', '--print-seal'), '4.6': ('> 33', '> 28')}          # жёсткое старое число 28 при пределе 33 — красное (otvet-308 §0)
     for point, (old, new) in broken.items():
         assert [i for i, _ in IRC.check_workflow(WF.replace(old, new))] == [point], point
     late = WF.replace('      - run: python3 tools/ops/image_recipe_check.py --dockerfile D --recipe R --workflow W\n', '')
@@ -116,6 +116,24 @@ def test_layer_sizes():
     assert IRC.check_layer_sizes(ok) == []
     assert [i for i, _ in IRC.check_layer_sizes(f'{6 * gib}\tRUN python3 /app/mv_weights_fetch.py --group 0\n')] == ['4.3']
     assert [i for i, _ in IRC.check_layer_sizes('')] == ['4.3']
+
+
+def test_one_big_file_own_layer():
+    """otvet-308 §1: один неделимый файл — своим слоем с пометкой ODIN_FAJL и ≤ predely.max_file_gib; без пометки — отказ."""
+    gib = 2 ** 30
+    marked = 'RUN ODIN_FAJL=flux-2-klein.safetensors python3 -c "hf_hub_download(\'o/m\', \'flux.safetensors\', revision=\'r\')"'
+    plain = 'RUN python3 -c "hf_hub_download(\'o/m\', \'a.safetensors\', revision=\'r\')"'
+    assert IRC.check_layer_sizes(f'{int(8.8 * gib)}\t{marked}\n', 5.2, 10) == []                 # помеченный 8,8 — годен
+    assert [i for i, _ in IRC.check_layer_sizes(f'{int(10.5 * gib)}\t{marked}\n', 5.2, 10)] == ['4.3']   # помеченный 10,5 — отказ
+    assert [i for i, _ in IRC.check_layer_sizes(f'{int(5.3 * gib)}\t{plain}\n', 5.2, 10)] == ['4.3']     # непомеченный 5,3 — отказ
+    assert [i for i, _ in IRC.check_layer_sizes(f'{int(8.8 * gib)}\t{marked}\n', 5.2)] == ['4.3']        # предела файла нет — как раньше
+
+
+def test_history_uses_recipe_file_limit(tmp_path):
+    gib = 2 ** 30
+    h = tmp_path / 'h.tsv'
+    h.write_text(f'{int(8.8 * gib)}\tRUN ODIN_FAJL=flux.safetensors hf download o/m flux.safetensors --revision r\n', encoding='utf-8')
+    assert IRC.main(['--history', str(h)]) == 0                                                   # max_file_gib 10 — из действующего рецепта
 
 
 def test_hand_edited_recipe_blocks_build(tmp_path, capsys):

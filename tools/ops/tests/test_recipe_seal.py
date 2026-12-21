@@ -44,7 +44,9 @@ def test_seals_with_answer_and_hand_edit_breaks(tmp_path, monkeypatch):
     text = p.read_text(encoding='utf-8')
     assert SEAL.verify_text(text) is True
     assert json.loads(text)['_sovetnik'] == 'otvet-7'
-    assert SEAL.verify_text(text.replace('"max_compressed_gib": 28', '"max_compressed_gib": 40')) is False
+    limit = json.loads(text)['predely']['max_compressed_gib']                     # число — из рецепта, не из теста (otvet-308: 28 → 33)
+    hand = text.replace(f'"max_compressed_gib": {limit}', '"max_compressed_gib": 40')
+    assert hand != text and SEAL.verify_text(hand) is False
 
 
 def test_committed_recipe_is_sealed_and_registered():
@@ -70,6 +72,9 @@ def test_line_names_changed_items_and_old_images(tmp_path, monkeypatch):
         d['predely']['max_compressed_gib'] = limit
         p.write_text(json.dumps(d, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
 
+    d = load()                                                                     # советник поправил Р1 (живой рецепт уже с отпечатками — без правки «пересобрать» нечего)
+    d['punkty'][0]['tekst'] += ' (проба)'
+    p.write_text(json.dumps(d, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
     assert seal(1, 'рецепт годится') == 1                                          # нет строки РЕЦЕПТ
     assert seal(1, 'РЕЦЕПТ: Р99; старые образы: годны') == 1                       # такого пункта нет
     assert seal(1, 'РЕЦЕПТ: Р1; старые образы: пересобрать') == 0

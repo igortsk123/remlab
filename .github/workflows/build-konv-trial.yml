@@ -65,7 +65,8 @@ jobs:
           DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
           COMPRESSED=$(docker manifest inspect "$DIGEST" 2>/dev/null | python3 -c 'import json,sys; m=json.load(sys.stdin); print(sum(l["size"] for l in m.get("layers",[])))' || echo 0)
           GB=$(python3 -c "print(round($COMPRESSED/2**30,2))")
-          if python3 -c "import sys; sys.exit(0 if $GB > 28 else 1)"; then echo "::error::сжатый образ $GB ГБ > 28"; exit 1; fi
+          LIM=$(python3 -c "import json; print(json.load(open('tools/scout/rules/salad-image-recipe.json'))['predely']['max_compressed_gib'])")   # предел — из рецепта (4.6, otvet-308), не числом
+          if python3 -c "import sys; sys.exit(0 if $GB > $LIM else 1)"; then echo "::error::сжатый образ $GB ГБ > $LIM (рецепт)"; exit 1; fi
           {
             echo "### Образ «шаг конвейера на Salad»"
             echo "- digest: \`$DIGEST\`"

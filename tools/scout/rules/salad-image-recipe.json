@@ -1,10 +1,11 @@
 {
  "_about": "РЕЦЕПТ ОБРАЗА ДЛЯ SALAD — машинный, с печатью (владелец TG 5152/5153/5157, «Ok» TG 5159; T-20261212-14). Текст и пункты — ответ советника 299 § 1 и § 4. Руками не править: дополнить или поправить рецепт может только советник — правка и `python3 tools/ops/recipe_seal.py --otvet otvet-NNN`, иначе conveyor_check краснеет. Приёмка директора: правка рецепта = ссылка на ответ советника. proverka — кто ловит: функция tools/ops/image_recipe_check.py, `модуль.функция` драйвера или скрипт tools/ops; пустой список — кодом не проверяется, сверяет директор на приёмке.",
- "_seal": "1d309c9528b33e0685c0de604b24a0ae1f7cc3e7cc7266fa25ee45a2a7aae415",
- "_sovetnik": "otvet-299",
+ "_seal": "d820c68584a22a647993b26a1667cfdcdd7b5ba300ff0c8ca0ef222a50693397",
+ "_sovetnik": "otvet-308",
  "predely": {
   "max_layer_gib": 5.2,
-  "max_compressed_gib": 28
+  "max_compressed_gib": 33,
+  "max_file_gib": 10
  },
  "punkty": [
   {
@@ -39,7 +40,7 @@
   },
   {
    "id": "Р5",
-   "tekst": "Сжатый ≤ 35 ГиБ (Salad), наш гейт 28. Веса считать по du без симлинков.",
+   "tekst": "Сжатый ≤ 35 ГиБ (Salad), наш гейт 33 (владелец TG 3944). Веса считать по du без симлинков.",
    "proverka": [
     "kit_driver.check_image"
    ]
@@ -91,7 +92,7 @@
   },
   {
    "id": "4.3",
-   "tekst": "Веса — слой на файл/группу ≤ 5,2 ГиБ, revision закреплена.",
+   "tekst": "Веса — слой на файл/группу ≤ 5,2 ГиБ, revision закреплена. Один файл больше 5,2 — своим слоем, в слое только он, ≤ predely.max_file_gib, шаг помечен `ODIN_FAJL=<имя>`. Резать веса на куски со сборкой на ноде нельзя.",
    "proverka": [
     "check_weights_revision",
     "check_layer_sizes"
@@ -113,7 +114,7 @@
   },
   {
    "id": "4.6",
-   "tekst": "Сжатый ≤ 28 ГиБ: шаг workflow и отказ драйвера ДО группы.",
+   "tekst": "Сжатый ≤ predely.max_compressed_gib: шаг workflow берёт предел из рецепта, не числом; отказ драйвера ДО группы.",
    "proverka": [
     "check_workflow",
     "kit_driver.check_image"
@@ -133,5 +134,29 @@
     "kit_driver.check_image"
    ]
   }
+ ],
+ "_otpechatki": {
+  "Р1": "b3e78aee4a0eee8f",
+  "Р2": "06b739a85f933324",
+  "Р3": "047d564a791d4e8d",
+  "Р4": "3d1d500578dceb15",
+  "Р5": "e9256a8088b27d78",
+  "Р6": "e4d8f14f8afdca2b",
+  "Р7": "55dad58374d4f702",
+  "Р8": "51d682ba49b589aa",
+  "Р9": "7ac4ed31f451779c",
+  "Р10": "3ac3f1a53a3298b2",
+  "4.1": "de77de2e0a9be33c",
+  "4.2": "7ea2636711ea5b32",
+  "4.3": "59f35bfd932685ec",
+  "4.4": "978e89ee87d5e64f",
+  "4.5": "99501aea1452bfbb",
+  "4.6": "71244a10390c0624",
+  "4.7": "0b4afe9252cc12d6",
+  "4.8": "f9dd1e205dc13b2b",
+  "predely": "1c52fb078bca8e20"
+ },
+ "_godnye": [
+  "1d309c9528b33e0685c0de604b24a0ae1f7cc3e7cc7266fa25ee45a2a7aae415"
  ]
 }

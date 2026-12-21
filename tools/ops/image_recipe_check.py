@@ -236,7 +236,7 @@ def check_wiring_text(text: str) -> list:
     return fails
 
 
-def check_workflow(text: str, max_gib: float = 28) -> list:
+def check_workflow(text: str, max_gib: float = 33) -> list:
     code = _yaml_code(text)
     head, fails = _before_push(code), check_wiring_text(text)
     if not re.search(r'docker\s+run\b[^\n]*--network[ =]none\b', head):
@@ -248,15 +248,27 @@ def check_workflow(text: str, max_gib: float = 28) -> list:
     return fails
 
 
-def check_layer_sizes(history: str, max_gib: float = 5.2) -> list:
+ODIN_FAJL = re.compile(r'\bODIN_FAJL=\S+')
+
+
+def check_layer_sizes(history: str, max_gib: float = 5.2, max_file_gib: float | None = None) -> list:
+    """4.3: слой весов ≤ max_layer_gib. Исключение (otvet-308 §1): один неделимый файл — своим слоем с пометкой `ODIN_FAJL=<имя>` в шаге и не больше
+    predely.max_file_gib. Без пометки или больше max_file_gib — отказ."""
     rows = [x.split('\t', 1) for x in history.splitlines() if '\t' in x]
     if not rows:
         return [('4.3', 'пустая история образа — слои не проверить')]
     fails = []
     for size, by in rows:
-        heavy = network_downloads(by) or FETCH_SCRIPT.search(by) or WEIGHT_URL.search(by) or re.search(r'hf_hub_download|snapshot_download', by)
-        if heavy and round(int(size) / 2 ** 30, 1) > max_gib:      # точность самого рецепта (один знак): файл 5,201 ГиБ не делится
-            fails.append(('4.3', f'слой весов {int(size) / 2 ** 30:.1f} ГиБ больше {max_gib:g}: {by[:80]}'))
+        heavy = network_downloads(by) or FETCH_SCRIPT.search(by) or WEIGHT_URL.search(by) or re.search(r'hf_hub_download|snapshot_download', by) or ODIN_FAJL.search(by)
+        gib = round(int(size) / 2 ** 30, 1)                         # точность самого рецепта (один знак): файл 5,201 ГиБ не делится
+        if not heavy or gib <= max_gib:
+            continue
+        if ODIN_FAJL.search(by) and max_file_gib is not None and gib <= max_file_gib:
+            continue                                               # один файл своим слоем, помечен — годен
+        if ODIN_FAJL.search(by):
+            fails.append(('4.3', f'слой одного файла {int(size) / 2 ** 30:.1f} ГиБ больше {max_file_gib if max_file_gib is not None else max_gib:g} (predely.max_file_gib): {by[:80]}'))
+        else:
+            fails.append(('4.3', f'слой весов {int(size) / 2 ** 30:.1f} ГиБ больше {max_gib:g} (один файл больше — своим слоем с пометкой ODIN_FAJL=<имя>): {by[:80]}'))
     return fails
 
 
@@ -297,7 +309,7 @@ def main(argv=None) -> int:
             fails += check_workflow(fh.read(), limits['max_compressed_gib'])
     if a.history:
         with open(a.history, encoding='utf-8', errors='replace') as fh:
-            fails += check_layer_sizes(fh.read(), limits['max_layer_gib'])
+            fails += check_layer_sizes(fh.read(), limits['max_layer_gib'], limits.get('max_file_gib'))
     if not (a.wiring or a.dockerfile or a.workflow or a.history):
         ap.error('нужен --dockerfile, --workflow, --history, --wiring или --print-seal')
     for point, why in fails:
