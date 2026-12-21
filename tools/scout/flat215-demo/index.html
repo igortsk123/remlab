@@ -3222,7 +3222,8 @@ function trWallMove(rooms,openings,wall,delta,lim,near,outline,snapped){
     const b0=box(P), b1=box(Q);
     if((b1.w<lim.side_min_cm&&b1.w<b0.w)||(b1.d<lim.side_min_cm&&b1.d<b0.d))return {ok:false, reason:'side_min', room:r.id};
     const A1=trContourArea(Q,lim.rect_tol);
-    out.push({id:r.id, contour:Q, bbox:b1, areaM2:A1}); areas.push({id:r.id, before:trContourArea(P,lim.rect_tol), after:A1});
+    // подпись листа — площадь без стен, меньше контура: после тяги она меняется ровно на изменение контура (Z81, 21.12: балкон 1,1 → 6,59 вместо 1,36), как у контуров с сервера
+    out.push({id:r.id, contour:Q, bbox:b1, areaM2:trAreaMoved({areaM2:r.areaM2, contour:P},Q,lim.rect_tol)}); areas.push({id:r.id, before:trContourArea(P,lim.rect_tol), after:A1});
   }
   const moves=[], off=[], after=rooms.map(r=>{const o=out.find(x=>x.id===(r&&r.id)); return o?Object.assign({},r,{contour:o.contour,bbox:o.bbox}):r;});
   if(wall.only){   // «Только эту» в сторону соседа — на него не наезжаем: точки у нового положения стены (вне своей комнаты) не должны попасть в чужую
@@ -3321,7 +3322,7 @@ function trWallEndWall(rooms,piece,endIdx,tol){
     for(let i=0;i<P.length;i++){const a=P[i], b=P[(i+1)%P.length]; if(tredAxis(a,b)!==want)continue;
       if(Math.abs(a[j]-ev)>tol||Math.abs(a[k]-piece.pos)>tol&&Math.abs(b[k]-piece.pos)>tol)continue;
       const L=Math.hypot(b[0]-a[0],b[1]-a[1]); if(!best||L>best.L)best={a:[a[0],a[1]], u:[(b[0]-a[0])/L,(b[1]-a[1])/L], L};}});
-  if(!best)return null; const w=trWallFrom(rooms,best,tol); return w.skew?null:w;
+  if(!best)return null; const w=trWallFrom(rooms,best,tol); return w.skew?null:Object.assign(w,{piece:true});   // кусок: ребро соседа длиннее отрезка (балкон под кухней и гостиной) — уступ на конце отрезка, не едет целиком (Z81, 21.12)
 }
 // проём шириной `w` с центром `c` стоит на ребре контура комнат `rooms` (ближайшее ребро в пределах `near` см) и целиком в его пределах (+1 см)
 function tredFit(rooms,c,w,near){ let best=null;
