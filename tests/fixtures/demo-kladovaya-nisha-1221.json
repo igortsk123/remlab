@@ -1,0 +1,39 @@
+{
+ "_about": "лист 018, кладовая 191×62 см (1,2 м²), стеллаж 120×40: глаз в 50 см от стены смотрел в голую стену (T-20261220-krovat-podushki, 21.12 06:54)",
+ "room": {
+  "w": 191,
+  "d": 62,
+  "openings": [
+   {
+    "kind": "door",
+    "offset_cm": 43,
+    "width_cm": 70,
+    "swing_cm": 70,
+    "hinge": "left",
+    "is_entrance": false,
+    "into": false,
+    "wall": "south"
+   }
+  ],
+  "radiators": [],
+  "kind": "other",
+  "title": "Кладовая"
+ },
+ "variants": [
+  {
+   "id": "opus-other-1",
+   "style": "сканди",
+   "items": [
+    {
+     "role": "стеллаж",
+     "x": 100,
+     "y": 28,
+     "w": 120,
+     "d": 40,
+     "h": 80,
+     "rot": 0
+    }
+   ]
+  }
+ ]
+}
