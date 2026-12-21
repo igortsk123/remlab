@@ -67,7 +67,7 @@ jobs:
           docker run --rm --entrypoint tail "$IMAGE" -3 /opt/BUILD_INFO_PIXAL3D_BW.txt
           df -h /
 
-      - name: ComfyUI образа принимает граф к6 (без сети и видеокарты; веса UltraTex — пустышки имён, их качает нода)
+      - name: Веса графа в образе, целые; ComfyUI образа без сети принимает граф к6 (без видеокарты)
         run: |
           set +e
           docker run --rm --network none -v "$PWD/$CTX:/w:ro" --entrypoint python3 -e PYTHONDONTWRITEBYTECODE=1 "$IMAGE" /w/k6_image_check.py > check.log 2>&1
@@ -91,12 +91,13 @@ jobs:
           DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
           COMPRESSED=$(docker manifest inspect "$DIGEST" 2>/dev/null | python3 -c 'import json,sys; m=json.load(sys.stdin); print(sum(l["size"] for l in m.get("layers",[])))' || echo 0)
           GB=$(python3 -c "print(round($COMPRESSED/2**30,2))")
+          LIM=$(python3 -c "import json; print(json.load(open('tools/scout/rules/salad-image-recipe.json'))['max_compressed_gib'])")
           {
             echo "### Образ конвейера 6 (Pixal3D + Direct3D-V3 + UltraTex)"
             echo "- адрес: \`$IMAGE\`"
             echo "- digest: \`$DIGEST\`"
-            echo "- сжатый размер в реестре: **${GB} ГиБ** (предел рецепта 28 ГиБ)"
+            echo "- сжатый размер в реестре: **${GB} ГиБ** (предел рецепта ${LIM} ГиБ)"
             echo "- коммит: \`${GITHUB_SHA}\`"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "::notice::образ $IMAGE digest $DIGEST сжатый ${GB} ГиБ"
-          python3 -c "import sys; sys.exit(1 if $COMPRESSED <= 0 or $COMPRESSED/2**30 > 28 else 0)" || { echo "::error::размер сжатого образа ${GB} ГиБ: больше 28 (рецепт) или не измерен"; exit 1; }
+          python3 -c "import sys; sys.exit(1 if $COMPRESSED <= 0 or $COMPRESSED/2**30 > $LIM else 0)" || { echo "::error::размер сжатого образа ${GB} ГиБ: больше ${LIM} (рецепт) или не измерен"; exit 1; }

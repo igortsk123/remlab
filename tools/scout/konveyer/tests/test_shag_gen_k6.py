@@ -40,7 +40,7 @@ def test_s_digest_klyuchi_k6_i_summa_grafa_k6(tmp_path, monkeypatch):
     monkeypatch.setattr(G, 'run_paket', fake)
     rez = G6.run_paket([_tovar(tmp_path)], K.Kontekst(papka_progona=str(tmp_path), dop={'gen_image': DIGEST}))
     env = videl['dop']['gen_worker_env']
-    assert env['PIXTEX_SHAPE_FROM'] == 'k6' and env['PIXTEX_K6_FETCH'] == '1' and env['PIXTEX_COMFY_QUANT'] == 'int8' and videl['dop']['gen_image'] == DIGEST
+    assert env['PIXTEX_SHAPE_FROM'] == 'k6' and 'PIXTEX_K6_FETCH' not in env and env['PIXTEX_COMFY_QUANT'] == 'int8' and videl['dop']['gen_image'] == DIGEST
     pravilo = json.load(open(os.path.join(KONV, '..', 'rules', 'put-c-k6.json'), encoding='utf-8'))
     assert rez[NOMER].pasport['gen']['graf_sha'] == pravilo['sha256_kanon']
 
