@@ -8441,7 +8441,7 @@ function camTinyFix(L,W,H,r){
   if(!(A.s>=curA+CAM_TINY_GAIN))return r;
   const dr=(a,b)=>Math.abs(((a-b)%360+540)%360-180), B=all.find(q=>q!==A&&(dr(q.c.rot,A.c.rot)>=60||Math.hypot(q.c.x-A.c.x,q.c.y-A.c.y)>=60))||all[1]||A;
   const r2=camV2Out(L,W,H,A.c,Object.assign({},B.c,{name:'C2'}),{level:r.level,kind:r.intent||'far',
-    how:`${r.how}; крошечная комната: сетка глаз × поворот, вид 1 — доля мебели в кадре ${A.s.toFixed(2)} (было ${curA.toFixed(2)}), вид 2 — ${B.s.toFixed(2)}`});
+    how:`${r.how}; tiny room: eye x rotation grid, view 1 furniture share ${A.s.toFixed(2)} (was ${curA.toFixed(2)}), view 2 ${B.s.toFixed(2)}`});
   r2.relax=r.relax; r2.intent=r.intent; r2.keys=r.keys; r2.heroFront=true;
   r2.warns=(r.warns||[]).filter(w=>!/reason=(frame_blocked|main_low)/.test(w)).concat(`view=pair relax=${r.relax==null?CAM_V2_ANY:r.relax} reason=tiny_room share=${A.s.toFixed(2)} was=${curA.toFixed(2)} fov=${A.c.fov}`);
   return r2;
