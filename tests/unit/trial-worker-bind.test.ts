@@ -62,6 +62,43 @@ describe("именные токены воркера — разбор и про�
     expect(workerBound(req(OLD), "что-угодно", e)).toBeNull();
   });
 
+  it("съёмщик автофото (Z101): с TRIAL_PHOTO_TOKENS ручки photos/* — только его токены, ручки воркера он не открывает, тур (any) — оба; без него — как раньше", () => {
+    const P = "p".repeat(40);
+    const e = env({ TRIAL_PHOTO_TOKENS: `dev-host-photos=${workerTokenHash(P)}`, TRIAL_WORKER_TOKEN: OLD });
+    expect(workerIdent(hdr(P), e, "photos")).toEqual({ auth: "ok", name: "dev-host-photos" });
+    expect(workerIdent(hdr(A), e, "photos").auth).toBe("denied");                        // токен воркера заданий на photos/* — нет
+    expect(workerIdent(hdr(OLD), e, "photos").auth).toBe("denied");                      // общий — нет (и без LEGACY, и с ним ниже)
+    expect(workerIdent(hdr(P), e).auth).toBe("denied");                                  // токен съёмщика на ручках воркера — нет
+    expect(workerIdent(hdr(P), e, "worker").auth).toBe("denied");
+    expect(workerIdent(hdr(A), e, "worker")).toEqual({ auth: "ok", name: "dev-A" });
+    expect(workerIdent(hdr(P), e, "any")).toEqual({ auth: "ok", name: "dev-host-photos" });
+    expect(workerIdent(hdr(A), e, "any")).toEqual({ auth: "ok", name: "dev-A" });
+    expect(workerIdent(hdr("c".repeat(40)), e, "any").auth).toBe("denied");
+    expect(workerIdent(hdr(OLD), { ...e, TRIAL_WORKER_LEGACY: "1" }, "photos").auth).toBe("ok");   // окно перехода — общий токен ещё живой
+    // PHOTO не задан → photos/* принимают токены воркера, как до этой правки
+    const noPhoto = env({ TRIAL_WORKER_TOKEN: OLD });
+    expect(workerIdent(hdr(A), noPhoto, "photos")).toEqual({ auth: "ok", name: "dev-A" });
+    expect(workerIdent(hdr(P), noPhoto, "any").auth).toBe("denied");
+    expect(workerAuth(hdr(P), e, "photos")).toBe("ok");
+    expect(workerAuth(hdr(P), {}, "photos")).toBe("unconfigured");
+    // только съёмщик настроен: ручки воркера закрыты (503), photos и тур — работают
+    const onlyPhoto = { TRIAL_PHOTO_TOKENS: `dev-host-photos=${workerTokenHash(P)}` };
+    expect(workerIdent(hdr(P), onlyPhoto, "worker").auth).toBe("unconfigured");
+    expect(workerIdent(hdr(P), onlyPhoto, "photos").auth).toBe("ok");
+    expect(workerIdent(hdr(P), onlyPhoto, "any").auth).toBe("ok");
+    expect(workerTokens(e, "TRIAL_PHOTO_TOKENS")).toEqual([{ name: "dev-host-photos", hash: workerTokenHash(P) }]);
+  });
+
+  it("workerBound со scope photos: токен съёмщика — только со своим id (PID-id — 403)", async () => {
+    const P = "p".repeat(40);
+    const e = { TRIAL_PHOTO_TOKENS: `dev-host-photos=${workerTokenHash(P)}` };
+    const req = new Request("http://app/x", { method: "POST", headers: { authorization: `Bearer ${P}` } });
+    expect(workerBound(req, "dev-host-photos", e, "photos")).toBeNull();
+    const bad = workerBound(req, "dev-host-4242", e, "photos")!;
+    expect(bad.status).toBe(403);
+    expect(((await bad.json()) as { error: string }).error).toBe("worker_id_mismatch");
+  });
+
   it("настройки режима «один запуск»: включается только «1»; окно 60 с по умолчанию, 5–3600 с", () => {
     expect(workerSingleOn({})).toBe(false);
     expect(workerSingleOn({ TRIAL_WORKER_SINGLE: "true" })).toBe(false);

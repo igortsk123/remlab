@@ -110,6 +110,8 @@ services:
       - TRIAL_WORKER_TOKENS=${TRIAL_WORKER_TOKENS:-}
       - TRIAL_WORKER_LEGACY=${TRIAL_WORKER_LEGACY:-}
       - TRIAL_WORKER_SINGLE=${TRIAL_WORKER_SINGLE:-}
+      # Z101: токены съёмщика автофото `имя=sha256` (ручки photos/*; свой секрет, не токен воркера). Пусто → photos/* принимают токены воркера, как раньше.
+      - TRIAL_PHOTO_TOKENS=${TRIAL_PHOTO_TOKENS:-}
       - TRIAL_OWN_KEY=${TRIAL_OWN_KEY:-}
       - TRIAL_OWN_IPS=${TRIAL_OWN_IPS:-}
       - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-300}

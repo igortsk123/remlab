@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { trialPhotoIn, trialRenderIn, type TrialPhotoIn, type TrialRenderIn } from "@/contracts/trial";
 import { foreignOrigin } from "@/lib/http/origin";
-import { clientIp, guard } from "@/lib/ratelimit/http";
+import { forwardKey, guard } from "@/lib/ratelimit/http";
 import type { PhotoSource } from "@/contracts/trial-photos";
 import { agentOnly, requestGate } from "@/lib/trial/buyer-gate";
 import { fail, parseBody, trialJson, validId } from "@/lib/trial/http";
@@ -34,14 +34,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!validId(id)) return fail(404, "not_found");
   const body = await parseBody(req, photoOrRender, 256 * 1024);
   if (body instanceof Response) return body;
-  const ip = clientIp(req.headers);
+  const ip = forwardKey(req.headers);                  // адрес человека (как было); на русском входе — ключ браузера: сервис кадров считает свой лимит по нему (Z101)
   if ((body as { mode?: unknown }).mode === "render") {
-    const rr = await askRender(id, body as TrialRenderIn, ip === "local" ? "" : ip);
+    const rr = await askRender(id, body as TrialRenderIn, ip);
     if (rr.ok) return trialJson({ ok: true, ...rr.body });
     return trialJson({ ok: false, error: rr.message ?? rr.error, error_en: rr.messageEn, code: rr.error, ...(rr.retryAfter ? { retry_after: rr.retryAfter } : {}) },
       rr.status, rr.retryAfter ? { "Retry-After": String(rr.retryAfter) } : {});
   }
-  const r = await askPhoto(id, body as TrialPhotoIn, ip === "local" ? "" : ip, undefined, undefined, undefined, await sourceOf(req, id));
+  const r = await askPhoto(id, body as TrialPhotoIn, ip, undefined, undefined, undefined, await sourceOf(req, id));
   if (!r.ok) return trialJson({ ok: false, error: r.message ?? r.error, code: r.error }, r.status);
   return trialJson({ ok: true, job: r.job });
 }

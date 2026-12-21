@@ -32,16 +32,24 @@ type ClaimRow = { id: string; job_id: string; bundle_version: number; attempt: n
 type TaskRow = { id: string; room_id: string; variant_id: string; style: string; ord: number; cams: unknown; cams_sig: string; variant_sig: string;
   status: AutoTaskView["status"] };
 
+/** Держит ли `workerId` живую партию (аренда не истекла) — для `TRIAL_WORKER_SINGLE=1`: второй съёмщик того же id получает 409. */
+export async function autoBatchHeld(workerId: string): Promise<boolean> {
+  const r = await rows<{ id: string }>(sql`select id from trial_photo_batches where worker_id = ${workerId} and status = 'leased' and lease_until >= now() limit 1`);
+  return r.length > 0;
+}
+
 /** Следующая партия под аренду или null. Устаревшую (версия тура ушла дальше, тур снят по сроку) закрывает сама и берёт следующую. */
-export async function claimAutoBatch(workerId: string): Promise<AutoBatchClaimed | null> {
+export async function claimAutoBatch(workerId: string, single = false): Promise<AutoBatchClaimed | null> {
   await exhaustAutoBatches();
   for (let guard = 0; guard < 20; guard++) {
     const token = randomToken(24);
+    // single (`TRIAL_WORKER_SINGLE=1`, Z101): пока этот id держит живую партию, вторую не берёт — условие внутри запроса, две заявки разом не пройдут обе
+    const alone = single ? sql`and not exists (select 1 from trial_photo_batches h where h.worker_id = ${workerId} and h.status = 'leased' and h.lease_until >= now())` : sql``;
     const [b] = await rows<ClaimRow>(sql`update trial_photo_batches b set status = 'leased', attempt = b.attempt + 1, lease_token = ${token},
         ${renew()}, worker_id = ${workerId}
       where b.id = (select x.id from trial_photo_batches x join trial_jobs j on j.id = x.job_id
         where ((x.status = 'queued' and x.next_run_at <= now()) or (x.status = 'leased' and x.lease_until < now()))
-          and x.attempt < x.max_attempts and j.status = 'done'
+          and x.attempt < x.max_attempts and j.status = 'done' ${alone}
         order by x.created_at, x.id for update of x skip locked limit 1)
       returning b.id, b.job_id, b.bundle_version, b.attempt, b.lease_token, ${iso(sql`b.lease_until`)} as lease_until,
         (select j.bundle_version from trial_jobs j where j.id = b.job_id) as current,

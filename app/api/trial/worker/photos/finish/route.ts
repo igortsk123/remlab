@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 // Закрыть партию автофото (T-20261112-115 Ф2): незаказанные задачи → failed/abandoned (резерв вернулся), партия → done.
 export async function POST(req: Request): Promise<Response> {
-  const denied = workerGuard(req);
+  const denied = workerGuard(req, "photos");
   if (denied) return denied;
   const body = await parseBody(req, autoFinishIn);
   if (body instanceof Response) return body;

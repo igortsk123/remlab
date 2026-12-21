@@ -7,7 +7,11 @@ import type { PhotoCam } from "@/contracts/trial-photos";
 const tok = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const code = z.string().regex(/^[a-z_]{1,40}$/);
 
-export const autoClaimIn = z.object({ workerId: z.string().regex(/^[A-Za-z0-9_.:-]{1,80}$/) });
+export const autoClaimIn = z.object({
+  workerId: z.string().regex(/^[A-Za-z0-9_.:-]{1,80}$/),
+  /** случайный номер ЭТОГО запуска съёмщика (Z101): при `TRIAL_WORKER_SINGLE=1` обязателен; пока id держит живую партию, второй запуск получает 409. */
+  instance: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+});
 export const autoLeaseIn = z.object({ batchId: tok, leaseToken: tok });
 export type AutoLease = z.infer<typeof autoLeaseIn>;
 

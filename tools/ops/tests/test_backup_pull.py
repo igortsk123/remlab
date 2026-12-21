@@ -143,12 +143,53 @@ def test_vdvoe_menshe_proshlogo_trevoga(st):
     assert r.returncode == 1 and "вдвое меньше прошлого" in plog(st)
 
 
-def test_povtornyj_zapusk_ne_kachaet_zanovo(st):
+def test_povtornyj_zapusk_ne_propuskaet_fajl_molcha(st):
+    """Astra v3.6: существующий файл не пропускается — каждый запуск ходит к серверу ключом: список + сверка (`--checksum`); в журнале «сверен», не «скачан»."""
     dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
     assert run(st).returncode == 0
+    assert plog(st).strip().endswith(" скачан")
     n = len(st.log.read_text().splitlines())
     assert run(st).returncode == 0
-    assert len(st.log.read_text().splitlines()) == n + 1                    # только список, забора нет
+    cmds = st.log.read_text().splitlines()
+    assert len(cmds) == n + 2                                               # список + сверка файла
+    assert cmds[-1].startswith("rsync --server --sender ") and "c" in cmds[-1].split()[3]   # флаги сервера: есть -c (checksum)
+    assert plog(st).strip().splitlines()[-1].endswith(" сверен")
+
+
+def test_podmenyonnyj_lokalnyj_fajl_togo_zhe_razmera_zamenyaetsya_serverny(st):
+    """Копия в каталоге похожа на настоящую (размер и время те же), но содержимое чужое — молчаливый пропуск оставил бы её; сверка берёт серверную."""
+    src = dump(st.root, "db-20261207-033001.sql.gz", b"-- real\n" * 800, 2)
+    st.dst.mkdir()
+    fake = st.dst / src.name
+    good = src.read_bytes()
+    fake.write_bytes(bytes(reversed(good)))                                  # тот же размер, не тот gzip
+    os.utime(fake, (src.stat().st_atime, src.stat().st_mtime))
+    r = run(st)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    assert fake.read_bytes() == good and " сверен" in plog(st)
+
+
+def test_fresh_trebuet_pustoj_katalog_i_kachaet_vsegda(st):
+    """Приёмка Б3: FRESH=1 — в каталоге не должно быть дампов (успех не может быть чужим старым файлом); скачано — «скачан»."""
+    dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
+    st.dst.mkdir()
+    (st.dst / "db-20261206-033001.sql.gz").write_bytes(gzip.compress(b"old"))
+    r = run(st, FRESH="1")
+    assert r.returncode == 1 and "FRESH=1" in plog(st) and "нужен пустой каталог" in plog(st)
+    assert not st.log.exists() and not (st.dst / "db-20261207-033001.sql.gz").exists()   # к серверу даже не ходили
+    (st.dst / "db-20261206-033001.sql.gz").unlink()
+    r = run(st, FRESH="1")
+    assert r.returncode == 0, r.stderr
+    assert (st.dst / "db-20261207-033001.sql.gz").is_file() and plog(st).strip().splitlines()[-1].endswith(" скачан")
+
+
+def test_usechyonnaya_lokalnaya_kopiya_ispravlyaetsya(st):
+    """Усечённая локальная копия не остаётся: сверка берёт серверную целиком (и размер после забора сверяется со списком сервера)."""
+    p = dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
+    st.dst.mkdir()
+    (st.dst / p.name).write_bytes(p.read_bytes()[:-10])                      # локально короче, время иное → rsync --checksum всё равно исправит
+    assert run(st).returncode == 0
+    assert (st.dst / p.name).read_bytes() == p.read_bytes()
 
 
 def test_vosstanovlenie_v_postgres(st):

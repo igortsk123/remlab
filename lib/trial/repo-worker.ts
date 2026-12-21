@@ -8,7 +8,7 @@ import { type TrialClaimedS1, type TrialFailIn, type TrialHeartbeatIn, type Tria
 import { db } from "@/lib/db";
 import { randomToken } from "@/lib/token";
 import { TRIAL_LEASE_SEC } from "@/lib/trial/config";
-import { claimable, iso, jsonOf, notWaiting, rows, terminalSet } from "@/lib/trial/sql";
+import { claimable, iso, jsonOf, notWaiting, rows, terminalSet, workerLeaseHeld } from "@/lib/trial/sql";
 
 const NOW_ISO = iso(sql`now()`);
 export const fence = (f: { id: string; attempt: number; leaseToken: string }) => sql`id = ${f.id} and status = 'running'
@@ -24,14 +24,16 @@ export async function touchWorker(id: string, version?: string, pausedReason?: s
 }
 
 /** Z101, `TRIAL_WORKER_SINGLE=1`: то же «жив», но строка принадлежит ОДНОМУ запуску (`instance`). Другой запуск того же id принимается, только если
- *  прежний молчит дольше `TRIAL_WORKER_INSTANCE_SEC` (60 с; перезапуск после сбоя). Одним оператором — гонки нет. `false` — id занят другим живым запуском.
- *  Нужна колонка `trial_workers.instance` (`db/init/065-trial-workers-instance.sql`); без флага запрос не выполняется. */
+ *  прежний молчит дольше `TRIAL_WORKER_INSTANCE_SEC` (60 с; перезапуск после сбоя) И не держит живую аренду задания/пересборки: при `pool_max = 1`
+ *  долгое задание идёт синхронно, опроса нет, но heartbeat продлевает аренду — молчание тогда не «пропал» (Astra v3.6 § 2, `worker.py:640–649`).
+ *  Умерший запуск теряет аренду сам (за `TRIAL_LEASE_SEC` без heartbeat) — и id освобождается. Условие — в самом запросе, гонки нет.
+ *  `false` — id занят другим живым запуском. Нужна колонка `trial_workers.instance` (`db/init/065-trial-workers-instance.sql`); без флага запрос не выполняется. */
 export async function touchWorkerSingle(id: string, instance: string, version?: string, pausedReason?: string, windowSec = 60): Promise<boolean> {
   const r = await rows<{ id: string }>(sql`insert into trial_workers (id, last_seen, version, paused_reason, instance)
     values (${id}, now(), ${version ?? null}, ${pausedReason ?? null}, ${instance})
     on conflict (id) do update set last_seen = now(), version = excluded.version, paused_reason = excluded.paused_reason, instance = excluded.instance
     where trial_workers.instance is null or trial_workers.instance = excluded.instance
-       or trial_workers.last_seen < now() - make_interval(secs => ${windowSec}::int)
+       or (trial_workers.last_seen < now() - make_interval(secs => ${windowSec}::int) and not ${workerLeaseHeld(sql.raw("trial_workers"))})
     returning id`);
   return r.length > 0;
 }

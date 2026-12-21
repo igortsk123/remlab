@@ -139,5 +139,143 @@ export function workerBindDbTests(c: () => Ctx): void {
       expect((await post(OLD!, { workerId: "dev-A", instance: I1, paused: true })).status).toBe(200);
       expect((await post(OLD!, { workerId: "dev-A", instance: I2, paused: true })).status).toBe(200);
     });
+
+    // Astra v3.6 § 2 («живой воркер теряет исключительность при долгом задании», worker.py:640–649): при pool_max=1 воркер обрабатывает задание
+    // синхронно и НЕ опрашивает — молчит дольше окна, но heartbeat продлевает аренду. Второй запуск не должен занять id, пока аренда жива.
+    describe("долгое задание: молчание воркера — не повод занять его id", () => {
+      const lease = (id: string, sec: number) => c().pg`update trial_jobs set lease_until = now() + make_interval(secs => ${sec}) where id = ${id}`;
+
+      it("первый ведёт задание и молчит > 60 с, аренда продлевается — второй запуск 409 и ничего не уносит; аренда кончилась — id свободен", async () => {
+        try {
+          named();
+          process.env.TRIAL_WORKER_SINGLE = "1";
+          const { id } = await c().seed();
+          const other = await c().seed();                                                                      // второе задание ждёт в очереди
+          const first = await post(TOK_A, { workerId: "dev-A", instance: I1 });
+          expect(((await first.json()) as { job: { id: string } | null }).job?.id).toBe(id);                  // первый взял задание и ушёл в обработку (опроса нет)
+          await age("dev-A", 120);                                                                             // давно молчит: окно 60 с вышло
+          await lease(id, 50);                                                                                 // но heartbeat продлевает аренду
+          const second = await post(TOK_A, { workerId: "dev-A", instance: I2 });
+          expect(second.status).toBe(409);
+          expect(((await second.json()) as { error: string }).error).toBe("worker_instance_conflict");
+          expect((await jobs(other.id))[0]!.status).toBe("queued");                                            // второй чужого задания не взял
+          expect((await c().pg`select instance from trial_workers where id = 'dev-A'`)[0]!.instance).toBe(I1); // строка осталась за первым
+          expect((await post(TOK_A, { workerId: "dev-A", instance: I1, paused: true })).status).toBe(200);     // первый, вернувшись к опросу, свой
+          await age("dev-A", 120);
+          await lease(id, -2);                                                                                 // первый умер: аренда истекла
+          expect((await post(TOK_A, { workerId: "dev-A", instance: I2, paused: true })).status).toBe(200);     // теперь id свободен
+          expect((await post(TOK_A, { workerId: "dev-A", instance: I1, paused: true })).status).toBe(409);     // бывший хозяин — чужой
+        } finally { clean(); }
+      });
+
+      it("задание закончено (аренда снята) и воркер молчит дольше окна — id свободен, держать нечем", async () => {
+        try {
+          named();
+          process.env.TRIAL_WORKER_SINGLE = "1";
+          const { id } = await c().seed();
+          expect((await post(TOK_A, { workerId: "dev-A", instance: I1 })).status).toBe(200);
+          await c().pg`update trial_jobs set status = 'done', lease_until = null where id = ${id}`;
+          await age("dev-A", 120);
+          expect((await post(TOK_A, { workerId: "dev-A", instance: I2, paused: true })).status).toBe(200);
+        } finally { clean(); }
+      });
+
+      it("аренда пересборки держит id так же, как аренда задания; чужое id аренда не держит", async () => {
+        try {
+          named();
+          process.env.TRIAL_WORKER_SINGLE = "1";
+          const { id } = await c().seed();
+          expect((await post(TOK_A, { workerId: "dev-A", instance: I1, paused: true })).status).toBe(200);
+          expect((await post(TOK_B, { workerId: "dev-B", instance: I1, paused: true })).status).toBe(200);
+          await c().pg`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, status, attempt, lease_token, lease_until, worker_id)
+            values (${"r".repeat(22)}, ${id}, 'req-0000001', '["*"]'::jsonb, 1, 'running', 1, ${"t".repeat(24)}, now() + interval '50 seconds', 'dev-A')`;
+          await age("dev-A", 120);
+          await age("dev-B", 120);
+          expect((await post(TOK_A, { workerId: "dev-A", instance: I2, paused: true })).status).toBe(409);     // у dev-A пересборка идёт
+          expect((await post(TOK_B, { workerId: "dev-B", instance: I2, paused: true })).status).toBe(200);     // у dev-B — нет
+        } finally { clean(); }
+      });
+    });
+  });
+
+  // Z101 (Astra v3.6 § 2, автофото): съёмщик — отдельная служба: постоянный id, свой секрет (TRIAL_PHOTO_TOKENS), SINGLE и на photos/claim.
+  describe("автофото: свой токен, постоянный id, один живой запуск (Z101)", () => {
+    const TOK_P = "p".repeat(40);
+    const PK = ["TRIAL_PHOTO_TOKENS"] as const;
+    const photoEnv = () => { named(); process.env.TRIAL_PHOTO_TOKENS = `dev-host-photos=${workerTokenHash(TOK_P)}`; };
+    const cleanP = () => { clean(); for (const k of PK) delete process.env[k]; };
+    const I1 = "photoinst-0000001", I2 = "photoinst-0000002";
+    const photos = async (route: "claim", token: string, body: Record<string, unknown>): Promise<Response> => {
+      const m = await import("@/app/api/trial/worker/photos/claim/route");
+      return m.POST(new Request(`http://app/api/trial/worker/photos/${route}`, { method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) }));
+    };
+    const held = async (jobId: string, worker: string, leaseSec: number, status = "leased") => {
+      const id = `b${Math.random().toString(36).slice(2, 12)}`;
+      await c().pg`insert into trial_photo_batches (id, job_id, rebuild_id, bundle_version, status, attempt, lease_token, lease_until, worker_id)
+        select ${id}, id, ${`rb-${id}`}, bundle_version, ${status}, 1, ${"t".repeat(24)}, now() + make_interval(secs => ${leaseSec}), ${worker}
+        from trial_jobs where id = ${jobId}`;
+      return id;
+    };
+
+    it("токен съёмщика: ручки photos/* — только он (токен воркера → 401), ручки воркера заданий он не открывает (401), тур открывают оба", async () => {
+      try {
+        photoEnv();
+        const { id } = await c().seed();
+        expect((await photos("claim", TOK_P, { workerId: "dev-host-photos" })).status).toBe(200);
+        expect((await photos("claim", TOK_A, { workerId: "dev-A" })).status).toBe(401);            // токен воркера заданий на photos/* больше не годится
+        expect((await photos("claim", OLD, { workerId: "dev-A" })).status).toBe(401);              // общий — тем более
+        expect((await post(TOK_P, { workerId: "dev-host-photos" })).status).toBe(401);             // токен съёмщика — не воркер заданий
+        expect((await jobs(id))[0]!.status).toBe("queued");
+        const { requestGate } = await import("@/lib/trial/buyer-gate");
+        const gate = (t: string) => requestGate(new Request("http://app/try/x/tour", { headers: { authorization: `Bearer ${t}` } })).creds.worker;
+        expect([gate(TOK_P), gate(TOK_A), gate("x".repeat(40))]).toEqual([true, true, false]);       // тур открывают оба токена, чужой — нет
+      } finally { cleanP(); }
+    });
+
+    it("id съёмщика привязан к токену: с чужим id — 403 (и с PID-id, как раньше ставил съёмщик), с постоянным — 200", async () => {
+      try {
+        photoEnv();
+        const pidId = await photos("claim", TOK_P, { workerId: "dev-host-12345" });
+        expect(pidId.status).toBe(403);
+        expect(((await pidId.json()) as { error: string }).error).toBe("worker_id_mismatch");
+        expect((await photos("claim", TOK_P, { workerId: "dev-host-photos" })).status).toBe(200);
+      } finally { cleanP(); }
+    });
+
+    it("TRIAL_PHOTO_TOKENS не задан — как раньше: photos/* открывает токен воркера, id любой", async () => {
+      expect((await photos("claim", OLD, { workerId: "dev-host-777" })).status).toBe(200);
+    });
+
+    it("TRIAL_WORKER_SINGLE=1: без номера запуска — 403; пока id держит живую партию — второй запуск 409; аренда кончилась — 200", async () => {
+      try {
+        photoEnv();
+        process.env.TRIAL_WORKER_SINGLE = "1";
+        const { id } = await c().seed();
+        const noInst = await photos("claim", TOK_P, { workerId: "dev-host-photos" });
+        expect(noInst.status).toBe(403);
+        expect(((await noInst.json()) as { error: string }).error).toBe("worker_instance_required");
+        expect((await photos("claim", TOK_P, { workerId: "dev-host-photos", instance: I1 })).status).toBe(200);   // партий нет — null
+        const b = await held(id, "dev-host-photos", 600);                                                        // первый запуск взял партию
+        const second = await photos("claim", TOK_P, { workerId: "dev-host-photos", instance: I2 });
+        expect(second.status).toBe(409);
+        expect(((await second.json()) as { error: string }).error).toBe("worker_instance_conflict");
+        await c().pg`update trial_photo_batches set lease_until = now() - interval '2 seconds' where id = ${b}`;     // первый умер, аренда истекла
+        expect((await photos("claim", TOK_P, { workerId: "dev-host-photos", instance: I2 })).status).toBe(200);
+      } finally { cleanP(); }
+    });
+
+    it("claimAutoBatch(…, single): живая партия id не даёт взять вторую даже внутри запроса (гонка двух заявок); без single — берёт", async () => {
+      const a = await import("@/lib/trial/auto-photos-lease");
+      const j1 = await c().seed(), j2 = await c().seed();
+      await c().pg`update trial_jobs set status = 'done', lease_until = null where id in (${j1.id}, ${j2.id})`;
+      await held(j1.id, "dev-w", 600);
+      await held(j2.id, "dev-other", 600, "queued");                                                            // готовая к выдаче партия другого тура
+      await c().pg`update trial_photo_batches set worker_id = null, lease_token = null, lease_until = null where status = 'queued'`;
+      expect(await a.autoBatchHeld("dev-w")).toBe(true);
+      expect(await a.autoBatchHeld("dev-nobody")).toBe(false);
+      expect(await a.claimAutoBatch("dev-w", true)).toBeNull();                                                  // single: занят
+      expect((await a.claimAutoBatch("dev-w", false))?.jobId).toBe(j2.id);                                       // прежнее поведение — берёт
+    });
   });
 }
