@@ -64,7 +64,7 @@ IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4
 TEX = ['--model', 'pixal3d-tex', '--worker-env', 'PIXTEX_SHAPE_FROM=comfy', '--worker-env', 'PIXTEX_COMFY_QUANT=int8']
 MV_DRIVER = os.path.join(TRELLIS_DIR, 'mv_driver.py')                                # драйвер «несколько фото» — в репозитории (T-20261212-09); `dop.mv_skript` — только подмена (тесты)
 MV_IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:18f58234199ec22822c1f8a0776a3a6719ecff332a24ad48774eb69d02befc8c'   # образ с весами _mv и einops (Dockerfile.pixal3d-mv, сборка 12.12 19:21 UTC, метка рецепта 1d309c9528b3); ТОЛЬКО digest — драйвер mv отказывает по тегу (13.12 20:47: дорога оборвана у товара без `dop.mv_image`); один источник, как IMAGE; `dop.mv_image` — лишь подмена и в запрос gen идёт только если задан
-K6_IMAGE = ''                                                                        # образ конвейера 6 (Dockerfile.k6, build-k6-trial.yml; Z99) — digest после сборки; пусто — shag_gen_k6 машину не запускает
+K6_IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:620f3393bba4032801850d8293e086aadef791f7972602e12bc71d5c20b2c9ee'   # образ конвейера 6 (Dockerfile.k6; сборка build-k6-trial 50790053256 21.12 11:36, граф к6 в образе принят; Z99)
 MV_ARGS = ['--model', 'pixal3d','--card', 'RTX 5090 (32 GB)', '--decimation', '700000', '--texture', '4096']
 SEED = 42
 STOP_TRIES = 3
