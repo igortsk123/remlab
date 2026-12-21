@@ -528,6 +528,24 @@ def test_sverka_mebeli_po_otvetu_mesto_svobodno_tovar_net_objyavlennoe_mozhno():
     assert _sv(live, otv, None, mesto=False, propazha=False, objyavleno={('living', 'тумба ТВ')})[0] == []   # сборщик объявил замену
 
 
+def _s_kartinami(*roli, pid='p1:k1'):
+    return {'variants': [{'id': 'l-x', 'room_id': 'living', 'items': [],
+                          'decor': [{'role': r, 'place': {'x': 1.0, 'y': 1.0}, 'sku': {'pid': pid if r == 'картина' else 'p1:k2'}} for r in roli] + [{'role': 'ваза', 'sku': {'pid': 'p1:v'}}]}]}
+
+
+def test_sverka_zhivoj_kartina_ne_propadaet_molcha_ne_podmenyaetsya_vaza_mozhet():
+    """Z94 (21.12): у fbpjveCa и e8a4ykoF «картина 2» живого тура пропала, «картина» сменилась — сверка живой версии (propazha=False) этого не видела."""
+    live = _s_kartinami('картина', 'картина 2')
+    kw = dict(mesto=False, propazha=False, kartiny=True)
+    assert _sv(live, _s_kartinami('картина', 'картина 2'), None, **kw)[0] == []                                   # те же картины — чисто
+    assert _sv(live, _s_kartinami('картина'), None, **kw)[0] == ['living/картина 2: предмета нет']              # картина 2 пропала
+    assert any('картина: pid p1:k1 → p1:k9' in b for b in _sv(live, _s_kartinami('картина', 'картина 2', pid='p1:k9'), None, **kw)[0])   # картина сменилась
+    assert _sv(live, _s_kartinami('картина'), None, objyavleno={('living', 'картина 2')}, **kw)[0] == []         # сборщик объявил «картина не встала»
+    no_vaza = {'variants': [{'id': 'l-x', 'room_id': 'living', 'items': [], 'decor': [d for d in live['variants'][0]['decor'] if d['role'] != 'ваза']}]}
+    assert _sv(live, no_vaza, None, **kw)[0] == []                                                                # прочий декор живой версии без картины пропасть может
+    assert _sv(live, _s_kartinami('картина'), None, mesto=False, propazha=False)[0] == []                         # без kartiny — как было (проход по дням)
+
+
 def test_sverka_mebeli_tur_s_podmenoj_ne_publikuetsya_ostalnye_idut(env, capsys):
     p, cfg, cmd = env
     p.tours[A] = {'version': 3, 'bundle': json.dumps({'trial': {'job_id': A}, **_mebel(), 'podmena': True})}
