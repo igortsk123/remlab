@@ -55,7 +55,17 @@ def chitat(vdir, tekst, img, dop):
                 w['to'] = [2, 1.6]
     return json.dumps(p, ensure_ascii=False)
 kom = lambda res, p: [{'panel': 'p0', 'src_id': 'r1', 'id': 'a'}, {'panel': 'p0', 'src_id': 'r2', 'id': 'b'}, {'panel': 'p0', 'src_id': 'r3', 'id': 'c'}]
-itog = OC.vypolnit(wd, podmena=dict(chitat=chitat, sborka_result=lambda p: {'plan': p}, komnaty_novye=kom, sborka_tur=lambda res, p, b, vne: {'tur': 'novyj'}))
+def sres(p):
+    if rezhim != 'pravki':
+        return {'plan': p}
+    room = lambda i, x: {'id': i, 'kind': 'living', 'name': 'Прочитано-' + i, 'flags': [], 'areaM2': 20.0, 'bbox': {'x': x, 'y': 0, 'w': 500, 'd': 400},
+                         'contour': [[x, 0], [x + 500, 0], [x + 500, 400], [x, 400]]}
+    return {'panels': [{'id': 'p0', 'rooms': [room('r1', 0), room('r2', 600)], 'walls': [],
+                        'openings': [{'kind': 'window', 'c': [250.0, 0.0], 'widthCm': 150.0, 'exterior': True}]}]}
+def stur(res, p, b, vne):
+    json.dump(res, open(wd + '/tur-iz-result.json', 'w'), ensure_ascii=False)     # из какого результата собран тур
+    return {'tur': 'novyj'}
+itog = OC.vypolnit(wd, podmena=dict(chitat=chitat, sborka_result=sres, komnaty_novye=kom, sborka_tur=stur))
 open(wd + '/itog.json.part', 'w').write(json.dumps(itog, ensure_ascii=False)); os.replace(wd + '/itog.json.part', wd + '/itog.json')
 '''
 
@@ -67,6 +77,7 @@ class Prod:
         self.plan = plan()
         self.base = json.dumps({'trial': {'panels': [{'id': 'p0', 'rooms': [{'id': 'a', 'src_id': 'r1'}, {'id': 'b', 'src_id': 'r2'}, {'id': 'c', 'src_id': 'r3'}]}]}}).encode()
         self.zhurnal = None
+        self.edits, self.opening_edits = [], []          # правки человека к заданию: сервер отдаёт их в `GET …/oblast`
         self.zhurnal_status = 200
         self.versions, self.fails, self.order = [], [], []
         self.lock = threading.Lock()
@@ -107,7 +118,8 @@ def make_handler(prod):
                     return self.send(409, {'error': 'lease_lost'})
                 if prod.plan is None:
                     return self.send(410, {'error': 'plan_missing'})
-                return self.send(200, {'ok': True, 'nomer': 1, 'oblasti': prod.lease['oblast']['oblasti'], 'bazaVersion': 1, 'plan': prod.plan, 'istoriya': []})
+                return self.send(200, {'ok': True, 'nomer': 1, 'oblasti': prod.lease['oblast']['oblasti'], 'bazaVersion': 1, 'plan': prod.plan, 'istoriya': [],
+                                      'edits': prod.edits, 'openingEdits': prod.opening_edits})
             if self.path == f'/api/trial/worker/rebuild/{RID}/base':
                 if not self.lease_ok():
                     return self.send(409, {'error': 'lease_lost'})
@@ -287,3 +299,53 @@ def test_najti_osnovu(tmp_path):
     (tmp_path / JID / 'a2-2' / 'sheet.png').write_bytes(b'x')
     os.utime(tmp_path / JID / 'a2-2', (1, 1))
     assert OC.najti_osnovu(tmp_path, JID) == a               # самая свежая
+
+
+# ── правки человека в «Доработать» (T-20261220-isklyucheniya, п.2 «a-папки сотни устарели») ─────────────────────────────────────────
+def _pravka_komnaty(src, name, panel='p0'):
+    return {'panel': panel, 'srcId': src, 'anchor': {'x': 0.5, 'y': 0.5}, 'name': name, 'kind': '', 'wCm': None, 'dCm': None, 'built': False}
+
+
+def _pravka_proyoma(key, c, w, kind='window', removed=False, src_c=None, panel='p0'):
+    return {'panel': panel, 'key': key, 'srcIdx': int(key[1:]) if key[0] == 's' else None, 'srcC': list(src_c) if src_c else None, 'kind': kind,
+            'c': list(c), 'widthCm': w, 'removed': removed, 'built': False}
+
+
+def test_pravki_cheloveka_dohodyat_do_sborki_tura_a_result_zadaniya_ostaetsya_chistym(prod, oblast, tmp_path):
+    """Сервер отдал правки (имя комнаты, окно сдвинуто) → тур собран из результата С ними; в `result` версии они не записаны (как у перевыпуска)."""
+    prod.edits = [_pravka_komnaty('r1', 'Кабинет владельца')]
+    prod.opening_edits = [_pravka_proyoma('s0', (120, 0), 200, src_c=(250, 0))]
+    oblast('pravki')
+    assert prod.order[-1] == 'publish'
+    tur = json.loads(next((tmp_path / 'trial' / JID).glob('o*/tur-iz-result.json')).read_text(encoding='utf-8'))
+    rooms = {r['id']: r for r in tur['panels'][0]['rooms']}
+    assert rooms['r1']['name'] == 'Кабинет владельца' and rooms['r1']['user_name'] is True      # правка человека сильнее прочитанного
+    assert rooms['r2']['name'] == 'Прочитано-r2'                                                # чужая комната не тронута
+    o = tur['panels'][0]['openings'][0]
+    assert o['c'] == [120.0, 0.0] and o['widthCm'] == 200.0 and o['user'] is True
+    saved = prod.versions[-1]['result']['panels'][0]
+    assert [r['name'] for r in saved['rooms']] == ['Прочитано-r1', 'Прочитано-r2'] and saved['openings'][0]['c'] == [250.0, 0.0]
+
+
+def test_bez_pravok_ili_so_starogo_servera_sborka_prezhnyaya(prod, oblast, tmp_path):
+    oblast('pravki')                                       # правок нет: тур из результата как есть
+    tur = json.loads(next((tmp_path / 'trial' / JID).glob('o*/tur-iz-result.json')).read_text(encoding='utf-8'))
+    assert [r['name'] for r in tur['panels'][0]['rooms']] == ['Прочитано-r1', 'Прочитано-r2']
+    assert OC.nalozhit_pravki({}) is None and OC.nalozhit_pravki({'edits': None, 'opening_edits': 'x'}) is None
+    assert OC.nalozhit_pravki({'edits': [1, 'a', None]}) is None            # не словари — не правки
+
+
+def test_podgotovit_peredaet_pravki_v_vhod_dochernego(tmp_path):
+    vh = lambda: json.loads((tmp_path / OC.VHOD).read_text(encoding='utf-8'))
+    inp = {'plan': {'levels': []}, 'istoriya': [], 'requestId': 'r', 'edits': [_pravka_komnaty('r1', 'А')], 'openingEdits': [_pravka_proyoma('u1', (1, 1), 90)]}
+    OC.podgotovit(tmp_path, JID, 1, [], inp, {}, None)
+    assert [e['name'] for e in vh()['edits']] == ['А'] and vh()['opening_edits'][0]['key'] == 'u1'
+    OC.podgotovit(tmp_path, JID, 1, [], {'plan': {}, 'istoriya': []}, {}, None)    # старый сервер полей не отдаёт
+    assert vh()['edits'] == [] and vh()['opening_edits'] == []
+
+
+def test_neprilozhimaya_pravka_ne_valit_sborku_i_schitaetsya():
+    otchet = {}
+    f = OC.nalozhit_pravki({'edits': [_pravka_komnaty('net-takoj', 'Х', panel='p9')]}, otchet)
+    res = {'panels': [{'id': 'p0', 'rooms': []}]}
+    assert f(res) == res and otchet['komnat'] == 1 and otchet['komnat_prilozheno'] == 0
