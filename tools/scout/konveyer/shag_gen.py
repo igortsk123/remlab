@@ -242,7 +242,7 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
     clore = na_clore(dop)
     ploshchadka = 'clore' if clore else 'salad'
     if clore:                                      # группы, тарифы и ожидания создания — только про Salad (`--tier` без `--reuse` драйвер отвергнет)
-        dop = {k: v for k, v in dop.items() if k not in ('gen_create_wait_min', 'gen_node_wait_min', 'gen_tier', 'gen_reuse')}
+        dop = {k: v for k, v in dop.items() if k not in ('gen_create_wait_min', 'gen_node_wait_min', 'gen_tier', 'gen_reuse', 'gen_keep_warm')}
     tolko_low(dop, 'gen_tier')                                     # после отбора Clore: тариф — только про Salad
     if put == 'mv':
         skript, model = [dop.get('mv_skript') or MV_DRIVER], MV_ARGS
@@ -262,10 +262,17 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
     start += [] if clore else ozhidanie_mashiny(dop)
     if dop.get('gen_reuse'):                                            # Salad 12.12 не поднимает НОВЫЕ группы: берём готовую stopped (тот же образ), под замком; после работы драйвер её гасит
         start += ['--reuse'] if dop['gen_reuse'] is True else ['--reuse', str(dop['gen_reuse'])]
+    if dop.get('gen_keep_warm') and put != 'mv':                       # тёплая машина (TG 4144/4145): после «done» группу не гасить — хранитель гасит после N мин простоя; следующая пачка берёт её
+        start += ['--keep-warm', f'{float(dop["gen_keep_warm"]):g}']
     for nom, prichina in (obhod or {}).items():                       # обход ворот, принятый шагом put: драйвер проверяет ворота сам и без ключа откажет «в задании одно фото» (р.1, 12.12)
         start += ['--views-bypass', f'{VG.norm(nom)}={prichina}']
     stop = [py, '-u', *skript, *obshchie_vse, '--stop-only', '--suffix', suf]
     return start, stop
+
+def drajver_zakryl(svodki: list) -> bool:
+    """Драйвер закрыл свою группу сам: в каждом итоге гашение подтверждено или группа оставлена тёплой под хранителем (`kept_warm`). Итогов нет — False."""
+    return bool(svodki) and all(x.get('stop_verified') or x.get('kept_warm') for x in svodki)
+
 
 def _svodki(out: str) -> list:
     res = []
@@ -473,6 +480,9 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
     finally:
         pogashena = ne_zapuskali = rc == PM.RC_ZHDET                            # слот/диск не пустили команду: машину не заказывали, гасить нечего
         svoya_gruppa = bool(dop.get('gen_reuse')) and not na_clore(dop)
+        teplaya = bool(dop.get('gen_keep_warm')) and not na_clore(dop) and put != 'mv'
+        if teplaya and not svoya_gruppa:                                  # тёплая: драйвер сам погасил или отдал хранителю — гашение по суффиксу убило бы тёплую машину; итога нет (драйвер упал) — гасим как обычно
+            svoya_gruppa = drajver_zakryl(_svodki(out))
         for i in range(0 if svoya_gruppa or ne_zapuskali else STOP_TRIES):       # reuse: группу гасит сам драйвер (stop_verified в summary), своей по suffix нет
             try:
                 if zapusk(stop_cmd, log, env, TRELLIS_DIR) == 0:
@@ -484,7 +494,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
                 time.sleep(float(dop.get('gen_stop_pauza_s', 30)))
     svodki, otkazy = _svodki(out), _otkazy(out)
     if svoya_gruppa and not ne_zapuskali:
-        pogashena = bool(svodki) and all(x.get('stop_verified') for x in svodki) or not svodki and set(nomera) <= set(otkazy)      # отклонены все — группу не брали
+        pogashena = drajver_zakryl(svodki) or not svodki and set(nomera) <= set(otkazy)      # отклонены все — группу не брали; тёплая под хранителем — не брошена
     if not pogashena:
         PM.ne_pogashena(kontekst, f'gen, заход {suf}')
     _stroka_prichin(log, svodki)
