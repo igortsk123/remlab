@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 
-import { boxPoints, livePitchDeg, liveSpot, lookPitchRange, LOOK_PITCH_DEG, LIVE_EYE_CM, LIVE_PITCH_DEFAULT, LIVE_PITCH_MIN, LIVE_TOP_CAP_CM, LIVE_WALL_CM, type LiveBand } from "@/lib/viewer3d/live-eye";
+import { boxPoints, livePitchDeg, liveSpot, lookPitchRange, LOOK_PITCH_DEG, LIVE_EYE_CM, LIVE_PITCH_DEFAULT, LIVE_PITCH_MIN, LIVE_TOP_CAP_CM, LIVE_WALL_CM, LIVE_WALL_TIGHT_CM, type LiveBand } from "@/lib/viewer3d/live-eye";
 import { verticalFov } from "@/lib/viewer3d/viewer";
 
 // «3D» ГЛАЗАМИ СТОЯЩЕГО (demo-27): наклон из `livePitchDeg` ставится настоящей камерой three.js так, как это делает движок (глаз
@@ -94,6 +94,19 @@ describe("предел взгляда вверх-вниз — у середин�
   });
   it("без полосы — симметрично ±60° у камеры", () => {
     expect(lookPitchRange(null, 60)).toEqual([-60, 60]);
+  });
+});
+
+describe("глаз «3D» тесной ванной — не ближе 25 см к стенам", () => {
+  const r = (w: number, d: number, kind?: string) => ({ x: 0, y: 0, w, d, ...(kind ? { kind } : {}) });
+  it("ванная 167×146 см (< 6 м²): точка у стены уходит на 25 см, не на 50", () => {
+    expect(liveSpot({ x: 3, y: 3 }, [r(167, 146, "bathroom")])).toEqual({ x: LIVE_WALL_TIGHT_CM, y: LIVE_WALL_TIGHT_CM });
+    expect(LIVE_WALL_TIGHT_CM).toBeLessThan(LIVE_WALL_CM);
+  });
+  it("ванная ≥ 6 м² и любая другая комната (кухня 5 м², туалет без вида) — прежние 50 см", () => {
+    expect(liveSpot({ x: 3, y: 3 }, [r(300, 220, "bathroom")])).toEqual({ x: LIVE_WALL_CM, y: LIVE_WALL_CM });
+    expect(liveSpot({ x: 3, y: 3 }, [r(250, 200, "kitchen")])).toEqual({ x: LIVE_WALL_CM, y: LIVE_WALL_CM });
+    expect(liveSpot({ x: 3, y: 3 }, [r(167, 146)])).toEqual({ x: LIVE_WALL_CM, y: LIVE_WALL_CM });
   });
 });
 

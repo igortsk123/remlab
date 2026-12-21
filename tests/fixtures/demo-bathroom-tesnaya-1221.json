@@ -1,0 +1,48 @@
+{
+ "_about": "лист 096, ванная ≈ 1,9×2,1 м: ванна не входит в кадр из зоны двери (T-20261220-krovat-podushki, 21.12)",
+ "room": {
+  "w": 167.0,
+  "d": 146.0,
+  "openings": [
+   {
+    "kind": "door",
+    "offset_cm": 4.0,
+    "width_cm": 52.0,
+    "swing_cm": 52,
+    "hinge": "right",
+    "is_entrance": false,
+    "into": false,
+    "wall": "east"
+   }
+  ],
+  "radiators": [],
+  "kind": "bathroom",
+  "title": "Ванная"
+ },
+ "variants": [
+  {
+   "id": "opus-bathroom-1",
+   "style": "сканди",
+   "items": [
+    {
+     "role": "ванна",
+     "x": 86.0,
+     "y": 106.0,
+     "w": 150.0,
+     "d": 70.0,
+     "h": 60.0,
+     "rot": 0.0
+    },
+    {
+     "role": "раковина",
+     "x": 35.0,
+     "y": 25.0,
+     "w": 50.0,
+     "d": 40.0,
+     "h": 85.0,
+     "rot": 0.0
+    }
+   ]
+  }
+ ]
+}

@@ -7992,6 +7992,10 @@ function camDoorPts(W,H){
 // точки у короткой стены гостиной 439×325 диван у одной длинной стены и ТВ у другой целиком входят только шире 78°; стадии
 // подбора берут их последними, балл кадра — минус 0.3 за каждые 6° сверх 72
 const CAM_FOVS=[72,78,84,90];
+// тесная комната (ванная, санузел, душ: `bathroom` и псевдонимы, площадь < `CAM_WIDE_M2`) — запасная ступень вида 1 с объективом шире (директор 21.12 03:56:
+// ванные — 62 из 92 видов «главное < 67 %»: ванна 140–170 см занимает стену комнаты ≈ 1,9×1,9 м, в 90° целиком не входит)
+const CAM_FOVS_WIDE=[72,78,84,90,100,110], CAM_WIDE_M2=6;
+function camWideRoom(W,H){return camZ()===CAM_ZONES.bathroom&&W*H/1e4<CAM_WIDE_M2;}
 function camCands(its,W,H,cs,door){
   const p=3, core=(its||[]).filter(it=>camZ().core[camRole(it)]), must=(its||[]).filter(it=>camZ().must.includes(camRole(it)));
   const kx=core.length?core.reduce((a,it)=>a+it.x,0)/core.length:W/2, ky=core.length?core.reduce((a,it)=>a+it.y,0)/core.length:H/2;
@@ -8279,7 +8283,9 @@ function camViewFit(vw,c,its,cv){ return Array.isArray(vw)?vw.some(x=>camViewFit
 // за спиной — отсечение по ближней плоскости (точки рёбер на z = CAM_CLIP_Z уходят далеко за край кадра), а не «0»
 let camCutSkip=false, camCutRelax=0, camRoomWH=null; const CAM_CUT_LADDER=[0.05,0.1,0.2], CAM_CLIP_Z=5, CAM_LIVE_EYE=152, CAM_LIVE_WALL=50, CAM_LIVE_CAP=120, CAM_LIVE_NEARF=60,
   CAM_LIVE_PMIN=-40;
-function camLiveSpot(c,W,H){const fit=(v,len)=>{const m=Math.min(CAM_LIVE_WALL,len/2); return Math.min(Math.max(v,m),len-m);};
+// тесная ванная (`camWideRoom`): глаз ближе к стене — `live-eye.ts:LIVE_WALL_TIGHT_CM` (в 190-см комнате 50 см оставляли глазу квадрат 90×90 см)
+const CAM_LIVE_WALL_TIGHT=25;
+function camLiveSpot(c,W,H){const wall=camWideRoom(W,H)?CAM_LIVE_WALL_TIGHT:CAM_LIVE_WALL; const fit=(v,len)=>{const m=Math.min(wall,len/2); return Math.min(Math.max(v,m),len-m);};
   return {x:fit(c.x,W), y:fit(c.y,H)};}
 function camLivePitch(e,its,tanH,tanV,fr){   // `live-eye.ts:livePitchDeg` по коробкам мебели комнаты (`boxPoints`: выше CAP — нет)
   const a=(e.rot||0)*Math.PI/180, fx=Math.sin(a), fy=-Math.cos(a); let hi=-Infinity, lo=Infinity;
@@ -8861,6 +8867,7 @@ function camMainNear(c,its,W,H){
   return dmin;
 }
 function camPairV2k(L,W,H,cs,opt){
+  const FOVS=camWideRoom(W,H)?CAM_FOVS_WIDE:CAM_FOVS;
   opt=opt||{}; const G=CAM_V2, Z=camZ(), I=Z.intent||{}, V=L.length, warns=[], KEEP=opt.keep||null;
   // мера и физика точки — с открытыми створками дверей (`camLeafIts`); покрытие, обложка и окна превью — по мебели стиля
   const LV=camLeafIts(W,H), LM=LV.length?L.map(its=>its.concat(LV)):L;
@@ -8930,7 +8937,7 @@ function camPairV2k(L,W,H,cs,opt){
     extra(view).forEach(it=>{const r=nrm(aim(x,y,it.x,it.y)); if(camAng(r,base)<=fan&&!rots.some(q=>camAng(q,r)<=2))rots.push(r);});
     // вид 2 — и прямо на вход, и посередине между ним и мебелью (у дальней стены центр мебели бывает сбоку — веер от него не смотрит назад)
     if(view){const e=aim(x,y,pt.p[0],pt.p[1]), h=nrm(e+((((base-e)%360)+540)%360-180)/2); [e,h].forEach(r=>{r=nrm(r); if(!rots.some(q=>camAng(q,r)<=2))rots.push(r);});}
-    for(const rot of rots)for(const fov of CAM_FOVS){const c={x,y,rot,fov,k:pk}; const z=zoneOf(view,c); if(!z)continue; const gz=!camV2Free(c,W,H); if(gz&&(view||!camV2Free(c,W,H,true)))continue;
+    for(const rot of rots)for(const fov of FOVS){const c={x,y,rot,fov,k:pk}; const z=zoneOf(view,c); if(!z)continue; const gz=!camV2Free(c,W,H); if(gz&&(view||!camV2Free(c,W,H,true)))continue;
       if(!LM.every(its=>camV2Phys(c,its,W,H)))continue;
       flags(c,z,gz); c.view=view; c.kind=kind; c.blk=view?0:Math.max(0,...LM.map(its=>camFrameBlock(c,its,W,H))); c.raw=LM.map((its,v)=>camV2Raw(c,its,W,H,S[v].ids)); c.cv=null; c.mq=null; C[view].push(c);}};
   for(const d of G.depth.concat(G.depthWide))for(const s of [0,-G.shift,G.shift])add(0,pt.p[0]+d*pt.n[0]+s*dw*pt.t[0],pt.p[1]+d*pt.n[1]+s*dw*pt.t[1]);
@@ -8947,7 +8954,7 @@ function camPairV2k(L,W,H,cs,opt){
   const keyOf=(c,lev,mask)=>kmax(L.map((_,v)=>camV2View(c.raw[v],S[v],camV2Req(S[v],c.view,kind,lev),lev,mask?cvOf(c)[v]:null)));
   const tie=(a,b)=>(a.fov-b.fov)||(a.x-b.x)||(a.y-b.y)||(a.rot-b.rot);
   const top0=(view,lev,pred)=>{const out=[];
-    for(const fov of CAM_FOVS){const xs=C[view].filter(c=>c.fov===fov&&lev>=minLev(c)&&(!FR||FR.view!==view||heroFront(c))&&(!pred||pred(c))).map(c=>({c,k:keyOf(c,lev,false)}));
+    for(const fov of FOVS){const xs=C[view].filter(c=>c.fov===fov&&lev>=minLev(c)&&(!FR||FR.view!==view||heroFront(c))&&(!pred||pred(c))).map(c=>({c,k:keyOf(c,lev,false)}));
       // по маске ключ хуже (заслонено обязательное) — берём глубже: до `topK` годных по маске, не дальше `topMax` кандидатов
       // (неоклассика 07.11: в первых 25 по ключу без маски чистой пары не было — ступень 7, хотя доводка находила чистую рядом)
       // (последняя ступень: вид 2 — сперва ближе к дальней зоне, `short`, иначе в отбор попадают одни точки у первой)
@@ -8986,13 +8993,22 @@ function camPairV2k(L,W,H,cs,opt){
     return r;};
   let pick=null, relax=0;
   for(const lev of CAM_V2_LADDER){const T1=top(0,lev), T2=top(1,lev);
-    for(const lim of (lev===CAM_V2_ANY?[90]:CAM_FOVS)){let best=null;
+    for(const lim of (lev===CAM_V2_ANY?[90]:FOVS)){let best=null;
       for(const a of T1){if(a.c.fov>lim||(lev<CAM_V2_ANY&&!ok(a.k)))continue;
         for(const b of T2){if(b.c.fov>lim||(lev<CAM_V2_ANY&&!ok(b.k)))continue; const k=pairKey(a,b); if(k&&(!best||cmp(k,best.k)<0))best={a,b,k};}}
       if(best&&dfc(best.a.c)){const alt=altOf(best,T1,T2,lim,lev); if(alt){alt.alt=best; best=alt;}}
       if(best){pick=best; break;}}
     if(pick){relax=lev; break;}}
   if(!pick)return KEEP?null:fail('no_pair');
+  // ШИРЕ УГОЛ ТЕСНОЙ КОМНАТЫ (T-20261220-krovat-podushki, директор 21.12 03:56): вид 1 из зоны двери — тем же отбором, но объектив 100/110° (только `camWideRoom`:
+  // ванная, площадь < 6 м²); берётся, если главного в виде 1 < 2/3 и ранг `rankC` строго лучше, обязательное не хуже и покрытие не хуже (общий откат ниже).
+  // Вид 2 — как был (≤ 90°). WARN wide_fov
+  if(!KEEP&&FOVS!==CAM_FOVS&&S[0].mains.length&&MQ(pick.a.c)<CAM_FRAMEBLK.main-1e-9){
+    const r0=rankC(pick.a.c), mq0=MQ(pick.a.c), T2=top(1,relax); let alt=null;
+    for(const a of top0(0,relax,c=>c.fov>90&&MQ(c)>mq0+0.05)){if(relax<CAM_V2_ANY&&!ok(a.k))continue; const ra=rankC(a.c); if(cmp(ra,r0)>=0)continue;
+      for(const b of T2){if(b.c.fov>90||(relax<CAM_V2_ANY&&!ok(b.k)))continue; const k=pairKey(a,b); if(!k||k[PK_MM]>pick.k[PK_MM])continue; const rk=ra.concat(k); if(!alt||cmp(rk,alt.rk)<0)alt={a,b,k,rk};}}
+    if(alt){alt.alt=pick.alt||pick; pick=alt;}
+  }
   // ГЛАВНАЯ ВЕЩЬ НЕ ПОМЕХА (T-20261220-krovat-podushki, директор 21.12: прихожая 054 — вид в пустую стену): `mainBlock` зоны («шкаф-купе — помеха
   // для „в упор“», T-20261107-05/4) в тесной прихожей отсекал каждую точку у двери, откуда шкаф виден, — оставались два вида от шкафа. Если доля
   // главного в виде 1 < 2/3 — точки В ТОЙ ЖЕ зоне двери (глубина — как у зоны, взгляд не в стену двери — до 90° от нормали, а не G.inward) пересчитываются без этой помехи, взгляд на главную вещь.
@@ -9006,7 +9022,7 @@ function camPairV2k(L,W,H,cs,opt){
       const d=farOf(x,y); if(d<0||d>Math.max(...G.depthWide)+1e-9)return;
       const ms=S[0].mains.map(i=>its0[i]), tx=ms.reduce((q,it)=>q+it.x,0)/ms.length, ty=ms.reduce((q,it)=>q+it.y,0)/ms.length, base=aim(x,y,tx,ty), rots=[];
       for(let k=-G.fan1;k<=G.fan1;k+=G.step)rots.push(nrm(base+k));
-      for(const rot of rots)for(const fov of CAM_FOVS){const c={x,y,rot,fov,k:pk}; if(!facing(rot,pt.n,90)||!camV2Free(c,W,H))continue;
+      for(const rot of rots)for(const fov of FOVS){const c={x,y,rot,fov,k:pk}; if(!facing(rot,pt.n,90)||!camV2Free(c,W,H))continue;
         if(!LM.every(its=>camV2Phys(c,its,W,H))||LM.some(its=>camMainNear(c,its,W,H)<CAM_FRAMEBLK.mainClose))continue;
         flags(c,1,false); c.step=true; c.view=0; c.kind=kind; c.blk=Math.max(0,...LM.map(its=>camFrameBlock(c,its,W,H)));
         c.raw=LM.map((its,v)=>camV2Raw(c,its,W,H,S[v].ids)); c.cv=null; c.mq=null; C[0].push(c);}};
@@ -9034,7 +9050,7 @@ function camPairV2k(L,W,H,cs,opt){
       const e=camLiveSpot({x,y},W,H); if(Math.min(e.x,W-e.x,e.y,H-e.y)>CAM_FRAMEBLK.wallBand+1e-9||inPassage(e))return;
       if(LM.some(its=>nearItem(e,its)<CAM_FRAMEBLK.itemClose))return;
       const base=aim(x,y,tx,ty);
-      for(let k=-G.fan1;k<=G.fan1;k+=G.step)for(const fov of CAM_FOVS){const c={x,y,rot:nrm(base+k),fov,k:pk};
+      for(let k=-G.fan1;k<=G.fan1;k+=G.step)for(const fov of FOVS){const c={x,y,rot:nrm(base+k),fov,k:pk};
         if(!camV2Free(c,W,H))continue;
         if(!LM.every(its=>camV2Phys(c,its,W,H))||LM.some(its=>camMainNear(c,its,W,H)<CAM_FRAMEBLK.mainClose))continue;
         flags(c,1,false); c.inside=true; c.view=0; c.kind=kind; c.blk=Math.max(0,...LM.map(its=>camFrameBlock(c,its,W,H)));
@@ -9085,6 +9101,7 @@ function camPairV2k(L,W,H,cs,opt){
     if(x.c.band)why.set('band',{w:`door_wall_band off=${x.c.off}`});
     if(why.size)warns.push(`view=C${view+1}${view?` intent=${kind}`:''} relax=${relax} reason=${[...why.values()].map(o=>o.w).join('; ')}`);});
   if(a2.blk)warns.push(`view=C1 relax=${relax} reason=frame_blocked share_steps=${a2.blk}`);
+  if(a2.fov>90)warns.push(`view=C1 relax=${relax} reason=wide_fov fov=${a2.fov}`);
   if(a2.inside)warns.push(`view=C1 relax=${relax} reason=main_inside depth=${Math.round(farOf(a2.x,a2.y))}cm`);
   if(a2.step)warns.push(`view=C1 relax=${relax} reason=main_free depth=${Math.round(farOf(a2.x,a2.y))}cm`);
   if(MQ(a2)<CAM_FRAMEBLK.main-1e-9)warns.push(`view=C1 relax=${relax} reason=main_low share=${MQ(a2).toFixed(2)}`);

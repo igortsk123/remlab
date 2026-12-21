@@ -50,6 +50,7 @@ const FX = {
   hall: "tests/fixtures/demo-hall-1107.json",
   hallMain: "tests/fixtures/demo-hall-glavnoe-1221.json",
   livingSofa: "tests/fixtures/demo-living-sofa-u-dveri-1221.json",
+  bathTight: "tests/fixtures/demo-bathroom-tesnaya-1221.json",
 };
 // вид 1 в проёме входа: глубина от плоскости двери, сдвиг вдоль неё, взгляд внутрь; `band` — полоса у стены двери (ступень
 // `CAM_V2_BAND`, T-73/5): до `band.side` см от края проёма, глубина `band.depth`
@@ -374,6 +375,34 @@ describe("кадр упирается в мебель", () => {
         let inZone = true;
         try { doorCheck(a, g.room, p.cams[0]!, v.id, true); } catch { try { doorCheck(a, g.room, p.cams[0]!, v.id); } catch { inZone = false; } }
         if (!inZone) expect(p.warns.join(" "), `${f} ${v.id}`).toContain("main_inside");
+      }
+    }
+  });
+  // T-20261220-krovat-podushki, директор 21.12 03:56: ванные — 62 из 92 видов «главное < 67 %»: комната ≈ 1,9×2,1 м, ванна 140–170 см, дверь в углу, глаз «3D» — не ближе 50 см
+  // к стенам (квадрат 90×90 см), угол 90°. Тесная ванная (площадь < 6 м²): глаз ближе к стене (25 см, `live-eye.ts:LIVE_WALL_TIGHT_CM`) и угол до 110° (запасная ступень).
+  it("тесная ванная 096: глаз отходит от стены на 25 см (не 50), вид 1 шире 90°, ванна видна ≥ 30 % (было 0 %); ступень названа WARN wide_fov", () => {
+    const g = load(FX.bathTight), a = apiOf(g.room), { w, d } = g.room, l = its(g.variants[0]!);
+    expect(w * d / 1e4, "тесная: < 6 м²").toBeLessThan(6);
+    const p = a.camPairAll([l], w, d, corners(w, d)), wr = p.warns.join(" "), m = /main_low share=([0-9.]+)/.exec(wr);
+    expect(p.cams[0]!.fov, p.how).toBeGreaterThan(90);
+    expect(p.cams[0]!.fov).toBeLessThanOrEqual(110);
+    expect(wr).toContain("wide_fov");
+    expect(m ? Number(m[1]) : 1, p.how).toBeGreaterThanOrEqual(0.3);
+    const e = a.camLiveSpot({ x: 3, y: 3, rot: 0, fov: 90 }, w, d);
+    expect(e, "угол комнаты: глаз в 25 см от обеих стен").toEqual({ x: 25, y: 25 });
+  });
+  it("не тесная ванная и не ванная: угол ≤ 90°, глаз в 50 см от стены, без WARN wide_fov (спальни, прихожие, гостиные 07.11; ванная 096, увеличенная вдвое)", () => {
+    const g0 = load(FX.bathTight), big = { ...g0.room, w: g0.room.w * 2, d: g0.room.d * 2 }, ab = apiOf(big);
+    expect(ab.camLiveSpot({ x: 3, y: 3, rot: 0, fov: 90 }, big.w, big.d), "ванная ≥ 6 м²").toEqual({ x: 50, y: 50 });
+    const pb = ab.camPairAll([its(g0.variants[0]!)], big.w, big.d, corners(big.w, big.d));
+    expect(Math.max(...pb.cams.map((c) => c.fov)), "ванная ≥ 6 м²: " + pb.how).toBeLessThanOrEqual(90);
+    expect(pb.warns.join(" ")).not.toContain("wide_fov");
+    for (const f of [FX.bed1, FX.bed2, FX.hall, FX.hallMain, FX.living, FX.livingSofa]) {
+      const g = load(f), a = apiOf(g.room), { w, d } = g.room;
+      for (const v of g.variants) {
+        const p = a.camPairAll([its(v)], w, d, corners(w, d));
+        expect(Math.max(...p.cams.map((c) => c.fov)), `${f} ${v.id}`).toBeLessThanOrEqual(90);
+        expect(a.camLiveSpot({ x: 3, y: 3, rot: 0, fov: 72 }, w, d)).toEqual({ x: Math.min(50, w / 2), y: Math.min(50, d / 2) });
       }
     }
   });

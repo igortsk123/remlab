@@ -25,11 +25,18 @@ export const LIVE_PITCH_MIN = -40;
  * видна панорама вокруг дома, а окно в упор — край картинки вида за ним. Камеры фото этим не меняются.
  */
 export const LIVE_WALL_CM = 50;
+/**
+ * Тесная ванная (санузел, душ; `kind: "bathroom"`, площадь < `LIVE_TIGHT_M2`): глаз ближе к стене, `LIVE_WALL_TIGHT_CM`. В комнате
+ * 190×190 см отступ 50 см оставлял глазу квадрат 90×90 см — ванна 140–170 см целиком в кадр не входила (директор 21.12, T-20261220-krovat-podushki).
+ * Ближняя плоскость камеры — 5 см: при угле до 110° стена в 25 см её не режет. Зеркало — `index.html:CAM_LIVE_WALL_TIGHT`, `camWideRoom`.
+ */
+export const LIVE_WALL_TIGHT_CM = 25;
+export const LIVE_TIGHT_M2 = 6;
 
 /** Точка глаза «3D»: внутри комнаты точки (нет такой — ближайшей), не ближе `LIVE_WALL_CM` к стенам; узкая — посередине. */
 export function liveSpot(
   p: { x: number; y: number },
-  rooms: { x: number; y: number; w: number; d: number }[],
+  rooms: { x: number; y: number; w: number; d: number; kind?: string }[],
   wallCm = LIVE_WALL_CM,
 ): { x: number; y: number } {
   const gap = (r: (typeof rooms)[number]): number =>
@@ -37,8 +44,9 @@ export function liveSpot(
   let room: (typeof rooms)[number] | undefined;
   for (const r of rooms) if (!room || gap(r) < gap(room)) room = r;
   if (!room) return { x: p.x, y: p.y };
+  const wall = room.kind === "bathroom" && (room.w * room.d) / 10_000 < LIVE_TIGHT_M2 ? Math.min(wallCm, LIVE_WALL_TIGHT_CM) : wallCm;
   const fit = (v: number, a: number, len: number): number => {
-    const m = Math.min(wallCm, len / 2);
+    const m = Math.min(wall, len / 2);
     return Math.min(Math.max(v, a + m), a + len - m);
   };
   return { x: fit(p.x, room.x, room.w), y: fit(p.y, room.y, room.d) };
