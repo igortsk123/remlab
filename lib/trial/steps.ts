@@ -234,7 +234,12 @@ export function waitingNote(job: TrialJobView, lang: TrialLang, tz?: string): st
   return ru ? "Время зависит от плана" : "Times vary by floor plan";
 }
 
-const WRONG_TYPE = { en: "We can't read this type of file. Please upload a PDF, JPG, PNG or WebP.", ru: "Такой тип файла мы не читаем. Загрузите PDF, JPG, PNG или WebP." };
+const WRONG_TYPE = { en: "We can't read this type of file. Please upload a PDF, JPG, PNG, WebP or HEIC.", ru: "Такой тип файла мы не читаем. Загрузите PDF, JPG, PNG, WebP или HEIC." };
+// фото с iPhone (HEIC/HEIF) не открылось при переводе в JPEG на сервере (Z106)
+const HEIC_BAD = {
+  en: "We couldn't open this iPhone photo. Please save it as JPG (or take a screenshot of it) and upload again.",
+  ru: "Не удалось открыть это фото с iPhone. Сохраните его как JPG (или сделайте скриншот) и загрузите ещё раз.",
+};
 const TOO_LARGE = { en: "This file is too big. The limit is 15 MB.", ru: "Файл слишком большой: можно до 15 МБ." };
 const DAY_LIMIT = { en: "We've reached today's limit for new tours. Please try again tomorrow.", ru: "Новые туры на сегодня закончились. Попробуйте завтра." };
 const BUILD_FAIL = { en: "Something went wrong on our side while building the 3D. Please try again.", ru: "У нас что-то пошло не так при сборке 3D. Попробуйте ещё раз." };
@@ -285,6 +290,7 @@ const UPLOAD_ERRORS: Record<string, Record<TrialLang, string>> = {
   },
   too_large: TOO_LARGE,
   unsupported_type: WRONG_TYPE,
+  heic_unreadable: HEIC_BAD,
   no_file: { en: "Please choose a floor plan file first.", ru: "Сначала выберите файл с планом." },
   // текст к плану обязателен (TG 2725; правило — lib/trial/listing-rule.ts): тот же текст под полем формы и при отказе ручки
   [LISTING_REQUIRED]: {

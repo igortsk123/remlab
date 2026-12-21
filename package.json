@@ -23,6 +23,7 @@
     "@untitledui/icons": "^0.0.22",
     "busboy": "1.6.0",
     "drizzle-orm": "^0.45.2",
+    "heic-convert": "^2.1.0",
     "next": "15.5.25",
     "nodemailer": "^9.0.3",
     "postgres": "^3.4.9",

@@ -12,6 +12,7 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import busboy from "busboy";
 import { TRIAL_BODY_MAX_BYTES, TRIAL_FILE_MAX_BYTES, TRIAL_LISTING_MAX } from "@/lib/trial/config";
 import { LISTING_REQUIRED, listingFilled } from "@/lib/trial/listing-rule";
+import { HeicUnreadable, heicToJpeg, isHeic, readHead } from "@/lib/trial/heic";
 import { sniffMime, type TrialMime } from "@/lib/trial/storage";
 
 export type Staged = { partPath: string; mime: TrialMime; bytes: number; inputHash: string; listing: string | null };
@@ -38,6 +39,16 @@ function bodyLimit(max: number): Transform {
 async function closeQuietly(out: WriteStream | null): Promise<void> {
   if (!out || out.closed) return;
   await new Promise<void>((res) => { out.once("close", () => res()); out.destroy(); });
+}
+
+/** HEIC в `.part` → JPEG на то же место (подменой: читатель не видит половину файла). Не читается — `HeicUnreadable`; JPEG больше лимита файла — 413. */
+async function toJpegFile(partPath: string): Promise<Buffer> {
+  const jpg = await heicToJpeg(await fs.readFile(partPath));
+  if (jpg.length > TRIAL_FILE_MAX_BYTES) throw new Reject(413, "too_large");
+  const tmp = `${partPath}.jpg`;
+  await fs.writeFile(tmp, jpg, { mode: 0o600 });
+  await fs.rename(tmp, partPath);
+  return jpg;
 }
 
 export async function receiveUpload(req: Request, dir: string, id: string): Promise<UploadOutcome> {
@@ -88,6 +99,12 @@ export async function receiveUpload(req: Request, dir: string, id: string): Prom
 
   try {
     await parse;
+    // HEIC/HEIF с iPhone (Z106): по первым байтам файла, не по типу от клиента; переводим в JPEG здесь, дальше — как JPEG
+    if (st.sawFile && st.bytes > 0 && isHeic(await readHead(partPath))) {
+      const jpg = await toJpegFile(partPath);
+      st.bytes = jpg.length;
+      st.head = jpg.subarray(0, 16);
+    }
     const mime = sniffMime(st.head);
     const listing = (fields.get("listing") ?? "").trim();
     if (!st.sawFile || st.bytes === 0) throw new Reject(400, "no_file");
@@ -103,7 +120,9 @@ export async function receiveUpload(req: Request, dir: string, id: string): Prom
     src.destroy(); // остаток тела не дочитываем (15 МБ+ мимо памяти и диска)
     await closeQuietly(st.out);
     await fs.rm(partPath, { force: true }).catch(() => undefined);
+    await fs.rm(`${partPath}.jpg`, { force: true }).catch(() => undefined);
     if (e instanceof Reject) return { ok: false, status: e.status, error: e.code };
+    if (e instanceof HeicUnreadable) return { ok: false, status: 415, error: "heic_unreadable" };
     return { ok: false, status: 400, error: "upload_aborted" }; // обрыв связи, битая разметка multipart
   }
 }
