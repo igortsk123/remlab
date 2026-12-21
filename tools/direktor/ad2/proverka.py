@@ -19,6 +19,7 @@ kontrol). Ставит стоп (ok=False, причины списком), ес�
 """
 import json
 import os
+import re
 import sys
 from datetime import timedelta
 
@@ -35,11 +36,25 @@ KIND_PLAT = 'ad2.plat'
 OPERACII_ZANYATY = ('queued', 'inflight', 'unknown', 'confirmed')     # машина занята до r11.stopped, в том числе после квитанции «confirmed» (Astra Н3)
 
 
-def _nachala(c):
-    """{(source, строка): начало текста} для слов владельца из журналов."""
+def stroki_zhurnalov(c):
+    """{(source, строка): строка журнала как dict} для слов владельца из журналов."""
     import import_tekushchee as imp
-    return {(src, n): json.loads(raw).get('nachalo') for src, n, raw in
+    return {(src, n): json.loads(raw) for src, n, raw in
             c.execute(f"SELECT source,line,raw FROM legacy WHERE source IN ({','.join('?' * len(imp.ZHURNALY))}) AND raw LIKE '%\"msg\"%'", tuple(imp.ZHURNALY))}
+
+
+def otpechatok_slova(c, ref, stroki=None, msg=None):
+    """Отпечаток содержания редакции слова: по строке журнала, откуда оно принято (`import_tekushchee.otpechatok`); строки журнала нет (слово принято иным путём) —
+    по сводке содержания, записанной при приёме (`inbox.digest`), с префиксом «d»; нет и её — ''."""
+    import import_tekushchee as imp
+    try:
+        ev = (stroki if stroki is not None else stroki_zhurnalov(c)).get((ref.split('/')[0], imp.stroka_ref(ref)))
+    except (ValueError, IndexError):
+        ev = None
+    if ev:
+        return imp.otpechatok(ev)
+    r = c.execute('SELECT digest FROM inbox WHERE id=?', (msg,)).fetchone() if msg else None
+    return 'd' + r[0][:16] if r and r[0] else ''
 
 
 def _provajder_slova(tekst):
@@ -49,32 +64,37 @@ def _provajder_slova(tekst):
 
 
 def neposmotrennye(c):
-    """Очередь ручной проверки (Astra Н2; слово директора 21.12): КАЖДОЕ слово владельца, которое директор не пометил, — «деньги» (событие `ad2.vladelec`
-    со ссылкой на слово, `vladelec.zapisat`) или «не деньги» (`vladelec.razobrat`, запись `ad2.vladelec.reshenie`). Пока в очереди есть хоть одно слово — платное
-    стоит по ВСЕМ провайдерам (закрыто по умолчанию). Считаются слова новее начала контроля (самое раннее событие владельца в базе); пометка относится к ТОЧНОЙ
-    редакции слова — новая правка снова в очереди. Регулярка денежных слов (`vladelec.DENGI`) здесь не решает ничего: она лишь ставит `podskazka` — на что директору
-    посмотреть первым. Нейросеть не участвует. → [dict(id, bot, chat, mid, rev, received, nachalo, podskazka, provajder)] по времени слова."""
-    import import_tekushchee as imp
-    ev = v.sobytiya(c)
-    ot_vladelca = [e for e in ev if e['bot'] not in ('provajder', 'direktor')]
-    if not ot_vladelca:
-        return []
-    nach = min(e['t'] for e in ot_vladelca)
+    """Очередь ручной проверки (Astra Н2; слово директора 21.12; аудит-3 К1, К4): КАЖДОЕ слово владельца, которое директор не пометил, — «деньги» (событие `ad2.vladelec`
+    со ссылкой на слово, `vladelec.zapisat`) или «не деньги» (`vladelec.razobrat` — только точная редакция с отпечатком, запись `ad2.vladelec.reshenie`). Пока в очереди есть
+    хоть одно слово — платное стоит по ВСЕМ провайдерам (закрыто по умолчанию). Граница очереди — МОМЕНТ ПОСТУПЛЕНИЯ в базу (порядок записи `inbox.rowid`), а не дата слова:
+    «архив до среза» (`vladelec.arkhiv_do_sreza`, одна запись на базу) — единственное, что выводит из очереди слова без пометки; слово, пришедшее позже с любой — хоть прежней —
+    датой, в очереди. Пометка относится к ТОЧНОЙ редакции слова — новая правка снова в очереди. В очереди также «возвраты прежнего текста» (`ad2.proverit`, дозапись нашла старую
+    редакцию после новой) — пока директор не разберёт `vozvrat:<ссылка>`. Регулярка денежных слов (`vladelec.DENGI`) только ставит `podskazka` — на что посмотреть первым:
+    она МОЖЕТ ТОЛЬКО ДОБАВЛЯТЬ внимание, никогда не снимает слово с очереди. Нейросеть не участвует.
+    → [dict(vid 'slovo'|'vozvrat', id, bot, chat, mid, rev, received, nachalo, otpechatok, podskazka, provajder)] по порядку поступления."""
+    gr = v.granica_arkhiva(c)
     pomecheno = {}                                                    # (бот, чат, номер) → редакции с пометкой «деньги»/«не деньги»
-    for e in ot_vladelca:
-        pomecheno.setdefault((e['bot'], e['chat'], str(e['mid'])), set()).add(e['rev'])
-    for (raw,) in c.execute('SELECT details FROM history WHERE kind=?', (v.KIND_RESHENIE,)):
-        d = json.loads(raw)
-        b = c.execute('SELECT bot,chat,mid,rev FROM inbox WHERE id=?', (d['msg'],)).fetchone()
-        if b:
-            pomecheno.setdefault(tuple(b[:3]), set()).add(d['rev'] if d.get('rev') is not None else b[3])
-    teksty = _nachala(c)
+    for e in v.sobytiya(c):
+        if e['bot'] not in ('provajder', 'direktor'):
+            pomecheno.setdefault((e['bot'], e['chat'], str(e['mid'])), set()).add(e['rev'])
+    for k, r in v.pometki_reshenij(c).items():                        # «не деньги» — только с отпечатком, равным текущему отпечатку редакции (аудит-3 К1)
+        pomecheno.setdefault(k, set()).add(r)
+    stroki = stroki_zhurnalov(c)
     out = []
-    for i, bot, chat, mid, rev, ref, rec in c.execute("SELECT id,bot,chat,mid,rev,body_ref,received FROM inbox ORDER BY received, id"):
-        if v.vremya(rec) <= nach or max(pomecheno.get((bot, chat, mid), (0,))) >= rev:   # пометка новой редакции покрывает старые, не наоборот
+    for i, bot, chat, mid, rev, ref, rec in c.execute("SELECT id,bot,chat,mid,rev,body_ref,received FROM inbox" + (' WHERE rowid>?' if gr else '') + ' ORDER BY rowid',
+                                                      (gr[0],) if gr else ()):
+        if max(pomecheno.get((bot, chat, mid), (0,))) >= rev:                      # пометка новой редакции покрывает старые, не наоборот
             continue
-        txt = teksty.get((ref.split('/')[0], imp.stroka_ref(ref))) or ''
-        out.append(dict(id=i, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, nachalo=txt, podskazka=bool(v.DENGI.search(txt)), provajder=_provajder_slova(txt)))
+        import import_tekushchee as imp
+        ev = stroki.get((ref.split('/')[0], imp.stroka_ref(ref))) or {}
+        txt = ev.get('nachalo') or ''
+        out.append(dict(vid='slovo', id=i, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, nachalo=txt, otpechatok=otpechatok_slova(c, ref, stroki, i),
+                        podskazka=bool(v.DENGI.search(txt)), provajder=_provajder_slova(txt)))
+    razobrany = {sub for (sub,) in c.execute('SELECT subject FROM history WHERE kind=?', (v.KIND_VOZVRAT_RESHENIE,))}
+    for seq, sub, raw in c.execute("SELECT seq,subject,details FROM history WHERE kind='ad2.proverit' ORDER BY seq"):
+        d = json.loads(raw)
+        if d.get('kod') == 'staraya_redakciya' and sub not in razobrany and not (gr and seq < gr[1]):
+            out.append(dict(vid='vozvrat', id=sub, bot=d['bot'], chat=d['chat'], mid=int(d['mid']), rev=0, received='', nachalo='', otpechatok='', podskazka=False, provajder=None))
     return out
 
 
@@ -105,11 +125,16 @@ def raskhod(c, provajder, cel, isklyuchit_op=None, valyuta=None):
             continue
         st = c.execute('SELECT status FROM operations WHERE id=?', (e['op'],)).fetchone()
         platno = sum(n for n, in c.execute('SELECT micros FROM costs WHERE op=? AND currency=?', (e['op'], e.get('valyuta', 'USD'))))   # в валюте операции (пул)
-        potracheno += _centy(platno) if platno > 0 else 0
+        drugaya = bool(valyuta) and e.get('valyuta', 'USD') != valyuta
         final = c.execute("SELECT 1 FROM history WHERE kind='r11.final' AND subject=?", (e['op'],)).fetchone()
-        if st and st[0] in ('cancelled', 'failed') or final:
+        if drugaya:                                                   # другая валюта, чем запрос: суммы разных валют НЕ складываются (аудит-3, высокие) — потраченное/резерв в неё
+            if platno > 0 or not (st and st[0] in ('cancelled', 'failed') or final):    # не входят, а сам факт расхода/резерва в другой валюте делает общий счёт «неизвестным» → стоп
+                neizv += 1
             continue
-        if e.get('upper') is None or (valyuta and e.get('valyuta', 'USD') != valyuta):      # другая валюта, чем запрос, — сложить нельзя: как неизвестный расход
+        potracheno += _centy(platno) if platno > 0 else 0
+        if st and st[0] in ('cancelled', 'failed', 'review') or final:  # review (стоп по проверке) резерв не держит: взять её нельзя, а потолок она не съедает (аудит-3, высокие)
+            continue
+        if e.get('upper') is None:
             neizv += 1
         else:
             zarez += max(0, _centy(e['upper']) - (_centy(platno) if platno > 0 else 0))
@@ -128,12 +153,30 @@ def mashin_zanyato(c, provajder, cel, isklyuchit_op=None):
     return n
 
 
+PREDEL_MASHIN = {'salad': 50}                                            # общий предел машин провайдера (resources.capacity считает ОПЕРАЦИИ, а в операции машин может быть много)
+
+
+def mashin_vsego(c, provajder, isklyuchit_op=None):
+    """Сколько машин провайдера занято ПО ВСЕМ целям (аудит-3, высокие: общий предел 50 — машины, не операции): сумма `mashin` по занятым операциям."""
+    n = 0
+    for e in plat_sobytiya(c, provajder):
+        st = c.execute('SELECT status FROM operations WHERE id=?', (e['op'],)).fetchone()
+        ostanovlena = c.execute("SELECT 1 FROM history WHERE kind='r11.stopped' AND subject=?", (e['op'],)).fetchone()
+        if e['op'] != isklyuchit_op and st and st[0] in OPERACII_ZANYATY and not ostanovlena:
+            n += e.get('mashin', 1)
+    return n
+
+
 def kontrol_prichiny(c, na=None, dlya_peredachi=False):
-    """Причины стопа по контролю журналов — последняя запись `ad2.kontrol`. Пусто — контроль свежий и чистый."""
+    """Причины стопа по контролю журналов — запись `ad2.kontrol` самого свежего среза. Пусто — контроль свежий и чистый. Последняя по порядку записи запись без времени
+    снятия среза — стоп сама по себе (аудит-3 В1: «поздняя запись без времени» не пропускается в пользу более ранней со временем). `dlya_peredachi` — совместимое имя:
+    оборванный хвост журнала теперь стоп ВСЕГДА, не только при передаче роли."""
     n = v.vremya(na, 'na') if na else v.seychas()
     rows = c.execute("SELECT details,at FROM history WHERE kind='ad2.kontrol' ORDER BY seq").fetchall()
     if not rows:
         return ['контроль журналов ни разу не записан — нужна дозапись свежего среза (dozapis.py)']
+    if not json.loads(rows[-1][0]).get('snyato'):
+        return ['последняя запись контроля журналов без времени снятия среза — нужна дозапись свежего среза (dozapis.py): срез без времени снятия свежим не бывает']
     # Astra Н1: свежесть — по времени СНЯТИЯ среза (`snyato`, манифест), не по времени записи контроля: повтор старого среза право не возвращает.
     # Берётся контроль самого свежего СНЯТОГО среза; запись без времени снятия (до этой доработки) свежей не бывает.
     def snyato(r):
@@ -164,7 +207,7 @@ def kontrol_prichiny(c, na=None, dlya_peredachi=False):
                 why.append(f'{nazv}: {t} — {z[k]}')
         if not z['prefiks_ok']:
             why.append(f'{nazv}: принятое начало файла изменилось (журнал переписан)')
-        if dlya_peredachi and z['hvost_oborvan']:
+        if z['hvost_oborvan']:
             why.append(f'{nazv}: последняя строка не дописана')
     return why
 
@@ -180,12 +223,16 @@ def mozhno(c, provajder, cel, summa, valyuta, *, na=None, mashin=1, isklyuchit_o
         p = v.sostoyanie(c, na, provajder).get(provajder)
         potolki = [x for x in (r.get('limit_obshchij'), _potolok_razresheniya(p, cel)) if x is not None]
         if neizv and potolki:
-            why.append(f'есть {neizv} операц. без верхней границы расхода — общий потолок посчитать нельзя')
+            why.append(f'есть {neizv} операц. без верхней границы расхода или в другой валюте, чем запрос ({valyuta}) — общий потолок посчитать нельзя (валюты не складываются)')
         elif potolki and type(summa) is int and pot + zar + summa > min(potolki):
             why.append(f'общий потолок {min(potolki) / 100:g} {valyuta}: потрачено {pot / 100:g} + в резерве {zar / 100:g} + запрос {summa / 100:g} — больше')
         zan = mashin_zanyato(c, provajder, cel, isklyuchit_op)
         if r.get('mashin') is not None and zan + mashin > r['mashin']:
             why.append(f'машин по «{cel}» уже {zan}, разрешено {r["mashin"]}')
+        if provajder in PREDEL_MASHIN:
+            vsego = mashin_vsego(c, provajder, isklyuchit_op)
+            if vsego + mashin > PREDEL_MASHIN[provajder]:
+                why.append(f'общий предел {PREDEL_MASHIN[provajder]} машин {provajder}: занято {vsego} + запрос {mashin} — больше (считаются машины, не операции)')
         if r.get('balans_pered_zapuskom'):
             o = p['ostatok']
             if not o:
@@ -202,25 +249,49 @@ BEZ_PLATNOGO = 'net'
 
 
 def razobrat_platnoe(zapis):
-    """CLI: «провайдер:цель:центы:валюта» → кортеж для `mozhno`; «net» — платного действия нет."""
-    if zapis == BEZ_PLATNOGO:
+    """CLI/объявление: «провайдер:цель:центы:валюта[:машин]» → кортеж (провайдер, цель, центы, валюта, машин) для `mozhno`; «net»/«нет» — платного действия нет."""
+    z = str(zapis).strip()
+    if z.lower() in (BEZ_PLATNOGO, 'нет'):
         return BEZ_PLATNOGO
-    p = zapis.split(':')
-    s.check(len(p) == 4 and p[2].isdigit(), 'платное: провайдер:цель:сумма_в_центах:валюта, например salad:k6:200:USD — или «net»')
-    return (p[0], p[1], int(p[2]), p[3])
+    p = z.split(':')
+    s.check(len(p) in (4, 5) and p[2].isdigit() and (len(p) == 4 or (p[4].isdigit() and int(p[4]) >= 1)),
+            'платное: провайдер:цель:сумма_в_центах:валюта[:машин], например salad:k6:200:USD:2 — или «net»')
+    return (p[0], p[1], int(p[2]), p[3], int(p[4]) if len(p) == 5 else 1)
 
 
-def proverit_platnoe(c, platnoe, *teksty):
-    """ОБЯЗАТЕЛЬНАЯ проверка «можно ли» для поручений и указаний (Astra Б3; слово директора 21.12): `platnoe` — не по умолчанию, а ВСЕГДА названо:
-    кортеж (провайдер, цель, сумма_центы, валюта) → общая проверка `mozhno`, не прошла — Conflict; или явное `BEZ_PLATNOGO` («net») — тогда в тексте поручения/указания
-    не должно быть слов платных провайдеров (`vladelec.SLOVA_PROVAJDEROV`): упомянут — Conflict, платное действие надо назвать. → результат `mozhno` | None."""
+DEKLARACIYA = re.compile(r'^[ \t>*#-]*ПЛАТНОЕ[ \t]*:[ \t]*(\S+)[ \t]*$', re.M | re.I)
+
+
+def deklaraciya_v_tekste(tekst):
+    """Объявление платного действия в тексте брифа — ОДНА строка «ПЛАТНОЕ: нет» или «ПЛАТНОЕ: провайдер:цель:центы:валюта[:машин]» (аудит-3 К3). → 'net' | кортеж | None (нет
+    строки); больше одной строки — Conflict (какая из них правда, неизвестно)."""
+    najdeno = DEKLARACIYA.findall(tekst or '')
+    s.check(len(najdeno) <= 1, 'в тексте несколько строк «ПЛАТНОЕ:» — должна быть одна')
+    return razobrat_platnoe(najdeno[0]) if najdeno else None
+
+
+def _norm(platnoe):
     if platnoe == BEZ_PLATNOGO:
-        t = ' '.join(str(x) for x in teksty).lower()
-        nashli = [p for p, slova in v.SLOVA_PROVAJDEROV.items() if any(x in t for x in slova)]
+        return BEZ_PLATNOGO
+    s.check(isinstance(platnoe, (tuple, list)) and len(platnoe) in (4, 5), 'платное действие поручения/указания надо назвать: (провайдер, цель, сумма_центы, валюта[, машин]) или явно «net»')
+    return tuple(platnoe) + ((1,) if len(platnoe) == 4 else ())
+
+
+def proverit_platnoe(c, platnoe, objavleno, *teksty):
+    """ОБЯЗАТЕЛЬНАЯ проверка «можно ли» для поручений и указаний (Astra Б3; слово директора 21.12; аудит-3 К3): `platnoe` — не по умолчанию, а ВСЕГДА названо, И ТО ЖЕ САМОЕ
+    объявлено в самом тексте задачи (`objavleno` — «net» или кортеж, найденный в брифе/указании, `deklaraciya_v_tekste`; нет объявления или оно не равно названному — Conflict):
+    провайдер, цель, сумма и число машин из брифа сверяются с проверкой, а не берутся «на веру». Кортеж → общая проверка `mozhno` (с числом машин), не прошла — Conflict;
+    «net» → в тексте нет слов платных провайдеров (`vladelec.SLOVA_PROVAJDEROV`), иначе Conflict. Объявлен один провайдер, а в тексте назван другой — Conflict. → результат `mozhno` | None."""
+    platnoe = _norm(platnoe)
+    s.check(objavleno is not None, 'в тексте поручения/указания нет строки «ПЛАТНОЕ: нет» или «ПЛАТНОЕ: провайдер:цель:центы:валюта[:машин]» — платное действие надо объявить')
+    s.check(_norm(objavleno) == platnoe, f'объявленное в тексте платное действие {objavleno!r} не равно проверяемому {platnoe!r} — проверка относится к тому, что на самом деле выдаётся')
+    t = ' '.join(str(x) for x in teksty).lower()
+    nashli = [p for p, slova in v.SLOVA_PROVAJDEROV.items() if any(x in t for x in slova)]
+    if platnoe == BEZ_PLATNOGO:
         s.check(not nashli, f'в тексте упомянут платный провайдер ({", ".join(nashli)}), а платное действие не названо — указать (провайдер, цель, сумма, валюта)')
         return None
-    s.check(isinstance(platnoe, (tuple, list)) and len(platnoe) == 4, 'платное действие поручения/указания надо назвать: (провайдер, цель, сумма_центы, валюта) или явно «net»')
-    r = mozhno(c, *platnoe)
+    s.check(set(nashli) <= {platnoe[0]}, f'объявлен провайдер {platnoe[0]}, а в тексте названы {", ".join(nashli)} — одно действие, один провайдер')
+    r = mozhno(c, platnoe[0], platnoe[1], platnoe[2], platnoe[3], mashin=platnoe[4])
     s.check(r['ok'], 'платное действие не разрешено: ' + '; '.join(r['prichiny']))
     return r
 
@@ -269,9 +340,16 @@ def boevaya(c):
 
 
 def metka_stenda(c):
-    """Метка стенда ЭТОЙ базы: запись ad2.stend с id экземпляра базы (project.instance) — чужая метка (из другого экземпляра) не действует."""
+    """Метка стенда ЭТОЙ базы (аудит-3 К5): запись ad2.stend с id экземпляра базы (project.instance), с записанным режимом базы (`rezhim`) и с ПУТЁМ файла, на котором метка
+    поставлена (`put`). Чужая метка, метка без режима и метка, чей путь не равен текущему (действующую базу с меткой перенесли или скопировали в другое место), стендом
+    не считаются: стенд — это база, которую пометил стенд там, где она лежит."""
     inst = c.execute('SELECT instance FROM project').fetchone()[0]
-    return any(json.loads(raw).get('instance') == inst for (raw,) in c.execute('SELECT details FROM history WHERE kind=?', (KIND_STEND,)))
+    put = put_bazy(c)
+    for (raw,) in c.execute('SELECT details FROM history WHERE kind=?', (KIND_STEND,)):
+        d = json.loads(raw)
+        if d.get('instance') == inst and d.get('rezhim') and d.get('put') == put:
+            return True
+    return False
 
 
 def pometit_stend(c):
@@ -281,7 +359,7 @@ def pometit_stend(c):
     s.check(not boevaya(c), 'метка стенда на боевой базе не ставится')
     if not metka_stenda(c):
         s.audit(c, KIND_STEND, 'stend', 'stend', prichina='репетиция/стенд: платное — имитатор провайдера', instance=c.execute('SELECT instance FROM project').fetchone()[0],
-                rezhim=c.execute('SELECT mode FROM project').fetchone()[0])
+                rezhim=c.execute('SELECT mode FROM project').fetchone()[0], put=put_bazy(c))
 
 
 def _stend(c):
@@ -363,7 +441,31 @@ def pereschitat_ochered(c, provajder, na=None):
                 c.execute("UPDATE operations SET status='review' WHERE id=? AND status='queued'", (e['op'],))
                 s.audit(c, 'ad2.plat.stop', e['op'], 'proverka', provajder=provajder, cel=e['cel'], prichiny=r['prichiny'][:3])
                 out.append((e['op'], r['prichiny'][0]))
+    vozvrat_iz_proverki(c, provajder, na)
     return out
+
+
+def vozvrat_iz_proverki(c, provajder, na=None):
+    """Операция на ручной проверке (`review`, поставлена `pereschitat_ochered`), которой проверка снова РАЗРЕШАЕТ ход (стоп снят: исправленное слово владельца, свежий срез,
+    разобранная очередь): комплектный триггер `op_guard` допускает из `review` только `cancelled` (в очередь она не возвращается), поэтому она ОТМЕНЯЕТСЯ — резерв и машины
+    освобождаются — и пишется `ad2.plat.vozvrat`: заказать заново можно новой попыткой (новый ключ item в scope, `resources.order`: «new approved attempt required»).
+    До снятия стопа `review` резерва не держит (`raskhod`) и машин не занимает (`OPERACII_ZANYATY`). → [операции]."""
+    out = []
+    for e in plat_sobytiya(c, provajder):
+        st = c.execute('SELECT status FROM operations WHERE id=?', (e['op'],)).fetchone()
+        if st and st[0] == 'review' and not c.execute("SELECT 1 FROM history WHERE kind='ad2.plat.vozvrat' AND subject=?", (e['op'],)).fetchone():
+            r = mozhno(c, provajder, e['cel'], e['summa'], e.get('valyuta', 'USD'), na=na, mashin=e.get('mashin', 1), isklyuchit_op=e['op'])
+            if r['ok']:
+                c.execute("UPDATE operations SET status='cancelled' WHERE id=? AND status='review'", (e['op'],))
+                s.audit(c, 'ad2.plat.vozvrat', e['op'], 'proverka', provajder=provajder, cel=e['cel'],
+                        prichina='стоп снят: операция из ручной проверки отменена, резерв освобождён; заново — новой попыткой (новый ключ item)')
+                out.append(e['op'])
+    return out
+
+
+def pereschitat_vse(c, na=None):
+    """Стоп мог сняться словом директора, свежим срезом или разбором очереди — то же пересчитать по всем платным провайдерам комплекта."""
+    return [(p, pereschitat_ochered(c, p, na)) for p in ('salad', 'clore')]
 
 
 def zavershit_srez(papka):
@@ -380,6 +482,8 @@ def zavershit_srez(papka):
         elif not os.path.exists(p + '.nedostupen'):
             open(p, 'wb').close()
     import dozapis as dz
+    if not os.path.exists(os.path.join(papka, dz.SNYATO)):           # время снятия — как у srez.sh (файл внутри среза, под хешем манифеста)
+        open(os.path.join(papka, dz.SNYATO), 'w', encoding='utf-8').write(v.seychas().strftime('%Y-%m-%dT%H:%M:%SZ') + '\n')
     for imya in dz.OBYAZATELNYE:                                     # обязательные файлы среза (реестр, главные, блокнот…): у стенда без них — пустые
         if not os.path.exists(os.path.join(papka, imya)):
             open(os.path.join(papka, imya), 'wb').close()

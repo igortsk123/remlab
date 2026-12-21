@@ -227,6 +227,7 @@ def test_popolnenie_ne_razreshenie_i_ne_ostatok(c):
 def test_neopredelyonnoe_priostanavlivaet_platnoe(c):
     a = слово(c, COM, 1, '2026-12-21T10:00:00.000Z')
     b = слово(c, COM, 2, '2026-12-21T10:00:00.000Z')
+    v._zapisat_arkhiv(c, 'srez-testa', 'архив до среза: тест', s.token(c)[2])                  # оба слова приняты до границы очереди
     zap(c, a, 'razreshenie', 'salad', summa=100, valyuta='USD', cel='k6', osnovanie='проба')
     assert v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')[0]
     zap(c, b, 'razreshenie', 'salad', summa=900, valyuta='USD', cel='k6', osnovanie='проба')   # два разных потолка в одно время

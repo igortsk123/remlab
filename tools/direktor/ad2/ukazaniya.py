@@ -151,7 +151,8 @@ def vypustit(c, klyuch, zadacha, payload, osnovanie, due, *, platnoe):
     («net») — тогда в тексте указания не должно быть слов платных провайдеров."""
     import proverka
     try:
-        proverka.proverit_platnoe(c, platnoe, json.dumps(payload, ensure_ascii=False))
+        ob = payload.get('platnoe') if isinstance(payload, dict) else None             # объявление в самом указании (аудит-3 К3): payload['platnoe'] = «net» | «провайдер:цель:центы:валюта[:машин]»
+        proverka.proverit_platnoe(c, platnoe, proverka.razobrat_platnoe(ob) if ob is not None else None, json.dumps(payload, ensure_ascii=False))
     except s.Conflict as e:
         return None, f'платное: {e}'
     g = razreshenie(c)

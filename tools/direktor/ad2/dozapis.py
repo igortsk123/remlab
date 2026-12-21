@@ -330,7 +330,8 @@ def proverit_c(c, vhod, tolko_zhurnaly=False):
     return bad
 
 
-OBYAZATELNYE = tuple(FAYLY.values()) + (BLOKNOT,)     # без них срез не срез; журналы common/pakardev — необязательные, но тогда рядом метка .nedostupen
+SNYATO = 'SNYATO'     # файл среза: время снятия, записанное при снятии (srez.sh); входит в SHA256SUMS — копирование его не меняет (аудит-3 В1: копия без mtime не «молодеет»)
+OBYAZATELNYE = tuple(FAYLY.values()) + (BLOKNOT, SNYATO)     # без них срез не срез; журналы common/pakardev — необязательные, но тогда рядом метка .nedostupen
 
 
 def srez_zaversheno(vhod):
@@ -364,18 +365,24 @@ def srez_zaversheno(vhod):
 
 
 def vremya_snyatiya(vhod):
-    """Когда срез СНЯТ (Astra Н1): время манифеста SHA256SUMS (srez.sh пишет его последним; scp -p и copytree его сохраняют) и время в имени папки
-    (ГГГГММДДTЧЧММZ[-N], `srez.sh`) — берётся РАННЕЕ из двух (копия с новым mtime срез не «омолаживает»). Нет ни того, ни другого — None.
-    Время записи контроля в базу сюда не входит: повтор старого среза свежести не возвращает. → datetime UTC | None."""
+    """Когда срез СНЯТ (Astra Н1; аудит-3 В1): время из файла `SNYATO` внутри среза (его пишет srez.sh до манифеста, оно под хешем SHA256SUMS), раннее из него, времени
+    манифеста и времени в имени папки (ГГГГММДДTЧЧММZ[-N]). Нет `SNYATO` или он не читается — None: срез без записанного времени снятия свежим не бывает (копия «без
+    сохранения времени» в папку любого имени раньше омолаживалась). Время записи контроля в базу сюда не входит. → datetime UTC | None."""
     vhod = Path(vhod)
-    ts = []
+    try:
+        t0 = datetime.fromisoformat((vhod / SNYATO).read_text(encoding='utf-8').strip().replace('Z', '+00:00'))
+    except (OSError, ValueError):
+        return None
+    if t0.tzinfo is None:
+        return None
+    ts = [t0.astimezone(timezone.utc)]
     f = vhod / 'SHA256SUMS'
     if f.is_file():
         ts.append(datetime.fromtimestamp(f.stat().st_mtime, timezone.utc))
     m = re.match(r'(\d{8}T\d{4})Z(?:-\d+)?$', vhod.name)
     if m:
         ts.append(datetime.strptime(m[1], '%Y%m%dT%H%M').replace(tzinfo=timezone.utc))
-    return min(ts) if ts else None
+    return min(ts)
 
 
 def kontrol(c, vhod, do=None, ot=None):
@@ -441,6 +448,8 @@ def kontrol_zapisat(c, vhod):
     if posl and json.loads(posl[0]) == det:                         # тот же срез, тот же итог — запись не плодим (повтор не меняет базу)
         return
     s.audit(c, 'ad2.kontrol', det['srez'], 'dozapis', **det)
+    import proverka                                                 # свежий чистый контроль снимает стоп — операции на ручной проверке возвращаются (аудит-3, высокие)
+    proverka.pereschitat_vse(c)
 
 
 if __name__ == '__main__':

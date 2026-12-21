@@ -180,10 +180,11 @@ def kontrol_peredachi(c, srez, svezhest_min=30):
     if not zav:
         why.append(f'срез {os.path.basename(os.path.abspath(srez))} не завершён: {prichina}')
     else:
-        t_snyato = dz.vremya_snyatiya(srez)                      # время СНЯТИЯ (манифест и имя папки — раннее из двух), не время копирования/записи
-        vozrast = (time.time() - t_snyato.timestamp()) / 60 if t_snyato else float('inf')
-        if vozrast > svezhest_min:
-            why.append(f'срез снят {int(vozrast)} мин назад (> {svezhest_min}) — нужен свежий')
+        t_snyato = dz.vremya_snyatiya(srez)                      # время СНЯТИЯ (файл SNYATO, манифест и имя папки — раннее из них), не время копирования/записи
+        if t_snyato is None:
+            why.append('у среза нет записанного времени снятия (файл SNYATO) — нужен свежий срез, снятый srez.sh')
+        elif (time.time() - t_snyato.timestamp()) / 60 > svezhest_min:
+            why.append(f'срез снят {int((time.time() - t_snyato.timestamp()) // 60)} мин назад (> {svezhest_min}) — нужен свежий')
     rows = dz.kontrol(c, srez)
     for r in rows:
         nazv = f"журнал {r['istochnik']} ({r['bot']}) "
@@ -202,7 +203,7 @@ def kontrol_peredachi(c, srez, svezhest_min=30):
             if not r['prefiks_ok']:
                 why.append(nazv + 'принятое начало файла изменилось (журнал переписан)')
             if r['hvost_oborvan']:
-                why.append(nazv + 'последняя строка не дописана')
+                why.append(nazv + 'последняя строка не дописана')                       # и платное стоит по тому же (proverka.kontrol_prichiny, аудит-3 В2)
     return why, rows
 
 

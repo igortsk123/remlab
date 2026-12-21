@@ -53,7 +53,14 @@ def zap(c, *a, **k):
 
 def ne_dengi(c, bot, mid, rev=1):
     """Директор помечает слово «не деньги» (штатная команда razobrat по полной ссылке бот/чат/номер/редакция)."""
-    v.reshit(c, v.najti_slovo(c, f"{bot}/{CHAT}/{mid}/{rev}"), "не деньги: проверено директором", sessiya=s.token(c)[2])
+    msg = v.najti_slovo(c, f"{bot}/{CHAT}/{mid}/{rev}")
+    v.reshit(c, msg, "не деньги: проверено директором", sessiya=s.token(c)[2], otpechatok=v.otpechatok_inbox(c, msg))     # отпечаток — как его показывает `ochered`
+
+
+def arkhiv(c, papka=None):
+    """«Архив до среза» тестовой базы (граница очереди по порядку поступления): всё, что уже в базе, — история; слова, пришедшие позже, в очереди. Срез — завершённая
+    пустая папка (как у стенда)."""
+    return v._zapisat_arkhiv(c, 'srez-testa', 'архив до среза: тест', s.token(c)[2])      # проверки среза (завершён, дозаписан) — в test_ad2_dorabotka3 на настоящих срезах
 
 
 def kontrol_chistyj(c, minut_nazad=5):
@@ -62,6 +69,8 @@ def kontrol_chistyj(c, minut_nazad=5):
                prefiks_ok=True, hvost_oborvan=False, poslednij_istochnik=1, poslednij_baza=1)
           for i, b in (('D05', 'tg-remlab'), ('D05p', PAK), ('D05c', COM))]
     s.audit(c, 'ad2.kontrol', 'srez-testa', 'dozapis', srez='srez-testa', snyato=(SEJCHAS - timedelta(minutes=minut_nazad)).isoformat(timespec='seconds'), zaversheno=True, prichina='', zhurnaly=zh)
+    if not v.granica_arkhiva(c):                                      # граница очереди — момент поступления: всё, что в базе к срезу, — архив до среза (слова позже — в очереди)
+        arkhiv(c)
 
 
 DIREKTOR = 'директор: P-072, только проба к6'
@@ -164,6 +173,7 @@ def test_04_nedostupnyj_common_ostanavlivaet_platnoe(tmp_path):
     pv.zavershit_srez(str(b))
     dz.dozapis(db, b)                                                                        # журнал снова читается — платное открывается
     with s.tx(db) as c:
+        arkhiv(c)                                                                            # слова, принятые до этого среза, — архив до среза
         cep_k6(c)                                                                            # слова владельца в порядке, разрешение действует
         assert pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok'], pv.mozhno(c, 'salad', 'k6', 100, 'USD')['prichiny']
 
@@ -328,7 +338,9 @@ def test_14_perestanovki_na_chistyh_bazah(tmp_path):
             ops = shagi(c)
             for i in perm:
                 ops[i]()
-            itog = (v.rezyume(c), v.kratko(c), repr(v.vyvesti_fakty(c)), sorted(v.voprosy_zakrytye(c)))
+            reshenie = v.razresheno(c, 'salad', 'k6', 100, 'USD')                                         # итоговое решение «можно ли», не только число записей
+            itog = (v.rezyume(c), v.kratko(c), repr(v.vyvesti_fakty(c)), sorted(v.voprosy_zakrytye(c)),
+                    reshenie['ok'], tuple(reshenie['prichiny']), v.usloviya_celi(v.sostoyanie(c)['salad'], 'k6'))
         etalon = etalon or itog
         assert itog == etalon, perm
 
@@ -362,6 +374,7 @@ def test_16_finansovoe_slovo_bez_razbora_ostanavlivaet_platnoe(tmp_path):
     with s.tx(db) as c:
         i = c.execute('SELECT id FROM inbox WHERE bot=? AND mid=?', (COM, '1000')).fetchone()[0]
         zap(c, i, 'namerenie', 'salad', osnovanie='намерение')                               # начало контроля — это событие
+        arkhiv(c)                                                                            # всё принятое до сих пор — архив до среза; слово 1002 придёт позже — в очереди
     pisat(b / 'journal-common.jsonl', dict(MSG, id=1002, ts=T(0, 1), nachalo='оплатил salad, 5 долл'))
     pv.zavershit_srez(str(b))
     dz.dozapis(db, b)
@@ -372,7 +385,7 @@ def test_16_finansovoe_slovo_bez_razbora_ostanavlivaet_platnoe(tmp_path):
         assert [w['mid'] for w in sl] == [1002]
         r = pv.mozhno(c, 'salad', 'k6', 100, 'USD')
         assert not r['ok'], r
-        v.razobrat(c, sl[0]['id'], 'директор прочитал: решения нет', sessiya=s.token(c)[2])
+        v.razobrat(c, sl[0]['id'], 'директор прочитал: решения нет', sessiya=s.token(c)[2], otpechatok=sl[0]['otpechatok'])
         assert pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok']
 
 

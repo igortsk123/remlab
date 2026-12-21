@@ -174,7 +174,7 @@ def obhod(db, *, koren=None, okna=None, pane=None, now=None, slot=None, run=subp
                 stroki.append(f'предлагаю {rab}: «{t}»')
                 itog = 'predlozhenie'
             elif rezhim == 'vkl':
-                op, otkaz = uk.vypustit(c, klyuch, p['z'], dict(rab=rab, shablon=shablon, tekst=t), f"зависла: {int(vozrast)} мин без хода",
+                op, otkaz = uk.vypustit(c, klyuch, p['z'], dict(rab=rab, shablon=shablon, tekst=t, platnoe='net'), f"зависла: {int(vozrast)} мин без хода",
                                         (now + timedelta(minutes=uk.K_MIN)).isoformat(timespec='seconds'), platnoe='net')       # напоминание зависшему — без платного (проверка текста в vypustit)
                 if otkaz:
                     itog = 'otkaz'

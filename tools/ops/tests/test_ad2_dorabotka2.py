@@ -14,7 +14,7 @@ from datetime import timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dorabotka import (AD2, CHAT, COM, DIREKTOR, PAK, SEJCHAS, T, c, cep_k6, kontrol_chistyj, ne_dengi, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
+from test_ad2_dorabotka import (AD2, CHAT, COM, DIREKTOR, PAK, SEJCHAS, T, arkhiv, c, cep_k6, kontrol_chistyj, ne_dengi, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
 from test_ad2_dva_zhurnala import MSG, baza, pisat  # noqa: E402
 from test_ad2_poruchenie import mir1  # noqa: E402,F401  (фикстура)
 
@@ -75,6 +75,7 @@ def test_04_nedostupnyj_common_posle_zapisannogo_razresheniya(tmp_path):
     dz.dozapis(db, b)
     with s.tx(db) as c:
         i = c.execute('SELECT id FROM inbox WHERE bot=? AND mid=?', (COM, '3805')).fetchone()[0]
+        arkhiv(c)                                                                                        # принятое к этому срезу — архив до среза
         zap(c, i, 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie='цель к6')    # старое разрешение уже записано и живо
         zap(c, None, 'ogranichenie', 'salad', valyuta='USD', cel='k6', usloviya=dict(limit_operacii=200, limit_obshchij=200, mashin=2), istochnik=DIREKTOR,
             na_moment=T(2), osnovanie='потолок директора на пробу (P-072)')
@@ -230,11 +231,11 @@ def test_13_dva_processa_odnovremenno(tmp_path):
     for (o, e), x in zip(vyvod, pr):
         assert x.returncode == 0 and 'locked' not in e and 'Traceback' not in e, (o, e)
     itogi = [o.split()[0] for o, _ in vyvod]
-    assert 'OK' in itogi, vyvod                                                                          # хотя бы один принят целиком
+    assert sorted(itogi) == ['CONFLICT', 'OK'], vyvod                                                    # несовместимые папки: принята ровно одна, вторая отклонена (обе — нельзя)
     with s.tx(db, True) as c:
         assert c.execute('PRAGMA integrity_check').fetchone() == ('ok',)
         est = {m for (m,) in c.execute("SELECT mid FROM inbox WHERE bot=? AND mid IN ('910','911')", (COM,))}
-        assert est in ({'910'}, {'911'}, {'910', '911'})                                                 # никаких половинок и дублей
+        assert est in ({'910'}, {'911'})                                                                 # одна папка целиком, не обе и не половинки
         assert c.execute("SELECT count(*) FROM inbox WHERE bot=? AND mid IN ('910','911')", (COM,)).fetchone()[0] == len(est)
     prinyatye = [p for p, o in zip(papki, itogi) if o == 'OK']
     assert len(prinyatye) == len(est)                                                                    # сколько папок принято — столько слов и в базе
@@ -279,11 +280,14 @@ def test_14_perestanovki_svyazannye_zameny(tmp_path):
                 if not ochered:
                     break
             assert not ochered, perm
-            itog = (v.rezyume(c), v.kratko(c), repr(v.vyvesti_fakty(c)), sorted(v.voprosy_zakrytye(c)))
+            reshenie = [v.razresheno(c, 'salad', 'k6', summa, 'USD') for summa in (100, 400, 600)]          # итоговые решения на трёх суммах
+            itog = (v.rezyume(c), v.kratko(c), repr(v.vyvesti_fakty(c)), sorted(v.voprosy_zakrytye(c)),
+                    tuple((r['ok'], tuple(r['prichiny'])) for r in reshenie), v.usloviya_celi(v.sostoyanie(c)['salad'], 'k6'))
         etalon = etalon or itog
         assert itog == etalon, perm
         sovpalo += 1
     assert sovpalo == 24
+    assert len(etalon[4]) == 3                                                                           # эталон содержит три итоговых решения «можно ли», а не только число записей
 
 
 def test_14b_zhurnalnye_redakcii_v_raznom_poryadke(tmp_path):
@@ -303,8 +307,28 @@ def test_14b_zhurnalnye_redakcii_v_raznom_poryadke(tmp_path):
         assert dz.proverit(db, b) == [], perm
         with s.tx(db, True) as c:
             sost = c.execute('SELECT mid, count(*), count(DISTINCT body_ref) FROM inbox WHERE bot=? GROUP BY mid ORDER BY mid', (COM,)).fetchall()
+            # СОДЕРЖАНИЕ последней редакции каждого слова (отпечаток) и число записей «вернулся прежний текст» — а не только число записей
+            posledn = {}
+            for rid, mid in c.execute('SELECT id, mid FROM inbox i WHERE bot=? AND rev=(SELECT max(rev) FROM inbox j WHERE j.bot=i.bot AND j.chat=i.chat AND j.mid=i.mid)', (COM,)):
+                posledn[mid] = v.otpechatok_inbox(c, rid)
+            vozvratov = sum(1 for (raw,) in c.execute("SELECT details FROM history WHERE kind='ad2.proverit'") if json.loads(raw).get('kod') == 'staraya_redakciya')
         itogi.add(tuple(sost))
         assert all(k <= 2 for _, k, _ in sost), (perm, sost)                                             # третьей редакции из повтора старой не появилось
+        # модель порядка прихода: та же строка подряд — повтор доставки; уже виденная, но не последняя — возврат (в очередь директору), иначе — новая редакция
+        ozh, ozh_vozvratov = {}, 0
+        videno, poslednyaya = {}, {}
+        for i in perm:
+            e = ev[i]
+            otp = imp.otpechatok(e)
+            if poslednyaya.get(e['id']) == otp:
+                continue
+            if otp in videno.setdefault(e['id'], set()):
+                ozh_vozvratov += 1
+                continue
+            videno[e['id']].add(otp)
+            poslednyaya[e['id']] = otp
+        assert vozvratov == ozh_vozvratov, (perm, vozvratov, ozh_vozvratov)
+        assert {str(m): o for m, o in posledn.items()} == {str(m): o for m, o in poslednyaya.items()}, (perm, posledn, poslednyaya)   # итоговый текст слова — как по модели
     assert len(itogi) == 1, itogi                                                                        # любой порядок прихода — одни и те же сообщения и число редакций
 
 
@@ -346,7 +370,7 @@ def test_n2_otmena_bez_pometki_stop(c):
     assert pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok']
     slovo(c, COM, 4200, T(0, 3))                                                                         # новое слово без денег по регулярке (текст «не надо больше»)
     r = pv.mozhno(c, 'salad', 'k6', 100, 'USD')
-    assert not r['ok'] and any('не помечено' in x for x in r['prichiny']), r['prichiny']                  # закрыто по умолчанию, регулярка ни при чём
+    assert not r['ok'] and any('не разобрано' in x for x in r['prichiny']), r['prichiny']                 # закрыто по умолчанию, регулярка ни при чём
     assert not v.mozhno_platit(c, 'salad', 'k6', 100, 'USD')[0]
     ne_dengi(c, COM, 4200)                                                                               # директор: «не деньги»
     assert pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok']
@@ -366,8 +390,11 @@ def test_n2_pometka_otnositsya_k_tochnoj_redakcii(c):
     slovo(c, COM, 4300, T(0, 2), rev=2)                                                                  # владелец поправил слово
     r = pv.mozhno(c, 'salad', 'k6', 100, 'USD')
     assert not r['ok'] and [w['rev'] for w in pv.neposmotrennye(c)] == [2], r['prichiny']                # пометка старой редакции на новую не переносится
+    m2 = v.najti_slovo(c, f'{COM}/{CHAT}/4300/2')
     with pytest.raises(s.Conflict):
-        v.reshit(c, v.najti_slovo(c, f'{COM}/{CHAT}/4300/2'), 'х', sessiya=s.token(c)[2], rev=1)         # и чужой номер редакции не принимается
+        v.reshit(c, m2, 'х', sessiya=s.token(c)[2], rev=1, otpechatok=v.otpechatok_inbox(c, m2))         # и чужой номер редакции не принимается
+    with pytest.raises(s.Conflict, match='отпечаток'):
+        v.reshit(c, m2, 'х', sessiya=s.token(c)[2], otpechatok='чужой-отпечаток')                        # и пометка без верного отпечатка редакции (аудит-3 К1)
     ne_dengi(c, COM, 4300, rev=2)
     assert pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok']
 
@@ -380,12 +407,9 @@ def test_n2_polnyj_id_s_chatom_i_paket(c):
     with pytest.raises(s.Conflict, match='чат'):
         v.najti_slovo(c, f'{COM}/5000')                                                                  # чат не угадывается
     assert v.najti_slovo(c, f'{COM}/111/5000') == a
-    v.reshit(c, a, 'не деньги', sessiya=s.token(c)[2])
+    v.reshit(c, a, 'не деньги', sessiya=s.token(c)[2], otpechatok=v.otpechatok_inbox(c, a))
     assert [w['chat'] for w in pv.neposmotrennye(c)] == ['222']                                          # помечено ровно слово чата 111
-    slovo(c, COM, 5001, T(0, 3))
-    s.receive(c, 'legacy', 'd', COM, CHAT, '5002', 1, 'text', f'{COM}/{CHAT}/5002', T(0, 2))
-    assert v.razobrat_do(c, T(0, 1), 'пакет: прочитано директором', sessiya=s.token(c)[2], krome=[f'{COM}/{CHAT}/5002']) >= 2
-    assert [(w['chat'], w['mid']) for w in pv.neposmotrennye(c)] == [(CHAT, 5002)]                       # исключённое — по одному
+    assert not hasattr(v, 'razobrat_do')                                                                 # пакетной пометки «всё до даты» нет вовсе (аудит-3 К1)
 
 
 def test_n2_komanda_zapisi_dengi_odnoj_tranzakciej(tmp_path):
@@ -403,7 +427,9 @@ def test_n2_komanda_zapisi_dengi_odnoj_tranzakciej(tmp_path):
     r = cli('zapisat', '--slovo', f'{COM}/{CHAT}/3805/1', '--tip', 'razreshenie', '--provajder', 'salad', '--summa', '1000', '--valyuta', 'USD', '--cel', 'k6',
             '--osnovanie', 'к6 до 10 долл.')
     assert r.returncode == 0 and r.stdout.startswith('событие:'), r.stdout + r.stderr
-    r2 = cli('razobrat', f'{COM}/{CHAT}/3806', '--osnovanie', 'не деньги: прочитано')                    # вторая пометка — штатной командой, полная ссылка без редакции = последняя
+    with s.tx(db, True) as c:
+        otp = v.otpechatok_inbox(c, v.najti_slovo(c, f'{COM}/{CHAT}/3806/1'))
+    r2 = cli('razobrat', f'{COM}/{CHAT}/3806/1@{otp}', '--osnovanie', 'не деньги: прочитано')             # вторая пометка — штатной командой: редакция и отпечаток названы явно
     assert r2.returncode == 0, r2.stdout + r2.stderr
     with s.tx(db, True) as c:
         assert c.execute("SELECT count(*) FROM history WHERE kind='ad2.vladelec'").fetchone()[0] == 1
@@ -478,9 +504,10 @@ def test_b3_vydat_bez_platnogo_ne_vyzyvaetsya(mir1):
 def test_b3_platnoe_v_tekste_trebuet_nazvannoj_proverki(mir1, tmp_path):
     import poruchenie as p
     akt, dom, repo, z, mid, kw = mir1
-    (tmp_path / 'brief.md').write_text('прогнать 20 нод на Salad под цель k6\n', encoding='utf-8')
+    (tmp_path / 'brief.md').write_text('ПЛАТНОЕ: нет\nпрогнать 20 нод на Salad под цель k6\n', encoding='utf-8')
     with pytest.raises(s.Conflict, match='платный провайдер'):
         p.vydat(akt, z, 'dir-A', **kw)                                                                   # «net», а в брифе Salad
+    (tmp_path / 'brief.md').write_text('ПЛАТНОЕ: salad:k6:200:USD\nпрогнать 20 нод на Salad под цель k6\n', encoding='utf-8')
     with pytest.raises(s.Conflict, match='не разрешено'):
         p.vydat(akt, z, 'dir-A', **dict(kw, platnoe=('salad', 'k6', 200, 'USD')))                        # названо, но слов владельца и контроля нет — отказ
     with s.tx(akt, True) as c:
@@ -494,9 +521,9 @@ def test_b3_ukazanie_trebuet_platnoe(tmp_path):
     with s.tx(db) as c:
         with pytest.raises(TypeError):
             uk.vypustit(c, 'k', 'Z1', {'tekst': 'x'}, 'основание', '2030-01-01T00:00:00')
-        op, otkaz = uk.vypustit(c, 'k', 'Z1', {'tekst': 'запусти salad k6'}, 'основание', '2030-01-01T00:00:00', platnoe='net')
+        op, otkaz = uk.vypustit(c, 'k', 'Z1', {'tekst': 'запусти salad k6', 'platnoe': 'net'}, 'основание', '2030-01-01T00:00:00', platnoe='net')
         assert op is None and 'платный провайдер' in otkaz, otkaz
-        op, otkaz = uk.vypustit(c, 'k', 'Z1', {'tekst': 'проверь ход'}, 'основание', '2030-01-01T00:00:00', platnoe=('salad', 'k6', 100, 'USD'))
+        op, otkaz = uk.vypustit(c, 'k', 'Z1', {'tekst': 'проверь ход', 'platnoe': 'salad:k6:100:USD'}, 'основание', '2030-01-01T00:00:00', platnoe=('salad', 'k6', 100, 'USD'))
         assert op is None and 'не разрешено' in otkaz, otkaz
 
 

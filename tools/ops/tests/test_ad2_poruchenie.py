@@ -31,7 +31,7 @@ def mir1(tmp_path):
     g(repo, 'init', '-q', '-b', 'main')
     g(repo, 'add', '-A')
     g(repo, 'commit', '-qm', 'baza')
-    (tmp_path / 'brief.md').write_text('сделать X = 2\n', encoding='utf-8')
+    (tmp_path / 'brief.md').write_text('ПЛАТНОЕ: нет\nсделать X = 2\n', encoding='utf-8')
     with s.tx(akt) as c:
         z = c.execute("SELECT r.task FROM routing r JOIN tasks t ON t.id=r.task LIMIT 1").fetchone()
         z = z[0] if z else c.execute("SELECT id FROM tasks WHERE id GLOB 'Z*' AND state='legacy' ORDER BY id LIMIT 1").fetchone()[0]
