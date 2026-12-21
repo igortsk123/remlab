@@ -4,7 +4,7 @@
   "slot": {"prio": 2, "konvejer_re": "shagi(-k[1-5][-a-z]*)?", "predupredit_min": 30, "_why": "директор 14.12: шаги конвейера главной задачи (к1–к5) встают в heavy-slot классом 2, выше тестов рабочих (довод к1: 1 ч 55 мин очереди из 2 ч 48 мин); ждали наших ядер дольше predupredit_min минут за прогон — ❗ «на Salad». 3 не берём: это класс заказов покупателей /try, они всегда впереди (директор 14.12)."},
   "schet_deneg": "~/remlab-logs/konveyer-75/dengi",
   "spisok": "~/remlab-logs/T-20261211-konveyer/os/spisok-75.txt",
-  "zhdut_razmera": ["~/remlab-logs/T-20261212-25/vhod-1a/zhdut-razmera.txt"],
+  "zhdut_razmera": ["~/remlab-inputs/T-20261212-25/vhod-1a/zhdut-razmera.txt"],
   "pasporta_mv": ["~/remlab-logs/T-20261211-konveyer/**/pasport.json", "~/remlab-logs/konveyer-75/**/pasport.json"],
   "konvejery": [
     {

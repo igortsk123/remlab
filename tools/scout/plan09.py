@@ -14,8 +14,8 @@ import sys
 
 LOGS = '/home/pakar/remlab-logs'
 OLD = {
-    '01-trellis': [f'{LOGS}/t178-1121/prep', f'{LOGS}/t174-1121/after-run', f'{LOGS}/t183-1121/runs04', f'{LOGS}/e2eHD-batch-1121'],
-    '02-prep': [f'{LOGS}/t178-1121/prep', f'{LOGS}/t174-1121/after-run', f'{LOGS}/t183-1121/runs04', f'{LOGS}/e2eHD-batch-1121'],
+    '01-trellis': [f'{LOGS}/t178-1121/prep', f'{LOGS}/t174-1121/after-run', '/home/pakar/remlab-inputs/t183-1121/runs04', f'{LOGS}/e2eHD-batch-1121'],
+    '02-prep': [f'{LOGS}/t178-1121/prep', f'{LOGS}/t174-1121/after-run', '/home/pakar/remlab-inputs/t183-1121/runs04', f'{LOGS}/e2eHD-batch-1121'],
     '05-delight': [f'{LOGS}/t46-delight-1123', f'{LOGS}/t178-1121/prep', f'{LOGS}/t174-1121/after-run', f'{LOGS}/e2eHD-batch-1121'],
     '03-parts': [f'{LOGS}/t198-1122/parts-root', f'{LOGS}/t198-1122/parts-root-coarse', f'{LOGS}/e2eHD-batch-1121'],
 }

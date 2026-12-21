@@ -47,8 +47,8 @@ STARTUP = {'http': {'path': '/health', 'port': PORT, 'scheme': 'http', 'headers'
            'initial_delay_seconds': 10, 'period_seconds': 60, 'timeout_seconds': 5, 'success_threshold': 1, 'failure_threshold': 20}      # API Salad: failure_threshold ≤ 20
 from sg_queue import BAKE_EXPECT_S, BAKE_WATCH_FACTOR, FAIL_STREAK  # noqa: E402,F401  — одни правила очереди для RunPod и Salad (sg_queue.py)
 SG_HOME = os.path.expanduser('~/remlab-logs/t90-1119/sg')
-HD_GLB = os.path.expanduser('~/remlab-logs/t94-1119/out/{key}-hd.glb')                      # HD-форма (без пересборки развёртки)
-NEWCUT_INPUT = os.path.expanduser('~/remlab-logs/t94-1119/newcut-2149/{key}.rgba.png')       # новая вырезка (комод; диван — только если р.4 пришлёт)
+HD_GLB = os.path.expanduser('~/remlab-inputs/t94-1119/out/{key}-hd.glb')                      # HD-форма (без пересборки развёртки)
+NEWCUT_INPUT = os.path.expanduser('~/remlab-inputs/t94-1119/newcut-2149/{key}.rgba.png')       # новая вырезка (комод; диван — только если р.4 пришлёт)
 HD_INPUT = os.path.expanduser('~/remlab-logs/t93-1119/hd_inputs/{key}.rgba.png')            # HD-вырезка: внешний стиль для StableGen
 
 # вариант → имя GGUF и LoRA в списках сервера + ключи весов воркера (`worker_sg.WEIGHTS`) + подпись для кадров
@@ -105,7 +105,7 @@ VARIANTS['q2509t4'] = dict(VARIANTS['q2509q5'], scene_props={'qwen_external_styl
 VARIANTS['q2509edge'] = dict(VARIANTS['q2509q5'], bake_margin=32, bake_denoise=False,
                              scene_props={'sg_silhouette_margin': 8, 'sg_silhouette_feather': 24, 'refine_edge_feather_width': 60, 'discard_factor_after_generation': 75.0, **SHARP_BLEND},
                              label='Qwen-Image-Edit-2509 Q5_K_M + Lightning, края: срез по углу 75°, силуэт-запас 8, растушёвка 24/60, запас запекания 32 px, запекание без шумоподавления, резкое смешивание (степень 15)')
-SHAPE_DIR = os.path.expanduser('~/remlab-logs/t94-1119/out-comfy')
+SHAPE_DIR = os.path.expanduser('~/remlab-inputs/t94-1119/out-comfy')
 SHAPE_DIRS = {'n1024': os.path.expanduser('~/remlab-logs/t90-1120/shape-uv'), 'n1024b': os.path.expanduser('~/remlab-logs/t90-1120/shape-uv')}     # форма R2b1s (TRELLIS.2 1024, ≤150 тыс. граней с UV) из Salad-группы: «товар@n1024»
 SHAPE_FILE = {'n1024b': 'n1024'}                                                                                                        # имя файла формы во второй группе то же, что в первой
 CUT_DIRS = {'vyb10': os.path.expanduser('~/remlab-logs/t104-1120/vyb10-1216'), 'vyb30': os.path.expanduser('~/remlab-logs/t104-1120/vyb30-1242')}    # новые вырезки цепочки цикла 6: «товар@форма+cut-vyb10»
