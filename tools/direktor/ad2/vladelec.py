@@ -338,7 +338,7 @@ def razresheno(c, provajder, cel, summa, valyuta, na=None):
         if valyuta and u['valyuta'] != valyuta:
             why.append(f"валюта ограничения {u['valyuta']}, запрос в {valyuta}")
         elif type(summa) is int and summa > u['limit_operacii']:
-            why.append(f"сверх потолка на одну операцию: {u['limit_operacii']} {u['valyuta']} (ограничение владельца)")
+            why.append(f"сверх потолка на одну операцию: {u['limit_operacii'] / 100:g} {u['valyuta']} (ограничение владельца)")
     r['ok'] = not why
     return r
 
