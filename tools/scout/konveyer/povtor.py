@@ -105,7 +105,7 @@ def _kod_shaga(shag: str, kod) -> str | None:
 def klassificirovat(shag: str, prichina: str = '', chisla: dict | None = None) -> str:
     """Причина отказа шага → код из `PRICHINY` (или `neizvestno`). Явный код главнее слов: «kod=trapeciya …», «proporcii: …» (так пишет шаг формы),
     `chisla['kod']` / `chisla['prichina_kod']`; названия кодов упаковки — через `ALIASY`."""
-    tekst = re.sub(r'^брак\s*:\s*', '', str(prichina or '').strip().lower())   # общая постановка пишет «брак: dyra: …» — без этого 17 отказов формы к2 были «вне словаря» (14.12)
+    tekst = re.sub(r'^(брак|замечание)\s*:\s*', '',str(prichina or '').strip().lower())   # общая постановка пишет «брак: dyra: …» — без этого 17 отказов формы к2 были «вне словаря» (14.12)
     m = re.match(r'^(?:kod\s*[=:]\s*)?([a-z_0-9]+)\s*(?:[:;]|$)', tekst)
     if m and _kod_shaga(shag, m.group(1)):
         return _kod_shaga(shag, m.group(1))

@@ -132,6 +132,14 @@ def test_proverki_formy_tolko_pometka():
     assert FP.proverki_formy('/net/takogo.glb', '/net/foto.png', {'role': 'тумба', 'name': 'т', 'card_cm': None}, FP.F._rules(None))['itog'] != 'ok'
 
 
+def test_postanovka_slovo_brak_ne_pishet(monkeypatch):
+    """Z99, директор 21.12 11:45: бракует только человек — твёрдый код постановки идёт «замечанием», полоса для переделки та же, код узнаётся переделкой."""
+    monkeypatch.setattr(FP.PS, 'razdelit', lambda pr: ([p for p in pr if p['kod'] == 'dyra'], [p for p in pr if p['kod'] != 'dyra']))
+    p, why = FP.prigovor({'prichiny': [{'kod': 'dyra', 'tekst': 'дыра в сиденье'}, {'kod': 'perekos', 'tekst': 'перекос 4°'}]})
+    assert p == 'brak' and why.startswith('замечание: dyra') and 'брак' not in why.lower() and 'решает глаз: perekos' in why
+    assert povtor.klassificirovat('forma', why, {}) == 'dyra'
+
+
 def test_shagi_k2_vklyuchayut_zamenu_vhoda_i_gotovyj_glb(tmp_path):
     """Приёмка 316, п. 5: после слияний настоящий shagi-k2.json всё ещё подставляет предыдущий файл и подключает «готовый GLB без машины»."""
     from tools.scout.konveyer import shag_gen_k2 as G2

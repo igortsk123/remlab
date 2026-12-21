@@ -189,7 +189,7 @@ def sut_pasporta(nomer: str, d: dict, kart: dict, est: bool) -> tuple[str, str, 
     elif g in ('forma', 'cvet'):
         vid, pochemu = 'brak', nadpis.removeprefix('Брак: ')
     elif g == 'prochee' and S.brak_pozdnego(z := S.shag_stop(d)):                 # группа 'cvet' = брак после формы: пересчёт формы его не снимает (`novaya_proverka`)
-        tekst = re.sub(r'^брак:\s*', '', str(z.get('prichina') or ''))
+        tekst = re.sub(r'^(брак|замечание):\s*', '',str(z.get('prichina') or ''))
         vid, pochemu, g = 'brak', f'Не прошёл шаг «{S.SHAG_RU[z["imya"]]}»: {tekst[:160]}', 'cvet'
     else:
         vid, pochemu = ('?' if est else 'net'), nadpis
