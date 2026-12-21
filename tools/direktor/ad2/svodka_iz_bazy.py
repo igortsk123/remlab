@@ -34,6 +34,15 @@ def esc(t, md):
     return ''.join('\\' + ch if md and ch in SPEC else ch for ch in t)
 
 
+def stroka_vykladki(now):
+    """Z85: «на каком этапе выкладка» — одна строка из файла шага vykladka обхода (vykladka.py); сводка не падает из-за неё."""
+    try:
+        import vykladka
+        return vykladka.stroka_svodki(now)
+    except Exception as e:  # noqa: BLE001
+        return f'🚀 Выкладка: ? строка не собрана ({type(e).__name__})'
+
+
 def posl_nabl(c, task, metric):
     return c.execute("""SELECT value,observed,status FROM observations WHERE task=? AND metric=? ORDER BY rowid DESC LIMIT 1""",
                      (task, metric)).fetchone()
@@ -109,6 +118,9 @@ def sobrat(c, now, md=True):
     clore = m[1] if m else '?'
     out += [esc(f'🎨 к5 · 100 товаров под этажи: {k5}', md),
             esc(f'👷 Рабочих {rab}: {" · ".join(chasti) or "нет"} · 🖥 Salad {salad} машин · Clore {clore}', md)]
+    v = stroka_vykladki(now)
+    if v:
+        out.append(esc(v, md))
     razdely = {}
     for z in zz:
         if z['pr'] >= 100 and z['id'] in pok:
@@ -255,6 +267,9 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
         dop = vosstanovlenie.stroki_svodki(c, cikly[0][1]) if cikly else []
     except Exception as e:  # noqa: BLE001
         dop = [f'❗ AD2: строки сбоев не собраны ({type(e).__name__})']      # молчать нельзя: так 20.12 потерялся NameError
+    v = stroka_vykladki(now)
+    if v:
+        dop = [v] + dop
     t = kratkaya(zz, prezhde, stoit, now, voprosy, dop=dop, soobshch=soobshcheny(c), plan=shapka(plan_dnya(c, now, zz), now))
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
 

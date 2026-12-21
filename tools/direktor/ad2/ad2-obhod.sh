@@ -33,8 +33,9 @@ rc=0; "$PY" -B "$AD2/dozapis.py" "$BAZA" "$V" > "$V/dozapis.json" 2> "$E/dozapis
 if [ "$rc" -ne 0 ]; then sboj dozapis "$rc"; cat "$E/dozapis.err" >&2; exit "$rc"; fi
 # AD2-5 пп. 1–4 — каждый шаг отдельно (режимы rezhimy.json, по умолчанию тень): упал — строка о сбое, обход идёт дальше
 SLOT=$(date -u +%Y-%m-%dT%H:%MZ)
-for shag in progress zavisshie vosstanovlenie; do
+for shag in progress zavisshie vosstanovlenie vykladka; do   # vykladka — Z85: этап выкладки → строка сводки (vykladka.py)
   case $shag in
+    vykladka) cmd=("$PY" -B "$AD2/vykladka.py" obhod --slot "$SLOT") ;;
     progress) cmd=("$PY" -B "$AD2/progress.py" "$BAZA" --slot "$SLOT") ;;
     zavisshie) cmd=("$PY" -B "$AD2/zavisshie.py" obhod "$BAZA" --slot "$SLOT") ;;
     vosstanovlenie) cmd=("$PY" -B "$AD2/vosstanovlenie.py" obhod "$BAZA" ${AD2_SCHET_OT:+--schet-ot "$AD2_SCHET_OT"}) ;;
