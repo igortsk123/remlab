@@ -405,7 +405,9 @@ def apply_korpus(res: dict, kp: dict) -> dict | None:
     prev = {'yaw': legacy, 'status': res.get('status'), 'source': res.get('source')}
     R = HB.rotate_R(res['R'], KP.fix_deg(legacy, kp['front']))
     out = {**res, 'R': R, 'raw_to_canonical_quat_wxyz': HB.quat_wxyz(R), 'status': 'auto_resolved', 'source': 'korpus_fix'}
-    out['legacy_front_yaw'], out['up_tilt_deg'] = front_yaw_from_R(R)
+    # перед на сайте = сторона фото: как решение человека (`mesh_review_sync.apply_decision`: legacy' = legacy − доворот), а не
+    # пересчёт из R — у части записей legacy и R расходятся на 90/180 (4 из 54 при записи 21.12: вышло бы 180/270 вместо 0)
+    out['legacy_front_yaw'], out['up_tilt_deg'] = float(kp['front']), front_yaw_from_R(R)[1]
     out['evidence'] = {**res.get('evidence', {}), 'korpus': {**(res.get('evidence') or {}).get('korpus', {}), 'prev': prev}}
     return out
 

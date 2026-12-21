@@ -64,6 +64,10 @@ for was in (180, 90, 270):
           r['status'] == 'auto_resolved' and r['source'] == 'korpus_fix' and r['legacy_front_yaw'] == 0, f"{r['source']} {r['legacy_front_yaw']}")
     check('1)   R = ry(legacy − φ)·R, кватернион пересчитан, прежнее — в evidence',
           r['R'] == want and r['raw_to_canonical_quat_wxyz'] == W.HB.quat_wxyz(want) and r['evidence']['korpus']['prev']['yaw'] == was)
+r = W.decide('x:2c', glb('+z'), {**UP, 'R': W.HB.rotate_R(UP['R'], 180)}, use_vlm=True)   # перед из R — 180
+r = W.apply_korpus({**r, 'legacy_front_yaw': 90.0, 'source': 'vlm_unsure', 'evidence': {}}, {'status': 'confident', 'front': 0})
+check('1) legacy и R расходятся (90 против 180) → перед на сайте всё равно = стороне фото 0, как у решения человека',
+      r['source'] == 'korpus_fix' and r['legacy_front_yaw'] == 0, r.get('legacy_front_yaw'))
 vlm_called.clear()
 r = W.decide('x:2b', glb('-z'), UP, use_vlm=True)
 check('1) ручки сзади (не сторона фото) → форме не верим, сайт не разворачиваем, дальше VLM',
