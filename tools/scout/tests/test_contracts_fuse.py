@@ -332,5 +332,38 @@ except RuntimeError:
     check('catalog_media: psql rc≠0 — исключение', True)
 check('catalog_media: пустой каталог не закэширован', cm._CACHE is None)
 
+# --- contracts: pod-комплект АТОМАРЕН (Z99, 21.12): «столик 2» вне контракта и без замены → снимается и пара кресел 3/4, пишется gap ---
+def pod_set(i, table_bad=False):
+    def it(role, eid, **kw):
+        return dict({'mid': 1, 'eid': eid, 'name': f'{role} {eid}', 'w': 60, 'd': 40, 'price': 100, 'qty': 1}, **kw)
+    items = {'диван': it('диван', f'd{i}'), 'столик': it('столик', f't{i}'), 'тв-тумба': it('тв-тумба', f'tv{i}'),
+             'кресло': it('кресло', f'k{i}'), 'кресло 2': it('кресло 2', f'k{i}'),
+             'кресло 3': it('кресло 3', f'q{i}', pod_key=f'q{i}|s{i}'), 'кресло 4': it('кресло 4', f'q{i}', pod_key=f'q{i}|s{i}'),
+             'столик 2': it('столик 2', f's{i}', pod_key=f'q{i}|s{i}')}
+    return {'set_id': f'set-p{i}', 'm2': 26, 'style': 'сканди', 'items': items}
+
+
+SUSP_REAL[0] = True                                      # заглушки ворот — как в сценариях contracts выше (позже в файле их меняли)
+si._slot_ok = lambda role, cand, s, chosen=None, current=False: cand.get('eid') not in BAD
+si._live_candidates = lambda *a, **k: []
+before = write_bank([pod_set(i) for i in range(10)])
+BAD.clear()
+BAD.add('s0')                                            # у одного столика фото умерло — в одном комплекте из 10
+JOURNAL.clear()
+lines = run(si.enforce_contracts, apply=True)
+after = json.load(open(bank, encoding='utf-8'))
+check('pod: «столик 2» снят без замены — пара кресел 3/4 снята вместе с ним',
+      not any(r in after[0]['items'] for r in ('кресло 3', 'кресло 4', 'столик 2')))
+check('pod: …в комплекте остаётся ядро и основная пара кресел', not si_bi.core_missing(after[0]) and 'кресло 2' in after[0]['items'])
+check('pod: …записан gap про pod (его узнаёт сторож банка)', any('кресло 3/4' in g for g in after[0].get('gaps', [])))
+check('pod: …остальные 9 комплектов целы', all(all(r in s['items'] for r in ('кресло 3', 'кресло 4', 'столик 2')) for s in after[1:]))
+check('pod: …в журнал — столик 2 (замены нет) и оба кресла 3/4 с new_sku=None',
+      sorted(j[1] for j in JOURNAL if j[0] == 'set-p0' and j[3] is None and j[4] == 'contract_fail') == ['кресло 3', 'кресло 4', 'столик 2'])
+check('pod: …сет помечен на пересчёт раскладки', after[0].get('_relayout_pending') is True)
+BAD.clear()
+before = sha(bank)
+run(si.enforce_contracts, apply=True)
+check('pod: повторный прогон ничего не меняет (идемпотентно)', sha(bank) == before)
+
 print('итог:', 'FAIL' if fails else 'OK')
 sys.exit(1 if fails else 0)

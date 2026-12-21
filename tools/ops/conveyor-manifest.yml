@@ -54,6 +54,8 @@ live:
         why: прежние --apply-писатели ночи (sets_heal, sets_pairs, sets_contracts, sets_refresh) — пока запись банка выключена (rules/bank-candidate.json:write_enabled)
       - path: tools/scout/set_identity.py
         why: шаг set_ids — проставляет устойчивые id наборам банка
+      - path: tools/scout/pod_atomic.py
+        why: разовая и аварийная починка pod-комплектов (кресло 3/4 + столик 2) в живом банке, Z99 21.12 — `--apply` снимает неполный pod и пишет gap, копия `.bak-pods` рядом и запись в set_changes; постоянная защита — normalize_pods в sets_incremental.enforce_contracts (ночной шаг sets_contracts)
       - path: tools/scout/judge_apply.py
         why: ручной пост-процессор вердиктов судьи (08.2026) — в ночи не вызывается, пишет живой банк напрямую; кандидат на удаление
         legacy: true

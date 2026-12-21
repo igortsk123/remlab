@@ -1037,6 +1037,14 @@ def enforce_contracts(apply: bool = False, roles: tuple = ()) -> None:
     synced = len(sync_pairs(sets, apply))
     if synced:
         print(f'синхронизировано экземпляров пары: {synced}')
+    # POD-КОМПЛЕКТ АТОМАРЕН (Z99, 21.12; Q5 свода №13, владелец №181 «пара без стола — зачем»): выше «столик 2» мог быть снят
+    # по одному, а пара кресел 3/4 — остаться без стола. Неполный pod снимается целиком + явный gap (как у лечения, `heal`).
+    from pod_atomic import normalize_pods as _norm_pods
+    _pod_recs = _norm_pods(sets)
+    for _r in _pod_recs:
+        print(f'  сет {_r["n"]}: pod-комплект неполон → ' + (f'снят целиком {[x[0] for x in _r["removed"]]}' if _r['removed'] else 'нет pod — записан gap'))
+    if _pod_recs:
+        print(f'pod-комплектов приведено к целому: {len(_pod_recs)}')
     # АГРЕГАТЫ СЕТА ПОСЛЕ ЗАМЕН (26.08, замечание Codex): замена товара меняет и сумму комплекта,
     # и его площадь. Раньше `total` оставался от прежнего состава — витрина показывала цену,
     # которой уже нет. Габариты влияют на расстановку, поэтому сет с изменившимся размером
@@ -1093,7 +1101,7 @@ def enforce_contracts(apply: bool = False, roles: tuple = ()) -> None:
         print(f'WARN:contracts_deferred: ненадёжная причина выбытия — не тронуто {len(_deferred)} позиций '
               f'({_skus_def} отдельных товаров), ждут проверки пробы/импорта; причины: '
               + ', '.join(f'{w} — {c}' for w, c in sorted(_by.items())))
-    if apply and (fixed or dropped) and not _fuse_line:
+    if apply and (fixed or dropped or _pod_recs) and not _fuse_line:
         # Журнал (Codex P1-8): contracts умел молча переписать ВСЕ 126 сетов — без записи в set_changes точечная
         # пересборка не узнала бы об этом, и сцены остались бы от старых составов. Без модуля предохранителя
         # писать нельзя — шаг падает (раньше `except` пропускал запись без проверки и журнала).
@@ -1102,6 +1110,10 @@ def enforce_contracts(apply: bool = False, roles: tuple = ()) -> None:
         _ensure_ids(sets)          # новый сет обязан получить стабильный id сразу
         for sid, slot, old_sku, new_sku in _c_journal:
             _rec(sid, slot, old_sku, new_sku, 'contract_fail')
+        for _r in _pod_recs:                 # снятые члены pod — тоже в журнал (после _ensure_ids: у сета уже есть стабильный id)
+            _sid = sets[_r['n'] - 1].get('set_id')
+            for _role, _sku in _r['removed']:
+                _rec(_sid, _role, _sku, None, 'contract_fail')
         json.dump(sets, open(SETS, 'w'), ensure_ascii=False)
         print('sets3.json обновлён (бэкап .bak-contracts)')
 

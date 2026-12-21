@@ -693,6 +693,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/tests/test_contracts_fuse.py   # шаги банка не молчат (WARN при отказе предохранителя), пара кресел — одна модель (conv-12)
       - if: matrix.part == 3
+        run: python tools/scout/tests/test_pod_atomic.py   # pod-комплект (кресло 3/4 + столик 2) атомарен: нет члена — снят весь и записан gap (Z99, Q5 №13, владелец №181)
+      - if: matrix.part == 3
         run: python tools/scout/tests/test_refresh_db_wait.py   # `STEP_DB_WAIT=<с> step …`: перед шагом ждём `select 1` (price_truth, pool_photos после stock_check): ответила сразу — без WARN, поднялась позже — WARN:db_wait, не дождались — шаг не запускается, rc=75 и понятная причина вместо FATAL, переменная не прилипает (T-20261112-56/5, stock-check-fix-01)
       - if: matrix.part == 3
         run: python tools/scout/tests/test_refresh_digest.py   # утренняя сводка ночного прогона не уходит пустой: порванная буква WARN, сломанный вход — громко (T-20261104-11)
