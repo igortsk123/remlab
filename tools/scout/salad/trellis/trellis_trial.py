@@ -1059,6 +1059,133 @@ def obraz_pct_sosedej(MG, name: str, obraz: str) -> float | None:
     return best
 
 
+# ---- Тёплая машина (как у Hunyuan, `kit_driver --keep-warm`; владелец TG 4144/4145, ❓6 21.12: «машину не останавливать, на неё передавать товары») ----
+# Сделав задания, драйвер с `--keep-warm N` НЕ гасит группу: пишет запись `~/remlab-logs/warm-nodes/<группа>.json` (образ, подпись тела, срок жизни, простой N мин, last_used)
+# и запускает отдельный процесс-хранитель (`--warm-keeper <группа>`). Хранитель раз в минуту ставит отметку «веду я» для серверного сторожа (иначе тот через 10 мин
+# погасит группу как брошенную) и гасит её сам, когда простой > N мин или вышел срок жизни (`--warm-life-min`). Следующий прогон с тем же образом и тем же телом
+# группы подхватывает живую машину без create/start (образ уже на ней). Замок `<группа>.lock` (flock): прогон держит его всё время, хранитель — на миг проверки;
+# занятую не берёт никто. Потолок денег и все сторожа прогона по-прежнему ГАСЯТ группу; тёплой остаётся только группа, чей прогон кончился `done`.
+WARM_MIN_LEFT_MIN = 15                  # подхватываем, только если до конца срока жизни тёплой группы ≥ стольких минут
+WARM_KEEPER_EVERY_S = 60                # хранитель: проверка и отметка «веду я» раз в минуту (серверный сторож гасит при отметке старше 10 мин)
+WARM_KEEPER_FIRST_S = 20                # первая проверка хранителя — после того, как драйвер снимет замок
+WARM_IDLE_GRACE_S = 60                  # запас к простою N мин, прежде чем хранитель погасит
+WARM_ENV_SKIP = ('DEPLOYMENT_EPOCH', 'IMAGE_NOTE')   # переменные, в которых имя группы, — в подпись тела не входят
+
+
+def warm_sig(body: dict) -> str:
+    """Подпись тела группы для подхвата: образ, ресурсы (карты, память, диск), тариф, команда, окружение воркера (без переменных с именем группы). Другая подпись — не та машина."""
+    import hashlib
+    c = body.get('container') or {}
+    env = {k: v for k, v in (c.get('environment_variables') or {}).items() if k not in WARM_ENV_SKIP}
+    key = {'image': c.get('image'), 'resources': c.get('resources'), 'priority': c.get('priority'), 'command': c.get('command'), 'env': env}
+    return hashlib.sha256(json.dumps(key, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]
+
+
+def warm_paths(warm_dir: str, name: str) -> tuple[str, str]:
+    return KD.warm_files(types.SimpleNamespace(warm_dir=warm_dir), name)
+
+
+def warm_pick(model: str, image: str, sig: str, BR, warm_dir: str, now: float, sleep=time.sleep, say_fn=say):
+    """Живая тёплая группа этой модели с тем же образом и подписью тела, не занятая другим прогоном, до конца срока ≥ WARM_MIN_LEFT_MIN, в Salad running с живым экземпляром
+    → (имя, открытый замок, путь записи); нет — None. Замок держит вызывающий до конца прогона."""
+    d = os.path.expanduser(warm_dir)
+    if not os.path.isdir(d):
+        return None
+    for fn in sorted(os.listdir(d)):
+        if not (fn.startswith(f'trial-{model}-') and fn.endswith('.json')):
+            continue
+        p = os.path.join(d, fn)
+        try:
+            st = json.load(open(p, encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        name = st.get('name') or fn[:-5]
+        if st.get('image') != image or st.get('sig') != sig:
+            continue
+        if not st.get('expires_at') or float(st['expires_at']) - now < WARM_MIN_LEFT_MIN * 60:
+            continue
+        fh = None
+        for i in range(3):                                # хранитель берёт замок на миг раз в минуту — две попытки ещё
+            fh = KD.warm_lock(p[:-5] + '.lock')
+            if fh is not None or i == 2:
+                break
+            sleep(2)
+        if fh is None:
+            say_fn(f'тёплая группа {name} занята другим прогоном — не беру')
+            continue
+        _c, stg, _n = BR.group_state(name)
+        _ci, ins = BR.instances(name)
+        if stg == 'running' and any(i.get('state') == 'running' and i.get('started') for i in (ins or [])):
+            return name, fh, p
+        say_fn(f'тёплая группа {name}: в Salad «{stg}», живого экземпляра нет — не беру (её погасит хранитель по сроку)')
+        fh.close()
+    return None
+
+
+def warm_due(st: dict, now: float, grace_s: float = WARM_IDLE_GRACE_S) -> str:
+    """Пора ли гасить тёплую группу: те же правила, что `kit_driver.warm_sweep` (срок жизни вышел или простой > idle_min + запас). '' — рано."""
+    if st.get('expires_at') and now >= float(st['expires_at']):
+        return 'срок жизни тёплой группы вышел'
+    if st.get('last_used') and st.get('idle_min') and now >= float(st['last_used']) + float(st['idle_min']) * 60 + grace_s:
+        return f'простой {(now - float(st["last_used"])) / 60:.0f} мин > {float(st["idle_min"]):.0f} мин'
+    return ''
+
+
+def warm_keeper(name: str, warm_dir: str, BR, sleep=time.sleep, clock=time.time, beat=None, say_fn=say, every_s: float = WARM_KEEPER_EVERY_S) -> str:
+    """Хранитель тёплой группы (отдельный процесс): раз в минуту — отметка «веду я» серверному сторожу; простой/срок вышли — гасит с проверкой, убирает запись, пишет простой и деньги.
+    Запись пропала — 'gone'; группу взял прогон (замок занят) — 'busy' (дальше отвечает он: погасит или оставит тёплой со своим хранителем); погасил — 'stopped'."""
+    beat = beat or (lambda n: KD.server_beat(n, every_s=0.0))
+    p, lp = warm_paths(warm_dir, name)
+    t0 = clock()
+    while True:
+        try:
+            st = json.load(open(p, encoding='utf-8'))
+        except (OSError, ValueError):
+            say_fn(f'хранитель {name}: записи тёплой группы нет — выхожу')
+            return 'gone'
+        fh = KD.warm_lock(lp)
+        if fh is None:
+            if float(st.get('claimed_at') or 0) > t0:
+                say_fn(f'хранитель {name}: группу взял прогон {st.get("owner")} — выхожу, дальше он')
+                return 'busy'
+            sleep(every_s)                             # замок ещё у драйвера, который меня запустил: ждём, пока снимет
+            continue
+        try:
+            now = clock()
+            why = warm_due(st, now)
+            if why:
+                idle_s = max(0.0, now - float(st.get('last_used') or now))
+                say_fn(f'хранитель {name}: {why} — гашу с проверкой; простой {idle_s / 60:.0f} мин ≈ {cost_usd(idle_s, float(st.get("price_usd_h") or 0)):.3f} долл.')
+                if BR.stop_and_verify(name):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+                    KD.holder_do('clear', name)
+                    say_fn(f'хранитель {name}: погашена, «0 нод» подтверждено')
+                    return 'stopped'
+                say_fn(f'хранитель {name}: остановка не подтверждена — повтор через {every_s:.0f} с')
+            beat(name)
+        finally:
+            fh.close()
+        sleep(every_s)
+
+
+def spawn_warm_keeper(name: str, warm_dir: str) -> bool:
+    """Запустить хранителя отдельным процессом (своя сессия: переживёт конец драйвера и шага конвейера). Журнал — `<warm_dir>/keeper-<группа>.log`."""
+    import subprocess
+    d = os.path.expanduser(warm_dir)
+    try:
+        os.makedirs(d, exist_ok=True)
+        log = open(os.path.join(d, f'keeper-{name}.log'), 'a')   # noqa: SIM115 — передаём процессу
+        subprocess.Popen([sys.executable, '-u', os.path.abspath(__file__), '--warm-keeper', name, '--warm-dir', warm_dir],
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=HERE)
+        return True
+    except OSError as e:
+        say(f'хранитель {name} не запустился: {e}')
+        return False
+
+
 def zagruzka_obraza_idet(MG, name: str, st, pull: dict, now: float, t_wait: float, say_fn=say) -> str | None:
     """После --create-wait-min: None — ждём дальше (группа `pending`, Salad грузит образ и процент растёт; нод нет — денег нет), иначе — причина гасить.
     `pull` — состояние между вызовами: последний процент, когда он менялся, когда читали."""
@@ -1081,7 +1208,7 @@ def zagruzka_obraza_idet(MG, name: str, st, pull: dict, now: float, t_wait: floa
 
 
 def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None,
-        image_check=None, driver_gate=None, oom_gate=None) -> int:
+        image_check=None, driver_gate=None, oom_gate=None, keeper_spawn=None) -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
     BR = KD.NetSafeBR(BR, say, sleep, clock)           # опрос группы/нод переживает сбой связи (T-20261212-17 п.1): повтор 10/30/60/120 с, 5 мин без связи → net_lost, гашение до подтверждения
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
@@ -1354,7 +1481,35 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     if result is not None:
         result['summary'] = summary
     code, resp, _n = 200, {}, 0
-    if reuse:                                          # готовая группа под замком: окружение и команда — наши; после работы stop, НЕ delete
+    keep_warm = float(getattr(a, 'keep_warm', 0) or 0)
+    warm_dir = getattr(a, 'warm_dir', None) or KD.WARM_DIR
+    warm_life_s = float(getattr(a, 'warm_life_min', None) or 120) * 60
+    keeper_spawn = spawn_warm_keeper if keeper_spawn is None else keeper_spawn
+    sig = warm_sig(body)
+    warm_fh = warm_path = None
+    warm_adopted = False
+    if keep_warm:
+        try:
+            os.makedirs(os.path.expanduser(warm_dir), exist_ok=True)
+            warm_ok = os.access(os.path.expanduser(warm_dir), os.W_OK) and callable(keeper_spawn)
+        except OSError:
+            warm_ok = False
+        if not warm_ok:                                # без хранителя, который гасит простой, тёплую не оставляем никогда
+            say(f'--keep-warm: папка {warm_dir} недоступна или хранитель не задан — тёплой группу не оставлю, работаю как обычно')
+            keep_warm = 0
+    summary['keep_warm_min'] = keep_warm
+    if keep_warm:
+        got = warm_pick(a.model, a.image, sig, BR, warm_dir, clock(), sleep, say)
+        if got:
+            name, warm_fh, warm_path = got
+            summary['group'], summary['warm_adopted'] = name, True
+            warm_adopted = True
+            a.tier_fallback = False                    # лестница тарифов создаёт НОВЫЕ группы; тёплая уже работает
+            KD.warm_set_owner(warm_path, f'trial-{a.model}-{a.suffix}', clock())
+            say(f'тёплая группа {name} жива (тот же образ и то же тело) — беру её: без создания и /start, образ уже на машине')
+    if warm_adopted:
+        pass
+    elif reuse:                                        # готовая группа под замком: окружение и команда — наши; после работы stop, НЕ delete
         picked, why_not = GR.pick(MG, body, None if reuse == 'auto' else reuse, say_fn=say, strogo=bool(prof_name and prof.get('cards_only')))
         if not picked:
             say(f'готовой группы нет ({why_not}) — новую НЕ создаю (встанет в очередь Salad); без --reuse — создаст новую')
@@ -1367,6 +1522,13 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         say('POST создание', code, str(resp)[:200] if code >= 300 else 'ok')
         if code < 300:
             GR.claim(name)                             # свою новую группу тоже занимаем: чужой --reuse не заберёт её до /start
+            if keep_warm:                              # запись тёплой группы и её замок — сразу: пока прогон идёт, её не возьмёт никто
+                warm_path = warm_paths(warm_dir, name)[0]
+                warm_fh = KD.warm_lock(warm_path[:-5] + '.lock')
+                json.dump({'name': name, 'model': a.model, 'image': a.image, 'sig': sig, 'tier': a.tier, 'price_usd_h': price,
+                           'resources': body['container'].get('resources'), 'started_at': clock(), 'expires_at': clock() + warm_life_s,
+                           'idle_min': keep_warm, 'owner': f'trial-{a.model}-{a.suffix}', 'claimed_at': clock()},
+                          open(warm_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     if code >= 300:
         v = KD.orphan_check(MG, BR, name, say, summary, create_result=(code, resp, _n))          # create отказал, а группа могла появиться — свою сироту гасим; name_conflict с первой попытки — чужая, не гасим (T-20261205-26)
         summary['stopped_by'] = 'name_conflict' if KD.foreign_conflict(code, resp, _n) else f'create_http_{code}'
@@ -1393,7 +1555,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         create_wait_s = float(getattr(a, 'create_wait_min', None) or CREATE_WAIT_MIN) * 60
         t_wait = clock()
         pull = {'pct': None, 't': None, 'read': None}     # загрузка образа в Salad: последний процент, когда он менялся, когда читали
-        while True:                                       # создание группы Salad бывает долгим (живая группа MV-Adapter 19.11 — дольше 10 минут); до `running` деньги не идут
+        while not warm_adopted:                                     # создание группы Salad бывает долгим (живая группа MV-Adapter 19.11 — дольше 10 минут); до `running` деньги не идут
             _, st, _c = BR.group_state(name)
             if st == 'stopped':
                 break
@@ -1407,10 +1569,11 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     return 1
             sleep(5)
         summary['obraz_v_salad_min'] = round((clock() - t_wait) / 60, 1)      # от создания группы до `stopped` (загрузка образа в Salad) — владельцу (TG 3946)
-        say(f'группа {name} готова к /start через {summary["obraz_v_salad_min"]} мин после создания' + (f' (образ Salad грузил, последний процент {pull["pct"]:g})' if pull['pct'] is not None else ''))
+        if not warm_adopted:
+            say(f'группа {name} готова к /start через {summary["obraz_v_salad_min"]} мин после создания' + (f' (образ Salad грузил, последний процент {pull["pct"]:g})' if pull['pct'] is not None else ''))
         t_start = clock()
-        started = False
-        for attempt in range(1 + START_RETRIES):          # /start на ещё не созданной группе отвечает 400 — повторяем, а не ждём молча у остановленной группы
+        started = warm_adopted                              # тёплая группа уже running: /start не шлём
+        for attempt in range(0 if warm_adopted else 1 + START_RETRIES):          # /start на ещё не созданной группе отвечает 400 — повторяем, а не ждём молча у остановленной группы
             code, _, _n = KD.api_retry(MG, f'/{name}/start', 'POST', None, name, say, sleep, None, summary)
             say('start HTTP', code, f'(попытка {attempt + 1} из {1 + START_RETRIES})')
             if code < 300:
@@ -1793,7 +1956,35 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             say('последний /health перед стопом не получен:', repr(exc)[:160])
         if prof_name:
             summary['work_type'] = prof_name
-        ok_stop = KD.stop_until_verified(lambda: BR.stop_and_verify(name), name, say, sleep, clock)
+        kept = False
+        if keep_warm and warm_path and summary.get('stopped_by') == 'done':     # тёплой остаётся ТОЛЬКО группа, чей прогон кончился «done»; потолок, тишина, память, сломанный воркер, обрыв связи — гасим
+            now_w = clock()
+            KD.warm_mark_used(warm_path, now_w)
+            try:
+                st_w = json.load(open(warm_path, encoding='utf-8'))
+            except (OSError, ValueError):
+                st_w = {}
+            st_w.update({'idle_min': keep_warm, 'price_usd_h': price, 'last_used': now_w})
+            json.dump(st_w, open(warm_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+            if keeper_spawn(name, warm_dir):           # хранитель гасит простой и срок жизни; не запустился — тёплой не оставляем
+                kept = True
+                exp = float(st_w.get('expires_at') or now_w + warm_life_s)
+                KD.holder_do('mark_warm', name, min(exp, now_w + keep_warm * 60) + 600)   # намеренно тёплая: сторож брошенных групп не считает её сиротой (+10 мин запаса)
+                summary['kept_warm'] = {'idle_min': keep_warm, 'expires_at': round(exp), 'last_used': round(now_w), 'state': warm_path}
+                say(f'группа {name} оставлена тёплой: погаснет после {keep_warm:g} мин простоя или через {(exp - now_w) / 60:.0f} мин (срок жизни); следующий прогон с тем же образом возьмёт её')
+            else:
+                say(f'хранитель тёплой группы {name} не запустился — гашу как обычно')
+        if kept:
+            ok_stop = False
+        else:
+            ok_stop = KD.stop_until_verified(lambda: BR.stop_and_verify(name), name, say, sleep, clock)
+            if warm_path and ok_stop:
+                try:
+                    os.remove(warm_path)               # погашена — записи тёплой группы больше нет
+                except OSError:
+                    pass
+        if warm_fh is not None:
+            warm_fh.close()                            # замок снят: хранитель (или следующий прогон) берёт группу
         beater.stop()                                      # после ПОПЫТКИ гашения — при любом исходе: неподтверждённую группу добьёт серверный сторож (отметка протухнет за 10 мин → trial-guard гасит); вечная отметка скрыла бы живую брошенную группу (совет 306 п.1)
         if ok_stop:
             KD.holder_do('clear', name)
@@ -1821,9 +2012,9 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         summary['fail_classes'] = fc
         summary['running_s'] = round(banked_s + ((clock() - run_since) if run_since is not None else 0.0), 1)
         summary['cost_usd_est'] = round(cost_usd(summary['running_s'], price), 3)
-        json.dump(summary, open(os.path.join(a.out, f'summary-{name}.json'), 'w'), ensure_ascii=False, indent=1)
-        say('ИТОГ', json.dumps({k: summary.get(k) for k in ('group', 'stopped_by', 'stop_verified', 'failed', 'fail_classes', 'running_s', 'cost_usd_est', *KD.API_COUNTERS)}, ensure_ascii=False))
-    return 0 if summary['stop_verified'] and summary['stopped_by'] == 'done' else 1
+        json.dump(summary, open(os.path.join(a.out, f'summary-{("trial-" + a.model + "-" + str(a.suffix)) if warm_adopted else name}.json'), 'w'), ensure_ascii=False, indent=1)
+        say('ИТОГ', json.dumps({k: summary.get(k) for k in ('group', 'stopped_by', 'stop_verified', 'failed', 'fail_classes', 'running_s', 'cost_usd_est', 'warm_adopted', 'kept_warm', *KD.API_COUNTERS)}, ensure_ascii=False))
+    return 0 if (summary['stop_verified'] or summary.get('kept_warm')) and summary['stopped_by'] == 'done' else 1
 
 
 def main() -> int:
@@ -1884,6 +2075,11 @@ def main() -> int:
     ap.add_argument('--suffix', default=KD.new_suffix())
     ap.add_argument('--reuse', nargs='?', const='auto', default=None, metavar='ГРУППА', help='не создавать группу, а взять готовую stopped с тем же образом и ресурсами (без имени — подобрать; замок flock; '
                     'после работы stop, не delete). Без лестницы тарифов')
+    ap.add_argument('--keep-warm', type=float, default=0, metavar='МИН', help='тёплая машина (как у Hunyuan, TG 4144/4145): прогон кончился «done» — группу НЕ гасить, отдать хранителю; '
+                    'он гасит после МИН минут простоя или по сроку жизни; следующий прогон с тем же образом и телом группы берёт её без создания. 0 — гасить как раньше')
+    ap.add_argument('--warm-life-min', type=float, default=120, help='срок жизни тёплой группы от создания, мин (после — хранитель гасит, даже если её берут)')
+    ap.add_argument('--warm-dir', default=KD.WARM_DIR, help='папка записей тёплых групп (общая с kit_driver)')
+    ap.add_argument('--warm-keeper', default=None, metavar='ГРУППА', help='служебно: хранитель тёплой группы (запускает сам драйвер); ничего не создаёт')
     ap.add_argument('--out', default=None, help='папка результатов; по умолчанию — ~/remlab-logs/mesh-models-1118/<модель>/')
     ap.add_argument('--force-out', action='store_true', help='писать, даже если там лежат файлы от другой модели (не нужно)')
     ap.add_argument('--worker-env', action='append', default=[], metavar='ИМЯ=ЗНАЧЕНИЕ', help='pixal3d-tex / mvadapter-i2tex / mvpainter: переменная окружения воркера (повторяемая), только PIXTEX_* (ALLOC_CONF, LOW_VRAM, INFERENCE_MODE, OOM_PROBE512), MVTEX_* (ALLOC_CONF, OFFLOAD), MVP_* (CKPT, LOAD_CPU, STAGE_TIMEOUT, PREFETCH), '
@@ -1896,6 +2092,12 @@ def main() -> int:
     ap.add_argument('--stop-only', action='store_true')
     ap.add_argument('--check-put-c-summary', default=None, metavar='summary-trial-*.json', help='сверка итога прогона с путём С: у каждого готового задания metrics.mode == comfy_template; нарушение — код 1 (ничего не запускает)')
     a = ap.parse_args()
+    if a.warm_keeper:                                   # хранитель тёплой группы: отметка «веду я» и гашение по простою/сроку; групп не создаёт
+        import bench_run as BR
+        import migrate_groups as MG
+        MG.env_from_file()
+        time.sleep(WARM_KEEPER_FIRST_S)                 # драйвер ещё держит замок — снимет сразу после запуска хранителя
+        return 0 if warm_keeper(a.warm_keeper, a.warm_dir, BR) in ('stopped', 'gone', 'busy') else 1
     if a.check_put_c_summary:
         _errs = put_c_summary_errors(json.load(open(a.check_put_c_summary, encoding='utf-8')))
         for _e in _errs:

@@ -916,6 +916,122 @@ for _m in range(0, 50):                                    # 30-я … 80-я м�
 ok('случай 21.12 (p860946): свой процент пуст, у соседа растёт → ждём, не гасим на 30-й мин', all(w is None for w in _why[:45]), str(_why[:5]))
 
 
+print('[warm] тёплая машина к6 (--keep-warm, TG 4144/4145): не гасим после «done», следующий прогон берёт живую группу, хранитель гасит простой')
+
+
+class WarmBR(FakeBR):
+    """Группы из `warm` — уже running с живым экземпляром (тёплые); прочие — как FakeBR."""
+    def __init__(self, warm=()):
+        super().__init__()
+        self.warm = set(warm)
+
+    def group_state(self, name):
+        if name in self.warm:
+            return 200, 'running', {}
+        return super().group_state(name)
+
+    def instances(self, name):
+        if name in self.warm:
+            return 200, [{'id': 'i1', 'machine_id': 'm1', 'state': 'running', 'started': True}]
+        return super().instances(name)
+
+
+wd = tempfile.mkdtemp(prefix='tt-warm-')
+d = tempfile.mkdtemp(prefix='tt-')
+make_inputs(d)
+spawned = []
+keeper_ok = lambda n, w: spawned.append((n, w)) or True
+rc, mg, br, s = go(d, suffix='w1', keep_warm=10, warm_dir=wd, warm_life_min=120, run_kw={'keeper_spawn': keeper_ok})
+wst = json.load(open(os.path.join(wd, 'trial-trellis2-w1.json')))
+ok('(а) keep_warm: прогон «done» — группу НЕ гасим, запись тёплой группы (last_used, idle_min, expires_at, образ, подпись тела), хранитель запущен, код 0',
+   rc == 0 and br.stops == [] and s['stopped_by'] == 'done' and s['kept_warm'] and not s['stop_verified'] and spawned == [('trial-trellis2-w1', wd)]
+   and wst['idle_min'] == 10 and wst['last_used'] > 0 and wst['expires_at'] >= 7200 and wst['image'] == 'ghcr.io/x/y:t' and wst['sig'], str((rc, br.stops, s and s.get('kept_warm'), wst)))
+_fh = T.KD.warm_lock(os.path.join(wd, 'trial-trellis2-w1.lock'))
+ok('(а) замок тёплой группы после прогона снят (хранитель и следующий прогон могут взять)', _fh is not None)
+_fh.close()
+
+mg = FakeMG()
+mg.created.append('trial-trellis2-w1')                    # тёплая группа есть в Salad (GET отдаёт адрес шлюза)
+spawned.clear()
+rc, mg, br, s = go(d, mg=mg, br=WarmBR(['trial-trellis2-w1']), suffix='w2', keep_warm=10, warm_dir=wd, run_kw={'keeper_spawn': keeper_ok})
+ok('(б) второй прогон берёт живую тёплую группу: без создания и /start, задания на ней, снова оставлена тёплой',
+   rc == 0 and ('POST', '') not in mg.calls and not [c for c in mg.calls if c[1].endswith('/start')] and s['warm_adopted'] and s['group'] == 'trial-trellis2-w1'
+   and s['stopped_by'] == 'done' and br.stops == [] and spawned == [('trial-trellis2-w1', wd)] and len(s['jobs']) == 1, str((rc, mg.calls[:6], s and s.get('group'), br.stops)))
+ok('(б) владелец записи — этот прогон', json.load(open(os.path.join(wd, 'trial-trellis2-w1.json'))).get('owner') == 'trial-trellis2-w2')
+
+mg = FakeMG()
+mg.created.append('trial-trellis2-w1')
+spawned.clear()
+rc, mg, br, s = go(d, mg=mg, br=WarmBR(['trial-trellis2-w1']), suffix='w3', keep_warm=10, warm_dir=wd, cap=0.0001, run_kw={'keeper_spawn': keeper_ok})
+ok('(в) потолок денег при keep_warm — группу ГАСИМ с проверкой, запись тёплой группы убрана, хранителя нет',
+   s['stopped_by'] == 'money' and br.stops == ['trial-trellis2-w1'] and not s.get('kept_warm') and spawned == [] and not os.path.exists(os.path.join(wd, 'trial-trellis2-w1.json')),
+   str((s and s['stopped_by'], br.stops, spawned)))
+
+rc, mg, br, s = go(d, suffix='w4', keep_warm=10, warm_dir=wd, run_kw={'keeper_spawn': keeper_ok})        # снова тёплая w4 с образом y
+mg = FakeMG()
+mg.created.append('trial-trellis2-w4')
+rc, mg, br, s = go(d, mg=mg, br=WarmBR(['trial-trellis2-w4']), suffix='w5', keep_warm=10, warm_dir=wd, image='ghcr.io/x/z:t', run_kw={'keeper_spawn': keeper_ok})
+ok('(г) другой образ — тёплую НЕ берём, создаём свою группу', ('POST', '') in mg.calls and not s.get('warm_adopted') and s['group'] == 'trial-trellis2-w5', str((mg.calls[:4], s and s.get('group'))))
+_b1 = T.build_body('trial-trellis2-a', 'img', 'low', 'trellis2', 'hf', 'n1', {})
+_b2 = T.build_body('trial-trellis2-b', 'img', 'low', 'trellis2', 'hf', 'n2', {})
+_b3 = json.loads(json.dumps(_b1))
+_b3['container']['resources']['memory'] += 1024
+ok('(г) подпись тела: имя группы не влияет, другие ресурсы — другая подпись', T.warm_sig(_b1) == T.warm_sig(_b2) and T.warm_sig(_b1) != T.warm_sig(_b3))
+
+_held = T.KD.warm_lock(os.path.join(wd, 'trial-trellis2-w4.lock'))   # w4 занята другим прогоном
+mg = FakeMG()
+mg.created.append('trial-trellis2-w4')
+rc, mg, br, s = go(d, mg=mg, br=WarmBR(['trial-trellis2-w4']), suffix='w6', keep_warm=10, warm_dir=wd, run_kw={'keeper_spawn': keeper_ok})
+_held.close()
+ok('(д) занятую тёплую группу (замок у другого прогона) не берём — создаём свою', ('POST', '') in mg.calls and not s.get('warm_adopted') and s['group'] == 'trial-trellis2-w6', str((mg.calls[:4], s and s.get('group'))))
+
+rc, mg, br, s = go(d, suffix='w7', keep_warm=10, warm_dir=wd, run_kw={'keeper_spawn': lambda n, w: False})
+ok('хранитель не запустился → тёплой НЕ оставляем: гасим с проверкой, запись убрана', br.stops == ['trial-trellis2-w7'] and s['stop_verified'] and not s.get('kept_warm')
+   and not os.path.exists(os.path.join(wd, 'trial-trellis2-w7.json')), str((br.stops, s and s.get('kept_warm'))))
+_plain = os.path.join(wd, 'fajl')
+open(_plain, 'w').write('x')
+rc, mg, br, s = go(d, suffix='w8', keep_warm=10, warm_dir=os.path.join(_plain, 'pod'), run_kw={'keeper_spawn': keeper_ok})
+ok('папка записей недоступна → keep_warm не включается, группа гасится как раньше', br.stops == ['trial-trellis2-w8'] and s['keep_warm_min'] == 0 and not s.get('kept_warm'), str((br.stops, s and s.get('keep_warm_min'))))
+rc, mg, br, s = go(d, suffix='w9', warm_dir=wd)
+ok('без --keep-warm — как раньше: гасим, записи нет', br.stops == ['trial-trellis2-w9'] and not os.path.exists(os.path.join(wd, 'trial-trellis2-w9.json')) and s['keep_warm_min'] == 0)
+
+# хранитель: отметка «веду я» раз в минуту, простой > N мин → гасит с проверкой
+_kd = tempfile.mkdtemp(prefix='tt-keep-')
+json.dump({'name': 'trial-trellis2-k1', 'last_used': 1.0, 'idle_min': 10, 'expires_at': 7200, 'price_usd_h': 0.3}, open(os.path.join(_kd, 'trial-trellis2-k1.json'), 'w'))
+_c, _beats, _kbr = [0.0], [], FakeBR()
+_res = T.warm_keeper('trial-trellis2-k1', _kd, _kbr, sleep=lambda x: _c.__setitem__(0, _c[0] + x), clock=lambda: _c[0], beat=_beats.append, say_fn=lambda *a: None)
+ok('хранитель: простой 10 мин (+запас) → гасит с проверкой, запись убрана; до того — отметка «веду я» каждую минуту',
+   _res == 'stopped' and _kbr.stops == ['trial-trellis2-k1'] and not os.path.exists(os.path.join(_kd, 'trial-trellis2-k1.json')) and len(_beats) == 12 and _c[0] == 720, str((_res, _kbr.stops, len(_beats), _c[0])))
+json.dump({'name': 'trial-trellis2-k2', 'last_used': 0.0, 'idle_min': 600, 'expires_at': 300, 'price_usd_h': 0.3}, open(os.path.join(_kd, 'trial-trellis2-k2.json'), 'w'))
+_c, _kbr = [0.0], FakeBR()
+_res = T.warm_keeper('trial-trellis2-k2', _kd, _kbr, sleep=lambda x: _c.__setitem__(0, _c[0] + x), clock=lambda: _c[0], beat=lambda n: None, say_fn=lambda *a: None)
+ok('хранитель: срок жизни вышел — гасит, даже если простоя мало', _res == 'stopped' and _kbr.stops == ['trial-trellis2-k2'] and _c[0] <= 360)
+json.dump({'name': 'trial-trellis2-k3', 'last_used': 0.0, 'idle_min': 10, 'expires_at': 7200, 'owner': 'x', 'claimed_at': 50.0}, open(os.path.join(_kd, 'trial-trellis2-k3.json'), 'w'))
+_held = T.KD.warm_lock(os.path.join(_kd, 'trial-trellis2-k3.lock'))
+_c, _kbr = [0.0], FakeBR()
+_res = T.warm_keeper('trial-trellis2-k3', _kd, _kbr, sleep=lambda x: _c.__setitem__(0, _c[0] + x), clock=lambda: _c[0], beat=lambda n: None, say_fn=lambda *a: None)
+_held.close()
+ok('хранитель: группу взял новый прогон (замок занят, claimed_at позже старта) — выходит, не гасит', _res == 'busy' and _kbr.stops == [], str((_res, _kbr.stops)))
+json.dump({'name': 'trial-trellis2-k4', 'last_used': 1.0, 'idle_min': 10, 'expires_at': 7200, 'claimed_at': 0.0}, open(os.path.join(_kd, 'trial-trellis2-k4.json'), 'w'))
+_held = [T.KD.warm_lock(os.path.join(_kd, 'trial-trellis2-k4.lock'))]
+_c, _kbr = [1.0], FakeBR()
+
+
+def _sl(x):
+    _c[0] += x
+    if _held[0] is not None:                               # драйвер, запустивший хранителя, снимает замок чуть позже
+        _held[0].close()
+        _held[0] = None
+
+
+_res = T.warm_keeper('trial-trellis2-k4', _kd, _kbr, sleep=_sl, clock=lambda: _c[0], beat=lambda n: None, say_fn=lambda *a: None)
+ok('хранитель: замок ещё у своего драйвера — ждёт, потом сторожит и гасит по простою', _res == 'stopped' and _kbr.stops == ['trial-trellis2-k4'] and _c[0] < 7200, str((_res, _kbr.stops)))
+os.remove(os.path.join(_kd, 'trial-trellis2-k3.json'))
+ok('хранитель: записи нет — выходит', T.warm_keeper('trial-trellis2-k3', _kd, FakeBR(), sleep=lambda x: None, say_fn=lambda *a: None) == 'gone')
+ok('без хранителя тёплой не бывает: запуск хранителя — отдельный процесс своей сессией (переживёт драйвер)',
+   'start_new_session=True' in __import__('inspect').getsource(T.spawn_warm_keeper) and "'--warm-keeper'" in __import__('inspect').getsource(T.spawn_warm_keeper))
+
+
 print('[5] текстурные модели: несколько товаров в одной группе, у каждого своя форма (T-20261119-06/5/2)')
 import base64  # noqa: E402
 cat = tempfile.mkdtemp(prefix='shp-')
