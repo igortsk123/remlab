@@ -292,63 +292,81 @@ def room_titles(name: str | None, kind: str) -> tuple[str, str]:
 _NOMER_V_KONCE = re.compile(r'^(.*?)\s+\d{1,3}$')
 
 
-def _zapolnit_imena(rooms: list, lang: int) -> list[bool]:
-    """Пустые подписи комнат (`titleRu` / `titleEn`) → название вида комнаты из `TITLES`. Два одинаковых — «Спальня», «Спальня 2»;
-    вид не из словаря (`other` и прочие) — «Помещение N» (EN «Room N»), номер всегда. Возвращает, какие подписи заполнены."""
+def _zapolnit_imena(rooms: list, lang: int) -> None:
+    """Пустые подписи комнат (`titleRu` / `titleEn`) → название вида комнаты из `TITLES`; вид не из словаря (`other` и прочие) — «Помещение N»
+    (EN «Room N»), номер всегда, первый свободный."""
     key = ('titleRu', 'titleEn')[lang]
     cur = [str(r.get(key) or '').strip() for r in rooms]
-    done = [False] * len(rooms)
-
-    def base_of(i):
-        k = rooms[i].get('kind')
-        return (TITLES[k] if k in TITLES else TITLES['other'])[lang], (k in TITLES and k != 'other')
-
-    def same(t, base):
-        m = _NOMER_V_KONCE.match(t)
-        return t == base or bool(m and m.group(1) == base)
-    for i, t in enumerate(cur):
-        if t:
+    for i, r in enumerate(rooms):
+        if cur[i]:
             continue
-        base, known = base_of(i)
-        before = sum(1 for j in range(i) if cur[j] and same(cur[j], base))
-        n = before + 1
-        title = base if known and n == 1 else f'{base} {n}'
-        while title in cur:                                  # занято («Спальня 2» уже есть на листе) — следующий свободный
+        k = r.get('kind')
+        if k in TITLES and k != 'other':
+            cur[i] = TITLES[k][lang]
+            continue
+        base, n = TITLES['other'][lang], 1
+        while f'{base} {n}'.casefold() in {x.casefold() for x in cur}:
             n += 1
-            title = f'{base} {n}'
-        cur[i], done[i] = title, True
-    for r, t, d in zip(rooms, cur, done):
-        if d:
-            r[key] = t
-    return done
+        cur[i] = f'{base} {n}'
+    for r, t in zip(rooms, cur):
+        r[key] = t
+
+
+def _nomera_odinakovym(rooms: list, lang: int) -> None:
+    """Одинаковые подписи — по порядку списка: первая как есть, следующие «… 2», «… 3» (первый номер, которого ещё нет ни у одной комнаты — двойного
+    «2» не бывает). Подпись, которую человек поправил руками (`edited`), не меняем, но её номер занят. EN считается отдельно от RU."""
+    key = ('titleRu', 'titleEn')[lang]
+    used = {str(r.get(key) or '').strip().casefold() for r in rooms}
+    seen: set = set()
+    for r in rooms:
+        t = str(r.get(key) or '').strip()
+        if t.casefold() not in seen:
+            seen.add(t.casefold())
+            continue
+        if r.get('edited'):
+            continue
+        m = _NOMER_V_KONCE.match(t)
+        base, n = (m.group(1) if m and m.group(1).strip() else t), 2
+        while f'{base} {n}'.casefold() in used:
+            n += 1
+        r[key] = f'{base} {n}'
+        used.add(r[key].casefold())
+        seen.add(r[key].casefold())
 
 
 def imena_po_vidu(out: dict) -> None:
-    """п.6 (советник за владельца 20.12, TG 3709, ADR-0569; правка директора 20.12 00:55): имени от нейросети нет — человек видит название ВИДА
-    комнаты («Спальня», «Спальня 2», «Помещение 1»; EN — «Bedroom», «Room 1»), а не технический `bedroom-1`. Заполняется всё, что показывает
-    страница: список комнат (`apartment_rooms`), подписи 3D (`rooms_geo`, гостиная — тот же объект), строка плана (`trial.panels[].rooms[].name`).
-    `name_src` остаётся пустым — страница по нему знает, что имени на чертеже не было. Выключатель `imya_tolko_nejroseti`."""
+    """п.6 (советник за владельца 20.12, TG 3709, ADR-0569; правки директора 20.12 00:55 и 01:55): имени от нейросети нет — человек видит название ВИДА
+    комнаты («Спальня», «Помещение 1»; EN — «Bedroom», «Room 1»), а не технический `bedroom-1`; одинаковые подписи нумеруются по порядку
+    («Спальня», «Спальня 2», «Спальня 3») — и подставленные, и имена нейросети. Меняется всё, что показывает страница: список комнат
+    (`apartment_rooms`), подписи 3D (`rooms_geo`, гостиная — тот же объект), строка плана (`trial.panels[].rooms[].name`).
+    `name_src` не трогаем — по нему страница знает, было ли имя на чертеже. Выключатель `imya_tolko_nejroseti`."""
     if not sovetnik().vkl('imya_tolko_nejroseti'):
         return
     rooms = out.get('apartment_rooms') or []
     geo = out.get('rooms_geo') or {}
-    old = {r['id']: {k: (geo.get(r['id']) or {}).get(k, '') for k in ('title', 'title_ru', 'title_en')} for r in rooms}
-    ru_done, en_done = _zapolnit_imena(rooms, 0), _zapolnit_imena(rooms, 1)
-    for r, dru, den in zip(rooms, ru_done, en_done):
+    old = [(str(r.get('titleRu') or ''), str(r.get('titleEn') or '')) for r in rooms]
+    for lang in (0, 1):
+        _zapolnit_imena(rooms, lang)
+        _nomera_odinakovym(rooms, lang)
+    by_id = {r['id']: r for r in rooms}
+    izmeneny = {r['id'] for r, (o_ru, _o) in zip(rooms, old) if o_ru != r['titleRu']}
+    for r, (o_ru, o_en) in zip(rooms, old):
         g = geo.get(r['id'])
         if g is None:
             continue
-        area_ru, area_en = old[r['id']]['title_ru'], old[r['id']]['title_en']
-        if dru:
-            g['title_ru'] = f"{r['titleRu']} {area_ru}".strip()
-            g['title'] = f"{r['titleRu']} {old[r['id']]['title']}".strip()
-        if den:
-            g['title_en'] = f"{r['titleEn']} {area_en}".strip()
-    by_id = {r['id']: r for r in rooms}
-    for p in ((out.get('trial') or {}).get('panels') or []):
-        for pr in p.get('rooms') or []:
+        for key, o, n in (('title_ru', o_ru, r['titleRu']), ('title_en', o_en, r['titleEn'])):
+            if o != n:
+                tail = str(g.get(key) or '')
+                tail = tail[len(o):] if o and tail.startswith(o) else tail
+                g[key] = f'{n} {tail.strip()}'.strip()
+        if o_ru != r['titleRu']:
+            tail = str(g.get('title') or '')
+            tail = tail[len(o_ru):] if o_ru and tail.startswith(o_ru) else tail
+            g['title'] = f"{r['titleRu']} {tail.strip()}".strip()
+    for pnl in ((out.get('trial') or {}).get('panels') or []):
+        for pr in pnl.get('rooms') or []:
             r = by_id.get(pr.get('id'))
-            if r is not None and not str(pr.get('name') or '').strip() and r.get('titleRu'):
+            if r is not None and not r.get('edited') and r['id'] in izmeneny:      # имя плана меняем только там, где поменялась подпись списка
                 pr['name'] = r['titleRu']
 
 

@@ -1112,6 +1112,42 @@ def test_komnata_bez_imeni_bedroom_1_spalnya_ru_en_odna():
     assert d['rooms_geo']['bedroom-1']['title_ru'].startswith('Спальня ') and d['rooms_geo']['bedroom-1']['title_en'].startswith('Bedroom ')
 
 
+def _spalni(names):
+    d = build(_plan_pustye([('Гостиная', 'living')] + [(n, 'bedroom') for n in names]))
+    rooms = [r for r in d['apartment_rooms'] if r['kind'] == 'bedroom']
+    pn = {r['id']: r['name'] for p in d['trial']['panels'] for r in p['rooms']}
+    return d, rooms, pn
+
+
+def test_odinakovye_podpisi_numeruyutsya_dve_bez_imeni_i_odna_s_imenem():
+    """Правка директора 20.12 01:55: две спальни без имени + одна «Спальня» от нейросети → три РАЗНЫХ подписи по порядку, RU и EN, в списке, 3D и плане."""
+    d, rooms, pn = _spalni(['', 'Спальня', ''])
+    assert [r['titleRu'] for r in rooms] == ['Спальня', 'Спальня 2', 'Спальня 3']
+    assert [r['titleEn'] for r in rooms] == ['Bedroom', 'Bedroom 2', 'Bedroom 3']
+    assert [r['name_src'] for r in rooms] == ['', 'Спальня', '']                      # что было на чертеже, не трогаем
+    for r, ru, en in zip(rooms, ['Спальня', 'Спальня 2', 'Спальня 3'], ['Bedroom', 'Bedroom 2', 'Bedroom 3']):
+        g = d['rooms_geo'][r['id']]
+        assert g['title_ru'] == f'{ru} 17.1 м²' and g['title'] == g['title_ru'] and g['title_en'] == f'{en} 17.1 m²'
+        assert pn[r['id']] == ru
+
+
+def test_odinakovye_imena_nejroseti_numeruyutsya_bez_dvojnogo_nomera():
+    """Три «Спальня» от нейросети → «Спальня», «Спальня 2», «Спальня 3»; уже стоящая «Спальня 2» не задваивается: следующая свободная — «Спальня 3»."""
+    _d, rooms, pn = _spalni(['Спальня', 'Спальня', 'Спальня'])
+    assert [r['titleRu'] for r in rooms] == ['Спальня', 'Спальня 2', 'Спальня 3']
+    assert [r['titleEn'] for r in rooms] == ['Bedroom', 'Bedroom 2', 'Bedroom 3']
+    assert [pn[r['id']] for r in rooms] == ['Спальня', 'Спальня 2', 'Спальня 3']
+    _d, rooms, _pn = _spalni(['', 'Спальня 2', 'Спальня'])
+    assert [r['titleRu'] for r in rooms] == ['Спальня', 'Спальня 2', 'Спальня 3']
+    assert len({r['titleEn'] for r in rooms}) == 3
+
+
+def test_neodinakovye_imena_ne_trogaem():
+    _d, rooms, pn = _spalni(['Спальня 1', 'Спальня 2', 'Мастер-спальня'])
+    assert [r['titleRu'] for r in rooms][:2] == ['Спальня 1', 'Спальня 2']
+    assert rooms[2]['titleRu'] == 'Мастер-спальня' and pn[rooms[0]['id']] == 'Спальня 1'
+
+
 def test_imya_nejroseti_bez_perevoda_en_nazvanie_vida_ne_pusto_i_ne_id():
     """Имя нейросети есть (RU), перевода нет → RU как сказала нейросеть, EN — «Room N» (кириллицы в EN нет, пустоты и id тоже)."""
     d = build(_plan_pustye([('Гостиная', 'living'), ('Кладовка у лестницы', 'other')]))
