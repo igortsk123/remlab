@@ -3,9 +3,11 @@ title: "Уборка /try — первые шаги (2 ч, параллельн�
 tier: 2
 topic: Уборка пайплайна /try — один источник истины, тесты без вранья (план Astra, первые шаги)
 scope: tools/floorplan (try_etazhi, try_vtoroj_prohod, try_polnyj, etazhi/*), tests/floorplan
-status: in_progress
+status: partial
+pause_reason: "стоит с 06.12: с 17.12 первая главная — правка плана /try (glavnye-zadachi 1, TG 6408); /try = только ответ нейросети (ADR-0569), откат самовольных — Z97 этап 3"
+resume_trigger: "слово владельца вернуть план в работу или снять (директор не отменяет сам)"
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-21
 owner: директор router
 source: Codex Astra medium, /home/pakar/remlab-logs/uborka-astra/otvet-1.md (запрос владельца TG 3655); разрешение TG 3663 «1. да 2. да», подпланы на каждого рабочего, параллельно, срок 2 ч
 ---
