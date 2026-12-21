@@ -426,26 +426,98 @@ RECIPE_LABEL = 'remlab.recipe'
 RECIPE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'salad-image-recipe.json')
 
 
-def recipe_problem(get: Callable[[str, dict], dict], repo: str, manifest: dict, gib: float) -> str:
-    """'' — образ собран по действующему рецепту; иначе что не так. Метку ставит сборка после линтера tools/ops/image_recipe_check.py."""
+def recipe_problems(get: Callable[[str, dict], dict], repo: str, manifest: dict, gib: float) -> tuple[list, list]:
+    """(жёсткие, мягкие). Жёсткие — печати нет вовсе (нет метки, метка или рецепт не читаются): платный запуск — отказ всегда (Z103/1, владелец TG 3914).
+    Мягкие — старая печать, размер больше предела рецепта: отказ или предупреждение по salad-groups.json → image_recipe.mode."""
     try:
         with open(RECIPE_PATH, encoding='utf-8') as fh:
             recipe = json.load(fh)
         seal, limit = recipe['_seal'], float(recipe['predely']['max_compressed_gib'])
     except (OSError, ValueError, KeyError) as exc:
-        return f'рецепт образа не прочитан ({type(exc).__name__})'
-    wrong = [f'сжатый {gib:.1f} ГиБ больше {limit:g} ГиБ по рецепту'] if gib > limit else []
+        return [f'рецепт образа не прочитан ({type(exc).__name__})'], []
+    hard, soft = [], ([f'сжатый {gib:.1f} ГиБ больше {limit:g} ГиБ по рецепту'] if gib > limit else [])
     try:
         digest = (manifest.get('config') or {}).get('digest')
         config = get(f'/v2/{repo}/blobs/{digest}', {}) if digest else {}
         label = ((config.get('config') or {}).get('Labels') or {}).get(RECIPE_LABEL)
         if not label:
-            wrong.append(f'у образа нет метки {RECIPE_LABEL} — собран не по рецепту')
+            hard.append(f'у образа нет метки {RECIPE_LABEL} — собран не по рецепту')
         elif label != seal and label not in recipe.get('_godnye', []):     # `_godnye` — прежние печати, после которых правила не ужесточались (recipe_seal.py)
-            wrong.append(f'метка {RECIPE_LABEL} старая ({label[:12]}, действующий рецепт {seal[:12]}) — пересобрать')
+            soft.append(f'метка {RECIPE_LABEL} старая ({label[:12]}, действующий рецепт {seal[:12]}) — пересобрать')
     except Exception as exc:  # noqa: BLE001
-        wrong.append(f'метку образа не прочитал ({type(exc).__name__}: {str(exc)[:100]})')
-    return '; '.join(wrong)
+        hard.append(f'метку образа не прочитал ({type(exc).__name__}: {str(exc)[:100]})')
+    return hard, soft
+
+
+def recipe_problem(get: Callable[[str, dict], dict], repo: str, manifest: dict, gib: float) -> str:
+    """'' — образ собран по действующему рецепту; иначе что не так. Метку ставит сборка после линтера tools/ops/image_recipe_check.py."""
+    hard, soft = recipe_problems(get, repo, manifest, gib)
+    return '; '.join(hard + soft)
+
+
+def legacy_unlabeled(ref: str) -> bool:
+    """Образ из списка «старые без метки» (salad-groups.json → image_recipe.starye_bez_metki): собран до рецепта 12.12 и ещё работает в конвейере.
+    Список только убавляют (сторож — tests_kit.py): новый образ без метки в него не попадёт, его отказывают."""
+    return ref in (salad_rules('image_recipe').get('starye_bez_metki') or [])
+
+
+# ---------------------------------------------------------------- сеть на ноде: флаги докачки (Z103/1, владелец TG 3914; рецепт Р2)
+FETCH_FLAG = re.compile(r'[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_FETCH')
+FETCH_OFF = ('', '0', 'false', 'no', 'off')
+
+
+def net_exception_flags(path: str | None = None) -> set:
+    """Флаги, которым запечатанный рецепт разрешил сеть на ноде (ключ isklyucheniya_seti, запись советника с pochemu и sovetnik). Печать сломана — пусто."""
+    import importlib.util
+    try:
+        with open(path or RECIPE_PATH, encoding='utf-8') as fh:
+            text = fh.read()
+        spec = importlib.util.spec_from_file_location('conveyor_seal', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ops', 'conveyor_seal.py'))
+        seal = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seal)
+        if seal.verify_text(text) is not True:
+            return set()
+        rows = json.loads(text).get('isklyucheniya_seti') or []
+    except (OSError, ValueError, AttributeError):
+        return set()
+    return {x['flag'] for x in rows if isinstance(x, dict) and x.get('flag') and x.get('pochemu') and x.get('sovetnik')}
+
+
+def fetch_flags(obj) -> list:
+    """Включённые флаги докачки `*_FETCH` в теле группы/задании/аргументах: ключ словаря или строка `ИМЯ=значение` (значение не 0/пусто/false)."""
+    found = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if isinstance(k, str) and FETCH_FLAG.fullmatch(k) and str(v).strip().lower() not in FETCH_OFF:
+                    found.append(k)
+                walk(v)
+        elif isinstance(x, (list, tuple)):
+            for v in x:
+                walk(v)
+        elif isinstance(x, str) and '_FETCH=' in x:                 # тела с картинками/кодом в base64 — без разбора регуляркой
+            for m in re.finditer(r'(?<![A-Za-z0-9_])(' + FETCH_FLAG.pattern + r')=([^\s;&|"\']*)', x):
+                if m.group(2).strip().lower() not in FETCH_OFF:
+                    found.append(m.group(1))
+    walk(obj)
+    allowed = net_exception_flags() if found else set()
+    return sorted({f for f in found if f not in allowed})
+
+
+def group_fetch_refusal(body: dict, what: str = 'тело группы') -> str:
+    """Тело группы Salad: env контейнера и короткие части команды (`env X_FETCH=1 python …`); исходник воркера в команде (общий набор) — не разбираем."""
+    c = (body or {}).get('container') or {}
+    return fetch_refusal({'env': c.get('environment_variables') or {}, 'command': [x for x in (c.get('command') or []) if isinstance(x, str) and len(x) < 2000]}, what)
+
+
+def fetch_refusal(obj, what: str = 'тело группы') -> str:
+    """'' — флагов докачки нет; иначе причина отказа ДО денег."""
+    bad = fetch_flags(obj)
+    if not bad:
+        return ''
+    return (f'{what}: флаг докачки на ноде {", ".join(bad)} — нода в сеть за весами/кодом не ходит (рецепт Р2, владелец TG 3914); '
+            'исключение — только записью советника в запечатанном рецепте (isklyucheniya_seti), не брифом')
 
 
 def registry_getter(host: str, repo: str, auth: dict | None) -> Callable[[str, dict], dict]:
@@ -488,9 +560,14 @@ def check_image(image: str, auth: dict | None = None, max_gib: float = MAX_IMAGE
     if gib > max_gib:
         return False, f'сжатый образ {gib:.1f} ГиБ больше {max_gib:.0f} ГиБ — Salad будет держать pending слишком долго; сперва вынести веса/слои', round(gib, 2)
     good = f'образ по digest, сжатый {gib:.2f} ГиБ (≤ {max_gib:.0f})'
-    why = recipe_problem(get, repo, manifest, gib)
+    hard, soft = recipe_problems(get, repo, manifest, gib)
+    why = '; '.join(hard + soft)
     if not why:
         return True, f'{good}; метка рецепта совпала', round(gib, 2)
+    if hard and not legacy_unlabeled(ref):                         # печати нет — платный запуск запрещён при любом mode (Z103/1)
+        return False, f'рецепт образа: {why} — без печати рецепта платно не запускаю (Z103/1)', round(gib, 2)
+    if hard:
+        why += ' (старый образ из salad-groups.json → image_recipe.starye_bez_metki)'
     if (recipe_mode or salad_rules('image_recipe').get('mode') or 'warn') == 'warn':
         return True, f'{good}; ❗ ПРЕДУПРЕЖДЕНИЕ по рецепту образа: {why} (отказ пока выключен: salad-groups.json → image_recipe.mode)', round(gib, 2)
     return False, f'рецепт образа: {why}', round(gib, 2)
@@ -673,6 +750,10 @@ def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=tim
     r = api_rules(rules)
     is_create = method == 'POST' and path == ''
     if is_create and isinstance(body, dict):                  # TG 5947: тело с тарифом выше low не уходит в Salad, кто бы его ни собрал
+        bad = group_fetch_refusal(body, f'группа {name}')          # Z103/1: флаг докачки на ноде (*_FETCH) в env/команде — группу не создаём, кто бы её ни собрал
+        if bad:
+            say_fn(f'Salad: группу {name} не создаю — {bad}')
+            return CEILING_REFUSED, {'ceiling_refused': True, 'detail': bad}, 0
         for t in (body.get('priority'), (body.get('container') or {}).get('priority')):
             bad = group_tier_forbidden(name, t) if t is not None else None
             if bad:
@@ -1264,6 +1345,10 @@ def post_job(gw, path: str, body: dict, check_path: str, override: int = 0, say_
     retry_http = {int(x) for x in g.get('retry_http', [502, 503, 504])} | {-1}
     wait = {**GATEWAY_WAIT_DEFAULT, **(g.get('gateway_wait') or {})}
     counters = counters if counters is not None else getattr(gw, 'counters', None)
+    bad = fetch_refusal(body, f'задание {body.get("job_id")}')        # Z103/1: флаг докачки в задании — не шлём
+    if bad:
+        say_fn(bad)
+        return 400, {'error': bad, 'fetch_refused': True}, None
     to = post_timeout_s(sum(len(v) for v in body.values() if isinstance(v, str)), override, g)
     c, r = gw.call('POST', path, body, timeout=to)
     if c not in retry_http:

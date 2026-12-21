@@ -438,6 +438,10 @@ SVOY_VENV = ('if [ -f "$(python3 -c \'import sysconfig; print(sysconfig.get_path
 
 def paket(telo_salad: dict) -> tuple[bytes, str, str]:
     """(исходник воркера, env.sh, start.sh) из тела группы Salad: ровно то, что запустил бы Salad, включая список весов mv и pip-пины."""
+    import kit_driver as KD
+    bad = KD.group_fetch_refusal(telo_salad, 'заказ Clore')
+    if bad:                                                          # Z103/1: тот же сторож, что у Salad — флаг докачки на ноде не уходит и на Clore
+        raise CloreOtkaz(bad)
     c = telo_salad['container']
     env = dict(c.get('environment_variables') or {})
     komanda = c.get('command') or []

@@ -1309,6 +1309,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             say(f'mvpainter: --mvp-yaw из {MV_YAWS}, --mvp-steps 1..150, --mvp-reduce 0|1, --mvp-pbr 0|1 — группа не создаётся')
             return 2
     wenv = parse_worker_env(getattr(a, 'worker_env', None), bool(getattr(a, 'debug_cuda', False)))
+    fetch_bad = KD.fetch_refusal(getattr(a, 'worker_env', None) or [], '--worker-env')
+    if fetch_bad:                                                      # Z103/1: флаг докачки на ноде — отказ ДО группы и денег (общий сторож ещё раз — в api_retry/post_job)
+        say(fetch_bad + ' — группа не создаётся')
+        return 2
     if wenv is None or (wenv and a.model not in WENV_MODELS):          # переменные воркера — только пробам краски и только из белого списка; иначе отказ ДО группы и денег
         say('--worker-env: только ИМЯ=ЗНАЧЕНИЕ из PIXTEX_*, MVTEX_*, MVP_*, CUDA_LAUNCH_BLOCKING, TORCH_SHOW_CPP_STACKTRACES и только для --model pixal3d-tex / mvadapter-i2tex / mvpainter / supratex; --debug-cuda — тоже только для них — группа не создаётся')
         return 2

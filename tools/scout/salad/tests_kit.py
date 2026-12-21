@@ -45,10 +45,15 @@ GIB = 2 ** 30
 
 
 def getter_for(layers_gib, index=False, arch='amd64'):
+    """Образ с меткой действующей печати рецепта (Z103/1: без метки — отказ всегда, проверка размера — отдельно)."""
+    seal = json.load(open(KD.RECIPE_PATH, encoding='utf-8'))['_seal']
+
     def get(path, headers):
+        if '/blobs/' in path:
+            return {'config': {'Labels': {KD.RECIPE_LABEL: seal}}}
         if index and '/manifests/' + D in path:
             return {'manifests': [{'platform': {'os': 'linux', 'architecture': 'arm64'}, 'digest': 'sha256:b' * 1}, {'platform': {'os': 'linux', 'architecture': arch}, 'digest': 'sha256:' + 'c' * 64}]}
-        return {'config': {'size': 1000}, 'layers': [{'size': int(g * GIB)} for g in layers_gib]}
+        return {'config': {'size': 1000, 'digest': 'sha256:' + 'e' * 64}, 'layers': [{'size': int(g * GIB)} for g in layers_gib]}
     return get
 
 
@@ -92,11 +97,54 @@ def recipe(getter, mode):
 
 r = recipe(labelled(SEAL), 'refuse')
 ok(r[0] and 'совпала' in r[1], 'метка = печати рецепта — годится и при отказе')
-for name, getter, word in (('нет метки', labelled(None), 'нет метки'), ('старая печать', labelled('0' * 64), 'старая'),
-                           ('метка не читается', labelled(SEAL, broken=True), 'не прочитал'), ('больше 33 ГиБ', labelled(SEAL, gib=34), '33')):
+for name, getter, word in (('старая печать', labelled('0' * 64), 'старая'), ('больше 33 ГиБ', labelled(SEAL, gib=34), '33')):
     refused, warned = recipe(getter, 'refuse'), recipe(getter, 'warn')
     ok(not refused[0] and word in refused[1], f'{name}: при refuse — отказ')
     ok(warned[0] and word in warned[1] and 'ПРЕДУПРЕЖДЕНИЕ' in warned[1], f'{name}: при warn — запуск с предупреждением')
+for name, getter, word in (('нет метки', labelled(None), 'нет метки'), ('метка не читается', labelled(SEAL, broken=True), 'не прочитал')):
+    for mode in ('refuse', 'warn'):                                  # Z103/1 (владелец TG 3914): печати нет вовсе — отказ при любом режиме
+        r = recipe(getter, mode)
+        ok(not r[0] and word in r[1], f'{name}: при {mode} — отказ (печати нет — платно не запускаем)')
+
+# --- Z103/1: старые образы без метки — только по замороженному списку; список только убавляют
+LEGACY = json.load(open(os.path.join(os.path.dirname(KD.RECIPE_PATH), 'salad-groups.json'), encoding='utf-8'))['image_recipe']['starye_bez_metki']
+LEGACY_FROZEN = {
+    'sha256:86ea0ac4', 'sha256:b6a74675', 'sha256:bb42eb56', 'sha256:f9a9ad6d', 'sha256:38990c38', 'sha256:3d554a2a',
+    'sha256:a87e59f4', 'sha256:cc1e0088', 'sha256:ebb06d87', 'sha256:0b7c855d', 'sha256:d7beac21'}
+ok(len(LEGACY) <= 11 and {x.split('@')[-1][:15] for x in LEGACY} <= LEGACY_FROZEN,
+   f'старые без метки: только из замороженных 11, новых не добавлять (есть {len(LEGACY)})')
+if LEGACY:
+    _leg = LEGACY[0]
+    _r = KD.check_image(f'ghcr.io/o/n@{_leg}', None, getter=labelled(None), recipe_mode='warn')
+    ok(_r[0] and 'ПРЕДУПРЕЖДЕНИЕ' in _r[1] and 'starye_bez_metki' in _r[1], f'образ из списка старых без метки — при warn запуск с предупреждением ({_r[1][:80]})')
+    ok(not KD.check_image(f'ghcr.io/o/n@{_leg}', None, getter=labelled(None), recipe_mode='refuse')[0], 'образ из списка старых — при refuse отказ')
+
+# --- Z103/1: флаг докачки на ноде (*_FETCH) — отказ ДО денег
+ok(KD.fetch_flags({'env': {'PIXTEX_K6_FETCH': '1', 'X_FETCH': '0', 'HF_HUB_OFFLINE': '1'}}) == ['PIXTEX_K6_FETCH'], 'флаг докачки в env: включённый — найден, «0» — нет')
+ok(KD.fetch_flags({'command': ['bash', '-c', 'env PIXTEX_D3D_FETCH=1 python3 /app/w.py']}) == ['PIXTEX_D3D_FETCH'], 'флаг докачки в команде')
+ok(KD.fetch_flags({'env': {'A': 'b'}, 'command': ['python3', 'w.py']}) == [], 'без флагов — пусто')
+_body = {'container': {'environment_variables': {'PIXTEX_K6_FETCH': '1'}, 'command': ['python3', 'w.py']}}
+ok('PIXTEX_K6_FETCH' in KD.group_fetch_refusal(_body) and 'Р2' in KD.group_fetch_refusal(_body), 'тело группы с флагом докачки — причина отказа')
+ok(KD.group_fetch_refusal({'container': {'command': ['x' * 3000 + ' Z_FETCH=1']}}) == '', 'исходник воркера в команде (длинная строка) не разбирается')
+_seen = []
+_r = KD.api_retry(type('M', (), {})(), '', 'POST', _body, 'trial-fetch', say_fn=lambda *a: _seen.append(a), sleep=lambda s: None)
+ok(_r[0] == KD.CEILING_REFUSED and 'PIXTEX_K6_FETCH' in str(_r[1]), f'api_retry: группу с флагом докачки не создаёт ({_r[0]})')
+_c, _resp, _info = KD.post_job(None, '/generate', {'env': {'PIXTEX_K6_FETCH': '1'}}, '/job/1', say_fn=lambda *a: None)
+ok(_c == 400 and _resp.get('fetch_refused') and _info is None, 'post_job: задание с флагом докачки не уходит на ноду')
+import tempfile as _tf  # noqa: E402
+with _tf.TemporaryDirectory() as _d:                                    # исключение — только записью советника в ЗАПЕЧАТАННОМ рецепте
+    _p = os.path.join(_d, 'r.json')
+    _txt = open(KD.RECIPE_PATH, encoding='utf-8').read()
+    _rec = json.loads(_txt)
+    _rec['isklyucheniya_seti'] = [{'flag': 'PIXTEX_K6_FETCH', 'pochemu': 'проба', 'sovetnik': 'otvet-0'}]
+    json.dump(_rec, open(_p, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    ok(KD.net_exception_flags(_p) == set(), 'исключение, вписанное руками без печати, — не действует')
+    import importlib.util as _iu
+    _sp = _iu.spec_from_file_location('conveyor_seal', os.path.join(os.path.dirname(os.path.abspath(KD.__file__)), '..', '..', 'ops', 'conveyor_seal.py'))
+    _seal = _iu.module_from_spec(_sp)
+    _sp.loader.exec_module(_seal)
+    _seal.dump_sealed(_rec, _p)
+    ok(KD.net_exception_flags(_p) == {'PIXTEX_K6_FETCH'}, 'исключение в запечатанном рецепте с pochemu и sovetnik — действует')
 import tempfile as _tf  # noqa: E402
 with _tf.TemporaryDirectory() as _d:                        # прежняя печать из _godnye (совет 302 P2) — не «старая»
     _r = dict(json.load(open(KD.RECIPE_PATH, encoding='utf-8')), _godnye=['1' * 64])

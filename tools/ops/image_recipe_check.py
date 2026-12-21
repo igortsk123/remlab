@@ -9,8 +9,20 @@
 history.tsv: `docker history --no-trunc --human=false --format '{{.Size}}\\t{{.CreatedBy}}' <образ>`.
 Это статическая проверка текста, не доказательство: что воркер грузится без сети, доказывает только `docker run --network none` в самой сборке.
 Только стандартная библиотека — идёт шагом сборки на голом раннере.
+
+СЕТЬ НА НОДЕ (Z103/1, владелец TG 3914 «сделай чтоб больше никогда не нарушал»; к6 21.12 собран с весами UltraTex «на ноде по PIXTEX_K6_FETCH=1»):
+  • Dockerfile целиком, с комментариями: флаг докачки `*_FETCH` или слова «исключение из Р2» — отказ (`check_node_fetch`);
+  • код, который образ копирует в финальную стадию (`.py`, `.sh`), и скрипты CMD/ENTRYPOINT: curl/wget, pip/apt install, git clone, urlopen/urlretrieve
+    наружу, флаг `*_FETCH`, снятие HF_HUB_OFFLINE (pop, del, ≠ '1'), `local_files_only=False` — отказ. hf_hub_download/snapshot_download без этого —
+    чтение кэша образа: HF_HUB_OFFLINE=1 обязателен (4.2) и снять его коду нельзя;
+  • шаг 4.2 сборки (`check_workflow`): `docker run --network none` обязан звать `*_image_check.py`/`load()`, скрипт проверки лежит рядом с Dockerfile
+    и не подменяет скачивание, не кладёт пустышки вместо весов, не трогает `*_FETCH`/HF_HUB_OFFLINE; результат не глушится (`|| true`, continue-on-error).
+  Исключение — ТОЛЬКО записью в запечатанном рецепте (правит советник, `recipe_seal.py`): ключ `isklyucheniya_seti` — список
+  {"flag": "<ИМЯ_FETCH>"} или {"fajl": "<имя файла>", "soderzhit": "<кусок строки>"}, у каждой записи обязательны "pochemu" и "sovetnik". Запись в
+  Dockerfile, брифе или коде воркера исключением не считается. Те же флаги отказывают драйверы (`kit_driver.fetch_refusal`).
 """
 import argparse
+import ast
 import glob
 import json
 import os
@@ -30,6 +42,14 @@ HF_CLI = re.compile(r'\b(?:huggingface-cli|hf)\s+download\b([^;&|]*)')
 FETCH_SCRIPT = re.compile(r'([\w./-]*(?:fetch\w*weights|weights\w*fetch)\w*\.(?:py|sh))')
 WEIGHT_URL = re.compile(r'\b(?:curl|wget)\b[^;&|]*\.(?:safetensors|pth|pt|ckpt|gguf|onnx|bin)\b')
 AT_START = re.compile(r'\bpip3?\s+install\b|\bcurl\b|\bwget\b|\bgit\s+clone\b|snapshot_download|hf_hub_download|huggingface-cli')
+FETCH_FLAG = re.compile(r'\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_FETCH)\b')
+R2_EXCEPTION = re.compile(r'исключени\w*\s+(?:из|к|для)\s+(?:правила\s+|пункта\s+)?[РP]\s?2\b|exception\s+(?:to|from)\s+[РP]2\b', re.I)
+NET_CMD = re.compile(r'(?:^|[;&|(]\s*|\bbash\s+-c\s+["\']?)(?:sudo\s+)?(?:curl|wget|pip3?\s+install|python3?\s+-m\s+pip\s+install|git\s+clone'
+                     r'|apt(?:-get)?\s+(?:-\S+\s+)*install|huggingface-cli\s+download|hf\s+download)\b')
+OFFLINE_OFF_SH = re.compile(r'\bHF_HUB_OFFLINE=(?!1\b)|\bunset\s+[^\n;]*\bHF_HUB_OFFLINE\b')
+CHEAT_WORDS = re.compile(r'пустышк|dummy|placeholder', re.I)
+LOCAL_URL = re.compile(r'^https?://(?:127\.0\.0\.1|localhost|0\.0\.0\.0)\b')
+URL_CALLS = {'urlopen', 'urlretrieve', 'Request', 'get', 'post', 'download_url_to_file', 'load_state_dict_from_url'}
 
 
 def load_recipe(path: str) -> dict:
@@ -39,6 +59,202 @@ def load_recipe(path: str) -> dict:
     if SEAL.verify_text(text) is not True:
         raise ValueError(f'печать рецепта сломана или отсутствует: {path} (правит только советник: tools/ops/recipe_seal.py)')
     return json.loads(text)
+
+
+def net_exceptions(recipe: dict | None) -> list:
+    """Исключения «сеть на ноде» из запечатанного рецепта: только записи с причиной и советником."""
+    rows = (recipe or {}).get('isklyucheniya_seti') or []
+    return [x for x in rows if isinstance(x, dict) and x.get('pochemu') and x.get('sovetnik') and (x.get('flag') or (x.get('fajl') and x.get('soderzhit')))]
+
+
+def _default_exceptions() -> list:
+    try:
+        return net_exceptions(load_recipe(RECIPE))
+    except (OSError, ValueError):
+        return []
+
+
+def _allowed(hit: tuple, exceptions: list) -> bool:
+    """hit = (файл, строка, текст строки, флаг или '')."""
+    fajl, _n, line, flag = hit
+    for x in exceptions:
+        if flag and x.get('flag') == flag:
+            return True
+        if x.get('fajl') and x.get('fajl') == os.path.basename(fajl) and x.get('soderzhit') and x['soderzhit'] in line:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- сеть на ноде: разбор кода
+def _str_const(node) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return ''.join(v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else '{}' for v in node.values)
+    return None
+
+
+def _docstrings(tree) -> set:
+    out = set()
+    for node in ast.walk(tree):
+        for st in getattr(node, 'body', []) if isinstance(getattr(node, 'body', None), list) else []:
+            if isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant) and isinstance(st.value.value, str):
+                out.add(id(st.value))
+    return out
+
+
+def _call_name(func) -> str:
+    return func.attr if isinstance(func, ast.Attribute) else (func.id if isinstance(func, ast.Name) else '')
+
+
+def _key_is_offline(node) -> bool:
+    return _str_const(node) == 'HF_HUB_OFFLINE'
+
+
+def _not_one(node) -> bool:
+    return _str_const(node) != '1'
+
+
+def py_net_hits(text: str, fajl: str = '') -> list:
+    """[(файл, строка, текст строки, флаг|'', что)] — места, где код ходит в сеть мимо HF_HUB_OFFLINE или включает/знает флаг докачки."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as exc:
+        return [(fajl, exc.lineno or 0, '', '', f'код не разбирается ({exc.msg}) — сеть не проверить')]
+    lines, docs, out, seen = text.splitlines(), _docstrings(tree), [], set()
+
+    def hit(node, what, flag=''):
+        n = getattr(node, 'lineno', 0)
+        if (n, flag) in seen:                                   # одна строка — одна находка (список и его строка — одно место)
+            return
+        seen.add((n, flag))
+        out.append((fajl, n, lines[n - 1].strip() if 0 < n <= len(lines) else '', flag, what))
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.List, ast.Tuple)):
+            words = [s for s in (_str_const(e) for e in node.elts) if s is not None]
+            joined = ' '.join(w.strip() for w in words)
+            if words and (words[0].strip() in ('curl', 'wget') or re.search(r'(?:^|\s)pip3?\s+install\b|(?:^|\s)git\s+clone\b|(?:^|\s)apt(?:-get)?\s+install\b', joined)):
+                hit(node, f'команда сети на ноде «{joined[:60]}»')
+        elif isinstance(node, (ast.Constant, ast.JoinedStr)) and id(node) not in docs:
+            s = _str_const(node)
+            if s is None:
+                continue
+            m = FETCH_FLAG.search(s)
+            if m:
+                hit(node, f'флаг докачки {m.group(1)}', m.group(1))
+            elif NET_CMD.search(s) and re.search(r'\s-{1,2}\w|[;|&]|://', s):         # команда с ключами/цепочкой/адресом; подпись шага («pip install requirements») — не команда
+                hit(node, f'команда сети на ноде «{s.strip()[:60]}»')
+        elif isinstance(node, ast.Call):
+            name = _call_name(node.func)
+            if name in ('snapshot_download', 'hf_hub_download') and any(k.arg == 'local_files_only' and isinstance(k.value, ast.Constant) and k.value.value is False for k in node.keywords):
+                hit(node, f'{name}(local_files_only=False) — мимо HF_HUB_OFFLINE')
+            if name in URL_CALLS and node.args:
+                u = _str_const(node.args[0])
+                if u and re.match(r'https?://', u) and not LOCAL_URL.match(u):
+                    hit(node, f'{name}({u[:60]}) — скачивание наружу')
+            if name == 'pop' and node.args and _key_is_offline(node.args[0]):
+                hit(node, 'снят HF_HUB_OFFLINE')
+            if any(k.arg == 'HF_HUB_OFFLINE' and _not_one(k.value) for k in node.keywords):
+                hit(node, 'HF_HUB_OFFLINE ≠ 1')
+        elif isinstance(node, ast.Dict):
+            if any(k is not None and _key_is_offline(k) and _not_one(v) for k, v in zip(node.keys, node.values)):
+                hit(node, 'HF_HUB_OFFLINE ≠ 1')
+        elif isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Subscript) and _key_is_offline(t.slice) and _not_one(node.value):
+                    hit(node, 'HF_HUB_OFFLINE ≠ 1')
+        elif isinstance(node, ast.Delete):
+            if any(isinstance(t, ast.Subscript) and _key_is_offline(t.slice) for t in node.targets):
+                hit(node, 'снят HF_HUB_OFFLINE')
+    return out
+
+
+def sh_net_hits(text: str, fajl: str = '') -> list:
+    out = []
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        m = FETCH_FLAG.search(line)
+        if m:
+            out.append((fajl, n, line, m.group(1), f'флаг докачки {m.group(1)}'))
+        elif NET_CMD.search(line) or re.search(r'\b(?:curl|wget)\b', line):
+            out.append((fajl, n, line, '', f'команда сети на ноде «{line[:60]}»'))
+        elif OFFLINE_OFF_SH.search(line):
+            out.append((fajl, n, line, '', 'HF_HUB_OFFLINE ≠ 1'))
+    return out
+
+
+def code_net_hits(path: str) -> list:
+    try:
+        with open(path, encoding='utf-8') as fh:
+            text = fh.read()
+    except (OSError, UnicodeDecodeError):
+        return []
+    if path.endswith('.py'):
+        return py_net_hits(text, path)
+    if path.endswith('.sh'):
+        return sh_net_hits(text, path)
+    return []
+
+
+def _copied_code(instrs: list, where: str) -> list:
+    """Файлы .py/.sh, которые финальная стадия копирует из контекста (папка — её .py/.sh), и .sh из CMD/ENTRYPOINT."""
+    found = []
+    for op, a in final_stage(instrs):
+        if op in ('COPY', 'ADD') and '--from=' not in a:
+            tokens = [t.strip('[]",') for t in a.split() if not t.startswith('--')]
+            for src in tokens[:-1]:
+                if re.match(r'https?://', src) or '<<' in src:
+                    continue
+                for p in sorted(glob.glob(os.path.join(where, src))) or [os.path.join(where, os.path.basename(src))]:
+                    if os.path.isdir(p):
+                        found += sorted(x for x in glob.glob(os.path.join(p, '**', '*'), recursive=True) if x.endswith(('.py', '.sh')))
+                    elif p.endswith(('.py', '.sh')) and os.path.isfile(p):
+                        found.append(p)
+        elif op in ('CMD', 'ENTRYPOINT'):
+            found += [p for p in (os.path.join(where, os.path.basename(sh)) for sh in re.findall(r'[\w./-]+\.sh\b', a)) if os.path.isfile(p)]
+    return list(dict.fromkeys(found))
+
+
+def check_node_fetch(text: str, instrs: list, where: str, exceptions: list) -> list:
+    """Р2: на ноде ничего не качается. Dockerfile — целиком с комментариями; код образа — по разбору."""
+    fails = []
+    for n, raw in enumerate(text.splitlines(), 1):
+        if R2_EXCEPTION.search(raw):
+            fails.append(('Р2', f'Dockerfile строка {n}: «исключение из Р2» — исключение только записью советника в запечатанном рецепте (isklyucheniya_seti), не в Dockerfile/брифе'))
+        for flag in FETCH_FLAG.findall(raw):
+            if not _allowed(('Dockerfile', n, raw, flag), exceptions):
+                fails.append(('Р2', f'Dockerfile строка {n}: флаг докачки {flag} — веса и код только в образе, нода в сеть не ходит'))
+    for path in _copied_code(instrs, where):
+        for h in code_net_hits(path):
+            if not _allowed(h[:4], exceptions):
+                fails.append(('Р2', f'{os.path.basename(h[0])}:{h[1]}: {h[4]} (образ копирует этот код на ноду)'))
+    return list(dict.fromkeys(fails))
+
+
+def check_image_script(text: str, name: str = 'проверка') -> list:
+    """4.2: скрипт `docker run --network none` грузит ВСЕ веса режима сам, без подмен."""
+    fails = []
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as exc:
+        return [('4.2', f'{name}: не разбирается ({exc.msg})')]
+    for node in ast.walk(tree):
+        targets = node.targets if isinstance(node, ast.Assign) else ([node.target] if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else [])
+        for t in targets:
+            nm = t.attr if isinstance(t, ast.Attribute) else (t.id if isinstance(t, ast.Name) else '')
+            if isinstance(t, ast.Attribute) and 'download' in nm.lower():
+                fails.append(('4.2', f'{name}:{node.lineno}: подмена скачивания ({nm} = …) — проверка обязана грузить настоящие веса образа'))
+    for h in py_net_hits(text, name):
+        if h[3] or 'HF_HUB_OFFLINE' in h[4]:
+            fails.append(('4.2', f'{name}:{h[1]}: {h[4]} — проверка без сети не трогает флаги докачки и HF_HUB_OFFLINE'))
+    for n, raw in enumerate(text.splitlines(), 1):
+        if CHEAT_WORDS.search(raw):
+            fails.append(('4.2', f'{name}:{n}: пустышки вместо весов — проверка обязана загрузить все веса графа/режима'))
+            break
+    return list(dict.fromkeys(fails))
 
 
 # ---------------------------------------------------------------- разбор Dockerfile
@@ -205,13 +421,16 @@ def check_start_command(instrs: list, where: str = '.') -> list:
 DOCKERFILE_CHECKS = (check_from_digest, check_weights_revision, check_code_last, check_offline_env, check_start_command)
 
 
-def check_dockerfile(path: str) -> list:
+def check_dockerfile(path: str, exceptions: list | None = None) -> list:
+    """`exceptions` — исключения сети из рецепта (None — из действующего запечатанного рецепта)."""
     with open(path, encoding='utf-8') as fh:
-        instrs = parse_dockerfile(fh.read())
+        text = fh.read()
+    instrs = parse_dockerfile(text)
     where = os.path.dirname(os.path.abspath(path))
     if not any(op == 'FROM' for op, _ in instrs):
         return [('4.5', 'в файле нет FROM — это не Dockerfile')]
-    return [f for check in DOCKERFILE_CHECKS for f in check(instrs, where)]
+    fails = [f for check in DOCKERFILE_CHECKS for f in check(instrs, where)]
+    return fails + check_node_fetch(text, instrs, where, _default_exceptions() if exceptions is None else exceptions)
 
 
 # ---------------------------------------------------------------- workflow и слои
@@ -236,11 +455,51 @@ def check_wiring_text(text: str) -> list:
     return fails
 
 
-def check_workflow(text: str, max_gib: float = 33) -> list:
+NET_NONE_RUN = re.compile(r'docker\s+run\b[^\n]*--network[ =]none\b[^\n]*')
+LOAD_CHECK = re.compile(r'([\w./$-]*_image_check\.py)\b|\.load\(|(?:fetch\w*weights|weights\w*fetch)\w*\.py\b[^\n]*--check')
+WEIGHTS_WORDS = re.compile(r'\bвеса(?:ми)?\b|weights|\.safetensors|\.ckpt\b|\.pth\b|\.gguf\b|hf_hub_download|snapshot_download', re.I)
+
+
+def dockerfile_has_weights(text: str) -> bool:
+    """Образ с весами: Dockerfile качает веса или говорит о них (с комментариями). Без весов (код, библиотеки) — load() весов не требуется, Р2 — как у всех."""
+    return bool(WEIGHTS_WORDS.search(text)) or any(op == 'RUN' and is_weight_run(a) for op, a in parse_dockerfile(text))
+
+
+def check_offline_step(head: str, code: str, where: str | None, has_weights: bool = True) -> list:
+    """4.2: проверка без сети грузит ВСЕ веса режима и роняет сборку. `where` — папка Dockerfile (там лежит скрипт проверки)."""
+    runs, fails = NET_NONE_RUN.findall(head), []
+    if not runs:
+        return [('4.2', 'до push нет проверки docker run --network none (воркер должен грузиться без сети)')]
+    loads = [r for r in runs if LOAD_CHECK.search(r)]
+    if not loads and has_weights:
+        fails.append(('4.2', 'docker run --network none не грузит веса режима: нужен *_image_check.py (load() воркера со ВСЕМИ весами графа), не только import'))
+    for r in runs:
+        if re.search(r'(?:-e|--env)[ =]["\']?HF_HUB_OFFLINE=(?!1\b)', r):
+            fails.append(('4.2', 'docker run --network none снимает HF_HUB_OFFLINE'))
+        for flag in FETCH_FLAG.findall(r):
+            fails.append(('4.2', f'docker run --network none с флагом докачки {flag}'))
+        if re.search(r'\|\|\s*(?:true|:)(?:\s|$)', r):
+            fails.append(('4.2', 'результат проверки без сети заглушён (|| true) — не загрузилось → сборка обязана быть красной'))
+    if re.search(r'continue-on-error:\s*true\b', code):
+        fails.append(('4.2', 'continue-on-error: true — провал проверки без сети не остановит сборку'))
+    if where:
+        for r in loads:
+            m = LOAD_CHECK.search(r)
+            if not m.group(1):
+                continue
+            name = os.path.basename(m.group(1))
+            body = _read_near(where, name)
+            if body is None:
+                fails.append(('4.2', f'скрипт проверки {name} не найден рядом с Dockerfile — не проверить, что он грузит все веса'))
+            else:
+                fails += check_image_script(body, name)
+    return list(dict.fromkeys(fails))
+
+
+def check_workflow(text: str, max_gib: float = 33, where: str | None = None, has_weights: bool = True) -> list:
     code = _yaml_code(text)
     head, fails = _before_push(code), check_wiring_text(text)
-    if not re.search(r'docker\s+run\b[^\n]*--network[ =]none\b', head):
-        fails.append(('4.2', 'до push нет проверки docker run --network none (воркер должен грузиться без сети)'))
+    fails += check_offline_step(head, code, where, has_weights)
     if not re.search(r'image_recipe_check\.py[^\n]*--history', head):
         fails.append(('4.3', 'до push нет проверки слоёв image_recipe_check.py --history'))
     if not re.search(r'>\s*%d\b|max_compressed_gib' % max_gib, code):
@@ -303,10 +562,15 @@ def main(argv=None) -> int:
     if a.wiring:
         fails += check_wiring(a.root)
     if a.dockerfile:
-        fails += check_dockerfile(a.dockerfile)
+        fails += check_dockerfile(a.dockerfile, net_exceptions(recipe))
     if a.workflow:
+        where, weights = None, True
+        if a.dockerfile:
+            where = os.path.dirname(os.path.abspath(a.dockerfile))
+            with open(a.dockerfile, encoding='utf-8') as fh:
+                weights = dockerfile_has_weights(fh.read())
         with open(a.workflow, encoding='utf-8') as fh:
-            fails += check_workflow(fh.read(), limits['max_compressed_gib'])
+            fails += check_workflow(fh.read(), limits['max_compressed_gib'], where, weights)
     if a.history:
         with open(a.history, encoding='utf-8', errors='replace') as fh:
             fails += check_layer_sizes(fh.read(), limits['max_layer_gib'], limits.get('max_file_gib'))
