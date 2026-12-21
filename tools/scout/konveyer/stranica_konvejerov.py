@@ -1423,12 +1423,57 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         shtatnaya = os.path.expanduser(nastrojka.get('shtatnaya') or '')         # проверочная сборка пишет счёт к себе: обход и прогоны читают только штатный
         svoya = not shtatnaya or os.path.realpath(out) == os.path.realpath(shtatnaya)
         pisat_schet(os.path.expanduser(nastrojka['schet_papka']) if svoya else out, scheta, len(spisok))
+    if not tolko_novye:                          # быстрый первый проход сжал не всё — чистить только после полного
+        ubrat_lishnie_modeli(out)
     return itog
 
 
+SSYLKA_MODELI = re.compile(r'modeli/([^"\'\s<>()?#&|\\]+)')       # «|» — ключи кэша вида «…/modeli/x.glb|размер|время»
+
+
+def nuzhnye_modeli(out: str) -> set[str]:
+    """Имена файлов `modeli/`, на которые ссылается страница (`index.html`) или её память версий (`versii.json`: pomnim, privyazki)."""
+    nuzhno = set()
+    for imya in ('index.html', 'versii.json'):
+        p = os.path.join(out, imya)
+        if os.path.isfile(p):
+            with open(p, encoding='utf-8') as f:
+                nuzhno |= set(SSYLKA_MODELI.findall(f.read()))
+    return nuzhno
+
+
+def lishnie_modeli(out: str) -> list[str] | None:
+    """Копии в `modeli/` без ссылок со страницы и из памяти версий. None — чистить нельзя: страница без единой модели
+    (сборки ещё не было или она сломалась) или страница ссылается на копию, которой нет, — ссылкам тогда не верим."""
+    papka = os.path.join(out, 'modeli')
+    if not os.path.isdir(papka):
+        return None
+    est = {f for f in os.listdir(papka) if os.path.isfile(os.path.join(papka, f))}
+    nuzhno = nuzhnye_modeli(out)
+    if not nuzhno or not nuzhno <= est:
+        return None
+    return sorted(est - nuzhno)
+
+
+def ubrat_lishnie_modeli(out: str) -> list[str]:
+    """Убирает копии моделей прошлых сборок, на которые никто не ссылается (диск прода, директор 21.12): на сайт `modeli` уходит
+    с --delete, и уберётся там тоже. Показанное однажды страница помнит в versii.json — такие копии остаются."""
+    lishnie = lishnie_modeli(out)
+    if lishnie is None:
+        print('modeli: не чищу — ссылок нет или ссылка без файла', flush=True)
+        return []
+    for f in lishnie:
+        os.remove(os.path.join(out, 'modeli', f))
+    if lishnie:
+        print(f'modeli: убрано копий без ссылок {len(lishnie)}', flush=True)
+    return lishnie
+
+
 def publikovat(out: str, sayt: dict, run=subprocess.run) -> None:
-    """Только дописывает и обновляет файлы своей папки на сайте (без --delete). Страница — отдельной передачей после моделей и фото:
-    внутри одной передачи rsync сортирует имена, и index.html ушёл бы раньше моделей, на которые ссылается."""
+    """Дописывает и обновляет файлы своей папки на сайте. Страница — отдельной передачей после моделей и фото:
+    внутри одной передачи rsync сортирует имена, и index.html ушёл бы раньше моделей, на которые ссылается.
+    Последним — `modeli/` с --delete (только эта папка): на сайте уходят копии, убранные здесь; уже после новой страницы,
+    чтобы прежняя страница не осталась без моделей. Чистить нельзя (`lishnie_modeli` → None) — без --delete."""
     host, papka = sayt['host'], sayt['papka']
     ssh = 'ssh -o BatchMode=yes'
     run([*ssh.split(), host, f'mkdir -p {papka}'], check=True)
@@ -1436,6 +1481,8 @@ def publikovat(out: str, sayt: dict, run=subprocess.run) -> None:
         est = [p for p in (os.path.join(out, x) for x in chto) if os.path.exists(p)]
         if est:
             run(['rsync', '-a', '-e', ssh, *est, f'{host}:{papka}/'], check=True)
+    if lishnie_modeli(out) is not None:
+        run(['rsync', '-a', '--delete', '-e', ssh, os.path.join(out, 'modeli') + '/', f'{host}:{papka}/modeli/'], check=True)
     run([*ssh.split(), host, f'chmod -R a+rX {papka}'], check=True)
 
 
