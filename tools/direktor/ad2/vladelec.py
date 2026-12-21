@@ -1,31 +1,36 @@
 #!/usr/bin/env python3
-"""AD2 · СОБЫТИЯ ВЛАДЕЛЬЦА: деньги, разрешения, отмены (аудит 17 п. 4–5; владелец TG 4041: «пополнение денег — важно, отдельно»).
+"""AD2 · СОБЫТИЯ ВЛАДЕЛЬЦА: деньги, разрешения, ограничения, отмены (аудит 17 п. 4–5; владелец TG 4041: «пополнение денег — важно, отдельно»;
+доработка по аудиту Astra — владелец TG 4093).
 
 Зачем: после перезапуска или сжатия контекста директор не должен выполнить поручение, которое владелец уже отменил, и не должен
-считать «пополнено» то, что было только намерением (21.12: 10:23 «закину» → 10:30 +10 долл. → 10:31 дозакраска 18 отменена, всё на к6).
+считать «пополнено» то, что было только намерением (21.12: 10:23 «закину» → 10:30 +10 долл. → 10:31 дозакраска 18 отменена, всё на к6 → 14:3x потолок 2 долл.).
 
 Где лежит: НОВЫХ ТАБЛИЦ НЕТ (схема 001.sql и её отпечаток не меняются, живая база открывается как раньше) — событие = запись history
-вида `ad2.vladelec` (history неизменяема: правка = новое событие со ссылкой `zamenyaet`). Источник — само слово владельца в inbox
+вида `ad2.vladelec` (history неизменяема: правка = новое событие со ссылкой `zamenyaet`). Источник — слово владельца в inbox
 (бот + чат + номер + редакция = `msg`; время слова = inbox.received). Текстов слов здесь нет — только их номера.
 
-Типы (пять, как в аудите):
+Типы:
   namerenie       «закину», «хочу пополнить» — намерение; ничего не разрешает и ничего не значит для остатка
   popolnenie      сообщение владельца «пополнил» (summa+valyuta); это слова владельца, не подтверждение провайдера; тратить не разрешает
-  razreshenie     владелец разрешил тратить на цель (cel; summa — потолок, None — без предела; srok — до когда)
-  otmena          владелец отменил или запретил цель (cel) либо конкретное событие (zamenyaet)
-  podtverzhdenie  провайдер показал остаток/операцию (summa+valyuta+na_moment): ЕДИНСТВЕННОЕ, из чего известен остаток
+  razreshenie     владелец разрешил тратить на цель (cel; summa — потолок, None — только с `bez_predela=True`; srok — до когда)
+  ogranichenie    условия к цели: usloviya = {limit_operacii, limit_obshchij (центы), mashin, balans_pered_zapuskom}; действуют вместе с разрешением
+  otmena          владелец отменил или запретил цель (cel) либо конкретное разрешение (zamenyaet)
+  podtverzhdenie  провайдер показал остаток (summa+valyuta+na_moment+источник): ЕДИНСТВЕННОЕ, из чего известен остаток; старше суток — «остаток неизвестен»
 
-Порядок — по времени слова владельца (потом по номеру), а не по времени записи: события, внесённые в обратном порядке или повторно, дают тот же итог.
-Отмена перекрывает более ранние разрешения той же цели; более позднее разрешение — новое решение владельца и действует. Повтор доставки
-или записи — тот же ключ, без изменений. Неясное (отмена без цели, два разных потолка в одну секунду, слово переписано после записи
-события, чужой провайдер) → `proverit` и платное по этому провайдеру приостанавливается (`mozhno_platit` → нет).
+ОДНО состояние `sostoyanie(c, na)` — из него считаются проверка «можно ли» (`proverka.py`), краткая строка сводки, резюме, экспорт фактов:
+так цифры в них не расходятся (Astra В13). Порядок — по времени слова владельца (потом бот, номер), а не по времени записи: события, внесённые
+в обратном порядке или повторно, дают тот же итог. Отмена перекрывает более ранние разрешения той же цели; более позднее разрешение — новое
+решение владельца; истёкшее новое разрешение старое НЕ оживляет. Неясное (отмена без цели, два разных потолка в одно время, противоположные
+слова двух ботов в пределах минуты, слово переписано после записи, замена другого провайдера/типа/цели, ссылка на событие, которого нет,
+финансовое слово без разбора) → `proverit` и платное по провайдеру приостанавливается.
 
-Ничего не шлёт, ничего не платит, сети нет: только чтение/запись в базу вызывающего.
+Запись события — только действующим директором (`sessiya` = сессия из `project`; Astra В17). Ничего не шлёт, ничего не платит, сети нет.
 """
 import json
 import os
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
@@ -33,171 +38,507 @@ import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
 
 KIND = 'ad2.vladelec'
-TIPY = ('namerenie', 'popolnenie', 'razreshenie', 'otmena', 'podtverzhdenie')
-OTMENA_VSEGO = '*'        # cel отмены «всё по провайдеру»
+KIND_RESHENIE = 'ad2.vladelec.reshenie'
+TIPY = ('namerenie', 'popolnenie', 'razreshenie', 'ogranichenie', 'otmena', 'podtverzhdenie')
+OTMENA_VSEGO = '*'                                  # cel отмены «всё по провайдеру»
+SVEZHEST_BALANSA = timedelta(hours=24)              # подтверждение провайдера старше — остаток неизвестен
+OKNO_PROTIVORECHIYA = timedelta(seconds=60)         # противоположные слова разных ботов в пределах этого окна — ручная проверка
+USLOVIYA = {'limit_operacii': int, 'limit_obshchij': int, 'mashin': int, 'balans_pered_zapuskom': bool}
+SLOVA_PROVAJDEROV = {'salad': ('salad', 'салад'), 'clore': ('clore', 'клор'), 'vercel': ('vercel', 'версел')}
+DENGI = re.compile(r'\$\s?\d|долл|usd|пополн|закин|кошел|баланс|оплат|платн|плат[иь]|деньг', re.I)
 
 
-def _klyuch(msg, tip, provajder, cel, zamenyaet):
-    return s.sha(s.encode(['vladelec', msg, tip, provajder, cel, zamenyaet]))
+def vremya(x, chto='время'):
+    """ISO-время с часовым поясом → UTC datetime; всё прочее — Conflict (Astra Б7: даты не пропускаются молча)."""
+    try:
+        d = datetime.fromisoformat(str(x).replace('Z', '+00:00'))
+    except ValueError:
+        raise s.Conflict(f'{chto}: «{x}» — не время ISO') from None
+    s.check(d.tzinfo is not None, f'{chto}: «{x}» — без часового пояса (нужен UTC, «…Z»)')
+    return d.astimezone(timezone.utc)
 
 
-def zapisat(c, msg, tip, provajder, *, summa=None, valyuta=None, cel=None, srok=None, zamenyaet=None, na_moment=None,
-            osnovanie, kto='direktor'):
-    """Записать событие по слову владельца `msg` (id из inbox). summa — целое в минимальных единицах валюты (центы). → ключ события.
-    Повтор с теми же полями — без изменений; те же ключевые поля с другими значениями — Conflict (правка = новое событие через zamenyaet)."""
+def seychas():
+    return datetime.now(timezone.utc)
+
+
+def _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik=None, na_moment=None):
+    return s.sha(s.encode(['vladelec', msg, tip, provajder, cel, zamenyaet] + ([istochnik, na_moment] if istochnik else [])))
+
+
+def _direktor(c, sessiya):
+    t = s.token(c)
+    s.check(sessiya and t[2] == sessiya, 'событие владельца вносит только действующий директор (сессия не совпала с project)')
+    return t
+
+
+def zapisat(c, msg, tip, provajder, *, summa=None, valyuta=None, cel=None, srok=None, zamenyaet=None, na_moment=None, usloviya=None,
+            bez_predela=False, istochnik=None, osnovanie, sessiya):
+    """Записать событие по слову владельца `msg` (id из inbox; у `podtverzhdenie` провайдера слова нет — вместо него `istochnik`: где прочитан остаток).
+    summa — целое в минимальных единицах валюты (центы). → ключ события. Повтор с теми же полями — без изменений; те же ключевые поля с другими
+    значениями — Conflict (правка = новое событие через zamenyaet)."""
+    _direktor(c, sessiya)
     s.check(tip in TIPY, f'тип события {tip!r}')
     s.check(provajder and provajder == provajder.strip().lower() and osnovanie and osnovanie.strip(), 'провайдер и основание обязательны')
-    s.check(summa is None or (type(summa) is int and summa >= 0), 'сумма — целое число минимальных единиц')
-    s.check((summa is None) == (valyuta is None) and (valyuta is None or re.fullmatch('[A-Z]{3}', valyuta)), 'сумма и валюта — вместе, валюта «USD»')
-    s.check(c.execute('SELECT 1 FROM inbox WHERE id=?', (msg,)).fetchone(), 'слова владельца нет в inbox')
+    s.check(summa is None or (type(summa) is int and summa >= 0), 'сумма — целое неотрицательное число минимальных единиц')
+    s.check(valyuta is None or re.fullmatch('[A-Z]{3}', valyuta), 'валюта — три заглавные буквы, «USD»')
+    s.check((summa is None) == (valyuta is None) or (tip in ('ogranichenie', 'razreshenie') and summa is None and valyuta), 'сумма и валюта — вместе, валюта «USD»')
+    s.check(type(bez_predela) is bool, 'bez_predela — да/нет')
+    if tip == 'podtverzhdenie':
+        s.check(msg is None and istochnik and istochnik.strip(), 'подтверждение провайдера: слова владельца нет, обязателен источник (где прочитан остаток)')
+        s.check(summa is not None and na_moment, 'подтверждение провайдера — сумма, валюта и момент, на который она верна')
+        s.check(vremya(na_moment, 'na_moment') <= seychas() + timedelta(minutes=5), 'момент подтверждения в будущем')
+    else:
+        s.check(msg and c.execute('SELECT 1 FROM inbox WHERE id=?', (msg,)).fetchone(), 'слова владельца нет в inbox')
+        s.check(istochnik is None, 'источник — только у подтверждения провайдера')
     if tip == 'popolnenie':
         s.check(summa, 'пополнение — с суммой')
-    if tip in ('razreshenie', 'otmena'):
-        s.check(cel or zamenyaet, 'у разрешения и отмены есть цель (cel) или заменяемое событие')
-    if tip == 'podtverzhdenie':
-        s.check(summa is not None and na_moment, 'подтверждение провайдера — сумма, валюта и момент, на который она верна')
+    if tip in ('razreshenie', 'otmena', 'ogranichenie'):
+        s.check(cel or zamenyaet, 'у разрешения, ограничения и отмены есть цель (cel) или заменяемое событие')
+    if tip == 'razreshenie':
+        s.check(summa is not None or bez_predela is True, 'разрешение без суммы — только явным bez_predela=True (отсутствие суммы НЕ значит «без предела»)')
+        s.check(summa is None or not bez_predela, 'bez_predela и сумма вместе не бывают')
+    else:
+        s.check(not bez_predela, 'bez_predela — только у разрешения')
+    if srok:
+        vremya(srok, 'srok')
+    if tip == 'ogranichenie':
+        s.check(isinstance(usloviya, dict) and usloviya and set(usloviya) <= set(USLOVIYA), 'ограничение: словарь из limit_operacii, limit_obshchij, mashin, balans_pered_zapuskom')
+        for k, val in usloviya.items():
+            s.check(type(val) is USLOVIYA[k] and (type(val) is bool or val >= (1 if k == 'mashin' else 0)), f'условие {k}: неверное значение')
+        s.check(valyuta or not {'limit_operacii', 'limit_obshchij'} & set(usloviya), 'пределы — с валютой (поле valyuta)')
+    else:
+        s.check(usloviya is None, 'usloviya — только у ограничения')
     if zamenyaet:
-        s.check(c.execute("SELECT 1 FROM history WHERE kind=? AND subject=?", (KIND, zamenyaet)).fetchone(), 'заменяемого события нет')
-    k = _klyuch(msg, tip, provajder, cel, zamenyaet)
+        z = c.execute("SELECT details FROM history WHERE kind=? AND subject=?", (KIND, zamenyaet)).fetchone()
+        if z:                                                        # события может ещё не быть (дозапись шла в обратном порядке): тогда — на проверку
+            _zamena_ok(json.loads(z[0]) | dict(klyuch=zamenyaet), dict(tip=tip, provajder=provajder, cel=cel), pri_zapisi=True)
+    k = _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik, na_moment)
     det = dict(msg=msg, tip=tip, provajder=provajder, summa=summa, valyuta=valyuta, cel=cel, srok=srok, zamenyaet=zamenyaet,
                na_moment=na_moment, osnovanie=osnovanie)
+    for kk, vv in (('usloviya', usloviya), ('bez_predela', bez_predela or None), ('istochnik', istochnik)):
+        if vv is not None:
+            det[kk] = vv
     old = c.execute('SELECT details FROM history WHERE kind=? AND subject=?', (KIND, k)).fetchone()
     if old:
         s.check(json.loads(old[0]) == det, 'то же событие записано иначе — исправление вносится новым событием (zamenyaet)')
         return k
-    s.audit(c, KIND, k, kto, msg, **det)
+    s.audit(c, KIND, k, sessiya, msg or k, **det)
+    if tip in ('otmena', 'ogranichenie', 'razreshenie'):
+        import proverka                                              # то, что уже стоит в очереди и больше не проходит проверку, → review (Astra Б3: отмена после постановки)
+        proverka.pereschitat_ochered(c, provajder)
     return k
 
 
+def _zamena_ok(z, e, pri_zapisi=False):
+    """Можно ли событию `e` (tip, provajder, cel) заменять или отменять событие `z`. → None, иначе причина. При записи — Conflict."""
+    p = None
+    if z['provajder'] != e['provajder']:
+        p = 'замена события другого провайдера'
+    elif z['tip'] == 'otmena':
+        p = 'отмену заменять нельзя — новое решение записывается новым словом владельца'
+    elif e['tip'] == 'otmena':
+        if z['tip'] != 'razreshenie':
+            p = 'отменой по ссылке снимается только разрешение'
+    elif z['tip'] != e['tip'] or z['cel'] != e['cel']:
+        p = 'замена другого типа или другой цели'
+    if pri_zapisi and p:
+        raise s.Conflict(p)
+    return p
+
+
+def _est_slovo(c, bot, chat, mid, rev):
+    return c.execute('SELECT 1 FROM inbox WHERE bot=? AND chat=? AND mid=? AND rev>?', (bot, chat, mid, rev)).fetchone()
+
+
 def sobytiya(c):
-    """Все события в порядке слов владельца: [dict(+ klyuch, bot, chat, mid, rev, received, perepisano)]. perepisano — у слова есть более новая редакция."""
+    """Все события в порядке слов владельца: [dict(+ klyuch, bot, chat, mid, rev, received, t, perepisano)]. perepisano — у слова есть более новая
+    редакция, которую директор ещё не подтвердил (`podtverdit_redakciyu`). Подтверждение провайдера — со временем `na_moment`."""
     out = []
+    reshili = {}
+    for raw in c.execute("SELECT details FROM history WHERE kind=?", (KIND_RESHENIE,)):
+        d = json.loads(raw[0])
+        if d.get('rev') is not None:
+            reshili[d['msg']] = max(reshili.get(d['msg'], 0), d['rev'])
     for seq, k, raw, bot, chat, mid, rev, rec in c.execute(
-            """SELECT h.seq,h.subject,h.details,i.bot,i.chat,i.mid,i.rev,i.received FROM history h JOIN inbox i ON i.id=json_extract(h.details,'$.msg')
+            """SELECT h.seq,h.subject,h.details,i.bot,i.chat,i.mid,i.rev,i.received FROM history h LEFT JOIN inbox i ON i.id=json_extract(h.details,'$.msg')
                WHERE h.kind=? ORDER BY h.seq""", (KIND,)):
         e = json.loads(raw)
-        nov = c.execute('SELECT 1 FROM inbox WHERE bot=? AND chat=? AND mid=? AND rev>?', (bot, chat, mid, rev)).fetchone()
-        out.append(dict(e, klyuch=k, seq=seq, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, perepisano=bool(nov)))
-    out.sort(key=lambda e: (e['received'], e['mid'], TIPY.index(e['tip']), e['cel'] or '', e['klyuch']))   # не по порядку записи: итог от него не зависит
+        if bot is None:
+            bot, chat, mid, rev, rec, nov = 'provajder', '-', 0, 1, e['na_moment'], False
+        else:
+            nov = bool(_est_slovo(c, bot, chat, mid, max(rev, reshili.get(e['msg'], 0))))
+        out.append(dict(e, klyuch=k, seq=seq, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, t=vremya(rec, 'время слова'), perepisano=nov))
+    out.sort(key=lambda e: (e['t'], e['bot'], e['mid'], TIPY.index(e['tip']), e['cel'] or '', e['klyuch']))   # не по порядку записи: итог от него не зависит
     return out
 
 
-def _tsel_sovpadaet(cel_otmeny, cel_razresheniya):
-    return cel_otmeny in (OTMENA_VSEGO, cel_razresheniya)
+def _novoe_p():
+    return dict(razresheno=[], otmeneno=[], namereniya=[], popolneniya=[], ogranicheniya=[], istekshie=[], ostatok=None, ostatok_ustarel=None,
+                proverit=[], statusy={})
 
 
-def deistvuyushchie(c, provajder=None, na=None):
-    """Что действует сейчас. → {provajder: dict(razresheno=[…], otmeneno=[…], namereniya=[…], popolneniya=[…], ostatok=…|None, proverit=[…])}.
-    na — момент проверки (ISO UTC, для срока разрешения); по умолчанию срок не проверяется. Остаток НЕ выводится из пополнений."""
-    res = {}
+def sostoyanie(c, na=None, provajder=None):
+    """Единое состояние решений владельца на момент `na` (по умолчанию — сейчас, UTC). → {provajder: dict(razresheno, otmeneno, namereniya,
+    popolneniya, ogranicheniya, istekshie, ostatok (свежий) | None, ostatok_ustarel (старше суток) | None, proverit, statusy={klyuch: статус})}.
+    Статус: dejstvuet · otmeneno · zameneno · perekryto · prosrocheno · ne_podhodit. Остаток НЕ выводится из пополнений."""
+    na = vremya(na, 'na') if na else seychas()
     vse = sobytiya(c)
-    po_klyuchu = {e['klyuch']: e for e in vse}
-    zameneny = {e['zamenyaet'] for e in vse if e['zamenyaet']}                 # событие, на которое ссылается другое (замена/отмена), своего веса не имеет
+    po = {e['klyuch']: e for e in vse}
+    res = {}
+    zameneny, igno = set(), set()
+
+    def P(e):
+        return res.setdefault(e['provajder'], _novoe_p())
     for e in vse:
-        p = res.setdefault(e['provajder'], dict(razresheno=[], otmeneno=[], namereniya=[], popolneniya=[], ostatok=None, proverit=[]))
+        p = P(e)
         if e['perepisano']:
-            p['proverit'].append(dict(sobytie=e['klyuch'], prichina='слово владельца переписано после записи события — перечитать'))
-        t = e['tip']
-        if e['klyuch'] in zameneny:
+            p['proverit'].append(dict(sobytie=e['klyuch'], prichina='слово владельца переписано после записи события — перечитать и подтвердить'))
+        if not e['zamenyaet']:
             continue
+        z = po.get(e['zamenyaet'])
+        if z is None:
+            p['proverit'].append(dict(sobytie=e['klyuch'], prichina='замена ссылается на событие, которого в базе нет (записи пришли не по порядку?)'))
+            igno.add(e['klyuch'])
+            continue
+        why = _zamena_ok(z, e) or ('замена раньше заменяемого слова' if e['t'] < z['t'] else None)
+        if why:
+            p['proverit'].append(dict(sobytie=e['klyuch'], prichina=why))
+            igno.add(e['klyuch'])
+            p['statusy'][e['klyuch']] = 'ne_podhodit'
+        else:
+            zameneny.add(z['klyuch'])
+            p['statusy'][z['klyuch']] = 'otmeneno' if e['tip'] == 'otmena' else 'zameneno'
+    cur, lim = {}, {}                                                    # cur[cel] — последнее решение (разрешение или отмена), lim[cel] — последнее ограничение
+    for e in vse:
+        p = P(e)
+        k, t = e['klyuch'], e['tip']
+        if k in igno:
+            continue
+        if k in zameneny and t != 'otmena':
+            continue
+        e = dict(e, cel=e['cel'] or (po[e['zamenyaet']]['cel'] if e['zamenyaet'] and e['zamenyaet'] in po else None))
+        p['statusy'].setdefault(k, 'dejstvuet')
         if t == 'namerenie':
             p['namereniya'].append(e)
         elif t == 'popolnenie':
             p['popolneniya'].append(e)
         elif t == 'podtverzhdenie':
-            if p['ostatok'] is None or e['na_moment'] >= p['ostatok']['na_moment']:
-                p['ostatok'] = e
+            if p['ostatok_ustarel'] is None or e['t'] >= p['ostatok_ustarel']['t']:
+                p['ostatok_ustarel'] = e
         elif t == 'razreshenie':
-            dub = [x for x in p['razresheno'] if x['cel'] == e['cel'] and x['received'] == e['received'] and (x['summa'], x['valyuta']) != (e['summa'], e['valyuta'])]
-            if dub:
-                p['proverit'].append(dict(sobytie=e['klyuch'], prichina=f"два разных потолка на «{e['cel']}» в одно время"))
-            p['razresheno'].append(e)
+            o = cur.get((e['provajder'], e['cel']))
+            if o and o['tip'] == 'razreshenie' and o['received'] == e['received'] and (o['summa'], o['valyuta']) != (e['summa'], e['valyuta']):
+                p['proverit'].append(dict(sobytie=k, prichina=f"два разных потолка на «{e['cel']}» в одно время"))
+            _smenit(p, cur, e)
+        elif t == 'ogranichenie':
+            old = lim.get((e['provajder'], e['cel']))
+            if old:
+                p['statusy'][old['klyuch']] = 'perekryto'
+            lim[(e['provajder'], e['cel'])] = e
         elif t == 'otmena':
-            zam = po_klyuchu.get(e['zamenyaet'])
-            cel = e['cel'] or (zam and zam['cel'])
-            if not cel:
-                p['proverit'].append(dict(sobytie=e['klyuch'], prichina='отмена: цель не названа и заменяемого разрешения нет'))
+            if not e['cel']:
+                p['proverit'].append(dict(sobytie=k, prichina='отмена: цель не названа и заменяемого разрешения нет'))
+                continue
+            _smenit(p, cur, e)
+    # одновременные противоположные решения РАЗНЫХ ботов (Astra В7, тест 7)
+    for prov, p in res.items():
+        resh = [e for e in vse if e['provajder'] == prov and e['tip'] in ('razreshenie', 'otmena') and e['klyuch'] not in igno]
+        for i, a in enumerate(resh):
+            for b in resh[i + 1:]:
+                if a['bot'] != b['bot'] and abs(a['t'] - b['t']) <= OKNO_PROTIVORECHIYA and \
+                        (a['cel'] == b['cel'] or OTMENA_VSEGO in (a['cel'], b['cel'])) and (a['tip'], a['summa']) != (b['tip'], b['summa']):
+                    p['proverit'].append(dict(sobytie=b['klyuch'], prichina='противоположные слова двух ботов в пределах минуты — выбрать вручную'))
+    for prov, p in res.items():
+        vse_o = cur.get((prov, OTMENA_VSEGO))
+        for (pr, cel), e in sorted(cur.items(), key=lambda x: x[1]['t']):
+            if pr != prov:
+                continue
+            if e['tip'] == 'otmena':
+                p['otmeneno'].append(e)
+            elif vse_o and (vse_o['t'], vse_o['bot'], vse_o['mid']) > (e['t'], e['bot'], e['mid']):
+                p['statusy'][e['klyuch']] = 'otmeneno'
+            elif e['srok'] and vremya(e['srok'], 'srok') < na:
+                p['istekshie'].append(e)
+                p['statusy'][e['klyuch']] = 'prosrocheno'
             else:
-                p['razresheno'] = [x for x in p['razresheno'] if not _tsel_sovpadaet(cel, x['cel'])]
-                p['otmeneno'] = [x for x in p['otmeneno'] if x['cel'] != cel] + [dict(e, cel=cel)]
-    for p in res.values():
-        if na:
-            p['razresheno'] = [x for x in p['razresheno'] if not x['srok'] or x['srok'] >= na]
-    return res if provajder is None else {provajder: res[provajder]} if provajder in res else {}
+                p['razresheno'].append(e)
+        p['ogranicheniya'] = [e for (pr, _), e in sorted(lim.items(), key=lambda x: x[1]['t']) if pr == prov]
+        if p['ostatok_ustarel'] and na - p['ostatok_ustarel']['t'] <= SVEZHEST_BALANSA and p['ostatok_ustarel']['t'] <= na:
+            p['ostatok'] = p['ostatok_ustarel']
+    return res if provajder is None else ({provajder: res[provajder]} if provajder in res else {})
+
+
+def _smenit(p, cur, e):
+    old = cur.get((e['provajder'], e['cel']))
+    if old and old['klyuch'] != e['klyuch']:
+        p['statusy'][old['klyuch']] = 'otmeneno' if e['tip'] == 'otmena' else 'perekryto'
+        if old['tip'] == 'otmena':
+            p['statusy'][old['klyuch']] = 'perekryto'                      # более позднее разрешение перекрыло отмену — отмена в списке «отменено» не остаётся (Astra В11)
+    cur[(e['provajder'], e['cel'])] = e
+
+
+def deistvuyushchie(c, provajder=None, na=None):
+    """Совместимое имя: состояние `sostoyanie` (раньше срок проверялся только при явном `na`, теперь — всегда, по умолчанию «сейчас»)."""
+    return sostoyanie(c, na, provajder)
+
+
+def usloviya_celi(p, cel):
+    """Действующие ограничения по цели: {limit_operacii, limit_obshchij, mashin, balans_pered_zapuskom, valyuta} (нет — ключа нет)."""
+    out = {}
+    for e in p['ogranicheniya']:
+        if e['cel'] == cel:
+            out.update(e['usloviya'])
+            out['valyuta'] = e['valyuta']
+    return out
+
+
+def razresheno(c, provajder, cel, summa, valyuta, na=None):
+    """Часть проверки «можно ли», относящаяся к словам владельца. → dict(ok, prichiny, istochnik, srok, limit_operacii, limit_obshchij, mashin,
+    balans_pered_zapuskom, valyuta). Сомнение — не ok, с причиной. Остаток, потраченное, журналы — `proverka.mozhno`."""
+    n = vremya(na, 'na') if na else seychas()
+    why = []
+    r = dict(ok=False, prichiny=why, istochnik=None, srok=None, valyuta=valyuta)
+    if type(summa) is not int or summa < 0:
+        why.append('сумма запроса не указана или отрицательная — «без суммы» не значит «без предела»')
+    if not valyuta or not re.fullmatch('[A-Z]{3}', valyuta):
+        why.append('валюта запроса не указана')
+    p = sostoyanie(c, na, provajder).get(provajder)
+    if not p:
+        why.append(f'по {provajder} нет ни одного слова владельца — спросить, не предполагать')
+        return r
+    for x in p['proverit']:
+        why.append(f"по {provajder} неясно ({x['prichina']}) — платное приостановлено до проверки")
+    try:
+        import proverka
+        for w in proverka.finansovye_slova(c, provajder):
+            why.append(f"финансовое слово владельца {w['bot']}/{w['mid']} не разобрано — платное по {provajder} стоит, пока директор не разберёт (vladelec.py razobrat)")
+    except ImportError:
+        pass
+    # последнее решение по цели: отмена или разрешение (позднее побеждает, отмена «всё» тоже)
+    kand = [x for x in p['otmeneno'] if x['cel'] in (OTMENA_VSEGO, cel)] + [x for x in p['razresheno'] + p['istekshie'] if x['cel'] == cel]
+    if not kand:
+        why.append(f"на «{cel}» разрешения владельца нет (пополнение и намерение разрешением не считаются)")
+        return r
+    last = max(kand, key=lambda x: (x['t'], x['bot'], x['mid']))
+    if last['tip'] == 'otmena':
+        why.append(f"цель «{cel}» отменена владельцем (слово {last['mid']})")
+        return r
+    if last in p['istekshie']:
+        why.append(f"срок разрешения вышел ({last['srok']}); старое разрешение не оживает")
+        return r
+    r.update(istochnik=f"{last['bot']}/{last['chat']}/{last['mid']}", srok=last['srok'])
+    u = usloviya_celi(p, cel)
+    r.update({k: u[k] for k in ('limit_operacii', 'limit_obshchij', 'mashin', 'balans_pered_zapuskom') if k in u})
+    if last['summa'] is not None and valyuta and valyuta != last['valyuta']:
+        why.append(f"валюта разрешения {last['valyuta']}, запрос в {valyuta}")
+    if last['summa'] is not None and type(summa) is int and summa > last['summa']:
+        why.append(f"сверх разрешённого: потолок {last['summa']} {last['valyuta']} (слово {last['mid']})")
+    if 'limit_operacii' in u:
+        if valyuta and u['valyuta'] != valyuta:
+            why.append(f"валюта ограничения {u['valyuta']}, запрос в {valyuta}")
+        elif type(summa) is int and summa > u['limit_operacii']:
+            why.append(f"сверх потолка на одну операцию: {u['limit_operacii']} {u['valyuta']} (ограничение владельца)")
+    r['ok'] = not why
+    return r
 
 
 def mozhno_platit(c, provajder, cel, summa, valyuta, na=None):
-    """Можно ли начинать платное действие по цели. → (да|нет, причина). Без события-разрешения — нет; неясное по провайдеру — нет; сверх потолка — нет.
-    Пополнение и намерение разрешением не считаются; остаток не проверяется (его знает только провайдер — podtverzhdenie)."""
-    p = deistvuyushchie(c, provajder, na).get(provajder)
-    if not p:
-        return False, f'по {provajder} нет ни одного слова владельца — спросить, не предполагать'
-    if p['proverit']:
-        return False, f"по {provajder} неясно ({p['proverit'][0]['prichina']}) — платное приостановлено до проверки"
-    for x in p['otmeneno']:
-        if x['cel'] in (OTMENA_VSEGO, cel) and not any(r['cel'] == cel and (r['received'], r['mid']) > (x['received'], x['mid']) for r in p['razresheno']):
-            return False, f"цель «{cel}» отменена владельцем (слово {x['mid']})"
-    r = next((x for x in reversed(p['razresheno']) if x['cel'] == cel), None)
-    if not r:
-        return False, f"на «{cel}» разрешения владельца нет (пополнение и намерение разрешением не считаются)"
-    if r['summa'] is not None and (valyuta != r['valyuta'] or summa > r['summa']):
-        return False, f"сверх разрешённого: потолок {r['summa']} {r['valyuta']} (слово {r['mid']})"
-    return True, f"разрешено словом {r['mid']}"
+    """Тонкая обёртка: только слова владельца (потраченное, остаток и журналы — `proverka.mozhno`). → (да|нет, причина)."""
+    r = razresheno(c, provajder, cel, summa, valyuta, na)
+    return (True, f"разрешено словом {r['istochnik']}") if r['ok'] else (False, '; '.join(r['prichiny']))
 
 
 def est_sobytiya(c, provajder):
     return bool(c.execute("SELECT 1 FROM history WHERE kind=? AND json_extract(details,'$.provajder')=?", (KIND, provajder)).fetchone())
 
 
-def _summa(e):
-    return 'без предела' if e['summa'] is None else f"{e['summa'] / 100:g} {e['valyuta']}"
+def _summa(e, pole='summa'):
+    return 'без предела' if e[pole] is None else f"{e[pole] / 100:g} {e['valyuta']}"
+
+
+def _usl_tekst(e):
+    u = e['usloviya']
+    ch = []
+    if 'limit_operacii' in u:
+        ch.append(f"потолок {u['limit_operacii'] / 100:g} {e['valyuta']} на запуск")
+    if 'limit_obshchij' in u:
+        ch.append(f"всего не больше {u['limit_obshchij'] / 100:g} {e['valyuta']}")
+    if 'mashin' in u:
+        ch.append(f"машин {u['mashin']}")
+    if u.get('balans_pered_zapuskom'):
+        ch.append('баланс проверить перед запуском')
+    return ', '.join(ch)
+
+
+def _ref(e):
+    return f"{e['bot']}/{e['chat']}/{e['mid']}"
 
 
 def rezyume(c, na=None):
     """Короткий текст «что действует по деньгам» со ссылками на события (бот/чат/номер) — для сводки, вопроса, Memory Bank. Пусто — событий нет."""
-    st = deistvuyushchie(c, na=na)
+    st = sostoyanie(c, na)
     if not st:
         return ''
     out = []
     for prov, p in sorted(st.items()):
-        ref = lambda e: f"{e['bot']}/{e['chat']}/{e['mid']}"   # noqa: E731
-        ost = p['ostatok']
-        chasti = [('остаток ' + _summa(ost) + f" на {ost['na_moment']} по данным провайдера") if ost else 'остаток неизвестен (провайдер не читался)']
-        chasti += [f"разрешено «{x['cel']}» до {_summa(x)}" + (f" до {x['srok']}" if x['srok'] else '') + f" [{ref(x)}]" for x in p['razresheno']]
-        chasti += [f"отменено «{x['cel']}» [{ref(x)}]" for x in p['otmeneno']]
-        chasti += [f"со слов владельца пополнено {_summa(x)} [{ref(x)}] — это не разрешение" for x in p['popolneniya']]
-        chasti += [f"намерение [{ref(x)}]" for x in p['namereniya'] if not any(q['received'] > x['received'] for q in p['popolneniya'])]
+        ost, old = p['ostatok'], p['ostatok_ustarel']
+        if ost:
+            chasti = ['остаток ' + _summa(ost) + f" на {ost['na_moment']} по данным провайдера"]
+        elif old:
+            chasti = [f"остаток неизвестен (последнее подтверждение провайдера {old['na_moment']} старше суток: {_summa(old)})"]
+        else:
+            chasti = ['остаток неизвестен (провайдер не читался)']
+        chasti += [f"разрешено «{x['cel']}» до {_summa(x)}" + (f" до {x['srok']}" if x['srok'] else '') + f" [{_ref(x)}]" for x in p['razresheno']]
+        chasti += [f"ограничение «{x['cel']}»: {_usl_tekst(x)} [{_ref(x)}]" for x in p['ogranicheniya'] if x['cel'] in {y['cel'] for y in p['razresheno']}]
+        chasti += [f"просрочено «{x['cel']}» с {x['srok']} [{_ref(x)}]" for x in p['istekshie']]
+        chasti += [f"отменено «{x['cel']}» [{_ref(x)}]" for x in p['otmeneno']]
+        chasti += [f"со слов владельца пополнено {_summa(x)} [{_ref(x)}] — это не разрешение" for x in p['popolneniya']
+                   if p['statusy'].get(x['klyuch']) == 'dejstvuet']
+        chasti += [f"намерение [{_ref(x)}]" for x in p['namereniya'] if not any(q['t'] > x['t'] for q in p['popolneniya'])]
         chasti += [f"❗ проверить: {x['prichina']}" for x in p['proverit']]
         out.append(f'{prov}: ' + '; '.join(chasti))
     return '\n'.join(out)
 
 
 def kratko(c, na=None):
-    """Одна строка для сводки: что действует по деньгам (без ссылок). Событий нет — пусто (строка не выводится)."""
+    """Одна строка для сводки: что действует по деньгам — сумма, срок, пополнение и ограничения (Astra В12). Событий нет — пусто."""
     out = []
-    for prov, p in sorted(deistvuyushchie(c, na=na).items()):
-        ch = ['остаток ' + _summa(p['ostatok']) if p['ostatok'] else 'остаток неизвестен']
-        ch += ['разрешено «' + x['cel'] + '»' for x in p['razresheno']] + ['отменено «' + x['cel'] + '»' for x in p['otmeneno']]
+    for prov, p in sorted(sostoyanie(c, na).items()):
+        ost, old = p['ostatok'], p['ostatok_ustarel']
+        ch = [f"остаток {_summa(ost)} на {ost['na_moment'][:16]}" if ost else
+              (f"остаток неизвестен (подтверждение {old['na_moment'][:16]} устарело)" if old else 'остаток неизвестен')]
+        usl = {x['cel']: x for x in p['ogranicheniya']}
+        for x in p['razresheno']:
+            ch.append('разрешено «' + x['cel'] + '» до ' + _summa(x) + (' до ' + x['srok'][:16] if x['srok'] else '') +
+                      (' · ' + _usl_tekst(usl[x['cel']]) if x['cel'] in usl else ''))
+        ch += ['просрочено «' + x['cel'] + '»' for x in p['istekshie']] + ['отменено «' + x['cel'] + '»' for x in p['otmeneno']]
+        ch += [f"пополнено со слов {_summa(x)}" for x in p['popolneniya'] if p['statusy'].get(x['klyuch']) == 'dejstvuet']
         ch += ['❗ проверить'] if p['proverit'] else []
         out.append(prov + ' ' + ', '.join(ch))
     return ('💰 по словам владельца: ' + ' · '.join(out)) if out else ''
 
 
-def vyvesti_fakty(c, nachalo=''):
-    """Строки в формате ручного файла фактов (`fakty-vladeltsa.tsv`: дата_время<TAB>TG<TAB>факт<TAB>до_когда), собранные ИЗ базы: файл — производный,
-    не второй источник; править события — только записью в базу."""
+def voprosy_zakrytye(c, na=None):
+    """Номера вопросов директора, закрытых владельцем (отмена с целью «vopros-N»): их нельзя отправлять повторно (Astra Б8, тест 11)."""
+    out = set()
+    for p in sostoyanie(c, na).values():
+        for e in p['otmeneno']:
+            m = re.fullmatch(r'vopros-(\d+)', e['cel'] or '')
+            if m:
+                out.add(int(m[1]))
+    return out
+
+
+def otfiltrovat_voprosy(c, voprosy, na=None):
+    """Строки «❓ 118, 163 — …» до сборки текста: закрытые владельцем номера (отмена «vopros-N») выбрасываются, строка из одних закрытых пропадает целиком;
+    остальное не трогается. Фильтр стоит в сборке сводки (`kratkaya_iz_bazy`), поэтому действует и для `dostavka.py --vopros` (Astra Б8, тест 11).
+    → (оставшиеся строки, снятые номера)."""
+    zakryto = voprosy_zakrytye(c, na)
+    ostalos, snyato = [], []
+    for stroka in voprosy:
+        m = re.search(r'❓\s*((?:\d+[\s,и\\]*)+)', stroka)
+        if not m or not zakryto:
+            ostalos.append(stroka)
+            continue
+        nomera = [int(x) for x in re.findall(r'\d+', m[1])]
+        zhivye = [n for n in nomera if n not in zakryto]
+        snyato += [n for n in nomera if n in zakryto]
+        if not zhivye:
+            continue
+        ostalos.append(stroka if len(zhivye) == len(nomera) else stroka[:m.start(1)] + ', '.join(map(str, zhivye)) + ' ' + stroka[m.end(1):].lstrip())
+    return ostalos, snyato
+
+
+# ---------- штатный разбор: финансовые слова, переписанные слова ----------
+
+def reshit(c, msg, osnovanie, *, sessiya, rev=None):
+    """Снять пункт ручной проверки по слову: «не денежное» (без события) или «слово перечитано» (rev — до какой редакции перечитано)."""
+    _direktor(c, sessiya)
+    s.check(osnovanie and osnovanie.strip() and c.execute('SELECT 1 FROM inbox WHERE id=?', (msg,)).fetchone(), 'основание и слово из inbox обязательны')
+    if rev is None:
+        rev = c.execute('SELECT max(rev) FROM inbox WHERE (bot,chat,mid)=(SELECT bot,chat,mid FROM inbox WHERE id=?)', (msg,)).fetchone()[0]
+    s.audit(c, KIND_RESHENIE, s.sha(s.encode([msg, rev])), sessiya, msg, msg=msg, rev=rev, osnovanie=osnovanie)
+
+
+def razobrat(c, msg, osnovanie, *, sessiya):
+    """Директор прочитал слово и решил: денежного решения нет (или оно записано `zapisat`) — слово уходит из очереди ручной проверки."""
+    reshit(c, msg, osnovanie, sessiya=sessiya)
+
+
+def razobrat_do(c, do, osnovanie, *, sessiya):
+    """Пакетно: все финансовые слова с временем ≤ `do` — не денежные решения (первичная разборка накопленного). → сколько снято."""
+    import proverka
+    n = 0
+    d = vremya(do, 'do')
+    for w in proverka.finansovye_slova(c, None):
+        if vremya(w['received']) <= d:
+            reshit(c, w['id'], osnovanie, sessiya=sessiya)
+            n += 1
+    return n
+
+
+# ---------- экспорт фактов ----------
+
+NACHALO_BLOKA = '# --- выведено из базы AD2 (vladelec.py fakty) · править только событием в базе · начало ---'
+KONEC_BLOKA = '# --- выведено из базы AD2 · конец ---'
+STATUSY = {'dejstvuet': 'действует', 'otmeneno': 'отменено', 'zameneno': 'заменено', 'perekryto': 'перекрыто более поздним', 'prosrocheno': 'просрочено',
+           'ne_podhodit': 'замена не подошла'}
+
+
+def vyvesti_fakty(c, nachalo='', na=None):
+    """Строки в формате файла фактов (`fakty-vladeltsa.tsv`: дата_время<TAB>TG<TAB>факт<TAB>до_когда), собранные ИЗ базы с СТАТУСОМ (Astra В13): файл —
+    производный, не второй источник; править события — только записью в базу."""
+    st = sostoyanie(c, na)
+    statusy = {k: v for p in st.values() for k, v in p['statusy'].items()}
     out = []
     for e in sobytiya(c):
         t = e['received'][:16].replace('T', ' ')
-        out.append('\t'.join((t, str(e['mid']), f"{e['provajder']} · {e['tip']} · {e['cel'] or '-'}" + (f" · {_summa(e)}" if e['summa'] is not None else '')
-                              + f" — {e['osnovanie']}", e['srok'] or 'до отмены')))
+        sv = (f" · {_summa(e)}" if e['summa'] is not None else '') + (f" · {_usl_tekst(e)}" if e['tip'] == 'ogranichenie' else '')
+        gde = f"{e['bot']}/{e['chat']}/{e['mid']}" + ('' if e['rev'] == 1 else f" ред.{e['rev']}")
+        out.append('\t'.join((t, str(e['mid']), f"{e['provajder']} · {e['tip']} · {e['cel'] or '-'}" + sv +
+                              f" — [{STATUSY.get(statusy.get(e['klyuch']), 'на проверке')}] [{gde}] {e['osnovanie']}", e['srok'] or 'до отмены')))
     return nachalo + '\n'.join(out) + ('\n' if out else '')
+
+
+def obnovit_fakty(path, c, na=None):
+    """Переписать в файле блок между маркерами тем, что в базе; всё вне блока («прочие решения», ручные строки) остаётся как есть. → число строк."""
+    t = open(path, encoding='utf-8').read() if os.path.exists(path) else ''
+    blok = vyvesti_fakty(c, na=na)
+    novyj = NACHALO_BLOKA + '\n' + blok + KONEC_BLOKA + '\n'
+    if NACHALO_BLOKA in t and KONEC_BLOKA in t:
+        a = t.index(NACHALO_BLOKA)
+        b = t.index(KONEC_BLOKA) + len(KONEC_BLOKA) + 1
+        t = t[:a] + novyj + t[b:]
+    else:
+        t = t + ('' if not t or t.endswith('\n') else '\n') + novyj
+    open(path, 'w', encoding='utf-8').write(t)
+    return blok.count('\n')
 
 
 if __name__ == '__main__':
     import argparse
-    a = argparse.ArgumentParser(description='действующие решения владельца по деньгам (только чтение)')
+    a = argparse.ArgumentParser(description='решения владельца по деньгам: чтение; разбор слов — директором (--sessiya)')
     a.add_argument('db')
+    a.add_argument('komanda', nargs='?', default='rezyume', choices=['rezyume', 'ochered', 'razobrat', 'vse-do', 'fakty'])
+    a.add_argument('arg', nargs='?', help='razobrat: id слова; vse-do: время ISO UTC; fakty: файл')
+    a.add_argument('--sessiya')
+    a.add_argument('--osnovanie')
     x = a.parse_args()
-    with s.tx(x.db, True) as c:
-        print(rezyume(c) or 'событий владельца в базе нет')
+    if x.komanda in ('rezyume', 'ochered'):
+        import proverka
+        with s.tx(x.db, True) as c:
+            if x.komanda == 'rezyume':
+                print(rezyume(c) or 'событий владельца в базе нет')
+            else:
+                for w in proverka.finansovye_slova(c, None):
+                    print(w['id'], w['bot'], w['mid'], w['received'], w['provajder'] or '?', w['nachalo'], sep='\t')
+    else:
+        with s.tx(x.db) as c:
+            if x.komanda == 'razobrat':
+                razobrat(c, x.arg, x.osnovanie, sessiya=x.sessiya)
+                print('разобрано')
+            elif x.komanda == 'vse-do':
+                print('снято слов:', razobrat_do(c, x.arg, x.osnovanie, sessiya=x.sessiya))
+            else:
+                print('строк в блоке:', obnovit_fakty(x.arg, c))

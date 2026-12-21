@@ -34,11 +34,18 @@ def esc(t, md):
     return ''.join('\\' + ch if md and ch in SPEC else ch for ch in t)
 
 
-def stroka_deneg(c):
-    """Аудит 17 п. 4: перед сводкой — действующие слова владельца про деньги из базы (vladelec.py). Событий нет — строки нет."""
+def stroka_deneg(c, na=None):
+    """Аудит 17 п. 4 и доработка по Astra: перед сводкой — действующие слова владельца про деньги из базы (vladelec.py) и, если платное сейчас стоит, строка
+    «⛔ платное стоит: причина» (proverka.py: журналы, неразобранные финансовые слова, неясное). Событий владельца нет — строки нет. Обе сводки берут её
+    отсюда — одним расчётом (Astra P0-1)."""
     try:
+        import proverka
         import vladelec
-        return vladelec.kratko(c)
+        k = vladelec.kratko(c, na)
+        if not k:
+            return ''
+        why = proverka.stop_obshchij(c, na)
+        return k + ('\n⛔ платное стоит: ' + '; '.join(why[:3]) + (f' (и ещё {len(why) - 3})' if len(why) > 3 else '') if why else '')
     except Exception as e:  # noqa: BLE001
         return f'💰 слова владельца про деньги: ? не прочитаны ({type(e).__name__}) — платное не начинать'
 
@@ -249,6 +256,8 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, do
 
 def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
     """voprosy — готовые строки ❓ директора. Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из предыдущего цикла; застрявшие — ход > SVEZHO_CH."""
+    import vladelec
+    voprosy, _ = vladelec.otfiltrovat_voprosy(c, voprosy, now.isoformat() if getattr(now, 'tzinfo', None) else None)   # закрытые владельцем вопросы не повторяем
     _, rows = zadachi(c)
     zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6]) for z, f, _ in rows]
     cikly = c.execute('SELECT snapshot,slot_utc FROM cycles ORDER BY slot_utc DESC LIMIT 2').fetchall()

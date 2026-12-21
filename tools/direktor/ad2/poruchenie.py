@@ -94,11 +94,15 @@ def stroki(hod, slovo, por):
     return out
 
 
-def vydat(db, z, sessiya, rabochij, brief, baza, puti, hod, osnovanie, *, chasov=24):
+def vydat(db, z, sessiya, rabochij, brief, baza, puti, hod, osnovanie, *, chasov=24, platnoe=None):
     s.check(puti and osnovanie and osnovanie.strip() and re.fullmatch(r'[0-9a-f]{40}', baza), 'пути, основание и полный SHA базы обязательны')
     otp = s.sha(Path(brief).read_bytes())
     with s.tx(db) as c:
         t = token(c, sessiya)
+        if platnoe:                                                  # зависимое поручение, которому нужно платное действие: сперва общая проверка (Astra Б3)
+            import proverka
+            pr = proverka.mozhno(c, *platnoe)
+            s.check(pr['ok'], 'поручение зависит от платного действия, оно не разрешено: ' + '; '.join(pr['prichiny']))
         r = c.execute('SELECT state,version,rev FROM tasks WHERE id=?', (z,)).fetchone()
         s.check(r and r[0] == 'ready', f'{z}: не ready — сначала otkryt')
         s.check(c.execute('SELECT 1 FROM routing WHERE task=?', (z,)).fetchone(), f'{z}: нет слова владельца')

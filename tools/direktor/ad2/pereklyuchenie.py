@@ -142,21 +142,19 @@ def aktivirovat(db, sessiya, osnovanie, stend=None):
         return s.token(c)
 
 
-def peredat(db, staraya, novaya, osnovanie, prichina='owner', srez=None):
+def peredat(db, staraya, novaya, osnovanie, prichina='owner', srez=None, svezhest_min=30):
     """Смена ДЕЙСТВУЮЩЕГО директора (20.12: algor → pakardev) штатно по комплекту: заморозка старой сессии (store.drain, очередь
     выпусков снята) и передача новой (dispatcher.transfer → store.handover: epoch+1, триггер authority_guard) — одной транзакцией.
-    srez — папка последнего среза (аудит 17 п. 1): до передачи у каждого принимающего журнала владельца (algor, pakardev, common) должен быть
-    доступный файл и нулевое отставание (всё из среза уже в базе) — иначе передача отказывает, ничего не меняя.
+    srez — папка последнего среза, ОБЯЗАТЕЛЬНА (аудит 17 п. 1; Astra Б4, P0-4): проверка идёт ВНУТРИ транзакции передачи и её результат пишется событием
+    `ad2.peredacha_kontrol` вместе с передачей. Срез должен быть свежим (SHA256SUMS не старше `svezhest_min` минут) и завершённым (хеши файлов сходятся),
+    у КАЖДОГО принимающего журнала владельца (algor, pakardev, common): файл есть и не помечен недоступным, принятое начало не изменилось, всё из файла уже в
+    базе (нет пропусков и потерянных правок), в базе нет лишнего и дублей, последняя строка дописана; пустой файл допустим, только если в базе по нему
+    пусто. Любое «нет» — отказ, ничего не меняя.
     Старый токен после этого не действует. Только из active, старая сессия названа верно, в пути нет выпусков и операций (их квитанции —
     у старой сессии). Событие history `pereklyuchenie` с основанием, как у aktivirovat. → новый токен."""
     import dispatcher as d
     s.check(novaya and novaya not in ('unassigned', staraya) and osnovanie and osnovanie.strip(), 'новая сессия и основание обязательны')
-    if srez:
-        import dozapis as dz
-        plokho = [f"журнал {r['istochnik']} ({r['bot']}) " + ('недоступен' if r['status'] == 'nedostupen' else f"отстаёт на {r['propuski']} слов")
-                  + f" (последний номер в базе {r['poslednij_baza']}, в источнике {r['poslednij_istochnik']})"
-                  for r in dz.sostoyanie_zhurnalov(db, srez) if r['status'] == 'nedostupen' or r['propuski']]
-        s.check(not plokho, 'передача роли: ' + '; '.join(plokho) + ' — сперва срез и дозапись')
+    s.check(srez, 'передача роли без среза журналов не делается: нужна папка последнего среза (srez.sh) — Astra P0-4')
     with s.tx(db) as c:
         t = s.token(c)
         s.check(c.execute('SELECT mode FROM project').fetchone() == ('active',), 'передача — только из active')
@@ -164,10 +162,47 @@ def peredat(db, staraya, novaya, osnovanie, prichina='owner', srez=None):
         n = c.execute("SELECT (SELECT count(*) FROM deliveries WHERE state IN ('inflight','unknown'))"
                       " + (SELECT count(*) FROM operations WHERE status IN ('inflight','unknown'))").fetchone()[0]
         s.check(not n, f'в пути выпусков/операций {n} — сперва квитанции старой сессии')
+        plokho, svodka = kontrol_peredachi(c, srez, svezhest_min)
+        s.check(not plokho, 'передача роли: ' + '; '.join(plokho) + ' — сперва срез и дозапись')
+        s.audit(c, 'ad2.peredacha_kontrol', novaya, staraya, srez=os.path.basename(os.path.abspath(srez)), zhurnaly=svodka)
         s.drain(c, t)
         nov = d.transfer(c, t, novaya, eligible=True, isolated=True, reason=prichina)
         s.audit(c, 'pereklyuchenie', novaya, osnovanie=osnovanie, prezhnyaya=staraya, token=nov)
         return nov
+
+
+def kontrol_peredachi(c, srez, svezhest_min=30):
+    """Проверка среза для передачи роли на соединении `c` (внутри транзакции передачи). → ([причины отказа], [состояние журналов])."""
+    import dozapis as dz
+    import time
+    why = []
+    zav, prichina = dz.srez_zaversheno(srez)
+    if not zav:
+        why.append(f'срез {os.path.basename(os.path.abspath(srez))} не завершён: {prichina}')
+    else:
+        vozrast = (time.time() - os.path.getmtime(os.path.join(srez, 'SHA256SUMS'))) / 60
+        if vozrast > svezhest_min:
+            why.append(f'срез снят {int(vozrast)} мин назад (> {svezhest_min}) — нужен свежий')
+    rows = dz.kontrol(c, srez)
+    for r in rows:
+        nazv = f"журнал {r['istochnik']} ({r['bot']}) "
+        if r['status'] == 'nedostupen':
+            why.append(nazv + 'недоступен' + f" (последний номер в базе {r['poslednij_baza']}, в источнике {r['poslednij_istochnik']})")
+        elif r['status'] == 'net_v_srese':
+            why.append(nazv + 'нет в срезе — принимающий бот без журнала')
+        else:
+            if r['status'] == 'pust' and r['v_baze']:
+                why.append(nazv + f"пуст, а в базе {r['v_baze']} слов — журнал обнулён?")
+            if r['propuski']:
+                why.append(nazv + f"отстаёт на {r['propuski']} слов (последний номер в базе {r['poslednij_baza']}, в источнике {r['poslednij_istochnik']})")
+            for k, tx in (('propuski_redakcij', 'потеряно правок'), ('lishnie_v_baze', 'лишних записей в базе'), ('dubli_v_baze', 'дублей в базе')):
+                if r[k]:
+                    why.append(nazv + f'{tx}: {r[k]}')
+            if not r['prefiks_ok']:
+                why.append(nazv + 'принятое начало файла изменилось (журнал переписан)')
+            if r['hvost_oborvan']:
+                why.append(nazv + 'последняя строка не дописана')
+    return why, rows
 
 
 def zamorozit(db, sessiya):

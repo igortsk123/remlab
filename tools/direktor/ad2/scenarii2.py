@@ -409,7 +409,10 @@ def e24(db):
         at = rep.den_repeticii(c)
         c.execute("INSERT INTO grants VALUES('g-e24','order','imitator','owner',?,unixepoch()+3600,0,9)", (tA[3],))
         staroe = s.issue(c, tA, 'e24/zapozdaloe', z, ver, 'g-e24', 'order', 'imitator', 'tovar-0', basis='стенд', forecast='-', due='-')
-    tB = pk.peredat(db, tA[2], 'stend-e24-novaya', 'стенд: смена роли')
+    import tempfile
+    import proverka
+    with tempfile.TemporaryDirectory(prefix='srez-stenda-') as papka:                   # передача роли без среза журналов не делается (Astra P0-4)
+        tB = pk.peredat(db, tA[2], 'stend-e24-novaya', 'стенд: смена роли', srez=proverka.srez_iz_bazy(db, papka))
 
     def zapozdaloe():
         with s.tx(db) as c:
