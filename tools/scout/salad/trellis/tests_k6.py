@@ -248,6 +248,10 @@ v_obraze = {(r, f, v) for x in kachaet for r, f, v in re.findall(r"\('([^']+)', 
 ok('Dockerfile кладёт РОВНО веса графа (k6_vesa) тех же ревизий, лишнего нет', v_obraze == set(W.k6_vesa()), sorted(v_obraze ^ set(W.k6_vesa())))
 proverka = df[df.index('ENV HF_HUB_OFFLINE=1'):]
 ok('после HF_HUB_OFFLINE=1 сверка всех 12 файлов офлайн', all(f in proverka for _, f, _ in W.k6_vesa()))
+flux = [x for x in kachaet if 'flux-2-klein-base-9b_int8_convrot' in x]
+ok('flux 8,79 ГиБ — своим слоем: ODIN_FAJL=<его имя>, в слое только он (рецепт 4.3)', len(flux) == 1 and flux[0].startswith('ODIN_FAJL=flux-2-klein-base-9b_int8_convrot.safetensors ')
+   and flux[0].count('.safetensors') == 2, flux)
+ok('ODIN_FAJL — только у flux', df.count('ODIN_FAJL=') == 1)
 ok('код узлов после весов (Р4)', df.index('ComfyUI-3DPrintNodes/archive') > df.rindex('hf_hub_download'))
 ok('в образе нет докачки на ноде (PIXTEX_K6_FETCH)', 'PIXTEX_K6_FETCH' not in df)
 
