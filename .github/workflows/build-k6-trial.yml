@@ -91,7 +91,7 @@ jobs:
           DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
           COMPRESSED=$(docker manifest inspect "$DIGEST" 2>/dev/null | python3 -c 'import json,sys; m=json.load(sys.stdin); print(sum(l["size"] for l in m.get("layers",[])))' || echo 0)
           GB=$(python3 -c "print(round($COMPRESSED/2**30,2))")
-          LIM=$(python3 -c "import json; print(json.load(open('tools/scout/rules/salad-image-recipe.json'))['max_compressed_gib'])")
+          LIM=$(python3 -c "import json; print(json.load(open('tools/scout/rules/salad-image-recipe.json'))['predely']['max_compressed_gib'])")   # предел — из рецепта (4.6, otvet-308)
           {
             echo "### Образ конвейера 6 (Pixal3D + Direct3D-V3 + UltraTex)"
             echo "- адрес: \`$IMAGE\`"
