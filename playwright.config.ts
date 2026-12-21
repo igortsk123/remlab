@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { TRIAL_BASE, TRIAL_DB, TRIAL_DORABOTKA_BASE, TRIAL_DORABOTKA_PORT, TRIAL_ETAZHI_BASE, TRIAL_ETAZHI_PORT, TRIAL_PORT, trialDorabotkaEnv, trialEtazhiEnv, trialServerEnv } from "./e2e/trial-env";
 
-const PORT = 3000;
+const PORT = Number(process.env.E2E_PORT) || 3000; // свой порт — когда 3000 занят другой сессией (локальный прогон `prepush --e2e`)
 const baseURL = `http://127.0.0.1:${PORT}`;
 
 export default defineConfig({
@@ -24,7 +24,7 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
     {
-      command: "REMLAB_FAKE_AI=1 pnpm start",
+      command: `REMLAB_FAKE_AI=1 pnpm start -p ${PORT}`,
       url: baseURL,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

@@ -56,6 +56,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -127,6 +128,13 @@ VITEST_TESTY = re.compile(r'^tests/unit/.+\.test\.ts$')
 TS_KOD = re.compile(r'\.(ts|tsx|mts|js|mjs|json)$')
 TS_IMPORT = re.compile(r'''["'](@/[^"'\s]+|\.{1,2}/[^"'\s]+)["']''')
 TS_RASSHIR = ('', '.ts', '.tsx', '.mts', '.js', '.mjs', '.json', '/index.ts', '/index.tsx', '/index.js')
+# e2e по желанию (`--e2e`, T-20261218-z85-vykladka, решение директора 18.12 ❓24: обязательным не делаем — сборка + база + очередь heavy-slot на десятки минут):
+# затронутые спеки Playwright на CI-подобной базе (docker pgvector pg17, свободные порты, CI=1: workers 1, retries 1). flat3d (~260 с) — только при правке своих файлов
+E2E_SPECY = re.compile(r'^e2e/(?:[^/]+/)*[^/]+\.spec\.ts$')
+E2E_KOD = re.compile(r'\.(ts|tsx|mts|js|mjs|json|html|css)$')
+E2E_TYAZHELYE = ('e2e/flat3d.spec.ts',)
+E2E_PG = 'mirror.gcr.io/pgvector/pgvector:pg17'
+E2E_TIMEOUT = 1800
 # обязательные проверки (ALWAYS и vitest страницы) не бросаем по общему потолку: под нагрузкой 120 с им мало, а ручной прогон их проходил (13.12, load ~30).
 # Из памяти их не берём: они читают весь репозиторий и файлы вне него, отпечаток по путям этого не видит
 ALWAYS_BUDGET = 900.0
@@ -330,10 +338,19 @@ def tolko_prompty(units: list, changed: list):
     return always + [dict(bu, cmd=cmd, paths=[PROMPTY_TEST], tests=[PROMPTY_TEST], pytest=dict(pt, tests=[PROMPTY_TEST]), why=['изменены только промпты'])]
 
 
-def ts_testy(changed: list, files: list, src, unique) -> dict:
-    """{vitest-тест: [изменённые файлы]}: тест изменён, называет файл или тянет его цепочкой импортов (граф — по строкам-путям «@/…» и «./…»)."""
-    izm = [f for f in changed if TS_KOD.search(f)]
-    tests = [t for t in files if VITEST_TESTY.match(t)]
+def marshrut_app(p: str):
+    """app/try/[id]/page.tsx → '/try'; app/page.tsx и не page/layout/route → None (корень не берём: тянул бы все спеки)."""
+    if not p.startswith('app/') or os.path.basename(p).split('.')[0] not in ('page', 'layout', 'route'):
+        return None
+    seg = [s for s in os.path.dirname(p)[4:].split('/') if s and not s.startswith(('(', '[', '_', '@'))]
+    return '/' + '/'.join(seg) if seg else None
+
+
+def ts_testy(changed: list, files: list, src, unique, testy=VITEST_TESTY, marshruty: bool = False, kod=TS_KOD) -> dict:
+    """{тест: [изменённые файлы]}: тест изменён, называет файл или тянет его цепочкой импортов (граф — по строкам-путям «@/…» и «./…»).
+    marshruty — ещё и тест, который ходит на адрес страницы/ручки app/…, до которой дотянулся изменённый файл (e2e: страница открывается по адресу, не импортом)."""
+    izm = [f for f in changed if kod.search(f)]
+    tests = [t for t in files if testy.match(t)]
     if not izm or not tests:
         return {}
     known = set(files)
@@ -365,6 +382,14 @@ def ts_testy(changed: list, files: list, src, unique) -> dict:
                     todo.append(p)
                     if p in tset:
                         out.setdefault(p, []).append(f)
+        if marshruty:
+            for p in seen:
+                m = marshrut_app(p)
+                if m:
+                    rx = re.compile(re.escape(m) + r'(?![\w-])')
+                    for t in tests:
+                        if rx.search(src(t)):
+                            out.setdefault(t, []).append(f)
     for t in tests:
         for f in izm:
             if f != t and mentions(t, src(t), f, unique(f)):
@@ -903,6 +928,105 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
     return 1 if fails or notrun else 0
 
 
+def e2e_specy(changed: list, files: list, src, unique) -> dict:
+    """{спек Playwright: [изменённые файлы]}: спек изменён, называет файл, тянет его цепочкой импортов или ходит на адрес страницы app/…, до которой файл дотянулся.
+    Тяжёлый спек (flat3d) — только если изменён он сам или файл с «flat3d» в пути."""
+    out = ts_testy(changed, files, src, unique, testy=E2E_SPECY, marshruty=True, kod=E2E_KOD)
+    for t in E2E_TYAZHELYE:
+        if t in out:
+            svoi = [f for f in out[t] if f == t or 'flat3d' in f]
+            if svoi:
+                out[t] = svoi
+            else:
+                del out[t]
+    return out
+
+
+def e2e_vybor(root: str, changed: list) -> dict:
+    files = _repo_files(root)
+    cnt = {}
+    for x in files:
+        b = os.path.basename(x)
+        cnt[b] = cnt.get(b, 0) + 1
+    cache = {}
+
+    def src(p):
+        if p not in cache:
+            try:
+                with open(os.path.join(root, p), encoding='utf-8', errors='replace') as fh:
+                    cache[p] = fh.read(2_000_000)
+            except OSError:
+                cache[p] = ''
+        return cache[p]
+
+    return e2e_specy(changed, files, src, lambda f: cnt.get(os.path.basename(f), 0) == 1)
+
+
+def svobodnyj_port() -> int:
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+def e2e_env(db_port: int, ports: list) -> dict:
+    """Окружение как в job e2e CI (CI=1, TEST_DATABASE_URL), но порты свои: 3000–3003 заняты чужими сессиями."""
+    return {'CI': '1', 'TEST_DATABASE_URL': 'postgres://remlab:test@127.0.0.1:%d/remlab' % db_port, 'E2E_PORT': str(ports[0]), 'TRIAL_E2E_PORT': str(ports[1]),
+            'TRIAL_ETAZHI_E2E_PORT': str(ports[2]), 'TRIAL_DORABOTKA_E2E_PORT': str(ports[3])}
+
+
+def e2e_shell(specy: list) -> str:
+    return 'pnpm build && pnpm exec playwright test ' + ' '.join(shlex.quote(s) for s in sorted(specy))
+
+
+def e2e_run(root: str, specy: list, out=sys.stdout) -> int:
+    """Временная база (docker) → схема db/init → pnpm build → playwright по выбранным спекам → база гасится всегда. 0 — зелёно."""
+    if not shutil.which('docker') or not os.path.isdir(os.path.join(root, 'node_modules')):
+        print('FAIL e2e НЕ ЗАПУЩЕНА: нужны docker и node_modules в копии', file=out)
+        return 1
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))      # heavy-slot по потолку снимает группу: база не должна остаться
+    name = 'prepush-e2e-%d' % os.getpid()
+    db_port = svobodnyj_port()
+    ports = [svobodnyj_port() for _ in range(4)]
+    t0 = time.time()
+    try:
+        r = subprocess.run(['docker', 'run', '--rm', '-d', '--name', name, '-p', '127.0.0.1:%d:5432' % db_port, '-e', 'POSTGRES_USER=remlab', '-e', 'POSTGRES_PASSWORD=test',
+                            '-e', 'POSTGRES_DB=remlab', E2E_PG], capture_output=True, text=True, timeout=300)
+        if r.returncode:
+            print('FAIL e2e: база не поднялась: ' + (r.stderr or '').strip()[-200:], file=out)
+            return 1
+        # по TCP (не сокету): во время первого запуска образ держит временный сервер только на сокете, настоящий слушает порт
+        psql = ['docker', 'exec', '-i', name, 'psql', '-h', '127.0.0.1', '-U', 'remlab', '-d', 'remlab', '-q', '-v', 'ON_ERROR_STOP=1']
+        if not any(subprocess.run(psql + ['-tc', 'select 1'], capture_output=True, env=dict(os.environ, PGPASSWORD='test')).returncode == 0 or time.sleep(1) for _ in range(90)):
+            print('FAIL e2e: база не ответила за 90 с', file=out)
+            return 1
+        env = dict(strip_git_env(os.environ), **e2e_env(db_port, ports), PGPASSWORD='test', PSQL_CMD=' '.join(shlex.quote(x) for x in psql))
+        a = subprocess.run(['bash', 'tools/apply-db-init.sh'], cwd=root, env=env, capture_output=True, text=True, timeout=300)
+        if a.returncode:
+            print('FAIL e2e: схема db/init не накатилась: ' + ((a.stdout or '') + (a.stderr or '')).strip()[-300:], file=out)
+            return 1
+        p = subprocess.run(['bash', '-c', e2e_shell(specy)], cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=E2E_TIMEOUT)
+        ok = p.returncode == 0
+        print(f"{'ok  ' if ok else 'FAIL'} {time.time() - t0:5.1f} с  e2e: {' '.join(sorted(specy))[:120]}", file=out)
+        if not ok:
+            print('     ' + '\n     '.join(((p.stdout or '') + (p.stderr or '')).strip().splitlines()[-30:]), file=out)
+        return 0 if ok else 1
+    except subprocess.TimeoutExpired:
+        print('FAIL e2e: не уложилась в потолок', file=out)
+        return 1
+    finally:
+        subprocess.run(['docker', 'stop', name], capture_output=True)
+
+
+def e2e_cherez_ochered(root: str, specy: list, out=sys.stdout) -> int:
+    """Тяжёлое — через heavy-slot (очередь по памяти); нет heavy_slot.py в копии — напрямую."""
+    hs = os.path.join(root, 'tools', 'ops', 'heavy_slot.py')
+    if not os.path.isfile(hs):
+        return e2e_run(root, specy, out)
+    cmd = [sys.executable, hs, 'prepush-e2e', '--min-gb', '3', '--short', '--timeout', str(E2E_TIMEOUT + 300), '--', sys.executable, os.path.abspath(__file__),
+           '--e2e-run', '--root', root, '--files'] + sorted(specy)
+    return subprocess.run(cmd, cwd=root, stdin=subprocess.DEVNULL).returncode
+
+
 def hook_stdin(stdin) -> bool:
     """Читать ли stdin как протокол pre-push: git отдаёт его пайпом; файл (`< f`) и подставной поток селфтеста — тоже.
     tty, сокет (запуск из Bash агента), /dev/null-устройство — не git: не читать (13.11 T-121/3: `prepush_check.py` из
@@ -1017,6 +1141,11 @@ ci.yml, не руками), и гоняет их до пуша. Всегда и 
   --no-memory        не пропускать проверки, зелёные с прошлого раза при тех же файлах (то же PREPUSH_NO_MEMORY=1); обязательные не пропускаются в любом случае
   --root ПАПКА       корень копии репозитория (по умолчанию — корень git текущей папки)
   --with-db          разрешить живую базу (только для разбора; в хуке перед пушем не использовать; то же PREPUSH_WITH_DB=1)
+  --e2e              ПО ЖЕЛАНИЮ (в хуке не включается; Z85, решение директора 18.12): после зелёных быстрых проверок — затронутые e2e-спеки Playwright: спек изменён,
+                     называет файл, тянет его импортами или ходит на адрес страницы app/…, до которой файл дотянулся (flat3d — только при правке своих файлов). Временная база
+                     (docker pgvector pg17) + схема db/init + `pnpm build` + `playwright test <спеки>` как в CI (CI=1), свободные порты (E2E_PORT, TRIAL_*_E2E_PORT), через
+                     heavy-slot (очередь по памяти, ≥ 3 ГБ; потолок 1800 с); база гасится всегда. Нужны docker и node_modules. Время: сборка ~80 с + спеки + ожидание очереди
+  --e2e-spec a b     вместе с --e2e: гнать эти спеки, не выбирать по изменённому
   --stdin-refs       читать протокол pre-push из stdin при ручном запуске
   --selftest         самопроверка этого скрипта на подставном репозитории (её запускает CI)
   --help, -h         эта справка
@@ -1035,6 +1164,8 @@ def main(argv: list) -> int:
     if '--selftest' in argv:
         return _selftest()
     root = argv[argv.index('--root') + 1] if '--root' in argv else here_root()
+    if '--e2e-run' in argv:      # внутренний: сам прогон e2e, его запускает heavy-slot (см. e2e_cherez_ochered)
+        return e2e_run(root, changed_files(root, argv, None))
     budget = float(argv[argv.index('--budget') + 1]) if '--budget' in argv else 120.0
     jobs = int(argv[argv.index('--jobs') + 1]) if '--jobs' in argv else 4
     memory = '--no-memory' not in argv and os.environ.get('PREPUSH_NO_MEMORY') != '1'
@@ -1051,9 +1182,21 @@ def main(argv: list) -> int:
         return 0
     sel = split_pytest(select(ci_units(os.path.join(root, '.github', 'workflows', 'ci.yml'), root), changed, root), jobs * 2, xdist=xdist_potokov(_python()))
     print(f'prepush: файлов {len(changed)}, проверок CI по ним {len(sel)}')
+    e2e = {}
+    if '--e2e' in argv:      # по желанию: затронутые спеки Playwright (обязательным не делаем, решение директора 18.12)
+        if '--e2e-spec' in argv:
+            i = argv.index('--e2e-spec') + 1
+            while i < len(argv) and not argv[i].startswith('--'):
+                e2e[argv[i]] = ['(указан вручную)']
+                i += 1
+        else:
+            e2e = e2e_vybor(root, changed)
+        print(f"prepush: --e2e — спеков Playwright {len(e2e)}" + ('' if e2e else ' (изменённое их не касается)'))
     if '--dry' in argv:
         for u in sel:
             print(f"  {u['job']}: {u['cmd'].splitlines()[0][:120]}  ← {', '.join(u['why'])[:80]}")
+        for t, w in sorted(e2e.items()):
+            print(f"  e2e: {t}  ← {', '.join(w)[:80]}")
         return 0
     sys.path.insert(0, os.path.join(HERE, '..', 'scout'))
     import remlab_tmp
@@ -1061,7 +1204,12 @@ def main(argv: list) -> int:
     print('prepush: без живой базы (docker подменён, как в CI)' if nodb else 'prepush: --with-db — ЖИВАЯ БАЗА ДОСТУПНА (не как в CI)')
     with remlab_tmp.tmpdir('prepush-') as rt:
         nomnt = '--with-mnt' not in argv and os.environ.get('PREPUSH_WITH_MNT') != '1'
-        return run_units(sel, root, budget, rt, nodb=nodb, jobs=jobs, state_path=default_state_path(), memory=memory, salt=git_salt(root), nomnt=nomnt)
+        rc = run_units(sel, root, budget, rt, nodb=nodb, jobs=jobs, state_path=default_state_path(), memory=memory, salt=git_salt(root), nomnt=nomnt)
+    if e2e and rc == 0:      # быстрые упали — тяжёлый e2e не гоняем
+        rc = e2e_cherez_ochered(root, sorted(e2e))
+    elif e2e:
+        print('prepush: e2e не запущен — сперва почини упавшие проверки')
+    return rc
 
 
 def _selftest() -> int:
@@ -1201,7 +1349,7 @@ jobs:
     check(s == [both_pl], 'conftest + изменённый тест — тесты каталога один раз', s)
     # (в) --help: код 0 и непустая справка с разделами; не запускает проверки и не лезёт в git/stdin
     hp = subprocess.run([sys.executable, os.path.abspath(__file__), '--help'], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, cwd=root)
-    check(hp.returncode == 0 and hp.stdout.strip() and all(w in hp.stdout for w in ('ЧТО ДЕЛАЕТ', 'КЛЮЧИ', 'КОД ВЫХОДА', '--files', '--dry', '--budget', '--selftest')),
+    check(hp.returncode == 0 and hp.stdout.strip() and all(w in hp.stdout for w in ('ЧТО ДЕЛАЕТ', 'КЛЮЧИ', 'КОД ВЫХОДА', '--files', '--dry', '--budget', '--selftest', '--e2e', '--e2e-spec')),
           '--help: код 0, непустая справка (что проверяет, ключи, коды выхода)', (hp.returncode, hp.stdout[:80], hp.stderr[-200:]))
     check(subprocess.run([sys.executable, os.path.abspath(__file__), '-h'], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, cwd=root).returncode == 0,
           '-h — то же')
@@ -1297,6 +1445,21 @@ jobs:
     check(sorted(ts_testy(['data/r.json'], tfiles, lambda p: tsrc.get(p, ''), lambda f: True)) == ['tests/unit/t_r.test.ts'], 'тест, читающий файл по пути, берётся по упоминанию', None)
     check(sorted(ts_testy(['tests/unit/t_n.test.ts'], tfiles, lambda p: tsrc.get(p, ''), lambda f: True)) == ['tests/unit/t_n.test.ts'], 'изменённый тест берётся сам', None)
     check(ts_testy(['README.md', 'tools/x.py'], tfiles, lambda p: tsrc.get(p, ''), lambda f: True) == {}, '(−) не TS/JS/JSON — vitest не нужен', None)
+    efiles = ['e2e/a.spec.ts', 'e2e/b.spec.ts', 'e2e/c.spec.ts', 'e2e/flat3d.spec.ts', 'e2e/helper.ts', 'app/try/page.tsx', 'components/Card.tsx', 'demo/index.html', 'lib/z.ts']
+    esrc = {'e2e/a.spec.ts': 'import { h } from "./helper";', 'e2e/b.spec.ts': 'await page.goto(`${BASE}/try`);', 'e2e/c.spec.ts': 'readFileSync("demo/index.html")',
+            'e2e/flat3d.spec.ts': 'await page.goto("/try");', 'e2e/helper.ts': 'export const h = 1;', 'app/try/page.tsx': 'import { Card } from "@/components/Card";',
+            'components/Card.tsx': 'export const Card = 1;', 'demo/index.html': '<html>', 'lib/z.ts': 'export {}'}
+    es = lambda ch: e2e_specy(ch, efiles, lambda p: esrc.get(p, ''), lambda f: True)
+    check(sorted(es(['e2e/helper.ts'])) == ['e2e/a.spec.ts'], 'e2e: спек берётся по цепочке импортов (helper ← a.spec)', es(['e2e/helper.ts']))
+    check(sorted(es(['components/Card.tsx'])) == ['e2e/b.spec.ts'], 'e2e: правка компонента → страница app/try → спек, который ходит на /try (flat3d не берётся без своих файлов)', es(['components/Card.tsx']))
+    check(sorted(es(['demo/index.html'])) == ['e2e/c.spec.ts'], 'e2e: спек, читающий .html по пути, берётся по упоминанию', es(['demo/index.html']))
+    check(sorted(es(['e2e/flat3d.spec.ts'])) == ['e2e/flat3d.spec.ts'], 'e2e: flat3d берётся, когда изменён сам', es(['e2e/flat3d.spec.ts']))
+    check(es(['lib/z.ts']) == {} and es(['tools/x.py', 'README.md']) == {}, '(−) e2e: файл, до которого спеки не дотягиваются, и не-веб-файлы спеков не берут', None)
+    check([marshrut_app(p) for p in ('app/try/[id]/page.tsx', 'app/(g)/shop/layout.tsx', 'app/api/x/route.ts', 'app/page.tsx', 'app/try/util.ts', 'lib/a.ts')] == ['/try', '/shop', '/api/x', None, None, None],
+          'e2e: маршрут страницы из пути app/ (динамические и групповые сегменты не в счёт; корень не берётся)', None)
+    pe = e2e_env(55001, [4000, 4001, 4002, 4003])
+    check(pe['CI'] == '1' and pe['E2E_PORT'] == '4000' and pe['TRIAL_DORABOTKA_E2E_PORT'] == '4003' and pe['TEST_DATABASE_URL'].endswith(':55001/remlab'), 'e2e: окружение как в CI, порты свои', pe)
+    check(e2e_shell(['e2e/b.spec.ts', "e2e/a b.spec.ts"]) == "pnpm build && pnpm exec playwright test 'e2e/a b.spec.ts' e2e/b.spec.ts" and svobodnyj_port() > 0, 'e2e: команда — сборка и playwright по спекам (с экранированием)', e2e_shell(['e2e/b.spec.ts']))
     su2 = select(real, ['tools/ops/tests/test_sroki.py'], ROOT_DEFAULT)
     check(sum('test_sroki.py' in u['cmd'] for u in su2) == 1, '(−) test_sroki, уже взятый по изменению, второй раз не добавляется', [u['cmd'] for u in su2][:6])
     s = [u['cmd'] for u in select(real, ['README.md'], ROOT_DEFAULT)]
@@ -1658,6 +1821,9 @@ jobs:
         r = zapusk('--dry')
         got = metki_konflikta(mr, [])
         check(got == [] and r.returncode == 0, '(−) метки: заголовок «## a» и пробел в конце — проход', (got, r.returncode, r.stdout))
+        r = zapusk('--dry', '--e2e', '--e2e-spec', 'e2e/x.spec.ts')
+        check(r.returncode == 0 and '  e2e: e2e/x.spec.ts' in r.stdout, '--e2e --e2e-spec --dry: указанный спек показан, ничего не запущено (Z85)', (r.returncode, r.stdout, r.stderr))
+        check('e2e' not in zapusk('--dry').stdout, '(−) без --e2e e2e не выбирается и не показывается (по желанию, не обязательно)', None)
         c2 = kommit('||||||| base\n')
         r = zapusk()
         check(r.returncode == 1 and 'a.md:4' in r.stdout and 'МЕТКИ КОНФЛИКТА' in r.stdout, '(+) метки: добавленная «||||||| base» — отказ с путём и строкой', (r.returncode, r.stdout, r.stderr))
