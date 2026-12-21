@@ -1,7 +1,7 @@
 """Шаг `forma` с ОБЩЕЙ постановкой (`postanovka.py`, a1): модель есть всегда, приговор — пометкой (владелец 12.12 TG 5646, конвейер 2, T-20261212-12).
 
 Покрашенная сырая сетка → постановка (низ, поворот, перёд по фото, мерки, опоры) → размер по карточке → `glb_forma`. Брак и «не проверено» товар не останавливают:
-файл пишется при любом исходе, статус `proshla` только у годной без замечаний; иначе `ne_proshla` с причиной, начинающейся с «брак», «решает глаз» или «не проверено»
+файл пишется при любом исходе, статус `proshla` только у годной без замечаний; иначе `ne_proshla` с причиной, начинающейся с «замечание» (твёрдый код; бракует только человек), «решает глаз» или «не проверено»
 (договор запрещает файл при `ne_provereno`). Порядок шагов с таким правилом — `shagi-k2.json` (`ostanovka_posle_otkaza: false`). Деньги 0.
 """
 import json
@@ -30,6 +30,9 @@ def masshtaby(gabarit_m, card_sm) -> list:
     return [x or sr for x in s]
 
 
+ZAMECHANIE = 'замечание: '        # твёрдый код постановки — пометка, не приговор: бракует только человек, код слово «брак» не пишет (директор 21.12 11:45, Z99)
+
+
 def prigovor(h: dict) -> tuple[str, str]:
     """Итог постановки → (полоса, причина для паспорта). Брак — только твёрдые коды: деление `postanovka.razdelit`, то же, что у конвейера 1 (совет 312, путь В).
     `status == 'brak'` постановка ставит при ЛЮБОЙ причине, и без деления перекос или пропорции выходили браком (11 из 33 «браков» партии к2 13.12)."""
@@ -37,7 +40,7 @@ def prigovor(h: dict) -> tuple[str, str]:
     somn = [f'{p["kod"]}: {p["tekst"]}' for p in somn]
     hvost = ' · решает глаз: ' + '; '.join(somn) if somn else ''
     if tverd:
-        return 'brak', 'брак: ' + '; '.join(f'{p["kod"]}: {p["tekst"]}' for p in tverd) + hvost
+        return 'brak', ZAMECHANIE + '; '.join(f'{p["kod"]}: {p["tekst"]}' for p in tverd) + hvost
     if h.get('ne_provereno'):
         return 'ne_provereno', 'не проверено: ' + '; '.join(h['ne_provereno']) + hvost
     glaz = somn + [str(x[1] if isinstance(x, (list, tuple)) else x) for x in h.get('glazom') or []]

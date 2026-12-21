@@ -500,7 +500,7 @@ def test_fajl_statusov_chitaetsya_stranicej_i_budit_storozha(tmp_path):
 def test_nastrojka_v_repozitorii_chitaetsya():
     with open(SK.NASTROJKA, encoding='utf-8') as f:
         n = json.load(f)
-    assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4', 'k5', 'k51'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
+    assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4', 'k5', 'k51', 'k6'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
 
 
 def test_k3_chitaet_papku_peredelki_formy():

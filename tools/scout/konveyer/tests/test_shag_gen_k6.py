@@ -71,4 +71,4 @@ def test_fajl_shagov_k6():
 def test_reestr_k6():
     d = json.load(open(os.path.join(KONV, 'konvejery.json'), encoding='utf-8'))
     k6 = [x for x in d['konvejery'] if x['klyuch'] == 'k6']
-    assert len(k6) == 1 and k6[0]['dorogi'] == ['odno'] and k6[0]['progony'] == ['~/remlab-logs/konveyer-75/k6*']
+    assert len(k6) == 1 and k6[0]['dorogi'] == ['odno'] and k6[0]['progony'] == ['~/remlab-logs/konveyer-75/k6*', '~/remlab-logs/konveyer-75/kodom']

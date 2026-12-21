@@ -493,6 +493,7 @@ def test_predel_peredelok_na_tovar_po_vsem_konvejeram(tmp_path, monkeypatch):
 def test_kod_posle_slova_brak_uznayotsya(kod):
     """14.12: шаг постановки пишет «брак: <код>: …» — такие отказы молча уходили в «причина вне словаря» и не переделывались."""
     assert V.klassificirovat('forma', f'брак: {kod}: форма: проверка не пройдена', {}) == kod
+    assert V.klassificirovat('forma', f'замечание: {kod}: форма: проверка не пройдена', {}) == kod      # Z99 21.12: постановка пишет «замечание:»
 
 
 @pytest.mark.parametrize('put,dop,probnaya', [('k5-proba1', None, True), ('kodom-proba/progon2', None, True), ('k5-s1', {'proba': True}, True), ('k5-s1', {}, False)])
