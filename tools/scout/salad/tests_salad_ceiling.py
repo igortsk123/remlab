@@ -364,6 +364,17 @@ ok('salad_ceiling.py" --admit' in sh and sh.index('salad_ceiling.py" --admit') <
 # сторож: каждый скрипт с POST …/start идёт через ворота (salad_ceiling / api_retry), кроме самих ворот и тестов
 starters = subprocess.run(['git', 'grep', '-l', '-E', r"[}\w$]/start['\"`]|/start\" *\|\||\$g/start", '--', 'tools'], cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.split()
 starters = [c for c in starters if '/tests_' not in c and '/test_' not in c and not c.endswith(('kit_driver.py', 'salad_ceiling.py'))]
+
+
+def tolko_docker(text: str) -> bool:
+    """POST /containers/{id}/start в сокет Docker (локальный контейнер, проба старта к6 на Actions) — не Salad: файл говорит с docker.sock и ни слова про API Salad."""
+    return 'docker.sock' in text and not any(m in text for m in ('api.salad.com', 'migrate_groups', 'SALAD_API_KEY', 'kit_driver', 'salad_ceiling'))
+
+
+ok(tolko_docker("S='/var/run/docker.sock'; api('POST', f'/containers/{cid}/start')") and not tolko_docker("import migrate_groups as MG  # docker.sock\nMG.api(f'/{g}/start', 'POST')"),
+   'сторож /start: только сокет Docker — не Salad; файл с API Salad остаётся под сторожем, даже если упоминает docker.sock')
+starters = [c for c in starters if not tolko_docker(open(os.path.join(root, c), encoding='utf-8').read())]
+ok(len(starters) >= 3, f'сторож /start видит скрипты Salad (не пустой список): {len(starters)}')
 bare = [c for c in starters if not any(k in open(os.path.join(root, c), encoding='utf-8').read() for k in ('salad_ceiling', 'SC.admit', 'api_retry'))]
 ok(not bare, f'каждый скрипт с POST …/start идёт через ворота; мимо: {bare}')
 

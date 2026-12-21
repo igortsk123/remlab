@@ -54,9 +54,20 @@ def tracked_py(root: str) -> list[str]:
         return res
 
 
+def bez_kommentariev(text: str) -> str:
+    """Текст Python без комментариев (`#…` по токенам, строки не трогаем); не разбирается — как есть (сторож строже, не мягче)."""
+    import io
+    import tokenize
+    try:
+        toks = [t for t in tokenize.generate_tokens(io.StringIO(text).readline) if t.type != tokenize.COMMENT]
+        return tokenize.untokenize(toks)
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return text
+
+
 def check_text(text: str) -> tuple[bool, list[str]]:
     """→ (создаёт ли группу, чего из набора нет)."""
-    if not CREATES.search(text):
+    if not CREATES.search(bez_kommentariev(text)):        # «api_retry (…)» в комментарии — не создание группы (к6 21.12: ложная находка на migrate_groups.py)
         return False, []
     return True, [k for k, rx in SET.items() if not re.search(rx, text)]
 
@@ -101,6 +112,9 @@ def selftest() -> int:
     ok('create без набора — все семь недостающих', check_text('create_and_start(a)')[1] == list(SET))
     ok("api_retry POST без набора — создаёт группу", check_text("KD.api_retry(MG, '', 'POST', b, n)")[0] is True)
     ok('нет create — не драйвер', check_text('def f(): pass') == (False, []))
+    ok('api_retry только в комментарии — не создание', check_text("x = 1   # мимо kit_driver.api_retry (recreate_group)\n") == (False, []))
+    ok('api_retry в коде рядом с комментарием — создание', check_text("KD.api_retry(MG, '', 'POST', b, n)  # создать\n")[0] is True)
+    ok('неразбираемый текст — проверка как раньше (строже)', check_text("create_and_start(a\n")[0] is True)
     ok('нет только JobStall — назван', check_text(full.replace('JobStall()', ''))[1] == ['JobStall'])
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, 'tools', 'x'))
