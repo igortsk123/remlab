@@ -4,6 +4,9 @@
 идемпотентно, перед записью — копия `server.ts.bak-zhurnal-<время>`; запускать при каждом старте ведущего (после `tg-patch-limit`), после обновления плагина патч встаёт сам.
 Действует после перезапуска сервера плагина (перезапуск вкладки `tg-*` или `/mcp reconnect plugin:telegram:telegram`).
 
+С 21.12 (аудит 17, Astra В1) строка журнала несёт ещё `dlina` и `sha` — длину и отпечаток ПОЛНОГО нормализованного текста: правка сообщения после 80-го символа
+больше не неотличима от повтора. Старый кусок (без `zhSha`) заменяется на новый при следующем запуске патча (выкладка на машинах — вне этого коммита).
+
 ДОБАВЛЯЕТ (два куска, каждый — между маркерами `// >>> zhurnal-vladeltsa …` и `// <<< zhurnal-vladeltsa`):
   1. В `handleInbound` (после перехвата ответов на разрешения, до «typing»): каждое входящее сообщение допущенного отправителя → строка `{"t":"msg","bot":<имя папки состояния>,…}` в
      `~/.local/state/remlab/owner-journal/journal.jsonl` (один файл на машину; формат и команды — `tools/ops/zhurnal_vladeltsa.py`). Модель не участвует. Сбой записи приём не останавливает.
@@ -44,11 +47,14 @@ BLOCK_MSG = f"""  {OPEN} (T-20261127-175/4): журнал сообщений в�
     const zhCfg = JSON.parse(readFileSync(join(homedir(), '.config/zhurnal-vladeltsa', zhBot + '.json'), 'utf8'))
     if (msgId != null && zhCfg.owner && String(from.id) === String(zhCfg.owner)) {{
       const zhTip = attachment?.kind ?? (downloadImage ? 'photo' : 'text')
-      const zhNachalo = text.replace(/\\s+/g, ' ').trim().slice(0, 80)
+      const zhPolny = text.replace(/\\s+/g, ' ').trim()
+      const zhNachalo = zhPolny.slice(0, 80)
+      // аудит 17 (Astra В1): отпечаток ПОЛНОГО текста — иначе правка после 80-го символа неотличима от повтора (53-битный cyrb53, без зависимостей)
+      const zhSha = ((q: string) => {{ let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < q.length; i++) {{ const ch = q.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677) }}; h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909); return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16) }})(zhPolny)
       const zhTs = new Date((ctx.message?.date ?? 0) * 1000).toISOString()
       const zhDir = join(homedir(), '.local/state/remlab/owner-journal')
       mkdirSync(zhDir, {{ recursive: true }})
-      writeFileSync(join(zhDir, 'journal.jsonl'), JSON.stringify({{ t: 'msg', bot: zhBot, id: msgId, ts: zhTs, chat: chat_id, user: from.username ?? String(from.id), tip: zhTip, nachalo: zhNachalo }}) + '\\n', {{ flag: 'a' }})
+      writeFileSync(join(zhDir, 'journal.jsonl'), JSON.stringify({{ t: 'msg', bot: zhBot, id: msgId, ts: zhTs, chat: chat_id, user: from.username ?? String(from.id), tip: zhTip, nachalo: zhNachalo, dlina: zhPolny.length, sha: zhSha }}) + '\\n', {{ flag: 'a' }})
     }}
   }} catch {{}}
   {CLOSE}
@@ -85,6 +91,11 @@ BLOCK_RE = re.compile(r'[ ]*' + re.escape(OPEN) + r'.*?' + re.escape(CLOSE) + r'
 def patch_text(s: str) -> tuple[str, list[str]]:
     """Возвращает (новый текст, что сделано). Падает ValueError, если нужного якоря нет."""
     done: list[str] = []
+    for m in BLOCK_RE.finditer(s):                                  # старый кусок записи (без отпечатка полного текста) → новый
+        if 'owner-journal' in m.group(0) and 'zhSha' not in m.group(0):
+            s = s[:m.start()] + BLOCK_MSG + s[m.end():]
+            done.append('отпечаток полного текста в журнале (sha, dlina)')
+            break
     if 'owner-journal' not in s:
         if s.count(ANCHOR_MSG) != 1:
             raise ValueError('якорь записи (Typing indicator в handleInbound) не найден или не один — плагин изменился, патч вручную')
