@@ -10,6 +10,7 @@
 # Каждая отправка — строка в alert-sent.log (успех) или refresh-alert.log (провал/нет конфига).
 #   bash alert.sh "текст сообщения"
 #   ALERT_DRY=1 bash alert.sh "…"   # сухо: текст — в stdout, без TG и без записи в журналы (тесты)
+#   ALERT_TO=director bash alert.sh "…"  # внутреннее: не в TG, а строкой в ~/.local/state/remlab/trevogi-direktora.log (Z102); то же — по alert-routes.txt
 # ПУСТОЙ ТЕКСТ — ГРОМКО (04.11): с 18.10 ночная сводка приходила как «алерт без текста», и это никого не насторожило
 # 18 раз подряд (T-20261104-11). Пустой/пробельный текст = поломка у вызывающего, так и пишем.
 # ПОВТОР (05.11, урок 551, план ops-alert-retry): связь DEV → api.telegram.org рвётся на части запросов (таймаут/сброс),
@@ -23,6 +24,28 @@ MSG="${1:-}"
 [ -z "${MSG//[[:space:]]/}" ] && MSG="remlab: ПУСТОЙ АЛЕРТ — вызывающий скрипт не собрал текст (ночная сводка? проверь tools/scout/refresh.log на DEV)"
 STAMP="$(date '+%F %T')"
 if [ "${ALERT_DRY:-0}" = "1" ]; then echo "[сухо] $MSG"; exit 0; fi
+
+# АДРЕСАТ (Z102, владелец TG 3856/3857: «убери или сделай читаемым»). Служебный бот — владельцу, а не нашим внутренностям
+# (CI, диск рабочей машины, перевыпуск туров, правила, окна и пульс мешей). Сообщение, чей текст подходит под строку
+# `director` из alert-routes.txt (или `ALERT_TO=director` у вызывающего), в Telegram НЕ идёт: дописывается строкой в журнал
+# директора (его читает обход). Код 0 — строка в журнале; журнал не пишется — сообщение идёт в Telegram как раньше (не терять).
+DIR_LOG="${ALERT_DIRECTOR_LOG:-${HOME:-/nonexistent}/.local/state/remlab/trevogi-direktora.log}"
+ROUTES="${ALERT_ROUTES:-$PWD/alert-routes.txt}"
+to_director=0
+[ "${ALERT_TO:-}" = "director" ] && to_director=1
+if [ "$to_director" = 0 ] && [ -f "$ROUTES" ]; then
+  while IFS=$'\t' read -r who rx _; do
+    [ "$who" = "director" ] && [ -n "$rx" ] && [[ "$MSG" =~ $rx ]] && { to_director=1; break; }
+  done < "$ROUTES"
+fi
+if [ "$to_director" = 1 ]; then
+  mkdir -p "$(dirname "$DIR_LOG")" 2>/dev/null
+  if printf '%s\n' "$(date -u '+%Y-%m-%dT%H:%MZ') сторож · ${MSG//$'\n'/ / }" >> "$DIR_LOG" 2>/dev/null; then
+    echo "[$STAMP] DIR ok: $MSG" >> alert-sent.log
+    exit 0
+  fi
+  echo "[$STAMP] журнал директора не пишется ($DIR_LOG) — шлю в TG: $MSG" >> refresh-alert.log
+fi
 TRIES="${ALERT_TRIES:-3}"
 read -r -a PAUSES <<< "${ALERT_PAUSES:-15 45}"
 MAX_CHARS=4000

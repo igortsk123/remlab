@@ -54,6 +54,8 @@ cd "$HERE" || exit 0
 BEFORE="$("$PY" -c "import sink_health,json;r=sink_health.check();print(json.dumps({'ok':r['ok'],'dir':r['dir_gb'],'tight':bool(r['tight'])}))" 2>/dev/null)"
 case "$BEFORE" in
   *'"ok": true'*|*'"ok":true'*)
+    # зелёный — прежняя тревога закрыта (Z102: состояние «красный с …» сбрасывается)
+    "$PY" -c "import sink_health;sink_health.keeper_alert({'ok':True})" >/dev/null 2>&1 || true
     # Зелёный приёмник — чистим только когда уже тесно: держим кэш «уже сделано»,
     # он экономит GPU на повторах. Порог — тот же, при котором purge снимает срок хранения.
     case "$BEFORE" in *'"tight": true'*) ;; *) exit 0 ;; esac
@@ -93,14 +95,15 @@ run "чистка приёмника"  900 "$PY" "$HERE/receiver_purge.py" --app
 # С 07.12 (владелец TG 4086: вывод Hunyuan не удаляется) — только ПОКАЗ, без --apply.
 run "показ болванок"    900 "$PY" "$HERE/prune_shapes.py"
 
-AFTER="$("$PY" -c "import sink_health,json;r=sink_health.check();print(json.dumps({'ok':r['ok'],'dir':r['dir_gb'],'tight':bool(r['tight'])}))" 2>/dev/null)"
+AFTER="$("$PY" -c "import sink_health,json;r=sink_health.check();print(json.dumps({'ok':r['ok'],'dir':r['dir_gb'],'tight':bool(r['tight']),'why':r.get('why','')}))" 2>/dev/null)"
 say "финиш (приёмник: ${AFTER:-неизвестно}, сбоев шагов: $FAIL)"
 
 # Тревога — только когда после уборки приёмник ВСЁ ЕЩЁ красный: это значит, что автоматика
 # исчерпала свои средства и дальше нужен человек. Недоставка тревоги не должна валить скрипт.
+# Z102: НЕ на каждом тике (было ≈ 68 сообщений в сутки) — одно при переходе в красное и одно напоминание раз в сутки,
+# простыми словами (`sink_health.keeper_alert`); зелёный состояние сбрасывает. Не измерили (AFTER пуст) — состояние не трогаем.
 case "$AFTER" in
-  *'"ok": false'*|*'"ok":false'*)
-    bash "$HERE/../alert.sh" "Меши: приёмник красный ПОСЛЕ уборки сторожем ($AFTER). Конвейера нет, сам себя не вылечит — нужен разбор." || true
-    ;;
+  '') ;;
+  *) "$PY" -c "import sys,json,sink_health;sink_health.keeper_alert(json.loads(sys.argv[1]))" "$AFTER" >/dev/null 2>&1 || true ;;
 esac
 exit 0

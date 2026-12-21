@@ -10,16 +10,20 @@
 # поднимать лимит вслепую, а НАБЛЮДАТЬ — пишем RestartCount/OOMKilled/RSS в app-mem.log и
 # тревожим, когда число перезапусков выросло с прошлого замера.
 #
-# TG — тот же .env, что у catalog-watchdog (/opt/remlab/catalog-watchdog/.env), дроссель 6 ч.
+# TG — тот же .env, что у catalog-watchdog (/opt/remlab/catalog-watchdog/.env). «Диск полон» — раз в сутки, при 95 % и выше раз в 6 ч
+# (Z102, владелец TG 3856/3857: сообщение было каждые 6 ч одним и тем же, простыми словами — теперь с «зачем» и без внутренностей).
+# DW_BK / DW_ENVF / DW_CLEANUP / DRY=1 — для проверки без сервера (tools/scout/tests/test_prod_texts.py).
 set -euo pipefail
 THRESH=${1:-80}
-BK=/opt/remlab/backups
-ENVF=/opt/remlab/catalog-watchdog/.env
+BK=${DW_BK:-/opt/remlab/backups}
+ENVF=${DW_ENVF:-/opt/remlab/catalog-watchdog/.env}
+CLEANUP=${DW_CLEANUP:-/opt/remlab/scripts/cleanup.sh}
 STAMP_DISK=$BK/.disk-alert-at
 STAMP_APP=$BK/.app-restarts
 mkdir -p "$BK"
 
 tg() {  # сообщение владельцу; недоставка не отменяет действие
+  [ -n "${DRY:-}" ] && { echo "DRY TG: $1"; return 0; }
   logger -t remlab-watchdog "$1"
   echo "$(date '+%F %T') $1" >> "$BK/watchdog.log"
   [ -f "$ENVF" ] || return 0
@@ -38,15 +42,17 @@ throttled() {  # $1 — файл-штамп, $2 — минимальный ин�
 use=$(df --output=pcent / | tail -1 | tr -dc '0-9')
 if [ "${use:-0}" -ge "$THRESH" ]; then
   logger -t remlab-watchdog "root ${use}% >= ${THRESH}% — запускаю cleanup"
-  /opt/remlab/scripts/cleanup.sh || true
+  "$CLEANUP" || true
   use2=$(df --output=pcent / | tail -1 | tr -dc '0-9')
   staging=$(find /opt/remlab/meshes -type d -name .staging 2>/dev/null | wc -l)
   meshes=$(du -sm /opt/remlab/meshes 2>/dev/null | cut -f1)
   if [ "${use2:-0}" -ge "$THRESH" ]; then
-    msg="remlab ДИСК: корень ${use}% → после cleanup ${use2}% (порог ${THRESH}%) на $(hostname). Меши ${meshes:-?} МБ, .staging ${staging}. Cleanup не помог — нужен человек."
-    if ! throttled "$STAMP_DISK" 21600; then tg "$msg"; date +%s > "$STAMP_DISK"; fi
+    free=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+    msg="Диск сервера сайта занят на ${use2}% (порог ${THRESH}%), свободно ${free:-?} ГБ. Автоочистка не помогла. Если дойдёт до 100 %, сайт и демо встанут — нужно освободить место (меши ${meshes:-?} МБ, служебных папок .staging ${staging}). Напомню раз в сутки, а при 95 % и больше — раз в 6 часов."
+    gap=86400; [ "${use2:-0}" -ge 95 ] && gap=21600
+    if ! throttled "$STAMP_DISK" "$gap"; then tg "$msg"; [ -n "${DRY:-}" ] || date +%s > "$STAMP_DISK"; fi
   else
-    tg "remlab диск: было ${use}%, cleanup освободил до ${use2}% (порог ${THRESH}%) — само, без человека."
+    tg "Диск сервера сайта был занят на ${use}% (порог ${THRESH}%), автоочистка освободила до ${use2}% — само, без вас."
   fi
 fi
 

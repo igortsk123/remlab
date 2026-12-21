@@ -364,6 +364,7 @@ Standard, `isDownloadable:false`, платная модель магазина.
   `id` = double(feed id) у 100/100 пар (JS-печать float64), коллизий среди 86 772 id нет; `article` совпадает
   с фидом; отдаёт `charge` (комиссия ₽) и `available`, который не совпадает с правдой карточек
   (precision 0 % на 1 486 false; 829/829 мёртвых = true). Покрывает 63 % каталога.
+- **Кому что (Z102, 21.12, владелец TG 3856/3857: бот «бесполезен» — 68 из 90 сообщений в сутки были один и тот же «приёмник красный»):** владельцу — только то, что он решает сам (сайт, деньги Salad, каталог, диск сервера сайта, заявки); внутреннее (CI, диск pakardev, перевыпуск туров, правила, окна и пульс мешей) — строкой в `~/.local/state/remlab/trevogi-direktora.log` (маршруты — `tools/scout/alert-routes.txt`, новое внутреннее — строка туда; тест `tools/scout/tests/test_alert_routes.py`). `sink_keeper` — одно при переходе в красное + раз в сутки (`sink_health.keeper_alert`); диск сервера — раз в сутки (95 % и больше — раз в 6 ч); дайджест прода без тревог — по понедельникам. Бот ещё и бот заявок (`LEADS_ADMIN/CLIENT_TG_TOKEN` = тот же) — заявки не трогали.
 - Служебный Telegram-бот `@remlabservice_bot` (владелец, 03.09): значения — `tools/scout/.env.alert` (DEV,
   `TG_BOT_TOKEN/TG_CHAT_ID/DIGEST_QUIET_OK`) и `/opt/remlab/catalog-watchdog/.env` (прод); chat_id получен 03.09
   (`getUpdates`), тесты с DEV и прода дошли. Отправка с DEV — только `tools/scout/alert.sh`: до 3 попыток с паузами 15/45 с, текст > 4 000 знаков частями,
