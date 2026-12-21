@@ -95,6 +95,15 @@
       "progony": ["~/remlab-logs/konveyer-75/k5*", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": [],
       "itogi": []
+    },
+    {
+      "klyuch": "k6",
+      "dorogi": ["odno"],
+      "nazvanie": "Конвейер 6: Pixal3D + Direct3D + UltraTex",
+      "pro": "Граф владельца ComfyUI-3DPrintNodes целиком: форма Pixal3D, уточнение Direct3D 1024, краска UltraTex 4096; наше — вырезка на вход, постановка и размер по карточке, упаковка до 5 МБ. Только одно фото: несколько фото и «кодом» не подключены.",
+      "progony": ["~/remlab-logs/konveyer-75/k6*"],
+      "modeli": [],
+      "itogi": ["~/remlab-logs/konveyer-75/k6/itogi.jsonl"]
     }
   ],
   "spisok": "~/remlab-logs/T-20261211-konveyer/os/spisok-75.txt",

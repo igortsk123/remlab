@@ -53,7 +53,7 @@ def chisto(kod, *args):
     return json.loads(p.stdout.strip().splitlines()[-1])
 
 
-@pytest.mark.parametrize('shagi', ['shagi.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json', 'shagi-k5.json'])
+@pytest.mark.parametrize('shagi', ['shagi.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json', 'shagi-k5.json', 'shagi-k6.json'])
 def test_shag_forma_zapuskaetsya_kak_v_boyu(tmp_path, shagi):
     r = chisto(ZAPUSK_FORMY, str(tmp_path), shagi)
     assert 'sverhu' in r['chisla'], r                    # дошли до проверок после постановки (они и импортируют соседей внутри функций)

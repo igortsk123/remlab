@@ -1,0 +1,14 @@
+{
+ "_about": "Конвейер 6 (Z99, T-20261221-k6-3dprint; владелец TG 3792/3798): граф владельца ComfyUI-3DPrintNodes «Pixal3D + Direct3D-V3 + UltraTex» на машине (форма и краска одним заходом) + наше вокруг: вырезка (put) на вход, постановка и размер по карточке (forma, только пометки — бракует человек), упаковка ≤ 5 МБ (upak), лист. Своей покраски, частей, проекции, доливки нет — краска графа. Брак не останавливает товар: модель есть всегда, приговор в паспорте. Образ и ключи машины — shag_gen_k6.NASTROJKI.",
+ "poryadok": ["put", "gen", "forma", "upak", "list"],
+ "obyazatelnye": ["put", "gen", "forma", "upak", "list"],
+ "ostanovka_posle_otkaza": false,
+ "zamena_vhoda": {"glb_forma": "glb_syroy", "glb_cvet": "glb_forma", "glb": "glb_cvet"},
+ "shagi": {
+  "put": {"modul": "tools.scout.konveyer.shag_put", "vhod": [], "popytka": ["put", "foto_glavnoe"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},
+  "gen": {"modul": "tools.scout.konveyer.shag_gen_k6", "vhod": ["rgba"], "popytka": ["put", "foto_glavnoe", "seed_formy_plus", "seed_tekstury_plus"], "mashina": true, "ocenka_dollary": 0.15, "versiya": "1"},
+  "forma": {"modul": "tools.scout.konveyer.shag_forma_post", "vhod": ["glb_syroy", "rgba"], "popytka": ["povorot_kodom"], "mashina": false, "pamyat_gb": 2.0, "ocenka_dollary": 0.0, "versiya": "1"},
+  "upak": {"modul": "tools.scout.konveyer.shag_upak", "vhod": ["glb_cvet"], "popytka": ["stupen_upak"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},
+  "list": {"modul": "tools.scout.konveyer.list", "vhod": ["glb", "rgba"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"}
+ }
+}

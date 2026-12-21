@@ -1395,6 +1395,10 @@ jobs:
       - if: matrix.part == 2
         run: python tools/scout/salad/trellis/tests_d3d.py   # проба Pixal3D + Direct3D-V3 (T-20261212-12): режим comfy и его граф не изменились (sha), граф comfy-d3d, токены k…, сторож пути С, Dockerfile = веса воркера
       - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_k6.py   # конвейер 6 (Z99, TG 3798): K6_PROMPT = граф владельца 3DPrintNodes (sha), настройки графа, вход — альфа, итог — выход 380, запасное внимание только 340, сторож драйвера, Dockerfile.k6
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/graf_k6.py --check   # перевод графа владельца (UI → API) == K6_PROMPT воркера
+      - if: matrix.part == 2
         run: python tools/scout/salad/trellis/tests_forma_check.py   # проверка формы GLB кодом (T-20261210-forma75): подложка снизу, лишние куски, дыры, силуэт против фото, глубина ниш («пустая коробка»), шаги вырезки по роли (стекло зеркала, только нижняя тумба)
       - if: matrix.part == 2
         run: python tools/scout/tests/test_pattern_metric.py   # метрика узора pattern_grad_ncc (T-20261119-04/1): самопроверка модуля

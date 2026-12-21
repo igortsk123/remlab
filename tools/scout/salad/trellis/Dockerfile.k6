@@ -1,0 +1,23 @@
+# ОБРАЗ КОНВЕЙЕРА 6 (Z99, T-20261221-k6-3dprint; владелец TG 3792/3798): граф владельца ComfyUI-3DPrintNodes «Pixal3D + Direct3D-V3 + UltraTex».
+# Режим воркера PIXTEX_SHAPE_FROM=k6 (worker_trellis.ComfyK6Backend). Свой тег `…:k6`: образы к1/к2 НЕ ТРОГАЮТСЯ.
+# Основа — образ пробы Pixal3D + Direct3D-V3 по digest (сборка 12.12, run 48966559393): ComfyUI v0.48.0 в /opt/comfy-d3d (нативные узлы UltraTex, Direct3D-V3,
+# Pixal3D, MoGe, Remesh/Decimate/Unwrap/Bake) и веса Pixal3D, Direct3D 1024, DINOv3, MoGe, BiRefNet — те же слои (нода, видевшая к2, их уже держит).
+# Сверху только код: пакет узлов автора графа (CleanMesh, CropImageToMaskNative, Pixal3DCameraInfo) по закреплённому коммиту и его зависимость pymeshfix.
+# Веса UltraTex (Comfy-Org/UltraTex, ≈ 12,4 ГБ) в образ НЕ входят: основа уже 27,3 ГиБ из 28 по рецепту (Р5) — исключение из Р2 по брифу Z99
+# («докачка на узле с закреплённой ревизией»): воркер качает их ТОЛЬКО при PIXTEX_K6_FETCH=1 отдельным процессом, ревизия — worker_trellis.K6_REVS.
+ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:46478ae243c34b3154184fd006d5e3c3f28d4d1b1533ace126b963e09c65d654
+FROM ${BASE}
+ARG BASE
+ENV HF_HUB_OFFLINE=1
+# pymeshfix — единственная новая зависимость пакета узлов (scipy уже в основе — проверка ниже); torch основы меняться не должен (расширения собраны под него)
+RUN python3 -m pip freeze | grep -i -E '^(torch|torchvision|numpy)==' > /tmp/do.txt \
+    && python3 -m pip install --no-cache-dir -q 'pymeshfix==0.18.1' \
+    && python3 -m pip freeze | grep -i -E '^(torch|torchvision|numpy)==' > /tmp/posle.txt \
+    && diff /tmp/do.txt /tmp/posle.txt && rm /tmp/do.txt /tmp/posle.txt \
+    && python3 -c "import scipy, pymeshfix; print('scipy', scipy.__version__, 'pymeshfix', pymeshfix.__version__)"
+# пакет узлов = worker_trellis.K6_NODES_REF, папка = K6_NODES_SRC (воркер сверяет файл REF и тогда ничего не качает)
+RUN mkdir -p /opt/k6-nodes/ComfyUI-3DPrintNodes \
+    && curl -fsSL --retry 5 --retry-all-errors https://github.com/bentay85/ComfyUI-3DPrintNodes/archive/133214adb4d831199d57a5f34c044e463459173a.tar.gz \
+       | tar xz --strip-components=1 -C /opt/k6-nodes/ComfyUI-3DPrintNodes \
+    && echo 133214adb4d831199d57a5f34c044e463459173a > /opt/k6-nodes/REF
+RUN { echo "Конвейер 6 (Z99): ComfyUI-3DPrintNodes 133214adb4d8 в /opt/k6-nodes; pymeshfix 0.18.1; веса UltraTex — на ноде (PIXTEX_K6_FETCH=1); основа ${BASE}"; du -sh /opt/k6-nodes; } | tee -a /opt/BUILD_INFO_PIXAL3D_BW.txt

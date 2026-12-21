@@ -96,6 +96,33 @@ def put_c_d3d_opyt(a) -> bool:
     return getattr(a, 'model', None) in r['models'] and bool(vals) and vals[-1] == r['comfy_env']
 
 
+PUT_C_K6_RULES = os.path.join(SCOUT, 'rules', 'put-c-k6.json')        # конвейер 6 (Z99, владелец TG 3792/3798): граф владельца 3DPrintNodes целиком
+
+
+def put_c_k6(a) -> bool:
+    """Запрошен конвейер 6 (действует последнее значение PIXTEX_SHAPE_FROM) для разрешённой ему модели."""
+    r = json.load(open(PUT_C_K6_RULES, encoding='utf-8'))
+    name = r['env'].split('=', 1)[0] + '='
+    vals = [str(x).strip() for x in (getattr(a, 'worker_env', None) or []) if str(x).strip().startswith(name)]
+    return getattr(a, 'model', None) in r['models'] and bool(vals) and vals[-1] == r['env']
+
+
+def put_c_k6_error(worker_py: str | None = None, rules: dict | None = None) -> str | None:
+    """Конвейер 6 пускаем, только пока граф воркера K6_PROMPT (канонически) == правилу и файл графа владельца рядом с воркером не изменён. Текст отказа или None."""
+    import hashlib
+    r = rules or json.load(open(PUT_C_K6_RULES, encoding='utf-8'))
+    m = re.search(r"K6_PROMPT = json\.loads\(r'''(.*?)'''\)", open(worker_py or os.path.join(HERE, 'worker_trellis.py'), encoding='utf-8').read(), re.S)
+    if not m:
+        return 'в воркере нет графа к6 (K6_PROMPT)'
+    got = graph_canon_sha(json.loads(m.group(1)))
+    if got != r['sha256_kanon']:
+        return f"граф к6 воркера не совпадает с правилом (sha {got[:12]}… ≠ {r['sha256_kanon'][:12]}…)"
+    ui = os.path.join(HERE, r['ui_graf'])
+    if not os.path.isfile(ui) or hashlib.sha256(open(ui, 'rb').read()).hexdigest() != r['ui_sha256']:
+        return f"файл графа владельца {r['ui_graf']} нет или изменён"
+    return None
+
+
 def put_c_rules() -> dict:
     return json.load(open(PUT_C_RULES, encoding='utf-8'))
 
@@ -178,7 +205,12 @@ def put_c_guard(a, env=None, rules: dict | None = None, worker_py: str | None = 
         if not err:
             say(f"режим comfy-vbmv: покраска нашей сетки графом владельца ({', '.join(hits)}; TG 5491/5495)")
         return f"ОТКАЗ ({', '.join(hits)}): путь С: {err} (TG 5495)" if err else None
-    comfy = any(str(x).strip() == r['comfy_env'] for x in (getattr(a, 'worker_env', None) or []))
+    if put_c_k6(a):                                                      # конвейер 6: свой граф владельца; куб --shape-dir воркер к6 не берёт
+        err = put_c_k6_error(worker_py)
+        if not err:
+            say(f"режим k6: граф владельца 3DPrintNodes целиком ({', '.join(hits)}; TG 3798)")
+        return f"ОТКАЗ ({', '.join(hits)}): к6: {err} (TG 3798)" if err else None
+    comfy =any(str(x).strip() == r['comfy_env'] for x in (getattr(a, 'worker_env', None) or []))
     comfy = comfy or put_c_d3d_opyt(a)                                   # проба Direct3D строится из того же графа шаблона — он обязан совпадать так же
     if getattr(a, 'model', None) in r['zapret_rezhimy'] and comfy:
         err = put_c_graph_error(r, worker_py)
@@ -593,6 +625,10 @@ def supra_options(a) -> dict | None:
 def d3d_flags_error(aligns: list[dict], wenv: dict, image: str | None) -> str | None:
     """Токены d3… — только проба Direct3D (comfy-d3d); в ней только fit и int8 (других весов в образе нет) и образ только по digest (совет 299, ADR-0137). Текст отказа или None."""
     d3d_mode = wenv.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d'
+    if wenv.get('PIXTEX_SHAPE_FROM') == 'k6' and not re.search(r'@sha256:[0-9a-f]{64}$', str(image or '')):
+        return 'k6: --image только по digest (…@sha256:…), тег запрещён — кэш Salad отдаёт старые слои'
+    if wenv.get('PIXTEX_SHAPE_FROM') == 'k6' and (any(x['align'] != 'fit' for x in aligns) or wenv.get('PIXTEX_COMFY_QUANT', 'int8') != 'int8'):
+        return 'k6: только вариант fit и PIXTEX_COMFY_QUANT=int8 (граф владельца — int8)'
     if d3d_mode and not re.search(r'@sha256:[0-9a-f]{64}$', str(image or '')):
         return 'comfy-d3d: --image только по digest (…@sha256:…), тег запрещён — кэш Salad отдаёт старые слои'
     if not d3d_mode and any(x.get('d3d') for x in aligns):
