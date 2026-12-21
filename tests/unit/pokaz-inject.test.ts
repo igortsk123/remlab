@@ -18,8 +18,8 @@ describe("слой показа /try", () => {
     const items = (k: { cena: number }) => [k.cena];
     const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
     let risovat = () => {};
-    const api = new Function("D", "S", "$", "el", "t", "money", "sum", "items", "room", "draw", "PROD", `${kod}\nreturn {go, plashka, komnataIzTriDe};`)(
-      D, S, () => plate, () => ({}), (k: string) => k, String, sum, items, () => D.komnaty[S.room], () => risovat(), null,
+    const api = new Function("D", "S", "$", "el", "t", "money", "cena", "sum", "items", "room", "draw", "PROD", `${kod}\nreturn {go, plashka, komnataIzTriDe};`)(
+      D, S, () => plate, () => ({}), (k: string) => k, String, (v: number) => (v > 0 ? String(v) : ""), sum, items, () => D.komnaty[S.room], () => risovat(), null,
     ) as { go: (n: number) => void; plashka: (all: number[]) => void; komnataIzTriDe: (d: { id: string }) => void };
     risovat = () => api.plashka(D.komnaty.flatMap(items));
     risovat();
@@ -488,7 +488,8 @@ describe("слой показа /try", () => {
     const el = (tag: string, a: Record<string, string> = {}, ...k: (El | null)[]): El => ({ tag, a, k });
     const vse = (e: El | null): El[] => (e ? [e, ...e.k.flatMap(vse)] : []);
     const funkciya = c.skript.slice(c.skript.indexOf("function itemRow("), c.skript.indexOf("\n}\n", c.skript.indexOf("function itemRow(")) + 3);
-    const kod = `${c.skript.split("\n").find((l) => l.startsWith("const hideShops ="))}\n${funkciya}\nreturn itemRow;`;
+    const cenaBlok = c.skript.slice(c.skript.indexOf("// CENA START"), c.skript.indexOf("// CENA END"));
+    const kod = `${c.skript.split("\n").find((l) => l.startsWith("const hideShops ="))}\n${cenaBlok}\n${funkciya}\nreturn itemRow;`;
     const itemRow = new Function("PROD", "S", "K", "el", "t", "L", "swatches", kod)(
       {}, { lang: "en" }, { bez_magazinov_en: true }, el, (k: string) => slovar.en[k], (x: Record<string, string>, k: string) => x[k], () => null,
     ) as (x: object) => El;
