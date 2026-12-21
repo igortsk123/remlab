@@ -47,6 +47,37 @@ DELA = (('10 21:13', 'glavnye', '5096'), ('11 17:12', 'glavnye', 'OOMScore'), ('
 ZHURNALY = {'D05': ('journal.jsonl', ''), 'D05p': ('journal-pakardev.jsonl', '@pakardev'), 'D05c': ('journal-common.jsonl', '@common')}
 
 
+def otpechatok(ev: dict) -> str:
+    """Отпечаток СОДЕРЖАНИЯ сообщения журнала (аудит 17, Astra В1): есть `sha` — хеш полного текста (его пишет патч журнала с 21.12) и длина;
+    нет (строки до патча) — вид и первые 80 символов, как раньше. Совпали отпечатки — то же сообщение (повтор доставки), нет — правка."""
+    if ev.get('sha'):
+        return sha(encode(['p', ev.get('tip'), ev['sha'], ev.get('dlina')]))
+    return sha(encode([ev.get('tip'), ev.get('nachalo')]))
+
+
+def redakciya(est: dict, key: tuple, fp: str):
+    """Одно правило для первичного импорта и дозаписи (Astra В1–В2). est[key] = dict(rev, id, last, vse) — последняя редакция сообщения.
+    → (rev, kod): rev — номер новой редакции или None (не записывать); kod — 'novoe' · 'povtor' · 'redakciya' · 'staraya' (старая редакция пришла
+    после новой: последней она НЕ становится, пункт идёт в ручную проверку) · 'bez_prezhnego' (прежний текст неизвестен — не считается повтором)."""
+    e = est.get(key)
+    if e is None:
+        return 1, 'novoe'
+    if e['last'] is None:
+        return e['rev'] + 1, 'bez_prezhnego'
+    if fp == e['last']:
+        return None, 'povtor'
+    if fp in e['vse']:
+        return None, 'staraya'
+    return e['rev'] + 1, 'redakciya'
+
+
+def zapomnit(est: dict, key: tuple, rev: int, mid, fp):
+    e = est.setdefault(key, dict(rev=0, id=None, last=None, vse=set()))
+    e.update(rev=rev, id=mid, last=fp)
+    if fp is not None:
+        e['vse'].add(fp)
+
+
 def bot_zhurnala(source: str, bot: str) -> str:
     return bot + ZHURNALY[source][1]
 
@@ -125,7 +156,7 @@ def import_folder(path, vhod):
         def alias(job, ns, value, ref):
             c.execute("INSERT INTO aliases VALUES(?,?,?,?,'candidate')", (job, ns, value, ref))
         stats = {'sources_sha256': src, 'memory_sha256': sha(mem)}
-        ids = set(); msgs = {}; counts = collections.Counter(); closed = set()
+        ids = set(); msgs = {}; counts = collections.Counter(); closed = set(); est = {}; redakcii = collections.Counter()
         for i, line in lines(5):
             ev = json.loads(line); kind = ev['t']; counts[kind] += 1
             ref = 'D05/' + str(i)
@@ -134,7 +165,13 @@ def import_folder(path, vhod):
                 continue
             k = (ev['bot'], ev['id'])
             if kind == 'msg':
-                mid = receive(c, 'legacy', batch + ':' + ref, k[0], str(ev['chat']), str(k[1]), 1, ev['tip'], ref, ev['ts'])
+                rev, kod = redakciya(est, (k[0], str(ev['chat']), str(k[1])), otpechatok(ev))   # правка и повтор — как у дозаписи (Astra В4)
+                if kod != 'novoe':
+                    redakcii[kod] += 1
+                if rev is None:
+                    continue
+                mid = receive(c, 'legacy', batch + ':' + ref, k[0], str(ev['chat']), str(k[1]), rev, ev['tip'], ref, ev['ts'])
+                zapomnit(est, (k[0], str(ev['chat']), str(k[1])), rev, mid, otpechatok(ev))
                 msgs.setdefault(k, []).append(mid)
                 if k[0] == 'tg-remlab': ids.add(k[1])
             if kind == 'zakryt': closed.add(k)
@@ -146,6 +183,8 @@ def import_folder(path, vhod):
                 if len(targets) != 1: unresolved += 1; continue
                 ref = 'D05/' + str(i)
                 c.execute('INSERT INTO attachments(id,msg,kind,ref,digest) VALUES(?,?,?,?,?)', (ref, targets[0], 'transcript_fragment', ref, sha(line)))
+        if redakcii:
+            stats['redakcii'] = dict(redakcii)                      # правки и повторы строк журнала (в дозаписи — msg_redakciya, msg_povtor)
         stats.update(events=dict(counts), unresolved_transcripts=unresolved,
                      open_messages=len([k for k in msgs if k[0] == 'tg-remlab' and k not in closed]))
         tasks = {}; refs = set(); prior = set()
@@ -199,7 +238,10 @@ def import_folder(path, vhod):
         c.execute('INSERT INTO imports(digest,origin,stats) VALUES(?,?,?)', (batch, 'RemLab ' + vhod.name, encode(stats)))
         audit(c, 'snapshot_imported', batch, stats=stats)
         check(not c.execute('PRAGMA foreign_key_check').fetchall())
-        return stats, 'imported'
+    if any((vhod / imya).exists() and not (vhod / (imya + '.nedostupen')).exists() for zs, (imya, _) in ZHURNALY.items() if zs != 'D05'):
+        import dozapis                                                  # Astra В4: первичный импорт, дозапись и контроль — один путь для всех ботов
+        stats['dozapis'] = dozapis.dozapis(path, vhod)[0]
+    return stats, 'imported'
 
 
 if __name__ == '__main__':
