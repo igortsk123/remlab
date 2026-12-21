@@ -226,14 +226,17 @@ def proverit_platnoe(c, platnoe, *teksty):
 
 
 def tekst(r):
-    return 'можно: ' + (r.get('istochnik') or '') if r['ok'] else 'стоп: ' + '; '.join(r['prichiny'])
+    osn = 'можно: ' + (r.get('istochnik') or '') if r['ok'] else 'стоп: ' + '; '.join(r['prichiny'])
+    return osn + ''.join('\n' + x for x in r.get('preduprezhdeniya') or [])             # ❗ про метку стенда на боевой — видно и при «можно», и при «стоп»
 
 
 def stop_obshchij(c, na=None):
     """Общие причины стопа платного без привязки к цели — для строки сводки: контроль журналов, неразобранные финансовые слова, неясное по провайдерам."""
     why = kontrol_prichiny(c, na)
-    for w in finansovye_slova(c, None)[:3]:
-        why.append(f"финансовое слово {w['bot']}/{w['mid']} не разобрано")
+    ocher = neposmotrennye(c)
+    if ocher:
+        why.append(f"слов владельца без пометки директора: {len(ocher)} (первое {ocher[0]['bot']}/{ocher[0]['chat']}/{ocher[0]['mid']}) — «деньги» или «не деньги», vladelec.py ochered")
+    why += stend_na_boevoj(c)
     for prov, p in v.sostoyanie(c, na).items():
         why += [f"{prov}: {x['prichina']}" for x in p['proverit'][:2]]
     return why
@@ -406,8 +409,9 @@ if __name__ == '__main__':
     a.add_argument('summa', type=int, help='центы')
     a.add_argument('--valyuta', default='USD')
     a.add_argument('--na')
+    a.add_argument('--mashin', type=int, default=1, help='сколько машин запрашивается (по умолчанию одна)')
     x = a.parse_args()
     with s.tx(x.db, True) as c:
-        r = mozhno(c, x.provajder, x.cel, x.summa, x.valyuta, na=x.na)
+        r = mozhno(c, x.provajder, x.cel, x.summa, x.valyuta, na=x.na, mashin=x.mashin)
         print(tekst(r))
         sys.exit(0 if r['ok'] else 2)
