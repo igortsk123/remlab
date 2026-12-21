@@ -1606,6 +1606,21 @@ def carried_fams(variants: list, demo: dict | None, rep: dict | None = None) -> 
             sk.pop('_sid', None)
 
 
+def carried_yaw(variants: list, live) -> dict:
+    """РАЗВОРОТ ФРОНТА У ПЕРЕНЕСЁННЫХ ПРЕДМЕТОВ (Z95 п.8, TG 5786). Сборка ставит `yaw` в `scene_fields` → `live(skus)` (`scene_live`:
+    `sku_scene.yaw` по `orient.json` прода + ручные поправки). Перевыпуск переносит мебель прежней вместе с `yaw` той сборки — решение
+    о переде, опубликованное позже (комод 93965 90→270, ТВ-тумбы 180→0), до тура не доходило: 24 тура сотни перевыпущены 21.12 с прежним
+    поворотом. Здесь — та же живая часть по `sku` перенесённых вариантов: `yaw` ставится тем же кодом; подкраске и семье нужен ключ
+    товара (`_sid`), у перенесённого его нет — их не трогает. Модель без записи в orient — `yaw` прежний. → {'yaw': сменено, 'skus': всего}."""
+    skus = [it['sku'] for v in variants for it in (v.get('items') or []) + (v.get('decor') or [])
+            if isinstance(it, dict) and isinstance(it.get('sku'), dict)]
+    if not skus or live is None:
+        return {'yaw': 0, 'skus': len(skus)}
+    before = [sk.get('yaw') for sk in skus]
+    live(skus)
+    return {'yaw': sum(1 for sk, b in zip(skus, before) if sk.get('yaw') != b), 'skus': len(skus)}
+
+
 def catalog_tiles() -> dict:
     """Плитка фото → {нормализованные `sid`} по ВСЕМУ каталогу (`products.image_url`, плитка = `img/<md5 адреса>.jpg`, как `demo_img`); нет БД — {} и WARN
     (тогда остаются только строки витрины). Только чтение."""
