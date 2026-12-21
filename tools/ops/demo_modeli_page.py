@@ -1,26 +1,31 @@
 #!/usr/bin/env python3
-"""Страница «демо моделей» для владельца: у каждой модели слева фото товара, справа сама модель (крутится), под ними статус
-«годен» / «брак: причина» / «не дошёл: причина» (Z98, владелец TG 3749–3753). Один скрипт: вход — список товаров/прогонов,
-выход — страница; любой следующий запрос («покажи такие-то модели») собирается той же командой.
+"""Страница «демо моделей» для владельца: у каждого товара слева фото магазина, справа модель Pixal3D БЕЗ переноса фото (крутится),
+под ними одна кнопка «Брак» (Z98, владелец TG 3749–3753, 3780–3788). Один скрипт: вход — список товаров/прогонов, выход — страница;
+любой следующий запрос («покажи такие-то модели») собирается той же командой.
 
-ЗАЧЕМ: владелец решает по глазам — видит фото магазина и нашу модель рядом и сразу читает вердикт. Брак показываем тоже
-(владелец 3749–3753): по нему видно, что система отсеяла и почему. Нейросеть и платное не зовутся: только чтение готовых прогонов.
+ПРАВИЛА ВЛАДЕЛЬЦА, на которых стоит страница:
+  • БРАКУЕТ ТОЛЬКО ЧЕЛОВЕК (P-064): на странице нет «годен» и нет «брак: причина» от кода. Не нажата «Брак» — товар годен.
+    Замечания проверок кода — нейтральной строкой «замечание проверки: …».
+  • Кнопка «Брак» — одна на товар: нажал — в браке, нажал ещё раз — снял. Запись на сервере (`/api/lab/demo-modeli/marks`, кука владельца,
+    как у /lab/mesh-audit; таблица `demo_modeli_marks`), после перезагрузки отметки видны. Не принял сервер — кнопка откатывается и говорит почему.
+  • Справа ТОЛЬКО Pixal3D до переноса фото: выход шага gen паспорта (`glb_syroy.glb`), «где пиксели переносишь — плохо выходит» (TG 3786/3788).
+    Файла нет (шаг не дошёл / не совпал с записью паспорта) — строка «нет модели Pixal3D».
+  Нейросеть и платное не зовутся: только чтение готовых прогонов.
 
 ВХОД (можно смешивать, повторять):
   --vhod ФАЙЛ        строки списка (пустые и «# …» пропускаются):
                        • путь к папке товара конвейера (в ней pasport.json);
                        • «магазин:внешнийid» (или «магазин_внешнийid») — тогда нужен --papka;
-                       • вручную, через табуляцию: id  статус  glb  фото  причина  [название]
-                         (статус: godne | brak | ne_doshel; glb/фото «-» если нет).
+                       • вручную, через табуляцию: id  glb  фото  замечание  [название]   (glb/фото «-», если нет; glb — модель Pixal3D).
   --papka ПАПКА      папка конвейера для строк «магазин:id»;
   --spisok ФАЙЛ      список id (через пробел/строки) в --papka — то же, что у драйвера пачки;
-  --iz-skriptov МАСКА  скрипты пачки (a-noch-*.sh): берутся пары «--spisok X --papka Y» из них.
+  --iz-skriptov МАСКА  скрипты пачки (a-noch-*.sh): берутся пары «--spisok X --papka Y» и файлы «--dop» (карточки MCP: название, тип);
+  --dop ФАЙЛ         файл прогона с карточками MCP (dop-*.json) — название, если товара нет в каталоге.
 
-СТАТУС берётся из паспорта прогона (шаг gen = покраска):
-  proshla → годен · ne_proshla → брак (причину пишет проверка) · иначе (не запускался, ждал машину, формы нет) → не дошёл.
-  ne_proshla с причиной «машин не было / не дошёл» — не брак товара, а не дошёл: показываем как «не дошёл».
-МОДЕЛЬ — итоговая модель прогона `glb.glb` (уже ≤5 МБ); больше — лёгкая копия как у compare_paint_page.
+МОДЕЛЬ — `glb_syroy.glb` из папки товара, если паспорт записал его выходом шага gen и хеш файла совпал (старый чужой файл не берём).
+  Больше 5 МБ — лёгкая копия (gltfpack, текстура и треугольники по ступеням, как compare_paint_page).
 ФОТО — вырезка магазина `rgba.png` → квадрат ≤300 КБ.
+ЗАМЕЧАНИЕ ПРОВЕРКИ — причина шага gen, если он не прошёл, кратко.
 
 Запуск (тяжёлое — только так):
     tools/ops/heavy-slot.sh demo-modeli --prio 0 -- nice -n 19 ~/venvs/scout/bin/python tools/ops/demo_modeli_page.py \\
@@ -47,8 +52,8 @@ LIMIT = 5 * 1024 * 1024
 REMOTE = "root@89.167.127.0"
 REMOTE_ROOT = "/opt/remlab/test"
 URL_ROOT = "https://remont-lab.online/test"
-STATUSES = ("godne", "brak", "ne_doshel")
-TITLES = {"godne": "Годен", "brak": "Брак", "ne_doshel": "Не дошёл"}
+NAME_RE = r"[a-z0-9][a-z0-9-]{0,60}"
+NET_MODELI = "нет модели Pixal3D"
 
 # причина шага gen → кратко для человека (первое совпадение). Не нашлось — первые слова самой причины.
 KRATKO = [
@@ -56,14 +61,12 @@ KRATKO = [
     (r"провал там, где в фото предмет.*лиш", "провал в модели и лишний кусок"),
     (r"провал там, где в фото предмет", "в модели провал там, где на фото предмет"),
     (r"лиш\w* кусок|lishnij_kusok", "в модели лишний кусок"),
-    (r"IoU (\d+)\s*%\s*<\s*(\d+)\s*%", None),  # собирается ниже — с числами
     (r"машин не было", "машин не было несколько раз подряд"),
     (r"ждёт ресурса", "ждал машину — не дождался"),
     (r"формы TRELLIS\.2 нет", "форму не построили — машина не вернула файл"),
     (r"не вернула модель", "покраска не вернула модель (не хватило памяти карты)"),
     (r"не запускался", "шаг покраски не запускался"),
 ]
-NE_DOSHEL_RE = re.compile(r"машин не было|не дошёл|ждёт ресурса|ждёт покраски|формы TRELLIS\.2 нет|не запускался")
 
 
 def kratko(prichina: str) -> str:
@@ -72,22 +75,10 @@ def kratko(prichina: str) -> str:
     if m and not re.search(r"нет задней стенки|провал", p):
         return f"форма не совпала с фото: {m.group(1)} % при норме {m.group(2)} %"
     for rx, txt in KRATKO:
-        if txt and re.search(rx, p):
+        if re.search(rx, p):
             return txt
     first = re.split(r"[;—]", p, maxsplit=1)[0].strip() or "причина не записана"
     return first[:90]
-
-
-def status_pasporta(g: dict | None) -> tuple[str, str]:
-    """Шаг gen паспорта → (годен|брак|не дошёл, полная причина)."""
-    if not g:
-        return "ne_doshel", "шаг покраски не запускался"
-    st, pr = g.get("status"), g.get("prichina") or ""
-    if st == "proshla":
-        return "godne", ""
-    if st == "ne_proshla" and not NE_DOSHEL_RE.search(pr):
-        return "brak", pr
-    return "ne_doshel", pr
 
 
 def razmer(ps: dict) -> str:
@@ -98,18 +89,43 @@ def razmer(ps: dict) -> str:
         return ""
 
 
+def _sha8(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for ch in iter(lambda: f.read(1 << 20), b""):
+            h.update(ch)
+    return h.hexdigest()[:8]
+
+
+def pixal3d(d: str, g: dict | None) -> tuple[str | None, str]:
+    """Модель Pixal3D до переноса фото: выход шага gen (`glb_syroy.glb`). → (путь или None, чем объяснить отсутствие).
+    Берём только если паспорт записал этот файл выходом gen и хеш совпал: файл прошлого прогона под тем же именем — не наш."""
+    out = ((g or {}).get("vyhod") or {}).get("glb_syroy")
+    f = os.path.join(d, "glb_syroy.glb")
+    if not out:
+        return None, "шаг gen не отдал модель"
+    if not (os.path.exists(f) and os.path.getsize(f) > 1024):
+        return None, "файла нет на диске"
+    if len(out) > 1 and out[1] and _sha8(f) != str(out[1])[:8]:
+        return None, "файл не совпал с записью паспорта"
+    return f, ""
+
+
 def iz_pasporta(d: str) -> dict:
     ps = json.load(open(os.path.join(d, "pasport.json"), encoding="utf-8"))
     g = next((x for x in ps.get("shagi", []) if x.get("imya") == "gen"), None)
-    st, pr = status_pasporta(g)
-    glb, foto = os.path.join(d, "glb.glb"), os.path.join(d, "rgba.png")
-    return {"id": os.path.basename(d.rstrip("/")), "status": st, "prichina": pr,
-            "glb": glb if os.path.exists(glb) and os.path.getsize(glb) > 1024 and st != "ne_doshel" else None,
+    glb, pochemu = pixal3d(d, g)
+    pr = "" if (g and g.get("status") == "proshla") else ((g or {}).get("prichina") or "шаг покраски не запускался")
+    zam = kratko(pr) if pr else ""
+    if pochemu and pochemu != "шаг gen не отдал модель":
+        zam = (zam + "; " if zam else "") + pochemu
+    foto = os.path.join(d, "rgba.png")
+    return {"id": os.path.basename(d.rstrip("/")), "zamechanie": zam, "glb": glb,
             "foto": foto if os.path.exists(foto) else None, "razmer": razmer(ps), "name": ""}
 
 
 def razobrat_vhod(lines: list[str], papka: str = "") -> list[dict]:
-    """Строки списка → записи (см. «ВХОД» в шапке). Папка без паспорта — запись «не дошёл: паспорта нет», не молчание."""
+    """Строки списка → записи (см. «ВХОД» в шапке). Папка без паспорта — запись «нет модели Pixal3D + замечание», не молчание."""
     out: list[dict] = []
     for raw in lines:
         ln = raw.rstrip("\n")
@@ -117,10 +133,10 @@ def razobrat_vhod(lines: list[str], papka: str = "") -> list[dict]:
             continue
         if "\t" in ln:
             c = [x.strip() for x in ln.split("\t")]
-            if len(c) < 5 or c[1] not in STATUSES:
-                raise ValueError(f"строка вручную: id<TAB>статус(godne|brak|ne_doshel)<TAB>glb<TAB>фото<TAB>причина: {ln!r}")
-            out.append({"id": c[0], "status": c[1], "prichina": c[4], "glb": None if c[2] in ("", "-") else c[2],
-                        "foto": None if c[3] in ("", "-") else c[3], "razmer": "", "name": c[5] if len(c) > 5 else ""})
+            if len(c) < 4:
+                raise ValueError(f"строка вручную: id<TAB>glb<TAB>фото<TAB>замечание[<TAB>название]: {ln!r}")
+            out.append({"id": c[0], "zamechanie": c[3], "glb": None if c[1] in ("", "-") else c[1],
+                        "foto": None if c[2] in ("", "-") else c[2], "razmer": "", "name": c[4] if len(c) > 4 else ""})
             continue
         s = ln.strip()
         d = s if os.path.isdir(os.path.expanduser(s)) else os.path.join(os.path.expanduser(papka), s.replace(":", "_", 1)) if papka else s
@@ -128,7 +144,7 @@ def razobrat_vhod(lines: list[str], papka: str = "") -> list[dict]:
         if os.path.exists(os.path.join(d, "pasport.json")):
             out.append(iz_pasporta(d))
         else:
-            out.append({"id": os.path.basename(d.rstrip("/")) or s, "status": "ne_doshel", "prichina": "прогона нет: паспорта не нашли",
+            out.append({"id": os.path.basename(d.rstrip("/")) or s, "zamechanie": "прогона нет: паспорта не нашли",
                         "glb": None, "foto": None, "razmer": "", "name": ""})
     return out
 
@@ -143,18 +159,30 @@ def iz_skriptov(maska: str) -> list[tuple[str, str]]:
     return pary
 
 
-def roli_iz_skriptov(maska: str) -> dict[str, str]:
-    """Тип товара (стул, шкаф…) из файлов «--dop X.json» скриптов пачки: {"roli": {"магазин:id": "тип"}}. Нужен только как запасное
-    название, когда товара нет в каталоге."""
+def dop_iz(maska: str | None, dopy: list[str] | None) -> tuple[dict[str, str], dict[str, str]]:
+    """Карточки товаров MCP, которыми шёл конвейер: файлы «--dop X.json» скриптов пачки (маска) и явные --dop.
+    → (тип товара, название) по «магазин_id». Название отсюда — второй источник после каталога dev: товара в каталоге уже может не быть,
+    а карточка MCP в прогоне осталась."""
     roli: dict[str, str] = {}
-    for sh in sorted(glob.glob(os.path.expanduser(maska))):
-        for dp in re.findall(r"--dop (\S+)", open(sh, encoding="utf-8").read()):
-            try:
-                for k, v in (json.load(open(os.path.expanduser(dp), encoding="utf-8")).get("roli") or {}).items():
-                    roli[k.replace(":", "_", 1)] = str(v)
-            except Exception:  # noqa: BLE001 — нет файла/не тот вид: тип не обязателен
-                continue
-    return roli
+    imena: dict[str, str] = {}
+    files = [os.path.expanduser(d) for d in dopy or []]
+    for sh in sorted(glob.glob(os.path.expanduser(maska))) if maska else []:
+        files += [os.path.expanduser(d) for d in re.findall(r"--dop (\S+)", open(sh, encoding="utf-8").read())]
+    for dp in files:
+        try:
+            d = json.load(open(dp, encoding="utf-8"))
+        except Exception:  # noqa: BLE001 — нет файла/не тот вид: тип и название не обязательны
+            continue
+        for k, v in (d.get("roli") or {}).items():
+            roli[k.replace(":", "_", 1)] = str(v)
+        for k, v in (d.get("kartochki") or {}).items():
+            if isinstance(v, dict):
+                kk = k.replace(":", "_", 1)
+                if v.get("name"):
+                    imena[kk] = str(v["name"])
+                if v.get("role") and kk not in roli:
+                    roli[kk] = str(v["role"])
+    return roli, imena
 
 
 def zapisi(a) -> list[dict]:
@@ -170,16 +198,17 @@ def zapisi(a) -> list[dict]:
         ids = open(sp, encoding="utf-8").read().split() if os.path.exists(sp) else []
         out += razobrat_vhod(ids, p)
     seen: set[str] = set()
-    uniq = []
+    uniq: list[dict] = []
     for e in out:
-        e["id"] = re.sub(r"[^A-Za-z0-9_-]", "_", e["id"].replace(":", "_", 1))   # id идёт в имя файла и в ссылку страницы
+        e["id"] = re.sub(r"[^A-Za-z0-9_-]", "_", e["id"].replace(":", "_", 1))   # id идёт в имя файла, в ссылку и в запись сервера
         if e["id"] in seen:       # товар в двух списках — одна карточка (важнее вторая запись: она свежее по порядку списка)
             uniq = [x for x in uniq if x["id"] != e["id"]]
         seen.add(e["id"])
         uniq.append(e)
-    roli = roli_iz_skriptov(a.iz_skriptov) if a.iz_skriptov else {}
+    roli, imena = dop_iz(a.iz_skriptov, getattr(a, "dop", None))
     for e in uniq:
         e["role"] = roli.get(e["id"], "")
+        e["name_dop"] = imena.get(e["id"], "")
     return uniq
 
 
@@ -192,16 +221,8 @@ def _cpp():
     return mod
 
 
-def _sha8(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for ch in iter(lambda: f.read(1 << 20), b""):
-            h.update(ch)
-    return h.hexdigest()[:8]
-
-
 def model_kopiya(src: str, mdir: str, mid: str, cpp) -> dict:
-    """Модель ≤5 МБ кладём как есть (имя с хешем — rsync --size-only не пропустит замену); больше — лёгкая копия."""
+    """Модель ≤5 МБ кладём как есть (имя с хешем — rsync --size-only не пропустит замену); больше — лёгкая копия, один раз на содержимое."""
     h = _sha8(src)
     dst = os.path.join(mdir, f"{mid}-{h}.glb")
     if not os.path.exists(dst):
@@ -244,10 +265,10 @@ def sobrat(a, imena=None) -> dict:
                     nm = ""
                 if nm:
                     cache[f"name:{mid}"] = nm
+            nm = nm or e.get("name_dop") or ""      # каталога нет — название из карточки MCP прогона
             tip = (e.get("role") or "").strip()
             nomer = mid.split("_")[-1][-6:]
             e["name"] = nm or (f"{tip.capitalize()} — название не найдено, №{nomer}" if tip else f"Название не найдено, №{nomer}")
-        e["kratko"] = kratko(e["prichina"]) if e["prichina"] else ""
         e["model"] = e["fotofile"] = None
         e["otkaz"] = ""
         try:
@@ -263,57 +284,47 @@ def sobrat(a, imena=None) -> dict:
             e["otkaz"] = (e["otkaz"] + "; " if e["otkaz"] else "") + f"фото не собралось: {str(exc)[:120]}"
             print(f"ОТКАЗ фото {mid}: {exc}", file=sys.stderr, flush=True)
     json.dump(cache, open(cpath, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    order = {s: i for i, s in enumerate(STATUSES)}
-    items.sort(key=lambda e: order[e["status"]])
-    open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(render(items, a.zagolovok))
-    cnt = {s: sum(1 for e in items if e["status"] == s) for s in STATUSES}
-    stat = {"built": time.strftime("%H:%M:%S", time.gmtime()) + " UTC", "total": len(items), **cnt,
-            "bez_modeli": [e["id"] for e in items if e["status"] != "ne_doshel" and not e["model"]],
+    items.sort(key=lambda e: (e["model"] is None, bool(e["zamechanie"])))   # сперва с моделью (без замечаний выше), потом «нет модели Pixal3D»
+    open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(render(items, a.zagolovok, a.name))
+    s_modelyu = sum(1 for e in items if e["model"])
+    stat = {"built": time.strftime("%H:%M:%S", time.gmtime()) + " UTC", "total": len(items), "s_modelyu": s_modelyu,
+            "bez_modeli": len(items) - s_modelyu, "s_zamechaniem": sum(1 for e in items if e["zamechanie"]),
             "otkazy": [{"id": e["id"], "why": e["otkaz"]} for e in items if e["otkaz"]],
             "max_model": max([e["model"]["size"] for e in items if e["model"]] or [0]),
-            "items": [{"id": e["id"], "name": e["name"], "status": e["status"], "kratko": e["kratko"], "prichina": e["prichina"]} for e in items]}
+            "items": [{"id": e["id"], "name": e["name"], "model": bool(e["model"]), "zamechanie": e["zamechanie"]} for e in items]}
     json.dump(stat, open(os.path.join(out, "status.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     return stat
 
 
 def karta(e: dict, n: int) -> str:
     x = html.escape
-    nm, st = x(e["name"]), e["status"]
+    nm = x(e["name"])
     razm = f' <small>{x(e["razmer"])}</small>' if e["razmer"] else ""
-    if st == "ne_doshel":
+    zam = f'<div class="zam">замечание проверки: {x(e["zamechanie"])}</div>' if e["zamechanie"] else ""
+    knopka = f'<button type="button" class="brak" data-item="{x(e["id"])}" aria-pressed="false">Брак</button>'
+    if not e["model"]:
         im = (f'<img src="{e["fotofile"]["file"]}" alt="Фото магазина — {nm}" loading="lazy">' if e["fotofile"] else '<span class="noimg"></span>')
-        return (f'<div class="nd" id="p{n}">{im}<div><b>{nm}</b>{razm}<div class="st nd-t">не дошёл: {x(e["kratko"] or "причина не записана")}</div></div></div>')
+        why = f' ({x(e["otkaz"])})' if e["otkaz"] else ""
+        return (f'<div class="nd" id="p{n}" data-item="{x(e["id"])}">{im}<div class="nd-t"><b>{nm}</b>{razm}'
+                f'<div class="nm">{NET_MODELI}{why}</div>{zam}</div>{knopka}</div>')
     foto = (f'<figure class="ref"><img src="{e["fotofile"]["file"]}" alt="Фото магазина — {nm}" loading="lazy"><figcaption>Фото магазина</figcaption></figure>'
             if e["fotofile"] else '<figure class="ref"><div class="none">Фото магазина не найдено</div></figure>')
-    if e["model"]:
-        cap = "Модель" if st == "godne" else "Модель как получилась (краски нет)"
-        mv = (f'<figure><model-viewer src="{e["model"]["file"]}" camera-controls touch-action="pan-y" loading="lazy" reveal="auto" '
-              f'shadow-intensity="0.8" exposure="1" environment-image="neutral" camera-orbit="30deg 70deg auto" interaction-prompt="none" '
-              f'alt="{nm} — модель"></model-viewer><figcaption>{cap} · {e["model"]["size"]/1e6:.1f} МБ · крутите пальцем или мышью</figcaption></figure>')
-    else:
-        mv = f'<figure><div class="none">Модели нет{(" — " + x(e["otkaz"])) if e["otkaz"] else ""}</div></figure>'
-    if st == "godne":
-        stat = '<div class="st ok">годен</div>'
-    else:
-        stat = f'<div class="st bad-t">брак: {x(e["kratko"] or "причина не записана")}</div>'
-    return (f'<section class="pair {st}" id="p{n}"><h2><span class="n">{n}</span> {nm}{razm}</h2>'
-            f'<div class="row">{foto}{mv}</div>{stat}</section>')
+    mv = (f'<figure><model-viewer src="{e["model"]["file"]}" camera-controls touch-action="pan-y" loading="lazy" reveal="auto" '
+          f'shadow-intensity="0.8" exposure="1" environment-image="neutral" camera-orbit="30deg 70deg auto" interaction-prompt="none" '
+          f'alt="{nm} — модель Pixal3D"></model-viewer><figcaption>Модель Pixal3D, без переноса фото · {e["model"]["size"]/1e6:.1f} МБ · крутите пальцем или мышью</figcaption></figure>')
+    return (f'<section class="pair" id="p{n}" data-item="{x(e["id"])}"><h2><span class="n">{n}</span> {nm}{razm}</h2>'
+            f'<div class="row">{foto}{mv}</div><div class="bar">{knopka}{zam}</div></section>')
 
 
-def render(items: list[dict], zagolovok: str) -> str:
-    cnt = {s: sum(1 for e in items if e["status"] == s) for s in STATUSES}
-    cards, parts, nd, k = [], [], [], 0
-    for e in items:
-        k += 1
-        if e["status"] == "ne_doshel":
-            nd.append(karta(e, k))
-        else:
-            cards.append(karta(e, k))
-    parts.append("\n".join(cards))
+def render(items: list[dict], zagolovok: str, name: str = "demo-modeli") -> str:
+    cards, nd = [], []
+    for k, e in enumerate(items, 1):
+        (cards if e["model"] else nd).append(karta(e, k))
+    parts = ["\n".join(cards)]
     if nd:
-        parts.append('<h3 class="ndh">Не дошли до проверки</h3><div class="ndl">' + "\n".join(nd) + "</div>")
-    return (PAGE.replace("@@TITLE@@", html.escape(zagolovok)).replace("@@G@@", str(cnt["godne"])).replace("@@B@@", str(cnt["brak"]))
-            .replace("@@N@@", str(cnt["ne_doshel"])).replace("@@ALL@@", str(len(items)))
+        parts.append(f'<h3 class="ndh">{NET_MODELI}</h3><div class="ndl">' + "\n".join(nd) + "</div>")
+    return (PAGE.replace("@@TITLE@@", html.escape(zagolovok)).replace("@@NAME@@", html.escape(name))
+            .replace("@@M@@", str(len(cards))).replace("@@N@@", str(len(nd))).replace("@@ALL@@", str(len(items)))
             .replace("@@BUILT@@", time.strftime("%H:%M", time.gmtime()) + " UTC")
             .replace("@@CARDS@@", "\n".join(parts) or "<p>Список пуст.</p>"))
 
@@ -334,43 +345,86 @@ PAGE = """<!doctype html>
   header { position: sticky; top: 0; z-index: 5; background: #e9e9e7ee; padding: 8px 16px; border-bottom: 1px solid #d0d0cc; }
   header b { font-size: 17px; }
   header span { font-size: 14px; color: #555; }
+  #msg { display: none; margin: 6px 0 0; padding: 6px 10px; border-radius: 8px; background: #fff3cd; color: #6a4b00; font-size: 14px; }
+  #msg a { color: inherit; }
   main { padding: 0 16px 40px; max-width: 1100px; margin: 0 auto; }
-  .pair { margin: 22px 0 30px; }
+  .pair { margin: 22px 0 30px; scroll-margin-top: 52px; }
   h2 { font-size: 16px; margin: 0 0 8px; font-weight: 600; }
   h2 small, .nd small { font-weight: 400; color: #666; margin-left: 6px; }
   .n { display: inline-block; min-width: 24px; text-align: center; background: #222; color: #fff; border-radius: 12px; font-size: 13px; padding: 1px 6px; }
-  .pair { scroll-margin-top: 52px; }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
   .ref img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #f4f4f2; border-radius: 10px; display: block; }
   figure { margin: 0; }
   model-viewer { width: 100%; aspect-ratio: 1; height: auto; background: #f4f4f2; border-radius: 10px; --poster-color: #f4f4f2; }
   .none { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; text-align: center; background: #efefec; border: 2px dashed #c4c4be; border-radius: 10px; color: #777; padding: 8px; }
   figcaption { font-size: 13px; color: #555; padding: 4px 2px; }
-  .st { margin-top: 8px; padding: 8px 12px; border-radius: 8px; font-size: 15px; font-weight: 600; }
-  .st.ok { background: #d9f0dc; color: #14561f; }
-  .st.bad-t { background: #fbdcdc; color: #8c1d1d; }
-  .nd-t { background: none; padding: 0; margin: 2px 0 0; font-weight: 400; color: #666; font-size: 14px; }
+  .bar { display: flex; gap: 12px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  .zam { font-size: 14px; color: #666; }
+  button.brak { font: inherit; font-size: 15px; font-weight: 600; padding: 8px 18px; border-radius: 8px; border: 2px solid #b94a4a; background: #fff; color: #8c1d1d; cursor: pointer; flex: none; }
+  button.brak[aria-pressed="true"] { background: #b94a4a; color: #fff; }
+  button.brak[aria-pressed="true"]::after { content: " — в браке (нажмите, чтобы снять)"; font-weight: 400; font-size: 13px; }
+  button.brak:disabled { opacity: .6; }
+  .pair.isbrak .row { outline: 3px solid #b94a4a; outline-offset: 3px; border-radius: 10px; }
   .ndh { margin: 34px 0 8px; font-size: 15px; color: #555; }
   .ndl { display: grid; gap: 6px; }
   .nd { display: flex; gap: 10px; align-items: center; background: #f4f4f2; border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+  .nd.isbrak { outline: 3px solid #b94a4a; }
   .nd img, .nd .noimg { width: 56px; height: 56px; object-fit: contain; background: #fff; border-radius: 6px; flex: none; }
-  .bad { color: #b00020; font-size: 13px; }
+  .nd-t { flex: 1; min-width: 0; }
+  .nd .nm { color: #444; margin-top: 2px; }
+  .nd .zam { margin-top: 2px; }
   @media (max-width: 760px) {
     header { padding: 5px 12px; } header b { font-size: 14px; } header span { font-size: 12px; }
     main { padding: 0 12px 40px; }
+    .pair { scroll-margin-top: 92px; }
     .row { grid-template-columns: 1fr; }
     .ref img { aspect-ratio: auto; height: 26vh; }
     .none { aspect-ratio: auto; height: 120px; }
     model-viewer { aspect-ratio: auto; height: 38vh; min-height: 230px; }
     header .t { display: none; }
+    .nd { flex-wrap: wrap; } .nd button.brak { width: 100%; }
   }
 </style>
 </head>
-<body>
-<header><b>@@TITLE@@</b> <span>— годен @@G@@ · брак @@B@@ · не дошли @@N@@ (всего @@ALL@@)<span class="t"> · @@BUILT@@</span></span></header>
+<body data-page="@@NAME@@">
+<header><b>@@TITLE@@</b> <span>— с моделью Pixal3D @@M@@, без модели @@N@@ (всего @@ALL@@) · в браке: <span id="nbad">…</span><span class="t"> · @@BUILT@@</span></span><div id="msg"></div></header>
 <main>
 @@CARDS@@
 </main>
+<script>
+// «Брак» — только человек. Состояние живёт на сервере (/api/lab/demo-modeli/marks); не нажата — отметки нет.
+(function () {
+  var page = document.body.dataset.page, API = '/api/lab/demo-modeli/marks', msg = document.getElementById('msg'), nbad = document.getElementById('nbad');
+  function say(html) { if (html) { msg.innerHTML = html; msg.style.display = 'block'; } else { msg.style.display = 'none'; } }
+  function holder(b) { return b.closest('[data-item]'); }
+  function paint(b, bad) { b.setAttribute('aria-pressed', bad ? 'true' : 'false'); holder(b).classList.toggle('isbrak', bad); }
+  function count() { nbad.textContent = document.querySelectorAll('button.brak[aria-pressed="true"]').length; }
+  function why(r) {
+    if (r.status === 401) return 'Нет входа владельца — откройте <a href="/lab/mesh-audit">вход</a> и вернитесь на эту страницу. Отметка не записана.';
+    return 'Сервер не принял отметку (' + r.status + '). Отметка не записана.';
+  }
+  var btns = document.querySelectorAll('button.brak');
+  fetch(API + '?page=' + encodeURIComponent(page), { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+    if (!r.ok) { nbad.textContent = '?'; say(why(r)); return null; }
+    return r.json();
+  }).then(function (j) {
+    if (!j) return;
+    var bad = {}; (j.bad || []).forEach(function (i) { bad[i] = 1; });
+    btns.forEach(function (b) { paint(b, !!bad[b.dataset.item]); }); count();
+  }).catch(function () { nbad.textContent = '?'; say('Нет связи с сервером — отметки не загрузились.'); });
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () {
+      var want = b.getAttribute('aria-pressed') !== 'true';
+      b.disabled = true; paint(b, want); count();
+      fetch(API, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+                   body: JSON.stringify({ page: page, item: b.dataset.item, bad: want }) })
+        .then(function (r) { if (!r.ok) { paint(b, !want); say(why(r)); } else { say(''); } })
+        .catch(function () { paint(b, !want); say('Нет связи с сервером. Отметка не записана.'); })
+        .then(function () { b.disabled = false; count(); });
+    });
+  });
+})();
+</script>
 </body>
 </html>
 """
@@ -393,20 +447,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--vhod", action="append", help="файл со списком товаров/прогонов (можно несколько раз)")
     ap.add_argument("--papka", help="папка конвейера для строк «магазин:id»")
     ap.add_argument("--spisok", help="список id в --papka")
-    ap.add_argument("--iz-skriptov", help="маска скриптов пачки (a-noch-*.sh): пары --spisok/--papka берутся из них")
-    ap.add_argument("--zagolovok", default="Модели: фото слева, модель справа")
+    ap.add_argument("--iz-skriptov", help="маска скриптов пачки (a-noch-*.sh): пары --spisok/--papka и файлы --dop берутся из них")
+    ap.add_argument("--dop", action="append", help="файл прогона с карточками MCP (dop-*.json): название и тип, если товара нет в каталоге")
+    ap.add_argument("--zagolovok", default="Модели Pixal3D: фото слева, модель справа")
     ap.add_argument("--out", help="куда собрать страницу (по умолчанию ~/remlab-logs/demo-modeli/<name>)")
-    ap.add_argument("--name", default="demo-modeli", help="папка на проде: /opt/remlab/test/<name>/ (латиница, цифры, дефис)")
+    ap.add_argument("--name", default="demo-modeli", help="папка на проде: /opt/remlab/test/<name>/ (латиница, цифры, дефис); он же имя страницы в записи «Брак»")
     ap.add_argument("--publish", action="store_true")
     a = ap.parse_args(argv)
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,60}", a.name):
+    if not re.fullmatch(NAME_RE, a.name):
         ap.error("--name: латиница, цифры, дефис")
     if not (a.vhod or a.spisok or a.iz_skriptov):
         ap.error("нужен вход: --vhod, --spisok или --iz-skriptov")
     a.out = a.out or os.path.join(HOME, "remlab-logs", "demo-modeli", a.name)
     st = sobrat(a)
-    print(f"всего {st['total']}: годен {st['godne']}, брак {st['brak']}, не дошли {st['ne_doshel']}; "
-          f"без модели {len(st['bez_modeli'])}, отказов {len(st['otkazy'])}, самая большая модель {st['max_model']/1e6:.1f} МБ; страница {a.out}/index.html")
+    print(f"всего {st['total']}: с моделью Pixal3D {st['s_modelyu']}, без модели {st['bez_modeli']}, с замечанием проверки {st['s_zamechaniem']}; "
+          f"отказов {len(st['otkazy'])}, самая большая модель {st['max_model']/1e6:.1f} МБ; страница {a.out}/index.html")
     if a.publish and st["total"]:
         print("выложено:", publish(a.out, a.name))
     return 0

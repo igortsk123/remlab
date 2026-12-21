@@ -1,6 +1,7 @@
-"""tools/ops/demo_modeli_page.py (Z98): статус из паспорта, причина кратко, разбор входа, страница, сборка на подставных прогонах.
-Сеть, БД и платное не трогаются: название — подставной `imena`, модель ≤5 МБ копируется как есть, фото — PIL."""
+"""tools/ops/demo_modeli_page.py (Z98): модель Pixal3D до переноса фото, замечание проверки вместо вердикта кода, кнопка «Брак», разбор входа,
+сборка на подставных прогонах. Сеть, БД и платное не трогаются: название — подставной `imena`, модель ≤5 МБ копируется как есть, фото — PIL."""
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -15,30 +16,30 @@ DYRA = "dyra: форма: в модели провал там, где в фот�
 CLORE = "после отказа Salad — на Clore: не дошёл: машин не было: 3 раз подряд за 4 ч"
 
 
-def pasport(папка, name, gen_status, prichina="", glb=True, foto=True, razmery=(50, 40, 42)):
+def pasport(папка, name, gen_status, prichina="", syroy=True, foto=True, razmery=(50, 40, 42), sha_ok=True, vyhod=True):
+    """Папка товара: pasport.json с шагом gen; glb_syroy.glb (Pixal3D), glb.glb (итог с переносом фото — страница его не берёт), rgba.png."""
     d = os.path.join(папка, name)
     os.makedirs(d)
-    ps = {"vhod": {"razmery": {"sh": razmery[0], "g": razmery[1], "v": razmery[2]}},
-          "shagi": ([] if gen_status is None else [{"imya": "gen", "status": gen_status, "prichina": prichina}])}
+    data = b"glTF" + name.encode() * 400
+    gen = {"imya": "gen", "status": gen_status, "prichina": prichina}
+    if gen_status is None:
+        gen = None
+    if gen is not None and vyhod:
+        sha = hashlib.sha256(data).hexdigest() if sha_ok else "0" * 64
+        gen["vyhod"] = {"glb_syroy": ["glb_syroy.glb", sha]}
+    ps = {"vhod": {"razmery": {"sh": razmery[0], "g": razmery[1], "v": razmery[2]}}, "shagi": [] if gen is None else [gen]}
     json.dump(ps, open(os.path.join(d, "pasport.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    if glb:
-        open(os.path.join(d, "glb.glb"), "wb").write(b"glTF" + name.encode() * 400)
+    if syroy:
+        open(os.path.join(d, "glb_syroy.glb"), "wb").write(data)
+    open(os.path.join(d, "glb.glb"), "wb").write(b"glTF-s-perenosom-foto" * 200)
     if foto:
         from PIL import Image
         Image.new("RGBA", (40, 30), (200, 10, 10, 255)).save(os.path.join(d, "rgba.png"))
     return d
 
 
-@pytest.mark.parametrize("g,ожидание", [
-    ({"status": "proshla"}, "godne"),
-    ({"status": "ne_proshla", "prichina": IOU}, "brak"),
-    ({"status": "ne_proshla", "prichina": DYRA}, "brak"),
-    ({"status": "ne_proshla", "prichina": CLORE}, "ne_doshel"),   # не брак товара: машины не нашлось
-    ({"status": "ne_provereno", "prichina": "gen к3: ждёт ресурса (1-й раз подряд)"}, "ne_doshel"),
-    (None, "ne_doshel"),
-])
-def test_status(g, ожидание):
-    assert D.status_pasporta(g)[0] == ожидание
+def gen_of(d):
+    return json.load(open(d + "/pasport.json"))["shagi"][0]
 
 
 @pytest.mark.parametrize("pr,часть", [
@@ -56,20 +57,46 @@ def test_kratko(pr, часть):
     assert часть in D.kratko(pr)
 
 
+def test_pixal3d_только_выход_gen_с_совпавшим_хешем(tmp_path):
+    p = str(tmp_path)
+    d = pasport(p, "1_1", "proshla")
+    f, why = D.pixal3d(d, gen_of(d))
+    assert f == d + "/glb_syroy.glb" and why == ""
+    assert not f.endswith("/glb.glb")                                                 # итог с переносом фото страница не берёт никогда
+    d2 = pasport(p, "1_2", "proshla", sha_ok=False)                                   # файл не тот, что записал паспорт
+    assert D.pixal3d(d2, gen_of(d2)) == (None, "файл не совпал с записью паспорта")
+    d3 = pasport(p, "1_3", "ne_provereno", "gen к3: ждёт ресурса", vyhod=False)       # gen не отдал модель — чужой старый файл не в счёт
+    assert D.pixal3d(d3, gen_of(d3))[0] is None
+    d4 = pasport(p, "1_4", "proshla", syroy=False)
+    assert D.pixal3d(d4, gen_of(d4)) == (None, "файла нет на диске")
+    assert D.pixal3d(d4, None)[0] is None
+
+
+def test_iz_pasporta_замечание_а_не_вердикт(tmp_path):
+    p = str(tmp_path)
+    e = D.iz_pasporta(pasport(p, "1_1", "proshla"))
+    assert e["zamechanie"] == "" and e["glb"] and e["foto"] and e["razmer"] == "50×40×42 см"
+    assert "status" not in e                                                          # вердикта кода в записи нет
+    e = D.iz_pasporta(pasport(p, "1_2", "ne_proshla", IOU))
+    assert "88 % при норме 90 %" in e["zamechanie"] and e["glb"]                      # модель Pixal3D показываем и при замечании
+    e = D.iz_pasporta(pasport(p, "1_3", "ne_proshla", CLORE, syroy=False))
+    assert "машин не было" in e["zamechanie"] and e["glb"] is None
+    e = D.iz_pasporta(pasport(p, "1_4", None, syroy=False))
+    assert "не запускался" in e["zamechanie"] and e["glb"] is None
+
+
 def test_razbor_vhoda(tmp_path):
     p = str(tmp_path)
     d1 = pasport(p, "1_100", "proshla")
     pasport(p, "1_200", "ne_proshla", IOU)
-    строки = ["# комментарий", "", d1, "1:200", "9:999", "7_1\tbrak\t-\t-\tплохо\tКресло Х", "8_1\tbrak\t-\t-\tплохо"]
-    r = D.razobrat_vhod(строки, p)
-    by = {e["id"]: e for e in r}
-    assert by["1_100"]["status"] == "godne" and by["1_100"]["glb"] and by["1_100"]["foto"]
-    assert by["1_100"]["razmer"] == "50×40×42 см"
-    assert by["1_200"]["status"] == "brak"
-    assert by["9_999"]["status"] == "ne_doshel" and "паспорта не нашли" in by["9_999"]["prichina"]   # молча не теряем
-    assert by["7_1"]["name"] == "Кресло Х" and by["7_1"]["glb"] is None
+    строки = ["# комментарий", "", d1, "1:200", "9:999", "7_1\t/x/m.glb\t-\tзамечание\tКресло Х"]
+    by = {e["id"]: e for e in D.razobrat_vhod(строки, p)}
+    assert by["1_100"]["glb"] and by["1_100"]["foto"]
+    assert "88 %" in by["1_200"]["zamechanie"]
+    assert by["9_999"]["glb"] is None and "паспорта не нашли" in by["9_999"]["zamechanie"]   # молча не теряем
+    assert by["7_1"]["name"] == "Кресло Х" and by["7_1"]["glb"] == "/x/m.glb" and by["7_1"]["foto"] is None
     with pytest.raises(ValueError):
-        D.razobrat_vhod(["a\tneponyatno\t-\t-\tx"], p)
+        D.razobrat_vhod(["a\tb"], p)
 
 
 def test_iz_skriptov(tmp_path):
@@ -79,48 +106,58 @@ def test_iz_skriptov(tmp_path):
     assert D.iz_skriptov(str(tmp_path / "a-*.sh")) == [("/s/a.txt", "/p/a"), ("/s/b.txt", "/p/b")]
 
 
-def test_dobor_ne_proshla_bez_glb_у_не_дошёл(tmp_path):
-    d = pasport(str(tmp_path), "1_1", "ne_provereno", "gen к5: формы TRELLIS.2 нет")
-    e = D.iz_pasporta(d)
-    assert e["status"] == "ne_doshel" and e["glb"] is None and e["foto"]   # старая модель у не дошедшего не показывается
-
-
 def args(tmp_path, **kw):
-    a = dict(vhod=None, papka=None, spisok=None, iz_skriptov=None, zagolovok="Проба", out=str(tmp_path / "out"), name="t", publish=False)
+    a = dict(vhod=None, papka=None, spisok=None, iz_skriptov=None, dop=None, zagolovok="Проба", out=str(tmp_path / "out"), name="t-1", publish=False)
     a.update(kw)
     return argparse.Namespace(**a)
 
 
-def test_sborka_i_stranica(tmp_path):
+def sborka(tmp_path):
     p = str(tmp_path / "papka")
     os.makedirs(p)
     pasport(p, "1_100", "proshla")
     pasport(p, "1_200", "ne_proshla", IOU, razmery=(1, 2, 3))
     pasport(p, "1_300", "ne_proshla", DYRA)
-    pasport(p, "1_400", "ne_provereno", "gen к5: формы TRELLIS.2 нет", glb=False)
+    pasport(p, "1_400", "ne_provereno", "gen к5: формы TRELLIS.2 нет", syroy=False, vyhod=False)
     pasport(p, "1_500", "proshla", foto=False)
     sp = tmp_path / "s.txt"
     sp.write_text("1:100 1:200 1:300 1:400 1:500 1:999", encoding="utf-8")
     имена = {"1_100": "Стул <b>Мягкий</b>", "1_200": "Кресло"}
     st = D.sobrat(args(tmp_path, spisok=str(sp), papka=p), imena=lambda mid: (имена.get(mid, ""), ""))
-    assert (st["godne"], st["brak"], st["ne_doshel"], st["total"]) == (2, 2, 2, 6)
-    page = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
-    # порядок: годен → брак → не дошёл; у годных и брака — модель и фото; у не дошедших — только строка
-    assert page.index("годен</div>") < page.index("брак: форма не совпала") < page.index("не дошёл: форму не построили")
-    assert page.count("<model-viewer") == 4
-    assert "брак: форма не совпала с фото: 88 % при норме 90 %" in page
-    assert "брак: в модели провал" in page
-    assert "Стул &lt;b&gt;Мягкий&lt;/b&gt;" in page and "<b>Мягкий</b>" not in page           # название экранируется
-    assert "Название не найдено" in page                                              # названия нет — не пустая строка
-    assert "Фото магазина не найдено" in page                                                    # у 1_500 фото нет
-    assert "годен 2 · брак 2 · не дошли 2 (всего 6)" in page
-    assert "1×2×3 см" in page
+    return st, open(tmp_path / "out" / "index.html", encoding="utf-8").read(), sp, p, имена
+
+
+def test_sborka_i_stranica(tmp_path):
+    st, page, sp, p, имена = sborka(tmp_path)
+    assert (st["total"], st["s_modelyu"], st["bez_modeli"], st["s_zamechaniem"]) == (6, 4, 2, 4)
+    # справа ТОЛЬКО Pixal3D: четыре модели, подпись «без переноса фото», итоговых glb.glb в копиях нет
+    assert page.count("<model-viewer") == 4 and "Модель Pixal3D, без переноса фото" in page
     m = os.listdir(tmp_path / "out" / "m")
     assert sum(f.endswith(".glb") for f in m) == 4 and sum(f.endswith(".jpg") for f in m) == 4
-    assert json.load(open(tmp_path / "out" / "status.json", encoding="utf-8"))["bez_modeli"] == []
+    for f in m:
+        if f.endswith(".glb"):
+            assert b"s-perenosom-foto" not in open(tmp_path / "out" / "m" / f, "rb").read()
+    # нет модели — строка, а не карточка с пустым окном
+    assert page.count("нет модели Pixal3D") >= 2 and page.index('<h3 class="ndh">') > page.rindex("<model-viewer")
+    # вердикты кода не показываются: ни «годен», ни «брак: причина»; замечание — нейтральной строкой
+    assert "годен" not in page.lower() and "брак:" not in page
+    assert "замечание проверки: форма не совпала с фото: 88 % при норме 90 %" in page
+    assert "замечание проверки: в модели провал" in page
+    assert "замечание проверки: форму не построили" in page
+    # одна кнопка «Брак» на каждый товар (и с моделью, и без), по одной на id
+    assert page.count('class="brak"') == 6
+    for i in ("1_100", "1_200", "1_300", "1_400", "1_500", "1_999"):
+        assert f'<button type="button" class="brak" data-item="{i}"' in page
+    # запись на сервер: желаемое состояние, имя страницы
+    assert 'data-page="t-1"' in page and "/api/lab/demo-modeli/marks" in page and "bad: want" in page
+    assert "Стул &lt;b&gt;Мягкий&lt;/b&gt;" in page and "<b>Мягкий</b>" not in page           # название экранируется
+    assert "Название не найдено" in page and "Фото магазина не найдено" in page
+    assert "с моделью Pixal3D 4, без модели 2 (всего 6)" in page
+    assert "1×2×3 см" in page
+    assert json.load(open(tmp_path / "out" / "status.json", encoding="utf-8"))["otkazy"] == []
     # повтор: файлы те же (имя по содержимому), ничего не пересобирается заново
     st2 = D.sobrat(args(tmp_path, spisok=str(sp), papka=p), imena=lambda mid: (имена.get(mid, ""), ""))
-    assert st2["godne"] == 2 and sorted(os.listdir(tmp_path / "out" / "m")) == sorted(m)
+    assert st2["s_modelyu"] == 4 and sorted(os.listdir(tmp_path / "out" / "m")) == sorted(m)
 
 
 def test_dva_spiska_odin_tovar(tmp_path):
@@ -139,12 +176,23 @@ def test_imya_dlya_prod_papki():
         D.main(["--name", "ok"])   # входа нет
 
 
-def test_zapasnoe_nazvanie_po_tipu(tmp_path):
+def _kartochki(tmp_path, id_, kart):
     p = tmp_path / "p"
-    os.makedirs(p)
-    pasport(str(p), "1_77", "proshla")
-    (tmp_path / "s.txt").write_text("1:77", encoding="utf-8")
-    (tmp_path / "d.json").write_text(json.dumps({"roli": {"1:77": "стул"}}), encoding="utf-8")
+    os.makedirs(p, exist_ok=True)
+    pasport(str(p), f"1_{id_}", "proshla")
+    (tmp_path / "s.txt").write_text(f"1:{id_}", encoding="utf-8")
+    (tmp_path / "d.json").write_text(json.dumps({"roli": {f"1:{id_}": "стул"}, "kartochki": kart}), encoding="utf-8")
     (tmp_path / "a-1.sh").write_text(f"x --spisok {tmp_path}/s.txt --papka {p} --dop {tmp_path}/d.json\n", encoding="utf-8")
+
+
+def test_nazvanie_iz_kartochki_mcp_i_zapasnoe(tmp_path):
+    _kartochki(tmp_path, 88, {"1:88": {"name": "Тумба Моррис 47x55", "role": "тумба"}})
     D.sobrat(args(tmp_path, iz_skriptov=str(tmp_path / "a-*.sh")), imena=lambda mid: ("", ""))
-    assert "Стул — название не найдено, №77" in open(tmp_path / "out" / "index.html", encoding="utf-8").read()
+    page = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
+    assert "Тумба Моррис 47x55" in page and "название не найдено" not in page.lower()
+    D.sobrat(args(tmp_path, iz_skriptov=str(tmp_path / "a-*.sh"), out=str(tmp_path / "o2")), imena=lambda mid: ("Из каталога", ""))   # каталог главнее
+    assert "Из каталога" in open(tmp_path / "o2" / "index.html", encoding="utf-8").read()
+    # ни каталога, ни карточки — тип и номер, а не пустая строка
+    _kartochki(tmp_path, 77, {})
+    D.sobrat(args(tmp_path, iz_skriptov=str(tmp_path / "a-*.sh"), out=str(tmp_path / "o3")), imena=lambda mid: ("", ""))
+    assert "Стул — название не найдено, №77" in open(tmp_path / "o3" / "index.html", encoding="utf-8").read()
