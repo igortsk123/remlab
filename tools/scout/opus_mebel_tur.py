@@ -43,6 +43,7 @@ import korobki as K  # noqa: E402
 import opus_dekor as ODK  # noqa: E402
 import opus_dveri as OD  # noqa: E402
 import opus_stulya as OS  # noqa: E402
+import opus_storozh_mebeli as SM  # noqa: E402
 import slot_rules as SR  # noqa: E402
 import mesh_photo as MP  # noqa: E402
 
@@ -936,7 +937,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
              'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'proemy_poteryany': [], 'proemy_suzheny': [], 'kuski_poteryany': [], 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}, 'po_tipu': {'storona': 0, 'storozh': 0, 'gluhaya': 0, 'krovat': 0},
-             'os_popravlena': 0, 'krovat_narusheniya': [], 'prizhato': []}
+             'os_popravlena': 0, 'krovat_narusheniya': [], 'prizhato': [],
+             'mesto': {'sdvinuto': 0, 'ne_sdvinuto': 0}, 'mesto_spisok': []}      # Z107 (TG 4081): вышел за стену / наехал на предмет → минимальный сдвиг; не вышло — остался, строка в журнал
     if iz_zhivogo:
         stats['iz_zhivogo'] = {'ostavleno': 0, 'novyj_gde_pusto': 0, 'ne_podoshel': 0, 'propal_iz_kataloga': 0, 'kartin_ostavleno': 0}
     kodom = vidy_kodom()
@@ -954,6 +956,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
         items = K.bez_ulicy(vse, K.komnaty_itoga(panel), kcfg)       # балкон и лоджия — без мебели (TG 3704)
         stats['na_ulice'] += len(vse) - len(items)
         got = assign(items, panel['rooms']) if panel['rooms'] else {}
+        pyatna_etazha: list = []                          # Z107: итоговые пятна предметов уже расставленных комнат этажа — для сдвига «с наезда на соседа через стену»
         for room in panel['rooms']:
             rid = by_src.get((panel['id'], room['id']))
             if rid is None or rid not in entries:
@@ -999,6 +1002,15 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                         stats['dveri'][k] += v
                 stats['dveri_ne_sdvinuto'] += [{'room': rid, 'type': t} for t in sc['ne_sdvinuto_spisok']]
                 stats['dveri_u_dveri'] += [{'room': rid, 'type': t} for t in sc['u_dveri_spisok']]       # сантехника у двери: на месте, с пометкой
+            mcfg = cfg.get('storozh_mesta') or {}
+            if mcfg.get('enabled') and here:              # Z107 (владелец TG 3998/4081): предмет не через стену и не на соседе — минимальный сдвиг кодом, не вышло — остаётся (`opus_storozh_mebeli.py`)
+                zm = unary_union(dz) if (dcfg.get('enabled') and dz) else None
+                here, sc = SM.sdvinut(here, P, pyatna_etazha, zm, mcfg, cfg.get('ploskie', {}))
+                stats['mesto']['sdvinuto'] += sc['sdvinuto']
+                stats['mesto']['ne_sdvinuto'] += sc['ne_sdvinuto']
+                stats['mesto_spisok'] += [{'room': rid, **z} for z in sc['sdvinuto_spisok'] + sc['ne_sdvinuto_spisok']]
+                for line in sc['zhurnal']:
+                    print(f'opus_mebel: комната {rid}: {line}', flush=True)
             dk = cfg.get('dekor') or {}
             vd = dk.get('vidy') or {}
             kind = entries[rid]['kind']
