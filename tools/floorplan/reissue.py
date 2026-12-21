@@ -245,6 +245,72 @@ def poteri_sku(new: dict, old: dict, rooms=None) -> list:
             if sk.get(f) is not None and now[k].get(f) is None]
 
 
+MEBEL_TOVAR = ('pid', 'msid') + SKU_STOREZH     # товар и его подкраска/семья: «был этот — стал этот»
+MEBEL_DOPUSK = 1.0                                # см и градусы: округление при пересчёте, не сдвиг места
+POVOROTY = ('rot', 'yaw', 'rotation')
+
+
+def _chisla(d) -> dict:
+    return {k: float(v) for k, v in (d or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)} if isinstance(d, dict) else {}
+
+
+def _predmety(bundle: dict, rooms) -> dict:
+    """{(вариант, 'items'|'decor', роль): (sku, место)} предметов и декора вариантов комнат `rooms` (None — всех); место — числа x, y, rot, w, d (предмет)
+    или числа `place` (декор)."""
+    out = {}
+    for v in bundle.get('variants') or []:
+        if rooms is not None and v.get('room_id') not in rooms:
+            continue
+        for kind in ('items', 'decor'):
+            for it in v.get(kind) or []:
+                if not isinstance(it, dict) or it.get('role') is None:
+                    continue
+                mesto = _chisla({c: it.get(c) for c in ('x', 'y', 'rot', 'w', 'd')}) if kind == 'items' else _chisla(it.get('place'))
+                out.setdefault((v.get('id'), kind, it['role']), (it.get('sku') if isinstance(it.get('sku'), dict) else {}, mesto))
+    return out
+
+
+def _mesto_otlichie(a: dict, b: dict) -> list:
+    """Какие числа места разошлись больше допуска; число есть только с одной стороны — тоже расхождение."""
+    out = []
+    for c in sorted(set(a) | set(b)):
+        x, y = a.get(c), b.get(c)
+        if x is None or y is None:
+            out.append(c)
+            continue
+        dd = abs(x - y)
+        if c in POVOROTY:
+            dd = min(dd % 360, 360 - dd % 360)
+        if dd > MEBEL_DOPUSK:
+            out.append(c)
+    return out
+
+
+def izmeneniya_mebeli(new: dict, old: dict, rooms=None, mesto: bool = True, propazha: bool = True, objyavleno=()) -> tuple[list, int]:
+    """ОБЩАЯ СВЕРКА МЕБЕЛИ (Z95 хвост, директор 21.12 05:10): предмет и декор каждого варианта «было ↔ стало» по ключу (вариант, роль), а не по месту, — подмена
+    товара или сдвиг места не прячутся за «предмета не было». Расходится товар (`pid`, `msid`), подкраска или семья (`tint`, `fam`, `SKU_STOREZH` — сверх
+    `poteri_sku`: там только потеря), а при `mesto` — ещё и место (x, y, rot, w, d; допуск `MEBEL_DOPUSK`). `propazha` — предмет прежней версии в новой
+    пропал. `objyavleno` — {(комната, роль)}, где сборщик сам объявил замену товара (прежний не подошёл месту или пропал из каталога): их товар не сверяем.
+    → (['комната/роль: что было → что стало', …], сколько предметов сверено)."""
+    was, now = _predmety(old, rooms), _predmety(new, rooms)
+    komnata = {v.get('id'): v.get('room_id') for v in (old.get('variants') or []) + (new.get('variants') or [])}
+    bad, n = [], 0
+    for k, (sk0, m0) in was.items():
+        name = f'{komnata.get(k[0]) or k[0]}/{k[2]}'
+        if k not in now:
+            if propazha:
+                bad.append(f'{name}: предмета нет')
+            continue
+        n += 1
+        sk1, m1 = now[k]
+        if (komnata.get(k[0]), k[2]) not in objyavleno:
+            bad += [f'{name}: {f} {str(sk0.get(f))[:24]} → {str(sk1.get(f))[:24]}' for f in MEBEL_TOVAR
+                    if sk0.get(f) != sk1.get(f) and (f in ('pid', 'msid') or sk0.get(f) is not None)]       # подкраска/семья, которых не было, а теперь есть — не замена
+        if mesto:
+            bad += [f'{name}: место {c} {m0.get(c)} → {m1.get(c)}' for c in _mesto_otlichie(m0, m1)]
+    return bad, n
+
+
 def old_from_list(path: str | None) -> dict:
     """`--old-from`: файл «id тура<TAB>путь к прежней версии (json)», # — комментарий; первая колонка-заголовок `job` пропускается."""
     out = {}
@@ -282,12 +348,13 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
             pass
     if old_file:                             # --old-from: прежняя версия — названный файл (починка 21.12: версия тура до порчи подкраски)
         old_text, old_from = Path(old_file).read_text(encoding='utf-8'), 'fajl'
+    otvet_p = None
     if otvet:                                # --po-otvetu: мебель заново по ответу нейросети; стены, оси и товары дальше — обычный перевыпуск от этой версии
         rc, rep, new_p = po_otvetu(api, cfg, jid, run_dir / jid, result, old_text, otvet_cmd)
         if rc != 0:
             return {'id': jid, 'status': 'refused' if rc == 2 else 'failed', 'why': rep.get('refusal') or rep.get('why') or f'rc={rc}',
                     'detail': rep.get('detail'), 'from': base}
-        old_text, old_from = new_p.read_text(encoding='utf-8'), 'otvet'
+        old_text, old_from, otvet_p = new_p.read_text(encoding='utf-8'), 'otvet', new_p
     rc, rep, new_p = build(cfg, jid, run_dir / jid, result, old_text, cmd, osi)
     rep = {**rep, 'old_from': old_from}
     if rc == 2:
@@ -304,6 +371,19 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
     if lost:
         return {'id': jid, 'status': 'refused', 'why': 'sku_fields_lost', 'from': base,
                 'detail': f"у перенесённой мебели пропали поля ({len(lost)}): {', '.join(lost[:6])} — тур на прежней версии, проход остановлен"}
+    # СВЕРКА МЕБЕЛИ: «перевыпуск не меняет в мебели ничего, кроме объявленного». Перенесённые комнаты (`kept_furniture`) — против прежней версии целиком (товар,
+    # подкраска, семья, место, пропажа предмета); `--po-otvetu` — ещё и против ЖИВОЙ версии: товар, подкраска и семья на том же месте (комната + роль) те же, кроме
+    # замен, которые сборщик объявил сам (`<out>.zamena.json`: живой товар не подошёл месту или пропал из каталога); место по ответу нейросети — меняется
+    new_j = json.loads(data)
+    mb, n_sr = izmeneniya_mebeli(new_j, json.loads(old_text), rep.get('kept_furniture'))
+    if otvet:
+        zam_p = otvet_p.with_name(otvet_p.name + '.zamena.json')
+        zam = {(z['room'], z['role']) for z in json.loads(zam_p.read_text(encoding='utf-8'))} if zam_p.exists() else set()
+        mb2, n2 = izmeneniya_mebeli(new_j, json.loads(src['bundle']), None, mesto=False, propazha=False, objyavleno=zam)
+        mb, n_sr = mb + [x for x in mb2 if x not in mb], n_sr + n2
+    if mb:
+        return {'id': jid, 'status': 'refused', 'why': 'mebel_izmenena', 'from': base, 'old_from': old_from,
+                'detail': f"перевыпуск изменил мебель ({len(mb)}): {'; '.join(mb[:6])} — тур на прежней версии"}
     gone = cams_gate.lost(json.loads(data), json.loads(src['bundle']))
     if gone:
         return {'id': jid, 'status': 'refused', 'why': 'no_cams', 'from': base,
@@ -315,7 +395,7 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
     if not g['ok']:
         return {'id': jid, 'status': 'refused', 'why': 'priced_not_3d', 'from': base,
                 'detail': f"в цене без 3D или без ядра {len(g['block'])}: {priced_vs_3d.brief(g['block'])} — тур на прежней версии"}
-    row = {'id': jid, 'from': base, 'old_from': old_from, 'same_bytes': data == src['bundle'].encode('utf-8'), **{k: rep.get(k) for k in ROOMS},
+    row = {'id': jid, 'from': base, 'old_from': old_from, 'same_bytes': data == src['bundle'].encode('utf-8'), 'mebel_sverka': n_sr, **{k: rep.get(k) for k in ROOMS},
            **({'priced_3d_error': g['error']} if g['error'] else {}), **({'osi_line': osi_line} if osi_line else {}),
            **({'osi': rep['osi']} if rep.get('osi') else {})}
     if dry:
@@ -697,6 +777,8 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
         rows.append(r)
         zhurnal_add(cfg.base, r, a.dry_run)
         print(line(r), flush=True)
+        if r.get('why') == 'mebel_izmenena':     # общая сверка мебели: тур не публикуется, остальные идут дальше
+            print(f'WARN:reissue: тур {jid} не перевыпущен — {r.get("detail")}', flush=True)
         if r.get('why') == 'sku_fields_lost':    # сторож прохода: одна потеря — код сборки испорчен, остальные туры не трогаем
             print(f'WARN:reissue: проход остановлен на туре {jid} — {r.get("detail")}; не перевыпущено туров {len(ids) - len(rows)}', flush=True)
             break
