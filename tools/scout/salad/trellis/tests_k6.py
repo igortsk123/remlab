@@ -155,10 +155,27 @@ print('[6] веса, узлы, папки')
 m = W.ComfyK6Backend()._models('int8')
 ut = [(r, f, v) for r, f, v in m if r == W.K6_UT_REPO]
 ok('пять файлов UltraTex закреплённой ревизии', sorted(f for _, f, _ in ut) == sorted(W.K6_UT_FILES) and all(v == W.K6_UT_REV for _, _, v in ut) and len(W.K6_UT_REV) == 40)
-ok('остальные веса — как у образа к2 (comfy-d3d)', [x for x in m if x[0] != W.K6_UT_REPO] == W.ComfyD3DBackend()._models('int8'))
+ok('остальные веса — из списка образа к2 (comfy-d3d) с теми же ревизиями', {x for x in m if x[0] != W.K6_UT_REPO} <= set(W.ComfyD3DBackend()._models('int8')))
 imena = {os.path.basename(f) for _, f, _ in m}
 nuzhny = {v for n in P.values() for v in n['inputs'].values() if isinstance(v, str) and v.endswith('.safetensors')}
-ok('каждый файл весов, который грузит граф, есть в списке воркера', nuzhny <= imena, sorted(nuzhny - imena))
+ok('веса воркера = РОВНО файлы, которые грузит граф (12, без лишнего основы)', imena == nuzhny and len(m) == len(imena) == 12, sorted(imena ^ nuzhny))
+ok('лишнего основы нет: TRELLIS.2, VAE текстуры, Direct3D 512/1536', not any(x in f for _, f, _ in m for x in ('trellis_2_int8', 'texture_vae', 'v3_512', 'v3_1536')))
+try:
+    W.ComfyK6Backend()._models('bf16')
+    err = None
+except RuntimeError as e:
+    err = str(e)
+ok('k6 не int8 → отказ (в образе только int8)', err is not None and 'int8' in err, err)
+old = W.K6_PROMPT
+W.K6_PROMPT = {**old, 'x': {'class_type': 'UNETLoader', 'inputs': {'unet_name': 'neizvestno.safetensors'}}}
+try:
+    W.k6_vesa()
+    err = None
+except RuntimeError as e:
+    err = str(e)
+finally:
+    W.K6_PROMPT = old
+ok('файл в графе без источника весов → отказ, а не тихий пропуск', err is not None and 'neizvestno' in err, err)
 ok('папка весов файла — та, откуда его грузит узел', all(f.split('/')[0] in ('diffusion_models', 'vae', 'clip_vision', 'geometry_estimation', 'background_removal', 'loras', 'embeddings') for _, f, _ in m))
 with tempfile.TemporaryDirectory() as d:
     be = W.ComfyK6Backend()
@@ -170,13 +187,14 @@ with tempfile.TemporaryDirectory() as d:
     calls = []
     be._sh = lambda cmd, what, **kw: calls.append(cmd)
     try:
-        os.environ.pop('PIXTEX_K6_FETCH', None)
+        os.environ['PIXTEX_K6_FETCH'] = '1'                               # прежний выключатель докачки больше ничего не открывает
         try:
             be._install()
             err = None
         except RuntimeError as e:
             err = str(e)
-        ok('нет узлов в образе и нет PIXTEX_K6_FETCH → отказ, в сеть не ходим', err is not None and 'PIXTEX_K6_FETCH' in err and not calls, err)
+        os.environ.pop('PIXTEX_K6_FETCH')
+        ok('нет узлов в образе → отказ, в сеть не ходим (и с PIXTEX_K6_FETCH=1)', err is not None and 'нужен образ k6' in err and not calls, err)
         with open(os.path.join(d, 'opt', 'REF'), 'w') as f:
             f.write(W.K6_NODES_REF + '\n')
         be._install()
@@ -185,15 +203,10 @@ with tempfile.TemporaryDirectory() as d:
         ok('папки models/loras и models/embeddings созданы', all(os.path.isdir(os.path.join(be.base, 'models', s)) for s in ('loras', 'embeddings')))
     finally:
         W.K6_NODES_SRC, W.ComfyD3DBackend._install = old
-be = W.ComfyK6Backend()
-calls = []
-be._sh = lambda cmd, what, **kw: calls.append((cmd, kw.get('env', {}).get('HF_HUB_OFFLINE')))
-be._fetch_ultratex()
-ok('без PIXTEX_K6_FETCH веса UltraTex не качаются', not calls)
-os.environ['PIXTEX_K6_FETCH'] = '1'
-be._fetch_ultratex()
-os.environ.pop('PIXTEX_K6_FETCH')
-ok('PIXTEX_K6_FETCH=1: отдельный процесс онлайн, ревизия и 5 файлов', len(calls) == 1 and calls[0][1] == '0' and W.K6_UT_REV in calls[0][0] and all(f in calls[0][0] for f in W.K6_UT_FILES))
+src_w = open(os.path.join(HERE, 'worker_trellis.py'), encoding='utf-8').read()
+k6_kod = src_w[src_w.index('class ComfyK6Backend'):]
+k6_kod = k6_kod[:k6_kod.index('\nclass ') if '\nclass ' in k6_kod else len(k6_kod)]
+ok('в коде к6 нет докачки: ни PIXTEX_K6_FETCH, ни curl/pip, ни HF_HUB_OFFLINE=0', not any(x in k6_kod for x in ("'PIXTEX_K6_FETCH'", "'curl'", "'pip'", "'HF_HUB_OFFLINE': '0'")))
 os.environ.update(MODEL='pixal3d-tex', PIXTEX_SHAPE_FROM='k6')
 ok('backend(): pixal3d-tex + PIXTEX_SHAPE_FROM=k6 → ComfyK6Backend', type(W.backend()) is W.ComfyK6Backend)
 os.environ['PIXTEX_SHAPE_FROM'] = 'comfy-d3d'
@@ -227,7 +240,16 @@ print('[8] Dockerfile.k6 = константы воркера')
 df = open(os.path.join(HERE, 'Dockerfile.k6'), encoding='utf-8').read()
 ok('коммит узлов и папка в образе == K6_NODES_REF / K6_NODES_SRC', df.count(W.K6_NODES_REF) >= 2 and W.K6_NODES_SRC in df and os.path.dirname(W.K6_NODES_SRC) + '/REF' in df)
 ok('pymeshfix образа == воркера', W.K6_PYMESHFIX in df)
-ok('основа — образ к2 по digest, ENV HF_HUB_OFFLINE=1', re.search(r'ARG BASE=\S+@sha256:[0-9a-f]{64}\n', df) is not None and 'ENV HF_HUB_OFFLINE=1' in df)
+ok('основа по digest, ENV HF_HUB_OFFLINE=1', re.search(r'ARG BASE=\S+@sha256:[0-9a-f]{64}\n', df) is not None and 'ENV HF_HUB_OFFLINE=1' in df)
+ok('основа — образ КОДА pixal3d-bw (весов в нём нет), не образ пробы Direct3D', re.search(r'ARG BASE=\S+@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec\n', df) is not None)
+ok('ComfyUI образа == COMFY_D3D_REF / COMFY_D3D_SRC', df.count(W.COMFY_D3D_REF) >= 2 and W.COMFY_D3D_SRC + '/REF' in df)
+kachaet = [x for x in df.split('\nRUN ') if 'hf_hub_download' in x and 'ENV HF_HUB_OFFLINE=1' not in df.split(x)[0]]
+v_obraze = {(r, f, v) for x in kachaet for r, f, v in re.findall(r"\('([^']+)', '([^']+\.safetensors)', '([0-9a-f]{40})'\)", x)}
+ok('Dockerfile кладёт РОВНО веса графа (k6_vesa) тех же ревизий, лишнего нет', v_obraze == set(W.k6_vesa()), sorted(v_obraze ^ set(W.k6_vesa())))
+proverka = df[df.index('ENV HF_HUB_OFFLINE=1'):]
+ok('после HF_HUB_OFFLINE=1 сверка всех 12 файлов офлайн', all(f in proverka for _, f, _ in W.k6_vesa()))
+ok('код узлов после весов (Р4)', df.index('ComfyUI-3DPrintNodes/archive') > df.rindex('hf_hub_download'))
+ok('в образе нет докачки на ноде (PIXTEX_K6_FETCH)', 'PIXTEX_K6_FETCH' not in df)
 
 print('ИТОГ:', 'ошибок 0' if not bad else f'ОШИБОК {bad}')
 sys.exit(1 if bad else 0)

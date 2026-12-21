@@ -2,7 +2,7 @@
 форма и краска одним заходом на машине (worker_trellis.ComfyK6Backend, PIXTEX_SHAPE_FROM=k6). Всё общее — в `shag_gen.py`, здесь только настройки конвейера 6.
 
 Вход — наша вырезка (шаг put), её альфа — маска предмета графа. Дорога только «одно фото»: граф владельца берёт один кадр.
-Образ — `Dockerfile.k6` (сборка `build-k6-trial.yml`, только digest); веса UltraTex машина качает на прогреве (PIXTEX_K6_FETCH=1, ревизия закреплена в воркере).
+Образ — `Dockerfile.k6` (сборка `build-k6-trial.yml`, только digest); образ v2 несёт ВСЕ веса графа (рецепт Р2), машина ничего не качает.
 Значения из `kontekst.dop` главнее этих (пробы). Группу Salad и потолки даёт прогон."""
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from tools.scout.konveyer import shag_gen as G
 
 OBRAZ = G.K6_IMAGE         # digest образа к6 — в shag_gen.py (образы — в одном месте); пусто — шаг не запускает машину
 NASTROJKI = {'gen_image': OBRAZ,
-             'gen_worker_env': {'PIXTEX_SHAPE_FROM': 'k6', 'PIXTEX_COMFY_QUANT': 'int8', 'PIXTEX_K6_FETCH': '1'},
+             'gen_worker_env': {'PIXTEX_SHAPE_FROM': 'k6', 'PIXTEX_COMFY_QUANT': 'int8'},
              'gen_max_min': 600, 'gen_ready_min': 60}
 
 

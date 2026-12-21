@@ -3,9 +3,11 @@
 
 Запускается сборкой (build-k6-trial.yml):
   1) pymeshfix так, как его зовёт CleanMesh пакета автора (PyTMesh → fill_small_boundaries): коробка без крышки становится замкнутой;
-  2) `ComfyK6Backend().load()` воркера поднимает ComfyUI образа (`--cpu`) с пакетом узлов из образа (файл REF), веса — из кэша образа;
-     веса UltraTex в образ не входят (их качает нода по PIXTEX_K6_FETCH=1) — здесь на их место кладутся пустышки с теми же именами;
-  3) граф задания к6 (`k6_graph`) отправляется в ComfyUI: он проверяет имена узлов и входов, типы связей и имена файлов весов. Расчёт не нужен.
+  2) веса (образ v2, рецепт Р2/Р3): в кэше образа лежат ровно 12 файлов графа (`k6_vesa`) нужных ревизий, каждый целый (длина = заголовок safetensors + данные),
+     лишних файлов весов нет; HF_HUB_OFFLINE=1;
+  3) `ComfyK6Backend().load()` воркера поднимает ComfyUI образа (`--cpu`) с пакетом узлов и настоящими весами из образа — без сети (docker --network none):
+     если бы старт что-то качал, он бы упал;
+  4) граф задания к6 (`k6_graph`) отправляется в ComfyUI: он проверяет имена узлов и входов, типы связей и имена файлов весов. Расчёт не нужен.
 Код 0 — всё принято."""
 import io
 import json
@@ -16,7 +18,6 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.update({'PIXTEX_COMFY_FLAGS': '--cpu', 'PIXTEX_COMFY_ROOT': '/tmp/k6-check'})   # HF_HUB_OFFLINE=1 — из образа; сеть закрывает docker --network none
-os.environ.pop('PIXTEX_K6_FETCH', None)
 
 import worker_trellis as W  # noqa: E402
 from PIL import Image  # noqa: E402
@@ -49,24 +50,45 @@ def meshfix() -> None:
     ok(f'pymeshfix {pymeshfix.__version__}: дыра закрыта (граней {len(f)} → {len(f2)}, рёбер не по 2: {int((cnt != 2).sum())})', len(f2) > len(f) and (cnt == 2).all())
 
 
+def celyj(path: str) -> int:
+    """Длина файла safetensors по его заголовку (8 байт длины + JSON + данные до последнего смещения); 0 — заголовок не читается."""
+    try:
+        with open(path, 'rb') as fh:
+            n = int.from_bytes(fh.read(8), 'little')
+            head = json.loads(fh.read(n))
+        return 8 + n + max((t['data_offsets'][1] for k, t in head.items() if k != '__metadata__'), default=0)
+    except Exception:  # noqa: BLE001 — любой сбой чтения = файл не цел
+        return 0
+
+
+def vesa() -> None:
+    """Все веса графа — в образе, нужных ревизий, целые; лишних файлов весов в кэше нет (основа похудела)."""
+    from huggingface_hub import hf_hub_download
+    ok('HF_HUB_OFFLINE=1 в образе', os.environ.get('HF_HUB_OFFLINE') == '1', repr(os.environ.get('HF_HUB_OFFLINE')))
+    nado = W.k6_vesa()
+    vsego = 0
+    for repo, fn, rev in nado:
+        try:
+            p = hf_hub_download(repo, fn, revision=rev)
+        except Exception as e:  # noqa: BLE001
+            ok(f'вес {fn}', False, f'нет в образе ({type(e).__name__}: {str(e)[:160]})')
+            continue
+        size, dlina = os.path.getsize(p), celyj(p)
+        vsego += size
+        ok(f'вес {fn} @{rev[:8]}: {size / 2 ** 30:.2f} ГиБ, целый', size > 0 and size == dlina, f'длина {size}, по заголовку {dlina}')
+    hf = os.environ.get('HF_HOME', '/data/hf')
+    est = {f for _, _, fs in os.walk(hf) for f in fs if f.endswith('.safetensors')}
+    lishnie = est - {os.path.basename(f) for _, f, _ in nado}
+    ok(f'весов графа {len(nado)}, всего {vsego / 2 ** 30:.2f} ГиБ; лишних файлов весов в {hf} нет', not lishnie, ', '.join(sorted(lishnie)))
+
+
 def main() -> int:
     meshfix()
     mark = os.path.join(os.path.dirname(W.K6_NODES_SRC), 'REF')
     ok('пакет узлов в образе — коммит воркера', os.path.isfile(mark) and open(mark).read().strip() == W.K6_NODES_REF and os.path.isfile(os.path.join(W.K6_NODES_SRC, 'clean_mesh.py')))
+    vesa()
     be = W.ComfyK6Backend()
-    pust = '/tmp/k6-check/pustyshki'
-    os.makedirs(pust, exist_ok=True)
-    real_dl = be._download
-
-    def dl(repo, fn, rev):
-        if repo != W.K6_UT_REPO:
-            return real_dl(repo, fn, rev)
-        p = os.path.join(pust, os.path.basename(fn))
-        open(p, 'wb').close()
-        return p
-
-    be._download = dl
-    print('запуск ComfyUI образа:', json.dumps(be.load(), ensure_ascii=False))
+    print('запуск ComfyUI образа (без сети):', json.dumps(be.load(), ensure_ascii=False))
     real = urllib.request.urlopen
     img = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
     img.paste((180, 140, 90, 255), (60, 40, 200, 220))

@@ -3859,6 +3859,21 @@ def k6_graph(name: str, jid: str) -> dict:
     return api
 
 
+def k6_vesa() -> list:
+    """Веса к6 = ровно файлы, которые грузит граф владельца (входы-имена `*.safetensors` узлов K6_PROMPT), с их репозиторием и ревизией. Один источник и для образа
+    (Dockerfile.k6 сверяет тесты), и для машины. Лишнее основы (TRELLIS.2, VAE текстуры, Direct3D 512/1536) сюда не попадает; файл графа без источника — ошибка.
+    → [(репозиторий, путь в репозитории, ревизия)]."""
+    nado = {v for n in K6_PROMPT.values() for v in n.get('inputs', {}).values() if isinstance(v, str) and v.endswith('.safetensors')}
+    est = [(r, f) for r, f in COMFY_COMMON + COMFY_WEIGHTS['int8'] if r in D3D_REVS]
+    est += [(D3D_REPO, f'diffusion_models/direct3d_v3_{r}_int8_convrot.safetensors') for r in (512, 1024, 1536)] + [(D3D_REPO, D3D_VIT)]
+    est += [(K6_UT_REPO, f) for f in K6_UT_FILES]
+    out = [(r, f, K6_REVS[r]) for r, f in est if os.path.basename(f) in nado]
+    net = nado - {os.path.basename(f) for _, f, _ in out}
+    if net:
+        raise RuntimeError(f'k6: граф грузит веса без источника: {sorted(net)}')
+    return out
+
+
 def k6_itog(hist: dict, base: str) -> str:
     """Итоговый GLB задания — ровно выход узла SaveGLB (380) в истории этого prompt, не поиск по папке (старый файл или чужое задание не подхватятся). → путь; нет — RuntimeError."""
     got = (((hist.get('outputs') or {}).get(K6_SAVE) or {}).get('3d') or [])
@@ -3887,30 +3902,19 @@ def k6_zapasnoe_vnimanie(api: dict, errs: list) -> str | None:
 
 
 class ComfyK6Backend(ComfyD3DBackend):
-    """`pixal3d-tex` с PIXTEX_SHAPE_FROM=k6 — конвейер 6: граф владельца целиком (`k6_graph`). ComfyUI v0.48.0 и веса Pixal3D/Direct3D/MoGe — из образа (Dockerfile.k6 поверх
-    образа к2); пакет узлов автора — из образа (K6_NODES_SRC) или, при PIXTEX_K6_FETCH=1, на прогреве по коммиту; веса UltraTex качаются ТОЛЬКО при PIXTEX_K6_FETCH=1
-    отдельным процессом (в сеть идёт он, сам воркер и ComfyUI — офлайн по ревизиям K6_REVS). Форма задания (куб драйвера) не используется."""
-    fetch_s = 0.0
+    """`pixal3d-tex` с PIXTEX_SHAPE_FROM=k6 — конвейер 6: граф владельца целиком (`k6_graph`). ВСЁ — из образа к6 v2 (Dockerfile.k6, рецепт Salad, владелец TG 3901/3910):
+    ComfyUI v0.48.0, пакет узлов автора (K6_NODES_SRC) и РОВНО те веса, что грузит граф (`k6_vesa`: Pixal3D, Direct3D 1024, DINOv3, MoGe, BiRefNet, UltraTex) по ревизиям K6_REVS.
+    На машине ничего не качается: чего нет в образе — отказ при старте. Форма задания (куб драйвера) не используется."""
 
     def _uzly(self) -> None:
-        """Пакет узлов ComfyUI-3DPrintNodes в custom_nodes базы ComfyUI: из образа (файл REF = K6_NODES_REF) или докачка по коммиту (PIXTEX_K6_FETCH=1)."""
+        """Пакет узлов ComfyUI-3DPrintNodes в custom_nodes базы ComfyUI — только из образа (файл REF = K6_NODES_REF); другого источника нет."""
         dst = os.path.join(self.base, 'custom_nodes', 'ComfyUI-3DPrintNodes')
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         mark = os.path.join(os.path.dirname(K6_NODES_SRC), 'REF')
-        src = K6_NODES_SRC if os.path.isfile(mark) and open(mark, encoding='utf-8').read().strip() == K6_NODES_REF else None
-        if src is None:
-            if os.environ.get('PIXTEX_K6_FETCH') != '1':
-                raise RuntimeError(f'нужен образ k6: в {K6_NODES_SRC} нет ComfyUI-3DPrintNodes {K6_NODES_REF[:12]}; докачка — только по PIXTEX_K6_FETCH=1')
-            src = os.path.join(os.path.dirname(self.base), 'k6-nodes')
-            os.makedirs(src, exist_ok=True)
-            tgz = src + '.tar.gz'
-            self._povtor('узлы ComfyUI-3DPrintNodes', lambda: self._sh(
-                ['curl', '-fsSL', '--retry', '8', '--retry-delay', '5', '--retry-all-errors', '--connect-timeout', '30', '-o', tgz,
-                 f'https://github.com/bentay85/ComfyUI-3DPrintNodes/archive/{K6_NODES_REF}.tar.gz'], 'узлы ComfyUI-3DPrintNodes'))
-            self._sh(['tar', 'xzf', tgz, '--strip-components=1', '-C', src], 'распаковка узлов')
-            self._povtor('pip pymeshfix', lambda: self._sh([sys.executable, '-m', 'pip', 'install', '-q', '--retries', '10', K6_PYMESHFIX], 'pip pymeshfix'))
+        if not (os.path.isfile(mark) and open(mark, encoding='utf-8').read().strip() == K6_NODES_REF):
+            raise RuntimeError(f'нужен образ k6: в {K6_NODES_SRC} нет ComfyUI-3DPrintNodes {K6_NODES_REF[:12]} (на машине не качаем — рецепт Р2/Р3)')
         if not os.path.lexists(dst):
-            os.symlink(src, dst)
+            os.symlink(K6_NODES_SRC, dst)
 
     def _install(self) -> None:
         super()._install()
@@ -3919,26 +3923,13 @@ class ComfyK6Backend(ComfyD3DBackend):
         self._uzly()
 
     def _models(self, quant: str) -> list:
-        return super()._models(quant) + [(K6_UT_REPO, f, K6_UT_REV) for f in K6_UT_FILES]
-
-    def _fetch_ultratex(self) -> None:
-        """Веса UltraTex на машину (PIXTEX_K6_FETCH=1): отдельный процесс с HF_HUB_OFFLINE=0 — huggingface_hub читает этот флаг при импорте, сам воркер остаётся офлайн.
-        Ревизия закреплена; уже лежащие в кэше файлы не качаются заново."""
-        if os.environ.get('PIXTEX_K6_FETCH') != '1':
-            return
-        t = time.time()
-        code = ('import sys\nfrom huggingface_hub import hf_hub_download as d\n'
-                'for f in sys.argv[3:]:\n    print(d(sys.argv[1], f, revision=sys.argv[2]), flush=True)\n')
-        env = {**os.environ, 'HF_HUB_OFFLINE': '0'}
-        self._povtor('веса UltraTex', lambda: self._sh([sys.executable, '-c', code, K6_UT_REPO, K6_UT_REV, *K6_UT_FILES], 'веса UltraTex', env=env))
-        self.fetch_s = round(time.time() - t, 1)
+        if quant != 'int8':
+            raise RuntimeError(f'k6: в образе только int8, запрошено {quant}')
+        return k6_vesa()
 
     def load(self) -> dict:
-        STATE['phase'] = 'k6_fetch'
-        self._fetch_ultratex()
         out = super().load()
-        out['k6_fetch_s'] = self.fetch_s
-        STATE['config'] = {**(STATE.get('config') or {}), 'k6_nodes_ref': K6_NODES_REF, 'k6_ui_sha': K6_UI_SHA, 'k6_fetch': os.environ.get('PIXTEX_K6_FETCH') == '1'}
+        STATE['config'] = {**(STATE.get('config') or {}), 'k6_nodes_ref': K6_NODES_REF, 'k6_ui_sha': K6_UI_SHA}
         return out
 
     def _ispolnit(self, api: dict) -> tuple[dict, str | None]:
