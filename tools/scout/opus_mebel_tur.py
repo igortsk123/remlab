@@ -698,6 +698,31 @@ def tovary_zhivogo(old: dict | None, by_src: dict) -> dict:
     return out
 
 
+def kartiny_zhivogo(old: dict | None, by_src: dict) -> dict:
+    """Картины декора ЖИВОЙ версии по комнате новой версии: {комната: [`sku` картины, …]} (комнаты сопоставлены, как в `tovary_zhivogo`)."""
+    if not old:
+        return {}
+    kl = {}
+    for pn in (old.get('trial') or {}).get('panels') or []:
+        for r in pn.get('rooms') or []:
+            kl[r['id']] = (pn.get('id'), r['src_id']) if r.get('src_id') is not None else None
+    out: dict = {}
+    for v in old.get('variants') or []:
+        k = kl.get(v.get('room_id'))
+        new_id = by_src.get(k) if k else v.get('room_id')
+        for it in v.get('decor') or []:
+            if new_id is not None and str(it.get('role') or '').split(' ')[0] == ODK.ART_ROLE and (it.get('sku') or {}).get('pid'):
+                out.setdefault(new_id, []).append(it['sku'])
+    return out
+
+
+def kartiny_iz_zhivogo(sku_list: list, kand: list) -> list:
+    """Кандидаты картин каталога, которые стоят в живой версии (по `pid`); нет ни одного — [] (подбор как обычно)."""
+    import trial_bundle as TB
+    pids = {s['pid'] for s in sku_list}
+    return [c for c in kand if TB.pid_of(c['sid']) in pids]
+
+
 def najti_tovar(sku: dict, tip: str, catalog: dict) -> dict | None:
     """Товар каталога по `sku` живого предмета: публичный ключ `pid` (`trial_bundle.pid_of(sid)`), без него — модель `msid`. Товара в каталоге уже нет — None."""
     import trial_bundle as TB
@@ -897,6 +922,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
         kvne = DS.bez_ulichnyh(DS.karta(vne), data)     # балкон и лоджия из прежней версии не переносятся (TG 3704)
     by_src = {(p['id'], r['src_id']): r['id'] for p in data['trial']['panels'] for r in p['rooms']}
     zhivye = tovary_zhivogo(prezhnyaya, by_src) if iz_zhivogo and prezhnyaya else {}
+    zhivye_kart = kartiny_zhivogo(prezhnyaya, by_src) if iz_zhivogo and prezhnyaya else {}
     levels = furniture_of(plan, kcfg)
     stats = {'rooms': 0, 'items': 0, 'na_ulice': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0,
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
@@ -905,7 +931,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'proemy_poteryany': [], 'proemy_suzheny': [], 'kuski_poteryany': [], 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}, 'po_tipu': {'storona': 0, 'storozh': 0, 'gluhaya': 0, 'krovat': 0},
              'os_popravlena': 0, 'krovat_narusheniya': [], 'prizhato': []}
     if iz_zhivogo:
-        stats['iz_zhivogo'] = {'ostavleno': 0, 'novyj_gde_pusto': 0, 'ne_podoshel': 0, 'propal_iz_kataloga': 0}
+        stats['iz_zhivogo'] = {'ostavleno': 0, 'novyj_gde_pusto': 0, 'ne_podoshel': 0, 'propal_iz_kataloga': 0, 'kartin_ostavleno': 0}
     kodom = vidy_kodom()
     art_used: set = set()                             # картины, уже висящие в других комнатах листа: в разных комнатах — разные товары
     zanyato: set = set()                            # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
@@ -1008,7 +1034,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                            and OD._rect(it['c'], w, d, rot).distance(dzu) <= rmc['u_dveri_cm'])
                 prod, why, povtor = vybrat(tip, w, d, catalog, cfg, zanyato, seed, u_dveri)
                 if iz_zhivogo:                                 # Z94-хвост: товар живой версии на том же месте остаётся
-                    zh = zhivye.get((rid, tip if seen_roles.get(tip, 0) == 0 else f'{tip} {seen_roles[tip] + 1}'))
+                    zh_role = tip if seen_roles.get(tip, 0) == 0 else f'{tip} {seen_roles[tip] + 1}'
+                    zh = zhivye.get((rid, zh_role))
                     if zh is None:
                         stats['iz_zhivogo']['novyj_gde_pusto'] += 1
                     else:
@@ -1018,6 +1045,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                             stats['iz_zhivogo']['ostavleno'] += 1
                         else:
                             stats['iz_zhivogo']['propal_iz_kataloga' if itog == 'пропал из каталога' else 'ne_podoshel'] += 1
+                            stats.setdefault('zameny_zhivogo', []).append({'room': rid, 'role': zh_role, 'pochemu': itog})
                             print(f'opus_mebel: товар живой версии «{tip}» в комнате {rid} {itog} — подбор заново', flush=True)
                 if u_dveri:
                     stats['u_dveri_mest'].append({'room': rid, 'type': tip, 'sid': prod['sid'] if prod else None, 'pochemu': why})
@@ -1129,8 +1157,21 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 if dekor_kand is None:
                     dekor_kand = getattr(catalog, 'dekor', None) or {}
                 c = P.centroid if P.contains(P.centroid) else P.representative_point()
-                decor_rows, dlog = ODK.dekor_komnaty(entry['kind'], out_items, (geo['w'], geo['d']), result.get('ceilingCm'),
-                                                     (c.x - x0, c.y - y0), dekor_kand, cfg['dekor'], art_used)
+                decor_rows, dlog = None, []
+                kk = kartiny_iz_zhivogo(zhivye_kart.get(rid) or [], dekor_kand.get(ODK.ART_ROLE) or []) if iz_zhivogo else []
+                if kk:                                # Z94-хвост: картины живой версии — только они кандидаты; не встали (нет опоры/размера) — подбор как обычно
+                    used2 = set(art_used)
+                    r2, l2 = ODK.dekor_komnaty(entry['kind'], out_items, (geo['w'], geo['d']), result.get('ceilingCm'), (c.x - x0, c.y - y0),
+                                               {**dekor_kand, ODK.ART_ROLE: kk}, cfg['dekor'], used2)
+                    if any(r['role'].split(' ')[0] == ODK.ART_ROLE for r in r2):
+                        decor_rows, dlog = r2, l2
+                        art_used |= used2
+                        stats['iz_zhivogo']['kartin_ostavleno'] += 1
+                if decor_rows is None:
+                    decor_rows, dlog = ODK.dekor_komnaty(entry['kind'], out_items, (geo['w'], geo['d']), result.get('ceilingCm'),
+                                                         (c.x - x0, c.y - y0), dekor_kand, cfg['dekor'], art_used)
+                    if kk or zhivye_kart.get(rid):    # у живой картина была, а осталась не она — замена объявлена сборщиком (сверка мебели её пропускает)
+                        stats.setdefault('zameny_zhivogo', []).extend({'room': rid, 'role': ro, 'pochemu': 'картина не встала'} for ro in (ODK.ART_ROLE, ODK.ART_ROLE + ' 2'))
                 for line in dlog:
                     print(f'opus_dekor: {rid}: {line}', flush=True)
                 stats['dekor']['komnat'] += bool(decor_rows)
@@ -1306,6 +1347,8 @@ def main(argv: list) -> int:
             return 2
         raise
     note = save(data, out, cams, old)
+    if iz_zhivogo:                                 # объявленные замены — сверке мебели `reissue.izmeneniya_mebeli` (`<out>.zamena.json`)
+        TB.write_atomic(out + '.zamena.json', stats.get('zameny_zhivogo') or [])
     if note:
         print(note, flush=True)
     if vne:                                        # после ракурсов и `save` — ещё раз байты вне зоны из прежней версии и сторож (файл — вне зоны версия не публикуется при rc 2)

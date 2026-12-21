@@ -582,3 +582,17 @@ def test_tovary_bez_zhivoj_versii_otkaz(monkeypatch, tmp_path, capsys):
         (tmp_path / n).write_text(json.dumps(obj), encoding='utf-8')
     rc = O.main([JOB, str(tmp_path / 'r.json'), str(tmp_path / 'p.json'), '--out', str(tmp_path / 'o.json'), '--tovary-iz-zhivogo'])
     assert rc == 2 and 'tovary_bez_staroj' in capsys.readouterr().out
+
+
+def test_kartiny_zhivoj_versii_ostayutsya_kandidatami():
+    """Z94-хвост, декор: картины живой версии (по `pid`, комната новой версии через `src_id`) — кандидаты первыми; нет в каталоге — пусто, подбор как обычно."""
+    import trial_bundle as TB
+    sid = '112923_555'
+    live = {'trial': {'panels': [{'id': 'p0', 'rooms': [{'id': 'bedroom-1', 'src_id': 'r7'}]}]},
+            'variants': [{'id': 'opus-bedroom-1', 'room_id': 'bedroom-1', 'items': [],
+                          'decor': [{'role': 'картина', 'sku': {'pid': TB.pid_of(sid)}}, {'role': 'люстра', 'sku': {'pid': 'p1:x'}}]}]}
+    zh = O.kartiny_zhivogo(live, {('p0', 'r7'): 'bedroom-9'})
+    assert list(zh) == ['bedroom-9'] and [x['pid'] for x in zh['bedroom-9']] == [TB.pid_of(sid)]            # люстра — не картина; комната переименована
+    kand = [{'sid': sid, 'mid': '112923', 'eid': '555'}, {'sid': '112923_777', 'mid': '112923', 'eid': '777'}]
+    assert O.kartiny_iz_zhivogo(zh['bedroom-9'], kand) == kand[:1] and O.kartiny_iz_zhivogo(zh['bedroom-9'], kand[1:]) == []
+    assert O.kartiny_zhivogo(None, {}) == {}

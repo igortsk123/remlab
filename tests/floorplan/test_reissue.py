@@ -34,6 +34,14 @@ if b.get('drop_tint'):                       # сборка стёрла под�
     for v in b.get('variants') or []:
         for it in v.get('items') or []:
             it['sku'].pop('tint', None)
+if b.get('podmena'):                         # сборка подменила товар перенесённой мебели (Z95 хвост)
+    for v in b.get('variants') or []:
+        for it in v.get('items') or []:
+            it['sku']['msid'] = 'podmena'
+if b.get('sdvig'):                           # ...или сдвинула место
+    for v in b.get('variants') or []:
+        for it in v.get('items') or []:
+            it['x'] = 9.0
 open(out, 'w').write(json.dumps(b))
 print(json.dumps({'ok': True, 'kept_furniture': ['living'], 'kept_outcome': [], 'no_source': [], 'renamed_rooms': {}}))
 '''
@@ -392,7 +400,9 @@ jid, res, plan, _, out = sys.argv[1:6]
 p = json.load(open(plan))
 if p.get('refuse'):
     print(json.dumps({'refusal': 'no_rooms', 'detail': 'ни одной комнаты'})); sys.exit(2)
-open(out, 'w').write(json.dumps({'trial': {'job_id': jid}, 'mebel': p['mebel'], 'argv': sys.argv[6:]}))
+open(out, 'w').write(json.dumps({'trial': {'job_id': jid}, 'mebel': p['mebel'], 'argv': sys.argv[6:], **({'variants': p['variants']} if 'variants' in p else {})}))
+if p.get('zamena'):
+    open(out + '.zamena.json', 'w').write(json.dumps(p['zamena']))
 '''
 
 
@@ -431,3 +441,86 @@ def test_po_otvetu_needs_named_tours(env):
     with pytest.raises(SystemExit):
         RS.main(['--days', '7', '--po-otvetu'], cfg=cfg, cmd=cmd)
 
+
+
+# --- Z95-хвост (21.12): общая сверка «перевыпуск не меняет в мебели ничего, кроме объявленного» -------------------------------------------------------
+def _mebel(msid='15540_x', x=1.0, rot=0.0, tint=True, fam='1_rep', decor_x=10.0, pid='p1:aaa'):
+    sku = {'msid': msid, 'pid': pid, 'yaw': 0.0, 'fam': fam, **({'tint': [1.0, 1.6, 1.3]} if tint else {})}
+    return {'variants': [{'id': 'l-x', 'room_id': 'living', 'items': [{'role': 'тумба ТВ', 'x': x, 'y': 2, 'rot': rot, 'w': 100, 'd': 40, 'sku': sku}],
+                          'decor': [{'role': 'люстра', 'place': {'x': decor_x, 'y': 5.0}, 'sku': {'name': 'Л'}}]}]}
+
+
+def _sv(old, new, rooms=None, **kw):
+    """Читается как «было, стало»: аргументы `izmeneniya_mebeli` — (новая, прежняя)."""
+    return RS.izmeneniya_mebeli(new, old, rooms, **kw)
+
+
+def test_sverka_mebeli_ne_menyaetsya_dopusk_i_krug():
+    ok, n = _sv(_mebel(), _mebel(x=1.6, rot=0.4), ['living'])
+    assert (ok, n) == ([], 2)                                                         # тумба и люстра сверены, 0,6 см — округление
+    assert _sv(_mebel(rot=359.5), _mebel(rot=0.2), ['living'])[0] == []      # поворот — по кругу
+    assert _sv(_mebel(), _mebel(), ['kitchen-1']) == ([], 0)         # комната собрана заново — не перенос
+
+
+def test_sverka_mebeli_lovit_tovar_podkrasku_semyu_mesto_propazhu():
+    bad = _sv(_mebel(), _mebel(msid='other', pid='p1:bbb'), ['living'])[0]
+    assert any('msid 15540_x → other' in b for b in bad) and any('pid p1:aaa → p1:bbb' in b for b in bad) and bad[0].startswith('living/тумба ТВ')
+    assert any('tint' in b for b in _sv(_mebel(), _mebel(tint=False), ['living'])[0])
+    assert any('fam 1_rep → 1_other' in b for b in _sv(_mebel(), _mebel(fam='1_other'), ['living'])[0])
+    assert any('место x 1.0 → 6.0' in b for b in _sv(_mebel(), _mebel(x=6.0), ['living'])[0])        # сдвиг ловится, а не «предмета не было»
+    assert any('люстра: место x' in b for b in _sv(_mebel(), _mebel(decor_x=40.0), ['living'])[0])
+    assert _sv(_mebel(), {'variants': [{'id': 'l-x', 'room_id': 'living', 'items': [], 'decor': []}]}, ['living'])[0] == \
+        ['living/тумба ТВ: предмета нет', 'living/люстра: предмета нет']
+
+
+def test_sverka_mebeli_po_otvetu_mesto_svobodno_tovar_net_objyavlennoe_mozhno():
+    live, otv = _mebel(), _mebel(msid='other', pid='p1:bbb', x=50.0)
+    assert not any('место' in b for b in _sv(live, otv, None, mesto=False, propazha=False)[0])        # место — по ответу нейросети
+    assert _sv(live, otv, None, mesto=False, propazha=False)[0]                                      # а товар подменён — расхождение
+    assert _sv(live, otv, None, mesto=False, propazha=False, objyavleno={('living', 'тумба ТВ')})[0] == []   # сборщик объявил замену
+
+
+def test_sverka_mebeli_tur_s_podmenoj_ne_publikuetsya_ostalnye_idut(env, capsys):
+    p, cfg, cmd = env
+    p.tours[A] = {'version': 3, 'bundle': json.dumps({'trial': {'job_id': A}, **_mebel(), 'podmena': True})}
+    rc = RS.main(['--days', '7'], cfg=cfg, cmd=cmd)
+    out = capsys.readouterr().out
+    assert rc == 1 and p.posts == [] and p.tours[A]['version'] == 3
+    assert f'WARN:reissue: тур {A} не перевыпущен — перевыпуск изменил мебель' in out and 'living/тумба ТВ: msid 15540_x → podmena' in out
+    assert f'{B}: отказ сборщика no_core' in out                                  # проход не остановлен: остальные туры разобраны
+    p.tours[A] = {'version': 3, 'bundle': json.dumps({'trial': {'job_id': A}, **_mebel(), 'sdvig': True})}
+    assert RS.main(['--job', A], cfg=cfg, cmd=cmd) == 1 and p.posts == [] and 'место x 1.0 → 9.0' in capsys.readouterr().out
+
+
+def test_sverka_mebeli_chistyj_perevypusk_proxodit_i_schitaet(env, capsys):
+    p, cfg, cmd = env
+    p.tours[A] = {'version': 3, 'bundle': json.dumps({'trial': {'job_id': A}, **_mebel()})}
+    assert RS.main(['--job', A], cfg=cfg, cmd=cmd) == 0 and len(p.posts) == 1
+    assert json.loads((cfg.base / RS.ZHURNAL).read_text(encoding='utf-8').splitlines()[-1])['id'] == A
+
+
+def test_sverka_mebeli_po_otvetu_zhivoj_tovar_i_obyavlennaya_zamena(env, tmp_path, capsys):
+    """`--po-otvetu`: живая версия — эталон товара; собранное по ответу с другим товаром не уходит, а объявленная сборщиком замена проходит."""
+    p, cfg, cmd = env
+    otvet = tmp_path / 'fake_otvet.py'
+    otvet.write_text(FAKE_OTVET)
+    p.tours[A] = {'version': 3, 'bundle': json.dumps({'trial': {'job_id': A}, **_mebel()})}
+    plans = {A: {'mebel': 'po-otvetu', 'variants': _mebel(msid='other', pid='p1:bbb', x=50.0)['variants']}}
+
+    class Api(wk.Api):
+        def call(self, method, path, body=None, **kw):
+            if path.endswith('/plan'):
+                return 200, {'ok': True, 'plan': plans[path.split('/')[-2]]}
+            return super().call(method, path, body, **kw)
+
+    r = RS.one(Api(cfg), cfg, A, tmp_path / 'run', False, cmd, 'off', otvet=True, otvet_cmd=[sys.executable, str(otvet)])
+    assert (r['status'], r['why']) == ('refused', 'mebel_izmenena') and 'msid 15540_x → other' in r['detail'] and p.posts == []
+    plans[A]['zamena'] = [{'room': 'living', 'role': 'тумба ТВ', 'pochemu': 'не подошёл'}]
+    r = RS.one(Api(cfg), cfg, A, tmp_path / 'run', False, cmd, 'off', otvet=True, otvet_cmd=[sys.executable, str(otvet)])
+    assert r['status'] == 'published' and json.loads(p.tours[A]['bundle'])['variants'][0]['items'][0]['x'] == 50.0         # место — по ответу, замена объявлена
+
+
+def test_sverka_mebeli_poyavlenie_podkraski_ne_zamena():
+    """Подкраска/семья, которых в живой не было и которые появились в новой, — не замена товара; потеря и смена — расхождение."""
+    assert _sv(_mebel(tint=False, fam=None), _mebel(), ['living'])[0] == []
+    assert _sv(_mebel(), _mebel(tint=False), ['living'])[0] and _sv(_mebel(fam='1_a'), _mebel(fam='1_b'), ['living'])[0]
