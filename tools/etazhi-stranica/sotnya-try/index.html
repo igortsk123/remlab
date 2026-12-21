@@ -22,7 +22,6 @@
   #spisok img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: contain; background: #f4f1ee; border-radius: 9px; }
   #spisok img[hidden] { display: none; }
   #spisok p { color: var(--gr); font-size: 14px; white-space: pre-line; }
-  #spisok p.staroe { font-size: 12px; }
   #spisok a { display: block; height: 44px; border-radius: 9px; font-weight: 600; font-size: 15px; text-align: center; line-height: 42px; margin-top: 8px; border: 1px solid var(--t); background: var(--t); color: #fff; text-decoration: none; }
   @media (max-width: 600px) { #spisok { padding: 10px; grid-template-columns: 1fr; gap: 10px; } }
 </style>
@@ -69,8 +68,6 @@
       f.appendChild(c);
       var s = podpis(x);
       if (s) { var p = document.createElement("p"); p.textContent = s; f.appendChild(p); }
-      // живой тур прочитать не вышло — числа выше из первой сборки: честно пишем (Z95 п.3); картинка — исходное фото объявления, оно не стареет
-      if (x.staroe) { var o = document.createElement("p"); o.className = "staroe"; o.textContent = "числа — по старой сборке"; f.appendChild(o); }
       a.href = adres(x); a.target = "_blank"; a.rel = "noopener"; a.textContent = "Смотреть в 3D →";
       f.appendChild(a);
       return f;

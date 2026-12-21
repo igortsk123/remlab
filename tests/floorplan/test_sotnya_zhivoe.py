@@ -66,14 +66,14 @@ def test_zhivoj_tur_izmenilsya_chisla_zhivye_metki_net(mir):
     assert 'staroe' not in x and (x['rooms'], x['spaces'], x['m2']) == (2, 2, 44.0) and z.d['J' * 22]['otl'] is True
 
 
-def test_zhivogo_net_chisla_iz_a_papki_i_metka(mir):
+def test_zhivogo_net_chisla_iz_a_papki_prichina_v_dannyh(mir, capsys):
     tur, run, tmp = mir
     tur(1, 'J' * 22, {'panels': []}, _komnaty(1, 20.0))
     z, _ = _zh(tmp, {})                      # сервер не ответил
     x = OB.sobrat(run, 100, z)[0]['listy'][0]
-    assert x['staroe'] is True and (x['rooms'], x['spaces'], x['m2']) == (2, 2, 40.0)
+    assert x['staroe'].startswith('живое не прочитано') and 'нет ответа' in x['staroe'] and (x['rooms'], x['spaces'], x['m2']) == (2, 2, 40.0)
     # живое не читалось вовсе (--bez-zhivogo, zh=None): все карточки — по a-папке и честно с меткой
-    assert OB.sobrat(run, 100, None)[0]['listy'][0]['staroe'] is True
+    assert '--bez-zhivogo' in OB.sobrat(run, 100, None)[0]['listy'][0]['staroe']
 
 
 def test_chtenij_za_prohod_ne_bolshe_predela_i_zhivoe_pomnitsya(mir, monkeypatch):
@@ -84,7 +84,7 @@ def test_chtenij_za_prohod_ne_bolshe_predela_i_zhivoe_pomnitsya(mir, monkeypatch
         tur(i, j, {'p': 1}, _komnaty(1, 20.0))
     z, chitano = _zh(tmp, {j: {'version': 1, 'result': {'p': 1}, 'bundle': json.dumps(_komnaty(1, 21.0))} for j in jobs})
     s1 = OB.sobrat(run, 100, z)[0]['listy']
-    assert chitano == jobs[:2] and s1[2].get('staroe') is True and 'staroe' not in s1[0]      # третий в этот проход не прочитан → числа a-папки, метка
+    assert chitano == jobs[:2] and s1[2].get('staroe', '').startswith('живое не прочитано: ещё не дошла очередь') and 'staroe' not in s1[0]      # третий в этот проход не прочитан → числа a-папки, метка
     OB.sobrat(run, 100, z)
     assert chitano == jobs                                                                      # дочитан; прочитанные не читаются повторно
     z2 = OB.Zhivoe(tmp / 'kesh.json', chitat=lambda j: pytest.fail('кэш на диске должен пережить перезапуск'))

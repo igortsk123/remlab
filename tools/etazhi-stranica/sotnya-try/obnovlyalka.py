@@ -6,7 +6,8 @@
 Готов лист = в run/<id>/vid.json статус done; job — из run/<id>/ssylka.txt, ключ k на страницу не идёт. Рядом с каждым листом: миниатюра плана
 (исходный лист ~/remlab-logs/trial/<job>/a*/sheet.png → pl/<id>.jpg) и «комнат / м²» из apartment_rooms последнего bundle-*.json задания.
 Z95 п.3 (директор 21.12): «комнат / м²» — из ЖИВОГО тура (GET reissue/<job>, воркерский api; не чаще 1 запроса в секунду, живое помнится 30 мин в --kesh). Картинка на карточке — исходное фото
-объявления (a*/sheet.png), оно не стареет; стареть могут только числа. Живое взять не вышло (или --bez-zhivogo) — числа из a-папки (первая сборка) и в списке `staroe: true`: страница пишет «по старой сборке».
+объявления (a*/sheet.png), оно не стареет; стареть могут только числа. Живое взять не вышло (или --bez-zhivogo) — числа из a-папки (первая сборка) МОЛЧА: вид страницы не меняется
+(правило владельца, директор 21.12 08:30), причина — в данных списка (`staroe: "<код>"`, страница поле не читает) и в логе («живое не прочитано …»).
 `otl` в кэше — живые числа отличаются от a-папки (для разбора, на страницу не идёт: она и так показывает живые).
 Раз в --period секунд: собрать список → если изменился, положить на сервер одним потоком (временный файл + mv, страница не видит половину файла).
 Остановка: файл STOP рядом с этим скриптом или ровно --vsego готовых; сам процесс не убивается снаружи.
@@ -66,6 +67,7 @@ class Zhivoe:
         except (OSError, ValueError):
             pass
         self._api = None
+        self.oshibki = {}
         self._posl = 0.0
         self.chteniy = 0
 
@@ -90,6 +92,7 @@ class Zhivoe:
             kv = schet(json.loads(src['bundle']).get('apartment_rooms') or []) if src.get('bundle') else None
             self.d[job] = {'v': src.get('version'), 'kv': list(kv) if kv else None, 'otl': kv != komnaty(job), 't': time.time()}
         except Exception as e:  # noqa: BLE001 — сбой чтения не валит страницу; прежнее живое (если было) остаётся
+            self.oshibki[job] = type(e).__name__ + ': ' + str(e)[:60].replace('\n', ' ')
             print(time.strftime('%H:%M:%S'), 'живое не прочитано', job[:6], repr(e)[:80], flush=True)
 
     def poluchit(self, job: str) -> dict | None:
@@ -118,7 +121,7 @@ def miniatyura(src: Path) -> bytes:
 
 def sobrat(run: Path, vsego: int, zh: 'Zhivoe | None' = None) -> tuple[dict, dict]:
     """(список для страницы, {id: байты миниатюры плана листа}). Ключ k в список не идёт — странице нужен только job.
-    Числа — из живого тура (`zh`), где его удалось прочитать; `staroe: true` — живых чисел нет, на карточке числа первой сборки (a-папки)."""
+    Числа — из живого тура (`zh`), где его удалось прочитать; `staroe: "<причина>"` — живых чисел нет, на карточке числа первой сборки (a-папки); страница поле не показывает."""
     listy, kartinki = [], {}
     if zh is not None:
         zh.chteniy = 0
@@ -143,8 +146,14 @@ def sobrat(run: Path, vsego: int, zh: 'Zhivoe | None' = None) -> tuple[dict, dic
         kv = tuple(zhv['kv']) if zhv and zhv.get('kv') else komnaty(job)
         if kv:
             x['rooms'], x['spaces'], x['m2'] = kv
-        if zh is None or zhv is None or not zhv.get('kv'):      # живых чисел нет — на карточке числа первой сборки
-            x['staroe'] = True
+        if zh is None:                                           # живых чисел нет — на карточке числа первой сборки, молча; причина — в данные
+            x['staroe'] = 'живое не читалось (--bez-zhivogo)'
+        elif zhv is None:
+            x['staroe'] = 'живое не прочитано: ' + zh.oshibki.get(job, 'ещё не дошла очередь (≤%d чтений за проход)' % ZHIVOE_ZA_PROHOD)
+        elif not zhv.get('kv'):
+            x['staroe'] = 'в живом туре нет apartment_rooms'
+        if x.get('staroe'):
+            print(time.strftime('%H:%M:%S'), 'числа из a-папки:', job[:6], x['staroe'], flush=True)
         listy.append(x)
     if zh is not None:
         zh.sohranit()
