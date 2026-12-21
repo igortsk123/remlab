@@ -107,11 +107,12 @@ describe("К6 · табы", () => {
 });
 
 describe("К6 · места подключения в полосах", () => {
-  it("«Редактировать» + «Подтвердить планировку» в trpBar — только при включённом; прежние «Исправить / Всё верно» остаются при выключенном", () => {
+  it("Z105-Б: надписи trpBar одни при любом выключателе — «Исправить / Всё верно, подтвердить»; рамка Z44 даёт только счётчик и «некорректна» (zp.*) рядом", () => {
     const bar = cut("function trpBar(){", "async function trpCopy(b)");
-    expect(bar).toContain("z44TabyOn()");
-    expect(bar).toContain("z44Txt('open',EN)");
-    expect(bar).toContain("z44Txt('ok',EN)");
+    expect(bar).not.toContain("z44TabyOn()");
+    expect(bar).not.toContain("z44Txt('open',EN)");
+    expect(bar).not.toContain("z44Txt('ok',EN)");
+    expect(bar).toContain("z44rBarParts(EN)");
     expect(bar).toContain("T('Исправить','Edit')");
     expect(bar).toContain("T('Всё верно','All correct')");
   });
@@ -122,7 +123,7 @@ describe("К6 · места подключения в полосах", () => {
     const k = cut("function troBarKak(n){", "function troBarHtml(");
     expect(k).toContain("z44TopHtml('m',EN)");
     expect(k).toContain("if(z44Tab()==='a')return z44AutoBar(EN);");
-    expect(k).toContain("z44TabyOn()?`<b data-tr-op-info></b>`:T('Нажмите на стену, дверь или окно'");
+    expect(k).toContain("z44TabsOn()?`<b data-tr-op-info></b>`:T('Нажмите на стену, дверь или окно'");
     expect(k).toContain("Отмена");
   });
   it("вход в правку начинается с «Вручную»", () => { expect(cut("function troBarHtml(", "function tcfBarHtml(")).toContain("Z44T.tab='m';"); });

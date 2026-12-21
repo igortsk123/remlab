@@ -114,7 +114,7 @@ for (const pr of PROFILES) {
     const page = await ctx.newPage();
     const { id, k } = await zadanie(page, request, pr.lang);
     await page.goto(`${BASE}/try/${id}/tour?k=${k}&lang=${pr.lang}&vkladka=plan&staryj=1#plan`);
-    await page.getByRole("button", { name: ru ? /Редактировать/ : /Edit/ }).click({ timeout: 20_000 });
+    await page.getByRole("button", { name: ru ? /Исправить/ : /Edit/ }).click({ timeout: 20_000 });
     await expect(page.locator("[data-z44-tab]").first()).toBeVisible({ timeout: 30_000 });
     await expect(async () => { await page.locator("[data-tr-nw]").scrollIntoViewIfNeeded({ timeout: 2000 }); }).toPass({ timeout: 15_000 });   // полоса перерисовывается — локатор берётся заново
     const stena = page.locator("[data-tr-nw]");
@@ -174,7 +174,7 @@ for (const pr of PROFILES) {
 
     // «Подтвердить планировку» → пересборка; воркер при claim получает правки: родитель и часть Б (с разрезом)
     const conf = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/confirm"));
-    await page.getByRole("button", { name: ru ? /Подтвердить планировку/ : /Confirm (the )?layout/i }).first().click();
+    await page.getByRole("button", { name: ru ? /Всё верно/ : /All correct/i }).first().click();
     if (await page.locator('[data-tcf-dlg-act="go"]').count()) await page.locator('[data-tcf-dlg-act="go"]').click();
     expect([200, 202]).toContain((await conf).status());
     const c2 = await request.post(`${BASE}/api/trial/worker/claim`, { headers: AUTH, data: { workerId: "e2e-k9", version: "e2e", rebuilds: true, edit: true } });

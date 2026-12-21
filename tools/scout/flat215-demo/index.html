@@ -3722,12 +3722,12 @@ function troBarKak(n){
   const rms=troRoomSel(), mg=rms&&troMrg(), st=rms?`<b data-tr-op-info>${escHtml(mg?troMergeInfo(mg):troRoomInfo(rms))}</b>`:op?`<b data-tr-op-info></b>`:TRO.add?`<b data-tr-op-info>${escHtml(troAddHint(TRO.add,EN))}</b>`   // у выбранного проёма подпись — на плане, в полосе она лишь при перетягивании
     :TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`
     :troNwOn()&&(TRO.nw||TRO.nwMode)?`<b data-tr-op-info>${escHtml(troNwInfo())}</b>`
-    :z44TabyOn()?`<b data-tr-op-info></b>`:T('Нажмите на стену, дверь или окно','Tap a wall, door or window');   // «как на этажах»: подписей минимум, остальное на самом плане; Z44: пояснение под табом (`z44TopHtml`)
+    :z44TabsOn()?`<b data-tr-op-info></b>`:T('Нажмите на стену, дверь или окно','Tap a wall, door or window');   // «как на этажах»: подписей минимум, остальное на самом плане; Z44: пояснение под табом (`z44TopHtml`)
   if(z44Tab()==='a')return z44AutoBar(EN);   // Z44 К6: таб «Автоматом» — рамки (К7), кнопок ручной правки здесь нет
   const why=troWhyDisabled(n,EN);
   const add=k=>`<button class="p" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>${k==='wall'?T('Двигать стену','Move wall'):'+ '+{window:T('Окно','Window'),door:T('Дверь','Door'),opening:T('Проём','Opening')}[k]}</button>`;
-  const top=z44TabyOn()?z44TopHtml('m',EN):'', nwTxt=troNwOn()&&(TRO.nw||TRO.nwMode);   // К9: у режима «Стена» одна строка — её подсказка (макет st1…st5), общее пояснение под табом снимается
-  return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${nwTxt?top.replace(/<div class="st z44-exp"[^>]*>[\s\S]*?<\/div>/,''):top}<div class="st">${st}</div>${troWallModeHtml(EN)}`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
+  const top=z44TabsOn()?z44TopHtml('m',EN):'', nwTxt=troNwOn()&&(TRO.nw||TRO.nwMode);   // К9: у режима «Стена» одна строка — её подсказка (макет st1…st5), общее пояснение под табом снимается
+  return `<div class="tr-ob" data-tr-op-bar${z44TabsOn()?' data-z44-mode="m"':''}>${nwTxt?top.replace(/<div class="st z44-exp"[^>]*>[\s\S]*?<\/div>/,''):top}<div class="st">${st}</div>${troWallModeHtml(EN)}`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
     `<div class="rw"><button class="p" type="button" data-tr-op="merge"${off}${troRoomSel()&&troMergeNbs(troRoomSel()).length?'':' disabled'}>${T('Слить с соседней','Merge with neighbour')}</button><i class="sep"></i>`+
     (z44StenaOn()?`<button class="p" type="button" data-tr-nw aria-pressed="${!!TRO.nwMode}"${off}>+ ${T('Стена','Wall')}</button>`:'')+add('window')+add('door')+add('opening')+add('wall')+`<i class="sep"></i><i class="br"></i>`+
     `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${troCanUndo()?'':' disabled'}>↶</button>`+
@@ -3740,9 +3740,9 @@ function troBarKak(n){
 // Одна полоса снизу плана. До подтверждения — «Совпадает с листом?» · «✎ Исправить» · «✓ Всё верно, подтвердить» (у сохранённых правок сверху «✓ Сохранено · N правки»);
 // ход пересчёта — прежний (`tcfBarHtml`); после — «✓ Планировка подтверждена» · ссылка клиента · «Скопировать» (и на телефоне — копирование, без окна «Поделиться») · «Смотреть в 3D →».
 // «Всё верно» = одно нажатие: галочки «размеры верны» у всех комнат и тот же `confirm`, что у окна. К правке после подтверждения — «✎ Исправить» тут же в полосе (Z105) и «Правка плана» в оболочке
-// (`?staryj=1#plan`): такая страница снова показывает кадр 1, пока здесь не нажали «Всё верно» (метка `pd=1` в адресе).
+// (`?staryj=1#plan`): такая страница показывает кадр «ok» с «✎ Исправить» (Z105-Б, владелец TG 4070: «один вид» с сотней; прежде — кадр 1 до «Всё верно»).
 const TRP_KEY='tr-pd-ok:', TRP={err:''};
-const trpBack=()=>/[?&]staryj=1(&|$)/.test(location.search)&&location.hash==='#plan'&&!/[?&]pd=1(&|$)/.test(location.search);
+const trpBack=()=>/[?&]staryj=1(&|$)/.test(location.search)&&location.hash==='#plan'&&!trpOk();   // Z105-Б: подтверждённая планировка — вид «ok» и по адресу оболочки (как /try после «Всё верно»), без метки pd
 function trpOk(){
   if(tcfCount()>0)return false;
   let f=false; try{ f=localStorage.getItem(TRP_KEY+trJobId())==='1'; }catch(e){}
@@ -3779,7 +3779,7 @@ function trpBar(){
   const wrap=(k,h)=>`<div class="tr-ob tr-pd" data-tr-pd="${k}">${h}</div>`;
   let zp;
   if(TCF.st!=='idle')return wrap(TCF.st,tcfBarHtml('')+trpCopyRow(TCF.st));   // ход пересчёта / «Готово» / «не получилось» — прежние; копирование ссылки — уже в ходе (Z42)
-  if(trpOk()&&!trpBack())return wrap('ok',
+  if(trpOk())return wrap('ok',
     `<div class="rw"><b class="trp-okt">✓ ${T('Планировка подтверждена','Layout confirmed')}</b><span class="trp-url" data-trp-url>${escHtml(trpShort())}</span>`+
     // Z105 (владелец TG 3978–3980: «один шаблон»): «✎ Исправить» есть и на подтверждённой планировке — те же кнопки правки, что у сотни (там адрес `#plan` без `pd` → «check»); условие то же, что в «check» (агент с ключом)
     `<button class="p" type="button" data-tr-op="open"${trCanEdit()&&troPanels().length>0?'':' disabled'}>✎ ${T('Исправить','Edit')}</button>`+
@@ -3791,13 +3791,12 @@ function trpBar(){
   return wrap('check',
     (n?`<div class="st"><b class="trp-sv" data-trp-saved>✓ ${T('Сохранено','Saved')} · ${n} ${tcfPlural(n,EN)}</b></div>`:'')+
     (TRP.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRP.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
-    (z44TabyOn()   // Z44 К6 (макет «❓58 да»): «Редактировать» и «Подтвердить планировку», без подписи-вопроса; К7в — счётчик, «Планировка некорректна», пока идёт правка рамкой «Редактировать» неактивна
-      ?(zp=typeof z44rBarParts==='function'?z44rBarParts(EN):{pre:'',mid:'',under:'',busy:false},
-        `<div class="rw">${zp.pre}<button class="p" type="button" data-tr-op="open"${can&&!zp.busy?'':' disabled'}>✎ ${z44Txt('open',EN)}</button>${zp.mid}`+
-        `<button class="p cta" type="button" data-trp="ok">${z44Txt('ok',EN)}</button></div>${zp.under}`)
-      :`<div class="rw"><span class="trp-lb">${sheet?T('Совпадает с листом?','Does it match the sheet?'):T('Планировка верна?','Is the layout right?')}</span>`+
-    `<button class="p" type="button" data-tr-op="open"${can?'':' disabled'}>✎ ${T('Исправить','Edit')}</button>`+
-    `<button class="p cta" type="button" data-trp="ok">✓ ${T('Всё верно','All correct')}<span class="trp-l">${T(', подтвердить',', confirm')}</span></button></div>`)+
+    // Z105-Б (владелец TG 4070 «ок»): одни надписи на /try и сотне — «Планировка верна? ✎ Исправить · ✓ Всё верно, подтвердить». Платная рамка Z44 (`zp`: счётчик, «Планировка некорректна»,
+    // «правка идёт») — только дополнение к тем же кнопкам, пока она включена и планировка не подтверждена; иначе `zp` пуст
+    (zp=typeof z44rBarParts==='function'?z44rBarParts(EN):{pre:'',mid:'',under:'',busy:false},
+      `<div class="rw"><span class="trp-lb">${sheet?T('Совпадает с листом?','Does it match the sheet?'):T('Планировка верна?','Is the layout right?')}</span>${zp.pre}`+
+      `<button class="p" type="button" data-tr-op="open"${can&&!zp.busy?'':' disabled'}>✎ ${T('Исправить','Edit')}</button>${zp.mid}`+
+      `<button class="p cta" type="button" data-trp="ok">✓ ${T('Всё верно','All correct')}<span class="trp-l">${T(', подтвердить',', confirm')}</span></button></div>${zp.under}`)+
     `<div class="trp-q" data-trp-note>${left?T(`3D готовим в фоне · комнат готово ${rm.ready} из ${rm.all}`,`Building the 3D in the background · rooms ready ${rm.ready} of ${rm.all}`)
       :T('3D готов — посмотрите его после подтверждения','The 3D is ready — you can view it after you confirm')}</div>`);
 }
@@ -4991,10 +4990,11 @@ async function tcfInit(){
 // выключен — страница прежняя. Только агент с ключом (`trEditable`) и только до «Подтвердить» (`TCF.ed.confirmedAt`). Таб «Автоматом» отдаёт место блоку `Z44 RAMKI` (К7):
 // его `z44RamkiHtml(EN)` — если есть — встаёт в полосу, `z44Tab()` говорит, какой таб открыт.
 const Z44T={tab:'m'};
-const z44TabyOn=()=>TRIAL()&&!window.__EMBED&&trEditable()&&(window.__TOUR_EKRAN||{}).dorabotka_try===true&&!(TCF.ed&&TCF.ed.confirmedAt);
+const z44TabsOn=()=>TRIAL()&&!window.__EMBED&&trEditable()&&(window.__TOUR_EKRAN||{}).dorabotka_try===true;   // Z105-Б: табы «Вручную | Автоматом» — и до, и после подтверждения (один вид с сотней)
+const z44TabyOn=()=>z44TabsOn()&&!(TCF.ed&&TCF.ed.confirmedAt);   // платная рамка и её счётчик — только до «Подтвердить» (после — сервер отвечает `zakryto`)
 // «+ Стена» — бесплатная правка, как «Двигать стену»: не за выключателем `dorabotka_try` (платная рамка Z44, на проде ВЫКЛ) и на подтверждённых листах (сотня: у всех confirmedAt; владелец TG 7803/7839, директор 18.12); остальное Z44 по-прежнему за ним
 const z44StenaOn=()=>TRIAL()&&!window.__EMBED&&trEditable();
-const z44Tab=()=>z44TabyOn()&&TRO.on?Z44T.tab:'m';
+const z44Tab=()=>z44TabsOn()&&TRO.on?Z44T.tab:'m';
 // надписи: RU/EN парами; в тексте для человека — «система»
 function z44Txt(k,EN){
   const t={m:['Вручную','Manually'], a:['Автоматом','Automatically'], tabs:['Способ правки','Editing mode'],
@@ -5012,18 +5012,18 @@ function z44TopHtml(tab,EN){
 }
 // полоса «Автоматом»: место для рамок (К7: `z44RamkiHtml`); пока К7 не вмешан — пусто
 function z44AutoBar(EN){
-  return `<div class="tr-ob" data-tr-op-bar data-z44-mode="a">${z44TopHtml('a',EN)}<div class="rw z44-host" data-z44-host="ramki">${typeof z44RamkiHtml==='function'?z44RamkiHtml(EN):''}</div></div>`;
+  return `<div class="tr-ob" data-tr-op-bar data-z44-mode="a">${z44TopHtml('a',EN)}<div class="rw z44-host" data-z44-host="ramki">${!z44TabyOn()?`<div class="z44r-err soft" data-z44r-err="uzhe">${EN?'The layout is already confirmed — it can no longer be fixed with a frame.':'Планировка уже подтверждена — рамкой её не поправить.'}</div>`:typeof z44RamkiHtml==='function'?z44RamkiHtml(EN):''}</div></div>`;
 }
 // переключение таба: выбор и режимы правки снимаются (несохранённые правки остаются), плана перерисовка
 function z44SetTab(t){
-  if((t!=='m'&&t!=='a')||!z44TabyOn()||!TRO.on||TRO.busy||Z44T.tab===t)return;
+  if((t!=='m'&&t!=='a')||!z44TabsOn()||!TRO.on||TRO.busy||Z44T.tab===t)return;
   Z44T.tab=t; TRO.sel=null; TRO.add=''; TRO.wall=null; TRO.pick=null; TRO.drag=null; TRO.hover=null; TRO.ask=false; TRO.err='';
   flatPlan();
 }
 function z44TabyInit(){
   if(z44TabyInit.on)return; z44TabyInit.on=true;
   document.addEventListener('click',e=>{
-    const b=e.target&&e.target.closest&&e.target.closest('[data-z44-tab]'); if(!b||!z44TabyOn())return;
+    const b=e.target&&e.target.closest&&e.target.closest('[data-z44-tab]'); if(!b||!z44TabsOn())return;
     e.preventDefault(); e.stopPropagation(); z44SetTab(b.getAttribute('data-z44-tab'));
   },true);
 }
@@ -5139,7 +5139,7 @@ function z44rTxt(k,EN,a){
     mine:['с вашими правками','with your edits'], vn:['версия {n} из {m}','version {n} of {m}'], prev:['Предыдущая версия','Previous version'], next:['Следующая версия','Next version'],
     nekorr:['Планировка некорректна','Layout is incorrect'], sure:['Вы уверены, что ни один из вариантов планировки нельзя взять в работу?','Are you sure none of the layout options can be used?'],
     no:['Нет, вернуться','No, go back'], yes:['Да','Yes'], thanks:['Спасибо, информация будет разобрана нашими специалистами.','Thank you — our specialists will review this.'],
-    editwait:['«Редактировать» станет доступна, когда исправление закончится','“Edit” will be available when the fix is done'],
+    editwait:['«Исправить» станет доступна, когда исправление закончится','“Edit” will be available when the fix is done'],
     uzhe:['Планировка уже подтверждена.','The layout is already confirmed.'],
     idet_pravka:['Сейчас идёт исправление. Попробуйте, когда оно закончится.','A fix is in progress right now. Please try again once it finishes.'],
     ne_ischerpano:['Правки рамкой ещё остались, поэтому отметить планировку некорректной пока нельзя.','Frame edits are still available, so the layout cannot be marked incorrect yet.'],

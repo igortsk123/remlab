@@ -8,7 +8,9 @@ import { TRIAL_DB, TRIAL_DORABOTKA_BASE, TRIAL_DORABOTKA_DEMO, TRIAL_ETAZHI_OWN_
 // Z105 — «один шаблон» (владелец TG 4013–4015: «любое изменение /try затрагивало и сотню и наоборот, это одна и та же страница»). СТОРОЖ: экран плана на НАСТОЯЩЕЙ странице тура
 // (`tools/scout/flat215-demo/index.html`, свой сервер с `TRIAL_DORABOTKA=1`, ключ агента `k`) в трёх состояниях — свежее задание, после «Всё верно» (pd=1 + метка в браузере) и «как в сотне»
 // (подтверждено на сервере, адрес staryj=1#plan) — на ПК 1280×800 и 375×667, RU и EN. Кнопка правки есть и доступна в каждом; после её нажатия набор кнопок и панелей совпадает
-// ровно (кроме платной рамки Z44 — только до подтверждения, ❓50). Любая разница — падение. Кадры (до правки и в правке) — при заданной TRY_SNIMKI (папка). Без TEST_DATABASE_URL — пропуск.
+// ровно, включая вкладки «Вручную / Автоматом». Z105-Б (владелец TG 4070 «ок», «один вид»): три различия закрыты и сторожатся — (1) надписи ДО подтверждения одни («Планировка верна? ✎ Исправить · ✓ Всё верно,
+// подтвердить»), (2) вкладки «Вручную / Автоматом» в правке есть в каждом состоянии, (3) после подтверждения (и после «Всё верно», и у подтверждённой «как в сотне») одна полоса «✓ Планировка подтверждена ·
+// ссылка · ✎ Исправить · Скопировать · Смотреть в 3D →». Любая разница — падение. Кадры (до правки и в правке) — при заданной TRY_SNIMKI (папка). Без TEST_DATABASE_URL — пропуск.
 // Парный юнит-сторож на новые ветвления страницы по режиму — `tests/unit/try-rezhim-vetvleniya.test.ts`.
 test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
 test.describe.configure({ mode: "serial" });
@@ -99,12 +101,12 @@ type Sost3 = "svezhee" | "vsyo-verno" | "sotnya";
 const STATES: { id: Sost3; vid: "check" | "ok"; opisanie: string }[] = [
   { id: "svezhee", vid: "check", opisanie: "свежее задание: ссылка после загрузки (staryj=1#plan), не подтверждено" },
   { id: "vsyo-verno", vid: "ok", opisanie: "после «Всё верно»: pd=1 в адресе и метка в браузере" },
-  { id: "sotnya", vid: "check", opisanie: "как в сотне: подтверждено на сервере, адрес staryj=1#plan без pd" },
+  { id: "sotnya", vid: "ok", opisanie: "как в сотне: подтверждено на сервере, адрес staryj=1#plan без pd — тот же вид «ok», что у /try после «Всё верно» (Z105-Б)" },
 ];
 const LANGS = ["ru", "en"] as const;
 
-/** Кнопки страницы, по которым сверяем: видимые, без кнопок самой полосы подтверждения (`data-trp` — «Всё верно»/«Скопировать»/«Смотреть в 3D» разные по смыслу) и без платной рамки Z44
- *  (табы «Вручную/Автоматом» — только до подтверждения, решение Z44 ❓50). Подпись у «правки» (`data-tr-op="open"`) не сверяем: «Редактировать» (рамка Z44) или «Исправить». */
+/** Кнопки страницы, по которым сверяем: видимые, без кнопок самой полосы подтверждения (`data-trp` — «Всё верно»/«Скопировать»/«Смотреть в 3D» разные по смыслу; их надписи сверяет `polosa()`)
+ *  и без счётчика/окон платной рамки Z44 (`data-z44r*`). Вкладки «Вручную/Автоматом» (`data-z44-tab`) — СВЕРЯЕМ: они должны быть в правке в каждом состоянии (Z105-Б). Подпись у «правки» не сверяем здесь — её сверяет `polosa()`. */
 async function knopki(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const vis = (e: Element) => (e as HTMLElement).getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
@@ -113,12 +115,27 @@ async function knopki(page: Page): Promise<string[]> {
       if (!vis(b)) continue;
       const h = b as HTMLElement;
       if (h.dataset.trp) continue;
-      if (Array.from(h.attributes).some((a) => a.name.startsWith("data-z44")) || h.closest("[data-z44r-root], [data-z44r-bar]")) continue;
+      if (Array.from(h.attributes).some((a) => a.name.startsWith("data-z44r")) || h.closest("[data-z44r-root], [data-z44r-bar]")) continue;
       const op = h.dataset.trOp;
       out.push(op === "open" ? "tr-op=open" : `${op ? "tr-op=" + op + "|" : ""}${(h.textContent || "").replace(/\s+/g, " ").trim()}${(h as HTMLButtonElement).disabled ? " [disabled]" : ""}`);
     }
     return out.sort();
   });
+}
+
+/** Надписи полосы подтверждения — по блокам слева направо через « | » (ссылка клиента — «<ссылка>»); `textContent`: короткая подпись телефона не прячет «, подтвердить». */
+async function polosa(page: Page): Promise<string> {
+  return page.locator("[data-tr-pd]").first().evaluate((el) => {
+    const row = el.querySelector(".rw");
+    if (!row) return "";
+    return Array.from(row.children).map((c) => ((c as HTMLElement).hasAttribute("data-trp-url") ? "<ссылка>" : (c.textContent || "").replace(/\s+/g, " ").trim())).join(" | ");
+  });
+}
+const POLOSA_CHECK = { ru: /^(Совпадает с листом\?|Планировка верна\?) \| ✎ Исправить \| ✓ Всё верно, подтвердить$/, en: /^(Does it match the sheet\?|Is the layout right\?) \| ✎ Edit \| ✓ All correct, confirm$/ };
+const POLOSA_OK = { ru: "✓ Планировка подтверждена | <ссылка> | ✎ Исправить | Скопировать | Смотреть в 3D →", en: "✓ Layout confirmed | <ссылка> | ✎ Edit | Copy link | View in 3D →" };
+const TABY = { ru: ["Вручную", "Автоматом"], en: ["Manually", "Automatically"] };
+async function taby(page: Page): Promise<string[]> {
+  return page.locator("[data-z44-tab]").evaluateAll((els) => els.map((e) => (e.textContent || "").replace(/\s+/g, " ").trim()));
 }
 
 async function otkrytSostoyanie(page: Page, id: string, k: string, lang: string, st: Sost3) {
@@ -165,7 +182,7 @@ test.describe("паритет экрана плана: /try и сотня — о
           const page = await ctx.newPage();
           try {
             await otkrytSostoyanie(page, job.id, job.k, lang, st.id);
-            await expect(page.locator("[data-tr-pd]").first(), st.opisanie).toHaveAttribute("data-tr-pd", st.vid);
+            await expect.soft(page.locator("[data-tr-pd]").first(), st.opisanie).toHaveAttribute("data-tr-pd", st.vid);
             if (dir) { await page.locator("[data-tr-pd]").first().scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(dir, `${st.id}-${v.tag}-${lang}-1-strip.png`) }); }
             const open = page.locator(EDIT_OPEN);
             // мягкие проверки: при расхождении тест всё равно доходит до кадров и общей сверки (кадры «до/после» для приёмки), и падает в конце
@@ -173,12 +190,22 @@ test.describe("паритет экрана плана: /try и сотня — о
             await expect.soft(open, `${st.id}: кнопка правки доступна`).toBeEnabled({ timeout: 2_000 });
             await expect.soft(open).toHaveText(lang === "ru" ? /Исправить|Редактировать/ : /Edit|Revise/, { timeout: 2_000 });
             before[st.id] = await knopki(page);
+            // (1)+(3) надписи полосы: до подтверждения — как на сотне, после — одна полоса «подтверждена»
+            if (st.vid === "check") expect.soft(await polosa(page), `${st.id}: надписи до подтверждения`).toMatch(POLOSA_CHECK[lang]);
+            else expect.soft(await polosa(page), `${st.id}: полоса после подтверждения`).toBe(POLOSA_OK[lang]);
             if ((await open.count()) === 1 && (await open.isEnabled())) {
               await open.click();
               await expect(page.locator('[data-tr-op="save"]').first()).toBeVisible({ timeout: 10_000 });
               await quiet(page);
               edit[st.id] = await knopki(page);
               if (dir) await page.screenshot({ path: path.join(dir, `${st.id}-${v.tag}-${lang}-2-edit.png`) });
+              // (2) вкладки «Вручную / Автоматом» — в правке в каждом состоянии; «Автоматом» на подтверждённой НА СЕРВЕРЕ (сотня) честно говорит, что рамкой уже нельзя (после «Всё верно» без правок сервер ещё не знает о подтверждении — рамки как до него)
+              expect.soft(await taby(page), `${st.id}: вкладки в правке`).toEqual(TABY[lang]);
+              if ((await page.locator('[data-z44-tab="a"]').count()) === 1) {
+                await page.locator('[data-z44-tab="a"]').click();
+                await expect.soft(page.locator('[data-z44-host="ramki"]'), `${st.id}: «Автоматом» открывается`).toHaveCount(1);
+                await expect.soft(page.locator('[data-z44r-err="uzhe"]'), `${st.id}: «Автоматом» — ${st.id === "sotnya" ? "строка «уже подтверждена»" : "без строки «уже подтверждена»"}`).toHaveCount(st.id === "sotnya" ? 1 : 0);
+              }
             } else edit[st.id] = [];
           } finally { await ctx.close(); }
         }

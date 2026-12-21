@@ -297,7 +297,7 @@ test("не жду: отправил → сразу обычный экран с 
   expect(ask.baza).toBe(Number((await pg`select bundle_version from trial_jobs where id = ${job.id}`)[0]!.bundle_version));   // baza = версия данных (bundle из version.json), не __TOUR_VER: тот после публикации тура на 1 больше (К12, d6849fc04)
   // пока правка идёт: «Редактировать» неактивна, под кнопками — когда станет доступна; «Осталось 1 из 2» рядом; красной кнопки нет
   await expect(page.locator(EDIT_OPEN)).toBeDisabled();
-  await expect(page.locator("[data-z44r-editwait]")).toHaveText("«Редактировать» станет доступна, когда исправление закончится");
+  await expect(page.locator("[data-z44r-editwait]")).toHaveText("«Исправить» станет доступна, когда исправление закончится");
   await expect(meterOf(page)).toContainText("1 из 2");
   await expect(page.locator(NEKORR)).toHaveCount(0);
   await snap(page, "k7v-ispravlyaem");

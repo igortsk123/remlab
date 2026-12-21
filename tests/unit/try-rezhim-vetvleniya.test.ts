@@ -13,16 +13,16 @@ const count = (re: RegExp): number => (code.match(re) ?? []).length;
 // проверка → сколько раз в коде страницы (на 21.12.2026, origin/main + Z105)
 const MODE_CHECKS: Record<string, [RegExp, number]> = {
   "адрес: staryj": [/staryj/g, 7],
-  "вид «check» по адресу: trpBack": [/trpBack/g, 3],
-  "вид «ok»: trpOk": [/trpOk/g, 2],
+  "вид «check» по адресу: trpBack": [/trpBack/g, 2],
+  "вид «ok»: trpOk": [/trpOk/g, 3],
   "метка в браузере: tr-pd-ok": [/tr-pd-ok/g, 1],
-  "метка в адресе: pd=1": [/pd=1/g, 1],
   "покупатель: trBuyer": [/trBuyer/g, 2],
   "встроено: __EMBED": [/__EMBED/g, 31],
   "подтверждено на сервере: confirmedAt": [/confirmedAt/g, 6],
   "как на этажах: trKakEtazhi": [/trKakEtazhi/g, 22],
   "тур одним экраном: vidOdin": [/vidOdin/g, 35],
-  "платная рамка: z44TabyOn": [/z44TabyOn/g, 18],
+  "платная рамка: z44TabyOn": [/z44TabyOn/g, 12],
+  "вкладки правки: z44TabsOn": [/z44TabsOn/g, 8],
   "выключатель dorabotka_try": [/dorabotka_try/g, 4],
   "выключатель try_kak_etazhi": [/try_kak_etazhi/g, 1],
   "флаги экрана: __TOUR_EKRAN": [/__TOUR_EKRAN/g, 16],
@@ -34,6 +34,30 @@ describe("страница плана: ветвления по режиму — 
     const now = Object.fromEntries(Object.entries(MODE_CHECKS).map(([k, [re]]) => [k, count(re)]));
     const was = Object.fromEntries(Object.entries(MODE_CHECKS).map(([k, [, n]]) => [k, n]));
     expect(now, "фактические числа: " + JSON.stringify(now)).toEqual(was);
+  });
+  it("Z105-Б: надписи ДО подтверждения одни и те же — «Планировка верна? ✎ Исправить · ✓ Всё верно, подтвердить» — при любом режиме (рамка Z44 даёт лишь `zp.*` рядом)", () => {
+    const bar = html.slice(html.indexOf("function trpBar()"), html.indexOf("async function trpCopy(b)"));
+    const check = bar.slice(bar.indexOf("wrap('check'"));
+    expect(check).toContain("Планировка верна?"); expect(check).toContain("Всё верно"); expect(check).toContain("', подтвердить'"); expect(check).toContain("✎ ${T('Исправить','Edit')}");
+    expect(check, "подпись кнопок не зависит от рамки Z44").not.toMatch(/z44Txt\('(open|ok)'/);
+    expect(check, "ветки по z44TabyOn в подписях нет — одна разметка на оба режима").not.toContain("z44TabyOn()");
+  });
+  it("Z105-Б: вкладки «Вручную / Автоматом» в правке — на любой странице правки, не только до подтверждения (z44TabsOn без confirmedAt)", () => {
+    const def = html.split("\n").find((l) => l.startsWith("const z44TabsOn="))!;
+    expect(def).toBeTruthy(); expect(def).not.toContain("confirmedAt");
+    for (const fn of ["const z44Tab=", "function z44SetTab(", "const b=e.target&&e.target.closest&&e.target.closest('[data-z44-tab]')"]) {
+      const at = html.indexOf(fn); expect(at, fn).toBeGreaterThan(0);
+      const line = html.slice(at, html.indexOf("\n", at + (fn.startsWith("function") ? 60 : 0)) + 120);
+      expect(line, fn).toContain("z44TabsOn()"); expect(line, fn).not.toContain("z44TabyOn()");
+    }
+    const kak = html.slice(html.indexOf("function troBarKak("), html.indexOf("function troBarHtml("));
+    expect(kak).toContain("const top=z44TabsOn()?z44TopHtml('m',EN)"); expect(kak).not.toContain("z44TabyOn()");
+  });
+  it("Z105-Б: полоса «ok» зависит от подтверждения, не от адреса: в trpBar нет trpBack", () => {
+    const bar = html.slice(html.indexOf("function trpBar()"), html.indexOf("async function trpCopy(b)"));
+    expect(bar).not.toContain("trpBack"); expect(bar).toContain("if(trpOk())return wrap('ok'");
+    const ok = bar.slice(bar.indexOf("wrap('ok'"), bar.indexOf("const two=document.getElementById('pgTwo')"));
+    for (const need of ["✓ ${T('Планировка подтверждена'", "data-trp-url", 'data-tr-op="open"', "data-trp=\"copy\"", "data-trp=\"v3d\""]) expect(ok, need).toContain(need);
   });
   it("«✎ Исправить» есть в обоих видах полосы плана — «check» и «ok» (одна и та же кнопка `data-tr-op=\"open\"`)", () => {
     const bar = html.slice(html.indexOf("function trpBar()"), html.indexOf("async function trpCopy(b)"));

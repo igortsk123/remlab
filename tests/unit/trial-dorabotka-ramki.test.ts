@@ -563,7 +563,7 @@ describe("К7в · листание версий, красная «Планир�
     expect(p).toMatchObject({ pre: "", mid: "", under: "", busy: false });
     e.Z44R.ost = 1; e.Z44R.sost = "idet"; p = e.z44rBarParts(false);
     expect(p.busy).toBe(true); expect(p.mid).toBe("");
-    expect(p.under).toContain("«Редактировать» станет доступна, когда исправление закончится");
+    expect(p.under).toContain("«Исправить» станет доступна, когда исправление закончится");
     expect(e.z44rBarParts(true).under).toContain("“Edit” will be available when the fix is done");
     expect(e.z44rBarParts(true).under).not.toMatch(/[А-Яа-я]/);
   });
