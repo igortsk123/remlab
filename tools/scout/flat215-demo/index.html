@@ -8811,19 +8811,20 @@ function camV2View(raw,S,reqs,lev,cv,why){
   const key=[req,Math.ceil(rd/0.1-1e-9),major,Math.ceil((1-ph)/0.05-1e-9),G.mass.filter(t=>mass>=t-1e-12).length,Math.ceil(def/0.05-1e-9),-Math.round(content*4)/4];
   return why?{key,why:out,ratio,ph}:key;
 }
-// КАДР УПИРАЕТСЯ В МЕБЕЛЬ (T-20261220-krovat-podushki, камера листа 028; директор 20.12): вид 1 «со стороны двери» из проёма у стены с мебелью
-// смотрел в бок шкафа в 80 см — шкаф 230 см занял 43 % кадра. На последних ступенях (7–9) срез крупного разрешён, и подбор брал ту точку,
-// где кровать видна больше, не глядя, что стоит перед глазом. Одно правило для всех комнат: у вида 1 кадр «упирается», если глаз
-// живого 3D ближе `close` см к любой мебели выше 40 см (не ковёр, не створка двери, не выше глаза) ИЛИ высокая мебель (≥ `tallH`) ближе
-// `tallD` см закрывает ≥ `share` ширины кадра. Мера — 0 (свободен) или тяжесть шагами 0,1 доли кадра (≥ 1). Выбор пары: лучшая по прежнему
-// ключу; если её вид 1 упирается, берётся лучшая пара со свободным видом 1 (`T1F` — свободные кандидаты сверх обычного отбора) — но только
-// когда обязательное (`mm`) не хуже и после доводки не видно не больше, чем у прежней пары (отчёт покрытия как в данных: `camV2Out`, `missing`):
-// кровать целиком в виде 1 уступает свободному кадру, её покажет вид 2. Свободного нет или покрытие хуже — как было, WARN `frame_blocked`
-const CAM_FRAMEBLK={close:50, tallH:100, tallD:100, share:0.3, step:0.1};
+// СТАРТОВЫЙ КАДР: НЕ УПИРАЕТСЯ В МЕБЕЛЬ И ПОКАЗЫВАЕТ ГЛАВНОЕ (T-20261220-krovat-podushki, камера листа 028; директор 20.12): вид 1 «со стороны
+// двери» из проёма у стены с мебелью смотрел в бок шкафа в 80 см — шкаф 230 см занял 43 % кадра, кровати в кадре нет, комнату не узнать. На
+// последних ступенях (7–9) срез крупного разрешён, и подбор не смотрел, что стоит у глаза. Одно правило для всех комнат. Два изъяна вида 1:
+// (1) кадр «упирается» (`camFrameBlock`): глаз живого 3D ближе `close` см к любой мебели выше 40 см (не ковёр, не створка, не главная вещь, не выше глаза) ИЛИ
+// высокая (≥ `tallH`) ближе `tallD` см закрывает ≥ `share` ширины кадра; мера — 0 или тяжесть шагами 0,1 доли кадра (≥ 1);
+// (2) главная вещь комнаты (`camIsMain`: кровать, диван, ряд кухни…) видна меньше `main` (= CAM_MAIN_MIN, как у обложки) в кадре живого 3D с учётом заслонения (`camCover`: в кадре и не закрыта другой мебелью; кровать за шкафом — не видна).
+// Выбор пары: лучшая по прежнему ключу; если у её вида 1 изъян, берётся пара с лучшим РАНГОМ вида 1 (`rankC`): сперва главное — доля ≥ `main`,
+// иначе чем доля больше (ступени по 25 %), тем лучше; потом без упора. Только когда обязательное (`mm`) не хуже и после доводки не видно не больше,
+// чем у прежней пары (отчёт покрытия как в данных: `camV2Out`, `missing`). Нет лучшей — как было, WARN `frame_blocked` / `main_low`
+const CAM_FRAMEBLK={close:50, tallH:100, tallD:100, share:0.3, step:0.1, main:2/3};
 function camFrameBlock(c,its,W,H){
   const G=CAM_FRAMEBLK, e=camLiveSpot(c,W,H), a=(c.rot||0)*Math.PI/180, fx=Math.sin(a), fy=-Math.cos(a), half=(c.fov||72)/2*Math.PI/180; let worst=0;
   for(const it of its||[]){
-    if(it.leaf||camRole(it)==='ковёр')continue;
+    if(it.leaf||camRole(it)==='ковёр'||camIsMain(it))continue;   // главную вещь помехой не считаем (как `camBlock`): её доля — отдельное условие
     const h=camItemH(it); if(h<40||camElev(it)>=CAM_LIVE_EYE)continue;
     const rr=(it.rot||0)*Math.PI/180, ca=Math.cos(rr), sa=Math.sin(rr); let dmin=Infinity, a0=Infinity, a1=-Infinity;
     for(let i=0;i<=8;i++)for(let j=0;j<=8;j++){
@@ -8890,6 +8891,14 @@ function camPairV2k(L,W,H,cs,opt){
   const tgt=view=>{if(view===1&&kind==='dining'){const g=[S[0].tbl].concat(S[0].chairs).map(i=>its0[i]); return [g.reduce((a,it)=>a+it.x,0)/g.length,g.reduce((a,it)=>a+it.y,0)/g.length];}
     return [kx,ky];};
   const extra=view=>(view===0?its0.filter(it=>(Z.must||[]).includes(camRole(it))):view===1&&kind!=='dining'?S[0].need.map(i=>its0[i]):[]);
+  // доля главной вещи вида 1 — по КАДРУ ЖИВОГО 3D и с заслонением (`camCover`: inF — доля силуэта в кадре, vis — не заслонённая); считается по требованию
+  const mqOf=c=>{const e=camLiveSpot(c,W,H), cl=Object.assign({},c,{x:e.x,y:e.y}); let q=1;
+    for(let v=0;v<V;v++){const ms=S[v].mains; if(!ms.length)continue; const cv=camCover(cl,LM[v],W,H);
+      q=Math.min(q,Math.max(0,...ms.map(i=>Math.min(1,cv[i].inF,cv[i].vis))));} return q;};
+  const MQ=c=>{if(c.mq==null)c.mq=mqOf(c); return c.mq;};
+  // ранг вида 1 (меньше — лучше): сперва «главного мало» (а при нём — чем больше доля, тем лучше, ступенями по 25 %: мелкая прибавка не стоит упора), потом упор
+  const rankC=c=>{const m=MQ(c), dm=m<CAM_FRAMEBLK.main-1e-9?1:0; return [dm, dm?-Math.round(m*4):0, c.blk?1:0];};
+  const dfc=c=>(c.blk?1:0)+(MQ(c)<CAM_FRAMEBLK.main-1e-9?1:0), sameC=(p,q)=>p.x===q.x&&p.y===q.y&&p.rot===q.rot&&p.fov===q.fov;
   const C=[[],[]], seen=new Set(); let nPts=[0,0];
   const add=(view,x,y)=>{x=Math.round(Math.min(Math.max(x,3),W-3)); y=Math.round(Math.min(Math.max(y,3),H-3));
     const pk=view+':'+x+','+y; if(seen.has(pk)||camAtWindow(x,y,W,H))return; seen.add(pk);
@@ -8901,7 +8910,7 @@ function camPairV2k(L,W,H,cs,opt){
     if(view){const e=aim(x,y,pt.p[0],pt.p[1]), h=nrm(e+((((base-e)%360)+540)%360-180)/2); [e,h].forEach(r=>{r=nrm(r); if(!rots.some(q=>camAng(q,r)<=2))rots.push(r);});}
     for(const rot of rots)for(const fov of CAM_FOVS){const c={x,y,rot,fov,k:pk}; const z=zoneOf(view,c); if(!z)continue; const gz=!camV2Free(c,W,H); if(gz&&(view||!camV2Free(c,W,H,true)))continue;
       if(!LM.every(its=>camV2Phys(c,its,W,H)))continue;
-      flags(c,z,gz); c.view=view; c.kind=kind; c.blk=view?0:Math.max(0,...LM.map(its=>camFrameBlock(c,its,W,H))); c.raw=LM.map((its,v)=>camV2Raw(c,its,W,H,S[v].ids)); c.cv=null; C[view].push(c);}};
+      flags(c,z,gz); c.view=view; c.kind=kind; c.blk=view?0:Math.max(0,...LM.map(its=>camFrameBlock(c,its,W,H))); c.raw=LM.map((its,v)=>camV2Raw(c,its,W,H,S[v].ids)); c.cv=null; c.mq=null; C[view].push(c);}};
   for(const d of G.depth.concat(G.depthWide))for(const s of [0,-G.shift,G.shift])add(0,pt.p[0]+d*pt.n[0]+s*dw*pt.t[0],pt.p[1]+d*pt.n[1]+s*dw*pt.t[1]);
   // полоса у стены двери: от края проёма на `side` см в обе стороны шагом `step` (и напротив проёма), глубина `band.depth`
   {const B=G.band, us=[0]; for(let o=0;o<=B.side+1e-9;o+=B.step)us.push(dw/2+o,-(dw/2+o));
@@ -8915,15 +8924,15 @@ function camPairV2k(L,W,H,cs,opt){
   const cvOf=c=>{if(!c.cv){c.cv=L.map(its=>camCoverP(c,its,W,H)); c.bits=c.cv.map((cv,v)=>UN[v].reduce((b,u,k)=>camUnitQ(cv,u)>=1-1e-9&&k<31?b|(1<<k):b,0));} return c.cv;};
   const keyOf=(c,lev,mask)=>kmax(L.map((_,v)=>camV2View(c.raw[v],S[v],camV2Req(S[v],c.view,kind,lev),lev,mask?cvOf(c)[v]:null)));
   const tie=(a,b)=>(a.fov-b.fov)||(a.x-b.x)||(a.y-b.y)||(a.rot-b.rot);
-  const top0=(view,lev,free)=>{const out=[];
-    for(const fov of CAM_FOVS){const xs=C[view].filter(c=>c.fov===fov&&lev>=minLev(c)&&(!FR||FR.view!==view||heroFront(c))&&(!free||!c.blk)).map(c=>({c,k:keyOf(c,lev,false)}));
+  const top0=(view,lev,pred)=>{const out=[];
+    for(const fov of CAM_FOVS){const xs=C[view].filter(c=>c.fov===fov&&lev>=minLev(c)&&(!FR||FR.view!==view||heroFront(c))&&(!pred||pred(c))).map(c=>({c,k:keyOf(c,lev,false)}));
       // по маске ключ хуже (заслонено обязательное) — берём глубже: до `topK` годных по маске, не дальше `topMax` кандидатов
       // (неоклассика 07.11: в первых 25 по ключу без маски чистой пары не было — ступень 7, хотя доводка находила чистую рядом)
       // (последняя ступень: вид 2 — сперва ближе к дальней зоне, `short`, иначе в отбор попадают одни точки у первой)
       xs.sort((a,b)=>(a.c.short||0)-(b.c.short||0)||cmp(a.k,b.k)||(a.c.off-b.c.off)||tie(a.c,b.c)); let good=0;
       for(let i=0;i<xs.length&&i<G.topMax&&(good<G.topK||i<G.topK);i++){const k=keyOf(xs[i].c,lev,true); out.push({c:xs[i].c,k}); if(ok(k)||lev>=CAM_V2_ANY)good++;}}
     return out;};
-  const top=(view,lev)=>top0(view,lev,false);
+  const top=(view,lev)=>top0(view,lev,null);
   // покрытие как в данных варианта (`camV2Out` → `missing`): пара `p` не показывает не больше, чем пара `q`
   const missOf=p=>camV2Out(L,W,H,p.a.c,p.b.c,{level:0,how:'',kind}).per.map(x=>new Set(x.missing.map(m=>m.id)));
   const coverAll=(p,q)=>{const mp=missOf(p), mq=missOf(q); return mp.every((m,v)=>[...m].every(id=>mq[v].has(id)));};
@@ -8944,11 +8953,19 @@ function camPairV2k(L,W,H,cs,opt){
     return [b.c.short||0,a.k[0]+b.k[0],Math.ceil(Math.max(0,G.pairFar*Math.hypot(W,H)-Math.hypot(a.c.x-b.c.x,a.c.y-b.c.y))/G.shortStep-1e-9),mainLack(b.c),a.k[1]+b.k[1],a.k[2]+b.k[2],a.k[3]+b.k[3],a.k[4]+b.k[4],Math.ceil(a.c.off/G.band.step-1e-9),a.k[5]+b.k[5],mm,p.near?1:0,a.k[6]+b.k[6],a.c.fov+b.c.fov,a.c.x,a.c.y,a.c.rot,b.c.x,b.c.y,b.c.rot];};
   const PK_MM=10;   // место `mm` (непокрытое обязательное пары) в ключе пары
   let pick=null, relax=0;
-  for(const lev of CAM_V2_LADDER){const T1=top(0,lev), T2=top(1,lev), T1F=T1.some(x=>x.c.blk)?top0(0,lev,true).filter(x=>!T1.some(y=>y.c===x.c)):[];
-    for(const lim of (lev===CAM_V2_ANY?[90]:CAM_FOVS)){let best=null, bestF=null;
-      for(const a of T1.concat(T1F)){if(a.c.fov>lim||(lev<CAM_V2_ANY&&!ok(a.k)))continue;
-        for(const b of T2){if(b.c.fov>lim||(lev<CAM_V2_ANY&&!ok(b.k)))continue; const k=pairKey(a,b); if(k&&!T1F.includes(a)&&(!best||cmp(k,best.k)<0))best={a,b,k}; if(k&&!a.c.blk&&(!bestF||cmp(k,bestF.k)<0))bestF={a,b,k};}}
-      if(best&&best.a.c.blk&&bestF&&bestF.k[PK_MM]<=best.k[PK_MM]){bestF.alt=best; best=bestF;}
+  for(const lev of CAM_V2_LADDER){const T1=top(0,lev), T2=top(1,lev);
+    const MQN=CAM_FRAMEBLK.main-1e-9;
+    const altOf=(best,T1,T2,lim,lev)=>{const r0=rankC(best.a.c), mq0=MQ(best.a.c);
+      const A=T1.concat(top0(0,lev,c=>!c.blk), top0(0,lev,c=>!c.blk&&MQ(c)>=MQN), top0(0,lev,c=>MQ(c)>mq0+0.05)), seenA=new Set(); let r=null;
+      for(const a of A){if(seenA.has(a.c)||a.c.fov>lim||(lev<CAM_V2_ANY&&!ok(a.k)))continue; seenA.add(a.c);
+        const ra=rankC(a.c); if(cmp(ra,r0)>=0)continue;
+        for(const b of T2){if(b.c.fov>lim||(lev<CAM_V2_ANY&&!ok(b.k)))continue; const k=pairKey(a,b); if(!k||k[PK_MM]>best.k[PK_MM])continue;
+          const rk=ra.concat(k); if(!r||cmp(rk,r.rk)<0)r={a,b,k,rk};}}
+      return r;};
+    for(const lim of (lev===CAM_V2_ANY?[90]:CAM_FOVS)){let best=null;
+      for(const a of T1){if(a.c.fov>lim||(lev<CAM_V2_ANY&&!ok(a.k)))continue;
+        for(const b of T2){if(b.c.fov>lim||(lev<CAM_V2_ANY&&!ok(b.k)))continue; const k=pairKey(a,b); if(k&&(!best||cmp(k,best.k)<0))best={a,b,k};}}
+      if(best&&dfc(best.a.c)){const alt=altOf(best,T1,T2,lim,lev); if(alt){alt.alt=best; best=alt;}}
       if(best){pick=best; break;}}
     if(pick){relax=lev; break;}}
   if(!pick)return KEEP?null:fail('no_pair');
@@ -8963,7 +8980,7 @@ function camPairV2k(L,W,H,cs,opt){
       const z=zoneOf(view,q); if(!z)continue; const gz=!camV2Free(q,W,H); flags(q,z,gz);
       if(relax<minLev(q)||(q.short||0)>(c.short||0)||dup(q,other).bad||!LM.every(its=>camV2Phys(q,its,W,H)))continue;
       if(gz&&(view||!camV2Free(q,W,H,true)))continue;
-      q.raw=LM.map((its,v)=>camV2Raw(q,its,W,H,S[v].ids)); if(FR&&FR.view===view&&!heroFront(q))continue; const k=keyOf(q,relax,false);
+      q.raw=LM.map((its,v)=>camV2Raw(q,its,W,H,S[v].ids)); q.mq=null; if(BLKG&&view===0&&MQ(c)>=CAM_FRAMEBLK.main-1e-9&&MQ(q)<CAM_FRAMEBLK.main-1e-9)continue; if(FR&&FR.view===view&&!heroFront(q))continue; const k=keyOf(q,relax,false);
       if(cmp(k,bk)<0){best=q; bk=k;}}
     if(best===c)return x;
     const kb=keyOf(best,relax,true); if(cmp(kb,x.k)>0)return x;
@@ -8971,8 +8988,8 @@ function camPairV2k(L,W,H,cs,opt){
   let A, B;
   const covMiss=(a,b)=>{let m=0; for(let v=0;v<V;v++)m=Math.max(m,camBits(mustM[v]&~(a.bits[v]|b.bits[v]))); return m;};
   const finish=(p,g)=>{BLKG=g; let a=refine(p.a,p.b.c), b=refine(p.b,a.c); BLKG=true; if(covMiss(a.c,b.c)>p.k[PK_MM]){a=p.a; b=p.b;} return {a,b};};
-  const P0=pick.alt||pick; let F=finish(pick,true), F0=null;
-  if(pick.alt||F.a.c.blk!==(F0=finish(P0,false)).a.c.blk){F0=F0||finish(P0,false); if(!coverAll(F,F0)){pick=P0; F=F0;}}
+  const P0=pick.alt||pick; let F=finish(pick,true); const F0=finish(P0,false);
+  if(!(sameC(F.a.c,F0.a.c)&&sameC(F.b.c,F0.b.c))&&(cmp(rankC(F.a.c),rankC(F0.a.c))>0||!coverAll(F,F0))){pick=P0; F=F0;}
   A=F.a; B=F.b;
   // СТУПЕНЬ — ПО ИТОГОВОЙ ПАРЕ: доводка могла сделать её строже (неоклассика 07.11: в сетке точек строгой пары нет — ступень 7, после
   // доводки на 10 см оба вида чистые); ступень — наименьшая, на которой годны оба вида и допустима точка (`minLev`)
@@ -8989,6 +9006,7 @@ function camPairV2k(L,W,H,cs,opt){
     if(x.c.band)why.set('band',{w:`door_wall_band off=${x.c.off}`});
     if(why.size)warns.push(`view=C${view+1}${view?` intent=${kind}`:''} relax=${relax} reason=${[...why.values()].map(o=>o.w).join('; ')}`);});
   if(a2.blk)warns.push(`view=C1 relax=${relax} reason=frame_blocked share_steps=${a2.blk}`);
+  if(MQ(a2)<CAM_FRAMEBLK.main-1e-9)warns.push(`view=C1 relax=${relax} reason=main_low share=${MQ(a2).toFixed(2)}`);
   const lv=Math.min(...L.map(its=>[3,2,1].find(l=>!camHard(a2,its,l))||0));
   const ratio=x=>Math.min(...L.map((_,v)=>camV2View(x.c.raw[v],S[v],camV2Req(S[v],x.c.view,kind,relax),relax,cvOf(x.c)[v],true).ratio));
   const how=`v2: C1 со стороны двери (${en.o.wall})${a2.band?` (у стены двери, ${a2.off} см от проёма)`:''}${a2.graze?' (вдоль стены)':''}, C2 ${kind} с противоположной стороны (${Math.round(farOf(b2.x,b2.y))} см от стены входа, ${(farOf(b2.x,b2.y)/depN).toFixed(2)} глубины)${b2.any?' (вне зоны)':b2.wide?' (зона шире)':''}, ступень ${relax}, объектив ${a2.fov}/${b2.fov}, разворот ${Math.round(dd.t)}°, `+
