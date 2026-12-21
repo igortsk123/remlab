@@ -1,7 +1,7 @@
 #!/bin/bash
 # AD2: снять срез живых файлов директора в папку (только чтение источников; T-20261217-ai-director-2).
 # Машина директора (по kto.py — строка «Директор:»): реестр, главные, /plan, показанные ✅.
-# Журналы владельца (20.12, два бота — номера пересекаются, import_tekushchee.ZHURNALY): journal.jsonl — ВСЕГДА журнал бота algor
+# Журналы владельца (20.12, два бота; 21.12 — три, с common; номера пересекаются, import_tekushchee.ZHURNALY): journal.jsonl — ВСЕГДА журнал бота algor
 # по ssh (бот algor работает всегда, база помнит его позицию); journal-pakardev.jsonl — журнал бота pakardev (эта машина), если есть.
 # pakardev: plan-zadach.md, последние 300 строк журнала обходов, блокнот. Плюс SHA256SUMS.
 # Запуск (на pakardev): srez.sh <корень> → печатает путь папки <корень>/vhod/<ГГГГММДДTЧЧММZ>; минута занята другим срезом —
@@ -49,6 +49,16 @@ if ! vzyat .local/share/remlab/zadachi-pokazano.txt "$DIREKTOR"; then
 fi
 vzyat "$ZHURNAL" "$ALGOR"
 if [ -f "$HOME/$ZHURNAL" ]; then vzyat "$ZHURNAL" "" journal-pakardev.jsonl; fi
+# журнал бота common (аудит 17 п. 1; 21.12: бот common принимал слова владельца, а база их не читала). Необязательный: не достали —
+# срез идёт дальше, а рядом ложится journal-common.jsonl.nedostupen с причиной (dozapis считает «nedostupen_D05c», сводка пишет «журнал common не прочитан»).
+# Достали пустой — это «пуст», не «недоступен». Позиция в базе держится: следующий срез дочитает пропущенное.
+COMMON=$(python3 "$KTO" --ssh-mashiny common)
+if ! vzyat "$ZHURNAL" "$COMMON" journal-common.jsonl 2> "$D/journal-common.jsonl.nedostupen"; then
+  rm -f "$D/journal-common.jsonl"
+  [ -s "$D/journal-common.jsonl.nedostupen" ] || echo "журнал common не взят: копирование не удалось" > "$D/journal-common.jsonl.nedostupen"
+else
+  rm -f "$D/journal-common.jsonl.nedostupen"
+fi
 cp -p "$REPO/.memory_bank/plan-zadach.md" "$D/"
 tail -300 "$HOME/.local/state/remlab/obhod-direktora.log" > "$D/obhod-direktora-posl-300.log"
 cp -p "$REPO/.memory_bank/_intake/session-scratch.md" "$D/"

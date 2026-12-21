@@ -34,6 +34,15 @@ def esc(t, md):
     return ''.join('\\' + ch if md and ch in SPEC else ch for ch in t)
 
 
+def stroka_deneg(c):
+    """Аудит 17 п. 4: перед сводкой — действующие слова владельца про деньги из базы (vladelec.py). Событий нет — строки нет."""
+    try:
+        import vladelec
+        return vladelec.kratko(c)
+    except Exception as e:  # noqa: BLE001
+        return f'💰 слова владельца про деньги: ? не прочитаны ({type(e).__name__}) — платное не начинать'
+
+
 def stroka_vykladki(now):
     """Z85: «на каком этапе выкладка» — одна строка из файла шага vykladka обхода (vykladka.py); сводка не падает из-за неё."""
     try:
@@ -121,6 +130,9 @@ def sobrat(c, now, md=True):
     v = stroka_vykladki(now)
     if v:
         out.append(esc(v, md))
+    d = stroka_deneg(c)
+    if d:
+        out.append(esc(d, md))
     razdely = {}
     for z in zz:
         if z['pr'] >= 100 and z['id'] in pok:
@@ -270,6 +282,9 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
     v = stroka_vykladki(now)
     if v:
         dop = [v] + dop
+    d = stroka_deneg(c)
+    if d:
+        dop = [d] + dop
     t = kratkaya(zz, prezhde, stoit, now, voprosy, dop=dop, soobshch=soobshcheny(c), plan=shapka(plan_dnya(c, now, zz), now))
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
 

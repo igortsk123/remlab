@@ -142,13 +142,21 @@ def aktivirovat(db, sessiya, osnovanie, stend=None):
         return s.token(c)
 
 
-def peredat(db, staraya, novaya, osnovanie, prichina='owner'):
+def peredat(db, staraya, novaya, osnovanie, prichina='owner', srez=None):
     """Смена ДЕЙСТВУЮЩЕГО директора (20.12: algor → pakardev) штатно по комплекту: заморозка старой сессии (store.drain, очередь
     выпусков снята) и передача новой (dispatcher.transfer → store.handover: epoch+1, триггер authority_guard) — одной транзакцией.
+    srez — папка последнего среза (аудит 17 п. 1): до передачи у каждого принимающего журнала владельца (algor, pakardev, common) должен быть
+    доступный файл и нулевое отставание (всё из среза уже в базе) — иначе передача отказывает, ничего не меняя.
     Старый токен после этого не действует. Только из active, старая сессия названа верно, в пути нет выпусков и операций (их квитанции —
     у старой сессии). Событие history `pereklyuchenie` с основанием, как у aktivirovat. → новый токен."""
     import dispatcher as d
     s.check(novaya and novaya not in ('unassigned', staraya) and osnovanie and osnovanie.strip(), 'новая сессия и основание обязательны')
+    if srez:
+        import dozapis as dz
+        plokho = [f"журнал {r['istochnik']} ({r['bot']}) " + ('недоступен' if r['status'] == 'nedostupen' else f"отстаёт на {r['propuski']} слов")
+                  + f" (последний номер в базе {r['poslednij_baza']}, в источнике {r['poslednij_istochnik']})"
+                  for r in dz.sostoyanie_zhurnalov(db, srez) if r['status'] == 'nedostupen' or r['propuski']]
+        s.check(not plokho, 'передача роли: ' + '; '.join(plokho) + ' — сперва срез и дозапись')
     with s.tx(db) as c:
         t = s.token(c)
         s.check(c.execute('SELECT mode FROM project').fetchone() == ('active',), 'передача — только из active')
@@ -186,6 +194,7 @@ if __name__ == '__main__':
             p.add_argument('--novaya', required=True)
             p.add_argument('--osnovanie', required=True)
             p.add_argument('--prichina', default='owner', choices=['owner', 'limit', 'silence30'])
+            p.add_argument('--srez', required=True, help='папка последнего среза: журналы владельца должны быть доступны и дописаны')
         if name in ('proverit', 'aktivirovat'):
             p.add_argument('--stend')
         if name == 'sverka':
@@ -211,7 +220,7 @@ if __name__ == '__main__':
     elif x.cmd == 'aktivirovat':
         print('AD2 включён:', aktivirovat(x.db, x.sessiya, x.osnovanie, x.stend))
     elif x.cmd == 'peredat':
-        print('AD2 передан:', peredat(x.db, x.staraya, x.novaya, x.osnovanie, x.prichina))
+        print('AD2 передан:', peredat(x.db, x.staraya, x.novaya, x.osnovanie, x.prichina, x.srez))
     elif x.cmd == 'zamorozit':
         zamorozit(x.db, x.sessiya)
     elif x.cmd == 'vozvrat':

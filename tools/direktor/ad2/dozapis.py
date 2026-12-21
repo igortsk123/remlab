@@ -36,6 +36,7 @@ from import_tekushchee import BLOKNOT, FAYLY, POKAZANO, ZHURNALY, bot_zhurnala, 
 from nablyudeniya import posl_batch  # noqa: E402
 import razbor as rz  # noqa: E402
 
+NEDOSTUPEN = '.nedostupen'     # srez.sh: журнал не достали — рядом лежит <файл>.nedostupen с причиной (пустой файл журнала — это «пуст», не «недоступен»)
 ISTOCHNIKI = {'D02': FAYLY[2], 'D04': FAYLY[4], 'D06': FAYLY[6], 'D08': FAYLY[8], 'D04p': POKAZANO, 'B-scratch': BLOKNOT}
 
 
@@ -72,7 +73,7 @@ def soderzhanie(line):
 def obshchie_stroki(zhurnaly):
     """Сколько сообщений лежит дословно одинаково в двух журналах одного среза: у разных ботов таких быть не может."""
     nabory = [{x for x in zh.split(b'\n') if x and json_msg(x)} for zh in zhurnaly.values()]
-    return len(set.intersection(*nabory)) if len(nabory) > 1 else 0
+    return len(set().union(*(a & b for k, a in enumerate(nabory) for b in nabory[k + 1:])))   # любая пара журналов (их стало три)
 
 
 def json_msg(x):
@@ -91,8 +92,9 @@ def dozapis(db, vhod):
     if pok is not None:
         src[POKAZANO] = s.sha(pok)
     zhurnaly = {'D05': raw[5]}                                   # D05 = FAYLY[5], обязателен; второй журнал — если есть в срезе
+    nedostupny = {zs for zs, (imya, _) in ZHURNALY.items() if zs != 'D05' and (vhod / (imya + NEDOSTUPEN)).exists()}
     for zs, (imya, _) in ZHURNALY.items():
-        if zs != 'D05' and (vhod / imya).exists():
+        if zs != 'D05' and zs not in nedostupny and (vhod / imya).exists():
             zhurnaly[zs] = (vhod / imya).read_bytes()
             src[imya] = s.sha(zhurnaly[zs])                       # дописка только во второй журнал — тоже новый срез
     n = obshchie_stroki(zhurnaly)
@@ -118,7 +120,9 @@ def dozapis(db, vhod):
         s.check(not propali, f'{POKAZANO}: ' + ('файла нет в срезе' if pok is None else f'пропало {len(propali)} показанных ({", ".join(propali[:5])}…)')
                 + ' — завершения ушли бы владельцу повторно; вернуть файл из прошлого среза')
         for zs in ZHURNALY:                                   # был принят, а в срезе нет: дозапись его не читает, proverit не сверяет
-            if zs not in zhurnaly and poziciya(c, zs)[0]:
+            if zs in nedostupny:                                  # аудит 17 п. 1: «не достали» ≠ «пустой» ≠ «в срезе нет» — три разных счёта
+                stats['nedostupen_' + zs] = 1
+            elif zs not in zhurnaly and poziciya(c, zs)[0]:
                 stats['net_zhurnala_' + zs] = 1
 
         def keep(name, i, ref, line):
@@ -129,7 +133,7 @@ def dozapis(db, vhod):
 
         # журналы по смещению — у каждого своя позиция (20.12: algor D05 и pakardev D05p; номера пересекаются — у D05p бот с суффиксом)
         est = {}                                                       # (бот, чат, номер) → (редакция, id, отпечаток) последней редакции
-        stroki = {(src, n): r for src, n, r in c.execute("SELECT source,line,raw FROM legacy WHERE source IN ('D05','D05p') AND raw LIKE '%\"msg\"%'")}
+        stroki = {(src, n): r for src, n, r in c.execute(f"SELECT source,line,raw FROM legacy WHERE source IN ({','.join('?' * len(ZHURNALY))}) AND raw LIKE '%\"msg\"%'", tuple(ZHURNALY))}
         for b, ch, m, rev, i, ref in c.execute('SELECT bot,chat,mid,rev,id,body_ref FROM inbox ORDER BY rev'):
             r = stroki.get((ref.split('/')[0], stroka_ref(ref)))
             est[(b, ch, m)] = (rev, i, soderzhanie(r) if r else None)
@@ -282,10 +286,53 @@ def proverit(db, vhod):
     return bad
 
 
+def sostoyanie_zhurnalov(db, vhod, do=None, ot=None):
+    """Состояние каждого журнала владельца в срезе (аудит 17 п. 1 и 3), только чтение. do, ot — окно по времени слова (ISO UTC, включительно).
+    → [dict(istochnik, bot, status, strok, unikalnyh, v_baze, propuski, lishnie_v_baze, dubli_v_baze, poslednij_istochnik, poslednij_baza)].
+    status: ok · pust (файл есть, сообщений нет) · nedostupen (метка .nedostupen или файла нет, хотя журнал уже принимался) ·
+    net_v_srese (файла нет и журнал не принимался — необязательный). strok — строк-сообщений (правка и повтор тоже строка), unikalnyh —
+    разных (бот, чат, номер); propuski — есть в источнике, нет в базе (это и есть отставание); dubli_v_baze — лишние записи сверх разных содержаний."""
+    vhod = Path(vhod)
+    out = []
+    with s.tx(db, True) as c:
+        for zs, (imya, suf) in ZHURNALY.items():
+            f = vhod / imya
+            baza = {}
+            for b, ch, m, rev, rec in c.execute('SELECT bot,chat,mid,rev,received FROM inbox'):
+                if istochnik_bota(b) == zs and (not do or rec <= do) and (not ot or rec >= ot):
+                    baza.setdefault((b, ch, m), []).append((rev, rec))
+            prinyat = bool(baza) or poziciya(c, zs)[0] > 0
+            r = dict(istochnik=zs, bot='tg-remlab' + suf, strok=0, unikalnyh=0, v_baze=len(baza), propuski=0, lishnie_v_baze=0, dubli_v_baze=0,
+                     poslednij_istochnik=None, poslednij_baza=max((int(m) for _, _, m in baza), default=None))
+            if (vhod / (imya + NEDOSTUPEN)).exists() or (zs == 'D05' and not f.exists()) or (not f.exists() and prinyat):
+                r['status'] = 'nedostupen'
+            elif not f.exists():
+                r['status'] = 'net_v_srese'
+            else:
+                zh = f.read_text(encoding='utf-8')
+                stroki = zh.splitlines() if zh.endswith('\n') or not zh else zh.splitlines()[:-1]
+                evs = [e for e in map(json.loads, stroki) if e.get('t') == 'msg' and (not do or e['ts'] <= do) and (not ot or e['ts'] >= ot)]
+                kl = {}
+                for e in evs:
+                    kl.setdefault((bot_zhurnala(zs, e['bot']), str(e['chat']), str(e['id'])), set()).add(s.sha(s.encode([e.get('tip'), e.get('nachalo')])))
+                r.update(strok=len(evs), unikalnyh=len(kl), propuski=len(set(kl) - set(baza)), lishnie_v_baze=len(set(baza) - set(kl)),
+                         dubli_v_baze=sum(max(0, len(baza[k]) - len(kl[k])) for k in set(baza) & set(kl)),
+                         poslednij_istochnik=max((int(k[2]) for k in kl), default=None), status='ok' if evs else 'pust')
+            out.append(r)
+    return out
+
+
 if __name__ == '__main__':
     a = argparse.ArgumentParser()
     a.add_argument('db'); a.add_argument('vhod')
+    a.add_argument('--zhurnaly', action='store_true', help='только состояние журналов (без записи): источник / база / пропуски / дубли / отставание')
+    a.add_argument('--do', help='верхняя граница по времени слова, ISO UTC (контроль среза)')
+    a.add_argument('--ot', help='нижняя граница по времени слова, ISO UTC (окно контроля)')
     x = a.parse_args()
+    if x.zhurnaly:
+        for r in sostoyanie_zhurnalov(x.db, x.vhod, x.do, x.ot):
+            print(json.dumps(r, ensure_ascii=False, sort_keys=True))
+        sys.exit(0)
     st, status = dozapis(x.db, x.vhod)
     print(json.dumps({'result': status, 'stats': st}, ensure_ascii=False, indent=1, sort_keys=True))
     bad = proverit(x.db, x.vhod)
