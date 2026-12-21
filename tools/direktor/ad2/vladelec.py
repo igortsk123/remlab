@@ -88,9 +88,13 @@ def zapisat(c, msg, tip, provajder, *, summa=None, valyuta=None, cel=None, srok=
         s.check(msg is None and istochnik and istochnik.strip(), 'подтверждение провайдера: слова владельца нет, обязателен источник (где прочитан остаток)')
         s.check(summa is not None and na_moment, 'подтверждение провайдера — сумма, валюта и момент, на который она верна')
         s.check(vremya(na_moment, 'na_moment') <= seychas() + timedelta(minutes=5), 'момент подтверждения в будущем')
+    elif tip == 'ogranichenie' and msg is None:                       # операционный потолок ДИРЕКТОРА (P-072: проба), не слово владельца — только ужесточает
+        s.check(istochnik and istochnik.strip().lower().startswith('директор'), 'потолок директора: источник начинается со слова «директор» (P-072, только проба)')
+        s.check(na_moment, 'потолок директора: нужен момент, с которого он действует (na_moment)')
+        vremya(na_moment, 'na_moment')
     else:
         s.check(msg and c.execute('SELECT 1 FROM inbox WHERE id=?', (msg,)).fetchone(), 'слова владельца нет в inbox')
-        s.check(istochnik is None, 'источник — только у подтверждения провайдера')
+        s.check(istochnik is None, 'источник — только у подтверждения провайдера и потолка директора')
     if tip == 'popolnenie':
         s.check(summa, 'пополнение — с суммой')
     if tip in ('razreshenie', 'otmena', 'ogranichenie'):
@@ -165,7 +169,7 @@ def sobytiya(c):
                WHERE h.kind=? ORDER BY h.seq""", (KIND,)):
         e = json.loads(raw)
         if bot is None:
-            bot, chat, mid, rev, rec, nov = 'provajder', '-', 0, 1, e['na_moment'], False
+            bot, chat, mid, rev, rec, nov = ('direktor' if e['tip'] == 'ogranichenie' else 'provajder'), '-', 0, 1, e['na_moment'], False
         else:
             nov = bool(_est_slovo(c, bot, chat, mid, max(rev, reshili.get(e['msg'], 0))))
         out.append(dict(e, klyuch=k, seq=seq, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, t=vremya(rec, 'время слова'), perepisano=nov))
@@ -232,10 +236,11 @@ def sostoyanie(c, na=None, provajder=None):
                 p['proverit'].append(dict(sobytie=k, prichina=f"два разных потолка на «{e['cel']}» в одно время"))
             _smenit(p, cur, e)
         elif t == 'ogranichenie':
-            old = lim.get((e['provajder'], e['cel']))
+            kl = (e['provajder'], e['cel'], e['bot'] == 'direktor')            # слово владельца и потолок директора действуют вместе (берётся меньшее)
+            old = lim.get(kl)
             if old:
                 p['statusy'][old['klyuch']] = 'perekryto'
-            lim[(e['provajder'], e['cel'])] = e
+            lim[kl] = e
         elif t == 'otmena':
             if not e['cel']:
                 p['proverit'].append(dict(sobytie=k, prichina='отмена: цель не названа и заменяемого разрешения нет'))
@@ -263,7 +268,7 @@ def sostoyanie(c, na=None, provajder=None):
                 p['statusy'][e['klyuch']] = 'prosrocheno'
             else:
                 p['razresheno'].append(e)
-        p['ogranicheniya'] = [e for (pr, _), e in sorted(lim.items(), key=lambda x: x[1]['t']) if pr == prov]
+        p['ogranicheniya'] = [e for (pr, _, _d), e in sorted(lim.items(), key=lambda x: x[1]['t']) if pr == prov]
         if p['ostatok_ustarel'] and na - p['ostatok_ustarel']['t'] <= SVEZHEST_BALANSA and p['ostatok_ustarel']['t'] <= na:
             p['ostatok'] = p['ostatok_ustarel']
     return res if provajder is None else ({provajder: res[provajder]} if provajder in res else {})
@@ -288,7 +293,8 @@ def usloviya_celi(p, cel):
     out = {}
     for e in p['ogranicheniya']:
         if e['cel'] == cel:
-            out.update(e['usloviya'])
+            for k, val in e['usloviya'].items():
+                out[k] = (out.get(k, False) or val) if k == 'balans_pered_zapuskom' else min(out.get(k, val), val)    # слово владельца и потолок директора — берётся строже
             out['valyuta'] = e['valyuta']
     return out
 
@@ -338,7 +344,7 @@ def razresheno(c, provajder, cel, summa, valyuta, na=None):
         if valyuta and u['valyuta'] != valyuta:
             why.append(f"валюта ограничения {u['valyuta']}, запрос в {valyuta}")
         elif type(summa) is int and summa > u['limit_operacii']:
-            why.append(f"сверх потолка на одну операцию: {u['limit_operacii'] / 100:g} {u['valyuta']} (ограничение владельца)")
+            why.append(f"сверх потолка на одну операцию: {u['limit_operacii'] / 100:g} {u['valyuta']} (ограничение)")
     r['ok'] = not why
     return r
 
@@ -368,10 +374,12 @@ def _usl_tekst(e):
         ch.append(f"машин {u['mashin']}")
     if u.get('balans_pered_zapuskom'):
         ch.append('баланс проверить перед запуском')
-    return ', '.join(ch)
+    return ', '.join(ch) + (' — потолок директора, не слово владельца' if e.get('bot') == 'direktor' else '')
 
 
 def _ref(e):
+    if e['bot'] == 'direktor':
+        return f"{e['istochnik']}"
     return f"{e['bot']}/{e['chat']}/{e['mid']}"
 
 
@@ -495,8 +503,8 @@ def vyvesti_fakty(c, nachalo='', na=None):
     for e in sobytiya(c):
         t = e['received'][:16].replace('T', ' ')
         sv = (f" · {_summa(e)}" if e['summa'] is not None else '') + (f" · {_usl_tekst(e)}" if e['tip'] == 'ogranichenie' else '')
-        gde = f"{e['bot']}/{e['chat']}/{e['mid']}" + ('' if e['rev'] == 1 else f" ред.{e['rev']}")
-        out.append('\t'.join((t, str(e['mid']), f"{e['provajder']} · {e['tip']} · {e['cel'] or '-'}" + sv +
+        gde = (e['istochnik'] if e['bot'] == 'direktor' else f"{e['bot']}/{e['chat']}/{e['mid']}") + ('' if e['rev'] == 1 else f" ред.{e['rev']}")
+        out.append('\t'.join((t, '-' if e['bot'] == 'direktor' else str(e['mid']), f"{e['provajder']} · {e['tip']} · {e['cel'] or '-'}" + sv +
                               f" — [{STATUSY.get(statusy.get(e['klyuch']), 'на проверке')}] [{gde}] {e['osnovanie']}", e['srok'] or 'до отмены')))
     return nachalo + '\n'.join(out) + ('\n' if out else '')
 

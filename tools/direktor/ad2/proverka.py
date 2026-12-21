@@ -2,8 +2,8 @@
 """AD2 · ПРОВЕРКА «МОЖНО ЛИ» — ОДНА для всех платных действий (аудит 17 п. 4–5; аудит Astra P0-1…P0-4, Б1–Б3, Б7; владелец TG 4093).
 
 Зачем: слова владельца про деньги (vladelec.py) и состояние журналов (dozapis.kontrol) должны не лежать в базе, а останавливать действие.
-Раньше проверка была отдельной функцией, которую никто не вызывал (Astra Б3). Теперь платное создаётся и берётся в работу ТОЛЬКО через
-`order`/`claim` этого модуля (комплектный resources.py неизменен — его хеш закреплён тестом), а `mozhno` вызывают также выдача поручения
+Раньше проверка была отдельной функцией, которую никто не вызывал (Astra Б3). Теперь проверка стоит ВНУТРИ комплектных resources.order и resources.claim
+(`vhod_order`/`vhod_claim` этого модуля; обход невозможен — слово директора TG 4093 «❓29 да», хеши комплекта в test_ad2_kak_komplekt.py обновлены), а `mozhno` вызывают также выдача поручения
 (`poruchenie.vydat(platnoe=…)`), выпуск указаний (`ukazaniya.vypustit(platnoe=…)`) и обе сводки (строка «платное стоит: причина»).
 
 `mozhno(c, provajder, cel, summa, valyuta, …)` → dict(ok, prichiny, istochnik, srok, limit_operacii, limit_obshchij, mashin, potracheno, zarezervirovano,
@@ -56,12 +56,12 @@ def finansovye_slova(c, provajder=None):
     ev = v.sobytiya(c)
     if not ev:
         return []
-    nach = min(e['t'] for e in ev if e['bot'] != 'provajder') if any(e['bot'] != 'provajder' for e in ev) else None
+    nach = min(e['t'] for e in ev if e['bot'] not in ('provajder', 'direktor')) if any(e['bot'] not in ('provajder', 'direktor') for e in ev) else None
     if nach is None:
         return []
     razobrano = {}
     for e in ev:
-        if e['bot'] != 'provajder':
+        if e['bot'] not in ('provajder', 'direktor'):
             razobrano[(e['bot'], e['chat'], str(e['mid']))] = max(razobrano.get((e['bot'], e['chat'], str(e['mid'])), 0), e['rev'])
     for (raw,) in c.execute('SELECT details FROM history WHERE kind=?', (v.KIND_RESHENIE,)):
         d = json.loads(raw)
@@ -202,28 +202,45 @@ def _potolok_razresheniya(p, cel):
     return None
 
 
-# ---------- платные операции ТОЛЬКО через эти две функции ----------
+# ---------- платные операции: проверка ВНУТРИ комплектных resources.order/claim (Z109, Astra Б3; слово директора TG 4093 «❓29 да») ----------
 
-def order(c, t, job, version, permit, item, provider, upper, *, cel, external=None, mashin=1):
-    """Создать платную операцию: сперва `mozhno` (сумма — верхняя граница `upper`, микро-доллары → центы вверх), затем resources.order комплекта.
-    Платный провайдер без верхней границы — отказ (общий потолок без неё не посчитать). Идемпотентно: тот же item/permit — прежняя операция."""
-    import resources as r11
-    s.check(provider in PLATNYE and cel, 'платное: провайдер из списка и цель обязательны')
+KIND_STEND = 'ad2.stend'
+
+
+def pometit_stend(c):
+    """ТОЛЬКО стенды репетиции и тесты на копиях/временных базах (f_ispolnenie.repeticiya, scenarii.e15): платное там — имитатор провайдера, проверка слов
+    владельца не нужна. Метка пишется в `history`; в боевой базе её нет и вызывать это там нельзя (структурный тест: вызывают только эти два стенда)."""
+    if not c.execute('SELECT 1 FROM history WHERE kind=?', (KIND_STEND,)).fetchone():
+        s.audit(c, KIND_STEND, 'stend', 'stend', prichina='репетиция/стенд: платное — имитатор провайдера')
+
+
+def _stend(c):
+    return bool(c.execute('SELECT 1 FROM history WHERE kind=?', (KIND_STEND,)).fetchone())
+
+
+def vhod_order(c, item, permit, provider, cel, upper, mashin=1):
+    """Вызывается из resources.order до создания операции. Платная операция без проверки не создаётся. → dict для записи `ad2.plat` | None (стенд / повтор)."""
+    if _stend(c):
+        return None
+    s.check(provider in PLATNYE and cel, 'платное: провайдер из списка и цель (cel) обязательны')
     prev = c.execute('SELECT id FROM operations WHERE intent=?', (s.sha(s.encode(['r11', item, permit])),)).fetchone()
     if prev and c.execute('SELECT 1 FROM history WHERE kind=? AND subject=?', (KIND_PLAT, prev[0])).fetchone():
-        return r11.order(c, t, job, version, permit, item, provider, upper, external=external)
+        return None
     s.check(upper is not None and type(upper) is int and upper >= 0, 'платная операция без верхней границы расхода не создаётся')
     r = mozhno(c, provider, cel, _centy(upper), 'USD', mashin=mashin)
     s.check(r['ok'], 'платное не разрешено: ' + '; '.join(r['prichiny']))
-    op = r11.order(c, t, job, version, permit, item, provider, upper, external=external)
-    if not c.execute('SELECT 1 FROM history WHERE kind=? AND subject=?', (KIND_PLAT, op)).fetchone():
-        s.audit(c, KIND_PLAT, op, t[2], provajder=provider, cel=cel, upper=upper, summa=_centy(upper), istochnik=r['istochnik'])
-    return op
+    return dict(provajder=provider, cel=cel, upper=upper, summa=_centy(upper), istochnik=r['istochnik'])
 
 
-def claim(c, t, op, *, external=None):
-    """Взять платную операцию в работу: проверка повторяется В МОМЕНТ взятия (слова владельца и журналы могли измениться с постановки в очередь)."""
-    import resources as r11
+def posle_order(c, t, op, vh):
+    if vh and not c.execute('SELECT 1 FROM history WHERE kind=? AND subject=?', (KIND_PLAT, op)).fetchone():
+        s.audit(c, KIND_PLAT, op, t[2], **vh)
+
+
+def vhod_claim(c, op):
+    """Вызывается из resources.claim до взятия в работу: проверка повторяется В МОМЕНТ взятия (слова владельца и журналы могли измениться)."""
+    if _stend(c):
+        return
     row = c.execute('SELECT target FROM operations WHERE id=?', (op,)).fetchone()
     s.check(row, 'операции нет')
     if row[0] in PLATNYE:
@@ -232,7 +249,17 @@ def claim(c, t, op, *, external=None):
         d = json.loads(e[0])
         r = mozhno(c, d['provajder'], d['cel'], d['summa'], 'USD', isklyuchit_op=op)
         s.check(r['ok'], 'платное не разрешено сейчас: ' + '; '.join(r['prichiny']))
-    r11.claim(c, t, op, external=external)
+
+
+def order(c, t, job, version, permit, item, provider, upper, *, cel, external=None, mashin=1):
+    """Совместимое имя: то же, что resources.order с целью (проверка стоит внутри комплектной функции)."""
+    import resources as r11
+    return r11.order(c, t, job, version, permit, item, provider, upper, external=external, cel=cel, mashin=mashin)
+
+
+def claim(c, t, op, *, external=None):
+    import resources as r11
+    return r11.claim(c, t, op, external=external)
 
 
 def pereschitat_ochered(c, provajder, na=None):

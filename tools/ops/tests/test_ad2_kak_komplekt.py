@@ -1,7 +1,8 @@
 """AD2 = комплект (T-20261217-ai-director-2; директор 21:49: «ровно по комплекту, без своих упрощений»).
 Схема и хранилище — те же байты, что закрепляют проверки комплекта (stage10/check_dispatch.py, stage13-14/check13.py);
 director.py, bulletin.py, profile.json — копии stage04/13–14; dispatcher.py — stage10 (e3669b7f…) с патчем 13–14 ровно один раз.
-Правка этих файлов здесь — уход от комплекта: менять только новой версией комплекта и тем же коммитом — хеши ниже."""
+Правка этих файлов здесь — уход от комплекта: менять только новой версией комплекта и тем же коммитом — хеши ниже.
+Единственная правка комплекта — resources.py: вызовы `proverka.vhod_order/posle_order/vhod_claim` (разрешено директором 21.12, Z109)."""
 import hashlib
 import os
 
@@ -12,7 +13,7 @@ HESHI = {
     'director.py': '62ba1b00a570426b2e4f1f5e73e7bcf560c99109cb881808386050891bc5e570',
     'bulletin.py': '362e3b58bcc9990d12a3fa265cb99e55e398ea473fe8c8268bd0a1064413355b',
     'profile.json': '9db872f0a0997713841d176981b30a7240c06ce9f62d6454b9562f2117a8bf66',
-    'resources.py': 'a29c8a7171ccf3a29bcc82eaf5d373f8a9164ca9a2742e1724f77df001762033',  # stage11
+    'resources.py': '5c0538fe3b2c6338d72e253d394d2f6716167ebf69cb7208ee7f46187cc6ce61',  # stage11 + проверка «можно ли» внутри order/claim (Z109, слово директора TG 4093 «❓29 да»; было a29c8a71…)
     'check_z44.py': '54775a3b0199f670b176fbc7e0419338485776b842f2fb81cc9d0a622a281760',  # stage05-06
     'dispatcher.py': '2f04e89505079ef1935b556210eee45873e8017742e1fca847fdb9b536ab44d0',  # stage10 e3669b7f… + dispatcher.patch
 }

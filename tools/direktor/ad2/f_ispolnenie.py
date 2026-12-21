@@ -116,6 +116,9 @@ def repeticiya(ten, vyhod):
     itog = {}
     t = d_repeticiya.aktivirovat_kopiyu(db, 'repeticiya-F')
     with s.tx(db) as c:
+        import proverka
+        proverka.pometit_stend(c)                                  # копия: платное — имитатор (Z109)
+    with s.tx(db) as c:
         _, rows = zadachi(c)
         job = next(z for z, f, _ in rows if int(f[3]) < 100)
         vr = v_ready(c, job)                                       # пересмотр legacy → ready (уже ready — как есть; только копия)

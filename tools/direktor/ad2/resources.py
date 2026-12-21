@@ -63,13 +63,15 @@ def capacity(c,external):
     return external+sum(1 for op,target,_,_ in active(c)
                         if target=='salad' and not read(c,'stopped',op))
 
-def order(c,t,job,version,permit,item,provider,upper,*,external=None):
+def order(c,t,job,version,permit,item,provider,upper,*,external=None,cel=None,mashin=1):
     s.auth(c,t)
     scope=read(c,'scope',permit)
     s.check(scope and (scope["job"],scope["version"])==(job,version) and item in scope['items'] and provider in {'salad','clore'},'scope')
     pool=scope['pool']
     p=read(c,'pool',pool)
     s.check(upper is None or (type(upper) is int and upper>=0))
+    import proverka                          # Z109: проверка «можно ли» (слова владельца, потолки, журналы) — до создания операции; стенд — метка ad2.stend
+    guard=proverka.vhod_order(c,item,permit,provider,cel,upper,mashin)
     intent=s.sha(s.encode(['r11',item,permit]))
     payload=s.encode([item,provider,pool,upper])
     previous=c.execute('SELECT id,status FROM operations WHERE intent=?',(intent,)).fetchone()
@@ -85,9 +87,12 @@ def order(c,t,job,version,permit,item,provider,upper,*,external=None):
     op=s.issue(c,t,intent,job,version,permit,'order',provider,payload,
                basis=p['proof'],forecast='demo',due='2030-01-01T00:00Z')
     once(c,'reserve',op,pool=pool,item=item,upper=upper)
+    proverka.posle_order(c,t,op,guard)
     return op
 
 def claim(c,t,op,*,external=None):
+    import proverka                          # Z109: проверка повторяется в момент взятия в работу
+    proverka.vhod_claim(c,op)
     r=read(c,'reserve',op)
     s.check(r)
     p=read(c,'pool',r['pool'])

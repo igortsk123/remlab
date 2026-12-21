@@ -59,15 +59,17 @@ def kontrol_chistyj(c):
     s.audit(c, 'ad2.kontrol', 'srez-testa', 'dozapis', srez='srez-testa', zaversheno=True, prichina='', zhurnaly=zh)
 
 
+DIREKTOR = 'директор: P-072, только проба к6'
+
+
 def cep_k6(c, balans=False):
-    """Финансовая цепочка аудита 17: 3805 (к6 до 10 долл.) → 4076/4077 (потолок 2 долл. на запуск и всего, две машины)."""
-    a = slovo(c, COM, 3805, T(5))
-    b = slovo(c, COM, 4076, T(2))
-    zap(c, a, 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie='цель к6')
+    """Цепочка аудита 17 после слова директора: разрешение ВЛАДЕЛЬЦА на к6 — слово 3805, до 10 долл.; проба 2 долл. (на запуск и всего), две машины — операционный
+    потолок ДИРЕКТОРА (источник «директор», P-072), не слово владельца; слова 4076/4077 денежными не считаются."""
+    zap(c, slovo(c, COM, 3805, T(5)), 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie='цель к6')
     usl = dict(limit_operacii=200, limit_obshchij=200, mashin=2)
     if balans:
         usl['balans_pered_zapuskom'] = True
-    zap(c, b, 'ogranichenie', 'salad', valyuta='USD', cel='k6', usloviya=usl, osnovanie='потолок 2 долл., две машины')
+    zap(c, None, 'ogranichenie', 'salad', valyuta='USD', cel='k6', usloviya=usl, istochnik=DIREKTOR, na_moment=T(2), osnovanie='потолок директора на пробу (P-072)')
 
 
 @pytest.fixture
@@ -138,6 +140,8 @@ def test_03_otmena_posle_postanovki_v_ochered(tmp_path):
         assert c.execute('SELECT status FROM operations WHERE id=?', (op,)).fetchone() == ('review',)       # очередь остановлена той же записью
         with pytest.raises(s.Conflict):
             pv.claim(c, t, op, external=0)
+        with pytest.raises(s.Conflict):
+            r11.claim(c, t, op, external=0)                                                  # и прямым вызовом комплекта: проверка стоит внутри
 
 
 # ---------- 4. недоступный common при старом разрешении: платное остановлено ----------
@@ -420,3 +424,46 @@ def test_21_vse_puti_platnogo_cherez_proverku():
         if imya.endswith('.py') and imya not in dopustimo:
             t = open(os.path.join(AD2, imya), encoding='utf-8').read()
             assert not re.search(r'\b(?:r|r11|resources)\.(?:order|claim)\(', t), imya
+
+
+def test_22_proverka_vnutri_komplekta_obhoda_net(tmp_path):
+    """❓29 директора: прямой resources.order / resources.claim проверку не обходят."""
+    db, t, job, ver = stend_zakaza(tmp_path)
+    with s.tx(db) as c:
+        with pytest.raises(s.Conflict):                                                      # цель не названа
+            r11.order(c, t, job, ver, 'g1', 'tovar-1', 'salad', 100_000, external=0)
+        with pytest.raises(s.Conflict):                                                      # слов владельца нет → разрешения нет
+            r11.order(c, t, job, ver, 'g1', 'tovar-1', 'salad', 100_000, external=0, cel='k6')
+        cep_k6(c)
+        kontrol_chistyj(c)
+        with pytest.raises(s.Conflict):                                                      # верхней границы нет
+            r11.order(c, t, job, ver, 'g1', 'tovar-1', 'salad', None, external=0, cel='k6')
+        with pytest.raises(s.Conflict):                                                      # 3 долл. > потолка директора 2 долл.
+            r11.order(c, t, job, ver, 'g1', 'tovar-1', 'salad', 3_000_000, external=0, cel='k6')
+        op = r11.order(c, t, job, ver, 'g1', 'tovar-1', 'salad', 1_000_000, external=0, cel='k6')     # 1 долл. — проходит, запись ad2.plat сделана внутри
+        assert c.execute("SELECT count(*) FROM history WHERE kind='ad2.plat' AND subject=?", (op,)).fetchone() == (1,)
+        r11.claim(c, t, op, external=0)
+        assert c.execute('SELECT status FROM operations WHERE id=?', (op,)).fetchone() == ('inflight',)
+
+
+def test_23_potolok_direktora_ne_slovo_vladelca(c):
+    with pytest.raises(s.Conflict):                                                          # без источника «директор» потолок без слова не пишется
+        zap(c, None, 'ogranichenie', 'salad', valyuta='USD', cel='k6', usloviya=dict(limit_operacii=200), istochnik='кто-то', na_moment=T(1), osnovanie='x')
+    cep_k6(c)
+    kontrol_chistyj(c)
+    r = v.rezyume(c)
+    assert 'потолок директора, не слово владельца' in r and 'до 10 USD' in r              # разрешение владельца 10 долл. и потолок директора 2 долл. — раздельно
+    assert any(e['bot'] == 'direktor' for e in v.sobytiya(c))
+    assert not pv.finansovye_slova(c)                                                        # потолок директора не делает «слов владельца»
+    assert pv.mozhno(c, 'salad', 'k6', 200, 'USD')['ok'] and not pv.mozhno(c, 'salad', 'k6', 201, 'USD')['ok']
+    # потолок директора может только ужесточать: слово владельца о потолке 1 долл. строже
+    zap(c, slovo(c, COM, 4200, T(0, 10)), 'ogranichenie', 'salad', valyuta='USD', cel='k6', usloviya=dict(limit_operacii=100), osnovanie='потолок владельца 1 долл.')
+    assert pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok'] and not pv.mozhno(c, 'salad', 'k6', 150, 'USD')['ok']
+
+
+def test_24_pometka_stenda_tolko_u_stendov():
+    import re
+    dopustimo = {'proverka.py', 'f_ispolnenie.py', 'scenarii.py'}
+    for imya in sorted(os.listdir(AD2)):
+        if imya.endswith('.py') and imya not in dopustimo:
+            assert 'pometit_stend' not in open(os.path.join(AD2, imya), encoding='utf-8').read(), imya
