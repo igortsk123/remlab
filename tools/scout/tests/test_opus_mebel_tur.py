@@ -518,3 +518,67 @@ def test_foto_tura_podtverzhdyonnyj_list_otkryt_a_nepodtverzhdyonnyj_net(monkeyp
     assert _photo_ok_tura(monkeypatch, 'area', [TB.USER_DIMS]) is True           # агент подтвердил планировку — фото можно при любом масштабе
     assert _photo_ok_tura(monkeypatch, 'verified') is True                       # масштаб сверен — как у обычного тура
     assert _photo_ok_tura(monkeypatch, 'verified', [TB.APPROX_CONSENT]) is False  # «обставлена как есть» по согласию агента — фото нет, как у обычного тура
+
+
+# --- Z94-хвост (21.12): --po-otvetu не меняет товары живого тура ---------------------------------------------------------------------------------
+PLAN_ZH = {'units': 'm', 'levels': [{'furniture': [
+    {'id': 'f1', 'type': 'диван', 'room': 'r1', 'center': [2.5, 3.5], 'size': [2.2, 0.9], 'rotation': 180},
+    {'id': 'f3', 'type': 'столик', 'room': 'r1', 'center': [2.5, 2.3], 'size': [0.8, 0.5]}]}]}
+
+
+def _sobrat(monkeypatch, cat, old=None, iz_zhivogo=False):
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))
+    return O.build(JOB, res, PLAN_ZH, catalog=cat, ctx=CTX, old=old, iz_zhivogo=iz_zhivogo)
+
+
+def _msid(data):
+    return {i['role']: i['sku']['msid'] for v in data['variants'] for i in v['items']}
+
+
+def test_tovar_zhivogo_ostaetsya_a_novyj_tolko_gde_pusto(monkeypatch):
+    """Живая версия собрана по каталогу А; в каталоге появился товар ближе по размеру. Без флага диван сменится (прежнее поведение), с флагом — тот же;
+    столик в живой был бруском (товара нет) — ему подбор как обычно."""
+    a = prod('1_a', 220, 95, 'mA', h=85.0)
+    b = prod('1_b', 220, 90, 'mB', h=85.0)
+    t = prod('1_t', 80, 50, 'mT', role='столик', h=45.0)
+    zhivoj, _ = _sobrat(monkeypatch, {'диван': [a]})
+    assert _msid(zhivoj)['диван'] == 'mA' and not _msid(zhivoj)['столик']
+    cat2 = {'диван': [a, b], 'столик': [t]}
+    bez, st0 = _sobrat(monkeypatch, cat2, old=zhivoj)
+    assert _msid(bez)['диван'] == 'mB' and 'iz_zhivogo' not in st0                       # без флага — ровно как раньше
+    s, st = _sobrat(monkeypatch, cat2, old=zhivoj, iz_zhivogo=True)
+    assert _msid(s)['диван'] == 'mA' and _msid(s)['столик'] == 'mT'
+    z = st['iz_zhivogo']
+    assert (z['ostavleno'], z['ne_podoshel'], z['propal_iz_kataloga']) == (1, 0, 0) and z['novyj_gde_pusto'] >= 1       # где в живой пусто (столик, декор кодом) — новый
+    d0 = {i['role']: i for i in zhivoj['variants'][0]['items']}
+    d1 = {i['role']: i for i in s['variants'][0]['items']}
+    for k in ('pid', 'name', 'img', 'url', 'price', 'msid'):                              # тот же товар целиком — карточка не меняется
+        assert d1['диван']['sku'].get(k) == d0['диван']['sku'].get(k)
+
+
+def test_tovar_zhivogo_propal_iz_kataloga_podbor_zanovo(monkeypatch):
+    a = prod('1_a', 220, 95, 'mA', h=85.0)
+    b = prod('1_b', 220, 90, 'mB', h=85.0)
+    zhivoj, _ = _sobrat(monkeypatch, {'диван': [a]})
+    s, st = _sobrat(monkeypatch, {'диван': [b]}, old=zhivoj, iz_zhivogo=True)
+    assert _msid(s)['диван'] == 'mB' and st['iz_zhivogo']['propal_iz_kataloga'] == 1 and st['iz_zhivogo']['ostavleno'] == 0
+
+
+def test_tovar_zhivogo_ne_po_razmeru_mesta_menyaetsya():
+    """Размер места поменялся (ответ нейросети другой) — живой товар не подходит, подбор заново; подходит — остаётся."""
+    a = prod('1_a', 220, 95, 'mA', h=85.0)
+    sku = {'pid': TB.pid_of('1_a'), 'msid': 'mA'}
+    cfg = O.rules()
+    assert O.tovar_iz_zhivogo(sku, 'диван', 220, 90, {'диван': [a]}, cfg, False, (None, ''))[2] == 'оставлен'
+    assert O.tovar_iz_zhivogo(sku, 'диван', 100, 50, {'диван': [a]}, cfg, False, (None, 'форма')) == (None, '', 'не подошёл')
+    assert O.tovar_iz_zhivogo(sku, 'диван', 220, 90, {'диван': []}, cfg, False, (None, '')) == (None, '', 'пропал из каталога')
+
+
+def test_tovary_bez_zhivoj_versii_otkaz(monkeypatch, tmp_path, capsys):
+    """`--tovary-iz-zhivogo` без `--old` — отказ rc 2, а не молчаливый подбор заново."""
+    import json
+    for n, obj in (('r.json', {}), ('p.json', {})):
+        (tmp_path / n).write_text(json.dumps(obj), encoding='utf-8')
+    rc = O.main([JOB, str(tmp_path / 'r.json'), str(tmp_path / 'p.json'), '--out', str(tmp_path / 'o.json'), '--tovary-iz-zhivogo'])
+    assert rc == 2 and 'tovary_bez_staroj' in capsys.readouterr().out

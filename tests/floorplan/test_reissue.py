@@ -354,7 +354,7 @@ jid, res, plan, _, out = sys.argv[1:6]
 p = json.load(open(plan))
 if p.get('refuse'):
     print(json.dumps({'refusal': 'no_rooms', 'detail': 'ни одной комнаты'})); sys.exit(2)
-open(out, 'w').write(json.dumps({'trial': {'job_id': jid}, 'mebel': p['mebel']}))
+open(out, 'w').write(json.dumps({'trial': {'job_id': jid}, 'mebel': p['mebel'], 'argv': sys.argv[6:]}))
 '''
 
 
@@ -379,6 +379,7 @@ def test_po_otvetu_builds_furniture_from_plan_then_reissues_it(env, tmp_path):
     assert r['status'] == 'published' and r['old_from'] == 'otvet'
     out = json.loads(p.tours[A]['bundle'])
     assert out['mebel'] == 'po-otvetu' and out['rev'] == 'new'        # собрано по ответу И прошло обычный перевыпуск
+    assert out['argv'] == ['--old', str(run / A / 'bundle-live.json'), '--tovary-iz-zhivogo']      # Z94-хвост: сборщик видит живую версию и оставляет её товары
     r = RS.one(api, cfg, B, run, False, cmd, 'off', otvet=True, otvet_cmd=ocmd)
     assert (r['status'], r['why']) == ('refused', 'no_rooms')
     r = RS.one(api, cfg, C, run, False, cmd, 'off', otvet=True, otvet_cmd=ocmd)

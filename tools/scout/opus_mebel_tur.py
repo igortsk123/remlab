@@ -15,7 +15,7 @@
 Правила — `rules/opus-mebel-tur.json`.
 Сборка отдельная: сайт /try её не вызывает.
 
-  ~/venvs/scout/bin/python opus_mebel_tur.py <job_id> <result.json> <plan-clean.json> --out demo-data.json [--no-cams] [--old <прежняя версия>] [--vne <комнаты вне зоны>]   # --old: пары ракурсов комнат с тем же ключом входов переносятся (считаются только правленые)
+  ~/venvs/scout/bin/python opus_mebel_tur.py <job_id> <result.json> <plan-clean.json> --out demo-data.json [--no-cams] [--old <прежняя версия>] [--vne <комнаты вне зоны>] [--tovary-iz-zhivogo]   # --old: пары ракурсов комнат с тем же ключом входов переносятся (считаются только правленые)
   # --vne (Z44 К2, нужен --old): комнаты вне зоны доработки «id,id» или «новый=прежний» — мебель, товары, ракурсы и значки берутся из --old как есть (байт в байт,
   # `dorabotka_storozh.py`), пересобираются только комнаты в зоне; сторож не сошёлся — код выхода 2, версию не публиковать. Без --vne — как всегда
 Список видов без единой модели (под генерацию, по одному товару на вид) — `zakaz()`. Код выхода: 0 — собрано, 2 — честный отказ.
@@ -674,6 +674,69 @@ def vybrat(tip: str, w: float, d: float, catalog: dict, cfg: dict, zanyato: set,
     return prod, why, 'хуже посадка'
 
 
+def tovary_zhivogo(old: dict | None, by_src: dict) -> dict:
+    """Z94-хвост (`--tovary-iz-zhivogo`, перевыпуск «мебель заново по ответу»): товары ЖИВОЙ версии по месту — {(комната новой версии, роль): `sku` предмета с товаром}.
+    Комнату сопоставляем по (панель, id комнаты плана) через `trial.panels` обеих версий (как `trial_reissue.room_keys`), а не по id страницы; у старой версии без `src_id` —
+    по id страницы. Предмет без товара (брусок «пока без модели») в словарь не идёт: там живое место пусто, подбор — как обычно."""
+    if not old:
+        return {}
+    kl = {}
+    for pn in (old.get('trial') or {}).get('panels') or []:
+        for r in pn.get('rooms') or []:
+            kl[r['id']] = (pn.get('id'), r['src_id']) if r.get('src_id') is not None else None
+    out = {}
+    for v in old.get('variants') or []:
+        old_id = v.get('room_id')
+        k = kl.get(old_id)
+        new_id = by_src.get(k) if k else old_id
+        if new_id is None:
+            continue
+        for it in v.get('items') or []:
+            sku = it.get('sku') or {}
+            if sku.get('pid') or sku.get('msid'):
+                out.setdefault((new_id, it.get('role')), sku)
+    return out
+
+
+def najti_tovar(sku: dict, tip: str, catalog: dict) -> dict | None:
+    """Товар каталога по `sku` живого предмета: публичный ключ `pid` (`trial_bundle.pid_of(sid)`), без него — модель `msid`. Товара в каталоге уже нет — None."""
+    import trial_bundle as TB
+    pid, msid = sku.get('pid'), sku.get('msid')
+    pool = catalog.get(tip) or []
+    if pid:
+        for p in pool:
+            if TB.pid_of(p['sid']) == pid:
+                return p
+    if msid:
+        for p in pool:
+            if str(p.get('msid')) == str(msid):
+                return p
+    return None
+
+
+def tovar_iz_zhivogo(sku: dict, tip: str, w: float, d: float, catalog: dict, cfg: dict, u_dveri: bool, svezhee: tuple) -> tuple[dict | None, str, str]:
+    """Товар живого предмета на то же место: → (товар | None, почему, причина «оставлен»/«не подошёл»/«пропал из каталога»). Годен тем же условием, что у `choose`:
+    модель не растягивается (`misfit`) и размер в коридоре места (`razmer_mesta_ok`); плоскому (ковёр) — длинная/короткая сторона в том же коридоре. Не годен, а свежий подбор
+    всё равно только «уменьшенная целиком» (`UMENSHENA`) — тоже оставляем живой (он и был так вписан). Иначе — свежий подбор (`svezhee`)."""
+    p = najti_tovar(sku, tip, catalog)
+    if p is None:
+        return None, '', 'пропал из каталога'
+    rm = cfg.get('razmer_mesta') or {}
+    if tip in cfg.get('ploskie', {}):
+        a, b = max(w, d), min(w, d)
+        lo, hi = SR.slot_envelopes().get('tolerance') or [0.8, 1.1]
+        if not rm.get('enabled') or (lo <= max(p['w'], p['d']) / a <= hi and lo <= min(p['w'], p['d']) / b <= hi):
+            return p, '', 'оставлен'
+        return None, '', 'не подошёл'
+    if not p.get('msid'):
+        return None, '', 'не подошёл'
+    if misfit(w, d, p, cfg) is not None and (not rm.get('enabled') or razmer_mesta_ok(p, w, d, u_dveri, rm)):
+        return p, '', 'оставлен'
+    if svezhee[1] == UMENSHENA:
+        return p, UMENSHENA, 'оставлен'
+    return None, '', 'не подошёл'
+
+
 def zakaz(catalog: dict, tipichnyj: dict, cfg: dict) -> list:
     """ОДНА МОДЕЛЬ НА ВИД (совет 289): виды мебели, у которых в каталоге есть товары, но ни у одного нет модели, — по ОДНОМУ товару на вид
     под генерацию: с фото, ближайший к типичному размеру вида (`tipichnyj` — {вид: (ширина, глубина) см}). Плоскому (`bez_zakaza`)
@@ -816,12 +879,14 @@ def zanyato_iz_staroj(old: dict, komnaty: list, catalog: dict) -> set:
 
 
 def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg: dict, goods=None, tr_cfg: dict | None = None,
-           prezhnyaya: dict | None = None, vne=None, ctx: dict | None = None, dekor_kand: dict | None = None, seed: str = '') -> dict:
+           prezhnyaya: dict | None = None, vne=None, ctx: dict | None = None, dekor_kand: dict | None = None, seed: str = '', iz_zhivogo: bool = False) -> dict:
     """`data` — версия «только стены» (`trial_bundle.build(..., walls_only=True)`), меняется на месте: все комнаты — с мебелью ответа.
     → счётчики {'rooms', 'items', 'mesh', 'box', 'pochemu_korobka', 'sverka'}.
     Z44 К2 (доработка рамкой, план v3 § 4в): `prezhnyaya` — прежняя версия, `vne` — комнаты вне зоны (список id или {id в новой: id в прежней}). Они НЕ подбираются
     заново: берутся из `prezhnyaya` как есть (`dorabotka_storozh.perenesti`), их товары заранее кладутся в «память комнат», пересобираются только комнаты в зоне.
-    Без `vne` (или без `prezhnyaya`) — ровно прежний путь, ни одной строки поведения не меняется."""
+    Без `vne` (или без `prezhnyaya`) — ровно прежний путь, ни одной строки поведения не меняется.
+    `iz_zhivogo` (Z94-хвост, перевыпуск «по ответу»): место, где в `prezhnyaya` (живая версия) комната и роль те же и товар годен месту, получает ТОТ ЖЕ товар; подбор — только там,
+    где в живой пусто или товар не подошёл/пропал. Без флага — как всегда."""
     import trial_bundle as TB
     import trial_room as TR
     tr_cfg = tr_cfg or TR.rules()
@@ -831,6 +896,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
         import dorabotka_storozh as DS
         kvne = DS.bez_ulichnyh(DS.karta(vne), data)     # балкон и лоджия из прежней версии не переносятся (TG 3704)
     by_src = {(p['id'], r['src_id']): r['id'] for p in data['trial']['panels'] for r in p['rooms']}
+    zhivye = tovary_zhivogo(prezhnyaya, by_src) if iz_zhivogo and prezhnyaya else {}
     levels = furniture_of(plan, kcfg)
     stats = {'rooms': 0, 'items': 0, 'na_ulice': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0,
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
@@ -838,6 +904,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
              'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'proemy_poteryany': [], 'proemy_suzheny': [], 'kuski_poteryany': [], 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}, 'po_tipu': {'storona': 0, 'storozh': 0, 'gluhaya': 0, 'krovat': 0},
              'os_popravlena': 0, 'krovat_narusheniya': [], 'prizhato': []}
+    if iz_zhivogo:
+        stats['iz_zhivogo'] = {'ostavleno': 0, 'novyj_gde_pusto': 0, 'ne_podoshel': 0, 'propal_iz_kataloga': 0}
     kodom = vidy_kodom()
     art_used: set = set()                             # картины, уже висящие в других комнатах листа: в разных комнатах — разные товары
     zanyato: set = set()                            # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
@@ -939,6 +1007,18 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 u_dveri = (dzu is not None and OD._proveryaem(it, dcfg, cfg.get('ploskie', {}))
                            and OD._rect(it['c'], w, d, rot).distance(dzu) <= rmc['u_dveri_cm'])
                 prod, why, povtor = vybrat(tip, w, d, catalog, cfg, zanyato, seed, u_dveri)
+                if iz_zhivogo:                                 # Z94-хвост: товар живой версии на том же месте остаётся
+                    zh = zhivye.get((rid, tip if seen_roles.get(tip, 0) == 0 else f'{tip} {seen_roles[tip] + 1}'))
+                    if zh is None:
+                        stats['iz_zhivogo']['novyj_gde_pusto'] += 1
+                    else:
+                        p_zh, why_zh, itog = tovar_iz_zhivogo(zh, tip, w, d, catalog, cfg, u_dveri, (prod, why))
+                        if p_zh is not None:
+                            prod, why, povtor = p_zh, why_zh, ''
+                            stats['iz_zhivogo']['ostavleno'] += 1
+                        else:
+                            stats['iz_zhivogo']['propal_iz_kataloga' if itog == 'пропал из каталога' else 'ne_podoshel'] += 1
+                            print(f'opus_mebel: товар живой версии «{tip}» в комнате {rid} {itog} — подбор заново', flush=True)
                 if u_dveri:
                     stats['u_dveri_mest'].append({'room': rid, 'type': tip, 'sid': prod['sid'] if prod else None, 'pochemu': why})
                 if prod is not None:
@@ -1134,8 +1214,8 @@ def lenty_tura(data: dict, goods, ctx: dict) -> dict:
 
 
 def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ctx: dict | None = None,
-          old: dict | None = None, vne=None) -> tuple[dict, dict]:
-    """`catalog` и `ctx` — общие на пачку листов (каталог и банк читаются один раз). `old` + `vne` — Z44 К2, см. `sdelat`."""
+          old: dict | None = None, vne=None, iz_zhivogo: bool = False) -> tuple[dict, dict]:
+    """`catalog` и `ctx` — общие на пачку листов (каталог и банк читаются один раз). `old` + `vne` — Z44 К2, `iz_zhivogo` — Z94-хвост, см. `sdelat`."""
     import trial_bundle as TB
     cfg = rules()
     kcfg = K.rules()
@@ -1144,7 +1224,7 @@ def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ct
     if catalog is None:
         catalog = load_catalog(cfg)
     goods = TB._Goods(ctx.get('goods'), ctx.get('room_goods'))
-    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=goods, prezhnyaya=old, vne=vne, ctx=ctx, seed=job_id)
+    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=goods, prezhnyaya=old, vne=vne, ctx=ctx, seed=job_id, iz_zhivogo=iz_zhivogo)
     if goods.want_img and ctx.get('img_queue'):      # товар без плитки фото — адреса в очередь ночного кэша, как у тура старой сборки (trial_bundle.build)
         try:
             stats['img_queued'] = {'new': ctx['img_queue'](goods.want_img), 'want': len(goods.want_img)}
@@ -1195,7 +1275,8 @@ def main(argv: list) -> int:
     old_path = TB._arg(args, '--old')            # прежняя версия задания: ракурсы неправленых комнат берём из неё (Z30 Ф2б); нет файла — считаем всё
     vne_arg = TB._arg(args, '--vne')              # Z44 К2: комнаты вне зоны доработки «id,id» или «новый=прежний,…» — берутся из `--old` как есть, не пересобираются
     cams = '--no-cams' not in args
-    args = [a for a in args if a != '--no-cams']
+    iz_zhivogo = '--tovary-iz-zhivogo' in args        # Z94-хвост: товары живой версии (`--old`) остаются на своих местах; подбор — только где в живой пусто
+    args = [a for a in args if a not in ('--no-cams', '--tovary-iz-zhivogo')]
     if len(args) != 3 or not out:
         print(__doc__)
         return 1
@@ -1205,6 +1286,9 @@ def main(argv: list) -> int:
     with open(plan_path, encoding='utf-8') as f:
         plan = json.load(f)
     old = TB.load_old(old_path)
+    if iz_zhivogo and old is None:                 # «товары живой версии» без живой версии — не молча подбирать всё заново
+        print(json.dumps({'refusal': 'tovary_bez_staroj', 'detail': f'--tovary-iz-zhivogo задан, а прежней версии нет или она не читается: {old_path}'}, ensure_ascii=False))
+        return 2
     vne = None
     if vne_arg:
         if old is None:                            # «не пересобирать вне зоны» без прежней версии — не молча считать всё заново: вне зоны могло бы измениться
@@ -1212,7 +1296,7 @@ def main(argv: list) -> int:
             return 2
         vne = {(p.split('=', 1)[0]): (p.split('=', 1)[-1]) for p in vne_arg.split(',') if p}
     try:
-        data, stats = build(job_id, result, plan, old=old, vne=vne)
+        data, stats = build(job_id, result, plan, old=old, vne=vne, iz_zhivogo=iz_zhivogo)
     except TB.BundleRefused as e:
         print(json.dumps({'refusal': e.code, 'detail': e.detail}, ensure_ascii=False))
         return 2

@@ -191,7 +191,8 @@ def po_otvetu(api: wk.Api, cfg: wk.Cfg, jid: str, d: Path, result: dict, old: st
     res_p.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
     plan_p.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
     old_p.write_bytes(old.encode('utf-8'))
-    cmd = (cmd or [cfg.python, str(HERE.parent / 'scout' / 'opus_mebel_tur.py')]) + [jid, str(res_p), str(plan_p), '--out', str(new_p)]
+    cmd = (cmd or [cfg.python, str(HERE.parent / 'scout' / 'opus_mebel_tur.py')]) + [jid, str(res_p), str(plan_p), '--out', str(new_p),
+                                                                                                '--old', str(old_p), '--tovary-iz-zhivogo']   # Z94-хвост: товары живой версии остаются, подбор — только где в ней пусто
     with open(log_p, 'wb') as out:
         try:
             rc = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, cwd=str(HERE.parent.parent), timeout=cfg.bundle_timeout_s,
