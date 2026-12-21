@@ -1033,7 +1033,30 @@ def obraz_pct(MG, name: str) -> float | None:
     except Exception:  # noqa: BLE001 — сбой связи: процента не знаем, решает таймер «не растёт»
         return None
     m = PULL_RE.search(str(((g or {}).get('current_state') or {}).get('description') or '')) if code == 200 else None
-    return float(m.group(1)) if m else None
+    if m:
+        return float(m.group(1))
+    obraz = ((g or {}).get('container') or {}).get('image') if code == 200 else None
+    return obraz_pct_sosedej(MG, name, obraz) if obraz else None
+
+
+def obraz_pct_sosedej(MG, name: str, obraz: str) -> float | None:
+    """Salad грузит образ ОДИН раз на все группы с ним, а процент пишет только у одной (21.12 18:15–18:45: kv211814p861861 «Pulling 73%»,
+    соседняя p860946 с тем же digest — пустое описание; драйвер погасил её зря через 30 мин). Свой процент пуст → процент соседей с тем же образом;
+    сосед уже `deploying`/`running` — образ в Salad загружен: 100. Нет таких соседей или сбой списка — None."""
+    try:
+        code, lst = MG.api('')
+    except Exception:  # noqa: BLE001
+        return None
+    best = None
+    for it in ((lst or {}).get('items') or []) if code == 200 else []:
+        if it.get('name') == name or (it.get('container') or {}).get('image') != obraz:
+            continue
+        cs = it.get('current_state') or {}
+        m = PULL_RE.search(str(cs.get('description') or ''))
+        p = 100.0 if cs.get('status') in ('deploying', 'running') else (float(m.group(1)) if m else None)
+        if p is not None and (best is None or p > best):
+            best = p
+    return best
 
 
 def zagruzka_obraza_idet(MG, name: str, st, pull: dict, now: float, t_wait: float, say_fn=say) -> str | None:

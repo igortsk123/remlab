@@ -890,6 +890,32 @@ rc, mg, br, s = go_pull('p4', 10 ** 9, lambda t: None, stuck=True)
 ok('pending без процента загрузки → как раньше: гасим на 30-й мин', rc == 1 and s['stopped_by'] == 'create_timeout' and not mg.starts, str((rc, s and s['stopped_by'])))
 
 
+class SosediMG:
+    """Свой GET группы — без процента; список групп — соседи (имя, образ, статус, описание). 21.12: Salad пишет процент только у одной группы образа."""
+    def __init__(self, sosedi, obraz='img@sha256:a'):
+        self.sosedi, self.obraz, self.calls = sosedi, obraz, []
+
+    def api(self, path, method='GET', body=None):
+        self.calls.append(path)
+        if path == '':
+            return 200, {'items': [{'name': n, 'container': {'image': im}, 'current_state': {'status': st, 'description': ds}} for n, im, st, ds in self.sosedi]}
+        return 200, {'name': path[1:], 'container': {'image': self.obraz}, 'current_state': {'status': 'pending', 'description': ''}}
+
+
+ok('свой процент пуст, сосед с тем же образом «Pulling 73%» → 73', T.obraz_pct(SosediMG([('g2', 'img@sha256:a', 'pending', 'Pulling, 73% complete')]), 'g1') == 73)
+ok('сосед с тем же образом уже deploying → образ в Salad: 100', T.obraz_pct(SosediMG([('g2', 'img@sha256:a', 'deploying', '')]), 'g1') == 100)
+ok('сосед с ДРУГИМ образом грузит — не считается: None', T.obraz_pct(SosediMG([('g2', 'img@sha256:b', 'pending', 'Pulling, 50% complete')]), 'g1') is None)
+ok('соседей нет — None (дальше правило «нет процента»)', T.obraz_pct(SosediMG([('g1', 'img@sha256:a', 'pending', '')]), 'g1') is None)
+_t = {'v': 0.0}
+_mg = SosediMG([('g2', 'img@sha256:a', 'pending', 'Pulling, 5% complete')])
+_pull = {'pct': None, 't': None, 'read': None}
+_why = []
+for _m in range(0, 50):                                    # 30-я … 80-я минута: процент соседа растёт 5 → 100 (deploying)
+    _mg.sosedi = [('g2', 'img@sha256:a', 'deploying' if _m >= 40 else 'pending', f'Pulling, {5 + 2 * _m}% complete')]
+    _why.append(T.zagruzka_obraza_idet(_mg, 'g1', 'pending', _pull, 1800 + _m * 60, 0, say_fn=lambda *_: None))
+ok('случай 21.12 (p860946): свой процент пуст, у соседа растёт → ждём, не гасим на 30-й мин', all(w is None for w in _why[:45]), str(_why[:5]))
+
+
 print('[5] текстурные модели: несколько товаров в одной группе, у каждого своя форма (T-20261119-06/5/2)')
 import base64  # noqa: E402
 cat = tempfile.mkdtemp(prefix='shp-')
