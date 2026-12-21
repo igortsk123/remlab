@@ -8828,7 +8828,7 @@ function camV2View(raw,S,reqs,lev,cv,why){
 // Выбор пары: лучшая по прежнему ключу; если у её вида 1 изъян, берётся пара с лучшим РАНГОМ вида 1 (`rankC`): сперва главное — доля ≥ `main`,
 // иначе чем доля больше (ступени по 25 %), тем лучше; потом без упора. Только когда обязательное (`mm`) не хуже и после доводки не видно не больше,
 // чем у прежней пары (отчёт покрытия как в данных: `camV2Out`, `missing`). Нет лучшей — как было, WARN `frame_blocked` / `main_low`
-const CAM_FRAMEBLK={close:50, tallH:100, tallD:100, share:0.3, step:0.1, main:2/3, mainClose:45};
+const CAM_FRAMEBLK={close:50, tallH:100, tallD:100, share:0.3, step:0.1, main:2/3, mainClose:45, inside:0.5, wallBand:70, itemClose:45, passage:30};
 function camFrameBlock(c,its,W,H){
   const G=CAM_FRAMEBLK, e=camLiveSpot(c,W,H), a=(c.rot||0)*Math.PI/180, fx=Math.sin(a), fy=-Math.cos(a), half=(c.fov||72)/2*Math.PI/180; let worst=0;
   for(const it of its||[]){
@@ -8908,7 +8908,7 @@ function camPairV2k(L,W,H,cs,opt){
   // зона шире / стена вдоль взгляда — 6; `short` — недобор вида 2 до дальней зоны шире, шагами `shortStep` см (0 — в зоне)
   const flags=(c,z,gz)=>{c.wide=z===2||z===3; c.any=z===3; c.band=z===4; c.off=c.band?Math.round(bandOff(c.x,c.y)):0; c.graze=gz;
     c.short=c.any?Math.ceil(Math.max(0,G.farWide*depN-farOf(c.x,c.y))/G.shortStep-1e-9):0;};
-  const minLev=c=>c.step?CAM_V2_ANY+1:c.any?CAM_V2_ANY:c.band?CAM_V2_BAND:c.wide||c.graze?6:0;
+  const minLev=c=>(c.step||c.inside)?CAM_V2_ANY+1:c.any?CAM_V2_ANY:c.band?CAM_V2_BAND:c.wide||c.graze?6:0;
   // направления: на центр мебели (вид 2 обеда — на группу стола) веером и прямо на обязательное / то, что вид обязан показать
   const tgt=view=>{if(view===1&&kind==='dining'){const g=[S[0].tbl].concat(S[0].chairs).map(i=>its0[i]); return [g.reduce((a,it)=>a+it.x,0)/g.length,g.reduce((a,it)=>a+it.y,0)/g.length];}
     return [kx,ky];};
@@ -8958,6 +8958,8 @@ function camPairV2k(L,W,H,cs,opt){
   // покрытие как в данных варианта (`camV2Out` → `missing`): пара `p` не показывает не больше, чем пара `q`
   const missOf=p=>camV2Out(L,W,H,p.a.c,p.b.c,{level:0,how:'',kind}).per.map(x=>new Set(x.missing.map(m=>m.id)));
   const coverAll=(p,q)=>{const mp=missOf(p), mq=missOf(q); return mp.every((m,v)=>[...m].every(id=>mq[v].has(id)));};
+  // запасной вид внутри комнаты (`inside`): сменился состав не показанного, но не стало больше — число по каждому варианту не выросло (главное — в кадре)
+  const coverCnt=(p,q)=>{const mp=missOf(p), mq=missOf(q); return mp.every((m,v)=>m.size<=mq[v].size);};
   const ok=k=>!k[0]&&!k[2]&&!k[5];
   const live=c=>camLiveSpot(c,W,H), dup=(A,B)=>{const t=camAng(A.rot,B.rot), a=live(A), b=live(B), d=Math.hypot(a.x-b.x,a.y-b.y); return {bad:t<G.turn&&d<=G.apart,near:t<G.turnPref&&d<=G.apart,t,d};};
   // доля главного комнаты в точке: худшее окно показа (кроме телефона), лучший из главных, худший вариант; недобор до `full` шагами 0,1
@@ -9017,6 +9019,35 @@ function camPairV2k(L,W,H,cs,opt){
       for(const b of T2){const k=pairKey(a,b); if(!k||k[PK_MM]>pick.k[PK_MM])continue; const rk=ra.concat(k); if(!alt||cmp(rk,alt.rk)<0)alt={a,b,k,rk};}}
     if(alt){alt.alt=pick.alt||pick; pick=alt;}
   }
+  // ЗАПАСНОЙ ШАГ — ВИД ВНУТРИ КОМНАТЫ (директор 21.12, 02:56: гостиная 018 и нули по гостиным, кухням, ванным): ни с одной точки зоны двери главная вещь
+  // не видна ≥ `inside` (50 %) — вид 1 встаёт внутри комнаты у стены (глаз живого 3D не дальше `wallBand` от стены), не в проходе от двери
+  // (полоса шире проёма на `passage` с каждой стороны, глубиной в ширину проёма + 60 см), не ближе `itemClose` (45 см) к вещам, взгляд на главную вещь.
+  // Сначала всегда вид из зоны двери (выше); тот же отбор: ранг `rankC` строго лучше, обязательное не хуже, покрытие не хуже (`coverAll` ниже). WARN main_inside
+  if(!KEEP&&S[0].mains.length&&MQ(pick.a.c)<CAM_FRAMEBLK.inside){
+    const nearItem=(e,its)=>{let m=1e9; for(const it of its){if(it.leaf||camRole(it)==='ковёр'||camItemH(it)<20)continue;
+      const rr=(it.rot||0)*Math.PI/180, ca=Math.cos(rr), sa=Math.sin(rr), px=e.x-it.x, py=e.y-it.y, u=px*ca+py*sa, w=-px*sa+py*ca;
+      m=Math.min(m,Math.hypot(Math.max(Math.abs(u)-it.w/2,0),Math.max(Math.abs(w)-it.d/2,0)));} return m;};
+    const inPassage=e=>Math.abs((e.x-pt.p[0])*pt.t[0]+(e.y-pt.p[1])*pt.t[1])<=dw/2+CAM_FRAMEBLK.passage&&farOf(e.x,e.y)<=dw+60;
+    const ms=S[0].mains.map(i=>its0[i]), tx=ms.reduce((q,it)=>q+it.x,0)/ms.length, ty=ms.reduce((q,it)=>q+it.y,0)/ms.length;
+    const addW=(x,y)=>{x=Math.round(Math.min(Math.max(x,3),W-3)); y=Math.round(Math.min(Math.max(y,3),H-3));
+      const pk='0w:'+x+','+y; if(seen.has(pk)||camAtWindow(x,y,W,H))return; seen.add(pk);
+      const e=camLiveSpot({x,y},W,H); if(Math.min(e.x,W-e.x,e.y,H-e.y)>CAM_FRAMEBLK.wallBand+1e-9||inPassage(e))return;
+      if(LM.some(its=>nearItem(e,its)<CAM_FRAMEBLK.itemClose))return;
+      const base=aim(x,y,tx,ty);
+      for(let k=-G.fan1;k<=G.fan1;k+=G.step)for(const fov of CAM_FOVS){const c={x,y,rot:nrm(base+k),fov,k:pk};
+        if(!camV2Free(c,W,H))continue;
+        if(!LM.every(its=>camV2Phys(c,its,W,H))||LM.some(its=>camMainNear(c,its,W,H)<CAM_FRAMEBLK.mainClose))continue;
+        flags(c,1,false); c.inside=true; c.view=0; c.kind=kind; c.blk=Math.max(0,...LM.map(its=>camFrameBlock(c,its,W,H)));
+        c.raw=LM.map((its,v)=>camV2Raw(c,its,W,H,S[v].ids)); c.cv=null; c.mq=null; C[0].push(c);}};
+    camMainFree=true; try{for(const x of gx)for(const y of gy)addW(x,y);} finally{camMainFree=false;}
+    const lev=CAM_V2_ANY+1, r0=rankC(pick.a.c), mq0=MQ(pick.a.c);
+    const cands=C[0].filter(c=>c.inside&&mqRaw(c)>0.25).map(c=>({c,m:MQ(c)})).filter(x=>x.m>mq0+0.05)
+      .sort((p,q)=>cmp(rankC(p.c),rankC(q.c))||q.m-p.m).slice(0,24).map(x=>({c:x.c,k:keyOf(x.c,lev,true)}));
+    const T2=top(1,relax); let alt=null;
+    for(const a of cands){const ra=rankC(a.c); if(cmp(ra,r0)>=0)continue;
+      for(const b of T2){const k=pairKey(a,b); if(!k||k[PK_MM]>pick.k[PK_MM])continue; const rk=ra.concat(k); if(!alt||cmp(rk,alt.rk)<0)alt={a,b,k,rk};}}
+    if(alt){alt.alt=pick.alt||pick; pick=alt;}
+  }
   // ДОВОДКА (ступень 1 Codex): точка ±`refine.cm`, поворот ±`refine.deg`° — та же зона, физика, не дубль; ключ вида строго лучше;
   // покрытие пары и обязательное вида по маске не хуже
   let BLKG=true;
@@ -9037,7 +9068,7 @@ function camPairV2k(L,W,H,cs,opt){
   const covMiss=(a,b)=>{let m=0; for(let v=0;v<V;v++)m=Math.max(m,camBits(mustM[v]&~(a.bits[v]|b.bits[v]))); return m;};
   const finish=(p,g)=>{BLKG=g; let a=refine(p.a,p.b.c), b=refine(p.b,a.c); BLKG=true; if(covMiss(a.c,b.c)>p.k[PK_MM]){a=p.a; b=p.b;} return {a,b};};
   const P0=pick.alt||pick; let F=finish(pick,true); const F0=finish(P0,false);
-  if(!(sameC(F.a.c,F0.a.c)&&sameC(F.b.c,F0.b.c))&&(cmp(rankC(F.a.c),rankC(F0.a.c))>0||!coverAll(F,F0))){pick=P0; F=F0;}
+  if(!(sameC(F.a.c,F0.a.c)&&sameC(F.b.c,F0.b.c))&&(cmp(rankC(F.a.c),rankC(F0.a.c))>0||!(F.a.c.inside?coverCnt(F,F0):coverAll(F,F0)))){pick=P0; F=F0;}
   A=F.a; B=F.b;
   // СТУПЕНЬ — ПО ИТОГОВОЙ ПАРЕ: доводка могла сделать её строже (неоклассика 07.11: в сетке точек строгой пары нет — ступень 7, после
   // доводки на 10 см оба вида чистые); ступень — наименьшая, на которой годны оба вида и допустима точка (`minLev`)
@@ -9054,6 +9085,7 @@ function camPairV2k(L,W,H,cs,opt){
     if(x.c.band)why.set('band',{w:`door_wall_band off=${x.c.off}`});
     if(why.size)warns.push(`view=C${view+1}${view?` intent=${kind}`:''} relax=${relax} reason=${[...why.values()].map(o=>o.w).join('; ')}`);});
   if(a2.blk)warns.push(`view=C1 relax=${relax} reason=frame_blocked share_steps=${a2.blk}`);
+  if(a2.inside)warns.push(`view=C1 relax=${relax} reason=main_inside depth=${Math.round(farOf(a2.x,a2.y))}cm`);
   if(a2.step)warns.push(`view=C1 relax=${relax} reason=main_free depth=${Math.round(farOf(a2.x,a2.y))}cm`);
   if(MQ(a2)<CAM_FRAMEBLK.main-1e-9)warns.push(`view=C1 relax=${relax} reason=main_low share=${MQ(a2).toFixed(2)}`);
   const lv=Math.min(...L.map(its=>[3,2,1].find(l=>!camHard(a2,its,l))||0));

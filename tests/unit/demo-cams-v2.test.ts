@@ -49,6 +49,7 @@ const FX = {
   garderob: "tests/fixtures/demo-bedroom-2-garderob-1220.json",
   hall: "tests/fixtures/demo-hall-1107.json",
   hallMain: "tests/fixtures/demo-hall-glavnoe-1221.json",
+  livingSofa: "tests/fixtures/demo-living-sofa-u-dveri-1221.json",
 };
 // вид 1 в проёме входа: глубина от плоскости двери, сдвиг вдоль неё, взгляд внутрь; `band` — полоса у стены двери (ступень
 // `CAM_V2_BAND`, T-73/5): до `band.side` см от края проёма, глубина `band.depth`
@@ -346,6 +347,35 @@ describe("кадр упирается в мебель", () => {
     expect(m ? Number(m[1]) : 1, p.how).toBeGreaterThanOrEqual(0.4);
     expect(p.warns.join(" ")).toContain("main_free");
     doorCheck(a, g.room, p.cams[0]!, "054");
+  });
+  // T-20261220-krovat-podushki, директор 21.12 02:56: лист 018 — диван у той же стены, что и дверь; из зоны двери его не видно (0 %). Запасной шаг, только если
+  // из зоны двери главное < 50 %: вид внутри комнаты у стены (глаз не дальше 70 см от стены), не в проходе от двери, не ближе 45 см к вещам, взгляд на главную вещь.
+  it("гостиная 018: диван из зоны двери не виден — запасной шаг ставит вид внутри у стены: диван ≥ 50 %, WARN main_inside, не в проходе, ≥ 45 см до вещей", () => {
+    const g = load(FX.livingSofa), a = apiOf(g.room), { w, d } = g.room, l = its(g.variants[0]!);
+    const p = a.camPairAll([l], w, d, corners(w, d)), wr = p.warns.join(" "), m = /main_low share=([0-9.]+)/.exec(wr);
+    expect(wr, p.how).toContain("main_inside");
+    expect(m ? Number(m[1]) : 1, p.how).toBeGreaterThanOrEqual(0.5);
+    const e = a.camLiveSpot(p.cams[0]!, w, d), o = a.camEntry()!.o, u = o.offset_cm + o.width_cm / 2;
+    expect(Math.min(e.x, w - e.x, e.y, d - e.y), "у стены").toBeLessThanOrEqual(70 + 1e-9);
+    const [px, py, nx, ny, tx, ty] = o.wall === "west" ? [0, u, 1, 0, 0, 1] : o.wall === "east" ? [w, u, -1, 0, 0, 1] : o.wall === "south" ? [u, 0, 0, 1, 1, 0] : [u, d, 0, -1, 1, 0];
+    const shift = Math.abs((e.x - px) * tx + (e.y - py) * ty), depth = (e.x - px) * nx + (e.y - py) * ny;
+    expect(shift <= o.width_cm / 2 + 30 && depth <= o.width_cm + 60, "в проходе от двери").toBe(false);
+    for (const it of l) {
+      if (it.role === "ковёр" || (it.h ?? 99) < 20) continue;
+      const rr = (it.rot || 0) * Math.PI / 180, ca = Math.cos(rr), sa = Math.sin(rr), qx = e.x - it.x, qy = e.y - it.y, uu = qx * ca + qy * sa, vv = -qx * sa + qy * ca;
+      expect(Math.hypot(Math.max(Math.abs(uu) - it.w / 2, 0), Math.max(Math.abs(vv) - it.d / 2, 0)), `до вещи ${it.role}, см`).toBeGreaterThanOrEqual(45 - 1e-9);
+    }
+  });
+  it("сперва зона двери: на фикстурах спален, прихожих и гостиной 07.11 вид 1 вне зоны двери — только со строкой WARN main_inside", () => {
+    for (const f of [FX.bed1, FX.bed2, FX.hall, FX.hallMain, FX.living]) {
+      const g = load(f), a = apiOf(g.room), { w, d } = g.room;
+      for (const v of g.variants) {
+        const p = a.camPairAll([its(v)], w, d, corners(w, d));
+        let inZone = true;
+        try { doorCheck(a, g.room, p.cams[0]!, v.id, true); } catch { try { doorCheck(a, g.room, p.cams[0]!, v.id); } catch { inZone = false; } }
+        if (!inZone) expect(p.warns.join(" "), `${f} ${v.id}`).toContain("main_inside");
+      }
+    }
   });
   it("фикстуры спален и прихожей: упор вида 1, если остался, назван в WARN frame_blocked (молчаливого упора нет)", () => {
     const bad: string[] = [];
