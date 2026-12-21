@@ -414,6 +414,9 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
     # переключатель — тот же, что у живых полей сцены сборки (`scene_live`)
     if ctx.get('scene_live'):
         report['carried_fams'] = TB.carried_fams(variants, demo, ctx.get('fam_rep'))
+        # разворот фронта у перенесённых предметов — по живому orient.json, той же `scene_live` (Z95 п.8): иначе решение о переде,
+        # опубликованное после сборки тура, до перевыпущенного тура не доходит (мебель переносится со старым `yaw`)
+        report['carried_yaw'] = TB.carried_yaw([v for rid in carried for v in carried[rid]], ctx['scene_live'])
     # публичный ключ товара `pid` у перенесённых предметов (тур собран до T-20261118-03/9; без него заказ фото не назовёт ковёр/картину) —
     # ТОЛЬКО по флагу `--carry-pids-by-img` (решение директора: по умолчанию догадок по картинке/названию нет): `TB.carried_pids`
     if ctx.get('carry_pids_by_img'):

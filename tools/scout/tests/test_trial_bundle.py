@@ -1956,6 +1956,20 @@ def test_carried_items_get_colour_family_by_sku_scene():
     assert TB.carried_fams(vs, None, rep) == 0
 
 
+def test_carried_items_get_yaw_from_live_orient():
+    """Z95 п.8: перевыпуск переносит мебель со старым `yaw`; новое решение о переде (orient.json прода) ставится той же живой частью
+    сборки (`sku_scene.yaw`) — комод 90→270, тумба без поворота получает его, модель без записи остаётся как была."""
+    import sku_scene as SS
+    orient = {'93965_x': {'yaw': 270}, '15540_x': {'yaw': 0}}
+    komod, tumba = {'msid': '93965_x', 'yaw': 90.0}, {'msid': '15540_x', 'yaw': 180.0}
+    bez_yaw, chuzhoj = {'msid': '93965_x'}, {'msid': '7_none', 'yaw': 45.0}
+    vs = [{'items': [{'sku': komod}, {'sku': None}], 'decor': [{'sku': tumba}]}, {'items': [{'sku': bez_yaw}, {'sku': chuzhoj}]}]
+    assert TB.carried_yaw(vs, lambda skus: {'yaw': SS.yaw(skus, orient, {})}) == {'yaw': 3, 'skus': 4}
+    assert (komod['yaw'], tumba['yaw'], bez_yaw['yaw'], chuzhoj['yaw']) == (270.0, 0.0, 270.0, 45.0)
+    assert TB.carried_yaw(vs, lambda skus: {'yaw': SS.yaw(skus, orient, {})}) == {'yaw': 0, 'skus': 4}   # повтор — без изменений
+    assert TB.carried_yaw(vs, None) == {'yaw': 0, 'skus': 4} and TB.carried_yaw([], len) == {'yaw': 0, 'skus': 0}
+
+
 # ───────── предложение room_catalog (T-20261112-96/3, Codex В2): на странице — ровно поставленный товар ─────────
 
 RC_ROWS = {'5_bed': ['5', 'bed', 'Кровать divan.ru Нордик 160 Бежевый', 'divan.ru', '18990.00',
