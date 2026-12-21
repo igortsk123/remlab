@@ -150,7 +150,7 @@ def test_k2_est_zamena_na_clore(tmp_path):
     from tools.scout.konveyer import shag_gen_k2 as K2
     kontekst = K2._k2(K.Kontekst(str(tmp_path), suho=False, potolok=5.0, dop={'ploshchadka': 'clore'}))
     assert G.drajver_trellis(kontekst.dop)[0] == G.CLORE_DRAJVER and G.obraz_k1(kontekst.dop) == K2.OBRAZ
-    assert kontekst.dop['gen_worker_env']['PIXTEX_D3D_FETCH'] == '1'
+    assert 'PIXTEX_D3D_FETCH' not in kontekst.dop['gen_worker_env'] and kontekst.dop['gen_worker_env']['PIXTEX_SHAPE_FROM'] == 'comfy-d3d'   # Z103: без докачки
 
 
 def test_itog_progona_iz_svodki_bez_klyucha_zameny(tmp_path, monkeypatch, capsys):

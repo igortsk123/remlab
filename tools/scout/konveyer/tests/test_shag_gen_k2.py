@@ -111,9 +111,16 @@ def test_obyortka_k2_daet_nastrojki_bez_vneshnego_dop(tmp_path):
     k = K.Kontekst(papka_progona=str(tmp_path))
     v = G2.vneshnij_vhod(_tovar(tmp_path), k)
     assert v['image'] == G2.OBRAZ and v['gen_vid'] == 'c'
-    assert v['gen_worker_env']['PIXTEX_SHAPE_FROM'] == 'comfy-d3d' and v['gen_worker_env']['PIXTEX_D3D_FETCH'] == '1'
+    assert v['gen_worker_env']['PIXTEX_SHAPE_FROM'] == 'comfy-d3d' and v['gen_worker_env']['PIXTEX_D3D_FETCH'] == '1'   # только вход хеша (готовые не пересчитываются); на ноду не уходит — ниже
     start, _ = _kom(k.dop)
-    assert G2.OBRAZ in start and 'PIXTEX_D3D_FETCH=1' in start
+    assert G2.OBRAZ in start and '_FETCH' not in start and 'PIXTEX_D3D_FETCH' not in k.dop['gen_worker_env']   # Z103: докачки на ноде нет
+
+
+def test_k2_vhod_kak_do_snyatiya_fetch(tmp_path):
+    """Z103 снял докачку с ноды, а вход шага gen готовых к2 не изменился: тот же словарь, что давали настройки с PIXTEX_D3D_FETCH=1 (иначе — платный пересчёт всех)."""
+    staryj = dict(G2.NASTROJKI, gen_worker_env={'PIXTEX_SHAPE_FROM': 'comfy-d3d', 'PIXTEX_COMFY_QUANT': 'int8', 'PIXTEX_D3D_FETCH': '1'})
+    tovar = _tovar(tmp_path)
+    assert G2.vneshnij_vhod(tovar, K.Kontekst(papka_progona=str(tmp_path))) == G.vneshnij_vhod(tovar, K.Kontekst(papka_progona=str(tmp_path), dop=staryj))
 
 
 def test_obyortka_k2_dop_progona_glavnee(tmp_path):
