@@ -529,7 +529,7 @@ if __name__ == '__main__':
     a = argparse.ArgumentParser(description='решения владельца по деньгам: чтение; разбор слов — директором (--sessiya)')
     a.add_argument('db')
     a.add_argument('komanda', nargs='?', default='rezyume', choices=['rezyume', 'ochered', 'razobrat', 'vse-do', 'fakty'])
-    a.add_argument('arg', nargs='?', help='razobrat: id слова; vse-do: время ISO UTC; fakty: файл')
+    a.add_argument('arg', nargs='*', help='razobrat: слова «бот/номер» (например tg-remlab@common/3905) или id, можно несколько; vse-do: время ISO UTC; fakty: файл')
     a.add_argument('--sessiya')
     a.add_argument('--osnovanie')
     x = a.parse_args()
@@ -543,10 +543,17 @@ if __name__ == '__main__':
                     print(w['id'], w['bot'], w['mid'], w['received'], w['provajder'] or '?', w['nachalo'], sep='\t')
     else:
         with s.tx(x.db) as c:
+            sess = x.sessiya or s.token(c)[2]                       # не указана — действующая сессия директора (команду запускает директор)
             if x.komanda == 'razobrat':
-                razobrat(c, x.arg, x.osnovanie, sessiya=x.sessiya)
-                print('разобрано')
+                for slovo in x.arg:
+                    if '/' in slovo:                                    # «бот/номер» → последняя редакция слова в inbox
+                        bot, mid = slovo.rsplit('/', 1)
+                        r = c.execute('SELECT id FROM inbox WHERE bot=? AND mid=? ORDER BY rev DESC', (bot, mid)).fetchone()
+                        s.check(r, f'слова {slovo} в базе нет — сначала дозапись среза')
+                        slovo = r[0]
+                    razobrat(c, slovo, x.osnovanie, sessiya=sess)
+                print('разобрано слов:', len(x.arg))
             elif x.komanda == 'vse-do':
-                print('снято слов:', razobrat_do(c, x.arg, x.osnovanie, sessiya=x.sessiya))
+                print('снято слов:', razobrat_do(c, x.arg[0], x.osnovanie, sessiya=sess))
             else:
-                print('строк в блоке:', obnovit_fakty(x.arg, c))
+                print('строк в блоке:', obnovit_fakty(x.arg[0], c))
