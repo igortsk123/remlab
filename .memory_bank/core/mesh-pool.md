@@ -3,7 +3,7 @@ tier: 1
 topic: mesh-pool
 scope: Пул нод Salad — тарифы, деньги
 tier2: "../domain/mesh-pool-ops.md"
-updated: 2026-12-05
+updated: 2026-12-21
 importance: high
 source: manual
 status: working
@@ -24,7 +24,7 @@ review_after: 2027-01-09
 
 **Транспорт (ADR-0317):** очередь Salad (Job Queue) — группа с `queue_connection` при создании, посредник `queue_proxy.py` (порт 8001)
 отдаёт машину задания; транспорт `auto` по правилам группы. SSH (молчит на ~половине машин) — запасной.
-Боевая Hunyuan была `mesh-q-low-1` (снята); «живая» = есть машины (`infra/server/salad-deadman.py`, Tier 2 § 7).
+«Живая» группа = есть машины (`infra/server/salad-deadman.py`, Tier 2 § 7).
 
 **Деньги.** Платим за `running`, не за работу (ADR-0135). **Потолок 2 ₽/меш (ADR-0313 → 0370, `tools/scout/rules/salad-groups.json:price_ceiling`):**
 сторож цены `tools/scout/salad/mesh_price.py` в цикле `money_guard.py:price_tick` судит по средней за 24 ч, если окно группы ≥ 8 ч
@@ -37,4 +37,4 @@ review_after: 2027-01-09
 
 **Чистка приёмника** — только API `DELETE /prefix/...` (ADR-0178/0199), сторож `sink_keeper.sh`.
 
-**Tier 2:** `../domain/mesh-pool-ops.md` (регламент, остановки, 06/07 на Salad, сбои API) · ADR-0135, 0154, 0174–0178, 0198–0200, 0313–0317.
+**Tier 2:** `../domain/mesh-pool-ops.md` (регламент, остановки, 06/07 на Salad, сбои API, § «Деньги владельца») · ADR-0135, 0154, 0174–0178, 0198–0200, 0313–0317.

@@ -3,7 +3,7 @@ tier: 2
 topic: mesh-pool-ops
 scope: Эксплуатация пула Salad — регламент подъёма/остановки, замеры темпа и цены, разбор остановок 04–05.09
 tier1: ../core/mesh-pool.md
-updated: 2026-12-05
+updated: 2026-12-21
 importance: med
 source: manual
 status: working
@@ -235,3 +235,12 @@ last_verified: 2026-12-05
 ## Образы Salad по рецепту — что ещё не по нему (12.12, T-20261212-14, владелец TG 5228)
 - Рецепт — `tools/scout/rules/salad-image-recipe.json` (правит только советник), линтер — `tools/ops/image_recipe_check.py --dockerfile … --workflow …`. По рецепту: `Dockerfile.pixal3d-comfy`; `…-comfy-d3d` — сам Dockerfile чист, в `build-pixal3d-d3d-trial.yml` не хватает метки, шагов слоёв и предела (патч отдан c8).
 - Остальные Dockerfile Salad — пересобирать по рецепту при следующей пересборке (в скобках пункты рецепта, что не сходятся): `salad_recount_image`, `render_gpu/Dockerfile.render`, `salad/Dockerfile`, `salad/Dockerfile.{code,mmap,patch}`, `trellis/Dockerfile.localmesh`, `pixal3d-bw`, `trellis`, `trellis2-bw`, `stablegen/…sg-comfy`, `runpod` ultratex ×3 (4.2, 4.5); `salad/Dockerfile.{dino,kit-template,localpaint}` (4.2, 4.3, 4.5); `salad/Dockerfile.weights` (4.2, 4.3), `trellis2-fast` (4.2, 4.3); `ocr`, `pose`, `render`, `stage`, `steny`, `mvadapter`, `mvpainter`, `pixal3d`, `supratex` (4.2); `parts` p3sam/partllm (4.5). `Dockerfile.pixal3d-mv` — отдельно (чинит a2).
+
+## Деньги владельца — что действует (аудит 17, 21.12; владелец TG 4041)
+Слова владельца про деньги — **события в базе AD2** (`tools/direktor/ad2/vladelec.py`: намерение · сообщение о пополнении · разрешение · отмена ·
+подтверждение провайдера; ключ — бот/чат/номер/редакция). Здесь — только резюме со ссылками; при расхождении верна база, а не эта запись.
+Правила: пополнение ≠ разрешение тратить; остаток известен только из подтверждения провайдера (не из суммы пополнения; «Salad не виден» ≠ «денег нет»);
+более поздняя отмена перекрывает разрешение, повтор старого слова её не снимает; неясное — платное не начинать; перед действием, вопросом и сводкой
+читать `python vladelec.py <база>`, подтверждённое не переспрашивать.
+На 21.12 (по закрытиям директора, бот common): 10:23 намерение пополнить Salad (TG 3799) → 10:30 «+10 долл.» со слов владельца (3801) →
+сумма только на к6 (3804), дозакраска 18 отменена (3805) → Clore не пополняем, вопрос 163 закрыт (4019). Остаток Salad — неизвестен.
