@@ -3829,6 +3829,181 @@ class WanGPBackend:
         return out
 
 
+# Конвейер 6 (Z99, T-20261221-k6-3dprint; владелец TG 3792/3798): граф владельца ComfyUI-3DPrintNodes «Pixal3D + Direct3D-V3 + UltraTex» ЦЕЛИКОМ, форма и краска одним заходом.
+# K6_PROMPT — перевод графа экрана в API-форму (`graf_k6.py`, сверка `python3 graf_k6.py --check` и tests_k6.py); значения графа не меняются (TG 5116).
+# Вход задания — наша вырезка: альфа PNG через InvertMask вместо маски RemoveBackground (у LoadImage маска = 1 − альфа, у RemoveBackground — маска предмета).
+K6_ENV = 'k6'                                                          # PIXTEX_SHAPE_FROM=k6
+K6_UI_SHA = '95a14ec560c46a546af7d110093855486581f88f71c8a0d558b5676f807e7678'   # sha256 файла графа владельца (graf_k6.K6_UI_SHA)
+K6_NODES_REF = '133214adb4d831199d57a5f34c044e463459173a'               # bentay85/ComfyUI-3DPrintNodes (Dockerfile.k6)
+K6_NODES_SRC = '/opt/k6-nodes/ComfyUI-3DPrintNodes'
+K6_PYMESHFIX = 'pymeshfix==0.18.1'
+K6_UT_REPO, K6_UT_REV = 'Comfy-Org/UltraTex', '42368baa82740df7888146a94989eb9f566651bd'
+K6_UT_FILES = ('diffusion_models/flux-2-klein-base-9b_int8_convrot.safetensors', 'loras/flux-2-klein-9b_distill_lora_avg_rank_345_bf16.safetensors',
+               'loras/ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors', 'vae/ultratex_flux2_vae_fp32.safetensors',
+               'embeddings/flux-2-klein-9b_empty_prompt.safetensors')
+K6_REVS = {**D3D_REVS, K6_UT_REPO: K6_UT_REV}
+K6_VHOD, K6_SWITCH, K6_SAVE, K6_ALBEDO, K6_MASKA = '122', '248', '380', '376', 'K6maska'
+K6_D3D_UNET, K6_D3D_KS, K6_ATT = '338', '340', 'K6att1024'
+K6_PROMPT = json.loads(r'''{"108":{"_meta":{"title":"ModelSamplingSD3"},"class_type":"ModelSamplingSD3","inputs":{"model":["125",0],"shift":5}},"117":{"_meta":{"title":"VAELoader"},"class_type":"VAELoader","inputs":{"vae_name":"trellis_2_shape_vae_bf16.safetensors"}},"119":{"_meta":{"title":"VaeDecodeStructureTrellis2"},"class_type":"VaeDecodeStructureTrellis2","inputs":{"resolution":"32","samples":["3",0],"vae":["117",0]}},"122":{"_meta":{"title":"LoadImage"},"class_type":"LoadImage","inputs":{"image":"example.png"}},"125":{"_meta":{"title":"RescaleCFG"},"class_type":"RescaleCFG","inputs":{"model":["199",0],"multiplier":0.7}},"126":{"_meta":{"title":"RescaleCFG"},"class_type":"RescaleCFG","inputs":{"model":["279",0],"multiplier":0.5}},"15":{"_meta":{"title":"CLIPVisionLoader"},"class_type":"CLIPVisionLoader","inputs":{"clip_name":"dino_v3_L_naf_fp32.safetensors"}},"18":{"_meta":{"title":"KSampler"},"class_type":"KSampler","inputs":{"cfg":7.5,"denoise":1,"latent_image":["91",2],"model":["126",0],"negative":["91",1],"positive":["91",0],"sampler_name":"euler","scheduler":"normal","seed":777,"steps":20}},"192":{"_meta":{"title":"RemoveBackground"},"class_type":"RemoveBackground","inputs":{"bg_removal_model":["193",0],"image":["122",0],"resolution":1024}},"193":{"_meta":{"title":"LoadBackgroundRemovalModel"},"class_type":"LoadBackgroundRemovalModel","inputs":{"bg_removal_name":"birefnet.safetensors"}},"199":{"_meta":{"title":"CFGOverride"},"class_type":"CFGOverride","inputs":{"cfg":1,"end_percent":1,"model":["319",0],"start_percent":0.667}},"242":{"_meta":{"title":"MoGeGeometryToFOV"},"class_type":"MoGeGeometryToFOV","inputs":{"axis":"horizontal","moge_geometry":["56",0],"unit":"degrees"}},"246":{"_meta":{"title":"Preview3DAdvanced"},"class_type":"Preview3DAdvanced","inputs":{"height":1024,"model_3d":["247",0],"viewport_state":"","width":1024}},"247":{"_meta":{"title":"MeshToFile3D"},"class_type":"MeshToFile3D","inputs":{"mesh":["4",0]}},"248":{"_meta":{"title":"Switch: Remove background"},"class_type":"ComfySwitchNode","inputs":{"on_false":["122",1],"on_true":["192",0],"switch":true}},"279":{"_meta":{"title":"CFGOverride"},"class_type":"CFGOverride","inputs":{"cfg":1,"end_percent":1,"model":["319",0],"start_percent":0.769}},"298":{"_meta":{"title":"Pixal3DConditioning"},"class_type":"Pixal3DConditioning","inputs":{"camera_angle_x":["242",0],"clip_vision_model":["15",0],"image":["302",0]}},"3":{"_meta":{"title":"KSampler"},"class_type":"KSampler","inputs":{"cfg":7.5,"denoise":1,"latent_image":["87",0],"model":["108",0],"negative":["298",1],"positive":["298",0],"sampler_name":"euler","scheduler":"normal","seed":777,"steps":12}},"302":{"_meta":{"title":"PreviewImage"},"class_type":"PreviewImage","inputs":{"images":["391",0]}},"303":{"_meta":{"title":"MaskPreview"},"class_type":"MaskPreview","inputs":{"mask":["248",0]}},"319":{"_meta":{"title":"UNETLoader"},"class_type":"UNETLoader","inputs":{"unet_name":"pixal3d_int8_convrot.safetensors","weight_dtype":"default"}},"330":{"_meta":{"title":"CLIPVisionLoader"},"class_type":"CLIPVisionLoader","inputs":{"clip_name":"dino_v3_vit_h_bf16.safetensors"}},"333":{"_meta":{"title":"Direct3DV3Conditioning"},"class_type":"Direct3DV3Conditioning","inputs":{"clip_vision":["330",0],"front_image":["392",0],"front_mask":["391",1],"mesh":["350",0],"resolution":"1024"}},"338":{"_meta":{"title":"UNETLoader"},"class_type":"UNETLoader","inputs":{"unet_name":"direct3d_v3_1024_int8_convrot.safetensors","weight_dtype":"default"}},"340":{"_meta":{"title":"KSampler"},"class_type":"KSampler","inputs":{"cfg":4,"denoise":1,"latent_image":["333",2],"model":["338",0],"negative":["333",1],"positive":["333",0],"sampler_name":"lcm","scheduler":"simple","seed":777,"steps":15}},"341":{"_meta":{"title":"Direct3DV3Decode"},"class_type":"Direct3DV3Decode","inputs":{"samples":["340",0]}},"348":{"_meta":{"title":"MeshToFile3D"},"class_type":"MeshToFile3D","inputs":{"mesh":["341",0]}},"350":{"_meta":{"title":"VaeDecodeShapeTrellis"},"class_type":"VaeDecodeShapeTrellis","inputs":{"samples":["18",0],"vae":["117",0]}},"351":{"_meta":{"title":"MeshToFile3D"},"class_type":"MeshToFile3D","inputs":{"mesh":["350",0]}},"353":{"_meta":{"title":"Pixal3DCameraInfo"},"class_type":"Pixal3DCameraInfo","inputs":{"fov":["242",0],"multi_view":false}},"354":{"_meta":{"title":"CleanMesh"},"class_type":"CleanMesh","inputs":{"mesh":["390",0],"weld_tolerance":1e-05}},"355":{"_meta":{"title":"CreateCameraOrbit"},"class_type":"CreateCameraOrbit","inputs":{"camera_info":["353",0],"count":4,"pitch":0,"poles":"top and bottom","yaw":360}},"356":{"_meta":{"title":"UnwrapMesh"},"class_type":"UnwrapMesh","inputs":{"mesh":["354",0],"padding":1,"resolution":["384:93",0],"segmenter":"pec","weld_distance":0}},"357":{"_meta":{"title":"RenderMesh"},"class_type":"RenderMesh","inputs":{"background":"#ffffff","camera_info":["355",0],"height":["384:90",0],"mesh":["356",0],"mode":"world normal","width":["384:90",0]}},"358":{"_meta":{"title":"PreviewImage"},"class_type":"PreviewImage","inputs":{"images":["357",0]}},"359":{"_meta":{"title":"MaskPreview"},"class_type":"MaskPreview","inputs":{"mask":["357",1]}},"360":{"_meta":{"title":"EmptyFlux2LatentImage"},"class_type":"EmptyFlux2LatentImage","inputs":{"batch_size":6,"height":["384:90",0],"width":["384:90",0]}},"361":{"_meta":{"title":"UltraTexConditioning"},"class_type":"UltraTexConditioning","inputs":{"conditioning":["373",0],"extra_views":"off","masks":["359",0],"normals":["358",0],"reference":["395",0],"reference_mask":["391",1],"vae":["364",0]}},"363":{"_meta":{"title":"UNETLoader"},"class_type":"UNETLoader","inputs":{"unet_name":"flux-2-klein-base-9b_int8_convrot.safetensors","weight_dtype":"default"}},"364":{"_meta":{"title":"VAELoader"},"class_type":"VAELoader","inputs":{"vae_name":"ultratex_flux2_vae_fp32.safetensors"}},"365":{"_meta":{"title":"KSampler"},"class_type":"KSampler","inputs":{"cfg":1,"denoise":1,"latent_image":["360",0],"model":["369",0],"negative":["361",0],"positive":["361",0],"sampler_name":"euler","scheduler":"simple","seed":1,"steps":4}},"367":{"_meta":{"title":"LoraLoaderModelOnly"},"class_type":"LoraLoaderModelOnly","inputs":{"lora_name":"flux-2-klein-9b_distill_lora_avg_rank_345_bf16.safetensors","model":["368",0],"strength_model":0.5}},"368":{"_meta":{"title":"BlockSparseAttention"},"class_type":"BlockSparseAttention","inputs":{"dense_blocks":"","end_percent":1,"extra_tokens":256,"min_tokens":12288,"model":["363",0],"selection":"sla","selection.keep_percent":20,"sink_conditioning":"exact_kv_and_rows","start_percent":0,"verbose":false}},"369":{"_meta":{"title":"LoraLoaderModelOnly"},"class_type":"LoraLoaderModelOnly","inputs":{"lora_name":"ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors","model":["367",0],"strength_model":1}},"370":{"_meta":{"title":"VAEDecode"},"class_type":"VAEDecode","inputs":{"samples":["365",0],"vae":["364",0]}},"373":{"_meta":{"title":"ConditioningLoader"},"class_type":"ConditioningLoader","inputs":{"conditioning_name":"flux-2-klein-9b_empty_prompt.safetensors"}},"374":{"_meta":{"title":"BakeTextureFromViews"},"class_type":"BakeTextureFromViews","inputs":{"blend_exponent":4,"camera_info":["355",0],"fill_unseen":true,"images":["370",0],"mesh":["356",0],"resolution":["384:93",0]}},"376":{"_meta":{"title":"Save Albedo"},"class_type":"SaveImageAdvanced","inputs":{"filename_prefix":"3d/ultratex_texture_3d_model_albedo","format":"png","format.bit_depth":"8-bit","format.channels":"auto","format.input_color_space":"sRGB","images":["374",0]}},"379":{"_meta":{"title":"ApplyTextureToMesh"},"class_type":"ApplyTextureToMesh","inputs":{"base_color":["376",0],"mesh":["356",0]}},"380":{"_meta":{"title":"SaveGLB"},"class_type":"SaveGLB","inputs":{"filename_prefix":"3d/finalglb","image":"","mesh":["379",0]}},"382":{"_meta":{"title":"MeshToFile3D"},"class_type":"MeshToFile3D","inputs":{"mesh":["356",0]}},"384:90":{"_meta":{"title":"Rendered Mesh Resolution"},"class_type":"PrimitiveInt","inputs":{"value":1024}},"384:93":{"_meta":{"title":"Texture Resolution"},"class_type":"PrimitiveInt","inputs":{"value":4096}},"389":{"_meta":{"title":"RemeshMesh"},"class_type":"RemeshMesh","inputs":{"band":1,"drop_small_components":0.01,"fix_poles":false,"mesh":["341",0],"precluster_max_verts":20000000,"project_back":0,"resolution":1024,"sign_mode":"solid","sign_mode.fill":20,"sign_mode.qef":false,"smooth_iters":0}},"390":{"_meta":{"title":"DecimateMesh"},"class_type":"DecimateMesh","inputs":{"mesh":["389",0],"placement_mode":"midpoint","target_face_count":700000}},"391":{"_meta":{"title":"CropImageToMaskNative"},"class_type":"CropImageToMaskNative","inputs":{"aspect_ratio":1,"background":"#000000","grow_mask":0,"images":["122",0],"masks":["303",0],"pad_factor":1.1}},"392":{"_meta":{"title":"MoGeRender"},"class_type":"MoGeRender","inputs":{"moge_geometry":["56",0],"output":"normal_opengl"}},"393":{"_meta":{"title":"PreviewImage"},"class_type":"PreviewImage","inputs":{"images":["392",0]}},"395":{"_meta":{"title":"Reference at render size"},"class_type":"ImageScale","inputs":{"crop":"disabled","height":["384:90",0],"image":["391",0],"upscale_method":"lanczos","width":["384:90",0]}},"399":{"_meta":{"title":"Preview3DAdvanced"},"class_type":"Preview3DAdvanced","inputs":{"height":1024,"model_3d":["351",0],"viewport_state":"","width":1024}},"4":{"_meta":{"title":"VoxelToMesh"},"class_type":"VoxelToMesh","inputs":{"algorithm":"basic","threshold":0.6,"voxel":["119",0]}},"400":{"_meta":{"title":"Preview3DAdvanced"},"class_type":"Preview3DAdvanced","inputs":{"height":1024,"model_3d":["348",0],"viewport_state":"","width":1024}},"401":{"_meta":{"title":"Preview3DAdvanced"},"class_type":"Preview3DAdvanced","inputs":{"height":1024,"model_3d":["382",0],"viewport_state":"","width":1024}},"55":{"_meta":{"title":"LoadMoGeModel"},"class_type":"LoadMoGeModel","inputs":{"model_name":"moge_2_vitl_normal_fp16.safetensors"}},"56":{"_meta":{"title":"MoGeInference"},"class_type":"MoGeInference","inputs":{"apply_mask":true,"batch_size":4,"force_projection":true,"fov_x_degrees":0,"image":["302",0],"moge_model":["55",0],"refine_steps":3,"resolution_level":9}},"87":{"_meta":{"title":"EmptyTrellis2LatentStructure"},"class_type":"EmptyTrellis2LatentStructure","inputs":{"batch_size":1}},"91":{"_meta":{"title":"Trellis2ShapeStage"},"class_type":"Trellis2ShapeStage","inputs":{"negative":["298",1],"positive":["298",0],"voxel":["119",0]}}}''')
+
+
+def k6_graph(name: str, jid: str) -> dict:
+    """Граф задания: K6_PROMPT + вход (файл вырезки, маска = её альфа в ветку «маска предмета» выключателя 248) + имена выдачи задания. Больше ничего не меняется."""
+    api = json.loads(json.dumps(K6_PROMPT))
+    api[K6_VHOD]['inputs']['image'] = name
+    api[K6_MASKA] = {'class_type': 'InvertMask', 'inputs': {'mask': [K6_VHOD, 1]}, '_meta': {'title': 'к6: маска предмета = альфа нашей вырезки'}}
+    sw = api[K6_SWITCH]['inputs']
+    sw['on_true' if sw.get('switch') else 'on_false'] = [K6_MASKA, 0]      # выбранная графом ветка (в графе — «маска RemoveBackground») получает нашу альфу
+    api[K6_SAVE]['inputs']['filename_prefix'] = f'3d/k6_{jid}'
+    api[K6_ALBEDO]['inputs']['filename_prefix'] = f'3d/k6_{jid}_albedo'
+    return api
+
+
+def k6_itog(hist: dict, base: str) -> str:
+    """Итоговый GLB задания — ровно выход узла SaveGLB (380) в истории этого prompt, не поиск по папке (старый файл или чужое задание не подхватятся). → путь; нет — RuntimeError."""
+    got = (((hist.get('outputs') or {}).get(K6_SAVE) or {}).get('3d') or [])
+    if not got:
+        raise RuntimeError(f'ComfyUI: узел {K6_SAVE} (SaveGLB) не отдал модель — пустая сетка или узел не исполнился')
+    it = got[-1]
+    path = os.path.join(base, it.get('type') or 'output', it.get('subfolder') or '', it['filename'])
+    if not os.path.isfile(path) or os.path.getsize(path) < 1024:
+        raise RuntimeError(f'ComfyUI: файл узла {K6_SAVE} {it.get("subfolder")}/{it.get("filename")} не найден или пуст')
+    return path
+
+
+def k6_zapasnoe_vnimanie(api: dict, errs: list) -> str | None:
+    """Только когда Direct3D 1024 (KSampler 340) падает «must be contiguous» на int8-внимании (так к2 падал 3 из 3, 13.12): модель 338 → ModelAttentionBackend «pytorch attention».
+    Один раз, остальное как в графе; выключатель PIXTEX_K6_ZAPAS=0. Меняет исполняемый граф — в результат идёт пометка `vnimanie` (решение — директору, совет Astra 21.12)."""
+    if os.environ.get('PIXTEX_K6_ZAPAS', '1') != '1' or K6_ATT in api:
+        return None
+    if not any(str(e.get('node_id')) == K6_D3D_KS and D3D_CONTIG in str(e.get('exception_message')) for e in errs):
+        return None
+    vram = nvidia_smi().get('memory_total_mib')
+    if (vram or 0) < D3D_ZAPAS_MIN_MIB:
+        raise RuntimeError(f'ComfyUI: узел {K6_D3D_KS} «{D3D_CONTIG}»; запасной путь требует 32 ГБ видеопамяти, на карте {vram or "неизвестно сколько"} МиБ — не запускаем')
+    api[K6_ATT] = {'class_type': 'ModelAttentionBackend', 'inputs': {'model': [K6_D3D_UNET, 0], 'attention': 'pytorch attention'}}
+    api[K6_D3D_KS]['inputs']['model'] = [K6_ATT, 0]
+    return f'причина: Direct3D 1024 (узел {K6_D3D_KS}) «{D3D_CONTIG}» на int8-внимании; узлу дано torch sdpa'
+
+
+class ComfyK6Backend(ComfyD3DBackend):
+    """`pixal3d-tex` с PIXTEX_SHAPE_FROM=k6 — конвейер 6: граф владельца целиком (`k6_graph`). ComfyUI v0.48.0 и веса Pixal3D/Direct3D/MoGe — из образа (Dockerfile.k6 поверх
+    образа к2); пакет узлов автора — из образа (K6_NODES_SRC) или, при PIXTEX_K6_FETCH=1, на прогреве по коммиту; веса UltraTex качаются ТОЛЬКО при PIXTEX_K6_FETCH=1
+    отдельным процессом (в сеть идёт он, сам воркер и ComfyUI — офлайн по ревизиям K6_REVS). Форма задания (куб драйвера) не используется."""
+    fetch_s = 0.0
+
+    def _uzly(self) -> None:
+        """Пакет узлов ComfyUI-3DPrintNodes в custom_nodes базы ComfyUI: из образа (файл REF = K6_NODES_REF) или докачка по коммиту (PIXTEX_K6_FETCH=1)."""
+        dst = os.path.join(self.base, 'custom_nodes', 'ComfyUI-3DPrintNodes')
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        mark = os.path.join(os.path.dirname(K6_NODES_SRC), 'REF')
+        src = K6_NODES_SRC if os.path.isfile(mark) and open(mark, encoding='utf-8').read().strip() == K6_NODES_REF else None
+        if src is None:
+            if os.environ.get('PIXTEX_K6_FETCH') != '1':
+                raise RuntimeError(f'нужен образ k6: в {K6_NODES_SRC} нет ComfyUI-3DPrintNodes {K6_NODES_REF[:12]}; докачка — только по PIXTEX_K6_FETCH=1')
+            src = os.path.join(os.path.dirname(self.base), 'k6-nodes')
+            os.makedirs(src, exist_ok=True)
+            tgz = src + '.tar.gz'
+            self._povtor('узлы ComfyUI-3DPrintNodes', lambda: self._sh(
+                ['curl', '-fsSL', '--retry', '8', '--retry-delay', '5', '--retry-all-errors', '--connect-timeout', '30', '-o', tgz,
+                 f'https://github.com/bentay85/ComfyUI-3DPrintNodes/archive/{K6_NODES_REF}.tar.gz'], 'узлы ComfyUI-3DPrintNodes'))
+            self._sh(['tar', 'xzf', tgz, '--strip-components=1', '-C', src], 'распаковка узлов')
+            self._povtor('pip pymeshfix', lambda: self._sh([sys.executable, '-m', 'pip', 'install', '-q', '--retries', '10', K6_PYMESHFIX], 'pip pymeshfix'))
+        if not os.path.lexists(dst):
+            os.symlink(src, dst)
+
+    def _install(self) -> None:
+        super()._install()
+        for sub in ('loras', 'embeddings'):                                  # ComfyBackend.load() их не создаёт, а веса UltraTex лежат там
+            os.makedirs(os.path.join(self.base, 'models', sub), exist_ok=True)
+        self._uzly()
+
+    def _models(self, quant: str) -> list:
+        return super()._models(quant) + [(K6_UT_REPO, f, K6_UT_REV) for f in K6_UT_FILES]
+
+    def _fetch_ultratex(self) -> None:
+        """Веса UltraTex на машину (PIXTEX_K6_FETCH=1): отдельный процесс с HF_HUB_OFFLINE=0 — huggingface_hub читает этот флаг при импорте, сам воркер остаётся офлайн.
+        Ревизия закреплена; уже лежащие в кэше файлы не качаются заново."""
+        if os.environ.get('PIXTEX_K6_FETCH') != '1':
+            return
+        t = time.time()
+        code = ('import sys\nfrom huggingface_hub import hf_hub_download as d\n'
+                'for f in sys.argv[3:]:\n    print(d(sys.argv[1], f, revision=sys.argv[2]), flush=True)\n')
+        env = {**os.environ, 'HF_HUB_OFFLINE': '0'}
+        self._povtor('веса UltraTex', lambda: self._sh([sys.executable, '-c', code, K6_UT_REPO, K6_UT_REV, *K6_UT_FILES], 'веса UltraTex', env=env))
+        self.fetch_s = round(time.time() - t, 1)
+
+    def load(self) -> dict:
+        STATE['phase'] = 'k6_fetch'
+        self._fetch_ultratex()
+        out = super().load()
+        out['k6_fetch_s'] = self.fetch_s
+        STATE['config'] = {**(STATE.get('config') or {}), 'k6_nodes_ref': K6_NODES_REF, 'k6_ui_sha': K6_UI_SHA, 'k6_fetch': os.environ.get('PIXTEX_K6_FETCH') == '1'}
+        return out
+
+    def _ispolnit(self, api: dict) -> tuple[dict, str | None]:
+        """Граф в ComfyUI и ожидание итога (до 40 мин; потолок задания держит драйвер). Отказ «must be contiguous» на Direct3D — один повтор с запасным вниманием. → (история, причина запаса)."""
+        import urllib.error
+        import urllib.request
+        zapas = None
+        while True:
+            rq = urllib.request.Request(f'http://127.0.0.1:{self.port}/prompt', data=json.dumps({'prompt': api}).encode(), headers={'Content-Type': 'application/json'})
+            try:
+                r = json.loads(urllib.request.urlopen(rq, timeout=60).read())
+            except urllib.error.HTTPError as he:
+                raise RuntimeError(f'граф к6 не принят (HTTP {he.code}): ' + he.read().decode('utf-8', 'replace')[:600])
+            if r.get('node_errors'):
+                raise RuntimeError('граф к6 не принят: ' + json.dumps(r['node_errors'], ensure_ascii=False)[:500])
+            pid, hist = r['prompt_id'], None
+            for _ in range(2400):
+                if self.proc.poll() is not None:
+                    raise RuntimeError('ComfyUI упал во время задания: ' + open(self.log.name, errors='replace').read()[-800:])
+                h = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{self.port}/history/{pid}', timeout=30).read())
+                if pid in h and (h[pid].get('status') or {}).get('completed') is not None:
+                    hist = h[pid]
+                    break
+                time.sleep(1)
+            if hist is None:
+                raise RuntimeError('ComfyUI: задание к6 не завершилось за 40 мин')
+            st = hist.get('status') or {}
+            if st.get('status_str') == 'success':
+                return hist, zapas
+            errs = [m[1] for m in st.get('messages', []) if m and m[0] == 'execution_error']
+            prichina = None if zapas else k6_zapasnoe_vnimanie(api, errs)
+            if not prichina:
+                raise RuntimeError('ComfyUI: ' + (f'и с запасным вниманием ({zapas}): ' if zapas else '') + json.dumps(errs, ensure_ascii=False, default=str)[:700])
+            zapas = prichina
+            print(f'[внимание] к6: запасное sdpa, тот же товар повторно: {zapas}', flush=True)
+
+    def generate(self, image, params: dict, path: str) -> dict:
+        import hashlib
+        import shutil
+        jid = str(params.get('job_id') or int(time.time()))
+        rgba = image.convert('RGBA')
+        alfa = rgba.getchannel('A').getextrema()
+        if alfa[1] == 0 or alfa[0] == 255:
+            raise RuntimeError(f'к6: во входе нет вырезки (альфа {alfa}) — граф берёт маску предмета из альфы')
+        name = f'k6_{jid}.png'
+        rgba.save(os.path.join(self.base, 'input', name))                   # исходный размер с альфой: обрезку под маску делает граф (узел 391)
+        api = k6_graph(name, jid)
+        t = time.time()
+        stop, box = threading.Event(), {}
+        th = threading.Thread(target=self._vram_watch, args=(stop, box), daemon=True)
+        th.start()
+        try:
+            hist, zapas = self._ispolnit(api)
+        finally:
+            stop.set()
+            th.join(timeout=3)
+        shutil.copyfile(k6_itog(hist, self.base), path)
+        res = {'mode': 'k6', 'graph_sha': hashlib.sha256(json.dumps(api, sort_keys=True).encode()).hexdigest(), 'ui_sha': K6_UI_SHA, 'nodes_ref': K6_NODES_REF,
+               'variant_files': [], 'stage_s': {'comfy_total': round(time.time() - t, 1)}, 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2),
+               'config': dict(STATE.get('config') or {})}
+        if zapas:
+            res['vnimanie'] = zapas
+        return res
+
+
 def backend():
     if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy':
         return ComfyBackend()
@@ -3836,6 +4011,8 @@ def backend():
         return ComfyVBBackend()
     if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d':
         return ComfyD3DBackend()
+    if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == K6_ENV:      # конвейер 6 (Z99): граф владельца 3DPrintNodes целиком
+        return ComfyK6Backend()
     if os.environ.get('MODEL') == 'pixal3d' and os.environ.get('PIXAL3D_MV') == '1':      # путь «несколько фото»: драйвер `mv_driver.py` кладёт PIXAL3D_MV=1 в окружение группы; драйвер и список аргументов — как у `pixal3d`
         return Pixal3DMVBackend()
     return {'trellis2': Trellis2Backend, 'pixal3d': Pixal3DBackend, 'pixal3d-mv': Pixal3DMVBackend, 'pixal3d-tex': PixalTexBackend, 'mvadapter-i2tex': MVAdapterTexBackend, 'mvpainter': MVPainterBackend, 'supratex': SupraTexBackend, 'localmesh': LocalMeshBackend, 'hunyuan21': Hunyuan21Backend, 'wangp': WanGPBackend, 'fake': FakeBackend}[os.environ.get('MODEL', 'trellis2')]()

@@ -1154,7 +1154,7 @@ def test_cvet_besplatnyj():
 
 # ----- смена размеров не оплачивает генерацию заново (совет 22, 13.12) -----
 
-@pytest.mark.parametrize('fajl', ['shagi.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json', 'shagi-k4-bez-chastej.json', 'shagi-k5.json'])
+@pytest.mark.parametrize('fajl', ['shagi.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json', 'shagi-k4-bez-chastej.json', 'shagi-k5.json', 'shagi-k6.json'])
 def test_smena_razmerov_menyaet_vhod_put_i_forma_no_ne_gen(tmp_path, fajl):
     import importlib
     cfg = json.load(open(os.path.join(os.path.dirname(R.__file__), fajl), encoding='utf-8'))
