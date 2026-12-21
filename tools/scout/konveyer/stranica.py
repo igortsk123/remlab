@@ -58,6 +58,7 @@ ISHODY_MASHINY = {  # исходы платной машины (`salad/kit_drive
     'no_start': 'сервер не запустился',
     'no_health': 'сервер не запустился',
     'warm_failed': 'сервер не запустился',
+    'chernyj_spisok': 'сервер не запустился',      # Salad снова и снова выдаёт машину из чёрного списка (rules/salad-mashiny.json)
     'not_ready': 'сервер не запустился',
     'obraz_ne_zagruzilsya': 'сервер не успел',     # площадка Clore (`clore/clore_driver.py`)
     'mashina_mertva': 'сервер перестал отвечать',

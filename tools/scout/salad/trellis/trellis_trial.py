@@ -1210,7 +1210,7 @@ def zagruzka_obraza_idet(MG, name: str, st, pull: dict, now: float, t_wait: floa
 
 
 def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None,
-        image_check=None, driver_gate=None, oom_gate=None, keeper_spawn=None) -> int:
+        image_check=None, driver_gate=None, oom_gate=None, keeper_spawn=None, chernyj_gate=None) -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
     BR = KD.NetSafeBR(BR, say, sleep, clock)           # опрос группы/нод переживает сбой связи (T-20261212-17 п.1): повтор 10/30/60/120 с, 5 мин без связи → net_lost, гашение до подтверждения
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
@@ -1595,6 +1595,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             ladder = KD.TierLadder(a.tier, price, t_start, KD.tier_climb_check(MG, card, prof, name, lambda tier: f'trial-{a.model}-{KD.tier_suffix(base, tier)}', [a.cap]), say, name=name)
         bad_drivers = KD.resource_profile(WORK_TYPES[a.model]).get(BAD_DRIVERS_KEY) if BAD_DRIVERS_KEY else None
         gate = (driver_gate or KD.DriverGate)(name, bad_drivers) if bad_drivers else None       # ворота драйвера ноды: негодную пересаживаем до заданий
+        chern = (chernyj_gate or KD.ChernyjGate)(name, say_fn=say)      # чёрный список машин Salad (rules/salad-mashiny.json): такую пересаживаем при каждом опросе, в любом состоянии
         held_t = t_start                                  # пока машины нет и ждёт лестница, «за час не вышла в running» не считаем
         seen_ins = False                                  # был ли хоть один экземпляр (машина нашлась) — для --node-wait-min
         ready_at, fail_streak = None, 0
@@ -1625,6 +1626,20 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                 ins = gate.fresh(t, ins)
             if bad_node is not None:
                 ins = bad_node.fresh(t, ins)
+            n_chern = chern.culls
+            ins = chern.step(t, ins)
+            if chern.culls > n_chern:
+                summary['chernyj_culls'] = chern.culls
+                if run_since is not None and not any(i.get('state') == 'running' for i in ins):      # пересаженная успела выйти в running — её время в банк, ждём новую машину
+                    banked_s += t - run_since
+                    run_since = ready_at = gw = None
+                    ever_ok, last_gb, last_gb_t, held_t = False, None, None, t
+                    if gate is not None:
+                        gate.reset()
+            if chern.give_up:
+                say(f'!! {chern.give_up} — гашу')
+                summary['stopped_by'] = 'chernyj_spisok'
+                break
             if any(i.get('state') == 'running' for i in ins) and run_since is None:
                 run_since = t
                 summary['to_first_running_s'] = round(t - t_start, 1)

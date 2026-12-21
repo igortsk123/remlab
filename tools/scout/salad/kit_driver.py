@@ -1876,6 +1876,69 @@ class BadNodeGate(DriverGate):
         return False
 
 
+# ---------------------------------------------------------------- чёрный список машин Salad (директор 21.12, ❓8; как у Clore — clore/clore_api.chernyj_spisok)
+SALAD_MASHINY = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'salad-mashiny.json')
+CHERNYJ_MAX_CULLS = 3
+
+
+def salad_chernyj(path: str | None = None) -> tuple[dict, int]:
+    """(чёрный список {machine_id: «когда — почему»}, предел пересадок на прогон) из `rules/salad-mashiny.json` (`chernyj_spisok`, `chernyj_peresadok_max`).
+    Номеров машин в коде нет; ключи с `_` — комментарии. Нет файла или раздела — пустой список (ворота ничего не делают)."""
+    try:
+        d = json.load(open(path or SALAD_MASHINY, encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}, CHERNYJ_MAX_CULLS
+    spisok = {}
+    for m, v in (d.get('chernyj_spisok') or {}).items():
+        if m.startswith('_'):
+            continue
+        v = v if isinstance(v, dict) else {'pochemu': str(v)}
+        spisok[m.strip().lower()] = ' — '.join(str(x) for x in (v.get('kogda'), v.get('pochemu')) if x)
+    return spisok, max(0, int(d.get('chernyj_peresadok_max', CHERNYJ_MAX_CULLS)))
+
+
+class ChernyjGate(DriverGate):
+    """Экземпляр Salad выдан на машину из чёрного списка — пересаживаем (`node_health.reallocate`) в ЛЮБОМ состоянии: такие машины срываются на старте,
+    до running (21.12: одна машина — «Instance Start Failure: Other» в трёх группах к6 подряд). Предел пересадок на прогон (`chernyj_peresadok_max`), бюджет —
+    общий (`take_cull_slot`); предел исчерпан, а Salad снова даёт ту же машину — `give_up` (драйвер гасит: до running денег нет).
+    `step(t, ins)` → экземпляры без пересаженных машин. `take_slot()` и `realloc(group, iid, why)` — как у ворот драйвера, подменяются в тестах."""
+
+    def __init__(self, group: str, spisok: dict | None = None, max_culls: int | None = None, path: str | None = None, **kw):
+        if spisok is None or max_culls is None:                  # не задано явно (тесты) — из файла правил
+            sp, mx = salad_chernyj(path)
+            spisok, max_culls = sp if spisok is None else spisok, mx if max_culls is None else max_culls
+        super().__init__(group, [], max_culls=max_culls, **kw)
+        self.spisok = {k.strip().lower(): v for k, v in spisok.items()}
+        self.noted: set = set()
+
+    def step(self, t: float, ins: list) -> list:
+        out = []
+        for i in self.fresh(t, ins):
+            m = str(i.get('machine_id') or '').strip().lower()
+            if not m or m not in self.spisok or not i.get('id'):
+                out.append(i)
+                continue
+            gde = f'машина {m}, экземпляр {i["id"]}, состояние {i.get("state") or "?"}'
+            if self.culls >= self.max_culls:
+                self.give_up = f'Salad снова выдал машину из чёрного списка ({gde}); пересадок уже {self.culls} из {self.max_culls}'
+                out.append(i)
+                continue
+            self._nh()
+            if not self.take_slot():
+                if m not in self.noted:
+                    self.noted.add(m)
+                    self.say(f'машина в чёрном списке ({gde}), но общий бюджет пересадок на час исчерпан — жду')
+                out.append(i)
+                continue
+            self.say(f'машина в чёрном списке — пересадка: {gde}; запись: {self.spisok[m]} (№{self.culls + 1} из {self.max_culls})')
+            if self.realloc(self.group, i['id'], 'машина в чёрном списке'):
+                self.culls += 1
+                self._culled[i.get('machine_id')] = t
+            else:
+                out.append(i)
+        return out
+
+
 # ---------------------------------------------------------------- сторож медленного ДИСКА ноды (T-186/1: t178c качал веса 0,95 ГБ/мин при норме 7,5, а run_probe не звал weights_slow)
 _DGR = salad_rules('disk_guard')                        # числа — `rules/salad-groups.json` → disk_guard; нижняя скорость профиля `expect.weights_gb_min_min` перекрывает
 DISK_WINDOW_S = float(_DGR.get('window_s', 300.0))

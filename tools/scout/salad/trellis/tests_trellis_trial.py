@@ -327,6 +327,67 @@ rc, br, summ, log, moved = drv_run(['621.47'])
 ok('годный драйвер — пересадок нет', rc == 0 and moved == [] and summ['nodes'][0]['driver'] == '621.47')
 _g = T.KD.DriverGate('g', ['621.14'], take_slot=lambda: 0, realloc=lambda *a: True, say_fn=lambda *a: None)
 ok('бюджет пересадок исчерпан → стоп, не шлём на негодную', _g.check(0, [{'id': 'i1', 'state': 'running'}], {'gpu': {'driver': '621.14'}}) == 'stop' and not _g.passed)
+print('[chern] чёрный список машин Salad (rules/salad-mashiny.json, директор 21.12 ❓8): машину из списка пересаживаем в любом состоянии, с пределом')
+_sp, _mx = T.KD.salad_chernyj()
+ok('в файле правил — cf135367… с датой 21.12.2026 и причиной; предел пересадок ≥ 1',
+   '21.12.2026' in _sp.get('cf135367-d641-245a-890d-240eb317f11b', '') and 'Start Failure' in _sp['cf135367-d641-245a-890d-240eb317f11b'] and _mx >= 1, f'{_sp} {_mx}')
+ok('номера машины в коде драйвера нет — только в файле правил',
+   'cf135367' not in open(T.KD.__file__, encoding='utf-8').read() and 'cf135367' not in open(T.__file__, encoding='utf-8').read())
+
+
+def chern_gate(moved, said=None, slot=1, **kw):
+    def realloc(group, iid, why):
+        moved.append((iid, why))
+        return True
+    return T.KD.ChernyjGate('g', spisok={'mbad': '21.12.2026 — проба'}, take_slot=lambda: slot, realloc=realloc,
+                            say_fn=(said.append if said is not None else (lambda *a: None)), **({'max_culls': 3} | kw))
+
+
+_moved, _said = [], []
+_g = chern_gate(_moved, _said)
+_left = _g.step(0, [{'id': 'i1', 'machine_id': 'MBAD', 'state': 'creating'}, {'id': 'i2', 'machine_id': 'mgood', 'state': 'downloading'}])
+ok('машина из списка (ещё до running) → пересадка; другая — нет и остаётся в списке экземпляров',
+   _moved == [('i1', 'машина в чёрном списке')] and [i['id'] for i in _left] == ['i2'] and _g.culls == 1 and not _g.give_up, f'{_moved} {_left}')
+ok('строка в лог «машина в чёрном списке — пересадка»', any('машина в чёрном списке — пересадка' in s for s in _said), str(_said))
+_moved = []
+_g = chern_gate(_moved, max_culls=2)
+for _k in range(4):
+    _g.step(_k * 200.0, [{'id': f'i{_k}', 'machine_id': 'mbad', 'state': 'creating'}])
+ok('предел соблюдён: 2 пересадки из 4 выдач, дальше — give_up (гасить)', len(_moved) == 2 and _g.culls == 2 and 'чёрного списка' in _g.give_up, f'{_moved} {_g.give_up}')
+_moved = []
+_g = chern_gate(_moved, slot=0)
+_left = _g.step(0, [{'id': 'i1', 'machine_id': 'mbad', 'state': 'creating'}])
+ok('общий бюджет пересадок исчерпан → не пересаживаем, ждём (не гасим)', _moved == [] and len(_left) == 1 and not _g.give_up)
+
+
+class ChernBR(FakeBR):
+    """Salad выдаёт машину mbad (срывается на старте), после пересадки — m2 running; `vsegda` — Salad всё время даёт mbad."""
+    def __init__(self, vsegda=False):
+        super().__init__()
+        self.moved, self.vsegda = [], vsegda
+
+    def instances(self, name):
+        self.n += 1
+        if self.vsegda or not self.moved:
+            return 200, [{'id': f'i{len(self.moved) + 1}', 'machine_id': 'mbad', 'state': 'creating'}]
+        return 200, [{'id': 'i9', 'machine_id': 'm2', 'state': 'running'}]
+
+
+def chern_run(vsegda=False):
+    br = ChernBR(vsegda)
+    gate = lambda group, say_fn=None: T.KD.ChernyjGate(group, spisok={'mbad': 'проба'}, max_culls=2, take_slot=lambda: 1,
+                                                       realloc=lambda g, iid, why: br.moved.append(iid) or True, say_fn=say_fn or (lambda *a: None))
+    d = tempfile.mkdtemp(prefix='tt-chern-')
+    make_inputs(d)
+    return go(d, br=br, run_kw={'chernyj_gate': gate})
+
+
+rc, mg, br, summ = chern_run()
+ok('драйвер: машина из чёрного списка пересажена, задания — на новой; в сводке chernyj_culls',
+   rc == 0 and br.moved == ['i1'] and summ.get('chernyj_culls') == 1 and summ['stopped_by'] != 'chernyj_spisok' and br.stops, f'{rc} {br.moved} {summ and summ.get("stopped_by")}')
+rc, mg, br, summ = chern_run(vsegda=True)
+ok('драйвер: Salad снова и снова даёт машину из списка → 2 пересадки, стоп chernyj_spisok, группа погашена',
+   summ['stopped_by'] == 'chernyj_spisok' and len(br.moved) == 2 and br.stops, f'{summ.get("stopped_by")} {br.moved} {br.stops}')
 
 print('[oom-нода] нехватка памяти на свободной карте → пересадка и один повтор задания (совет 326)')
 _E = 'OutOfMemoryError: CUDA out of memory. Tried to allocate 24.00 MiB. GPU 0 has a total capacity of 31.82 GiB of which 26.47 GiB is free.'
