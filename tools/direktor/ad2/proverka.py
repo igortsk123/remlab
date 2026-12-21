@@ -9,7 +9,7 @@
 `mozhno(c, provajder, cel, summa, valyuta, …)` → dict(ok, prichiny, istochnik, srok, limit_operacii, limit_obshchij, mashin, potracheno, zarezervirovano,
 kontrol). Ставит стоп (ok=False, причины списком), если ХОТЬ ЧТО-ТО неясно:
   • слова владельца: нет разрешения / отмена / срок / сумма не указана или отрицательная / сверх потолка (операции и общего) / неясное (`proverit`);
-  • финансовое слово владельца, которое никто не разобрал (`finansovye_slova`) — по тому провайдеру, а если он не определён — по всем;
+  • финансовое слово владельца, которое никто не разобрал (`neposmotrennye`) — платное стоит по ВСЕМ провайдерам, пока очередь не пуста (аудит-6 мелочь);
   • потраченное + зарезервированное + запрос больше общего потолка; расход неизвестен (резерв без верхней границы);
   • активных машин по цели уже столько, сколько разрешено;
   • перед запуском нужен остаток провайдера (не старше суток) и он меньше запроса;
@@ -22,6 +22,7 @@ import os
 import re
 import sys
 from datetime import timedelta
+from decimal import ROUND_CEILING, Decimal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
@@ -53,9 +54,15 @@ def otpechatok_slova(c, ref, stroki=None, msg=None):
     except (ValueError, IndexError):
         ev = None
     if ev:
-        return imp.otpechatok(ev)
-    r = c.execute('SELECT digest FROM inbox WHERE id=?', (msg,)).fetchone() if msg else None
-    return 'd' + r[0][:16] if r and r[0] else ''
+        osn = imp.otpechatok(ev)
+    else:
+        r = c.execute('SELECT digest FROM inbox WHERE id=?', (msg,)).fetchone() if msg else None
+        osn = 'd' + r[0][:16] if r and r[0] else ''
+    if not osn or not msg:
+        return osn
+    # аудит-6 п.2: ПОЗДНЯЯ расшифровка голоса — новая редакция слова: её содержание входит в отпечаток; прежняя пометка («не деньги», решение по слову) на неё не переносится
+    frag = sorted({d for (d,) in c.execute("SELECT digest FROM attachments WHERE msg=? AND kind='transcript_fragment'", (msg,))})
+    return osn + ('+' + s.sha(json.dumps(frag))[:12] if frag else '')
 
 
 def _provajder_slova(tekst):
@@ -82,16 +89,14 @@ def pohozhe_na_dengi(txt, fragmenty_slova=()):
 
 
 def zhivye_razresheniya(c, na=None):
-    """{(бот, чат): (время слова, rowid слова)} самого свежего ДЕЙСТВУЮЩЕГО разрешения владельца в этом чате (аудит-5 п.2): не переписанного, не просроченного, не отменённого,
-    не мёртвого после архива (`vladelec.sostoyanie`: список `razresheno`)."""
-    out = {}
+    """[(время слова, rowid слова)] КАЖДОГО действующего разрешения владельца — из ЛЮБОГО бота и чата (аудит-6 п.1: один поток владельца): не переписанного, не просроченного,
+    не отменённого, не мёртвого после архива (список razresheno из vladelec.sostoyanie)."""
+    out = []
     for p in v.sostoyanie(c, na).values():
         for e in p['razresheno']:
             if e['bot'] in ('provajder', 'direktor') or e['perepisano']:
                 continue
-            k = (e['bot'], e['chat'])
-            if k not in out or (e['t'], e['rowid']) > out[k]:
-                out[k] = (e['t'], e['rowid'])
+            out.append((e['t'], e['rowid']))
     return out
 
 
@@ -101,28 +106,31 @@ def neposmotrennye(c):
     `ad2.vladelec.reshenie`). Пока в очереди есть хоть одно слово — платное стоит по ВСЕМ провайдерам. Слова угадывать НЕ пытаемся: регулярка денежных слов (`vladelec.DENGI`) только
     ставит `podskazka` и сортирует очередь (подсказанные первыми), никогда не добавляет и не снимает слово. Граница очереди — МОМЕНТ ПОСТУПЛЕНИЯ в базу (порядок записи
     `inbox.rowid`): «архив до среза» (`vladelec.arkhiv_do_sreza`, одна запись на базу) выводит из очереди слова до границы, НО (а) все разрешения, записанные по словам до границы,
-    после архива не действуют (`vladelec.sobytiya`: `arkhiv_mertvo`), (б) слово до границы, стоящее ПОСЛЕ самого свежего действующего разрешения того же чата (разрешение внесено с
-    `--posle-arkhiva`), остаётся в очереди. Слово, пришедшее позже границы с любой — хоть прежней — датой, в очереди. Пометка относится к ТОЧНОЙ редакции слова — новая правка снова
+    после архива не действуют (`vladelec.sobytiya`: `arkhiv_mertvo`), (б) слово до границы, стоящее ПОСЛЕ ЛЮБОГО действующего разрешения (любой бот и чат; по поступлению ИЛИ по времени слова; разрешение внесено после границы или с
+    `--posle-arkhiva`), остаётся в очереди (аудит-6 п.1: поток владельца один). Слово, пришедшее позже границы с любой — хоть прежней — датой, в очереди. Пометка относится к ТОЧНОЙ редакции слова — новая правка снова
     в очереди. В очереди также записи `ad2.proverit` (вернулась прежняя редакция; неполный отпечаток повтора) — пока директор не разберёт `vozvrat:<ссылка>`; архив их НЕ снимает.
     Нейросеть не участвует.
     → [dict(vid 'slovo'|'vozvrat', id, bot, chat, mid, rev, received, nachalo, otpechatok, podskazka, provajder)] по порядку поступления, подсказанные слова — вперёд."""
     gr = v.granica_arkhiva(c)
     pomecheno = {}                                                    # (бот, чат, номер) → редакции с пометкой «деньги»/«не деньги»
     for e in v.sobytiya(c):
-        if e['bot'] not in ('provajder', 'direktor'):
+        if e['bot'] not in ('provajder', 'direktor') and not e['otp_ustarel']:      # аудит-6 п.2: событие по слову, у которого после записи появилась расшифровка, слово не закрывает
             pomecheno.setdefault((e['bot'], e['chat'], str(e['mid'])), set()).add(e['rev'])
-    for k, r in v.pometki_reshenij(c).items():                        # «не деньги» — только с отпечатком, равным текущему отпечатку редакции (аудит-3 К1)
+    pometki = v.pometki_reshenij(c)
+    for k, r in pometki.items():                                      # «не деньги» — только с отпечатком, равным текущему отпечатку редакции (аудит-3 К1)
         pomecheno.setdefault(k, set()).add(r)
+    protiv = v.protivorechiya_redakcij(c)                             # аудит-6 п.3: новая редакция с более ранним временем — в очередь, пока директор не пометит её «не деньги»
     stroki = stroki_zhurnalov(c)
     fragmenty = fragmenty_slov(c)
-    zhivye = zhivye_razresheniya(c) if gr else {}
+    zhivye = zhivye_razresheniya(c) if gr else []
     out = []
     for rid, i, bot, chat, mid, rev, ref, rec in c.execute("SELECT rowid,id,bot,chat,mid,rev,body_ref,received FROM inbox ORDER BY rowid"):
-        if max(pomecheno.get((bot, chat, mid), (0,))) >= rev:                      # пометка новой редакции покрывает старые, не наоборот
+        k3 = (bot, chat, str(mid))
+        if max(pomecheno.get(k3, (0,))) >= rev and not (k3 in protiv and pometki.get(k3, 0) < rev):   # пометка новой редакции покрывает старые, не наоборот
             continue
-        if gr and rid <= gr[0]:                                                    # архив: слово — история, КРОМЕ слов после самого свежего действующего разрешения этого чата
-            razr = zhivye.get((bot, chat))
-            if not razr or not (rid > razr[1] or v.vremya(rec, 'время слова') > razr[0]):
+        if gr and rid <= gr[0] and k3 not in protiv:                              # архив: слово — история, КРОМЕ слов ПОЗЖЕ любого действующего разрешения (аудит-6 п.1: любой бот и чат, по поступлению ИЛИ по времени слова)
+            tw = v.vremya(rec, 'время слова')
+            if not any(rid > rr or tw > tr for tr, rr in zhivye):
                 continue
         import import_tekushchee as imp
         ev = stroki.get((ref.split('/')[0], imp.stroka_ref(ref))) or {}
@@ -304,42 +312,95 @@ def razobrat_platnoe(zapis):
 DEKLARACIYA = re.compile(r'^[ \t>*#-]*ПЛАТНОЕ[ \t]*:[ \t]*(\S+)[ \t]*$', re.M | re.I)
 
 
-PRIZNAKI_PLATNOGO = re.compile(r'аренд|машин|долл|\$|€|£|₽|\b(?:usd|eur|gbp|rub)\b|рубл|руб(?!\w)|евро(?!\w)|оплат|плат[иь]|заплат|платн|salad|салад|clore|клор|vercel|версел|gpu|гпу', re.I)   # слова платного действия (аудит-4 К3)
+PRIZNAKI_PLATNOGO = re.compile(r'аренд|машин|долл|деньг|бюджет|бакс|\$|€|£|₽|\b(?:usd|eur|gbp|rub)\b|рубл|руб(?!\w)|евро(?!\w)|оплат|плат[иь]|заплат|платн|salad|салад|clore|клор|vercel|версел|gpu|гпу', re.I)   # слова платного действия (аудит-4 К3)
 
-# аудит-5 п.4: СУММА с валютой в тексте. Число + валюта («5 долларов», «500 руб.», «1 000 ₽», «2,5 евро», «50 центов») и валюта + число («$5», «€ 3»). Валюта без читаемой суммы
-# («пять долларов», «в долларах») — тоже стоп: сумму угадывать не пытаемся (закрыто по умолчанию).
-_VAL = {'долл': 'USD', 'доллар': 'USD', '$': 'USD', 'usd': 'USD', 'руб': 'RUB', 'рубл': 'RUB', '₽': 'RUB', 'rub': 'RUB', 'евро': 'EUR', '€': 'EUR', 'eur': 'EUR',
-        '£': 'GBP', 'gbp': 'GBP', 'фунт': 'GBP', 'цент': 'USDc'}
-_VALUTA = r'(?:долл\w*|\$|usd|рубл\w*|руб(?!\w)\.?|₽|rub|евро(?!\w)|€|eur|£|gbp|фунт\w*|цент(?:ов|а|ы)?(?!\w))'
-_CHISLO = r'(\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)'
-SUMMA_PERED = re.compile(_CHISLO + r'\s*(тыс\w*\.?|k|к)?\s*(' + _VALUTA + ')', re.I)
-SUMMA_POSLE = re.compile('(' + r'\$|€|£|₽' + r')\s*' + _CHISLO, re.I)
-VALUTA_SLOVO = re.compile(_VALUTA, re.I)
+# аудит-6 п.4: СУММА с валютой в тексте — читаем по классу записей, а не по примерам. Валюта: символ ($ € £ ₽ ¥ ₴ ₸ ₹ ₺), слово (долл., руб., евро, юань, фунт, цент, коп. …), код ISO
+# (USD, CNY … — заглавными; usd/eur/rub/gbp/cny — любым регистром), одинокое «р.» сразу после числа. Число рядом с валютой — ДО неё («5$», «5 000 ₽», «5к руб», «0,5 евро»)
+# или ПОСЛЕ символа/кода («$5», «USD 5», «$2k»); множитель «к/k/тыс/млн» читается. Число, которое прочесть однозначно нельзя («1.000» — тысяча или один?), и валюта БЕЗ числа
+# («пять долларов», «в долларах») — НЕ угадываются: это «без читаемой суммы» = стоп. Деньги считаем Decimal, без float.
+_SIMV = '$€£₽¥₴₸₹₺'
+_ISO = 'USD|EUR|GBP|RUB|CNY|JPY|CHF|UAH|KZT|BYN|AUD|CAD|PLN|CZK|SEK|NOK|DKK|TRY|INR|AED|USDT|RMB'
+_CUR_SLOVA = (r'долл\w*|бакс\w*|рубл\w*|руб(?![\w])\.?|копейк\w*|коп(?![\w])\.?|евро(?![\w])|фунт(?:а|ов|ы)?(?![\w])|юан\w*|иен(?:а|ы|у)?(?![\w])|франк(?:а|ов|и)?(?![\w])|'
+              r'гривн\w*|грн(?![\w])\.?|тенге(?![\w])|цент(?:а|ов|ы)?(?![\w])|usd|eur|rub|gbp|cny|usdt')
+_CUR = re.compile(r'(?:[' + _SIMV + r'])|(?<![\w])(?:' + _ISO + r')(?![\w])|(?<![\w])(?i:' + _CUR_SLOVA + r')|(?<![\w])(?i:р)(?:\.|(?![\w]))')
+_NUM = (r'(?<![\d.,])(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d{1,3}(?:[.,\']\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)(?![\d])')
+_MNOZH = r'(?i:тыс\w*\.?|млн\w*\.?|mln|кк|kk|к|k|m)(?![\w])'
+_NUM_PERED = re.compile('(' + _NUM + r')[ \u00a0]{0,2}(' + _MNOZH + r')?[ \u00a0]{0,2}\Z')
+_NUM_POSLE = re.compile(r'\A[ \u00a0]{0,2}(' + _NUM + r')[ \u00a0]{0,2}(' + _MNOZH + r')?')
+_KRATNOST = {'тыс': 1000, 'млн': 1_000_000, 'mln': 1_000_000, 'кк': 1_000_000, 'kk': 1_000_000, 'к': 1000, 'k': 1000, 'm': 1_000_000}
+_ISO_SLOVO = (('долл', 'USD'), ('бакс', 'USD'), ('usdt', 'USDT'), ('usd', 'USD'), ('рубл', 'RUB'), ('руб', 'RUB'), ('rub', 'RUB'), ('копейк', 'RUBc'), ('коп', 'RUBc'),
+              ('евро', 'EUR'), ('eur', 'EUR'), ('фунт', 'GBP'), ('gbp', 'GBP'), ('юан', 'CNY'), ('cny', 'CNY'), ('иен', 'JPY'), ('франк', 'CHF'), ('гривн', 'UAH'),
+              ('грн', 'UAH'), ('тенге', 'KZT'), ('цент', 'USDc'), ('р', 'RUB'))
+_ISO_SIMV = {'$': 'USD', '€': 'EUR', '£': 'GBP', '₽': 'RUB', '¥': 'CNY', '₴': 'UAH', '₸': 'KZT', '₹': 'INR', '₺': 'TRY'}
 
 
 def _valyuta_iso(slovo):
-    s_ = slovo.lower().rstrip('.')
-    for k in sorted(_VAL, key=len, reverse=True):
-        if s_.startswith(k):
-            return _VAL[k]
+    if slovo in _ISO_SIMV:
+        return _ISO_SIMV[slovo]
+    if slovo.isupper() and slovo.isascii():
+        return slovo
+    low = slovo.lower().rstrip('.')
+    for k, iso in _ISO_SLOVO:
+        if low.startswith(k):
+            return iso
     return None
 
 
+def _kratnost(mn):
+    low = mn.lower()
+    return next(_KRATNOST[k] for k in sorted(_KRATNOST, key=len, reverse=True) if low.startswith(k))
+
+
+def _chislo(tekst):
+    """Строка числа → Decimal | None (прочесть однозначно нельзя). Пробелы/неразрывные пробелы и апостроф — тысячи; «1.000,00», «1,000.00» — последний разделитель десятичный;
+    один разделитель и ровно три цифры после него («1.000», «1,000») — неоднозначно, читаем как тысячи (большее), если целая часть не «0»."""
+    t = re.sub(r"[ \u00a0\u202f']", '', tekst)
+    seps = re.findall(r'[.,]', t)
+    if not seps:
+        return Decimal(t)
+    if len(set(seps)) == 2:
+        des = t[max(t.rfind('.'), t.rfind(','))]
+        tys = '.' if des == ',' else ','
+        celoe, drob = t.rsplit(des, 1)
+        gruppy = celoe.split(tys)
+        if not all(len(g) == 3 for g in gruppy[1:]) or not (1 <= len(gruppy[0]) <= 3) or tys in drob:
+            return None
+        return Decimal(''.join(gruppy) + '.' + drob)
+    if len(seps) > 1:                                                    # «1.000.000» — только тысячи
+        gruppy = re.split(r'[.,]', t)
+        return Decimal(''.join(gruppy)) if all(len(g) == 3 for g in gruppy[1:]) and 1 <= len(gruppy[0]) <= 3 else None
+    celoe, drob = re.split(r'[.,]', t)
+    if len(drob) == 3 and celoe != '0':                                  # «1.000» / «$1,000»: тысяча или единица? — читаем БОЛЬШЕЕ (закрыто по умолчанию)
+        return Decimal(celoe + drob)
+    return Decimal(celoe + '.' + drob)
+
+
 def summy_v_tekste(tekst):
-    """Все суммы с валютой в тексте → ([(валюта ISO, сумма в минимальных единицах — центы/копейки)], число упоминаний валюты без читаемой суммы). «500 руб.» → ('RUB', 50000)."""
-    nashli, zanyato = [], []
-    for m in list(SUMMA_PERED.finditer(tekst)) + list(SUMMA_POSLE.finditer(tekst)):
-        pered = m.re is SUMMA_PERED
-        chislo, kratnost, val = (m.group(1), m.group(2), m.group(3)) if pered else (m.group(2), None, m.group(1))
-        n = float(re.sub(r'[ \u00a0\u202f]', '', chislo).replace(',', '.'))
-        n *= 1000 if kratnost else 1
-        iso = _valyuta_iso(val)
-        if iso == 'USDc':
-            nashli.append(('USD', int(round(n))))
-        else:
-            nashli.append((iso, int(round(n * 100))))
-        zanyato.append(m.span(3) if pered else m.span(1))
-    bez = sum(1 for m in VALUTA_SLOVO.finditer(tekst) if not any(a <= m.start() < b for a, b in zanyato))
+    """Все суммы с валютой в тексте → ([(валюта ISO, сумма в минимальных единицах — центы/копейки, округление вверх)], число упоминаний валюты БЕЗ однозначно читаемой суммы).
+    «500 руб.» → ('RUB', 50000); «$2k» → ('USD', 200000); «1.000» рядом с валютой и «пять долларов» → в счётчик «без суммы»."""
+    nashli, bez = [], 0
+    for m in _CUR.finditer(tekst):
+        slovo = m.group(0)
+        iso = _valyuta_iso(slovo)
+        pered = _NUM_PERED.search(tekst[max(0, m.start() - 40):m.start()])
+        posle = None if (slovo.lower().rstrip('.') not in _ISO_SIMV and not slovo.isupper() and slovo.lower() not in ('usd', 'eur', 'rub', 'gbp', 'cny', 'usdt')) \
+            else _NUM_POSLE.match(tekst[m.end():m.end() + 40])
+        if slovo.lower().rstrip('.') == 'р' and not pered:               # одинокое «р» не около числа — не деньги
+            continue
+        naideno = [x for x in (pered, posle) if x]
+        if not naideno or iso is None:
+            bez += 1
+            continue
+        for x in naideno:
+            n = _chislo(x.group(1))
+            if n is None:
+                bez += 1
+                continue
+            mn = x.group(2)
+            if mn:
+                n *= _kratnost(mn)
+            minor = n if iso.endswith('c') else n * 100
+            nashli.append((iso.rstrip('c') if iso in ('USDc', 'RUBc') else iso, int(minor.to_integral_value(rounding=ROUND_CEILING))))
     return nashli, bez
 
 

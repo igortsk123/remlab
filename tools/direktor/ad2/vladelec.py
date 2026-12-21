@@ -65,8 +65,9 @@ def seychas():
     return datetime.now(timezone.utc)
 
 
-def _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik=None, na_moment=None, posle_arkhiva=False):
-    return s.sha(s.encode(['vladelec', msg, tip, provajder, cel, zamenyaet] + ([istochnik, na_moment] if istochnik else []) + (['posle_arkhiva'] if posle_arkhiva else [])))
+def _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik=None, na_moment=None, posle_arkhiva=False, otpechatok=None):
+    return s.sha(s.encode(['vladelec', msg, tip, provajder, cel, zamenyaet] + ([istochnik, na_moment] if istochnik else []) + (['posle_arkhiva'] if posle_arkhiva else []) +
+                          (['otp', otpechatok] if otpechatok else [])))      # аудит-6 п.2: то же решение по слову с другим содержанием (расшифровка) — НОВОЕ событие, а не «то же событие иначе»
 
 
 def _direktor(c, sessiya):
@@ -83,7 +84,7 @@ def zapisat(c, msg, tip, provajder, **polya):
 
 
 def _zapisat(c, msg, tip, provajder, *, summa=None, valyuta=None, cel=None, srok=None, zamenyaet=None, na_moment=None, usloviya=None,
-             bez_predela=False, istochnik=None, posle_arkhiva=False, osnovanie, sessiya):
+             bez_predela=False, istochnik=None, posle_arkhiva=False, otpechatok=None, osnovanie, sessiya):
     """Записать событие по слову владельца `msg` (id из inbox; у `podtverzhdenie` провайдера слова нет — вместо него `istochnik`: где прочитан остаток).
     posle_arkhiva — только у разрешения по слову ДО границы архива: директор перечитал это слово и неразобранные слова после него; без флага такое разрешение после архива не живёт.
     summa — целое в минимальных единицах валюты (центы). → ключ события. Повтор с теми же полями — без изменений; те же ключевые поля с другими
@@ -133,10 +134,10 @@ def _zapisat(c, msg, tip, provajder, *, summa=None, valyuta=None, cel=None, srok
         z = c.execute("SELECT details FROM history WHERE kind=? AND subject=?", (KIND, zamenyaet)).fetchone()
         if z:                                                        # события может ещё не быть (дозапись шла в обратном порядке): тогда — на проверку
             _zamena_ok(json.loads(z[0]) | dict(klyuch=zamenyaet), dict(tip=tip, provajder=provajder, cel=cel, msg=msg), pri_zapisi=True)
-    k = _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik, na_moment, posle_arkhiva)
+    k = _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik, na_moment, posle_arkhiva, otpechatok)
     det = dict(msg=msg, tip=tip, provajder=provajder, summa=summa, valyuta=valyuta, cel=cel, srok=srok, zamenyaet=zamenyaet,
                na_moment=na_moment, osnovanie=osnovanie)
-    for kk, vv in (('usloviya', usloviya), ('bez_predela', bez_predela or None), ('istochnik', istochnik), ('posle_arkhiva', posle_arkhiva or None)):
+    for kk, vv in (('usloviya', usloviya), ('bez_predela', bez_predela or None), ('istochnik', istochnik), ('posle_arkhiva', posle_arkhiva or None), ('otpechatok', otpechatok)):
         if vv is not None:
             det[kk] = vv
     old = c.execute('SELECT details FROM history WHERE kind=? AND subject=?', (KIND, k)).fetchone()
@@ -197,17 +198,50 @@ def sobytiya(c):
         if bot is not None:
             kk = _klyuch_pokrytiya(json.loads(raw), cel_po_klyuchu, bot, chat, mid)
             po_slovu[kk] = max(po_slovu.get(kk, 0), rev)
+    vremena = _vremena_redakcij(c)
+    protiv = protivorechiya_redakcij(c)
+    stroki_j = None
     for seq, k, raw, bot, chat, mid, rev, rec, rid in stroki:
         e = json.loads(raw)
         mertvo = False
+        otp_ustarel = False
+        t = None
         if bot is None:
             bot, chat, mid, rev, rec, nov = ('direktor' if e['tip'] == 'ogranichenie' else 'provajder'), '-', 0, 1, e['na_moment'], False
         else:
             nov = bool(_est_slovo(c, bot, chat, mid, max(rev, po_slovu.get(_klyuch_pokrytiya(e, cel_po_klyuchu, bot, chat, mid), 0))))    # есть редакция новее без своего решения
             mertvo = bool(gr and e['tip'] == 'razreshenie' and not (seq > gr[1] and (rid > gr[0] or e.get('posle_arkhiva'))))
-        out.append(dict(e, klyuch=k, seq=seq, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, t=vremya(rec, 'время слова'), perepisano=nov, rowid=rid,
-                        arkhiv_mertvo=mertvo))
-    out.sort(key=lambda e: (e['t'], e['bot'], e['mid'], TIPY.index(e['tip']), e['cel'] or '', e['klyuch']))   # не по порядку записи: итог от него не зависит
+            if e.get('otpechatok'):                                   # аудит-6 п.2: слово получило расшифровку (или иначе изменилось) ПОСЛЕ записи решения — решение к нему не относится
+                import proverka
+                stroki_j = proverka.stroki_zhurnalov(c) if stroki_j is None else stroki_j
+                tek = c.execute('SELECT body_ref FROM inbox WHERE id=?', (e['msg'],)).fetchone()
+                otp_ustarel = not tek or e['otpechatok'] != proverka.otpechatok_slova(c, tek[0], stroki_j, e['msg'])
+            vr = vremena.get((bot, chat, str(mid)), {})                   # аудит-6 п.3: внутри слова порядок — по номеру редакции: время не раньше времени прежних редакций
+            t = max([x for r_, x in vr.items() if r_ <= rev] + [vremya(rec, 'время слова')])
+        out.append(dict(e, klyuch=k, seq=seq, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, t=t or vremya(rec, 'время слова'), perepisano=nov or otp_ustarel, rowid=rid,
+                        arkhiv_mertvo=mertvo, otp_ustarel=otp_ustarel, protivorechie=(bot, chat, str(mid)) in protiv))
+    svezhie = {(e['msg'], e['tip'], e['provajder'], e['cel']) for e in out if e.get('otpechatok') and not e['otp_ustarel']}
+    out = [e for e in out if not (e['otp_ustarel'] and (e['msg'], e['tip'], e['provajder'], e['cel']) in svezhie)]    # то же решение внесено заново по слову с расшифровкой — прежняя запись заменена
+    out.sort(key=lambda e: (e['t'], e['bot'], e['mid'], e['rev'], TIPY.index(e['tip']), e['cel'] or '', e['klyuch']))   # не по порядку записи: итог от него не зависит
+    return out
+
+
+def _vremena_redakcij(c):
+    """{(бот, чат, номер): {редакция: время слова}} — по всем редакциям слов в базе."""
+    out = {}
+    for b, ch, m, r_, rc in c.execute('SELECT bot,chat,mid,rev,received FROM inbox'):
+        out.setdefault((b, ch, str(m)), {})[r_] = vremya(rc, 'время слова')
+    return out
+
+
+def protivorechiya_redakcij(c):
+    """{(бот, чат, номер)} слов, где номер редакции и время противоречат друг другу (аудит-6 п.3): редакция с БОЛЬШИМ номером датирована РАНЬШЕ прежней. Какая из них правда,
+    неизвестно — стоп (очередь и `proverit`)."""
+    out = set()
+    for k, vr in _vremena_redakcij(c).items():
+        lst = [vr[r_] for r_ in sorted(vr)]
+        if any(b < a for a, b in zip(lst, lst[1:])) or any(lst[i] > lst[j] for i in range(len(lst)) for j in range(i + 1, len(lst))):
+            out.add(k)
     return out
 
 
@@ -231,7 +265,10 @@ def sostoyanie(c, na=None, provajder=None):
     for e in vse:
         p = P(e)
         if e['perepisano']:
-            p['proverit'].append(dict(sobytie=e['klyuch'], prichina='слово владельца переписано после записи события — перечитать и подтвердить'))
+            p['proverit'].append(dict(sobytie=e['klyuch'], prichina='слово владельца переписано или получило расшифровку после записи события — перечитать и подтвердить' if e['otp_ustarel']
+                                      else 'слово владельца переписано после записи события — перечитать и подтвердить'))
+        if e['protivorechie']:
+            p['proverit'].append(dict(sobytie=e['klyuch'], prichina='номер редакции слова и его время противоречат (новая редакция датирована раньше прежней) — какая правда, неизвестно'))
         if not e['zamenyaet']:
             continue
         z = po.get(e['zamenyaet'])
@@ -702,7 +739,7 @@ def zapisat_slovom(c, slovo, *, sessiya, **polya):
         s.check(ssylka.count('/') == 3 and otp, f'{slovo!r}: редакция в ссылке и отпечаток обязательны — бот/чат/номер/редакция@отпечаток')
         msg = najti_slovo(c, ssylka)
         s.check(otp == otpechatok_inbox(c, msg), f'отпечаток редакции не сошёлся (дан {otp!r}, у слова {otpechatok_inbox(c, msg)!r}): слово изменилось или не прочитано в этой редакции — взять отпечаток из `ochered`')
-    return _zapisat(c, msg, polya.pop('tip'), polya.pop('provajder'), sessiya=sessiya, **polya)
+    return _zapisat(c, msg, polya.pop('tip'), polya.pop('provajder'), sessiya=sessiya, otpechatok=otp if slovo else None, **polya)
 
 
 def _sobrat_argumenty(x):
