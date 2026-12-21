@@ -1699,15 +1699,24 @@ def carried_yaw(variants: list, live) -> dict:
     """РАЗВОРОТ ФРОНТА У ПЕРЕНЕСЁННЫХ ПРЕДМЕТОВ (Z95 п.8, TG 5786). Сборка ставит `yaw` в `scene_fields` → `live(skus)` (`scene_live`:
     `sku_scene.yaw` по `orient.json` прода + ручные поправки). Перевыпуск переносит мебель прежней вместе с `yaw` той сборки — решение
     о переде, опубликованное позже (комод 93965 90→270, ТВ-тумбы 180→0), до тура не доходило: 24 тура сотни перевыпущены 21.12 с прежним
-    поворотом. Здесь — та же живая часть по `sku` перенесённых вариантов: `yaw` ставится тем же кодом; подкраске и семье нужен ключ
-    товара (`_sid`), у перенесённого его нет — их не трогает. Модель без записи в orient — `yaw` прежний. → {'yaw': сменено, 'skus': всего}."""
+    поворотом. Здесь — та же живая часть по `sku` перенесённых вариантов: из неё берётся ТОЛЬКО `yaw`: подкраска
+    (`sku_scene.tint`) и семья (`sku_scene.family`) сперва снимают свои поля у всех, а ставят лишь товару с ключом `_sid`, которого у
+    перенесённого нет — 21.12 первая версия так стёрла `tint`/`fam` у перенесённой мебели (ТВ-тумба «Дуб Золотистый» — цвета файла). Модель без записи в orient — `yaw` прежний. → {'yaw': сменено, 'skus': всего}."""
     skus = [it['sku'] for v in variants for it in (v.get('items') or []) + (v.get('decor') or [])
             if isinstance(it, dict) and isinstance(it.get('sku'), dict)]
     if not skus or live is None:
         return {'yaw': 0, 'skus': len(skus)}
-    before = [sk.get('yaw') for sk in skus]
+    before = [dict(sk) for sk in skus]
     live(skus)
-    return {'yaw': sum(1 for sk, b in zip(skus, before) if sk.get('yaw') != b), 'skus': len(skus)}
+    n = 0
+    for sk, old in zip(skus, before):
+        y = sk.get('yaw')
+        sk.clear()
+        sk.update(old)                         # всё, кроме поворота, — как было до живой части
+        if y is not None:
+            sk['yaw'] = y
+        n += y != old.get('yaw')
+    return {'yaw': n, 'skus': len(skus)}
 
 
 def catalog_tiles() -> dict:

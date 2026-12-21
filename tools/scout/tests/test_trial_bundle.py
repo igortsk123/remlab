@@ -1970,6 +1970,21 @@ def test_carried_items_get_yaw_from_live_orient():
     assert TB.carried_yaw(vs, None) == {'yaw': 0, 'skus': 4} and TB.carried_yaw([], len) == {'yaw': 0, 'skus': 0}
 
 
+def test_carried_yaw_keeps_tint_and_family():
+    """21.12: живая часть сборки снимает `tint`/`fam` у товара без ключа `_sid` (перенесённый предмет) — carried_yaw берёт из неё только
+    поворот; подкраска «Дуб Золотистый» и семья цветов остаются, как были в прежнем туре."""
+    tumba = {'msid': '15540_x', 'yaw': 180.0, 'tint': [1.079, 1.64, 1.32], 'fam': '1_rep', 'name': 'Кимбол'}
+
+    def live(skus):                                       # как scene_live: tint и fam снимаются у всех, ставятся только по `_sid`
+        for sk in skus:
+            sk.pop('tint', None)
+            sk.pop('fam', None)
+            sk['yaw'] = 0.0
+        return {}
+    assert TB.carried_yaw([{'items': [{'sku': tumba}]}], live) == {'yaw': 1, 'skus': 1}
+    assert tumba == {'msid': '15540_x', 'yaw': 0.0, 'tint': [1.079, 1.64, 1.32], 'fam': '1_rep', 'name': 'Кимбол'}
+
+
 # ───────── предложение room_catalog (T-20261112-96/3, Codex В2): на странице — ровно поставленный товар ─────────
 
 RC_ROWS = {'5_bed': ['5', 'bed', 'Кровать divan.ru Нордик 160 Бежевый', 'divan.ru', '18990.00',
