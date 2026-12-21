@@ -721,6 +721,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/bed_headboard.py --selftest && python tools/scout/tests/test_bed_headboard.py   # кровать боком: изголовье по геометрии в каскаде (доворот / блок orientation_mismatch), сторож решений, одна проба на размер и низкие рамы под окном (T-20261110-20/3)
       - if: matrix.part == 3
+        run: python tools/scout/korpus_pered.py --selftest && python tools/scout/tests/test_korpus_pered.py   # шкаф/витрина/тумба/комод задом: перед по форме (дверцы, ящики, ручки против гладкой задней стенки) в каскаде до VLM, доворот korpus_fix, сторож нерешённых --korpus-guard (Z95 п.7, TG 5786)
+      - if: matrix.part == 3
         run: python tools/scout/bed_headboard_fringe.py --selftest && python tools/scout/tests/test_bed_headboard_fringe.py   # сторож bed_headboard_fringe (observe, T-20261119-106/П1.98): ровная светлая полоса — нет флага, рваная — флаг, нет эталона — not_applicable, пороги в одном словаре, ID товаров нет (numpy; trimesh нужен только для GLB)
       - if: matrix.part == 3
         run: python tools/scout/mesh_type_passports.py --selftest && python tools/scout/passport_measure.py --selftest && python tools/scout/cutout_guards.py --selftest && python tools/scout/passport_shadow.py --selftest   # паспорта типов, фаза 1 «тень» (T-20261120-151/6): реестр и схема, замеры К1/К3 (cv2+scipy выше), политика сторожей, состояние прохода

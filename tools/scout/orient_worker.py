@@ -16,6 +16,7 @@ GLB не перезаписывается. Легаси-совместимост
   ~/venvs/scout/bin/python orient_worker.py --dry-roles   # сколько решений устарело по ролям и цена VLM
   ~/venvs/scout/bin/python orient_worker.py --shadow DIR [--limit N] [--vlm]   # перерешить устаревшие В ПАПКУ, без БД
   ~/venvs/scout/bin/python orient_worker.py --bed-guard [--apply] [--out F.json]   # сторож изголовья всех кроватей (без --apply — сухо)
+  ~/venvs/scout/bin/python orient_worker.py --korpus-guard [--apply] [--out F.json]   # перед нерешённых шкафов/витрин/тумб/комодов по форме (korpus_pered; без --apply — сухо)
 Кровати (T-20261110-20/3): до VLM — свидетель изголовья по геометрии (`bed_headboard`, `apply_headboard`): уверен — решено
 (согласие или доворот матрицы), стоит боком без ясного торца — `review_pending`/`headboard_sideways` (блок в привязке).
 --recheck-roles: в пачку идут и решения, устаревшие по ролям (`stale_by_role`): (а) «симметрична по роли», принятое при
@@ -57,6 +58,7 @@ from mesh_queue import DIRECTED, db, q  # noqa: E402
 import asset_strategy as AS  # noqa: E402 — канон переда роли и подсказок VLM
 from openai_budget import allow, log_spend, price_of  # noqa: E402 — учёт и дневной лимит платных вызовов (T-56/7)
 import bed_headboard as HB  # noqa: E402 — изголовье кровати по геометрии (T-20261110-20/3)
+import korpus_pered as KP  # noqa: E402 — перед корпусной мебели по форме: дверцы, ящики, ручки (Z95 п.7, TG 5786)
 
 VLM_MODEL = 'alibaba/qwen3-vl-instruct'   # через шлюз Vercel; цена — rules/openai_prices.json
 # Кровати: перед/зад VLM видит, а разворот на 90° — нет (отвечает «перед» почти всегда): Лория/Кейла 120 стояли боком
@@ -336,6 +338,12 @@ def decide(sku: str, glb: str, inf: dict, use_vlm: bool) -> dict:
         out = apply_headboard(res, headboard_witness(res, glb, inf['R']))
         if out is not None:
             return out
+    if role in KP.ROLES:
+        # корпус: перед — сторона с дверцами/ящиками/ручками по форме модели, до VLM (VLM путал перед и зад шкафов, витрин,
+        # комодов: review_pending vlm_disagree/vlm_unsure, а прод брал их поворот — модели стояли задом; Z95 п.5–п.7)
+        out = apply_korpus(res, korpus_witness(res, glb))
+        if out is not None:
+            return out
     parts = canonical_parts(glb, inf['R'])
     if role in SEAT_ROLES:
         seat = infer_seat_front(parts, role, has_back=directed_role(role, name, subtype))
@@ -369,6 +377,37 @@ def headboard_witness(res: dict, glb: str, R) -> dict:
     res.setdefault('evidence', {})['headboard'] = {k: hb.get(k) for k in ('status', 'head_side', 'fix_deg', 'margin', 'xz', 'version',
                                                                           'side_back')}
     return hb
+
+
+def korpus_witness(res: dict, glb: str) -> dict:
+    """Перед корпуса по форме модели в осях файла (`korpus_pered.infer_front`) → вердикт; кратко — в evidence.korpus."""
+    from mesh_render import load_parts
+    try:
+        kp = KP.infer_front(load_parts(glb))
+    except Exception as e:  # noqa: BLE001 — свидетель не валит каскад: модель не читается → «неясно», дальше как раньше
+        kp = {'status': 'unsure', 'front': None, 'why': f'модель не читается: {str(e)[:120]}', 'version': KP.VERSION}
+    res.setdefault('evidence', {})['korpus'] = {k: kp.get(k) for k in ('status', 'front', 'shape_front', 'rel', 'ratio', 'why', 'version')}
+    return kp
+
+
+def apply_korpus(res: dict, kp: dict) -> dict | None:
+    """Решение корпуса по форме → новое решение или None (не уверен — каскад идёт дальше, к VLM; у сторожа — решение остаётся).
+      уверен, перед = `legacy_front_yaw` (±10°) → `auto_resolved`, `orienter+korpus_agree`;
+      уверен, перед другой → канон доворачивается вокруг вертикали так же, как решением человека (R' = ry(legacy − φ)·R),
+             кватернион и `legacy_front_yaw` пересчитаны → `auto_resolved`, `korpus_fix`; прежнее — в evidence.korpus.prev."""
+    if kp.get('status') != 'confident':
+        return None
+    legacy = res.get('legacy_front_yaw') or 0
+    if KP.agrees(legacy, kp['front']):
+        return {**res, 'status': 'auto_resolved', 'source': 'orienter+korpus_agree'}
+    if not res.get('R'):
+        return None
+    prev = {'yaw': legacy, 'status': res.get('status'), 'source': res.get('source')}
+    R = HB.rotate_R(res['R'], KP.fix_deg(legacy, kp['front']))
+    out = {**res, 'R': R, 'raw_to_canonical_quat_wxyz': HB.quat_wxyz(R), 'status': 'auto_resolved', 'source': 'korpus_fix'}
+    out['legacy_front_yaw'], out['up_tilt_deg'] = front_yaw_from_R(R)
+    out['evidence'] = {**res.get('evidence', {}), 'korpus': {**(res.get('evidence') or {}).get('korpus', {}), 'prev': prev}}
+    return out
 
 
 MISMATCH_SOURCES = ('headboard_sideways', 'headboard_flip')   # в привязке — `orientation_mismatch` (жёсткий блок)
@@ -601,6 +640,10 @@ def yaw_guard(res: dict, rk: str, published: dict | None, old: tuple | None) -> 
     # 120 боком, T-20261110-20/3). Согласие изголовья (`orienter+headboard_agree`) сторожа не минует
     if res.get('source') == 'headboard_fix' and fix_corroborated((res.get('evidence') or {}).get('headboard') or {}):
         return res
+    # корпус, довёрнутый по форме (дверцы/ящики/ручки против гладкой задней стенки, `korpus_pered`), — тоже исправление
+    # опубликованного брака (комод и витрины стояли задом, Z95 п.5–п.7), не тихая смена
+    if res.get('source') == 'korpus_fix' and ((res.get('evidence') or {}).get('korpus') or {}).get('status') == 'confident':
+        return res
     sku_, sha16 = rk.split('|')[0].replace(':', '_'), rk.split('|')[1]
     new = snap_yaw(res.get('legacy_front_yaw'))
     ref = None
@@ -726,6 +769,66 @@ def bed_guard(apply: bool, out: str | None = None) -> list:
     return rows
 
 
+KORPUS_OPEN = ('review_pending', 'vlm_pending')
+
+
+def korpus_rows() -> list:
+    """НЕРЕШЁННЫЕ решения корпусных ролей (`korpus_pered.ROLES`) контракта orient-v1 с путём к модели того же sha16
+    → [(rk, sku, status, resolution, glb)]. Решения человека и решённые авто сюда не попадают."""
+    out = []
+    for rk, sku, st, txt, path in db(
+            "select o.revision_key, o.sku, o.status, o.resolution::text, coalesce(g.path, '-') from orientation_state o "
+            "left join lateral (select path from mesh_generations g where g.sku = o.sku "
+            "  and g.glb_sha = left(o.resolution->>'glb_sha', 16) limit 1) g on true "
+            f"where o.resolution->>'role' in ({', '.join(q(r) for r in KP.ROLES)}) "
+            f"and o.status in ({', '.join(q(s) for s in KORPUS_OPEN)}) "
+            f"and coalesce(o.resolution->>'contract', split_part(o.revision_key, '|', 3)) = {q(CONTRACT)} order by o.sku"):
+        glb = os.path.join(path, 'model.glb') if os.path.isdir(path) else path
+        out.append((rk, sku, st, json.loads(txt), glb))
+    return out
+
+
+def korpus_guard(apply: bool, out: str | None = None) -> list:
+    """СТОРОЖ ПЕРЕДА КОРПУСА (Z95 п.7, директор 20.12): по нерешённым решениям шкафов, витрин, тумб, комодов — перед по форме
+    (`korpus_pered`). Уверен и согласен — `orienter+korpus_agree` (через сторож поворота, как у кроватей), уверен и не согласен —
+    `korpus_fix`, не уверен — решение остаётся, человек на /lab/mesh-review. Пишет тем же путём, что каскад (`store`), только
+    с `apply`; дальше обычный путь: `publish_merge --only-resolved` → прод `orient.json`. Решения человека не трогает."""
+    rows, n = [], {}
+    published, meta = published_orient(), state_index()[2]
+    for rk, sku, st, res, glb in korpus_rows():
+        rec = {'rk': rk, 'sku': sku, 'role': res.get('role'),
+               'was': {'status': st, 'source': res.get('source'), 'yaw': res.get('legacy_front_yaw')}}
+        if 'R' not in res or not os.path.exists(glb):
+            rec['action'] = 'no_mesh'
+        else:
+            work = json.loads(json.dumps(res))
+            try:
+                kp = korpus_witness(work, glb)
+                new = apply_korpus(work, kp)
+            except Exception as e:  # noqa: BLE001 — одна модель не валит сторожа
+                rec.update(action='error', error=str(e)[:200])
+                kp, new = None, None
+            if kp is not None:
+                rec['korpus'] = work['evidence']['korpus']
+                if new is None:
+                    rec['action'] = 'unsure'
+                else:
+                    new = yaw_guard(new, rk, published, meta.get(rk))
+                    rec['action'] = {'korpus_fix': 'fixed', 'orienter+korpus_agree': 'promoted'}.get(new['source'], 'guarded')
+                    rec['now'] = {'status': new['status'], 'source': new['source'], 'yaw': new.get('legacy_front_yaw')}
+                    if apply and rec['action'] != 'guarded':
+                        store(rk, sku, new)
+        n[rec['action']] = n.get(rec['action'], 0) + 1
+        rows.append(rec)
+        gc.collect()
+    if out:
+        json.dump(rows, open(out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    for r in rows:
+        print(f"  {r['sku']} ({r.get('role')}): {r['action']} {r['was']} → {r.get('now')} {r.get('korpus', {}).get('rel')}", flush=True)
+    print(f"[korpus-guard] {'запись' if apply else 'сухо'}: {n}", flush=True)
+    return rows
+
+
 def run(limit: int, use_vlm: bool, recheck_roles: bool = False, shadow: str | None = None) -> None:
     """Пачка каскада. `shadow` — папка тени: только устаревшие по ролям, результаты и `index-overlay.json` туда,
     БД и `orientation/v1` не трогаются (свой замок в папке тени — боевой воркер не блокируется)."""
@@ -796,6 +899,8 @@ if __name__ == '__main__':
         lim = int(sys.argv[sys.argv.index('--limit') + 1]) if '--limit' in sys.argv else 100
         shd = sys.argv[sys.argv.index('--shadow') + 1] if '--shadow' in sys.argv else None
         run(lim, '--vlm' in sys.argv, '--recheck-roles' in sys.argv or bool(shd), shadow=shd)
+    elif '--korpus-guard' in sys.argv:
+        korpus_guard('--apply' in sys.argv, sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else None)
     elif '--bed-guard' in sys.argv:
         bed_guard('--apply' in sys.argv, sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else None)
     elif '--dry-roles' in sys.argv:
