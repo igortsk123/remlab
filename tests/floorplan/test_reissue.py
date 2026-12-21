@@ -30,6 +30,10 @@ b['rev'] = 'new'
 if b.get('drop_cams'):                       # шаг ракурсов сборки не уложился (WARN:trial_cams) — пары нет ни у кого
     for v in b.get('variants') or []:
         v['cams'] = []
+if b.get('drop_tint'):                       # сборка стёрла подкраску у перенесённой мебели (21.12, bad335b9b)
+    for v in b.get('variants') or []:
+        for it in v.get('items') or []:
+            it['sku'].pop('tint', None)
 open(out, 'w').write(json.dumps(b))
 print(json.dumps({'ok': True, 'kept_furniture': ['living'], 'kept_outcome': [], 'no_source': [], 'renamed_rooms': {}}))
 '''
@@ -145,6 +149,40 @@ def test_old_bundle_takes_fon_only_when_it_has_more_furnished_rooms(env, capsys,
     assert RS.main(['--job', A, '--old-bundle'], cfg=cfg, cmd=cmd) == 0
     assert len(json.loads(p.tours[A]['bundle'])['variants']) == 4
     assert json.loads((cfg.base / RS.ZHURNAL).read_text(encoding='utf-8').splitlines()[-1])['old_from'] == 'live'
+
+
+def _tumba(tint=True, **extra):
+    sku = {'msid': '15540_x', 'yaw': 0.0, 'fam': '1_rep', **({'tint': [1.079, 1.64, 1.32]} if tint else {})}
+    return {'variants': [{'id': 'l-x', 'room_id': 'living', 'items': [{'role': 'тумба ТВ', 'x': 1, 'y': 2, 'rot': 0, 'sku': sku}]}], **extra}
+
+
+def test_old_from_takes_named_version_and_keeps_tint(env, capsys, tmp_path):
+    """Починка 21.12: --old-from — прежняя версия тура из названного файла (версия до порчи), а не живая без подкраски."""
+    p, cfg, cmd = env
+    p.tours[A] = {'version': 21, 'bundle': json.dumps({'trial': {'job_id': A}, **_tumba(tint=False)})}
+    good = tmp_path / 'v20.json'
+    good.write_text(json.dumps({'trial': {'job_id': A}, **_tumba()}))
+    lst = tmp_path / 'spisok.tsv'
+    lst.write_text(f'# порча с 02:59\njob\tfajl\n{A}\t{good}\n')
+    assert RS.main(['--job', A, '--old-from', str(lst)], cfg=cfg, cmd=cmd) == 0
+    pub = json.loads(p.tours[A]['bundle'])
+    assert pub['variants'][0]['items'][0]['sku']['tint'] == [1.079, 1.64, 1.32] and p.posts[0][1]['baseVersion'] == 21
+    assert json.loads((cfg.base / RS.ZHURNAL).read_text(encoding='utf-8').splitlines()[-1])['old_from'] == 'fajl'
+
+
+def test_guard_stops_pass_when_carried_furniture_loses_tint(env, capsys):
+    """Сторож прохода (директор 21.12 04:23): у перенесённого предмета пропала подкраска — тур не публикуется, проход стоп, WARN."""
+    p, cfg, cmd = env
+    p.tours = {A: {'version': 3, 'bundle': json.dumps({'trial': {'job_id': A}, **_tumba(drop_tint=True)})}, **{k: p.tours[k] for k in (B, C)}}
+    rc = RS.main(['--days', '7'], cfg=cfg, cmd=cmd)
+    out = capsys.readouterr().out
+    assert rc == 1 and p.posts == [] and p.tours[A]['version'] == 3
+    assert 'WARN:reissue: проход остановлен на туре ' + A in out and 'l-x/15540_x: tint' in out and 'не перевыпущено туров 2' in out
+    rep = json.loads(next((cfg.base / 'reissue').iterdir()).joinpath('report.json').read_text())
+    assert [(r['id'], r['why']) for r in rep] == [(A, 'sku_fields_lost')]
+    # без потери (подкраски не было и в прежней) — сторож молчит
+    assert RS.poteri_sku(_tumba(tint=False), _tumba(tint=False), ['living']) == []
+    assert RS.poteri_sku(_tumba(tint=False), _tumba(), ['kitchen-1']) == []          # комната собрана заново — не перенос
 
 
 def test_busy_stale_and_dry_run_leave_tour_alone(env, capsys):
