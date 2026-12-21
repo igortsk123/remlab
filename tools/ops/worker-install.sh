@@ -184,6 +184,7 @@ verify_release_trust() {   # verify_release_trust <папка релиза>
     p="$(dirname "$p")"
   done
   for p in "$SIGNERS" "$(dirname "$SIGNERS")"; do
+    [ ! -L "$p" ] || fail "$p (ключ владельца) — ссылка; нужен обычный файл и обычный каталог"
     [ -z "$(find "$p" -maxdepth 0 \( ! -user "$OWN_U" -o ! -group "$OWN_G" -o -perm /022 \) -print -quit)" ] || fail "$p (ключ владельца) не root:root или доступен на запись группе/прочим"
   done
 }
@@ -237,7 +238,7 @@ verify_installed() {   # verify_installed <папка сборки> <папка 
   [ -z "$(find "$inst" ! -type f ! -type d -print -quit)" ] || fail "в установленной сборке есть не обычный файл (ссылка, устройство): $(find "$inst" ! -type f ! -type d -print -quit)"
   [ -z "$(find "$inst" -perm /6000 -print -quit)" ] || fail "в установленной сборке есть бит setuid/setgid: $(find "$inst" -perm /6000 -print -quit)"
   [ -z "$(find "$inst" \( ! -user "$OWN_U" -o ! -group "$OWN_G" \) -print -quit)" ] || fail "в установленной сборке владелец не $OWN_U:$OWN_G: $(find "$inst" \( ! -user "$OWN_U" -o ! -group "$OWN_G" \) -print -quit)"
-  [ -z "$(find "$inst" -type d ! -perm 0755 ! -perm 0555 -print -quit)" ] || fail "в установленной сборке режим каталога не 0755/0555: $(find "$inst" -type d ! -perm 0755 ! -perm 0555 -print -quit)"
+  [ -z "$(find "$inst" -type d ! -perm 0755 -print -quit)" ] || fail "в установленной сборке режим каталога не 0755: $(find "$inst" -type d ! -perm 0755 -print -quit)"
   diff <(cd "$inst" && find . -type f -printf '%P\n' | LC_ALL=C sort) <(grep -v '^#' "$m" | awk '{print $3}' | LC_ALL=C sort) >/dev/null \
     || fail "установленная сборка $inst: файлы не совпадают с манифестом (лишний или пропавший)"
   diff <(cd "$inst" && find . -mindepth 1 -type d -printf '%P\n' | LC_ALL=C sort) \
@@ -281,12 +282,15 @@ userbus_ok() {   # есть ли живая связь с пользовател
   systemctl --machine="$DIRECTOR"@.host --user show -p Version --value >/dev/null 2>&1
 }
 USERBUS_MSG="нет связи с пользовательским systemd директора ($DIRECTOR): состояние его служб неизвестно, это НЕ «служб нет». Запустите менеджер (sudo systemctl start user@\$(id -u $DIRECTOR).service) и запустите установщик снова"
-c_old_units_off() {   # все три прежних юнита обязаны быть masked; любой иной ответ (включая сбой связи) — не успех
-  local out n
+c_old_units_off() {   # КАЖДЫЙ из трёх прежних юнитов: постоянная маска (ровно masked; masked-runtime пропадает при перезагрузке) И не работает; иной ответ или сбой связи — не успех
+  local u st act
   userbus_ok || return 1
-  out="$(systemctl --machine="$DIRECTOR"@.host --user is-enabled remlab-trial-worker.service remlab-tour-photos.service remlab-tour-photos.timer 2>&1 || true)"
-  n="$(printf '%s\n' "$out" | grep -cE '^masked(-runtime)?$' || true)"
-  [ "$n" = 3 ] && [ "$(printf '%s\n' "$out" | wc -l)" = 3 ]
+  for u in remlab-trial-worker.service remlab-tour-photos.service remlab-tour-photos.timer; do
+    st="$(systemctl --machine="$DIRECTOR"@.host --user is-enabled "$u" 2>&1 || true)"
+    [ "$st" = masked ] || return 1
+    act="$(systemctl --machine="$DIRECTOR"@.host --user is-active "$u" 2>&1 || true)"
+    case "$act" in inactive|failed) ;; *) return 1 ;; esac
+  done
 }
 c_director_sudo() {   # ответ sudo должен быть распознан: сбой sudo — не «прав нет»
   local out
@@ -298,10 +302,15 @@ c_director_groups() {   # директор вне docker/sudo/adm и вне гр
   local g
   g="$(id -nG "$DIRECTOR")" || return 1
   [ -n "$g" ] || return 1
-  ! printf '%s\n' "$g" | grep -qwE "docker|sudo|adm|remlab-trial-worker|remlab-photos"
+  ! printf '%s\n' "$g" | grep -qwE "docker|sudo|adm|proc-view|remlab-trial-worker|remlab-photos"
 }
 hidepid_on() { local o; o="$(findmnt -no OPTIONS /proc 2>/dev/null)" || return 1; printf '%s\n' "$o" | grep -qE "(^|,)hidepid=(2|invisible)(,|$)"; }
 c_hidepid() { hidepid_on; }
+require_director_not_in_proc_view() {   # шаг 0 владельца: группа proc-view видит чужие процессы — директору в ней нельзя; проверяется ДО установки
+  local g
+  g="$(id -nG "$DIRECTOR")" || fail "не удалось получить группы директора $DIRECTOR (id -nG) — установка не начата"
+  ! printf '%s\n' "$g" | grep -qw proc-view || fail "директор $DIRECTOR состоит в группе proc-view (видит чужие процессы — hidepid обессмыслен). Уберите: gpasswd -d $DIRECTOR proc-view. Установка не начата, ничего не изменено"
+}
 require_hidepid() {   # установщик /proc и fstab НЕ меняет: только проверяет; нет — отказ ДО любых изменений
   hidepid_on || fail "/proc смонтирован без hidepid=2 (или параметры /proc не прочитались). Нужно сначала шаг владельца hidepid (план Г6, шаг 0: копия fstab, проверка совместимости, откат одной строкой), потом установщик. Установка не начата, ничего не изменено"
 }
@@ -325,7 +334,7 @@ timer_check() {   # timer_check <служба> <MainPID службы>: тайм�
     *) ok "$t: следующий запуск назначен" ;;
   esac
   case "$last" in
-    ""|n/a|0) echo "--   $t: ещё ни разу не срабатывал — результат последнего запуска проверить нечем" ;;
+    ""|n/a|0) echo "--   $t: ещё ни разу не срабатывал — результат последнего запуска проверить нечем; боевое включение — только после первого успешного запуска (повторить --proverka)" ;;
     *)
       if [ "${spid:-0}" -gt 0 ] 2>/dev/null; then echo "--   $svc: запуск идёт сейчас; итог предыдущего проверяется после его конца"
       else
@@ -374,9 +383,10 @@ svc_check() {   # svc_check <юнит> <ustanovka|polnaya>
     exe="$(readlink "$PROC/$pid/exe" 2>/dev/null || true)"
     want="$(readlink -f "$OPT")/$COMMIT/$INTERP"
     [ "$exe" = "$want" ] && ok "$u: процесс $pid запущен из утверждённой сборки ($COMMIT)" || bad "$u: процесс $pid запущен из «$exe», ожидалось $want"
-    cmd="$({ tr '\0' ' ' < "$PROC/$pid/cmdline"; } 2>/dev/null | sed 's/ $//' || true)"
+    cmd="$({ tr '\0' ' ' < "$PROC/$pid/cmdline"; } 2>/dev/null | sed 's/ $//' || true)"      # только для показа
     wantcmd="$want_path $ARGS"
-    [ "$cmd" = "$wantcmd" ] && ok "$u: фактическая командная строка процесса — ровно утверждённая" || bad "$u: командная строка процесса $pid «$cmd» ≠ утверждённой «$wantcmd»"
+    # сравнение — по байтам с границами аргументов (NUL): один аргумент «-u /путь» не равен двум аргументам «-u» и «/путь»
+    cmp -s <(printf '%s\0' $wantcmd) "$PROC/$pid/cmdline" && ok "$u: фактическая командная строка процесса — ровно утверждённая" || bad "$u: командная строка процесса $pid «$cmd» ≠ утверждённой «$wantcmd»"
     [ "$(awk '/^Uid:/{print $2" "$3}' "$PROC/$pid/status" 2>/dev/null)" = "$(id -u "$U") $(id -u "$U")" ] && ok "$u: процесс от пользователя $U" || bad "$u: процесс $pid не от пользователя $U"
   else
     case "$KIND:$mode" in
@@ -407,7 +417,7 @@ proverka() {   # proverka <ustanovka|polnaya>; возвращает 1, если 
   for u in $SERVICES; do svc_check "$u" "$mode"; done
   chk "прежние пользовательские юниты директора отключены" c_old_units_off
   chk "у директора нет sudo на remlab-* и NOPASSWD ALL" c_director_sudo
-  chk "директор не в группах docker/sudo/adm и не читает секреты" c_director_groups
+  chk "директор не в группах docker/sudo/adm/proc-view и не читает секреты" c_director_groups
   chk "/proc смонтирован с hidepid (чужие окружения не видны)" c_hidepid
   if [ "$BAD" = 0 ]; then echo "proverka: OK"; return 0; fi
   echo "proverka: есть FAIL"; return 1
@@ -437,7 +447,10 @@ stop_old_unit() {   # прежний пользовательский юнит �
   userbus_ok || fail "$USERBUS_MSG"
   st="$(systemctl --machine="$DIRECTOR"@.host --user is-enabled "$u" 2>&1 || true)"
   case "$st" in
-    masked|masked-runtime) ;;      # уже замаскирован; работает ли он ещё — проверяется ниже
+    masked) ;;      # уже замаскирован навсегда; работает ли он ещё — проверяется ниже
+    masked-runtime)   # маска «до перезагрузки» не считается: снять временную и поставить постоянную
+      systemctl --machine="$DIRECTOR"@.host --user unmask --runtime "$u" || fail "не удалось снять временную маску прежней службы директора $u. Установка остановлена; снимите вручную (systemctl --user -M $DIRECTOR@ unmask --runtime $u) и запустите установщик снова"
+      systemctl --machine="$DIRECTOR"@.host --user mask "$u" || fail "не удалось замаскировать прежнюю службу директора $u. Установка остановлена; замаскируйте вручную (systemctl --user -M $DIRECTOR@ mask $u) и запустите установщик снова" ;;
     enabled|enabled-runtime|linked|linked-runtime|alias)
       systemctl --machine="$DIRECTOR"@.host --user disable --now "$u" || fail "не удалось отключить прежнюю службу директора $u. Установка остановлена; отключите её вручную (systemctl --user -M $DIRECTOR@ disable --now $u) и запустите установщик снова — он повторяем"
       systemctl --machine="$DIRECTOR"@.host --user mask "$u" || fail "не удалось замаскировать прежнюю службу директора $u. Установка остановлена; замаскируйте вручную (systemctl --user -M $DIRECTOR@ mask $u) и запустите установщик снова" ;;
@@ -446,7 +459,7 @@ stop_old_unit() {   # прежний пользовательский юнит �
     *) fail "непонятный ответ пользовательского systemd директора на is-enabled $u: «$st» — это НЕ «служб нет». Разберите вручную и запустите установщик снова" ;;
   esac
   st="$(systemctl --machine="$DIRECTOR"@.host --user is-enabled "$u" 2>&1 || true)"
-  case "$st" in masked|masked-runtime) ;; *) fail "после mask прежняя служба директора $u не в состоянии masked («$st») — разберите вручную и запустите установщик снова" ;; esac
+  case "$st" in masked) ;; *) fail "после mask прежняя служба директора $u не в постоянном состоянии masked («$st») — разберите вручную и запустите установщик снова" ;; esac
   act="$(systemctl --machine="$DIRECTOR"@.host --user is-active "$u" 2>&1 || true)"
   case "$act" in
     inactive|failed|unknown) ;;
@@ -502,6 +515,7 @@ fi
 
 note "hidepid (только проверка; /proc и fstab установщик не меняет)"
 require_hidepid
+require_director_not_in_proc_view
 userbus_ok || fail "$USERBUS_MSG"
 
 note "пользователи"

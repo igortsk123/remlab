@@ -176,7 +176,8 @@ case " $* " in
       if [ -e "$S/m.$a" ]; then echo masked; elif [ -e "$S/is-enabled" ]; then cat "$S/is-enabled"; else echo masked; fi ;;
     esac; done; exit 1 ;;
   *" disable "*) if [ -e "$S/fail_disable" ]; then echo boom >&2; exit 1; fi; exit 0 ;;
-  *" mask "*) if [ -e "$S/fail_mask" ]; then echo boom >&2; exit 1; fi; touch "$S/m.$last"; exit 0 ;;
+  *" unmask "*) if [ -e "$S/fail_unmask" ]; then echo boom >&2; exit 1; fi; exit 0 ;;
+  *" mask "*) if [ -e "$S/fail_mask" ]; then echo boom >&2; exit 1; fi; if [ ! -e "$S/mask_noop" ]; then touch "$S/m.$last"; fi; exit 0 ;;
   *" is-active "*) if [ -e "$S/active" ]; then echo active; exit 0; fi; echo inactive; exit 3 ;;
   *) exit 0 ;;
 esac
@@ -954,3 +955,135 @@ def test_g4_p5_c_unit_file_sveryaet_s_kopiey_v_sborke(tmp_path):
     with open(w["opt"] / COMMIT / "systemd" / W, "a") as f:
         f.write("Nice=19\n")
     _bad(w, f"FAIL {W}: установленный файл = файл из проверенной сборки")
+
+
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# Z101-Г5 (Astra v3.10 «два условия» и мелочи): старые службы — только постоянная маска и не работают; cmdline по NUL;
+# allowed_signers не ссылка; директор не в proc-view; режим каталогов 0755; таймер без запуска
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+
+def test_g5_u2_vse_zamaskirovany_navsegda_i_ne_rabotayut_ok(tmp_path):
+    assert lib(world(tmp_path), "c_old_units_off").returncode == 0
+
+
+def test_g5_u2_masked_runtime_ne_schitaetsya_fail(tmp_path):
+    w = world(tmp_path)
+    (w["stub"] / "is-enabled").write_text("masked-runtime\n")
+    assert lib(w, "c_old_units_off").returncode == 1
+    _bad(w, "FAIL прежние пользовательские юниты директора отключены")
+
+
+def test_g5_u2_odna_iz_treh_masked_runtime_fail(tmp_path):
+    w = world(tmp_path)
+    stub = w["stub"] / "bin" / "systemctl"
+    stub.write_text(STUB_SYSTEMCTL.replace('echo masked; elif', 'echo masked; elif [ "$a" = remlab-tour-photos.timer ]; then echo masked-runtime; elif'))
+    assert lib(w, "c_old_units_off").returncode == 1
+
+
+def test_g5_u2_zamaskirovana_no_rabotaet_fail(tmp_path):
+    w = world(tmp_path)
+    (w["stub"] / "active").write_text("")
+    assert lib(w, "c_old_units_off").returncode == 1
+    _bad(w, "FAIL прежние пользовательские юниты директора отключены")
+
+
+def test_g5_u2_neponyatnoe_sostoyanie_aktivnosti_fail(tmp_path):
+    w = world(tmp_path)
+    stub = w["stub"] / "bin" / "systemctl"
+    stub.write_text(STUB_SYSTEMCTL.replace('echo inactive; exit 3', 'echo activating; exit 3'))
+    assert lib(w, "c_old_units_off").returncode == 1
+
+
+def test_g5_u2_ustanovka_masked_runtime_perekryvaetsya_postoyannoj(tmp_path):
+    w = world(tmp_path)
+    (w["stub"] / "is-enabled").write_text("masked-runtime\n")
+    r = lib(w, "disable_old; echo DALSHE")
+    assert r.returncode == 0 and "DALSHE" in r.stdout, r.stderr
+    assert lib(w, "c_old_units_off").returncode == 0
+
+
+def test_g5_u2_ustanovka_ne_poluchilos_snyat_vremennuyu_masku_stop(tmp_path):
+    w = world(tmp_path)
+    (w["stub"] / "is-enabled").write_text("masked-runtime\n")
+    (w["stub"] / "fail_unmask").write_text("")
+    r = lib(w, "disable_old; echo DALSHE")
+    assert r.returncode == 1 and "временную маску" in r.stderr and "DALSHE" not in r.stdout, r.stderr
+
+
+def test_g5_u2_posle_mask_ostalas_tolko_vremennaya_stop(tmp_path):
+    w = world(tmp_path)
+    (w["stub"] / "is-enabled").write_text("masked-runtime\n")
+    (w["stub"] / "mask_noop").write_text("")
+    r = lib(w, "disable_old; echo DALSHE")
+    assert r.returncode == 1 and "не в постоянном состоянии masked" in r.stderr and "DALSHE" not in r.stdout, r.stderr
+
+
+def test_g5_u2_ustanovka_s_rabotayushchej_staroj_sluzhboj_ne_prohodit_i_posle_mask(tmp_path):
+    w = world(tmp_path)
+    (w["stub"] / "active").write_text("")
+    r = lib(w, "disable_old")
+    assert r.returncode == 1 and "всё ещё работает" in r.stderr, r.stderr
+
+
+# ───────── мелочи ─────────
+
+def test_g5_cmdline_odin_argument_s_probelom_ne_raven_dvum_fail(tmp_path):
+    """Раньше NUL заменялся пробелом: «-u /путь» одним аргументом принималось за «-u» и «/путь»."""
+    w = world(tmp_path)
+    (w["root"] / "proc/4242/cmdline").write_bytes(b"/opt/remlab-worker/current/venv/bin/python\0-u /opt/remlab-worker/current/tools/floorplan/worker.py\0")
+    _bad(w, f"FAIL {W}: командная строка процесса 4242")
+
+
+def test_g5_cmdline_bez_zavershayushchego_nulya_i_pustaya_fail(tmp_path):
+    w = world(tmp_path)
+    (w["root"] / "proc/4242/cmdline").write_bytes(b"")
+    _bad(w, f"FAIL {W}: командная строка процесса 4242")
+
+
+def test_g5_allowed_signers_ssylka_otkaz(tmp_path):
+    b = build(tmp_path)
+    real = b["root"] / "etc/remlab-install/real_signers"
+    (b["root"] / "etc/remlab-install/allowed_signers").rename(real)
+    (b["root"] / "etc/remlab-install/allowed_signers").symlink_to(real)
+    r = suho(b["root"])
+    assert r.returncode == 1 and "ссылка" in r.stderr and "allowed_signers" in r.stderr, r.stderr
+
+
+def test_g5_katalog_allowed_signers_ssylka_otkaz(tmp_path):
+    b = build(tmp_path)
+    d = b["root"] / "etc/remlab-install"
+    d.rename(b["root"] / "etc/remlab-install-real")
+    d.symlink_to(b["root"] / "etc/remlab-install-real")
+    r = suho(b["root"])
+    assert r.returncode == 1 and "ссылка" in r.stderr, r.stderr
+
+
+def test_g5_direktor_v_proc_view_otkaz_do_ustanovki(tmp_path):
+    w = world(tmp_path)
+    (w["stub"] / "bin" / "id").write_text('#!/bin/sh\ncase "$1" in -u) echo 999;; -nG) echo "$2 proc-view";; *) exit 0;; esac\n')
+    r = lib(w, "require_director_not_in_proc_view; echo DALSHE")
+    assert r.returncode == 1 and "состоит в группе proc-view" in r.stderr and "DALSHE" not in r.stdout, r.stderr
+    assert "ничего не изменено" in r.stderr
+    _bad(w, "FAIL директор не в группах docker/sudo/adm/proc-view")
+
+
+def test_g5_direktor_ne_v_proc_view_ok_i_proveryaetsya_pered_ustanovkoj(tmp_path):
+    w = world(tmp_path)
+    assert lib(w, "require_director_not_in_proc_view").returncode == 0
+    text = SCRIPT.read_text()
+    main = text[text.index('note "hidepid'):]
+    assert main.index("require_director_not_in_proc_view") < main.index('note "пользователи"')
+
+
+def test_g5_rezhim_kataloga_0555_ne_prinimaetsya_edino_0755(tmp_path):
+    w = world(tmp_path)
+    (w["opt"] / COMMIT / "tools").chmod(0o555)
+    r = lib(w, 'verify_installed "$OPT/$COMMIT" "$REL"')
+    assert r.returncode == 1 and "режим каталога не 0755" in r.stderr, r.stderr
+
+
+def test_g5_tajmer_bez_zapuska_prosit_dozhdatsya_pervogo_uspeshnogo(tmp_path):
+    w = world(tmp_path, pid_p=0)
+    (w["stub"] / "show.remlab-tour-photos.timer").write_text(timer_show(LastTriggerUSec="n/a"))
+    r = proverka(w)
+    assert r.returncode == 0 and "только после первого успешного запуска" in r.stdout, r.stdout
