@@ -218,8 +218,44 @@ def fon_bundle(base: Path, jid: str) -> str | None:
     return Path(found[-1]).read_text(encoding='utf-8') if found else None
 
 
+SKU_STOREZH = ('tint', 'fam')      # поля товара, которые перенесённый предмет терять не может (подкраска цвета, семья цветов)
+
+
+def _sku_po_mestu(bundle: dict, rooms) -> dict:
+    """{(вариант, модель, x, y, поворот места): sku} предметов и декора вариантов комнат `rooms` (None — всех)."""
+    out = {}
+    for v in bundle.get('variants') or []:
+        if rooms is not None and v.get('room_id') not in rooms:
+            continue
+        for it in (v.get('items') or []) + (v.get('decor') or []):
+            sk = it.get('sku') if isinstance(it, dict) else None
+            if isinstance(sk, dict) and sk.get('msid'):
+                k = (v.get('id'), sk['msid'], *(round(float(it.get(c) or 0), 1) for c in ('x', 'y', 'rot')))
+                out.setdefault(k, sk)
+    return out
+
+
+def poteri_sku(new: dict, old: dict, rooms=None) -> list:
+    """СТОРОЖ ПРОХОДА (Z95 п.8, директор 21.12 04:23): у предмета, который перевыпуск ПЕРЕНЁС из прежней версии (комнаты «мебель
+    прежняя», тот же вариант, модель и место), не пропало ни одно поле из `SKU_STOREZH`. 21.12 правка поворота стёрла их у 204 туров
+    за проход — ничего не заметило. → ['комната/модель: поле', …]."""
+    was, now = _sku_po_mestu(old, rooms), _sku_po_mestu(new, rooms)
+    return [f'{k[0]}/{k[1]}: {f}' for k, sk in was.items() if k in now for f in SKU_STOREZH
+            if sk.get(f) is not None and now[k].get(f) is None]
+
+
+def old_from_list(path: str | None) -> dict:
+    """`--old-from`: файл «id тура<TAB>путь к прежней версии (json)», # — комментарий; первая колонка-заголовок `job` пропускается."""
+    out = {}
+    for ln in open(path, encoding='utf-8') if path else []:
+        p = ln.rstrip('\n').split('\t')
+        if len(p) >= 2 and not ln.startswith('#') and p[0] != 'job' and wk.TOKEN_RE.match(p[0]):
+            out[p[0]] = p[1]
+    return out
+
+
 def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list | None = None, cards: str = 'each', old_fon: bool = False,
-        otvet: bool = False, otvet_cmd: list | None = None) -> dict:
+        otvet: bool = False, otvet_cmd: list | None = None, old_file: str | None = None) -> dict:
     """Один тур: исходник → сборка → публикация. → строка отчёта {id, status, …}. `cards` — снимки карточек: `each` — сразу
     по туру (`cards.spawn`), `batch` — пометка `cards_need` (снимет пачка после прохода), `off` — не снимать."""
     st, src = api.call('GET', f'/api/trial/worker/reissue/{jid}', read_max=READ_MAX)
@@ -243,6 +279,8 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
                 old_text, old_from = fon, 'fon'
         except ValueError:
             pass
+    if old_file:                             # --old-from: прежняя версия — названный файл (починка 21.12: версия тура до порчи подкраски)
+        old_text, old_from = Path(old_file).read_text(encoding='utf-8'), 'fajl'
     if otvet:                                # --po-otvetu: мебель заново по ответу нейросети; стены, оси и товары дальше — обычный перевыпуск от этой версии
         rc, rep, new_p = po_otvetu(api, cfg, jid, run_dir / jid, result, old_text, otvet_cmd)
         if rc != 0:
@@ -261,6 +299,10 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
     # БЕЗ РАКУРСОВ НЕ ПЕРЕВЫПУСКАЕМ (T-20261113-17/2, П1.59): шаг ракурсов сборки тура не уложился (WARN:trial_cams) — у вариантов,
     # где пара была, её нет, и телефон считал бы её сам с зависанием на десятки секунд. Тур остаётся на прежней версии (отказ
     # `no_cams`, проход — rc 1 и строка оператору); комнаты, у которых пары не было и раньше, тур не держат (`cams_gate.lost`)
+    lost = poteri_sku(json.loads(data), json.loads(old_text), rep.get('kept_furniture'))
+    if lost:
+        return {'id': jid, 'status': 'refused', 'why': 'sku_fields_lost', 'from': base,
+                'detail': f"у перенесённой мебели пропали поля ({len(lost)}): {', '.join(lost[:6])} — тур на прежней версии, проход остановлен"}
     gone = cams_gate.lost(json.loads(data), json.loads(src['bundle']))
     if gone:
         return {'id': jid, 'status': 'refused', 'why': 'no_cams', 'from': base,
@@ -591,6 +633,7 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
     ap.add_argument('--approve', help='--reparse: TSV «id, ключ находки, [почему]» — одобренная ведущим разница')
     ap.add_argument('--out', help='папка прогона (по умолчанию <TRIAL_WORK_DIR>/reparse|reissue/<время>)')
     ap.add_argument('--old-bundle', action='store_true', help='прежняя версия — фон-бандл задания (a1-*/bundle-*-fon.json), если в нём комнат с мебелью больше, чем в живой')
+    ap.add_argument('--old-from', help='файл «id<TAB>путь»: прежняя версия тура — этот json, а не живая (починка версии, испорченной проходом)')
     ap.add_argument('--po-otvetu', action='store_true', help='мебель заново по ответу нейросети (для туров, собранных из наборов); только с --job / --jobs-file')
     ap.add_argument('--jobs-file', help='файл: id туров построчно (# — комментарий)')
     ap.add_argument('--pause', type=float, default=0, help='пауза между турами, секунд')
@@ -627,6 +670,7 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
     run_dir.mkdir(parents=True, exist_ok=True)
     rows = []
     held = hold_list(a.hold)
+    old_files = old_from_list(a.old_from)
     for jid in ids:
         if '*' in held or jid in held:
             r = {'id': jid, 'status': 'skipped', 'why': 'hold', 'sec': 0}
@@ -639,7 +683,8 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
         t0 = time.monotonic()
         for attempt in (1, 2):               # `stale` — агент пересобрал, пока мы собирали: один повтор от его новой версии
             try:
-                r = one(api, cfg, jid, run_dir, a.dry_run, cmd, a.cards, *((True,) if a.old_bundle else ()), **({'otvet': True} if a.po_otvetu else {}))
+                r = one(api, cfg, jid, run_dir, a.dry_run, cmd, a.cards, *((True,) if a.old_bundle else ()), **({'otvet': True} if a.po_otvetu else {}),
+                        **({'old_file': old_files[jid]} if jid in old_files else {}))
             except wk.NetError as e:
                 r = {'id': jid, 'status': 'failed', 'why': str(e)[:300]}
             if not (r['status'] == 'skipped' and r.get('why') == 'stale' and attempt == 1):
@@ -651,6 +696,9 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
         rows.append(r)
         zhurnal_add(cfg.base, r, a.dry_run)
         print(line(r), flush=True)
+        if r.get('why') == 'sku_fields_lost':    # сторож прохода: одна потеря — код сборки испорчен, остальные туры не трогаем
+            print(f'WARN:reissue: проход остановлен на туре {jid} — {r.get("detail")}; не перевыпущено туров {len(ids) - len(rows)}', flush=True)
+            break
     (run_dir / 'report.json').write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding='utf-8')
     need = [r['id'] for r in rows if r.get('cards_need')]
     if need:                                 # одна служба на пачку (`cards.spawn`): браузер по турам по очереди, а не N сразу
