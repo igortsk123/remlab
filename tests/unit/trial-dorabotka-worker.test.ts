@@ -227,6 +227,30 @@ describe.skipIf(!URL)("поправить рамкой: транспорт во�
     expect([200, 410]).toContain(inp.status);                        // файла листа в тесте нет: ответ 410 `input_missing` допустим, 409 — нет
   });
 
+  it("данные правки `…/oblast` отдают правки человека к заданию (комнаты и проёмы, только подтверждённые) — воркер накладывает их на новую сборку; без правок — пустые списки", async () => {
+    await clean();
+    const id = await job();
+    await askEdit(id);
+    const t = (await claim())!;
+    expect(await getOblast(t.lease)).toMatchObject({ status: 200, body: { ok: true, edits: [], openingEdits: [] } });   // правок нет — пусто, не отсутствует
+    const anchor = JSON.stringify({ x: 0.5, y: 0.5 });
+    await pg`insert into trial_room_edits (job_id, room_key, panel, src_id, anchor, name, kind, w_cm, d_cm, built, request_id, confirmed_at)
+      values (${id}, 'p0|r1', 'p0', 'r1', ${anchor}::jsonb, 'Кабинет', 'other', 360, 320, false, 'rq-edit-0001', now())`;
+    await pg`insert into trial_room_edits (job_id, room_key, panel, src_id, anchor, name, kind, built, request_id)
+      values (${id}, 'p0|r2', 'p0', 'r2', ${anchor}::jsonb, 'Черновик', 'other', false, 'rq-edit-0002')`;                   // черновик (не подтверждён) — в сборку не едет
+    await pg`insert into trial_opening_edits (job_id, op_key, panel, src_idx, src_c, kind, c, width_cm, removed, built, request_id, confirmed_at)
+      values (${id}, 'p0|s0', 'p0', 0, ${JSON.stringify([250, 0])}::jsonb, 'window', ${JSON.stringify([120, 0])}::jsonb, 200, false, false, 'rq-open-0001', now())`;
+    const got = await getOblast(t.lease);
+    expect(got.status).toBe(200);
+    expect(got.body.edits).toHaveLength(1);
+    expect(got.body.edits[0]).toMatchObject({ panel: "p0", srcId: "r1", name: "Кабинет", kind: "other", wCm: 360, dCm: 320, anchor: { x: 0.5, y: 0.5 } });
+    expect(got.body.edits[0].removed).toBeUndefined();
+    expect(got.body.openingEdits).toEqual([{ panel: "p0", key: "s0", srcIdx: 0, srcC: [250, 0], kind: "window", c: [120, 0], widthCm: 200, removed: false, built: false }]);
+    expect((await getOblast({ ...t.lease, leaseToken: "q".repeat(32) })).status).toBe(409);                              // чужой токен — правок не отдаём
+    await pg`delete from trial_room_edits where job_id = ${id}`;
+    await pg`delete from trial_opening_edits where job_id = ${id}`;
+  });
+
   it("журнал К3: целиком на том `dorabotka/<NN>`; повтор — 200 repeated; другая запись на тот же номер — 409; опись не сходится — 422, на томе ничего", async () => {
     await clean();
     const id = await job();

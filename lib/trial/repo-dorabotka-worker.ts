@@ -21,7 +21,7 @@ import { trialDir } from "@/lib/trial/config";
 import { dorabotkaEff, type DorabotkaRebuildStatus, type DorabotkaReshenie } from "@/lib/trial/dorabotka-limit";
 import { KEEP_VERSIONS, pinAfterPublish, type Published } from "@/lib/trial/repo-bundle";
 import { readOrigPlanText, readPlanText, readPlanVersionText } from "@/lib/trial/repo-plan";
-import type { NewResult } from "@/lib/trial/repo-rebuild-worker";
+import { editsOf, openingEditsOf, type NewResult } from "@/lib/trial/repo-rebuild-worker";
 import { rows } from "@/lib/trial/sql";
 import { writePlan } from "@/lib/trial/storage";
 import { repinCurrentRelease } from "@/lib/trial/tour-bundle";
@@ -87,7 +87,8 @@ export async function leasedOblastInput(f: TrialRebuildLease, dir = trialDir()):
     if (ramki === null || do_ === null || posle === null) continue;
     try { istoriya.push({ nomer: p.nomer, ramki: JSON.parse(ramki), vektor_do: JSON.parse(do_), vektor_posle: JSON.parse(posle) }); } catch { /* запись побита — как нет */ }
   }
-  return { ok: true, nomer: m.nomer, oblasti: m.oblasti, bazaVersion: m.baza_version, plan: JSON.parse(text) as unknown, istoriya };
+  return { ok: true, nomer: m.nomer, oblasti: m.oblasti, bazaVersion: m.baza_version, plan: JSON.parse(text) as unknown, istoriya,
+    edits: await editsOf(m.job_id), openingEdits: await openingEditsOf(m.job_id) };
 }
 
 export type ZhurnalOut = { ok: true; repeated: boolean; papka: string } | { ok: false; error: "lease_lost" | "bad_journal" | "zhurnal_exists" | "write_failed"; detail?: string };

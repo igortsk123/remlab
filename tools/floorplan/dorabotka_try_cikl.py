@@ -40,9 +40,39 @@ def najti_osnovu(base, jid):
 def podgotovit(wd, jid, nomer, oblasti, oblast_in, bundle_baza, wd_baza):
     """Вход дочернего процесса → `<wd>/vhod.json`."""
     z = {'nomer': nomer, 'oblasti': oblasti, 'request_id': oblast_in.get('requestId')}
+    # правки человека к заданию (комнаты и проёмы) едут с `GET rebuild/<id>/oblast`; старый сервер их не отдаёт — тогда пусто, как раньше
     (Path(wd) / VHOD).write_text(json.dumps({
         'z': z, 'job_id': jid, 'plan_baza': oblast_in['plan'], 'istoriya': oblast_in.get('istoriya') or [], 'bundle_baza': bundle_baza,
+        'edits': _spisok(oblast_in.get('edits')), 'opening_edits': _spisok(oblast_in.get('openingEdits')),
         'wd_baza': str(wd_baza) if wd_baza else None}, ensure_ascii=False), encoding='utf-8')
+
+
+def _spisok(x):
+    return [e for e in x if isinstance(e, dict)] if isinstance(x, list) else []
+
+
+def nalozhit_pravki(vh, otchet=None):
+    """Функция «результат → результат с правками человека» или None (правок нет). Те же правила, что у перевыпуска (`reissue.one`): комнаты (`room_edits.apply`),
+    потом проёмы (`opening_edits.apply`); правка человека сильнее прочитанного. На копии: сохранённый результат задания остаётся без правок (они лежат в таблицах
+    и накладываются при каждой сборке). `otchet` (dict) — счётчик «правок / приложено» для итога."""
+    ed, op = _spisok(vh.get('edits')), _spisok(vh.get('opening_edits'))
+    if not ed and not op:
+        return None
+
+    def f(result):
+        import opening_edits
+        import room_edits
+        n = [0, 0]
+        if ed:
+            result, done = room_edits.apply(result, ed)
+            n[0] = len(done)
+        if op:
+            result, done = opening_edits.apply(result, op)
+            n[1] = len(done)
+        if otchet is not None:
+            otchet.update(komnat=len(ed), komnat_prilozheno=n[0], proyomov=len(op), proyomov_prilozheno=n[1])
+        return result
+    return f
 
 
 def kod_sbya(prichina, kod):
@@ -98,13 +128,16 @@ def vypolnit(wd, podmena=None):
         raw['otvet'] = chitat(vdir, zp, im, dp)
         return raw['otvet']
     sreda['sborka_result'] = pm.pop('sborka_result', None) or _sborka_result(R, vh, wd, raw)
+    pravki = {}
+    sreda['nalozhit_pravki'] = nalozhit_pravki(vh, pravki)
     try:
         if foto is None:
             raise W.Otkaz('нет листа исходного задания на этой машине', 'sbor')
         got = W.sdelat(vh['z'], R, sreda, chitat=chitat_i_zapomnit, sborka_result=sreda['sborka_result'], **pm)
         if not got.get('tur'):
             raise W.Otkaz('тур версии не собран: нет данных тура показанной версии', 'sbor')
-        return {'itog': 'ok', 'plan': got['plan'], 'result': got['result'], 'tur': got['tur'], 'zametki': got['zametki'], 'sek': got['sek']}
+        return {'itog': 'ok', 'plan': got['plan'], 'result': got['result'], 'tur': got['tur'], 'zametki': got['zametki'], 'sek': got['sek'],
+                'pravki': pravki}
     except W.Pozzhe as e:
         return {'itog': 'pozzhe', 'prichina': str(e)}
     except W.Otkaz as e:

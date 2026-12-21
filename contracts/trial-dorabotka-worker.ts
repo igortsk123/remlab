@@ -1,6 +1,7 @@
 // «Поправить рамкой» (Z44, К10): что воркер правки получает при claim строки очереди `kind='oblast'`, что отдаёт при публикации и какими кодами
 // сообщает сбой. Текста человека нет (владелец TG 6550). Серверная часть — `lib/trial/repo-dorabotka-worker.ts`; воркер — `tools/floorplan/dorabotka_try_worker.py`.
 import { z } from "zod";
+import type { TrialOpeningEdit, TrialRoomEdit } from "@/contracts/trial";
 
 /** Коды сбоя правки, которые воркер шлёт в `…/rebuild/fail` (к общим кодам пересборки):
  *  `pozzhe` — окно подписки занято или нет входа: до модели не дошло, правка и попытка не тратятся (страница — «сбой», можно повторить);
@@ -66,4 +67,8 @@ export type TrialOblastInput = {
   bazaVersion: number;
   plan: unknown;
   istoriya: { nomer: number; ramki: unknown; vektor_do: unknown; vektor_posle: unknown }[];
+  /** Подтверждённые правки человека к заданию (комнаты и проёмы) — те же, что получает перевыпуск (`GET reissue/<id>`): воркер накладывает их на новую сборку листа,
+   *  правка человека сильнее прочитанного (иначе «Доработать» молча возвращает прочитанные имена, размеры и проёмы в пересобранных комнатах). Старый воркер поля не читает. */
+  edits: TrialRoomEdit[];
+  openingEdits: TrialOpeningEdit[];
 };

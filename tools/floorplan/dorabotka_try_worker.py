@@ -637,10 +637,13 @@ def _sobrat_versiyu(itog, otchet, baza, sreda, R, sborka_result, komnaty_novye, 
     if not bundle:
         return result, None
     zona = zona_3d(otchet)
-    vne = komnaty_vne(bundle, komnaty_novye(result, itog), itog, zona)
+    # правки человека (комнаты, проёмы) — на копию для сборки тура; в `result` задания они не пишутся (лежат в таблицах и накладываются при каждой сборке, как у перевыпуска)
+    nalozhit = sreda.get('nalozhit_pravki')
+    res_tur = nalozhit(result) if nalozhit else result
+    vne = komnaty_vne(bundle, komnaty_novye(res_tur, itog), itog, zona)
     import dorabotka_storozh as DS
     try:
-        tur = sborka_tur(result, itog, bundle, vne)
+        tur = sborka_tur(res_tur, itog, bundle, vne)
         if vne:
             DS.perenesti(bundle, tur, vne)
             bad = DS.proverit(bundle, tur, vne)
