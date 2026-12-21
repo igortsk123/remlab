@@ -48,6 +48,7 @@ const FX = {
   bed2: "tests/fixtures/demo-bedroom-2-one-1107.json",
   garderob: "tests/fixtures/demo-bedroom-2-garderob-1220.json",
   hall: "tests/fixtures/demo-hall-1107.json",
+  hallMain: "tests/fixtures/demo-hall-glavnoe-1221.json",
 };
 // вид 1 в проёме входа: глубина от плоскости двери, сдвиг вдоль неё, взгляд внутрь; `band` — полоса у стены двери (ступень
 // `CAM_V2_BAND`, T-73/5): до `band.side` см от края проёма, глубина `band.depth`
@@ -336,6 +337,15 @@ describe("кадр упирается в мебель", () => {
     const p = api.camPairAll([list], W, H, corners(W, H)), blk = api.camFrameBlock(p.cams[0]!, list, W, H);
     expect(blk, p.how).toBeLessThan(6);
     if (blk) expect(p.warns.join(" ")).toContain("frame_blocked");
+  });
+  // T-20261220-krovat-podushki, директор 21.12: лист 054 — дверь в торце прихожей 273×150, шкаф в 1 м от неё; `mainBlock` зоны («шкаф-купе —
+  // помеха для упора») отсекал каждую точку у двери, откуда шкаф виден, — оставались два вида в пустую стену (доля шкафа 0 %).
+  it("прихожая 054: шкаф виден в виде 1 не меньше чем на 40 % (было 0 %), вид 1 остался в зоне двери; ступень названа WARN main_free", () => {
+    const g = load(FX.hallMain), a = apiOf(g.room), { w, d } = g.room, l = its(g.variants[0]!);
+    const p = a.camPairAll([l], w, d, corners(w, d)), m = /main_low share=([0-9.]+)/.exec(p.warns.join(" "));
+    expect(m ? Number(m[1]) : 1, p.how).toBeGreaterThanOrEqual(0.4);
+    expect(p.warns.join(" ")).toContain("main_free");
+    doorCheck(a, g.room, p.cams[0]!, "054");
   });
   it("фикстуры спален и прихожей: упор вида 1, если остался, назван в WARN frame_blocked (молчаливого упора нет)", () => {
     const bad: string[] = [];

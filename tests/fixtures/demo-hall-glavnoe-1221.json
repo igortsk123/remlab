@@ -1,0 +1,58 @@
+{
+ "_about": "Прихожая листа 054 сотни /try (21.12.2026): дверь в восточной стене, шкаф в 1 м от неё — «шкаф-купе помеха для упора» отсекал каждую точку у двери, откуда шкаф виден; оставались два вида в пустую стену. Тест demo-cams-v2.test.ts «главная вещь не помеха». Данные с боевого тура без правок.",
+ "room": {
+  "w": 273.0,
+  "d": 150.0,
+  "openings": [
+   {
+    "kind": "door",
+    "offset_cm": 30.0,
+    "width_cm": 90.0,
+    "swing_cm": 90,
+    "hinge": "left",
+    "is_entrance": true,
+    "into": false,
+    "wall": "east"
+   },
+   {
+    "kind": "door",
+    "offset_cm": 25.0,
+    "width_cm": 80.0,
+    "swing_cm": 80,
+    "hinge": "right",
+    "is_entrance": false,
+    "into": false,
+    "wall": "west"
+   },
+   {
+    "kind": "door",
+    "offset_cm": 30.0,
+    "width_cm": 70.0,
+    "swing_cm": 70,
+    "hinge": "right",
+    "is_entrance": false,
+    "wall": "north"
+   }
+  ],
+  "radiators": [],
+  "kind": "hall",
+  "title": "Прихожая (лист 054 сотни: шкаф у двери, T-20261220-krovat-podushki)"
+ },
+ "variants": [
+  {
+   "id": "opus-hall-1",
+   "style": "сканди",
+   "items": [
+    {
+     "role": "шкаф",
+     "x": 135.0,
+     "y": 55.0,
+     "w": 70.0,
+     "d": 60.0,
+     "h": 144.0,
+     "rot": 0.0
+    }
+   ]
+  }
+ ]
+}

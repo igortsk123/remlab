@@ -7665,13 +7665,14 @@ function camNear(c,it){
 // ГЛАВНАЯ ВЕЩЬ КОМНАТЫ СЕБЕ НЕ ПОМЕХА (T-20261107-01, обложка спальни 2): кровать — то, ради чего кадр; в спальне 4,50×2,93 любая
 // точка, откуда кровать видна на 2/3 и больше, стоит к ней ближе CAM_NEAR, и правило отсекало все такие точки — пара смотрела на угол
 // шкафа и окна, кровать срезана краем. Главная вещь (`camIsMain`) не считается помехой; остальная близкая мебель — как прежде
+let camMainFree=false;   // «главная вещь не помеха» (camPairV2k, ступень после `CAM_V2_ANY`): и в зонах с `mainBlock` — иначе в тесной прихожей нет ни одной точки на шкаф
 function camBlock(c,its,yl0){
   const yl=yl0===undefined?-1/3:yl0;
   let sum=0, worst=0, who='';
   (its||[]).forEach(it=>{
     // ковёр — пол; дальнее — содержание кадра; главная вещь — не помеха, кроме зоны с `mainBlock` (T-20261107-05/4, ведущий: «шкаф-купе —
     // помеха для „в упор“»: в коридоре камера у дверцы шкафа-купе, глядя на неё, давала кадр — одна дверца во весь экран)
-    if(it.decor||camItemH(it)<=2||camNear(c,it)>CAM_NEAR||(camIsMain(it)&&!camZ().mainBlock))return;   // декор — только у самого глаза (`camDecorEye`) и штрафом
+    if(it.decor||camItemH(it)<=2||camNear(c,it)>CAM_NEAR||(camIsMain(it)&&(!camZ().mainBlock||camMainFree)))return;   // декор — только у самого глаза (`camDecorEye`) и штрафом
     const b=camProj(c,it,0,camItemH(it)); if(!b)return;
     const cov=Math.max(0,Math.min(b.x1,1)-Math.max(b.x0,-1))/2*Math.max(0,Math.min(b.y1,1)-Math.max(b.y0,yl))/2;
     sum+=cov; if(cov>worst){worst=cov;who=it.role;}
@@ -8827,7 +8828,7 @@ function camV2View(raw,S,reqs,lev,cv,why){
 // Выбор пары: лучшая по прежнему ключу; если у её вида 1 изъян, берётся пара с лучшим РАНГОМ вида 1 (`rankC`): сперва главное — доля ≥ `main`,
 // иначе чем доля больше (ступени по 25 %), тем лучше; потом без упора. Только когда обязательное (`mm`) не хуже и после доводки не видно не больше,
 // чем у прежней пары (отчёт покрытия как в данных: `camV2Out`, `missing`). Нет лучшей — как было, WARN `frame_blocked` / `main_low`
-const CAM_FRAMEBLK={close:50, tallH:100, tallD:100, share:0.3, step:0.1, main:2/3};
+const CAM_FRAMEBLK={close:50, tallH:100, tallD:100, share:0.3, step:0.1, main:2/3, mainClose:45};
 function camFrameBlock(c,its,W,H){
   const G=CAM_FRAMEBLK, e=camLiveSpot(c,W,H), a=(c.rot||0)*Math.PI/180, fx=Math.sin(a), fy=-Math.cos(a), half=(c.fov||72)/2*Math.PI/180; let worst=0;
   for(const it of its||[]){
@@ -8844,6 +8845,20 @@ function camFrameBlock(c,its,W,H){
     const sh=a1>a0?(a1-a0)/(2*half):0;
     if(dmin<G.close||(h>=G.tallH&&dmin<G.tallD&&sh>=G.share))worst=Math.max(worst,Math.max(1,Math.ceil(sh/G.step-1e-9)));}
   return worst;
+}
+// ближайшая к глазу точка контура главной вещи в кадре, см (Infinity — главной в кадре нет): в «главная вещь не помеха» (прихожая) вешалка
+// вплотную закрывает кадр (лист 055: вешалка в ~30 см, пол-кадра — одна рейка) — ближе `mainClose` (45 см) такая точка не берётся
+function camMainNear(c,its,W,H){
+  const e=camLiveSpot(c,W,H), a=(c.rot||0)*Math.PI/180, fx=Math.sin(a), fy=-Math.cos(a), half=(c.fov||72)/2*Math.PI/180; let dmin=Infinity;
+  for(const it of its||[]){
+    if(!camIsMain(it))continue;
+    const rr=(it.rot||0)*Math.PI/180, ca=Math.cos(rr), sa=Math.sin(rr);
+    for(let i=0;i<=8;i++)for(let j=0;j<=8;j++){
+      if(i%8&&j%8)continue;
+      const dx=(i/4-1)*it.w/2, dy=(j/4-1)*it.d/2, px=it.x+dx*ca-dy*sa-e.x, py=it.y+dx*sa+dy*ca-e.y, f=px*fx+py*fy;
+      if(f<=0)continue;
+      if(Math.abs(Math.atan2(px*fy-py*fx,f))<=half+1e-9)dmin=Math.min(dmin,Math.hypot(px,py));}}
+  return dmin;
 }
 function camPairV2k(L,W,H,cs,opt){
   opt=opt||{}; const G=CAM_V2, Z=camZ(), I=Z.intent||{}, V=L.length, warns=[], KEEP=opt.keep||null;
@@ -8893,7 +8908,7 @@ function camPairV2k(L,W,H,cs,opt){
   // зона шире / стена вдоль взгляда — 6; `short` — недобор вида 2 до дальней зоны шире, шагами `shortStep` см (0 — в зоне)
   const flags=(c,z,gz)=>{c.wide=z===2||z===3; c.any=z===3; c.band=z===4; c.off=c.band?Math.round(bandOff(c.x,c.y)):0; c.graze=gz;
     c.short=c.any?Math.ceil(Math.max(0,G.farWide*depN-farOf(c.x,c.y))/G.shortStep-1e-9):0;};
-  const minLev=c=>c.any?CAM_V2_ANY:c.band?CAM_V2_BAND:c.wide||c.graze?6:0;
+  const minLev=c=>c.step?CAM_V2_ANY+1:c.any?CAM_V2_ANY:c.band?CAM_V2_BAND:c.wide||c.graze?6:0;
   // направления: на центр мебели (вид 2 обеда — на группу стола) веером и прямо на обязательное / то, что вид обязан показать
   const tgt=view=>{if(view===1&&kind==='dining'){const g=[S[0].tbl].concat(S[0].chairs).map(i=>its0[i]); return [g.reduce((a,it)=>a+it.x,0)/g.length,g.reduce((a,it)=>a+it.y,0)/g.length];}
     return [kx,ky];};
@@ -8959,16 +8974,16 @@ function camPairV2k(L,W,H,cs,opt){
     // целиком шагами 0,1 (у смысла 'dining' вид 2 обязан показать стол — главное без этого терялось: гостиная /demo от окна — диван за спиной)
     return [b.c.short||0,a.k[0]+b.k[0],Math.ceil(Math.max(0,G.pairFar*Math.hypot(W,H)-Math.hypot(a.c.x-b.c.x,a.c.y-b.c.y))/G.shortStep-1e-9),mainLack(b.c),a.k[1]+b.k[1],a.k[2]+b.k[2],a.k[3]+b.k[3],a.k[4]+b.k[4],Math.ceil(a.c.off/G.band.step-1e-9),a.k[5]+b.k[5],mm,p.near?1:0,a.k[6]+b.k[6],a.c.fov+b.c.fov,a.c.x,a.c.y,a.c.rot,b.c.x,b.c.y,b.c.rot];};
   const PK_MM=10;   // место `mm` (непокрытое обязательное пары) в ключе пары
+  const MQN=CAM_FRAMEBLK.main-1e-9;
+  const altOf=(best,T1,T2,lim,lev)=>{const r0=rankC(best.a.c), mq0=MQ(best.a.c);
+    const A=T1.concat(top0(0,lev,c=>!c.blk), top0(0,lev,c=>!c.blk&&MQ(c)>=MQN), top0(0,lev,c=>MQ(c)>mq0+0.05)), seenA=new Set(); let r=null;
+    for(const a of A){if(seenA.has(a.c)||a.c.fov>lim||(lev<CAM_V2_ANY&&!ok(a.k)))continue; seenA.add(a.c);
+      const ra=rankC(a.c); if(cmp(ra,r0)>=0)continue;
+      for(const b of T2){if(b.c.fov>lim||(lev<CAM_V2_ANY&&!ok(b.k)))continue; const k=pairKey(a,b); if(!k||k[PK_MM]>best.k[PK_MM])continue;
+        const rk=ra.concat(k); if(!r||cmp(rk,r.rk)<0)r={a,b,k,rk};}}
+    return r;};
   let pick=null, relax=0;
   for(const lev of CAM_V2_LADDER){const T1=top(0,lev), T2=top(1,lev);
-    const MQN=CAM_FRAMEBLK.main-1e-9;
-    const altOf=(best,T1,T2,lim,lev)=>{const r0=rankC(best.a.c), mq0=MQ(best.a.c);
-      const A=T1.concat(top0(0,lev,c=>!c.blk), top0(0,lev,c=>!c.blk&&MQ(c)>=MQN), top0(0,lev,c=>MQ(c)>mq0+0.05)), seenA=new Set(); let r=null;
-      for(const a of A){if(seenA.has(a.c)||a.c.fov>lim||(lev<CAM_V2_ANY&&!ok(a.k)))continue; seenA.add(a.c);
-        const ra=rankC(a.c); if(cmp(ra,r0)>=0)continue;
-        for(const b of T2){if(b.c.fov>lim||(lev<CAM_V2_ANY&&!ok(b.k)))continue; const k=pairKey(a,b); if(!k||k[PK_MM]>best.k[PK_MM])continue;
-          const rk=ra.concat(k); if(!r||cmp(rk,r.rk)<0)r={a,b,k,rk};}}
-      return r;};
     for(const lim of (lev===CAM_V2_ANY?[90]:CAM_FOVS)){let best=null;
       for(const a of T1){if(a.c.fov>lim||(lev<CAM_V2_ANY&&!ok(a.k)))continue;
         for(const b of T2){if(b.c.fov>lim||(lev<CAM_V2_ANY&&!ok(b.k)))continue; const k=pairKey(a,b); if(k&&(!best||cmp(k,best.k)<0))best={a,b,k};}}
@@ -8976,6 +8991,32 @@ function camPairV2k(L,W,H,cs,opt){
       if(best){pick=best; break;}}
     if(pick){relax=lev; break;}}
   if(!pick)return KEEP?null:fail('no_pair');
+  // ГЛАВНАЯ ВЕЩЬ НЕ ПОМЕХА (T-20261220-krovat-podushki, директор 21.12: прихожая 054 — вид в пустую стену): `mainBlock` зоны («шкаф-купе — помеха
+  // для „в упор“», T-20261107-05/4) в тесной прихожей отсекал каждую точку у двери, откуда шкаф виден, — оставались два вида от шкафа. Если доля
+  // главного в виде 1 < 2/3 — точки В ТОЙ ЖЕ зоне двери (глубина — как у зоны, взгляд не в стену двери — до 90° от нормали, а не G.inward) пересчитываются без этой помехи, взгляд на главную вещь.
+  // Берутся, только если ранг `rankC` строго лучше, обязательное не хуже и после этого не видно не больше, чем у прежней пары. Вплотную
+  // (ближе 20 см) к самой вещи по-прежнему отсекает `camHard`. Остаток — WARN main_free
+  const mqRaw=c=>{let q=1; for(let v=0;v<V;v++){const ms=S[v].mains; if(!ms.length)continue;
+    q=Math.min(q,Math.max(0,...ms.map(i=>{const r=c.raw[v][S[v].pos.get(i)]; return Math.min(...r.filter((_,j)=>j!==JPH).map(x=>x.s?x.q:0));})));} return q;};
+  if(!KEEP&&S[0].mains.length&&MQ(pick.a.c)<MQN){
+    const addIn=(x,y)=>{x=Math.round(Math.min(Math.max(x,3),W-3)); y=Math.round(Math.min(Math.max(y,3),H-3));
+      const pk='0s:'+x+','+y; if(seen.has(pk)||camAtWindow(x,y,W,H))return; seen.add(pk);
+      const d=farOf(x,y); if(d<0||d>Math.max(...G.depthWide)+1e-9)return;
+      const ms=S[0].mains.map(i=>its0[i]), tx=ms.reduce((q,it)=>q+it.x,0)/ms.length, ty=ms.reduce((q,it)=>q+it.y,0)/ms.length, base=aim(x,y,tx,ty), rots=[];
+      for(let k=-G.fan1;k<=G.fan1;k+=G.step)rots.push(nrm(base+k));
+      for(const rot of rots)for(const fov of CAM_FOVS){const c={x,y,rot,fov,k:pk}; if(!facing(rot,pt.n,90)||!camV2Free(c,W,H))continue;
+        if(!LM.every(its=>camV2Phys(c,its,W,H))||LM.some(its=>camMainNear(c,its,W,H)<CAM_FRAMEBLK.mainClose))continue;
+        flags(c,1,false); c.step=true; c.view=0; c.kind=kind; c.blk=Math.max(0,...LM.map(its=>camFrameBlock(c,its,W,H)));
+        c.raw=LM.map((its,v)=>camV2Raw(c,its,W,H,S[v].ids)); c.cv=null; c.mq=null; C[0].push(c);}};
+    camMainFree=true; try{for(const x of gx)for(const y of gy)addIn(x,y);} finally{camMainFree=false;}
+    const lev=CAM_V2_ANY+1, r0=rankC(pick.a.c), mq0=MQ(pick.a.c);
+    const cands=C[0].filter(c=>c.step&&mqRaw(c)>0.25).map(c=>({c,m:MQ(c)})).filter(x=>x.m>mq0+0.05)
+      .sort((p,q)=>cmp(rankC(p.c),rankC(q.c))||q.m-p.m).slice(0,24).map(x=>({c:x.c,k:keyOf(x.c,lev,true)}));
+    const T2=top(1,relax); let alt=null;
+    for(const a of cands){const ra=rankC(a.c); if(cmp(ra,r0)>=0)continue;
+      for(const b of T2){const k=pairKey(a,b); if(!k||k[PK_MM]>pick.k[PK_MM])continue; const rk=ra.concat(k); if(!alt||cmp(rk,alt.rk)<0)alt={a,b,k,rk};}}
+    if(alt){alt.alt=pick.alt||pick; pick=alt;}
+  }
   // ДОВОДКА (ступень 1 Codex): точка ±`refine.cm`, поворот ±`refine.deg`° — та же зона, физика, не дубль; ключ вида строго лучше;
   // покрытие пары и обязательное вида по маске не хуже
   let BLKG=true;
@@ -9013,6 +9054,7 @@ function camPairV2k(L,W,H,cs,opt){
     if(x.c.band)why.set('band',{w:`door_wall_band off=${x.c.off}`});
     if(why.size)warns.push(`view=C${view+1}${view?` intent=${kind}`:''} relax=${relax} reason=${[...why.values()].map(o=>o.w).join('; ')}`);});
   if(a2.blk)warns.push(`view=C1 relax=${relax} reason=frame_blocked share_steps=${a2.blk}`);
+  if(a2.step)warns.push(`view=C1 relax=${relax} reason=main_free depth=${Math.round(farOf(a2.x,a2.y))}cm`);
   if(MQ(a2)<CAM_FRAMEBLK.main-1e-9)warns.push(`view=C1 relax=${relax} reason=main_low share=${MQ(a2).toFixed(2)}`);
   const lv=Math.min(...L.map(its=>[3,2,1].find(l=>!camHard(a2,its,l))||0));
   const ratio=x=>Math.min(...L.map((_,v)=>camV2View(x.c.raw[v],S[v],camV2Req(S[v],x.c.view,kind,relax),relax,cvOf(x.c)[v],true).ratio));
