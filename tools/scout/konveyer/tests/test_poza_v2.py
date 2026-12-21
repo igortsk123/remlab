@@ -116,9 +116,9 @@ def test_graf_uv_orient_90_sovpadaet_s_graf_uv():
     assert np.allclose(a, b, atol=1e-6)
 
 
-def test_vyklyuchateli_k5_2_vyklyucheny_krome_proekcii_i_poza_py_ne_tronut():
-    pr = V2.pravila()
-    assert pr['poza_v2'] is False and pr['kamera_v_graf'] is False and pr['orientaciya_yavno'] is False and pr['proekciya_foto'] is True and pr['tekstura_4096'] is False
+def test_vyklyuchateli_k5_2_vyklyucheny_i_poza_py_ne_tronut():
+    pr = V2.pravila()                                                  # проекция фото выключена словом владельца 21.12 (TG 3780–3788)
+    assert pr['poza_v2'] is False and pr['kamera_v_graf'] is False and pr['orientaciya_yavno'] is False and pr['proekciya_foto'] is False and pr['tekstura_4096'] is False
     assert pr['iou_ok'] == 0.90 and pr['iou_review'] == 0.85
 
 

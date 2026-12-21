@@ -74,6 +74,27 @@ def modeli_ryada(r):
     return [p.split('"')[0] for p in r.split('data-src="')[1:]]
 
 
+def test_brakuet_tolko_chelovek_na_stranice(tmp_path):
+    """Владелец TG 3780–3788: на вкладке с `brak_tolko_chelovek` брак по проверкам программы — «на проверке» с пометкой;
+    запись-пометка (`kontrakt.v_pometku`) видна причиной на любой вкладке."""
+    n = nastrojka(tmp_path)
+    POM = '112923:7777777777777777'
+    papka = pasport(tmp_path / 'progon-1', POM, [('gen', 'proshla', ''), ('forma', 'ne_proshla', 'dyra: в модели провал'), ('cvet', 'proshla', '')], 'ne_provereno')
+    d = json.loads((papka / 'pasport.json').read_text(encoding='utf-8'))
+    d['shagi'][1]['chisla'] = {'polosa': 'glazom', 'polosa_koda': None, 'pometka_koda': True}
+    (papka / 'pasport.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+    os.utime(papka / 'pasport.json', (1_700_000_000, 1_700_000_000))
+    itog, html = sobrat(n, tmp_path)
+    p = ryad(html, POM)
+    assert 'БРАК' not in p and 'НА ПРОВЕРКЕ' in p and 'Пометка программы: форма: dyra' in p, p
+    assert 'БРАК' in ryad(html, BRAK), 'без ключа вкладки прежний брак программы — как было'
+    n['konvejery'][0]['brak_tolko_chelovek'] = True
+    itog, html = sobrat(n, tmp_path)
+    b = ryad(html, BRAK)
+    assert 'БРАК' not in b and 'НА ПРОВЕРКЕ' in b and 'Пометка программы' in b and 'дыра' in b, b
+    assert itog['k1']['brak'] == 0, itog['k1']
+
+
 def test_vse_modeli_i_brak_s_prichinoj(tmp_path):
     itog, html = sobrat(nastrojka(tmp_path), tmp_path)
     assert itog['k1'] == {'ok': 0, 'zhdet_dir': 1, 'proverka': 0, 'brak': 1, 'перепроверяем': 0, '?': 0, 'net': 1, 'всего': 3, 'моделей': 2, 'версий': 2, 'не_сжато': 0}, itog

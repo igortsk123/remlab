@@ -75,6 +75,7 @@
     {
       "klyuch": "k5",
       "proekciya": false,
+      "brak_tolko_chelovek": true,
       "dorogi": ["odno", "kod"],
       "nazvanie": "Конвейер 5: Trellis + Pixal3D",
       "pro": "Форма Trellis2, покраска Pixal3D (прежняя покраска, без проекции фото). Собирается: появятся здесь сами.",
@@ -86,6 +87,7 @@
       "klyuch": "k51",
       "konvejer": "k5",
       "proekciya": true,
+      "brak_tolko_chelovek": true,
       "bez_spiska": true,
       "dorogi": ["odno", "kod"],
       "nazvanie": "К5.1: новая покраска (проекция фото)",

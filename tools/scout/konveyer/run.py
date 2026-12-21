@@ -9,6 +9,8 @@
 • После отказа шага (ne_proshla) следующие не запускаются (`ostanovka_posle_otkaza`): деньги не тратим на отклонённую форму; у них ne_provereno.
   Ключ `posle_otkaza` (список имён) — кроме этих шагов: они идут и после брака (упаковка и лист — модель у бракованного тоже есть);
   только без машины: платный шаг после брака не запускается, даже если назван. Нужного файла нет — берётся запасной по `zamena_vhoda`.
+• Бракует только человек (владелец TG 3780–3788): ключ `pometka_vmesto_braka_s` (shagi-k5.json) — с этого шага отказ проверки программы
+  пишется пометкой (`K.v_pometku`: polosa glazom): товар не останавливается, итог не «не готово», новой платной попытки нет — переделку решает человек.
 • МОДЕЛЬ КОДОМ (`zapas.py`): отказ put, два сбоя gen, потолок денег — в конце прогона коробка по размеру с фото и пометка «не дошёл: шаг — почему» (не «готово»).
 • ВОРОТА `--vorota` (`vorota.py`): первая модель нейросети — на глаз; без ответа «годна» остальные не запускаются (код выхода 4).
 • ПАРТИЯ — товары конвейера, а не одна команда (`partiya.py`, внутри `vypolnit` — мелкие прогоны, поток и прямой вызов тоже): набралось ≥ vorota_ot_tovarov без «годна» — ворота;
@@ -481,7 +483,7 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
             st.log(f'   {tovar.nomer}: {imya} — пересчёт: {pochemu}')
             tot_zhe = False
     if tot_zhe:
-        if z and z['status'] == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
+        if z and _otkaz_ostanavlivaet(imya, z['status'], z.get('chisla'), cfg):
             st.stop = st.stop or f'шаг {imya} не прошёл: {z.get("prichina", "")}'  # отказ прошлого запуска держит и этот: на отклонённое денег не тратим
         if z:
             _ne_prim_zapomnit(st, imya, z['status'], z.get('prichina', ''), cfg)   # шаг не менялся, «не относится» всё равно ведёт дальше
@@ -586,9 +588,18 @@ def _vyzvat_paket(f_paket, sostoyaniya: list, kontekst: K.Kontekst, zamena=None)
     return PM.po_resursu(out, tovary, nachalo)
 
 
+def _otkaz_ostanavlivaet(imya: str, status: str, chisla: dict | None, cfg: dict) -> bool:
+    """Отказ шага останавливает товар (`ostanovka_posle_otkaza`) — кроме пометки программы (`K.v_pometku`): бракует только человек, товар идёт до покраски."""
+    if status != 'ne_proshla' or not cfg.get('ostanovka_posle_otkaza', True):
+        return False
+    return not (K.pometka_vmesto_braka(imya, cfg) and K.na_proverke({'status': status, 'chisla': chisla}))
+
+
 def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: float, cfg: dict, kontekst: K.Kontekst) -> None:
     if not rez.vremya_s:
         rez.vremya_s = round(time.time() - t0, 3)
+    if K.v_pometku(imya, rez, cfg):                                      # до записи: итог, переделка и страница видят пометку, не брак
+        st.log(f'   {st.tovar.nomer}: {imya} — пометка программы (бракует только человек): {str(rez.prichina)[:160]}')
     z0 = st.pas.zapis(imya)
     if cfg['shagi'].get(imya, {}).get('mashina') and rez.status != 'proshla' and z0 and z0['status'] == 'proshla' \
             and z0.get('dannye_sha') and z0['dannye_sha'] == st.dannye.get(imya) and st.pas.vyhod_na_meste(imya):
@@ -615,7 +626,7 @@ def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: floa
     _uchest(kontekst, rez)
     st.dollary += rez.dollary
     st.schitano.append(imya)
-    if rez.status == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
+    if _otkaz_ostanavlivaet(imya, rez.status, rez.chisla, cfg):
         st.stop = st.stop or f'шаг {imya} не прошёл: {rez.prichina}'       # причина — первого брака
     _ne_prim_zapomnit(st, imya, rez.status, rez.prichina, cfg)
 
