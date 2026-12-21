@@ -6031,6 +6031,10 @@ function variantCount(v){ return totalsOf(variantProducts(v)).n; }
 const isBoxItem=i=>!!(i&&i.strategy==='opus_box');
 // «пока без модели» — не про плоскости: ковёр, картина, зеркало — это фото товара на плоскости, другой модели им не будет
 const trNoModelNote=(noMsid,i)=>!!noMsid&&!(i&&i.strategy==='procedural_plane');
+// название предмета: «Bathtub · 160×70 см» → «Ванна · 160×70 см» (только начало до « · » и только вид из словаря; названия товаров не трогаем)
+const trNameRu=n=>{const m=/^([^·]*?)(\s+·\s+.*)?$/.exec(String(n==null?'':n)), ru=m&&!/[А-Яа-яЁё]/.test(m[1])?TR_TIP_RU[trTipKey(m[1])]:''; return ru?ru.charAt(0).toUpperCase()+ru.slice(1)+(m[2]||''):String(n==null?'':n);};
+// подпись коробки в списке: «подходящего товара пока нет» (тот же текст, что у комнаты без товара — `noSpaceShort`); не коробка и плоскость — пусто
+const trKorobkaNota=i=>isBoxItem(i)&&trNoModelNote(true,i)?noSpaceShort():'';
 // плоскость с ценой — товар: входит в сумму комнаты, значит цена и ссылка в строке есть (директор 10.12); без цены (зеркало) — как коробка
 const trFlatGoods=(i,a)=>!!(i&&i.strategy==='procedural_plane'&&a&&a.price>0);
 function variantBoxes(v){ return (variantItems(v)||[]).filter(isBoxItem).length; }
@@ -7565,7 +7569,7 @@ const CAM_EYE=CAM_POSE.eye, CAM_TGT=CAM_POSE.eye-400*Math.tan(CAM_POSE.pitch*Mat
 const CAM_LOW=0.10;
 const CAM_ROLE_H={'ковёр':1,'торшер':160,'стеллаж':180,'кашпо':60,'стул':90,'диван':85,'кресло':90,'столик':40,
   'тв-тумба':55,'стол обеденный':75,'комод':85,'пуф':45};
-function camItemH(it){const r=String(it.role||'').replace(/\s+\d+$/,'');
+function camItemH(it){const r=camRole(it);
   const h=r==='ковёр'?1:(+it.h>0?+it.h:(CAM_ROLE_H[r]||80));
   // НА ТВ-ТУМБУ СЕРВЕР САМ СТАВИТ ТЕЛЕВИЗОР (`draft_render.scene_from_request`, ~70 см экрана): камера должна видеть его
   // как помеху, а не одну низкую тумбу (14.10: в «джапанди» спина телевизора закрывала пол-кадра)
@@ -7803,7 +7807,19 @@ function camFixNear(c){
 // ракурса 1; у ракурса 2 правило (1) остаётся оценкой (он показывает комнату с другой стороны).
 let CAM_LEVEL=0;   // ступень последнего подбора ракурса 1 (3 — все правила, 2/1 — послабления; живая проверка печатает её)
 const CAM_MIN_DIST=80, CAM_EDGE=0.06;   // 3 % ширины кадра = 0,06 в долях −1…1
-const camRole=it=>String(it.role||'').replace(/\s+\d+$/,'');
+// TIPRU START — блок исполняет и `tools/flat3d/demo-cams.mjs` (внутри CAMFIT, сам по себе); без него ракурс английских видов считается вслепую
+// Z94 цикл 2 (директор 20.12): нейросеть иногда называет вид по-английски (HoZDNqT5: `bathtub`, `basin`, `toilet`, `sofa`…) — в списке и в расчёте ракурса
+// нужно русское название вида, как у остальных туров («ванна», «раковина», «унитаз»), не код. Одно место: словарь ниже; вида в нём нет — как пришло.
+const TR_TIP_RU={'sofa':'диван','armchair':'кресло','chair':'стул','table-dining':'стол обеденный','dining-table':'стол обеденный','table':'стол','desk':'письменный стол',
+  'coffee-table':'столик','side-table':'столик','tv-stand':'тв-тумба','tv-unit':'тв-тумба','dresser':'комод','bed':'кровать','nightstand':'тумба прикроватная','wardrobe':'шкаф',
+  'shelving':'стеллаж','bookcase':'стеллаж','fridge':'холодильник','refrigerator':'холодильник','stove':'плита','cooktop':'плита','sink':'мойка','bathtub':'ванна','bath':'ванна',
+  'basin':'раковина','washbasin':'раковина','toilet':'унитаз','shower':'душевая кабина','washing-machine':'стиральная машина','vanity':'тумба под раковину',
+  'rug':'ковёр','mirror':'зеркало','plant':'растение','shelf':'полка','pouf':'пуф','fireplace':'камин','floor-lamp':'торшер'};
+const trTipKey=s=>String(s||'').trim().toLowerCase().replace(/[\s_]+/g,'-');
+// роль с номером места («bathtub 2») → «ванна 2»; кириллица и неизвестное — без изменений
+const trTipRu=r=>{const m=/^(.*?)(\s+\d+)?$/.exec(String(r==null?'':r)), h=m?m[1]:'', ru=h&&!/[А-Яа-яЁё]/.test(h)?TR_TIP_RU[trTipKey(h)]:''; return ru?ru+(m[2]||''):String(r==null?'':r);};
+// TIPRU END
+const camRole=it=>trTipRu(String(it.role||'').replace(/\s+\d+$/,''));   // англ. вид ответа нейросети — по словарю `TR_TIP_RU` (Z94 цикл 2)
 // ВЫСОКОЕ — ЦЕЛИКОМ ИЛИ ВНЕ КАДРА (прогон d8 16.10, сканди, ракурс 2: от торшера у правого края — кусок абажура и пин у
 // границы). Торшер, стеллаж, витрина (≥ 120 см, кроме ТВ-тумбы): срез левым/правым краем кадра — нарушение → роль или ''
 function camTallCut(c,its){
@@ -12049,7 +12065,7 @@ const TRIAL_MASK_EN={englishNames:true, hideShops:true};
 function MASK(){return TRIAL()?(LANG==='en'?TRIAL_MASK_EN:null):maskOf(FLAT);}
 function maskRoleEn(r){const b=String(r||'').replace(/\s+\d+$/,''); return (window.__trText&&window.__trText(b))||'';}
 // ПОМОЩНИКИ ПОКАЗА ТОВАРА — все места вывода названия, магазина и ссылки «В магазин» идут через них (demo-31)
-function itemName(p, role){return maskName(p, role, MASK(), namesEn(), maskRoleEn);}
+function itemName(p, role){const n=maskName(p, role, MASK(), namesEn(), maskRoleEn); return LANG==='en'?n:trNameRu(n);}
 // ПРОБА: название товара — нейтральное по роли («Диван»), строка роли под ним его повторяет («Диван / диван», T-20261109-20/3) — не показываем;
 // на английском русскую роль не показываем вовсе
 function trRoleDup(name, role){ if(!TRIAL())return false;
@@ -12153,7 +12169,7 @@ function shotListHtml(s){
           `<div class="t"><b>${itemName(a,a.role)}</b>`+
           // мягкое (demo-24) — без пометки, роль без номера слота (владелец и ведущий 23.10)
           // условная ткань (T-74/2) — с пометкой «у окна, вид условный», как в списке декора (`decorRows`)
-          `<span>${own&&isCloth3d(own)?baseRole(a.role)+' · '+decorWhere(own):isSoft(a.role)?baseRole(a.role):(a.role||'')}${itemShop(a)?' · '+itemShop(a):''}${(a.qty||1)>1?' · '+a.qty+' шт.':''}${trNoModelNote(box,own)?' · пока без модели':''}</span>`+
+          `<span>${own&&isCloth3d(own)?baseRole(a.role)+' · '+decorWhere(own):isSoft(a.role)?baseRole(a.role):trTipRu(a.role||'')}${itemShop(a)?' · '+itemShop(a):''}${(a.qty||1)>1?' · '+a.qty+' шт.':''}${trNoModelNote(box,own)?' · пока без модели':''}</span>`+
           swatchRow(own&&(own.sku&&own.sku.name?own.sku:skuOf(own)),a.role)+`</div>`+
           `<div class="p">${box&&!trFlatGoods(own,a)?'':money(a.price)}</div>`+
           // действия — своей строкой под фото и текстом: цена их не сжимает (`.row>.acts`, demo-26 Г)
@@ -18062,7 +18078,7 @@ function quizPick(rule, answers, available, styleColours){
     'стол обеденный':'dining table','банкетка':'bench','витрина':'display cabinet','камин':'fireplace','стенка':'wall unit',
     'люстра':'chandelier','лампа':'lamp','картина':'wall art','подушка':'cushion','шторы':'curtains','плед':'throw','покрывало':'bedspread','полка':'shelf','приставной':'side table','окно':'window','дверь':'door',
     // спальня и прихожая (T-20261106-77 Д6: в EN шли «кровать», «шкаф»); полнота по профилям комнат — tests/test_demo_en_roles.py
-    'кровать':'bed','тумба прикроватная':'bedside table','шкаф':'wardrobe','туалетный столик':'dressing table','стол рабочий':'desk',
+    'кровать':'bed','тумба прикроватная':'bedside table','шкаф':'wardrobe','туалетный столик':'dressing table','стол рабочий':'desk','письменный стол':'desk','плита':'stove','мойка':'sink','унитаз':'toilet','душевая кабина':'shower',
     'стул рабочий':'desk chair','шкаф-купе':'sliding wardrobe','прихожая':'hallway unit','обувница':'shoe cabinet','консоль':'console table',
     'вешалка':'coat rack','зеркало':'mirror'};
   var STYLE={'сканди':'Scandi','современный':'Modern','минимализм':'Minimalist','лофт':'Loft','неоклассика':'Neoclassic','джапанди':'Japandi'};
@@ -18426,7 +18442,7 @@ function quizPick(rule, answers, available, styleColours){
     var rows=g?g.all.map(function(a){
       var own=g.own.find(function(i){ return (skuOf(i)||{}).name===a.name; });
       var boxy=typeof trIconsOn==='function'&&trIconsOn()&&!!own&&!(skuOf(own)||{}).msid;   // предмет без модели (коробка, ковёр) — не товар
-      var meta=[(a.role||''),(typeof itemShop==='function'&&itemShop(a))||''].filter(Boolean).join(' · ')+((a.qty||1)>1?' · '+a.qty+' '+T('шт.','pcs'):'')+(trNoModelNote(boxy,own)?' · '+T('пока без модели','no model yet'):'');
+      var meta=[trTipRu(a.role||''),(typeof itemShop==='function'&&itemShop(a))||''].filter(Boolean).join(' · ')+((a.qty||1)>1?' · '+a.qty+' '+T('шт.','pcs'):'')+(trNoModelNote(boxy,own)?' · '+T('пока без модели','no model yet'):'');
       var url=typeof itemUrl==='function'?itemUrl(a):'';
       return '<div class="vkRow">'+(a.img?'<img src="'+esc(a.img)+'" alt="" loading="lazy">':'<div class="vkNo"></div>')
         +'<div class="vkT"><b>'+esc(typeof itemName==='function'?itemName(a,a.role):a.name)+'</b><span>'+esc(meta)+'</span>'

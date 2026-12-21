@@ -47,6 +47,14 @@ const conv = rub => PROD ? Math.round(+rub || 0) : S.lang === 'en' ? Math.round(
 const cost = x => conv(x.price) * (+x.sht || 1);                                                    // сумма = сумме показанных цен
 const hideShops = () => (PROD || S.lang === 'en') && !!K.bez_magazinov_en;                                        // EN: название магазина не пишем (как /demo EN); ссылку даём (владелец 14.12, TG 3472)
 const sum = items => items.reduce((a, x) => a + cost(x), 0);
+// CENA START
+// Z94 цикл 2: цены нет (в туре только коробки или он без товаров — `fmtCard` отдаёт пустую строку) — не рисуем ни «()», ни «Стоимость всего» без числа, ни «0 ₽»
+const cenaTekst = (summa, fmt) => summa > 0 ? String(fmt(summa) || '') : '';
+const chipTekst = (slovo, n, cena) => '⌃ ' + slovo + (n ? ` · ${n}` + (cena ? ` (${cena})` : '') : '');
+// строка под названием предмета: вид · магазин · «× N» · подпись коробки («подходящего товара пока нет»)
+const podpisPredmeta = (tip, shop, sht, nota) => [tip, shop, sht > 1 ? '× ' + sht : '', nota].filter(Boolean).join(' · ');
+// CENA END
+const cena = v => cenaTekst(v, money);
 const room = () => D.komnaty[S.room];
 const items = r => r.predmety || [];
 const plural = n => { if (S.lang === 'en') return n === 1 ? 'item' : 'items'; const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? 'позиция' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'позиции' : 'позиций'; };
@@ -404,7 +412,7 @@ function itemRow(x) {
   const vMagazin = (...kids) => url ? el('a', {class: 'tovar', href: url, target: '_blank', rel: 'noopener'}, ...kids) : kids[0];   // название и картинка — сразу в магазин
   const pic = x.img ? el('img', {src: x.img, alt: '', loading: 'lazy', onerror: ev => ev.target.replaceWith(el('span', {class: 'bez'}))}) : el('span', {class: 'bez'});   // фото не открылось (плитки нет) — как «нет фото», не битая картинка
   return el('article', {class: 'item'}, vMagazin(pic),
-    el('div', {}, el('h3', {}, vMagazin(el('span', {text: L(x, 'name')}))), el('div', {class: 'line'}, el('span', {text: [L(x, 'tip'), hideShops() ? '' : x.shop, x.sht > 1 ? '× ' + x.sht : ''].filter(Boolean).join(' · ')}), el('b', {text: x.price ? money(cost(x)) : ''})),
+    el('div', {}, el('h3', {}, vMagazin(el('span', {text: L(x, 'name')}))), el('div', {class: 'line'}, el('span', {text: podpisPredmeta(L(x, 'tip'), hideShops() ? '' : x.shop, x.sht, x.nota)}), el('b', {text: x.price ? money(cost(x)) : ''})),
       dots, el('div', {class: 'acts'}, swap || el('span'), link)));
 }
 
@@ -467,10 +475,10 @@ function zanovo() {                  // боевой: названия и цен
 // смене комнаты переезжает по полоске. Узлы не пересоздаются, иначе переезд не виден.
 function plashka(all) {
   const box = $('plate');
-  if (PROD && !sum(all)) return box.replaceChildren();
+  if (PROD && !cena(sum(all))) return box.replaceChildren();
   if (!box.querySelector('.pbar')) box.replaceChildren(el('span'), el('b'), el('div', {class: 'pbar', 'aria-hidden': 'true'}, el('i', {class: 'tut'})), el('em'));
   const [nazv, summa, bar, komn] = box.children, vsego = sum(all) || 1, tut = bar.querySelector('.tut');
-  nazv.textContent = t('total'); summa.textContent = money(sum(all));
+  nazv.textContent = t('total'); summa.textContent = cena(sum(all));
   let do_ = 0; const doli = D.komnaty.map(x => { const d = {ot: do_, shir: sum(items(x)) / vsego * 100}; do_ += d.shir; return d; });
   const pct = v => v.toFixed(2) + '%', key = doli.map(d => pct(d.shir)).join();
   if (bar.dataset.key !== key) {      // разделы — по одному на комнату с товарами
@@ -478,7 +486,7 @@ function plashka(all) {
     tut.before(...doli.filter(d => d.shir > 0).map(d => el('s', {style: `left:${pct(d.ot)};width:${pct(d.shir)}`})));
   }
   tut.style.left = pct(doli[S.room].ot); tut.style.width = pct(doli[S.room].shir);
-  komn.textContent = PROD && !sum(items(room())) ? '' : `${t('etakom')} ${money(sum(items(room())))}`;   // боевой: нет цен — не «0»
+  komn.textContent = PROD && !cena(sum(items(room()))) ? '' : `${t('etakom')} ${money(sum(items(room())))}`;   // боевой: нет цен — не «0»
 }
 
 // разделы списка на телефоне — как на /demo: строка «Отделка ›», внутри «← Назад»
@@ -489,7 +497,7 @@ function razdel(r) {
   $('grow').replaceChildren(el('b', {text: t('fin')}), el('span', {text: v ? `${t(g.kind === 'walls' ? 'steny' : 'pol')}: ${v.name}` : ''}), el('i', {text: '›'}));
   $('gback').textContent = '← ' + t('back'); $('gtitle').textContent = t('fin');
   const n = items(r).length;
-  Sh.texts(() => '⌃ ' + t('chip') + (n ? ` · ${n} (${money(sum(items(r)))})` : ''), '⌄ ' + t('svernut'));
+  Sh.texts(() => chipTekst(t('chip'), n, cena(sum(items(r)))), '⌄ ' + t('svernut'));
 }
 
 function agentu() {                   // кнопки агента внизу списка (по его ключу); от данных квартиры не зависят — видны и во время загрузки
@@ -523,10 +531,10 @@ function draw() {
     el('div', {class: 'meta'}, rooms ? el('span', {text: rooms + t('rooms')}) : null, area ? el('span', {text: m2(Math.round(area))}) : null,
       L(f, 'etazh') ? el('span', {text: L(f, 'etazh') + ' ' + t('floor')}) : null),
     L(f, 'adres') ? el('div', {class: 'addr', text: L(f, 'adres')}) : null].filter(Boolean));
-  $('title').replaceChildren(L(r, 'title') + ' ', ...(sum(items(r)) ? [el('small', {text: `(${money(sum(items(r)))})`})] : []));
+  $('title').replaceChildren(L(r, 'title') + ' ', ...(cena(sum(items(r))) ? [el('small', {text: `(${cena(sum(items(r)))})`})] : []));
   $('sub').replaceChildren(...['items', 'fin'].map(k => el('button', {role: 'tab', 'aria-selected': String(S.sub === k), text: t(k), onclick: () => { S.sub = k; draw(); }})));
   $('list').replaceChildren(...(S.sub === 'fin' ? [finishes()] : items(r).length ? items(r).map(itemRow) : [el('p', {class: 'none', text: !mebelStavitsya(r) && r.pochemu || t(mebelStavitsya(r) ? 'mebelstavim' : 'none')})]));
-  document.querySelector('.total').hidden = PROD && !sum(all);
+  document.querySelector('.total').hidden = PROD && !cena(sum(all));
   $('tl').textContent = t('total'); $('ts').textContent = money(sum(all));
   $('tc').textContent = `${t('picked')}: ${all.length} ${plural(all.length)}`;
   $('xsh').setAttribute('aria-label', t('svernut'));

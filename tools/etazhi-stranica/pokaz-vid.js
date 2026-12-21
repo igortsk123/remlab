@@ -1060,6 +1060,7 @@
         img: p.img ? new URL(p.img, document.baseURI).href : '', price: p.price ? toCard(p.price) : 0, url: p.url || ''};
     });
   }
+  function tipRu(r) { return typeof trTipRu === 'function' ? trTipRu(r) : r; }   // английский вид ответа нейросети → русский (словарь страницы)
   function predmetyIz(v, zhivye) {
     var spisokTov = zhivye ? items.concat(typeof variantDecor === 'function' ? variantDecor(v) : []) : (v.items || []).concat(v.decor || []);
     var po = {}, res = [], mask = typeof MASK === 'function' && MASK();
@@ -1069,7 +1070,7 @@
       var klyuch = s.msid ? String(s.msid) : String(s.name);
       if (po[klyuch]) { po[klyuch].sht++; return; }
       var rol = baseRole(it.role), feed = typeof byRoomOf === 'function' ? byRoomOf(v, D.feeds, rol) : (D.feeds || {})[rol];
-      res.push(po[klyuch] = {msid: klyuch, tip: rol, tip_en: (window.__trText && window.__trText(rol)) || 'item', name: String(itemName(s, it.role) || rol), shop: mask ? '' : s.shop || '', price: s.price ? toCard(s.price) : 0,
+      res.push(po[klyuch] = {msid: klyuch, tip: tipRu(rol), tip_en: (window.__trText && window.__trText(tipRu(rol))) || 'item', nota: typeof trKorobkaNota === 'function' ? trKorobkaNota(it) : '', name: String(itemName(s, it.role) || rol), shop: mask ? '' : s.shop || '', price: s.price ? toCard(s.price) : 0,
         img: s.img ? new URL(s.img, document.baseURI).href : '', url: s.url || '', sht: 1, podbor: !!(feed && feed.length > 1), cveta: cvetaIz(s, feed)});
     });
     return res;
