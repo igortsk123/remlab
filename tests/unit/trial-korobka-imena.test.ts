@@ -14,13 +14,15 @@ const cut = (src: string, a: string, b: string) => {
 };
 const boxes = cut(html, "// BOXES START", "// BOXES END");
 const nofurn = cut(html, "// NOFURN START", "// NOFURN END");
+const tipru = cut(html, "// TIPRU START", "// TIPRU END");   // словарь — внутри CAMFIT: его исполняет и `demo-cams.mjs` (ракурс)
+const camfit = cut(html, "// CAMFIT START", "// CAMFIT END");
 type Item = { role?: string; strategy?: string; sku?: { name?: string } };
 type Api = {
   trTipRu: (r: string) => string; trNameRu: (n: string) => string; trKorobkaNota: (i: Item) => string; isBoxItem: (i: Item) => boolean;
   camRole: (i: Item) => string;
 };
 const page = (lang: "ru" | "en"): Api =>
-  new Function("LANG", "D", "roomIdOf", "trRebuilding", `${nofurn};${boxes};const camRole=it=>trTipRu(String(it.role||'').replace(/\\s+\\d+$/,''));return {trTipRu,trNameRu,trKorobkaNota,isBoxItem,camRole};`)(
+  new Function("LANG", "D", "roomIdOf", "trRebuilding", `${tipru};${nofurn};${boxes};const camRole=it=>trTipRu(String(it.role||'').replace(/\\s+\\d+$/,''));return {trTipRu,trNameRu,trKorobkaNota,isBoxItem,camRole};`)(
     lang, { trial: { flags: ["neural_plan_v1"] }, apartment_rooms: [], rooms_geo: {}, variants: [] }, () => "living", () => false) as Api;
 
 // виды трёх туров из живых ответов нейросети: 9084l-oZ и Hqr0D3hd — по-русски, HoZDNqT5 — по-английски
@@ -56,7 +58,18 @@ describe("имя коробки — русское название вида, н
     expect(p.trTipRu("")).toBe("");
   });
   it("в словаре есть все английские виды HoZDNqT5", () => {
-    for (const r of TURY["HoZDNqT5 (английские виды)"]) expect(boxes).toContain(`'${r}':'${RU[r]}'`);
+    for (const r of TURY["HoZDNqT5 (английские виды)"]) expect(tipru).toContain(`'${r}':'${RU[r]}'`);
+  });
+});
+
+describe("ракурс считается по русскому виду — блок CAMFIT исполняется сам по себе (`demo-cams.mjs`)", () => {
+  it("camRole и словарь лежат в CAMFIT; блок исполняется без остальной страницы, английский вид → русский", () => {
+    expect(camfit).toContain("// TIPRU START");
+    const api = new Function("D", `${camfit};return {camRole, camItemH};`)({ apartment_rooms: [], room: { w: 400, d: 300 } }) as { camRole: (i: { role: string }) => string; camItemH: (i: { role: string }) => number };
+    expect(api.camRole({ role: "sofa" })).toBe("диван");
+    expect(api.camRole({ role: "bathtub 2" })).toBe("ванна");   // номер места камера отбрасывает
+    expect(api.camRole({ role: "диван 2" })).toBe("диван");
+    expect(api.camItemH({ role: "sofa" })).toBe(api.camItemH({ role: "диван" }));   // высота по роли — та же, что у русского вида
   });
 });
 
