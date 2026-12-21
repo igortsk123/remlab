@@ -109,9 +109,17 @@ describe("кадр 7б: подтверждено", () => {
   });
 });
 
-describe("возврат к правке — только «Правка плана» оболочки", () => {
-  it("адрес оболочки `?staryj=1#plan` без `pd=1` — кадр 1, даже у подтверждённого", () => {
+describe("адрес оболочки `?staryj=1#plan` — вид решает подтверждение, не адрес (Z105-Б)", () => {
+  it("подтверждённая (сотня: `confirmedAt` с сервера) по адресу оболочки без `pd=1` — полоса «ok» с «✎ Исправить», как у /try после «Всё верно»", () => {
     const e = env({ confirmedAt: "x", search: "?k=x&staryj=1", hash: "#plan" });
+    expect(e.trpBack()).toBe(false);
+    const h = e.trpBar();
+    expect(h).toContain('data-tr-pd="ok"');
+    expect(h).toContain("✓ Планировка подтверждена"); expect(h).toContain('data-tr-op="open"');
+    expect(h).toContain("Скопировать"); expect(h).toContain("Смотреть в 3D");
+  });
+  it("не подтверждённая по адресу оболочки — «check» («Планировка верна?»), комнаты не открывают 3D", () => {
+    const e = env({ search: "?k=x&staryj=1", hash: "#plan" });
     expect(e.trpBack()).toBe(true);
     expect(e.trpBar()).toContain('data-tr-pd="check"');
   });
