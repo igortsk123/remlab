@@ -178,6 +178,54 @@ def test_old_from_takes_named_version_and_keeps_tint(env, capsys, tmp_path):
     assert json.loads((cfg.base / RS.ZHURNAL).read_text(encoding='utf-8').splitlines()[-1])['old_from'] == 'fajl'
 
 
+def _dva_komnaty(sku_msid='15540_x'):
+    """Живая версия: мебель в гостиной и в спальне. Прежняя из файла — только гостиная (в спальне мебели не было: сборщик её соберёт заново — пустой)."""
+    def v(room, msid):
+        return {'id': f'{room}-x', 'room_id': room, 'items': [{'role': 'тумба', 'x': 1, 'y': 2, 'rot': 0, 'sku': {'msid': msid, 'pid': 'p-' + msid}}]}
+    return v('living', sku_msid), v('bedroom-1', 'krovat')
+
+
+def test_old_from_zhivaya_mebel_drugoj_komnaty_ne_teryaetsya_molcha(env, capsys, tmp_path):
+    """Z95 п.4: `--old-from` — прежняя версия из файла; мебель ЖИВОЙ версии в комнате, которой в файле нет, сборка не вернёт — тур не публикуется, причина названа."""
+    p, cfg, cmd = env
+    liv, bed = _dva_komnaty()
+    p.tours[A] = {'version': 21, 'bundle': json.dumps({'trial': {'job_id': A}, 'variants': [liv, bed]})}
+    old = tmp_path / 'v20.json'
+    old.write_text(json.dumps({'trial': {'job_id': A}, 'variants': [liv]}))              # в файле — только гостиная (она и «перенесена»)
+    lst = tmp_path / 'spisok.tsv'
+    lst.write_text(f'job\tfajl\n{A}\t{old}\n')
+    assert RS.main(['--job', A, '--old-from', str(lst)], cfg=cfg, cmd=cmd) == 1
+    out = capsys.readouterr().out
+    assert p.posts == [] and p.tours[A]['version'] == 21
+    assert 'живая версия, bedroom-1/тумба: предмета нет' in out.replace('\n', ' ') or 'bedroom-1/тумба: предмета нет' in out
+    row = json.loads((cfg.base / RS.ZHURNAL).read_text(encoding='utf-8').splitlines()[-1])
+    assert row['status'] == 'refused' and row['why'] == 'mebel_izmenena' and row['old_from'] == 'fajl'
+
+
+def test_old_from_vosstanovlenie_kak_est_prohodit_i_ulica_ne_schitaetsya(env, capsys, tmp_path):
+    """Восстановление гостиной из файла (расхождение с живой — само восстановление) и уличная комната без мебели по правилу — не отказ."""
+    p, cfg, cmd = env
+    liv, bed = _dva_komnaty()
+    liv_old = json.loads(json.dumps(liv))
+    liv_old['items'][0]['sku'].update(tint=[1.0, 1.0, 1.0], fam='1_rep')                  # в файле у гостиной подкраска, в живой её нет
+    p.tours[A] = {'version': 21, 'bundle': json.dumps({'trial': {'job_id': A}, 'variants': [liv, bed]})}
+    old = tmp_path / 'v20.json'
+    old.write_text(json.dumps({'trial': {'job_id': A}, 'variants': [liv_old], 'apartment_rooms': [{'id': 'bedroom-1', 'outdoor': True}]}))   # спальня помечена уличной
+    lst = tmp_path / 'spisok.tsv'
+    lst.write_text(f'job\tfajl\n{A}\t{old}\n')
+    assert RS.main(['--job', A, '--old-from', str(lst)], cfg=cfg, cmd=cmd) == 0
+    assert p.tours[A]['version'] == 22 and json.loads(p.tours[A]['bundle'])['variants'][0]['items'][0]['sku']['tint'] == [1.0, 1.0, 1.0]
+
+
+def test_poteri_zhivoj_menyaet_tovar_v_komnate_vne_pereneseniya():
+    liv, bed = _dva_komnaty()
+    bed_new = json.loads(json.dumps(bed))
+    bed_new['items'][0]['sku']['msid'] = 'drugaya'
+    bad, n = RS.poteri_zhivoj({'variants': [liv, bed_new]}, {'variants': [liv, bed]}, {'kept_furniture': ['living']})
+    assert n == 1 and bad == ['bedroom-1/тумба: msid krovat → drugaya']
+    assert RS.poteri_zhivoj({'variants': [liv, bed_new]}, {'variants': [liv, bed]}, {'kept_furniture': ['living'], 'disowned': ['bedroom-1']}) == ([], 0)
+
+
 def test_guard_stops_pass_when_carried_furniture_loses_tint(env, capsys):
     """Сторож прохода (директор 21.12 04:23): у перенесённого предмета пропала подкраска — тур не публикуется, проход стоп, WARN."""
     p, cfg, cmd = env

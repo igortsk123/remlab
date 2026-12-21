@@ -311,6 +311,17 @@ def izmeneniya_mebeli(new: dict, old: dict, rooms=None, mesto: bool = True, prop
     return bad, n
 
 
+def poteri_zhivoj(new: dict, live: dict, rep: dict) -> tuple[list, int]:
+    """СВЕРКА С ЖИВОЙ ВЕРСИЕЙ при `--old-bundle` / `--old-from` (Z95 п.4, директор 21.12 06:27): прежняя версия — фон-бандл или файл, а не живая; комнаты, где в ней
+    мебели не было, сборщик собирает заново, и мебель ЖИВОЙ версии там пропадает или меняется молча. Сверяем живую версию с новой во всех комнатах, где в живой есть
+    мебель или декор, КРОМЕ перенесённых из выбранной прежней версии (там расхождение с живой — само восстановление, его объявляет выбор версии), уличных комнат (без мебели
+    по правилу, TG 3704), «не мои» (`disowned`) и переименованных. → (расхождения, сколько предметов сверено)."""
+    ulica = {e.get('id') for e in new.get('apartment_rooms') or [] if e.get('outdoor')}
+    iskl = set(rep.get('kept_furniture') or []) | set(rep.get('disowned') or []) | ulica | set(rep.get('renamed_rooms') or {}) | set((rep.get('renamed_rooms') or {}).values())
+    est = {v.get('room_id') for v in live.get('variants') or [] if v.get('items') or v.get('decor')}
+    return izmeneniya_mebeli(new, live, est - iskl)
+
+
 def old_from_list(path: str | None) -> dict:
     """`--old-from`: файл «id тура<TAB>путь к прежней версии (json)», # — комментарий; первая колонка-заголовок `job` пропускается."""
     out = {}
@@ -381,6 +392,10 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
         zam = {(z['room'], z['role']) for z in json.loads(zam_p.read_text(encoding='utf-8'))} if zam_p.exists() else set()
         mb2, n2 = izmeneniya_mebeli(new_j, json.loads(src['bundle']), None, mesto=False, propazha=False, objyavleno=zam)
         mb, n_sr = mb + [x for x in mb2 if x not in mb], n_sr + n2
+    n_zh = 0
+    if old_from in ('fon', 'fajl'):          # прежняя версия — не живая: мебель живой версии в комнатах вне переноса тоже не меняется молча (Z95 п.4)
+        mb3, n_zh = poteri_zhivoj(new_j, json.loads(src['bundle']), rep)
+        mb, n_sr = mb + [f'живая версия, {x}' for x in mb3 if x not in mb], n_sr + n_zh
     if mb:
         return {'id': jid, 'status': 'refused', 'why': 'mebel_izmenena', 'from': base, 'old_from': old_from,
                 'detail': f"перевыпуск изменил мебель ({len(mb)}): {'; '.join(mb[:6])} — тур на прежней версии"}
