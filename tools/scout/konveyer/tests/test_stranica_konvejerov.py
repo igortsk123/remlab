@@ -845,3 +845,22 @@ def test_k51_bez_spiska_75_ne_pishet_ne_doshyol(tmp_path):
     n['spisok'] = str(tmp_path / 'spisok.txt')
     itog, html = sobrat(n, tmp_path)
     assert itog['k51']['всего'] == 1 and 'iz_spiska' not in itog['k51'] and 'iz_spiska' in itog['k5']
+
+
+def test_stroka_s_propavshim_fajlom_ne_saditsya_na_druguyu_model(tmp_path):
+    """Z61 21.12 (тумба Дигарс к3): строка решения названа путём `glb`, а файла больше нет (папку удалили) — её не сажать на последнюю виденную
+    модель товара: иначе чужой этап («Этап 1: форма») делает принятую модель промежуточной и «годен» становится «брак / не дошёл: покраски нет»."""
+    n = nastrojka(tmp_path)
+    r = ryad(sobrat(n, tmp_path)[1], GOD)
+    sha = modeli_ryada(r)[0].rsplit('-', 1)[1].split('.')[0]
+    udalennyj = str(tmp_path / 'udaleno' / 'seraya' / (GOD.replace(':', '_') + '-1024-42-0.glb'))
+    stroki(tmp_path / 'itogi.jsonl',
+           {'nomer': GOD, 'itog': 'не проверен', 'etap': 'Этап 1: форма (Hunyuan 2.1)', 'pochemu': 'Серая форма, покраска впереди.', 'glb': udalennyj},
+           {'nomer': GOD, 'itog': 'годен', 'pochemu': 'как на фото', 'kto': 'директор', 'sha_glb': sha},
+           {'nomer': GOD, 'itog': 'брак', 'pochemu': 'о прежней модели', 'kto': 'директор', 'glb': udalennyj})
+    itog, html = sobrat(n, tmp_path)
+    r = ryad(html, GOD)
+    assert 'ГОДЕН' in r and 'как на фото' in r and 'покраски нет' not in r and 'о прежней модели' not in r, r
+    assert itog['k1']['ok'] == 1, itog
+    itog, html = sobrat(n, tmp_path)                                              # и при следующей сборке (память страницы не держит чужую привязку)
+    assert 'ГОДЕН' in ryad(html, GOD) and itog['k1']['ok'] == 1, ryad(html, GOD)

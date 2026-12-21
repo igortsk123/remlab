@@ -405,7 +405,7 @@ def otpechatok_pokaza(v: dict, sha: Otpechatki) -> str:
 
 def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyazki: dict, podskazka: str | None = None) -> dict | None:
     """Модель, о которой строка решения: `sha_glb` (12 знаков из имени файла модели на странице), иначе `glb`; иначе самая новая из тех, что уже были на странице
-    (человек судил о виденном). Привязка запоминается — строка без ссылки не переезжает на модель, пришедшую позже: иначе «годен» спрятал бы брак ради модели,
+    (человек судил о виденном); строка с путём `glb`, чей файл не сохранился, — ни к какой модели (Z61 21.12). Привязка запоминается — строка без ссылки не переезжает на модель, пришедшую позже: иначе «годен» спрятал бы брак ради модели,
     которую никто не смотрел. Строка человека без ссылки, когда на странице ничего не видели (сборка без памяти), — ни к какой модели (директор 13.12)."""
     if z.get('sha_glb'):
         metka = str(z['sha_glb'])[:12]
@@ -414,6 +414,9 @@ def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyaz
     put = os.path.expanduser(z.get('glb') or '')
     if est_model(put):
         return versiya(t, put, sha(put))
+    if put:                                                                         # названа своим файлом, а его нет: о той модели, не о другой — ни к какой
+        print(f'решение без модели — файл не сохранился: {z["nomer"]} — {put}', flush=True)   # (Z61 21.12: папку удалили — строка «Этап 1» села на принятую)
+        return None
     klyuch = json.dumps(z, ensure_ascii=False, sort_keys=True)
     put = os.path.expanduser(podskazka or '')
     if est_model(put):                                                              # модель из списка, по которому смотрели (`glb_iz`)
