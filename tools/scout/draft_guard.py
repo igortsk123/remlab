@@ -21,7 +21,7 @@ INTERNAL_TOKEN = os.environ.get('INTERNAL_API_TOKEN', '')
 # Частота с одного адреса: рендер и подборки бесплатны для человека, но не для нас. Потолок с
 # запасом: менеджеры застройщика в одном офисе выходят в сеть с ОДНОГО адреса и показывают демо
 # нескольким покупателям сразу — лимит ловит скрипт-перебор, а не живой показ. Деньги держит HOURLY_CAP.
-IP_LIMITS = {'render': (120, 600), 'share': (20, 600), 'cycles': (30, 600), 'cycles-check': (240, 60)}   # cycles — заказы бесплатного рендера фото (T-20261117-19)   # (сколько, за сколько секунд)
+IP_LIMITS = {'render': (120, 600), 'share': (20, 600), 'cycles': (30, 600), 'cycles-check': (240, 60), 'job': (120, 60)}   # cycles — заказы бесплатного рендера фото (T-20261117-19)   # (сколько, за сколько секунд)
 _IP_HITS: dict = {}
 _IP_LOCK = threading.Lock()
 
@@ -41,24 +41,41 @@ def safe_url(u) -> str:
     return ''
 
 
-def ip_allowed(ip: str, kind: str, now: float | None = None, factor: int = 1) -> bool:
-    """Скользящее окно в памяти процесса: сервис один, перезапуск сбрасывает счёт — это приемлемо,
-    дневной потолок денег держат `HOURLY_CAP` и лимиты приложения. `ip` — любой ключ счёта (адрес, `ru:b:…`, `ru-agg:…`);
-    `factor` — во сколько раз лимит шире обычного (русский вход, см. `limit_allowed`)."""
-    limit, win = IP_LIMITS[kind]
-    limit *= max(1, int(factor))
+IP_KEYS_MAX = 5000      # предел числа ИНДИВИДУАЛЬНЫХ счётчиков (адрес, код посетителя): самые давние по обращению вытесняются, без прохода по всему словарю
+_PINNED: dict = {}      # общие счётчики (потолок имени `ru-agg:*`, корзина `ru:none`): их немного (имена × виды) и вытеснять их нельзя
+_PIN_PREFIX = ('ru-agg:', 'ru:none')
+
+
+def _allow_all(checks: list, now: float | None = None) -> bool:
+    """Все счётчики сразу: `checks` — [(ключ, вид, во сколько раз шире)] в порядке проверки (ОБЩИЕ потолки — первыми). Нигде не отказано — во всех пишется обращение;
+    отказано хоть где-то — не пишется нигде и НОВЫЙ индивидуальный счётчик не создаётся (поток выдуманных кодов после исчерпания потолка память не занимает).
+    Вытеснение — O(1) на счётчик: самый давний по обращению уходит первым (словарь Python помнит порядок вставки, обновлённый ключ переставляется в конец)."""
     now = time.time() if now is None else now
     with _IP_LOCK:
-        if len(_IP_HITS) > 5000:                    # не копим адреса бесконечно
-            for k in [k for k, v in _IP_HITS.items() if not v or now - v[-1] > 3600]:
-                _IP_HITS.pop(k, None)
-        hits = [t for t in _IP_HITS.get((kind, ip), []) if now - t < win]
-        if len(hits) >= limit:
-            _IP_HITS[(kind, ip)] = hits
-            return False
-        hits.append(now)
-        _IP_HITS[(kind, ip)] = hits
+        todo = []
+        for key, kind, factor in checks:
+            limit, win = IP_LIMITS[kind]
+            store = _PINNED if key.startswith(_PIN_PREFIX) else _IP_HITS
+            hits = [t for t in store.get((kind, key), ()) if now - t < win]
+            if len(hits) >= limit * max(1, int(factor)):
+                if (kind, key) in store:
+                    store[(kind, key)] = hits               # просроченное чистим; нового ключа отказ не создаёт
+                return False
+            todo.append((store, (kind, key), hits))
+        for store, k, hits in todo:
+            hits.append(now)
+            store.pop(k, None)
+            store[k] = hits
+            while store is _IP_HITS and len(store) > IP_KEYS_MAX:
+                store.pop(next(iter(store)))
         return True
+
+
+def ip_allowed(ip: str, kind: str, now: float | None = None, factor: int = 1) -> bool:
+    """Скользящее окно в памяти процесса: сервис один, перезапуск сбрасывает счёт — это приемлемо,
+    дневной потолок денег держат `HOURLY_CAP` и лимиты приложения. `ip` — любой ключ счёта (адрес, `ru:v:…`, `ru-agg:…`);
+    `factor` — во сколько раз лимит шире обычного (русский вход, см. `limit_allowed`)."""
+    return _allow_all([(ip, kind, factor)], now)
 
 
 # ── Русский вход `ruapi.*` (Z101-Г, Astra v3.6 § 6.2; владелец ❓229: адрес посетителя через вход не передаём, в журнале его нет) ──────────
@@ -95,16 +112,17 @@ def limit_key(headers) -> tuple[str, str, str]:
     return (f'ru:v:{vid}', host, 'visitor') if _VISITOR_RE.match(vid) else ('ru:none', host, 'none')
 
 
-def limit_allowed(headers, kind: str, now: float | None = None) -> bool:
-    """Можно ли запросу (по `kind`)? Обычные имена — по адресу, как раньше; русский вход — по коду посетителя + общий потолок имени."""
+def limit_allowed(headers, kind: str, now: float | None = None, ru_only: bool = False) -> bool:
+    """Можно ли запросу (по `kind`)? Обычные имена — по адресу, как раньше; русский вход — по коду посетителя + общий потолок имени.
+    `ru_only` — лимит только для русского входа, у обычных имён поведение прежнее (опрос `/job`: у прямого api лимита не было и нет)."""
     key, ru, how = limit_key(headers)
     if not key:
         return True
     if how == 'ip':
-        return ip_allowed(key, kind, now)
-    if not ip_allowed(key, kind, now, _factor('RUAPI_NONE_FACTOR', 5) if key == 'ru:none' else 1):
-        return False
-    return ip_allowed('ru-agg:' + ru, kind, now, _factor('RUAPI_NAME_FACTOR', 20))
+        return True if ru_only else ip_allowed(key, kind, now)
+    # общий потолок имени — ПЕРВЫМ: исчерпан — отказ, индивидуальный счётчик (новый код посетителя) не создаётся; пишется всё разом или ничего
+    own = (key, kind, _factor('RUAPI_NONE_FACTOR', 5) if key == 'ru:none' else 1)
+    return _allow_all([('ru-agg:' + ru, kind, _factor('RUAPI_NAME_FACTOR', 20)), own], now)
 
 
 def save_share_request(body: dict) -> bool:

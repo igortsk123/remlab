@@ -34,19 +34,31 @@ type TaskRow = { id: string; room_id: string; variant_id: string; style: string;
 
 /** Держит ли `workerId` живую партию (аренда не истекла) — для `TRIAL_WORKER_SINGLE=1`: второй съёмщик того же id получает 409. */
 export async function autoBatchHeld(workerId: string): Promise<boolean> {
-  const r = await rows<{ id: string }>(sql`select id from trial_photo_batches where worker_id = ${workerId} and status = 'leased' and lease_until >= now() limit 1`);
-  return r.length > 0;
+  return (await autoBatchHolder(workerId)) !== null;
 }
 
-/** Следующая партия под аренду или null. Устаревшую (версия тура ушла дальше, тур снят по сроку) закрывает сама и берёт следующую. */
-export async function claimAutoBatch(workerId: string, single = false): Promise<AutoBatchClaimed | null> {
+/** Кто держит живую партию `workerId`: номер запуска (`instance`, пусто у партий без SINGLE) или `null`, если никто. */
+export async function autoBatchHolder(workerId: string): Promise<{ instance: string | null } | null> {
+  const r = await rows<{ instance: string | null }>(sql`select instance from trial_photo_batches
+    where worker_id = ${workerId} and status = 'leased' and lease_until >= now() order by lease_until desc limit 1`);
+  return r[0] ? { instance: r[0].instance } : null;
+}
+
+/** Следующая партия под аренду или null. Устаревшую (версия тура ушла дальше, тур снят по сроку) закрывает сама и берёт следующую.
+ *  `single` (`TRIAL_WORKER_SINGLE=1`, Z101-Г): выдача id СЕРИАЛИЗУЕТСЯ транзакционным advisory-замком по workerId — вторая заявка того же id ждёт конца первой
+ *  и видит её аренду (в READ COMMITTED следующий запрос берёт новый снимок), поэтому две одновременные заявки при двух свободных партиях выдают ровно одну.
+ *  Одного условия `not exists` внутри `update` мало: оба запроса видели бы «живой аренды нет» и брали разные строки через `skip locked` (Astra v3.7).
+ *  Не уникальный индекс по worker_id: у истёкшей аренды строка остаётся `leased` с тем же id до перехвата, режим без SINGLE держит несколько партий одного id.
+ *  `instance` — номер запуска съёмщика, пишется в партию и сравнивается при следующей заявке (`photos/claim`). */
+export async function claimAutoBatch(workerId: string, single = false, instance: string | null = null): Promise<AutoBatchClaimed | null> {
   await exhaustAutoBatches();
   for (let guard = 0; guard < 20; guard++) {
     const token = randomToken(24);
-    // single (`TRIAL_WORKER_SINGLE=1`, Z101): пока этот id держит живую партию, вторую не берёт — условие внутри запроса, две заявки разом не пройдут обе
     const alone = single ? sql`and not exists (select 1 from trial_photo_batches h where h.worker_id = ${workerId} and h.status = 'leased' and h.lease_until >= now())` : sql``;
-    const [b] = await rows<ClaimRow>(sql`update trial_photo_batches b set status = 'leased', attempt = b.attempt + 1, lease_token = ${token},
-        ${renew()}, worker_id = ${workerId}
+    const [b] = await db().transaction(async (tx) => {
+      if (single) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`photos-claim:${workerId}`}, 0))`);
+      return (await tx.execute(sql`update trial_photo_batches b set status = 'leased', attempt = b.attempt + 1, lease_token = ${token},
+        ${renew()}, worker_id = ${workerId}, instance = ${single ? instance : null}
       where b.id = (select x.id from trial_photo_batches x join trial_jobs j on j.id = x.job_id
         where ((x.status = 'queued' and x.next_run_at <= now()) or (x.status = 'leased' and x.lease_until < now()))
           and x.attempt < x.max_attempts and j.status = 'done' ${alone}
@@ -54,7 +66,8 @@ export async function claimAutoBatch(workerId: string, single = false): Promise<
       returning b.id, b.job_id, b.bundle_version, b.attempt, b.lease_token, ${iso(sql`b.lease_until`)} as lease_until,
         (select j.bundle_version from trial_jobs j where j.id = b.job_id) as current,
         (select coalesce(j.result_expires_at > now(), true) from trial_jobs j where j.id = b.job_id) as alive,
-        (b.attempt = 1 and b.created_at > now() - make_interval(secs => ${AUTO_RULES.urgent_window_s}::int)) as urgent`);
+        (b.attempt = 1 and b.created_at > now() - make_interval(secs => ${AUTO_RULES.urgent_window_s}::int)) as urgent`)) as unknown as ClaimRow[];
+    });
     if (!b) return null;
     const why = !b.alive ? "expired" : b.current !== b.bundle_version ? "stale_version" : null;
     if (why) {

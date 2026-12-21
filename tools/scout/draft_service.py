@@ -744,6 +744,8 @@ class H(BaseHTTPRequestHandler):
         from urllib.parse import parse_qs, urlparse
         path = self.route.split('?')[0]
         if path == '/render/cycles/job':
+            if not limit_allowed(self.headers, 'job', ru_only=True):
+                return self._send(429, {'error': 'слишком частые опросы, подождите немного', 'code': 'job_rate', 'retry_after': 15})
             jid = (parse_qs(urlparse(self.path).query).get('id') or [''])[0]
             if _proxy_url():
                 return self._cy_proxy('GET', '/job?id=' + jid)
@@ -881,6 +883,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {'avg_sec': avg, 'n': {q: len(d) for q, d in _DURS.items()},
                                     'queue': JOBS.waiting_n(), 'running': {q: JOBS.running(q) for q in _DURS}})
         if self.route.startswith('/job'):
+            if not limit_allowed(self.headers, 'job', ru_only=True):      # опрос с русского входа: свой лимит по коду посетителя и потолок имени (Z101-Г)
+                return self._send(429, {'error': 'слишком частые опросы, подождите немного', 'code': 'job_rate', 'retry_after': 15})
             from urllib.parse import parse_qs, urlparse
             jid = (parse_qs(urlparse(self.path).query).get('id') or [''])[0]
             j = JOBS.get(jid)

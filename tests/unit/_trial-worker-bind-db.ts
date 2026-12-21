@@ -277,5 +277,67 @@ export function workerBindDbTests(c: () => Ctx): void {
       expect(await a.claimAutoBatch("dev-w", true)).toBeNull();                                                  // single: занят
       expect((await a.claimAutoBatch("dev-w", false))?.jobId).toBe(j2.id);                                       // прежнее поведение — берёт
     });
+
+    // Z101-Г (Astra v3.7, блокер 2): НАСТОЯЩАЯ параллельность — две заявки разом из пула соединений, две свободные партии разных туров.
+    // Без сериализации по workerId обе видят «живой аренды нет» и берут разные строки (skip locked): красный на b760828ca.
+    const twoFree = async () => {
+      const j1 = await c().seed(), j2 = await c().seed();
+      await c().pg`update trial_jobs set status = 'done', lease_until = null where id in (${j1.id}, ${j2.id})`;
+      const b1 = await held(j1.id, "x", 600, "queued"), b2 = await held(j2.id, "x", 600, "queued");
+      const reset = () => c().pg`update trial_photo_batches set status = 'queued', worker_id = null, lease_token = null, lease_until = null,
+        instance = null, attempt = 1, next_run_at = now() - interval '1 second' where id in (${b1}, ${b2})`;
+      await reset();
+      return { reset, ids: [b1, b2] };
+    };
+    const leasedBy = async (w: string) => (await c().pg`select id from trial_photo_batches where worker_id = ${w} and status = 'leased'`).length;
+
+    it("две ОДНОВРЕМЕННЫЕ заявки одного id при двух свободных партиях — выдана ровно одна (40 кругов)", async () => {
+      const a = await import("@/lib/trial/auto-photos-lease");
+      const { reset } = await twoFree();
+      for (let round = 0; round < 40; round++) {
+        await reset();
+        const got = await Promise.all([a.claimAutoBatch("dev-race", true, `inst-${round}-a`), a.claimAutoBatch("dev-race", true, `inst-${round}-b`)]);
+        expect(got.filter(Boolean), `круг ${round}`).toHaveLength(1);
+        expect(await leasedBy("dev-race")).toBe(1);
+      }
+    });
+
+    it("разные id берут свои партии параллельно (замок — по id, не общий); без single — прежнее поведение, обе заявки берут", async () => {
+      const a = await import("@/lib/trial/auto-photos-lease");
+      const { reset } = await twoFree();
+      await reset();
+      const two = await Promise.all([a.claimAutoBatch("dev-p1", true, "i-p1"), a.claimAutoBatch("dev-p2", true, "i-p2")]);
+      expect(two.filter(Boolean)).toHaveLength(2);
+      await reset();
+      const legacy = await Promise.all([a.claimAutoBatch("dev-legacy"), a.claimAutoBatch("dev-legacy")]);
+      expect(legacy.filter(Boolean)).toHaveLength(2);
+    });
+
+    it("ручка photos/claim: два одновременных запуска одного id — один 200 с партией, другой 409; номер запуска записан и сравнивается", async () => {
+      try {
+        photoEnv();
+        process.env.TRIAL_WORKER_SINGLE = "1";
+        const { reset } = await twoFree();
+        for (let round = 0; round < 15; round++) {
+          await reset();
+          const rs = await Promise.all([photos("claim", TOK_P, { workerId: "dev-host-photos", instance: I1 }),
+            photos("claim", TOK_P, { workerId: "dev-host-photos", instance: I2 })]);
+          const codes = rs.map((r) => r.status).sort();
+          expect(codes, `круг ${round}`).toEqual([200, 409]);
+          const win = rs.find((r) => r.status === 200)!, lose = rs.find((r) => r.status === 409)!;
+          expect(((await win.json()) as { batch: unknown }).batch).not.toBeNull();
+          expect(((await lose.json()) as { error: string }).error).toBe("worker_instance_conflict");
+          const [row] = await c().pg`select instance from trial_photo_batches where worker_id = 'dev-host-photos' and status = 'leased'`;
+          expect([I1, I2]).toContain(row!.instance);                                                              // записан тот, кто выиграл
+        }
+        // тот же запуск, не сдавший партию, второй не получит — отдельный код; чужой запуск — conflict
+        const [row] = await c().pg`select instance from trial_photo_batches where worker_id = 'dev-host-photos' and status = 'leased'`;
+        const mine = row!.instance as string, other = mine === I1 ? I2 : I1;
+        const again = await photos("claim", TOK_P, { workerId: "dev-host-photos", instance: mine });
+        expect(again.status).toBe(409);
+        expect(((await again.json()) as { error: string }).error).toBe("worker_batch_held");
+        expect(((await (await photos("claim", TOK_P, { workerId: "dev-host-photos", instance: other })).json()) as { error: string }).error).toBe("worker_instance_conflict");
+      } finally { cleanP(); }
+    });
   });
 }

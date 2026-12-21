@@ -89,4 +89,5 @@ export const workerInstanceSec = (env: Env = process.env): number => {
   return Number.isFinite(n) && n >= 5 ? Math.min(Math.floor(n), 3600) : 60;
 };
 export const workerInstanceConflict = (): Response => refuse("worker_instance_conflict", 409);
+export const workerBatchHeld = (): Response => refuse("worker_batch_held", 409);   // тот же запуск просит вторую партию, не сдав первую
 export const workerInstanceRequired = (): Response => refuse("worker_instance_required", 403);

@@ -687,6 +687,8 @@ jobs:
       - if: matrix.part == 3
         run: python -m pytest tools/scout/tests/test_draft_trial.py -q -p no:cacheprovider   # фото тура пробы в сервисе кадров: суточный предел задания, только по кадрам 3D, фото товаров из каталога по модели, без реестра и без запасного рендера (T-20261109-34)
       - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_draft_ruapi.py -q -p no:cacheprovider   # лимиты русского входа ruapi.* в сервисе кадров: потолок имени до индивидуального счётчика, предел числа счётчиков, свой лимит опроса /job, прямой api без изменений (Z101-Г, Astra v3.7)
+      - if: matrix.part == 3
         run: python tools/scout/tests/test_trial_hero.py  # AI-кадр пробы агента: плашка на картинке, отказ без оплаты при промпте «два вида», бюджет 60 с (T-20261109-13)
       - if: matrix.part == 3
         run: python tools/scout/tests/test_improve_sheet.py   # без листа товаров платного улучшения нет (422), замена товара — новый SKU в листе (T-20261106-88)
