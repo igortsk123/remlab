@@ -377,6 +377,15 @@ def _po_staroj_merke(x: dict):
     return _otkaz('ne_provereno', f'поза по старой мерке: {smena}') if smena else None
 
 
+def _dopusk(kontekst, x: dict) -> None:
+    """Совмещение с допуском края по роли товара (стул, кресло) — один раз в `.poza.json` формы, до ворот `_porog`. Сбой — ворота без допуска, как раньше."""
+    from tools.scout.konveyer import shag_forma as F
+    try:
+        Z.iou_dopusk(x['forma'], x.get('rgba') or x['tovar'].fayl('rgba'), F.kartochka(x['tovar'], kontekst)['role'])
+    except Exception:  # noqa: BLE001 — допуск лишь смягчает мерку: не вышел — мерка без него
+        _sled_v_zhurnal(x)
+
+
 def _porog(forma: str):
     with open(forma + '.poza.json', encoding='utf-8') as f:
         poza = json.load(f)
@@ -398,6 +407,11 @@ def _porog(forma: str):
         chisla['zerkalo'] = f'глаз: зеркало? поворот {a}° или {b}° — по контуру не различить'
     if poza.get('na_poroge'):
         chisla['na_poroge'] = 'совмещение прошло меньше чем на пункт — посмотреть глазом'
+    if poza['iou'] < Z.IOU_MIN and poza.get('iou_dopusk') is not None and Z.dopusk_kraya(poza.get('dopusk_rol')) > 0:
+        chisla.update(iou_s_dopuskom=poza['iou_dopusk'], dopusk_kraya=poza.get('dopusk_dolya'), dopusk_rol=poza.get('dopusk_rol'))
+        if poza['iou_dopusk'] >= Z.IOU_MIN:                                     # тонкий каркас (стул, кресло): форма верна, мерку режут ножки — rules/pozy.json poza_dopusk_kraya
+            chisla['dopusk_proshel'] = f'совмещение {poza["iou"] * 100:.0f} % < {Z.IOU_MIN * 100:.0f} %, с допуском края {poza["iou_dopusk"] * 100:.0f} % — тонкий каркас ({poza.get("dopusk_rol")})'
+            return chisla, None
     if poza['iou'] < Z.IOU_MIN:
         return chisla, _otkaz('ne_proshla', f'совмещение формы с фото: IoU {poza["iou"] * 100:.0f} % < {Z.IOU_MIN * 100:.0f} %', chisla=chisla)
     return chisla, None
@@ -664,6 +678,7 @@ def _podgotovit(t, kontekst):
     if forma and os.path.isfile(forma + '.poza.json'):
         x['forma'] = forma
         x['godna'] = _godna(kontekst, nomer, forma)
+        _dopusk(kontekst, x)
         if _porog(forma)[1] and not x['godna']:
             return _brak_s_modelyu(x)
         if pokr and os.path.isfile(pokr):
@@ -704,6 +719,8 @@ def _odna_poza(kontekst, x: dict):
                        else 'форма Hunyuan не получена (журнал k3-forma)')
             return K.ne_provereno(f'gen к3: {pochemu}', dollary=round(x['dollary'], 4))
         otkaz = _ustavit(kontekst, x)
+        if otkaz is None:
+            _dopusk(kontekst, x)
         if otkaz is None and _porog(x['forma'])[1]:
             return _brak_s_modelyu(x)
         return otkaz

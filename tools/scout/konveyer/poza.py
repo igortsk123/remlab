@@ -87,6 +87,21 @@ def maska_foto(rgba: str) -> np.ndarray:
 
 def iou_speredi(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> float:
     """IoU силуэта «спереди» (камера узла, fov 0,1 рад) с силуэтом фото, рамки совмещены."""
+    m = maska_speredi(V, F)
+    return float((m & foto).sum() / max(1, (m | foto).sum()))
+
+
+def iou_s_dopuskom(m: np.ndarray, foto: np.ndarray, dolya: float) -> float:
+    """IoU силуэтов, обе маски расширены на `dolya` габарита (рамка силуэта = холст): сдвиг тонкой ножки на 1–2 px не съедает совпадение (стулья, директор 21.12)."""
+    import cv2
+    r = max(1, round(dolya * _pr()['poza_holst']))
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    a, b = (cv2.dilate(x.astype(np.uint8), k) > 0 for x in (m, foto))
+    return float((a & b).sum() / max(1, (a | b).sum()))
+
+
+def maska_speredi(V: np.ndarray, F: np.ndarray) -> np.ndarray:
+    """Силуэт формы камерой узла (fov 0,1 рад) по своей рамке на холсте — тот, что `iou_speredi` сравнивает с фото."""
     import cv2
     Ft = F[:: -(-len(F) // _pr()['poza_granej'])] if len(F) > _pr()['poza_granej'] else F
     P = V - (V.min(0) + V.max(0)) / 2
@@ -99,8 +114,7 @@ def iou_speredi(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> float:
     m = np.zeros((_pr()['poza_holst'],) * 2, np.uint8)
     for t in pts:
         cv2.fillConvexPoly(m, t, 255, lineType=cv2.LINE_8, shift=4)
-    m = _ramka(cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0)
-    return float((m & foto).sum() / max(1, (m | foto).sum()))
+    return _ramka(cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0)
 
 
 def _rasst(V: np.ndarray, fov: float) -> float:
@@ -325,6 +339,32 @@ def peremerit(forma: str, rgba: str) -> str | None:
     with open(put, 'w', encoding='utf-8') as f:
         json.dump(poza, f, ensure_ascii=False, indent=1)
     return None
+
+
+def dopusk_kraya(rol: str) -> float:
+    """Допуск края для мерки совмещения у роли товара (`poza_dopusk_kraya`: {роль: доля габарита}); роли нет в списке — 0 (мерка без допуска)."""
+    return float((_pr().get('poza_dopusk_kraya') or {}).get((rol or '').strip().lower(), 0.0))
+
+
+def iou_dopusk(forma: str, rgba: str, rol: str) -> float | None:
+    """Совмещение с допуском края для тонкого каркаса (стул, кресло — паспорт типов, директор 21.12): та же поза, обе маски расширены на долю габарита.
+    Считается по форме под камерой (`forma`, как её видит узел) один раз и дописывается в `forma.poza.json` (`iou_dopusk`, `dopusk_dolya`, `dopusk_rol`);
+    `az/el/iou` не трогает — по ним уже покрашенная модель разворачивается в комнату. → IoU с допуском или None (роль без допуска, мерка и так прошла)."""
+    dolya = dopusk_kraya(rol)
+    put = forma + '.poza.json'
+    with open(put, encoding='utf-8') as f:
+        poza = json.load(f)
+    if not dolya or poza['iou'] >= _pr()['poza_iou_min']:
+        return None
+    if poza.get('dopusk_dolya') == dolya and 'iou_dopusk' in poza:
+        return poza['iou_dopusk']
+    with tempfile.TemporaryDirectory(prefix='poza-d-') as work:
+        _flat, V, F = chitat(forma, work)
+        val = round(iou_s_dopuskom(maska_speredi(V, F), maska_foto(rgba), dolya), 4)
+    poza.update(iou_dopusk=val, dopusk_dolya=dolya, dopusk_rol=(rol or '').strip().lower())
+    with open(put, 'w', encoding='utf-8') as f:
+        json.dump(poza, f, ensure_ascii=False, indent=1)
+    return val
 
 
 def pozy_vidov(nomer: str, views: list, vyrezka: str, row: dict, mv_papka: str, forma_glb: str = '', pravila: dict | None = None, zapusk=None) -> dict:

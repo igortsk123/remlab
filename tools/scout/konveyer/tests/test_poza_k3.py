@@ -933,3 +933,74 @@ def test_k3_otkaz_drajvera_ne_zhdet_mashinu_i_ne_stoit_deneg(tmp_path, monkeypat
     assert xs[0]['otkaz_drajvera'].startswith('вход формы') and xs[0]['dollary'] == 0 and abs(xs[1]['dollary'] - 0.2) < 1e-9, xs
     r = G._otkaz_drajvera(xs[0])
     assert r.status == 'ne_provereno' and r.chisla['prichina_kod'] == 'otkaz_drajvera' and r.dollary == 0
+
+
+# ---------- допуск края у тонкого каркаса (стул, кресло; директор 21.12, паспорт типов P-034) ----------
+def test_dopusk_kraya_proshchaet_sdvig_tonkoj_nozhki():
+    """Ножка в 3 px, сдвинутая на 2 px, съедает совпадение; с допуском края та же форма совпадает, одинаковые силуэты — 1."""
+    a = np.zeros((192, 192), bool)
+    a[20:90, 40:150] = True
+    b = a.copy()
+    for x in (45, 140):
+        a[90:180, x:x + 3] = True
+        b[90:180, x + 2:x + 5] = True
+    prostoj = float((a & b).sum() / (a | b).sum())
+    assert Z.iou_s_dopuskom(a, b, 0.015) > prostoj
+    assert Z.iou_s_dopuskom(a, a, 0.015) == 1.0
+
+
+def test_dopusk_kraya_tolko_rolyam_iz_pravila():
+    assert Z.dopusk_kraya("стул") > 0 and Z.dopusk_kraya(" Кресло ") > 0
+    assert Z.dopusk_kraya("тумба прикроватная") == 0 and Z.dopusk_kraya("") == 0 and Z.dopusk_kraya(None) == 0
+
+
+@pytest.mark.parametrize("iou, dopusk, rol, brak", [
+    (0.85, 0.92, "стул", False),                  # тонкий каркас: с допуском прошёл — красим
+    (0.85, 0.88, "стул", True),                   # и с допуском ниже порога — брак, порог тот же
+    (0.85, 0.95, "тумба прикроватная", True),     # роль вне правила: допуск не действует (нет задней стенки и т. п. — брак)
+    (0.85, None, "", True),                       # допуска не считали — как раньше
+    (0.93, None, "", False),                      # прошедшие и без допуска — не хуже
+])
+def test_vorota_s_dopuskom_kraya(tmp_path, iou, dopusk, rol, brak):
+    forma = str(tmp_path / "f.glb")
+    poza = {"az": 0, "el": 0, **Z._verdikt(iou, 0.1, iou, False)}
+    if dopusk is not None:
+        poza.update(iou_dopusk=dopusk, dopusk_dolya=0.015, dopusk_rol=rol)
+    with open(forma + ".poza.json", "w", encoding="utf-8") as f:
+        json.dump(poza, f)
+    chisla, otkaz = G._porog(forma)
+    assert (otkaz is not None) == brak, (chisla, otkaz)
+    if otkaz is not None:
+        assert otkaz.status == "ne_proshla" and "совмещение формы с фото" in otkaz.prichina
+    if dopusk is not None and not brak:
+        assert chisla["iou_s_dopuskom"] == dopusk and "тонкий каркас" in chisla["dopusk_proshel"]
+
+
+def test_dopusk_pishetsya_raz_i_kameru_ne_trogaet(tmp_path, monkeypatch):
+    """Допуск считается по форме под камерой один раз и дописывается в .poza.json; az/el/iou — как были (по ним разворачивают покрашенное)."""
+    P, _ = Z._libs()
+    V, F = _telo()
+    rovnaya, rgba, forma = str(tmp_path / "rovno.glb"), str(tmp_path / "foto.png"), str(tmp_path / "kamera.glb")
+    P._glb(rovnaya, V, F)
+    _foto(rgba, V, F, -16, 8)
+    Z.pod_kameru(rovnaya, rgba, forma)
+    assert Z.iou_dopusk(forma, rgba, "стул") is None                            # мерка и так прошла — не считаем
+    with open(forma + ".poza.json", encoding="utf-8") as f:
+        poza = json.load(f)
+    poza["iou"] = 0.8
+    with open(forma + ".poza.json", "w", encoding="utf-8") as f:
+        json.dump(poza, f)
+    assert Z.iou_dopusk(forma, rgba, "тумба прикроватная") is None             # роль вне правила
+    val = Z.iou_dopusk(forma, rgba, "стул")
+    stalo = json.loads((tmp_path / "kamera.glb.poza.json").read_text(encoding="utf-8"))
+    assert val > 0.9 and stalo["iou_dopusk"] == val and stalo["dopusk_rol"] == "стул"
+    assert {k: stalo[k] for k in poza} == poza                                  # прежние поля, камера в том числе, не тронуты
+    monkeypatch.setattr(Z, "chitat", lambda *_: (_ for _ in ()).throw(AssertionError("второй раз не считаем")))
+    assert Z.iou_dopusk(forma, rgba, "стул") == val
+
+
+def test_sboj_dopuska_ne_ronyaet_tovar(tmp_path, monkeypatch):
+    monkeypatch.setattr(Z, "iou_dopusk", lambda *_: 1 / 0)
+    kontekst = types.SimpleNamespace(dop={"kartochki": {"1:11": {"role": "стул"}}})
+    x = {"forma": str(tmp_path / "f.glb"), "rgba": "", "tovar": KT.Tovar("1:11", str(tmp_path), {}), "var": "fit"}
+    assert G._dopusk(kontekst, x) is None
