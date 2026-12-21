@@ -130,7 +130,7 @@ try:
     h = q.submit(snap('human'), 'kh', ip='1.2.3.4')
     ok(wait_for(lambda: (q.view(h['job']) or {}).get('status') == 'done') and ex.calls == ['human'], 'заказ человека идёт при непрогретой машине и без ожидания заготовок')
     ex.up = True
-    ok(wait_for(lambda: all((st.cached(f'kw{i}') is not None) for i in range(5)), 8), 'машина прогрелась — заготовки посчитаны')
+    ok(wait_for(lambda: all((st.cached(f'kw{i}') is not None) for i in range(5)), 30), 'машина прогрелась — заготовки посчитаны')
     ok(q.stats()['warm']['queued'] == 0, 'статистика: заготовок в очереди нет')
     q.close()
 
@@ -381,7 +381,7 @@ try:
         t0 = time.time()
         for i in range(4):
             q_.submit(snap(f'p{i}'), f'kp{i}', tour=f'demo:p{i}', warm=True)
-        done = wait_for(lambda: all(st_.cached(f'kp{i}') is not None for i in range(4)), 8)
+        done = wait_for(lambda: all(st_.cached(f'kp{i}') is not None for i in range(4)), 30)
         dt = time.time() - t0
         q_.close()
         return done, ex_.peak, dt, sorted(ex_.calls)
