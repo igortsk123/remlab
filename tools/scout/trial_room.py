@@ -776,10 +776,19 @@ def _leaf_cm(op: dict, w: float, cfg: dict) -> float:
     return min(w / 2 if two else w, cfg['door_leaf_max_cm'])
 
 
+def sovetnik():
+    """`tools/floorplan/sovetnik_0569.py` — выключатели решений советника за владельца (ADR-0569)."""
+    fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'floorplan')
+    if fp not in sys.path:
+        sys.path.append(fp)                                  # в конец: модули scout с теми же именами главнее
+    import sovetnik_0569 as S
+    return S
+
+
 def poly_openings(fr: dict, ring: list, ours: list, cfg: dict) -> tuple[list, list]:
     """Проёмы листа → проёмы на РЁБРАХ `poly`: `edge` — номер ребра (от `ring[edge]` к `ring[edge+1]`), `offset_cm` — от начала ребра,
     `width_cm`; вид — по тем же правилам, что у ядра (`_kind_rules`). Проём — на ближайшее ребро (не дальше `poly.opening_max_dist_cm`);
-    у угла сдвигается вдоль ребра, чтобы лечь на него целиком (≤ половины ширины), шире ребра — не ставится. Дальше порога при
+    у угла сдвигается вдоль ребра, чтобы лечь на него целиком (≤ половины ширины), шире ребра — сужается до длины ребра минус 5 см (`suzheno_ot_cm`; прежде не ставился). Дальше порога при
     `poly.dalnij_kak_na_2d` проём не пропадает (как на 2D, `trOpeningsOf`, TG 8026): ближайшее ребро не короче min(ширина/2, 60) см,
     сдвиг вдоль него — любой; шире ребра — не ставится. → (проёмы, номера
     на листе, которые не встали). Формат — как `room.openings` страницы (`trial_bundle._openings_for_page`) плюс `edge`."""
@@ -804,12 +813,20 @@ def poly_openings(fr: dict, ring: list, ours: list, cfg: dict) -> tuple[list, li
         L = lines[i].length
         ux, uy = (bx - ax) / L, (by - ay) / L
         margin = float(pc['corner_margin_cm'])
+        bylo = None
+        if L - w < 2 * margin:                                   # п.3 (советник за владельца 20.12, TG 3709, ADR-0569): проём шире стены — сужаем, а не выбрасываем
+            S = sovetnik()
+            uzhe = L - float(S.pravila().get('proem_suzit_zapas_cm', 5.0))
+            if S.vkl('proem_suzit_do_steny') and uzhe >= float(S.pravila().get('proem_suzit_min_cm', 20.0)):
+                bylo, w = w, uzhe
         lo = (c[0] - ax) * ux + (c[1] - ay) * uy - w / 2
         u0 = min(max(lo, margin), L - w - margin)
         if L - w < 2 * margin or (abs(u0 - lo) > w / 2 and not dalnij):
             dropped.append(op['_idx'])
             continue
         o = {'kind': kind, 'edge': i, 'offset_cm': round(u0, 1), 'width_cm': round(w, 1)}
+        if bylo is not None:
+            o['suzheno_ot_cm'] = round(bylo, 1)                  # в журнал задания (`opus_mebel_tur`: proemy_suzheny); страница поле не читает
         if kind == 'window':
             o.update(sill_cm=cfg['window_sill_cm'], height_cm=cfg['window_height_cm'])
         elif kind == 'door':

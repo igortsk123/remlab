@@ -1020,14 +1020,14 @@ def test_parts_matched_by_source_room_and_foreign_room_refused():
 @pytest.mark.parametrize('name,kind,ru,en', [
     ('Lounge', 'living', 'Гостиная', 'Lounge'), ('Bedroom 3', 'bedroom', 'Спальня 3', 'Bedroom 3'),
     ('BEDROOM 1', 'bedroom', 'Спальня 1', 'Bedroom 1'), ('Kitchen/Diner', 'kitchen', 'Кухня-столовая', 'Kitchen/Diner'), ('Lounge/Diner', 'living', 'Гостиная/столовая', 'Lounge/Diner'),
-    ('WC #1', 'bathroom', 'Туалет 1', 'WC #1'), ('FIRST FLOOR LANDING', 'hall', 'Прихожая', 'First Floor Landing'),
+    ('WC #1', 'bathroom', 'Туалет 1', 'WC #1'), ('FIRST FLOOR LANDING', 'hall', 'First Floor Landing', 'First Floor Landing'),
     ('Lounge and Dining Room', 'living', 'Гостиная и столовая', 'Lounge and Dining Room'),
     ('Bedroom 2 / En-suite', 'bedroom', 'Спальня 2 / санузел при спальне', 'Bedroom 2 / En-suite'),
-    ('Snug', 'living', 'Малая гостиная', 'Snug'), ('Den', 'living', 'Гостиная', 'Den'), ('Bedroom', 'bedroom', 'Спальня', 'Bedroom'),
+    ('Snug', 'living', 'Малая гостиная', 'Snug'), ('Den', 'living', 'Den', 'Den'), ('Лестница', 'other', 'Лестница', 'Staircase'), ('Bedroom', 'bedroom', 'Спальня', 'Bedroom'),
     ('Кухня-гостиная', 'living', 'Кухня-гостиная', 'Kitchen-living room'), ('Спальня 2', 'bedroom', 'Спальня 2', 'Bedroom 2'),
     ('Гостиная', 'living', 'Гостиная', 'Living room'), ('Санузел', 'bathroom', 'Санузел', 'Bathroom'),
-    ('Кладовка у лестницы', 'other', 'Кладовка у лестницы', 'Room'), ('Спальня №4', 'bedroom', 'Спальня №4', 'Bedroom 4'),
-    ('', 'hall', 'Прихожая', 'Hall'), (None, 'bedroom', 'Спальня', 'Bedroom'),
+    ('Кладовка у лестницы', 'other', 'Кладовка у лестницы', ''), ('Спальня №4', 'bedroom', 'Спальня №4', 'Bedroom 4'),
+    ('', 'hall', '', ''), (None, 'bedroom', '', ''),
     # T-20261110-33 (тур aRQVC9): сокращения листа — по синонимам распознавания (`listing.alias_key`), не «Помещение»
     ('ES', 'bathroom', 'Санузел при спальне', 'Ensuite'), ('ST.', 'other', 'Кладовая', 'Store'),
     ('BATH ROOM', 'bathroom', 'Ванная', 'Bath Room'), ('Bed 2', 'bedroom', 'Спальня 2', 'Bedroom 2'),
@@ -1038,6 +1038,129 @@ def test_parts_matched_by_source_room_and_foreign_room_refused():
 ])
 def test_room_titles_both_languages(name, kind, ru, en):
     assert TB.room_titles(name, kind) == (ru, en)
+
+
+@pytest.mark.parametrize('name,kind,ru,en', [
+    ('FIRST FLOOR LANDING', 'hall', 'Прихожая', 'First Floor Landing'), ('Den', 'living', 'Гостиная', 'Den'),
+    ('Кладовка у лестницы', 'other', 'Кладовка у лестницы', 'Room'), ('', 'hall', 'Прихожая', 'Hall'), (None, 'bedroom', 'Спальня', 'Bedroom'),
+    ('Чулан 3', 'other', 'Чулан 3', 'Room 3'), ('Лестница', 'other', 'Лестница', 'Staircase'),
+])
+def test_room_titles_prezhnee_imya_po_vidu_pod_vyklyuchatelem(monkeypatch, tmp_path, name, kind, ru, en):
+    """Выключатель `imya_tolko_nejroseti=false` (try-sovetnik-0569.json) — откат п.6: имя по виду комнаты, «тип + номер» в EN, как было."""
+    f = tmp_path / 'r.json'
+    f.write_text('{"imya_tolko_nejroseti": false}', encoding='utf-8')
+    monkeypatch.setattr(TB.sovetnik(), 'RULES', f)
+    assert TB.room_titles(name, kind) == (ru, en)
+
+
+def test_podpis_komnaty_bez_imeni_pustaya_tolko_ploshchad():
+    """п.6 (советник за владельца 20.12, TG 3709, ADR-0569): у комнаты без имени подпись — только площадь, вид комнаты (`kind`) прежний;
+    у комнаты с именем нейросети — имя нейросети и её площадь."""
+    geo = {'w': 400, 'd': 500}
+    bez = TB._geo_titles({'name': '', 'areaM2': 20.0}, geo, 'bedroom')
+    assert (bez['title'], bez['title_ru'], bez['title_en'], bez['name_src']) == ('20.0 м²', '20.0 м²', '20.0 m²', '')
+    s_imenem = TB._geo_titles({'name': 'Спальня', 'areaM2': 20.0}, geo, 'bedroom')
+    assert (s_imenem['title_ru'], s_imenem['title_en']) == ('Спальня 20.0 м²', 'Bedroom 20.0 m²')
+
+
+def _vse_podpisi(d):
+    """Всё, что страница показывает человеку из названий комнат: список, подписи 3D, строка плана."""
+    out = [(r['id'], r['titleRu'], r['titleEn']) for r in d['apartment_rooms']]
+    for rid, g in d['rooms_geo'].items():
+        out.append((rid, g['title'], g['title_ru'] + '|' + g['title_en']))
+    for p in d['trial']['panels']:
+        out += [(r['id'], r['name'], '') for r in p['rooms']]
+    return out
+
+
+def _plan_pustye(names):
+    """`_plan`, но имя комнаты остаётся как задано — пустым (помощник `room` подставляет вместо пустого имени вид комнаты)."""
+    res = _plan(names)
+    for r, (n, _k) in zip(res['panels'][0]['rooms'], names):
+        r['name'] = n
+    return res
+
+
+def test_komnata_bez_imeni_nazvanie_vida_s_nomerom_id_ne_vidno():
+    """п.6, правка директора 20.12 00:55: имени от нейросети нет → «Спальня» (EN «Bedroom»), вторая такая — «Спальня 2», вид не из словаря —
+    «Помещение N» (EN «Room N»); `bedroom-1` и прочие id — ни в списке, ни в подписи 3D, ни в строке плана; `name_src` пуст."""
+    d = build(_plan_pustye([('Гостиная', 'living'), ('', 'bedroom'), ('', 'bedroom'), ('', 'other')]))
+    by = {r['kind']: [] for r in d['apartment_rooms']}
+    for r in d['apartment_rooms']:
+        by[r['kind']].append(r)
+    b1, b2 = by['bedroom']
+    assert (b1['titleRu'], b1['titleEn'], b1['name_src']) == ('Спальня', 'Bedroom', '')
+    assert (b2['titleRu'], b2['titleEn']) == ('Спальня 2', 'Bedroom 2')
+    o = by['other'][0]
+    assert (o['titleRu'], o['titleEn']) == ('Помещение 1', 'Room 1')
+    g1, g2 = d['rooms_geo'][b1['id']], d['rooms_geo'][b2['id']]
+    assert (g1['title_ru'], g1['title_en'], g1['title']) == ('Спальня 17.1 м²', 'Bedroom 17.1 m²', 'Спальня 17.1 м²')
+    assert (g2['title_ru'], g2['title_en']) == ('Спальня 2 17.1 м²', 'Bedroom 2 17.1 m²')
+    assert o['id'] not in d['rooms_geo']                     # комната вида `other` без коробки — подписи 3D у неё нет, список и план есть
+    names = {r['id']: r['name'] for p in d['trial']['panels'] for r in p['rooms']}
+    assert (names[b1['id']], names[b2['id']], names[o['id']]) == ('Спальня', 'Спальня 2', 'Помещение 1')
+    assert by['living'][0]['titleRu'] == 'Гостиная' and names[by['living'][0]['id']] == 'Гостиная'
+    ids = {r['id'] for r in d['apartment_rooms']}
+    for rid, a, b in _vse_podpisi(d):
+        assert not any(i in f'{a} {b}' for i in ids), (rid, a, b)
+
+
+def test_komnata_bez_imeni_bedroom_1_spalnya_ru_en_odna():
+    d = build(_plan_pustye([('Гостиная', 'living'), ('', 'bedroom')]))
+    r = next(x for x in d['apartment_rooms'] if x['kind'] == 'bedroom')
+    assert r['id'] == 'bedroom-1' and (r['titleRu'], r['titleEn']) == ('Спальня', 'Bedroom')
+    assert d['rooms_geo']['bedroom-1']['title_ru'].startswith('Спальня ') and d['rooms_geo']['bedroom-1']['title_en'].startswith('Bedroom ')
+
+
+def _spalni(names):
+    d = build(_plan_pustye([('Гостиная', 'living')] + [(n, 'bedroom') for n in names]))
+    rooms = [r for r in d['apartment_rooms'] if r['kind'] == 'bedroom']
+    pn = {r['id']: r['name'] for p in d['trial']['panels'] for r in p['rooms']}
+    return d, rooms, pn
+
+
+def test_odinakovye_podpisi_numeruyutsya_dve_bez_imeni_i_odna_s_imenem():
+    """Правка директора 20.12 01:55: две спальни без имени + одна «Спальня» от нейросети → три РАЗНЫХ подписи по порядку, RU и EN, в списке, 3D и плане."""
+    d, rooms, pn = _spalni(['', 'Спальня', ''])
+    assert [r['titleRu'] for r in rooms] == ['Спальня', 'Спальня 2', 'Спальня 3']
+    assert [r['titleEn'] for r in rooms] == ['Bedroom', 'Bedroom 2', 'Bedroom 3']
+    assert [r['name_src'] for r in rooms] == ['', 'Спальня', '']                      # что было на чертеже, не трогаем
+    for r, ru, en in zip(rooms, ['Спальня', 'Спальня 2', 'Спальня 3'], ['Bedroom', 'Bedroom 2', 'Bedroom 3']):
+        g = d['rooms_geo'][r['id']]
+        assert g['title_ru'] == f'{ru} 17.1 м²' and g['title'] == g['title_ru'] and g['title_en'] == f'{en} 17.1 m²'
+        assert pn[r['id']] == ru
+
+
+def test_odinakovye_imena_nejroseti_numeruyutsya_bez_dvojnogo_nomera():
+    """Три «Спальня» от нейросети → «Спальня», «Спальня 2», «Спальня 3»; уже стоящая «Спальня 2» не задваивается: следующая свободная — «Спальня 3»."""
+    _d, rooms, pn = _spalni(['Спальня', 'Спальня', 'Спальня'])
+    assert [r['titleRu'] for r in rooms] == ['Спальня', 'Спальня 2', 'Спальня 3']
+    assert [r['titleEn'] for r in rooms] == ['Bedroom', 'Bedroom 2', 'Bedroom 3']
+    assert [pn[r['id']] for r in rooms] == ['Спальня', 'Спальня 2', 'Спальня 3']
+    _d, rooms, _pn = _spalni(['', 'Спальня 2', 'Спальня'])
+    assert [r['titleRu'] for r in rooms] == ['Спальня', 'Спальня 2', 'Спальня 3']
+    assert len({r['titleEn'] for r in rooms}) == 3
+
+
+def test_neodinakovye_imena_ne_trogaem():
+    _d, rooms, pn = _spalni(['Спальня 1', 'Спальня 2', 'Мастер-спальня'])
+    assert [r['titleRu'] for r in rooms][:2] == ['Спальня 1', 'Спальня 2']
+    assert rooms[2]['titleRu'] == 'Мастер-спальня' and pn[rooms[0]['id']] == 'Спальня 1'
+
+
+def test_imya_nejroseti_bez_perevoda_en_nazvanie_vida_ne_pusto_i_ne_id():
+    """Имя нейросети есть (RU), перевода нет → RU как сказала нейросеть, EN — «Room N» (кириллицы в EN нет, пустоты и id тоже)."""
+    d = build(_plan_pustye([('Гостиная', 'living'), ('Кладовка у лестницы', 'other')]))
+    r = next(x for x in d['apartment_rooms'] if x['kind'] == 'other')
+    assert (r['titleRu'], r['titleEn']) == ('Кладовка у лестницы', 'Room 1')
+
+
+def test_komnata_bez_imeni_pod_vyklyuchatelem_kak_ranshe(monkeypatch, tmp_path):
+    f = tmp_path / 'r.json'
+    f.write_text('{"imya_tolko_nejroseti": false}', encoding='utf-8')
+    monkeypatch.setattr(TB.sovetnik(), 'RULES', f)
+    d = build(_plan_pustye([('Гостиная', 'living'), ('', 'bedroom'), ('', 'bedroom')]))
+    assert [r['titleRu'] for r in d['apartment_rooms'] if r['kind'] == 'bedroom'] == ['Спальня', 'Спальня']
 
 
 def _plan(names):

@@ -238,6 +238,10 @@ export function celostnostLines(e: EtazhiBlock, lang: TrialLang = "ru"): string[
         return L === "en" ? `${head}: doors into nothing: ${f.n}${near}` : `${head}: двери в пустоту: ${f.n}${near}`;
       case "proyomy_nalezayut":
         return L === "en" ? `${head}: openings on one wall overlap each other: ${f.n}` : `${head}: проёмы одной стены налезают друг на друга: ${f.n}`;
+      case "komnata_otbroshena":
+        return L === "en" ? `${head}: partial — rooms without a usable outline are left out of 3D: ${f.n}${named}` : `${head}: частично — комнаты без контура не вошли в 3D: ${f.n}${named}`;
+      case "proyom_otbroshen":
+        return L === "en" ? `${head}: openings without their own wall are left out of 3D: ${f.n}` : `${head}: проёмы без своей стены не вошли в 3D: ${f.n}`;
       case "kontur_ne_zamknut": {
         const w = (f.steny ?? []).join(", ");
         if (L === "en") return `${head}: outer walls do not close the outline${w ? ` (interior walls on the outer edge: ${w})` : ""}`;

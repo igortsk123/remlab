@@ -29,6 +29,7 @@ from pathlib import Path
 
 import conveyor
 import opening_edits
+import sovetnik_0569 as SV
 
 VSE = '*'                                    # = conveyor.Rebuild.chosen: все комнаты, что ждут проверки размера
 HERE = Path(__file__).resolve().parent
@@ -137,8 +138,28 @@ class EtazhiEdit(conveyor.EditRebuild):
                 n += 1
         return n
 
+    def _trevoga_mebel(self, tag: str, n0: int, n1: int) -> None:
+        """П.9 (советник за владельца 20.12, TG 3709, ADR-0569): версия вышла, а мебели в ней меньше — строка в журнал тревог директора и в его окно
+        (в фоне, до 150 с; `TRIAL_TREVOGA_OKNO=0` — только журнал). Сбой записи сборку не роняет."""
+        import threading
+        import time as _t
+        import try_etazhi
+        line = (f'[{_t.strftime("%Y-%m-%d %H:%M", _t.gmtime())} UTC] /try {self.jid}: после «Доработать» комнат с мебелью было {n0}, стало {n1} — версия опубликована '
+                '(правило п.9, ADR-0569); проверить лист глазом')
+        try:
+            f = try_etazhi.trevoga_file()
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with open(f, 'a', encoding='utf-8') as fh:
+                fh.write(line + '\n')
+        except OSError:
+            pass
+        self.log(f'{tag}: {line}')
+        threading.Thread(target=try_etazhi.trevoga_direktoru, args=(line,), daemon=True).start()
+
     def publish(self, tag: str, data: bytes) -> bool:
-        """Режим 2: версия, где комнат с мебелью меньше, чем в действующей, на страницу не уходит (027: 3 → 0 после обрыва сборки)."""
+        """Режим 2: шаг сборки оборвался или отказал — версия на страницу не уходит (027: 3 → 0 после обрыва сборки; это `_rebuild_opus`, до `publish`).
+        Сборка ПРОШЛА, а комнат с мебелью меньше, чем в действующей: по слову советника за владельца 20.12 (TG 3709, ADR-0569, п.9) версия ВЫХОДИТ,
+        потеря — в журнал и тревогой директору (`try-sovetnik-0569.json:publikaciya_po_sboyu`; выключено — как было: не публикуем). Плана агента нет — шаг не шёл, как было."""
         if self.opus and self.opus_base is not None:
             try:
                 n0 = self.mebel_komnat(json.loads(self.opus_base.read_text(encoding='utf-8')))
@@ -146,7 +167,9 @@ class EtazhiEdit(conveyor.EditRebuild):
                 n0 = 0
                 self.log(f'{tag}: действующая версия не прочиталась — охрана «мебели меньше» пропущена')
             n1 = self.mebel_komnat(json.loads(data))
-            if n1 < n0:
+            if n1 < n0 and self.opus_plan is not None and SV.vkl('publikaciya_po_sboyu'):
+                self._trevoga_mebel(tag, n0, n1)
+            elif n1 < n0:
                 self.opus_fail = 'furniture_less'
                 self.detail = f'в новой версии комнат с мебелью {n1}, в действующей {n0}; версия не опубликована'
                 self.outcome = 'rejected'

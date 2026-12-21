@@ -16,7 +16,7 @@ tier1: ../core/try-isklyucheniya.md
 исключение — сначала строка здесь, иначе тест `tests/floorplan/test_try_isklyucheniya.py` красный.
 
 В колонке «чьё слово»: номер сообщения владельца или **самовольное** — слова владельца не нашли, кандидат на откат (не откатываем
-без отдельного слова). Запись «файл правил : ключ = вкл/выкл» — выключатель и его состояние сейчас (тест сверяет с файлом).
+без отдельного слова); «оставлено / откат: советник за владельца 20.12 (TG 3709), ADR-0569 (п.N)» — одно из девяти самовольных, по нему решил советник (итог — в конце файла). Запись «файл правил : ключ = вкл/выкл» — выключатель и его состояние сейчас (тест сверяет с файлом).
 
 ## Мебель
 
@@ -33,7 +33,7 @@ tier1: ../core/try-isklyucheniya.md
 | У двери — товар поменьше | у места рядом с дверью выбирает модель, не залезающую в проход | TG 7754 | `tools/scout/opus_mebel_tur.py:vybrat` | `opus-mebel-tur.json:razmer_mesta=вкл` |
 | Ковёр, кашпо, зеркало, декор, которых нет в ответе | добавляет декор сам | TG 7395, TG 7492/7493 | `tools/scout/opus_dekor.py:dekor_komnaty`, `tools/scout/opus_dekor.py:kovyor_mesto`, `tools/scout/opus_dekor.py:kashpo_mesto`, `tools/scout/opus_dekor.py:zerkalo` | `opus-mebel-tur.json:dekor=вкл` |
 | Стулья у стола — только из ответа | достройка стульев выключена | — | `tools/scout/opus_stulya.py:dostavit` | `opus-mebel-tur.json:stulya_k_stolu=выкл` |
-| Нет на плане люстр, штор, ваз, картин | на 2D не рисует подвесное и мелочь; высоты нет в ответе — берёт типовую | коробки — TG 4698/4788; список «не рисуем» — **самовольное** | `tools/floorplan/try_etazhi.py:korobki_v_result`, `tools/floorplan/korobki.py:predmet` | `try-korobki.json:enabled=вкл` |
+| Нет на плане люстр, штор, ваз, картин | на 2D не рисует подвесное и мелочь; высоты нет в ответе — берёт типовую | коробки — TG 4698/4788; список «не рисуем» — оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.8) | `tools/floorplan/try_etazhi.py:korobki_v_result`, `tools/floorplan/korobki.py:predmet` | `try-korobki.json:enabled=вкл` |
 
 ## Двери, окна, стены
 
@@ -44,15 +44,15 @@ tier1: ../core/try-isklyucheniya.md
 | Дверь открыта «внутрь», если нейросеть сторону не дала | выбирает сторону сам; в 3D — как на 2D, створка открыта на 30° | TG 4627/4541; угол — TG 3922/3937 | `tools/scout/flat215-demo/index.html:trVnutr`, `tools/scout/trial_room.py:_s_vnutr` | `tur-ekran.json:dveri_kak_na_plane=вкл` |
 | Фасад одной толщины | все наружные стены с окнами — по самой толстой | TG 7423 (❓107) | `tools/floorplan/etazhi/plan_to_result.py:fasad_tolshchina` | нет |
 | Углы стен без щелей | заполняет стыки стен | TG 4405 | `tools/floorplan/etazhi/plan_to_result.py:corner_fills` | нет |
-| Стена с толщиной, хотя нейросеть её не дала | наружная 30 см, перегородка 8, прочие 12 | **самовольное** | `tools/floorplan/etazhi/plan_to_result.py:thick_cm` | нет |
-| Пропал проём без стены или «сломанная» комната | выбрасывает проём без стены, стену короче 1 см, комнату с негодным контуром (сначала чинит) | **самовольное** | `tools/floorplan/etazhi/plan_to_result.py:convert_level` | нет |
-| Дверь и окно на 2D ровно на стене | переносит проём на ближайшую стену (бывает на 20–30 см в комнате) | **самовольное** | `tools/scout/flat215-demo/index.html:trOpeningsOf` | нет |
-| Дверь и окно в 3D на стене | ставит на ближайшую стену, у угла сдвигает; шире стены — не ставит | «дальний не пропадает» — TG 8026; сдвиг и «шире стены» — **самовольное** | `tools/scout/trial_room.py:poly_openings` | `trial-room.json:poly=вкл`, `trial-room.json:poly.dalnij_kak_na_2d=вкл` |
-| Окна в 3D одной высоты | подоконник 85 см, окно 150; полотно двери до 100 см, шире 120 — две створки | **самовольное** | `tools/scout/trial_room.py:_leaf_cm` | нет |
-| Окно не выше своей стены | подрезает высоту окна в копии плана для «Посмотреть в 3D» | **самовольное** | `tools/floorplan/etazhi/rules/proyomy-v-stene.json:_why` | `proyomy-v-stene.json:enabled=вкл` |
-| Комната в 3D по контуру | упрощает контур на 1 см, из нескольких кусков берёт самый большой | весь контур — TG 8108; упрощение — **самовольное** | `tools/scout/opus_mebel_tur.py:room_geo` | `trial-room.json:ves_kontur=вкл`, `trial-room.json:true_contour=вкл`, `trial-room.json:telo_sten=вкл`, `trial-room.json:inner_floor=выкл` |
+| Стена с толщиной, хотя нейросеть её не дала | наружная 30 см, перегородка 8, прочие 12 | оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.1) | `tools/floorplan/etazhi/plan_to_result.py:thick_cm` | нет |
+| Пропал проём без стены или «сломанная» комната | выбрасывает проём без стены, стену короче 1 см, комнату с негодным контуром (сначала чинит); поведение сборки не менялось — оставлено; каждый выброс комнаты и проёма — строкой в итог задания (`etazhi.celostnost`: сколько и какие), у плана с выброшенной комнатой — «частично» | оставлено с журналом: советник за владельца 20.12 (TG 3709), ADR-0569 (п.2) | `tools/floorplan/etazhi/plan_to_result.py:convert_level` (счёт — `tools/floorplan/etazhi/celostnost.py:zhurnal_vybrosov`) | `try-sovetnik-0569.json:zhurnal_vybrosov=вкл` |
+| Дверь и окно на 2D ровно на стене | переносит проём на ближайшую стену (бывает на 20–30 см в комнате) | оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.3) | `tools/scout/flat215-demo/index.html:trOpeningsOf` | нет |
+| Дверь и окно в 3D на стене | ставит на ближайшую стену, у угла сдвигает; шире стены — сужает до длины стены минус 5 см (стена короче 20 см — не ставит), каждое сужение в журнале задания (`proemy_suzheny`) | «дальний не пропадает» — TG 8026; перенос и сдвиг — оставлены: советник за владельца 20.12 (TG 3709), ADR-0569 (подгонка проёма к стене); «шире стены» — сужать, не выбрасывать: советник за владельца 20.12 (TG 3709), ADR-0569 | `tools/scout/trial_room.py:poly_openings` | `trial-room.json:poly=вкл`, `trial-room.json:poly.dalnij_kak_na_2d=вкл`, `try-sovetnik-0569.json:proem_suzit_do_steny=вкл` (`proem_suzit_zapas_cm=5`, `proem_suzit_min_cm=20`) |
+| Окна в 3D одной высоты | подоконник 85 см, окно 150; полотно двери до 100 см, шире 120 — две створки | оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.4) | `tools/scout/trial_room.py:_leaf_cm` | нет |
+| Окно не выше своей стены | подрезает высоту окна в копии плана для «Посмотреть в 3D» | оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.4) | `tools/floorplan/etazhi/rules/proyomy-v-stene.json:_why` | `proyomy-v-stene.json:enabled=вкл` |
+| Комната в 3D по контуру | упрощает контур на 1 см, из нескольких кусков берёт самый большой (поведение не менялось; число кусков и площади потерянных — в журнал задания `kuski_poteryany`; на сотне 0 комнат теряют куски) | весь контур — TG 8108; упрощение и «самый большой кусок» — оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.5) | `tools/scout/opus_mebel_tur.py:room_geo` (счёт — `kuski_kontura`) | `trial-room.json:ves_kontur=вкл`, `trial-room.json:true_contour=вкл`, `trial-room.json:telo_sten=вкл`, `trial-room.json:inner_floor=выкл`, `try-sovetnik-0569.json:schet_kuskov=вкл` |
 | Балкон плитой с ограждением | строит балкон без стен и потолка | TG 1624 | `tools/scout/trial_bundle.py:outdoor_of` | нет |
-| Ниши и куски прохода у комнаты в 3D | достраивает пристройки и стыки, которых в ответе отдельно нет | **самовольное** | `tools/scout/trial_bundle.py:shell_of` | нет |
+| Ниши и куски прохода у комнаты в 3D | достраивает пристройки и стыки, которых в ответе отдельно нет | оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.5) | `tools/scout/trial_bundle.py:shell_of` | нет |
 
 ## Названия, площади, масштаб, высота
 
@@ -60,20 +60,21 @@ tier1: ../core/try-isklyucheniya.md
 |---|---|---|---|---|
 | «Спальня», а не «Спальня 2» | убирает номера у имён | TG 2334 (ADR-0518) | `tools/floorplan/komnaty_tablica.py:imena_bez_nomera` | `imena.json:imena_bez_nomera=вкл` |
 | Имя — как написала нейросеть | строкой таблицы листа не подменяет (откатили), «A + B» не склеивает | TG 4528, TG 8108 | `tools/floorplan/try_etazhi.py:imena_po_nomeram`, `tools/floorplan/try_etazhi.py:nomera_v_result` | `imena.json:imya_iz_tablicy=выкл`, `imena.json:skleyka_po_ploshchadi=вкл` (действует только вместе с предыдущим), `imena.json:imena_v3_kak_u_opus=вкл` (имя по списку не трогать, TG 4466) |
-| У комнаты без имени есть подпись | даёт имя по виду, по-английски «тип + номер» | **самовольное** | `tools/scout/trial_bundle.py:name_items`, `tools/scout/trial_bundle.py:_geo_titles` | нет |
-| Вид комнаты (кухня-гостиная, балкон) | определяет по имени и кухонной зоне | **самовольное** | `tools/floorplan/etazhi/plan_to_result.py:guess_use` | нет |
+| У комнаты без имени — название вида из словаря сборки (правка директора 20.12 00:55) | имя комнаты — слова нейросети; EN — перевод её имени (словарём). Имени нет (или EN-перевода нет) — «Спальня» / «Bedroom», вид не из словаря — «Помещение N» / «Room N»; одинаковые подписи (и подставленные, и имена нейросети) нумеруются по порядку: «Спальня», «Спальня 2», «Спальня 3», без двойного номера, руками поправленные не трогаем (правка директора 01:55); технический id человек не видит ни в списке, ни в 3D, ни на плане; `name_src` пуст; вид комнаты (`kind`) прежний | советник за владельца 20.12 (TG 3709), ADR-0569 — откат п.6 | `tools/scout/trial_bundle.py:room_titles`, `tools/scout/trial_bundle.py:_geo_titles`, `tools/scout/trial_bundle.py:imena_po_vidu` | `try-sovetnik-0569.json:imya_tolko_nejroseti=вкл` |
+| Предмет без товара из каталога называется по роли и размеру | уникальное имя «Кровать 160 см · 160×200 см», при повторе «· 2»; название — не слова нейросети (в ответе предмет назван только типом) | нет слова владельца — «нет в ответе — типовое» (советник, ADR-0569) | `tools/scout/trial_bundle.py:name_items` | нет |
+| Вид комнаты (кухня-гостиная, балкон) | определяет по имени и кухонной зоне | оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.6) | `tools/floorplan/etazhi/plan_to_result.py:guess_use` | нет |
 | Примерные площади «~» сходятся с общей | пересчитывает примерные из общей площади; знак «~» ставит код, если нейросеть не поставила (`lib/trial/areas-approx.ts:recalcApprox`, TG 2635) | TG 7660/7662, TG 4402/4403/4417 | `tools/floorplan/try_etazhi.py:ploshchadi_iz_obshchej`, `tools/floorplan/try_etazhi.py:ploshchadi_v_result` | `ploshchadi-primernye.json:enabled=вкл`, `ploshchadi-primernye.json:metka_v_itoge=вкл`, `ploshchadi-primernye.json:iz_obshchej=вкл` |
-| Метры по общей площади из объявления | растягивает или сжимает весь план под эту площадь | **самовольное** | `tools/floorplan/try_etazhi.py:decide_scale`, `tools/floorplan/try_etazhi.py:obshchaya_dlya_masshtaba` | нет |
+| Метры по общей площади из объявления | растягивает или сжимает весь план под эту площадь | оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.7) | `tools/floorplan/try_etazhi.py:decide_scale`, `tools/floorplan/try_etazhi.py:obshchaya_dlya_masshtaba` | нет |
 | Цифры, введённые человеком | масштаб до ±25 %, стена сдвигается до 0,5 м | TG 2364; пороги наши | `tools/floorplan/try_etazhi.py:plan_po_rukam`, `tools/floorplan/try_etazhi.py:ruki_v_result` | `plan-ruki.json:enabled=вкл` |
-| Высота потолка из объявления | берёт её вместо высоты из ответа; нет нигде — типовая | **самовольное** | `tools/floorplan/pipeline.py:apply_ceiling`, `tools/floorplan/etazhi/plan_pravila.py:s_vysotoj` | нет |
+| Высота потолка из объявления | берёт её вместо высоты из ответа; нет нигде — типовая | оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.7) | `tools/floorplan/pipeline.py:apply_ceiling`, `tools/floorplan/etazhi/plan_pravila.py:s_vysotoj` | нет |
 
 ## Когда человек не видит ответ целиком
 
 | Что видит человек | Что делает код | Чьё слово | Где в коде | Выключатель |
 |---|---|---|---|---|
 | «Это не план» | отказывается показывать: не план или ни одной комнаты | TG 2253, TG 2380 | `tools/floorplan/try_etazhi.py:to_result` | `ne-plan.json:kind_refusal=вкл` |
-| Наложение плана на лист стоит иначе | рамка «точкой» — берёт другую привязку; сам план не меняет | **самовольное** | `tools/floorplan/try_etazhi.py:privyazka_ne_tochka` | `privyazka_tochka.json:vkl=вкл` |
-| Страница осталась прежней | не публикует версию, где мебелированных комнат меньше, чем было | **самовольное** | `tools/floorplan/etazhi_edit.py:publish` | нет |
+| Наложение плана на лист стоит иначе | рамка «точкой» — берёт другую привязку; сам план не меняет | оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.9) | `tools/floorplan/try_etazhi.py:privyazka_ne_tochka` | `privyazka_tochka.json:vkl=вкл` |
+| Страница осталась прежней | «Доработать»: не публикует, только если шаг сборки оборвался по сроку или отказал (там версия до `publish` не доходит); версия, где мебелированных комнат стало меньше, **публикуется**, потеря — строка в журнал тревог директора и в его окно | советник за владельца 20.12 (TG 3709), ADR-0569 (п.9: «меньше мебели — не публикуем» заменено на «сбой шага — не публикуем»; привязка к точке — оставлена); плана агента нет — как было | `tools/floorplan/etazhi_edit.py:publish` | `try-sovetnik-0569.json:publikaciya_po_sboyu=вкл` |
 | Пометки «проверено / частично» | только проверяет, план не меняет | — | `tools/floorplan/try_etazhi.py:human_guard`, `tools/floorplan/try_etazhi.py:celostnost_plana`, `tools/floorplan/try_etazhi.py:proverki_po_mestu` | `celostnost.json:enabled=вкл` |
 
 ## Есть в коде, но выключено
@@ -88,16 +89,18 @@ tier1: ../core/try-isklyucheniya.md
 - Судьи и второй проход: `sudya_balkony.json:vkl_tonkaya=выкл`, `sudya_balkony.json:vkl_privyazka=выкл`, `sudya_balkony.json:vkl_okno=выкл`, `sudya_balkony.json:vkl_fon=выкл`, `vybor_ab.json:vkl_sajt_mimo=выкл`, `vybor_ab.json:vkl_vybor_grupp=выкл`, `figura_graf.json:vkl_graf=выкл`, `try-vtoroj-prohod.json:vtoroj_prohod=выкл`.
 - Дорога листа через эти шаги: `tools/floorplan/try_etazhi.py:plan_po_pravilam`, `tools/floorplan/try_etazhi.py:tolshchina_po_pikselyam`, `tools/floorplan/try_etazhi.py:podtyazhka_sten`, `tools/floorplan/try_etazhi.py:proemy_po_listu`, `tools/floorplan/try_etazhi.py:proemy_v_result`, `tools/floorplan/try_etazhi.py:dk_v_result`, `tools/floorplan/etazhi/plan_pravila.py:primenit`.
 
-## Самовольное — на откат (ждёт слова)
+## Девять самовольных — решение (советник за владельца 20.12, TG 3709, ADR-0569)
 
-1. Толщина стены, когда нейросеть не дала.
-2. Выброс проёма без стены и негодной комнаты.
-3. Перенос проёма на линию стены (2D) и на ближайшую стену со сдвигом (3D).
-4. Стандартные высоты окон и ширина створок в 3D; подрезка окна по высоте стены.
-5. Упрощение контура комнаты на 1 см; пристройки и стыки в 3D.
-6. Имя комнате без имени; вид комнаты по имени.
-7. Масштаб по общей площади; высота потолка из объявления вместо ответа.
-8. Что не рисуется на 2D коробками (люстры, шторы, мелочь).
-9. Другая привязка при рамке «точкой»; отказ публиковать версию с меньшей мебелью.
+Решил советник за владельца (`~/remlab-logs/sovetnik/otvet-common-1.md`); по каждому пункту — свой выключатель в `tools/scout/rules/try-sovetnik-0569.json` и своя строка реестра правил.
 
-Без пунктов 1, 2, 7 рисунок или 3D, скорее всего, не соберутся или останутся без метров — советуем оставить; это решает директор и владелец.
+| № | Что | Решение | Выключатель |
+|---|---|---|---|
+| 1 | Толщина стены, когда нейросеть не дала | оставлено (типовая) | — |
+| 2 | Выброс проёма без стены и негодной комнаты | оставлено + журнал выбросов в итог задания (сколько и какие), у плана с выброшенной комнатой — «частично» | `zhurnal_vybrosov` |
+| 3 | Перенос проёма на линию стены (2D) и на ближайшую стену со сдвигом (3D) | перенос и сдвиг оставлены; проём шире стены сужается до длины стены минус 5 см, не выбрасывается | `proem_suzit_do_steny` |
+| 4 | Стандартные высоты окон и ширина створок; подрезка окна по стене | оставлено | — |
+| 5 | Упрощение контура на 1 см; пристройки и стыки | оставлено + счёт потерянных кусков контура (на сотне 0) | `schet_kuskov` |
+| 6 | Имя комнате без имени; вид комнаты по имени | имя — откат: имя только от нейросети, EN — её перевод; нет имени → название вида из словаря («Спальня», «Спальня 2», «Помещение N»), id не показываем (правка директора 20.12 00:55); вид комнаты оставлен | `imya_tolko_nejroseti` |
+| 7 | Масштаб по общей площади; высота потолка из объявления | оставлено | — |
+| 8 | Что не рисуется на 2D коробками | оставлено | — |
+| 9 | Другая привязка при рамке «точкой»; отказ публиковать версию с меньшей мебелью | привязка оставлена; «меньше мебели — не публикуем» заменено на «сбой шага — не публикуем» (потеря — журнал и тревога директору) | `publikaciya_po_sboyu` |
