@@ -96,6 +96,12 @@ export const room = z.object({
   /** Толщина стены у каждого ребра `poly`, см (А3 «толщина стен», `trial_bundle.with_poly` ← `trial_walls.edge_thickness`; 0 — не нашлась): `poly` тогда — внутренние
    *  грани стен, откосы окон и дверей — глубиной в эту толщину (`rooms.ts:buildPolyRoom`). Нет поля — `poly` по осям, как в А2. */
   polyWallCm: z.array(z.number().min(0).max(150)).max(60).optional(),
+  /**
+   * БАЛКОН / ЛОДЖИЯ ПО СХЕМЕ ВЛАДЕЛЬЦА (Z82, TG 8013/8020; считает `tools/scout/balkon_kraya.py`): что у каждого ребра `poly` — `wall` (стена дома, как у комнаты),
+   * `rail` (ограждение высотой `hCm`, сверху — небо), `glass` (парапет `hCm`, выше — стекло до потолка; над остеклённым балконом — плита).
+   * Нет поля — комната как была (стены по всем рёбрам). `lib/viewer3d/outdoor-edges.ts`, `rooms.ts:buildPolyRoom`.
+   */
+  polyEdges: z.array(z.object({ kind: z.enum(["wall", "rail", "glass"]), hCm: z.number().min(50).max(150).optional() })).max(60).optional(),
   /** Паспорт отделки (`lib/viewer3d/finish-passport.ts`): стены, пол, потолок, плинтус — id и цвет; нет — набор по умолчанию. */
   finish: z.object({
     wall: z.object({ id: z.string(), colorHex: z.string() }).partial(),
@@ -117,7 +123,8 @@ export const room = z.object({
 ), "рамка контура должна совпадать с x, y, w, d комнаты").refine((r) => !r.poly || (
   r.poly.reduce((s, p, i) => { const q = r.poly![(i + 1) % r.poly!.length]!; return s + p[0] * q[1] - q[0] * p[1]; }, 0) > 0 &&
   (r.polyOpenings ?? []).every((o) => o.edge !== undefined && o.edge < r.poly!.length)
-), "poly — против часовой, проёмы polyOpenings — с номером ребра контура");
+), "poly — против часовой, проёмы polyOpenings — с номером ребра контура").refine((r) => !r.polyEdges || (!!r.poly && r.polyEdges.length === r.poly.length),
+  "polyEdges — по записи на каждое ребро poly");
 export type Room = z.infer<typeof room>;
 
 /** Категории апгрейдов. Порядок = порядок показа в панели комнаты. */

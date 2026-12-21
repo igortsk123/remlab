@@ -831,8 +831,15 @@ def room_geo(panel: dict, room: dict, tr_cfg: dict) -> dict:
                 k = 1 - axis
                 core.append({**{kk: v for kk, v in o.items() if kk != 'edge'}, 'wall': wall, 'offset_cm': round(min(p1[k], p2[k]), 1)})
                 break
+    # Z82 (владелец TG 8013): балкон/лоджия — каждое ребро контура: стена дома / ограждение / стекло (`balkon_kraya`); прочим комнатам поля нет
+    kraya = None
+    if 'outdoor' in (room.get('flags') or []):
+        import balkon_kraya as BK
+        kraya = BK.kraya_balkona(ring, (x0, y0), [r['contour'] for r in panel.get('rooms') or [] if r is not room and 'outdoor' not in (r.get('flags') or [])],
+                                 panel.get('wallAxes') or [], [o['c'] for o in panel.get('openings') or [] if o.get('kind') == 'window'])
     return {'w': round(w, 1), 'd': round(d, 1), 'openings': core, 'radiators': [], 'poly': [list(p) for p in ring],
-            'poly_openings': on_poly, '_shift': (x0, y0), **({'poly_dropped': dropped} if dropped else {})}
+            'poly_openings': on_poly, '_shift': (x0, y0), **({'poly_dropped': dropped} if dropped else {}),
+            **({'poly_edges': kraya} if kraya else {})}
 
 
 def assign(levels_items: list, rooms: list) -> dict:
@@ -1132,7 +1139,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                     stats['dekor'][ODK.MIRROR_ROLE] = stats['dekor'].get(ODK.MIRROR_ROLE, 0) + 1
             entry = entries[rid]
             title = {'w': geo['w'], 'd': geo['d'], **TB._geo_titles(room, geo, entry['kind'])}
-            full = {**title, **{k: geo[k] for k in ('openings', 'radiators', 'poly', 'poly_openings')}, 'approx': TB._approx(room, geo)}
+            full = {**title, **{k: geo[k] for k in ('openings', 'radiators', 'poly', 'poly_openings', 'poly_edges') if k in geo}, 'approx': TB._approx(room, geo)}
             suzh = [{'kind': o['kind'], 'bylo_cm': o['suzheno_ot_cm'], 'stalo_cm': o['width_cm']} for o in geo['poly_openings'] if o.get('suzheno_ot_cm')]
             if suzh:                                         # п.3: проём шире стены сужен, а не выброшен — в журнал задания (сколько и чего)
                 stats['proemy_suzheny'].append({'room': rid, 'proemy': suzh})

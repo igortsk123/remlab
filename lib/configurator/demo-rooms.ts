@@ -35,6 +35,8 @@ export type RoomGeo = {
   poly_openings?: (NonNullable<RoomGeo["openings"]>[number] & { edge?: number })[];
   /** Толщина стены у каждого ребра `poly`, см (А3, `contracts/apartment.ts:room.polyWallCm`). */
   poly_wall_cm?: number[];
+  /** Балкон/лоджия по схеме владельца (Z82): у каждого ребра `poly` — стена дома / ограждение / стекло (`contracts/apartment.ts:room.polyEdges`). */
+  poly_edges?: { kind?: string; hCm?: number }[];
   /** Пристройки тура (`contracts/apartment.ts:annex`, T-20261111-08): остаток контура за порталом, с его проёмами;
    *  `outdoor` — балкон за наружной стеной `wall` комнаты (T-20261111-20/2). */
   annexes?: { x?: number; y?: number; w?: number; d?: number; openings?: RoomGeo["openings"]; outdoor?: boolean; wall?: string }[];
