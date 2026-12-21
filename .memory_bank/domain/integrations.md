@@ -3,7 +3,7 @@ tier: 2
 topic: integrations-details
 scope: Детали внешних интеграций — эндпоинты, форматы запросов/ответов, env-переменные, конфиги, цены
 tier1: ../core/access-and-integrations.md
-updated: 2026-12-20
+updated: 2026-12-21
 importance: high
 source: manual
 status: working
@@ -228,6 +228,9 @@ PNG 512 от владельца (Drive `1l2j65g8…`) → `public/icons/`; вс�
   Запуск с router/`r`-оболочки (21.11, лимит подписки до 25.11 15:25): в оболочке нет `VERCEL_AI_GATEWAY_KEY` («Missing environment
   variable») — как `tools/book-check.sh`: `set -a; . tools/scout/.env; set +a; codex exec --profile vercel-sol --ephemeral --sandbox read-only …`
   (файл ключей не читать и не печатать).
+  Обёртка `codex-sol` (20.12) сама вызывает `codex exec --profile vercel-sol` — «codex-sol --search exec …» падает rc=2; поиск — флагами
+  `-c tools.web_search=true -c web_search="live"` после `codex-sol`. Astra через API — только с «да» владельца на каждый раз; планы — Astra по
+  подписке Codex (ADR-0570).
 - **Как звали до 15.10:** `codex exec --sandbox read-only -C /home/pakar/igor/remlab -o answer.md resume 01a00a62-33e2-7051-93c6-37bff5c6937e - < prompt.md   (флаги — ДО resume)`
 - **[История] Через шлюз Vercel (13.10, ADR-0253; отменено ADR-0301):** когда у подписки ChatGPT кончился лимит или нужна gpt-6-astra —
   `set -a; . tools/scout/.env; set +a; codex exec --profile vercel --sandbox read-only -C … -o answer.md resume <ID> - < prompt.md`.

@@ -9,7 +9,7 @@ source: manual
 status: working
 source_of_truth: canonical
 review_after: 2027-01-09
-last_verified: 2026-12-09
+last_verified: 2026-12-21
 ---
 
 # Спальня — Tier 1 сводка
