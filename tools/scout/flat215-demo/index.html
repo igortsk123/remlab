@@ -3739,7 +3739,7 @@ function troBarKak(n){
 // ЭКРАНЫ ПОДТВЕРЖДЕНИЯ (совет 6 `sovetnik/otvet-posle-try-06.md`, вариант 1, кадры 1, 6, 7, 7б; владелец TG 6281): вся дорога на одной странице «Ваша планировка».
 // Одна полоса снизу плана. До подтверждения — «Совпадает с листом?» · «✎ Исправить» · «✓ Всё верно, подтвердить» (у сохранённых правок сверху «✓ Сохранено · N правки»);
 // ход пересчёта — прежний (`tcfBarHtml`); после — «✓ Планировка подтверждена» · ссылка клиента · «Скопировать» (и на телефоне — копирование, без окна «Поделиться») · «Смотреть в 3D →».
-// «Всё верно» = одно нажатие: галочки «размеры верны» у всех комнат и тот же `confirm`, что у окна. К правке после подтверждения — только «Правка плана» в оболочке
+// «Всё верно» = одно нажатие: галочки «размеры верны» у всех комнат и тот же `confirm`, что у окна. К правке после подтверждения — «✎ Исправить» тут же в полосе (Z105) и «Правка плана» в оболочке
 // (`?staryj=1#plan`): такая страница снова показывает кадр 1, пока здесь не нажали «Всё верно» (метка `pd=1` в адресе).
 const TRP_KEY='tr-pd-ok:', TRP={err:''};
 const trpBack=()=>/[?&]staryj=1(&|$)/.test(location.search)&&location.hash==='#plan'&&!/[?&]pd=1(&|$)/.test(location.search);
@@ -3781,6 +3781,8 @@ function trpBar(){
   if(TCF.st!=='idle')return wrap(TCF.st,tcfBarHtml('')+trpCopyRow(TCF.st));   // ход пересчёта / «Готово» / «не получилось» — прежние; копирование ссылки — уже в ходе (Z42)
   if(trpOk()&&!trpBack())return wrap('ok',
     `<div class="rw"><b class="trp-okt">✓ ${T('Планировка подтверждена','Layout confirmed')}</b><span class="trp-url" data-trp-url>${escHtml(trpShort())}</span>`+
+    // Z105 (владелец TG 3978–3980: «один шаблон»): «✎ Исправить» есть и на подтверждённой планировке — те же кнопки правки, что у сотни (там адрес `#plan` без `pd` → «check»); условие то же, что в «check» (агент с ключом)
+    `<button class="p" type="button" data-tr-op="open"${trCanEdit()&&troPanels().length>0?'':' disabled'}>✎ ${T('Исправить','Edit')}</button>`+
     `<button class="p" type="button" data-trp="copy">${T('Скопировать','Copy link')}</button>`+
     `<button class="p cta" type="button" data-trp="v3d">${T('Смотреть в 3D','View in 3D')} →</button></div>`+
     `<div class="trp-q" data-trp-note>${left?T(`Фото комнат догружаются · ${rm.ready} из ${rm.all} — клиент увидит их по той же ссылке`,`Room photos are still loading · ${rm.ready} of ${rm.all} — your client will see them at the same link`)

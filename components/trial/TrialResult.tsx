@@ -56,7 +56,7 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
   // путь Этажей по ссылке владельца (`?o=`, T-try-etazhi-1): вместо тура — страница проверки (итог читателя, лист, кнопки); остальным — тур как всегда
   const o = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("o");
   const ownerCheck = job.reader === "etazhi" && okOwnerKey(o);
-  const href = ownerCheck ? checkHref(id, o, k) : `${tourHref(id, lang, k, "plan")}&staryj=1`; // после загрузки — экран проверки планировки, как на сотне (staryj=1; владелец TG 7855/7856/7858); кнопка «Посмотреть планировку» открывает вкладку «Планировка» (владелец TG 5785, ❓14)
+  const href = ownerCheck ? checkHref(id, o, k) : `${tourHref(id, lang, k, "plan")}&staryj=1#plan`; // после загрузки — экран проверки планировки, как на сотне (staryj=1; владелец TG 7855/7856/7858); кнопка «Посмотреть планировку» открывает вкладку «Планировка» (владелец TG 5785, ❓14)
   const sum = useSummary(id, job.resultVersion, k, lang);
   // Р2-текст: размеров нет — у агента окошко «напишите размеры»; сам в тур не уводим (он пишет), кнопка «Открыть тур» остаётся.
   // Однажды показанное окошко не прячем, пока агент на странице (опрос мог сменить признак, а он уже печатает).
