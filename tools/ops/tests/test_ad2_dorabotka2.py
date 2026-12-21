@@ -76,7 +76,7 @@ def test_04_nedostupnyj_common_posle_zapisannogo_razresheniya(tmp_path):
     with s.tx(db) as c:
         i = c.execute('SELECT id FROM inbox WHERE bot=? AND mid=?', (COM, '3805')).fetchone()[0]
         arkhiv(c)                                                                                        # принятое к этому срезу — архив до среза
-        zap(c, i, 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie='цель к6')    # старое разрешение уже записано и живо
+        zap(c, i, 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie='цель к6', posle_arkhiva=True)    # слово до границы: после архива разрешение живёт только с флагом (аудит-5 п.1)
         zap(c, None, 'ogranichenie', 'salad', valyuta='USD', cel='k6', usloviya=dict(limit_operacii=200, limit_obshchij=200, mashin=2), istochnik=DIREKTOR,
             na_moment=T(2), osnovanie='потолок директора на пробу (P-072)')
     dz.dozapis(db, b)
@@ -139,7 +139,7 @@ def test_11_zakrytyj_vopros_v_nastoyashchem_vypuske(tmp_path):
     akt, dom = aktivnaya(tmp_path)
     with s.tx(akt) as c:
         m = slovo(c, COM, 4019, T(1))
-        v.zapisat(c, m, 'otmena', 'clore', cel='vopros-163', osnovanie='владелец закрыл вопрос 163', sessiya='dir-A')
+        v._zapisat(c, m, 'otmena', 'clore', cel='vopros-163', osnovanie='владелец закрыл вопрос 163', sessiya='dir-A')
     voprosy = ['❓ 163 — у владельца', '❓ №163 — вариант с номером', '❓ #163 — решётка', '❓ 164 — решить', '❓ 164 — A, ❓ 163 — B',
                '❓ 118, 163 — оба', '❓ 163 — A, ❓ 165 — B']
     r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom, voprosy=voprosy)

@@ -276,7 +276,9 @@ def test_k4_arkhiv_trebuet_zavershyonnyj_dozapisannyj_srez(tmp_path):
 def _razreshenie_k6(c0):
     """Как `cep_k6`, но по слову 3805, принятому настоящим журналом (в базе нет слов вне журнала — сверка дозаписи их не видела бы)."""
     i = c0.execute('SELECT id FROM inbox WHERE bot=? AND mid=?', (COM, '3805')).fetchone()[0]
-    zap(c0, i, 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie='цель к6')
+    gr = v.granica_arkhiva(c0)
+    zap(c0, i, 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie='цель к6',
+        posle_arkhiva=bool(gr and c0.execute('SELECT rowid FROM inbox WHERE id=?', (i,)).fetchone()[0] <= gr[0]))     # слово до границы архива: после архива разрешение живёт только с флагом (аудит-5 п.1)
     zap(c0, None, 'ogranichenie', 'salad', valyuta='USD', cel='k6', usloviya=dict(limit_operacii=200, limit_obshchij=200, mashin=2), istochnik=DIREKTOR, na_moment=T(2),
         osnovanie='потолок директора на пробу (P-072)')
 
@@ -284,7 +286,7 @@ def _razreshenie_k6(c0):
 def test_k4_vozvrat_prezhnego_teksta_v_ocheredi_i_stop_platnogo(tmp_path):
     db, b = baza(tmp_path)
     nach = 'ж' * 80
-    pisat(b / 'journal-common.jsonl', dict(MSG, id=900, ts=T(0, 9), nachalo=nach, dlina=100, sha='h1'), dict(MSG, id=900, ts=T(0, 8), nachalo=nach, dlina=140, sha='h2'),
+    pisat(b / 'journal-common.jsonl', dict(MSG, id=900, ts=T(6, 9), nachalo=nach, dlina=100, sha='h1'), dict(MSG, id=900, ts=T(6, 8), nachalo=nach, dlina=140, sha='h2'),
           dict(MSG, id=3805, ts=T(5)))
     pv.zavershit_srez(str(b))
     dz.dozapis(db, b)
@@ -471,13 +473,16 @@ def test_h5_ispravlennoe_slovo_snimaet_stop_novym_resheniem(c):
     assert not pv.mozhno(c, 'salad', 'k6', 300, 'USD')['ok']                                             # а действует уже исправленный потолок
 
 
-def test_h5_ispravlennoe_slovo_snimaet_stop_pometkoj_ne_dengi(c):
+def test_h5_pometka_ne_dengi_perepisannoe_razreshenie_ne_snimaet_a_novoe_reshenie_snimaet(c):
     zap(c, slovo(c, COM, 3805, T(5)), 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie='цель к6')
     zap(c, None, 'ogranichenie', 'salad', valyuta='USD', cel='k6', usloviya=dict(limit_operacii=200, limit_obshchij=200), istochnik=DIREKTOR, na_moment=T(2), osnovanie='потолок')
     kontrol_chistyj(c)
     slovo(c, COM, 3805, T(2), rev=2)
     assert not pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok']
-    ne_dengi(c, COM, 3805, rev=2)                                                                        # директор прочитал правку: решение прежнее
+    ne_dengi(c, COM, 3805, rev=2)                                                                        # «не деньги» признак «переписано» НЕ снимает (аудит-5 п.3): очередь разобрана, разрешение — нет
+    r = pv.mozhno(c, 'salad', 'k6', 100, 'USD')
+    assert not r['ok'] and any('переписано' in x for x in r['prichiny']), r['prichiny']
+    zap(c, v.najti_slovo(c, f'{COM}/{CHAT}/3805/2'), 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie='правка прочитана: решение прежнее')    # снимает только решение по новой редакции
     assert pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok']
 
 

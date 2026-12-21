@@ -62,10 +62,16 @@ def otpechatok(ev: dict) -> str:
         return sha(encode(['p', ev.get('tip'), ev['sha'], ev.get('dlina')]))
     fp = sha(encode(['s', {k: val for k, val in ev.items() if k != 'ts'}]))              # время сообщения при повторной доставке то же, но в отпечаток не входит: оно не содержание
     nach = ev.get('nachalo') or ''
-    return ('u' + fp) if len(nach) >= NACHALO_MAKS or (isinstance(ev.get('dlina'), int) and ev['dlina'] > len(nach)) else fp
+    dl = dlina_utf16(nach)                                                              # аудит-5 п.5: патч журнала режет `slice(0, 80)` и считает `length` в единицах UTF-16 — так же считаем и мы
+    return ('u' + fp) if dl >= NACHALO_MAKS or (isinstance(ev.get('dlina'), int) and ev['dlina'] > dl) else fp
 
 
-NACHALO_MAKS = 80      # журнал владельца хранит начало сообщения не длиннее этого
+NACHALO_MAKS = 80      # журнал владельца хранит начало сообщения не длиннее этого (в единицах UTF-16, как `slice(0, 80)` в tools/ops/tg_patch_zhurnal.py)
+
+
+def dlina_utf16(tekst: str) -> int:
+    """Длина строки в единицах UTF-16 (как JS `.length`): символ вне BMP (эмодзи) — 2 единицы; одиночные суррогаты, оставшиеся от среза посреди пары, — по 1."""
+    return len(tekst.encode('utf-16-le', 'surrogatepass')) // 2
 
 
 def redakciya(est: dict, key: tuple, fp: str):

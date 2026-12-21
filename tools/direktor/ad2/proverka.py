@@ -64,15 +64,48 @@ def _provajder_slova(tekst):
     return nashli[0] if len(nashli) == 1 else None
 
 
+def fragmenty_slov(c):
+    """{id слова: [начала присланных к нему расшифровок]} — голосовое «закину 10 долл.» читается так же, как текст."""
+    fragmenty = {}
+    for msg, raw in c.execute("""SELECT a.msg,l.raw FROM attachments a JOIN legacy l ON l.source=substr(a.ref,1,instr(a.ref,'/')-1)
+                                 AND l.line=CAST(substr(a.ref,instr(a.ref,'/')+1) AS INTEGER) WHERE a.kind='transcript_fragment'"""):
+        try:
+            fragmenty.setdefault(msg, []).append(json.loads(raw).get('nachalo') or '')
+        except ValueError:
+            pass
+    return fragmenty
+
+
+def pohozhe_na_dengi(txt, fragmenty_slova=()):
+    """Подсказка очереди: слово или его расшифровка содержат денежные слова. Только СОРТИРУЕТ очередь — ничего не снимает и не добавляет (аудит-5: слова не угадываем)."""
+    return bool(v.DENGI.search((txt or '') + ' ' + ' '.join(fragmenty_slova)))
+
+
+def zhivye_razresheniya(c, na=None):
+    """{(бот, чат): (время слова, rowid слова)} самого свежего ДЕЙСТВУЮЩЕГО разрешения владельца в этом чате (аудит-5 п.2): не переписанного, не просроченного, не отменённого,
+    не мёртвого после архива (`vladelec.sostoyanie`: список `razresheno`)."""
+    out = {}
+    for p in v.sostoyanie(c, na).values():
+        for e in p['razresheno']:
+            if e['bot'] in ('provajder', 'direktor') or e['perepisano']:
+                continue
+            k = (e['bot'], e['chat'])
+            if k not in out or (e['t'], e['rowid']) > out[k]:
+                out[k] = (e['t'], e['rowid'])
+    return out
+
+
 def neposmotrennye(c):
-    """Очередь ручной проверки (Astra Н2; слово директора 21.12; аудит-3 К1, К4): КАЖДОЕ слово владельца, которое директор не пометил, — «деньги» (событие `ad2.vladelec`
-    со ссылкой на слово, `vladelec.zapisat`) или «не деньги» (`vladelec.razobrat` — только точная редакция с отпечатком, запись `ad2.vladelec.reshenie`). Пока в очереди есть
-    хоть одно слово — платное стоит по ВСЕМ провайдерам (закрыто по умолчанию). Граница очереди — МОМЕНТ ПОСТУПЛЕНИЯ в базу (порядок записи `inbox.rowid`), а не дата слова:
-    «архив до среза» (`vladelec.arkhiv_do_sreza`, одна запись на базу) — единственное, что выводит из очереди слова без пометки; слово, пришедшее позже с любой — хоть прежней —
-    датой, в очереди. Пометка относится к ТОЧНОЙ редакции слова — новая правка снова в очереди. В очереди также «возвраты прежнего текста» (`ad2.proverit`, дозапись нашла старую
-    редакцию после новой) — пока директор не разберёт `vozvrat:<ссылка>`. Регулярка денежных слов (`vladelec.DENGI`) только ставит `podskazka` — на что посмотреть первым:
-    она МОЖЕТ ТОЛЬКО ДОБАВЛЯТЬ внимание, никогда не снимает слово с очереди. Нейросеть не участвует.
-    → [dict(vid 'slovo'|'vozvrat', id, bot, chat, mid, rev, received, nachalo, otpechatok, podskazka, provajder)] по порядку поступления."""
+    """Очередь ручной проверки (Astra Н2; слово директора 21.12; аудит-3 К1, К4; аудит-5 «закрыто по умолчанию»): КАЖДОЕ слово владельца, которое директор не пометил, — «деньги»
+    (событие `ad2.vladelec` со ссылкой на слово, `vladelec.zapisat_slovom`) или «не деньги» (`vladelec.razobrat` — только точная редакция с отпечатком, запись
+    `ad2.vladelec.reshenie`). Пока в очереди есть хоть одно слово — платное стоит по ВСЕМ провайдерам. Слова угадывать НЕ пытаемся: регулярка денежных слов (`vladelec.DENGI`) только
+    ставит `podskazka` и сортирует очередь (подсказанные первыми), никогда не добавляет и не снимает слово. Граница очереди — МОМЕНТ ПОСТУПЛЕНИЯ в базу (порядок записи
+    `inbox.rowid`): «архив до среза» (`vladelec.arkhiv_do_sreza`, одна запись на базу) выводит из очереди слова до границы, НО (а) все разрешения, записанные по словам до границы,
+    после архива не действуют (`vladelec.sobytiya`: `arkhiv_mertvo`), (б) слово до границы, стоящее ПОСЛЕ самого свежего действующего разрешения того же чата (разрешение внесено с
+    `--posle-arkhiva`), остаётся в очереди. Слово, пришедшее позже границы с любой — хоть прежней — датой, в очереди. Пометка относится к ТОЧНОЙ редакции слова — новая правка снова
+    в очереди. В очереди также записи `ad2.proverit` (вернулась прежняя редакция; неполный отпечаток повтора) — пока директор не разберёт `vozvrat:<ссылка>`; архив их НЕ снимает.
+    Нейросеть не участвует.
+    → [dict(vid 'slovo'|'vozvrat', id, bot, chat, mid, rev, received, nachalo, otpechatok, podskazka, provajder)] по порядку поступления, подсказанные слова — вперёд."""
     gr = v.granica_arkhiva(c)
     pomecheno = {}                                                    # (бот, чат, номер) → редакции с пометкой «деньги»/«не деньги»
     for e in v.sobytiya(c):
@@ -81,29 +114,26 @@ def neposmotrennye(c):
     for k, r in v.pometki_reshenij(c).items():                        # «не деньги» — только с отпечатком, равным текущему отпечатку редакции (аудит-3 К1)
         pomecheno.setdefault(k, set()).add(r)
     stroki = stroki_zhurnalov(c)
-    fragmenty = {}                                                    # слово → начала присланных к нему расшифровок (голос): «закину 10 долл.» в голосовом тоже «похоже на деньги»
-    for msg, raw in c.execute("""SELECT a.msg,l.raw FROM attachments a JOIN legacy l ON l.source=substr(a.ref,1,instr(a.ref,'/')-1)
-                                 AND l.line=CAST(substr(a.ref,instr(a.ref,'/')+1) AS INTEGER) WHERE a.kind='transcript_fragment'"""):
-        try:
-            fragmenty.setdefault(msg, []).append(json.loads(raw).get('nachalo') or '')
-        except ValueError:
-            pass
+    fragmenty = fragmenty_slov(c)
+    zhivye = zhivye_razresheniya(c) if gr else {}
     out = []
     for rid, i, bot, chat, mid, rev, ref, rec in c.execute("SELECT rowid,id,bot,chat,mid,rev,body_ref,received FROM inbox ORDER BY rowid"):
         if max(pomecheno.get((bot, chat, mid), (0,))) >= rev:                      # пометка новой редакции покрывает старые, не наоборот
             continue
+        if gr and rid <= gr[0]:                                                    # архив: слово — история, КРОМЕ слов после самого свежего действующего разрешения этого чата
+            razr = zhivye.get((bot, chat))
+            if not razr or not (rid > razr[1] or v.vremya(rec, 'время слова') > razr[0]):
+                continue
         import import_tekushchee as imp
         ev = stroki.get((ref.split('/')[0], imp.stroka_ref(ref))) or {}
         txt = ev.get('nachalo') or ''
-        pohozhe = bool(v.DENGI.search(txt + ' ' + ' '.join(fragmenty.get(i, ()))))
-        if gr and rid <= gr[0] and not pohozhe:                                    # аудит-4 К1: архив снимает ТОЛЬКО слова, не похожие на деньги; «похожие» до границы остаются в очереди
-            continue                                                               # до явного razobrat (с отпечатком) или zapisat — как слова после границы
         out.append(dict(vid='slovo', id=i, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, nachalo=txt, otpechatok=otpechatok_slova(c, ref, stroki, i),
-                        podskazka=pohozhe, provajder=_provajder_slova(txt)))
+                        podskazka=pohozhe_na_dengi(txt, fragmenty.get(i, ())), provajder=_provajder_slova(txt)))
+    out.sort(key=lambda w: not w['podskazka'])                                      # подсказанные вперёд, внутри — порядок поступления (сортировка устойчива)
     razobrany = {sub for (sub,) in c.execute('SELECT subject FROM history WHERE kind=?', (v.KIND_VOZVRAT_RESHENIE,))}
     for seq, sub, raw in c.execute("SELECT seq,subject,details FROM history WHERE kind='ad2.proverit' ORDER BY seq"):
         d = json.loads(raw)
-        if d.get('kod') in KODY_PROVERKI and sub not in razobrany and not (gr and seq < gr[1]):
+        if d.get('kod') in KODY_PROVERKI and sub not in razobrany:                 # аудит-5 п.5: архив эти записи НЕ снимает — их разбирает только директор (vozvrat)
             out.append(dict(vid='vozvrat', id=sub, bot=d['bot'], chat=d['chat'], mid=int(d['mid']), rev=0, received='', nachalo='', otpechatok='', podskazka=False, provajder=None))
     return out
 
@@ -274,7 +304,43 @@ def razobrat_platnoe(zapis):
 DEKLARACIYA = re.compile(r'^[ \t>*#-]*ПЛАТНОЕ[ \t]*:[ \t]*(\S+)[ \t]*$', re.M | re.I)
 
 
-PRIZNAKI_PLATNOGO = re.compile(r'аренд|машин|долл|\$|€|£|\b(?:usd|eur|gbp)\b|оплат|плат[иь]|заплат|платн|salad|салад|clore|клор|vercel|версел|gpu|гпу', re.I)   # слова платного действия (аудит-4 К3)
+PRIZNAKI_PLATNOGO = re.compile(r'аренд|машин|долл|\$|€|£|₽|\b(?:usd|eur|gbp|rub)\b|рубл|руб(?!\w)|евро(?!\w)|оплат|плат[иь]|заплат|платн|salad|салад|clore|клор|vercel|версел|gpu|гпу', re.I)   # слова платного действия (аудит-4 К3)
+
+# аудит-5 п.4: СУММА с валютой в тексте. Число + валюта («5 долларов», «500 руб.», «1 000 ₽», «2,5 евро», «50 центов») и валюта + число («$5», «€ 3»). Валюта без читаемой суммы
+# («пять долларов», «в долларах») — тоже стоп: сумму угадывать не пытаемся (закрыто по умолчанию).
+_VAL = {'долл': 'USD', 'доллар': 'USD', '$': 'USD', 'usd': 'USD', 'руб': 'RUB', 'рубл': 'RUB', '₽': 'RUB', 'rub': 'RUB', 'евро': 'EUR', '€': 'EUR', 'eur': 'EUR',
+        '£': 'GBP', 'gbp': 'GBP', 'фунт': 'GBP', 'цент': 'USDc'}
+_VALUTA = r'(?:долл\w*|\$|usd|рубл\w*|руб(?!\w)\.?|₽|rub|евро(?!\w)|€|eur|£|gbp|фунт\w*|цент(?:ов|а|ы)?(?!\w))'
+_CHISLO = r'(\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)'
+SUMMA_PERED = re.compile(_CHISLO + r'\s*(тыс\w*\.?|k|к)?\s*(' + _VALUTA + ')', re.I)
+SUMMA_POSLE = re.compile('(' + r'\$|€|£|₽' + r')\s*' + _CHISLO, re.I)
+VALUTA_SLOVO = re.compile(_VALUTA, re.I)
+
+
+def _valyuta_iso(slovo):
+    s_ = slovo.lower().rstrip('.')
+    for k in sorted(_VAL, key=len, reverse=True):
+        if s_.startswith(k):
+            return _VAL[k]
+    return None
+
+
+def summy_v_tekste(tekst):
+    """Все суммы с валютой в тексте → ([(валюта ISO, сумма в минимальных единицах — центы/копейки)], число упоминаний валюты без читаемой суммы). «500 руб.» → ('RUB', 50000)."""
+    nashli, zanyato = [], []
+    for m in list(SUMMA_PERED.finditer(tekst)) + list(SUMMA_POSLE.finditer(tekst)):
+        pered = m.re is SUMMA_PERED
+        chislo, kratnost, val = (m.group(1), m.group(2), m.group(3)) if pered else (m.group(2), None, m.group(1))
+        n = float(re.sub(r'[ \u00a0\u202f]', '', chislo).replace(',', '.'))
+        n *= 1000 if kratnost else 1
+        iso = _valyuta_iso(val)
+        if iso == 'USDc':
+            nashli.append(('USD', int(round(n))))
+        else:
+            nashli.append((iso, int(round(n * 100))))
+        zanyato.append(m.span(3) if pered else m.span(1))
+    bez = sum(1 for m in VALUTA_SLOVO.finditer(tekst) if not any(a <= m.start() < b for a, b in zanyato))
+    return nashli, bez
 
 
 def deklaraciya_v_tekste(tekst):
@@ -296,19 +362,28 @@ def proverit_platnoe(c, platnoe, objavleno, *teksty):
     """ОБЯЗАТЕЛЬНАЯ проверка «можно ли» для поручений и указаний (Astra Б3; слово директора 21.12; аудит-3 К3): `platnoe` — не по умолчанию, а ВСЕГДА названо, И ТО ЖЕ САМОЕ
     объявлено в самом тексте задачи (`objavleno` — «net» или кортеж, найденный в брифе/указании, `deklaraciya_v_tekste`; нет объявления или оно не равно названному — Conflict):
     провайдер, цель, сумма и число машин из брифа сверяются с проверкой, а не берутся «на веру». Кортеж → общая проверка `mozhno` (с числом машин), не прошла — Conflict;
-    «net» → в тексте нет слов платных провайдеров (`vladelec.SLOVA_PROVAJDEROV`), иначе Conflict. Объявлен один провайдер, а в тексте назван другой — Conflict. → результат `mozhno` | None."""
+    «net» → в тексте нет слов платных провайдеров (`vladelec.SLOVA_PROVAJDEROV`), признаков платного действия и СУММ с валютой, иначе Conflict. Объявлен один провайдер, а в тексте назван
+    другой — Conflict. Аудит-5 п.4: провайдер, признаки и суммы ищутся в тексте БЕЗ строки декларации; любая сумма с валютой в тексте не больше объявленной и в той же валюте
+    (иначе расход сверх объявленного), валюта без читаемой суммы — стоп; признаки платного без названного в содержании провайдера — стоп. → результат `mozhno` | None."""
     platnoe = _norm(platnoe)
     s.check(objavleno is not None, 'в тексте поручения/указания нет строки «ПЛАТНОЕ: нет» или «ПЛАТНОЕ: провайдер:цель:центы:валюта[:машин]» — платное действие надо объявить')
     s.check(_norm(objavleno) == platnoe, f'объявленное в тексте платное действие {objavleno!r} не равно проверяемому {platnoe!r} — проверка относится к тому, что на самом деле выдаётся')
-    t = ' '.join(str(x) for x in teksty).lower()
+    # аудит-5 п.4: И провайдер, И признаки, И суммы ищутся в тексте БЕЗ строки декларации «ПЛАТНОЕ: …» (иначе объявленный провайдер засчитывался как названный в содержании)
+    telo = DEKLARACIYA.sub('', ' '.join(str(x) for x in teksty))
+    t = telo.lower()
     nashli = [p for p, slova in v.SLOVA_PROVAJDEROV.items() if any(x in t for x in slova)]
-    priznaki = sorted({m.group(0).lower() for m in PRIZNAKI_PLATNOGO.finditer(DEKLARACIYA.sub('', ' '.join(str(x) for x in teksty)))})     # сама строка «ПЛАТНОЕ: …» признаком не считается
+    priznaki = sorted({m.group(0).lower() for m in PRIZNAKI_PLATNOGO.finditer(telo)})
+    summy, bez_summy = summy_v_tekste(telo)
     if platnoe == BEZ_PLATNOGO:
         s.check(not nashli, f'в тексте упомянут платный провайдер ({", ".join(nashli)}), а платное действие не названо — указать (провайдер, цель, сумма, валюта)')
         s.check(not priznaki, f'в тексте признаки платного действия ({", ".join(priznaki)}), а объявлено «ПЛАТНОЕ: нет» — назвать провайдера, цель, сумму и валюту или убрать платное из текста')
+        s.check(not summy and not bez_summy, f'в тексте сумма с валютой ({summy or "без читаемой суммы"}), а объявлено «ПЛАТНОЕ: нет» — назвать платное действие или убрать сумму из текста')
         return None
-    s.check(nashli or not priznaki, f'в тексте признаки платного действия ({", ".join(priznaki)}), а провайдер не назван — платное без провайдера не проверяется')
+    s.check(nashli or not priznaki, f'в тексте признаки платного действия ({", ".join(priznaki)}), а провайдер в содержании не назван (строка «ПЛАТНОЕ:» не в счёт) — платное без провайдера не проверяется')
     s.check(set(nashli) <= {platnoe[0]}, f'объявлен провайдер {platnoe[0]}, а в тексте названы {", ".join(nashli)} — одно действие, один провайдер')
+    s.check(not bez_summy, 'в тексте валюта без читаемой суммы — сумму указать цифрами и валютой (или убрать); угадывать сумму нельзя')
+    for val, centy in summy:                                                       # любая сумма в тексте не больше объявленной и в той же валюте
+        s.check(val == platnoe[3] and centy <= platnoe[2], f'в тексте сумма {centy / 100:g} {val}, а объявлено {platnoe[2] / 100:g} {platnoe[3]} — расход сверх объявленного')
     r = mozhno(c, platnoe[0], platnoe[1], platnoe[2], platnoe[3], mashin=platnoe[4])
     s.check(r['ok'], 'платное действие не разрешено: ' + '; '.join(r['prichiny']))
     return r

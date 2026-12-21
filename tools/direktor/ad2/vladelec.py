@@ -42,7 +42,7 @@ KIND_RESHENIE = 'ad2.vladelec.reshenie'
 KIND_ARKHIV = 'ad2.arkhiv'                          # «архив до среза»: ОДНА запись на базу, граница очереди ручной проверки по порядку поступления (аудит-3 К1/К4)
 KIND_VOZVRAT_RESHENIE = 'ad2.vozvrat.reshenie'      # директор разобрал «возврат прежнего текста» (`ad2.proverit` staraya_redakciya)
 TIPY = ('namerenie', 'popolnenie', 'razreshenie', 'ogranichenie', 'otmena', 'podtverzhdenie')
-KLASS = {'razreshenie': 'reshenie', 'otmena': 'reshenie'}   # решение по новой редакции слова снимает «переписано» только у события того же класса (аудит-4 п.7)
+KLASS = {'razreshenie': 'reshenie', 'otmena': 'reshenie'}   # решение по новой редакции слова снимает «переписано» только у события того же класса, провайдера и цели (аудит-4 п.7, аудит-5 п.3)
 OTMENA_VSEGO = '*'                                # cel отмены «всё по провайдеру»
 SVEZHEST_BALANSA = timedelta(hours=24)              # подтверждение провайдера старше — остаток неизвестен
 OKNO_PROTIVORECHIYA = timedelta(seconds=60)         # противоположные слова разных ботов в пределах этого окна — ручная проверка
@@ -65,8 +65,8 @@ def seychas():
     return datetime.now(timezone.utc)
 
 
-def _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik=None, na_moment=None):
-    return s.sha(s.encode(['vladelec', msg, tip, provajder, cel, zamenyaet] + ([istochnik, na_moment] if istochnik else [])))
+def _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik=None, na_moment=None, posle_arkhiva=False):
+    return s.sha(s.encode(['vladelec', msg, tip, provajder, cel, zamenyaet] + ([istochnik, na_moment] if istochnik else []) + (['posle_arkhiva'] if posle_arkhiva else [])))
 
 
 def _direktor(c, sessiya):
@@ -75,9 +75,17 @@ def _direktor(c, sessiya):
     return t
 
 
-def zapisat(c, msg, tip, provajder, *, summa=None, valyuta=None, cel=None, srok=None, zamenyaet=None, na_moment=None, usloviya=None,
-            bez_predela=False, istochnik=None, osnovanie, sessiya):
+def zapisat(c, msg, tip, provajder, **polya):
+    """Нижняя запись — ТОЛЬКО события БЕЗ слова владельца (потолок директора, подтверждение провайдера). Денежное событие по слову пишется штатной `zapisat_slovom`
+    (редакция и отпечаток слова обязательны; аудит-5 п.3) — сюда со словом `msg` не попасть (внутренний вызов — `_zapisat`)."""
+    s.check(msg is None, 'денежное событие по слову владельца пишется только штатной командой zapisat_slovom по «бот/чат/номер/редакция@отпечаток» (vladelec.py zapisat --slovo …)')
+    return _zapisat(c, None, tip, provajder, **polya)
+
+
+def _zapisat(c, msg, tip, provajder, *, summa=None, valyuta=None, cel=None, srok=None, zamenyaet=None, na_moment=None, usloviya=None,
+             bez_predela=False, istochnik=None, posle_arkhiva=False, osnovanie, sessiya):
     """Записать событие по слову владельца `msg` (id из inbox; у `podtverzhdenie` провайдера слова нет — вместо него `istochnik`: где прочитан остаток).
+    posle_arkhiva — только у разрешения по слову ДО границы архива: директор перечитал это слово и неразобранные слова после него; без флага такое разрешение после архива не живёт.
     summa — целое в минимальных единицах валюты (центы). → ключ события. Повтор с теми же полями — без изменений; те же ключевые поля с другими
     значениями — Conflict (правка = новое событие через zamenyaet)."""
     _direktor(c, sessiya)
@@ -87,6 +95,11 @@ def zapisat(c, msg, tip, provajder, *, summa=None, valyuta=None, cel=None, srok=
     s.check(valyuta is None or re.fullmatch('[A-Z]{3}', valyuta), 'валюта — три заглавные буквы, «USD»')
     s.check((summa is None) == (valyuta is None) or (tip in ('ogranichenie', 'razreshenie') and summa is None and valyuta), 'сумма и валюта — вместе, валюта «USD»')
     s.check(type(bez_predela) is bool, 'bez_predela — да/нет')
+    s.check(type(posle_arkhiva) is bool, 'posle_arkhiva — да/нет')
+    if posle_arkhiva:
+        gr = granica_arkhiva(c)
+        s.check(tip == 'razreshenie' and msg and gr, 'posle_arkhiva — только у разрешения по слову и только когда архив до среза уже записан')
+        s.check(c.execute('SELECT rowid FROM inbox WHERE id=?', (msg,)).fetchone()[0] <= gr[0], 'posle_arkhiva нужен только словам ДО границы архива (слово после границы вносится как обычно)')
     if tip == 'podtverzhdenie':
         s.check(msg is None and istochnik and istochnik.strip(), 'подтверждение провайдера: слова владельца нет, обязателен источник (где прочитан остаток)')
         s.check(summa is not None and na_moment, 'подтверждение провайдера — сумма, валюта и момент, на который она верна')
@@ -120,10 +133,10 @@ def zapisat(c, msg, tip, provajder, *, summa=None, valyuta=None, cel=None, srok=
         z = c.execute("SELECT details FROM history WHERE kind=? AND subject=?", (KIND, zamenyaet)).fetchone()
         if z:                                                        # события может ещё не быть (дозапись шла в обратном порядке): тогда — на проверку
             _zamena_ok(json.loads(z[0]) | dict(klyuch=zamenyaet), dict(tip=tip, provajder=provajder, cel=cel, msg=msg), pri_zapisi=True)
-    k = _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik, na_moment)
+    k = _klyuch(msg, tip, provajder, cel, zamenyaet, istochnik, na_moment, posle_arkhiva)
     det = dict(msg=msg, tip=tip, provajder=provajder, summa=summa, valyuta=valyuta, cel=cel, srok=srok, zamenyaet=zamenyaet,
                na_moment=na_moment, osnovanie=osnovanie)
-    for kk, vv in (('usloviya', usloviya), ('bez_predela', bez_predela or None), ('istochnik', istochnik)):
+    for kk, vv in (('usloviya', usloviya), ('bez_predela', bez_predela or None), ('istochnik', istochnik), ('posle_arkhiva', posle_arkhiva or None)):
         if vv is not None:
             det[kk] = vv
     old = c.execute('SELECT details FROM history WHERE kind=? AND subject=?', (KIND, k)).fetchone()
@@ -162,37 +175,45 @@ def _est_slovo(c, bot, chat, mid, rev):
     return c.execute('SELECT 1 FROM inbox WHERE bot=? AND chat=? AND mid=? AND rev>?', (bot, chat, mid, rev)).fetchone()
 
 
+def _klyuch_pokrytiya(d, cel_po_klyuchu, bot, chat, mid):
+    """Ключ покрытия слова (аудит-5 п.3): бот, чат, номер, ПРОВАЙДЕР, ЦЕЛЬ (у замены без цели — цель заменяемого события) и класс события."""
+    cel = d.get('cel') or cel_po_klyuchu.get(d.get('zamenyaet'))
+    return (bot, chat, str(mid), d['provajder'], cel, KLASS.get(d['tip'], d['tip']))
+
+
 def sobytiya(c):
-    """Все события в порядке слов владельца: [dict(+ klyuch, bot, chat, mid, rev, received, t, perepisano)]. perepisano — у слова есть более новая
-    редакция, которую директор ещё не подтвердил (`podtverdit_redakciyu`). Подтверждение провайдера — со временем `na_moment`."""
+    """Все события в порядке слов владельца: [dict(+ klyuch, bot, chat, mid, rev, received, t, perepisano, rowid, arkhiv_mertvo)]. perepisano — у слова есть более новая
+    редакция, по которой директор НЕ записал новое решение того же класса, того же провайдера и той же цели (аудит-5 п.3: пометка «не деньги» и решения по другой цели признак
+    не снимают). arkhiv_mertvo — РАЗРЕШЕНИЕ записано по слову до границы архива (аудит-5 п.1): после архива оно недействительно, пока не внесено заново по слову после границы
+    или с флагом `posle_arkhiva` (директор перечитал слово) уже ПОСЛЕ записи архива. Подтверждение провайдера — со временем `na_moment`."""
     out = []
-    pometki = pometki_reshenij(c)                                     # (бот, чат, номер) → самая новая редакция с ДЕЙСТВУЮЩЕЙ пометкой «не деньги» (отпечаток сошёлся)
-    po_slovu = {}                                                     # (бот, чат, номер, класс) → самая новая редакция, по которой директор записал денежное решение ЭТОГО класса
-    for (raw,) in c.execute("SELECT details FROM history h WHERE kind=?", (KIND,)):
-        d = json.loads(raw)
-        b = c.execute('SELECT bot,chat,mid,rev FROM inbox WHERE id=?', (d.get('msg'),)).fetchone() if d.get('msg') else None
-        if b:
-            kk = (b[0], b[1], str(b[2]), KLASS.get(d['tip'], d['tip']))
-            po_slovu[kk] = max(po_slovu.get(kk, 0), b[3])
-    for seq, k, raw, bot, chat, mid, rev, rec in c.execute(
-            """SELECT h.seq,h.subject,h.details,i.bot,i.chat,i.mid,i.rev,i.received FROM history h LEFT JOIN inbox i ON i.id=json_extract(h.details,'$.msg')
-               WHERE h.kind=? ORDER BY h.seq""", (KIND,)):
+    gr = granica_arkhiva(c)
+    stroki = c.execute(
+        """SELECT h.seq,h.subject,h.details,i.bot,i.chat,i.mid,i.rev,i.received,i.rowid FROM history h LEFT JOIN inbox i ON i.id=json_extract(h.details,'$.msg')
+           WHERE h.kind=? ORDER BY h.seq""", (KIND,)).fetchall()
+    cel_po_klyuchu = {k: json.loads(raw).get('cel') for _, k, raw, *_ in stroki}
+    po_slovu = {}                                                     # ключ покрытия → самая новая редакция, по которой директор записал решение ЭТОГО класса по ЭТОМУ провайдеру и ЭТОЙ цели
+    for seq, k, raw, bot, chat, mid, rev, rec, rid in stroki:
+        if bot is not None:
+            kk = _klyuch_pokrytiya(json.loads(raw), cel_po_klyuchu, bot, chat, mid)
+            po_slovu[kk] = max(po_slovu.get(kk, 0), rev)
+    for seq, k, raw, bot, chat, mid, rev, rec, rid in stroki:
         e = json.loads(raw)
+        mertvo = False
         if bot is None:
             bot, chat, mid, rev, rec, nov = ('direktor' if e['tip'] == 'ogranichenie' else 'provajder'), '-', 0, 1, e['na_moment'], False
         else:
-            # аудит-4 п.7: признак «переписано» снимает только пометка «не деньги» по новой редакции ИЛИ решение по новой редакции того же класса (разрешение и отмена — один
-            # класс; остальные типы — каждый свой). Намерение или пополнение по новой редакции признак у разрешения НЕ снимает.
-            pokryto = max(rev, pometki.get((bot, chat, str(mid)), 0), po_slovu.get((bot, chat, str(mid), KLASS.get(e['tip'], e['tip'])), 0))
-            nov = bool(_est_slovo(c, bot, chat, mid, pokryto))        # есть редакция новее, которой директор не занимался
-        out.append(dict(e, klyuch=k, seq=seq, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, t=vremya(rec, 'время слова'), perepisano=nov))
+            nov = bool(_est_slovo(c, bot, chat, mid, max(rev, po_slovu.get(_klyuch_pokrytiya(e, cel_po_klyuchu, bot, chat, mid), 0))))    # есть редакция новее без своего решения
+            mertvo = bool(gr and e['tip'] == 'razreshenie' and not (seq > gr[1] and (rid > gr[0] or e.get('posle_arkhiva'))))
+        out.append(dict(e, klyuch=k, seq=seq, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, t=vremya(rec, 'время слова'), perepisano=nov, rowid=rid,
+                        arkhiv_mertvo=mertvo))
     out.sort(key=lambda e: (e['t'], e['bot'], e['mid'], TIPY.index(e['tip']), e['cel'] or '', e['klyuch']))   # не по порядку записи: итог от него не зависит
     return out
 
 
 def _novoe_p():
     return dict(razresheno=[], otmeneno=[], namereniya=[], popolneniya=[], ogranicheniya=[], istekshie=[], ostatok=None, ostatok_ustarel=None,
-                proverit=[], statusy={})
+                proverit=[], statusy={}, arkhivnye=[])
 
 
 def sostoyanie(c, na=None, provajder=None):
@@ -244,6 +265,10 @@ def sostoyanie(c, na=None, provajder=None):
             if p['ostatok_ustarel'] is None or e['t'] >= p['ostatok_ustarel']['t']:
                 p['ostatok_ustarel'] = e
         elif t == 'razreshenie':
+            if e['arkhiv_mertvo']:                                              # аудит-5 п.1: разрешение по слову до границы архива после архива не живёт
+                p['arkhivnye'].append(e)
+                p['statusy'][k] = 'arkhiv'
+                continue
             o = cur.get((e['provajder'], e['cel']))
             if o and o['tip'] == 'razreshenie' and o['received'] == e['received'] and (o['summa'], o['valyuta']) != (e['summa'], e['valyuta']):
                 p['proverit'].append(dict(sobytie=k, prichina=f"два разных потолка на «{e['cel']}» в одно время"))
@@ -343,7 +368,12 @@ def razresheno(c, provajder, cel, summa, valyuta, na=None):
     # последнее решение по цели: отмена или разрешение (позднее побеждает, отмена «всё» тоже)
     kand = [x for x in p['otmeneno'] if x['cel'] in (OTMENA_VSEGO, cel)] + [x for x in p['razresheno'] + p['istekshie'] if x['cel'] == cel]
     if not kand:
-        why.append(f"на «{cel}» разрешения владельца нет (пополнение и намерение разрешением не считаются)")
+        mertvye = [x for x in p['arkhivnye'] if x['cel'] == cel]
+        if mertvye:
+            why.append(f"разрешение на «{cel}» записано по слову {mertvye[-1]['mid']} до архива — после архива не действует: внести заново по слову ПОСЛЕ границы архива "
+                       f"или `zapisat --posle-arkhiva` с отпечатком (директор перечитал слово и неразобранные слова после него)")
+        else:
+            why.append(f"на «{cel}» разрешения владельца нет (пополнение и намерение разрешением не считаются)")
         return r
     last = max(kand, key=lambda x: (x['t'], x['bot'], x['mid']))
     if last['tip'] == 'otmena':
@@ -568,9 +598,11 @@ def arkhiv_do_sreza(c, srez, osnovanie, *, sessiya):
     """КАК ПРАВИЛЬНО ОБРАБОТАТЬ НАКОПЛЕННОЕ (старые слова, 190 штук на final-e): их НЕ помечают пачкой «не деньги» — их никто не читал. Их единственный легитимный
     выход из очереди — ОДНА запись «архив до среза» (раз за жизнь базы, повтор — отказ): директор берёт свежий ЗАВЕРШЁННЫЙ срез `srez`, дозаписывает его (`dozapis`:
     в базе нет пропусков и потерянных правок по всем журналам) и фиксирует границу — всё, что поступило в базу ДО этого момента (порядок записи inbox, не дата слова),
-    «архив до среза»: не прочитано и не помечено, а отнесено к истории, РЕШЕНИЯ по деньгам из которой уже внесены явно (`zapisat` по `fakty-vladeltsa.tsv`).
+    «архив до среза»: не прочитано и не помечено, а отнесено к истории. АРХИВ ОБЕСЦЕНИВАЕТ РАЗРЕШЕНИЯ (аудит-5 п.1): любое разрешение, записанное по слову до границы, после архива
+    не действует — отмены угадывать не надо, старое разрешение просто не живёт. Заново его вносят по слову ПОСЛЕ границы (`zapisat --slovo`) либо по старому слову с флагом
+    `--posle-arkhiva` (директор перечитал слово; слова после него в этом чате остаются в очереди до разбора). Отмены и ограничения архив не трогает (они только закрывают).
     Слова, поступившие позже с любой — хоть прежней — датой, остаются в очереди и читаются по одному. В записи — число слов до границы и сколько из них «похожи на
-    деньги» (подсказка регулярки; на очередь не влияет) — директор видит, что отнёс в архив. → (граница, всего, из них подсказка)."""
+    деньги» (начало слова и начала расшифровок — как в очереди; подсказка только сортирует очередь) — директор видит, что отнёс в архив. → (граница, всего, из них подсказка)."""
     import dozapis as dz
     import proverka
     _direktor(c, sessiya)
@@ -593,11 +625,12 @@ def _zapisat_arkhiv(c, srez_imya, osnovanie, sessiya):
     gr = c.execute('SELECT COALESCE(max(rowid),0) FROM inbox').fetchone()[0]
     n = c.execute('SELECT count(*) FROM inbox').fetchone()[0]
     stroki = proverka.stroki_zhurnalov(c)
+    fragmenty = proverka.fragmenty_slov(c)
     podsk = 0
-    for (ref,) in c.execute('SELECT body_ref FROM inbox'):
+    for i, ref in c.execute('SELECT id,body_ref FROM inbox'):
         import import_tekushchee as imp
         ev = stroki.get((ref.split('/')[0], imp.stroka_ref(ref))) or {}
-        podsk += bool(DENGI.search(ev.get('nachalo') or ''))
+        podsk += proverka.pohozhe_na_dengi(ev.get('nachalo') or '', fragmenty.get(i, ()))      # тот же счёт, что у очереди: начало слова И начала расшифровок (аудит-5, мелочи)
     s.audit(c, KIND_ARKHIV, 'arkhiv', sessiya, 'arkhiv', granica_rowid=gr, slov=n, pohozhe_na_dengi=podsk, osnovanie=osnovanie, srez=srez_imya)
     return gr, n, podsk
 
@@ -623,7 +656,7 @@ def najti_slovo(c, ssylka):
 NACHALO_BLOKA = '# --- выведено из базы AD2 (vladelec.py fakty) · править только событием в базе · начало ---'
 KONEC_BLOKA = '# --- выведено из базы AD2 · конец ---'
 STATUSY = {'dejstvuet': 'действует', 'otmeneno': 'отменено', 'zameneno': 'заменено', 'perekryto': 'перекрыто более поздним', 'prosrocheno': 'просрочено',
-           'ne_podhodit': 'замена не подошла'}
+           'ne_podhodit': 'замена не подошла', 'arkhiv': 'не действует: слово до архива'}
 
 
 def vyvesti_fakty(c, nachalo='', na=None):
@@ -669,13 +702,13 @@ def zapisat_slovom(c, slovo, *, sessiya, **polya):
         s.check(ssylka.count('/') == 3 and otp, f'{slovo!r}: редакция в ссылке и отпечаток обязательны — бот/чат/номер/редакция@отпечаток')
         msg = najti_slovo(c, ssylka)
         s.check(otp == otpechatok_inbox(c, msg), f'отпечаток редакции не сошёлся (дан {otp!r}, у слова {otpechatok_inbox(c, msg)!r}): слово изменилось или не прочитано в этой редакции — взять отпечаток из `ochered`')
-    return zapisat(c, msg, polya.pop('tip'), polya.pop('provajder'), sessiya=sessiya, **polya)
+    return _zapisat(c, msg, polya.pop('tip'), polya.pop('provajder'), sessiya=sessiya, **polya)
 
 
 def _sobrat_argumenty(x):
     p = {'tip': x.tip, 'provajder': x.provajder, 'summa': x.summa, 'valyuta': x.valyuta, 'cel': x.cel, 'srok': x.srok, 'zamenyaet': x.zamenyaet,
          'na_moment': x.na_moment, 'usloviya': json.loads(x.usloviya) if x.usloviya else None, 'bez_predela': bool(x.bez_predela), 'istochnik': x.istochnik,
-         'osnovanie': x.osnovanie}
+         'osnovanie': x.osnovanie, 'posle_arkhiva': bool(x.posle_arkhiva)}
     return p
 
 
@@ -701,6 +734,7 @@ def _glavnaya():
     g.add_argument('--usloviya', help='JSON: {"limit_operacii":200,"limit_obshchij":200,"mashin":2,"balans_pered_zapuskom":true}')
     g.add_argument('--bez-predela', dest='bez_predela', action='store_true')
     g.add_argument('--istochnik')
+    g.add_argument('--posle-arkhiva', dest='posle_arkhiva', action='store_true', help='разрешение по слову ДО границы архива: директор перечитал слово и неразобранные слова после него (без флага после архива не действует)')
     x = a.parse_args()
     if x.komanda in ('rezyume', 'ochered'):
         import proverka

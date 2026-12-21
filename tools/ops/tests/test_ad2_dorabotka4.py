@@ -23,7 +23,7 @@ import vladelec as v  # noqa: E402
 
 # ---------- п.1 · К1: архив снимает только слова, НЕ похожие на деньги ----------
 
-def test_a4_k1_neraz_otmena_do_pervogo_arkhiva_ostayotsya_v_ocheredi(tmp_path):
+def test_a4_k1_slova_posle_razresheniya_ostayutsya_v_ocheredi_nezavisimo_ot_regulyarki(tmp_path):
     db, b = baza(tmp_path)
     pisat(b / 'journal-common.jsonl', dict(MSG, id=3805, ts=T(5)),
           dict(MSG, id=6300, ts=T(0, 10), nachalo='владелец: отмени Salad на к6, не платить'),            # нерешённая отмена ДО первого архива
@@ -34,15 +34,16 @@ def test_a4_k1_neraz_otmena_do_pervogo_arkhiva_ostayotsya_v_ocheredi(tmp_path):
         _razreshenie_k6(c0)
         kontrol_chistyj(c0)                                                                              # он же записывает первый архив: граница — всё, что уже в базе
         mids = [w['mid'] for w in pv.neposmotrennye(c0)]
-        assert 6300 in mids and 6301 not in mids, mids                                                   # «похожее на деньги» осталось в очереди, прочее ушло в архив
+        assert 6300 in mids and 6301 in mids, mids                                                       # аудит-5: любое слово ПОСЛЕ действующего разрешения (по времени) не разобрано — регулярка не решает
         r = pv.mozhno(c0, 'salad', 'k6', 100, 'USD')
         assert not r['ok'] and any('не разобрано' in x for x in r['prichiny']), r['prichiny']            # платное стоит
         m = v.najti_slovo(c0, f'{COM}/1/6300/1')
         v.razobrat(c0, m, 'прочитал: решение владельца учтено', sessiya=s.token(c0)[2], otpechatok=v.otpechatok_inbox(c0, m))
         assert 6300 not in [w['mid'] for w in pv.neposmotrennye(c0)]                                     # слово снимается только явным разбором с отпечатком
+        assert not pv.mozhno(c0, 'salad', 'k6', 100, 'USD')['ok']                                        # 6301 всё ещё не прочитано
 
 
-def test_a4_k1_pohozhee_do_arkhiva_snimaetsya_i_zapisyu_resheniya(tmp_path):
+def test_a4_k1_pohozhee_slovo_snimaetsya_zapisyu_resheniya(tmp_path):
     db, b = baza(tmp_path)
     pisat(b / 'journal-common.jsonl', dict(MSG, id=3805, ts=T(5)), dict(MSG, id=6310, ts=T(0, 10), nachalo='закину 5 долл. на Salad'))
     pv.zavershit_srez(str(b))
@@ -72,7 +73,7 @@ def test_a4_k3_platnyj_tekst_bez_provajdera_stop(c):
     kontrol_chistyj(c)
     zayavka = ('salad', 'k6', 100, 'USD')
     assert pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok']                                                 # платное по словам владельца разрешено…
-    with pytest.raises(s.Conflict, match='провайдер не назван'):
+    with pytest.raises(s.Conflict, match='провайдер в содержании не назван'):
         pv.proverit_platnoe(c, zayavka, zayavka, 'Арендуй две машины за 5 долларов')                      # …а текст провайдера не называет — стоп
 
 
@@ -96,7 +97,8 @@ def _ssylki_na_komplekt(put):
     """Каждое место, где модуль берёт `issue`/`claim` комплекта: вызов, присваивание функции переменной, передача как значения, getattr, динамический импорт store."""
     dr = ast.parse(open(put, encoding='utf-8').read())
     imena_store, imena_f = set(), {}
-    for u in ast.walk(dr):
+    for _ in range(2):                                                                                   # второй проход — присваивания модуля, стоящие в дереве раньше импорта
+      for u in ast.walk(dr):
         if isinstance(u, ast.Import):
             imena_store |= {(a.asname or a.name) for a in u.names if a.name == 'store' or a.name.endswith('.store')}
         elif isinstance(u, ast.ImportFrom):
@@ -105,6 +107,8 @@ def _ssylki_na_komplekt(put):
                     imena_f[a.asname or a.name] = a.name
                 elif a.name == 'store':
                     imena_store.add(a.asname or a.name)
+        elif isinstance(u, ast.Assign) and isinstance(u.value, ast.Name) and u.value.id in imena_store:
+            imena_store |= {t.id for t in u.targets if isinstance(t, ast.Name)}                             # аудит-5: «m = store; f = m.issue»
         elif isinstance(u, ast.Assign) and isinstance(u.value, ast.Call):
             f = u.value.func
             nazv = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ''
@@ -145,8 +149,8 @@ def test_a4_k3_komplekt_issue_claim_tolko_v_dopustimyh_mestah_vo_vseh_podkatalog
                     chuzhie.append((otn, funkciya, kak))
     assert not chuzhie, chuzhie
     obrazec = tmp_path / 'obrazec.py'                                                                    # детектор видит присваивание функции и передачу как значения
-    obrazec.write_text("import store as X\nfrom store import issue as iss\ndef a():\n    f = X.issue\n    g(X.claim)\n    h = iss\n", encoding='utf-8')
-    assert sorted(k for _, k in _ssylki_na_komplekt(str(obrazec))) == sorted(['s.issue', 's.claim', 'issue']), _ssylki_na_komplekt(str(obrazec))
+    obrazec.write_text("import store as X\nfrom store import issue as iss\ndef a():\n    f = X.issue\n    g(X.claim)\n    h = iss\nm = X\ndef b():\n    k = m.issue\n", encoding='utf-8')
+    assert sorted(k for _, k in _ssylki_na_komplekt(str(obrazec))) == sorted(['s.issue', 's.claim', 'issue', 's.issue']), _ssylki_na_komplekt(str(obrazec))
 
 
 # ---------- п.3 · К4: отпечаток правки одинаковой длины после 80-го знака ----------

@@ -152,7 +152,8 @@ def vypustit(c, klyuch, zadacha, payload, osnovanie, due, *, platnoe):
     import proverka
     try:
         ob = payload.get('platnoe') if isinstance(payload, dict) else None             # объявление в самом указании (аудит-3 К3): payload['platnoe'] = «net» | «провайдер:цель:центы:валюта[:машин]»
-        proverka.proverit_platnoe(c, platnoe, proverka.razobrat_platnoe(ob) if ob is not None else None, json.dumps(payload, ensure_ascii=False))
+        telo = {k: x for k, x in payload.items() if k != 'platnoe'} if isinstance(payload, dict) else payload      # аудит-5 п.4: объявление не засчитывается как название провайдера и сумма в содержании
+        proverka.proverit_platnoe(c, platnoe, proverka.razobrat_platnoe(ob) if ob is not None else None, json.dumps(telo, ensure_ascii=False))
     except s.Conflict as e:
         return None, f'платное: {e}'
     g = razreshenie(c)

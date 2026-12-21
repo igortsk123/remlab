@@ -118,7 +118,7 @@ def c(tmp_path):
 
 def zap(c, *a, **k):
     """Событие вносит действующий директор: сессия — из project (аудит Astra В17)."""
-    return v.zapisat(c, *a, sessiya=s.token(c)[2], **k)
+    return v._zapisat(c, *a, sessiya=s.token(c)[2], **k)
 
 
 def слово(c, bot, mid, ts, rev=1):
@@ -228,9 +228,11 @@ def test_neopredelyonnoe_priostanavlivaet_platnoe(c):
     a = слово(c, COM, 1, '2026-12-21T10:00:00.000Z')
     b = слово(c, COM, 2, '2026-12-21T10:00:00.000Z')
     v._zapisat_arkhiv(c, 'srez-testa', 'архив до среза: тест', s.token(c)[2])                  # оба слова приняты до границы очереди
-    zap(c, a, 'razreshenie', 'salad', summa=100, valyuta='USD', cel='k6', osnovanie='проба')
-    assert v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')[0]
-    zap(c, b, 'razreshenie', 'salad', summa=900, valyuta='USD', cel='k6', osnovanie='проба')   # два разных потолка в одно время
+    zap(c, a, 'razreshenie', 'salad', summa=100, valyuta='USD', cel='k6', osnovanie='проба', posle_arkhiva=True)      # слова до границы: после архива — только с флагом
+    assert not v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')[0]                                   # слово b после разрешения не разобрано — платное стоит (аудит-5 п.2)
+    v.reshit(c, b, 'не деньги: слово прочитано директором', sessiya=s.token(c)[2], otpechatok=v.otpechatok_inbox(c, b))
+    assert v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')[0], v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')
+    zap(c, b, 'razreshenie', 'salad', summa=900, valyuta='USD', cel='k6', osnovanie='проба', posle_arkhiva=True)   # два разных потолка в одно время
     ok, why = v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')
     assert not ok and 'приостановлено' in why
     # отмена без цели — тоже неясно
@@ -266,7 +268,7 @@ def test_srok_i_zamena_i_proverki_polej(c):
     zap(c, a, 'namerenie', 'salad', zamenyaet='net-takogo', osnovanie='ссылка на ещё не пришедшее событие')   # записывается, платное — на проверку
     assert 'которого в базе нет' in v.mozhno_platit(c, 'salad', 'k6', 1, 'USD', na='2026-12-21T11:00:00Z')[1]
     with pytest.raises(s.Conflict, match='действующий директор'):
-        v.zapisat(c, a, 'namerenie', 'salad', osnovanie='проба', sessiya='чужая')
+        v._zapisat(c, a, 'namerenie', 'salad', osnovanie='проба', sessiya='чужая')
     with pytest.raises(s.Conflict):                                                               # то же событие другими полями — только новым событием
         zap(c, a, 'razreshenie', 'salad', summa=999, valyuta='USD', cel='k6', srok='2026-12-21T12:00:00Z', osnovanie='проба')
 

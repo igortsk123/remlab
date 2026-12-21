@@ -48,7 +48,7 @@ def slovo(c, bot, mid, ts, rev=1):
 
 
 def zap(c, *a, **k):
-    return v.zapisat(c, *a, sessiya=s.token(c)[2], **k)
+    return v._zapisat(c, *a, sessiya=s.token(c)[2], **k)
 
 
 def ne_dengi(c, bot, mid, rev=1):
@@ -60,7 +60,11 @@ def ne_dengi(c, bot, mid, rev=1):
 def arkhiv(c, papka=None):
     """«Архив до среза» тестовой базы (граница очереди по порядку поступления): всё, что уже в базе, — история; слова, пришедшие позже, в очереди. Срез — завершённая
     пустая папка (как у стенда)."""
-    return v._zapisat_arkhiv(c, 'srez-testa', 'архив до среза: тест', s.token(c)[2])      # проверки среза (завершён, дозаписан) — в test_ad2_dorabotka3 на настоящих срезах
+    itog = v._zapisat_arkhiv(c, 'srez-testa', 'архив до среза: тест', s.token(c)[2])      # проверки среза (завершён, дозаписан) — в test_ad2_dorabotka3 на настоящих срезах
+    for e in [e for e in v.sobytiya(c) if e['arkhiv_mertvo']]:                         # аудит-5 п.1: разрешения по словам до архива после архива не живут — директор вносит их заново
+        zap(c, e['msg'], 'razreshenie', e['provajder'], summa=e['summa'], valyuta=e['valyuta'], cel=e['cel'], srok=e['srok'], bez_predela=bool(e.get('bez_predela')),
+            zamenyaet=e['zamenyaet'], osnovanie=e['osnovanie'] + ' (после архива: перечитано)', posle_arkhiva=True)
+    return itog
 
 
 def kontrol_chistyj(c, minut_nazad=5):
