@@ -80,26 +80,31 @@ describe("страница сотни: карточки с ссылкой пок
     const nodes: Record<string, unknown> = { zhdi: { hidden: false }, pusto: flags, spisok: grid };
     let tick: (() => void) | null = null;
     const doc = { getElementById: (i: string) => nodes[i], createElement: mk };
-    const listy = [{ id: "z47-003", job: "C".repeat(22), k: K }, { id: "z47-001", job: JOB, k: K, plan: "pl/z47-001.jpg?v=ab12cd34", rooms: 3, spaces: 6, m2: 38.5 }];
+    const listy = [{ id: "z47-003", job: "C".repeat(22), k: K }, { id: "z47-001", job: JOB, k: K, plan: "pl/z47-001.jpg?v=ab12cd34", rooms: 3, spaces: 6, m2: 38.5 },
+      { id: "z47-002", job: "D".repeat(22), rooms: 1, spaces: 2, m2: 20, staroe: true }];
     const fetchOk = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ listy }) });
     new Function("document", "fetch", "setInterval", host.match(/<script>([\s\S]*)<\/script>/)![1]!)(doc, fetchOk, (f: () => void) => { tick = f; });
     expect(tick).toBeTypeOf("function");
     return Promise.resolve().then(() => Promise.resolve()).then(() => Promise.resolve()).then(() => {
       expect(grid.hidden).toBe(false);
-      expect(grid.cards).toHaveLength(2);
-      const [a1, a3] = grid.cards.map((c) => c.kids.find((x) => x.href) as { href: string; target: string }) as [{ href: string; target: string }, { href: string; target: string }];
+      expect(grid.cards).toHaveLength(3);
+      const [a1, , a3] = grid.cards.map((c) => c.kids.find((x) => x.href) as { href: string; target: string }) as [{ href: string; target: string }, unknown, { href: string; target: string }];
       expect(a1.href).toBe(`/try/${JOB}/tour?quiz=0`);
       expect(a3.href).toBe(`/try/${"C".repeat(22)}/tour?quiz=0`);
       expect(a1.target).toBe("_blank");
       const caption = (c: { kids: unknown[] }) => (c.kids as { textContent: string }[]).find((x) => /^Лист /.test(x.textContent))!.textContent;
-      expect(grid.cards.map(caption)).toEqual(["Лист 1", "Лист 3"]);
+      expect(grid.cards.map(caption)).toEqual(["Лист 1", "Лист 2", "Лист 3"]);
       expect(JSON.stringify(els)).not.toContain(K);
       // лист 1: картинка плана первой, подпись «комнат · м²»; лист 3 (в списке нет плана и чисел): ни картинки, ни пустой подписи
       const kids = (i: number) => grid.cards[i]!.kids as { tag: string; src?: string; alt?: string; textContent: string }[];
       expect(kids(0).map((x) => x.tag)).toEqual(["img", "figcaption", "p", "a"]);
       expect(kids(0)[0]).toMatchObject({ src: "pl/z47-001.jpg?v=ab12cd34", alt: "План листа 1" });
       expect(kids(0)[2]!.textContent).toBe("38,5 м²\n3 комнаты · 6 помещений");
-      expect(kids(1).map((x) => x.tag)).toEqual(["figcaption", "a"]);
+      expect(kids(2).map((x) => x.tag)).toEqual(["figcaption", "a"]);
+      // лист 2: живой тур не прочитан (Z95 п.3) — числа первой сборки + строка «числа — по старой сборке»; у листа 1 (живые числа) такой строки нет
+      expect(kids(1).map((x) => x.tag)).toEqual(["figcaption", "p", "p", "a"]);
+      expect(kids(1)[2]!.textContent).toBe("числа — по старой сборке");
+      expect(JSON.stringify(kids(0))).not.toContain("старой сборке");
     });
   });
   it("подпись плана: «комната / комнаты / комнат» по-русски, дробные м² с запятой", () => {
