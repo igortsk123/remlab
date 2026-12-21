@@ -68,6 +68,8 @@ describe("страница сотни: карточки с ссылкой пок
   });
   it("страница сотни не оборачивает тур и не светит служебное: нет рамки, листалки, версии, ключа; кнопка — новое окно", () => {
     for (const s of ["<object", "<iframe", 'id="niz"', "data-podpis", "staryj", "vkladka", "листалка", "готово ", "Правка плана", "Ссылка покупателю", "location.replace", "l.k", "x.k", "encodeURIComponent(l.k)"]) expect(host, s).not.toContain(s);
+    // вид страницы сотни без слова владельца не меняем (директор 21.12 08:30): живое/старое — данные списка `obnovlyalka.py`, на карточке никаких меток («по старой сборке», `staroe`)
+    for (const s of ["staroe", "старой сборке", "живое"]) expect(host, s).not.toContain(s);
     expect(host).toContain('a.target = "_blank"');
     expect(host).toContain("Смотреть в 3D →");
     expect(host).toContain('"Лист " + nomer(x.id)');

@@ -5,6 +5,10 @@
 
 Готов лист = в run/<id>/vid.json статус done; job — из run/<id>/ssylka.txt, ключ k на страницу не идёт. Рядом с каждым листом: миниатюра плана
 (исходный лист ~/remlab-logs/trial/<job>/a*/sheet.png → pl/<id>.jpg) и «комнат / м²» из apartment_rooms последнего bundle-*.json задания.
+Z95 п.3 (директор 21.12): «комнат / м²» — из ЖИВОГО тура (GET reissue/<job>, воркерский api; не чаще 1 запроса в секунду, живое помнится 30 мин в --kesh). Картинка на карточке — исходное фото
+объявления (a*/sheet.png), оно не стареет; стареть могут только числа. Живое взять не вышло (или --bez-zhivogo) — числа из a-папки (первая сборка) МОЛЧА: вид страницы не меняется
+(правило владельца, директор 21.12 08:30), причина — в данных списка (`staroe: "<код>"`, страница поле не читает) и в логе («живое не прочитано …»).
+`otl` в кэше — живые числа отличаются от a-папки (для разбора, на страницу не идёт: она и так показывает живые).
 Раз в --period секунд: собрать список → если изменился, положить на сервер одним потоком (временный файл + mv, страница не видит половину файла).
 Остановка: файл STOP рядом с этим скриптом или ровно --vsego готовых; сам процесс не убивается снаружи.
 --local <файл>: записать список локально и выйти (проверка, без сервера)."""
@@ -18,9 +22,14 @@ import sys
 import time
 from pathlib import Path
 
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / 'floorplan')]
+
 HOST, PORT, BASE = 'root@89.167.127.0', '22222', '/opt/remlab/test'
 RUN = Path.home() / 'remlab-logs/T-20261217-z47-sotnya-v17/run-plosk'
 TRIAL = Path.home() / 'remlab-logs/trial'
+KESH = Path.home() / 'remlab-logs/sotnya-zhivoe-kesh.json'
+ZHIVOE_SROK = 30 * 60        # живое помним 30 минут
+ZHIVOE_ZA_PROHOD = 15        # живых чтений за один проход (по 1 в секунду): страница не ждёт сотню чтений
 
 
 def plan_lista(job: str) -> Path | None:
@@ -28,19 +37,77 @@ def plan_lista(job: str) -> Path | None:
     return listy[-1] if listy else None
 
 
-def komnaty(job: str) -> tuple[int, int, float] | None:
+def schet(kv: list) -> tuple[int, int, float] | None:
     """(комнат = гостиная + спальни, помещений = все apartment_rooms, м² = сумма areaM2)."""
-    bandly = sorted((TRIAL / job).glob('*/bundle-*.json'), key=lambda p: p.stat().st_mtime)
-    if not bandly:
-        return None
-    try:
-        kv = json.loads(bandly[-1].read_text()).get('apartment_rooms') or []
-    except (OSError, ValueError):
-        return None
     if not kv:
         return None
     zhilye = sum(1 for r in kv if r.get('kind') in ('living', 'bedroom'))
     return zhilye, len(kv), round(sum(r.get('areaM2') or 0 for r in kv), 1)
+
+
+def komnaty(job: str) -> tuple[int, int, float] | None:
+    """Из a-папки (первая сборка) — только когда живого нет."""
+    bandly = sorted((TRIAL / job).glob('*/bundle-*.json'), key=lambda p: p.stat().st_mtime)
+    if not bandly:
+        return None
+    try:
+        return schet(json.loads(bandly[-1].read_text()).get('apartment_rooms') or [])
+    except (OSError, ValueError):
+        return None
+
+
+class Zhivoe:
+    """Живое состояние тура с сервера: {'v': версия, 'kv': (комнат, помещений, м²) | None, 'otl': живые числа отличаются от a-папки, 't': когда прочитано}.
+    Только чтение (GET reissue/<job>), не чаще 1 в секунду; нет доступа/ответа — None: тогда страница честно пишет «по старой сборке»."""
+
+    def __init__(self, kesh: Path = KESH, chitat=None):
+        self.kesh, self.chitat, self.d = kesh, chitat, {}
+        try:
+            self.d = json.loads(kesh.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            pass
+        self._api = None
+        self.oshibki = {}
+        self._posl = 0.0
+        self.chteniy = 0
+
+    def _get(self, job: str) -> dict | None:
+        if self.chitat:
+            return self.chitat(job)
+        if self._api is None:
+            import worker as wk
+            self._api = wk.Api(wk.Cfg.from_env())
+        pauza = 1.0 - (time.time() - self._posl)
+        if pauza > 0:
+            time.sleep(pauza)
+        self._posl = time.time()
+        st, src = self._api.call('GET', f'/api/trial/worker/reissue/{job}', read_max=24 * 1024 * 1024)
+        return src if st == 200 and isinstance(src, dict) and src.get('ok') else None
+
+    def obnovit(self, job: str) -> None:
+        try:
+            src = self._get(job)
+            if not src:
+                raise RuntimeError('нет ответа')
+            kv = schet(json.loads(src['bundle']).get('apartment_rooms') or []) if src.get('bundle') else None
+            self.d[job] = {'v': src.get('version'), 'kv': list(kv) if kv else None, 'otl': kv != komnaty(job), 't': time.time()}
+        except Exception as e:  # noqa: BLE001 — сбой чтения не валит страницу; прежнее живое (если было) остаётся
+            self.oshibki[job] = type(e).__name__ + ': ' + str(e)[:60].replace('\n', ' ')
+            print(time.strftime('%H:%M:%S'), 'живое не прочитано', job[:6], repr(e)[:80], flush=True)
+
+    def poluchit(self, job: str) -> dict | None:
+        x = self.d.get(job)
+        if (not x or time.time() - x.get('t', 0) > ZHIVOE_SROK) and self.chteniy < ZHIVOE_ZA_PROHOD:
+            self.chteniy += 1
+            self.obnovit(job)
+            x = self.d.get(job)
+        return x
+
+    def sohranit(self) -> None:
+        try:
+            self.kesh.write_text(json.dumps(self.d, ensure_ascii=False), encoding='utf-8')
+        except OSError:
+            pass
 
 
 def miniatyura(src: Path) -> bytes:
@@ -52,9 +119,12 @@ def miniatyura(src: Path) -> bytes:
     return buf.getvalue()
 
 
-def sobrat(run: Path, vsego: int) -> tuple[dict, dict]:
-    """(список для страницы, {id: байты миниатюры плана листа}). Ключ k в список не идёт — странице нужен только job."""
+def sobrat(run: Path, vsego: int, zh: 'Zhivoe | None' = None) -> tuple[dict, dict]:
+    """(список для страницы, {id: байты миниатюры плана листа}). Ключ k в список не идёт — странице нужен только job.
+    Числа — из живого тура (`zh`), где его удалось прочитать; `staroe: "<причина>"` — живых чисел нет, на карточке числа первой сборки (a-папки); страница поле не показывает."""
     listy, kartinki = [], {}
+    if zh is not None:
+        zh.chteniy = 0
     for d in sorted(run.glob('z47-*')):
         try:
             v = json.loads((d / 'vid.json').read_text())
@@ -72,10 +142,21 @@ def sobrat(run: Path, vsego: int) -> tuple[dict, dict]:
                 x['plan'] = f'pl/{d.name}.jpg?v={hashlib.sha1(kartinki[d.name]).hexdigest()[:8]}'
             except OSError:
                 pass
-        kv = komnaty(job)
+        zhv = zh.poluchit(job) if zh is not None else None
+        kv = tuple(zhv['kv']) if zhv and zhv.get('kv') else komnaty(job)
         if kv:
             x['rooms'], x['spaces'], x['m2'] = kv
+        if zh is None:                                           # живых чисел нет — на карточке числа первой сборки, молча; причина — в данные
+            x['staroe'] = 'живое не читалось (--bez-zhivogo)'
+        elif zhv is None:
+            x['staroe'] = 'живое не прочитано: ' + zh.oshibki.get(job, 'ещё не дошла очередь (≤%d чтений за проход)' % ZHIVOE_ZA_PROHOD)
+        elif not zhv.get('kv'):
+            x['staroe'] = 'в живом туре нет apartment_rooms'
+        if x.get('staroe'):
+            print(time.strftime('%H:%M:%S'), 'числа из a-папки:', job[:6], x['staroe'], flush=True)
         listy.append(x)
+    if zh is not None:
+        zh.sohranit()
     return {'vsego': vsego, 'listy': listy}, kartinki
 
 
@@ -108,10 +189,13 @@ def main() -> int:
     ap.add_argument('--period', type=float, default=30)
     ap.add_argument('--once', action='store_true')
     ap.add_argument('--local', type=Path)
+    ap.add_argument('--kesh', type=Path, default=KESH)
+    ap.add_argument('--bez-zhivogo', action='store_true', help='не читать живые туры (все карточки — по a-папке, с пометкой «по старой сборке»)')
     a = ap.parse_args()
+    zh = None if a.bez_zhivogo else Zhivoe(a.kesh)
     stop = Path(__file__).resolve().parent / 'STOP'
     if a.local:
-        s, kartinki = sobrat(a.run, a.vsego)
+        s, kartinki = sobrat(a.run, a.vsego, zh)
         a.local.write_text(json.dumps(s, ensure_ascii=False))
         (a.local.parent / 'pl').mkdir(exist_ok=True)
         for i, data in kartinki.items():
@@ -121,7 +205,7 @@ def main() -> int:
         ap.error('нужно --name')
     last, vyloz = None, {}
     while True:
-        s, kartinki = sobrat(a.run, a.vsego)
+        s, kartinki = sobrat(a.run, a.vsego, zh)
         tekst = json.dumps(s, ensure_ascii=False)
         if tekst != last:
             try:
