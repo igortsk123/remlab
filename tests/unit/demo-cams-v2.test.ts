@@ -26,6 +26,7 @@ type Api = {
   camEntry: () => { o: Door; warn: string } | null;
   camZ: () => { intent?: { c2: string[]; hero?: { roles: string[]; face: number } } };
   camLiveSpot: (c: Cam, W: number, H: number) => { x: number; y: number };
+  camFrameBlock: (c: Cam, its: It[], W: number, H: number) => number;
   camAng: (a: number, b: number) => number;
   CAM_ZONES: Record<string, { intent?: unknown; ends?: unknown; views?: unknown }>;
   CAM_V2: { depth: number[]; depthWide: number[]; shift: number; inward: number; turn: number; apart: number; big: number; far: number; farWide: number;
@@ -37,7 +38,7 @@ const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
 const block = html.slice(html.indexOf("// CAMFIT START"), html.indexOf("// CAMFIT END"));
 const load = (f: string) => JSON.parse(readFileSync(f, "utf8")) as Fx;
 const apiOf = (room: Room) =>
-  new Function("D", `${block};return {camPairAll,camV2Raw,camV2Set,camEntry,camZ,camLiveSpot,camAng,CAM_ZONES,CAM_V2,CAM_V2_BAND,JPH,
+  new Function("D", `${block};return {camPairAll,camV2Raw,camV2Set,camEntry,camZ,camLiveSpot,camFrameBlock,camAng,CAM_ZONES,CAM_V2,CAM_V2_BAND,JPH,
     has:n=>{try{return typeof eval(n)!=='undefined';}catch(e){return false;}}};`)({ room }) as Api & { has: (n: string) => boolean };
 const its = (v: { items: It[] }) => v.items.map((it) => ({ ...it, x: +it.x, y: +it.y, w: +it.w, d: +it.d, rot: +it.rot || 0 }));
 const corners = (W: number, H: number) => [{ x: 3, y: 3 }, { x: W - 3, y: 3 }, { x: W - 3, y: H - 3 }, { x: 3, y: H - 3 }];
@@ -45,6 +46,7 @@ const FX = {
   living: "tests/fixtures/demo-layouts-neo-0711.json",
   bed1: "tests/fixtures/demo-bedroom-1-one-1107.json",
   bed2: "tests/fixtures/demo-bedroom-2-one-1107.json",
+  garderob: "tests/fixtures/demo-bedroom-2-garderob-1220.json",
   hall: "tests/fixtures/demo-hall-1107.json",
 };
 // вид 1 в проёме входа: глубина от плоскости двери, сдвиг вдоль неё, взгляд внутрь; `band` — полоса у стены двери (ступень
@@ -304,4 +306,46 @@ describe("правило видов v2: demo-cams.mjs", () => {
       doorCheck(api, out.room, v.cams![0]!, v.id, band);
     }
   }, 1_800_000);   // по часам: на нагруженной машине прогон 170–350 с; бюджет — по процессорному времени (выше)
+});
+
+// СТАРТОВЫЙ КАДР: НЕ УПИРАЕТСЯ В МЕБЕЛЬ И ПОКАЗЫВАЕТ ГЛАВНОЕ (T-20261220-krovat-podushki, камера листа 028; директор 20.12): вид 1 спальни 2
+// из проёма у стены со шкафом смотрел в бок шкафа в 80 см (43 % кадра), кровати в кадре не было. Одно правило для всех комнат: `camFrameBlock`
+// (ближе 50 см мебель выше 40 см, главная вещь не в счёт, или высокая ≥ 100 см ближе 100 см на ≥ 30 % кадра) и доля главной вещи в кадре
+// живого 3D с заслонением (≥ 2/3, иначе чем больше, тем лучше); ранг вида 1 — сперва главное, потом упор; остаток — WARN main_low / frame_blocked.
+describe("кадр упирается в мебель", () => {
+  const fx = load(FX.garderob), api = apiOf(fx.room), { w: W, d: H } = fx.room, list = its(fx.variants[0]!);
+  it("мера: прежняя точка листа 028 (шкаф в 80 см сбоку) упирается, взгляд вглубь комнаты — нет", () => {
+    expect(api.camFrameBlock({ name: "C1", x: 520, y: 50, rot: -109, fov: 72 }, list, W, H), "шкаф сбоку в упор").toBeGreaterThan(0);
+    expect(api.camFrameBlock({ name: "C1", x: 453, y: 30, rot: 0, fov: 72 }, list, W, H), "взгляд вглубь").toBe(0);
+  });
+  it("ковёр и низкое (< 40 см) не считаются", () => {
+    const low = [{ role: "ковёр", x: 453, y: 90, rot: 0, w: 200, d: 200, h: null }, { role: "пуф", x: 453, y: 90, rot: 0, w: 40, d: 40, h: 30 }] as It[];
+    expect(api.camFrameBlock({ name: "C1", x: 453, y: 30, rot: 0, fov: 72 }, low, W, H)).toBe(0);
+  });
+  it("главная вещь комнаты (кровать) помехой не считается — её доля проверяется отдельно", () => {
+    const bed = [{ role: "кровать", x: 300, y: 200, rot: 0, w: 160, d: 200, h: 50 }] as It[];
+    expect(api.camFrameBlock({ name: "C1", x: 300, y: 80, rot: 180, fov: 72 }, bed, W, H), "кровать в 20 см от глаза").toBe(0);
+    const wardrobe = [{ role: "шкаф", x: 300, y: 200, rot: 0, w: 160, d: 200, h: 200 }] as It[];
+    expect(api.camFrameBlock({ name: "C1", x: 300, y: 80, rot: 180, fov: 72 }, wardrobe, W, H), "шкаф в тех же 20 см").toBeGreaterThan(0);
+  });
+  it("лист 028: в виде 1 кровать видна не меньше чем на 40 % (прежняя точка — 0 %); что не дотянуто — WARN main_low с долей", () => {
+    const p = api.camPairAll([list], W, H, corners(W, H)), m = /main_low share=([0-9.]+)/.exec(p.warns.join(" "));
+    expect(m ? Number(m[1]) : 1, p.how).toBeGreaterThanOrEqual(0.4);
+  });
+  it("подбор пары: упор вида 1 листа 028 меньше прежнего (было 6 шагов), остаток — с WARN frame_blocked", () => {
+    const p = api.camPairAll([list], W, H, corners(W, H)), blk = api.camFrameBlock(p.cams[0]!, list, W, H);
+    expect(blk, p.how).toBeLessThan(6);
+    if (blk) expect(p.warns.join(" ")).toContain("frame_blocked");
+  });
+  it("фикстуры спален и прихожей: упор вида 1, если остался, назван в WARN frame_blocked (молчаливого упора нет)", () => {
+    const bad: string[] = [];
+    for (const f of [FX.bed1, FX.bed2, FX.hall]) {
+      const g = load(f), a = apiOf(g.room), { w, d } = g.room;
+      for (const v of g.variants) {
+        const l = its(v), p = a.camPairAll([l], w, d, corners(w, d));
+        if (a.camFrameBlock(p.cams[0]!, l, w, d) && !p.warns.join(" ").includes("frame_blocked")) bad.push(`${f.split("/").pop()} ${v.style}: ${p.how}`);
+      }
+    }
+    expect(bad, bad.join("\n")).toEqual([]);
+  });
 });
