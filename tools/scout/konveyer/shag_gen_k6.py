@@ -11,6 +11,7 @@ import re
 import sys
 
 from tools.scout.konveyer import kontrakt as K
+from tools.scout.konveyer import pamyat as PM
 from tools.scout.konveyer import shag_gen as G
 
 OBRAZ = G.K6_IMAGE         # digest образа к6 — в shag_gen.py (образы — в одном месте); пусто — шаг не запускает машину
@@ -51,6 +52,20 @@ def oshibka_obraza(dop: dict) -> str:
     return ''
 
 
+PULL_SLOW = re.compile(r'группа остановлена: pull_slow\b')
+
+
+def pull_slow_kak_net_mashiny(rez: dict, dop: dict) -> None:
+    """Образ к6 (29,8 ГиБ) на Salad не скачался до запуска: сторож `pull_slow` погасил группу (машина застряла в creating, платили 0, до running деньги не идут).
+    Для замены на Clore (`vzamen_clore`, P-072) это то же «Salad не дал машину»: run.py узнаёт его по словам `группа остановлена: no_machine` — дописываем их, как к3/к5.
+    Только Salad (на Clore повторно не уводим) и только непрошедшие товары; прочие остановки (потолок денег, отказ задания) не трогаем."""
+    if G.na_clore(dop):
+        return
+    for r in rez.values():
+        if r.status != 'proshla' and PULL_SLOW.search(r.prichina or '') and not PM.NET_MASHINY.search(r.prichina or ''):
+            r.prichina = f'{r.prichina}; группа остановлена: no_machine (образ к6 не скачался до запуска, pull_slow; платили 0)'
+
+
 def vneshnij_vhod(tovar, kontekst) -> dict:
     return G.vneshnij_vhod(tovar, _k6(kontekst))
 
@@ -65,6 +80,7 @@ def run_paket(tovary: list, kontekst) -> dict:
     if err:
         return {t.nomer: K.ne_provereno(err) for t in tovary}
     rez = G.run_paket(tovary, kontekst)
+    pull_slow_kak_net_mashiny(rez, kontekst.dop)
     sha = graf_sha()
     for r in rez.values():
         gen = (r.pasport or {}).get('gen')
