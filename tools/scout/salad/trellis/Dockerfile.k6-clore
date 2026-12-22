@@ -1,0 +1,38 @@
+# ОБРАЗ К6 ДЛЯ CLORE БЕЗ ВЕСОВ (Z99, 22.12, рабочий 5; ЧЕРНОВИК до слова советника по Z103/1 — zapros-sovetniku-z103.md; образ НЕ собран и НЕ в реестре).
+# Только Clore. Образ к6 для Salad — Dockerfile.k6 (все веса внутри, Р2/Р3) — не меняется.
+# Зачем: образ с весами 29,8 ГиБ на Clore за 45 мин не разворачивается (22.12: 9 небелых машин из 9; белая 111053 — за 5,6 мин). Диагностика 101321: путь до ghcr
+# 74 МБ/с, малый образ хост поднимает за 76 с. Здесь та же основа по digest (код TRELLIS.2/Pixal3D, CUDA 12.8, torch 2.8 — 9,38 ГиБ) + ComfyUI + узлы автора + pymeshfix;
+# 12 файлов весов графа (19,6 ГиБ) НЕ в образе: их при старте машины качает `tools/scout/clore/k6_vesa_pri_starte.py` по ssh из Hugging Face ровно тех ревизий
+# (список — worker_trellis.k6_vesa()). Так же к4 (Dockerfile.clore-k4 + boot_wangp.py) и части (chasti_baza + clore_boot_parts.sh).
+#
+# Сборка в два шага, как у к4 (слой sshd — Dockerfile.clore, тот же контекст), тег в ОТКРЫТЫЙ пакет mesh-pixal3d-trial (новый пакет GHCR Clore не скачает — закрытый):
+#   docker build --provenance=false -f Dockerfile.k6-clore -t k6-clore-osnova <контекст>
+#   docker build --provenance=false -f Dockerfile.clore --build-arg BASE=k6-clore-osnova -t ghcr.io/igortsk123/mesh-pixal3d-trial:k6-clore-<метка> <контекст>
+# Образ ещё не собирался: сборка — после слова советника (запись в isklyucheniya_seti и вариант проверки 4.2 без весов).
+ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec
+FROM ${BASE}
+ARG BASE
+ENV HF_HUB_ENABLE_HF_TRANSFER=0 HF_HOME=/data/hf
+# ComfyUI: коммит = worker_trellis.py COMFY_D3D_REF, папка = COMFY_D3D_SRC (воркер сверяет файл REF). torch основы меняться НЕ должен.
+RUN mkdir -p /opt/comfy-d3d \
+    && curl -fsSL --retry 5 --retry-all-errors https://github.com/Comfy-Org/ComfyUI/archive/96489a738aa2b10cf8505d63348543d5d9e0595a.tar.gz | tar xz --strip-components=1 -C /opt/comfy-d3d \
+    && python3 -m pip freeze | grep -iE '^torch' | sort > /tmp/torch.before && test -s /tmp/torch.before \
+    && python3 -m pip install --no-cache-dir -q -r /opt/comfy-d3d/requirements.txt 'huggingface_hub==0.35.3' \
+    && python3 -m pip freeze | grep -iE '^torch' | sort > /tmp/torch.after \
+    && if [ -n "$(comm -23 /tmp/torch.before /tmp/torch.after)" ]; then echo "torch основы сменился:"; diff /tmp/torch.before /tmp/torch.after; exit 1; fi \
+    && cp /tmp/torch.after /opt/comfy-d3d/torch.freeze && rm /tmp/torch.before /tmp/torch.after \
+    && echo 96489a738aa2b10cf8505d63348543d5d9e0595a > /opt/comfy-d3d/REF
+# веса — НЕ здесь. Воркер читает их офлайн из кэша HF; кэш наполняет k6_vesa_pri_starte.py до запуска воркера
+ENV HF_HUB_OFFLINE=1
+# код последним: pymeshfix — зависимость пакета узлов; torch/numpy меняться не должны
+RUN python3 -m pip freeze | grep -i -E '^(torch|torchvision|numpy)==' > /tmp/do.txt \
+    && python3 -m pip install --no-cache-dir -q 'pymeshfix==0.18.1' \
+    && python3 -m pip freeze | grep -i -E '^(torch|torchvision|numpy)==' > /tmp/posle.txt \
+    && diff /tmp/do.txt /tmp/posle.txt && rm /tmp/do.txt /tmp/posle.txt \
+    && python3 -c "import scipy, pymeshfix; print('scipy', scipy.__version__, 'pymeshfix', pymeshfix.__version__)"
+# пакет узлов = worker_trellis.K6_NODES_REF, папка = K6_NODES_SRC (воркер сверяет файл REF; другого источника у воркера нет)
+RUN mkdir -p /opt/k6-nodes/ComfyUI-3DPrintNodes \
+    && curl -fsSL --retry 5 --retry-all-errors https://github.com/bentay85/ComfyUI-3DPrintNodes/archive/133214adb4d831199d57a5f34c044e463459173a.tar.gz \
+       | tar xz --strip-components=1 -C /opt/k6-nodes/ComfyUI-3DPrintNodes \
+    && echo 133214adb4d831199d57a5f34c044e463459173a > /opt/k6-nodes/REF
+RUN { echo "Конвейер 6 для Clore, БЕЗ весов (Z99): ComfyUI v0.48.0 (96489a738aa2) в /opt/comfy-d3d; ComfyUI-3DPrintNodes 133214adb4d8 в /opt/k6-nodes; pymeshfix 0.18.1; веса (12 файлов графа) ставит на старте k6_vesa_pri_starte.py в /data/hf; основа ${BASE}"; du -sh /opt/comfy-d3d /opt/k6-nodes; cat /opt/comfy-d3d/torch.freeze; } | tee -a /opt/BUILD_INFO_PIXAL3D_BW.txt
