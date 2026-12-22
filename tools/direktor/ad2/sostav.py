@@ -114,16 +114,17 @@ def _nomer(z):
 
 def vne_sostava(sostav, zz, prinyatye):
     """Открытые задачи реестра вне этапов состава (zz — строки реестра: id, pr, razdel) → (po_napr {id направления: [Zn]}, bez_napr [Zn]).
-    Открытая — < 100 % и не принята. Направление: bez_vesa состава, иначе раздел реестра с этапами одного направления, иначе не назначено."""
+    Открытая — < 100 %, не принята и не снята («кто» начинается со «снят/отменена/не делаем», peresmotr.SNYATA). Направление: bez_vesa состава, иначе раздел реестра с этапами одного направления, иначе не назначено."""
     etapy = {e['z']: n['id'] for n in sostav['napravleniya'] for e in n['etapy']}
     bez_vesa = {z: n['id'] for n in sostav['napravleniya'] for z in n.get('bez_vesa', [])}
     razdel = {}
     for z in zz:
         if z['id'] in etapy and z.get('razdel') is not None:
             razdel.setdefault(z['razdel'], set()).add(etapy[z['id']])
+    from peresmotr import SNYATA                                   # снятая/отменённая (в начале «кто») — не открытая: то же правило, что у пересмотра (директор 22.12: Z104)
     po_napr, bez_napr = {}, []
     for z in zz:
-        if z['id'] in etapy or z['pr'] >= 100 or z['id'] in prinyatye:
+        if z['id'] in etapy or z['pr'] >= 100 or z['id'] in prinyatye or SNYATA.search(z.get('kto') or ''):
             continue
         d = bez_vesa.get(z['id'])
         if d is None and len(razdel.get(z.get('razdel'), ())) == 1:

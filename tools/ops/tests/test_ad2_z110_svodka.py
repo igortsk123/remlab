@@ -310,6 +310,9 @@ def test_vne_sostava_napravlenie_po_bez_vesa_i_razdelu():
            dict(id='Z99', pr=99, razdel='Модели'), dict(id='Z130', pr=100, razdel='Модели'), dict(id='Z131', pr=40, razdel='Модели')]
     po_napr, bez = sg.vne_sostava(sg.razobrat(json.dumps(d)), zz, {'Z131': {}})
     assert po_napr == {'d1': ['Z112'], 'd6': ['Z113']} and bez == ['Z99', 'Z120'], (po_napr, bez)      # Z120 — раздел /try двух направлений: не угадываем
+    zz += [dict(id='Z104', pr=98, razdel='обход', kto='отменена директором 22.12'), dict(id='Z105', pr=50, razdel='обход', kto='потолок снят, идёт')]
+    po_napr, bez = sg.vne_sostava(sg.razobrat(json.dumps(d)), zz, {})
+    assert 'Z104' not in bez and 'Z105' in bez, bez                                                     # отменённая — не открытая; «потолок снят» — не отмена
 
 
 def test_vne_sostava_ne_100_procentov():
