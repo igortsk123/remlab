@@ -112,7 +112,7 @@ def predlozheniya(napr, po_id, stoit, rab_napr_ok):
         elif not any(z.get('svezho') for _, z in otkr):
             out.append(f'Ход работ: {NET_DANNYH}.')
     if all(e['prinyat'] for e in napr['etapy']):
-        out.append('Все этапы направления приняты.')
+        out.append('Все этапы состава приняты, но в работе задачи вне состава.' if napr.get('vne') else 'Все этапы направления приняты.')
     elif not otkr and not zhdut_priemki:
         out.append(f'Задач этих этапов в реестре нет — {NET_DANNYH}.')
     elif zhdut_priemki and otkr:
@@ -135,10 +135,21 @@ def kak_schitaetsya(g, sost_d, sha):
            f'• состав и веса: файл, утверждён {u["kem"]} {u["kogda"]} (TG {u["tg"]}), отпечаток {sha[:8]}; веса не меняются без нового утверждения.']
     if g['ne_proveryaetsya']:
         out.append('• не проверяется (задачи нет в базе): ' + ', '.join(g['ne_proveryaetsya']))
+    if g['vne_bez_napr'] or any(n['vne'] for n in g['napravleniya']):
+        out.append('• открытые задачи вне состава в % не входят (их вес не утверждён), но направление с ними и общая готовность не показывают 100 %; '
+                   'к направлению задачу относит поле состава bez_vesa или раздел реестра одного направления.')
     return out
 
 
 MAKS_ZADACH_V_NAPRAVLENII = 3
+MAKS_VNE = 6                                                                  # номеров «вне состава» в коротком сообщении; полный список — в /plan
+
+
+def spisok_z(zz_, maks=None):
+    """«Z112, Z113» · с пределом — «Z90, Z99, … ещё 3 — в /plan»."""
+    if maks is None or len(zz_) <= maks:
+        return ', '.join(zz_)
+    return ', '.join(zz_[:maks]) + f' … ещё {len(zz_) - maks} — в /plan'
 ZNAK_ZADACHI = re.compile(r'^\S+ (Z\d+[а-я]?) · ')
 
 
@@ -148,7 +159,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
     out = [f'*{zagolovok(now)}*']
     if sost:
         prinyatye = sg.prinyatye_po_rezhimu(sost, prinyatye, zz)                  # режим состава «reestr» (Z104): 100 % в реестре тоже принято
-    g = sg.gotovnost(sost, prinyatye, sut_v_baze) if sost else None
+    g = sg.gotovnost(sost, prinyatye, sut_v_baze, zz) if sost else None          # zz — открытые задачи вне состава видны (Z76 этап 0)
     out.append(f'*Общая готовность проекта: {g["obshchaya"]}%*' if g else 'Готовность проекта: пока не рассчитана')
     out += [''] + stroki_rabotnikov(rab) + ['']
     mesh = ['⛔️ Что мешает работе']
@@ -173,7 +184,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         out += gotovye + ([''] if gotovye else []) + ['Детально:']
         for i, n in enumerate(g['napravleniya'], 1):
             ids = [e['z'] for e in n['etapy']]
-            out.append(f"{i}. {n['nazvanie']} | {n['pct']}%")
+            out.append(f"{i}. {n['nazvanie']} | {n['pct']}%" + (f" · состав неполон: {spisok_z(n['vne'])}" if n['vne'] else ''))
             rn = rabotniki_napravleniya(c, now, ids) if c is not None else None
             out.append('👷 ' + (' · '.join(f'{m} — {k}' for m, k in rn.items()) if rn else NET_DANNYH))
             out.append(' '.join(predlozheniya(n, po_id, stoit, rn is not None)))
@@ -183,6 +194,8 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
             if podrobno:
                 out += [f"• {'принят' if e['prinyat'] else 'не принят'} — {e['z']} · {obrezat(e['chto'], 70)} (вес {e['ves']})" for e in n['etapy']]
             out.append('')
+        if g['vne_bez_napr']:
+            out += [f"Вне состава, направление не назначено: {spisok_z(g['vne_bez_napr'], None if podrobno else MAKS_VNE)}", '']
         if podrobno:
             out += kak_schitaetsya(g, sost, sha)
         else:

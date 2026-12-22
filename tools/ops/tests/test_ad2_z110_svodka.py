@@ -297,3 +297,65 @@ def test_predlozheniya_prostymi_slovami():
     assert c == ["Принятых этапов пока нет.", "Ждёт приёмки: третий."], c
     d = shb.predlozheniya(dict(etapy=[napr["etapy"][1]]), {}, {}, True)
     assert d[-1] == "Задач этих этапов в реестре нет — нет свежих данных.", d
+
+
+# ── Z76 этап 0 (22.12): открытая задача вне состава видна, направление с ней не 100 % (Z112 в работе, а «Правка плана» показывала 100 %) ──────
+
+def test_vne_sostava_napravlenie_po_bez_vesa_i_razdelu():
+    """bez_vesa — первое; иначе раздел реестра, где этапы ОДНОГО направления; раздел двух направлений или без этапов — «не назначено». Закрытые и принятые — не в счёт."""
+    d = sostav_6(prinyato_po='reestr')
+    d['napravleniya'][0]['bez_vesa'] = ['Z112']                                         # как надо завести Z112 в «Правку плана»
+    zz = [dict(id=z, pr=100, razdel=('Правка плана' if i == 'd1' else '/try' if i in ('d2', 'd3') else f'раздел {i}')) for i, et in SOSTAV_22_12 for z, _ in et]
+    zz += [dict(id='Z112', pr=95, razdel='/try'), dict(id='Z113', pr=30, razdel='раздел d6'), dict(id='Z120', pr=10, razdel='/try'),
+           dict(id='Z99', pr=99, razdel='Модели'), dict(id='Z130', pr=100, razdel='Модели'), dict(id='Z131', pr=40, razdel='Модели')]
+    po_napr, bez = sg.vne_sostava(sg.razobrat(json.dumps(d)), zz, {'Z131': {}})
+    assert po_napr == {'d1': ['Z112'], 'd6': ['Z113']} and bez == ['Z99', 'Z120'], (po_napr, bez)      # Z120 — раздел /try двух направлений: не угадываем
+
+
+def test_vne_sostava_ne_100_procentov():
+    d = sostav_6(prinyato_po='reestr')
+    zz = [dict(id=z, pr=100, razdel='Правка плана' if i == 'd1' else f'раздел {i}') for i, et in SOSTAV_22_12 for z, _ in et]
+    v_baze = {z['id'] for z in zz}
+    sost = sg.razobrat(json.dumps(d))
+    g0 = sg.gotovnost(sost, sg.prinyatye_po_rezhimu(sost, {}, zz), v_baze, zz)
+    assert g0['obshchaya'] == 100 and g0['napravleniya'][0]['pct'] == 100 and g0['vne_bez_napr'] == []             # всё принято, вне состава ничего — честные 100
+    zz.append(dict(id='Z112', pr=95, razdel='Правка плана'))
+    g = sg.gotovnost(sost, sg.prinyatye_po_rezhimu(sost, {}, zz), v_baze | {'Z112'}, zz)
+    assert g['napravleniya'][0]['pct'] == 99 and g['napravleniya'][0]['vne'] == ['Z112'] and g['obshchaya'] == 99, g
+    assert [n['pct'] for n in g['napravleniya'][1:]] == [100] * 5 and g['napravleniya'][0]['prinyato'] == 24      # веса не тронуты, другие направления — как были
+    assert sg.gotovnost(sost, sg.prinyatye_po_rezhimu(sost, {}, zz), v_baze)['obshchaya'] == 100                    # без реестра (старый вызов) — прежний счёт
+
+
+@pytest.mark.parametrize('bez_vesa, pochemu', [('Z112', 'список номеров'), (['задача'], 'список номеров'), (['Z44'], 'уже есть в составе')])
+def test_bez_vesa_pravila(bez_vesa, pochemu):
+    d = sostav_6()
+    d['napravleniya'][0]['bez_vesa'] = bez_vesa
+    with pytest.raises(sg.Oshibka, match=pochemu):
+        sg.razobrat(json.dumps(d))
+    d['napravleniya'][0]['bez_vesa'] = ['Z112']
+    d['napravleniya'][1]['bez_vesa'] = ['Z112']
+    with pytest.raises(sg.Oshibka, match='уже есть в составе'):                                                      # одна задача — одно направление
+        sg.razobrat(json.dumps(d))
+
+
+def test_vne_sostava_v_svodke_i_plane(tmp_path, monkeypatch):
+    """Живой путь (выпуск → текст → /plan): в составе только Z2 (100 % в реестре, режим «reestr»), Z1 5 % и Z4 0 % открыты вне состава.
+    Z1 — bez_vesa направления, Z4 — тот же раздел реестра, что у Z2 (этапы одного направления) → «состав неполон: Z1, Z4», не 100 %. Общая — не 100."""
+    d = dict(utverzhdeno=dict(UTV), prinyato_po='reestr',
+             napravleniya=[dict(id='d1', nazvanie='Покраска', etapy=[dict(z='Z2', chto='вторая сотня', ves=100)], bez_vesa=['Z1'])])
+    polozhit(tmp_path, monkeypatch, d)
+    akt, dom = aktivnaya(tmp_path, pokazano='')
+    r = vyd(akt, dom, tmp_path, '09:02')
+    t, p = tekst(r), plan_tekst(r)
+    assert 'Общая готовность проекта: 99%' in t and re.search(r'(?m)^1\. Покраска \| 99% · состав неполон: Z1, Z4$', t), t
+    assert 'Все этапы состава приняты, но в работе задачи вне состава.' in t and 'Все этапы направления приняты.' not in t
+    assert 'Вне состава, направление не назначено' not in t
+    assert 'открытые задачи вне состава в % не входят' in p and 'Как считается' not in t
+    # задачи без направления (раздел двух направлений и т. п.) — своей строкой: в сообщении до MAKS_VNE номеров, в /plan — все
+    monkeypatch.setattr(sg, 'vne_sostava', lambda *a: ({}, [f'Z{n}' for n in range(90, 98)]))
+    kvit(akt, r['vypusk'], '9101')
+    r = vyd(akt, dom, tmp_path, '09:17')
+    t, p = tekst(r), plan_tekst(r)
+    assert 'Вне состава, направление не назначено: Z90, Z91, Z92, Z93, Z94, Z95 … ещё 2 — в /plan' in t, t
+    assert 'Вне состава, направление не назначено: Z90, Z91, Z92, Z93, Z94, Z95, Z96, Z97' in p
+    assert re.search(r'(?m)^1\. Покраска \| 100%$', t) and 'Общая готовность проекта: 99%' in t, t        # направление без своих — 100, общая — нет

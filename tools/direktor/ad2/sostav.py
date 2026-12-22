@@ -17,7 +17,12 @@
   "priyomka" — только приёмка AD2 (verdict pass + accepted), как выше;
   "reestr"   — ещё и задача, у которой в реестре 100 % (`prinyatye_po_rezhimu`). Нужен, пока приёмки в базе нет у задач, закрытых до AD2 (22.12: принято 2 из 109,
   остальные «legacy»/«ready» — готовность вышла 2 % при 83 % по реестру). Режим виден в /plan («как считается»), смена файла — событие `ad2.sostav`.
-  Приёмки задним числом в базу НЕ пишем: запись «проверено» без проверки портит историю."""
+  Приёмки задним числом в базу НЕ пишем: запись «проверено» без проверки портит историю.
+
+Задачи вне состава (Z76 этап 0, 22.12: Z112 в работе, а «Правка плана» — 100 %): открытая задача реестра (< 100 %, не принята), которой нет среди этапов,
+в % не входит (её вес не утверждён), но ВИДНА: у направления — «состав неполон: Zn», и направление с ней не показывает 100 % (так же общая готовность).
+К направлению её относит поле направления `"bez_vesa": ["Z112"]` (принадлежность без веса — веса и сумма 100 не меняются), иначе — раздел реестра,
+если в этом разделе этапы только ОДНОГО направления; иначе задача — в общем списке «вне состава, направление не назначено» (не угадываем)."""
 import hashlib
 import json
 import os
@@ -67,6 +72,15 @@ def razobrat(tekst):
             summa += v
     if summa != 100:
         raise Oshibka(f'сумма весов {summa}, нужно 100')
+    bez = set()
+    for n in nap:
+        b = n.get('bez_vesa', [])
+        if not isinstance(b, list) or not all(re.fullmatch('Z[0-9]+', str(z)) for z in b):
+            raise Oshibka(f"bez_vesa в {n['id']}: список номеров задач Zn")
+        for z in b:
+            if z in videli or z in bez:
+                raise Oshibka(f'{z} в bez_vesa уже есть в составе')
+            bez.add(z)
     if d.get('prinyato_po', 'priyomka') not in REZHIMY:
         raise Oshibka(f"prinyato_po — одно из {', '.join(REZHIMY)}")
     return d
@@ -94,9 +108,35 @@ def prinyatye_po_rezhimu(sostav, prinyatye, zz):
     return {**{z['id']: {'po': 'reestr'} for z in zz if z['pr'] >= 100}, **prinyatye}
 
 
-def gotovnost(sostav, prinyatye, sut_v_baze):
-    """sostav, prinyatye — {Zn: …} принятых по ревизии и событию, sut_v_baze — множество Zn, которые есть в базе →
-    dict(obshchaya, napravleniya=[dict(id, nazvanie, pct, vesa, prinyato, etapy=[dict(z, chto, ves, prinyat, v_baze)])], ne_proveryaetsya=[Zn нет в базе])."""
+def _nomer(z):
+    return int(z[1:]) if re.fullmatch('Z[0-9]+', z) else 10 ** 9
+
+
+def vne_sostava(sostav, zz, prinyatye):
+    """Открытые задачи реестра вне этапов состава (zz — строки реестра: id, pr, razdel) → (po_napr {id направления: [Zn]}, bez_napr [Zn]).
+    Открытая — < 100 % и не принята. Направление: bez_vesa состава, иначе раздел реестра с этапами одного направления, иначе не назначено."""
+    etapy = {e['z']: n['id'] for n in sostav['napravleniya'] for e in n['etapy']}
+    bez_vesa = {z: n['id'] for n in sostav['napravleniya'] for z in n.get('bez_vesa', [])}
+    razdel = {}
+    for z in zz:
+        if z['id'] in etapy and z.get('razdel') is not None:
+            razdel.setdefault(z['razdel'], set()).add(etapy[z['id']])
+    po_napr, bez_napr = {}, []
+    for z in zz:
+        if z['id'] in etapy or z['pr'] >= 100 or z['id'] in prinyatye:
+            continue
+        d = bez_vesa.get(z['id'])
+        if d is None and len(razdel.get(z.get('razdel'), ())) == 1:
+            d = next(iter(razdel[z['razdel']]))
+        (po_napr.setdefault(d, []) if d else bez_napr).append(z['id'])
+    return {d: sorted(v, key=_nomer) for d, v in po_napr.items()}, sorted(bez_napr, key=_nomer)
+
+
+def gotovnost(sostav, prinyatye, sut_v_baze, zz=None):
+    """sostav, prinyatye — {Zn: …} принятых по ревизии и событию, sut_v_baze — множество Zn, которые есть в базе, zz — строки реестра (для задач вне состава) →
+    dict(obshchaya, napravleniya=[dict(id, nazvanie, pct, vesa, prinyato, vne=[Zn], etapy=[dict(z, chto, ves, prinyat, v_baze)])], ne_proveryaetsya=[Zn нет в базе],
+    vne_bez_napr=[Zn]). Направление с открытой задачей вне состава — не выше 99 %, общая — тоже, если такие задачи есть (честно: работа не кончена)."""
+    po_napr, bez_napr = vne_sostava(sostav, zz, prinyatye) if zz is not None else ({}, [])
     out, vse_ves, gotov = [], 0, 0
     for n in sostav['napravleniya']:
         et = [dict(z=e['z'], chto=e['chto'], ves=e['ves'], prinyat=e['z'] in prinyatye, v_baze=e['z'] in sut_v_baze) for e in n['etapy']]
@@ -104,9 +144,12 @@ def gotovnost(sostav, prinyatye, sut_v_baze):
         g = sum(e['ves'] for e in et if e['prinyat'])
         vse_ves += v
         gotov += g
-        out.append(dict(id=n['id'], nazvanie=n['nazvanie'], pct=round(100 * g / v), vesa=v, prinyato=g, etapy=et))
-    return dict(obshchaya=round(100 * gotov / vse_ves), napravleniya=out,
-                ne_proveryaetsya=sorted(e['z'] for n in out for e in n['etapy'] if not e['v_baze']))
+        vne = po_napr.get(n['id'], [])
+        pct = round(100 * g / v)
+        out.append(dict(id=n['id'], nazvanie=n['nazvanie'], pct=min(pct, 99) if vne else pct, vesa=v, prinyato=g, vne=vne, etapy=et))
+    obshchaya = round(100 * gotov / vse_ves)
+    return dict(obshchaya=min(obshchaya, 99) if (po_napr or bez_napr) else obshchaya, napravleniya=out,
+                ne_proveryaetsya=sorted(e['z'] for n in out for e in n['etapy'] if not e['v_baze']), vne_bez_napr=bez_napr)
 
 
 def zapomnit(c, sha, sost, prichina):
