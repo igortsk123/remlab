@@ -326,6 +326,12 @@ PRIZNAKI_PLATNOGO = re.compile(r'аренд|машин|долл|деньг|бю�
 #      (тыс, к, k, млн, миллион …), число прописью около валюты, диапазон, многоточие, чужая валюта, валюта без числа — стоп. Сомнение = стоп (цена — лишние стопы, см. отчёт Z109).
 _DENEZHNYE_IEROGLIFY = '円元圓圆원'
 _SIMV_ISO = {'$': 'USD', '€': 'EUR', '£': 'GBP', '₽': 'RUB'}
+# аудит-8 (доп. директора): слова из 3 заглавных букв, которые НЕ валюты — только точное совпадение; ни одного кода ISO 4217 (проверяет тест)
+_NE_VALYUTY = frozenset('ADR SHA CPU RAM GPU API PDF URL UTF UTC HTTP SSD HDD VPN DNS SSH TCP UDP JPG PNG GLB CSV JSON'.split())
+# буквы-двойники (латиница ↔ кириллица): текст проверяется в трёх видах — как есть, все двойники в кириллицу, все двойники в латиницу; признаки и причины складываются
+_CYR_DVOJ, _LAT_DVOJ = 'рсеоахукмтвнРСЕОАХУКМТВН', 'pceoaxykmtbhPCEOAXYKMTBH'
+_V_KIRILLICU = str.maketrans(_LAT_DVOJ, _CYR_DVOJ)
+_V_LATINICU = str.maketrans(_CYR_DVOJ, _LAT_DVOJ)
 _ISO_MALYE = frozenset('usd eur gbp rub cny jpy chf uah kzt byn aud cad pln czk sek nok dkk inr aed usdt usdc rmb brl mxn krw hkd sgd nzd zar thb idr myr vnd ils egp sar'.split())
 # (регулярка от начала слова в нижнем регистре, вид: val — валюта | ctx — слово про оплату, валюта ISO, мелкая единица — центы/копейки)
 _SLOVA_DENEG = (
@@ -347,7 +353,7 @@ _CH_KRUPNYE = re.compile(r'десят\w*|одиннадцат\w*|двенадц�
 _CH_MALYE = re.compile(r'нул\w*|ноль|одн\w*|один\w*|дв(?:а|е|ух|ум|умя)|тр(?:и|ёх|ех|ем|емя)|четыр\w*|пят\w*|шест\w*|сем(?:ь|и|ью)|восем\w*|восьм\w*|девят\w*|пар(?:а|у|ы)|полтор\w*|'
                        r'zero|one|two|three|four|five|six|seven|eight|nine|half')
 _TOK = re.compile(r'''
-   (?P<id>(?<![^\W_])(?:[^\W\d_]+\d+){2,}[^\W\d_]*|(?<![^\W_])(?:\d+[^\W\d_]+){2,}\d*|(?<![^\W_])[A-Za-z]{1,2}\d+(?![^\W\d_]))
+   (?P<id>(?<![^\W_])(?:[^\W\d_]+\d+){2,}[^\W\d_]*|(?<![^\W_])(?:\d+[^\W\d_]+){2,}\d*|(?<![^\W_])(?!(?i:rs|kr)\d)(?![pPрР]\d\d)(?:[A-Za-z]{1,2}|[а-яёА-ЯЁ])\d+(?![^\W\d_]))
   |(?P<num>\d+(?:[.,'’_·]\d+)*(?:[ ]\d+(?:[.,'’_·]\d+)*)*)
   |(?P<cyr>[а-яёА-ЯЁ]+)
   |(?P<lat>[A-Z]{3,}(?=[a-z])|[A-Z]{2,}|[A-Z]?[a-z]+|[A-Z])
@@ -391,10 +397,9 @@ def _tokeny(t):
     return out
 
 
-def dengi_v_tekste(tekst, objavleno=None):
+def _dengi_odin(t, objavleno):
     """Признаки денег в тексте (аудит-8). `objavleno` — None («ПЛАТНОЕ: нет») или (центы, валюта). → (признаки, причины):
     признаки — все найденные признаки денег (метки); причины — почему объявленная сумма не покрывает текст (пусто — покрывает; при None не считаются, стоп по самому признаку)."""
-    t = normalizovat_tekst(tekst)
     toks = _tokeny(t)
     n = len(toks)
     chisla = [i for i, x in enumerate(toks) if x[0] == 'num']
@@ -404,8 +409,14 @@ def dengi_v_tekste(tekst, objavleno=None):
             signaly.append((i, 'val', _SIMV_ISO.get(x), False, x))
         elif k == 'word':
             low = x.casefold()
-            if any(abs(j - i) <= 2 for j in chisla) and (re.fullmatch(r'[A-Z]{3}|USDT|USDC', x) or low in _ISO_MALYE):
+            ryadom = any(abs(j - i) <= 2 for j in chisla)
+            if ryadom and x not in _NE_VALYUTY and (re.fullmatch(r'[A-Z]{3}|USDT|USDC', x) or low in _ISO_MALYE):
                 signaly.append((i, 'val', x.upper(), False, x))
+                continue
+            if ryadom and low in ('rs', 'kr'):                                 # рупия / кроны рядом с числом — деньги (Rs500 — тоже, см. _TOK)
+                signaly.append((i, 'val', None, False, x))
+                continue
+            if low == 'р' and not _r_ryadom(t, toks, i, chisla):               # одинокое «р» — рубли только вплотную к числу («500 р.», «2 тыс. р.»), не «P-072»
                 continue
             for rx, vid, iso, mel in _SLOVA_DENEG:
                 if re.match(rx, low):
@@ -453,6 +464,38 @@ def dengi_v_tekste(tekst, objavleno=None):
                 if toks[sosed][0] in ('num', 'sym') or any(sg[0] == sosed for sg in signaly):
                     pr.append(f'около числа «{x}» диапазон или многоточие')
     return priznaki, sorted(set(pr))
+
+
+def _r_ryadom(t, toks, i, chisla):
+    """Одинокое «р» — рубли, если оно само по себе слово (не часть «GРU») и число стоит вплотную (между ними только пробелы и точки: «500 р.», «р. 500») или через одно слово-множитель
+    («2 тыс. р.», «5 к р.»); дефис и прочие знаки («P-072») — не рубли."""
+    _k, _x, a_, b_ = toks[i]
+    if (a_ > 0 and t[a_ - 1].isalpha()) or (b_ < len(t) and t[b_].isalpha()):
+        return False
+    for j in chisla:
+        if j == i - 1 and not t[toks[j][3]:toks[i][2]].strip(' '):                                   # «500 р.»
+            return True
+        if j == i + 1 and t[toks[i][3]:toks[j][2]].strip(' ') in ('', '.'):                         # «р. 500»
+            return True
+        if j == i - 2:                                                                               # «2 тыс. р.»
+            m = toks[i - 1]
+            if m[0] == 'word' and (_MNOZH_SLOVO.match(m[1].casefold()) or m[1].casefold() in _MNOZH_BUKVA):
+                if not t[toks[j][3]:m[2]].strip(' ') and t[m[3]:toks[i][2]].strip(' ') in ('', '.'):
+                    return True
+    return False
+
+
+def dengi_v_tekste(tekst, objavleno=None):
+    """Признаки денег в тексте (аудит-8). `objavleno` — None («ПЛАТНОЕ: нет») или (центы, валюта). → (признаки, причины):
+    признаки — все найденные признаки денег (метки); причины — почему объявленная сумма не покрывает текст (пусто — покрывает; при None не считаются, стоп по самому признаку).
+    Текст проверяется в трёх видах (как есть / двойники в кириллицу / двойники в латиницу), результаты складываются."""
+    t = normalizovat_tekst(tekst)
+    pri, pr = set(), set()
+    for var in (t, t.translate(_V_KIRILLICU), t.translate(_V_LATINICU)):
+        a, b = _dengi_odin(var, objavleno)
+        pri |= set(a)
+        pr |= set(b)
+    return sorted(pri), sorted(pr)
 
 
 def deklaraciya_v_tekste(tekst):
