@@ -1386,6 +1386,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/tests/test_prepush_konveyer.py   # правка любого файла tools/scout/konveyer/ (кроме доков) → prepush берёт ВСЕ тесты konveyer/tests (красный CI 22.12, 7bfcbace6: test_otpechatok, test_shag_kak_v_boyu)
       - if: matrix.part == 3
+        run: python tools/scout/tests/test_prepush_tmp_hygiene.py   # правка любого .py под tools/ с tempfile или selftest → prepush берёт test_tmp_hygiene.py (красный CI main 22.12, f74df970b: в selftest feed_guard.py tempfile без remlab_tmp.use, а prepush тест не взял)
+      - if: matrix.part == 3
         run: python tools/scout/tests_acceptance_limits.py   # предел solver_run приёмочного прогона — по процессору, не по часам (T-20261211-snimok-238/3): занятая машина не даёт ложный TIMEOUT, долгий решатель снимается; числа в rules/acceptance-limits.json
       - if: matrix.part == 3
         run: python tools/scout/tests_bank_isolation.py   # новый банк рядом: копия не пишет sets3.json и общие файлы, ворота сборщика fail-closed (план conv-13)

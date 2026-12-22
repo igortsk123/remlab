@@ -120,6 +120,10 @@ TOLKO_DOKI = re.compile(r'(\.md$|^\.memory_bank/)')
 ENV_SCAN_SIGN = re.compile(r'(?<!def )\benv_gaps\(')
 ENV_SCAN_LIB = 'tools/scout/rules_label.py'
 ENV_SCAN_CFG = 'tools/scout/rules/rules-label.json'
+# временное селфтестов (красный CI main f74df970b, Z102 р1: в selftest tools/scout/feed_guard.py появился tempfile без remlab_tmp.use, а prepush test_tmp_hygiene.py не взял —
+# файл он не называет: тест обходит все модули tools/scout сам). Правка любого .py под tools/, где в коде есть tempfile или selftest, берёт этот тест (он скрипт в шаге CI, не pytest)
+TMP_HYGIENE_TEST = 'tools/scout/tests/test_tmp_hygiene.py'
+TMP_SIGN = re.compile(r'\btempfile\b|\b_?selftest\b')
 # конвейер 75 (красный CI main 22.12, 7bfcbace6: новый konveyer/forma_razmery.py в шаге forma — упали test_otpechatok «zavisit.json неполон» и test_shag_kak_v_boyu,
 # а prepush взял 8 тестов из 110: эти двое изменённых файлов не называют — один обходит импорты всех шагов, другой запускает шаг целиком). Правка любого файла
 # под KONVEYER_PAPKA (кроме доков) берёт ВСЕ тесты KONVEYER_TESTY из pytest-шага CI, где они есть, с его опциями
@@ -500,6 +504,14 @@ def select(units: list, changed: list, root: str) -> list:
             obhod.append(None if fs is None else set(fs))
         return [f for f in py if (f.startswith('tools/') if obhod[0] is None else f in obhod[0])]
 
+    def tmp_hit(p):
+        if p != TMP_HYGIENE_TEST:
+            return []
+        for f in py:
+            if f.startswith('tools/') and f not in code:
+                code[f] = code_only(f, src(f))
+        return [f for f in py if f.startswith('tools/') and TMP_SIGN.search(code[f])]
+
     konv = sorted(f for f in changed if f.startswith(KONVEYER_PAPKA) and not TOLKO_DOKI.search(f))
 
     def konv_hit(t):
@@ -540,6 +552,7 @@ def select(units: list, changed: list, root: str) -> list:
                if p != f and mentions(p, src(p), f, cnt.get(os.path.basename(f), 0) == 1)]
         why += [f for p in u['paths'] for f in via_readers(p)]
         why += [f for p in u['paths'] for f in env_hit(p)]
+        why += [f for p in u['paths'] for f in tmp_hit(p)]
         if why:
             indirect.append(dict(u, why=sorted(set(why))))
     always.sort(key=lambda u: ALWAYS.index(u['cmd']))     # порядок ALWAYS, не ci.yml (страж заморозки в ci.yml выше реестра конвейера)
