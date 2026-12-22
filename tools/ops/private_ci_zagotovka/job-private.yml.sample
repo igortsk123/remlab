@@ -1,0 +1,19 @@
+# ЗАГОТОВКА Z118 Э2 — НЕ ПОДКЛЮЧЕНА. Файл лежит вне `.github/workflows/`, GitHub его не читает.
+# Подключать только по слову владельца и после того, как он создал секрет REMLAB_PRIVATE_TOKEN (инструкция «куда нажать» — у директора). Без секрета шаг КРАСНЫЙ
+# (`private_ci.py klon` печатает «ТОКЕНА НЕТ» и выходит с кодом 1): тесты, которые читают закрытые промпты, не должны «пропускаться» и считаться зелёными (п. 8 приёмки).
+#
+# Куда вставить: в jobs `floorplan` (tests/floorplan: промпты, правила листа, паспорт задания) и `ops` (tools/ops/tests: сборщик снимка, prompt_swap) — СРАЗУ после
+# `actions/setup-python` и `pip install`, до первого pytest. Во всех шардах floorplan (matrix.shard 1–6) шаг один и тот же. Другим jobs (gate, image*, scout-*) закрытые файлы
+# не нужны: проверить `git grep -l "private_dir\|prompty/" -- .github tools/scout` перед подключением; образы собирает pakardev из `private/` (план § 6/§ 11).
+#
+# Что делает шаг: клонирует `remlab-private` (глубина 1) во временную папку и дописывает в $GITHUB_ENV строку REMLAB_PRIVATE_DIR=<папка>; дальше `private_dir.put()` берёт файлы
+# оттуда, как на pakardev. Токен идёт заголовком через окружение git: в командной строке, адресе и логе его нет. Секрет нужен ТОЛЬКО на чтение репо `remlab-private`
+# (fine-grained токен, Contents: Read-only, один репозиторий) — владелец создаёт его сам, срок — не больше 1 года, значение в чат не присылает.
+
+      - name: закрытые файлы (remlab-private)
+        env:
+          REMLAB_PRIVATE_TOKEN: ${{ secrets.REMLAB_PRIVATE_TOKEN }}
+        run: python tools/ops/private_ci.py klon --dest "$RUNNER_TEMP/remlab-private"
+
+# Запасной вариант для запуска без токена (форки, локально): `python tools/ops/private_ci.py zaglushki` — синтетический каркас из tests/fixtures/private-stub/. Тесты,
+# сверяющие сами файлы (sha256/md5 настоящих промптов, PRAVILA-labels7/8b.txt, правка рамкой), на заглушках НЕ проходят — это нормально; в CI они идут только в клон-варианте.

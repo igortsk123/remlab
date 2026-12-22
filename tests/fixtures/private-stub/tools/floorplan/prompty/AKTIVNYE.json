@@ -1,0 +1,10 @@
+{
+ "opus": {
+  "versiya": "v18",
+  "sha256": "5f388cce9552f7d31524ed3fc4b6be2b63ef32a28a22a08eff5d084d1690aacb"
+ },
+ "gemini": {
+  "versiya": "v3-3",
+  "sha256": "8030f1d8eac63eaddfeaf09c96b7394fa9a9748e33827cc2374cb0e64b899ded"
+ }
+}
