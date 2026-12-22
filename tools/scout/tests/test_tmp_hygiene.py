@@ -9,7 +9,10 @@
   селфтесты db-migrate-safe и heavy-slot — через них;
 - `heavy_slot.py` даёт команде TMPDIR на диске (заданный — не трогает); `nightly_exam.sh` экспортирует TMPDIR до экзамена;
 - `tmp-sweep.sh --dry` предлагает только старые rt-* / *-selftest.* в REMLAB_TMP, свежие и живые — нет.
-    python3 tools/scout/tests/test_tmp_hygiene.py"""
+    python3 tools/scout/tests/test_tmp_hygiene.py      (так — шаг CI и prepush)
+    python -m pytest tools/scout/tests/test_tmp_hygiene.py   (то же отдельным процессом — единственный pytest-тест файла)
+Помощники — без приставки test (22.12: `test_files`/`tests_without_helper` pytest брал за тесты — ERROR «fixture 'files'
+not found» с f7305af1a, 07.11, а «1 passed» был от помощника, сама проверка main() под pytest не шла)."""
 import ast
 import os
 import re
@@ -43,7 +46,7 @@ def ok(cond, msg):
         BAD.append(msg)
 
 
-def test_files(root=ROOT, roots=None):
+def spisok_testov(root=ROOT, roots=None):
     """Все test_*.py / tests_*.py под корнями обхода, на любой глубине (os.walk)."""
     out = []
     for d in (TEST_ROOTS if roots is None else roots):
@@ -55,7 +58,7 @@ def test_files(root=ROOT, roots=None):
     return out
 
 
-def tests_without_helper(files, read=lambda f: open(os.path.join(ROOT, f), encoding='utf-8').read()):
+def bez_pomoshchnika_testy(files, read=lambda f: open(os.path.join(ROOT, f), encoding='utf-8').read()):
     return [f for f in files if f not in TEST_EXEMPT and USES_TMP.search(read(f)) and 'remlab_tmp.use(' not in read(f)]
 
 
@@ -98,14 +101,14 @@ def main():
        f'use: tempfile этого теста — в своей папке rt-* ({tempfile.gettempdir()})')
 
     print('python-тесты и селфтесты:')
-    miss = tests_without_helper(test_files())
+    miss = bez_pomoshchnika_testy(spisok_testov())
     ok(not miss, 'тесты с временным подключают remlab_tmp.use' + ('' if not miss else ': ' + ', '.join(miss)))
     miss = selftests_without_helper(module_files())
     ok(not miss, 'селфтесты модулей с tempfile подключают remlab_tmp.use' + ('' if not miss else ': ' + ', '.join(miss)))
     fake = {'tools/scout/tests/test_fake.py': 'import tempfile\nd = tempfile.mkdtemp()\n',
             'tools/scout/tests/test_fake_ok.py': 'import remlab_tmp\nremlab_tmp.use("x")\nimport tempfile\n',
             'tools/scout/fake_mod.py': 'import tempfile\ndef _selftest():\n    with tempfile.TemporaryDirectory() as t:\n        pass\n'}
-    ok(tests_without_helper(list(fake)[:2], read=fake.get) == ['tools/scout/tests/test_fake.py'],
+    ok(bez_pomoshchnika_testy(list(fake)[:2], read=fake.get) == ['tools/scout/tests/test_fake.py'],
        'проверка ловит подложенный тест без помощника и пропускает с ним')
     ok(selftests_without_helper(['tools/scout/fake_mod.py'], read=fake.get) == ['tools/scout/fake_mod.py:_selftest'],
        'проверка ловит подложенный селфтест без помощника')
@@ -120,13 +123,13 @@ def main():
         for n, body in bodies.items():
             open(os.path.join(deep, n), 'w', encoding='utf-8').write(body)
         open(os.path.join(t, 'tools', 'scout', 'salad', 'node_modules', 'tests_dep.py'), 'w', encoding='utf-8').write(bodies['tests_leak.py'])
-        found = test_files(root=t, roots=['tools/scout'])
+        found = spisok_testov(root=t, roots=['tools/scout'])
         rd = lambda f: open(os.path.join(t, f), encoding='utf-8').read()
         ok(found == ['tools/scout/salad/pose/tests_clean.py', 'tools/scout/salad/pose/tests_leak.py', 'tools/scout/salad/pose/tests_leak2.py'],
            f'обход находит тесты на любой глубине, пропускает node_modules и не-тесты ({found})')
-        ok(tests_without_helper(found, read=rd) == ['tools/scout/salad/pose/tests_leak.py', 'tools/scout/salad/pose/tests_leak2.py'],
+        ok(bez_pomoshchnika_testy(found, read=rd) == ['tools/scout/salad/pose/tests_leak.py', 'tools/scout/salad/pose/tests_leak2.py'],
            'проверка ловит в подпапке тест с tempfile.mkdtemp и с `from tempfile import mkdtemp`, пропускает с помощником')
-    deep_real = [f for f in test_files() if f.count('/') >= 4]
+    deep_real = [f for f in spisok_testov() if f.count('/') >= 4]
     ok(len(deep_real) >= 10, f'на настоящем дереве обход видит тесты глубже второго уровня ({len(deep_real)})')
 
     print('shell — remlab-tmp.sh:')
@@ -209,6 +212,17 @@ def main():
 
     print('итог:', 'OK' if not BAD else f'FAIL ({len(BAD)})')
     return 1 if BAD else 0
+
+
+def test_gigiena_kak_v_ci():
+    """Для pytest: вся проверка — отдельным процессом, как шаг CI (в общем прогоне pytest папку временного уже взял другой модуль,
+    и проверка «tempfile — в своей rt-test_tmp_hygiene-*» была бы о нём). Плюс: pytest собирает в файле только этот тест."""
+    sobrano = sorted(n for n, f in globals().items() if callable(f) and n.startswith('test'))
+    assert sobrano == ['test_gigiena_kak_v_ci'], f'помощник с приставкой test — pytest примет за тест: {sobrano}'
+    r = subprocess.run([sys.executable, os.path.abspath(__file__)], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                       env={k: v for k, v in os.environ.items() if k != 'TMPDIR'})
+    assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
+    assert 'итог: OK' in r.stdout
 
 
 if __name__ == '__main__':
