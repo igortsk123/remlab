@@ -851,7 +851,8 @@ jobs:
 
   ops:
     # ops: инструменты обвязки (tools/ops, tokeny, линты плана и брифов)
-    runs-on: ubuntu-latest
+    # Z117: раннер выбирается переменной репозитория RUNNER_OPS (нет — ubuntu-latest, как было; значение — JSON: "ubuntu-24.04" или ["self-hosted","метка"]); удалить переменную = откат
+    runs-on: ${{ fromJSON(vars.RUNNER_OPS || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
         with:
