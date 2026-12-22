@@ -1,0 +1,11 @@
+# Z76 этап 1б (директор 22.12, ❓6): сторож «владелец ждёт» и «рабочий ждёт директора» — раз в минуту, тень по умолчанию (workers_v2 в rezhimy.json).
+# Только чтение машин (ssh: реестр сессий Claude Code, запись разговора, журнал владельца); пишет rabochie.sqlite и storozh.jsonl рядом с базой AD2.
+# Владельцу и рабочим ничего не шлёт. Ставит директор: cp в ~/.config/systemd/user/, daemon-reload, enable --now ad2-storozh.timer.
+[Unit]
+Description=AD2 Z76 сторож: владелец ждёт / рабочий ждёт директора (тень)
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=58
+ExecStart=%h/venvs/ci-ops/bin/python -B %h/igor/remlab/tools/direktor/ad2/rabochie.py storozh %h/.local/state/remlab/ad2/ad2.sqlite

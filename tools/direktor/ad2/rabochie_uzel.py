@@ -1,18 +1,35 @@
-"""AD2 · снимок рабочих НА УЗЛЕ (Z76 этап 1). Запускается rabochie.py по ssh: `python3 - < rabochie_uzel.py` — только чтение, печатает JSON.
-Источник — реестр сессий Claude Code ~/.claude/sessions/<pid>.json (окно tmux, status busy/idle и когда, sessionId) и хвост записи разговора
-~/.claude/projects/<папка>/<sessionId>.jsonl: поручения директора (ввод) и строки отчёта рабочего с временем. Экран окна — только хвост
-(диалог разрешения, лимит, «контекст 0%»): Claude Code рисует экран целиком, истории прокрутки у окна нет (22.12: 50 строк).
-Только стандартная библиотека; секреты не читает (.key рядом — мимо)."""
+"""AD2 · снимок рабочих НА УЗЛЕ (Z76 этап 1б). Запускается rabochie.py по ssh: `python3 -`, код — через stdin, перед ним строка POZ = {…}
+(с какого байта читать записи разговора и журнал владельца — позиции хранит rabochie.sqlite). Только чтение; печатает JSON.
+
+Источники: реестр сессий Claude Code ~/.claude/sessions/*.json (окно tmux сессии «рабочие», status busy/idle и когда, sessionId), перечень
+панелей tmux (одним вызовом), хвост экрана (только признаки: диалог разрешения, лимит, «контекст 0%», «esc to interrupt»), запись разговора
+~/.claude/projects/<папка>/<sessionId>.jsonl с прошлой позиции, журнал владельца ~/.local/state/remlab/owner-journal/journal.jsonl.
+НАРУЖУ — ТОЛЬКО ИЗВЛЕЧЁННОЕ (круг 2 Astra А4): номер Z, папка T-…, SHA, число тестов, вид события, время, хеш строки. Сырого текста экрана,
+поручений и отчётов в ответе нет: токен, однажды показанный в окне, не уедет ни в ssh-ответ, ни в базу. Секреты (.key) не читает.
+Не прочиталось — так и пишется (oshibki / ekran=None / zhurnal=None), а не «пусто»."""
 import glob
+import hashlib
 import json
 import os
 import re
 import subprocess
 
-SESSIYA = 'рабочие:'
-HVOST_B = 4_000_000                    # хвост записи разговора, байт (поручение может быть часами раньше)
-VVOD = re.compile(r'\[директор\]|\[рабочий[^\]]*\]|\bZ\d+\b|T-\d{8}-')   # поручение: шапка, номер задачи, папка
-OTCHET = re.compile(r'(?i:\b(?:SHA|коммит)\b)|\b\d+ passed\b|❓|\bПРИНЯЛ\b|T-\d{8}-')
+SESSIYA = 'рабочие'
+HVOST_B = 16_000_000                   # первое чтение записи без позиции — хвост; поручение старше — propusk (видно директору), не молча
+MAKS_B = 32_000_000                    # за один опрос — не больше; остальное — со следующей позиции
+ZHURNAL = '~/.local/state/remlab/owner-journal/journal.jsonl'
+
+SHAPKA = re.compile(r'\[(директор|рабочий[^\]]*|[рr]\d+[^\]]*)\]')   # [директор] — слово директора; [рабочий 2 router] · [р3 common] — бриф (P-071)
+SHAPKA_Z = re.compile(SHAPKA.pattern + r'[^\n.:;]{0,30}?\bZ(\d+)\b')   # номер сразу за шапкой (до «:.;») — этой задачи, не упомянутой дальше
+PAPKA = re.compile(r'(?<![\w-])(T-\d{8}-[\w.-]*[\w])(?=[/\s`\'",):;]|$)')
+SLUZHEBNOE = re.compile(r'^\s*(?:<(?:task-notification|system-reminder|command-|local-command)|This session is being continued|Caveat:)')
+VIDY = (('sha', re.compile(r'(?i:\b(?:SHA|коммит)\b)[^0-9a-f\n]{0,12}([0-9a-f]{9,40})\b|\b([0-9a-f]{9,40})\b(?=[^\n]*(?i:\b(?:SHA|коммит)\b))')),
+        ('passed', re.compile(r'\b(\d+) passed\b')),
+        ('prinyal', re.compile(r'\bПРИНЯЛ\b(?:\s+([\w-]{1,40}))?(?:\s+([0-9a-f]{6,64}))?')),
+        ('vopros', re.compile(r'❓')))
+ZHDU = re.compile(r'❓|жду (?:вашего |твоего )?(?:слова|ответа|решения|«да»|"да"|да\b)|(?:прошу|нужно|нужен) (?:разрешени|твоё слово|ваше слово)', re.I)
+LIMIT = re.compile(r'limit reached|usage limit|out of (?:extra )?usage|лимит (?:исчерпан|кончился)|5-hour limit|weekly limit', re.I)
+DIALOG = re.compile(r'Do you want to|❯\s*1\.\s*Yes|Allow (?:once|always)|\(y/n\)', re.I)
 
 
 def tekst(content):
@@ -23,6 +40,129 @@ def tekst(content):
     return ''
 
 
+def h(x):
+    return hashlib.sha256(x.encode()).hexdigest()[:16]
+
+
+def poruchenie(t):
+    """Ввод → [вид, Z|None, [папки]] или None (не поручение). вид: brif — шапка брифа (новая задача: нет номера — задачи нет),
+    slovo — слово директора (нет номера — та же задача, что была)."""
+    m = SHAPKA.search(t)
+    papki = sorted(set(PAPKA.findall(t)))
+    if not m and not papki:
+        return None
+    mz = SHAPKA_Z.search(t)
+    vid = 'slovo' if m and m[1] == 'директор' else ('brif' if m else 'papka')
+    return [vid, ('Z' + mz[2]) if mz else None, papki]
+
+
+def sobytiya_stroki(x):
+    """Строка отчёта → [[вид, значение]] — КАЖДЫЙ вид отдельно (SHA и «12 passed» в одной строке — два события)."""
+    out = []
+    for vid, rx in VIDY:
+        m = rx.search(x)
+        if m:
+            out.append([vid, ' '.join(g for g in m.groups() if g) if m.groups() else ''])
+    return out
+
+
+def chitat(put, poz):
+    """Строки файла с позиции poz (байт, на границе строки) → (строки [(смещение, текст)], новая позиция, propusk).
+    Без позиции или файл стал короче — хвост HVOST_B, начало пропущено (propusk); недописанная последняя строка — в следующий раз."""
+    size = os.path.getsize(put)
+    propusk = False
+    with open(put, 'rb') as f:
+        if poz is None or poz > size:
+            start = max(0, size - HVOST_B)
+            propusk = start > 0 or (poz is not None and poz > size)
+            if start > 0:                                     # с середины строки — до её конца; строка с начала файла не теряется
+                f.seek(start - 1)
+                start += f.read(MAKS_B).find(b'\n')
+        else:
+            start = poz
+        f.seek(start)
+        data = f.read(MAKS_B)
+    end = data.rfind(b'\n')
+    if end < 0:
+        return [], start, propusk
+    out, off = [], start
+    for b in data[:end + 1].split(b'\n')[:-1]:
+        out.append((off, b.decode('utf-8', 'replace')))
+        off += len(b) + 1
+    return out, start + end + 1, propusk
+
+
+def zapis(cwd, sid, poz):
+    """Запись разговора с позиции → dict: poruch [[ts, вид, Z, папки]], sob [[ts, вид, значение, хеш строки]], vvod_ts — последний ввод
+    человека/директора (не служебный), vopros_ts — последний ответ рабочего с ❓ / «жду слова», poz, propusk. Нет файла — None."""
+    put = os.path.expanduser(f"~/.claude/projects/{re.sub(r'[^A-Za-z0-9]', '-', cwd)}/{sid}.jsonl")
+    if not os.path.isfile(put):
+        return None
+    stroki, nov, propusk = chitat(put, poz)
+    d = dict(poruch=[], sob=[], vvod_ts=None, vopros_ts=None, otvet_ts=None, poz=nov, propusk=propusk)
+    for _, line in stroki:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        m = e.get('message') or {}
+        ts = e.get('timestamp')
+        if e.get('type') == 'user':
+            v = tekst(m.get('content'))
+            if not v.strip() or SLUZHEBNOE.match(v):
+                continue
+            d['vvod_ts'] = max(d['vvod_ts'] or '', ts or '') or None
+            p = poruchenie(v)
+            if p:
+                d['poruch'].append([ts] + p)
+        elif e.get('type') == 'assistant':
+            t = tekst(m.get('content'))
+            if not t.strip():
+                continue
+            d['otvet_ts'] = ts
+            if ZHDU.search(t):
+                d['vopros_ts'] = ts
+            for x in t.split('\n'):
+                for vid, zn in sobytiya_stroki(x):
+                    d['sob'].append([ts, vid, zn, h(f'{ts}\n{x}')])
+    return d
+
+
+def zhurnal(poz):
+    """Журнал владельца этой машины с позиции → dict(sob [[вид msg|zakryt, бот, id, ts, смещение]], poz, propusk); нет файла — {'est': False}."""
+    put = os.path.expanduser(ZHURNAL)
+    if not os.path.isfile(put):
+        return dict(est=False)
+    stroki, nov, propusk = chitat(put, poz)
+    sob = []
+    for off, line in stroki:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get('t') in ('msg', 'zakryt') and 'id' in e:
+            sob.append([e['t'], str(e.get('bot') or ''), str(e['id']), e.get('ts'), off])
+    return dict(est=True, sob=sob, poz=nov, propusk=propusk)
+
+
+def tmux(*a):
+    r = subprocess.run(['tmux', *a], capture_output=True, text=True, timeout=10)
+    if r.returncode != 0:
+        raise RuntimeError(f'tmux {a[0]}: rc={r.returncode}')
+    return r.stdout
+
+
+def priznaki(panel):
+    """Хвост экрана → признаки (без текста); не снялся — None (а не «ждёт ввода»)."""
+    try:
+        t = '\n'.join([x for x in tmux('capture-pane', '-p', '-t', panel).split('\n') if x.strip()][-15:])
+    except Exception:  # noqa: BLE001
+        return None
+    return dict(dialog=bool(DIALOG.search(t)), limit=bool(LIMIT.search(t)), pusto='контекст 0%' in t, esc='esc to interrupt' in t)
+
+
 def zhiv(pid):
     try:
         os.kill(pid, 0)
@@ -31,62 +171,50 @@ def zhiv(pid):
         return False
 
 
-def okno(panel):
+def glavnaya(POZ):
+    out = dict(okna=None, zhurnal=None, oshibki=[])
+    try:                                                       # журнал — только если спросили (машины ботов владельца); -1 — позиции нет
+        if 'zhurnal' in POZ:
+            out['zhurnal'] = zhurnal(None if POZ['zhurnal'] is None or POZ['zhurnal'] < 0 else POZ['zhurnal'])
+    except Exception as e:  # noqa: BLE001
+        out['oshibki'].append(f'журнал: {type(e).__name__}')
     try:
-        r = subprocess.run(['tmux', 'display-message', '-p', '-t', panel, '#{window_name}'], capture_output=True, text=True, timeout=10)
-        return r.stdout.strip() if r.returncode == 0 else None
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def ekran(panel):
-    try:
-        r = subprocess.run(['tmux', 'capture-pane', '-p', '-t', panel], capture_output=True, text=True, timeout=10)
-        return [x.rstrip() for x in r.stdout.split('\n') if x.strip()][-15:]
-    except Exception:  # noqa: BLE001
-        return []
-
-
-def zapis(cwd, sid):
-    put = os.path.expanduser(f"~/.claude/projects/{re.sub(r'[^A-Za-z0-9]', '-', cwd)}/{sid}.jsonl")
-    if not os.path.isfile(put):
-        return [], []
-    with open(put, 'rb') as f:
-        f.seek(max(0, os.path.getsize(put) - HVOST_B))
-        hvost = f.read().decode('utf-8', 'replace').split('\n')[1:]
-    vvod, otchety = [], []
-    for line in hvost:
+        paneli = {}
+        for x in tmux('list-panes', '-a', '-F', '#{pane_id}\t#{session_name}\t#{window_name}').split('\n'):
+            if x.count('\t') == 2:
+                p, s, w = x.split('\t')
+                paneli[p] = (s, w)
+    except Exception as e:  # noqa: BLE001 — tmux не ответил: окна НЕ ВИДНЫ (не «пропали»)
+        out['oshibki'].append(f'tmux: {type(e).__name__}')
+        return out
+    d = os.path.expanduser('~/.claude/sessions')
+    if not os.path.isdir(d):
+        out['oshibki'].append('нет реестра сессий')
+        return out
+    okna = []
+    for f in sorted(glob.glob(os.path.join(d, '*.json'))):
         try:
-            e = json.loads(line)
-        except ValueError:
+            s = json.load(open(f, encoding='utf-8'))
+        except (OSError, ValueError):
+            out['oshibki'].append(f'реестр: {os.path.basename(f)} не прочитан')
             continue
-        m = e.get('message') or {}
-        ts = e.get('timestamp')
-        if e.get('type') == 'user':
-            v = tekst(m.get('content'))
-            if VVOD.search(v) and not v.startswith('This session is being continued'):   # сводка сжатия — не поручение
-                vvod.append([ts, v[:600]])
-        elif e.get('type') == 'assistant':
-            for x in tekst(m.get('content')).split('\n'):
-                if OTCHET.search(x):
-                    otchety.append([ts, x.strip()[:300]])
-    return vvod[-10:], otchety[-60:]
+        tm = str(s.get('tmux') or '')
+        p = tm.split('.')[-1]
+        if not tm.startswith(SESSIYA + ':') or p not in paneli or paneli[p][0] != SESSIYA or not zhiv(int(s.get('pid') or 0)):
+            continue
+        imya = paneli[p][1]
+        if 'sovetnik' in imya or 'совет' in imya:
+            continue
+        sid = str(s.get('sessionId') or '')
+        try:
+            z = zapis(s.get('cwd') or '', sid, POZ.get(sid))
+        except Exception as e:  # noqa: BLE001
+            z = None
+            out['oshibki'].append(f'запись {imya}: {type(e).__name__}')
+        okna.append(dict(panel=p, okno=imya, sessiya=sid, status=s.get('status'), status_ms=s.get('statusUpdatedAt'), ekran=priznaki(p), zapis=z))
+    out['okna'] = okna
+    return out
 
 
-out = []
-for f in glob.glob(os.path.expanduser('~/.claude/sessions/*.json')):
-    try:
-        s = json.load(open(f, encoding='utf-8'))
-    except (OSError, ValueError):
-        continue
-    panel = str(s.get('tmux') or '')
-    if not panel.startswith(SESSIYA) or not zhiv(int(s.get('pid') or 0)):
-        continue
-    p = panel.split('.')[-1]
-    imya = okno(p)
-    if not imya or 'sovetnik' in imya or 'совет' in imya:
-        continue
-    vvod, otchety = zapis(s.get('cwd') or '', s.get('sessionId') or '')
-    out.append(dict(okno=imya, status=s.get('status'), status_ms=s.get('statusUpdatedAt'), sessiya=s.get('sessionId'),
-                    ekran=ekran(p), vvod=vvod, otchety=otchety))
-print(json.dumps(out, ensure_ascii=False))
+if __name__ == '__main__':
+    print(json.dumps(glavnaya(globals().get('POZ') or {}), ensure_ascii=False))

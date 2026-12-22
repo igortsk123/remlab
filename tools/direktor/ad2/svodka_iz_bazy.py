@@ -396,6 +396,15 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, dop=(), soobs
     return out + stroki + q
 
 
+def shablon_okna(c, now):
+    """Окна рабочих кодом для сводки (Z76): None — режим не vkl или данных нет; сводка не падает из-за них."""
+    try:
+        import svodka_shablon as shb
+        return shb.okna_rabochih(c, now)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, shablon=False):
     """Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из последней ДОШЕДШЕЙ сводки; застрявшие — ход > SVEZHO_CH.
     voprosy — строки ❓ директора: по формату — в текст (≤ MAKS_VOPROSOV), прочие — в /plan. proch — словарь-приёмник (None — не нужен) для того, что
@@ -436,6 +445,21 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
             z['svezho'] = ch <= SVEZHO_CH                          # ход свежий — иначе в образце «нет свежих данных»
             if ch > SVEZHO_CH:
                 stoit[z['id']] = ch
+    okna = shablon_okna(c, now)                                    # Z76 (круг 2 Astra А6): при workers_v2=vkl ход — и по событиям рабочих, окно в ходе — не стоит
+    if okna:
+        import rabochie
+        for z in zz:
+            if z['pr'] >= 100:
+                continue
+            h = posl_nabl(c, z['id'], 'hod_last')
+            hod_txt = h[1] if h and h[2] == 'measured' else None
+            zanyata, sob = z['id'] in okna['zanyaty'], okna['hod'].get(z['id'])
+            ch = rabochie.stoit(hod_txt, sob, zanyata, now)
+            stoit.pop(z['id'], None)
+            if ch is not None:
+                stoit[z['id']] = ch
+            if hod_txt or sob or zanyata:
+                z['svezho'] = ch is None
     try:                                                           # AD2: сводка не падает из-за строк пп. 1–5
         import vosstanovlenie
         napr = vosstanovlenie.stroki_svodki(c, cikly[0][1]) if cikly else []

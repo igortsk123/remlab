@@ -1,7 +1,7 @@
-"""Z76 этап 1 (22.12, план принят директором): рабочие кодом — tools/direktor/ad2/rabochie.py и rabochie_uzel.py.
-Окно → состояние (в ходе / ждёт разрешения / лимит / очищено / ждёт ввода / пропало / машина не ответила), задача окна по поручению
-(номер сразу за шапкой или папка T-… реестра; не угадываем), события отчёта один раз, «владелец ждёт» 5/10/20 мин в тени (Т10.1, ❓4).
-Пишет только свой файл рядом с базой; основная база AD2 не меняется; сводку меняет только режим vkl."""
+"""Z76 этапы 1–1б (22.12): рабочие и сторожа кодом — tools/direktor/ad2/rabochie.py и rabochie_uzel.py.
+Окно (ключ — панель tmux) → состояние; задача события — по поручению, действовавшему в момент записи; чтение записи и журнала с позиции;
+с узла — без сырого текста; «владелец ждёт» 5/10/20 мин по журналу владельца; «рабочий ждёт директора» 5/15 мин (TG 4533); тень отдельно
+от боевого; свой файл рядом с базой; основная база не меняется; сводку меняет только vkl и не падает от испорченного файла."""
 import json
 import os
 import subprocess
@@ -14,13 +14,10 @@ sys.path.insert(0, os.path.dirname(__file__))
 from test_ad2_dostavka import aktivnaya, at  # noqa: E402  (AD2_BEZ_SETI, путь к ad2)
 import d_repeticiya as rep  # noqa: E402
 import rabochie as R  # noqa: E402
-import store as s  # noqa: E402
+import rabochie_uzel as U  # noqa: E402
 
-UZEL = os.path.join(os.path.dirname(R.__file__), 'rabochie_uzel.py')
-
-
-def okno(imya='рабочий 2', status='busy', ekran=(), vvod=(), otchety=(), sessiya='s1'):
-    return dict(okno=imya, status=status, sessiya=sessiya, ekran=list(ekran), vvod=[list(x) for x in vvod], otchety=[list(x) for x in otchety])
+AD2 = os.path.dirname(R.__file__)
+MARKER = 'SEKRET-tok-9f3a'
 
 
 @pytest.fixture
@@ -30,164 +27,308 @@ def rezh(monkeypatch, tmp_path):
         f.write_text(json.dumps({'workers_v2': r}), encoding='utf-8')
         monkeypatch.setenv('AD2_REZHIMY', str(f))
     monkeypatch.delenv('AD2_RABOCHIE', raising=False)
+    ust('ten')
     return ust
 
 
-# ── состояние окна ──
+def ek(**k):
+    return dict(dict(dialog=False, limit=False, pusto=False, esc=False), **k)
+
+
+def zap(poruch=(), sob=(), vvod_ts=None, vopros_ts=None, poz=100, propusk=False):
+    return dict(poruch=[list(x) for x in poruch], sob=[list(x) for x in sob], vvod_ts=vvod_ts, vopros_ts=vopros_ts, otvet_ts=None, poz=poz, propusk=propusk)
+
+
+def okno(panel='%1', imya='рабочий 2', status='busy', ekran=None, zapis=None, sessiya='s1', status_ms=None):
+    return dict(panel=panel, okno=imya, sessiya=sessiya, status=status, status_ms=status_ms, ekran=ek() if ekran is None else ekran, zapis=zapis)
+
+
+def otvet(okna, zhurnal=None, oshibki=()):
+    return dict(okna=okna, zhurnal=zhurnal, oshibki=list(oshibki))
+
+
+# ── узел: разбор без сырого текста ──
 
 @pytest.mark.parametrize('status, ekran, ozhid', [
-    ('busy', ['✻ Working… (esc to interrupt)'], 'zanyat'),
-    ('idle', ['> ', 'контекст 37%'], 'zhdyot'),
-    ('idle', ['> ', 'контекст 0%'], 'pusto'),
-    ('busy', ['Do you want to proceed?', '❯ 1. Yes', '  2. No'], 'dialog'),                # диалог разрешения главнее «busy»
-    ('idle', ["You've hit your usage limit · resets 9pm"], 'limit'),
-    (None, ['esc to interrupt'], 'zanyat'),
+    ('busy', ek(esc=True), 'zanyat'), ('idle', ek(), 'zhdyot'), ('idle', ek(pusto=True), 'pusto'),
+    ('busy', ek(dialog=True), 'dialog'),                                          # диалог разрешения главнее «busy»
+    ('idle', ek(limit=True), 'limit'),
+    ('busy', None, 'zanyat'), ('idle', None, 'ne_vidno'),                         # экран не снят — не «ждёт ввода»
+    ('weird', ek(), 'ne_vidno'),
 ])
 def test_sostoyanie(status, ekran, ozhid):
-    assert R.sostoyanie(okno(status=status, ekran=ekran)) == ozhid
+    assert R.sostoyanie(dict(status=status, ekran=ekran)) == ozhid
 
 
-# ── задача окна ──
-
-def test_zadacha_nomer_srazu_za_shapkoj_ne_upomyanutyj_dalshe():
-    w = okno(vvod=[('2026-12-22T12:00:00Z', '[директор] рабочий 2, Z76 — начинай круг 1'),
-                   ('2026-12-22T13:55:00Z', '[директор] рабочий 2: этап 0 принят. В составе добавил bez_vesa: d1 [Z112], d4 [Z99]')])
-    assert R.zadacha(w) == 'Z76'                                                        # последнее поручение без своего номера — берём прежнее, не Z112
-    w['vvod'].append(['2026-12-22T14:45:00Z', '\n\n<pasted_content id="x">\n[р3 common] Z92 · витрина сотни · прогон'])
-    assert R.zadacha(w) == 'Z92'                                                        # вставка с тегом и «р3» кириллицей
-
-
-def test_zadacha_po_papke_reestra_i_bez_ugadyvaniya():
-    papki = R.papki_reestra([dict(id='Z113', gde='~/remlab-logs/T-20261222-azure-storozh/brief.md'),
-                             dict(id='Z5', gde='T-20261201-obshchaya'), dict(id='Z6', gde='~/remlab-logs/T-20261201-obshchaya/')])
-    assert papki == {'T-20261222-azure-storozh': 'Z113'}                                # папка двух задач — не берём
-    w = okno(vvod=[('t1', '[директор] r4: бриф r "cat ~/remlab-logs/T-20261222-azure-storozh/brief.md"')])
-    assert R.zadacha(w, papki) == 'Z113'
-    assert R.zadacha(okno(otchety=[('t2', 'пишу ход в ~/remlab-logs/T-20261222-azure-storozh/hod.txt')]), papki) == 'Z113'
-    assert R.zadacha(okno(vvod=[('t1', '[рабочий 4 common] 3D-тур · телефон: инверсия')]), papki) is None   # номера нет — None
+def test_poruchenie_i_sobytiya_stroki():
+    assert U.poruchenie('[директор] рабочий 2, Z76 — этап 0 принят. d1 [Z112]') == ['slovo', 'Z76', []]
+    assert U.poruchenie('[директор] рабочий 2: этап 0 принят. В составе bez_vesa: d1 [Z112]') == ['slovo', None, []]   # Z112 дальше в тексте — не задача
+    assert U.poruchenie('\n\n<pasted_content id="x">\n[р3 common] Z92 · витрина') == ['brif', 'Z92', []]
+    assert U.poruchenie('[рабочий 4 common] 3D-тур · телефон') == ['brif', None, []]
+    assert U.poruchenie('бриф: ~/remlab-logs/T-20261222-azure-storozh/brief.md') == ['papka', None, ['T-20261222-azure-storozh']]
+    assert U.poruchenie('спасибо') is None
+    assert U.sobytiya_stroki('Коммит ab37c08f7, AD2 1006 passed') == [['sha', 'ab37c08f7'], ['passed', '1006']]   # оба вида из одной строки
+    assert U.sobytiya_stroki('ПРИНЯЛ p-17 1a2b3c4d') == [['prinyal', 'p-17 1a2b3c4d']]
+    assert U.sobytiya_stroki('просто abcdef1234 строка') == []
 
 
-# ── события и запись снимка ──
-
-def test_sobytiya_odin_raz_propalo_i_uzel(tmp_path):
-    c = R.otkryt(str(tmp_path / 'r.sqlite'))
-    rep_ = [('2026-12-22T14:10:00Z', 'Коммит 76c6b7f25 — этап 0б'), ('2026-12-22T14:11:00Z', 'AD2 989 passed'),
-            ('2026-12-22T14:12:00Z', '❓ 4. Пороги 5/10/20 — так?'), ('2026-12-22T14:12:30Z', 'просто строка')]
-    a = dict(router=[okno('рабочий 2', vvod=[('t', '[директор] рабочий 2, Z76 — этап 0')], otchety=rep_), okno('рабочий r3', status='idle')],
-             common=None)
-    n, ved = R.zapisat(c, '2026-12-22T14:15:00+00:00', a)
-    assert n == 3 and sorted(r[0] for r in c.execute('SELECT vid FROM sobytiya')) == ['passed', 'sha', 'vopros']
-    assert c.execute("SELECT uvideno FROM sobytiya WHERE vid='sha'").fetchone()[0] == '2026-12-22T14:10:00Z'   # время — когда рабочий сказал
-    assert dict(((v['mashina'], v['okno']), v['sostoyanie']) for v in ved) == {('router', 'рабочий 2'): 'zanyat', ('router', 'рабочий r3'): 'zhdyot',
-                                                                             ('common', '*'): 'uzel'}       # машина молчит — не «рабочих нет»
-    b = dict(router=[okno('рабочий 2', vvod=[('t', '[директор] рабочий 2, Z76 — этап 0')], otchety=rep_)], common=None)
-    n2, ved2 = R.zapisat(c, '2026-12-22T14:30:00+00:00', b)
-    assert n2 == 0                                                                       # те же строки — не новые события
-    assert ('рабочий r3', 'propalo') in [(v['okno'], v['sostoyanie']) for v in ved2]
-    assert R.naznacheniya(c) == {'Z76': {'router': 1}} and R.hod_zadach(c) == {'Z76': '2026-12-22T14:12:00Z'}
+def test_chitat_s_pozicii(tmp_path):
+    f = tmp_path / 'z.jsonl'
+    f.write_bytes(b'{"a":1}\n{"b":2}\n{"c":')                                   # последняя строка недописана
+    s, poz, pr = U.chitat(str(f), None)
+    assert [x for _, x in s] == ['{"a":1}', '{"b":2}'] and poz == 16 and not pr   # с начала файла первая строка не теряется
+    with open(f, 'ab') as fh:
+        fh.write(b'3}\n')
+    s, poz2, _ = U.chitat(str(f), poz)
+    assert [x for _, x in s] == ['{"c":3}'] and s[0][0] == 16 and poz2 == 24
+    assert U.chitat(str(f), 999)[2]                                               # файл стал короче — пропуск отмечен
 
 
-def test_stoit_svoj_porog_i_okno_v_hode():
-    now = at('12:00')
-    assert R.stoit((now - timedelta(hours=3)).isoformat(), None, False, now) == 3.0
-    assert R.stoit((now - timedelta(hours=3)).isoformat(), (now - timedelta(minutes=30)).isoformat(), False, now) is None   # событие новее hod.txt
-    assert R.stoit((now - timedelta(hours=5)).isoformat(), None, True, now) is None       # окно задачи в ходе — не стоит
-    assert R.stoit(None, None, False, now) is None
+def test_chitat_hvost_otmechaet_propusk(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, 'HVOST_B', 10)
+    f = tmp_path / 'z.jsonl'
+    f.write_bytes(b'0123456789\nabc\ndef\n')
+    s, _, pr = U.chitat(str(f), None)
+    assert pr and [x for _, x in s] == ['abc', 'def']
 
 
-# ── опрос узлов ──
+def uzel_dom(tmp_path, tmux_skript):
+    dom, bin_ = tmp_path / 'dom', tmp_path / 'bin'
+    (dom / '.claude' / 'sessions').mkdir(parents=True)
+    bin_.mkdir()
+    (bin_ / 'tmux').write_text(tmux_skript, encoding='utf-8')
+    os.chmod(bin_ / 'tmux', 0o755)
+    return dom, dict(os.environ, HOME=str(dom), PATH=f'{bin_}:{os.environ["PATH"]}')
 
-def test_snimok_shlyot_skript_uzla_i_mashina_ne_otvetila(monkeypatch):
+
+def zapusk_uzla(env, poz):
+    kod = f'import json as _j\nPOZ = _j.loads({json.dumps(poz)!r})\n' + open(os.path.join(AD2, 'rabochie_uzel.py'), encoding='utf-8').read()
+    return subprocess.run([sys.executable, '-'], input=kod, capture_output=True, text=True, timeout=60, env=env)
+
+
+TMUX = ('#!/bin/sh\ncase "$1" in list-panes) printf "%%3\\tрабочие\\tr3\\n%%4\\tрабочие\\tsovetnik-remlab\\n%%1\\tcommon\\tr9\\n";; '
+        f'capture-pane) echo "✻ (esc to interrupt) {MARKER}";; esac\n')
+
+
+def test_skript_uzla_bez_syrogo_teksta(tmp_path):
+    """Сессия своего окна «рабочие» — да, советник и чужая tmux-сессия — мимо; поручение и отчёт — только номера; маркер секрета наружу не выходит."""
+    dom, env = uzel_dom(tmp_path, TMUX)
+    proj = dom / '.claude' / 'projects' / '-home-x-remlab'
+    proj.mkdir(parents=True)
+    for panel, sid in (('рабочие:@3.%3', 'aaa'), ('рабочие:@4.%4', 'bbb'), ('common:@1.%1', 'ccc')):
+        (dom / '.claude' / 'sessions' / f'{sid}.json').write_text(json.dumps(dict(pid=os.getpid(), tmux=panel, sessionId=sid, cwd='/home/x/remlab',
+                                                                                     status='busy', statusUpdatedAt=1)), encoding='utf-8')
+    zz = [dict(type='user', timestamp='2026-12-22T14:00:00Z', message=dict(content=f'[директор] r3, Z71 — чини, токен {MARKER}')),
+          dict(type='user', timestamp='2026-12-22T14:01:00Z', message=dict(content=[dict(type='tool_result', content='SHA aaaaaaaaa')])),
+          dict(type='user', timestamp='2026-12-22T14:02:00Z', message=dict(content='<task-notification>фон</task-notification>')),
+          dict(type='assistant', timestamp='2026-12-22T14:05:00Z', message=dict(content=[dict(type='text', text=f'Готово {MARKER}.\nКоммит 1234567890ab, 12 passed\n❓ 1. Так?')]))]
+    (proj / 'aaa.jsonl').write_text('\n'.join(json.dumps(x, ensure_ascii=False) for x in zz) + '\n', encoding='utf-8')
+    jd = dom / '.local' / 'state' / 'remlab' / 'owner-journal'
+    jd.mkdir(parents=True)
+    (jd / 'journal.jsonl').write_text(json.dumps(dict(t='msg', bot='tg-remlab', id=7, chat=1, ts='2026-12-22T14:00:00+00:00', tekst=MARKER), ensure_ascii=False) + '\n', encoding='utf-8')
+    r = zapusk_uzla(env, {'zhurnal': -1})
+    assert r.returncode == 0, r.stderr
+    assert MARKER not in r.stdout                                                  # ни экрана, ни поручения, ни отчёта, ни текста владельца
+    d = json.loads(r.stdout)
+    assert [w['okno'] for w in d['okna']] == ['r3'] and d['okna'][0]['panel'] == '%3' and d['okna'][0]['ekran']['esc']
+    z = d['okna'][0]['zapis']
+    assert z['poruch'] == [['2026-12-22T14:00:00Z', 'slovo', 'Z71', []]] and z['vvod_ts'] == '2026-12-22T14:00:00Z'   # уведомление фона — не ввод
+    assert [x[1:3] for x in z['sob']] == [['sha', '1234567890ab'], ['passed', '12'], ['vopros', '']] and z['vopros_ts'] == '2026-12-22T14:05:00Z'
+    assert d['zhurnal']['sob'] == [['msg', 'tg-remlab', '7', '2026-12-22T14:00:00+00:00', 0]]
+    d2 = json.loads(zapusk_uzla(env, {'aaa': z['poz']}).stdout)                     # со своей позиции — повторов нет; журнал не спрошен — не читается
+    assert d2['okna'][0]['zapis']['sob'] == [] and d2['zhurnal'] is None
+
+
+def test_uzel_tmux_ne_otvetil_ne_vidno(tmp_path):
+    _, env = uzel_dom(tmp_path, '#!/bin/sh\nexit 1\n')
+    d = json.loads(zapusk_uzla(env, {}).stdout)
+    assert d['okna'] is None and d['oshibki'] == ['tmux: RuntimeError']           # не пустой список — иначе окна «пропали» бы
+
+
+def test_snimok_shlyot_pozicii_i_mashina_ne_otvetila(monkeypatch):
     monkeypatch.delenv('AD2_BEZ_SETI', raising=False)
     vyzovy = []
 
     def run(argv, input=None, **kw):
         vyzovy.append((argv, input))
-        if 'algor' in argv[-3]:
+        if 'algor@h' in argv:
             raise subprocess.TimeoutExpired(argv, 60)
-        return subprocess.CompletedProcess(argv, 0, json.dumps([dict(okno='r3', status='idle', ekran=[], vvod=[], otchety=[])]), '')
-    r = R.snimok(run=run, mashiny=(('algor', ['ssh', 'x', 'algor@h']), ('router', ['ssh', 'x', 'common@h'])))
-    assert r['algor'] is None and r['router'][0]['okno'] == 'рабочий r3'
-    assert all(a[-2:] == ['python3', '-'] and i == open(UZEL, encoding='utf-8').read() for a, i in vyzovy)   # скрипт — через stdin, не файлом на узле
+        return subprocess.CompletedProcess(argv, 0, json.dumps(otvet([])), '')
+    r = R.snimok({'router': {'s1': 5}}, run=run, mashiny=(('algor', ['ssh', 'algor@h']), ('router', ['ssh', 'common@h'])))
+    assert r == {'algor': None, 'router': otvet([])}
+    i = next(i for a, i in vyzovy if 'common@h' in a)
+    assert all(a[-2:] == ['python3', '-'] for a, _ in vyzovy) and '{"s1": 5}' in i and i.endswith(open(R.UZEL, encoding='utf-8').read())
 
 
-def test_skript_uzla_chitaet_sessii_i_zapis(tmp_path):
-    """Скрипт узла на подставном доме: сессия своего окна «рабочие», советник — мимо, чужая tmux-сессия — мимо; поручение и отчёт из записи разговора."""
-    dom, bin_ = tmp_path / 'dom', tmp_path / 'bin'
-    (dom / '.claude' / 'sessions').mkdir(parents=True)
-    bin_.mkdir()
-    proj = dom / '.claude' / 'projects' / '-home-x-remlab'
-    proj.mkdir(parents=True)
-    for pid, panel, sid in ((os.getpid(), 'рабочие:@3.%3', 'aaa'), (os.getpid(), 'рабочие:@4.%4', 'bbb'), (os.getpid(), 'common:@1.%1', 'ccc')):
-        (dom / '.claude' / 'sessions' / f'{sid}.json').write_text(json.dumps(dict(pid=pid, tmux=panel, sessionId=sid, cwd='/home/x/remlab', status='busy',
-                                                                                     statusUpdatedAt=1)), encoding='utf-8')
-    zap = [dict(type='user', timestamp='2026-12-22T14:00:00Z', message=dict(content='[директор] r3, Z71 — чини')),
-           dict(type='user', timestamp='2026-12-22T14:01:00Z', message=dict(content=[dict(type='tool_result', content='SHA aaaaaaaaa')])),
-           dict(type='assistant', timestamp='2026-12-22T14:05:00Z', message=dict(content=[dict(type='text', text='Готово.\nКоммит 1234567890ab\n12 passed')]))]
-    (proj / 'aaa.jsonl').write_text('\n'.join(json.dumps(x, ensure_ascii=False) for x in [{}] + zap) + '\n', encoding='utf-8')
-    (bin_ / 'tmux').write_text('#!/bin/sh\ncase "$1" in display-message) [ "$4" = "%4" ] && echo sovetnik-remlab || echo r3;; '
-                               'capture-pane) echo "✻ (esc to interrupt)";; esac\n', encoding='utf-8')
-    os.chmod(bin_ / 'tmux', 0o755)
-    r = subprocess.run([sys.executable, '-'], input=open(UZEL, encoding='utf-8').read(), capture_output=True, text=True, timeout=60,
-                       env=dict(os.environ, HOME=str(dom), PATH=f'{bin_}:{os.environ["PATH"]}'))
-    assert r.returncode == 0, r.stderr
-    d = json.loads(r.stdout)
-    assert [w['okno'] for w in d] == ['r3'] and d[0]['vvod'] == [['2026-12-22T14:00:00Z', '[директор] r3, Z71 — чини']], d
-    assert d[0]['otchety'] == [['2026-12-22T14:05:00Z', 'Коммит 1234567890ab'], ['2026-12-22T14:05:00Z', '12 passed']]
+# ── запись: задача события по времени, окно по панели ──
+
+def test_dva_porucheniya_odnomu_oknu_sobytiya_po_vremeni(tmp_path):
+    c = R.otkryt(str(tmp_path / 'r.sqlite'))
+    z1 = zap(poruch=[('2026-12-22T10:00:00Z', 'brif', 'Z1', []), ('2026-12-22T11:00:00Z', 'brif', 'Z2', [])],
+             sob=[('2026-12-22T10:30:00Z', 'sha', 'abcdef1234', 'h1'), ('2026-12-22T10:30:00Z', 'passed', '12', 'h1'),
+                  ('2026-12-22T11:30:00Z', 'vopros', '', 'h2')])
+    n, _ = R.zapisat(c, '2026-12-22T12:00:00+00:00', {'router': otvet([okno(zapis=z1)])})
+    assert n == 3
+    assert sorted(c.execute('SELECT vid, zadacha, znach FROM sobytiya')) == [('passed', 'Z1', '12'), ('sha', 'Z1', 'abcdef1234'), ('vopros', 'Z2', '')]
+    assert R.vedomost(c)[0]['zadacha'] == 'Z2'
+    n2, _ = R.zapisat(c, '2026-12-22T12:01:00+00:00', {'router': otvet([okno(zapis=z1)])})
+    assert n2 == 0                                                                  # те же строки — не новые события
 
 
-# ── Т10.1 «владелец ждёт» ──
+def test_lenta_brif_bez_nomera_i_slovo_prodolzhaet():
+    papki = {'T-20261222-x': 'Z113'}
+    l_ = R.lenta([('t1', 'brif', 'Z76', []), ('t2', 'slovo', None, []), ('t3', 'brif', None, []), ('t4', 'papka', None, ['T-20261222-x'])], papki)
+    assert l_ == [('t1', 'Z76', 'nomer'), ('t2', 'Z76', 'prezhnee'), ('t3', None, 'net_nomera'), ('t4', 'Z113', 'papka')]
+    assert R.zadacha_v(l_, 't2x') == ('Z76', 'prezhnee') and R.zadacha_v(l_, 't0') == (None, 'net_porucheniya')
+    assert R.papki_reestra([dict(id='Z113', gde='~/remlab-logs/T-20261222-x/b.md'), dict(id='Z5', gde='T-1-a'), dict(id='Z6', gde='T-1-a')]) == {'T-20261222-x': 'Z113'}
 
-def slovo(akt, mid, received):
-    with s.tx(akt) as c:
-        return s.receive(c, 'D05', f'dl{mid}', 'tg-remlab', '1', str(mid), 1, 'text', f'zhurnal/{mid}', received)
+
+def test_paneli_ne_zatirayut_propalo_uzel_i_bez_teksta(tmp_path):
+    c = R.otkryt(str(tmp_path / 'r.sqlite'))
+    a = {'router': otvet([okno('%1', 'r3', zapis=zap(poruch=[('t', 'brif', 'Z1', [])])), okno('%2', 'r3', status='idle', sessiya='s2')]),
+         'common': None, 'algor': otvet(None, oshibki=['tmux: RuntimeError'])}
+    R.zapisat(c, '2026-12-22T12:00:00+00:00', a)
+    v = {(x['mashina'], x['panel']): x['sostoyanie'] for x in R.vedomost(c)}
+    assert v == {('router', '%1'): 'zanyat', ('router', '%2'): 'zhdyot', ('common', '*'): 'uzel', ('algor', '*'): 'uzel'}
+    R.zapisat(c, '2026-12-22T12:15:00+00:00', {'router': otvet([okno('%1', 'r3', zapis=zap())])})
+    assert ('%2', 'propalo') in [(x['panel'], x['sostoyanie']) for x in R.vedomost(c) if x['mashina'] == 'router']
+    R.zapisat(c, '2026-12-22T12:30:00+00:00', {'router': otvet(None, oshibki=['tmux: RuntimeError'])})
+    assert [x['sostoyanie'] for x in R.vedomost(c) if x['mashina'] == 'router'] == ['uzel']   # tmux не ответил — не «все пропали»
+    assert MARKER not in '\n'.join(c.iterdump())
 
 
-def test_vladelec_zhdyot_porogi_v_teni(tmp_path, rezh):
-    rezh('ten')
-    akt, dom = aktivnaya(tmp_path, pokazano='')
+def test_propusk_i_net_nomera_stroki(tmp_path, rezh):
+    akt, _ = aktivnaya(tmp_path, pokazano='')
+    r = R.obhod(str(akt), at('12:00'), otvety={'router': otvet([okno('%1', 'r1', zapis=zap(propusk=True)), okno('%2', 'r2', sessiya='s2', zapis=zap(poruch=[('t', 'brif', None, [])])),
+                                                               okno('%3', 'r3', sessiya='s3', zapis=None)])})
+    s = '\n'.join(r['stroki'])
+    assert 'r1 — поручение раньше прочитанной записи' in s and 'r2 — в поручении нет номера Z' in s and 'r3 — нет записи разговора' in s
+
+
+# ── Т10.1 «владелец ждёт»: журнал владельца с машин ──
+
+def zh(*sob):
+    return dict(est=True, sob=[list(x) for x in sob], poz=999, propusk=False)
+
+
+def test_vladelec_zhdyot_po_zhurnalu_ten_i_boevoj(tmp_path, rezh):
+    akt, _ = aktivnaya(tmp_path, pokazano='')
     now = at('12:00')
-    slovo(akt, 501, (now - timedelta(minutes=6)).isoformat())
-    slovo(akt, 502, (now - timedelta(minutes=25)).isoformat())
-    slovo(akt, 503, (now - timedelta(hours=13)).isoformat())                              # старше 12 ч — не «ждёт сейчас»
+    iso = lambda mn: (now - timedelta(minutes=mn)).isoformat()  # noqa: E731
+    zhur = zh(('msg', 'tg-remlab', '501', iso(6), 10), ('msg', 'tg-remlab', '502', iso(25), 20), ('msg', 'tg-remlab', '503', iso(30), 30),
+              ('zakryt', 'tg-remlab', '503', iso(29), 40), ('msg', 'tg-remlab', '504', iso(13 * 60), 50))      # 503 закрыто, 504 старше 12 ч
     do = rep.dump(akt)
-    r = R.obhod(str(akt), now, okna={})
-    assert r['zhdut'] == 2 and r['starejshee_min'] == 25 and r['ten_sutki'] == {5: 2, 10: 1, 20: 1}, r
+    r = R.obhod(str(akt), now, otvety={'common': otvet([], zhurnal=zhur), 'router': otvet([], zhurnal=zh(('msg', 'tg-remlab', '9', iso(30), 1)))})
+    assert r['vladelec_zhdut'] == 2 and r['vladelec_starejshee_min'] == 25 and r['ten_sutki'] == {'vladelec': {5: 2, 10: 1, 20: 1}}, r   # router — не журнал владельца
     assert sum('владелец ждёт ответа' in x and '[тень: не отправлено]' in x for x in r['stroki']) == 4
-    assert R.obhod(str(akt), now + timedelta(minutes=1), okna={})['stroki'] == []        # повтор — без новых тревог
-    assert rep.dump(akt) == do                                                           # основная база не тронута
-    assert os.path.isfile(tmp_path / 'rabochie.sqlite')                                  # свой файл — рядом с базой
+    assert R.obhod(str(akt), now + timedelta(minutes=1), otvety={})['stroki'] == []   # повтор — без новых тревог
+    rezh('vkl')
+    r2 = R.obhod(str(akt), now + timedelta(minutes=2), otvety={})
+    assert len([x for x in r2['stroki'] if 'владелец ждёт' in x and 'тень' not in x]) == 4   # тень не израсходовала боевые тревоги
+    R.obhod(str(akt), now + timedelta(minutes=3), otvety={'common': otvet([], zhurnal=zh(('zakryt', 'tg-remlab', '501', iso(0), 60), ('zakryt', 'tg-remlab', '502', iso(0), 61)))})
+    c = R.otkryt(str(tmp_path / 'rabochie.sqlite'))
+    assert R.vladelec_zhdyot(c, now + timedelta(minutes=3)) == []
+    R.zapisat(c, now.isoformat(), {'common': otvet([], zhurnal=zh(('msg', 'tg-remlab', '501', iso(-4), 70)))})   # правка после закрытия — снова ждёт
+    c.commit()
+    assert [x[0] for x in R.vladelec_zhdyot(c, now + timedelta(minutes=10))] == ['common/tg-remlab/501@70']
+    assert rep.dump(akt) == do and os.path.isfile(tmp_path / 'rabochie.sqlite')   # основная база не тронута, свой файл — рядом
 
 
-def test_zhurnal_ne_prochitan_ne_vsyo_otvecheno(tmp_path, rezh):
-    rezh('ten')
-    r = R.obhod(str(tmp_path / 'net.sqlite'), at('12:00'), okna={}, rabochie=str(tmp_path / 'r.sqlite'))
-    assert r['stroki'] == ['журнал владельца не прочитан — «владелец ждёт» не видно'] and r['zhdut'] == 0
+def test_zhurnal_ne_prochitan_ne_molchit(tmp_path, rezh):
+    r = R.obhod(str(tmp_path / 'net.sqlite'), at('12:00'), otvety={'common': otvet([], zhurnal=None), 'algor': None})
+    assert 'common: журнал владельца не прочитан — «владелец ждёт» по нему не видно' in r['stroki']
+    assert 'algor: машина не ответила' in r['stroki']
 
 
-def test_rezhim_off_nichego_ne_pishet(tmp_path, rezh):
-    rezh('off')
+# ── «рабочий ждёт директора» (TG 4533) ──
+
+def test_rabochij_zhdyot_direktora(tmp_path, rezh):
+    now = at('12:00')
+    iso = lambda mn: (now - timedelta(minutes=mn)).isoformat()  # noqa: E731
+    f = str(tmp_path / 'r.sqlite')
+    w = okno('%5', 'рабочий 2', status='idle', zapis=zap(poruch=[(iso(60), 'brif', 'Z76', [])], vvod_ts=iso(60), vopros_ts=iso(16)))
+    d = okno('%6', 'r4', status='busy', sessiya='s6', ekran=ek(dialog=True), status_ms=int((now - timedelta(minutes=6)).timestamp() * 1000))
+    r = R.obhod(str(tmp_path / 'a.sqlite'), now, otvety={'router': otvet([w, d])}, rabochie=f)
+    zhd = [x for x in r['stroki'] if 'ждёт директора' in x]
+    assert zhd == ['router · рабочий 2 ждёт директора 16 мин (Z76) — порог 5 мин [тень: не отправлено]',
+                   'router · рабочий 2 ждёт директора 16 мин (Z76) — порог 15 мин [тень: не отправлено]',
+                   'router · r4 ждёт директора 6 мин — порог 5 мин [тень: не отправлено]'] and r['rabochie_zhdut'] == 2
+    w2 = okno('%5', 'рабочий 2', status='idle', zapis=zap(vvod_ts=iso(1)))                          # директор ответил — не ждёт
+    assert R.obhod(str(tmp_path / 'a.sqlite'), now, otvety={'router': otvet([w2, d])}, rabochie=f)['rabochie_zhdut'] == 1
+    zanyat = okno('%5', 'рабочий 2', status='busy', ekran=ek(esc=True), zapis=zap(vopros_ts=iso(0)))  # спросил и работает дальше — не ждёт
+    assert R.obhod(str(tmp_path / 'a.sqlite'), now, otvety={'router': otvet([zanyat])}, rabochie=f)['rabochie_zhdut'] == 0
+
+
+# ── режим, свой файл, сводка ──
+
+def test_rezhim_off_nichego_ne_pishet_i_esli_staree(tmp_path, rezh):
     akt, _ = aktivnaya(tmp_path, pokazano='')
-    assert R.obhod(str(akt), at('12:00'), okna={'router': [okno()]}) == dict(rezhim='off', stroki=[])
+    rezh('off')
+    assert R.obhod(str(akt), at('12:00'), otvety={'router': otvet([okno()])}) == dict(rezhim='off', stroki=[])
     assert not os.path.exists(tmp_path / 'rabochie.sqlite')
+    rezh('ten')
+    R.obhod(str(akt), at('12:00'), otvety={'router': otvet([okno()])})
+    assert R.obhod(str(akt), at('12:02'), esli_staree=3)['oprosheno'] is False   # сторож опросил 2 мин назад — шаг обхода второй раз не опрашивает
 
 
-# ── сводка: только при vkl и свежем снимке ──
+def test_rezhim_zaregistrirovan_v_resheniya(tmp_path, rezh, monkeypatch):
+    import resheniya
+    monkeypatch.setenv('AD2_RESHENIYA', str(tmp_path / 'res.jsonl'))
+    akt, _ = aktivnaya(tmp_path, pokazano='')
+    rezh('off')
+    resheniya.vklyuchit(str(akt), 'p1', 'vkl', 'проба', hod=None)
+    assert R.rezhim() == 'off'                                                      # смена другого пункта не стирает workers_v2
+    resheniya.vklyuchit(str(akt), 'workers_v2', 'vkl', 'проба', hod=None)
+    assert R.rezhim() == 'vkl'
 
-def test_svodka_tolko_pri_vkl(tmp_path, rezh):
+
+def test_dlya_svodki_vkl_svezhest_po_mashine_i_isporchennyj(tmp_path, rezh):
     akt, _ = aktivnaya(tmp_path, pokazano='')
     now = at('12:00')
-    okna = {'router': [okno('рабочий 2', vvod=[('t', '[директор] рабочий 2, Z76 — этап 1')]), okno('рабочий r4', vvod=[('t', '[директор] r4, Z113: план')])],
-            'common': [okno('рабочий 1', vvod=[('t', '[р1 common] Z76 · вторая часть')], status='idle', ekran=['контекст 0%'])]}
-    rezh('ten')
-    R.obhod(str(akt), now, okna=okna)
-    assert R.rabotniki_dlya_svodki({'Z76'}, now, str(akt)) is None                        # тень — сводка как была
+    otv = {'router': otvet([okno('%1', 'рабочий 2', zapis=zap(poruch=[('t', 'brif', 'Z76', [])])), okno('%2', 'r4', status='idle', sessiya='s2', zapis=zap(poruch=[('t', 'brif', 'Z113', [])]))]),
+           'common': otvet([okno('%1', 'рабочий 1', status='idle', ekran=ek(pusto=True), zapis=zap(poruch=[('t', 'brif', 'Z76', [])]))])}
+    R.obhod(str(akt), now - timedelta(minutes=90), otvety={'algor': otvet([okno('%9', 'r9', zapis=zap(poruch=[('t', 'brif', 'Z76', [])]))])})
+    R.obhod(str(akt), now, otvety=otv)
+    assert R.dlya_svodki(str(akt), now) is None                                    # тень — сводка как была
     rezh('vkl')
-    assert R.rabotniki_dlya_svodki({'Z76', 'Z113'}, now, str(akt)) == {'router': 2}       # очищенное окно common — не рабочий
-    assert R.rabotniki_dlya_svodki({'Z1'}, now, str(akt)) is None
-    assert R.rabotniki_dlya_svodki({'Z76'}, now + timedelta(minutes=61), str(akt)) is None   # снимок старше часа — «нет свежих данных»
+    d = R.dlya_svodki(str(akt), now)
+    assert d['naznach'] == {'Z76': {'router': 1}, 'Z113': {'router': 1}} and d['zanyaty'] == {'Z76'}   # algor старше часа и очищенное окно — не в счёт
+    (tmp_path / 'rabochie.sqlite').write_bytes(b'not a database' * 100)
+    assert R.dlya_svodki(str(akt), now) is None                                    # испорченный файл — сводка как была, без падения
 
 
-def test_shag_v_obhode():
-    t = open(os.path.join(os.path.dirname(R.__file__), 'ad2-obhod.sh'), encoding='utf-8').read()
-    assert 'vykladka rabochie; do' in t and '"$AD2/rabochie.py" obhod "$BAZA"' in t and '"ДИРЕКТОРУ (Z76 рабочие):"' in t
+def test_svodka_obedinyaet_naznacheniya(tmp_path, rezh, monkeypatch):
+    import store as s
+    import svodka_shablon as shb
+    akt, _ = aktivnaya(tmp_path, pokazano='')
+    monkeypatch.setattr(shb, 'tsikl', lambda c, now: (None, True))
+    monkeypatch.setattr(shb, 'okna_rabochih', lambda c, now: dict(naznach={'Z1': {'router': 2}, 'Z9': {'algor': 1}}, hod={}, zanyaty=set(), zhdut=[]))
+    with s.tx(str(akt), True) as c:
+        assert shb.rabotniki_napravleniya(c, at('12:00'), ['Z1']) == {'router': 2}
+    monkeypatch.setattr(shb, 'okna_rabochih', lambda c, now: None)
+    with s.tx(str(akt), True) as c:
+        assert shb.rabotniki_napravleniya(c, at('12:00'), ['Z1']) is None
+
+
+def test_stoit_svoj_porog_i_okno_v_hode():
+    now = at('12:00')
+    assert R.stoit((now - timedelta(hours=3)).isoformat(), None, False, now) == 3.0
+    assert R.stoit((now - timedelta(hours=3)).isoformat(), (now - timedelta(minutes=30)).isoformat(), False, now) is None
+    assert R.stoit((now - timedelta(hours=5)).isoformat(), None, True, now) is None
+    assert R.stoit(None, None, False, now) is None
+
+
+def test_shag_v_obhode_i_tajmer():
+    t = open(os.path.join(AD2, 'ad2-obhod.sh'), encoding='utf-8').read()
+    assert 'vykladka rabochie; do' in t and '"$AD2/rabochie.py" obhod "$BAZA" --slot "$SLOT" --esli-staree 3' in t and '"ДИРЕКТОРУ (Z76 рабочие):"' in t
+    sv = open(os.path.join(AD2, 'systemd', 'ad2-storozh.service'), encoding='utf-8').read()
+    tm = open(os.path.join(AD2, 'systemd', 'ad2-storozh.timer'), encoding='utf-8').read()
+    assert 'rabochie.py storozh' in sv and 'TimeoutStartSec=58' in sv and 'OnCalendar=*-*-* *:*:20' in tm
+
+
+def test_sostav_pustoj_razdel_ne_napravlenie():
+    import sostav as sg
+    sost = dict(napravleniya=[dict(id='d1', nazvanie='А', etapy=[dict(z='Z1')]), dict(id='d2', nazvanie='Б', etapy=[dict(z='Z2')])])
+    zz = [dict(id='Z1', pr=50, razdel='', kto=''), dict(id='Z2', pr=50, razdel='/try', kto=''), dict(id='Z7', pr=10, razdel='', kto='')]
+    po, bez = sg.vne_sostava(sost, zz, set())
+    assert bez == ['Z7'] and not any('Z7' in v for v in po.values())

@@ -119,7 +119,7 @@ def vne_sostava(sostav, zz, prinyatye):
     bez_vesa = {z: n['id'] for n in sostav['napravleniya'] for z in n.get('bez_vesa', [])}
     razdel = {}
     for z in zz:
-        if z['id'] in etapy and z.get('razdel') is not None:
+        if z['id'] in etapy and (z.get('razdel') or '').strip():          # пустой раздел — не раздел (круг 2 Astra А8: иначе притянет чужую задачу)
             razdel.setdefault(z['razdel'], set()).add(etapy[z['id']])
     from peresmotr import SNYATA                                   # снятая/отменённая (в начале «кто») — не открытая: то же правило, что у пересмотра (директор 22.12: Z104)
     po_napr, bez_napr = {}, []
@@ -127,7 +127,7 @@ def vne_sostava(sostav, zz, prinyatye):
         if z['id'] in etapy or z['pr'] >= 100 or z['id'] in prinyatye or SNYATA.search(z.get('kto') or ''):
             continue
         d = bez_vesa.get(z['id'])
-        if d is None and len(razdel.get(z.get('razdel'), ())) == 1:
+        if d is None and (z.get('razdel') or '').strip() and len(razdel.get(z.get('razdel'), ())) == 1:
             d = next(iter(razdel[z['razdel']]))
         (po_napr.setdefault(d, []) if d else bez_napr).append(z['id'])
     return {d: sorted(v, key=_nomer) for d, v in po_napr.items()}, sorted(bez_napr, key=_nomer)

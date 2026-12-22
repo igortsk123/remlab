@@ -23,7 +23,8 @@ sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
 
-PUNKTY = {'p1': 'прогресс', 'p2': 'зависшие и указания', 'p3': 'контроль указаний', 'p4': 'восстановление', 'p5': 'журнал решений', 'p6': 'этап выкладки'}
+PUNKTY = {'p1': 'прогресс', 'p2': 'зависшие и указания', 'p3': 'контроль указаний', 'p4': 'восстановление', 'p5': 'журнал решений', 'p6': 'этап выкладки',
+          'workers_v2': 'рабочие и сторожа кодом (Z76)'}   # круг 2 Astra А7: режим зарегистрирован — vklyuchit его не стирает, off не становится ten
 REZHIMY = ('off', 'ten', 'predlozhenie', 'vkl')
 HOD = os.path.expanduser('~/remlab-logs/T-20261217-ai-director-2/hod.txt')
 

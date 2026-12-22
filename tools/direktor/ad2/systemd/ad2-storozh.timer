@@ -1,0 +1,10 @@
+[Unit]
+Description=AD2 Z76 сторож раз в минуту (тень)
+
+[Timer]
+OnCalendar=*-*-* *:*:20
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

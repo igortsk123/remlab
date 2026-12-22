@@ -78,11 +78,27 @@ def rabotniki_napravleniya(c, now, zadachi_id):
     q = ','.join('?' * len(zadachi_id))
     r = c.execute(f"""SELECT w.node,count(DISTINCT w.id) FROM assignments a JOIN workers w ON w.id=a.worker
                       WHERE a.task IN ({q}) AND a.state IN {ZHIVYE} AND w.status<>'offline' GROUP BY w.node ORDER BY w.node""", list(zadachi_id)).fetchall()
-    if r:
-        return dict(r)
-    import rabochie                                                   # Z76 этап 1: окна рабочих кодом (режим workers_v2=vkl; тень сводку не меняет)
-    baza = next((f for _, n, f in c.execute('PRAGMA database_list') if n == 'main'), None)   # файл рабочих — рядом с этой базой
-    return rabochie.rabotniki_dlya_svodki(set(zadachi_id), now, baza)
+    out = dict(r)
+    d = okna_rabochih(c, now)                                         # Z76: окна рабочих кодом — только при workers_v2=vkl; тень сводку не меняет
+    if d:                                                             # по машине — большее из двух (одно старое назначение не глушит ведомость окон)
+        nov = {}
+        for z in zadachi_id:
+            for m, k in d['naznach'].get(z, {}).items():
+                nov[m] = nov.get(m, 0) + k
+        out = {m: max(out.get(m, 0), nov.get(m, 0)) for m in set(out) | set(nov)}
+    return dict(sorted(out.items())) or None
+
+
+def okna_rabochih(c, now):
+    """rabochie.dlya_svodki для базы c (файл рабочих — рядом с ней): None — режим не vkl, снимок не свежий или файл не читается."""
+    if c is None:
+        return None
+    try:
+        import rabochie
+        baza = next((f for _, n, f in c.execute('PRAGMA database_list') if n == 'main'), None)
+        return rabochie.dlya_svodki(baza, now) if baza else None
+    except Exception:  # noqa: BLE001 — сводка не падает из-за рабочих
+        return None
 
 
 def prioritet(c, sostav_d):
@@ -170,6 +186,8 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
     mesh += [f"• {kratko_z(z)} — стоит {round(stoit[z['id']])} ч" for z in zz
              if z['id'] in stoit and z['pr'] < 100 and not z.get('prinyata') and not sv.ZHDYOT.search(z.get('kto', ''))][:3]
     mesh += [x for x in (dengi or '').split('\n') if x.strip()] + ([vykladka] if vykladka else [])
+    d = okna_rabochih(c, now)                                       # TG 4533: рабочий ждёт директора ≥ 15 мин — владельцу (только vkl)
+    mesh += [f'• {o} ({m}) ждёт директора {mn} мин' + (f' · {z}' if z else '') for m, o, mn, z, *_ in (d or {}).get('zhdut', [])][:3]
     mesh += list(nepolnye)                                          # «❗ Не видно рабочих на …: «стоит N ч» может быть неполным» — честная строка, а не спокойный вид
     mesh += [f'❗ {x}' for x in ne_vidno if x.startswith('Salad не прочитался')]   # «Salad не прочитался: причина» — своей строкой (Z111, 22.12)
     ne_vidno = [x for x in ne_vidno if not x.startswith('Salad не прочитался')]
@@ -187,7 +205,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         po_zadache = {m[1]: x for x in chast for m in [ZNAK_ZADACHI.match(x)] if m}      # готовые строки задач: что · % · дальше/ждёт/стоит
         out += gotovye + ([''] if gotovye else []) + ['Детально:']
         for i, n in enumerate(g['napravleniya'], 1):
-            ids = [e['z'] for e in n['etapy']]
+            ids = [e['z'] for e in n['etapy']] + list(n.get('vne') or [])   # задачи вне состава этого направления — тоже его рабочие (круг 2 Astra А6)
             out.append(f"{i}. {n['nazvanie']} | {n['pct']}%" + (f" · состав неполон: {spisok_z(n['vne'])}" if n['vne'] else ''))
             rn = rabotniki_napravleniya(c, now, ids) if c is not None else None
             out.append('👷 ' + (' · '.join(f'{m} — {k}' for m, k in rn.items()) if rn else NET_DANNYH))
