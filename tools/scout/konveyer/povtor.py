@@ -70,6 +70,7 @@ PRICHINY = {
     'taimaut':              {'shag': 'gen',   'slova': ('таймаут', 'timeout', 'не дождались'), 'rychagi': ('povtor_zadaniya',)},
     'net_mashiny':          {'shag': 'gen',   'slova': ('нет машины', 'машина не', 'машину не'), 'rychagi': ('povtor_zadaniya',)},
     # forma
+    'ne_po_razmeram':       {'shag': 'forma', 'slova': ('размерами каталога',), 'rychagi': _DYRA},   # форма корпуса не сходится с Ш×В×Г каталога (forma_razmery.py, брак кодом — владелец TG 4332)
     'povorot_v_plane':      {'shag': 'forma', 'slova': ('повёрнут', 'повернут', 'в плане 90', '90°'), 'rychagi': ('povtor_koda',)},
     'dyra':                 {'shag': 'forma', 'slova': ('дыр', 'сквозное отверстие'), 'rychagi': _DYRA},
     'net_polki':            {'shag': 'forma', 'slova': ('нет полки', 'нет перегородки', 'нет полок', 'перегородк'), 'rychagi': _DYRA},
@@ -90,7 +91,7 @@ PRICHINY = {
 }
 NEIZVESTNO = 'neizvestno'
 _PO_UMOLCHANIYU = {'cvet': 'cvet', 'upak': 'ves', 'gen': 'net_fajla'}   # у этих шагов рычаг не зависит от причины (gen — техсбой, качество модели судит forma): неизвестная причина → общий код шага
-_ORDER_FORMA_KLYUCHEJ = ('povorot_v_plane', 'net_polki', 'dyra', 'neverna_glubina', 'proporcii', 'trapeciya', 'visyashchaya_nozhka', 'perekos', 'naklon', 'lishnij_kusok')
+_ORDER_FORMA_KLYUCHEJ = ('ne_po_razmeram', 'povorot_v_plane', 'net_polki', 'dyra', 'neverna_glubina', 'proporcii', 'trapeciya', 'visyashchaya_nozhka', 'perekos', 'naklon', 'lishnij_kusok')
 
 
 # Коды, которыми шаги называют свои отказы сами (приёмка 94): сводим к словарю. Упаковка: P_DETAL/P_RAZMER/P_SSIM из `shag_upak.py`.

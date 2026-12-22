@@ -325,7 +325,10 @@ def test_nozhka_v_vozduhe_ne_proshla():
     assert r.status == 'ne_proshla' and 'опоры' in r.prichina and list(r.vyhod) == ['glb_postavlen'], (r.status, r.prichina)
 
 
-def test_podvesnoe_nozhek_ne_zhdyom():
+def test_podvesnoe_nozhek_ne_zhdyom(monkeypatch):
+    # тест про опоры: геометрия — стол под ролью тумбы, сверку формы с размерами каталога (forma_razmery, своя проверка — test_forma_razmery) здесь не судим
+    from tools.scout.konveyer import forma_razmery as FRZ
+    monkeypatch.setattr(FRZ, 'proverit_glb', lambda *a, **k: {'primenimo': False, 'ok': True, 'prichina': '', 'chisla': {}})
     v, f = stol(srednyaya_mm=30.0)
     t, k = mk_tovar(v, f, role='подвесная тумба')
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))

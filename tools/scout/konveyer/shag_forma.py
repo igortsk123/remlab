@@ -507,6 +507,16 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         # прорези корпусной мебели — МЕРКА, не ворота (совет 297; слово владельца TG 5030): число швов на фасаде пишем в паспорт, статус шага не меняем;
         # решает глаз по листу, а сверка эталонов (`sverka_etalon`) видит, что прорези проверены (и «нет прорезей» у ТВ-тумбы — тоже числом)
         chisla['prorezi'] = prorezi_merka(out, kar['role'])
+        # форма корпуса против размеров каталога (Z99, владелец TG 4322/4326/4332): клин, дыра сзади, кривая крыша, габарит — БРАК КОДОМ.
+        # Исключение из «бракует только человек» — слово владельца TG 4332 («код … определяет АВТОМАТОМ брак по форме»); мягкой мебели не касается.
+        try:
+            from tools.scout.konveyer import forma_razmery as FRZ
+        except ImportError:                                        # pragma: no cover
+            import forma_razmery as FRZ  # type: ignore
+        frz = FRZ.proverit_glb(out, card, kar['role'], rabota=td)
+        chisla['forma_razmery'] = {k: frz[k] for k in ('primenimo', 'ok', 'chisla')}
+        if not frz['ok']:
+            return NE_PROSHLA, frz['prichina'], chisla
         # форма против фото — ворота
         import forma_check as FC
         fc = FC.check(out, rgba, kar['role'] or None, R=_pravila_formy(FC, R), name=kar['name'] or None, dims_h_cm=card[1], card_params=kar['params'] or _fake_params(card))
@@ -572,9 +582,10 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
 # ---------- код причины отказа (совет 91, § 6 konveyer-noch-razbivka.md): по нему povtor.py выбирает путь переделки ----------
 # Три группы пути для forma: А — (mv, другое фото, зерно +1); Б — (зерно +1, mv, другое фото); В — только повтор шага кодом.
 # Коды — слова § 6 латиницей; словарь `povtor.py` (р.1) — единственный источник: при расхождении имён правится ЭТА таблица.
-GRUPPA = {'dyra': 'A', 'net_polki': 'A', 'neverna_glubina': 'A', 'proporcii': 'A', 'trapeciya': 'A', 'visyashchaya_nozhka': 'A',
+GRUPPA = {'ne_po_razmeram': 'A', 'dyra': 'A', 'net_polki': 'A', 'neverna_glubina': 'A', 'proporcii': 'A', 'trapeciya': 'A', 'visyashchaya_nozhka': 'A',
           'lishnij_kusok': 'B', 'naklon': 'B', 'perekos': 'B', 'povorot_v_plane': 'V', 'forma_drugoe': 'A'}
 KODY_PO_SLOVAM = (                                    # порядок важен: берётся причина, чьё слово стоит в тексте РАНЬШЕ всех; ключ — подстрока (нижний регистр)
+    ('не сходится с размерами каталога', 'ne_po_razmeram'),                                 # forma_razmery.py: брак кодом (владелец TG 4332), не мягкий
     ('опоры:', 'visyashchaya_nozhka'), ('ножки не как на фото', 'visyashchaya_nozhka'),
     ('повёрнут в плане', 'povorot_v_plane'), ('повернут в плане', 'povorot_v_plane'),
     ('растяжка по оси', 'proporcii'), ('пропорции не сходятся', 'proporcii'), ('габарит расходится', 'proporcii'), ('оси карточки переставлены', 'proporcii'),
