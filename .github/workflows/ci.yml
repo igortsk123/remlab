@@ -840,6 +840,9 @@ jobs:
       - run: python -m pytest tools/ops/tests -q -p no:cacheprovider $PYTEST_POTOKI
         env:
           PYTEST_POTOKI: -n auto
+      # Z102 (22.12): перенос логов на HDD — `*.hddmove-old` не кандидат (остаток не растёт суффиксами) и серия сбоев бэкапа (первая осечка — директору, вторая подряд — владельцу).
+      # Нужны rsync и ionice (есть на ubuntu-latest): их нет — шаг красный, а не «пропущен» (SKIPPED не зелёный, п. 8 приёмки); -rs показывает причины пропусков.
+      - run: command -v rsync && command -v ionice && python -m pytest tools/ops/tests/test_bekap_hdd_logi.py tools/ops/tests/test_backup_pull.py -q -p no:cacheprovider -rs
       - run: python tools/ops/plan_lint.py .memory_bank/plan-zadach.md --block PLAN-DIRECTOR,PLAN-DUP,PLAN-CHECK   # план: «Директор:» ровно одна, один T-ID у одного исполнителя, ✅ только у 100 %; остальное — предупреждения (на 23.11: 0 находок этих трёх категорий)
       - run: python tools/ops/brief_lint.py --root . --since 2026-11-25 --block BRIEF-PIPELINE,BRIEF-SALAD,BRIEF-CLEAN   # блок для брифов с 25.11: 4 строки конвейера, Salad/ядра, что чистит шаг (P-071/P-072; ревью Fable 24.11 Б9/Б10); старые брифы (23–24.11) не трогаем
       - run: python tools/ops/brief_lint.py --root . || echo "::warning::brief_lint нашёл пропуски в брифах 23.11+ (метка, границы, memory-check — warn, не блок)"
