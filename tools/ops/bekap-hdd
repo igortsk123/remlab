@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# bekap-hdd — ночная копия бэкапов всех проектов и старых логов на медленный диск /mnt/hdd (владелец TG 59/60, 20.11.2026).
+# Ничего не удаляет: копии без --delete (на HDD остаётся вся история, даже когда исходник ротирует); логи — перенос со ссылкой на старом месте.
+# Запуск: cron pakardev 06:20 (после бэкапов 04:15–05:20). Проба без действий: bekap-hdd --proba. Журнал: /mnt/hdd/backups/bekap-hdd.log
+# Копия в репозитории (Z102, 22.12): живой скрипт — ~/.local/bin/bekap-hdd, ставит директор (cp). BEKAP_H — только для теста (по умолчанию /mnt/hdd).
+set -u
+H=${BEKAP_H:-/mnt/hdd}; B=$H/backups; LOG=$B/bekap-hdd.log; PROBA=${1:-}
+mountpoint -q $H || { echo "$(date '+%F %T') ❗ /mnt/hdd не смонтирован — бэкап не сделан" >> ~/remlab-logs/bekap-hdd-fail.log; exit 1; }
+mkdir -p $B/git; err=0
+say() { echo "$(date '+%F %T') $*" >> $LOG; [ -n "$PROBA" ] && echo "$*"; }
+run() { if [ -n "$PROBA" ]; then echo "проба: $*"; else "$@" 2>>$LOG || { say "СБОЙ: $*"; err=$((err+1)); }; fi; }
+
+# 1. бэкапы баз и файлов всех проектов (источник → папка на HDD)
+while read -r src dst; do
+  [ -d "$src" ] || continue
+  [ -n "$PROBA" ] || mkdir -p "$B/$dst"
+  run nice -n 19 ionice -c3 rsync -a "$src/" "$B/$dst/"
+done <<EOF
+$HOME/remlab-backups remlab/prod-db
+$HOME/backups misc
+$HOME/igor/VPN/backups VPN
+$HOME/igor/tamara/data/backups tamara
+EOF
+
+# 2. git всех проектов — по воскресеньям полный bundle (все ветки, вкл. непушнутые)
+if [ "$(date +%u)" = 7 ] || [ -n "$PROBA" ]; then
+  for g in $HOME/igor/*/.git; do
+    p=$(basename "$(dirname "$g")")
+    run nice -n 19 git -C "$(dirname "$g")" bundle create -q "$B/git/$p-$(date +%F).bundle" --all
+  done
+fi
+
+# 3. логи: папки ~/remlab-logs без изменений 7 суток → HDD, на старом месте ссылка (путь не меняется)
+# Z102 (22.12): `*.hddmove-old` — НЕ кандидат. Старая копия переименовывается в `<имя>.hddmove-old` и удаляется; если удалить не вышло
+# (внутри каталог без права записи, напр. `_klyuch` с режимом 500 — `rm -rf` падает), она остаётся настоящей папкой, 7 суток спустя
+# попадала сюда как «новая» и получала ещё один суффикс (t171-rezerv74 — 11 раз). Теперь остаток пропускается (пишем в журнал) и не растёт.
+cd $HOME/remlab-logs && for d in */; do
+  d=${d%/}; [ -L "$d" ] && continue
+  case "$d" in *.hddmove-old) [ -n "$PROBA" ] && echo "проба: лог $d — остаток прошлого переноса, пропуск"; continue;; esac
+  [ -n "$(find "$d" -newermt '-7 days' -print -quit 2>/dev/null)" ] && continue
+  if [ -n "$PROBA" ]; then echo "проба: лог $d → $H/remlab-logs/$d"; continue; fi
+  mkdir -p $H/remlab-logs
+  nice -n 19 ionice -c3 rsync -a --hard-links "$d/" "$H/remlab-logs/$d/" 2>>$LOG || { say "СБОЙ копии лога $d"; err=$((err+1)); continue; }
+  [ "$(find "$d" | wc -l)" = "$(find "$H/remlab-logs/$d" | wc -l)" ] || { say "лог $d не сошёлся — оставил"; err=$((err+1)); continue; }
+  mv "$d" "$d.hddmove-old" && ln -s "$H/remlab-logs/$d" "$d" || { say "СБОЙ: лог $d не переименовался/ссылка не встала"; err=$((err+1)); continue; }
+  if rm -rf -- "$d.hddmove-old" 2>>$LOG; then say "лог $d → HDD"
+  else say "лог $d → HDD; старая копия осталась как $d.hddmove-old (не удалилась — нет прав внутри); повторно не переношу"; fi
+done
+
+use=$(df --output=pcent $H | tail -1 | tr -dc 0-9)
+say "готово, сбоев $err, HDD занят $use %"
+[ "$use" -ge 90 ] && say "❗ HDD занят ≥90 % — нужно решение владельца"
+exit $err
