@@ -798,6 +798,11 @@ def live_price_usd_h(MG, class_name: str, tier: str, items=_UNSET) -> float | No
     return parse_live_price(items or [], class_name, tier)
 
 
+def tekst_deneg_do_running(na_clore: bool) -> str:
+    """Что писать про деньги, пока машина не running. Salad до running не списывает; Clore списывает с самого заказа (22.12: 45 мин ожидания образа = 0,37 долл. аренды + 0,10 комиссии)."""
+    return 'Clore списывает с заказа: комиссия 0,10 долл. + аренда по минутам' if na_clore else 'деньги $0 до running'
+
+
 def cost_usd(running_s: float, price: float, reserve_s: float = 60.0) -> float:
     """Начисления по времени `running` + запас на отставание счёта (платим с момента running, ADR-0135)."""
     return max(0.0, running_s + (reserve_s if running_s > 0 else 0.0)) / 3600.0 * price
@@ -1697,7 +1702,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                 i0 = ins[0] if ins else {}
                 pp = i0.get('pulling_progress')
                 obraz_txt = 'прогресс не отдаётся (' + str(i0.get('diag') or 'нет данных') + ')' if pp is None and 'diag' in i0 else f'{round((pp or 0) * 100)} %'      # у Clore прогресса pull нет — не «0 %»
-                say(f'ждём running: группа {st}, счётчики {cnt}, экземпляр {i0.get("state")}, образ {obraz_txt}, прошло {t - t_start:.0f} с от /start (деньги $0 до running)')
+                say(f'ждём running: группа {st}, счётчики {cnt}, экземпляр {i0.get("state")}, образ {obraz_txt}, прошло {t - t_start:.0f} с от /start ({tekst_deneg_do_running('diag' in i0)})')
             cost = cost_usd(running_s, price)
             summary['cost_usd_est'] = round(cost, 3)
             if cost >= a.cap:
