@@ -146,6 +146,7 @@ def zapisat(c, rid, v, *, peredan=None, pozdno=False):
     sost = c.execute('SELECT state FROM deliveries WHERE report=?', (rid,)).fetchone()[0]
     z = v['zapis'] or {}
     sobytie = dict(ishod=v['ishod'], sovpalo=v['sovpalo'], peredan=peredan, **{k: z.get(k) for k in ('nomera', 'popytka', 'sessiya', 'mashina', 'otvet_vremya')})
+    sobytie.update(otpravleno=kontrolnaya_summa(c, rid, z))                # Z110 п. 2: сумма и размеры ИМЕННО отправленного текста — в историю, рядом с суммой выпуска
     if v['ishod'] == 'confirmed':
         n = z['nomera'][0]
         zanyat = c.execute("SELECT report FROM deliveries WHERE receipt=? AND report<>?", (s.encode([d.TARGET, n]), rid)).fetchone()
@@ -167,6 +168,20 @@ def zapisat(c, rid, v, *, peredan=None, pozdno=False):
         s.audit(c, 'ad2.transport', rid, **sobytie)
         return 'unknown'
     return sost
+
+
+def kontrolnaya_summa(c, rid, z):
+    """Z110 п. 2 (разбор №5771/№5776 по архиву аудита 17: в отправленном не оказалось строки «❗ AD2: шаг … упал» выпуска; квитанция при этом подтверждена номером).
+    Для каждой подтверждаемой отправки в событие `ad2.transport` пишется: sha отправленного текста (по параметру вызова бота — запись транспорта), sha выпуска, размеры
+    до разметки и после неё, число строк выпуска, не вошедших в отправленное, и их отпечатки. История append-only: прежние события не правятся. Нет записи — пусто."""
+    if not z or not z.get('sha'):
+        return None
+    tekst = c.execute('SELECT text FROM reports WHERE id=?', (rid,)).fetchone()[0]
+    nash = tr.otpechatok(tekst)
+    ne_voshlo = [x for x in nash['stroki'] if x not in z['stroki']]
+    return dict(sha=z['sha'], sha_vypuska=nash['sha'], sovpal=z['sha'] == nash['sha'], bajty=z.get('bajty'), bajty_vid=z.get('bajty_vid'),
+                bajty_vypuska=nash['bajty'], bajty_vid_vypuska=nash['bajty_vid'], strok=len(z['stroki']), strok_vypuska=len(nash['stroki']),
+                ne_voshlo=len(ne_voshlo), ne_voshlo_otpechatki=ne_voshlo[:10])
 
 
 def sverit_proshlyj(db, slot, zapisi=None):
