@@ -1401,3 +1401,75 @@ def test_pasport_is_deleted_nowhere_in_the_installer_code():
     import re
     src = (ROOT / 'tools' / 'floorplan' / 'try_polnyj.py').read_text(encoding='utf-8')
     assert not re.search(r"unlink\([^)]*pasport", src) and not re.search(r"remove\([^)]*pasport", src)
+
+
+# ── Z118: файлы правил можно вынести в закрытую папку — хеш правил не меняется и не теряет файл молча ─────────────────────────────
+
+AKT_REL = 'tools/floorplan/prompty/AKTIVNYE.json'
+
+
+def _s_akt(repo, text='{"opus": {"versiya": "v1"}}'):
+    p = repo / AKT_REL
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding='utf-8')
+    return p
+
+
+def test_private_vynos_ne_menyaet_hesh(tmp_path, repo, monkeypatch):
+    monkeypatch.delenv('REMLAB_PRIVATE_DIR', raising=False)
+    p = _s_akt(repo)
+    h0 = pz.pravila(repo, [])
+    assert AKT_REL in h0['fajly']
+    priv = tmp_path / 'priv'
+    (priv / AKT_REL).parent.mkdir(parents=True)
+    (priv / AKT_REL).write_bytes(p.read_bytes())
+    p.unlink()                                                              # как после Э3: в репо файла нет, он только в закрытой папке
+    monkeypatch.setenv('REMLAB_PRIVATE_DIR', str(priv))
+    h1 = pz.pravila(repo, [])
+    assert h1['hesh'] == h0['hesh'] and h1['fajly'] == h0['fajly']
+
+
+def test_private_pravka_v_zakrytoj_menyaet_hesh(tmp_path, repo, monkeypatch):
+    monkeypatch.delenv('REMLAB_PRIVATE_DIR', raising=False)
+    _s_akt(repo)
+    h0 = pz.pravila(repo, [])['hesh']
+    priv = tmp_path / 'priv'
+    (priv / AKT_REL).parent.mkdir(parents=True)
+    (priv / AKT_REL).write_text('{"opus": {"versiya": "v2"}}', encoding='utf-8')
+    monkeypatch.setenv('REMLAB_PRIVATE_DIR', str(priv))
+    assert pz.pravila(repo, [])['hesh'] != h0                                # закрытая копия главнее репо
+
+
+def test_private_papka_po_umolchaniyu_v_repo(tmp_path, repo, monkeypatch):
+    monkeypatch.delenv('REMLAB_PRIVATE_DIR', raising=False)
+    _s_akt(repo)
+    h0 = pz.pravila(repo, [])['hesh']
+    (repo / 'private' / AKT_REL).parent.mkdir(parents=True)
+    (repo / 'private' / AKT_REL).write_text('{"opus": {"versiya": "v3"}}', encoding='utf-8')
+    assert pz.pravila(repo, [])['hesh'] != h0
+
+
+def test_private_peremennaya_v_nikuda_hesha_net(tmp_path, repo, monkeypatch):
+    monkeypatch.setenv('REMLAB_PRIVATE_DIR', str(tmp_path / 'net-takoj'))
+    osh: list = []
+    assert pz.pravila(repo, osh)['hesh'] is None and any('REMLAB_PRIVATE_DIR' in s for s in osh)
+
+
+def test_private_aktivnye_propal_vezde_hesha_net(tmp_path, repo, monkeypatch):
+    monkeypatch.delenv('REMLAB_PRIVATE_DIR', raising=False)
+    osh: list = []
+    assert pz.pravila(repo, osh)['hesh'] and osh == []                       # репо без private_dir.py (старый вид) — как раньше
+    (repo / 'tools' / 'floorplan' / 'private_dir.py').write_text('# marker\n', encoding='utf-8')
+    osh = []
+    assert pz.pravila(repo, osh)['hesh'] is None and any(AKT_REL in s for s in osh)   # репо уже «закрытое», а файла нет нигде — не молчим
+    _s_akt(repo)
+    osh = []
+    assert pz.pravila(repo, osh)['hesh'] and osh == []
+
+
+def test_private_storozh_ne_pokryto_vidit_zakrytye(tmp_path, repo, monkeypatch):
+    monkeypatch.setenv('REMLAB_PRIVATE_DIR', str(tmp_path / 'priv'))
+    (tmp_path / 'priv').mkdir()
+    (tmp_path / 'priv' / AKT_REL).parent.mkdir(parents=True)
+    (tmp_path / 'priv' / AKT_REL).write_text('{}', encoding='utf-8')
+    assert AKT_REL in pz._fajly_pravil(repo)

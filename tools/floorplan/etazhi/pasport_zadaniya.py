@@ -74,6 +74,9 @@ SKAN_ISKLYUCHAET = ('/fixtures/', '/gold/', '/tests/', 'stend_v2', 'test_plan_to
 PROMPT_V_SNIMKE = ('planwalk-src', 'repo', 'docs', 'PROMPT.md')
 KOD_PUTI = ('tools/floorplan',)                                 # что исполняет /try: по нему — `derevo` и `diff_hesh` (правила вне него — `PRAVILA_MASKI`, в хеше правил)
 GIT_TIMEOUT_S = 15
+PRIVATE_ENV = 'REMLAB_PRIVATE_DIR'                              # Z118: закрытая папка с вынесенными файлами правил (те же пути, что в репо); нет её — всё из репо
+PRIVATE_MARKER = 'tools/floorplan/private_dir.py'              # есть в репо, умеющем читать из закрытой папки; тогда файлы из PRIVATE_OBYAZATELNYE должны найтись где-то
+PRIVATE_OBYAZATELNYE = ('tools/floorplan/prompty/AKTIVNYE.json',)   # какой промпт активен: без файла паспорт не заметит смену версии → хеша нет, а не «тихо без него»
 IZMENENO_MAX = 20                                               # сколько имён изменённых файлов класть в паспорт
 
 
@@ -83,6 +86,34 @@ def sha_faila(p) -> str:
         for b in iter(lambda: f.read(1 << 20), b''):
             h.update(b)
     return h.hexdigest()
+
+
+def _korni(repo: Path, oshibki: list | None = None) -> list:
+    """Где искать файлы правил: сперва закрытая папка (`REMLAB_PRIVATE_DIR`, иначе `<repo>/private/`, если она есть), потом сам репо. Переменная задана, а папки нет — ошибка (не молчать)."""
+    korni = []
+    e = os.environ.get(PRIVATE_ENV)
+    if e:
+        p = Path(e).expanduser()
+        if p.is_dir():
+            korni.append(p)
+        elif oshibki is not None:
+            oshibki.append(f'pravila.{PRIVATE_ENV}: {e} — такой папки нет')
+    elif (Path(repo) / 'private').is_dir():
+        korni.append(Path(repo) / 'private')
+    korni.append(Path(repo))
+    return korni
+
+
+def _fajly_pravil(repo: Path, oshibki: list | None = None) -> dict:
+    """{относительный путь: Path файла} по `PRAVILA_MASKI`: пути те же, что в репо; файл есть и в закрытой папке, и в репо — берётся закрытый (как у `private_dir.put`).
+    Хеш правил считается от «путь + sha256 содержимого», поэтому вынос файла из репо в закрытую папку без правки содержимого хеш не меняет."""
+    out: dict = {}
+    for koren in reversed(_korni(repo, oshibki)):                # репо первым, закрытая папка поверх
+        for maska in PRAVILA_MASKI:
+            for p in koren.glob(maska):
+                if p.is_file():
+                    out[p.relative_to(koren).as_posix()] = p
+    return out
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -142,10 +173,15 @@ def diff_hesh(repo: Path) -> str:
 
 def pravila(repo: Path, oshibki: list) -> dict:
     """Хеш правил: sha256 от строк «относительный путь + sha256 файла» в порядке путей; по файлам — словарь."""
-    paths = sorted({p for maska in PRAVILA_MASKI for p in repo.glob(maska) if p.is_file()})
-    fajly, bad = {}, False
-    for p in paths:
-        rel = p.relative_to(repo).as_posix()
+    puti = _fajly_pravil(repo, oshibki)
+    fajly, bad = {}, any(s.startswith(f'pravila.{PRIVATE_ENV}') for s in oshibki)       # закрытая папка названа, а её нет — хеша нет
+    if (Path(repo) / PRIVATE_MARKER).is_file():
+        for rel in PRIVATE_OBYAZATELNYE:
+            if rel not in puti:
+                bad = True
+                oshibki.append(f'pravila.{rel}: нет ни в закрытой папке, ни в репо')
+    for rel in sorted(puti):
+        p = puti[rel]
         try:
             fajly[rel] = sha_faila(p)
         except OSError as e:
@@ -183,7 +219,7 @@ def ne_pokryto(repo: Path | None = None) -> list:
     jsons = [t for t in tracked if t.endswith('.json') and not any(x in t for x in SKAN_ISKLYUCHAET)]
     kod = [c for c in tracked if c.startswith('tools/floorplan/') and c.endswith('.py') and not any(x in c for x in SKAN_ISKLYUCHAET) and not Path(c).name.startswith('test_')]
     tekst = {c: (repo / c).read_text(encoding='utf-8', errors='replace') for c in kod}
-    v_hesh = {p.relative_to(repo).as_posix() for maska in PRAVILA_MASKI for p in repo.glob(maska) if p.is_file()}
+    v_hesh = set(_fajly_pravil(repo))
     out = []
     for rel in jsons:
         if rel in v_hesh:
