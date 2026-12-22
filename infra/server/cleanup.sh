@@ -66,5 +66,8 @@ docker images 'ghcr.io/igortsk123/remlab-draft' --format '{{.Tag}} {{.ID}}' 2>/d
 
 # 5. ротация дампов БД — держим последние 7
 ls -1t /opt/remlab/backups/db-*.sql.gz 2>/dev/null | tail -n +8 | xargs -r rm -f || true
+# справки чисел строк (db-<ts>.counts, Z101 Б6) живут и уходят вместе со своим дампом; недописанные .part старше 3 ч — остаток упавшего дампа
+for c in /opt/remlab/backups/db-*.counts; do [ -e "$c" ] || continue; [ -e "${c%.counts}.sql.gz" ] || [ -z "$(find "$c" -mmin +10)" ] || rm -f "$c"; done
+find /opt/remlab/backups -maxdepth 1 -name 'db-*.part' -mmin +180 -delete 2>/dev/null || true
 
 echo "disk after: $(df -h / | tail -1); образов remlab-app: $(docker images 'ghcr.io/igortsk123/remlab-app' -q | sort -u | wc -l)"

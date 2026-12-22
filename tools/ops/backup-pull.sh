@@ -46,10 +46,22 @@ else
 fi
 [ "$(stat -c %s "$DST/$name")" = "$rsize" ] || { rm -f "$DST/$name"; fail "$name: размер у нас не равен серверному ($rsize)"; }
 gzip -t "$DST/$name" 2>/dev/null || { rm -f "$DST/$name"; fail "$name битый (gzip -t)"; }
+# Z101 Б6: справка чисел строк ПРОДА db-<ts>.counts (её снимает infra/server/db-backup.sh) — забираем вместе с дампом: по ней репетиция восстановления сверяет базу с продом.
+# Сервер на прежнем скрипте (справки нет) — не сбой: «справка=нет» в pull.log. Справка есть, но не докачалась/обрезана — удаляем и пишем «битая» (репетиция пойдёт без неё).
+cname=${name%.sql.gz}.counts
+csn=нет
+if printf '%s\n' "$listing" | awk -v n="$cname" '$NF == n {f = 1} END {exit !f}'; then
+  csn=битая
+  if rsync -t --no-h -e "$RSH" "$SRV:$cname" "$DST/$cname.part" && tail -n 1 "$DST/$cname.part" | grep -q '^# end rows='; then
+    mv "$DST/$cname.part" "$DST/$cname" && csn=есть
+  fi
+  [ "$csn" = есть ] || rm -f "$DST/$cname.part" "$DST/$cname"
+fi
 prev=$(ls -t "$DST"/db-*.sql.gz | sed -n 2p)
 if [ -n "$prev" ]; then
   a=$(stat -c %s "$DST/$name"); b=$(stat -c %s "$prev")
   [ $(( a * 2 )) -ge "$b" ] || fail "$name вдвое меньше прошлого ($a против $b байт)"
 fi
 ls -t "$DST"/db-*.sql.gz | tail -n +15 | xargs -r rm -f
-echo "$(date -u +%FT%TZ) ok $name $(du -h "$DST/$name" | cut -f1) $how" >> "$DST/pull.log"
+for c in "$DST"/db-*.counts; do [ -e "$c" ] && [ ! -e "${c%.counts}.sql.gz" ] && rm -f "$c"; done
+echo "$(date -u +%FT%TZ) ok $name $(du -h "$DST/$name" | cut -f1) справка=$csn $how" >> "$DST/pull.log"

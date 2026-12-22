@@ -216,3 +216,39 @@ def test_vosstanovlenie_v_postgres(st):
     assert cnt.stdout.decode().strip() == "500|v1|500"
     for db in ("z101_restore", "z101_src"):
         d("psql", "-U", "remlab", "-d", "postgres", "-c", f"drop database if exists {db}")
+
+
+# ── Б6а: справка чисел строк прода db-<ts>.counts забирается вместе с дампом ──────────────────────────────────────────────
+SIDE_OK = "# remlab db counts v1 20261207-033001\nB|a|1\nA|a|1\n# end rows=2\n"
+
+
+def test_spravka_zabiraetsya_vmeste_s_dampom(st):
+    dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
+    (st.root / "db-20261207-033001.counts").write_text(SIDE_OK)
+    assert run(st).returncode == 0
+    assert (st.dst / "db-20261207-033001.counts").read_text() == SIDE_OK
+    assert " справка=есть " in plog(st) and not list(st.dst.glob("*.part"))
+    cmds = st.log.read_text().strip().splitlines()
+    assert len(cmds) == 3 and all(c.startswith("rsync --server --sender ") for c in cmds)    # список, дамп, справка — только rsync
+
+
+def test_spravki_net_ne_sboj(st):
+    dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
+    r = run(st)
+    assert r.returncode == 0 and " справка=нет " in plog(st) and not st.alert.exists()
+
+
+def test_obrezannaya_spravka_udalyaetsya(st):
+    dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
+    (st.root / "db-20261207-033001.counts").write_text(SIDE_OK.replace("# end rows=2\n", ""))
+    r = run(st)
+    assert r.returncode == 0 and " справка=битая " in plog(st)
+    assert not list(st.dst.glob("*.counts")) and not list(st.dst.glob("*.part"))
+
+
+def test_spravka_bez_dampa_na_diske_chistitsya(st):
+    dump(st.root, "db-20261207-033001.sql.gz", b"x" * 5000, 2)
+    st.dst.mkdir()
+    (st.dst / "db-20250101-000000.counts").write_text(SIDE_OK)       # от давно удалённого дампа
+    assert run(st).returncode == 0
+    assert not (st.dst / "db-20250101-000000.counts").exists()

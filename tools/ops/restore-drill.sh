@@ -10,6 +10,8 @@
 #   4. расширения vector и pg_trgm на месте и РАБОТАЮТ (запрос по вектору и по триграммам);
 #   5. точные числа строк по всем таблицам сверяются с базовой линией прошлой удачной репетиции (restore_drill_check.py):
 #      пропавшая таблица, пустая вместо наполненной, пустая база целиком — провал; сильное сокращение — предупреждение в журнале и дайджесте.
+#   5а. если рядом с копией лежит справка db-<ts>.counts (числа строк ПРОДА до/после дампа) — восстановленные числа сверяются с ней: недостача строк,
+#      пропавшая таблица, справка от другого дампа — провал; нет справки — «справка=нет» в журнале, репетиция идёт.
 #   DRILL_RESET=1 — принять пропажу таблиц (так задумано) и записать новую базовую линию.
 #   Тесты подменяют: DOCKER, ALERT, DST, DRILL_NAME, DRILL_IMAGE.
 set -uo pipefail
@@ -64,15 +66,28 @@ probe=$("$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "select ('[1,2,3]
 counts_sql="select table_name || '|' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1"
 "$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "$counts_sql" > "$DST/drill-counts.tsv" 2>"$DST/drill-counts.err" || fail "подсчёт строк: $(head -c 200 "$DST/drill-counts.err")"
 cleanup
+# 5а. сверка с ПРОДОМ по справке ночного дампа (db-<ts>.counts рядом с копией; её снимает infra/server/db-backup.sh, забирает backup-pull.sh).
+#     Справки нет (сервер ещё на прежнем db-backup.sh или забор не донёс) — репетиция идёт без неё и пишет «справка=нет»; справка есть, но не сходится — провал.
+side="${dump%.sql.gz}.counts"
+prod_note="справка=нет"
+if [ -s "$side" ]; then
+  pverdict=$(python3 "$HERE/restore_drill_check.py" prod --counts "$DST/drill-counts.tsv" --sidecar "$side" --dump "$dump"); prc=$?
+  if [ "$prc" -ne 0 ]; then
+    fail "не сходится с продом: $(printf '%s\n' "$pverdict" | sed -n 's/^FAIL //p' | paste -sd';' - | cut -c1-600)"
+  fi
+  prod_note="справка=сверена с продом ($(printf '%s\n' "$pverdict" | sed -n 's/^INFO сверено с продом: //p'))"
+  pwarns=$(printf '%s\n' "$pverdict" | sed -n 's/^WARN //p' | paste -sd';' - | cut -c1-400)
+fi
 reset=(); [ "${DRILL_RESET:-0}" = 1 ] && reset=(--reset)
 verdict=$(python3 "$HERE/restore_drill_check.py" compare --counts "$DST/drill-counts.tsv" --baseline "$BASE" --update ${reset[@]+"${reset[@]}"}); vrc=$?
 if [ "$vrc" -ne 0 ]; then
   fail "$(printf '%s\n' "$verdict" | sed -n 's/^FAIL //p' | paste -sd';' - | cut -c1-600)"
 fi
 warns=$(printf '%s\n' "$verdict" | sed -n 's/^WARN //p' | paste -sd';' - | cut -c1-400)
+[ -z "${pwarns:-}" ] || warns="${warns:+$warns;}$pwarns"
 info=$(printf '%s\n' "$verdict" | sed -n 's/^INFO //p')
-line="$(date -u +%FT%TZ) ok $(basename "$dump") за $took с: $info"
+line="$(date -u +%FT%TZ) ok $(basename "$dump") за $took с: $info; $prod_note"
 [ -z "$warns" ] || line="$line warn=$warns"
 echo "$line" >> "$DST/drill.log"
 [ -z "$warns" ] || bash "$ALERT" "🟡 репетиция восстановления прошла, но: $warns" || true
-echo "ok: $info${warns:+ (warn: $warns)}"
+echo "ok: $info; $prod_note${warns:+ (warn: $warns)}"

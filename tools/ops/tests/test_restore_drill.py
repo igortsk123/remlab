@@ -334,3 +334,78 @@ def test_digest_fresh_ok_old_ok_fail_and_warn(tmp_path):
     assert len(none) == 1 and none[0].startswith("WARN:restore_drill:")
     wr = devcheck_lines(tmp_path / "e", f"{iso(1)} ok db-x.sql.gz за 5 с: таблиц 16 warn=таблица t05 сократилась с 1000 до 300")
     assert any(l.startswith("WARN:restore_drill_warn:") and "t05" in l for l in wr)
+
+
+# ── Б6а: справка чисел строк прода (db-<ts>.counts рядом с копией) ───────────────────────────────────────────────────────
+def sidecar_for(dump: Path, before: str, after: str | None = None, ts: str | None = None, end: bool = True) -> Path:
+    after = after if after is not None else before
+    stamp_ = ts or dump.name.removeprefix("db-").removesuffix(".sql.gz")
+    rows = [f"B|{l}" for l in before.split()] + [f"A|{l}" for l in after.split()]
+    body = f"# remlab db counts v1 {stamp_}\n" + "".join(r + "\n" for r in rows) + (f"# end rows={len(rows)}\n" if end else "")
+    p = dump.with_name(dump.name.removesuffix(".sql.gz") + ".counts")
+    p.write_text(body, encoding="utf-8")
+    return p
+
+
+def prod16(rows: int = 5) -> str:
+    return " ".join(f"t{i:02d}|{rows}" for i in range(16))
+
+
+def test_sidecar_absent_is_noted_and_does_not_fail(st):
+    st.put()
+    r = st.run()
+    assert r.returncode == 0 and "справка=нет" in st.text(st.dlog)
+
+
+def test_sidecar_matches_restored(st):
+    d = st.put()
+    sidecar_for(d, prod16(5))
+    r = st.run()
+    assert r.returncode == 0, r.stdout
+    assert "справка=сверена с продом (16 таблиц)" in st.text(st.dlog)
+
+
+def test_sidecar_shortfall_fails_even_on_first_run(st):
+    """Репетиция без базовой линии, но со справкой прода: недостача строк видна сразу."""
+    d = st.put()
+    sidecar_for(d, prod16(500))   # на проде по 500, восстановилось по 5
+    r = st.run()
+    assert r.returncode == 1 and "не сходится с продом" in st.text(st.dlog) and "недостаёт" in st.text(st.dlog)
+    assert not st.base.exists()
+
+
+def test_sidecar_missing_table_fails(st):
+    d = st.put()
+    sidecar_for(d, prod16(5) + " lost_table|7")
+    r = st.run()
+    assert r.returncode == 1 and "lost_table" in st.text(st.dlog)
+
+
+def test_sidecar_of_another_dump_fails(st):
+    d = st.put()
+    sidecar_for(d, prod16(5), ts="20200101-000000")
+    r = st.run()
+    assert r.returncode == 1 and "для другого дампа" in st.text(st.dlog)
+
+
+def test_truncated_sidecar_fails_not_ok(st):
+    d = st.put()
+    sidecar_for(d, prod16(5), end=False)
+    r = st.run()
+    assert r.returncode == 1 and "нечитаема" in st.text(st.dlog)
+
+
+def test_sidecar_tolerates_live_database_drift(st):
+    d = st.put()
+    sidecar_for(d, prod16(5), after=" ".join(f"t{i:02d}|6" for i in range(16)))   # ночью строки добавлялись: снимок между 5 и 6
+    assert st.run().returncode == 0
+
+
+def test_sidecar_extra_rows_is_a_warning(st):
+    d = st.put()
+    st.cf.write_text(counts(rows=100))
+    sidecar_for(d, prod16(50))
+    r = st.run()
+    assert r.returncode == 0
+    last = st.text(st.dlog).strip().splitlines()[-1]
+    assert "warn=" in last and "строк больше, чем было на проде" in last

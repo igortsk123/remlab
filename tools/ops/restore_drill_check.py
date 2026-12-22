@@ -10,7 +10,15 @@
   FAIL  во всех таблицах ноль строк (восстановилась пустая база);
   FAIL  таблица, где в базовой линии было ≥ 10 строк, стала пустой;
   WARN  таблица, где было ≥ 100 строк, сократилась больше чем на 50 % (чистка по сроку бывает законной — решает человек, репетицию не валим);
-  новые таблицы и рост — норма. --update: при коде 0 новые числа становятся базовой линией."""
+  новые таблицы и рост — норма. --update: при коде 0 новые числа становятся базовой линией.
+
+  restore_drill_check.py prod --counts NEW.tsv --sidecar db-<ts>.counts --dump db-<ts>.sql.gz
+Сверка с ПРОДОМ по «справке» ночного дампа (`infra/server/db-backup.sh`: числа строк до и после дампа, `B|таблица|n` / `A|таблица|n`, `# end rows=N`):
+  FAIL  справка повреждена (нет `# end`, число строк не то) или снята для ДРУГОГО дампа (метка в заголовке не равна времени в имени дампа);
+  FAIL  таблица есть на проде, а в восстановленной базе её нет;
+  FAIL  в таблице после восстановления недостаёт строк против прода (меньше min(до, после) больше чем на допуск: 2 строки или 1 %, что больше);
+  WARN  в таблице строк больше, чем было на проде (больше max(до, после) больше чем на допуск) — восстановилось лишнее?
+  Допуск нужен потому, что ночью база живая: дамп видит снимок где-то между «до» и «после»."""
 from __future__ import annotations
 
 import argparse
@@ -22,6 +30,8 @@ MIN_TABLES = int(os.environ.get("DRILL_MIN_TABLES", "15"))
 EMPTY_FROM = int(os.environ.get("DRILL_EMPTY_FROM", "10"))      # было не меньше стольки строк — пустой быть не может
 SHRINK_FROM = int(os.environ.get("DRILL_SHRINK_FROM", "100"))   # с такого числа строк следим за сокращением
 SHRINK_PCT = int(os.environ.get("DRILL_SHRINK_PCT", "50"))
+PROD_TOL_ABS = int(os.environ.get("DRILL_PROD_TOL_ABS", "2"))
+PROD_TOL_PCT = float(os.environ.get("DRILL_PROD_TOL_PCT", "1"))
 
 
 def parse_counts(text: str) -> dict[str, int]:
@@ -59,6 +69,51 @@ def compare(base: dict[str, int], new: dict[str, int], reset: bool = False) -> t
     return fails, warns
 
 
+def parse_sidecar(text: str) -> tuple[str, dict[str, tuple[int, int]]]:
+    """Справка db-<ts>.counts → (метка времени, {таблица: (до, после)}). Нет `# end rows=N` или число строк не то — ValueError (справка недокачана/обрезана)."""
+    lines = [l.rstrip("\n") for l in text.splitlines() if l.strip()]
+    if not lines or not lines[0].startswith("# remlab db counts v1 "):
+        raise ValueError("нет заголовка «# remlab db counts v1 <метка>»")
+    ts = lines[0].rsplit(" ", 1)[1]
+    if not lines[-1].startswith("# end rows="):
+        raise ValueError("нет завершающей строки «# end rows=N» (справка обрезана)")
+    want = lines[-1].split("=", 1)[1]
+    body = lines[1:-1]
+    if not want.isdigit() or int(want) != len(body):
+        raise ValueError(f"в справке {len(body)} строк, в конце указано {want}")
+    before: dict[str, int] = {}
+    after: dict[str, int] = {}
+    for l in body:
+        parts = l.split("|")
+        if len(parts) < 3 or parts[0] not in ("B", "A") or not parts[-1].strip().isdigit():
+            raise ValueError(f"строка справки не по форме «B|таблица|n»: {l[:60]}")
+        (before if parts[0] == "B" else after)["|".join(parts[1:-1])] = int(parts[-1])
+    return ts, {t: (before.get(t, after.get(t, 0)), after.get(t, before.get(t, 0))) for t in sorted(set(before) | set(after))}
+
+
+def dump_stamp(name: str) -> str | None:
+    import re
+    m = re.match(r"^db-(\d{8}-\d{6})\.(?:sql\.gz|counts)$", os.path.basename(name))
+    return m.group(1) if m else None
+
+
+def compare_prod(side: dict[str, tuple[int, int]], new: dict[str, int]) -> tuple[list[str], list[str]]:
+    fails: list[str] = []
+    warns: list[str] = []
+    for t, (b, a) in side.items():
+        lo, hi = min(b, a), max(b, a)
+        if t not in new:
+            fails.append(f"таблицы {t} нет в восстановленной базе (на проде было {lo}–{hi} строк)")
+            continue
+        r = new[t]
+        tol = max(PROD_TOL_ABS, int(lo * PROD_TOL_PCT / 100 + 0.999))
+        if r < lo - tol:
+            fails.append(f"в таблице {t} после восстановления недостаёт строк против прода: на проде {lo}–{hi}, восстановилось {r}")
+        elif r > hi + max(PROD_TOL_ABS, int(hi * PROD_TOL_PCT / 100 + 0.999)):
+            warns.append(f"в таблице {t} строк больше, чем было на проде: {r} против {lo}–{hi}")
+    return fails, warns
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -67,7 +122,28 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--baseline", required=True, type=Path)
     c.add_argument("--update", action="store_true")
     c.add_argument("--reset", action="store_true")
+    pr = sub.add_parser("prod")
+    pr.add_argument("--counts", required=True, type=Path)
+    pr.add_argument("--sidecar", required=True, type=Path)
+    pr.add_argument("--dump", required=True, type=Path)
     a = ap.parse_args(argv)
+    if a.cmd == "prod":
+        try:
+            ts, side = parse_sidecar(a.sidecar.read_text(encoding="utf-8"))
+            new = parse_counts(a.counts.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print(f"FAIL справка прода нечитаема: {e}")
+            return 2
+        if ts != dump_stamp(a.dump):
+            print(f"FAIL справка снята для другого дампа: в справке {ts}, у копии {dump_stamp(a.dump)}")
+            return 1
+        fails, warns = compare_prod(side, new)
+        for f in fails:
+            print("FAIL", f)
+        for w in warns:
+            print("WARN", w)
+        print(f"INFO сверено с продом: {len(side)} таблиц")
+        return 1 if fails else 0
     try:
         new = parse_counts(a.counts.read_text(encoding="utf-8"))
         base = parse_counts(a.baseline.read_text(encoding="utf-8")) if a.baseline.exists() else {}
