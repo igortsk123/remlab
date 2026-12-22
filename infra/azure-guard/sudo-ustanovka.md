@@ -40,8 +40,8 @@ sudo systemctl daemon-reload
 KTL=<object ID входа remlab-controller>   # см. ❓ 2 ниже — не по имени из Graph
 TEN=<Directory (tenant) ID>
 sudo install -d -o root -g root -m 755 /etc/remlab-guard.d
-printf '# id входа remlab-controller (Codex r3): только root пишет\nAZURE_TENANT_ID=%s\nKONTROLLER_OBJECT_ID=%s\n' "$TEN" "$KTL" > /tmp/rg-kontroller.conf
-sudo install -o root -g root -m 644 /tmp/rg-kontroller.conf /etc/remlab-guard.d/kontroller.conf
+printf '# id входа remlab-controller (Codex r3): только root пишет\nAZURE_TENANT_ID=%s\nKONTROLLER_OBJECT_ID=%s\n' "$TEN" "$KTL" \
+  | sudo install -o root -g root -m 644 /dev/stdin /etc/remlab-guard.d/kontroller.conf   # без временного файла в /tmp (Codex r4 №9)
 ```
 Зачем: условие на роли сторожа («снимать только Contributor у контроллера») ставится на этот id; бот берёт его ТОЛЬКО отсюда — по имени
 в каталоге его мог бы подменить кто угодно (Codex r3 [критично]). Папка и файл — root, без записи для других: `remlab-guard` и `pakar`

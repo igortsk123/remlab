@@ -12,8 +12,10 @@
      роль сторожа — права из `remlab_guard.ROL_DEJSTVIYA` (один источник со сторожем) на группах «RemLab»; снять роль может только
      Contributor у `remlab-controller` (условие ABAC на назначении); на подписке — только чтение (Cost Management Reader, Reader);
      id контроллера — только из файла root `KONTROLLER_FILE` (не по имени и не «единственный Contributor»); всё проверяемое — ДО
-     первой записи в Azure (папка ключа, контроллер, роли ключа — прямые, одна подписка, без прав в каталоге); новая роль и её условие
-     перечитываются свежим входом ДО снятия широких; сбой посреди — честный ответ, что уже изменено (Codex r3, 22.12);
+     первой записи в Azure (папка ключа, контроллер, роли ключа — прямые, одна подписка, без прав в каталоге; роли читаются на
+     подписке, а нет там права чтения — по каждой видимой группе подписки, `roli_vhoda`); новая роль и её условие перечитываются
+     свежим входом ДО снятия широких; сбой посреди — честный ответ, что уже изменено, по журналу записей (Codex r3, r4, 22.12);
+     обрыв процесса посреди — стадия в bot-state.json, после перезапуска бот доудаляет сообщение и говорит, что было сделано;
   5. проверяет узкий ключ вызовами ТОЛЬКО на чтение (группа, расходы, список его ролей — ничего лишнего, условие на месте), до 10 мин;
   6. пишет в файл 600 (папка 700) ТОЛЬКО узкий ключ; в (б) исходный не сохраняется нигде (только в памяти на время шагов);
   7. отвечает «✅ принят, работает» или «❗ не подошёл: причина» — без ключа.
@@ -59,8 +61,8 @@ KONTROLLER_FILE = os.environ.get('GUARD_KONTROLLER', '/etc/remlab-guard.d/kontro
 KORNEVOJ_UID = 0
 DOLGO_S, SHAG_S = 600, 10  # роли расходятся по Azure: ждём до 10 мин, проба раз в 10 с, каждый раз свежим входом (новый токен)
 OBYCHNYJ_UCHASTNIK = 'b79fbf4d-3ef9-4689-8143-76b194e85509'  # wids «участник каталога» — не роль администратора
-VERNUT_UAA = ('Azure portal → Resource groups → RemLab → Access control (IAM) → Add → Add role assignment → '
-              'User Access Administrator → Members: remlab-guard → Review + assign')
+VERNUT = ('Azure portal → Resource groups → RemLab → Access control (IAM) → Add → Add role assignment → '
+          '{rol} → Members: remlab-guard → Review + assign')
 IMYA_UZKOGO = 'remlab-guard-auto'
 SROK_DNEJ = 365
 NAPOMNIT_ZA = 30
@@ -71,6 +73,7 @@ LOGIN = 'https://login.microsoftonline.com'
 COST_READER = '72fafb9e-0641-4937-9268-a91bfd8191a3'  # встроенная роль Cost Management Reader
 READER = 'acdd72a7-3385-48ef-bd42-f6fdba7d9c94'  # встроенная роль Reader — только чтение, для «Что запущено» по всей подписке
 KNOPKA_ZAPUSHCHENO = '🟢 Что запущено'
+KOMANDY = ('/start', '/menu', '/klyuch', KNOPKA, '/zapushcheno', KNOPKA_ZAPUSHCHENO, '/status')
 DEJSTVIYA = RG.ROL_DEJSTVIYA  # своя роль сторожа на группах «RemLab» — ровно то, что делает сторож (лестница §3а)
 CONTRIBUTOR = RG.CONTRIBUTOR
 UAA = '18d7d88d-d35e-4fb5-a5c3-7773c20a72d9'  # встроенная User Access Administrator
@@ -88,6 +91,19 @@ class Otkaz(Exception):
 
 class NetGraph(Otkaz):
     """Ключ не может создавать приложения — путь (б) закрыт; бот пробует сузить этот ключ на месте (а)."""
+
+
+class NeVidnoRolej(Otkaz):
+    """Список ролей (или групп подписки) не прочитался; `kod` — код ответа Azure: 401/403/429/5xx в ожидании — повторить (Codex r4 №2)."""
+
+    def __init__(self, tekst: str, kod: int):
+        super().__init__(tekst)
+        self.kod = kod
+
+
+def prehodyashchij(kod: int) -> bool:
+    """Ответ Azure, который проходит сам: права ещё расходятся (401/403), перегрузка (408/429), сбой у Azure (5xx)."""
+    return kod in (401, 403, 408, 429) or kod >= 500
 
 
 # ── ввод-вывод: одна функция сети, подменяется в тестах ─────────────────────────────────────────────────────────────
@@ -203,10 +219,12 @@ class Azure:
         self.tenant, self.client, self._secret = tenant, client, secret
         self.net, self.spat = net, spat
         self._tok: dict[str, str] = {}
-        # что этот вход уже менял в Azure — для честного ответа после сбоя (Codex r3 §3: «Ничего не сохранено» было неправдой)
-        self.zapisi: list[str] = []      # каждая попытка записи — ДО вызова (ответа могло не прийти, а запись — пройти)
+        # что этот вход уже менял в Azure — для честного ответа после сбоя (Codex r3 §3, r4 №4): каждая попытка записи — ДО вызова
+        # {chto: словами, itog: ok | net | ? (ответа нет — могло пройти), snyatie: имя снимаемой широкой роли}; без секретов
+        self.zapisi: list[dict] = []
         self.snyato: list[str] = []      # широкие роли, снятые с ключа (ответ получен)
-        self.snimayu = ''                # широкая роль, на снятии которой оборвалось (ответа нет — могла и сняться)
+        self.snimayu = ''                # широкая роль, которую снимаю сейчас
+        self.pri_zapisi = None           # журнал стадии бота (Codex r4 №3): зовётся до и после каждой записи
 
     def svezhij(self) -> 'Azure':
         """Тот же ключ новым входом (новый токен): роли в старом токене могли закэшироваться."""
@@ -236,9 +254,46 @@ class Azure:
     def zapros(self, method: str, base: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         scope = ARM if base == ARM else GRAPH_SCOPE
         h = {'Authorization': 'Bearer ' + self.token(scope), 'Content-Type': 'application/json'}
+        z = None
         if method in ('PUT', 'DELETE', 'PATCH') or (method == 'POST' and base == GRAPH):
-            self.zapisi.append(method + ' ' + path.split('?')[0].rsplit('/providers/', 1)[-1][:60])
-        return self.net(method, base + path, h, json.dumps(body).encode() if body is not None else None)
+            z = {'chto': vid_zapisi(method, base, path, body, self.snimayu), 'itog': '?',
+                 'snyatie': self.snimayu if method == 'DELETE' else ''}
+            self.zapisi.append(z)
+            self._v_zhurnal()
+        st, d = self.net(method, base + path, h, json.dumps(body).encode() if body is not None else None)
+        if z is not None:
+            est = (st == 409 and kod_oshibki(d) == 'RoleAssignmentExists') or (st == 404 and method == 'DELETE')  # уже так
+            z['itog'] = 'ok' if st < 300 or est else 'net'
+            self._v_zhurnal()
+        return st, d
+
+    def _v_zhurnal(self) -> None:
+        if self.pri_zapisi:
+            with contextlib.suppress(Exception):  # журнал стадии не роняет шаг в Azure
+                self.pri_zapisi([dict(z) for z in self.zapisi])
+
+
+def vid_zapisi(method: str, base: str, path: str, body: dict | None, snimayu: str = '') -> str:
+    """Запись в Azure словами владельца — что именно меняется (Codex r4 №4: Graph ≠ роль, попытка ≠ сделано)."""
+    p = path.split('?')[0]
+    if base == GRAPH:
+        for konec, slova in (('/addPassword', 'выдан новый секрет приложения сторожа'), ('/removePassword', 'отозван секрет приложения сторожа'),
+                             ('/servicePrincipals', 'создан вход приложения сторожа'), ('/applications', f'создано приложение «{IMYA_UZKOGO}»')):
+            if p.endswith(konec):
+                return slova
+    elif '/roleDefinitions/' in p:
+        return 'записано определение роли сторожа'
+    elif '/roleAssignments/' in p and method == 'PUT':
+        rol = str(((body or {}).get('properties') or {}).get('roleDefinitionId', '')).rsplit('/', 1)[-1].lower()
+        return 'назначена роль чтения' if rol in (COST_READER, READER) else 'назначена роль сторожа'
+    elif '/roleAssignments/' in p and method == 'DELETE':
+        return f'снята роль {snimayu}' if snimayu else 'снято назначение роли'
+    return method + ' ' + p.rsplit('/providers/', 1)[-1][:60]
+
+
+def izmeneno(zapisi: list[dict]) -> bool:
+    """Что-то в Azure изменено или могло измениться (отказ 4xx — не изменение)."""
+    return any(z['itog'] != 'net' for z in zapisi)
 
 
 GRAPH_SCOPE = 'https://graph.microsoft.com'
@@ -375,13 +430,25 @@ def dat_roli_storozha(az: Azure, sub: str, gruppy: list[str], principal: str, ko
     return rol_id, shirina
 
 
+def _vse_stranicy(az: Azure, path: str, chto: str) -> list[dict]:
+    """GET списка ARM со всеми страницами (nextLink). Не 200 — NeVidnoRolej с кодом (решает вызывающий: повтор или отказ)."""
+    out: list[dict] = []
+    for _ in range(100):
+        st, d = az.zapros('GET', ARM, path)
+        if st != 200:
+            raise NeVidnoRolej(f'ключ не видит {chto} (код {kod_oshibki(d) or st})', st)
+        out += d.get('value', [])
+        dalshe = str(d.get('nextLink') or '')
+        if not dalshe.startswith(ARM + '/'):
+            return out
+        path = dalshe[len(ARM):]
+    raise NeVidnoRolej(f'ключ не видит {chto} (слишком много страниц)', 500)
+
+
 def _spisok_rolej(az: Azure, oblast: str, flt: str) -> list[dict]:
-    st, d = az.zapros('GET', ARM, f'{oblast}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&$filter='
-                                  + urllib.parse.quote(flt))
-    if st != 200:
-        raise Otkaz(f'ключ не видит роли (код {kod_oshibki(d) or st})')
     out = []
-    for a in d.get('value', []):
+    for a in _vse_stranicy(az, f'{oblast}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&$filter='
+                           + urllib.parse.quote(flt), 'роли'):
         p = a.get('properties', {})
         out.append({'id': a.get('id', ''), 'rol': p.get('roleDefinitionId', '').rsplit('/', 1)[-1].lower(), 'scope': p.get('scope', ''),
                     'uslovie': p.get('condition') or '', 'versiya': str(p.get('conditionVersion') or ''),
@@ -390,14 +457,43 @@ def _spisok_rolej(az: Azure, oblast: str, flt: str) -> list[dict]:
 
 
 def roli_vhoda(az: Azure, sub: str, gruppy: list[str], principal: str) -> list[dict]:
-    """ВСЕ роли входа в подписке (Codex r3): прямые — на любой области подписки и выше (`principalId eq`), и через группы —
-    на подписке и на группах RemLab (`assignedTo`). У каждой — чей principalId и его тип: групповое назначение снимать нельзя."""
+    """Роли входа в подписке, какие этот ключ может увидеть (Codex r3; r4 №1, №6). Список ролей на области требует права
+    `roleAssignments/read` НА ЭТОЙ области, а у ключа (а) на подписке только Cost Management Reader — поэтому:
+      • прямые: `principalId eq` на подписке (на, выше и ниже неё); подписка не отдаёт (403) — то же на КАЖДОЙ видимой группе
+        подписки (на, выше и ниже группы: сама группа, подписка, группа управления, ресурсы в группе);
+      • через группы Entra: `assignedTo` на подписке (если читается) и на каждой видимой группе.
+    Группы RemLab ключ обязан видеть и читать их роли — иначе отказ. Чужая группа, где роли не читаются (403), пропускается:
+    ключ, у которого там Contributor, Owner, UAA или Reader, роли там читает (в этих ролях есть `*/read`). Остаётся не видна
+    только роль без права чтения ролей (своя роль с одной записью) — на группе вне RemLab или на ресурсе такой группы.
+    У каждой роли — чей principalId и его тип: групповое назначение снимать нельзя."""
+    podpiska = f'/subscriptions/{sub}'
+    vse = [str(g.get('name', '')) for g in _vse_stranicy(az, f'{podpiska}/resourcegroups?api-version=2021-04-01', 'группы подписки')]
+    nashi = {g.lower() for g in gruppy}
+    net = [g for g in gruppy if g.lower() not in {v.lower() for v in vse}]
+    if net:
+        raise NeVidnoRolej(f'ключ не видит группу «{net[0]}» в списке групп подписки', 403)
     out: dict[str, dict] = {}
-    for r in _spisok_rolej(az, f'/subscriptions/{sub}', f"principalId eq '{principal}'"):
-        out[r['id']] = r
-    for oblast in [f'/subscriptions/{sub}'] + [f'/subscriptions/{sub}/resourceGroups/{g}' for g in gruppy]:
-        for r in _spisok_rolej(az, oblast, f"assignedTo('{principal}')"):
+    try:
+        for r in _spisok_rolej(az, podpiska, f"principalId eq '{principal}'"):
             out[r['id']] = r
+        for r in _spisok_rolej(az, podpiska, f"assignedTo('{principal}')"):
+            out[r['id']] = r
+        na_podpiske = True
+    except NeVidnoRolej as e:
+        if e.kod != 403:
+            raise
+        na_podpiske = False  # роли на подписке не читаются — по группам
+    for g in vse:
+        oblast = f'{podpiska}/resourceGroups/{g}'
+        try:
+            if not na_podpiske:
+                for r in _spisok_rolej(az, oblast, f"principalId eq '{principal}'"):
+                    out[r['id']] = r
+            for r in _spisok_rolej(az, oblast, f"assignedTo('{principal}')"):
+                out[r['id']] = r
+        except NeVidnoRolej as e:
+            if e.kod != 403 or g.lower() in nashi:
+                raise
     return list(out.values())
 
 
@@ -470,10 +566,17 @@ def proverit_rol_storozha(az: Azure, sub: str, gruppy: list[str], principal: str
         if i:
             az.spat(SHAG_S)
         chk = az.svezhij()
-        st, d = chk.zapros('GET', ARM, f'/subscriptions/{sub}/resourceGroups/{gruppy[0]}/providers/Microsoft.Authorization/roleDefinitions/'
-                                       f'{rol_id}?api-version=2022-04-01')
+        try:
+            st, d = chk.zapros('GET', ARM, f'/subscriptions/{sub}/resourceGroups/{gruppy[0]}/providers/Microsoft.Authorization/'
+                                           f'roleDefinitions/{rol_id}?api-version=2022-04-01')
+        except OSError:
+            prichina = 'сбой связи с Azure при перечитке роли'
+            continue
         if st == 404:
             prichina = 'роль сторожа ещё не видна в Azure'
+            continue
+        if prehodyashchij(st):  # права и роль расходятся по Azure, перегрузка — ждём (Codex r4 №2)
+            prichina = f'роль сторожа не читается (код {kod_oshibki(d) or st})'
             continue
         if st != 200:
             raise Otkaz(f'роль сторожа не читается (код {kod_oshibki(d) or st}) — широкие роли не снимал')
@@ -483,7 +586,16 @@ def proverit_rol_storozha(az: Azure, sub: str, gruppy: list[str], principal: str
                 or any(perm[0].get(k) for k in ('notActions', 'dataActions', 'notDataActions'))
                 or {s.lower() for s in pr.get('assignableScopes') or []} != oblasti):
             raise Otkaz('роль сторожа в Azure не такая, как я записал (права или области) — широкие роли не снимал')
-        svoi = [r for r in roli_vhoda(chk, sub, gruppy, principal) if r['rol'] == rol_id.lower()]
+        try:
+            svoi = [r for r in roli_vhoda(chk, sub, gruppy, principal) if r['rol'] == rol_id.lower()]
+        except NeVidnoRolej as e:
+            if not prehodyashchij(e.kod):
+                raise Otkaz(f'{e} — широкие роли не снимал') from None
+            prichina = str(e)
+            continue
+        except OSError:
+            prichina = 'сбой связи с Azure при чтении ролей'
+            continue
         if any(prostoe(r['uslovie']) != nado or r['versiya'] != '2.0' or r['principal'] != principal.lower()
                or r['scope'].lower() not in oblasti for r in svoi):
             raise Otkaz(f'на роли сторожа нет условия «снимать только Contributor у {RG.KONTROLLER}» (или назначение не то) — '
@@ -538,27 +650,49 @@ def suzit_na_meste(az: Azure, sub: str, gruppy: list[str], kontroller: str) -> d
     proverit_rol_storozha(az, sub, gruppy, ya, rol_id, kontroller)  # роль и условие видны свежим входом — только тогда снимаем
     for r in sorted(shirokie, key=lambda r: r['rol'] == UAA):  # UAA — последним
         az.snimayu = SHIROKIE[r['rol']]
-        st, d = az.zapros('DELETE', ARM, f"{r['id']}?api-version=2022-04-01")
-        if st not in (200, 204, 404):
-            raise Otkaz(f'снять с ключа {az.snimayu} не смог (код {kod_oshibki(d) or st})')
-        az.snyato.append(az.snimayu)
-        az.snimayu = ''
+        st, d = az.zapros('DELETE', ARM, f"{r['id']}?api-version=2022-04-01")  # обрыв — исключение: snimayu остаётся «могло сняться»
+        imya, az.snimayu = az.snimayu, ''
+        if st not in (200, 204, 404):  # ответ есть — роль точно НЕ снята
+            raise Otkaz(f'снять с ключа {imya} не смог (код {kod_oshibki(d) or st})')
+        az.snyato.append(imya)
     return {'tenant': az.tenant, 'client': az.client, 'secret': az._secret, 'sub': sub, 'srok': None,
             'principal': ya, 'rol': rol_id, 'rashody': shirina['rashody'], 'vidit': shirina['vidit'], 'kontroller': kontroller,
             'app': None, 'novyj_klyuch': None, 'stare': [], 'sposob': 'na_meste', 'snyato': list(az.snyato)}
 
 
-def chto_v_azure(az: 'Azure | None') -> str:
-    """Честно, что уже сделано в Azure к моменту сбоя (Codex r3 §3)."""
-    if az is None or not az.zapisi:
+def _bez_povtorov(spisok) -> list[str]:
+    return list(dict.fromkeys(spisok))
+
+
+def vernut(roli: list[str]) -> str:
+    """Как вернуть владельцу снятые роли — каждую, что снята или могла сняться (Codex r4 №5: не только UAA)."""
+    return '; потом '.join(VERNUT.format(rol=r) for r in _bez_povtorov(roli))
+
+
+def chto_v_azure(zapisi: 'list[dict] | None') -> str:
+    """Честно, что уже сделано в Azure к моменту сбоя — по журналу записей входа (Codex r3 §3, r4 №4): что сделано (ответ есть),
+    что без ответа (могло пройти), отказы — не изменения; Graph (приложение, вход, секрет) и роли — своими словами."""
+    zapisi = zapisi or []
+    sdelano = _bez_povtorov(z['chto'] for z in zapisi if z['itog'] == 'ok' and not z.get('snyatie'))
+    neyasno = _bez_povtorov(z['chto'] for z in zapisi if z['itog'] == '?' and not z.get('snyatie'))
+    snyato = _bez_povtorov(z['snyatie'] for z in zapisi if z.get('snyatie') and z['itog'] == 'ok')
+    mogli = _bez_povtorov(z['snyatie'] for z in zapisi if z.get('snyatie') and z['itog'] == '?')
+    if not (sdelano or neyasno or snyato or mogli):
         return 'В Azure ничего не менял, у сторожа ничего не сохранено.'
-    if not az.snyato and not az.snimayu:
-        return ('В Azure я уже записал роль сторожа, но ваш ключ не трогал — он работает как раньше. У сторожа ничего не сохранено; '
-                'вставьте ключ ещё раз — продолжу с того же места.')
-    snyal = ' и '.join(az.snyato) if az.snyato else 'пока ничего'
-    oborval = f'; на снятии {az.snimayu} ответа не дождался — могло и сняться' if az.snimayu else ''
-    return (f'В Azure уже изменено: роль сторожа дана, с ключа снято: {snyal}{oborval}. У сторожа ключ ещё НЕ записан. '
-            f'Вставьте тот же ключ ещё раз через 5 минут — проверю и допишу. Если и тогда не выйдет, вернуть как было: {VERNUT_UAA}.')
+    t = []
+    if sdelano:
+        t.append('В Azure уже сделано: ' + '; '.join(sdelano) + '.')
+    if neyasno:
+        t.append('Без ответа Azure (могло пройти): ' + '; '.join(neyasno) + '.')
+    if not snyato and not mogli:
+        t.append('Сам ваш ключ не трогал — он работает как раньше. У сторожа ничего не сохранено; '
+                 'вставьте ключ ещё раз — продолжу с того же места.')
+        return ' '.join(t)
+    oborval = f'; на снятии {" и ".join(mogli)} ответа не дождался — могло и сняться' if mogli else ''
+    t.append(f'С ключа снято: {" и ".join(snyato) if snyato else "пока ничего"}{oborval}. У сторожа ключ ещё НЕ записан.')
+    t.append('Вставьте тот же ключ ещё раз через 5 минут — проверю и допишу. Если и тогда не выйдет, вернуть как было: '
+             + vernut(snyato + mogli) + '.')
+    return ' '.join(t)
 
 
 NET_PRAVA_GRAPH = ('у ключа нет права создавать ключи: нужно разрешение Microsoft Graph «Application.ReadWrite.OwnedBy» '
@@ -579,8 +713,7 @@ def najti_ili_sozdat_app(az: Azure, prezhnij_client: str | None) -> dict:
         raise Otkaz(f'Microsoft Graph не ответил (код {kod_oshibki(d) or st})')
     st, app = az.zapros('POST', GRAPH, '/applications', {'displayName': IMYA_UZKOGO, 'signInAudience': 'AzureADMyOrg',
                                                          'notes': 'Z113: ключ сторожа денег, создал @RemLab_Azure_bot'})
-    if st == 403:
-        az.zapisi.pop()  # отказ 403 — приложение не создано, записи не было
+    if st == 403:  # отказ — приложение не создано (в журнале записей: itog «net», не изменение)
         raise NetGraph(NET_PRAVA_GRAPH)
     if st not in (200, 201):
         raise Otkaz(f'приложение для сторожа не создалось (код {kod_oshibki(app) or st})')
@@ -630,30 +763,41 @@ def proverit_uzkij(uz: dict, gruppy: list[str], net=http, spat=time.sleep, popyt
         except Otkaz as e:
             prichina = f'узкий ключ не входит в Azure: {e}'
             continue
-        vidit = True
-        for g in gruppy:
-            st, d = az.zapros('GET', ARM, f'/subscriptions/{sub}/resourceGroups/{g}?api-version=2021-04-01')
-            if st in (401, 403):
-                prichina = f'узкий ключ не видит группу «{g}» (код {kod_oshibki(d) or st}) — права ещё расходятся, вставьте ключ ещё раз через 5 мин'
-                vidit = False
-                break
-            if st != 200:
-                raise Otkaz(f'узкий ключ не видит группу «{g}» (код {kod_oshibki(d) or st})')
-        if not vidit:
+        except OSError:
+            prichina = 'сбой связи с Azure при входе узким ключом'
             continue
-        oblast = f'/subscriptions/{sub}' if uz['rashody'] == 'подписка' else f'/subscriptions/{sub}/resourceGroups/{gruppy[0]}'
-        st, d = az.zapros('POST', ARM, f'{oblast}/providers/Microsoft.CostManagement/query?api-version=2023-03-01',
-                          {'type': 'ActualCost', 'timeframe': 'MonthToDate', 'dataset': {'granularity': 'None',
-                           'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}}}})
-        if st in (401, 403):
-            prichina = f'узкий ключ не читает расходы (код {kod_oshibki(d) or st})'
-            continue
-        if st != 200:
-            raise Otkaz(f'узкий ключ не читает расходы (код {kod_oshibki(d) or st})')
+        # всё чтение — с повтором: 401/403/429/5xx и обрыв связи проходят сами, пока права расходятся (Codex r4 №2)
         try:
+            vidit = True
+            for g in gruppy:
+                st, d = az.zapros('GET', ARM, f'/subscriptions/{sub}/resourceGroups/{g}?api-version=2021-04-01')
+                if prehodyashchij(st):
+                    prichina = (f'узкий ключ не видит группу «{g}» (код {kod_oshibki(d) or st}) — права ещё расходятся, '
+                                'вставьте ключ ещё раз через 5 мин')
+                    vidit = False
+                    break
+                if st != 200:
+                    raise Otkaz(f'узкий ключ не видит группу «{g}» (код {kod_oshibki(d) or st})')
+            if not vidit:
+                continue
+            oblast = f'/subscriptions/{sub}' if uz['rashody'] == 'подписка' else f'/subscriptions/{sub}/resourceGroups/{gruppy[0]}'
+            st, d = az.zapros('POST', ARM, f'{oblast}/providers/Microsoft.CostManagement/query?api-version=2023-03-01',
+                              {'type': 'ActualCost', 'timeframe': 'MonthToDate', 'dataset': {'granularity': 'None',
+                               'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}}}})
+            if prehodyashchij(st):
+                prichina = f'узкий ключ не читает расходы (код {kod_oshibki(d) or st})'
+                continue
+            if st != 200:
+                raise Otkaz(f'узкий ключ не читает расходы (код {kod_oshibki(d) or st})')
             roli = roli_vhoda(az, sub, gruppy, uz['principal'])
-        except Otkaz as e:
-            raise Otkaz('узкий ' + str(e)) from None
+        except NeVidnoRolej as e:
+            if not prehodyashchij(e.kod):
+                raise Otkaz('узкий ' + str(e)) from None
+            prichina = 'узкий ' + str(e)
+            continue
+        except OSError:
+            prichina = 'сбой связи с Azure при проверке узкого ключа'
+            continue
         svoi = [r for r in roli if r['rol'] == uz['rol'].lower()]
         if any(not nado or prostoe(r['uslovie']) != nado for r in svoi):
             raise Otkaz('на роли сторожа нет условия «снимать только Contributor у ' + RG.KONTROLLER + '» — не сохраняю')
@@ -768,6 +912,18 @@ class Bot:
         self.gruppy = gruppy or GRUPPY
         self.sejchas = sejchas or (lambda: datetime.now(timezone.utc))
         self._sekrety: list[str] = [token]
+        self._state: dict | None = None      # состояние опроса (offset + v_rabote) и как его сохранить — журнал стадии (Codex r4 №3)
+        self._sohranit = None
+
+    def _etap(self, **kw) -> None:
+        """Несекретная стадия приёма ключа — в bot-state.json (`v_rabote`), чтобы после обрыва процесса бот знал, что было."""
+        v = (self._state or {}).get('v_rabote')
+        if v is None:
+            return
+        v.update(kw)
+        if self._sohranit:
+            with contextlib.suppress(Exception):  # журнал стадии не роняет приём ключа
+                self._sohranit(self._state)
 
     def tg(self, metod: str, **params) -> tuple[int, dict]:
         body = skryt(json.dumps(params, ensure_ascii=False), self._sekrety).encode()
@@ -826,12 +982,24 @@ class Bot:
             self._zabyt(uz['secret'])
             uz = az = None
 
+    @staticmethod
+    def ot_vladelca(m: dict) -> bool:
+        ot, chat = (m.get('from') or {}).get('id'), m.get('chat') or {}
+        return (ot == VLADELEC and chat.get('id') == VLADELEC and chat.get('type') == 'private'
+                and not m.get('forward_origin') and not m.get('forward_from'))
+
+    @classmethod
+    def klyuch_li(cls, m: dict) -> bool:
+        """Это сообщение пойдёт в приём ключа (obrabotat → prinyat_klyuch)."""
+        tekst = m.get('text') or m.get('caption') or ''
+        return cls.ot_vladelca(m) and tekst.strip() not in KOMANDY and pohozh_na_klyuch(tekst)
+
     def obrabotat(self, upd: dict) -> None:
         m = upd.get('message') or upd.get('edited_message')
         if not m:
             return
-        ot, chat = (m.get('from') or {}).get('id'), m.get('chat') or {}
-        if ot != VLADELEC or chat.get('id') != VLADELEC or chat.get('type') != 'private' or m.get('forward_origin') or m.get('forward_from'):
+        if not self.ot_vladelca(m):
+            ot, chat = (m.get('from') or {}).get('id'), m.get('chat') or {}
             self.log('chuzhoj', from_id=ot, chat_type=chat.get('type'))  # тишина: ни ответа, ни текста в журнале
             return
         tekst = m.get('text') or m.get('caption') or ''
@@ -849,7 +1017,7 @@ class Bot:
         if tekst.strip() == '/status':
             self.otvet(self.status(), reply_markup=self.klaviatura())
             return
-        if pohozh_na_klyuch(tekst):
+        if self.klyuch_li(m):
             self.prinyat_klyuch(m, tekst)
             return
         self.otvet(f'Не понял. Нажмите «{KNOPKA}».', reply_markup=self.klaviatura())
@@ -862,6 +1030,7 @@ class Bot:
         except Exception:  # noqa: BLE001 — сеть: сообщение могло остаться
             udaleno = False
         self._zhurnal('udalil' if udaleno else 'ne_udalil', msg=m.get('message_id'))
+        self._etap(etap='udalil' if udaleno else 'ne_udalil')
         if not udaleno:
             self.otvet('❗ Не смог удалить ваше сообщение с ключом — ключ НЕ принимаю, в Azure ничего не делал. Удалите сообщение '
                        'в чате сами (долгое нажатие → Удалить) и вставьте ключ ещё раз.')
@@ -878,12 +1047,13 @@ class Bot:
             kontroller = zakreplennyj_kontroller(isxodnyj['tenant'], self.kontroller_file, self.kontroller_uid)
             self.otvet('⏳ Ключ получил, проверяю и делаю узкий ключ для сторожа — до 10 минут.')
             az = Azure(isxodnyj['tenant'], isxodnyj['client'], isxodnyj['secret'], self.net, self.spat)
+            az.pri_zapisi = lambda zapisi: self._etap(etap='azure', zapisi=zapisi)  # каждая запись в Azure — в журнал стадии
             sub = vybrat_podpisku(az, isxodnyj['sub'])
             prezhnij = chitat_pole(self.klyuch_file, 'AZURE_CLIENT_ID')
             try:
                 uz = sozdat_uzkij(az, sub, self.gruppy, self.sejchas(), prezhnij, kontroller)
             except NetGraph:  # (а) создавать приложения нельзя — сузить сам этот ключ (директор 22.12, ❓8)
-                if az.zapisi:  # в (б) уже что-то записали в Graph — на (а) не переходим вслепую
+                if izmeneno(az.zapisi):  # в (б) уже что-то записали в Graph — на (а) не переходим вслепую
                     raise
                 uz = suzit_na_meste(az, sub, self.gruppy, kontroller)
                 uz['srok'] = isxodnyj['srok']
@@ -892,6 +1062,7 @@ class Bot:
             try:
                 proverit_uzkij(uz, self.gruppy, self.net, self.spat)
                 zapisat_klyuch(self.klyuch_file, uz, self.gruppy, self.sejchas())
+                self._etap(etap='klyuch_zapisan')
             except Exception:
                 if uz['sposob'] == 'novyj':
                     otozvat(az, uz['app'], [uz['novyj_klyuch']])  # новый секрет не сохранён — отозвать, прежний ключ сторожа цел
@@ -914,10 +1085,11 @@ class Bot:
                         f'Сторож включится сам в течение минуты. {napomnyu} Ваш ключ я не сохранил.')
         except Otkaz as e:
             self._zhurnal('ne_podoshel', prichina=skryt(str(e), self._sekrety), kod=f'zapisej {len(az.zapisi) if az else 0}')
-            itog = '❗ Не подошёл: ' + str(e) + '. ' + chto_v_azure(az)
+            itog = '❗ Не подошёл: ' + str(e) + '. ' + chto_v_azure(az.zapisi if az else None)
         except Exception as e:  # noqa: BLE001 — любой сбой: без тела и без ключа
             self._zhurnal('sboj', kod=type(e).__name__)
-            itog = '❗ Не вышло: сбой связи с Azure или Telegram. ' + chto_v_azure(az) + ' Попробуйте ещё раз через несколько минут.'
+            itog = ('❗ Не вышло: сбой связи с Azure или Telegram. ' + chto_v_azure(az.zapisi if az else None)
+                    + ' Попробуйте ещё раз через несколько минут.')
         finally:
             if itog:
                 self.otvet(itog)
@@ -948,12 +1120,44 @@ class Bot:
             self._zhurnal('tg_oshibka', kod=str(st))
             self.spat(15)
             return
+        self._state, self._sohranit = state, sohranit
         for upd in d.get('result', []):
             state['offset'] = upd['update_id'] + 1
+            m = upd.get('message') or upd.get('edited_message') or {}
+            if self.klyuch_li(m):  # ключ: вместе с offset (одной записью) — стадия «взято», id сообщения; без текста (Codex r4 №3)
+                state['v_rabote'] = {'msg': m.get('message_id'), 'etap': 'vzyato', 'zapisi': []}
             if sohranit:
                 sohranit(state)  # отметка «взято» — ДО обработки: перезапуск посреди шагов не повторит то же сообщение (Codex r3 §3)
             self.obrabotat(upd)
+            if state.pop('v_rabote', None) is not None and sohranit:  # дошли до конца — ответ владельцу уже ушёл
+                sohranit(state)
         self.napominanie(state)
+
+    def vosstanovit(self, state: dict, sohranit=None) -> None:
+        """После обрыва процесса посреди приёма ключа (в состоянии остался `v_rabote`): сообщение с ключом удалить ещё раз
+        (если обрыв был до подтверждённого удаления), владельцу — что было сделано в Azure по журналу записей (Codex r4 №3)."""
+        v = state.get('v_rabote')
+        if not v:
+            return
+        if v.get('etap') == 'vzyato':  # удаление не подтверждено — пробую ещё раз
+            try:
+                st, d = self.tg('deleteMessage', chat_id=VLADELEC, message_id=v.get('msg'))
+                ok = (st == 200 and bool(d.get('ok'))) or (st == 400 and 'not found' in str(d.get('description', '')).lower())
+            except Exception:  # noqa: BLE001
+                ok = False
+            self._zhurnal('udalil' if ok else 'ne_udalil', msg=v.get('msg'), shag='vosstanovit')
+            udal = ('Сообщение с ключом удалил.' if ok else
+                    '❗ Сообщение с ключом удалить не смог — удалите его в чате сами (долгое нажатие → Удалить).')
+        else:
+            udal = 'Сообщение с ключом было удалено.'
+        if v.get('etap') == 'klyuch_zapisan':
+            sdelano = 'Ключ сторожа к этому моменту уже записан — проверьте /status.'
+        else:
+            sdelano = chto_v_azure(v.get('zapisi'))
+        if self.otvet(f'❗ Бот перезапустился посреди приёма ключа. {udal} {sdelano}'):
+            state.pop('v_rabote', None)
+            if sohranit:
+                sohranit(state)
 
 
 def zamok(path: str) -> int:
@@ -974,6 +1178,11 @@ def sohranit_sostoyanie(statef: str, state: dict) -> None:
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, statef)
+    dfd = os.open(os.path.dirname(os.path.abspath(statef)), os.O_RDONLY)  # переименование — на диск (Codex r4 №8)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
 
 
 def proba() -> int:
@@ -1014,12 +1223,19 @@ def main(argv=None) -> int:
     bot = Bot(token, zhurnal=Zhurnal(os.path.join(STATE_DIR, 'bot.log')))
     with contextlib.suppress(Exception):
         bot.menyu()
+
+    def sohranit(s):
+        sohranit_sostoyanie(statef, s)
+    with contextlib.suppress(Exception):
+        bot.vosstanovit(state, sohranit)  # прошлый процесс оборвался посреди приёма ключа — доделать удаление и сказать владельцу
     while True:
         try:
-            bot.opros(state, sohranit=lambda s: sohranit_sostoyanie(statef, s))
+            bot.opros(state, sohranit=sohranit)
             sohranit_sostoyanie(statef, state)
         except Exception as e:  # noqa: BLE001 — сеть Telegram: строка в журнал без тела, пауза, дальше (не трассировка в journal)
             bot._zhurnal('sboj', kod=type(e).__name__, shag='opros')
+            with contextlib.suppress(Exception):
+                bot.vosstanovit(state, sohranit)  # сбой посреди приёма — то же, что после обрыва
             bot.spat(15)
 
 
