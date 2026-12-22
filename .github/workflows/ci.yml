@@ -6,7 +6,31 @@ on:
   pull_request:
   workflow_dispatch:   # ручной запуск на ветке без PR: `gh workflow run ci.yml --ref <ветка>` (push вне main CI не запускает; T-20261130-r1-ci-bystree)
 
+# Z117 (экономия минут, директор 22.12): новый пуш в ту же ветку/PR отменяет идущий прогон (по журналу за 14 суток было 1 отмена на 430 пушей — перекрытые прогоны шли до конца).
+# Выкладка по отменённому не идёт (deploy.yml ждёт success); коммит отменённого прогона войдёт в проверку следующего. Выключатель — переменная репозитория CI_CANCEL=off (без правки файла).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ vars.CI_CANCEL != 'off' }}
+
 jobs:
+  changes:
+    # Z117: решает, нужны ли тяжёлые job (e2e, floorplan, solver, scout-*, db-init, draft-image — 78 % минут). Нет — только заметки памяти от последнего УСПЕШНОГО прогона-предка:
+    # тогда они пропускаются; gate (аудит памяти), ops, plan-evidence и образы идут всегда. Любое сомнение — полная проверка. Правила и сторож — tools/ops/ci_changes.py.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      heavy: ${{ steps.c.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 400   # база — предок в истории; мельче — базы нет, пропуска не будет (безопасно, но без экономии)
+      - id: c
+        run: python3 tools/ops/ci_changes.py
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   gate:
     # 24.04 закреплён (29.10): ubuntu-latest переезжает на Ubuntu 26, Playwright 1.51 её не знает —
     # `playwright install --with-deps` падал, выкладка стояла с 28.10
@@ -116,6 +140,8 @@ jobs:
       - run: python tools/assets/opening_golden.py --check
 
   e2e:
+    needs: changes
+    if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # Playwright и лист/кадры браузером — отдельным job параллельно gate (T-20261217-ci-uskorenie, владелец TG 7092/7239): раньше шли в gate после vitest и сборки, ≈ 8 мин одним куском.
     # Части 1–4 — `pnpm e2e <файлы части>`: файлы делит tools/ops/e2e_shards.py по ВРЕМЕНИ (веса — tools/ops/e2e-shards.json; новая спека без веса попадает в какую-то часть сама; раньше `--shard=N/4` делил по числу тестов: 8,4 против 3,6 мин, Z85), у каждой своя postgres и свои три сервера пробы;
     # часть 5 — лист «со всех сторон» и кадры этапа (≈ 30 с, сборка сайта им не нужна). Шаги — те же, что были в gate; сторож деления — tools/ops/tests/test_ci_chasti.py.
@@ -214,6 +240,8 @@ jobs:
           exit 0
 
   db-init:
+    needs: changes
+    if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # ГАРДА ПРОД-СХЕМЫ (05.09, ADR-0179). `db/init/*.sql` — схема БОЕВОЙ базы, деплой применяет их
     # целиком на каждом выкате. 01.09 туда попали каталожные миграции (`alter table products`, а на
     # проде такой таблицы нет) — «Deploy prod» падал 4 суток, и вместе с ним молча отключился
@@ -254,6 +282,8 @@ jobs:
           echo "все обязательные таблицы на месте"
 
   solver:
+    needs: changes
+    if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # Бывший job planner (~220 шагов подряд, ~14 мин) разбит на 4 параллельных (T-20261130-r1-ci-bystree, ответ советника 122 § 3);
     # перечень запущенных проверок до и после совпадает (−контроль: comm -23 = 0 строк, урок 853). Зависимости — явно, свой файл у каждого job.
     # Грабли: урок «chk: job planner целиком» (cv2 5.0/5.1, чужой импорт) — приёмка гоняет ВСЕ ЧЕТЫРЕ.
@@ -277,6 +307,8 @@ jobs:
       - run: python tools/scout/tests/test_draft_image_rules.py   # образ запасного рендера несёт все rules/*, которые читает его код (improve-rooms.json 07.11), COPY ↔ белый список (T-20261107-03); в раскладке образа код находит приоры практики, planner не ищет файлы вне пакета (T-20261107-07)
 
   floorplan:
+    needs: changes
+    if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # floorplan: планы этажей и проба /try (tests/floorplan, tools/floorplan/etazhi)
     runs-on: ubuntu-latest
     timeout-minutes: 30   # норма 4–6 мин; 18.12 шард 2 завис на 92 % и стоял 2,5 ч, держа пуш (TG 7745) — снимаем сами, без ожидания
@@ -442,6 +474,8 @@ jobs:
         if: matrix.shard == 6
 
   scout-render:
+    needs: changes
+    if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # scout-render: scout, ассеты, покраска, рендер, правила конвейера
     runs-on: ubuntu-latest
     strategy:
@@ -859,6 +893,8 @@ jobs:
       - run: python -m pytest infra/server/ads-watchdog/tests -q -p no:cacheprovider
 
   draft-image:
+    needs: changes
+    if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # Образ сервиса кадров собирается ИЗ РЕПОЗИТОРИЯ (b2b-08, ADR-0267): сборка проверяет импорты HTTP-рендера —
     # файл, которого нет в git (как styles.json до 13.10), ловится здесь, а не при пересоздании контейнера на проде.
     runs-on: ubuntu-latest
@@ -1046,6 +1082,8 @@ jobs:
           docker buildx imagetools inspect "${IMAGE}:${TARGET_SHA}"
 
   scout-orient:
+    needs: changes
+    if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # Контракт ориентаций мешей (ADR-0129/0131): процедурная фикстура, знаки замером —
     # регресс конвенции ловится до мерджа, а не на кривой сцене.
     runs-on: ubuntu-latest
@@ -1290,6 +1328,8 @@ jobs:
         run: python tools/assets/tests/test_phone_copy.py   # версия модели для телефона (T-20261211-szhatie, rt-phone.json): ≤150 тыс. граней, проверка (габариты/части/материалы/вес/текстура), плохой вход → телефон берёт основную; настоящая упаковка — только где есть gltfpack
 
   scout-selftest:
+    needs: changes
+    if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # Селфтесты загрузки каталога (план catalog-load-hardening П0.4): правила разбора фида, единиц
     # размеров, реф-ссылок, наличия и свежести закреплены таблицами случаев; данные вне git
     # подменяются мини-фикстурами из tools/scout/tests/fixtures. Плюс сверка двух копий модуля
