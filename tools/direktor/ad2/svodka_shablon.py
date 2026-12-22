@@ -13,6 +13,7 @@
 то же + этапы с весами + «как считается» (формула, источник, отпечаток файла состава, не проверяемые этапы). Счётчики «принято N из M по плану дня» не используются."""
 import json
 import os
+import re
 import sys
 from datetime import datetime
 
@@ -135,8 +136,12 @@ def kak_schitaetsya(g, sost_d, sha):
     return out
 
 
+MAKS_ZADACH_V_NAPRAVLENII = 3
+ZNAK_ZADACHI = re.compile(r'^\S+ (Z\d+[а-я]?) · ')
+
+
 def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
-             c=None, podrobno=False):
+             c=None, podrobno=False, nepolnye=()):
     """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования)."""
     out = [f'*{zagolovok(now)}*']
     g = sg.gotovnost(sost, prinyatye, sut_v_baze) if sost else None
@@ -146,6 +151,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
     mesh += [f"• {kratko_z(z)} — стоит {round(stoit[z['id']])} ч" for z in zz
              if z['id'] in stoit and z['pr'] < 100 and not z.get('prinyata') and not sv.ZHDYOT.search(z.get('kto', ''))][:3]
     mesh += [x for x in (dengi or '').split('\n') if x.strip()] + ([vykladka] if vykladka else [])
+    mesh += list(nepolnye)                                          # «❗ Не видно рабочих на …: «стоит N ч» может быть неполным» — честная строка, а не спокойный вид
     if ne_vidno:
         mesh.append(f'{NET_DANNYH.capitalize()}: ' + ', '.join(ne_vidno))
     out += mesh + (['Ничего не мешает.'] if len(mesh) == 1 else []) + ['']
@@ -157,6 +163,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
     gotovye = [x for x in chast if x.startswith('✅')]
     if g:
         po_id = {z['id']: z for z in zz}
+        po_zadache = {m[1]: x for x in chast for m in [ZNAK_ZADACHI.match(x)] if m}      # готовые строки задач: что · % · дальше/ждёт/стоит
         out += gotovye + ([''] if gotovye else []) + ['Детально:']
         for i, n in enumerate(g['napravleniya'], 1):
             ids = [e['z'] for e in n['etapy']]
@@ -164,6 +171,9 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
             rn = rabotniki_napravleniya(c, now, ids) if c is not None else None
             out.append('👷 ' + (' · '.join(f'{m} — {k}' for m, k in rn.items()) if rn else NET_DANNYH))
             out.append(' '.join(predlozheniya(n, po_id, stoit, rn is not None)))
+            otkr = [po_zadache[e['z']] for e in n['etapy'] if not e['prinyat'] and e['z'] in po_zadache and not po_zadache[e['z']].startswith('✅')]
+            lim = len(otkr) if podrobno else MAKS_ZADACH_V_NAPRAVLENII
+            out += otkr[:lim] + ([f'… ещё {len(otkr) - lim} — в /plan'] if len(otkr) > lim else [])
             if podrobno:
                 out += [f"• {'принят' if e['prinyat'] else 'не принят'} — {e['z']} · {obrezat(e['chto'], 70)} (вес {e['ves']})" for e in n['etapy']]
             out.append('')

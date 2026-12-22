@@ -454,7 +454,8 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         sost, sha, prichina = sg.zagruzit()
         t = shb.kratkaya(zz, prezhde, stoit, now, voprosy=v_text, dengi=d, vykladka=vykladka_vladeltsu, rab=shb.rabotniki(c, now), prinyatye=pri['prinyatye'],
                          sut_v_baze={z['id'] for z in zz}, sost=sost, sha=sha, prichina=prichina, prior=shb.prioritet(c, sost),
-                         ne_vidno=[x for x in p['ne_vidno'] if not x.startswith('рабочие ')], soobshch=soobshcheny(c), c=c, podrobno=shablon == 'plan')
+                         ne_vidno=[x for x in p['ne_vidno'] if not x.startswith('рабочие ')], soobshch=soobshcheny(c), c=c, podrobno=shablon == 'plan',
+                         nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')])
     else:
         t = kratkaya(zz, prezhde, stoit, now, v_text, dop=dop, soobshch=soobshcheny(c))
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
