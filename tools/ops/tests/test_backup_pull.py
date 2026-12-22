@@ -43,7 +43,7 @@ def st(tmp_path: Path):
     raw.write_text(SHIM_RAW)
     raw.chmod(0o755)
     alert = tmp_path / "alert.sh"
-    alert.write_text('#!/bin/bash\necho "$1" >> "$ALERT_LOG"\n')
+    alert.write_text('#!/bin/bash\necho "${ALERT_TO:-owner}|$1" >> "$ALERT_LOG"\n')      # адресат (Z102): ALERT_TO=director — журнал директора, иначе владельцу
     env = {**os.environ, "SRV": "backup@test", "DST": str(dst), "RSYNC_RSH": str(shim), "SHIM_LOG": str(log), "SHIM_ROOT": str(root),
            "ALERT": str(alert), "ALERT_LOG": str(tmp_path / "alert.log")}
     return type("S", (), {"root": root, "dst": dst, "log": log, "env": env, "tmp": tmp_path, "raw": raw, "alert": tmp_path / "alert.log"})
@@ -122,6 +122,48 @@ def test_net_dampov_trevoga(st):
 def test_server_ne_otvetil(st):
     r = run(st, SHIM_ROOT=str(st.tmp / "net-takoj-papki"))
     assert r.returncode == 1 and "FAIL сервер не ответил" in plog(st) and st.alert.exists()
+
+
+def alerts(st) -> list:
+    return st.alert.read_text().splitlines() if st.alert.exists() else []
+
+
+def test_pervaya_osechka_direktoru_ne_vladeltsu(st):
+    """Z102 (22.12): разовая осечка — строкой директору, владельцу в Telegram не идёт."""
+    r = run(st)                                                       # на сервере пусто → сбой «нет дампов»
+    a = alerts(st)
+    assert r.returncode == 1 and len(a) == 1 and a[0].startswith("director|") and "бэкап прод-базы не скопирован" in a[0], a
+    assert (st.dst / "fail-streak").read_text().split()[1] == "1"
+
+
+def test_vtoraya_noch_podryad_vladeltsu_prostymi_slovami(st):
+    st.dst.mkdir()
+    (st.dst / "fail-streak").write_text("2020-01-01 1\n")             # вчера (любые другие сутки) — сбой был
+    r = run(st)
+    a = alerts(st)
+    assert r.returncode == 1 and len(a) == 1 and a[0].startswith("owner|"), a
+    assert "2 дн. подряд" in a[0] and "Копия базы сайта вне сервера" in a[0] and "rsync" not in a[0].split("причина")[0]
+    assert (st.dst / "fail-streak").read_text().split()[1] == "2"
+
+
+def test_tot_zhe_den_serii_ne_pribavlyaet(st):
+    """Два запуска в одни сутки (ручной повтор) — это одна ночь, не «2 ночи подряд»."""
+    run(st)
+    run(st)
+    a = alerts(st)
+    assert len(a) == 2 and all(x.startswith("director|") for x in a), a
+    assert (st.dst / "fail-streak").read_text().split()[1] == "1"
+
+
+def test_uspeh_sbrasyvaet_seriyu(st):
+    st.dst.mkdir()
+    (st.dst / "fail-streak").write_text("2020-01-01 1\n")
+    dump(st.root, "db-20261207-033001.sql.gz", b"-- new\n" * 3000, 5)
+    assert run(st).returncode == 0 and not (st.dst / "fail-streak").exists() and alerts(st) == []
+    (st.root / "db-20261207-033001.sql.gz").unlink()
+    run(st)                                                           # снова сбой — серия с нуля: снова директору
+    a = alerts(st)
+    assert len(a) == 1 and a[0].startswith("director|"), a
 
 
 def test_bityj_gzip_ne_ostayotsya(st):

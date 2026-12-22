@@ -19,6 +19,7 @@ BK=${DW_BK:-/opt/remlab/backups}
 ENVF=${DW_ENVF:-/opt/remlab/catalog-watchdog/.env}
 CLEANUP=${DW_CLEANUP:-/opt/remlab/scripts/cleanup.sh}
 STAMP_DISK=$BK/.disk-alert-at
+STATE_DISK=$BK/.disk-alert-state   # «% свободно_ГБ» на момент прошлого напоминания (Z102: «растёт / не растёт»)
 STAMP_APP=$BK/.app-restarts
 mkdir -p "$BK"
 
@@ -48,9 +49,22 @@ if [ "${use:-0}" -ge "$THRESH" ]; then
   meshes=$(du -sm /opt/remlab/meshes 2>/dev/null | cut -f1)
   if [ "${use2:-0}" -ge "$THRESH" ]; then
     free=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
-    msg="Диск сервера сайта занят на ${use2}% (порог ${THRESH}%), свободно ${free:-?} ГБ. Автоочистка не помогла. Если дойдёт до 100 %, сайт и демо встанут — нужно освободить место (меши ${meshes:-?} МБ, служебных папок .staging ${staging}). Напомню раз в сутки, а при 95 % и больше — раз в 6 часов."
+    # Z102 (директор 22.12): «растёт / не растёт» — по свободным ГБ с прошлого напоминания (в нём же % — для человека). Первое напоминание — без сравнения.
+    trend=""
+    if [ -s "$STATE_DISK" ]; then
+      read -r prev_use prev_free < "$STATE_DISK" || true
+      if [ -n "${prev_free:-}" ] && [ -n "${free:-}" ]; then
+        if [ "$free" -lt "$prev_free" ]; then trend=" С прошлого напоминания диск ЗАПОЛНЯЕТСЯ: свободно было ${prev_free} ГБ, стало ${free} ГБ (${prev_use}% → ${use2}%)."
+        elif [ "$free" -gt "$prev_free" ]; then trend=" С прошлого напоминания стало свободнее: было ${prev_free} ГБ, стало ${free} ГБ (${prev_use}% → ${use2}%)."
+        else trend=" С прошлого напоминания не растёт: свободно по-прежнему ${free} ГБ."; fi
+      fi
+    fi
+    msg="Диск сервера сайта занят на ${use2}% (порог ${THRESH}%), свободно ${free:-?} ГБ.${trend} Автоочистка не помогла. Если дойдёт до 100 %, сайт и демо встанут — нужно освободить место (меши ${meshes:-?} МБ, служебных папок .staging ${staging}). Напомню раз в сутки, а при 95 % и больше — раз в 6 часов."
     gap=86400; [ "${use2:-0}" -ge 95 ] && gap=21600
-    if ! throttled "$STAMP_DISK" "$gap"; then tg "$msg"; [ -n "${DRY:-}" ] || date +%s > "$STAMP_DISK"; fi
+    if ! throttled "$STAMP_DISK" "$gap"; then
+      tg "$msg"
+      [ -n "${DRY:-}" ] || { date +%s > "$STAMP_DISK"; echo "$use2 ${free:-0}" > "$STATE_DISK"; }
+    fi
   else
     tg "Диск сервера сайта был занят на ${use}% (порог ${THRESH}%), автоочистка освободила до ${use2}% — само, без вас."
   fi

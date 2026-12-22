@@ -22,7 +22,22 @@ ALERT=${ALERT:-"$(dirname "$0")/../scout/alert.sh"}
 if [ -n "${RSYNC_RSH:-}" ]; then RSH=$RSYNC_RSH
 else RSH="ssh -p $SSH_PORT -o ConnectTimeout=20 -o BatchMode=yes${SSH_KEY:+ -i $SSH_KEY -o IdentitiesOnly=yes}"; fi
 mkdir -p "$DST"
-fail() { echo "$(date -u +%FT%TZ) FAIL $1" >> "$DST/pull.log"; bash "$ALERT" "🔴 бэкап прод-базы не скопирован на DEV: $1" || true; exit 1; }
+# Z102 (директор 22.12): разовая осечка — строкой директору (ALERT_TO=director, не в Telegram); вторая и дальше — владельцу, простыми словами.
+# «Подряд» = разные сутки с провалом без успеха между ними (файл fail-streak: «дата N»; тот же день не прибавляет; успех — файл удаляется).
+STREAK="$DST/fail-streak"
+fail() {
+  echo "$(date -u +%FT%TZ) FAIL $1" >> "$DST/pull.log"
+  local today sd="" sn=0 n; today=$(date -u +%F)
+  [ -f "$STREAK" ] && read -r sd sn < "$STREAK"
+  if [ "$sd" = "$today" ]; then n=${sn:-1}; else n=$(( ${sn:-0} + 1 )); fi
+  echo "$today $n" > "$STREAK"
+  if [ "$n" -ge 2 ]; then
+    bash "$ALERT" "🔴 Копия базы сайта вне сервера не обновлялась $n дн. подряд — причина: $1. Это страховка на случай потери сервера; разбирает директор." || true
+  else
+    ALERT_TO=director bash "$ALERT" "🔴 бэкап прод-базы не скопирован на DEV: $1 (первая осечка; владельцу напишу, если повторится на следующие сутки)" || true
+  fi
+  exit 1
+}
 # FRESH=1 — приёмка Б3 «новым ключом в пустой каталог»: в DST не должно быть дампов (иначе «успех» мог бы быть чужим старым файлом), качает всегда.
 if [ "${FRESH:-0}" = 1 ] && compgen -G "$DST/db-*.sql.gz" >/dev/null; then fail "FRESH=1: в $DST уже есть дампы — нужен пустой каталог (DST=<новый>)"; fi
 
@@ -64,4 +79,5 @@ if [ -n "$prev" ]; then
 fi
 ls -t "$DST"/db-*.sql.gz | tail -n +15 | xargs -r rm -f
 for c in "$DST"/db-*.counts; do [ -e "$c" ] && [ ! -e "${c%.counts}.sql.gz" ] && rm -f "$c"; done
+rm -f "$STREAK"
 echo "$(date -u +%FT%TZ) ok $name $(du -h "$DST/$name" | cut -f1) справка=$csn $how" >> "$DST/pull.log"

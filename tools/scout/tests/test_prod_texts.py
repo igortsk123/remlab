@@ -44,10 +44,12 @@ def check(name, cond, extra=''):
     fails += 0 if cond else 1
 
 
-def run(case, script, args=(), stamp_age_h=None, **env):
+def run(case, script, args=(), stamp_age_h=None, state=None, **env):
     d = os.path.join(BASE, case)
     os.makedirs(os.path.join(d, 'bin'))
     os.makedirs(os.path.join(d, 'bk'))
+    if state is not None:                                   # «% свободно_ГБ» на момент прошлого напоминания
+        open(os.path.join(d, 'bk', '.disk-alert-state'), 'w').write(state + '\n')
     for n, body in FAKES.items():
         p = os.path.join(d, 'bin', n)
         open(p, 'w', encoding='utf-8').write(body)
@@ -78,6 +80,19 @@ rc, out, _ = run('d3', 'disk-watchdog.sh', ['80'], stamp_age_h=25, FAKE_USE=89)
 check('отметка 25 ч назад — шлёт', rc == 0 and len(dtg(out)) == 1, out)
 rc, out, _ = run('d4', 'disk-watchdog.sh', ['80'], stamp_age_h=7, FAKE_USE=96)
 check('96 % и отметка 7 ч назад — шлёт (при 95 % и больше раз в 6 ч)', rc == 0 and len(dtg(out)) == 1, out)
+# Z102 (22.12): «растёт / не растёт» с прошлого напоминания — по свободным ГБ
+rc, out, _ = run('t0', 'disk-watchdog.sh', ['80'], stamp_age_h=25, FAKE_USE=82, FAKE_FREE=7)
+check('первое напоминание — без сравнения («С прошлого» нет)', rc == 0 and len(dtg(out)) == 1 and 'С прошлого' not in out, out)
+rc, out, _ = run('t1', 'disk-watchdog.sh', ['80'], stamp_age_h=25, state='81 9', FAKE_USE=82, FAKE_FREE=7)
+check('свободно было 9, стало 7 — «ЗАПОЛНЯЕТСЯ … 81% → 82%»', 'ЗАПОЛНЯЕТСЯ: свободно было 9 ГБ, стало 7 ГБ (81% → 82%)' in out, out)
+rc, out, _ = run('t2', 'disk-watchdog.sh', ['80'], stamp_age_h=25, state='82 7', FAKE_USE=82, FAKE_FREE=7)
+check('было 7, стало 7 — «не растёт»', 'не растёт: свободно по-прежнему 7 ГБ' in out and 'ЗАПОЛНЯЕТСЯ' not in out, out)
+rc, out, _ = run('t3', 'disk-watchdog.sh', ['80'], stamp_age_h=25, state='85 4', FAKE_USE=82, FAKE_FREE=7)
+check('было 4, стало 7 — «стало свободнее»', 'стало свободнее: было 4 ГБ, стало 7 ГБ' in out, out)
+rc, out, _ = run('t4', 'disk-watchdog.sh', ['80'], stamp_age_h=8, state='81 9', FAKE_USE=82, FAKE_FREE=7)
+check('сравнение не меняет частоту: отметка 8 ч назад — по-прежнему тишина', dtg(out) == [], out)
+d_state = os.path.join(BASE, 'd3', 'bk', '.disk-alert-state')
+check('DRY — состояние не пишется (проба ничего не оставляет)', not os.path.exists(d_state))
 rc, out, _ = run('d5', 'disk-watchdog.sh', ['80'], FAKE_USE=60)
 check('ниже порога — тишина', rc == 0 and dtg(out) == [], out)
 # автоочистка помогла: df даёт 85 до cleanup и 70 после — подмена cleanup меняет значение

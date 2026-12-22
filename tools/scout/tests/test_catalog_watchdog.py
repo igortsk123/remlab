@@ -107,7 +107,9 @@ def main() -> int:
         rc, msg, _, err = watchdog(td, ok_today)
         check('сегодня ok — тихо', rc == 0 and msg == '', msg + err)
         rc, msg, _, err = watchdog(td, fail_today)
-        check('сегодня FAIL — «не обновился полностью … stock_check»', rc == 0 and 'не обновился полностью' in msg and 'stock_check' in msg, msg + err)
+        check('сегодня FAIL — «не обновился полностью», без имён шагов и «refresh.log» (Z102: владельцу простыми словами)',
+              rc == 0 and 'не обновился полностью' in msg and 'stock_check' not in msg and 'шаги' not in msg and 'refresh.log' not in msg
+              and 'Разбирает директор' in msg, msg + err)
         rc, msg, sec, err = watchdog(td, s, later=ok_today)
         check('идёт → кончился ok — тихо, сторож дождался', rc == 0 and msg == '' and sec >= 1, f'{msg} {sec:.1f} {err}')
         rc, msg, sec, err = watchdog(td, s, later=fail_today)

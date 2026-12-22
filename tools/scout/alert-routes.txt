@@ -6,3 +6,5 @@ director	^(❗ )?(WARN:disk_|диск pakardev|перенос логов на HD
 director	^Туры после выкладки демо	tools/ops/tour-reissue.sh
 director	^⚠️ правила: просрочено	tools/ops/rules_guard.py
 director	^(Меши: окно дешёвого тарифа|Пульс мешей)	tools/scout/salad/batch_window.sh, money_guard.py
+# 22.12 (директор, Z102 ❓1): каталог — ОДНО сообщение владельцу от прод-сторожа (infra/server/scripts/catalog-watchdog.sh, без имён шагов); сводка DEV о том же прогоне — директору
+director	^remlab каталог [0-9]{4}-[0-9]{2}-[0-9]{2}: прогон	tools/scout/refresh_digest.py

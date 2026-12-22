@@ -672,10 +672,19 @@ def last_run_id() -> str:
     return rows[0][0] if rows else ''
 
 
-def alert(text: str) -> None:
+def alert(text: str, director: bool = False) -> None:
+    """director=True (Z102): строкой в журнал директора, не в Telegram (ALERT_TO=director для alert.sh)."""
     sh = os.path.join(HERE, 'alert.sh')
     if os.path.exists(sh):
-        os.system(f'bash {sh} "{text}" || true')
+        os.system(f'{"ALERT_TO=director " if director else ""}bash {sh} "{text}" || true')
+
+
+def quarantine_texts(quarantine) -> tuple[str, str]:
+    """(владельцу, директору): владельцу — число без номеров магазинов, номера — только в журнал директора (Z102, 22.12)."""
+    n = len(quarantine)
+    owner = (f'Каталог: проверка наличия временно пропустила {n} магазин{"" if n == 1 else "а" if 2 <= n <= 4 else "ов"} — '
+             f'у них разом «нет в наличии» стало слишком много, похоже на сбой их сайта. Прежнее наличие оставлено, разбирает директор.')
+    return owner, f'remlab: stock_check — магазины в карантине {list(quarantine)} (всплеск отрицательных, вердикты не применены)'
 
 
 def shadow_candidates(shop: str, n_alive: int, n_unknown: int, n_neg: int) -> list:
@@ -778,8 +787,9 @@ def main() -> int:
     if bad:
         alert(f'remlab: сторож наличия — {bad} расхождений с формулой после stock_check')
     if report['quarantine']:
-        alert(f'remlab: stock_check — магазины в карантине {report["quarantine"]} '
-              f'(всплеск отрицательных, вердикты не применены)')
+        owner_txt, director_txt = quarantine_texts(report['quarantine'])
+        alert(owner_txt)
+        alert(director_txt, director=True)
         # статус шага refresh_daily — warn (conv-12 п.1): раньше карантин был виден только тревогой, шаг писал ok
         print(f'WARN:stock_quarantine: магазины в карантине {report["quarantine"]} — вердикты наличия не применены')
     return 1 if bad else 0
@@ -862,7 +872,15 @@ def _selftest() -> int:
         got = fold(hist)[0]
         if got != want:
             bad += 1; print(f'  FAIL fold {[h[0] for h in hist]}: {got}, ожидалось {want}')
-    print(f'stock_check selftest: случаев {1 + len(cases) + len(d_cases) + n_h}, ошибок {bad}')
+    # Z102 (22.12): владельцу — без номеров магазинов; номера — в журнал директора
+    q_cases = 0
+    for q, word in (([109882], 'магазин'), ([109882, 114082, 114667], 'магазина'), ([1, 2, 3, 4, 5], 'магазинов')):
+        q_cases += 1
+        o_txt, d_txt = quarantine_texts(q)
+        if not (f'{len(q)} {word} ' in o_txt and not any(str(x) in o_txt for x in q if x > 9) and '[' not in o_txt
+                and all(str(x) in d_txt for x in q) and 'карантин' in d_txt):
+            bad += 1; print(f'  FAIL quarantine_texts {q}: {o_txt!r} / {d_txt!r}')
+    print(f'stock_check selftest: случаев {1 + len(cases) + len(d_cases) + n_h + q_cases}, ошибок {bad}')
     return 1 if bad else 0
 
 

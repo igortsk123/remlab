@@ -68,13 +68,53 @@ def scan_stream(f, chunk_size: int = 1 << 20) -> tuple[int, set[int]]:
     return offers, mids
 
 
-def _alert(msg: str) -> None:
+def _alert(msg: str, director: bool = False) -> None:
     """alert.sh с повтором ждёт до ~2,5 мин (урок 551). Не дождались / не запустился — строка WARN (попадёт в дайджест),
-    шаг не падает: до 05.11 TimeoutExpired здесь не ловился и ронял бы ночной шаг до load3 (T-20261105-31/2)."""
+    шаг не падает: до 05.11 TimeoutExpired здесь не ловился и ронял бы ночной шаг до load3 (T-20261105-31/2).
+    director=True (Z102): не в Telegram, а строкой в журнал директора (ALERT_TO=director для alert.sh)."""
+    kw = {'env': {**os.environ, 'ALERT_TO': 'director'}} if director else {}
     try:
-        subprocess.run(['bash', os.path.join(HERE, 'alert.sh'), msg], timeout=180)
+        subprocess.run(['bash', os.path.join(HERE, 'alert.sh'), msg], timeout=180, **kw)
     except (subprocess.TimeoutExpired, OSError) as e:
         print(f'WARN:alert_timeout: тревога не отправлена ({type(e).__name__}): {msg[:150]}', flush=True)
+
+
+# Z102 (директор 22.12, ❓1): протухший фид и мёртвая ссылка выгрузки — ОДНО сообщение владельцу раз в сутки, простыми словами, без хешей;
+# хеши, даты и часы — директору строкой в журнал. Раньше было два разных текста («ссылки не отдаются 2+ дня» и «фид протух»), оба каждые сутки.
+STALE_STAMP = os.path.join(HERE, 'feed-stale-alert.at')   # метка: когда владельцу писали в последний раз (вне git, как feed-freshness.json)
+STALE_GAP_H = 23                                          # крон раз в сутки; 23 ч, а не 24, чтобы прогон на минуту раньше вчерашнего не выпал
+
+
+def stale_texts(items: list) -> tuple[str, str]:
+    """items = [(хеш, yml_date, возраст_ч)] → (текст владельцу, текст директору)."""
+    n, days = len(items), round(max(a for _, _, a in items) / 24)
+    who = 'Фид магазина Гдеслона не обновляется' if n == 1 else f'Фиды {n} магазинов Гдеслона не обновляются'
+    owner = (f'{who} уже {days} дн. Цены и наличие у их товаров устарели. '
+             f'Нужна новая ссылка в кабинете Гдеслона — это ваше решение.')
+    det = '; '.join(f'{h[:12]} (yml_date {d}, {a:.0f} ч)' for h, d, a in items)
+    return owner, f'remlab: протухшие фиды — {det}. Владельцу ушло одно сообщение «нужна новая ссылка» (раз в сутки).'
+
+
+def notify_stale(items: list, now: float | None = None, stamp: str = STALE_STAMP, send=None) -> bool:
+    """Директору — подробности каждый прогон; владельцу — раз в STALE_GAP_H часов. True — владельцу отправлено."""
+    if not items:
+        return False
+    send = send or _alert
+    now = time.time() if now is None else now
+    owner, director = stale_texts(items)
+    send(director, director=True)
+    try:
+        last = float(open(stamp).read().strip())
+    except (OSError, ValueError):
+        last = 0.0
+    if now - last < STALE_GAP_H * 3600:
+        return False
+    send(owner)
+    try:
+        open(stamp, 'w').write(str(int(now)))
+    except OSError:
+        pass                                                      # метку не записать — лучше повторить, чем потерять
+    return True
 
 
 # реестр «фид → mid магазина» (для broken-фидов, где mids из архива не прочитать):
@@ -90,7 +130,7 @@ def scan() -> dict:
         except json.JSONDecodeError:
             pass
     now = time.time()
-    out = {}
+    out, stale = {}, []
     for zp in sorted(glob.glob(os.path.join(HERE, 'feeds2', '*.xml.zip'))):
         h = os.path.basename(zp).split('.')[0]
         offers, yml_date = 0, None
@@ -140,11 +180,11 @@ def scan() -> dict:
                        f'скачался «успешно», но каталог пуст')
         elif state == 'stale':
             print(f'WARN:feed_stale: фид {h[:12]} протух — yml_date {yml_date} ({age_h:.0f} ч), карантин источника', flush=True)
-            _alert(f'remlab: фид {h[:12]} протух — yml_date {yml_date} ({age_h:.0f} ч), '
-                   f'товары едут на старых ценах/наличии')
+            stale.append((h, yml_date, age_h))                    # одно сообщение на все протухшие фиды — после цикла (notify_stale)
         out[h] = {'offers': offers, 'prev_offers': prev_offers, 'mids': sorted(mids),
                   'yml_date': yml_date, 'age_hours': age_h, 'state': state}
     json.dump(out, open(STATE, 'w'), ensure_ascii=False, indent=1)
+    notify_stale(stale, now)
     return out
 
 
@@ -199,6 +239,38 @@ def selftest() -> int:
     finally:
         subprocess.run = real
     check('alert_timeout_180', seen, [180])
+    # (6) Z102: протухшие фиды — ОДНО сообщение владельцу раз в сутки (без хешей, без «yml_date»), подробности — директору
+    import tempfile
+    sent, stamp = [], os.path.join(tempfile.mkdtemp(prefix='feed-stale-'), 'stale.at')
+
+    def send(text, director=False):
+        sent.append((director, text))
+    two = [('4255a3608faf9999', '2026-11-01 14:07', 1224.0), ('b' * 40, '2026-12-01 10:00', 500.0)]
+    one = two[:1]
+    owner, det = stale_texts(two)
+    check('stale_owner_plain', ('2 магазинов' in owner and '51 дн' in owner and 'кабинете Гдеслона' in owner
+                                 and '4255a3608faf' not in owner and 'yml_date' not in owner and 'протух' not in owner), True)
+    check('stale_one_feed', stale_texts(one)[0].startswith('Фид магазина Гдеслона не обновляется уже 51 дн.'), True)
+    check('stale_director_details', '4255a3608faf' in det and 'yml_date 2026-11-01 14:07' in det, True)
+    t0 = 1_800_000_000.0
+    check('stale_first_sent', notify_stale(two, t0, stamp, send), True)
+    check('stale_first_two_msgs', [d for d, _ in sent], [True, False])      # директору подробности, владельцу — одно сообщение
+    sent.clear()
+    check('stale_same_day_silent', notify_stale(two, t0 + 3600 * 5, stamp, send), False)
+    check('stale_same_day_director_only', [d for d, _ in sent], [True])
+    sent.clear()
+    check('stale_next_day_sent', notify_stale(two, t0 + 3600 * 24, stamp, send), True)
+    check('stale_next_day_owner_once', [d for d, _ in sent].count(False), 1)
+    sent.clear()
+    check('stale_none_silent', (notify_stale([], t0 + 9e5, stamp, send), sent), (False, []))
+    seen_env = []
+    subprocess.run = lambda args, **k: seen_env.append(k.get('env', {}).get('ALERT_TO'))
+    try:
+        _alert('x', director=True)
+        _alert('y')
+    finally:
+        subprocess.run = real
+    check('alert_director_env', seen_env, ['director', None])
     print('feed_guard selftest:', 'FAIL' if bad else 'ok')
     return 1 if bad else 0
 
