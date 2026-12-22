@@ -20,7 +20,7 @@ pokaz() {
   echo "maxretry: $(f2b_get maxretry)  findtime: $(f2b_get findtime)  bantime: $(f2b_get bantime)"
   echo "порты jail: $(fail2ban-client get sshd actionproperties "$(fail2ban-client get sshd actions | head -1)" 2>/dev/null | tr '\n' ' ')"
   fail2ban-client status sshd 2>&1 | sed -n 1,10p
-  echo "цепочки бана IPv4: $(iptables -S 2>/dev/null | grep -c 'f2b-')  IPv6: $(ip6tables -S 2>/dev/null | grep -c 'f2b-')"
+  echo "бан (nftables — действие jail): строк с набором IPv4: $(nft list ruleset 2>/dev/null | grep -c 'addr-set-sshd')  IPv6: $(nft list ruleset 2>/dev/null | grep -c 'addr6-set-sshd')"
   echo "== журнал systemd =="
   journalctl --disk-usage 2>&1
   systemd-analyze cat-config systemd/journald.conf 2>/dev/null | grep -E '^(SystemMaxUse|SystemKeepFree|SystemMaxFileSize|MaxRetentionSec|RuntimeMaxUse)=' | sort -u
@@ -42,9 +42,12 @@ case "$mode" in
     now="ignoreip=$(f2b_get ignoreip | tr '\n' ' ')"
     was="$(grep '^ignoreip=' "$snap")"
     [ "$now" = "$was" ] && ok "белый список не изменился" || fail "белый список изменился: было «$was», стало «$now»"
+    # на сервере действие jail — nftables (опись Б0–Б1), не iptables: правило бана и порты видны в `nft list ruleset`
+    f2brs="$(nft list ruleset 2>/dev/null | grep -E 'addr6?-set-sshd' | grep -E 'dport')"
     for p in 22 22222; do
-      iptables -S INPUT 2>/dev/null | grep -- '-j f2b-sshd' | grep -Eq "[ ,]$p([, ]|\$)" && ok "бан на порту $p (IPv4)" || fail "в iptables нет бана на порту $p (цепочка f2b-sshd)"
+      printf '%s\n' "$f2brs" | grep -Eq "[ ,{]$p[ ,}]" && ok "бан на порту $p (nftables)" || fail "в правилах fail2ban (nft) нет порта $p"
     done
+    nft list ruleset 2>/dev/null | grep -q 'addr6-set-sshd' && ok "есть набор для IPv6-адресов" || fail "нет набора addr6-set-sshd — бан IPv6-адресов не работает"
     [ "$(f2b_get maxretry)" = "3" ] || fail "maxretry не 3"
     jd="$(journalctl --disk-usage 2>&1 | grep -oE '[0-9.]+[KMGT]' | head -1)"
     echo "журнал занимает: ${jd:-?}"

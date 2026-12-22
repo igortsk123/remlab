@@ -6,11 +6,14 @@
     рост срока включён и ограничен; НЕТ `ignoreip` (файл затёр бы белый список своих адресов), НЕТ `[DEFAULT]`, `filter`, `backend`, `banaction`.
   • journald `50-remlab-limit.conf`: у журнала есть потолок (100 МБ…1 ГБ), свободное место ≥ 1 ГБ, файл ≤ потолка, срок хранения задан и ≥ 1 суток,
     память журнала ≤ 200 МБ; журнал не выключен (`Storage=none`) и не отключена запись (`ForwardTo…` не трогаем).
+  • Б4 `firewall/ip6-input.sh plan` (фильтр IPv6 INPUT): `-P INPUT DROP` ровно одна и последняя; первым `-i lo`; есть ответы на свои соединения и ICMPv6 (NDP, ошибки пути);
+    открыты по tcp ровно 22, 22222, 8444, 9443, 8443, 443, а 80 и 2222 — нет; в скрипте нет `-F`/`-X`/загрузки файла правил на живую систему/остановки служб.
 Запуск: `python3 tools/ops/hardening_conf_check.py` (выход 0 — чисто, 1 — список проблем) · тесты: tools/ops/tests/test_hardening_conf_check.py"""
 from __future__ import annotations
 
 import configparser
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,6 +22,10 @@ HARD = ROOT / "infra" / "server" / "hardening"
 JAIL = HARD / "fail2ban" / "jail.d" / "remlab-sshd.local"
 JOURNALD = HARD / "journald" / "50-remlab-limit.conf"
 PORTS = {22, 22222}
+IP6 = HARD / "firewall" / "ip6-input.sh"
+TAG = "remlab-z101-b4"
+OPEN6 = {22, 22222, 8444, 9443, 8443, 443}   # ssh, VPN, соседи (не закрывать), сайт
+CLOSED6 = {80, 2222}                        # заглушка nginx и панель VPN (по v6 не ходит)
 
 _UNITS_T = {"s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600, "hour": 3600, "d": 86400, "day": 86400, "w": 604800, "week": 604800, "month": 2592000}
 _UNITS_B = {"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30, "t": 1 << 40}
@@ -109,8 +116,63 @@ def check_journald(path: Path = JOURNALD) -> list[str]:
     return bad
 
 
+def _ports(arg: str) -> set[int]:
+    return {int(p) for p in arg.split(",") if p.isdigit()}
+
+
+def check_ip6(script: Path = IP6) -> list[str]:
+    """Б4: `ip6-input.sh plan` — список команд IPv6-фильтра. Не пустит: потерю ssh, лишний открытый порт, закрытый VPN, DROP не последним, разрушающие команды."""
+    try:
+        out = subprocess.run(["bash", str(script), "plan"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        return [f"ip6: plan не запускается ({e.__class__.__name__})"]
+    if out.returncode != 0:
+        return [f"ip6: plan вернул код {out.returncode}: {out.stderr.strip()[:200]}"]
+    lines = [l.strip() for l in out.stdout.splitlines() if l.strip() and not l.startswith("#")]
+    bad: list[str] = []
+    if not lines or not lines[-1].endswith("-P INPUT DROP") or sum("-P INPUT" in l for l in lines) != 1:
+        bad.append("ip6: «-P INPUT DROP» должна быть ровно одна и ПОСЛЕДНЕЙ (иначе окно, когда вход закрыт, а правил ещё нет)")
+    rules = [l for l in lines if "-A INPUT" in l]
+    if len(rules) != len(lines) - 1:
+        bad.append("ip6: в плане есть команды кроме «-A INPUT … -j ACCEPT» и «-P INPUT DROP»")
+    if not rules or " -i lo " not in rules[0]:
+        bad.append("ip6: первым правилом должно быть «-i lo»")
+    open_tcp: set[int] = set()
+    icmp: set[str] = set()
+    for r in rules:
+        if not r.endswith("-j ACCEPT") or f"--comment {TAG}" not in r:
+            bad.append(f"ip6: правило без «-j ACCEPT» или метки {TAG}: {r}")
+        m = re.search(r"-p (tcp|udp)\b.*?--dports? (\S+)", r)
+        if m and m.group(1) == "tcp":
+            open_tcp |= _ports(m.group(2))
+        m = re.search(r"--icmpv6-type (\S+)", r)
+        if m:
+            icmp.add(m.group(1))
+    if "--ctstate RELATED,ESTABLISHED" not in " ".join(rules):
+        bad.append("ip6: нет правила RELATED,ESTABLISHED (ответы на свои соединения)")
+    need_icmp = {"destination-unreachable", "packet-too-big", "time-exceeded", "parameter-problem", "router-advertisement", "neighbour-solicitation", "neighbour-advertisement"}
+    if need_icmp - icmp:
+        bad.append(f"ip6: не хватает ICMPv6 (без него сеть IPv6 ломается): {sorted(need_icmp - icmp)}")
+    if open_tcp != OPEN6:
+        bad.append(f"ip6: открытые tcp-порты {sorted(open_tcp)} ≠ ожидаемые {sorted(OPEN6)} (ssh 22/22222, VPN 8444/9443, соседи 8443, сайт 443)")
+    if open_tcp & CLOSED6:
+        bad.append(f"ip6: открыты порты, которые закрываем намеренно: {sorted(open_tcp & CLOSED6)}")
+    text = script.read_text(encoding="utf-8")
+    code = "\n".join(l.split("#", 1)[0] for l in text.splitlines() if not l.lstrip().startswith("#"))
+    for pat in (r"\$IP6T -F", r"ip6tables -F", r"\bip6tables -X", r"\$IP6T -X", r"ip6tables-restore(?! --test| >/dev/null)", r"\bnetfilter-persistent\b(?!\s*-p)", r"(?m)^\s*systemctl (stop|disable|restart|reload)\b", r"\bkill\b", r"\brm -"):
+        if re.search(pat, code):
+            bad.append(f"ip6: в скрипте разрушающая команда (шаблон {pat})")
+    m1 = re.search(r'PORTS_OPEN="([^"]*)"', text)
+    m2 = re.search(r'PORTS_CLOSED_ON_PURPOSE="([^"]*)"', text)
+    if not m1 or {int(x) for x in m1.group(1).split()} != OPEN6:
+        bad.append("ip6: PORTS_OPEN в скрипте не совпадает с правилами")
+    if not m2 or {int(x) for x in m2.group(1).split()} != CLOSED6:
+        bad.append("ip6: PORTS_CLOSED_ON_PURPOSE в скрипте не совпадает с ожидаемыми 80 и 2222")
+    return bad
+
+
 def check_all() -> list[str]:
-    return check_jail() + check_journald()
+    return check_jail() + check_journald() + check_ip6()
 
 
 def main() -> int:
@@ -118,7 +180,7 @@ def main() -> int:
     for line in bad:
         print("ОШИБКА:", line)
     if not bad:
-        print("hardening_conf_check: ok (jail sshd на 22 и 22222; потолок журнала)")
+        print("hardening_conf_check: ok (jail sshd на 22 и 22222; потолок журнала; фильтр IPv6)")
     return 1 if bad else 0
 
 
