@@ -96,3 +96,6 @@
 
 ## Что здесь не делается
 `PermitRootLogin` (остаётся «по ключу»), отдельные пользователи `tunnel`/`backup`/`publish` и `Match User` (Б3, отдельным файлом `50-…`), порты и `ssh.socket` (22 держит сокет), `AllowTcpForwarding` (нужен туннелю 8601), `LogLevel`, `LoginGraceTime`, отзыв старых ключей.
+
+## Б3 · ключи ssh (опись, шаблон authorized_keys, закреплённый ключ хоста)
+Целиком — `ssh-keys/README.md`: опись путей (`PUTI.md`), шаблон строк `authorized_keys` без ключей, образец `Match`-блоков для `tunnel`/`backup`/`publish`, `known_hosts` для скриптов pakardev, порядок «новый ключ рядом → проверка → отзыв старого» и откат. Только код и описание: ключей не создавали, на сервер не ходили. Проверка — `hardening_conf_check.py`, тест `test_ssh_keys.py`.

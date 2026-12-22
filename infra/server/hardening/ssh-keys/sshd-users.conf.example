@@ -1,0 +1,30 @@
+# Z101 · Б3 — ОБРАЗЕЦ drop-in sshd для отдельных пользователей без оболочки (`tunnel`, `backup`, `publish`). НЕ СТАВИТСЯ САМ: здесь нет скрипта установки.
+# Ставить директору по тому же порядку, что Б5 (`sshd/sshd-hardening.sh`): файл рядом → `sshd -t` → `sshd -T -C user=<имя>` для каждого пользователя → reload
+# (не restart), авто-откат на таймере, запасной вход на 22222 открыт. Имя файла — `90-remlab-users.conf` (после общих `00-…` и `remlab-keepalive.conf`).
+# Пользователей заводит директор на сервере (`useradd -m -s /usr/sbin/nologin`, пароль не ставится — Б5 запрещает пароли); ключи — по authorized_keys.template.
+# `Match` заканчивается на `Match all`, чтобы условный блок не «протёк» на остальную конфигурацию, если файл подключён не в конце.
+
+# Туннель рендера: только `-R 172.18.0.1:8601`, ни оболочки, ни команд, ни -L/-D; keepalive — иначе после обрыва порт 8601 на сервере держится зависшим
+# (юнит на pakardev ставит ExitOnForwardFailure и перезапускается, но сервер должен сам убрать мёртвую сессию).
+Match User tunnel
+    ForceCommand /bin/false
+    PermitTTY no
+    X11Forwarding no
+    AllowAgentForwarding no
+    AllowTcpForwarding remote
+    AllowStreamLocalForwarding no
+    PermitListen 172.18.0.1:8601
+    GatewayPorts clientspecified
+    ClientAliveInterval 30
+    ClientAliveCountMax 3
+
+# Бэкап-pull и публикация: команда задана в authorized_keys (`rrsync`), проброса нет совсем.
+Match User backup,publish
+    PermitTTY no
+    X11Forwarding no
+    AllowAgentForwarding no
+    AllowTcpForwarding no
+    AllowStreamLocalForwarding no
+    GatewayPorts no
+
+Match all

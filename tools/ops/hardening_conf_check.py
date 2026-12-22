@@ -31,6 +31,17 @@ TAG = "remlab-z101-b4"
 OPEN6 = {22, 22222, 8444, 9443, 8443, 443}   # ssh, VPN, соседи (не закрывать), сайт
 CLOSED6 = {80, 2222}                        # заглушка nginx и панель VPN (по v6 не ходит)
 
+KEYS = HARD / "ssh-keys"
+TUNNEL_UNIT = ROOT / "tools" / "scout" / "systemd" / "remlab-render-tunnel.service"
+PROD_IP = "89.167.127.0"
+# файлы, где ищем адрес прода (опись путей ssh): без заметок, данных, самих настроек Б2–Б5 и тестов
+PROD_EXCL = [":!*.md", ":!data", ":!*.json", ":!*.csv", ":!*.tsv", ":!tools/memory-migrations", ":!infra/server/hardening", ":!tools/ops/tests", ":!tools/ops/hardening_conf_check.py", ":!tests", ":!.memory_bank"]
+PINNED = ("tools/scout/publish_demo.sh", "tools/assets/publish_rt.sh")   # ключ хоста закреплён файлом репо
+KEYSCAN_OK = {".github/workflows/deploy.yml"}                           # CI: замена — отдельным шагом (README § 3)
+_KEY_BODY = re.compile(r"\b(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp\d+|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)\s+AAAA[0-9A-Za-z+/=]{20,}")
+_OPTS = re.compile(r'^((?:[^\s"]|"[^"]*")+)\s+(<PUBKEY-[A-Z0-9-]+>)\s+(\S+)$')
+_LOOSE = re.compile(r"StrictHostKeyChecking[=\s]+(?:no|accept-new)\b|ssh-keyscan")
+
 _UNITS_T = {"s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600, "hour": 3600, "d": 86400, "day": 86400, "w": 604800, "week": 604800, "month": 2592000}
 _UNITS_B = {"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30, "t": 1 << 40}
 
@@ -221,8 +232,229 @@ def check_sshd(path: Path = SSHD_CONF, script: Path = SSHD_SH) -> list[str]:
     return bad
 
 
+def tunnel_addr(unit: Path = TUNNEL_UNIT) -> str | None:
+    """Адрес, на который юнит туннеля просит `-R` (прод-шлюз docker-сети: 172.18.0.1:8601)."""
+    try:
+        m = re.search(r"-R\s+(\d{1,3}(?:\.\d{1,3}){3}:\d+):", unit.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    return m.group(1) if m else None
+
+
+def _auth_opts(raw: str) -> list[str]:
+    """Разбор «restrict,command="a b",permitlisten="x:1"» на опции (запятые внутри кавычек не делят)."""
+    out, cur, q = [], "", False
+    for ch in raw:
+        if ch == '"':
+            q = not q
+        if ch == "," and not q:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return out + [cur]
+
+
+def check_authorized_keys(path: Path = KEYS / "authorized_keys.template", unit: Path = TUNNEL_UNIT) -> list[str]:
+    """Б3: шаблон authorized_keys — без настоящих ключей (метки <PUBKEY-…>), у каждого пути `restrict` и своё разрешённое; туннель — `permitlisten` ровно по адресу юнита."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        return [f"authorized_keys: не читается ({e.__class__.__name__})"]
+    bad: list[str] = []
+    if _KEY_BODY.search(text):
+        bad.append("authorized_keys: в шаблоне настоящий публичный ключ — вставлять можно только на сервере, в репо метки <PUBKEY-…>")
+    rows: dict[str, list[str]] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = _OPTS.match(line)
+        if not m:
+            bad.append(f"authorized_keys: строка не по форме «опции <PUBKEY-…> метка»: {line[:60]}")
+            continue
+        opts = _auth_opts(m.group(1))
+        rows[m.group(3)] = opts
+        if opts[0] != "restrict":
+            bad.append(f"authorized_keys: {m.group(3)} — первой опцией должна быть restrict")
+        for o in opts:
+            if o in ("agent-forwarding", "X11-forwarding", "user-rc"):
+                bad.append(f"authorized_keys: {m.group(3)} — «{o}» не нужен ни одному пути")
+    for label in ("remlab-render-tunnel", "remlab-backup-pull", "remlab-publish", "remlab-ci-deploy-2", "remlab-director", "remlab-ops"):
+        if label not in rows:
+            bad.append(f"authorized_keys: нет строки «{label}»")
+    for label, opts in rows.items():
+        if label != "remlab-render-tunnel" and "port-forwarding" in opts:
+            bad.append(f"authorized_keys: {label} — port-forwarding нужен только туннелю")
+        if label != "remlab-director" and "pty" in opts:
+            bad.append(f"authorized_keys: {label} — pty нужен только директору (оболочка)")
+    t = rows.get("remlab-render-tunnel")
+    if t:
+        want = tunnel_addr(unit)
+        if not want:
+            bad.append("authorized_keys: в юните туннеля не нашёл -R <адрес:порт>:… (сверять не с чем)")
+        elif f'permitlisten="{want}"' not in t:
+            bad.append(f"authorized_keys: у туннеля permitlisten должен быть ровно \"{want}\" (как -R в юните)")
+        if "port-forwarding" not in t:
+            bad.append("authorized_keys: у туннеля нет port-forwarding (restrict без него убьёт -R)")
+        if any(o.startswith("permitopen") for o in t):
+            bad.append("authorized_keys: permitopen у туннеля бесполезен (-R он не ограничивает) — только permitlisten")
+        if 'command="/bin/false"' not in t:
+            bad.append("authorized_keys: у туннеля должна быть command=\"/bin/false\" (оболочки нет)")
+    b = rows.get("remlab-backup-pull")
+    if b is not None and 'command="rrsync -ro /opt/remlab/backups"' not in b:
+        bad.append('authorized_keys: бэкап — command="rrsync -ro /opt/remlab/backups" (только чтение каталога бэкапов)')
+    p = rows.get("remlab-publish")
+    if p is not None and not any(o.startswith('command="rrsync ') for o in p):
+        bad.append("authorized_keys: публикация — command=\"rrsync …\" (один rsync в приёмную папку)")
+    c = rows.get("remlab-ci-deploy-2")
+    if c is not None and any(o.startswith("command=") for o in c):
+        bad.append("authorized_keys: CI-ключу command= не ставим, пока выкладка гоняет ssh/scp/rsync/скрипты (план Б3)")
+    return bad
+
+
+def check_sshd_users(path: Path = KEYS / "sshd-users.conf.example", unit: Path = TUNNEL_UNIT) -> list[str]:
+    """Б3: образец Match-блоков — туннель только -R на адрес из юнита и без оболочки; backup/publish без проброса; файл кончается `Match all`."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        return [f"sshd-users: не читается ({e.__class__.__name__})"]
+    blocks: dict[str, dict[str, str]] = {}
+    cur: dict[str, str] | None = None
+    last = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        last = line.lower()
+        k, _, v = line.partition(" ")
+        if k.lower() == "match":
+            cur = {}
+            blocks[v.strip().lower()] = cur
+        elif cur is not None:
+            cur[k.lower()] = v.strip()
+        else:
+            return [f"sshd-users: ключ «{k}» вне Match — пример только для отдельных пользователей"]
+    bad: list[str] = []
+    if last != "match all":
+        bad.append("sshd-users: последней строкой должна быть «Match all» (блок не должен протечь дальше)")
+    t = blocks.get("user tunnel")
+    want = tunnel_addr(unit)
+    if t is None:
+        bad.append("sshd-users: нет блока «Match User tunnel»")
+    else:
+        for k, v in {"forcecommand": "/bin/false", "permittty": "no", "allowtcpforwarding": "remote", "allowstreamlocalforwarding": "no", "x11forwarding": "no", "allowagentforwarding": "no"}.items():
+            if t.get(k) != v:
+                bad.append(f"sshd-users: tunnel — «{k}» должен быть «{v}», а есть «{t.get(k)}»")
+        if not want or t.get("permitlisten") != want:
+            bad.append(f"sshd-users: tunnel — PermitListen должен быть «{want}» (как -R в юните), а есть «{t.get('permitlisten')}»")
+        for k in ("clientaliveinterval", "clientalivecountmax"):
+            if k not in t:
+                bad.append(f"sshd-users: tunnel — нет {k} (иначе мёртвая сессия держит порт 8601)")
+    o = blocks.get("user backup,publish")
+    if o is None:
+        bad.append("sshd-users: нет блока «Match User backup,publish»")
+    else:
+        for k, v in {"allowtcpforwarding": "no", "allowstreamlocalforwarding": "no", "permittty": "no", "x11forwarding": "no", "allowagentforwarding": "no"}.items():
+            if o.get(k) != v:
+                bad.append(f"sshd-users: backup,publish — «{k}» должен быть «{v}», а есть «{o.get(k)}»")
+    return bad
+
+
+def check_known_hosts(path: Path = KEYS / "known_hosts", readme: Path = KEYS / "README.md") -> list[str]:
+    """Б3: закреплённый ключ хоста — три типа, записи на оба порта; отпечатки (`ssh-keygen -lf`) совпадают с таблицей в README, где директор сверяет их с сервером."""
+    import base64
+    import shutil
+    try:
+        lines = [l for l in path.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
+        doc = readme.read_text(encoding="utf-8")
+    except OSError as e:
+        return [f"known_hosts: не читается ({e.__class__.__name__})"]
+    bad: list[str] = []
+    types: set[str] = set()
+    for l in lines:
+        f = l.split()
+        if len(f) != 3 or f[0] != f"{PROD_IP},[{PROD_IP}]:22222":
+            bad.append(f"known_hosts: строка не по форме «{PROD_IP},[{PROD_IP}]:22222 тип ключ»: {l[:50]}")
+            continue
+        try:
+            base64.b64decode(f[2], validate=True)
+        except ValueError:
+            bad.append(f"known_hosts: ключ {f[1]} не base64")
+        types.add(f[1])
+    for t in ("ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256"):
+        if t not in types:
+            bad.append(f"known_hosts: нет ключа хоста типа {t}")
+    if shutil.which("ssh-keygen") and not bad:
+        out = subprocess.run(["ssh-keygen", "-lf", str(path)], capture_output=True, text=True).stdout
+        fps = re.findall(r"SHA256:(\S+)", out)
+        if len(fps) != len(lines):
+            bad.append("known_hosts: ssh-keygen не разобрал все строки")
+        for fp in fps:
+            if fp not in doc:
+                bad.append(f"known_hosts: отпечатка SHA256:{fp} нет в таблице README § 3 (обновили файл — обновить и таблицу)")
+    return bad
+
+
+def _prod_files(root: Path = ROOT) -> list[str] | None:
+    r = subprocess.run(["git", "-C", str(root), "grep", "-l", "-I", PROD_IP, "--"] + PROD_EXCL, capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        return None
+    return sorted(r.stdout.split())
+
+
+def check_puti(root: Path = ROOT, puti: Path = KEYS / "PUTI.md") -> list[str]:
+    """Б3: опись полна — каждый файл репо с адресом прода есть в PUTI.md, и каждая строка описи указывает на существующий файл."""
+    try:
+        doc = puti.read_text(encoding="utf-8")
+    except OSError as e:
+        return [f"PUTI: не читается ({e.__class__.__name__})"]
+    files = _prod_files(root)
+    if files is None:
+        return ["PUTI: git grep не отработал (нет git или не репозиторий)"]
+    bad = [f"PUTI: файл {f} ходит на прод ({PROD_IP}), а в описи его нет — добавить строку в таблицу группы" for f in files if f"`{f}`" not in doc]
+    for f in re.findall(r"^\| `([^`]+)` \|", doc, flags=re.M):
+        if not (root / f).is_file():
+            bad.append(f"PUTI: в описи {f}, а файла нет — убрать строку")
+    return bad
+
+
+def check_pinning(root: Path = ROOT) -> list[str]:
+    """Б3: в скриптах, что ходят на прод, нет «приму любой ключ» (StrictHostKeyChecking=no / accept-new / ssh-keyscan; CI — единственное исключение, README § 3);
+    publish_demo.sh и publish_rt.sh закреплены файлом `known_hosts` из репо со StrictHostKeyChecking=yes."""
+    files = _prod_files(root)
+    if files is None:
+        return ["pinning: git grep не отработал (нет git или не репозиторий)"]
+    bad: list[str] = []
+    for f in files:
+        txt = (root / f).read_text(encoding="utf-8", errors="replace")
+        for m in _LOOSE.finditer(txt):
+            if m.group(0) == "ssh-keyscan" and f in KEYSCAN_OK:
+                continue
+            bad.append(f"pinning: {f} — «{m.group(0)}» (слепое доверие ключу хоста); закреплять файлом ssh-keys/known_hosts")
+    for f in PINNED:
+        try:
+            txt = (root / f).read_text(encoding="utf-8")
+        except OSError:
+            bad.append(f"pinning: {f} не читается")
+            continue
+        if "StrictHostKeyChecking=yes" not in txt or "UserKnownHostsFile" not in txt or "infra/server/hardening/ssh-keys/known_hosts" not in txt:
+            bad.append(f"pinning: {f} — нужны StrictHostKeyChecking=yes, UserKnownHostsFile и путь infra/server/hardening/ssh-keys/known_hosts")
+        if "GlobalKnownHostsFile=/dev/null" not in txt:
+            bad.append(f"pinning: {f} — без GlobalKnownHostsFile=/dev/null чужой /etc/ssh/ssh_known_hosts мог бы подменить закреплённое")
+        if '[ -s "$KH" ]' not in txt:
+            bad.append(f"pinning: {f} — нет отказа при пустом/отсутствующем файле закреплённого ключа")
+    demo = (root / PINNED[0]).read_text(encoding="utf-8") if (root / PINNED[0]).is_file() else ""
+    for line in demo.splitlines():
+        s = line.strip()
+        if (s.startswith("scp -P") or s.startswith("SSH=(ssh")) and "HKO" not in s:
+            bad.append(f"pinning: {PINNED[0]} — ssh/scp без ${{HKO[@]}}: {s[:60]}")
+    return bad
+
+
 def check_all() -> list[str]:
-    return check_jail() + check_journald() + check_ip6() + check_sshd()
+    return (check_jail() + check_journald() + check_ip6() + check_sshd() + check_authorized_keys() + check_sshd_users()
+            + check_known_hosts() + check_puti() + check_pinning())
 
 
 def main() -> int:
@@ -230,7 +462,7 @@ def main() -> int:
     for line in bad:
         print("ОШИБКА:", line)
     if not bad:
-        print("hardening_conf_check: ok (jail sshd на 22 и 22222; потолок журнала; фильтр IPv6; sshd)")
+        print("hardening_conf_check: ok (jail sshd на 22 и 22222; потолок журнала; фильтр IPv6; sshd; ключи ssh: шаблон, опись, закреплённый ключ хоста)")
     return 1 if bad else 0
 
 

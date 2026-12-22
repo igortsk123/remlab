@@ -76,7 +76,12 @@ done
 if [ -z "${PUB_URL:-}" ]; then
   if [ "$PUB_DIR" = demo ]; then PUB_URL=https://remont-lab.online/demo/; else PUB_URL="https://remont-lab.online/$PUB_DIR/"; fi
 fi
-SSH=(ssh -p "$PORT" -o StrictHostKeyChecking=no "$HOST")
+# Ключ хоста — ЗАКРЕПЛЁН файлом в репо (Z101 Б3): StrictHostKeyChecking=yes + свой known_hosts; без записи «приму любой» (no / accept-new / keyscan).
+# Нет файла или ключ не совпал — выкладка не идёт (молча не доверяем). Другой файл — REMLAB_KNOWN_HOSTS (тест).
+KH=${REMLAB_KNOWN_HOSTS:-$(cd "$(dirname "$0")/../.." && pwd)/infra/server/hardening/ssh-keys/known_hosts}
+[ -s "$KH" ] || { echo "нет закреплённого ключа хоста: $KH"; exit 2; }
+HKO=(-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KH" -o GlobalKnownHostsFile=/dev/null)
+SSH=(ssh -p "$PORT" "${HKO[@]}" "$HOST")
 
 # Серверная часть — одним скриптом через stdin (аргументы позиционные, без подстановки в текст команды).
 remote() {  # remote <действие> [метка]
@@ -325,7 +330,7 @@ sys.exit(0 if a == b else 1)' "$live/lib/scene.json" "$stage/lib/scene.json" \
   done
   echo "выкладываю только: ${files[*]}"
   tar czf "$EKRAN_W/ekran.tgz" -C "$stage" "${files[@]}"
-  scp -P "$PORT" -o StrictHostKeyChecking=no "$EKRAN_W/ekran.tgz" "$HOST:$PUB_RTMP/remlab-ekran-$(basename "$PUB_DIR").tgz"
+  scp -P "$PORT" "${HKO[@]}" "$EKRAN_W/ekran.tgz" "$HOST:$PUB_RTMP/remlab-ekran-$(basename "$PUB_DIR").tgz"
   remote ekran "$old"
   check_http || { echo "публикация не подтвердилась. Вернуть прежнюю версию: PUB_DIR=$PUB_DIR $0 --rollback"; exit 1; }
   echo "экран опубликован: $PUB_URL (наборы и картинки не менялись)"
@@ -352,7 +357,7 @@ plitki_publish() {
   echo "плитки: локально $(wc -l < "$w/local.txt"), на сайте $(wc -l < "$w/live.txt"), довезти $n"
   [ "$n" -gt 0 ] || { echo "плиток для доставки нет"; exit 0; }
   tar czf "$w/plitki.tgz" -C "$PUB_SRC/img" -T "$w/new.txt"
-  scp -P "$PORT" -o StrictHostKeyChecking=no "$w/plitki.tgz" "$HOST:$PUB_RTMP/remlab-plitki-$(basename "$PUB_DIR").tgz"
+  scp -P "$PORT" "${HKO[@]}" "$w/plitki.tgz" "$HOST:$PUB_RTMP/remlab-plitki-$(basename "$PUB_DIR").tgz"
   remote plitki
   first=$(head -n 1 "$w/new.txt")
   code=$(curl -s -o /dev/null -m 25 -w '%{http_code}' "${PUB_URL}img/$first?v=$(date +%s)") || true
@@ -423,7 +428,7 @@ free=$(df -Pm "$PUB_TMP" | awk 'NR==2{print $4}')
 TGZ=$(mktemp "$PUB_TMP/flat215-demo.XXXX.tgz")
 trap 'rm -f "$TGZ"' EXIT
 tar czf "$TGZ" -C "$(dirname "$PUB_SRC")" "$(basename "$PUB_SRC")"
-scp -P "$PORT" -o StrictHostKeyChecking=no "$TGZ" "$HOST:$PUB_RTMP/remlab-pub-$(basename "$PUB_DIR").tgz"
+scp -P "$PORT" "${HKO[@]}" "$TGZ" "$HOST:$PUB_RTMP/remlab-pub-$(basename "$PUB_DIR").tgz"
 remote publish
 check_http || { echo "публикация не подтвердилась. Вернуть прежнюю версию: PUB_DIR=$PUB_DIR $0 --rollback"; exit 1; }
 echo "демо опубликовано: $PUB_URL"

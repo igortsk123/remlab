@@ -31,13 +31,16 @@ echo "выкладываю $COUNT моделей ($(du -sh "$SRC" | cut -f1))"
 # пересчитала это как «не хватает 114 моделей». До RT_RSYNC_TRIES попыток (по умолчанию 3) с паузой RT_RSYNC_PAUSE с (по умолчанию 20);
 # rsync без --delete и с -a докачивает только недостающее, повтор безопасен. Все попытки неудачны — код rsync и строка в журнал.
 TRIES=${RT_RSYNC_TRIES:-3}; PAUSE=${RT_RSYNC_PAUSE:-20}; n=1
+# Ключ хоста закреплён файлом в репо (Z101 Б3): StrictHostKeyChecking=yes, без «приму любой». Другой файл — REMLAB_KNOWN_HOSTS (тест).
+KH=${REMLAB_KNOWN_HOSTS:-$(cd "$(dirname "$0")/../.." && pwd)/infra/server/hardening/ssh-keys/known_hosts}
+[ -s "$KH" ] || { echo "нет закреплённого ключа хоста: $KH"; exit 2; }
 # значения из окружения ограничиваем ДО выкладки: мусор или огромное число в `[ "$n" -ge "$TRIES" ]` — ошибка внутри `if`, `set -e` её
 # не видит, и цикл не кончался бы (9999999999999999999 переполняет арифметику bash). Только цифры: число попыток 1–10, пауза 0–999 с;
 # иначе берём 3 / 20 и говорим об этом в журнал — выкладка не должна падать из-за опечатки в окружении
 case "$TRIES" in [1-9]|10) ;; *) echo "RT_RSYNC_TRIES=«$TRIES» не годится (нужно целое 1–10) — беру 3"; TRIES=3;; esac
 case "$PAUSE" in [0-9]|[0-9][0-9]|[0-9][0-9][0-9]) ;; *) echo "RT_RSYNC_PAUSE=«$PAUSE» не годится (нужно целое 0–999 с) — беру 20"; PAUSE=20;; esac
 while :; do
-  rsync -a "${ADD_ONLY[@]}" --info=stats1 --exclude runtime-meshes.json -e "ssh -p 22222 -o StrictHostKeyChecking=no" "$SRC/" root@89.167.127.0:/opt/remlab/test/rt/ && break
+  rsync -a "${ADD_ONLY[@]}" --info=stats1 --exclude runtime-meshes.json -e "ssh -p 22222 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KH -o GlobalKnownHostsFile=/dev/null" "$SRC/" root@89.167.127.0:/opt/remlab/test/rt/ && break
   rc=$?                                           # код rsync (в `if …; then` он терялся бы: статус пустого `if` — 0)
   if [ "$n" -ge "$TRIES" ]; then echo "rsync на /rt/: $n из $TRIES попыток неудачны (код $rc) — выкладка не прошла"; exit "$rc"; fi
   echo "rsync на /rt/: попытка $n из $TRIES неудачна (код $rc), повтор через $PAUSE с"

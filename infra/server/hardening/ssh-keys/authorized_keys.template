@@ -1,0 +1,39 @@
+# Z101 · Б3 — ШАБЛОН authorized_keys для прода (Hetzner exit-fi, 89.167.127.0). КЛЮЧЕЙ ЗДЕСЬ НЕТ и быть не должно:
+# вместо них метки <PUBKEY-…>; настоящий публичный ключ владелец вставляет на сервере сам (проверка `hardening_conf_check.py` ловит ключ в этом файле).
+# Файл не ставится скриптом и сам ничего не меняет: это образец «что написать в какой authorized_keys, когда будем вводить ключ рядом со старым».
+# Порядок и откат — README.md этой папки. Старые ключи root НЕ трогаем, пока новые не проверены (план Z101 Б3).
+#
+# Каждая строка: <опции> <ключ> <метка>. `restrict` выключает ВСЁ (pty, агент, X11, проброс портов, ~/.ssh/rc), нужное включается по одному.
+# Серверные ключи SSH/TLS/VPN и ключ панели VPN (`amnezia-panel@…`) — не наши, не менять.
+
+# ─── 1. Туннель рендера: пользователь `tunnel` (без оболочки), файл /home/tunnel/.ssh/authorized_keys ───────────────────────
+# Ходит юнит `remlab-render-tunnel` (pakardev): `ssh -N … -R 172.18.0.1:8601:127.0.0.1:8600`. `restrict` убил бы -R, поэтому port-forwarding включён
+# обратно, но ТОЛЬКО на этот адрес (permitlisten сверяется с -R; permitopen -R не ограничивает). Адрес берётся из юнита (проверка сверяет их).
+# command="/bin/false": сессии (оболочка, команды) закрыты, -N проброс не затрагивает.
+restrict,port-forwarding,permitlisten="172.18.0.1:8601",command="/bin/false" <PUBKEY-TUNNEL> remlab-render-tunnel
+
+# ─── 2. Бэкап-pull: пользователь `backup`, файл /home/backup/.ssh/authorized_keys (порт 22222) ─────────────────────────────
+# Ходит `tools/ops/backup-pull.sh` (rsync --list-only и rsync). rrsync -ro = один rsync только на чтение /opt/remlab/backups: ни оболочки, ни записи.
+# Путь rrsync на сервере сверить: `command -v rrsync` (Debian: /usr/bin/rrsync; в новых rsync — `rrsync` в PATH).
+# from="<IP-pakardev>" добавлять ТОЛЬКО если у pakardev постоянный внешний адрес (иначе после смены адреса бэкап встанет молча).
+restrict,command="rrsync -ro /opt/remlab/backups" <PUBKEY-BACKUP> remlab-backup-pull
+
+# ─── 3. Публикация /test, /demo (rsync в приёмную папку): пользователь `publish`, файл /home/publish/.ssh/authorized_keys ────
+# ВКЛЮЧАТЬ ПОСЛЕ перевода скриптов: сегодня они делают на сервере `ssh … mkdir/tar/mv/rm` и `scp` (см. PUTI.md, группа «страницы»), а rrsync пускает один
+# rsync и ничего больше. Строка нужна для НОВЫХ скриптов «только rsync» и для замены одной точкой входа (ворота Г2). До этого публикация идёт по root-ключу.
+# Приёмная папка — отдельная (не /opt/remlab/test напрямую): ворота/админ переносят принятое.
+restrict,command="rrsync /opt/remlab/publish-incoming" <PUBKEY-PUBLISH> remlab-publish
+
+# ─── 4. CI выкладки (раннеры GitHub, порт 22): пока root, файл /root/.ssh/authorized_keys ───────────────────────────────────
+# `command=` НЕ ставим: выкладка гоняет ssh/scp/rsync и удалённые скрипты (deploy.yml:136–196). `restrict` оставляет выполнение команд, scp, rsync и
+# закрывает pty, агент, X11, проброс — испытать на копии ДО включения (README § «CI»). Старый ключ `remlab-ci-deploy` остаётся, пока новый не прошёл выкладку.
+restrict <PUBKEY-CI> remlab-ci-deploy-2
+
+# ─── 5. Директор / ручной вход: root, файл /root/.ssh/authorized_keys ───────────────────────────────────────────────────────
+# Свой ключ директора (не ключ pakardev): в журнале сервера виден отдельный отпечаток, отзыв не задевает автоматику. pty нужен для оболочки.
+restrict,pty <PUBKEY-DIRECTOR> remlab-director
+
+# ─── 6. pakardev: публикации и проверки по root (до перевода на п. 3) ──────────────────────────────────────────────────────
+# Нынешний ключ pakardev (id_ed25519) на сервере уже стоит. НОВЫЙ ключ автоматики вводится рядом (метка remlab-ops) и принимает путь за путём по PUTI.md;
+# старый ключ отзывается ПОСЛЕДНИМ, когда его отпечаток перестал появляться в журнале (`Accepted publickey for root … SHA256:…`) целый срок (сутки).
+restrict <PUBKEY-OPS> remlab-ops
