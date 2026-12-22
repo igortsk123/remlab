@@ -33,9 +33,25 @@ def sha(x):
     return hashlib.sha256(x.encode('utf-8', 'replace')).hexdigest()
 
 
+def vid_vladeltsa(tekst):
+    """Текст MarkdownV2 так, как его видит владелец после разбора Telegram: без экранирующих «\\» и без «*»."""
+    return re.sub(r'\\(.)', r'\1', tekst).replace('*', '')
+
+
+SHAPKA_OBRAZCA = re.compile(r'RemLab\s*\\?\|\s*Статус на \d')      # Z104 сверка: шапка сводки по образцу владельца (TG 5846)
+
+
+def eto_shapka(pervaya):
+    """Первая строка похожа на шапку выпуска: прежняя «Обход …» или образец владельца «📊 RemLab | Статус на ЧЧ:ММ …» (в MarkdownV2 «|» с «\\»)."""
+    return 'Обход' in pervaya[:12] or bool(SHAPKA_OBRAZCA.search(pervaya[:40]))
+
+
 def otpechatok(tekst):
+    """Отпечаток текста. Z110 п. 2 (№5771, №5776): `sha` — именно ОТПРАВЛЕННОГО текста (параметр вызова бота), плюс размеры до и после разметки (`bajty`, `bajty_vid`),
+    чтобы расхождение «выпуск ≠ отправлено» разбиралось по числам, а не по памяти. Записи транспорта, снятые раньше, этих полей не имеют (None)."""
     stroki = [x.strip() for x in tekst.strip().splitlines() if x.strip()]
-    return dict(sha=sha(tekst.strip()), stroki=[sha(x)[:16] for x in stroki], shapka=bool(stroki) and 'Обход' in stroki[0][:12])
+    return dict(sha=sha(tekst.strip()), stroki=[sha(x)[:16] for x in stroki], shapka=bool(stroki) and eto_shapka(stroki[0]),
+                bajty=len(tekst.strip().encode('utf-8', 'replace')), bajty_vid=len(vid_vladeltsa(tekst.strip()).encode('utf-8', 'replace')))
 
 
 def nachalo(fh, razmer, ot):

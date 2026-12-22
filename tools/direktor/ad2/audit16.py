@@ -85,7 +85,7 @@ def trassa(c):
     if not vypuski:
         return dict(net='подтверждённых выпусков нет')
     for r in vypuski:                                                       # от нового к старому: первый выпуск с привязанной задачей
-        for zn in re.findall(r'^\S+ (\d+)\\?\.', r[1], re.M):
+        for zn in [a or b for a, b in re.findall(r'^\S+ (?:Z(\d+) · |(\d+)\\?\.)', r[1], re.M)]:   # Z104: новый вид строки и прежний (старые выпуски)
             z = 'Z' + zn
             m = c.execute("""SELECT i.id, i.mid, i.received, i.kind, rt.disposition, rt.basis FROM routing rt JOIN inbox i ON i.id=rt.msg
                              WHERE rt.task=? ORDER BY i.received DESC LIMIT 1""", (z,)).fetchone()

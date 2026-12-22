@@ -154,6 +154,8 @@ def e14(db, repo, baza, nash, chuzhoj):
 def e15(db, task='Z32'):
     t = aktivirovat(db, 'stend-e15')
     with s.tx(db) as c:
+        import proverka
+        proverka.pometit_stend(c)                                  # стенд: платное — имитатор (Z109)
         job = otkrytaya(c, task)
         ver = v_ready(c, job) - 1
         c.execute("INSERT INTO grants VALUES('g15','order','salad','owner',?,unixepoch()+3600,0,2)", (t[3],))

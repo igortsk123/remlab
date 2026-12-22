@@ -26,7 +26,7 @@ import razbor as rz  # noqa: E402
 import store as s  # noqa: E402
 
 from svodka_iz_bazy import ZHDYOT  # noqa: E402  — один признак «ждёт внешнего» со сводкой
-STROKA = re.compile(r'^❗ (\d+)\\?\. ')
+STROKA = re.compile(r'^❗ (?:Z(\d+) · |(\d+)\\?\. )')   # новый вид (Z104) и прежний — в уже отправленных выпусках
 
 
 def vremya(x):
@@ -75,7 +75,7 @@ def schitat(db, ot, do, zhurnal_schet=None):
                 if not m:
                     continue
                 vsego_vosklic += 1
-                z = 'Z' + m[1]
+                z = 'Z' + (m[1] or m[2])
                 pct, kto = reestr.get(z, (None, ''))
                 if pct == 100:
                     lozhnye.append(dict(slot=r['slot'], z=z, prichina='задача на 100 % — не застряла'))

@@ -7,7 +7,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dostavka import OKNA, aktivnaya, at  # noqa: E402  (remlab_tmp.use, AD2_BEZ_SETI, AD2_VYKLADKA — не живой файл)
+from test_ad2_dostavka import OKNA, aktivnaya, at, kvit  # noqa: E402  (remlab_tmp.use, AD2_BEZ_SETI, AD2_VYKLADKA — не живой файл)
 import dostavka as dv  # noqa: E402
 import svodka_iz_bazy as sv  # noqa: E402
 import vykladka as vk  # noqa: E402
@@ -105,16 +105,31 @@ def test_obhod_zamer_iz_skripta_i_api(tmp_path, monkeypatch):
 
 
 def test_v_korotkoj_svodke_i_v_plane(tmp_path, monkeypatch):
-    """Строка встаёт в короткую сводку (перед ❓, предел 8 строк не растёт) и в полную (/plan) — под строкой рабочих."""
+    """Строка встаёт в короткую сводку (перед ❓, предел MAKS_STROK не растёт) и в полную (/plan) — под строкой рабочих. Z104: в короткую — пока идёт или красная."""
     akt, dom = aktivnaya(tmp_path)
     f = tmp_path / 'vykladka.json'
     monkeypatch.setenv('AD2_VYKLADKA', str(f))
     monkeypatch.setenv('AD2_REZHIMY', str(tmp_path / 'rezhimy.json'))
     f.write_text(json.dumps(dict(vremya=at('09:00').isoformat(), znak='idyot', tekst=f'CI идёт 6 мин · main {M[:9]}')), encoding='utf-8')
-    r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom, voprosy=['❓ 118 — у владельца'])
+    r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom, voprosy=['❓ 118 · Z1 · выкладывать? — советую да'])        # старая запись с номером задачи
     korot = open(r['fayl'], encoding='utf-8').read().splitlines()
     poln = open(r['fayl_plan'], encoding='utf-8').read().splitlines()
-    assert len(korot) <= 8 and korot[-1] == '❓ 118 — у владельца'
+    assert len(korot) <= sv.MAKS_STROK_SHABLON and '❓ 118 · выкладывать? — советую да' in korot and any(x.startswith('🚀 Выкладка') for x in korot)
+    assert korot.index('⛔️ Что мешает работе') < next(n for n, x in enumerate(korot) if x.startswith('🚀 Выкладка')) < korot.index('❓ 118 · выкладывать? — советую да')
     assert any(x.startswith('🚀 Выкладка: ⏳ CI идёт 6 мин') for x in korot)
-    i = next(n for n, x in enumerate(poln) if x.startswith('👷'))
-    assert poln[i + 1].startswith('🚀 Выкладка: ⏳ CI идёт 6 мин')
+    assert any(x.startswith('🚀 Выкладка: ⏳ CI идёт 6 мин') for x in poln)
+
+
+def test_vykladka_v_pokoe_ne_vladelcu_krasnaya_vladelcu(tmp_path, monkeypatch):
+    """Z104 (директор: ❓17): «🚀 Выкладка» владельцу — только пока идёт или красная; «на сайте main …» и «?» — директору (JSON, stderr), не в сводку."""
+    akt, dom = aktivnaya(tmp_path)
+    f = tmp_path / 'vykladka.json'
+    monkeypatch.setenv('AD2_VYKLADKA', str(f))
+    monkeypatch.setenv('AD2_REZHIMY', str(tmp_path / 'rezhimy.json'))
+    f.write_text(json.dumps(dict(vremya=at('09:00').isoformat(), znak='ok', tekst=f'на сайте main {M[:9]}')), encoding='utf-8')
+    r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom)
+    assert 'Выкладка' not in open(r['fayl'], encoding='utf-8').read() and any('🚀 Выкладка: на сайте main' in x for x in r['direktoru'])
+    kvit(akt, r['vypusk'], '9005')
+    f.write_text(json.dumps(dict(vremya=at('09:15').isoformat(), znak='krasn', tekst=f'CI красный на {M[:9]} — выкладка стоит')), encoding='utf-8')
+    r = dv.vydat(akt, 'dir-A', at('09:17'), tmp_path / 'vyp2', okna=OKNA, koren=dom)
+    assert '❗ Выкладка: CI красный' in open(r['fayl'], encoding='utf-8').read() and not any('Выкладка' in x for x in r['direktoru'])

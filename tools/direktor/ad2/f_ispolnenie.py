@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AD2 · F: ИСПОЛНЕНИЕ И РАСХОДЫ (T-20261217-ai-director-2 F; kit/stage11 resources.py без изменений, IMPLEMENT.md F).
+"""AD2 · F: ИСПОЛНЕНИЕ И РАСХОДЫ (T-20261217-ai-director-2 F; kit/stage11 resources.py + одна правка Z109: проверка «можно ли» внутри order/claim, см. README; IMPLEMENT.md F).
 
 1. `naznacheniya` — кто чем занят по базе: рабочий из колонки «кто» открытых задач (кандидат: первое «pN»/«рN»; текст свободный —
    как алиас-кандидат комплекта, не доказательство) против живых окон `workers`. Списки: окно без задачи (простой), задача у рабочего
@@ -115,6 +115,9 @@ def repeticiya(ten, vyhod):
     d_repeticiya.bekap(ten, db)
     itog = {}
     t = d_repeticiya.aktivirovat_kopiyu(db, 'repeticiya-F')
+    with s.tx(db) as c:
+        import proverka
+        proverka.pometit_stend(c)                                  # копия: платное — имитатор (Z109)
     with s.tx(db) as c:
         _, rows = zadachi(c)
         job = next(z for z, f, _ in rows if int(f[3]) < 100)

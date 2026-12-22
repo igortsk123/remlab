@@ -24,7 +24,7 @@ sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import resheniya as rs  # noqa: E402
 import store as s  # noqa: E402
-from nablyudeniya import papka, zadachi  # noqa: E402
+from nablyudeniya import oshibki_reestra, papka, zadachi  # noqa: E402
 
 SHA = re.compile(r'(?<![0-9a-f])([0-9a-f]{9,40})(?![0-9a-f])')
 SDACHA = re.compile(r'сдал|сдан|сдаю|\bSHA\b|коммит|на приёмк|к приёмке', re.I)      # строка о сдаче результата
@@ -36,18 +36,24 @@ N_IZ_M = re.compile(r'(\d+)\s*(?:из|/)\s*(\d+)(?!\s*(?:частей|ч\b))')
 ALGOR = 'algor@192.168.0.33'
 REESTR = '.local/share/remlab/zadachi.tsv'
 ZAPIS_NA_ALGOR = r'''
-import hashlib, json, os, sys
+import hashlib, json, os, re, sys
+TG = re.compile(r"[0-9]+(?:[-–][0-9]+)?(?:,[0-9]+(?:[-–][0-9]+)?)*")
 p = os.path.expanduser("~/%s"); d = json.load(sys.stdin)
 b = open(p, "rb").read()
 if hashlib.sha256(b).hexdigest() != d["sha"]:
     print("ОТКАЗ: файл менялся"); sys.exit(3)
-out = []
+out = []; zapisano = set(); propusk = []
 for line in b.decode().split("\n"):
     f = line.split("\t")
-    if len(f) == 7 and f[0] in d["pct"] and f[3] == str(d["bylo"][f[0]]):
-        f[3] = str(d["pct"][f[0]])
+    if len(f) in (7, 8) and f[0] in d["pct"] and f[3] == str(d["bylo"][f[0]]):
+        if TG.fullmatch(f[5].replace(" ", "")):
+            f[3] = str(d["pct"][f[0]]); zapisano.add(f[0])
+        else:
+            propusk.append(f[0])
     out.append("\t".join(f))
-open(p + ".ad2tmp", "w").write("\n".join(out)); os.replace(p + ".ad2tmp", p); print("ЗАПИСАНО")
+open(p + ".ad2tmp", "w").write("\n".join(out)); os.replace(p + ".ad2tmp", p)
+ne = sorted(set(d["pct"]) - zapisano)
+print("ЗАПИСАНО" + (" · не записаны (строка не 7/8 полей или TG не разбирается): " + ", ".join(ne) + (" · TG: " + ", ".join(propusk) if propusk else "") if ne else ""))
 ''' % REESTR
 
 
@@ -114,9 +120,10 @@ def obhod(db, *, repo=None, koren=None, prod=None, ssh_run=subprocess.run, slot=
                             if json.loads(d).get('deystvie') == 'predlozhenie'})
         deystvie = 'predlozhenie' if rezhim == 'vkl' and slotov_predl < 2 else rezhim   # советник §149: 2 обхода — только предложение
         _, rows = zadachi(c)
+        s_oshibkoj = {x['z'] for x in oshibki_reestra(c) if x['z']}      # Z110 п. 3: у задачи ошибочная строка реестра — факт не учитывается, пока её не исправят
         for z, f, _ in rows:
             bylo = int(f[3])
-            if bylo >= 100:
+            if bylo >= 100 or z in s_oshibkoj:
                 continue
             p = papka(f[6])
             sha, niz = fakty_hoda(os.path.join(koren, p[2:], 'hod.txt')) if p else (None, None)

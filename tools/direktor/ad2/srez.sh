@@ -15,6 +15,8 @@ DIREKTOR=$(python3 "$KTO" --plan "$REPO/.memory_bank/plan-zadach.md" --ssh)
 ALGOR=$(python3 "$KTO" --ssh-mashiny algor)
 ZHURNAL=.local/state/remlab/owner-journal/journal.jsonl
 S=$(date -u +%Y%m%dT%H%MZ)
+# время СНЯТИЯ среза — в файл внутри папки (аудит-3 В1): он входит в SHA256SUMS, копирование не меняет его, а проверка свежести берёт время отсюда, не из mtime/имени
+T_SNYATO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 mkdir -p "$KOREN/vhod"
 # занять папку может только один: os.mkdir, а не команда mkdir — на pakardev она из uutils и изредка отвечает «создал» двоим сразу (20.12)
 D=$(python3 -c 'import os, sys
@@ -62,5 +64,6 @@ fi
 cp -p "$REPO/.memory_bank/plan-zadach.md" "$D/"
 tail -300 "$HOME/.local/state/remlab/obhod-direktora.log" > "$D/obhod-direktora-posl-300.log"
 cp -p "$REPO/.memory_bank/_intake/session-scratch.md" "$D/"
+printf '%s\n' "$T_SNYATO" > "$D/SNYATO"
 (cd "$D" && sha256sum -- * > SHA256SUMS)
 echo "$D"

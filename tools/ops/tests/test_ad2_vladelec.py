@@ -116,6 +116,11 @@ def c(tmp_path):
         yield con
 
 
+def zap(c, *a, **k):
+    """Событие вносит действующий директор: сессия — из project (аудит Astra В17)."""
+    return v._zapisat(c, *a, sessiya=s.token(c)[2], **k)
+
+
 def слово(c, bot, mid, ts, rev=1):
     return s.receive(c, 'legacy', f'{bot}:{mid}:{rev}', bot, CHAT, str(mid), rev, 'text', f'{bot}/{CHAT}/{mid}', ts)
 
@@ -127,14 +132,14 @@ def сценарий(c):
     drugoj = слово(c, PAK, 3799, '2026-12-21T09:00:00.000Z')                                      # тот же номер у другого бота — другое слово
     о = 'проба'
     return [
-        lambda: v.zapisat(c, m[3799], 'namerenie', 'salad', osnovanie=о),
-        lambda: v.zapisat(c, m[3801], 'popolnenie', 'salad', summa=1000, valyuta='USD', osnovanie=о),
-        lambda: v.zapisat(c, m[3801], 'razreshenie', 'salad', summa=300, valyuta='USD', cel='dozakraska-18', osnovanie=о),   # старое разрешение
-        lambda: v.zapisat(c, m[3804], 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie=о),
-        lambda: v.zapisat(c, m[3805], 'otmena', 'salad', cel='dozakraska-18', osnovanie=о),
-        lambda: v.zapisat(c, m[4019], 'otmena', 'clore', cel='popolnenie', osnovanie=о),
-        lambda: v.zapisat(c, m[4019], 'otmena', 'clore', cel='vopros-163', osnovanie=о),
-        lambda: v.zapisat(c, drugoj, 'namerenie', 'hetzner', osnovanie=о),
+        lambda: zap(c, m[3799], 'namerenie', 'salad', osnovanie=о),
+        lambda: zap(c, m[3801], 'popolnenie', 'salad', summa=1000, valyuta='USD', osnovanie=о),
+        lambda: zap(c, m[3801], 'razreshenie', 'salad', summa=300, valyuta='USD', cel='dozakraska-18', osnovanie=о),   # старое разрешение
+        lambda: zap(c, m[3804], 'otmena', 'salad', cel='dozakraska-18', osnovanie=о),
+        lambda: zap(c, m[3805], 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie=о),
+        lambda: zap(c, m[4019], 'otmena', 'clore', cel='popolnenie', osnovanie=о),
+        lambda: zap(c, m[4019], 'otmena', 'clore', cel='vopros-163', osnovanie=о),
+        lambda: zap(c, drugoj, 'namerenie', 'hetzner', osnovanie=о),
     ], m, drugoj
 
 
@@ -186,11 +191,11 @@ def test_povtor_starogo_razresheniya_posle_otmeny(c):
     assert c.execute('SELECT count(*) FROM history').fetchone()[0] == n                           # новых записей нет
     assert not v.mozhno_platit(c, 'salad', 'dozakraska-18', 100, 'USD')[0]
     # то же слово, записанное ПОСЛЕ отмены другим событием (позднее по записи, раньше по слову) — отмену не отменяет
-    v.zapisat(c, m[3801], 'razreshenie', 'salad', summa=500, valyuta='USD', cel='dozakraska-18', zamenyaet=k_a, osnovanie='повтор позднее')
+    zap(c, m[3801], 'razreshenie', 'salad', summa=500, valyuta='USD', cel='dozakraska-18', zamenyaet=k_a, osnovanie='повтор позднее')
     assert not v.mozhno_platit(c, 'salad', 'dozakraska-18', 100, 'USD')[0]
     # новое слово владельца позже отмены — новое решение
     novoe = слово(c, COM, 5000, '2026-12-21T16:00:00.000Z')
-    v.zapisat(c, novoe, 'razreshenie', 'salad', summa=300, valyuta='USD', cel='dozakraska-18', osnovanie='новое слово')
+    zap(c, novoe, 'razreshenie', 'salad', summa=300, valyuta='USD', cel='dozakraska-18', osnovanie='новое слово')
     assert v.mozhno_platit(c, 'salad', 'dozakraska-18', 100, 'USD')[0]
 
 
@@ -209,34 +214,37 @@ def test_vtoroj_zapusk_nol_dublej_i_nol_vneshnih(c):
 
 def test_popolnenie_ne_razreshenie_i_ne_ostatok(c):
     m = слово(c, COM, 3801, '2026-12-21T10:30:19.000Z')
-    v.zapisat(c, m, 'popolnenie', 'salad', summa=1000, valyuta='USD', osnovanie='проба')
+    zap(c, m, 'popolnenie', 'salad', summa=1000, valyuta='USD', osnovanie='проба')
     assert not v.mozhno_platit(c, 'salad', 'k6', 1, 'USD')[0]
     assert v.deistvuyushchie(c)['salad']['ostatok'] is None
-    d = слово(c, COM, 3900, '2026-12-21T12:00:00.000Z')
-    v.zapisat(c, d, 'podtverzhdenie', 'salad', summa=250, valyuta='USD', na_moment='2026-12-21T12:00:00Z', osnovanie='кабинет провайдера')
-    o = v.deistvuyushchie(c)['salad']['ostatok']
+    zap(c, None, 'podtverzhdenie', 'salad', summa=250, valyuta='USD', na_moment='2026-12-21T12:00:00Z', istochnik='кабинет Salad, читал директор',
+        osnovanie='кабинет провайдера')
+    o = v.sostoyanie(c, '2026-12-21T13:00:00Z')['salad']['ostatok']
     assert (o['summa'], o['na_moment']) == (250, '2026-12-21T12:00:00Z')
-    assert 'остаток 2.5 USD на 2026-12-21T12:00:00Z' in v.rezyume(c)
+    assert 'остаток 2.5 USD на 2026-12-21T12:00:00Z' in v.rezyume(c, '2026-12-21T13:00:00Z')
 
 
 def test_neopredelyonnoe_priostanavlivaet_platnoe(c):
     a = слово(c, COM, 1, '2026-12-21T10:00:00.000Z')
     b = слово(c, COM, 2, '2026-12-21T10:00:00.000Z')
-    v.zapisat(c, a, 'razreshenie', 'salad', summa=100, valyuta='USD', cel='k6', osnovanie='проба')
-    assert v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')[0]
-    v.zapisat(c, b, 'razreshenie', 'salad', summa=900, valyuta='USD', cel='k6', osnovanie='проба')   # два разных потолка в одно время
+    v._zapisat_arkhiv(c, 'srez-testa', 'архив до среза: тест', s.token(c)[2])                  # оба слова приняты до границы очереди
+    zap(c, a, 'razreshenie', 'salad', summa=100, valyuta='USD', cel='k6', osnovanie='проба', posle_arkhiva=True)      # слова до границы: после архива — только с флагом
+    assert not v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')[0]                                   # слово b после разрешения не разобрано — платное стоит (аудит-5 п.2)
+    v.reshit(c, b, 'не деньги: слово прочитано директором', sessiya=s.token(c)[2], otpechatok=v.otpechatok_inbox(c, b))
+    assert v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')[0], v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')
+    zap(c, b, 'razreshenie', 'salad', summa=900, valyuta='USD', cel='k6', osnovanie='проба', posle_arkhiva=True)   # два разных потолка в одно время
     ok, why = v.mozhno_platit(c, 'salad', 'k6', 50, 'USD')
     assert not ok and 'приостановлено' in why
     # отмена без цели — тоже неясно
     c2 = слово(c, COM, 3, '2026-12-21T11:00:00.000Z')
-    v.zapisat(c, c2, 'otmena', 'vercel', zamenyaet=None, cel='x', osnovanie='проба')
+    zap(c, c2, 'otmena', 'vercel', zamenyaet=None, cel='x', osnovanie='проба')
     with pytest.raises(s.Conflict):
-        v.zapisat(c, c2, 'otmena', 'vercel', osnovanie='проба')
+        zap(c, c2, 'otmena', 'vercel', osnovanie='проба')
 
 
 def test_slovo_perepisano_posle_zapisi_sobytiya(c):
     m = слово(c, COM, 3801, '2026-12-21T10:30:19.000Z')
-    v.zapisat(c, m, 'razreshenie', 'salad', summa=100, valyuta='USD', cel='k6', osnovanie='проба')
+    zap(c, m, 'razreshenie', 'salad', summa=100, valyuta='USD', cel='k6', osnovanie='проба')
     assert v.mozhno_platit(c, 'salad', 'k6', 1, 'USD')[0]
     слово(c, COM, 3801, '2026-12-21T10:40:00.000Z', rev=2)                                         # владелец поправил слово
     ok, why = v.mozhno_platit(c, 'salad', 'k6', 1, 'USD')
@@ -245,20 +253,24 @@ def test_slovo_perepisano_posle_zapisi_sobytiya(c):
 
 def test_srok_i_zamena_i_proverki_polej(c):
     a = слово(c, COM, 1, '2026-12-21T10:00:00.000Z')
-    k = v.zapisat(c, a, 'razreshenie', 'salad', summa=100, valyuta='USD', cel='k6', srok='2026-12-21T12:00:00Z', osnovanie='проба')
+    k = zap(c, a, 'razreshenie', 'salad', summa=100, valyuta='USD', cel='k6', srok='2026-12-21T12:00:00Z', osnovanie='проба')
     assert v.mozhno_platit(c, 'salad', 'k6', 1, 'USD', na='2026-12-21T11:00:00Z')[0]
     assert not v.mozhno_platit(c, 'salad', 'k6', 1, 'USD', na='2026-12-21T13:00:00Z')[0]         # срок вышел
     b = слово(c, COM, 2, '2026-12-21T10:10:00.000Z')
-    v.zapisat(c, b, 'otmena', 'salad', zamenyaet=k, osnovanie='проба')                              # отмена по ссылке на событие
+    zap(c, b, 'otmena', 'salad', zamenyaet=k, osnovanie='проба')                              # отмена по ссылке на событие
     assert not v.mozhno_platit(c, 'salad', 'k6', 1, 'USD', na='2026-12-21T11:00:00Z')[0]
     for плохо in (dict(tip='popolnenie', summa=None), dict(tip='razreshenie', cel=None), dict(tip='podtverzhdenie', summa=5, valyuta='USD'),
-                  dict(tip='foo'), dict(tip='namerenie', summa=5), dict(tip='namerenie', zamenyaet='net-takogo')):
+                  dict(tip='foo'), dict(tip='namerenie', summa=5)):
         with pytest.raises(s.Conflict):
-            v.zapisat(c, a, provajder='salad', osnovanie='проба', **{'valyuta': None, **плохо})
+            zap(c, a, provajder='salad', osnovanie='проба', **{'valyuta': None, **плохо})
     with pytest.raises(s.Conflict):
-        v.zapisat(c, 'net-slova', 'namerenie', 'salad', osnovanie='проба')
+        zap(c, 'net-slova', 'namerenie', 'salad', osnovanie='проба')
+    zap(c, a, 'namerenie', 'salad', zamenyaet='net-takogo', osnovanie='ссылка на ещё не пришедшее событие')   # записывается, платное — на проверку
+    assert 'которого в базе нет' in v.mozhno_platit(c, 'salad', 'k6', 1, 'USD', na='2026-12-21T11:00:00Z')[1]
+    with pytest.raises(s.Conflict, match='действующий директор'):
+        v._zapisat(c, a, 'namerenie', 'salad', osnovanie='проба', sessiya='чужая')
     with pytest.raises(s.Conflict):                                                               # то же событие другими полями — только новым событием
-        v.zapisat(c, a, 'razreshenie', 'salad', summa=999, valyuta='USD', cel='k6', srok='2026-12-21T12:00:00Z', osnovanie='проба')
+        zap(c, a, 'razreshenie', 'salad', summa=999, valyuta='USD', cel='k6', srok='2026-12-21T12:00:00Z', osnovanie='проба')
 
 
 def test_fakty_iz_bazy_proizvodnye(c):
@@ -321,6 +333,11 @@ def test_srez_common_pustoj_zhurnal_eto_pust(tmp_path):
 
 # ---------- передача роли и сводка ----------
 
+def zaverit(b):
+    import proverka
+    proverka.zavershit_srez(str(b))
+
+
 def test_peredacha_trebuet_dostupnye_dopisannye_zhurnaly(tmp_path):
     import pereklyuchenie as pk
     import peresmotr as pr
@@ -332,26 +349,34 @@ def test_peredacha_trebuet_dostupnye_dopisannye_zhurnaly(tmp_path):
     pr.primenit(db, t)
     pk.aktivirovat(db, 'dir-A', 'TG 1')
     pisat(b / 'journal-common.jsonl', dict(MSG, id=77, ts='2026-12-21T10:00:00.000Z'))              # в срезе есть, в базе нет — отставание
+    zaverit(b)
     with pytest.raises(s.Conflict, match=r'D05c.*отстаёт на 1'):
         pk.peredat(db, 'dir-A', 'dir-B', 'проба', srez=b)
     nd = tmp_path / 'nd'
     shutil.copytree(b, nd)
     (nd / 'journal-common.jsonl').unlink()
     (nd / ('journal-common.jsonl' + dz.NEDOSTUPEN)).write_text('нет связи', encoding='utf-8')
+    zaverit(nd)
     with pytest.raises(s.Conflict, match=r'D05c.*недоступен'):
         pk.peredat(db, 'dir-A', 'dir-B', 'проба', srez=nd)
+    with pytest.raises(s.Conflict, match='без среза'):
+        pk.peredat(db, 'dir-A', 'dir-B', 'проба')                                                    # срез обязателен (Astra Б4)
     assert pk.sostoyanie(db)['sessiya'] == 'dir-A'                                                  # отказ ничего не менял
     dz.dozapis(db, b)                                                                                # дописали — передача проходит
     assert pk.peredat(db, 'dir-A', 'dir-B', 'проба', srez=b)[2] == 'dir-B'
+    with s.tx(db, True) as c:
+        k = json.loads(c.execute("SELECT details FROM history WHERE kind='ad2.peredacha_kontrol'").fetchone()[0])        # результат записан вместе с передачей
+        assert k['srez'] == 'b' and {z['istochnik'] for z in k['zhurnaly']} == {'D05', 'D05p', 'D05c'}
 
 
 def test_stroka_deneg_v_svodke(c):
     import svodka_iz_bazy as sv
     assert sv.stroka_deneg(c) == ''                                                                  # событий нет — строки нет
     m = слово(c, COM, 3801, '2026-12-21T10:30:19.000Z')
-    v.zapisat(c, m, 'popolnenie', 'salad', summa=1000, valyuta='USD', osnovanie='проба')
+    zap(c, m, 'popolnenie', 'salad', summa=1000, valyuta='USD', osnovanie='проба')
     r = sv.stroka_deneg(c)
     assert r.startswith('💰') and 'salad остаток неизвестен' in r and 'разрешено' not in r
+    assert '⛔' in r and 'контроль журналов ни разу не записан' in r                                  # платное стоит и сводка это говорит
 
 
 def test_porog_peredat_cli_trebuet_srez():

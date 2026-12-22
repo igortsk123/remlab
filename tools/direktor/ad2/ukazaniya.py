@@ -145,8 +145,18 @@ def razreshenie(c):
     return r[0] if r else None
 
 
-def vypustit(c, klyuch, zadacha, payload, osnovanie, due):
-    """Операция комплекта на указание (vkl). → id операции или причина отказа строкой (нет разрешения, задача не в работе…)."""
+def vypustit(c, klyuch, zadacha, payload, osnovanie, due, *, platnoe):
+    """Операция комплекта на указание (vkl). → id операции или причина отказа строкой (нет разрешения, задача не в работе…).
+    platnoe — ОБЯЗАТЕЛЬНО (Astra Б3): (провайдер, цель, сумма_центы, валюта) — общая проверка «можно ли» (`proverka.mozhno`) до выпуска; или `proverka.BEZ_PLATNOGO`
+    («net») — тогда в тексте указания не должно быть слов платных провайдеров."""
+    import proverka
+    try:
+        ob = payload.get('platnoe') if isinstance(payload, dict) else None             # объявление в самом указании (аудит-3 К3): payload['platnoe'] = «net» | «провайдер:цель:центы:валюта[:машин]»
+        telo = {k: x for k, x in payload.items() if k != 'platnoe'} if isinstance(payload, dict) else payload      # аудит-5 п.4: объявление не засчитывается как название провайдера и сумма в содержании
+        proverka.proverit_platnoe(c, platnoe, proverka.razobrat_platnoe(ob) if ob is not None else None, json.dumps(telo, ensure_ascii=False),
+                                 subekt=zadacha, vid='указание')
+    except s.Conflict as e:
+        return None, f'платное: {e}'
     g = razreshenie(c)
     if not g:
         return None, 'нет разрешения директора ukazanie/rabochie'

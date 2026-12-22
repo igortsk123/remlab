@@ -82,11 +82,8 @@ def freezer(tekst, now, *, gotovye=None, dop=None):
         s.check(not c.execute("""SELECT 1 FROM deliveries x JOIN reports r ON x.report=r.id
               WHERE r.recipient=? AND x.state IN ('queued','unknown','inflight')""", (target,)).fetchone(), 'previous release unresolved')
         seq = c.execute('SELECT coalesce(max(seq),0) FROM history').fetchone()[0]
-        rows = c.execute("""SELECT v.id,v.task FROM verdicts v JOIN tasks t ON t.id=v.task AND t.rev=v.rev
-              WHERE v.result='pass' AND t.state='accepted' AND NOT EXISTS
-              (SELECT 1 FROM report_items i JOIN deliveries x ON x.report=i.report JOIN reports r ON r.id=i.report
-               WHERE i.completion=v.id AND x.state='confirmed' AND r.recipient=?) ORDER BY v.task""", (target,)).fetchall()
-        rows = [(v,) for v, z in rows if gotovye is None or z in gotovye]
+        k_vyp = sv.priyomki(c, now, target)['k_vypusku']                  # Z110 п. 1: приёмка по ревизии + событие accepted; не названные в подтверждённом; не старые
+        rows = [(i['verdikt'],) for z, i in sorted(k_vyp.items()) if gotovye is None or z in gotovye]
         c.execute('INSERT INTO reports(id,snapshot,recipient,text,digest) VALUES(?,?,?,?,?)',
                   (rid, s.encode([t, seq, {'at': now.isoformat(), 'format': 'markdownv2', **(dop or {})}]), target, tekst, s.sha(tekst)))
         c.executemany('INSERT INTO report_items VALUES(?,?)', [(rid, v) for (v,) in rows])

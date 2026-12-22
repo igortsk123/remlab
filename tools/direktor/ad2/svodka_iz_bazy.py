@@ -9,6 +9,10 @@
 `sravnit` — построчно с `svodka-obhoda.md` того же момента: расхождения списком.
 
     python svodka_iz_bazy.py БАЗА [--seychas ISO] [--md] [--sravnit svodka-obhoda.md]
+
+Z104 (владелец TG 3960, директор 21.12): КОРОТКАЯ сводка (kratkaya) — функциональная: «✅/⏳/❗/⏸ ZNN · что · % · дальше/мешает», ❓ только
+«❓ N · вопрос — советую …» (без номера задачи; не больше MAKS_VOPROSOV, прочие — в /plan). Счётчики (принято N из M, состав, не видно, решения,
+сбои шагов) владельцу не идут: `proch` → журнал obhod-schetchiki.jsonl и строки «ДИРЕКТОРУ» (dostavka.py). Полный /plan — без счётчиков.
 """
 import argparse
 import json
@@ -22,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
-from nablyudeniya import MASHINY, k5_papka, papka, posl_batch, zadachi  # noqa: E402
+from nablyudeniya import MASHINY, k5_papka, oshibki_reestra, papka, posl_batch, zadachi  # noqa: E402
 
 LONDON = ZoneInfo('Europe/London')
 SPEC = '_*[]()~`>#+-=|{}.!\\'
@@ -34,13 +38,31 @@ def esc(t, md):
     return ''.join('\\' + ch if md and ch in SPEC else ch for ch in t)
 
 
-def stroka_deneg(c):
-    """Аудит 17 п. 4: перед сводкой — действующие слова владельца про деньги из базы (vladelec.py). Событий нет — строки нет."""
+def _stroka_deneg_osnova(c, na=None):
+    """Аудит 17 п. 4 и доработка по Astra: перед сводкой — действующие слова владельца про деньги из базы (vladelec.py) и, если платное сейчас стоит, строка
+    «⛔ платное стоит: причина» (proverka.py: журналы, неразобранные финансовые слова, неясное). Событий владельца нет — строки нет. Обе сводки берут её
+    отсюда — одним расчётом (Astra P0-1)."""
     try:
+        import proverka
         import vladelec
-        return vladelec.kratko(c)
+        k = vladelec.kratko(c, na)
+        if not k:
+            return ''
+        why = proverka.stop_obshchij(c, na)
+        return k + ('\n⛔ платное стоит: ' + '; '.join(why[:3]) + (f' (и ещё {len(why) - 3})' if len(why) > 3 else '') if why else '')
     except Exception as e:  # noqa: BLE001
         return f'💰 слова владельца про деньги: ? не прочитаны ({type(e).__name__}) — платное не начинать'
+
+
+def stroka_deneg(c, na=None):
+    """Строка про деньги + подозрения по текстам брифов и указаний (доработка-9: `proverka.stroki_podozrenij`, «🔎 бриф Zn: … — проверь»): подсказка директору, не блок."""
+    osn = _stroka_deneg_osnova(c, na)
+    try:
+        import proverka
+        pod = proverka.stroki_podozrenij(c)
+    except Exception as e:  # noqa: BLE001
+        pod = f'🔎 подозрения по брифам: ? не прочитаны ({type(e).__name__})'
+    return '\n'.join(x for x in (osn, pod) if x)
 
 
 def stroka_vykladki(now):
@@ -55,6 +77,60 @@ def stroka_vykladki(now):
 def posl_nabl(c, task, metric):
     return c.execute("""SELECT value,observed,status FROM observations WHERE task=? AND metric=? ORDER BY rowid DESC LIMIT 1""",
                      (task, metric)).fetchone()
+
+
+SROK_ZAVERSHENIJ_CH = 168     # Z110 п. 1: приёмка старше недели при правке истории автоматически не рассылается — директору, один раз в строке
+
+
+def priyomki(c, now, poluchatel=None):
+    """Z110 п. 1 (аудит 17, Z96): приёмка — это состояние accepted ТЕКУЩЕЙ ревизии + verdict pass этой ревизии + событие accepted с этим вердиктом; процент реестра
+    приёмки не определяет (20.12 Z96 принята в 19:47, в реестре 69 снимков подряд 90 % — «принято» не показывалось). poluchatel — получатель выпусков (None — любой).
+    → dict: prinyatye {задача: {verdikt, rev, at}} — принятые сейчас; k_vypusku — из них ещё не названные в ПОДТВЕРЖДЁННОМ выпуске и не старше срока (одна приёмка —
+    один выпуск: связь report_items ставится только при включении в текст, а выпуск считается доставленным лишь по квитанции); starye — не названные, но старше срока;
+    bez_sobytiya — вердикт и состояние есть, события accepted нет (история правилась) — не рассылать, показать директору; pereotkryty — {задача: (было, стало)}:
+    приёмка старой ревизии, задача снова открыта (rev выше, state не accepted) — прежняя приёмка не действует."""
+    prin, k_vyp, starye, bez = {}, {}, [], []
+    q = """SELECT v.task,v.id,v.rev FROM verdicts v JOIN tasks t ON t.id=v.task AND t.rev=v.rev WHERE v.result='pass' AND t.state='accepted' ORDER BY v.task"""
+    for task, vid, rev in c.execute(q).fetchall():
+        ev = c.execute("SELECT at FROM history WHERE kind='accepted' AND subject=? AND json_extract(details,'$.completion')=? ORDER BY seq LIMIT 1",
+                       (task, vid)).fetchone()
+        if not ev:
+            bez.append(task)
+            continue
+        prin[task] = dict(verdikt=vid, rev=rev, at=ev[0])
+        sql = """SELECT 1 FROM report_items i JOIN deliveries x ON x.report=i.report JOIN reports r ON r.id=i.report
+                 WHERE i.completion=? AND x.state='confirmed'""" + (' AND r.recipient=?' if poluchatel else '')
+        if c.execute(sql, (vid, poluchatel) if poluchatel else (vid,)).fetchone():
+            continue
+        try:
+            vozr = (now - datetime.fromisoformat(ev[0].replace('Z', '+00:00'))).total_seconds() / 3600
+        except (ValueError, TypeError):
+            vozr = 0
+        (starye.append(task) if vozr > SROK_ZAVERSHENIJ_CH else k_vyp.__setitem__(task, prin[task]))
+    pere = {}
+    for task, rev_t, st in c.execute("SELECT id,rev,state FROM tasks WHERE state<>'accepted' AND rev>1").fetchall():
+        r = c.execute("SELECT max(rev) FROM verdicts WHERE task=? AND result='pass' AND rev<?", (task, rev_t)).fetchone()[0]
+        if r:
+            pere[task] = (r, rev_t)
+    return dict(prinyatye=prin, k_vypusku=k_vyp, starye=starye, bez_sobytiya=bez, pereotkryty=pere)
+
+
+def rashozhdeniya_priemki(zz, pr):
+    """Строки директору: приёмка и реестр говорят разное (владельцу не идут). zz — реестр, pr — результат priyomki."""
+    reestr = {z['id']: z['pr'] for z in zz}
+    out = [f"приёмка и реестр расходятся: {z} принята (ревизия {i['rev']}), в реестре {reestr[z]} % — реестр поправить или приёмку пересмотреть"
+           for z, i in sorted(pr['prinyatye'].items()) if z in reestr and reestr[z] < 100]
+    out += [f'{z}: вердикт «принято» есть, события accepted нет — в выпуски не беру, показать директору' for z in sorted(pr['bez_sobytiya'])]
+    out += [f"{z}: приёмка старше {SROK_ZAVERSHENIJ_CH // 24} сут — автоматически не рассылаю (правка истории?), решает директор" for z in sorted(pr['starye'])]
+    out += [f"{z}: открыта снова (ревизия {a} → {b}), прежняя приёмка не действует — нужна новая" for z, (a, b) in sorted(pr['pereotkryty'].items())]
+    return out
+
+
+def stroki_oshibok_reestra(c):
+    """Строки директору (владельцу не идут): ошибочные строки реестра последней принятой версии (Z110 п. 3) — висят, пока строку не исправят."""
+    return [f"реестр: строка {x['i']}{' (' + x['z'] + ')' if x['z'] else ''} не прочитана — {x['prichina']}; "
+            + ('задача осталась с прежними данными, % по факту не пишу' if x['perenos'] else 'задачи в базе нет')
+            for x in oshibki_reestra(c)]
 
 
 def plan_dnya(c, now, zz):
@@ -93,13 +169,25 @@ def shapka(p, now):
     return [z0 + (f"принято {p['prinyato']} из {p['vsego']} по плану дня" if p['vsego'] else 'на день открытых задач не было'), '📋 ' + ' · '.join(chasti)]
 
 
-def sobrat(c, now, md=True):
+def zagolovok(now):
+    loc = now.astimezone(LONDON)
+    return f'Обход {loc:%H:%M} {DNI[loc.weekday()]}'
+
+
+def sobrat(c, now, md=True, schetchiki=True, poluchatel=None):
+    """Полная сводка. schetchiki=False — для /plan владельцу (Z104): только заголовок, без «принято N из M», «состав», «не видно», Salad/Clore;
+    True — прежний вид для сверки с svodka-obhoda.md (sravnit)."""
     batch, rows = zadachi(c)
     bp = posl_batch(c, 'D04p')
     pok = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D04p'", (bp,))}
-    zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6]) for z, f, _ in rows]
-    z0, z1 = shapka(plan_dnya(c, now, zz), now)
-    out = [('*' + esc(z0, md) + '*') if md else z0, esc(z1, md)]
+    zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6], chto=(f[7].strip() if len(f) > 7 else '')) for z, f, _ in rows]
+    pri = None if schetchiki else priyomki(c, now, poluchatel)         # Z110 п. 1: полный /plan показывает приёмку (та же, что в коротком тексте); сверка с ручной — прежняя
+    if schetchiki:
+        z0, z1 = shapka(plan_dnya(c, now, zz), now)
+        out = [('*' + esc(z0, md) + '*') if md else z0, esc(z1, md)]
+    else:
+        z0 = zagolovok(now)
+        out = [('*' + esc(z0, md) + '*') if md else z0]
     k5p = k5_papka(rows)
     k5n = next((posl_nabl(c, z['id'], 'k5_status') for z in zz if papka(z['gde']) == k5p), None)
     if k5n and k5n[0] and k5n[1]:
@@ -126,7 +214,7 @@ def sobrat(c, now, md=True):
     m = re.search(r'Clore заказов (\d+)', src.get('operations', ''))
     clore = m[1] if m else '?'
     out += [esc(f'🎨 к5 · 100 товаров под этажи: {k5}', md),
-            esc(f'👷 Рабочих {rab}: {" · ".join(chasti) or "нет"} · 🖥 Salad {salad} машин · Clore {clore}', md)]
+            esc(f'👷 Рабочих {rab}: {" · ".join(chasti) or "нет"}' + (f' · 🖥 Salad {salad} машин · Clore {clore}' if schetchiki else ''), md)]
     v = stroka_vykladki(now)
     if v:
         out.append(esc(v, md))
@@ -137,12 +225,16 @@ def sobrat(c, now, md=True):
     for z in zz:
         if z['pr'] >= 100 and z['id'] in pok:
             continue
+        if pri and z['id'] in pri['prinyatye']:
+            if z['id'] not in pri['k_vypusku']:                        # принята и уже названа в подтверждённом выпуске — как «показано», в плане не нужна
+                continue
+            z = dict(z, pr=100, prin=True)                             # принята по ревизии: в плане — «принято», что бы ни стояло в реестре
         razdely.setdefault(z['razdel'], []).append(z)
     for r, spis in razdely.items():
         out.append(('*' + esc(r, md) + '*') if md else r)
         for z in spis:
             znak = '✅' if z['pr'] >= 100 else ('🕓' if z['kto'].startswith('очередь') else '⏳')
-            stroka = f"{znak} {z['id'].lstrip('Zz')}. {z['sut']} — {z['pr']} %"
+            stroka = f"{znak} {z['id'].lstrip('Zz')}. {z['sut']} — " + ('принято' if z.get('prin') else f"{z['pr']} %")
             h = posl_nabl(c, z['id'], 'hod_last') if z['pr'] < 100 else None
             if h and h[2] == 'measured':
                 vozrast = (now - datetime.fromisoformat(h[1])).total_seconds() / 3600
@@ -155,7 +247,12 @@ def sobrat(c, now, md=True):
 # «кто» говорит, что задача ждёт внешнего (выкладки, пачки, кадров, проверки, владельца) — хода и не должно быть: не ❗, а строка ⏸
 # (директор 18.12 14:07: «не прятать: одной строкой ⏸ ждут выкладки/владельца: N (номера)»). Тот же признак — у счётчика ложных ❗.
 ZHDYOT = re.compile(r'выклад|в пачке|пачк|в main|жд[её]т|жду|пауз|владел|кадр|проверк|на сайте|приёмк', re.I)
-MAKS_STROK = 8          # правило владельца: сводка 5–8 строк одним сообщением (директор 18.12 07:05)
+MAKS_STROK_SHABLON = 45   # Z110 п. 4: сводка по образцу владельца (шапка, работники, ⛔️, ❓, 🎯, «Детально») длиннее строки на задачу; ещё и ≤ MAKS_ZNAKOV_SHABLON; /plan — без предела
+MAKS_ZNAKOV_SHABLON = 3800  # лимит Telegram 4096 с запасом на экранирование
+MAKS_STROK = 10         # Z104: строка на задачу; было 8 (владелец 18.12 «5–8 строк»); ❓14 директору — советую 10, лишнее «ещё N — в /plan»
+MAKS_VOPROSOV = 3       # ❓ в сообщении; остальные — в /plan
+KTO_ZNAKOV = 55
+VOPROS = re.compile(r'^❓ \d+ · \S.* — советую \S.*$')   # Z110 п. 6: «❓ N · вопрос — советую …» — без номера задачи (владелец TG 4037); разбор и реестр — voprosy.py
 SUT_ZNAKOV = 60
 
 
@@ -169,11 +266,11 @@ ESHCHE_GOTOVY = '✅ ещё готовы: '
 
 
 def gotovye_v_tekste(tekst):
-    """Номера задач, чьё завершение названо в тексте сводки: «✅ 53. …» и «✅ ещё готовы: 39, 40» → {'Z53', 'Z39', 'Z40'}."""
+    """Номера задач, чьё завершение названо в тексте сводки: «✅ Z53 · …», прежнее «✅ 53. …» и «✅ ещё готовы: Z39, Z40» → {'Z53', 'Z39', 'Z40'}."""
     out = set()
     for x in tekst.replace('\\', '').splitlines():
-        m = re.match(r'✅ (\d+[а-я]?)\. ', x)
-        nom = [m[1]] if m else re.findall(r'\d+[а-я]?', x) if x.startswith(ESHCHE_GOTOVY) else []
+        m = re.match(r'✅ (?:Z(\d+[а-я]?) · |(\d+[а-я]?)\. )', x)    # Z104: новый вид; старый — в уже подтверждённых выпусках базы
+        nom = [m[1] or m[2]] if m else re.findall(r'\d+[а-я]?', x) if x.startswith(ESHCHE_GOTOVY) else []
         out |= {'Z' + n for n in nom}
     return out
 
@@ -187,70 +284,121 @@ def soobshcheny(c):
     return out
 
 
-def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, dop=(), soobshch=None, plan=None):
-    """Короткая сводка (чистая функция). zz — задачи реестра [{id,sut,pr,kto}] (% только отсюда); prezhde — % реестра прошлого обхода
-    {Z: %} (None — прошлого нет); soobshch — завершения, уже названные владельцу (None — считать по prezhde); stoit — {Z: часов без хода > SVEZHO_CH}; voprosy — готовые строки ❓ директора (в конце, как есть).
-    Порядок: сначала ИЗМЕНИВШЕЕСЯ за обход — ✅ ставшие 100 %, ⏳ «было → стало %» (больший сдвиг выше), 🆕 новые; затем ❗ застрявшие
-    (дольше — выше). Шапка + строки + ❓ ≤ maks; не влезло — «ещё N — в /plan». Меньше minimum — добор открытыми по порядку реестра.
-    18.12 07:05 (директор): 5–8 строк, % у каждой, ✅ только 100, ❓ в конце, полное — в /plan."""
+def kto_kratko(t):
+    """Первая часть записи «кто» реестра (до «;», « — », «. »), ≤ KTO_ZNAKOV знаков: «что дальше / что мешает»."""
+    t = re.split(r';| — |\. ', (t or '').replace('🔥 ', '').strip())[0].strip(' ,;:—')
+    if len(t) <= KTO_ZNAKOV:
+        return t
+    cut = t.rfind(' ', 0, KTO_ZNAKOV - 1)
+    return t[:cut if cut > 0 else KTO_ZNAKOV - 1].rstrip(' ,;:—') + ' …'
+
+
+def hod_kratko(h):
+    """Последняя строка хода без даты/времени в начале — запасной «дальше», когда «кто» пусто."""
+    return kto_kratko(re.sub(r'^(?:\d{1,2}\.\d{2} )?\d{1,2}:\d{2} ', '', (h or '').strip()))
+
+
+def hvost_zadachi(z, stoit_ch):
+    """«дальше: …» / «ждёт: …» / «стоит N ч — …» одной фразой; пусто — нечего сказать честно."""
+    kto = z.get('kto', '')
+    x = kto_kratko(kto) or hod_kratko(z.get('hod'))
+    if ZHDYOT.search(kto):
+        x = re.sub(r'^(?:ждёт|жду|ждут)\s+', '', x)
+        return f'ждёт: {x}' if x else 'ждёт внешнего'
+    if kto.startswith('очередь'):
+        return 'в очереди' if x == 'очередь' else x
+    if stoit_ch:
+        return f'стоит {round(stoit_ch)} ч' + (f' — {x}' if x else '')
+    return f'дальше: {x}' if x else ''
+
+
+def razdelit_voprosy(voprosy):
+    """→ (в сообщение ≤ MAKS_VOPROSOV, в /plan, не по формату). Формат — «❓ N · вопрос — советую …» (старое «❓ N · ZNN · …» принимается, номер задачи убирается; без номера N
+    или с номером задачи в тексте — не по формату); прочее владельцу не уходит."""
+    import voprosy as vp
+    horoshie, plohie = [], []
+    for x in voprosy:
+        if not x.strip():
+            continue
+        r = vp.razobrat(x)
+        if r and r[0] is not None:
+            horoshie.append(vp.stroka(*r))
+        else:
+            plohie.append(x)
+    return horoshie[:MAKS_VOPROSOV], horoshie[MAKS_VOPROSOV:], plohie
+
+
+def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, dop=(), soobshch=None, plan=None):
+    """Короткая сводка (чистая функция). zz — задачи реестра [{id,sut,pr,kto,hod?}] (% только отсюда); prezhde — % реестра прошлого обхода
+    {Z: %} (None — прошлого нет); soobshch — завершения, уже названные владельцу (None — считать по prezhde); stoit — {Z: часов без хода > SVEZHO_CH};
+    voprosy — УЖЕ отобранные строки ❓ (razdelit_voprosy); dop — строки для владельца перед ❓ (❗ не видно рабочих, 🚀 выкладка идёт/красная). plan — не используется
+    (счётчики владельцу не идут, Z104); оставлен в подписи для прежних вызовов.
+    Строка на открытую задачу: «ЗНАК ZNN · суть · % · дальше/ждёт/стоит». Порядок: ✅ названные впервые → ❗ стоят → изменившиеся за обход
+    (🆕, «было → стало») → ⏸ ждут → ⏳ прочие по порядку реестра → 🕓 очередь. Шапка + строки + ❓ ≤ maks; не влезло — «… ещё N — в /plan»."""
     loc = now.astimezone(LONDON)
-    if plan:                                                                      # shapka(plan_dnya(…)) — две строки
-        out = ['*' + plan[0] + '*', *plan[1:]]
-    else:
-        out = [f"*Обход {loc:%H:%M} {DNI[loc.weekday()]} · открыто {sum(z['pr'] < 100 for z in zz)}*"]
-    po = {z['id']: z for z in zz}
-    nom = lambda z: z['id'].lstrip('Zz')                                          # noqa: E731
-    izm, zastr = [], []
-    if prezhde is not None:
-        for z in zz:
-            was = prezhde.get(z['id'])
-            if z['pr'] == 100:                                                     # ✅ — ниже: по тому, сообщено ли, а не по прошлому обходу
-                continue
-            if was is None:
-                izm.append((2, 0, z['id'], f"🆕 {nom(z)}. {kratko(z['sut'])} — {z['pr']} %"))
-            elif z['pr'] != was:
-                izm.append((1, -abs(z['pr'] - was), z['id'], f"⏳ {nom(z)}. {kratko(z['sut'])} — {was} → {z['pr']} %"))
+    out = [f"*Обход {loc:%H:%M} {DNI[loc.weekday()]}*"]
+    nom = lambda z: 'Z' + z['id'].lstrip('Zz')                                    # noqa: E731
+    if not zz:
+        return out + ['❗ реестр задач пуст — судить о готовности не по чему, проверить реестр'] + list(dop) + list(voprosy)
     stali = {z['id'] for z in zz if prezhde and z['pr'] == 100 and prezhde.get(z['id'], 0) < 100}   # в т. ч. переоткрытые и снова готовые
-    gotovy = [z for z in zz if z['pr'] == 100 and (z['id'] in stali or (soobshch is not None and z['id'] not in soobshch))]
-    gotovy.sort(key=lambda z: z['id'] not in stali)                               # свежие — с сутью, прежние несообщённые — номерами
-    izm.sort()
-    izm = [(0, 0, z['id'], f"✅ {nom(z)}. {kratko(z['sut'])} — 100 %") for z in gotovy[:GOTOVYH_STROK]] + izm
+    nov = lambda z: z.get('prin') == 'novoe'                                      # noqa: E731 — принята по ревизии (приёмка), владельцу ещё не названа
+    gotovy = [z for z in zz if nov(z) or (z['pr'] == 100 and not z.get('prinyata') and (z['id'] in stali or (soobshch is not None and z['id'] not in soobshch)))]
+    gotovy.sort(key=lambda z: not (nov(z) or z['id'] in stali))                   # свежие — с сутью, прежние несообщённые — номерами
+    gst = [f"✅ {nom(z)} · {kratko(z['sut'])} · " + ('принято' if nov(z) else '100 % без проверки' if z.get('prinyata') is False else '100 %')
+           for z in gotovy[:GOTOVYH_STROK]]
     if len(gotovy) > GOTOVYH_STROK:
-        izm.insert(GOTOVYH_STROK, (0, 1, '', ESHCHE_GOTOVY + ', '.join(nom(z) for z in gotovy[GOTOVYH_STROK:])))
-    pokazany = {x[2] for x in izm} | {z['id'] for z in gotovy}
-    zhdut = []
-    for zid, ch in sorted(stoit.items(), key=lambda x: -x[1]):
-        z = po.get(zid)
-        if z and z['pr'] < 100 and zid not in pokazany:
-            if ZHDYOT.search(z.get('kto', '')):
-                zhdut.append(nom(z))                                             # ждёт внешнего — в строку ⏸, не ❗
-            else:
-                zastr.append(f"❗ {nom(z)}. {kratko(z['sut'])} — {z['pr']} % · стоит {round(ch)} ч")
-            pokazany.add(zid)
-    if zhdut:
-        zastr.append(f'⏸ ждут выкладки/владельца: {len(zhdut)} ({", ".join(zhdut)})')
-    q = list(dop) + list(voprosy)                                  # dop — строки AD2-5 (❗ сбой шага, 🤖 решений) перед ❓
-    mesto = max(0, maks - len(out) - len(q))
-    stroki = [x[3] for x in izm] + zastr
-    if not izm and prezhde is not None:
+        gst.append(ESHCHE_GOTOVY + ', '.join(nom(z) for z in gotovy[GOTOVYH_STROK:]))
+    otkr = []
+    for n, z in enumerate(zz):
+        if z['pr'] >= 100 or z.get('prinyata'):                                    # принятая по ревизии — не «открытая», что бы ни стояло в реестре
+            continue
+        was = prezhde.get(z['id']) if prezhde is not None else None
+        zhdet = bool(ZHDYOT.search(z.get('kto', '')))
+        ch = stoit.get(z['id'])
+        izmen = prezhde is not None and (was is None or z['pr'] != was)
+        if ch and not zhdet:
+            znak, rang, kl = '❗', 1, -ch
+        elif izmen:
+            znak, rang, kl = ('🆕' if was is None else '⏸' if zhdet else '⏳'), 2, (0 if was is None else -abs(z['pr'] - was))
+        elif zhdet:
+            znak, rang, kl = '⏸', 3, 0
+        elif z.get('kto', '').startswith('очередь'):
+            znak, rang, kl = '🕓', 5, 0
+        else:
+            znak, rang, kl = '⏳', 4, 0
+        pr = f"{was} → {z['pr']} %" if izmen and was is not None else f"{z['pr']} %"
+        hv = hvost_zadachi(z, ch if not zhdet else None)
+        otkr.append((rang, kl, n, f"{znak} {nom(z)} · {kratko(z['sut'])} · {pr}" + (f' · {hv}' if hv else '')))
+    otkr.sort()
+    stroki = gst + [x[3] for x in otkr]
+    izm_net = not gotovy and not any(x[0] <= 2 for x in otkr)
+    if prezhde is not None and izm_net and otkr:
         stroki = ['за обход без изменений'] + stroki
-    if len(gotovy) > 1 and len(stroki) > mesto and mesto - 1 < min(len(gotovy), GOTOVYH_STROK + 1):   # тесно (много ❗/❓) — все готовые одной строкой
-        stroki = [ESHCHE_GOTOVY + ', '.join(nom(z) for z in gotovy)] + [x for x in stroki if not x.startswith('✅')]
+    if not stroki:
+        stroki = ['открытых задач нет']
+    q = list(dop) + list(voprosy)
+    mesto = max(0, maks - len(out) - len(q))
+    if len(gotovy) > 1 and len(stroki) > mesto and mesto - 1 < min(len(gotovy), GOTOVYH_STROK + 1):   # тесно — все готовые одной строкой
+        stroki = [ESHCHE_GOTOVY + ', '.join(nom(z) for z in gotovy)] + [x for x in stroki[len(gst):]]
     if len(stroki) > mesto:
         stroki = stroki[:max(0, mesto - 1)] + [f'… ещё {len(stroki) - max(0, mesto - 1)} — в /plan']
-    for z in zz:                                                                  # добор до minimum
-        if len(out) + len(stroki) + len(q) >= minimum:
-            break
-        if z['pr'] < 100 and z['id'] not in pokazany:
-            stroki.append(f"⏳ {nom(z)}. {kratko(z['sut'])} — {z['pr']} %")
-            pokazany.add(z['id'])
     return out + stroki + q
 
 
-def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
-    """voprosy — готовые строки ❓ директора. Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из предыдущего цикла; застрявшие — ход > SVEZHO_CH."""
+def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, shablon=False):
+    """Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из последней ДОШЕДШЕЙ сводки; застрявшие — ход > SVEZHO_CH.
+    voprosy — строки ❓ директора: по формату — в текст (≤ MAKS_VOPROSOV), прочие — в /plan. proch — словарь-приёмник (None — не нужен) для того, что
+    владельцу НЕ идёт: plan (plan_dnya — счётчики), direktoru (строки сбоев, 🤖 решения, выкладка в покое), voprosy_plan, voprosy_ne_po_formatu.
+    shablon (Z110 п. 4–5): True — вид по образцу владельца (svodka_shablon.py: время, общая готовность из состава проекта, работники по серверам, ⛔️, ❓, 🎯, «Детально»);
+    'plan' — тот же вид для /plan (+ этапы с весами и «как считается»). False — прежний вид Z104 (строка на задачу)."""
+    import vladelec
+    voprosy, _ = vladelec.otfiltrovat_voprosy(c, voprosy, now.isoformat() if getattr(now, 'tzinfo', None) else None)   # закрытые владельцем вопросы не повторяем
     _, rows = zadachi(c)
-    zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6]) for z, f, _ in rows]
+    zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6], chto=(f[7].strip() if len(f) > 7 else '')) for z, f, _ in rows]
+    pri = priyomki(c, now, poluchatel)                                # Z110 п. 1: приёмка — по ревизии и событию accepted, не по % реестра
+    for z in zz:
+        z['prinyata'] = z['id'] in pri['prinyatye']
+        z['prin'] = 'novoe' if z['id'] in pri['k_vypusku'] else None
     cikly = c.execute('SELECT snapshot,slot_utc FROM cycles ORDER BY slot_utc DESC LIMIT 2').fetchall()
     prezhde = None
     for (rid,) in c.execute("""SELECT d.report FROM deliveries d JOIN history h ON h.subject=d.report AND h.kind='delivered'
@@ -270,22 +418,46 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
     stoit = {}
     for z in zz:
         h = posl_nabl(c, z['id'], 'hod_last') if z['pr'] < 100 else None
+        if h and h[0]:
+            z['hod'] = h[0]                                        # запасной «дальше», когда «кто» пусто
         if h and h[2] == 'measured':
             ch = (now - datetime.fromisoformat(h[1])).total_seconds() / 3600
+            z['svezho'] = ch <= SVEZHO_CH                          # ход свежий — иначе в образце «нет свежих данных»
             if ch > SVEZHO_CH:
                 stoit[z['id']] = ch
-    try:                                                           # AD2-5: сводка не падает из-за строк пп. 1–5
+    try:                                                           # AD2: сводка не падает из-за строк пп. 1–5
         import vosstanovlenie
-        dop = vosstanovlenie.stroki_svodki(c, cikly[0][1]) if cikly else []
+        napr = vosstanovlenie.stroki_svodki(c, cikly[0][1]) if cikly else []
     except Exception as e:  # noqa: BLE001
-        dop = [f'❗ AD2: строки сбоев не собраны ({type(e).__name__})']      # молчать нельзя: так 20.12 потерялся NameError
-    v = stroka_vykladki(now)
-    if v:
-        dop = [v] + dop
-    d = stroka_deneg(c)
+        napr = [f'❗ AD2: строки сбоев не собраны ({type(e).__name__})']      # молчать нельзя: так 20.12 потерялся NameError
+    dop = []
+    v = stroka_vykladki(now)                                       # выкладка владельцу — только пока идёт или красная; в покое — директору
+    vykladka_vladeltsu = None
+    if v and (v.startswith('❗ Выкладка') or v.startswith('🚀 Выкладка: ⏳')):
+        dop.append(v)
+        vykladka_vladeltsu = v
+    elif v:
+        napr.append(v)
+    d = stroka_deneg(c)                                            # аудит 17 п. 4: слова владельца про деньги — владельцу в сводке, первой строкой
     if d:
-        dop = [d] + dop
-    t = kratkaya(zz, prezhde, stoit, now, voprosy, dop=dop, soobshch=soobshcheny(c), plan=shapka(plan_dnya(c, now, zz), now))
+        dop.insert(0, d)
+    p = plan_dnya(c, now, zz)
+    rab = next((x for x in p['ne_vidno'] if x.startswith('рабочие ')), None)
+    if rab:                                                        # от этого зависит, можно ли верить «стоит N ч» — это владельцу
+        dop.append(f'❗ Не видно рабочих на: {rab[len("рабочие "):]} — «стоит N ч» по их задачам может быть неполным')
+    v_text, v_plan, v_plohie = razdelit_voprosy(voprosy)
+    if proch is not None:
+        proch.update(plan=p, direktoru=napr + rashozhdeniya_priemki(zz, pri) + stroki_oshibok_reestra(c), voprosy_plan=v_plan, voprosy_ne_po_formatu=v_plohie, priemka=pri)
+    if shablon:
+        import sostav as sg
+        import svodka_shablon as shb
+        sost, sha, prichina = sg.zagruzit()
+        t = shb.kratkaya(zz, prezhde, stoit, now, voprosy=v_text, dengi=d, vykladka=vykladka_vladeltsu, rab=shb.rabotniki(c, now), prinyatye=pri['prinyatye'],
+                         sut_v_baze={z['id'] for z in zz}, sost=sost, sha=sha, prichina=prichina, prior=shb.prioritet(c, sost),
+                         ne_vidno=[x for x in p['ne_vidno'] if not x.startswith('рабочие ')], soobshch=soobshcheny(c), c=c, podrobno=shablon == 'plan',
+                         nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')])
+    else:
+        t = kratkaya(zz, prezhde, stoit, now, v_text, dop=dop, soobshch=soobshcheny(c))
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
 
 

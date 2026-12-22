@@ -133,6 +133,22 @@ def zadachi(c):
     return batch, [(ref, raw.split('\t'), rev) for ref, raw, rev in rows]
 
 
+def oshibki_reestra(c):
+    """Ошибочные строки реестра в последней принятой версии (Z110 п. 3): [dict(i, z, prichina, perenos)] — пока строку не исправят, висит у директора каждый обход.
+    perenos — у задачи осталась прежняя исправная версия (она в базе и в сводке с прежними данными)."""
+    import reestr as rst
+    batch = posl_batch(c, 'D03')
+    if not batch:
+        return []
+    stroki = {i: line for i, line in c.execute("SELECT line,raw FROM legacy WHERE batch=? AND source='D03' AND ref=? ORDER BY line", (batch, rst.OSHIBKA))}
+    est = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (batch,))}
+    out = []
+    for i, line in stroki.items():
+        x = rst.razobrat(line)[0]
+        out.append(dict(i=i, z=x.get('z'), prichina=x.get('prichina', 'задача уже есть выше в реестре'), perenos=bool(x.get('z') and x['z'] in est)))
+    return out
+
+
 def clore_zakazy():
     """Заказы Clore — только чтение (GET my_orders, tools/scout/clore/clore_api; ключ читает сам clore_api, не печатается;
     директор 17.12 23:06). → (число, [id]) или None — не прочитано."""
@@ -197,8 +213,8 @@ def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None):
                              status='unknown'""", (f'{imya}/{w}', imya, w, t_now))
             c.execute("UPDATE workers SET status='offline' WHERE node=? AND last_seen<>?", (imya, t_now))
         from import_tekushchee import zakryt_sql                 # закрытие — того же журнала (D05 algor / D05p pakardev, 20.12)
-        msg, otkr = c.execute(f"""SELECT count(*), sum(NOT EXISTS(SELECT 1 FROM legacy l WHERE l.batch=? AND {zakryt_sql()}))
-                                 FROM inbox i""", (batch,)).fetchone()
+        msg, otkr = c.execute(f"""SELECT count(*), sum(NOT EXISTS(SELECT 1 FROM legacy l WHERE {zakryt_sql()}))
+                                 FROM inbox i""").fetchone()           # закрытия — по ВСЕЙ истории, а не по партии последнего изменения реестра (Astra В14)
         facts = dict(
             inbox=f'журнал: сообщений {msg}, без закрытия {otkr}',
             plan=f'реестр: задач {len(rows)}, ход найден {nashel}, нет hod.txt {net}',

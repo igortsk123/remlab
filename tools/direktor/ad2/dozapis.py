@@ -22,19 +22,25 @@
 """
 import argparse
 import collections
+import contextlib
+import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
-from import_tekushchee import BLOKNOT, FAYLY, POKAZANO, ZHURNALY, bot_zhurnala, expand, istochnik_bota, stroka_ref  # noqa: E402
+from import_tekushchee import (BLOKNOT, FAYLY, POKAZANO, ZHURNALY, bot_zhurnala, expand, istochnik_bota, otpechatok, redakciya,  # noqa: E402
+                               stroka_ref, zapomnit)
 from nablyudeniya import posl_batch  # noqa: E402
 import razbor as rz  # noqa: E402
+import reestr as rst  # noqa: E402  — одно правило чтения реестра (7 или 8 полей, TG, ошибочная строка)
 
 NEDOSTUPEN = '.nedostupen'     # srez.sh: журнал не достали — рядом лежит <файл>.nedostupen с причиной (пустой файл журнала — это «пуст», не «недоступен»)
 ISTOCHNIKI = {'D02': FAYLY[2], 'D04': FAYLY[4], 'D06': FAYLY[6], 'D08': FAYLY[8], 'D04p': POKAZANO, 'B-scratch': BLOKNOT}
@@ -65,9 +71,9 @@ def versiya(c, source):
 
 
 def soderzhanie(line):
-    """Отпечаток содержания сообщения: вид и начало текста (время записи и прочее не в счёт) — им отличаем повтор от правки."""
-    e = json.loads(line)
-    return s.sha(s.encode([e.get('tip'), e.get('nachalo')]))
+    """Отпечаток содержания сообщения строки журнала (`import_tekushchee.otpechatok`: хеш полного текста, а у строк до патча — вид и первые 80
+    символов) — им отличаем повтор от правки (Astra В1)."""
+    return otpechatok(json.loads(line))
 
 
 def obshchie_stroki(zhurnaly):
@@ -83,7 +89,19 @@ def json_msg(x):
         return False                                              # недописанная последняя строка
 
 
-def dozapis(db, vhod):
+@contextlib.contextmanager
+def _soedinenie(db):
+    """`db` — путь (своя транзакция) ИЛИ уже открытое соединение внутри чужой транзакции (первичный импорт: журналы всех ботов — одной фиксацией, Astra В4)."""
+    if isinstance(db, sqlite3.Connection):
+        yield db
+    else:
+        with s.tx(db) as c:
+            yield c
+
+
+def dozapis(db, vhod, tolko_zhurnaly=False):
+    """tolko_zhurnaly — режим восстановления (Astra 4.1): читаются ТОЛЬКО журналы владельца (сообщения, их правки, закрытия → routing); реестр,
+    задачи, наблюдения, блокнот и прочие файлы не трогаются. Свой batch — позже тот же срез полным режимом не считается «уже принятым»."""
     vhod = Path(vhod)
     raw = {n: (vhod / FAYLY[n]).read_bytes() for n in FAYLY}
     pok = (vhod / POKAZANO).read_bytes() if (vhod / POKAZANO).exists() else None
@@ -97,12 +115,16 @@ def dozapis(db, vhod):
         if zs != 'D05' and zs not in nedostupny and (vhod / imya).exists():
             zhurnaly[zs] = (vhod / imya).read_bytes()
             src[imya] = s.sha(zhurnaly[zs])                       # дописка только во второй журнал — тоже новый срез
+    for zs in nedostupny:                                          # метка недоступности меняет batch: тот же срез с меткой ≠ без неё (Astra Б5)
+        src[ZHURNALY[zs][0] + NEDOSTUPEN] = s.sha((vhod / (ZHURNALY[zs][0] + NEDOSTUPEN)).read_bytes())
     n = obshchie_stroki(zhurnaly)
     s.check(not n, f'в двух журналах среза {n} одинаковых сообщений — под двумя именами один и тот же журнал, источник взят неверно')
     batch = s.sha(s.sha(s.encode(src)) + ':' + s.sha(mem))
+    if tolko_zhurnaly:
+        batch = s.sha(batch + ':tolko-zhurnaly')
     b12 = batch[:12]
     stats = collections.Counter()
-    with s.tx(db) as c:
+    with _soedinenie(db) as c:
         s.check(c.execute('SELECT mode FROM project').fetchone()[0] in ('shadow', 'active', 'draining'), 'приём событий в recovery — нет')
         s.check(c.execute('SELECT count(*) FROM imports').fetchone()[0] > 0, 'сначала первичный импорт (import_tekushchee)')
         # позиции журналов — ДО «уже принято» (Codex d1c57f5d6): срез A → B → снова A (журнал откатили) — это Conflict, не повтор
@@ -113,8 +135,9 @@ def dozapis(db, vhod):
                     f'журнал {ZHURNALY[zs][0]} ({zs}) переписан или откачен, а не дописан — сверить вручную')
         prev = c.execute('SELECT stats FROM imports WHERE digest=?', (batch,)).fetchone()
         if prev:
-            return json.loads(prev[0]), 'already_imported'
-        byli = {x.strip() for x in (versiya(c, 'D04p') or '').splitlines() if x.strip()}
+            kontrol_zapisat(c, vhod)                                    # контроль журналов — каждый обход, даже если срез уже принят
+            return dict(json.loads(prev[0]), povtor_statistika_pervogo_importa=True), 'already_imported'
+        byli = {x.strip() for x in (versiya(c, 'D04p') or '').splitlines() if x.strip()} if not tolko_zhurnaly else set()
         sto = {f[0] for f in (x.split('\t') for x in raw[3].decode().splitlines() if x[:1] == 'Z') if len(f) > 3 and f[3] == '100'}
         propali = sorted((byli & sto) - {x.strip() for x in (pok or b'').decode().splitlines()})
         s.check(not propali, f'{POKAZANO}: ' + ('файла нет в срезе' if pok is None else f'пропало {len(propali)} показанных ({", ".join(propali[:5])}…)')
@@ -132,11 +155,11 @@ def dozapis(db, vhod):
             c.execute("INSERT INTO aliases VALUES(?,?,?,?,'candidate') ON CONFLICT DO NOTHING", (job, ns, value, ref))
 
         # журналы по смещению — у каждого своя позиция (20.12: algor D05 и pakardev D05p; номера пересекаются — у D05p бот с суффиксом)
-        est = {}                                                       # (бот, чат, номер) → (редакция, id, отпечаток) последней редакции
+        est = {}                                                       # (бот, чат, номер) → dict(rev, id, last, vse): последняя редакция и отпечатки ВСЕХ принятых
         stroki = {(src, n): r for src, n, r in c.execute(f"SELECT source,line,raw FROM legacy WHERE source IN ({','.join('?' * len(ZHURNALY))}) AND raw LIKE '%\"msg\"%'", tuple(ZHURNALY))}
         for b, ch, m, rev, i, ref in c.execute('SELECT bot,chat,mid,rev,id,body_ref FROM inbox ORDER BY rev'):
             r = stroki.get((ref.split('/')[0], stroka_ref(ref)))
-            est[(b, ch, m)] = (rev, i, soderzhanie(r) if r else None)
+            zapomnit(est, (b, ch, m), rev, i, soderzhanie(r) if r else None)
         chaty = collections.defaultdict(set)
         for b, ch, m in est:
             chaty[(b, m)].add(ch)
@@ -159,45 +182,68 @@ def dozapis(db, vhod):
                 if ev['t'] == 'msg':
                     key = (bot, str(ev['chat']), mid)
                     otp = soderzhanie(line)
-                    rev = 1
-                    if key in est:
-                        if est[key][2] in (None, otp):                 # прежнего текста нет (вход не из журнала) — сравнить не с чем: повтор
-                            stats['msg_povtor' + suf] += 1
-                            continue
-                        rev = est[key][0] + 1
+                    rev, kod = redakciya(est, key, otp)                # одно правило с первичным импортом (Astra В1–В2, В4)
+                    if kod == 'povtor':
+                        stats['msg_povtor' + suf] += 1
+                        continue
+                    if kod == 'nepolnyj_povtor':                       # аудит-4 К4: повтор строки с обрезанным текстом — повтор это или правка за 80-м знаком, неизвестно
+                        stats['msg_nepolnyj_otpechatok' + suf] += 1
+                        s.audit(c, 'ad2.proverit', ref, 'dozapis', kod='nepolnyj_otpechatok', bot=bot, chat=key[1], mid=mid)
+                        continue
+                    if kod == 'staraya':                               # старая редакция после новой: последней не становится, но и молча не теряется
+                        stats['msg_staraya_redakciya' + suf] += 1
+                        s.audit(c, 'ad2.proverit', ref, 'dozapis', kod='staraya_redakciya', bot=bot, chat=key[1], mid=mid)
+                        continue
+                    if kod == 'redakciya':
                         stats['msg_redakciya' + suf] += 1
-                    est[key] = (rev, s.receive(c, 'legacy', batch + ':' + ref, bot, key[1], mid, rev, ev['tip'], ref, ev['ts']), otp)
+                    elif kod == 'bez_prezhnego':
+                        stats['msg_bez_prezhnego_teksta' + suf] += 1
+                    zapomnit(est, key, rev, s.receive(c, 'legacy', batch + ':' + ref, bot, key[1], mid, rev, ev['tip'], ref, ev['ts']), otp)
                     chaty[(bot, mid)].add(key[1])
                 elif ev['t'] == 'tekst':
                     gde = {str(ev['chat'])} if 'chat' in ev else chaty[(bot, mid)]     # у строки tekst чата нет — берётся единственный
                     if len(gde) > 1:
                         stats['tekst_neodnoznachno' + suf] += 1
                         continue
-                    msg = est.get((bot, *gde, mid), (0, None))[1] if gde else None
+                    msg = (est.get((bot, *gde, mid)) or {}).get('id') if gde else None
                     if msg:
                         c.execute('INSERT INTO attachments(id,msg,kind,ref,digest) VALUES(?,?,?,?,?)', (ref, msg, 'transcript_fragment', ref, s.sha(line)))
                     else:
                         stats['tekst_bez_soobshcheniya' + suf] += 1
             s.audit(c, 'ad2.poziciya', batch, istochnik=zs, bajty=bajty + len(prinyato), sha=s.sha(zh[:bajty + len(prinyato)]),
                     strok=strok0 + len(novye))
-        for k, v in rz.privyazat_zakrytiya(c, batch).items():           # закрытия этого среза (обоих журналов) → routing (18.12)
-            if v:
-                stats['routing_' + k] += v
+        if tolko_zhurnaly:
+            for k, v in rz.privyazat_zakrytiya(c, batch).items():
+                if v:
+                    stats['routing_' + k] += v
 
         # реестр
         t03 = raw[3].decode()
-        if t03.rstrip('\n') != (versiya(c, 'D03') or '').rstrip('\n'):
+        if not tolko_zhurnaly and t03.rstrip('\n') != (versiya(c, 'D03') or '').rstrip('\n'):
             stats['reestr_izmenen'] = 1
             b_old = posl_batch(c, 'D03')
             staroe = {ref: line.split('\t') for ref, line in c.execute(
                 "SELECT ref,raw FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (b_old,))}
             novoe = set()
-            for i, line in enumerate(t03.splitlines(), 1):
-                if not line.strip() or line.startswith('#'):
-                    keep('D03', i, 'comment', line)
-                    continue
-                z, section, title, pr, worker, tg, where = line.split('\t')
-                s.check(re.fullmatch('Z[0-9]+', z) and 0 <= int(pr) <= 100)
+            razbor_reestra = rst.razobrat(t03)
+            ispravnye = {x['z'] for x in razbor_reestra if x['vid'] == 'zadacha'}
+            s.check(ispravnye or not any(x['vid'] == 'oshibka' for x in razbor_reestra),
+                    'в реестре нет ни одной исправной строки, есть ошибочные — файл не прочитан')
+            k_zapisi = []                                              # (номер строки legacy, строка): исправные + прежняя версия задач с ошибочной строкой
+            for x in razbor_reestra:
+                if x['vid'] == 'comment':
+                    keep('D03', x['i'], 'comment', x['line'])
+                elif x['vid'] == 'oshibka':                            # Z110 п. 3: явная отметка; остальные строки читаются; задача не пропадает
+                    keep('D03', x['i'], rst.OSHIBKA, x['line'])
+                    s.audit(c, 'ad2.reestr_oshibka', f"D03/{x['i']}@{b12}", stroka=x['i'], z=x['z'], prichina=x['prichina'], sha=s.sha(x['line']))
+                    stats['reestr_oshibok'] += 1
+                    if x['z'] in staroe and x['z'] not in ispravnye:
+                        k_zapisi.append((rst.PERENOS + x['i'], '\t'.join(staroe[x['z']])))
+                        stats['reestr_perenos_proshlogo'] += 1
+                else:
+                    k_zapisi.append((x['i'], x['line']))
+            for i, line in k_zapisi:
+                z, section, title, pr, worker, tg, where = line.split('\t')[:7]
                 ref = f'D03/{i}@{b12}'
                 keep('D03', i, z, line)
                 novoe.add(z)
@@ -216,11 +262,17 @@ def dozapis(db, vhod):
                     alias(z, 'TG', str(val), ref)
                 for val in sorted(set(re.findall(r'T-\d{8}-[\w-]+', where))):
                     alias(z, 'T', val, ref)
-            s.check(novoe or not staroe, 'реестр в срезе пуст, а в базе задачи есть — файл не прочитан, не «всё готово»')
+            s.check(ispravnye or not staroe, 'реестр в срезе пуст, а в базе задачи есть — файл не прочитан, не «всё готово»')
             stats['ischezli'] = len(set(staroe) - novoe)
 
+        if not tolko_zhurnaly:                                         # закрытия — после создания новых задач среза (Astra В16)
+            for k, v in rz.privyazat_zakrytiya(c, batch).items():
+                if v:
+                    stats['routing_' + k] += v
         # остальные файлы
         teksty = {'D02': raw[2], 'D04': raw[4], 'D06': raw[6], 'D08': raw[8], 'D04p': pok, 'B-scratch': mem}
+        if tolko_zhurnaly:
+            teksty = {}
         for name, b in teksty.items():
             if b is None:
                 continue
@@ -243,35 +295,48 @@ def dozapis(db, vhod):
                     m = re.match(r'^\**(П\d+\.\d+) ·', line)
                     ref = m[1] if m else 'context'
                 keep(name, i, ref, line)
-        stats = dict(stats, srez=vhod.name, sources_sha256=src)
+        stats = dict(stats, srez=vhod.name, sources_sha256=src, **({'rezhim': 'tolko_zhurnaly'} if tolko_zhurnaly else {}))
         c.execute('INSERT INTO imports(digest,origin,stats) VALUES(?,?,?)', (batch, 'AD2 dozapis ' + vhod.name, s.encode(stats)))   # legacy→imports отложенная ссылка
         s.audit(c, 'ad2.dozapis', batch, stats=stats)
         s.check(not c.execute('PRAGMA foreign_key_check').fetchall())
+        bad = proverit_c(c, vhod, tolko_zhurnaly)                      # Astra В15: сверка ДО фиксации — расхождение откатывает всю запись
+        s.check(not bad, 'сверка после дозаписи: расхождений ' + str(len(bad)) + ' — запись откатана: ' + '; '.join(bad[:3]))
+        kontrol_zapisat(c, vhod)
     return stats, 'imported'
 
 
-def proverit(db, vhod):
-    """После дозаписи: база = срез. Реестр — по строкам (те же задачи, последний % каждой, TG), журнал — все сообщения файла."""
-    vhod = Path(vhod)
+def proverit(db, vhod, tolko_zhurnaly=False):
+    """После дозаписи: база = срез (только чтение, отдельным вызовом; сама дозапись сверяет то же ДО фиксации). tolko_zhurnaly — режим восстановления:
+    сверяются те же журналы, что принимала запись, реестр полной сверкой НЕ трогается (Astra: после `--tolko-zhurnaly` реестр уже не тот, что в срезе)."""
+    with s.tx(db, True) as c:
+        return proverit_c(c, Path(vhod), tolko_zhurnaly)
+
+
+def proverit_c(c, vhod, tolko_zhurnaly=False):
+    """База = срез. Реестр — по строкам (те же задачи, последний % каждой, TG), журнал — все сообщения файла (бот, чат, номер)."""
     bad = []
     reestr = {}
-    for line in (vhod / FAYLY[3]).read_text(encoding='utf-8').splitlines():
-        if line.strip() and not line.startswith('#'):
-            f = line.split('\t')
-            reestr[f[0]] = (f[3], expand(f[5]))
+    if not tolko_zhurnaly:
+        razbor_reestra = rst.razobrat((vhod / FAYLY[3]).read_text(encoding='utf-8'))
+        reestr = {x['z']: (x['pct'], x['tg_nomera']) for x in razbor_reestra if x['vid'] == 'zadacha'}
+        oshibki = [x for x in razbor_reestra if x['vid'] == 'oshibka']
     msg, est = set(), set()                                         # (бот, чат, номер): то же число в другом чате — другое сообщение
-    for zs, (imya, _) in ZHURNALY.items():                         # оба журнала: бот второго — с суффиксом, как в базе
-        if not (vhod / imya).exists():
-            continue                                                # нет в срезе — его сообщения в базе не сверяем (Codex d1c57f5d6)
+    for zs, (imya, _) in ZHURNALY.items():                         # все журналы: бот не-первого — с суффиксом, как в базе
+        if not (vhod / imya).exists() or (vhod / (imya + NEDOSTUPEN)).exists():
+            continue                                                # нет в срезе или недоступен — его сообщения в базе не сверяем (Codex d1c57f5d6)
         est.add(zs)
         zh = (vhod / imya).read_text(encoding='utf-8')
         stroki = zh.splitlines() if zh.endswith('\n') or not zh else zh.splitlines()[:-1]   # недописанная строка — как у дозаписи
         msg |= {(bot_zhurnala(zs, e['bot']), str(e['chat']), str(e['id'])) for e in map(json.loads, stroki) if e['t'] == 'msg'}
-    with s.tx(db, True) as c:
+    if not tolko_zhurnaly:
         b3 = posl_batch(c, 'D03')
         z = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (b3,))}
-        if z != set(reestr):
+        perenos = {x['z'] for x in oshibki if x['z']}                     # задача с ошибочной строкой — прежняя версия в базе (или её нет вовсе)
+        if not set(reestr) <= z or z - set(reestr) - perenos:
             bad.append(f'реестр {len(reestr)} ≠ последняя версия в базе {len(z)}: {sorted(z ^ set(reestr))[:8]}')
+        v_baze = c.execute("SELECT count(*) FROM legacy WHERE batch=? AND source='D03' AND ref=?", (b3, rst.OSHIBKA)).fetchone()[0]
+        if v_baze != len(oshibki):
+            bad.append(f'ошибочных строк реестра {len(oshibki)}, отмечено в базе {v_baze}')
         for k, (pct, tg) in sorted(reestr.items()):
             v = c.execute("SELECT value FROM observations WHERE task=? AND metric='progress_pct' AND id LIKE 'D03/%' ORDER BY rowid DESC LIMIT 1",
                           (k,)).fetchone()
@@ -280,52 +345,139 @@ def proverit(db, vhod):
             a = {int(x) for (x,) in c.execute("SELECT value FROM aliases WHERE task=? AND namespace='TG'", (k,))}
             if not tg <= a:
                 bad.append(f'{k}: TG нет в базе {sorted(tg - a)[:5]}')
-        inbox = {(b, ch, m) for b, ch, m in c.execute('SELECT bot,chat,mid FROM inbox') if istochnik_bota(b) in est}
-        if inbox != msg:
-            bad.append(f'сообщений в журнале {len(msg)}, в базе {len(inbox)}')
+    inbox = {(b, ch, m) for b, ch, m in c.execute('SELECT bot,chat,mid FROM inbox') if istochnik_bota(b) in est}
+    if inbox != msg:
+        bad.append(f'сообщений в журнале {len(msg)}, в базе {len(inbox)}')
     return bad
 
 
-def sostoyanie_zhurnalov(db, vhod, do=None, ot=None):
-    """Состояние каждого журнала владельца в срезе (аудит 17 п. 1 и 3), только чтение. do, ot — окно по времени слова (ISO UTC, включительно).
-    → [dict(istochnik, bot, status, strok, unikalnyh, v_baze, propuski, lishnie_v_baze, dubli_v_baze, poslednij_istochnik, poslednij_baza)].
-    status: ok · pust (файл есть, сообщений нет) · nedostupen (метка .nedostupen или файла нет, хотя журнал уже принимался) ·
-    net_v_srese (файла нет и журнал не принимался — необязательный). strok — строк-сообщений (правка и повтор тоже строка), unikalnyh —
-    разных (бот, чат, номер); propuski — есть в источнике, нет в базе (это и есть отставание); dubli_v_baze — лишние записи сверх разных содержаний."""
+SNYATO = 'SNYATO'     # файл среза: время снятия, записанное при снятии (srez.sh); входит в SHA256SUMS — копирование его не меняет (аудит-3 В1: копия без mtime не «молодеет»)
+OBYAZATELNYE = tuple(FAYLY.values()) + (BLOKNOT, SNYATO)     # без них срез не срез; журналы common/pakardev — необязательные, но тогда рядом метка .nedostupen
+
+
+def srez_zaversheno(vhod):
+    """Срез снят до конца (Astra В: неполный манифест = незавершённый срез). SHA256SUMS есть (srez.sh пишет его последним); в нём перечислен КАЖДЫЙ файл папки
+    (кроме него самого) и ничего лишнего; каждая строка — файл на месте с тем же хешем; обязательные файлы (реестр, главные, /plan, журнал algor, блокнот…) есть;
+    у принимающего журнала без файла — метка `.nedostupen`. → (да|нет, причина)."""
+    vhod = Path(vhod)
+    f = vhod / 'SHA256SUMS'
+    if not f.is_file():
+        return False, 'нет SHA256SUMS — срез не закончен'
+    perechisleno = []
+    for line in f.read_text(encoding='utf-8').splitlines():
+        h, _, name = line.partition('  ')
+        p = vhod / name
+        if not name or not p.is_file():
+            return False, f'в срезе нет файла {name or "?"}'
+        if hashlib.sha256(p.read_bytes()).hexdigest() != h:
+            return False, f'{name}: хеш не совпал'
+        perechisleno.append(name)
+    if not perechisleno:
+        return False, 'SHA256SUMS пуст'
+    v_papke = {p.name for p in vhod.iterdir() if p.is_file() and p.name != 'SHA256SUMS'}
+    if v_papke - set(perechisleno):
+        return False, 'в SHA256SUMS не перечислено: ' + ', '.join(sorted(v_papke - set(perechisleno))[:4]) + ' — манифест неполный'
+    if len(set(perechisleno)) != len(perechisleno):
+        return False, 'в SHA256SUMS файл перечислен дважды'
+    net = [n for n in OBYAZATELNYE if n not in v_papke]
+    if net:
+        return False, 'в срезе нет обязательного: ' + ', '.join(net)
+    return True, ''                                       # нет файла принимающего журнала без метки — это «нет в срезе», его останавливает `kontrol`
+
+
+def vremya_snyatiya(vhod):
+    """Когда срез СНЯТ (Astra Н1; аудит-3 В1): время из файла `SNYATO` внутри среза (его пишет srez.sh до манифеста, оно под хешем SHA256SUMS), раннее из него, времени
+    манифеста и времени в имени папки (ГГГГММДДTЧЧММZ[-N]). Нет `SNYATO` или он не читается — None: срез без записанного времени снятия свежим не бывает (копия «без
+    сохранения времени» в папку любого имени раньше омолаживалась). Время записи контроля в базу сюда не входит. → datetime UTC | None."""
+    vhod = Path(vhod)
+    try:
+        t0 = datetime.fromisoformat((vhod / SNYATO).read_text(encoding='utf-8').strip().replace('Z', '+00:00'))
+    except (OSError, ValueError):
+        return None
+    if t0.tzinfo is None:
+        return None
+    ts = [t0.astimezone(timezone.utc)]
+    f = vhod / 'SHA256SUMS'
+    if f.is_file():
+        ts.append(datetime.fromtimestamp(f.stat().st_mtime, timezone.utc))
+    m = re.match(r'(\d{8}T\d{4})Z(?:-\d+)?$', vhod.name)
+    if m:
+        ts.append(datetime.strptime(m[1], '%Y%m%dT%H%M').replace(tzinfo=timezone.utc))
+    return min(ts)
+
+
+def kontrol(c, vhod, do=None, ot=None):
+    """Состояние каждого журнала владельца в срезе (аудит 17 п. 1 и 3; Astra Б4–Б5, В3), только чтение. do, ot — окно по времени слова (ISO UTC).
+    → [dict(istochnik, bot, status, strok, unikalnyh, v_baze, propuski, propuski_redakcij, lishnie_v_baze, dubli_v_baze, prefiks_ok, hvost_oborvan,
+    poslednij_istochnik, poslednij_baza)].
+    status: ok · pust (файл есть, сообщений нет) · nedostupen (метка .nedostupen или файла нет, хотя журнал уже принимался) · net_v_srese (файла нет и
+    журнал не принимался). propuski — сообщения источника, которых нет в базе; propuski_redakcij — отпечатки правок источника, которых нет в базе
+    (потерянная правка); prefiks_ok — принятое начало файла не изменилось; hvost_oborvan — последняя строка не дописана. poslednij_* — номер ПОСЛЕДНЕГО
+    по времени сообщения (не max по номеру: у pakardev есть служебный номер 9000017)."""
     vhod = Path(vhod)
     out = []
-    with s.tx(db, True) as c:
-        for zs, (imya, suf) in ZHURNALY.items():
-            f = vhod / imya
-            baza = {}
-            for b, ch, m, rev, rec in c.execute('SELECT bot,chat,mid,rev,received FROM inbox'):
-                if istochnik_bota(b) == zs and (not do or rec <= do) and (not ot or rec >= ot):
-                    baza.setdefault((b, ch, m), []).append((rev, rec))
-            prinyat = bool(baza) or poziciya(c, zs)[0] > 0
-            r = dict(istochnik=zs, bot='tg-remlab' + suf, strok=0, unikalnyh=0, v_baze=len(baza), propuski=0, lishnie_v_baze=0, dubli_v_baze=0,
-                     poslednij_istochnik=None, poslednij_baza=max((int(m) for _, _, m in baza), default=None))
-            if (vhod / (imya + NEDOSTUPEN)).exists() or (zs == 'D05' and not f.exists()) or (not f.exists() and prinyat):
-                r['status'] = 'nedostupen'
-            elif not f.exists():
-                r['status'] = 'net_v_srese'
-            else:
-                zh = f.read_text(encoding='utf-8')
-                stroki = zh.splitlines() if zh.endswith('\n') or not zh else zh.splitlines()[:-1]
-                evs = [e for e in map(json.loads, stroki) if e.get('t') == 'msg' and (not do or e['ts'] <= do) and (not ot or e['ts'] >= ot)]
-                kl = {}
-                for e in evs:
-                    kl.setdefault((bot_zhurnala(zs, e['bot']), str(e['chat']), str(e['id'])), set()).add(s.sha(s.encode([e.get('tip'), e.get('nachalo')])))
-                r.update(strok=len(evs), unikalnyh=len(kl), propuski=len(set(kl) - set(baza)), lishnie_v_baze=len(set(baza) - set(kl)),
-                         dubli_v_baze=sum(max(0, len(baza[k]) - len(kl[k])) for k in set(baza) & set(kl)),
-                         poslednij_istochnik=max((int(k[2]) for k in kl), default=None), status='ok' if evs else 'pust')
-            out.append(r)
+    stroki_l = {(src, n): r for src, n, r in c.execute(f"SELECT source,line,raw FROM legacy WHERE source IN ({','.join('?' * len(ZHURNALY))}) AND raw LIKE '%\"msg\"%'", tuple(ZHURNALY))}
+    for zs, (imya, suf) in ZHURNALY.items():
+        f = vhod / imya
+        baza, fp_baza = {}, {}
+        for b, ch, m, rev, rec, ref in c.execute('SELECT bot,chat,mid,rev,received,body_ref FROM inbox'):
+            if istochnik_bota(b) == zs and (not do or rec <= do) and (not ot or rec >= ot):
+                baza.setdefault((b, ch, m), []).append((rev, rec))
+                r = stroki_l.get((ref.split('/')[0], stroka_ref(ref)))
+                if r:
+                    fp_baza.setdefault((b, ch, m), set()).add(soderzhanie(r))
+        bajty, sha0, _ = poziciya(c, zs)
+        prinyat = bool(baza) or bajty > 0
+        last_b = max(((x[1], int(k[2])) for k, xs in baza.items() for x in xs), default=None)   # (время слова, номер) последнего по времени
+        r = dict(istochnik=zs, bot='tg-remlab' + suf, strok=0, unikalnyh=0, v_baze=len(baza), propuski=0, propuski_redakcij=0, lishnie_v_baze=0,
+                 dubli_v_baze=0, prefiks_ok=True, hvost_oborvan=False, poslednij_istochnik=None, poslednij_baza=last_b[1] if last_b else None)
+        if (vhod / (imya + NEDOSTUPEN)).exists() or (zs == 'D05' and not f.exists()) or (not f.exists() and prinyat):
+            r['status'] = 'nedostupen'
+        elif not f.exists():
+            r['status'] = 'net_v_srese'
+        else:
+            raw = f.read_bytes()
+            zh = raw.decode('utf-8')
+            r['prefiks_ok'] = len(raw) >= bajty and s.sha(raw[:bajty]) == sha0
+            r['hvost_oborvan'] = bool(raw) and not raw.endswith(b'\n')
+            stroki = zh.splitlines() if zh.endswith('\n') or not zh else zh.splitlines()[:-1]
+            evs = [e for e in map(json.loads, stroki) if e.get('t') == 'msg' and (not do or e['ts'] <= do) and (not ot or e['ts'] >= ot)]
+            kl = {}
+            for e in evs:
+                kl.setdefault((bot_zhurnala(zs, e['bot']), str(e['chat']), str(e['id'])), set()).add(otpechatok(e))
+            r.update(strok=len(evs), unikalnyh=len(kl), propuski=len(set(kl) - set(baza)), lishnie_v_baze=len(set(baza) - set(kl)),
+                     propuski_redakcij=sum(len(kl[k] - fp_baza[k]) for k in set(kl) & set(baza) if k in fp_baza),
+                     dubli_v_baze=sum(max(0, len(baza[k]) - len(kl[k])) for k in set(baza) & set(kl)),
+                     poslednij_istochnik=int(evs[-1]['id']) if evs else None, status='ok' if evs else 'pust')
+        out.append(r)
     return out
+
+
+def sostoyanie_zhurnalov(db, vhod, do=None, ot=None):
+    """kontrol() отдельным чтением базы (CLI `--zhurnaly`, передача роли)."""
+    with s.tx(db, True) as c:
+        return kontrol(c, vhod, do, ot)
+
+
+def kontrol_zapisat(c, vhod):
+    """Записать контроль в базу событием `ad2.kontrol` — это и есть «состояние источников» для проверки «можно ли» (`proverka.py`): платное идёт
+    только при свежем и чистом контроле. Пишется на каждом обходе — и при `already_imported`."""
+    zav, prichina = srez_zaversheno(vhod)
+    t = vremya_snyatiya(vhod)                                       # время СНЯТИЯ среза — по нему свежесть (Astra Н1); повтор старого среза её не возвращает
+    det = dict(srez=Path(vhod).name, snyato=t.isoformat(timespec='seconds') if t else None, zaversheno=zav, prichina=prichina, zhurnaly=kontrol(c, vhod))
+    posl = c.execute("SELECT details FROM history WHERE kind='ad2.kontrol' ORDER BY seq DESC LIMIT 1").fetchone()
+    if posl and json.loads(posl[0]) == det:                         # тот же срез, тот же итог — запись не плодим (повтор не меняет базу)
+        return
+    s.audit(c, 'ad2.kontrol', det['srez'], 'dozapis', **det)
+    import proverka                                                 # свежий чистый контроль снимает стоп — операции на ручной проверке возвращаются (аудит-3, высокие)
+    proverka.pereschitat_vse(c)
 
 
 if __name__ == '__main__':
     a = argparse.ArgumentParser()
     a.add_argument('db'); a.add_argument('vhod')
     a.add_argument('--zhurnaly', action='store_true', help='только состояние журналов (без записи): источник / база / пропуски / дубли / отставание')
+    a.add_argument('--tolko-zhurnaly', action='store_true', help='режим восстановления: только журналы владельца, реестр и прочее не трогать')
     a.add_argument('--do', help='верхняя граница по времени слова, ISO UTC (контроль среза)')
     a.add_argument('--ot', help='нижняя граница по времени слова, ISO UTC (окно контроля)')
     x = a.parse_args()
@@ -333,9 +485,10 @@ if __name__ == '__main__':
         for r in sostoyanie_zhurnalov(x.db, x.vhod, x.do, x.ot):
             print(json.dumps(r, ensure_ascii=False, sort_keys=True))
         sys.exit(0)
-    st, status = dozapis(x.db, x.vhod)
-    print(json.dumps({'result': status, 'stats': st}, ensure_ascii=False, indent=1, sort_keys=True))
-    bad = proverit(x.db, x.vhod)
+    st, status = dozapis(x.db, x.vhod, x.tolko_zhurnaly)
+    print(json.dumps({'result': status, 'stats': st, **({'primechanie': 'повтор: stats — статистика ПЕРВОГО импорта этого среза, сейчас ничего не записано'} if status != 'imported' else {})},
+                     ensure_ascii=False, indent=1, sort_keys=True))
+    bad = proverit(x.db, x.vhod, x.tolko_zhurnaly)
     print('сверка: ' + ('без потерь' if not bad else f'РАСХОЖДЕНИЙ {len(bad)}'))
     for b in bad:
         print('  ❗ ' + b)

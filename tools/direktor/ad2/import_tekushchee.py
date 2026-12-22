@@ -30,6 +30,7 @@ from pathlib import Path
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'db'), os.path.dirname(os.path.abspath(__file__))]
 import sqlite_vybor  # noqa: E402,F401  — до store
 from store import audit, check, create, encode, init, receive, sha, tx  # noqa: E402
+import reestr as rst  # noqa: E402  — одно правило чтения реестра (7 или 8 полей, TG, ошибочная строка)
 
 FAYLY = {2: 'glavnye-zadachi.txt', 3: 'zadachi.tsv', 4: 'svodka-obhoda.md', 5: 'journal.jsonl',
          6: 'plan-zadach.md', 8: 'obhod-direktora-posl-300.log'}
@@ -45,6 +46,56 @@ DELA = (('10 21:13', 'glavnye', '5096'), ('11 17:12', 'glavnye', 'OOMScore'), ('
 # к боту добавляется суффикс: в базе это другой бот, (бот, номер) не сталкиваются. Источник → (файл среза, суффикс бота).
 # D05c — журнал бота common (21.12, аудит 17 п. 1: у common бот tg-remlab принимал слова владельца, а база их не читала — 0 из 175).
 ZHURNALY = {'D05': ('journal.jsonl', ''), 'D05p': ('journal-pakardev.jsonl', '@pakardev'), 'D05c': ('journal-common.jsonl', '@common')}
+
+
+def otpechatok(ev: dict) -> str:
+    """Отпечаток СОДЕРЖАНИЯ сообщения журнала (аудит 17, Astra В1; аудит-3 К4): есть `sha` — хеш полного текста (его пишет патч журнала с 21.12) и длина;
+    нет (строки до патча) — хеш ВСЕХ полей строки, кроме времени сообщения (вид, начало, длина, автор, чат, если они есть), а не «вид и 80 символов»: совпали все — повтор доставки,
+    иначе правка. Полного текста в такой строке нет (только 80 символов) — правка за 80-м символом при том же времени в старой строке невидима; новые строки её видят по `sha`.
+    Совпали отпечатки — то же сообщение, нет — правка.
+    Аудит-4 К4: есть ПОЛНЫЙ текст редакции (поле `tekst`/`polnyj_tekst`) — отпечаток = хеш полного текста и его длина (а не первых 80 знаков); есть `sha` — хеш и длина (оба);
+    нет ни того ни другого, а текст обрезан (начало 80 знаков или длина больше начала) — содержание за 80-м знаком НЕ видно: отпечаток с префиксом «u» (неполный), и повтор такой строки
+    дозапись не считает безобидным повтором, а несёт в очередь ручной проверки (`ad2.proverit`, код `nepolnyj_otpechatok`): правку той же длины после 80-го знака от повтора не отличить."""
+    polnyj = next((ev[k] for k in ('tekst', 'polnyj_tekst') if isinstance(ev.get(k), str)), None)
+    if polnyj is not None:
+        return sha(encode(['f', ev.get('tip'), sha(polnyj), len(polnyj)]))
+    if ev.get('sha'):
+        return sha(encode(['p', ev.get('tip'), ev['sha'], ev.get('dlina')]))
+    fp = sha(encode(['s', {k: val for k, val in ev.items() if k != 'ts'}]))              # время сообщения при повторной доставке то же, но в отпечаток не входит: оно не содержание
+    nach = ev.get('nachalo') or ''
+    dl = dlina_utf16(nach)                                                              # аудит-5 п.5: патч журнала режет `slice(0, 80)` и считает `length` в единицах UTF-16 — так же считаем и мы
+    return ('u' + fp) if dl >= NACHALO_MAKS or (isinstance(ev.get('dlina'), int) and ev['dlina'] > dl) else fp
+
+
+NACHALO_MAKS = 80      # журнал владельца хранит начало сообщения не длиннее этого (в единицах UTF-16, как `slice(0, 80)` в tools/ops/tg_patch_zhurnal.py)
+
+
+def dlina_utf16(tekst: str) -> int:
+    """Длина строки в единицах UTF-16 (как JS `.length`): символ вне BMP (эмодзи) — 2 единицы; одиночные суррогаты, оставшиеся от среза посреди пары, — по 1."""
+    return len(tekst.encode('utf-16-le', 'surrogatepass')) // 2
+
+
+def redakciya(est: dict, key: tuple, fp: str):
+    """Одно правило для первичного импорта и дозаписи (Astra В1–В2). est[key] = dict(rev, id, last, vse) — последняя редакция сообщения.
+    → (rev, kod): rev — номер новой редакции или None (не записывать); kod — 'novoe' · 'povtor' · 'redakciya' · 'staraya' (старая редакция пришла
+    после новой: последней она НЕ становится, пункт идёт в ручную проверку) · 'bez_prezhnego' (прежний текст неизвестен — не считается повтором)."""
+    e = est.get(key)
+    if e is None:
+        return 1, 'novoe'
+    if e['last'] is None:
+        return e['rev'] + 1, 'bez_prezhnego'
+    if fp == e['last']:
+        return None, ('nepolnyj_povtor' if fp.startswith('u') else 'povtor')      # неполный отпечаток: повтор или правка за 80-м знаком — неизвестно (аудит-4 К4)
+    if fp in e['vse']:
+        return None, 'staraya'
+    return e['rev'] + 1, 'redakciya'
+
+
+def zapomnit(est: dict, key: tuple, rev: int, mid, fp):
+    e = est.setdefault(key, dict(rev=0, id=None, last=None, vse=set()))
+    e.update(rev=rev, id=mid, last=fp)
+    if fp is not None:
+        e['vse'].add(fp)
 
 
 def bot_zhurnala(source: str, bot: str) -> str:
@@ -90,14 +141,10 @@ def dela_bloknota(bloknot, glavnye, repo=None):
 
 
 def expand(raw):
-    items = set()
-    for part in raw.split(','):
-        m = re.fullmatch(r'(\d+)(?:[-–](\d+))?', part.strip())
-        check(m, 'unparsed Telegram reference')
-        a = int(m[1]); b = int(m[2] or m[1])
-        check(0 < a <= b < a + 1000, 'check reference range')
-        items.update(range(a, b + 1))
-    return items
+    try:
+        return rst.tg_ssylki(raw)
+    except rst.OshibkaStroki as e:
+        check(False, f'unparsed Telegram reference: {e}')
 
 
 def import_folder(path, vhod):
@@ -125,7 +172,7 @@ def import_folder(path, vhod):
         def alias(job, ns, value, ref):
             c.execute("INSERT INTO aliases VALUES(?,?,?,?,'candidate')", (job, ns, value, ref))
         stats = {'sources_sha256': src, 'memory_sha256': sha(mem)}
-        ids = set(); msgs = {}; counts = collections.Counter(); closed = set()
+        ids = set(); msgs = {}; counts = collections.Counter(); closed = set(); est = {}; redakcii = collections.Counter()
         for i, line in lines(5):
             ev = json.loads(line); kind = ev['t']; counts[kind] += 1
             ref = 'D05/' + str(i)
@@ -134,7 +181,15 @@ def import_folder(path, vhod):
                 continue
             k = (ev['bot'], ev['id'])
             if kind == 'msg':
-                mid = receive(c, 'legacy', batch + ':' + ref, k[0], str(ev['chat']), str(k[1]), 1, ev['tip'], ref, ev['ts'])
+                rev, kod = redakciya(est, (k[0], str(ev['chat']), str(k[1])), otpechatok(ev))   # правка и повтор — как у дозаписи (Astra В4)
+                if kod != 'novoe':
+                    redakcii[kod] += 1
+                if kod == 'nepolnyj_povtor':                           # то же начало и та же длина, а полного текста нет — в очередь ручной проверки (аудит-4 К4)
+                    audit(c, 'ad2.proverit', ref, 'import', kod='nepolnyj_otpechatok', bot=k[0], chat=str(ev['chat']), mid=str(k[1]))
+                if rev is None:
+                    continue
+                mid = receive(c, 'legacy', batch + ':' + ref, k[0], str(ev['chat']), str(k[1]), rev, ev['tip'], ref, ev['ts'])
+                zapomnit(est, (k[0], str(ev['chat']), str(k[1])), rev, mid, otpechatok(ev))
                 msgs.setdefault(k, []).append(mid)
                 if k[0] == 'tg-remlab': ids.add(k[1])
             if kind == 'zakryt': closed.add(k)
@@ -146,13 +201,22 @@ def import_folder(path, vhod):
                 if len(targets) != 1: unresolved += 1; continue
                 ref = 'D05/' + str(i)
                 c.execute('INSERT INTO attachments(id,msg,kind,ref,digest) VALUES(?,?,?,?,?)', (ref, targets[0], 'transcript_fragment', ref, sha(line)))
+        if redakcii:
+            stats['redakcii'] = dict(redakcii)                      # правки и повторы строк журнала (в дозаписи — msg_redakciya, msg_povtor)
         stats.update(events=dict(counts), unresolved_transcripts=unresolved,
                      open_messages=len([k for k in msgs if k[0] == 'tg-remlab' and k not in closed]))
         tasks = {}; refs = set(); prior = set()
+        razbor_reestra = {x['i']: x for x in rst.razobrat(raw[3].decode())}
+        check(any(x['vid'] == 'zadacha' for x in razbor_reestra.values()) or not any(x['vid'] == 'oshibka' for x in razbor_reestra.values()),
+              'в реестре нет ни одной исправной строки, есть ошибочные — файл не прочитан')
         for i, line in lines(3):
             if not line.strip() or line.startswith('#'): continue
-            z, section, title, pr, worker, tg, where = line.split('\t')
-            check(re.fullmatch('Z[0-9]+', z) and 0 <= int(pr) <= 100)
+            if razbor_reestra[i]['vid'] == 'oshibka':               # Z110 п. 3: ошибочная строка — явная отметка, остальные читаются
+                keep('D03', i, rst.OSHIBKA, line)
+                audit(c, 'ad2.reestr_oshibka', 'D03/' + str(i), stroka=i, z=razbor_reestra[i]['z'], prichina=razbor_reestra[i]['prichina'], sha=sha(line))
+                stats['reestr_oshibok'] = stats.get('reestr_oshibok', 0) + 1
+                continue
+            z, section, title, pr, worker, tg, where = line.split('\t')[:7]
             ref = 'D03/' + str(i)
             keep('D03', i, z, line)
             create(c, z, title, 'legacy-unverified', ref, 'legacy')
@@ -199,7 +263,13 @@ def import_folder(path, vhod):
         c.execute('INSERT INTO imports(digest,origin,stats) VALUES(?,?,?)', (batch, 'RemLab ' + vhod.name, encode(stats)))
         audit(c, 'snapshot_imported', batch, stats=stats)
         check(not c.execute('PRAGMA foreign_key_check').fetchall())
-        return stats, 'imported'
+        # Astra В4 и повторный аудит: первичный импорт, дозапись и контроль — один путь для всех ботов И ОДНА ФИКСАЦИЯ. Раньше дозапись шла второй транзакцией:
+        # сбой между ними оставлял только algor, повтор отвечал «already_imported», а его статистика отличалась от первой (ломало `again == stats`).
+        # Теперь журналы остальных ботов пишутся тут же, на этом соединении; итог дозаписи лежит в её собственной записи imports, в статистику первого импорта не входит.
+        if any((vhod / imya).exists() and not (vhod / (imya + '.nedostupen')).exists() for zs, (imya, _) in ZHURNALY.items() if zs != 'D05'):
+            import dozapis
+            dozapis.dozapis(c, vhod)
+    return stats, 'imported'
 
 
 if __name__ == '__main__':

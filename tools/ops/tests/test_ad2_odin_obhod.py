@@ -67,7 +67,7 @@ def test_vtoroj_obhod_uhodit_srazu(tmp_path):
     (rab / 'ad2-5').mkdir(parents=True)
     do = dump(akt)
     env = dict(os.environ, AD2_PY=sys.executable, AD2_BEZ_SETI='1', AD2_IMITATOR='1', PATH='/usr/bin:/bin')
-    with open(rab / 'ad2-5' / 'obhod.lock', 'w', encoding='utf-8') as f:
+    with open(str(akt) + '.obhod.lock', 'w', encoding='utf-8') as f:      # замок — по базе (Astra 4.2)
         fcntl.flock(f, fcntl.LOCK_EX)                                # первый обход идёт
         r = subprocess.run(['bash', os.path.join(AD2, 'ad2-obhod.sh'), str(akt), str(rab), 'dir-A', 'tg-test/1'],
                            capture_output=True, text=True, env=env, timeout=60)

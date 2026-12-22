@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(ROOT, 'tools', 'direktor', 'ad2'))
 import dostavka as dv  # noqa: E402
 import dozapis as dz  # noqa: E402
 import pereklyuchenie as pk  # noqa: E402
+import proverka  # noqa: E402
 import peresmotr as pr  # noqa: E402
 import sqlite_vybor  # noqa: E402
 import store as s  # noqa: E402
@@ -33,16 +34,17 @@ def test_peredat_dejstvuyushchego(tmp_path):
     t = tmp_path / 'st.tsv'
     t.write_text('Z1\tready\n', encoding='utf-8')
     pr.primenit(db, t)
+    proverka.zavershit_srez(b)
     with pytest.raises(s.Conflict, match='только из active'):
-        pk.peredat(db, 'unassigned', 'dir-B', 'TG 1')
+        pk.peredat(db, 'unassigned', 'dir-B', 'TG 1', srez=b)
     pk.aktivirovat(db, 'dir-A', 'TG 7580')
     do = dump(db)
     with pytest.raises(s.Conflict, match='действующая сессия dir-A'):
-        pk.peredat(db, 'dir-X', 'dir-B', 'TG 1')
+        pk.peredat(db, 'dir-X', 'dir-B', 'TG 1', srez=b)
     with pytest.raises(s.Conflict, match='основание'):
-        pk.peredat(db, 'dir-A', 'dir-B', ' ')
+        pk.peredat(db, 'dir-A', 'dir-B', ' ', srez=b)
     assert dump(db) == do
-    tok = pk.peredat(db, 'dir-A', 'dir-B', 'директор pakardev 20.12')
+    tok = pk.peredat(db, 'dir-A', 'dir-B', 'директор pakardev 20.12', srez=b)
     st = pk.sostoyanie(db)
     assert tok[2] == 'dir-B' and (st['mode'], st['epoch'], st['sessiya']) == ('active', 3, 'dir-B')
     with s.tx(db, True) as c:
@@ -56,5 +58,5 @@ def test_peredat_dejstvuyushchego(tmp_path):
     assert dv.vydat(db, 'dir-B', now, tmp_path / 'vyp', okna=OKNA)['vypusk']
     do = dump(db)
     with pytest.raises(s.Conflict, match='в пути'):
-        pk.peredat(db, 'dir-B', 'dir-C', 'TG 2')                               # выпуск без квитанции — сперва квитанция
+        pk.peredat(db, 'dir-B', 'dir-C', 'TG 2', srez=b)                               # выпуск без квитанции — сперва квитанция
     assert dump(db) == do
