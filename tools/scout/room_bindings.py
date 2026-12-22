@@ -991,7 +991,18 @@ def catalog_offers() -> dict:
                 o['roles'].add(r)
                 if [room, r, c.origin] not in o['seen_in']:
                     o['seen_in'].append([room, r, c.origin])
+    _add_products_urls(out, {r[0]: {u for u in r[1:] if u} for r in
+                             _rows("select shop_mid||':'||external_id, image_url, image_url_hd from products")})
     return out
+
+
+def _add_products_urls(offers: dict, products_urls: dict) -> None:
+    """Адрес фото в `products` — тоже адрес товара. ЗАЧЕМ (Z60, 22.12): `photo_hash` пишет хеш товара из двух таблиц ПО АДРЕСУ `products`
+    (гостиная первой), а у шкафа спальни фото в `room_catalog` лежит на другом CDN — адрес хеша не входил в адреса каталога и 56 годных
+    шкафов divan.ru стояли `photo_url_changed`, хотя хеш кэша совпадал с ревизией меша по байтам. Адреса `products` добавляем к адресам
+    товара; смена ЕГО адреса по-прежнему ловится (хеш по старому адресу в набор не входит)."""
+    for k, o in offers.items():
+        o['urls'] |= products_urls.get(k, set())
 
 
 def sha_cache_path(out_dir: str) -> str:
@@ -1532,6 +1543,18 @@ def _selftest() -> int:
     ok('фото сменилось (хеш другой) — не ready', bind('1:a', cat(1, 'a', 176, 214, 100), F7)['reasons'] == ['photo_changed'])
     F7.ppc = dict(F.ppc, **{'1:a': ('u-old', 'ph1' + 'f' * 61)})
     ok('хеш фото по старому адресу — не ready', 'photo_url_changed' in bind('1:a', cat(1, 'a', 176, 214, 100), F7)['reasons'])
+    # Z60 22.12: адрес хеша = адрес `products`, у room_catalog другой CDN — раньше `photo_url_changed`, хотя байты те же
+    offers = {'1:a': {'urls': {'rc-cdn'}}, '2:b': {'urls': {'rc-cdn2'}}}
+    _add_products_urls(offers, {'1:a': {'u1', 'u1-hd'}})
+    ok('адреса products входят в адреса товара', offers['1:a']['urls'] == {'rc-cdn', 'u1', 'u1-hd'} and offers['2:b']['urls'] == {'rc-cdn2'})
+    c_rc = cat(1, 'a', 176, 214, 100, urls=('rc-cdn',))
+    ok('адрес хеша не в адресах room_catalog — photo_url_changed (до правки)', 'photo_url_changed' in bind('1:a', c_rc)['reasons'])
+    c_rc['urls'] = offers['1:a']['urls']
+    ok('адрес хеша = адрес products — не photo_url_changed, ready', 'photo_url_changed' not in bind('1:a', c_rc)['reasons'] and bind('1:a', c_rc)['status'] == 'ready')
+    c_rc['urls'] = {'rc-cdn', 'u1-new'}
+    F7b = copy.copy(F)
+    F7b.ppc = dict(F.ppc, **{'1:a': ('u1-old', F.ppc['1:a'][1])})
+    ok('products сменил адрес, хеш по старому — photo_url_changed ловится', 'photo_url_changed' in bind('1:a', c_rc, F7b)['reasons'])
     # «та же картинка» (`photo_same`): байты другие, картинка та же — привязка годна; хеша нет или картинка другая — как раньше
     F7.ppc = dict(F.ppc, **{'1:a': ('u1', 'zzz' + 'f' * 61)})
     seen_pic = []
