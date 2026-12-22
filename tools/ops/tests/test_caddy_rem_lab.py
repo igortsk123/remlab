@@ -43,8 +43,10 @@ D1_OPEN = [  # (хост, метод, путь, куда)
     ("site", "GET", "/_next/static/chunks/a.js", "app"), ("site", "GET", "/icon.png", "app"), ("site", "GET", "/apple-icon.png", "app"),
     ("site", "GET", "/demo/img/a.jpg", "static:DEMO-IMG"), ("site", "GET", "/rt/x.glb", "static:RT-GLB"),
     ("site", "GET", "/privacy", "app"), ("site", "GET", "/terms", "app"), ("site", "GET", "/cookies", "app"),
-    ("site", "POST", "/api/leads/tg-admin", "app"), ("site", "POST", "/api/leads/tg-client", "app"), ("site", "POST", "/api/manager-bot", "app"),
-    ("site", "POST", "/api/pay/yookassa/webhook", "app"), ("site", "GET", "/manager", "app"), ("site", "GET", "/api/sends/abc", "app"), ("site", "GET", "/test/share/abc/", "static:SHARE"),
+    ("mirror", "POST", "/api/leads/tg-admin", "app"), ("mirror", "POST", "/api/manager-bot", "app"), ("mirror", "POST", "/api/pay/yookassa/webhook", "app"),
+    ("mirror", "GET", "/manager", "app"), ("mirror", "GET", "/api/sends/abc", "app"), ("mirror", "GET", "/test/share/abc/", "static:SHARE"), ("mirror", "POST", "/mesh-sink/x", "mesh"),
+    ("api", "GET", "/manager", "app"), ("api", "GET", "/api/manager", "app"), ("api", "GET", "/api/sends/abc", "app"), ("api", "GET", "/test/share/abc/", "static:SHARE"),
+    ("api", "POST", "/mesh-sink/x", "mesh"), ("api", "POST", "/api/leads/tg-admin", "app"), ("api", "POST", "/api/manager-bot", "app"),
     ("site", "POST", "/api/render/frame", "draft"), ("site", "GET", "/api/job", "draft"), ("site", "GET", "/api/apartments/flat-215", "app"),
     ("api", "POST", "/api/trial", "app"), ("api", "GET", "/api/health", "app"), ("api", "POST", "/api/leads/tg-client", "app"), ("api", "POST", "/api/pay/yookassa/webhook", "app"),
     ("api", "GET", "/embed/p/f", "app"), ("api", "GET", "/embed.js", "app"), ("api", "GET", "/try/abc/tour", "app"), ("api", "GET", "/demo/img/a.jpg", "static:DEMO-IMG"),
@@ -53,6 +55,10 @@ D1_OPEN = [  # (хост, метод, путь, куда)
 D1_CLOSED = [  # должны быть 404 (хост, метод, путь)
     ("site", "GET", "/lab"), ("site", "GET", "/calc"), ("site", "GET", "/test/buildup"), ("site", "GET", "/demo"), ("site", "GET", "/api/internal/share-request"),
     ("site", "POST", "/api/internal/share-request"), ("site", "GET", "/test/share/_queue/x.json"), ("site", "GET", "/api/events"), ("site", "GET", "/api/draft"),
+    # решение директора (раздел Е): вебхуки, заявки и менеджерская цепочка — НЕ на основном имени
+    ("site", "POST", "/api/leads/tg-admin"), ("site", "POST", "/api/leads/tg-client"), ("site", "POST", "/api/manager-bot"), ("site", "POST", "/api/pay/yookassa/webhook"),
+    ("site", "GET", "/manager"), ("site", "GET", "/api/manager"), ("site", "GET", "/api/sends/abc"), ("site", "GET", "/test/share/abc/"), ("site", "POST", "/mesh-sink/x"),
+    ("mirror", "GET", "/test/share/_queue/x.json"), ("api", "GET", "/test/share/_queue/x.json"),
     ("api", "GET", "/"), ("api", "GET", "/try/abc"), ("api", "GET", "/privacy"), ("api", "GET", "/api/ru-proba"),
     ("ru", "GET", "/"), ("ru", "GET", "/try/abc"), ("ru", "POST", "/api/trial"), ("ru", "POST", "/api/leads/tg-admin"), ("ru", "GET", "/api/internal/x"),
     ("mirror", "GET", "/lab"),
@@ -96,6 +102,10 @@ def test_file_shape_every_site_ends_in_404_and_old_site_is_not_in_it():
         if name.startswith("www."):
             continue
         assert body.rstrip().endswith('handle {\n\t\trespond "Не найдено" 404\n\t}'), f"{name}: последним должен быть закрывающий handle"
+    imports = {n: re.findall(r"^\timport (site_webhooks|site_manager)$", b, re.M) for n, b in blocks}
+    assert imports["rem-lab.online"] == [], "вебхуки и менеджерская цепочка — не на основном имени (решение директора, раздел Е)"
+    for n in ("remont-lab.online", "api.rem-lab.online"):
+        assert imports[n] == ["site_webhooks", "site_manager"], n
     code = "\n".join(l for l in cf.splitlines() if not l.lstrip().startswith("#"))
     for banned in ("/lab", "/calc", "/estimates", "/api/calc", "/api/lab", "/api/trace", "/api/events", "/test/*", "/test/buildup", "browse", "reverse_proxy imagor", "/api/draft", "/api/warm", "/api/share"):
         assert banned not in code, f"в новом проде не должно быть: {banned}"
@@ -329,6 +339,12 @@ def test_mutation_extra_path_and_dropped_queue_guard_are_caught(need_docker, tmp
     txt2 = _mut(FILE.read_text(encoding="utf-8"), "@sharequeue path /test/share/_queue /test/share/_queue/*", "@sharequeue path /test/share/_nothing")
     bad2 = run_matrix(tmp_path, txt2)
     assert any("_queue" in b for b in bad2), bad2[:5]
+
+
+def test_mutation_webhooks_back_on_main_site_are_caught(need_docker, tmp_path):
+    txt = _mut(FILE.read_text(encoding="utf-8"), "\t# вебхуки, заявки и менеджерская цепочка здесь НЕ подключены (только `api.` и зеркало)", "\timport site_webhooks\n\timport site_manager")
+    bad = run_matrix(tmp_path, txt)
+    assert any("site POST /api/pay/yookassa/webhook" in b for b in bad) and any("site GET /manager" in b for b in bad), bad[:5]
 
 
 def test_mutation_old_demo_page_alias_is_caught(need_docker, tmp_path):
