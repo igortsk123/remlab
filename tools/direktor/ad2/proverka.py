@@ -21,8 +21,9 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from datetime import timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
@@ -314,121 +315,144 @@ DEKLARACIYA = re.compile(r'^[ \t>*#-]*ПЛАТНОЕ[ \t]*:[ \t]*(\S+)[ \t]*$', 
 
 PRIZNAKI_PLATNOGO = re.compile(r'аренд|машин|долл|деньг|бюджет|бакс|\$|€|£|₽|\b(?:usd|eur|gbp|rub)\b|рубл|руб(?!\w)|евро(?!\w)|оплат|плат[иь]|заплат|платн|salad|салад|clore|клор|vercel|версел|gpu|гпу', re.I)   # слова платного действия (аудит-4 К3)
 
-# аудит-7 п.1 (К3, «закрыто по умолчанию»): УВЕРЕННО читаются только простые записи — «N <валюта>» и «<знак>N», с пробелом или без («500USD», «500р.», «$5», «5$», «USD 5»).
-# Валюта, которую читаем уверенно: $ € £ ₽, USD EUR GBP RUB, слова доллар / бакс / рубль / копейка / евро / фунт / цент и «р.». Всё остальное рядом с числом — «непонятная сумма»
-# (стоп): диапазон («2–5»), множитель между числом и валютой или после числа («к», «k», «тыс», «млн», «миллиона»), число, склеенное с буквами, незнакомая валюта (CNY, юань, USDT,
-# ¥ …), число, которое прочесть однозначно нельзя, и валюта БЕЗ числа рядом («пять долларов», «в долларах»). Деньги считаем Decimal, без float.
-_SIMV = '$€£₽¥₴₸₹₺'
-_ISO = 'USD|EUR|GBP|RUB|CNY|JPY|CHF|UAH|KZT|BYN|AUD|CAD|PLN|CZK|SEK|NOK|DKK|TRY|INR|AED|USDT|RMB'
-_CUR_SLOVA = (r'долл\w*|бакс\w*|рубл\w*|руб(?![\w])\.?|копейк\w*|коп(?![\w])\.?|евро(?![\w])|фунт(?:а|ов|ы)?(?![\w])|юан\w*|иен(?:а|ы|у)?(?![\w])|франк(?:а|ов|и)?(?![\w])|'
-              r'гривн\w*|грн(?![\w])\.?|тенге(?![\w])|цент(?:а|ов|ы)?(?![\w])|usd|eur|rub|gbp|cny|usdt')
-_BEZ_BUKV = r'(?<![^\W\d])'                                       # слева не буква (цифра можно: «500USD», «500р.»)
-_CUR = re.compile(r'(?:[' + _SIMV + r'])|' + _BEZ_BUKV + r'(?:' + _ISO + r')(?![\w])|' + _BEZ_BUKV + r'(?i:' + _CUR_SLOVA + r')|' + _BEZ_BUKV + r'(?i:р)(?:\.|(?![\w]))')
-_NUM = (r'(?<![\d.,])(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d{1,3}(?:[.,\']\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)(?![\d])')
-_UVERENNO = {'$': 'USD', '€': 'EUR', '£': 'GBP', '₽': 'RUB', 'usd': 'USD', 'eur': 'EUR', 'gbp': 'GBP', 'rub': 'RUB', 'долл': 'USD', 'бакс': 'USD', 'рубл': 'RUB', 'руб': 'RUB',
-             'копейк': 'RUBc', 'коп': 'RUBc', 'евро': 'EUR', 'фунт': 'GBP', 'цент': 'USDc', 'р': 'RUB'}
-_MNOZH_SLOVO = re.compile(r'(?i:тыс\w*|тыщ\w*|млн\w*|млрд\w*|мил\w*|лям\w*|штук\w*|k|к|m|м|кк|kk|mln)')
-_DIAPAZON = '-–—−~'
+# аудит-8 (К3, смена подхода — решение директора): суммы в тексте больше НЕ читаем (восемь кругов показали: регулярками разборщик обходится всегда), а только ищем «признак денег».
+# Функция одна — для поручений (`poruchenie.vydat`) и указаний (`ukazaniya.vypustit`) через `proverit_platnoe`.
+#   0. текст нормализуем: NFKC (полноширинные цифры), любые цифры Unicode (арабские и др.) → 0–9, любые пробелы → один пробел, невидимые знаки (Cf) убираем;
+#      строку декларации «ПЛАТНОЕ: …» убирает вызывающий (`proverit_platnoe`, по сырому тексту — до нормализации, чтобы скрытую сумму не спрятать «под декларацию»);
+#   1. признак денег — любое из: знак валюты (класс Unicode Sc и иероглифы 円 元 圓 圆 원); слово из 3 заглавных латинских букв (USD, BRL, CNY …) или код валюты малыми буквами рядом
+#      (≤ 2 слов) с числом; корень денежного слова (русские и английские: долл, бакс, руб, р, евро, юан, иен, цент, коп, фунт, стоим, цен, оплат, плат, купи, аренд, тариф, счёт, кошел …);
+#   2. объявлено «ПЛАТНОЕ: нет» и есть хоть один признак — стоп, число не важно;
+#   3. объявлена сумма: каждое число в окне ±3 слов от признака — только простая запись «N», «N,NN», «N.NN» не больше объявленной; любое другое число рядом, множитель
+#      (тыс, к, k, млн, миллион …), число прописью около валюты, диапазон, многоточие, чужая валюта, валюта без числа — стоп. Сомнение = стоп (цена — лишние стопы, см. отчёт Z109).
+_DENEZHNYE_IEROGLIFY = '円元圓圆원'
+_SIMV_ISO = {'$': 'USD', '€': 'EUR', '£': 'GBP', '₽': 'RUB'}
+_ISO_MALYE = frozenset('usd eur gbp rub cny jpy chf uah kzt byn aud cad pln czk sek nok dkk inr aed usdt usdc rmb brl mxn krw hkd sgd nzd zar thb idr myr vnd ils egp sar'.split())
+# (регулярка от начала слова в нижнем регистре, вид: val — валюта | ctx — слово про оплату, валюта ISO, мелкая единица — центы/копейки)
+_SLOVA_DENEG = (
+    (r'долл|бакс|dollar|buck', 'val', 'USD', False),
+    (r'рубл|руб(?![а-яё])|р$|ruble|rouble', 'val', 'RUB', False),
+    (r'евро(?!п)|euro(?!p)|eur$', 'val', 'EUR', False),
+    (r'фунт|pound', 'val', 'GBP', False),
+    (r'юан|yuan', 'val', 'CNY', False),
+    (r'иен|yen', 'val', 'JPY', False),
+    (r'цент(?!р)|cents?$', 'val', 'USD', True),
+    (r'коп(?:$|ейк|еек)|kopek|kopeck', 'val', 'RUB', True),
+    (r'стоим|цен(?!тр)|оплат|плат(?!форм)|заплат|купи|покуп|аренд|тариф|сч[её]т(?!чик)|кошел|пополн|баланс|депозит|кредит|деньг|бюджет|price|cost|pay(?!load)|buy|rent|budget|money', 'ctx', None, False),
+)
+_MNOZH_SLOVO = re.compile(r'тыс|тыщ|млн|млрд|милл|лям|сотн|сотен|mln|bln|mil$|million|billion|thousand|hundred')
+_MNOZH_BUKVA = frozenset({'k', 'к', 'm', 'м', 'kk', 'кк', 'mm', 'b', 'e', 'е'})          # сразу после числа: «5к», «2 k», «1e3»
+_CH_KRUPNYE = re.compile(r'десят\w*|одиннадцат\w*|двенадцат\w*|тринадцат\w*|четырнадцат\w*|пятнадцат\w*|шестнадцат\w*|семнадцат\w*|восемнадцат\w*|девятнадцат\w*|двадцат\w*|тридцат\w*|сорок\w*|'
+                         r'пятьдесят\w*|шестьдесят\w*|семьдесят\w*|восемьдесят\w*|девяност\w*|сто|ста|стам|двест\w*|трист\w*|четырест\w*|пятьсот\w*|шестьсот\w*|семьсот\w*|восемьсот\w*|девятьсот\w*|'
+                         r'ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety')
+_CH_MALYE = re.compile(r'нул\w*|ноль|одн\w*|один\w*|дв(?:а|е|ух|ум|умя)|тр(?:и|ёх|ех|ем|емя)|четыр\w*|пят\w*|шест\w*|сем(?:ь|и|ью)|восем\w*|восьм\w*|девят\w*|пар(?:а|у|ы)|полтор\w*|'
+                       r'zero|one|two|three|four|five|six|seven|eight|nine|half')
+_TOK = re.compile(r'''
+   (?P<id>(?<![^\W_])(?:[^\W\d_]+\d+){2,}[^\W\d_]*|(?<![^\W_])(?:\d+[^\W\d_]+){2,}\d*|(?<![^\W_])[A-Za-z]{1,2}\d+(?![^\W\d_]))
+  |(?P<num>\d+(?:[.,'’_·]\d+)*(?:[ ]\d+(?:[.,'’_·]\d+)*)*)
+  |(?P<cyr>[а-яёА-ЯЁ]+)
+  |(?P<lat>[A-Z]{3,}(?=[a-z])|[A-Z]{2,}|[A-Z]?[a-z]+|[A-Z])
+  |(?P<oth>\S)''', re.X)
+_PROSTOE_CHISLO = re.compile(r'\d+(?:[.,]\d{1,2})?')
 
 
-def _valyuta_iso(slovo):
-    """Валюта записи → ISO (+ «c» у центов и копеек) | None, если читать её уверенно нельзя (CNY, юань, ¥ …)."""
-    low = slovo.lower().rstrip('.')
-    if low in _UVERENNO:
-        return _UVERENNO[low]
-    for k in sorted(_UVERENNO, key=len, reverse=True):
-        if not k.isascii() and len(k) > 1 and low.startswith(k):
-            return _UVERENNO[k]
-    return None
-
-
-def _chislo(tekst):
-    """Строка числа → Decimal | None (прочесть однозначно нельзя). Пробелы/неразрывные пробелы и апостроф — тысячи; «1.000,00», «1,000.00» — последний разделитель десятичный;
-    один разделитель и ровно три цифры после него («1.000», «1,000») — неоднозначно, читаем как тысячи (большее), если целая часть не «0»."""
-    t = re.sub(r"[ \u00a0\u202f']", '', tekst)
-    seps = re.findall(r'[.,]', t)
-    if not seps:
-        return Decimal(t)
-    if len(set(seps)) == 2:
-        des = t[max(t.rfind('.'), t.rfind(','))]
-        tys = '.' if des == ',' else ','
-        celoe, drob = t.rsplit(des, 1)
-        gruppy = celoe.split(tys)
-        if not all(len(g) == 3 for g in gruppy[1:]) or not (1 <= len(gruppy[0]) <= 3) or tys in drob:
-            return None
-        return Decimal(''.join(gruppy) + '.' + drob)
-    if len(seps) > 1:                                                    # «1.000.000» — только тысячи
-        gruppy = re.split(r'[.,]', t)
-        return Decimal(''.join(gruppy)) if all(len(g) == 3 for g in gruppy[1:]) and 1 <= len(gruppy[0]) <= 3 else None
-    celoe, drob = re.split(r'[.,]', t)
-    if len(drob) == 3 and celoe != '0':                                  # «1.000» / «$1,000»: тысяча или единица? — читаем БОЛЬШЕЕ (закрыто по умолчанию)
-        return Decimal(celoe + drob)
-    return Decimal(celoe + '.' + drob)
-
-
-def _diapazon_posle(tekst, i):
-    """После позиции i (с пробелами) идёт тире и цифра — диапазон («2–5»)."""
-    return bool(re.match(r'[ \u00a0]{0,2}[' + _DIAPAZON + r'][ \u00a0]{0,2}\d', tekst[i:i + 8]))
-
-
-def _chislo_pered(tekst, i):
-    """Число прямо перед позицией i (до двух пробелов). → None (числа рядом нет) | 'ploho' (число есть, но читать его уверенно нельзя) | Decimal."""
-    pered = tekst[max(0, i - 40):i]
-    b = pered.rstrip(' \u00a0')
-    if len(pered) - len(b) > 2:
-        return None
-    m = re.search('(' + _NUM + r')\Z', b)
-    if not m:
-        return None
-    nach = len(b) - len(m.group(1))
-    levee = b[:nach]
-    if levee[-1:].isalpha() or levee[-1:] == '_':                          # «k5 USD», «x500USD» — число склеено со словом
-        return 'ploho'
-    l2 = levee.rstrip(' \u00a0')
-    if len(levee) - len(l2) <= 1 and l2[-1:] in _DIAPAZON and l2[:-1].rstrip(' \u00a0')[-1:].isdigit():      # «2–5 $»
-        return 'ploho'
-    n = _chislo(m.group(1))
-    return 'ploho' if n is None else n
-
-
-def _chislo_posle(tekst, i):
-    """Число прямо после позиции i (до двух пробелов). → None | 'ploho' (диапазон, множитель, склеено с буквами, неоднозначное число) | Decimal."""
-    posle = tekst[i:i + 60]
-    m = re.match(r'[ \u00a0]{0,2}(' + _NUM + ')', posle)
-    if not m:
-        return None
-    kon = m.end()
-    sled = posle[kon:]
-    if sled[:1].isalpha() or sled[:1] == '_':                              # «$2k», «$2abc»
-        return 'ploho'
-    s2 = sled.lstrip(' \u00a0')
-    if s2[:1] in _DIAPAZON and s2[:1] != '' and s2[1:].lstrip(' \u00a0')[:1].isdigit():
-        return 'ploho'
-    w = re.match(r'\w+', s2)
-    if w and _MNOZH_SLOVO.fullmatch(w.group(0)):                              # «$2 миллиона», «$2 к»
-        return 'ploho'
-    n = _chislo(m.group(1))
-    return 'ploho' if n is None else n
-
-
-def summy_v_tekste(tekst):
-    """Все суммы с валютой в тексте → ([(валюта ISO, сумма в минимальных единицах — центы/копейки, округление вверх)], число упоминаний валюты и чисел БЕЗ уверенного чтения).
-    «500 руб.» → ('RUB', 50000); «500USD» → ('USD', 50000); «$2k», «$2–5», «5к руб», «500 CNY», «пять долларов» → в счётчик «без суммы» (стоп)."""
-    nashli, bez = [], 0
-    for m in _CUR.finditer(tekst):
-        tok = m.group(0)
-        iso = _valyuta_iso(tok)
-        pered = _chislo_pered(tekst, m.start())
-        prefiks = tok in _SIMV or (tok.isascii() and tok.upper() in _ISO.split('|'))
-        if pered is None and tok.lower().rstrip('.') == 'р':             # одинокое «р» не около числа — не деньги
+def normalizovat_tekst(tekst):
+    """Нормализация текста перед поиском признаков денег (аудит-8, п.0)."""
+    t = str(tekst).replace('\\n', ' ').replace('\\r', ' ').replace('\\t', ' ').replace('\\"', '"')       # текст указания приходит json-строкой
+    t = unicodedata.normalize('NFKC', t)
+    out = []
+    for ch in t:
+        cat = unicodedata.category(ch)
+        if cat == 'Nd':
+            out.append(str(unicodedata.decimal(ch)))
+        elif cat == 'Cf':
             continue
-        chislo = pered if pered is not None else (_chislo_posle(tekst, m.end()) if prefiks else None)
-        if chislo is None or chislo == 'ploho' or iso is None or _diapazon_posle(tekst, m.end()):
-            bez += 1
+        elif ch.isspace() or cat in ('Zs', 'Zl', 'Zp'):
+            out.append(' ')
+        elif ch in '٫٬':
+            out.append('.' if ch == '٫' else ',')
+        else:
+            out.append(ch)
+    return ''.join(out)
+
+
+def _tokeny(t):
+    """[(вид: num|word|sym|id, текст, начало, конец)] — знаки препинания не входят (слово = место в списке)."""
+    out = []
+    for m in _TOK.finditer(t):
+        k, x = m.lastgroup, m.group(0)
+        if k == 'oth':
+            if unicodedata.category(x) == 'Sc' or x in _DENEZHNYE_IEROGLIFY:
+                k = 'sym'
+            else:
+                continue
+        elif k in ('cyr', 'lat'):
+            k = 'word'
+        out.append((k, x, m.start(), m.end()))
+    return out
+
+
+def dengi_v_tekste(tekst, objavleno=None):
+    """Признаки денег в тексте (аудит-8). `objavleno` — None («ПЛАТНОЕ: нет») или (центы, валюта). → (признаки, причины):
+    признаки — все найденные признаки денег (метки); причины — почему объявленная сумма не покрывает текст (пусто — покрывает; при None не считаются, стоп по самому признаку)."""
+    t = normalizovat_tekst(tekst)
+    toks = _tokeny(t)
+    n = len(toks)
+    chisla = [i for i, x in enumerate(toks) if x[0] == 'num']
+    signaly = []                                                       # (место, вид, валюта ISO | None, мелкая единица, метка)
+    for i, (k, x, a, b) in enumerate(toks):
+        if k == 'sym':
+            signaly.append((i, 'val', _SIMV_ISO.get(x), False, x))
+        elif k == 'word':
+            low = x.casefold()
+            if any(abs(j - i) <= 2 for j in chisla) and (re.fullmatch(r'[A-Z]{3}|USDT|USDC', x) or low in _ISO_MALYE):
+                signaly.append((i, 'val', x.upper(), False, x))
+                continue
+            for rx, vid, iso, mel in _SLOVA_DENEG:
+                if re.match(rx, low):
+                    signaly.append((i, vid, iso, mel, x))
+                    break
+    priznaki = sorted({sg[4] for sg in signaly})
+    if objavleno is None:
+        return priznaki, []
+    centy, val = objavleno
+    pr = []
+    pokryto = {}                                                       # место числа → признаки, в окне которых оно стоит
+    for sg in signaly:
+        i, vid, iso, _mel, metka = sg
+        lo, hi = max(0, i - 3), min(n - 1, i + 3)
+        okno = [j for j in range(lo, hi + 1) if toks[j][0] == 'num']
+        if vid == 'val':
+            if iso != val:
+                pr.append(f'валюта «{metka}» — не объявленная {val}')
+            if not okno:
+                pr.append(f'валюта «{metka}» без числа рядом')
+        for j in okno:
+            pokryto.setdefault(j, []).append(sg)
+        for j in range(lo, hi + 1):
+            if toks[j][0] != 'word':
+                continue
+            low = toks[j][1].casefold()
+            if _MNOZH_SLOVO.match(low) or _CH_KRUPNYE.fullmatch(low) or (vid == 'val' and _CH_MALYE.fullmatch(low)):
+                pr.append(f'около «{metka}» слово «{toks[j][1]}» (множитель или число прописью)')
+    for j, sgs in sorted(pokryto.items()):
+        _k, x, a, b = toks[j]
+        blizko = min(abs(sg[0] - j) for sg in sgs)
+        sosedi = [sg for sg in sgs if abs(sg[0] - j) == blizko]
+        sosedi = [sg for sg in sosedi if sg[1] == 'val'] or sosedi        # при равенстве — валюта важнее слова про оплату
+        melkoe = all(sg[3] for sg in sosedi)
+        if not _PROSTOE_CHISLO.fullmatch(x):
+            pr.append(f'число «{x}» записано не простой записью «N» / «N,NN»')
             continue
-        minor = chislo if iso.endswith('c') else chislo * 100
-        nashli.append((iso[:3], int(minor.to_integral_value(rounding=ROUND_CEILING))))
-    return nashli, bez
+        znach = Decimal(x.replace(',', '.'))
+        if (znach if melkoe else znach * 100) > centy:
+            pr.append(f'число {x} больше объявленной суммы {centy / 100:g} {val} — расход сверх объявленного')
+        if j + 1 < n and toks[j + 1][0] == 'word' and toks[j + 1][1].casefold() in _MNOZH_BUKVA:
+            pr.append(f'после числа «{x}» буква-множитель «{toks[j + 1][1]}»')
+        for sosed, gap in ((j - 1, t[toks[j - 1][3]:a] if j else ''), (j + 1, t[b:toks[j + 1][2]] if j + 1 < n else '')):       # диапазон: тире/многоточие между числом и числом/валютой
+            if 0 <= sosed < n and gap.strip(' ') and (set(gap.strip(' ')) <= set('-–—−~‐') or set(gap.strip(' ')) == {'.'} and len(gap.strip(' ')) >= 2):
+                if toks[sosed][0] in ('num', 'sym') or any(sg[0] == sosed for sg in signaly):
+                    pr.append(f'около числа «{x}» диапазон или многоточие')
+    return priznaki, sorted(set(pr))
 
 
 def deklaraciya_v_tekste(tekst):
@@ -451,8 +475,8 @@ def proverit_platnoe(c, platnoe, objavleno, *teksty):
     объявлено в самом тексте задачи (`objavleno` — «net» или кортеж, найденный в брифе/указании, `deklaraciya_v_tekste`; нет объявления или оно не равно названному — Conflict):
     провайдер, цель, сумма и число машин из брифа сверяются с проверкой, а не берутся «на веру». Кортеж → общая проверка `mozhno` (с числом машин), не прошла — Conflict;
     «net» → в тексте нет слов платных провайдеров (`vladelec.SLOVA_PROVAJDEROV`), признаков платного действия и СУММ с валютой, иначе Conflict. Объявлен один провайдер, а в тексте назван
-    другой — Conflict. Аудит-5 п.4: провайдер, признаки и суммы ищутся в тексте БЕЗ строки декларации; любая сумма с валютой в тексте не больше объявленной и в той же валюте
-    (иначе расход сверх объявленного), валюта без читаемой суммы — стоп; признаки платного без названного в содержании провайдера — стоп. → результат `mozhno` | None."""
+    другой — Conflict. Аудит-5 п.4: провайдер, признаки и деньги ищутся в тексте БЕЗ строки декларации; аудит-8: суммы НЕ читаются — `dengi_v_tekste` ищет признак денег: при «нет» любой признак — стоп,
+    при объявленной сумме числа рядом с признаком — только простой записью не больше объявленной в той же валюте, всё прочее — стоп; признаки платного без названного в содержании провайдера — стоп. → результат `mozhno` | None."""
     platnoe = _norm(platnoe)
     s.check(objavleno is not None, 'в тексте поручения/указания нет строки «ПЛАТНОЕ: нет» или «ПЛАТНОЕ: провайдер:цель:центы:валюта[:машин]» — платное действие надо объявить')
     s.check(_norm(objavleno) == platnoe, f'объявленное в тексте платное действие {objavleno!r} не равно проверяемому {platnoe!r} — проверка относится к тому, что на самом деле выдаётся')
@@ -461,17 +485,15 @@ def proverit_platnoe(c, platnoe, objavleno, *teksty):
     t = telo.lower()
     nashli = [p for p, slova in v.SLOVA_PROVAJDEROV.items() if any(x in t for x in slova)]
     priznaki = sorted({m.group(0).lower() for m in PRIZNAKI_PLATNOGO.finditer(telo)})
-    summy, bez_summy = summy_v_tekste(telo)
+    priznaki_deneg, prichiny_deneg = dengi_v_tekste(telo, None if platnoe == BEZ_PLATNOGO else (platnoe[2], platnoe[3]))       # аудит-8: суммы не читаем, ищем признак денег
     if platnoe == BEZ_PLATNOGO:
         s.check(not nashli, f'в тексте упомянут платный провайдер ({", ".join(nashli)}), а платное действие не названо — указать (провайдер, цель, сумма, валюта)')
         s.check(not priznaki, f'в тексте признаки платного действия ({", ".join(priznaki)}), а объявлено «ПЛАТНОЕ: нет» — назвать провайдера, цель, сумму и валюту или убрать платное из текста')
-        s.check(not summy and not bez_summy, f'в тексте сумма с валютой ({summy or "без читаемой суммы"}), а объявлено «ПЛАТНОЕ: нет» — назвать платное действие или убрать сумму из текста')
+        s.check(not priznaki_deneg, f'в тексте признак денег ({", ".join(priznaki_deneg)}), а объявлено «ПЛАТНОЕ: нет» — назвать платное действие или убрать деньги из текста')
         return None
     s.check(nashli or not priznaki, f'в тексте признаки платного действия ({", ".join(priznaki)}), а провайдер в содержании не назван (строка «ПЛАТНОЕ:» не в счёт) — платное без провайдера не проверяется')
     s.check(set(nashli) <= {platnoe[0]}, f'объявлен провайдер {platnoe[0]}, а в тексте названы {", ".join(nashli)} — одно действие, один провайдер')
-    s.check(not bez_summy, 'в тексте валюта без читаемой суммы — сумму указать цифрами и валютой (или убрать); угадывать сумму нельзя')
-    for val, centy in summy:                                                       # любая сумма в тексте не больше объявленной и в той же валюте
-        s.check(val == platnoe[3] and centy <= platnoe[2], f'в тексте сумма {centy / 100:g} {val}, а объявлено {platnoe[2] / 100:g} {platnoe[3]} — расход сверх объявленного')
+    s.check(not prichiny_deneg, 'в тексте деньги записаны не так, как объявлено (' + '; '.join(prichiny_deneg) + ') — сумма сверх объявленного или запись неясна: оставить простую «N» / «N,NN» в объявленной валюте, не больше объявленной')
     r = mozhno(c, platnoe[0], platnoe[1], platnoe[2], platnoe[3], mashin=platnoe[4])
     s.check(r['ok'], 'платное действие не разрешено: ' + '; '.join(r['prichiny']))
     return r

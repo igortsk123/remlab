@@ -197,11 +197,3 @@ def test_a6_p4_v_predelah_obyavlennogo_prohodit(c):
     t = 'ПЛАТНОЕ: salad:k6:200:USD:2\nАренда Salad, 1,5 USD\n'
     ob = pv.deklaraciya_v_tekste(t)
     pv.proverit_platnoe(c, ob, ob, t)
-
-
-@pytest.mark.parametrize('tekst,ozhidaemo', [('Salad за $1,000', [('USD', 100000)]), ('Salad за $1.5', [('USD', 150)]), ('Salad за 1.000,00 USD', [('USD', 100000)]),
-                                             ('19,99 USD', [('USD', 1999)]), ('500 р.', [('RUB', 50000)]), ('500USD', [('USD', 50000)]), ('5$', [('USD', 500)]),
-                                             ('5 000 ₽', [('RUB', 500000)]), ('0,5 евро', [('EUR', 50)]), ('50 центов', [('USD', 50)])])
-def test_a6_p4_razbor_summ_tochno(tekst, ozhidaemo):
-    nashli, bez = pv.summy_v_tekste(tekst)
-    assert nashli == ozhidaemo and bez == 0, (tekst, nashli, bez)

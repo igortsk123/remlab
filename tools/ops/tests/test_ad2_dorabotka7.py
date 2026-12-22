@@ -49,19 +49,6 @@ def test_a7_p1_prostye_zapisi_v_predelah_prohodyat(c, tekst):
     pv.proverit_platnoe(c, ob, ob, t)
 
 
-@pytest.mark.parametrize('tekst,ozhidaemo', [('500USD', [('USD', 50000)]), ('500р.', [('RUB', 50000)]), ('$5', [('USD', 500)]), ('5$', [('USD', 500)]), ('$ 5', [('USD', 500)]),
-                                             ('USD 5', [('USD', 500)]), ('500 руб.', [('RUB', 50000)]), ('0,5евро', [('EUR', 50)]), ('1.000,00 USD', [('USD', 100000)])])
-def test_a7_p1_uverenno_chitaemye(tekst, ozhidaemo):
-    nashli, bez = pv.summy_v_tekste(tekst)
-    assert nashli == ozhidaemo and bez == 0, (tekst, nashli, bez)
-
-
-@pytest.mark.parametrize('tekst', ['500CNY', '$2k', '$2–5', '2–5 $', '$2 миллиона', '5к руб', '2 млн USD', '5k$', '¥500', '500 юаней', '5 USD–10', 'пять долларов', '500USDT', '$2 к'])
-def test_a7_p1_neponyatnoe_ne_summa(tekst):
-    nashli, bez = pv.summy_v_tekste(tekst)
-    assert not nashli and bez >= 1, (tekst, nashli, bez)
-
-
 # ---------- п.2: разрешения прежнего формата ----------
 
 def _razreshenie_staroe(c, monkeypatch, mid=4000, cel='k6'):
