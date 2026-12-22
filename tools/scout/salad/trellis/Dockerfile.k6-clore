@@ -1,17 +1,18 @@
-# ОБРАЗ К6 ДЛЯ CLORE БЕЗ ВЕСОВ (Z99, 22.12, рабочий 5; ЧЕРНОВИК до слова советника по Z103/1 — zapros-sovetniku-z103.md; образ НЕ собран и НЕ в реестре).
-# Только Clore. Образ к6 для Salad — Dockerfile.k6 (все веса внутри, Р2/Р3) — не меняется.
+# ОБРАЗ К6 ДЛЯ CLORE БЕЗ ВЕСОВ (Z99, 22.12, рабочий 5). Исключение из Z103/1 (Р2/Р3) — ТОЛЬКО для Clore и ТОЛЬКО для этого образа: ответ советника 310
+# (T-20261222-k6-clore/otvet-sovetnika-z103.md). Образ к6 для Salad — Dockerfile.k6 (все веса внутри, Р2/Р3) — не меняется.
 # Зачем: образ с весами 29,8 ГиБ на Clore за 45 мин не разворачивается (22.12: 9 небелых машин из 9; белая 111053 — за 5,6 мин). Диагностика 101321: путь до ghcr
 # 74 МБ/с, малый образ хост поднимает за 76 с. Здесь та же основа по digest (код TRELLIS.2/Pixal3D, CUDA 12.8, torch 2.8 — 9,38 ГиБ) + ComfyUI + узлы автора + pymeshfix;
-# 12 файлов весов графа (19,6 ГиБ) НЕ в образе: их при старте машины качает `tools/scout/clore/k6_vesa_pri_starte.py` по ssh из Hugging Face ровно тех ревизий
-# (список — worker_trellis.k6_vesa()). Так же к4 (Dockerfile.clore-k4 + boot_wangp.py) и части (chasti_baza + clore_boot_parts.sh).
+# 12 файлов весов графа (22,6 ГиБ) НЕ в образе: их при старте машины качает скрипт скачки весов драйвера Clore (tools/scout/clore) по ssh из Hugging Face ровно тех ревизий
+# (worker_trellis.k6_vesa()), сверяя sha256 (K6_SHA256). Скрипта в образе НЕТ: его привозит драйвер Clore. Так же к4 (Dockerfile.clore-k4 + boot_wangp.py) и части.
+# Метка remlab.tolko_clore=1: kit_driver.check_image отказывает такому образу для Salad (до заказа группы).
 #
-# Сборка в два шага, как у к4 (слой sshd — Dockerfile.clore, тот же контекст), тег в ОТКРЫТЫЙ пакет mesh-pixal3d-trial (новый пакет GHCR Clore не скачает — закрытый):
-#   docker build --provenance=false -f Dockerfile.k6-clore -t k6-clore-osnova <контекст>
-#   docker build --provenance=false -f Dockerfile.clore --build-arg BASE=k6-clore-osnova -t ghcr.io/igortsk123/mesh-pixal3d-trial:k6-clore-<метка> <контекст>
-# Образ ещё не собирался: сборка — после слова советника (запись в isklyucheniya_seti и вариант проверки 4.2 без весов).
+# Сборка — CI (.github/workflows/build-k6-clore.yml, ветка trial/k6-clore): основа `mesh-pixal3d-trial:k6-clore-osnova` + проверка `k6_image_check.py --bez-vesov` без сети.
+# Слой sshd — Dockerfile.clore (контекст с открытым ключом не в репо), как у к4: image_append.py кладёт его поверх основы тегом `k6-clore-<метка>` в ОТКРЫТЫЙ пакет mesh-pixal3d-trial
+# (новый пакет GHCR Clore не скачает — закрытый).
 ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec
 FROM ${BASE}
 ARG BASE
+LABEL remlab.tolko_clore="1"
 ENV HF_HUB_ENABLE_HF_TRANSFER=0 HF_HOME=/data/hf
 # ComfyUI: коммит = worker_trellis.py COMFY_D3D_REF, папка = COMFY_D3D_SRC (воркер сверяет файл REF). torch основы меняться НЕ должен.
 RUN mkdir -p /opt/comfy-d3d \
@@ -22,7 +23,7 @@ RUN mkdir -p /opt/comfy-d3d \
     && if [ -n "$(comm -23 /tmp/torch.before /tmp/torch.after)" ]; then echo "torch основы сменился:"; diff /tmp/torch.before /tmp/torch.after; exit 1; fi \
     && cp /tmp/torch.after /opt/comfy-d3d/torch.freeze && rm /tmp/torch.before /tmp/torch.after \
     && echo 96489a738aa2b10cf8505d63348543d5d9e0595a > /opt/comfy-d3d/REF
-# веса — НЕ здесь. Воркер читает их офлайн из кэша HF; кэш наполняет k6_vesa_pri_starte.py до запуска воркера
+# веса — НЕ здесь. Воркер читает их офлайн из кэша HF; кэш наполняет скрипт скачки драйвера Clore до запуска воркера
 ENV HF_HUB_OFFLINE=1
 # код последним: pymeshfix — зависимость пакета узлов; torch/numpy меняться не должны
 RUN python3 -m pip freeze | grep -i -E '^(torch|torchvision|numpy)==' > /tmp/do.txt \
@@ -35,4 +36,4 @@ RUN mkdir -p /opt/k6-nodes/ComfyUI-3DPrintNodes \
     && curl -fsSL --retry 5 --retry-all-errors https://github.com/bentay85/ComfyUI-3DPrintNodes/archive/133214adb4d831199d57a5f34c044e463459173a.tar.gz \
        | tar xz --strip-components=1 -C /opt/k6-nodes/ComfyUI-3DPrintNodes \
     && echo 133214adb4d831199d57a5f34c044e463459173a > /opt/k6-nodes/REF
-RUN { echo "Конвейер 6 для Clore, БЕЗ весов (Z99): ComfyUI v0.48.0 (96489a738aa2) в /opt/comfy-d3d; ComfyUI-3DPrintNodes 133214adb4d8 в /opt/k6-nodes; pymeshfix 0.18.1; веса (12 файлов графа) ставит на старте k6_vesa_pri_starte.py в /data/hf; основа ${BASE}"; du -sh /opt/comfy-d3d /opt/k6-nodes; cat /opt/comfy-d3d/torch.freeze; } | tee -a /opt/BUILD_INFO_PIXAL3D_BW.txt
+RUN { echo "Конвейер 6 для Clore, БЕЗ весов (Z99): ComfyUI v0.48.0 (96489a738aa2) в /opt/comfy-d3d; ComfyUI-3DPrintNodes 133214adb4d8 в /opt/k6-nodes; pymeshfix 0.18.1; веса (12 файлов графа) ставит на старте скрипт скачки драйвера Clore в /data/hf; основа ${BASE}"; du -sh /opt/comfy-d3d /opt/k6-nodes; cat /opt/comfy-d3d/torch.freeze; } | tee -a /opt/BUILD_INFO_PIXAL3D_BW.txt

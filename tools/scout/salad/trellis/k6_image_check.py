@@ -8,7 +8,11 @@
   3) `ComfyK6Backend().load()` воркера поднимает ComfyUI образа (`--cpu`) с пакетом узлов и настоящими весами из образа — без сети (docker --network none):
      если бы старт что-то качал, он бы упал;
   4) граф задания к6 (`k6_graph`) отправляется в ComfyUI: он проверяет имена узлов и входов, типы связей и имена файлов весов. Расчёт не нужен.
-Код 0 — всё принято."""
+Код 0 — всё принято.
+
+Режим `--bez-vesov` (сборка образа k6-clore БЕЗ весов, `docker run --network none`; ответ советника 310 п. 6а): пункты 2–4 (веса, запуск ComfyUI, граф) невозможны без весов, поэтому вместо них —
+импорт torch/pymeshfix; файлы REF (ComfyUI и пакет узлов) = константам воркера; `torch.freeze` образа = pip freeze (основа не сменилась); HF_HUB_OFFLINE=1; кэш весов /data/hf пуст
+(веса — только скриптом при старте на машине Clore). Результат не глушится: код 1 — сборка падает. Полная проверка (без `--bez-vesov`) идёт на самой машине Clore после скачки весов и до воркера."""
 import io
 import json
 import os
@@ -82,8 +86,32 @@ def vesa() -> None:
     ok(f'весов графа {len(nado)}, всего {vsego / 2 ** 30:.2f} ГиБ; лишних файлов весов в {hf} нет', not lishnie, ', '.join(sorted(lishnie)))
 
 
+def bez_vesov() -> None:
+    """Образ k6-clore: всё, кроме весов, на месте; весов нет и они сами не появятся (сети нет, офлайн включён)."""
+    import subprocess
+    import torch
+    ok(f'torch {torch.__version__} импортируется', True)
+    ok('HF_HUB_OFFLINE=1 в образе', os.environ.get('HF_HUB_OFFLINE') == '1', repr(os.environ.get('HF_HUB_OFFLINE')))
+    comfy_ref = os.path.join(W.COMFY_D3D_SRC, 'REF')
+    ok('ComfyUI образа — коммит воркера', os.path.isfile(comfy_ref) and open(comfy_ref).read().strip() == W.COMFY_D3D_REF
+       and os.path.isfile(os.path.join(W.COMFY_D3D_SRC, 'main.py')) and os.path.isdir(os.path.join(W.COMFY_D3D_SRC, 'comfy')))
+    freeze = os.path.join(W.COMFY_D3D_SRC, 'torch.freeze')
+    nyne = sorted(x for x in subprocess.run([sys.executable, '-m', 'pip', 'freeze'], capture_output=True, text=True).stdout.splitlines() if x.lower().startswith('torch'))
+    ok('torch основы не сменился (torch.freeze образа = pip freeze)', os.path.isfile(freeze) and sorted(open(freeze).read().split()) == nyne, f'{nyne}')
+    hf = os.environ.get('HF_HOME', '/data/hf')
+    est = sorted(f for _, _, fs in os.walk(hf) for f in fs if f.endswith('.safetensors')) if os.path.isdir(hf) else []
+    ok(f'кэш весов {hf} пуст: веса — только скриптом на машине Clore', not est, ', '.join(est[:5]))
+
+
 def main() -> int:
     meshfix()
+    if '--bez-vesov' in sys.argv[1:]:
+        mark = os.path.join(os.path.dirname(W.K6_NODES_SRC), 'REF')
+        ok('пакет узлов в образе — коммит воркера', os.path.isfile(mark) and open(mark).read().strip() == W.K6_NODES_REF and os.path.isfile(os.path.join(W.K6_NODES_SRC, 'clean_mesh.py')))
+        bez_vesov()
+        ok('в коде воркера для всех 12 весов есть sha256', len(W.k6_vesa_sha()) == len(W.k6_vesa()) == 12)
+        print('ИТОГО: ' + ('образ k6-clore (без весов) готов' if not bad else f'ошибок {bad}'))
+        return 1 if bad else 0
     mark = os.path.join(os.path.dirname(W.K6_NODES_SRC), 'REF')
     ok('пакет узлов в образе — коммит воркера', os.path.isfile(mark) and open(mark).read().strip() == W.K6_NODES_REF and os.path.isfile(os.path.join(W.K6_NODES_SRC, 'clean_mesh.py')))
     vesa()

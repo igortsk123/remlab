@@ -543,9 +543,28 @@ def registry_getter(host: str, repo: str, auth: dict | None) -> Callable[[str, d
     return get
 
 
+TOLKO_CLORE_LABEL = 'remlab.tolko_clore'      # образ только для Clore (k6-clore: веса качает скрипт драйвера Clore; исключение из Р2/Р3 советника — только для него)
+
+
+def image_labels(get: Callable[[str, dict], dict], repo: str, manifest: dict) -> dict:
+    """Метки образа из его config-блоба (тот же путь, что у метки рецепта)."""
+    digest = (manifest.get('config') or {}).get('digest')
+    config = get(f'/v2/{repo}/blobs/{digest}', {}) if digest else {}
+    return (config.get('config') or {}).get('Labels') or {}
+
+
+def tolko_clore_refusal(image: str = '', labels: dict | None = None) -> str:
+    """'' — образ можно на Salad; иначе причина отказа ДО заказа группы: метка remlab.tolko_clore (образ digest-ный — тег в ссылке не виден) или `k6-clore` в ссылке (тегом)."""
+    if str((labels or {}).get(TOLKO_CLORE_LABEL, '')).strip().lower() in ('1', 'true', 'yes') or 'k6-clore' in (image or ''):
+        return (f'образ только для Clore (метка {TOLKO_CLORE_LABEL}=1): весов в нём нет, их качает скрипт драйвера Clore; на Salad такой образ не запускаем '
+                '(ответ советника 310: исключение из Р2/Р3 только для Clore)')
+    return ''
+
+
 def check_image(image: str, auth: dict | None = None, max_gib: float = MAX_IMAGE_GIB, getter: Callable | None = None,
-                recipe_mode: str | None = None) -> tuple[bool, str, float | None]:
+                recipe_mode: str | None = None, dlya: str = 'salad') -> tuple[bool, str, float | None]:
     """ДО /start: образ по digest, сжатый размер ≤ max_gib и метка рецепта. Возвращает (годится, пояснение, ГиБ). Не смогли прочитать манифест — НЕ годится (платное без проверки не запускаем).
+    `dlya='salad'` (по умолчанию, все вызовы Salad): образ с меткой remlab.tolko_clore=1 — отказ; `dlya='clore'` — только драйвер Clore.
     Рецепт: `recipe_mode`, иначе `rules/salad-groups.json` → image_recipe.mode; 'warn' (и когда не задан) — только предупреждение в пояснении, любое другое значение — отказ."""
     try:
         host, repo, ref = split_image(image)
@@ -559,6 +578,13 @@ def check_image(image: str, auth: dict | None = None, max_gib: float = MAX_IMAGE
     gib = n / 2 ** 30
     if gib > max_gib:
         return False, f'сжатый образ {gib:.1f} ГиБ больше {max_gib:.0f} ГиБ — Salad будет держать pending слишком долго; сперва вынести веса/слои', round(gib, 2)
+    if dlya != 'clore':
+        try:
+            why_clore = tolko_clore_refusal(image, image_labels(get, repo, manifest))
+        except Exception as exc:  # noqa: BLE001 — метку не прочитали: не знаем, чей это образ; платное без проверки не запускаем
+            return False, f'метку {TOLKO_CLORE_LABEL} образа не прочитал ({type(exc).__name__}: {str(exc)[:100]}) — без неё не запускаю', round(gib, 2)
+        if why_clore:
+            return False, why_clore, round(gib, 2)
     good = f'образ по digest, сжатый {gib:.2f} ГиБ (≤ {max_gib:.0f})'
     hard, soft = recipe_problems(get, repo, manifest, gib)
     why = '; '.join(hard + soft)
@@ -751,6 +777,10 @@ def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=tim
     is_create = method == 'POST' and path == ''
     if is_create and isinstance(body, dict):                  # TG 5947: тело с тарифом выше low не уходит в Salad, кто бы его ни собрал
         bad = group_fetch_refusal(body, f'группа {name}')          # Z103/1: флаг докачки на ноде (*_FETCH) в env/команде — группу не создаём, кто бы её ни собрал
+        if bad:
+            say_fn(f'Salad: группу {name} не создаю — {bad}')
+            return CEILING_REFUSED, {'ceiling_refused': True, 'detail': bad}, 0
+        bad = tolko_clore_refusal((body.get('container') or {}).get('image') or '')       # образ k6-clore (весов нет) — только Clore
         if bad:
             say_fn(f'Salad: группу {name} не создаю — {bad}')
             return CEILING_REFUSED, {'ceiling_refused': True, 'detail': bad}, 0

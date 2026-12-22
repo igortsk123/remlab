@@ -75,11 +75,12 @@ SREDA_ZHURNALA_POTOLKA = 'CLORE_POTOLOK_ZHURNAL'                  # сюда п�
 SREDA_TOLKO_BELYE = 'CLORE_TOLKO_BELYE'             # среда запуска «1» — в ЭТОМ прогоне берём только белые (rules/clore.json не правим: его боевое значение включает только владелец)
 SREDA_POTOLKA, PRICHINA_POTOLOK = 'CLORE_POTOLOK_SERII', 'potolok_deneg'   # явный потолок денег серии (пробы) и причина снятия по нему
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
-ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya', 'drayver_karty')      # не развернулась/пропала/не та карта — берём другую
+ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya', 'drayver_karty', 'vesa_ne_skachany')      # не развернулась/пропала/не та карта — берём другую
 # причины снятия, которые считаются проблемой МАШИНЫ (чёрный/карантин); карта (`drayver_karty`) учитывается там, где проверена.
 # Не машина: потолок денег, занятый :8000 (образ), не прошедшая установка (общий скрипт), молчащий драйвер, отказ площадки в заказе
 SBOI_MASHINY = {'obraz_ne_zagruzilsya': '', 'mashina_mertva': 'машина замолчала', 'zakaza_net': 'заказ пропал из my_orders (Clore снял или не исполнил)',
-                'zakaz_ne_poyavilsya': 'заказ отправлен, но не появился', 'net_hoda_30_min': 'нет хода 30 мин'}
+                'zakaz_ne_poyavilsya': 'заказ отправлен, но не появился', 'net_hoda_30_min': 'нет хода 30 мин',
+                'vesa_ne_skachany': 'веса к6 не скачаны за предел или sha256/проверка на машине не сошлись (k6-clore)'}      # карантин, не чёрный список (ответ советника 310 п. 5)
 KARTA_SMI = 'nvidia-smi --query-gpu=name,driver_version --format=csv,noheader'
 RASHOD_KAZHDYE_S = 3600                                # расход строкой раз в час (владелец TG 6165: потолка нет — видно, куда идут деньги)
 RASHOD = 'rashod.tsv'
@@ -128,6 +129,16 @@ def _prichiny(p) -> dict:
     return {**spiski, 'povtor': p['povtor']}
 
 
+def _k6_clore(b) -> dict | None:
+    """`k6_clore` (образ k6-clore без весов): скачка при старте — не дольше 15 мин (ответ советника 310 п. 5); пусто — такой образ не запускаем, а не тихо как обычный."""
+    if not b:
+        return None
+    d = {**b, 'skript': str(b['skript']), **{k: float(b[k]) for k in ('vesa_gib', 'ustanovka_max_min')}}
+    if not 0 < d['ustanovka_max_min'] <= 15:
+        raise ValueError('k6_clore.ustanovka_max_min — от 0 до 15 мин (предел скачки весов, ответ советника 310)')
+    return d
+
+
 def nastrojki() -> dict:
     """Числа Clore из `NASTROJKI`; читается КАЖДЫЙ раз. Файл в эту секунду не читается (его правят) — действуют прежние значения этого процесса."""
     try:
@@ -141,7 +152,7 @@ def nastrojki() -> dict:
         if not isinstance(karta, str) or not model_karty(karta):
             raise ValueError('karta — строка как в marketplace: «1x NVIDIA GeForce RTX 5090»')
         d = {**{k: float(d[k]) for k in KLYUCHI_NASTROEK}, 'tolko_belye': tolko, 'karta': karta,
-             'chasti_zagruzka_max_min': float(d.get('chasti_zagruzka_max_min', CHASTI_ZAGRUZKA_MIN)), 'chasti_baza': _baza(d.get('chasti_baza')),
+             'chasti_zagruzka_max_min': float(d.get('chasti_zagruzka_max_min', CHASTI_ZAGRUZKA_MIN)), 'chasti_baza': _baza(d.get('chasti_baza')), 'k6_clore': _k6_clore(d.get('k6_clore')),
              'parallel_zakaz': max(1, int(d.get('parallel_zakaz', PARALLEL_ZAKAZ_PO_UMOLCHANIYU))), 'chernyj_prichiny': _prichiny(d['chernyj_prichiny']),
              **{k: float(d.get(k, v)) for k, v in SROK_PO_VHODU.items()}}
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -466,11 +477,39 @@ def paket(telo_salad: dict) -> tuple[bytes, str, str]:
 
 
 # установка на открытом базовом образе (`chasti_baza`): в фоне и один раз; `&` — только у setsid, иначе ssh держит канал открытым
+PRICHINA_VESA = 'vesa_ne_skachany'                      # образ k6-clore: веса за 15 мин не скачались/не сошлись по sha256/полная проверка на машине не прошла
 PRICHINA_USTANOVKA = 'ustanovka_ne_proshla'                # не в ZAMENYAEM: скрипт общий, на другой машине упадёт так же
 USTANOVKA_PUSK = ('if [ -f /opt/w/ustanovka.pid ]; then exit 0; fi; setsid nohup bash /opt/w/ustanovka.sh > /opt/w/ustanovka.log 2>&1 < /dev/null '
                   '& echo $! > /opt/w/ustanovka.pid')
 USTANOVKA_SOSTOYANIE = ('cd /opt/w || exit 1; if [ -f ustanovka.ok ]; then echo ok; elif kill -0 "$(cat ustanovka.pid)" 2>/dev/null; then echo idet; else echo sboy; fi; '
                         'grep "^ZAMER " ustanovka.log; tail -n 4 ustanovka.log')
+
+K6_CLORE_METKA = 'remlab.tolko_clore'
+
+
+def metka_obraza(image: str, auth: dict | None, metka: str = K6_CLORE_METKA, getter=None) -> str:
+    """Метка из config-блоба образа (реестр, бесплатно): '1' — образ k6-clore (без весов). Не прочитали — ''; решает вызывающий (образ с рецептом проверен раньше)."""
+    import kit_driver as KD
+    try:
+        host, repo, ref = KD.split_image(image)
+        get = getter or KD.registry_getter(host, repo, auth)
+        return str(KD.image_labels(get, repo, KD.image_manifest(get, repo, ref)).get(metka, ''))
+    except Exception:  # noqa: BLE001
+        return ''
+
+
+def k6_fajly(telo_salad: dict) -> list:
+    """Файлы образа k6-clore, которые драйвер кладёт на машину по ssh ДО скачки весов (в образе их нет, ответ советника 310 п. 2): скрипт скачки, список весов с sha256 (один источник —
+    worker_trellis.k6_vesa_sha), проверка образа и код воркера (проверка его импортирует). → [(путь на машине, байты)]."""
+    src, _, _ = paket(telo_salad)
+    trellis = os.path.join(SALAD, 'trellis')
+    if trellis not in sys.path:
+        sys.path.append(trellis)
+    import worker_trellis
+    chitat = lambda *p: open(os.path.join(HERE, *p), 'rb').read()
+    return [('/opt/w/k6_vesa_pri_starte.py', chitat('k6_vesa_pri_starte.py')), ('/opt/w/k6_image_check.py', chitat('..', 'salad', 'trellis', 'k6_image_check.py')),
+            ('/opt/w/vesa.json', json.dumps(worker_trellis.k6_vesa_sha()).encode()), ('/opt/w/worker_trellis.py', src)]
+
 
 PORT_SVOBODEN = ('python3 -c "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((\'0.0.0.0\', 8000))"')
 # прежний воркер гасим группой процессов (setsid: pid = группа); его задания и результаты отодвигаем — иначе новое задание с тем же именем вернёт старый ответ
@@ -1154,7 +1193,8 @@ class CloreMashina:
         if self.ust_t is None:
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', self.baza['skript']), 'rb') as f:
                 skript = f.read()
-            for cmd, data in (('mkdir -p /opt/w', None), ('cat > /opt/w/ustanovka.sh', skript), (USTANOVKA_PUSK, None)):
+            fajly = [(f'umask 077; cat > {dst}', data) for dst, data in k6_fajly(self.telo_salad)] if self.baza.get('fajly') == 'k6' else []
+            for cmd, data in (('mkdir -p /opt/w', None), *fajly, ('cat > /opt/w/ustanovka.sh', skript), (USTANOVKA_PUSK, None)):
                 if self.ssh.run(cmd, stdin=data)[0] != 0:
                     return False
             self.ust_t = self.clock()
@@ -1172,7 +1212,7 @@ class CloreMashina:
             self.say(f'установка готова: {(self.clock() - self.ust_t) / 60:.1f} мин')
             return True
         if stroki[0] == 'sboy' or self.clock() - self.ust_t >= float(self.baza['ustanovka_max_min']) * 60.0:
-            self.prichina = self.prichina or PRICHINA_USTANOVKA
+            self.prichina = self.prichina or (PRICHINA_VESA if self.baza.get('fajly') == 'k6' else PRICHINA_USTANOVKA)      # k6-clore: скачка/проверка веса — вина машины (карантин)
             self.say('установка не вышла:', ' | '.join(stroki[-4:])[:600])
             return False
         self.ustanovka_idet = True
@@ -1709,10 +1749,17 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
             say('нужен --image: образ-образец (hunyuan21) на Clore не запускаем')
             return 2
         MG.env_from_file()
-        ok, why, gib = (image_check or KD.check_image)(a.image, MG.ghcr_auth())
+        ok, why, gib = (image_check or (lambda im, au: KD.check_image(im, au, dlya='clore')))(a.image, MG.ghcr_auth())
         if not ok:
             say(why)
             return 2
+        baza, n_k6 = None, nastrojki().get('k6_clore')
+        if metka_obraza(a.image, MG.ghcr_auth()) == '1':                       # образ k6-clore: весов в нём нет — скачивает скрипт, а не «обычный» запуск
+            if not n_k6:
+                say('образ k6-clore (метка remlab.tolko_clore), а в rules/clore.json нет k6_clore — без скачки весов не запускаю')
+                return 2
+            baza = {**n_k6, 'obraz': a.image, 'obraz_gib': gib, 'fajly': 'k6'}
+            gib = (gib or 0.0) + n_k6['vesa_gib']                              # машине качать и образ, и веса — по этому отбираем вход
         derzhat = svoi['--derzhat'] == '1'
         if derzhat and not svoi['--konvejer']:
             say('--derzhat 1 только с --konvejer: по нему следующий прогон находит машину')
@@ -1728,7 +1775,7 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
             with open(os.path.expanduser(KLYUCH_SSH + '.pub'), encoding='utf-8') as f:
                 kw_m['pub'] = f.read().strip()
         return zapusk_seriya(a, c, MG, gib, cena_max_h, mashina_kw=kw_m, potolok_serii=float(svoi['--potolok-serii']) if svoi['--potolok-serii'] else None,
-                             image_check=image_check, **kw, **run_kw)
+                             image_check=image_check, baza=baza, **kw, **run_kw)
 
     bylo_run, bylo_argv = TT.run_auto, sys.argv
     TT.run_auto, sys.argv = zamer, ['clore_driver.py trial', *argv]
