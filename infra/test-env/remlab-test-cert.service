@@ -1,0 +1,19 @@
+# Z101 · план А11: сертификат стенда по сроку (ставит директор). Раз в сутки: пробный выпуск со сверкой (рабочий не меняется);
+# до конца < 20 дн. — замена и перезапуск caddy стенда; УЦ стенда < 60 дн. — код 4, юнит «failed» (видно в `systemctl --failed` и сторожу срока).
+[Unit]
+Description=remlab-test: сертификат стенда — проба и обновление по сроку
+RequiresMountsFor=/mnt/test-sreda
+After=remlab-test-docker.service
+ConditionPathIsMountPoint=/mnt/test-sreda
+
+[Service]
+Type=oneshot
+User=remlab-test
+Group=remlab-test
+Environment=HOME=/mnt/test-sreda/home
+Environment=TMPDIR=/mnt/test-sreda/tmp
+Environment=TEST_ENV_DIR=/mnt/test-sreda/stend
+ExecStart=/opt/remlab-test/infra/test-env/gen-cert.sh --proba /mnt/test-sreda/stend/certs
+ExecStart=/opt/remlab-test/infra/test-env/stend.sh sertifikat
+TimeoutStartSec=300
+Nice=10

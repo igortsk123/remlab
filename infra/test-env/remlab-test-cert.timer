@@ -1,0 +1,11 @@
+# Z101 · план А11: раз в сутки в 06:20 по Лондону (вне окна ночных работ 01:10–05:10); пропуск при выключенной машине — догоняет при загрузке.
+[Unit]
+Description=remlab-test: сертификат стенда — проба и обновление раз в сутки
+
+[Timer]
+OnCalendar=*-*-* 06:20:00 Europe/London
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

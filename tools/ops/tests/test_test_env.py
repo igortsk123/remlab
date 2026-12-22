@@ -363,6 +363,100 @@ def test_cert_rejects_non_ip(tmp_path):
     assert run(["bash", str(TE / "gen-cert.sh"), str(tmp_path / "c"), "evil.example"]).returncode == 2
 
 
+# ── А11: сертификат стенда — свой УЦ, проба без замены, обновление по сроку (владелец TG 4525) ──────────────────────────────
+def _fp(p: Path) -> str:
+    return run(["openssl", "x509", "-in", str(p), "-noout", "-fingerprint", "-sha256"]).stdout
+
+
+def test_cert_signed_by_stand_ca_chain_in_cert(tmp_path):
+    c = tmp_path / "c"
+    assert run(["bash", str(TE / "gen-cert.sh"), str(c)]).returncode == 0
+    assert (c / "ca.pem").exists() and stat.S_IMODE((c / "ca" / "ca.key").stat().st_mode) == 0o600
+    assert stat.S_IMODE((c / "ca").stat().st_mode) == 0o700
+    assert (c / "cert.pem").read_text().count("BEGIN CERTIFICATE") == 2, "cert.pem = сайт + УЦ: сторож срока видит и срок УЦ"
+    v = run(["openssl", "verify", "-CAfile", str(c / "ca.pem"), str(c / "proba" / "leaf.pem")])
+    assert v.returncode == 0, v.stdout + v.stderr
+    ca1 = _fp(c / "ca.pem")
+    assert run(["bash", str(TE / "gen-cert.sh"), str(c)]).returncode == 0
+    assert _fp(c / "ca.pem") == ca1, "повторный выпуск — тот же УЦ: владелец доверяет ему один раз"
+
+
+def test_cert_proba_does_not_replace(tmp_path):
+    c = tmp_path / "c"
+    assert run(["bash", str(TE / "gen-cert.sh"), str(c)]).returncode == 0
+    before = (c / "cert.pem").read_bytes(), (c / "key.pem").read_bytes()
+    r = run(["bash", str(TE / "gen-cert.sh"), "--proba", str(c)])
+    assert r.returncode == 0 and "рабочий сертификат не менялся" in r.stdout, r.stderr
+    assert ((c / "cert.pem").read_bytes(), (c / "key.pem").read_bytes()) == before
+    assert "PRIVATE KEY" not in r.stdout + r.stderr
+
+
+def test_cert_proba_without_ca_refuses(tmp_path):
+    r = run(["bash", str(TE / "gen-cert.sh"), "--proba", str(tmp_path / "c")])
+    assert r.returncode == 1 and "нет УЦ" in r.stderr
+
+
+def test_cert_obnovit_only_when_due(tmp_path):
+    c = tmp_path / "c"
+    assert run(["bash", str(TE / "gen-cert.sh"), str(c)]).returncode == 0
+    fp = _fp(c / "cert.pem")
+    r = run(["bash", str(TE / "gen-cert.sh"), "--obnovit", str(c)])
+    assert r.returncode == 0 and "не нужно" in r.stdout and _fp(c / "cert.pem") == fp, "30 дн. ≥ порога 20 — не трогаем"
+    r = run(["bash", str(TE / "gen-cert.sh"), "--obnovit", str(c)], env={**os.environ, "CERT_RENEW_DAYS": "40"})
+    assert r.returncode == 0 and "обновлён" in r.stdout, r.stderr
+    assert _fp(c / "cert.pem") != fp
+    pub_c = run(["openssl", "x509", "-in", str(c / "cert.pem"), "-noout", "-pubkey"]).stdout
+    pub_k = run(["openssl", "pkey", "-in", str(c / "key.pem"), "-pubout"]).stdout
+    assert pub_c == pub_k, "после замены ключ и сертификат — пара"
+
+
+def test_cert_obnovit_failed_proba_keeps_working_cert(tmp_path):
+    c = tmp_path / "c"
+    assert run(["bash", str(TE / "gen-cert.sh"), str(c)]).returncode == 0
+    before = (c / "cert.pem").read_bytes()
+    # УЦ испорчен (ключ от другого УЦ) — проба падает на сверке цепочки, рабочий сертификат остаётся
+    other = tmp_path / "o"
+    assert run(["bash", str(TE / "gen-cert.sh"), str(other)]).returncode == 0
+    (c / "ca" / "ca.key").write_bytes((other / "ca" / "ca.key").read_bytes())
+    r = run(["bash", str(TE / "gen-cert.sh"), "--obnovit", str(c)], env={**os.environ, "CERT_RENEW_DAYS": "40"})
+    assert r.returncode == 1 and (c / "cert.pem").read_bytes() == before, r.stdout + r.stderr
+
+
+def test_cert_ca_expiring_exit_4(tmp_path):
+    c = tmp_path / "c"
+    assert run(["bash", str(TE / "gen-cert.sh"), str(c)], env={**os.environ, "CA_DAYS": "30"}).returncode == 0
+    r = run(["bash", str(TE / "gen-cert.sh"), "--proba", str(c)])
+    assert r.returncode == 4 and "УЦ стенда кончается" in r.stderr
+
+
+def test_cert_unit_and_timer():
+    u = unit("remlab-test-cert.service")
+    assert u["RequiresMountsFor"] == ["/mnt/test-sreda"] and u["User"] == ["remlab-test"] and u["Type"] == ["oneshot"]
+    assert "gen-cert.sh --proba /mnt/test-sreda/stend/certs" in u["ExecStart"][0], "сначала пробный выпуск без замены"
+    assert u["ExecStart"][1].endswith("stend.sh sertifikat")
+    tm = unit("remlab-test-cert.timer")
+    assert tm["OnCalendar"] == ["*-*-* 06:20:00 Europe/London"] and tm["Persistent"] == ["true"]
+    if shutil.which("systemd-analyze"):
+        r = run(["systemd-analyze", "calendar", "--iterations=1", tm["OnCalendar"][0]])
+        assert r.returncode == 0, r.stderr
+
+
+def test_stend_sertifikat_works_without_daemon(tmp_path):
+    sreda = tmp_path / "sreda"
+    r = stend(tmp_path, "sertifikat", sock=False)
+    assert r.returncode == 1 and "нет УЦ" in r.stderr, "сертификат-заглушка без УЦ: сначала gen-cert.sh <каталог>"
+    certs = sreda / "stend" / "certs"
+    (certs / "cert.pem").unlink()
+    assert run(["bash", str(TE / "gen-cert.sh"), str(certs)]).returncode == 0
+    r = stend(tmp_path, "sertifikat", sock=False, env_extra={"CERT_RENEW_DAYS": "40"})
+    assert r.returncode == 0 and "обновлён" in r.stdout and "caddy" not in r.stdout, r.stderr
+
+
+def test_stend_sertifikat_no_disk_refuses(tmp_path):
+    r = stend(tmp_path, "sertifikat", line=None)
+    assert r.returncode == 1 and "диск стенда не смонтирован" in r.stderr
+
+
 # ── Caddy: тестовый файл ──────────────────────────────────────────────────────────────────────────────────────────────────
 def test_render_is_prod_file_plus_declared_changes():
     text = R.render()

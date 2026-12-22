@@ -4,6 +4,7 @@
 #   stend.sh stop         остановить (контейнеры; тома и диск остаются)
 #   stend.sh status       что запущено и какая версия
 #   stend.sh ssylka       личная ссылка владельцу на 30 дней (новая; прежняя перестаёт действовать после перезапуска Caddy)
+#   stend.sh sertifikat   сертификат по сроку: проба без замены, при < 20 дн. — замена и перезапуск caddy (таймер remlab-test-cert.timer, А11)
 # Окружение стенда — файл `$TEST_ENV_DIR/stend.env` (600, на диске стенда, не в репозитории): REMLAB_IMAGE (…@sha256:…), APP_VERSION, POSTGRES_PASSWORD, TEST_ACCESS_TOKEN, TEST_ACCESS_EXPIRES …
 set -euo pipefail
 
@@ -18,6 +19,21 @@ fail() { echo "ОТКАЗ: $*" >&2; exit 1; }
 
 # 1. диск на месте — до любого действия (А5)
 "$here/check-mount.sh" "$TEST_SREDA" >/dev/null || fail "диск стенда не смонтирован — ничего не делаю"
+# сертификат по сроку (А11; таймер remlab-test-cert.timer раз в сутки): проба → замена только при < 20 дн. Демон для файлов не нужен;
+# заменили и Caddy стенда запущен — перезапуск caddy (в тестовом Caddyfile `admin off`, reload нельзя; токен ссылки — из stend.env, остаётся тем же)
+if [ "$cmd" = sertifikat ]; then
+  rc=0; res=$("$here/gen-cert.sh" --obnovit "$TEST_ENV_DIR/certs") || rc=$?
+  [ -z "$res" ] || echo "$res"
+  case "$res" in *обновлён*)
+    if [ -S "$SOCK" ] && [ -r "$TEST_ENV_DIR/stend.env" ]; then
+      case "$SOCK" in /var/run/*|/run/docker.sock|/var/lib/docker*) fail "сокет $SOCK — не стенда";; esac
+      export DOCKER_HOST="unix://$SOCK"; unset DOCKER_CONTEXT
+      dcs() { docker compose -p remlab-test -f "$here/compose.yml" --env-file "$TEST_ENV_DIR/stend.env" "$@"; }
+      if [ -n "$(dcs ps --status running -q caddy)" ]; then dcs restart caddy >/dev/null && echo "caddy стенда перезапущен с новым сертификатом"; fi
+    fi;;
+  esac
+  exit "$rc"
+fi
 # 2. только свой демон: Docker pakardev (/var/run/docker.sock, /var/lib/docker) стенд не использует никогда
 [ -S "$SOCK" ] || fail "нет сокета стенда $SOCK — запущен ли remlab-test-docker.service?"
 case "$SOCK" in /var/run/*|/run/docker.sock|/var/lib/docker*) fail "сокет $SOCK — не стенда";; esac
@@ -79,5 +95,5 @@ case "$cmd" in
     [ "$exp" -gt "$(date +%s)" ] || fail "срок ссылки вышел — выпустить новую (test_env_update.py --novaya-ssylka)"
     echo "${TEST_PUBLIC_URL:-https://10.129.102.85:8443}/?k=$TEST_ACCESS_TOKEN  (до $(date -d "@$exp" '+%Y-%m-%d %H:%M %Z'))"
     ;;
-  *) fail "команды: zapusk | stop | status | rabotaet | obnovit | zdorove | psql | ssylka";;
+  *) fail "команды: zapusk | stop | status | rabotaet | obnovit | zdorove | psql | ssylka | sertifikat";;
 esac

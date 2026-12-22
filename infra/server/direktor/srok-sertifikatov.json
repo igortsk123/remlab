@@ -1,0 +1,13 @@
+{
+  "_zachem": "Z101 А11/Д9 (владелец TG 4525): цели сторожа срока сертификатов — tools/ops/srok_sertifikatov.py. zhdem=false — имя ещё не выпущено по плану (нет сертификата — не тревога, есть — проверяется как все). obnovlenie_za — за сколько дней до конца сертификат должен обновиться сам: Caddy/Let's Encrypt — 30, стенд — 20 (gen-cert.sh CERT_RENEW_DAYS).",
+  "porog_dney": 14,
+  "zapas_obnovleniya_dney": 5,
+  "celi": [
+    {"imya": "remont-lab.online", "host": "remont-lab.online", "port": 443, "sni": "remont-lab.online", "ozhid": "DNS:remont-lab.online", "obnovlenie_za": 30, "zhdem": true},
+    {"imya": "rem-lab.online", "host": "rem-lab.online", "port": 443, "sni": "rem-lab.online", "ozhid": "DNS:rem-lab.online", "obnovlenie_za": 30, "zhdem": false, "kogda": "релиз 1 (Д3)"},
+    {"imya": "www.rem-lab.online", "host": "www.rem-lab.online", "port": 443, "sni": "www.rem-lab.online", "ozhid": "DNS:www.rem-lab.online", "obnovlenie_za": 30, "zhdem": false, "kogda": "релиз 1 (Д3)"},
+    {"imya": "api.rem-lab.online", "host": "api.rem-lab.online", "port": 443, "sni": "api.rem-lab.online", "ozhid": "DNS:api.rem-lab.online", "obnovlenie_za": 30, "zhdem": false, "kogda": "релиз 1 (Д3)"},
+    {"imya": "ruapi.rem-lab.online", "host": "ruapi.rem-lab.online", "port": 443, "sni": "ruapi.rem-lab.online", "ozhid": "DNS:ruapi.rem-lab.online", "obnovlenie_za": 30, "zhdem": false, "kogda": "дороги В (Д1.1)"},
+    {"imya": "тестовый сайт", "host": "10.129.102.85", "port": 8443, "sni": "", "ozhid": "IP Address:10.129.102.85", "obnovlenie_za": 20, "zhdem": false, "kogda": "первый запуск стенда (А)"}
+  ]
+}

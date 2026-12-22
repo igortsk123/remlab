@@ -1,0 +1,9 @@
+# remlab: сторож срока сертификатов (Z101 А11/Д9, владелец TG 4525) — только чтение снаружи; плохо → строка директору. ВКЛЮЧАЕТ ТОЛЬКО ДИРЕКТОР.
+[Unit]
+Description=remlab: сторож срока сертификатов (прод, новый прод, тестовый сайт)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B %h/igor/remlab/tools/ops/srok_sertifikatov.py
+TimeoutStartSec=5min
+# код 1 = есть тревога (строка директору уже ушла) — юнит «failed» виден в `systemctl --user --failed`

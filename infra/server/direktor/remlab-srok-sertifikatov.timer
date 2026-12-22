@@ -1,0 +1,10 @@
+# remlab: сторож срока сертификатов раз в сутки, 09:10 по Лондону (после обновления стенда в 06:20). ВКЛЮЧАЕТ ТОЛЬКО ДИРЕКТОР — infra/server/direktor/README.md.
+[Unit]
+Description=remlab: сторож срока сертификатов раз в сутки
+
+[Timer]
+OnCalendar=*-*-* 09:10:00 Europe/London
+Persistent=true
+
+[Install]
+WantedBy=timers.target
