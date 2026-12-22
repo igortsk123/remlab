@@ -405,7 +405,11 @@ def case_spool_keeps_reason() -> None:
     patch(nodes, job_fn)
     S.run(None, True, jobs_file='x')
     recs = [json.loads(x) for x in open(S.RETRY_SPOOL, encoding='utf-8') if x.strip()]
-    assert len(recs) == 2, recs
+    # сколько записей — зависит от расписания нод: на нагруженной машине второе задание успевает лишь на одну ноду, курсор его держит, оно вернётся
+    # само и в спул не идёт (так задумано, `Jobs.blocking`). Инвариант: в спуле ровно те задания, что побывали на двух нодах, и такое есть хотя бы одно
+    rows = json.load(open(S.RESULTS, encoding='utf-8'))['results']
+    ozhidaem = sorted(r['sku'] for r in rows if NH.classify(r) in (NH.FAULT_NODE, NH.FAULT_UNKNOWN) and not S.Jobs.blocking(r, int(r.get('tried_n') or 0)))
+    assert ozhidaem and sorted(r['sku'] for r in recs) == ozhidaem, (recs, rows)
     for r in recs:
         assert r['fault'] == NH.FAULT_UNKNOWN and 'timed out' in r['error'], r
         assert r['retries'] == 1 and r['job']['_retries'] == 1, r
@@ -413,7 +417,7 @@ def case_spool_keeps_reason() -> None:
     back = [dict(r['job']) for r in recs]
     open(S.RETRY_SPOOL, 'w', encoding='utf-8').write(
         '\n'.join(json.dumps({'job': j}) for j in back))
-    assert len(ORIG_JOBS_FROM_FILE(S.RETRY_SPOOL)) == 2, 'спул не читается обратно'
+    assert len(ORIG_JOBS_FROM_FILE(S.RETRY_SPOOL)) == len(back), "спул не читается обратно"
     for j in back:
         j['_retries'] = S.MAX_SPOOL_RETRIES
     open(S.RETRY_SPOOL, 'w', encoding='utf-8').write(

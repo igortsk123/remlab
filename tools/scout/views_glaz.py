@@ -246,7 +246,7 @@ def proveri(nomer: str, usable: list[dict], cfg: dict | None = None, kesh_dir: s
             return c['verdikt'], info
     except (OSError, ValueError):
         pass
-    d, meta, why = vyzvat(cfg, views, jpegs, runner=runner, limits=limits, say=say)
+    d, meta, why = vyzvat({**cfg, 'kesh_dir': kd}, views, jpegs, runner=runner, limits=limits, say=say)      # папка запуска агента (cwd-empty) — рядом с кэшем, что реально используется: тест с временным кэшем не лезет в ~/remlab-logs/glaz-kesh
     info.update(vyzvan=bool(meta.get('popytka')), uchetka=meta.get('uchetka'), tokens_out=meta.get('tokens_out'), sec=meta.get('sec'))
     if d is None:
         info['prichina'] = why
