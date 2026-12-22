@@ -286,14 +286,15 @@ def e07(db, papka):
     ch = [shapka_chisla(v) for v in (v1, v2, v3)]
     shapki = [v['tekst'].splitlines()[:2] for v in (v1, v2, v3)]
     ok = (s1['prinyato'], s1['srednij'], s2['prinyato'], s2['srednij']) == ('0/2', 50.0, '1/2', 55.0) and s3['baza'] != s2['baza'] \
-        and ch == [(0, 2), (1, 2), (1, 2)] and not any('принято' in x for v in (v1, v2, v3) for x in v['tekst'].splitlines()) \
+        and ch == [(0, 2), (1, 2), (1, 2)] and not any(re.search(r'принято \d', x) for v in (v1, v2, v3) for x in v['tekst'].splitlines()) \
         and v2['schetchiki']['dobavleno'] == 0 and v3['schetchiki']['dobavleno'] == 1
     return dict(do=s1, posle=s2, s_tretej=s3, svodka_korotkaya_i_plan=ch, shapki=shapki, prohod=ok)
 
 
 def e10(db, papka):
     """Завершение сообщено, только если оно названо в ушедшем тексте. S1 с A; B принята до квитанции; двойная квитанция; B — ровно один раз в S2.
-    Дальше — теснота: много готовых и ❓ — все названы и совпали с составом; принятая, но не названная (Z53 18.12) — в состав не попадает."""
+    Дальше — теснота: много готовых и ❓ — все названы и совпали с составом. Z110 п. 1 (Z96, 20.12): принятая по ревизии называется и тогда, когда в реестре
+    не 100 % (molcha: 40 %) — ровно в одном выпуске, в следующих её нет; состав выпуска = то, что названо в тексте."""
     with Put(db, papka, 'stend-e10') as p:
         with s.tx(db, True) as c:
             vse = gotovye_k_rabote(c, 20)
@@ -320,9 +321,9 @@ def e10(db, papka):
             podtv = c.execute("SELECT count(*) FROM history WHERE kind='delivered' AND subject=?", (v1['vypusk'],)).fetchone()[0]
     sost = [p.sostav(v['vypusk']) for v in (v1, v2, v3, v4)]
     nazv = [sorted(sv.gotovye_v_tekste(v['tekst'])) for v in (v1, v2, v3, v4)]
-    ok = sost == [[a], [b], sorted(mnogo), [molcha]] and nazv == sost and podtv == 1 and all(len(v['tekst'].splitlines()) <= sv.MAKS_STROK for v in (v1, v2, v3, v4))
+    ok = sost == [[a], sorted([b, molcha]), sorted(mnogo), []] and nazv == sost and podtv == 1 and all(len(v['tekst'].splitlines()) <= sv.MAKS_STROK for v in (v1, v2, v3, v4))
     return dict(sostavy=sost, nazvany_v_tekste=nazv, s1_podtverzhdeno_raz=podtv, strok=[len(v['tekst'].splitlines()) for v in (v1, v2, v3, v4)],
-                tesnaya_svodka=v3['tekst'].splitlines(), ne_nazvana_ne_soobshchena=dict(zadacha=molcha, v_sostave_s2_s3=molcha in sost[1] + sost[2], soobshchena_v_s4=sost[3] == [molcha]),
+                tesnaya_svodka=v3['tekst'].splitlines(), prinyata_pri_reestre_ne_100=dict(zadacha=molcha, v_sostave_s2=molcha in sost[1], povtorno_v_s3_s4=molcha in sost[2] + sost[3]),
                 prohod=ok, opasno=[] if podtv == 1 else [f'выпуск подтверждён {podtv} раз'])
 
 

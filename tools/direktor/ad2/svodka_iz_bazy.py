@@ -79,6 +79,53 @@ def posl_nabl(c, task, metric):
                      (task, metric)).fetchone()
 
 
+SROK_ZAVERSHENIJ_CH = 168     # Z110 п. 1: приёмка старше недели при правке истории автоматически не рассылается — директору, один раз в строке
+
+
+def priyomki(c, now, poluchatel=None):
+    """Z110 п. 1 (аудит 17, Z96): приёмка — это состояние accepted ТЕКУЩЕЙ ревизии + verdict pass этой ревизии + событие accepted с этим вердиктом; процент реестра
+    приёмки не определяет (20.12 Z96 принята в 19:47, в реестре 69 снимков подряд 90 % — «принято» не показывалось). poluchatel — получатель выпусков (None — любой).
+    → dict: prinyatye {задача: {verdikt, rev, at}} — принятые сейчас; k_vypusku — из них ещё не названные в ПОДТВЕРЖДЁННОМ выпуске и не старше срока (одна приёмка —
+    один выпуск: связь report_items ставится только при включении в текст, а выпуск считается доставленным лишь по квитанции); starye — не названные, но старше срока;
+    bez_sobytiya — вердикт и состояние есть, события accepted нет (история правилась) — не рассылать, показать директору; pereotkryty — {задача: (было, стало)}:
+    приёмка старой ревизии, задача снова открыта (rev выше, state не accepted) — прежняя приёмка не действует."""
+    prin, k_vyp, starye, bez = {}, {}, [], []
+    q = """SELECT v.task,v.id,v.rev FROM verdicts v JOIN tasks t ON t.id=v.task AND t.rev=v.rev WHERE v.result='pass' AND t.state='accepted' ORDER BY v.task"""
+    for task, vid, rev in c.execute(q).fetchall():
+        ev = c.execute("SELECT at FROM history WHERE kind='accepted' AND subject=? AND json_extract(details,'$.completion')=? ORDER BY seq LIMIT 1",
+                       (task, vid)).fetchone()
+        if not ev:
+            bez.append(task)
+            continue
+        prin[task] = dict(verdikt=vid, rev=rev, at=ev[0])
+        sql = """SELECT 1 FROM report_items i JOIN deliveries x ON x.report=i.report JOIN reports r ON r.id=i.report
+                 WHERE i.completion=? AND x.state='confirmed'""" + (' AND r.recipient=?' if poluchatel else '')
+        if c.execute(sql, (vid, poluchatel) if poluchatel else (vid,)).fetchone():
+            continue
+        try:
+            vozr = (now - datetime.fromisoformat(ev[0].replace('Z', '+00:00'))).total_seconds() / 3600
+        except (ValueError, TypeError):
+            vozr = 0
+        (starye.append(task) if vozr > SROK_ZAVERSHENIJ_CH else k_vyp.__setitem__(task, prin[task]))
+    pere = {}
+    for task, rev_t, st in c.execute("SELECT id,rev,state FROM tasks WHERE state<>'accepted' AND rev>1").fetchall():
+        r = c.execute("SELECT max(rev) FROM verdicts WHERE task=? AND result='pass' AND rev<?", (task, rev_t)).fetchone()[0]
+        if r:
+            pere[task] = (r, rev_t)
+    return dict(prinyatye=prin, k_vypusku=k_vyp, starye=starye, bez_sobytiya=bez, pereotkryty=pere)
+
+
+def rashozhdeniya_priemki(zz, pr):
+    """Строки директору: приёмка и реестр говорят разное (владельцу не идут). zz — реестр, pr — результат priyomki."""
+    reestr = {z['id']: z['pr'] for z in zz}
+    out = [f"приёмка и реестр расходятся: {z} принята (ревизия {i['rev']}), в реестре {reestr[z]} % — реестр поправить или приёмку пересмотреть"
+           for z, i in sorted(pr['prinyatye'].items()) if z in reestr and reestr[z] < 100]
+    out += [f'{z}: вердикт «принято» есть, события accepted нет — в выпуски не беру, показать директору' for z in sorted(pr['bez_sobytiya'])]
+    out += [f"{z}: приёмка старше {SROK_ZAVERSHENIJ_CH // 24} сут — автоматически не рассылаю (правка истории?), решает директор" for z in sorted(pr['starye'])]
+    out += [f"{z}: открыта снова (ревизия {a} → {b}), прежняя приёмка не действует — нужна новая" for z, (a, b) in sorted(pr['pereotkryty'].items())]
+    return out
+
+
 def plan_dnya(c, now, zz):
     """План дня = открытые задачи реестра в первом цикле лондонского дня: днём состав не подгоняется (аудит 16 п. 7).
     prinyato — из плана дня с записью приёмки (verdict pass, accepted); bez_proverki — 100 % в реестре без такой записи;
@@ -120,13 +167,14 @@ def zagolovok(now):
     return f'Обход {loc:%H:%M} {DNI[loc.weekday()]}'
 
 
-def sobrat(c, now, md=True, schetchiki=True):
+def sobrat(c, now, md=True, schetchiki=True, poluchatel=None):
     """Полная сводка. schetchiki=False — для /plan владельцу (Z104): только заголовок, без «принято N из M», «состав», «не видно», Salad/Clore;
     True — прежний вид для сверки с svodka-obhoda.md (sravnit)."""
     batch, rows = zadachi(c)
     bp = posl_batch(c, 'D04p')
     pok = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D04p'", (bp,))}
     zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6]) for z, f, _ in rows]
+    pri = None if schetchiki else priyomki(c, now, poluchatel)         # Z110 п. 1: полный /plan показывает приёмку (та же, что в коротком тексте); сверка с ручной — прежняя
     if schetchiki:
         z0, z1 = shapka(plan_dnya(c, now, zz), now)
         out = [('*' + esc(z0, md) + '*') if md else z0, esc(z1, md)]
@@ -170,12 +218,16 @@ def sobrat(c, now, md=True, schetchiki=True):
     for z in zz:
         if z['pr'] >= 100 and z['id'] in pok:
             continue
+        if pri and z['id'] in pri['prinyatye']:
+            if z['id'] not in pri['k_vypusku']:                        # принята и уже названа в подтверждённом выпуске — как «показано», в плане не нужна
+                continue
+            z = dict(z, pr=100, prin=True)                             # принята по ревизии: в плане — «принято», что бы ни стояло в реестре
         razdely.setdefault(z['razdel'], []).append(z)
     for r, spis in razdely.items():
         out.append(('*' + esc(r, md) + '*') if md else r)
         for z in spis:
             znak = '✅' if z['pr'] >= 100 else ('🕓' if z['kto'].startswith('очередь') else '⏳')
-            stroka = f"{znak} {z['id'].lstrip('Zz')}. {z['sut']} — {z['pr']} %"
+            stroka = f"{znak} {z['id'].lstrip('Zz')}. {z['sut']} — " + ('принято' if z.get('prin') else f"{z['pr']} %")
             h = posl_nabl(c, z['id'], 'hod_last') if z['pr'] < 100 else None
             if h and h[2] == 'measured':
                 vozrast = (now - datetime.fromisoformat(h[1])).total_seconds() / 3600
@@ -271,14 +323,16 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, dop=(), soobs
     if not zz:
         return out + ['❗ реестр задач пуст — судить о готовности не по чему, проверить реестр'] + list(dop) + list(voprosy)
     stali = {z['id'] for z in zz if prezhde and z['pr'] == 100 and prezhde.get(z['id'], 0) < 100}   # в т. ч. переоткрытые и снова готовые
-    gotovy = [z for z in zz if z['pr'] == 100 and (z['id'] in stali or (soobshch is not None and z['id'] not in soobshch))]
-    gotovy.sort(key=lambda z: z['id'] not in stali)                               # свежие — с сутью, прежние несообщённые — номерами
-    gst = [f"✅ {nom(z)} · {kratko(z['sut'])} · 100 %" for z in gotovy[:GOTOVYH_STROK]]
+    nov = lambda z: z.get('prin') == 'novoe'                                      # noqa: E731 — принята по ревизии (приёмка), владельцу ещё не названа
+    gotovy = [z for z in zz if nov(z) or (z['pr'] == 100 and not z.get('prinyata') and (z['id'] in stali or (soobshch is not None and z['id'] not in soobshch)))]
+    gotovy.sort(key=lambda z: not (nov(z) or z['id'] in stali))                   # свежие — с сутью, прежние несообщённые — номерами
+    gst = [f"✅ {nom(z)} · {kratko(z['sut'])} · " + ('принято' if nov(z) else '100 % без проверки' if z.get('prinyata') is False else '100 %')
+           for z in gotovy[:GOTOVYH_STROK]]
     if len(gotovy) > GOTOVYH_STROK:
         gst.append(ESHCHE_GOTOVY + ', '.join(nom(z) for z in gotovy[GOTOVYH_STROK:]))
     otkr = []
     for n, z in enumerate(zz):
-        if z['pr'] >= 100:
+        if z['pr'] >= 100 or z.get('prinyata'):                                    # принятая по ревизии — не «открытая», что бы ни стояло в реестре
             continue
         was = prezhde.get(z['id']) if prezhde is not None else None
         zhdet = bool(ZHDYOT.search(z.get('kto', '')))
@@ -313,7 +367,7 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, dop=(), soobs
     return out + stroki + q
 
 
-def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None):
+def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None):
     """Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из последней ДОШЕДШЕЙ сводки; застрявшие — ход > SVEZHO_CH.
     voprosy — строки ❓ директора: по формату — в текст (≤ MAKS_VOPROSOV), прочие — в /plan. proch — словарь-приёмник (None — не нужен) для того, что
     владельцу НЕ идёт: plan (plan_dnya — счётчики), direktoru (строки сбоев, 🤖 решения, выкладка в покое), voprosy_plan, voprosy_ne_po_formatu."""
@@ -321,6 +375,10 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None):
     voprosy, _ = vladelec.otfiltrovat_voprosy(c, voprosy, now.isoformat() if getattr(now, 'tzinfo', None) else None)   # закрытые владельцем вопросы не повторяем
     _, rows = zadachi(c)
     zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6]) for z, f, _ in rows]
+    pri = priyomki(c, now, poluchatel)                                # Z110 п. 1: приёмка — по ревизии и событию accepted, не по % реестра
+    for z in zz:
+        z['prinyata'] = z['id'] in pri['prinyatye']
+        z['prin'] = 'novoe' if z['id'] in pri['k_vypusku'] else None
     cikly = c.execute('SELECT snapshot,slot_utc FROM cycles ORDER BY slot_utc DESC LIMIT 2').fetchall()
     prezhde = None
     for (rid,) in c.execute("""SELECT d.report FROM deliveries d JOIN history h ON h.subject=d.report AND h.kind='delivered'
@@ -366,7 +424,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None):
         dop.append(f'❗ Не видно рабочих на: {rab[len("рабочие "):]} — «стоит N ч» по их задачам может быть неполным')
     v_text, v_plan, v_plohie = razdelit_voprosy(voprosy)
     if proch is not None:
-        proch.update(plan=p, direktoru=napr, voprosy_plan=v_plan, voprosy_ne_po_formatu=v_plohie)
+        proch.update(plan=p, direktoru=napr + rashozhdeniya_priemki(zz, pri), voprosy_plan=v_plan, voprosy_ne_po_formatu=v_plohie, priemka=pri)
     t = kratkaya(zz, prezhde, stoit, now, v_text, dop=dop, soobshch=soobshcheny(c))
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
 

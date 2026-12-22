@@ -83,10 +83,11 @@ def test_sostav_snimok_i_kanal_plana(tmp_path):
     akt, dom = aktivnaya(tmp_path)
     with s.tx(akt) as c:
         t = s.token(c)
-        sc.prinyat_zadachu(c, t, 'Z1')                                                            # принята, но в реестре не 100 % — в тексте её нет
+        sc.prinyat_zadachu(c, t, 'Z1')                                                            # принята, в реестре не 100 % — Z110 п. 1: приёмка по ревизии, в тексте есть
     r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom)
+    assert sv.gotovye_v_tekste(open(r['fayl'], encoding='utf-8').read()) == {'Z1'}
     with s.tx(akt, True) as c:
-        assert c.execute('SELECT count(*) FROM report_items').fetchone()[0] == 0                  # как Z53 18.12: не названа — не сообщена
+        assert c.execute('SELECT count(*) FROM report_items').fetchone()[0] == 1                  # названа в тексте — связь с завершением поставлена (Z96 20.12: не была)
         sn = json.loads(c.execute('SELECT snapshot FROM reports').fetchone()[0])[2]
     plan = open(r['fayl_plan'], encoding='utf-8').read()
     assert sn['snimok'] in plan and sn['plan_sha'] == s.sha(plan)

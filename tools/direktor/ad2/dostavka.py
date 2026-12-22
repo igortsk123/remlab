@@ -77,11 +77,11 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
     with s.tx(db) as c:
         token(c, sessiya)
         proch = {}
-        tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, list(voprosy), proch=proch))   # владельцу: строка на задачу, ≤ MAKS_STROK (Z104); счётчики — в proch
+        tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, list(voprosy), proch=proch, poluchatel=d.TARGET))   # владельцу: строка на задачу, ≤ MAKS_STROK (Z104); счётчики — в proch
         # полное — в /plan: тот же снимок, свой состав и своё подтверждение (plan-zapisan); чтение /plan — не уведомление
         snimok = s.sha(s.encode([slot, nab.posl_batch(c, 'D03')]))[:8]
         eshche_q = proch['voprosy_plan'] + proch['voprosy_ne_po_formatu']
-        polnyj = '\n'.join(sv.sobrat(c, now, md=True, schetchiki=False)
+        polnyj = '\n'.join(sv.sobrat(c, now, md=True, schetchiki=False, poluchatel=d.TARGET)
                           + ([sv.esc('❓ ещё вопросы владельцу (в сообщение не вошли):', True)] + [sv.esc(x, True) for x in eshche_q] if eshche_q else [])
                           + [sv.esc(f'снимок {now.astimezone(sv.LONDON):%d.%m %H:%M} · {snimok}', True)]) + '\n'
         sostav = dict(snimok=snimok, gotovye=sorted(sv.gotovye_v_tekste(tekst)), plan_sha=s.sha(polnyj), plan_gotovye=sorted(sv.gotovye_v_tekste(polnyj)),

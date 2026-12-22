@@ -44,7 +44,7 @@ def test_e05_e07_e10(tmp_path):
     r7 = s2.e07(kopiya(tmp_path, db, 'e07'), tmp_path / 'e07')
     assert r7['prohod'] and r7['posle']['srednij'] == 55.0, r7
     r10 = s2.e10(kopiya(tmp_path, db, 'e10'), tmp_path / 'e10')
-    assert r10['prohod'] and r10['s1_podtverzhdeno_raz'] == 1 and r10['ne_nazvana_ne_soobshchena']['v_sostave_s2_s3'] is False, r10
+    assert r10['prohod'] and r10['s1_podtverzhdeno_raz'] == 1 and r10['prinyata_pri_reestre_ne_100'] == dict(zadacha=r10['prinyata_pri_reestre_ne_100']['zadacha'], v_sostave_s2=True, povtorno_v_s3_s4=False), r10
     rz = s2.rezhimy(kopiya(tmp_path, db, 'rezhimy'), tmp_path / 'rezhimy')
     assert rz['prohod'] and set(rz['rezhimy']) == {'s_voprosom', 'povtor_slota', 'proshlyj_bez_otveta', 'bez_izmenenij', 'tihie_chasy', 'noch'}, rz
 
