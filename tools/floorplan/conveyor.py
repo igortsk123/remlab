@@ -191,12 +191,35 @@ class Conveyor:
             self.log(child_failure(f'bundle-{self.n}-{tag}', rc, self.wd / f'bundle-{self.n}-{tag}.log'))
             return None, f'bundle_rc_{rc}'
         data = out.read_bytes()
+        if opus:                                     # путь Этажей (мебель по ответу нейросети): право на фото — по предметам, как у заказа кадров (Z87 шаг 2)
+            data = self._foto_ok_po_predmetam(data, out)
         if len(data) > self.cfg.bundle_max_bytes:
             return None, 'bundle_too_large'
         self.prev_bundle = out
         if cams:
             self.priced_note(out)
         return data, None
+
+    def _foto_ok_po_predmetam(self, data: bytes, out: Path) -> bytes:
+        """Z87 шаг 2 (22.12, живой тур F2Xh_x…): у листа `trial_bundle.photo_ok` всегда false (масштаб не сверен) — страница не спрашивала кадры, сервер отвечал `photo_not_allowed`, хотя
+        автозаказ кадры уже посчитал. Версия Этажей получает `photo_ok = True` у комнат с предметами тем же правилом, что заказ (`render_foto.photo_ok_po_predmetam`). Ничего не изменилось —
+        байты те же (sha для повторов не сдвигается); сбой правила — строка в журнал, версия идёт как была."""
+        try:
+            ef = str(HERE / 'etazhi')
+            if ef not in sys.path:
+                sys.path.append(ef)
+            import render_foto
+            body = json.loads(data)
+            was = {str(r.get('id')): r.get('photo_ok') for r in body.get('apartment_rooms') or []}
+            render_foto.photo_ok_po_predmetam(body)
+            if was == {str(r.get('id')): r.get('photo_ok') for r in body.get('apartment_rooms') or []}:
+                return data
+            new = json.dumps(body, ensure_ascii=False).encode('utf-8')
+            out.write_bytes(new)
+            return new
+        except Exception as e:  # noqa: BLE001 — право на фото не должно ронять сборку
+            self.log(f'photo_ok по предметам не поставлен ({e!r}) — версия как собрана')
+            return data
 
     def _tour(self, tag: str, data: bytes) -> None:
         """Крючок ② (T-20261118-20/13/2): принятая версия данных → в очередь рендеров тура (`render_tour.publish`; гостиная — после v2, остальное — после v3). Нет крючка у воркера (проверки) — пропуск."""

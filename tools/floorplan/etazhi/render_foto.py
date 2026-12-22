@@ -44,12 +44,20 @@ def jid_of(name: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(name.encode()).digest())[:22].decode()
 
 
-def prepare(data: dict, r: dict) -> tuple:
-    """Данные тура → копия для заготовки: `photo_ok` = в комнате есть вариант с предметами; адрес фото товара переписан по `img_remap`. → (копия, {комнаты с предметами})."""
-    data = json.loads(json.dumps(data))
+def photo_ok_po_predmetam(data: dict) -> set:
+    """Z87 шаг 2 (22.12): правило `photo_ok` для ЭТАЖЕЙ — в комнате есть вариант с предметами (масштаб листа не сверяют, штатное «гостиная/спальня + verified» им не подходит).
+    Правит `data` на месте: `photo_ok` каждой комнаты = True/False по предметам. → {id комнат с предметами}. Один источник: им пользуются заказ кадров (`prepare`) и сборка версии,
+    которую видит страница (`conveyor.Conveyor.build`): без этого сервер и страница отвечали `photo_not_allowed`, хотя кадры уже лежали в кэше (живой тур F2Xh_x…, 22.12)."""
     have = {str(v.get('room_id') or 'living') for v in data.get('variants') or [] if v.get('items')}
     for room in data.get('apartment_rooms') or []:
         room['photo_ok'] = str(room.get('id')) in have
+    return have
+
+
+def prepare(data: dict, r: dict) -> tuple:
+    """Данные тура → копия для заготовки: `photo_ok` = в комнате есть вариант с предметами; адрес фото товара переписан по `img_remap`. → (копия, {комнаты с предметами})."""
+    data = json.loads(json.dumps(data))
+    have = photo_ok_po_predmetam(data)
     remap = r.get('img_remap') or {}
     for v in data.get('variants') or []:
         for it in (v.get('items') or []) + (v.get('decor') or []):
