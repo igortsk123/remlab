@@ -133,6 +133,16 @@ def stroki_oshibok_reestra(c):
             for x in oshibki_reestra(c)]
 
 
+def salad_ne_vidno(operations):
+    """Что писать в «не видно» про Salad по источнику `operations` цикла (nablyudeniya.salad_tekst):
+    «Salad машин N …» — прочитан, ничего не пишем; «Salad не прочитался: причина» — эта фраза как есть (честная строка, без «?» и нулей);
+    иного нет (старые циклы, тесты без сети: «Salad не прочитан (по слову директора)») — прежнее «Salad»."""
+    if re.search(r'Salad машин \d+', operations):
+        return []
+    m = re.search(r'Salad не прочитался: ([^;]+)', operations)
+    return [f'Salad не прочитался: {m[1].strip()}'] if m else ['Salad']
+
+
 def plan_dnya(c, now, zz):
     """План дня = открытые задачи реестра в первом цикле лондонского дня: днём состав не подгоняется (аудит 16 п. 7).
     prinyato — из плана дня с записью приёмки (verdict pass, accepted); bez_proverki — 100 % в реестре без такой записи;
@@ -150,7 +160,7 @@ def plan_dnya(c, now, zz):
     return dict(vsego=len(plan), prinyato=len(plan & pass_), bez_proverki=len({z for z in plan if tek.get(z) == 100} - pass_),
                 zhdut=len([z for z in tek if sost.get(z) == 'review']), dobavleno=len(set(tek) - set(utro)), ubrano=len(set(utro) - set(tek)),
                 otkryto=sum(pr < 100 for pr in tek.values()), zadach=len(tek),
-                ne_vidno=(['рабочие ' + ', '.join(ne_vidno)] if ne_vidno else []) + ['Salad']
+                ne_vidno=(['рабочие ' + ', '.join(ne_vidno)] if ne_vidno else []) + salad_ne_vidno(src.get('operations', ''))
                 + ([] if re.search(r'Clore заказов \d', src.get('operations', '')) else ['Clore']))
 
 
@@ -210,7 +220,8 @@ def sobrat(c, now, md=True, schetchiki=True, poluchatel=None):
         if n:
             chasti.append(f'{imya} {n}')
     rab = f'{vsego}+?' if net else vsego
-    salad = '?'                                             # Salad не читается без слова директора
+    m = re.search(r'Salad машин (\d+)', src.get('operations', ''))
+    salad = m[1] if m else '?'                              # прочитан (обход с 22.12) — число машин; нет — «?»
     m = re.search(r'Clore заказов (\d+)', src.get('operations', ''))
     clore = m[1] if m else '?'
     out += [esc(f'🎨 к5 · 100 товаров под этажи: {k5}', md),

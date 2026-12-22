@@ -156,6 +156,8 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
              if z['id'] in stoit and z['pr'] < 100 and not z.get('prinyata') and not sv.ZHDYOT.search(z.get('kto', ''))][:3]
     mesh += [x for x in (dengi or '').split('\n') if x.strip()] + ([vykladka] if vykladka else [])
     mesh += list(nepolnye)                                          # «❗ Не видно рабочих на …: «стоит N ч» может быть неполным» — честная строка, а не спокойный вид
+    mesh += [f'❗ {x}' for x in ne_vidno if x.startswith('Salad не прочитался')]   # «Salad не прочитался: причина» — своей строкой (Z111, 22.12)
+    ne_vidno = [x for x in ne_vidno if not x.startswith('Salad не прочитался')]
     if ne_vidno:
         mesh.append(f'{NET_DANNYH.capitalize()}: ' + ', '.join(ne_vidno))
     out += mesh + (['Ничего не мешает.'] if len(mesh) == 1 else []) + ['']

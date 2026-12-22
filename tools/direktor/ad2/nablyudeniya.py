@@ -10,7 +10,8 @@
   • цикл — строка `cycles` профиля этапа 10 с четырьмя источниками (inbox, plan, workers, operations); источник, который не прочитан,
     пишется «missing: причина», цикл тогда degraded (как `dispatcher.observe`).
 В тени `dispatcher.observe` не годится: он требует полномочий активного режима (`store.auth`). Здесь та же запись, но только при
-mode=shadow. Сеть: только `ssh <машина> tmux list-windows` (чтение). Salad и Clore не читаются (заказы — по слову директора) → «missing».
+mode=shadow. Сеть: `ssh <машина> tmux list-windows`, GET my_orders Clore и (с 22.12, слово директора) ОДИН GET списка групп Salad — всё чтение.
+Salad не прочитался (нет ключа, нет сети, не тот ответ) → «missing: Salad не прочитался: причина», цикл degraded; прочитался → «Salad машин N в группах G [имена]».
 
     python nablyudeniya.py БАЗА [--seychas 2026-12-17T21:44:00+00:00]
 """
@@ -171,13 +172,76 @@ def clore_zakazy():
         return None
 
 
-def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None):
+SALAD_ENV = '~/scout-scenes/salad.env'                # откуда брать ключ, если его нет в окружении (как clore_api.chitat_klyuch)
+SALAD_TIMEOUT_S = 20
+
+
+def salad_klyuch(env=None, path=SALAD_ENV):
+    """Ключ Salad: `SALAD_API_KEY` из окружения, иначе строка `SALAD_API_KEY=…` файла. Никуда не печатается и в базу не пишется. Нет — ''."""
+    env = os.environ if env is None else env
+    k = (env.get('SALAD_API_KEY') or '').strip()
+    if k:
+        return k
+    p = os.path.expanduser(path)
+    if os.path.exists(p):
+        for line in open(p, encoding='utf-8'):
+            line = line.strip()
+            if line.startswith('export '):
+                line = line[7:].strip()
+            if line.startswith('SALAD_API_KEY='):
+                return line.split('=', 1)[1].strip().strip('"\'')
+    return ''
+
+
+def salad_gruppy(fetch=None, klyuch=None):
+    """Живые машины и группы Salad — ОДИН GET списка (tools/ops/salad_live.fetch_groups, тот же счёт `live_groups`, что у ворот предела), только чтение, $0.
+    Директор 22.12: «один GET salad_live за обход, ключ не печатать, при ошибке — честная строка».
+    → dict(mashin, grupp, gruppy=[имена]) либо dict(prichina='…') — причина КОРОТКОЙ фразой: текст исключения не берём (в запросе ключ).
+    None — не читать (AD2_BEZ_SETI=1: тесты и CI). fetch/klyuch — подмена (проверки)."""
+    if os.environ.get('AD2_BEZ_SETI') == '1':
+        return None
+    key = klyuch if klyuch is not None else salad_klyuch()
+    if not key:
+        return dict(prichina='нет ключа SALAD_API_KEY')
+    import urllib.error
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'ops'))
+        import salad_live
+        listing = (fetch or (lambda k: salad_live.fetch_groups(k, SALAD_TIMEOUT_S)))(key)
+        rows = salad_live.live_groups(listing)
+    except Exception as e:  # noqa: BLE001 — только вид ошибки; сам текст может нести адрес запроса
+        if isinstance(e, urllib.error.HTTPError):
+            return dict(prichina=f'Salad ответил кодом {e.code}')
+        if isinstance(e, TimeoutError) or (isinstance(e, urllib.error.URLError) and isinstance(e.reason, TimeoutError)):
+            return dict(prichina=f'нет ответа за {SALAD_TIMEOUT_S} с')
+        if isinstance(e, urllib.error.URLError):
+            return dict(prichina='нет связи с Salad')
+        if isinstance(e, (ValueError, TypeError, AttributeError, KeyError)):
+            return dict(prichina='ответ Salad не разобран')
+        if isinstance(e, ImportError):
+            return dict(prichina='код чтения Salad не загрузился')
+        return dict(prichina=f'сбой чтения ({type(e).__name__})')
+    return dict(mashin=sum(int(r.get('live') or 0) for r in rows), grupp=len(rows), gruppy=sorted(str(r.get('name')) for r in rows))
+
+
+def salad_tekst(salad):
+    """Фраза источника `operations` про Salad. False/None — не читали (тесты, без сети) → прежний текст; dict — ответ salad_gruppy().
+    Форматы разбирает сводка (svodka_iz_bazy.salad_iz_istochnika): «Salad машин N в группах G [имена]» · «Salad не прочитался: причина»."""
+    if not salad:
+        return 'Salad не прочитан (по слову директора)'
+    if 'prichina' in salad:
+        return f'Salad не прочитался: {salad["prichina"]}'
+    return f'Salad машин {salad["mashin"]} в группах {salad["grupp"]} [{",".join(salad["gruppy"])}]'
+
+
+def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None, salad=None):
     """Одна транзакция наблюдений. koren — подмена ~ (проверки); okna — готовый ответ okna_rabochih().
     В тени (shadow) — без полномочий; в active — только с действующим token (store.auth), как dispatcher.observe."""
     koren = koren or os.path.expanduser('~')
     put = lambda p: os.path.join(koren, p[2:]) if p.startswith('~/') else p   # noqa: E731
     okna = okna_rabochih() if okna is None else (okna() if callable(okna) else okna)   # до транзакции: медленный узел не держит запись (E12)
     clore = clore_zakazy() if clore is None else clore             # clore=False — не читать (тесты); кортеж — готовый ответ
+    salad = salad_gruppy() if salad is None else salad             # salad=False — не читать (тесты); dict — готовый ответ salad_gruppy()
     t_now = now.isoformat(timespec='seconds')
     with s.tx(db) as c:
         mode = c.execute('SELECT mode FROM project').fetchone()[0]
@@ -228,7 +292,7 @@ def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None):
             plan=f'реестр: задач {len(rows)}, ход найден {nashel}, нет hod.txt {net}',
             workers=' · '.join(f'{k} ' + (str(len(v)) if v is not None else '?') for k, v in okna.items()) +
                     ('' if all(v is not None for v in okna.values()) else ' — missing: машина не ответила'),
-            operations='missing: Salad не прочитан (по слову директора); ' + (
+            operations=('' if (isinstance(salad, dict) and 'mashin' in salad and clore) else 'missing: ') + salad_tekst(salad) + '; ' + (
                 f'Clore заказов {clore[0]} [{",".join(clore[1])}]' if clore else 'Clore не прочитан'))
         if any(v is None for v in okna.values()):
             facts['workers'] = 'missing: ' + facts['workers']
