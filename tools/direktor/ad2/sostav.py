@@ -11,13 +11,20 @@
    "napravleniya": [{"id": "d1", "nazvanie": "...", "etapy": [{"z": "Z12", "chto": "этап простыми словами", "ves": 10}, ...]}]}
 Правила: веса целые > 0, сумма всех = 100, номера задач (Zn) не повторяются, направление ≥ 1 этапа, `utverzhdeno` заполнено. Файла нет или он не по правилам —
 «готовность пока не рассчитана» с причиной, число не придумывается. Отпечаток файла (sha) показывается в /plan как источник; смена отпечатка — событие
-`ad2.sostav` в истории (когда веса изменили — видно)."""
+`ad2.sostav` в истории (когда веса изменили — видно).
+
+Что считать принятым — поле состава `"prinyato_po"` (необязательное, Z104 22.12, решение директора; по умолчанию «priyomka»):
+  "priyomka" — только приёмка AD2 (verdict pass + accepted), как выше;
+  "reestr"   — ещё и задача, у которой в реестре 100 % (`prinyatye_po_rezhimu`). Нужен, пока приёмки в базе нет у задач, закрытых до AD2 (22.12: принято 2 из 109,
+  остальные «legacy»/«ready» — готовность вышла 2 % при 83 % по реестру). Режим виден в /plan («как считается»), смена файла — событие `ad2.sostav`.
+  Приёмки задним числом в базу НЕ пишем: запись «проверено» без проверки портит историю."""
 import hashlib
 import json
 import os
 import re
 
 PUT = '~/.local/state/remlab/ad2/sostav-proekta.json'
+REZHIMY = ('priyomka', 'reestr')
 
 
 class Oshibka(ValueError):
@@ -60,6 +67,8 @@ def razobrat(tekst):
             summa += v
     if summa != 100:
         raise Oshibka(f'сумма весов {summa}, нужно 100')
+    if d.get('prinyato_po', 'priyomka') not in REZHIMY:
+        raise Oshibka(f"prinyato_po — одно из {', '.join(REZHIMY)}")
     return d
 
 
@@ -75,6 +84,14 @@ def zagruzit(path=None):
         return razobrat(b.decode('utf-8')), h, None
     except (Oshibka, UnicodeDecodeError) as e:
         return None, h, str(e)
+
+
+def prinyatye_po_rezhimu(sostav, prinyatye, zz):
+    """Режим «reestr»: к принятым по приёмке добавляются задачи со 100 % в реестре (zz — строки реестра: id, pr); режим «priyomka» (по умолчанию) — как есть.
+    Приёмку не подделываем: добавленные помечены {'po': 'reestr'}, настоящие принятые остаются как были."""
+    if sostav.get('prinyato_po', 'priyomka') != 'reestr':
+        return prinyatye
+    return {**{z['id']: {'po': 'reestr'} for z in zz if z['pr'] >= 100}, **prinyatye}
 
 
 def gotovnost(sostav, prinyatye, sut_v_baze):

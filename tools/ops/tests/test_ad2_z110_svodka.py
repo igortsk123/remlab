@@ -113,6 +113,58 @@ def test_sto_procentov_bez_priemki_ne_gotovnost(tmp_path, monkeypatch):
         assert c.execute('SELECT count(*) FROM verdicts').fetchone()[0] == 0
 
 
+# ── Z104 22.12: режим «принято по реестру» (боевой состав — 6 направлений, в базе принято 2 из 109, по реестру 83 %) ────────────────────────────
+
+SOSTAV_22_12 = [   # (направление, [(Zn, вес)]) — боевой состав от 22.12 (утвердил директор); % реестра — zadachi-1222.tsv
+    ('d1', [('Z44', 9), ('Z81', 6), ('Z52', 5), ('Z69', 4)]),
+    ('d2', [('Z74', 8), ('Z79', 6), ('Z80', 4), ('Z95', 5), ('Z92', 3)]),
+    ('d3', [('Z71', 7), ('Z72', 3), ('Z66', 2), ('Z93', 6)]),
+    ('d4', [('Z54', 3), ('Z60', 5)]),
+    ('d5', [('Z87', 5), ('Z47', 5), ('Z82', 2)]),
+    ('d6', [('Z76', 4), ('Z96', 2), ('Z75', 2), ('Z85', 2), ('Z94', 2)]),
+]
+REESTR_22_12 = dict(Z92=96, Z60=92, Z87=90, Z76=95)                                          # остальные этапы — 100 %
+
+
+def sostav_6(**kw):
+    d = dict(utverzhdeno=dict(UTV), napravleniya=[dict(id=i, nazvanie=f'направление {i}', etapy=[dict(z=z, chto=f'этап {z}', ves=v) for z, v in et])
+                                                  for i, et in SOSTAV_22_12])
+    d.update(kw)
+    return d
+
+
+def test_rezhim_reestr_shest_napravlenij_gotovnost_kak_po_reestru():
+    """Состав из 6 направлений: в базе принята одна Z96 (как 22.12 — «2 %»); режим «reestr» даёт 83 % как по реестру, без режима — прежние 2 %."""
+    zz = [dict(id=z, pr=REESTR_22_12.get(z, 100)) for _, et in SOSTAV_22_12 for z, _ in et]
+    v_baze = {z['id'] for z in zz}
+    prin = {'Z96': dict(verdikt='v1', rev=2, at='2026-12-20T19:47Z')}
+    po_umolchaniyu = sostav_6()
+    assert sg.razobrat(json.dumps(po_umolchaniyu))['napravleniya'] and sg.gotovnost(po_umolchaniyu, sg.prinyatye_po_rezhimu(po_umolchaniyu, prin, zz), v_baze)['obshchaya'] == 2
+    d = sostav_6(prinyato_po='reestr')
+    g = sg.gotovnost(d, sg.prinyatye_po_rezhimu(sg.razobrat(json.dumps(d)), prin, zz), v_baze)
+    assert g['obshchaya'] == 83 and [n['pct'] for n in g['napravleniya']] == [100, 88, 100, 38, 58, 67], g
+    assert sorted(e['z'] for n in g['napravleniya'] for e in n['etapy'] if not e['prinyat']) == ['Z60', 'Z76', 'Z87', 'Z92']      # 96/92/90/95 % — не 100, не приняты
+    assert prin == {'Z96': dict(verdikt='v1', rev=2, at='2026-12-20T19:47Z')}                                                  # настоящая приёмка не тронута
+
+
+def test_rezhim_neizvestnyj_ne_prinimaetsya():
+    with pytest.raises(sg.Oshibka, match='prinyato_po'):
+        sg.razobrat(json.dumps(sostav_dict(prinyato_po='vse')))
+
+
+def test_rezhim_reestr_v_svodke_i_plane(tmp_path, monkeypatch):
+    """В живой сводке: Z1 принята (50) + Z2 со 100 % в реестре без приёмки (30) = 80 %; режим назван в /plan. Без режима — 50 % и вердиктов в базе не появляется."""
+    polozhit(tmp_path, monkeypatch, sostav_dict(prinyato_po='reestr'))
+    akt, dom = aktivnaya(tmp_path, pokazano='')
+    prinyat(akt)
+    r = vyd(akt, dom, tmp_path, '09:02')
+    p = plan_tekst(r)
+    assert 'Общая готовность проекта: 80%' in tekst(r) and '• принят — Z2 · вторая сотня (вес 30)' in p, tekst(r)
+    assert 'режим состава «по реестру»' in p and 'только по приёмке текущей ревизии' not in p
+    with s.tx(akt, True) as c:
+        assert c.execute('SELECT count(*) FROM verdicts').fetchone()[0] == 1                         # одна настоящая (prinyat) — задним числом ничего не пишем
+
+
 def test_plan_formula_istochnik_i_etapy(tmp_path, monkeypatch):
     polozhit(tmp_path, monkeypatch)
     akt, dom = aktivnaya(tmp_path, pokazano='')
