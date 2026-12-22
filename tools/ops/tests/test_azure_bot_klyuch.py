@@ -319,6 +319,7 @@ def test_knopka_menyu(tmp_path):
     cmd = mir.tg[0][1]
     assert cmd['scope'] == {'type': 'chat', 'chat_id': B.VLADELEC} and B.KNOPKA in [c['description'] for c in cmd['commands']] and cmd['commands'][0]['description'] == B.KNOPKA_ZAPUSHCHENO
     assert 'Вставьте ключ' in otvety(mir)[0]
+    assert 'сохраню у сторожа уже узким' in otvety(mir)[0] and 'не храню' not in otvety(mir)[0]  # (а) хранит ваш же ключ, суженный (Codex r3)
     assert B.KNOPKA in [k['text'] for ryad in mir.tg[-1][1]['reply_markup']['keyboard'] for k in ryad]
 
 
