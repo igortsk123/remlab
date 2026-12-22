@@ -356,6 +356,9 @@ STEP_DB_WAIT=60 step price_truth "$PY" price_truth.py
 # `products.photo_alive`, который пишет этот шаг (`--sync-db` в конце обхода). 16 потоков ≈ 14 ссылок/с.
 STEP_DB_WAIT=60 step pool_photos "$PY" img_alive.py --pool --minutes "${PHOTO_SWEEP_MIN:-25}"
 # фото товаров комнат — то же правило и кэш, писатель `room_catalog.photo_alive` (T-20261106-84); показ комнат его читает
+# мёртвый адрес фида в room_catalog → живой из products (Z60 22.12): загрузка комнат каждую ночь пишет адрес фида заново, и товар с готовой
+# моделью и живым фото выпадал из показа; строго ДО проверки фото комнат — она тут же проверит новые адреса
+step rooms_photo_heal "$PY" room_photo_heal.py
 step rooms_alive "$PY" img_alive.py --rooms --minutes "${ROOMS_ALIVE_MIN:-10}"
 # доля мёртвых фото по магазину — тревога в сводку (совет 299: у «Твоего дома» 95,7 % висели 10 дней молча)
 step photo_dead_watch "$PY" photo_dead_watch.py
