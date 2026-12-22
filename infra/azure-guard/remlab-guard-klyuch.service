@@ -1,0 +1,8 @@
+# Z113 · запускается только remlab-guard-klyuch.path: новый ключ → сторож (remlab-guard.service, код k6) с ним.
+# Нет ещё службы сторожа — юнит падает с «not found», вреда нет; ключ лежит и ждёт.
+[Unit]
+Description=remlab-guard: перезапуск сторожа с новым ключом
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart remlab-guard.service

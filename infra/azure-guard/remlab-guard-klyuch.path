@@ -1,0 +1,11 @@
+# Z113 · «включает сторожа»: бот записал новый узкий ключ (guard.env) → systemd (root) перезапускает службу сторожа.
+# У бота прав на systemctl нет и не нужно — он только пишет свой файл; включение делает этот path-юнит.
+[Unit]
+Description=remlab-guard: новый ключ сторожа → перезапуск сторожа
+
+[Path]
+PathChanged=/etc/remlab-guard/guard.env
+Unit=remlab-guard-klyuch.service
+
+[Install]
+WantedBy=multi-user.target

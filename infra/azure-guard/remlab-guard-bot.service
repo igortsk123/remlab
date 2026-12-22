@@ -1,0 +1,53 @@
+# Z113 · @RemLab_Azure_bot — приём ключа Azure и «Что запущено» (план .memory_bank/plans/azure-bot-klyuch-01.md).
+# Под отдельным системным пользователем remlab-guard (nologin), НЕ pakar (владелец TG 4624): токен бота и узкий ключ
+# сторожа — его, 400/600 в папке 700; pakar, агенты и контроллер их не читают. Код — /opt/remlab-guard/ (root, только чтение).
+# Ставит директор (sudo) по списку infra/azure-guard/sudo-ustanovka.md; запуск — фаза 2, по слову.
+[Unit]
+Description=remlab-guard: бот @RemLab_Azure_bot (ключ сторожа, «Что запущено»)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=remlab-guard
+Group=remlab-guard
+ExecStart=/usr/bin/python3 -I -B /opt/remlab-guard/klyuch_bot.py
+Environment=GUARD_BOT_TOKEN=/etc/remlab-guard/bot.token
+Environment=GUARD_ENV=/etc/remlab-guard/guard.env
+Environment=GUARD_STATE=/var/lib/remlab-guard
+Environment=GUARD_GROUPS=RemLab
+Restart=always
+RestartSec=10s
+UMask=0077
+
+# границы: писать — только своя папка ключа и своё состояние; дом, система, устройства, ядро — закрыты
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/etc/remlab-guard /var/lib/remlab-guard
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=200M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target
