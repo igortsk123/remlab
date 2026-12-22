@@ -1,10 +1,13 @@
 // Health-ответ (regression-net §12.1; план b2b-09, ADR-0266): кроме версии — живые проверки. База
 // недоступна → `ok:false` и 503 (сайт без базы не работает: деплой-смоук откатит такой выпуск, сторож
 // на сервере пришлёт тревогу). Витрина демо — состояние «degraded», не провал: страница живёт со старыми данными.
+// Витрина — две строки: `showcase` — данные витрины, как их берёт сайт (файл `/srv/demo`, нет файла — запрос);
+// `showcasePublic` — тот же файл запросом через Caddy по публичному адресу (APP_URL), как его видит браузер. Адрес сайта
+// в локальной сети (тестовый стенд, закрытый контур без выхода наружу) — `showcasePublic` «skipped»: идти некуда.
 
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { loadDemoRaw } from "@/lib/partners/demo-data";
+import { absoluteUrl, fetchDemoRaw, loadDemoRaw } from "@/lib/partners/demo-data";
 import { traceWriteFailures } from "@/lib/trace/failures";
 
 export type Check = "ok" | "fail" | "skipped";
@@ -14,10 +17,10 @@ export type Health = {
   version: string;
   ts: string;
   traceWriteFailures: number;
-  checks: { db: Check; showcase: Check };
+  checks: { db: Check; showcase: Check; showcasePublic: Check };
 };
 
-export function buildHealth(now: Date = new Date(), checks: Health["checks"] = { db: "skipped", showcase: "skipped" }): Health {
+export function buildHealth(now: Date = new Date(), checks: Health["checks"] = { db: "skipped", showcase: "skipped", showcasePublic: "skipped" }): Health {
   return {
     ok: checks.db !== "fail",
     service: "remlab",
@@ -41,8 +44,31 @@ export async function dbCheck(): Promise<Check> {
   }
 }
 
+const isShowcase = (raw: unknown) => !!raw && Array.isArray((raw as { variants?: unknown }).variants);
+
 export async function showcaseCheck(src = "/demo/demo-data.json"): Promise<Check> {
   if (!process.env.DATABASE_URL) return "skipped"; // локально и в тестах витрины нет
-  const raw = await loadDemoRaw(src).catch(() => null);
-  return raw && Array.isArray((raw as { variants?: unknown }).variants) ? "ok" : "fail";
+  return isShowcase(await loadDemoRaw(src).catch(() => null)) ? "ok" : "fail";
+}
+
+/** Адрес в локальной сети или на этой машине (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, localhost, ::1, fc00::/7): наружу не публичный. */
+export function isLocalAddress(url: string): boolean {
+  let h: string;
+  try {
+    h = new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    return false;
+  }
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1" || /^f[cd][0-9a-f]{2}:/.test(h)) return true;
+  const m = h.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+/** Путь через Caddy: витрина запросом по публичному адресу. На проде падает при сбое Caddy/сети, как прежняя проверка. */
+export async function showcasePublicCheck(src = "/demo/demo-data.json"): Promise<Check> {
+  if (!process.env.DATABASE_URL) return "skipped";
+  if (isLocalAddress(absoluteUrl(src))) return "skipped"; // стенд: адрес в локальной сети, внешнего адреса нет
+  return isShowcase(await fetchDemoRaw(src).catch(() => null)) ? "ok" : "fail";
 }

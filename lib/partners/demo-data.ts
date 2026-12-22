@@ -2,6 +2,10 @@
 // Нужен серверу, чтобы НЕ верить тексту со страницы: имя варианта и товаров в сигнале менеджеру
 // берётся, только если оно есть в данных витрины (иначе любой с ссылкой писал бы менеджеру что угодно).
 
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { trialDemoDir } from "@/lib/trial/config";
+
 export type DemoNames = { variants: Set<string>; items: Set<string> };
 type Raw = { variants?: { id?: string; style?: string; style_id?: string; room_id?: string; title?: string; items?: { sku?: { name?: string } }[] }[];
   sets?: unknown; variant_aliases?: Record<string, string> };
@@ -40,20 +44,56 @@ export function absoluteUrl(src: string): string {
   return `${base.replace(/\/$/, "")}${src.startsWith("/") ? "" : "/"}${src}`;
 }
 
-export async function loadDemoRaw(src: string, now = Date.now()): Promise<Raw | null> {
-  const url = absoluteUrl(src);
-  const hit = cache.get(url);
-  if (hit && now - hit.at < TTL_MS) return hit.data;
-  let data: Raw | null = null;
+/** Файл витрины на диске для пути `/demo/<файл>`: та же папка, что отдаёт Caddy (`./demo` смонтирована и в Caddy, и в app как
+ *  `/srv/demo`, `DEMO_DIR`). Не `/demo/…`, абсолютный адрес или выход из папки (`..`) — null: только запрос. */
+export function localDemoPath(src: string, env = process.env): string | null {
+  if (!src.startsWith("/demo/")) return null;
+  const dir = path.resolve(trialDemoDir(env));
+  let rel: string;
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-    data = r.ok ? ((await r.json()) as Raw) : null;
+    rel = decodeURIComponent(src.slice("/demo/".length).split(/[?#]/)[0] ?? "");
   } catch {
-    data = null;
+    return null;
   }
+  const p = path.resolve(dir, rel);
+  return p.startsWith(dir + path.sep) ? p : null;
+}
+
+async function cached(key: string, now: number, read: () => Promise<Raw | null>): Promise<Raw | null> {
+  const hit = cache.get(key);
+  if (hit && now - hit.at < TTL_MS) return hit.data;
+  const data = await read().catch(() => null);
   // неудачу помним 30 секунд, а не 5 минут: одна осечка витрины не должна давать «попробуйте позже» надолго
-  cache.set(url, { at: data ? now : now - TTL_MS + 30_000, data });
+  cache.set(key, { at: data ? now : now - TTL_MS + 30_000, data });
   return data;
+}
+
+/** Витрина по публичному адресу — запросом через Caddy, как её видит браузер (health: проверка пути через Caddy). */
+export function fetchDemoRaw(src: string, now = Date.now()): Promise<Raw | null> {
+  const url = absoluteUrl(src);
+  return cached(url, now, async () => {
+    const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    return r.ok ? ((await r.json()) as Raw) : null;
+  });
+}
+
+/** Данные витрины: `/demo/…` есть на диске (`DEMO_DIR`) — читаем файл (без запроса к себе через интернет; на закрытом стенде
+ *  иначе не дойти), файла нет — запрос по публичному адресу, как раньше. Файл есть, но битый — null (честный «нет данных»). */
+export async function loadDemoRaw(src: string, now = Date.now()): Promise<Raw | null> {
+  const file = localDemoPath(src);
+  if (file) {
+    const key = `file:${file}`;
+    const hit = cache.get(key);
+    if (hit && now - hit.at < TTL_MS) return hit.data;
+    let text: string | null;
+    try {
+      text = await readFile(file, "utf8");
+    } catch (e) {
+      text = (e as NodeJS.ErrnoException).code === "ENOENT" ? null : ""; // нет файла — запрос; не читается — «нет данных»
+    }
+    if (text !== null) return cached(key, now, async () => (text ? (JSON.parse(text) as Raw) : null));
+  }
+  return fetchDemoRaw(src, now);
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
