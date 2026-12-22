@@ -109,8 +109,27 @@ def api(path: str, method: str = 'GET', body: dict | None = None) -> tuple[int, 
     raise RuntimeError('недостижимо')
 
 
+GHCR_READ_USER = 'igortsk123'
+GHCR_READ_FILE = '~/.config/remlab/ghcr-read-token'   # Z118: ключ ЧТЕНИЯ образов (read:packages) для Salad и Clore; файл 600, токен одной строкой
+
+
+def ghcr_read_file() -> str:
+    return os.path.expanduser(os.environ.get('REMLAB_GHCR_READ_FILE') or GHCR_READ_FILE)
+
+
 def ghcr_auth() -> dict:
-    """Доступ к приватному реестру: без него группа создаётся и падает в `failed: Auth Required`."""
+    """Доступ к приватному реестру: без него группа создаётся и падает в `failed: Auth Required`.
+    Z118 (22.12): сначала файл ключа ЧТЕНИЯ (`ghcr_read_file()`); нет файла — прежний вход docker (`~/.docker/config.json`, он же ключ сборки
+    с записью). Файл есть, но шире 600 или пуст — отказ, а не тихий откат на ключ с записью. Значения в ошибки не попадают."""
+    p = ghcr_read_file()
+    if os.path.exists(p):
+        mode = os.stat(p).st_mode & 0o777
+        if mode & 0o077:
+            raise RuntimeError(f'{p}: права {oct(mode)} — ключ должен быть виден только владельцу (chmod 600)')
+        pw = open(p, encoding='utf-8').read().strip()
+        if not pw:
+            raise RuntimeError(f'{p}: файл ключа чтения пуст')
+        return {'basic': {'username': GHCR_READ_USER, 'password': pw}}
     a = json.load(open(os.path.expanduser('~/.docker/config.json')))['auths']['ghcr.io']['auth']
     user, _, pw = base64.b64decode(a).decode().partition(':')
     return {'basic': {'username': user, 'password': pw}}
