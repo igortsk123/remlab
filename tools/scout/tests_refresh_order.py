@@ -85,7 +85,7 @@ def names(steps: list[str]) -> list[str]:
 COMBOS = [(wd, lock) for wd in (1, 3) for lock in (False, True)]
 # ГОЛОВА КОНВЕЙЕРА КОМНАТ (room-conveyor-02 К1, T-20261106-84): каталоги комнат — сразу за load3, шаги комнат — рядом с такими же
 # шагами гостиной (`ROOM_AFTER`). В `--against` шаги комнат не считаем разницей — это сравнение остальной ночи с прежней.
-ROOM_STEPS = ('hall_catalog', 'rooms_alive', 'style_bedroom', 'style_hall', 'rooms_cutout')
+ROOM_STEPS = ('hall_catalog', 'rooms_photo_heal', 'rooms_alive', 'style_bedroom', 'style_hall', 'rooms_cutout')
 # БАНКИ КОМНАТ НОЧЬЮ (room-bank-nightly-04 = К4, T-20261106-89; порядок — room-bank-01 этап Д, T-20261107-04): привязка → сборщик →
 # сухой суд → цепочка банка комнаты (prepare → меши кандидата → привязка → pending [за prepare_enabled] → promote [promote_enabled]
 # → refresh [write_enabled]) → проверка состояния (всегда) — после писателя гостиной, до demo_band
@@ -103,7 +103,7 @@ DEMO = ('flat215_demo', 'page_check', 'trial_images', 'trial_tiles_publish', 'de
 def chain_of(room: str) -> list[str]:
     return [f'{s}_{room}' for s in CHAIN]
 ROOM_ALL = ('room_catalog', *ROOM_STEPS, *ROOM_BANK)
-ROOM_AFTER = {'load3': ['room_catalog', 'hall_catalog'], 'pool_photos': ['rooms_alive'],
+ROOM_AFTER = {'load3': ['room_catalog', 'hall_catalog'], 'pool_photos': ['rooms_photo_heal', 'rooms_alive'],
               'style_score': ['style_bedroom', 'style_hall'], 'cutout': ['rooms_cutout']}
 
 
@@ -228,8 +228,8 @@ def _selftest() -> int:
        and cmd.get('rooms_cutout') == 'env PHOTO_ROOMS_LIMIT=500 CUTOUT_ROOMS_MAX=300 $PY cutout_sync.py --rooms-only',
        {k: cmd.get(k) for k in ROOM_STEPS})
     ok('комнаты: строка дайджеста на каждую комнату',
-       'DIGEST:спальня: каталог ok · фото ok · стиль ok · вырезка ok' in log
-       and 'DIGEST:прихожая: каталог ok · фото ok · стиль ok · вырезка ok' in log, log[-400:])
+       'DIGEST:спальня: каталог ok · адрес ok · фото ok · стиль ok · вырезка ok' in log
+       and 'DIGEST:прихожая: каталог ok · адрес ok · фото ok · стиль ok · вырезка ok' in log, log[-400:])
     for failed in ('room_catalog', *ROOM_STEPS):
         got, flog = night_log(text, 0, fail=failed, start=HEAD)
         room = 'прихожая' if failed in ('hall_catalog', 'style_hall') else 'спальня'
