@@ -196,7 +196,11 @@ def test_paneli_ne_zatirayut_propalo_uzel_i_bez_teksta(tmp_path):
     assert ('%2', 'propalo') in [(x['panel'], x['sostoyanie']) for x in R.vedomost(c) if x['mashina'] == 'router']
     R.zapisat(c, '2026-12-22T12:30:00+00:00', {'router': otvet(None, oshibki=['tmux: RuntimeError'])})
     assert [x['sostoyanie'] for x in R.vedomost(c) if x['mashina'] == 'router'] == ['uzel']   # tmux не ответил — не «все пропали»
-    assert MARKER not in '\n'.join(c.iterdump())
+    # вся база через SELECT: у sqlean (CI-job ops) нет Connection.iterdump
+    tablicy = [n for (n,) in c.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+    vse = [tuple(r) for n in tablicy for r in c.execute(f'SELECT * FROM "{n}"')]
+    assert tablicy and vse   # проверка не пустая: таблицы и строки есть
+    assert MARKER not in repr(vse)
 
 
 def test_propusk_i_net_nomera_stroki(tmp_path, rezh):
