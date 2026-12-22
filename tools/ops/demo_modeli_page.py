@@ -258,8 +258,24 @@ def model_kopiya(src: str, mdir: str, mid: str, cpp) -> dict:
     return {"file": f"m/{mid}-{h}.glb", "size": os.path.getsize(dst)}
 
 
+FOTO_MAX = 1200   # длинная сторона фото на странице, пикс.: только уменьшаем, не растягиваем (владелец TG 4287/4288: 480×480 — сжатое)
+
+
 def foto_kopiya(src: str, mdir: str, mid: str, cpp) -> dict:
+    """Фото товара для колонки «фото». Вырезка с прозрачным фоном (rgba.png) — PNG как есть: обрезка по силуэту, без серого фона и без JPEG;
+    прочие фото — прежней копией магазина (cpp.ref_photo)."""
     h = _sha8(src)
+    if src.lower().endswith(".png"):
+        from PIL import Image
+        dst = os.path.join(mdir, f"{mid}-{h}.png")
+        if not os.path.exists(dst):
+            im = Image.open(src)
+            if im.mode == "RGBA" and im.getbbox():
+                im = im.crop(im.getchannel("A").getbbox() or im.getbbox())
+            if max(im.size) > FOTO_MAX:
+                im.thumbnail((FOTO_MAX, FOTO_MAX), Image.LANCZOS)
+            im.save(dst, optimize=True)
+        return {"file": f"m/{mid}-{h}.png", "size": os.path.getsize(dst)}
     dst = os.path.join(mdir, f"{mid}-{h}.jpg")
     if not os.path.exists(dst):
         cpp.ref_photo(src, dst)
@@ -279,6 +295,8 @@ def sobrat(a, imena=None) -> dict:
     except Exception:  # noqa: BLE001
         cache = {}
     items = zapisi(a)
+    for e in items:
+        e.setdefault("podpis_foto", getattr(a, "podpis_foto", None) or "Фото магазина")
     for e in items:
         mid = e["id"]
         if not e["name"]:
@@ -347,7 +365,8 @@ def karta(e: dict, n: int) -> str:
         why = f' ({x(e["otkaz"])})' if e["otkaz"] else ""
         return (f'<div class="nd" id="p{n}" data-item="{x(e["id"])}">{im}<div class="nd-t"><b>{nm}</b>{razm}'
                 f'<div class="nm">{NET_MODELI}{why}</div>{zam}</div>{knopka}</div>')
-    foto = (f'<figure class="ref"><img src="{e["fotofile"]["file"]}" alt="Фото магазина — {nm}" loading="lazy"><figcaption>Фото магазина</figcaption></figure>'
+    pf = x(e.get("podpis_foto") or "Фото магазина")
+    foto = (f'<figure class="ref"><img src="{e["fotofile"]["file"]}" alt="{pf} — {nm}" loading="lazy"><figcaption>{pf}</figcaption></figure>'
             if e["fotofile"] else '<figure class="ref"><div class="none">Фото магазина не найдено</div></figure>')
     pod = e.get("podpis") or PODPIS
 
@@ -403,7 +422,7 @@ PAGE = """<!doctype html>
   .n { display: inline-block; min-width: 24px; text-align: center; background: #222; color: #fff; border-radius: 12px; font-size: 13px; padding: 1px 6px; }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
   .row.tri { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .ref img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #f4f4f2; border-radius: 10px; display: block; }
+  .ref img { width: 100%; aspect-ratio: 1; object-fit: contain; background: transparent; border-radius: 10px; display: block; }
   figure { margin: 0; }
   model-viewer { width: 100%; aspect-ratio: 1; height: auto; background: #f4f4f2; border-radius: 10px; --poster-color: #f4f4f2; }
   .none { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; text-align: center; background: #efefec; border: 2px dashed #c4c4be; border-radius: 10px; color: #777; padding: 8px; }
@@ -500,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--spisok", help="список id в --papka")
     ap.add_argument("--iz-skriptov", help="маска скриптов пачки (a-noch-*.sh): пары --spisok/--papka и файлы --dop берутся из них")
     ap.add_argument("--dop", action="append", help="файл прогона с карточками MCP (dop-*.json): название и тип, если товара нет в каталоге")
+    ap.add_argument("--podpis-foto", default=None, help="подпись колонки фото (по умолчанию «Фото магазина»), напр. «фото divan.ru»")
     ap.add_argument("--zagolovok", default="Модели Pixal3D: фото слева, модель справа")
     ap.add_argument("--shapka", default=SHAPKA, help="слова шапки перед числом моделей (по умолчанию «с моделью Pixal3D»; для каталожных мешей — «с моделью»)")
     ap.add_argument("--out", help="куда собрать страницу (по умолчанию ~/remlab-logs/demo-modeli/<name>)")

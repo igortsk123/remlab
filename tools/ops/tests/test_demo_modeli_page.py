@@ -143,6 +143,27 @@ def test_kod_ne_brakuet(tmp_path):
     assert D.bez_braka("Модель забракована при приёмке") == "Модель пометка при приёмке"
 
 
+def test_foto_vyrezka_png(tmp_path):
+    """TG 4287/4288: колонка «фото» — наша вырезка rgba.png: PNG с прозрачным фоном, обрезка по силуэту, не больше FOTO_MAX и не растянута,
+    без серого фона; подпись — параметром (--podpis-foto)."""
+    from PIL import Image
+    p = str(tmp_path)
+    d = pasport(p, "1_100", "proshla")
+    im = Image.new("RGBA", (1600, 2000), (0, 0, 0, 0))
+    im.paste((200, 150, 100, 255), (100, 100, 1500, 1900))
+    im.save(os.path.join(d, "rgba.png"))
+    sp = tmp_path / "v.txt"
+    sp.write_text(f"1_100\t{d}/glb_syroy.glb\t{d}/rgba.png\t\tШкаф\n", encoding="utf-8")
+    a = args(tmp_path, vhod=[str(sp)], podpis_foto="фото divan.ru")
+    D.sobrat(a, imena=lambda mid: ("", ""))
+    page = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
+    png = [f for f in os.listdir(tmp_path / "out" / "m") if f.endswith(".png")]
+    assert len(png) == 1 and f"m/{png[0]}" in page and "<figcaption>фото divan.ru</figcaption>" in page
+    out = Image.open(tmp_path / "out" / "m" / png[0])
+    assert out.mode == "RGBA" and max(out.size) == D.FOTO_MAX and out.size[1] > out.size[0]   # обрезано по силуэту 1400×1800, уменьшено до 1200
+    assert ".ref img { width: 100%; aspect-ratio: 1; object-fit: contain; background: transparent;" in page
+
+
 def test_iz_skriptov(tmp_path):
     sh = tmp_path / "a-1.sh"
     sh.write_text("python x.py --spisok /s/a.txt --papka /p/a --shagi q\npython x.py --spisok /s/b.txt --papka /p/b\n"
@@ -177,7 +198,7 @@ def test_sborka_i_stranica(tmp_path):
     # справа ТОЛЬКО Pixal3D: четыре модели, подпись «без переноса фото», итоговых glb.glb в копиях нет
     assert page.count("<model-viewer") == 4 and "Модель Pixal3D, без переноса фото" in page
     m = os.listdir(tmp_path / "out" / "m")
-    assert sum(f.endswith(".glb") for f in m) == 4 and sum(f.endswith(".jpg") for f in m) == 4
+    assert sum(f.endswith(".glb") for f in m) == 4 and sum(f.endswith(".png") for f in m) == 4   # фото — наша вырезка PNG (TG 4287/4288)
     for f in m:
         if f.endswith(".glb"):
             assert b"s-perenosom-foto" not in open(tmp_path / "out" / "m" / f, "rb").read()
