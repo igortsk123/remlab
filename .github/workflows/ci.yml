@@ -892,12 +892,16 @@ jobs:
 
   image:
     # Образы сайта и сервиса кадров собираются ПАРАЛЛЕЛЬНО тестам (T-20261217-ci-uskorenie, владелец TG 7092/7239: от пуша до сайта ≈10–12 мин): раньше их собирал Deploy
-    # после зелёного CI (≈ 3 мин). Здесь — только сборка и push в GHCR под тегом = SHA, БЕЗ `latest`; на сервер уезжает только то, что Deploy выкатит после зелёного «CI gate»
+    # после зелёного CI (≈ 3 мин). Здесь — только сборка и push в GHCR, БЕЗ `latest`; на сервер уезжает только то, что Deploy выкатит после зелёного «CI gate»
     # (deploy.yml проверяет, что образ с этим SHA есть, ставит `latest` и выкатывает; нет образа — собирает как раньше). Только push в main: PR и ручные запуски образ не трогают.
     # Выкладка не нужна (только доки; цель старше прода) — сборки нет: тот же шаг deploy-need.sh, что в Deploy. Упавшая сборка сайта краснит CI (раньше — Deploy после зелёного);
     # сбой образа кадров CI не краснит (как в Deploy — `continue-on-error`): Deploy соберёт его сам или оставит закреплённый.
+    # Z101 А2: образ сайта — ОДИН мультиархитектурный (arm64 для прода + amd64 для тестового стенда на pakardev). Эта job собирает arm64 под тегом `<SHA>-arm64`,
+    # job `image-amd64` — amd64 под `<SHA>-amd64` (оба нативно, без QEMU), job `image-manifest` склеивает их в общий манифест под тегом = SHA: прод и тест берут ОДИН digest.
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04-arm   # нативный arm64 (репо публичный — бесплатно): без QEMU, как в Deploy
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
     permissions:
       contents: read
       packages: write
@@ -927,7 +931,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Сборка+push образа сайта (arm64, кэш слоёв)
+      - name: Сборка+push образа сайта (arm64, кэш слоёв; тег <SHA>-arm64, общий тег <SHA> ставит image-manifest)
         if: steps.gate.outputs.ready == 'true'
         uses: docker/build-push-action@v6
         with:
@@ -937,7 +941,7 @@ jobs:
           provenance: false
           sbom: false
           build-args: APP_VERSION=${{ env.TARGET_SHA }}
-          tags: ${{ env.IMAGE }}:${{ env.TARGET_SHA }}
+          tags: ${{ env.IMAGE }}:${{ env.TARGET_SHA }}-arm64
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Сборка+push образа сервиса кадров (arm64)
@@ -955,6 +959,87 @@ jobs:
           tags: ghcr.io/${{ github.repository_owner }}/remlab-draft:${{ env.TARGET_SHA }}
           cache-from: type=gha,scope=draft
           cache-to: type=gha,mode=max,scope=draft
+
+  image-amd64:
+    # Z101 А2: та же сборка сайта под amd64 — для тестового стенда на pakardev (он amd64; прод — arm64). Нативный amd64-раннер, без QEMU.
+    # Не краснит CI (`continue-on-error`): прод amd64 не нужен; нет amd64 — стенд просто не обновится («в манифесте нет linux/amd64»), а прод выкатывается как раньше.
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/remlab-app
+      TARGET_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Нужна ли выкладка
+        id: need
+        continue-on-error: true
+        run: bash tools/ops/deploy-need.sh "$TARGET_SHA"
+      - name: Сборка нужна?
+        id: gate
+        run: |
+          if [ "${{ steps.need.outputs.deploy }}" = "false" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "выкладка не нужна — образ amd64 не собираем"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.gate.outputs.ready == 'true'
+        uses: docker/setup-buildx-action@v3
+      - if: steps.gate.outputs.ready == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Сборка+push образа сайта (amd64, кэш слоёв; тег <SHA>-amd64)
+        if: steps.gate.outputs.ready == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          build-args: APP_VERSION=${{ env.TARGET_SHA }}
+          tags: ${{ env.IMAGE }}:${{ env.TARGET_SHA }}-amd64
+          cache-from: type=gha,scope=app-amd64
+          cache-to: type=gha,mode=max,scope=app-amd64
+
+  image-manifest:
+    # Z101 А2: общий манифест образа сайта под тегом = SHA (его ищут Deploy и тестовый стенд). Всегда есть arm64 (иначе job не идёт); amd64 добавляется, если собрался.
+    # Нет общего тега (сбой этой job) — Deploy собирает образ сам, как раньше. Без `latest`: его ставит Deploy после зелёного CI.
+    needs: [image, image-amd64]
+    if: ${{ always() && needs.image.result == 'success' && needs.image.outputs.ready == 'true' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/remlab-app
+      TARGET_SHA: ${{ github.sha }}
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Общий манифест <SHA> из <SHA>-arm64 и (если есть) <SHA>-amd64
+        run: |
+          set -e
+          srcs="${IMAGE}:${TARGET_SHA}-arm64"
+          if docker buildx imagetools inspect "${IMAGE}:${TARGET_SHA}-amd64" > /dev/null 2>&1; then
+            srcs="$srcs ${IMAGE}:${TARGET_SHA}-amd64"
+          else
+            echo "::warning::образ amd64 не собран — общий тег только arm64, тестовый стенд этот выпуск не возьмёт"
+          fi
+          docker buildx imagetools create -t "${IMAGE}:${TARGET_SHA}" $srcs
+          docker buildx imagetools inspect "${IMAGE}:${TARGET_SHA}"
 
   scout-orient:
     # Контракт ориентаций мешей (ADR-0129/0131): процедурная фикстура, знаки замером —
