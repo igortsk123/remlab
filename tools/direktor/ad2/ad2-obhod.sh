@@ -35,9 +35,10 @@ rc=0; "$PY" -B "$AD2/dozapis.py" "$BAZA" "$V" > "$V/dozapis.json" 2> "$E/dozapis
 if [ "$rc" -ne 0 ]; then sboj dozapis "$rc"; cat "$E/dozapis.err" >&2; exit "$rc"; fi
 # AD2-5 пп. 1–4 — каждый шаг отдельно (режимы rezhimy.json, по умолчанию тень): упал — строка о сбое, обход идёт дальше
 SLOT=$(date -u +%Y-%m-%dT%H:%MZ)
-for shag in progress zavisshie vosstanovlenie vykladka; do   # vykladka — Z85: этап выкладки → строка сводки (vykladka.py)
+for shag in progress zavisshie vosstanovlenie vykladka rabochie; do   # vykladka — Z85: этап выкладки → строка сводки (vykladka.py); rabochie — Z76 этап 1: окна рабочих и «владелец ждёт» (свой файл, тень)
   case $shag in
     vykladka) cmd=("$PY" -B "$AD2/vykladka.py" obhod --slot "$SLOT") ;;
+    rabochie) cmd=("$PY" -B "$AD2/rabochie.py" obhod "$BAZA" --slot "$SLOT") ;;
     progress) cmd=("$PY" -B "$AD2/progress.py" "$BAZA" --slot "$SLOT") ;;
     zavisshie) cmd=("$PY" -B "$AD2/zavisshie.py" obhod "$BAZA" --slot "$SLOT") ;;
     vosstanovlenie) cmd=("$PY" -B "$AD2/vosstanovlenie.py" obhod "$BAZA" ${AD2_SCHET_OT:+--schet-ot "$AD2_SCHET_OT"}) ;;
@@ -48,5 +49,9 @@ done
 "$PY" -B -c 'import json,sys
 try: d = json.load(open(sys.argv[1]))
 except Exception: d = {}
-for x in d.get("stroki", []): print("ДИРЕКТОРУ (AD2-5):", x, file=sys.stderr)' "$E/zavisshie.json" || true   # строки директору — не в сводку владельцу
+for x in d.get("stroki", []): print(sys.argv[2], x, file=sys.stderr)' "$E/zavisshie.json" "ДИРЕКТОРУ (AD2-5):" || true   # строки директору — не в сводку владельцу
+"$PY" -B -c 'import json,sys
+try: d = json.load(open(sys.argv[1]))
+except Exception: d = {}
+for x in d.get("stroki", []): print(sys.argv[2], x, file=sys.stderr)' "$E/rabochie.json" "ДИРЕКТОРУ (Z76 рабочие):" || true   # тень: только строки директору, владельцу ничего
 "$PY" -B "$AD2/dostavka.py" vydat "$BAZA" --sessiya "$SESSIYA" --poluchatel "$POLUCHATEL" --papka "$PAPKA/vypuski" "$@"

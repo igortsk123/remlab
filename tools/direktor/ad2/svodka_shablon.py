@@ -78,7 +78,11 @@ def rabotniki_napravleniya(c, now, zadachi_id):
     q = ','.join('?' * len(zadachi_id))
     r = c.execute(f"""SELECT w.node,count(DISTINCT w.id) FROM assignments a JOIN workers w ON w.id=a.worker
                       WHERE a.task IN ({q}) AND a.state IN {ZHIVYE} AND w.status<>'offline' GROUP BY w.node ORDER BY w.node""", list(zadachi_id)).fetchall()
-    return dict(r) or None
+    if r:
+        return dict(r)
+    import rabochie                                                   # Z76 этап 1: окна рабочих кодом (режим workers_v2=vkl; тень сводку не меняет)
+    baza = next((f for _, n, f in c.execute('PRAGMA database_list') if n == 'main'), None)   # файл рабочих — рядом с этой базой
+    return rabochie.rabotniki_dlya_svodki(set(zadachi_id), now, baza)
 
 
 def prioritet(c, sostav_d):
