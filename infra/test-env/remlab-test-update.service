@@ -1,0 +1,19 @@
+# Z101 · план А7: один проход автообновления стенда (ставит директор). Запускает таймер раз в 5 минут; сам проход ничего не делает ночью (01:10–05:10 Лондон),
+# при остановленном стенде и без нового зелёного выпуска. Боевой сайт и Docker pakardev не затрагивает.
+[Unit]
+Description=remlab-test: обновление стенда по digest после зелёного CI main
+RequiresMountsFor=/mnt/test-sreda
+After=remlab-test-docker.service
+ConditionPathIsMountPoint=/mnt/test-sreda
+
+[Service]
+Type=oneshot
+User=remlab-test
+Group=remlab-test
+Environment=HOME=/mnt/test-sreda/home
+Environment=TMPDIR=/mnt/test-sreda/tmp
+Environment=TEST_ENV_DIR=/mnt/test-sreda/stend
+ExecStart=/usr/bin/python3 /opt/remlab-test/infra/test-env/test_env_update.py
+TimeoutStartSec=1500
+Nice=10
+# журнал — journald (`journalctl -u remlab-test-update`); итоговая строка — и в $TEST_ENV_DIR/state/last_result.json

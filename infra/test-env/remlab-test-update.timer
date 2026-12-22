@@ -1,0 +1,12 @@
+# Z101 · план А7: раз в 5 минут; один проход = не больше одного обновления; окно 01:10–05:10 по Лондону проход проверяет сам (test_env_update.py --v-okne).
+[Unit]
+Description=remlab-test: проверка нового зелёного выпуска (раз в 5 минут)
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

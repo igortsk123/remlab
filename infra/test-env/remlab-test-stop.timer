@@ -1,0 +1,10 @@
+# Z101 · план А8: каждый день в 01:05 по Лондону — остановить стенд (ночные работы 01:10–05:10 не делят память со стендом).
+[Unit]
+Description=remlab-test: остановка стенда в 01:05 (Лондон)
+
+[Timer]
+OnCalendar=*-*-* 01:05:00 Europe/London
+Persistent=false
+
+[Install]
+WantedBy=timers.target

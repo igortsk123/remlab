@@ -1,0 +1,768 @@
+"""Z101 · план А (А1–А10): тестовый сайт на pakardev — `infra/test-env/` (compose `remlab-test`, rootless-Docker на диске, ворота личной ссылки, заглушки кадров,
+сертификат с двумя IP, автообновление по digest). Диска `/mnt/test-sreda`, rootless-демона и sudo здесь нет — проверяется ВСЁ, что можно без них:
+  • «стенд без смонтированного диска не стартует» — `check-mount.sh` (подставной findmnt: не точка / не ext4 / чужая метка / только чтение), юнит (RequiresMountsFor, ConditionPathIsMountPoint,
+    проверка до запуска, всё на диске), `stend.sh` (без диска — отказ; Docker pakardev как сокет — отказ; тег вместо digest — отказ);
+  • compose: проект, состав, нет draft/mesh-receiver, образ только по digest, сеть internal, порты только на двух адресах и вне запретных, лимиты ≤ 3,5 ГБ, журналы `local`, нет ключей;
+  • «чужой клиент отказ», «нет платного трафика»: настоящий Caddy (образ `caddy:2.8-alpine`) с тестовым файлом из `caddy/Caddyfile.rem-lab`: без ссылки 403 на всё, ссылка → кука → адрес без ключа,
+    срок, воркер по Bearer, заглушки кадров (нет записи → 404, а не платное), CSP `'self'`, токен не попадает в журнал;
+  • сертификат: SAN = оба IP; • обновление: окно 01:10–05:10, монотонность, digest и платформа, три проверки, откат на прежний digest, один запуск за раз, ссылка без печати токена.
+Без Docker/образа проверки с Caddy и compose пропускаются (SKIPPED — не «зелёный»; досчитать на pakardev).
+Запуск: ~/venvs/ci-ops/bin/python -m pytest tools/ops/tests/test_test_env.py"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import http.client
+import importlib.util
+import json
+import os
+import re
+import shutil
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+TE = ROOT / "infra" / "test-env"
+LONDON = ZoneInfo("Europe/London")
+TOKEN = "Abcdefghijklmnopqrstuvwxyz012345"  # 32 знака — как выдаёт token_urlsafe(24)
+SHA1 = "1" * 40
+SHA2 = "2" * 40
+SHA3 = "3" * 40
+DIG = "sha256:" + "a" * 64
+
+
+def _load(name: str, rel: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+U = _load("test_env_update", "infra/test-env/test_env_update.py")
+R = _load("test_env_render", "infra/test-env/render_caddyfile.py")
+STAND = _load("rem_lab_stand_for_te", "tools/ops/rem_lab_stand.py")
+
+
+def run(args, **kw):
+    return subprocess.run(args, capture_output=True, text=True, **kw)
+
+
+DOCKER = bool(shutil.which("docker"))
+needs_docker = pytest.mark.skipif(not DOCKER, reason="нет docker — досчитать на pakardev")
+needs_caddy = pytest.mark.skipif(not DOCKER or STAND.docker_ready() is not None, reason="нет docker или образа caddy:2.8-alpine — досчитать на pakardev")
+
+
+# ── А5: диск. check-mount.sh с подставным findmnt ─────────────────────────────────────────────────────────────────────────
+def fake_findmnt(tmp: Path, line: str | None) -> dict:
+    p = tmp / "findmnt"
+    if line is None:
+        p.write_text("#!/bin/sh\nexit 1\n")
+    else:
+        p.write_text(f"#!/bin/sh\necho '{line}'\n")
+    p.chmod(0o755)
+    return {**os.environ, "TEST_SREDA_FINDMNT": str(p)}
+
+
+def mount_check(tmp_path, line):
+    return run(["bash", str(TE / "check-mount.sh"), "/mnt/test-sreda"], env=fake_findmnt(tmp_path, line))
+
+
+def test_disk_ok(tmp_path):
+    r = mount_check(tmp_path, "/dev/sdc1 ext4 rw,noatime,nofail test-sreda")
+    assert r.returncode == 0 and "диск стенда на месте" in r.stdout
+
+
+@pytest.mark.parametrize("line,why", [
+    (None, "НЕ СМОНТИРОВАН"),
+    ("/dev/sda2 xfs rw,relatime test-sreda", "файловая система xfs"),
+    ("/dev/sdb1 ext4 rw,relatime other", "метка «other»"),
+    ("/dev/sdc1 ext4 ro,noatime test-sreda", "ТОЛЬКО ДЛЯ ЧТЕНИЯ"),
+])
+def test_disk_missing_or_wrong_stops(tmp_path, line, why):
+    r = mount_check(tmp_path, line)
+    assert r.returncode == 1 and why in r.stderr
+
+
+def test_disk_real_findmnt_not_mounted_here():
+    # на pakardev каталога `/mnt/test-sreda` как точки монтирования нет — настоящий findmnt обязан сказать «нет»
+    if not shutil.which("findmnt"):
+        pytest.skip("нет findmnt")
+    if run(["findmnt", "-n", "-M", "/mnt/test-sreda"]).returncode == 0:
+        pytest.skip("диск стенда уже смонтирован")
+    r = run(["bash", str(TE / "check-mount.sh")])
+    assert r.returncode == 1
+
+
+def unit(name: str) -> dict[str, list[str]]:
+    d: dict[str, list[str]] = {}
+    for line in (TE / name).read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith(("#", "[")) and "=" in line:
+            k, v = line.split("=", 1)
+            d.setdefault(k.strip(), []).append(v.strip())
+    return d
+
+
+def test_docker_unit_needs_disk_before_start():
+    u = unit("remlab-test-docker.service")
+    assert u["RequiresMountsFor"] == ["/mnt/test-sreda"]
+    assert u["ConditionPathIsMountPoint"] == ["/mnt/test-sreda"]
+    pre = u["ExecStartPre"]
+    assert pre[0].startswith("+") and "check-mount.sh" in pre[0] and pre[0].endswith("/mnt/test-sreda"), "проверка диска — первой, от root, ДО запуска"
+    assert u["User"] == ["remlab-test"]
+    assert u["MemoryMax"] == ["3500M"] and u["CPUQuota"] == ["200%"] and u["MemorySwapMax"] == ["0"]
+    assert "memory" in u["Delegate"][0]
+
+
+def test_docker_unit_everything_on_disk_and_not_pakardev_docker():
+    text = (TE / "remlab-test-docker.service").read_text(encoding="utf-8")
+    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    u = unit("remlab-test-docker.service")
+    start = u["ExecStart"][0]
+    assert "--data-root /mnt/test-sreda/docker" in start and "unix:///mnt/test-sreda/run/docker.sock" in start and "--exec-root /mnt/test-sreda/" in start
+    for var in ("HOME", "XDG_RUNTIME_DIR", "TMPDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+        assert re.search(rf"Environment={var}=/mnt/test-sreda/", code), f"{var} не на диске стенда"
+    assert "/var/lib/docker" not in code and "/var/run/docker.sock" not in code, "Docker pakardev стенд не трогает"
+    assert "ReadWritePaths=/mnt/test-sreda" in code
+
+
+def test_update_and_stop_units():
+    up = unit("remlab-test-update.service")
+    assert up["RequiresMountsFor"] == ["/mnt/test-sreda"] and up["User"] == ["remlab-test"] and up["Type"] == ["oneshot"]
+    assert "test_env_update.py" in up["ExecStart"][0]
+    tm = unit("remlab-test-update.timer")
+    assert tm["OnUnitInactiveSec"] == ["5min"], "А7: раз в 5 минут"
+    st = unit("remlab-test-stop.timer")
+    assert st["OnCalendar"] == ["*-*-* 01:05:00 Europe/London"], "А8: до ночных работ 01:10"
+    assert "stend.sh stop" in unit("remlab-test-stop.service")["ExecStart"][0]
+    if shutil.which("systemd-analyze"):
+        r = run(["systemd-analyze", "calendar", "--iterations=1", st["OnCalendar"][0]])
+        assert r.returncode == 0, r.stderr
+
+
+# ── stend.sh: отказы ──────────────────────────────────────────────────────────────────────────────────────────────────────
+def stend(tmp_path, cmd, env_extra=None, line="/dev/sdc1 ext4 rw,noatime test-sreda", sock=True, image=f"ghcr.io/o/remlab-app@{DIG}"):
+    sreda = tmp_path / "sreda"
+    (sreda / "stend" / "certs").mkdir(parents=True, exist_ok=True)
+    (sreda / "run").mkdir(parents=True, exist_ok=True)
+    (sreda / "stend" / "certs" / "cert.pem").write_text("x")
+    envf = sreda / "stend" / "stend.env"
+    envf.write_text(f"REMLAB_IMAGE={image}\nAPP_VERSION={SHA1}\nPOSTGRES_PASSWORD=p\nTEST_ACCESS_TOKEN={TOKEN}\nTEST_ACCESS_EXPIRES=9999999999\n")
+    s = None
+    if sock:
+        s = socket.socket(socket.AF_UNIX)
+        # путь сокета ≤ 107 знаков: сокет — в коротком каталоге
+        short = Path(tempfile.mkdtemp(prefix="te-"))
+        sp = short / "d.sock"
+        s.bind(str(sp))
+        (sreda / "run" / "docker.sock").symlink_to(sp)
+    env = {**fake_findmnt(tmp_path, line), "TEST_SREDA": str(sreda), "TEST_ENV_DIR": str(sreda / "stend"), "TEST_ENV_IGNORE_WINDOW": "1", **(env_extra or {})}
+    try:
+        return run(["bash", str(TE / "stend.sh"), *cmd.split()], env=env)
+    finally:
+        if s:
+            s.close()
+
+
+def test_stend_no_disk_refuses(tmp_path):
+    r = stend(tmp_path, "zapusk", line=None)
+    assert r.returncode == 1 and "диск стенда не смонтирован" in r.stderr
+
+
+def test_stend_no_daemon_socket_refuses(tmp_path):
+    r = stend(tmp_path, "zapusk", sock=False)
+    assert r.returncode == 1 and "нет сокета стенда" in r.stderr
+
+
+def test_stend_pakardev_docker_socket_refused(tmp_path):
+    r = stend(tmp_path, "zapusk", env_extra={"TEST_DOCKER_SOCK": "/var/run/docker.sock"})
+    assert r.returncode == 1 and ("нет сокета стенда" in r.stderr or "не стенда" in r.stderr)
+
+
+def test_stend_tag_instead_of_digest_refused(tmp_path):
+    r = stend(tmp_path, "zapusk", image="ghcr.io/o/remlab-app:" + SHA1)
+    assert r.returncode == 1 and "только по digest" in r.stderr
+
+
+def test_stend_foreign_image_refused(tmp_path):
+    r = stend(tmp_path, "zapusk", image=f"evil.example/x@{DIG}")
+    assert r.returncode == 1 and "не образ remlab-app" in r.stderr
+
+
+def test_stend_obnovit_tag_refused(tmp_path):
+    r = stend(tmp_path, "obnovit app", image="ghcr.io/o/remlab-app:latest")
+    assert r.returncode == 1 and "только по digest" in r.stderr
+
+
+# ── А1/А2/А4/А5/А8: compose ───────────────────────────────────────────────────────────────────────────────────────────────
+ENV = {"REMLAB_IMAGE": f"ghcr.io/o/remlab-app@{DIG}", "APP_VERSION": SHA1, "POSTGRES_PASSWORD": "x", "TEST_ACCESS_TOKEN": TOKEN, "TEST_ACCESS_EXPIRES": "9999999999"}
+FORBID_PORTS = [*range(3001, 3011), 8600, 8791, 5433, *range(18700, 18800)]
+SECRET_ENV = re.compile(r"(GEMINI|VERCEL|OPENAI|ANTHROPIC|YOOKASSA|LEADS_|MANAGER_TG|TRIAL_OWN_KEY|TRIAL_WORKER_TOKEN$|MESH_REVIEW|INTERNAL_API|PARSE_PROXY|SMTP|BOT_TOKEN|POSTHOG|METRIKA)", re.I)
+
+
+def compose_config(env=None, expect_ok=True):
+    e = {k: v for k, v in os.environ.items() if k not in ENV and not k.startswith(("TEST_", "REMLAB_"))}
+    e.update(env if env is not None else ENV)
+    r = run(["docker", "compose", "-f", str(TE / "compose.yml"), "config", "--format", "json"], env=e)
+    if expect_ok:
+        assert r.returncode == 0, r.stderr
+        return json.loads(r.stdout)
+    return r
+
+
+@needs_docker
+def test_compose_project_and_services():
+    c = compose_config()
+    assert c["name"] == "remlab-test"
+    assert set(c["services"]) == {"caddy", "app", "db", "imagor", "traces-init"}, "А1: без remlab-draft и mesh-receiver"
+    for s in c["services"].values():
+        assert "container_name" not in s, "имена контейнеров — проектные: чужие (remlab-app/remlab-db прода) не затрагиваем"
+        assert "privileged" not in s and s.get("network_mode") != "host"
+
+
+@needs_docker
+def test_compose_image_only_by_digest_and_required_env():
+    r = compose_config(env={k: v for k, v in ENV.items() if k != "REMLAB_IMAGE"}, expect_ok=False)
+    assert r.returncode != 0 and "digest" in r.stderr
+    for miss in ("APP_VERSION", "POSTGRES_PASSWORD", "TEST_ACCESS_TOKEN", "TEST_ACCESS_EXPIRES"):
+        assert compose_config(env={k: v for k, v in ENV.items() if k != miss}, expect_ok=False).returncode != 0, miss
+    assert "@sha256:" in compose_config()["services"]["app"]["image"]
+
+
+@needs_docker
+def test_compose_networks_closed_and_ports_only_two_addresses():
+    c = compose_config()
+    assert c["networks"]["internal"]["internal"] is True
+    assert c["networks"]["front"]["driver_opts"]["com.docker.network.bridge.enable_ip_masquerade"] == "false"
+    for n, s in c["services"].items():
+        nets = set(s["networks"])
+        assert nets <= {"internal", "front"}, n
+        if n != "caddy":
+            assert nets == {"internal"} and not s.get("ports"), f"{n}: наружу только Caddy"
+    ports = c["services"]["caddy"]["ports"]
+    assert {(p["host_ip"], int(p["published"])) for p in ports} == {("10.129.102.85", 8443), ("192.168.0.44", 8443)}
+    assert all(int(p["published"]) not in FORBID_PORTS for p in ports)
+
+
+@needs_docker
+def test_compose_limits_logging_and_dependencies():
+    c = compose_config()
+    mem = {"caddy": 130, "app": 1024, "db": 1024, "imagor": 256}
+    total = 0
+    for n, mb in mem.items():
+        got = int(c["services"][n]["mem_limit"])
+        assert got <= mb * 1024 * 1024 + 1, f"{n}: лимит памяти {got}"
+        total += got
+    assert total <= 3500 * 1024 * 1024, "А5: в сумме не больше 3,5 ГБ на среду"
+    for n, s in c["services"].items():
+        assert s["logging"]["driver"] == "local" and "max-size" in s["logging"]["options"], f"{n}: журнал — local с ротацией, не json-file"
+    app = c["services"]["app"]
+    assert app["depends_on"]["db"]["condition"] == "service_healthy" and app["depends_on"]["traces-init"]["condition"] == "service_completed_successfully"
+    assert "healthcheck" in c["services"]["db"] and "healthcheck" in app
+    assert c["services"]["caddy"]["depends_on"]["app"]["condition"] == "service_healthy"
+    assert "remlab-app" in app["networks"]["internal"]["aliases"], "тот же Caddyfile: адрес `remlab-app:3000`"
+
+
+@needs_docker
+def test_compose_no_keys_no_payments_public_urls_with_port():
+    c = compose_config()
+    env = c["services"]["app"]["environment"]
+    bad = [k for k in env if SECRET_ENV.search(k) and k != "TRIAL_WORKER_TOKENS"]
+    assert not bad, f"в окружении стенда не должно быть ключей/платного: {bad}"
+    assert env["APP_URL"] == env["TRACE_PUBLIC_BASE_URL"] == "https://10.129.102.85:8443", "А6: публичные адреса — стенд с портом"
+    assert env["PAID_DAILY_CAP_PARSE"] == "1" and env["PAID_DAILY_CAP_GEN"] == "1"
+    assert env["TRIAL_WORKER_SINGLE"] == "1" and env["TRIAL_READER"] == "etazhi"
+    for n, s in c["services"].items():
+        assert "env_file" not in s, f"{n}: общий env_file прода сюда не подключаем"
+    assert "/opt/remlab" not in json.dumps(c), "боевые каталоги прода в стенде не нужны"
+
+
+def test_compose_text_has_no_draft_mesh_or_prod_paths():
+    code = "\n".join(l for l in (TE / "compose.yml").read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("#"))
+    assert not re.search(r"^\s+(draft|mesh-receiver):", code, re.M)
+    assert "json-file" not in code and "/var/lib/docker" not in code and "remlab-net" not in code
+
+
+# ── А6: сертификат ────────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_cert_has_both_ips(tmp_path):
+    r = run(["bash", str(TE / "gen-cert.sh"), str(tmp_path / "c")])
+    assert r.returncode == 0, r.stderr
+    san = run(["openssl", "x509", "-in", str(tmp_path / "c" / "cert.pem"), "-noout", "-ext", "subjectAltName"]).stdout
+    assert "IP Address:10.129.102.85" in san and "IP Address:192.168.0.44" in san
+    key = tmp_path / "c" / "key.pem"
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600, "ключ — только владельцу"
+    assert "PRIVATE KEY" not in r.stdout + r.stderr, "ключ не печатается"
+    end = run(["openssl", "x509", "-in", str(tmp_path / "c" / "cert.pem"), "-noout", "-enddate"]).stdout
+    assert "notAfter" in end
+
+
+def test_cert_rejects_non_ip(tmp_path):
+    assert run(["bash", str(TE / "gen-cert.sh"), str(tmp_path / "c"), "evil.example"]).returncode == 2
+
+
+# ── Caddy: тестовый файл ──────────────────────────────────────────────────────────────────────────────────────────────────
+def test_render_is_prod_file_plus_declared_changes():
+    text = R.render()
+    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    assert "draft:" not in code and "mesh-receiver" not in code, "ни draft, ни mesh-receiver в тестовом файле"
+    assert "import draft_stub" in code and "(draft_stub)" in code
+    assert "https://10.129.102.85:8443, https://192.168.0.44:8443 {" in code and "tls /certs/cert.pem /certs/key.pem" in code
+    assert "acme_ca" not in code and "admin off" in code
+    assert "connect-src 'self' blob: data:" in code and "img-src 'self' data: blob:" in code
+    assert not re.search(r"(connect|img)-src[^;\"]*https?:", code), "в CSP нет чужих хостов"
+    # боевые обработчики основного имени на месте (тот же файл): страницы /try, вебхуков на основном имени нет
+    prod = (ROOT / "caddy" / "Caddyfile.rem-lab").read_text(encoding="utf-8")
+    block = prod[prod.index("\nrem-lab.online {"):]
+    block = block[: block.index("\n}\n")]
+    for line in re.findall(r"^\t(?:import (site_\w+)|@(\w+) )", block, re.M):
+        name = next(x for x in line if x)
+        assert name in code, f"из блока основного имени пропало «{name}»"
+    assert "site_webhooks" not in block and "site_webhooks" not in text.split("https://10.129.102.85")[1]
+
+
+def test_render_secrets_not_inlined():
+    assert TOKEN not in R.render() and "{$TEST_ACCESS_TOKEN}" in R.render()
+
+
+class TlsCaddy:
+    """Настоящий Caddy (host-сеть) с тестовым файлом, свой сертификат и подставной app."""
+
+    def __init__(self, tmp: Path, expires: int = 9999999999, token: str = TOKEN):
+        self.tmp = tmp
+        self.name = f"te-caddy-{uuid.uuid4().hex[:8]}"
+        self.port = STAND.free_port()
+        self.app = STAND.service("app")
+        (tmp / "stubs" / "GET" / "api").mkdir(parents=True)
+        (tmp / "stubs" / "POST" / "api" / "render").mkdir(parents=True)
+        (tmp / "stubs" / "GET" / "api" / "job.json").write_text('{"status":"done","zapis":true}')
+        (tmp / "stubs" / "POST" / "api" / "render" / "frame.json").write_text('{"frame":"zapis"}')
+        assert run(["bash", str(TE / "gen-cert.sh"), str(tmp / "certs"), "127.0.0.1", "10.129.102.85", "192.168.0.44"]).returncode == 0
+        for p in (tmp / "certs").iterdir():
+            p.chmod(0o644)  # внутри контейнера Caddy читает от другого uid
+        conf = R.render([f"https://127.0.0.1:{self.port}"])
+        conf = conf.replace("remlab-app:3000", f"127.0.0.1:{self.app.server_port}")
+        (tmp / "Caddyfile").write_text(conf)
+        self.token, self.expires = token, expires
+        ctx = ssl.create_default_context(cafile=str(tmp / "certs" / "cert.pem"))
+        self.ctx = ctx
+
+    def start(self):
+        t = self.tmp
+        r = run(["docker", "run", "-d", "--rm", "--name", self.name, "--network", "host", "-e", f"TEST_ACCESS_TOKEN={self.token}", "-e", f"TEST_ACCESS_EXPIRES={self.expires}",
+                 "-v", f"{t}/Caddyfile:/etc/caddy/Caddyfile:ro", "-v", f"{t}/certs:/certs:ro", "-v", f"{t}/stubs:/srv/stubs:ro", STAND.IMAGE,
+                 "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"])
+        assert r.returncode == 0, r.stderr
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", self.port), timeout=0.3).close()
+                return self
+            except OSError:
+                time.sleep(0.1)
+        raise AssertionError("Caddy не поднялся: " + run(["docker", "logs", self.name]).stderr[-800:])
+
+    def stop(self):
+        run(["docker", "rm", "-f", self.name])
+        self.app.shutdown()
+
+    def logs(self) -> str:
+        r = run(["docker", "logs", self.name])
+        return r.stdout + r.stderr
+
+    def ask(self, method, path, headers=None, body=None):
+        c = http.client.HTTPSConnection("127.0.0.1", self.port, timeout=10, context=self.ctx)
+        c.request(method, path, body=body, headers=headers or {})
+        r = c.getresponse()
+        data = r.read().decode("utf-8", "replace")
+        out = (r.status, {k.lower(): v for k, v in r.getheaders()}, data)
+        c.close()
+        return out
+
+
+@pytest.fixture()
+def caddy(tmp_path):
+    c = TlsCaddy(tmp_path)
+    c.start()
+    yield c
+    c.stop()
+
+
+COOKIE = {"Cookie": f"rt_k={TOKEN}"}
+
+
+@needs_caddy
+def test_stranger_gets_403_everywhere(caddy):
+    for method, path in [("GET", "/try"), ("GET", "/api/health"), ("GET", "/demo/"), ("GET", "/"), ("POST", "/api/trial"), ("GET", "/api/job"),
+                         ("POST", "/api/render/frame"), ("GET", "/try/abc/tour"), ("GET", "/api/trial/worker/next")]:
+        st, h, body = caddy.ask(method, path, body=b"{}" if method == "POST" else None)
+        assert st == 403 and "UP:" not in body and "x-upstream" not in h, (method, path, st)
+    # неверный и усечённый ключ — тоже отказ; ключ в чужом регистре — отказ
+    for bad in (TOKEN[:-1], TOKEN.upper(), "x" * 32):
+        st, _, body = caddy.ask("GET", f"/try?k={bad}")
+        assert st == 403 and "UP:" not in body
+        st, _, _ = caddy.ask("GET", "/try", headers={"Cookie": f"rt_k={bad}"})
+        assert st == 403
+    st, _, _ = caddy.ask("GET", "/try", headers={"Cookie": f"rt_k={TOKEN}x"})
+    assert st == 403, "кука с лишним хвостом не подходит"
+    st, _, _ = caddy.ask("GET", "/try", headers={"Cookie": f"zrt_k={TOKEN}"})
+    assert st == 403, "кука с похожим именем не подходит"
+
+
+@needs_caddy
+def test_link_sets_cookie_and_strips_key_from_url(caddy):
+    st, h, _ = caddy.ask("GET", f"/try?k={TOKEN}")
+    assert st == 302 and h["location"] == "/try", "ключ из адреса убран"
+    assert TOKEN not in h["location"]
+    ck = h["set-cookie"]
+    assert f"rt_k={TOKEN}" in ck and "Secure" in ck and "HttpOnly" in ck and "Max-Age=2592000" in ck and "SameSite=Lax" in ck
+    assert h["referrer-policy"] == "no-referrer" and "no-store" in h["cache-control"]
+    st, h, body = caddy.ask("GET", "/try", headers=COOKIE)
+    assert st == 200 and body.startswith("UP:app GET /try")
+    st, h, _ = caddy.ask("GET", "/", headers=COOKIE)
+    assert st == 302 and h["location"] == "/try", "корень со ссылкой ведёт в /try, как на проде"
+
+
+@needs_caddy
+def test_with_cookie_site_works_and_csp_self_only(caddy):
+    st, h, body = caddy.ask("GET", "/api/health", headers=COOKIE)
+    assert st == 200 and "UP:app" in body
+    csp = h["content-security-policy"]
+    assert "connect-src 'self'" in csp and "img-src 'self'" in csp and "default-src 'self'" in csp
+    assert not re.search(r"https?://", csp), "в CSP нет чужих адресов"
+    # закрытое по Д1 остаётся закрытым и за ссылкой (тот же список «разрешено»)
+    st, _, _ = caddy.ask("GET", "/lab", headers=COOKIE)
+    assert st == 404
+    st, _, _ = caddy.ask("POST", "/api/leads/x", headers=COOKIE, body=b"{}")
+    assert st == 404, "приёмное (заявки, вебхуки) на основном имени закрыто и на стенде"
+
+
+@needs_caddy
+def test_worker_bearer_passes_without_link_but_only_worker_paths(caddy):
+    st, h, body = caddy.ask("POST", "/api/trial/worker/claim", headers={"Authorization": "Bearer dev-stend-token"}, body=b"{}")
+    assert st == 200 and "UP:app POST /api/trial/worker/claim" in body
+    st, _, _ = caddy.ask("POST", "/api/trial/worker/claim", body=b"{}")
+    assert st == 403, "без Bearer и без ссылки — отказ"
+    st, _, _ = caddy.ask("GET", "/api/health", headers={"Authorization": "Bearer dev-stend-token"})
+    assert st == 403, "Bearer открывает только ручки воркера"
+    st, _, _ = caddy.ask("GET", "/try", headers={"Authorization": "Bearer dev-stend-token"})
+    assert st == 403
+
+
+@needs_caddy
+def test_frame_handles_are_recorded_stubs_not_paid(caddy):
+    st, h, body = caddy.ask("GET", "/api/job", headers=COOKIE)
+    assert st == 200 and json.loads(body) == {"status": "done", "zapis": True} and "x-upstream" not in h
+    st, h, body = caddy.ask("POST", "/api/render/frame", headers={**COOKIE, "Content-Type": "application/json"}, body=b"{}")
+    assert st == 200 and json.loads(body) == {"frame": "zapis"}
+    # записи нет — честный отказ, наружу ничего не уходит, приложение не зовётся
+    st, h, body = caddy.ask("GET", "/api/draft/paid", headers=COOKIE)
+    assert st == 404 and "UP:" not in body and "x-upstream" not in h
+    # платное и рассылка на основном имени закрыты по Д1 и здесь (404 от общего «закрыто», не от заглушки)
+    for m, p in (("POST", "/api/warm"), ("POST", "/api/render"), ("POST", "/api/share")):
+        st, _, body = caddy.ask(m, p, headers=COOKIE, body=b"{}")
+        assert st == 404 and "UP:" not in body, (m, p)
+
+
+@needs_caddy
+def test_token_never_in_caddy_log(caddy):
+    caddy.ask("GET", f"/try?k={TOKEN}")
+    caddy.ask("GET", "/try", headers=COOKIE)
+    caddy.ask("GET", f"/try?k={'Z' * 32}")
+    caddy.ask("GET", "/api/trial/worker/next", headers={"Authorization": "Bearer secret-bearer-value-123456"})
+    time.sleep(0.5)
+    log = caddy.logs()
+    assert '"request"' in log, "журнал пуст — проверка ничего не доказывает"
+    assert TOKEN not in log and "secret-bearer-value" not in log and "Z" * 32 not in log
+
+
+@needs_caddy
+def test_expired_link_is_closed(tmp_path):
+    c = TlsCaddy(tmp_path, expires=1)
+    try:
+        c.start()
+        st, _, _ = c.ask("GET", f"/try?k={TOKEN}")
+        assert st == 403, "по просроченной ссылке куку не выдаём"
+        st, _, _ = c.ask("GET", "/try", headers=COOKIE)
+        assert st == 403, "кука с вышедшим сроком не работает"
+    finally:
+        c.stop()
+
+
+# ── А7/А2/А8: обновление ──────────────────────────────────────────────────────────────────────────────────────────────────
+def lon(h, m, day=(2026, 12, 22)):
+    return datetime(*day, h, m, tzinfo=LONDON)
+
+
+@pytest.mark.parametrize("h,m,inside", [(1, 9, False), (1, 10, True), (3, 0, True), (5, 9, True), (5, 10, False), (12, 0, False), (0, 30, False)])
+def test_window_01_10_to_05_10_london(h, m, inside):
+    assert U.v_okne(lon(h, m)) is inside
+
+
+def test_window_is_london_time_not_utc_or_moscow():
+    summer = datetime(2026, 7, 1, 0, 30, tzinfo=ZoneInfo("UTC"))      # лето: Лондон = UTC+1 → 01:30 → окно
+    assert U.v_okne(summer)
+    assert not U.v_okne(datetime(2026, 12, 22, 4, 0, tzinfo=ZoneInfo("Europe/Moscow")))   # 04:00 МСК = 01:00 Лондон зимой → ещё не окно
+
+
+def run_(sha, created, concl="success", event="push", branch="main"):
+    return {"head_sha": sha, "created_at": created, "conclusion": concl, "event": event, "head_branch": branch, "status": "completed"}
+
+
+def test_pick_only_green_ci_on_main_push():
+    ahead = lambda b, h: True  # noqa: E731
+    assert U.vybrat_vypusk([run_(SHA1, "2026-12-22T10:00:00Z", concl="failure")], None, ahead) is None
+    assert U.vybrat_vypusk([run_(SHA1, "2026-12-22T10:00:00Z", branch="feature")], None, ahead) is None
+    assert U.vybrat_vypusk([run_(SHA1, "2026-12-22T10:00:00Z", event="workflow_dispatch")], None, ahead) is None
+    assert U.vybrat_vypusk([{**run_(SHA1, "2026-12-22T10:00:00Z"), "status": "in_progress"}], None, ahead) is None
+    assert U.vybrat_vypusk([run_("zz", "2026-12-22T10:00:00Z")], None, ahead) is None, "не SHA — отказ"
+
+
+def test_pick_newest_and_monotonic():
+    runs = [run_(SHA1, "2026-12-22T09:00:00Z"), run_(SHA3, "2026-12-22T11:00:00Z"), run_(SHA2, "2026-12-22T10:00:00Z")]
+    order = {SHA1: 1, SHA2: 2, SHA3: 3}
+    ahead = lambda b, h: order[h] > order[b]  # noqa: E731
+    assert U.vybrat_vypusk(runs, None, ahead)["head_sha"] == SHA3
+    assert U.vybrat_vypusk(runs, SHA1, ahead)["head_sha"] == SHA3
+    assert U.vybrat_vypusk(runs, SHA3, ahead) is None, "самый новый уже стоит"
+    # запоздавший зелёный запуск СТАРОГО коммита (завершился позже) не откатывает стенд назад
+    late = [run_(SHA2, "2026-12-22T12:00:00Z"), run_(SHA3, "2026-12-22T11:00:00Z")]
+    assert U.vybrat_vypusk(late, SHA3, ahead) is None
+    # разошедшийся (не впереди) — пропуск, берётся следующий, который впереди
+    div = [run_(SHA3, "2026-12-22T12:00:00Z"), run_(SHA2, "2026-12-22T11:00:00Z")]
+    only2 = lambda b, h: h == SHA2  # noqa: E731
+    assert U.vybrat_vypusk(div, SHA1, only2)["head_sha"] == SHA2
+
+
+def test_digest_is_sha256_of_manifest_and_platforms():
+    raw = json.dumps({"manifests": [{"platform": {"os": "linux", "architecture": "arm64"}}, {"platform": {"os": "linux", "architecture": "amd64"}}]}).encode()
+    d, plats = U.digest_i_platformy(raw)
+    assert d == "sha256:" + hashlib.sha256(raw).hexdigest() and U.DIGEST_RE.match(d)
+    assert "linux/amd64" in plats and "linux/arm64" in plats
+    d2, p2 = U.digest_i_platformy(json.dumps({"manifests": [{"platform": {"os": "linux", "architecture": "arm64"}}]}).encode())
+    assert U.NEED_PLATFORM not in p2
+
+
+def good_health(sha=SHA1, show="ok", ok=True):
+    return json.dumps({"ok": ok, "service": "remlab", "version": sha, "checks": {"db": "ok", "showcase": show}})
+
+
+def test_three_separate_health_checks():
+    r = U.razbor_zdorovya(good_health(), SHA1)
+    assert all(ok for ok, _ in r.values()) and set(r) == {"health", "versiya", "vitrina"}
+    r = U.razbor_zdorovya(good_health(show="fail", ok=True), SHA1)
+    assert [k for k, (ok, _) in r.items() if not ok] == ["vitrina"], "неисправная витрина — отдельный красный"
+    r = U.razbor_zdorovya(good_health(sha=SHA2), SHA1)
+    assert [k for k, (ok, _) in r.items() if not ok] == ["versiya"]
+    r = U.razbor_zdorovya(good_health(ok=False), SHA1)
+    assert not r["health"][0]
+    assert not any(ok for ok, _ in U.razbor_zdorovya("<html>502</html>", SHA1).values())
+
+
+class Fake(U.Obnovlenie):
+    """Без сети и docker: журнал вызовов, подставные ответы."""
+
+    def __init__(self, env_dir, **kw):
+        super().__init__(env_dir, sreda=env_dir, now=kw.pop("now", lambda: lon(12, 0)))
+        self.calls: list[str] = []
+        self.runs = [run_(SHA2, "2026-12-22T10:00:00Z")]
+        self.plats = ["linux/amd64", "linux/arm64"]
+        self.running = True
+        self.mounted = True
+        self.health = [good_health(SHA2)]
+        self.apply_fail = None
+
+    def sh(self, args, inp=None, env=None, timeout=600):
+        a = " ".join(str(x) for x in args)
+        self.calls.append(a)
+        rc = 0
+        if "check-mount.sh" in a:
+            rc = 0 if self.mounted else 1
+        elif a.endswith("stend.sh rabotaet"):
+            rc = 0 if self.running else 1
+        return subprocess.CompletedProcess(args, rc, b"", b"")
+
+    def spisok_zapuskov(self):
+        self.calls.append("github:runs")
+        return self.runs
+
+    def vperedi(self, base, head):
+        return head > base
+
+    def digest_vypuska(self, sha):
+        return DIG, self.plats
+
+    def razlozhit_vypusk(self, sha):
+        self.calls.append("razlozhit")
+        return self.env_dir / "release" / sha
+
+    def primenit_vypusk(self, rel, sha, image):
+        self.calls.append(f"primenit {sha[:3]}")
+        if self.apply_fail:
+            raise RuntimeError(self.apply_fail)
+        self.zapisat_env({"REMLAB_IMAGE": image, "APP_VERSION": sha})
+
+    def zdorove(self):
+        return self.health.pop(0) if len(self.health) > 1 else self.health[0]
+
+    def spit(self, sec):
+        pass
+
+
+def env_dir(tmp_path, applied=None):
+    d = tmp_path / "stend"
+    d.mkdir()
+    f = d / "stend.env"
+    f.write_text(f"REMLAB_IMAGE=ghcr.io/o/remlab-app@sha256:{'b' * 64}\nAPP_VERSION={SHA1}\nPOSTGRES_PASSWORD=pw\nTEST_ACCESS_TOKEN={TOKEN}\nTEST_ACCESS_EXPIRES=9999999999\n")
+    f.chmod(0o600)
+    if applied:
+        (d / "state").mkdir()
+        (d / "state" / "applied.json").write_text(json.dumps(applied))
+    return d
+
+
+def test_update_night_window_does_nothing(tmp_path):
+    f = Fake(env_dir(tmp_path), now=lambda: lon(2, 0))
+    assert "окно ночных работ" in f.projti()
+    assert f.calls == []
+
+
+def test_update_no_disk_nothing(tmp_path):
+    f = Fake(env_dir(tmp_path))
+    f.mounted = False
+    assert "не смонтирован" in f.projti() and not any(c.startswith("primenit") for c in f.calls)
+
+
+def test_update_nothing_new(tmp_path):
+    f = Fake(env_dir(tmp_path, applied={"sha": SHA2, "image": "x"}))
+    assert "нечего" in f.projti() and "razlozhit" not in f.calls
+
+
+def test_update_single_arch_image_refused_a2(tmp_path):
+    f = Fake(env_dir(tmp_path))
+    f.plats = ["linux/arm64"]
+    out = f.projti()
+    assert "ОТКАЗ" in out and "мультиархитектурный" in out and "razlozhit" not in f.calls
+
+
+def test_update_stopped_stand_is_not_started(tmp_path):
+    f = Fake(env_dir(tmp_path))
+    f.running = False
+    out = f.projti()
+    assert "стенд остановлен" in out and "razlozhit" not in f.calls
+    assert not any("zapusk" in c for c in f.calls), "таймер не поднимает остановленный стенд"
+
+
+def test_update_proba_changes_nothing(tmp_path):
+    d = env_dir(tmp_path)
+    before = (d / "stend.env").read_text()
+    f = Fake(d)
+    assert f.projti(proba=True).startswith("ПРОБА") and (d / "stend.env").read_text() == before and "razlozhit" not in f.calls
+
+
+def test_update_green_path_records_digest_and_result(tmp_path):
+    d = env_dir(tmp_path, applied={"sha": SHA1, "image": f"ghcr.io/o/remlab-app@sha256:{'b' * 64}"})
+    f = Fake(d)
+    out = f.projti()
+    assert out.startswith("Тест зелёный: версия " + SHA2[:12]) and "health" in out and "versiya" in out and "vitrina" in out
+    st = json.loads((d / "state" / "applied.json").read_text())
+    assert st["sha"] == SHA2 and st["image"].endswith("@" + DIG) and st["prev"]["sha"] == SHA1
+    assert json.loads((d / "state" / "last_result.json").read_text())["zeleny"] is True
+    env = (d / "stend.env").read_text()
+    assert f"REMLAB_IMAGE={U.IMAGE_REPO}@{DIG}" in env and f"APP_VERSION={SHA2}" in env
+    assert TOKEN not in out
+
+
+def test_update_red_showcase_rolls_app_back_keeps_state(tmp_path):
+    prev_img = f"ghcr.io/o/remlab-app@sha256:{'b' * 64}"
+    d = env_dir(tmp_path, applied={"sha": SHA1, "image": prev_img})
+    f = Fake(d)
+    f.health = [good_health(SHA2, show="fail")]
+    out = f.projti()
+    assert out.startswith("Тест красный") and "vitrina" in out and "база назад не откатывается" in out
+    assert json.loads((d / "state" / "applied.json").read_text())["sha"] == SHA1, "применённым остаётся прежний"
+    env = (d / "stend.env").read_text()
+    assert f"REMLAB_IMAGE={prev_img}" in env and f"APP_VERSION={SHA1}" in env
+    assert any(c.endswith("stend.sh obnovit app") for c in f.calls), "app возвращён на прежний digest"
+    assert json.loads((d / "state" / "last_result.json").read_text())["zeleny"] is False
+
+
+def test_update_step_failure_is_red_not_exception(tmp_path):
+    d = env_dir(tmp_path, applied={"sha": SHA1, "image": f"ghcr.io/o/remlab-app@sha256:{'b' * 64}"})
+    f = Fake(d)
+    f.apply_fail = "db/init не применился"
+    out = f.projti()
+    assert out.startswith("Тест красный") and "db/init не применился" in out
+
+
+def test_update_one_at_a_time(tmp_path):
+    d = env_dir(tmp_path)
+    (d / "state").mkdir()
+    held = open(d / "state" / "update.lock", "w")
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        f = Fake(d)
+        assert "замок" in f.projti() and f.calls == []
+    finally:
+        held.close()
+
+
+def test_env_rewrite_keeps_mode_and_other_keys(tmp_path):
+    d = env_dir(tmp_path)
+    f = Fake(d)
+    f.zapisat_env({"APP_VERSION": SHA3, "NEW_KEY": "1"})
+    p = d / "stend.env"
+    assert stat.S_IMODE(p.stat().st_mode) == 0o600
+    got = f.prochitat_env()
+    assert got["APP_VERSION"] == SHA3 and got["NEW_KEY"] == "1" and got["POSTGRES_PASSWORD"] == "pw" and got["TEST_ACCESS_TOKEN"] == TOKEN
+
+
+def test_new_link_token_shape_and_not_printed(tmp_path):
+    d = env_dir(tmp_path)
+    f = Fake(d)
+    out = f.novaya_ssylka()
+    env = f.prochitat_env()
+    tok = env["TEST_ACCESS_TOKEN"]
+    assert tok != TOKEN and re.fullmatch(r"[A-Za-z0-9_-]{32}", tok), "≥22 знаков из набора, который журнал маскирует"
+    assert tok not in out
+    exp = int(env["TEST_ACCESS_EXPIRES"])
+    assert abs(exp - (time.time() + 30 * 86400)) < 120
+    assert any(c.endswith("stend.sh obnovit caddy") for c in f.calls)
+
+
+def test_cli_v_okne_exit_codes():
+    r = run([sys.executable, str(TE / "test_env_update.py"), "--v-okne"])
+    assert r.returncode in (0, 1) and r.stderr == ""
+
+
+# ── общий порядок: файлы на месте, права, без «/tmp» и секретов ───────────────────────────────────────────────────────────
+def test_scripts_are_executable_and_valid_shell():
+    for n in ("check-mount.sh", "gen-cert.sh", "stend.sh", "egress-check.sh"):
+        p = TE / n
+        assert p.exists() and os.access(p, os.X_OK), f"{n}: нет бита исполнения"
+        assert run(["bash", "-n", str(p)]).returncode == 0, n
+
+
+def test_no_secret_values_in_repo_files():
+    for p in TE.iterdir():
+        if p.is_file():
+            t = p.read_text(encoding="utf-8", errors="replace")
+            for m in re.finditer(r"(?i)(?:password|token|secret)\s*=\s*([A-Za-z0-9+/_-]{16,})", t):
+                assert re.fullmatch(r"[A-Z_]+", m.group(1)), f"{p.name}: похоже на значение секрета: {m.group(0)[:12]}…"  # ИМЯ_ПЕРЕМЕННОЙ — не значение
+            assert "BEGIN PRIVATE KEY" not in t
+
+
+def test_egress_check_script_covers_all_services_and_expects_failure():
+    t = (TE / "egress-check.sh").read_text(encoding="utf-8")
+    for svc in ("caddy", "app", "db", "imagor"):
+        assert svc in t
+    assert "1.1.1.1" in t and "выход наружу ЕСТЬ" in t and "ghcr.io" in t

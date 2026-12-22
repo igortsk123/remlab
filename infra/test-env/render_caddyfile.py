@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Z101 · план А (А1, А4, А6): тестовый Caddyfile стенда `remlab-test` из боевого `caddy/Caddyfile.rem-lab`.
+
+Тест = тот же файл (v3.5 п. 2.2, Д5): берутся ВСЕ общие сниппеты и обработчики основного имени `rem-lab.online`, меняются ТОЛЬКО объявленные места:
+  1. адрес сайта — оба адреса стенда (`https://10.129.102.85:8443`, запасной `https://192.168.0.44:8443`) вместо `rem-lab.online`; свой сертификат (А6);
+  2. глобальный блок — без Let's Encrypt, без admin-порта;
+  3. сервис кадров `draft:8099` (пять ручек `/api/draft*`, `/api/warm*`, `/api/render*`, `/api/job*`, `/api/share*`) — записанные ответы-заглушки из каталога стенда
+     (`/srv/stubs/<МЕТОД>/<путь>.json`; записи нет → 404 «нет записи», платного чтения нет);
+  4. «ворота» личной ссылки (А6/Г1): без ссылки или куки — 403 на всё (страницы, API, файлы); ссылка `?k=<токен>` ставит куку и убирается из адреса;
+  5. CSP стенда `connect-src/img-src 'self'` (А4 г): страница не может обратиться к чужому хосту.
+Секретов в файле нет: токен и срок читаются Caddy из окружения (`{$TEST_ACCESS_TOKEN}`, `{$TEST_ACCESS_EXPIRES}`).
+
+  python3 infra/test-env/render_caddyfile.py > Caddyfile.test
+  python3 infra/test-env/render_caddyfile.py --adresa https://127.0.0.1:18443 --cert /certs/cert.pem --key /certs/key.pem
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "caddy" / "Caddyfile.rem-lab"
+ADRESA = ["https://10.129.102.85:8443", "https://192.168.0.44:8443"]
+MAIN = "rem-lab.online"
+# CSP стенда (А4 г): всё только со своего источника; blob:/data: — для 3D (glb через blob), картинок и воркеров страницы.
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: data:; "
+       "worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'")
+
+STUB = """(draft_stub) {
+	# записанный ответ: /srv/stubs/<МЕТОД>/<путь>.json; нет записи — честный отказ, не платное чтение (v3.5 п. 2.2, 2.3)
+	# (route — чтобы порядок был как написан: сперва путь по исходному методу, потом метод → GET, иначе file_server ответит 405 на POST)
+	route {
+		rewrite * /{http.request.method}{http.request.uri.path}.json
+		method * GET
+		root * /srv/stubs
+		file_server
+	}
+}
+"""
+
+# ворота личной ссылки (А6, Г1): ключ в адресе → кука → редирект без ключа; без куки — 403 на всё; срок — {$TEST_ACCESS_EXPIRES} (секунды Unix)
+GATE = """(test_gate) {
+	@gate_link {
+		query k={$TEST_ACCESS_TOKEN}
+		expression `int({time.now.unix}) < {$TEST_ACCESS_EXPIRES}`
+	}
+	handle @gate_link {
+		header Set-Cookie "rt_k={$TEST_ACCESS_TOKEN}; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax"
+		header Referrer-Policy "no-referrer"
+		header Cache-Control "private, no-store"
+		redir {http.request.uri.path} 302
+	}
+	# воркер /try на pakardev (v3.5 п. 2.3) ключа-ссылки не имеет — только `Authorization: Bearer <именной токен>`; токен проверяет приложение (`dev-stend`)
+	# закрыто, если (НЕТ действующей куки со ссылкой) И (это не запрос воркера с именным токеном)
+	@gate_closed {
+		not {
+			header_regexp gate Cookie (?:^|;\\s*)rt_k={$TEST_ACCESS_TOKEN}(?:;|$)
+			expression `int({time.now.unix}) < {$TEST_ACCESS_EXPIRES}`
+		}
+		not {
+			path /api/trial/worker/*
+			header Authorization "Bearer *"
+		}
+	}
+	handle @gate_closed {
+		header Cache-Control "no-store"
+		respond "Нет доступа" 403
+	}
+	header {
+		defer
+		Content-Security-Policy "__CSP__"
+		Referrer-Policy "no-referrer"
+	}
+}
+""".replace("__CSP__", CSP)
+
+
+def split_blocks(text: str) -> list[tuple[str, str]]:
+    """Верхний уровень файла: [(заголовок, полный текст блока с комментарием перед ним)] — по строкам без отступа."""
+    out, cur, head = [], [], None
+    for line in text.splitlines(keepends=True):
+        if head is None:
+            if line.rstrip().endswith("{") and not line.startswith(("\t", " ", "#")):
+                head = line.rstrip()[:-1].strip()
+            cur.append(line)
+            if head is not None:
+                continue
+            if not line.strip() or line.startswith("#"):
+                continue
+        else:
+            cur.append(line)
+            if line.startswith("}"):
+                out.append((head, "".join(cur)))
+                cur, head = [], None
+    return out
+
+
+def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: str = "/certs/key.pem") -> str:
+    text = SRC.read_text(encoding="utf-8")
+    blocks = split_blocks(text)
+    heads = [h for h, _ in blocks]
+    assert heads[0] == "" or heads[0].startswith("(") or True
+    # приёмник мешей (`mesh-receiver`) на стенде не ставим (А1); его сниппет основное имя и так не подключает
+    snippets = [b for h, b in blocks if h.startswith("(") and "mesh-receiver" not in b]
+    main = [b for h, b in blocks if h == MAIN]
+    assert len(main) == 1, f"нет блока {MAIN} в {SRC.name}"
+    body = main[0]
+    body = body[body.index("{\n") + 2: body.rindex("}")]
+    # сервис кадров → записанные ответы (пять ручек плана А1)
+    # `redir` исполняется раньше любых `handle` и открыл бы корень мимо ворот: делаем его обычным обработчиком — после ворот
+    assert "\tredir / /try 302\n" in body, "в блоке основного имени нет `redir / /try 302` — проверить Д1"
+    body = body.replace("\tredir / /try 302\n", "\t@kornevoj path /\n\thandle @kornevoj {\n\t\tredir * /try 302\n\t}\n")
+    pat = r"reverse_proxy draft:8099 \{\n\t+import retry_restart\n\t+\}"
+    body = re.sub(pat, "import draft_stub", body)
+    sn, n = [], 0
+    for s in snippets:
+        s2, k = re.subn(pat, "import draft_stub", s)
+        sn.append(s2)
+        n += k
+    assert n >= 3, f"в сниппетах ждали ≥3 обращений к draft:8099 (/api/render/frame, /api/job, /api/draft/paid), нашли {n} — проверить Д1"
+    glob = "{\n\tadmin off\n\tauto_https disable_redirects\n\tskip_install_trust\n}\n"
+    addr = ", ".join(adresa or ADRESA)
+    out = [
+        "# СОБРАНО infra/test-env/render_caddyfile.py из caddy/Caddyfile.rem-lab — руками не править (тест = тот же файл, объявленные отличия — в шапке скрипта).\n",
+        glob, "\n", "".join(s + "\n" for s in sn), STUB, "\n", GATE, "\n",
+        f"{addr} {{\n\ttls {cert} {key}\n\timport test_gate\n", body, "}\n",
+    ]
+    # draft_stub использован в сниппетах до объявления — Caddy это допускает (сниппеты собираются до разбора сайтов)
+    return "".join(out)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--adresa", nargs="+", default=ADRESA, help="адреса сайта стенда")
+    ap.add_argument("--cert", default="/certs/cert.pem")
+    ap.add_argument("--key", default="/certs/key.pem")
+    a = ap.parse_args(argv)
+    sys.stdout.write(render(a.adresa, a.cert, a.key))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

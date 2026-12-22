@@ -1,0 +1,13 @@
+# Z101 · план А8: перед ночными работами (01:10–05:10 по Лондону) стенд остановлен. Запускает remlab-test-stop.timer в 01:05; утром стенд поднимается по требованию (stend.sh zapusk).
+[Unit]
+Description=remlab-test: остановить стенд перед ночными работами
+RequiresMountsFor=/mnt/test-sreda
+ConditionPathIsMountPoint=/mnt/test-sreda
+
+[Service]
+Type=oneshot
+User=remlab-test
+Group=remlab-test
+Environment=HOME=/mnt/test-sreda/home
+Environment=TEST_ENV_DIR=/mnt/test-sreda/stend
+ExecStart=/opt/remlab-test/infra/test-env/stend.sh stop

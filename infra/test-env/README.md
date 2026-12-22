@@ -1,0 +1,44 @@
+# Тестовый сайт на pakardev (Z101, план А) — `infra/test-env/`
+
+Зачем: каждый выпуск сначала проверяется на копии сайта, и только зелёный выпуск ворота (раздел Г) пускают на прод. Ничего здесь не касается прода,
+Docker самого pakardev (`/var/lib/docker`) и общих портов.
+
+**Что есть в репозитории (код, без диска и sudo):**
+
+| файл | зачем (пункт плана) |
+|---|---|
+| `compose.yml` | проект `remlab-test`: caddy, app, db (pg17+pgvector), imagor, traces-init; сеть `internal` без выхода наружу; образ app только по digest; лимиты ≤ 3,5 ГБ; журналы `local` (А1, А2, А4, А5) |
+| `render_caddyfile.py` | тестовый Caddyfile из боевого `caddy/Caddyfile.rem-lab`: те же обработчики основного имени; пять ручек кадров — записанные заглушки; ворота личной ссылки; CSP `'self'` (А4, А6) |
+| `gen-cert.sh` | локальный сертификат, SAN = `10.129.102.85` и `192.168.0.44` (А6) |
+| `check-mount.sh` | «диск `/mnt/test-sreda` на месте»: точка монтирования, ext4, метка `test-sreda`, не только чтение (А5) |
+| `remlab-test-docker.service` | rootless-Docker под `remlab-test`: `RequiresMountsFor`, проверка диска до запуска, всё на диске, 3,5 ГБ и 2 ядра (А5) |
+| `stend.sh` | `zapusk`, `stop`, `status`, `ssylka` (личная ссылка); отказывает без диска, без своего сокета, при теге вместо digest (А2, А8) |
+| `test_env_update.py` + `remlab-test-update.{service,timer}` | автообновление раз в 5 мин после зелёного `ci.yml` main (А7) |
+| `remlab-test-stop.{service,timer}` | остановка стенда в 01:05 Лондон — перед ночными работами 01:10–05:10 (А8) |
+| `egress-check.sh` | репетиция закрытого контура: из каждого контейнера наружу не выйти (А4 б, А10) |
+| `tools/ops/tests/test_test_env.py` | проверки А10 тестами (60 штук; настоящий Caddy, compose, юниты, обновление) |
+
+## Как работает обновление (А7)
+Раз в 5 минут: берётся последний **успешный** запуск `ci.yml` на main (событие push), строго впереди применённого по порядку коммитов (GitHub compare);
+digest = sha256 манифеста образа `ghcr.io/…/remlab-app:<SHA>`, в нём обязан быть `linux/amd64` (А2). Дальше: файлы того же выпуска (`db/init`, Caddyfile) →
+`db/init` на живой базе → перезапуск `app` → три проверки: `/api/health` `ok`, версия == SHA, `checks.showcase` == `ok`. Красный → `app` возвращается на прежний
+digest (базу назад не откатываем), итог — строкой «Тест зелёный/красный: версия …» в журнал и `state/last_result.json`. Не работает с 01:10 до 05:10 по Лондону
+и не поднимает остановленный стенд. Один проход за раз (замок).
+
+## Подготовка (делает директор, sudo; в репозитории этого нет)
+1. Диск `/dev/sdc`: раздел, `mkfs.ext4 -L test-sreda`, `chattr +i /mnt/test-sreda` на пустом каталоге до монтирования, fstab `UUID=… /mnt/test-sreda ext4 defaults,nofail,noatime 0 2`.
+2. Пользователь `remlab-test` (home `/mnt/test-sreda/home`), `loginctl enable-linger remlab-test`, `apt install uidmap slirp4netns`, subuid/subgid.
+3. Каталоги на диске: `home run tmp cache docker stend` (владелец `remlab-test`, `run` — 700). Скопировать `infra/test-env/` в `/opt/remlab-test/infra/test-env/` (root, не писать другим).
+4. Юниты из этой папки — в `/etc/systemd/system/`, `systemctl enable --now remlab-test-docker.service`, потом `remlab-test-update.timer` и `remlab-test-stop.timer`.
+5. Под `remlab-test`: `dockerd-rootless-setuptool.sh install` не нужен (демон ведёт системный юнит); `gen-cert.sh /mnt/test-sreda/stend/certs`; `stend.env` (600) — `REMLAB_IMAGE`, `APP_VERSION`, `POSTGRES_PASSWORD`, `TEST_ACCESS_TOKEN`, `TEST_ACCESS_EXPIRES`, `TRIAL_WORKER_TOKENS=dev-stend=<sha256 токена воркера>`; `test_env_update.py --novaya-ssylka` выпускает ссылку.
+6. ufw: порт 8443 только с компьютера владельца (ZeroTier). Воркер /try стенда — служба на pakardev с `IPAddressDeny=any` (v3.5 п. 2.3).
+7. Заглушки пяти ручек кадров — один раз снять с готового публичного тура в `/mnt/test-sreda/stend/stubs/<МЕТОД>/<путь>.json`. Нет записи → 404.
+
+## Сеть
+Контейнеры живут только в `internal` (`internal: true`). Caddy дополнительно стоит в `front` ради публикации порта на двух адресах; сеть `front` без маскарада.
+Демону выход нужен только для скачивания образов по digest. **Проверка на живом стенде обязательна:** `egress-check.sh` (наружу не выходит ни один контейнер) и счётчики `nft`/`ss` (v3.5 п. 2.7).
+Если Docker этой версии не публикует порт из `front` без маскарада — править сеть, но не открывать `internal`.
+
+## Что не сделано здесь (по границам задачи)
+Мультиархитектурный образ в `ci.yml` (А2), ворота и бот выкладки (Г), автопроверки Г1 (смок-страницы, Playwright «нет чужих хостов», узкий e2e), сторож «стенд без диска», воркер /try стенда.
+Проверки, которым нужен живой стенд (А10: пробная выкладка и откат, `egress-check.sh`, репетиция «нет чужих хостов»), запускаются после подготовки диска.

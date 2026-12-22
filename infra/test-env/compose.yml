@@ -1,0 +1,150 @@
+# Z101 · план А (А1, А2, А4, А5, А6): тестовый сайт на pakardev — compose-проект `remlab-test` в rootless-Docker под пользователем `remlab-test`
+# (юнит `remlab-test-docker.service`, диск `/mnt/test-sreda`). Запуск — только `infra/test-env/stend.sh` (он проверяет диск, образ по digest и пишет окружение).
+# Состав как на проде: caddy, app, db (pg17 + pgvector), imagor, traces-init. НЕТ: `draft` и `mesh-receiver` (А1; пять ручек кадров — записанные ответы в Caddy),
+# ключей Gemini/Vercel/платёжных/Telegram (А4 а), внешнего выхода (сети ниже). Воркер /try — служба на pakardev, не контейнер (v3.5 п. 2.3).
+#
+# Лимиты (А5): всего 3,5 ГБ на среду (юнит MemoryMax) — app 1, db 1, imagor 0,25, caddy 0,13, остальное — демон и запас; 2 ядра (юнит CPUQuota=200%).
+# Журналы контейнеров — драйвер `local` с ротацией (не `json-file`; диск стенда ограничен). Порты 3001–3010, 8600, 8791, 187xx и 5433 не занимаем (А8).
+name: remlab-test
+
+services:
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2.8-alpine}
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    # порт публикуем ТОЛЬКО на двух адресах стенда (А6): основной ZeroTier и запасной LAN; не 0.0.0.0
+    ports:
+      - "${TEST_ADDR_MAIN:-10.129.102.85}:8443:8443"
+      - "${TEST_ADDR_LAN:-192.168.0.44}:8443:8443"
+    environment:
+      - TEST_ACCESS_TOKEN=${TEST_ACCESS_TOKEN:?нет TEST_ACCESS_TOKEN — личная ссылка (stend.sh ссылка)}
+      - TEST_ACCESS_EXPIRES=${TEST_ACCESS_EXPIRES:?нет TEST_ACCESS_EXPIRES — срок ссылки, секунды Unix}
+    volumes:
+      - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/certs:/certs:ro
+      - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/stubs:/srv/stubs:ro
+      # статика, которая уходит на сайт (А5): демо и проверочные страницы по списку; `/test/` целиком НЕ переносим
+      - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/demo:/srv/demo:ro
+      - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/test:/srv/test:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [front, internal]
+    mem_limit: 130m
+    cpus: 0.5
+    logging: &log
+      driver: local
+      options: { max-size: "10m", max-file: "3" }
+
+  # тот же приём, что на проде: том трейсов принадлежит root, а app работает под nextjs (uid 1001)
+  traces-init:
+    image: ${ALPINE_IMAGE:-alpine:3.20}
+    command: ["sh", "-c", "mkdir -p /data /trial && chown -R 1001:65533 /data /trial && chmod -R u+rwX /data /trial"]
+    volumes:
+      - remlab-traces:/data
+      - remlab-trial:/trial
+    restart: "no"
+    networks: [internal]
+    logging:
+      driver: local
+      options: { max-size: "1m", max-file: "1" }
+
+  app:
+    # А2: ТОЛЬКО образ по digest `…@sha256:…` (тег изменяем); stend.sh отказывает без digest
+    image: ${REMLAB_IMAGE:?нужен образ сайта по digest ghcr.io/…/remlab-app@sha256:…}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      traces-init:
+        condition: service_completed_successfully
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - APP_VERSION=${APP_VERSION:?нет APP_VERSION — SHA коммита выпуска}
+      - DATABASE_URL=postgres://remlab:${POSTGRES_PASSWORD:?нет POSTGRES_PASSWORD}@db:5432/remlab
+      # А6: публичные адреса приложения — адрес стенда с портом (Host/Origin сверяются с ним, куки Secure)
+      - APP_URL=${TEST_PUBLIC_URL:-https://10.129.102.85:8443}
+      - TRACE_PUBLIC_BASE_URL=${TEST_PUBLIC_URL:-https://10.129.102.85:8443}
+      - TRACE_DIR=/app/data/traces
+      - IMAGOR_BASE_URL=http://imagor:8000
+      - TRACE_RETENTION_DAYS=90
+      - TRIAL_DIR=/app/data/trial
+      - TRIAL_READER=etazhi
+      - TRIAL_DORABOTKA=1
+      - ETAZHI_DORABOTKA=1
+      # А4 (в): платное закрыто потолком 1 в сутки при ОТСУТСТВУЮЩИХ ключах (ключей нет вовсе, значение 0 код считает «по умолчанию» — поэтому 1)
+      - PAID_DAILY_CAP_PARSE=1
+      - PAID_DAILY_CAP_GEN=1
+      # v3.5 п. 2.3–2.4: задания /try разрешены в закрытом контуре; воркер — свой, именной токен `dev-stend`; значение `dev-stend=sha256(токен)` — из окружения стенда
+      - TRIAL_WORKER_TOKENS=${TRIAL_WORKER_TOKENS:-}
+      - TRIAL_WORKER_SINGLE=1
+      - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-50}
+      - TRIAL_QUEUE_MAX=${TRIAL_QUEUE_MAX:-5}
+      # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_*, MANAGER_TG_*, TRIAL_OWN_KEY, MESH_REVIEW_*, INTERNAL_API_TOKEN, PARSE_PROXY_URLS
+    volumes:
+      - remlab-traces:/app/data/traces
+      - remlab-trial:/app/data/trial
+      - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/demo:/srv/demo:ro
+    networks:
+      internal:
+        aliases: [remlab-app]   # Caddyfile прода обращается к `remlab-app:3000` — тот же файл без правок
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging: *log
+
+  imagor:
+    image: ${IMAGOR_IMAGE:-shumc/imagor:latest}
+    restart: unless-stopped
+    environment:
+      - PORT=8000
+      - IMAGOR_UNSAFE=1
+      - FILE_LOADER_BASE_DIR=/mnt/data
+    volumes:
+      - remlab-traces:/mnt/data:ro
+    networks: [internal]
+    mem_limit: 256m
+    logging: *log
+
+  db:
+    image: ${DB_IMAGE:-pgvector/pgvector:pg17}
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=50"]
+    environment:
+      - POSTGRES_USER=remlab
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?нет POSTGRES_PASSWORD}
+      - POSTGRES_DB=remlab
+    volumes:
+      - remlab-db:/var/lib/postgresql/data
+      # схема прода — `db/init` ТОГО ЖЕ выпуска (А4, А7): stend.sh кладёт сюда копию из выбранного SHA; на живой базе её применяет apply-db-init.sh
+      - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/db-init:/docker-entrypoint-initdb.d:ro
+    networks: [internal]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U remlab -d remlab"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *log
+
+networks:
+  # `internal` — все контейнеры; выхода наружу нет (А4 б, v3.5 п. 2.1)
+  internal:
+    internal: true
+  # `front` — только для публикации порта Caddy; без маскарада — наружу из неё пакеты не уходят; у Caddy ключей нет, чужих хостов он не зовёт
+  front:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  remlab-db:
+  remlab-traces:
+  remlab-trial:
+  caddy-data:
+  caddy-config:

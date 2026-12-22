@@ -1,0 +1,52 @@
+# Z101 · план А5: rootless-Docker стенда `remlab-test` — СИСТЕМНЫЙ юнит под пользователем `remlab-test` (ставит директор: /etc/systemd/system/).
+# Системный, а не пользовательский, потому что `RequiresMountsFor=` видит только системные точки монтирования: нет диска — юнит не стартует.
+# Docker самого pakardev (`/var/lib/docker`, сокет `/var/run/docker.sock`) не трогается: у стенда свой сокет, свой `data-root` и свои каталоги — всё на диске.
+# Установка (делает директор, sudo): README.md, раздел «Подготовка».
+[Unit]
+Description=remlab-test: rootless Docker (диск /mnt/test-sreda)
+Documentation=file:///home/pakar/igor/remlab/infra/test-env/README.md
+RequiresMountsFor=/mnt/test-sreda
+After=network-online.target local-fs.target
+Wants=network-online.target
+# пока нет диска — не стартовать вовсе; ExecStartPre ниже проверяет это ещё раз самым строгим способом (метка, ext4, не ro)
+ConditionPathIsMountPoint=/mnt/test-sreda
+
+[Service]
+Type=simple
+User=remlab-test
+Group=remlab-test
+# проверка диска ДО запуска (от root: `+`), любое «нет» = юнит не запущен
+ExecStartPre=+/opt/remlab-test/infra/test-env/check-mount.sh /mnt/test-sreda
+ExecStartPre=/usr/bin/test -d /mnt/test-sreda/run
+# всё, что пишет демон, — на диске стенда (А5): каталог данных, containerd, кэши, TMPDIR, XDG_RUNTIME_DIR, HOME
+Environment=HOME=/mnt/test-sreda/home
+Environment=XDG_RUNTIME_DIR=/mnt/test-sreda/run
+Environment=TMPDIR=/mnt/test-sreda/tmp
+Environment=XDG_DATA_HOME=/mnt/test-sreda/home/.local/share
+Environment=XDG_CONFIG_HOME=/mnt/test-sreda/home/.config
+Environment=XDG_CACHE_HOME=/mnt/test-sreda/cache
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=builtin
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=true
+ExecStart=/usr/bin/dockerd-rootless.sh --data-root /mnt/test-sreda/docker --exec-root /mnt/test-sreda/run/docker --host unix:///mnt/test-sreda/run/docker.sock --log-driver local --log-opt max-size=10m --log-opt max-file=3
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=120
+TimeoutStopSec=60
+# контейнерам нужны cgroup-лимиты памяти и процессора внутри юнита (compose: mem_limit/cpus)
+Delegate=cpu cpuset io memory pids
+# потолок среды целиком (А5): 3,5 ГБ памяти, 2 ядра; swap не даём
+MemoryMax=3500M
+MemorySwapMax=0
+CPUQuota=200%
+TasksMax=4096
+# границы: у демона нет ничего, кроме диска стенда и сети
+NoNewPrivileges=no
+PrivateTmp=no
+ProtectHome=read-only
+ReadWritePaths=/mnt/test-sreda
+# выход демона в интернет нужен только для скачивания образов по digest (ghcr.io); контейнеры наружу не выходят (compose: сеть internal) — см. README «Сеть»
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target
