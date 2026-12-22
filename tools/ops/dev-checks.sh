@@ -35,6 +35,13 @@ case "$drill" in
     case "$drill" in *" warn="*) echo "WARN:restore_drill_warn: репетиция прошла с замечанием: ${drill#* warn=}";; esac;;
   *) echo "WARN:restore_drill: последняя репетиция восстановления не прошла или не было (${drill:0:120})";;
 esac
+# Б6б: последний прогон миграций db/init на копии (`restore-drill.sh --migracii`, запускают руками перед выкладкой; нет файла — не прогоняли, молчим): провал или «долго» — в дайджест
+mig=$(tail -1 "$B/drill-migracii.log" 2>/dev/null)
+case "$mig" in
+  "") ;;
+  *" ok "*) case "$mig" in *" warn="*) echo "WARN:restore_drill_migracii: миграции на копии прошли с замечанием (${mig%% *}): ${mig#* warn=}";; *) echo "миграции db/init на копии прода: ${mig%% *} ok";; esac;;
+  *) echo "WARN:restore_drill_migracii: последний прогон миграций db/init на копии прода не прошёл (${mig:0:200})";;
+esac
 # каналы LLM (13.10: все три оказались без денег, заметили случайно): крошечный запрос, ответ «нет денег» → WARN
 ENVS="$(dirname "$0")/../scout/.env"
 if [ -f "$ENVS" ]; then

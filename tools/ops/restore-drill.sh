@@ -12,6 +12,11 @@
 #      пропавшая таблица, пустая вместо наполненной, пустая база целиком — провал; сильное сокращение — предупреждение в журнале и дайджесте.
 #   5а. если рядом с копией лежит справка db-<ts>.counts (числа строк ПРОДА до/после дампа) — восстановленные числа сверяются с ней: недостача строк,
 #      пропавшая таблица, справка от другого дампа — провал; нет справки — «справка=нет» в журнале, репетиция идёт.
+#   6. (Б6б, только с флагом `--migracii` или DRILL_MIGRATE=1; недельный крон его НЕ ставит) на ТОЙ ЖЕ восстановленной копии, пока контейнер жив, прогоняются миграции
+#      `db/init` (`tools/apply-db-init.sh`) дважды — как их катит каждая выкладка (второй проход = идемпотентность); main на pakardev впереди прода, значит это репетиция
+#      ближайшей выкладки на данных прода. Провал: миграция упала (в тревоге — файл и первая ERROR), таблица пропала или строк стало меньше. Прод не трогается.
+#      Результат — `drill-migracii.log` (отдельно от drill.log: недельный дайджест не путается), вывод — `drill-migracii.out`. DRILL_DB_INIT — другая папка миграций,
+#      DRILL_MIGRATE_WARN_S (120) — порог «миграции идут долго» (на проде это простой при выкладке).
 #   DRILL_RESET=1 — принять пропажу таблиц (так задумано) и записать новую базовую линию.
 #   Тесты подменяют: DOCKER, ALERT, DST, DRILL_NAME, DRILL_IMAGE.
 set -uo pipefail
@@ -23,6 +28,8 @@ NAME=${DRILL_NAME:-remlab-restore-drill}
 IMG=${DRILL_IMAGE:-pgvector/pgvector:pg17}
 MAX_AGE_H=${DRILL_MAX_AGE_H:-36}
 BASE="$DST/drill-baseline.tsv"
+MIGRATE=${DRILL_MIGRATE:-0}
+for arg in "$@"; do case "$arg" in --migracii) MIGRATE=1;; *) echo "неизвестный аргумент: $arg (есть только --migracii)" >&2; exit 2;; esac; done
 mkdir -p "$DST"
 cleanup() { "$DOCKER" rm -f "$NAME" >/dev/null 2>&1; }
 trap cleanup EXIT
@@ -65,7 +72,7 @@ probe=$("$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "select ('[1,2,3]
 # 5. точные числа строк по всем таблицам → сверка с базовой линией
 counts_sql="select table_name || '|' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1"
 "$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "$counts_sql" > "$DST/drill-counts.tsv" 2>"$DST/drill-counts.err" || fail "подсчёт строк: $(head -c 200 "$DST/drill-counts.err")"
-cleanup
+[ "$MIGRATE" = 1 ] || cleanup      # с --migracii контейнер нужен ещё для шага 6; trap уберёт его при любом выходе
 # 5а. сверка с ПРОДОМ по справке ночного дампа (db-<ts>.counts рядом с копией; её снимает infra/server/db-backup.sh, забирает backup-pull.sh).
 #     Справки нет (сервер ещё на прежнем db-backup.sh или забор не донёс) — репетиция идёт без неё и пишет «справка=нет»; справка есть, но не сходится — провал.
 side="${dump%.sql.gz}.counts"
@@ -91,3 +98,32 @@ line="$(date -u +%FT%TZ) ok $(basename "$dump") за $took с: $info; $prod_note
 echo "$line" >> "$DST/drill.log"
 [ -z "$warns" ] || bash "$ALERT" "🟡 репетиция восстановления прошла, но: $warns" || true
 echo "ok: $info; $prod_note${warns:+ (warn: $warns)}"
+
+# 6. миграции db/init на восстановленной копии (только --migracii)
+[ "$MIGRATE" = 1 ] || exit 0
+MLOG="$DST/drill-migracii.log"; MOUT="$DST/drill-migracii.out"
+mfail() { echo "$(date -u +%FT%TZ) FAIL $1" >> "$MLOG"; bash "$ALERT" "🔴 репетиция миграций db/init на копии прода не прошла: $1" || true; echo "FAIL миграции: $1"; exit 1; }
+INIT=${DRILL_DB_INIT:-$HERE/../../db/init}
+[ -d "$INIT" ] || mfail "нет папки миграций $INIT"
+m0=$(date +%s)
+for pass in 1 2; do
+  PSQL_CMD="$DOCKER exec -i $NAME psql -U remlab -d remlab -q -v ON_ERROR_STOP=1" DB_INIT_DIR="$INIT" bash "$HERE/../apply-db-init.sh" >"$MOUT" 2>&1
+  mrc=$?
+  if [ "$mrc" -ne 0 ]; then
+    mfile=$(sed -n 's/^-- //p' "$MOUT" | tail -1)
+    merr=$(grep -m1 -E 'ERROR|FATAL' "$MOUT" | cut -c1-300)
+    mfail "проход $pass из 2 упал на ${mfile:-?}: ${merr:-код $mrc} (полный вывод — $MOUT)"
+  fi
+done
+mtook=$(( $(date +%s) - m0 ))
+"$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "$counts_sql" > "$DST/drill-counts-migracii.tsv" 2>"$DST/drill-counts.err" || mfail "подсчёт строк после миграций: $(head -c 200 "$DST/drill-counts.err")"
+mverdict=$(python3 "$HERE/restore_drill_check.py" migrated --before "$DST/drill-counts.tsv" --after "$DST/drill-counts-migracii.tsv"); mvrc=$?
+[ "$mvrc" -eq 0 ] || mfail "$(printf '%s\n' "$mverdict" | sed -n 's/^FAIL //p' | paste -sd';' - | cut -c1-600)"
+minfo=$(printf '%s\n' "$mverdict" | sed -n 's/^INFO //p')
+mline="$(date -u +%FT%TZ) ok $(basename "$dump") за $mtook с (2 прохода): $minfo"
+if [ "$mtook" -gt "${DRILL_MIGRATE_WARN_S:-120}" ]; then
+  mline="$mline warn=миграции идут $mtook с (порог ${DRILL_MIGRATE_WARN_S:-120}) — на проде это простой при выкладке"
+  bash "$ALERT" "🟡 миграции db/init на копии прошли, но долго: $mtook с (порог ${DRILL_MIGRATE_WARN_S:-120})" || true
+fi
+echo "$mline" >> "$MLOG"
+echo "ok миграции: $minfo, за $mtook с"

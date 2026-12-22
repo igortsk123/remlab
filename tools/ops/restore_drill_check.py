@@ -18,6 +18,9 @@
   FAIL  таблица есть на проде, а в восстановленной базе её нет;
   FAIL  в таблице после восстановления недостаёт строк против прода (меньше min(до, после) больше чем на допуск: 2 строки или 1 %, что больше);
   WARN  в таблице строк больше, чем было на проде (больше max(до, после) больше чем на допуск) — восстановилось лишнее?
+  restore_drill_check.py migrated --before COUNTS.tsv --after COUNTS.tsv
+Сверка «до/после миграций db/init» на восстановленной копии (`restore-drill.sh --migracii`): FAIL, если после миграций таблица пропала или в ней строк стало меньше
+(миграции идемпотентны и данных не трогают; иное — миграция портит данные прода при выкладке). Новые таблицы — норма, перечисляются в INFO.
   Допуск нужен потому, что ночью база живая: дамп видит снимок где-то между «до» и «после»."""
 from __future__ import annotations
 
@@ -114,6 +117,16 @@ def compare_prod(side: dict[str, tuple[int, int]], new: dict[str, int]) -> tuple
     return fails, warns
 
 
+def compare_migrated(before: dict[str, int], after: dict[str, int]) -> tuple[list[str], list[str]]:
+    fails: list[str] = []
+    for t, n in sorted(before.items()):
+        if t not in after:
+            fails.append(f"таблица {t} пропала после миграций (было {n} строк)")
+        elif after[t] < n:
+            fails.append(f"в таблице {t} после миграций строк меньше: было {n}, стало {after[t]}")
+    return fails, sorted(set(after) - set(before))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -126,7 +139,23 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--counts", required=True, type=Path)
     pr.add_argument("--sidecar", required=True, type=Path)
     pr.add_argument("--dump", required=True, type=Path)
+    mg = sub.add_parser("migrated")
+    mg.add_argument("--before", required=True, type=Path)
+    mg.add_argument("--after", required=True, type=Path)
     a = ap.parse_args(argv)
+    if a.cmd == "migrated":
+        try:
+            before = parse_counts(a.before.read_text(encoding="utf-8"))
+            after = parse_counts(a.after.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print(f"FAIL числа строк до/после миграций нечитаемы: {e}")
+            return 2
+        fails, new_tables = compare_migrated(before, after)
+        for f in fails:
+            print("FAIL", f)
+        shown = ", ".join(new_tables[:6]) + ("…" if len(new_tables) > 6 else "")
+        print(f"INFO миграции: таблиц {len(before)}→{len(after)}" + (f" (новые: {shown})" if new_tables else "") + ", строки не потеряны" * (not fails))
+        return 1 if fails else 0
     if a.cmd == "prod":
         try:
             ts, side = parse_sidecar(a.sidecar.read_text(encoding="utf-8"))

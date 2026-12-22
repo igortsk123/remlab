@@ -35,6 +35,13 @@ if a[0] == "exec":
     rest = a[1:]
     if rest[0] == "-i":
         rest = rest[1:]
+        if "ON_ERROR_STOP=1" in rest:      # прогон миграций db/init (Б6б): склеиваем всё, что пришло, в FAKE_MIG; файл с BOOM падает как настоящая миграция
+            data = sys.stdin.buffer.read()
+            open(e["FAKE_MIG"], "ab").write(data)
+            if b"BOOM" in data:
+                sys.stderr.write("psql:001-x.sql:3: ERROR:  syntax error at or near \"BOOM\"\n")
+                sys.exit(3)
+            sys.exit(0)
         open(os.environ["FAKE_STDIN"], "wb").write(sys.stdin.buffer.read())
         if e.get("FAKE_ERRORS"):
             sys.stderr.write("ERROR:  relation \"x\" does not exist\n")
@@ -48,7 +55,10 @@ if a[0] == "exec":
     elif "<->" in sql:
         print(e.get("FAKE_PROBE", "1,1"))
     elif "query_to_xml" in sql:
-        sys.stdout.write(open(e["FAKE_COUNTS"]).read())
+        n = int(open(e["FAKE_CN"]).read() or "0") if os.path.exists(e["FAKE_CN"]) else 0
+        open(e["FAKE_CN"], "w").write(str(n + 1))
+        src = e.get("FAKE_COUNTS2") if n >= 1 and e.get("FAKE_COUNTS2") else e["FAKE_COUNTS"]      # второй подсчёт — после миграций
+        sys.stdout.write(open(src).read())
         sys.exit(int(e.get("FAKE_COUNTS_RC", "0")))
     sys.exit(0)
 sys.exit(2)
@@ -79,8 +89,8 @@ def st(tmp_path: Path):
     cf = tmp_path / "counts.txt"
     cf.write_text(counts())
     env = {**os.environ, "DST": str(dst), "DOCKER": str(dk), "ALERT": str(al), "ALERT_LOG": str(alog), "FAKE_LOG": str(log), "FAKE_STDIN": str(tmp_path / "stdin.sql"),
-           "FAKE_COUNTS": str(cf), "DRILL_WAIT": "0"}
-    for k in ("FAKE_ERRORS", "FAKE_PSQL_RC", "FAKE_RUN_RC", "FAKE_READY_RC", "FAKE_EXTS", "FAKE_PROBE", "FAKE_COUNTS_RC", "DRILL_RESET"):
+           "FAKE_COUNTS": str(cf), "DRILL_WAIT": "0", "FAKE_MIG": str(tmp_path / "mig.sql"), "FAKE_CN": str(tmp_path / "cn")}
+    for k in ("FAKE_COUNTS2", "DRILL_MIGRATE", "DRILL_DB_INIT", "DRILL_MIGRATE_WARN_S", "FAKE_ERRORS", "FAKE_PSQL_RC", "FAKE_RUN_RC", "FAKE_READY_RC", "FAKE_EXTS", "FAKE_PROBE", "FAKE_COUNTS_RC", "DRILL_RESET"):
         env.pop(k, None)
 
     class S:
@@ -309,14 +319,16 @@ def test_parse_counts():
 
 
 # ── дайджест (dev-checks.sh) ─────────────────────────────────────────────────────────────────────────────────────────────
-def devcheck_lines(tmp: Path, drill_line: str | None):
+def devcheck_lines(tmp: Path, drill_line: str | None, mig_line: str | None = None):
     home = tmp / "home"
     (home / "remlab-backups").mkdir(parents=True)
     if drill_line is not None:
         (home / "remlab-backups" / "drill.log").write_text(drill_line + "\n")
+    if mig_line is not None:
+        (home / "remlab-backups" / "drill-migracii.log").write_text(mig_line + "\n")
     env = {**os.environ, "HOME": str(home), "REMLAB_TMP": str(tmp / "rt"), "DEV_DISK_WARN": "101", "DEV_TMP_WARN": "101"}
     r = subprocess.run(["bash", str(DEVCHECKS)], env=env, capture_output=True, text=True, timeout=120)
-    return [l for l in r.stdout.splitlines() if "репетиц" in l or "restore_drill" in l]
+    return [l for l in r.stdout.splitlines() if "репетиц" in l or "restore_drill" in l or "миграци" in l]
 
 
 def iso(days_ago: float) -> str:
@@ -409,3 +421,151 @@ def test_sidecar_extra_rows_is_a_warning(st):
     assert r.returncode == 0
     last = st.text(st.dlog).strip().splitlines()[-1]
     assert "warn=" in last and "строк больше, чем было на проде" in last
+
+
+# ── Б6б: миграции db/init на восстановленной копии (--migracii) ──────────────────────────────────────────────────────────
+def init_dir(st, **files: str) -> Path:
+    d = st.tmp / "init"
+    d.mkdir(exist_ok=True)
+    for name, body in (files or {"001-a": "create table if not exists a (x int);", "002-b": "create table if not exists b (x int);"}).items():
+        (d / f"{name}.sql").write_text(body + "\n")
+    return d
+
+
+def mig(st, *args, **extra):
+    d = extra.pop("init", None) or init_dir(st)
+    return st.run_args(list(args) or ["--migracii"], DRILL_DB_INIT=str(d), **extra)
+
+
+@pytest.fixture()
+def stm(st):
+    def run_args(args, **extra):
+        return subprocess.run(["bash", str(SCRIPT), *args], env={**st.env, **extra}, capture_output=True, text=True, timeout=120)
+
+    st.run_args = run_args
+    st.mlog, st.mout = st.dst / "drill-migracii.log", st.dst / "drill-migracii.out"
+    return st
+
+
+def test_default_run_does_not_touch_migrations(st):
+    st.put()
+    assert st.run(DRILL_DB_INIT=str(init_dir(st))).returncode == 0
+    assert not (st.tmp / "mig.sql").exists() and not (st.dst / "drill-migracii.log").exists()
+
+
+def test_migrations_run_twice_on_the_restored_copy(stm):
+    stm.put()
+    r = mig(stm)
+    assert r.returncode == 0, r.stdout + r.stderr
+    sql = (stm.tmp / "mig.sql").read_text()
+    assert sql.count("create table if not exists a") == 2 and sql.count("create table if not exists b") == 2      # два прохода, оба файла
+    assert sql.index("exists a") < sql.index("exists b")
+    assert "ok" in stm.text(stm.mlog) and "(2 прохода)" in stm.text(stm.mlog) and "строки не потеряны" in stm.text(stm.mlog)
+    assert "ok миграции" in r.stdout
+    assert stm.text(stm.alog) == ""
+
+
+def test_migrations_go_to_the_same_container_without_network(stm):
+    stm.put()
+    mig(stm)
+    c = calls(stm)
+    run_i = [i for i, l in enumerate(c) if l.startswith("docker run")]
+    migs = [i for i, l in enumerate(c) if "ON_ERROR_STOP=1" in l]
+    rm = [i for i, l in enumerate(c) if l.startswith("docker rm")]
+    assert len(run_i) == 1 and len(migs) == 4 and "remlab-restore-drill" in c[migs[0]]          # 2 прохода × 2 файла
+    assert rm[-1] > migs[-1]                                                                      # контейнер жив, пока идут миграции
+    assert sum(1 for l in c if l.startswith("docker rm")) >= 2
+
+
+def test_migration_failure_names_file_and_error_and_alerts(stm):
+    stm.put()
+    d = init_dir(stm, **{"001-a": "create table if not exists a (x int);", "002-b": "BOOM;"})
+    r = mig(stm, init=d)
+    assert r.returncode == 1
+    log = stm.text(stm.mlog)
+    assert "FAIL" in log and "002-b.sql" in log and "syntax error" in log and "проход 1 из 2" in log
+    assert "миграций db/init" in stm.text(stm.alog) and "002-b.sql" in stm.text(stm.alog)
+    assert "ok" in stm.text(stm.dlog)                       # саму репетицию восстановления провал миграций не отменяет
+    assert "BOOM" in stm.text(stm.mout)
+
+
+def test_migration_that_loses_rows_fails(stm):
+    stm.put()
+    stm.cf2 = stm.tmp / "counts2.txt"
+    stm.cf2.write_text(counts(t03=2))                       # было 5
+    r = mig(stm, FAKE_COUNTS2=str(stm.cf2))
+    assert r.returncode == 1 and "t03" in stm.text(stm.mlog) and "строк меньше" in stm.text(stm.mlog)
+    assert "миграций" in stm.text(stm.alog)
+
+
+def test_migration_that_drops_a_table_fails(stm):
+    stm.put()
+    stm.cf2 = stm.tmp / "counts2.txt"
+    stm.cf2.write_text(counts(n_tables=15))
+    r = mig(stm, FAKE_COUNTS2=str(stm.cf2))
+    assert r.returncode == 1 and "таблица t15 пропала" in stm.text(stm.mlog)
+
+
+def test_new_tables_after_migrations_are_listed_not_failed(stm):
+    stm.put()
+    stm.cf2 = stm.tmp / "counts2.txt"
+    stm.cf2.write_text(counts(zzz_new=0, aaa_new=0))
+    r = mig(stm, FAKE_COUNTS2=str(stm.cf2))
+    assert r.returncode == 0 and "новые: aaa_new, zzz_new" in stm.text(stm.mlog) and "16→18" in stm.text(stm.mlog)
+
+
+def test_baseline_is_not_changed_by_migrations(stm):
+    stm.put()
+    stm.cf2 = stm.tmp / "counts2.txt"
+    stm.cf2.write_text(counts(zzz_new=0))
+    mig(stm, FAKE_COUNTS2=str(stm.cf2))
+    assert "zzz_new" not in stm.text(stm.base)
+
+
+def test_slow_migrations_warn(stm):
+    stm.put()
+    r = mig(stm, DRILL_MIGRATE_WARN_S="-1")
+    assert r.returncode == 0 and "warn=миграции идут" in stm.text(stm.mlog) and "долго" in stm.text(stm.alog)
+
+
+def test_migrations_are_skipped_when_restore_failed(stm):
+    stm.put(body=b"CREATE TABLE t (a int);\n")             # дамп оборван
+    r = mig(stm)
+    assert r.returncode == 1 and not (stm.tmp / "mig.sql").exists() and not stm.mlog.exists()
+
+
+def test_env_flag_equals_cli_flag(stm):
+    stm.put()
+    r = stm.run_args([], DRILL_MIGRATE="1", DRILL_DB_INIT=str(init_dir(stm)))
+    assert r.returncode == 0 and "ok" in stm.text(stm.mlog)
+
+
+def test_missing_migrations_dir_fails_and_unknown_arg_rejected(stm):
+    stm.put()
+    r = stm.run_args(["--migracii"], DRILL_DB_INIT=str(stm.tmp / "net-takoj"))
+    assert r.returncode == 1 and "нет папки миграций" in stm.text(stm.mlog)
+    assert stm.run_args(["--chto-to"]).returncode == 2
+
+
+def test_real_db_init_dir_is_what_the_drill_applies_by_default():
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert 'INIT=${DRILL_DB_INIT:-$HERE/../../db/init}' in text
+    assert (OPS.parents[1] / "db" / "init").is_dir() and (OPS.parent / "apply-db-init.sh").is_file()
+
+
+def test_migrated_check_unit():
+    assert rc.compare_migrated({"a": 5, "b": 0}, {"a": 5, "b": 3, "c": 0}) == ([], ["c"])
+    f, new = rc.compare_migrated({"a": 5, "b": 1}, {"a": 4})
+    assert len(f) == 2 and "a" in f[0] and "b" in f[1] and new == []
+
+
+def test_digest_migrations_line(tmp_path):
+    t2 = iso(1)
+    ok = f"{t2} ok db-x.sql.gz за 9 с (2 прохода): миграции: таблиц 16→17"
+    base = f"{t2} ok db-x.sql.gz за 5 с: таблиц 16"
+    assert devcheck_lines(tmp_path / "a", base) == [f"репетиция восстановления: {t2}"]                                         # не прогоняли — молчим
+    assert devcheck_lines(tmp_path / "b", base, ok)[-1] == f"миграции db/init на копии прода: {t2} ok"
+    slow = devcheck_lines(tmp_path / "c", base, ok + " warn=миграции идут 200 с")[-1]
+    assert slow.startswith("WARN:restore_drill_migracii:") and "200 с" in slow
+    bad = devcheck_lines(tmp_path / "d", base, f"{t2} FAIL проход 1 из 2 упал на 003-x.sql")[-1]
+    assert bad.startswith("WARN:restore_drill_migracii:") and "003-x.sql" in bad
