@@ -680,9 +680,13 @@ def _pisat(c, kind, subject, actor, **details):
     """ЕДИНСТВЕННЫЙ путь записи событий `ad2.plat*` (доработка-10): триггер схемы `ad2_history_plat` пускает такие записи в history только пока в `ad2_gate` есть строка;
     строку ставит эта функция на время одной записи — открывает и закрывает её внутри ОДНОЙ явной транзакции (в автокоммите отказ: калитка не успевает стать видимой другим). Через `store.audit` и любой общий путь запись `ad2.plat*` отказывается."""
     s.check(c.in_transaction, 'ad2: калитка открывается только внутри явной транзакции (запись ad2.plat* вне транзакции отказана)')
+    # доработка-12: весь чужой код (сериализация details, `__str__`/`items`/`__iter__` переданных объектов) выполняется ДО открытия калитки; пока она открыта — только наши INSERT/DELETE
+    kind, subject, actor = str(kind), str(subject), str(actor)
+    telo = s.encode(details)
+    sobytie = s.uid()
     c.execute('INSERT OR IGNORE INTO ad2_gate(k) VALUES(1)')
     try:
-        s.audit(c, kind, subject, actor, **details)
+        c.execute('INSERT INTO history(event_id,correlation,kind,actor,subject,details) VALUES(?,?,?,?,?,?)', (sobytie, subject, kind, actor, subject, telo))
     finally:
         c.execute('DELETE FROM ad2_gate')
 
