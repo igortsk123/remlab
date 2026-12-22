@@ -353,18 +353,49 @@ def na_proverke(z: dict | None) -> bool:
 POMETKA_S = 'pometka_vmesto_braka_s'      # ключ порядка шагов: с этого шага (модель уже есть) отказ проверки программы — пометка, не брак
 
 
+def posle_modeli(imya: str, cfg: dict | None) -> bool:
+    """Шаг стоит после генерации `gen` — модель уже есть: его причина отказа пишется без слова «брак» во ВСЕХ конвейерах
+    (владелец TG 4260/4285, директор 22.12 ❓11: шаги конвейера «брак» не пишут никогда, бракует только кнопка человека)."""
+    por = list((cfg or {}).get('poryadok') or [])
+    return 'gen' in por and imya in por and por.index(imya) > por.index('gen')
+
+
+def nachalo_pometki(cfg: dict | None) -> str | None:
+    """С какого шага отказ проверки — пометка «решает человек» (статус glazom, без автоматической переделки): `cfg[POMETKA_S]`."""
+    return (cfg or {}).get(POMETKA_S) or None
+
+
 def pometka_vmesto_braka(imya: str, cfg: dict | None) -> bool:
-    """В этом порядке шагов отказ проверки шага `imya` — пометка: шаг стоит в порядке не раньше `cfg[POMETKA_S]`.
+    """В этом порядке шагов отказ проверки шага `imya` — пометка: шаг стоит в порядке не раньше `nachalo_pometki(cfg)`.
     Шаги до него (размеры из MCP, генерация) остаются как были: модели ещё нет, там «не дошёл», а не брак."""
     por = list((cfg or {}).get('poryadok') or [])
-    s = (cfg or {}).get(POMETKA_S)
+    s = nachalo_pometki(cfg)
     return bool(s) and s in por and imya in por and por.index(imya) >= por.index(s)
+
+
+_SLOVO_BRAK = re.compile(r'(?<![А-Яа-яЁё])(?<!не )([Зз]а)?([Бб])рак(ован\w*|а|ом|у|е|и|ов)?(?![А-Яа-яЁё])')
+_PADEZH = {None: 'замечание', '': 'замечание', 'а': 'замечания', 'ом': 'замечанием', 'у': 'замечанию', 'е': 'замечании', 'и': 'замечания', 'ов': 'замечаний'}
+
+
+def bez_slova_brak(tekst: str) -> str:
+    """Причина отказа программы без слова «брак» (бракует только человек): «брак: dyra: …» → «замечание: dyra: …» (так же пишет постановка формы, `ZAMECHANIE`),
+    «забракована» → «отмечена». Коды причины (латиница) и числа не трогаются; «не брак» остаётся как есть."""
+    def zam(m):
+        if m.group(1):
+            return ('О' if m.group(1)[0] == 'З' else 'о') + 'тмечена'
+        slovo = _PADEZH.get(m.group(3) if not (m.group(3) or '').startswith('ован') else '', 'замечание')
+        return slovo[0].upper() + slovo[1:] if m.group(2) == 'Б' else slovo
+    return _SLOVO_BRAK.sub(zam, str(tekst or ''))
 
 
 def v_pometku(imya: str, rez, cfg: dict | None) -> bool:
     """Отказ проверки программы → пометка «решает человек»: статус остаётся `ne_proshla` (файл шага идёт дальше), полоса — `glazom`
     (`na_proverke`: итог не «не готово», переделки за деньги нет, товар не останавливается), прежняя полоса — `chisla.polosa_koda`,
-    `chisla.pometka_koda` — для страницы. Причину не трогаем: коды в её начале читают страница и povtor. True — запись стала пометкой."""
+    `chisla.pometka_koda` — для страницы. Причина — без слова «брак» (`bez_slova_brak`); коды в её начале остаются для страницы и povtor.
+    Причина без слова «брак» — у ЛЮБОГО отказа после генерации во всех конвейерах (`posle_modeli`), и там, где пометки нет (статус и переделка
+    прежние). True — запись стала пометкой."""
+    if rez.status == 'ne_proshla' and (posle_modeli(imya, cfg) or pometka_vmesto_braka(imya, cfg)):
+        rez.prichina = bez_slova_brak(rez.prichina)
     if rez.status != 'ne_proshla' or not pometka_vmesto_braka(imya, cfg) or na_proverke({'status': rez.status, 'chisla': rez.chisla}):
         return False
     rez.chisla = dict(rez.chisla or {})

@@ -140,7 +140,7 @@ def test_pometka_vmesto_braka():
     """Бракует только человек (владелец TG 3780–3788): с шага `pometka_vmesto_braka_s` отказ проверки — пометка, итог не «не готово»."""
     cfg = {'poryadok': ['put', 'gen', 'forma', 'cvet', 'list'], K.POMETKA_S: 'forma'}
     assert [i for i in cfg['poryadok'] if K.pometka_vmesto_braka(i, cfg)] == ['forma', 'cvet', 'list']
-    assert not K.pometka_vmesto_braka('forma', {'poryadok': cfg['poryadok']}), 'без ключа — как было'
+    assert not K.pometka_vmesto_braka('forma', {'poryadok': cfg['poryadok']}), 'без ключа — статус как было (слово «брак» — нет, см. ниже)'
     assert not K.pometka_vmesto_braka('forma', {**cfg, K.POMETKA_S: 'net_takogo'})
     rez = K.Rezultat('ne_proshla', prichina='proporcii: высота 0,6 от карточки', chisla={'polosa': 'brak', 'iou': 0.5})
     assert K.v_pometku('cvet', rez, cfg) and rez.prichina == 'proporcii: высота 0,6 от карточки', 'причину не трогаем — коды в её начале'
@@ -162,6 +162,35 @@ def test_k6t_cvet_pometka_ne_brak():
                           ['forma', 'cvet'], 's', 's')['status'] == 'ne_provereno', 'замечание цвета — «на проверке», не «не готово»'
     forma = K.Rezultat('ne_proshla', prichina='razmer: 83 % от карточки')
     assert not K.v_pometku('forma', forma, cfg) and 'pometka_koda' not in forma.chisla, 'брак по размерам остаётся отказом'
+
+
+def test_shagi_konvejera_ne_brakuyut():
+    """Владелец TG 4260/4285, директор 22.12 ❓11: шаги конвейера «брак» не пишут никогда — только «замечание: …» с причиной; бракует кнопка человека.
+    Каждый порядок шагов (shagi*.json) с генерацией: у всех шагов после gen причина отказа после v_pometku (зовёт run._zapisat_rez) без слова
+    «брак», код причины в начале тот же (povtor его узнаёт); статус «решает глаз» — только где включена пометка (pometka_vmesto_braka_s)."""
+    import glob
+    import re
+    from tools.scout.konveyer import povtor as PV
+    sl = re.compile(r'(?<![А-Яа-яЁё])(?<!не )(за)?брак', re.I)
+    for f in sorted(glob.glob(os.path.join(os.path.dirname(K.__file__), 'shagi*.json'))):
+        cfg = json.load(open(f, encoding='utf-8'))
+        por = cfg.get('poryadok') or []
+        if 'gen' not in por:
+            continue
+        posle = por[por.index('gen') + 1:]
+        assert posle and all(K.posle_modeli(i, cfg) for i in posle), (f, posle)
+        assert not K.posle_modeli('gen', cfg) and not K.posle_modeli('put', cfg), f
+        for imya in posle:
+            for prichina, polosa in (('брак: dyra: дыра в стенке', 'brak'), ('proporcii: высота 0,6 — забракована', None),
+                                     ('paint_color_check: брак — пятна; Брак цвета', 'brak'), ('решает глаз: перекос (не брак)', 'glazom')):
+                rez = K.Rezultat('ne_proshla', prichina=prichina, chisla={'polosa': polosa} if polosa else {})
+                kod = PV.klassificirovat(imya, prichina)
+                K.v_pometku(imya, rez, cfg)
+                assert not sl.search(rez.prichina), (f, imya, rez.prichina)
+                assert K.na_proverke({'status': rez.status, 'chisla': rez.chisla}) == (K.pometka_vmesto_braka(imya, cfg) or polosa == 'glazom'), \
+                    (f, imya, rez.chisla)
+                assert PV.klassificirovat(imya, rez.prichina) == kod, (imya, prichina, rez.prichina)
+    assert K.bez_slova_brak('брак: dyra; не брак; Забракована; без брака') == 'замечание: dyra; не брак; Отмечена; без замечания'
 
 
 def rez_fayla(papka, imya, tekst, status='proshla', prichina='', dollary=0.0):
