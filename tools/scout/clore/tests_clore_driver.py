@@ -764,6 +764,31 @@ ok('под явным потолком денег — по одной, не по
 r = seriya(par=1, po_serveru={7: 10 ** 9})
 ok('parallel_zakaz=1 — прежнее поведение, по одной', r.servery == [7, 8], str(r.servery))
 
+print('[3т] по умолчанию — по 3 заказа сразу, потолка денег на поиск машины нет (владелец TG 4654: «правило в код»)')
+_nast_do = D.NASTROJKI
+with open(_nast_do, encoding='utf-8') as _f:
+    _d = json.load(_f)
+_d.pop('parallel_zakaz', None)
+_put = os.path.join(tempfile.mkdtemp(prefix='cd-'), 'clore.json')
+with open(_put, 'w', encoding='utf-8') as _f:
+    json.dump(_d, _f)
+D.NASTROJKI = _put
+ok('в коде по умолчанию 3 заказа (ключа parallel_zakaz в настройках нет)', D.nastrojki()['parallel_zakaz'] == 3 == D.PARALLEL_ZAKAZ_PO_UMOLCHANIYU, str(D.nastrojki().get('parallel_zakaz')))
+os.environ.pop('CLORE_POTOLOK_SERII', None)
+ok('без --potolok (ни ключа, ни среды) предела денег нет', D.potolok_serii_zadan(None) is None)
+_k = Chasy()
+_c = FakeClore(_k, zagruzka_s=300)
+_c.po_serveru = {7: 10 ** 9, 8: 120, 9: 10 ** 9}
+r = seriya(c=_c, k=_k, par=None, ssh=FakeSSHMulti(_c))
+ok('по умолчанию заказаны сразу 3 лучших сервера', r.servery[:3] == [7, 8, 9], str(r.servery))
+ok('первая поднялась → две другие сняты, работа сделана', r.rc == 0 and sorted(r.c.cancels) == [501, 502, 503] and [o['id'] for o in r.c.orders] == [1], f'{r.rc} {r.c.cancels}')
+r = seriya(par=None, zagruzka_s=10 ** 9)
+ok('без потолка поиск не останавливается: ни одна не поднялась, потрачено больше 1 долл. — берутся новые, все сняты',
+   r.rc == 1 and len(r.servery) > 3 and len(r.c.cancels) == len(r.servery) and sum(p['usd'] for p in r.a.popytki) > 1.0, f'{r.rc} {r.servery} {r.a.popytki[:1]}')
+r = seriya(par=None, potolok=5.0)
+ok('явный потолок (проба) по-прежнему — по одной машине', r.servery == [7], str(r.servery))
+D.NASTROJKI = _nast_do
+
 print('[6] чёрный только за общий предел и по слову, остальное — карантин (владелец TG 5717, 20.12)')
 cherny = lambda papka: D.chitat_spisok(papka, D.CHERNYJ)
 

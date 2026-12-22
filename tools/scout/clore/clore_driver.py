@@ -63,6 +63,7 @@ import env_predel as EP  # noqa: E402 — код воркера частями �
 PORTY = {'22': 'tcp'}                                  # воркер ходит только через ssh-туннель, порт 8000 наружу не открываем
 KLYUCH_SSH = '~/.ssh/clore_ed25519'
 PAPKA = '~/remlab-logs/clore'
+PARALLEL_ZAKAZ_PO_UMOLCHANIYU = 3                      # владелец TG 6782/4654: по умолчанию заказываем 3 машины сразу, поднялась первая — остальные снимаем; потолка денег на поиск нет (он только у проб: --potolok)
 KOMISSIYA_USD = 0.10                                   # разовая за создание on-demand заказа, прожившего > 10 мин (совет 330 §4)
 BEZ_POTOLKA = 1e6                                      # что отдаём run() вместо --cap: по деньгам он машину не гасит (`cost >= a.cap`)
 NASTROJKI = os.path.normpath(os.path.join(HERE, '..', 'rules', 'clore.json'))      # предел развёртывания, цена, рейтинг, вход, часы аренды — только там
@@ -139,7 +140,7 @@ def nastrojki() -> dict:
             raise ValueError('karta — строка как в marketplace: «1x NVIDIA GeForce RTX 5090»')
         d = {**{k: float(d[k]) for k in KLYUCHI_NASTROEK}, 'tolko_belye': tolko, 'karta': karta,
              'chasti_zagruzka_max_min': float(d.get('chasti_zagruzka_max_min', CHASTI_ZAGRUZKA_MIN)), 'chasti_baza': _baza(d.get('chasti_baza')),
-             'parallel_zakaz': max(1, int(d.get('parallel_zakaz', 1))), 'chernyj_prichiny': _prichiny(d['chernyj_prichiny']),
+             'parallel_zakaz': max(1, int(d.get('parallel_zakaz', PARALLEL_ZAKAZ_PO_UMOLCHANIYU))), 'chernyj_prichiny': _prichiny(d['chernyj_prichiny']),
              **{k: float(d.get(k, v)) for k, v in SROK_PO_VHODU.items()}}
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not _NAST_PROSHLYE:
