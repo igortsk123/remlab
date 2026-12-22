@@ -119,6 +119,14 @@
 | `tools/scout/salad/recolor_rollback.sh` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/scout/salad/recolor_window.py` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 
+### Ж. Только чтение по https — не ssh (Z101 Д5)
+
+Живая сверка нового `Caddyfile` с таблицей `caddy/rem-lab-matrix.json`: `rem-lab-matrix-check.py` шлёт обычные запросы по https на адрес стенда или прода
+(`--bez-post` — без POST, прод не меняется), ничего не пишет и не заходит по ssh. Ключей нет. Стенд `rem_lab_stand.py` (Caddy в Docker + заглушки на 127.0.0.1) адреса прода в коде не содержит и в опись не входит.
+
+| файл | порт | ключ хоста |
+|---|---|---|
+| `tools/ops/rem-lab-matrix-check.py` | 443 (https, не ssh) | не ssh: проверка сертификата только флагом по умолчанию; `--tls-bez-proverki` — лишь для адреса без имени (по IP), только чтение |
 
 ## Не прод-сервер (в опись не входят, но для полноты)
 
