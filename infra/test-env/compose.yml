@@ -11,6 +11,9 @@ services:
   caddy:
     image: ${CADDY_IMAGE:-caddy:2.8-alpine}
     restart: unless-stopped
+    # А4 б: caddy — в сети front (вход) и internal; IP наружу закрыт (front без маскарада), а имена встроенный DNS Docker
+    # пересылал наружу (egress-check 22.12: «ghcr.io разрешается»). Пустой DNS: внешние имена — нет, имена сервисов (app) — да
+    dns: ["127.0.0.1"]
     depends_on:
       app:
         condition: service_healthy

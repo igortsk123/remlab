@@ -949,3 +949,13 @@ def test_compose_no_two_publications_of_one_host_port():
     porty = [p for _, p, _ in pub]
     assert len(porty) == len(set(porty)), pub
     assert all("0.0.0.0" not in a and a.strip() for a, _, _ in pub)
+
+
+def test_compose_front_services_no_external_dns():
+    """Сервис в сети front (не internal) получал внешние имена через встроенный DNS Docker (egress-check 22.12:
+    у caddy «ghcr.io разрешается»). У каждого такого сервиса — пустой DNS 127.0.0.1: внешние имена не разрешаются, имена сервисов — да."""
+    c = compose_config()
+    front = [n for n, s in c["services"].items() if "front" in (s.get("networks") or {})]
+    assert front == ["caddy"], front
+    for n in front:
+        assert c["services"][n].get("dns") == ["127.0.0.1"], n
