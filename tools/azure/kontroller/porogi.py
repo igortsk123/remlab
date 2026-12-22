@@ -1,0 +1,97 @@
+"""Пороги контроллера Azure (план azure-01 §5 и §2а) — числа по умолчанию, коридор и проверка файла порогов.
+
+Шаг 0: только чтение и проверка. Менять пороги будет владелец через бота сторожа (❓276); здесь — тот же набор чисел и тот же отпечаток,
+чтобы контроллер видел, что сторож считает по тем же порогам (отпечаток в пульсе сторожа).
+"""
+import copy
+import hashlib
+import json
+
+# Размеры, что разрешены Policy (§1 п. 7, §2а). H100 нет без отдельного «да».
+SKU = {
+    'Standard_NC24ads_A100_v4': dict(klass='a100', vcpu=24, servis='gpu'),
+    'Standard_NC48ads_A100_v4': dict(klass='a100', vcpu=48, servis='gpu'),
+    'Standard_NV18ads_A10_v5': dict(klass='a10', vcpu=18, servis='gpu'),
+    'Standard_NV36ads_A10_v5': dict(klass='a10', vcpu=36, servis='gpu'),
+    'Standard_NC4as_T4_v3': dict(klass='t4', vcpu=4, servis='gpu'),
+    'Standard_D8as_v5': dict(klass='cpu', vcpu=8, servis='cpu'),
+    'Standard_D4as_v5': dict(klass='cpu', vcpu=4, servis='cpu'),
+}
+# Вид заявки → какие размеры можно и на какой сервис записывать траты.
+VIDY = {
+    'gpu_vm': dict(sku={k for k, v in SKU.items() if v['servis'] == 'gpu'}, servis='gpu'),
+    'cpu_vm': dict(sku={'Standard_D8as_v5'}, servis='cpu'),
+    'ci_vm': dict(sku={'Standard_D4as_v5', 'Standard_D8as_v5'}, servis='ci'),   # раннер Б: сборка образа на VM Spot (§2а)
+    'ci_ca': dict(sku=set(), servis='ci'),                                      # раннер А: Container Apps job, цена за vCPU-с и ГиБ-с
+    'gpt': dict(sku=set(), servis='gpt'),                                       # резерв максимальной цены пачки до запроса
+}
+
+PO_UMOLCHANIYU = {
+    'mesyac': 2000,                       # потолок первого месяца (❓250)
+    'preduprezhdeniya': [1400, 1600, 1800],
+    'blok_novyh': 1800,                   # расчётно за месяц — новые дорогие задачи стоп
+    'avariya': 1900,                      # сторож снимает права; контроллер — новые заявки нет
+    'rezerv': 120,                        # запас кредита, который не трогаем (200 − 80 на раннеры, ❓272)
+    'zapazdyvanie_dolya': 0.10,           # +10 % на запаздывание счёта
+    'sutki_myagko': 75, 'sutki_zhestko': 110, 'chas': 10,
+    'gpt_sutki': 20,
+    'potolki': {'gpu': 750, 'gpu_a100': 600, 'gpu_a10': 150, 'cpu': 80, 'gpt': 450, 'docint': 30, 'blob': 120, 'kopii': 40,
+                'acr': 30, 'ochered': 20, 'monitor': 80, 'sejf': 5, 'funkcii': 10, 'postgres': 60, 'ci': 80, 'diski': 125},
+    'parallel': {'gpu': 2, 'a100': 1, 'a10': 1, 'vm': 4, 'vcpu': 80, 'ci_ca': 4, 'ci_vm': 1},
+    'zhizn_ch': {'vm': 6, 'ci_vm': 3, 'ci_ca': 1.5},
+    'ci_ca_maks': {'vcpu': 4, 'gib': 8},
+    'spot_maks': {'Standard_NC24ads_A100_v4': 1.20},
+    'balans_blok_dnej': 3, 'balans_avariya_dnej': 7,
+    'storozh_puls_s': 120, 'schet_molchit_min': 30, 'ceny_maks_ch': 24,
+    'srok_stop_dnej': 2,
+}
+
+# Коридор (§3а, защита 4): выше — только правкой кода по слову владельца. Ниже нуля и ноль — нельзя.
+KORIDOR = {'mesyac': 2000, 'blok_novyh': 2000, 'avariya': 2000, 'rezerv': 2000, 'zapazdyvanie_dolya': 1, 'sutki_myagko': 150,
+           'sutki_zhestko': 150, 'chas': 50, 'gpt_sutki': 100, 'balans_blok_dnej': 30, 'balans_avariya_dnej': 30,
+           'storozh_puls_s': 600, 'schet_molchit_min': 240, 'ceny_maks_ch': 72, 'srok_stop_dnej': 30}
+KORIDOR_VLOZH = {'potolki': 2000, 'parallel': 100, 'zhizn_ch': 24, 'ci_ca_maks': 16, 'spot_maks': 10}
+
+
+def proverit(p):
+    """Список ошибок файла порогов (пусто — годен). Лишний или пропущенный ключ — ошибка: молча по умолчанию не считаем."""
+    osh = []
+    if set(p) != set(PO_UMOLCHANIYU):
+        osh.append(f'ключи: лишние {sorted(set(p) - set(PO_UMOLCHANIYU))}, нет {sorted(set(PO_UMOLCHANIYU) - set(p))}')
+        return osh
+    for k, gran in KORIDOR.items():
+        v = p[k]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= gran:
+            osh.append(f'{k}={v!r} вне (0, {gran}]')
+    for k, gran in KORIDOR_VLOZH.items():
+        if not isinstance(p[k], dict) or set(p[k]) != set(PO_UMOLCHANIYU[k]):
+            osh.append(f'{k}: другой состав ключей')
+            continue
+        for kk, v in p[k].items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= gran:
+                osh.append(f'{k}.{kk}={v!r} вне (0, {gran}]')
+    pr = p['preduprezhdeniya']
+    if not (isinstance(pr, list) and pr and all(isinstance(x, (int, float)) and 0 < x <= p['mesyac'] for x in pr) and pr == sorted(pr)):
+        osh.append('preduprezhdeniya: по возрастанию, в пределах месяца')
+    if not osh and not (p['blok_novyh'] <= p['avariya'] <= p['mesyac']):
+        osh.append('нужно blok_novyh ≤ avariya ≤ mesyac')
+    if not osh and p['sutki_myagko'] > p['sutki_zhestko']:
+        osh.append('нужно sutki_myagko ≤ sutki_zhestko')
+    return osh
+
+
+def zagruzit(put=None):
+    """Пороги из файла (JSON) или по умолчанию. Негодный файл — исключение: работать по «каким-то» порогам нельзя."""
+    if put is None:
+        return copy.deepcopy(PO_UMOLCHANIYU)
+    with open(put, encoding='utf-8') as f:
+        p = json.load(f)
+    osh = proverit(p)
+    if osh:
+        raise ValueError('пороги негодны: ' + '; '.join(osh))
+    return p
+
+
+def otpechatok(p):
+    """Отпечаток порогов — тот же у контроллера и сторожа; в пульсе сторожа другой → заявки отказаны."""
+    return hashlib.sha256(json.dumps(p, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
