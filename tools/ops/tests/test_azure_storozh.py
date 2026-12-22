@@ -1,0 +1,173 @@
+"""Сторож remlab-guard, пробный режим (Z113, план azure-01 §3а): поддельный Azure из файлов, действия только «сделал бы»."""
+import ast
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+KORNI = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+STOROZH = os.path.join(KORNI, 'tools', 'azure', 'storozh')
+sys.path.insert(0, STOROZH)
+sys.path.insert(0, os.path.join(KORNI, 'tools', 'azure', 'kontroller'))
+import kontroller as K  # noqa: E402
+import porogi as P  # noqa: E402
+import remlab_guard as G  # noqa: E402
+
+T0 = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+CENY = {'Standard_NC24ads_A100_v4|spot': 0.93, 'Standard_NV36ads_A10_v5|spot': 0.74, 'Standard_D8as_v5|spot': 0.074,
+        'Standard_NC48ads_A100_v4|spot': 1.87, 'ca_vcpu_s': 3.4e-05, 'ca_gib_s': 4e-06, 'blob_hot_gb_mes': 0.0192}
+POROGI = json.loads(json.dumps(P.PO_UMOLCHANIYU))
+
+
+def vm(id_, sku='Standard_NC24ads_A100_v4', nach=T0, **kw):
+    d = dict(id=id_, tip='vm', sku=sku, spot=True, rabotaet=True, nachalo=nach.isoformat(), teg_job=f'z113-{id_}', cpu_pct=90, set_mb_min=50)
+    d.update(kw)
+    return d
+
+
+def zak(now, *teg):
+    return dict(puls_ts=now.isoformat(), teg_job=list(teg))
+
+
+class Stor:
+    def __init__(self, tmp_path):
+        self.c = G.otkryt(str(tmp_path / 'g.sqlite'))
+        self.puls = str(tmp_path / 'heartbeat')
+        self.zh = str(tmp_path / 'alerts.log')
+
+    def tik(self, now, resursy, zakazy='vse', azure_ok=True, **snimok):
+        if zakazy == 'vse':
+            zakazy = zak(now, *[r.get('teg_job') for r in resursy])
+        return G.tik(self.c, now, dict(snimok, azure_ok=azure_ok, resursy=resursy), CENY, POROGI, zakazy, self.puls, self.zh)
+
+    def zhurnal(self):
+        return [json.loads(x)['stroka'] for x in open(self.zh, encoding='utf-8')] if os.path.exists(self.zh) else []
+
+
+@pytest.fixture
+def g(tmp_path):
+    return Stor(tmp_path)
+
+
+def test_otpechatok_kak_u_kontrollera():
+    assert G.otpechatok(POROGI) == P.otpechatok(P.PO_UMOLCHANIYU)
+
+
+def test_rashod_na_sejchas_po_minutam_arendy(g):
+    a = vm('a')
+    g.tik(T0, [a])
+    r = g.tik(T0 + timedelta(hours=1), [a])
+    assert r['chas'] == pytest.approx(0.93, rel=1e-6) and r['novye'] == [] and r['schetchik'] == 0
+    r = g.tik(T0 + timedelta(hours=5), [a])                                          # сторож молчал 4 ч: в «последний час» — только час
+    assert r['chas'] == pytest.approx(0.93, rel=1e-6) and r['sutki'] == pytest.approx(0.93 * 5, rel=1e-6) and r['novye'] == []
+    b = vm('b', sku='Standard_D8as_v5', nach=T0 + timedelta(hours=5, minutes=30))   # пришла посреди интервала — с её начала
+    r = g.tik(T0 + timedelta(hours=6), [a, b])
+    assert r['sutki'] == pytest.approx(0.93 * 6 + 0.074 * 0.5, rel=1e-6)
+
+
+def test_prostoj_odin_raz_na_zapusk(g):
+    a = vm('a', cpu_pct=1, set_mb_min=0.1)
+    assert g.tik(T0 + timedelta(minutes=10), [a])['novye'] == []                      # 10 мин — ещё не простой
+    r = g.tik(T0 + timedelta(minutes=21), [a])
+    assert [n['prichina'] for n in r['novye']] == ['простой ≥ 20 мин'] and r['schetchik'] == 1
+    assert g.tik(T0 + timedelta(minutes=22), [a])['novye'] == []                     # тот же запуск — не второй раз
+    assert any(s.startswith('[проба: сделал бы] освободить: a') for s in g.zhurnal())
+
+
+def test_neizvestnyj_resurs(g):
+    r = g.tik(T0, [vm('a', teg_job=None), dict(id='x', tip='blob', rabotaet=False), dict(id='y', tip='cosmosdb')], zakazy=zak(T0))
+    d = {n['resurs']: n['deistvie'] for n in r['novye']}
+    assert d['a'] == 'остановить' and d['y'] == 'не трогать, ❗' and 'x' not in d
+
+
+def test_tretie_srabatyvanie_snimaet_rol_i_vozvrat(g, tmp_path):
+    a = vm('a', nach=T0 - timedelta(hours=7))                                         # старше 6 ч
+    b = vm('b', sku='Standard_NC48ads_A100_v4', nach=T0 + timedelta(minutes=1))       # вторая A100
+    r = g.tik(T0 + timedelta(minutes=2), [a, b, vm('c', sku='Standard_NV36ads_A10_v5', teg_job='chuzhoj')], zakazy=zak(T0, 'z113-a', 'z113-b'))
+    assert r['schetchik'] >= 3 and r['rol_snyata']
+    assert any('снять Contributor' in s for s in g.zhurnal())
+    assert json.load(open(g.puls))['rol_snyata'] is True
+    (tmp_path / 'p.json').write_text(json.dumps(POROGI))
+    assert G.main(['--baza', str(tmp_path / 'g.sqlite'), '--porogi', str(tmp_path / 'p.json'), '--puls', g.puls, '--zhurnal', g.zh,
+                   '--sejchas', (T0 + timedelta(minutes=5)).isoformat(), 'vernut-rol']) == 0
+    r = g.tik(T0 + timedelta(minutes=6), [])
+    assert r['schetchik'] == 0 and not r['rol_snyata']                               # вернул владелец — счёт с нуля
+
+
+def test_dva_srabatyvaniya_rol_ostaetsya(g):
+    r = g.tik(T0, [vm('a', nach=T0 - timedelta(hours=7))])
+    assert r['schetchik'] == 1 and not r['rol_snyata']
+    r = g.tik(T0 + timedelta(minutes=1), [vm('b', teg_job=None)], zakazy=zak(T0))
+    assert r['schetchik'] == 2 and not r['rol_snyata'] and 'счётчик 2 из 3 — осталась одна попытка' in r['stroki']
+    r = g.tik(T0 + timedelta(days=1, minutes=2), [vm('c', teg_job=None, nach=T0 + timedelta(days=1))], zakazy=zak(T0 + timedelta(days=1)))
+    assert r['schetchik'] == 1                                                         # окно скользящее: старые ушли
+
+
+def test_denezhnyj_predel_srazu(g):
+    g.c.execute('INSERT INTO rashod VALUES (?,?,?,?)', ((T0 - timedelta(hours=3)).isoformat(), 111, 'a', 'аренда'))
+    r = g.tik(T0, [])
+    assert r['rol_snyata'] and any('СРАЗУ' in s and 'сутки 111.00 > 110' in s for s in r['stroki'])
+
+
+def test_mesyac_i_srok(g, tmp_path):
+    g.c.execute("INSERT INTO vvod VALUES (?, 'sroki', ?)", (T0.isoformat(), json.dumps(dict(start='2026-12-20T00:00:00+00:00', konec=(T0 + timedelta(days=1)).isoformat()))))
+    r = g.tik(T0, [])
+    assert r['rol_snyata'] and any('до конца кредита меньше 2 дней' in s for s in r['stroki'])
+
+
+def test_azure_ne_chitaetsya_pri_platnyh(g):
+    g.tik(T0, [vm('a')])
+    r = g.tik(T0 + timedelta(minutes=10), [], azure_ok=False)
+    assert not r['rol_snyata'] and 'Azure не читается' in r['stroki'] and r['azure_ok'] is False
+    r = g.tik(T0 + timedelta(minutes=16), [], azure_ok=False)
+    assert r['rol_snyata']
+
+
+def test_kontroller_molchit_pri_gpu(g):
+    r = g.tik(T0, [vm('a'), vm('d', sku='Standard_D8as_v5')], zakazy=None)
+    assert [(n['resurs'], n['prichina']) for n in r['novye']] == [('a', 'контроллер молчит, видеокарта работает')]
+
+
+def test_hranilishche_ne_udalyat(g):
+    r = g.tik(T0, [], hranilishche=dict(blob_hot_gb=1200))
+    assert r['novye'][0]['deistvie'].startswith('не удалять')
+    assert g.tik(T0 + timedelta(minutes=1), [], hranilishche=dict(blob_hot_gb=1300))['novye'] == []    # то же превышение — не второй раз
+
+
+def test_rashod_vyshe_normy_gasit_vinovnika(g):
+    g.c.execute('INSERT INTO rashod VALUES (?,?,?,?)', ((T0 - timedelta(minutes=30)).isoformat(), 11, None, 'x'))
+    r = g.tik(T0, [vm('a'), vm('d', sku='Standard_D8as_v5')])
+    assert [(n['resurs'], n['deistvie']) for n in r['novye']] == [('a', 'освободить виновника')]
+
+
+def test_puls_storozha_prinimaet_kontroller(g, tmp_path):
+    """Связка: пульс сторожа — контроллер больше не пишет «сторож молчит»; другие пороги у сторожа — отказ."""
+    g.tik(T0, [])
+    kc = K.otkryt(str(tmp_path / 'k.sqlite'))
+    assert K.puls_storozha(g.puls, T0 + timedelta(seconds=30), P.PO_UMOLCHANIYU) is None
+    assert 'разные' in K.puls_storozha(g.puls, T0, dict(P.PO_UMOLCHANIYU, chas=9))
+    assert 'молчит' in K.puls_storozha(g.puls, T0 + timedelta(minutes=3), P.PO_UMOLCHANIYU)
+    kc.close()
+
+
+def test_tolko_standartnaya_biblioteka_i_bez_azure():
+    put = os.path.join(STOROZH, 'remlab_guard.py')
+    t = open(put, encoding='utf-8').read()
+    for zapret in ('management.azure.com', 'login.microsoftonline', 'azure.env', 'AZURE_CLIENT_SECRET', 'subprocess', 'claude', 'tmux'):
+        assert zapret not in t, zapret
+    moduli = set()
+    for u in ast.walk(ast.parse(t)):
+        if isinstance(u, ast.Import):
+            moduli |= {a.name.split('.')[0] for a in u.names}
+        elif isinstance(u, ast.ImportFrom):
+            moduli.add(u.module.split('.')[0])
+    assert moduli <= set(sys.stdlib_module_names), moduli - set(sys.stdlib_module_names)
+
+
+def test_odin_resurs_za_prohod_odno_srabatyvanie(g):
+    """Живая проба 22.12: одна A100 (старая, простаивает, контроллер молчит) дала +3 и сняла роль за один проход — так нельзя."""
+    a = vm('a', nach=T0 - timedelta(hours=7), cpu_pct=1, set_mb_min=0.1)
+    r = g.tik(T0, [a], zakazy=None)
+    assert len(r['novye']) == 3 and r['schetchik'] == 1 and not r['rol_snyata']
