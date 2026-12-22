@@ -33,8 +33,17 @@ ROL_UZ = B.guid_dlya('rol', SUB)
 NA_MESTE = [(B.CONTRIBUTOR, G), (B.UAA, G), (B.COST_READER, S)]  # remlab-guard, как его создал владелец (azure-01.md:26)
 
 
-def jwt(metka, oid):
-    return metka + '.' + base64.urlsafe_b64encode(json.dumps({'oid': oid}).encode()).decode().rstrip('=') + '.podpis'
+GRUPPA_OID = 'ffffffff-0000-4000-8000-00000000000f'  # группа Entra, в которой состоит вход ключа (назначение «через группу»)
+MG = '/providers/Microsoft.Management/managementGroups/mg-remlab'
+
+
+def jwt(metka, oid, **eshche):
+    return metka + '.' + base64.urlsafe_b64encode(json.dumps({'oid': oid, **eshche}).encode()).decode().rstrip('=') + '.podpis'
+
+
+def vyshe_ili_tut(scope, oblast):
+    scope, oblast = scope.lower(), oblast.lower()  # пути Azure — без учёта регистра
+    return oblast == scope or oblast.startswith(scope + '/') or scope.startswith('/providers/microsoft.management/')
 
 
 def kto(headers):
@@ -53,26 +62,54 @@ class Mir:
     def __init__(self, isx=(), **prava):
         self.p = dict(graph=True, arm_roli=True, sub_cost=True, vidit_gruppu=True, delete_ok=True, uzkij_chitaet=True,
                       lishnyaya_rol=False, sekret_ok=True, podpiski=[SUB], app_est=False, admin=True, snyat_uaa=True,
-                      bez_usloviya=False, eshche_sp_contributor=False)
+                      bez_usloviya=False, eshche_sp_contributor=False, ktl_contributor=True,
+                      graph_roli=[], wids=[], cherez_gruppu=False, uzhe_bez_usloviya=False, konflikt409=False,
+                      rol_isporchena=False, rol_zaderzhka=0, kesh_udalennyh=0, uaa_obryv=False, delete_isklyuchenie=False,
+                      tg_send_ok=True)
         self.p.update(prava)
         self.vyzovy = []
+        self.statusy = []        # (method, url, код ответа)
+        self.kto_vyzov = []      # (method, url, oid токена) — кто звал
         self.tg = []
         self.otozvany = []
         self.roli = {}
+        self.opredeleniya = {}   # роли (roleDefinitions), как их записали
+        self.chteniya_roli = 0
+        self.udalennye = {}      # снятые назначения, которые список ещё показывает (кэш Azure): id → сколько раз ещё
+        self.vhodov = 0
         n = 0
         for rol, oblast in isx:
             n += 1
             self.dobavit(f'isx-{n}', SP_ISX, rol, oblast)
-        self.dobavit('ktl', SP_KTL, B.CONTRIBUTOR, G)
+        if self.p['ktl_contributor']:
+            self.dobavit('ktl', SP_KTL, B.CONTRIBUTOR, G)
         self.dobavit('vladelec', VLADELEC_OID, OWNER, S, tip='User')
         if self.p['eshche_sp_contributor']:
             self.dobavit('drugoj', 'eeeeeeee-0000-4000-8000-00000000000e', B.CONTRIBUTOR, G)
         if self.p['lishnyaya_rol']:
             self.dobavit('lishn', SP_UZ, B.CONTRIBUTOR, G)
+        if self.p['cherez_gruppu']:
+            self.dobavit('grp', GRUPPA_OID, B.UAA, G, tip='Group')
+        if self.p['uzhe_bez_usloviya']:  # кто-то раньше дал роль сторожа ключу владельца БЕЗ условия (или с условием на чужой вход)
+            chuzhoe = self.p['uzhe_bez_usloviya'] == 'chuzhoe'
+            self.dobavit('staroe', SP_ISX, ROL_UZ, G, uslovie=B.uslovie_snyatiya('eeeeeeee-0000-4000-8000-00000000000e') if chuzhoe else None,
+                         versiya='2.0' if chuzhoe else None)
 
-    def dobavit(self, nid, principal, rol, oblast, tip='ServicePrincipal', uslovie=None):
+    def dobavit(self, nid, principal, rol, oblast, tip='ServicePrincipal', uslovie=None, versiya=None):
         aid = f'{oblast}/providers/Microsoft.Authorization/roleAssignments/{nid}'
-        self.roli[aid] = dict(principal=principal, rol=rol, scope=oblast, tip=tip, uslovie=uslovie)
+        self.roli[aid] = dict(principal=principal, rol=rol, scope=oblast, tip=tip, uslovie=uslovie, versiya=versiya)
+
+    def vidno(self):
+        """Назначения, как их показывает список: настоящие + ещё не забытые кэшем снятые."""
+        v = dict(self.roli)
+        for k, (r, n) in list(self.udalennye.items()):
+            if n > 0:
+                v[k] = r
+                self.udalennye[k] = (r, n - 1)
+        return v
+
+    def chlen(self, kto_, principal):
+        return principal == kto_ or (principal == GRUPPA_OID and kto_ == SP_ISX and self.p['cherez_gruppu'])
 
     def roli_u(self, principal):
         return sorted((r['rol'], r['scope']) for r in self.roli.values() if r['principal'] == principal)
@@ -85,19 +122,32 @@ class Mir:
         return oblast == G and any(r['principal'] == kto_ and r['rol'] == B.UAA and r['scope'] == G for r in self.roli.values())
 
     def __call__(self, method, url, headers=None, body=None, timeout=60):
+        st, d = self._otvet(method, url, headers, body, timeout)
+        self.statusy.append((method, url, st))
+        return st, d
+
+    def _otvet(self, method, url, headers=None, body=None, timeout=60):
         b = body.decode() if body else ''
         self.vyzovy.append((method, url, b))
+        self.kto_vyzov.append((method, url, kto(headers)))
         if url.startswith('https://api.telegram.org/'):
             metod = url.rsplit('/', 1)[1]
             d = json.loads(b) if b else {}
             self.tg.append((metod, d))
             if metod == 'deleteMessage':
+                if self.p['delete_isklyuchenie']:
+                    raise OSError('сеть оборвалась')
                 return 200, {'ok': self.p['delete_ok']}
+            if metod == 'sendMessage' and not self.p['tg_send_ok']:
+                return 502, {'ok': False}
             return 200, {'ok': True, 'result': []}
         if url.startswith(B.LOGIN):
             f = urllib.parse.parse_qs(b)
+            self.vhodov += 1
+            graf = 'graph.microsoft.com' in f['scope'][0]
+            eshche = dict(roles=self.p['graph_roli'], wids=self.p['wids']) if graf else {}
             if f['client_secret'][0] == SEKRET and self.p['sekret_ok']:
-                return 200, {'access_token': jwt('tok-isx', SP_ISX)}
+                return 200, {'access_token': jwt('tok-isx', SP_ISX, **eshche)}
             if f['client_secret'][0] == NOVYJ:
                 return 200, {'access_token': jwt('tok-uz', SP_UZ)}
             return 401, {'error': 'invalid_client', 'error_codes': [7000215]}
@@ -117,8 +167,7 @@ class Mir:
             if '/servicePrincipals(' in url:
                 return 404, {}
             if put.endswith('/servicePrincipals') and method == 'GET':
-                assert f"displayName eq '{RG.KONTROLLER}'" in q
-                return 200, {'value': [{'id': SP_KTL}]}
+                return 200, {'value': [{'id': 'eeeeeeee-0000-4000-8000-00000000000e'}]}  # самозванец «remlab-controller»: бот не должен спрашивать
             if put.endswith('/servicePrincipals'):
                 return 201, {'id': SP_UZ}
             if put.endswith('/addPassword'):
@@ -131,14 +180,31 @@ class Mir:
             oblast = mesto.split('/providers/Microsoft.Authorization')[0]
             if put.endswith('/subscriptions'):
                 return 200, {'value': [{'subscriptionId': s, 'state': 'Enabled'} for s in self.p['podpiski']]}
+            if '/roleDefinitions/' in put and method == 'GET':
+                self.chteniya_roli += 1
+                rid = put.rsplit('/', 1)[1]
+                if rid not in self.opredeleniya or self.chteniya_roli <= self.p['rol_zaderzhka']:
+                    return 404, {'error': {'code': 'RoleDefinitionDoesNotExist'}}
+                d = json.loads(json.dumps(self.opredeleniya[rid]))
+                if self.p['rol_isporchena']:
+                    d['properties']['permissions'][0]['actions'].append('Microsoft.Authorization/roleAssignments/write')
+                return 200, d
             if '/roleDefinitions/' in put:
-                return (201, {}) if self.mozhet(ya, oblast) else (403, {'error': {'code': 'AuthorizationFailed'}})
+                if not self.mozhet(ya, oblast):
+                    return 403, {'error': {'code': 'AuthorizationFailed'}}
+                self.opredeleniya[put.rsplit('/', 1)[1]] = json.loads(b)
+                return 201, {}
             if '/roleAssignments/' in put and method == 'PUT':
                 if not self.mozhet(ya, oblast):
                     return 403, {'error': {'code': 'AuthorizationFailed'}}
+                if self.p['konflikt409']:
+                    return 409, {'error': {'code': 'Conflict'}}
                 pr = json.loads(b)['properties']
+                nid, rol = put.rsplit('/', 1)[1], pr['roleDefinitionId'].rsplit('/', 1)[1]
+                if any(k != mesto and r['principal'] == pr['principalId'] and r['rol'] == rol and r['scope'] == oblast for k, r in self.roli.items()):
+                    return 409, {'error': {'code': 'RoleAssignmentExists'}}  # как Azure: та же роль тому же входу на той же области
                 usl = None if self.p['bez_usloviya'] else pr.get('condition')
-                self.dobavit(put.rsplit('/', 1)[1], pr['principalId'], pr['roleDefinitionId'].rsplit('/', 1)[1], oblast, uslovie=usl)
+                self.dobavit(nid, pr['principalId'], rol, oblast, uslovie=usl, versiya=pr.get('conditionVersion') if usl else None)
                 return 201, {}
             if '/roleAssignments/' in put and method == 'DELETE':
                 r = self.roli.get(mesto)
@@ -147,17 +213,27 @@ class Mir:
                 if not self.mozhet(ya, G) or (r['rol'] == B.UAA and not self.p['snyat_uaa']):
                     return 403, {'error': {'code': 'AuthorizationFailed'}}
                 del self.roli[mesto]
+                if self.p['kesh_udalennyh']:
+                    self.udalennye[mesto] = (r, self.p['kesh_udalennyh'])
+                if r['rol'] == B.UAA and self.p['uaa_obryv']:
+                    self.p['uaa_obryv'] = False
+                    raise TimeoutError('ответ не пришёл')  # Azure снял, ответа нет
                 return 200, {}
             if put.endswith('/roleAssignments'):
+                vse = self.vidno()
                 if 'assignedTo(' in q:
                     p = re.search(r"assignedTo\('([^']+)'\)", q).group(1)
-                    vybor = [(k, r) for k, r in self.roli.items() if r['principal'] == p]
+                    vybor = [(k, r) for k, r in vse.items() if self.chlen(p, r['principal']) and vyshe_ili_tut(r['scope'], oblast)]
+                elif 'principalId eq' in q:
+                    p = re.search(r"principalId eq '([^']+)'", q).group(1)
+                    vybor = [(k, r) for k, r in vse.items() if r['principal'] == p]  # на, выше и ниже области
                 else:
                     assert 'atScope()' in q
-                    vybor = list(self.roli.items())
+                    vybor = [(k, r) for k, r in vse.items() if vyshe_ili_tut(r['scope'], oblast)]
                 return 200, {'value': [{'id': k, 'properties': {
                     'roleDefinitionId': f'{S}/providers/Microsoft.Authorization/roleDefinitions/{r["rol"]}', 'principalId': r['principal'],
-                    'principalType': r['tip'], 'scope': r['scope'], 'condition': r['uslovie']}} for k, r in vybor if r['scope'] in (G, S)]}
+                    'principalType': r['tip'], 'scope': r['scope'], 'condition': r['uslovie'], 'conditionVersion': r['versiya']}}
+                    for k, r in vybor]}
             if mesto.count('/') == 4 and '/resourceGroups/' in put:
                 if not self.p['vidit_gruppu']:
                     return 404, {}
@@ -174,6 +250,11 @@ def zapisi(mir):
     return [(m, u) for m, u, _ in mir.vyzovy if u.startswith(B.ARM) and m in ('PUT', 'DELETE')]
 
 
+def vse_zapisi(mir):
+    """И ARM (PUT/DELETE), и Graph (POST) — любое изменение в Azure."""
+    return zapisi(mir) + [(m, u) for m, u, st in mir.statusy if u.startswith(B.GRAPH) and m in ('POST', 'PATCH', 'DELETE') and st < 300]
+
+
 def papka(tmp_path):
     p = tmp_path / 'etc-guard'
     p.mkdir()
@@ -181,10 +262,21 @@ def papka(tmp_path):
     return p
 
 
-def bot(tmp_path, mir, log=None):
+def kontroller_fajl(tmp_path, oid=SP_KTL, ten=TEN, rezhim=0o644):
+    d = tmp_path / 'guard-d'
+    d.mkdir(exist_ok=True)
+    os.chmod(d, 0o755)
+    f = d / 'kontroller.conf'
+    f.write_text(f'# id входа remlab-controller\nAZURE_TENANT_ID={ten}\nKONTROLLER_OBJECT_ID={oid}\n')
+    os.chmod(f, rezhim)
+    return f
+
+
+def bot(tmp_path, mir, log=None, kfajl=None):
     kf = papka(tmp_path) / 'guard.env'
+    kt = kfajl or kontroller_fajl(tmp_path)
     return B.Bot(TOKEN, net=mir, spat=lambda s: None, zhurnal=B.Zhurnal(str(log) if log else None), klyuch_file=str(kf),
-                 gruppy=['RemLab'], sejchas=lambda: T0), kf
+                 gruppy=['RemLab'], sejchas=lambda: T0, kontroller_file=str(kt), kontroller_uid=os.getuid()), kf
 
 
 def upd(text, ot=B.VLADELEC, chat=None, tip='private', mid=7, **kw):
@@ -198,7 +290,7 @@ def otvety(mir):
 
 def vse_baity(mir, tmp_path):
     vse = ' '.join(m + b for m, u, b in mir.vyzovy if 'api.telegram.org' in u)  # токен — в самом адресе Telegram, тела — без него
-    for f in tmp_path.rglob('*'):
+    for f in sorted(tmp_path.rglob('*')):
         if f.is_file() and f.name != 'guard.env':
             vse += f.read_text()
     return vse
@@ -262,9 +354,9 @@ def test_roli_uzkogo_tolko_nashi(tmp_path):
     assert 'Microsoft.Compute/virtualMachines/deallocate/action' in deistviya
     nazn = [u.split('/providers/')[0] for m, u, _ in mir.vyzovy if '/roleAssignments/' in u and m == 'PUT']
     assert sorted(nazn) == sorted([f'{B.ARM}/subscriptions/{SUB}/resourceGroups/RemLab'] + [f'{B.ARM}/subscriptions/{SUB}'] * 2)
-    # проверка узким ключом — только чтение
-    uz = [(m, u) for m, u, _ in mir.vyzovy if u.startswith(B.ARM) and 'tok' not in u][-3:]
-    assert [m for m, _ in uz] == ['GET', 'POST', 'GET'] and uz[1][1].split('?')[0].endswith('Microsoft.CostManagement/query')
+    # проверка узким ключом — только чтение (GET и запрос расходов)
+    uz = [(m, u) for m, u, oid in mir.kto_vyzov if u.startswith(B.ARM) and oid == SP_UZ]
+    assert uz and all(m == 'GET' or u.split('?')[0].endswith('Microsoft.CostManagement/query') for m, u in uz)
 
 
 def test_rashody_na_gruppe_esli_net_prav_na_podpisku(tmp_path):
@@ -296,13 +388,15 @@ def test_ne_podoshel_chestno_i_nichego_ne_sohraneno(tmp_path, prava, slova):
     b, kf = bot(tmp_path, mir, log)
     b.obrabotat(upd(JSON_KLYUCH))
     o = otvety(mir)[-1]
-    assert o.startswith('❗ Не подошёл: ') and slova in o and 'Ничего не сохранено' in o
+    assert o.startswith('❗ Не подошёл: ') and slova in o and 'у сторожа ничего не сохранено' in o.lower()
+    assert ('ничего не менял' in o) is (vse_zapisi(mir) == [])  # честно: менял ли что-то в Azure
     assert not kf.exists()
     assert mir.tg[0][0] == 'deleteMessage'
     for s in (SEKRET, NOVYJ, TOKEN):
         assert s not in vse_baity(mir, tmp_path)
-    if prava.get('uzkij_chitaet') is False or prava.get('lishnyaya_rol'):
+    if prava.get('uzkij_chitaet') is False or prava.get('lishnyaya_rol') or prava.get('arm_roli') is False:
         assert mir.otozvany == ['nov-1']  # новый секрет не сохранён → отозван
+    assert b._sekrety == [TOKEN]  # секреты операции — из памяти бота
 
 
 @pytest.mark.parametrize('tekst,slova', [
@@ -320,11 +414,14 @@ def test_format(tmp_path, tekst, slova):
     assert not any(u.startswith(B.LOGIN) for _, u, _ in mir.vyzovy)  # в Azure не ходили
 
 
-def test_ne_udalilos_skazat(tmp_path):
-    mir = Mir(delete_ok=False)
-    b, _ = bot(tmp_path, mir)
+@pytest.mark.parametrize('prava', [dict(delete_ok=False), dict(delete_isklyuchenie=True)])
+def test_ne_udalilos_klyuch_ne_prinimaem(tmp_path, prava):
+    mir = Mir(**prava)  # Telegram не удалил сообщение (или сеть оборвалась) — ключ остался в чате: не принимаем (Codex r3 §4)
+    b, kf = bot(tmp_path, mir)
     b.obrabotat(upd(JSON_KLYUCH))
-    assert any('удалите его в чате сами' in o for o in otvety(mir))
+    o = otvety(mir)[-1]
+    assert 'ключ НЕ принимаю' in o and 'Удалите сообщение' in o and not kf.exists()
+    assert not any(u.startswith((B.LOGIN, B.ARM, B.GRAPH)) for _, u, _ in mir.vyzovy)  # в Azure не ходили
 
 
 def test_povtor_zamenyaet_i_otzyvaet_staryj(tmp_path):
@@ -336,13 +433,22 @@ def test_povtor_zamenyaet_i_otzyvaet_staryj(tmp_path):
     assert not [u for m, u, _ in mir.vyzovy if u.split('?')[0].endswith('/applications') and m == 'POST']  # нового приложения нет
 
 
-def test_papka_ne_700_ne_sohranyaem(tmp_path):
-    mir = Mir()
+@pytest.mark.parametrize('isportit', ['755', 'ssylka', 'chuzhoj_tip'])
+def test_papka_proveryaetsya_do_azure(tmp_path, isportit):
+    """Файл ключа не запишется → в Azure даже не входим (Codex r3 [критично]: иначе роли сняты, а файла нет)."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False)
     b, kf = bot(tmp_path, mir)
-    os.chmod(kf.parent, 0o755)
+    if isportit == '755':
+        os.chmod(kf.parent, 0o755)
+    elif isportit == 'ssylka':
+        os.symlink(tmp_path / 'kuda-to', kf)
+    else:
+        os.mkdir(kf)
     b.obrabotat(upd(JSON_KLYUCH))
-    assert 'папка ключа не закрыта' in otvety(mir)[-1] and not kf.exists()
-    assert mir.otozvany == ['nov-1']
+    o = otvety(mir)[-1]
+    assert 'не сохраняю' in o and 'ничего не менял' in o
+    assert not any(u.startswith((B.LOGIN, B.ARM, B.GRAPH)) for _, u, _ in mir.vyzovy)
+    assert sorted(mir.roli_u(SP_ISX)) == sorted(NA_MESTE)
 
 
 def test_obychnyj_tekst_ne_klyuch(tmp_path):
@@ -379,7 +485,8 @@ def test_tolko_stdlib_i_net_print_klyucha():
     import ast
     mods = {n.names[0].name.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import)}
     mods |= {n.module.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom) and n.module}
-    assert mods <= {'__future__', 'json', 'os', 're', 'stat', 'sys', 'time', 'urllib', 'uuid', 'datetime', 'chto_zapushcheno', 'base64', 'remlab_guard'}
+    assert mods <= {'__future__', 'json', 'os', 're', 'stat', 'sys', 'time', 'urllib', 'uuid', 'datetime', 'chto_zapushcheno', 'base64', 'remlab_guard',
+                    'contextlib', 'fcntl'}
     assert 'print(' not in src.replace("print('проба: '", '')  # печать только в --proba, без ключей
 
 
@@ -394,8 +501,14 @@ def test_proba_bez_seti(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(B, 'TOKEN_FILE', str(tok))
     monkeypatch.setattr(B, 'KLYUCH_FILE', str(p / 'guard.env'))
     monkeypatch.setattr(B, 'STATE_DIR', str(st))
+    kt = kontroller_fajl(tmp_path)
+    monkeypatch.setattr(B, 'KONTROLLER_FILE', str(kt))
+    monkeypatch.setattr(B, 'KORNEVOJ_UID', os.getuid())
     monkeypatch.setattr(B, 'http', lambda *a, **k: pytest.fail('сеть в --proba'))
     assert B.main(['--proba']) == 0 and 'всё закрыто' in capsys.readouterr().out
+    os.chmod(kt, 0o666)
+    assert B.main(['--proba']) == 1 and 'запись только у root' in capsys.readouterr().out
+    os.chmod(kt, 0o644)
     os.chmod(tok, 0o644)
     assert B.main(['--proba']) == 1 and 'права' in capsys.readouterr().out
 
@@ -436,6 +549,10 @@ def test_spisok_sudo_proveryaet_permission_denied():
     t = open(os.path.join(KORNI, 'infra', 'azure-guard', 'sudo-ustanovka.md'), encoding='utf-8').read()
     assert 'cat /etc/remlab-guard/bot.token; cat /etc/remlab-guard/guard.env; ls /etc/remlab-guard' in t
     assert 'Permission denied' in t and '-m 700 /etc/remlab-guard' in t and '-m 400' in t
+    # файл id контроллера (Codex r3): тот же путь, что ждёт бот, и он — root, без записи для других
+    assert f'-o root -g root -m 644 /tmp/rg-kontroller.conf {B.KONTROLLER_FILE}' in t
+    assert f'-o root -g root -m 755 {os.path.dirname(B.KONTROLLER_FILE)}' in t and 'KONTROLLER_OBJECT_ID=' in t
+    assert os.path.dirname(B.KONTROLLER_FILE) not in open(os.path.join(KORNI, 'infra', 'azure-guard', 'remlab-guard-bot.service')).read()
     # в /opt ставится каждый наш модуль, который бот импортирует (иначе служба падает при старте)
     import ast
     nashi = {n.names[0].name for n in ast.walk(ast.parse(open(B.__file__, encoding='utf-8').read())) if isinstance(n, ast.Import)} & {'chto_zapushcheno', 'remlab_guard'}
@@ -498,14 +615,46 @@ def test_bez_usloviya_ne_sohranyaem(tmp_path):
     assert 'нет условия' in otvety(mir)[-1] and not kf.exists() and mir.otozvany == ['nov-1']
 
 
-@pytest.mark.parametrize('prava,slova', [
-    (dict(graph=False, eshche_sp_contributor=True), 'однозначно'),  # без Graph: два приложения с Contributor — не гадаем
+# ── id контроллера — только из файла root (Codex r3 [критично]) ─────────────────────────────────────────────────────
+@pytest.mark.parametrize('kak,slova', [
+    ('net', 'нет файла с id'),
+    ('pishet_gruppa', 'не закрыт'),
+    ('drugoj_tenant', 'для другого каталога'),
+    ('ne_guid', 'нет KONTROLLER_OBJECT_ID'),
 ])
-def test_kontroller_ne_ugadyvaem(tmp_path, prava, slova):
-    mir = Mir(isx=NA_MESTE, admin=False, **prava)
+def test_kontroller_iz_fajla_inache_ne_hodim_v_azure(tmp_path, kak, slova):
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False)
+    kt = kontroller_fajl(tmp_path, rezhim=0o664 if kak == 'pishet_gruppa' else 0o644,
+                         ten='44444444-4444-4444-4444-444444444444' if kak == 'drugoj_tenant' else TEN,
+                         oid='kontroller' if kak == 'ne_guid' else SP_KTL)
+    if kak == 'net':
+        kt.unlink()
+    b, kf = bot(tmp_path, mir, kfajl=kt)
+    b.obrabotat(upd(JSON_KLYUCH))
+    o = otvety(mir)[-1]
+    assert slova in o and 'ничего не менял' in o and not kf.exists()
+    assert not any(u.startswith((B.LOGIN, B.ARM, B.GRAPH)) for _, u, _ in mir.vyzovy)
+
+
+@pytest.mark.parametrize('isx,prava', [(NA_MESTE, dict(graph=False, admin=False)), ((), {})])
+def test_kontroller_bez_contributor_otkaz_do_zapisi(tmp_path, isx, prava):
+    """В файле id, у которого нет прямой Contributor на RemLab, — не тот контроллер: ни (а), ни (б) ничего не пишут."""
+    mir = Mir(isx=isx, ktl_contributor=False, eshche_sp_contributor=True, **prava)
     b, kf = bot(tmp_path, mir)
     b.obrabotat(upd(JSON_KLYUCH))
-    assert slova in otvety(mir)[-1] and not kf.exists() and zapisi(mir) == []
+    assert 'нет прямой роли Contributor' in otvety(mir)[-1] and not kf.exists()
+    assert vse_zapisi(mir) == []
+
+
+def test_kontroller_ne_po_imeni_v_graph(tmp_path):
+    """Graph отдаёт «remlab-controller»-самозванца — бот его не спрашивает: условие — на закреплённый id."""
+    mir = Mir(eshche_sp_contributor=True)
+    b, _ = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert otvety(mir)[-1].startswith('✅')
+    assert not [u for m, u, _ in mir.vyzovy if m == 'GET' and '/servicePrincipals?' in u]
+    svoya = [r for r in mir.roli.values() if r['rol'] == ROL_UZ][0]
+    assert svoya['uslovie'] == B.uslovie_snyatiya(SP_KTL)
 
 
 # ── (а) ключ владельца remlab-guard — сузить на месте (директор 22.12, ❓8) ──────────────────────────────────────────
@@ -565,7 +714,8 @@ def test_na_meste_ne_snyal_uaa_povtor_dodelyvaet(tmp_path):
     b, kf = bot(tmp_path, mir)
     b.obrabotat(upd(JSON_KLYUCH))
     o = otvety(mir)[-1]
-    assert 'снять с ключа не смог: User Access Administrator' in o and 'ещё раз' in o and not kf.exists()
+    assert 'снять с ключа User Access Administrator не смог' in o and 'снято: Contributor' in o and 'ещё раз' in o and not kf.exists()
+    assert 'ничего не менял' not in o and 'User Access Administrator → Members: remlab-guard' in o  # честно + как вернуть
     assert (B.UAA, G) in mir.roli_u(SP_ISX) and (B.CONTRIBUTOR, G) not in mir.roli_u(SP_ISX)
     mir.p['snyat_uaa'] = True
     b.obrabotat(upd(JSON_KLYUCH))
@@ -577,3 +727,221 @@ def test_srok_iz_portala_formaty():
     assert B.razobrat_srok('30/06/2027') == B.razobrat_srok('2027-06-30') == B.razobrat_srok('30.06.2027')
     with pytest.raises(B.Otkaz):
         B.razobrat_srok('скоро')
+
+
+# ── Codex r3 (22.12): всё проверяемое — до первой записи; новая роль перечитана до снятия широких ──────────────────────
+def snyatiya(mir):
+    return [u for m, u in zapisi(mir) if m == 'DELETE']
+
+
+@pytest.mark.parametrize('prava,slova', [
+    (dict(cherez_gruppu=True), 'через группу'),                          # UAA — у группы: снять = снять права всей группы
+    (dict(graph_roli=['Directory.ReadWrite.All']), 'права в каталоге'),  # разрешение Graph осталось бы
+    (dict(wids=['62e90394-69f5-4237-9190-012177145e10']), 'права в каталоге'),  # роль каталога (Global Administrator)
+    (dict(podpiski=[SUB, '44444444-4444-4444-4444-444444444444']), 'другие подписки'),
+])
+def test_na_meste_vse_proverki_do_pervoj_zapisi(tmp_path, prava, slova):
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False, **prava)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(STROKI_KLYUCH + f'\nAZURE_SUBSCRIPTION_ID={SUB}'))
+    o = otvety(mir)[-1]
+    assert slova in o and 'ничего не менял' in o and not kf.exists(), o
+    assert vse_zapisi(mir) == []
+    assert sorted(mir.roli_u(SP_ISX)) == sorted(NA_MESTE)
+    if prava.get('cherez_gruppu'):
+        assert mir.roli_u(GRUPPA_OID) == [(B.UAA, G)]  # групповое назначение цело
+
+
+def test_na_meste_vyshe_podpiski_skazano_kak_est(tmp_path):
+    mir = Mir(isx=[(B.CONTRIBUTOR, G), (B.UAA, MG)], graph=False, admin=False)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert 'на группу управления' in otvety(mir)[-1] and vse_zapisi(mir) == []
+
+
+def test_na_meste_rol_nizhe_podpiski_vne_remlab_vidna(tmp_path):
+    """Contributor на чужой группе подписки: `assignedTo` на подписке её не покажет (он — «на области и выше»), `principalId eq` —
+    покажет; без неё сузили бы RemLab, а широкое право на другой группе осталось бы (Codex r3 [важно])."""
+    mir = Mir(isx=NA_MESTE + [(B.CONTRIBUTOR, f'{S}/resourceGroups/Drugaya')], graph=False, admin=False)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert 'на другую область' in otvety(mir)[-1] and vse_zapisi(mir) == [] and not kf.exists()
+
+
+@pytest.mark.parametrize('staroe', [True, 'chuzhoe'])
+def test_na_meste_409_bez_usloviya_ne_snimaem(tmp_path, staroe):
+    """Роль сторожа уже была дана БЕЗ условия: PUT → 409 RoleAssignmentExists. Перечитка видит назначение без условия — широкие
+    роли НЕ сняты (было: UAA снимался, а безусловное delete оставалось; Codex r3 [критично])."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False, uzhe_bez_usloviya=staroe)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    o = otvety(mir)[-1]
+    assert 'нет условия' in o and 'широкие роли не снимал' in o and not kf.exists()
+    assert snyatiya(mir) == [] and (B.UAA, G) in mir.roli_u(SP_ISX) and (B.CONTRIBUTOR, G) in mir.roli_u(SP_ISX)
+    assert 'ваш ключ не трогал' in o
+
+
+def test_409_drugoj_kod_ne_uspeh(tmp_path):
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False, konflikt409=True)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert 'роль сторожу не назначена (код Conflict)' in otvety(mir)[-1] and snyatiya(mir) == [] and not kf.exists()
+
+
+def test_na_meste_rol_ne_ta_ne_snimaem(tmp_path):
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False, rol_isporchena=True)  # в Azure у роли оказалось лишнее право
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert 'не такая, как я записал' in otvety(mir)[-1] and snyatiya(mir) == [] and not kf.exists()
+
+
+def test_na_meste_zhdyot_poka_rol_vidna_svezhim_vhodom(tmp_path):
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False, rol_zaderzhka=3)  # роль расходится: первые 3 чтения — 404
+    b, kf = bot(tmp_path, mir)
+    vhodov_do = []
+    orig = B.Azure.svezhij
+
+    def schet(self):
+        vhodov_do.append(mir.vhodov)
+        return orig(self)
+    B.Azure.svezhij = schet
+    try:
+        b.obrabotat(upd(JSON_KLYUCH))
+    finally:
+        B.Azure.svezhij = orig
+    assert otvety(mir)[-1].startswith('✅') and kf.exists()
+    pervoe_snyatie = next(i for i, (m, u, _) in enumerate(mir.vyzovy) if m == 'DELETE')
+    chteniya = [i for i, (m, u, _) in enumerate(mir.vyzovy) if m == 'GET' and '/roleDefinitions/' in u]
+    assert len(chteniya) == 4 and max(chteniya) < pervoe_snyatie  # роль перечитана (4-й раз видна) — и только потом снятие
+    assert len(vhodov_do) >= 4 and vhodov_do == sorted(vhodov_do) and mir.vhodov > vhodov_do[0]  # каждый раз новый вход
+
+
+def test_na_meste_rol_tak_i_ne_vidna_ne_snimaem(tmp_path):
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False, rol_zaderzhka=10 ** 6)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    o = otvety(mir)[-1]
+    assert 'ещё не видна' in o and 'широкие роли не снимал' in o and snyatiya(mir) == [] and not kf.exists()
+
+
+def test_na_meste_obryv_na_uaa_chestno_i_povtor_dopisyvaet(tmp_path):
+    """Azure снял UAA, а ответ не пришёл: бот не говорит «ничего не сохранено» — говорит, что снято и что могло сняться."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False, uaa_obryv=True)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    o = otvety(mir)[-1]
+    assert 'снято: Contributor' in o and 'на снятии User Access Administrator ответа не дождался' in o and 'НЕ записан' in o, o
+    assert 'ничего не' not in o.replace('ничего не сохранено', '') and not kf.exists()
+    b.obrabotat(upd(JSON_KLYUCH))  # повтор: ключ уже узкий — проверка и запись, без записей в Azure
+    assert otvety(mir)[-1].startswith('✅') and kf.exists()
+
+
+def test_na_meste_kesh_rolej_posle_snyatiya_zhdyom(tmp_path):
+    """Снятые роли ещё видны в списке (кэш Azure) — проверка узкого ключа ждёт, а не отказывает."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False, kesh_udalennyh=5)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert otvety(mir)[-1].startswith('✅') and kf.exists()
+
+
+def test_na_meste_bez_kontrollera_v_uslovii_iz_fajla(tmp_path):
+    """Повтор на суженном ключе: условие сверяется с ЗАКРЕПЛЁННЫМ id, а не с id из самой строки условия."""
+    mir = Mir(isx=[(B.COST_READER, S)], graph=False, admin=False)
+    chuzhoj = 'eeeeeeee-0000-4000-8000-00000000000e'
+    mir.dobavit('svoya', SP_ISX, ROL_UZ, G, uslovie=B.uslovie_snyatiya(chuzhoj), versiya='2.0')
+    mir.opredeleniya[ROL_UZ] = {'properties': {'permissions': [{'actions': list(B.DEJSTVIYA), 'notActions': []}], 'assignableScopes': [G]}}
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert 'нет условия' in otvety(mir)[-1] and not kf.exists() and vse_zapisi(mir) == []
+
+
+def test_uspeh_ne_prevrashchaetsya_v_otkaz(tmp_path):
+    """Ключ записан, а журнал упал — ответ всё равно «✅» (было: «Ничего не сохранено» после записи файла)."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False)
+
+    class Padayushchij(B.Zhurnal):
+        def __call__(self, sobytie, **kw):
+            if sobytie == 'prinyat':
+                raise OSError('диск')
+    b, kf = bot(tmp_path, mir)
+    b.log = Padayushchij(None)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert otvety(mir)[-1].startswith('✅') and kf.exists()
+
+
+def test_otvet_ne_doshyol_povtor_i_zhurnal(tmp_path):
+    mir = Mir(tg_send_ok=False)
+    log = tmp_path / 'bot.log'
+    b, _ = bot(tmp_path, mir, log)
+    assert b.otvet('проверка') is False
+    assert len(otvety(mir)) == 2 and 'tg_ne_otpravil' in log.read_text()
+
+
+def test_sekrety_zabyty_posle_uspeha(tmp_path):
+    for prava, tekst in ((dict(), JSON_KLYUCH), (dict(isx=NA_MESTE, graph=False, admin=False), STROKI_KLYUCH)):
+        mir = Mir(**prava)
+        d = tmp_path / str(len(prava))
+        d.mkdir()
+        b, kf = bot(d, mir)
+        b.obrabotat(upd(tekst))
+        assert otvety(mir)[-1].startswith('✅') and b._sekrety == [TOKEN]
+        b.obrabotat(upd(B.KNOPKA_ZAPUSHCHENO))
+        assert b._sekrety == [TOKEN]
+
+
+def test_zamok_odin_bot(tmp_path):
+    p = str(tmp_path / 'bot.lock')
+    fd = B.zamok(p)
+    try:
+        with pytest.raises(B.Otkaz, match='уже запущен'):
+            B.zamok(p)
+    finally:
+        os.close(fd)
+    os.close(B.zamok(p))  # отпустили — снова берётся
+
+
+def test_otmetka_vzyato_do_obrabotki(tmp_path):
+    poryadok = []
+
+    def net(method, url, headers=None, body=None, timeout=60):
+        metod = url.rsplit('/', 1)[1]
+        poryadok.append(metod)
+        if metod == 'getUpdates':
+            return 200, {'ok': True, 'result': [upd(JSON_KLYUCH) | {'update_id': 41}]}
+        return 200, {'ok': False}  # deleteMessage не прошёл — ключ не принят, дальше не идём
+    b = B.Bot(TOKEN, net=net, spat=lambda s: None, klyuch_file=str(papka(tmp_path) / 'guard.env'), gruppy=['RemLab'], sejchas=lambda: T0)
+    st = {}
+    b.opros(st, sohranit=lambda s: poryadok.append(f'sohranil {s["offset"]}'))
+    assert poryadok[:3] == ['getUpdates', 'sohranil 42', 'deleteMessage']
+
+
+def uzhe_suzhen(mir, uslovie_dlya=SP_KTL):
+    mir.dobavit('svoya', SP_ISX, ROL_UZ, G, uslovie=B.uslovie_snyatiya(uslovie_dlya), versiya='2.0')
+    mir.opredeleniya[ROL_UZ] = {'properties': {'permissions': [{'actions': list(B.DEJSTVIYA), 'notActions': []}],
+                                               'assignableScopes': [G]}}
+
+
+def test_uzhe_suzhen_rol_perechityvaetsya(tmp_path):
+    """Повторная вставка суженного ключа: в Azure ничего не пишем, но роль сторожа перечитываем — подменённая (лишнее право) — отказ."""
+    mir = Mir(isx=[(B.COST_READER, S)], graph=False, admin=False, rol_isporchena=True)
+    uzhe_suzhen(mir)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert 'не такая, как я записал' in otvety(mir)[-1] and not kf.exists() and vse_zapisi(mir) == []
+
+
+def test_uzhe_suzhen_povtor_prinimaet(tmp_path):
+    mir = Mir(isx=[(B.COST_READER, S)], graph=False, admin=False)
+    uzhe_suzhen(mir)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert otvety(mir)[-1].startswith('✅') and kf.exists() and vse_zapisi(mir) == []
+
+
+def test_na_meste_sam_proveryaet_kontroller():
+    """(а) сама, без (б) перед ней, не пишет в Azure, если у закреплённого id нет Contributor (защита в глубину)."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False, ktl_contributor=False)
+    az = B.Azure(TEN, CLI, SEKRET, mir, lambda s: None)
+    with pytest.raises(B.Otkaz, match='нет прямой роли Contributor'):
+        B.suzit_na_meste(az, SUB, ['RemLab'], SP_KTL)
+    assert vse_zapisi(mir) == [] and az.zapisi == []

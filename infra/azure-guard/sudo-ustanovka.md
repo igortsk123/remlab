@@ -37,6 +37,18 @@ sudo systemctl daemon-reload
 `systemd-analyze security remlab-guard-bot.service` — оценка ниже 2,0 («OK»). Откат: файлы в `~/remlab-logs/_k-ubore/` + daemon-reload.
 
 ```bash
+KTL=<object ID входа remlab-controller>   # см. ❓ 2 ниже — не по имени из Graph
+TEN=<Directory (tenant) ID>
+sudo install -d -o root -g root -m 755 /etc/remlab-guard.d
+printf '# id входа remlab-controller (Codex r3): только root пишет\nAZURE_TENANT_ID=%s\nKONTROLLER_OBJECT_ID=%s\n' "$TEN" "$KTL" > /tmp/rg-kontroller.conf
+sudo install -o root -g root -m 644 /tmp/rg-kontroller.conf /etc/remlab-guard.d/kontroller.conf
+```
+Зачем: условие на роли сторожа («снимать только Contributor у контроллера») ставится на этот id; бот берёт его ТОЛЬКО отсюда — по имени
+в каталоге его мог бы подменить кто угодно (Codex r3 [критично]). Папка и файл — root, без записи для других: `remlab-guard` и `pakar`
+их не поменяют; служба видит их только на чтение (`ProtectSystem=strict`). Не секрет — id и tenant. Ждём:
+`stat -c '%U %a' /etc/remlab-guard.d /etc/remlab-guard.d/kontroller.conf` → `root 755`, `root 644`. Откат: `sudo mv` в `_k-ubore`.
+
+```bash
 sudo install -o remlab-guard -g remlab-guard -m 400 /home/pakar/.config/remlab-azure-bot/token /etc/remlab-guard/bot.token
 ```
 Зачем: токен бота — к `remlab-guard`; содержимое не печатается. Ждём: `sudo stat -c '%U %a %s' /etc/remlab-guard/bot.token` →
@@ -49,10 +61,12 @@ sudo -u remlab-guard env GUARD_BOT_TOKEN=/etc/remlab-guard/bot.token GUARD_ENV=/
   GUARD_STATE=/var/lib/remlab-guard python3 -I -B /opt/remlab-guard/klyuch_bot.py --proba
 ```
 Зачем: проверка владельца (TG 4624) — под `pakar` всё закрыто, под `remlab-guard` бот видит своё. Ждём: шесть раз
-`Permission denied`; проба — `проба: всё закрыто и на месте`, без сети. Откат: не нужен.
+`Permission denied`; проба — `проба: всё закрыто и на месте`, без сети (проба проверяет и `kontroller.conf`: root, без записи для других).
+Откат: не нужен.
 
 ## Блок 2 — запуск (фаза 2, только после слова директора/владельца)
-Перед запуском: токен никто другой не опрашивает (Telegram отдаёт сообщения одному получателю).
+Перед запуском: токен никто другой не опрашивает (Telegram отдаёт сообщения одному получателю); сторож k6 умеет снимать роль
+(`remlab_guard.py` не в `REZHIM=proba`) — иначе ключ сузится, а снять Contributor у контроллера будет некому (Codex r3, блокер k6).
 ```bash
 sudo systemctl enable --now remlab-guard-klyuch.path remlab-guard-bot.service
 systemctl is-active remlab-guard-bot.service remlab-guard-klyuch.path
@@ -62,7 +76,10 @@ sudo -u remlab-guard tail -3 /var/lib/remlab-guard/bot.log
 Ждём: `active active`; в журнале строки без текста сообщений. Откат: `sudo systemctl disable --now remlab-guard-bot.service remlab-guard-klyuch.path`.
 
 ## ❓ директору (владельцу)
-Старый токен лежал у `pakar` (`~/.config/remlab-azure-bot/token`, 600) — его могли читать сессии `pakar`. Полная гарантия «агенты не
+1. Старый токен лежал у `pakar` (`~/.config/remlab-azure-bot/token`, 600) — его могли читать сессии `pakar`. Полная гарантия «агенты не
 читают» — только новый токен: владелец в @BotFather `/revoke` → новый токен кладёт на pakardev в `/etc/remlab-guard/bot.token` сам (один шаг)
 или старый остаётся, а старый файл у `pakar` удаляем словом владельца (`sudo shred -u`). Советую: удалить старый файл сейчас, `/revoke` — когда
 владельцу удобно.
+2. Object ID `remlab-controller` для `kontroller.conf` — откуда (не по имени в Graph). Советую: k6 печатает поле `oid` из токена своего входа
+   (код контроллера читает `azure.env` сам, ключ не печатается: только `oid` и `tid`); запасной — владелец в портале: **Microsoft Entra ID** →
+   **Enterprise applications** → `remlab-controller` → **Object ID** (не Application ID).
