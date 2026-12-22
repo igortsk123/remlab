@@ -1,0 +1,336 @@
+"""Z101 · Б6: `tools/ops/restore-drill.sh` (репетиция восстановления копии прод-базы) + `restore_drill_check.py` (сверка с базовой линией) + строка дайджеста в `dev-checks.sh`.
+Стенд без Docker и без боевых данных: вместо `docker` — подмена (`DOCKER`), «дамп» — несколько строк текста, «база» — ответы подмены по переменным.
+Проверено: свежесть копии по имени (не по mtime), целый gzip, дамп дописан, сбой потока и ERROR при разборе, расширения не только есть, но и отвечают, числа строк по таблицам против
+базовой линии (пропажа таблицы, опустевшая таблица, пустая база — провал; сокращение — предупреждение), базовая линия не портится провалом, контейнер убирается при любом исходе,
+база без сети, тревога уходит с причиной, «ok» старше 9 суток в дайджесте — предупреждение.
+Запуск: python3 -m pytest tools/ops/tests/test_restore_drill.py"""
+from __future__ import annotations
+
+import gzip
+import importlib.util
+import os
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+OPS = Path(__file__).resolve().parents[1]
+SCRIPT = OPS / "restore-drill.sh"
+DEVCHECKS = OPS / "dev-checks.sh"
+_spec = importlib.util.spec_from_file_location("restore_drill_check", OPS / "restore_drill_check.py")
+rc = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rc)
+
+FAKE_DOCKER = r'''#!/usr/bin/env python3
+import os, sys
+a = sys.argv[1:]
+open(os.environ["FAKE_LOG"], "a").write("docker " + " ".join(a) + "\n")
+e = os.environ
+if a[0] == "run":
+    sys.exit(int(e.get("FAKE_RUN_RC", "0")))
+if a[0] == "rm":
+    sys.exit(0)
+if a[0] == "exec":
+    rest = a[1:]
+    if rest[0] == "-i":
+        rest = rest[1:]
+        open(os.environ["FAKE_STDIN"], "wb").write(sys.stdin.buffer.read())
+        if e.get("FAKE_ERRORS"):
+            sys.stderr.write("ERROR:  relation \"x\" does not exist\n")
+        sys.exit(int(e.get("FAKE_PSQL_RC", "0")))
+    cmd = rest[1:]
+    if cmd[0] == "pg_isready":
+        sys.exit(int(e.get("FAKE_READY_RC", "0")))
+    sql = cmd[cmd.index("-c") + 1] if "-c" in cmd else ""
+    if "pg_extension" in sql:
+        print(e.get("FAKE_EXTS", "pg_trgm,plpgsql,vector"))
+    elif "<->" in sql:
+        print(e.get("FAKE_PROBE", "1,1"))
+    elif "query_to_xml" in sql:
+        sys.stdout.write(open(e["FAKE_COUNTS"]).read())
+        sys.exit(int(e.get("FAKE_COUNTS_RC", "0")))
+    sys.exit(0)
+sys.exit(2)
+'''
+FOOTER = "\n--\n-- PostgreSQL database dump complete\n--\n"
+
+
+def counts(n_tables: int = 16, rows: int = 5, **over: int) -> str:
+    d = {f"t{i:02d}": rows for i in range(n_tables)}
+    d.update(over)
+    return "".join(f"{k}|{v}\n" for k, v in d.items())
+
+
+def stamp(hours_ago: float = 3) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=hours_ago)).strftime("%Y%m%d-%H%M%S")
+
+
+@pytest.fixture()
+def st(tmp_path: Path):
+    dst = tmp_path / "backups"
+    dst.mkdir()
+    dk = tmp_path / "docker"
+    dk.write_text(FAKE_DOCKER)
+    dk.chmod(0o755)
+    al = tmp_path / "alert.sh"
+    al.write_text('#!/bin/bash\necho "$1" >> "$ALERT_LOG"\n')
+    log, alog = tmp_path / "docker.log", tmp_path / "alert.log"
+    cf = tmp_path / "counts.txt"
+    cf.write_text(counts())
+    env = {**os.environ, "DST": str(dst), "DOCKER": str(dk), "ALERT": str(al), "ALERT_LOG": str(alog), "FAKE_LOG": str(log), "FAKE_STDIN": str(tmp_path / "stdin.sql"),
+           "FAKE_COUNTS": str(cf), "DRILL_WAIT": "0"}
+    for k in ("FAKE_ERRORS", "FAKE_PSQL_RC", "FAKE_RUN_RC", "FAKE_READY_RC", "FAKE_EXTS", "FAKE_PROBE", "FAKE_COUNTS_RC", "DRILL_RESET"):
+        env.pop(k, None)
+
+    class S:
+        pass
+
+    s = S()
+    s.dst, s.env, s.log, s.alog, s.cf, s.tmp = dst, env, log, alog, cf, tmp_path
+    s.base = dst / "drill-baseline.tsv"
+    s.dlog = dst / "drill.log"
+
+    def put(name: str | None = None, body: bytes | None = None, hours_ago: float = 3) -> Path:
+        p = dst / (name or f"db-{stamp(hours_ago)}.sql.gz")
+        p.write_bytes(gzip.compress(body if body is not None else (b"CREATE TABLE t (a int);\n" + FOOTER.encode())))
+        return p
+
+    def run(**extra):
+        return subprocess.run(["bash", str(SCRIPT)], env={**env, **extra}, capture_output=True, text=True, timeout=120)
+
+    def text(p: Path) -> str:
+        return p.read_text(encoding="utf-8") if p.exists() else ""
+
+    s.put, s.run, s.text = put, run, text
+    return s
+
+
+def calls(st) -> list[str]:
+    return st.text(st.log).splitlines()
+
+
+# ── удачный путь ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_ok_first_run_writes_baseline_and_log(st):
+    st.put()
+    r = st.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert " ok db-" in st.text(st.dlog) and "первая репетиция" in st.text(st.dlog)
+    assert st.text(st.base).count("\n") == 16 and "t00\t5" in st.text(st.base)
+    assert st.text(st.alog) == ""
+
+
+def test_dump_reaches_psql_and_database_has_no_network(st):
+    st.put(body=b"SELECT 1;\n" + FOOTER.encode())
+    assert st.run().returncode == 0
+    assert "SELECT 1;" in st.text(st.tmp / "stdin.sql")
+    run_line = next(l for l in calls(st) if l.startswith("docker run"))
+    assert "--network none" in run_line and "--memory 1g" in run_line and "pgvector/pgvector:pg17" in run_line
+
+
+def test_second_run_compares_with_baseline_and_container_is_removed(st):
+    st.put()
+    assert st.run().returncode == 0
+    st.cf.write_text(counts(rows=7))   # рост — норма
+    r = st.run()
+    assert r.returncode == 0 and "база сравнения: есть (16 таблиц)" in st.text(st.dlog)
+    assert "t00\t7" in st.text(st.base)
+    assert calls(st)[-1].startswith("docker rm -f")
+
+
+def test_new_tables_are_fine(st):
+    st.put()
+    assert st.run().returncode == 0
+    st.cf.write_text(counts() + "новая|3\n")
+    assert st.run().returncode == 0
+
+
+# ── копия: свежесть и целостность ────────────────────────────────────────────────────────────────────────────────────────
+def test_no_dumps(st):
+    r = st.run()
+    assert r.returncode == 1 and "нет дампов" in st.text(st.dlog) and "нет дампов" in st.text(st.alog)
+    assert not any(l.startswith("docker run") for l in calls(st))
+
+
+def test_stale_dump_by_name_even_if_mtime_is_fresh(st):
+    p = st.put(hours_ago=24 * 5)
+    os.utime(p, None)   # mtime — только что (забор rsync, touch): по имени копия всё равно старая
+    r = st.run()
+    assert r.returncode == 1 and "свежей копии нет" in st.text(st.dlog)
+    assert not any(l.startswith("docker run") for l in calls(st))
+
+
+def test_newest_by_name_is_used(st):
+    st.put(name=f"db-{stamp(30)}.sql.gz", body=b"OLD;\n" + FOOTER.encode())
+    st.put(name=f"db-{stamp(2)}.sql.gz", body=b"NEW;\n" + FOOTER.encode())
+    assert st.run().returncode == 0
+    assert "NEW;" in st.text(st.tmp / "stdin.sql") and "OLD;" not in st.text(st.tmp / "stdin.sql")
+
+
+def test_bad_name(st):
+    st.put(name="db-вчера.sql.gz")
+    r = st.run()
+    assert r.returncode == 1 and "имя копии не по форме" in st.text(st.dlog)
+
+
+def test_corrupt_gzip(st):
+    p = st.dst / f"db-{stamp()}.sql.gz"
+    p.write_bytes(gzip.compress(b"x" * 5000 + FOOTER.encode())[:-20])
+    r = st.run()
+    assert r.returncode == 1 and "повреждена" in st.text(st.dlog)
+    assert not any(l.startswith("docker run") for l in calls(st))
+
+
+def test_truncated_dump_valid_gzip_is_caught(st):
+    """pg_dump упал посреди, gzip дописан честно: файл «целый», но «dump complete» в конце нет."""
+    st.put(body=b"CREATE TABLE t (a int);\nCOPY t FROM stdin;\n1\n2\n")
+    r = st.run()
+    assert r.returncode == 1 and "оборвана" in st.text(st.dlog) and "оборвана" in st.text(st.alog)
+    assert not any(l.startswith("docker run") for l in calls(st))
+
+
+# ── восстановление ───────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_psql_error_fails_with_reason(st):
+    st.put()
+    r = st.run(FAKE_ERRORS="1")
+    assert r.returncode == 1 and "ошибок при восстановлении: 1" in st.text(st.dlog)
+    assert calls(st)[-1].startswith("docker rm -f")
+
+
+def test_psql_nonzero_exit_fails(st):
+    st.put()
+    r = st.run(FAKE_PSQL_RC="3")
+    assert r.returncode == 1 and "psql завершился с кодом 3" in st.text(st.dlog)
+
+
+def test_container_start_fail_and_not_ready(st):
+    st.put()
+    assert st.run(FAKE_RUN_RC="1").returncode == 1
+    assert "не запустился контейнер" in st.text(st.dlog)
+    assert st.run(FAKE_READY_RC="1").returncode == 1
+    assert "база не поднялась" in st.text(st.dlog)
+
+
+def test_extension_missing_or_not_working(st):
+    st.put()
+    assert st.run(FAKE_EXTS="plpgsql,vector").returncode == 1
+    assert "нет расширения pg_trgm" in st.text(st.dlog)
+    assert st.run(FAKE_PROBE="ERROR").returncode == 1
+    assert "отвечают не так" in st.text(st.dlog)
+
+
+# ── числа строк и базовая линия ──────────────────────────────────────────────────────────────────────────────────────────
+def test_empty_database_fails_on_first_run(st):
+    st.put()
+    st.cf.write_text(counts(rows=0))
+    r = st.run()
+    assert r.returncode == 1 and "пустая база" in st.text(st.dlog)
+    assert not st.base.exists()
+
+
+def test_too_few_tables(st):
+    st.put()
+    st.cf.write_text(counts(n_tables=10))
+    assert st.run().returncode == 1
+    assert "таблиц 10" in st.text(st.dlog)
+
+
+def test_vanished_table_fails_and_baseline_is_kept(st):
+    st.put()
+    assert st.run().returncode == 0
+    before = st.text(st.base)
+    st.cf.write_text(counts(n_tables=15))   # t15 пропала
+    r = st.run()
+    assert r.returncode == 1 and "пропали таблицы" in st.text(st.dlog) and "t15" in st.text(st.dlog)
+    assert st.text(st.base) == before
+
+
+def test_vanished_table_accepted_with_reset(st):
+    st.put()
+    assert st.run().returncode == 0
+    st.cf.write_text(counts(n_tables=15))
+    r = st.run(DRILL_RESET="1")
+    assert r.returncode == 0 and st.text(st.base).count("\n") == 15
+
+
+def test_table_emptied_fails(st):
+    st.put()
+    st.cf.write_text(counts(rows=20))
+    assert st.run().returncode == 0
+    st.cf.write_text(counts(rows=20, t03=0))
+    r = st.run()
+    assert r.returncode == 1 and "таблица t03 пуста" in st.text(st.dlog)
+
+
+def test_shrink_is_a_warning_not_a_failure(st):
+    st.put()
+    st.cf.write_text(counts(t05=1000))
+    assert st.run().returncode == 0
+    st.cf.write_text(counts(t05=300))
+    r = st.run()
+    assert r.returncode == 0
+    last = st.text(st.dlog).strip().splitlines()[-1]
+    assert " ok " in last and "warn=таблица t05 сократилась с 1000 до 300" in last
+    assert "🟡" in st.text(st.alog) and "t05" in st.text(st.alog)
+
+
+def test_garbage_counts_fail_not_ok(st):
+    st.put()
+    st.cf.write_text("что-то странное\n")
+    r = st.run()
+    assert r.returncode == 1 and "нечитаем" in st.text(st.dlog)
+    st.cf.write_text(counts())
+    assert st.run(FAKE_COUNTS_RC="1").returncode == 1
+
+
+# ── сама сверка ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_compare_rules():
+    base = {f"t{i}": 50 for i in range(20)} | {"big": 1000}
+    assert rc.compare(base, dict(base)) == ([], [])
+    f, w = rc.compare(base, {k: v for k, v in base.items() if k != "t1"})
+    assert len(f) == 1 and "t1" in f[0]
+    assert rc.compare(base, {k: v for k, v in base.items() if k != "t1"}, reset=True) == ([], [])
+    f, w = rc.compare(base, base | {"t2": 0})
+    assert f == ["таблица t2 пуста (при прошлой репетиции 50 строк)"]
+    f, w = rc.compare(base, base | {"big": 499})
+    assert f == [] and len(w) == 1
+    f, w = rc.compare(base, base | {"big": 500})
+    assert f == [] and w == []
+    assert rc.compare({}, {f"t{i}": 0 for i in range(20)})[0] == ["восстановилась пустая база: во всех таблицах ноль строк"]
+    assert rc.compare({"a": 3}, {"a": 0, **{f"t{i}": 1 for i in range(20)}}) == ([], [])   # было < 10 строк — пустой быть может
+
+
+def test_parse_counts():
+    assert rc.parse_counts("a|1\nb\t2\n\n") == {"a": 1, "b": 2}
+    with pytest.raises(ValueError):
+        rc.parse_counts("a|x\n")
+    with pytest.raises(ValueError):
+        rc.parse_counts("просто текст\n")
+
+
+# ── дайджест (dev-checks.sh) ─────────────────────────────────────────────────────────────────────────────────────────────
+def devcheck_lines(tmp: Path, drill_line: str | None):
+    home = tmp / "home"
+    (home / "remlab-backups").mkdir(parents=True)
+    if drill_line is not None:
+        (home / "remlab-backups" / "drill.log").write_text(drill_line + "\n")
+    env = {**os.environ, "HOME": str(home), "REMLAB_TMP": str(tmp / "rt"), "DEV_DISK_WARN": "101", "DEV_TMP_WARN": "101"}
+    r = subprocess.run(["bash", str(DEVCHECKS)], env=env, capture_output=True, text=True, timeout=120)
+    return [l for l in r.stdout.splitlines() if "репетиц" in l or "restore_drill" in l]
+
+
+def iso(days_ago: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_digest_fresh_ok_old_ok_fail_and_warn(tmp_path):
+    t2 = iso(2)
+    assert devcheck_lines(tmp_path / "a", f"{t2} ok db-x.sql.gz за 5 с: таблиц 16") == [f"репетиция восстановления: {t2}"]
+    old = devcheck_lines(tmp_path / "b", f"{iso(40)} ok db-x.sql.gz за 5 с: таблиц 16")
+    assert len(old) == 1 and old[0].startswith("WARN:restore_drill:") and "крон не идёт" in old[0]
+    bad = devcheck_lines(tmp_path / "c", f"{iso(1)} FAIL копия оборвана")
+    assert len(bad) == 1 and bad[0].startswith("WARN:restore_drill:") and "не прошла" in bad[0]
+    none = devcheck_lines(tmp_path / "d", None)
+    assert len(none) == 1 and none[0].startswith("WARN:restore_drill:")
+    wr = devcheck_lines(tmp_path / "e", f"{iso(1)} ok db-x.sql.gz за 5 с: таблиц 16 warn=таблица t05 сократилась с 1000 до 300")
+    assert any(l.startswith("WARN:restore_drill_warn:") and "t05" in l for l in wr)

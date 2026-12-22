@@ -1,30 +1,78 @@
 #!/usr/bin/env bash
-# Репетиция восстановления (план b2b-09, ADR-0266): свежий дамп из ~/remlab-backups поднимается во
-# ВРЕМЕННОЙ базе (тот же образ, что на проде) и проверяется: ключевые таблицы на месте, строк не ноль.
-# Боевую базу и dev-базу не трогает; контейнер удаляется. Крон DEV: 30 4 * * 0 (воскресенье).
-# Результат — строка в ~/remlab-backups/drill.log; провал — тревога.
+# Репетиция восстановления (план b2b-09, ADR-0266; Z101 Б6): самая свежая копия из ~/remlab-backups поднимается во ВРЕМЕННОЙ базе (тот же образ-тег,
+# что на проде, без сети) и проверяется. Боевую базу и dev-базу не трогает; контейнер удаляется при любом выходе. Крон DEV: 30 4 * * 0 (воскресенье).
+# Результат — строка в ~/remlab-backups/drill.log; провал — тревога. Сам прод и его дампы здесь не читаются: работаем с копией, что уже лежит на DEV.
+#
+# ЧТО ПРОВЕРЯЕТСЯ (Б6; подробно — infra/server/hardening/B6-restore-drill.md):
+#   1. копия свежая (имя db-ГГГГММДД-ЧЧММСС, не старше DRILL_MAX_AGE_H = 36 ч): иначе «ok» по месячной давности копии;
+#   2. gzip целый и дамп ДОПИСАН до конца (последняя строка pg_dump «dump complete»): pg_dump мог упасть посреди — gzip при этом валиден;
+#   3. поток gunzip | psql завершился без сбоя, в разборе нет ERROR;
+#   4. расширения vector и pg_trgm на месте и РАБОТАЮТ (запрос по вектору и по триграммам);
+#   5. точные числа строк по всем таблицам сверяются с базовой линией прошлой удачной репетиции (restore_drill_check.py):
+#      пропавшая таблица, пустая вместо наполненной, пустая база целиком — провал; сильное сокращение — предупреждение в журнале и дайджесте.
+#   DRILL_RESET=1 — принять пропажу таблиц (так задумано) и записать новую базовую линию.
+#   Тесты подменяют: DOCKER, ALERT, DST, DRILL_NAME, DRILL_IMAGE.
 set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
 DST=${DST:-$HOME/remlab-backups}
-ALERT="$(dirname "$0")/../scout/alert.sh"
-NAME=remlab-restore-drill
-IMG=pgvector/pgvector:pg17
-fail() { echo "$(date -u +%FT%TZ) FAIL $1" >> "$DST/drill.log"; docker rm -f "$NAME" >/dev/null 2>&1; bash "$ALERT" "🔴 репетиция восстановления базы не прошла: $1" || true; exit 1; }
+ALERT=${ALERT:-$HERE/../scout/alert.sh}
+DOCKER=${DOCKER:-docker}
+NAME=${DRILL_NAME:-remlab-restore-drill}
+IMG=${DRILL_IMAGE:-pgvector/pgvector:pg17}
+MAX_AGE_H=${DRILL_MAX_AGE_H:-36}
+BASE="$DST/drill-baseline.tsv"
+mkdir -p "$DST"
+cleanup() { "$DOCKER" rm -f "$NAME" >/dev/null 2>&1; }
+trap cleanup EXIT
+fail() { echo "$(date -u +%FT%TZ) FAIL $1" >> "$DST/drill.log"; bash "$ALERT" "🔴 репетиция восстановления базы не прошла: $1" || true; exit 1; }
 
-dump=$(ls -t "$DST"/db-*.sql.gz 2>/dev/null | head -1)
+# 1. самая свежая копия — по ИМЕНИ (время дампа на сервере), не по mtime: touch или повторный забор mtime не должны делать старую копию «новой»
+dump=$(ls "$DST"/db-*.sql.gz 2>/dev/null | sort | tail -1)
 [ -n "$dump" ] || fail "нет дампов в $DST"
-docker rm -f "$NAME" >/dev/null 2>&1
-docker run -d --name "$NAME" --memory 1g -e POSTGRES_USER=remlab -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=remlab "$IMG" >/dev/null || fail "не запустился контейнер"
-for _ in $(seq 1 60); do docker exec "$NAME" pg_isready -U remlab -d remlab >/dev/null 2>&1 && break; sleep 2; done
-docker exec "$NAME" pg_isready -U remlab -d remlab >/dev/null 2>&1 || fail "база не поднялась"
+stamp=$(basename "$dump" | sed -n 's/^db-\([0-9]\{8\}\)-\([0-9]\{2\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)\.sql\.gz$/\1 \2:\3:\4/p')
+[ -n "$stamp" ] || fail "имя копии не по форме db-ГГГГММДД-ЧЧММСС.sql.gz: $(basename "$dump")"
+dump_s=$(date -u -d "$stamp" +%s 2>/dev/null) || fail "не разобрал время в имени копии: $(basename "$dump")"
+age_h=$(( ($(date +%s) - dump_s) / 3600 ))
+[ "$age_h" -le "$MAX_AGE_H" ] || fail "свежей копии нет: самой новой $age_h ч (порог $MAX_AGE_H); ночной забор не идёт?"
+
+# 2. целостность: gzip целиком + дамп дописан (хвост pg_dump)
+gzip -t "$dump" 2>/dev/null || fail "копия $(basename "$dump") повреждена (gzip -t)"
+tail_txt=$(gunzip -c "$dump" 2>/dev/null | tail -c 2000)
+case "$tail_txt" in *"PostgreSQL database dump complete"*) ;; *) fail "копия $(basename "$dump") оборвана: в конце нет «dump complete» (pg_dump упал посреди?)";; esac
+
+# 3. восстановление во временной базе
+cleanup
+"$DOCKER" run -d --name "$NAME" --network none --memory 1g -e POSTGRES_USER=remlab -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=remlab "$IMG" >/dev/null || fail "не запустился контейнер"
+for _ in $(seq 1 60); do "$DOCKER" exec "$NAME" pg_isready -U remlab -d remlab >/dev/null 2>&1 && break; sleep "${DRILL_WAIT:-2}"; done
+"$DOCKER" exec "$NAME" pg_isready -U remlab -d remlab >/dev/null 2>&1 || fail "база не поднялась"
 t0=$(date +%s)
-gunzip -c "$dump" | docker exec -i "$NAME" psql -U remlab -d remlab -q -v ON_ERROR_STOP=0 >/dev/null 2>"$DST/drill-errors.log"
+gunzip -c "$dump" | "$DOCKER" exec -i "$NAME" psql -U remlab -d remlab -q -v ON_ERROR_STOP=0 >/dev/null 2>"$DST/drill-errors.log"
+rc=("${PIPESTATUS[@]}")
+[ "${rc[0]}" -eq 0 ] || fail "gunzip упал при подаче копии (код ${rc[0]})"
+[ "${rc[1]}" -eq 0 ] || fail "psql завершился с кодом ${rc[1]} при восстановлении (см. $DST/drill-errors.log)"
 errs=$(grep -c "ERROR" "$DST/drill-errors.log" || true)
-# ключевые таблицы, которые есть с весны: проекты, сметы, лиды; плюс сколько таблиц всего (новые
-# таблицы попадают в дамп со следующей ночи — их наличие не требуем)
-counts=$(docker exec "$NAME" psql -U remlab -d remlab -tA -c "select 'projects='||(select count(*) from projects)||' estimates='||(select count(*) from estimates)||' leads='||(select count(*) from leads)||' tables='||(select count(*) from information_schema.tables where table_schema='public')" 2>&1) || fail "проверочный запрос: $counts"
-docker rm -f "$NAME" >/dev/null 2>&1
-tables=$(printf '%s' "$counts" | sed -n 's/.*tables=\([0-9]*\).*/\1/p')
-[ "${tables:-0}" -ge 15 ] || fail "после восстановления таблиц $tables ($counts)"
 [ "${errs:-0}" -eq 0 ] || fail "ошибок при восстановлении: $errs (см. $DST/drill-errors.log)"
-echo "$(date -u +%FT%TZ) ok $(basename "$dump") за $(( $(date +%s) - t0 )) с: $counts" >> "$DST/drill.log"
-echo "ok: $counts"
+took=$(( $(date +%s) - t0 ))
+
+# 4. расширения: не только «есть в списке», а работают (несовпадение версии образа и дампа ловится здесь)
+exts=$("$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "select coalesce(string_agg(extname, ',' order by extname), '') from pg_extension" 2>&1) || fail "список расширений: $exts"
+for e in vector pg_trgm; do case ",$exts," in *",$e,"*) ;; *) fail "после восстановления нет расширения $e (есть: $exts)";; esac; done
+probe=$("$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "select ('[1,2,3]'::vector <-> '[1,2,4]'::vector)::text || ',' || similarity('abc','abc')::text" 2>&1) || fail "проверка vector/pg_trgm: $probe"
+[ "$probe" = "1,1" ] || fail "vector/pg_trgm отвечают не так: «$probe» (ждали «1,1»)"
+
+# 5. точные числа строк по всем таблицам → сверка с базовой линией
+counts_sql="select table_name || '|' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1"
+"$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "$counts_sql" > "$DST/drill-counts.tsv" 2>"$DST/drill-counts.err" || fail "подсчёт строк: $(head -c 200 "$DST/drill-counts.err")"
+cleanup
+reset=(); [ "${DRILL_RESET:-0}" = 1 ] && reset=(--reset)
+verdict=$(python3 "$HERE/restore_drill_check.py" compare --counts "$DST/drill-counts.tsv" --baseline "$BASE" --update ${reset[@]+"${reset[@]}"}); vrc=$?
+if [ "$vrc" -ne 0 ]; then
+  fail "$(printf '%s\n' "$verdict" | sed -n 's/^FAIL //p' | paste -sd';' - | cut -c1-600)"
+fi
+warns=$(printf '%s\n' "$verdict" | sed -n 's/^WARN //p' | paste -sd';' - | cut -c1-400)
+info=$(printf '%s\n' "$verdict" | sed -n 's/^INFO //p')
+line="$(date -u +%FT%TZ) ok $(basename "$dump") за $took с: $info"
+[ -z "$warns" ] || line="$line warn=$warns"
+echo "$line" >> "$DST/drill.log"
+[ -z "$warns" ] || bash "$ALERT" "🟡 репетиция восстановления прошла, но: $warns" || true
+echo "ok: $info${warns:+ (warn: $warns)}"

@@ -25,7 +25,16 @@ else
   [ "$age_h" -le 48 ] || echo "WARN:backup_offsite: последняя копия прод-базы на DEV — $age_h ч назад"
 fi
 drill=$(tail -1 "$B/drill.log" 2>/dev/null)
-case "$drill" in *" ok "*) echo "репетиция восстановления: ${drill%% *}";; *) echo "WARN:restore_drill: последняя репетиция восстановления не прошла или не было (${drill:0:120})";; esac
+case "$drill" in
+  *" ok "*)
+    # Б6: «ok» месячной давности — не «ok»: репетиция по воскресеньям, значит старше 9 суток = крон не идёт (раньше последняя строка оставалась «ok» навсегда)
+    dts=$(date -d "${drill%% *}" +%s 2>/dev/null || echo 0)
+    drill_d=$(( ( $(date +%s) - dts ) / 86400 ))
+    if [ "$dts" -eq 0 ] || [ "$drill_d" -gt "${DRILL_STALE_DAYS:-9}" ]; then echo "WARN:restore_drill: последняя удачная репетиция восстановления — ${drill%% *} (старше ${DRILL_STALE_DAYS:-9} дн.; по воскресеньям — крон не идёт?)"
+    else echo "репетиция восстановления: ${drill%% *}"; fi
+    case "$drill" in *" warn="*) echo "WARN:restore_drill_warn: репетиция прошла с замечанием: ${drill#* warn=}";; esac;;
+  *) echo "WARN:restore_drill: последняя репетиция восстановления не прошла или не было (${drill:0:120})";;
+esac
 # каналы LLM (13.10: все три оказались без денег, заметили случайно): крошечный запрос, ответ «нет денег» → WARN
 ENVS="$(dirname "$0")/../scout/.env"
 if [ -f "$ENVS" ]; then
