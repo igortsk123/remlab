@@ -103,6 +103,13 @@ SELF = 'tools/ops/prepush_check.py'
 # стражи, читающие код целиком (T-20261218-z85-vykladka, красные CI 17–18.12): test_sroki обходит весь код /try в поисках TRIAL_* — ни одна правка не «называет» его файл,
 # а CI на новой переменной краснел (17.12 17:42). ~5 с каждый. Идут при любой правке, кроме одних доков; берутся из pytest-шага CI с его опциями
 ALWAYS_PYTEST = ('tools/ops/tests/test_sroki.py', 'tools/ops/tests/test_heavy_slot_oom_peaks.py')
+# стражи, сканирующие ВЕСЬ репозиторий (красный CI main 22.12: новый файл с адресом прода `rem-lab-matrix-check.py` уронил test_ssh_keys и test_hardening_conf_check — выбор «тест
+# назвал изменённый файл» их не видит, они ищут по содержимому). Идут обязательными при ЛЮБОЙ правке в tools/ops/, caddy/, infra/server/. Список ведётся по признаку REPO_SCAN_SIGN:
+# новый тест с таким признаком, которого здесь нет, роняет `--selftest` (он в CI)
+REPO_SCAN_TESTS = ('tools/ops/tests/test_ssh_keys.py', 'tools/ops/tests/test_hardening_conf_check.py', 'tools/ops/tests/test_git_config_untouched.py',
+                   'tools/ops/tests/test_import_bez_effektov.py', 'tools/ops/tests/test_snimok_pravila_kopii.py')
+REPO_SCAN_TRIGGER = ('tools/ops/', 'caddy/', 'infra/server/')
+REPO_SCAN_SIGN = re.compile(r"""_prod_files\(\)|['"]ls-files['"]|os\.walk\(os\.path\.join\(ROOT|\b(?:SCOUT|ROOT|REPO)\.rglob\(|ROOT / ["']tools["'] / ["']ops["'] / ["']hardening_conf_check\.py["']\)\],\s*capture""")
 TOLKO_DOKI = re.compile(r'(\.md$|^\.memory_bank/)')
 # промпты /try — данные (T-20261208-12, владелец TG 4538 «зачем общие тесты, если ты просто файлы подменяешь»): если изменены ТОЛЬКО они, вместо всего floorplan
 # идут ALWAYS и быстрый тест промптов. Любой другой файл рядом — обычный отбор. Это строка карты «путь → проверки», крюк не обходится
@@ -491,16 +498,18 @@ def select(units: list, changed: list, root: str) -> list:
             pt = bu['pytest']
             cmd = 'python -m pytest ' + SBOI_TEST + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
             direct.append(dict(bu, cmd=cmd, paths=[SBOI_TEST], tests=[SBOI_TEST], pytest=dict(pt, tests=[SBOI_TEST]), why=['всегда при правке %s** (набор сбоев /try, T-20261206-17)' % SBOI_TRIGGER]))
-    if any(not TOLKO_DOKI.search(f) for f in changed):
-        for t in ALWAYS_PYTEST:
-            if t in taken:
-                continue
-            bu = next((u for u in units if not u['slow'] and u.get('pytest') and t in u['pytest']['tests'] and not u['pytest'].get('nodeid')), None)
-            if bu:
-                pt = bu['pytest']
-                cmd = 'python -m pytest ' + t + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
-                taken.add(t)
-                direct.append(dict(bu, cmd=cmd, paths=[t], tests=[t], pytest=dict(pt, tests=[t]), why=['всегда (страж читает код целиком)'], obyazatelna=True))
+    # стражи кода целиком — не при одних доках; стражи «весь репозиторий» — при ЛЮБОЙ правке в tools/ops/, caddy/, infra/server/ (и в их .md: опись PUTI.md лежит в infra/server)
+    stragi = [(t, 'всегда (страж читает код целиком)') for t in ALWAYS_PYTEST if any(not TOLKO_DOKI.search(f) for f in changed)]
+    stragi += [(t, 'всегда при правке tools/ops/, caddy/, infra/server/ (страж сканирует весь репозиторий)') for t in REPO_SCAN_TESTS if any(f.startswith(REPO_SCAN_TRIGGER) for f in changed)]
+    for t, why in stragi:
+        if t in taken:
+            continue
+        bu = next((u for u in units if not u['slow'] and u.get('pytest') and t in u['pytest']['tests'] and not u['pytest'].get('nodeid')), None)
+        if bu:
+            pt = bu['pytest']
+            cmd = 'python -m pytest ' + t + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
+            taken.add(t)
+            direct.append(dict(bu, cmd=cmd, paths=[t], tests=[t], pytest=dict(pt, tests=[t]), why=[why], obyazatelna=True))
     kod = [f for f in changed if DOLGIJ_KOD.match(f)]
     if kod:
         est = [u for u in direct + indirect if u.get('pytest') and DOLGIJ_TEST in u['pytest']['tests']]
@@ -1434,6 +1443,21 @@ jobs:
     ap = [u for u in su if u.get('obyazatelna') and u.get('pytest') and u['pytest']['tests'][0] in ALWAYS_PYTEST]
     check(sorted(u['pytest']['tests'][0] for u in ap) == sorted(ALWAYS_PYTEST) and all(x.startswith('python -m pytest tools/ops/tests/test_') for x in (u['cmd'] for u in ap)),
           'настоящий ci.yml: правка любого кода тянет test_sroki и test_heavy_slot_oom_peaks обязательными (17.12 17:42, Z85)', [u['cmd'] for u in su][:8])
+    # 22.12 (красный CI main b3c89dbd1): стражи, сканирующие весь репозиторий, идут при ЛЮБОЙ правке в tools/ops/, caddy/, infra/server/ — даже если не называют файл
+    for f in ('tools/ops/rem-lab-matrix-check.py', 'caddy/Caddyfile.rem-lab', 'infra/server/hardening/ssh-keys/PUTI.md'):
+        su = select(real, [f], ROOT_DEFAULT)
+        got = sorted(t for t in REPO_SCAN_TESTS if any(u['cmd'].startswith('python -m pytest ' + t + ' ') for u in su))   # файл, названный правкой, тянется и обычным отбором — главное, что идёт
+        check(got == sorted(REPO_SCAN_TESTS), f'настоящий ci.yml: правка {f} тянет стражей всего репозитория (22.12, опись путей Б3)', [u['cmd'][:70] for u in su][:10])
+    su = select(real, ['tools/ops/rem-lab-matrix-check.py'], ROOT_DEFAULT)
+    check(all(u.get('obyazatelna') for u in su if u['cmd'].startswith('python -m pytest tools/ops/tests/test_ssh_keys.py ')) and any(u['cmd'].startswith('python -m pytest tools/ops/tests/test_ssh_keys.py ') for u in su),
+          'страж описи путей test_ssh_keys при правке кода в tools/ops — обязательный (не просто упомянутый)', [u['cmd'][:60] for u in su][:10])
+    s = [u['cmd'] for u in select(real, ['tools/floorplan/etazhi/steny_core.py'], ROOT_DEFAULT)]
+    check(not any('test_ssh_keys' in x for x in s), '(−) правка вне tools/ops/, caddy/, infra/server/ стражей всего репозитория не тянет', s[:8])
+    # список ведётся по признаку: тест в tools/ops/tests со сканом настоящего репозитория обязан быть в REPO_SCAN_TESTS (иначе новый страж молча выпадет из prepush)
+    tdir = os.path.join(ROOT_DEFAULT, 'tools/ops/tests')
+    skan = sorted('tools/ops/tests/' + n for n in os.listdir(tdir) if n.startswith('test_') and n.endswith('.py')
+                  and REPO_SCAN_SIGN.search(open(os.path.join(tdir, n), encoding='utf-8', errors='replace').read()))
+    check(skan == sorted(REPO_SCAN_TESTS), 'тесты со сканом всего репозитория (по признаку REPO_SCAN_SIGN) = REPO_SCAN_TESTS — новый страж добавить в список', [x for x in skan if x not in REPO_SCAN_TESTS] + ['нет в дереве: ' + x for x in REPO_SCAN_TESTS if x not in skan])
     tfiles = ['lib/a.ts', 'lib/b.ts', 'lib/deep/c.ts', 'lib/solo.ts', 'app/api/x/route.ts', 'data/r.json', 'tests/unit/t_a.test.ts', 'tests/unit/t_c.test.ts', 'tests/unit/t_n.test.ts', 'tests/unit/t_r.test.ts']
     tsrc = {'lib/a.ts': 'import { b } from "./b";', 'lib/b.ts': 'import c from "./deep/c.js";', 'lib/deep/c.ts': 'export const c = 1;', 'lib/solo.ts': 'export {}',
             'app/api/x/route.ts': 'import { a } from "@/lib/a";', 'data/r.json': '{}',
