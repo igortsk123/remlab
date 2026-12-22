@@ -97,6 +97,26 @@ def test_razbor_vhoda(tmp_path):
     assert by["7_1"]["name"] == "Кресло Х" and by["7_1"]["glb"] == "/x/m.glb" and by["7_1"]["foto"] is None
     with pytest.raises(ValueError):
         D.razobrat_vhod(["a\tb"], p)
+    assert by["7_1"]["posle_glb"] is None and by["7_1"]["podpis_do"] == ""
+
+
+def test_tri_okna_do_posle(tmp_path):
+    """Z99: строка с glb_после — карточка «фото | до | после», подписи с числами под окнами; без него — прежние два окна."""
+    p = str(tmp_path)
+    d = pasport(p, "1_100", "proshla")
+    do, posle = os.path.join(d, "glb_syroy.glb"), os.path.join(d, "glb-cvet.glb")
+    open(posle, "wb").write(b"glTF-posle" * 300)
+    sp = tmp_path / "v.txt"
+    sp.write_text(f"1_100\t{do}\t{d}/rgba.png\t\tШкаф\t\t\t{posle}\tΔE 7,1\tΔE 0,7 · подогнано\n"
+                  f"1_200\t{do}\t{d}/rgba.png\t\tКомод\n", encoding="utf-8")
+    a = args(tmp_path, vhod=[str(sp)])
+    D.sobrat(a, imena=lambda mid: ("", ""))
+    page = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
+    assert page.count('<div class="row tri">') == 1 and page.count('<div class="row">') == 1
+    assert page.count("<model-viewer") == 3
+    assert "<b>До</b> · ΔE 7,1" in page and "<b>После</b> · ΔE 0,7 · подогнано" in page
+    assert len([f for f in os.listdir(tmp_path / "out" / "m") if f.endswith(".glb")]) == 3   # до и после — разные файлы (+ «до» второго)
+    assert page.count('class="brak"') == 2
 
 
 def test_iz_skriptov(tmp_path):

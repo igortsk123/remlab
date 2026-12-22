@@ -17,7 +17,10 @@
   --vhod ФАЙЛ        строки списка (пустые и «# …» пропускаются):
                        • путь к папке товара конвейера (в ней pasport.json);
                        • «магазин:внешнийid» (или «магазин_внешнийid») — тогда нужен --papka;
-                       • вручную, через табуляцию: id  glb  фото  замечание  [название]   (glb/фото «-», если нет; glb — модель Pixal3D).
+                       • вручную, через табуляцию: id  glb  фото  замечание  [название  [подпись  [размеры  [glb_после  подпись_до  подпись_после]]]]
+                         (glb/фото «-», если нет; glb — модель Pixal3D; подпись — под моделью, размеры — в заголовке карточки). С glb_после
+                         карточка — три окна «фото | до | после» (сравнение правки, например подгонки цвета, Z99), подписи — под окнами
+                         «до» и «после» (числа мерки).
   --papka ПАПКА      папка конвейера для строк «магазин:id»;
   --spisok ФАЙЛ      список id (через пробел/строки) в --papka — то же, что у драйвера пачки;
   --iz-skriptov МАСКА  скрипты пачки (a-noch-*.sh): берутся пары «--spisok X --papka Y» и файлы «--dop» (карточки MCP: название, тип);
@@ -138,10 +141,12 @@ def razobrat_vhod(lines: list[str], papka: str = "") -> list[dict]:
             c = [x.strip() for x in ln.split("\t")]
             if len(c) < 4:
                 raise ValueError(f"строка вручную: id<TAB>glb<TAB>фото<TAB>замечание[<TAB>название]: {ln!r}")
-            # 6-й столбец — подпись под моделью (не Pixal3D: каталожные меши Hunyuan и копии /rt/), 7-й — размеры каталога для заголовка карточки
+            # 6-й столбец — подпись под моделью (не Pixal3D: каталожные меши Hunyuan и копии /rt/), 7-й — размеры каталога для заголовка карточки,
+            # 8–10-й — сравнение правки «до/после»: glb после, подпись под «до», подпись под «после» (Z99)
+            c += [""] * (10 - len(c))
             out.append({"id": c[0], "zamechanie": c[3], "glb": None if c[1] in ("", "-") else c[1],
-                        "foto": None if c[2] in ("", "-") else c[2], "razmer": c[6] if len(c) > 6 else "", "name": c[4] if len(c) > 4 else "",
-                        "podpis": c[5] if len(c) > 5 else ""})
+                        "foto": None if c[2] in ("", "-") else c[2], "razmer": c[6], "name": c[4], "podpis": c[5],
+                        "posle_glb": None if c[7] in ("", "-") else c[7], "podpis_do": c[8], "podpis_posle": c[9]})
             continue
         s = ln.strip()
         d = s if os.path.isdir(os.path.expanduser(s)) else os.path.join(os.path.expanduser(papka), s.replace(":", "_", 1)) if papka else s
@@ -274,11 +279,12 @@ def sobrat(a, imena=None) -> dict:
             tip = (e.get("role") or "").strip()
             nomer = mid.split("_")[-1][-6:]
             e["name"] = nm or (f"{tip.capitalize()} — название не найдено, №{nomer}" if tip else f"Название не найдено, №{nomer}")
-        e["model"] = e["fotofile"] = None
+        e["model"] = e["fotofile"] = e["posle"] = None
         e["otkaz"] = ""
         try:
             if e["glb"]:
                 e["model"] = model_kopiya(e["glb"], mdir, mid, cpp)
+            e["posle"] = model_kopiya(e["posle_glb"], mdir, mid, cpp) if e.get("posle_glb") and e["model"] else None
         except Exception as exc:  # noqa: BLE001
             e["otkaz"] = f"модель не собралась: {str(exc)[:120]}"
             print(f"ОТКАЗ модель {mid}: {exc}", file=sys.stderr, flush=True)
@@ -328,11 +334,20 @@ def karta(e: dict, n: int) -> str:
                 f'<div class="nm">{NET_MODELI}{why}</div>{zam}</div>{knopka}</div>')
     foto = (f'<figure class="ref"><img src="{e["fotofile"]["file"]}" alt="Фото магазина — {nm}" loading="lazy"><figcaption>Фото магазина</figcaption></figure>'
             if e["fotofile"] else '<figure class="ref"><div class="none">Фото магазина не найдено</div></figure>')
-    mv = (f'<figure><model-viewer src="{e["model"]["file"]}" camera-controls touch-action="pan-y" loading="lazy" reveal="auto" '
-          f'shadow-intensity="0.8" exposure="1" environment-image="neutral" camera-orbit="30deg 70deg auto" interaction-prompt="none" '
-          f'alt="{nm} — {x(e.get("podpis") or "модель Pixal3D")}"></model-viewer><figcaption>{x(e.get("podpis") or PODPIS)} · {e["model"]["size"]/1e6:.1f} МБ · крутите пальцем или мышью</figcaption></figure>')
+    pod = e.get("podpis") or PODPIS
+
+    def okno(m: dict, alt: str, podpis: str) -> str:
+        return (f'<figure><model-viewer src="{m["file"]}" camera-controls touch-action="pan-y" loading="lazy" reveal="auto" '
+                f'shadow-intensity="0.8" exposure="1" environment-image="neutral" camera-orbit="30deg 70deg auto" interaction-prompt="none" '
+                f'alt="{nm} — {alt}"></model-viewer><figcaption>{podpis} · {m["size"]/1e6:.1f} МБ · крутите пальцем или мышью</figcaption></figure>')
+    if e.get("posle"):          # сравнение правки: фото | до | после, числа мерки — подписями
+        mv = (okno(e["model"], "модель до", "<b>До</b>" + (f' · {x(e["podpis_do"])}' if e.get("podpis_do") else ""))
+              + okno(e["posle"], "модель после", "<b>После</b>" + (f' · {x(e["podpis_posle"])}' if e.get("podpis_posle") else "")))
+        tri = " tri"
+    else:
+        mv, tri = okno(e["model"], x(e.get("podpis") or "модель Pixal3D"), x(pod)), ""
     return (f'<section class="pair" id="p{n}" data-item="{x(e["id"])}"><h2><span class="n">{n}</span> {nm}{razm}</h2>'
-            f'<div class="row">{foto}{mv}</div><div class="bar">{knopka}{zam}</div></section>')
+            f'<div class="row{tri}">{foto}{mv}</div><div class="bar">{knopka}{zam}</div></section>')
 
 
 def render(items: list[dict], zagolovok: str, name: str = "demo-modeli", shapka: str = SHAPKA) -> str:
@@ -372,6 +387,7 @@ PAGE = """<!doctype html>
   h2 small, .nd small { font-weight: 400; color: #666; margin-left: 6px; }
   .n { display: inline-block; min-width: 24px; text-align: center; background: #222; color: #fff; border-radius: 12px; font-size: 13px; padding: 1px 6px; }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .row.tri { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ref img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #f4f4f2; border-radius: 10px; display: block; }
   figure { margin: 0; }
   model-viewer { width: 100%; aspect-ratio: 1; height: auto; background: #f4f4f2; border-radius: 10px; --poster-color: #f4f4f2; }
@@ -397,7 +413,7 @@ PAGE = """<!doctype html>
     header { padding: 5px 12px; } header b { font-size: 14px; } header span { font-size: 12px; }
     main { padding: 0 12px 40px; }
     .pair { scroll-margin-top: 92px; }
-    .row { grid-template-columns: 1fr; }
+    .row, .row.tri { grid-template-columns: 1fr; }
     .ref img { aspect-ratio: auto; height: 26vh; }
     .none { aspect-ratio: auto; height: 120px; }
     model-viewer { aspect-ratio: auto; height: 38vh; min-height: 230px; }
