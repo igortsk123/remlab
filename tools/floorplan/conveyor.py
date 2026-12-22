@@ -406,7 +406,20 @@ class Conveyor:
             self.log(f'etazhi: фон — версия с мебелью не принята, на странице стены ({self.timings["fon_s"]} с)')
         else:
             self.log(f'etazhi: фон — версия с мебелью принята за {self.timings["fon_s"]} с')
+            self._foto_posle_fona()
         self.result_path, self.result = before[3], before[4]
+
+    def _foto_posle_fona(self) -> None:
+        """Z87 (22.12): первый проход тура собирается этим классом, а его `_tour` зовёт только `tour_publish` (прогрев очереди) — заказ фото комнат (`Worker.tour_foto` →
+        `render_foto.zakaz_kadrov`) шёл лишь с «Подтвердить» (`EtazhiEdit`). 6 туров 21–22.12 прошли с мебелью без единой строки «заказ кадров»/«не заказано». Версия с мебелью принята —
+        просим заказ тем же крючком; условия (задание человека, выключатели, есть ли предметы) проверяет сам `tour_foto`. Сбой — строка в журнал, задание не роняет."""
+        f = getattr(self.w, 'tour_foto', None)
+        if not callable(f) or self.cur_bytes is None:
+            return
+        try:
+            f(self.jid, self.cur_bytes, 'v2-fon')
+        except Exception as e:  # noqa: BLE001 — фото не должны ронять сборку
+            self.log(f'v2-fon: фото комнат — крючок не сработал ({e!r})')
 
     def walls_only(self, fon_plan: Path | None = None) -> str:
         """Путь Этажей (T-try-etazhi-1, `TRIAL_READER=etazhi`): ОДНА версия «стены» — без мебели (слово владельца 4214: мебель потом, по кнопке) и без пересборок.
