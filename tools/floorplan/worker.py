@@ -69,6 +69,7 @@ import try_trace  # noqa: E402 — запись шагов /try и копия ф
 from conveyor import child_failure  # noqa: E402
 
 VERSION = 'trial-worker/1'
+POVTOR = 'TRIAL_POVTOR_ZAPISI'   # = povtor_zapisi.PEREM: повтор записи стенда (Z101); на проде переменной нет — всё как было
 INSTANCE = uuid.uuid4().hex   # номер ЭТОГО запуска: при TRIAL_WORKER_SINGLE=1 сервер пускает один живой запуск на workerId (Z101)
 TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{22}$')       # = lib/token.ts:TOKEN_RE — id задания (и имя папки)
 EXT = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/avif': '.avif', 'application/pdf': '.pdf'}
@@ -190,6 +191,9 @@ class Cfg:
         reader = (env.get('TRIAL_READER') or 'legacy').strip().lower()
         if reader not in ('legacy', 'etazhi'):
             raise ValueError(f'TRIAL_READER={reader!r}: ждали legacy или etazhi')   # опечатка не должна молча дать прежний путь
+        povtor = bool((env.get(POVTOR) or '').strip())          # повтор записи стенда (Z101): только путь Этажей, без мебели и фото тура — денег 0
+        if povtor and reader != 'etazhi':
+            raise ValueError(f'{POVTOR} задана, а TRIAL_READER={reader!r}: повтор записи — только на пути Этажей (прежний путь зовёт нейросеть)')
         return cls(url=env.get('TRIAL_API_URL', 'https://remont-lab.online').rstrip('/'),
                    token=env.get('TRIAL_WORKER_TOKEN', ''),
                    worker_id=env.get('TRIAL_WORKER_ID') or f'dev-{socket.gethostname()}'[:64],
@@ -199,8 +203,8 @@ class Cfg:
                    keep_hours=f('TRIAL_DEV_KEEP_HOURS', 24.0), an_cache=env.get('TRIAL_FP_CACHE') or None,
                    furnish=env.get('TRIAL_FURNISH', '1') != '0' and reader != 'etazhi',     # etazhi: мебели нет (слово владельца 4214)
                    reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
-                   etazhi_furnish=env.get('TRIAL_ETAZHI_FURNISH', '1') != '0',
-                   etazhi_nejroset=env.get('TRIAL_ETAZHI_FURNISH', '1') == '2',
+                   etazhi_furnish=env.get('TRIAL_ETAZHI_FURNISH', '1') != '0' and not povtor,   # повтор записи: мебели в записи нет — подтверждение без мебели
+                   etazhi_nejroset=env.get('TRIAL_ETAZHI_FURNISH', '1') == '2' and not povtor,
                    fon_mebel=fon_rule('mebel_srazu'), fon_kamery=fon_rule('kamery_iz_proshloj'),
                    scenes_root=Path(env.get('TRIAL_SCENES_ROOT') or '~/scout-scenes/trial').expanduser(),
                    living_timeout_s=f('TRIAL_LIVING_TIMEOUT_S', 1800.0), bedroom_timeout_s=f('TRIAL_BEDROOM_TIMEOUT_S', 1800.0),
@@ -819,7 +823,7 @@ class Worker:
     # ── фото тура (T-20261118-20/13/2): крючки воркера для `tools/scout/render_tour.py` — машина фото включается, как только задание взято, рендеры комнат ставятся по принятым версиям.
     # Любой сбой — строка в журнал: разбор и сборка тура от фото не зависят. ПО УМОЛЧАНИЮ ВЫКЛ (инцидент 28.11: тестовый воркер включил общую платную машину рендера); включить: `TRIAL_TOUR_WARM=1` (юнит remlab-trial-worker.service ставит её сам; любое другое значение и отсутствие — выкл); правила и срок жизни — `render_machine.tour` (salad-groups.json)
     def _tour_mod(self):
-        if os.environ.get('TRIAL_TOUR_WARM', '0') != '1':
+        if os.environ.get('TRIAL_TOUR_WARM', '0') != '1' or (os.environ.get(POVTOR) or '').strip():   # повтор записи стенда: платной машины фото нет
             return None
         try:
             sc = str(HERE.parent / 'scout')
@@ -867,6 +871,7 @@ class Worker:
             rt = self._tour_mod()
             if rt is None:
                 self.foto_ne_zakazano(jid, 'TRIAL_TOUR_WARM≠1 у службы воркера (крючки фото тура выключены)' if os.environ.get('TRIAL_TOUR_WARM', '0') != '1'
+                                      else 'повтор записи стенда — фото тура не заказываем' if (os.environ.get(POVTOR) or '').strip()
                                       else 'модуль фото тура не загружен')
                 return 0
             ef = str(HERE / 'etazhi')
@@ -1548,6 +1553,8 @@ def main(argv=None) -> int:
     ap.add_argument('--check', action='store_true', help='настройки и предохранитель; заданий не брать')
     a = ap.parse_args(argv)
     cfg = Cfg.from_env()
+    import povtor_zapisi as PZ                                 # повтор записи стенда (Z101): ВСЕМ детям воркера (чтение, комментарии, доработка) — заглушка вместо claude
+    os.environ.update(PZ.env_agenta())                         # и счётчика лимита; без TRIAL_POVTOR_ZAPISI — пусто, ничего не меняется
     if not cfg.token:
         log('нет TRIAL_WORKER_TOKEN в окружении (юнит: EnvironmentFile=%h/.config/remlab/env) — выход')
         return 2

@@ -42,6 +42,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'ops'))
 sys.path.insert(0, str(HERE))
+import povtor_zapisi as PZ  # noqa: E402 — повтор записи стенда (Z101): без TRIAL_POVTOR_ZAPISI ничего не меняет
 
 ZHIVOY_DEFAULT = '~/remlab-logs/etazhi-walls/voronka/ZHIVOY'   # строка 1 — папка снимка (от папки указателя), строка 2 — sha256 его SHA256SUMS
 RUNNER = 'run_sb100.agent.py'
@@ -349,6 +350,8 @@ def limit_numbers(cmd: str | None = None) -> tuple[int, int, int, int]:
     По умолчанию — ЛУЧШАЯ из учёток по запасу (`uchetki.best_numbers`, список — rules/uchetki.json): ворота смотрят на ту же учётку, что выберет вызов, а не на отдельную логику
     (T-20261130-uchetki-perebor). OPUS_AGENT_LIMIT_CMD (счётчик одной учётки или обёртка перебора) и аргумент cmd — как раньше."""
     cmd = cmd or os.environ.get('OPUS_AGENT_LIMIT_CMD')
+    if PZ.vkl():                                                # повтор записи стенда: подписка не тратится, учётки не опрашиваем (сети у стенда нет)
+        cmd = PZ.ZAGLUSHKA
     if not cmd:
         import uchetki
         return uchetki.best_numbers()
@@ -1077,6 +1080,9 @@ def _komnaty_labels6(ctx) -> dict | None:
     have = d / ctx.sid / 'labels6-try.json'
     if have.exists():                                    # фаза `build` после «Далее» — та же папка: ответ уже есть, второй платный вызов не нужен
         return _gemini_otvet(have, 'labels6-try')
+    if PZ.vkl():                                         # повтор записи: ответа нет — не зовём (запись кладётся до первого шага, сюда не дойдёт)
+        gemini_net('labels6-try', PZ.NET_ZAPISI + ' (повтор записи стенда) — не зову')
+        return None
     try:
         r = subprocess.run([ctx.py, '-I', str(HERE / LABELS6), '--cap', f'{LABELS5_CAP_USD:.3f}', '--plans', str(ctx.plans), '--out', str(d), ctx.sid],
                            env=_env(ctx), capture_output=True, text=True, timeout=400)
@@ -1141,6 +1147,8 @@ def _komnaty_razbor(ctx, l6: dict | None, chat=None) -> dict | None:
             return {**was['otvet'], 'model': was['model'], 'versiya': was['versiya']}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
+    if PZ.vkl():                                                 # повтор записи: разбора слов нет в записи — модель не зовём, честный отказ
+        raise EtazhiError('pipeline_error', False, f'etazhi: {PZ.NET_ZAPISI} разбора слов человека (повтор записи стенда) — нейросеть не зову')
     res = KT.razbor(slova, l6, chat=chat, trace=trace_path(ctx))
     d = labels6_dir(ctx) / ctx.sid
     d.mkdir(parents=True, exist_ok=True)
@@ -1533,6 +1541,9 @@ def labels5_step(ctx: Ctx) -> dict | None:
     have = l5dir / ctx.sid / 'labels5.json'
     if have.exists():                                           # фаза «строим» в папке фазы «таблица»: ответ уже есть, второго вызова нет
         return _gemini_otvet(have, 'labels5')
+    if PZ.vkl():                                                # повтор записи: ответа нет — не зовём (запись кладётся до первого шага, сюда не дойдёт)
+        gemini_net('labels5', PZ.NET_ZAPISI + ' (повтор записи стенда) — не зову')
+        return None
     t0 = time.time()
     try:
         r = subprocess.run([ctx.py, '-I', str(ctx.vdir / 'reader_v2.py'), '--cap', f'{LABELS5_CAP_USD:.3f}', '--total-cap', f'{LABELS5_CAP_USD:.3f}', ctx.sid],
@@ -1605,10 +1616,30 @@ def flag_ocr_zaranee(ctx: Ctx) -> None:
     log(f'флаг «слова на листе» заранее: {"готов" if ok else "не вышел — посчитает прогонщик"}, {time.time() - t:.0f} с')
 
 
+def povtor_polozhit(ctx: Ctx) -> dict:
+    """Повтор записи стенда (Z101): запись листа задания (`ctx.povtor_vhod` — загрузка человека, по её sha256) — в папку задания байт в байт. Нет записи — отказ."""
+    src = getattr(ctx, 'povtor_vhod', None)
+    try:
+        if src is None:
+            raise PZ.NetZapisi(f'{PZ.NET_ZAPISI}: лист задания неизвестен (повтор записи стенда) — нейросеть не зову')
+        return PZ.polozhit(src, ctx.wd, ctx.sid)
+    except PZ.NetZapisi as e:
+        raise EtazhiError('pipeline_error', False, f'etazhi: {e}') from None
+
+
+def agent_env(ctx: Ctx) -> dict:
+    """Окружение раннера агента. Повтор записи стенда (Z101) — заглушка вместо `claude` и счётчика лимита; без `TRIAL_POVTOR_ZAPISI` — как было."""
+    return _env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **PZ.env_agenta())
+
+
 def agent_step(ctx: Ctx) -> int:
     """Агент по подписке → чистка → сверка → наложение → сторож: `run_sb100.agent.py` снимка на одном листе (вход — папка листа, выход — `<run>/<id>/opus/*`).
     Под общей очередью тяжёлых (1 ядро), потоки библиотек = 1. Пока агент читает — стадия «labels» (читается), как только ответ лёг — «walls» (проверяется)."""
     nezakonchennyj_v_storonu(ctx)                               # повтор в той же папке после «позже»: до слежения за `answer.txt`/`STOP` — старые не должны считаться новыми
+    if PZ.vkl():                                                # повтор записи: перенос выше унёс и положенный ответ агента — кладём заново, иначе раннер позвал бы агента
+        n = len(povtor_polozhit(ctx)['polozheno'])
+        if n:
+            log(f'повтор записи стенда: ответ агента положен заново ({n} файл.) — раннер возьмёт его, агента не зовёт')
     if ctx.runs_base:
         record_run(ctx.runs_base, ctx.job_id)                   # прогон агента пошёл в счёт суточного потолка
     import try_effort                                           # T-20261130-effort-po-kachestvu: уровень размышления — по вердикту OpenCV листа, кодом (правило try-effort-po-kachestvu.json)
@@ -1639,7 +1670,7 @@ def agent_step(ctx: Ctx) -> int:
             flag_ocr_zaranee(ctx)                              # под той же очередью тяжёлых, до прогонщика
             ctx.t['agent_t0'] = t_a = time.time()
             with open(ctx.root / 'runner.log', 'ab') as out:     # своя группа процессов: при обрыве останавливаем агента вместе с его `claude`, и только его
-                p = subprocess.Popen(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env()), stdout=out, stderr=subprocess.STDOUT,
+                p = subprocess.Popen(cmd, env=agent_env(ctx), stdout=out, stderr=subprocess.STDOUT,
                                      start_new_session=True)
                 _AGENTS_LIVE.append(p)                          # агент фоном: его SIGTERM-обработчик гасит и эту (отдельную) группу — иначе `claude` остался бы
                 try:
@@ -1747,6 +1778,8 @@ def _json(p):
 
 def fon_vklyuchen(env=os.environ) -> bool:
     """Выключатель агента фоном: `TRIAL_AGENT_FON` = 1/on/true/yes. Пусто и всё прочее — выключено (по умолчанию ВЫКЛ)."""
+    if PZ.vkl(env):                                             # повтор записи стенда: ответ агента уже лежит — второй агент фоном не нужен (и сброс его не унесёт)
+        return False
     return str(env.get(FON_ENV) or '').strip().lower() in ('1', 'on', 'true', 'yes')
 
 
@@ -3861,6 +3894,12 @@ def run_job(a, chain=None) -> int:
         if ctx.sajt_text:
             log(f'объявление с сайта по ссылке ({len(ctx.sajt_text)} зн.): в таблицу столбцом «объявление», без модели разбора')
         prepare_plans(ctx)
+        if PZ.vkl():                                        # повтор записи стенда (Z101): ответы v17 — в папку задания байт в байт ДО первого шага; нет записи — отказ
+            ctx.povtor_vhod = Path(a.input)
+            pz = povtor_polozhit(ctx)
+            ist = pz['istochnik']
+            log(f'повтор записи стенда: лист {ist.get("id")} ({ist.get("list")}), задание v17 {ist.get("job")}; положено {len(pz["polozheno"])} файлов '
+                'байт в байт; нейросеть не зовётся, денег 0')
         stage('labels')                                     # читается: подписи листа (один вызов) и агент
         import komnaty_tablica as KT
         mode = ocr_mode(phase)
