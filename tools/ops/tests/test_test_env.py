@@ -295,7 +295,7 @@ def test_compose_image_only_by_digest_and_required_env():
     assert "@sha256:" in compose_config()["services"]["app"]["image"]
 
 
-def test_compose_networks_closed_and_ports_only_two_addresses():
+def test_compose_networks_closed_and_port_only_zerotier_address():
     c = compose_config()
     assert c["networks"]["internal"]["internal"] is True
     assert c["networks"]["front"]["driver_opts"]["com.docker.network.bridge.enable_ip_masquerade"] == "false"
@@ -305,7 +305,7 @@ def test_compose_networks_closed_and_ports_only_two_addresses():
         if n != "caddy":
             assert nets == {"internal"} and not s.get("ports"), f"{n}: наружу только Caddy"
     ports = c["services"]["caddy"]["ports"]
-    assert {(p["host_ip"], int(p["published"])) for p in ports} == {("10.129.102.85", 8443), ("192.168.0.44", 8443)}
+    assert {(p["host_ip"], int(p["published"])) for p in ports} == {("10.129.102.85", 8443)}  # LAN убран 22.12: в rootless два адреса одного порта конфликтуют
     assert all(int(p["published"]) not in FORBID_PORTS for p in ports)
 
 
@@ -938,3 +938,14 @@ def test_docker_unit_user_bus_and_slice_ceiling_same_uid():
     kv = dict(l.split("=", 1) for l in s.splitlines() if "=" in l and not l.lstrip().startswith("#"))
     assert kv == {"MemoryMax": "3500M", "MemorySwapMax": "0", "CPUQuota": "200%", "TasksMax": "4096"}
     assert "[Slice]" in s
+
+
+def test_compose_no_two_publications_of_one_host_port():
+    """rootless-Docker внутри своей сети вешает каждую публикацию на 127.0.0.1:<порт хоста> — два адреса с одним портом
+    дают «address already in use» (первый запуск стенда 22.12). Каждый порт хоста — один раз; адрес — не 0.0.0.0."""
+    text = (TE / "compose.yml").read_text(encoding="utf-8")
+    pub = re.findall(r'^\s*-\s*"([^"]+):(\d+):(\d+)"\s*$', text, flags=re.M)
+    assert pub, "в compose.yml нет публикаций портов — проверка устарела"
+    porty = [p for _, p, _ in pub]
+    assert len(porty) == len(set(porty)), pub
+    assert all("0.0.0.0" not in a and a.strip() for a, _, _ in pub)

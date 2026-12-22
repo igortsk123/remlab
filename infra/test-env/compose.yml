@@ -14,10 +14,10 @@ services:
     depends_on:
       app:
         condition: service_healthy
-    # порт публикуем ТОЛЬКО на двух адресах стенда (А6): основной ZeroTier и запасной LAN; не 0.0.0.0
+    # порт публикуем ТОЛЬКО на адресе ZeroTier (А6), не 0.0.0.0. Запасной LAN (192.168.0.44) убран 22.12: в rootless-Docker обе
+    # публикации одного порта внутри его сети — 127.0.0.1:8443, вторая падает «address already in use» (первый запуск стенда)
     ports:
       - "${TEST_ADDR_MAIN:-10.129.102.85}:8443:8443"
-      - "${TEST_ADDR_LAN:-192.168.0.44}:8443:8443"
     environment:
       - TEST_ACCESS_TOKEN=${TEST_ACCESS_TOKEN:?нет TEST_ACCESS_TOKEN — личная ссылка (stend.sh ссылка)}
       - TEST_ACCESS_EXPIRES=${TEST_ACCESS_EXPIRES:?нет TEST_ACCESS_EXPIRES — срок ссылки, секунды Unix}
