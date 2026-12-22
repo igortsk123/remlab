@@ -8392,14 +8392,15 @@ function camHullArea(pts){
 }
 // площадь силуэта в долях холста −1…1; `w` — окно {x0,x1,y0,y1} в тех же долях (обрезать его краями), null — только ближней плоскостью.
 // Камера `L` — живая (`camLiveCam`) или поза фото (`camV2Wins`: глаз `eye`, взгляд горизонтален)
-function camWinArea(L,it,w){
+function camWinPts(L,it,w){
   const pts=[];
   camLiveFaces(L,it).forEach(f=>{let g=camClipPoly(f,[0,0,1],-CAM_CLIP_Z);
     if(w&&g.length){g=camClipPoly(g,[-1,0,L.tanH*w.x1],0); if(g.length)g=camClipPoly(g,[1,0,-L.tanH*w.x0],0);
       if(g.length)g=camClipPoly(g,[0,-1,L.tanV*w.y1],0); if(g.length)g=camClipPoly(g,[0,1,-L.tanV*w.y0],0);}
     g.forEach(([x,y,z])=>pts.push([x/z/L.tanH, y/z/L.tanV]));});
-  return camHullArea(pts);
+  return pts;
 }
+function camWinArea(L,it,w){ return camHullArea(camWinPts(L,it,w)); }
 // окно по высоте — ylo…yhi, по ширине — весь холст; `win` — обрезать краями окна, иначе только ближней плоскостью
 function camLiveArea(L,it,ylo,yhi,win){ return camWinArea(L,it,win?{x0:-1,x1:1,y0:ylo,y1:yhi}:null); }
 // срезан ли предмет в окне `fr` живого «3D»: {frame — доля видимой части холста под ним (целиком в окне — 0), own — видимая доля
@@ -8409,6 +8410,15 @@ function camCutLive(c,it,its,fr,W,H){
   if(vis<=1e-9)return {frame:0, own:0, near};
   const own=vis/Math.max(vis,camLiveArea(L,it,ylo,yhi,false));
   return {frame:own>=0.999?0:vis/(2*(yhi-ylo)), own, near};
+}
+// ШИРИНА ПРЕДМЕТА В КАДРЕ живого «3D» (доля ширины холста; лучшая из окон показа `CAM_LIVE_WIN`): силуэт коробки, обрезанный краями окна, — от левого до правого края;
+// высота силуэта — доля высоты окна (`h`, для справки). Нет в кадре — {w:0,h:0}
+function camLiveShare(c,it,its,W,H){
+  let best={w:0,h:0};
+  for(const fr of CAM_LIVE_WIN){const L=camLiveCam(c,its,fr,W,H), ylo=1-2*(fr.vis??1), yhi=1, pts=camWinPts(L,it,{x0:-1,x1:1,y0:ylo,y1:yhi}); if(!pts.length)continue;
+    const xs=pts.map(q=>q[0]), ys=pts.map(q=>q[1]), w=(Math.max(...xs)-Math.min(...xs))/2, h=(Math.max(...ys)-Math.min(...ys))/(yhi-ylo);
+    if(w>best.w)best={w:Math.min(1,w),h:Math.min(1,h)};}
+  return best;
 }
 function camCutFrame(c,it,its,fr,W,H){const q=camCutLive(c,it,its,fr,W,H); return q.frame;}
 function camCutNearOk(vw,c,its,cv){
@@ -8915,17 +8925,19 @@ function camV2View(raw,S,reqs,lev,cv,why){
 // иначе чем доля больше (ступени по 25 %), тем лучше; потом без упора. Только когда обязательное (`mm`) не хуже и после доводки не видно не больше,
 // чем у прежней пары (отчёт покрытия как в данных: `camV2Out`, `missing`). Нет лучшей — как было, WARN `frame_blocked` / `main_low`
 const CAM_FRAMEBLK={close:50, tallH:100, tallD:100, share:0.3, step:0.1, main:2/3, mainClose:45, inside:0.5, wallBand:70, itemClose:45, passage:30, mustMin:2, whole:0.85, lift:0.75, wallBandR:150,
-  hallM2:8, hallMainCm:120, hallMainCut:0.4, hallMainNear:0.3};
+  hallM2:8, hallMainCm:120, hallMainCut:0.4, hallMainNear:0.3, hallMainWide:0.5, hallMainWideNear:0.47};
 // ПРОСТОРНАЯ ПРИХОЖАЯ — ШКАФ ПЕРЕД ГЛАЗАМИ (T-20261220-krovat-podushki, Z92 ❓11, директор 22.12): в прихожей от `hallM2` (8 м²) главная вещь (шкаф-купе) ближе
 // `hallMainCm` (120 см) к глазу живого 3D и срезана краем кадра на ≥ `hallMainCut` (40 %) — упор, как у прочей мебели (листы 003, 100, 092, 063, 020: кадр — одна дверца);
 // подбор пары берёт точку подальше (`rankC`: главное в кадре — прежнее условие, потом упор), а если из зоны двери такой нет — запасной вид внутри комнаты. Тесная прихожая (< 8 м²) — как было: «главная вещь не помеха» (054)
+// ШКАФ ШИРЕ ПОЛОВИНЫ КАДРА (директор 22.12, ❓1 после витрины сотни: листы 004, 007, 010, 027, 033, 034, 035, 049, 050, 066, 092, 095 — шкаф дальше 120 см и целиком, но кадр — одна стена шкафа):
+// в просторной прихожей главная вещь, чей силуэт шире `hallMainWide` (50 %) ширины кадра живого «3D» (`camLiveShare`; шкаф высокий — высоту не смотрим), — тоже упор, на любом расстоянии (тот же шаг подбора: другая точка, иначе вид внутри комнаты)
 const camHallBig=(W,H)=>camZ()===CAM_ZONES.hall&&W*H/1e4>=CAM_FRAMEBLK.hallM2;
 // ЛЁГКАЯ МЕБЕЛЬ: стул у края кадра — не стена перед глазами (директор 21.12 06:54, план п.2: кухни, 8 из 10 «упоров» — стул на 38–48 см, кухонный ряд при этом в кадре).
 // Упор по ней — только вплотную (`softClose` см), «высокое и широкое» (`tallH`) к ней не применяется
 const CAM_BLK_SOFT=['стул','стул 2','банкетка','пуф'], CAM_BLK_SOFT_CLOSE=25;
 // крошечная комната (< `CAM_TINY_M2`, кладовая 62×191 см со стеллажом): всё в ней ближе 50 см к глазу по размеру — «упор» не отличает кадр с полкой от кадра в стену,
 // а правило гнало вид в голую стену (директор 21.12 06:54: 018 «сплошная стена»). Там упор не считаем; вместо него — вещь в кадре (`camCover`, обязательное)
-function camFrameBlock(c,its,W,H,info){   // `info` (необязательно) получает `hallFr` — доля кадра, срезанная краем у шкафа просторной прихожей ближе `hallMainCm`
+function camFrameBlock(c,its,W,H,info){   // `info` (необязательно) получает `hallFr` — доля кадра, срезанная краем у шкафа просторной прихожей ближе `hallMainCm`, и `hallSh` — доля ширины кадра живого 3D, что занимает главная вещь
   if(W*H/1e4<CAM_TINY_M2)return 0;
   const G=CAM_FRAMEBLK, e=camLiveSpot(c,W,H), a=(c.rot||0)*Math.PI/180, fx=Math.sin(a), fy=-Math.cos(a), half=(c.fov||72)/2*Math.PI/180; let worst=0;
   const hallBig=camHallBig(W,H), cut=new Map();
@@ -8944,6 +8956,8 @@ function camFrameBlock(c,its,W,H,info){   // `info` (необязательно)
     if(!(dmin<Infinity))continue;
     const sh=a1>a0?(a1-a0)/(2*half):0;
     if(main){const fr=cut.get(its.indexOf(it))||0;
+      const ls=camLiveShare(c,it,its,W,H); if(info)info.hallSh=Math.max(info.hallSh||0,ls.w);
+      if(ls.w>=G.hallMainWide-1e-9)worst=Math.max(worst,Math.max(1,Math.ceil(ls.w/G.step-1e-9)));
       if(dmin<G.hallMainCm){if(info)info.hallFr=Math.max(info.hallFr||0,fr); if(fr>=G.hallMainCut-1e-9)worst=Math.max(worst,Math.max(1,Math.ceil(fr/G.step-1e-9)));}
       continue;}
     const soft=CAM_BLK_SOFT.includes(camRole(it));
@@ -9147,6 +9161,8 @@ function camPairV2k(L,W,H,cs,opt){
   // но берётся только вид без упора с главным ≥ 2/3 (не «лучше на 5 %»). WARN main_inside
   // запас у порога (`hallMainNear`, 30 %): вид с срезом 39,9 % — тот же упор, лишь под порогом мерки (лист 020: доводка уводила вид на волос от порога)
   const hallFr=c=>{const o={hallFr:0}; LM.forEach(its=>camFrameBlock(c,its,W,H,o)); return o.hallFr;};
+  // шкаф шире половины кадра (`hallMainWide`, 50 %): замена берётся с запасом (`hallMainWideNear`, 47 %) — вид с 49,6 % тот же упор, лишь под порогом мерки
+  const hallSh=c=>{const o={hallSh:0}; LM.forEach(its=>camFrameBlock(c,its,W,H,o)); return o.hallSh;};
   const hallB=!KEEP&&S[0].mains.length&&MQ(B0.a.c)>=CAM_FRAMEBLK.inside&&camHallBig(W,H)&&(B0.a.c.blk||hallFr(B0.a.c)>=CAM_FRAMEBLK.hallMainNear);
   if(!KEEP&&S[0].mains.length&&(MQ(B0.a.c)<CAM_FRAMEBLK.inside||hallB)){
     const nearItem=(e,its)=>{let m=1e9; for(const it of its){if(it.leaf||camRole(it)==='ковёр'||camItemH(it)<20)continue;
@@ -9166,7 +9182,7 @@ function camPairV2k(L,W,H,cs,opt){
         c.raw=LM.map((its,v)=>camV2Raw(c,its,W,H,S[v].ids)); c.cv=null; c.mq=null; C[0].push(c);}};
     camMainFree=true; try{for(const x of gx)for(const y of gy)addW(x,y);} finally{camMainFree=false;}
     const lev=CAM_V2_ANY+1, r0=rankC(B0.a.c), mq0=MQ(B0.a.c);
-    const cands=C[0].filter(c=>c.inside&&mqRaw(c)>0.25).map(c=>({c,m:MQ(c)})).filter(x=>hallB?(!x.c.blk&&x.m>=MQN&&hallFr(x.c)<CAM_FRAMEBLK.hallMainNear):x.m>mq0+0.05)
+    const cands=C[0].filter(c=>c.inside&&mqRaw(c)>0.25).map(c=>({c,m:MQ(c)})).filter(x=>hallB?(!x.c.blk&&x.m>=MQN&&hallFr(x.c)<CAM_FRAMEBLK.hallMainNear&&hallSh(x.c)<CAM_FRAMEBLK.hallMainWideNear):x.m>mq0+0.05)
       .sort((p,q)=>(RLX?(q.m>=CAM_FRAMEBLK.whole)-(p.m>=CAM_FRAMEBLK.whole):0)||cmp(rankC(p.c),rankC(q.c))||q.m-p.m).slice(0,24).map(x=>({c:x.c,k:keyOf(x.c,lev,true)}));
     const T2=top(1,relax); let alt=null;
     for(const a of cands){const ra=rankC(a.c); if(cmp(ra,r0)>=0)continue;
@@ -9180,7 +9196,9 @@ function camPairV2k(L,W,H,cs,opt){
     for(const dx of G.refine.cm)for(const dy of G.refine.cm)for(let dr=-G.refine.deg;dr<=G.refine.deg;dr++){if(!dx&&!dy&&!dr)continue;
       const q={x:c.x+dx,y:c.y+dy,rot:nrm(c.rot+dr),fov:c.fov,k:c.k,view,kind};
       if(q.x<3||q.y<3||q.x>W-3||q.y>H-3||camAtWindow(q.x,q.y,W,H))continue;
-      if(view===0){q.blk=Math.max(0,...LM.map(its=>camFrameBlock(q,its,W,H))); if(BLKG&&q.blk&&!c.blk)continue;}
+      if(view===0){q.blk=Math.max(0,...LM.map(its=>camFrameBlock(q,its,W,H))); if(BLKG&&q.blk&&!c.blk)continue;
+        // доводка не подводит шкаф просторной прихожей к порогу «шире половины кадра» (лист 007: вид уходил на 49,997 %): выше запаса — только если и до неё было выше
+        if(BLKG&&camHallBig(W,H)&&hallSh(q)>Math.max(hallSh(c),CAM_FRAMEBLK.hallMainWideNear)+1e-9)continue;}
       const z=zoneOf(view,q); if(!z)continue; const gz=!camV2Free(q,W,H); flags(q,z,gz);
       if(relax<minLev(q)||(q.short||0)>(c.short||0)||dup(q,other).bad||!LM.every(its=>camV2Phys(q,its,W,H)))continue;
       if(gz&&(view||!camV2Free(q,W,H,true)))continue;

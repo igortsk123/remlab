@@ -26,7 +26,8 @@ type Api = {
   camEntry: () => { o: Door; warn: string } | null;
   camZ: () => { intent?: { c2: string[]; hero?: { roles: string[]; face: number } } };
   camLiveSpot: (c: Cam, W: number, H: number) => { x: number; y: number };
-  camFrameBlock: (c: Cam, its: It[], W: number, H: number, info?: { hallFr?: number }) => number;
+  camFrameBlock: (c: Cam, its: It[], W: number, H: number, info?: { hallFr?: number; hallSh?: number }) => number;
+  camLiveShare: (c: Cam, it: It, its: It[], W: number, H: number) => { w: number; h: number };
   camAng: (a: number, b: number) => number;
   CAM_ZONES: Record<string, { intent?: unknown; ends?: unknown; views?: unknown }>;
   CAM_V2: { depth: number[]; depthWide: number[]; shift: number; inward: number; turn: number; apart: number; big: number; far: number; farWide: number;
@@ -38,7 +39,7 @@ const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
 const block = html.slice(html.indexOf("// CAMFIT START"), html.indexOf("// CAMFIT END"));
 const load = (f: string) => JSON.parse(readFileSync(f, "utf8")) as Fx;
 const apiOf = (room: Room) =>
-  new Function("D", `${block};return {camPairAll,camV2Raw,camV2Set,camEntry,camZ,camLiveSpot,camFrameBlock,camAng,CAM_ZONES,CAM_V2,CAM_V2_BAND,JPH,
+  new Function("D", `${block};return {camPairAll,camV2Raw,camV2Set,camEntry,camZ,camLiveSpot,camFrameBlock,camLiveShare,camAng,CAM_ZONES,CAM_V2,CAM_V2_BAND,JPH,
     has:n=>{try{return typeof eval(n)!=='undefined';}catch(e){return false;}}};`)({ room }) as Api & { has: (n: string) => boolean };
 const its = (v: { items: It[] }) => v.items.map((it) => ({ ...it, x: +it.x, y: +it.y, w: +it.w, d: +it.d, rot: +it.rot || 0 }));
 const corners = (W: number, H: number) => [{ x: 3, y: 3 }, { x: W - 3, y: 3 }, { x: W - 3, y: H - 3 }, { x: 3, y: H - 3 }];
@@ -50,6 +51,7 @@ const FX = {
   hall: "tests/fixtures/demo-hall-1107.json",
   hallMain: "tests/fixtures/demo-hall-glavnoe-1221.json",
   hallShkaf: "tests/fixtures/demo-hall-shkaf-003-1222.json",
+  hallShkafWide: "tests/fixtures/demo-hall-shkaf-shirina-007-1222.json",
   livingSofa: "tests/fixtures/demo-living-sofa-u-dveri-1221.json",
   bathTight: "tests/fixtures/demo-bathroom-tesnaya-1221.json",
   kladovaya: "tests/fixtures/demo-kladovaya-nisha-1221.json",
@@ -449,6 +451,34 @@ describe("кадр упирается в мебель", () => {
     expect(p.warns.join(" ")).not.toContain("main_low");
     const e = a.camLiveSpot(c, w, d), s = l.find((it) => it.role === "шкаф-купе")!;
     expect(Math.hypot(e.x - s.x, e.y - s.y) - Math.max(s.w, s.d) / 2, "глаз дальше 120 см от центра шкафа минус полуширина").toBeGreaterThanOrEqual(120);
+  });
+  // T-20261220-krovat-podushki, Z92 ❓1 (директор 22.12, после витрины сотни): просторная прихожая 007 (17,7 м²) — шкаф-купе 160 см целиком и дальше 120 см, но стена шкафа
+  // занимает 53 % ширины кадра живого 3D. Правило «ближе 120 см и срез ≥ 40 %» его не ловило; теперь шкаф шире половины кадра — тоже упор, вид 1 берёт другую точку.
+  const C007 = { name: "C1", x: 236, y: 50, rot: 108, fov: 78 };
+  it("просторная прихожая 007: шкаф-купе целиком и дальше 120 см, но шире половины кадра (53 %) — упор; комната < 8 м² — не упор", () => {
+    const g = load(FX.hallShkafWide), a = apiOf(g.room), l = its(g.variants[0]!), info = { hallFr: 0, hallSh: 0 };
+    expect(a.camFrameBlock(C007, l, g.room.w, g.room.d, info), "просторная").toBeGreaterThan(0);
+    expect(info.hallSh, "доля ширины кадра, что занимает шкаф").toBeGreaterThanOrEqual(0.5);
+    expect(info.hallFr, "шкаф не срезан краем — это не прежний упор").toBe(0);
+    expect(apiOf({ ...g.room, w: 300, d: 250 }).camFrameBlock(C007, l, 300, 250), "7,5 м² — как было").toBe(0);
+  });
+  it("шкаф уже половины кадра (дальше от глаза) — не упор; ширина силуэта растёт, когда глаз ближе", () => {
+    const g = load(FX.hallShkafWide), a = apiOf(g.room), l = its(g.variants[0]!), s = l[0]!;
+    const far = { ...C007, x: 120, y: 330, rot: 55 };
+    const sFar = a.camLiveShare(far, s, l, g.room.w, g.room.d).w, sNear = a.camLiveShare(C007, s, l, g.room.w, g.room.d).w;
+    expect(sNear).toBeGreaterThanOrEqual(0.5);
+    expect(sFar, "та же комната, шкаф дальше — меньше места в кадре").toBeLessThan(sNear);
+    if (sFar < 0.5) expect(a.camFrameBlock(far, l, g.room.w, g.room.d), "под порогом — не упор").toBe(0);
+    const al = apiOf({ w: 500, d: 400, openings: [], radiators: [], kind: "living", title: "Гостиная" } as unknown as Room);
+    const sofa = [{ role: "диван", x: 150, y: 100, w: 200, d: 90, h: 80, rot: 0 }] as unknown as It[];
+    expect(al.camFrameBlock({ name: "C1", x: 150, y: 150, rot: 0, fov: 90 }, sofa, 500, 400), "диван гостиной на пол-кадра — не помеха, правило только прихожей").toBe(0);
+  });
+  it("прихожая 007: подбор пары уводит вид 1 от шкафа шире половины кадра — упора нет, шкаф в кадре, не шире 50 %", () => {
+    const g = load(FX.hallShkafWide), a = apiOf(g.room), { w, d } = g.room, l = its(g.variants[0]!);
+    const p = a.camPairAll([l], w, d, corners(w, d)), c = p.cams[0]!, info = { hallFr: 0, hallSh: 0 };
+    expect(a.camFrameBlock(c, l, w, d, info), p.how + " " + p.warns.join(" ")).toBe(0);
+    expect(info.hallSh, "шкаф шире половины кадра").toBeLessThan(0.5);
+    expect(p.warns.join(" ")).not.toContain("main_low");
   });
   it("кладовая вдвое больше (≥ 2 м²) — как раньше: глаз 50 см, угол ≤ 90°, без tiny_room", () => {
     const g0 = load(FX.kladovaya), big = { ...g0.room, w: g0.room.w * 2, d: g0.room.d * 2 }, ab = apiOf(big);

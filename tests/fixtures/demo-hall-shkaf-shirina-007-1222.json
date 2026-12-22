@@ -1,0 +1,69 @@
+{
+ "_about": "Прихожая 17.7 м² (лист 007 сотни, живой тур 22.12): шкаф-купе 160 см целиком, дальше 120 см, но занимает больше половины ширины кадра живого 3D (53 %) — T-20261220-krovat-podushki, Z92 ❓1 (директор 22.12)",
+ "room": {
+  "w": 490.0,
+  "d": 361.0,
+  "openings": [
+   {
+    "kind": "door",
+    "offset_cm": 356.0,
+    "width_cm": 99.0,
+    "swing_cm": 99,
+    "hinge": "right",
+    "is_entrance": true,
+    "into": false,
+    "wall": "south"
+   },
+   {
+    "kind": "door",
+    "offset_cm": 239.0,
+    "width_cm": 83.0,
+    "swing_cm": 83,
+    "hinge": "left",
+    "is_entrance": false,
+    "into": false,
+    "wall": "west"
+   },
+   {
+    "kind": "door",
+    "offset_cm": 33.0,
+    "width_cm": 80.0,
+    "swing_cm": 80,
+    "hinge": "right",
+    "is_entrance": false,
+    "into": false,
+    "wall": "north"
+   },
+   {
+    "kind": "door",
+    "offset_cm": 163.0,
+    "width_cm": 83.0,
+    "swing_cm": 83,
+    "hinge": "right",
+    "is_entrance": false,
+    "into": false,
+    "wall": "north"
+   }
+  ],
+  "radiators": [],
+  "kind": "hall",
+  "title": "Прихожая 8.6 м²"
+ },
+ "variants": [
+  {
+   "id": "opus-hall-1",
+   "style": "сканди",
+   "items": [
+    {
+     "role": "шкаф-купе",
+     "x": 448.5,
+     "y": 188.0,
+     "w": 160.0,
+     "d": 60.0,
+     "h": 200.0,
+     "rot": 270.0
+    }
+   ]
+  }
+ ]
+}
