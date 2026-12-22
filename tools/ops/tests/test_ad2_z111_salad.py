@@ -27,7 +27,10 @@ def kak(listing):
 
 
 def vyzov(**kw):
-    return nab.salad_gruppy(klyuch=KEY, **kw)
+    """Ответ salad_gruppy без длительности GET (sek — замер, у каждого вызова свой; проверяется отдельно)."""
+    r = nab.salad_gruppy(klyuch=KEY, **kw)
+    assert r is None or isinstance(r.get('sek'), float), r
+    return r if r is None else {k: v for k, v in r.items() if k != 'sek'}
 
 
 # ── чтение: что прочиталось и какие причины ──
@@ -43,8 +46,8 @@ def test_machiny_i_gruppy_cherez_odin_get(monkeypatch):
 
 @pytest.mark.parametrize('oshibka, prichina', [
     (urllib.error.HTTPError('https://x/' + KEY, 403, 'Forbidden', {}, None), 'Salad ответил кодом 403'),
-    (TimeoutError('timed out'), 'нет ответа за 20 с'),
-    (urllib.error.URLError(TimeoutError('timed out')), 'нет ответа за 20 с'),
+    (TimeoutError('timed out'), 'нет ответа за 30 с'),                      # срок — salad_live.FETCH_TIMEOUT_S (Z76 этап 0: было своё 20 с)
+    (urllib.error.URLError(TimeoutError('timed out')), 'нет ответа за 30 с'),
     (urllib.error.URLError('Name or service not known ' + KEY), 'нет связи с Salad'),
     (ValueError('битый json ' + KEY), 'ответ Salad не разобран'),
     (RuntimeError('что-то ' + KEY), 'сбой чтения (RuntimeError)'),
@@ -79,6 +82,30 @@ def test_tekst_istochnika():
     assert nab.salad_tekst(None) == nab.salad_tekst(False) == 'Salad не прочитан (по слову директора)'   # старый текст: сеть не читалась (тесты)
     assert nab.salad_tekst(dict(mashin=3, grupp=2, gruppy=['a', 'b'])) == 'Salad машин 3 в группах 2 [a,b]'
     assert nab.salad_tekst(dict(prichina='нет ключа SALAD_API_KEY')) == 'Salad не прочитался: нет ключа SALAD_API_KEY'
+
+
+def test_srok_iz_salad_live_i_nastrojki(monkeypatch):
+    """Z76 этап 0 (22.12, «Salad не прочитался: нет ответа за 20 с»): срок — один с salad_live (30 с), настройка AD2_SALAD_TIMEOUT_S его меняет;
+    кривая настройка — прежний срок, а не ноль. Срок доходит до самого GET."""
+    monkeypatch.syspath_prepend(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # tools/ops — как в salad_gruppy
+    import salad_live
+    assert salad_live.FETCH_TIMEOUT_S == 30 and nab.salad_srok(salad_live, env={}) == 30
+    assert nab.salad_srok(salad_live, env={nab.SALAD_SROK_ENV: '45'}) == 45
+    assert nab.salad_srok(salad_live, env={nab.SALAD_SROK_ENV: '0'}) == nab.salad_srok(salad_live, env={nab.SALAD_SROK_ENV: 'abc'}) == 30
+    monkeypatch.delenv('AD2_BEZ_SETI', raising=False)
+    monkeypatch.setenv(nab.SALAD_SROK_ENV, '45')
+    dali = []
+    monkeypatch.setattr(salad_live, 'fetch_groups', lambda k, t: dali.append(t) or (_ for _ in ()).throw(TimeoutError('timed out')))
+    assert vyzov() == dict(prichina='нет ответа за 45 с') and dali == [45]
+
+
+def test_dlitelnost_v_istochnike_ne_vladelcu():
+    """Длительность GET пишется в источник цикла (подбирать срок по замерам), но во фразу владельцу не идёт."""
+    ok = nab.salad_tekst(dict(mashin=3, grupp=2, gruppy=['a', 'b'], sek=1.2))
+    assert ok == 'Salad машин 3 в группах 2 [a,b] (ответ 1.2 с)' and sv.salad_ne_vidno(ok + '; Clore заказов 0 []') == []
+    ne = nab.salad_tekst(dict(prichina='нет связи с Salad', sek=3.1))
+    assert ne == 'Salad не прочитался: нет связи с Salad; Salad ждали 3.1 с'
+    assert sv.salad_ne_vidno('missing: ' + ne + '; Clore заказов 0 []') == ['Salad не прочитался: нет связи с Salad']
 
 
 @pytest.mark.parametrize('op, ozhid', [

@@ -173,7 +173,13 @@ def clore_zakazy():
 
 
 SALAD_ENV = '~/scout-scenes/salad.env'                # откуда брать ключ, если его нет в окружении (как clore_api.chitat_klyuch)
-SALAD_TIMEOUT_S = 20
+SALAD_SROK_ENV = 'AD2_SALAD_TIMEOUT_S'               # настройка срока ответа Salad, с; нет — срок самого salad_live (FETCH_TIMEOUT_S, 30 с). Z76 этап 0, 22.12: было зашитое 20 с
+
+
+def salad_srok(salad_live, env=None) -> int:
+    """Срок ответа Salad, с: целое > 0 из AD2_SALAD_TIMEOUT_S, иначе salad_live.FETCH_TIMEOUT_S (один источник с драйверами)."""
+    v = ((os.environ if env is None else env).get(SALAD_SROK_ENV) or '').strip()
+    return int(v) if v.isdigit() and int(v) > 0 else int(salad_live.FETCH_TIMEOUT_S)
 
 
 def salad_klyuch(env=None, path=SALAD_ENV):
@@ -203,25 +209,30 @@ def salad_gruppy(fetch=None, klyuch=None):
     key = klyuch if klyuch is not None else salad_klyuch()
     if not key:
         return dict(prichina='нет ключа SALAD_API_KEY')
+    import time
     import urllib.error
+    srok, t0 = None, time.monotonic()
     try:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'ops'))
         import salad_live
-        listing = (fetch or (lambda k: salad_live.fetch_groups(k, SALAD_TIMEOUT_S)))(key)
+        srok = salad_srok(salad_live)
+        listing = (fetch or (lambda k: salad_live.fetch_groups(k, srok)))(key)
         rows = salad_live.live_groups(listing)
     except Exception as e:  # noqa: BLE001 — только вид ошибки; сам текст может нести адрес запроса
+        sek = round(time.monotonic() - t0, 1)                       # сколько ждали — по нему подбирать срок (Astra, круг 1 Z76)
         if isinstance(e, urllib.error.HTTPError):
-            return dict(prichina=f'Salad ответил кодом {e.code}')
+            return dict(prichina=f'Salad ответил кодом {e.code}', sek=sek)
         if isinstance(e, TimeoutError) or (isinstance(e, urllib.error.URLError) and isinstance(e.reason, TimeoutError)):
-            return dict(prichina=f'нет ответа за {SALAD_TIMEOUT_S} с')
+            return dict(prichina=f'нет ответа за {srok} с', sek=sek)
         if isinstance(e, urllib.error.URLError):
-            return dict(prichina='нет связи с Salad')
+            return dict(prichina='нет связи с Salad', sek=sek)
         if isinstance(e, (ValueError, TypeError, AttributeError, KeyError)):
-            return dict(prichina='ответ Salad не разобран')
+            return dict(prichina='ответ Salad не разобран', sek=sek)
         if isinstance(e, ImportError):
-            return dict(prichina='код чтения Salad не загрузился')
-        return dict(prichina=f'сбой чтения ({type(e).__name__})')
-    return dict(mashin=sum(int(r.get('live') or 0) for r in rows), grupp=len(rows), gruppy=sorted(str(r.get('name')) for r in rows))
+            return dict(prichina='код чтения Salad не загрузился', sek=sek)
+        return dict(prichina=f'сбой чтения ({type(e).__name__})', sek=sek)
+    return dict(mashin=sum(int(r.get('live') or 0) for r in rows), grupp=len(rows), gruppy=sorted(str(r.get('name')) for r in rows),
+                sek=round(time.monotonic() - t0, 1))
 
 
 def salad_tekst(salad):
@@ -229,9 +240,10 @@ def salad_tekst(salad):
     Форматы разбирает сводка (svodka_iz_bazy.salad_iz_istochnika): «Salad машин N в группах G [имена]» · «Salad не прочитался: причина»."""
     if not salad:
         return 'Salad не прочитан (по слову директора)'
+    sek = f' (ответ {salad["sek"]} с)' if salad.get('sek') is not None else ''      # длительность GET — в источнике цикла (подбирать срок по замерам); владельцу не идёт
     if 'prichina' in salad:
-        return f'Salad не прочитался: {salad["prichina"]}'
-    return f'Salad машин {salad["mashin"]} в группах {salad["grupp"]} [{",".join(salad["gruppy"])}]'
+        return f'Salad не прочитался: {salad["prichina"]}' + (f'; Salad ждали {salad["sek"]} с' if salad.get('sek') is not None else '')   # после «;» — владельцу не идёт
+    return f'Salad машин {salad["mashin"]} в группах {salad["grupp"]} [{",".join(salad["gruppy"])}]' + sek
 
 
 def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None, salad=None):

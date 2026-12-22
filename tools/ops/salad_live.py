@@ -39,7 +39,10 @@ BEAT_FILE = 'orphan-guard.beat'           # не *.json — реестр дер�
 BEAT_MAX_S = 25 * 60                      # cron */10: два пропущенных захода — сторожа нет
 
 
-def fetch_groups(key: str, timeout: int = 30) -> dict:
+FETCH_TIMEOUT_S = 30                      # срок ответа списка групп; AD2 берёт его отсюда (Z76 этап 0, 22.12: в AD2 было своё 20 с — «нет ответа за 20 с» в сводке)
+
+
+def fetch_groups(key: str, timeout: int = FETCH_TIMEOUT_S) -> dict:
     req = urllib.request.Request(URL, headers={'Salad-Api-Key': key, 'User-Agent': UA})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read() or b'{}')
