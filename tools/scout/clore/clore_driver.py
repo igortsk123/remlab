@@ -72,6 +72,7 @@ CHERNYJ, BELYJ = CA.CHERNYE_FAYLY[0], CA.BELYE_FAYLY[1]      # сюда пише
 SROK_PO_VHODU = {'zagruzka_koef': 1.0, 'zagruzka_zapas_min': 2.0, 'zagruzka_min_min': 5.0, 'zagruzka_verh_min': 10.0}   # запасные значения; боевые — rules/clore.json
 CHASTI_ZAGRUZKA_MIN = 9                                        # образ частей не встал за столько — берём другую; комиссия Clore — за заказ дольше 10 мин
 SREDA_ZHURNALA_POTOLKA = 'CLORE_POTOLOK_ZHURNAL'                  # сюда пишем траты каждой машины — конвейер вычитает их до паспортов
+SREDA_TOLKO_BELYE = 'CLORE_TOLKO_BELYE'             # среда запуска «1» — в ЭТОМ прогоне берём только белые (rules/clore.json не правим: его боевое значение включает только владелец)
 SREDA_POTOLKA, PRICHINA_POTOLOK = 'CLORE_POTOLOK_SERII', 'potolok_deneg'   # явный потолок денег серии (пробы) и причина снятия по нему
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
 ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya', 'drayver_karty')      # не развернулась/пропала/не та карта — берём другую
@@ -135,6 +136,7 @@ def nastrojki() -> dict:
         tolko = d.get('tolko_belye', False)
         if not isinstance(tolko, bool):                                      # "true" строкой не должно молча снять ограничение
             raise ValueError('tolko_belye — только true или false')
+        tolko = tolko or os.environ.get(SREDA_TOLKO_BELYE) == '1'            # среда только ужесточает: снять «только белые» она не может
         karta = d['karta']
         if not isinstance(karta, str) or not model_karty(karta):
             raise ValueError('karta — строка как в marketplace: «1x NVIDIA GeForce RTX 5090»')

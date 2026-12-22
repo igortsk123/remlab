@@ -131,6 +131,16 @@ with open(D.NASTROJKI, 'w', encoding='utf-8') as f:
     json.dump(dict(boevye, tolko_belye='true'), f)
 ok('значение строкой — не принимаем: действуют прежние настройки (только белые)', D.nastrojki()['tolko_belye'] is True)
 D.NASTROJKI = bylo_tolko
+os.environ[D.SREDA_TOLKO_BELYE] = '1'
+ok('среда CLORE_TOLKO_BELYE=1: в этом прогоне только белые, хотя в файле false', D.nastrojki()['tolko_belye'] is True and boevye['tolko_belye'] is False)
+os.environ[D.SREDA_TOLKO_BELYE] = '0'
+D.NASTROJKI = os.path.join(tempfile.mkdtemp(prefix='cd-'), 'clore.json')
+with open(D.NASTROJKI, 'w', encoding='utf-8') as f:
+    json.dump(dict(boevye, tolko_belye=True), f)
+ok('среда не снимает ограничение: в файле true, в среде 0 — остаётся только белые', D.nastrojki()['tolko_belye'] is True)
+D.NASTROJKI = bylo_tolko
+del os.environ[D.SREDA_TOLKO_BELYE]
+ok('без среды — как в файле (false)', D.nastrojki()['tolko_belye'] is False)
 ok('числа отбора машин — из rules/clore.json', (boevye['karta'], boevye['disk_min_gb'], boevye['ram_min_gb'], boevye['mrl_min_ch']) == ('1x NVIDIA GeForce RTX 5090', 90, 32, 3))
 D.NASTROJKI = os.path.join(tempfile.mkdtemp(prefix='cd-'), 'clore.json')
 for klyuch, strogo in (('disk_min_gb', 10 ** 6), ('ram_min_gb', 10 ** 6), ('mrl_min_ch', 10 ** 6), ('karta', '1x NVIDIA GeForce RTX 9999')):
