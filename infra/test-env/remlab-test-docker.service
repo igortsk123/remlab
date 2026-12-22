@@ -6,8 +6,8 @@
 Description=remlab-test: rootless Docker (диск /mnt/test-sreda)
 Documentation=file:///home/pakar/igor/remlab/infra/test-env/README.md
 RequiresMountsFor=/mnt/test-sreda
-After=network-online.target local-fs.target
-Wants=network-online.target
+After=network-online.target local-fs.target user@1001.service
+Wants=network-online.target user@1001.service
 # пока нет диска — не стартовать вовсе; ExecStartPre ниже проверяет это ещё раз самым строгим способом (метка, ext4, не ro)
 ConditionPathIsMountPoint=/mnt/test-sreda
 
@@ -25,6 +25,10 @@ Environment=TMPDIR=/mnt/test-sreda/tmp
 Environment=XDG_DATA_HOME=/mnt/test-sreda/home/.local/share
 Environment=XDG_CONFIG_HOME=/mnt/test-sreda/home/.config
 Environment=XDG_CACHE_HOME=/mnt/test-sreda/cache
+# контейнеры (runc, драйвер cgroup systemd) создаёт менеджер пользователя remlab-test (uid 1001, linger) через ЕГО шину;
+# XDG_RUNTIME_DIR у нас на диске, шины там нет — без этой строки runc идёт на системную шину и получает отказ
+# «interactive authentication» (первый запуск стенда 22.12). Потолок контейнеров — на срезе user-1001.slice (remlab-test-slice.conf)
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=builtin
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=true
@@ -33,9 +37,10 @@ Restart=on-failure
 RestartSec=10s
 TimeoutStartSec=120
 TimeoutStopSec=60
-# контейнерам нужны cgroup-лимиты памяти и процессора внутри юнита (compose: mem_limit/cpus)
+# Delegate и потолок ниже держат сам демон (rootlesskit, dockerd, containerd); контейнеры — в user-1001.slice,
+# их потолок 3,5 ГБ / 2 ядра — remlab-test-slice.conf (лимиты compose mem_limit/cpus работают там же)
 Delegate=cpu cpuset io memory pids
-# потолок среды целиком (А5): 3,5 ГБ памяти, 2 ядра; swap не даём
+# потолок демона: 3,5 ГБ памяти, 2 ядра; swap не даём
 MemoryMax=3500M
 MemorySwapMax=0
 CPUQuota=200%

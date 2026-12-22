@@ -12,7 +12,8 @@ Docker самого pakardev (`/var/lib/docker`) и общих портов.
 | `gen-cert.sh` | свой УЦ стенда (2 года, владелец доверяет `certs/ca.pem` ОДИН раз) + сертификат сайта на 30 дн., SAN = `10.129.102.85` и `192.168.0.44`; `--proba` — выпуск со сверкой без замены, `--obnovit` — замена при < 20 дн., `--srok` (А6, А11) |
 | `remlab-test-cert.{service,timer}` | раз в сутки 06:20 Лондон: проба без замены → `stend.sh sertifikat` (замена по сроку и перезапуск caddy); УЦ < 60 дн. — юнит failed (А11, TG 4525) |
 | `check-mount.sh` | «диск `/mnt/test-sreda` на месте»: точка монтирования, ext4, метка `test-sreda`, не только чтение (А5) |
-| `remlab-test-docker.service` | rootless-Docker под `remlab-test`: `RequiresMountsFor`, проверка диска до запуска, всё на диске, 3,5 ГБ и 2 ядра (А5) |
+| `remlab-test-docker.service` | rootless-Docker под `remlab-test`: `RequiresMountsFor`, проверка диска до запуска, всё на диске, шина менеджера пользователя для runc, 3,5 ГБ и 2 ядра на демон (А5) |
+| `remlab-test-slice.conf` | потолок контейнеров 3,5 ГБ / 2 ядра на `user-1001.slice`: с драйвером cgroup systemd контейнеры живут там, вне юнита демона (А5) |
 | `stend.sh` | `zapusk`, `stop`, `status`, `ssylka` (личная ссылка); отказывает без диска, без своего сокета, при теге вместо digest (А2, А8) |
 | `test_env_update.py` + `remlab-test-update.{service,timer}` | автообновление раз в 5 мин после зелёного `ci.yml` main (А7) |
 | `remlab-test-stop.{service,timer}` | остановка стенда в 01:05 Лондон — перед ночными работами 01:10–05:10 (А8) |
@@ -30,7 +31,7 @@ digest (базу назад не откатываем), итог — строк�
 1. Диск `/dev/sdc`: раздел, `mkfs.ext4 -L test-sreda`, `chattr +i /mnt/test-sreda` на пустом каталоге до монтирования, fstab `UUID=… /mnt/test-sreda ext4 defaults,nofail,noatime 0 2`.
 2. Пользователь `remlab-test` (home `/mnt/test-sreda/home`), `loginctl enable-linger remlab-test`, `apt install uidmap slirp4netns`, subuid/subgid.
 3. Каталоги на диске: `home run tmp cache docker stend` (владелец `remlab-test`, `run` — 700). Скопировать `infra/test-env/` в `/opt/remlab-test/infra/test-env/` (root, не писать другим).
-4. Юниты из этой папки — в `/etc/systemd/system/`, `systemctl enable --now remlab-test-docker.service`, потом `remlab-test-update.timer`, `remlab-test-stop.timer` и `remlab-test-cert.timer`.
+4. Юниты из этой папки — в `/etc/systemd/system/`, `remlab-test-slice.conf` — в `/etc/systemd/system/user-1001.slice.d/10-remlab-test.conf` (uid `remlab-test` = 1001; другой uid — поправить и его, и шину в юните), `systemctl enable --now remlab-test-docker.service`, потом `remlab-test-update.timer`, `remlab-test-stop.timer` и `remlab-test-cert.timer`.
    Сторож срока всех сертификатов (прод, новый прод, тест) — `tools/ops/srok_sertifikatov.py`, пользовательский таймер директора `infra/server/direktor/remlab-srok-sertifikatov.timer` (< 14 дн. → строка директору).
 5. Под `remlab-test`: `dockerd-rootless-setuptool.sh install` не нужен (демон ведёт системный юнит); `gen-cert.sh /mnt/test-sreda/stend/certs` (создаёт УЦ; `certs/ca.pem` — владельцу поставить в доверенные один раз); `stend.env` (600) — `REMLAB_IMAGE`, `APP_VERSION`, `POSTGRES_PASSWORD`, `TEST_ACCESS_TOKEN`, `TEST_ACCESS_EXPIRES`, `TRIAL_WORKER_TOKENS=dev-stend=<sha256 токена воркера>`; `test_env_update.py --novaya-ssylka` выпускает ссылку.
 6. ufw: порт 8443 только с компьютера владельца (ZeroTier). Воркер /try стенда — служба на pakardev с `IPAddressDeny=any` (v3.5 п. 2.3).

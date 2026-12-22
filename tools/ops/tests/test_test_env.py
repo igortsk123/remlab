@@ -923,3 +923,18 @@ def test_compose_local_log_one_file_without_compress():
     for opts in blocks:
         if re.search(r'max-file:\s*"?1"?\s*(,|$)', opts):
             assert re.search(r'compress:\s*"false"', opts), opts
+
+
+def test_docker_unit_user_bus_and_slice_ceiling_same_uid():
+    """runc с драйвером systemd создаёт контейнеры через шину менеджера пользователя (первый запуск 22.12: без неё —
+    системная шина и отказ), а контейнеры живут в user-<uid>.slice вне юнита — потолок А5 там. Один uid во всех трёх местах."""
+    u = unit("remlab-test-docker.service")
+    bus = [e for e in u["Environment"] if e.startswith("DBUS_SESSION_BUS_ADDRESS=")]
+    assert len(bus) == 1, "нет шины менеджера пользователя для runc"
+    uid = re.fullmatch(r"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/(\d+)/bus", bus[0]).group(1)
+    assert f"user@{uid}.service" in u["After"][0].split() and f"user@{uid}.service" in u["Wants"][0].split()
+    s = (TE / "remlab-test-slice.conf").read_text(encoding="utf-8")
+    assert f"user-{uid}.slice.d/" in s and f"user-{uid}.slice.d/10-remlab-test.conf" in (TE / "README.md").read_text(encoding="utf-8")
+    kv = dict(l.split("=", 1) for l in s.splitlines() if "=" in l and not l.lstrip().startswith("#"))
+    assert kv == {"MemoryMax": "3500M", "MemorySwapMax": "0", "CPUQuota": "200%", "TasksMax": "4096"}
+    assert "[Slice]" in s
