@@ -177,7 +177,9 @@ def test_roli_uzkogo_tolko_nashi(tmp_path):
     rol = [json.loads(bd) for m, u, bd in mir.vyzovy if '/roleDefinitions/' in u and m == 'PUT'][0]
     deistviya = rol['properties']['permissions'][0]['actions']
     assert rol['properties']['assignableScopes'] == [f'/subscriptions/{SUB}/resourceGroups/RemLab']
-    assert not any(a.endswith('/write') or a == '*' or a.startswith('Microsoft.Authorization/roleAssignments/write') for a in deistviya)
+    assert not any(a.endswith('/write') or '*' in a for a in deistviya)
+    # раздел прав (Microsoft.Authorization) — только чтение: ключ сторожа не может снять или выдать чужую роль
+    assert all(a.endswith('/read') for a in deistviya if a.lower().startswith('microsoft.authorization/'))
     assert 'Microsoft.Compute/virtualMachines/deallocate/action' in deistviya
     nazn = [u.split('/providers/')[0] for m, u, _ in mir.vyzovy if '/roleAssignments/' in u and m == 'PUT']
     assert sorted(nazn) == sorted([f'{B.ARM}/subscriptions/{SUB}/resourceGroups/RemLab'] + [f'{B.ARM}/subscriptions/{SUB}'] * 2)

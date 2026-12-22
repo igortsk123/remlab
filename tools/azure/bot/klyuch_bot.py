@@ -63,7 +63,8 @@ DEJSTVIYA = [
     'Microsoft.CognitiveServices/accounts/read', 'Microsoft.CognitiveServices/accounts/deployments/read',
     'Microsoft.CognitiveServices/accounts/deployments/delete',
     'Microsoft.Insights/metrics/read', 'Microsoft.Insights/eventtypes/values/read',
-    'Microsoft.Authorization/roleAssignments/read', 'Microsoft.Authorization/roleAssignments/delete',
+    # права на роли — только чтение (бот сверяет, что у узкого ключа нет лишних ролей); delete дал бы ключу снимать чужие роли в группе
+    'Microsoft.Authorization/roleAssignments/read',
 ]
 GUID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
 GUID_V_TEKSTE = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
