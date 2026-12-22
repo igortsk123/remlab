@@ -26,7 +26,7 @@ type Api = {
   camEntry: () => { o: Door; warn: string } | null;
   camZ: () => { intent?: { c2: string[]; hero?: { roles: string[]; face: number } } };
   camLiveSpot: (c: Cam, W: number, H: number) => { x: number; y: number };
-  camFrameBlock: (c: Cam, its: It[], W: number, H: number) => number;
+  camFrameBlock: (c: Cam, its: It[], W: number, H: number, info?: { hallFr?: number }) => number;
   camAng: (a: number, b: number) => number;
   CAM_ZONES: Record<string, { intent?: unknown; ends?: unknown; views?: unknown }>;
   CAM_V2: { depth: number[]; depthWide: number[]; shift: number; inward: number; turn: number; apart: number; big: number; far: number; farWide: number;
@@ -49,6 +49,7 @@ const FX = {
   garderob: "tests/fixtures/demo-bedroom-2-garderob-1220.json",
   hall: "tests/fixtures/demo-hall-1107.json",
   hallMain: "tests/fixtures/demo-hall-glavnoe-1221.json",
+  hallShkaf: "tests/fixtures/demo-hall-shkaf-003-1222.json",
   livingSofa: "tests/fixtures/demo-living-sofa-u-dveri-1221.json",
   bathTight: "tests/fixtures/demo-bathroom-tesnaya-1221.json",
   kladovaya: "tests/fixtures/demo-kladovaya-nisha-1221.json",
@@ -423,6 +424,31 @@ describe("кадр упирается в мебель", () => {
     expect(a.camFrameBlock(p.cams[0]!, l, w, d), "упор в крошечной комнате не считается").toBe(0);
     const e = a.camLiveSpot({ name: "C1", x: 3, y: 3, rot: 0, fov: 90 }, w, d);
     expect(e, "угол: глаз в 25 см от стен").toEqual({ x: 25, y: 25 });
+  });
+  // T-20261220-krovat-podushki, Z92 ❓11 (директор 22.12): просторная прихожая (лист 003, 13,9 м²) — вид «со стороны двери» упирался в шкаф-купе в 95 см, срезанный
+  // краем кадра на 61 % (кадр — одна дверца); «главная вещь не помеха» (054) оставляла его. Теперь в прихожей от 8 м² шкаф ближе 120 см и срезан ≥ 40 % — упор.
+  const C003 = { name: "C1", x: 3, y: 393, rot: 90, fov: 90 };
+  it("просторная прихожая 003 (13,9 м²): шкаф-купе в 95 см, срезан краем на 61 % — упор; в той же расстановке комната < 8 м² (тесная) — не упор", () => {
+    const g = load(FX.hallShkaf), a = apiOf(g.room), l = its(g.variants[0]!);
+    const info = { hallFr: 0 };
+    expect(a.camFrameBlock(C003, l, g.room.w, g.room.d, info), "просторная").toBeGreaterThan(0);
+    expect(info.hallFr, "доля кадра, срезанная шкафом (запас у порога — для запасного вида внутри)").toBeGreaterThanOrEqual(0.4);
+    expect(apiOf({ ...g.room, w: 300, d: 250 }).camFrameBlock(C003, l, 300, 250), "7,5 м²").toBe(0);
+  });
+  it("шкаф дальше 120 см от глаза или срезан меньше чем на 40 % — не упор (шкаф у дальней стены, диван/кровать не затронуты)", () => {
+    const g = load(FX.hallShkaf), a = apiOf(g.room), l = its(g.variants[0]!).map((it) => (it.role === "шкаф-купе" ? { ...it, x: it.x + 200 } : it));
+    expect(a.camFrameBlock(C003, l, g.room.w, g.room.d), "шкаф в 295 см").toBe(0);
+    const room = { w: 500, d: 400, openings: [], radiators: [], kind: "living", title: "Гостиная" } as unknown as Room, al = apiOf(room);
+    const sofa = [{ role: "диван", x: 150, y: 100, w: 200, d: 90, h: 80, rot: 0 }] as unknown as It[];
+    expect(al.camFrameBlock({ name: "C1", x: 150, y: 250, rot: 0, fov: 90 }, sofa, 500, 400), "главная вещь вне прихожей — не помеха, как было").toBe(0);
+  });
+  it("прихожая 003: подбор пары уводит вид 1 от шкафа — упора нет (было 7), шкаф-купе в кадре, вид 1 не ближе 120 см к нему", () => {
+    const g = load(FX.hallShkaf), a = apiOf(g.room), { w, d } = g.room, l = its(g.variants[0]!);
+    const p = a.camPairAll([l], w, d, corners(w, d)), c = p.cams[0]!, blk = a.camFrameBlock(c, l, w, d);
+    expect(blk, p.how + " " + p.warns.join(" ")).toBe(0);
+    expect(p.warns.join(" ")).not.toContain("main_low");
+    const e = a.camLiveSpot(c, w, d), s = l.find((it) => it.role === "шкаф-купе")!;
+    expect(Math.hypot(e.x - s.x, e.y - s.y) - Math.max(s.w, s.d) / 2, "глаз дальше 120 см от центра шкафа минус полуширина").toBeGreaterThanOrEqual(120);
   });
   it("кладовая вдвое больше (≥ 2 м²) — как раньше: глаз 50 см, угол ≤ 90°, без tiny_room", () => {
     const g0 = load(FX.kladovaya), big = { ...g0.room, w: g0.room.w * 2, d: g0.room.d * 2 }, ab = apiOf(big);

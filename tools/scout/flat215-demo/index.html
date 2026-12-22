@@ -8865,17 +8865,25 @@ function camV2View(raw,S,reqs,lev,cv,why){
 // Выбор пары: лучшая по прежнему ключу; если у её вида 1 изъян, берётся пара с лучшим РАНГОМ вида 1 (`rankC`): сперва главное — доля ≥ `main`,
 // иначе чем доля больше (ступени по 25 %), тем лучше; потом без упора. Только когда обязательное (`mm`) не хуже и после доводки не видно не больше,
 // чем у прежней пары (отчёт покрытия как в данных: `camV2Out`, `missing`). Нет лучшей — как было, WARN `frame_blocked` / `main_low`
-const CAM_FRAMEBLK={close:50, tallH:100, tallD:100, share:0.3, step:0.1, main:2/3, mainClose:45, inside:0.5, wallBand:70, itemClose:45, passage:30, mustMin:2, whole:0.85, lift:0.75, wallBandR:150};
+const CAM_FRAMEBLK={close:50, tallH:100, tallD:100, share:0.3, step:0.1, main:2/3, mainClose:45, inside:0.5, wallBand:70, itemClose:45, passage:30, mustMin:2, whole:0.85, lift:0.75, wallBandR:150,
+  hallM2:8, hallMainCm:120, hallMainCut:0.4, hallMainNear:0.3};
+// ПРОСТОРНАЯ ПРИХОЖАЯ — ШКАФ ПЕРЕД ГЛАЗАМИ (T-20261220-krovat-podushki, Z92 ❓11, директор 22.12): в прихожей от `hallM2` (8 м²) главная вещь (шкаф-купе) ближе
+// `hallMainCm` (120 см) к глазу живого 3D и срезана краем кадра на ≥ `hallMainCut` (40 %) — упор, как у прочей мебели (листы 003, 100, 092, 063, 020: кадр — одна дверца);
+// подбор пары берёт точку подальше (`rankC`: главное в кадре — прежнее условие, потом упор), а если из зоны двери такой нет — запасной вид внутри комнаты. Тесная прихожая (< 8 м²) — как было: «главная вещь не помеха» (054)
+const camHallBig=(W,H)=>camZ()===CAM_ZONES.hall&&W*H/1e4>=CAM_FRAMEBLK.hallM2;
 // ЛЁГКАЯ МЕБЕЛЬ: стул у края кадра — не стена перед глазами (директор 21.12 06:54, план п.2: кухни, 8 из 10 «упоров» — стул на 38–48 см, кухонный ряд при этом в кадре).
 // Упор по ней — только вплотную (`softClose` см), «высокое и широкое» (`tallH`) к ней не применяется
 const CAM_BLK_SOFT=['стул','стул 2','банкетка','пуф'], CAM_BLK_SOFT_CLOSE=25;
 // крошечная комната (< `CAM_TINY_M2`, кладовая 62×191 см со стеллажом): всё в ней ближе 50 см к глазу по размеру — «упор» не отличает кадр с полкой от кадра в стену,
 // а правило гнало вид в голую стену (директор 21.12 06:54: 018 «сплошная стена»). Там упор не считаем; вместо него — вещь в кадре (`camCover`, обязательное)
-function camFrameBlock(c,its,W,H){
+function camFrameBlock(c,its,W,H,info){   // `info` (необязательно) получает `hallFr` — доля кадра, срезанная краем у шкафа просторной прихожей ближе `hallMainCm`
   if(W*H/1e4<CAM_TINY_M2)return 0;
   const G=CAM_FRAMEBLK, e=camLiveSpot(c,W,H), a=(c.rot||0)*Math.PI/180, fx=Math.sin(a), fy=-Math.cos(a), half=(c.fov||72)/2*Math.PI/180; let worst=0;
+  const hallBig=camHallBig(W,H), cut=new Map();
+  if(hallBig)camLiveBigCut(c,its||[],W,H,new Set(),camIsMain).forEach(p=>cut.set(p.i,p.fr));
   for(const it of its||[]){
-    if(it.leaf||camRole(it)==='ковёр'||camIsMain(it))continue;   // главную вещь помехой не считаем (как `camBlock`): её доля — отдельное условие
+    const main=camIsMain(it);
+    if(it.leaf||camRole(it)==='ковёр'||(main&&!hallBig))continue;   // главную вещь помехой не считаем (как `camBlock`): её доля — отдельное условие; кроме шкафа просторной прихожей (ниже)
     const h=camItemH(it); if(h<40||camElev(it)>=CAM_LIVE_EYE)continue;
     const rr=(it.rot||0)*Math.PI/180, ca=Math.cos(rr), sa=Math.sin(rr); let dmin=Infinity, a0=Infinity, a1=-Infinity;
     for(let i=0;i<=8;i++)for(let j=0;j<=8;j++){
@@ -8886,6 +8894,9 @@ function camFrameBlock(c,its,W,H){
       const q=Math.max(-half,Math.min(half,g)); a0=Math.min(a0,q); a1=Math.max(a1,q);}
     if(!(dmin<Infinity))continue;
     const sh=a1>a0?(a1-a0)/(2*half):0;
+    if(main){const fr=cut.get(its.indexOf(it))||0;
+      if(dmin<G.hallMainCm){if(info)info.hallFr=Math.max(info.hallFr||0,fr); if(fr>=G.hallMainCut-1e-9)worst=Math.max(worst,Math.max(1,Math.ceil(fr/G.step-1e-9)));}
+      continue;}
     const soft=CAM_BLK_SOFT.includes(camRole(it));
     if(soft?dmin<CAM_BLK_SOFT_CLOSE:(dmin<G.close||(h>=G.tallH&&dmin<G.tallD&&sh>=G.share)))worst=Math.max(worst,Math.max(1,Math.ceil(sh/G.step-1e-9)));}
   return worst;
@@ -9083,7 +9094,12 @@ function camPairV2k(L,W,H,cs,opt){
   // пока пара показывает не меньше `mustMin` обязательных (в каждом варианте) — главное в кадре важнее третьего-четвёртого обязательного
   const P0i=pick.alt||pick, B0=RLX&&pick!==P0i&&pick.k[PK_MM]>P0i.k[PK_MM]?P0i:pick;
   const mmCap=RLX?Math.max(0,...L.map((_,v)=>camBits(mustM[v])-CAM_FRAMEBLK.mustMin)):0;
-  if(!KEEP&&S[0].mains.length&&MQ(B0.a.c)<CAM_FRAMEBLK.inside){
+  // шкаф просторной прихожей в упор (`camFrameBlock`: ближе 120 см, срез ≥ 40 %) и из зоны двери точки без упора нет (шкаф перед дверью — лист 003, 063) — тот же шаг,
+  // но берётся только вид без упора с главным ≥ 2/3 (не «лучше на 5 %»). WARN main_inside
+  // запас у порога (`hallMainNear`, 30 %): вид с срезом 39,9 % — тот же упор, лишь под порогом мерки (лист 020: доводка уводила вид на волос от порога)
+  const hallFr=c=>{const o={hallFr:0}; LM.forEach(its=>camFrameBlock(c,its,W,H,o)); return o.hallFr;};
+  const hallB=!KEEP&&S[0].mains.length&&MQ(B0.a.c)>=CAM_FRAMEBLK.inside&&camHallBig(W,H)&&(B0.a.c.blk||hallFr(B0.a.c)>=CAM_FRAMEBLK.hallMainNear);
+  if(!KEEP&&S[0].mains.length&&(MQ(B0.a.c)<CAM_FRAMEBLK.inside||hallB)){
     const nearItem=(e,its)=>{let m=1e9; for(const it of its){if(it.leaf||camRole(it)==='ковёр'||camItemH(it)<20)continue;
       const rr=(it.rot||0)*Math.PI/180, ca=Math.cos(rr), sa=Math.sin(rr), px=e.x-it.x, py=e.y-it.y, u=px*ca+py*sa, w=-px*sa+py*ca;
       m=Math.min(m,Math.hypot(Math.max(Math.abs(u)-it.w/2,0),Math.max(Math.abs(w)-it.d/2,0)));} return m;};
@@ -9101,7 +9117,7 @@ function camPairV2k(L,W,H,cs,opt){
         c.raw=LM.map((its,v)=>camV2Raw(c,its,W,H,S[v].ids)); c.cv=null; c.mq=null; C[0].push(c);}};
     camMainFree=true; try{for(const x of gx)for(const y of gy)addW(x,y);} finally{camMainFree=false;}
     const lev=CAM_V2_ANY+1, r0=rankC(B0.a.c), mq0=MQ(B0.a.c);
-    const cands=C[0].filter(c=>c.inside&&mqRaw(c)>0.25).map(c=>({c,m:MQ(c)})).filter(x=>x.m>mq0+0.05)
+    const cands=C[0].filter(c=>c.inside&&mqRaw(c)>0.25).map(c=>({c,m:MQ(c)})).filter(x=>hallB?(!x.c.blk&&x.m>=MQN&&hallFr(x.c)<CAM_FRAMEBLK.hallMainNear):x.m>mq0+0.05)
       .sort((p,q)=>(RLX?(q.m>=CAM_FRAMEBLK.whole)-(p.m>=CAM_FRAMEBLK.whole):0)||cmp(rankC(p.c),rankC(q.c))||q.m-p.m).slice(0,24).map(x=>({c:x.c,k:keyOf(x.c,lev,true)}));
     const T2=top(1,relax); let alt=null;
     for(const a of cands){const ra=rankC(a.c); if(cmp(ra,r0)>=0)continue;

@@ -1,0 +1,78 @@
+{
+ "_about": "Прихожая 13,9 м² (лист 003 сотни, живой тур 22.12): шкаф-купе в 1,5 м от входной двери занимает кадр — T-20261220-krovat-podushki, Z92 ❓11",
+ "room": {
+  "w": 649.0,
+  "d": 481.0,
+  "openings": [
+   {
+    "kind": "door",
+    "offset_cm": 366.0,
+    "width_cm": 90.0,
+    "swing_cm": 90,
+    "hinge": "left",
+    "is_entrance": true,
+    "into": false,
+    "wall": "west"
+   },
+   {
+    "kind": "door",
+    "offset_cm": 186.0,
+    "width_cm": 80.0,
+    "swing_cm": 80,
+    "hinge": "right",
+    "is_entrance": false,
+    "into": false,
+    "wall": "south"
+   },
+   {
+    "kind": "door",
+    "offset_cm": 322.4,
+    "width_cm": 80.0,
+    "swing_cm": 80,
+    "hinge": "left",
+    "is_entrance": false,
+    "into": false,
+    "wall": "south"
+   },
+   {
+    "kind": "door",
+    "offset_cm": 15.0,
+    "width_cm": 80.0,
+    "swing_cm": 80,
+    "hinge": "left",
+    "is_entrance": false,
+    "into": false,
+    "wall": "east"
+   }
+  ],
+  "radiators": [],
+  "kind": "hall",
+  "title": "Прихожая 13,9 м² (лист 003 сотни, живой тур 22.12): шкаф-купе в 1,5 м от входной двери занимает кадр — T-20261220-krovat-podushki, Z92 ❓11"
+ },
+ "variants": [
+  {
+   "id": "opus-hall-1",
+   "style": "сканди",
+   "items": [
+    {
+     "role": "шкаф-купе",
+     "x": 175.0,
+     "y": 394.0,
+     "w": 140.0,
+     "d": 60.0,
+     "h": 200.0,
+     "rot": 270.0
+    },
+    {
+     "role": "обувница",
+     "x": 45.0,
+     "y": 294.0,
+     "w": 80.0,
+     "d": 35.0,
+     "h": 113.0,
+     "rot": 90.0
+    }
+   ]
+  }
+ ]
+}
