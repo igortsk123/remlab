@@ -26,6 +26,7 @@
 файл не называют. Комментарии и docstring связью не считаются; глубина — один шаг от читателя (вся цепочка импортов — сотни скриптов), дальше — CI.
 Сторож окружения конвейера (22.12): тест, чей код зовёт `env_gaps(` (test_paint_run_all_card.py, test_rules_label.py), берётся при правке ЛЮБОГО .py, который он обходит;
 список — `rules_label.conveyor_files` из проверяемой копии (рецепт + env_extra + импорты), своего списка здесь нет. Список не прочитан — берётся при правке любого .py в tools/.
+Конвейер 75 (22.12): правка любого файла в tools/scout/konveyer/ (кроме доков) — ВСЕ тесты tools/scout/konveyer/tests/ из pytest-шага CI.
 Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI. Исключения: правка в `tools/scout/flat215-demo/` — ВСЕ
 vitest из tests/unit, читающие изменённый файл (вместо `pnpm test`), обязательной проверкой (13.12); правка любого .ts/.tsx/.mts, tsconfig*.json или package.json —
 один `node_modules/typescript/bin/tsc --noEmit` (вместо `pnpm typecheck`) на весь пуш, обязательной проверкой (18.12).
@@ -119,6 +120,11 @@ TOLKO_DOKI = re.compile(r'(\.md$|^\.memory_bank/)')
 ENV_SCAN_SIGN = re.compile(r'(?<!def )\benv_gaps\(')
 ENV_SCAN_LIB = 'tools/scout/rules_label.py'
 ENV_SCAN_CFG = 'tools/scout/rules/rules-label.json'
+# конвейер 75 (красный CI main 22.12, 7bfcbace6: новый konveyer/forma_razmery.py в шаге forma — упали test_otpechatok «zavisit.json неполон» и test_shag_kak_v_boyu,
+# а prepush взял 8 тестов из 110: эти двое изменённых файлов не называют — один обходит импорты всех шагов, другой запускает шаг целиком). Правка любого файла
+# под KONVEYER_PAPKA (кроме доков) берёт ВСЕ тесты KONVEYER_TESTY из pytest-шага CI, где они есть, с его опциями
+KONVEYER_PAPKA = 'tools/scout/konveyer/'
+KONVEYER_TESTY = 'tools/scout/konveyer/tests/'
 # промпты /try — данные (T-20261208-12, владелец TG 4538 «зачем общие тесты, если ты просто файлы подменяешь»): если изменены ТОЛЬКО они, вместо всего floorplan
 # идут ALWAYS и быстрый тест промптов. Любой другой файл рядом — обычный отбор. Это строка карты «путь → проверки», крюк не обходится
 PROMPTY_FAJLY = re.compile(r'^tools/floorplan/prompty/(AKTIVNYE\.json|(opus|gemini)/[^/]+\.md)$')
@@ -494,6 +500,11 @@ def select(units: list, changed: list, root: str) -> list:
             obhod.append(None if fs is None else set(fs))
         return [f for f in py if (f.startswith('tools/') if obhod[0] is None else f in obhod[0])]
 
+    konv = sorted(f for f in changed if f.startswith(KONVEYER_PAPKA) and not TOLKO_DOKI.search(f))
+
+    def konv_hit(t):
+        return konv if konv and t.startswith(KONVEYER_TESTY) else []
+
     always, direct, indirect = [], [], []
     for u in units:
         if u['slow']:
@@ -506,7 +517,7 @@ def select(units: list, changed: list, root: str) -> list:
                 if t in taken or t in why:
                     continue
                 w = [f for f in changed if f != t and mentions(t, src(t), f, unique(f))]
-                w = sorted(set(w) | set(ctx_hit(t)) | set(via_readers(t)) | set(env_hit(t)))
+                w = sorted(set(w) | set(ctx_hit(t)) | set(via_readers(t)) | set(env_hit(t)) | set(konv_hit(t)))
                 if w:
                     why[t] = w
             if not why:
