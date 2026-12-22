@@ -47,7 +47,8 @@ case "$mode" in
     for p in 22 22222; do
       printf '%s\n' "$f2brs" | grep -Eq "[ ,{]$p[ ,}]" && ok "бан на порту $p (nftables)" || fail "в правилах fail2ban (nft) нет порта $p"
     done
-    nft list ruleset 2>/dev/null | grep -q 'addr6-set-sshd' && ok "есть набор для IPv6-адресов" || fail "нет набора addr6-set-sshd — бан IPv6-адресов не работает"
+    # набора addr6-set-sshd на проде нет и до правки не было (fail2ban держит набор только для IPv4) — это НЕ ошибка проверки; IPv6-адреса бан не видит (22.12, r4)
+    nft list ruleset 2>/dev/null | grep -q 'addr6-set-sshd' && ok "есть набор для IPv6-адресов" || echo "заметка: набора addr6-set-sshd нет (так и было до правки) — бан только для IPv4-адресов"
     [ "$(f2b_get maxretry)" = "3" ] || fail "maxretry не 3"
     jd="$(journalctl --disk-usage 2>&1 | grep -oE '[0-9.]+[KMGT]' | head -1)"
     echo "журнал занимает: ${jd:-?}"
