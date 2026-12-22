@@ -59,8 +59,9 @@ def run(args, **kw):
     return subprocess.run(args, capture_output=True, text=True, **kw)
 
 
-DOCKER = bool(shutil.which("docker"))
-needs_docker = pytest.mark.skipif(not DOCKER, reason="нет docker — досчитать на pakardev")
+PREPUSH = bool(os.environ.get("PREPUSH_NODB_LOG"))   # под prepush `docker` подменён стражем — проверку образа не зовём (иначе «проглотил отказ»)
+DOCKER = bool(shutil.which("docker")) and not PREPUSH
+# проверки состава compose идут ВСЕГДА (без docker); с настоящим Caddy — только где есть docker и образ (SKIPPED — не «зелёный»: досчитать на pakardev)
 needs_caddy = pytest.mark.skipif(not DOCKER or STAND.docker_ready() is not None, reason="нет docker или образа caddy:2.8-alpine — досчитать на pakardev")
 
 
