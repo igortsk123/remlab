@@ -38,7 +38,7 @@ def ask(base: str, host: str, case: dict, insecure: bool):
     else:
         conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=20)
     headers = {"Host": host, **case.get("headers", {})}
-    body = b"{}" if case["method"] == "POST" else None
+    body = b"{}" if case["method"] in ("POST", "PATCH", "PUT") else None
     if body:
         headers["Content-Type"] = "application/json"
     conn.request(case["method"], case["path"], body=body, headers=headers)
@@ -72,13 +72,13 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("base", help="адрес стенда или прода, например http://127.0.0.1:8080")
     ap.add_argument("--tls-bez-proverki", action="store_true", help="не проверять сертификат (по IP)")
-    ap.add_argument("--bez-post", action="store_true", help="пропустить все POST (боевой прод)")
+    ap.add_argument("--bez-post", action="store_true", help="пропустить все POST/PATCH/PUT/DELETE (боевой прод)")
     ap.add_argument("--host", action="append", help="только эти ключи хостов таблицы (site, www, mirror, api, ru)")
     a = ap.parse_args(argv)
     m = load()
     bad, n = [], 0
     for c in m["cases"]:
-        if (a.bez_post and c["method"] == "POST") or (a.host and c["host"] not in a.host):
+        if (a.bez_post and c["method"] in ("POST", "PATCH", "PUT", "DELETE")) or (a.host and c["host"] not in a.host):
             continue
         n += 1
         try:

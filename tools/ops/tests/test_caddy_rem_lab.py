@@ -31,7 +31,7 @@ HOSTS: dict[str, str] = MATRIX["hosts"]
 CASES: list[dict] = MATRIX["cases"]
 IMAGE = "caddy:2.8-alpine"
 MARKERS = {"DEMO-IMG": ("demo/img/a.jpg"), "DEMO-SPRITE": ("demo/topsprites/t.png"), "DEMO-INDEX": ("demo/index.html"), "RT-GLB": ("test/rt/x.glb"),
-           "SHARE": ("test/share/abc/index.html"), "FRAMES": ("test/share/frames/a.jpg")}
+           "SHARE": ("test/share/abc/index.html"), "FRAMES": ("test/share/frames/a.jpg"), "SHOTS": "test/share/shots.json", "SHSRC": "test/share/src/x.jpg"}
 # файлы, которые Caddy отдавать НЕ должен (проверяют, что закрытое закрыто, а не просто нечем отвечать)
 TRAPS = {"test/share/_queue/x.json": "TRAP-QUEUE", "test/try-pokaz/index.html": "TRAP-POKAZ", "test/buildup/index.html": "TRAP-BUILDUP", "test/index.html": "TRAP-TEST", "demo.html": "TRAP-DEMO"}
 
@@ -43,6 +43,10 @@ D1_OPEN = [  # (хост, метод, путь, куда)
     ("site", "GET", "/_next/static/chunks/a.js", "app"), ("site", "GET", "/icon.png", "app"), ("site", "GET", "/apple-icon.png", "app"),
     ("site", "GET", "/demo/img/a.jpg", "static:DEMO-IMG"), ("site", "GET", "/rt/x.glb", "static:RT-GLB"),
     ("site", "GET", "/privacy", "app"), ("site", "GET", "/terms", "app"), ("site", "GET", "/cookies", "app"),
+    ("site", "GET", "/manager", "app"), ("site", "GET", "/api/manager", "app"), ("site", "POST", "/api/manager/sends", "app"), ("site", "GET", "/api/sends/abc", "app"),
+    ("site", "POST", "/api/sends/abc/event", "app"), ("site", "GET", "/test/share/abc/", "static:SHARE"),
+    ("site", "GET", "/api/collections/abc", "app"), ("site", "POST", "/api/collections", "app"), ("site", "PATCH", "/api/collections/abc", "app"), ("site", "POST", "/api/events", "app"),
+    ("site", "GET", "/api/draft/paid", "draft"),
     ("mirror", "POST", "/api/leads/tg-admin", "app"), ("mirror", "POST", "/api/manager-bot", "app"), ("mirror", "POST", "/api/pay/yookassa/webhook", "app"),
     ("mirror", "GET", "/manager", "app"), ("mirror", "GET", "/api/sends/abc", "app"), ("mirror", "GET", "/test/share/abc/", "static:SHARE"), ("mirror", "POST", "/mesh-sink/x", "mesh"),
     ("api", "GET", "/manager", "app"), ("api", "GET", "/api/manager", "app"), ("api", "GET", "/api/sends/abc", "app"), ("api", "GET", "/test/share/abc/", "static:SHARE"),
@@ -55,9 +59,11 @@ D1_OPEN = [  # (хост, метод, путь, куда)
 D1_CLOSED = [  # должны быть 404 (хост, метод, путь)
     ("site", "GET", "/lab"), ("site", "GET", "/calc"), ("site", "GET", "/test/buildup"), ("site", "GET", "/demo"), ("site", "GET", "/api/internal/share-request"),
     ("site", "POST", "/api/internal/share-request"), ("site", "GET", "/test/share/_queue/x.json"), ("site", "GET", "/api/events"), ("site", "GET", "/api/draft"),
-    # решение директора (раздел Е): вебхуки, заявки и менеджерская цепочка — НЕ на основном имени
+    # решение директора (раздел Е, ❓5): ПРИЁМНОЕ — вебхуки, заявки, бот менеджеров, ЮKassa, мешей — НЕ на основном имени
     ("site", "POST", "/api/leads/tg-admin"), ("site", "POST", "/api/leads/tg-client"), ("site", "POST", "/api/manager-bot"), ("site", "POST", "/api/pay/yookassa/webhook"),
-    ("site", "GET", "/manager"), ("site", "GET", "/api/manager"), ("site", "GET", "/api/sends/abc"), ("site", "GET", "/test/share/abc/"), ("site", "POST", "/mesh-sink/x"),
+    ("site", "POST", "/mesh-sink/x"),
+    # платное и «шлёт людям» страница /demo/ зовёт, но не открыто нигде (❓6)
+    ("site", "POST", "/api/warm"), ("site", "POST", "/api/render"), ("site", "POST", "/api/render/cycles"), ("site", "POST", "/api/share"),
     ("mirror", "GET", "/test/share/_queue/x.json"), ("api", "GET", "/test/share/_queue/x.json"),
     ("api", "GET", "/"), ("api", "GET", "/try/abc"), ("api", "GET", "/privacy"), ("api", "GET", "/api/ru-proba"),
     ("ru", "GET", "/"), ("ru", "GET", "/try/abc"), ("ru", "POST", "/api/trial"), ("ru", "POST", "/api/leads/tg-admin"), ("ru", "GET", "/api/internal/x"),
@@ -69,7 +75,7 @@ def test_matrix_is_well_formed():
     assert set(HOSTS) == {"site", "www", "mirror", "api", "ru"}
     seen = set()
     for c in CASES:
-        assert c["host"] in HOSTS and c["method"] in ("GET", "HEAD", "POST") and c["path"].startswith("/") and c.get("src"), c
+        assert c["host"] in HOSTS and c["method"] in ("GET", "HEAD", "POST", "PATCH", "PUT", "DELETE") and c["path"].startswith("/") and c.get("src"), c
         assert re.fullmatch(r"app|draft|mesh|404|403|static:[A-Z-]+|redir:30[12]:\S+", c["x"]), c
         key = (c["host"], c["method"], c["path"], json.dumps(c.get("headers", {}), sort_keys=True))
         assert key not in seen, f"повтор строки таблицы: {key}"
@@ -102,13 +108,19 @@ def test_file_shape_every_site_ends_in_404_and_old_site_is_not_in_it():
         if name.startswith("www."):
             continue
         assert body.rstrip().endswith('handle {\n\t\trespond "Не найдено" 404\n\t}'), f"{name}: последним должен быть закрывающий handle"
-    imports = {n: re.findall(r"^\timport (site_webhooks|site_manager)$", b, re.M) for n, b in blocks}
-    assert imports["rem-lab.online"] == [], "вебхуки и менеджерская цепочка — не на основном имени (решение директора, раздел Е)"
+    imports = {n: re.findall(r"^\timport (site_webhooks|site_mesh|site_demo_calls|site_manager)$", b, re.M) for n, b in blocks}
+    # решение директора (раздел Е, ❓5): приёмное (вебхуки, заявки, бот менеджеров, ЮKassa, мешей) — только api. и зеркало; запросы страницы /demo/ и кабинет менеджера — везде, где открыта /demo/
+    assert sorted(imports["rem-lab.online"]) == ["site_demo_calls", "site_manager"], imports["rem-lab.online"]
     for n in ("remont-lab.online", "api.rem-lab.online"):
-        assert imports[n] == ["site_webhooks", "site_manager"], n
+        assert sorted(imports[n]) == ["site_demo_calls", "site_manager", "site_mesh", "site_webhooks"], n
+    assert imports["ruapi.rem-lab.online"] == []
     code = "\n".join(l for l in cf.splitlines() if not l.lstrip().startswith("#"))
-    for banned in ("/lab", "/calc", "/estimates", "/api/calc", "/api/lab", "/api/trace", "/api/events", "/test/*", "/test/buildup", "browse", "reverse_proxy imagor", "/api/draft", "/api/warm", "/api/share"):
+    for banned in ("/lab", "/calc", "/estimates", "/api/calc", "/api/lab", "/api/trace", "/test/*", "/test/buildup", "browse", "reverse_proxy imagor", "/api/warm", "/api/share", "/api/render/cycles", "/api/etazhi"):
         assert banned not in code, f"в новом проде не должно быть: {banned}"
+    # открыто точечно (запросы страницы /demo/): только POST /api/events и GET /api/draft/paid; весь /api/draft* и /api/render* — нет
+    assert re.findall(r"/api/draft\S*", code) == ["/api/draft/paid"], re.findall(r"/api/draft\S*", code)
+    assert re.findall(r"/api/events\S*", code) == ["/api/events"] and "method POST\n\t\tpath /api/events" in code
+    assert sorted(set(re.findall(r"/api/render\S*", code))) == ["/api/render/frame"], "из /api/render* открыт только /api/render/frame"
     # боевой файл не тронут и не знает про новый
     assert "rem-lab.online" not in (CADDY / "Caddyfile").read_text(encoding="utf-8").replace("remont-lab.online", "")
 
@@ -132,6 +144,77 @@ def test_tour_requests_from_code_are_all_open():
                     ("GET", "/rt/x.glb", "static:RT-GLB"), ("POST", "/api/trial/abc/photo", "app"), ("GET", "/api/trial/abc/photos", "app"), ("POST", "/api/trial/abc/pulse", "app"),
                     ("POST", "/api/render/frame", "draft"), ("GET", "/api/job", "draft"), ("GET", "/api/apartments/flat-215", "app")]:
         assert on_site.get((m, p)) == x, f"запрос тура не открыт на основном имени: {m} {p}"
+
+
+# запросы страницы `/demo/` (её код — `tools/scout/flat215-demo/index.html`, тур берёт её же): литерал пути из кода → какие (метод, путь) он порождает.
+# Добавился новый абсолютный запрос в странице — тест красный, пока его не внесли сюда (открыть) или в WITHHELD (сознательно закрыть).
+DEMO_CALLS: dict[str, list[tuple[str, str]]] = {
+    "/api/trial/": [("GET", "/api/trial/abc/photos"), ("POST", "/api/trial/abc/photo"), ("POST", "/api/trial/abc/rebuild"), ("POST", "/api/trial/abc/listing"), ("POST", "/api/trial/abc/dorabotka")],
+    "/api/apartments/": [("GET", "/api/apartments/flat-215")],
+    "/api/apartments": [],  # упоминание в комментарии страницы (строка 10972), запроса нет
+    "/api/sends/": [("GET", "/api/sends/abc"), ("POST", "/api/sends/abc/event")],
+    "/api/collections": [("GET", "/api/collections?ids=a,b"), ("POST", "/api/collections")],
+    "/api/collections/": [("GET", "/api/collections/abc"), ("PATCH", "/api/collections/abc")],
+    "/api/events": [("POST", "/api/events")],
+    "/api/draft/paid": [("GET", "/api/draft/paid")],
+    "/api/render/frame": [("POST", "/api/render/frame")],
+    "/api/job": [("GET", "/api/job")],
+    "/test/share/shots.json": [("GET", "/test/share/shots.json")],
+    "/test/share/src/": [("GET", "/test/share/src/x.jpg")],
+}
+# страница зовёт, но это стоит денег или шлёт сообщения людям — сознательно НЕ открыто (вопрос ❓6 директору); пока слова владельца нет, остаются 404 на всех именах
+DEMO_WITHHELD = {"/api/warm": "POST", "/api/render": "POST", "/api/render/cycles": "POST", "/api/share": "POST",
+                 # ручка страницы СОТНИ владельца (`/test/<имя>/…`, строки 29–50 страницы; на /demo/ и в /try её нет): на проде закрыта, при 404 страница берёт demo-data.json как есть
+                 "/api/etazhi/dorabotka": "GET"}
+MANAGER_CALLS: dict[str, tuple[str, str]] = {"/api/manager": ("GET", "/api/manager"), "/api/manager/sends": ("POST", "/api/manager/sends"), "/api/manager/sends/": ("POST", "/api/manager/sends/x")}
+
+
+def _row(host: str, method: str, path: str) -> str | None:
+    return next((c["x"] for c in CASES if (c["host"], c["method"], c["path"]) == (host, method, path) and not c.get("headers")), None)
+
+
+def _is_open(x: str | None) -> bool:
+    return x is not None and x not in ("404", "403") and not x.startswith("redir:")
+
+
+def _literals(src: str, pattern: str) -> set[str]:
+    return set(re.findall(r"""[\'"`](""" + pattern + r"""[A-Za-z0-9_/.\-]*)""", src.replace("\\/", "/")))
+
+
+def test_demo_page_requests_are_open_where_the_page_is():
+    """Решение директора по ❓5: каждый запрос страницы /demo/ (по её коду) открыт на каждом имени, где открыта сама /demo/ (основное, зеркало, api.); платное и «шлёт людям» — закрыто на всех."""
+    src = (ROOT / "tools/scout/flat215-demo/index.html").read_text(encoding="utf-8")
+    lits = _literals(src, r"/(?:api|test/share)/")
+    unknown = sorted(l for l in lits if l not in DEMO_CALLS and l not in DEMO_WITHHELD)
+    assert unknown == [], f"страница /demo/ зовёт путь, по которому в проде нет решения (открыть — в DEMO_CALLS и в Caddyfile.rem-lab; закрыть — в DEMO_WITHHELD): {unknown}"
+    gone = sorted(k for k in list(DEMO_CALLS) + list(DEMO_WITHHELD) if k not in lits)
+    assert gone == [], f"в таблице есть запрос, которого в странице больше нет (убрать): {gone}"
+    page_hosts = [h for h in HOSTS if _is_open(_row(h, "GET", "/demo/img/a.jpg"))]
+    assert {"site", "mirror", "api"} <= set(page_hosts), page_hosts
+    for host in ("site", "mirror", "api"):
+        for lit, calls in DEMO_CALLS.items():
+            for method, path in calls:
+                assert _is_open(_row(host, method, path)), f"{host}: запрос страницы /demo/ закрыт или не в таблице: {method} {path}"
+    for host in HOSTS:
+        for path, method in DEMO_WITHHELD.items():
+            assert _row(host, method, path) in ("404", None), f"{host}: платное {method} {path} открыто без слова владельца"
+    for host in ("site", "mirror", "api"):
+        for path, method in DEMO_WITHHELD.items():
+            assert _row(host, method, path) == "404", f"{host}: нет строки «закрыто» для {method} {path}"
+
+
+def test_manager_page_requests_are_open_where_the_page_is():
+    """Страница /manager (components/manager/ManagerPage.tsx) и её запросы — на основном имени, зеркале и api.; приёмное (бот менеджеров, вебхуки) — нет."""
+    src = (ROOT / "components/manager/ManagerPage.tsx").read_text(encoding="utf-8")
+    lits = _literals(src, r"/api/manager")
+    assert lits and lits <= set(MANAGER_CALLS), f"страница менеджера зовёт новый путь: {sorted(lits - set(MANAGER_CALLS))}"
+    for host in ("site", "mirror", "api"):
+        assert _is_open(_row(host, "GET", "/manager")), f"{host}: страница /manager закрыта"
+        for method, path in MANAGER_CALLS.values():
+            assert _is_open(_row(host, method, path)), f"{host}: запрос страницы /manager закрыт: {method} {path}"
+    for path in ("/api/manager-bot", "/api/leads/tg-admin", "/api/pay/yookassa/webhook"):
+        assert _row("site", "POST", path) == "404", path
+        assert _is_open(_row("api", "POST", path)) and _is_open(_row("mirror", "POST", path)), path
 
 
 # ── настоящий Caddy ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -215,7 +298,7 @@ class Stand:
     def ask(self, case: dict):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         h = {"Host": HOSTS[case["host"]], **case.get("headers", {})}
-        body = b"{}" if case["method"] == "POST" else None
+        body = b"{}" if case["method"] in ("POST", "PATCH", "PUT") else None
         if body:
             h["Content-Type"] = "application/json"
         c.request(case["method"], case["path"], body=body, headers=h)
@@ -342,9 +425,18 @@ def test_mutation_extra_path_and_dropped_queue_guard_are_caught(need_docker, tmp
 
 
 def test_mutation_webhooks_back_on_main_site_are_caught(need_docker, tmp_path):
-    txt = _mut(FILE.read_text(encoding="utf-8"), "\t# вебхуки, заявки и менеджерская цепочка здесь НЕ подключены (только `api.` и зеркало)", "\timport site_webhooks\n\timport site_manager")
+    txt = _mut(FILE.read_text(encoding="utf-8"), "\t# приёмное (вебхуки, заявки, /api/manager-bot, ЮKassa, /mesh-sink/*) здесь НЕ подключено — только `api.` и зеркало", "\timport site_webhooks\n\timport site_mesh")
     bad = run_matrix(tmp_path, txt)
-    assert any("site POST /api/pay/yookassa/webhook" in b for b in bad) and any("site GET /manager" in b for b in bad), bad[:5]
+    assert any("site POST /api/pay/yookassa/webhook" in b for b in bad) and any("site POST /mesh-sink/x" in b for b in bad), bad[:5]
+
+
+def test_mutation_demo_page_calls_dropped_from_main_site_are_caught(need_docker, tmp_path):
+    """Если с основного имени снять запросы страницы /demo/ (подборки, события) или кабинет менеджера — таблица красная."""
+    txt = FILE.read_text(encoding="utf-8")
+    a = txt.index("rem-lab.online {\n")
+    cut = txt.index("\timport site_demo_calls\n\timport site_manager\n", a)
+    bad = run_matrix(tmp_path, txt[:cut] + txt[cut + len("\timport site_demo_calls\n\timport site_manager\n"):])
+    assert any("site POST /api/collections" in b for b in bad) and any("site GET /manager" in b for b in bad) and any("site GET /api/sends/abc" in b for b in bad), bad[:5]
 
 
 def test_mutation_old_demo_page_alias_is_caught(need_docker, tmp_path):

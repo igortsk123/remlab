@@ -9,8 +9,9 @@
 # ЧЕГО ЗДЕСЬ НЕТ (уходит с прода, код остаётся в репозитории; Д2): `/` (302 на `/try`), `/calc*`, `/estimates`, `/flat`, `/go/*`, `/p/*`, `/start`, `/styles`, `/sovety`, `/rooms`, `/soon`,
 # `/embed/*` на основном имени (рамка — только `api.` и `ruapi.`), `/partner/report`, `/e/*`, `/lab*`, `/test/*` кроме `/test/share/*` (страницы показа владельцу — на тест), `/api/calc|collections|flat|
 # partner|lab|trace|events|draft|warm|share|render/*` (кроме `/api/render/frame`), `/test/buildup*` (прежняя заглушка 410 — теперь просто 404). `imagor` останавливает релиз (`docker compose stop imagor`).
-# РЕШЕНИЯ ДИРЕКТОРА (Д1, ответы на ❓2–❓4): `/demo/*` остаётся целиком (ссылки менеджера и тур; сужать — потом отдельным решением); вебхуки и заявки (`/api/leads/*`, `/api/manager-bot`, ЮKassa)
-# и менеджерская цепочка (`/manager`, `/api/manager*`, `/api/sends/*`, `/test/share/*`, `/mesh-sink/*`) — только на `api.` и на зеркале `remont-lab.online`, НЕ на основном имени (раздел Е); `/api/sends/*` остаётся (v3.3 п. 5).
+# РЕШЕНИЯ ДИРЕКТОРА (Д1, ответы на ❓2–❓5): `/demo/*` остаётся целиком (ссылки менеджера и тур; сужать — потом отдельным решением); ПРИЁМНОЕ — вебхуки и заявки (`/api/leads/*`), `/api/manager-bot`, ЮKassa, `/mesh-sink/*` —
+# только на `api.` и на зеркале `remont-lab.online`, НЕ на основном имени (раздел Е). Всё, что страницы `/demo/` и `/manager` зовут по относительному пути (`/api/sends/*`, `/api/manager*`, `/test/share/*`, подборки, события, `GET /api/draft/paid`), открыто на всех
+# именах, где открыты сами страницы, — включая основное. `/api/sends/*` остаётся (v3.3 п. 5). Платное и «шлёт людям» (`/api/warm`, `/api/render*`, `/api/share`) не открыто нигде — вопрос ❓6 директору.
 #
 # ЧТО СОХРАНЕНО КАК БЫЛО: защитные заголовки, `request_buffers 1MB` и ожидание контейнера до 15 с (`retry_restart`), заслон эксплойта серверных действий Next.js, `/api/internal/*` → 404,
 # запрет `/test/share/_queue`, лимиты тела (/api/trial — 16 МБ, /mesh-sink — 100 МБ), кэш и сжатые копии `/demo`, `/rt`, журнал с вырезанными секретами.
@@ -214,8 +215,49 @@
 	}
 }
 
-# ЗАЯВКИ И ССЫЛКИ МЕНЕДЖЕРА (Д1, v3.3 п. 5; подключено только к `api.` и к зеркалу, к основному имени — нет):страница `/manager`, `/api/manager*`, `/api/sends/*` (ссылка менеджера `/demo/?s=…` читает её), подборки клиентского бота `/test/share/*`
-# (очередь `_queue` с контактами людей закрыта наглухо, листинг каталога не включаем) и приёмник мешей Salad `/mesh-sink/*` (одноразовые ноды, ❓43).
+# ЗАПРОСЫ СТРАНИЦЫ `/demo/` (решение директора по ❓5): всё, что `/demo/` зовёт по относительному пути и что не стоит денег, открыто на ТОМ ЖЕ имени, где открыта сама страница (`/demo/*` есть на всех трёх:
+# основное имя, зеркало, `api.`). Список взят из кода `tools/scout/flat215-demo/index.html`; тест `test_demo_page_requests_are_open_where_the_page_is` сверяет его при каждом прогоне — новый запрос в странице без решения = красный.
+#   • `GET|POST|PATCH /api/collections`, `/api/collections/*` — подборки и избранное; • `POST /api/events` — счётчик открытий; • `GET /api/draft/paid` — «рисуем ли фото» (только чтение флага, сервис кадров).
+# НЕ ОТКРЫТО (стоит денег или шлёт сообщения людям, нужно слово владельца — ❓6): `/api/warm`, `/api/render`, `/api/render/cycles`, `/api/share`. Страница при их отказе работает (кнопки «фото»/«отправить» не срабатывают).
+(site_demo_calls) {
+	@demo_collections {
+		method GET POST PATCH
+		path /api/collections /api/collections/*
+	}
+	handle @demo_collections {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy remlab-app:3000 {
+			import retry_restart
+		}
+	}
+	@demo_events {
+		method POST
+		path /api/events
+	}
+	handle @demo_events {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy remlab-app:3000 {
+			import retry_restart
+		}
+	}
+	@demo_paid {
+		method GET
+		path /api/draft/paid
+	}
+	handle @demo_paid {
+		reverse_proxy draft:8099 {
+			import retry_restart
+		}
+	}
+}
+
+# ССЫЛКИ И КАБИНЕТ МЕНЕДЖЕРА (Д1, v3.3 п. 5; решение директора по ❓5 — открыто и на основном имени, потому что `/demo/?s=…` и `/manager` ходят туда по относительному пути):
+# страница `/manager`, `/api/manager*` (GET `/api/manager`, POST `/api/manager/sends`, POST `/api/manager/sends/<id>` — как в `components/manager/ManagerPage.tsx`), `/api/sends/*` (GET `/api/sends/<id>`,
+# POST `/api/sends/<id>/event` — как в странице `/demo/`), подборки клиентского бота `/test/share/*` (очередь `_queue` с контактами людей закрыта наглухо, листинг каталога не включаем).
 (site_manager) {
 	@manager path /manager /manager/* /api/manager /api/manager/* /api/sends/*
 	handle @manager {
@@ -244,6 +286,10 @@
 		header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
 		header Pragma "no-cache"
 	}
+}
+
+# ПРИЁМНИК МЕШЕЙ SALAD `/mesh-sink/*` (одноразовые ноды, ❓43) — приёмное, не на основном имени: только `api.` и зеркало.
+(site_mesh) {
 	@mesh path /mesh-sink/*
 	handle @mesh {
 		uri strip_prefix /mesh-sink
@@ -282,7 +328,10 @@ rem-lab.online {
 			import retry_restart
 		}
 	}
-	# вебхуки, заявки и менеджерская цепочка здесь НЕ подключены (только `api.` и зеркало)
+	# запросы страницы /demo/ и кабинет/ссылки менеджера — здесь (страница /demo/ открыта на этом имени, ходит по относительному пути);
+	# приёмное (вебхуки, заявки, /api/manager-bot, ЮKassa, /mesh-sink/*) здесь НЕ подключено — только `api.` и зеркало
+	import site_demo_calls
+	import site_manager
 	# всё остальное — закрыто
 	handle {
 		respond "Не найдено" 404
@@ -320,6 +369,8 @@ remont-lab.online {
 		}
 	}
 	import site_webhooks
+	import site_mesh
+	import site_demo_calls
 	import site_manager
 	handle {
 		respond "Не найдено" 404
@@ -328,7 +379,7 @@ remont-lab.online {
 
 # ── прямой API и вебхуки: api.rem-lab.online (Д4; прямо на Hetzner) ────────────────────────────────────────────────────────────────────────────
 # Явный список, не весь /api/*: ручки /try целиком, API тура, вебхуки; и пути рамки (основной адрес рамки для ВСЕХ партнёров): `/embed/*`, `GET /embed.js`, тур `/try/<id>/tour…`, статика.
-# Страницы сайта (`/try`, `/try/<id>`, `/privacy`…) здесь НЕ открыты — они на основном имени. Заявки и менеджерская цепочка (`/manager`, `/api/manager*`, `/api/sends/*`, `/test/share/*`, `/mesh-sink/*`) — здесь и на зеркале (решение директора).
+# Страницы сайта (`/try`, `/try/<id>`, `/privacy`…) здесь НЕ открыты — они на основном имени. Приёмное (вебхуки, заявки, `/mesh-sink/*`) — здесь и на зеркале; кабинет и ссылки менеджера, запросы страницы `/demo/` — тоже (она открыта и здесь).
 api.rem-lab.online {
 	import site_common
 	import site_nextrce
@@ -362,6 +413,8 @@ api.rem-lab.online {
 	import site_trial_api
 	import site_assets
 	import site_webhooks
+	import site_mesh
+	import site_demo_calls
 	import site_manager
 	handle {
 		respond "Не найдено" 404
