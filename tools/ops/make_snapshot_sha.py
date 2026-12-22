@@ -134,13 +134,47 @@ def repo_files(repo, sha, paths, skip_links=None):
     return out
 
 
-def prompt_opus_v_repo(repo, sha):
-    """Путь в репо файла промпта Opus на этом SHA: активная версия каталога (sha256 сверяется); каталога в коммите нет — прежнее место."""
-    if not git(repo, 'ls-tree', '--name-only', sha, '--', AKTIVNYE_V_REPO):
+PRIVATE_PREFIXES = ('tools/floorplan/prompty',)          # Z118: пути, которые могут жить в закрытом репо (внутри те же пути, что были в основном)
+PRIVATE_MARKER = 'tools/floorplan/private_dir.py'        # есть в коммите → промпты могли быть вынесены из репо
+
+
+def privatnye_puti(paths):
+    return [q for q in paths if any(q == x or q.startswith(x + '/') for x in PRIVATE_PREFIXES)]
+
+
+def repo_files_priv(repo, sha, paths, private=None, skip_links=None):
+    """Как repo_files, но пути из PRIVATE_PREFIXES — из закрытого репо (private = (репо, sha)), если он задан; иначе всё из основного."""
+    if not private:
+        return repo_files(repo, sha, paths, skip_links)
+    priv = privatnye_puti(paths)
+    rest = [q for q in paths if q not in priv]
+    out = repo_files(repo, sha, rest, skip_links) if rest else {}
+    if priv:
+        out.update(repo_files(private[0], private[1], priv))
+    return out
+
+
+def sliyanie_zakrytogo(plan, private):
+    """Кладёт в план файлы закрытого репо на их же пути. Файл есть и в основном репо — байты обязаны совпасть (иначе отказ: сперва сверка копий)."""
+    for rp, (data, mode) in repo_files(private[0], private[1], list(PRIVATE_PREFIXES)).items():
+        if rp in plan and plan[rp][0] != data:
+            raise RuntimeError('%s: байты в основном и в закрытом репо разные — снимок не собираю (сперва сверка копий)' % rp)
+        plan[rp] = (data, mode or 0o644, 'закрытый %s:%s' % (private[1], rp), 0)
+
+
+def prompt_opus_v_repo(repo, sha, private=None):
+    """Путь в репо файла промпта Opus на этом SHA: активная версия каталога (sha256 сверяется); каталога в коммите нет — прежнее место.
+    private = (закрытый репо, его sha): каталог читается оттуда и обязан там быть. Без него, но с вынесенным каталогом (в коммите есть private_dir.py, а AKTIVNYE.json нет) — отказ."""
+    src, ssha = private if private else (repo, sha)
+    if not git(src, 'ls-tree', '--name-only', ssha, '--', AKTIVNYE_V_REPO):
+        if private:
+            raise RuntimeError('в закрытом репо %s нет %s' % (ssha[:9], AKTIVNYE_V_REPO))
+        if git(repo, 'ls-tree', '--name-only', sha, '--', PRIVATE_MARKER):
+            raise RuntimeError('промпты вынесены из репо (в %s нет %s): нужны --private-repo и --private-sha' % (sha[:9], AKTIVNYE_V_REPO))
         return PROMPT_DO_KATALOGA
-    a = json.loads(git(repo, 'show', '%s:%s' % (sha, AKTIVNYE_V_REPO), binary=True))['opus']
+    a = json.loads(git(src, 'show', '%s:%s' % (ssha, AKTIVNYE_V_REPO), binary=True))['opus']
     put = 'tools/floorplan/prompty/opus/%s.md' % a['versiya']
-    if sha_b(git(repo, 'show', '%s:%s' % (sha, put), binary=True)) != a['sha256']:
+    if sha_b(git(src, 'show', '%s:%s' % (ssha, put), binary=True)) != a['sha256']:
         raise RuntimeError('%s: sha256 не тот, что в %s' % (put, AKTIVNYE_V_REPO))
     return put
 
@@ -373,6 +407,8 @@ def main():
     ap.add_argument('--base-2234', default=W + '/voronka/versii/20261126-2234')
     ap.add_argument('--base-2105', default=W + '/voronka/versii/20261127-2105')
     ap.add_argument('--floorplan', choices=['repo'], default='repo', help='floorplan/ — из репо (решение директора)')
+    ap.add_argument('--private-repo', help='Z118: закрытый репо с tools/floorplan/prompty/ (те же пути); вместе с --private-sha')
+    ap.add_argument('--private-sha', help='Z118: коммит закрытого репо, из которого брать промпты (пишется в MANIFEST)')
     ap.add_argument(KLYUCH_NE_VKL, action='store_true', help='обязателен для сборки: подтверждает, что снимок нужен для пробы/сверки, а не для включения (совет 192)')
     a = ap.parse_args()
     if a.zapisat_spisok:
@@ -412,11 +448,22 @@ def main():
     if len(a.sha) < 7:
         print('ОТКАЗ · SHA слишком короткий: %s' % a.sha)
         return 1
+    private = None
+    if bool(a.private_repo) != bool(a.private_sha):
+        print('ОТКАЗ · --private-repo и --private-sha — только вместе')
+        return 1
+    if a.private_repo:
+        prepo = os.path.abspath(os.path.expanduser(a.private_repo))
+        try:
+            private = (prepo, git(prepo, 'rev-parse', '--verify', a.private_sha + '^{commit}'))
+        except RuntimeError as e:
+            print('ОТКАЗ · --private-sha не коммит закрытого репо %s: %s' % (prepo, e))
+            return 1
     rmap = REPO_MAP + (FLOORPLAN_MAP if a.floorplan == 'repo' else [])
     try:
-        prompt = prompt_opus_v_repo(a.repo, full)
+        prompt = prompt_opus_v_repo(a.repo, full, private)
         rmap = [(prompt if d == PROMPT_V_SNIMKE else p, d) for p, d in rmap]
-        rf = repo_files(a.repo, full, [p for p, _ in rmap])
+        rf = repo_files_priv(a.repo, full, [p for p, _ in rmap], private)
     except RuntimeError as e:
         print('ОТКАЗ · %s' % e)
         return 1
@@ -438,8 +485,10 @@ def main():
     if over:
         print('ОТКАЗ · файлы списка совпадают с приходящими из репо: %s' % ', '.join(over[:5]))
         return 1
+    priv_set = set(privatnye_puti([p for p, _ in rmap])) if private else set()
     for rp, d in rmap:
-        plan[d] = (rf[rp][0], rf[rp][1] or 0o644, 'репо %s:%s' % (full, rp), 0)
+        src = 'закрытый %s:%s' % (private[1], rp) if rp in priv_set else 'репо %s:%s' % (full, rp)
+        plan[d] = (rf[rp][0], rf[rp][1] or 0o644, src, 0)
     # --- целиком из репо: tools/floorplan и tools/scout (байт-в-байт) — их берут nc_eval/ink_layers/vetka_a_run (решение директора ❓13)
     links = []
     try:
@@ -452,7 +501,15 @@ def main():
         print('ОТКАЗ · %s' % e)
         return 1
     # --- файл переехал в снимке → всё, что он грузит по пути, должно быть видно и с нового места (T-20261204-70: neutral_names → okno_lodzhiya.py)
-    poteri = poteri_po_puti(rmap, plan, set(git(a.repo, '-c', 'core.quotepath=off', 'ls-tree', '-r', '--name-only', full).split('\n')))
+    repo_set = set(git(a.repo, '-c', 'core.quotepath=off', 'ls-tree', '-r', '--name-only', full).split('\n'))
+    if private:
+        try:
+            sliyanie_zakrytogo(plan, private)
+        except RuntimeError as e:
+            print('ОТКАЗ · %s' % e)
+            return 1
+        repo_set |= set(git(private[0], '-c', 'core.quotepath=off', 'ls-tree', '-r', '--name-only', private[1]).split('\n'))
+    poteri = poteri_po_puti(rmap, plan, repo_set)
     if poteri:
         print('ОТКАЗ · загрузка по пути не видна из снимка (добавьте файл в REPO_MAP или второй путь-кандидат в модуль):\n  ' + '\n  '.join(poteri))
         return 1
@@ -517,6 +574,8 @@ def main():
            '- Б-3: **ждёт оценки** на ~50 стенах — НЕ включён (строй без Б-3; включение — только после решения, отдельным снимком).',
            '- дверь правилом (T-171, ветка feat/t171-dver-pravilo, 91e895783): **не входит** (закрыта директором, в этом коде её нет).',
            '- не входит и не менялось: `ustroystvo/` (живое), `ZHIVOY`, прежние снимки (20261128-0400 и ранее).']
+    if private:
+        mf.append('- закрытый репо: %s, SHA **%s** (промпты /try и всё tools/floorplan/prompty/ — оттуда, в снимок на те же пути; источник каждого файла — SNIMOK.md, пометка «закрытый»; без этого SHA снимок не воспроизвести)' % private)
     if a.bez_pravok:
         mf.append('- БЕЗ ПРАВОК ПУТЕЙ (--bez-pravok, только автотест): снимок не для боя')
     mf.append('')
