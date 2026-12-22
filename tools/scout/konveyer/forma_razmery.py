@@ -4,7 +4,8 @@
 (Беррингтон 112923:13177260981252197326). Каталог знает Ш×В×Г — у корпуса (шкаф, комод, тумба) форма должна быть коробкой этих размеров:
   а) габарит модели — каждая мера в допуске от каталожной;
   б) глубина в каждом слое по высоте ≈ каталожной (клин — глубина падает к верху или к низу);
-  в) зад и крыша — сплошные: доля клеток сетки, где поверхность лежит у задней / верхней плоскости габарита (дыра, выступ, перекос — мало).
+  в) зад и крыша — сплошные: доля клеток сетки, где поверхность лежит у задней / верхней плоскости габарита (дыра, выступ, перекос — мало);
+     крыше засчитываются и ровные горизонтальные площадки ниже верха (ступень, надстройка — не брак; скат — брак), см. `_krysha`.
 Не сходится — БРАК КОДОМ: «брак: форма не сходится с размерами каталога: <причина>». Это исключение из «бракует только человек» —
 слово владельца TG 4332 («код, который сверяет форму по размеру и определяет АВТОМАТОМ брак по форме»). Мягкая мебель, стулья, открытые
 стеллажи — не применимо. Числа — только в rules/forma-razmery.json.
@@ -55,6 +56,34 @@ def _zapolnenie(P, lo, hi, a, b, c, u_kraya: str, n: int, polosa: float) -> floa
     return float(g.mean())
 
 
+def _krysha(P, lo, hi, n: int, polosa: float, naklon_grad: float, niz: float) -> float:
+    """Доля клеток n×n сверху (x, z), где крыша годная: верх клетки (самая высокая точка) — в полосе у верхней плоскости габарита (как `_zapolnenie`)
+    ИЛИ на ровной горизонтальной площадке ниже: перепад верха с каждым соседом не круче `naklon_grad` и площадка не ниже доли `niz` высоты.
+    Ступень (надстройка, буфет с мелким верхом, комод с зеркалом, ТВ-тумба с уступом) — ровные площадки на двух высотах: годна (22.12: учебная тумба с уступом
+    браковалась «крыша не сплошная», хотя форма как на фото). Скат (перекошенная крыша) и провал — нет; прежние годные клетки не теряются (условие «или»)."""
+    span = np.maximum(hi - lo, 1e-9)
+    ix = ((P[:, 0] - lo[0]) / span[0] * n).clip(0, n - 1).astype(int)
+    iz = ((P[:, 2] - lo[2]) / span[2] * n).clip(0, n - 1).astype(int)
+    H = np.full((n, n), -np.inf)
+    np.maximum.at(H, (ix, iz), P[:, 1])
+    est = np.isfinite(H)
+    w = np.where(est, (H - lo[1]) / span[1], -1.0)
+    tg = np.tan(np.radians(naklon_grad))
+    cx, cz = span[0] / n, span[2] / n
+    Hp = np.pad(np.where(est, H, np.nan), 1, constant_values=np.nan)
+    rovno = est.copy()
+    for di in (-1, 0, 1):
+        for dj in (-1, 0, 1):
+            if di == 0 and dj == 0:
+                continue
+            sosed = Hp[1 + di:1 + di + n, 1 + dj:1 + dj + n]
+            with np.errstate(invalid='ignore'):
+                krut = np.abs(H - sosed) > tg * np.hypot(di * cx, dj * cz)
+            rovno &= ~(krut & np.isfinite(sosed))          # соседа нет (край, пусто) — не мешает
+    ok = (w >= 1 - polosa) | (rovno & (w >= niz))
+    return float(ok.mean())
+
+
 def proverit(V: np.ndarray, F: np.ndarray, karta_sm, rol: str | None, R: dict | None = None) -> dict:
     """→ {'primenimo', 'ok', 'prichina', 'chisla'}. karta_sm — [Ш, В, Г] каталога в см по осям модели."""
     R = R or pravila()
@@ -77,7 +106,7 @@ def proverit(V: np.ndarray, F: np.ndarray, karta_sm, rol: str | None, R: dict | 
     hud = min(est, key=lambda t: t[1]) if est else None
     n, pol = R['setka'], R['polosa_ploskosti']
     zad = _zapolnenie(P, lo, hi, 0, 1, 2, 'min', n, pol)
-    verh = _zapolnenie(P, lo, hi, 0, 2, 1, 'max', n, pol)
+    verh = _krysha(P, lo, hi, n, pol, R['krysha_naklon_grad'], R['krysha_ploshchadka_niz'])
     out['chisla'] = {'model_sm': [round(float(x), 1) for x in model], 'karta_sm': [float(x) for x in karta],
                      'otklonenie': [round(float(x), 3) for x in otkl], 'glubina_sloev': [None if g is None else round(g, 2) for g in sloi],
                      'hudshij_sloj': None if hud is None else {'nomer_snizu': hud[0] + 1, 'iz': R['sloev'], 'dolya_karty': round(hud[1], 2)},
@@ -93,7 +122,7 @@ def proverit(V: np.ndarray, F: np.ndarray, karta_sm, rol: str | None, R: dict | 
     if zad < R['zad_zapolnenie_min']:
         why.append(f'зад не сплошной: стенка у задней плоскости занимает {100 * zad:.0f} % (нужно не меньше {100 * R["zad_zapolnenie_min"]:.0f} %) — дыра или выступ')
     if verh < R['verh_zapolnenie_min']:
-        why.append(f'крыша не сплошная или перекошена: у верхней плоскости {100 * verh:.0f} % (нужно не меньше {100 * R["verh_zapolnenie_min"]:.0f} %)')
+        why.append(f'крыша не сплошная или перекошена: у верхней плоскости и на ровных площадках {100 * verh:.0f} % (нужно не меньше {100 * R["verh_zapolnenie_min"]:.0f} %)')
     if why:
         out['ok'] = False
         out['prichina'] = BRAK + ': ' + '; '.join(why)
