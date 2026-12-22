@@ -99,7 +99,7 @@ def test_vsya_cepochka(mir1, tmp_path):
         c.execute("INSERT INTO imports(digest,origin,stats) VALUES('gotov','test','{}')")
         c.executemany("INSERT INTO legacy VALUES('gotov','D03',?,?,?)", [(n, ref, '\t'.join(f) if ref == z else x) for n, ref, x in rows])
     vyp = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom)
-    assert f'✅ {z[1:]}' in open(vyp['fayl'], encoding='utf-8').read()
+    assert f'✅ {z} · ' in open(vyp['fayl'], encoding='utf-8').read()
     assert p.trassa(akt, z)['ne_hvataet'] == ['уведомление подтверждено']                              # выдано, но не доставлено
     kvit(akt, vyp['vypusk'], '9001')
     t = p.trassa(akt, z)

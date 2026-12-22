@@ -70,4 +70,4 @@ def test_prezhde_iz_proshloj_versii_reestra(tmp_path):
                       json.dumps({'observed': slot, 'authority': [], 'sources': {}})))
     with s.tx(db, True) as c:
         t = sv.kratkaya_iz_bazy(c, datetime(2026, 12, 18, 13, 38, tzinfo=timezone.utc), md=False)
-    assert any(x.startswith('⏳ 1.') and x.endswith('5 → 15 %') for x in t)
+    assert any(x.startswith('⏳ Z1 · ') and '· 5 → 15 % ·' in x for x in t)

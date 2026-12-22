@@ -7,7 +7,9 @@
     dostavka.py vydat      БАЗА --sessiya S --poluchatel БОТ/ЧАТ [--seychas ISO] [--papka P]
         наблюдение слота (если ещё нет) → release (freeze = сводка из базы) → claim_report (inflight) → текст в файл P/<слот>.md.
         Печатает JSON {vypusk, fayl (короткая сводка владельцу, 5–8 строк — её и замораживает выпуск), fayl_plan (полная — в /plan), strok};
-        --vopros «❓ 118, 121 — у владельца» (повторяемый) — строки ❓ директора в конец короткой сводки, место под них оставляется; выпуска нет (тихие часы, слот уже выпущен, прошлый не подтверждён) — {vypusk: null, pochemu}.
+        --vopros «❓ 118 · Z97 · вопрос — советую …» (повторяемый; формат строгий, в сообщение ≤ 3, прочие и не по формату — в /plan) — строки ❓
+        директора в конец короткой сводки, место под них оставляется; счётчики (принято N из M, состав, не видно, решения, сбои) владельцу НЕ идут —
+        в JSON `schetchiki`/`direktoru`, в журнал obhod-schetchiki.jsonl и в stderr «ДИРЕКТОРУ (AD2)» (Z104); выпуска нет (тихие часы, слот уже выпущен, прошлый не подтверждён) — {vypusk: null, pochemu}.
     dostavka.py kvitanciya БАЗА ВЫПУСК [НОМЕР] --poluchatel БОТ/ЧАТ [--transport ФАЙЛ]
         квитанция — из ответа транспорта (transport.py; аудит 16 п. 5): номер, чат, текст и попытку берёт из записи разговора сессии.
         Номер в команде — только для сверки: разошёлся — записан тот, что вернул бот. Ответа нет — выпуск unknown (код 4), а не «доставлен».
@@ -37,6 +39,7 @@ import bulletin  # noqa: E402
 import d_repeticiya as rep  # noqa: E402
 import dispatcher as d  # noqa: E402
 import nablyudeniya as nab  # noqa: E402
+import resheniya as rs  # noqa: E402
 import store as s  # noqa: E402
 import svodka_iz_bazy as sv  # noqa: E402
 import transport as tr  # noqa: E402
@@ -73,11 +76,16 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         nab.sobrat(db, now, okna=okna, koren=koren, token=t)
     with s.tx(db) as c:
         token(c, sessiya)
-        tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, list(voprosy)))   # владельцу: 5–8 строк (правило 18.12 07:05)
+        proch = {}
+        tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, list(voprosy), proch=proch))   # владельцу: строка на задачу, ≤ MAKS_STROK (Z104); счётчики — в proch
         # полное — в /plan: тот же снимок, свой состав и своё подтверждение (plan-zapisan); чтение /plan — не уведомление
         snimok = s.sha(s.encode([slot, nab.posl_batch(c, 'D03')]))[:8]
-        polnyj = '\n'.join(sv.sobrat(c, now, md=True) + [sv.esc(f'снимок {now.astimezone(sv.LONDON):%d.%m %H:%M} · {snimok}', True)]) + '\n'
-        sostav = dict(snimok=snimok, gotovye=sorted(sv.gotovye_v_tekste(tekst)), plan_sha=s.sha(polnyj), plan_gotovye=sorted(sv.gotovye_v_tekste(polnyj)))
+        eshche_q = proch['voprosy_plan'] + proch['voprosy_ne_po_formatu']
+        polnyj = '\n'.join(sv.sobrat(c, now, md=True, schetchiki=False)
+                          + ([sv.esc('❓ ещё вопросы владельцу (в сообщение не вошли):', True)] + [sv.esc(x, True) for x in eshche_q] if eshche_q else [])
+                          + [sv.esc(f'снимок {now.astimezone(sv.LONDON):%d.%m %H:%M} · {snimok}', True)]) + '\n'
+        sostav = dict(snimok=snimok, gotovye=sorted(sv.gotovye_v_tekste(tekst)), plan_sha=s.sha(polnyj), plan_gotovye=sorted(sv.gotovye_v_tekste(polnyj)),
+                      schet=proch['plan'])                                  # счётчики плана дня — в снимок выпуска (аудит), не в текст
         if not bulletin.P['resume'] <= f'{now.astimezone(sv.LONDON):%H:%M}' < bulletin.P['quiet_from']:
             return dict(vypusk=None, pochemu=f"тихие часы с {bulletin.P['quiet_from']} (P-073): обычной сводки нет, аварию директор пишет сам", proshlyj=proshlyj)
         rid = d.release(c, t, now, freeze=rep.freezer(tekst, now, gotovye=set(sostav['gotovye']), dop=sostav))
@@ -93,7 +101,27 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         fayl_plan = Path(papka) / (slot.replace(':', '') + '-plan.md')
         fayl_plan.write_text(polnyj, encoding='utf-8')
         s.check(d.claim_report(c, t, rid, now), 'выпуск просрочен')
-    return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()), fayl_plan=str(fayl_plan), proshlyj=proshlyj)
+    napr = list(proch['direktoru']) + [f'вопрос не по формату «❓ N · ZNN · вопрос — советую …», владельцу не ушёл (он в /plan): {x[:90]}'
+                                       for x in proch['voprosy_ne_po_formatu']]
+    return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()), fayl_plan=str(fayl_plan), proshlyj=proshlyj,
+                schetchiki=proch['plan'], direktoru=napr, voprosov_v_plan=len(eshche_q))
+
+
+def zhurnal_schetchikov(r, now, put=None):
+    """Z104: счётчики обхода — в журнал директору, не в сообщение владельцу. Одна строка JSON на выпуск; нет выпуска — ничего."""
+    if not r.get('vypusk'):
+        return None
+    f = put or rs.put('obhod-schetchiki.jsonl', 'AD2_SCHETCHIKI')
+    z = dict(vremya=now.isoformat(timespec='seconds'), vypusk=r['vypusk'], plan=r.get('schetchiki'), direktoru=r.get('direktoru'),
+             voprosov_v_plan=r.get('voprosov_v_plan'))
+    try:                                                           # выпуск уже заморожен и записан — журнал его не отменяет
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, 'a', encoding='utf-8') as fh:
+            fh.write(json.dumps(z, ensure_ascii=False) + '\n')
+    except OSError as e:
+        print(f'ДИРЕКТОРУ (AD2): журнал счётчиков не записан ({type(e).__name__}): {f}', file=sys.stderr)
+        return None
+    return z
 
 
 def okno(c, rid):
@@ -239,7 +267,11 @@ def main(argv=None):
     if x.cmd == 'vydat':
         poluchatel(x.poluchatel)
         now = datetime.fromisoformat(x.seychas) if x.seychas else datetime.now(timezone.utc)
-        print(json.dumps(vydat(x.db, x.sessiya, now, x.papka, voprosy=x.vopros), ensure_ascii=False))
+        r = vydat(x.db, x.sessiya, now, x.papka, voprosy=x.vopros)
+        zhurnal_schetchikov(r, now)
+        for t in r.get('direktoru') or []:
+            print('ДИРЕКТОРУ (AD2):', t, file=sys.stderr)                  # не в сводку владельцу
+        print(json.dumps(r, ensure_ascii=False))
     elif x.cmd == 'kvitanciya':
         poluchatel(x.poluchatel)
         for popytka in range(6):                                   # ответ бота попадает в запись разговора не мгновенно

@@ -147,10 +147,10 @@ class Put:
                 prinyat_zadachu(c, self.t, z)
 
 
-def shapka_chisla(tekst):
-    """(принято, из) из шапки сводки; нет такой шапки — None."""
-    m = re.search(r'принято (\d+) из (\d+) по плану дня', tekst.splitlines()[0])
-    return (int(m[1]), int(m[2])) if m else None
+def shapka_chisla(vypusk):
+    """(принято, из) — из счётчиков выпуска (`schetchiki`; Z104: в текст владельцу они не идут); нет выпуска/плана — None."""
+    p = (vypusk or {}).get('schetchiki')
+    return (p['prinyato'], p['vsego']) if p else None
 
 
 def gotovye_k_rabote(c, n):
@@ -189,8 +189,7 @@ def e04(db, papka, izvestnye=None, bez_id=None):
         staraya += ''.join(f'\n⏳ {n}. часть задачи — {pr} %' for n, pr in bez_id.items())
         najdeno, novyj = sverit(staraya), sverit(v['polnyj'])
         bez_odnoj = sverit('\n'.join(x for x in v['polnyj'].splitlines() if not re.match(rf'\S+ {prochie[0][1:]}\. ', x)))
-        nazvany = {'Z' + m for m in re.findall(r'(?m)^(?:✅|⏳|🆕|❗|🕓) (\d+)\. ', v['tekst'])} | \
-            {'Z' + n for x in v['tekst'].splitlines() if x.startswith('⏸') for n in re.findall(r'\d+', x.split('(', 1)[-1])}
+        nazvany = {'Z' + m for m in re.findall(r'(?m)^(?:✅|⏳|🆕|❗|🕓|⏸) Z(\d+) · ', v['tekst'])}
         v_plane = {'Z' + m for m in re.findall(r'(?m)^\S+ (\d+)\. ', v['polnyj'])}
         eshche = re.search(r'ещё (\d+) — в /plan', v['tekst'])
         zadachi = {z: 'в короткой сводке' if z in nazvany else 'в /plan' if z in v_plane else None for z in sostav}
@@ -237,10 +236,10 @@ def e05(db, papka, vhod=None):
         reestr_kopii(db, {}, 'e05-pusto')
         with s.tx(db, True) as c:
             pustaya = [x.replace('\\', '') for x in sv.kratkaya_iz_bazy(c, p.at('09:47'))]
-    ch = {k: [shapka_chisla(v[x]) for x in ('tekst', 'polnyj')] for k, v in (('utro', utro), ('sto', sto), ('posle', posle))}
+    ch = {k: shapka_chisla(v) for k, v in (('utro', utro), ('sto', sto), ('posle', posle))}
     ok = (sluchai['pusto'][0], sluchai['slomano'][0], sluchai['net'][0]) == ('pusto', 'povrezhdeno', 'nedostupno') \
-        and ch == dict(utro=[(0, 3)] * 2, sto=[(0, 3)] * 2, posle=[(3, 3)] * 2) and 'на 100 % без проверки 3' in sto['tekst'] \
-        and 'реестр задач пуст' in pustaya[0] and shapka_chisla(pustaya[0]) is None
+        and ch == dict(utro=(0, 3), sto=(0, 3), posle=(3, 3)) and sto['schetchiki']['bez_proverki'] == 3 and 'принято' not in sto['tekst'] \
+        and any('реестр задач пуст' in x for x in pustaya)
     if vhod:
         ok = ok and baza_ta_zhe and all(otkazy.values()) and len(set(otkazy.values())) == 3
     else:
@@ -284,11 +283,11 @@ def e07(db, papka):
         v3 = p.vypusk('09:32')
         with s.tx(db, True) as c:
             s2, s3 = gotovnost(c, [a, b]), gotovnost(c, [a, b, tret])
-    ch = [[shapka_chisla(v[x]) for x in ('tekst', 'polnyj')] for v in (v1, v2, v3)]
+    ch = [shapka_chisla(v) for v in (v1, v2, v3)]
     shapki = [v['tekst'].splitlines()[:2] for v in (v1, v2, v3)]
     ok = (s1['prinyato'], s1['srednij'], s2['prinyato'], s2['srednij']) == ('0/2', 50.0, '1/2', 55.0) and s3['baza'] != s2['baza'] \
-        and ch == [[(0, 2)] * 2, [(1, 2)] * 2, [(1, 2)] * 2] and not any('%' in x[0] for x in shapki) \
-        and 'состав' not in shapki[1][1] and 'состав +1' in shapki[2][1]
+        and ch == [(0, 2), (1, 2), (1, 2)] and not any('принято' in x for v in (v1, v2, v3) for x in v['tekst'].splitlines()) \
+        and v2['schetchiki']['dobavleno'] == 0 and v3['schetchiki']['dobavleno'] == 1
     return dict(do=s1, posle=s2, s_tretej=s3, svodka_korotkaya_i_plan=ch, shapki=shapki, prohod=ok)
 
 
@@ -313,7 +312,7 @@ def e10(db, papka):
         p.kvitanciya(v2['vypusk'])
         p.prinyat(*mnogo)
         reestr_kopii(db, {**{z: 100 for z in vse}, molcha: 40}, 'e10-3')
-        v3 = p.vypusk('09:32', voprosy=[f'❓ {n}. вопрос директора' for n in range(1, 5)])
+        v3 = p.vypusk('09:32', voprosy=[f'❓ {n} · Z{n} · вопрос директора — советую да' for n in range(1, 5)])
         p.kvitanciya(v3['vypusk'])
         reestr_kopii(db, {z: 100 for z in vse}, 'e10-4')
         v4 = p.vypusk('09:47')
@@ -331,9 +330,9 @@ def rezhimy(db, papka):
     """Режимы настоящего пути (аудит 16 п. 9): обычный, с ❓, повтор слота, без квитанции прошлого, без изменений, тихие часы, ночь."""
     out = {}
     with Put(db, papka, 'stend-rezhimy') as p:
-        v = p.vypusk('09:02', voprosy=['❓ 7. вопрос директора'])
+        v = p.vypusk('09:02', voprosy=['❓ 7 · Z7 · вопрос директора — советую да'])
         st = v['tekst'].splitlines()
-        out['s_voprosom'] = dict(ok=len(st) <= sv.MAKS_STROK and st[-1].startswith('❓ 7') and shapka_chisla(v['tekst']) is not None, strok=len(st))
+        out['s_voprosom'] = dict(ok=len(st) <= sv.MAKS_STROK and st[-1].startswith('❓ 7') and shapka_chisla(v) is not None, strok=len(st))
         out['povtor_slota'] = dict(ok=p.vypusk('09:05')['vypusk'] is None)
         r = p.vypusk('09:17')
         out['proshlyj_bez_otveta'] = dict(ok=r['vypusk'] is None or r['proshlyj'] is not None, pochemu=r.get('pochemu'), proshlyj=r.get('proshlyj'))

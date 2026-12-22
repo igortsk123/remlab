@@ -140,14 +140,14 @@ def test_11_zakrytyj_vopros_v_nastoyashchem_vypuske(tmp_path):
     with s.tx(akt) as c:
         m = slovo(c, COM, 4019, T(1))
         v._zapisat(c, m, 'otmena', 'clore', cel='vopros-163', osnovanie='владелец закрыл вопрос 163', sessiya='dir-A')
-    voprosy = ['❓ 163 — у владельца', '❓ №163 — вариант с номером', '❓ #163 — решётка', '❓ 164 — решить', '❓ 164 — A, ❓ 163 — B',
-               '❓ 118, 163 — оба', '❓ 163 — A, ❓ 165 — B']
+    voprosy = ['❓ 163 · Z1 · у владельца — советую закрыть', '❓ 164 · Z1 · решить — советую да', '❓ 118 · Z2 · ещё — советую нет',
+               '❓ 165 · Z3 · третий — советую да']                    # Z104: владельцу идут только вопросы по формату «❓ N · Zn · вопрос — советую …»
     r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom, voprosy=voprosy)
     for fayl in (r['fayl'], r['fayl_plan']):
         t = open(fayl, encoding='utf-8').read()
         assert not [x for x in t.splitlines() if x.startswith('❓') and '163' in x], t              # закрытого вопроса среди ❓-строк нет
     t = open(r['fayl'], encoding='utf-8').read()
-    assert '❓ 164 — решить' in t and '❓ 164 — A' in t and '❓ 118' in t and '❓ 165 — B' in t         # живые вопросы на месте
+    assert '❓ 164 · Z1 · решить' in t and '❓ 118 · Z2' in t and '❓ 165 · Z3' in t         # живые вопросы на месте
     with s.tx(akt, True) as c:
         zapis = c.execute('SELECT text FROM reports ORDER BY rowid DESC LIMIT 1').fetchone()[0]
         assert not [x for x in zapis.splitlines() if x.startswith('❓') and '163' in x]
