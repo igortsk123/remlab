@@ -72,7 +72,7 @@
       ]
     }
   ],
-  "_about_obrazy": "Образы живых конвейеров 75 (T-20261212-z11, З11; 12.12 чистка удалила 13 групп образа к2). ЕДИНСТВЕННЫЙ список: tools/ops/salad_cleanup.py группу с таким образом не удаляет, даже stopped и старую. Новый образ конвейера — сюда же тем же коммитом (тест test_salad_cleanup.py сверяет образы из tools/scout/konveyer/*.py).",
+  "_about_obrazy": "Образы живых конвейеров 75 (T-20261212-z11, З11; 12.12 чистка удалила 13 групп образа к2). tools/ops/salad_cleanup.py группу с таким образом не удаляет, даже stopped и старую. Образы из кода tools/scout/konveyer/*.py|json защищены САМИ — чистка читает тот же код, откуда их берёт прогон (22.12: к6 0f5b0467 был только в shag_gen.py — CI красный); сюда — только образы, которых в коде нет (Hunyuan, прежние образы к2).",
   "digest8": {"3d554a2a": "к1 pixal3d (Pixal3D + текстура)", "46478ae2": "к2 Direct3D (r7)", "63e09c65": "к2, новый образ r7", "18f58234": "несколько фото (mv) / pixal3d-bw", "bb42eb56": "Hunyuan"},
   "v_obraze_ili_imeni": ["comfy", "vbmv", "pixal3d-bw", "hunyuan", "direct3d", "wangp"],
   "imya_nachinaetsya": ["mesh-", "render-"]

@@ -8,8 +8,9 @@
   2. её имя целиком есть в коде/rules репозитория (`git grep`: постоянные пулы — драйверы их СТАРТУЮТ, а не создают; имя ищется как отдельное слово, `trial-q` не совпадёт с `trial-q-2`);
   3. у неё есть держатель в реестре `~/.local/state/remlab/salad-holders`: живой или с другой машины (проверить нельзя — не рискуем);
   4. обновлена менее `--hold-hours` (24) ч назад: самое позднее из `update_time`, начала и конца последнего состояния;
-  5. образ или имя — живого конвейера (`tools/scout/rules/konvejery-75.json`, единственный список): 12.12 чистка удалила 13 групп образа к2.
-     Списка нет или он битый — ничего не удаляется (код 2).
+  5. образ или имя — живого конвейера: каждый образ из кода `tools/scout/konveyer/*.py|json` (откуда его берёт прогон — сам, без записи) + `digest8`
+     в `tools/scout/rules/konvejery-75.json` (только образы вне кода): 12.12 чистка удалила 13 групп образа к2.
+     Списка нет, он битый или в коде не нашлось ни одного образа — ничего не удаляется (код 2).
 Остальное — на удаление. По умолчанию ВСЁ БЕЗ ДЕЙСТВИЙ (`--dry-run`): таблица «оставить/удалить», причины, счёт, число РАЗНЫХ образов у оставляемых групп.
 
     set -a; . ~/scout-scenes/salad.env; set +a                                   # ключ — в окружение, НЕ печатается
@@ -41,15 +42,34 @@ ENVF = os.path.expanduser('~/scout-scenes/salad.env')
 HUNYUAN = 'hunyuan'                                                                     # правило владельца «Hunyuan никогда не удалять»: группа с этим словом в имени остаётся всегда
 SELF_PATHS = ('tools/ops/salad_cleanup.py', 'tools/ops/tests/test_salad_cleanup.py')   # сами не считаются «упоминанием в коде»
 SKIP_DIRS = ('.memory_bank', 'docs')                                                    # заметки и история — не код и не rules
-ZASHCHITA = os.path.join(HERE, '..', 'scout', 'rules', 'konvejery-75.json')             # образы живых конвейеров
+ZASHCHITA = os.path.join(HERE, '..', 'scout', 'rules', 'konvejery-75.json')             # образы живых конвейеров вне кода (Hunyuan, прежние к2)
+KONVEJER = os.path.join(HERE, '..', 'scout', 'konveyer')                                # код конвейера: его образы защищены сами (obrazy_iz_koda)
+OBRAZ_RE = re.compile(r'ghcr\.io/[a-z0-9/_-]+@sha256:([0-9a-f]{8})[0-9a-f]{56}')
 
 
-def chitat_zashchitu(put: str = ZASHCHITA) -> dict:
-    """Список образов живых конвейеров. Нет файла, не JSON или пустой — исключение: без списка не удаляем."""
+def obrazy_iz_koda(papka: str = KONVEJER) -> dict:
+    """{digest8: 'в коде конвейера: файл'} — каждый образ, который код конвейера запускает (shag_gen.py и др.): тот же источник, откуда его берёт прогон.
+    Новый образ в коде защищён сам, без второй записи в списке (18:28 22.12 к6 0f5b0467 был в shag_gen.py, но не в konvejery-75.json — CI красный)."""
+    naideno = {}
+    for f in sorted(os.listdir(papka)):
+        if f.endswith(('.py', '.json')):
+            with open(os.path.join(papka, f), encoding='utf-8') as fh:
+                for d8 in OBRAZ_RE.findall(fh.read()):
+                    naideno.setdefault(d8, f'в коде конвейера: {f}')
+    return naideno
+
+
+def chitat_zashchitu(put: str = ZASHCHITA, papka: str = KONVEJER) -> dict:
+    """Образы живых конвейеров = образы из кода конвейера (obrazy_iz_koda) + digest8 списка (только то, чего в коде нет: Hunyuan, прежние образы к2).
+    Нет файла, не JSON, пустой список или в коде конвейера не нашлось ни одного образа — исключение: без списка не удаляем."""
     with open(put, encoding='utf-8') as f:
         z = json.load(f)
     if not isinstance(z, dict) or not z.get('digest8'):
         raise ValueError(f'{put}: нет списка образов digest8')
+    iz_koda = obrazy_iz_koda(papka)
+    if not iz_koda:
+        raise ValueError(f'{papka}: в коде конвейера не нашлось ни одного образ@sha256 — чтение сломано')
+    z['digest8'] = {**iz_koda, **z['digest8']}
     return z
 
 

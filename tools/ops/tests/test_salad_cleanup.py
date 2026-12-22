@@ -189,7 +189,7 @@ def test_bez_spiska_obrazov_nichego_ne_udalyaem(repo, tmp_path, monkeypatch, cap
 
 
 def test_obrazy_iz_koda_konvejera_est_v_spiske():
-    """Конвейер завёл новый образ — тем же коммитом строка в konvejery-75.json, иначе чистка его снесёт."""
+    """Каждый образ, который запускает код конвейера (shag_gen.py и др.), защищён — чтением того же кода, без второй записи в списке."""
     z = SC.chitat_zashchitu()
     d = os.path.join(HERE, '..', '..', 'scout', 'konveyer')
     obrazy = []
@@ -200,3 +200,26 @@ def test_obrazy_iz_koda_konvejera_est_v_spiske():
     assert obrazy, 'в коде конвейера не нашлось ни одного образа — проверка пуста'
     bez = [(f, i) for f, i in obrazy if not SC.prichina_zashchity('trial-x', i, z)]
     assert not bez, bez
+
+
+def test_novyj_obraz_v_kode_zashchishchen_bez_zapisi_v_spiske(tmp_path):
+    """Конвейер завёл образ только в коде (как к6 0f5b0467 22.12) — чистка его уже не удалит; список json не нужен для него."""
+    papka = tmp_path / 'konveyer'
+    papka.mkdir()
+    (papka / 'shag_gen.py').write_text("K9_IMAGE = '" + _obraz('c0ffee99') + "'\n", encoding='utf-8')
+    z = SC.chitat_zashchitu(papka=str(papka))
+    assert 'c0ffee99' not in json.load(open(SC.ZASHCHITA, encoding='utf-8'))['digest8']
+    assert 'shag_gen.py' in SC.prichina_zashchity('trial-x', _obraz('c0ffee99'), z)
+    assert 'Hunyuan' in SC.prichina_zashchity('trial-x', _obraz('bb42eb56'), z)          # записи списка вне кода — по-прежнему
+    rows = by_name(SC.classify([grp('trial-k9-1', hours=900.0, image=_obraz('c0ffee99'))], 'нет', str(tmp_path / 'пусто'), 24.0, NOW,
+                               in_code=set(), holders={}, zashchita=z))
+    assert rows['trial-k9-1']['keep']
+
+
+def test_kod_konvejera_bez_obrazov_nichego_ne_udalyaem(tmp_path):
+    """Чтение кода конвейера ничего не нашло (переименовали папку, сломали шаблон) — отказ, а не «защищать нечего»."""
+    papka = tmp_path / 'konveyer'
+    papka.mkdir()
+    (papka / 'shag_gen.py').write_text("IMAGE = 'ghcr.io/x/y:tag'\n", encoding='utf-8')
+    with pytest.raises(ValueError):
+        SC.chitat_zashchitu(papka=str(papka))
