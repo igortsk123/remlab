@@ -119,6 +119,30 @@ def test_tri_okna_do_posle(tmp_path):
     assert page.count('class="brak"') == 2
 
 
+def test_kod_ne_brakuet(tmp_path):
+    """Брак — только кнопка человека (владелец TG 4260, 4285): слова кода «брак/забракована/не берём/отказ/модель остаётся прежней»
+    в замечании и подписях до/после становятся «пометкой»; на странице ни одна кнопка не нажата, счётчик берётся только с сервера."""
+    p = str(tmp_path)
+    d = pasport(p, "1_100", "proshla")
+    do = os.path.join(d, "glb_syroy.glb")
+    sp = tmp_path / "v.txt"
+    sp.write_text(f"1_100\t{do}\t{d}/rgba.png\tбрак: цвет\tШкаф\t{do}\tне берём: часть стала хуже\tЗабракована, модель остаётся прежней\n"
+                  f"1_200\t{do}\t{d}/rgba.png\tОтказ шага forma\tКомод\n", encoding="utf-8")
+    a = args(tmp_path, vhod=[str(sp)])
+    D.sobrat(a, imena=lambda mid: ("", ""))
+    page = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
+    import re as _re
+    tekst = _re.sub(r"<script.*?</script>", "", page, flags=_re.S)            # разметка без кода страницы (в JS — селекторы кнопки)
+    vidimoe = _re.sub(r"<[^>]+>", " ", _re.sub(r"<style.*?</style>", "", tekst, flags=_re.S))
+    assert "в браке:" in vidimoe and 'id="nbad">…<' in page                  # счётчик — только с сервера, кодом не заполнен
+    vidimoe = vidimoe.replace("Брак", "").replace("в браке:", "")            # кнопка человека и её счётчик
+    assert not _re.search(r"(?i)брак|не бер[её]м|отказ|оста[её]тся прежней", vidimoe), vidimoe
+    razmetka = _re.sub(r"<style.*?</style>", "", tekst, flags=_re.S)          # кнопки в разметке; в CSS/JS — только селекторы
+    assert razmetka.count('aria-pressed="true"') == 0 and razmetka.count('aria-pressed="false"') == 2
+    assert "пометка: цвет" in page and "пометка: часть стала хуже" in page
+    assert D.bez_braka("Модель забракована при приёмке") == "Модель пометка при приёмке"
+
+
 def test_iz_skriptov(tmp_path):
     sh = tmp_path / "a-1.sh"
     sh.write_text("python x.py --spisok /s/a.txt --papka /p/a --shagi q\npython x.py --spisok /s/b.txt --papka /p/b\n"

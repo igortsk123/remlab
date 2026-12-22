@@ -130,8 +130,23 @@ def iz_pasporta(d: str) -> dict:
             "foto": foto if os.path.exists(foto) else None, "razmer": razmer(ps), "name": ""}
 
 
+_BRAK_KODA = re.compile(r"(?i)\b(?:за)?брак\w*|\bне\s+бер[её]м\b|\bотказ\w*|,?\s*модель\s+оста[её]тся\s+прежней")
+
+
+def bez_braka(t: str) -> str:
+    """Бракует ТОЛЬКО человек кнопкой «Брак» (владелец TG 3780–3788, 4260, 4285). Слово кода — шага конвейера, проверки, подписи
+    «до/после» — «брак», «забракована», «не берём», «отказ», «модель остаётся прежней» — на странице становится нейтральной «пометкой»:
+    код сообщает, человек решает. Единственный признак брака на странице — отметка кнопки с сервера."""
+    return _BRAK_KODA.sub(lambda m: "" if "прежней" in m.group(0).lower() else "пометка", t or "")
+
+
 def razobrat_vhod(lines: list[str], papka: str = "") -> list[dict]:
-    """Строки списка → записи (см. «ВХОД» в шапке). Папка без паспорта — запись «нет модели Pixal3D + замечание», не молчание."""
+    """Строки списка → записи (см. «ВХОД» в шапке). Папка без паспорта — запись «нет модели Pixal3D + замечание», не молчание.
+    Тексты кода (замечание, подписи до/после) — через bez_braka: брак ставит только кнопка человека."""
+    return [{**e, **{k: bez_braka(e[k]) for k in ("zamechanie", "podpis_do", "podpis_posle") if e.get(k)}} for e in _razobrat_vhod(lines, papka)]
+
+
+def _razobrat_vhod(lines: list[str], papka: str = "") -> list[dict]:
     out: list[dict] = []
     for raw in lines:
         ln = raw.rstrip("\n")
