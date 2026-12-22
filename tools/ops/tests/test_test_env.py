@@ -484,7 +484,7 @@ def test_render_secrets_not_inlined():
 class TlsCaddy:
     """Настоящий Caddy (host-сеть) с тестовым файлом, свой сертификат и подставной app."""
 
-    def __init__(self, tmp: Path, expires: int = 9999999999, token: str = TOKEN):
+    def __init__(self, tmp: Path, expires: int = 9999999999, token: str = TOKEN, adres: str | None = None, ip: tuple = ("127.0.0.1", "10.129.102.85", "192.168.0.44")):
         self.tmp = tmp
         self.name = f"te-caddy-{uuid.uuid4().hex[:8]}"
         self.port = STAND.free_port()
@@ -493,10 +493,10 @@ class TlsCaddy:
         (tmp / "stubs" / "POST" / "api" / "render").mkdir(parents=True)
         (tmp / "stubs" / "GET" / "api" / "job.json").write_text('{"status":"done","zapis":true}')
         (tmp / "stubs" / "POST" / "api" / "render" / "frame.json").write_text('{"frame":"zapis"}')
-        assert run(["bash", str(TE / "gen-cert.sh"), str(tmp / "certs"), "127.0.0.1", "10.129.102.85", "192.168.0.44"]).returncode == 0
+        assert run(["bash", str(TE / "gen-cert.sh"), str(tmp / "certs"), *ip]).returncode == 0
         for p in (tmp / "certs").iterdir():
             p.chmod(0o644)  # внутри контейнера Caddy читает от другого uid
-        conf = R.render([f"https://127.0.0.1:{self.port}"])
+        conf = R.render([f"https://{adres or '127.0.0.1'}:{self.port}"])
         conf = conf.replace("remlab-app:3000", f"127.0.0.1:{self.app.server_port}")
         (tmp / "Caddyfile").write_text(conf)
         self.token, self.expires = token, expires
@@ -959,3 +959,26 @@ def test_compose_front_services_no_external_dns():
     assert front == ["caddy"], front
     for n in front:
         assert c["services"][n].get("dns") == ["127.0.0.1"], n
+
+
+def test_render_default_sni_main_address():
+    g = R.render().split("\n}\n", 1)[0]
+    assert "\tdefault_sni 10.129.102.85\n" in g + "\n", "без default_sni вход по IP за пробросом Docker — TLS alert"
+
+
+@needs_caddy
+def test_ip_without_sni_behind_docker_gets_certificate(tmp_path):
+    """Как у владельца: по IP (браузер не шлёт SNI), а Caddy видит другой локальный адрес (у стенда — адрес контейнера за
+    пробросом rootless-Docker). Сайт объявлен на 10.129.102.85, соединяемся на 127.0.0.1 без SNI — сертификат должен прийти
+    (первый запуск 22.12: «TLS alert internal error»)."""
+    c = TlsCaddy(tmp_path, adres="10.129.102.85", ip=("10.129.102.85", "192.168.0.44"))  # сертификат как у стенда: без 127.0.0.1
+    c.start()
+    try:
+        with socket.create_connection(("127.0.0.1", c.port), timeout=10) as s:
+            ctx = ssl.create_default_context(cafile=str(tmp_path / "certs" / "cert.pem"))
+            ctx.check_hostname = False  # имя не шлём (SNI нет), цепочку УЦ проверяем
+            with ctx.wrap_socket(s, server_hostname=None) as tls:  # без SNI, как браузер по IP
+                san = [v for k, v in tls.getpeercert()["subjectAltName"] if k == "IP Address"]
+        assert "10.129.102.85" in san
+    finally:
+        c.stop()

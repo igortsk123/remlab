@@ -3,7 +3,7 @@
 
 Тест = тот же файл (v3.5 п. 2.2, Д5): берутся ВСЕ общие сниппеты и обработчики основного имени `rem-lab.online`, меняются ТОЛЬКО объявленные места:
   1. адрес сайта — оба адреса стенда (`https://10.129.102.85:8443`, запасной `https://192.168.0.44:8443`) вместо `rem-lab.online`; свой сертификат (А6);
-  2. глобальный блок — без Let's Encrypt, без admin-порта;
+  2. глобальный блок — без Let's Encrypt, без admin-порта; `default_sni` = основной адрес (вход по IP без SNI за пробросом Docker);
   3. сервис кадров `draft:8099` (пять ручек `/api/draft*`, `/api/warm*`, `/api/render*`, `/api/job*`, `/api/share*`) — записанные ответы-заглушки из каталога стенда
      (`/srv/stubs/<МЕТОД>/<путь>.json`; записи нет → 404 «нет записи», платного чтения нет);
   4. «ворота» личной ссылки (А6/Г1): без ссылки или куки — 403 на всё (страницы, API, файлы); ссылка `?k=<токен>` ставит куку и убирается из адреса;
@@ -19,6 +19,7 @@ import argparse
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "caddy" / "Caddyfile.rem-lab"
@@ -121,8 +122,11 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
         sn.append(s2)
         n += k
     assert n >= 3, f"в сниппетах ждали ≥3 обращений к draft:8099 (/api/render/frame, /api/job, /api/draft/paid), нашли {n} — проверить Д1"
-    glob = "{\n\tadmin off\n\tauto_https disable_redirects\n\tskip_install_trust\n}\n"
     addr = ", ".join(adresa or ADRESA)
+    # default_sni: владелец открывает сайт по IP — браузер не шлёт SNI, а Caddy за пробросом rootless-Docker видит свой адрес
+    # контейнера (172.x), не 10.129.102.85, и без имени не находит сертификат → «TLS alert internal error» (первый запуск 22.12)
+    sni = urlsplit((adresa or ADRESA)[0]).hostname
+    glob = f"{{\n\tadmin off\n\tauto_https disable_redirects\n\tskip_install_trust\n\tdefault_sni {sni}\n}}\n"
     out = [
         "# СОБРАНО infra/test-env/render_caddyfile.py из caddy/Caddyfile.rem-lab — руками не править (тест = тот же файл, объявленные отличия — в шапке скрипта).\n",
         glob, "\n", "".join(s + "\n" for s in sn), STUB, "\n", GATE, "\n",
