@@ -1,0 +1,23 @@
+[Unit]
+Description=Одноразовый раннер GitHub (Z117): одна задача — машина сдаётся
+Wants=network-online.target
+After=network-online.target docker.service ci-runner-storozh.service
+
+[Service]
+Type=simple
+User=runner
+Group=runner
+ExecStartPre=+/usr/local/lib/ci-runner/ci-runner.sh podgotovka
+ExecStart=/usr/local/lib/ci-runner/ci-runner.sh zapusk
+# «+» — от root: выключить машину после выхода раннера по любой причине (и при сбое подготовки)
+ExecStopPost=+/usr/local/lib/ci-runner/ci-runner.sh sdatsya
+# run.sh передаёт SIGINT раннеру: тот снимает задачу и выходит; не успел за 20 с — SIGKILL всем
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutStopSec=20
+# потолок жизни машины: задача CI дольше 8 ч — сбой, не платим дальше
+RuntimeMaxSec=8h
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Сторож вытеснения spot (Z117): Preempt из Azure Scheduled Events → снять раннер
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/lib/ci-runner/storozh_vytesneniya.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
