@@ -34,7 +34,7 @@ def esc(t, md):
     return ''.join('\\' + ch if md and ch in SPEC else ch for ch in t)
 
 
-def stroka_deneg(c, na=None):
+def _stroka_deneg_osnova(c, na=None):
     """Аудит 17 п. 4 и доработка по Astra: перед сводкой — действующие слова владельца про деньги из базы (vladelec.py) и, если платное сейчас стоит, строка
     «⛔ платное стоит: причина» (proverka.py: журналы, неразобранные финансовые слова, неясное). Событий владельца нет — строки нет. Обе сводки берут её
     отсюда — одним расчётом (Astra P0-1)."""
@@ -48,6 +48,17 @@ def stroka_deneg(c, na=None):
         return k + ('\n⛔ платное стоит: ' + '; '.join(why[:3]) + (f' (и ещё {len(why) - 3})' if len(why) > 3 else '') if why else '')
     except Exception as e:  # noqa: BLE001
         return f'💰 слова владельца про деньги: ? не прочитаны ({type(e).__name__}) — платное не начинать'
+
+
+def stroka_deneg(c, na=None):
+    """Строка про деньги + подозрения по текстам брифов и указаний (доработка-9: `proverka.stroki_podozrenij`, «🔎 бриф Zn: … — проверь»): подсказка директору, не блок."""
+    osn = _stroka_deneg_osnova(c, na)
+    try:
+        import proverka
+        pod = proverka.stroki_podozrenij(c)
+    except Exception as e:  # noqa: BLE001
+        pod = f'🔎 подозрения по брифам: ? не прочитаны ({type(e).__name__})'
+    return '\n'.join(x for x in (osn, pod) if x)
 
 
 def stroka_vykladki(now):

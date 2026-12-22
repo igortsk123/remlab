@@ -14,7 +14,7 @@ from datetime import timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dorabotka import (AD2, CHAT, COM, DIREKTOR, PAK, SEJCHAS, T, arkhiv, c, cep_k6, kontrol_chistyj, ne_dengi, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
+from test_ad2_dorabotka import (podskazka, AD2, CHAT, COM, DIREKTOR, PAK, SEJCHAS, T, arkhiv, c, cep_k6, kontrol_chistyj, ne_dengi, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
 from test_ad2_dva_zhurnala import MSG, baza, pisat  # noqa: E402
 from test_ad2_poruchenie import mir1  # noqa: E402,F401  (фикстура)
 
@@ -507,13 +507,15 @@ def test_b3_platnoe_v_tekste_trebuet_nazvannoj_proverki(mir1, tmp_path):
     import poruchenie as p
     akt, dom, repo, z, mid, kw = mir1
     (tmp_path / 'brief.md').write_text('ПЛАТНОЕ: нет\nпрогнать 20 нод на Salad под цель k6\n', encoding='utf-8')
-    with pytest.raises(s.Conflict, match='платный провайдер'):
-        p.vydat(akt, z, 'dir-A', **kw)                                                                   # «net», а в брифе Salad
+    p.otkryt(akt, z, 'dir-A', [mid], 'к')
+    p.vydat(akt, z, 'dir-A', **kw)                                                                       # доработка-9: «net», а в брифе Salad — не блок, подсказка директору
+    with s.tx(akt, True) as c:
+        assert f'бриф {z}: назван платный провайдер «salad»' in pv.stroki_podozrenij(c)
     (tmp_path / 'brief.md').write_text('ПЛАТНОЕ: salad:k6:200:USD\nпрогнать 20 нод на Salad под цель k6\n', encoding='utf-8')
     with pytest.raises(s.Conflict, match='не разрешено'):
-        p.vydat(akt, z, 'dir-A', **dict(kw, platnoe=('salad', 'k6', 200, 'USD')))                        # названо, но слов владельца и контроля нет — отказ
+        p.vydat(akt, z, 'dir-A', **dict(kw, platnoe=('salad', 'k6', 200, 'USD')))                        # названо, но слов владельца и контроля нет — отказ (mozhno остаётся блоком)
     with s.tx(akt, True) as c:
-        assert c.execute("SELECT count(*) FROM assignments").fetchone()[0] == 0                          # ничего не выдано
+        assert c.execute("SELECT count(*) FROM assignments").fetchone()[0] == 1                          # выдано только первое
 
 
 def test_b3_ukazanie_trebuet_platnoe(tmp_path):
@@ -524,9 +526,10 @@ def test_b3_ukazanie_trebuet_platnoe(tmp_path):
         with pytest.raises(TypeError):
             uk.vypustit(c, 'k', 'Z1', {'tekst': 'x'}, 'основание', '2030-01-01T00:00:00')
         op, otkaz = uk.vypustit(c, 'k', 'Z1', {'tekst': 'запусти salad k6', 'platnoe': 'net'}, 'основание', '2030-01-01T00:00:00', platnoe='net')
-        assert op is None and 'платный провайдер' in otkaz, otkaz
+        assert 'платное' not in (otkaz or ''), otkaz                                                     # доработка-9: слово провайдера в тексте — не блок
+        assert 'указание Z1: назван платный провайдер' in pv.stroki_podozrenij(c)
         op, otkaz = uk.vypustit(c, 'k', 'Z1', {'tekst': 'проверь ход', 'platnoe': 'salad:k6:100:USD'}, 'основание', '2030-01-01T00:00:00', platnoe=('salad', 'k6', 100, 'USD'))
-        assert op is None and 'не разрешено' in otkaz, otkaz
+        assert op is None and 'не разрешено' in otkaz, otkaz                                              # mozhno остаётся блоком
 
 
 def test_b3_pryamoj_zakaz_platnogo_tolko_cherez_resources():

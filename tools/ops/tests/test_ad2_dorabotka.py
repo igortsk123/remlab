@@ -490,3 +490,21 @@ def test_24_pometka_stenda_tolko_u_stendov():
     for imya in sorted(os.listdir(AD2)):
         if imya.endswith('.py') and imya not in dopustimo:
             assert 'pometit_stend' not in open(os.path.join(AD2, imya), encoding='utf-8').read(), imya
+
+
+def podskazka(c, f):
+    """Доработка-9: текст при «ПЛАТНОЕ: …» больше НЕ стопорит — `proverit_platnoe` не бросает Conflict, а пишет подсказку директору (`proverka._podozrenie` с непустым списком).
+    Вызывает `f()`; Conflict из него — провал теста. → список подсказок последнего вызова."""
+    zvali = []
+    nastoyashchaya = pv._podozrenie
+
+    def zapis(c_, subekt, vid, objavleno, podskazki, telo):
+        zvali.append(list(podskazki))
+        return nastoyashchaya(c_, subekt, vid, objavleno, podskazki, telo)
+    pv._podozrenie = zapis
+    try:
+        f()
+    finally:
+        pv._podozrenie = nastoyashchaya
+    assert zvali and zvali[-1], 'ожидалась подсказка директору (ad2.podozrenie), а её нет'
+    return zvali[-1]

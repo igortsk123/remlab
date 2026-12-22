@@ -8,7 +8,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dorabotka import AD2, CHAT, COM, DIREKTOR, T, c, cep_k6, kontrol_chistyj, pv, slovo, stend_zakaza  # noqa: E402,F401
+from test_ad2_dorabotka import podskazka, AD2, CHAT, COM, DIREKTOR, T, c, cep_k6, kontrol_chistyj, pv, slovo, stend_zakaza  # noqa: E402,F401
 from test_ad2_dorabotka3 import _razreshenie_k6  # noqa: E402,F401
 from test_ad2_dva_zhurnala import MSG, baza, pisat  # noqa: E402,F401
 from test_ad2_poruchenie import mir1  # noqa: E402,F401  (фикстура)
@@ -165,12 +165,10 @@ def test_a5_p4_summa_v_tekste_bolshe_ob_yavlennoj_stop(c):
     _k6_gotov(c)
     tekst = 'ПЛАТНОЕ: salad:k6:200:USD:2\nАрендуй две машины за 5 долларов\n'                           # final-g/g-step2.sh:59–60 — прежде проходило (провайдер брался из самой строки)
     ob = pv.deklaraciya_v_tekste(tekst)
-    with pytest.raises(s.Conflict, match='провайдер|сумм'):
-        pv.proverit_platnoe(c, ob, ob, tekst)
+    podskazka(c, lambda: pv.proverit_platnoe(c, ob, ob, tekst))
     tekst2 = 'ПЛАТНОЕ: salad:k6:200:USD:2\nАрендуй две машины Salad на k6 за 5 долларов\n'                 # провайдер назван, но сумма больше объявленной
     ob2 = pv.deklaraciya_v_tekste(tekst2)
-    with pytest.raises(s.Conflict, match='сверх объявленного'):
-        pv.proverit_platnoe(c, ob2, ob2, tekst2)
+    podskazka(c, lambda: pv.proverit_platnoe(c, ob2, ob2, tekst2))
     tekst3 = 'ПЛАТНОЕ: salad:k6:200:USD:2\nАрендуй две машины Salad на k6, не больше 1.5 долларов\n'     # в пределах объявленного — проходит
     ob3 = pv.deklaraciya_v_tekste(tekst3)
     pv.proverit_platnoe(c, ob3, ob3, tekst3)
@@ -178,8 +176,7 @@ def test_a5_p4_summa_v_tekste_bolshe_ob_yavlennoj_stop(c):
 
 @pytest.mark.parametrize('tekst', ['Купи сервер за 500 рублей', 'оплатить 300 руб.', 'потратить 50 евро', 'заплатить 10 €', 'снять ₽ 100', 'бюджет 5 USD'])
 def test_a5_p4_net_s_summoj_v_tekste_stop(c, tekst):
-    with pytest.raises(s.Conflict):
-        pv.proverit_platnoe(c, 'net', 'net', 'ПЛАТНОЕ: нет\n' + tekst + '\n')
+    podskazka(c, lambda: pv.proverit_platnoe(c, 'net', 'net', 'ПЛАТНОЕ: нет\n' + tekst + '\n'))
 
 
 def test_a5_p4_poruchenie_i_ukazanie_s_summoj_v_tekste(mir1, tmp_path):
@@ -187,15 +184,17 @@ def test_a5_p4_poruchenie_i_ukazanie_s_summoj_v_tekste(mir1, tmp_path):
     import ukazaniya as uk
     akt, dom, repo, z, mid, kw = mir1
     kw['brief'].write_text('ПЛАТНОЕ: нет\nКупи сервер за 500 рублей\n', encoding='utf-8')
-    with pytest.raises(s.Conflict, match='сумма|признаки'):
-        p.vydat(akt, z, 'dir-A', **kw)
+    p.otkryt(akt, z, 'dir-A', [mid], 'к')
+    p.vydat(akt, z, 'dir-A', **kw)                                                                        # доработка-9: сумма в тексте — подсказка, не блок
     with s.tx(akt, True) as c0:
-        assert c0.execute('SELECT count(*) FROM assignments').fetchone()[0] == 0
+        assert c0.execute('SELECT count(*) FROM assignments').fetchone()[0] == 1
+        assert f'бриф {z}: ' in pv.stroki_podozrenij(c0)
     db = tmp_path / 'u.sqlite'
     s.init(db)
     with s.tx(db) as c0:
         op, otkaz = uk.vypustit(c0, 'k9', 'Z1', {'tekst': 'Купи сервер за 500 рублей', 'platnoe': 'net'}, 'основание', '2030-01-01T00:00:00', platnoe='net')
-        assert op is None and ('сумма' in otkaz or 'признаки' in otkaz), otkaz
+        assert 'платное' not in (otkaz or ''), otkaz
+        assert 'указание Z1: ' in pv.stroki_podozrenij(c0)
 
 
 # ---------- п.5: К4 — длина начала в единицах UTF-16, неразобранные proverit архив не снимает ----------

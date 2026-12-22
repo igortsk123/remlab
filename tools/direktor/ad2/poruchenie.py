@@ -104,7 +104,7 @@ def vydat(db, z, sessiya, rabochij, brief, baza, puti, hod, osnovanie, *, platno
         t = token(c, sessiya)
         import proverka
         tb = tekst_brifa.decode('utf-8', 'replace')
-        proverka.proverit_platnoe(c, platnoe, proverka.deklaraciya_v_tekste(tb), tb)       # платное — до всего остального; объявление «ПЛАТНОЕ:» в брифе = проверяемое действие (аудит-3 К3)
+        proverka.proverit_platnoe(c, platnoe, proverka.deklaraciya_v_tekste(tb), tb, subekt=z, vid='бриф')       # платное — до всего остального; объявление «ПЛАТНОЕ:» в брифе = проверяемое действие (аудит-3 К3)
         r = c.execute('SELECT state,version,rev FROM tasks WHERE id=?', (z,)).fetchone()
         s.check(r and r[0] == 'ready', f'{z}: не ready — сначала otkryt')
         s.check(c.execute('SELECT 1 FROM routing WHERE task=?', (z,)).fetchone(), f'{z}: нет слова владельца')

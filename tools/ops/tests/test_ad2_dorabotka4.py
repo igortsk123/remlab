@@ -9,7 +9,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dorabotka import (AD2, CHAT, COM, DIREKTOR, T, c, cep_k6, kontrol_chistyj, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
+from test_ad2_dorabotka import (podskazka, AD2, CHAT, COM, DIREKTOR, T, c, cep_k6, kontrol_chistyj, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
 from test_ad2_dorabotka3 import _razreshenie_k6  # noqa: E402
 from test_ad2_dva_zhurnala import MSG, baza, pisat  # noqa: E402
 from test_ad2_poruchenie import mir1  # noqa: E402,F401  (фикстура)
@@ -60,8 +60,7 @@ def test_a4_k1_pohozhee_slovo_snimaetsya_zapisyu_resheniya(tmp_path):
 
 @pytest.mark.parametrize('tekst', ['Арендуй две машины за 5 долларов', 'снять сервер в аренду', 'запустить 3 машины', 'потратить $5', 'оплатить счёт'])
 def test_a4_k3_net_s_platnym_tekstom_stop(c, tekst):
-    with pytest.raises(s.Conflict, match='признаки платного'):
-        pv.proverit_platnoe(c, 'net', 'net', 'ПЛАТНОЕ: нет\n' + tekst + '\n')
+    podskazka(c, lambda: pv.proverit_platnoe(c, 'net', 'net', 'ПЛАТНОЕ: нет\n' + tekst + '\n'))
 
 
 def test_a4_k3_net_s_chistym_tekstom_prohodit(c):
@@ -73,8 +72,7 @@ def test_a4_k3_platnyj_tekst_bez_provajdera_stop(c):
     kontrol_chistyj(c)
     zayavka = ('salad', 'k6', 100, 'USD')
     assert pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok']                                                 # платное по словам владельца разрешено…
-    with pytest.raises(s.Conflict, match='провайдер в содержании не назван'):
-        pv.proverit_platnoe(c, zayavka, zayavka, 'Арендуй две машины за 5 долларов')                      # …а текст провайдера не называет — стоп
+    podskazka(c, lambda: pv.proverit_platnoe(c, zayavka, zayavka, 'Арендуй две машины за 5 долларов'))                      # …а текст провайдера не называет — стоп
 
 
 def test_a4_k3_poruchenie_i_ukazanie_s_platnym_tekstom(mir1, tmp_path):
@@ -82,15 +80,17 @@ def test_a4_k3_poruchenie_i_ukazanie_s_platnym_tekstom(mir1, tmp_path):
     import ukazaniya as uk
     akt, dom, repo, z, mid, kw = mir1
     kw['brief'].write_text('ПЛАТНОЕ: нет\nАрендуй две машины за 5 долларов\n', encoding='utf-8')
-    with pytest.raises(s.Conflict, match='признаки платного'):
-        p.vydat(akt, z, 'dir-A', **kw)
+    p.otkryt(akt, z, 'dir-A', [mid], 'к')
+    p.vydat(akt, z, 'dir-A', **kw)                                                                        # доработка-9: не блок — подсказка директору
     with s.tx(akt, True) as c0:
-        assert c0.execute('SELECT count(*) FROM assignments').fetchone()[0] == 0                          # ничего не выдано
+        assert c0.execute('SELECT count(*) FROM assignments').fetchone()[0] == 1
+        assert f'бриф {z}: признак платного действия' in pv.stroki_podozrenij(c0)
     db = tmp_path / 'u.sqlite'
     s.init(db)
     with s.tx(db) as c0:
         op, otkaz = uk.vypustit(c0, 'k9', 'Z1', {'tekst': 'арендуй две машины за 5 долларов', 'platnoe': 'net'}, 'основание', '2030-01-01T00:00:00', platnoe='net')
-        assert op is None and 'признаки платного' in otkaz, otkaz
+        assert 'платное' not in (otkaz or ''), otkaz
+        assert 'указание Z1: признак платного действия' in pv.stroki_podozrenij(c0)
 
 
 def _ssylki_na_komplekt(put):

@@ -3,7 +3,8 @@
 
 Зачем: слова владельца про деньги (vladelec.py) и состояние журналов (dozapis.kontrol) должны не лежать в базе, а останавливать действие.
 Раньше проверка была отдельной функцией, которую никто не вызывал (Astra Б3). Теперь проверка стоит ВНУТРИ комплектных resources.order и resources.claim
-(`vhod_order`/`vhod_claim` этого модуля; обход невозможен — слово директора TG 4093 «❓29 да», хеши комплекта в test_ad2_kak_komplekt.py обновлены), а `mozhno` вызывают также выдача поручения
+(`vhod_order`/`vhod_claim` этого модуля; слово директора TG 4093 «❓29 да», хеши комплекта в test_ad2_kak_komplekt.py обновлены). ГРАНИЦА: AD2 охраняет только операции, заведённые
+в AD2; драйверы Salad, Clore и шлюз Vercel AD2 не вызывают, их держат свои потолки (этап 2 — взятие операции в самих драйверах), а `mozhno` вызывают также выдача поручения
 (`poruchenie.vydat(platnoe=…)`), выпуск указаний (`ukazaniya.vypustit(platnoe=…)`) и обе сводки (строка «платное стоит: причина»).
 
 `mozhno(c, provajder, cel, summa, valyuta, …)` → dict(ok, prichiny, istochnik, srok, limit_operacii, limit_obshchij, mashin, potracheno, zarezervirovano,
@@ -22,6 +23,7 @@ import os
 import re
 import sys
 import unicodedata
+from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal
 
@@ -35,6 +37,7 @@ PLATNYE = ('salad', 'clore', 'vercel')
 SVEZHEST_KONTROLYA = timedelta(minutes=90)
 MIKRO_V_CENT = 10_000
 KIND_PLAT = 'ad2.plat'
+KIND_PLAT_STEND = 'ad2.plat.stend'       # доработка-9: заказ на стенде (проверки слов владельца нет) — отметка «операция заведена через order», в расход не считается
 KODY_PROVERKI = ('staraya_redakciya', 'nepolnyj_otpechatok')          # записи `ad2.proverit`, которые стоят в очереди ручной проверки до `vozvrat` директора (аудит-4 К4)
 OPERACII_ZANYATY =('queued', 'inflight', 'unknown', 'confirmed')     # машина занята до r11.stopped, в том числе после квитанции «confirmed» (Astra Н3)
 
@@ -513,32 +516,72 @@ def _norm(platnoe):
     return tuple(platnoe) + ((1,) if len(platnoe) == 4 else ())
 
 
-def proverit_platnoe(c, platnoe, objavleno, *teksty):
-    """ОБЯЗАТЕЛЬНАЯ проверка «можно ли» для поручений и указаний (Astra Б3; слово директора 21.12; аудит-3 К3): `platnoe` — не по умолчанию, а ВСЕГДА названо, И ТО ЖЕ САМОЕ
-    объявлено в самом тексте задачи (`objavleno` — «net» или кортеж, найденный в брифе/указании, `deklaraciya_v_tekste`; нет объявления или оно не равно названному — Conflict):
-    провайдер, цель, сумма и число машин из брифа сверяются с проверкой, а не берутся «на веру». Кортеж → общая проверка `mozhno` (с числом машин), не прошла — Conflict;
-    «net» → в тексте нет слов платных провайдеров (`vladelec.SLOVA_PROVAJDEROV`), признаков платного действия и СУММ с валютой, иначе Conflict. Объявлен один провайдер, а в тексте назван
-    другой — Conflict. Аудит-5 п.4: провайдер, признаки и деньги ищутся в тексте БЕЗ строки декларации; аудит-8: суммы НЕ читаются — `dengi_v_tekste` ищет признак денег: при «нет» любой признак — стоп,
-    при объявленной сумме числа рядом с признаком — только простой записью не больше объявленной в той же валюте, всё прочее — стоп; признаки платного без названного в содержании провайдера — стоп. → результат `mozhno` | None."""
+KIND_PODOZR = 'ad2.podozrenie'
+
+
+def _podozrenie(c, subekt, vid, objavleno, podskazki, telo):
+    """Доработка-9: признаки денег в тексте — ПОДСКАЗКА, не блок. Пишет событие `ad2.podozrenie` и строку для сводки директора («бриф Zn: … при ПЛАТНОЕ: нет — проверь»);
+    тот же текст того же брифа/указания второй раз не пишется (отпечаток). Ничего не останавливает: деньги тратит вызов провайдера, а не текст, и барьер на нём — `mozhno`."""
+    if not podskazki:
+        return None
+    subekt = subekt or '?'
+    otp = s.sha(telo)[:12]
+    if c.execute("SELECT 1 FROM history WHERE kind=? AND subject=? AND json_extract(details,'$.otpechatok')=?", (KIND_PODOZR, subekt, otp)).fetchone():
+        return None
+    stroka = f'{vid} {subekt}: ' + '; '.join(podskazki) + f' при ПЛАТНОЕ: {objavleno} — проверь'
+    s.audit(c, KIND_PODOZR, subekt, 'proverka', podskazki=list(podskazki), objavleno=objavleno, otpechatok=otp, stroka=stroka)
+    return stroka
+
+
+def stroki_podozrenij(c, chasov=48, maks=3):
+    """Строки сводки директора про подозрения последних `chasov` часов (одинаковые не повторяются): «🔎 бриф Zn: … — проверь»; больше `maks` — «(и ещё N)». Нет — ''."""
+    uvideli, stroki = set(), []
+    for (raw,) in c.execute("SELECT details FROM history WHERE kind=? AND at>=strftime('%Y-%m-%dT%H:%M:%fZ','now',?) ORDER BY seq DESC", (KIND_PODOZR, f'-{int(chasov)} hours')):
+        st = json.loads(raw).get('stroka')
+        if st and st not in uvideli:
+            uvideli.add(st)
+            stroki.append(st)
+    if not stroki:
+        return ''
+    return '\n'.join('🔎 ' + x for x in stroki[:maks]) + (f'\n🔎 (и ещё {len(stroki) - maks})' if len(stroki) > maks else '')
+
+
+def proverit_platnoe(c, platnoe, objavleno, *teksty, subekt=None, vid='бриф'):
+    """Проверка «можно ли» для поручений и указаний (Astra Б3; слово директора 21.12; аудит-3 К3; доработка-9 — решение советника, ответ 3).
+    БЛОКОМ (Conflict) остаётся только то, что проверяется точно: `platnoe` названо ВСЕГДА (не по умолчанию); то же самое объявлено в самом тексте строкой «ПЛАТНОЕ: …» (`objavleno`:
+    «net» или кортеж, `deklaraciya_v_tekste`; нет строки или она не равна названному — Conflict); при названной сумме — общая проверка `mozhno` (с числом машин; слова владельца,
+    потолки, журналы), не прошла — Conflict.
+    ПОДСКАЗКОЙ (событие `ad2.podozrenie` + строка директору, `subekt` — задача, `vid` — «бриф»/«указание») стало всё, что ищется по свободному тексту (проверка текста на деньги в принципе не
+    сходится — девять кругов Astra): слова платных провайдеров и признаки платного действия (`PRIZNAKI_PLATNOGO`) при «net»; признак денег (`dengi_v_tekste`, самый широкий вариант — аудит-8б);
+    при объявленной сумме — числа рядом с признаком не в простой записи или сверх объявленного, провайдер в тексте не тот, что объявлен, признаки платного без названного провайдера.
+    Строка «ПЛАТНОЕ:» в поиск не входит (аудит-5 п.4). → результат `mozhno` | None."""
     platnoe = _norm(platnoe)
     s.check(objavleno is not None, 'в тексте поручения/указания нет строки «ПЛАТНОЕ: нет» или «ПЛАТНОЕ: провайдер:цель:центы:валюта[:машин]» — платное действие надо объявить')
     s.check(_norm(objavleno) == platnoe, f'объявленное в тексте платное действие {objavleno!r} не равно проверяемому {platnoe!r} — проверка относится к тому, что на самом деле выдаётся')
-    # аудит-5 п.4: И провайдер, И признаки, И суммы ищутся в тексте БЕЗ строки декларации «ПЛАТНОЕ: …» (иначе объявленный провайдер засчитывался как названный в содержании)
     telo = DEKLARACIYA.sub('', ' '.join(str(x) for x in teksty))
     t = telo.lower()
     nashli = [p for p, slova in v.SLOVA_PROVAJDEROV.items() if any(x in t for x in slova)]
     priznaki = sorted({m.group(0).lower() for m in PRIZNAKI_PLATNOGO.finditer(telo)})
-    priznaki_deneg, prichiny_deneg = dengi_v_tekste(telo, None if platnoe == BEZ_PLATNOGO else (platnoe[2], platnoe[3]))       # аудит-8: суммы не читаем, ищем признак денег
+    priznaki_deneg, prichiny_deneg = dengi_v_tekste(telo, None if platnoe == BEZ_PLATNOGO else (platnoe[2], platnoe[3]))
+    podskazki = []
     if platnoe == BEZ_PLATNOGO:
-        s.check(not nashli, f'в тексте упомянут платный провайдер ({", ".join(nashli)}), а платное действие не названо — указать (провайдер, цель, сумма, валюта)')
-        s.check(not priznaki, f'в тексте признаки платного действия ({", ".join(priznaki)}), а объявлено «ПЛАТНОЕ: нет» — назвать провайдера, цель, сумму и валюту или убрать платное из текста')
-        s.check(not priznaki_deneg, f'в тексте признак денег ({", ".join(priznaki_deneg)}), а объявлено «ПЛАТНОЕ: нет» — назвать платное действие или убрать деньги из текста')
+        if nashli:
+            podskazki.append(f'назван платный провайдер «{", ".join(nashli)}»')
+        if priznaki:
+            podskazki.append(f'признак платного действия «{", ".join(priznaki)}»')
+        if priznaki_deneg:
+            podskazki.append(f'признак денег «{", ".join(priznaki_deneg)}»')
+        _podozrenie(c, subekt, vid, 'нет', podskazki, telo)
         return None
-    s.check(nashli or not priznaki, f'в тексте признаки платного действия ({", ".join(priznaki)}), а провайдер в содержании не назван (строка «ПЛАТНОЕ:» не в счёт) — платное без провайдера не проверяется')
-    s.check(set(nashli) <= {platnoe[0]}, f'объявлен провайдер {platnoe[0]}, а в тексте названы {", ".join(nashli)} — одно действие, один провайдер')
-    s.check(not prichiny_deneg, 'в тексте деньги записаны не так, как объявлено (' + '; '.join(prichiny_deneg) + ') — сумма сверх объявленного или запись неясна: оставить простую «N» / «N,NN» в объявленной валюте, не больше объявленной')
+    if priznaki and not nashli:
+        podskazki.append(f'признак платного действия «{", ".join(priznaki)}», а провайдер в содержании не назван')
+    if not set(nashli) <= {platnoe[0]}:
+        podskazki.append(f'объявлен провайдер {platnoe[0]}, а в тексте названы «{", ".join(nashli)}»')
+    if prichiny_deneg:
+        podskazki.append('деньги записаны не так, как объявлено («' + '; '.join(prichiny_deneg) + '»)')
     r = mozhno(c, platnoe[0], platnoe[1], platnoe[2], platnoe[3], mashin=platnoe[4])
     s.check(r['ok'], 'платное действие не разрешено: ' + '; '.join(r['prichiny']))
+    _podozrenie(c, subekt, vid, f'{platnoe[0]}:{platnoe[1]}:{platnoe[2]}:{platnoe[3]}', podskazki, telo)
     return r
 
 
@@ -633,7 +676,7 @@ def valyuta_operacii(c, permit):
 def vhod_order(c, item, permit, provider, cel, upper, mashin=1, external=None):
     """Вызывается из resources.order до создания операции. Платная операция без проверки не создаётся. → dict для записи `ad2.plat` | None (стенд / повтор)."""
     if _stend(c):
-        return None
+        return dict(stend=True)
     s.check(provider in PLATNYE and cel, 'платное: провайдер из списка и цель (cel) обязательны')
     prev = c.execute('SELECT id FROM operations WHERE intent=?', (s.sha(s.encode(['r11', item, permit])),)).fetchone()
     if prev and c.execute('SELECT 1 FROM history WHERE kind=? AND subject=?', (KIND_PLAT, prev[0])).fetchone():
@@ -647,6 +690,10 @@ def vhod_order(c, item, permit, provider, cel, upper, mashin=1, external=None):
 
 
 def posle_order(c, t, op, vh):
+    if vh and vh.get('stend'):
+        if not c.execute('SELECT 1 FROM history WHERE kind=? AND subject=?', (KIND_PLAT_STEND, op)).fetchone():
+            s.audit(c, KIND_PLAT_STEND, op, t[2], stend=True)
+        return
     if vh and not c.execute('SELECT 1 FROM history WHERE kind=? AND subject=?', (KIND_PLAT, op)).fetchone():
         s.audit(c, KIND_PLAT, op, t[2], **vh)
 
@@ -768,3 +815,54 @@ if __name__ == '__main__':
         r = mozhno(c, x.provajder, x.cel, x.summa, x.valyuta, na=x.na, mashin=x.mashin, vneshnie=x.vneshnie)
         print(tekst(r))
         sys.exit(0 if r['ok'] else 2)
+
+
+# ---------- доработка-9: триггеры нижнего слоя на платные цели (решение советника, ответ 3, п. 1) ----------
+# Комплект (`db/001.sql`, `db/store.py`) не меняется — их хеши закреплены test_ad2_kak_komplekt.py. Два триггера ставятся поверх схемы при рождении базы (`s.init`) и при каждой
+# записывающей транзакции (`s.tx`) — для баз, созданных раньше. Они закрывают обход `s.issue`/`s.claim` напрямую: операция на платную цель создаётся только как `order`, а в работу
+# (`inflight`) переходит только с записью `ad2.plat` («можно ли» пройдена — `posle_order`). Сообщение «ad2: …» на выходе из `s.tx` становится `s.Conflict`.
+# Граница честно: это защита операций, заведённых В AD2. Драйверы Salad, Clore и шлюз Vercel AD2 не вызывают — их держат свои потолки (README, этап 2 — claim в драйверах).
+_PLATNYE_SQL = ','.join(repr(x) for x in PLATNYE)
+_TRIGGERY = (
+    "CREATE TRIGGER IF NOT EXISTS ad2_platnaya_sozdanie BEFORE INSERT ON operations WHEN NEW.target IN (" + _PLATNYE_SQL + ") AND NEW.action<>'order' "
+    "BEGIN SELECT RAISE(ABORT,'ad2: на платную цель операция создаётся только как order (через resources.order)'); END",
+    "CREATE TRIGGER IF NOT EXISTS ad2_platnaya_vzyatie BEFORE UPDATE OF status ON operations WHEN NEW.status='inflight' AND NEW.target IN (" + _PLATNYE_SQL + ") "
+    "AND NOT EXISTS(SELECT 1 FROM history WHERE kind IN ('" + KIND_PLAT + "','" + KIND_PLAT_STEND + "') AND subject=NEW.id) "
+    "BEGIN SELECT RAISE(ABORT,'ad2: платная операция без записи ad2.plat в работу не берётся (проверка «можно ли» не пройдена)'); END",
+)
+
+
+def ustanovit_zashchitu(c):
+    """Идемпотентно ставит триггеры платных целей в открытой записывающей транзакции."""
+    for sql in _TRIGGERY:
+        c.execute(sql)
+
+
+def _s_zashchitoj():
+    if s.tx.__dict__.get('_ad2_zashchita'):
+        return
+    tx0, init0 = s.tx, s.init
+
+    @contextmanager
+    def tx(path, read=False):
+        try:
+            with tx0(path, read) as c:
+                if not read:
+                    ustanovit_zashchitu(c)
+                yield c
+        except Exception as e:      # noqa: BLE001 — только отказ нашего триггера становится Conflict
+            if not isinstance(e, s.Conflict) and str(e).startswith('ad2:'):
+                raise s.Conflict(str(e)) from e
+            raise
+
+    def init(path, *a, **k):
+        res = init0(path, *a, **k)
+        with tx0(path) as c:
+            ustanovit_zashchitu(c)
+        return res
+
+    tx._ad2_zashchita = True
+    s.tx, s.init = tx, init
+
+
+_s_zashchitoj()

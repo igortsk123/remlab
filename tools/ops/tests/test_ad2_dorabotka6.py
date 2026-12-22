@@ -7,7 +7,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dorabotka import CHAT, COM, DIREKTOR, PAK, T, arkhiv, c, cep_k6, kontrol_chistyj, pv, slovo  # noqa: E402,F401
+from test_ad2_dorabotka import podskazka, CHAT, COM, DIREKTOR, PAK, T, arkhiv, c, cep_k6, kontrol_chistyj, pv, slovo  # noqa: E402,F401
 from test_ad2_dorabotka5 import arkhiv_bez_vozvrata, potolok_direktora, prichiny, razreshenie, zp  # noqa: E402,F401
 
 import store as s  # noqa: E402
@@ -176,8 +176,7 @@ NET = ['5$', '$5', '5 USD', 'USD 5', 'пять долларов', '5к руб', 
 
 @pytest.mark.parametrize('tekst', NET, ids=[f'net{i}' for i in range(len(NET))])
 def test_a6_p4_net_lyubaya_summa_stop(c, tekst):
-    with pytest.raises(s.Conflict):
-        pv.proverit_platnoe(c, 'net', 'net', 'ПЛАТНОЕ: нет\n' + tekst + '\n')
+    podskazka(c, lambda: pv.proverit_platnoe(c, 'net', 'net', 'ПЛАТНОЕ: нет\n' + tekst + '\n'))
 
 
 @pytest.mark.parametrize('tekst', ['Аренда Salad за $1,000', 'Аренда Salad за $2k', 'Аренда Salad за 1.000,00 USD', 'Аренда Salad, 500 р.', 'Аренда Salad, 500 CNY', 'Аренда Salad, 0,5 евро',
@@ -187,8 +186,7 @@ def test_a6_p4_summa_bolshe_ili_neponyatna_stop(c, tekst):
     kontrol_chistyj(c)
     t = 'ПЛАТНОЕ: salad:k6:200:USD:2\n' + tekst + '\n'
     ob = pv.deklaraciya_v_tekste(t)
-    with pytest.raises(s.Conflict):
-        pv.proverit_platnoe(c, ob, ob, t)
+    podskazka(c, lambda: pv.proverit_platnoe(c, ob, ob, t))
 
 
 def test_a6_p4_v_predelah_obyavlennogo_prohodit(c):

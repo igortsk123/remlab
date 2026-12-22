@@ -7,7 +7,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dorabotka import CHAT, COM, T, c, cep_k6, kontrol_chistyj, pv, slovo  # noqa: E402,F401
+from test_ad2_dorabotka import podskazka, CHAT, COM, T, c, cep_k6, kontrol_chistyj, pv, slovo  # noqa: E402,F401
 from test_ad2_dorabotka5 import arkhiv_bez_vozvrata, potolok_direktora, prichiny, razreshenie, zp  # noqa: E402,F401
 
 import store as s  # noqa: E402
@@ -22,8 +22,7 @@ NET = ['Купи сервер за 500USD', 'Купи сервер за 500р.',
 
 @pytest.mark.parametrize('tekst', NET, ids=[f'net{i}' for i in range(len(NET))])
 def test_a7_p1_net_stop(c, tekst):
-    with pytest.raises(s.Conflict):
-        pv.proverit_platnoe(c, 'net', 'net', 'ПЛАТНОЕ: нет\n' + tekst + '\n')
+    podskazka(c, lambda: pv.proverit_platnoe(c, 'net', 'net', 'ПЛАТНОЕ: нет\n' + tekst + '\n'))
 
 
 STOP2 = ['Salad за 500USD', 'Salad за $2 миллиона', 'Salad за $2–5', 'Salad за $2k', 'Salad за 2–5 $', 'Salad за 2 млн USD', 'Salad за 5k$', 'Salad за ¥2', 'Salad за 2 юаня',
@@ -36,8 +35,7 @@ def test_a7_p1_summa_2_usd_stop(c, tekst):
     kontrol_chistyj(c)
     t = 'ПЛАТНОЕ: salad:k6:200:USD:2\n' + tekst + '\n'
     ob = pv.deklaraciya_v_tekste(t)
-    with pytest.raises(s.Conflict):
-        pv.proverit_platnoe(c, ob, ob, t)
+    podskazka(c, lambda: pv.proverit_platnoe(c, ob, ob, t))
 
 
 @pytest.mark.parametrize('tekst', ['Аренда Salad, 1,5USD', 'Аренда Salad, $1.5', 'Аренда Salad, 2 USD', 'Аренда Salad, 2$', 'Аренда Salad за $2 за машину', 'Аренда Salad, 150 центов'])

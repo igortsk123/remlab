@@ -11,7 +11,7 @@ from datetime import timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dorabotka import (AD2, CHAT, COM, DIREKTOR, SEJCHAS, T, arkhiv, c, cep_k6, kontrol_chistyj, ne_dengi, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
+from test_ad2_dorabotka import (podskazka, AD2, CHAT, COM, DIREKTOR, SEJCHAS, T, arkhiv, c, cep_k6, kontrol_chistyj, ne_dengi, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
 from test_ad2_dorabotka2 import manifest  # noqa: E402
 from test_ad2_dva_zhurnala import MSG, baza, pisat  # noqa: E402
 from test_ad2_poruchenie import mir1  # noqa: E402,F401  (фикстура)
@@ -151,10 +151,10 @@ def test_k3_obyavlennoe_dolzhno_ravnyatsya_proveryaemomu(mir1):
 def test_k3_odno_obyavlenie_i_odin_provajder(mir1):
     import poruchenie as p
     akt, z, kw = _brief(mir1, 'ПЛАТНОЕ: нет\nПЛАТНОЕ: salad:k6:200:USD\nx\n')
-    with pytest.raises(s.Conflict, match='несколько'):
+    with pytest.raises(s.Conflict, match='несколько'):                                                   # неоднозначное объявление — блок (проверяется точно)
         p.vydat(akt, z, 'dir-A', **kw)
     akt, z, kw = _brief(mir1, 'ПЛАТНОЕ: salad:k6:200:USD\nа ещё запустить на Clore\n')
-    with pytest.raises(s.Conflict, match='один провайдер'):
+    with pytest.raises(s.Conflict, match='не разрешено'):                                                # доработка-9: «два провайдера» — подсказка (см. test_ad2_dorabotka9), блок — mozhno
         p.vydat(akt, z, 'dir-A', **dict(kw, platnoe=('salad', 'k6', 200, 'USD')))
 
 

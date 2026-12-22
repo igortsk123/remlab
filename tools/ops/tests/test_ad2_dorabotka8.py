@@ -7,7 +7,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dorabotka import c, cep_k6, kontrol_chistyj, pv  # noqa: E402,F401
+from test_ad2_dorabotka import podskazka, c, cep_k6, kontrol_chistyj, pv  # noqa: E402,F401
 from test_ad2_dorabotka5 import arkhiv_bez_vozvrata, potolok_direktora, prichiny, razreshenie, zp  # noqa: E402,F401
 
 from test_ad2_poruchenie import mir1  # noqa: E402,F401  (фикстура)
@@ -38,18 +38,15 @@ def _2usd(c, tekst):
 
 @pytest.mark.parametrize('tekst', ASTRA + ASTRA_PROHODIT_2USD + PROHOD7_STOP, ids=lambda x: x.encode('unicode_escape').decode())
 def test_a8_net_i_priznak_dengi_stop(c, tekst):
-    with pytest.raises(s.Conflict):
-        _net(c, 'Купи сервер за ' + tekst)
-    with pytest.raises(s.Conflict):
-        _net(c, tekst)
+    podskazka(c, lambda: _net(c, 'Купи сервер за ' + tekst))
+    podskazka(c, lambda: _net(c, tekst))
 
 
 @pytest.mark.parametrize('tekst', ASTRA + PROHOD7_STOP, ids=lambda x: x.encode('unicode_escape').decode())
 def test_a8_2usd_stop(c, tekst):
     cep_k6(c)
     kontrol_chistyj(c)
-    with pytest.raises(s.Conflict):
-        _2usd(c, tekst)
+    podskazka(c, lambda: _2usd(c, tekst))
 
 
 def test_a8_2usd_1_99_prohodit_i_prostye_zapisi(c):
@@ -63,8 +60,7 @@ def test_a8_2usd_1_99_prohodit_i_prostye_zapisi(c):
 def test_a8_2usd_prostaya_no_bolshe_ili_chuzhaya_valyuta_stop(c, tekst):
     cep_k6(c)
     kontrol_chistyj(c)
-    with pytest.raises(s.Conflict):
-        _2usd(c, tekst)
+    podskazka(c, lambda: _2usd(c, tekst))
 
 
 @pytest.mark.parametrize('tekst', CHISTYE, ids=[f'chist{i}' for i in range(len(CHISTYE))])
@@ -76,8 +72,7 @@ def test_a8_chistye_teksty_bez_deneg_prohodyat(c, tekst):
 @pytest.mark.parametrize('tekst', ['Купи 2 машины', 'оплата 3', 'бюджет: два', 'Аренда на 24 часа', 'pay-per-use', 'ценность 5', 'раздел P 3', 'p. 5'])
 def test_a8_cena_lishnie_stopy_pri_net(c, tekst):
     """Цена подхода (сомнение = стоп): тексты без денег по смыслу, но с признаком — при «нет» дают стоп."""
-    with pytest.raises(s.Conflict):
-        _net(c, tekst)
+    podskazka(c, lambda: _net(c, tekst))
 
 
 # ---------- добавка директора: белый список НЕ-валют, двойники, Rs/kr ----------
@@ -122,16 +117,14 @@ DVOJNIKI = ['500 p.', '500p.', 'p. 500', '500 pуб.', '500 рyб', '500 pyб', 
 @pytest.mark.parametrize('tekst', DVOJNIKI, ids=lambda x: x.encode('unicode_escape').decode())
 def test_a8_dob_dvojniki_priznak_pri_net(c, tekst):
     assert pv.dengi_v_tekste(tekst)[0], tekst
-    with pytest.raises(s.Conflict):
-        _net(c, tekst)
+    podskazka(c, lambda: _net(c, tekst))
 
 
 @pytest.mark.parametrize('tekst', ['500 p.', '500p.', '500 pуб.', '500 рyб', 'Купи за 5 дoллapов', 'eвpo 5', 'СNY 500', '2 тыс. p.'])
 def test_a8_dob_dvojniki_stop_pri_2usd(c, tekst):
     cep_k6(c)
     kontrol_chistyj(c)
-    with pytest.raises(s.Conflict):
-        _2usd(c, tekst)
+    podskazka(c, lambda: _2usd(c, tekst))
 
 
 def test_a8_dob_odinokoe_r_tolko_vplotnuyu_k_chislu():
@@ -146,12 +139,10 @@ def test_a8_dob_odinokoe_r_tolko_vplotnuyu_k_chislu():
 @pytest.mark.parametrize('tekst', ['Rs 500', 'Rs500', 'Rs. 5', 'rs 5', 'RS 5', 'kr 5', 'kr500', 'Kr 5', 'KR500', '5 kr', '5 Rs', 'кr 5', 'Кr500', 'Rs\u00a0500', '５００ｋｒ'])
 def test_a8_dob_rs_kr_priznak_dengi(c, tekst):
     assert pv.dengi_v_tekste(tekst)[0], tekst
-    with pytest.raises(s.Conflict):
-        _net(c, tekst)
+    podskazka(c, lambda: _net(c, tekst))
     cep_k6(c)
     kontrol_chistyj(c)
-    with pytest.raises(s.Conflict):
-        _2usd(c, tekst)                                                              # объявлены USD, а валюта другая — стоп даже при малом числе
+    podskazka(c, lambda: _2usd(c, tekst))                                                              # объявлены USD, а валюта другая — стоп даже при малом числе
 
 
 def test_a8_dob_rs_kr_bez_chisla_ne_priznak():
@@ -172,18 +163,20 @@ def test_a8_normalizaciya():
 
 
 def test_a8_poruchenie_i_ukazanie_boevye_komandy(mir1, tmp_path):
-    """Те же проверки через боевые `poruchenie.vydat` и `ukazaniya.vypustit` (не только `proverit_platnoe`)."""
+    """Те же тексты через боевые `poruchenie.vydat` и `ukazaniya.vypustit`: доработка-9 — не блок, а подсказка директору (`ad2.podozrenie`)."""
     import poruchenie as p
     import ukazaniya as uk
     akt, dom, repo, z, mid, kw = mir1
     kw['brief'].write_text('ПЛАТНОЕ: нет\nКупи сервер за 2 тыс. р.\n', encoding='utf-8')
-    with pytest.raises(s.Conflict, match='признак'):
-        p.vydat(akt, z, 'dir-A', **kw)
+    p.otkryt(akt, z, 'dir-A', [mid], 'к')
+    p.vydat(akt, z, 'dir-A', **kw)
     with s.tx(akt, True) as c0:
-        assert c0.execute('SELECT count(*) FROM assignments').fetchone()[0] == 0
+        assert c0.execute('SELECT count(*) FROM assignments').fetchone()[0] == 1
+        assert f'бриф {z}: признак денег' in pv.stroki_podozrenij(c0)
     db = tmp_path / 'u.sqlite'
     s.init(db)
     with s.tx(db) as c0:
         for tekst in ['Купи сервер за 2 тыс. р.', 'Выдели на этап 2 $500 в Salad', '５００円', 'пятьсот долларов']:
             op, otkaz = uk.vypustit(c0, 'k9', 'Z1', {'tekst': tekst, 'platnoe': 'net'}, 'основание', '2030-01-01T00:00:00', platnoe='net')
-            assert op is None and 'платное' in otkaz, (tekst, otkaz)
+            assert 'платное' not in (otkaz or ''), (tekst, otkaz)
+        assert c0.execute("SELECT count(*) FROM history WHERE kind='ad2.podozrenie' AND subject='Z1'").fetchone()[0] == 4
