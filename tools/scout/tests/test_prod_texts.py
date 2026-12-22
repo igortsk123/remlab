@@ -33,7 +33,7 @@ FAKES = {
               '      echo "{\\"level\\":\\"error\\",\\"logger\\":\\"http.log.access.log0\\",\\"msg\\":\\"handled request\\",\\"request\\":{\\"uri\\":\\"$u\\"},\\"status\\":502}"; done;;\n'
               '  *) exit 1;; esac\n',
     'curl': '#!/bin/bash\nif [ "${FAKE_SITE:-up}" = up ]; then echo \'{"ok":true,"version":"cb55541abcdef0","checks":{"db":"ok","showcase":"ok"}}\'; else echo \'{"ok":false}\'; fi\n',
-    'stat': '#!/bin/bash\ncase "$*" in *demo-data*) echo $(( $(date +%s) - ${FAKE_DEMO_H:-18} * 3600 ));; *) echo $(( $(date +%s) - 7 * 3600 ));; esac\n',
+    'stat': '#!/bin/bash\ncase "$*" in *demo-data*) echo $(( $(date +%s) - ${FAKE_DEMO_H:-18} * 3600 - 1800 ));; *) echo $(( $(date +%s) - 7 * 3600 - 1800 ));; esac\n',
     'ls': '#!/bin/bash\ncase "$*" in *db-*) echo /opt/remlab/backups/db-1.sql.gz;; *) exec /bin/ls "$@";; esac\n',
 }
 
