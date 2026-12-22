@@ -65,7 +65,28 @@ def judge(case: dict, status: int, hdr: dict, body: str) -> str | None:
     else:  # app / draft / mesh / static — Caddy пропустил дальше
         if status in (403, 502, 503, 504) or (status == 404 and NOT_FOUND in body):
             return f"{who}: ждали открыто ({x}), пришло {status} {body[:40]!r}"
+        up = hdr.get("x-upstream")  # заглушки стенда называют себя; у прода заголовка нет — тогда «куда» не проверяем
+        if up and x in ("app", "draft", "mesh") and up != x:
+            return f"{who}: ждали сервис {x}, ответил {up}"
+        if up and x.startswith("static:"):
+            return f"{who}: ждали файл {x}, ответил сервис {up}"
     return None
+
+
+def kind(case: dict) -> str:
+    x = case["x"]
+    return "закрыто" if x in ("404", "403") else "переадресация" if x.startswith("redir:") else "открыто"
+
+
+def main_report(rows: list[tuple[dict, str]]) -> None:
+    """Сводка по именам: сколько строк таблицы открыто / закрыто / переадресаций и сколько из них совпало."""
+    names = {}
+    for c, msg in rows:
+        d = names.setdefault(c["host"], {"открыто": [0, 0], "закрыто": [0, 0], "переадресация": [0, 0]})
+        d[kind(c)][0] += 1
+        d[kind(c)][1] += 0 if msg else 1
+    for h, d in names.items():
+        print(f"  {h:7} " + " · ".join(f"{k} {v[1]}/{v[0]}" for k, v in d.items() if v[0]))
 
 
 def main(argv=None) -> int:
@@ -74,21 +95,29 @@ def main(argv=None) -> int:
     ap.add_argument("--tls-bez-proverki", action="store_true", help="не проверять сертификат (по IP)")
     ap.add_argument("--bez-post", action="store_true", help="пропустить все POST/PATCH/PUT/DELETE (боевой прод)")
     ap.add_argument("--host", action="append", help="только эти ключи хостов таблицы (site, www, mirror, api, ru)")
+    ap.add_argument("--podrobno", action="store_true", help="печатать каждую строку таблицы: что спросили, что ответили")
     a = ap.parse_args(argv)
     m = load()
-    bad, n = [], 0
+    bad, rows = [], []
     for c in m["cases"]:
         if (a.bez_post and c["method"] in ("POST", "PATCH", "PUT", "DELETE")) or (a.host and c["host"] not in a.host):
             continue
-        n += 1
+        got = ""
         try:
-            msg = judge(c, *ask(a.base, m["hosts"][c["host"]], c, a.tls_bez_proverki))
+            st, hdr, body = ask(a.base, m["hosts"][c["host"]], c, a.tls_bez_proverki)
+            msg = judge(c, st, hdr, body)
+            got = f'{st}' + (f' → {hdr["location"]}' if hdr.get("location") else "") + (f' [{hdr["x-upstream"]}]' if hdr.get("x-upstream") else "")
         except OSError as e:
             msg = f'{c["host"]} {c["method"]} {c["path"]}: нет ответа ({e})'
+        rows.append((c, msg))
         if msg:
             bad.append(msg)
+        if a.podrobno:
+            print(f'{"✗" if msg else "✓"} {c["host"]:7} {c["method"]:6} {c["path"]}  ждали {c["x"]}, ответ {got or "нет"}')
     for b in bad:
         print("РАСХОЖДЕНИЕ", b)
+    n = len(rows)
+    main_report(rows)
     print(f"rem-lab-matrix-check: {n - len(bad)}/{n} совпало" + ("" if not bad else f", расхождений {len(bad)}"))
     return 1 if bad else 0
 
