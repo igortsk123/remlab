@@ -37,7 +37,7 @@ const CASES: { name: string; c: Pt[]; line: Line; ops?: { c: Pt; widthCm: number
 ];
 
 describe("К9 · страница и сервер режут комнату одинаково", () => {
-  it("числа страницы = plan-editor.json (допуск конца 3 см, толщина стены 8 см)", () => {
+  it("числа страницы = plan-editor.json (допуск конца 3 см, толщина новой стены 12 см)", () => {
     for (const k of ["split_end_tol_cm", "split_wall_cm"] as const) {
       expect(P.TRED_DEF?.[k], k).toBe(PLAN_EDITOR[k]);
       expect(P.TRED?.[k], k).toBe(PLAN_EDITOR[k]);

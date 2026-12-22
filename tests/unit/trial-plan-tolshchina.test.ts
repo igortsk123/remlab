@@ -18,7 +18,9 @@ type Op = { kind: string; pts: Pt[] };
 const FX = JSON.parse(readFileSync("tests/fixtures/plan-tolshchina-z112.json", "utf8")) as { trWalls: Strip[]; rooms: PRoom[]; ops: Op[] };
 
 const trInPoly = new Function(`${cut("function trInPoly(", "\n}")}\n}\nreturn trInPoly;`)() as (p: Pt, ring: Pt[]) => boolean;
-const G = new Function("trInPoly", cut("let TR_H0=null;", "\n// схема плана заново") + "\nreturn {trWallsEdited, trGapBand};")(trInPoly) as {
+// толщина новой стены — ОДНО число на план и 3D (plan-editor.json:split_wall_cm; сервер: room_edits.SPLIT_WALL_CM, tests/floorplan/test_room_edits_razrez.py)
+const SPLIT_CM = (JSON.parse(readFileSync("tools/scout/rules/plan-editor.json", "utf8")) as { split_wall_cm: number }).split_wall_cm;
+const G = new Function("trInPoly", "TRED", cut("let TR_H0=null;", "\n// схема плана заново") + "\nreturn {trWallsEdited, trGapBand};")(trInPoly, { split_wall_cm: SPLIT_CM }) as {
   trWallsEdited: (rooms: PRoom[], L0: { walls: Strip[]; rooms: PRoom[] }) => Strip[];
   trGapBand: (inW: (p: Pt) => boolean, a: Pt, b: Pt, t0: number) => { GT: number; sh: number; off: number };
 };
@@ -128,22 +130,20 @@ describe("Z112 · после правки плана толщина каждой
     expect(areaOnly(W, FX.trWalls, [3.8, 4.3, 7.3, 10.4])).toBeLessThan(0.05);   // на стыках спален нет выступов
   });
 
-  it("«+ Стена»: новая перегородка в гостиной получает толщину соседних внутренних стен; прежние не меняются", () => {
+  it("толщина новой стены на плане = split_wall_cm из plan-editor.json = число страницы (то же берёт 3D: Z112 ч.6)", () => {
+    expect(SPLIT_CM).toBeGreaterThan(0);
+    expect(html).toMatch(new RegExp(`split_wall_cm:${SPLIT_CM}\\b`));   // зеркало TRED на странице совпало с файлом правил
+    expect(cut("let TR_H0=null;", "\n// схема плана заново")).toContain("TRED.split_wall_cm");   // новые рёбра берут число оттуда, не считают своё
+  });
+
+  it("«+ Стена»: новая перегородка в гостиной получает толщину split_wall_cm (как в 3D); прежние стены не меняются", () => {
     const living = FX.rooms.find((r) => r.id === "living")!;
     const A: PRoom = { id: "living", poly: [[0, 3.09], [2.0, 3.09], [2.0, 10.23], [0, 10.23]] };
     const B: PRoom = { id: "living-2", poly: [[2.0, 3.09], [3.97, 3.09], [3.97, 10.23], [2.0, 10.23]] };
     expect(living.poly.length).toBe(4);
     const W = trWallsEdited(FX.rooms.filter((r) => r.id !== "living").concat([A, B]), L0);
     const part = thick(W, [2.0, 6.0], [1, 0]);
-    // внутренние стены: общие рёбра двух комнат в исходном плане
-    const inner = ORIG.filter((x) => FX.rooms.some((q) => q.id !== x.s.room && q.poly.some((a, i) => {
-      const b = q.poly[(i + 1) % q.poly.length] as Pt, d = Math.abs((b[0] - a[0]) * (x.s.p[1] - a[1]) - (b[1] - a[1]) * (x.s.p[0] - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
-      return d < 0.03 && (x.s.p[0] - a[0]) * (b[0] - a[0]) + (x.s.p[1] - a[1]) * (b[1] - a[1]) > 0 && (x.s.p[0] - b[0]) * (a[0] - b[0]) + (x.s.p[1] - b[1]) * (a[1] - b[1]) > 0;
-    }))).map((x) => x.t).sort((p, q) => p - q);
-    expect(inner.length).toBeGreaterThan(5);
-    const med = inner[Math.floor(inner.length / 2)] as number;
-    expect(Math.abs(part - med)).toBeLessThanOrEqual(0.03);
-    expect(part).toBeGreaterThan(0.04);
+    expect(Math.abs(part - SPLIT_CM / 100)).toBeLessThanOrEqual(0.015);   // 1 см допуск разбивки по кольцам; 3D кладёт ровно split_wall_cm
     expect(diffs(W, [1.9, 2.1, 3.0, 10.3])).toEqual([]);
   });
 

@@ -3063,7 +3063,7 @@ const TRE_TXT={
 // (страница получает их подстановкой `window.__TOUR_EDITOR`, `lib/trial/tour-page.ts`); запасные значения `TRED_DEF` — те же числа (тест сверяет)
 // TRED PURE START
 const TRED_DEF={door_min_cm:45, door_max_cm:160, door_default_cm:80, window_default_cm:120, opening_default_cm:80, door_bath_cm:70, door_entry_cm:90, snap_wall_cm:50,
-  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03, source_min_px:200, vnutr_chulan_max_m2:1, door_leaf_deg:30, split_end_tol_cm:3, split_wall_cm:8};
+  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03, source_min_px:200, vnutr_chulan_max_m2:1, door_leaf_deg:30, split_end_tol_cm:3, split_wall_cm:12};
 // пределы: запасные + числа из подстановки сервера (`_why` и прочий текст не берём)
 function tredLim(w){ const o=Object.assign({},TRED_DEF), s=(w&&w.__TOUR_EDITOR)||{};
   Object.keys(TRED_DEF).forEach(k=>{if(typeof s[k]==='number'&&isFinite(s[k])&&s[k]>0)o[k]=s[k];}); return o; }
@@ -4911,7 +4911,7 @@ const tcfUnmap=(panelId,c)=>(TCF_INV[panelId]||(x=>x))(c);
 // к исходным контурам и после правки не годятся, а пустой `trWalls` отдавал план обводке одной толщины. Строим полосы по краям комнат заново,
 // толщину каждого края (сколько полосы внутрь и наружу от линии комнаты) берём с исходной полосы того же края той же комнаты — по ИСХОДНОМУ плану
 let TR_H0=null;
-function trWallsEdited(rooms,L0){
+function trWallsEdited(rooms,L0){   // толщина новой стены и уступа — `TRED.split_wall_cm` (plan-editor.json; то же число у 3D, Z112 ч.6); нет TRED (тест слайса) — медиана общих перегородок
   const W0=(L0&&L0.walls)||[];
   if(!W0.length)return [];
   const inW=p=>W0.some(w=>w.rings.filter(k=>trInPoly(p,k)).length%2===1);
@@ -4944,7 +4944,7 @@ function trWallsEdited(rooms,L0){
       if(shared)tot.push(e.tin+e.tout);}));
     tot.sort((x,y)=>x-y); const dt=tot.length?tot[tot.length>>1]:0.09;
     TR_H0={L0,o,dt};}
-  const DT=TR_H0.dt/2, E=[];
+  const DT=(typeof TRED!=='undefined'&&TRED.split_wall_cm>0?TRED.split_wall_cm/100:TR_H0.dt)/2, E=[];
   rooms.forEach(r=>edgesOf(polyOf(r)).forEach(([a,b])=>{
     const L=Math.hypot(b[0]-a[0],b[1]-a[1]), ux=(b[0]-a[0])/L, uy=(b[1]-a[1])/L, cands=[];
     // образцы толщины: рёбра ЭТОЙ комнаты в исходном плане (ближайшая линия и все на ней — ребро могло слиться из двух) и рёбра других комнат на той же линии (≤ 3 см):

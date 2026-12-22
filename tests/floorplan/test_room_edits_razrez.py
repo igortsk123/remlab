@@ -1,5 +1,6 @@
 """Разрез комнаты новой стеной (Z44 К9, `db/init/059`): воркер строит части А и Б из одной, добавляет полосу новой стены и комнату в 3D."""
 import copy
+import json
 import sys
 from pathlib import Path
 
@@ -7,6 +8,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
 import plan_edits as PE  # noqa: E402
 import room_edits as RE  # noqa: E402
+
+RULES = json.loads((ROOT / 'tools' / 'scout' / 'rules' / 'plan-editor.json').read_text(encoding='utf-8'))   # единственное место толщины новой стены
 
 A = [[0, 0], [250, 0], [250, 400], [0, 400]]
 B = [[250, 0], [500, 0], [500, 400], [250, 400]]
@@ -51,7 +54,8 @@ def test_split_builds_two_rooms_and_new_wall_band():
     assert len(band) == 3 and band[0] == src['panels'][0]['walls'][0]['polys'][0] and band[1] == src['panels'][0]['walls'][0]['polys'][1]
     xs = sorted({p[0] for p in band[2]['outer']})
     ys = [p[1] for p in band[2]['outer']]
-    assert xs == [246.0, 254.0] and min(ys) == -8.0 and max(ys) == 408.0                    # 8 см толщиной, концы заходят в соседние стены
+    assert xs == [244.0, 256.0] and min(ys) == -12.0 and max(ys) == 412.0                   # 12 см толщиной (split_wall_cm), концы заходят в соседние стены
+    assert xs[1] - xs[0] == RULES['split_wall_cm'] == RE.SPLIT_WALL_CM                       # одно число с планом: plan-editor.json (Z112 ч.6)
     assert res['panels'][0]['walls'][1]['polys'] == []                                       # низкая полоса (подоконники) не тронута
 
 
@@ -128,3 +132,4 @@ def test_3d_gets_second_room_and_partition():
     assert lv['rooms'][2]['polygon'] == B and lv['rooms'][2]['name'] == 'Кабинет' and lv['rooms'][2]['area'] == 100000.0
     cut = lv['walls'][-1]
     assert cut['kind'] == 'partition' and cut['from'] == [250, 0] and cut['to'] == [250, 400] and len(lv['walls']) == 2
+    assert cut['thickness'] == RULES['split_wall_cm']                                          # стена уровня 3D — той же толщины, что полоса панели и новая стена на плане

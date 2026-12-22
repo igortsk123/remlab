@@ -136,7 +136,7 @@ def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> i
 
 def split_from_result(level: dict, panel: dict, k: float, log=None) -> int:
     """Разрез комнаты новой стеной (Z44 К9) → 3D: часть Б (`room_edits._split_apply`: `split_of`, `split_line`) — новая комната уровня, линия —
-    новая стена `partition` (как THICK_CM; рисует человек). Проёмы стоят на прежних стенах и едут как были. → сколько частей добавлено."""
+    новая стена `partition` толщиной `split_wall_cm` (plan-editor.json — то же число, что у страницы и у полосы стен панели). Проёмы стоят на прежних стенах и едут как были. → сколько частей добавлено."""
     n = 0
     for r in panel.get('rooms') or []:
         if not (r.get('split_of') and r.get('contour') and r.get('split_line')):
@@ -148,7 +148,8 @@ def split_from_result(level: dict, panel: dict, k: float, log=None) -> int:
             wid = f'u_cut_{j}'
         (x1, y1), (x2, y2) = r['split_line']
         level.setdefault('walls', []).append({'id': wid, 'from': [round(x1 / k, 4), round(y1 / k, 4)], 'to': [round(x2 / k, 4), round(y2 / k, 4)],
-                                              'kind': 'partition'})
+                                              'kind': 'partition',
+                                              'thickness': round(room_edits.SPLIT_WALL_CM / k, 4)})   # одно число с планом: plan-editor.json:split_wall_cm (Z112)
         level.setdefault('rooms', []).append({'id': f'u_{r["id"]}'[:40], 'name': str(r.get('name') or '')[:80],
                                               'polygon': [[round(p[0] / k, 4), round(p[1] / k, 4)] for p in r['contour']],
                                               'area': round(float(r.get('areaM2') or 0) * 1e4 / (k * k), 4)})
