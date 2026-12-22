@@ -7,6 +7,8 @@
      ручки не на стороне фото (рамка задней стенки) и гладкий корпус → форме не верим, VLM как раньше.
   2) `yaw_guard` пропускает исправление по форме; согласие, меняющее опубликованный поворот, сторожа не минует.
   3) `korpus_guard`: решение человека не берёт (только нерешённые), без --apply не пишет, с --apply пишет `store`.
+  4) перед, проверенный глазом (`rules/orient-glaz.json`, `orient_worker.glaz_front`): форма «неясно» → берётся запись (sku и sha16 совпали);
+     форма уверена — её слово; чужой sku, нет записи, нет файла — как раньше; сторож на нерешённом пишет `korpus_fix`/`agree`; боевая таблица цела.
     ~/venvs/scout/bin/python tools/scout/tests/test_korpus_pered.py"""
 import os
 import sys
@@ -117,6 +119,43 @@ check('3) с --apply пишет только решённые: задом → 0,
       stored == [('v:1|aaaaaaaaaaaaaaaa|orient-v1', 'auto_resolved', 'korpus_fix', 0),
                  ('v:2|bbbbbbbbbbbbbbbb|orient-v1', 'auto_resolved', 'orienter+korpus_agree', 0)], stored)
 check('3) в выборку сторожа — только нерешённые статусы', W.KORPUS_OPEN == ('review_pending', 'vlm_pending'))
+
+# ---------------------------------------------------------------- 4) перед проверен глазом
+import json  # noqa: E402
+
+GZ = os.path.join(D, 'glaz.json')
+SHA = '0123456789abcdef'
+json.dump({'fronts': {SHA: {'sku': 'g:1', 'front': 0, 'by': 'тест', 'date': '2026-12-22'}}}, open(GZ, 'w'))
+W.GLAZ_FILE = GZ
+resg = {**base, 'sku': 'g:1', 'glb_sha': SHA + 'f' * 48, 'role': 'комод', 'source': 'vlm_unsure', 'evidence': {}}
+check('4) glaz_front: sku и sha16 совпали → запись', (W.glaz_front(resg) or {}).get('front') == 0)
+check('4) glaz_front: другой sku → нет', W.glaz_front({**resg, 'sku': 'g:2'}) is None)
+check('4) glaz_front: другой файл модели → нет', W.glaz_front({**resg, 'glb_sha': 'f' * 64}) is None)
+check('4) glaz_front: нет файла таблицы → нет', not setattr(W, 'GLAZ_FILE', os.path.join(D, 'net.json')) and W.glaz_front(resg) is None)
+W.GLAZ_FILE = GZ
+kp = W.korpus_witness(resg, glb(None))                 # гладкий корпус: форма «неясно»
+check('4) форма «неясно» + запись глазом → confident, перед 0, в evidence — кто проверил',
+      kp['status'] == 'confident' and kp['front'] == 0 and resg['evidence']['korpus'].get('glaz', '').startswith('тест'), kp)
+new = W.apply_korpus({**resg, 'legacy_front_yaw': 179.0}, kp)
+check('4) сайт держал 179 (задом), глаз говорит 0 → korpus_fix, перед 0, кватернион пересчитан',
+      new and new['source'] == 'korpus_fix' and new['legacy_front_yaw'] == 0 and new['raw_to_canonical_quat_wxyz'] == W.HB.quat_wxyz(new['R']), new and new.get('source'))
+new = W.apply_korpus({**resg, 'legacy_front_yaw': 2.0}, kp)
+check('4) сайт держал 2 (верно), глаз говорит 0 → orienter+korpus_agree', new and new['source'] == 'orienter+korpus_agree', new and new.get('source'))
+json.dump({'fronts': {SHA: {'sku': 'g:1', 'front': 180, 'by': 'тест', 'date': '2026-12-22'}}}, open(GZ, 'w'))
+resg2 = {**resg, 'evidence': {}}
+kp = W.korpus_witness(resg2, glb('+z'))                # форма уверена (ручки у +Z → 0): запись глазом с 180 не перебивает
+check('4) форма уверена — её слово, запись глазом не перебивает', kp['status'] == 'confident' and kp['front'] == 0 and kp.get('glaz') is None, kp)
+check('4) боевая таблица rules/orient-glaz.json: sku, sha16, перед 0/90/180/270, без повторов',
+      (lambda t: bool(t) and all(isinstance(k, str) and len(k) == 16 and int(k, 16) >= 0 and e.get('sku') and e.get('front') in (0, 90, 180, 270) and e.get('role') in KP.ROLES
+                                 for k, e in t.items()))(json.load(open(os.path.join(HERE, '..', 'rules', 'orient-glaz.json'), encoding='utf-8'))['fronts']))
+W.GLAZ_FILE = GZ
+json.dump({'fronts': {SHA: {'sku': 'g:1', 'front': 0, 'by': 'тест', 'date': '2026-12-22'}}}, open(GZ, 'w'))
+rows = [('g:1|' + SHA + '|orient-v1', 'g:1', 'review_pending', {**zad, 'sku': 'g:1', 'glb_sha': SHA + 'f' * 48, 'source': 'vlm_disagree', 'role': 'комод'}, glb(None))]
+W.korpus_rows = lambda: rows
+stored.clear()
+out = W.korpus_guard(True)
+check('4) сторож: нерешённый комод с гладкой формой, перед проверен глазом → fixed и запись korpus_fix',
+      [r['action'] for r in out] == ['fixed'] and stored == [('g:1|' + SHA + '|orient-v1', 'auto_resolved', 'korpus_fix', 0)], (out, stored))
 
 print('итог:', 'FAIL' if fails else 'ok')
 sys.exit(1 if fails else 0)

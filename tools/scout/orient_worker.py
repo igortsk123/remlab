@@ -379,14 +379,36 @@ def headboard_witness(res: dict, glb: str, R) -> dict:
     return hb
 
 
+GLAZ_FILE = os.path.join(HERE, 'rules', 'orient-glaz.json')
+
+
+def glaz_front(res: dict) -> dict | None:
+    """Перед корпуса, проверенный ГЛАЗОМ по листу модели с 4 сторон и фото товара (`rules/orient-glaz.json`, Z60 хвост): запись по
+    sha16 файла модели, sku решения должен совпасть. Нет файла, записи или sku другой → None. Берётся только там, где форма «неясно»
+    (`korpus_witness`); решение человека выше — сторож нерешённого его не видит."""
+    try:
+        tab = json.load(open(GLAZ_FILE, encoding='utf-8')).get('fronts', {})
+    except (OSError, ValueError):
+        return None
+    e = tab.get(str(res.get('glb_sha') or '')[:16])
+    if not isinstance(e, dict) or e.get('sku') != res.get('sku') or e.get('front') not in (0, 90, 180, 270):
+        return None
+    return e
+
+
 def korpus_witness(res: dict, glb: str) -> dict:
-    """Перед корпуса по форме модели в осях файла (`korpus_pered.infer_front`) → вердикт; кратко — в evidence.korpus."""
+    """Перед корпуса по форме модели в осях файла (`korpus_pered.infer_front`) → вердикт; кратко — в evidence.korpus.
+    Форма «неясно», а перед проверен глазом (`glaz_front`) → уверенный вердикт по записи; форма уверена — её слово."""
     from mesh_render import load_parts
     try:
         kp = KP.infer_front(load_parts(glb))
     except Exception as e:  # noqa: BLE001 — свидетель не валит каскад: модель не читается → «неясно», дальше как раньше
         kp = {'status': 'unsure', 'front': None, 'why': f'модель не читается: {str(e)[:120]}', 'version': KP.VERSION}
-    res.setdefault('evidence', {})['korpus'] = {k: kp.get(k) for k in ('status', 'front', 'shape_front', 'rel', 'ratio', 'why', 'version')}
+    gz = glaz_front(res) if kp.get('status') != 'confident' else None
+    if gz is not None:
+        kp = {**kp, 'status': 'confident', 'front': int(gz['front']), 'glaz': f"{gz.get('by', '')} {gz.get('date', '')}".strip(),
+              'why': f"форма: {kp.get('why')}; перед проверен глазом: сторона {gz['front']}"}
+    res.setdefault('evidence', {})['korpus'] = {k: kp.get(k) for k in ('status', 'front', 'shape_front', 'rel', 'ratio', 'why', 'version', 'glaz')}
     return kp
 
 
