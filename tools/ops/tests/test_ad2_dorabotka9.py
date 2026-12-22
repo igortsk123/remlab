@@ -79,23 +79,28 @@ def test_k9_1_neplatnaya_cel_komplekta_ne_tronuta(tmp_path):
 
 
 def test_k9_1_staraya_baza_poluchaet_triggery_pri_zapisi(tmp_path):
+    """С доработки-10 триггеры — в схеме; старая база (дайджест прежний, блока нет) получает блок при первой транзакции процесса с proverka (подробно — test_ad2_dorabotka10)."""
     db = tmp_path / 'old.sqlite'
     s.init(db)
+    c0 = s.connect(db)
+    for imya in ('ad2_platnaya_sozdanie', 'ad2_platnaya_vzyatie', 'ad2_history_plat'):                 # как база, созданная до доработки-10
+        c0.execute('DROP TRIGGER ' + imya)
+    c0.execute('DROP TABLE ad2_gate')
+    c0.execute('UPDATE schema_versions SET digest=? WHERE version=1', (pv.STARYJ_DAJDZHEST,))
+    c0.commit()
+    c0.close()
     with s.tx(db) as c0:
-        c0.execute('DROP TRIGGER ad2_platnaya_sozdanie')                                                  # как база, созданная до доработки-9
-        c0.execute('DROP TRIGGER ad2_platnaya_vzyatie')
-    with s.tx(db) as c0:
-        pass                                                                                              # первая записывающая транзакция ставит триггеры заново
+        pass                                                                                              # первая записывающая транзакция дозаливает блок
     with s.tx(db, True) as c0:
         imena = {r[0] for r in c0.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'ad2_platnaya_%'")}
     assert imena == {'ad2_platnaya_sozdanie', 'ad2_platnaya_vzyatie'}
 
 
 def test_k9_1_komplekt_ne_tronut():
-    """Файлы комплекта те же байты (хеши — test_ad2_kak_komplekt); триггеры живут в proverka.py, а не в db/001.sql."""
+    """Хеши комплекта — test_ad2_kak_komplekt (db/001.sql — с блоком защиты, доработка-10; db/store.py — те же байты); триггеры платных целей теперь в схеме."""
     sql = open(os.path.join(AD2, 'db', '001.sql'), encoding='utf-8').read()
-    assert 'ad2_platnaya' not in sql
-    assert 'ad2_platnaya' in open(os.path.join(AD2, 'proverka.py'), encoding='utf-8').read()
+    assert 'ad2_platnaya_sozdanie' in sql and 'ad2_platnaya_vzyatie' in sql and 'ad2_history_plat' in sql
+    assert 'CREATE TRIGGER' not in open(os.path.join(AD2, 'proverka.py'), encoding='utf-8').read()                # кода-установщика триггеров больше нет: только дозаливка блока из схемы
 
 
 # ---------- 2. поручение «нет» платного не открывает ----------

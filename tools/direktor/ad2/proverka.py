@@ -21,11 +21,13 @@ kontrol). Ставит стоп (ok=False, причины списком), ес�
 import json
 import os
 import re
+import sqlite3
 import sys
 import unicodedata
 from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
@@ -37,6 +39,7 @@ PLATNYE = ('salad', 'clore', 'vercel')
 SVEZHEST_KONTROLYA = timedelta(minutes=90)
 MIKRO_V_CENT = 10_000
 KIND_PLAT = 'ad2.plat'
+KIND_PLAT_VZYATIE = 'ad2.plat.vzyatie'   # доработка-10: свежая запись взятия в работу (op, rev); триггер схемы требует её на КАЖДЫЙ переход платной операции в inflight
 KIND_PLAT_STEND = 'ad2.plat.stend'       # доработка-9: заказ на стенде (проверки слов владельца нет) — отметка «операция заведена через order», в расход не считается
 KODY_PROVERKI = ('staraya_redakciya', 'nepolnyj_otpechatok')          # записи `ad2.proverit`, которые стоят в очереди ручной проверки до `vozvrat` директора (аудит-4 К4)
 OPERACII_ZANYATY =('queued', 'inflight', 'unknown', 'confirmed')     # машина занята до r11.stopped, в том числе после квитанции «confirmed» (Astra Н3)
@@ -673,6 +676,16 @@ def valyuta_operacii(c, permit):
     return pool['currency']
 
 
+def _pisat(c, kind, subject, actor, **details):
+    """ЕДИНСТВЕННЫЙ путь записи событий `ad2.plat*` (доработка-10): триггер схемы `ad2_history_plat` пускает такие записи в history только пока в `ad2_gate` есть строка;
+    строку ставит эта функция на время одной записи. Через `store.audit` и любой общий путь запись `ad2.plat*` отказывается."""
+    c.execute('INSERT OR IGNORE INTO ad2_gate(k) VALUES(1)')
+    try:
+        s.audit(c, kind, subject, actor, **details)
+    finally:
+        c.execute('DELETE FROM ad2_gate')
+
+
 def vhod_order(c, item, permit, provider, cel, upper, mashin=1, external=None):
     """Вызывается из resources.order до создания операции. Платная операция без проверки не создаётся. → dict для записи `ad2.plat` | None (стенд / повтор)."""
     if _stend(c):
@@ -692,10 +705,10 @@ def vhod_order(c, item, permit, provider, cel, upper, mashin=1, external=None):
 def posle_order(c, t, op, vh):
     if vh and vh.get('stend'):
         if not c.execute('SELECT 1 FROM history WHERE kind=? AND subject=?', (KIND_PLAT_STEND, op)).fetchone():
-            s.audit(c, KIND_PLAT_STEND, op, t[2], stend=True)
+            _pisat(c, KIND_PLAT_STEND, op, t[2], stend=True)
         return
     if vh and not c.execute('SELECT 1 FROM history WHERE kind=? AND subject=?', (KIND_PLAT, op)).fetchone():
-        s.audit(c, KIND_PLAT, op, t[2], **vh)
+        _pisat(c, KIND_PLAT, op, t[2], **vh)
 
 
 def vhod_claim(c, op, external=None):
@@ -711,6 +724,17 @@ def vhod_claim(c, op, external=None):
         r = mozhno(c, d['provajder'], d['cel'], d['summa'], d.get('valyuta', 'USD'), mashin=d.get('mashin', 1), isklyuchit_op=op,
                    vneshnie=external if type(external) is int and external >= 0 else 0)    # те же валюта и число машин, что при заказе
         s.check(r['ok'], 'платное не разрешено сейчас: ' + '; '.join(r['prichiny']))
+
+
+def pered_vzyatiem(c, op, external=None):
+    """Вызывается из resources.claim СРАЗУ перед `s.claim` (UPDATE → inflight). Платная операция: «можно ли» проверяется заново (`vhod_claim`), и только после успеха в этой же
+    транзакции пишется `ad2.plat.vzyatie` (op, rev задачи). Триггер схемы пускает платную операцию в inflight, только если записей `vzyatie` по ней БОЛЬШЕ, чем её прежних
+    взятий (`claimed`): старое разрешение, запись стенда и повтор после REPLACE не проходят. На копии стенда (метка не на своём пути) `vhod_claim` требует боевую запись `ad2.plat`."""
+    vhod_claim(c, op, external)
+    row = c.execute('SELECT o.target,d.rev FROM operations o JOIN decisions d ON d.id=o.decision WHERE o.id=?', (op,)).fetchone()
+    s.check(row, 'операции нет')
+    if row[0] in PLATNYE:
+        _pisat(c, KIND_PLAT_VZYATIE, op, 'proverka', rev=row[1], stend=bool(_stend(c)))
 
 
 def order(c, t, job, version, permit, item, provider, upper, *, cel, external=None, mashin=1):
@@ -734,7 +758,7 @@ def pereschitat_ochered(c, provajder, na=None):
             r = mozhno(c, provajder, e['cel'], e['summa'], e.get('valyuta', 'USD'), na=na, mashin=e.get('mashin', 1), isklyuchit_op=e['op'])
             if not r['ok']:
                 c.execute("UPDATE operations SET status='review' WHERE id=? AND status='queued'", (e['op'],))
-                s.audit(c, 'ad2.plat.stop', e['op'], 'proverka', provajder=provajder, cel=e['cel'], prichiny=r['prichiny'][:3])
+                _pisat(c, 'ad2.plat.stop', e['op'], 'proverka', provajder=provajder, cel=e['cel'], prichiny=r['prichiny'][:3])
                 out.append((e['op'], r['prichiny'][0]))
     vozvrat_iz_proverki(c, provajder, na)
     return out
@@ -752,7 +776,7 @@ def vozvrat_iz_proverki(c, provajder, na=None):
             r = mozhno(c, provajder, e['cel'], e['summa'], e.get('valyuta', 'USD'), na=na, mashin=e.get('mashin', 1), isklyuchit_op=e['op'])
             if r['ok']:
                 c.execute("UPDATE operations SET status='cancelled' WHERE id=? AND status='review'", (e['op'],))
-                s.audit(c, 'ad2.plat.vozvrat', e['op'], 'proverka', provajder=provajder, cel=e['cel'],
+                _pisat(c, 'ad2.plat.vozvrat', e['op'], 'proverka', provajder=provajder, cel=e['cel'],
                         prichina='стоп снят: операция из ручной проверки отменена, резерв освобождён; заново — новой попыткой (новый ключ item)')
                 out.append(e['op'])
     return out
@@ -817,25 +841,43 @@ if __name__ == '__main__':
         sys.exit(0 if r['ok'] else 2)
 
 
-# ---------- доработка-9: триггеры нижнего слоя на платные цели (решение советника, ответ 3, п. 1) ----------
-# Комплект (`db/001.sql`, `db/store.py`) не меняется — их хеши закреплены test_ad2_kak_komplekt.py. Два триггера ставятся поверх схемы при рождении базы (`s.init`) и при каждой
-# записывающей транзакции (`s.tx`) — для баз, созданных раньше. Они закрывают обход `s.issue`/`s.claim` напрямую: операция на платную цель создаётся только как `order`, а в работу
-# (`inflight`) переходит только с записью `ad2.plat` («можно ли» пройдена — `posle_order`). Сообщение «ad2: …» на выходе из `s.tx` становится `s.Conflict`.
-# Граница честно: это защита операций, заведённых В AD2. Драйверы Salad, Clore и шлюз Vercel AD2 не вызывают — их держат свои потолки (README, этап 2 — claim в драйверах).
-_PLATNYE_SQL = ','.join(repr(x) for x in PLATNYE)
-_TRIGGERY = (
-    "CREATE TRIGGER IF NOT EXISTS ad2_platnaya_sozdanie BEFORE INSERT ON operations WHEN NEW.target IN (" + _PLATNYE_SQL + ") AND NEW.action<>'order' "
-    "BEGIN SELECT RAISE(ABORT,'ad2: на платную цель операция создаётся только как order (через resources.order)'); END",
-    "CREATE TRIGGER IF NOT EXISTS ad2_platnaya_vzyatie BEFORE UPDATE OF status ON operations WHEN NEW.status='inflight' AND NEW.target IN (" + _PLATNYE_SQL + ") "
-    "AND NOT EXISTS(SELECT 1 FROM history WHERE kind IN ('" + KIND_PLAT + "','" + KIND_PLAT_STEND + "') AND subject=NEW.id) "
-    "BEGIN SELECT RAISE(ABORT,'ad2: платная операция без записи ad2.plat в работу не берётся (проверка «можно ли» не пройдена)'); END",
-)
+# ---------- доработка-9/10: триггеры нижнего слоя на платные цели ----------
+# С доработки-10 триггеры живут в самой схеме `db/001.sql` (между строками AD2-ZASHCHITA-НАЧАЛО/КОНЕЦ) — в любой новой базе, для любого кода, без загрузки этого файла.
+# Для баз, рождённых до доработки-10, `dozalit_bazu` ставит тот же блок и меняет дайджест схемы ОДНОЙ транзакцией (BEGIN IMMEDIATE; идемпотентно, гонка двух процессов безопасна).
+# Чужой код (без этого файла) такую старую базу не откроет вовсе: store.tx отвечает «migration mismatch» — защита закрывается, а не открывается.
+# Сообщение «ad2: …» от триггера на выходе из `s.tx` становится `s.Conflict`.
+# Граница честно: сырая запись SQL в базу (INSERT в history/ad2_gate, REPLACE с recursive_triggers=OFF, правка схемы) — вне охраны AD2; на боевой базе пишет только код AD2.
+# Защита от чужого кода с правом записи — права файла базы (этап 2). Драйверы Salad, Clore и шлюз Vercel AD2 не вызывают — их держат свои потолки.
+BLOK_NACHALO = '-- AD2-ZASHCHITA-NACHALO'
+BLOK_KONEC = '-- AD2-ZASHCHITA-KONEC'
+STARYJ_DAJDZHEST = 'a4eaeda5b00bd1e145adb914bcf0b34ef44223ea3c615460a1d34ee5b27076f1'      # дайджест схемы комплекта до блока (db/001.sql без блока защиты)
 
 
-def ustanovit_zashchitu(c):
-    """Идемпотентно ставит триггеры платных целей в открытой записывающей транзакции."""
-    for sql in _TRIGGERY:
-        c.execute(sql)
+def blok_zashchity(sql=None):
+    sql = sql if sql is not None else s.SQL.read_text(encoding='utf8')
+    return sql[sql.index(BLOK_NACHALO):sql.index(BLOK_KONEC) + len(BLOK_KONEC)]
+
+
+def dozalit_bazu(path, tiho=False):
+    """Старая база (дайджест схемы = STARYJ_DAJDZHEST) получает блок защиты и новый дайджест одной транзакцией. Новая/уже дозаправленная/чужая — ничего не делает."""
+    p = Path(path)
+    if not p.is_file() or p.stat().st_size == 0:
+        return False
+    sql = s.SQL.read_text(encoding='utf8')
+    c = s.connect(path)
+    try:
+        if c.execute('PRAGMA user_version').fetchone()[0] != 1:
+            return False
+        if c.execute('SELECT digest FROM schema_versions WHERE version=1').fetchone() != (STARYJ_DAJDZHEST,):
+            return False
+        c.executescript('BEGIN IMMEDIATE;\n' + blok_zashchity(sql) + "\nUPDATE schema_versions SET digest='" + s.sha(sql) + "' WHERE version=1 AND digest='" + STARYJ_DAJDZHEST + "';\nCOMMIT;")
+        return True
+    except sqlite3.OperationalError:
+        if not tiho:
+            raise
+        return False
+    finally:
+        c.close()
 
 
 def _s_zashchitoj():
@@ -846,9 +888,8 @@ def _s_zashchitoj():
     @contextmanager
     def tx(path, read=False):
         try:
+            dozalit_bazu(path, tiho=read)
             with tx0(path, read) as c:
-                if not read:
-                    ustanovit_zashchitu(c)
                 yield c
         except Exception as e:      # noqa: BLE001 — только отказ нашего триггера становится Conflict
             if not isinstance(e, s.Conflict) and str(e).startswith('ad2:'):
@@ -856,10 +897,8 @@ def _s_zashchitoj():
             raise
 
     def init(path, *a, **k):
-        res = init0(path, *a, **k)
-        with tx0(path) as c:
-            ustanovit_zashchitu(c)
-        return res
+        dozalit_bazu(path)
+        return init0(path, *a, **k)
 
     tx._ad2_zashchita = True
     s.tx, s.init = tx, init

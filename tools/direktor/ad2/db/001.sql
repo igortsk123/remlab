@@ -352,3 +352,16 @@ BEGIN SELECT RAISE(ABORT,'unmatched billing'); END;
 CREATE TRIGGER exclusive_next BEFORE UPDATE ON tasks WHEN NEW.state='ready' AND NEW.rev<>OLD.rev AND EXISTS(
  SELECT 1 FROM assignments a WHERE a.task=OLD.id AND a.state NOT IN ('done','cancelled'))
 BEGIN SELECT RAISE(ABORT,'close previous assignment first'); END;
+-- AD2-ZASHCHITA-NACHALO
+-- AD2 (Z109, доработка-10): защита платных целей (salad, clore, vercel) — в самой схеме, чтобы действовала в любой базе и для любого кода, не только при загрузке proverka.py.
+-- Старые базы получают тот же блок дозаливкой (proverka.dozalit_bazu: идемпотентно, одной транзакцией вместе с новым дайджестом схемы).
+-- ad2_gate — «калитка»: пока в ней есть строка, в history можно писать ad2.plat*; открывает её только приватная функция proverka._pisat на время одной записи.
+CREATE TABLE IF NOT EXISTS ad2_gate(k INTEGER PRIMARY KEY CHECK(k=1)) STRICT;
+CREATE TRIGGER IF NOT EXISTS ad2_platnaya_sozdanie BEFORE INSERT ON operations WHEN NEW.target IN ('salad','clore','vercel') AND NEW.action<>'order'
+BEGIN SELECT RAISE(ABORT,'ad2: на платную цель операция создаётся только как order (через resources.order)'); END;
+CREATE TRIGGER IF NOT EXISTS ad2_platnaya_vzyatie BEFORE UPDATE OF status ON operations WHEN NEW.status='inflight' AND NEW.target IN ('salad','clore','vercel')
+ AND (SELECT count(*) FROM history WHERE kind='ad2.plat.vzyatie' AND subject=NEW.id) <= (SELECT count(*) FROM history WHERE kind='claimed' AND subject=NEW.id)
+BEGIN SELECT RAISE(ABORT,'ad2: платная операция без свежей записи ad2.plat.vzyatie в работу не берётся (проверка «можно ли» при взятии не пройдена)'); END;
+CREATE TRIGGER IF NOT EXISTS ad2_history_plat BEFORE INSERT ON history WHEN lower(substr(NEW.kind,1,8))='ad2.plat' AND NOT EXISTS(SELECT 1 FROM ad2_gate)
+BEGIN SELECT RAISE(ABORT,'ad2: записи ad2.plat* пишет только проверка «можно ли» (proverka.py)'); END;
+-- AD2-ZASHCHITA-KONEC

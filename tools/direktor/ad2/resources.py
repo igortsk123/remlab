@@ -103,6 +103,7 @@ def claim(c,t,op,*,external=None):
         s.check(not unknown and paid+held<=p['cap'],'exposure changed')
     if c.execute('SELECT target FROM operations WHERE id=?',(op,)).fetchone()==('salad',):
         s.check(capacity(c,external)<=50,'fleet changed')
+    proverka.pered_vzyatiem(c, op, external)     # доработка-10: свежая запись ad2.plat.vzyatie — сразу перед UPDATE
     s.claim(c,t,op)
 
 def bill(c,op,provider,entry,micros,currency,source):
