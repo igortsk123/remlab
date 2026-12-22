@@ -43,7 +43,8 @@ def test_z96_prinyata_pri_reestre_ne_100(tmp_path):
     assert 'расход' not in t and 'ревизи' not in t                                         # владельцу — только факт; сверка — директору
     assert svyazi(akt) == [(r['vypusk'], 'Z1', 1)]
     plan = open(r['fayl_plan'], encoding='utf-8').read().replace('\\', '')
-    assert '✅ 1. покрасить сотню — принято' in plan and '⏳ 1.' not in plan, plan
+    assert '✅ Z1 · покрасить сотню · принято' in plan and '⏳ Z1 ' not in plan, plan
+    assert '✅ 1. покрасить сотню — принято' in plan and '⏳ 1.' not in plan, plan                       # и в разделе плана
 
 
 def test_100_bez_proverki_ne_prinyato(tmp_path):

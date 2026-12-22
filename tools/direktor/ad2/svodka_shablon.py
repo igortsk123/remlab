@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""AD2 · СВОДКА ВЛАДЕЛЬЦУ ПО ОБРАЗЦУ (Z110 п. 4–5; образец владельца TG 5846/5847, дополнения 3959/3960/4001/4037).
+
+    📊 RemLab | Статус на 14:38, понедельник
+    Общая готовность проекта: 68%                    ← из состава с фиксированными весами и принятых этапов (sostav.py), иначе «пока не рассчитана»
+    Работников: 6 / 👷 по серверам                   ← только свежие данные (последний цикл ≤ SVEZHO_CH); нет — «нет свежих данных»
+    ⛔️ Что мешает работе                             ← деньги/стоят/выкладка; Salad и Clore без данных — «нет свежих данных»
+    ❓ вопросы владельцу (в конце блока, постоянный номер)
+    🎯 Главный приоритет
+    Детально: «N. Направление | P%», работники по серверам, 2–3 простых предложения (готово · сейчас · мешает)
+
+Состава нет (или он не утверждён) — «готовность пока не рассчитана», «Детально» — строки задач Z104 (`svodka_iz_bazy.kratkaya`). /plan (`podrobno=True`) —
+то же + этапы с весами + «как считается» (формула, источник, отпечаток файла состава, не проверяемые этапы). Счётчики «принято N из M по плану дня» не используются."""
+import json
+import os
+import sys
+from datetime import datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE]
+import svodka_iz_bazy as sv  # noqa: E402  — импортируется лениво из sv.kratkaya_iz_bazy, когда sv уже загружен
+import sostav as sg  # noqa: E402
+
+DNI_POLNYE = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье']
+NET_DANNYH = 'нет свежих данных'
+ZHIVYE = ('issued', 'acked', 'running', 'review')                  # назначения, по которым рабочий занят задачей
+MAKS_CHTO = 90
+
+
+def zagolovok(now):
+    loc = now.astimezone(sv.LONDON)
+    return f'📊 RemLab | Статус на {loc:%H:%M}, {DNI_POLNYE[loc.weekday()]}'
+
+
+def obrezat(t, n=MAKS_CHTO):
+    t = ' '.join(str(t).split())
+    return t if len(t) <= n else t[:t.rfind(' ', 0, n - 1)].rstrip(' ,;:—') + ' …'
+
+
+def tsikl(c, now):
+    """(snapshot-источники, свежо) последнего цикла: свежо — цикл не старше SVEZHO_CH от now. Нет цикла — ({}, False)."""
+    r = c.execute('SELECT snapshot,slot_utc FROM cycles ORDER BY slot_utc DESC LIMIT 1').fetchone()
+    if not r:
+        return {}, False
+    vozrast = (now - datetime.fromisoformat(r[1])).total_seconds() / 3600
+    return json.loads(r[0]).get('sources', {}), vozrast <= sv.SVEZHO_CH
+
+
+def rabotniki(c, now):
+    """{машина: число рабочих окон | None — нет свежих данных}. None у всех, если цикл старый или машина в последнем цикле не прочитана."""
+    src, svezho = tsikl(c, now)
+    out = {}
+    for imya, _ in sv.MASHINY:
+        if not svezho or f'{imya} ?' in src.get('workers', ''):
+            out[imya] = None
+        else:
+            out[imya] = c.execute("SELECT count(*) FROM workers WHERE node=? AND status<>'offline' AND session GLOB 'рабочий*'", (imya,)).fetchone()[0]
+    return out
+
+
+def stroki_rabotnikov(rab):
+    """Образец: «Работников: N» и по строке на машину. Нет данных ни по одной — «Работников: нет свежих данных»."""
+    izvestno = {m: n for m, n in rab.items() if n is not None}
+    if not izvestno:
+        return [f'Работников: {NET_DANNYH}'] + [f'👷 {m} — {NET_DANNYH}' for m in rab]
+    vsego = sum(izvestno.values())
+    return [f'Работников: {vsego}' + (f' (по {", ".join(m for m, n in rab.items() if n is None)} — {NET_DANNYH})' if len(izvestno) < len(rab) else '')] \
+        + [f'👷 {m} — ' + (str(n) if n is not None else NET_DANNYH) for m, n in rab.items() if n is None or n]
+
+
+def rabotniki_napravleniya(c, now, zadachi_id):
+    """По назначениям базы (assignments), не по догадке: {машина: число} живых назначений на задачи направления у не-offline рабочих; нет свежего цикла
+    или назначений — None («нет свежих данных»: AD2 о таком назначении не знает, а не «никого нет»)."""
+    _, svezho = tsikl(c, now)
+    if not svezho or not zadachi_id:
+        return None
+    q = ','.join('?' * len(zadachi_id))
+    r = c.execute(f"""SELECT w.node,count(DISTINCT w.id) FROM assignments a JOIN workers w ON w.id=a.worker
+                      WHERE a.task IN ({q}) AND a.state IN {ZHIVYE} AND w.status<>'offline' GROUP BY w.node ORDER BY w.node""", list(zadachi_id)).fetchall()
+    return dict(r) or None
+
+
+def prioritet(c, sostav_d):
+    """«Главный приоритет»: из утверждённого состава, иначе — первая в последнем списке приоритетов директора; нет — None (не придумывается)."""
+    if sostav_d and str(sostav_d.get('prioritet', '')).strip():
+        return obrezat(sostav_d['prioritet'], 160)
+    r = c.execute("""SELECT t.title FROM priorities p JOIN tasks t ON t.id=p.task
+                     WHERE p.ordering=(SELECT max(ordering) FROM priorities) ORDER BY p.rank LIMIT 1""").fetchone()
+    return obrezat(r[0], 160) if r else None
+
+
+def predlozheniya(napr, po_id, stoit, rab_napr_ok):
+    """2–3 простых предложения: что готово · что делаем сейчас · что мешает (или «нет свежих данных»). po_id — {Zn: задача реестра}."""
+    prin = [e for e in napr['etapy'] if e['prinyat']]
+    out = ['Готово: ' + '; '.join(obrezat(e['chto'], 60) for e in prin[-2:]) + '.' if prin else 'Принятых этапов пока нет.']
+    ne_prinyaty = [(e, po_id.get(e['z'])) for e in napr['etapy'] if not e['prinyat']]
+    otkr = [(e, z) for e, z in ne_prinyaty if z and z['pr'] < 100]
+    zhdut_priemki = [e for e, z in ne_prinyaty if z and z['pr'] >= 100]
+    if zhdut_priemki and not otkr:
+        out.append('Ждёт приёмки: ' + '; '.join(obrezat(e['chto'], 60) for e in zhdut_priemki[:2]) + '.')
+    elif otkr:
+        out.append('Сейчас: ' + '; '.join(obrezat(z.get('chto') or e['chto'], 70) for e, z in otkr[:2]) + '.')
+        mesh = [(e, z) for e, z in otkr if z['id'] in stoit and not sv.ZHDYOT.search(z.get('kto', ''))]
+        zhdut = [(e, z) for e, z in otkr if sv.ZHDYOT.search(z.get('kto', ''))]
+        if mesh:
+            e, z = max(mesh, key=lambda x: stoit[x[1]['id']])
+            out.append(f"Мешает: {obrezat(e['chto'], 50)} стоит {round(stoit[z['id']])} ч.")
+        elif zhdut:
+            e, z = zhdut[0]
+            out.append('Ждёт: ' + obrezat(sv.hvost_zadachi(z, None).removeprefix('ждёт: ') or 'внешнего', 70) + '.')
+        elif not any(z.get('svezho') for _, z in otkr):
+            out.append(f'Ход работ: {NET_DANNYH}.')
+    if all(e['prinyat'] for e in napr['etapy']):
+        out.append('Все этапы направления приняты.')
+    elif not otkr and not zhdut_priemki:
+        out.append(f'Задач этих этапов в реестре нет — {NET_DANNYH}.')
+    elif zhdut_priemki and otkr:
+        out.append('Ждёт приёмки: ' + '; '.join(obrezat(e['chto'], 60) for e in zhdut_priemki[:2]) + '.')
+    return out[:3]
+
+
+def kak_schitaetsya(g, sost_d, sha):
+    """Строки /plan: формула, источник, что считается проверенным."""
+    vsego = sum(e['ves'] for n in g['napravleniya'] for e in n['etapy'])
+    gotov = sum(e['ves'] for n in g['napravleniya'] for e in n['etapy'] if e['prinyat'])
+    chisl = sum(1 for n in g['napravleniya'] for e in n['etapy'] if e['prinyat'])
+    vseh = sum(len(n['etapy']) for n in g['napravleniya'])
+    u = sost_d['utverzhdeno']
+    out = ['Как считается готовность:',
+           f'• сумма весов принятых этапов из {vsego}: {gotov} из {vsego} → {g["obshchaya"]}% (этапов принято {chisl} из {vseh});',
+           '• этап считается принятым только по приёмке текущей ревизии задачи (событие «принято»), не по % в реестре; частичного % у этапа нет;',
+           f'• состав и веса: файл, утверждён {u["kem"]} {u["kogda"]} (TG {u["tg"]}), отпечаток {sha[:8]}; веса не меняются без нового утверждения.']
+    if g['ne_proveryaetsya']:
+        out.append('• не проверяется (задачи нет в базе): ' + ', '.join(g['ne_proveryaetsya']))
+    return out
+
+
+def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
+             c=None, podrobno=False):
+    """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования)."""
+    out = [f'*{zagolovok(now)}*']
+    g = sg.gotovnost(sost, prinyatye, sut_v_baze) if sost else None
+    out.append(f'*Общая готовность проекта: {g["obshchaya"]}%*' if g else 'Готовность проекта: пока не рассчитана')
+    out += [''] + stroki_rabotnikov(rab) + ['']
+    mesh = ['⛔️ Что мешает работе']
+    mesh += [f"• {kratko_z(z)} — стоит {round(stoit[z['id']])} ч" for z in zz
+             if z['id'] in stoit and z['pr'] < 100 and not z.get('prinyata') and not sv.ZHDYOT.search(z.get('kto', ''))][:3]
+    mesh += [x for x in (dengi or '').split('\n') if x.strip()] + ([vykladka] if vykladka else [])
+    if ne_vidno:
+        mesh.append(f'{NET_DANNYH.capitalize()}: ' + ', '.join(ne_vidno))
+    out += mesh + (['Ничего не мешает.'] if len(mesh) == 1 else []) + ['']
+    if voprosy:
+        out += list(voprosy) + ['']
+    if prior:
+        out += [f'🎯 Главный приоритет: {prior}', '']
+    chast = sv.kratkaya(zz, prezhde, stoit, now, (), maks=10 ** 6, soobshch=soobshch)[1:]
+    gotovye = [x for x in chast if x.startswith('✅')]
+    if g:
+        po_id = {z['id']: z for z in zz}
+        out += gotovye + ([''] if gotovye else []) + ['Детально:']
+        for i, n in enumerate(g['napravleniya'], 1):
+            ids = [e['z'] for e in n['etapy']]
+            out.append(f"{i}. {n['nazvanie']} | {n['pct']}%")
+            rn = rabotniki_napravleniya(c, now, ids) if c is not None else None
+            out.append('👷 ' + (' · '.join(f'{m} — {k}' for m, k in rn.items()) if rn else NET_DANNYH))
+            out.append(' '.join(predlozheniya(n, po_id, stoit, rn is not None)))
+            if podrobno:
+                out += [f"• {'принят' if e['prinyat'] else 'не принят'} — {e['z']} · {obrezat(e['chto'], 70)} (вес {e['ves']})" for e in n['etapy']]
+            out.append('')
+        if podrobno:
+            out += kak_schitaetsya(g, sost, sha)
+        else:
+            while out and out[-1] == '':
+                out.pop()
+    else:
+        if podrobno:
+            out += [f'Готовность пока не рассчитана: {prichina}.']
+        out += ['Детально:'] + chast
+    return out
+
+
+def kratkaya_z(z):
+    return f"Z{z['id'].lstrip('Zz')} · {sv.kratko(z['sut'])}"
+
+
+kratko_z = kratkaya_z

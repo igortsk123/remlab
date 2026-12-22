@@ -114,10 +114,10 @@ def test_v_korotkoj_svodke_i_v_plane(tmp_path, monkeypatch):
     r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom, voprosy=['❓ 118 · Z1 · выкладывать? — советую да'])
     korot = open(r['fayl'], encoding='utf-8').read().splitlines()
     poln = open(r['fayl_plan'], encoding='utf-8').read().splitlines()
-    assert len(korot) <= sv.MAKS_STROK and korot[-1] == '❓ 118 · Z1 · выкладывать? — советую да' and korot[-2].startswith('🚀 Выкладка')
+    assert len(korot) <= sv.MAKS_STROK_SHABLON and '❓ 118 · Z1 · выкладывать? — советую да' in korot and any(x.startswith('🚀 Выкладка') for x in korot)
+    assert korot.index('⛔️ Что мешает работе') < next(n for n, x in enumerate(korot) if x.startswith('🚀 Выкладка')) < korot.index('❓ 118 · Z1 · выкладывать? — советую да')
     assert any(x.startswith('🚀 Выкладка: ⏳ CI идёт 6 мин') for x in korot)
-    i = next(n for n, x in enumerate(poln) if x.startswith('👷'))
-    assert poln[i + 1].startswith('🚀 Выкладка: ⏳ CI идёт 6 мин')
+    assert any(x.startswith('🚀 Выкладка: ⏳ CI идёт 6 мин') for x in poln)
 
 
 def test_vykladka_v_pokoe_ne_vladelcu_krasnaya_vladelcu(tmp_path, monkeypatch):

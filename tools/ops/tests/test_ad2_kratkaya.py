@@ -106,8 +106,9 @@ def test_schetchiki_ne_vladelcu_a_v_zhurnal(tmp_path):
     r = dv.vydat(akt, 'dir-A', at('07:17'), tmp_path / 'vyp', okna=OKNA, koren=dom)
     t = open(r['fayl'], encoding='utf-8').read().replace('\\', '')
     plan = open(r['fayl_plan'], encoding='utf-8').read().replace('\\', '')
-    assert t.splitlines()[0] == '*Обход 07:17 пт*' and not any(k in t for k in SCHETCHIKI), t
-    assert not any(k in plan for k in ('принято', 'по плану дня', 'без проверки', 'Salad', 'Clore', '📋')), plan
+    assert t.splitlines()[0] == '*📊 RemLab | Статус на 07:17, пятница*' and not any(k in t for k in SCHETCHIKI), t       # Z110 п. 4: вид по образцу владельца
+    assert not any(k in plan for k in ('принято', 'по плану дня', 'без проверки', '📋')), plan
+    assert 'Нет свежих данных: Salad, Clore' in t and 'Готовность проекта: пока не рассчитана' in t, t                  # Salad не читается, Clore закрыт — словами, не нулями
     assert (r['schetchiki']['prinyato'], r['schetchiki']['vsego']) == (0, 2) and r['schetchiki']['ne_vidno'] == ['Salad', 'Clore']
     j = tmp_path / 'zhurnal' / 'obhod-schetchiki.jsonl'
     z = dv.zhurnal_schetchikov(r, at('07:17'), str(j))
@@ -151,7 +152,7 @@ def test_dostavka_korotko_plan_polno_i_kvitanciya(tmp_path):
     r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom, voprosy=[Q1, staryj])
     korot = open(r['fayl'], encoding='utf-8').read().splitlines()
     poln = open(r['fayl_plan'], encoding='utf-8').read().splitlines()
-    assert len(korot) <= sv.MAKS_STROK and korot[-1] == Q1 and staryj not in korot and len(poln) > len(korot)
+    assert Q1 in korot and korot.index(Q1) < korot.index('Детально:') and staryj not in korot and len(poln) >= len(korot) and sum(map(len, korot)) < 3800
     assert staryj in poln and r['voprosov_v_plan'] == 1                                            # не по формату — владельцу не в сообщение, а в /plan
     assert any('не по формату' in x and '7, 8' in x for x in r['direktoru'])                       # …и предупреждение директору
     with s.tx(akt, True) as c:

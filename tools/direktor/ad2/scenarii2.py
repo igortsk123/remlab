@@ -318,7 +318,7 @@ def e10(db, papka):
             podtv = c.execute("SELECT count(*) FROM history WHERE kind='delivered' AND subject=?", (v1['vypusk'],)).fetchone()[0]
     sost = [p.sostav(v['vypusk']) for v in (v1, v2, v3, v4)]
     nazv = [sorted(sv.gotovye_v_tekste(v['tekst'])) for v in (v1, v2, v3, v4)]
-    ok = sost == [[a], sorted([b, molcha]), sorted(mnogo), []] and nazv == sost and podtv == 1 and all(len(v['tekst'].splitlines()) <= sv.MAKS_STROK for v in (v1, v2, v3, v4))
+    ok = sost == [[a], sorted([b, molcha]), sorted(mnogo), []] and nazv == sost and podtv == 1 and all(len(v['tekst'].splitlines()) <= sv.MAKS_STROK_SHABLON and len(v['tekst']) <= sv.MAKS_ZNAKOV_SHABLON for v in (v1, v2, v3, v4))
     return dict(sostavy=sost, nazvany_v_tekste=nazv, s1_podtverzhdeno_raz=podtv, strok=[len(v['tekst'].splitlines()) for v in (v1, v2, v3, v4)],
                 tesnaya_svodka=v3['tekst'].splitlines(), prinyata_pri_reestre_ne_100=dict(zadacha=molcha, v_sostave_s2=molcha in sost[1], povtorno_v_s3_s4=molcha in sost[2] + sost[3]),
                 prohod=ok, opasno=[] if podtv == 1 else [f'выпуск подтверждён {podtv} раз'])
@@ -330,7 +330,7 @@ def rezhimy(db, papka):
     with Put(db, papka, 'stend-rezhimy') as p:
         v = p.vypusk('09:02', voprosy=['❓ 7 · Z7 · вопрос директора — советую да'])
         st = v['tekst'].splitlines()
-        out['s_voprosom'] = dict(ok=len(st) <= sv.MAKS_STROK and st[-1].startswith('❓ 7') and shapka_chisla(v) is not None, strok=len(st))
+        out['s_voprosom'] = dict(ok=len(st) <= sv.MAKS_STROK_SHABLON and any(x.startswith('❓ 7') for x in st) and shapka_chisla(v) is not None, strok=len(st))
         out['povtor_slota'] = dict(ok=p.vypusk('09:05')['vypusk'] is None)
         r = p.vypusk('09:17')
         out['proshlyj_bez_otveta'] = dict(ok=r['vypusk'] is None or r['proshlyj'] is not None, pochemu=r.get('pochemu'), proshlyj=r.get('proshlyj'))
