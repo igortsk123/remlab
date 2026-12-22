@@ -32,6 +32,31 @@ HRANILISHCHE = {'blob_hot_gb': 1000, 'blob_cool_gb': 3000, 'acr_gb': 200, 'trafi
 AZURE_NE_CHITAETSYA_MIN = 15
 KONTROLLER_PULS_S = 120
 
+# Права ключа сторожа в Azure (Z113, директор 22.12: ОДИН источник) — бот @RemLab_Azure_bot строит по ним роль сторожа на группе RemLab.
+# Действие сторожа → права Azure; роль = чтение + объединение. Новое действие сторожа — строкой сюда; роль обновится при новой вставке ключа.
+PRAVA_CHTENIYA = [
+    'Microsoft.Resources/subscriptions/resourceGroups/read', 'Microsoft.Resources/subscriptions/resourceGroups/resources/read',
+    'Microsoft.Compute/virtualMachines/read', 'Microsoft.Compute/virtualMachines/instanceView/read', 'Microsoft.Compute/disks/read',
+    'Microsoft.Compute/virtualMachineScaleSets/read', 'Microsoft.App/jobs/read',
+    'Microsoft.CognitiveServices/accounts/read', 'Microsoft.CognitiveServices/accounts/deployments/read',
+    'Microsoft.Insights/metrics/read', 'Microsoft.Insights/eventtypes/values/read',
+    'Microsoft.Authorization/roleAssignments/read',   # бот сверяет, что у ключа сторожа нет лишних ролей; сторож находит назначение контроллера
+]
+PRAVA_DEJSTVIJ = {
+    'osvobodit_vm': ['Microsoft.Compute/virtualMachines/deallocate/action', 'Microsoft.Compute/virtualMachines/powerOff/action',
+                     'Microsoft.Compute/virtualMachineScaleSets/deallocate/action'],
+    'udalit_vm_s_diskami': ['Microsoft.Compute/virtualMachines/delete', 'Microsoft.Compute/disks/delete',
+                            'Microsoft.Compute/virtualMachineScaleSets/delete'],          # денежный предел: «удалить VM с дисками»
+    'ostanovit_ca_job': ['Microsoft.App/jobs/stop/action'],
+    'udalit_openai': ['Microsoft.CognitiveServices/accounts/deployments/delete'],       # денежный предел: «удалить развёртывания OpenAI»
+    # снять Contributor у контроллера (третье срабатывание, денежный предел). Только с условием на назначении роли
+    # (бот, ABAC): удалить можно лишь назначение роли CONTRIBUTOR у KONTROLLER — чужие роли ключ снять не может.
+    'snyat_rol_kontrollera': ['Microsoft.Authorization/roleAssignments/delete'],
+}
+ROL_DEJSTVIYA = PRAVA_CHTENIYA + sorted({p for v in PRAVA_DEJSTVIJ.values() for p in v})
+CONTRIBUTOR = 'b24988ac-6180-42a0-ab88-20f7382dd24c'   # встроенная роль Contributor — её сторож снимает у контроллера
+KONTROLLER = 'remlab-controller'                       # имя приложения контроллера в Entra ID
+
 SHEMA = '''
 CREATE TABLE IF NOT EXISTS rashod(ts TEXT NOT NULL, summa REAL NOT NULL, resurs TEXT, chto TEXT);
 CREATE TABLE IF NOT EXISTS srabatyvaniya(ts TEXT NOT NULL, klyuch TEXT NOT NULL UNIQUE, resurs TEXT, prichina TEXT, deistvie TEXT, schet INTEGER NOT NULL);

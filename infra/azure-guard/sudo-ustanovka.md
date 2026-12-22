@@ -25,15 +25,15 @@ sudo install -d -o root -g root -m 755 /opt/remlab-guard
 Откат: `sudo rmdir` пустых папок.
 
 ```bash
-for f in klyuch_bot.py chto_zapushcheno.py; do git -C ~/igor/remlab show $C:tools/azure/bot/$f > /tmp/rg-$f; done
-sudo install -o root -g root -m 644 /tmp/rg-klyuch_bot.py /opt/remlab-guard/klyuch_bot.py
-sudo install -o root -g root -m 644 /tmp/rg-chto_zapushcheno.py /opt/remlab-guard/chto_zapushcheno.py
+for f in bot/klyuch_bot.py bot/chto_zapushcheno.py storozh/remlab_guard.py; do
+  git -C ~/igor/remlab show $C:tools/azure/$f > /tmp/rg-${f#*/} && sudo install -o root -g root -m 644 /tmp/rg-${f#*/} /opt/remlab-guard/${f#*/}
+done
 for u in remlab-guard-bot.service remlab-guard-klyuch.path remlab-guard-klyuch.service; do
   git -C ~/igor/remlab show $C:infra/azure-guard/$u > /tmp/rg-$u && sudo install -o root -g root -m 644 /tmp/rg-$u /etc/systemd/system/$u
 done
 sudo systemctl daemon-reload
 ```
-Зачем: код и юниты ровно из коммита. Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
+Зачем: код и юниты ровно из коммита; `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
 `systemd-analyze security remlab-guard-bot.service` — оценка ниже 2,0 («OK»). Откат: файлы в `~/remlab-logs/_k-ubore/` + daemon-reload.
 
 ```bash
@@ -44,10 +44,11 @@ sudo install -o remlab-guard -g remlab-guard -m 400 /home/pakar/.config/remlab-a
 
 ```bash
 cat /etc/remlab-guard/bot.token; cat /etc/remlab-guard/guard.env; ls /etc/remlab-guard
+ls /var/lib/remlab-guard; cat /var/lib/remlab-guard/bot.log; cp /etc/remlab-guard/guard.env /tmp/x
 sudo -u remlab-guard env GUARD_BOT_TOKEN=/etc/remlab-guard/bot.token GUARD_ENV=/etc/remlab-guard/guard.env \
   GUARD_STATE=/var/lib/remlab-guard python3 -I -B /opt/remlab-guard/klyuch_bot.py --proba
 ```
-Зачем: проверка владельца (TG 4624) — под `pakar` всё закрыто, под `remlab-guard` бот видит своё. Ждём: три раза
+Зачем: проверка владельца (TG 4624) — под `pakar` всё закрыто, под `remlab-guard` бот видит своё. Ждём: шесть раз
 `Permission denied`; проба — `проба: всё закрыто и на месте`, без сети. Откат: не нужен.
 
 ## Блок 2 — запуск (фаза 2, только после слова директора/владельца)

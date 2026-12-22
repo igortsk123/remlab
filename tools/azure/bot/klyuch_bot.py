@@ -5,10 +5,14 @@
   1. слушает ТОЛЬКО личный чат владельца (from.id = chat.id = 95903801); остальным — тишина и строка в журнал (без текста);
   2. сообщение с ключом УДАЛЯЕТ сразу, до любого другого шага (deleteMessage);
   3. разбирает ключ (JSON `az ad sp create-for-rbac` / `--sdk-auth` или строки AZURE_*=…), проверяет формат;
-  4. этим ключом создаёт УЗКИЙ ключ сторожа: приложение `remlab-guard-auto` + секрет на 365 дн.; своя роль на группах «RemLab»
-     (чтение, остановка и удаление машин, снятие ролей у контроллера) + Cost Management Reader (чтение расходов);
-  5. проверяет узкий ключ вызовами ТОЛЬКО на чтение (группа, расходы, список его ролей — ничего лишнего);
-  6. пишет в файл 600 (папка 700) ТОЛЬКО узкий ключ; исходный не сохраняется нигде (только в памяти на время шагов);
+  4. делает УЗКИЙ ключ сторожа — одним из двух путей:
+     (б) ключ может создавать приложения (Graph) — новое приложение `remlab-guard-auto` + секрет на 365 дн.;
+     (а) не может, но это ключ `remlab-guard`, который владелец создал в портале (Contributor + User Access Administrator на RemLab;
+         директор 22.12, ❓8) — сужает его НА МЕСТЕ: роль сторожа, потом снимает с него Contributor и UAA (UAA — последним);
+     роль сторожа — права из `remlab_guard.ROL_DEJSTVIYA` (один источник со сторожем) на группах «RemLab»; снять роль может только
+     Contributor у `remlab-controller` (условие ABAC на назначении); на подписке — только чтение (Cost Management Reader, Reader);
+  5. проверяет узкий ключ вызовами ТОЛЬКО на чтение (группа, расходы, список его ролей — ничего лишнего, условие на месте);
+  6. пишет в файл 600 (папка 700) ТОЛЬКО узкий ключ; в (б) исходный не сохраняется нигде (только в памяти на время шагов);
   7. отвечает «✅ принят, работает» или «❗ не подошёл: причина» — без ключа.
 Ключи не печатаются, не пишутся в журнал, не попадают в ответы: текст сообщений не журналируется, а всё, что уходит наружу из бота,
 проходит `skryt()` (подмена секретов на «•••»). Одна стандартная библиотека Python; живёт в /opt (root), работает под `remlab-guard`.
@@ -19,6 +23,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -31,8 +36,12 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_ZDES = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _ZDES)
+if not os.path.exists(os.path.join(_ZDES, 'remlab_guard.py')):  # в /opt/remlab-guard — рядом; в репозитории — tools/azure/storozh
+    sys.path.insert(1, os.path.join(os.path.dirname(_ZDES), 'storozh'))
 import chto_zapushcheno as CZ  # noqa: E402 — рядом в /opt/remlab-guard
+import remlab_guard as RG  # noqa: E402 — права роли сторожа: один источник со сторожем (директор 22.12, ❓10)
 
 VLADELEC = 95903801
 KNOPKA = '🔑 Ключ Azure'
@@ -50,22 +59,12 @@ LOGIN = 'https://login.microsoftonline.com'
 COST_READER = '72fafb9e-0641-4937-9268-a91bfd8191a3'  # встроенная роль Cost Management Reader
 READER = 'acdd72a7-3385-48ef-bd42-f6fdba7d9c94'  # встроенная роль Reader — только чтение, для «Что запущено» по всей подписке
 KNOPKA_ZAPUSHCHENO = '🟢 Что запущено'
-# своя роль сторожа на группах «RemLab»: видеть, гасить и удалять вычисления, снимать роли у контроллера (лестница §3а); больше ничего
-DEJSTVIYA = [
-    'Microsoft.Resources/subscriptions/resourceGroups/read',
-    'Microsoft.Resources/subscriptions/resourceGroups/resources/read',
-    'Microsoft.Compute/virtualMachines/read', 'Microsoft.Compute/virtualMachines/instanceView/read',
-    'Microsoft.Compute/virtualMachines/deallocate/action', 'Microsoft.Compute/virtualMachines/powerOff/action',
-    'Microsoft.Compute/virtualMachines/delete', 'Microsoft.Compute/disks/read',
-    'Microsoft.Compute/virtualMachineScaleSets/read', 'Microsoft.Compute/virtualMachineScaleSets/deallocate/action',
-    'Microsoft.Compute/virtualMachineScaleSets/delete',
-    'Microsoft.App/jobs/read', 'Microsoft.App/jobs/stop/action',
-    'Microsoft.CognitiveServices/accounts/read', 'Microsoft.CognitiveServices/accounts/deployments/read',
-    'Microsoft.CognitiveServices/accounts/deployments/delete',
-    'Microsoft.Insights/metrics/read', 'Microsoft.Insights/eventtypes/values/read',
-    # права на роли — только чтение (бот сверяет, что у узкого ключа нет лишних ролей); delete дал бы ключу снимать чужие роли в группе
-    'Microsoft.Authorization/roleAssignments/read',
-]
+DEJSTVIYA = RG.ROL_DEJSTVIYA  # своя роль сторожа на группах «RemLab» — ровно то, что делает сторож (лестница §3а)
+CONTRIBUTOR = RG.CONTRIBUTOR
+UAA = '18d7d88d-d35e-4fb5-a5c3-7773c20a72d9'  # встроенная User Access Administrator
+SHIROKIE = {CONTRIBUTOR: 'Contributor', UAA: 'User Access Administrator'}  # снимаются с ключа владельца при сужении на месте (а)
+SNYAT_ROL = 'Microsoft.Authorization/roleAssignments/delete'
+IMYA_NA_MESTE = 'remlab-guard'
 GUID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
 GUID_V_TEKSTE = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
 SEKRET = re.compile(r'^[A-Za-z0-9~._\-]{20,128}$')
@@ -73,6 +72,10 @@ SEKRET = re.compile(r'^[A-Za-z0-9~._\-]{20,128}$')
 
 class Otkaz(Exception):
     """Понятная владельцу причина — без ключа и без тела ответа Azure."""
+
+
+class NetGraph(Otkaz):
+    """Ключ не может создавать приложения — путь (б) закрыт; бот пробует сузить этот ключ на месте (а)."""
 
 
 # ── ввод-вывод: одна функция сети, подменяется в тестах ─────────────────────────────────────────────────────────────
@@ -119,6 +122,7 @@ IMENA = {
     'client': ('appid', 'clientid', 'azure_client_id', 'client_id', 'applicationid'),
     'secret': ('password', 'clientsecret', 'azure_client_secret', 'client_secret', 'secret', 'value'),
     'sub': ('subscription', 'subscriptionid', 'azure_subscription_id', 'subscription_id'),
+    'srok': ('expires', 'enddatetime', 'end_date', 'enddate', 'expiry', 'srok', 'azure_key_expires'),  # необязательно: колонка Expires в портале
 }
 
 
@@ -152,7 +156,20 @@ def razobrat(tekst: str) -> dict:
         raise Otkaz('формат: нет секрета (password/clientSecret)')
     if k['sub'] and not GUID.match(k['sub']):
         raise Otkaz('формат: subscription — не GUID')
+    if k['srok']:
+        k['srok'] = razobrat_srok(k['srok'])
     return k
+
+
+def razobrat_srok(v: str) -> datetime:
+    """Срок секрета из портала: 2027-06-30, 30/06/2027, 30.06.2027 (колонка Expires); время — конец дня UTC."""
+    for f in ('%Y-%m-%dT%H:%M:%SZ', '%Y-%m-%d', '%d/%m/%Y', '%d.%m.%Y', '%m/%d/%Y'):
+        try:
+            d = datetime.strptime(v.strip(), f).replace(tzinfo=timezone.utc)
+            return d if 'T' in f else d.replace(hour=23, minute=59, second=59)
+        except ValueError:
+            continue
+    raise Otkaz('формат: срок (expires) — дата вида 2027-06-30')
 
 
 # ── Azure ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -188,6 +205,17 @@ class Azure:
             if i + 1 < popytok:
                 self.spat(10)  # новый ключ расходится по Azure до минуты
         raise Otkaz(prichina_aad(d))
+
+    def oid(self) -> str:
+        """Id входа (service principal) этого ключа — из поля oid его же токена ARM; Graph не нужен."""
+        try:
+            chast = self.token(ARM).split('.')[1]
+            oid = json.loads(base64.urlsafe_b64decode(chast + '=' * (-len(chast) % 4))).get('oid', '')
+        except (IndexError, ValueError):
+            oid = ''
+        if not GUID.match(oid):
+            raise Otkaz('не понял, чей это ключ (в токене Azure нет oid)')
+        return oid
 
     def zapros(self, method: str, base: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         scope = ARM if base == ARM else 'https://graph.microsoft.com'
@@ -228,6 +256,7 @@ def sozdat_uzkij(az: Azure, sub: str, gruppy: list[str], sejchas: datetime, prez
         if st != 200:
             raise Otkaz(f'ключ не видит группу «{g}» (код {kod_oshibki(d) or st})')
     app = najti_ili_sozdat_app(az, prezhnij_client)
+    kontroller = najti_kontroller(az, sub, gruppy, krome=(az.oid(),))  # до первой записи в ARM: не нашли — ролей не раздавали
     st, sp = az.zapros('GET', GRAPH, f"/servicePrincipals(appId='{app['appId']}')")
     if st != 200:
         st, sp = az.zapros('POST', GRAPH, '/servicePrincipals', {'appId': app['appId']})
@@ -241,29 +270,56 @@ def sozdat_uzkij(az: Azure, sub: str, gruppy: list[str], sejchas: datetime, prez
         raise Otkaz(f'секрет для сторожа не выдан (код {kod_oshibki(pw) or st})')
     # прежние секреты своего приложения отзываются ПОСЛЕ записи нового ключа (prinyat_klyuch) — сторож не остаётся без ключа
     stare = [s['keyId'] for s in app.get('passwordCredentials') or [] if s.get('keyId') and s['keyId'] != pw.get('keyId')]
-    # роли (ARM): своя роль на группах + чтение расходов на подписке (нельзя — на группах)
+    rol_id, shirina = dat_roli_storozha(az, sub, gruppy, sp['id'], kontroller)
+    return {'tenant': az.tenant, 'client': app['appId'], 'secret': pw['secretText'], 'sub': sub, 'srok': srok,
+            'principal': sp['id'], 'rol': rol_id, 'rashody': shirina['rashody'], 'vidit': shirina['vidit'], 'kontroller': kontroller,
+            'app': app['id'], 'novyj_klyuch': pw.get('keyId'), 'stare': stare, 'sposob': 'novyj'}
+
+
+NET_PRAV_ROLI = 'у ключа нет права раздавать роли в группе RemLab: нужна роль Owner или User Access Administrator на группу'
+
+
+def uslovie_snyatiya(kontroller: str) -> str:
+    """Условие ABAC на назначении роли сторожа: снимать (roleAssignments/delete) — только Contributor у контроллера;
+    все прочие действия роли — без условия. Чужую роль, роль владельца, UAA, Owner ключ сторожа не снимет."""
+    return ("((!(ActionMatches{'" + SNYAT_ROL + "'})) OR "
+            f"(@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {{{CONTRIBUTOR}}}"
+            f" AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAnyValues:GuidEquals {{{kontroller}}}))")
+
+
+def prostoe(uslovie: str) -> str:
+    return re.sub(r'\s+', '', uslovie).lower()
+
+
+def dat_roli_storozha(az: Azure, sub: str, gruppy: list[str], principal: str, kontroller: str, est: list | None = None):
+    """Своя роль на группах (с условием на снятие) + чтение на подписке (нельзя — на группах). est — уже имеющиеся роли (а)."""
     oblasti = [f'/subscriptions/{sub}/resourceGroups/{g}' for g in gruppy]
     rol_id = guid_dlya('rol', sub)
     st, d = az.zapros('PUT', ARM, f'{oblasti[0]}/providers/Microsoft.Authorization/roleDefinitions/{rol_id}?api-version=2022-04-01',
                       {'properties': {'roleName': 'RemLab Guard (сторож денег)', 'type': 'CustomRole',
-                                      'description': 'Z113: видеть, гасить и удалять вычисления в RemLab, снимать роли контроллеру',
+                                      'description': 'Z113: видеть, гасить и удалять вычисления в RemLab; снимать только Contributor у '
+                                                     + RG.KONTROLLER + ' (условие на назначении)',
                                       'permissions': [{'actions': DEJSTVIYA, 'notActions': []}], 'assignableScopes': oblasti}})
     if st == 403:
-        raise Otkaz('у ключа нет права раздавать роли в группе RemLab: нужна роль Owner или User Access Administrator на группу')
+        raise Otkaz(NET_PRAV_ROLI)
     if st not in (200, 201):
         raise Otkaz(f'роль сторожа не создалась (код {kod_oshibki(d) or st})')
     rd = f'/subscriptions/{sub}/providers/Microsoft.Authorization/roleDefinitions/'
     for o in oblasti:
-        st, d = naznachit(az, o, rd + rol_id, sp['id'])
+        st, d = naznachit(az, o, rd + rol_id, principal, uslovie=uslovie_snyatiya(kontroller))
         if st == 403:
-            raise Otkaz('у ключа нет права раздавать роли в группе RemLab: нужна роль Owner или User Access Administrator на группу')
+            raise Otkaz(NET_PRAV_ROLI)
         if st not in (200, 201, 409):  # 409 RoleAssignmentExists — уже есть, это норма при повторе
             raise Otkaz(f'роль сторожу не назначена (код {kod_oshibki(d) or st})')
     # только чтение на всю подписку: расходы (Cost Management Reader) и «Что запущено» по всем группам (Reader);
     # нет прав на подписке — то же на группах RemLab, и бот честно пишет, что видит только их
+    na_podpiske = {r['rol'] for r in est or [] if r['scope'].lower() == f'/subscriptions/{sub}'.lower()}
     shirina = {}
     for imya, rol in (('rashody', COST_READER), ('vidit', READER)):
-        st, d = naznachit(az, f'/subscriptions/{sub}', rd + rol, sp['id'])
+        if rol in na_podpiske:  # владелец уже дал её на подписке (приложение А, шаг 6) — второй раз не назначаем
+            shirina[imya] = 'подписка'
+            continue
+        st, d = naznachit(az, f'/subscriptions/{sub}', rd + rol, principal)
         if st in (200, 201, 409):
             shirina[imya] = 'подписка'
             continue
@@ -271,13 +327,94 @@ def sozdat_uzkij(az: Azure, sub: str, gruppy: list[str], sejchas: datetime, prez
             raise Otkaz(f'роль чтения не назначена (код {kod_oshibki(d) or st})')
         shirina[imya] = 'группы RemLab'
         for o in oblasti:
-            st, d = naznachit(az, o, rd + rol, sp['id'])
+            st, d = naznachit(az, o, rd + rol, principal)
             if st not in (200, 201, 409):
                 raise Otkaz(f'роль чтения не назначена (код {kod_oshibki(d) or st})')
-    chtenie_rashodov = shirina['rashody']
-    return {'tenant': az.tenant, 'client': app['appId'], 'secret': pw['secretText'], 'sub': sub, 'srok': srok,
-            'principal': sp['id'], 'rol': rol_id, 'rashody': chtenie_rashodov, 'vidit': shirina['vidit'],
-            'app': app['id'], 'novyj_klyuch': pw.get('keyId'), 'stare': stare}
+    return rol_id, shirina
+
+
+def roli_vhoda(az: Azure, sub: str, gruppy: list[str], principal: str) -> list[dict]:
+    """Роли входа, действующие на группах RemLab (и унаследованные с подписки): [{id, rol, scope, uslovie}]."""
+    flt = urllib.parse.quote(f"assignedTo('{principal}')")
+    out = {}
+    for g in gruppy:
+        st, d = az.zapros('GET', ARM, f'/subscriptions/{sub}/resourceGroups/{g}/providers/Microsoft.Authorization/roleAssignments'
+                                      f'?api-version=2022-04-01&$filter={flt}')
+        if st != 200:
+            raise Otkaz(f'ключ не видит свои роли (код {kod_oshibki(d) or st})')
+        for a in d.get('value', []):
+            p = a.get('properties', {})
+            out[a.get('id', '')] = {'id': a.get('id', ''), 'rol': p.get('roleDefinitionId', '').rsplit('/', 1)[-1],
+                                    'scope': p.get('scope', ''), 'uslovie': p.get('condition') or ''}
+    return list(out.values())
+
+
+def najti_kontroller(az: Azure, sub: str, gruppy: list[str], krome: tuple = ()) -> str:
+    """Id входа `remlab-controller`: по имени через Graph; нет права — единственное приложение с Contributor на группе (кроме своих)."""
+    st, d = az.zapros('GET', GRAPH, '/servicePrincipals?$filter=' + urllib.parse.quote(f"displayName eq '{RG.KONTROLLER}'"))
+    if st == 200:
+        v = [s.get('id') for s in d.get('value', []) if GUID.match(str(s.get('id', '')))]
+        if len(v) == 1:
+            return v[0]
+        if len(v) > 1:
+            raise Otkaz(f'в каталоге несколько приложений «{RG.KONTROLLER}» — не знаю, у какого снимать роль')
+    kandidaty = set()
+    flt = urllib.parse.quote('atScope()')
+    for g in gruppy:
+        st, d = az.zapros('GET', ARM, f'/subscriptions/{sub}/resourceGroups/{g}/providers/Microsoft.Authorization/roleAssignments'
+                                      f'?api-version=2022-04-01&$filter={flt}')
+        if st != 200:
+            raise Otkaz(f'ключ не видит роли в группе «{g}» (код {kod_oshibki(d) or st})')
+        for a in d.get('value', []):
+            p = a.get('properties', {})
+            if (p.get('roleDefinitionId', '').rsplit('/', 1)[-1] == CONTRIBUTOR and p.get('principalType') == 'ServicePrincipal'
+                    and p.get('principalId') not in krome):
+                kandidaty.add(p.get('principalId'))
+    if len(kandidaty) == 1:
+        return kandidaty.pop()
+    raise Otkaz(f'не нашёл «{RG.KONTROLLER}» однозначно (приложений с Contributor на RemLab: {len(kandidaty)}) — '
+                'без него сторожу нечего снимать')
+
+
+def suzit_na_meste(az: Azure, sub: str, gruppy: list[str]) -> dict:
+    """(а) Ключ владельца `remlab-guard` (Contributor + UAA на RemLab) сделать узким: роль сторожа с условием, чтение,
+    потом снять Contributor и UAA (UAA — последним: им и снимаем). Всё проверяется ДО первой записи; повтор — с того же места."""
+    ya = az.oid()
+    roli = roli_vhoda(az, sub, gruppy, ya)
+    rol_id = guid_dlya('rol', sub)
+    dopustimo = {CONTRIBUTOR, UAA, COST_READER, READER, rol_id}
+    chuzhie = [r for r in roli if r['rol'] not in dopustimo]
+    if chuzhie:
+        raise Otkaz(f'у ключа есть роли кроме Contributor, User Access Administrator и чтения ({len(chuzhie)}) — '
+                    'сужать его на месте не буду; ничего не менял')
+    grp = {f'/subscriptions/{sub}/resourceGroups/{g}'.lower() for g in gruppy}
+    shirokie = [r for r in roli if r['rol'] in SHIROKIE]
+    vyshe = [r for r in shirokie if r['scope'].lower() not in grp]
+    if vyshe:
+        raise Otkaz(f'роль {SHIROKIE[vyshe[0]["rol"]]} у ключа дана на всю подписку — снять её отсюда нельзя; ничего не менял')
+    svoya = [r for r in roli if r['rol'] == rol_id]
+    if svoya and not shirokie:  # уже сужен (повторная вставка): ничего не пишем, только проверка и запись файла
+        kontroller = next((g for g in GUID_V_TEKSTE.findall(svoya[0]['uslovie']) if g != CONTRIBUTOR), '')
+        na_podpiske = {r['rol'] for r in roli if r['scope'].lower() == f'/subscriptions/{sub}'.lower()}
+        shirina = {k: 'подписка' if rol in na_podpiske else 'группы RemLab' for k, rol in (('rashody', COST_READER), ('vidit', READER))}
+        return {'tenant': az.tenant, 'client': az.client, 'secret': az._secret, 'sub': sub, 'srok': None,
+                'principal': ya, 'rol': rol_id, 'rashody': shirina['rashody'], 'vidit': shirina['vidit'], 'kontroller': kontroller,
+                'app': None, 'novyj_klyuch': None, 'stare': [], 'sposob': 'na_meste', 'snyato': []}
+    if not any(r['rol'] == UAA for r in shirokie):
+        raise Otkaz(NET_PRAVA_GRAPH + '; сузить этот ключ на месте тоже нельзя — ' + NET_PRAV_ROLI)
+    kontroller = najti_kontroller(az, sub, gruppy, krome=(ya,))
+    _, shirina = dat_roli_storozha(az, sub, gruppy, ya, kontroller, est=roli)
+    snyato = []
+    for r in sorted(shirokie, key=lambda r: r['rol'] == UAA):  # UAA — последним
+        st, d = az.zapros('DELETE', ARM, f"{r['id']}?api-version=2022-04-01")
+        if st not in (200, 204, 404):
+            ostalos = ', '.join(SHIROKIE[x['rol']] for x in shirokie if SHIROKIE[x['rol']] not in snyato)
+            raise Otkaz(f'роль сторожа дана, но снять с ключа не смог: {ostalos} (код {kod_oshibki(d) or st}). '
+                        'Вставьте ключ ещё раз — продолжу с этого места')
+        snyato.append(SHIROKIE[r['rol']])
+    return {'tenant': az.tenant, 'client': az.client, 'secret': az._secret, 'sub': sub, 'srok': None,
+            'principal': ya, 'rol': rol_id, 'rashody': shirina['rashody'], 'vidit': shirina['vidit'], 'kontroller': kontroller,
+            'app': None, 'novyj_klyuch': None, 'stare': [], 'sposob': 'na_meste', 'snyato': snyato}
 
 
 NET_PRAVA_GRAPH = ('у ключа нет права создавать ключи: нужно разрешение Microsoft Graph «Application.ReadWrite.OwnedBy» '
@@ -299,7 +436,7 @@ def najti_ili_sozdat_app(az: Azure, prezhnij_client: str | None) -> dict:
     st, app = az.zapros('POST', GRAPH, '/applications', {'displayName': IMYA_UZKOGO, 'signInAudience': 'AzureADMyOrg',
                                                          'notes': 'Z113: ключ сторожа денег, создал @RemLab_Azure_bot'})
     if st == 403:
-        raise Otkaz(NET_PRAVA_GRAPH)
+        raise NetGraph(NET_PRAVA_GRAPH)
     if st not in (200, 201):
         raise Otkaz(f'приложение для сторожа не создалось (код {kod_oshibki(app) or st})')
     return app
@@ -317,11 +454,14 @@ def otozvat(az: Azure, app_id: str, klyuchi: list) -> int:
     return n
 
 
-def naznachit(az: Azure, oblast: str, rol: str, principal: str, popytok: int = 12) -> tuple[int, dict]:
+def naznachit(az: Azure, oblast: str, rol: str, principal: str, popytok: int = 12, uslovie: str | None = None) -> tuple[int, dict]:
     nid = guid_dlya('nazn', oblast, rol, principal)
+    svojstva = {'roleDefinitionId': rol, 'principalId': principal, 'principalType': 'ServicePrincipal'}
+    if uslovie:
+        svojstva.update(condition=uslovie, conditionVersion='2.0')
     for i in range(popytok):
         st, d = az.zapros('PUT', ARM, f'{oblast}/providers/Microsoft.Authorization/roleAssignments/{nid}?api-version=2022-04-01',
-                          {'properties': {'roleDefinitionId': rol, 'principalId': principal, 'principalType': 'ServicePrincipal'}})
+                          {'properties': svojstva})
         if st == 400 and kod_oshibki(d) == 'PrincipalNotFound' and i + 1 < popytok:
             az.spat(10)  # новый вход ещё не дошёл до ARM
             continue
@@ -348,17 +488,16 @@ def proverit_uzkij(uz: dict, gruppy: list[str], net=http, spat=time.sleep) -> No
                        'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}}}})
     if st != 200:
         raise Otkaz(f'узкий ключ не читает расходы (код {kod_oshibki(d) or st})')
-    flt = urllib.parse.quote(f"assignedTo('{uz['principal']}')")
-    dopustimo = {uz['rol'], COST_READER, READER}
-    lishnie = []
-    for g in gruppy:  # список в группе включает и унаследованные с подписки
-        st, d = az.zapros('GET', ARM, f'/subscriptions/{sub}/resourceGroups/{g}/providers/Microsoft.Authorization/roleAssignments'
-                                      f'?api-version=2022-04-01&$filter={flt}')
-        if st != 200:
-            raise Otkaz(f'узкий ключ не видит свои роли (код {kod_oshibki(d) or st})')
-        lishnie += [a for a in d.get('value', []) if a.get('properties', {}).get('roleDefinitionId', '').rsplit('/', 1)[-1] not in dopustimo]
+    try:
+        roli = roli_vhoda(az, sub, gruppy, uz['principal'])  # список в группе включает и унаследованные с подписки
+    except Otkaz as e:
+        raise Otkaz('узкий ' + str(e))
+    lishnie = [r for r in roli if r['rol'] not in {uz['rol'], COST_READER, READER}]
     if lishnie:
         raise Otkaz(f'у ключа сторожа лишние роли ({len(lishnie)}) — не сохраняю')
+    nado = uslovie_snyatiya(uz['kontroller']) if uz.get('kontroller') else None
+    if any(r['rol'] == uz['rol'] and (not nado or prostoe(r['uslovie']) != prostoe(nado)) for r in roli):
+        raise Otkaz('на роли сторожа нет условия «снимать только Contributor у ' + RG.KONTROLLER + '» — не сохраняю')
 
 
 # ── файл ключа ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -372,7 +511,8 @@ def zapisat_klyuch(path: str, uz: dict, gruppy: list[str], sejchas: datetime) ->
         ('AZURE_SUBSCRIPTION_ID', uz['sub']), ('AZURE_RESOURCE_GROUP', ','.join(gruppy)),
         ('AZURE_COST_SCOPE', 'subscription' if uz['rashody'] == 'подписка' else 'group'),
         ('AZURE_READ_SCOPE', 'subscription' if uz.get('vidit') == 'подписка' else 'group'),
-        ('AZURE_KEY_CREATED', sejchas.strftime('%Y-%m-%dT%H:%M:%SZ')), ('AZURE_KEY_EXPIRES', uz['srok'].strftime('%Y-%m-%dT%H:%M:%SZ'))])
+        ('AZURE_KEY_CREATED', sejchas.strftime('%Y-%m-%dT%H:%M:%SZ')),
+        ('AZURE_KEY_EXPIRES', uz['srok'].strftime('%Y-%m-%dT%H:%M:%SZ') if uz.get('srok') else '')])
     tmp = path + '.tmp'
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, 'w') as f:
@@ -502,21 +642,34 @@ class Bot:
             az = Azure(isxodnyj['tenant'], isxodnyj['client'], isxodnyj['secret'], self.net, self.spat)
             sub = vybrat_podpisku(az, isxodnyj['sub'])
             prezhnij = chitat_pole(self.klyuch_file, 'AZURE_CLIENT_ID')
-            uz = sozdat_uzkij(az, sub, self.gruppy, self.sejchas(), prezhnij)
+            try:
+                uz = sozdat_uzkij(az, sub, self.gruppy, self.sejchas(), prezhnij)
+            except NetGraph:  # (а) создавать приложения нельзя — сузить сам этот ключ (директор 22.12, ❓8)
+                uz = suzit_na_meste(az, sub, self.gruppy)
+                uz['srok'] = isxodnyj['srok']
             self._sekrety.append(uz['secret'])
             try:
                 proverit_uzkij(uz, self.gruppy, self.net, self.spat)
                 zapisat_klyuch(self.klyuch_file, uz, self.gruppy, self.sejchas())
             except Exception:
-                otozvat(az, uz['app'], [uz['novyj_klyuch']])  # новый секрет не сохранён — отозвать, прежний ключ сторожа цел
+                if uz['sposob'] == 'novyj':
+                    otozvat(az, uz['app'], [uz['novyj_klyuch']])  # новый секрет не сохранён — отозвать, прежний ключ сторожа цел
                 raise
-            otozvano = otozvat(az, uz['app'], uz['stare'])
-            self.log('prinyat', sub=sub[:8], srok=uz['srok'].strftime('%Y-%m-%d'), gruppy=','.join(self.gruppy),
-                     prichina=uz['rashody'], kod=f'otozvano {otozvano}/{len(uz["stare"])}')
-            self.otvet(f'✅ Принят, работает. Сторож получил свой узкий ключ «{IMYA_UZKOGO}»: видит группу '
-                       f'{", ".join(self.gruppy)}, читает расходы ({uz["rashody"]}), может гасить и удалять машины. '
-                       f'Сторож включится сам в течение минуты. Ключ действует до {uz["srok"].strftime("%d.%m.%Y")} — '
-                       f'за {NAPOMNIT_ZA} дней напомню. Ваш ключ я не сохранил.')
+            otozvano = otozvat(az, uz['app'], uz['stare']) if uz['app'] else 0
+            srok = uz['srok'].strftime('%d.%m.%Y') if uz.get('srok') else None
+            self.log('prinyat', sub=sub[:8], srok=uz['srok'].strftime('%Y-%m-%d') if uz.get('srok') else '', gruppy=','.join(self.gruppy),
+                     prichina=uz['rashody'], shag=uz['sposob'], kod=f'otozvano {otozvano}/{len(uz["stare"])}')
+            umeet = (f'видит группу {", ".join(self.gruppy)}, читает расходы ({uz["rashody"]}), может гасить и удалять машины, '
+                     f'снять роль может только Contributor у «{RG.KONTROLLER}»')
+            napomnyu = (f'Ключ действует до {srok} — за {NAPOMNIT_ZA} дней напомню.' if srok else
+                        'Срок ключа я не знаю — пришлите его ещё раз со строкой expires=ГГГГ-ММ-ДД (колонка Expires в портале), и я напомню заранее.')
+            if uz['sposob'] == 'na_meste':
+                snyal = (f'снял с него {" и ".join(uz["snyato"])}, ' if uz['snyato'] else '')
+                self.otvet(f'✅ Принят, работает. Ваш ключ «{IMYA_NA_MESTE}» я сузил: {snyal}теперь он {umeet}. '
+                           f'Сторож включится сам в течение минуты. {napomnyu}')
+            else:
+                self.otvet(f'✅ Принят, работает. Сторож получил свой узкий ключ «{IMYA_UZKOGO}»: {umeet}. '
+                           f'Сторож включится сам в течение минуты. {napomnyu} Ваш ключ я не сохранил.')
         except Otkaz as e:
             self.log('ne_podoshel', prichina=skryt(str(e), self._sekrety))
             self.otvet('❗ Не подошёл: ' + str(e) + '. Ничего не сохранено.')
@@ -529,6 +682,8 @@ class Bot:
 
     def status(self) -> str:
         srok = srok_klyucha(self.klyuch_file)
+        if not srok and chitat_pole(self.klyuch_file, 'AZURE_CLIENT_ID'):
+            return 'Ключ сторожа есть, срок не известен (ключ из портала: App registrations → remlab-guard → Certificates & secrets → Expires).'
         if not srok:
             return f'Ключа у сторожа нет. Нажмите «{KNOPKA}» и вставьте ключ Azure.'
         dni = (srok - self.sejchas()).days
