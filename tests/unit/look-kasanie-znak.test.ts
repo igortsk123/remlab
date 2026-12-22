@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { isDirectPointer, lookDy, TOUCH_LOOK_Y_SIGN } from "@/lib/viewer3d/look-input";
+import { isDirectPointer, lookDy, PLANWALK_TOUCH_X_SIGN, TOUCH_LOOK_Y_SIGN } from "@/lib/viewer3d/look-input";
 
 // Владелец TG 4449/4450: в 3D-туре палец «тащит картинку» (свайп вниз — взгляд вверх), как в панорамах; мышь не меняется; «на любых ссылках».
 // Здесь — знак и «сторож подключения»: каждый вызов `.look(` от события указателя обязан передать `e.pointerType`, иначе страница тихо
@@ -73,10 +73,17 @@ describe("все места управления взглядом подключ
 
   it("Planwalk («Пройтись в 3D»): своя сборка — знак продублирован и равен общей настройке; мышь с блокировкой указателя не тронута", () => {
     const pw = read("public/vendor/planwalk/planwalk.html");
-    expect(pw).toContain(`let LOOK_TOUCH_Y_SIGN=${TOUCH_LOOK_Y_SIGN},Re=new Map;`);
+    expect(pw).toContain(`let LOOK_TOUCH_Y_SIGN=${TOUCH_LOOK_Y_SIGN},LOOK_TOUCH_X_SIGN=${PLANWALK_TOUCH_X_SIGN},Re=new Map;`);
     expect(pw).toContain("W.pitch=wn(W.pitch-(I.clientY-Q.y)*.005*LOOK_TOUCH_Y_SIGN,-1.35,1.35)");
     expect(pw.split("LOOK_TOUCH_Y_SIGN").length - 1).toBe(2);
+    expect(pw).toContain("W.yaw+=(I.clientX-Q.x)*.005*LOOK_TOUCH_X_SIGN,");         // горизонталь касанием: палец вправо — взгляд налево
+    expect(pw.split("LOOK_TOUCH_X_SIGN").length - 1).toBe(2);
     expect(pw).toContain("W.pitch=wn(W.pitch-I.movementY*.0022,-1.35,1.35)");   // мышь: как была
-    expect(pw).toContain("W.yaw+=(I.clientX-Q.x)*.005");                          // горизонталь касанием — как была (владельцу в отчёте)
+    expect(pw).toContain("W.yaw+=I.movementX*.0022");                             // мышь по горизонтали: как была
+  });
+
+  it("знак горизонтали Planwalk: палец вправо — поворот налево (yaw падает), картинка за пальцем", () => {
+    expect(PLANWALK_TOUCH_X_SIGN).toBe(-1);
+    expect(100 * 0.005 * PLANWALK_TOUCH_X_SIGN).toBeLessThan(0);
   });
 });

@@ -67,7 +67,10 @@ test.describe("Planwalk «Пройтись в 3D»: правая половин�
   const plan = JSON.parse(readFileSync("tests/fixtures/trial-plan-clean.json", "utf8")) as unknown;
   const kamera = (page: Page) => page.evaluate(() => (window as unknown as { planwalk: PW }).planwalk.state().camera);
 
-  test("палец вниз по правой половине — взгляд вверх; вверх — вниз", async ({ page }) => {
+  /** Разность углов в градусах, приведённая к (−180; 180] — камера может перейти через ±180°. */
+  const angleDiff = (a: number, b: number) => { let d = (a - b) % 360; if (d > 180) d -= 360; if (d <= -180) d += 360; return d; };
+
+  test("палец вниз по правой половине — взгляд вверх; вверх — вниз; вправо — налево, влево — направо", async ({ page }) => {
     await page.goto("/vendor/planwalk/planwalk.html?issues=0");
     await page.waitForFunction(() => typeof (window as unknown as { planwalk?: PW }).planwalk?.load === "function");
     await page.evaluate((p) => { const w = (window as unknown as { planwalk: PW }).planwalk; w.load(p, "paste"); w.setMode("walk"); }, plan);
@@ -82,11 +85,13 @@ test.describe("Planwalk «Пройтись в 3D»: правая половин�
     const k2 = await kamera(page);
     expect(k2.pitch - k1.pitch, `палец вверх: наклон ${k1.pitch} → ${k2.pitch} (должен падать)`).toBeLessThan(-3);
 
-    // горизонталь Planwalk НЕ «тащит картинку» (палец вправо → поворот вправо, угол растёт) — не менялось, решение владельца отдельно
+    // горизонталь (22.12, ❓26): палец вправо — картинка едет вправо, то есть взгляд поворачивается НАЛЕВО (угол падает); влево — обратно
     const y0 = (await kamera(page)).yaw;
     await palec(page, [240, 300], [340, 300]);
     const y1 = (await kamera(page)).yaw;
-    console.log(`  · Planwalk, палец вправо: угол ${y0} → ${y1} (${y1 > y0 ? "поворот вправо — не «тащит»" : "тащит картинку"})`);
-    expect(Math.abs(y1 - y0)).toBeGreaterThan(5);
+    expect(angleDiff(y1, y0), `палец вправо: угол ${y0} → ${y1} (должен падать — картинка за пальцем)`).toBeLessThan(-3);
+    await palec(page, [340, 300], [240, 300]);
+    const y2 = (await kamera(page)).yaw;
+    expect(angleDiff(y2, y1), `палец влево: угол ${y1} → ${y2} (должен расти)`).toBeGreaterThan(3);
   });
 });
