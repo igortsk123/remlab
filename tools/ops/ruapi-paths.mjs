@@ -2,7 +2,7 @@
 // Z101-Г (Astra v3.6): ИСЧЕРПЫВАЮЩИЙ список того, что русский вход `ruapi.rem-lab.online` пропускает — по методам и путям.
 // Источник — `caddy/ruapi-paths.json`: `rows` — что ОТКРЫТО (метод × путь, куда идёт), `routes` — решение по КАЖДОЙ ручке приложения
 // (`app/**/route.ts`) и каждому её методу: `open` или `closed: причина`. Всё, чего в `rows` нет, на `ruapi.` — 404 (последний `handle`).
-// `caddy/ruapi.snippet.caddy` — Caddy-блок, СОБРАННЫЙ из таблицы этим скриптом; к боевому `Caddyfile` НЕ подключён (релиз 1, Д3 — только по кнопке владельца).
+// `caddy/ruapi.snippet.caddy` — Caddy-блок, СОБРАННЫЙ из таблицы этим скриптом (он же дословно встроен в `caddy/Caddyfile.rem-lab` — новый прод, Z101 Д1); к боевому `Caddyfile` НЕ подключён (релиз 1, Д3 — только по кнопке владельца).
 //   node tools/ops/ruapi-paths.mjs --check   — таблица ↔ код (новая ручка без решения, лишняя строка, платная/служебная ручка открыта, нет лимита) и сниппет ↔ таблица
 //   node tools/ops/ruapi-paths.mjs --write   — пересобрать сниппет из таблицы
 //   node tools/ops/ruapi-paths.mjs --skeleton — заготовка `routes` для новых ручек (все `closed`) — вставить в таблицу и дописать причину
@@ -70,9 +70,10 @@ const q = (s) => (/[\s"]/.test(s) ? JSON.stringify(s) : s);
 export function snippet(table) {
   const L = [];
   L.push("# СОБРАНО `node tools/ops/ruapi-paths.mjs --write` из `caddy/ruapi-paths.json` — руками не править.");
-  L.push("# К боевому `Caddyfile` НЕ подключено (релиз 1, Д3 — только по кнопке владельца). Общие настройки сайта (заголовки, retry_restart, ограничения тела)");
-  L.push("# релиз берёт из соседних блоков; здесь — только «что пропускаем».");
+  L.push("# К боевому `Caddyfile` НЕ подключено (релиз 1, Д3 — только по кнопке владельца). Дословно встроен в `caddy/Caddyfile.rem-lab` (Д1) между метками `>>> ruapi` / `<<< ruapi`.");
+  L.push("# Общие настройки (`site_common`, `retry_restart`) и обработчики `site_demo`, `site_rt` — сниппеты того файла; здесь — только «что пропускаем».");
   L.push(`${table.host} {`);
+  L.push("\timport site_common   # сжатие, журнал без секретов, защитные заголовки (сниппет нового прода `caddy/Caddyfile.rem-lab`)");
   L.push("\t# заслон эксплойта серверных действий Next.js — как в боевом блоке");
   L.push("\t@nextrce {");
   L.push("\t\theader Next-Action *");
@@ -95,6 +96,15 @@ export function snippet(table) {
   L.push('\thandle {\n\t\trespond "Не найдено" 404\n\t}');
   L.push("}");
   return L.join("\n") + "\n";
+}
+
+/** Новый прод (`caddy/Caddyfile.rem-lab`, Z101 Д1): блок ruapi встроен ДОСЛОВНО между метками — тот же текст, что `caddy/ruapi.snippet.caddy`. */
+export const NEW_PROD = "caddy/Caddyfile.rem-lab";
+const MARK_A = "# >>> ruapi\n", MARK_B = "# <<< ruapi\n";
+export function embed(cf, table) {
+  const a = cf.indexOf(MARK_A), b = cf.indexOf(MARK_B);
+  if (a < 0 || b < a) throw new Error(`в ${NEW_PROD} нет меток «>>> ruapi» / «<<< ruapi»`);
+  return cf.slice(0, a + MARK_A.length) + snippet(table) + cf.slice(b);
 }
 
 /** Проверка: список проблем (пусто — всё сходится). */
@@ -144,6 +154,9 @@ export function check(root = ROOT, tableIn = null) {
   }
   const sn = path.join(root, "caddy/ruapi.snippet.caddy");
   if (!fs.existsSync(sn) || fs.readFileSync(sn, "utf8") !== snippet(table)) bad.push("caddy/ruapi.snippet.caddy не совпадает с таблицей: node tools/ops/ruapi-paths.mjs --write");
+  const np = path.join(root, NEW_PROD);
+  if (!fs.existsSync(np)) bad.push(`${NEW_PROD} нет (новый прод, Z101 Д1)`);
+  else { try { if (embed(fs.readFileSync(np, "utf8"), table) !== fs.readFileSync(np, "utf8")) bad.push(`${NEW_PROD}: встроенный блок ruapi не совпадает со сниппетом: node tools/ops/ruapi-paths.mjs --write`); } catch (e) { bad.push(String(e.message)); } }
   const cf = fs.readFileSync(path.join(root, "caddy/Caddyfile"), "utf8");
   if (/ruapi\.rem-lab\.online/.test(cf) && !process.env.RUAPI_RELEASE1) bad.push("боевой Caddyfile уже содержит ruapi — список должен идти из сниппета (релиз 1): задайте RUAPI_RELEASE1=1 и сверьте вручную");
   return bad;
@@ -153,7 +166,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const a = process.argv[2];
   if (a === "--write") {
     fs.writeFileSync(path.join(ROOT, "caddy/ruapi.snippet.caddy"), snippet(loadTable()));
-    console.log("caddy/ruapi.snippet.caddy собран");
+    const np = path.join(ROOT, NEW_PROD);
+    if (fs.existsSync(np)) fs.writeFileSync(np, embed(fs.readFileSync(np, "utf8"), loadTable()));
+    console.log(`caddy/ruapi.snippet.caddy собран${fs.existsSync(np) ? `, блок встроен в ${NEW_PROD}` : ""}`);
   } else if (a === "--skeleton") {
     let t = null;
     try { t = loadTable(); } catch { /* таблицы ещё нет */ }
