@@ -384,7 +384,7 @@
     return moy;
   }
   try { new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { if (MOD.test(e.name)) est[e.name] = 1; }); }).observe({type: 'resource', buffered: true}); } catch (e) {}
-  document.addEventListener('webglcontextlost', function (e) { var p = e.target.parentNode; if (p && p.id === 'vkStage') oshibka = true; }, true);   // телефон отобрал видеопамять
+  document.addEventListener('webglcontextlost', function (e) { var p = e.target.parentNode; if (p && p.id === 'vkStage') oshibka = 'видеопамять отобрана (webglcontextlost)'; }, true);   // телефон отобрал видеопамять; причина строкой — в карточку ошибки оболочки (Z114)
   function gruz() {
     if (window.__preOnly) return;                           // «Загружаю…» — только когда вид просили
     if (want.vid === 'plan') {                              // планировка — не сцена: готова, когда страница открыла чертёж этой комнаты (плашка до этого — «Загружаю планировку…», TG 6268)
@@ -397,13 +397,13 @@
     var k = window.__vidyKvartiry, s = k && k.state(), l = document.getElementById('vkLoad'), done = false;
     if (s && s.open) {
       var vidno = l && getComputedStyle(l).display !== 'none';
-      if (vidno && /Не удалось|Could not/.test(l.textContent)) oshibka = true;
+      if (vidno && /Не удалось|Could not/.test(l.textContent)) oshibka = l.textContent.slice(0, 160);
       done = !vidno && s.ready && (want.vid !== 'tur' || s.style !== 'walk');
       // на телефоне две сцены сразу не держим: пока смотрят квартиру сверху, сцену окна комнаты освобождаем
       if (done && s.style !== 'walk' && typeof isTouchUI === 'function' && isTouchUI() && typeof LIVE !== 'undefined' && LIVE.scene && typeof liveDrop === 'function') liveDrop();
     } else if (want.vid === 'interyer' && okno() && typeof LIVE !== 'undefined') {
       // 3D комнаты выключилось не из-за устройства (не скачалось) — вместо схемы комнаты наша «не загрузилось» с «Повторить» (TG 3430)
-      if (LIVE.ok === false && !/видеоконтекст|медленный кадр|программный рендер|webgl/i.test(String(LIVE.why))) oshibka = true;
+      if (LIVE.ok === false && !/видеоконтекст|медленный кадр|программный рендер|webgl/i.test(String(LIVE.why))) oshibka = 'сцена комнаты не запустилась: ' + String(LIVE.why).slice(0, 140);
       else done = LIVE.ok === false || VW.mode !== 'walk' || (!!liveHere() && LIVE.state !== 'warming');
     }
     var vse = spisokModeley(), gotovy = vse.filter(function (u) { return est[u] || (window.__MC && window.__MC.seen && window.__MC.seen.has(u)); }).length;   // файлы с устройства в журнал загрузок не попадают — считаем и их

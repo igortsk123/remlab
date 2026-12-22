@@ -86,6 +86,17 @@ let gz = {}, gzOt = 0, gzTik = 0;
 // Плашка «Загружаю …» — по выбранной вкладке («интерьер» / «планировку» / «3D вид» / «фотографии», владелец TG 6074, 6268; без «N из M» — непонятно). «Своя» загрузка — этой вкладки И этой комнаты: нажали другую
 // комнату или вкладку — плашка встаёт СРАЗУ, не дожидаясь ответа страницы 3D (она занята сборкой сцены и отвечает с задержкой — это и выглядело как зависание)
 const GRUZ_TEKST = {foto: 'gruzim_foto', interyer: 'gruzim_interyer', plan: 'gruzim_plan', tur: 'gruzim_tur'};
+const imyaFajla = u => String(u || '').split('?')[0].split('/').pop();
+let turSboj = '';                      // ошибка скрипта страницы 3D до её «готова» — в карточку (Z114)
+const KODY_VIDA = ['E-FOTO', 'E-FOTO-DOLGO', 'E-3D', 'E-3D-SKRIPT', 'E-3D-DOLGO'];
+function oshibkaVida(kod, tekst) {     // карточка сторожа (pokaz-sloy STRAZH) поверх вида: код, шаг, браузер, WebGL, время — человек может её сфотографировать
+  const P = globalThis.pokazOshibka;
+  if (!P) return;
+  $('photo').style.visibility = kod === 'E-FOTO' ? 'hidden' : '';   // значок «битой картинки» под карточкой не нужен
+  if (!kod) return KODY_VIDA.forEach(k => P.ubrat(k));
+  P({shag: kod.startsWith('E-FOTO') ? 'foto' : '3d', kod, tekst, myagko: true, mesto: document.querySelector('.view'), povtor: () => $('gpovtor').onclick()});
+}
+
 function gruzka() {
   const est = S.tab === 'foto' && !!D && fotos().length > 0;
   const fotoBeda = est && !!S.fotoBeda && S.fotoBeda === $('photo').getAttribute('src');    // снимок не пришёл (Z114): не тёмная пустота, а «не загрузилось» и «Повторить»
@@ -93,9 +104,15 @@ function gruzka() {
   const tri = S.tab === 'tur' || S.tab === 'interyer' || S.tab === 'plan', box = $('gruz');
   const svoy = tri && gz.vid === S.tab && (S.tab === 'tur' || !gz.komnata || !D || gz.komnata === room().id);
   box.hidden = !(tri || foto) || (svoy && gz.gotovo);
-  if (box.hidden) { gzOt = 0; clearTimeout(gzTik); return; }
+  if (box.hidden) { gzOt = 0; clearTimeout(gzTik); oshibkaVida(''); return; }
   if (!gzOt) { gzOt = Date.now(); gzTik = setTimeout(gruzka, 60500); }
   const beda = (svoy && gz.oshibka) || fotoBeda, pct = svoy ? gz.pct : 0;
+  // карточка ошибки с кодом (Z114): снимок не пришёл, 3D сообщило о сбое, или минута без результата — вместо плашки, с «Повторить»
+  const dolgo = Date.now() - gzOt >= 60000;
+  const kod = fotoBeda ? 'E-FOTO' : beda ? 'E-3D' : !dolgo ? '' : foto ? 'E-FOTO-DOLGO' : turSboj ? 'E-3D-SKRIPT' : 'E-3D-DOLGO';
+  oshibkaVida(kod, fotoBeda ? 'не загрузился снимок ' + imyaFajla(S.fotoBeda) : beda ? (typeof gz.oshibka === 'string' ? gz.oshibka : 'страница 3D сообщила о сбое')
+    : foto ? 'снимок не пришёл за 60 с' : turSboj || 'страница 3D не ответила за 60 с');
+  if (kod) { box.hidden = true; return; }
   $('gtext').textContent = t(beda ? 'nevyshlo' : GRUZ_TEKST[S.tab] || 'gruzim');
   $('gpol').style.width = Math.max(4, pct) + '%';
   $('gpol').parentNode.style.visibility = beda ? 'hidden' : '';   // не загрузилось — полоса хода ни к чему
@@ -597,7 +614,7 @@ $('snimok').onclick = () => {
 $('next').onclick = () => go(1);
 $('gpovtor').onclick = () => {
   if (S.tab === 'foto' && S.fotoBeda) { S.fotoBeda = ''; $('photo').removeAttribute('src'); gzOt = 0; return drawView(); }   // снимок — заново, страницу 3D не трогаем
-  $('d3').dataset.lang = ''; drawView();
+  $('d3').dataset.lang = ''; gzOt = 0; drawView();   // gzOt — минута «долго» (карточка E-3D-DOLGO) считается заново
 };
 $('face').onclick = () => { $('card').hidden = !$('card').hidden; $('face').setAttribute('aria-expanded', String(!$('card').hidden)); };
 $('veil').onclick = e => { if (e.target === $('veil')) $('veil').hidden = true; };
@@ -646,7 +663,12 @@ function podborMesto(open) {
   put('sl', Sh.left - T.left); put('st', Sh.top - T.top); put('sw', Sh.right - Sh.left); put('sh', Sh.bottom - Sh.top);
   root.classList.add('pokaz-shir');
 }
-$('d3').addEventListener('load', () => { podborOtkryt = false; $('d3').style.cssText = ''; });
+$('d3').addEventListener('load', () => {
+  podborOtkryt = false; $('d3').style.cssText = ''; turSboj = '';
+  try {                                // сбой скрипта страницы 3D, пока она не готова, — текстом в карточку «3D не загрузилось» (Z114)
+    $('d3').contentWindow.addEventListener('error', ev => { if (!gotovo && ev && ev.message) turSboj = ev.message + (ev.filename ? ' (' + imyaFajla(ev.filename) + ':' + (ev.lineno || 0) + ')' : ''); });
+  } catch (e) { /* рамка не нашего адреса — не наше */ }
+});
 addEventListener('resize', () => { if (podborOtkryt) podborMesto(true); });
 addEventListener('message', e => {   // от страницы 3D: «готова» и «человек перешёл в другую комнату»
   if (e.origin !== location.origin || !e.data) return;   // без «!D»: в боевом туре данные сами приходят сообщением
@@ -735,4 +757,7 @@ else if (PROD) zapusk(); else json(rel('data', 'pokaz.json')).then(d => {
   draw();
   $('card').hidden = !matchMedia('(min-width:701px)').matches;   // на ПК карточка риелтора открыта, как в кадре; на телефоне — по фото
   $('face').setAttribute('aria-expanded', String(!$('card').hidden));
-}).catch(e => { $('gruz').hidden = true; $('empty').hidden = false; $('empty').textContent = T[S.lang].load; console.error(e); });   // «Загружаем…» сторожа (pokaz-sloy STRAZH) убираем — данных нет
+}).catch(e => {
+  $('gruz').hidden = true; $('empty').hidden = false; $('empty').textContent = T[S.lang].load; console.error(e);
+  if (window.pokazOshibka) window.pokazOshibka({shag: 'dannye', kod: 'E-DANNYE', tekst: String((e && e.message) || e)});   // карточка с кодом (Z114)
+});   // «Загружаем…» сторожа (pokaz-sloy STRAZH) убираем — данных нет

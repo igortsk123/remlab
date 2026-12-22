@@ -1,5 +1,5 @@
 // Показ «как будет /try» (план pokaz-try-01, дизайн владельца TG 3201): слой поверх собранной страницы сотни, `flat215-demo` не трогает.
-// Делает три вещи в папке показа: `index.html` — оболочка по кадру (данные берёт из `pokaz.json`), в `t/index.html` вставляет
+// Делает три вещи в папке показа: `index.html` — оболочка по кадру маленьким первым ответом + `pokaz-oform.css` и `pokaz-skript.js` (Z114; данные берёт из `pokaz.json`), в `t/index.html` вставляет
 // переходник, который по сообщениям оболочки открывает нужный вид и комнату, и пишет `t/sheets.json` — только тур показа (Z114).
 // Повторный запуск переписывает свою же вставку.
 // Вызывается после сборки `t/` (`page_build.mjs` → `inject-sotni.ts`), из корня репозитория:
@@ -8,7 +8,7 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { type Chasti, obolochka, type Vetki, vstavitPerehodnik } from "../../lib/trial/pokaz-sloy";
+import { type Chasti, obolochka, obolochkaFaily, type Vetki, vstavitPerehodnik } from "../../lib/trial/pokaz-sloy";
 // @ts-expect-error — .mjs без типов (тот же файл запускается из командной строки)
 import { proveritPapku, sheetsIndex } from "../flat3d/sotnya-sheets.mjs";
 
@@ -62,7 +62,7 @@ if (typeof process !== "undefined" && process.argv[1] && /inject-pokaz[\w-]*\.(c
   const c = chitat();
   const tour = path.join(site, "t/index.html");
   writeFileSync(tour, vstavitVid(readFileSync(tour, "utf8"), c));
-  writeFileSync(path.join(site, "index.html"), obolochka(c));
+  for (const [imya, tekst] of Object.entries(obolochkaFaily(c))) writeFileSync(path.join(site, imya), tekst);   // маленький index.html + оформление и скрипт файлами (Z114)
   for (const vetka of Object.keys(c.vetki ?? {})) writeFileSync(path.join(site, `index-${vetka}.html`), obolochka(c, undefined, vetka));   // ветки — из той же сборки, одной командой
   copyFileSync(path.join(process.cwd(), "tools/etazhi-stranica/pokaz-rieltor.svg"), path.join(site, "rieltor.svg"));
   const plan = String((JSON.parse(readFileSync(path.join(site, "pokaz.json"), "utf8")) as { plan?: unknown }).plan ?? "");
@@ -70,5 +70,5 @@ if (typeof process !== "undefined" && process.argv[1] && /inject-pokaz[\w-]*\.(c
     (id) => existsSync(path.join(site, "img", `${id}-list.jpg`)))));
   const bez = proveritPapku(site) as string[];   // та же проверка, что у выкладки (`publish-test-dir.sh`)
   if (bez.length) throw new Error(`t/sheets.json: туры без файлов — ${bez.join("; ")}`);
-  console.log("показ: оболочка index.html и переходник в t/index.html записаны в", site);
+  console.log("показ: оболочка index.html (+ pokaz-oform.css, pokaz-skript.js) и переходник в t/index.html записаны в", site);
 }
