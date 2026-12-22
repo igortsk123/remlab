@@ -16841,7 +16841,7 @@ function liveWire(){
   cv.addEventListener('pointerleave',()=>{if(LIVE.scene&&LIVE.scene.hideWalkHint)LIVE.scene.hideWalkHint();});
   cv.addEventListener('pointermove',e=>{if(VW.mv)return;
     if(!p0){hint(e); return;}
-    if(VW.mode!=='walk')return; if(LIVE.scene.hideWalkHint)LIVE.scene.hideWalkHint(); LIVE.scene.look(e.clientX-last.x,e.clientY-last.y); last={x:e.clientX,y:e.clientY};
+    if(VW.mode!=='walk')return; if(LIVE.scene.hideWalkHint)LIVE.scene.hideWalkHint(); LIVE.scene.look(e.clientX-last.x,e.clientY-last.y,e.pointerType); last={x:e.clientX,y:e.clientY};   // тип указателя: палец «тащит картинку» (lib/viewer3d/look-input.ts, TG 4449/4450)
     // повернули взгляд — камера ушла с точки ракурса: подсветки ракурса нет, «Сделать фото» запомнит этот вид (T-20261112-76/2)
     if(!VW.free&&Math.hypot(e.clientX-p0.x,e.clientY-p0.y)>=8){VW.free=true; vwCamsUi();}});
   const up=e=>{if(!VW.mv||!VW.mv.drag)return; e.stopImmediatePropagation(); vwCarryUp(e);};
@@ -18738,13 +18738,13 @@ function quizPick(rule, answers, available, styleColours){
     st.addEventListener('pointermove',function(e){
       var p=pts.get(e.pointerId); if(!sc||!p)return;
       var dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY;
-      if(openStyle==='walk'){ moved+=Math.abs(dx)+Math.abs(dy); sc.look(dx,dy); return; }
+      if(openStyle==='walk'){ moved+=Math.abs(dx)+Math.abs(dy); sc.look(dx,dy,e.pointerType); return; }
       if(pts.size>=2){
         var a=Array.from(pts.values()), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);
         if(lastPinch)sc.zoom(-(d-lastPinch)*4); lastPinch=d; moved=99; return;
       }
       moved+=Math.abs(dx)+Math.abs(dy);
-      if(!e.shiftKey&&e.buttons!==2)sc.look(dx,dy); else sc.pan(-dx*2.2,dy*2.2);
+      if(!e.shiftKey&&e.buttons!==2)sc.look(dx,dy,e.pointerType); else sc.pan(-dx*2.2,dy*2.2);
     });
     var up=function(e){
       var had=pts.delete(e.pointerId);

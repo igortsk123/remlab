@@ -359,7 +359,7 @@ export function Scene3D(props: Scene3DProps): React.ReactElement {
         dragItem(e);
         return;
       }
-      viewerRef.current?.look(dx, dy);
+      viewerRef.current?.look(dx, dy, e.pointerType);
     },
     [movingSlotId, dragItem, rotateDraft],
   );

@@ -56,7 +56,7 @@ export interface FlatScene {
   /** Комната, на которую смотрим/в которой стоим (null — вся квартира). */
   onRoom(fn: (roomId: string | null) => void): () => void;
   /** Пользовательский жест: поворот (px), приближение (см). Виды сверху; «Сверху» не крутится. */
-  look(dxPx: number, dyPx: number): void;
+  look(dxPx: number, dyPx: number, pointerType?: string): void;
   zoom(deltaCm: number): void;
   pan(dxCm: number, dyCm: number): void;
   setSize(width: number, height: number): void;
@@ -116,7 +116,7 @@ export function createFlatScene(canvas: HTMLCanvasElement, opts: FlatSceneOption
     walkTo: (x, y) => viewer.goTo(x, y),
     where: () => viewer.where(),
     onRoom: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
-    look: (dx, dy) => viewer.look(dx, dy),
+    look: (dx, dy, pointerType) => viewer.look(dx, dy, pointerType),
     zoom: (d) => viewer.zoom(d),
     pan: (dx, dy) => viewer.panTop(dx, dy),
     setSize: (w, h) => viewer.setSize(w, h),

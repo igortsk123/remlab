@@ -112,8 +112,9 @@ export interface DemoScene {
   aimLive(): void;
   /** Кадры для нейросети из поз ракурсов (demo-10): JPEG каждого вида и роли предметов, оставшихся коробкой (clay). */
   capture(poses: PhotoPose[], width: number, height: number): Promise<{ frames: Blob[]; clay: string[] }>;
-  /** Повернуть взгляд в прогулке (перетаскивание пальцем/мышью). */
-  look(dx: number, dy: number): void;
+  /** Повернуть взгляд в прогулке (перетаскивание пальцем/мышью). `pointerType` — `e.pointerType`: палец и перо «тащат картинку»
+   *  (вертикаль зеркально, `look-input.ts`), мышь и вызов из кода — как было. */
+  look(dx: number, dy: number, pointerType?: string): void;
   /** Какой предмет под точкой холста: номер в расстановке страницы (как в `update`; картина декора — `items.length` + номер в `decor`,
    *  `sceneSlotIndex`), иначе -1. Тот же номер — у `pins`, `select`, `walkTap`. */
   pick(clientX: number, clientY: number): number;
@@ -434,7 +435,7 @@ export function createDemoScene(canvas: HTMLCanvasElement, opts: DemoSceneOption
         viewer.start();
       }
     },
-    look: (dx, dy) => viewer.look(dx, dy),
+    look: (dx, dy, pointerType) => viewer.look(dx, dy, pointerType),
     focus: (index) => {
       const it = current[index];
       const x = Number(it?.x), y = Number(it?.y);

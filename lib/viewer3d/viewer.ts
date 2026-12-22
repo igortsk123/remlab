@@ -45,6 +45,7 @@ import { followRoute, newRoute, planRoute, slideStep, type RouteState, type Slid
 import { chooseAim, isShadeOverlay, seeThroughWins, type WalkHits } from "@/lib/viewer3d/walk-aim";
 import { createWalkMarker, placeWalkMarker, pulseWalkMarker, type WalkMarker } from "@/lib/viewer3d/walk-marker";
 import { windowAtPoint, windowGap, windowSpot } from "@/lib/viewer3d/window-walk";
+import { lookDy } from "@/lib/viewer3d/look-input";
 
 // ВХОД БЕЗ ФЛАГА (T-20261106-72): прихожая без проёма `isEntrance` — вход угадан стеной; говорим об этом один раз на комнату
 const entranceWarned = new Set<string>();
@@ -1503,7 +1504,9 @@ export class FlatViewer {
     this.keys.delete(code);
   }
 
-  look(dxPx: number, dyPx: number): void {
+  /** Взгляд за сдвигом указателя. `pointerType` — `e.pointerType` события: палец/перо «тащат картинку» (вертикаль зеркально, `look-input.ts`),
+   *  мышь и вызов из кода (тип не указан) — как было. Вид «Сверху» тип не учитывает: там не «голова», а облёт сцены. */
+  look(dxPx: number, dyPx: number, pointerType?: string): void {
     this.faceAt = null;
     if (this.viewMode === "top") {
       // сверху мышь крутит сцену вокруг точки и меняет наклон, а не «голову»
@@ -1518,11 +1521,11 @@ export class FlatViewer {
     if (this.viewMode === "photo" && this.photo) {
       // взгляд из точки съёмки: та же чувствительность, что у прогулки (у позы угол растёт в другую сторону)
       this.photoLook.yaw -= dxPx * 0.22;
-      this.photoLook.pitch = this.clampLook(this.photoLook.pitch - dyPx * 0.18);
+      this.photoLook.pitch = this.clampLook(this.photoLook.pitch - lookDy(dyPx, pointerType) * 0.18);
       return;
     }
     this.heading = (this.heading + dxPx * 0.22 + 360) % 360;
-    this.pitch = this.clampLook(this.pitch - dyPx * 0.18);
+    this.pitch = this.clampLook(this.pitch - lookDy(dyPx, pointerType) * 0.18);
   }
 
   /** Наклон взгляда в пределах: середина видимой полосы холста — ±60° вверх и вниз (`live-eye.ts:lookPitchRange`), фото-поза и прогулка. */
