@@ -409,6 +409,7 @@ except ImportError:      # без numpy детектор не запустить
     np = None
 
 AN = RULES["anomaly"]
+RULES_ANOM_RUG = {**RULES, "anomaly": {**AN, "classes": ["rug"]}}     # правила с проверкой ковра на осколки — только чтобы проверить сам механизм
 
 
 def _scene(holes=0.0, shade=1.0, grain=0.0, rug_col=((0.92, 0.92, 0.9), (0.1, 0.1, 0.1)), size=240, ring_free=True):
@@ -465,6 +466,24 @@ def test_anomaly_not_assessable_without_floor_ring_or_palette():
     assert r["share"] is None, r
 
 
+def test_rug_is_not_shards_in_live_rules():
+    """Z87 (22.12, директор): ковёр — плоскость с фото (правило владельца), «осколками» не считается; пропавший ковёр — брак как раньше."""
+    assert "rug" not in AN["classes"], AN["classes"]
+    assert "rug" in RULES["required"]["brak"]
+    expect = {"диван#0": "main", "ковёр#0": "rug"}
+    geo = {s: {"inFrame": True, "clipped": 1.0, "rect": (0.2, 0.2, 0.4, 0.4)} for s in expect}
+
+    def ev(an, present=None, px_rug=40000):
+        r = Q.evaluate_frame(expect, present or {s: 1 for s in expect}, {"диван#0": 20000, "ковёр#0": px_rug}, geo, lambda r_, s: 0.0, RULES, None, None, an)
+        return next(x for x in r["slots"] if x["slot"] == "ковёр#0"), r["verdict"]
+    for share in (0.0, 0.08, 0.30, 0.61):             # клочья по маске: хоть 61 % — для ковра это не осколки
+        slot, verdict = ev({"ковёр#0": {"share": share, "n": 40000}})
+        assert slot["state"] == "ok" and slot["level"] == "ok" and verdict == "ok", (share, slot, verdict)
+    assert not [b for b in Q.blocking({"slots": [ev({"ковёр#0": {"share": 0.61, "n": 40000}})[0]]}, RULES)]    # ворота кадр пропускают
+    slot, verdict = ev({}, present={"диван#0": 1, "ковёр#0": 1}, px_rug=0)                                       # а ковра нет совсем (по положению в кадре) — как раньше
+    assert slot["state"] != "ok" and slot["level"] == "brak" and verdict == "brak", (slot, verdict)
+
+
 def test_anomaly_state_in_evaluate_frame():
     if np is None:
         return
@@ -474,7 +493,8 @@ def test_anomaly_state_in_evaluate_frame():
 
     def ev(share):
         an = {"ковёр#0": {"share": share, "n": 40000}} if share is not None else {"ковёр#0": {"share": None, "n": 40000, "why": "x"}}
-        r = Q.evaluate_frame(expect, {s: 1 for s in expect}, px, geo, lambda r_, s: 0.0, RULES, None, None, an)
+        # механизм «осколки» — на копии правил, где ковёр в `anomaly.classes` (в боевых правилах с 22.12 классов нет: см. тест ниже)
+        r = Q.evaluate_frame(expect, {s: 1 for s in expect}, px, geo, lambda r_, s: 0.0, RULES_ANOM_RUG, None, None, an)
         return next(x for x in r["slots"] if x["slot"] == "ковёр#0"), r["verdict"]
     assert ev(0.0)[0]["state"] == "ok" and ev(0.0)[1] == "ok"
     assert ev(0.08)[0]["state"] == "shards" and ev(0.08)[0]["level"] == "warn" and ev(0.08)[1] == "warn"

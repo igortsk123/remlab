@@ -500,7 +500,8 @@ def evaluate_frame(expect: dict, present: dict, px: dict, geo: dict, cover, rule
         elif cls == "art" and art is not None and not (art.get(slot) or {}).get("content", True):
             r.update(state="art_blank", why="карта картины без рисунка: " + str((art.get(slot) or {}).get("detail", "белое/тон-в-тон")))
         elif n >= minpx:
-            an_r = (anom or {}).get(slot)
+            # осколки — только у классов из `anomaly.classes` (ковёр с 22.12 не там: плоскость с фото, Z87); результат по прочим классам не читаем
+            an_r = (anom or {}).get(slot) if cls in (rules.get("anomaly") or {}).get("classes", []) else None
             if an_r is not None:
                 r["anomaly"] = an_r
                 if an_r.get("share") is not None and an_r["share"] >= rules["anomaly"]["warnShare"]:
