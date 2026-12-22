@@ -30,6 +30,7 @@ from pathlib import Path
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'db'), os.path.dirname(os.path.abspath(__file__))]
 import sqlite_vybor  # noqa: E402,F401  — до store
 from store import audit, check, create, encode, init, receive, sha, tx  # noqa: E402
+import reestr as rst  # noqa: E402  — одно правило чтения реестра (7 или 8 полей, TG, ошибочная строка)
 
 FAYLY = {2: 'glavnye-zadachi.txt', 3: 'zadachi.tsv', 4: 'svodka-obhoda.md', 5: 'journal.jsonl',
          6: 'plan-zadach.md', 8: 'obhod-direktora-posl-300.log'}
@@ -140,14 +141,10 @@ def dela_bloknota(bloknot, glavnye, repo=None):
 
 
 def expand(raw):
-    items = set()
-    for part in raw.split(','):
-        m = re.fullmatch(r'(\d+)(?:[-–](\d+))?', part.strip())
-        check(m, 'unparsed Telegram reference')
-        a = int(m[1]); b = int(m[2] or m[1])
-        check(0 < a <= b < a + 1000, 'check reference range')
-        items.update(range(a, b + 1))
-    return items
+    try:
+        return rst.tg_ssylki(raw)
+    except rst.OshibkaStroki as e:
+        check(False, f'unparsed Telegram reference: {e}')
 
 
 def import_folder(path, vhod):
@@ -209,10 +206,17 @@ def import_folder(path, vhod):
         stats.update(events=dict(counts), unresolved_transcripts=unresolved,
                      open_messages=len([k for k in msgs if k[0] == 'tg-remlab' and k not in closed]))
         tasks = {}; refs = set(); prior = set()
+        razbor_reestra = {x['i']: x for x in rst.razobrat(raw[3].decode())}
+        check(any(x['vid'] == 'zadacha' for x in razbor_reestra.values()) or not any(x['vid'] == 'oshibka' for x in razbor_reestra.values()),
+              'в реестре нет ни одной исправной строки, есть ошибочные — файл не прочитан')
         for i, line in lines(3):
             if not line.strip() or line.startswith('#'): continue
-            z, section, title, pr, worker, tg, where = line.split('\t')
-            check(re.fullmatch('Z[0-9]+', z) and 0 <= int(pr) <= 100)
+            if razbor_reestra[i]['vid'] == 'oshibka':               # Z110 п. 3: ошибочная строка — явная отметка, остальные читаются
+                keep('D03', i, rst.OSHIBKA, line)
+                audit(c, 'ad2.reestr_oshibka', 'D03/' + str(i), stroka=i, z=razbor_reestra[i]['z'], prichina=razbor_reestra[i]['prichina'], sha=sha(line))
+                stats['reestr_oshibok'] = stats.get('reestr_oshibok', 0) + 1
+                continue
+            z, section, title, pr, worker, tg, where = line.split('\t')[:7]
             ref = 'D03/' + str(i)
             keep('D03', i, z, line)
             create(c, z, title, 'legacy-unverified', ref, 'legacy')

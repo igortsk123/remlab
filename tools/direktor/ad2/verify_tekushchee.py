@@ -27,10 +27,9 @@ def iskhodnik(vhod):
     """Независимый от импортёра разбор: что должно оказаться в базе."""
     vhod = Path(vhod)
     reestr = {}
-    for line in (vhod / FAYLY[3]).read_text(encoding='utf-8').splitlines():
-        if line.strip() and not line.startswith('#'):
-            f = line.split('\t')
-            reestr[f[0]] = (f[2], f[3], expand(f[5]))
+    import reestr as rst
+    for z, x in rst.zadachi((vhod / FAYLY[3]).read_text(encoding='utf-8')).items():
+        reestr[z] = (x['sut'], x['pct'], x['tg_nomera'])
     msg = {}                                                         # (бот, ЧАТ, номер) → число разных редакций (отпечатков) в журнале: ВСЕ принимающие журналы среза (Astra В4)
     for zs, (imya, _) in ZHURNALY.items():
         if not (vhod / imya).exists() or (vhod / (imya + '.nedostupen')).exists():
@@ -97,11 +96,10 @@ def verify(vhod):
         check(again == stats and result == 'already_imported' and old == snapshot(p))
         broken = Path(root) / 'broken'
         shutil.copytree(vhod, broken)
-        with open(broken / FAYLY[3], 'ab') as f:
-            f.write(b'\nZ100\tabort\n')
+        (broken / FAYLY[3]).write_bytes(b'Z100\tabort\n')          # Z110 п. 3: одна ошибочная строка среди исправных — отмечается; реестр БЕЗ исправных строк — отказ
         q = Path(root) / 'negative.db'
         try: import_folder(q, broken)
-        except ValueError as err: check('unpack' in str(err))
+        except (ValueError, Conflict) as err: check('исправной' in str(err) or 'unpack' in str(err))
         else: raise AssertionError('broken TSV passed')
         with tx(q, True) as c:
             for tab in ('tasks', 'revisions', 'inbox', 'legacy', 'history', 'imports', 'aliases'):

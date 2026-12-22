@@ -71,17 +71,14 @@ def gotovnost(c, sostav):
 def reestr_istochnik(path):
     if not os.path.isfile(path):
         return 'nedostupno', None
-    n = 0
+    import reestr as rst
     try:
-        for line in open(path, encoding='utf-8'):
-            if not line.strip() or line.startswith('#'):
-                continue
-            z, _, _, pr, _, _, _ = line.rstrip('\n').split('\t')
-            if not re.fullmatch(r'Z\d+', z) or not 0 <= int(pr) <= 100:
-                raise ValueError(z)
-            n += 1
-    except ValueError as e:
+        razbor = rst.razobrat(open(path, encoding='utf-8').read())
+    except (OSError, UnicodeDecodeError) as e:
         return 'povrezhdeno', str(e)[:80]
+    n = sum(1 for x in razbor if x['vid'] == 'zadacha')
+    if any(x['vid'] == 'oshibka' for x in razbor):
+        return 'povrezhdeno', next(x['prichina'] for x in razbor if x['vid'] == 'oshibka')[:80]
     return ('pusto', 0) if n == 0 else ('est', n)
 
 

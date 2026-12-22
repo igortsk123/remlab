@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
-from nablyudeniya import MASHINY, k5_papka, papka, posl_batch, zadachi  # noqa: E402
+from nablyudeniya import MASHINY, k5_papka, oshibki_reestra, papka, posl_batch, zadachi  # noqa: E402
 
 LONDON = ZoneInfo('Europe/London')
 SPEC = '_*[]()~`>#+-=|{}.!\\'
@@ -124,6 +124,13 @@ def rashozhdeniya_priemki(zz, pr):
     out += [f"{z}: приёмка старше {SROK_ZAVERSHENIJ_CH // 24} сут — автоматически не рассылаю (правка истории?), решает директор" for z in sorted(pr['starye'])]
     out += [f"{z}: открыта снова (ревизия {a} → {b}), прежняя приёмка не действует — нужна новая" for z, (a, b) in sorted(pr['pereotkryty'].items())]
     return out
+
+
+def stroki_oshibok_reestra(c):
+    """Строки директору (владельцу не идут): ошибочные строки реестра последней принятой версии (Z110 п. 3) — висят, пока строку не исправят."""
+    return [f"реестр: строка {x['i']}{' (' + x['z'] + ')' if x['z'] else ''} не прочитана — {x['prichina']}; "
+            + ('задача осталась с прежними данными, % по факту не пишу' if x['perenos'] else 'задачи в базе нет')
+            for x in oshibki_reestra(c)]
 
 
 def plan_dnya(c, now, zz):
@@ -424,7 +431,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None):
         dop.append(f'❗ Не видно рабочих на: {rab[len("рабочие "):]} — «стоит N ч» по их задачам может быть неполным')
     v_text, v_plan, v_plohie = razdelit_voprosy(voprosy)
     if proch is not None:
-        proch.update(plan=p, direktoru=napr + rashozhdeniya_priemki(zz, pri), voprosy_plan=v_plan, voprosy_ne_po_formatu=v_plohie, priemka=pri)
+        proch.update(plan=p, direktoru=napr + rashozhdeniya_priemki(zz, pri) + stroki_oshibok_reestra(c), voprosy_plan=v_plan, voprosy_ne_po_formatu=v_plohie, priemka=pri)
     t = kratkaya(zz, prezhde, stoit, now, v_text, dop=dop, soobshch=soobshcheny(c))
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
 

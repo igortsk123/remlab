@@ -40,6 +40,7 @@ from import_tekushchee import (BLOKNOT, FAYLY, POKAZANO, ZHURNALY, bot_zhurnala,
                                stroka_ref, zapomnit)
 from nablyudeniya import posl_batch  # noqa: E402
 import razbor as rz  # noqa: E402
+import reestr as rst  # noqa: E402  — одно правило чтения реестра (7 или 8 полей, TG, ошибочная строка)
 
 NEDOSTUPEN = '.nedostupen'     # srez.sh: журнал не достали — рядом лежит <файл>.nedostupen с причиной (пустой файл журнала — это «пуст», не «недоступен»)
 ISTOCHNIKI = {'D02': FAYLY[2], 'D04': FAYLY[4], 'D06': FAYLY[6], 'D08': FAYLY[8], 'D04p': POKAZANO, 'B-scratch': BLOKNOT}
@@ -224,12 +225,25 @@ def dozapis(db, vhod, tolko_zhurnaly=False):
             staroe = {ref: line.split('\t') for ref, line in c.execute(
                 "SELECT ref,raw FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (b_old,))}
             novoe = set()
-            for i, line in enumerate(t03.splitlines(), 1):
-                if not line.strip() or line.startswith('#'):
-                    keep('D03', i, 'comment', line)
-                    continue
-                z, section, title, pr, worker, tg, where = line.split('\t')
-                s.check(re.fullmatch('Z[0-9]+', z) and 0 <= int(pr) <= 100)
+            razbor_reestra = rst.razobrat(t03)
+            ispravnye = {x['z'] for x in razbor_reestra if x['vid'] == 'zadacha'}
+            s.check(ispravnye or not any(x['vid'] == 'oshibka' for x in razbor_reestra),
+                    'в реестре нет ни одной исправной строки, есть ошибочные — файл не прочитан')
+            k_zapisi = []                                              # (номер строки legacy, строка): исправные + прежняя версия задач с ошибочной строкой
+            for x in razbor_reestra:
+                if x['vid'] == 'comment':
+                    keep('D03', x['i'], 'comment', x['line'])
+                elif x['vid'] == 'oshibka':                            # Z110 п. 3: явная отметка; остальные строки читаются; задача не пропадает
+                    keep('D03', x['i'], rst.OSHIBKA, x['line'])
+                    s.audit(c, 'ad2.reestr_oshibka', f"D03/{x['i']}@{b12}", stroka=x['i'], z=x['z'], prichina=x['prichina'], sha=s.sha(x['line']))
+                    stats['reestr_oshibok'] += 1
+                    if x['z'] in staroe and x['z'] not in ispravnye:
+                        k_zapisi.append((rst.PERENOS + x['i'], '\t'.join(staroe[x['z']])))
+                        stats['reestr_perenos_proshlogo'] += 1
+                else:
+                    k_zapisi.append((x['i'], x['line']))
+            for i, line in k_zapisi:
+                z, section, title, pr, worker, tg, where = line.split('\t')[:7]
                 ref = f'D03/{i}@{b12}'
                 keep('D03', i, z, line)
                 novoe.add(z)
@@ -248,7 +262,7 @@ def dozapis(db, vhod, tolko_zhurnaly=False):
                     alias(z, 'TG', str(val), ref)
                 for val in sorted(set(re.findall(r'T-\d{8}-[\w-]+', where))):
                     alias(z, 'T', val, ref)
-            s.check(novoe or not staroe, 'реестр в срезе пуст, а в базе задачи есть — файл не прочитан, не «всё готово»')
+            s.check(ispravnye or not staroe, 'реестр в срезе пуст, а в базе задачи есть — файл не прочитан, не «всё готово»')
             stats['ischezli'] = len(set(staroe) - novoe)
 
         if not tolko_zhurnaly:                                         # закрытия — после создания новых задач среза (Astra В16)
@@ -303,10 +317,9 @@ def proverit_c(c, vhod, tolko_zhurnaly=False):
     bad = []
     reestr = {}
     if not tolko_zhurnaly:
-        for line in (vhod / FAYLY[3]).read_text(encoding='utf-8').splitlines():
-            if line.strip() and not line.startswith('#'):
-                f = line.split('\t')
-                reestr[f[0]] = (f[3], expand(f[5]))
+        razbor_reestra = rst.razobrat((vhod / FAYLY[3]).read_text(encoding='utf-8'))
+        reestr = {x['z']: (x['pct'], x['tg_nomera']) for x in razbor_reestra if x['vid'] == 'zadacha'}
+        oshibki = [x for x in razbor_reestra if x['vid'] == 'oshibka']
     msg, est = set(), set()                                         # (бот, чат, номер): то же число в другом чате — другое сообщение
     for zs, (imya, _) in ZHURNALY.items():                         # все журналы: бот не-первого — с суффиксом, как в базе
         if not (vhod / imya).exists() or (vhod / (imya + NEDOSTUPEN)).exists():
@@ -318,8 +331,12 @@ def proverit_c(c, vhod, tolko_zhurnaly=False):
     if not tolko_zhurnaly:
         b3 = posl_batch(c, 'D03')
         z = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (b3,))}
-        if z != set(reestr):
+        perenos = {x['z'] for x in oshibki if x['z']}                     # задача с ошибочной строкой — прежняя версия в базе (или её нет вовсе)
+        if not set(reestr) <= z or z - set(reestr) - perenos:
             bad.append(f'реестр {len(reestr)} ≠ последняя версия в базе {len(z)}: {sorted(z ^ set(reestr))[:8]}')
+        v_baze = c.execute("SELECT count(*) FROM legacy WHERE batch=? AND source='D03' AND ref=?", (b3, rst.OSHIBKA)).fetchone()[0]
+        if v_baze != len(oshibki):
+            bad.append(f'ошибочных строк реестра {len(oshibki)}, отмечено в базе {v_baze}')
         for k, (pct, tg) in sorted(reestr.items()):
             v = c.execute("SELECT value FROM observations WHERE task=? AND metric='progress_pct' AND id LIKE 'D03/%' ORDER BY rowid DESC LIMIT 1",
                           (k,)).fetchone()

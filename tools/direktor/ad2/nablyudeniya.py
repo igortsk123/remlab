@@ -133,6 +133,22 @@ def zadachi(c):
     return batch, [(ref, raw.split('\t'), rev) for ref, raw, rev in rows]
 
 
+def oshibki_reestra(c):
+    """Ошибочные строки реестра в последней принятой версии (Z110 п. 3): [dict(i, z, prichina, perenos)] — пока строку не исправят, висит у директора каждый обход.
+    perenos — у задачи осталась прежняя исправная версия (она в базе и в сводке с прежними данными)."""
+    import reestr as rst
+    batch = posl_batch(c, 'D03')
+    if not batch:
+        return []
+    stroki = {i: line for i, line in c.execute("SELECT line,raw FROM legacy WHERE batch=? AND source='D03' AND ref=? ORDER BY line", (batch, rst.OSHIBKA))}
+    est = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (batch,))}
+    out = []
+    for i, line in stroki.items():
+        x = rst.razobrat(line)[0]
+        out.append(dict(i=i, z=x.get('z'), prichina=x.get('prichina', 'задача уже есть выше в реестре'), perenos=bool(x.get('z') and x['z'] in est)))
+    return out
+
+
 def clore_zakazy():
     """Заказы Clore — только чтение (GET my_orders, tools/scout/clore/clore_api; ключ читает сам clore_api, не печатается;
     директор 17.12 23:06). → (число, [id]) или None — не прочитано."""
