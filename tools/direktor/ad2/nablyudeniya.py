@@ -43,7 +43,15 @@ def k5_papka(rows):
 # писала «👷 Рабочих 1: algor 1», а рабочие были и на router, и на common). ssh нет — машина своя (pakardev), окна читаются на месте.
 MASHINY = tuple((imya, ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', m.ssh] if m.ssh else [])
                 for imya, m in sorted(kto.MASHINY.items()))           # по имени: строка сводки «algor · common · pakardev · router»
-OKNA = "tmux list-windows -t рабочие -F '#W' 2>/dev/null"
+# Z110 д1 (22.12: «Работников: 5 · common 4 · router 1» при фактических common 2 и router 3): считались окна, чьё ИМЯ начинается с «рабочий», — окна r3/r4 на router не видны,
+# а на common считались окна давно очищенных сессий. Теперь — по факту окон сессии «рабочие»: любое окно, кроме советника (sovetnik/совет), и не «пустое» (внизу окна Claude Code
+# «контекст 0%» без «esc to interrupt» = сессия очищена, задачи нет). Нет строки «контекст» (другой статусбар) — окно считается. Имя не «рабочий …» → «рабочий <имя>» (ключ в таблице workers).
+OKNA = ("tmux list-windows -t рабочие -F '#{window_index}|#{window_name}' 2>/dev/null | while IFS='|' read -r i n; do "
+        "case \"$n\" in *sovetnik*|*совет*) continue;; esac; "
+        "p=$(tmux capture-pane -p -t \"рабочие:$i\" 2>/dev/null | tail -12); "
+        "if printf '%s\\n' \"$p\" | grep -q 'esc to interrupt'; then :; "
+        "elif printf '%s\\n' \"$p\" | grep -q 'контекст 0%'; then continue; fi; "
+        "case \"$n\" in рабочий*) echo \"$n\";; *) echo \"рабочий $n\";; esac; done")
 
 
 def papka(gde):

@@ -18,14 +18,27 @@ import store as s
 
 RAZBOR = re.compile(r'^❓\s*(?:(\d+)\s*[·.:]\s*)?(?:Z\d+[а-я]?\s*·\s*)?(\S.*?)\s+—\s+советую\s+(\S.*)$')
 ZADACHA = re.compile(r'\bZ\d+', re.I)
+KOSYE = re.compile(r'\\+(?=[_*\[\]()~`>#+\-=|{}.!])')      # Z110 д1: обратная косая перед знаком markdownv2 — след экранирования директора; сводка экранирует сама (sv.esc), второй раз нельзя
+POHOZHE_NA_NOMER = re.compile(r'^(\d+)\s*[.)·:,;\-–—]')
+
+
+def snyat_kosye(t):
+    """«232\\. текст» и «232\\\\. текст» → «232. текст»: косые, стоящие перед знаками markdownv2, убираются до экранирования (иначе владельцу «232\\\\\\. …»)."""
+    return KOSYE.sub('', t or '')
 
 
 def razobrat(stroka):
-    """→ (nomer|None, vopros, sovet) или None, если не «❓ [N ·] вопрос — советую …» или в тексте номер задачи."""
-    m = RAZBOR.match((stroka or '').strip())
+    """→ (nomer|None, vopros, sovet) или None, если не «❓ [N ·] вопрос — советую …» или в тексте номер задачи. Экранированная точка («❓ 232\\. …») — тоже номер."""
+    m = RAZBOR.match(snyat_kosye(stroka).strip())
     if not m or ZADACHA.search(m[2]) or ZADACHA.search(m[3]):
         return None
     return (int(m[1]) if m[1] else None), ' '.join(m[2].split()), ' '.join(m[3].split())
+
+
+def pohozhe_na_nomer(vopros):
+    """Текст вопроса начинается с числа и разделителя («232. …», «232) …», «232 — …») — вероятно, это номер, поданный не по форме → N или None."""
+    m = POHOZHE_NA_NOMER.match(vopros or '')
+    return int(m[1]) if m else None
 
 
 def stroka(nomer, vopros, sovet):
@@ -64,9 +77,13 @@ def rasschitat(c, voprosy, now=None):
             continue
         r = razobrat(st)
         if not r:
-            plohie.append(st)
+            plohie.append(snyat_kosye(st))
             continue
         n, vopros, sovet = r
+        pohozhe = pohozhe_na_nomer(vopros) if n is None else None
+        if pohozhe is not None:                                    # «❓ · 232. текст»: молча новый номер не даём — вопрос в выпуск не берём, директору строка
+            zametki.append(f'вопрос «{vopros[:50]}» похож на номер {pohozhe} — подай как «❓ {pohozhe} · …»; в выпуск не взят')
+            continue
         sha = otpechatok(vopros, sovet)
         vse = {**reg, **novye}
         po_sha_vse = {**po_sha, **{x['sha']: k for k, x in novye.items()}}
