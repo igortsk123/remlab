@@ -48,7 +48,7 @@ services:
     networks: [internal]
     logging:
       driver: local
-      options: { max-size: "1m", max-file: "1" }
+      options: { max-size: "1m", max-file: "1", compress: "false" }  # local сжимает по умолчанию, а при одном файле Docker это запрещает
 
   app:
     # А2: ТОЛЬКО образ по digest `…@sha256:…` (тег изменяем); stend.sh отказывает без digest

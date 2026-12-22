@@ -912,3 +912,14 @@ def test_egress_check_script_covers_all_services_and_expects_failure():
     for svc in ("caddy", "app", "db", "imagor"):
         assert svc in t
     assert "1.1.1.1" in t and "выход наружу ЕСТЬ" in t and "ghcr.io" in t
+
+
+def test_compose_local_log_one_file_without_compress():
+    """Драйвер журнала `local` по умолчанию сжимает; при max-file 1 Docker отказывает запускать контейнер
+    («compression cannot be enabled when max file count is 1» — первый запуск стенда 22.12). Каждый такой сервис — compress false."""
+    text = (TE / "compose.yml").read_text(encoding="utf-8")
+    blocks = re.findall(r"driver:\s*local\s*\n\s*options:\s*\{([^}]*)\}", text)
+    assert blocks, "в compose.yml нет журналов local — проверка устарела"
+    for opts in blocks:
+        if re.search(r'max-file:\s*"?1"?\s*(,|$)', opts):
+            assert re.search(r'compress:\s*"false"', opts), opts
