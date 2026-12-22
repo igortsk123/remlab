@@ -16,6 +16,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -41,7 +42,7 @@ KLAVIATURA = {'keyboard': [[{'text': KNOPKA}]], 'resize_keyboard': True, 'is_per
 
 
 class TgOshibka(Exception):
-    """Отказ Telegram: только метод и код — в тексте urllib бывает адрес с токеном."""
+    """Отказ Telegram: метод и код (HTTP) либо причина сбоя связи — без адреса: в тексте urllib бывает адрес с токеном (см. `prichina`)."""
 
     def __init__(self, method: str, code):
         super().__init__('telegram %s: %s' % (method, code))
@@ -60,6 +61,15 @@ def token(env=os.environ) -> str | None:
     return None
 
 
+def prichina(e: BaseException, tok: str = '') -> str:
+    """Причина сбоя связи для журнала: «ИмяКласса: текст» (например, «URLError: <urlopen error [Errno -3] Temporary failure in name resolution>»),
+    а не одно имя класса. Токен и любой `bot<число>:<ключ>` вычёркиваются, длина ≤ 150."""
+    t = ' '.join(('%s: %s' % (type(e).__name__, e)).split())
+    if tok:
+        t = t.replace(tok, '***')
+    return re.sub(r'bot\d+:[\w-]+', 'bot***', t)[:150]
+
+
 def tg(tok: str, method: str, params: dict, opener=urllib.request.urlopen, srok: float = 15):
     req = urllib.request.Request('https://api.telegram.org/bot%s/%s' % (tok, method), data=json.dumps(params).encode(),
                                  headers={'Content-Type': 'application/json'})
@@ -69,7 +79,7 @@ def tg(tok: str, method: str, params: dict, opener=urllib.request.urlopen, srok:
     except urllib.error.HTTPError as e:
         raise TgOshibka(method, e.code) from None
     except (OSError, ValueError) as e:
-        raise TgOshibka(method, type(e).__name__) from None
+        raise TgOshibka(method, prichina(e, tok)) from None
     if not d.get('ok'):
         raise TgOshibka(method, d.get('error_code'))
     return d.get('result')
@@ -200,8 +210,10 @@ def otvetit_svodkoj(tok: str, chats: list, env=os.environ, now: float | None = N
     return n
 
 
-def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlopen, key_get=api_opus.klyuch, zhdat: int = 0) -> dict:
-    """Один проход: собрать подписчиков (если пора), разослать отчёты по готовым заданиям. → {'подписчиков', 'отчётов'}."""
+def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlopen, key_get=api_opus.klyuch, zhdat: int = 0, sboi: list | None = None) -> dict:
+    """Один проход: собрать подписчиков (если пора), разослать отчёты по готовым заданиям. → {'подписчиков', 'отчётов'}.
+    `sboi` — список, куда проход кладёт причину, если getUpdates не ответил, а подписчики известны (отчёты при этом уходят): поток по нему ждёт SHAG_S
+    и пишет одну строку на новую причину (19–20.12 без этого при пропаже DNS набралось 71 924 строки в секунду). Без списка — строка в stderr, как раньше."""
     now = time.time() if now is None else now
     tok = token(env)
     if not tok:
@@ -218,7 +230,10 @@ def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlope
         except TgOshibka as e:
             if not st['chats']:                              # слать некому — отчёт не помечаем отправленным
                 raise
-            sys.stderr.write('tg_money: %s\n' % e)              # новых не собрали — шлём уже известным
+            if sboi is None:
+                sys.stderr.write('tg_money: %s\n' % e)          # новых не собрали — шлём уже известным
+            else:
+                sboi.append(str(e))                          # поток сам решит: подождать и записать причину один раз
         if prosyat:
             otvetit_svodkoj(tok, prosyat, env, now, opener, key_get)
         for job in jobs:
@@ -301,6 +316,23 @@ def perehod(why: str, env=os.environ, now: float | None = None, opener=urllib.re
 _fon: threading.Thread | None = None
 
 
+def shag(env, log, bylo) -> tuple:
+    """Один шаг потока: проход + решение о паузе. → (пауза, прежняя причина для следующего шага).
+    Сбой — и исключение прохода, и «getUpdates не ответил при известных подписчиках» (проход его не бросает, а кладёт в `sboi`): пауза SHAG_S, а не PAUZA_S —
+    иначе строка в секунду (19–20.12: 71 924 строки). В журнал — одна строка на новую причину, с текстом причины."""
+    sboi: list = []
+    try:
+        obhod(env, zhdat=ZHDAT_S, sboi=sboi)             # getUpdates «долгим опросом»: нажатие «Сводка» приходит сразу, а не в ближайший 30-секундный шаг
+        why = sboi[-1] if sboi else None
+    except Exception as e:  # noqa: BLE001 — бот не должен мешать воркеру; текст исключения без адресов
+        why = str(e) if isinstance(e, TgOshibka) else prichina(e, token(env) or '')
+    if why is None:
+        return PAUZA_S, None
+    if why != bylo:                                      # одна строка на новую причину, а не каждые 30 с
+        log('бот трат: ' + why)
+    return SHAG_S, why                                   # сбой — не молотить запросами
+
+
 def start_fon(log=print, env=os.environ) -> threading.Thread | None:
     """Фоновый поток воркера. Нет токена — не запускаем. Любой сбой остаётся внутри потока."""
     global _fon
@@ -317,16 +349,7 @@ def start_fon(log=print, env=os.environ) -> threading.Thread | None:
         except Exception as e:  # noqa: BLE001 — меню не обязательно
             log('бот трат: меню команд не поставилось: ' + (str(e) if isinstance(e, TgOshibka) else type(e).__name__))
         while True:
-            pauza = PAUZA_S
-            try:
-                obhod(env, zhdat=ZHDAT_S)                    # getUpdates «долгим опросом»: нажатие «Сводка» приходит сразу, а не в ближайший 30-секундный шаг
-                bylo = None
-            except Exception as e:  # noqa: BLE001 — бот не должен мешать воркеру; текст исключения без адресов
-                why = str(e) if isinstance(e, TgOshibka) else type(e).__name__
-                if why != bylo:                              # одна строка на новую причину, а не каждые 30 с
-                    log('бот трат: ' + why)
-                    bylo = why
-                pauza = SHAG_S                               # сбой — не молотить запросами
+            pauza, bylo = shag(env, log, bylo)
             time.sleep(pauza)
 
     _fon = threading.Thread(target=loop, name='tg-money', daemon=True)

@@ -591,3 +591,64 @@ def test_vorota_i_pul_propuskayut_kogda_uchyotki_net(monkeypatch, tmp_path):
     me.room_seen = (0.0, None)
     monkeypatch.setattr(U, 'pick', lambda *a, **k: {'blocked': False, 'order': ['a'], 'states': [{'name': 'a', 'p5': 30}]})
     assert wk.Worker.acct_room(me) == 4                                              # (70 − 30) / 10, как и было
+
+
+# --- 22.12: getUpdates не отвечает (пропал DNS), подписчики известны → раньше пауза PAUZA_S=1 и строка в секунду (19–20.12: 71 924 строки в worker.log) ---
+_OBHOD = TM.obhod
+
+
+def _potok(monkeypatch, opener):
+    """Шаг потока воркера (`TM.shag`) с поддельной сетью: opener подставлен в проход (настоящий проход, не заглушка)."""
+    monkeypatch.setattr(TM, 'obhod', lambda env, zhdat=0, sboi=None: _OBHOD(env, zhdat=zhdat, sboi=sboi, opener=opener, key_get=lambda: KEY))
+
+
+def test_potok_getupdates_upal_pri_izvestnyh_podpischikah_zhdyot_shag_i_pishet_prichinu_raz(bot, monkeypatch):
+    TM.obhod(bot, opener=Tg([upd(1, 5)]), key_get=lambda: KEY)                     # подписчик известен
+    prichina = {'tekst': 'Temporary failure in name resolution'}
+
+    def net(req, timeout):
+        if req.full_url.endswith('/getUpdates'):
+            raise urllib.error.URLError(OSError(-3, prichina['tekst']))
+        return Tg()(req, timeout)
+
+    _potok(monkeypatch, net)
+    log = []
+    bylo = None
+    pauzy = []
+    for _ in range(5):                                                              # пять сбоев подряд — не пять строк и не пять быстрых повторов
+        pauza, bylo = TM.shag(bot, log.append, bylo)
+        pauzy.append(pauza)
+    assert pauzy == [TM.SHAG_S] * 5 and TM.SHAG_S > TM.PAUZA_S
+    assert len(log) == 1 and 'name resolution' in log[0] and 'URLError' in log[0] and TOK not in log[0]   # с текстом причины, не только имя класса
+    prichina['tekst'] = 'Network is unreachable'                                    # новая причина — новая строка
+    pauza, bylo = TM.shag(bot, log.append, bylo)
+    assert len(log) == 2 and 'unreachable' in log[1] and pauza == TM.SHAG_S
+    _potok(monkeypatch, Tg())                                                       # связь вернулась — обычная пауза, память о причине сброшена
+    pauza, bylo = TM.shag(bot, log.append, bylo)
+    assert (pauza, bylo, len(log)) == (TM.PAUZA_S, None, 2)
+    _potok(monkeypatch, net)                                                        # та же причина после выздоровления — это снова новая запись
+    TM.shag(bot, log.append, bylo)
+    assert len(log) == 3
+
+
+def test_potok_getupdates_upal_bez_podpischikov_tozhe_zhdyot_shag(bot, monkeypatch):
+    def net(req, timeout):
+        raise urllib.error.URLError(OSError(-3, 'Temporary failure in name resolution'))
+
+    _potok(monkeypatch, net)
+    log = []
+    pauza, bylo = TM.shag(bot, log.append, None)
+    pauza2, _ = TM.shag(bot, log.append, bylo)
+    assert (pauza, pauza2, len(log)) == (TM.SHAG_S, TM.SHAG_S, 1) and 'name resolution' in log[0]
+
+
+def test_prichina_sboya_svyazi_s_tekstom_bez_tokena():
+    def net(req, timeout):
+        raise OSError('connect to https://api.telegram.org/bot%s/getUpdates failed' % TOK)
+
+    with pytest.raises(TM.TgOshibka) as e:
+        TM.tg(TOK, 'getUpdates', {}, net)
+    m = str(e.value)
+    assert 'OSError' in m and 'failed' in m and TOK not in m and TOK.split(':')[0] not in m and 'bot***' in m and len(m) < 220
+    assert e.value.__cause__ is None
+    assert TM.prichina(ValueError('x ' + TOK), TOK) == 'ValueError: x ***'
