@@ -451,6 +451,9 @@ def test_prava_roli_iz_storozha():
     assert set(B.DEJSTVIYA) == set(RG.PRAVA_CHTENIYA) | {p for v in RG.PRAVA_DEJSTVIJ.values() for p in v}  # и ничего сверх
     assert 'Microsoft.Compute/disks/delete' in B.DEJSTVIYA  # «удалить VM с дисками» (remlab_guard: денежный предел)
     assert len(B.DEJSTVIYA) == len(set(B.DEJSTVIYA))
+    # публичный IP — только видеть (директор 22.12): в разделе сети ни удаления, ни записи
+    assert 'Microsoft.Network/publicIPAddresses/read' in B.DEJSTVIYA
+    assert [a for a in B.DEJSTVIYA if a.lower().startswith('microsoft.network/')] == ['Microsoft.Network/publicIPAddresses/read']
 
 
 def razreshit(uslovie, deistvie, rol, principal):

@@ -49,6 +49,9 @@ PRAVA_DEJSTVIJ = {
                             'Microsoft.Compute/virtualMachineScaleSets/delete'],          # денежный предел: «удалить VM с дисками»
     'ostanovit_ca_job': ['Microsoft.App/jobs/stop/action'],
     'udalit_openai': ['Microsoft.CognitiveServices/accounts/deployments/delete'],       # денежный предел: «удалить развёртывания OpenAI»
+    # машины контроллер создаёт без публичных IP, диск и сетевая карта — deleteOption: Delete (k6, azure-01; директор 22.12):
+    # публичный IP сторож только ВИДИТ (появился — тревога), удалять не может
+    'uvidet_publichnyj_ip': ['Microsoft.Network/publicIPAddresses/read'],
     # снять Contributor у контроллера (третье срабатывание, денежный предел). Только с условием на назначении роли
     # (бот, ABAC): удалить можно лишь назначение роли CONTRIBUTOR у KONTROLLER — чужие роли ключ снять не может.
     'snyat_rol_kontrollera': ['Microsoft.Authorization/roleAssignments/delete'],
