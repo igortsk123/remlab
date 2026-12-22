@@ -44,7 +44,8 @@ import rabochie_uzel as U  # noqa: E402  (разбор — тот же код, �
 
 PUT = '~/.local/state/remlab/ad2/rabochie.sqlite'
 UZEL = os.path.join(HERE, 'rabochie_uzel.py')
-SHEMA_VERSIYA = 2
+SHEMA_VERSIYA = 3
+HRANIT_DNEJ = 7                      # снимки старше — удаляются (11 окон × раз в минуту ≈ 16 тыс. строк в сутки; круг 3 Б4)
 STOIT_CH = 2.0                       # «стоит» задачи при vkl: ход старше 2 ч и окно задачи не в ходе
 ZHDYOT_MIN = (5, 10, 20)             # Т10.1: лист дел · окно директора · ❗ владельцу (директор 22.12, ❓4)
 RAB_ZHDYOT_MIN = (5, 15)             # рабочий ждёт директора: тревога директору · строка в сводку владельцу (TG 4533)
@@ -59,7 +60,9 @@ CREATE TABLE IF NOT EXISTS snimki(ts TEXT NOT NULL, mashina TEXT NOT NULL, panel
 CREATE TABLE IF NOT EXISTS mashiny(mashina TEXT PRIMARY KEY, ts TEXT NOT NULL, ok INTEGER NOT NULL, oshibki TEXT);
 CREATE TABLE IF NOT EXISTS pozicii(mashina TEXT NOT NULL, klyuch TEXT NOT NULL, poz INTEGER NOT NULL, propusk INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(mashina, klyuch));
-CREATE TABLE IF NOT EXISTS sessii(mashina TEXT NOT NULL, sessiya TEXT NOT NULL, vvod_ts TEXT, vopros_ts TEXT, PRIMARY KEY(mashina, sessiya));
+CREATE TABLE IF NOT EXISTS sessii(mashina TEXT NOT NULL, sessiya TEXT NOT NULL, vvod_ts TEXT, otvet_ts TEXT, otvet_vopros INTEGER,
+    PRIMARY KEY(mashina, sessiya));
+CREATE TABLE IF NOT EXISTS pokazano(stroka TEXT PRIMARY KEY, ts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS porucheniya(mashina TEXT NOT NULL, sessiya TEXT NOT NULL, ts TEXT NOT NULL, vid TEXT NOT NULL, zadacha TEXT,
     papki TEXT NOT NULL, PRIMARY KEY(mashina, sessiya, ts));
 CREATE TABLE IF NOT EXISTS sobytiya(klyuch TEXT PRIMARY KEY, uvideno TEXT NOT NULL, mashina TEXT NOT NULL, sessiya TEXT, okno TEXT NOT NULL,
@@ -215,8 +218,8 @@ def zapisat(c, ts, otvety, papki=None):
                 for vid, bot, i, mts, off in zh['sob']:
                     if vid == 'msg':                                     # правка после закрытия снова открывает; открытое — время первой редакции
                         c.execute("""INSERT INTO slova VALUES(?,?,?,?,?,NULL) ON CONFLICT(mashina,bot,id) DO UPDATE SET
-                                     msg_ts=CASE WHEN coalesce(zakryt_off,-1) > msg_off THEN excluded.msg_ts ELSE msg_ts END,
-                                     msg_off=max(msg_off, excluded.msg_off)""", (m, bot, i, mts, off))
+                                     msg_ts=CASE WHEN msg_off IS NULL OR coalesce(zakryt_off,-1) > msg_off THEN excluded.msg_ts ELSE msg_ts END,
+                                     msg_off=max(coalesce(msg_off,-1), excluded.msg_off)""", (m, bot, i, mts, off))   # закрытие раньше сообщения — не NULL навсегда (круг 3 Б6)
                     else:
                         c.execute("""INSERT INTO slova VALUES(?,?,?,NULL,NULL,?) ON CONFLICT(mashina,bot,id) DO UPDATE SET
                                      zakryt_off=max(coalesce(zakryt_off,-1), excluded.zakryt_off)""", (m, bot, i, off))
@@ -225,16 +228,18 @@ def zapisat(c, ts, otvety, papki=None):
             c.execute("INSERT OR REPLACE INTO snimki VALUES(?,?,'*','*',NULL,'uzel',NULL,NULL,NULL)", (ts, m))
             continue
         prezhnij = c.execute("SELECT max(ts) FROM snimki WHERE mashina=? AND ts<?", (m, ts)).fetchone()[0]
-        bylo = {r[0]: r[1:] for r in c.execute("""SELECT panel, okno, sessiya, zadacha FROM snimki WHERE mashina=? AND ts=?
+        bylo = {r[0]: r[1:] for r in c.execute("""SELECT panel, okno, sessiya, zadacha, sostoyanie, zhdyot_s FROM snimki WHERE mashina=? AND ts=?
                                                   AND sostoyanie NOT IN ('propalo','uzel')""", (m, prezhnij))} if prezhnij else {}
         for w in okna:
             sid, z = w.get('sessiya') or '', w.get('zapis')
             if z is not None:
                 for p_ts, vid, nomer, pp in z['poruch']:
                     c.execute('INSERT OR IGNORE INTO porucheniya VALUES(?,?,?,?,?,?)', (m, sid, p_ts or ts, vid, nomer, json.dumps(pp)))
-                c.execute("""INSERT INTO sessii VALUES(?,?,?,?) ON CONFLICT(mashina,sessiya) DO UPDATE SET
-                             vvod_ts=max(coalesce(vvod_ts,''), coalesce(excluded.vvod_ts,'')), vopros_ts=max(coalesce(vopros_ts,''), coalesce(excluded.vopros_ts,''))""",
-                          (m, sid, z['vvod_ts'], z['vopros_ts']))
+                c.execute("""INSERT INTO sessii VALUES(?,?,?,?,?) ON CONFLICT(mashina,sessiya) DO UPDATE SET
+                             vvod_ts=max(coalesce(vvod_ts,''), coalesce(excluded.vvod_ts,'')),
+                             otvet_vopros=CASE WHEN coalesce(excluded.otvet_ts,'') > coalesce(otvet_ts,'') THEN excluded.otvet_vopros ELSE otvet_vopros END,
+                             otvet_ts=max(coalesce(otvet_ts,''), coalesce(excluded.otvet_ts,''))""",
+                          (m, sid, z['vvod_ts'], z.get('otvet_ts'), int(bool(z.get('otvet_vopros')))))
                 c.execute('INSERT OR REPLACE INTO pozicii VALUES(?,?,?,?)', (m, sid, z['poz'],
                           int(z['propusk']) or (c.execute('SELECT propusk FROM pozicii WHERE mashina=? AND klyuch=?', (m, sid)).fetchone() or (0,))[0]))
             len_ = lenta([(t, v, n, json.loads(pp)) for t, v, n, pp in c.execute('SELECT ts, vid, zadacha, papki FROM porucheniya WHERE mashina=? AND sessiya=?', (m, sid))], papki)
@@ -249,22 +254,25 @@ def zapisat(c, ts, otvety, papki=None):
             elif z is None:
                 osn = 'net_zapisi'
             st = sostoyanie(w)
-            c.execute('INSERT OR REPLACE INTO snimki VALUES(?,?,?,?,?,?,?,?,?)', (ts, m, w['panel'], w['okno'], sid, st, zad, osn, zhdyot_s(c, m, sid, st, w)))
+            pr = bylo.get(w['panel'])
+            c.execute('INSERT OR REPLACE INTO snimki VALUES(?,?,?,?,?,?,?,?,?)', (ts, m, w['panel'], w['okno'], sid, st, zad, osn,
+                                                                             zhdyot_s(c, m, sid, st, ts, pr[3:] if pr and pr[1] == sid else None)))
         for p in sorted(set(bylo) - {w['panel'] for w in okna}):
-            o, sid, zad = bylo[p]
+            o, sid, zad = bylo[p][:3]
             c.execute("INSERT OR REPLACE INTO snimki VALUES(?,?,?,?,?,'propalo',?,NULL,NULL)", (ts, m, p, o, sid, zad))
     return novyh, oshibki
 
 
-def zhdyot_s(c, m, sid, st, w):
-    """С какого времени рабочий ждёт директора (ISO) или None: ждёт разрешения — с момента статуса; ждёт ввода — с ❓/«жду слова»,
-    написанного ПОСЛЕ последнего ввода директора."""
+def zhdyot_s(c, m, sid, st, ts, prezhde):
+    """С какого времени рабочий ждёт директора (ISO) или None. Ждёт разрешения — с ПЕРВОГО снимка с этим диалогом (не со смены статуса:
+    диалог после 20 мин работы не пересекает пороги сразу; круг 3 Б2). Ждёт ввода — если ПОСЛЕДНИЙ ответ рабочего с ❓/«жду слова» и он
+    новее последнего ввода директора (закончил «готово» — не ждёт; круг 3 Б1). prezhde — (состояние, zhdyot_s) той же панели и сессии в прошлом снимке."""
     if st == 'dialog':
-        return iso_ms(w.get('status_ms'))
+        return prezhde[1] if prezhde and prezhde[0] == 'dialog' and prezhde[1] else ts
     if st != 'zhdyot':
         return None
-    r = c.execute('SELECT vvod_ts, vopros_ts FROM sessii WHERE mashina=? AND sessiya=?', (m, sid)).fetchone()
-    return r[1] if r and r[1] and r[1] > (r[0] or '') else None
+    r = c.execute('SELECT vvod_ts, otvet_ts, otvet_vopros FROM sessii WHERE mashina=? AND sessiya=?', (m, sid)).fetchone()
+    return r[1] if r and r[2] and r[1] and r[1] > (r[0] or '') else None
 
 
 def vedomost(c, now=None, svezho_min=None):
@@ -327,7 +335,14 @@ def dlya_svodki(ad2, now, env=None):
             ved = [v for v in vedomost(c, now, SVEZHO_MIN) if v['sostoyanie'] != 'uzel']
             if not ved:
                 return None
-            return dict(naznach=naznacheniya(ved), hod=hod_zadach(c), zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'},
+            hod = {}
+            for z, t in hod_zadach(c).items():                   # испорченная дата события — мимо, выпуск не срывается (круг 3 А5)
+                try:
+                    dt(t)
+                    hod[z] = t
+                except (TypeError, ValueError):
+                    pass
+            return dict(naznach=naznacheniya(ved), hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'},
                         zhdut=rab_zhdut(ved, now, RAB_ZHDYOT_MIN[1]))
         finally:
             c.close()
@@ -372,14 +387,36 @@ def schet_teni(c, s_ts):
     return out
 
 
-def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, srok=UZEL_SROK_S):
-    """Шаг обхода/сторожа: снимок → свой файл; сторожа → строки директору. Основную базу не пишет."""
+def zamok(path, zhdat_s):
+    """Один писатель на файл рабочих (сторож раз в минуту и шаг обхода; круг 3 Б3): от чтения позиций до записи. → файл замка | None — занято."""
+    import fcntl
+    import time
+    f = open(path + '.lock', 'a')
+    konec = time.monotonic() + zhdat_s
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except BlockingIOError:
+            if time.monotonic() >= konec:
+                f.close()
+                return None
+            time.sleep(0.5)
+
+
+def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, srok=UZEL_SROK_S, zhdat_s=90, povtor_min=None):
+    """Шаг обхода/сторожа: снимок → свой файл; сторожа → строки директору. Основную базу не пишет.
+    zhdat_s — сколько ждать замка (сторож — 0: занято — пропускает минуту); povtor_min — строку, показанную за это время, не повторять."""
     rezh = rezh or rezhim()
     if rezh == 'off':
         return dict(rezhim='off', stroki=[])
     ts = now.isoformat(timespec='seconds')
     ten = '' if rezh == 'vkl' else ' [тень: не отправлено]'
-    c = otkryt(rabochie or put(ad2))
+    p = rabochie or put(ad2)
+    z = zamok(p, zhdat_s)
+    if z is None:
+        return dict(rezhim=rezh, zanyato=True, stroki=[])
+    c = otkryt(p)
     try:
         with c:
             posl = c.execute('SELECT max(ts) FROM mashiny').fetchone()[0]
@@ -390,6 +427,8 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
                     import nablyudeniya as nab
                     otvety = snimok(pozicii(c, [m for m, _ in nab.MASHINY]), srok=srok)
                 novyh, stroki = zapisat(c, ts, otvety, papki_reestra(chitat_reestr(ad2)))
+                c.execute('DELETE FROM snimki WHERE ts < ?', ((now - timedelta(days=HRANIT_DNEJ)).isoformat(timespec='seconds'),))
+                c.execute('DELETE FROM trevogi WHERE ts < ?', ((now - timedelta(days=30)).isoformat(timespec='seconds'),))
             ved = vedomost(c)
             zhdut = vladelec_zhdyot(c, now)
             for obekt, _, mn in zhdut:
@@ -402,22 +441,27 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
                     if mn >= porog and trevoga(c, 'rabochij', f'{m}/{panel}/{s_}', porog, now, rezh):
                         stroki.append(f'{m} · {o} ждёт директора {mn} мин' + (f' ({zad})' if zad else '') + f' — порог {porog} мин{ten}')
             teni = schet_teni(c, (now - timedelta(hours=24)).isoformat(timespec='seconds'))
-        sost = {}
-        for v in ved:
-            sost[v['sostoyanie']] = sost.get(v['sostoyanie'], 0) + 1
-            if not oprosheno:
-                continue
-            if v['sostoyanie'] in ('dialog', 'limit', 'propalo', 'uzel', 'ne_vidno'):
-                stroki.append(f"{v['mashina']} · {v['okno']} — {IMENA[v['sostoyanie']]}" + (f" ({v['zadacha']})" if v['zadacha'] else ''))
-            elif v['sostoyanie'] in ('zanyat', 'zhdyot') and not v['zadacha']:
-                stroki.append(f"{v['mashina']} · {v['okno']} — " + (
-                    'поручение раньше прочитанной записи — задача не видна' if v['osnovanie'] == 'propusk' else
-                    'нет записи разговора — задача не видна' if v['osnovanie'] == 'net_zapisi' else
-                    'в поручении нет номера Z (P-071: первая строка «[рабочий N машина] Z… · фаза»)'))
+            sost = {}
+            for v in ved:
+                sost[v['sostoyanie']] = sost.get(v['sostoyanie'], 0) + 1
+                if not oprosheno:
+                    continue
+                if v['sostoyanie'] in ('dialog', 'limit', 'propalo', 'uzel', 'ne_vidno'):
+                    stroki.append(f"{v['mashina']} · {v['okno']} — {IMENA[v['sostoyanie']]}" + (f" ({v['zadacha']})" if v['zadacha'] else ''))
+                elif v['sostoyanie'] in ('zanyat', 'zhdyot') and not v['zadacha']:
+                    stroki.append(f"{v['mashina']} · {v['okno']} — " + (
+                        'поручение раньше прочитанной записи — задача не видна' if v['osnovanie'] == 'propusk' else
+                        'нет записи разговора — задача не видна' if v['osnovanie'] == 'net_zapisi' else
+                        'в поручении нет номера Z (P-071: первая строка «[рабочий N машина] Z… · фаза»)'))
+            if povtor_min is not None:                         # сторож: та же строка состояния каждую минуту — не дописывать (круг 3 Б4)
+                gran = (now - timedelta(minutes=povtor_min)).isoformat(timespec='seconds')
+                c.execute('DELETE FROM pokazano WHERE ts < ?', (gran,))
+                stroki = [x for x in stroki if c.execute('INSERT OR IGNORE INTO pokazano VALUES(?,?)', (x, ts)).rowcount]
         return dict(rezhim=rezh, oprosheno=oprosheno, okon=len(ved), sostoyaniya=sost, novyh_sobytij=novyh, vladelec_zhdut=len(zhdut),
                     vladelec_starejshee_min=(zhdut[0][2] if zhdut else 0), rabochie_zhdut=len(rz), ten_sutki=teni, stroki=stroki)
     finally:
         c.close()
+        z.close()
 
 
 def vid_tekst(c):
@@ -428,7 +472,7 @@ def vid_tekst(c):
 
 def storozh(ad2, now, zhurnal=None):
     """Таймер раз в минуту: obhod; в журнал storozh.jsonl рядом — только когда есть строки (тревоги, ошибки чтения)."""
-    r = obhod(ad2, now, srok=40)                               # таймер даёт ходу 58 с
+    r = obhod(ad2, now, srok=40, zhdat_s=0, povtor_min=60)       # таймер даёт ходу 58 с; занято шагом обхода — минуту пропускаем
     if r.get('stroki'):
         p = zhurnal or os.path.join(os.path.dirname(put(ad2)), 'storozh.jsonl')
         with open(p, 'a', encoding='utf-8') as f:

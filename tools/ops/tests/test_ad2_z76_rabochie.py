@@ -35,8 +35,9 @@ def ek(**k):
     return dict(dict(dialog=False, limit=False, pusto=False, esc=False), **k)
 
 
-def zap(poruch=(), sob=(), vvod_ts=None, vopros_ts=None, poz=100, propusk=False):
-    return dict(poruch=[list(x) for x in poruch], sob=[list(x) for x in sob], vvod_ts=vvod_ts, vopros_ts=vopros_ts, otvet_ts=None, poz=poz, propusk=propusk)
+def zap(poruch=(), sob=(), vvod_ts=None, otvet_ts=None, otvet_vopros=None, poz=100, propusk=False):
+    return dict(poruch=[list(x) for x in poruch], sob=[list(x) for x in sob], vvod_ts=vvod_ts, vopros_ts=otvet_ts if otvet_vopros else None, otvet_ts=otvet_ts,
+                otvet_vopros=otvet_vopros, poz=poz, propusk=propusk)
 
 
 def okno(panel='%1', imya='рабочий 2', status='busy', ekran=None, zapis=None, sessiya='s1', status_ms=None):
@@ -68,7 +69,8 @@ def test_poruchenie_i_sobytiya_stroki():
     assert U.poruchenie('бриф: ~/remlab-logs/T-20261222-azure-storozh/brief.md') == ['papka', None, ['T-20261222-azure-storozh']]
     assert U.poruchenie('спасибо') is None
     assert U.sobytiya_stroki('Коммит ab37c08f7, AD2 1006 passed') == [['sha', 'ab37c08f7'], ['passed', '1006']]   # оба вида из одной строки
-    assert U.sobytiya_stroki('ПРИНЯЛ p-17 1a2b3c4d') == [['prinyal', 'p-17 1a2b3c4d']]
+    assert U.sobytiya_stroki('ПРИНЯЛ Z76-r2-3 1a2b3c4d') == [['prinyal', 'Z76-r2-3 1a2b3c4d']]
+    assert U.sobytiya_stroki(f'ПРИНЯЛ {MARKER}') == [['prinyal', '']]                # чужое слово после ПРИНЯЛ в базу не уходит
     assert U.sobytiya_stroki('просто abcdef1234 строка') == []
 
 
@@ -246,8 +248,9 @@ def test_rabochij_zhdyot_direktora(tmp_path, rezh):
     now = at('12:00')
     iso = lambda mn: (now - timedelta(minutes=mn)).isoformat()  # noqa: E731
     f = str(tmp_path / 'r.sqlite')
-    w = okno('%5', 'рабочий 2', status='idle', zapis=zap(poruch=[(iso(60), 'brif', 'Z76', [])], vvod_ts=iso(60), vopros_ts=iso(16)))
-    d = okno('%6', 'r4', status='busy', sessiya='s6', ekran=ek(dialog=True), status_ms=int((now - timedelta(minutes=6)).timestamp() * 1000))
+    w = okno('%5', 'рабочий 2', status='idle', zapis=zap(poruch=[(iso(60), 'brif', 'Z76', [])], vvod_ts=iso(60), otvet_ts=iso(16), otvet_vopros=True))
+    d = okno('%6', 'r4', status='busy', sessiya='s6', ekran=ek(dialog=True), status_ms=int((now - timedelta(minutes=40)).timestamp() * 1000))
+    R.obhod(str(tmp_path / 'a.sqlite'), now - timedelta(minutes=6), otvety={'router': otvet([d])}, rabochie=f)   # диалог виден с этого снимка, не со смены статуса 40 мин назад
     r = R.obhod(str(tmp_path / 'a.sqlite'), now, otvety={'router': otvet([w, d])}, rabochie=f)
     zhd = [x for x in r['stroki'] if 'ждёт директора' in x]
     assert zhd == ['router · рабочий 2 ждёт директора 16 мин (Z76) — порог 5 мин [тень: не отправлено]',
@@ -255,8 +258,10 @@ def test_rabochij_zhdyot_direktora(tmp_path, rezh):
                    'router · r4 ждёт директора 6 мин — порог 5 мин [тень: не отправлено]'] and r['rabochie_zhdut'] == 2
     w2 = okno('%5', 'рабочий 2', status='idle', zapis=zap(vvod_ts=iso(1)))                          # директор ответил — не ждёт
     assert R.obhod(str(tmp_path / 'a.sqlite'), now, otvety={'router': otvet([w2, d])}, rabochie=f)['rabochie_zhdut'] == 1
-    zanyat = okno('%5', 'рабочий 2', status='busy', ekran=ek(esc=True), zapis=zap(vopros_ts=iso(0)))  # спросил и работает дальше — не ждёт
+    zanyat = okno('%5', 'рабочий 2', status='busy', ekran=ek(esc=True), zapis=zap(otvet_ts=iso(0), otvet_vopros=True))  # спросил и работает дальше — не ждёт
     assert R.obhod(str(tmp_path / 'a.sqlite'), now, otvety={'router': otvet([zanyat])}, rabochie=f)['rabochie_zhdut'] == 0
+    w3 = okno('%5', 'рабочий 2', status='idle', zapis=zap(otvet_ts=iso(-1), otvet_vopros=False))      # после вопроса закончил «готово» — не ждёт
+    assert R.obhod(str(tmp_path / 'a.sqlite'), now + timedelta(minutes=2), otvety={'router': otvet([w3])}, rabochie=f)['rabochie_zhdut'] == 0
 
 
 # ── режим, свой файл, сводка ──
@@ -332,3 +337,30 @@ def test_sostav_pustoj_razdel_ne_napravlenie():
     zz = [dict(id='Z1', pr=50, razdel='', kto=''), dict(id='Z2', pr=50, razdel='/try', kto=''), dict(id='Z7', pr=10, razdel='', kto='')]
     po, bez = sg.vne_sostava(sost, zz, set())
     assert bez == ['Z7'] and not any('Z7' in v for v in po.values())
+
+
+def test_zakrytie_ran_she_soobshcheniya(tmp_path):
+    c = R.otkryt(str(tmp_path / 'r.sqlite'))
+    now = at('12:00')
+    R.zapisat(c, now.isoformat(), {'common': otvet([], zhurnal=zh(('zakryt', 'tg-remlab', '7', now.isoformat(), 5)))})
+    R.zapisat(c, now.isoformat(), {'common': otvet([], zhurnal=zh(('msg', 'tg-remlab', '7', (now - timedelta(minutes=1)).isoformat(), 9)))})   # правка после закрытия
+    assert [x[0] for x in R.vladelec_zhdyot(c, now + timedelta(minutes=6))] == ['common/tg-remlab/7@9']
+
+
+def test_dlinnaya_stroka_ne_ostanavlivaet_kursor(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, 'MAKS_B', 8)
+    f = tmp_path / 'z.jsonl'
+    f.write_bytes(b'x' * 20 + b'\n{}\n')
+    s, poz, pr = U.chitat(str(f), 0)
+    assert s == [] and poz == 8 and pr                                             # кусок пропущен, курсор идёт дальше
+
+
+def test_zamok_i_storozh_ne_povtoryaet(tmp_path, rezh):
+    akt, _ = aktivnaya(tmp_path, pokazano='')
+    z = R.zamok(str(tmp_path / 'rabochie.sqlite'), 0)
+    assert R.obhod(str(akt), at('12:00'), otvety={}, zhdat_s=0) == dict(rezhim='ten', zanyato=True, stroki=[])   # второй писатель не лезет
+    z.close()
+    otv = {'router': otvet([okno('%1', 'r1', zapis=zap(poruch=[('t', 'brif', None, [])]))])}
+    assert len(R.obhod(str(akt), at('12:00'), otvety=otv, povtor_min=60)['stroki']) == 1
+    assert R.obhod(str(akt), at('12:01'), otvety=otv, povtor_min=60)['stroki'] == []    # та же строка за час — не дописывается
+    assert len(R.obhod(str(akt), at('13:05'), otvety=otv, povtor_min=60)['stroki']) == 1

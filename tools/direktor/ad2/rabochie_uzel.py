@@ -25,7 +25,7 @@ PAPKA = re.compile(r'(?<![\w-])(T-\d{8}-[\w.-]*[\w])(?=[/\s`\'",):;]|$)')
 SLUZHEBNOE = re.compile(r'^\s*(?:<(?:task-notification|system-reminder|command-|local-command)|This session is being continued|Caveat:)')
 VIDY = (('sha', re.compile(r'(?i:\b(?:SHA|коммит)\b)[^0-9a-f\n]{0,12}([0-9a-f]{9,40})\b|\b([0-9a-f]{9,40})\b(?=[^\n]*(?i:\b(?:SHA|коммит)\b))')),
         ('passed', re.compile(r'\b(\d+) passed\b')),
-        ('prinyal', re.compile(r'\bПРИНЯЛ\b(?:\s+([\w-]{1,40}))?(?:\s+([0-9a-f]{6,64}))?')),
+        ('prinyal', re.compile(r'\bПРИНЯЛ\b(?:\s+(Z\d+-r\d+-\d+)\b)?(?:\s+([0-9a-f]{6,64})\b)?')),   # только формат квитанции poruchenie.py — чужое слово не уходит (круг 3 А4)
         ('vopros', re.compile(r'❓')))
 ZHDU = re.compile(r'❓|жду (?:вашего |твоего )?(?:слова|ответа|решения|«да»|"да"|да\b)|(?:прошу|нужно|нужен) (?:разрешени|твоё слово|ваше слово)', re.I)
 LIMIT = re.compile(r'limit reached|usage limit|out of (?:extra )?usage|лимит (?:исчерпан|кончился)|5-hour limit|weekly limit', re.I)
@@ -84,6 +84,8 @@ def chitat(put, poz):
         data = f.read(MAKS_B)
     end = data.rfind(b'\n')
     if end < 0:
+        if len(data) >= MAKS_B:                              # строка длиннее MAKS_B — пропустить кусок, курсор не встаёт навсегда (круг 3 Б4)
+            return [], start + len(data), True
         return [], start, propusk
     out, off = [], start
     for b in data[:end + 1].split(b'\n')[:-1]:
@@ -99,7 +101,7 @@ def zapis(cwd, sid, poz):
     if not os.path.isfile(put):
         return None
     stroki, nov, propusk = chitat(put, poz)
-    d = dict(poruch=[], sob=[], vvod_ts=None, vopros_ts=None, otvet_ts=None, poz=nov, propusk=propusk)
+    d = dict(poruch=[], sob=[], vvod_ts=None, vopros_ts=None, otvet_ts=None, otvet_vopros=None, poz=nov, propusk=propusk)
     for _, line in stroki:
         try:
             e = json.loads(line)
@@ -122,7 +124,8 @@ def zapis(cwd, sid, poz):
             if not t.strip():
                 continue
             d['otvet_ts'] = ts
-            if ZHDU.search(t):
+            d['otvet_vopros'] = bool(ZHDU.search(t))             # ждёт — только если ПОСЛЕДНИЙ ответ с ❓/«жду слова» (закончил «готово» — не ждёт; круг 3 Б1)
+            if d['otvet_vopros']:
                 d['vopros_ts'] = ts
             for x in t.split('\n'):
                 for vid, zn in sobytiya_stroki(x):
