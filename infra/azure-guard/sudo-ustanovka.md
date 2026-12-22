@@ -25,15 +25,19 @@ sudo install -d -o root -g root -m 755 /opt/remlab-guard
 Откат: `sudo rmdir` пустых папок.
 
 ```bash
-for f in bot/klyuch_bot.py bot/chto_zapushcheno.py storozh/remlab_guard.py; do
-  git -C ~/igor/remlab show $C:tools/azure/$f > /tmp/rg-${f#*/} && sudo install -o root -g root -m 644 /tmp/rg-${f#*/} /opt/remlab-guard/${f#*/}
-done
-for u in remlab-guard-bot.service remlab-guard-klyuch.path remlab-guard-klyuch.service; do
-  git -C ~/igor/remlab show $C:infra/azure-guard/$u > /tmp/rg-$u && sudo install -o root -g root -m 644 /tmp/rg-$u /etc/systemd/system/$u
+# без временных файлов (Codex r4-2 №5): из git прямо в sudo install; нет файла в коммите — стоп ДО установки (пустой не ставим)
+for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py \
+         tools/azure/storozh/remlab_guard.py:/opt/remlab-guard/remlab_guard.py \
+         infra/azure-guard/remlab-guard-bot.service:/etc/systemd/system/remlab-guard-bot.service \
+         infra/azure-guard/remlab-guard-klyuch.path:/etc/systemd/system/remlab-guard-klyuch.path \
+         infra/azure-guard/remlab-guard-klyuch.service:/etc/systemd/system/remlab-guard-klyuch.service; do
+  git -C ~/igor/remlab cat-file -e "$C:${f%%:*}" || { echo "нет ${f%%:*} в $C — стоп"; break; }
+  git -C ~/igor/remlab show "$C:${f%%:*}" | sudo install -o root -g root -m 644 /dev/stdin "${f#*:}" || { echo "не поставил ${f#*:} — стоп"; break; }
+  [ "$(git -C ~/igor/remlab show "$C:${f%%:*}" | sha256sum)" = "$(sudo cat "${f#*:}" | sha256sum)" ] && echo "ok ${f#*:}" || echo "НЕ СОВПАЛ ${f#*:}"
 done
 sudo systemctl daemon-reload
 ```
-Зачем: код и юниты ровно из коммита; `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
+Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 6 файлов), без временных файлов в `/tmp`; `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
 `systemd-analyze security remlab-guard-bot.service` — оценка ниже 2,0 («OK»). Откат: файлы в `~/remlab-logs/_k-ubore/` + daemon-reload.
 
 ```bash

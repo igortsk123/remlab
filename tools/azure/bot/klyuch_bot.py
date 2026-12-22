@@ -101,6 +101,13 @@ class NeVidnoRolej(Otkaz):
         self.kod = kod
 
 
+class NeZapisalSostoyanie(Otkaz):
+    """Журнал стадии (bot-state.json) не записался — дальше в Azure не пишем (Codex r4-2 №4)."""
+
+    def __init__(self):
+        super().__init__('не смог записать состояние бота на диск (полон или сбой) — дальше в Azure не пошёл')
+
+
 def prehodyashchij(kod: int) -> bool:
     """Ответ Azure, который проходит сам: права ещё расходятся (401/403), перегрузка (408/429), сбой у Azure (5xx)."""
     return kod in (401, 403, 408, 429) or kod >= 500
@@ -220,11 +227,12 @@ class Azure:
         self.net, self.spat = net, spat
         self._tok: dict[str, str] = {}
         # что этот вход уже менял в Azure — для честного ответа после сбоя (Codex r3 §3, r4 №4): каждая попытка записи — ДО вызова
-        # {chto: словами, itog: ok | net | ? (ответа нет — могло пройти), snyatie: имя снимаемой широкой роли}; без секретов
+        # {chto: словами, itog: ok | uzhe (409 «уже есть», 404 на снятии) | net | ? (ответа нет — могло пройти), snyatie: имя снимаемой широкой роли}; без секретов
         self.zapisi: list[dict] = []
         self.snyato: list[str] = []      # широкие роли, снятые с ключа (ответ получен)
         self.snimayu = ''                # широкая роль, которую снимаю сейчас
         self.pri_zapisi = None           # журнал стадии бота (Codex r4 №3): зовётся до и после каждой записи
+        self.uborka = False              # идёт отзыв ненужного секрета: без журнала можно (r4-2 №4)
 
     def svezhij(self) -> 'Azure':
         """Тот же ключ новым входом (новый токен): роли в старом токене могли закэшироваться."""
@@ -263,14 +271,19 @@ class Azure:
         st, d = self.net(method, base + path, h, json.dumps(body).encode() if body is not None else None)
         if z is not None:
             est = (st == 409 and kod_oshibki(d) == 'RoleAssignmentExists') or (st == 404 and method == 'DELETE')  # уже так
-            z['itog'] = 'ok' if st < 300 or est else 'net'
+            z['itog'] = 'ok' if st < 300 else 'uzhe' if est else 'net'
             self._v_zhurnal()
         return st, d
 
     def _v_zhurnal(self) -> None:
+        """Журнал стадии — до и после каждой записи. Не записался — исключение: следующей записи в Azure не будет
+        (fail-closed, Codex r4-2 №4); что уже сделано, владельцу скажет ответ по `self.zapisi` в памяти."""
         if self.pri_zapisi:
-            with contextlib.suppress(Exception):  # журнал стадии не роняет шаг в Azure
+            try:
                 self.pri_zapisi([dict(z) for z in self.zapisi])
+            except Exception as e:  # noqa: BLE001
+                if not self.uborka:  # отзыв ненужного секрета — уборка: идёт и без журнала (меньше выданного — безопаснее)
+                    raise NeZapisalSostoyanie() from e
 
 
 def vid_zapisi(method: str, base: str, path: str, body: dict | None, snimayu: str = '') -> str:
@@ -293,7 +306,7 @@ def vid_zapisi(method: str, base: str, path: str, body: dict | None, snimayu: st
 
 def izmeneno(zapisi: list[dict]) -> bool:
     """Что-то в Azure изменено или могло измениться (отказ 4xx — не изменение)."""
-    return any(z['itog'] != 'net' for z in zapisi)
+    return any(z['itog'] in ('ok', '?') for z in zapisi)
 
 
 GRAPH_SCOPE = 'https://graph.microsoft.com'
@@ -461,10 +474,12 @@ def roli_vhoda(az: Azure, sub: str, gruppy: list[str], principal: str) -> list[d
     `roleAssignments/read` НА ЭТОЙ области, а у ключа (а) на подписке только Cost Management Reader — поэтому:
       • прямые: `principalId eq` на подписке (на, выше и ниже неё); подписка не отдаёт (403) — то же на КАЖДОЙ видимой группе
         подписки (на, выше и ниже группы: сама группа, подписка, группа управления, ресурсы в группе);
-      • через группы Entra: `assignedTo` на подписке (если читается) и на каждой видимой группе.
+      • через группы Entra: `assignedTo` на подписке (если читается), на каждой видимой группе и на каждом её ресурсе
+        (`{группа}/resources`; r4-2: `assignedTo` ресурсы ниже области не показывает).
     Группы RemLab ключ обязан видеть и читать их роли — иначе отказ. Чужая группа, где роли не читаются (403), пропускается:
     ключ, у которого там Contributor, Owner, UAA или Reader, роли там читает (в этих ролях есть `*/read`). Остаётся не видна
-    только роль без права чтения ролей (своя роль с одной записью) — на группе вне RemLab или на ресурсе такой группы.
+    только роль без права чтения ролей (своя роль с одной записью) — на группе вне RemLab или на ресурсе такой группы,
+    и роль на вложенном ресурсе (подсеть, диск внутри набора), которого нет в списке ресурсов группы.
     У каждой роли — чей principalId и его тип: групповое назначение снимать нельзя."""
     podpiska = f'/subscriptions/{sub}'
     vse = [str(g.get('name', '')) for g in _vse_stranicy(az, f'{podpiska}/resourcegroups?api-version=2021-04-01', 'группы подписки')]
@@ -491,6 +506,12 @@ def roli_vhoda(az: Azure, sub: str, gruppy: list[str], principal: str) -> list[d
                     out[r['id']] = r
             for r in _spisok_rolej(az, oblast, f"assignedTo('{principal}')"):
                 out[r['id']] = r
+            # через группы Entra на РЕСУРСАХ группы: `assignedTo` — «на области и выше», ресурсы ниже группы он не покажет (Codex r4-2 §1)
+            for res in _vse_stranicy(az, f'{oblast}/resources?api-version=2021-04-01', f'ресурсы группы «{g}»'):
+                rid = str(res.get('id', ''))
+                if rid.lower().startswith(oblast.lower() + '/providers/'):
+                    for r in _spisok_rolej(az, rid, f"assignedTo('{principal}')"):
+                        out[r['id']] = r
         except NeVidnoRolej as e:
             if e.kod != 403 or g.lower() in nashi:
                 raise
@@ -612,6 +633,8 @@ def suzit_na_meste(az: Azure, sub: str, gruppy: list[str], kontroller: str) -> d
     перечитать их свежим входом, и только потом снять Contributor и UAA (UAA — последним: им и снимаем).
     Всё проверяемое — ДО первой записи в Azure (Codex r3); повтор — с того же места."""
     ya = az.oid()
+    if ya == str(kontroller).lower():  # вставлен ключ самого контроллера: сужение сняло бы с него Contributor (Codex r4-2 §1)
+        raise Otkaz(f'это ключ «{RG.KONTROLLER}», а не «{IMYA_NA_MESTE}» — его не сужаю; ничего не менял')
     prava_v_kataloge(az)
     st, d = az.zapros('GET', ARM, '/subscriptions?api-version=2022-12-01')
     vidit = [s.get('subscriptionId') for s in d.get('value', [])] if st == 200 else []
@@ -669,19 +692,28 @@ def vernut(roli: list[str]) -> str:
     return '; потом '.join(VERNUT.format(rol=r) for r in _bez_povtorov(roli))
 
 
-def chto_v_azure(zapisi: 'list[dict] | None') -> str:
+def chto_v_azure(zapisi: 'list[dict] | None', klyuch_zapisan: bool = False) -> str:
     """Честно, что уже сделано в Azure к моменту сбоя — по журналу записей входа (Codex r3 §3, r4 №4): что сделано (ответ есть),
-    что без ответа (могло пройти), отказы — не изменения; Graph (приложение, вход, секрет) и роли — своими словами."""
+    что без ответа (могло пройти), что уже было так до бота (409 «уже назначена», 404 на снятии — r4-2), отказы — не изменения;
+    Graph (приложение, вход, секрет) и роли — своими словами. `klyuch_zapisan` — файл ключа сторожа уже записан (r4-2 №3)."""
     zapisi = zapisi or []
     sdelano = _bez_povtorov(z['chto'] for z in zapisi if z['itog'] == 'ok' and not z.get('snyatie'))
     neyasno = _bez_povtorov(z['chto'] for z in zapisi if z['itog'] == '?' and not z.get('snyatie'))
-    snyato = _bez_povtorov(z['snyatie'] for z in zapisi if z.get('snyatie') and z['itog'] == 'ok')
+    uzhe = _bez_povtorov(z['chto'] for z in zapisi if z['itog'] == 'uzhe' and not z.get('snyatie'))
+    snyato = _bez_povtorov(z['snyatie'] for z in zapisi if z.get('snyatie') and z['itog'] in ('ok', 'uzhe'))
     mogli = _bez_povtorov(z['snyatie'] for z in zapisi if z.get('snyatie') and z['itog'] == '?')
+    if klyuch_zapisan:
+        return ('Ключ сторожа к этому моменту уже записан — проверьте /status.'
+                + (' В Azure перед этим: ' + '; '.join(sdelano + [f'снята роль {r}' for r in snyato]) + '.' if sdelano or snyato else ''))
+    if uzhe and not (sdelano or neyasno or snyato or mogli):
+        return 'Уже было так до меня: ' + '; '.join(uzhe) + '. Больше в Azure ничего не менял, у сторожа ничего не сохранено.'
     if not (sdelano or neyasno or snyato or mogli):
         return 'В Azure ничего не менял, у сторожа ничего не сохранено.'
     t = []
     if sdelano:
         t.append('В Azure уже сделано: ' + '; '.join(sdelano) + '.')
+    if uzhe:
+        t.append('Уже было так до меня: ' + '; '.join(uzhe) + '.')
     if neyasno:
         t.append('Без ответа Azure (могло пройти): ' + '; '.join(neyasno) + '.')
     if not snyato and not mogli:
@@ -723,12 +755,16 @@ def najti_ili_sozdat_app(az: Azure, prezhnij_client: str | None) -> dict:
 def otozvat(az: Azure, app_id: str, klyuchi: list) -> int:
     """Отозвать секреты своего приложения; сбой — не беда (старый секрет кончится сам), считаем отозванные."""
     n = 0
-    for k in klyuchi:
-        try:
-            st, _ = az.zapros('POST', GRAPH, f'/applications/{app_id}/removePassword', {'keyId': k})
-            n += st in (200, 204)
-        except Exception:  # noqa: BLE001
-            pass
+    az.uborka = True
+    try:
+        for k in klyuchi:
+            try:
+                st, _ = az.zapros('POST', GRAPH, f'/applications/{app_id}/removePassword', {'keyId': k})
+                n += st in (200, 204)
+            except Exception:  # noqa: BLE001
+                pass
+    finally:
+        az.uborka = False
     return n
 
 
@@ -867,6 +903,15 @@ def zapisat_klyuch(path: str, uz: dict, gruppy: list[str], sejchas: datetime) ->
         os.close(dfd)
 
 
+def otpechatok(path: str) -> list | None:
+    """Несекретный отпечаток файла ключа (inode, mtime_ns, размер): запись через os.replace меняет inode. Нет файла — None."""
+    try:
+        s = os.stat(path)
+    except OSError:
+        return None
+    return [s.st_ino, s.st_mtime_ns, s.st_size]
+
+
 def chitat_pole(path: str, imya: str) -> str | None:
     """Одно НЕсекретное поле своего файла ключа (AZURE_CLIENT_ID, AZURE_KEY_EXPIRES); секрет отсюда не читается."""
     if imya == 'AZURE_CLIENT_SECRET':
@@ -914,16 +959,22 @@ class Bot:
         self._sekrety: list[str] = [token]
         self._state: dict | None = None      # состояние опроса (offset + v_rabote) и как его сохранить — журнал стадии (Codex r4 №3)
         self._sohranit = None
+        self._gotovo = True                  # приём ключа закончен так, что стадию можно стереть (удалено или владелец знает)
 
-    def _etap(self, **kw) -> None:
-        """Несекретная стадия приёма ключа — в bot-state.json (`v_rabote`), чтобы после обрыва процесса бот знал, что было."""
+    def _etap(self, strogo: bool = True, **kw) -> None:
+        """Несекретная стадия приёма ключа — в bot-state.json (`v_rabote`), чтобы после обрыва процесса бот знал, что было.
+        Не записалась — `NeZapisalSostoyanie` (дальше в Azure не идём, Codex r4-2 №4); `strogo=False` — только после записи ключа."""
         v = (self._state or {}).get('v_rabote')
         if v is None:
             return
         v.update(kw)
         if self._sohranit:
-            with contextlib.suppress(Exception):  # журнал стадии не роняет приём ключа
+            try:
                 self._sohranit(self._state)
+            except Exception as e:  # noqa: BLE001
+                if strogo:
+                    raise NeZapisalSostoyanie() from e
+                self._zhurnal('sboj', kod='sostoyanie', shag=str(kw.get('etap', '')))
 
     def tg(self, metod: str, **params) -> tuple[int, dict]:
         body = skryt(json.dumps(params, ensure_ascii=False), self._sekrety).encode()
@@ -946,6 +997,15 @@ class Bot:
             if i == 0:
                 self.spat(5)
         return False
+
+    def udalit(self, msg, uzhe_net: bool = True) -> bool:
+        """deleteMessage; True — удалено. `uzhe_net`: «message to delete not found» тоже удалено (повтор после обрыва:
+        первый вызов мог дойти до Telegram). При первом удалении так не считаем — не наш ответ."""
+        try:
+            st, d = self.tg('deleteMessage', chat_id=VLADELEC, message_id=msg)
+            return (st == 200 and bool(d.get('ok'))) or (uzhe_net and st == 400 and 'not found' in str(d.get('description', '')).lower())
+        except Exception:  # noqa: BLE001 — сеть: сообщение могло остаться
+            return False
 
     def _zabyt(self, *sekrety) -> None:
         """Секреты операции — из памяти бота сразу после неё (Codex r3 §4); токен бота остаётся."""
@@ -1024,17 +1084,24 @@ class Bot:
 
     def prinyat_klyuch(self, m: dict, tekst: str) -> None:
         # 1. удалить сообщение с ключом — ДО любого другого шага; не удалилось — ключ НЕ принимаем (Codex r3 §4)
-        try:
-            st, d = self.tg('deleteMessage', chat_id=VLADELEC, message_id=m.get('message_id'))
-            udaleno = st == 200 and bool(d.get('ok'))
-        except Exception:  # noqa: BLE001 — сеть: сообщение могло остаться
-            udaleno = False
+        udaleno = self.udalit(m.get('message_id'), uzhe_net=False)
         self._zhurnal('udalil' if udaleno else 'ne_udalil', msg=m.get('message_id'))
-        self._etap(etap='udalil' if udaleno else 'ne_udalil')
-        if not udaleno:
-            self.otvet('❗ Не смог удалить ваше сообщение с ключом — ключ НЕ принимаю, в Azure ничего не делал. Удалите сообщение '
-                       'в чате сами (долгое нажатие → Удалить) и вставьте ключ ещё раз.')
+        try:
+            self._etap(etap='udalil' if udaleno else 'ne_udalil')
+        except Exception:  # noqa: BLE001 — стадия не записалась: в Azure не идём (Codex r4-2 №4, fail-closed)
+            self._zhurnal('sboj', kod='sostoyanie', shag='udalil')
+            if self.otvet('❗ Не смог записать состояние бота — ключ НЕ принимаю, в Azure ничего не делал. '
+                          + ('' if udaleno else 'Удалите сообщение с ключом в чате сами (долгое нажатие → Удалить). ')
+                          + 'Вставьте ключ ещё раз через несколько минут.') or udaleno:
+                self._gotovo = True
             return
+        if not udaleno:
+            # ключ остался в чате: стадию держим, пока не удалим или не скажем владельцу (Codex r4-2 №1) — дальше повтор в opros
+            if self.otvet('❗ Не смог удалить ваше сообщение с ключом — ключ НЕ принимаю, в Azure ничего не делал. Удалите сообщение '
+                          'в чате сами (долгое нажатие → Удалить) и вставьте ключ ещё раз.'):
+                self._gotovo = True
+            return
+        self._gotovo = True  # сообщение удалено: дальше любой исход — ответ владельцу в finally
         sekrety: list[str] = []
         az = None
         itog = ''
@@ -1061,8 +1128,11 @@ class Bot:
             self._sekrety.append(uz['secret'])
             try:
                 proverit_uzkij(uz, self.gruppy, self.net, self.spat)
+                # стадия «пишу ключ» с отпечатком файла ДО записи: обрыв между записью и стадией «записан» после перезапуска
+                # виден по сменившемуся файлу — не «у сторожа ничего не сохранено» (Codex r4-2 №3)
+                self._etap(etap='pishu_klyuch', do_zapisi=otpechatok(self.klyuch_file))
                 zapisat_klyuch(self.klyuch_file, uz, self.gruppy, self.sejchas())
-                self._etap(etap='klyuch_zapisan')
+                self._etap(strogo=False, etap='klyuch_zapisan')
             except Exception:
                 if uz['sposob'] == 'novyj':
                     otozvat(az, uz['app'], [uz['novyj_klyuch']])  # новый секрет не сохранён — отозвать, прежний ключ сторожа цел
@@ -1122,39 +1192,57 @@ class Bot:
             return
         self._state, self._sohranit = state, sohranit
         for upd in d.get('result', []):
+            if state.get('v_rabote'):  # прошлый ключ не закрыт (не удалён и владелец не знает) — сперва его (Codex r4-2 №1)
+                self.vosstanovit(state, sohranit)
             state['offset'] = upd['update_id'] + 1
             m = upd.get('message') or upd.get('edited_message') or {}
-            if self.klyuch_li(m):  # ключ: вместе с offset (одной записью) — стадия «взято», id сообщения; без текста (Codex r4 №3)
+            klyuch = self.klyuch_li(m)
+            if klyuch:  # ключ: вместе с offset (одной записью) — стадия «взято», id сообщения; без текста (Codex r4 №3)
+                if state.get('v_rabote'):  # прошлый всё ещё не закрыт — его стадию не затираем, новый ключ не принимаем
+                    novoe = self.udalit(m.get('message_id'))
+                    self.otvet('❗ Прошлое сообщение с ключом ещё не удалено — сперва удалите его в чате сами '
+                               '(долгое нажатие → Удалить), потом вставьте ключ. Новый ключ не принял'
+                               + (' и его сообщение удалил.' if novoe else ' — удалите и его сообщение.'))
+                    if sohranit:
+                        sohranit(state)
+                    continue
                 state['v_rabote'] = {'msg': m.get('message_id'), 'etap': 'vzyato', 'zapisi': []}
+                self._gotovo = False
             if sohranit:
                 sohranit(state)  # отметка «взято» — ДО обработки: перезапуск посреди шагов не повторит то же сообщение (Codex r3 §3)
             self.obrabotat(upd)
-            if state.pop('v_rabote', None) is not None and sohranit:  # дошли до конца — ответ владельцу уже ушёл
+            if klyuch and self._gotovo and state.pop('v_rabote', None) is not None and sohranit:  # удалено или владелец знает
                 sohranit(state)
+        if state.get('v_rabote') and not d.get('result'):  # повтор незакрытого и в тихие минуты
+            self.vosstanovit(state, sohranit)
         self.napominanie(state)
 
     def vosstanovit(self, state: dict, sohranit=None) -> None:
         """После обрыва процесса посреди приёма ключа (в состоянии остался `v_rabote`): сообщение с ключом удалить ещё раз
-        (если обрыв был до подтверждённого удаления), владельцу — что было сделано в Azure по журналу записей (Codex r4 №3)."""
+        (если обрыв был до подтверждённого удаления), владельцу — что было сделано в Azure по журналу записей (Codex r4 №3).
+        Стадия стирается только после ДОСТАВЛЕННОГО владельцу ответа; не дошёл — повтор при следующем опросе (Codex r4-2 №1).
+        Удаление повторяется и для `ne_udalil` (Codex r4-2 №2); «not found» на повторе — удалено (первый вызов мог дойти)."""
         v = state.get('v_rabote')
         if not v:
             return
-        if v.get('etap') == 'vzyato':  # удаление не подтверждено — пробую ещё раз
-            try:
-                st, d = self.tg('deleteMessage', chat_id=VLADELEC, message_id=v.get('msg'))
-                ok = (st == 200 and bool(d.get('ok'))) or (st == 400 and 'not found' in str(d.get('description', '')).lower())
-            except Exception:  # noqa: BLE001
-                ok = False
+        if v.get('etap') in ('vzyato', 'ne_udalil'):  # удаление не подтверждено — пробую ещё раз
+            ok = self.udalit(v.get('msg'))
             self._zhurnal('udalil' if ok else 'ne_udalil', msg=v.get('msg'), shag='vosstanovit')
-            udal = ('Сообщение с ключом удалил.' if ok else
-                    '❗ Сообщение с ключом удалить не смог — удалите его в чате сами (долгое нажатие → Удалить).')
+            if ok:
+                v['etap'] = 'udalil_potom'
+                with contextlib.suppress(Exception):
+                    if sohranit:
+                        sohranit(state)
+            udal = ('Сообщение с ключом удалил, ключ не принят — вставьте его ещё раз.' if ok else
+                    '❗ Сообщение с ключом удалить не смог — удалите его в чате сами (долгое нажатие → Удалить), ключ не принят.')
+        elif v.get('etap') == 'udalil_potom':
+            udal = 'Сообщение с ключом удалил, ключ не принят — вставьте его ещё раз.'
         else:
             udal = 'Сообщение с ключом было удалено.'
-        if v.get('etap') == 'klyuch_zapisan':
-            sdelano = 'Ключ сторожа к этому моменту уже записан — проверьте /status.'
-        else:
-            sdelano = chto_v_azure(v.get('zapisi'))
-        if self.otvet(f'❗ Бот перезапустился посреди приёма ключа. {udal} {sdelano}'):
+        zapisan = v.get('etap') == 'klyuch_zapisan' or (v.get('etap') == 'pishu_klyuch'
+                                                         and otpechatok(self.klyuch_file) != v.get('do_zapisi'))
+        sdelano = chto_v_azure(v.get('zapisi'), klyuch_zapisan=zapisan)
+        if self.otvet(f'❗ Приём ключа прервался (бот перезапустился или Telegram не ответил). {udal} {sdelano}'):
             state.pop('v_rabote', None)
             if sohranit:
                 sohranit(state)
@@ -1173,7 +1261,8 @@ def zamok(path: str) -> int:
 
 def sohranit_sostoyanie(statef: str, state: dict) -> None:
     tmp = statef + '.tmp'
-    with open(tmp, 'w') as f:
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:  # 600 и без UMask службы (Codex r4-2)
+        os.fchmod(f.fileno(), 0o600)
         json.dump(state, f)
         f.flush()
         os.fsync(f.fileno())
