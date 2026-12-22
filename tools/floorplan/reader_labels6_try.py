@@ -119,16 +119,30 @@ KONCY_RAZMEROV = (
 
 # «как читать российские планы» — файлы советника слово в слово (одна строка); md5 сверяется при сборке задания: файл поправили — задание не собирается
 PRAVILA_DIR = os.path.join(HERE, 'labels_try')
+PRAVILA_DIR_REPO = PRAVILA_DIR   # подмена PRAVILA_DIR (тесты) читается как есть; иначе — закрытая папка, если файл там есть (Z118)
 PRAVILA_FAJLY = {
     'labels7': ('PRAVILA-labels7.txt', 'e61ceea196761225fa12ccb8f32cdc5d'),     # ответ 98 § 3.2 (`common-sovetnik/v98/PRAVILA-labels7.txt`)
     'labels8b': ('PRAVILA-labels8b.txt', 'd1850e4669fd51b42e270c31845543bb'),   # ответ 98б: несколько целых квартир — все, "apt"/"apartments"
 }
 
 
+def _pravila_put(f: str) -> str:
+    if PRAVILA_DIR != PRAVILA_DIR_REPO:
+        return os.path.join(PRAVILA_DIR, f)
+    import importlib.util
+    pd = os.path.join(HERE, 'private_dir.py')
+    if not os.path.isfile(pd):
+        return os.path.join(PRAVILA_DIR, f)
+    spec = importlib.util.spec_from_file_location('remlab_private_dir', pd)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return str(m.put('tools/floorplan/labels_try/' + f))
+
+
 def pravila_rf(kod: str) -> str:
     """Текст правил из файла (md5 — как у советника) → ' ' + текст одной строкой: стоит после PROMPT_LABELS5 (тот кончается «}]}» без пробела)."""
     f, md5 = PRAVILA_FAJLY[kod]
-    b = open(os.path.join(PRAVILA_DIR, f), 'rb').read()
+    b = open(_pravila_put(f), 'rb').read()
     if hashlib.md5(b).hexdigest() != md5:
         raise ValueError('задание %s: md5 файла %s не %s — текст советника изменён' % (kod, f, md5[:8]))
     return ' ' + b.decode('utf-8').strip()

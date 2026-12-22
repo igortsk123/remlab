@@ -35,8 +35,9 @@ import dorabotka_zhurnal as Z  # noqa: E402
 
 RULES_PATH = HERE / 'rules' / 'dorabotka-try.json'
 SITE_CFG_PATH = HERE.parent.parent / 'lib' / 'trial' / 'dorabotka.json'
-REZHIM_PATH = HERE / 'prompty' / 'opus-edit' / 'rezhim-oblast.md'
-RAZDEL7_PATH = HERE / 'prompty' / 'opus-edit' / 'razdel7-oblast.md'
+import prompty_aktivnye as _PA  # noqa: E402   (Z118: путь промптов — закрытая папка, если там есть)
+REZHIM_PATH = _PA.KATALOG_ISHODNYJ / 'opus-edit' / 'rezhim-oblast.md'
+RAZDEL7_PATH = _PA.KATALOG_ISHODNYJ / 'opus-edit' / 'razdel7-oblast.md'
 OBYAZATELNO_REZHIM = ('## 0. Режим доработки (читать первым)', 'пурпурными рамками', '`v_oblasti`', '`svyazannye`', '`ispravleno_lyudmi`',
                       '`ispravleno_dorabotkami`', 'рамка N:', 'добавлено:', 'замечено вне области', 'при любом противоречии с разделами 1–8',
                       'пропусти данное исправление целиком', 'Ничего не спрашивай и ничего не проси у человека')

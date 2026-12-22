@@ -4,9 +4,24 @@
 import hashlib
 import json
 import re
+import importlib.util
 from pathlib import Path
 
-KATALOG = Path(__file__).resolve().parent / 'prompty'
+
+def _katalog_ishodnyj() -> Path:
+    """Каталог промптов: закрытая папка (Z118, `private_dir`), если там есть, иначе репо. Нет модуля рядом (старая копия) — как раньше."""
+    here = Path(__file__).resolve().parent
+    pd = here / 'private_dir.py'
+    if not pd.is_file():
+        return here / 'prompty'
+    spec = importlib.util.spec_from_file_location('remlab_private_dir', pd)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m.put('tools/floorplan/prompty')
+
+
+KATALOG_ISHODNYJ = _katalog_ishodnyj()   # не меняется: prompt_swap подставляет в KATALOG промпты КАНДИДАТА, а правки-режимы читателей берут отсюда
+KATALOG = KATALOG_ISHODNYJ
 AKTIVNYE = 'AKTIVNYE.json'
 KTO = ('opus', 'gemini')
 IMYA_VERSII = re.compile(r'v\d+(?:-\d+)*')

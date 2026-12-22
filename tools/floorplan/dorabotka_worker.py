@@ -37,7 +37,7 @@ import dorabotka_izmeneniya as I  # noqa: E402
 import prompty_aktivnye as PA  # noqa: E402
 
 CFG_PATH = HERE.parent.parent / 'lib' / 'etazhi' / 'dorabotka.json'
-REZHIM_PATH = HERE / 'prompty' / 'opus-edit' / 'rezhim.md'     # «## 0. Режим доработки»; разделы 1–8 — из активного промпта Opus, своей копии нет (владелец TG 6492)
+REZHIM_PATH = PA.KATALOG_ISHODNYJ / 'opus-edit' / 'rezhim.md'     # «## 0. Режим доработки»; разделы 1–8 — из активного промпта Opus, своей копии нет (владелец TG 6492)
 DANNYE_DEFAULT = '~/remlab-logs/etazhi-dorabotka'
 OSTAVIT = ('tochki.json', 'breaks.json', 'sverka.json')      # писал раннер у базовой версии; плюс новые answer.txt и plan.json
 PAUZA_S = 5.0
