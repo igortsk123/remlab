@@ -16,6 +16,7 @@
   "env": [
     "DELIGHT_RULES",
     "RT_WEIGHT_RULES",
+    "RT_DARK_RULES",
     "SHADOW_LEAK",
     "FORM_RESEED",
     "TEX_VISIBLE_ISLAND",
@@ -127,6 +128,7 @@
   "env_files": [
     "DELIGHT_RULES",
     "RT_WEIGHT_RULES",
+    "RT_DARK_RULES",
     "FILL_RULES",
     "PASSPORTS_PATH",
     "SCOUT_ROLES_PATH"
