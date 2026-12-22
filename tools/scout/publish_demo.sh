@@ -82,6 +82,21 @@ KH=${REMLAB_KNOWN_HOSTS:-$(cd "$(dirname "$0")/../.." && pwd)/infra/server/harde
 [ -s "$KH" ] || { echo "нет закреплённого ключа хоста: $KH"; exit 2; }
 HKO=(-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KH" -o GlobalKnownHostsFile=/dev/null)
 SSH=(ssh -p "$PORT" "${HKO[@]}" "$HOST")
+# >>> ТОЛЬКО ОСНОВНАЯ КОПИЯ (22.12, директор): тест из рабочей копии дошёл до отката и перевыпуска туров на проде (`tools/ops/tour-reissue.sh`
+# — там та же защита). Настоящий /demo (PUB_ROOT=/opt/remlab, PUB_DIR=demo) меняют — выкладка, --rollback, --ekran, --plitki — только из
+# ~/igor/remlab и не под pytest/CI; --list и пробы под /test/<имя> — откуда угодно; самопроверка подменяет PUB_ROOT. Отказ — код 3 до ssh.
+# Сторож и мутация — `tools/ops/tests/test_tury_tolko_glavnaya.py`.
+if [ "$PUB_ROOT" = /opt/remlab ] && [ "$PUB_DIR" = demo ] && [ "${1:-}" != --list ]; then
+  kopiya=$(cd "$(dirname "$0")/../.." && pwd -P)
+  glavnaya=$(cd "$HOME/igor/remlab" 2>/dev/null && pwd -P || true)
+  if [ "$kopiya" != "$glavnaya" ]; then
+    echo "publish_demo: отказ — /demo на проде меняют только из основной копии $HOME/igor/remlab (эта копия: $kopiya)"; exit 3
+  fi
+  if [ -n "${PYTEST_CURRENT_TEST:-}" ] || [ "${GITHUB_ACTIONS:-}" = true ]; then
+    echo "publish_demo: отказ — под тестом/CI прод не трогаем (самопроверка — PUB_ROOT и подставные ssh/scp/curl)"; exit 3
+  fi
+fi
+# <<< только основная копия
 
 # Серверная часть — одним скриптом через stdin (аргументы позиционные, без подстановки в текст команды).
 remote() {  # remote <действие> [метка]
@@ -260,6 +275,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # Придержать туры — только файлом задержки `~/scout-scenes/tour-reissue-hold.txt` (`tools/ops/tour-reissue.sh`), его видят все.
 reissue_tours() {
   [ "$PUB_DIR" = demo ] || return 0
+  if [ "$PUB_ROOT" != /opt/remlab ] && [ -z "${PUB_REISSUE_CMD:-}" ]; then   # сервер подменён (самопроверка) — настоящий проход не зовём (22.12)
+    echo "WARN:publish_demo: сервер подменён (PUB_ROOT=$PUB_ROOT) — настоящий перевыпуск туров не зовём"; return 0
+  fi
   if [ "${PUB_REISSUE:-1}" = 0 ]; then
     local rd=${REFRESH_DAILY_RUN:-}
     [[ "$rd" =~ ^[0-9]+$ ]] && [ -d "/proc/$rd" ] && return 0

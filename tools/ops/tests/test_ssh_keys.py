@@ -219,15 +219,22 @@ def test_publish_demo_refuses_without_pinned_file(tmp_path):
 
 
 def test_publish_demo_passes_pinned_options_to_ssh(tmp_path):
-    """ssh/scp получают StrictHostKeyChecking=yes + наш known_hosts: подставной ssh записывает свои аргументы (на сервер не ходим)."""
+    """ssh/scp получают StrictHostKeyChecking=yes + наш known_hosts: подставной ssh записывает свои аргументы (на сервер не ходим).
+    Сервер подменён (PUB_ROOT), curl и перевыпуск туров — подставные: 22.12 этот тест без них «откатывал» демо и звал НАСТОЯЩИЙ
+    `tour-reissue.sh` — 20 проходов по туру на проде за день из рабочих копий (защита — `test_tury_tolko_glavnaya.py`)."""
     shim = tmp_path / "bin"
     shim.mkdir()
     log = tmp_path / "args.log"
     (shim / "ssh").write_text(f'#!/usr/bin/env bash\necho "$*" >> "{log}"\nexit 0\n', encoding="utf-8")
-    (shim / "ssh").chmod(0o755)
+    (shim / "curl").write_text("#!/usr/bin/env bash\nprintf 200\n", encoding="utf-8")
+    (shim / "reissue").write_text(f'#!/usr/bin/env bash\necho "reissue $*" >> "{log}.reissue"\n', encoding="utf-8")
+    for f in ("ssh", "curl", "reissue"):
+        (shim / f).chmod(0o755)
     kh = tmp_path / "kh"
     kh.write_text((KEYS / "known_hosts").read_text(encoding="utf-8"), encoding="utf-8")
-    env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}", "REMLAB_KNOWN_HOSTS": str(kh)}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PUB_")}
+    env.update(PATH=f"{shim}:{os.environ['PATH']}", REMLAB_KNOWN_HOSTS=str(kh), PUB_ROOT="/proba-ne-prod",
+               PUB_REISSUE_CMD=str(shim / "reissue"))
     subprocess.run(["bash", str(ROOT / "tools/scout/publish_demo.sh"), "--rollback"], env=env, capture_output=True, text=True, timeout=60)
     seen = log.read_text(encoding="utf-8") if log.exists() else ""
     assert "StrictHostKeyChecking=yes" in seen and f"UserKnownHostsFile={kh}" in seen and "StrictHostKeyChecking=no" not in seen

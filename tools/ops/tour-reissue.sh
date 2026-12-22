@@ -45,6 +45,21 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# >>> ТОЛЬКО ОСНОВНАЯ КОПИЯ (22.12, директор). Тест `test_ssh_keys` откатывал демо (`publish_demo.sh --rollback` с подставным ssh),
+# откат звал этот скрипт, и за день 20 настоящих проходов пришли из 9 рабочих копий ~/remlab-wt/* — туры на проде перевыпускались
+# кодом чужих веток. Настоящий проход (без подмены TOUR_REISSUE_CMD) — только из ~/igor/remlab и не под pytest/CI: иначе отказ
+# кодом 3 ДО systemd-run. Сторож и мутация — `tools/ops/tests/test_tury_tolko_glavnaya.py`.
+if [ -z "${TOUR_REISSUE_CMD:-}" ]; then
+  glavnaya=$(cd "$HOME/igor/remlab" 2>/dev/null && pwd -P || true)
+  if [ "$(cd "$ROOT" && pwd -P)" != "$glavnaya" ]; then
+    echo "tour-reissue: отказ — настоящий перевыпуск туров только из основной копии $HOME/igor/remlab (эта копия: $ROOT)"; exit 3
+  fi
+  if [ -n "${PYTEST_CURRENT_TEST:-}" ] || [ "${GITHUB_ACTIONS:-}" = true ]; then
+    echo "tour-reissue: отказ — под тестом/CI настоящий перевыпуск не идёт (подмена для самопроверки — TOUR_REISSUE_CMD)"; exit 3
+  fi
+fi
+# <<< только основная копия
+
 LOGS=${TOUR_REISSUE_LOGS:-$HOME/remlab-logs/trial}
 
 if [ "$BG" = 1 ]; then
