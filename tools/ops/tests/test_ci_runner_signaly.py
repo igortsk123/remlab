@@ -34,6 +34,15 @@ while :; do sleep 0.1; done
 """
 
 
+def _kak_systemd() -> None:
+    """Сигналы в дочернем процессе — как у службы systemd: все по умолчанию и ни один не заблокирован. Без этого тест зависит от того,
+    кто его запустил: фоновый запуск из скрипта (`… &`, цепочка пушей, prepush) отдаёт детям SIGINT «игнорировать», а bash ловушку
+    на сигнал, игнорированный при входе, не ставит — ни run.sh, ни раннер INT не видят (22.12: prepush bffddea96 — TimeoutExpired [2] и [15])."""
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT, signal.SIGHUP):
+        signal.signal(s, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_SETMASK, [])
+
+
 def _rannner(tmp_path: Path) -> Path:
     r = tmp_path / "actions-runner"
     (r / "bin").mkdir(parents=True)
@@ -67,7 +76,7 @@ def _zapusk_cherez_nash_skript(tmp_path: Path, **dop: str) -> subprocess.Popen:
     jit.write_text("JITCFG123", encoding="utf-8")
     env = _sreda(tmp_path, CI_RUNNER_DIR=str(r), CI_RUNNER_JIT=str(jit), CI_RUNNER_METKI=str(tmp_path / "metki"), **dop)
     # своя группа процессов — как служба systemd; сигнал шлём только главному процессу (KillMode=mixed)
-    return subprocess.Popen(["bash", str(PAPKA / "ci-runner.sh"), "zapusk"], env=env, start_new_session=True,
+    return subprocess.Popen(["bash", str(PAPKA / "ci-runner.sh"), "zapusk"], env=env, start_new_session=True, preexec_fn=_kak_systemd,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
@@ -79,6 +88,19 @@ def test_fixtures_toj_zhe_versii_chto_ustanovka():
 
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
 def test_signal_glavnomu_processu_raner_snimaet_zadachu_i_vyhodit(tmp_path, sig):
+    _signal_i_vyhod(tmp_path, sig)
+
+
+def test_zapustivshij_ignoriruet_int_signal_vsyo_ravno_dohodit(tmp_path):
+    """Как фоновый запуск (`… &` в скрипте, цепочка пушей): у запустившего SIGINT игнорируется — тест обязан это снять, как systemd."""
+    staryj = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        _signal_i_vyhod(tmp_path, signal.SIGINT)
+    finally:
+        signal.signal(signal.SIGINT, staryj)
+
+
+def _signal_i_vyhod(tmp_path: Path, sig: int) -> None:
     p = _zapusk_cherez_nash_skript(tmp_path)
     try:
         _zhdat(tmp_path / "out" / "gotov")
@@ -115,7 +137,7 @@ def test_bez_peremennoj_signal_do_rannera_ne_dohodit(tmp_path):
     """Почему переменная обязательна: тот же run.sh без неё, сигнал — только главному процессу, как у systemd."""
     r = _rannner(tmp_path)
     p = subprocess.Popen(["bash", str(r / "run.sh"), "--jitconfig", "X"], env=_sreda(tmp_path), cwd=r, start_new_session=True,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         preexec_fn=_kak_systemd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         _zhdat(tmp_path / "out" / "gotov")
         os.kill(p.pid, signal.SIGINT)
