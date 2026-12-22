@@ -575,6 +575,8 @@ jobs:
       - if: matrix.part == 2
         run: python tools/assets/tests/test_rt_weight.py   # П-4: порог веса лёгкой копии ТОЛЬКО в rules/rt-weight.json, лестница 1024 → 512 → упрощение → отказ с причиной, рабочие файлы убраны, publish_rt.sh читает порог из правила (T-20261120-150/1, план painted-to-rt-01)
       - if: matrix.part == 2
+        run: python tools/assets/tests/test_rt_dark.py   # Z60: текстура темнее порога (rules/rt-dark.json, 1 %) — модель выкладывается заглушкой с пометкой «нужна перекраска», публикация идёт дальше; не «брак»
+      - if: matrix.part == 2
         run: python tools/assets/tests/test_galereya_dobavit.py   # оригинал выкладываемой модели — в галерею рендера, только добавление, сверка sha256; шаг в publish_rt.sh до rsync (T-20261218-mesh-bez-fajla)
       - if: matrix.part == 2
         run: python tools/assets/tests/test_rt_net_retry.py   # обрыв сети при выкладке /rt/ ≠ «не хватает N моделей»: rsync 3 попытки, HEAD на живой адрес до/после списка, demo_rt при «нет связи» (код 75) повторяет блок один раз; живая сеть + нет модели — «не хватает» (T-20261218-vorota-priced3d)

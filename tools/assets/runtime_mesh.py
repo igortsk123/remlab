@@ -592,6 +592,77 @@ def refused_here(entry: dict, suffix: str, sha: str, rule: dict) -> bool:
     return w.get("status") == "refused" and w.get("sha") == sha and w.get("rule") == rule["fingerprint"]
 
 
+def dark_rule(path: str | None = None) -> dict:
+    """Правило «тёмная текстура» (`rules/rt-dark.json`, Z60 хвост 22.12): `enabled`, `min_y` (0…0,2), `stub_rgb` (цвет заглушки), `reason`. Числа — ТОЛЬКО в данных."""
+    p = path or os.environ.get("RT_DARK_RULES") or os.path.join(RULES, "rt-dark.json")
+    r = json.loads(open(p, "rb").read().decode("utf-8"))
+    y = r.get("min_y")
+    if isinstance(y, bool) or not isinstance(y, (int, float)) or not 0 < y <= 0.2:
+        raise ValueError(f"{p}: min_y — число в (0; 0,2] (яркость текстуры 0…1, ниже — модель выкладывается заглушкой)")
+    if r.get("enabled") not in (0, 1):
+        raise ValueError(f"{p}: enabled — 0 или 1")
+    s = r.get("stub_rgb")
+    if not (isinstance(s, list) and len(s) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in s)):
+        raise ValueError(f"{p}: stub_rgb — три числа 0…1 (цвет заглушки)")
+    if not isinstance(r.get("reason"), str) or not r["reason"]:
+        raise ValueError(f"{p}: reason — непустая строка (причина в таблице копий)")
+    return r
+
+
+def texture_luma(data: bytes) -> float | None:
+    """Средняя светлота (L, 0…1) картинок под картой цвета GLB, по числу пикселей. None — измерять нечего (карты цвета нет или картинки не
+    читаются PIL: KTX2, битая) — такая модель правилом не затрагивается, её ловят другие сторожа (`copy_problems`)."""
+    from PIL import ImageStat
+    js, bin_chunk = parse_glb(data)
+    imgs, texs = js.get("images") or [], js.get("textures") or []
+    used = sorted({((m.get("pbrMetallicRoughness") or {}).get("baseColorTexture") or {}).get("index") for m in js.get("materials") or []} - {None})
+    total = weight = 0.0
+    for ti in used:
+        t = texs[ti] if isinstance(ti, int) and ti < len(texs) else {}
+        si = (t.get("extensions") or {}).get("KHR_texture_basisu", {}).get("source", t.get("source"))
+        if not isinstance(si, int) or si >= len(imgs):
+            continue
+        try:
+            raw = image_bytes(imgs[si], js, bin_chunk)
+            im = Image.open(io.BytesIO(raw)).convert("L") if raw else None
+        except Exception:  # noqa: BLE001 — не картинка для PIL: не меряем
+            continue
+        if im is None:
+            continue
+        n = im.size[0] * im.size[1]
+        total += ImageStat.Stat(im).mean[0] / 255.0 * n
+        weight += n
+    return total / weight if weight else None
+
+
+def dark_problem(src: bytes, rule: dict) -> dict | None:
+    """Исходник `src` с текстурой темнее `min_y` → запись `rt_dark` для таблицы копий (status stub: модель выложена заглушкой, нужна перекраска); иначе None."""
+    if not rule.get("enabled"):
+        return None
+    try:
+        y = texture_luma(src)
+    except Exception:  # noqa: BLE001 — исходник не разобрался: это не «тёмная», его ловят другие сторожа
+        return None
+    if y is None or y >= rule["min_y"]:
+        return None
+    return {"status": "stub", "reason": rule["reason"], "y": round(y, 4), "min_y": rule["min_y"], "stub_rgb": list(rule["stub_rgb"]),
+            "glb_sha": hashlib.sha256(src).hexdigest()[:16],
+            "note": "тёмная текстура, нужна перекраска: выложена заглушкой; это пометка, не «брак» (бракует только человек)"}
+
+
+def stub_source(src: bytes, rgb: list) -> bytes:
+    """ЗАГЛУШКА вместо тёмной модели: та же геометрия, из материалов убраны ВСЕ текстуры (цвет, карты материала), цвет — ровный `rgb`. Лишние картинки
+    выбрасывает `optimise`/gltfpack при упаковке; подкраска под товар (`tintRgb` сцены) умножает ровный цвет, как у любой модели."""
+    js, bin_chunk = parse_glb(src)
+    for m in js.get("materials") or []:
+        for parent, key in material_refs(m):
+            parent.pop(key)
+        pbr = m.setdefault("pbrMetallicRoughness", {})
+        pbr["baseColorFactor"] = [float(rgb[0]), float(rgb[1]), float(rgb[2]), 1.0]
+    js["textures"], js["images"] = [], []
+    return write_glb(js, bin_chunk)
+
+
 def heavy_files(folder: str, rule: dict | None = None) -> list[tuple[str, int]]:
     """Файлы `*.glb` в папке тяжелее порога (publish_rt.sh перед выкладкой: тяжёлое на /rt/ не едет)."""
     lim = (rule or weight_rule())["max_bytes"]
@@ -723,6 +794,7 @@ def main() -> int:
     ap.add_argument("--heavy-in", default="", help="папка с копиями: перечислить файлы тяжелее порога (код 1 — есть); зовёт publish_rt.sh")
     a = ap.parse_args()
     rule = weight_rule()
+    dark = dark_rule()
     a.size = rule["texture"]["size"] if a.size is None else a.size
     a.quality = rule["texture"]["quality"] if a.quality is None else a.quality
     if a.heavy_in:
@@ -775,6 +847,9 @@ def main() -> int:
             if not fresh:
                 (bad_var if mid in var_ids else bad_feed).append(mid)
         print(f"лёгкие копии{a.suffix or ''}: проверено {len(ids)}, нет или устарели — варианты {len(bad_var)}, ленты {len(bad_feed)}")
+        dark_ids = [m for m in ids if (manifest.get(m, {}).get(f"rt_dark{a.suffix or ''}") or {}).get("status") == "stub"]
+        if dark_ids:       # Z60: тёмные выложены заглушкой — публикацию не останавливаем, список — в сводку
+            print(f"WARN:rt_dark: тёмная текстура, нужна перекраска — {len(dark_ids)} из {len(ids)} выложены заглушкой — {' '.join(dark_ids)}")
         for m in bad_var[:20]:
             print(f"  вариант: {m}")
         return 1 if bad_var else 0
@@ -783,6 +858,7 @@ def main() -> int:
     bad_tex: list[str] = []        # копия с битой текстурой не записана (T-20261107-15) — отказ и WARN в сводку
     fallback: list[str] = []       # KTX2 не вышел — копия с JPEG (сигнал: /tmp под квотой)
     healed: list[str] = []         # прежняя копия того же исходника была битой — пересобрана
+    stubbed: list[str] = []        # тёмная текстура (rt-dark.json) — выложена заглушкой, нужна перекраска (Z60 хвост)
     bad_weight: list[str] = []     # лестница веса кончилась, копия тяжелее порога — не записана (П-4), WARN:rt_weight
     healed_w: list[str] = []       # копия собрана не с первого шага лестницы (облегчена: 512 / упрощение)
     t0 = time.time()
@@ -790,6 +866,8 @@ def main() -> int:
         dst = os.path.join(a.out, f"{mid}{a.suffix}.glb")
         try:
             src = fetch_source(mid)
+            dkey = f"rt_dark{a.suffix or ''}"
+            dk = dark_problem(src, dark)             # Z60: тёмная текстура → вместо модели заглушка, публикация идёт дальше (sha — по настоящему исходнику)
             sha = src_sha(*_src_recipe(src, recipe, rule))
             # ПРОПУСК — ТОЛЬКО ДЛЯ КОПИИ ТОГО ЖЕ ИСХОДНИКА (demo-01 п.5): по одному факту существования файла
             # перегенерированная модель навсегда оставалась бы со старой копией. И только ЦЕЛОЙ копии (T-15): битая ночью
@@ -806,10 +884,14 @@ def main() -> int:
                     healed.append(mid)
                 elif os.path.getsize(dst) > rule["max_bytes"]:
                     pass                                        # П-4: прежняя копия тяжелее (порог ужесточили) — пересобрать по лестнице
+                elif dk and (manifest[mid].get(dkey) or {}).get("glb_sha") != dk["glb_sha"]:
+                    pass                                        # Z60: копия собрана до правила (с тёмной текстурой) — пересобрать заглушкой
+                elif not dk and manifest[mid].get(dkey):
+                    pass                                        # Z60: текстура не тёмная (перекрасили / правило выключено), а копия — заглушка: пересобрать обычной
                 elif a.no_ktx2 or not manifest[mid].get(jpeg_key):
                     skip += 1
                     continue
-            res = build_light(src, dst, a.size, a.quality, a.simplify, not a.no_ktx2, rule)
+            res = build_light(stub_source(src, dk["stub_rgb"]) if dk else src, dst, a.size, a.quality, a.simplify, not a.no_ktx2, rule)
             packed, how, probs, stats = res["packed"], res["how"], res["probs"], res["stats"]
             if res["kind"] == "weight":
                 # ЛЕСТНИЦА КОНЧИЛАСЬ, А КОПИЯ ТЯЖЕЛЕЕ ПОРОГА: копии нет (кандидат убран), причина — в манифест, демо с такой моделью не
@@ -846,6 +928,12 @@ def main() -> int:
             entry[f"texture_px{a.suffix or ''}"] = stats["px"]
             entry["triangles"] = stats["triangles"]
             entry["packed"] = packed
+            if dk:
+                entry[dkey] = dk                                 # пометка: тёмная текстура, выложена заглушкой, нужна перекраска
+                stubbed.append(mid)
+                print(f"[{i}/{len(ids)}] {mid}: тёмная текстура {dk['y']*100:.2f} % < {dk['min_y']*100:g} % — заглушка (нужна перекраска; не «брак»)", file=sys.stderr)
+            else:
+                entry.pop(dkey, None)                            # текстура не тёмная (перекрасили) — пометка снята
             if len(res["tried"]) > 1:
                 entry[wkey] = weight_entry(res, rule, sha)      # лестница шагала: какие шаги и что весили (первый шаг прошёл — записи нет)
                 healed_w.append(mid)
@@ -889,6 +977,8 @@ def main() -> int:
               f"не записаны, демо с ними не публикуется — {' '.join(bad_weight[:4])}")
     if healed_w:
         print(f"WARN:rt_weight_ladder: лёгкие копии{tag}: {len(healed_w)} собраны облегчённо (не с первого шага лестницы) — {' '.join(healed_w[:4])}")
+    if stubbed:
+        print(f"WARN:rt_dark: лёгкие копии{tag}: тёмная текстура, нужна перекраска — {len(stubbed)} выложены заглушкой, публикация идёт дальше — {' '.join(stubbed)}")
     if bad_tex:
         print(f"WARN:rt_texture: лёгкие копии{tag}: {len(bad_tex)} с битой текстурой не записаны (сцена берёт исходник) — "
               f"{' '.join(bad_tex[:4])}; причина обычно квота /tmp у gltfpack")
