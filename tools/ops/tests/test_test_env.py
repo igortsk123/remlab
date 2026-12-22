@@ -305,7 +305,7 @@ def test_compose_networks_closed_and_port_only_zerotier_address():
         if n != "caddy":
             assert nets == {"internal"} and not s.get("ports"), f"{n}: наружу только Caddy"
     ports = c["services"]["caddy"]["ports"]
-    assert {(p["host_ip"], int(p["published"])) for p in ports} == {("10.129.102.85", 8443)}  # LAN убран 22.12: в rootless два адреса одного порта конфликтуют
+    assert {(p["host_ip"], int(p["published"])) for p in ports} == {("192.168.0.44", 8443)}  # главный — LAN (владелец TG 4690); второй адрес того же порта в rootless конфликтует
     assert all(int(p["published"]) not in FORBID_PORTS for p in ports)
 
 
@@ -332,7 +332,7 @@ def test_compose_no_keys_no_payments_public_urls_with_port():
     env = c["services"]["app"]["environment"]
     bad = [k for k in env if SECRET_ENV.search(k) and k != "TRIAL_WORKER_TOKENS"]
     assert not bad, f"в окружении стенда не должно быть ключей/платного: {bad}"
-    assert env["APP_URL"] == env["TRACE_PUBLIC_BASE_URL"] == "https://10.129.102.85:8443", "А6: публичные адреса — стенд с портом"
+    assert env["APP_URL"] == env["TRACE_PUBLIC_BASE_URL"] == "https://192.168.0.44:8443", "А6: публичные адреса — стенд с портом"
     assert env["PAID_DAILY_CAP_PARSE"] == "1" and env["PAID_DAILY_CAP_GEN"] == "1"
     assert env["TRIAL_WORKER_SINGLE"] == "1" and env["TRIAL_READER"] == "etazhi"
     for n, s in c["services"].items():
@@ -463,7 +463,7 @@ def test_render_is_prod_file_plus_declared_changes():
     code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
     assert "draft:" not in code and "mesh-receiver" not in code, "ни draft, ни mesh-receiver в тестовом файле"
     assert "import draft_stub" in code and "(draft_stub)" in code
-    assert "https://10.129.102.85:8443, https://192.168.0.44:8443 {" in code and "tls /certs/cert.pem /certs/key.pem" in code
+    assert "https://192.168.0.44:8443, https://10.129.102.85:8443 {" in code and "tls /certs/cert.pem /certs/key.pem" in code
     assert "acme_ca" not in code and "admin off" in code
     assert "connect-src 'self' blob: data:" in code and "img-src 'self' data: blob:" in code
     assert not re.search(r"(connect|img)-src[^;\"]*https?:", code), "в CSP нет чужих хостов"
@@ -474,7 +474,7 @@ def test_render_is_prod_file_plus_declared_changes():
     for line in re.findall(r"^\t(?:import (site_\w+)|@(\w+) )", block, re.M):
         name = next(x for x in line if x)
         assert name in code, f"из блока основного имени пропало «{name}»"
-    assert "site_webhooks" not in block and "site_webhooks" not in text.split("https://10.129.102.85")[1]
+    assert "site_webhooks" not in block and "site_webhooks" not in text.split("https://192.168.0.44")[1]
 
 
 def test_render_secrets_not_inlined():
@@ -963,15 +963,15 @@ def test_compose_front_services_no_external_dns():
 
 def test_render_default_sni_main_address():
     g = R.render().split("\n}\n", 1)[0]
-    assert "\tdefault_sni 10.129.102.85\n" in g + "\n", "без default_sni вход по IP за пробросом Docker — TLS alert"
+    assert "\tdefault_sni 192.168.0.44\n" in g + "\n", "без default_sni вход по IP за пробросом Docker — TLS alert"
 
 
 @needs_caddy
 def test_ip_without_sni_behind_docker_gets_certificate(tmp_path):
     """Как у владельца: по IP (браузер не шлёт SNI), а Caddy видит другой локальный адрес (у стенда — адрес контейнера за
-    пробросом rootless-Docker). Сайт объявлен на 10.129.102.85, соединяемся на 127.0.0.1 без SNI — сертификат должен прийти
+    пробросом rootless-Docker). Сайт объявлен на 192.168.0.44 (главный, LAN), соединяемся на 127.0.0.1 без SNI — сертификат должен прийти
     (первый запуск 22.12: «TLS alert internal error»)."""
-    c = TlsCaddy(tmp_path, adres="10.129.102.85", ip=("10.129.102.85", "192.168.0.44"))  # сертификат как у стенда: без 127.0.0.1
+    c = TlsCaddy(tmp_path, adres="192.168.0.44", ip=("192.168.0.44", "10.129.102.85"))  # сертификат как у стенда: без 127.0.0.1
     c.start()
     try:
         with socket.create_connection(("127.0.0.1", c.port), timeout=10) as s:
@@ -979,6 +979,6 @@ def test_ip_without_sni_behind_docker_gets_certificate(tmp_path):
             ctx.check_hostname = False  # имя не шлём (SNI нет), цепочку УЦ проверяем
             with ctx.wrap_socket(s, server_hostname=None) as tls:  # без SNI, как браузер по IP
                 san = [v for k, v in tls.getpeercert()["subjectAltName"] if k == "IP Address"]
-        assert "10.129.102.85" in san
+        assert "192.168.0.44" in san
     finally:
         c.stop()

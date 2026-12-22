@@ -52,7 +52,7 @@ case "$cmd" in
     if [ "${TEST_ENV_IGNORE_WINDOW:-}" != 1 ] && python3 "$here/test_env_update.py" --v-okne; then fail "сейчас окно ночных работ 01:10–05:10 по Лондону — стенд не запускаю"; fi
     dc config -q
     dc up -d --remove-orphans
-    echo "стенд запущен: ${TEST_PUBLIC_URL:-https://10.129.102.85:8443} (версия $APP_VERSION)"
+    echo "стенд запущен: ${TEST_PUBLIC_URL:-https://192.168.0.44:8443} (версия $APP_VERSION)"
     ;;
   stop)
     [ -r "$TEST_ENV_DIR/stend.env" ] || fail "нет $TEST_ENV_DIR/stend.env"
@@ -93,7 +93,7 @@ case "$cmd" in
     [ -n "${TEST_ACCESS_TOKEN:-}" ] || fail "в stend.env нет TEST_ACCESS_TOKEN"
     exp="${TEST_ACCESS_EXPIRES:-0}"
     [ "$exp" -gt "$(date +%s)" ] || fail "срок ссылки вышел — выпустить новую (test_env_update.py --novaya-ssylka)"
-    echo "${TEST_PUBLIC_URL:-https://10.129.102.85:8443}/?k=$TEST_ACCESS_TOKEN  (до $(date -d "@$exp" '+%Y-%m-%d %H:%M %Z'))"
+    echo "${TEST_PUBLIC_URL:-https://192.168.0.44:8443}/?k=$TEST_ACCESS_TOKEN  (до $(date -d "@$exp" '+%Y-%m-%d %H:%M %Z'))"
     ;;
   *) fail "команды: zapusk | stop | status | rabotaet | obnovit | zdorove | psql | ssylka | sertifikat";;
 esac

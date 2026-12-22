@@ -2,7 +2,7 @@
 """Z101 · план А (А1, А4, А6): тестовый Caddyfile стенда `remlab-test` из боевого `caddy/Caddyfile.rem-lab`.
 
 Тест = тот же файл (v3.5 п. 2.2, Д5): берутся ВСЕ общие сниппеты и обработчики основного имени `rem-lab.online`, меняются ТОЛЬКО объявленные места:
-  1. адрес сайта — оба адреса стенда (`https://10.129.102.85:8443`, запасной `https://192.168.0.44:8443`) вместо `rem-lab.online`; свой сертификат (А6);
+  1. адрес сайта — оба адреса стенда (главный LAN `https://192.168.0.44:8443`, ZeroTier `https://10.129.102.85:8443`) вместо `rem-lab.online`; свой сертификат (А6);
   2. глобальный блок — без Let's Encrypt, без admin-порта; `default_sni` = основной адрес (вход по IP без SNI за пробросом Docker);
   3. сервис кадров `draft:8099` (пять ручек `/api/draft*`, `/api/warm*`, `/api/render*`, `/api/job*`, `/api/share*`) — записанные ответы-заглушки из каталога стенда
      (`/srv/stubs/<МЕТОД>/<путь>.json`; записи нет → 404 «нет записи», платного чтения нет);
@@ -23,7 +23,8 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "caddy" / "Caddyfile.rem-lab"
-ADRESA = ["https://10.129.102.85:8443", "https://192.168.0.44:8443"]
+# первый — главный (LAN, владелец TG 4690) и default_sni; ZeroTier — в списке сайта, но порт на нём сейчас не опубликован (compose)
+ADRESA = ["https://192.168.0.44:8443", "https://10.129.102.85:8443"]
 MAIN = "rem-lab.online"
 # CSP стенда (А4 г): всё только со своего источника; blob:/data: — для 3D (glb через blob), картинок и воркеров страницы.
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
@@ -124,7 +125,7 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
     assert n >= 3, f"в сниппетах ждали ≥3 обращений к draft:8099 (/api/render/frame, /api/job, /api/draft/paid), нашли {n} — проверить Д1"
     addr = ", ".join(adresa or ADRESA)
     # default_sni: владелец открывает сайт по IP — браузер не шлёт SNI, а Caddy за пробросом rootless-Docker видит свой адрес
-    # контейнера (172.x), не 10.129.102.85, и без имени не находит сертификат → «TLS alert internal error» (первый запуск 22.12)
+    # контейнера (172.x), не 192.168.0.44, и без имени не находит сертификат → «TLS alert internal error» (первый запуск 22.12)
     sni = urlsplit((adresa or ADRESA)[0]).hostname
     glob = f"{{\n\tadmin off\n\tauto_https disable_redirects\n\tskip_install_trust\n\tdefault_sni {sni}\n}}\n"
     out = [
