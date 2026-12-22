@@ -164,7 +164,7 @@ def test_k10_4_chuzhoj_kod_ne_beret_platnuyu_v_rabotu(tmp_path):
 
 def _sdelat_staroj(db):
     """База как до доработки-10: без блока защиты, дайджест — прежний."""
-    c = s.connect(db)
+    c = pv._connect0(db)
     try:
         for imya in ('ad2_platnaya_sozdanie', 'ad2_platnaya_vzyatie', 'ad2_history_plat'):
             c.execute('DROP TRIGGER ' + imya)
@@ -176,7 +176,7 @@ def _sdelat_staroj(db):
 
 
 def _imena(db):
-    c = s.connect(db)
+    c = pv._connect0(db)
     try:
         return {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE name LIKE 'ad2_%'")}, c.execute('SELECT digest FROM schema_versions WHERE version=1').fetchone()[0]
     finally:

@@ -678,7 +678,8 @@ def valyuta_operacii(c, permit):
 
 def _pisat(c, kind, subject, actor, **details):
     """ЕДИНСТВЕННЫЙ путь записи событий `ad2.plat*` (доработка-10): триггер схемы `ad2_history_plat` пускает такие записи в history только пока в `ad2_gate` есть строка;
-    строку ставит эта функция на время одной записи. Через `store.audit` и любой общий путь запись `ad2.plat*` отказывается."""
+    строку ставит эта функция на время одной записи — открывает и закрывает её внутри ОДНОЙ явной транзакции (в автокоммите отказ: калитка не успевает стать видимой другим). Через `store.audit` и любой общий путь запись `ad2.plat*` отказывается."""
+    s.check(c.in_transaction, 'ad2: калитка открывается только внутри явной транзакции (запись ad2.plat* вне транзакции отказана)')
     c.execute('INSERT OR IGNORE INTO ad2_gate(k) VALUES(1)')
     try:
         s.audit(c, kind, subject, actor, **details)
@@ -851,6 +852,8 @@ if __name__ == '__main__':
 BLOK_NACHALO = '-- AD2-ZASHCHITA-NACHALO'
 BLOK_KONEC = '-- AD2-ZASHCHITA-KONEC'
 STARYJ_DAJDZHEST = 'a4eaeda5b00bd1e145adb914bcf0b34ef44223ea3c615460a1d34ee5b27076f1'      # дайджест схемы комплекта до блока (db/001.sql без блока защиты)
+DAJDZHEST_10 = 'ff67e781f06027411f0bb8bf9bbc24d648bdafb57c95c1be65c6a74f85762c04'          # схема доработки-10 (7a05a946b): блок со счётным телом триггера взятия
+STARYE_DAJDZHESTY = (STARYJ_DAJDZHEST, DAJDZHEST_10)
 
 
 def blok_zashchity(sql=None):
@@ -858,19 +861,27 @@ def blok_zashchity(sql=None):
     return sql[sql.index(BLOK_NACHALO):sql.index(BLOK_KONEC) + len(BLOK_KONEC)]
 
 
+_connect0 = getattr(s.connect, '_ad2_connect0', s.connect)            # комплектный connect — им пользуется сама дозаливка (без рекурсии)
+
+
 def dozalit_bazu(path, tiho=False):
-    """Старая база (дайджест схемы = STARYJ_DAJDZHEST) получает блок защиты и новый дайджест одной транзакцией. Новая/уже дозаправленная/чужая — ничего не делает."""
+    """Старая база (дайджест схемы — один из STARYE_DAJDZHESTY) получает блок защиты и новый дайджест одной транзакцией: каждый триггер блока сперва `DROP TRIGGER IF EXISTS`, затем
+    `CREATE` (старое тело одноимённого триггера НЕ остаётся — доработка-11, путь 5). Новая/уже дозаправленная/чужая база — ничего не делает."""
     p = Path(path)
     if not p.is_file() or p.stat().st_size == 0:
         return False
     sql = s.SQL.read_text(encoding='utf8')
-    c = s.connect(path)
+    blok = blok_zashchity(sql)
+    c = _connect0(path)
     try:
         if c.execute('PRAGMA user_version').fetchone()[0] != 1:
             return False
-        if c.execute('SELECT digest FROM schema_versions WHERE version=1').fetchone() != (STARYJ_DAJDZHEST,):
+        row = c.execute('SELECT digest FROM schema_versions WHERE version=1').fetchone()
+        if not row or row[0] not in STARYE_DAJDZHESTY:
             return False
-        c.executescript('BEGIN IMMEDIATE;\n' + blok_zashchity(sql) + "\nUPDATE schema_versions SET digest='" + s.sha(sql) + "' WHERE version=1 AND digest='" + STARYJ_DAJDZHEST + "';\nCOMMIT;")
+        sbros = ''.join('DROP TRIGGER IF EXISTS %s;\n' % imya for imya in re.findall(r'^CREATE TRIGGER (\w+)', blok, re.M))
+        starye = ','.join("'%s'" % x for x in STARYE_DAJDZHESTY)
+        c.executescript('BEGIN IMMEDIATE;\n' + sbros + blok + "\nUPDATE schema_versions SET digest='" + s.sha(sql) + "' WHERE version=1 AND digest IN (" + starye + ");\nCOMMIT;")
         return True
     except sqlite3.OperationalError:
         if not tiho:
@@ -881,14 +892,36 @@ def dozalit_bazu(path, tiho=False):
 
 
 def _s_zashchitoj():
+    """Оборачивает комплектные `s.connect` (проверка дайджеста схемы у КАЖДОГО входа в базу: старая — дозаливка, чужая — отказ, как в `s.tx`) и `s.tx` (отказ нашего триггера → Conflict)."""
     if s.tx.__dict__.get('_ad2_zashchita'):
         return
-    tx0, init0 = s.tx, s.init
+    tx0 = s.tx
+
+    def connect(path):
+        c = _connect0(path)
+        if c.execute('PRAGMA user_version').fetchone()[0] != 1:
+            return c
+        tekushchij = s.sha(s.SQL.read_text(encoding='utf8'))
+        try:
+            row = c.execute('SELECT digest FROM schema_versions WHERE version=1').fetchone()
+        except sqlite3.OperationalError:
+            return c
+        if row == (tekushchij,):
+            return c
+        c.close()
+        if row and row[0] in STARYE_DAJDZHESTY:
+            dozalit_bazu(path)
+            c = _connect0(path)
+            if c.execute('SELECT digest FROM schema_versions WHERE version=1').fetchone() == (tekushchij,):
+                return c
+            c.close()
+        raise s.Conflict('migration mismatch')
+
+    connect._ad2_connect0 = _connect0
 
     @contextmanager
     def tx(path, read=False):
         try:
-            dozalit_bazu(path, tiho=read)
             with tx0(path, read) as c:
                 yield c
         except Exception as e:      # noqa: BLE001 — только отказ нашего триггера становится Conflict
@@ -896,12 +929,8 @@ def _s_zashchitoj():
                 raise s.Conflict(str(e)) from e
             raise
 
-    def init(path, *a, **k):
-        dozalit_bazu(path)
-        return init0(path, *a, **k)
-
     tx._ad2_zashchita = True
-    s.tx, s.init = tx, init
+    s.connect, s.tx = connect, tx
 
 
 _s_zashchitoj()

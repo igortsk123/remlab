@@ -8,12 +8,12 @@ import os
 
 AD2 = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'direktor', 'ad2'))
 HESHI = {
-    'db/001.sql': 'ff67e781f06027411f0bb8bf9bbc24d648bdafb57c95c1be65c6a74f85762c04',   # check_dispatch, check13
+    'db/001.sql': '4e52e80fcd8ae9f2354b7f4b5e64c25c9e1333eb4ddbea3c2078534fea3c9404',   # check_dispatch, check13
     'db/store.py': '1ffb408be1ce73336f0f750d2d102c5c85a80bbb24fdb41a4476c84d2630fc1e',  # check_dispatch, check13
     'director.py': '62ba1b00a570426b2e4f1f5e73e7bcf560c99109cb881808386050891bc5e570',
     'bulletin.py': '362e3b58bcc9990d12a3fa265cb99e55e398ea473fe8c8268bd0a1064413355b',
     'profile.json': '9db872f0a0997713841d176981b30a7240c06ce9f62d6454b9562f2117a8bf66',
-    'resources.py': '7c407427b546671c9e86c4beefc89524ca9d3a6cba598ec68f794ff1145da384',  # доработка-10: + proverka.pered_vzyatiem перед s.claim (было d115059d…);  # stage11 + проверка «можно ли» внутри order/claim (Z109, слово директора TG 4093 «❓29 да»; было a29c8a71…); доработка-4: внешний парк в проверку, review резерва и машин не держит (было 5c0538fe…)
+    'resources.py': 'c7ac7a4c2b1fe45ac21b8c61aef2d2b926591a0c1ba134231d523e0e9721d121',  # доработка-10: + proverka.pered_vzyatiem перед s.claim (было d115059d…);  # stage11 + проверка «можно ли» внутри order/claim (Z109, слово директора TG 4093 «❓29 да»; было a29c8a71…); доработка-4: внешний парк в проверку, review резерва и машин не держит (было 5c0538fe…)
     'check_z44.py': '54775a3b0199f670b176fbc7e0419338485776b842f2fb81cc9d0a622a281760',  # stage05-06
     'dispatcher.py': '2f04e89505079ef1935b556210eee45873e8017742e1fca847fdb9b536ab44d0',  # stage10 e3669b7f… + dispatcher.patch
 }
