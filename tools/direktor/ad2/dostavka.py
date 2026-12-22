@@ -7,7 +7,7 @@
     dostavka.py vydat      БАЗА --sessiya S --poluchatel БОТ/ЧАТ [--seychas ISO] [--papka P]
         наблюдение слота (если ещё нет) → release (freeze = сводка из базы) → claim_report (inflight) → текст в файл P/<слот>.md.
         Печатает JSON {vypusk, fayl (короткая сводка владельцу, 5–8 строк — её и замораживает выпуск), fayl_plan (полная — в /plan), strok};
-        --vopros «❓ 118 · Z97 · вопрос — советую …» (повторяемый; формат строгий, в сообщение ≤ 3, прочие и не по формату — в /plan) — строки ❓
+        --vopros «❓ 118 · вопрос — советую …» (повторяемый, без номера задачи; номер можно не давать; формат строгий, в сообщение ≤ 3, прочие и не по формату — в /plan) — строки ❓
         директора в конец короткой сводки, место под них оставляется; счётчики (принято N из M, состав, не видно, решения, сбои) владельцу НЕ идут —
         в JSON `schetchiki`/`direktoru`, в журнал obhod-schetchiki.jsonl и в stderr «ДИРЕКТОРУ (AD2)» (Z104); выпуска нет (тихие часы, слот уже выпущен, прошлый не подтверждён) — {vypusk: null, pochemu}.
     dostavka.py kvitanciya БАЗА ВЫПУСК [НОМЕР] --poluchatel БОТ/ЧАТ [--transport ФАЙЛ]
@@ -44,6 +44,7 @@ import sostav as sg  # noqa: E402
 import store as s  # noqa: E402
 import svodka_iz_bazy as sv  # noqa: E402
 import transport as tr  # noqa: E402
+import voprosy as vp  # noqa: E402
 
 
 CHTO_DELAT = {
@@ -80,11 +81,12 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         proch = {}
         sost_, sha_, prichina_ = sg.zagruzit()
         sg.zapomnit(c, sha_, sost_, prichina_)                          # смена файла состава (весов) — событие ad2.sostav
-        tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, list(voprosy), proch=proch, poluchatel=d.TARGET, shablon=True))   # владельцу: строка на задачу, ≤ MAKS_STROK (Z104); счётчики — в proch
+        voprosy, k_zapisi, zametki_q = vp.rasschitat(c, list(voprosy), now)        # Z110 п. 6: открытые вопросы идут в каждый выпуск, пока не отвечены; запись — когда выпуск создан
+        tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, voprosy, proch=proch, poluchatel=d.TARGET, shablon=True))   # владельцу: строка на задачу, ≤ MAKS_STROK (Z104); счётчики — в proch
         # полное — в /plan: тот же снимок, свой состав и своё подтверждение (plan-zapisan); чтение /plan — не уведомление
         snimok = s.sha(s.encode([slot, nab.posl_batch(c, 'D03')]))[:8]
         eshche_q = proch['voprosy_plan'] + proch['voprosy_ne_po_formatu']
-        polnyj = '\n'.join(sv.kratkaya_iz_bazy(c, now, list(voprosy), proch={}, poluchatel=d.TARGET, shablon='plan')       # тот же вид + «как считается»…
+        polnyj = '\n'.join(sv.kratkaya_iz_bazy(c, now, voprosy, proch={}, poluchatel=d.TARGET, shablon='plan')       # тот же вид + «как считается»…
                           + [''] + sv.sobrat(c, now, md=True, schetchiki=False, poluchatel=d.TARGET)                        # …и все задачи по разделам (по ним сверяет c_obhod.sverka)
                           + ([sv.esc('❓ ещё вопросы владельцу (в сообщение не вошли):', True)] + [sv.esc(x, True) for x in eshche_q] if eshche_q else [])
                           + [sv.esc(f'снимок {now.astimezone(sv.LONDON):%d.%m %H:%M} · {snimok}', True)]) + '\n'
@@ -98,6 +100,7 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
                                  AND x.state IN ('queued','inflight','unknown')""", (d.TARGET,)).fetchone()
             return dict(vypusk=None, pochemu=f'прошлый выпуск не подтверждён ({zhdet[0]}): {zhdet[1]} — dostavka.py kvitanciya' if zhdet
                         else 'нет выпуска: тихие часы или слот уже выпущен', proshlyj=proshlyj)
+        vp.zapisat(c, k_zapisi)
         # файлы — до выдачи: не записались (нет места) — выпуск не «отправляется», а откатывается целиком
         Path(papka).mkdir(parents=True, exist_ok=True)
         fayl = Path(papka) / (slot.replace(':', '') + '.md')
@@ -105,8 +108,8 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         fayl_plan = Path(papka) / (slot.replace(':', '') + '-plan.md')
         fayl_plan.write_text(polnyj, encoding='utf-8')
         s.check(d.claim_report(c, t, rid, now), 'выпуск просрочен')
-    napr = list(proch['direktoru']) + [f'вопрос не по формату «❓ N · ZNN · вопрос — советую …», владельцу не ушёл (он в /plan): {x[:90]}'
-                                       for x in proch['voprosy_ne_po_formatu']]
+    napr = list(proch['direktoru']) + zametki_q + [f'вопрос не по формату «❓ N · вопрос — советую …» (номер, без номера задачи): владельцу не ушёл (он в /plan): {x[:90]}'
+                                                  for x in proch['voprosy_ne_po_formatu']]
     return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()), fayl_plan=str(fayl_plan), proshlyj=proshlyj,
                 schetchiki=proch['plan'], direktoru=napr, voprosov_v_plan=len(eshche_q))
 
@@ -258,6 +261,16 @@ def ne_doshlo(db, rid, osnovanie):
         s.audit(c, 'ad2.zakryt_nepodtverzhdennym', rid, osnovanie=osnovanie[:300])
 
 
+def vopros_snyat(db, sessiya, nomer, osnovanie):
+    """Директор снимает свой вопрос (Z110 п. 6): он больше не идёт владельцу, номер не переиспользуется. Основание обязательно; снимать можно только известный открытый номер."""
+    s.check(osnovanie.strip(), 'нужно основание')
+    with s.tx(db) as c:
+        token(c, sessiya)
+        x = vp.sostoyanie(c).get(nomer)
+        s.check(x and not x['snyat'], f'вопрос {nomer} не открыт')
+        s.audit(c, 'ad2.vopros_snyat', f'vopros-{nomer}', nomer=nomer, osnovanie=osnovanie[:300])
+
+
 def poteryan(db, rid):
     with s.tx(db) as c:
         d.lost(c, rid)
@@ -281,6 +294,7 @@ def main(argv=None):
     z = sub.add_parser('plan-zapisan'); z.add_argument('db'); z.add_argument('rid'); z.add_argument('fayl_plan'); z.add_argument('kuda')
     n = sub.add_parser('ne-doshlo'); n.add_argument('db'); n.add_argument('rid'); n.add_argument('--osnovanie', required=True)
     p = sub.add_parser('poteryan'); p.add_argument('db'); p.add_argument('rid')
+    vs = sub.add_parser('vopros-snyat'); vs.add_argument('db'); vs.add_argument('nomer', type=int); vs.add_argument('--sessiya', required=True); vs.add_argument('--osnovanie', required=True)
     pl = sub.add_parser('plan'); pl.add_argument('db')
     x = a.parse_args(argv)
     if x.cmd == 'vydat':
@@ -314,6 +328,8 @@ def main(argv=None):
         ne_doshlo(x.db, x.rid, x.osnovanie)
     elif x.cmd == 'poteryan':
         poteryan(x.db, x.rid)
+    elif x.cmd == 'vopros-snyat':
+        vopros_snyat(x.db, x.sessiya, x.nomer, x.osnovanie)
     else:
         r = plan(x.db)
         print(r[1] if r else '(подтверждённых выпусков нет)')

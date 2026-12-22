@@ -215,8 +215,9 @@ def test_vopros_v_shablone_i_predel(tmp_path, monkeypatch):
     q = [f'❓ {n} · Z{n} · вопрос {n} — советую да' for n in range(1, 5)]
     r = vyd(akt, dom, tmp_path, '09:02', voprosy=q)
     st = tekst(r).splitlines()
-    assert q[0] in st and q[2] in st and q[3] not in st and q[3] in plan_tekst(r)
-    assert st.index('⛔️ Что мешает работе') < st.index(q[0]) < st.index('Детально:') and len(st) <= sv.MAKS_STROK_SHABLON and len(tekst(r)) <= sv.MAKS_ZNAKOV_SHABLON
+    n = [f'❓ {k} · вопрос {k} — советую да' for k in range(1, 5)]                              # номер задачи владельцу не идёт
+    assert n[0] in st and n[2] in st and n[3] not in st and n[3] in plan_tekst(r) and not any('Z1' in x for x in st if x.startswith('❓'))
+    assert st.index('⛔️ Что мешает работе') < st.index(n[0]) < st.index('Детально:') and len(st) <= sv.MAKS_STROK_SHABLON and len(tekst(r)) <= sv.MAKS_ZNAKOV_SHABLON
 
 
 def test_povtor_posle_sboya_transporta(tmp_path, monkeypatch):

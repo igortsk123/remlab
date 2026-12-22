@@ -24,6 +24,7 @@ ZZ = [dict(id=f'Z{n}', sut=f'задача {n} ' + 'длинное описани
 PREZHDE = {'Z32': 5, 'Z44': 99, 'Z50': 95, 'Z53': 90, 'Z54': 95, 'Z74': 90, 'Z76': 85, 'Z77': 95}
 STOIT = {'Z50': 15.2, 'Z32': 14.1, 'Z54': 14.0, 'Z44': 13.9, 'Z77': 4.2}
 Q1 = '❓ 118 · Z32 · красить дальше без кошелька — советую да'
+QN = '❓ 118 · красить дальше без кошелька — советую да'      # то же без номера задачи — так вопрос уходит владельцу (Z110 п. 6)
 SCHETCHIKI = ('принято', 'по плану дня', 'открыто', 'состав', 'не видно', 'решений', 'в тени', 'без проверки', '📋', '🤖')
 
 
@@ -118,11 +119,13 @@ def test_schetchiki_ne_vladelcu_a_v_zhurnal(tmp_path):
 
 
 def test_vopros_tolko_po_formatu():
-    ok = [f'❓ {n} · Z{n} · вопрос {n} — советую да' for n in range(1, 6)]
-    plohie = ['❓ 163, 175, 180–198 — у владельца', '❓ 9 · вопрос без задачи — советую да', '❓ 9 · Z9 · вопрос без совета']
-    v, v_plan, ne = sv.razdelit_voprosy(ok + plohie + ['  '])
-    assert v == ok[:3] and v_plan == ok[3:] and ne == plohie
-    assert all(sv.VOPROS.match(x) for x in ok) and not any(sv.VOPROS.match(x) for x in plohie)
+    ok = [f'❓ {n} · вопрос {n} — советую да' for n in range(1, 6)]
+    staroe = [f'❓ {n} · Z{n} · вопрос {n} — советую да' for n in range(1, 6)]                  # Z110 п. 6: прежняя запись принимается, номер задачи убирается
+    plohie = ['❓ 163, 175, 180–198 — у владельца', '❓ 9 · Z9 · вопрос без совета', '❓ вопрос без номера — советую да', '❓ 9 · делать Z9 — советую да', '❓ 9 · вопрос — советую влить Z9']
+    for vh in (ok, staroe):
+        v, v_plan, ne = sv.razdelit_voprosy(vh + plohie + ['  '])
+        assert v == ok[:3] and v_plan == ok[3:] and ne == plohie
+    assert all(sv.VOPROS.match(x) for x in ok) and not any(sv.VOPROS.match(x) for x in plohie[:3])
 
 
 def test_kto_kratko_i_hvost():
@@ -152,7 +155,7 @@ def test_dostavka_korotko_plan_polno_i_kvitanciya(tmp_path):
     r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom, voprosy=[Q1, staryj])
     korot = open(r['fayl'], encoding='utf-8').read().splitlines()
     poln = open(r['fayl_plan'], encoding='utf-8').read().splitlines()
-    assert Q1 in korot and korot.index(Q1) < korot.index('Детально:') and staryj not in korot and len(poln) >= len(korot) and sum(map(len, korot)) < 3800
+    assert QN in korot and korot.index(QN) < korot.index('Детально:') and staryj not in korot and len(poln) >= len(korot) and sum(map(len, korot)) < 3800
     assert staryj in poln and r['voprosov_v_plan'] == 1                                            # не по формату — владельцу не в сообщение, а в /plan
     assert any('не по формату' in x and '7, 8' in x for x in r['direktoru'])                       # …и предупреждение директору
     with s.tx(akt, True) as c:

@@ -147,7 +147,7 @@ def test_11_zakrytyj_vopros_v_nastoyashchem_vypuske(tmp_path):
         t = open(fayl, encoding='utf-8').read()
         assert not [x for x in t.splitlines() if x.startswith('❓') and '163' in x], t              # закрытого вопроса среди ❓-строк нет
     t = open(r['fayl'], encoding='utf-8').read()
-    assert '❓ 164 · Z1 · решить' in t and '❓ 118 · Z2' in t and '❓ 165 · Z3' in t         # живые вопросы на месте
+    assert '❓ 164 · решить' in t and '❓ 118 · ещё' in t and '❓ 165 · третий' in t and not any('Z1' in x for x in t.splitlines() if x.startswith('❓'))   # живые вопросы на месте, без номера задачи (Z110 п. 6)
     with s.tx(akt, True) as c:
         zapis = c.execute('SELECT text FROM reports ORDER BY rowid DESC LIMIT 1').fetchone()[0]
         assert not [x for x in zapis.splitlines() if x.startswith('❓') and '163' in x]

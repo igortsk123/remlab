@@ -11,7 +11,7 @@
     python svodka_iz_bazy.py БАЗА [--seychas ISO] [--md] [--sravnit svodka-obhoda.md]
 
 Z104 (владелец TG 3960, директор 21.12): КОРОТКАЯ сводка (kratkaya) — функциональная: «✅/⏳/❗/⏸ ZNN · что · % · дальше/мешает», ❓ только
-«❓ N · ZNN · вопрос — советую …» (не больше MAKS_VOPROSOV, прочие — в /plan). Счётчики (принято N из M, состав, не видно, решения,
+«❓ N · вопрос — советую …» (без номера задачи; не больше MAKS_VOPROSOV, прочие — в /plan). Счётчики (принято N из M, состав, не видно, решения,
 сбои шагов) владельцу не идут: `proch` → журнал obhod-schetchiki.jsonl и строки «ДИРЕКТОРУ» (dostavka.py). Полный /plan — без счётчиков.
 """
 import argparse
@@ -252,7 +252,7 @@ MAKS_ZNAKOV_SHABLON = 3800  # лимит Telegram 4096 с запасом на э
 MAKS_STROK = 10         # Z104: строка на задачу; было 8 (владелец 18.12 «5–8 строк»); ❓14 директору — советую 10, лишнее «ещё N — в /plan»
 MAKS_VOPROSOV = 3       # ❓ в сообщении; остальные — в /plan
 KTO_ZNAKOV = 55
-VOPROS = re.compile(r'^❓ \d+ · Z\d+[а-я]? · \S.* — советую \S.*$')   # «❓ N · ZNN · вопрос — советую …»
+VOPROS = re.compile(r'^❓ \d+ · \S.* — советую \S.*$')   # Z110 п. 6: «❓ N · вопрос — советую …» — без номера задачи (владелец TG 4037); разбор и реестр — voprosy.py
 SUT_ZNAKOV = 60
 
 
@@ -313,10 +313,19 @@ def hvost_zadachi(z, stoit_ch):
 
 
 def razdelit_voprosy(voprosy):
-    """→ (в сообщение ≤ MAKS_VOPROSOV, в /plan, не по формату). Формат — «❓ N · ZNN · вопрос — советую …»; прочее владельцу не уходит."""
-    voprosy = [x for x in voprosy if x.strip()]
-    horoshie = [x for x in voprosy if VOPROS.match(x)]
-    return horoshie[:MAKS_VOPROSOV], horoshie[MAKS_VOPROSOV:], [x for x in voprosy if not VOPROS.match(x)]
+    """→ (в сообщение ≤ MAKS_VOPROSOV, в /plan, не по формату). Формат — «❓ N · вопрос — советую …» (старое «❓ N · ZNN · …» принимается, номер задачи убирается; без номера N
+    или с номером задачи в тексте — не по формату); прочее владельцу не уходит."""
+    import voprosy as vp
+    horoshie, plohie = [], []
+    for x in voprosy:
+        if not x.strip():
+            continue
+        r = vp.razobrat(x)
+        if r and r[0] is not None:
+            horoshie.append(vp.stroka(*r))
+        else:
+            plohie.append(x)
+    return horoshie[:MAKS_VOPROSOV], horoshie[MAKS_VOPROSOV:], plohie
 
 
 def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, dop=(), soobshch=None, plan=None):
