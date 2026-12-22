@@ -39,9 +39,11 @@ case "$mode" in
   posle)
     [ -r "$snap" ] || { echo "нужен снимок «до»: $snap"; exit 2; }
     pokaz
+    # сравниваем НАБОР адресов, а не строку: fail2ban отдаёт ignoreip в разном порядке после restart (22.12: ложная «изменился»)
+    ipset() { grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]+)?|[0-9a-fA-F]*:[0-9a-fA-F:]+' | sort -u; }
     now="ignoreip=$(f2b_get ignoreip | tr '\n' ' ')"
     was="$(grep '^ignoreip=' "$snap")"
-    [ "$now" = "$was" ] && ok "белый список не изменился" || fail "белый список изменился: было «$was», стало «$now»"
+    [ "$(printf '%s\n' "$now" | ipset)" = "$(printf '%s\n' "$was" | ipset)" ] && ok "белый список не изменился (набор адресов)" || fail "белый список изменился: было «$was», стало «$now»"
     # на сервере действие jail — nftables (опись Б0–Б1), не iptables: правило бана и порты видны в `nft list ruleset`
     f2brs="$(nft list ruleset 2>/dev/null | grep -E 'addr6?-set-sshd' | grep -E 'dport')"
     for p in 22 22222; do
