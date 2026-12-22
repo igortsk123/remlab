@@ -24,6 +24,8 @@
 Новый или изменённый .json правил (пути — `rules_files` сторожа выключателей) — всегда `rule_switch_guard.py --check` (T-20261208-02).
 Изменённый .json — ещё и правка модулей (.py, .mjs), чей КОД его читает (T-20261208-35): берутся проверки, что запускают или импортируют такой модуль-читатель, хотя сами
 файл не называют. Комментарии и docstring связью не считаются; глубина — один шаг от читателя (вся цепочка импортов — сотни скриптов), дальше — CI.
+Сторож окружения конвейера (22.12): тест, чей код зовёт `env_gaps(` (test_paint_run_all_card.py, test_rules_label.py), берётся при правке ЛЮБОГО .py, который он обходит;
+список — `rules_label.conveyor_files` из проверяемой копии (рецепт + env_extra + импорты), своего списка здесь нет. Список не прочитан — берётся при правке любого .py в tools/.
 Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI. Исключения: правка в `tools/scout/flat215-demo/` — ВСЕ
 vitest из tests/unit, читающие изменённый файл (вместо `pnpm test`), обязательной проверкой (13.12); правка любого .ts/.tsx/.mts, tsconfig*.json или package.json —
 один `node_modules/typescript/bin/tsc --noEmit` (вместо `pnpm typecheck`) на весь пуш, обязательной проверкой (18.12).
@@ -111,6 +113,12 @@ REPO_SCAN_TESTS = ('tools/ops/tests/test_ssh_keys.py', 'tools/ops/tests/test_har
 REPO_SCAN_TRIGGER = ('tools/ops/', 'caddy/', 'infra/server/')
 REPO_SCAN_SIGN = re.compile(r"""_prod_files\(\)|['"]ls-files['"]|os\.walk\(os\.path\.join\(ROOT|\b(?:SCOUT|ROOT|REPO)\.rglob\(|ROOT / ["']tools["'] / ["']ops["'] / ["']hardening_conf_check\.py["']\)\],\s*capture""")
 TOLKO_DOKI = re.compile(r'(\.md$|^\.memory_bank/)')
+# сторож окружения конвейера (красный CI main 22.12 11:30, починка fd29cd5ef: os.environ RT_DARK_RULES в tools/assets/runtime_mesh.py без записи в rules-label.json —
+# test_paint_run_all_card упал, а prepush его не выбрал: тест обходит скрипты цепочкой «рецепт покраски → импорты» и ни один не называет). Тест, чей КОД зовёт env_gaps(,
+# идёт при правке любого скрипта из обхода; обход считает `conveyor_files` модуля ENV_SCAN_LIB проверяемой копии — тот же, что у теста (один источник, своего списка нет)
+ENV_SCAN_SIGN = re.compile(r'(?<!def )\benv_gaps\(')
+ENV_SCAN_LIB = 'tools/scout/rules_label.py'
+ENV_SCAN_CFG = 'tools/scout/rules/rules-label.json'
 # промпты /try — данные (T-20261208-12, владелец TG 4538 «зачем общие тесты, если ты просто файлы подменяешь»): если изменены ТОЛЬКО они, вместо всего floorplan
 # идут ALWAYS и быстрый тест промптов. Любой другой файл рядом — обычный отбор. Это строка карты «путь → проверки», крюк не обходится
 PROMPTY_FAJLY = re.compile(r'^tools/floorplan/prompty/(AKTIVNYE\.json|(opus|gemini)/[^/]+\.md)$')
@@ -332,6 +340,23 @@ def rule_files_changed(changed: list, root: str) -> list:
     return [f for f in js if f in seen]
 
 
+def env_scan_files(root: str):
+    """Скрипты (пути от корня), которые сторож окружения обходит в копии `root`: `conveyor_files` из ЕЁ rules_label.py с её rules-label.json — ветка видит свой рецепт,
+    свои env_extra/env_stop/env_leaf. Модуля нет — [] (сторожа нет); не прочитался или находки обхода («рецепт не прочитан», «не разобран») — None: тогда берём осторожно."""
+    lib = os.path.join(root, ENV_SCAN_LIB)
+    if not os.path.isfile(lib):
+        return []
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('_prepush_rules_label', lib)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        files, gaps = mod.conveyor_files(root, mod.load_cfg(os.path.join(root, ENV_SCAN_CFG)))
+    except Exception:      # noqa: BLE001 — любой сбой чужого модуля: выбор не падает, а берёт тест шире
+        return None
+    return None if gaps or not files else list(files)
+
+
 def tolko_prompty(units: list, changed: list):
     """Набор проверок для коммита из одних промптов или None (не тот случай / теста нет в CI — тогда обычный отбор, молча ничего не пропускаем)."""
     if not changed or not all(PROMPTY_FAJLY.match(f) for f in changed):
@@ -453,6 +478,22 @@ def select(units: list, changed: list, root: str) -> list:
             code[p] = code_only(p, src(p))
         return [f for m, data in readers.items() if p == m or mentions(p, code[p], m, unique(m)) for f in data]
 
+    # сторож окружения (22.12): тест, чей код зовёт env_gaps(, — при правке любого .py из его обхода (список считается один раз и только если правили .py)
+    py = [f for f in changed if f.endswith('.py')]
+    obhod = []
+
+    def env_hit(p):
+        if not py or not TEST_FILE.search(p):
+            return []
+        if p not in code:
+            code[p] = code_only(p, src(p))
+        if not ENV_SCAN_SIGN.search(code[p]):
+            return []
+        if not obhod:
+            fs = env_scan_files(root)
+            obhod.append(None if fs is None else set(fs))
+        return [f for f in py if (f.startswith('tools/') if obhod[0] is None else f in obhod[0])]
+
     always, direct, indirect = [], [], []
     for u in units:
         if u['slow']:
@@ -465,7 +506,7 @@ def select(units: list, changed: list, root: str) -> list:
                 if t in taken or t in why:
                     continue
                 w = [f for f in changed if f != t and mentions(t, src(t), f, unique(f))]
-                w = sorted(set(w) | set(ctx_hit(t)) | set(via_readers(t)))
+                w = sorted(set(w) | set(ctx_hit(t)) | set(via_readers(t)) | set(env_hit(t)))
                 if w:
                     why[t] = w
             if not why:
@@ -487,6 +528,7 @@ def select(units: list, changed: list, root: str) -> list:
         why = [f for f in changed for p in u['paths']
                if p != f and mentions(p, src(p), f, cnt.get(os.path.basename(f), 0) == 1)]
         why += [f for p in u['paths'] for f in via_readers(p)]
+        why += [f for p in u['paths'] for f in env_hit(p)]
         if why:
             indirect.append(dict(u, why=sorted(set(why))))
     always.sort(key=lambda u: ALWAYS.index(u['cmd']))     # порядок ALWAYS, не ci.yml (страж заморозки в ci.yml выше реестра конвейера)
