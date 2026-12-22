@@ -149,5 +149,13 @@ run warmbad STUB_ROWS="$R1" TOUR_REISSUE_WARM=1 TOUR_REISSUE_WARM_CMD="$T/warm-b
 has warmbad 'подогрев витрины не вышел (код 2' && [ "$(cat "$T/rc-warmbad.txt")" = 0 ] && ok "подогрев: сбой шага проход не портит" || bad "подогрев сбой: $(cat "$T/out-warmbad.txt")"
 run warmoff STUB_ROWS="$R1" TOUR_REISSUE_WARM=0 TOUR_REISSUE_WARM_CMD="$T/warm-stub.sh"
 [ ! -e "$T/warm-called.txt" ] && ! has warmoff 'подогрев витрины' && ok "подогрев: TOUR_REISSUE_WARM=0 — шаг не зван" || bad "подогрев выключатель"
+
+# 11. большой отчёт (22.12, проход 20261222-195118: 642 тура, итог был, а в журнал ушло «отчёта прохода нет (код 1)» второй строкой):
+# `printf | grep -m1` под pipefail — grep выходит на первой строке, printf ловит Broken pipe, срабатывала запасная ветка. Итог — одна строка
+R11=$(python3 -c 'import json; print(json.dumps([{"id": f"r{i}", "status": "refused", "why": "no_core"} for i in range(2000)]))')
+run big STUB_ROWS="$R11"
+! has big 'отчёта прохода нет' && ! grep -q 'Broken pipe' "$T/out-big.txt" && [ "$(grep -c . "$T/logs/reissue.log")" = 1 ] \
+  && grep -qP '^\S+ \S+\twarn\ttour_reissue: туров 2000 · .*отказ 2000 · \d+ с · повод: проба big\t' "$T/logs/reissue.log" \
+  && ok "большой отчёт: итог прохода одной строкой, без ложного «отчёта нет»" || bad "большой отчёт: $(cut -c1-300 "$T/logs/reissue.log")"
 [ "$fail" = 0 ] && echo "tour-reissue selftest: все случаи прошли" || echo "tour-reissue selftest: ЕСТЬ ПРОВАЛЫ"
 exit "$fail"

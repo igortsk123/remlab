@@ -133,7 +133,10 @@ while :; do
   out=$("$PY" "$HERE/tour_reissue_check.py" --run "$RUN" --expect "$expect" --demo-data "${DEMO_URL}demo-data.json" 2>&1 9>&-)
   [ "$rc" = 124 ] && out+=$'\n'"WARN:tour_reissue: очередь тяжёлых прогонов не дала места за 2 ч — туры не перевыпущены"
   [ "$expect" = - ] && [ ${#DRY[@]} = 0 ] && out+=$'\n'"WARN:tour_reissue: имя витрины /demo не получено — «демо = туры» по странице не сверено"
-  head=$(printf '%s\n' "$out" | grep -m1 '^tour_reissue:' || echo "tour_reissue: отчёта прохода нет (код $rc)")
+  # awk дочитывает вход до конца: `grep -m1` выходил на первой строке, printf ловил Broken pipe, и под pipefail к настоящему итогу
+  # дописывалось «отчёта прохода нет» (22.12, проход 195118 — 642 тура; самопроверка, случай 11)
+  head=$(printf '%s\n' "$out" | awk '/^tour_reissue:/ && !f { print; f = 1 }')
+  [ -n "$head" ] || head="tour_reissue: отчёта прохода нет (код $rc)"
   head="$head · ${sec} с · повод: $WHY${DRY:+ · сухой прогон}"
   printf '%s\n' "$out" | grep -v '^tour_reissue:'
   echo "$head"
