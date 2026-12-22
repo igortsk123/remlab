@@ -83,7 +83,7 @@ describe("косая стена: подключение на странице", 
   it("после удаления косой «шрама» нет: проём между двумя комнатами красится цветом пола и по толщине полосы стены", () => {
     expect(html).toContain("inner:!!(side[0]&&side[1])&&!side.some(x=>(x.r.flags||[]).includes('outdoor'))");
     expect(html).toContain("const GAP=o.kind==='gap'&&o.inner?'#FBFAF7':'#fff';");
-    expect(html).toContain("GT=Math.max(o.t,Math.min(0.5,h*2+0.03));");
+    expect(html).toContain("gb=trGapBand(inW,a,b,o.t); GT=gb.GT;");   // Z112: ширина по граням стены в трёх местах проёма (было h*2+0.03, предел 25 см)
     expect(html).toContain("stroke:GAP,'stroke-width':o.main===false?0:GT");
     expect(html).toContain("stroke:GAP,'stroke-width':GT}));");
   });
