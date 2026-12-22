@@ -6,7 +6,8 @@
 
 **Файлы**
 
-- `ustanovka.sh` — ставит на Ubuntu 24.04 x64: Docker, клиент postgres, git, python3-venv, раннер GitHub (версия и sha256 закреплены),
+- `ustanovka.sh` — ставит на Ubuntu 24.04 x64: Docker, клиент postgres, git, python3-venv, системные пакеты Chromium для e2e (список
+  `playwright install-deps` версии из `package.json`), гасит автообновления apt (их замок ронял бы install-deps), раннер GitHub (версия и sha256 закреплены),
   пользователя `runner` (docker, sudo без пароля — как у раннеров GitHub; машина одноразовая и без ключей), две службы.
 - `ci-runner.sh` + `ci-runner.service` — одноразовый раннер: JIT-настройка из userData машины → `run.sh --jitconfig` → одна задача →
   раннер выходит → машина выключается. После перезагрузки второе задание не берёт (метка `/var/lib/ci-runner/vzyato`).
@@ -31,7 +32,13 @@
    `--eviction-policy Delete`, без управляемой идентичности, временный диск ОС, своя сеть без входящих.
 3. Машина в состоянии «остановлена» (раннер отработал или сдался) — **удалить** (остановленная, но не освобождённая машина Azure
    продолжает стоить денег); раннер, которого GitHub не видит дольше 15 минут, — удалить машину тоже.
-4. Задача кончилась `failure` на раннере ушедшей машины → `gh run rerun <run_id> --failed`; тип новой машины — `perezapusk.tip_mashiny`.
+4. Задача кончилась `failure` на раннере ушедшей машины (`perezapusk.poteryannye`) → перезапуск **только её**:
+   `POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun` (`perezapusk.puti_perezapuska`, `gh run rerun --job <id>`), не `--failed` —
+   тот повторит и настоящие красные задачи. Тип новой машины — `perezapusk.tip_mashiny`, метка `runs-on` та же.
+   GitHub, насколько известно, повторяет задачу только после конца всего запуска — проверить на пробе; если так, `main` — на обычных.
+5. Размер машины — под одну задачу (4 vCPU, D4s_v5): машина берёт одну задачу и сдаётся. Чтобы задача не ждала загрузки (1,5–2 мин),
+   контроллер держит 1–3 машины с готовым JIT-раннером заранее (без задачи машина сдаётся сама через 10 мин). Диск ОС — от 64 ГиБ.
+6. Живёт машина не больше часа (`RuntimeMaxSec=1h` в `ci-runner.service`, тест сверяет с `timeout-minutes` в `ci.yml`).
 
 **Проверка без Azure:** `python -m pytest tools/ops/tests/test_ci_runner_azure.py` (папку `tools/ops/tests` CI берёт сам).
 **Проба в Azure** (после ключа и квот, план § 6а): `az vm simulate-eviction` → в журнале сторожа `Preempt` и «снимаю раннер» до `NotBefore`.

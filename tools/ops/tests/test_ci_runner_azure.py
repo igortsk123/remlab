@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -231,6 +232,46 @@ def test_bash_sintaksis(skript):
 def test_ustanovka_proveryaet_sha256_rannera():
     t = (PAPKA / "ustanovka.sh").read_text(encoding="utf-8")
     assert "sha256sum -c" in t and "actions-runner-linux-x64-$VERSIYA.tar.gz" in t
+
+
+def test_ustanovka_pakety_chromium_toj_zhe_versii_playwright():
+    """Список пакетов Chromium — из nativeDeps playwright версии PLAYWRIGHT; подняли playwright в package.json — тест красный, список сверить."""
+    t = (PAPKA / "ustanovka.sh").read_text(encoding="utf-8")
+    versiya = re.search(r"^PLAYWRIGHT=(\S+)$", t, re.M).group(1)
+    pkg = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+    vse = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+    assert vse["@playwright/test"].lstrip("^~=") == versiya, "playwright поднят — сверить PW_PAKETY с его nativeDeps ubuntu24.04-x64"
+    pakety = re.search(r'^PW_PAKETY="([^"]*)"', t, re.M | re.S).group(1).split()
+    for p in ("xvfb", "libnss3", "libgbm1", "libasound2t64", "libatk-bridge2.0-0t64", "fonts-liberation"):
+        assert p in pakety, p
+    assert "$PW_PAKETY" in t.split("install --no-install-recommends", 1)[1].split("\n\n", 1)[0], "список не попал в apt-get install"
+
+
+def test_ustanovka_gasit_avtoobnovleniya_do_svoego_apt():
+    """Замок apt от автообновлений первых минут после загрузки ронял бы `playwright install-deps` в job."""
+    t = (PAPKA / "ustanovka.sh").read_text(encoding="utf-8")
+    gasim = t.index("systemctl disable --now apt-daily.timer apt-daily-upgrade.timer")
+    assert "mask apt-daily.service apt-daily-upgrade.service unattended-upgrades.service" in t
+    assert gasim < t.index('"${APT[@]}" update') and "DPkg::Lock::Timeout=" in t
+
+
+def test_perezapusk_po_odnoj_zadache_ne_failed():
+    zadachi = [{"id": 11, "status": "completed", "conclusion": "failure", "runner_name": "vm-a"},
+               {"id": 12, "status": "completed", "conclusion": "failure", "runner_name": "vm-zhivaya"},   # настоящий красный — не трогаем
+               {"id": 13, "status": "completed", "conclusion": "success", "runner_name": "vm-a"}]
+    assert P.puti_perezapuska("o", "r", P.poteryannye(zadachi, {"vm-a"})) == ["/repos/o/r/actions/jobs/11/rerun"]
+    for f in ("README.md", "perezapusk.py", "storozh_vytesneniya.py"):
+        assert "rerun --failed`" not in (PAPKA / f).read_text(encoding="utf-8").replace("не `--failed`", ""), f
+
+
+def test_mashina_zhivyot_ne_dolshe_chasa_i_dolshe_lyuboj_zadachi():
+    t = (PAPKA / "ci-runner.service").read_text(encoding="utf-8")
+    assert "RuntimeMaxSec=1h" in t.splitlines()
+    for wf in ("ci.yml", "memory-audit.yml"):     # то, что уйдёт на свои раннеры (build-*, deploy — остаются на GitHub)
+        d = yaml.safe_load((ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8"))
+        for imya, job in d["jobs"].items():
+            if "timeout-minutes" in job:
+                assert int(job["timeout-minutes"]) < 60, f"{wf}:{imya} timeout-minutes {job['timeout-minutes']} ≥ RuntimeMaxSec"
 
 
 def test_sluzhba_rannera_vyklyuchaet_mashinu_i_odnorazovaya():

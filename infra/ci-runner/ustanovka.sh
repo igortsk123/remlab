@@ -11,11 +11,28 @@ D=/usr/local/lib/ci-runner
 R=/opt/actions-runner
 TGZ=/var/tmp/actions-runner-$VERSIYA.tgz
 
+# Системные пакеты Chromium для e2e — список `playwright install-deps chromium` той версии, что в package.json
+# (playwright-core/lib/server/registry/nativeDeps.js, ubuntu24.04-x64: tools + chromium). Подняли playwright — сверить список
+# (тест test_ci_runner_azure сверяет версию с package.json). В образе GitHub они уже стоят, а ci.yml при сбое install-deps молча
+# ставит браузер без них (строки «install-deps не прошёл») — поэтому ставим заранее.
+PLAYWRIGHT=1.51.1
+PW_PAKETY="xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation
+  fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf
+  libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1
+  libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2"
+
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -q
-apt-get install -y -q --no-install-recommends \
+# Автообновления Ubuntu держат замок apt первые минуты после загрузки: тогда `playwright install-deps` в job падает.
+# Машина одноразовая (живёт до часа) — автообновления ей не нужны: гасим до своего apt и больше не запускаем.
+systemctl disable --now apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
+systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2>/dev/null || true
+systemctl mask apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2>/dev/null || true
+APT=(apt-get -o DPkg::Lock::Timeout=600 -y -q)   # успевший начаться апдейт — дождаться, а не упасть
+"${APT[@]}" update
+# shellcheck disable=SC2086
+"${APT[@]}" install --no-install-recommends \
   ca-certificates curl git jq unzip zstd xz-utils rsync util-linux sudo build-essential pkg-config \
-  python3 python3-venv python3-pip postgresql-client docker.io docker-buildx docker-compose-v2
+  python3 python3-venv python3-pip postgresql-client docker.io docker-buildx docker-compose-v2 $PW_PAKETY
 
 id runner >/dev/null 2>&1 || useradd -m -s /bin/bash runner
 usermod -aG docker runner
