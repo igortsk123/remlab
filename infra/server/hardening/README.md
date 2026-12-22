@@ -63,5 +63,36 @@
 - Если сохраняли в файл: `cp -a /root/rules.v6.bak-z101-b4 /etc/iptables/rules.v6` (прежний файл — 835 байт от 30.03; на живую систему не влияет до перезагрузки, поэтому выполнить `otkat` тоже).
 - Если вход пропал вообще: консоль Hetzner → `bash …/ip6-input.sh otkat` (или `ip6tables -P INPUT ACCEPT`). Авто-откат вернёт сам через 5 минут.
 
-## Что здесь не делается
+## Что здесь не делается (Б4)
 Фильтр v6 `FORWARD` (нет v6-пересылки у Docker; отдельно), закрытие 80 по IPv4 (там уже DROP), правило для панели по v6 (если понадобится — добавить строку в `RULES` с адресом панели), облачный файрвол Hetzner (панель владельца), перенос VPN и 8443/10445 (соседи, вне стенда).
+
+---
+
+# Б5 · sshd: без клавиатурного пароля, 3 попытки, без X11 (`sshd/`)
+
+**Что не так сейчас** (`sshd -T`, опись Б0–Б1): `kbdinteractiveauthentication yes` при `usepam yes` — пароль мог пройти в обход `PasswordAuthentication no`, если у root он есть; `maxauthtries 6`; `x11forwarding yes`.
+**Что делаем:** файл `sshd/00-remlab-hardening.conf` → `/etc/ssh/sshd_config.d/00-remlab-hardening.conf` — ровно четыре строки: `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `MaxAuthTries 3`, `X11Forwarding no`.
+**Что НЕ меняется** (проверяется «до» и «после» по `sshd -T`, расхождение — откат): root «по ключу», ключи, порты 22 и 22222, `AllowTcpForwarding yes` и `GatewayPorts clientspecified` (иначе не поднимется туннель рендера 8601), `ClientAlive*` (`remlab-keepalive.conf`), `UsePAM`.
+**Имя с «00-» нарочно:** у sshd при повторе ключа действует первое значение, файлы читаются по алфавиту. Будущий `50-remlab-tunnel.conf` из Б3 (`Match User tunnel`) идёт позже и этого не затрагивает; чужой файл, который раньше «00-» по алфавиту и уже задаёт эти ключи, `apply` заметит (значение не применилось) и откатит.
+
+**Риск MaxAuthTries 3 — проверить до `apply`:** клиент, у которого перед нужным ключом идут чужие (агент с несколькими ключами, не `IdentitiesOnly`), получит «Too many authentication failures». Что нашёл (чтением):
+- pakardev: в `~/.ssh` 10+ ключей, но юнит туннеля и `dev-checks.sh` идут без `-i` — ssh пробует только стандартные имена (`id_ed25519`; `id_rsa_2` и прочие стандартными не считаются) — один ключ, по плану допустимо. `backup-pull.sh` — `-i … -o IdentitiesOnly=yes`.
+- CI (`deploy.yml:140`): секрет `DEPLOY_SSH_KEY` пишется в `~/.ssh/id_ed25519` на раннере — ключ один.
+- **Ручные входы людей с `ssh-agent` и многими ключами — самый вероятный случай отказа;** лечится `-o IdentitiesOnly=yes -i <ключ>`. Проверить до apply: `bash sshd/sshd-hardening.sh proverka` (показывает число открытых сессий) и журнал `journalctl -u ssh --since -24h | grep -c "Too many authentication failures"` — до правки при 6 попытках их, скорее всего, нет; при 3 появятся, если клиент перебирает ≥ 4 ключей.
+
+## Порядок (root; ДВЕ уже открытые ssh-сессии держим до конца; окно — не 03:30, 04:00, 04:15, 04:48, не во время деплоя; можно после Б2/Б4)
+0. **Условия:** консоль Hetzner и пароль root (Б0) — иначе авто-откат единственная страховка; Б2 (fail2ban) и Б4 (IPv6) можно делать до или после — друг от друга не зависят.
+1. **До:** `bash sshd/sshd-hardening.sh proverka` — ожидаемо красная: `НЕ ПРИМЕНЕНО` по четырём ключам, а блок «должно остаться» и «порты слушаются» — зелёные, ключей у root ≥ 1. Если красно что-то ещё — стоп, разбор.
+2. **План без действий:** `bash sshd/sshd-hardening.sh plan`.
+3. **Применить:** `bash sshd/sshd-hardening.sh apply`. Скрипт: проверяет `sshd -t` и ключи root → копия `/etc/ssh/sshd_config` и `sshd_config.d` в `/root/sshd-backup-z101-b5/` (один раз) → **ставит авто-откат на 5 минут** (`z101-b5-revert`; не поставился — ничего не меняет) → кладёт файл → `sshd -t` → сверяет `sshd -T` (нужное применилось, неизменяемое осталось) → `systemctl reload ssh` (**reload, не restart**: живые сессии и порт 22 в `ssh.socket` не рвутся) → снова сверка и `is-active`. Любая ошибка — сам откат.
+4. **Независимая проверка (в течение 5 минут), НОВЫМИ сессиями** (действующие сессии ничего не доказывают — они открыты по старому конфигу): вход по 22 и по 22222 ключом директора; тестовый прогон CI (`remlab-ci-deploy`); с pakardev `systemctl --user is-active remlab-render-tunnel` и `curl -s -m5 http://172.18.0.1:8601/health` с сервера (туннель переподключается сам — проверить, что после reload он жив: старая его сессия живёт, новая не нужна); проверка, что вход паролем отвергнут: `ssh -o PubkeyAuthentication=no -o PreferredAuthentications=keyboard-interactive,password root@89.167.127.0` → `Permission denied (publickey)` (без запроса пароля). `bash sshd/sshd-hardening.sh proverka` — всё `ok`.
+5. **Снять авто-откат — только когда пункт 4 весь зелёный:** `systemctl stop z101-b5-revert.timer` (иначе через 5 минут файл уберётся сам, это тоже нормально — просто повторить).
+6. **Наблюдение сутки:** `journalctl -u ssh --since -24h | grep -c "Too many authentication failures"` (рост — клиент с лишними ключами → `IdentitiesOnly`), CI-выкладки, бэкап-pull 04:15, туннель 8601.
+
+## Откат
+- Сразу: `bash sshd/sshd-hardening.sh otkat` — убирает наш файл, `sshd -t`, `systemctl reload ssh`. Это то же, что сделает таймер.
+- Если скрипт недоступен: `rm /etc/ssh/sshd_config.d/00-remlab-hardening.conf && sshd -t && systemctl reload ssh`.
+- Если конфиг сломан совсем: копия «до» — `/root/sshd-backup-z101-b5/` (`sshd_config`, `sshd_config.d/`, `sshd-T-do.txt` — действующие значения до правки); вернуть и `sshd -t && systemctl reload ssh`. Консоль Hetzner — последняя страховка.
+
+## Что здесь не делается
+`PermitRootLogin` (остаётся «по ключу»), отдельные пользователи `tunnel`/`backup`/`publish` и `Match User` (Б3, отдельным файлом `50-…`), порты и `ssh.socket` (22 держит сокет), `AllowTcpForwarding` (нужен туннелю 8601), `LogLevel`, `LoginGraceTime`, отзыв старых ключей.

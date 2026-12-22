@@ -8,6 +8,8 @@
     память журнала ≤ 200 МБ; журнал не выключен (`Storage=none`) и не отключена запись (`ForwardTo…` не трогаем).
   • Б4 `firewall/ip6-input.sh plan` (фильтр IPv6 INPUT): `-P INPUT DROP` ровно одна и последняя; первым `-i lo`; есть ответы на свои соединения и ICMPv6 (NDP, ошибки пути);
     открыты по tcp ровно 22, 22222, 8444, 9443, 8443, 443, а 80 и 2222 — нет; в скрипте нет `-F`/`-X`/загрузки файла правил на живую систему/остановки служб.
+  • Б5 sshd drop-in `sshd/00-remlab-hardening.conf`: ровно PasswordAuthentication no, KbdInteractiveAuthentication no, MaxAuthTries 3, X11Forwarding no; нет Match, портов,
+    проброса, входа root; имя с «00-» (первое значение побеждает); в скрипте только reload и авто-откат ставится до него.
 Запуск: `python3 tools/ops/hardening_conf_check.py` (выход 0 — чисто, 1 — список проблем) · тесты: tools/ops/tests/test_hardening_conf_check.py"""
 from __future__ import annotations
 
@@ -22,6 +24,8 @@ HARD = ROOT / "infra" / "server" / "hardening"
 JAIL = HARD / "fail2ban" / "jail.d" / "remlab-sshd.local"
 JOURNALD = HARD / "journald" / "50-remlab-limit.conf"
 PORTS = {22, 22222}
+SSHD_CONF = HARD / "sshd" / "00-remlab-hardening.conf"
+SSHD_SH = HARD / "sshd" / "sshd-hardening.sh"
 IP6 = HARD / "firewall" / "ip6-input.sh"
 TAG = "remlab-z101-b4"
 OPEN6 = {22, 22222, 8444, 9443, 8443, 443}   # ssh, VPN, соседи (не закрывать), сайт
@@ -171,8 +175,54 @@ def check_ip6(script: Path = IP6) -> list[str]:
     return bad
 
 
+_SSHD_WANT = {"passwordauthentication": "no", "kbdinteractiveauthentication": "no", "maxauthtries": "3", "x11forwarding": "no"}
+_SSHD_FORBIDDEN = {"match", "port", "listenaddress", "addressfamily", "allowusers", "denyusers", "allowgroups", "denygroups", "permitrootlogin", "usepam", "allowtcpforwarding",
+                   "allowstreamlocalforwarding", "gatewayports", "authenticationmethods", "forcecommand", "subsystem", "include", "authorizedkeysfile", "clientaliveinterval",
+                   "clientalivecountmax", "pubkeyauthentication", "permitopen", "permitlisten", "permittty", "permitemptypasswords", "loglevel", "maxsessions", "maxstartups"}
+
+
+def check_sshd(path: Path = SSHD_CONF, script: Path = SSHD_SH) -> list[str]:
+    """Б5: drop-in sshd — ровно четыре ключа (пароли, клавиатурный ввод, попытки, X11); ничего, что может запереть сервер или сломать туннель/CI; имя раньше соседей по алфавиту."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        return [f"sshd: не читается ({e.__class__.__name__})"]
+    bad: list[str] = []
+    seen: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, _, val = line.partition(" ")
+        key, val = key.lower(), val.strip()
+        if key in _SSHD_FORBIDDEN:
+            bad.append(f"sshd: ключ «{key}» в этом файле нельзя (порты, Match, проброс, вход root, ключи — не здесь)")
+        elif key in seen:
+            bad.append(f"sshd: ключ «{key}» повторён")
+        elif key not in _SSHD_WANT:
+            bad.append(f"sshd: лишний ключ «{key}» — в файле только {sorted(_SSHD_WANT)}")
+        seen[key] = val
+    for k, v in _SSHD_WANT.items():
+        if seen.get(k) != v:
+            bad.append(f"sshd: «{k}» должен быть «{v}», а есть «{seen.get(k)}»")
+    if not re.match(r"0\d-", path.name) or not path.name.endswith(".conf"):
+        bad.append("sshd: имя файла должно начинаться с «00-» и кончаться на .conf (у sshd побеждает первое значение, файлы читаются по алфавиту)")
+    try:
+        sh = script.read_text(encoding="utf-8")
+    except OSError as e:
+        return bad + [f"sshd: скрипт не читается ({e.__class__.__name__})"]
+    code = "\n".join(l for l in sh.splitlines() if not l.lstrip().startswith("#"))
+    for pat in (r'"\$SYSTEMCTL" (restart|stop|disable|mask|kill)', r"\bkill\b", r"\brm -r", r"\bshutdown\b", r"\breboot\b", r"ssh\.socket"):
+        if re.search(pat, code):
+            bad.append(f"sshd: в скрипте опасная команда (шаблон {pat}); только reload")
+    i_timer, i_reload = code.find('"$SYSRUN" --on-active'), code.find('"$SYSTEMCTL" reload "$SVC" || fail_back')
+    if i_timer < 0 or i_reload < 0 or i_timer > i_reload:
+        bad.append("sshd: авто-откат (systemd-run) должен ставиться ДО перезагрузки конфига (reload) в apply")
+    return bad
+
+
 def check_all() -> list[str]:
-    return check_jail() + check_journald() + check_ip6()
+    return check_jail() + check_journald() + check_ip6() + check_sshd()
 
 
 def main() -> int:
@@ -180,7 +230,7 @@ def main() -> int:
     for line in bad:
         print("ОШИБКА:", line)
     if not bad:
-        print("hardening_conf_check: ok (jail sshd на 22 и 22222; потолок журнала; фильтр IPv6)")
+        print("hardening_conf_check: ok (jail sshd на 22 и 22222; потолок журнала; фильтр IPv6; sshd)")
     return 1 if bad else 0
 
 
