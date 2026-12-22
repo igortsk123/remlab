@@ -94,6 +94,6 @@ describe("загрузка честно: плашка по вкладке и б�
     expect(obol).toContain("function fotoDalshe()");
     expect(obol).toContain("[...fotos(), ...vseFoto()]");
     expect(obol).toContain("if (!D || !$('photo').complete) return;");
-    expect(obol).toContain("img.onload = () => { seredina(); gruzka(); fotoDalshe(); };");
+    expect(obol).toContain("img.onload = () => { S.fotoBeda = ''; seredina(); gruzka(); fotoDalshe(); };");   // Z114: пришёл — снимаем «не загрузилось»
   });
 });

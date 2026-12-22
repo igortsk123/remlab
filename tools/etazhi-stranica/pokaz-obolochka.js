@@ -87,13 +87,15 @@ let gz = {}, gzOt = 0, gzTik = 0;
 // комнату или вкладку — плашка встаёт СРАЗУ, не дожидаясь ответа страницы 3D (она занята сборкой сцены и отвечает с задержкой — это и выглядело как зависание)
 const GRUZ_TEKST = {foto: 'gruzim_foto', interyer: 'gruzim_interyer', plan: 'gruzim_plan', tur: 'gruzim_tur'};
 function gruzka() {
-  const foto = S.tab === 'foto' && !!D && fotos().length > 0 && !$('photo').complete;   // снимок ещё качается
+  const est = S.tab === 'foto' && !!D && fotos().length > 0;
+  const fotoBeda = est && !!S.fotoBeda && S.fotoBeda === $('photo').getAttribute('src');    // снимок не пришёл (Z114): не тёмная пустота, а «не загрузилось» и «Повторить»
+  const foto = est && (!$('photo').complete || fotoBeda);                                    // снимок ещё качается
   const tri = S.tab === 'tur' || S.tab === 'interyer' || S.tab === 'plan', box = $('gruz');
   const svoy = tri && gz.vid === S.tab && (S.tab === 'tur' || !gz.komnata || !D || gz.komnata === room().id);
   box.hidden = !(tri || foto) || (svoy && gz.gotovo);
   if (box.hidden) { gzOt = 0; clearTimeout(gzTik); return; }
   if (!gzOt) { gzOt = Date.now(); gzTik = setTimeout(gruzka, 60500); }
-  const beda = svoy && gz.oshibka, pct = svoy ? gz.pct : 0;
+  const beda = (svoy && gz.oshibka) || fotoBeda, pct = svoy ? gz.pct : 0;
   $('gtext').textContent = t(beda ? 'nevyshlo' : GRUZ_TEKST[S.tab] || 'gruzim');
   $('gpol').style.width = Math.max(4, pct) + '%';
   $('gpol').parentNode.style.visibility = beda ? 'hidden' : '';   // не загрузилось — полоса хода ни к чему
@@ -277,7 +279,7 @@ function drawView() {
   no.textContent = t(foto ? fotoTekst() : 'zhdem');
   if (list.length) {
     S.shot = (S.shot + list.length) % list.length; const src = list[S.shot].src; img.alt = L(room(), 'title');
-    if (img.getAttribute('src') !== src) { img.onload = () => { seredina(); gruzka(); fotoDalshe(); }; img.onerror = gruzka; img.src = src; } else if (bylSkryt) requestAnimationFrame(seredina);
+    if (img.getAttribute('src') !== src) { img.onload = () => { S.fotoBeda = ''; seredina(); gruzka(); fotoDalshe(); }; img.onerror = () => { S.fotoBeda = src; gruzka(); }; img.src = src; } else if (bylSkryt) requestAnimationFrame(seredina);
   }
   if (!foto) {                        // страницу 3D грузим один раз на язык, дальше говорим с ней сообщениями
     if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0; }
@@ -593,7 +595,10 @@ $('snimok').onclick = () => {
   sn = null; snimokUi();
 };
 $('next').onclick = () => go(1);
-$('gpovtor').onclick = () => { $('d3').dataset.lang = ''; drawView(); };
+$('gpovtor').onclick = () => {
+  if (S.tab === 'foto' && S.fotoBeda) { S.fotoBeda = ''; $('photo').removeAttribute('src'); gzOt = 0; return drawView(); }   // снимок — заново, страницу 3D не трогаем
+  $('d3').dataset.lang = ''; drawView();
+};
 $('face').onclick = () => { $('card').hidden = !$('card').hidden; $('face').setAttribute('aria-expanded', String(!$('card').hidden)); };
 $('veil').onclick = e => { if (e.target === $('veil')) $('veil').hidden = true; };
 addEventListener('keydown', e => { if (e.key === 'Escape') { $('veil').hidden = true; $('card').hidden = true; } });
@@ -730,4 +735,4 @@ else if (PROD) zapusk(); else json(rel('data', 'pokaz.json')).then(d => {
   draw();
   $('card').hidden = !matchMedia('(min-width:701px)').matches;   // на ПК карточка риелтора открыта, как в кадре; на телефоне — по фото
   $('face').setAttribute('aria-expanded', String(!$('card').hidden));
-}).catch(e => { $('empty').hidden = false; $('empty').textContent = T[S.lang].load; console.error(e); });
+}).catch(e => { $('gruz').hidden = true; $('empty').hidden = false; $('empty').textContent = T[S.lang].load; console.error(e); });   // «Загружаем…» сторожа (pokaz-sloy STRAZH) убираем — данных нет

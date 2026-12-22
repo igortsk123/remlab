@@ -356,7 +356,7 @@ describe("слой показа /try", () => {
     for (const [, id] of c.skript.matchAll(/\$\('([\w-]+)'\)/g)) expect(html, id).toContain(`id="${id}"`);
     expect(() => new Function(c.skript)).not.toThrow();
     expect(() => new Function(c.vid)).not.toThrow();
-    expect(html.split("</script>").length - 1).toBe(2);
+    expect(html.split("</script>").length - 1).toBe(3);   // словарь, сторож чёрного экрана (Z114, STRAZH), сама оболочка
   });
 
   it("прямая ссылка на старый тур ведёт в новый дизайн; внутри оболочки и со служебными параметрами — нет", () => {

@@ -1,15 +1,26 @@
 // Показ «как будет /try» (план pokaz-try-01, дизайн владельца TG 3201): слой поверх собранной страницы сотни, `flat215-demo` не трогает.
-// Делает две вещи в папке показа: `index.html` — оболочка по кадру (данные берёт из `pokaz.json`), и в `t/index.html` вставляет
-// переходник, который по сообщениям оболочки открывает нужный вид и комнату. Повторный запуск переписывает свою же вставку.
+// Делает три вещи в папке показа: `index.html` — оболочка по кадру (данные берёт из `pokaz.json`), в `t/index.html` вставляет
+// переходник, который по сообщениям оболочки открывает нужный вид и комнату, и пишет `t/sheets.json` — только тур показа (Z114).
+// Повторный запуск переписывает свою же вставку.
 // Вызывается после сборки `t/` (`page_build.mjs` → `inject-sotni.ts`), из корня репозитория:
 //   esbuild tools/etazhi-stranica/inject-pokaz.ts --bundle --platform=node --outfile=<куда>/inject-pokaz-sloy.cjs
 //   node <куда>/inject-pokaz-sloy.cjs <папка показа>
-import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { type Chasti, obolochka, type Vetki, vstavitPerehodnik } from "../../lib/trial/pokaz-sloy";
+// @ts-expect-error — .mjs без типов (тот же файл запускается из командной строки)
+import { proveritPapku, sheetsIndex } from "../flat3d/sotnya-sheets.mjs";
 
 export { type Chasti, obolochka };
+
+/** Список туров показа (Z114, владелец TG 4456: «зачем запрашивает три тура — убери»): только тур, который показываем, и только с его файлами.
+ *  Страница тура просит файлы соседей из списка заранее и картинку листа из `list` — чужих туров и пустых ссылок в списке быть не должно.
+ *  `estD(id)` — есть `t/d/<id>.json`, `estList(id)` — есть `img/<id>-list.jpg`. Тура показа нет в папке — показ не собран: ошибка, а не пустой список. */
+export function listyPokaza(plan: string, estD: (id: string) => boolean, estList: (id: string) => boolean): { sheets: { id: string; list?: string }[]; index?: string } {
+  if (!plan || !estD(plan)) throw new Error(`тура показа «${plan}» нет в папке (t/d/${plan}.json) — показ не собран`);
+  return sheetsIndex([plan], estList, "../") as { sheets: { id: string; list?: string }[]; index?: string };
+}
 
 /** Старый тур `t/` по прямой ссылке — сразу в новый дизайн, на экран «было | стало» (владелец TG 3296). Внутри оболочки и с любым
  *  служебным параметром (`?staryj=1`, `embed`, `vid`…) страница остаётся как есть — ею пользуются оболочка и проверки.
@@ -54,5 +65,10 @@ if (typeof process !== "undefined" && process.argv[1] && /inject-pokaz[\w-]*\.(c
   writeFileSync(path.join(site, "index.html"), obolochka(c));
   for (const vetka of Object.keys(c.vetki ?? {})) writeFileSync(path.join(site, `index-${vetka}.html`), obolochka(c, undefined, vetka));   // ветки — из той же сборки, одной командой
   copyFileSync(path.join(process.cwd(), "tools/etazhi-stranica/pokaz-rieltor.svg"), path.join(site, "rieltor.svg"));
+  const plan = String((JSON.parse(readFileSync(path.join(site, "pokaz.json"), "utf8")) as { plan?: unknown }).plan ?? "");
+  writeFileSync(path.join(site, "t/sheets.json"), JSON.stringify(listyPokaza(plan, (id) => existsSync(path.join(site, "t/d", `${id}.json`)),
+    (id) => existsSync(path.join(site, "img", `${id}-list.jpg`)))));
+  const bez = proveritPapku(site) as string[];   // та же проверка, что у выкладки (`publish-test-dir.sh`)
+  if (bez.length) throw new Error(`t/sheets.json: туры без файлов — ${bez.join("; ")}`);
   console.log("показ: оболочка index.html и переходник в t/index.html записаны в", site);
 }

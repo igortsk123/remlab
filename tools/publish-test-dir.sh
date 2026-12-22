@@ -64,6 +64,10 @@ check_dir() {
   [ -z "$bad" ] || die "в $d файл с недопустимым именем «$bad» (можно A-Za-z0-9 . _ - /)"
   bad=$(cd "$d" && find . -type f -printf '%P\n' | grep -E '(^|/)\.' | head -1 || true)
   [ -z "$bad" ] || die "в $d скрытый файл «$bad» (.env, .git …) — не выкладываем"
+  # список туров страницы (`t/sheets.json`): тур без своих файлов страница просит при открытии — 404 и лишние запросы (Z114, владелец TG 4456)
+  if [ -f "$d/t/sheets.json" ]; then
+    node "$HERE/flat3d/sotnya-sheets.mjs" --site "$d" --check >&2 || die "в $d/t/sheets.json туры без файлов (строки выше) — не выкладываем"
+  fi
 }
 
 publish() {
@@ -167,6 +171,14 @@ selftest() {
   printf 'x' > "$ROOT/work/sp/index.html"; printf 'x' > "$ROOT/work/sp/a b.png"
   for n in noidx lnk hid sp; do out=$(run "t-$n" "$ROOT/work/$n"); rc=$?; expect "папка $n отклонена" 1 "$rc"; done
   out=$(run "t-nodir" "$ROOT/work/net-takoy"); rc=$?; expect "нет папки" 2 "$rc"
+  # 2б. список туров с туром без файлов — отказ до сервера; тот же список без чужого тура — проходит локальные проверки
+  mkdir -p "$ROOT/work/tury/t/d"; printf 'x' > "$ROOT/work/tury/index.html"; printf '{}' > "$ROOT/work/tury/t/d/e089-aa.json"
+  printf '%s' '{"sheets":[{"id":"e088-bb"},{"id":"e089-aa"}],"index":"../"}' > "$ROOT/work/tury/t/sheets.json"
+  : > "$FAKE_LOG"; out=$(run "t-tury" "$ROOT/work/tury" --dry); rc=$?; expect "тур без файлов в t/sheets.json" 1 "$rc"
+  case "$out" in *"e088-bb"*) ok "называет тур без файлов";; *) bad "не назвал тур без файлов: $out";; esac
+  printf '%s' '{"sheets":[{"id":"e089-aa"}],"index":"../"}' > "$ROOT/work/tury/t/sheets.json"
+  out=$(run "t-tury" "$ROOT/work/tury" --dry); rc=$?; expect "список туров только с файлами" 0 "$rc"
+  [ ! -s "$FAKE_LOG" ] && ok "список туров: сервера не касались" || bad "проверка списка туров дошла до сервера"
   # 3. потолок размера
   out=$(PTD_MAX_MB=0 run "t-big" "$PG"); rc=$?; expect "папка больше потолка" 1 "$rc"
   # 4. --dry: ни ssh, ни scp, архив не делается

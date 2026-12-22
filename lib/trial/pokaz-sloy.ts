@@ -18,6 +18,23 @@ export const ZHDI_CSS = 'html.zhdi::before,html.pg-wait::before{content:"Пож�
   + 'html.zhdi::after,html.pg-wait::after{content:"";position:fixed;pointer-events:none;left:50%;top:50%;width:min(240px,62vw);height:8px;margin-top:6px;transform:translateX(-50%);z-index:2147483647;border-radius:999px;background:linear-gradient(90deg,transparent,#b06a47 28%,#b06a47 72%,transparent) 0 0/42% 100% no-repeat #e6d6cc;animation:zhdiK 1.1s ease-in-out infinite alternate}'
   + '@keyframes zhdiK{to{background-position:100% 0}}';
 
+/** СТОРОЖ ЧЁРНОГО ЭКРАНА (Z114, владелец TG 4443/4455: у одного человека страница чёрная, у остальных работает). Основной скрипт оболочки
+ *  написан на ES2020 (`?.`, `??`): в браузере старше (Chrome < 80, Safari < 13.1, Firefox < 74) он не разбирается целиком, и человек видит
+ *  пустую сцену и пустую колонку. Сторож — на ES5 (проверка в тесте), стоит ДО основного скрипта: показывает «Загружаем…», пока нет данных
+ *  (кроме боевого тура — там своя заглушка), а если основной скрипт не дошёл до конца (`__POKAZ_OK`) — по ошибке скрипта или к концу разбора
+ *  страницы (DOMContentLoaded: встроенные скрипты к нему уже выполнены, медленная сеть ложной тревоги не даёт) — говорит, что делать: обновить
+ *  браузер или открыть ссылку в другом. Ошибки картинок и файлов сюда не попадают (они не всплывают до window). */
+export const STRAZH = `(function(){var w=window,d=document,ru=function(){var m=/[?&]lang=(ru|en)(&|$)/.exec(location.search);if(m)return m[1]==="ru";\
+if(w.POKAZ_PROD)return w.POKAZ_PROD.lang!=="en";return /^ru/i.test(navigator.language||navigator.userLanguage||"");},\
+tx=function(e,s){e.appendChild(d.createTextNode(s));return e;},\
+beda=function(){if(w.__POKAZ_OK||w.__pokazBeda)return;w.__pokazBeda=1;var e=d.getElementById("empty"),g=d.getElementById("gruz"),r=ru();if(g)g.hidden=true;if(!e)return;\
+e.hidden=false;e.className+=" beda";e.innerHTML="";var k=d.createElement("button");k.type="button";k.onclick=function(){location.reload();};\
+e.appendChild(tx(d.createElement("b"),r?"Страница не открылась в этом браузере":"The page did not open in this browser"));\
+e.appendChild(tx(d.createElement("p"),r?"Обновите браузер или откройте ссылку в свежем Chrome, Edge, Safari или Firefox.":"Please update your browser or open the link in a recent Chrome, Edge, Safari or Firefox."));\
+e.appendChild(tx(k,r?"Обновить страницу":"Reload the page"));};\
+if(!w.POKAZ_PROD){var g=d.getElementById("gruz"),t=d.getElementById("gtext");if(g&&t){t.innerHTML="";tx(t,ru()?"Загружаем…":"Loading…");g.hidden=false;}}\
+if(w.addEventListener){w.addEventListener("error",function(){setTimeout(beda,0);});d.addEventListener("DOMContentLoaded",function(){setTimeout(beda,0);});}})();`;
+
 /** Страница-оболочка. `boevoj` — боевой тур: данные присылает сама страница тура внутри (`window.POKAZ_PROD`). */
 export function obolochka(c: Chasti, boevoj?: { lang: "ru" | "en" }, vetka?: string): string {
   const iskl = vetka ? c.vetki?.[vetka] : undefined;
@@ -41,8 +58,10 @@ ${vTeg(c.css)}</style>
 </head>
 <body>
 ${c.telo}<script>window.POKAZ_I18N=${i18n};</script>
-${prod}<script>
-${vTeg(c.skript)}</script>
+${prod}<script>${STRAZH}</script>
+<script>
+${vTeg(c.skript)}
+;window.__POKAZ_OK=1;</script>
 </body>
 </html>
 `;
