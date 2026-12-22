@@ -14,9 +14,9 @@ write_files:
       #                         контроллер видит выключенную машину (или пропавший раннер) и удаляет её вместе с диском.
       # Ключей на машине нет: только JIT-настройка этого раннера и GITHUB_TOKEN самой задачи.
       set -euo pipefail
-      M=/var/lib/ci-runner
-      JIT=/run/ci-runner/jit
-      R=/opt/actions-runner
+      M=${CI_RUNNER_METKI:-/var/lib/ci-runner}       # переменные — только для теста test_ci_runner_signaly.py
+      JIT=${CI_RUNNER_JIT:-/run/ci-runner/jit}
+      R=${CI_RUNNER_DIR:-/opt/actions-runner}
       USERDATA="http://169.254.169.254/metadata/instance/compute/userData?api-version=2021-01-01&format=text"
 
       case "${1:-}" in
@@ -43,6 +43,10 @@ write_files:
         cfg=$(cat "$JIT")
         rm -f "$JIT"
         cd "$R"
+        # Без этой переменной run.sh (2.339.1) сигнал НЕ ловит: ждёт run-helper.sh на переднем плане, а systemd (KillMode=mixed) шлёт SIGINT
+        # только ему — Runner.Listener сигнала не видит, через TimeoutStopSec всех убивает SIGKILL, и GitHub узнаёт о потере задачи лишь по
+        # обрыву связи (минуты). С ней run.sh пересылает INT/TERM всей группе раннера (kill -INT -PID): раннер снимает задачу и выходит сам.
+        export RUNNER_MANUALLY_TRAP_SIG=1
         exec ./run.sh --jitconfig "$cfg"
         ;;
       sdatsya)
@@ -67,7 +71,8 @@ write_files:
 
       Раз в секунду читает Azure Scheduled Events изнутри машины (`169.254.169.254/metadata/scheduledevents`, заголовок `Metadata: true`).
       - `Preempt` (spot забирают, предупреждение от 30 с, «по возможности»), `Terminate`, `Reboot`, `Redeploy` для этой машины → машина уходит:
-        идущей задаче даём работать до `NotBefore − 5 с`, потом останавливаем раннер (`systemctl stop ci-runner.service`). GitHub помечает
+        идущей задаче даём работать до `NotBefore − 15 с`, потом останавливаем раннер (`systemctl stop ci-runner.service` → SIGINT раннеру,
+        он снимает задачу и сообщает GitHub — test_ci_runner_signaly.py). GitHub помечает
         задачу упавшей, контроллер перезапускает только упавшие (`gh run rerun --failed`) на другой машине (`perezapusk.py`). Задачи ещё нет —
         раннер снимаем сразу, чтобы GitHub не отдал задачу уходящей машине.
       - `SpotRebalanceRecommendation` (риск вытеснения выше обычного): задачи ещё нет — раннер снимаем, машина сдаётся; задача идёт — не трогаем.
@@ -95,7 +100,7 @@ write_files:
       URL_IMYA = "http://169.254.169.254/metadata/instance/compute/name?api-version=2021-02-01&format=text"
       SLUZHBA = "ci-runner.service"
       METKA = Path("/var/lib/ci-runner/uhodit.json")
-      ZAPAS_S = 5            # раннер снимаем за столько секунд до NotBefore
+      ZAPAS_S = 15           # раннер снимаем за столько секунд до NotBefore: раннеру нужно время снять задачу и сказать GitHub (Preempt — от 30 с)
       TIPY_UHOD = ("Preempt", "Terminate", "Reboot", "Redeploy")
       TIP_RISK = "SpotRebalanceRecommendation"
       PROTSESS_ZADACHI = "Runner.Worker"   # процесс раннера, пока идёт задача
@@ -287,10 +292,13 @@ write_files:
       ExecStart=/usr/local/lib/ci-runner/ci-runner.sh zapusk
       # «+» — от root: выключить машину после выхода раннера по любой причине (и при сбое подготовки)
       ExecStopPost=+/usr/local/lib/ci-runner/ci-runner.sh sdatsya
-      # run.sh передаёт SIGINT раннеру: тот снимает задачу и выходит; не успел за 20 с — SIGKILL всем
+      # SIGINT — только главному процессу (run.sh); он пересылает его группе раннера (RUNNER_MANUALLY_TRAP_SIG=1 в ci-runner.sh zapusk),
+      # раннер снимает задачу и выходит; не успел за 20 с — SIGKILL всем. Проверка без Azure — tools/ops/tests/test_ci_runner_signaly.py
       KillMode=mixed
       KillSignal=SIGINT
       TimeoutStopSec=20
+      # run.sh после пересланного сигнала выходит с 128+сигнал — это штатная остановка, не сбой
+      SuccessExitStatus=130 143
       # потолок жизни машины: задача CI дольше 8 ч — сбой, не платим дальше
       RuntimeMaxSec=8h
       Restart=no

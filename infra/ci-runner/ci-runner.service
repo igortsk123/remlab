@@ -11,10 +11,13 @@ ExecStartPre=+/usr/local/lib/ci-runner/ci-runner.sh podgotovka
 ExecStart=/usr/local/lib/ci-runner/ci-runner.sh zapusk
 # «+» — от root: выключить машину после выхода раннера по любой причине (и при сбое подготовки)
 ExecStopPost=+/usr/local/lib/ci-runner/ci-runner.sh sdatsya
-# run.sh передаёт SIGINT раннеру: тот снимает задачу и выходит; не успел за 20 с — SIGKILL всем
+# SIGINT — только главному процессу (run.sh); он пересылает его группе раннера (RUNNER_MANUALLY_TRAP_SIG=1 в ci-runner.sh zapusk),
+# раннер снимает задачу и выходит; не успел за 20 с — SIGKILL всем. Проверка без Azure — tools/ops/tests/test_ci_runner_signaly.py
 KillMode=mixed
 KillSignal=SIGINT
 TimeoutStopSec=20
+# run.sh после пересланного сигнала выходит с 128+сигнал — это штатная остановка, не сбой
+SuccessExitStatus=130 143
 # потолок жизни машины: задача CI дольше 8 ч — сбой, не платим дальше
 RuntimeMaxSec=8h
 Restart=no

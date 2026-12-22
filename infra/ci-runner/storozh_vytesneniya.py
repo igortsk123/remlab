@@ -3,7 +3,8 @@
 
 Раз в секунду читает Azure Scheduled Events изнутри машины (`169.254.169.254/metadata/scheduledevents`, заголовок `Metadata: true`).
 - `Preempt` (spot забирают, предупреждение от 30 с, «по возможности»), `Terminate`, `Reboot`, `Redeploy` для этой машины → машина уходит:
-  идущей задаче даём работать до `NotBefore − 5 с`, потом останавливаем раннер (`systemctl stop ci-runner.service`). GitHub помечает
+  идущей задаче даём работать до `NotBefore − 15 с`, потом останавливаем раннер (`systemctl stop ci-runner.service` → SIGINT раннеру,
+  он снимает задачу и сообщает GitHub — test_ci_runner_signaly.py). GitHub помечает
   задачу упавшей, контроллер перезапускает только упавшие (`gh run rerun --failed`) на другой машине (`perezapusk.py`). Задачи ещё нет —
   раннер снимаем сразу, чтобы GitHub не отдал задачу уходящей машине.
 - `SpotRebalanceRecommendation` (риск вытеснения выше обычного): задачи ещё нет — раннер снимаем, машина сдаётся; задача идёт — не трогаем.
@@ -31,7 +32,7 @@ URL_SOBYTIYA = "http://169.254.169.254/metadata/scheduledevents?api-version=2020
 URL_IMYA = "http://169.254.169.254/metadata/instance/compute/name?api-version=2021-02-01&format=text"
 SLUZHBA = "ci-runner.service"
 METKA = Path("/var/lib/ci-runner/uhodit.json")
-ZAPAS_S = 5            # раннер снимаем за столько секунд до NotBefore
+ZAPAS_S = 15           # раннер снимаем за столько секунд до NotBefore: раннеру нужно время снять задачу и сказать GitHub (Preempt — от 30 с)
 TIPY_UHOD = ("Preempt", "Terminate", "Reboot", "Redeploy")
 TIP_RISK = "SpotRebalanceRecommendation"
 PROTSESS_ZADACHI = "Runner.Worker"   # процесс раннера, пока идёт задача

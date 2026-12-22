@@ -100,9 +100,9 @@ def reshit(*sobytiya: dict, rabota=True, imya="ci-spot-1"):
     return S.reshit(S.razobrat(otvet(*sobytiya))[1], imya, SEJCHAS, rabota)
 
 
-def test_preempt_s_zadachej_snyat_za_5_s_do_notbefore():
+def test_preempt_s_zadachej_snyat_za_15_s_do_notbefore():
     r = reshit(sob("Preempt"))
-    assert r.deystvie == "snyat" and r.kogda == SEJCHAS + timedelta(seconds=25) and r.sobytie == "E1"
+    assert r.deystvie == "snyat" and r.kogda == SEJCHAS + timedelta(seconds=15) and r.sobytie == "E1"
     assert "Preempt" in r.prichina and "доработать" in r.prichina
 
 
@@ -120,7 +120,7 @@ def test_srok_vyshel_ili_sobytie_nachalos_snyat_srazu(nb, status):
 @pytest.mark.parametrize("tip", ["Terminate", "Reboot", "Redeploy"])
 def test_drugie_uhody_mashiny_tozhe(tip):
     r = reshit(sob(tip, nb=SEJCHAS + timedelta(minutes=15)))
-    assert r.deystvie == "snyat" and r.kogda == SEJCHAS + timedelta(minutes=15, seconds=-5)
+    assert r.deystvie == "snyat" and r.kogda == SEJCHAS + timedelta(minutes=15, seconds=-15)
 
 
 def test_freeze_nichego():
@@ -139,7 +139,7 @@ def test_imya_neizvestno_ili_resources_pust_schitaem_svoim():
 
 def test_beryotsya_samyj_rannij_srok():
     r = reshit(sob("Reboot", nb=SEJCHAS + timedelta(minutes=15), eid="R"), sob("Preempt", eid="P"))
-    assert r.sobytie == "P" and r.kogda == SEJCHAS + timedelta(seconds=25)
+    assert r.sobytie == "P" and r.kogda == SEJCHAS + timedelta(seconds=15)
 
 
 def test_rebalance_bez_zadachi_sdatsya_s_zadachej_dorabotat():

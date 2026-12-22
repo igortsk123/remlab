@@ -11,14 +11,17 @@
 - `ci-runner.sh` + `ci-runner.service` — одноразовый раннер: JIT-настройка из userData машины → `run.sh --jitconfig` → одна задача →
   раннер выходит → машина выключается. После перезагрузки второе задание не берёт (метка `/var/lib/ci-runner/vzyato`).
 - `storozh_vytesneniya.py` + `ci-runner-storozh.service` — сторож: раз в секунду Azure Scheduled Events. `Preempt`/`Terminate`/`Reboot`/
-  `Redeploy` этой машины → задаче даём работать до `NotBefore − 5 с`, затем раннер снят (задача упала — контроллер перезапускает);
+  `Redeploy` этой машины → задаче даём работать до `NotBefore − 15 с`, затем раннер снят (задача упала — контроллер перезапускает);
   задачи нет → снят сразу. `SpotRebalanceRecommendation` без задачи → машина сдаётся. 10 минут без задачи → машина сдаётся.
   Причина — `/var/lib/ci-runner/uhodit.json` и `journalctl -u ci-runner-storozh`.
 - `perezapusk.py` — правила контроллера: какие задачи потеряны из-за вытеснения, на spot или обычную машину их перезапускать
   (второе вытеснение подряд → обычная; больше 3 за час по парку → все на обычные).
 - `cloud-init.yaml` — собран `sobrat_cloud_init.py` из файлов выше (руками не править; тест сверяет).
 - Тесты: `tools/ops/tests/test_ci_runner_azure.py` (разбор ответа Scheduled Events на примерах из документации Microsoft, решения сторожа,
-  простой, перезапуск, свежесть cloud-init, `bash -n`).
+  простой, перезапуск, свежесть cloud-init, `bash -n`); `tools/ops/tests/test_ci_runner_signaly.py` — остановка как у systemd
+  (`KillMode=mixed`: SIGINT/SIGTERM только главному процессу) на настоящих `run.sh` и `run-helper.sh.template` выпуска
+  (`tools/ops/tests/fixtures/actions-runner-<версия>/`) с подставным `Runner.Listener`: сигнал доходит до раннера только с
+  `RUNNER_MANUALLY_TRAP_SIG=1` — его ставит `ci-runner.sh zapusk`.
 
 **Что ждёт от контроллера (договор)**
 
@@ -33,4 +36,5 @@
 **Проверка без Azure:** `python -m pytest tools/ops/tests/test_ci_runner_azure.py` (папку `tools/ops/tests` CI берёт сам).
 **Проба в Azure** (после ключа и квот, план § 6а): `az vm simulate-eviction` → в журнале сторожа `Preempt` и «снимаю раннер» до `NotBefore`.
 **Версия раннера:** GitHub перестаёт давать задачи раннеру, отставшему от свежего выпуска больше чем на 30 дней, — образ пересобирать
-раз в месяц (поднять `VERSIYA` и `SHA256` в `ustanovka.sh` с релиза `actions/runner`).
+раз в месяц (поднять `VERSIYA` и `SHA256` в `ustanovka.sh` с релиза `actions/runner` и положить `run.sh`, `run-helper.sh.template`
+этого выпуска в `tools/ops/tests/fixtures/actions-runner-<версия>/` — тест сверяет версию и прогоняет остановку на них).

@@ -7,9 +7,9 @@
 #                         контроллер видит выключенную машину (или пропавший раннер) и удаляет её вместе с диском.
 # Ключей на машине нет: только JIT-настройка этого раннера и GITHUB_TOKEN самой задачи.
 set -euo pipefail
-M=/var/lib/ci-runner
-JIT=/run/ci-runner/jit
-R=/opt/actions-runner
+M=${CI_RUNNER_METKI:-/var/lib/ci-runner}       # переменные — только для теста test_ci_runner_signaly.py
+JIT=${CI_RUNNER_JIT:-/run/ci-runner/jit}
+R=${CI_RUNNER_DIR:-/opt/actions-runner}
 USERDATA="http://169.254.169.254/metadata/instance/compute/userData?api-version=2021-01-01&format=text"
 
 case "${1:-}" in
@@ -36,6 +36,10 @@ zapusk)
   cfg=$(cat "$JIT")
   rm -f "$JIT"
   cd "$R"
+  # Без этой переменной run.sh (2.339.1) сигнал НЕ ловит: ждёт run-helper.sh на переднем плане, а systemd (KillMode=mixed) шлёт SIGINT
+  # только ему — Runner.Listener сигнала не видит, через TimeoutStopSec всех убивает SIGKILL, и GitHub узнаёт о потере задачи лишь по
+  # обрыву связи (минуты). С ней run.sh пересылает INT/TERM всей группе раннера (kill -INT -PID): раннер снимает задачу и выходит сам.
+  export RUNNER_MANUALLY_TRAP_SIG=1
   exec ./run.sh --jitconfig "$cfg"
   ;;
 sdatsya)
