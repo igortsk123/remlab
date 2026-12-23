@@ -42,8 +42,7 @@ describe("подсказка «Фотографии устарели» + «Об�
   });
 
   it("«Обновить» показывается при тех же условиях, что 📷: боевой тур — foto_mozhno и есть предметы, стенд — snimokVkl() и m.mozhno", () => {
-    const dvoe = [() => [1], () => [] as unknown[]];
-    const [est, net] = dvoe;
+    const est = () => [1], net = () => [] as unknown[];
     expect(mozhno(true, est, () => false, {}, { id: 'a', foto_mozhno: true })).toBe(true);
     expect(mozhno(true, est, () => false, {}, { id: 'a', foto_mozhno: false })).toBe(false);      // фото комнате не разрешено
     expect(mozhno(true, net, () => false, {}, { id: 'a', foto_mozhno: true })).toBe(false);       // предметов уже нет

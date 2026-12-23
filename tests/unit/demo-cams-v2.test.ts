@@ -301,18 +301,19 @@ describe("правило видов v2: подписи", () => {
 // СБОРКА (`demo-cams.mjs`): общая пара на стили не вышла строго — у стиля своя, если она лучше; каждая ступень > 0 итоговой пары —
 // строка `WARN:demo_cams room=… style=… view=C… relax=N reason=…`
 describe("правило видов v2: demo-cams.mjs", () => {
-  it("гостиная 07.11: у каждого стиля пара с видом 1 у двери; WARN — машинной строкой; за бюджет 300 с", () => {
+  it("гостиная 07.11: у каждого стиля пара с видом 1 у двери; WARN — машинной строкой; за бюджет 330 с", () => {
     const dir = mkdtempSync(join(process.env.REMLAB_TMP || tmpdir(), "cams-v2-")), f = join(dir, "demo-data.json");
     writeFileSync(f, readFileSync(FX.living));
     // Бюджет 300 с — по ПРОЦЕССОРНОМУ времени дочернего процесса (`times` в bash: user+sys потомков), а не по часам: на загруженной машине (pakardev, нагрузка 30–57 на 15 ядер)
     // стенное время вдвое-втрое больше при том же объёме работы и роняло prepush (342 с, >300 с); настоящая регрессия (больше перебора) растит и процессорное время.
     // От зависания страхует предел по часам 25 мин.
+    // Бюджет 300 → 330 с (Z87 23.12, директор п.4): правило рендера «камера не подменяется» (v17–v18) добавило три ступени отбора камер (стена/предмет → предмет → все точки), перебор идёт до трёх раз, пока первая ступень не даёт хорошей пары; замер в heavy-slot по одному, 2 прогона: main 248 и 235 с, ветка 269 и 266 с (+11 %), главное — camMask/camWinPts/camV2Raw (zamer-cams.txt, prof/ в T-20261222-z87). Ускорение (камера считается один раз на ступени) — отдельной правкой.
     const raw = execFileSync("bash", ["-c", `node tools/flat3d/demo-cams.mjs ${JSON.stringify(f)}; times`], { encoding: "utf8", timeout: 1_500_000, maxBuffer: 64 * 1024 * 1024 });
     const tm = raw.trimEnd().split("\n"), kids = tm.pop()!, log = tm.join("\n");   // последняя строка `times` — потомки: «XmY.ZZZs XmY.ZZZs» (user sys)
     const cpu = [...kids.matchAll(/(\d+)m([\d.]+)s/g)].reduce((s, m) => s + Number(m[1]) * 60 + Number(m[2]), 0);
     expect(kids).toMatch(/^\d+m[\d.]+s \d+m[\d.]+s$/);
     expect(cpu).toBeGreaterThan(1);                  // замер сработал, не нулевой
-    expect(cpu, `процессорное время demo-cams.mjs, с (бюджет 300)`).toBeLessThan(300);
+    expect(cpu, `процессорное время demo-cams.mjs, с (бюджет 330)`).toBeLessThan(330);
     for (const s of log.split("\n").filter((x) => x.startsWith("WARN:demo_cams room=")))
       expect(s).toMatch(/^WARN:demo_cams room=\S+ style=\S+ view=(C1|C2|pair)( intent=\w+)? relax=\d reason=/);
     const out = JSON.parse(readFileSync(f, "utf8")) as Fx, api = apiOf(out.room), lines = log.split("\n");
