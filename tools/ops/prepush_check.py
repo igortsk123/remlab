@@ -110,9 +110,14 @@ ALWAYS_PYTEST = ('tools/ops/tests/test_sroki.py', 'tools/ops/tests/test_heavy_sl
 # назвал изменённый файл» их не видит, они ищут по содержимому). Идут обязательными при ЛЮБОЙ правке в tools/ops/, caddy/, infra/server/. Список ведётся по признаку REPO_SCAN_SIGN:
 # новый тест с таким признаком, которого здесь нет, роняет `--selftest` (он в CI)
 REPO_SCAN_TESTS = ('tools/ops/tests/test_ssh_keys.py', 'tools/ops/tests/test_hardening_conf_check.py', 'tools/ops/tests/test_git_config_untouched.py',
-                   'tools/ops/tests/test_import_bez_effektov.py', 'tools/ops/tests/test_snimok_pravila_kopii.py')
+                   'tools/ops/tests/test_import_bez_effektov.py', 'tools/ops/tests/test_snimok_pravila_kopii.py', 'tools/ops/tests/test_ci_pokrytie_testov.py')
 REPO_SCAN_TRIGGER = ('tools/ops/', 'caddy/', 'infra/server/')
 REPO_SCAN_SIGN = re.compile(r"""_prod_files\(\)|['"]ls-files['"]|os\.walk\(os\.path\.join\(ROOT|\b(?:SCOUT|ROOT|REPO)\.rglob\(|ROOT / ["']tools["'] / ["']ops["'] / ["']hardening_conf_check\.py["']\)\],\s*capture""")
+# страж «каждый тест — в каком-то job ci.yml» (41dbc5f41, r3) краснеет не от tools/ops, а от правки ci.yml / vitest.config.ts и от нового или удалённого теста вне tools/ops/tests —
+# ни одного из них он не называет (23.12: правка ci.yml его не тянула, новый тест в tests/floorplan — тоже). Какие файлы считать тестами, решает сам страж
+# (`fajly_testov` из проверяемой копии) — своего списка шаблонов здесь нет
+POKRYTIE_TEST = 'tools/ops/tests/test_ci_pokrytie_testov.py'
+POKRYTIE_VHOD = ('.github/workflows/ci.yml', 'vitest.config.ts')
 TOLKO_DOKI = re.compile(r'(\.md$|^\.memory_bank/)')
 # сторож окружения конвейера (красный CI main 22.12 11:30, починка fd29cd5ef: os.environ RT_DARK_RULES в tools/assets/runtime_mesh.py без записи в rules-label.json —
 # test_paint_run_all_card упал, а prepush его не выбрал: тест обходит скрипты цепочкой «рецепт покраски → импорты» и ни один не называет). Тест, чей КОД зовёт env_gaps(,
@@ -367,6 +372,22 @@ def env_scan_files(root: str):
     return None if gaps or not files else list(files)
 
 
+def pokrytie_testy(root: str, changed: list) -> list:
+    """Изменённые файлы, которые страж покрытия (POKRYTIE_TEST копии `root`) считает тестами — его `fajly_testov`. Стража нет — []; не загрузился —
+    всё под tests/ и tools/scout/tests/ (берём шире, не пропускаем)."""
+    lib = os.path.join(root, POKRYTIE_TEST)
+    if not os.path.isfile(lib):
+        return []
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('_prepush_pokrytie', lib)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return list(mod.fajly_testov(changed))
+    except Exception:      # noqa: BLE001 — любой сбой чужого модуля: выбор не падает, а берёт тест шире
+        return [f for f in changed if f.startswith(('tests/', 'tools/scout/tests/'))]
+
+
 def tolko_prompty(units: list, changed: list):
     """Набор проверок для коммита из одних промптов или None (не тот случай / теста нет в CI — тогда обычный отбор, молча ничего не пропускаем)."""
     if not changed or not all(PROMPTY_FAJLY.match(f) for f in changed):
@@ -567,6 +588,8 @@ def select(units: list, changed: list, root: str) -> list:
     # стражи кода целиком — не при одних доках; стражи «весь репозиторий» — при ЛЮБОЙ правке в tools/ops/, caddy/, infra/server/ (и в их .md: опись PUTI.md лежит в infra/server)
     stragi = [(t, 'всегда (страж читает код целиком)') for t in ALWAYS_PYTEST if any(not TOLKO_DOKI.search(f) for f in changed)]
     stragi += [(t, 'всегда при правке tools/ops/, caddy/, infra/server/ (страж сканирует весь репозиторий)') for t in REPO_SCAN_TESTS if any(f.startswith(REPO_SCAN_TRIGGER) for f in changed)]
+    if any(f in POKRYTIE_VHOD for f in changed) or pokrytie_testy(root, changed):
+        stragi.append((POKRYTIE_TEST, 'всегда при правке ci.yml, vitest.config.ts и тестов вне tools/ops (страж: каждый тест запускается в job ci.yml)'))
     for t, why in stragi:
         if t in taken:
             continue
@@ -1519,6 +1542,16 @@ jobs:
           'страж описи путей test_ssh_keys при правке кода в tools/ops — обязательный (не просто упомянутый)', [u['cmd'][:60] for u in su][:10])
     s = [u['cmd'] for u in select(real, ['tools/floorplan/etazhi/steny_core.py'], ROOT_DEFAULT)]
     check(not any('test_ssh_keys' in x for x in s), '(−) правка вне tools/ops/, caddy/, infra/server/ стражей всего репозитория не тянет', s[:8])
+    # 23.12 (41dbc5f41): страж покрытия тестов идёт и при правке ci.yml, vitest.config.ts и теста вне tools/ops (в том числе нового — его файл страж не называет)
+    for f in ('.github/workflows/ci.yml', 'vitest.config.ts', 'tests/floorplan/test_novyj_proba_pokrytiya.py', 'tools/scout/tests/test_novyj_proba_pokrytiya.py',
+              'tests/unit/novyj-proba-pokrytiya.test.ts'):
+        su = select(real, [f], ROOT_DEFAULT)      # отдельной командой или в общей с другими упомянувшими (ci.yml) — главное, что идёт
+        check(any(POKRYTIE_TEST in ((u.get('pytest') or {}).get('tests') or []) for u in su), f'настоящий ci.yml: правка {f} тянет страж покрытия тестов (23.12, 41dbc5f41)',
+              [u['cmd'][:70] for u in su][:10])
+    for f in ('tools/floorplan/etazhi/steny_core.py', 'tests/floorplan/conftest.py'):
+        su = select(real, [f], ROOT_DEFAULT)
+        check(not any(POKRYTIE_TEST in ((u.get('pytest') or {}).get('tests') or []) for u in su), f'(−) правка {f} (не тест, не ci.yml) страж покрытия тестов не тянет',
+              [u['cmd'][:70] for u in su][:8])
     # список ведётся по признаку: тест в tools/ops/tests со сканом настоящего репозитория обязан быть в REPO_SCAN_TESTS (иначе новый страж молча выпадет из prepush)
     tdir = os.path.join(ROOT_DEFAULT, 'tools/ops/tests')
     skan = sorted('tools/ops/tests/' + n for n in os.listdir(tdir) if n.startswith('test_') and n.endswith('.py')
