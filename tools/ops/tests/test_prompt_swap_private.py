@@ -112,7 +112,7 @@ def test_nalozhenie_v_zakrytom_repo(mir, tmp_path):
     assert g(priv, 'rev-parse', ov + '^') == baza                           # поверх закрытого SHA живого снимка
     assert g(priv, 'show', '%s:%s/opus/v99.md' % (ov, S.KATALOG_REPO)) == (tekst + b'\nnovaya\n').decode('utf-8').strip()
     assert g(priv, 'rev-parse', 'HEAD') == baza and g(osn, 'rev-parse', 'HEAD') == glavnyj_do   # рабочие копии и ветки не тронуты
-    assert S.KATALOG_REPO + '/opus/v99.md' not in g(osn, 'ls-files')       # в основной репо промпт не попал
+    assert S.KATALOG_REPO + '/opus/v99.md' not in g(osn, 'ls-tree', '-r', '--name-only', 'HEAD')   # в основной репо промпт не попал (не ls-files: этот признак у prepush значит скан всего репо)
 
 
 def test_pomoshchnik_komandnoj_stroki():
