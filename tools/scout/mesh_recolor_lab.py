@@ -323,9 +323,18 @@ def face_samples(glb: str, appearance: bool = False, with_metal: bool = False):
 
 
 # ---------- мерка ----------
+def part_gaps(mp: list, pp: list, f) -> tuple:
+    """(для каждой части модели ≥8 % — расстояние до ближайшей части фото ≥5 %; для каждой части фото ≥5 % — до ближайшей части модели ≥5 %)."""
+    sm = [p for p in mp if p['share'] >= MIN_SHARE] or mp
+    sp = [q for q in pp if q['share'] >= MIN_SHARE] or pp
+    return ([min(f(p['mu'], q['mu']) for q in sp) for p in mp if p['share'] >= 0.08],
+            [min(f(p['mu'], q['mu']) for p in sm) for q in sp])
+
+
 def measure(glb: str, photo: tuple, k: int = K) -> dict:
-    """ΔE до фото (`photo` = (пиксели, высоты)): целиком (медианы Lab) и по частям — ПО ПАРАМ `pair_parts` (те же, что у перекраски) и в обратную
-    сторону (у каждой значимой части фото ≥5 % есть часть модели ≥5 % ближе порога; иначе «ножек на модели нет» не ловится).
+    """ΔE до фото (`photo` = (пиксели, высоты)): целиком (медианы Lab) и по частям В ОБЕ СТОРОНЫ: у каждой части модели ≥8 % есть близкая часть фото
+    ≥5 % и у каждой части фото ≥5 % — близкая часть модели ≥5 % (так ловится «ножек на модели нет» и «ножки перекрашены под корпус»; пары по
+    доле/высоте тут не берём — на готовой перекрашенной модели они дают случайные пары, а `pair_parts` нужен перекраске).
     `de_part_max` — СТРОГО (норма паспорта ΔE ≤ 5, ADR-0554); `de_part_max_dark` — с допуском тёмных частей (DARK_L/DARK_TOL), справочно: допуск
     не стал нормой, пока его не принял директор и нет строки в паспорте цвета мешей (приёмка 23.12 Т4)."""
     C, W, Hm, Mt = face_samples(glb, appearance=True, with_metal=True)
@@ -333,18 +342,12 @@ def measure(glb: str, photo: tuple, k: int = K) -> dict:
     pp = kmeans_parts(MC.lab(photo[0]), None, k, h=photo[1])
     ms = MC.summary(C, W)
     ps = MC.summary(photo[0])
-    pr = pair_parts(mp, pp)
-    fwd = {f: [] for f in (de, part_de)}
-    for i, j in pr:
-        if mp[i]['share'] >= 0.08:
-            for f in fwd:
-                fwd[f].append(f(mp[i]['mu'], pp[j]['mu']))
-    rev = {f: [min(f(p['mu'], q['mu']) for p in mp if p['share'] >= MIN_SHARE) for q in pp if q['share'] >= MIN_SHARE] for f in (de, part_de)}
-    strict = fwd[de] + rev[de]
-    dark = fwd[part_de] + rev[part_de]
+    g_strict, g_dark = part_gaps(mp, pp, de), part_gaps(mp, pp, part_de)
+    strict = g_strict[0] + g_strict[1]
+    dark = g_dark[0] + g_dark[1]
     return {'de_all': round(de(ms['lab'], ps['lab']), 1), 'dL_all': round(ms['lab'][0] - ps['lab'][0], 1),
             'de_part_max': round(max(strict), 1) if strict else None, 'de_part_max_dark': round(max(dark), 1) if dark else None,
-            'de_parts': [round(x, 1) for x in fwd[de]], 'de_parts_obr': [round(x, 1) for x in rev[de]],
+            'de_parts': [round(x, 1) for x in g_strict[0]], 'de_parts_obr': [round(x, 1) for x in g_strict[1]],
             'metal': round(float((Mt * W).sum() / max(W.sum(), 1e-12)), 2), 'model_rgb': ms['rgb'], 'photo_rgb': ps['rgb']}
 
 
@@ -564,6 +567,13 @@ def selftest() -> int:
     check('матовая: чёрная ножка — металл остался', nm[0, 1, 2] == 255)
     check('матовая: светлое — шероховатость ≥ 0,6', nm[0, 0, 1] >= MATTE_ROUGH - 1)
     bad += _selftest_files(check)
+    # части в обе стороны: модель одного цвета против фото «корпус + тёмные ножки 30 %» — ножек на модели нет → ловится только обратной стороной
+    mp1 = [{'mu': [60.0, 0.0, 0.0], 'share': 1.0}]
+    pp1 = [{'mu': [60.0, 0.0, 0.0], 'share': 0.7}, {'mu': [25.0, 0.0, 0.0], 'share': 0.3}]
+    g = part_gaps(mp1, pp1, de)
+    check('части: у модели нет ножек фото — вперёд чисто, обратная сторона ловит', max(g[0]) < 1 and max(g[1]) > 30)
+    mp2 = [{'mu': [60.0, 0.0, 0.0], 'share': 0.7}, {'mu': [25.0, 0.0, 0.0], 'share': 0.3}]
+    check('части: те же части — оба направления чисто', max(part_gaps(mp2, pp1, de)[0] + part_gaps(mp2, pp1, de)[1]) < 1)
     check('тёмные части: графит L 16 против фото L 28 — не брак', part_de([16, 0, 0], [28, 0, 1]) < 5)
     check('тёмные части: чёрный против тёмно-красного — брак', part_de([16, 0, 0], [28, 25, 10]) > 20)
     check('светлые части: строго (L 70 против 40)', part_de([70, 2, 8], [40, 2, 8]) > 25)
