@@ -72,7 +72,11 @@ case "$cmd" in
     [ $# -gt 0 ] || fail "какие сервисы: app | caddy"
     set -a; . "$TEST_ENV_DIR/stend.env"; set +a
     case "${REMLAB_IMAGE:-}" in *remlab-app@sha256:*) ;; *) fail "REMLAB_IMAGE — только по digest (А2)";; esac
-    dc up -d --no-deps "$@"
+    # caddy — всегда пересоздать: Caddyfile смонтирован файлом, и compose при смене ТОЛЬКО его содержимого контейнер не трогает — правка ворот
+    # из выпуска молча не действовала (Z101 23.12: test_env_update перерисовал Caddyfile, caddy работал на старом). admin off — reload нельзя.
+    for s in "$@"; do
+      case "$s" in caddy) dc up -d --no-deps --force-recreate caddy;; *) dc up -d --no-deps "$s";; esac
+    done
     ;;
   zdorove)    # тело /api/health изнутри app (снаружи — за личной ссылкой)
     [ -r "$TEST_ENV_DIR/stend.env" ] || fail "нет $TEST_ENV_DIR/stend.env"

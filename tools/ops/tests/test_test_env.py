@@ -206,6 +206,19 @@ def test_stend_obnovit_tag_refused(tmp_path):
     assert r.returncode == 1 and "только по digest" in r.stderr
 
 
+
+def test_stend_obnovit_caddy_force_recreate(tmp_path):
+    # Caddyfile смонтирован файлом: без --force-recreate compose не пересоздаёт caddy при смене только его содержимого (Z101 23.12)
+    fb = tmp_path / "fakebin"
+    fb.mkdir()
+    log = tmp_path / "docker.log"
+    (fb / "docker").write_text(f'#!/bin/sh\necho "$*" >> {log}\n')
+    (fb / "docker").chmod(0o755)
+    r = stend(tmp_path, "obnovit app caddy", env_extra={"PATH": f"{fb}:{os.environ['PATH']}"})
+    assert r.returncode == 0, r.stderr
+    calls = [ln.split(" --env-file ")[1].split(" ", 1)[1] for ln in log.read_text().splitlines()]
+    assert calls == ["up -d --no-deps app", "up -d --no-deps --force-recreate caddy"], calls
+
 # ── А1/А2/А4/А5/А8: compose ───────────────────────────────────────────────────────────────────────────────────────────────
 ENV = {"REMLAB_IMAGE": f"ghcr.io/o/remlab-app@{DIG}", "APP_VERSION": SHA1, "POSTGRES_PASSWORD": "x", "TEST_ACCESS_TOKEN": TOKEN, "TEST_ACCESS_EXPIRES": "9999999999"}
 FORBID_PORTS = [*range(3001, 3011), 8600, 8791, 5433, *range(18700, 18800)]
