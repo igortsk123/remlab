@@ -34,7 +34,7 @@ remont-lab.online {
 	log {
 		output stdout
 		# Секреты и ключи-ссылки в журнал не пишем (b2b-02, verify 13.10): заголовки с ключами
-		# вырезаются, токены ссылок покупателей в адресах и Referer заменяются на «…».
+		# вырезаются, ключи в адресах (`?s=`, `?k=`, `?o=` — значение целиком, и 22+ знака после /api/sends/, /api/collections/, /api/trial/, /try/) заменяются на «…», Referer не пишем.
 		format filter {
 			wrap json
 			fields {
@@ -46,7 +46,7 @@ remont-lab.online {
 				# ключ наших машин для пробы (`lib/trial/own-key.ts`, T-20261110-24)
 				request>headers>X-Trial-Own-Key delete
 				request>headers>Referer delete
-				request>uri regexp "([?&]s=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/try/)[A-Za-z0-9_-]{22}" "${1}…"
+				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
 			}
 		}
 	}
@@ -306,7 +306,7 @@ www.remont-lab.online {
 	log {
 		output stdout
 		# Секреты и ключи-ссылки в журнал не пишем (b2b-02, verify 13.10): заголовки с ключами
-		# вырезаются, токены ссылок покупателей в адресах и Referer заменяются на «…».
+		# вырезаются, ключи в адресах (`?s=`, `?k=`, `?o=` — значение целиком, и 22+ знака после /api/sends/, /api/collections/, /api/trial/, /try/) заменяются на «…», Referer не пишем.
 		format filter {
 			wrap json
 			fields {
@@ -318,7 +318,7 @@ www.remont-lab.online {
 				# ключ наших машин для пробы (`lib/trial/own-key.ts`, T-20261110-24)
 				request>headers>X-Trial-Own-Key delete
 				request>headers>Referer delete
-				request>uri regexp "([?&]s=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/try/)[A-Za-z0-9_-]{22}" "${1}…"
+				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
 			}
 		}
 	}

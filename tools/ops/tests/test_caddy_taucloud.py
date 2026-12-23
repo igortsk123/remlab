@@ -200,3 +200,98 @@ def test_live_peer_is_a_node_header_kept_and_node_appended(need_docker, tmp_path
     """Соединение от узла: цепочка сохранена, адрес узла дописан в конец — приложение берёт человека справа от узлов."""
     assert _xff_seen_by_app(tmp_path, {"TAUCLOUD_NODES": "127.0.0.1/32"}, "9.9.9.9") == "9.9.9.9, 127.0.0.1"
     assert _xff_seen_by_app(tmp_path, {"TAUCLOUD_NODES": "127.0.0.1"}, "6.6.6.6, 9.9.9.9") == "6.6.6.6, 9.9.9.9, 127.0.0.1"
+
+
+# ── журнал: ключи-ссылки из адреса вырезаются в КАЖДОМ блоке log обоих Caddyfile (директор 23.12: у ?k= в Caddyfile дыра; новый блок без фильтра — красный) ─────────────────────
+def _log_blocks(text: str) -> list[str]:
+    """Все директивы `log` файла (на любой вложенности): от строки `log {` до строки `}` с тем же отступом. Директива `log` без тела — тоже блок (без фильтра)."""
+    lines = text.split("\n")
+    out = []
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^(\s*)log(\s*\{)?\s*$", lines[i])
+        if m:
+            if not m.group(2):
+                out.append(lines[i])
+            else:
+                j = i + 1
+                while not re.match(rf"^{m.group(1)}\}}\s*$", lines[j]):
+                    j += 1
+                out.append("\n".join(lines[i:j + 1]))
+                i = j
+        i += 1
+    return out
+
+
+URI_RE = re.compile(r'request>uri regexp "(?P<re>[^"]+)" "(?P<to>[^"]+)"')
+KEY32 = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"  # 32 знака, как у ключа ссылки
+KEY22 = "abcdefghijklmnopqrstuv"
+LOG_CASES = [
+    (f"/try/x?k={KEY32}", "/try/x?k=…"),
+    (f"/try/x?a=1&k={KEY32}&b=2", "/try/x?a=1&k=…&b=2"),
+    (f"/p?o={KEY32}", "/p?o=…"),
+    (f"/p?s={KEY32}", "/p?s=…"),
+    (f"/p?s={KEY22}", "/p?s=…"),
+    (f"/try/{KEY22}", "/try/…"),
+    (f"/try/{KEY32}/more", "/try/…/more"),
+    (f"/api/trial/{KEY32}", "/api/trial/…"),
+    (f"/api/trial/worker/{KEY32}", "/api/trial/worker/…"),
+    (f"/api/sends/{KEY32}", "/api/sends/…"),
+    (f"/api/collections/{KEY32}", "/api/collections/…"),
+]
+ALL_LOG_BLOCKS = [(n, i, b) for n, p in FILES.items() for i, b in enumerate(_log_blocks(p.read_text(encoding="utf-8")))]
+
+
+def test_log_blocks_are_found_in_both_files():
+    for n in FILES:
+        assert sum(1 for x in ALL_LOG_BLOCKS if x[0] == n) >= 2, (n, "ожидаем блоки log: основное имя и www — нашли меньше; поиск блоков сломан или блок ушёл")
+
+
+@pytest.mark.parametrize("name,idx,block", ALL_LOG_BLOCKS, ids=[f"{n}#{i}" for n, i, _ in ALL_LOG_BLOCKS])
+def test_every_log_block_masks_link_keys_in_uri(name, idx, block):
+    """Каждый блок `log`: есть фильтр адреса, он вырезает ?s= ?k= ?o= любой длины от 22 знаков и 22+ после /try/, /api/trial/…; заголовки с ключами и Referer — удалены."""
+    m = URI_RE.search(block)
+    assert m, f"{name} #{idx}: в блоке log нет `request>uri regexp` — ключи ссылок попадут в журнал\n{block}"
+    rx = re.compile(m.group("re"))
+    for src, want in LOG_CASES:
+        assert rx.sub(m.group("to").replace("${1}", r"\1"), src) == want, (name, idx, src)
+    for h in ("X-Manager-Key", "X-Partner-Key", "X-Internal-Token", "X-Trace-Token", "X-Telegram-Bot-Api-Secret-Token", "X-Trial-Own-Key", "Referer"):
+        assert f"request>headers>{h} delete" in block, (name, idx, h)
+
+
+def test_uri_regexp_is_one_and_the_same_everywhere():
+    found = {(n, i): URI_RE.search(b).group("re") for n, i, b in ALL_LOG_BLOCKS if URI_RE.search(b)}
+    assert len(set(found.values())) == 1, found
+
+
+@pytest.mark.parametrize("name,idx,block", ALL_LOG_BLOCKS, ids=[f"{n}#{i}" for n, i, _ in ALL_LOG_BLOCKS])
+def test_live_every_log_block_masks_link_keys(need_docker, tmp_path, name, idx, block):
+    """Настоящий Caddy с блоком log ИЗ файла: адрес с ключом выходит в журнал с «…»."""
+    port = _free_port()
+    conf = tmp_path / "Caddyfile.l"
+    conf.write_text(f"{{\n\tauto_https off\n\tadmin off\n\thttp_port {port}\n}}\nhttp://x.test:{port} {{\n{block}\n\trespond \"ok\" 200\n}}\n")
+    cname = f"taucloud-log-test-{uuid.uuid4().hex[:8]}"
+    paths = [f"/try/x?k={KEY32}", f"/p?o={KEY32}", f"/p?s={KEY32}", f"/try/{KEY22}", f"/api/trial/{KEY32}"]
+    try:
+        r = subprocess.run(["docker", "run", "-d", "--rm", "--name", cname, "--network", "host", "-v", f"{conf}:/etc/caddy/Caddyfile:ro", IMAGE, "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        for path in paths:
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request("GET", path, headers={"Host": f"x.test:{port}", "X-Manager-Key": "SECRETKEY123", "Referer": "https://x.test/?k=REFSECRET"})
+            c.getresponse().read()
+        time.sleep(0.5)
+        lg = subprocess.run(["docker", "logs", cname], capture_output=True, text=True)
+        out = lg.stdout + lg.stderr
+        assert out.count('"request"') >= len(paths), out
+        for secret in (KEY32, KEY22, "SECRETKEY123", "REFSECRET"):
+            assert secret not in out, (name, idx, secret)
+        assert "…" in out
+    finally:
+        subprocess.run(["docker", "rm", "-f", cname], capture_output=True)
