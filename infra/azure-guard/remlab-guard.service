@@ -1,7 +1,8 @@
 # Z113 · сторож денег Azure — один «тик» раз в минуту (запускает remlab-guard.timer; сам по себе не живёт — код `tik` короткий).
 # ПРОБНЫЙ режим (REZHIM='proba' в remlab_guard.py): в Azure не ходит, ключей не читает, EnvironmentFile НЕТ — поэтому в юните нет ни одного секрета.
 # Боевой сторож (чтение Azure ключом из /etc/remlab-guard/guard.env и действия) — отдельный код k6, его в репозитории ещё нет:
-# когда он будет, в этот юнит добавляется ОДНА строка EnvironmentFile=/etc/remlab-guard/guard.env (и менять ExecStart), остальное остаётся.
+# когда он будет, в этом юните меняются НЕ только EnvironmentFile=/etc/remlab-guard/guard.env и ExecStart: боевому сторожу нужна сеть (HTTPS к Azure),
+# значит снимаются PrivateNetwork=yes и RestrictAddressFamilies=AF_UNIX (оставить AF_INET AF_INET6); иначе он будет слепым (круг 9).
 # Перезапуск при новом ключе делает remlab-guard-klyuch.service (`systemctl restart` для oneshot = запустить тик сейчас).
 # Пульс — /run/remlab-guard/heartbeat (его ждёт контроллер, план azure-01 §3а): папку создаёт systemd, права 755, файл читаем всем;
 # база и журнал — в /var/lib/remlab-guard (папка 700, закрыта для pakar и агентов).

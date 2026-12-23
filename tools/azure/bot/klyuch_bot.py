@@ -215,8 +215,8 @@ def razobrat(tekst: str) -> dict:
         raise Otkaz('формат: нет tenant (каталог) — это GUID вида 8-4-4-4-12')
     if not k['client'] or not GUID.match(k['client']):
         raise Otkaz('формат: нет appId/clientId (приложение) — GUID')
-    if not k['secret'] or not SEKRET.match(k['secret']):
-        raise Otkaz('формат: нет секрета (password/clientSecret)')
+    if not k['secret'] or not SEKRET.match(k['secret']) or not pohozh_na_sekret_v_tekste(k['secret']):
+        raise Otkaz('формат: нет секрета (password/clientSecret)')  # принимаем только то, что детектор удалит в пересланном виде (круг 9)
     if k['sub'] and not GUID.match(k['sub']):
         raise Otkaz('формат: subscription — не GUID')
     if k['srok']:
@@ -784,6 +784,8 @@ def najti_ili_sozdat_app(az: Azure, prezhnij_client: str | None) -> dict:
     if prezhnij_client:
         st, d = az.zapros('GET', GRAPH, f"/applications(appId='{prezhnij_client}')")
         if st == 200:
+            if d.get('displayName') != IMYA_UZKOGO:  # круг 9: ID из файла — не наше приложение (напр. закреплённое «remlab-guard» после пути (а))
+                raise Otkaz(f'в файле ключа записано приложение не «{IMYA_UZKOGO}» — не трогаю его пароли; ничего не менял')
             return d
     flt = urllib.parse.quote(f"displayName eq '{IMYA_UZKOGO}'")
     st, d = az.zapros('GET', GRAPH, f'/applications?$filter={flt}')
@@ -1196,7 +1198,7 @@ class Bot:
         """Голая строка вида секрета Azure (20–128 знаков без пробелов, не ID): мастер уже закончился/не начат, второе сообщение подряд,
         просроченный мастер — всё равно секрет: сообщение удаляется, в Azure не идём (Codex r6 [критично] №1)."""
         t = tekst.strip()
-        return bool(SEKRET.match(t)) and not GUID.match(t)
+        return bool(SEKRET.match(t)) and not GUID.match(t) and pohozh_na_sekret_v_tekste(t)
 
     def otvet_mastera(self, m: dict) -> bool:
         """Сообщение-ответ на шаге 1–2 мастера (ID): оно тоже может оказаться секретом — удаление ставится в долг ДО подтверждения offset."""
@@ -1461,6 +1463,8 @@ class Bot:
             az.pri_zapisi = lambda zapisi: self._etap(etap='azure', zapisi=zapisi)  # каждая запись в Azure — в журнал стадии
             sub = vybrat_podpisku(az, isxodnyj['sub'])
             prezhnij = chitat_pole(self.klyuch_file, 'AZURE_CLIENT_ID')
+            if prezhnij and prezhnij.lower() == pin:  # после пути (а) в файле лежит закреплённое приложение владельца: это не «наше» (круг 9)
+                prezhnij = None
             try:
                 uz = sozdat_uzkij(az, sub, self.gruppy, self.sejchas(), prezhnij, kontroller)
             except NetGraph:  # (а) создавать приложения нельзя — сузить сам этот ключ (директор 22.12, ❓8)
@@ -1879,6 +1883,9 @@ def proba() -> int:
                 ploho.append(f'{path}: нужен владелец root и запись только у root')
         except OSError as e:
             ploho.append(f'{path}: {e.strerror}')
+    pin = zakreplennyj_klient(KONTROLLER_FILE)  # без GUARD_CLIENT_ID ключ потом не примется — проба должна это сказать (круг 9)
+    if not (pin and GUID.match(pin)):
+        ploho.append(f'{KONTROLLER_FILE}: нет GUARD_CLIENT_ID (ID приложения remlab-guard, GUID) или он неверный')
     print('проба: ' + ('всё закрыто и на месте' if not ploho else '; '.join(ploho)))
     return 1 if ploho else 0
 

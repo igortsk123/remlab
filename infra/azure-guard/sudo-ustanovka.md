@@ -58,6 +58,17 @@ printf '# id входа remlab-controller (Codex r3): только root пише
 их не поменяют; служба видит их только на чтение (`ProtectSystem=strict`). Не секрет — id и tenant. Ждём:
 `stat -c '%U %a' /etc/remlab-guard.d /etc/remlab-guard.d/kontroller.conf` → `root 755`, `root 644`. Откат: `sudo mv` в `_k-ubore`.
 
+**Пороги и пробный сторож (круг 9) — тоже ДО блока 3, потом у директора `install` и `enable` нет.** Сторож без файла порогов не стартует, поэтому порядок такой: пороги → проверка юнитов → один тик → таймер. Каждый следующий шаг идёт только после «ok» предыдущего (`&&`):
+```bash
+S=$(git -C ~/igor/remlab show "$C:tools/azure/kontroller/porogi.py") && [ -n "$S" ] && python3 -I -c 'import json,sys,types; m=types.ModuleType("p"); exec(sys.argv[1], m.__dict__); print(json.dumps(m.zagruzit(), ensure_ascii=False, sort_keys=True))' "$S" \
+  | sudo install -o root -g root -m 644 /dev/stdin /etc/remlab-guard.d/porogi.json \
+  && systemd-analyze verify /etc/systemd/system/remlab-guard.service /etc/systemd/system/remlab-guard.timer \
+  && sudo systemctl start remlab-guard.service && ls -l /run/remlab-guard/heartbeat \
+  && sudo systemctl enable --now remlab-guard.timer && echo "сторож (проба) запущен"
+```
+Зачем: файл порогов один на сторож и контроллер (их отпечаток должен совпасть); проверка юнитов и один пробный тик — до включения таймера; таймер включается только если все шаги прошли.
+Ждём: `сторож (проба) запущен`; `/run/remlab-guard/heartbeat` с правами `-rw-r--r--`; через 2–3 минуты время файла обновляется. Пульс покажет `azure_ok=false` (снимка Azure нет — сторож пока в пробе; контроллер при этом отказывает в новых заявках, так и надо). Откат: `sudo systemctl disable --now remlab-guard.timer`, затем файл порогов `sudo mv` в `_k-ubore`. Подробности и проверки — `~/remlab-logs/T-20261222-azure/list-ustanovki-remlab-guard.md`.
+
 ## Блок 3 — директор теряет доступ (сразу после блока 1, ДО токена и ключа Azure; слово владельца)
 Цель владельца (TG 4741/4742): директор и агенты не читают токен и ключ сторожа. Файлы и так 400/600 у `remlab-guard`; остаётся одно —
 **широкий `sudo` у учёток директора**: с `(ALL) ALL` любой файл читается через `sudo cat`, и никакие права файлов этого не закрывают
@@ -112,13 +123,14 @@ read -rs T; [ -n "$T" ] && printf %s "$T" | sudo install -o remlab-guard -g reml
 
 ```bash
 sudo -u remlab-guard env GUARD_BOT_TOKEN=/etc/remlab-guard/bot.token GUARD_ENV=/etc/remlab-guard/guard.env \
-  GUARD_STATE=/var/lib/remlab-guard python3 -I -B /opt/remlab-guard/klyuch_bot.py --proba
-sudo systemctl enable --now remlab-guard-klyuch.path remlab-guard-bot.service
+  GUARD_STATE=/var/lib/remlab-guard python3 -I -B /opt/remlab-guard/klyuch_bot.py --proba \
+  && sudo systemctl enable --now remlab-guard-klyuch.path remlab-guard-bot.service
 systemctl is-active remlab-guard-bot.service remlab-guard-klyuch.path
 sudo -u remlab-guard tail -3 /var/lib/remlab-guard/bot.log
 ```
 Зачем: первая команда — проба бота под `remlab-guard`: `проба: всё закрыто и на месте`, без сети (проверяет и `kontroller.conf`: root,
-без записи для других; полное содержимое файла она не проверяет — смотрите, что в нём три строки с вашими ID). Дальше бот ставит меню
+без записи для других, и что в нём есть `GUARD_CLIENT_ID` — GUID приложения `remlab-guard`; без него ключ не примется). Бот и путь ключа включаются
+только если проба прошла (`&&`): упавшая проба останавливает запуск. Остальное содержимое файла она не проверяет — смотрите, что в нём три строки с вашими ID. Дальше бот ставит меню
 команд и по `/start` показывает кнопки («🔑 Вставить данные Azure», «📊 Состояние», «🟢 Что запущено», «⛔ Остановить всё», «ℹ️ Помощь»);
 новый ключ → path-юнит перезапускает сторожа. Ждём: `active active`; в журнале строки без текста сообщений. Откат:
 `sudo systemctl disable --now remlab-guard-bot.service remlab-guard-klyuch.path`.

@@ -66,7 +66,7 @@ class Mir:
 
     def __init__(self, isx=(), **prava):
         self.p = dict(graph=True, arm_roli=True, sub_cost=True, vidit_gruppu=True, delete_ok=True, uzkij_chitaet=True,
-                      lishnyaya_rol=False, sekret_ok=True, podpiski=[SUB], app_est=False, admin=True, snyat_uaa=True,
+                      lishnyaya_rol=False, sekret_ok=True, podpiski=[SUB], app_est=False, app_imya='remlab-guard-auto', admin=True, snyat_uaa=True,
                       bez_usloviya=False, eshche_sp_contributor=False, ktl_contributor=True,
                       graph_roli=[], wids=[], cherez_gruppu=False, uzhe_bez_usloviya=False, konflikt409=False,
                       rol_isporchena=False, rol_zaderzhka=0, kesh_udalennyh=0, uaa_obryv=False, delete_isklyuchenie=False,
@@ -194,10 +194,10 @@ class Mir:
             if not self.p['graph']:
                 return 403, {'error': {'code': 'Authorization_RequestDenied'}}
             if '/applications?$filter' in url:
-                odno = {'id': 'obj-1', 'appId': 'app-uz', 'passwordCredentials': [{'keyId': 'star-1'}]}
+                odno = {'id': 'obj-1', 'appId': 'app-uz', 'displayName': self.p['app_imya'], 'passwordCredentials': [{'keyId': 'star-1'}]}
                 return 200, {'value': ([odno, dict(odno, id='obj-2')] if self.p['app_est'] == 'dva' else [odno]) if self.p['app_est'] else []}
             if "/applications(appId=" in url:  # прежний ключ сторожа (файл guard.env с app-uz) — своё приложение найдено по ID
-                return (200, {'id': 'obj-1', 'appId': 'app-uz', 'passwordCredentials': [{'keyId': 'star-1'}]}) \
+                return (200, {'id': 'obj-1', 'appId': 'app-uz', 'displayName': self.p['app_imya'], 'passwordCredentials': [{'keyId': 'star-1'}]}) \
                     if self.p['app_est'] and "appId='app-uz'" in url else (404, {})
             if put.endswith('/applications') and method == 'POST':
                 return 201, {'id': 'obj-1', 'appId': 'app-uz', 'passwordCredentials': []}
@@ -1272,6 +1272,21 @@ def test_sudo_perechen_instrukcii_sovpadaet_so_skriptom():
     assert all('--no-pager' in k for k in PD.RAZRESHENO if ' status ' in k or 'journalctl' in k)
 
 
+def test_instrukciya_porogi_i_tajmer_v_bloke_1_proba_cherez_i_i(tmp_path):
+    """Круг 9: без porogi.json сторож не стартует, без enable таймера молчит; после блока 3 директор их уже не сделает — значит, они в блоке 1,
+    цепочкой `&&` (упавший шаг останавливает следующие); в блоке 2 включение бота идёт только после успешной пробы."""
+    ust = open(os.path.join(KORNI, 'infra', 'azure-guard', 'sudo-ustanovka.md'), encoding='utf-8').read()
+    blok1 = ust.split('## Блок 1', 1)[1].split('## Блок 3', 1)[0]
+    blok2 = ust.split('## Блок 2', 1)[1].split('## ❓', 1)[0]
+    shagi = ['/etc/remlab-guard.d/porogi.json', '&& systemd-analyze verify', '&& sudo systemctl start remlab-guard.service',
+             '&& sudo systemctl enable --now remlab-guard.timer']
+    mesta = [blok1.find(s) for s in shagi]
+    assert all(m > 0 for m in mesta) and mesta == sorted(mesta), mesta
+    assert 'enable --now remlab-guard.timer' not in blok2
+    assert re.search(r'klyuch_bot\.py --proba \\\n\s*&& sudo systemctl enable --now remlab-guard-klyuch\.path remlab-guard-bot\.service', blok2)
+    assert 'GUARD_CLIENT_ID' in blok2
+
+
 def test_sudo_all_otkryvaet_dostup():
     n, neyasno = PD.razobrat_sudo(SUDO_VSE, 0)
     assert n and 'БЕЗ ОГРАНИЧЕНИЙ' in n[0] and neyasno == []
@@ -1358,7 +1373,7 @@ def test_instrukciya_ustanovki_ne_pokazyvaet_sekrety_i_ostanavlivaetsya():
     assert '[ -n "$S" ] && python3 -I -c "$S"' in kod and 'PIPESTATUS' not in kod  # пустой git show не даёт ложный код 0 (Codex r7)
     # порядок (Codex r6, критично): раскладка → директор теряет доступ → ТОЛЬКО ПОТОМ токен и запуск
     i1, i3, i2 = (ust.index(h) for h in ('## Блок 1 —', '## Блок 3 —', '## Блок 2 —'))
-    assert i1 < i3 < i2 and ust.index('read -rs') > i3 and ust.index('systemctl enable --now') > i3
+    assert i1 < i3 < i2 and ust.index('read -rs') > i3 and ust.index('systemctl enable --now remlab-guard-klyuch.path') > i3  # бот и ключ — после блока 3; таймер пробного сторожа — до него (круг 9)
     assert 'код 2' in ust and 'ПРОВЕРКА НЕ ЗАВЕРШЕНА' in ust and 'Права установки в перечень НЕ' in ust
     assert 'Блок 3 — директор теряет доступ' in ust and 'GUARD_CLIENT_ID' in ust
 
@@ -1493,6 +1508,96 @@ def test_prilozhenie_s_takim_imenem_ne_nashe_ne_trogaem(tmp_path):
     assert mir.otozvany == []
 
 
+def test_zakreplyonnoe_prilozhenie_v_fajle_ne_prezhnij_klyuch(tmp_path):
+    """Круг 9: после пути (а) в файле ключа лежит ID закреплённого приложения владельца — как «прежнее своё» оно не берётся
+    (иначе бот добавил бы ему пароль и отозвал все прочие, включая вставленный владельцем)."""
+    mir = Mir(app_est=True)
+    b, kf = bot(tmp_path, mir)
+    kf.write_text(f'AZURE_TENANT_ID={TEN}\nAZURE_CLIENT_ID={CLI}\nAZURE_CLIENT_SECRET={NOVYJ}\nAZURE_SUBSCRIPTION_ID={SUB}\nAZURE_KEY_OPID=op-test-1\n')
+    os.chmod(kf, 0o600)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert not [1 for m, u, _ in mir.vyzovy if f"appId='{CLI}'" in u], mir.vyzovy  # закреплённое приложение даже не запрашивается как «своё»
+    assert mir.otozvany == [] and not vse_zapisi(mir)
+    assert 'которое бот не создавал' in otvety(mir)[-1]
+
+
+def test_prezhnij_klyuch_chuzhogo_imeni_ne_trogaem(tmp_path):
+    """Круг 9: найденное по ID из файла приложение с другим именем — не «remlab-guard-auto»: ничего не меняем."""
+    mir = Mir(app_est=True, app_imya='Moe-prilozhenie')
+    b, kf = bot(tmp_path, mir)
+    kluch_u_storozha(kf)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert 'не «remlab-guard-auto»' in otvety(mir)[-1] and mir.otozvany == [] and not vse_zapisi(mir)
+
+
+@pytest.mark.parametrize('sekret', ['AbcdefghijKLMNOPQRST', 'abcdefghijklmnopqrstuvwxyzabcd', '12345678901234567890'])
+def test_sekret_bez_cifry_i_tilda_ne_prinimaetsya_potomu_chto_ne_udalitsya(tmp_path, sekret):
+    """Круг 9: бот принимает как секрет только то, что детектор удалил бы в пересланном виде (20–31 знак из одних букв/цифр — нет)."""
+    assert not B.pohozh_na_sekret_v_tekste(sekret) and not B.Bot.golyj_sekret(sekret)
+    with pytest.raises(B.Otkaz):
+        B.razobrat(f'tenant={TEN}\nappId={CLI}\npassword={sekret}')
+
+
+def test_sekret_prinyatyj_botom_vsegda_udalyaetsya_v_peresylke(tmp_path):
+    """Свойство: всё, что принимает razobrat/golyj_sekret как секрет, детектор удаляет в любом окружении."""
+    for s in (SEKRET, SEKRET20, 'a1' * 10, 'Zz~' + 'q' * 17, 'x' * 32, 'y' * 128):
+        assert B.razobrat(f'tenant={TEN}\nappId={CLI}\npassword={s}')['secret'] == s
+        for okruzhenie in ('{}', '/klyuch {}', 'вот: {}', 'Value: "{}"', '{} спасибо'):
+            assert B.pohozh_na_sekret_v_tekste(okruzhenie.format(s)), (s, okruzhenie)
+
+
+def test_proba_bez_guard_client_id_govorit_ob_etom(tmp_path, monkeypatch, capsys):
+    p = tmp_path / 'klyuch'
+    p.mkdir()
+    os.chmod(p, 0o700)
+    tok = tmp_path / 'bot.token'
+    tok.write_text('x')
+    os.chmod(tok, 0o600)
+    st = tmp_path / 'state'
+    st.mkdir()
+    os.chmod(st, 0o700)
+    monkeypatch.setattr(B, 'TOKEN_FILE', str(tok))
+    monkeypatch.setattr(B, 'KLYUCH_FILE', str(p / 'guard.env'))
+    monkeypatch.setattr(B, 'STATE_DIR', str(st))
+    monkeypatch.setattr(B, 'KORNEVOJ_UID', os.getuid())
+    monkeypatch.setattr(B, 'KONTROLLER_FILE', str(kontroller_fajl(tmp_path, klient=None)))
+    assert B.main(['--proba']) == 1 and 'нет GUARD_CLIENT_ID' in capsys.readouterr().out
+    monkeypatch.setattr(B, 'KONTROLLER_FILE', str(kontroller_fajl(tmp_path, klient='ne-guid')))
+    assert B.main(['--proba']) == 1 and 'нет GUARD_CLIENT_ID' in capsys.readouterr().out
+
+
+SUDO_DEFAULTS_OK = 'Matching Defaults entries for dir on h:\n    env_reset, mail_badpass, secure_path="/usr/local/sbin:/usr/bin", use_pty\n\n'
+SUDO_PRAVILO = 'User dir may run the following commands on h:\n    (root) NOPASSWD: ' + sorted(PD.RAZRESHENO)[0] + '\n'
+
+
+@pytest.mark.parametrize('defaults', [
+    'Matching Defaults entries for dir on h:\n    env_reset, setenv, use_pty\n\n',
+    'Matching Defaults entries for dir on h:\n    env_reset, !env_reset\n\n',
+    'Matching Defaults entries for dir on h:\n    env_keep+="LD_PRELOAD HOME", use_pty\n\n',
+    'Matching Defaults entries for dir on h:\n    env_check+=LD_LIBRARY_PATH\n\n',
+    'Matching Defaults entries for dir on h:\n    env_reset, !env_delete\n\n',
+    'Matching Defaults entries for dir on h:\n    env_reset, env_delete-=LD_PRELOAD\n\n',
+    'Matching Defaults entries for dir on h:\n    env_keep=*\n\n',
+    'Matching Defaults entries for dir on h:\n    env_reset\n\nRunas and Command-specific defaults for dir:\n    Defaults!/usr/bin/systemctl setenv\n\n',
+    'Matching Defaults entries for dir on h:\n    env_reset\n\nRunas and Command-specific defaults for dir:\n    Defaults:dir !env_reset\n\n',
+])
+def test_sudo_defaults_opasnye_zapisi_eto_narushenie(defaults):
+    narusheniya, neyasno = PD.razobrat_sudo(defaults + SUDO_PRAVILO, 0)
+    assert any('Defaults' in n for n in narusheniya), (defaults, narusheniya, neyasno)
+
+
+def test_sudo_defaults_obychnye_zapisi_ne_meshayut():
+    assert PD.razobrat_sudo(SUDO_DEFAULTS_OK + SUDO_PRAVILO, 0) == ([], [])
+    ok2 = 'Matching Defaults entries for dir on h:\n    env_reset, !lecture, passwd_tries=3, badpass_message="Nope, try again", timestamp_timeout=0\n\n'
+    assert PD.razobrat_sudo(ok2 + SUDO_PRAVILO, 0) == ([], [])
+
+
+def test_sudo_defaults_neponyatnaya_zapis_eto_neyasno():
+    d = 'Matching Defaults entries for dir on h:\n    env_reset, ??? , use_pty\n\n'
+    narusheniya, neyasno = PD.razobrat_sudo(d + SUDO_PRAVILO, 0)
+    assert narusheniya == [] and any('Defaults' in n for n in neyasno)
+
+
 def test_povtor_zamenyaet_i_otzyvaet_staryj(tmp_path):
     mir = Mir(app_est=True)
     b, kf = bot(tmp_path, mir)
@@ -1618,7 +1723,7 @@ def test_yunit_storozha_bez_sekretov_i_s_pulsom():
     assert s['ExecStart'][0].startswith('/usr/bin/python3 -I -B /opt/remlab-guard/remlab_guard.py ')
     assert '--puls /run/remlab-guard/heartbeat' in s['ExecStart'][0] and s['RuntimeDirectory'] == ['remlab-guard']
     assert s['RuntimeDirectoryMode'] == ['0755'] and s['RuntimeDirectoryPreserve'] == ['yes']  # пульс читают контроллер и бот
-    assert t['Unit'] == ['remlab-guard.service'] and t['OnUnitInactiveSec'] == ['60s']
+    assert t['Unit'] == ['remlab-guard.service'] and t['OnUnitActiveSec'] == ['60s'] and 'OnUnitInactiveSec' not in t
     kont = open(os.path.join(KORNI, 'tools', 'azure', 'kontroller', 'kontroller.py'), encoding='utf-8').read()
     assert "PULS = '/run/remlab-guard/heartbeat'" in kont                             # контроллер ждёт пульс по этому пути
     env = dict(e.split('=', 1) for e in unit('remlab-guard-bot.service')['Environment'])

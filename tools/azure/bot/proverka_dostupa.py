@@ -80,6 +80,41 @@ def _komandy(ostalnoe: str) -> list[tuple[str, str]]:
     return out
 
 
+def _defaults(stroki: list[str]) -> tuple[list[str], list[str]]:
+    """Блоки `Matching Defaults entries …` и `Runas and Command-specific defaults …` из `sudo -l` (до заголовка правил) → (нарушения, неясно).
+    Опасно то, что возвращает LD_PRELOAD и подобное в окружение root-команды или разрешает передать переменные с командной строки:
+    `setenv` (то же, что тег SETENV), `!env_reset`, `env_keep`/`env_check` с LD_* или `*`, `!env_delete`, `env_delete-=…LD_…` (круг 9, советник)."""
+    narusheniya, neyasno = [], []
+    v_bloke = False
+    for line in stroki:
+        nizhe = line.strip().lower()
+        if not nizhe:
+            v_bloke = False
+            continue
+        if nizhe.startswith('matching defaults entries') or nizhe.startswith('runas and command-specific defaults'):
+            v_bloke = True
+            continue
+        if not v_bloke or not line[:1].isspace():
+            continue
+        tekst = re.sub(r'^Defaults\S*\s+', '', line.strip())  # «Defaults!/usr/bin/x !env_reset» → «!env_reset»
+        for zapis in re.split(r',\s*(?=(?:[^"]*"[^"]*")*[^"]*$)', tekst):
+            zapis = zapis.strip()
+            m = re.match(r'^(!?)([a-z_0-9]+)(?:([+\-]?)=(.*))?$', zapis)
+            if not m:
+                neyasno.append('в блоке Defaults списка sudo есть запись, которую не удалось разобрать — проверьте вручную: sudo -l')
+                continue
+            net, imya, znak, znachenie = m.group(1), m.group(2), m.group(3), (m.group(4) or '')
+            if imya == 'setenv' and not net:
+                narusheniya.append('Defaults setenv: sudo принимает переменные окружения с командной строки (как тег SETENV) — LD_PRELOAD даёт root')
+            elif imya in ('env_reset', 'env_delete') and net:
+                narusheniya.append(f'Defaults !{imya}: окружение не очищается — через переменные (LD_*) можно запустить свой код под root')
+            elif imya in ('env_keep', 'env_check') and znak != '-' and ('LD_' in znachenie.upper() or '*' in znachenie):
+                narusheniya.append(f'Defaults {imya} сохраняет LD_* или всё окружение — через него можно запустить свой код под root')
+            elif imya == 'env_delete' and znak == '-' and 'LD_' in znachenie.upper():
+                narusheniya.append('Defaults env_delete-= снимает очистку LD_* — через него можно запустить свой код под root')
+    return narusheniya, neyasno
+
+
 def razobrat_sudo(tekst: str, kod: int | None = None) -> tuple[list[str], list[str]]:
     """Вывод `sudo -n -l` → (нарушения, неясно). Закрытым считается ТОЛЬКО распознанное: «sudo не разрешён» или перечень правил без
     опасного. Всё остальное (пусто, пароль, ошибка, незнакомый формат, заголовок без правил) — «неясно», а не «закрыто»."""
@@ -98,6 +133,9 @@ def razobrat_sudo(tekst: str, kod: int | None = None) -> tuple[list[str], list[s
     narusheniya, neyasno, pravil = [], [], 0
     stroki = t.splitlines()
     nachalo = next(k for k, s in enumerate(stroki) if ZAGOLOVOK in s.lower()) + 1
+    n_def, ne_def = _defaults(stroki[:nachalo - 1])
+    narusheniya += n_def
+    neyasno += ne_def
     for line in stroki[nachalo:]:
         if not line.strip():
             continue
