@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from test_ad2_dorabotka import podskazka, c, cep_k6, kontrol_chistyj, pv  # noqa: E402,F401
 from test_ad2_dorabotka5 import arkhiv_bez_vozvrata, potolok_direktora, prichiny, razreshenie, zp  # noqa: E402,F401
 
-from test_ad2_poruchenie import mir1  # noqa: E402,F401  (фикстура)
+from test_ad2_poruchenie import mir1, shapka  # noqa: E402,F401  (фикстура)
 
 import store as s  # noqa: E402
 
@@ -167,7 +167,7 @@ def test_a8_poruchenie_i_ukazanie_boevye_komandy(mir1, tmp_path):
     import poruchenie as p
     import ukazaniya as uk
     akt, dom, repo, z, mid, kw = mir1
-    kw['brief'].write_text('ПЛАТНОЕ: нет\nКупи сервер за 2 тыс. р.\n', encoding='utf-8')
+    kw['brief'].write_text(shapka(z) + 'ПЛАТНОЕ: нет\nКупи сервер за 2 тыс. р.\n', encoding='utf-8')
     p.otkryt(akt, z, 'dir-A', [mid], 'к')
     p.vydat(akt, z, 'dir-A', **kw)
     with s.tx(akt, True) as c0:

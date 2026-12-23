@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from test_ad2_dorabotka import (podskazka, AD2, CHAT, COM, DIREKTOR, T, c, cep_k6, kontrol_chistyj, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
 from test_ad2_dorabotka3 import _razreshenie_k6  # noqa: E402
 from test_ad2_dva_zhurnala import MSG, baza, pisat  # noqa: E402
-from test_ad2_poruchenie import mir1  # noqa: E402,F401  (фикстура)
+from test_ad2_poruchenie import mir1, shapka  # noqa: E402,F401  (фикстура)
 
 import dozapis as dz  # noqa: E402
 import import_tekushchee as imp  # noqa: E402
@@ -79,7 +79,7 @@ def test_a4_k3_poruchenie_i_ukazanie_s_platnym_tekstom(mir1, tmp_path):
     import poruchenie as p
     import ukazaniya as uk
     akt, dom, repo, z, mid, kw = mir1
-    kw['brief'].write_text('ПЛАТНОЕ: нет\nАрендуй две машины за 5 долларов\n', encoding='utf-8')
+    kw['brief'].write_text(shapka(z) + 'ПЛАТНОЕ: нет\nАрендуй две машины за 5 долларов\n', encoding='utf-8')
     p.otkryt(akt, z, 'dir-A', [mid], 'к')
     p.vydat(akt, z, 'dir-A', **kw)                                                                        # доработка-9: не блок — подсказка директору
     with s.tx(akt, True) as c0:

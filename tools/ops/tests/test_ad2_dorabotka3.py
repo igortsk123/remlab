@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from test_ad2_dorabotka import (podskazka, AD2, CHAT, COM, DIREKTOR, SEJCHAS, T, arkhiv, c, cep_k6, kontrol_chistyj, ne_dengi, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
 from test_ad2_dorabotka2 import manifest  # noqa: E402
 from test_ad2_dva_zhurnala import MSG, baza, pisat  # noqa: E402
-from test_ad2_poruchenie import mir1  # noqa: E402,F401  (фикстура)
+from test_ad2_poruchenie import mir1, shapka  # noqa: E402,F401  (фикстура)
 
 import dozapis as dz  # noqa: E402
 import import_tekushchee as imp  # noqa: E402
@@ -116,7 +116,7 @@ def test_k2_direktor_mozhet_tolko_uzhestochit(c):
 
 def _brief(mir, tekst):
     akt, dom, repo, z, mid, kw = mir
-    kw['brief'].write_text(tekst, encoding='utf-8')
+    kw['brief'].write_text(shapka(z) + tekst, encoding='utf-8')
     return akt, z, kw
 
 

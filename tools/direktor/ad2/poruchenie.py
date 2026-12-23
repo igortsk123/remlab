@@ -5,6 +5,7 @@
   otkryt      слова владельца (номера) привязываются к Zn, у задачи появляется критерий приёмки (новая редакция), состояние ready.
   vydat       разрешение на ОДНУ выдачу (основание — слово владельца), назначение, бронь путей, операция «в пути». Печатает строку,
               которую директор отправляет рабочему. Бронь занята другим или уже есть живое назначение — отказ, ничего не записано.
+              Z на входе (Z76 п. 5): первая строка брифа и строка рабочему — «[рабочий N машина] Z… · …» с номером этой задачи, иначе отказ (`proverit_poruchenie`).
   podtverdit  строка рабочего «ПРИНЯЛ <поручение> <отпечаток брифа>» в его hod.txt, написанная после выдачи, → квитанция, задача в работе.
               Строки нет — код 4, операция остаётся «в пути»: молчание рабочего подтверждением не считается.
   sdano       строка «СДАЛ <поручение> <SHA>» + сам коммит: потомок базы, изменены только забронированные пути → артефакт, на проверку.
@@ -35,8 +36,26 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
+import rabochie_uzel as U  # noqa: E402  (те же регулярки шапки, что у читателя записей рабочих: выдача и сторож понимают бриф одинаково)
 
 DEJSTVIE = 'vydacha'
+
+
+def proverit_poruchenie(tekst, z=None, *, novoe=True):
+    """Z на входе выдачи (п. 5 плана Z76 «простой и проблемы суток», Astra: правка). Рабочий без номера задачи — окно, которого не видит ни сторож, ни реестр
+    («нет Z» в 33 из 63 строк ночи 22→23.12). Разбор шапки — `rabochie_uzel.SHAPKA/SHAPKA_Z`, как у читателя записей.
+    novoe=True — НОВОЕ поручение (бриф): первая непустая строка — «[рабочий N машина] Z… · фаза» (P-071), номер равен z (если задан); иначе Conflict.
+    novoe=False — ввод в окно идущей задачи: слово директора без Z («[директор] …», продолжение прежней) и обычный ответ на ❓ проходят; а шапка НОВОГО брифа без Z — нет.
+    Общего хука на tmux нет нарочно: он заблокировал бы ответы на ❓ и продолжение задачи; проверка стоит только там, где рождается поручение (`vydat`)."""
+    pervaya = next((x for x in (tekst or '').lstrip('\ufeff').splitlines() if x.strip()), '')
+    sh = U.SHAPKA.search(pervaya)
+    brif = bool(sh) and sh[1] != 'директор'
+    if not novoe and not brif:
+        return
+    s.check(brif, 'бриф без шапки: первая строка должна быть «[рабочий N машина] Z… · фаза» (P-071)')
+    mz = U.SHAPKA_Z.search(pervaya)
+    s.check(mz, 'бриф без номера Z: первая строка должна быть «[рабочий N машина] Z… · фаза» (P-071) — задание без Z сторож и реестр не увидят')
+    s.check(z is None or 'Z' + mz[2] == z, f'в шапке брифа Z{mz[2]}, а поручение выдаётся по {z}')
 
 
 def token(c, sessiya):
@@ -110,8 +129,10 @@ def vydat(db, z, sessiya, rabochij, brief, baza, puti, hod, osnovanie, *, platno
         s.check(c.execute('SELECT 1 FROM routing WHERE task=?', (z,)).fetchone(), f'{z}: нет слова владельца')
         w = c.execute('SELECT status FROM workers WHERE id=?', (rabochij,)).fetchone()
         s.check(w and w[0] != 'offline', f'окна «{rabochij}» нет среди рабочих последнего обхода')
+        proverit_poruchenie(tb, z)                                                                  # путь 1: файл брифа — Z в шапке; до первой записи, отказ откатывает транзакцию
         n = c.execute('SELECT count(*)+1 FROM assignments WHERE task=?', (z,)).fetchone()[0]
         por = f'{z}-r{r[2]}-{n}'
+        rabochemu = stroka_rabochemu(z, por, rabochij, brief, hod, otp)                             # путь 2: строка рабочему — до первой записи; отказ откатывает транзакцию целиком
         c.execute("INSERT INTO assignments VALUES(?,?,?,?,?,?,'issued')", (por, z, r[2], rabochij, 'целиком', baza))
         for p in puti:
             c.execute("INSERT INTO reservations(assignment,repo,path) VALUES(?,'remlab',?)", (por, p))
@@ -122,8 +143,18 @@ def vydat(db, z, sessiya, rabochij, brief, baza, puti, hod, osnovanie, *, platno
                      basis=osnovanie, forecast='рабочий ответит строкой ПРИНЯЛ', due=srok)
         s.claim(c, t, op)
         s.audit(c, 'poruchenie.vydano', por, sessiya, z, rabochij=rabochij, otpechatok=otp, operaciya=op)
-    return dict(poruchenie=por, operaciya=op, rabochemu=f'[{por}] бриф {brief} — прочитай и ответь строкой в {hod}: '
-                                                        f'«<дата время UTC> ПРИНЯЛ {por} {otp[:12]}»; сдача — «… СДАЛ {por} <SHA>»')
+    return dict(poruchenie=por, operaciya=op, rabochemu=rabochemu)
+
+
+def stroka_rabochemu(z, por, rabochij, brief, hod, otp):
+    """Строка, которую директор отправляет рабочему (путь 2): сама начинается с шапки «[рабочий N машина] Z… · выдача <поручение>» — читатель записей и сторож
+    видят в ней задачу, а «ПРИНЯЛ <поручение>» рабочего возвращает к тому же Z (в номере поручения Z задачи). Проверяется той же функцией, что и файл брифа."""
+    mashina, _, okno_ = str(rabochij).rpartition('/')
+    imya = re.sub(r'^рабочий\s+', '', okno_.strip()) or okno_.strip()
+    t = (f'[рабочий {imya}{" " + mashina if mashina else ""}] {z} · выдача {por}: бриф {brief} — прочитай и ответь строкой в {hod}: '
+         f'«<дата время UTC> ПРИНЯЛ {por} {otp[:12]}»; сдача — «… СДАЛ {por} <SHA>»')
+    proverit_poruchenie(t, z)
+    return t
 
 
 def nazn(c, por):

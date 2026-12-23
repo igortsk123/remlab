@@ -32,6 +32,7 @@ import bisect
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -274,6 +275,9 @@ def zapisat(c, ts, otvety, papki=None):
             if z is not None:
                 for e_ts, vid, zn, hh in z['sob']:
                     zad, _ = zadacha_v(len_, e_ts)
+                    mk = KVITANCIYA.match(zn or '') if vid == 'prinyal' else None
+                    if mk:
+                        zad = mk[1]                          # квитанция «ПРИНЯЛ Zn-rN-k …» сама называет задачу (поручение выдано poruchenie.vydat) — не зависит от шапки и от /clear (п. 5 плана)
                     k = hashlib.sha256(f'{m}\n{sid}\n{hh}\n{vid}'.encode()).hexdigest()[:24]
                     novyh += c.execute('INSERT OR IGNORE INTO sobytiya VALUES(?,?,?,?,?,?,?,?)', (k, e_ts or ts, m, sid, w['okno'], zad, vid, zn)).rowcount
             zad, osn = (len_[-1][1], len_[-1][2]) if len_ else (None, 'net_porucheniya')
@@ -318,6 +322,7 @@ def vedomost(c, now=None, svezho_min=None):
 
 
 ZHIVYE = ('zanyat', 'zhdyot', 'dialog', 'limit', 'ne_vidno')
+KVITANCIYA = re.compile(r'(Z\d+)-r\d+-\d+\b')       # номер поручения poruchenie.vydat: Z задачи, редакция, порядок выдачи
 
 
 def naznacheniya(ved):

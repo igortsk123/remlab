@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 from test_ad2_dorabotka import (podskazka, AD2, CHAT, COM, DIREKTOR, PAK, SEJCHAS, T, arkhiv, c, cep_k6, kontrol_chistyj, ne_dengi, pv, slovo, stend_zakaza, zap)  # noqa: E402,F401
 from test_ad2_dva_zhurnala import MSG, baza, pisat  # noqa: E402
-from test_ad2_poruchenie import mir1  # noqa: E402,F401  (фикстура)
+from test_ad2_poruchenie import mir1, shapka  # noqa: E402,F401  (фикстура)
 
 import dozapis as dz  # noqa: E402
 import import_tekushchee as imp  # noqa: E402
@@ -506,12 +506,12 @@ def test_b3_vydat_bez_platnogo_ne_vyzyvaetsya(mir1):
 def test_b3_platnoe_v_tekste_trebuet_nazvannoj_proverki(mir1, tmp_path):
     import poruchenie as p
     akt, dom, repo, z, mid, kw = mir1
-    (tmp_path / 'brief.md').write_text('ПЛАТНОЕ: нет\nпрогнать 20 нод на Salad под цель k6\n', encoding='utf-8')
+    (tmp_path / 'brief.md').write_text(shapka(z) + 'ПЛАТНОЕ: нет\nпрогнать 20 нод на Salad под цель k6\n', encoding='utf-8')
     p.otkryt(akt, z, 'dir-A', [mid], 'к')
     p.vydat(akt, z, 'dir-A', **kw)                                                                       # доработка-9: «net», а в брифе Salad — не блок, подсказка директору
     with s.tx(akt, True) as c:
         assert f'бриф {z}: назван платный провайдер «salad»' in pv.stroki_podozrenij(c)
-    (tmp_path / 'brief.md').write_text('ПЛАТНОЕ: salad:k6:200:USD\nпрогнать 20 нод на Salad под цель k6\n', encoding='utf-8')
+    (tmp_path / 'brief.md').write_text(shapka(z) + 'ПЛАТНОЕ: salad:k6:200:USD\nпрогнать 20 нод на Salad под цель k6\n', encoding='utf-8')
     with pytest.raises(s.Conflict, match='не разрешено'):
         p.vydat(akt, z, 'dir-A', **dict(kw, platnoe=('salad', 'k6', 200, 'USD')))                        # названо, но слов владельца и контроля нет — отказ (mozhno остаётся блоком)
     with s.tx(akt, True) as c:

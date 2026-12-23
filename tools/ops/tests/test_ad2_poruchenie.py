@@ -17,6 +17,11 @@ import poruchenie as p  # noqa: E402
 RAB = 'pakardev/рабочий p1'
 
 
+def shapka(z):
+    """Первая строка настоящего брифа (P-071): «[рабочий N машина] Z… · фаза» — выдача без неё отклоняется (poruchenie.proverit_poruchenie)."""
+    return f'[рабочий p1 pakardev] {z} · проба\n'
+
+
 def g(repo, *a):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@t', *a], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -31,12 +36,12 @@ def mir1(tmp_path):
     g(repo, 'init', '-q', '-b', 'main')
     g(repo, 'add', '-A')
     g(repo, 'commit', '-qm', 'baza')
-    (tmp_path / 'brief.md').write_text('ПЛАТНОЕ: нет\nсделать X = 2\n', encoding='utf-8')
     with s.tx(akt) as c:
         z = c.execute("SELECT r.task FROM routing r JOIN tasks t ON t.id=r.task LIMIT 1").fetchone()
         z = z[0] if z else c.execute("SELECT id FROM tasks WHERE id GLOB 'Z*' AND state='legacy' ORDER BY id LIMIT 1").fetchone()[0]
         mid = c.execute('SELECT mid FROM inbox GROUP BY mid HAVING count(*)=1 LIMIT 1').fetchone()[0]
         c.execute("INSERT INTO workers VALUES(?,'pakardev','рабочий p1',NULL,'available') ON CONFLICT(id) DO NOTHING", (RAB,))
+    (tmp_path / 'brief.md').write_text(shapka(z) + 'ПЛАТНОЕ: нет\nсделать X = 2\n', encoding='utf-8')     # P-071: первая строка брифа — шапка с номером Z (п. 5 плана Z76)
     kw = dict(rabochij=RAB, brief=tmp_path / 'brief.md', baza=g(repo, 'rev-parse', 'HEAD'), puti=['mod'], hod=tmp_path / 'hod.txt', osnovanie='TG 1', platnoe='net')
     return akt, dom, repo, z, mid, kw
 
