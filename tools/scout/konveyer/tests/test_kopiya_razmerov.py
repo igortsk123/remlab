@@ -1,0 +1,60 @@
+"""23.12, директор ❓71: запись настоящих размеров с карточек в КОПИЮ таблицы и отчёт «было → стало» (kopiya_razmerov.py). Без живой базы: три строки в памяти."""
+import json
+
+from tools.scout.konveyer import kopiya_razmerov as K
+
+# три товара: диван (меняется глубина), пуф (меняются ширина и глубина — «ширина лежала в поле глубины»), кресло (карточка совпала с каталогом)
+NOV = {'114082_1': (355.0, 178.0, 94.0), '114667_2': (102.0, 77.0, 45.0), '114667_3': (80.0, 70.0, 85.0)}
+ROWS = {'114082_1': dict(w=355.0, h=94.0, d=160.0, ds='prior:2 prior:1', name='Угловой диван Босс', rol='диван'),
+        '114667_2': dict(w=77.0, h=45.0, d=84.0, ds='prior:3 prior:1', name='Босс пуф', rol='пуф'),
+        '114667_3': dict(w=80.0, h=85.0, d=70.0, ds='param:3', name='Кресло', rol='кресло')}
+ADRESA = {'114082_1': 'https://xf.gdeslon.ru/cm/x/?mid=114082&goto=https%3A%2F%2FDIVANBOSS.RU%3A443%2Fdivany%2Fboss%2F&erid=1', '114667_2': 'https://mnogomebeli.com/p/', '114667_3': ''}
+FL = {i: ['t', 'меш готов', 't', 'современный', 'file:///m.glb'] for i in NOV}
+
+
+def test_adres_i_evidence():
+    assert K.adres_kartochki(ADRESA['114082_1']) == 'https://DIVANBOSS.RU/divany/boss/'
+    assert K.adres_kartochki(ADRESA['114667_2']) == 'https://mnogomebeli.com/p/'
+    ev = K.evidence(355.0, 178.0, 94.0, 'https://a/b')
+    assert {a: ev[a]['raw'] for a in 'wdh'} == {'w': 355.0, 'd': 178.0, 'h': 94.0} and all(e['source'] == 'page' and e['unit'] == 'cm' for e in ev.values())
+
+
+def test_sql_zapisi_tolko_v_kopiyu():
+    sql = K.sql_zapisi(NOV, ADRESA)
+    assert len(sql) == 3 and all(s.startswith('update public.products_kopiya_1223 set bylo = jsonb_build_object(') for s in sql)
+    s1 = sql[0]
+    assert 'w_cm = 355, d_cm = 178, h_cm = 94' in s1 and "dims_source = 'page:3'" in s1 and "where shop_mid||'_'||external_id = '114082_1'" in s1
+    ev = json.loads(s1.split("|| '")[1].split("'::jsonb")[0].replace("''", "'"))                                    # evidence в SQL — читаемый json с адресом карточки
+    assert ev['d']['raw'] == 178.0 and ev['w']['url'] == 'https://DIVANBOSS.RU/divany/boss/'
+    assert not any(' public.products ' in s or 'update products ' in s for s in sql), 'живая products не трогается'
+    assert K.sql_kopii()[0] == 'create table public.products_kopiya_1223 as select * from public.products;'
+
+
+def test_sql_vida_dvojnik_na_kopii():
+    vd = ' SELECT p.shop_mid,\n    p.w_cm\n   FROM products p\n     LEFT JOIN product_style_scores s USING (shop_mid, external_id)\n  WHERE p.in_stock;'
+    v = K.sql_vida(vd)
+    assert v.startswith('create view public.catalog_ready_kopiya_1223 as SELECT p.shop_mid') and 'FROM products_kopiya_1223 p' in v and 'FROM products p' not in v
+    try:
+        K.sql_vida(' SELECT 1 FROM other o')
+        raise AssertionError('нужна ошибка: нет «FROM products p»')
+    except ValueError:
+        pass
+
+
+def test_bylo_stalo_chisla():
+    fl1 = dict(FL)
+    lines, st = K.bylo_stalo(NOV, ROWS, FL, fl1, forma=lambda msid, rol, b, s: ('под вопросом', 'норма'))
+    assert len(lines) == 4                                                                      # шапка + 3 товара
+    assert st['ось Г изменилась >2 см'] == 2 and st['ось Ш изменилась >2 см'] == 1 and st['ось В изменилась >2 см'] == 0
+    assert st['хотя бы одна ось изменилась'] == 2 and st['правдоподобие: ок'] == 3
+    assert st['размеры_есть изменилось'] == st['готовность изменилась'] == st['активный каталог: изменилось'] == 0
+    c = {ln.split('\t')[0]: ln.split('\t') for ln in lines[1:]}
+    assert c['114667_2'][5] == '102×45×77' and c['114667_2'][6] == 'да/нет/да' and c['114667_3'][6] == 'нет/нет/нет'
+    assert c['114082_1'][7] == '568→632'
+    assert st['форма стало: норма'] == 3
+
+
+def test_pravdopodobie_i_aktivnost():
+    assert K.pravdopodobno('диван', 450, 100, 90) and not K.pravdopodobno('кресло', 450, 100, 90)   # потолок дивана 470, прочих 400
+    assert not K.pravdopodobno('пуф', 50, 4, 40) and not K.pravdopodobno('пуф', 50, 50, 340)
+    assert K.aktiven(['t', 'меш готов', 't', 'лофт']) and not K.aktiven(['f', 'меш готов', 't', 'лофт']) and not K.aktiven(['t', 'меш готов', 't', ''])
