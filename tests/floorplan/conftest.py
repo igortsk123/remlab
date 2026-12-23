@@ -136,6 +136,33 @@ def _bez_zhivoj_bazy_korobok(request):
             sys.path.remove(d)
 
 
+@pytest.fixture(autouse=True)
+def _bez_zhivoj_bazy_kataloga():
+    """Тур (`trial_bundle.build` без своего `ctx`) читает каталог и очередь мешей живым `docker exec … remlab-devdb psql`: `catalog_items.fetch`
+    (`trial_bundle.room_rows`) и `mesh_queue.db` (`scene_live` → `room_bindings.mesh_rep`). В CI базы нет — запрос падал, отказ глотали
+    (`peek`/`offer`, `except` в `scene_fields`), тест зелёный; на DEV база есть — prepush видел 71 обращение и ⚠ «проглотила отказ» (23.12).
+    Подмена — как у коробок: команда запроса сразу отказывает, без docker; ответ тот же, что в CI. Тест, который подаёт свой `fetch=`/`get=`/`db=`, подмены
+    не замечает. Не через `monkeypatch`: тест вправе звать `monkeypatch.undo()` (см. `_bez_zhivoj_bazy_korobok`).
+    Подмена команд, а не функций: тест, подменяющий `fetch`/`db` сам, остаётся при своём."""
+    scout = str(ROOT / 'tools' / 'scout')
+    saved = list(sys.path)
+    if scout not in sys.path:
+        sys.path.append(scout)                       # в КОНЕЦ: модули scout сами вставляют себя в начало — `sys.path` возвращаем целиком (как `korobki.sql_rolej`)
+    try:
+        import catalog_items as CI
+        import mesh_queue as MQ
+    finally:
+        sys.path[:] = saved
+    net_bazy = [sys.executable, '-c', 'import sys; sys.exit(1)']          # «база не ответила», без docker
+    was = (CI._psql, MQ.PSQL)
+    CI._psql = lambda: list(net_bazy)
+    MQ.PSQL = list(net_bazy)
+    try:
+        yield
+    finally:
+        CI._psql, MQ.PSQL = was
+
+
 def pytest_collection_modifyitems(config, items):
     """Шард CI (T-20261217-ci-uskorenie): FLOORPLAN_SHARD=N/M — оставить файлы своего шарда (деление по файлам: tools/ops/floorplan_shards.py); без переменной — весь набор."""
     spec = os.environ.get("FLOORPLAN_SHARD")
