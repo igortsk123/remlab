@@ -8911,13 +8911,15 @@ function camV2State(w,it){
 let CAM_RAWC=null;
 function camV2Raw(c,its,W,H,ids){
   const R=CAM_RAWC; let ent=null;
-  if(R){let m=R.raw.get(its); if(!m)R.raw.set(its,m=new Map());
-    const k=c.x+','+c.y+','+c.rot+','+c.fov+','+W+','+H+','+c.view+','+c.kind; ent=m.get(k); if(!ent)m.set(k,ent={ws:null,rows:new Map()});
+  if(R){let m=R.raw.get(its); if(!m){R.raw.set(its,m=new Map()); R.ms.push({m,cw:0});}
+    const k=c.x+','+c.y+','+c.rot+','+c.fov+','+W+','+H+','+c.view+','+c.kind; ent=m.get(k);
+    if(ent){if(R.cap){m.delete(k); m.set(k,ent);}}   // LRU: свежая запись — в конец
+    else{m.set(k,ent={ws:null,rows:new Map(),w:3,dead:false}); camCacheAdd(R,3);}
     if(ids.every(i=>ent.rows.has(i)))return ids.map(i=>ent.rows.get(i));}
   const ws=(ent&&ent.ws)||camV2Wins(c,its,W,H); if(ent)ent.ws=ws;
   const g=new Set(camPhoneIds(c,its)), jp=CAM_V2_WIN.indexOf('phone_photo'), jf=CAM_V2_WIN.indexOf('photo');
   return ids.map(i=>{let r=ent&&ent.rows.get(i); if(r)return r;
-    r=ws.map((w,j)=>j===jp&&!g.has(i)?null:camV2State(w,its[i])); if(r[jp]===null)r[jp]=r[jf]; if(ent)ent.rows.set(i,r); return r;}); }
+    r=ws.map((w,j)=>j===jp&&!g.has(i)?null:camV2State(w,its[i])); if(r[jp]===null)r[jp]=r[jf]; if(ent){ent.rows.set(i,r); if(!ent.dead){ent.w++; camCacheAdd(R,1);}} return r;}); }
 // физика точки (как `camCandEval`): предмет перед объективом, ТВ со спины, стена в упор, мебель в шаге, подоконник/карниз
 function camV2Phys(c,its,W,H){ const b=camBlock(c,its); return Math.max(b.cov/CAM_BLOCK,camTvBack(c,its)?2:0)<=1&&!camHard(c,its,0,CAM_B_CLEAR); }
 const camV2Free=(c,W,H,soft)=>camGraze(c,W,H,soft)<=1&&!camFixNear(c)&&!camRodHook(c);
@@ -9039,8 +9041,28 @@ function camMainNear(c,its,W,H){
 // но камеры те же; вне подбора — без кэша. Результат только читается (`part` дописывает сам `camCoverP` при создании)
 function camCoverM(c,its,W,H,part){
   const R=CAM_RAWC; if(!R)return part?camCoverP(c,its,W,H):camCover(c,its,W,H);
-  let m=R.cv.get(its); if(!m)R.cv.set(its,m=new Map());
-  const k=c.x+','+c.y+','+c.rot+','+c.fov+','+W+','+H+(part?'p':''); let r=m.get(k); if(!r)m.set(k,r=part?camCoverP(c,its,W,H):camCover(c,its,W,H)); return r;
+  let m=R.cv.get(its); if(!m){R.cv.set(its,m=new Map()); R.ms.push({m,cw:Math.ceil((its?its.length:0)/8)+1});}
+  const k=c.x+','+c.y+','+c.rot+','+c.fov+','+W+','+H+(part?'p':''); let r=m.get(k);
+  if(r){if(R.cap){m.delete(k); m.set(k,r);} return r;}
+  r=part?camCoverP(c,its,W,H):camCover(c,its,W,H); m.set(k,r); camCacheAdd(R,Math.ceil((its?its.length:0)/8)+1); return r;
+}
+// ПРЕДЕЛ КЭША (директор 23.12: ≤ 150 МБ сверху — на телефоне 375 страница и поток считают подбор сами). Вес: строка меры 1, запись камеры 3, покрытие — по числу предметов;
+// 1 вес ≈ 0,5 КБ. Своя область (страница, поток) — `CAM_RAWC_CAP`; общая на сборку (`opt.rawc` от `demo-cams.mjs`, сервер) — без предела, если `opt.rawc.cap` не задан.
+// Сверх предела вытесняются самые давние записи (по порядку вставки, свежая при обращении уходит в конец) до 80 %; ответ подбора от этого не меняется — только пересчёт
+const CAM_RAWC_CAP=300000;
+function camCacheAdd(R,w){
+  R.n+=w; if(R.st&&R.n>R.st.max)R.st.max=R.n;
+  if(R.cap&&R.n>R.cap)camCacheTrim(R);
+}
+function camCacheTrim(R){
+  const lim=R.cap*0.8;
+  for(const g of R.ms){
+    for(const [k,e] of g.m){
+      if(R.n<=lim)return;
+      g.m.delete(k); if(g.cw)R.n-=g.cw; else{R.n-=e.w; e.dead=true;}
+      if(R.st)R.st.ev=(R.st.ev||0)+1;
+    }
+  }
 }
 function camLeafMerge(its,LV){
   const R=CAM_RAWC; if(!R)return its.concat(LV);
@@ -9358,7 +9380,7 @@ function camPairV2k(L,W,H,cs,opt){
 // или своя на один `camPairV2` (страница: мебель правится на месте, между подборами кэш не живёт)
 function camPairV2(L,W,H,cs,opt){
   const own=!CAM_RAWC, ext=opt&&opt.rawc;
-  if(own){const o=ext||{}; if(!o.raw){o.raw=new WeakMap(); o.lm=new WeakMap(); o.cv=new WeakMap();} CAM_RAWC=o;}
+  if(own){const o=ext||{}; if(!o.raw){o.raw=new WeakMap(); o.lm=new WeakMap(); o.cv=new WeakMap(); o.ms=[]; o.n=0; o.cap=ext?(ext.cap||0):((opt&&opt.rawcap)||CAM_RAWC_CAP); o.st=(opt&&opt.rawstat)||null; if(o.st){o.st.max=0; o.st.ev=0;}} CAM_RAWC=o;}
   try{return camPairV2o(L,W,H,cs,opt);}finally{if(own)CAM_RAWC=null;}
 }
 function camPairV2o(L,W,H,cs,opt){

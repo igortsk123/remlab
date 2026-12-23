@@ -11,7 +11,7 @@ type Ir = { wall: string; ir: { kind: string; groups: Record<string, { rotYDeg: 
 type Room = { w: number; d: number; openings: unknown[]; openings_ir: Ir[] };
 type Fx = { room: Room; variants: { style: string; items: It[] }[] };
 type Pair = { cams: Cam[]; warns: string[]; relax: number; how: string };
-type Api = { camPairAll: (L: It[][], W: number, H: number, cs: { x: number; y: number }[], opt?: { rawc?: object; cvc?: Map<unknown, unknown> }) => Pair };
+type Api = { camPairAll: (L: It[][], W: number, H: number, cs: { x: number; y: number }[], opt?: { rawc?: object; cvc?: Map<unknown, unknown>; rawcap?: number; rawstat?: { max: number; ev: number } }) => Pair };
 type Cnt = { __nS?: number; __nM?: number };
 
 const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
@@ -31,7 +31,7 @@ const make = (room: Room, cache: boolean) => {
   if (!cache) src = src.replace(SCOPE, "const own=false, ext=null;");
   const api = new Function("D", `${src};return {camPairAll};`)(D) as Api;
   const L = [its(fx.variants[0]!)];
-  const go = (opt?: { rawc?: object; cvc?: Map<unknown, unknown> }) => {
+  const go = (opt?: { rawc?: object; cvc?: Map<unknown, unknown>; rawcap?: number; rawstat?: { max: number; ev: number } }) => {
     const s0 = D.__nS ?? 0, m0 = D.__nM ?? 0, pr = api.camPairAll(L, W, H, corners, opt);
     return { pr, state: (D.__nS ?? 0) - s0, mask: (D.__nM ?? 0) - m0 };
   };
@@ -50,7 +50,7 @@ describe("Z87 п.2: мера и покрытие камеры — один ра�
     type R = { camV2Raw: (c: Record<string, unknown>, its: It[], W: number, H: number, ids: number[]) => unknown; camV2Set: (its: It[], I: unknown) => { ids: number[] }; camZ: () => { intent?: unknown } };
     // гостиная 07.11: у неё главное (диван) и то, что вид 2 обязан показать, — разные группы, у спальни они совпадают и вид на меру не влияет
     const lv = JSON.parse(readFileSync("tests/fixtures/demo-layouts-neo-0711.json", "utf8")) as Fx, LW = lv.room.w, LH = lv.room.d;
-    const mk = (scoped: boolean) => new Function("D", `${block};${scoped ? "CAM_RAWC={raw:new WeakMap(),lm:new WeakMap(),cv:new WeakMap()};" : ""}return {camV2Raw,camV2Set,camZ};`)({ room: lv.room }) as R;
+    const mk = (scoped: boolean) => new Function("D", `${block};${scoped ? "CAM_RAWC={raw:new WeakMap(),lm:new WeakMap(),cv:new WeakMap(),ms:[],n:0,cap:0,st:null};" : ""}return {camV2Raw,camV2Set,camZ};`)({ room: lv.room }) as R;
     const list = its(lv.variants[0]!), plain = mk(false), sc = mk(true), ids = plain.camV2Set(list, plain.camZ().intent).ids;
     const cams = (rot: number) => [{ x: LW / 2, y: LH / 2, rot, fov: 78, view: 0, kind: "far" }, { x: LW / 2, y: LH / 2, rot, fov: 78, view: 1, kind: "far" }, { x: LW / 2, y: LH / 2, rot, fov: 78, view: 1, kind: "dining" }, { x: LW / 2, y: LH / 2, rot, fov: 72, view: 0, kind: "far" }, { x: LW / 2, y: LH / 2, rot, fov: 78, view: 0, kind: "dining" }];
     let differ = 0, differView = 0, differKind = 0;
@@ -70,7 +70,7 @@ describe("Z87 п.2: мера и покрытие камеры — один ра�
   });
   it("мебель + створки: тот же массив, пока створки те же по содержимому; створку повернули — новый массив с новой створкой, не чужой из кэша", () => {
     type M = { camLeafMerge: (its: It[], LV: It[]) => It[] };
-    const api = new Function("D", `${block};CAM_RAWC={raw:new WeakMap(),lm:new WeakMap(),cv:new WeakMap()};return {camLeafMerge};`)({ room: fx.room }) as M;
+    const api = new Function("D", `${block};CAM_RAWC={raw:new WeakMap(),lm:new WeakMap(),cv:new WeakMap(),ms:[],n:0,cap:0,st:null};return {camLeafMerge};`)({ room: fx.room }) as M;
     const list = its(fx.variants[0]!), leaf = (x: number): It => ({ role: "створка двери", x, y: 40, rot: 99, w: 80, d: 4, h: 202.5, leaf: true });
     const a = api.camLeafMerge(list, [leaf(126)]), same = api.camLeafMerge(list, [leaf(126)]), moved = api.camLeafMerge(list, [leaf(300)]);
     expect(same, "те же створки — тот же массив (ключ кэша меры)").toBe(a);
@@ -78,6 +78,27 @@ describe("Z87 п.2: мера и покрытие камеры — один ра�
     expect(moved[moved.length - 1]!.x, "створка в новом массиве — новая").toBe(300);
     expect(a[a.length - 1]!.x).toBe(126);
     expect(a.length).toBe(list.length + 1);
+  });
+  it("предел кэша своей области (страница, поток): вес держится у предела, давние записи вытесняются, ответ тот же, что без кэша; общий на сборку (opt.rawc) — без предела", () => {
+    const room = roomWith(0), plain = make(room, false).go().pr, CAP = 4000;
+    const st = { max: 0, ev: 0 }, small = make(room, true).go({ rawcap: CAP, rawstat: st });
+    expect(small.pr, "с малым пределом ответ тот же").toEqual(plain);
+    expect(st.ev, "малый предел вытеснял записи").toBeGreaterThan(100);
+    expect(st.max, `вес сверх предела только на последнюю запись: ${st.max}`).toBeLessThanOrEqual(CAP + 60);
+    const free = { max: 0, ev: 0 }, big = make(room, true).go({ rawcap: 1e9, rawstat: free });
+    expect(big.pr).toEqual(plain);
+    expect(free.ev, "без нужды вытеснения нет").toBe(0);
+    expect(free.max, "вес кэша считается").toBeGreaterThan(CAP);
+    expect(small.state, `малый предел пересчитывает больше: ${small.state} против ${big.state}`).toBeGreaterThan(big.state);
+    const shared = { max: 0, ev: 0 }, o = { rawc: {} as Record<string, unknown>, cvc: new Map() }, sh = make(room, true).go({ ...o, rawstat: shared });
+    expect(sh.pr).toEqual(plain);
+    expect(shared.ev, "общий на сборку — без предела").toBe(0);
+    expect((o.rawc as { cap: number }).cap, "у общего на сборку предел не ставится").toBe(0);
+  }, 600_000);
+  it("предел по умолчанию задан в коде (CAM_RAWC_CAP) и применяется к своей области", () => {
+    expect(block).toMatch(/const CAM_RAWC_CAP=\d+;/);
+    expect(block).toContain("o.cap=ext?(ext.cap||0):((opt&&opt.rawcap)||CAM_RAWC_CAP);");
+    expect(Number(/const CAM_RAWC_CAP=(\d+);/.exec(block)![1])).toBeLessThanOrEqual(300000);
   });
   for (const [name, deg] of [["дверь закрыта (как в демо)", 0], ["створка открыта в комнату (−99°, в мебель добавляется створка)", -99]] as const) {
     it(`${name}: ответ с кэшем и без — тот же (камеры, WARN, ступень); с кэшем расчётов не больше`, () => {
