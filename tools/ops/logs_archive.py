@@ -72,7 +72,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 RULES_PATH = os.path.join(ROOT, 'tools', 'scout', 'rules', 'dev-disk.json')
 GB = 1024 ** 3
-DEFAULTS = {'src': '~/remlab-logs', 'dst': '/mnt/hdd/remlab-logs-arhiv', 'days': 5, 'min_hdd_free_gb': 50, 'never': [], 'worktrees_block': True, 'refs_exclude': [], 'adaptive': [], 'refs_scope': None, 'memory_paths': None, 'hdd_prune': {'days': 14}, 'protected': [],
+DEFAULTS = {'src': '~/remlab-logs', 'dst': '/mnt/hdd/remlab-logs-arhiv', 'days': 5, 'min_hdd_free_gb': 50, 'min_hdd_free_gb_low': None, 'never': [], 'worktrees_block': True, 'refs_exclude': [], 'adaptive': [], 'refs_scope': None, 'memory_paths': None, 'hdd_prune': {'days': 14}, 'protected': [],
             'monitor_max_h': None, 'stale_holder_hours': None, 'grow_alert_gb': None, 'grow_window_h': None, 'grow_top': None, 'grow_alert_every_h': None, 'forecast_window_h': None, 'forecast_warn_h': None,
             'forecast_relief_enabled': None, 'forecast_relief_window_h': None, 'forecast_relief_cap': None, 'forecast_relief_gap_h': None,
             'direktor_free_lt_gb': None, 'direktor_timer': None, 'direktor_every_h': None}   # T-89: нет ключа в rules — наблюдатели держат как прежде, сторож роста выключен (чисел порогов в коде нет — они в dev-disk.json)
@@ -1103,6 +1103,19 @@ def candidates(r: dict, repo: str, now: float | None = None, refs=None, busy=Non
     return todo, skipped
 
 
+def hdd_reserve_gb(r: dict) -> float:
+    """Запас свободного на HDD после переноса: `min_hdd_free_gb`; пока на `/` тесно (свободно < верхней адаптивной ступени) и в rules есть `min_hdd_free_gb_low` — он (меньше). 17.12: запас 20 ГБ при 19 свободных на HDD — перенос пропускал все 62 папки, а `/` стоял на 15 ГБ."""
+    mn = float(r['min_hdd_free_gb'])
+    low = r.get('min_hdd_free_gb_low')
+    if low is None:
+        return mn
+    try:
+        tight = free_gb(r['src']) < top_free_lt(r)
+    except OSError:
+        tight = False
+    return min(mn, float(low)) if tight else mn
+
+
 def hdd_free_gb(dst: str) -> float:
     d = dst
     while d and not os.path.exists(d):
@@ -1161,7 +1174,7 @@ def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, 
     held = hold_of(n, (live or (lambda: live_refs(r['src'], **kw)))())
     if held:
         return False, f'{n}: стала входом живого прогона ({held}) — пропуск'
-    need = c['total'] * 1.1 / GB + float(r['min_hdd_free_gb'])
+    need = c['total'] * 1.1 / GB + hdd_reserve_gb(r)
     free = hdd_free_gb(dst)
     if free < need:
         return False, f'❗ {n}: на HDD свободно {free:.0f} ГБ, нужно {need:.0f} — пропуск'
@@ -1439,7 +1452,7 @@ def transfer_alive(r: dict, repo: str) -> tuple[bool, str]:
     / ни одна кандидатная папка на HDD не помещается. Ничего не переносит и не удаляет; строки наблюдателей в MONITOR_NOTES/STALE_NOTES эта проверка не оставляет."""
     if not hdd_mounted(r['dst']):
         return False, 'HDD не смонтирован'
-    hf, mn = hdd_free_gb(r['dst']), float(r['min_hdd_free_gb'])
+    hf, mn = hdd_free_gb(r['dst']), hdd_reserve_gb(r)
     if hf < mn:
         return False, f'на HDD свободно {hf:.0f} ГБ < {mn:g}'
     try:
@@ -1706,6 +1719,10 @@ def main(argv: list) -> int:
     print(f'{r["src"]} → {r["dst"]} · старше {r["days"]} сут и без ссылок из репозитория: {len(todo)} папок, {tot / GB:.1f} ГБ, освободит {fr / GB:.1f} ГБ ({"ПЕРЕНОС" if apply_ else "сухо"})')
     for ln in REF_WARNS:                                      # T-20261208-44: «0 папок» из-за несработавшего поиска ссылок не должно выглядеть как «нечего переносить»
         print(ln)
+    if todo:
+        hf, rs = hdd_free_gb(r['dst']), hdd_reserve_gb(r)
+        fit = [c for c in todo if c['total'] * 1.1 / GB + rs <= hf]
+        print(f'  на HDD свободно {hf:.0f} ГБ, запас {rs:g} ГБ: по месту поместятся {len(fit)} из {len(todo)} папок (каждая проверяется отдельно, по мере переноса места меньше)')
     for c in todo:
         print(f'  {"перенесу" if not apply_ else "переношу"} {c["name"]}  {c["total"] / GB:.2f} ГБ, освободит {c["freed"] / GB:.2f} ГБ, возраст {c["age_d"]} сут' + (f', упомянута в {c["docs"]} доках' if c.get('docs') else ''))
     for n, why in skipped:

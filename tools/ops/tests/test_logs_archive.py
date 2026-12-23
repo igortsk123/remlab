@@ -163,6 +163,20 @@ def test_hdd_space_check_skips(world, monkeypatch):
     assert not ok and '❗' in line and 'HDD' in line and (src / 'big-1').is_dir() and not (src / 'big-1').is_symlink()
 
 
+def test_hdd_reserve_low_when_root_tight(world, monkeypatch):
+    src, dst, repo, r = world
+    mk(src / 'tight-1', {'a.bin': 100}, 9)
+    todo, _ = la.candidates(r, str(repo), now=NOW, busy=lambda p: '')
+    monkeypatch.setattr(la, 'hdd_free_gb', lambda d: 19.0)
+    r2 = dict(r, min_hdd_free_gb=20, min_hdd_free_gb_low=5, adaptive=[{'free_lt_gb': 25, 'days': 2}])
+    monkeypatch.setattr(la, 'free_gb', lambda p: 15.0)
+    assert la.hdd_reserve_gb(r2) == 5
+    ok, line = la.move_one(todo[0], r2, now=NOW, busy=lambda p: '')
+    assert ok, line                                                      # 19 ГБ свободно на HDD, запас 5 — переносит
+    monkeypatch.setattr(la, 'free_gb', lambda p: 80.0)
+    assert la.hdd_reserve_gb(r2) == 20                                   # на / просторно — обычный запас
+
+
 def test_repo_check_failure_moves_nothing(world, tmp_path):
     src, dst, repo, r = world
     mk(src / 'x-1', {'a.bin': 100}, 9)
