@@ -1,5 +1,5 @@
 """Правка по приёмке 65 к `tools/ops/logs_archive.py`: УДАЛЕНИЕ с HDD держат (как перенос) процесс с cwd внутри папки, открытый в ней файл, cwd через ссылку с основного диска,
-а также юнит systemd пользователя и crontab, называющие папку (сбой чтения — держим всё; файлы env и секреты не читаем). Процессы настоящие (`sleep` с нужным cwd/файлом).
+а также юнит systemd пользователя и crontab, называющие папку (сбой чтения — держим всё; файлы env и секреты не читаем). Процессы настоящие (`sh` с нужным cwd/файлом, живут до конца теста).
 Запуск: `python -m pytest tools/ops/tests/test_logs_archive_priemka65.py -q`."""
 from __future__ import annotations
 
@@ -38,15 +38,16 @@ def prune(world, name, **kw):
 
 
 class Holder:
-    """Настоящий процесс `sleep` с заданным cwd / открытым файлом; ждём его естественного конца (без kill)."""
-    def __init__(self, cwd=None, stdin_file=None, secs=6):
-        self.f = open(stdin_file, 'rb') if stdin_file else None
-        self.p = subprocess.Popen(['sleep', str(secs)], cwd=cwd, stdin=self.f or subprocess.DEVNULL)
+    """Настоящий процесс с заданным cwd / открытым файлом; живёт, пока тест не вызвал done() (закрывает его вход — процесс кончается сам, без kill).
+    Раньше был `sleep 6`: на занятой машине (полный прогон prepush, нагрузка 100+) проверка не успевала за 6 с, процесс кончался раньше —
+    «держатель не виден», папку удаляли (Z76, 23.12: 3 теста красные только под нагрузкой). Теперь время от нагрузки не зависит."""
+    def __init__(self, cwd=None, stdin_file=None):
+        env = dict(os.environ, HOLDER_FILE=str(stdin_file)) if stdin_file else None      # путь — через env, не в командной строке: проверяется именно «открыт файл»
+        self.p = subprocess.Popen(['sh', '-c', 'exec 3<"$HOLDER_FILE"; read x' if stdin_file else 'read x'], cwd=cwd, stdin=subprocess.PIPE, env=env)
 
     def done(self):
+        self.p.stdin.close()
         self.p.wait()
-        if self.f:
-            self.f.close()
 
 
 def test_control_free_folder_is_listed_and_deleted(world):
