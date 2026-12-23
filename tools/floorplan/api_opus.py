@@ -22,6 +22,7 @@ import importlib.util
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -147,7 +148,7 @@ def zapisat(row: dict, env=os.environ) -> None:
         sys.stderr.write('api_opus: расход не записан: %s\n' % e)
 
 
-def stroki_trat(env=os.environ) -> list:
+def stroki_trat_syrye(env=os.environ) -> list:
     out = []
     try:
         with open(dir_trat(env) / 'traty.jsonl', encoding='utf-8') as f:
@@ -161,6 +162,59 @@ def stroki_trat(env=os.environ) -> list:
     except OSError:
         pass
     return out
+
+
+def stroki_trat(env=os.environ, now: float | None = None) -> list:
+    """Строки журнала трат. Вызов, который начат (`vid=nachalo`), но не закрыт строкой `vyzov` дольше срока ответа + 90 с (процесс убит по сроку до записи расхода), показывается
+    строкой `vyzov` с `ocenka=True` и расходом по входу (выход неизвестен): деньги за оборванный вызов не пропадают из сводок и потолков (директор 23.12)."""
+    syrye = stroki_trat_syrye(env)
+    rows = [r for r in syrye if r.get('vid') != 'nachalo']                                 # «начато» — служебная строка, потребителям не нужна
+    now = time.time() if now is None else now
+    zakryto = {r.get('nachalo_id') for r in rows if r.get('vid') == 'vyzov' and r.get('nachalo_id')}
+    try:
+        zhdem = float(rules().get('srok_s') or 570) + 90
+    except Exception:  # noqa: BLE001
+        zhdem = 660.0
+    for r in syrye:
+        if r.get('vid') == 'nachalo' and r.get('id') not in zakryto and now - float(r.get('t') or 0) > zhdem:
+            rows.append({'vid': 'vyzov', 'zadanie': r.get('zadanie') or '', 'id': r.get('id'), 'nachalo_id': r.get('id'), 'model': r.get('model'), 'input': int(r.get('vhod_tokenov') or 0),
+                         'output': 0, 'cache_read': 0, 'cache_write': 0, 'usd': float(r.get('ocenka_usd') or 0.0), 'ok': False, 'ocenka': True, 'perehod': bool(r.get('perehod')),
+                         'oshibka': 'оборван до записи расхода (процесс убит по сроку); расход — оценка по входу', 't': r.get('t')})
+    return rows
+
+
+def vhod_tokenov(msg: dict, system: str | None) -> int:
+    """Грубая оценка входа в токенах: текст — знак/3, картинка — 1600 (не размер base64)."""
+    n = len(system or '') // 3
+    c = (msg.get('message') or {}).get('content')
+    for b in (c if isinstance(c, list) else [c]):
+        if isinstance(b, dict) and b.get('type') == 'image':
+            n += 1600
+        elif isinstance(b, dict):
+            n += len(str(b.get('text') or b)) // 3
+        else:
+            n += len(str(b or '')) // 3
+    return n
+
+
+def perehodov_zadaniya(job: str, env=os.environ) -> int:
+    """Сколько раз это задание уходило на API из-за отказа учёток (по журналу трат: начатые вызовы с пометкой `perehod`)."""
+    ids = {r.get('nachalo_id') or r.get('id') for r in stroki_trat_syrye(env) if r.get('zadanie') == job and r.get('perehod') and r.get('vid') in ('nachalo', 'vyzov')}
+    return len(ids)
+
+
+def potolok_perehodov(why: str, env=os.environ) -> tuple | None:
+    """Потолок переходов на API на одно задание (`perehodov_na_zadanie`, по умолчанию 2): достигнут → (rc, поток, текст) — честный отказ с причиной, API не зовём."""
+    job = env.get('TRIAL_OPUS_ZADANIE') or ''
+    try:
+        cap = int(rules().get('perehodov_na_zadanie', 2))
+        n = perehodov_zadaniya(job, env) if job else 0
+    except Exception:  # noqa: BLE001 — счёт не должен ронять задание
+        return None
+    if job and n >= cap:
+        zapisat({'vid': 'potolok', 'zadanie': job, 'perehod': True, 'perehodov': n, 'potolok': cap}, env)
+        return _otkaz(rules()['model'], 'API Vercel: потолок — по этому заданию на API уже ушло %d вызова(ов) после отказа учётных записей (потолок %d), дальше не платим; причина этого вызова: %s' % (n, cap, why))
+    return None
 
 
 def stoimost(usage: dict, ceny: dict) -> float:
@@ -250,7 +304,7 @@ def _otkaz(model: str, why: str) -> tuple:
     return 1, _sobytiya({'subtype': 'error', 'is_error': True, 'result': why}, model), why
 
 
-def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, key_get=klyuch) -> tuple:
+def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, key_get=klyuch, perehod: bool = False) -> tuple:
     """Один вызов по API вместо `claude -p`. → (rc, stdout, stderr)."""
     r = rules()
     model = r['model']
@@ -268,10 +322,28 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
     body = telo(msg, _arg(argv, '--system-prompt'), _arg(argv, '--effort'), r, env)
     out = {'id': None, 'text': [], 'usage': {}, 'stop_reason': None, 'konec': False}
     why = None
+    cid = uuid.uuid4().hex
+    vt = vhod_tokenov(msg, _arg(argv, '--system-prompt'))
+    zapisat({'vid': 'nachalo', 'zadanie': env.get('TRIAL_OPUS_ZADANIE') or '', 'id': cid, 'model': body['model'], 'perehod': perehod, 'vhod_tokenov': vt,
+             'ocenka_usd': round(vt * r['ceny_za_1m_usd']['input'] / 1e6, 6)}, env)      # до запроса: убьют процесс — расход всё равно виден (stroki_trat)
+    box: list = []
+    srok = [False]
+
+    def _srok_vyshel():                                                                    # молчащий поток не даёт проверить срок по строкам: закрываем ответ сами
+        srok[0] = True
+        for x in box:
+            try:
+                x.close()
+            except Exception:  # noqa: BLE001
+                pass
+    taimer = threading.Timer(float(r['srok_s']), _srok_vyshel)
+    taimer.daemon = True
+    taimer.start()
     try:
         req = urllib.request.Request(URL, data=json.dumps(body).encode(),
                                      headers={'Authorization': 'Bearer %s' % key, 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01'})
         with opener(req, timeout=300) as resp:
+            box.append(resp)
             chitat_potok(resp, out, time.time() + float(r['srok_s']))
     except urllib.error.HTTPError as e:
         # слова «quota» / «rate limit» — по ним `opus_agent` откладывает задание («очередь занята»), а не проваливает
@@ -284,11 +356,13 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
         why = 'API Vercel%s, HTTP %d' % (slovo, e.code)
     except Obryv as e:
         why = 'API Vercel: %s' % e
-    except OSError as e:
-        why = 'API Vercel: сеть — %s' % type(e).__name__
+    except Exception as e:  # noqa: BLE001 — закрытый по сроку поток бросает что угодно (ValueError, IncompleteRead…)
+        why = 'API Vercel: срок ответа вышел' if srok[0] else ('API Vercel: сеть — %s' % type(e).__name__ if isinstance(e, OSError) else 'API Vercel: сбой чтения — %s' % type(e).__name__)
+    finally:
+        taimer.cancel()
     u = out['usage']
     usd = stoimost(u, r['ceny_za_1m_usd'])
-    zapisat({'vid': 'vyzov', 'zadanie': env.get('TRIAL_OPUS_ZADANIE') or '', 'id': out['id'] or uuid.uuid4().hex, 'model': body['model'],
+    zapisat({'vid': 'vyzov', 'zadanie': env.get('TRIAL_OPUS_ZADANIE') or '', 'id': out['id'] or cid, 'nachalo_id': cid, 'perehod': perehod, 'model': body['model'],
              'effort': body['output_config']['effort'], 'input': int(u.get('input_tokens') or 0), 'output': int(u.get('output_tokens') or 0),
              'cache_read': int(u.get('cache_read_input_tokens') or 0), 'cache_write': int(u.get('cache_creation_input_tokens') or 0), 'usd': usd,
              'ok': why is None, 'oshibka': why}, env)

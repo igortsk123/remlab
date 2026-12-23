@@ -778,3 +778,135 @@ def test_otkaz_odnogo_zadaniya_chuzhoe_zadanie_v_tot_zhe_chas_idet_po_podpiske(m
     got = vyzov_stub(monkeypatch)
     assert U.main_claude(argv()) == 0 and got == [] and len(zvali) == 1                                # API не зовётся, учётка ответила
     assert "ушло на API" not in capsys.readouterr().err
+
+
+
+# ── 23.12, директор + советник: потолок 2 перехода на API на задание; расход пишется и при обрыве по сроку; ошибка запроса не идёт на API ──
+
+def _na_api(monkeypatch, tmp_path, opener):
+    """Настоящий `vyzov` с подставными сетью и ключом; журнал трат — в tmp; задание J1 (fixture perehod)."""
+    monkeypatch.setenv('TRIAL_API_DIR', str(tmp_path / 'traty'))
+    real = A.vyzov
+    monkeypatch.setattr(A, 'vyzov', lambda a, d, *x, **k: real(a, d, os.environ, opener, lambda: KEY, **k))
+    return tmp_path / 'traty'
+
+
+def _vse_otkazali(monkeypatch):
+    rc, out, err = _perebor({'a': SimpleNamespace(returncode=7, stdout='', stderr='boom')})
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (rc, out, err))
+
+
+def test_third_transition_to_api_for_one_task_is_honest_refusal_not_payment(monkeypatch, capsys, tmp_path, perehod):
+    zv = []
+    td = _na_api(monkeypatch, tmp_path, lambda req, timeout: zv.append(1) or otvet())
+    _vse_otkazali(monkeypatch)
+    for i in range(2):
+        stdin(monkeypatch, data())
+        assert U.main_claude(argv()) == 0
+    assert len(zv) == 2 and len(perehod) == 2
+    capsys.readouterr()
+    stdin(monkeypatch, data())
+    rc = U.main_claude(argv())
+    cap = capsys.readouterr()
+    assert rc == 1 and len(zv) == 2                                                                # третий вызов — без запроса в сеть
+    r = AG.parse_stream(cap.out)['result']
+    assert r['is_error'] and 'потолок' in r['result'] and 'на API уже ушло 2' in r['result'] and 'a — boom' in r['result']        # причина — в тексте отказа
+    assert len(perehod) == 2                                                                       # владельцу «ушло на API» за отказ не шлём
+    rows = [json.loads(x) for x in (td / 'traty.jsonl').read_text(encoding='utf-8').splitlines()]
+    assert [r_['vid'] for r_ in rows].count('vyzov') == 2 and [r_['vid'] for r_ in rows].count('potolok') == 1
+
+
+def test_transition_cap_is_per_task_and_not_for_the_api_switch_or_other_tasks(monkeypatch, capsys, tmp_path, perehod):
+    zv = []
+    _na_api(monkeypatch, tmp_path, lambda req, timeout: zv.append(1) or otvet())
+    _vse_otkazali(monkeypatch)
+    for job in ('J1', 'J1', 'J2', 'J2'):                                                           # потолок — на задание: у J2 свои два перехода
+        monkeypatch.setenv('TRIAL_OPUS_ZADANIE', job)
+        stdin(monkeypatch, data())
+        assert U.main_claude(argv()) == 0, job
+    assert len(zv) == 4
+    for _ in range(4):                                                                             # прямой `vyzov` (рубильник api: выбор владельца) потолком не ограничен
+        A.vyzov(argv(), data(), dict(os.environ), lambda req, timeout: otvet(), lambda: KEY)
+    assert A.perehodov_zadaniya('J1') == 2 and A.perehodov_zadaniya('J2') == 2 and A.perehodov_zadaniya('J3') == 0
+
+
+def test_transition_cap_is_a_rule_and_zero_means_no_api_after_refusals(monkeypatch, capsys, tmp_path, perehod):
+    zv = []
+    _na_api(monkeypatch, tmp_path, lambda req, timeout: zv.append(1) or otvet())
+    monkeypatch.setattr(A, 'rules', lambda: dict(json.loads(A.RULES.read_text(encoding='utf-8')), perehodov_na_zadanie=0))
+    _vse_otkazali(monkeypatch)
+    stdin(monkeypatch, data())
+    assert U.main_claude(argv()) == 1 and zv == []
+
+
+def test_request_error_does_not_go_to_api_and_costs_nothing(monkeypatch, capsys, tmp_path, perehod):
+    zv = []
+    _na_api(monkeypatch, tmp_path, lambda req, timeout: zv.append(1) or otvet())
+    bad = lambda t: SimpleNamespace(returncode=1, stdout=json.dumps({'type': 'result', 'is_error': True, 'result': t}) + '\n', stderr='')
+    rc, out, err = _perebor({'a': bad('Prompt is too long: 250001 tokens'), 'b': bad('Prompt is too long: 250099 tokens')})
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (rc, out, err))
+    stdin(monkeypatch, data())
+    assert U.main_claude(argv()) == 1 and zv == [] and perehod == []                              # API не зовём, владельцу о переходе не пишем
+    assert 'Prompt is too long' in capsys.readouterr().out                                        # честный текст ошибки потребителю
+
+
+class Stall:
+    """Поток, который прислал начало и замолчал: читатель блокируется, пока его не закроют (как закрывает сторож по сроку)."""
+    def __init__(self):
+        self.ev, self.sent = __import__('threading').Event(), False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if not self.sent:
+            self.sent = True
+            return b'data: ' + json.dumps({'type': 'message_start', 'message': {'id': 'm1', 'usage': {'input_tokens': 1000}}}).encode() + b'\n'
+        self.ev.wait(10)
+        raise ValueError('I/O operation on closed file')
+
+    def close(self):
+        self.ev.set()
+
+
+def test_stalled_stream_is_cut_by_deadline_and_the_spend_is_written(env, monkeypatch):
+    monkeypatch.setattr(A, 'rules', lambda: dict(json.loads(A.RULES.read_text(encoding='utf-8')), srok_s=0.3))
+    t0 = time.time()
+    rc, out, err = A.vyzov(argv(), data(), env, lambda req, timeout: Stall(), lambda: KEY)
+    assert time.time() - t0 < 5 and rc == 1 and 'срок ответа вышел' in err                          # молчащий поток не держит вызов до убийства обёртки
+    row = A.stroki_trat(env)[0]
+    assert row['vid'] == 'vyzov' and row['ok'] is False and row['input'] == 1000 and row['usd'] > 0 and 'срок' in row['oshibka']
+
+
+def test_call_is_logged_before_request_so_a_killed_process_still_costs(env):
+    seen = {}
+
+    def opener(req, timeout):
+        seen['raw'] = A.stroki_trat_syrye(env)
+        return otvet()
+
+    A.vyzov(argv(), data(), env, opener, lambda: KEY, perehod=True)
+    assert [r['vid'] for r in seen['raw']] == ['nachalo'] and seen['raw'][0]['perehod'] is True and seen['raw'][0]['ocenka_usd'] > 0    # «начато» записано ДО запроса
+    rows = A.stroki_trat(env)
+    assert [r['vid'] for r in rows] == ['vyzov'] and rows[0]['nachalo_id'] == seen['raw'][0]['id']                                      # закрытый вызов — одна строка, без дубля
+
+
+def test_killed_before_write_shows_as_estimated_spend_after_deadline_only(env):
+    A.zapisat({'vid': 'nachalo', 'zadanie': 'JOB1abcdefgh', 'id': 'c1', 'model': 'm', 'perehod': True, 'vhod_tokenov': 50000, 'ocenka_usd': 0.2}, env)
+    t = A.stroki_trat_syrye(env)[0]['t']
+    assert A.stroki_trat(env, now=t + 100) == []                                                   # ещё идёт: срок ответа 570 с + 90
+    rows = A.stroki_trat(env, now=t + 700)
+    assert len(rows) == 1 and rows[0]['vid'] == 'vyzov' and rows[0]['ocenka'] is True and rows[0]['usd'] == 0.2 and rows[0]['ok'] is False
+    assert rows[0]['perehod'] is True and 'убит по сроку' in rows[0]['oshibka'] and A.perehodov_zadaniya('JOB1abcdefgh', env) == 1
+    assert TM.po_zadaniyam(rows)['JOB1abcdefgh'] if hasattr(TM, 'po_zadaniyam') else True
+
+
+def test_input_estimate_counts_text_and_images_not_base64():
+    msg = {'message': {'content': [{'type': 'text', 'text': 'x' * 3000}, {'type': 'image', 'source': {'data': 'A' * 2_000_000}}]}}
+    assert A.vhod_tokenov(msg, 'y' * 300) == 100 + 1000 + 1600

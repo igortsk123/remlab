@@ -665,7 +665,10 @@ def test_plain_failure_quarantines_only_if_another_account_answered_the_same_cal
     crash = SimpleNamespace(returncode=7, stdout='', stderr='boom')
     f = Fake(NUMS3, {'a': crash, 'b': ok_out, 'c': ok_out})
     U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f, now=NOW)
-    assert U.karantin_marked(rules(), NOW + 1)['a']['why'] == 'boom'                              # b ответила → виновата a
+    assert U.karantin_marked(rules(), NOW + 1) == {}                                              # b ответила → виновата, скорее, a, но один сбой — ещё не карантин (23.12)
+    f2 = Fake(NUMS3, {'a': crash, 'b': ok_out, 'c': ok_out})
+    U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f2, now=NOW + 10)
+    assert U.karantin_marked(rules(), NOW + 11)['a']['why'] == 'boom'                             # второй за 10 минут — карантин
     bad = Fake(NUMS3, {'a': crash, 'b': crash, 'c': crash})
     U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=bad, now=NOW + 1900)
     assert [c[0] for c in bad.calls] == ['a', 'b', 'c']
@@ -798,3 +801,93 @@ def test_otkaz_zadaniya_nomer_sveryaetsya_tochno_ne_po_prefiksu():
         assert U.otkaz_zadaniya({"TRIAL_OPUS_ZADANIE": chuzhoj}, NOW) is None, chuzhoj
     zapret("J70")
     assert U.otkaz_zadaniya({"TRIAL_OPUS_ZADANIE": "J7"}, NOW) is None and U.otkaz_zadaniya({"TRIAL_OPUS_ZADANIE": "J70"}, NOW)
+
+
+
+# ── 23.12, директор + советник: карантин по прочему сбою — после двух за 10 минут и не последней живой; ошибка самого запроса — не на API ──
+
+CRASH = SimpleNamespace(returncode=7, stdout='', stderr='boom')
+
+
+def test_plain_failure_quarantine_needs_two_failures_within_ten_minutes():
+    f = Fake(NUMS3, {'a': CRASH, 'b': ok_out, 'c': ok_out})
+    U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f, now=NOW)
+    assert U.karantin_marked(rules(), NOW + 1) == {} and len(U.sboi_read()['a']) == 1
+    ev = AG.parse_stream(U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=Fake(NUMS3, {'a': CRASH, 'b': ok_out, 'c': ok_out}), now=NOW + 700)[1])['uchetka']
+    assert U.karantin_marked(rules(), NOW + 701) == {}                                            # второй — через 11+ минут: первый вышел из окна, карантина нет
+    assert ev['popytki'][0]['karantin'].startswith('сбой 1 из 2')
+    U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=Fake(NUMS3, {'a': CRASH, 'b': ok_out, 'c': ok_out}), now=NOW + 800)
+    assert 'a' in U.karantin_marked(rules(), NOW + 801)                                            # второй за 10 минут от предыдущего — карантин
+
+
+def test_plain_failure_counter_is_cleared_when_the_account_answers():
+    U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': CRASH, 'b': ok_out}), now=NOW)
+    assert 'a' in U.sboi_read()
+    U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': ok_out, 'b': ok_out}), now=NOW + 30)
+    assert 'a' not in U.sboi_read()
+    U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': CRASH, 'b': ok_out}), now=NOW + 60)
+    assert U.karantin_marked(rules(), NOW + 61) == {}                                              # после ответа счёт с нуля: сбой снова «первый»
+
+
+def test_plain_failure_never_quarantines_the_last_live_account():
+    rl = rules(('a', 'b'))
+    U.karantin_mark('b', 'подписка не оплачена (past due)', rl, NOW)                              # живая — только a
+    assert U.zhivye(rl, NOW + 1) == ['a']
+    assert U.karantin_po_sboju('a', 'boom', rl, NOW + 2).startswith('сбой 1')
+    assert U.karantin_po_sboju('a', 'boom', rl, NOW + 3) == 'последняя живая учётка — карантин не ставим'
+    assert 'a' not in U.karantin_marked(rl, NOW + 4)
+    U.vhod_mark('a', rl, NOW)                                                                      # a с просроченным входом — не живая
+    U.karantin_clear('b')
+    assert U.zhivye(rl, NOW + 5) == ['b']
+    assert U.karantin_po_sboju('b', 'boom', rl, NOW + 6).startswith('сбой 1')
+    assert U.karantin_po_sboju('b', 'boom', rl, NOW + 7) == 'последняя живая учётка — карантин не ставим'
+    one = rules(('a',))
+    U.sboi_write({})
+    U.karantin_po_sboju('a', 'boom', one, NOW)
+    assert U.karantin_po_sboju('a', 'boom', one, NOW + 1) == 'последняя живая учётка — карантин не ставим'     # единственная — никогда
+
+
+def test_not_paid_subscription_is_still_quarantined_at_once_even_if_last_live(tmp_path):
+    f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': past_due_out, 'b': past_due_out})
+    U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW)
+    assert set(U.karantin_marked(rules(), NOW + 1)) == {'a', 'b'}                                  # «не оплачена» — как было: сразу карантин, правило «последней живой» к нему не относится
+    assert 'учётка a: подписка не оплачена' in (tmp_path / 'trevogi.log').read_text(encoding='utf-8')
+
+
+def err_out(text):
+    return SimpleNamespace(returncode=1, stderr='', stdout=json.dumps({'type': 'result', 'is_error': True, 'result': text}) + '\n')
+
+
+def test_same_non_account_error_twice_in_a_row_is_request_error_not_api():
+    f = Fake(NUMS3, {'a': lambda: err_out('Prompt is too long: 250001 tokens > 200000'), 'b': lambda: err_out('Prompt is too long: 250017 tokens > 200000'), 'c': ok_out})
+    rc, out, err = U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f, now=NOW)
+    assert rc == 1 and [c[0] for c in f.calls] == ['a', 'b']                                       # две подряд одно и то же — дальше не перебираем
+    assert U.vse_otkazali(out) is None and U.otvet_net_uchetki(out) is None                         # признака «учётки отказали» нет: на API не идём
+    assert 'ошибка самого запроса, не учётки' in err and 'Prompt is too long' in err
+    assert 'Prompt is too long' in AG.parse_stream(out)['result']['result']                        # потребитель получает настоящий текст ошибки — честный отказ
+    assert U.karantin_marked(rules(), NOW + 1) == {} and U.sboi_read() == {}                       # ни карантина, ни счёта сбоев учёткам: виноваты не они
+
+
+@pytest.mark.parametrize('ta,tb', [
+    ('API Error: 529 overloaded', 'API Error: 529 overloaded'),                                    # перегрузка сервиса — не запрос
+    ('API Error: 500 Internal server error', 'API Error: 500 Internal server error'),
+    ('Request timed out', 'Request timed out'),
+    ('Connection error', 'Connection error'),
+    ('Prompt is too long', 'Image could not be processed'),                                         # разные тексты — не «одна и та же ошибка»
+    ('', ''),                                                                                       # пустой ответ — нет текста, не ошибка запроса
+], ids=['перегрузка', '5xx', 'таймаут', 'сеть', 'разные', 'пусто'])
+def test_service_trouble_different_or_empty_errors_are_not_request_error_so_api_still_helps(ta, tb):
+    mk = lambda t: (lambda: err_out(t)) if t else (lambda: SimpleNamespace(returncode=7, stdout='', stderr='boom'))
+    f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': mk(ta), 'b': mk(tb)})
+    rc, out, err = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW)
+    assert [c[0] for c in f.calls] == ['a', 'b'] and U.vse_otkazali(out)                           # все отказали → потребитель уходит на API, как в z87
+    assert 'ошибка самого запроса' not in err
+
+
+def test_request_error_needs_the_two_last_tries_to_be_plain_failures():
+    t = lambda k, x: {'itog': k, 'tekst': x}
+    same = 'Prompt is too long'
+    assert U.oshibka_zaprosa([t('platezh', ''), t('fail', same), t('fail', same)]) == same         # оплата первой не мешает: последние две — одно и то же
+    assert U.oshibka_zaprosa([t('fail', same), t('platezh', ''), t('fail', same)]) is None         # между ними не подряд
+    assert U.oshibka_zaprosa([t('platezh', same), t('fail', same)]) is None                         # предпоследняя — не прочий сбой (оплата), даже с тем же текстом
+    assert U.oshibka_zaprosa([t('fail', same)]) is None and U.oshibka_zaprosa([]) is None

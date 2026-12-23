@@ -32,6 +32,7 @@ from __future__ import annotations
 import concurrent.futures as cf
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -209,6 +210,85 @@ def karantin_mark(name: str, why: str, rules: dict, now: float | None = None, al
     if trevoga:
         vhod_alarm('[%s UTC] учётка %s: %s — в карантин на %d мин, вызовы идут на остальные' % (time.strftime('%Y-%m-%d %H:%M', time.gmtime(now)), name, why, karantin_ttl(rules) // 60))
     return trevoga
+
+
+# Прочий сбой («fail», не оплата/вход/лимит/ssh) при том, что другая учётка этот же вызов выполнила, — не повод сразу выключать учётку (директор 23.12, совет советника): один сбой может быть
+# случайным. Карантин — после `SBOJ_DO_KARANTINA_DEFAULT` сбоев за `SBOJ_OKNO_MIN_DEFAULT` минут (правила `sboj_do_karantina`, `sboj_okno_min`) и НИКОГДА последней живой учётке
+# (живая = включена, не в карантине, вход не просрочен). «Подписка не оплачена» — как было: карантин сразу + тревога.
+SBOJ_OKNO_MIN_DEFAULT = 10
+SBOJ_DO_KARANTINA_DEFAULT = 2
+
+
+def sboi_file() -> str:
+    return os.path.join(os.path.dirname(os.path.expanduser(os.environ.get('UCHETKI_LOG') or LOG_DEFAULT)), 'sboi.json')
+
+
+def sboi_read() -> dict:
+    try:
+        with open(sboi_file(), encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def sboi_write(d: dict) -> None:
+    path = sboi_file()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(path + '.tmp', path)
+    except OSError as e:
+        sys.stderr.write('uchetki: сбои не записаны: %s\n' % e)
+
+
+def sboj_chisla(rules: dict) -> tuple[float, int]:
+    """(окно в секундах, сколько сбоев до карантина) — из правил, иначе по умолчанию."""
+    try:
+        okno = float(rules.get('sboj_okno_min', SBOJ_OKNO_MIN_DEFAULT)) * 60
+    except (TypeError, ValueError):
+        okno = SBOJ_OKNO_MIN_DEFAULT * 60.0
+    try:
+        skolko = max(1, int(rules.get('sboj_do_karantina', SBOJ_DO_KARANTINA_DEFAULT)))
+    except (TypeError, ValueError):
+        skolko = SBOJ_DO_KARANTINA_DEFAULT
+    return okno, skolko
+
+
+def sboj_zapisat(name: str, rules: dict, now: float) -> int:
+    """Записать прочий сбой учётки; → сколько сбоев у неё в окне (включая этот)."""
+    okno, _ = sboj_chisla(rules)
+    d = sboi_read()
+    ts = [float(t) for t in (d.get(name) or []) if isinstance(t, (int, float)) and 0 <= now - float(t) < okno] + [now]
+    d[name] = ts
+    sboi_write({k: v for k, v in d.items() if isinstance(v, list) and (k == name or any(isinstance(t, (int, float)) and now - float(t) < okno for t in v))})
+    return len(ts)
+
+
+def sboi_clear(name: str) -> None:
+    d = sboi_read()
+    if name in d:
+        del d[name]
+        sboi_write(d)
+
+
+def zhivye(rules: dict, now: float) -> list[str]:
+    """Учётки, на которые можно звонить: включены, не в карантине, вход не просрочен."""
+    kar, vh = karantin_marked(rules, now), vhod_marked(rules, now)
+    return [a['name'] for a in enabled(rules) if a['name'] not in kar and a['name'] not in vh]
+
+
+def karantin_po_sboju(name: str, why: str, rules: dict, now: float) -> str:
+    """Прочий сбой учётки при ответившей другой: записать сбой; карантин — на втором за окно и не последней живой. → 'карантин' | 'сбой N из M' | 'последняя живая'."""
+    n = sboj_zapisat(name, rules, now)
+    okno, nado = sboj_chisla(rules)
+    if n < nado:
+        return 'сбой %d из %d за %d мин — карантина пока нет' % (n, nado, okno // 60)
+    if not [x for x in zhivye(rules, now) if x != name]:
+        return 'последняя живая учётка — карантин не ставим'
+    karantin_mark(name, why, rules, now)
+    return 'карантин'
 
 
 # ── правила ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -472,6 +552,30 @@ def attempt_kind(acct: dict, p, oa) -> str:
     return 'ok'
 
 
+VREMENNO_RX = re.compile(r'overload|\b(?:429|5\d\d)\b|time[- ]?out|timed out|connection|econn|enotfound|network|temporar|try again|unavailable|rate.?limit|too many requests|capacity|internal server|bad gateway|service', re.I)
+
+
+def tekst_oshibki(p, oa) -> str:
+    """Текст ошибки из результата (is_error) — без stderr; пусто, если результата-ошибки нет."""
+    res = oa.parse_stream(p.stdout)['result'] or {}
+    return ' '.join(str(res.get('result') or '').split())[:200] if res.get('is_error') else ''
+
+
+def oshibka_zaprosa(tries: list[dict]) -> str | None:
+    """Ошибка самого запроса, а не учётки (директор 23.12): две ПОСЛЕДНИЕ попытки подряд — прочий сбой с одним и тем же текстом ошибки, и это не временный сбой сервиса
+    (перегрузка, 5xx, таймаут, сеть, лимит частоты). Тогда на API не идём — тот же запрос и там упадёт, а заплатим; честный отказ с этим текстом. Нет текста (пустой ответ) — не ошибка запроса."""
+    if len(tries) < 2:
+        return None
+    a, b = tries[-2], tries[-1]
+    if a.get('itog') != 'fail' or b.get('itog') != 'fail':
+        return None
+    norm = lambda s: re.sub(r'[0-9a-f]{8,}|\d+', '#', (s or '').lower()).strip()
+    ta, tb = a.get('tekst') or '', b.get('tekst') or ''
+    if not ta or norm(ta) != norm(tb) or VREMENNO_RX.search(ta):
+        return None
+    return tb
+
+
 def prichina(p, oa) -> str:
     """Короткая причина неудачной попытки: текст ошибки результата или конец stderr (без запроса и ключей)."""
     parsed = oa.parse_stream(p.stdout)
@@ -540,6 +644,10 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
         tries.append(dict({'uchetka': name, 'itog': kind, 'rc': p.returncode}, **({'ne_zapuskalas': mimo, 'oshibka': why} if mimo else {})))
         if kind != 'ok':
             tries[-1]['prichina'] = prichina(p, oa)
+        if kind == 'fail':
+            tries[-1]['tekst'] = tekst_oshibki(p, oa)
+            if oshibka_zaprosa(tries):                 # две подряд — одно и то же не про учётку: дальше не перебираем (запрос виноват, а не учётки)
+                break
         if kind == 'vhod':                             # вход просрочен: пометка до конца действия, тревога директору, сразу следующая учётка
             tries[-1]['trevoga'] = vhod_mark(name, rules, now)
         elif kind == 'platezh':                        # подписка не оплачена (23.12, algor): карантин сразу, тревога директору, следующая учётка
@@ -547,13 +655,16 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
         elif kind == 'ok':
             vhod_clear(name)
             karantin_clear(name)
-            for t in tries[:-1]:                       # ответила другая учётка → прочий сбой прежних — их беда, а не запроса: в карантин (запрос-виновник карантина не получает)
+            sboi_clear(name)
+            for t in tries[:-1]:                       # ответила другая учётка → прочий сбой прежних — скорее их беда, а не запроса: запись сбоя; карантин — на втором за 10 мин и не последней живой
                 if t['itog'] == 'fail':
-                    t['karantin'] = True
-                    karantin_mark(t['uchetka'], t['prichina'], rules, now)
+                    t['karantin'] = karantin_po_sboju(t['uchetka'], t['prichina'], rules, now)
             break
     rec.update(выбрана=vzyata, попытки=tries)
     bad = [t for t in tries if t['itog'] != 'ok']
+    zapros = None if any(t['itog'] == 'ok' for t in tries) else oshibka_zaprosa(tries)
+    if zapros:
+        rec['ошибка_запроса'] = zapros
     svodka = '; '.join('%s — %s' % (t['uchetka'], t.get('prichina') or t['itog']) for t in bad)       # какая учётка и почему пропущена: в stderr потребителю (его журнал) и в журнал выбора
     if bad:
         rec['пропущены_в_вызове'] = svodka
@@ -566,6 +677,8 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
         ev = {'type': 'uchetka', 'uchetka': None, 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': tries}
         return 1, json.dumps({'type': 'result', 'is_error': True, 'result': OTVET_NET_UCHETKI + ' — ' + why}, ensure_ascii=False) + '\n' + json.dumps(ev, ensure_ascii=False) + '\n', why
     ev = {'type': 'uchetka', 'uchetka': vzyata, 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': tries}
+    if zapros:
+        ev['zapros'] = zapros                          # признак для vse_otkazali: на API не идём
     if p is None:                                      # не запустилась нигде: отказ с причиной (без слов про лимит — это не он)
         why = ne_zapustilas(tries)
         rec['ошибка'] = why
@@ -576,6 +689,8 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
     err = p.stderr or ''
     if bad:                                            # потребитель кладёт stderr в свой журнал / текст отказа: видно, какие учётки пропущены и почему
         err = (err + ('' if err.endswith('\n') or not err else '\n') + 'uchetki: пропущены в этом вызове — %s; ответила: %s' % (svodka, vzyata if tries[-1]['itog'] == 'ok' else 'никто'))
+    if zapros:
+        err += ('' if err.endswith('\n') or not err else '\n') + 'uchetki: ошибка самого запроса, не учётки (две учётки подряд: %s) — на API не идём, честный отказ\n' % zapros
     return p.returncode, out + ('' if out.endswith('\n') or not out else '\n') + json.dumps(ev, ensure_ascii=False) + '\n', err
 
 
@@ -631,6 +746,8 @@ def vse_otkazali(out: str) -> str | None:
         except ValueError:
             continue
         if isinstance(ev, dict) and ev.get('type') == 'uchetka':
+            if ev.get('zapros'):                       # ошибка самого запроса (две учётки подряд одно и то же): API не поможет, платить нельзя
+                return None
             tr = [t for t in (ev.get('popytki') or []) if isinstance(t, dict)]
             if tr and not any(t.get('itog') == 'ok' for t in tr):
                 return '; '.join('%s — %s' % (t.get('uchetka'), t.get('prichina') or t.get('itog')) for t in tr)
@@ -641,10 +758,15 @@ def perehod_na_api(argv: list[str], data: str, why: str) -> int:
     """Учётки нет — тот же вызов через шлюз Vercel (`api_opus`), строка в журнал выбора, сообщение владельцу в Telegram (не чаще раза в час). На подписку — со следующего вызова,
     как только учётка освободится: решение берётся на каждый вызов, ничего не запоминается."""
     import api_opus
+    potolok = api_opus.potolok_perehodov(why)                          # не больше N переходов на API на одно задание: сверх — честный отказ, не платим
+    if potolok:
+        journal({'режим': 'вызов', 'итог': 'отказ: потолок API на задание', 'ошибка': potolok[2]})
+        sys.stderr.write('uchetki: %s\n' % potolok[2])
+        return api_opus.otdat(*potolok)
     journal({'режим': 'вызов', 'итог': 'нет учётки — шлюз Vercel', 'ошибка': why})
     sys.stderr.write('uchetki: ушло на API: %s\n' % why)                    # строка в журнал воркера/раннера: куда ушло и почему (владелец TG 4848)
     api_opus.soobshchit_perehod(why)
-    return api_opus.otdat(*api_opus.vyzov(argv, data))
+    return api_opus.otdat(*api_opus.vyzov(argv, data, perehod=True))
 
 
 def main_claude(argv: list[str]) -> int:
