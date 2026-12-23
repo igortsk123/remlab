@@ -16,6 +16,7 @@
   python3 test_env_update.py              # один проход (для таймера)
   python3 test_env_update.py --proba      # ничего не менять: показать, какой выпуск выбран и почему
   python3 test_env_update.py --v-okne     # код 0 — сейчас окно ночных работ (стенд не трогать)
+  python3 test_env_update.py --povtor-g1  # Я4: повторить Г1 на применённом выпуске (после настройки снимка env/Playwright), без передеплоя
   python3 test_env_update.py --novaya-ssylka  # новый ключ личной ссылки на 30 дней (меняет stend.env, пересоздаёт caddy)
 """
 from __future__ import annotations
@@ -310,6 +311,51 @@ class Obnovlenie:
             fcntl.flock(lock, fcntl.LOCK_UN)
             lock.close()
 
+    def povtor_g1(self) -> str:
+        """Я4 (приёмка r5): красный только по Г1 выпуск остаётся «применённым» и сам не перепроверяется — повтор на нём же:
+        А7 (здоровье этой версии) + Г1 на той же распаковке, подпись при зелёном; app и база не трогаются."""
+        n = self.now()
+        if v_okne(n):
+            return "окно ночных работ 01:10–05:10 (Лондон) — стенд не трогаю"
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        lock = open(self.state_dir / "update.lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return "обновление уже идёт (замок) — пропуск"
+        try:
+            st = self.prochitat_sostoyanie()
+            p = self.state_dir / "last_result.json"
+            last = json.loads(p.read_text()) if p.exists() else {}
+            sha, image, digest = st.get("sha"), str(st.get("image") or ""), str(last.get("digest") or "")
+            if not sha or last.get("sha") != sha:
+                return "повторять нечего: последний итог не о применённом выпуске"
+            if last.get("zeleny"):
+                return f"выпуск {sha[:12]} уже зелёный — повтор не нужен"
+            if not DIGEST_RE.match(digest) or not image.endswith("@" + digest):
+                return f"ОТКАЗ повтор {sha[:12]}: digest итога ≠ образу применённого выпуска"
+            rel = self.env_dir / "release" / sha
+            if not rel.is_dir():
+                return f"ОТКАЗ повтор {sha[:12]}: нет распаковки выпуска"
+            itog = self.proverit(sha, popytki=3)
+            rabotaet = bool(itog) and all(ok for ok, _ in itog.values())
+            if rabotaet:
+                itog.update(self.proverki_g1(rel))
+            zelenyj = rabotaet and all(ok for ok, _ in itog.values())
+            podpis = None
+            if zelenyj:
+                podpis, pod_t = self.podpisat_zelenyj(rel, sha, image, digest, itog, n)
+                line = f"Тест зелёный (повтор Г1): версия {sha[:12]}, проверено " + ", ".join(f"{k}: {t}" for k, (_, t) in itog.items()) + f"; {pod_t}"
+            else:
+                plohie = ", ".join(f"{k}: {t}" for k, (ok, t) in itog.items() if not ok)
+                line = f"Тест красный (повтор Г1): версия {sha[:12]}, {plohie}; подпись НЕ поставлена"
+            self.zapisat_sostoyanie({"zeleny": zelenyj, "sha": sha, "digest": digest, "podpis": podpis, "line": line, "at": n.isoformat(),
+                                     "povtor_g1": True}, "last_result.json")
+            return line
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            lock.close()
+
     def novaya_ssylka(self) -> str:
         tok = secrets.token_urlsafe(24)  # 32 знака [A-Za-z0-9_-]: журнал Caddy маскирует `?k=` + 22 знака и больше
         exp = int(time.time()) + 30 * 86400
@@ -325,6 +371,7 @@ def main(argv=None) -> int:
     ap.add_argument("--proba", action="store_true")
     ap.add_argument("--v-okne", action="store_true")
     ap.add_argument("--novaya-ssylka", action="store_true")
+    ap.add_argument("--povtor-g1", action="store_true")
     ap.add_argument("--env-dir", default=os.environ.get("TEST_ENV_DIR", "/mnt/test-sreda/stend"))
     a = ap.parse_args(argv)
     if a.v_okne:
@@ -333,6 +380,10 @@ def main(argv=None) -> int:
     if a.novaya_ssylka:
         print(ob.novaya_ssylka())
         return 0
+    if a.povtor_g1:
+        out = ob.povtor_g1()
+        print(out)
+        return 0 if out.startswith("Тест зелёный") else 1
     try:
         print(ob.projti(proba=a.proba))
     except Exception as e:  # noqa: BLE001

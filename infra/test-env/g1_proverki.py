@@ -33,20 +33,34 @@ SVERKA_BD = "remlab_g1_sverka"
 # (иначе `test.skip` в кандидате дал бы зелёное): 4 страницы `e2e/stend/stranicy.stend.ts` + 3 из `e2e/smoke.spec.ts`, × проекты ПК и 375.
 BRAUZER_MIN = 14
 FAJLY_BRAUZERA = ("playwright.stend.config.ts", "e2e/stend", "e2e/smoke.spec.ts", "e2e/cookies-seen.json")
-SQL_SHEMA = ("SELECT 'c|'||table_name||'|'||column_name||'|'||data_type||'|'||is_nullable||'|'||coalesce(column_default,'') FROM "
-             "information_schema.columns WHERE table_schema='public' UNION ALL SELECT 'i|'||tablename||'|'||indexname||'|'||indexdef "
-             "FROM pg_indexes WHERE schemaname='public' ORDER BY 1")
+# Я5 (приёмка r5): тип — format_type (vector(1536), enum по имени, а не «USER-DEFINED»); ограничения — pg_get_constraintdef
+# (PK, UNIQUE, CHECK, FK); последовательности; значения enum по порядку
+SQL_SHEMA = ("SELECT 'c|'||c.relname||'|'||a.attname||'|'||format_type(a.atttypid, a.atttypmod)||'|'||"
+             "CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END||'|'||coalesce(pg_get_expr(d.adbin, d.adrelid),'') "
+             "FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace "
+             "LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum "
+             "WHERE n.nspname='public' AND c.relkind IN ('r','p') AND a.attnum>0 AND NOT a.attisdropped "
+             "UNION ALL SELECT 'i|'||tablename||'|'||indexname||'|'||indexdef FROM pg_indexes WHERE schemaname='public' "
+             "UNION ALL SELECT 'k|'||c.relname||'|'||con.conname||'|'||pg_get_constraintdef(con.oid) FROM pg_constraint con "
+             "JOIN pg_class c ON c.oid=con.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' "
+             "UNION ALL SELECT 's|'||sequencename||'|'||data_type::text||'|'||increment_by||'|'||coalesce(max_value::text,'') "
+             "FROM pg_sequences WHERE schemaname='public' "
+             "UNION ALL SELECT 'e|'||t.typname||'|'||string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder) FROM pg_type t "
+             "JOIN pg_enum e ON e.enumtypid=t.oid JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='public' GROUP BY t.typname "
+             "ORDER BY 1")
+G1_KONFIG = "playwright.g1.config.ts"     # Я3: копия УСТАНОВЛЕННОГО конфига браузера, кладётся в выпуск перед запуском
 
 
-def imena(tekst: str) -> dict:
-    """KEY=VAL → {"imena": [...], "flagi": {имя: значение}}; значение берётся только у флага с несекретным именем"""
+def imena(tekst: str, otkrytye=()) -> dict:
+    """KEY=VAL → {"imena": [...], "flagi": {имя: значение}}; значение берётся только у флага (0/1/true/…) с несекретным именем
+    или с именем из белого списка `flag_otkrytye` исключений (Я6б: ENABLE_TOKEN_AUTH=0/1 — флаг, а не секрет)"""
     im, fl = set(), {}
     for s in tekst.splitlines():
         k, est, v = s.partition("=")
         if not est or not IMYA_RE.match(k):
             continue
         im.add(k)
-        if not SEKRET_RE.search(k) and FLAG_RE.match(v.strip()):
+        if (not SEKRET_RE.search(k) or _pod(otkrytye, k)) and FLAG_RE.match(v.strip()):
             fl[k] = v.strip().lower()
     return {"imena": sorted(im), "flagi": dict(sorted(fl.items()))}
 
@@ -86,8 +100,11 @@ def raznica_shemy(zhivaya: list[str], svezhaya: list[str]) -> tuple[bool, str]:
 
 
 class Proverki:
-    def __init__(self, env_dir: Path, rel: Path, sh, okr: dict, now=time.time, stend=None, iskl=None):
+    def __init__(self, env_dir: Path, rel: Path, sh, okr: dict, now=time.time, stend=None, iskl=None, ust=None):
         self.env_dir, self.rel, self.sh, self.okr, self.now = env_dir, rel, sh, okr, now
+        # Я3 (приёмка r5): код, который исполняется на хосте под пользователем стенда (у него ключ подписи), — из УСТАНОВЛЕННОЙ копии
+        # (/opt/remlab-test, root): tools/apply-db-init.sh и playwright.stend.config.ts. Из выпуска — только db/init и спеки e2e.
+        self.ust = Path(ust) if ust else HERE.parents[1]
         # Я1 (приёмка r5): исключения env — рядом с этим файлом (установленная копия стенда, root; менять — коммитом и переустановкой),
         # НЕ из выпуска под проверкой: кандидат не может сам себя оправдать (`{"tolko_prod": [".*"]}`)
         self.iskl = Path(iskl) if iskl else HERE / "g1-isklyucheniya.json"
@@ -96,11 +113,11 @@ class Proverki:
     def _out(self, r) -> str:
         return (r.stdout or b"").decode(errors="replace") if isinstance(r.stdout, (bytes, type(None))) else r.stdout
 
-    def env_test(self) -> dict:
+    def env_test(self, otkrytye=()) -> dict:
         r = self.sh([self.stend, "exec", "app", "printenv"], timeout=60)
         if r.returncode:
             raise RuntimeError("env app стенда не прочитан")
-        return imena(self._out(r))
+        return imena(self._out(r), otkrytye)
 
     def sverka_env(self_) -> tuple[bool, str]:
         p = self_.env_dir / "state" / "g1" / "prod-env.json"
@@ -109,15 +126,20 @@ class Proverki:
             assert isinstance(prod.get("imena"), list) and isinstance(prod.get("flagi"), dict)
         except (OSError, ValueError, AssertionError):
             return False, "не проверено: нет снимка имён env прода (state/g1/prod-env.json)"
-        if self_.now() - p.stat().st_mtime > SNIMOK_MAKS_S:
+        at = prod.get("at")                                    # Я6а: возраст — по времени снятия в самом снимке, не по mtime (touch не освежает)
+        if type(at) is not int:
+            return False, "не проверено: в снимке env прода нет времени снятия (at) — снять заново"
+        if self_.now() - at > SNIMOK_MAKS_S:
             return False, "не проверено: снимок имён env прода старше 30 дней — снять заново"
+        if at > self_.now() + 3600:
+            return False, "не проверено: время снятия снимка env прода в будущем — снять заново"
         try:
             iskl = json.loads(self_.iskl.read_text())
             assert isinstance(iskl, dict)
         except (OSError, ValueError, AssertionError):
             return False, f"не проверено: нет списка исключений {self_.iskl.name} рядом с g1_proverki.py (установленная копия)"
         try:
-            return sverit_env(prod, self_.env_test(), iskl)
+            return sverit_env(prod, self_.env_test(iskl.get("flag_otkrytye", [])), iskl)
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             return False, f"не проверено: {str(e)[:150]}"
 
@@ -131,7 +153,10 @@ class Proverki:
                 return False, "не проверено: временная база не создана"
             try:
                 psql = f"{self.stend} exec db psql -U remlab -d {SVERKA_BD} -q -v ON_ERROR_STOP=1"
-                r = self.sh(["bash", str(self.rel / "tools/apply-db-init.sh")],
+                init = self.ust / "tools" / "apply-db-init.sh"
+                if not init.is_file():
+                    return False, f"не проверено: нет установленного {init}"
+                r = self.sh(["bash", str(init)],
                             env={"TEST_ENV_DIR": str(self.env_dir), "PSQL_CMD": psql, "DB_INIT_DIR": str(self.rel / "db/init")}, timeout=300)
                 if r.returncode:
                     return False, "не проверено: db/init выпуска не лёг на чистую базу"
@@ -152,12 +177,24 @@ class Proverki:
         tok = self.okr.get("TEST_ACCESS_TOKEN", "")
         if not tok:
             return False, "не проверено: нет личной ссылки стенда"
-        cfg = self.rel / "playwright.stend.config.ts"
-        if not cfg.exists():
-            return False, "не проверено: в выпуске нет playwright.stend.config.ts"
-        link = self.rel / "node_modules"
-        if not link.is_symlink():
-            link.symlink_to(nm)
+        ust_cfg = self.ust / "playwright.stend.config.ts"
+        if not ust_cfg.is_file():
+            return False, f"не проверено: нет установленного {ust_cfg}"
+        if not (self.rel / "e2e" / "stend").is_dir():
+            return False, "не проверено: в выпуске нет e2e/stend"
+        cfg = self.rel / G1_KONFIG                             # рядом со спеками: testDir и node_modules — как у конфига выпуска
+        t = cfg.with_name(cfg.name + ".tmp")
+        t.write_bytes(ust_cfg.read_bytes())
+        os.replace(t, cfg)
+        link = self.rel / "node_modules"                       # Я6в: ссылка — только на G1_NODE_MODULES; папка в выпуске — отказ
+        if link.exists() and not link.is_symlink():
+            return False, "не проверено: в выпуске node_modules — не ссылка"
+        if not link.is_symlink() or os.readlink(link) != nm:
+            t = link.with_name("node_modules.tmp")
+            if t.is_symlink():
+                t.unlink()
+            t.symlink_to(nm)
+            os.replace(t, link)
         okr = {"STEND_BASE_URL": self.okr.get("TEST_PUBLIC_URL") or "https://192.168.0.44:8443", "STEND_KUKA": tok, "CI": "1"}
         try:
             r = self.sh([str(pw), "test", "-c", str(cfg)], env=okr, timeout=BRAUZER_S, cwd=str(self.rel))
@@ -184,7 +221,11 @@ class Proverki:
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["imena"]:
-        d = imena(sys.stdin.read())
+        try:                                                     # белый список флагов с «секретным» именем — из исключений рядом
+            otkr = json.loads((HERE / "g1-isklyucheniya.json").read_text()).get("flag_otkrytye", [])
+        except (OSError, ValueError, AttributeError):
+            otkr = []
+        d = imena(sys.stdin.read(), otkr)
         d["at"] = int(time.time())
         print(json.dumps(d, ensure_ascii=False, indent=1))
         return 0

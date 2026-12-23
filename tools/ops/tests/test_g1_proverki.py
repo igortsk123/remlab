@@ -112,22 +112,28 @@ class Sh:
 def mir(tmp_path):
     env_dir, rel = tmp_path / "stend", tmp_path / "rel"
     (env_dir / "state" / "g1").mkdir(parents=True)
-    (env_dir / "state" / "g1" / "prod-env.json").write_text(json.dumps(G.imena(ENV_PROD)))
+    (env_dir / "state" / "g1" / "prod-env.json").write_text(json.dumps(dict(G.imena(ENV_PROD), at=int(time.time()))))
     (rel / "infra" / "test-env").mkdir(parents=True)
     (rel / "infra" / "test-env" / "g1-isklyucheniya.json").write_text(json.dumps({"tolko_prod": [".*"], "tolko_test": [".*"], "flag_raznye": [".*"]}))
     iskl = tmp_path / "ustanovleno" / "g1-isklyucheniya.json"    # Я1: исключения — установленная копия, не выпуск (в выпуске — подмена «всё можно»)
     iskl.parent.mkdir()
     iskl.write_text(json.dumps(ISKL))
-    (rel / "playwright.stend.config.ts").write_text("//")
+    (rel / "playwright.stend.config.ts").write_text("// конфиг ВЫПУСКА — не исполняется")
+    (rel / "e2e" / "stend").mkdir(parents=True)
+    ust = tmp_path / "ust"                                         # Я3: установленная копия (/opt/remlab-test): исполняемое — отсюда
+    (ust / "tools").mkdir(parents=True)
+    (ust / "tools" / "apply-db-init.sh").write_text("# установленный")
+    (ust / "playwright.stend.config.ts").write_text("// установленный конфиг")
     nm = tmp_path / "nm"
     (nm / ".bin").mkdir(parents=True)
     (nm / ".bin" / "playwright").write_text("")
     okr = {"G1_NODE_MODULES": str(nm), "TEST_ACCESS_TOKEN": TOK, "TEST_PUBLIC_URL": "https://192.168.0.44:8443"}
-    return {"env_dir": env_dir, "rel": rel, "okr": okr, "nm": nm, "iskl": iskl}
+    return {"env_dir": env_dir, "rel": rel, "okr": okr, "nm": nm, "iskl": iskl, "ust": ust}
 
 
 def P(m, sh, **kw):
     kw.setdefault("iskl", m["iskl"])
+    kw.setdefault("ust", m["ust"])
     return G.Proverki(m["env_dir"], m["rel"], sh, m["okr"], stend="/x/stend.sh", **kw)
 
 
@@ -146,9 +152,10 @@ def test_env_net_snimka(mir):
 
 def test_env_snimok_staryj(mir):
     p = mir["env_dir"] / "state" / "g1" / "prod-env.json"
-    ok, t = P(mir, Sh(), now=lambda: p.stat().st_mtime + G.SNIMOK_MAKS_S + 1).sverka_env()
+    at = json.loads(p.read_text())["at"]
+    ok, t = P(mir, Sh(), now=lambda: at + G.SNIMOK_MAKS_S + 1).sverka_env()
     assert not ok and "старше 30 дней" in t
-    assert P(mir, Sh(), now=lambda: p.stat().st_mtime + G.SNIMOK_MAKS_S - 60).sverka_env()[0]
+    assert P(mir, Sh(), now=lambda: at + G.SNIMOK_MAKS_S - 60).sverka_env()[0]
 
 
 def test_env_net_isklyuchenij(mir):
@@ -190,6 +197,7 @@ def test_shema_vremennaya_baza_sozdana_i_udalena(mir):
     sql = [c[0][-1] for c in sh.calls if c[0][1:3] == ["exec", "db"] and "-d" in c[0] and c[0][c[0].index("-d") + 1] == "postgres"]
     assert sql[0].startswith("DROP DATABASE IF EXISTS remlab_g1_sverka") and sql[1] == "CREATE DATABASE remlab_g1_sverka" and sql[-1].startswith("DROP DATABASE")
     init = next(c for c in sh.calls if c[0][0] == "bash")
+    assert init[0][1] == str(mir["ust"] / "tools" / "apply-db-init.sh"), "Я3: прогонщик db/init — установленный, не из выпуска"
     assert init[1]["DB_INIT_DIR"] == str(mir["rel"] / "db/init") and "-d remlab_g1_sverka" in init[1]["PSQL_CMD"], "db/init — во временную базу, не в живую"
 
 
@@ -229,9 +237,10 @@ def test_brauzer_dolgo(mir):
     assert not ok and "дольше 10 мин" in t
 
 
-def test_brauzer_net_konfiga_v_vypuske(mir):
-    (mir["rel"] / "playwright.stend.config.ts").unlink()
-    assert "нет playwright.stend.config.ts" in P(mir, Sh()).brauzer()[1]
+def test_brauzer_net_konfiga_v_ustanovlennoj(mir):
+    (mir["ust"] / "playwright.stend.config.ts").unlink()
+    sh = Sh()
+    assert "нет установленного" in P(mir, sh).brauzer()[1] and sh.calls == []
 
 
 def test_brauzer_net_ssylki(mir):
@@ -263,3 +272,118 @@ def test_brauzer_nm_kriv(mir, tmp_path, nm):
     mir["okr"]["G1_NODE_MODULES"] = str(tmp_path / "pusto") if nm == "BEZ_PLAYWRIGHT" else nm
     sh = Sh()
     assert "не настроен" in P(mir, sh).brauzer()[1] and sh.calls == []
+
+
+
+# ── приёмка r5 круг 2: Я3–Я6 ──
+
+def test_ya3_konfig_brauzera_ustanovlennyj(mir):
+    sh = Sh()
+    assert P(mir, sh).brauzer()[0]
+    a = sh.calls[0][0]
+    cfg = mir["rel"] / G.G1_KONFIG
+    assert a[-2:] == ["-c", str(cfg)] and cfg.read_text() == "// установленный конфиг", "Я3: исполняется конфиг установленной копии"
+
+
+def test_ya3_net_ustanovlennogo_db_init(mir):
+    (mir["ust"] / "tools" / "apply-db-init.sh").unlink()
+    sh = Sh()
+    ok, t = P(mir, sh).shema()
+    assert not ok and "нет установленного" in t and not [c for c in sh.calls if c[0][0] == "bash"]
+    assert sh.calls[-1][0][-1].startswith("DROP DATABASE"), "временная база убрана и при отказе"
+
+
+def test_ya3_po_umolchaniyu_koren_ustanovlennoj_kopii():
+    p = G.Proverki(Path("/x"), Path("/rel"), None, {})
+    assert p.ust == TE.parents[1] and (p.ust / "tools" / "apply-db-init.sh").is_file() and (p.ust / "playwright.stend.config.ts").is_file()
+
+
+def test_ya3_net_spekov_v_vypuske(mir):
+    (mir["rel"] / "e2e" / "stend").rmdir()
+    assert "нет e2e/stend" in P(mir, Sh()).brauzer()[1]
+
+
+def test_ya5_sql_shemy_tipy_i_ogranicheniya():
+    for x in ("format_type(a.atttypid, a.atttypmod)", "pg_get_constraintdef(con.oid)", "pg_sequences", "pg_enum", "pg_indexes"):
+        assert x in G.SQL_SHEMA, x
+    assert "data_type||" not in G.SQL_SHEMA.split("pg_sequences")[0], "тип колонки — не information_schema.data_type (USER-DEFINED)"
+
+
+def test_ya5_tolko_net_na_stende():
+    ok, t = G.raznica_shemy(SHEMA[:2], SHEMA)
+    assert not ok and "нет на стенде 1" in t and "лишнее" not in t
+
+
+def test_ya5_raznyj_tip_vektora_krasnyj():
+    zh = ["c|items|emb|vector(768)|YES|"]
+    ok, t = G.raznica_shemy(zh, ["c|items|emb|vector(1536)|YES|"])
+    assert not ok and "лишнее на стенде 1" in t and "нет на стенде 1" in t
+
+
+@pytest.mark.parametrize("at", [None, "123", 1.5, True])
+def test_ya6a_net_at_ne_provereno(mir, at):
+    p = mir["env_dir"] / "state" / "g1" / "prod-env.json"
+    d = json.loads(p.read_text())
+    d.pop("at")
+    if at is not None:
+        d["at"] = at
+    p.write_text(json.dumps(d))
+    ok, t = P(mir, Sh()).sverka_env()
+    assert not ok and "нет времени снятия" in t
+
+
+def test_ya6a_touch_ne_osvezhaet(mir):
+    p = mir["env_dir"] / "state" / "g1" / "prod-env.json"
+    d = json.loads(p.read_text())
+    d["at"] = int(time.time()) - G.SNIMOK_MAKS_S - 100
+    p.write_text(json.dumps(d))                                      # mtime свежий, at старый
+    ok, t = P(mir, Sh()).sverka_env()
+    assert not ok and "старше 30 дней" in t
+
+
+def test_ya6a_at_v_budushchem(mir):
+    p = mir["env_dir"] / "state" / "g1" / "prod-env.json"
+    d = json.loads(p.read_text())
+    d["at"] = int(time.time()) + 2 * 3600
+    p.write_text(json.dumps(d))
+    assert "в будущем" in P(mir, Sh()).sverka_env()[1]
+
+
+def test_ya6b_otkrytyj_flag_s_sekretnym_imenem():
+    assert "ENABLE_TOKEN_AUTH" not in G.imena("ENABLE_TOKEN_AUTH=1\n")["flagi"]
+    assert G.imena("ENABLE_TOKEN_AUTH=1\nX_TOKEN=abc\n", ["ENABLE_TOKEN_AUTH", "X_TOKEN"])["flagi"] == {"ENABLE_TOKEN_AUTH": "1"}, \
+        "значение — только у флага; не-флаг из списка не раскрывается"
+    iskl = dict(ISKL, flag_otkrytye=["ENABLE_TOKEN_AUTH"])
+    prod = G.imena(ENV_PROD + "ENABLE_TOKEN_AUTH=1\n", iskl["flag_otkrytye"])
+    test = G.imena(ENV_TEST + "ENABLE_TOKEN_AUTH=0\n", iskl["flag_otkrytye"])
+    ok, t = G.sverit_env(prod, test, iskl)
+    assert not ok and "ENABLE_TOKEN_AUTH 1≠0" in t
+
+
+def test_ya6b_otkrytye_v_sverke_iz_isklyuchenij(mir):
+    mir["iskl"].write_text(json.dumps(dict(ISKL, flag_otkrytye=["ENABLE_TOKEN_AUTH"])))
+    p = mir["env_dir"] / "state" / "g1" / "prod-env.json"
+    p.write_text(json.dumps(dict(G.imena(ENV_PROD + "ENABLE_TOKEN_AUTH=1\n", ["ENABLE_TOKEN_AUTH"]), at=int(time.time()))))
+    ok, t = P(mir, Sh(env_test=ENV_TEST + "ENABLE_TOKEN_AUTH=0\n")).sverka_env()
+    assert not ok and "ENABLE_TOKEN_AUTH 1≠0" in t
+
+
+def test_ya6b_cli_imena_s_otkrytymi(capsys, monkeypatch):
+    import io
+    monkeypatch.setattr(G, "HERE", Path(__file__).parent / "_net_takoj_papki")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("ENABLE_TOKEN_AUTH=1\n"))
+    assert G.main(["imena"]) == 0
+    assert json.loads(capsys.readouterr().out)["flagi"] == {}, "без списка рядом — значение флага с секретным именем не выходит"
+
+
+def test_ya6v_chuzhaya_ssylka_zamenyaetsya(mir, tmp_path):
+    (mir["rel"] / "node_modules").symlink_to(tmp_path / "chuzhoe")
+    assert P(mir, Sh()).brauzer()[0]
+    assert os.readlink(mir["rel"] / "node_modules") == str(mir["nm"])
+
+
+def test_ya6v_papka_node_modules_v_vypuske_otkaz(mir):
+    (mir["rel"] / "node_modules").mkdir()
+    sh = Sh()
+    ok, t = P(mir, sh).brauzer()
+    assert not ok and "не ссылка" in t and sh.calls == []

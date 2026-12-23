@@ -1230,3 +1230,86 @@ def test_g1_fajly_brauzera_v_vypuske(tmp_path):
     arh = [c for c in calls if "archive" in c]
     assert len(arh) == 2 and arh[1][-len(U.G1.FAJLY_BRAUZERA):] == list(U.G1.FAJLY_BRAUZERA) and "infra/test-env" in arh[0]
     assert len([c for c in calls if c[0] == "tar"]) == 2, "файлы браузера распакованы в выпуск"
+
+
+
+# ── Я4 (приёмка r5): повтор Г1 того же выпуска без передеплоя ──
+
+@needs_keygen
+def test_ya4_povtor_g1_posle_nastrojki(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    f = Fake(d)
+    f.g1["g1_brauzer"] = (False, "не проверено: Playwright не настроен")
+    assert f.projti().startswith("Тест красный (Г1)")
+    f.g1["g1_brauzer"] = (True, "14 passed")                         # настроили Playwright
+    n_prim = len([c for c in f.calls if c.startswith("primenit")])
+    out = f.povtor_g1()
+    assert out.startswith("Тест зелёный (повтор Г1): версия " + SHA2[:12]) and "подпись стенда поставлена" in out
+    assert len([c for c in f.calls if c.startswith("primenit")]) == n_prim and "razlozhit" not in f.calls[-3:], "без передеплоя"
+    z, dannye, sig = _zapis_i_podpis(d)
+    assert Z.proverit(dannye, sig, al, DIG, SHA2)["sha"] == SHA2
+    lr = json.loads((d / "state" / "last_result.json").read_text())
+    assert lr["zeleny"] is True and lr["povtor_g1"] is True
+    assert f.povtor_g1().startswith("выпуск " + SHA2[:12] + " уже зелёный")
+
+
+@needs_keygen
+def test_ya4_povtor_krasnyj_bez_podpisi(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    f = Fake(d)
+    f.g1["g1_env"] = (False, "не проверено: нет снимка")
+    f.projti()
+    out = f.povtor_g1()
+    assert out.startswith("Тест красный (повтор Г1)") and "g1_env" in out and not list((d / "state").glob("zelenyj/*.json"))
+
+
+def test_ya4_povtor_nechego(tmp_path):
+    f = Fake(env_dir(tmp_path))
+    assert f.povtor_g1().startswith("повторять нечего")
+
+
+@needs_keygen
+def test_ya4_povtor_a7_krasnyj_g1_ne_zovyotsya(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    f = Fake(d)
+    f.g1["g1_brauzer"] = (False, "x")
+    f.projti()
+    f.g1["g1_brauzer"] = (True, "ok")
+    f.health = [good_health(SHA2, show="fail")]
+    zvan = f.g1_zvan
+    assert f.povtor_g1().startswith("Тест красный (повтор Г1)") and f.g1_zvan == zvan
+
+
+@needs_keygen
+def test_ya4_povtor_chuzhoj_digest_otkaz(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    f = Fake(d)
+    f.g1["g1_brauzer"] = (False, "x")
+    f.projti()
+    p = d / "state" / "last_result.json"
+    lr = json.loads(p.read_text())
+    lr["digest"] = "sha256:" + "9" * 64
+    p.write_text(json.dumps(lr))
+    assert f.povtor_g1().startswith("ОТКАЗ повтор")
+
+
+def test_ya4_povtor_v_okne_i_pod_zamkom(tmp_path):
+    f = Fake(env_dir(tmp_path), now=lambda: lon(2, 0))
+    assert f.povtor_g1().startswith("окно ночных работ")
+    (tmp_path / "b").mkdir()
+    f = Fake(env_dir(tmp_path / "b"))
+    (f.state_dir).mkdir(parents=True, exist_ok=True)
+    g = open(f.state_dir / "update.lock", "w")
+    import fcntl
+    fcntl.flock(g, fcntl.LOCK_EX)
+    try:
+        assert f.povtor_g1().startswith("обновление уже идёт")
+    finally:
+        g.close()
+
+
+
+def test_ya4_povtor_itog_o_drugom_vypuske(tmp_path):
+    f = Fake(env_dir(tmp_path, applied={"sha": SHA1, "image": U.IMAGE_REPO + "@" + DIG}))
+    (f.state_dir / "last_result.json").write_text(json.dumps({"sha": SHA2, "digest": DIG, "zeleny": False}))
+    assert f.povtor_g1().startswith("повторять нечего") and f.g1_zvan == 0

@@ -42,14 +42,16 @@ digest (базу назад не откатываем), итог — строк�
 ## Автопроверки Г1 — `g1_proverki.py` (после трёх проверок А7, до подписи)
 Зовёт `test_env_update.py`, только если три проверки А7 зелёные. Подпись «тест зелёный» — только если зелёные все шесть (ворота требуют те же шесть,
 `zelenyj.OBYAZATELNYE`). Г1 красный — стенд остаётся на новой версии (сайт работает), подписи нет, строка «Тест красный (Г1)»; отката нет, иначе петля раз в 5 мин.
-- `g1_env` — имена env app стенда (`stend.sh exec app printenv`, в памяти) ↔ снимок имён прода `state/g1/prod-env.json` (не старше 30 дн.). Значения
-  сравниваются только у флагов (0/1/true/false/on/off/yes/no) с несекретным именем; остальное — только имя. Разрешённые расхождения — `g1-isklyucheniya.json` РЯДОМ с установленным `g1_proverki.py` (Я1: список из выпуска под проверкой не читается — кандидат не оправдает сам себя; менять — коммитом и переустановкой).
+- `g1_env` — имена env app стенда (`stend.sh exec app printenv`, в памяти) ↔ снимок имён прода `state/g1/prod-env.json` (не старше 30 дн. по полю `at` снимка, не по времени файла — Я6а). Значения
+  сравниваются только у флагов (0/1/true/false/on/off/yes/no) с несекретным именем или с именем из `flag_otkrytye` исключений (Я6б: `ENABLE_TOKEN_AUTH` и т. п.); остальное — только имя. Разрешённые расхождения — `g1-isklyucheniya.json` РЯДОМ с установленным `g1_proverki.py` (Я1: список из выпуска под проверкой не читается — кандидат не оправдает сам себя; менять — коммитом и переустановкой).
   Снимок прода (кладёт директор): `ssh <прод> 'docker inspect -f "{{range .Config.Env}}{{println .}}{{end}}" remlab-app | python3 -I <код>/g1_proverki.py imena'`.
-- `g1_shema` — временная база `remlab_g1_sverka` в postgres стенда ← `db/init` выпуска; таблицы, колонки, типы, NULL, умолчания, индексы ↔ база стенда; временная — удаляется.
+- `g1_shema` — временная база `remlab_g1_sverka` в postgres стенда ← `db/init` выпуска; таблицы, колонки, типы (`format_type`: `vector(1536)`, enum по имени), NULL, умолчания, индексы, ограничения (`pg_get_constraintdef`), последовательности, значения enum ↔ база стенда (Я5); временная — удаляется.
 - `g1_brauzer` — `playwright.stend.config.ts` по адресу стенда: `e2e/stend/*.stend.ts` (страницы `/ /try /demo/ /calc` на ПК и 375×667: код < 400, без ошибок
   страницы, без запросов на чужие хосты, без прокрутки вбок) + `e2e/smoke.spec.ts` на ПК; ≤ 10 мин; зелёный — только код 0, прошло ≥ `BRAUZER_MIN` (14, число в установленной копии) и ни одного skipped/flaky/failed/did not run (Я2). Кука `rt_k` — через окружение, в итоге маскируется.
+  Я3: конфиг браузера и `tools/apply-db-init.sh` — из УСТАНОВЛЕННОЙ копии (`/opt/remlab-test/`), в выпуск кладётся копия `playwright.g1.config.ts`; из выпуска — только `db/init` и спеки `e2e/`. Спеки выпуска (TS = код) исполняются под `remlab-test`, у которого и ключ подписи `podpis/`: отдельный пользователь для браузера — шаг владельцу (sudo), пока не сделан. `node_modules` выпуска — только ссылка на `G1_NODE_MODULES` (чужая ссылка заменяется, папка — отказ).
   Нужно в `stend.env`: `G1_NODE_MODULES=<абсолютный путь к node_modules с @playwright/test>` (браузеры — `PLAYWRIGHT_BROWSERS_PATH`), читаемые `remlab-test`.
 Нет снимка, исключений, Playwright — «не проверено» = красный: непроверенное не подписываем.
+Я4: красный только по Г1 выпуск остаётся применённым и сам больше не берётся — после настройки: `test_env_update.py --povtor-g1` (А7 + Г1 на той же распаковке, подпись при зелёном; app и база не трогаются; код 0 — зелёный).
 
 ## Проверка /try (Z101) — `try_zelenyj.py`
 Кандидат-снимок /try сначала включается на стенде (указатель `stend/voronka/ZHIVOY`, копия в `stend/voronka/versii-kandidat/`). Потом под `remlab-test`:
@@ -71,7 +73,7 @@ digest (базу назад не откатываем), итог — строк�
 ## Подготовка (делает директор, sudo; в репозитории этого нет)
 1. Диск `/dev/sdc`: раздел, `mkfs.ext4 -L test-sreda`, `chattr +i /mnt/test-sreda` на пустом каталоге до монтирования, fstab `UUID=… /mnt/test-sreda ext4 defaults,nofail,noatime 0 2`.
 2. Пользователь `remlab-test` (home `/mnt/test-sreda/home`), `loginctl enable-linger remlab-test`, `apt install uidmap slirp4netns`, subuid/subgid.
-3. Каталоги на диске: `home run tmp cache docker stend` (владелец `remlab-test`, `run` — 700). Скопировать `infra/test-env/` в `/opt/remlab-test/infra/test-env/` (root, не писать другим).
+3. Каталоги на диске: `home run tmp cache docker stend` (владелец `remlab-test`, `run` — 700). Скопировать `infra/test-env/` в `/opt/remlab-test/infra/test-env/`, `tools/apply-db-init.sh` в `/opt/remlab-test/tools/` и `playwright.stend.config.ts` в `/opt/remlab-test/` (root, не писать другим; Я3).
 4. Юниты из этой папки — в `/etc/systemd/system/`, `remlab-test-slice.conf` — в `/etc/systemd/system/user-1001.slice.d/10-remlab-test.conf` (uid `remlab-test` = 1001; другой uid — поправить и его, и шину в юните), `systemctl enable --now remlab-test-docker.service`, потом `remlab-test-update.timer`, `remlab-test-stop.timer` и `remlab-test-cert.timer`.
    Сторож срока всех сертификатов (прод, новый прод, тест) — `tools/ops/srok_sertifikatov.py`, пользовательский таймер директора `infra/server/direktor/remlab-srok-sertifikatov.timer` (< 14 дн. → строка директору).
 5. Под `remlab-test`: `dockerd-rootless-setuptool.sh install` не нужен (демон ведёт системный юнит); `gen-cert.sh /mnt/test-sreda/stend/certs` (создаёт УЦ; `certs/ca.pem` — владельцу поставить в доверенные один раз); `stend.env` (600) — `REMLAB_IMAGE`, `APP_VERSION`, `POSTGRES_PASSWORD`, `TEST_ACCESS_TOKEN`, `TEST_ACCESS_EXPIRES`, `TRIAL_WORKER_TOKENS=dev-stend=<sha256 токена воркера>`; `test_env_update.py --novaya-ssylka` выпускает ссылку.
