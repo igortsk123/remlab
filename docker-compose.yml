@@ -133,6 +133,8 @@ services:
       - TAUCLOUD_REAL_IP=${TAUCLOUD_REAL_IP:-}
       - TAUCLOUD_NODES=${TAUCLOUD_NODES:-}
       - TAUCLOUD_NODE_FACTOR=${TAUCLOUD_NODE_FACTOR:-}
+      # откуда брать адрес человека за узлом: пусто/auto (читаем и X-Forwarded-For справа, и X-Real-IP), xff, real-ip — выбирается ЖИВОЙ пробой заголовков (приёмка r5, В1)
+      - TAUCLOUD_IP_HEADER=${TAUCLOUD_IP_HEADER:-}
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial
@@ -221,6 +223,8 @@ services:
       - TAUCLOUD_REAL_IP=${TAUCLOUD_REAL_IP:-}
       - TAUCLOUD_NODES=${TAUCLOUD_NODES:-}
       - TAUCLOUD_NODE_FACTOR=${TAUCLOUD_NODE_FACTOR:-}
+      # откуда брать адрес человека за узлом: пусто/auto (читаем и X-Forwarded-For справа, и X-Real-IP), xff, real-ip — выбирается ЖИВОЙ пробой заголовков (приёмка r5, В1)
+      - TAUCLOUD_IP_HEADER=${TAUCLOUD_IP_HEADER:-}
     volumes:
       - /opt/remlab/test/share:/app/share
     networks:

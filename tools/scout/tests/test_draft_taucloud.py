@@ -125,3 +125,35 @@ def test_real_counter_node_gets_wide_bucket(tau, monkeypatch):
         n += 1
     assert n == 4 * 50, n
     assert G.limit_allowed({'X-Forwarded-For': f'9.9.9.9, {NODE}', 'Host': 'remont-lab.online'}, 'render') is True
+
+
+# ── приёмка r5 (23.12): В1 — режим источника адреса, В2 — мусор в цепочке, Ж1 — широкие сети ────────────────────────────────────────────
+def test_mode_auto_default_and_real_ip_ignores_left_chain(tau, monkeypatch):
+    assert G.real_ip(f'9.9.9.9, {NODE}') == '9.9.9.9'                       # auto по умолчанию — как раньше
+    monkeypatch.setenv('TAUCLOUD_IP_HEADER', 'real-ip')
+    assert G.real_ip(f'1.2.3.4, {NODE}', '9.9.9.9') == '9.9.9.9'            # цепочка левее узла не читается
+    assert G.real_ip(f'1.2.3.4, {NODE}') == NODE                            # X-Real-IP нет — адрес узла, а не подделка 1.2.3.4
+    assert G.real_ip('8.8.4.4', '6.6.6.6') == '8.8.4.4'                     # не от узла — адрес соединения
+    monkeypatch.setenv('TAUCLOUD_IP_HEADER', 'xff')
+    assert G.real_ip(f'9.9.9.9, {NODE}', '6.6.6.6') == '9.9.9.9'
+    assert G.real_ip(NODE, '6.6.6.6') == NODE                               # X-Real-IP в этом режиме не читается
+    monkeypatch.setenv('TAUCLOUD_IP_HEADER', 'gde-ya')
+    assert G.real_ip(f'9.9.9.9, {NODE}') == '9.9.9.9'                       # незнакомое — прежний путь (первое значение)
+    assert G.node_factor(NODE) == 50                                        # коэффициент от режима не зависит
+
+
+@pytest.mark.parametrize('junk', ['мусор', 'abc', 'a:', '1:2', '1.2.3', '999.1.1.1', '9.9.9.9x', '<b>', '::g', '1::2::3', 'fe80::1%eth0'])
+def test_junk_in_chain_is_not_a_limit_key(tau, junk):
+    assert G.real_ip(f'{junk}, {NODE}') == NODE
+    assert G.limit_key({'X-Forwarded-For': f'{junk}, {NODE}', 'Host': 'remont-lab.online'}) == (NODE, '', 'ip')
+    assert G.real_ip(f'9.9.9.9, {junk}, {NODE}') == '9.9.9.9'
+    assert G.real_ip(f'2a02:6b8::1, {NODE}') == '2a02:6b8::1'
+
+
+def test_wide_nodes_networks_dropped(monkeypatch):
+    monkeypatch.setenv('TAUCLOUD_REAL_IP', '1')
+    monkeypatch.setenv('TAUCLOUD_NODES', '0.0.0.0/0 1.0.0.0/4 10.0.0.0/7')
+    assert G._tau_nodes() == []
+    assert G.real_ip(f'9.9.9.9, {NODE}') == '9.9.9.9' and G.node_factor('8.8.8.8') == 1
+    monkeypatch.setenv('TAUCLOUD_NODES', '10.0.0.0/8 5.180.47.168/32 5.180.47.0/24')
+    assert len(G._tau_nodes()) == 3

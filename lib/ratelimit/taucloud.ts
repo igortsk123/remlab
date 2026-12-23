@@ -17,6 +17,9 @@
 
 export type Net4 = { base: number; mask: number };
 
+/** Самая короткая приставка сети узлов, которую принимаем (у Taucloud узлы — одиночные адреса; широкая сеть сделала бы «узлом» полмира). */
+export const MIN_PREFIX = 8;
+
 const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
 export function ipv4ToInt(raw: string): number | null {
@@ -39,7 +42,7 @@ export function parseNodes(raw: string | undefined): Net4[] {
     const [a, len] = part.split("/");
     const ip = ipv4ToInt(a!);
     const bits = len === undefined ? 32 : /^\d{1,2}$/.test(len) ? Number(len) : -1;
-    if (ip === null || bits < 0 || bits > 32) continue;
+    if (ip === null || bits < MIN_PREFIX || bits > 32) continue; // `/0`…`/7` — все адреса «узлы», человек не определяется (приёмка r5, Ж1)
     const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
     out.push({ base: (ip & mask) >>> 0, mask });
   }
@@ -59,23 +62,62 @@ export function nodeFactor(env = process.env): number {
 }
 
 const list = (v: string | null): string[] => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+/** Настоящий IPv6 (без зоны `%…`): до 8 групп по 1–4 шестнадцатеричных знака, одно `::`, хвост допускается IPv4. «a:», «1:2» и прочие обрубки — нет (иначе ключ лимита можно плодить мусором). */
+export function isIpv6(s: string): boolean {
+  if (!/^[0-9a-f:.]+$/i.test(s) || !s.includes(":")) return false;
+  let t = s;
+  const last = t.lastIndexOf(":");
+  const tail = t.slice(last + 1);
+  if (tail.includes(".")) {
+    if (ipv4ToInt(tail) === null) return false;
+    t = t.slice(0, last + 1) + "0:0"; // IPv4-хвост занимает две группы
+  }
+  const dbl = t.split("::");
+  if (dbl.length > 2) return false;
+  const groups = (p: string) => (p === "" ? [] : p.split(":"));
+  const all = [...groups(dbl[0]!), ...(dbl.length === 2 ? groups(dbl[1]!) : [])];
+  if (!all.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) return false;
+  return dbl.length === 2 ? all.length <= 7 : all.length === 8;
+}
 /** Похоже на адрес (IPv4 или IPv6), а не на произвольную строку: заголовок приходит от клиента, в ключ счёта пустое и мусор не берём. */
-const looksLikeIp = (s: string): boolean => ipv4ToInt(s) !== null || (/^[0-9a-f:.]{2,45}$/i.test(s) && s.includes(":"));
+const looksLikeIp = (s: string): boolean => ipv4ToInt(s) !== null || isIpv6(s);
 
-/** Адрес человека при включённом выключателе: `null` — выключено, узлов нет или `X-Forwarded-For` нет вовсе (тогда работает прежний путь).
- *  `viaNode` — адрес остался адресом узла: человека определить нельзя. */
+/** Откуда брать адрес человека, когда соединение пришло от узла (`TAUCLOUD_IP_HEADER`; приёмка r5, В1):
+ *  - `auto` (по умолчанию) — как сказал директор: ни от чего не зависим, читаем `X-Forwarded-For` справа и `X-Real-IP`. ОСТАТОЧНЫЙ РИСК: если узел не ставит ни то ни другое, клиент может подсунуть своё слева;
+ *  - `xff` — только `X-Forwarded-For` (после живой пробы, если узел дописывает туда адрес человека); `X-Real-IP` не читается вовсе;
+ *  - `real-ip` — только `X-Real-IP`, цепочка левее узла игнорируется целиком (после живой пробы, если узел пишет свой `X-Real-IP`, затирая клиентский).
+ *  Незнакомое значение — `null` (прежний путь): лучше «все на адресе узла», чем подделка. */
+export type IpMode = "auto" | "xff" | "real-ip";
+export function ipMode(env = process.env): IpMode | null {
+  const v = (env.TAUCLOUD_IP_HEADER ?? "").trim().toLowerCase();
+  if (v === "" || v === "auto") return "auto";
+  if (v === "xff" || v === "x-forwarded-for") return "xff";
+  if (v === "real-ip" || v === "x-real-ip") return "real-ip";
+  return null;
+}
+
+/** Адрес человека при включённом выключателе: `null` — выключено, узлов нет, режим незнаком или нет `X-Forwarded-For` (тогда работает прежний путь).
+ *  `viaNode` — адрес остался адресом узла: человека определить нельзя. Элементы цепочки, которые не похожи на адрес, пропускаются (приёмка r5, В2:
+ *  иначе «мусор, узел» давал бы новый ключ лимита на каждый запрос). */
 export function taucloudClient(h: Headers, env = process.env): { ip: string; viaNode: boolean } | null {
   if (!taucloudOn(env)) return null;
   const nodes = parseNodes(env.TAUCLOUD_NODES);
-  if (nodes.length === 0) return null;
+  const mode = ipMode(env);
+  if (nodes.length === 0 || mode === null) return null;
   const chain = list(h.get("x-forwarded-for"));
   if (chain.length === 0) return null;
   const peer = chain[chain.length - 1]!;
+  if (!looksLikeIp(peer)) return null; // последний адрес ставит Caddy; негодный — не наш случай, прежний путь
   if (!isNodeIp(peer, nodes)) return { ip: peer, viaNode: false }; // соединение не от узла: адрес соединения, заголовки не читаем
-  for (let i = chain.length - 2; i >= 0; i--) {
-    if (!isNodeIp(chain[i]!, nodes)) return { ip: chain[i]!, viaNode: false };
+  if (mode !== "real-ip") {
+    for (let i = chain.length - 2; i >= 0; i--) {
+      const c = chain[i]!;
+      if (looksLikeIp(c) && !isNodeIp(c, nodes)) return { ip: c, viaNode: false };
+    }
   }
-  const real = (h.get("x-real-ip") ?? "").trim();
-  if (real && looksLikeIp(real) && !isNodeIp(real, nodes)) return { ip: real, viaNode: false };
+  if (mode !== "xff") {
+    const real = (h.get("x-real-ip") ?? "").trim();
+    if (real && looksLikeIp(real) && !isNodeIp(real, nodes)) return { ip: real, viaNode: false };
+  }
   return { ip: peer, viaNode: true };
 }

@@ -99,6 +99,27 @@ def _factor(name: str, dflt: int) -> int:
 
 # ── Вход через Taucloud (T-20261223-taucloud; то же, что `lib/ratelimit/taucloud.ts`): выключатель `TAUCLOUD_REAL_IP=1` (по умолчанию выкл.), узлы — `TAUCLOUD_NODES`
 # (IPv4/сети через пробел или запятую), коэффициент «адрес остался адресом узла» — `TAUCLOUD_NODE_FACTOR` (50). Выключено — `real_ip` отдаёт ровно первое значение, как раньше.
+TAU_MIN_PREFIX = 8
+
+
+def _tau_mode():
+    """Откуда брать адрес человека за узлом (`TAUCLOUD_IP_HEADER`, приёмка r5 В1): `auto` (по умолчанию) — `X-Forwarded-For` справа и `X-Real-IP`; `xff` — только цепочка;
+    `real-ip` — только `X-Real-IP` (цепочка левее узла игнорируется). Незнакомое — None: прежний путь."""
+    v = (os.environ.get('TAUCLOUD_IP_HEADER') or '').strip().lower()
+    return {'': 'auto', 'auto': 'auto', 'xff': 'xff', 'x-forwarded-for': 'xff', 'real-ip': 'real-ip', 'x-real-ip': 'real-ip'}.get(v)
+
+
+def _valid_ip(s: str) -> bool:
+    s = (s or '').strip()
+    if '%' in s:  # зона IPv6 (`fe80::1%eth0`) — Python её принимает, а в ключ лимита её не берём
+        return False
+    try:
+        ipaddress.ip_address(s)
+        return True
+    except ValueError:
+        return False
+
+
 def _tau_nodes() -> list:
     if os.environ.get('TAUCLOUD_REAL_IP') != '1':
         return []
@@ -110,7 +131,7 @@ def _tau_nodes() -> list:
             n = ipaddress.ip_network(part, strict=False)
         except ValueError:
             continue  # негодное пропускаем: меньше доверия лучше ложного
-        if n.version == 4:
+        if n.version == 4 and n.prefixlen >= TAU_MIN_PREFIX:  # `/0`…`/7` — «узлом» стал бы весь мир (приёмка r5, Ж1)
             out.append(n)
     return out
 
@@ -131,20 +152,21 @@ def real_ip(xff: str, xreal: str = '') -> str:
     (адрес и не узел), нет и его — адрес узла (счёт с коэффициентом, см. `node_factor`). Имя заголовка Taucloud не названо — читаем оба."""
     parts = [p.strip() for p in (xff or '').split(',') if p.strip()]
     nodes = _tau_nodes()
-    if not nodes or not parts:
+    mode = _tau_mode()
+    if not nodes or not parts or mode is None or not _valid_ip(parts[-1]):
         return parts[0] if parts else ''
     peer = parts[-1]
     if not _is_node(peer, nodes):
         return peer
-    for p in reversed(parts[:-1]):
-        if not _is_node(p, nodes):
-            return p
-    r = (xreal or '').strip()
-    try:
-        ipaddress.ip_address(r)
-    except ValueError:
-        return peer
-    return peer if _is_node(r, nodes) else r
+    if mode != 'real-ip':
+        for p in reversed(parts[:-1]):
+            if _valid_ip(p) and not _is_node(p, nodes):  # негодное пропускаем: «мусор, узел» не даёт новый ключ на каждый запрос (приёмка r5, В2)
+                return p
+    if mode != 'xff':
+        r = (xreal or '').strip()
+        if _valid_ip(r) and not _is_node(r, nodes):
+            return r
+    return peer
 
 
 def node_factor(ip: str) -> int:
