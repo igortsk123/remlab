@@ -248,7 +248,7 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
     if vid == 'bez_hoda':
         return 'новое ХОД/ЖДУ/СДАЛ' if posle(sob, n, ('hod', 'zhdu', 'sdal'), por) else None
     if vid == 'vopros':
-        return 'ответ директора (zadacha otvet)' if any(e.get('epizod') == eid(ep['klyuch']) for e in posle(sob, n, ('otvet',))) else None
+        return 'ответ директора (zadacha otvet)' if any(e.get('epizod') == eid(ep['klyuch']) for e in posle(sob, n, ('otvet_vstavlen',))) else None
     if vid == 'stop':
         return 'ВОЗВРАТ/ОСВОБОДИЛ/ПАУЗА/ОТМЕНЕНА/ЗАКРЫТ' if posle(sob, n, ('vozvrat', 'osvobodil', 'pauza', 'otmenena', 'zakryt')) else None
     if vid == 'ne_prinyal':
@@ -464,6 +464,27 @@ def vstavit_v_panel(mashina, panel, tekst, run=subprocess.run, mashiny=None):
     return '' if r.returncode == 0 else puls.KODY.get(r.returncode, f'код {r.returncode} {(r.stderr or "").strip()[-120:]}')
 
 
+def proverit_v_panel(mashina, panel, tekst, run=subprocess.run):
+    """Виден ли текст ответа на экране окна (повтор после обрыва: не вставить дважды). → True | False | None (экран не прочитан)."""
+    import puls
+    sh = f'p={_q(panel)}; tmux list-panes -a -F "#{{pane_id}}" 2>/dev/null | grep -qxF "$p" || exit 4; tmux capture-pane -p -J -S -300 -t "$p"'
+    try:
+        r = run(puls.komanda(mashina, sh), capture_output=True, encoding='utf-8', errors='replace', timeout=60)
+    except (KeyError, OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return tekst_na_ekrane(tekst, r.stdout or '')
+
+
+def tekst_na_ekrane(tekst, ekran):
+    """Начало и конец текста (без различия переносов и пробелов) есть на экране. Короткий — целиком."""
+    n = ' '.join(tekst.split())
+    ekran = ' '.join(ekran.split())
+    chast = [n] if len(n) <= 160 else [n[:80], n[-80:]]
+    return all(ch in ekran for ch in chast)
+
+
 def _q(s):
     import shlex
     return shlex.quote(s)
@@ -527,7 +548,7 @@ def vhod_chitat_zhivoj(d, now, run=subprocess.run):
     return dict(sverka=zhurnal_vhod.sverka(zst, vhody, ev[0]['ts'], now), nedostupno=list(nedostupno))
 
 
-def komanda(cmd, x, d, now, out, baza=None, vstavka=None, otpravit=None):
+def komanda(cmd, x, d, now, out, baza=None, vstavka=None, otpravit=None, proverka=None):
     """`zadacha kvit <эпизод> dal <поручение> | zhdat <UTC> | zakryt`, `zadacha otvet <эпизод> «текст»`, `zadacha epizody` (открытые). Нужен --dt директора."""
     import rabochie as R
     now = ZZ.utc(now or datetime.now(timezone.utc))
@@ -564,14 +585,27 @@ def komanda(cmd, x, d, now, out, baza=None, vstavka=None, otpravit=None):
             raise ZZ.Otkaz(f'окно {ep["okno"]} не видно свежим снимком — ответ не вставлен')
         if v['sessiya'] != ep['sessiya'] and ep['sessiya']:
             raise ZZ.Otkaz(f'в окне {ep["okno"]} уже другая сессия — ответ не вставлен')
-        prichina = (vstavka or vstavit_v_panel)(m, v['panel'], tekst)
-        if prichina:
-            raise ZZ.Otkaz(f'ответ не вставлен в окно {ep["okno"]}: {prichina}')
+        oid = x.id or 'otvet-' + ep_id + '-' + ZZ.sha(tekst)[:8]
+        otkuda = f'{os.uname().nodename}:{os.environ.get("TMUX_PANE", "")}'
+        if any(e['cmd'] == 'otvet_vstavlen' and e.get('otvet_id') == oid for e in ev):
+            print(json.dumps(dict(ok=True, povtor=True, vstavleno=ep['okno'], tekst='ответ уже вставлен — второй раз не вставляю'), ensure_ascii=False), file=out)
+            return 0
         zs = zst['z'][ep['z']]
-        a = dict(Z=ep['z'], epizod=ep_id, vopros=ep['start_n'], tekst=tekst, dt=x.dt.strip(), kto=x.kto or 'директор', ver=zs['ver'],
-                 id=x.id or 'otvet-' + ep_id + '-' + ZZ.sha(tekst)[:8])
-        otv = ZZ.vypolnit('otvet', a, d, now, otkuda=f'{os.uname().nodename}:{os.environ.get("TMUX_PANE", "")}')
-        print(json.dumps(dict(otv, vstavleno=ep['okno']), ensure_ascii=False), file=out)
+        a = dict(Z=ep['z'], epizod=ep_id, vopros=ep['start_n'], tekst=tekst, dt=x.dt.strip(), kto=x.kto or 'директор', ver=zs['ver'], id=oid)
+        otv = ZZ.vypolnit('otvet', a, d, now, otkuda=otkuda)                          # 1. «отправляю» — В ЖУРНАЛ ДО вставки
+        if otv.get('povtor'):                                                         # прошлый вызов дошёл до записи, а до отметки «вставлен» — неизвестно: смотрим экран окна
+            est = (proverka or proverit_v_panel)(m, v['panel'], tekst)
+            if est is None:
+                raise ZZ.Otkaz(f'{oid}: был вызов «отправляю» без отметки «вставлен», экран окна {ep["okno"]} не прочитан — не знаю, вставлен ли ответ; повтори позже')
+        else:
+            est = False
+        if not est:
+            prichina = (vstavka or vstavit_v_panel)(m, v['panel'], tekst)             # 2. вставка
+            if prichina:
+                raise ZZ.Otkaz(f'ответ не вставлен в окно {ep["okno"]}: {prichina} (событие «отправляю» {oid} записано — повтор той же командой проверит экран)')
+        ver = ZZ.svernut(ZZ.chitat(d)[0])['z'][ep['z']]['ver']
+        otm = ZZ.vypolnit('otvet_vstavlen', dict(Z=ep['z'], epizod=ep_id, otvet_id=oid, tekst=tekst[:200], dt=x.dt.strip(), kto=x.kto or 'директор', ver=ver, id=oid + '-v'), d, now, otkuda=otkuda)   # 3. «вставлен»
+        print(json.dumps(dict(otv, vstavlen=otm.get('n'), vstavleno=ep['okno']), ensure_ascii=False), file=out)
         return 0
     finally:
         c.close()

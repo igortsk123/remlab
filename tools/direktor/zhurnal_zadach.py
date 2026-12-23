@@ -30,11 +30,11 @@ ZHDU_MAKS_CH = 4                         # «ЖДУ до» — не дальше
 OSVOBODIL_MAKS_CH = 24
 TEKST_MAKS = 300
 RAB = ('prinyal', 'hod', 'zhdu', 'sdal', 'stop')
-DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet')
+DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen')
 STATUS_CMD = ('novaya', 'import_novaya', 'ochered', 'naznacheno', 'prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil')   # события, что меняют статус Z
 IMENA = dict(novaya='НОВАЯ', ochered='ОЧЕРЕДЬ', naznacheno='НАЗНАЧЕНА', prinyal='ПРИНЯЛ', hod='ХОД', zhdu='ЖДУ', sdal='СДАЛ', stop='СТОП', zakryt='ЗАКРЫТ',
              otmenena='ОТМЕНЕНА', vozvrat='ВОЗВРАТ', pauza='ПАУЗА ВЛАДЕЛЬЦА', osvobodil='ОСВОБОДИЛ', privyazat='ПРИВЯЗКА', ne_zadacha='НЕ-ЗАДАЧА', smena_dt='СМЕНА ДИРЕКТОРА',
-             nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)', otvet='ОТВЕТ ДИРЕКТОРА')
+             nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)', otvet='ОТВЕТ ДИРЕКТОРА', otvet_vstavlen='ОТВЕТ ВСТАВЛЕН')
 STATUSY = dict(novaya='NOVAYA', ochered='OCHERED', naznacheno='NAZNACHENA', prinyal='PRINYAL', hod='HOD', zhdu='ZHDU', sdal='SDAL', stop='STOP', zakryt='ZAKRYT', otmenena='OTMENENA')
 ZAKRYTYE = ('ZAKRYT', 'OTMENENA')
 RABOCHIE = ('PRINYAL', 'HOD', 'ZHDU')
@@ -333,6 +333,12 @@ def perehod(st, cmd, a, z, now, d):
         e.update(epizod=a['epizod'], por=zs['por'], tekst=tekst_ok(a))
         if a.get('vopros') is not None:
             e['vopros'] = a['vopros']
+    elif cmd == 'otvet_vstavlen':                                    # отметка «текст ответа дошёл до окна»: пишется ПОСЛЕ вставки; без неё эпизод вопроса не гаснет, а повтор проверяет экран
+        nuzhen(a, 'epizod', 'otvet_id')
+        zapis = st['ids'].get(a['otvet_id'])
+        if not zapis or (zapis[1] or {}).get('sobytie') != IMENA['otvet']:
+            raise Otkaz(f"отметка «вставлен»: события «отправляю» {a['otvet_id']} в журнале нет")
+        e.update(epizod=a['epizod'], otvet_id=a['otvet_id'])
     elif cmd == 'ochered':
         pass
     else:

@@ -161,6 +161,7 @@ def test_vopros_не_гаснет_ответом_на_другой_вопрос(
     h.rab('zhdu', W, m(1), kogo='директора', do='2026-12-24T03:00Z')
     h.shag(m(7))
     ZZ.vypolnit('otvet', dict(Z='Z1', id='o-чужой', dt=DT, ver=ZZ.sostoyanie(h.d)[0]['z']['Z1']['ver'], epizod='Eдругой', tekst='про другое'), h.d, m(8))
+    ZZ.vypolnit('otvet_vstavlen', dict(Z='Z1', id='o-чужой-v', dt=DT, ver=ZZ.sostoyanie(h.d)[0]['z']['Z1']['ver'], epizod='Eдругой', otvet_id='o-чужой'), h.d, m(8))
     h.shag(m(9))
     assert h.eps('vopros')[0]['sostoyanie'] == 'otkryt'
 
@@ -217,13 +218,14 @@ def test_vopros_otvet_вставка_в_окно_и_событие(h):
     x = type('X', (), dict(pos=[E.eid(ep['klyuch']), 'делай вариант', 'А'], dt=DT, kto='директор', id=None))()
     assert E.komanda('otvet', x, h.d, m(8), out, baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda mm, p, t: ins.append((mm, p, t)) or '') == 0
     assert ins == [('common', '%5', 'делай вариант А')]
-    ev = ZZ.chitat(h.d)[0][-1]
+    assert [e['cmd'] for e in ZZ.chitat(h.d)[0][-2:]] == ['otvet', 'otvet_vstavlen']       # «отправляю», затем «вставлен»
+    ev = ZZ.chitat(h.d)[0][-2]
     assert ev['cmd'] == 'otvet' and ev['epizod'] == E.eid(ep['klyuch']) and ev['por'] == 'Z1-n1' and ev['vopros'] == ep['start_n']
     h.shag(m(9))
     assert h.eps('vopros')[0]['sostoyanie'] == 'pogashen' and 'ответ директора' in h.eps('vopros')[0]['pogashen_pochemu']
 
 
-def test_otvet_не_вставлен_значит_события_нет(h):
+def test_otvet_не_вставлен_значит_нет_отметки_вставлен(h):
     W = h.v_hod()
     h.rab('zhdu', W, m(1), kogo='директора', do='2026-12-24T03:00Z')
     h.snim(m(7), [('рабочий 1', '%5', 'zhdyot', 's1')])
@@ -233,10 +235,119 @@ def test_otvet_не_вставлен_значит_события_нет(h):
     x = type('X', (), dict(pos=[E.eid(ep['klyuch']), 'ответ'], dt=DT, kto='д', id=None))()
     with pytest.raises(ZZ.Otkaz, match='не вставлен'):
         E.komanda('otvet', x, h.d, m(8), io.StringIO(), baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda *a: 'в окне открыт выбор')
-    assert len(ZZ.chitat(h.d)[0]) == n0 and h.eps('vopros')[0]['sostoyanie'] == 'otkryt'
+    assert [e['cmd'] for e in ZZ.chitat(h.d)[0][n0:]] == ['otvet'] and h.eps('vopros')[0]['sostoyanie'] == 'otkryt'     # «отправляю» записано, «вставлен» нет — эпизод открыт
+    h.shag(m(9))
+    assert h.eps('vopros')[0]['sostoyanie'] == 'otkryt'
     x.dt = 'чужой-ключ'
     with pytest.raises(ZZ.Otkaz, match='верный --dt'):
         E.komanda('otvet', x, h.d, m(8), io.StringIO(), baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda *a: '')
+
+
+def _vopros(h):
+    W = h.v_hod()
+    h.rab('zhdu', W, m(1), kogo='директора', do='2026-12-24T03:00Z')
+    h.snim(m(7), [('рабочий 1', '%5', 'zhdyot', 's1', m(1).isoformat())])
+    h.shag(m(7))
+    ep = h.eps('vopros')[0]
+    return ep, type('X', (), dict(pos=[E.eid(ep['klyuch']), 'вариант', 'Б'], dt=DT, kto='д', id=None))()
+
+
+def test_otvet_отправляю_записано_ДО_вставки(h):
+    ep, x = _vopros(h)
+    vid = []
+    def vstavka(mm, p, t):
+        vid.append([e['cmd'] for e in ZZ.chitat(h.d)[0]][-1])                         # что последнее в журнале В МОМЕНТ вставки
+        return ''
+    assert E.komanda('otvet', x, h.d, m(8), io.StringIO(), baza=str(h.tmp / 'rabochie.sqlite'), vstavka=vstavka) == 0
+    assert vid == ['otvet']
+
+
+def test_otvet_обрыв_между_вставкой_и_отметкой_повтор_не_вставляет_дважды(h, monkeypatch):
+    ep, x = _vopros(h)
+    ins = []
+    kw = dict(baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda mm, p, t: ins.append(t) or '')
+    nast = ZZ.vypolnit
+    def padaet(cmd, *a, **k):
+        if cmd == 'otvet_vstavlen':
+            raise OSError('обрыв ssh после вставки')
+        return nast(cmd, *a, **k)
+    monkeypatch.setattr(ZZ, 'vypolnit', padaet)
+    with pytest.raises(OSError):
+        E.komanda('otvet', x, h.d, m(8), io.StringIO(), **kw)
+    monkeypatch.setattr(ZZ, 'vypolnit', nast)
+    assert ins == ['вариант Б'] and h.eps('vopros')[0]['sostoyanie'] == 'otkryt'
+    out = io.StringIO()
+    assert E.komanda('otvet', x, h.d, m(9), out, proverka=lambda mm, p, t: True, **kw) == 0     # повтор: текст уже на экране окна
+    assert ins == ['вариант Б']                                                         # второй вставки нет
+    assert [e['cmd'] for e in ZZ.chitat(h.d)[0][-2:]] == ['otvet', 'otvet_vstavlen']
+    h.shag(m(10))
+    assert h.eps('vopros')[0]['sostoyanie'] == 'pogashen'
+
+
+def test_otvet_повтор_когда_на_экране_нет_вставляет_и_отмечает(h):
+    ep, x = _vopros(h)
+    ins = []
+    kw = dict(baza=str(h.tmp / 'rabochie.sqlite'))
+    with pytest.raises(ZZ.Otkaz, match='не вставлен'):
+        E.komanda('otvet', x, h.d, m(8), io.StringIO(), vstavka=lambda *a: 'в окне открыт выбор', **kw)
+    assert E.komanda('otvet', x, h.d, m(9), io.StringIO(), vstavka=lambda mm, p, t: ins.append(t) or '', proverka=lambda *a: False, **kw) == 0
+    assert ins == ['вариант Б']
+    assert [e['cmd'] for e in ZZ.chitat(h.d)[0]].count('otvet') == 1                    # «отправляю» одно: тот же ID, не дубль
+
+
+def test_otvet_повтор_экран_не_прочитан_ничего_не_вставляет(h):
+    ep, x = _vopros(h)
+    ins = []
+    kw = dict(baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda mm, p, t: ins.append(t) or '')
+    with pytest.raises(ZZ.Otkaz, match='не вставлен'):
+        E.komanda('otvet', x, h.d, m(8), io.StringIO(), baza=kw['baza'], vstavka=lambda *a: 'нет связи')
+    with pytest.raises(ZZ.Otkaz, match='не знаю, вставлен ли'):
+        E.komanda('otvet', x, h.d, m(9), io.StringIO(), proverka=lambda *a: None, **kw)
+    assert ins == [] and 'otvet_vstavlen' not in [e['cmd'] for e in ZZ.chitat(h.d)[0]]
+
+
+def test_otvet_уже_вставленный_не_вставляется_снова(h):
+    ep, x = _vopros(h)
+    ins = []
+    kw = dict(baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda mm, p, t: ins.append(t) or '')
+    assert E.komanda('otvet', x, h.d, m(8), io.StringIO(), **kw) == 0
+    n = len(ZZ.chitat(h.d)[0])
+    out = io.StringIO()
+    x2 = type('X', (), dict(pos=x.pos, dt=DT, kto='д', id=None))()
+    x2.pos = [E.eid(ep['klyuch']), 'вариант', 'Б']
+    h.c.execute("UPDATE epizody SET sostoyanie='otkryt', pogashen_pochemu=NULL")      # эпизод ещё не успел погаснуть — повтор команды
+    h.c.commit()
+    assert E.komanda('otvet', x2, h.d, m(9), out, **kw) == 0
+    assert ins == ['вариант Б'] and len(ZZ.chitat(h.d)[0]) == n and json.loads(out.getvalue())['povtor'] is True
+
+
+def test_otvet_vstavlen_без_отправляю_отказ(h):
+    h.v_hod()
+    ver = ZZ.sostoyanie(h.d)[0]['z']['Z1']['ver']
+    with pytest.raises(ZZ.Otkaz, match='«отправляю»'):
+        ZZ.vypolnit('otvet_vstavlen', dict(Z='Z1', id='v1', dt=DT, ver=ver, epizod='Eabcde', otvet_id='нет-такого'), h.d, m(1))
+    with pytest.raises(ZZ.Otkaz, match='«отправляю»'):
+        ZZ.vypolnit('otvet_vstavlen', dict(Z='Z1', id='v2', dt=DT, ver=ver, epizod='Eabcde', otvet_id=ZZ.chitat(h.d)[0][1]['id']), h.d, m(1))
+
+
+def test_tekst_na_ekrane():
+    assert E.tekst_na_ekrane('вариант Б', '> вариант   Б\n\nещё')
+    assert not E.tekst_na_ekrane('вариант Б', '> вариант А')
+    assert E.tekst_na_ekrane('вариант\n  Б', '> вариант Б')                                 # в тексте перенос/лишние пробелы — на экране один пробел
+    dlinnyj = 'слово ' * 80
+    assert E.tekst_na_ekrane(dlinnyj, '> ' + dlinnyj.replace('слово слово', 'слово\n  слово'))      # перенос строк экрана не мешает
+    assert not E.tekst_na_ekrane(dlinnyj + 'конец', '> ' + dlinnyj)
+
+
+def test_proverit_v_panel_коды_возврата():
+    R = lambda rc, out='': (lambda *a, **k: type('P', (), dict(returncode=rc, stdout=out, stderr=''))())
+    assert E.proverit_v_panel('common', '%5', 'вариант Б', run=R(0, '> вариант Б')) is True
+    assert E.proverit_v_panel('common', '%5', 'вариант Б', run=R(0, '> другое')) is False
+    assert E.proverit_v_panel('common', '%5', 'вариант Б', run=R(4, '> вариант Б')) is None         # панели нет / ssh упал — «не знаю», не «вставлено»
+    def boom(*a, **k):
+        raise OSError('ssh')
+    assert E.proverit_v_panel('common', '%5', 'вариант Б', run=boom) is None
+    assert E.proverit_v_panel('нет-такой', '%5', 'вариант Б', run=R(0, '> вариант Б')) is None
 
 
 def test_stop_сразу_и_гаснет_возвратом(h):
@@ -753,7 +864,7 @@ def test_zadacha_otvet_через_main(h, tmp_path):
     kw = dict(baza=str(tmp_path / 'rabochie.sqlite'), vstavka=lambda mm, p, tx: ins.append((mm, p, tx)) or '')
     out = io.StringIO()
     assert ZZ.main(['otvet', E.eid(ep['klyuch']), 'вариант', 'Б', '--dt', DT], d=h.d, now=m(8), out=out, epizody_kw=kw) == 0
-    assert ins == [('common', '%5', 'вариант Б')] and ZZ.chitat(h.d)[0][-1]['cmd'] == 'otvet'
+    assert ins == [('common', '%5', 'вариант Б')] and ZZ.chitat(h.d)[0][-1]['cmd'] == 'otvet_vstavlen'
     assert json.loads(out.getvalue())['vstavleno'] == 'common/рабочий 1'
 
 
