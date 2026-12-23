@@ -132,6 +132,24 @@ def test_odinakovye_razmery_podtverzhden_kartochkoj_sudim(tmp_path):
     assert FZ.podtverzhden('w:page h:page d:page', FZ.pravila()) and not FZ.podtverzhden('prior:2 prior:1', FZ.pravila())
 
 
+def test_odinakovye_razmery_tekst_fida_podtverzhdaet(tmp_path):
+    """Торшер 51×164×51, в фиде «Высота светильника 1,64м, диаметр абажура 51см» — метка снимается; такой же размер у соседа без текста — остаётся (директор ❓75)."""
+    R = FZ.pravila()
+    tekst = 'Высота светильника 1,64м, диаметр абажура 51см, диаметр основания 26см, сетевой шнур длиной 2м, с напольным выключателем'
+    assert FZ.podtverzhdeno_tekstom(tekst, [51, 164, 51], R)
+    assert not FZ.podtverzhdeno_tekstom(tekst, [42, 164, 42], R)                     # высота совпала, остальных мер в тексте нет
+    assert not FZ.podtverzhdeno_tekstom('шнур длиной 2м', [51, 164, 51], R) and not FZ.podtverzhdeno_tekstom('', [51, 164, 51], R)
+    glb(str(tmp_path / '5_1.glb'), (0, 0, 0), (4000, 9000, 4000), scale=0.0002)       # узкий торшер 0,8 : 1,8 : 0,8
+    glb(str(tmp_path / '5_2.glb'), (0, 0, 0), (10000, 9000, 10000), scale=0.0002)     # широкий: форма другая
+    glb(str(tmp_path / '5_3.glb'), (0, 0, 0), (4000, 9000, 4000), scale=0.0002)       # узкий, как первый, но текста в фиде нет
+    tsv = tmp_path / 'k.tsv'
+    tsv.write_text(f'msid\trol\tsh\tv\tg\tdims_source\tname\ttekst\n5_1\tторшер\t51\t164\t51\tparam:3\tТоршер А\t{tekst}\n5_2\tторшер\t51\t164\t51\tparam:3\tТоршер Б\t\n'
+                   '5_3\tторшер\t51\t164\t51\tparam:3\tТоршер В\t\n', encoding='utf-8')
+    rez = FZ.katalog(str(tsv), str(tmp_path))
+    assert rez[0]['kod'] != 'razmer_pod_voprosom' and rez[0]['primenimo']            # подтверждён текстом фида — судим по форме
+    assert [r['kod'] for r in rez[1:]] == ['razmer_pod_voprosom'] * 2                # соседи без текста: размер у разных по форме мешей — под вопросом
+
+
 def test_odinakovye_razmery_odnoj_formy_sudim(tmp_path):
     glb(str(tmp_path / '3_1.glb'), (0, 0, 0), (10000, 4000, 4000), scale=0.0002)
     glb(str(tmp_path / '3_2.glb'), (0, 0, 0), (10000, 4100, 4000), scale=0.0002)       # другой меш, форма та же — размер не подозрительный

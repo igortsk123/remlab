@@ -17,6 +17,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
 import struct
 import sys
 
@@ -137,7 +138,7 @@ def gabarit_glb(path: str) -> list[float]:
 
 
 def katalog(tsv: str, papka_rt: str, R: dict | None = None) -> list[dict]:
-    """Прогон по строкам `msid  rol  sh  v  g  [dims_source  [название]]` (см; sh = ширина, v = высота, g = глубина) и папке копий /rt/. Файла нет — строка «net_glb».
+    """Прогон по строкам `msid  rol  sh  v  g  [dims_source  [название  [текст фида]]]` (см; sh = ширина, v = высота, g = глубина) и папке копий /rt/. Файла нет — строка «net_glb».
     Размер под вопросом (приор по роли в `dims_source` или одинаковые Ш×В×Г у разных мешей разной формы) — `kod` «razmer_pod_voprosom», форму не судим."""
     R = R or pravila()
     rez = []
@@ -161,6 +162,7 @@ def katalog(tsv: str, papka_rt: str, R: dict | None = None) -> list[dict]:
                     gab = gabarit_glb(p)
                     rec.update(proverit(gab, karta, rol, R, ds))
                     rec.update(karta_sm=karta, gabarit=gab, mesh=os.path.realpath(p))
+                    rec['tekst_fida_sovpal'] = len(c) > 7 and podtverzhdeno_tekstom(c[7], karta, R)
             except (ValueError, KeyError, OSError) as e:
                 rec['kod'] = 'oshibka: ' + str(e)[:80]
             rez.append(rec)
@@ -181,13 +183,25 @@ def podtverzhden(dims_source: str | None, R: dict) -> bool:
     return any(t in toks for t in R.get('podtverzhdeno_istochniki', ['page', 'mcp']))
 
 
+def podtverzhdeno_tekstom(tekst: str | None, karta_sm, R: dict) -> bool:
+    """Размер каталога назван в тексте фида (поле «Особенности» или описание): «Высота светильника 1,64м, диаметр абажура 51см». Числа с «мм/см/м» → см; подтверждение —
+    высота каталога (В) есть в тексте и ещё одна мера (Ш или Г) тоже, в пределах `tekst_fida_dopusk_sm` (директор ❓75). Одного числа мало: оно могло быть чем угодно."""
+    chisla = []
+    for n, ed in re.findall(r'(\d+(?:[.,]\d+)?)\s*(мм|см|м)(?![а-яa-z])', (tekst or '').lower()):
+        chisla.append(float(n.replace(',', '.')) * {'мм': 0.1, 'см': 1.0, 'м': 100.0}[ed])
+    dop = R.get('tekst_fida_dopusk_sm', 1.0)
+    est = lambda x: any(abs(x - c) <= dop for c in chisla)       # noqa: E731
+    sh, v, g = karta_sm
+    return est(v) and (est(sh) or est(g))
+
+
 def odinakovye_razmery(rez: list[dict], R: dict) -> None:
     """Одни и те же Ш×В×Г у РАЗНЫХ мешей разной формы (≥ `forma_raznaya_max` друг от друга) — одному размеру не подходят оба: у серии (Citilux Solo, Плум) каталог
     пишет размер серии на все модели. Такие строки переводятся в «размер под вопросом» (не в замечание по форме): судить форму по ним нельзя (директор ❓64).
     Кроме строк, где размер подтверждён карточкой магазина (`podtverzhden`): там размер верный, расходятся меши (директор ❓74)."""
     gr: dict = {}
     for r in rez:
-        if r.get('primenimo') and r.get('gabarit') and not podtverzhden(r.get('dims_source'), R):
+        if r.get('primenimo') and r.get('gabarit') and not podtverzhden(r.get('dims_source'), R) and not r.get('tekst_fida_sovpal'):
             gr.setdefault(tuple(r['karta_sm']), []).append(r)
     for k, rows in gr.items():
         meshi: dict = {}
