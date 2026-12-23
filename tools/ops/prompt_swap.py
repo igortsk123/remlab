@@ -7,6 +7,9 @@
   ОТКАТ — той же командой с прежней версией из каталога: --opus tools/floorplan/prompty/opus/v3.md --zapis --osnovanie "откат"
   Z101 Г5: если меняется снимок /try (Opus) и замок включён, --zapis — только с --podpis <решение кнопки владельца> (иначе СТОП до записи;
   zhivoy_set без неё — код 4). Замка нет (до установки ворот) — переходный режим: zhivoy_set пишет с «ЗАМОК НЕ ВКЛЮЧЁН» (С9).
+  Подпись — на ТОТ ЖЕ кандидат (приёмка r8): 1) --sobrat — кандидат в voronka/versii-kandidat/prompt-<кто>-<версия>-<SHA12>, дым, печать «ДЛЯ ПОДПИСИ: sha_snimka,
+  sha_vorkera»; 2) владелец подписывает эти sha; 3) та же команда с --zapis --podpis — берёт эту же папку (сверив файлы), не пересобирая. Кандидат воспроизводим:
+  наложение — коммит с постоянными автором и датой (дата основы), папка без метки времени → те же входы дают те же SHA.
 
 ШАГИ. 1) файл проверен (не пуст, есть то, без чего код не разберёт ответ), версия свободна; 2) кандидат снимка = SHA ЖИВОГО снимка + только файлы промптов
 (git commit-tree, рабочая копия не меняется) → make_snapshot_sha; чужие правки main с промптом на сайт не уезжают; 3) кандидат против живого: отличаться вправе
@@ -27,6 +30,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -155,15 +159,63 @@ def sha_zhivogo(snap):
     return m.group(1)
 
 
+KTO_NALOZHENIE = {'GIT_AUTHOR_NAME': 'prompt_swap', 'GIT_AUTHOR_EMAIL': 'prompt_swap@remlab.invalid',
+                  'GIT_COMMITTER_NAME': 'prompt_swap', 'GIT_COMMITTER_EMAIL': 'prompt_swap@remlab.invalid'}
+
+
 def kommit_poverh(repo, baza, fajly, index, soobshchenie):
-    """Коммит = baza + fajly, через свой индекс: рабочую копию, её индекс и ветки не трогает."""
+    """Коммит = baza + fajly, через свой индекс: рабочую копию, её индекс и ветки не трогает.
+    Воспроизводим (Z101, подпись против кандидата): автор, коммиттер и обе даты постоянные (дата = дата коммита baza), без подписи gpg —
+    те же baza и fajly дают тот же SHA в любой запуск и на любой машине."""
     env = {**os.environ, 'GIT_INDEX_FILE': index}
     git(repo, 'read-tree', baza, env=env)
     for put, b in sorted(fajly.items()):
         blob = git(repo, 'hash-object', '-w', '--stdin', vhod=b)
         git(repo, 'update-index', '--add', '--cacheinfo', '100644,%s,%s' % (blob, put), env=env)
     tree = git(repo, 'write-tree', env=env)
-    return git(repo, 'commit-tree', tree, '-p', baza, '-m', soobshchenie)
+    kogda = '@%s +0000' % git(repo, 'show', '-s', '--format=%ct', baza)
+    env = {**os.environ, **KTO_NALOZHENIE, 'GIT_AUTHOR_DATE': kogda, 'GIT_COMMITTER_DATE': kogda}
+    return git(repo, '-c', 'commit.gpgSign=false', 'commit-tree', tree, '-p', baza, '-m', soobshchenie, env=env)
+
+
+def imya_kandidata(kto, versiya, overlay):
+    """Папка кандидата в воронке — без метки времени: тот же кандидат при тех же входах (sha_snimka подписи зависит и от пути папки)."""
+    return 'prompt-%s-%s-%s' % (kto, versiya, overlay[:12])
+
+
+def menyaetsya_do_sborki(zhivoj, P):
+    """Пути промптов, которые замена поменяет в снимке, — по файлам живого снимка, ДО сборки кандидата (для раннего СТОП «нужна подпись»)."""
+    def te_zhe(put, b):
+        try:
+            with open(os.path.join(zhivoj, put), 'rb') as f:
+                return f.read() == b
+        except OSError:
+            return False
+    return [p for p, b in sorted(P['fajly'].items()) if not te_zhe(p, b)]
+
+
+def sverit_kandidat(dest, snap_sha, zakr_sha=None):
+    """Уже собранная папка кандидата (шаг --sobrat): каждый файл SHA256SUMS на месте и совпал, собрана из того же SHA (и того же закрытого наложения)."""
+    sums = os.path.join(dest, 'SHA256SUMS')
+    bad, n = [], 0
+    try:
+        stroki = open(sums, encoding='utf-8').read().splitlines()
+    except OSError:
+        stroki = []
+    for line in stroki:
+        m = re.match(r'^([0-9a-f]{64})\s{2}(\S.*)$', line)
+        if not m:
+            continue
+        n += 1
+        fp = os.path.join(dest, m.group(2))
+        if not os.path.isfile(fp) or Z.sha_file(fp) != m.group(1):
+            bad.append(m.group(2))
+    if not n or bad:
+        raise Stop('папка кандидата %s уже есть, но не сходится с SHA256SUMS (%s) — убрать её (mv в ~/remlab-logs/_k-ubore/) и собрать заново'
+                   % (dest, ', '.join(bad[:5]) or 'SHA256SUMS пуст или нет'))
+    if sha_zhivogo(dest) != snap_sha or (zakr_sha and sha_zakrytogo_zhivogo(dest) != zakr_sha):
+        raise Stop('папка кандидата %s собрана не из %s — убрать её (mv в ~/remlab-logs/_k-ubore/) и собрать заново' % (dest, snap_sha[:9]))
+    return Z.sha_file(sums)
 
 
 def lishnie_otlichiya(raznica, kto):
@@ -215,7 +267,9 @@ def dym_vnutri(repo, snap, zadanie, rabota):
     ctx = TE.Ctx(wd, TE.resolve_snapshot(str(snap)), src.parent.name, wd / 'sheet.png', (wd / 'listing.txt').read_text(encoding='utf-8'),
                  lambda s: None, 300, sys.executable)
     ctx.slot, ctx.runs_base = False, None
-    ctx.agent_env = {**ctx.agent_env, 'OPUS_AGENT_CLAUDE': str(claude), 'OPUS_AGENT_LIMIT_CMD': str(limit)}
+    # заглушки вместо claude и счётчика — в окружение ЭТОГО процесса (только дым): agent_step зовёт раннер с env=_env(ctx, …) = os.environ + своё;
+    # поля ctx.agent_env с 0da4d9c69 нет (приёмка r8: дым падал на любом прогоне)
+    os.environ.update(OPUS_AGENT_CLAUDE=str(claude), OPUS_AGENT_LIMIT_CMD=str(limit))
     ushlo = {}
 
     def chat(model, msg, **kw):
@@ -261,6 +315,10 @@ def nuzhna_podpis(nashi, a, pointer):
     return bool(nashi and a.zapis and not getattr(a, 'podpis', None) and ZS.zamok_vklyuchen(zamok_iz(a), pointer))
 
 
+NUZHNA_PODPIS = ('снимок /try меняется (%s): включение на прод — только с подписью кнопки владельца (--podpis), Z101 Г5. Порядок: --sobrat (кандидат и sha '
+                 'для подписи) → подпись владельца → та же команда с --zapis --podpis. Без --zapis — сухой прогон')
+
+
 def zamok_iz(a):
     return os.path.abspath(getattr(a, 'zamok', None) or ZS.ZAMOK)
 
@@ -279,6 +337,9 @@ def zamena(a):
         raise Stop('--zapis без --osnovanie (слово владельца/директора для журнала) не делаю')
     if a.push and not a.zapis:
         raise Stop('--push без --zapis не бывает')
+    sobrat = bool(getattr(a, 'sobrat', False))
+    if sobrat and a.zapis:
+        raise Stop('--sobrat и --zapis — два шага: сперва --sobrat (SHA для подписи), потом --zapis --podpis')
     priv = zakrytyj_repo(a)
     zh_pre, base_priv = None, None
     if priv:                                                          # закрытый репо задан: идём им, только если живой снимок собран с ним (иначе прежний путь)
@@ -319,24 +380,31 @@ def zamena(a):
         raise Stop('живой снимок не читается или не сходится: %s' % e)
     with open(pointer, encoding='utf-8') as f:
         zhivoj_kak_v_ukazatele = f.readline().strip()
+    if nuzhna_podpis(menyaetsya_do_sborki(zhivoj, P), a, pointer):     # п.3 приёмки r8: СТОП ДО сборки и дыма — без папки кандидата и refs/snimki
+        raise Stop(NUZHNA_PODPIS % ', '.join(menyaetsya_do_sborki(zhivoj, P)))
     stamp = time.strftime('%Y%m%d-%H%M%S')
-    imya = '%s-prompt-%s-%s' % (stamp, kto, P['versiya'])
-    rabota = os.path.abspath(os.path.join(a.rabota, imya))
-    os.makedirs(rabota)
+    os.makedirs(os.path.abspath(a.rabota), exist_ok=True)              # рабочая папка — своя на запуск (два в одну секунду не сталкиваются); в кандидат не входит
+    rabota = tempfile.mkdtemp(prefix='%s-prompt-%s-%s-' % (stamp, kto, P['versiya']), dir=os.path.abspath(a.rabota))
 
     osn_sha = sha_zhivogo(zhivoj)
     overlay = kommit_poverh(koren, base_priv or osn_sha, {**P['drugoj'], **P['fajly']}, os.path.join(rabota, 'index'),
                             'снимок: промпт /try %s %s поверх живого' % (kto, P['versiya']))
     snap_sha = osn_sha if base_priv else overlay                      # что собирает сборщик: SHA основного репо (+ закрытое наложение) или наложение на основной
     metka_repo = '%s+%s' % (osn_sha, overlay) if base_priv else overlay   # «SHA репо снимка» в журнале ZHIVOY
-    dest = os.path.join(voronka, 'versii-kandidat', imya) if a.zapis else os.path.join(rabota, 'kandidat')
+    imya = imya_kandidata(kto, P['versiya'], overlay)
+    v_voronku = a.zapis or sobrat
+    dest = os.path.join(voronka, 'versii-kandidat', imya) if v_voronku else os.path.join(rabota, 'kandidat')
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    if a.zapis:
+    if v_voronku:
         git(koren, 'update-ref', 'refs/snimki/%s' % imya, overlay)      # чтобы уборка git не съела коммит живого снимка
-    extra = [x for k, v in (('--base-2234', a.base_2234), ('--base-2105', a.base_2105), ('--list', a.list)) if v for x in (k, v)] + (['--bez-pravok'] if a.bez_pravok else [])
-    skazat('кандидат: собираю из SHA живого + промпты (%s)…' % overlay[:9])
-    zakr = ['--private-repo', koren, '--private-sha', overlay] if base_priv else []
-    zapusk([a.py, '-I', os.path.join(repo, 'tools/ops/make_snapshot_sha.py'), snap_sha, dest, '--ne-dlya-vklyucheniya', '--repo', repo, *zakr, *extra], 'снимок не собрался')
+    if v_voronku and os.path.exists(dest):                            # шаг 2 после --sobrat: та же папка — та же подпись; не пересобираем
+        sverit_kandidat(dest, snap_sha, overlay if base_priv else None)
+        skazat('кандидат: папка %s уже собрана из того же SHA — файлы сходятся, не пересобираю' % dest)
+    else:
+        extra = [x for k, v in (('--base-2234', a.base_2234), ('--base-2105', a.base_2105), ('--list', a.list)) if v for x in (k, v)] + (['--bez-pravok'] if a.bez_pravok else [])
+        skazat('кандидат: собираю из SHA живого + промпты (%s)…' % overlay[:9])
+        zakr = ['--private-repo', koren, '--private-sha', overlay] if base_priv else []
+        zapusk([a.py, '-I', os.path.join(repo, 'tools/ops/make_snapshot_sha.py'), snap_sha, dest, '--ne-dlya-vklyucheniya', '--repo', repo, *zakr, *extra], 'снимок не собрался')
     lishnie, nashi = lishnie_otlichiya(ZS.sravnit(zhivoj, dest), kto)
     if lishnie:
         raise Stop('кандидат отличается от живого не только промптами: %s%s. Это не экспресс-замена — включать обычным путём (zhivoy_set)'
@@ -364,12 +432,16 @@ def zamena(a):
         cmd += ['--zamok', zamok_iz(a)]                                # тот же замок, по которому nuzhna_podpis решала (С9)
         return zapusk(cmd + (['--zapis'] if zapis else []), 'zhivoy_set')
 
-    if nuzhna_podpis(nashi, a, pointer):                               # Г5/С9: замок включён, без кнопки zhivoy_set vkl --zapis даст код 4 — не коммитить зря
-        raise Stop('снимок /try меняется (%s): включение на прод — только с подписью кнопки владельца (--podpis), Z101 Г5. Без --zapis — сухой прогон'
-                   % ', '.join(nashi))
+    if nuzhna_podpis(nashi, a, pointer):                               # Г5/С9 страховка (основной СТОП — до сборки): без кнопки zhivoy_set vkl --zapis даст код 4
+        raise Stop(NUZHNA_PODPIS % ', '.join(nashi))
     if nashi:
         vkl(False)                                                  # договор «репо ↔ снимок» и сверка — до любой записи
         skazat('zhivoy_set (проверка): сходится')
+    if sobrat:
+        skazat('ДЛЯ ПОДПИСИ · deystvie vkl · sha_snimka %s · sha_vorkera %s · папка %s' % (Z.sha_file(os.path.join(dest, 'SHA256SUMS')), metka_repo, dest))
+        skazat('СОБРАНО · ничего не включено и не закоммичено. Дальше: подпись владельца на эти sha → та же команда с --zapis --osnovanie … --podpis <файл> '
+               '(возьмёт эту же папку)')
+        return 0
     otkat = 'prompt_swap.py --%s %s/%s/%s.md --zapis --osnovanie "откат"%s' % (kto, KATALOG_REPO, kto, P['staraya'], ' --private-repo %s' % koren if base_priv else '')
     if not a.zapis:
         skazat('СУХО · ничего на бою и в репо не менял. С --zapis: %s + коммит, затем включение снимка. Рабочая папка: %s' % (', '.join(sorted(P['fajly'])), rabota))
@@ -419,6 +491,7 @@ def main(argv=None):
     ap.add_argument('--zapis', action='store_true')
     ap.add_argument('--osnovanie', default='')
     ap.add_argument('--podpis', metavar='ФАЙЛ', help='Z101 Г5: решение кнопки владельца (JSON + ФАЙЛ.sig) для zhivoy_set vkl; без него --zapis с заменой снимка — СТОП')
+    ap.add_argument('--sobrat', action='store_true', help='Z101: собрать кандидат в воронку, дым, напечатать sha для подписи владельца; запись — потом с --zapis --podpis')
     ap.add_argument('--push', action='store_true')
     ap.add_argument('--zadanie')
     ap.add_argument('--repo', default=ROOT)
