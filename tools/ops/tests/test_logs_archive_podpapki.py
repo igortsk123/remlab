@@ -200,6 +200,54 @@ def test_move_one_refuses_when_fresh_file_appeared(world):
     assert not ok and 'свежий файл' in line and not (src / 'konv' / 'k5-old').is_symlink()
 
 
+def test_ne_trogat_masks_exclude_folders_and_their_subdirs(world):
+    src, dst, repo, r = world
+    build_konv(src)
+    mk(src / 'T-20261223-live' / 'sub-old', {'a.bin': 100}, 9)          # сама папка свежая (создана сейчас) → разбор по подпапкам
+    mk(src / 'T-20261222-live2', {'a.bin': 100}, 9)
+    os.utime(src / 'T-20261222-live2', (NOW - 9 * DAY, NOW - 9 * DAY))
+    todo, _ = cands(r, repo)
+    assert {'T-20261223-live/sub-old', 'T-20261222-live2'} <= set(names(todo))        # без масок уехали бы
+    r['skip'] = ['T-20261222*', 'T-20261223*']
+    todo, skipped = cands(r, repo)
+    assert not [n for n in names(todo) if n.startswith('T-2026122')] and 'konv/k5-old' in names(todo)
+    assert 'не трогать' in dict(skipped)['T-20261222-live2']
+
+
+def test_skip_glob_matches_top_part_of_sub_path():
+    assert la.skip_glob('T-20261223-live/sub-old', {'skip': ['T-20261223-live']}) == 'T-20261223-live'      # точная маска, не префикс
+    assert la.skip_glob('T-20261223-live', {'skip': ['T-20261223-live']}) == 'T-20261223-live'
+    assert la.skip_glob('T-20261223-live2/sub', {'skip': ['T-20261223-live']}) == ''
+    assert la.skip_glob('x/T-20261223-live', {'skip': ['T-20261223-live']}) == '' and la.skip_glob('a', {}) == ''
+
+
+def test_move_one_refuses_masked_name(world):
+    src, dst, repo, r = world
+    mk(src / 'T-20261223-live' / 'sub-old', {'a.bin': 100}, 9)
+    todo, _ = cands(r, repo)
+    c = next(x for x in todo if x['name'] == 'T-20261223-live/sub-old')
+    r['skip'] = ['T-20261223*']
+    ok, line = la.move_one(c, r, now=NOW, busy=lambda p: '', live=lambda: {})
+    assert not ok and 'не трогать' in line and not (src / 'T-20261223-live' / 'sub-old').is_symlink()
+
+
+def test_cli_ne_trogat_flag_reaches_rules(world, monkeypatch, capsys, tmp_path):
+    import json
+    src, dst, repo, r = world
+    mk(src / 'T-20261223-live' / 'sub-old', {'a.bin': 100}, 9)
+    rules =tmp_path / 'rules2.json'
+    rules.write_text(json.dumps({'archive': {'src': str(src), 'dst': str(dst), 'days': 5, 'min_hdd_free_gb': 0, 'never': []}}))
+    monkeypatch.setenv('LOGS_ARCHIVE_RULES', str(rules))
+    monkeypatch.setenv('LOGS_ARCHIVE_REPO', str(repo))
+    monkeypatch.setattr(la, 'busy_by', lambda p, proc_root='/proc', **kw: '')
+    monkeypatch.setattr(la, 'live_refs', lambda src, proc_root='/proc', heavy_dir=None, **kw: {})
+    assert la.main(['--days', '5', '--podpapki', '--podpapki-min-gb', '0']) == 0
+    assert 'перенесу T-20261223-live/sub-old' in capsys.readouterr().out
+    assert la.main(['--days', '5', '--podpapki', '--podpapki-min-gb', '0', '--ne-trogat', 'T-20261223*,T-20261222*']) == 0
+    out = capsys.readouterr().out
+    assert 'перенесу T-20261223-live' not in out and 'не трогать' in out
+
+
 def test_second_run_after_move_finds_nothing_new(world):
     src, dst, repo, r = world
     build_konv(src)

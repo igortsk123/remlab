@@ -38,7 +38,7 @@
 «на имя есть ссылка», не держит свои старые подпапки: каждая подпапка первого уровня разбирается теми же правилами (старше days по самому свежему файлу внутри; не названа ПУТЁМ
 `remlab-logs/<папка>/<подпапка>` в репозитории; не вход/выход живого прогона — `папка/подпапка`, а путь, названный ровно на папку (`папка/`), оставляет всю папку на месте;
 не занята процессом; не рабочая копия git; ≥ min-gb). Уезжает подпапка `папка/подпапка` (rsync, ссылка на месте — как папка), сама папка остаётся настоящей. Сухо по умолчанию; без ключа
-поведение прежнее. На HDD такая папка остаётся «перенос не завершён» (`half_moved`) — удаление с HDD (`--prune-hdd`) её не берёт.
+поведение прежнее. `--ne-trogat МАСКА,МАСКА` (например `T-20261222*,T-20261223*`) — папки первого уровня под маской не переносятся ни целиком, ни по подпапкам (живые задачи). На HDD такая папка остаётся «перенос не завершён» (`half_moved`) — удаление с HDD (`--prune-hdd`) её не берёт.
 УДАЛЕНИЕ СО ВТОРОГО ДИСКА (T-20261124-67; слово владельца TG 2685/2686 24.11): `--prune-hdd` — папки в `dst`, ПРОЛЕЖАВШИЕ там `hdd_prune.days` суток (14; считается от
 самого позднего из: свежий файл внутри, момент переноса = время ссылки на основном диске), КРОМЕ папок, на которые ссылается код (refs_scope), которые держит живой прогон
 и которые названы в ДЕЙСТВУЮЩЕМ плане (`.memory_bank/plans/*.md`, `status:` не completed/cancelled; нет `status:` — действующий). Сухо — всегда: список «удалил бы: N папок,
@@ -153,6 +153,16 @@ def protected_by(path: str, r: dict) -> str:
         root = os.path.realpath(os.path.expanduser(x))
         if rp == root or rp.startswith(root + os.sep) or root.startswith(rp.rstrip(os.sep) + os.sep):
             return root
+    return ''
+
+
+def skip_glob(name: str, r: dict) -> str:
+    """Маска из `r['skip']` (список масок имён папок первого уровня; CLI `--ne-trogat T-20261222*,T-20261223*`), под которую подходит name или его первая часть до `/`; нет — ''.
+    Папка под маской не переносится ни целиком, ни по подпапкам (живые задачи, директор 23.12)."""
+    top = name.split('/', 1)[0]
+    for g in r.get('skip') or []:
+        if fnmatch.fnmatchcase(top, g):
+            return g
     return ''
 
 
@@ -1080,6 +1090,9 @@ def candidates(r: dict, repo: str, now: float | None = None, refs=None, busy=Non
         if n in (r.get('never') or []):
             skipped.append((n, 'в never'))
             continue
+        if skip_glob(n, r):
+            skipped.append((n, f'в списке «не трогать» ({skip_glob(n, r)})'))
+            continue
         hit = protected_by(p, r)
         if hit:
             skipped.append((n, f'защищено ({hit}): входы наборов'))
@@ -1243,6 +1256,8 @@ def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, 
     hit = protected_by(p, r)
     if hit:
         return False, f'❗ {n}: защищено ({hit}) — отказ переносить'
+    if skip_glob(n, r):
+        return False, f'{n}: в списке «не трогать» ({skip_glob(n, r)}) — пропуск'
     if os.path.islink(p) or not os.path.isdir(p):
         return False, f'{n}: уже не папка — пропуск'
     if newest_mtime(p, floor=now - float(r['days']) * 86400) >= now - float(r['days']) * 86400:
@@ -1778,6 +1793,8 @@ def main(argv: list) -> int:
         r['worktrees_block'] = False
     if '--podpapki' in argv:                                  # 23.12: подпапки «свежих» и названных по имени папок разбираются отдельно (podpapki_candidates)
         r['podpapki'] = True
+    if '--ne-trogat' in argv and argv.index('--ne-trogat') + 1 < len(argv):    # маски имён папок первого уровня, которые не переносим вовсе (живые задачи)
+        r['skip'] = [g for g in argv[argv.index('--ne-trogat') + 1].split(',') if g]
     if '--podpapki-min-gb' in argv and argv.index('--podpapki-min-gb') + 1 < len(argv):
         r['podpapki_min_gb'] = float(argv[argv.index('--podpapki-min-gb') + 1])
     repo = os.environ.get('LOGS_ARCHIVE_REPO') or ROOT
