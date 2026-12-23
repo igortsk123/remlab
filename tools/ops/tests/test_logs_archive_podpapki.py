@@ -301,3 +301,85 @@ def test_cli_dry_run_shows_subdirs_and_apply_moves(world, monkeypatch, capsys, t
     monkeypatch.setattr(la, 'hdd_free_gb', lambda d: 1000.0)
     assert la.main(['--days', '5', '--podpapki', '--podpapki-min-gb', '0', '--apply']) == 0
     assert (src / 'konv' / 'k5-old').is_symlink() and not (src / 'konv').is_symlink() and (dst / 'konv' / 'k5-old' / 'a.bin').exists()
+
+
+def age_all(path: Path, days: float) -> None:
+    """Состарить папку и всё внутри, включая сами ссылки (lstat): ссылка, поставленная переносом, иначе вечно «свежая»."""
+    t = NOW - days * DAY
+    for dp, dn, fn in os.walk(path, topdown=False):
+        for x in dn + fn:
+            os.utime(os.path.join(dp, x), (t, t), follow_symlinks=False)
+    os.utime(path, (t, t), follow_symlinks=False)
+
+
+def neutral_plan(repo: Path) -> None:
+    """У общей фикстуры в плане назван путь `remlab-logs/konv/k5-ref` — он держит папку konv; здесь нужна папка, которую никто не называет."""
+    (repo / 'plan.md').write_text('ничего про логи\n')
+    g = ['git', '-C', str(repo), '-c', 'user.email=a@b', '-c', 'user.name=t']
+    subprocess.run(g + ['commit', '-qam', 'y'], check=True)
+
+
+def test_folder_with_moved_subdir_then_whole_folder_moves_too(world):
+    """Приёмка р4 (23.12): подпапку унесли (на месте ссылка на HDD), потом состарилась вся папка — раньше rsync падал с кодом 23 каждую ночь
+    («could not make way for new symlink»), папка не уезжала никогда. Теперь свои ссылки обходятся и убираются: папка уезжает целиком."""
+    src, dst, repo, r = world
+    neutral_plan(repo)
+    k = mk(src / 'konv', {'big/a.bin': 4000, 'old.log': 10}, 9)
+    touch_now(k / 'journal.log')                                        # ночь 1: папка свежая, подпапка старая
+    todo, _ = cands(r, repo)
+    assert names(todo) == ['konv/big']
+    ok, line = la.move_one(todo[0], r, now=NOW, busy=lambda p: '', live=lambda: {})
+    assert ok, line
+    assert (src / 'konv' / 'big').is_symlink()
+    age_all(k, 9)                                                       # ночь 2: прошло время, журнал тоже старый
+    todo, _ = cands(r, repo)
+    assert names(todo) == ['konv'], names(todo)
+    ok, line = la.move_one(todo[0], r, now=NOW, busy=lambda p: '', live=lambda: {})
+    assert ok, line
+    assert (src / 'konv').is_symlink() and os.readlink(src / 'konv') == str(dst / 'konv')
+    assert (src / 'konv' / 'big' / 'a.bin').read_bytes() == b'x' * 4000          # читается через новую ссылку, не оборвано
+    assert (dst / 'konv' / 'big' / 'a.bin').exists() and (dst / 'konv' / 'old.log').exists() and not (dst / 'konv' / 'big').is_symlink()
+
+
+def test_own_links_takes_only_links_into_target_with_data(tmp_path):
+    p, target = tmp_path / 'konv', tmp_path / 'hdd' / 'konv'
+    p.mkdir()
+    (target / 'big').mkdir(parents=True)
+    (target / 'a*b').mkdir()
+    (p / 'big').symlink_to(target / 'big')                                 # своя
+    (p / 'a*b').symlink_to(target / 'a*b')                                 # своя, но с шаблонным знаком — rsync понял бы как маску
+    (p / 'gone').symlink_to(target / 'gone')                               # ведёт в HDD, а данных там нет
+    (p / 'other').symlink_to(tmp_path)                                     # чужая: в другое место
+    (p / 'rel').symlink_to('../hdd/konv/big')                              # чужая: относительная
+    (p / 'plain').mkdir()
+    (target / 'dup').mkdir()
+    (p / 'dup').symlink_to(tmp_path)                                       # чужая, хотя на HDD одноимённые данные есть: ведёт не туда
+    assert la.own_links(str(p), str(target)) == ['big']
+
+
+def test_subdir_move_does_not_look_for_own_links(world):
+    """Исключения нужны только при переносе всей папки (в имени нет `/`); подпапка переносится как раньше."""
+    src, dst, repo, r = world
+    neutral_plan(repo)
+    k = mk(src / 'konv' / 'sub', {'a.bin': 100}, 9)
+    (dst / 'konv' / 'sub' / 'lnk').mkdir(parents=True)
+    (k / 'lnk').symlink_to(dst / 'konv' / 'sub' / 'lnk')
+    age_all(k, 9)
+    touch_now(src / 'konv' / 'journal.log')                             # папка свежая → отбор идёт по подпапкам
+    seen = []
+    c = next(c for c in cands(r, repo)[0] if c['name'] == 'konv/sub')
+    la.move_one(c, r, now=NOW, busy=lambda p: '', live=lambda: {}, rsync=lambda cmd: (seen.append(cmd) or (0, '')))
+    assert seen and not any(x.startswith('--exclude') for x in seen[0]), seen
+
+
+def test_foreign_link_inside_folder_is_not_excluded(world):
+    """Ссылка не туда — прежнее поведение (rsync переносит её как есть); исключаем только свои."""
+    src, dst, repo, r = world
+    neutral_plan(repo)
+    k = mk(src / 'konv', {'a.bin': 100}, 9)
+    (k / 'other').symlink_to(src)
+    age_all(k, 9)
+    seen = []
+    ok, line = la.move_one(next(c for c in cands(r, repo)[0] if c['name'] == 'konv'), r, now=NOW, busy=lambda p: '', live=lambda: {},
+                           rsync=lambda cmd: (seen.append(cmd) or (0, '')))
+    assert not any(x.startswith('--exclude') for x in seen[0]), seen

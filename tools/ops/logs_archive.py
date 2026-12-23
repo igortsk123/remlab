@@ -1249,6 +1249,23 @@ def rsync_cause(err: str) -> str:
     return ' (' + lines[0][:160] + ')'
 
 
+def own_links(p: str, target: str) -> list:
+    """Имена ссылок первого уровня в `p`, которые уже ведут в `target/<имя>` (ровно туда, куда их положил перенос подпапки `--podpapki`).
+    Чужие ссылки (в другое место, относительные, битые вне target) не берутся — с ними rsync ведёт себя как раньше."""
+    res = []
+    try:
+        names_ = sorted(os.listdir(p))
+    except OSError:
+        return res
+    want = os.path.abspath(target)
+    for x in names_:
+        q = os.path.join(p, x)
+        if (os.path.islink(q) and os.readlink(q) == os.path.join(want, x) and os.path.exists(os.path.join(want, x))      # данные на HDD на месте
+                and not any(ch in x for ch in '*?[\\')):                                                                 # шаблонные знаки в имени rsync понял бы как маску
+            res.append(x)
+    return res
+
+
 def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, live=None) -> tuple[bool, str]:
     """Перенос одной папки: перепроверка → rsync → пустые каталоги → ссылка. (успех, строка). Данные удаляет только rsync после успешной копии."""
     p, n, dst = c['path'], c['name'], r['dst']
@@ -1284,11 +1301,18 @@ def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, 
         os.makedirs(target, exist_ok=True)
     except OSError as e:                                             # сбой одной папки не роняет проход
         return False, f'❗ {n}: не создать {target} ({type(e).__name__}: {str(e)[:100]}) — перенос не начат, данные на месте'
-    cmd = ['rsync', '-aH', '--remove-source-files', p + '/', target + '/']
+    ours = [] if sub else own_links(p, target)                       # --podpapki, ночь 1: подпапку унесли (ссылка на HDD), ночью 2 состарилась вся папка
+    cmd = ['rsync', '-aH', '--remove-source-files'] + [f'--exclude=/{x}' for x in ours] + [p + '/', target + '/']   # rsync не пытается «освободить место» под ссылку (код 23)
     res = (rsync or _run_rsync)(cmd)
     rc, err = res if isinstance(res, tuple) else (res, '')
     if rc != 0:
         return False, f'❗ {n}: rsync вернул {rc}{rsync_cause(err)} — ссылки нет, данные на месте и частично на HDD'
+    for x in ours:                                                   # свои ссылки уже указывают в нужное место на HDD; убрать, чтобы папка опустела и стала ссылкой целиком
+        try:
+            if os.path.islink(os.path.join(p, x)):
+                os.unlink(os.path.join(p, x))
+        except OSError:
+            pass
     for dp, dn, fn in os.walk(p, topdown=False, followlinks=False):
         try:
             os.rmdir(dp)                                      # только пустой; непустой — исключение, оставляем
