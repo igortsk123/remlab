@@ -166,3 +166,7 @@ data/logs/tokeny/
 # кэш Python под tools/scout не в репозиторий (совет 320: __pycache__ попал через git add -f и ломал «только чистый main»)
 tools/scout/**/__pycache__/
 tools/scout/**/*.pyc
+
+# Z118 (приёмка 23.12): закрытая папка проекта по умолчанию (tools/floorplan/private_dir.py) — промпты и пр. «как мы делаем»; только от корня,
+# чтобы не задеть заглушки tests/fixtures/private-stub/ и вложенные папки private/ у других
+/private/

@@ -1,6 +1,7 @@
 """Z118 Э0: закрытая папка проекта (`private_dir`) — путь промптов /try берётся оттуда, если файл там есть, иначе из репо (запасной путь до удаления из репо).
 Моделей не зовём, сети нет: временные папки pytest."""
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -88,3 +89,21 @@ def test_pravila_iz_zakrytoj_papki(tmp_path, monkeypatch):
     monkeypatch.setenv(PD.ENV, str(tmp_path))
     assert Path(L6._pravila_put('PRAVILA-labels7.txt')) == tmp_path / 'tools/floorplan/labels_try/PRAVILA-labels7.txt'
     assert Path(L6._pravila_put('PRAVILA-labels8b.txt')) == Path(L6.PRAVILA_DIR) / 'PRAVILA-labels8b.txt'   # там нет — из репо
+
+
+def _ignorirovan(rel):
+    r = subprocess.run(['git', 'check-ignore', '-q', rel], cwd=str(PD.REPO), capture_output=True)
+    assert r.returncode in (0, 1), 'git check-ignore: ' + r.stderr.decode('utf-8', 'replace')[:200]
+    return r.returncode == 0
+
+
+def test_zakrytaya_papka_v_gitignore():
+    # приёмка 23.12: `private/` — папка по умолчанию; без правила один git add -A унёс бы закрытые тексты в публичный репо
+    assert _ignorirovan('private/x')
+    assert _ignorirovan('private/tools/floorplan/prompty/AKTIVNYE.json')
+
+
+def test_gitignore_ne_zadevaet_zaglushki_i_chuzhie_private():
+    assert not _ignorirovan('tests/fixtures/private-stub/tools/floorplan/prompty/AKTIVNYE.json')
+    assert not _ignorirovan('tools/ops/private_ci.py')
+    assert not _ignorirovan('tools/ops/private_ci_zagotovka/job-private.yml.sample')
