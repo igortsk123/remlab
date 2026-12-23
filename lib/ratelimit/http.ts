@@ -2,10 +2,14 @@
 
 import { NextResponse } from "next/server";
 import { checkLimits, PRESETS, type LimitResult, type Rule } from "@/lib/ratelimit";
+import { isNodeIp, nodeFactor, parseNodes, taucloudClient, taucloudOn } from "@/lib/ratelimit/taucloud";
 
 /** Адрес клиента. Caddy без trusted_proxies ЗАМЕНЯЕТ X-Forwarded-For реальным адресом,
- *  подделать первое значение снаружи нельзя. Без заголовка (локально) — "local". */
-export function clientIp(h: Headers): string {
+ *  подделать первое значение снаружи нельзя. Без заголовка (локально) — "local".
+ *  За выключателем `TAUCLOUD_REAL_IP=1` (по умолчанию выкл.) — вход через узлы Taucloud: адрес человека из цепочки справа, узлы пропускаются (`lib/ratelimit/taucloud.ts`). */
+export function clientIp(h: Headers, env = process.env): string {
+  const t = taucloudClient(h, env);
+  if (t) return t.ip;
   const first = (h.get("x-forwarded-for") ?? "").split(",")[0]?.trim();
   return first || h.get("x-real-ip") || "local";
 }
@@ -51,7 +55,7 @@ export type LimitSubject = {
 };
 
 export function limitSubject(h: Headers, env = process.env): LimitSubject {
-  const ip = clientIp(h);
+  const ip = clientIp(h, env);
   const ru = ruEntryHost(h, env);
   if (!ru) return { key: ip, ip, ru: null, by: "ip" };
   const v = visitorId(h);
@@ -66,11 +70,19 @@ export function forwardKey(h: Headers, env = process.env): string {
   return s.ru ? s.key : s.ip === "local" ? "" : s.ip;
 }
 
+/** Taucloud (выключатель `TAUCLOUD_REAL_IP=1`): адрес остался адресом узла (заголовка нет/сломан) — тысячи людей на одном адресе; лимит «с адреса» шире в `TAUCLOUD_NODE_FACTOR` раз
+ *  (50, как 80 → 4000 у SecRep). Платные суточные потолки (`paid:*`) не расширяются. Выключено или адрес не узла — правила те же, что были (тот же объект). */
+function widenForNode(ip: string, base: { paid: boolean; rules: Rule[] }, env: NodeJS.ProcessEnv): { paid: boolean; rules: Rule[] } {
+  if (!taucloudOn(env) || !isNodeIp(ip, parseNodes(env.TAUCLOUD_NODES))) return base;
+  const f = nodeFactor(env);
+  return { paid: base.paid, rules: base.rules.map((r) => (r.key.startsWith("paid:") ? r : { ...r, limit: r.limit * f })) };
+}
+
 /** Правила лимита запроса: обычные имена — как раньше (по адресу); русский вход — по коду посетителя + общий потолок имени. */
 export function rulesFor(h: Headers, preset: keyof typeof PRESETS, env = process.env): { paid: boolean; rules: Rule[] } {
   const s = limitSubject(h, env);
   const base = PRESETS[preset](s.key);
-  if (!s.ru) return base;
+  if (!s.ru) return widenForNode(s.ip, base, env);
   const wide = s.by === "none" ? factor("RUAPI_NONE_FACTOR", 5, env) : 1;
   const own = base.rules.map((r) => (r.key.startsWith("paid:") ? r : { ...r, limit: r.limit * wide }));
   const cap = PRESETS[preset](s.ru).rules.filter((r) => !r.key.startsWith("paid:"))

@@ -2,6 +2,13 @@
 	email admin@remont-lab.online
 	# Let's Encrypt (prod). Челлендж пройдёт по TLS-ALPN-01 на :443 (порт :80 закрыт снаружи).
 	acme_ca https://acme-v02.api.letsencrypt.org/directory
+	# TAUCLOUD (T-20261223-taucloud): вход через узлы Taucloud. Заголовку X-Forwarded-For доверяем ТОЛЬКО от адресов узлов (`caddy/taucloud-nodes.txt`, свежий список —
+	# https://www.taucloud.ru/api/ips-v4): от них Caddy оставляет цепочку и дописывает адрес узла в конец, от всех остальных — ЗАМЕНЯЕТ заголовок адресом соединения, как было.
+	# ВЫКЛЮЧАТЕЛЬ: список из TAUCLOUD_NODES (docker-compose.yml; через пробел). По умолчанию 192.0.2.1/32 — адрес из «документационной» сети TEST-NET-1, в интернете его нет:
+	# никто не доверенный, поведение прежнее. Включить = TAUCLOUD_NODES в /opt/remlab/.env + `up -d caddy` + TAUCLOUD_REAL_IP=1 у приложения (по кнопке владельца).
+	servers {
+		trusted_proxies static {$TAUCLOUD_NODES:192.0.2.1/32}
+	}
 }
 
 # ПЕРЕЗАПУСК ПРИ ВЫКЛАДКЕ (T-20261106-66): каждая выкладка пересоздаёт контейнеры app/draft — 5–10 с имени в сети нет

@@ -21,6 +21,9 @@ services:
       - ./demo:/srv/demo:ro
       - caddy-data:/data
       - caddy-config:/config
+    environment:
+      # Taucloud: доверенные узлы для X-Forwarded-For (через пробел, см. caddy/taucloud-nodes.txt). По умолчанию — адрес из TEST-NET-1 = никому не доверяем (как было).
+      - TAUCLOUD_NODES=${TAUCLOUD_NODES:-192.0.2.1/32}
     networks: [remlab-net]
     mem_limit: 128m
     logging:
@@ -126,6 +129,11 @@ services:
       # «Поправить рамкой» на /try (Z44, владелец TG 7034 «79 да»): ручки `/api/trial/<id>/dorabotka|edits|nekorrektna`, кнопка «Редактировать» и табы на странице тура.
       # Значение в файле, не из .env (.env не трогаем). ВКЛЮЧЕНО (1) с К5в: цикл воркера /try берёт правки (worker.py process_oblast). Выкладывать ПОСЛЕ drop-in воркера pakardev (тот же флаг в окружении юнита) — иначе правки висят в очереди. Выключить — поставить 0 здесь и выложить.
       - TRIAL_DORABOTKA=1
+      # Taucloud (T-20261223-taucloud, `lib/ratelimit/taucloud.ts`): TAUCLOUD_REAL_IP=1 включает «адрес человека за узлом»; по умолчанию пусто = ВЫКЛ. Список узлов — тот же TAUCLOUD_NODES, что у Caddy.
+      - TAUCLOUD_REAL_IP=${TAUCLOUD_REAL_IP:-}
+      - TAUCLOUD_NODES=${TAUCLOUD_NODES:-}
+      - TAUCLOUD_IP_HEADER=${TAUCLOUD_IP_HEADER:-}
+      - TAUCLOUD_NODE_FACTOR=${TAUCLOUD_NODE_FACTOR:-}
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial
@@ -209,6 +217,11 @@ services:
     command: ["python", "draft_service.py"]
     working_dir: /app
     env_file: /opt/remlab/draft/.env
+    environment:
+      # Taucloud (T-20261223-taucloud, `lib/ratelimit/taucloud.ts`): TAUCLOUD_REAL_IP=1 включает «адрес человека за узлом»; по умолчанию пусто = ВЫКЛ. Список узлов — тот же TAUCLOUD_NODES, что у Caddy.
+      - TAUCLOUD_REAL_IP=${TAUCLOUD_REAL_IP:-}
+      - TAUCLOUD_NODES=${TAUCLOUD_NODES:-}
+      - TAUCLOUD_NODE_FACTOR=${TAUCLOUD_NODE_FACTOR:-}
     volumes:
       - /opt/remlab/test/share:/app/share
     networks:

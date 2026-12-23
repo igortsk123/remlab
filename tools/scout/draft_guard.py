@@ -2,6 +2,7 @@
 ссылки в страницах подборок и передача контакта в базу. Отдельным модулем — чтобы проверять
 без тяжёлого рендера: `python tools/scout/draft_guard.py --selftest`."""
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -96,10 +97,57 @@ def _factor(name: str, dflt: int) -> int:
         return dflt
 
 
+# ── Вход через Taucloud (T-20261223-taucloud; то же, что `lib/ratelimit/taucloud.ts`): выключатель `TAUCLOUD_REAL_IP=1` (по умолчанию выкл.), узлы — `TAUCLOUD_NODES`
+# (IPv4/сети через пробел или запятую), коэффициент «адрес остался адресом узла» — `TAUCLOUD_NODE_FACTOR` (50). Выключено — `real_ip` отдаёт ровно первое значение, как раньше.
+def _tau_nodes() -> list:
+    if os.environ.get('TAUCLOUD_REAL_IP') != '1':
+        return []
+    out = []
+    for part in re.split(r'[\s,]+', os.environ.get('TAUCLOUD_NODES', '')):
+        if not part:
+            continue
+        try:
+            n = ipaddress.ip_network(part, strict=False)
+        except ValueError:
+            continue  # негодное пропускаем: меньше доверия лучше ложного
+        if n.version == 4:
+            out.append(n)
+    return out
+
+
+def _is_node(ip: str, nodes: list) -> bool:
+    try:
+        a = ipaddress.ip_address(ip.strip())
+    except ValueError:
+        return False
+    if a.version == 6 and a.ipv4_mapped is not None:
+        a = a.ipv4_mapped
+    return a.version == 4 and any(a in n for n in nodes)
+
+
+def real_ip(xff: str) -> str:
+    """Адрес человека из `X-Forwarded-For`. Выкл. — первое значение (как было). Вкл. — цепочка справа, узлы Taucloud пропускаются, первый не-узел — человек;
+    вся цепочка из узлов — первое значение (адрес узла: счёт идёт с коэффициентом, см. `node_factor`)."""
+    parts = [p.strip() for p in (xff or '').split(',') if p.strip()]
+    nodes = _tau_nodes()
+    if not nodes or not parts:
+        return parts[0] if parts else ''
+    for p in reversed(parts):
+        if not _is_node(p, nodes):
+            return p
+    return parts[0]
+
+
+def node_factor(ip: str) -> int:
+    """Во сколько раз лимит «с адреса» шире: адрес — адрес узла Taucloud (выкл. или не узел — 1)."""
+    nodes = _tau_nodes()
+    return _factor('TAUCLOUD_NODE_FACTOR', 50) if nodes and _is_node(ip, nodes) else 1
+
+
 def limit_key(headers) -> tuple[str, str, str]:
     """(ключ счёта, имя русского входа, способ) запроса. Способ: `ip` | `visitor` | `none` | `app` (ключ `ru:…` пришёл от приложения).
     Адреса нет (внутренний вызов) — пустой ключ: счёта нет, как раньше."""
-    xff = (headers.get('X-Forwarded-For') or '').split(',')[0].strip()
+    xff = real_ip(headers.get('X-Forwarded-For') or '')
     if not xff:
         return '', '', 'ip'
     if xff.startswith('ru:'):
@@ -119,7 +167,7 @@ def limit_allowed(headers, kind: str, now: float | None = None, ru_only: bool = 
     if not key:
         return True
     if how == 'ip':
-        return True if ru_only else ip_allowed(key, kind, now)
+        return True if ru_only else ip_allowed(key, kind, now, node_factor(key))
     # общий потолок имени — ПЕРВЫМ: исчерпан — отказ, индивидуальный счётчик (новый код посетителя) не создаётся; пишется всё разом или ничего
     own = (key, kind, _factor('RUAPI_NONE_FACTOR', 5) if key == 'ru:none' else 1)
     return _allow_all([('ru-agg:' + ru, kind, _factor('RUAPI_NAME_FACTOR', 20)), own], now)

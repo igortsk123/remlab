@@ -37,7 +37,7 @@ MAX_BOT = os.environ.get('SHARE_MAX_BOT', '')
 SMS_GATE = os.environ.get('SHARE_SMS_GATE', '')   # шлюз СМС; пусто — канал не подключён
 esc = html.escape
 from draft_guard import (ALLOWED_ORIGINS, PUB_FILE, TRIM_STATS_FILE, ip_allowed, limit_allowed, load_pub,  # noqa: E402
-                         queue_eta, registry_room_fields, registry_trim, safe_url, save_share_request, trim_stats_update)
+                         queue_eta, real_ip, registry_room_fields, registry_trim, safe_url, save_share_request, trim_stats_update)
 from draft_jobs import JobStore, public_view  # noqa: E402
 import draft_trial as DT  # noqa: E402
 from post_stall import StallWatch  # noqa: E402
@@ -650,8 +650,7 @@ class H(BaseHTTPRequestHandler):
     def client_ip(self) -> str:
         """Адрес человека. Caddy (без trusted_proxies) кладёт в X-Forwarded-For реальный адрес
         клиента; внутренние вызовы (фоновое задание зовёт себя же) идут без заголовка — пусто."""
-        xff = (self.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
-        return xff
+        return real_ip(self.headers.get('X-Forwarded-For') or '')  # выкл. (по умолчанию) — первое значение, как было; Taucloud — см. `draft_guard.real_ip`
 
     def _frame_upload(self, n: int):
         """КАДР ИЗ БРАУЗЕРНОЙ СЦЕНЫ (demo-10, Codex 17.10 п.5): страница грузит каждый вид отдельным запросом — тело = JPEG, имя =

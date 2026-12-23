@@ -1,0 +1,146 @@
+"""T-20261223-taucloud: Caddy за узлами Taucloud. Блок `servers { trusted_proxies static {$TAUCLOUD_NODES:192.0.2.1/32} }` в обоих Caddyfile (боевой и новый прод):
+по умолчанию доверять нечем (адрес из TEST-NET-1) — Caddy ЗАМЕНЯЕТ X-Forwarded-For адресом соединения, как было; со списком узлов — цепочка от узла сохраняется и адрес узла
+дописывается в конец (приложение читает её справа: `lib/ratelimit/taucloud.ts`). Проверяет НАСТОЯЩИЙ Caddy (`caddy:2.8-alpine`, как на проде); нет Docker/образа — SKIPPED (досчитать на pakardev).
+Запуск: ~/venvs/ci-ops/bin/python -m pytest tools/ops/tests/test_caddy_taucloud.py"""
+from __future__ import annotations
+
+import http.client
+import importlib.util
+import json
+import os
+import re
+import socket
+import subprocess
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+FILES = {"Caddyfile": ROOT / "caddy" / "Caddyfile", "Caddyfile.rem-lab": ROOT / "caddy" / "Caddyfile.rem-lab"}
+IMAGE = "caddy:2.8-alpine"
+NODES_FILE = ROOT / "caddy" / "taucloud-nodes.txt"
+BLOCK = re.compile(r"^\tservers \{\n\t\ttrusted_proxies static \{\$TAUCLOUD_NODES:192\.0\.2\.1/32\}\n\t\}\n", re.M)
+
+
+def _docker_why():
+    if os.environ.get("PREPUSH_NODB_LOG"):
+        return "под prepush docker подменён — настоящий Caddy досчитать на pakardev"
+    r = subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True, text=True) if subprocess.run(["which", "docker"], capture_output=True).returncode == 0 else None
+    return None if r is not None and r.returncode == 0 else f"нет docker или образа {IMAGE}"
+
+
+@pytest.fixture
+def need_docker():
+    why = _docker_why()
+    if why:
+        pytest.skip(f"настоящий Caddy не проверен: {why}")
+
+
+def test_both_caddyfiles_carry_the_same_switch_block():
+    for name, p in FILES.items():
+        text = p.read_text(encoding="utf-8")
+        assert len(BLOCK.findall(text)) == 1, f"{name}: блок servers/trusted_proxies должен быть ровно один и с запасным адресом TEST-NET-1"
+        head = text[: text.index("\n}\n", text.index("acme_ca")) + 1]
+        assert BLOCK.search(head), f"{name}: блок должен стоять в ГЛОБАЛЬНЫХ настройках (первые фигурные скобки)"
+
+
+def test_nodes_file_is_a_clean_ipv4_list():
+    lines = [x.strip() for x in NODES_FILE.read_text(encoding="utf-8").splitlines() if x.strip() and not x.startswith("#")]
+    assert len(lines) >= 10 and len(set(lines)) == len(lines)
+    for x in lines:
+        assert re.fullmatch(r"(\d{1,3}\.){3}\d{1,3}", x) and all(int(o) <= 255 for o in x.split(".")), x
+
+
+def _adapt(path: Path, env: dict | None = None) -> dict:
+    cmd = ["docker", "run", "--rm", "-v", f"{path}:/etc/caddy/Caddyfile:ro"]
+    for k, v in (env or {}).items():
+        cmd += ["-e", f"{k}={v}"]
+    r = subprocess.run(cmd + [IMAGE, "caddy", "adapt", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-600:]
+    return json.loads(r.stdout)
+
+
+def _ranges(conf: dict) -> list[list[str]]:
+    return [s["trusted_proxies"]["ranges"] for s in conf["apps"]["http"]["servers"].values() if "trusted_proxies" in s]
+
+
+@pytest.mark.parametrize("name", list(FILES))
+def test_adapt_default_trusts_nobody_real(need_docker, name):
+    rs = _ranges(_adapt(FILES[name]))
+    assert rs and all(r == ["192.0.2.1/32"] for r in rs), rs
+
+
+@pytest.mark.parametrize("name", list(FILES))
+def test_adapt_with_nodes_trusts_exactly_them(need_docker, name):
+    nodes = [x.strip() for x in NODES_FILE.read_text(encoding="utf-8").splitlines() if x.strip() and not x.startswith("#")]
+    rs = _ranges(_adapt(FILES[name], {"TAUCLOUD_NODES": " ".join(nodes)}))
+    assert rs and all(r == nodes for r in rs), rs
+
+
+# ── живой Caddy: что уходит приложению в X-Forwarded-For ─────────────────────────────────────────────
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class _Echo(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = (self.headers.get("X-Forwarded-For") or "-").encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def _xff_seen_by_app(tmp: Path, env: dict | None, sent: str | None) -> str:
+    """Поднять Caddy с ГЛОБАЛЬНЫМ блоком из боевого файла, спросить с 127.0.0.1 (сеть host: Caddy видит соединение с 127.0.0.1) и вернуть X-Forwarded-For, дошедший до «приложения»."""
+    up = ThreadingHTTPServer(("127.0.0.1", 0), _Echo)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    port = _free_port()
+    block = BLOCK.search(FILES["Caddyfile"].read_text(encoding="utf-8")).group(0)
+    conf = tmp / "Caddyfile.t"
+    conf.write_text(f"{{\n\tauto_https off\n\tadmin off\n\thttp_port {port}\n{block}}}\nhttp://t:{port} {{\n\treverse_proxy 127.0.0.1:{up.server_port}\n}}\n")
+    name = f"taucloud-caddy-test-{uuid.uuid4().hex[:8]}"
+    cmd = ["docker", "run", "-d", "--rm", "--name", name, "--network", "host", "-v", f"{conf}:/etc/caddy/Caddyfile:ro"]
+    for k, v in (env or {}).items():
+        cmd += ["-e", f"{k}={v}"]
+    try:
+        r = subprocess.run(cmd + [IMAGE, "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", "/", headers={"Host": f"t:{port}", **({"X-Forwarded-For": sent} if sent else {})})
+        return c.getresponse().read().decode()
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+        up.shutdown()
+
+
+def test_live_default_replaces_header_with_connection_address(need_docker, tmp_path):
+    """Выключено (по умолчанию): что бы клиент ни прислал, приложение получает адрес соединения — как было."""
+    assert _xff_seen_by_app(tmp_path, None, "9.9.9.9") == "127.0.0.1"
+    assert _xff_seen_by_app(tmp_path, None, None) == "127.0.0.1"
+
+
+def test_live_peer_not_in_list_is_still_replaced(need_docker, tmp_path):
+    """Список есть, но соединение пришло не от узла — подделка заголовка с улицы не проходит."""
+    assert _xff_seen_by_app(tmp_path, {"TAUCLOUD_NODES": "5.180.47.168 87.228.32.93"}, "9.9.9.9") == "127.0.0.1"
+
+
+def test_live_peer_is_a_node_header_kept_and_node_appended(need_docker, tmp_path):
+    """Соединение от узла: цепочка сохранена, адрес узла дописан в конец — приложение берёт человека справа от узлов."""
+    assert _xff_seen_by_app(tmp_path, {"TAUCLOUD_NODES": "127.0.0.1/32"}, "9.9.9.9") == "9.9.9.9, 127.0.0.1"
+    assert _xff_seen_by_app(tmp_path, {"TAUCLOUD_NODES": "127.0.0.1"}, "6.6.6.6, 9.9.9.9") == "6.6.6.6, 9.9.9.9, 127.0.0.1"
