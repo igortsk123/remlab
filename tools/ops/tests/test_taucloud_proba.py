@@ -62,3 +62,21 @@ def test_only_reading_commands():
             assert "NS" in c
     src = open(P.__file__, encoding="utf-8").read()
     assert "Authorization" not in src and "token" not in src.lower()
+
+
+def test_mixed_ns_is_not_taucloud():
+    """Часть NS — Taucloud, часть — старый хостер: домен ещё не переключён целиком — не готов."""
+    ns = {("remont-lab.online", "1.1.1.1"): "ns.taucloud.ru.\nns63.domaincontrol.com.\n",
+          ("remont-lab.online", "77.88.8.8"): "ns.taucloud.ru.\nns2.taucloud.ru.\n"}
+    z = P.proverit(("remont-lab.online",), run=fake(ns, HDR))[0]
+    s = P.stroka(z)
+    assert not P.gotov(z) and "1.1.1.1: не Taucloud" in s and "77.88.8.8: Taucloud" in s
+    assert P.main(["--domen", "remont-lab.online"], run=fake(ns, HDR)) == 1  # код выхода 1 и строка «не готовы»
+
+
+def test_ns_match_is_exact_domain_not_substring():
+    for plokho in (["evil-taucloud.ru"], ["taucloud.ru.evil.com"], ["nstaucloud.ru"], ["ns.taucloud.ru", "ns.example.com"], ["taucloud.ru.", "x.taucloud.com"]):
+        assert P.na_taucloud(plokho) == "не Taucloud", plokho
+    for horosho in (["taucloud.ru"], ["NS1.TauCloud.RU."], ["ns.taucloud.ru", "ns2.taucloud.ru"]):
+        assert P.na_taucloud(horosho) == "Taucloud", horosho
+    assert P.na_taucloud([]) == "NS пусто" and P.na_taucloud(None) == "нет ответа"

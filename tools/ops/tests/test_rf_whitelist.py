@@ -96,7 +96,7 @@ def test_proverit_and_status_refuse_on_stale_list(papka, capsys):
 
 
 def test_lock_refuses_address_not_in_list(papka):
-    for ip in ("89.167.127.0", "193.187.96.6", "77.88.64.1", "158.160.1.6", "10.0.0.1"):
+    for ip in ("89.167.127.0", "193.187.96.6", "77.88.64.1", "158.160.1.6"):
         ok, why = W.razreshit_zapis("remont-lab.online", ip, papka, NOW)
         assert not ok and "нет в белом списке" in why, ip
 
@@ -161,3 +161,80 @@ def test_module_has_no_dns_or_taucloud_writes():
     src = open(W.__file__, encoding="utf-8").read()
     for bad in ("taucloud.ru", "Authorization", "token", "method=\"PUT\"", "method='PUT'", "POST"):
         assert bad not in src, bad
+
+
+def _spisok(tmp_path, cidr, ips="", now=NOW):
+    W.obnovit(tmp_path, fake_get(cidr=cidr, ips=ips or IPS), now)
+    return tmp_path
+
+
+def test_lock_ignores_too_wide_networks(tmp_path):
+    """Приёмка r4: `0.0.0.0/0` в источнике не должен разрешать всё. Короче /8 (IPv4) и /16 (IPv6) — не принимаем."""
+    papka = _spisok(tmp_path, "0.0.0.0/0\n::/0\n0.0.0.0/7\n128.0.0.0/1\n8.0.0.0/7\n2000::/3\n2a00::/12\n77.88.0.0/18\n")
+    for ip in ("8.8.8.8", "127.0.0.1", "::ffff:8.8.8.8", "2001:4860:4860::8888", "89.167.127.0"):
+        ok, why = W.razreshit_zapis("remont-lab.online", ip, papka, NOW)
+        assert not ok, (ip, why)
+    assert W.razreshit_zapis("remont-lab.online", "77.88.1.1", papka, NOW)[0]
+    seti, shir = W.zagruzit_i_shirokie(papka)
+    assert {str(n) for n in shir} == {"0.0.0.0/0", "::/0", "0.0.0.0/7", "128.0.0.0/1", "8.0.0.0/7", "2000::/3", "2a00::/12"}
+    assert all(n.prefixlen >= W.MIN_PREFIKS[n.version] for n in seti)
+
+
+def test_lock_wide_network_boundary_is_slash_8_and_slash_16(tmp_path):
+    papka = _spisok(tmp_path, "9.0.0.0/8\n2a02:6b8::/16\n")  # ровно на границе — годны
+    assert W.razreshit_zapis("x.test", "9.9.9.9", papka, NOW)[0]
+    assert W.razreshit_zapis("x.test", "2a02:6b8::5", papka, NOW)[0]
+    papka2 = _spisok(tmp_path / "b", "8.0.0.0/7\n2a02::/15\n9.0.0.0/8\n")  # на один бит шире — отброшены, /8 остался
+    assert not W.razreshit_zapis("x.test", "8.8.8.8", papka2, NOW)[0]
+    assert not W.razreshit_zapis("x.test", "2a02:6b8::5", papka2, NOW)[0]
+    assert W.razreshit_zapis("x.test", "9.9.9.9", papka2, NOW)[0]
+
+
+def test_wide_networks_do_not_leak_through_proverit_and_status(tmp_path, capsys):
+    papka = _spisok(tmp_path, "0.0.0.0/0\n77.88.0.0/18\n")
+    assert W.main(["--papka", str(papka), "proverit", "8.8.8.8"]) == 2
+    out = capsys.readouterr().out
+    assert "8.8.8.8\t8.8.8.8\tнет" in out and "слишком широких" in out and "0.0.0.0/0" in out
+    assert W.main(["--papka", str(papka), "status"]) == 0
+    assert "слишком широких" in capsys.readouterr().out
+
+
+def test_list_of_only_wide_networks_is_empty_and_refused(tmp_path):
+    papka = tmp_path / "p"
+    with pytest.raises(ValueError):  # обновление с одними широкими сетями старый список не заменяет
+        W.obnovit(papka, fake_get(cidr="0.0.0.0/0\n", ips="::/0\n"), NOW)
+    for f_, txt in zip(W.FAJLY, ("0.0.0.0/0\n", "::/0\n")):  # а если такой файл всё же лёг на диск
+        papka.mkdir(exist_ok=True)
+        (papka / f_).write_text(txt)
+    (papka / "meta.json").write_text(json.dumps({"skachano": NOW.isoformat(), "pravka": {}}))
+    ok, why = W.razreshit_zapis("x.test", "8.8.8.8", papka, NOW)
+    assert not ok and "пуст" in why and "широких" in why
+
+
+def test_lock_refuses_non_public_addresses_even_when_network_is_listed(tmp_path):
+    papka = _spisok(tmp_path, "10.0.0.0/8\n127.0.0.0/8\n192.168.0.0/16\n169.254.0.0/16\n224.0.0.0/8\n240.0.0.0/8\n100.64.0.0/10\n0.0.0.0/8\n::1/128\nfe80::/16\n77.88.0.0/18\n")
+    for ip in ("10.0.0.1", "127.0.0.1", "192.168.0.5", "169.254.1.1", "224.0.0.1", "240.0.0.1", "100.64.0.1", "0.0.0.0", "::1", "fe80::1",
+               "::ffff:127.0.0.1", "::ffff:10.0.0.1"):
+        ok, why = W.razreshit_zapis("remont-lab.online", ip, papka, NOW)
+        assert not ok and "не публичный" in why, (ip, why)
+        assert W.v_spiske(ip, W.zagruzit(papka)) is None, ip  # и `proverit` их «в списке» не покажет
+    assert W.razreshit_zapis("remont-lab.online", "77.88.1.1", papka, NOW)[0]
+
+
+def test_cli_refuses_wide_list_loopback(tmp_path, capsys):
+    papka = _spisok(tmp_path, "0.0.0.0/0\n77.88.0.0/18\n", now=datetime.now(timezone.utc))
+    for ip in ("8.8.8.8", "127.0.0.1", "::ffff:8.8.8.8"):
+        assert W.main(["--papka", str(papka), "zapis", "remont-lab.online", ip]) == 2, ip
+        assert "ОТКАЗ" in capsys.readouterr().out
+    assert W.main(["--papka", str(papka), "zapis", "remont-lab.online", "77.88.1.1"]) == 0
+
+
+def test_freshness_boundary_is_exactly_36_hours(papka):
+    """Скачан ровно 36 ч назад — ещё годен; на секунду позже — отказ (граница `>`, не `>=`)."""
+    assert W.SVEZHEST_CH == 36
+    granica = NOW + timedelta(hours=36)
+    assert W.sostoyanie(papka, granica)[0] and W.razreshit_zapis("x.test", "77.88.1.1", papka, granica)[0]
+    pozzhe = granica + timedelta(seconds=1)
+    ok, why = W.razreshit_zapis("x.test", "77.88.1.1", papka, pozzhe)
+    assert not W.sostoyanie(papka, pozzhe)[0] and not ok and "36 ч" in why and "obnovit" in why
+    assert W.razreshit_zapis("x.test", "77.88.1.1", papka, granica - timedelta(seconds=1))[0]

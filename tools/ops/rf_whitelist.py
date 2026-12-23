@@ -4,6 +4,9 @@
 Список — `hxehex/russia-mobile-internet-whitelist` (`cidrwhitelist.txt` + `ipwhitelist.txt`), собран сообществом; подтягивается раз в сутки (`obnovit`), рядом пишется `meta.json`:
 когда скачали и когда файл правили в источнике (дата последнего коммита). Отказ при любом сомнении (список пуст, не скачан, скачан давно, адрес не IPv4/IPv6, адреса нет в сетях).
 Дату правки источника показываем всегда; давняя правка — только предупреждение (список — подсказка, а не правда: secrep.ru работает и вне списка).
+Слишком широкие сети (короче /8 для IPv4 и /16 для IPv6, например `0.0.0.0/0`) в список не берём — иначе одна строка в источнике разрешила бы любой адрес; сколько отброшено — предупреждение в `status`.
+Адрес, который не публичный (loopback, частный, служебный, multicast, `::ffff:`-обёртка над таким) — отказ, даже если сеть в списке.
+Сторож: `tools/ops/tests/test_dns_zapis_zamok_storozh.py` — любой код записи DNS в `tools/` обязан сперва звать `zapis` и отказывать при отказе.
 
 Команды (код выхода: 0 — можно, 2 — отказ/нельзя, 3 — сбой чтения/сети):
   python3 tools/ops/rf_whitelist.py obnovit                 — скачать оба файла и дату правки (единственное, что ходит в сеть; только GET публичных адресов)
@@ -32,39 +35,65 @@ API = "https://api.github.com/repos/" + REPO + "/commits?path={}&per_page=1"
 PAPKA = Path(os.environ.get("RF_WHITELIST_DIR") or Path.home() / ".local" / "state" / "rf-whitelist")
 SVEZHEST_CH = 36  # список тянется раз в сутки; старше 36 ч — отказ (нельзя ставить запись по неизвестно каким данным)
 DAVNO_DNEJ = 120  # правка источника старше — предупреждение (не отказ)
+MIN_PREFIKS = {4: 8, 6: 16}  # сеть короче (шире) — не принимаем: `0.0.0.0/0` разрешил бы любой адрес
 
 
-def seti_iz_teksta(text: str) -> list:
-    """Сети из текста: строка = адрес или сеть, `#` и пустые пропускаются, негодное пропускается."""
+def seti_iz_teksta(text: str, shirokie: list | None = None) -> list:
+    """Сети из текста: строка = адрес или сеть, `#` и пустые пропускаются, негодное пропускается.
+    Сеть шире MIN_PREFIKS (короче /8 для IPv4, /16 для IPv6) не берётся; если дан список `shirokie` — отброшенные кладём туда."""
     out = []
     for s in text.splitlines():
         s = s.split("#", 1)[0].strip()
         if not s:
             continue
         try:
-            out.append(ipaddress.ip_network(s, strict=False))
+            n = ipaddress.ip_network(s, strict=False)
         except ValueError:
-            pass
+            continue
+        if n.prefixlen < MIN_PREFIKS[n.version]:
+            if shirokie is not None:
+                shirokie.append(n)
+            continue
+        out.append(n)
     return out
 
 
-def zagruzit(papka: Path) -> list:
+def zagruzit_i_shirokie(papka: Path) -> tuple[list, list]:
+    """(годные сети, отброшенные слишком широкие)."""
     seti: list = []
+    shirokie: list = []
     for imya in FAJLY:
         p = papka / imya
         if p.is_file():
-            seti += seti_iz_teksta(p.read_text(encoding="utf-8", errors="replace"))
-    return seti
+            seti += seti_iz_teksta(p.read_text(encoding="utf-8", errors="replace"), shirokie)
+    return seti, shirokie
 
 
-def v_spiske(ip: str, seti: list):
-    """Подсеть списка, в которой лежит адрес, или None (негодный адрес — None)."""
+def zagruzit(papka: Path) -> list:
+    return zagruzit_i_shirokie(papka)[0]
+
+
+def _adres(ip: str):
+    """Адрес из строки (`::ffff:a.b.c.d` — как IPv4) или None."""
     try:
         a = ipaddress.ip_address(ip.strip())
     except ValueError:
         return None
     if a.version == 6 and a.ipv4_mapped:
         a = a.ipv4_mapped
+    return a
+
+
+def publichnyj(a) -> bool:
+    """Адрес из общего интернета: не loopback, не частный/CGNAT, не link-local, не multicast, не зарезервированный, не нулевой."""
+    return bool(a.is_global and not (a.is_loopback or a.is_link_local or a.is_multicast or a.is_reserved or a.is_unspecified))
+
+
+def v_spiske(ip: str, seti: list):
+    """Подсеть списка, в которой лежит адрес, или None (негодный и не публичный адрес — None)."""
+    a = _adres(ip)
+    if a is None or not publichnyj(a):
+        return None
     for n in seti:
         if n.version == a.version and a in n:
             return n
@@ -97,8 +126,11 @@ def sostoyanie(papka: Path, now: datetime) -> tuple[bool, str, list]:
         return False, "в meta.json нет даты скачивания", warns
     if now - got > timedelta(hours=SVEZHEST_CH):
         return False, f"список скачан {got:%d.%m.%Y %H:%M} UTC — старше {SVEZHEST_CH} ч, нужен `obnovit`", warns
-    if not zagruzit(papka):
-        return False, "список пуст", warns
+    seti, shirokie = zagruzit_i_shirokie(papka)
+    if not seti:
+        return False, "список пуст" + (f" (отброшено слишком широких сетей: {len(shirokie)})" if shirokie else ""), warns
+    if shirokie:
+        warns.append(f"отброшено слишком широких сетей (короче /{MIN_PREFIKS[4]} для IPv4, /{MIN_PREFIKS[6]} для IPv6): {len(shirokie)} — {', '.join(str(n) for n in shirokie[:3])}")
     prav = [_t(v) for v in (meta.get("pravka") or {}).values()]
     prav = [p for p in prav if p]
     if prav:
@@ -118,10 +150,11 @@ def razreshit_zapis(imya: str, ip: str, papka: Path = PAPKA, now: datetime | Non
     ok, why, warns = sostoyanie(papka, now)
     if not ok:
         return False, why
-    try:
-        ipaddress.ip_address(ip.strip())
-    except ValueError:
+    a = _adres(ip)
+    if a is None:
         return False, f"{ip!r} — не адрес"
+    if not publichnyj(a):
+        return False, f"{ip} — не публичный адрес (loopback, частный, служебный) — запись {imya} → {ip} не ставить"
     hit = v_spiske(ip, zagruzit(papka))
     if hit is None:
         return False, f"адреса {ip} нет в белом списке — запись {imya} → {ip} не ставить"
@@ -141,7 +174,7 @@ def obnovit(papka: Path = PAPKA, get=_get, now: datetime | None = None) -> dict:
     for imya in FAJLY:
         tekst = get(RAW.format(imya)).decode("utf-8", errors="replace")
         if not seti_iz_teksta(tekst):
-            raise ValueError(f"{imya}: в скачанном нет ни одной сети — старый список оставлен")
+            raise ValueError(f"{imya}: в скачанном нет ни одной годной сети (пусто или только слишком широкие) — старый список оставлен")
         novye[imya] = tekst
     pravka: dict = {}
     for imya in FAJLY:
