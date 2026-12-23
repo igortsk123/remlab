@@ -137,13 +137,34 @@ class Bot:
         t.write_bytes(b)
         os.replace(t, p)
 
-    def podpisat(self, d: dict, ns: str, papka: Path) -> Path:
+    def podpis_v_pamyati(self, d: dict, ns: str, papka: Path) -> tuple:
+        """З7 (приёмка r5, круг 2): подписать, ничего не записывая — запись обоих решений потом, одним шагом `zapisat_resheniya`"""
         dannye = kanon(d)
-        sig = ZL.podpis_bajtov(dannye, Path(self.k["klyuch"]), ns)
-        p = papka / f"{d['nonce']}.json"
-        self.zapisat(p.with_name(p.name + ".sig"), sig)       # подпись раньше решения: решение без подписи не примут
-        self.zapisat(p, dannye)
-        return p
+        return papka / f"{d['nonce']}.json", dannye, ZL.podpis_bajtov(dannye, Path(self.k["klyuch"]), ns)
+
+    def zapisat_resheniya(self, plan: list):
+        """plan: [(путь решения, байты, подпись, [(доп. файл, байты)], после записи — функция или None)]. Сбой на любом шаге — уже
+        записанные решения этого нажатия гасятся (`ispolzovano/annulirovano-…`), как погашенное ночное: «Не принято» = не действует ничего"""
+        zapisano = []
+        try:
+            for p, dannye, sig, dop, posle in plan:
+                self.zapisat(p.with_name(p.name + ".sig"), sig)       # подпись раньше решения: решение без подписи не примут
+                zapisano.append(p)
+                self.zapisat(p, dannye)
+                for f, b in dop:
+                    self.zapisat(f, b)
+                if posle:
+                    posle()
+        except BaseException:
+            for p in zapisano:
+                for x in (p, p.with_name(p.name + ".sig")):
+                    try:
+                        if x.exists():
+                            os.replace(x, self.S / "ispolzovano" / ("annulirovano-" + x.name))
+                    except OSError:
+                        pass
+                self.zhurnal(f"решение {p.parent.name}/{p.stem} погашено: запись второго решения не прошла")
+            raise
 
     # --- что предлагать ---
     def dejstvuyushchij(self) -> dict:
@@ -296,27 +317,34 @@ class Bot:
             ZL.proverit_try(b, Path(str(p) + ".sig").read_bytes(), Path(self.k["stend_allowed_signers"]), z["sha_snimka"], z["sha_vorkera"])
             if sha256(b) != pr["try"]["sha256"]:
                 raise Sboj("запись теста /try изменилась после показа")
+        plan = []                                       # З7: сперва ОБЕ подписи в памяти, потом запись; сбой второй — первую гасим
         if pr["sajt"]:
             z = pr["sajt"]["zapis"]
             d = {"deystvie": "vyklad", "rezhim": pr["rezhim"], "sha": z["sha"], "digest": z["digest"], "image": z["image"],
                  "db_init_sha256": z["db_init_sha256"], "zapis_sha256": pr["sajt"]["sha256"], "nonce": pr["nonce"], "srok": srok,
                  "chat_id": self.vladelec, "at": now}
-            self.podpisat(d, NS_SAJT, self.S / "resheniya" / "sajt")
-            self.zapisat(self.S / "vypuski" / "sajt-soglasie.json", kanon({"sha": z["sha"], "digest": z["digest"], "nonce": pr["nonce"], "at": now}))
+            plan.append((*self.podpis_v_pamyati(d, NS_SAJT, self.S / "resheniya" / "sajt"),
+                         [(self.S / "vypuski" / "sajt-soglasie.json", kanon({"sha": z["sha"], "digest": z["digest"], "nonce": pr["nonce"], "at": now}))], None))
             chto.append(f"сайт {z['sha'][:12]}")
         if pr["try"]:
             z = pr["try"]["zapis"]
             noch = self.S / "resheniya" / "zhivoy-noch"
-            for st in sorted(noch.glob("*.json")) if noch.is_dir() else []:     # новое согласие гасит прежнее ночное
-                for x in (st, Path(str(st) + ".sig")):
-                    if x.exists():
-                        os.replace(x, self.S / "ispolzovano" / ("annulirovano-" + x.name))
-                self.zhurnal(f"ночное решение /try {st.stem} погашено новым согласием")
+            prezhnie = sorted(noch.glob("*.json")) if noch.is_dir() else []
+
+            def pogasit_nochnye():                      # новое согласие гасит прежнее ночное — после того, как новое записано
+                for st in prezhnie:
+                    for x in (st, Path(str(st) + ".sig")):
+                        if x.exists():
+                            os.replace(x, self.S / "ispolzovano" / ("annulirovano-" + x.name))
+                    self.zhurnal(f"ночное решение /try {st.stem} погашено новым согласием")
             d = {"deystvie": "vkl", "sha_snimka": z["sha_snimka"], "sha_vorkera": z["sha_vorkera"], "nonce": pr["nonce"],
                  "srok": srok, "chat_id": self.vladelec}
-            self.podpisat(d, NS_ZHIVOY, self.S / "resheniya" / ("zhivoy" if pr["rezhim"] == "seychas" else "zhivoy-noch"))
-            self.zapisat(self.S / "vypuski" / "try-soglasie.json", kanon({"sha_snimka": z["sha_snimka"], "nonce": pr["nonce"], "at": now}))
+            plan.append((*self.podpis_v_pamyati(d, NS_ZHIVOY, self.S / "resheniya" / ("zhivoy" if pr["rezhim"] == "seychas" else "zhivoy-noch")),
+                         [(self.S / "vypuski" / "try-soglasie.json", kanon({"sha_snimka": z["sha_snimka"], "nonce": pr["nonce"], "at": now}))],
+                         pogasit_nochnye))
             chto.append(f"/try {os.path.basename(z['snap'])}")
+        (self.S / "ispolzovano").mkdir(parents=True, exist_ok=True)
+        self.zapisat_resheniya(plan)
         return ("Принято: " + " и ".join(chto) + (" — выкладываю сейчас." if pr["rezhim"] == "seychas"
                                                    else " — выложу ночью в 02:00 МСК именно эту версию."))
 

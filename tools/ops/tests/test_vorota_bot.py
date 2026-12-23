@@ -247,6 +247,51 @@ def test_ne_prinyato_try_nichego_ne_podpisano(bot, tmp_path, chto):
     assert resheniya(bot, "sajt") == [] and resheniya(bot, "zhivoy") == [] and not (bot.S / "vypuski" / "sajt-soglasie.json").exists()
 
 
+
+@pytest.mark.parametrize("gde", ["podpis", "zapis"])
+def test_z7_sboj_vtorogo_resheniya_gasit_pervoe(bot, monkeypatch, gde):
+    """З7 (r5 круг 2, проба Q6): подпись /try (ssh-keygen) или запись решения /try упала после решения сайта — «Не принято»,
+    и решение сайта не лежит действующим (подписи — в памяти до записи; записанное этого нажатия гасится)"""
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    try_zelenyj(bot)
+    soobshchenie(bot, "/start seychas")
+    if gde == "podpis":
+        nastoyashchaya = ZL.podpis_bajtov
+        monkeypatch.setattr(ZL, "podpis_bajtov", lambda b, k, ns: (_ for _ in ()).throw(OSError("ssh-keygen")) if ns == B.NS_ZHIVOY
+                            else nastoyashchaya(b, k, ns))
+    else:
+        nastoyashchaya = B.Bot.zapisat
+
+        def zapisat(self, p, b):
+            if p.parent.name == "zhivoy" and p.suffix == ".json":
+                raise OSError("диск")
+            return nastoyashchaya(self, p, b)
+        monkeypatch.setattr(B.Bot, "zapisat", zapisat)
+    nonce = nazhat(bot)
+    assert "Не принято" in itog(bot)
+    assert resheniya(bot, "sajt") == [] and resheniya(bot, "zhivoy") == []
+    assert not list((bot.S / "resheniya" / "sajt").glob("*"))   # ни решения, ни подписи сайта
+    assert not list((bot.S / "resheniya" / "zhivoy").glob("*")) if (bot.S / "resheniya" / "zhivoy").is_dir() else True   # и подписи /try нет
+    if gde == "zapis":
+        assert (bot.S / "ispolzovano" / f"annulirovano-{nonce}.json").exists()
+
+
+def test_z7_nochnoe_gasitsya_tolko_posle_zapisi_novogo(bot, monkeypatch):
+    """прежнее ночное согласие /try не гасится, если новое не записалось"""
+    vypushen(bot)
+    try_zelenyj(bot)
+    noch = bot.S / "resheniya" / "zhivoy-noch"
+    noch.mkdir(parents=True, exist_ok=True)
+    (noch / "staroe.json").write_text("{}")
+    (noch / "staroe.json.sig").write_text("x")
+    soobshchenie(bot, "/start seychas")
+    nastoyashchaya = B.Bot.zapisat
+    monkeypatch.setattr(B.Bot, "zapisat", lambda self, p, b: (_ for _ in ()).throw(OSError("диск")) if p.name == "try-soglasie.json"
+                        else nastoyashchaya(self, p, b))
+    nazhat(bot)
+    assert "Не принято" in itog(bot) and (noch / "staroe.json").exists() and resheniya(bot, "zhivoy") == []
+
 def test_t8_podpis_zapisi_sajta_proveryaetsya_pri_da(bot):
     """Т8 (B7): после показа подменили только .sig записи сайта (байты те же) — «Да» не подписывает"""
     p = sajt_zelenyj(bot)
