@@ -90,7 +90,7 @@ def test_ci_krasneet_posredi_pachki_vetki_ne_vypadayut(och):
     h = Hod()
     start(och, h, kon(['zelenyj', 'krasnyj', 'krasnyj', 'krasnyj', 'zelenyj']))
     assert h.pushi == ['a', 'b', 'c'] and set(statusy(och).values()) == {PO.USHLO}
-    assert h.sny == [PO.POVTOR_CI_S] * 3                                                                 # ждали зелёного три проверки подряд
+    assert h.sny == [150] * 3                                                                 # ждали зелёного три проверки подряд
     assert all(s['b'] == PO.ZHDET_CI and s['c'] == PO.ZHDET_CI and s['a'] == PO.USHLO for s in h.snimki)   # в простое видны как «ждёт CI», а не пропали
 
 
@@ -151,17 +151,41 @@ def test_idti_po_umolchaniyu_pushit_cherez_push_direktora_sh():
     assert PO.PUSH_SH.endswith('push-direktora.sh')
 
 
-def test_v_kode_ocheredi_net_git_push_v_spiskah_argumentov():
-    """Страж по тексту: ни один список аргументов процесса в push_ochered.py не содержит слов `push` (кроме имени push-direktora.sh), `--no-verify`, `--force`."""
+def _bez_dokstrok(drevo):
+    """Все узлы дерева, кроме строк-документации (в них слова «git push» — пояснение, не команда)."""
     import ast
+    dok = {id(u.value) for u in ast.walk(drevo) if isinstance(u, ast.Expr) and isinstance(u.value, ast.Constant) and isinstance(u.value.value, str)}
+    return [u for u in ast.walk(drevo) if id(u) not in dok]
+
+
+def test_v_kode_ocheredi_net_git_push_ni_strokoj_ni_spiskom_ni_pryamym_vyzovom():
+    """Страж по тексту push_ochered.py (r4: git push СТРОКОЙ с shell=True или списком без слова git прежний страж пропускал):
+    1) ни одна строка-константа (в т. ч. куски f-строк) не содержит «git … push», «--no-verify», «--force», «--delete», «+refs», «push origin»;
+    2) ни один список/кортеж аргументов не содержит слова «push» отдельным элементом;
+    3) нет «shell=»;
+    4) нет прямых вызовов процессов мимо подставляемого «run»: «subprocess.<что угодно>(…)», «os.system/popen/exec*/spawn*»."""
+    import ast
+    import re
     drevo = ast.parse((ROOT / 'tools' / 'direktor' / 'push_ochered.py').read_text(encoding='utf-8'))
+    rx = re.compile(r'\bgit\b.*\bpush\b|--no-verify|--force|--delete|\+refs|\bpush\s+origin\b')
     plokho = []
-    for u in ast.walk(drevo):
-        if isinstance(u, ast.List):
-            slova = [e.value for e in u.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
-            if 'git' in slova and any(s in ('push', '--no-verify', '--force', '--force-with-lease') for s in slova):
-                plokho.append((u.lineno, slova))
-    assert not plokho, f'прямой git push в очереди (мимо push-direktora.sh): {plokho}'
+    for u in _bez_dokstrok(drevo):
+        if isinstance(u, ast.Constant) and isinstance(u.value, str) and rx.search(u.value):
+            plokho.append((u.lineno, 'строка', u.value[:80]))
+        if isinstance(u, (ast.List, ast.Tuple)) and any(isinstance(e, ast.Constant) and e.value == 'push' for e in u.elts):
+            plokho.append((u.lineno, 'список с push', None))
+        if isinstance(u, ast.keyword) and u.arg == 'shell':
+            plokho.append((getattr(u.value, 'lineno', 0), 'shell=', None))
+        if isinstance(u, ast.Call) and isinstance(u.func, ast.Attribute) and isinstance(u.func.value, ast.Name):
+            if (u.func.value.id == 'subprocess') or (u.func.value.id == 'os' and re.match(r'(system|popen|exec|spawn|posix_spawn)', u.func.attr)):
+                plokho.append((u.lineno, 'прямой вызов процесса', u.func.value.id + '.' + u.func.attr))
+    assert not plokho, f'пуш или процесс мимо push-direktora.sh/подставляемого run: {plokho}'
+
+
+def test_pauzy_zakrepleny_znacheniem():
+    """r4: без этого POVTOR_CI_S = 0 или 1 проходили (тесты сверяли паузу с самой константой). Менять значение — осознанно, вместе с этим тестом."""
+    assert PO.POVTOR_CI_S == 150 and PO.POVTOR_NAGRUZKI_S == 300
+    assert PO.MAKS_POPYTOK_PUSHA == 2
 
 
 def test_posle_koda_7_est_pauza(och):
@@ -169,7 +193,7 @@ def test_posle_koda_7_est_pauza(och):
     och.dobavit('/w/a')
     h = Hod(kody={'a': [7, 7, 0]})
     start(och, h, kon(['zelenyj']))
-    assert h.pushi == ['a', 'a', 'a'] and h.sny == [PO.POVTOR_CI_S] * 2
+    assert h.pushi == ['a', 'a', 'a'] and h.sny == [150] * 2
 
 
 def test_zelenyj_ci_i_vechnyj_kod_7_ne_krutitsya_bez_sna(och):
@@ -184,7 +208,7 @@ def test_zelenyj_ci_i_vechnyj_kod_7_ne_krutitsya_bez_sna(och):
         t[0] += 1
         return t[0]
     PO.idti(och, ci=kon(['zelenyj']), nagruzka=lambda: None, rebase=h.rebase, push=h.push, sleep=h.sleep, chasy=chasy, chasov=1.0, vyvod=lambda *a: None)
-    assert 1 <= len(h.pushi) <= 3600 // PO.POVTOR_CI_S + 1, f'{len(h.pushi)} пушей за час — очередь крутится без паузы'
+    assert 1 <= len(h.pushi) <= 3600 // 150 + 1, f'{len(h.pushi)} пушей за час — очередь крутится без паузы'
     assert statusy(och) == {'a': PO.ZHDET_CI}                                                            # ветка осталась в очереди, не выпала
 
 
@@ -200,7 +224,7 @@ def test_neizvestnyj_ci_tozhe_zhdyom(och):
     och.dobavit('/w/a')
     h = Hod()
     start(och, h, kon(['neizvestno', 'zelenyj']))
-    assert h.pushi == ['a'] and h.sny == [PO.POVTOR_CI_S]
+    assert h.pushi == ['a'] and h.sny == [150]
 
 
 def test_konflikt_otdelnyj_status_ne_povtoryaetsya_ostalnye_idut(och):
@@ -234,7 +258,7 @@ def test_otkaz_po_nagruzke_posle_prepush_povtor(och):
     och.dobavit('/w/a')
     h = Hod(kody={'a': [(4, 'НАГРУЗКА 30 > 24 — пуш будет идти часами\n' + 'ps…\n' * 200), 0]})
     start(och, h, kon(['zelenyj']))
-    assert statusy(och) == {'a': PO.USHLO} and PO.POVTOR_NAGRUZKI_S in h.sny
+    assert statusy(och) == {'a': PO.USHLO} and 300 in h.sny
 
 
 def test_nagruzka_do_pusha_zhdyom_zapis_ostayotsya(och):
@@ -242,7 +266,7 @@ def test_nagruzka_do_pusha_zhdyom_zapis_ostayotsya(och):
     otv = iter(['памяти свободно 1,0 ГБ < 3', 'диск занят', None])
     h = Hod()
     start(och, h, kon(['zelenyj']), nagruzka=lambda: next(otv))
-    assert h.pushi == ['a'] and h.sny == [PO.POVTOR_NAGRUZKI_S] * 2 and all(s['a'] == PO.NAGRUZKA for s in h.snimki)
+    assert h.pushi == ['a'] and h.sny == [300] * 2 and all(s['a'] == PO.NAGRUZKA for s in h.snimki)
 
 
 def test_srok_vyshel_ochered_ostayotsya_v_fajle(och):
