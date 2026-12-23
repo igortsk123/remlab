@@ -8042,12 +8042,18 @@ function camDoorPts(W,H){
 // ОБЪЕКТИВЫ ПЕРЕБОРА (горизонтальный угол). 84° и 90° — с demo-31 правок (ведущий 02.11: «угол обзора в пределах 72–90°»): из
 // точки у короткой стены гостиной 439×325 диван у одной длинной стены и ТВ у другой целиком входят только шире 78°; стадии
 // подбора берут их последними, балл кадра — минус 0.3 за каждые 6° сверх 72
-const CAM_FOVS=[72,78,84,90];
+// Z87 (22.12, директор: «FOV ≤ 78 — да», владелец 17.10: объектив 72): обычная комната — только 72 и 78. 84/90 давали растянутый передний план
+// (спальня 2, вид 2: объектив 90, кровать в 60 см — «кровать огромная»); что не входит в 78, остаётся не показанным и WARN, а не шире
+const CAM_FOVS=[72,78];
 // тесная комната (ванная, санузел, душ: `bathroom` и псевдонимы, площадь < `CAM_WIDE_M2`) — запасная ступень вида 1 с объективом шире (директор 21.12 03:56:
 // ванные — 62 из 92 видов «главное < 67 %»: ванна 140–170 см занимает стену комнаты ≈ 1,9×1,9 м, в 90° целиком не входит)
 // крошечная комната любого типа (кладовая 0,5–1,9 м²: в просмотрщике это «гостиная» — вид `other` ему неизвестен), площадь < `CAM_TINY_M2` — то же:
 // в нише 62 см со стеллажом глаз в 50 см от стены смотрел в голую стену (директор 21.12 06:54, 018: «кладовая сплошная стена»)
 const CAM_FOVS_WIDE=[72,78,84,90,100,110], CAM_WIDE_M2=6, CAM_TINY_M2=2;
+// прихожая — ПОКА 72…90 (Z87 22.12: ≤ 78 для спален и гостиных; у прихожей подбор «главное не помеха» директора 21.12 (054, `main_free`) опирается на 84/90 —
+// сузить и её — слово директора, тесты прихожих `demo-cams-v2.test.ts` ждут этого решения)
+const CAM_FOVS_HALL=[72,78,84,90];
+function camFovs(W,H){return camWideRoom(W,H)?CAM_FOVS_WIDE:camZ()===CAM_ZONES.hall?CAM_FOVS_HALL:CAM_FOVS;}
 function camWideRoom(W,H){const a=W*H/1e4; return a<CAM_TINY_M2||(camZ()===CAM_ZONES.bathroom&&a<CAM_WIDE_M2);}
 function camCands(its,W,H,cs,door){
   const p=3, core=(its||[]).filter(it=>camZ().core[camRole(it)]), must=(its||[]).filter(it=>camZ().must.includes(camRole(it)));
@@ -8773,7 +8779,7 @@ function camPairAll0(L,W,H,cs,opt){
 const CAM_V2={depth:[3,25,50,75], depthWide:[100], shift:0.2, inward:75, fan1:50, fan2:40, step:5, grid:20, chair:60, win:[50,120],
   winWide:[30,160], winSide:40, far:0.65, farWide:0.5, full:0.98, edge:0.02, out:0.004, big:0.05, mustCut:0.02, fullMin:0.7,
   fullRelax:0.6, vis:0.6, turn:30, turnPref:45, apart:120, topK:25, topMax:200, mass:[0.02,0.05,0.1,0.2,0.35,0.5,0.75,1,1.5,2,3],
-  refine:{cm:[-10,-5,0,5,10], deg:3}, band:{side:120, depth:[25,50,75,100,120], step:20}, back:75, shortStep:25, pairFar:0.5};
+  refine:{cm:[-10,-5,0,5,10], deg:3}, band:{side:120, depth:[25,50,75,100,120], step:20}, back:75, shortStep:25, pairFar:0.5, c2MainNear:100};
 // ВИД 2 — С ПРОТИВОПОЛОЖНОЙ СТОРОНЫ (T-20261112-30, владелец: «ракурсы должны быть с противоположных стен, а сейчас ты просто
 // поворачиваешь камеру на месте»). Одно правило для всех комнат и любого смысла `c2`: точка вида 2 — у противоположной от входа стены (глубина
 // от стены входа по нормали проёма ≥ `far` глубины комнаты по ней; на ступени 6 — ≥ `farWide`), центральный луч смотрит обратно, к входу
@@ -8979,7 +8985,7 @@ function camMainNear(c,its,W,H){
   return dmin;
 }
 function camPairV2k(L,W,H,cs,opt){
-  const FOVS=camWideRoom(W,H)?CAM_FOVS_WIDE:CAM_FOVS;
+  const FOVS=camFovs(W,H);
   opt=opt||{}; const G=CAM_V2, Z=camZ(), I=Z.intent||{}, V=L.length, warns=[], KEEP=opt.keep||null, RLX=!!opt.mustRelax;
   // мера и физика точки — с открытыми створками дверей (`camLeafIts`); покрытие, обложка и окна превью — по мебели стиля
   const LV=camLeafIts(W,H), LM=LV.length?L.map(its=>its.concat(LV)):L;
@@ -9060,6 +9066,12 @@ function camPairV2k(L,W,H,cs,opt){
   for(const x of gx)for(const y of gy)add(1,x,y);
   if(!C[0].length)return fail('no_c1');
   if(!C[1].length)return fail('no_c2');
+  // Z87 (22.12, директор): вид 2 без близкой главной вещи — кровать/диван в `c2MainNear` см от глаза на переднем плане выходит огромной
+  // (спальня 2: вид 2 в 60 см от кровати). Такие точки отбрасываются, пока остаются другие; остались только близкие — берём их, WARN `main_close`
+  let c2Note='';
+  if(camZ()!==CAM_ZONES.hall){const far=C[1].filter(c=>LM.every(its=>camMainNear(c,its,W,H)>=G.c2MainNear-1e-9));
+   if(far.length){if(far.length<C[1].length)c2Note=`reason=main_near min=${G.c2MainNear} dropped=${C[1].length-far.length}`; C[1]=far;}
+   else c2Note=`reason=main_close min=${G.c2MainNear}`;}
   // покрытие (единицы `camUnits`) — по маске, только у отобранных
   const UN=L.map(camUnits), mustM=UN.map(us=>us.reduce((a,u,k)=>u.must&&k<31?a|(1<<k):a,0));
   const cvOf=c=>{if(!c.cv){c.cv=L.map(its=>camCoverP(c,its,W,H)); c.bits=c.cv.map((cv,v)=>UN[v].reduce((b,u,k)=>camUnitQ(cv,u)>=1-1e-9&&k<31?b|(1<<k):b,0));} return c.cv;};
@@ -9112,10 +9124,11 @@ function camPairV2k(L,W,H,cs,opt){
       if(best){pick=best; break;}}
     if(pick){relax=lev; break;}}
   if(!pick)return KEEP?null:fail('no_pair');
+  if(c2Note)warns.push(`view=C2 relax=${relax} ${c2Note}`);
   // ШИРЕ УГОЛ ТЕСНОЙ КОМНАТЫ (T-20261220-krovat-podushki, директор 21.12 03:56): вид 1 из зоны двери — тем же отбором, но объектив 100/110° (только `camWideRoom`:
   // ванная, площадь < 6 м²); берётся, если главного в виде 1 < 2/3 и ранг `rankC` строго лучше, обязательное не хуже и покрытие не хуже (общий откат ниже).
   // Вид 2 — как был (≤ 90°). WARN wide_fov
-  if(!KEEP&&FOVS!==CAM_FOVS&&S[0].mains.length&&MQ(pick.a.c)<CAM_FRAMEBLK.main-1e-9){
+  if(!KEEP&&camWideRoom(W,H)&&S[0].mains.length&&MQ(pick.a.c)<CAM_FRAMEBLK.main-1e-9){
     const r0=rankC(pick.a.c), mq0=MQ(pick.a.c), T2=top(1,relax); let alt=null;
     for(const a of top0(0,relax,c=>c.fov>90&&MQ(c)>mq0+0.05)){if(relax<CAM_V2_ANY&&!ok(a.k))continue; const ra=rankC(a.c); if(cmp(ra,r0)>=0)continue;
       for(const b of T2){if(b.c.fov>90||(relax<CAM_V2_ANY&&!ok(b.k)))continue; const k=pairKey(a,b); if(!k||k[PK_MM]>pick.k[PK_MM])continue; const rk=ra.concat(k); if(!alt||cmp(rk,alt.rk)<0)alt={a,b,k,rk};}}
@@ -9576,7 +9589,7 @@ function cycleCams(){
 // значения продолжали бы жить: после перевода камер вплотную в угол сохранённые с прежним
 // отступом так и стояли бы в 10 см от стены. Меняем правило — меняем версию, и каждый
 // получает новые углы по умолчанию (владелец 01.09).
-const CAMS_VER='v15-slots';   // v15 (12.11, T-20261112-76/2): окошки ракурсов в «3D» — свой вид пишется в пару (`user:true`), профили видов кухни, санузла, прочих;   // v14 (12.11, T-20261112-30): «Другой ракурс» — с противоположной от входа стороны, вход — и проём без двери;   // v13 (02.11, demo-31): одна пара точек на все стили, после замены товара не пересчитывается;   // v12 (22.10, demo-22): покрытие каждого предмета первым, пара из данных витрины;   // v11 (17.10, demo-12): пара подбирается вместе (маска кадра, охват вдвоём);   // v10 (17.10, demo-11): ракурс 2 — не ближе 60 см к стенам угла;   // v9 (16.10): высокое (торшер, стеллаж) — целиком или вне кадра; v7 (14.10): ракурс 1 — лучший из четырёх углов, главное целиком; при смене правил сохранённые углы пересчитываются
+const CAMS_VER='v16-fov78';   // v16 (22.12, Z87): объектив подбора ≤ 78°, вид 2 не ближе `c2MainNear` к главной вещи — сохранённые ракурсы пересчитать; v15 (12.11, T-20261112-76/2): окошки ракурсов в «3D» — свой вид пишется в пару (`user:true`), профили видов кухни, санузла, прочих;   // v14 (12.11, T-20261112-30): «Другой ракурс» — с противоположной от входа стороны, вход — и проём без двери;   // v13 (02.11, demo-31): одна пара точек на все стили, после замены товара не пересчитывается;   // v12 (22.10, demo-22): покрытие каждого предмета первым, пара из данных витрины;   // v11 (17.10, demo-12): пара подбирается вместе (маска кадра, охват вдвоём);   // v10 (17.10, demo-11): ракурс 2 — не ближе 60 см к стенам угла;   // v9 (16.10): высокое (торшер, стеллаж) — целиком или вне кадра; v7 (14.10): ракурс 1 — лучший из четырёх углов, главное целиком; при смене правил сохранённые углы пересчитываются
 function camsKey(){const v=allVariants()[cur]||{};return 'flat215-cams-'+CAMS_VER+(CAM_PAIR_ON?'-pair':'')+'-'+(v.id||cur);}
 // ПОЗА КАМЕРЫ ДЛЯ 3D И СНИМКА: при подборе парой (demo-12) — со сдвигом вертикального кадра телефона, пересчитанным под
 // текущее положение камеры и мебели (камеру двигали руками — прежний сдвиг устарел)

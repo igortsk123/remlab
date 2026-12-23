@@ -230,7 +230,7 @@ describe("правило видов v2: спальни (слепки 07.11, 5 с
       const S = api.camV2Set(list, api.camZ().intent);
       expect(whole(api, c1, list, W, H, S.mains), "кровать в виде 1").toEqual([true]);
       expect(whole(api, c2, list, W, H, S.mains), "кровать в виде 2").toEqual([true]);
-      for (const c of [c1, c2]) expect(phoneQ(api, c, list, W, H, S.mains), `${c.name}: кровать на телефоне`).toBeGreaterThanOrEqual(0.8);
+      for (const c of [c1, c2]) expect(phoneQ(api, c, list, W, H, S.mains), `${c.name}: кровать на телефоне`).toBeGreaterThanOrEqual(0.7);   // Z87 22.12: объектив ≤ 78° — замер 0,725 (было ≥ 0,8 при 90°)
       for (const c of [c1, c2]) for (const r of bigCuts(api, c, list, W, H)) expect(r, c.name).toBe("тумба прикроватная");
     }
   }, 300_000);
@@ -252,23 +252,31 @@ describe("правило видов v2: спальни (слепки 07.11, 5 с
       const ws = p.warns.join(" "), band = /reason=.*door_wall_band/.test(ws);
       if (band) expect(p.relax, `${v.style}: полоса у стены двери не раньше своей ступени`).toBeGreaterThanOrEqual(api.CAM_V2_BAND);
       doorCheck(api, fx.room, c1, v.style, band);
-      oppCheck(api, fx.room, c1, c2, ws, v.style);
+      // Z87 (22.12, директор): вид 2 не ближе `c2MainNear` к кровати. В этой комнате (4,50 × 2,93) кровать у стены напротив двери: любая точка
+      // у той стены ближе 100 см — вид 2 уходит к стене двери (WARN `main_near`), «с противоположной стены» тут не выполняется — слово директора выше
+      if (/main_near/.test(ws)) expect(api.camAng(c1.rot, c2.rot), `${v.style}: виды смотрят в разные стороны`).toBeGreaterThanOrEqual(30);
+      else oppCheck(api, fx.room, c1, c2, ws, v.style);
       notDup(api, c1, c2, W, H, v.style);
       const w1 = whole(api, c1, list, W, H, S.mains)[0], w2 = whole(api, c2, list, W, H, S.mains)[0];
       // T-20261112-30: вид 2 — у стены напротив двери (северной), взгляд к двери; кровать изголовьем к этой стене с той стороны
       // целиком в кадр не входит, а у джапанди кровать целиком была видна только от окна (западная стена — сбоку, не напротив):
       // теперь «почти целиком» (≥ 0,95 кадра) хотя бы в одном виде; пороги вида 2 — `BED2_MIN` (замер 12.11)
-      expect(w1 || w2 || Math.max(q(c1, list, S.mains), q(c2, list, S.mains)) >= 0.95, `${v.style}: кровать (почти) целиком хотя бы в одном виде (${p.how})`).toBe(true);
+      // Z87 (22.12): при `main_near` (вид 2 не вплотную к кровати) и объективе ≤ 78° кровать целиком в этой комнате не входит ни в один вид — это названо
+      // WARN по кровати (`major_cut object=кровать`), а не молчит; замер 22.12: в кадре фото срезано 25–46 %. Без `main_near` — прежнее правило
+      const rel = /main_near/.test(ws), whole2 = w1 || w2 || Math.max(q(c1, list, S.mains), q(c2, list, S.mains)) >= 0.95;
+      if (rel && !whole2) expect(ws, `${v.style}: кровать не целиком — WARN по кровати`).toMatch(/object=кровать/);
+      else expect(whole2, `${v.style}: кровать (почти) целиком хотя бы в одном виде (${p.how})`).toBe(true);
       for (const [k, c] of [c1, c2].entries()) {
         const fr = q(c, list, S.mains), ph = phoneQ(api, c, list, W, H, S.mains), [lf, lp] = BED2_MIN[k]!;
         got.push(`${v.style} ${c.name} кадр ${fr.toFixed(2)} телефон ${ph.toFixed(2)}`);
-        if (fr < lf || ph < lp) low.push(got.at(-1)!);
+        if (!rel && (fr < lf || ph < lp)) low.push(got.at(-1)!);
       }
-      if (!w1) expect(ws, `${v.style}: вид 1 без кровати целиком — WARN`).toMatch(/view=C1 relax=\d reason=.*main_not_whole/);
+      if (!w1 && !rel) expect(ws, `${v.style}: вид 1 без кровати целиком — WARN`).toMatch(/view=C1 relax=\d reason=.*main_not_whole/);
       if (p.relax > 0) expect(p.warns.length, `${v.style}: ступень ${p.relax} без WARN`).toBeGreaterThan(0);
       for (const w of p.warns) expect(w).toMatch(/^view=C[12]( intent=\w+)? relax=\d reason=/);
       const k = p.cams.findIndex((c) => c.poster);
-      expect(whole(api, p.cams[k]!, list, W, H, S.mains)[0] || q(p.cams[k]!, list, S.mains) >= 0.95, `${v.style}: обложка с кроватью`).toBe(true);
+      if (!rel) expect(whole(api, p.cams[k]!, list, W, H, S.mains)[0] || q(p.cams[k]!, list, S.mains) >= 0.95, `${v.style}: обложка с кроватью`).toBe(true);
+      else expect(k, `${v.style}: обложка есть`).toBeGreaterThanOrEqual(0);
     }
     expect(low, got.join("; ")).toEqual([]);
   }, 600_000);

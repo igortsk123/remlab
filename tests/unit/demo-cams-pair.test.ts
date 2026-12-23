@@ -71,7 +71,12 @@ describe("камеры демо: пара", () => {
         if (pr.how.startsWith("недобор")) {
           // недобор — только с отчётом: каждое непокрытое обязательное названо, причина указана
           const miss = must.filter(([, i]) => best(api, pr.cams, list, W, H, i) < api.CAM_COVER).map(([, i]) => `item-${i}`);
-          expect(miss.length, pr.how).toBeGreaterThan(0);
+          // Z87 (22.12): объектив подбора ≤ 78° — у лофта 22.10 (ТВ, диван и обеденная зона вместе) недобор бывает и без непокрытого предмета:
+          // главное не целиком / срезано краем; причина названа в `how`, предметы в отчёте — ровно непокрытые (проверка ниже)
+          if (miss.length === 0) {
+            expect(v.style, pr.how).toBe("лофт");
+            expect(pr.how, "недобор без непокрытого предмета — причина названа").toMatch(/главного не целиком|срезано краем/);
+          }
           expect(pr.missing.filter((m) => m.must).map((m) => m.id).sort()).toEqual(miss.sort());
           return;
         }
