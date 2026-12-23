@@ -566,6 +566,17 @@ def test_zadanie_bez_uchetki_na_starte_idet_na_api_a_s_uchetkoj_na_podpiske(monk
     assert A.otmetit_zadanie(e, 'J10') == 'api' and 'TRIAL_OPUS_AVTO' not in e and len(perehod) == 1
 
 
+
+def test_povtor_zapisi_nikogda_ne_na_api(monkeypatch, tmp_path, perehod):
+    # стенд в режиме повтора записи: учётки не опрашиваются, на API не переходит ни при «нет учётки», ни при рубильнике «api» (Z101 23.12)
+    monkeypatch.setattr(U, 'net_uchetok', lambda *a, **k: (_ for _ in ()).throw(AssertionError('не спрашиваем')))
+    for rub in ('', 'api'):
+        (tmp_path / 'put').write_text(rub, encoding='utf-8')
+        e = {'TRIAL_OPUS_PUT_FILE': str(tmp_path / 'put'), 'TRIAL_POVTOR_ZAPISI': str(tmp_path / 'zapisi')}
+        assert A.otmetit_zadanie(e, 'J11') == 'podpiska' and e['TRIAL_OPUS_PUT'] == 'podpiska' and 'TRIAL_OPUS_AVTO' not in e
+        assert not A.beret_na_sebya(argv(), e)
+    assert perehod == []
+
 def test_sboj_oprosa_uchetok_ne_vklyuchaet_platnoe(monkeypatch, tmp_path):
     monkeypatch.setattr(U, 'net_uchetok', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('ssh')))
     e = {'TRIAL_OPUS_PUT_FILE': str(tmp_path / 'put')}

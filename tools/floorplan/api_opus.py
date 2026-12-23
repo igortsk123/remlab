@@ -61,8 +61,12 @@ def otmetit_zadanie(env, job_id: str) -> str:
     """Пометить окружение процесса задания: каким путём читать и чьи это траты. Дальше его наследуют агент, агент фоном и обёртки.
     Рубильник не `api`, но учётки нет (ни одна не ответила / у всех нет запаса) — задание идёт по API само, владельцу сообщение (T-20261215-try-api, TG 3624/3625);
     метка `TRIAL_OPUS_AVTO` — «не рубильник, а нехватка учётки». Учётка освободилась — следующее задание пойдёт по подписке."""
-    env['TRIAL_OPUS_PUT'] = put(env)
     env['TRIAL_OPUS_ZADANIE'] = str(job_id)
+    import povtor_zapisi as PZ
+    if PZ.vkl(env):                  # повтор записи стенда: ответы — из записи, учётки не опрашиваем, на API не переходим никогда (Z101 23.12)
+        env['TRIAL_OPUS_PUT'] = 'podpiska'
+        return 'podpiska'
+    env['TRIAL_OPUS_PUT'] = put(env)
     if env['TRIAL_OPUS_PUT'] != 'api' and avto_vkl(env):
         why = net_uchetok()
         if why:
