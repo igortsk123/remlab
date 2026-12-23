@@ -55,7 +55,7 @@ def test_record_marks_interrupted_only_when_asked(tmp_path):
 
 
 def test_oom_raise_lifts_child_but_never_lowers():
-    p = subprocess.Popen(['sleep', '30'])
+    p = subprocess.Popen(["sh", "-c", "read x"], stdin=subprocess.PIPE)   # держатель живёт до закрытия входа, не по таймеру (как e592b16ec)
     try:
         cur = int((Path(f'/proc/{p.pid}/oom_score_adj')).read_text())
         assert H.oom_raise(p.pid, cur + 100) is True
@@ -66,11 +66,12 @@ def test_oom_raise_lifts_child_but_never_lowers():
     finally:
         p.terminate()
         p.wait()
+        p.stdin.close()
     assert H.oom_raise(p.pid, 900) is False                    # процесса нет — молча
 
 
 def test_oom_raise_skips_trial_class_and_above():
-    p = subprocess.Popen(['sleep', '30'])
+    p = subprocess.Popen(["sh", "-c", "read x"], stdin=subprocess.PIPE)   # держатель живёт до закрытия входа, не по таймеру (как e592b16ec)
     try:
         cur = int(Path(f'/proc/{p.pid}/oom_score_adj').read_text())
         for prio in (H.PRIO_TRIAL, H.PRIO_TRIAL + 1, H.PRIO_MAX):
@@ -81,6 +82,7 @@ def test_oom_raise_skips_trial_class_and_above():
     finally:
         p.terminate()
         p.wait()
+        p.stdin.close()
 
 
 def test_trial_class_constant_matches_conveyor():
