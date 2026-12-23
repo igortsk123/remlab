@@ -145,6 +145,24 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(await limit(key)).toEqual({ mode: "test", remaining: 9, total: 10, reserved: 1 });
   });
 
+  it("приём: ошибки файла — закрытый список с фразой (как прочие ошибки v1), задания и резерва нет", async () => {
+    const key = await partner("p-up", 5);
+    const fail = async (r: Response) => [r.status, (await r.json()) as { error: string; message?: string }] as const;
+    const txt = await fail(await post(key, "up-1", Buffer.from("это не картинка, а текст ".repeat(20))));
+    expect(txt).toEqual([415, { error: "unsupported_type", message: "файл — JPEG, PNG, WebP или PDF" }]);
+    const raw = await fail(await L.plans.POST(new Request("http://app/api/partner/v1/plans", {
+      method: "POST", body: "{}", headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "x-forwarded-for": "10.1.250.1" } })));
+    expect(raw).toEqual([415, { error: "multipart_required", message: "нужен multipart/form-data: поля file и externalRef" }]);
+    const fd = new FormData();
+    fd.append("externalRef", "up-2");
+    const nofile = await fail(await L.plans.POST(new Request("http://app/api/partner/v1/plans", {
+      method: "POST", body: fd, headers: { authorization: `Bearer ${key}`, "x-forwarded-for": "10.1.250.2" } })));
+    expect(nofile[0]).toBe(400);
+    expect(nofile[1].message).toBeTruthy();
+    expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(0);
+    expect(await limit(key)).toMatchObject({ remaining: 5, reserved: 0 });
+  });
+
   it("повтор того же номера с тем же файлом — тот же заказ (200), второго резерва нет; другой файл с тем же номером — 422", async () => {
     const key = await partner("p-one");
     const a = (await (await post(key, "same")).json()) as { id: string };
@@ -534,6 +552,61 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     } finally {
       process.env.PARTNER_API = "1";
     }
+  });
+
+  it("пример программы из инструкции (docs/partner-api-v1/primer.mjs) проходит весь путь по настоящим ручкам: отправка, повтор, ожидание, чертёж, лимит, ошибки", async () => {
+    const key = await partner("p-primer", 5);
+    const { pathToFileURL } = await import("node:url");
+    type Api = {
+      sendPlan: (a: { file: Uint8Array; fileName?: string; externalRef: string }) => Promise<{ id: string; status: string; remaining: number | null; repeated: boolean }>;
+      getPlan: (id: string) => Promise<{ status: string }>;
+      waitPlan: (id: string, o?: { everySec?: number; maxMin?: number }) => Promise<{ status: string; externalRef: string }>;
+      getVector: (id: string, f?: string) => Promise<unknown>;
+      getLimit: () => Promise<{ mode: string; remaining: number }>;
+    };
+    type Primer = { client: (o: { base: string; key: string; fetch: typeof fetch; sleep: (ms: number) => Promise<void> }) => Api;
+      ApiError: new (...a: unknown[]) => Error & { status: number; code: string } };
+    const P = (await import(pathToFileURL(path.join(process.cwd(), "docs/partner-api-v1/primer.mjs")).href)) as Primer;
+    const BASE = "https://api.example/api/partner/v1";
+    const seen: string[] = [];
+    const routeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const u = new globalThis.URL(String(url));
+      const rest = u.pathname.slice("/api/partner/v1".length);
+      seen.push(`${init?.method ?? "GET"} ${rest.replace(/\/plans\/[^/]+/, "/plans/{id}")}`);
+      const headers = new Headers(init?.headers);
+      headers.set("x-forwarded-for", "10.1.251.7");
+      const req = new Request(u, { ...init, headers });
+      const m = /^\/plans\/([^/]+)(\/vector)?$/.exec(rest);
+      if (rest === "/plans") return L.plans.POST(req);
+      if (rest === "/limit") return L.lim.GET(req);
+      if (m) return (m[2] ? L.vec : L.plan).GET(req, { params: Promise.resolve({ id: decodeURIComponent(m[1]!) }) });
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    const sleeps: number[] = [];
+    const api = P.client({ base: BASE, key, fetch: routeFetch, sleep: async (ms) => {
+      sleeps.push(ms);
+      if (sleeps.length === 1) {                                                                // пока «ждём» — воркер сделал планировку
+        const c = await L.repo.claim("papi-primer", "partner");
+        await L.repo.acceptResult({ id: c!.id, attempt: c!.attempt, leaseToken: c!.leaseToken }, JSON.stringify(vectorFixture()), "e".repeat(64));
+      }
+    } });
+    const file = new Uint8Array(png(3072));
+    const a = await api.sendPlan({ file, fileName: "plan.png", externalRef: "primer-1" });
+    expect([a.status, a.remaining, a.repeated]).toEqual(["queued", 4, false]);
+    const again = await api.sendPlan({ file, fileName: "plan.png", externalRef: "primer-1" });
+    expect([again.id, again.repeated]).toEqual([a.id, true]);
+    await expect(api.getVector(a.id)).rejects.toMatchObject({ status: 409, code: "not_ready" });
+    const done = await api.waitPlan(a.id, { everySec: 1, maxMin: 1 });
+    expect([done.status, done.externalRef, sleeps]).toEqual(["ready", "primer-1", [1000]]);
+    const v = (await api.getVector(a.id)) as { floors: { walls: unknown[] }[] };
+    expect(v.floors[0]!.walls.length).toBe(5);
+    expect(String(await api.getVector(a.id, "svg")).startsWith("<svg")).toBe(true);
+    expect(await api.getLimit()).toMatchObject({ mode: "test" });
+    await expect(api.getPlan("nonexistent0000000000")).rejects.toMatchObject({ status: 404, code: "not_found" });
+    await expect(api.sendPlan({ file, externalRef: "плохой номер" })).rejects.toBeInstanceOf(P.ApiError);
+    const bad = P.client({ base: BASE, key: "rl_test_" + "x".repeat(43), fetch: routeFetch, sleep: async () => undefined });
+    await expect(bad.getLimit()).rejects.toMatchObject({ status: 401, code: "unauthorized" });
+    expect([...new Set(seen)].sort()).toEqual(["GET /limit", "GET /plans/{id}", "GET /plans/{id}/vector", "POST /plans"]);
   });
 
   it("свой допуск: задания партнёров не занимают очередь людей /try и наоборот; полная очередь партнёров — 503 с Retry-After", async () => {

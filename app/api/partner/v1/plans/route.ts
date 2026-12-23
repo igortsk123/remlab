@@ -1,5 +1,5 @@
 import { promises as fs } from "node:fs";
-import { EXTERNAL_REF_RE, partnerStatus } from "@/contracts/partner-api";
+import { EXTERNAL_REF_RE, PARTNER_API_ERRORS, partnerStatus, type PartnerApiError } from "@/contracts/partner-api";
 import { papiFail, papiJson, partnerOf } from "@/lib/partner-api/http";
 import { acceptPartnerUpload, partnerJob, type Accept } from "@/lib/partner-api/repo";
 import { randomJobId } from "@/lib/token";
@@ -20,7 +20,9 @@ export async function POST(req: Request): Promise<Response> {
   const id = randomJobId();
   const dir = trialDir();
   const up = await receiveUpload(req, dir, id, { partner: true });
-  if (!up.ok) return papiJson({ error: up.error }, up.status);
+  if (!up.ok) {                                                     // закрытый список с фразой; чужой код /try (согласие и т. п.) — как обрыв
+    return up.error in PARTNER_API_ERRORS ? papiFail(up.status, up.error as PartnerApiError) : papiFail(400, "upload_aborted");
+  }
   const ref = up.externalRef ?? "";
   if (!EXTERNAL_REF_RE.test(ref)) {
     await fs.rm(up.partPath, { force: true }).catch(() => undefined);

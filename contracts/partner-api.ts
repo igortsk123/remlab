@@ -95,6 +95,15 @@ export const PARTNER_API_ERRORS = {
   busy: "очередь партнёров полна, повторите позже",
   stopped: "доступ партнёра остановлен",
   not_ready: "чертежа ещё нет: планировка не готова (статус — GET /plans/{id})",
+  // приём файла (`lib/trial/upload.ts`) — те же коды, что у /try, с фразой (П4: раньше уходил голый код без фразы)
+  multipart_required: "нужен multipart/form-data: поля file и externalRef",
+  no_file: "нет файла: поле file",
+  one_file_only: "один файл на планировку",
+  unsupported_type: "файл — JPEG, PNG, WebP или PDF",
+  heic_unreadable: "HEIC не читается: пришлите JPEG или PNG",
+  too_large: "файл больше 15 МБ",
+  listing_too_long: "listing: не длиннее 5000 знаков",
+  upload_aborted: "загрузка оборвалась, повторите",
   bad_format: "format: json или svg",
   internal: "внутренняя ошибка, повторите позже",
 } as const;
