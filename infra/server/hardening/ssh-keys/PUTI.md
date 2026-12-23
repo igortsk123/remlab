@@ -119,14 +119,15 @@
 | `tools/scout/salad/recolor_rollback.sh` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/scout/salad/recolor_window.py` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 
-### Ж. Только чтение по https — не ssh (Z101 Д5)
+### Ж. Не ssh: чтение по https и адрес прода как данные (Z101 Д5; T-20261223-taucloud)
 
 Живая сверка нового `Caddyfile` с таблицей `caddy/rem-lab-matrix.json`: `rem-lab-matrix-check.py` шлёт обычные запросы по https на адрес стенда или прода
-(`--bez-post` — без POST, прод не меняется), ничего не пишет и не заходит по ssh. Ключей нет. Стенд `rem_lab_stand.py` (Caddy в Docker + заглушки на 127.0.0.1) адреса прода в коде не содержит и в опись не входит.
+(`--bez-post` — без POST, прод не меняется), ничего не пишет и не заходит по ssh. Ключей нет. Там же — `taucloud.py` (перенос DNS и включение входа через Taucloud): адрес прода в нём только как значение записи DNS/origin, прод он не открывает. Стенд `rem_lab_stand.py` (Caddy в Docker + заглушки на 127.0.0.1) адреса прода в коде не содержит и в опись не входит.
 
 | файл | порт | ключ хоста |
 |---|---|---|
 | `tools/ops/rem-lab-matrix-check.py` | 443 (https, не ssh) | не ssh: проверка сертификата только флагом по умолчанию; `--tls-bez-proverki` — лишь для адреса без имени (по IP), только чтение |
+| `tools/ops/taucloud.py` | — (на прод не ходит) | не ходит на прод вовсе: адрес `89.167.127.0` — ДАННЫЕ (A-запись и origin для входа Taucloud), которые скрипт шлёт в API Taucloud (https `www.taucloud.ru`, ключ из файла на pakardev); ни ssh, ни соединений с нашим сервером |
 
 ## Не прод-сервер (в опись не входят, но для полноты)
 
