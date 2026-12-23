@@ -358,3 +358,30 @@ def test_dockerfile_prohodit_linter_recepta_bez_isklyucheniy():
                  ['--dockerfile', os.path.join(TRELLIS, 'Dockerfile.k6-clore'), '--workflow', os.path.join(ROOT, '.github/workflows/build-k6clore-trial.yml')]):
         r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools/ops/image_recipe_check.py'), *args], capture_output=True, text=True)
         assert r.returncode == 0, r.stdout[-400:] + r.stderr[-400:]
+
+
+# ---- проверка советника, п. Б: свой порог входа для k6-clore
+
+def _server(i, down):
+    _driver()
+    import podmena
+    return podmena.server(i, down=down)
+
+
+def test_porog_vhoda_k6_clore_otbiraet_medlennye_mashiny(tmp_path):
+    D = _driver()
+    n = D.nastrojki()
+    assert n['k6_clore']['vhod_min_mbit'] >= 330 and n['k6_clore']['vhod_min_mbit'] > n['vhod_min_mbit'], 'порог k6-clore строже общего'
+    # веса 22,6 ГиБ за 10 мин — около 320 Мбит/с; 134 Мбит/с (пакет 22.12) — 24 мин, в 15 мин не укладываются
+    assert 22.6 * 2 ** 30 * 8 / (330 * 1e6) / 60 < 10.0 and 22.6 * 2 ** 30 * 8 / (134 * 1e6) / 60 > 15.0
+    sp = [_server(1, 134), _server(2, 331), _server(3, 560), _server(4, 120)]
+    papka = str(tmp_path)
+    obshchij = sorted(s['id'] for s in D.vybrat_servery(sp, 9, papka=papka))
+    strogij = sorted(s['id'] for s in D.vybrat_servery(sp, 9, papka=papka, vhod_min_mbit=n['k6_clore']['vhod_min_mbit']))
+    assert strogij == [2, 3] and set(strogij) < set(obshchij), (obshchij, strogij)
+    try:
+        D._k6_clore({**n['k6_clore'], 'vhod_min_mbit': 0})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('нулевой порог не принимается')

@@ -133,7 +133,9 @@ def _k6_clore(b) -> dict | None:
     """`k6_clore` (образ k6-clore без весов): скачка при старте — не дольше 15 мин (ответ советника 310 п. 5); пусто — такой образ не запускаем, а не тихо как обычный."""
     if not b:
         return None
-    d = {**b, 'skript': str(b['skript']), **{k: float(b[k]) for k in ('vesa_gib', 'ustanovka_max_min')}}
+    d = {**b, 'skript': str(b['skript']), **{k: float(b[k]) for k in ('vesa_gib', 'ustanovka_max_min', 'vhod_min_mbit')}}
+    if d['vhod_min_mbit'] <= 0:
+        raise ValueError('k6_clore.vhod_min_mbit — положительное число: веса 22,6 ГиБ должны укладываться в предел установки')
     if not 0 < d['ustanovka_max_min'] <= 15:
         raise ValueError('k6_clore.ustanovka_max_min — от 0 до 15 мин (предел скачки весов, ответ советника 310)')
     return d
@@ -348,22 +350,22 @@ def opisanie(server: dict, belye: dict) -> str:
 
 
 def vybrat_servery(servers: list, n: int, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA, *, obraz_gib: float | None = None,
-                   za_min: float | None = None) -> list:
+                   za_min: float | None = None, vhod_min_mbit: float | None = None) -> list:
     """До `n` лучших свободных серверов (владелец TG 6782: «по 3 одновременно»): отсев `clore_api.podhodyat`; карта, диск, память, срок аренды, рейтинг и вход — из настроек;
     цена ≤ `cena_max_h`, не в чёрном списке; машины из карантина — только когда чистых не осталось ни одной (`clore_api.bez_karantina`, после всех фильтров). Порядок: белый список первым, дальше самый дешёвый (при равной цене — быстрее вход). Скорость по расчёту образа не отсеивает (TG 6086).
-    `tolko_belye` в настройках — берём только белые."""
+    `tolko_belye` в настройках — берём только белые. `vhod_min_mbit` — свой порог входа сверх общего (образ k6-clore: веса качает установка за 15 мин; берётся большее из двух)."""
     nast, papka = nastrojki(), os.path.expanduser(papka)
     cena_max_h = nast['cena_max_h'] if cena_max_h is None else cena_max_h
     belye = CA.belyj_spisok(papka)
-    ok = [s for s in CA.podhodyat(servers, gpu=gpu or nast['karta'], disk_min=nast['disk_min_gb'], ram_min=nast['ram_min_gb'], mrl_min=int(nast['mrl_min_ch']), down_min=nast['vhod_min_mbit'], ocenok=int(nast['otzyvov_min']), reyting_min=nast['reyting_min'], cuda_min=nast['cuda_min'], papka=papka)
+    ok = [s for s in CA.podhodyat(servers, gpu=gpu or nast['karta'], disk_min=nast['disk_min_gb'], ram_min=nast['ram_min_gb'], mrl_min=int(nast['mrl_min_ch']), down_min=max(nast['vhod_min_mbit'], vhod_min_mbit or 0.0), ocenok=int(nast['otzyvov_min']), reyting_min=nast['reyting_min'], cuda_min=nast['cuda_min'], papka=papka)
           if CA.cena_v_sutki(s) / 24.0 <= cena_max_h and (not nast['tolko_belye'] or s.get('id') in belye) and uspeet_skachat(s, obraz_gib, za_min)]
     return sorted(CA.bez_karantina(ok, papka), key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod']))[:max(1, n)]
 
 
 def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA, *, obraz_gib: float | None = None,
-                  za_min: float | None = None) -> dict | None:
+                  za_min: float | None = None, vhod_min_mbit: float | None = None) -> dict | None:
     """Лучший один сервер — первый из `vybrat_servery`."""
-    return next(iter(vybrat_servery(servers, 1, cena_max_h, gpu, papka, obraz_gib=obraz_gib, za_min=za_min)), None)
+    return next(iter(vybrat_servery(servers, 1, cena_max_h, gpu, papka, obraz_gib=obraz_gib, za_min=za_min, vhod_min_mbit=vhod_min_mbit)), None)
 
 
 def uspeet_skachat(server: dict, obraz_gib: float | None, za_min: float | None) -> bool:
@@ -1593,7 +1595,7 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
             server = prezhniy['server_karta']
         else:
             servery = vybrat_servery([s for s in c.marketplace() if s.get('id') not in probovali], par, cena_max_h, gpu=kw_m.get('karta') or None, papka=papka,
-                                     obraz_gib=obraz_gib, za_min=zagruzka_max_min)
+                                     obraz_gib=obraz_gib, za_min=zagruzka_max_min, vhod_min_mbit=(baza or {}).get('vhod_min_mbit'))
             if not servery:
                 say(net_mashiny())
                 break
@@ -1778,7 +1780,7 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
             return 2
         c = klient()
         if not a.apply:
-            s = vybrat_server(c.marketplace(), cena_max_h, papka=papka)
+            s = vybrat_server(c.marketplace(), cena_max_h, papka=papka, vhod_min_mbit=(baza or {}).get('vhod_min_mbit'))
             say('сухо: ' + (f'взяли бы: {opisanie(s, CA.belyj_spisok(os.path.expanduser(papka)))}' if s else net_mashiny()) + ', ничего не арендовано')
             return 0
         kw_m = dict(mashina_kw or {})

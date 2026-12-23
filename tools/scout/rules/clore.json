@@ -14,7 +14,7 @@
  "vzamen_shagi": ["gen", "forma_t2", "chasti"],
  "chasti_baza": {"obraz": "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime", "obraz_gib": 4.0, "vesa_gib": 9.2, "skript": "salad/parts/clore_boot_parts.sh", "ustanovka_max_min": 20,
   "env": {"MODEL": "partllm", "MODEL_PATH": "/opt/weights/partllm", "HF_HUB_OFFLINE": "1", "HF_HOME": "/data/hf", "OUT_DIR": "/data/out", "PORT": "8000", "PYTHONUNBUFFERED": "1"}},
- "k6_clore": {"skript": "clore/k6_clore_start.sh", "vesa_gib": 22.6, "ustanovka_max_min": 15, "env": {"HF_HUB_OFFLINE": "1", "HF_HOME": "/data/hf"}},
+ "k6_clore": {"skript": "clore/k6_clore_start.sh", "vesa_gib": 22.6, "ustanovka_max_min": 15, "vhod_min_mbit": 330, "env": {"HF_HUB_OFFLINE": "1", "HF_HOME": "/data/hf"}},
  "reyting_min": 4.0,
  "otzyvov_min": 0,
  "vhod_min_mbit": 100,
