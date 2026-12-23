@@ -122,6 +122,8 @@ describe("бродилка = версия 2D: имена и площади ко�
 // ── ручка: отдаёт план ТЕКУЩЕЙ версии (проверка через настоящую ручку; база и файлы — заглушки) ──
 const state: { bundle: { version: number; json: string } | "not_ready" } = { bundle: "not_ready" };
 vi.mock("@/lib/ratelimit/http", () => ({ guard: async () => null }));
+// задание партнёра API (`lib/trial/open-id.ts`) здесь не участвует: база подменена, проверку «не партнёр» держит `partner-api-db.test.ts`
+vi.mock("@/lib/trial/open-id", async () => { const { validId } = await import("@/lib/trial/http"); return { openTrialId: async (id: string) => validId(id) }; });
 vi.mock("@/lib/trial/buyer-gate", () => ({ tourAccess: async () => ({ keyHash: editKeyHash(K_GOOD), confirmed: false }) }));
 vi.mock("@/lib/trial/repo-plan", () => ({
   readPlan: async () => ({ handle: { readFile: async () => JSON.stringify(PLAN), close: async () => undefined }, size: 1 }),

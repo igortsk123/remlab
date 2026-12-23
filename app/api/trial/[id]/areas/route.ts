@@ -1,8 +1,9 @@
 import { trialAreasIn } from "@/contracts/trial";
 import { foreignOrigin } from "@/lib/http/origin";
 import { guard } from "@/lib/ratelimit/http";
-import { etazhiClosed, fail, parseBody, trialJson, validId } from "@/lib/trial/http";
+import { etazhiClosed, fail, parseBody, trialJson } from "@/lib/trial/http";
 import { answerAreas } from "@/lib/trial/repo-ask";
+import { openTrialId } from "@/lib/trial/open-id";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +19,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  if (!validId(id)) return fail(404, "not_found");
+  if (!(await openTrialId(id))) return fail(404, "not_found");
   const body = await parseBody(req, trialAreasIn, 8 * 1024);
   if (body instanceof Response) return body;
   const r = await answerAreas(id, body);

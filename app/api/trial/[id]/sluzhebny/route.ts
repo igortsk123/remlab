@@ -1,9 +1,10 @@
 import { guard } from "@/lib/ratelimit/http";
 import { TRIAL_HEADERS } from "@/lib/trial/config";
 import { editKeyParam } from "@/lib/trial/edit-key";
-import { fail, validId } from "@/lib/trial/http";
+import { fail } from "@/lib/trial/http";
 import { jobView } from "@/lib/trial/repo-public";
 import { sluzhebnyTarget } from "@/lib/trial/sluzhebny";
+import { openTrialId } from "@/lib/trial/open-id";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  const target = validId(id) ? sluzhebnyTarget(id, editKeyParam(req)) : null;
+  const target = (await openTrialId(id)) ? sluzhebnyTarget(id, editKeyParam(req)) : null;
   if (!target) return fail(404, "not_found");
   const v = await jobView(id);
   if (!v || v === "expired" || v.reader !== "etazhi") return fail(404, "not_found");

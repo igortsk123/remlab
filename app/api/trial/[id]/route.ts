@@ -1,7 +1,8 @@
 import { guard } from "@/lib/ratelimit/http";
 import { editKeyParam } from "@/lib/trial/edit-key";
-import { fail, trialJson, validId } from "@/lib/trial/http";
+import { fail, trialJson } from "@/lib/trial/http";
 import { jobView } from "@/lib/trial/repo-public";
+import { openTrialId } from "@/lib/trial/open-id";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  const v = validId(id) ? await jobView(id, editKeyParam(req)) : undefined;
+  const v = (await openTrialId(id)) ? await jobView(id, editKeyParam(req)) : undefined;
   if (!v) return fail(404, "not_found");
   if (v === "expired") return fail(410, "expired");
   return trialJson({ ok: true, job: v });

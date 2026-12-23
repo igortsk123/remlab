@@ -14,6 +14,8 @@ const PLAN = { version: 1, name: "english description", levels: [{ id: "L1", wal
 
 const state: { access: { keyHash: string | null; confirmed: boolean } | undefined } = { access: undefined };
 vi.mock("@/lib/ratelimit/http", () => ({ guard: async () => null }));
+// задание партнёра API (`lib/trial/open-id.ts`) здесь не участвует: база подменена, проверку «не партнёр» держит `partner-api-db.test.ts`
+vi.mock("@/lib/trial/open-id", async () => { const { validId } = await import("@/lib/trial/http"); return { openTrialId: async (id: string) => validId(id) }; });
 vi.mock("@/lib/trial/buyer-gate", () => ({ tourAccess: async () => state.access }));
 vi.mock("@/lib/trial/repo-bundle", () => ({ latestBundle: async () => "not_ready" }));   // имена из текущей версии — тест `trial-plan-brodilka-versiya`
 vi.mock("@/lib/trial/repo-plan", () => ({

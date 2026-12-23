@@ -4,9 +4,10 @@ import { foreignOrigin } from "@/lib/http/origin";
 import { forwardKey, guard } from "@/lib/ratelimit/http";
 import type { PhotoSource } from "@/contracts/trial-photos";
 import { agentOnly, requestGate } from "@/lib/trial/buyer-gate";
-import { fail, parseBody, trialJson, validId } from "@/lib/trial/http";
+import { fail, parseBody, trialJson } from "@/lib/trial/http";
 import { askPhoto } from "@/lib/trial/repo-photo";
 import { askRender } from "@/lib/trial/repo-render";
+import { openTrialId } from "@/lib/trial/open-id";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,7 +32,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  if (!validId(id)) return fail(404, "not_found");
+  if (!(await openTrialId(id))) return fail(404, "not_found");
   const body = await parseBody(req, photoOrRender, 256 * 1024);
   if (body instanceof Response) return body;
   const ip = forwardKey(req.headers);                  // адрес человека (как было); на русском входе — ключ браузера: сервис кадров считает свой лимит по нему (Z101)

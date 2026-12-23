@@ -18,6 +18,8 @@ const IMG: Row = { preview: "p.webp", input: "in.jpg", mime: "image/jpeg", input
 
 const state: { access: { keyHash: string | null; confirmed: boolean } | undefined; row: Row | undefined } = { access: undefined, row: undefined };
 vi.mock("@/lib/ratelimit/http", () => ({ guard: async () => null }));
+// задание партнёра API (`lib/trial/open-id.ts`) здесь не участвует: база подменена, проверку «не партнёр» держит `partner-api-db.test.ts`
+vi.mock("@/lib/trial/open-id", async () => { const { validId } = await import("@/lib/trial/http"); return { openTrialId: async (id: string) => validId(id) }; });
 vi.mock("@/lib/trial/buyer-gate", () => ({ tourAccess: async () => state.access }));
 vi.mock("@/lib/trial/repo-source", () => ({ sourceRow: async () => state.row }));
 vi.mock("@/lib/trial/storage", () => {

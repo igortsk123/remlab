@@ -2,8 +2,9 @@ import { z } from "zod";
 import { trialDorabotkaDeloIn, trialDorabotkaIn } from "@/contracts/trial-dorabotka";
 import { foreignOrigin } from "@/lib/http/origin";
 import { guard } from "@/lib/ratelimit/http";
-import { fail, parseBody, trialJson, validId } from "@/lib/trial/http";
+import { fail, parseBody, trialJson } from "@/lib/trial/http";
 import { askDorabotka, decideDorabotka } from "@/lib/trial/repo-dorabotka";
+import { openTrialId } from "@/lib/trial/open-id";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  if (!validId(id)) return fail(404, "not_found");
+  if (!(await openTrialId(id))) return fail(404, "not_found");
   const raw = await parseBody(req, anyObject, 16 * 1024);
   if (raw instanceof Response) return raw;
   if (typeof raw.k !== "string" || !KEY.test(raw.k)) return fail(403, "forbidden");

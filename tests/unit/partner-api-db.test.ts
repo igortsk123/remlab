@@ -23,6 +23,11 @@ type Lib = {
   plans: typeof import("@/app/api/partner/v1/plans/route");
   plan: typeof import("@/app/api/partner/v1/plans/[id]/route");
   lim: typeof import("@/app/api/partner/v1/limit/route");
+  trialView: typeof import("@/app/api/trial/[id]/route");
+  trialResult: typeof import("@/app/api/trial/[id]/result/route");
+  trialPulse: typeof import("@/app/api/trial/[id]/pulse/route");
+  tour: typeof import("@/app/try/[id]/tour/[[...path]]/route");
+  upload: typeof import("@/app/api/trial/route");
 };
 let L: Lib;
 let pg: ReturnType<typeof postgresT>;
@@ -73,6 +78,11 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       plans: await import("@/app/api/partner/v1/plans/route"),
       plan: await import("@/app/api/partner/v1/plans/[id]/route"),
       lim: await import("@/app/api/partner/v1/limit/route"),
+      trialView: await import("@/app/api/trial/[id]/route"),
+      trialResult: await import("@/app/api/trial/[id]/result/route"),
+      trialPulse: await import("@/app/api/trial/[id]/pulse/route"),
+      tour: await import("@/app/try/[id]/tour/[[...path]]/route"),
+      upload: await import("@/app/api/trial/route"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
 
@@ -186,6 +196,26 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await a;
     expect(await b).toEqual({ ok: false, error: "limit_exhausted" });
     expect((await pg`select count(*)::int as n from partner_limit_ledger where kind = 'reserve'`)[0]!.n).toBe(1);
+  });
+
+  it("публичные ручки /try и тур по номеру задания партнёра — 404 (наружу только /api/partner/v1); задание человека открыто как было", async () => {
+    const key = await partner("p-one");
+    const { id } = (await (await post(key, "hidden")).json()) as { id: string };
+    const fd = new FormData();
+    fd.append("listing", "2-комн. квартира 54 м²");
+    fd.append("consent", "yes");
+    fd.append("file", new Blob([new Uint8Array(png(5000))]), "plan.png");
+    const up = await L.upload.POST(new Request("http://app/api/trial", { method: "POST", body: fd, headers: { "x-forwarded-for": "10.9.9.9" } }));
+    expect(up.status).toBe(201);
+    const human = ((await up.json()) as { id: string }).id;
+    const ctx = (i: string) => ({ params: Promise.resolve({ id: i }) });
+    const r = (u: string) => new Request(u);
+    expect((await L.trialView.GET(r("http://app/x"), ctx(id))).status).toBe(404);
+    expect((await L.trialResult.GET(r("http://app/x"), ctx(id))).status).toBe(404);
+    expect((await L.trialPulse.POST(new Request("http://app/x", { method: "POST", body: "{}" }), ctx(id))).status).toBe(404);
+    expect((await L.tour.GET(r(`http://app/try/${id}/tour/`), { params: Promise.resolve({ id, path: [] }) })).status).toBe(404);
+    expect((await L.trialView.GET(r("http://app/x"), ctx(human))).status).toBe(200);       // (+) контроль: человек /try — как было
+    expect((await get(key, id)).status).toBe(200);
   });
 
   it("изоляция: чужое задание и несуществующее — одинаково 404; лимит — только свой", async () => {

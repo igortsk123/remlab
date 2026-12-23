@@ -2,12 +2,13 @@ import { guard } from "@/lib/ratelimit/http";
 import { tourAccess } from "@/lib/trial/buyer-gate";
 import { TRIAL_HEADERS } from "@/lib/trial/config";
 import { editKeyMatches, editKeyParam } from "@/lib/trial/edit-key";
-import { fail, validId } from "@/lib/trial/http";
+import { fail } from "@/lib/trial/http";
 import { planTitle } from "@/lib/trial/owner-check";
 import { isOwnerRequest } from "@/lib/trial/owner-key";
 import { planForWalk } from "@/lib/trial/plan-current";
 import { latestBundle } from "@/lib/trial/repo-bundle";
 import { readPlan } from "@/lib/trial/repo-plan";
+import { openTrialId } from "@/lib/trial/open-id";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  if (!validId(id)) return fail(404, "not_found");
+  if (!(await openTrialId(id))) return fail(404, "not_found");
   const viaTour = !isOwnerRequest(req);
   if (viaTour) {
     // кнопка «Пройтись в 3D» в туре агента (T-try-podbiraem, владелец TG 2368; директор 29.11): тот же план — по ключу правки `?k=` ЭТОГО задания

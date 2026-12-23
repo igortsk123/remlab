@@ -1,8 +1,9 @@
 import { guard } from "@/lib/ratelimit/http";
 import { apiOpen } from "@/lib/trial/buyer-gate";
-import { fail, trialJson, validId } from "@/lib/trial/http";
+import { fail, trialJson } from "@/lib/trial/http";
 import { bundleInfo } from "@/lib/trial/repo-bundle";
 import { tourPhotos, tourPhotosPending } from "@/lib/trial/repo-photo-done";
+import { openTrialId } from "@/lib/trial/open-id";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  const info = validId(id) ? await bundleInfo(id) : undefined;
+  const info = (await openTrialId(id)) ? await bundleInfo(id) : undefined;
   if (!info) return fail(404, "not_found");
   if (info === "expired") return fail(410, "expired");
   if (!(await apiOpen(req, id))) return fail(403, "not_active");

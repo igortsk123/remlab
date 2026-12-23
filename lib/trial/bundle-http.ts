@@ -3,13 +3,14 @@
 
 import { apiOpen } from "@/lib/trial/buyer-gate";
 import { TRIAL_HEADERS } from "@/lib/trial/config";
-import { fail, validId } from "@/lib/trial/http";
+import { fail } from "@/lib/trial/http";
 import { bundleInfo, latestBundle } from "@/lib/trial/repo-bundle";
+import { openTrialId } from "@/lib/trial/open-id";
 
 const NOINDEX = { "X-Robots-Tag": "noindex, nofollow" } as const;
 
 export async function bundleResponse(req: Request, id: string): Promise<Response> {
-  const info = validId(id) ? await bundleInfo(id) : undefined;
+  const info = (await openTrialId(id)) ? await bundleInfo(id) : undefined;
   if (!info) return fail(404, "not_found", NOINDEX);
   if (info === "expired") return fail(410, "expired", NOINDEX);
   if (info === "not_ready") return fail(404, "not_ready", NOINDEX);

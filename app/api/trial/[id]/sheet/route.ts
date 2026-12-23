@@ -1,10 +1,11 @@
 import { guard } from "@/lib/ratelimit/http";
 import { tourAccess } from "@/lib/trial/buyer-gate";
 import { editKeyMatches, editKeyParam } from "@/lib/trial/edit-key";
-import { fail, validId } from "@/lib/trial/http";
+import { fail } from "@/lib/trial/http";
 import { isOwnerRequest } from "@/lib/trial/owner-key";
 import { sourceRow } from "@/lib/trial/repo-source";
 import { inputSheetResponse, ownerSheetResponse } from "@/lib/trial/tour-source";
+import { openTrialId } from "@/lib/trial/open-id";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +18,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  if (!validId(id)) return fail(404, "not_found");
+  if (!(await openTrialId(id))) return fail(404, "not_found");
   if (isOwnerRequest(req)) return ownerSheetResponse(await sourceRow(id));
   const k = editKeyParam(req);
   if (k === null) return fail(404, "not_found");

@@ -1,8 +1,9 @@
 import { guard } from "@/lib/ratelimit/http";
 import { apiOpen } from "@/lib/trial/buyer-gate";
 import { TRIAL_HEADERS } from "@/lib/trial/config";
-import { fail, trialJson, validId } from "@/lib/trial/http";
+import { fail, trialJson } from "@/lib/trial/http";
 import { jobResult } from "@/lib/trial/repo-public";
+import { openTrialId } from "@/lib/trial/open-id";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  const r = validId(id) ? await jobResult(id) : undefined;
+  const r = (await openTrialId(id)) ? await jobResult(id) : undefined;
   if (!r) return fail(404, "not_found");
   if (r === "expired") return fail(410, "expired");
   if (r === "not_ready") return fail(404, "not_ready");
