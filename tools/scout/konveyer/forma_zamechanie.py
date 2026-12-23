@@ -24,6 +24,7 @@ import numpy as np
 
 PRAVILA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'rules', 'forma-zamechanie.json')
 ZAMECHANIE = 'замечание: пропорции модели не сходятся с каталожными размерами'   # без слов «размерами каталога»: их ловит povtor (брак ne_po_razmeram)
+PODVOPROSOM = 'размер под вопросом'                                                # форму по такому размеру не судим; товар — в список на починку каталога
 
 
 def pravila(path: str = PRAVILA) -> dict:
@@ -51,11 +52,26 @@ def rakursy(model_m, karta_sm) -> dict:
     return {'neravnomernost': luchshaya[0], 'osi': luchshaya[1], 'neravnomernost_y_vverh': lezhit[0]}
 
 
-def proverit(model_m, karta_sm, rol: str | None, R: dict | None = None) -> dict:
-    """→ {'primenimo', 'ok', 'kod', 'prichina', 'chisla'}; kod — 'ne_proporcii' | 'lezhit' | ''. Не браковать: только замечание."""
+def prichina_istochnika(dims_source: str | None, R: dict) -> str:
+    """Размеры каталога выведены, а не взяты у магазина: `dims_source` называет приор по роли (`prior:N`) — «чтобы влезло» (ADR-0310), подставные
+    (правило владельца: подставные размеры не брать, `feedback-konveyer-razmery-iz-mcp`). Пусто — источник годится."""
+    ds = (dims_source or '').lower()
+    for tok in R.get('pod_voprosom_istochniki', ['prior']):
+        if tok and tok in ds:
+            return f'часть размеров выведена по роли, не взята у магазина (источник «{dims_source}»)'
+    return ''
+
+
+def proverit(model_m, karta_sm, rol: str | None, R: dict | None = None, dims_source: str | None = None) -> dict:
+    """→ {'primenimo', 'ok', 'kod', 'prichina', 'chisla'}; kod — 'ne_proporcii' | 'lezhit' | 'razmer_pod_voprosom' | ''. Не браковать: только замечание.
+    Размер под вопросом (директор ❓64, 23.12): форму по такому размеру не судим — `primenimo` остаётся False, `kod` называет причину, товар — в список на починку каталога."""
     R = R or pravila()
     out: dict = {'primenimo': False, 'ok': True, 'kod': '', 'prichina': '', 'chisla': {}}
     if not R.get('enabled', True) or not primenimo(rol, R) or karta_sm is None or None in list(karta_sm) or min(karta_sm) <= 0:
+        return out
+    pv = prichina_istochnika(dims_source, R)
+    if pv:
+        out.update(kod='razmer_pod_voprosom', prichina=f'{PODVOPROSOM}: {pv}')
         return out
     out['primenimo'] = True
     r = rakursy(model_m, karta_sm)
@@ -121,14 +137,17 @@ def gabarit_glb(path: str) -> list[float]:
 
 
 def katalog(tsv: str, papka_rt: str, R: dict | None = None) -> list[dict]:
-    """Прогон по строкам `msid  rol  sh  v  g` (см; sh = ширина, v = высота, g = глубина) и папке копий /rt/. Файла нет — строка «net_glb»."""
+    """Прогон по строкам `msid  rol  sh  v  g  [dims_source  [название]]` (см; sh = ширина, v = высота, g = глубина) и папке копий /rt/. Файла нет — строка «net_glb».
+    Размер под вопросом (приор по роли в `dims_source` или одинаковые Ш×В×Г у разных мешей разной формы) — `kod` «razmer_pod_voprosom», форму не судим."""
     R = R or pravila()
     rez = []
     with open(tsv, encoding='utf-8') as f:
         next(f)
         for line in f:
-            msid, rol, sh, v, g = line.rstrip('\n').split('\t')[:5]
-            rec = {'msid': msid, 'rol': rol}
+            c = line.rstrip('\n').split('\t')
+            msid, rol, sh, v, g = c[:5]
+            ds = c[5] if len(c) > 5 else ''
+            rec = {'msid': msid, 'rol': rol, 'dims_source': ds, 'name': c[6] if len(c) > 6 else ''}
             p = os.path.join(papka_rt, msid + '.glb')
             try:
                 if not (sh and v and g) or min(float(sh), float(v), float(g)) <= 0:
@@ -139,11 +158,56 @@ def katalog(tsv: str, papka_rt: str, R: dict | None = None) -> list[dict]:
                 if not os.path.exists(p):
                     rec['kod'] = 'net_glb'
                 else:
-                    rec.update(proverit(gabarit_glb(p), karta, rol, R))
+                    gab = gabarit_glb(p)
+                    rec.update(proverit(gab, karta, rol, R, ds))
+                    rec.update(karta_sm=karta, gabarit=gab, mesh=os.path.realpath(p))
             except (ValueError, KeyError, OSError) as e:
                 rec['kod'] = 'oshibka: ' + str(e)[:80]
             rez.append(rec)
+    odinakovye_razmery(rez, R)
     return rez
+
+
+def raznica_form(a, b) -> float:
+    """Во сколько раз форма меша `a` отличается от формы `b` (оси по порядку величины: стоит ли меш набок — не важно): 1,00 — одна форма."""
+    s = np.sort(np.asarray(a, float)) / np.maximum(np.sort(np.asarray(b, float)), 1e-9)
+    return float(s.max() / s.min())
+
+
+def odinakovye_razmery(rez: list[dict], R: dict) -> None:
+    """Одни и те же Ш×В×Г у РАЗНЫХ мешей разной формы (≥ `forma_raznaya_max` друг от друга) — одному размеру не подходят оба: у серии (Citilux Solo, Плум) каталог
+    пишет размер серии на все модели. Такие строки переводятся в «размер под вопросом» (не в замечание по форме): судить форму по ним нельзя (директор ❓64)."""
+    gr: dict = {}
+    for r in rez:
+        if r.get('primenimo') and r.get('gabarit'):
+            gr.setdefault(tuple(r['karta_sm']), []).append(r)
+    for k, rows in gr.items():
+        meshi: dict = {}
+        for r in rows:
+            meshi.setdefault(r['mesh'], r['gabarit'])
+        if len(meshi) < 2:
+            continue
+        gabs = list(meshi.values())
+        worst = max(raznica_form(a, b) for a in gabs for b in gabs)
+        if worst <= R['forma_raznaya_max']:
+            continue
+        for r in rows:
+            r.update(primenimo=False, ok=True, kod='razmer_pod_voprosom', chisla_prezhnie=r.pop('chisla', {}),
+                     prichina=f'{PODVOPROSOM}: одинаковые Ш×В×Г {k[0]:g}×{k[1]:g}×{k[2]:g} см у {len(meshi)} разных мешей, формы у них разные '
+                              f'(до {worst:.2f}× друг от друга) — размер, похоже, серии, а не этой модели')
+
+
+def na_pochinku(rez: list[dict], path: str) -> int:
+    """Список товаров «размер под вопросом» с причиной — на починку каталога (tsv). → число строк."""
+    n = 0
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('msid\tроль\tназвание\tШ×В×Г см\tисточник размеров\tпричина\n')
+        for r in rez:
+            if r.get('kod') == 'razmer_pod_voprosom':
+                k = r['karta_sm']
+                f.write('\t'.join([r['msid'], r['rol'], r.get('name', ''), f'{k[0]:g}×{k[1]:g}×{k[2]:g}', r.get('dims_source', ''), r['prichina']]) + '\n')
+                n += 1
+    return n
 
 
 def _tip(rol: str) -> str:
@@ -156,9 +220,9 @@ def svodka(rez: list[dict], R: dict) -> str:
     por = [1.25, R['neravnomernost_max'], 2.0, 3.0]
     tipy: dict = {}
     for r in rez:
-        t = tipy.setdefault(_tip(r['rol']), {'vsego': 0, 'net_glb': 0, 'net_razmerov': 0, 'oshibka': 0, 'proveren': 0, 'ne_proporcii': 0, 'lezhit': 0, 'nerav': []})
+        t = tipy.setdefault(_tip(r['rol']), {'vsego': 0, 'net_glb': 0, 'net_razmerov': 0, 'razmer_pod_voprosom': 0, 'oshibka': 0, 'proveren': 0, 'ne_proporcii': 0, 'lezhit': 0, 'nerav': []})
         t['vsego'] += 1
-        if r.get('kod') in ('net_glb', 'net_razmerov'):
+        if r.get('kod') in ('net_glb', 'net_razmerov', 'razmer_pod_voprosom'):
             t[r['kod']] += 1
         elif str(r.get('kod', '')).startswith('oshibka'):
             t['oshibka'] += 1
@@ -167,11 +231,11 @@ def svodka(rez: list[dict], R: dict) -> str:
             t['nerav'].append(r['chisla']['neravnomernost'])
             if r['kod'] in ('ne_proporcii', 'lezhit'):
                 t[r['kod']] += 1
-    s = ['тип | строк | нет glb | нет размеров | ошибок | проверено | замечаний «пропорции» | «лежит» | доля | неравномерность: медиана, ' + ', '.join(f'>{p:g}' for p in por)]
+    s = ['тип | строк | нет glb | нет размеров | размер под вопросом | ошибок | проверено | замечаний «пропорции» | «лежит» | доля | неравномерность: медиана, ' + ', '.join(f'>{p:g}' for p in por)]
     for k, t in sorted(tipy.items(), key=lambda kv: -kv[1]['vsego']):
         n = np.array(t['nerav']) if t['nerav'] else np.array([1.0])
         zam = t['ne_proporcii'] + t['lezhit']
-        s.append(f'{k} | {t["vsego"]} | {t["net_glb"]} | {t["net_razmerov"]} | {t["oshibka"]} | {t["proveren"]} | {t["ne_proporcii"]} | {t["lezhit"]} | '
+        s.append(f'{k} | {t["vsego"]} | {t["net_glb"]} | {t["net_razmerov"]} | {t["razmer_pod_voprosom"]} | {t["oshibka"]} | {t["proveren"]} | {t["ne_proporcii"]} | {t["lezhit"]} | '
                  f'{100 * zam / max(t["proveren"], 1):.1f} % | {np.median(n):.2f}, ' + ', '.join(str(int((n > p).sum())) for p in por))
     return '\n'.join(s)
 

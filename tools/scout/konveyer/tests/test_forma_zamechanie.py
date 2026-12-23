@@ -78,8 +78,46 @@ def test_katalog_svodka(tmp_path):
     glb(str(tmp_path / '1_1.glb'), (0, 0, 0), (10000, 4900, 5600), scale=0.0002)      # 2,00 : 0,98 : 1,12 — кресло Alex
     glb(str(tmp_path / '1_2.glb'), (0, 0, 0), (4000, 4350, 4000), scale=0.0002)       # 0,80 : 0,87 : 0,80 — ровное
     tsv = tmp_path / 'k.tsv'
-    tsv.write_text('msid\trol\tsh\tv\tg\n1_1\tкресло\t80\t87\t80\n1_2\tкресло\t80\t87\t80\n1_3\tкресло\t80\t87\t80\n1_4\tкресло\t\t\t\n', encoding='utf-8')
+    tsv.write_text('msid\trol\tsh\tv\tg\n1_1\tкресло\t80\t87\t80\n1_2\tкресло\t70\t87\t70\n1_3\tкресло\t80\t87\t80\n1_4\tкресло\t\t\t\n', encoding='utf-8')
     rez = FZ.katalog(str(tsv), str(tmp_path))
     assert [r.get('kod') for r in rez] == ['ne_proporcii', '', 'net_glb', 'net_razmerov'], rez
     s = FZ.svodka(rez, FZ.pravila())
-    assert 'кресл | 4 | 1 | 1 | 0 | 2 | 1 | 0 | 50.0 %' in s, s
+    assert 'кресл | 4 | 1 | 1 | 0 | 0 | 2 | 1 | 0 | 50.0 %' in s, s
+
+
+def test_prior_razmer_pod_voprosom_ne_sudim():
+    """❓64: размер, выведенный приором по роли (`prior:N`), подставной — форму по нему не судим, даже при явном перекосе; настоящий источник — судим."""
+    pri = FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='prior:3')
+    assert not pri['primenimo'] and pri['ok'] and pri['kod'] == 'razmer_pod_voprosom' and pri['prichina'].startswith(FZ.PODVOPROSOM), pri
+    assert not FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='prior:2 drawing:1')['primenimo']
+    ok = FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='param:3')
+    assert ok['primenimo'] and ok['kod'] == 'ne_proporcii'
+    assert FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='')['primenimo']          # источник не записан — как раньше
+
+
+def test_odinakovye_razmery_raznyh_form_pod_voprosom(tmp_path):
+    glb(str(tmp_path / '2_1.glb'), (0, 0, 0), (10000, 4000, 4000), scale=0.0002)      # 2,0 : 0,8 : 0,8 — скамья
+    glb(str(tmp_path / '2_2.glb'), (0, 0, 0), (10000, 9000, 10000), scale=0.0002)     # 2,0 : 1,8 : 2,0 — квадратный пуф
+    glb(str(tmp_path / '2_3.glb'), (0, 0, 0), (10000, 4100, 4000), scale=0.0002)      # та же скамья другого цвета: форма та же
+    glb(str(tmp_path / '2_4.glb'), (0, 0, 0), (4000, 4400, 4000), scale=0.0002)       # одиночный размер
+    tsv = tmp_path / 'k.tsv'
+    tsv.write_text('msid\trol\tsh\tv\tg\tdims_source\tname\n2_1\tпуф\t110\t45\t51\tparam:3\tСкамья\n2_2\tпуф\t110\t45\t51\tparam:3\tПуф\n'
+                   '2_3\tпуф\t110\t45\t51\tparam:3\tСкамья 2\n2_4\tпуф\t40\t44\t40\tparam:3\tПуф малый\n', encoding='utf-8')
+    rez = FZ.katalog(str(tsv), str(tmp_path))
+    assert [r['kod'] for r in rez[:3]] == ['razmer_pod_voprosom'] * 3
+    assert 'у 3 разных мешей' in rez[0]['prichina']                                 # три разных файла: две скамьи и пуф
+    assert all(not r['primenimo'] and r['ok'] for r in rez[:3]) and 'разных мешей' in rez[0]['prichina']
+    assert rez[3]['primenimo']                                                      # одиночный размер судится
+    f = tmp_path / 'na-pochinku.tsv'
+    assert FZ.na_pochinku(rez, str(f)) == 3
+    txt = f.read_text(encoding='utf-8')
+    assert 'Скамья' in txt and '110×45×51' in txt and FZ.PODVOPROSOM in txt and 'Пуф малый' not in txt
+
+
+def test_odinakovye_razmery_odnoj_formy_sudim(tmp_path):
+    glb(str(tmp_path / '3_1.glb'), (0, 0, 0), (10000, 4000, 4000), scale=0.0002)
+    glb(str(tmp_path / '3_2.glb'), (0, 0, 0), (10000, 4100, 4000), scale=0.0002)       # другой меш, форма та же — размер не подозрительный
+    tsv = tmp_path / 'k.tsv'
+    tsv.write_text('msid\trol\tsh\tv\tg\n3_1\tпуф\t110\t45\t45\n3_2\tпуф\t110\t45\t45\n', encoding='utf-8')
+    rez = FZ.katalog(str(tsv), str(tmp_path))
+    assert all(r['primenimo'] for r in rez), rez
