@@ -6,6 +6,7 @@ import type { TransactionSql } from "postgres";
 import type { SQL } from "drizzle-orm";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
 import { png } from "./_trial-helpers";
+import { partnerStatus } from "@/contracts/partner-api";
 import { SLED, vectorFixture } from "./_partner-vector-fixture";
 
 // API партнёров v1, ступень 1 на НАСТОЯЩЕЙ Postgres (план `.memory_bank/plans/partner-api-01.md` v4): ключ и право, приём через ручку,
@@ -486,6 +487,17 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const ev = await pg`select job_id, type, payload from partner_webhook_outbox where type like 'plan.%'`;   // сверка ставит и сообщения итога
     expect(Object.fromEntries(ev.map((r) => [r.job_id, [r.type, r.payload.reason ?? null]]))).toEqual({
       [done]: ["plan.ready", null], [np]: ["plan.failed", "not_plan"], [stale]: ["plan.failed", "error"] });
+    for (const r of ev) {                                                                    // статус в сообщении = статус ручки GET /plans/{id}
+      const [j] = await pg`select status from trial_jobs where id = ${r.job_id}`;
+      expect([r.job_id, r.payload.status]).toEqual([r.job_id, partnerStatus(j!.status as string)]);
+    }
+    await pg`update trial_jobs set status = 'expired' where id = ${stale}`;                    // просроченное: в сообщении «expired», как в ручке
+    await pg`delete from partner_webhook_outbox where job_id = ${stale}`;
+    const { planEventsSql } = await import("@/lib/partner-api/settle");
+    const { db: db2 } = await import("@/lib/db");
+    const { sql: dsql } = await import("drizzle-orm");
+    await db2().execute(planEventsSql(dsql`${stale}`));
+    expect((await pg`select payload from partner_webhook_outbox where job_id = ${stale}`)[0]!.payload).toMatchObject({ status: "expired", reason: "expired" });
     expect(await L.limit.settleAll()).toBe(0);
     expect((await pg`select count(*)::int as n from partner_webhook_outbox where type like 'plan.%'`)[0]!.n).toBe(3);   // повтор сверки — без дублей
   });

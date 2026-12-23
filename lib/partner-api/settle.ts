@@ -23,12 +23,16 @@ export const EVENT_ID = sql`'msg_' || replace(gen_random_uuid()::text, '-', '')`
 const FAIL_REASON = sql`case when j.error_code in ('not_plan', 'no_plan') then 'not_plan' when j.status = 'expired' then 'expired'
   when j.status = 'cancelled' then 'cancelled' else 'error' end`;
 
+/** Статус в теле сообщения — тот же, что отдаёт `GET /plans/{id}` (`contracts/partner-api.ts:partnerStatus`): done → ready, expired → expired,
+ *  остальное → failed. Иначе партнёр видит в вебхуке и в ручке два разных слова про одно задание (найдено при написании инструкции, П4). */
+const PARTNER_STATUS = sql`case when j.status = 'done' then 'ready' when j.status = 'expired' then 'expired' else 'failed' end`;
+
 /** Сообщения итога по записанному расчёту: charge → `plan.ready`, refund → `plan.failed`. Тело тонкое — номер и `externalRef`;
  *  подробности партнёр берёт ручкой `GET /plans/{id}` (закрытый список полей). */
 export const planEventsSql = (ids: SQL): SQL => sql`insert into partner_webhook_outbox (event_id, partner_id, type, job_id, payload)
   select ${EVENT_ID}, l.partner_id, case when l.kind = 'charge' then 'plan.ready' else 'plan.failed' end, l.job_id,
-    case when l.kind = 'charge' then jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', 'done')
-      else jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', 'failed', 'reason', ${FAIL_REASON}) end
+    case when l.kind = 'charge' then jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', ${PARTNER_STATUS})
+      else jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', ${PARTNER_STATUS}, 'reason', ${FAIL_REASON}) end
   from partner_limit_ledger l join trial_jobs j on j.id = l.job_id
   where l.job_id in (${ids}) and l.kind in ('charge', 'refund')
   on conflict do nothing`;

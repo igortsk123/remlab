@@ -130,7 +130,7 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     expect(await L.limit.settleAll()).toBe(0);
     const ev = await outbox();
     expect(ev.map((r) => [r.type, r.job_id, r.payload, r.status])).toEqual([
-      ["plan.ready", a, { planId: a, externalRef: "ref-a", status: "done" }, "pending"],
+      ["plan.ready", a, { planId: a, externalRef: "ref-a", status: "ready" }, "pending"],
       ["plan.failed", b, { planId: b, externalRef: "ref-b", status: "failed", reason: "not_plan" }, "pending"],
     ]);
     expect(ev.every((r) => /^msg_[0-9a-f]{32}$/.test(r.event_id))).toBe(true);
