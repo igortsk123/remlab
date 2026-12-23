@@ -8,6 +8,7 @@
   сообщение — простыми словами («Сайт работает, ошибок за сутки: 3», «копия базы свежая»).
     python3 tools/scout/tests/test_prod_texts.py"""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,7 +34,10 @@ FAKES = {
               '      echo "{\\"level\\":\\"error\\",\\"logger\\":\\"http.log.access.log0\\",\\"msg\\":\\"handled request\\",\\"request\\":{\\"uri\\":\\"$u\\"},\\"status\\":502}"; done;;\n'
               '  *) exit 1;; esac\n',
     'curl': '#!/bin/bash\nif [ "${FAKE_SITE:-up}" = up ]; then echo \'{"ok":true,"version":"cb55541abcdef0","checks":{"db":"ok","showcase":"ok"}}\'; else echo \'{"ok":false}\'; fi\n',
-    'stat': '#!/bin/bash\ncase "$*" in *demo-data*) echo $(( $(date +%s) - ${FAKE_DEMO_H:-18} * 3600 - 1800 ));; *) echo $(( $(date +%s) - 7 * 3600 - 1800 ));; esac\n',
+    'stat': '#!/bin/bash\ncase "$*" in *demo-data*) echo $(( $(date +%s) - ${FAKE_DEMO_H:-18} * 3600 - ${FAKE_MARGIN:-1800} ));; *) echo $(( $(date +%s) - 7 * 3600 - ${FAKE_MARGIN:-1800} ));; esac\n',
+    # `date +%s` с шагом: каждый следующий вызов на FAKE_DATE_STEP с позже предыдущего (граница секунды — гонка 22.12, красный ea902dcde); без FAKE_DATE_STEP — настоящий date
+    'date': '#!/bin/bash\nif [ -n "${FAKE_DATE_STEP:-}" ] && [ "$1" = +%s ]; then n=$(cat "$FAKE_DATE_FILE" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_DATE_FILE"; '
+            'echo $(( $(/bin/date +%s) + n * FAKE_DATE_STEP )); else exec /bin/date "$@"; fi\n',
     'ls': '#!/bin/bash\ncase "$*" in *db-*) echo /opt/remlab/backups/db-1.sql.gz;; *) exec /bin/ls "$@";; esac\n',
 }
 
@@ -127,6 +131,22 @@ rc, out, _ = run('g3', 'prod-digest.sh', FAKE_USE=50, DIGEST_DOW=3, FAKE_DEMO_H=
 check('витрина 60 ч — тревога, шлём в среду', 'Витрина демо не обновлялась 60 ч' in out and 'DRY QUIET' not in out, out)
 rc, out, _ = run('g4', 'prod-digest.sh', FAKE_USE=50, DIGEST_DOW=3, FAKE_SITE='down')
 check('сайт не отвечает — тревога, шлём', '⚠ Сайт не отвечает' in out and 'DRY QUIET' not in out, out)
+
+# ---- граница секунды (Z76 п. 8, красный CI main ea902dcde 22.12): «копия 7 ч назад» не должна зависеть от того, на какой секунде вызваны `date` скрипта и `date` подменного stat.
+# Подмена date: каждый вызов позже предыдущего на шаг (скрипт спрашивает время раньше stat). Запас в полчаса держит и при шаге 1 с, и при шаге 20 мин; без запаса (мутация) — «6 ч».
+def kopiya_chas(case, margin, step):
+    d = os.path.join(BASE, case + '-d')
+    os.makedirs(d, exist_ok=True)
+    _, o, _ = run(case, 'prod-digest.sh', FAKE_USE=50, DIGEST_DOW=3, FAKE_MARGIN=margin, FAKE_DATE_STEP=step, FAKE_DATE_FILE=os.path.join(d, 'n'))
+    m = re.search(r'копия базы свежая \((\d+) ч назад\)', o)
+    return m and m[1], o
+
+
+for case, step in (('s1', 1), ('s2', 2), ('s3', 1200)):
+    h, o = kopiya_chas(case, 1800, step)
+    check(f'граница секунды: шаг часов {step} с, запас полчаса — «7 ч назад» (не «6 ч»)', h == '7', o)
+h, o = kopiya_chas('s4', 0, 1)
+check('мутация: без запаса и при шаге 1 с тест видит «6 ч назад» (гонка поймана)', h == '6', (h, o))
 
 print('ИТОГ:', 'зелёно' if not fails else f'{fails} FAIL')
 if not fails:
