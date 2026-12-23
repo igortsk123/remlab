@@ -1,0 +1,11 @@
+[Unit]
+Description=remlab: ночная выкладка /try — 02:00 по Москве (Z101 Г2; ЧЕРНОВИК)
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 Europe/Moscow
+# пропущенную ночь днём не догонять: «ночью» значит ночью
+Persistent=false
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

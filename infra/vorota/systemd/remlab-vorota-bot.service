@@ -1,0 +1,25 @@
+[Unit]
+Description=remlab: бот выкладки @remlabpush_bot — кнопки «сейчас/ночью», подпись решения ключом ворот (Z101 Г2; ЧЕРНОВИК, не установлен)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=remlab-vorota
+Group=remlab-vorota
+UMask=0027
+ExecStart=/usr/bin/python3 -I /opt/remlab-vorota/infra/vorota/vorota_bot.py
+Restart=always
+RestartSec=10s
+# Docker, sudo и прод боту не нужны: пишет только своё состояние
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/remlab-vorota
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

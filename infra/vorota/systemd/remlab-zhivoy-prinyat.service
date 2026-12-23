@@ -1,0 +1,15 @@
+[Unit]
+Description=remlab (pakardev): приёмщик /try — включение по кнопке, откат только на предшественника (Z101 Г5/Г2; ЧЕРНОВИК, не установлен)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=remlab-zhivoy
+Group=remlab-zhivoy
+UMask=0022
+# неизменяемая копия кода (root:root 0755), не рабочая копия проекта — её может править любой рабочий
+ExecStart=/usr/bin/python3 -I /opt/remlab-zhivoy/tools/ops/zhivoy_prinyat.py
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+ProtectHome=read-only
+PrivateTmp=yes

@@ -1,0 +1,16 @@
+[Unit]
+Description=remlab: 02:00 МСК — ночные решения /try в выдачу приёмщику (Z101 Г2; ЧЕРНОВИК, не установлен)
+
+[Service]
+Type=oneshot
+User=remlab-vorota
+Group=remlab-vorota
+UMask=0027
+ExecStart=/usr/bin/python3 -I /opt/remlab-vorota/infra/vorota/vorota_bot.py noch
+TimeoutStartSec=2min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/remlab-vorota
+PrivateNetwork=yes

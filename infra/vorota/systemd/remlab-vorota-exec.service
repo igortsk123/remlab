@@ -1,0 +1,16 @@
+[Unit]
+Description=remlab: исполнитель ворот — выкладка сайта по подписанному решению, здоровье, откат (Z101 Г2; ЧЕРНОВИК, не установлен)
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=remlab-vorota-exec
+Group=remlab-vorota-exec
+# docker — только у исполнителя (у бота его нет); deploy-remote.sh пишет /opt/remlab (.env, теги, Caddyfile)
+SupplementaryGroups=docker remlab-vorota
+UMask=0027
+ExecStart=/usr/bin/python3 -I /opt/remlab-vorota/infra/vorota/vorota_exec.py
+TimeoutStartSec=40min
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
