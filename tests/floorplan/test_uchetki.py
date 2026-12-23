@@ -789,3 +789,12 @@ def test_net_uchetok_dlya_pomechennogo_zadaniya_nachalo_zadaniya_idet_na_api():
     real = U.net_uchetok.__wrapped__                                                                # conftest подменяет net_uchetok на «есть»; настоящая — через __wrapped__
     assert "проба отказа для задания J7" in real(rules(("a", "b", "c")), {"TRIAL_OPUS_ZADANIE": "J7"}, Fake(NUMS3), NOW)
     assert real(rules(("a", "b", "c")), {"TRIAL_OPUS_ZADANIE": "J8"}, Fake(NUMS3), NOW) is None
+
+
+def test_otkaz_zadaniya_nomer_sveryaetsya_tochno_ne_po_prefiksu():
+    """Приёмка 23.12 (рабочий 6): мутация «J7 ловит J70» тестами не ловилась. Метка одного задания не должна задевать другое с похожим номером (в `/try` номера — длинные случайные строки, но сверка точная)."""
+    zapret("J7")
+    for chuzhoj in ("J70", "J", "J7x", "j7", " J8"):
+        assert U.otkaz_zadaniya({"TRIAL_OPUS_ZADANIE": chuzhoj}, NOW) is None, chuzhoj
+    zapret("J70")
+    assert U.otkaz_zadaniya({"TRIAL_OPUS_ZADANIE": "J7"}, NOW) is None and U.otkaz_zadaniya({"TRIAL_OPUS_ZADANIE": "J70"}, NOW)
