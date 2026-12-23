@@ -89,9 +89,32 @@ def test_obychnaya_staraya_papka_perenositsya_kak_prezhde(st):
     assert "лог T-old → HDD" in (st.hdd / "backups" / "bekap-hdd.log").read_text()
 
 
+def rm_ne_beret_staroe(st) -> None:
+    """Заглушка `rm`: на `*.hddmove-old` отказывает (как если бы не помог и chmod — чужой владелец); остальное — настоящий rm."""
+    real = shutil.which("rm")
+    stub = st.tmp / "bin" / "rm"
+    stub.write_text('#!/bin/bash\nfor a in "$@"; do case "$a" in *.hddmove-old) exit 1;; esac; done\nexec %s "$@"\n' % real)
+    stub.chmod(0o755)
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root удаляет и каталоги без права записи — остатка не будет")
+def test_papka_s_katalogom_500_udalyaetsya_do_konca(st):
+    """Z102б: внутри каталог с режимом 500 (как `_klyuch`) → прежний `rm -rf` падал и оставлял остаток. Теперь chmod u+w и повторное удаление:
+    остатка нет, на месте ссылка, на HDD копия со всем содержимым, в журнале «→ HDD» без «осталась»."""
+    mk(st.logs / "T-key", {"ok.txt": "a", "glaz/_klyuch/secret.txt": "k"})
+    stare(st.logs / "T-key")
+    os.chmod(st.logs / "T-key" / "glaz" / "_klyuch", stat.S_IRUSR | stat.S_IXUSR)      # 500
+    bekap(st)
+    assert names(st) == ["T-key"], names(st)
+    assert (st.logs / "T-key").is_symlink()
+    assert (st.hdd / "remlab-logs" / "T-key" / "glaz" / "_klyuch" / "secret.txt").read_text() == "k"
+    log = (st.hdd / "backups" / "bekap-hdd.log").read_text()
+    assert "лог T-key → HDD" in log and "осталась" not in log
+
+
 def test_ne_udalilas_staraya_kopiya_ostayotsya_odin_raz(st):
-    """Настоящая причина: внутри каталог с режимом 500 (как `_klyuch`) → `rm -rf` падает → остаток. Через неделю — снова: суффикс не растёт."""
+    """Если не помог и chmod (заглушка `rm` отказывает на `*.hddmove-old`): остаток один; через неделю — снова: суффикс не растёт."""
+    rm_ne_beret_staroe(st)
     mk(st.logs / "T-key", {"ok.txt": "a", "glaz/_klyuch/secret.txt": "k"})
     stare(st.logs / "T-key")
     os.chmod(st.logs / "T-key" / "glaz" / "_klyuch", stat.S_IRUSR | stat.S_IXUSR)      # 500

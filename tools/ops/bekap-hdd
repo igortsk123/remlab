@@ -43,8 +43,10 @@ cd $HOME/remlab-logs && for d in */; do
   nice -n 19 ionice -c3 rsync -a --hard-links "$d/" "$H/remlab-logs/$d/" 2>>$LOG || { say "СБОЙ копии лога $d"; err=$((err+1)); continue; }
   [ "$(find "$d" | wc -l)" = "$(find "$H/remlab-logs/$d" | wc -l)" ] || { say "лог $d не сошёлся — оставил"; err=$((err+1)); continue; }
   mv "$d" "$d.hddmove-old" && ln -s "$H/remlab-logs/$d" "$d" || { say "СБОЙ: лог $d не переименовался/ссылка не встала"; err=$((err+1)); continue; }
-  if rm -rf -- "$d.hddmove-old" 2>>$LOG; then say "лог $d → HDD"
-  else say "лог $d → HDD; старая копия осталась как $d.hddmove-old (не удалилась — нет прав внутри); повторно не переношу"; fi
+  # Z102б (23.12): внутри бывает каталог без права записи (`_klyuch`, режим 500) — `rm -rf` на нём падает. Копия на HDD уже сверена по числу файлов,
+  # поэтому сперва возвращаем себе запись (chmod не идёт по ссылкам), потом удаляем; остаток остаётся только если не помогло и это.
+  if rm -rf -- "$d.hddmove-old" 2>/dev/null || { chmod -R u+rwX -- "$d.hddmove-old" 2>>$LOG; rm -rf -- "$d.hddmove-old" 2>>$LOG; }; then say "лог $d → HDD"
+  else say "лог $d → HDD; старая копия осталась как $d.hddmove-old (не удалилась даже после chmod); повторно не переношу"; fi
 done
 
 use=$(df --output=pcent $H | tail -1 | tr -dc 0-9)
