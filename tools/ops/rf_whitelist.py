@@ -6,6 +6,7 @@
 Дату правки источника показываем всегда; давняя правка — только предупреждение (список — подсказка, а не правда: secrep.ru работает и вне списка).
 Слишком широкие сети (короче /8 для IPv4 и /16 для IPv6, например `0.0.0.0/0`) в список не берём — иначе одна строка в источнике разрешила бы любой адрес; сколько отброшено — предупреждение в `status`.
 Адрес, который не публичный (loopback, частный, служебный, multicast, `::ffff:`-обёртка над таким) — отказ, даже если сеть в списке.
+Исключения — только явной строкой в `ISKLYUCHENIYA` (пара «имя + адрес» и причина; решение директора 23.12): сейчас одно — `ruapi.rem-lab.online` → `193.187.96.6` (имя для рамки партнёров, дорог нет — партнёрам не выдавать).
 Сторож: `tools/ops/tests/test_dns_zapis_zamok_storozh.py` — любой код записи DNS в `tools/` обязан сперва звать `zapis` и отказывать при отказе.
 
 Команды (код выхода: 0 — можно, 2 — отказ/нельзя, 3 — сбой чтения/сети):
@@ -36,6 +37,11 @@ PAPKA = Path(os.environ.get("RF_WHITELIST_DIR") or Path.home() / ".local" / "sta
 SVEZHEST_CH = 36  # список тянется раз в сутки; старше 36 ч — отказ (нельзя ставить запись по неизвестно каким данным)
 DAVNO_DNEJ = 120  # правка источника старше — предупреждение (не отказ)
 MIN_PREFIKS = {4: 8, 6: 16}  # сеть короче (шире) — не принимаем: `0.0.0.0/0` разрешил бы любой адрес
+# Явные исключения: ровно эта пара «имя → адрес» (имя строчными, без точки в конце) замок пропускает без белого списка. Добавлять сюда — только по слову директора,
+# с причиной; тест `test_exceptions_table_is_exactly_the_approved_one` сверяет таблицу целиком, так что новая строка без правки теста — красная.
+ISKLYUCHENIYA = {
+    ("ruapi.rem-lab.online", "193.187.96.6"): "имя для рамки партнёров, дорог нет — партнёрам не выдавать (директор 23.12, ❓4; вход `proxy` AdminVPS, в белом списке его нет)",
+}
 
 
 def seti_iz_teksta(text: str, shirokie: list | None = None) -> list:
@@ -142,11 +148,22 @@ def sostoyanie(papka: Path, now: datetime) -> tuple[bool, str, list]:
     return True, f"список скачан {got:%d.%m.%Y %H:%M} UTC", warns
 
 
+def isklyuchenie(imya: str, ip: str) -> str | None:
+    """Причина, если пара «имя → адрес» есть в ISKLYUCHENIYA (точное совпадение; адрес сравниваем как адрес, имя — без регистра и без точки в конце), иначе None."""
+    a = _adres(ip)
+    if a is None:
+        return None
+    return ISKLYUCHENIYA.get(((imya or "").strip().lower().rstrip("."), str(a)))
+
+
 def razreshit_zapis(imya: str, ip: str, papka: Path = PAPKA, now: datetime | None = None) -> tuple[bool, str]:
     """Замок: можно ли поставить A-запись `imya` → `ip`. (True/False, причина)."""
     now = now or datetime.now(timezone.utc)
     if not imya or not imya.strip():
         return False, "нет имени записи"
+    prichina = isklyuchenie(imya, ip)
+    if prichina:
+        return True, f"ИСКЛЮЧЕНИЕ (не белый список): {imya.strip().lower().rstrip('.')} → {ip.strip()} — {prichina}"
     ok, why, warns = sostoyanie(papka, now)
     if not ok:
         return False, why

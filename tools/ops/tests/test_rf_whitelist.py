@@ -238,3 +238,51 @@ def test_freshness_boundary_is_exactly_36_hours(papka):
     ok, why = W.razreshit_zapis("x.test", "77.88.1.1", papka, pozzhe)
     assert not W.sostoyanie(papka, pozzhe)[0] and not ok and "36 ч" in why and "obnovit" in why
     assert W.razreshit_zapis("x.test", "77.88.1.1", papka, granica - timedelta(seconds=1))[0]
+
+
+RUAPI, PROXY_IP = "ruapi.rem-lab.online", "193.187.96.6"
+
+
+def test_exceptions_table_is_exactly_the_approved_one():
+    """Исключение — только по слову директора: таблица сверяется целиком, лишняя строка = красный тест."""
+    assert set(W.ISKLYUCHENIYA) == {(RUAPI, PROXY_IP)}
+    prichina = W.ISKLYUCHENIYA[(RUAPI, PROXY_IP)]
+    assert "рамки партнёров" in prichina and "не выдавать" in prichina
+    assert all(i == i.lower() and not i.endswith(".") for i, _ in W.ISKLYUCHENIYA)
+
+
+def test_ruapi_exception_allows_exactly_that_pair(papka):
+    ok, why = W.razreshit_zapis(RUAPI, PROXY_IP, papka, NOW)
+    assert ok and "ИСКЛЮЧЕНИЕ" in why and "не выдавать" in why and PROXY_IP in why
+    for imya in ("RUAPI.rem-lab.online", " ruapi.rem-lab.online. "):  # регистр и точка в конце — то же имя
+        assert W.razreshit_zapis(imya, PROXY_IP, papka, NOW)[0], imya
+    assert W.razreshit_zapis(RUAPI, "::ffff:193.187.96.6", papka, NOW)[0]  # тот же адрес в обёртке — тот же адрес
+
+
+def test_exception_does_not_leak_to_other_names_or_addresses(papka):
+    # настоящий русский вход на этом адресе — по-прежнему отказ (адреса нет в списке)
+    for imya in ("remont-lab.online", "www.remont-lab.online", "rem-lab.online", "api.rem-lab.online", "x.ruapi.rem-lab.online", "ruapi.rem-lab.online.evil.test",
+                 "ruapi2.rem-lab.online", "ruapi", ""):
+        ok, why = W.razreshit_zapis(imya, PROXY_IP, papka, NOW)
+        assert not ok and "ИСКЛЮЧЕНИЕ" not in why, imya
+    # ruapi на другой адрес не из списка — отказ
+    for ip in ("89.167.127.0", "193.187.96.7", "193.187.96.0", "127.0.0.1", "не-адрес", "193.187.96.6/32", ""):
+        ok, why = W.razreshit_zapis(RUAPI, ip, papka, NOW)
+        assert not ok and "ИСКЛЮЧЕНИЕ" not in why, ip
+    # ruapi на адрес из списка — можно обычным путём, не как исключение
+    ok, why = W.razreshit_zapis(RUAPI, "77.88.1.1", papka, NOW)
+    assert ok and "ИСКЛЮЧЕНИЕ" not in why
+    # а сам адрес proxy по-прежнему не в белом списке: proverit говорит «нет»
+    assert W.v_spiske(PROXY_IP, W.zagruzit(papka)) is None
+
+
+def test_exception_does_not_depend_on_list_state_and_is_visible_in_cli(tmp_path, capsys):
+    """Список не скачан: обычная запись — отказ, а исключение — решение директора, от списка не зависит; в CLI оно видно словом ИСКЛЮЧЕНИЕ."""
+    net = tmp_path / "net"
+    assert not W.razreshit_zapis("remont-lab.online", "77.88.1.1", net, NOW)[0]
+    assert W.razreshit_zapis(RUAPI, PROXY_IP, net, NOW)[0]
+    assert W.main(["--papka", str(net), "zapis", RUAPI, PROXY_IP]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("МОЖНО: ИСКЛЮЧЕНИЕ") and "не выдавать" in out
+    assert W.main(["--papka", str(net), "zapis", "remont-lab.online", PROXY_IP]) == 2
+    assert "ОТКАЗ" in capsys.readouterr().out
