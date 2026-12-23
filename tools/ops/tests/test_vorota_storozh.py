@@ -31,7 +31,10 @@ def mir(tmp_path):
 
     def run(cmd, **kw):
         if cmd[:2] == ["docker", "inspect"]:
-            return subprocess.CompletedProcess(cmd, w["inspect_rc"], w["obraz"] + "\n", "")
+            if w.get("inspect_exc"):
+                raise w["inspect_exc"]
+            err = w.get("inspect_err", "Error: No such object: remlab-app" if w["inspect_rc"] else "")
+            return subprocess.CompletedProcess(cmd, w["inspect_rc"], "" if w["inspect_rc"] else w["obraz"] + "\n", err)
         if cmd == [k["deploy"]]:
             if w.get("deploy_net"):
                 raise FileNotFoundError(cmd[0])
@@ -40,6 +43,14 @@ def mir(tmp_path):
                 w["obraz"] = kw["env"]["REMLAB_IMAGE"]
             return subprocess.CompletedProcess(cmd, 0 if w["deploy_ok"] else 1, "ok", "")
         w["zapuski"].append((cmd, kw.get("timeout")))
+        with open(k["zamok"], "a") as g:                         # Ж2: замок выкладки держится, пока идёт команда
+            try:
+                fcntl.flock(g, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                w["zamok_svoboden_v_komande"] = True
+            except BlockingIOError:
+                w["zamok_svoboden_v_komande"] = False
+        if w.get("komanda_dolgo"):
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
         return subprocess.CompletedProcess(cmd, 0, "", "")
     now = lambda: w["t"][0]                                     # noqa: E731
     isp = VE.Ispolnitel(k, run=run, zdorovye=lambda url, sha: (w["zdorov"].get(sha, False), f"version {sha[:12]}"), now=now, pauza=0, son=lambda s: None)
@@ -221,6 +232,7 @@ def test_idti_tolko_v_okne(mir):
     mir["t"][0] = NOW + 2 * 86400 + 60
     assert mir["s"].idti(["systemctl", "stop", "x"]) == 0
     assert mir["zapuski"] == [(["systemctl", "stop", "x"], 29 * 60)]
+    assert mir["zamok_svoboden_v_komande"] is False
 
 
 def test_yunit_timeout_pokryvaet_vozvrat():
@@ -240,3 +252,114 @@ def test_sovpadenie_po_obrazu_bez_digest(mir):
 def test_backup_pull_po_londonu_letom(mir):
     with pytest.raises(S.Otkaz, match="backup-pull"):         # 04:15 BST = 03:15 UTC = 06:15 МСК
         mir["s"].obyavit("2027-07-10 06:20", 5, "z", "n", "o")
+
+
+
+# ── приёмка r5 круг 2: Ж1–Ж5 ──
+
+@pytest.mark.parametrize("sboj", ["demon", "oserror", "pusto"])
+def test_zh1_docker_ne_otvechaet_bez_vykladki(mir, sboj):
+    dej(mir)
+    if sboj == "demon":
+        mir["inspect_rc"], mir["inspect_err"] = 1, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock"
+    elif sboj == "oserror":
+        mir["inspect_exc"] = FileNotFoundError("docker")
+    else:
+        mir["inspect_rc"], mir["inspect_err"] = 1, ""
+    assert projti(mir) == 0 and projti(mir) == 0
+    u = uved(mir)
+    assert mir["deploy"] == [] and len(u) == 1 and "docker не отвечает" in u[0] and "выкладку не запускаю" in u[0]
+
+
+def test_zh1_net_kontejnera_vozvrat(mir):
+    dej(mir)
+    mir["inspect_rc"], mir["inspect_err"] = 1, "Error response from daemon: No such container: remlab-app"
+    projti(mir)
+    assert mir["deploy"] == [(IMG, SHA)] and "app не найден" in uved(mir)[0]
+
+
+def okno_seychas(mir, minut=30):
+    mir["s"].obyavit(msk(2 * 86400), minut, "z", "n", "o")
+    mir["t"][0] = NOW + 2 * 86400 + 60
+
+
+def tik(mir, osvobodit_posle=None, zamok=None):
+    n = [0]
+
+    def son(sek):
+        n[0] += 1
+        if n[0] > 1000:                                           # мутант с вечным ожиданием падает, а не висит
+            raise RuntimeError("idti ждёт замок бесконечно")
+        mir["t"][0] += sek
+        if osvobodit_posle is not None and n[0] >= osvobodit_posle:
+            zamok.close()
+    mir["isp"].son = son
+    return n
+
+
+def test_zh2_idti_zhdyot_zamok_i_otkazyvaet(mir):
+    okno_seychas(mir)
+    g = open(mir["k"]["zamok"], "a")
+    fcntl.flock(g, fcntl.LOCK_EX)
+    n = tik(mir)
+    with pytest.raises(S.Otkaz, match="идёт выкладка"):
+        mir["s"].idti(["systemctl", "stop", "x"])
+    g.close()
+    assert mir["zapuski"] == [] and n[0] == S.ZHDAT_ZAMOK_S // 5
+
+
+def test_zh2_idti_dozhdalsya_zamka(mir):
+    okno_seychas(mir)
+    g = open(mir["k"]["zamok"], "a")
+    fcntl.flock(g, fcntl.LOCK_EX)
+    tik(mir, osvobodit_posle=3, zamok=g)
+    assert mir["s"].idti(["systemctl", "stop", "x"]) == 0
+    assert mir["zapuski"] == [(["systemctl", "stop", "x"], 29 * 60 - 15)] and mir["zamok_svoboden_v_komande"] is False
+
+
+def test_zh2_okno_konchilos_poka_zhdali(mir):
+    okno_seychas(mir, minut=3)
+    g = open(mir["k"]["zamok"], "a")
+    fcntl.flock(g, fcntl.LOCK_EX)
+    tik(mir, osvobodit_posle=30, zamok=g)                         # 150 с ожидания — окно 3 мин, началось 60 с назад
+    with pytest.raises(S.Otkaz, match="окно кончилось") as ei:
+        mir["s"].idti(["systemctl", "stop", "x"])
+    assert mir["zapuski"] == []
+    with open(mir["k"]["zamok"], "a") as h:                  # отказ отпускает замок сразу (ei держит кадр idti живым)
+        fcntl.flock(h, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert ei.value
+
+
+def test_zh5_timeout_ne_dolshe_okna(mir):
+    okno_seychas(mir, minut=3)
+    mir["t"][0] += 90                                              # до конца окна 30 с
+    assert mir["s"].idti(["systemctl", "stop", "x"]) == 0
+    assert mir["zapuski"] == [(["systemctl", "stop", "x"], 30)]
+
+
+@pytest.mark.parametrize("nachalo,chto", [("2026-12-26 07:00", "update_geodat"), ("2026-12-26 07:50", "acme.sh")])
+def test_zh3_geodat_i_acme_zanyaty(mir, nachalo, chto):
+    with pytest.raises(S.Otkaz, match=chto):                     # сервер в UTC: 04:00 и 04:48 UTC = 07:00 и 07:48 МСК
+        mir["s"].obyavit(nachalo, 5, "z", "n", "o")
+
+
+def test_zh3_ryadom_svobodno(mir):
+    assert mir["s"].obyavit("2026-12-26 08:04", 5, "z", "n", "o")       # 05:04 UTC: acme.sh (04:48 + 10 мин) уже кончился
+
+
+def test_zh4_musor_v_oknah_otbrasyvaetsya(mir):
+    dej(mir)
+    okno_seychas(mir)
+    dobroe = mir["s"].okna()[0]
+    musor = ["str", 5, None, {"nachalo": "1", "konec": 2, "minut": 1, "zachem": "z"}, {"nachalo": 5, "konec": 3, "minut": 1, "zachem": "z"},
+             {"nachalo": 1, "konec": 2, "minut": 1}, {"nachalo": True, "konec": 2, "minut": 1, "zachem": "z"}]
+    mir["isp"].zapisat(Path(mir["k"]["svoe"]) / "okna.json", json.dumps(musor + [dobroe]).encode())
+    assert mir["s"].okna() == [dobroe]
+    assert mir["s"].projti() == 0 and mir["deploy"] == []
+
+
+def test_zh5_okno_konchilos_komanda_ostanovlena(mir, capsys):
+    okno_seychas(mir)
+    mir["komanda_dolgo"] = True
+    assert mir["s"].idti(["systemctl", "stop", "x"]) == 4
+    assert "окно кончилось, команда остановлена" in capsys.readouterr().err

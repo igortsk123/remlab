@@ -11,7 +11,10 @@
 (`deploy-remote.sh` + 3 проверки здоровья), но не версии из провалившихся и не второй раз подряд для той же беды. Образ верный, а
 /api/health не отвечает версией релиза → ❗ «прод недоступен». В объявленном окне — молчит. Одна беда — одно сообщение в час, починилось — ✅.
 Окна (Г3): объявление — не меньше чем за 24 ч (аварийное — сразу, с причиной), не дольше 4 ч, не поверх ночной выкладки 02:00 МСК,
-серверного бэкапа 03:30, backup-pull 04:15 (Лондон) и воскресной очистки 04:30; сразу сообщение владельцу в бот выкладки.
+серверного бэкапа 03:30, update_geodat 04:00, backup-pull 04:15 (Лондон), acme.sh 04:48 и воскресной очистки 04:30; сразу сообщение
+владельцу в бот выкладки. `okno idti` берёт тот же замок выкладки (ждёт до 5 мин, иначе отказ «идёт выкладка») и держит его на время
+команды; окно кончилось раньше команды — команда остановлена, код 4. docker не отвечает (не «нет такого контейнера») — одно сообщение,
+выкладки нет.
 """
 from __future__ import annotations
 
@@ -37,8 +40,15 @@ POVTOR_S = 3600
 # что окно не должно задевать: (часовой пояс, ЧЧ:ММ начала, минут, день недели 0=пн | None); пояс сервера — konfig «server_tz» (UTC)
 ZANYATO = (("Europe/Moscow", "01:45", 75, None, "ночная выкладка 02:00 МСК"),
            ("server", "03:30", 30, None, "бэкап базы 03:30"),
+           ("server", "04:00", 15, None, "update_geodat 04:00"),
            ("Europe/London", "04:15", 30, None, "backup-pull 04:15 (Лондон)"),
-           ("server", "04:30", 45, 6, "воскресная очистка и restore-drill 04:30"))
+           ("server", "04:30", 45, 6, "воскресная очистка и restore-drill 04:30"),
+           ("server", "04:48", 10, None, "acme.sh 04:48 (продление сертификатов)"))
+
+
+ZHDAT_ZAMOK_S = 300                    # Ж2: `okno idti` ждёт замок выкладки не дольше 5 мин
+KOD_OKNO_KONCHILOS = 4                 # Ж5
+NET_KONTEJNERA = ("No such object", "No such container")   # Ж1: только это значит «app нет»; иное — docker не отвечает
 
 
 class Otkaz(Exception):
@@ -56,7 +66,10 @@ class Storozh:
     # --- окна ---
     def okna(self) -> list:
         d = self.isp.chitat(self.svoe / "okna.json")
-        return d if isinstance(d, list) else []
+        celoe = lambda x: type(x) is int                          # noqa: E731
+        # Ж4: неверную запись отбрасываем, а не падаем каждую минуту
+        return [o for o in d if isinstance(o, dict) and celoe(o.get("nachalo")) and celoe(o.get("konec")) and o["nachalo"] < o["konec"]
+                and celoe(o.get("minut")) and isinstance(o.get("zachem"), str)] if isinstance(d, list) else []
 
     def okno_seychas(self):
         t = self.now()
@@ -117,7 +130,28 @@ class Storozh:
             raise Otkaz("сейчас нет объявленного окна — прод не выключаю (Г3: окно за 24 ч, аварийное — с причиной)")
         if not komanda:
             raise Otkaz("нет команды")
-        return self.run(komanda, timeout=max(60, o["konec"] - int(self.now()))).returncode
+        f = open(self.k["zamok"], "a")
+        try:
+            srok = self.now() + ZHDAT_ZAMOK_S
+            while True:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if self.now() >= srok:
+                        raise Otkaz(f"идёт выкладка — замок выкладки занят дольше {ZHDAT_ZAMOK_S // 60} мин, команду не запускаю") from None
+                    self.isp.son(5)
+            o = self.okno_seychas()                              # пока ждали замок, окно могло кончиться
+            ostalos = o["konec"] - int(self.now()) if o else 0
+            if ostalos <= 0:
+                raise Otkaz("окно кончилось, пока ждали замок выкладки — команду не запускаю")
+            try:
+                return self.run(komanda, timeout=ostalos).returncode
+            except subprocess.TimeoutExpired:
+                print("окно кончилось, команда остановлена", file=sys.stderr)
+                return KOD_OKNO_KONCHILOS
+        finally:
+            f.close()
 
     # --- сторож ---
     def sostoyanie(self) -> dict:
@@ -136,13 +170,18 @@ class Storozh:
         self.isp.zapisat(self.svoe / "storozh.json", json.dumps(st).encode())
         return novaya
 
-    def obraz_app(self) -> str | None:
+    def obraz_app(self) -> tuple:
+        """→ (образ | None, ошибка docker | None); (None, None) — docker прямо сказал «нет такого контейнера»"""
         try:
             r = self.run(["docker", "inspect", "-f", "{{.Config.Image}}", self.kontejner], capture_output=True, text=True, timeout=60,
                          env=VE.OKRUZHENIE, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        return r.stdout.strip() if r.returncode == 0 else None
+        except (OSError, subprocess.SubprocessError) as e:
+            return None, type(e).__name__
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip(), None
+        if r.returncode != 0 and any(x in (r.stderr or "") for x in NET_KONTEJNERA):
+            return None, None
+        return None, " ".join((r.stderr or r.stdout or f"код {r.returncode}").split())[:120]
 
     def projti(self) -> int:
         dej = self.isp.dejstvuyushchij()
@@ -161,7 +200,10 @@ class Storozh:
                 return 0
             st = self.sostoyanie()
             dej = self.isp.dejstvuyushchij()                     # под замком — свежий
-            obraz = self.obraz_app()
+            obraz, oshibka = self.obraz_app()
+            if oshibka is not None:                              # Ж1: демон перезапускается и т. п. — не повод выкладывать
+                self.beda("docker", f"❗ Сторож: docker не отвечает ({oshibka}) — проверить образ нельзя, выкладку не запускаю.", st)
+                return 0
             verno = obraz is not None and (obraz == dej["image"] or (dej.get("digest") and obraz.endswith("@" + dej["digest"])))
             if not verno:
                 chto = f"на проде {'app не найден' if obraz is None else obraz[-30:]}, а одобрен {dej['sha'][:12]}"
