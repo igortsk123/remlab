@@ -625,6 +625,102 @@ def test_stop_bez_klyucha_ne_ostanavlivaet(tmp_path):
     assert 'Ключа у сторожа нет' in otvety(mir)[-1] and [u for m, u, _ in mir.vyzovy if u.startswith(B.ARM)] == []
 
 
+# ── директор теряет доступ: проверка закрытости и инструкция (владелец 23.12, TG 4741/4742) ───────────────────────────────
+import proverka_dostupa as PD  # noqa: E402
+
+
+def test_dostup_zakryt_kogda_system_otkazyvaet():
+    def net(p, rezhim):
+        return False
+
+    def zapret(d):
+        raise PermissionError(13, 'Permission denied')
+    assert PD.proverit_puti(dostup=net, spisok=zapret, uid=1001) == []
+
+
+def test_dostup_otkryt_pokazyvaet_chto_imenno():
+    n = PD.proverit_puti(dostup=lambda p, r: p.endswith('guard.env'), spisok=lambda d: ['x'], uid=1001)
+    assert 'ОТКРЫТО на чтение: /etc/remlab-guard/guard.env' in n
+    assert 'ОТКРЫТ список файлов: /etc/remlab-guard' in n and 'ОТКРЫТ список файлов: /var/lib/remlab-guard' in n
+
+
+def test_dostup_papki_net_znachit_ustanovka_ne_sdelana():
+    def net_papki(d):
+        raise FileNotFoundError(2, 'No such file')
+    n = PD.proverit_puti(dostup=lambda p, r: False, spisok=net_papki, uid=1001)
+    assert all('установка не сделана' in x for x in n) and len(n) == 2
+
+
+def test_dostup_ot_root_ne_dokazyvaet():
+    assert 'от root' in PD.proverit_puti(dostup=lambda p, r: True, spisok=lambda d: [], uid=0)[0]
+
+
+def test_proverka_nichego_ne_chitaet(monkeypatch):
+    """Скрипт спрашивает систему и не открывает файлы сторожа: open() запрещён, исходник без open/read."""
+    import ast
+    kod = open(PD.__file__, encoding='utf-8').read()
+
+    def zapret(*a, **k):
+        raise AssertionError('open() вызван')
+    monkeypatch.setattr('builtins.open', zapret)
+    PD.proverit_puti(dostup=lambda p, r: False, spisok=lambda d: (_ for _ in ()).throw(PermissionError()), uid=1001)
+    vyzovy = {n.func.id if isinstance(n.func, ast.Name) else n.func.attr for n in ast.walk(ast.parse(kod))
+              if isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute))}
+    assert not vyzovy & {'open', 'read', 'read_text', 'read_bytes'}, vyzovy
+
+
+SUDO_VSE = 'User dir may run the following commands on host:\n    (ALL : ALL) ALL\n    (ALL) NOPASSWD: ALL\n'
+SUDO_PERECHEN = ('User dir may run the following commands on host:\n'
+                 '    (root) NOPASSWD: /usr/bin/systemctl restart remlab-guard-bot.service, /usr/bin/systemctl status remlab-guard-bot.service\n'
+                 '    (root) NOPASSWD: /usr/bin/journalctl -u remlab-guard-bot.service\n')
+
+
+def test_sudo_all_otkryvaet_dostup():
+    n = PD.razobrat_sudo(SUDO_VSE)
+    assert n and 'БЕЗ ОГРАНИЧЕНИЙ' in n[0]
+
+
+def test_sudo_perechen_zakryt():
+    assert PD.razobrat_sudo(SUDO_PERECHEN) == []
+
+
+@pytest.mark.parametrize('stroka, chto', [
+    ('(root) NOPASSWD: /usr/bin/cat /etc/remlab-guard/bot.token', 'папкой сторожа'),
+    ('(root) NOPASSWD: /usr/bin/cat *', 'с любыми аргументами'),
+    ('(root) NOPASSWD: /bin/bash', 'с любыми аргументами'),
+    ('(root) NOPASSWD: /usr/bin/python3', 'с любыми аргументами'),
+    ('(remlab-guard) NOPASSWD: /usr/bin/id', 'от имени remlab-guard'),
+    ('(root) NOPASSWD: /usr/bin/ls /var/lib/remlab-guard', 'папкой сторожа'),
+])
+def test_sudo_opasnye_stroki(stroka, chto):
+    n = PD.razobrat_sudo('User dir may run the following commands on host:\n    ' + stroka + '\n')
+    assert n and chto in n[0], n
+
+
+def test_sudo_pustoj_i_parol_ne_schitayutsya_zakrytymi():
+    assert PD.razobrat_sudo('') and PD.razobrat_sudo('sudo: a password is required')
+
+
+def test_instrukciya_ustanovki_ne_pokazyvaet_sekrety_i_ostanavlivaetsya():
+    ust = open(os.path.join(KORNI, 'infra', 'azure-guard', 'sudo-ustanovka.md'), encoding='utf-8').read()
+    kod = '\n'.join(re.findall(r'```bash\n(.*?)```', ust, re.S))
+    for plohoe in ('cat /etc/remlab-guard', 'cat /var/lib/remlab-guard', 'cp /etc/remlab-guard', '/tmp/x', 'sudo cat /etc/remlab-guard',
+                   'install -o remlab-guard -g remlab-guard -m 400 /home/pakar'):
+        assert plohoe not in kod, plohoe
+    assert '; break' not in kod and 'break; }' not in kod  # `break` останавливал только цикл — установка шла дальше
+    assert kod.count('exit 1') >= 3 and '&& sudo systemctl daemon-reload' in kod
+    assert 'read -rs' in kod and 'proverka_dostupa.py' in kod
+    assert 'Блок 3 — директор теряет доступ' in ust and 'GUARD_CLIENT_ID' in ust
+
+
+def test_yunit_bota_zakryt_ot_pakar_i_doma():
+    yun = open(os.path.join(KORNI, 'infra', 'azure-guard', 'remlab-guard-bot.service'), encoding='utf-8').read()
+    strok = {s.strip() for s in yun.splitlines()}
+    assert {'User=remlab-guard', 'ProtectHome=yes', 'PrivateTmp=yes', 'NoNewPrivileges=yes', 'ProtectSystem=strict',
+            'ReadWritePaths=/etc/remlab-guard /var/lib/remlab-guard'} <= strok
+    assert '/home/pakar' not in ''.join(s for s in yun.splitlines() if not s.startswith('#'))
+
+
 def test_5xx_na_zapisi_ne_net_a_neizvestno(tmp_path):
     """Codex r5: 5xx на записи — Azure мог принять; пометка «не сделано» была бы ложью."""
     mir = Mir()
@@ -859,8 +955,9 @@ def test_klyuch_vklyuchaet_storozha():
 
 def test_spisok_sudo_proveryaet_permission_denied():
     t = open(os.path.join(KORNI, 'infra', 'azure-guard', 'sudo-ustanovka.md'), encoding='utf-8').read()
-    assert 'cat /etc/remlab-guard/bot.token; cat /etc/remlab-guard/guard.env; ls /etc/remlab-guard' in t
-    assert 'Permission denied' in t and '-m 700 /etc/remlab-guard' in t and '-m 400' in t
+    # проверка закрытости — скриптом без чтения секретов (Codex r5): `cat` токена/ключа и копия в /tmp из инструкции убраны
+    assert 'proverka_dostupa.py' in t and 'cat /etc/remlab-guard' not in t
+    assert '-m 700 /etc/remlab-guard' in t and '-m 400' in t
     # файл id контроллера (Codex r3): тот же путь, что ждёт бот, и он — root, без записи для других
     assert f'-o root -g root -m 644 /dev/stdin {B.KONTROLLER_FILE}' in t and '/tmp/rg-kontroller' not in t  # без предсказуемого /tmp (Codex r4 №9)
     assert '/tmp/rg-' not in t and '> /tmp/' not in t  # код и юниты — тоже из git прямо в install, без /tmp (Codex r4-2 №5)
