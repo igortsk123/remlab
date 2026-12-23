@@ -9,6 +9,8 @@
   • один запуск за раз (flock); `db/init` берётся из ТОГО ЖЕ выпуска и применяется на живой базе (идемпотентно); базу назад не откатываем;
   • три отдельные проверки после перезапуска `app`: `/api/health` → `ok`; версия == SHA выпуска; `checks.showcase` == `ok` (больная витрина → 503 → красный);
   • красный итог → `app` возвращается на прежний digest (база остаётся); итог — одной строкой «Тест зелёный/красный: версия …, что проверено» в журнал и `last_result.json`;
+  • Г1: зелёный итог (и только он) — запись «тест зелёный» с подписью ключом стенда в `state/zelenyj/<digest>.json(.sig)` (`zelenyj.py`; ворота принимают
+    только digest с такой записью); нет ключа или db/init выпуска — зелёный без подписи, в строке «подпись НЕ поставлена»;
   • боевой сайт не затрагивается никак: кнопка владельца относится только к проду (раздел Г).
 
   python3 test_env_update.py              # один проход (для таймера)
@@ -34,6 +36,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import zelenyj as Z  # noqa: E402 — Г1: подпись «тест зелёный» (рядом, в той же папке выпуска)
 REPO = os.environ.get("TEST_ENV_REPO", "igortsk123/remlab")
 IMAGE_REPO = os.environ.get("TEST_ENV_IMAGE_REPO", f"ghcr.io/{REPO.split('/')[0]}/remlab-app")
 WORKFLOW = "ci.yml"
@@ -222,6 +226,15 @@ class Obnovlenie:
             self.spit(pauza)
         return res
 
+    def podpisat_zelenyj(self, rel: Path, sha: str, image: str, digest: str, itog: dict, n: datetime) -> tuple[str | None, str]:
+        """Г1: запись «тест зелёный» с подписью ключом стенда (`zelenyj.py`) → (путь записи | None, текст для строки итога).
+        Сбой подписи итог стенда не меняет, но без подписи ворота этот digest не примут — так и пишем."""
+        try:
+            d = Z.zapis(sha, digest, image, Z.hesh_db_init(rel / "db" / "init"), itog, n.isoformat())
+            return str(Z.podpisat(d, self.env_dir / Z.KLYUCH, self.state_dir / "zelenyj")), "подпись стенда поставлена"
+        except (Z.Otkaz, OSError, subprocess.SubprocessError) as e:
+            return None, f"подпись НЕ поставлена ({str(e)[:200]}) — ворота этот digest не примут"
+
     # --- главный проход ---
     def projti(self, proba: bool = False) -> str:
         n = self.now()
@@ -261,15 +274,18 @@ class Obnovlenie:
                 itog = {"shag": (False, str(e)[:300])}
             zelenyj = bool(itog) and all(ok for ok, _ in itog.values())
             chto = ", ".join(f"{k}: {t}" for k, (_, t) in itog.items())
+            podpis = None
             if zelenyj:
                 self.zapisat_sostoyanie({"sha": sha, "image": image, "at": n.isoformat(), "prev": prev})
-                line = f"Тест зелёный: версия {sha[:12]}, проверено {chto}"
+                podpis, pod_t = self.podpisat_zelenyj(rel, sha, image, digest, itog, n)
+                line = f"Тест зелёный: версия {sha[:12]}, проверено {chto}; {pod_t}"
             else:
                 if prev.get("image"):
                     self.zapisat_env({"REMLAB_IMAGE": prev["image"], "APP_VERSION": prev["sha"]})
                     self.sh([str(HERE / "stend.sh"), "obnovit", "app"], timeout=300)
                 line = f"Тест красный: версия {sha[:12]}, {chto}; app возвращён на {str(prev.get('sha') or '—')[:12]} (база назад не откатывается)"
-            self.zapisat_sostoyanie({"zeleny": zelenyj, "sha": sha, "line": line, "at": n.isoformat()}, "last_result.json")
+            self.zapisat_sostoyanie({"zeleny": zelenyj, "sha": sha, "digest": digest, "podpis": podpis, "line": line, "at": n.isoformat()},
+                                    "last_result.json")
             return line
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)

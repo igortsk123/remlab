@@ -1005,3 +1005,136 @@ def test_ip_without_sni_behind_docker_gets_certificate(tmp_path):
         assert "192.168.0.44" in san
     finally:
         c.stop()
+
+
+# --- Г1: подписанная запись «тест зелёный» (infra/test-env/zelenyj.py) ---------------------------------------------------------------
+Z = U.Z
+needs_keygen = pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="нужен ssh-keygen")
+
+
+def _stend_s_klyuchom(tmp_path, applied=None):
+    """Папка стенда с ключом подписи, выпуск SHA2 с db/init и allowed_signers ворот (обычный файл 0644)."""
+    d = env_dir(tmp_path, applied=applied or {"sha": SHA1, "image": f"ghcr.io/o/remlab-app@sha256:{'b' * 64}"})
+    line = Z.klyuch_sozdat(d)
+    rel = d / "release" / SHA2 / "db" / "init"
+    rel.mkdir(parents=True)
+    (rel / "001-schema.sql").write_text("create table t(x int);\n")
+    (rel / "002-more.sql").write_text("alter table t add y int;\n")
+    al = tmp_path / "vorota" / "allowed_signers"
+    al.parent.mkdir()
+    al.write_text(line + "\n")
+    al.chmod(0o644)
+    return d, al
+
+
+def _zapis_i_podpis(d):
+    z = next((d / "state" / "zelenyj").glob("*.json"))
+    return z, z.read_bytes(), Path(str(z) + ".sig").read_bytes()
+
+
+def _podpisat_kak_stend(d, dannye: bytes, ns=Z.NAMESPACE) -> bytes:
+    """Подпись ключом стенда в обход проверок записи — так подписал бы тот, у кого ключ."""
+    r = subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-n", ns, "-f", str(d / Z.KLYUCH)], input=dannye, capture_output=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+@needs_keygen
+def test_g1_green_signed_and_gates_accept(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    out = Fake(d).projti()
+    assert out.startswith("Тест зелёный") and "подпись стенда поставлена" in out
+    z, dannye, sig = _zapis_i_podpis(d)
+    assert z.name == DIG.split(":")[1] + ".json"
+    zap = Z.proverit(dannye, sig, al, DIG, SHA2)
+    assert zap["sha"] == SHA2 and zap["image"].endswith("@" + DIG) and set(zap["proverki"]) == {"health", "versiya", "vitrina"}
+    assert zap["db_init_sha256"] == Z.hesh_db_init(d / "release" / SHA2 / "db" / "init")
+    lr = json.loads((d / "state" / "last_result.json").read_text())
+    assert lr["zeleny"] is True and lr["podpis"] == str(z) and lr["digest"] == DIG
+    assert Z.main(["proverit", "--zapis", str(z), "--allowed-signers", str(al), "--digest", DIG, "--sha", SHA2]) == 0
+    assert "PRIVATE" not in out and TOKEN not in out
+
+
+@needs_keygen
+def test_g1_red_is_never_signed(tmp_path):
+    d, _ = _stend_s_klyuchom(tmp_path)
+    f = Fake(d)
+    f.health = [good_health(SHA2, show="fail")]
+    assert f.projti().startswith("Тест красный")
+    assert not (d / "state" / "zelenyj").exists(), "красный итог не подписывается"
+    assert json.loads((d / "state" / "last_result.json").read_text())["podpis"] is None
+
+
+def test_g1_green_without_key_is_unsigned_and_says_so(tmp_path):
+    d = env_dir(tmp_path, applied={"sha": SHA1, "image": f"ghcr.io/o/remlab-app@sha256:{'b' * 64}"})
+    out = Fake(d).projti()
+    assert out.startswith("Тест зелёный") and "подпись НЕ поставлена" in out and "ворота этот digest не примут" in out
+    assert not (d / "state" / "zelenyj").exists()
+    assert json.loads((d / "state" / "last_result.json").read_text())["podpis"] is None
+
+
+@needs_keygen
+def test_g1_gates_refuse_everything_else(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    Fake(d).projti()
+    _, dannye, sig = _zapis_i_podpis(d)
+    zap = json.loads(dannye)
+
+    def otkaz(dn, sg, digest=DIG, sha=SHA2, allowed=al):
+        with pytest.raises(Z.Otkaz) as e:
+            Z.proverit(dn, sg, allowed, digest, sha)
+        return str(e.value)
+
+    assert "подпись не принята" in otkaz(dannye.replace(b'"ok":true', b'"ok":false', 1), sig), "изменённая запись"
+    assert "digest записи" in otkaz(dannye, sig, digest="sha256:" + "c" * 64), "другой digest"
+    assert "версия записи" in otkaz(dannye, sig, sha=SHA1), "другая версия"
+    assert "подпись не принята" in otkaz(dannye, _podpisat_kak_stend(d, dannye, ns="file")), "другое пространство имён"
+    chuzhoj = tmp_path / "chuzhoj"
+    chuzhoj.mkdir()
+    al2 = tmp_path / "vorota" / "allowed_chuzhoj"
+    al2.write_text(Z.klyuch_sozdat(chuzhoj) + "\n")
+    al2.chmod(0o644)
+    assert "подпись не принята" in otkaz(dannye, sig, allowed=al2), "ключ не стенда"
+    for izm, why in (({"zelenyj": False}, "не «зелёный»"), ({"vid": "drugoj/1"}, "вид записи"),
+                     ({"proverki": {k: v for k, v in zap["proverki"].items() if k != "vitrina"}}, "vitrina"),
+                     ({"proverki": {**zap["proverki"], "lishnyaya": {"ok": False}}}, "lishnyaya"), ({"db_init_sha256": None}, "db/init")):
+        dn = Z.kanon({**zap, **izm})
+        assert why in otkaz(dn, _podpisat_kak_stend(d, dn)), why
+    ssylka = tmp_path / "vorota" / "allowed_ssylka"
+    ssylka.symlink_to(al)
+    assert "не обычный файл" in otkaz(dannye, sig, allowed=ssylka)
+    al.chmod(0o666)
+    assert "на запись" in otkaz(dannye, sig)
+    al.chmod(0o644)
+    assert Z.main(["proverit", "--zapis", str(next((d / "state" / "zelenyj").glob("*.json"))), "--allowed-signers", str(al),
+                   "--digest", "sha256:" + "c" * 64]) == 1
+
+
+@needs_keygen
+def test_g1_key_must_be_private_regular_file(tmp_path):
+    d, _ = _stend_s_klyuchom(tmp_path)
+    k = d / Z.KLYUCH
+    assert stat.S_IMODE(os.stat(k).st_mode) == 0o600 and stat.S_IMODE(os.stat(k.parent).st_mode) == 0o700
+    zap = Z.zapis(SHA2, DIG, f"x@{DIG}", "f" * 64, {k_: (True, "ok") for k_ in Z.OBYAZATELNYE}, "2026-12-23T12:00:00+00:00")
+    k.chmod(0o640)
+    with pytest.raises(Z.Otkaz, match="права"):
+        Z.podpisat(zap, k, tmp_path / "out")
+    k.chmod(0o600)
+    s = tmp_path / "ssylka_klyuch"
+    s.symlink_to(k)
+    with pytest.raises(Z.Otkaz, match="не обычный файл"):
+        Z.podpisat(zap, s, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+    assert Z.klyuch_sozdat(d) == Z.klyuch_sozdat(d), "существующий ключ не перезаписывается"
+
+
+def test_g1_zapis_refuses_red_missing_or_foreign_image():
+    ok = {k: (True, "ok") for k in Z.OBYAZATELNYE}
+    with pytest.raises(Z.Otkaz, match="красные"):
+        Z.zapis(SHA2, DIG, f"x@{DIG}", "f" * 64, {**ok, "vitrina": (False, "showcase=fail")}, "t")
+    with pytest.raises(Z.Otkaz, match="нет обязательных"):
+        Z.zapis(SHA2, DIG, f"x@{DIG}", "f" * 64, {"health": (True, "ok")}, "t")
+    with pytest.raises(Z.Otkaz, match="не по этому digest"):
+        Z.zapis(SHA2, DIG, "x@sha256:" + "c" * 64, "f" * 64, ok, "t")
+    with pytest.raises(Z.Otkaz, match="нет db/init"):
+        Z.hesh_db_init(Path("/nonexistent-z101"))
