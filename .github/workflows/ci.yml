@@ -1138,6 +1138,8 @@ jobs:
         run: python tools/scout/mesh_dark.py --selftest    # модель темнее товара — признак карантина (demo-05)
       - if: matrix.part == 1
         run: python tools/scout/mesh_color_check.py --selftest   # сторож «меш не того цвета»: видимый цвет (модель × подкраска сцены) против фото, порог p99 из правил, вердикт про этот ассет (T-20261107-14/2)
+      - if: matrix.part == 1
+        run: python tools/scout/mesh_recolor_lab.py --selftest   # Z60: перекраска тона готовой модели кодом — копия glb (геометрия байт в байт, ссылки на исходник — отказ, >5 МБ — отказ), мерка цвета с металлом и по парам частей (приёмка r5 23.12)
       # серая крышка (T-20261118-04/12): детектор по верхней поверхности (синтетические коробки, без БД и без ~), карантин-причина grey_top и защита болванок, приёмка кладёт поле в verdict.json
       - if: matrix.part == 1
         run: python tools/scout/mesh_grey_top.py --selftest

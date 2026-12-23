@@ -191,8 +191,8 @@ def _product_mask(a: np.ndarray, bg_lab) -> np.ndarray:
 
 
 def photo_pixels(path: str, with_h: bool = False):
-    """sRGB-пиксели товара: вырезка — альфа > 50 %; фото на фоне — пиксели дальше ΔE 12 от медианы рамки (как `MC.photo_colour`).
-    with_h → (пиксели, высота каждого 0…1); нет товара на кадре — None."""
+    """sRGB-пиксели товара: вырезка — альфа > 50 %; фото на фоне — маска `_product_mask` (фон = области «как фон» от края кадра и крупные
+    просветы «ровно фон»; тень на полу считается товаром — известное допущение). with_h → (пиксели, высота каждого 0…1); нет товара на кадре — None."""
     im = Image.open(path)
     msk = None
     if im.mode in ('RGBA', 'LA', 'P'):
@@ -236,6 +236,21 @@ def image_bytes(j: dict, rest: bytes, i: int) -> bytes:
     return rest[off:off + bv['byteLength']]
 
 
+def check_dst(src: str, dst: str) -> None:
+    """Отказ, если запись в `dst` может задеть исходник: тот же путь, ссылка (символьная — по realpath, жёсткая — по samefile) или хранилище мешей.
+    (Приёмка 23.12 Т2: `dst` как ссылка на исходник перезаписывал его.)"""
+    if os.path.abspath(src) == os.path.abspath(dst) or os.path.realpath(src) == os.path.realpath(dst):
+        raise ValueError('исходный glb не перезаписываем')
+    if os.path.exists(dst) and os.path.samefile(src, dst):
+        raise ValueError('исходный glb не перезаписываем (жёсткая ссылка)')
+    if '/scout-scenes/meshes-' in os.path.realpath(dst):
+        raise ValueError('копии в хранилище мешей не кладём')
+
+
+def tmp_name(dst: str) -> str:
+    return f'{dst}.tmp{os.getpid()}'
+
+
 def write_glb(j: dict, rest: bytes, out: str) -> None:
     js = json.dumps(j, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     js += b' ' * (-len(js) % 4)
@@ -243,7 +258,8 @@ def write_glb(j: dict, rest: bytes, out: str) -> None:
     open(out, 'wb').write(b'glTF' + struct.pack('<II', 2, total) + struct.pack('<I', len(js)) + b'JSON' + js + rest)
 
 
-ENV_REFL = 0.27      # полностью металлическая грань в нашем просмотрщике светит около 0,27 яркости цвета текстуры (линейный свет; кадр №7, 23.12)
+METAL_NE_LECHIT = 0.3   # доля металла (площадь × канал B MR) от которой перекраска кодом не лечит
+ENV_REFL = 0.27     # полностью металлическая грань в нашем просмотрщике светит около 0,27 яркости цвета текстуры (линейный свет; кадр №7, 23.12)
 GAMMA = 2.2
 
 
@@ -260,7 +276,7 @@ def face_samples(glb: str, appearance: bool = False, with_metal: bool = False):
     appearance=True — цвет, каким он виден в рендере (с поправкой на металл материала: фактор × канал B текстуры MR); with_metal — добавить металл по граням.
     Мерка «цвет модели против фото» берёт appearance=True: цвет текстуры при металле ≠ цвет на экране (Линвуд бежевый глянец: текстура беж, на экране тёмно-серый)."""
     import trimesh
-    sc = trimesh.load(glb, force='scene')
+    sc = trimesh.load(glb, force='scene', file_type='glb')
     cols, ws, ys, mets = [], [], [], []
     lo, hi = 1e18, -1e18
     for m in sc.geometry.values():
@@ -308,20 +324,28 @@ def face_samples(glb: str, appearance: bool = False, with_metal: bool = False):
 
 # ---------- мерка ----------
 def measure(glb: str, photo: tuple, k: int = K) -> dict:
-    """ΔE до фото (`photo` = (пиксели, высоты)): целиком (медианы Lab) и по частям (худшая часть модели ≥8 % площади против
-    ближайшей значимой части фото)."""
+    """ΔE до фото (`photo` = (пиксели, высоты)): целиком (медианы Lab) и по частям — ПО ПАРАМ `pair_parts` (те же, что у перекраски) и в обратную
+    сторону (у каждой значимой части фото ≥5 % есть часть модели ≥5 % ближе порога; иначе «ножек на модели нет» не ловится).
+    `de_part_max` — СТРОГО (норма паспорта ΔE ≤ 5, ADR-0554); `de_part_max_dark` — с допуском тёмных частей (DARK_L/DARK_TOL), справочно: допуск
+    не стал нормой, пока его не принял директор и нет строки в паспорте цвета мешей (приёмка 23.12 Т4)."""
     C, W, Hm, Mt = face_samples(glb, appearance=True, with_metal=True)
     mp = kmeans_parts(MC.lab(C), W, k, h=Hm)
     pp = kmeans_parts(MC.lab(photo[0]), None, k, h=photo[1])
     ms = MC.summary(C, W)
     ps = MC.summary(photo[0])
-    parts = []
-    for p in mp:
-        if p['share'] >= 0.08:
-            parts.append(round(min(part_de(p['mu'], q['mu']) for q in pp if q['share'] >= 0.05), 1))
+    pr = pair_parts(mp, pp)
+    fwd = {f: [] for f in (de, part_de)}
+    for i, j in pr:
+        if mp[i]['share'] >= 0.08:
+            for f in fwd:
+                fwd[f].append(f(mp[i]['mu'], pp[j]['mu']))
+    rev = {f: [min(f(p['mu'], q['mu']) for p in mp if p['share'] >= MIN_SHARE) for q in pp if q['share'] >= MIN_SHARE] for f in (de, part_de)}
+    strict = fwd[de] + rev[de]
+    dark = fwd[part_de] + rev[part_de]
     return {'de_all': round(de(ms['lab'], ps['lab']), 1), 'dL_all': round(ms['lab'][0] - ps['lab'][0], 1),
-            'de_part_max': max(parts) if parts else None, 'de_parts': parts, 'metal': round(float((Mt * W).sum() / max(W.sum(), 1e-12)), 2),
-            'model_rgb': ms['rgb'], 'photo_rgb': ps['rgb']}
+            'de_part_max': round(max(strict), 1) if strict else None, 'de_part_max_dark': round(max(dark), 1) if dark else None,
+            'de_parts': [round(x, 1) for x in fwd[de]], 'de_parts_obr': [round(x, 1) for x in rev[de]],
+            'metal': round(float((Mt * W).sum() / max(W.sum(), 1e-12)), 2), 'model_rgb': ms['rgb'], 'photo_rgb': ps['rgb']}
 
 
 # ---------- перекраска ----------
@@ -348,9 +372,10 @@ def recolor_texture(tex_rgb: np.ndarray, mp: list, pp: list, pairs: list) -> np.
 
 
 def recolor_glb(src: str, photo: tuple, dst: str, k: int = K) -> dict:
-    """Копия `src` с перекрашенной базовой текстурой → `dst` (≤5 МБ). Возвращает мерку до/после и пары частей."""
-    if os.path.abspath(src) == os.path.abspath(dst):
-        raise ValueError('исходный glb не перезаписываем')
+    """Копия `src` с перекрашенной базовой текстурой → `dst` (≤5 МБ; не влезло — ValueError, файла нет). Пишет во временный файл и ставит `os.replace`.
+    Возвращает мерку до/после, пары частей и `ne_lechit` (металл модели ≥ METAL_NE_LECHIT: перенос идёт по цвету текстуры, а на экране его
+    «съедает» металл — перекраска кодом такую модель не лечит; сперва matte_glb)."""
+    check_dst(src, dst)
     j, rest = read_glb(src)
     ii = base_image_index(j)
     tex = np.asarray(Image.open(io.BytesIO(image_bytes(j, rest, ii))).convert('RGB'))
@@ -360,19 +385,134 @@ def recolor_glb(src: str, photo: tuple, dst: str, k: int = K) -> dict:
     pairs = pair_parts(mp, pp)
     before = measure(src, photo, k)
     new = recolor_texture(tex, mp, pp, pairs)
-    for q in (92, 88, 84, 80, 75, 70):
-        buf = io.BytesIO()
-        Image.fromarray(new).save(buf, 'JPEG', quality=q, subsampling=0 if q >= 88 else 2)
-        j2 = json.loads(json.dumps(j))
-        j2['images'][ii] = {'uri': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()}
-        write_glb(j2, rest, dst)
-        if os.path.getsize(dst) <= MAX_MB * 1e6:
-            break
-    after = measure(dst, photo, k)
-    return {'before': before, 'after': after, 'mb': round(os.path.getsize(dst) / 1e6, 2), 'jpeg_q': q,
+    tmp = tmp_name(dst)
+    try:
+        for q in (92, 88, 84, 80, 75, 70):
+            buf = io.BytesIO()
+            Image.fromarray(new).save(buf, 'JPEG', quality=q, subsampling=0 if q >= 88 else 2)
+            j2 = json.loads(json.dumps(j))
+            j2['images'][ii] = {'uri': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()}
+            write_glb(j2, rest, tmp)
+            if os.path.getsize(tmp) <= MAX_MB * 1e6:
+                break
+        else:
+            raise ValueError(f'не влезло в {MAX_MB} МБ даже при JPEG q 70 (P-040): копия не создана')
+        after = measure(tmp, photo, k)
+        os.replace(tmp, dst)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return {'before': before, 'after': after, 'ne_lechit': before.get('metal', 0.0) >= METAL_NE_LECHIT,
+            'mb': round(os.path.getsize(dst) / 1e6, 2), 'jpeg_q': q,
             'pairs': [{'доля_модель': round(mp[i]['share'], 2), 'высота_модель': round(mp[i]['h'], 2), 'L_модель': round(mp[i]['mu'][0]),
                        'доля_фото': round(pp[j]['share'], 2), 'высота_фото': round(pp[j]['h'], 2), 'L_фото': round(pp[j]['mu'][0])}
                       for i, j in pairs]}
+
+
+def _synth_glb(path: str, size: int = 64) -> None:
+    """Маленький glb для проверок без файлов из ~: квадрат из двух треугольников, базовый цвет (бежевый шум) и MR (верх — металл, низ — нет)."""
+    rng = np.random.default_rng(7)
+    base = np.clip(rng.normal([200, 180, 160], 6, (size, size, 3)), 0, 255).astype(np.uint8)
+    mr = np.zeros((size, size, 3), np.uint8)
+    mr[..., 0], mr[..., 1] = 255, 90
+    mr[: size // 2, :, 2] = 255
+    b1, b2 = io.BytesIO(), io.BytesIO()
+    Image.fromarray(base).save(b1, 'JPEG', quality=95)
+    Image.fromarray(mr).save(b2, 'PNG')
+    pos = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], np.float32)
+    uv = np.array([[0, 1], [1, 1], [1, 0], [0, 0]], np.float32)
+    idx = np.array([0, 1, 2, 0, 2, 3], np.uint16)
+    binb = pos.tobytes() + uv.tobytes() + idx.tobytes()
+    j = {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0}],
+         'meshes': [{'primitives': [{'attributes': {'POSITION': 0, 'TEXCOORD_0': 1}, 'indices': 2, 'material': 0}]}],
+         'materials': [{'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}, 'metallicRoughnessTexture': {'index': 1}, 'metallicFactor': 1.0}}],
+         'textures': [{'source': 0}, {'source': 1}],
+         'images': [{'uri': 'data:image/jpeg;base64,' + base64.b64encode(b1.getvalue()).decode()},
+                    {'uri': 'data:image/png;base64,' + base64.b64encode(b2.getvalue()).decode()}],
+         'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 4, 'type': 'VEC3', 'min': [0, 0, 0], 'max': [1, 1, 0]},
+                       {'bufferView': 1, 'componentType': 5126, 'count': 4, 'type': 'VEC2'},
+                       {'bufferView': 2, 'componentType': 5123, 'count': 6, 'type': 'SCALAR'}],
+         'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 48}, {'buffer': 0, 'byteOffset': 48, 'byteLength': 32},
+                         {'buffer': 0, 'byteOffset': 80, 'byteLength': 12}],
+         'buffers': [{'byteLength': len(binb)}]}
+    write_glb(j, struct.pack('<I', len(binb)) + b'BIN\x00' + binb, path)
+
+
+def _selftest_files(check) -> int:
+    """Проверки на файлах (синтетический glb во временной папке): геометрия и всё, кроме базовой картинки, не меняются; ссылки на исходник — отказ;
+    не влезло в предел — отказ и файла нет (приёмка 23.12 Т1–Т3)."""
+    import hashlib
+    import tempfile
+    global MAX_MB
+    bad0 = 0
+    px = np.concatenate([np.full((500, 3), 60.0), np.full((500, 3), 40.0)])
+    photo = (px, np.concatenate([np.linspace(0.5, 1, 500), np.linspace(0, 0.5, 500)]))
+
+    def md5(p):
+        return hashlib.md5(open(p, 'rb').read()).hexdigest()
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, 'src.glb')
+        _synth_glb(src)
+        m0 = md5(src)
+        dst = os.path.join(td, 'dst.glb')
+        r = recolor_glb(src, photo, dst)
+        js, rs = read_glb(src)
+        jd, rd = read_glb(dst)
+        ii = base_image_index(js)
+        jd2 = json.loads(json.dumps(jd))
+        jd2['images'][ii] = js['images'][ii]
+        check('файлы: BIN-кусок байт в байт', rs == rd)
+        check('файлы: JSON, кроме базовой картинки, равен', jd2 == js and jd['images'][ii] != js['images'][ii])
+        check('файлы: перекраска сдвинула цвет к фото', r['after']['de_all'] < r['before']['de_all'])
+        check('файлы: исходник не изменился', md5(src) == m0)
+        sl = os.path.join(td, 'sym.glb')
+        os.symlink(src, sl)
+        try:
+            recolor_glb(src, photo, sl)
+            ok = False
+        except ValueError:
+            ok = True
+        check('файлы: dst — символьная ссылка на исходник → отказ, исходник цел', ok and md5(src) == m0)
+        hl = os.path.join(td, 'hard.glb')
+        os.link(src, hl)
+        try:
+            recolor_glb(src, photo, hl)
+            ok = False
+        except ValueError:
+            ok = True
+        check('файлы: dst — жёсткая ссылка на исходник → отказ, исходник цел', ok and md5(src) == m0 and md5(hl) == m0)
+        try:
+            matte_glb(src, sl)
+            ok = False
+        except ValueError:
+            ok = True
+        check('файлы: matte_glb в ссылку на исходник → отказ', ok and md5(src) == m0)
+        mt = os.path.join(td, 'matte.glb')
+        matte_glb(src, mt)
+        jm, rm = read_glb(mt)
+        def metal_mean(j_, r_):
+            mi_ = j_['textures'][j_['materials'][0]['pbrMetallicRoughness']['metallicRoughnessTexture']['index']]['source']
+            return float(np.asarray(Image.open(io.BytesIO(image_bytes(j_, r_, mi_))).convert('RGB'))[..., 2].mean())
+        check('файлы: matte — BIN равен, металла стало меньше, исходник цел', rm == rs and metal_mean(jm, rm) < 0.2 * metal_mean(js, rs) and md5(src) == m0)
+        small = os.path.join(td, 'small.glb')
+        old, MAX_MB = MAX_MB, 1e-6
+        try:
+            try:
+                recolor_glb(src, photo, small)
+                ok = False
+            except ValueError:
+                ok = True
+            check('файлы: не влезло в предел → отказ и файла нет', ok and not os.path.exists(small))
+            try:
+                matte_glb(src, small)
+                ok = False
+            except ValueError:
+                ok = True
+            check('файлы: matte не влезло → отказ и файла нет', ok and not os.path.exists(small))
+        finally:
+            MAX_MB = old
+        check('файлы: временных файлов не осталось', not [f for f in os.listdir(td) if '.tmp' in f])
+    return bad0
 
 
 def selftest() -> int:
@@ -416,6 +556,14 @@ def selftest() -> int:
     check('металл 1 — как в кадре (около 100,94,78)', np.abs(ap - [100, 94, 78]).max() < 12)
     check('металл 1: ΔE до фото-бежевого больше порога 5', de(MC.lab(ap[None])[0], MC.lab(beige)[0]) > 25)
     check('металл 0,5 — между', apparent_rgb(beige, np.array([1.0]))[0][0] < apparent_rgb(beige, np.array([0.5]))[0][0] < 183)
+    # матовая копия: светлому металл снят, чёрным ножкам оставлен
+    Lm = np.array([[80.0, 15.0]])                                  # светлая столешница и чёрная ножка
+    mrm = np.array([[[0, 90, 255], [0, 90, 255]]], np.uint8)
+    nm = matte_mr(Lm, mrm)
+    check('матовая: светлое — металла нет', nm[0, 0, 2] == 0)
+    check('матовая: чёрная ножка — металл остался', nm[0, 1, 2] == 255)
+    check('матовая: светлое — шероховатость ≥ 0,6', nm[0, 0, 1] >= MATTE_ROUGH - 1)
+    bad += _selftest_files(check)
     check('тёмные части: графит L 16 против фото L 28 — не брак', part_de([16, 0, 0], [28, 0, 1]) < 5)
     check('тёмные части: чёрный против тёмно-красного — брак', part_de([16, 0, 0], [28, 25, 10]) > 20)
     check('светлые части: строго (L 70 против 40)', part_de([70, 2, 8], [40, 2, 8]) > 25)
@@ -423,9 +571,68 @@ def selftest() -> int:
     return bad
 
 
+# ---------- глянцевый металл → матовый (копия) ----------
+MATTE_ROUGH = 153            # шероховатость 0,6 (канал G текстуры MR) там, где металл снят
+MATTE_L0, MATTE_L1 = 30.0, 40.0   # тёмное (L < 30: чёрные металлические ножки) металл сохраняет; светлое (L > 40) — матовое; между — плавно
+
+
+def matte_mr(base_L: np.ndarray, mr: np.ndarray) -> np.ndarray:
+    """Текстура MR (R — затенение, G — шероховатость, B — металл), base_L — светлота базового цвета L (та же сетка).
+    Светлым участкам: металл → 0, шероховатость не меньше MATTE_ROUGH. Тёмные (ножки) не трогаем. Возвращает новую MR uint8."""
+    w = np.clip((base_L - MATTE_L0) / (MATTE_L1 - MATTE_L0), 0.0, 1.0)
+    out = mr.astype(np.float64).copy()
+    out[..., 2] *= (1.0 - w)
+    out[..., 1] = np.where(out[..., 1] < MATTE_ROUGH, out[..., 1] + (MATTE_ROUGH - out[..., 1]) * w, out[..., 1])
+    return np.clip(np.rint(out), 0, 255).astype(np.uint8)
+
+
+def matte_glb(src: str, dst: str) -> dict:
+    """Копия `src` с матовым светлым материалом (металл по светлым участкам убран) → `dst`. Исходник не перезаписывается (ссылки — отказ);
+    запись через временный файл; не влезло в 5 МБ — ValueError, файла нет."""
+    check_dst(src, dst)
+    j, rest = read_glb(src)
+    ii = base_image_index(j)
+    pbr = j['materials'][0]['pbrMetallicRoughness']
+    if 'metallicRoughnessTexture' not in pbr:
+        raise ValueError('у материала нет текстуры металла/шероховатости')
+    mi = j['textures'][pbr['metallicRoughnessTexture']['index']]['source']
+    base = Image.open(io.BytesIO(image_bytes(j, rest, ii))).convert('RGB')
+    mr = Image.open(io.BytesIO(image_bytes(j, rest, mi))).convert('RGB')
+    if mr.size != base.size:
+        mr = mr.resize(base.size, Image.BILINEAR)
+    Lb = MC.lab(np.asarray(base).reshape(-1, 3).astype(np.float64))[:, 0].reshape(base.size[1], base.size[0])
+    new = matte_mr(Lb, np.asarray(mr))
+    buf = io.BytesIO()
+    Image.fromarray(new).save(buf, 'PNG', optimize=True)
+    j2 = json.loads(json.dumps(j))
+    j2['images'][mi] = {'uri': 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()}
+    tmp = tmp_name(dst)
+    q = None
+    try:
+        for q in (None, 90, 85, 80, 75, 70):                   # чаще хватает как есть; иначе пережимаем базовый цвет
+            if q is not None:
+                b2 = io.BytesIO()
+                base.save(b2, 'JPEG', quality=q, subsampling=0 if q >= 88 else 2)
+                j2['images'][ii] = {'uri': 'data:image/jpeg;base64,' + base64.b64encode(b2.getvalue()).decode()}
+            write_glb(j2, rest, tmp)
+            if os.path.getsize(tmp) <= MAX_MB * 1e6:
+                break
+        else:
+            raise ValueError(f'не влезло в {MAX_MB} МБ даже при JPEG q 70 (P-040): копия не создана')
+        os.replace(tmp, dst)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return {'mb': round(os.path.getsize(dst) / 1e6, 2), 'jpeg_q': q, 'metal_before': round(float(np.asarray(mr)[..., 2].mean()) / 255, 2),
+            'metal_after': round(float(new[..., 2].mean()) / 255, 2)}
+
+
 def main(argv: list) -> int:
     if argv[:1] == ['--selftest']:
         return selftest()
+    if argv[:1] == ['matte'] and len(argv) >= 3:
+        print(json.dumps(matte_glb(argv[1], argv[2]), ensure_ascii=False))
+        return 0
     if argv[:1] == ['probe'] and len(argv) >= 4:
         k = int(argv[argv.index('--k') + 1]) if '--k' in argv else K
         px = photo_pixels(argv[2], with_h=True)
