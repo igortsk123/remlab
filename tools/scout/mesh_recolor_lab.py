@@ -554,6 +554,8 @@ def _selftest_files(check) -> int:
 
 def selftest() -> int:
     import tempfile
+    import remlab_tmp  # временное селфтеста — на диске, не в /tmp; папка убирается при выходе (T-20261107-13)
+    remlab_tmp.use('mesh_recolor_lab-selftest')
     bad = 0
 
     def check(name, ok):
