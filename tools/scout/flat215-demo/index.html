@@ -9660,13 +9660,22 @@ function camsKey(){const v=allVariants()[cur]||{};return 'flat215-cams-'+CAMS_VE
 function camPoseOf(c){
   const p={x:c.x,y:c.y,rot:c.rot||0,fov:c.fov||72,pose:POSE_VER};
   const R=D&&curRoom();
-  if(CAM_PAIR_ON&&R){try{p.pshift=camPShiftMemo(c,R);}catch(e){}}
+  if(CAM_PAIR_ON&&R){try{const st=camPShiftStored(c); p.pshift=st!=null?st:camPShiftMemo(c,R);}catch(e){}}
   const pm=camZ().livePitchMin; if(pm!=null)p.pitchMin=pm;   // нижний предел наклона «3D» зоны (прихожая −25°, T-20261107-05/8)
   return p;
 }
 // СДВИГ — В КЭШ (T-20261113-16): маска кадра трассируется лучами (`camMask`), а позу спрашивают ключ кадров заранее (`vwPreKey`) и
 // съёмка — на каждое касание и смену стиля (замер ×4: 0,29 с). Ключ — всё, от чего сдвиг зависит: точка и угол камеры, комната
 // (размер, проёмы, высота — `camRoom`) и мебель (`items`); последние 16 ответов
+// СДВИГ НЕТРОНУТОЙ КАМЕРЫ — ИЗ ДАННЫХ, НЕ ЗАНОВО (Z87, 23.12, ❓11 директора): заказ фото воркера берёт ракурсы с их `pshift` из данных тура (`demo-cams.mjs`), а страница при
+// запросе пересчитывала сдвиг сама — и у прихожей выходило 0,05 против 0,02: ключ кадра другой, готовые оплаченные кадры страница не находила (тур De6UCtEZ…, прихожая).
+// Правило одно на все комнаты: камера из данных варианта (та же точка, тот же объектив, не рукой), мебель не менялась — берём записанный сдвиг; иначе (двигали камеру,
+// меняли мебель) считаем заново, как раньше. Нет записанного — null.
+function camPShiftStored(c){
+  const v=allVariants()[cur]; if(!c||!v||c.user||!Array.isArray(v.cams)||!camSameItems(items,v.items))return null;
+  const d=v.cams.find(x=>x&&x.name===c.name); if(!d||typeof d.pshift!=='number'||!isFinite(d.pshift))return null;
+  return d.x===c.x&&d.y===c.y&&(d.rot||0)===(c.rot||0)&&(d.fov||72)===(c.fov||72)?d.pshift:null;
+}
 const CAM_PS_MEMO=new Map();
 function camPShiftMemo(c,R){
   const k=JSON.stringify([c.x,c.y,c.rot||0,c.fov||72,R.w,R.d,camRoom(),items]);
