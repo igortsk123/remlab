@@ -170,9 +170,12 @@ const zhdemChto = () => (!D ? '' : mebelStavitsya(room()) ? 'mebelstavim' : K &&
 // Z87 (23.12, владелец TG 4748): ПРАВИЛИ КОМНАТУ — ФОТО УСТАРЕЛИ. Заменили товар, отделку или расстановку (`menyali`) — вкладка «Фото» всё ещё показывает снимок до правки, а цена
 // сверху уже новая. Над снимком подсказка «Фотографии устарели» + кнопка «Обновить». ПЛАТНОЕ — ТОЛЬКО ПО НАЖАТИЮ «Обновить» (`obnovitFoto`: тот же заказ, что у 📷, но и при готовом кадре).
 // Уходит, когда фото сделано (`fotoGotovo` снимает «меняли»). Статус заказа (`#snimok`) занимает то же место — пока он виден, подсказки нет.
+// «Обновить» заказывает тот же платный кадр, что 📷, — значит и показывается при тех же условиях (`snimokUi1`): боевой тур — комнате можно фото (`foto_mozhno` = `photo_ok` страницы) и в ней есть предметы;
+// стенд — заказ снимка включён и комнате можно (`snimokVkl() && m.mozhno`). Иначе человек нажмёт кнопку, которая не сработает (сервер ответит `photo_not_allowed`, рендер — `items_missing`).
+const fotoMozhno = r => PROD ? !!r.foto_mozhno && items(r).length > 0 : snimokVkl() && !!izm[r.id] && !!izm[r.id].mozhno;
 function ustarelUi() {
   const b = $('ustarel'), r = D && room();
-  const est = !!r && S.tab === 'foto' && fotos().length > 0 && !!menyali[r.id] && $('snimok').hidden;
+  const est = !!r && S.tab === 'foto' && fotos().length > 0 && !!menyali[r.id] && $('snimok').hidden && fotoMozhno(r);
   if (est) { $('ustareltext').textContent = t('ustarel'); $('obnovit').textContent = t('obnovit'); }
   b.hidden = !est;
 }

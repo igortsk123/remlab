@@ -76,6 +76,16 @@ r = CG.replaced(room, [wardrobe], [cam_near])
 ok('шкаф в 26 см — подмена с причиной «ближе 60 см»', len(r) == 1 and 'ближе 60' in r[0]['why'], str(r))
 ok('шкаф в 100 см и больше — камера цела', not [x for x in CG.replaced(room, [wardrobe], [cam_far]) if 'ближе' in x['why']])
 ok('ковёр — не помеха: в след не попадает', CG.obs_of([rug]) == [])
+# декор-«призрак» (предмет без модели в сцене: «мелочь», `decor`) — не помеха глазу: рендер его в `furniture_obs` не берёт (приёмка р2, мутация MR4)
+ghost = {**wardrobe, 'decor': True}
+ok('декор-призрак в 26 см от глаза: в след не попадает', CG.obs_of([ghost]) == [])
+# у этой камеры есть и вторая причина подмены (взгляд в стену — `view_stats`), от призрака она не зависит; смотрим именно «ближе 60 см»
+def blizhe(r):
+    return [x for x in r if 'ближе 60' in x['why']]
+
+
+ok('декор-призрак в 26 см от глаза — не подмена «ближе 60 см» (контроль: тот же предмет без decor — подмена)', blizhe(CG.replaced(room, [ghost], [cam_near])) == [] and len(blizhe(CG.replaced(room, [wardrobe], [cam_near]))) == 1)
+ok('check_data: декор-призрак рядом с глазом — ни одной причины «ближе 60 см»', blizhe(CG.check_data({'room': room, 'variants': [{'id': 'v', 'items': [ghost], 'cams': [cam_near]}]})) == [] and len(blizhe(CG.check_data({'room': room, 'variants': [{'id': 'v', 'items': [wardrobe], 'cams': [cam_near]}]}))) == 1)
 ok('низкая кровать (34 см) — не помеха: глаз над ней годится (`clear_of`)', SG.clear_of(CG.obs_of([bed]), 300, 200))
 ok('повёрнутый предмет — след по осям (45°: 160×200 → 254,6 по обеим)', abs(CG.obs_of([{**bed, 'rot': 45, 'h': 80}])[0][2] - CG.obs_of([{**bed, 'rot': 45, 'h': 80}])[0][0] - 254.558) < 0.01)
 ok('нет высоты — предмет пропущен, не угадывается', CG.obs_of([{**wardrobe, 'h': 0}]) == [])
