@@ -346,6 +346,54 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     }
   });
 
+  it("режим партнёра (п. 1–3): начатые первыми, потом online, queue — только когда нет online и ждущих людей; воркер /try — по времени, как было", async () => {
+    const kOn = await partner("p-on");
+    const kQ = await partner("p-q", 10, { speed: "queue" });
+    let hip = 0;
+    const human = async () => {
+      const fd = new FormData();
+      fd.append("consent", "yes");
+      fd.append("file", new Blob([new Uint8Array(png(5100 + ++hip))]), "plan.png");
+      const up = await L.upload.POST(new Request("http://app/api/trial", { method: "POST", body: fd, headers: { "x-forwarded-for": `10.9.9.${20 + hip}` } }));
+      expect(up.status).toBe(201);
+      return ((await up.json()) as { id: string }).id;
+    };
+    const job = async (key: string, ref: string) => ((await (await post(key, ref)).json()) as { id: string }).id;
+    const q1 = await job(kQ, "q1");                                                         // самое старое — «очередь»
+    const o1 = await job(kOn, "o1");
+    const h1 = await human();
+    expect((await pg`select partner_speed from trial_jobs where id = ${q1}`)[0]!.partner_speed).toBe("queue");   // режим скопирован при приёме
+    const take = (w: string, lane?: "partner") => L.repo.claim(w, lane);
+    expect((await take("papi-w", "partner"))?.id).toBe(o1);                                 // (−) по времени взял бы q1
+    expect(await take("papi-w", "partner")).toBeNull();                                     // q1 ждёт: человек h1 в очереди — нагрузка
+    expect((await take("dev-w"))?.id).toBe(h1);
+    const c1 = await take("papi-w", "partner");                                             // людей нет — queue сразу
+    expect(c1?.id).toBe(q1);
+    // q1 сорвался с повтором (начатое), пришли новое online и человек — начатое идёт первым и при ждущем человеке
+    await L.repo.failJob({ id: c1!.id, attempt: c1!.attempt, leaseToken: c1!.leaseToken, code: "vlm_error", retryable: true, retryAfterSec: 600 });
+    await pg`update trial_jobs set next_run_at = now() - interval '1 second' where id = ${q1}`;
+    const o2 = await job(kOn, "o2");
+    const h2 = await human();
+    expect((await take("papi-w", "partner"))?.id).toBe(q1);                                 // (−) без п. 1 — o2
+    expect((await take("papi-w", "partner"))?.id).toBe(o2);
+    expect((await take("dev-w"))?.id).toBe(h2);
+    // людей нет: старшее queue и новое online — online первым (п. 2 раньше п. 3), queue следом без ожидания
+    const q2 = await job(kQ, "q2");
+    const o3 = await job(kOn, "o3");
+    expect((await take("papi-w", "partner"))?.id).toBe(o3);                                 // (−) без режима в порядке — q2
+    expect((await take("papi-w", "partner"))?.id).toBe(q2);
+    // выключен — порядок у воркера /try по времени, без режимов (как на origin/main): queue и online берутся в порядке приёма
+    const q3 = await job(kQ, "q3");
+    const o4 = await job(kOn, "o4");
+    delete process.env.PARTNER_API;
+    try {
+      expect((await take("dev-w"))?.id).toBe(q3);
+      expect((await take("dev-w"))?.id).toBe(o4);
+    } finally {
+      process.env.PARTNER_API = "1";
+    }
+  });
+
   it("выключатель выкл: таблицу комнат задания партнёра ведём как у человека (ждёт выбора квартиры), в claim поля partner нет — как на origin/main", async () => {
     const key = await partner("p-one");
     const { id } = (await (await post(key, "k-off")).json()) as { id: string };

@@ -8,7 +8,7 @@
 import { sql } from "drizzle-orm";
 import { type TrialClaimedS1, type TrialFailIn, type TrialHeartbeatIn, type TrialKomnatyPravka } from "@/contracts/trial";
 import { db } from "@/lib/db";
-import { type Lane, laneFilter } from "@/lib/partner-api/lane";
+import { type Lane, laneFilter, laneOrder, lanePick } from "@/lib/partner-api/lane";
 import { settleIfOn } from "@/lib/partner-api/settle";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { randomToken } from "@/lib/token";
@@ -79,7 +79,8 @@ export async function claim(workerId: string, lane: Lane = "try"): Promise<Trial
   const [r] = await rows<ClaimRow>(sql`update trial_jobs j set status = 'running', attempt = j.attempt + 1,
       lease_token = ${token}, lease_until = now() + make_interval(secs => ${TRIAL_LEASE_SEC}::int), worker_id = ${workerId},
       heartbeat_at = now(), started_at = coalesce(j.started_at, now())
-    where j.id = (select id from trial_jobs t where ${claimable(sql.raw("t"))}${laneFilter(sql.raw("t"), lane)} order by created_at, id for update skip locked limit 1)
+    where j.id = (select id from trial_jobs t where ${claimable(sql.raw("t"))}${laneFilter(sql.raw("t"), lane)}${lanePick(sql.raw("t"), lane)}
+      order by ${laneOrder(sql.raw("t"), lane)} for update skip locked limit 1)
     returning j.id, j.kind, j.attempt, j.lease_token, ${iso(sql`j.lease_until`)} as lease_until, j.input_mime, j.input_bytes,
       j.input_hash, j.listing_text, j.budget_usd, j.komnaty_state, j.komnaty_pravki, j.by_machine, j.partner_id is not null as partner`);
   if (!r) return null;
