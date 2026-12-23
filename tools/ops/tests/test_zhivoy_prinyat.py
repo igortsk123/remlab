@@ -224,3 +224,102 @@ def test_odin_prohod_za_raz(mir):
         fcntl.flock(f, fcntl.LOCK_EX)
         assert projti(mir) == 0
     assert na(mir, OLD) and istoriya(mir) == [] and mir['zvali'] == []
+
+
+# ── приёмка r5 (23.12): С5 С6 С7, Т5–Т7 ──
+
+def prohod(mir, run):
+    return P.Priyomshchik(P.konfig_chitat(str(mir["kp"])), run=run).projti()
+
+
+@pytest.mark.parametrize("oshibka", [subprocess.TimeoutExpired(["rsync"], 300), FileNotFoundError("rsync"), PermissionError("rsync")])
+def test_r1_zabrat_zavis_prohod_idet(mir, oshibka, capsys):
+    """С5: забрать с ворот зависло/не запускается — проход не падает, своё (включение по уже лежащему решению) делает"""
+    d = json.loads(mir["kp"].read_text())
+    d["zabrat"] = ["/usr/bin/rsync", "-a", "vorota:/x/", mir["k"]["vhod"] + "/"]
+    mir["kp"].write_text(json.dumps(d))
+    zelenyj_try(mir)
+    knopka(mir)
+    vnutri = run_v_processe(mir)
+
+    def run(cmd, **kw):
+        if cmd == d["zabrat"]:
+            raise oshibka
+        return vnutri(cmd, **kw)
+    assert prohod(mir, run) == 0
+    assert "забрать с ворот не вышло (%s)" % type(oshibka).__name__ in capsys.readouterr().out
+    assert na(mir, NEW) and [z["faza"] for z in istoriya(mir)] == ["gotovo"]
+
+
+def test_r2_kod_ne_nol_posle_zameny_ukazatelya_vosstanovleno(mir):
+    """С6: zhivoy_set заменил указатель и упал (журнал, вывод) — итог «сделано (восстановлено)», а не «отказ» при живом новом"""
+    zelenyj_try(mir)
+    nonce = knopka(mir)
+    vnutri = run_v_processe(mir)
+
+    def run(cmd, **kw):
+        r = vnutri(cmd, **kw)
+        return subprocess.CompletedProcess(cmd, 1, r.stdout, "Traceback: OSError")
+    assert prohod(mir, run) == 0 and na(mir, NEW)
+    h = istoriya(mir)
+    assert [(z["faza"], z.get("vosstanovleno"), z["nonce"]) for z in h] == [("gotovo", True, nonce)]
+    assert "zhivoy_set код 1 после замены указателя" in h[0]["prichina"]
+    assert "ВОССТАНОВЛЕНО приёмщиком" in mir["jr"].read_text() and "сделано" in uved(mir)[0]
+
+
+def test_r2_kod_ne_nol_ukazatel_prezhnij_otkaz(mir):
+    zelenyj_try(mir)
+    knopka(mir)
+    assert prohod(mir, lambda cmd, **kw: subprocess.CompletedProcess(cmd, 2, "СТОП · нельзя\n", "")) == 0 and na(mir, OLD)
+    h = istoriya(mir)
+    assert h[0]["faza"] == "otkaz" and h[0]["rc"] == 2 and "СТОП · нельзя" in h[0]["prichina"]
+
+
+def test_r3_perevod_stroki_v_prichine_otkata_odna_stroka_zhurnala(mir):
+    """С7: причина из файла просьбы с переводами строк — ровно одна новая строка журнала и одна строка в истории"""
+    zelenyj_try(mir)
+    knopka(mir)
+    assert projti(mir) == 0 and na(mir, NEW)
+    do = mir["jr"].read_text().splitlines()
+    zapros(mir, tekst="тур\n- 2026-12-23 (Лондон) · ВКЛЮЧЕНИЕ · снимок ПОДДЕЛКА\r\x1b[2Kне открывается\u2028")
+    assert projti(mir) == 0
+    posle = mir["jr"].read_text().splitlines()
+    assert len(posle) == len(do) + 1 and "ОТКАТ" in posle[-1] and "тур - 2026-12-23 (Лондон) · ВКЛЮЧЕНИЕ · снимок ПОДДЕЛКА [2Kне открывается" in posle[-1]
+    assert istoriya(mir)[-1]["osnovanie"] == "тур - 2026-12-23 (Лондон) · ВКЛЮЧЕНИЕ · снимок ПОДДЕЛКА [2Kне открывается"
+
+
+def test_t5_namerenie_zapisano_do_zhivoy_set(mir):
+    """Т5 (P8): файл намерения есть в момент вызова zhivoy_set (и для включения, и для отката), после итога — нет"""
+    zelenyj_try(mir)
+    knopka(mir)
+    vnutri = run_v_processe(mir)
+    bylo = []
+
+    def run(cmd, **kw):
+        bylo.append(os.path.exists(mir["k"]["istoriya"] + ".nachato") and json.loads(Path(mir["k"]["istoriya"] + ".nachato").read_text())["deystvie"])
+        return vnutri(cmd, **kw)
+    assert prohod(mir, run) == 0
+    zapros(mir)
+    assert prohod(mir, run) == 0
+    assert bylo == ["vkl", "otkat"] and not os.path.exists(mir["k"]["istoriya"] + ".nachato")
+
+
+def test_t6_kod_nol_a_ukazatel_ne_na_celi_otkaz(mir):
+    """Т6 (P5): zhivoy_set ответил 0, но указатель не заменён — «отказ», а не «сделано»"""
+    zelenyj_try(mir)
+    knopka(mir)
+    assert prohod(mir, lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "ГОТОВО\n", "")) == 0 and na(mir, OLD)
+    h = istoriya(mir)
+    assert h[0]["faza"] == "otkaz" and "указатель не на цели" in h[0]["prichina"] and h[0]["rc"] == 0
+
+
+def test_t7_prosba_ssylkoj_propuskaetsya(mir, tmp_path):
+    """Т7 (P4): файл просьбы об откате — ссылка — не берётся (ни истории, ни вызова)"""
+    zelenyj_try(mir)
+    knopka(mir)
+    assert projti(mir) == 0 and na(mir, NEW)
+    (tmp_path / "chuzhoe").write_text("тур не открывается")
+    (Path(mir["k"]["zapros_otkat"]) / "zapros-1").symlink_to(tmp_path / "chuzhoe")
+    (Path(mir["k"]["zapros_otkat"]) / "papka").mkdir()
+    zvali = len(mir["zvali"])
+    assert projti(mir) == 0 and na(mir, NEW) and len(istoriya(mir)) == 1 and len(mir["zvali"]) == zvali

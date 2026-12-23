@@ -142,13 +142,20 @@ class Priyomshchik:
             raise Sboj('намерение %s не читается — разбор вручную' % self.namerenie) from None
         cur, sha = self.ukazatel()
         if (cur, sha) == (os.path.realpath(z['snap']), z['sha']):
-            if not self.proba:
-                with open(self.k['journal'], 'a', encoding='utf-8') as j:
-                    j.write('- %s · ВОССТАНОВЛЕНО приёмщиком · %s · снимок %s · sha256(SHA256SUMS) %s · nonce %s (сбой после замены указателя)\n'
-                            % (utc(), {'vkl': 'ВКЛЮЧЕНИЕ', 'otkat': 'ОТКАТ'}[z['deystvie']], z['snap'], z['sha'], z.get('nonce')))
-            self.zapisat_itog(z, 'gotovo', vosstanovleno=True)
+            self.vosstanovleno(z, 'сбой прошлого прохода после замены указателя')
         else:
             self.zapisat_itog(z, 'sorvano', prichina='сбой прошлого прохода до замены указателя')
+
+    def vosstanovleno(self, z, prichina):
+        """указатель уже на цели, а zhivoy_set не дошёл до конца (журнал, вывод): итог «сделано» — иначе история разойдётся с указателем (С6)"""
+        if not self.proba:
+            try:
+                with open(self.k['journal'], 'a', encoding='utf-8') as j:
+                    j.write('- %s · ВОССТАНОВЛЕНО приёмщиком · %s · снимок %s · sha256(SHA256SUMS) %s · nonce %s (%s)\n'
+                            % (utc(), {'vkl': 'ВКЛЮЧЕНИЕ', 'otkat': 'ОТКАТ'}[z['deystvie']], z['snap'], z['sha'], z.get('nonce'), prichina))
+            except OSError as e:
+                prichina += '; журнал не дописан: %s' % type(e).__name__
+        self.zapisat_itog(z, 'gotovo', vosstanovleno=True, prichina=prichina)
 
     def otkaty(self):
         papka = self.k['zapros_otkat']
@@ -159,7 +166,7 @@ class Priyomshchik:
             p = os.path.join(papka, imya)
             if imya in byli or imya.endswith('.tmp') or os.path.islink(p) or not os.path.isfile(p):
                 continue
-            prichina = Path(p).read_text(encoding='utf-8', errors='replace').strip()[:300] or 'без причины'
+            prichina = ZS.odna_stroka(Path(p).read_text(encoding='utf-8', errors='replace'))[:300] or 'без причины'   # С7: не вписать строки в журнал
             cur, cur_sha = self.ukazatel()
             z = {'deystvie': 'otkat', 'nonce': secrets.token_hex(16), 'zapros': imya, 'prev_snap': cur, 'prev_sha': cur_sha, 'osnovanie': prichina}
             try:
@@ -183,6 +190,14 @@ class Priyomshchik:
                 return
             self.zapisat_itog(z, 'gotovo')
         else:
+            if not self.proba:
+                try:
+                    cur, sha = self.ukazatel()
+                except Sboj:
+                    cur, sha = None, None
+                if (cur, sha) == (os.path.realpath(z['snap']), z['sha']):
+                    self.vosstanovleno(z, 'zhivoy_set код %d после замены указателя' % rc)
+                    return
             self.zapisat_itog(z, 'otkaz', rc=rc, prichina=' / '.join(x for x in out if 'ОТКАЗ' in x or 'СТОП' in x)[-400:] or 'zhivoy_set код %d' % rc)
 
     def vklyucheniya(self):
@@ -234,9 +249,12 @@ class Priyomshchik:
 
     def projti(self):
         if self.k.get('zabrat') and not self.proba:
-            r = self.run(self.k['zabrat'], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
-            if r.returncode:
-                print('ВНИМАНИЕ · забрать с ворот не вышло (код %d) — работаю с тем, что уже есть' % r.returncode)
+            try:                           # С5: ворота молчат/rsync завис — восстановление и откат без кнопки работают всё равно
+                r = self.run(self.k['zabrat'], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+                if r.returncode:
+                    print('ВНИМАНИЕ · забрать с ворот не вышло (код %d) — работаю с тем, что уже есть' % r.returncode)
+            except (subprocess.SubprocessError, OSError) as e:
+                print('ВНИМАНИЕ · забрать с ворот не вышло (%s) — работаю с тем, что уже есть' % type(e).__name__)
         umask = os.umask(0o022)            # история, намерение, уведомления — не на запись группе (иначе zhivoy_set историю не примет)
         try:
             lock = open(self.k['istoriya'] + '.lock', 'a')
