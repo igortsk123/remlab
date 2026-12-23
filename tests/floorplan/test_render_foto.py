@@ -278,3 +278,39 @@ def test_zakaz_kadrov_rakursy_do_vklyucheniya_mashiny():
     src = (ROOT / 'tools' / 'floorplan' / 'etazhi' / 'render_foto.py').read_text(encoding='utf-8')
     body = src[src.index('def zakaz_kadrov'):]
     assert body.index('dopisat_rakursy(') < body.index('rt.begin(')                          # сперва пара, потом машина
+
+
+# ---- Z87 (23.12): сторож камер — «камера не подменена рендером» (`tools/scout/cam_guard.py`)
+_SHKAF = {'role': 'шкаф', 'x': 75, 'y': 80, 'w': 100, 'd': 60, 'rot': 0, 'h': 205}
+
+
+def _kamery_data(c2):
+    return {'room': {'w': 450, 'd': 293}, 'variants': [{'id': 'v1', 'room_id': 'bedroom', 'items': [_SHKAF],
+            'cams': [{'name': 'C1', 'x': 400, 'y': 150, 'rot': 270, 'fov': 78}, {'name': 'C2', 'fov': 78, **c2}]}]}
+
+
+def test_storozh_kamer_nazyvaet_podmenu():
+    lines = []
+    got = RF.storozh_kamer(_kamery_data({'x': 75, 'y': 136, 'rot': 180}), log=lines.append)         # C2 в 26 см от шкафа
+    assert [(g['variant'], g['name']) for g in got] == [('v1', 'C2')]
+    assert len(lines) == 1 and 'сторож камер' in lines[0] and 'v1 C2' in lines[0] and 'ближе 60' in lines[0]
+
+
+def test_storozh_kamer_molchit_kogda_kamery_celi():
+    lines = []
+    assert RF.storozh_kamer(_kamery_data({'x': 300, 'y': 150, 'rot': 270}), log=lines.append) == [] and lines == []
+
+
+def test_storozh_kamer_ne_valit_zakaz(monkeypatch):
+    import types
+    mod = types.ModuleType('cam_guard')
+    mod.log_data = lambda data, log=print: (_ for _ in ()).throw(RuntimeError('сломан'))
+    monkeypatch.setitem(sys.modules, 'cam_guard', mod)
+    lines = []
+    assert RF.storozh_kamer({}, log=lines.append) == [] and 'недоступен' in lines[0]
+
+
+def test_zakaz_kadrov_storozh_do_vklyucheniya_mashiny():
+    src = (ROOT / 'tools' / 'floorplan' / 'etazhi' / 'render_foto.py').read_text(encoding='utf-8')
+    body = src[src.index('def zakaz_kadrov'):]
+    assert body.index('dopisat_rakursy(') < body.index('storozh_kamer(') < body.index('rt.begin(')   # после пары, до машины; заказ не блокирует (возврат не проверяется)

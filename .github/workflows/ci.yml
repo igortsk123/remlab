@@ -721,6 +721,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/cycles_probe/test_shell_geom.py   # оболочка комнаты по контуру: Г-образная — плиты стен, пола и потолка по рёбрам, лицо внутри, тыл снаружи, свет внутри, «коридор» не в комнате; образец тот же, что у tests/unit/scene-export-shell.test.ts (T-20261217-z68-foto-kontur)
       - if: matrix.part == 3
+        run: python tools/scout/tests/test_cam_guard.py   # сторож камер: правило страницы «глаз не ближе 60 см к мебели выше 40 см» = shell_geom (число одно), подмену камеры рендером видно до заказа кадра (Z87, 23.12)
+      - if: matrix.part == 3
         run: python -m pytest tools/scout/tests/test_render_bundle_guard.py -q -p no:cacheprovider   # пакет задания GPU везёт всё, что импортирует render_cycles.py, и данные/файлы дампа, которые читают они и сторож кадров (T-20261118-03/4)
       - if: matrix.part == 3
         run: python tools/scout/tests/test_registry_protect.py   # реестр кадров не выкидывает кадры главной из списка прогрева (×3 вариантов, 5 ночей), счётчики shots-trim.json, _registry_add целиком; здесь — draft_service тянет planner+numpy+PIL (T-20261107-17)

@@ -26,7 +26,7 @@ describe("Z87: объектив подбора ≤ 78°, вид 2 не впло�
     const api = apiOf(load("tests/fixtures/demo-bedroom-2-one-1107.json"));
     expect(api.CAM_FOVS).toEqual([72, 78]);
     expect(api.CAM_V2.c2MainNear).toBeGreaterThanOrEqual(100);
-    expect(html).toContain("const CAMS_VER='v16-fov78'");
+    expect(html).toContain("const CAMS_VER='v17-clear60'");
   });
   it("спальня 2 (слепок 07.11, три стиля): оба вида ≤ 78°, вид 2 не ближе c2MainNear к кровати (до: объектив 90, кровать в 60 см)", () => {
     const fx = load("tests/fixtures/demo-bedroom-2-one-1107.json"), api = apiOf(fx), { w: W, d: H } = fx.room;

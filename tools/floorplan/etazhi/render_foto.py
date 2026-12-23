@@ -100,6 +100,21 @@ def dopisat_rakursy(data: dict, log=print, budget_s: float = CAMS_BUDGET_S, jobs
     return data, sum(1 for v in data.get('variants') or [] if v.get('items') and not v.get('cams'))
 
 
+def storozh_kamer(data: dict, log=print) -> list:
+    """Z87 (23.12, директор ❓4): пункт сторожа «камера не подменена рендером». Пара C1/C2 каждого варианта — через те же `shell_geom.cam_ok`/`clear_of`, что у рендера кадра
+    (`tools/scout/cam_guard.py`): рендер молча ставит другую камеру, если глаз ближе 60 см к мебели выше 40 см и т. п., и кадр расходится с окном 3D (тур 23.12: «кровати нет в кадре»).
+    Строка «❗ сторож камер: …» в журнал на каждую подмену; заказ не блокирует (кадр всё равно честный, но не тот ракурс). → список подмен; сбой — [] и строка."""
+    try:
+        sc = os.path.join(REPO, 'tools', 'scout')
+        if sc not in sys.path:
+            sys.path.append(sc)
+        import cam_guard
+        return cam_guard.log_data(data, log)
+    except Exception as e:  # noqa: BLE001 — сторож не роняет заказ
+        log(f'  сторож камер: недоступен ({e!r})')
+        return []
+
+
 def frames_of(data: dict, name: str, log=print) -> tuple:
     """Какие кадры ждём: {вариант: отпечаток сцены} и {вариант: причина пропуска}. Тот же отбор, что у `TourWarmer` (`render_tour.eligible_snaps`) + «нет файла сцены».
     Ключ кадра здесь НЕ считается: службу кадров держат с версиями на момент её старта, а код в папке мог уйти вперёд (9.12: расчёт здесь дал другие ключи, чем у службы) —
@@ -191,6 +206,7 @@ def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, l
     if not have:
         return 0
     prep, bez = dopisat_rakursy(prep, log)                 # до включения машины: без пары снимок не принят — машину не греем зря
+    storozh_kamer(prep, log)                               # Z87 (23.12): рендер подменит камеру — кадр не оттуда, где окно 3D; строкой, заказ не блокирует
     if bez and not any(v.get('items') and v.get('cams') for v in prep.get('variants') or []):      # ни у одного — заказывать нечего; у части — остальные снимок отсеет сам, строкой
         log(f'{jid}: автофото не заказано: нет ракурсов у {bez} вариантов с предметами (снимок кадра без пары C1/C2 не принимается)')
         return 0
