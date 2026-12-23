@@ -1,0 +1,10 @@
+[Unit]
+Description=AD2 Z76 сторож будильника раз в 2 минуты
+
+[Timer]
+OnCalendar=*-*-* *:0/2:40
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

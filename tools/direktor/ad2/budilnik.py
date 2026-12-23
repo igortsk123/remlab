@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""AD2 · СТОРОЖ БУДИЛЬНИКА (Z76, план советника «простой и проблемы суток» п. 2; директор 23.12).
+
+ЗАЧЕМ. Сторож рабочих (`rabochie.py storozh`) ходит по таймеру `ad2-storozh.timer` раз в минуту. 22→23.12 таймер не был поставлен совсем (установщик вышел с кодом 1),
+и до 06:46 никто не заметил: сторож, который молчит, неотличим от «всё тихо». Этот скрипт — отдельный таймер (`ad2-budilnik.timer`, раз в 2 мин), который смотрит
+на САМ сторож и пишет директору, если он не ходит. Он не читает рабочих и не зовёт `rabochie.obhod` — только состояние таймера и след прохода.
+
+ТРЕВОГИ (каждая — одна строка директору в окно по kto.py, как у sbor-storozh; повтор раз в REPEAT_MIN, пока не починено; «починено» — одной строкой):
+  net_taymera   — ad2-storozh.timer не найден / не active (не поставлен, остановлен, упал);
+  ne_hodil      — последний запуск ad2-storozh.service старше 5 мин или запусков не было вообще;
+  ne_pishet     — запускается, но в rabochie.sqlite не появляется новый опрос машин (mashiny.ts) дольше 5 мин (замок занят, исключение до записи, пустая база);
+  sboj_prohoda  — последний запуск закончился не успехом (Result ≠ success / код ≠ 0);
+  kod_ne_gruzitsya — рабочая копия rabochie.py не импортируется (синтаксис, нет файла): таймер будет падать каждую минуту.
+Режим workers_v2 = off (rezhimy.json) — сторож намеренно молчит: тревог нет.
+Запуск без отправки: budilnik.py --proba (печатает, что сказал бы; состояние не пишет)."""
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
+REPO = os.environ.get('REMLAB_REPO') or os.path.expanduser('~/igor/remlab')
+PORYADOK_MIN = 5                      # не ходил / не пишет дольше — тревога (директор 23.12)
+REPEAT_MIN = 30                       # пока не починено — напоминание раз в 30 мин
+TAYMER, SLUZHBA = 'ad2-storozh.timer', 'ad2-storozh.service'
+STATE = os.path.expanduser('~/.local/state/remlab/ad2/budilnik.json')
+BAZA = os.path.expanduser('~/.local/state/remlab/ad2/ad2.sqlite')
+IMENA = dict(net_taymera='таймер сторожа не стоит или не активен', ne_hodil='таймер сторожа не ходил', ne_pishet='сторож ходит, но новых опросов в базе нет',
+             sboj_prohoda='последний проход сторожа упал', kod_ne_gruzitsya='код сторожа не загружается')
+
+
+def pokazat(unit, svojstva, run=subprocess.run):
+    """systemctl --user show → dict; нет юнита — LoadState=not-found; нет systemctl — {}."""
+    try:
+        r = run(['systemctl', '--user', 'show', unit, '--timestamp=unix', '-p', ','.join(svojstva)], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return dict(x.split('=', 1) for x in (r.stdout or '').splitlines() if '=' in x)
+
+
+def vremya(s):
+    """«@1766476280» (--timestamp=unix) или «Wed 2026-12-23 07:51:20 UTC» → datetime UTC | None."""
+    s = (s or '').strip()
+    if not s or s == 'n/a' or s == '0':
+        return None
+    try:
+        if s.startswith('@'):
+            return datetime.fromtimestamp(int(s[1:].split('.')[0]), timezone.utc)
+        return datetime.strptime(' '.join(s.split()[1:3]), '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
+    except (ValueError, IndexError):
+        return None
+
+
+def posledniy_opros(baza_rabochih):
+    """Время последнего опроса машин (mashiny.ts), UTC | None. Файл не открылся — None (это тоже «не пишет»)."""
+    try:
+        c = sqlite3.connect(f'file:{baza_rabochih}?mode=ro', uri=True, timeout=5)
+        try:
+            t = c.execute('SELECT max(ts) FROM mashiny').fetchone()[0]
+        finally:
+            c.close()
+        d = datetime.fromisoformat(t) if t else None
+        return d.astimezone(timezone.utc) if d and d.tzinfo else d.replace(tzinfo=timezone.utc) if d else None
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        return None
+
+
+def sostoyanie(now, run=subprocess.run, baza=BAZA, rezhim=None):
+    """→ dict(vid → пояснение) только по тому, что не в порядке. Всё внешнее (systemctl, база, режим, загрузка кода) — подставляемое: тест без боевых файлов."""
+    try:
+        if rezhim is None:
+            import rabochie as R
+            rezhim, put = R.rezhim(), R.put(baza)
+        else:
+            put = os.path.join(os.path.dirname(baza), 'rabochie.sqlite')
+    except Exception as e:  # noqa: BLE001 — сломанный import и есть тревога
+        return dict(kod_ne_gruzitsya=f'{type(e).__name__}: {e}'[:160])
+    if rezhim == 'off':
+        return {}
+    bad = {}
+    t = pokazat(TAYMER, ('LoadState', 'ActiveState', 'UnitFileState'), run)
+    if t.get('LoadState', 'not-found') != 'loaded':
+        bad['net_taymera'] = 'юнита нет в systemd --user (не установлен: cp в ~/.config/systemd/user/, daemon-reload, enable --now)'
+    elif t.get('ActiveState') != 'active':
+        bad['net_taymera'] = f"состояние {t.get('ActiveState') or '?'} (запустить: systemctl --user enable --now {TAYMER})"
+    s = pokazat(SLUZHBA, ('Result', 'ExecMainStatus', 'ExecMainStartTimestamp'), run)
+    nach = vremya(s.get('ExecMainStartTimestamp'))
+    if 'net_taymera' not in bad:
+        if nach is None:
+            bad['ne_hodil'] = 'ни одного запуска'
+        elif (now - nach).total_seconds() > PORYADOK_MIN * 60:
+            bad['ne_hodil'] = f'последний запуск {int((now - nach).total_seconds() // 60)} мин назад'
+    if s.get('Result') not in (None, '', 'success') or s.get('ExecMainStatus') not in (None, '', '0'):
+        bad['sboj_prohoda'] = f"Result={s.get('Result')}, код {s.get('ExecMainStatus')} (журнал: journalctl --user -u {SLUZHBA} -n 20)"
+    op = posledniy_opros(put)
+    if 'net_taymera' not in bad and 'ne_hodil' not in bad:
+        if op is None:
+            bad['ne_pishet'] = 'в базе рабочих нет ни одного опроса'
+        elif (now - op).total_seconds() > PORYADOK_MIN * 60:
+            bad['ne_pishet'] = f'последний опрос машин {int((now - op).total_seconds() // 60)} мин назад'
+    return bad
+
+
+def reshit(bad, st, now):
+    """Что сказать: [(вид, строка)] — новые и повторы по сроку; [(вид, «починено»)] — тем, кто был и пропал. st меняется (последняя отправка по виду)."""
+    ts = now.timestamp()
+    out = []
+    for vid, pochemu in sorted(bad.items()):
+        pos = st.get(vid)
+        if pos is None or ts - pos >= REPEAT_MIN * 60:
+            out.append((vid, f'❗ {IMENA[vid]}: {pochemu}' + (' · напоминание' if pos is not None else '')))
+            st[vid] = ts
+    for vid in [v for v in st if v not in bad and v in IMENA]:
+        out.append((vid, f'✅ {IMENA[vid]} — исправлено'))
+        del st[vid]
+    return out
+
+
+def otpravit(msg, plan=None, run=subprocess.run):
+    """Строка в окно директора по kto.py (как у sbor-storozh). → '' — вставлена, иначе причина."""
+    sys.path.insert(0, os.path.join(REPO, 'tools', 'direktor'))
+    import puls
+    return puls.stroka_direktoru(msg, plan or puls.KTO.PLAN, run=run, shapka='')
+
+
+def main(argv=None, now=None, run=subprocess.run, otpr=None, state=STATE, **kw):
+    ap = argparse.ArgumentParser(description='сторож будильника AD2')
+    ap.add_argument('--proba', action='store_true')
+    a = ap.parse_args(argv)
+    now = now or datetime.now(timezone.utc)
+    try:
+        st = json.load(open(state))
+    except (OSError, ValueError):
+        st = {}
+    bad = sostoyanie(now, run=run, **kw)
+    chto = reshit(bad, st, now)
+    kod = 0
+    if chto:
+        msg = '[сторож будильника → директор] ' + time.strftime('%H:%M', now.timetuple()) + ' UTC · ' + ' | '.join(x for _, x in chto)
+        print(msg)
+        if not a.proba:
+            prichina = (otpr or otpravit)(msg)
+            if prichina:
+                print(f'❗ директору не вставлено: {prichina}', file=sys.stderr)
+                for vid, _ in chto:
+                    st.pop(vid, None)                 # не дошло — в следующий раз скажем снова, не ждём REPEAT_MIN
+                kod = 1
+    if not a.proba:
+        os.makedirs(os.path.dirname(state), exist_ok=True)
+        json.dump(st, open(state + '.tmp', 'w'))
+        os.replace(state + '.tmp', state)
+    return kod
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,10 @@
+# Z76 (план советника «простой и проблемы суток» п. 2, директор 23.12): сторож будильника — смотрит, что ad2-storozh.timer стоит, ходит и пишет; иначе строка директору.
+# Не читает рабочих и не пишет их базу; состояние — ~/.local/state/remlab/ad2/budilnik.json. Ставит директор: cp в ~/.config/systemd/user/, daemon-reload, enable --now ad2-budilnik.timer.
+[Unit]
+Description=AD2 Z76 сторож будильника: таймер сторожа рабочих жив
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=100
+ExecStart=%h/venvs/ci-ops/bin/python -B %h/igor/remlab/tools/direktor/ad2/budilnik.py
