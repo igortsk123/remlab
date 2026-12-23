@@ -49,7 +49,11 @@ def test_decor_gate_and_roles_present():
     assert 's0.decorSelf=camDecorSelf(c,its)' in s
     # срез главного >15 % отдельным штрафом (keyCut15, T-21/2) убран: на лофте 22.10 он уводил второй вид в пустую стену, на /demo выбор не менял
     assert 's0.decor=camDecorOver(c,its)' in s
-    assert 'L=L.map(camDecorAdd)' in s
+    # декор добавляется к каждому варианту в camPairAll; с кэшем (Z87 п.2) — по массиву мебели, через WeakMap `opt.rawc.dec`, без кэша — прямым вызовом
+    i = s.index('function camPairAll(L,W,H,cs,opt)')
+    body = s[i:i + 700]
+    assert 'L=L.map(its=>' in body and 'return camDecorAdd(its)' in body and 'r=camDecorAdd(its)' in body
+    assert 'opt.rawc.dec' in body and 'new WeakMap()' in body
     assert s.count('if(it.decor)return;') >= 1 and 'if(it.decor||!e||' in s
 
 
