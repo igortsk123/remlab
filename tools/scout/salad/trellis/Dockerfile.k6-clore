@@ -6,7 +6,7 @@
 # (worker_trellis.k6_vesa()), сверяя sha256 (K6_SHA256). Скрипта в образе НЕТ: его привозит драйвер Clore. Так же к4 (Dockerfile.clore-k4 + boot_wangp.py) и части.
 # Метка remlab.tolko_clore=1: kit_driver.check_image отказывает такому образу для Salad (до заказа группы).
 #
-# Сборка — CI (.github/workflows/build-k6-clore.yml, ветка trial/k6-clore): основа `mesh-pixal3d-trial:k6-clore-osnova` + проверка `k6_image_check.py --bez-vesov` без сети.
+# Сборка — CI (.github/workflows/build-k6clore-trial.yml, ветка trial/k6-clore): основа `mesh-pixal3d-trial:k6-clore-osnova` + проверка `k6_image_check.py --bez-vesov` без сети.
 # Слой sshd — Dockerfile.clore (контекст с открытым ключом не в репо), как у к4: image_append.py кладёт его поверх основы тегом `k6-clore-<метка>` в ОТКРЫТЫЙ пакет mesh-pixal3d-trial
 # (новый пакет GHCR Clore не скачает — закрытый).
 ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec

@@ -77,6 +77,13 @@ def test_v_malom_obraze_net_vesov_net_flaga_dokachki_net_skripta_i_est_metka():
     assert 'ЧЕРНОВИК' not in maly.splitlines()[0]
 
 
+def test_shapka_dockerfile_nazyvaet_nastoyashchij_workflow_i_ves_22_6():
+    shapka = '\n'.join(_chitat(os.path.join(TRELLIS, 'Dockerfile.k6-clore')).splitlines()[:16])
+    assert 'build-k6clore-trial.yml' in shapka and 'build-k6-clore.yml' not in shapka
+    assert os.path.isfile(os.path.join(ROOT, '.github/workflows/build-k6clore-trial.yml'))
+    assert '22,6 ГиБ' in _chitat(SKRIPT) and '19,6' not in _chitat(SKRIPT)
+
+
 def test_na_skript_ssylaetsya_tolko_clore():
     """Сторож путей (п. 2): под tools/scout/salad имени скрипта скачки нет нигде — ни в коде, ни в Dockerfile; в workflow — тоже."""
     nashli = []
@@ -316,7 +323,24 @@ def test_metka_obraza_chitaetsya_iz_reestra():
     D = _driver()
     assert D.metka_obraza('ghcr.io/o/n@sha256:' + 'a' * 64, None, getter=_getter('1')) == '1'
     assert D.metka_obraza('ghcr.io/o/n@sha256:' + 'a' * 64, None, getter=_getter(None)) == ''
-    assert D.metka_obraza('не образ', None) == '', 'не прочитали — пусто, а не падение'
+    assert D.metka_obraza('не образ', None) is None, 'не прочитали — None (не запускаем), а не пусто'
+
+
+def test_metku_ne_prochitali_ne_zapuskaem_obychnym_zapuskom():
+    """Проверка советника, п. А: ошибка чтения реестра НЕ превращает образ k6-clore в обычный — код 2, причина в логе."""
+    D = _driver()
+    im = 'ghcr.io/o/n@sha256:' + 'a' * 64
+    n_k6, slova = D.nastrojki()['k6_clore'], []
+
+    def reestr_upal(path, headers):
+        raise OSError('реестр не отвечает')
+    baza, gib, rc = D.baza_k6_clore(im, None, 10.0, n_k6, getter=reestr_upal, say_fn=lambda *a: slova.append(' '.join(map(str, a))))
+    assert (baza, rc) == (None, 2) and any('не прочитал' in s and 'без неё не запускаю' in s for s in slova), slova
+    baza, gib, rc = D.baza_k6_clore(im, None, 10.0, n_k6, getter=_getter('1'))
+    assert rc is None and baza['fajly'] == 'k6' and baza['obraz'] == im and gib == 10.0 + n_k6['vesa_gib']
+    assert D.baza_k6_clore(im, None, 10.0, n_k6, getter=_getter(None)) == (None, 10.0, None), 'обычный образ — как раньше'
+    slova.clear()
+    assert D.baza_k6_clore(im, None, 10.0, None, getter=_getter('1'), say_fn=lambda *a: slova.append('x'))[2] == 2 and slova, 'k6-clore без настройки k6_clore — отказ'
 
 
 # ---- п. 6а: проверка образа без весов; п. 1: рецепт без исключений; workflow

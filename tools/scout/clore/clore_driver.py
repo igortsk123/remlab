@@ -487,15 +487,31 @@ USTANOVKA_SOSTOYANIE = ('cd /opt/w || exit 1; if [ -f ustanovka.ok ]; then echo 
 K6_CLORE_METKA = 'remlab.tolko_clore'
 
 
-def metka_obraza(image: str, auth: dict | None, metka: str = K6_CLORE_METKA, getter=None) -> str:
-    """Метка из config-блоба образа (реестр, бесплатно): '1' — образ k6-clore (без весов). Не прочитали — ''; решает вызывающий (образ с рецептом проверен раньше)."""
+def metka_obraza(image: str, auth: dict | None, metka: str = K6_CLORE_METKA, getter=None) -> str | None:
+    """Метка из config-блоба образа (реестр, бесплатно): '1' — образ k6-clore (без весов), '' — метки нет. Не прочитали — None: образ не запускаем (как у kit_driver.check_image);
+    иначе k6-clore пошёл бы обычным запуском без скачки весов — воркер офлайн упал бы на платной машине, а машину заподозрили бы зря (проверка советника 23.12, п. А)."""
     import kit_driver as KD
     try:
         host, repo, ref = KD.split_image(image)
         get = getter or KD.registry_getter(host, repo, auth)
         return str(KD.image_labels(get, repo, KD.image_manifest(get, repo, ref)).get(metka, ''))
     except Exception:  # noqa: BLE001
-        return ''
+        return None
+
+
+def baza_k6_clore(image: str, auth: dict | None, gib: float | None, n_k6: dict | None, getter=None, say_fn=None) -> tuple:
+    """Образ k6-clore или обычный? → (baza | None, ГиБ для отбора по входу, код возврата | None). Метку не прочитали или образ k6-clore без настройки `k6_clore` — не запускаем (код 2)."""
+    say_fn = say_fn or say
+    metka = metka_obraza(image, auth, getter=getter)
+    if metka is None:
+        say_fn(f'метку {K6_CLORE_METKA} образа не прочитал — не знаю, нужна ли скачка весов; без неё не запускаю')
+        return None, gib, 2
+    if metka != '1':
+        return None, gib, None
+    if not n_k6:
+        say_fn('образ k6-clore (метка remlab.tolko_clore), а в rules/clore.json нет k6_clore — без скачки весов не запускаю')
+        return None, gib, 2
+    return {**n_k6, 'obraz': image, 'obraz_gib': gib, 'fajly': 'k6'}, (gib or 0.0) + n_k6['vesa_gib'], None      # машине качать и образ, и веса — по этому отбираем вход
 
 
 def k6_fajly(telo_salad: dict) -> list:
@@ -1753,13 +1769,9 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
         if not ok:
             say(why)
             return 2
-        baza, n_k6 = None, nastrojki().get('k6_clore')
-        if metka_obraza(a.image, MG.ghcr_auth()) == '1':                       # образ k6-clore: весов в нём нет — скачивает скрипт, а не «обычный» запуск
-            if not n_k6:
-                say('образ k6-clore (метка remlab.tolko_clore), а в rules/clore.json нет k6_clore — без скачки весов не запускаю')
-                return 2
-            baza = {**n_k6, 'obraz': a.image, 'obraz_gib': gib, 'fajly': 'k6'}
-            gib = (gib or 0.0) + n_k6['vesa_gib']                              # машине качать и образ, и веса — по этому отбираем вход
+        baza, gib, rc = baza_k6_clore(a.image, MG.ghcr_auth(), gib, nastrojki().get('k6_clore'))      # образ k6-clore: весов в нём нет — скачивает скрипт
+        if rc:
+            return rc
         derzhat = svoi['--derzhat'] == '1'
         if derzhat and not svoi['--konvejer']:
             say('--derzhat 1 только с --konvejer: по нему следующий прогон находит машину')
