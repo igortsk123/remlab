@@ -1,0 +1,870 @@
+"""Журнал задач — эпизоды и шаг будильника (план v2.2 § 3–5, § 8, § 9.7): пороги, погашение СВОИМ условием, квитанции, повтор, недоставка, режимы, перенос сторожа. Без боевых файлов."""
+import io
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, '..', '..', 'direktor'), os.path.join(HERE, '..', '..', 'direktor', 'ad2'), os.path.join(HERE, '..', '..', 'direktor', 'db')]
+import zhurnal_zadach as ZZ  # noqa: E402
+import epizody as E  # noqa: E402
+import rabochie as R  # noqa: E402
+import budilnik as B  # noqa: E402
+
+DT = 'KLYUCH-DIREKTORA'
+T0 = datetime(2026, 12, 24, 1, 0, tzinfo=timezone.utc)
+SHA = 'c' * 40
+OKNO = 'common/рабочий 1'
+
+
+def m(n):
+    return T0 + timedelta(minutes=n)
+
+
+class H:
+    def __init__(self, tmp):
+        self.tmp = tmp
+        self.d = str(tmp / 'zz')
+        self.c = R.otkryt(str(tmp / 'rabochie.sqlite'))
+        E.zagruzit(self.c)
+        self.sent = []
+        self.fail = ''
+        self.ten = str(tmp / 'ten.jsonl')
+        ZZ.vypolnit('nachat', dict(dt=DT, novyj=DT, id='nachalo'), self.d, T0)
+        self.n = 0
+
+    def otp(self, msg):
+        if self.fail:
+            return self.fail
+        self.sent.append(msg)
+        return ''
+
+    def D(self, cmd, z, now, **kw):
+        self.n += 1
+        zs = ZZ.sostoyanie(self.d)[0]['z'].get(z)
+        return ZZ.vypolnit(cmd, dict(Z=z, id=f'd{self.n}', dt=DT, ver=zs['ver'] if zs else 0, **kw), self.d, now)
+
+    def brief(self):
+        p = self.tmp / 'b.md'
+        p.write_text('[рабочий 1 common] Z1 · бриф', encoding='utf-8')
+        return str(p)
+
+    def rab(self, cmd, W, now, **kw):
+        self.n += 1
+        return ZZ.vypolnit(cmd, dict(W, id=f'w{self.n}', **kw), self.d, now)
+
+    def v_hod(self, z='Z1', now=T0, okno=OKNO):
+        """НОВАЯ → НАЗНАЧЕНА → ПРИНЯЛ в момент now; → W для событий рабочего."""
+        self.D('novaya', z, now, tekst='проба задачи')
+        o = self.D('naznacheno', z, now, okno=okno, brief=self.brief())
+        W = dict(Z=z, nz=o['nz'], poruchenie=o['poruchenie'], kto='р1')
+        self.rab('prinyal', W, now, otpechatok=o['otpechatok'][:12])
+        return W
+
+    def snim(self, now, okna, mashina='common'):
+        """Снимок машины: okna — [(окно, панель, состояние, сессия, zhdyot_s)]."""
+        ts = now.isoformat(timespec='seconds')
+        with self.c:
+            self.c.execute('INSERT OR REPLACE INTO mashiny VALUES(?,?,1,NULL)', (mashina, ts))
+            for okno, panel, sost, sid, *zs in okna:
+                self.c.execute('INSERT INTO snimki VALUES(?,?,?,?,?,?,?,?,?)', (ts, mashina, panel, okno, sid, sost, None, None, zs[0] if zs else None))
+
+    def shag(self, now, rezh='vkl', **kw):
+        kw.setdefault('otpravit', self.otp)
+        with self.c:
+            return E.shag(self.c, self.d, R.vedomost(self.c), now, rezh, ten_log=self.ten, **kw)
+
+    def eps(self, vid=None, sost=None):
+        u = []
+        if vid:
+            u.append(f"vid='{vid}'")
+        if sost:
+            u.append(f"sostoyanie='{sost}'")
+        return E.stroki_ep(self.c, ('WHERE ' + ' AND '.join(u) if u else '') + ' ORDER BY start_ts, klyuch')
+
+    def kvit(self, ep, vid, arg, now):
+        ev, zst, po_z, ved = E._srez(self.c, self.d, now)
+        with self.c:
+            return E.kvit(self.c, E.eid(ep['klyuch']), vid, arg, now, lambda e: E.ushlo(e, self.c, zst, po_z, ved, now, None, ()))
+
+
+@pytest.fixture
+def h(tmp_path):
+    return H(tmp_path)
+
+
+def fresh(h, name):
+    """Второй независимый журнал и база в подпапке (для сравнения двух сценариев в одном тесте)."""
+    (h.tmp / name).mkdir()
+    return H(h.tmp / name)
+
+
+# ── пороги и погашение каждого вида ──
+
+def test_bez_hoda_30_min_повтор_15_воскл_55_и_гаснет_ходом(h):
+    W = h.v_hod()
+    assert h.shag(m(29))['novyh'] == 0 and h.sent == []                               # до порога тихо
+    r = h.shag(m(31))
+    assert r['novyh'] == 1 and len(h.sent) == 1 and 'нет хода 31 мин' in h.sent[0] and '❗' not in h.sent[0]
+    h.shag(m(33))
+    assert len(h.sent) == 1                                                            # повтор — не раньше 15 мин
+    h.shag(m(47))
+    assert len(h.sent) == 2
+    h.shag(m(62))
+    assert len(h.sent) == 3 and '❗' in h.sent[2]                                       # с 55 мин — с восклицанием
+    h.rab('hod', W, m(63), tekst='сделал шаг 1')
+    r = h.shag(m(64))
+    assert r['ushlo'] == 1 and h.eps(sost='otkryt') == []
+    assert h.eps()[0]['pogashen_pochemu'] == 'новое ХОД/ЖДУ/СДАЛ'
+    h.shag(m(120))
+    assert len(h.eps()) == 2 and h.eps(sost='otkryt')[0]['start_n'] != h.eps(sost='pogashen')[0]['start_n']      # новый простой — новый эпизод, прежний не воскресает
+
+
+def test_эпизод_гаснет_когда_задача_закрыта_или_отменена(h):
+    h.v_hod()
+    h.shag(m(31))
+    assert h.eps('bez_hoda')[0]['sostoyanie'] == 'otkryt'
+    h.D('otmenena', 'Z1', m(32), tekst='не задача: отменена во время простоя')
+    h.shag(m(33))
+    assert h.eps('bez_hoda')[0]['pogashen_pochemu'] == 'задача закрыта/отменена'
+
+
+def test_bez_hoda_гасит_только_ход_этого_поручения(h):
+    W = h.v_hod()
+    h.shag(m(31))
+    h.D('privyazat', 'Z1', m(40), tg='common/tg-remlab/5086/1')                       # событие директора по Z — не ход рабочего
+    h.shag(m(41))
+    assert h.eps(sost='otkryt')[0]['vid'] == 'bez_hoda'
+    h.rab('hod', W, m(42), tekst='ход')
+    h.shag(m(43))
+    assert h.eps(sost='otkryt') == []
+
+
+def test_ne_prinyal_10_мин_гаснет_только_принял(h):
+    h.D('novaya', 'Z1', T0, tekst='проба задачи')
+    o = h.D('naznacheno', 'Z1', T0, okno=OKNO, brief=h.brief())
+    h.shag(m(9))
+    assert h.sent == []
+    h.shag(m(11))
+    assert len(h.sent) == 1 and 'не приняло Z1-n1' in h.sent[0] and 'povtor-brifa Z1' in h.sent[0]
+    W = dict(Z='Z1', nz=o['nz'], poruchenie='Z1-n1', kto='р1')
+    h.rab('prinyal', W, m(12), otpechatok=o['otpechatok'][:12])
+    h.shag(m(13))
+    assert h.eps(sost='otkryt') == [] and h.eps()[0]['pogashen_pochemu'] == 'ПРИНЯЛ'
+
+
+def test_vopros_не_гаснет_ответом_на_другой_вопрос(h):
+    W = h.v_hod()
+    h.rab('zhdu', W, m(1), kogo='директора', do='2026-12-24T03:00Z')
+    h.shag(m(7))
+    ZZ.vypolnit('otvet', dict(Z='Z1', id='o-чужой', dt=DT, ver=ZZ.sostoyanie(h.d)[0]['z']['Z1']['ver'], epizod='Eдругой', tekst='про другое'), h.d, m(8))
+    h.shag(m(9))
+    assert h.eps('vopros')[0]['sostoyanie'] == 'otkryt'
+
+
+def test_ne_prinyal_гаснет_снятием_поручения_а_не_чужим_ПРИНЯЛ(h):
+    h.D('novaya', 'Z1', T0, tekst='проба задачи')
+    h.D('naznacheno', 'Z1', T0, okno=OKNO, brief=h.brief())
+    h.shag(m(11))
+    assert h.eps('ne_prinyal')
+    h.D('osvobodil', 'Z1', m(12), prover_do='2026-12-24T05:00Z')
+    h.D('ochered', 'Z1', m(13))
+    o2 = h.D('naznacheno', 'Z1', m(14), okno=OKNO, brief=h.brief())
+    h.rab('prinyal', dict(Z='Z1', nz=o2['nz'], poruchenie=o2['poruchenie'], kto='р1'), m(15), otpechatok=o2['otpechatok'][:12])
+    h.shag(m(16))
+    assert h.eps('ne_prinyal')[0]['pogashen_pochemu'] == 'поручение снято'            # n1 так и не приняли: ПРИНЯЛ по n2 — не его погашение
+
+
+def test_novaya_15_мин_гаснет_очередью_назначением_отменой(h):
+    h.D('novaya', 'Z1', T0, tekst='проба задачи')
+    h.D('novaya', 'Z2', T0, tekst='вторая проба')
+    h.D('novaya', 'Z3', T0, tekst='третья проба')
+    h.shag(m(14))
+    assert h.sent == []
+    h.shag(m(16))
+    assert len(h.sent) == 1 and h.sent[0].count('НОВАЯ без решения') == 3                  # ОДНА строка на все открытые эпизоды
+    h.D('ochered', 'Z1', m(17))
+    h.D('naznacheno', 'Z2', m(17), okno=OKNO, brief=h.brief())
+    h.D('otmenena', 'Z3', m(17), tekst='не задача: проверка гашения')
+    h.shag(m(18))
+    assert h.eps(sost='otkryt') == [] and len(h.eps(sost='pogashen')) == 3
+
+
+def test_vopros_гаснет_только_ответом_директора(h):
+    W = h.v_hod()
+    h.rab('zhdu', W, m(1), kogo='директора: выбор А или Б', do='2026-12-24T03:00Z')
+    h.shag(m(5))
+    assert h.sent == []
+    h.shag(m(7))
+    ep = h.eps('vopros')[0]
+    assert len(h.sent) == 1 and 'ждёт ответа директора' in h.sent[0]
+    h.rab('hod', W, m(8), tekst='делаю сам')                                           # ход рабочего вопрос не снимает… но сам ZHDU закончился → эпизод остаётся открытым
+    h.shag(m(9))
+    assert h.eps('vopros')[0]['sostoyanie'] == 'otkryt'
+
+
+def test_vopros_otvet_вставка_в_окно_и_событие(h):
+    W = h.v_hod()
+    h.rab('zhdu', W, m(1), kogo='директора: выбор', do='2026-12-24T03:00Z')
+    h.snim(m(7), [('рабочий 1', '%5', 'zhdyot', 's1', m(1).isoformat())])
+    h.shag(m(7))
+    ep = h.eps('vopros')[0]
+    ins = []
+    out = io.StringIO()
+    x = type('X', (), dict(pos=[E.eid(ep['klyuch']), 'делай вариант', 'А'], dt=DT, kto='директор', id=None))()
+    assert E.komanda('otvet', x, h.d, m(8), out, baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda mm, p, t: ins.append((mm, p, t)) or '') == 0
+    assert ins == [('common', '%5', 'делай вариант А')]
+    ev = ZZ.chitat(h.d)[0][-1]
+    assert ev['cmd'] == 'otvet' and ev['epizod'] == E.eid(ep['klyuch']) and ev['por'] == 'Z1-n1' and ev['vopros'] == ep['start_n']
+    h.shag(m(9))
+    assert h.eps('vopros')[0]['sostoyanie'] == 'pogashen' and 'ответ директора' in h.eps('vopros')[0]['pogashen_pochemu']
+
+
+def test_otvet_не_вставлен_значит_события_нет(h):
+    W = h.v_hod()
+    h.rab('zhdu', W, m(1), kogo='директора', do='2026-12-24T03:00Z')
+    h.snim(m(7), [('рабочий 1', '%5', 'zhdyot', 's1')])
+    h.shag(m(7))
+    ep = h.eps('vopros')[0]
+    n0 = len(ZZ.chitat(h.d)[0])
+    x = type('X', (), dict(pos=[E.eid(ep['klyuch']), 'ответ'], dt=DT, kto='д', id=None))()
+    with pytest.raises(ZZ.Otkaz, match='не вставлен'):
+        E.komanda('otvet', x, h.d, m(8), io.StringIO(), baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda *a: 'в окне открыт выбор')
+    assert len(ZZ.chitat(h.d)[0]) == n0 and h.eps('vopros')[0]['sostoyanie'] == 'otkryt'
+    x.dt = 'чужой-ключ'
+    with pytest.raises(ZZ.Otkaz, match='верный --dt'):
+        E.komanda('otvet', x, h.d, m(8), io.StringIO(), baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda *a: '')
+
+
+def test_stop_сразу_и_гаснет_возвратом(h):
+    W = h.v_hod()
+    h.rab('stop', W, m(1), tekst='тесты красные, дальше не иду')
+    r = h.shag(m(1))
+    assert r['novyh'] == 1 and len(h.sent) == 1 and 'СТОП рабочего' in h.sent[0] and 'тесты красные' in h.sent[0]
+    h.D('vozvrat', 'Z1', m(2))
+    h.shag(m(3))
+    assert h.eps('stop')[0]['pogashen_pochemu'].startswith('ВОЗВРАТ')
+
+
+def test_priyomka_30_мин_гаснет_закрытием_или_возвратом(h):
+    W = h.v_hod()
+    h.rab('sdal', W, m(1), sha=SHA)
+    h.shag(m(30))
+    assert h.sent == []
+    h.shag(m(32))
+    assert len(h.sent) == 1 and 'приёмки нет' in h.sent[0] and SHA[:12] in h.sent[0]
+    h.D('zakryt', 'Z1', m(33), sha=SHA, proverka='проверил SHA и тесты, всё зелёное')
+    h.shag(m(34))
+    assert h.eps(sost='otkryt') == []
+
+
+def test_приёмка_гаснет_возвратом(h):
+    W = h.v_hod()
+    h.rab('sdal', W, m(1), sha=SHA)
+    h.shag(m(32))
+    assert h.eps('priyomka')
+    h.D('vozvrat', 'Z1', m(33))
+    h.shag(m(34))
+    assert h.eps('priyomka')[0]['pogashen_pochemu'] == 'ЗАКРЫТ или ВОЗВРАТ'
+
+
+def test_zabyta_24_часа_гаснет_любым_событием(h):
+    h.D('novaya', 'Z1', T0, tekst='проба задачи')
+    h.D('ochered', 'Z1', T0)
+    h.shag(m(24 * 60 - 1))
+    assert not h.eps('zabyta')
+    h.shag(m(24 * 60 + 1))
+    assert len(h.eps('zabyta')) == 1
+    h.D('privyazat', 'Z1', m(24 * 60 + 2), tg='common/tg-remlab/5086/1')
+    h.shag(m(24 * 60 + 3))
+    assert h.eps('zabyta')[0]['sostoyanie'] == 'pogashen'
+
+
+def test_zhdu_молчит_до_срока_плюс_10(h):
+    W = h.v_hod()
+    h.rab('zhdu', W, m(1), kogo='CI', do='2026-12-24T01:30Z')
+    h.shag(m(39))
+    assert h.sent == [] and not h.eps()
+    h.shag(m(41))
+    assert len(h.sent) == 1 and 'ЖДУ «CI» истекло' in h.sent[0]
+    assert h.eps('bez_hoda')[0]['start_ts'] == '2026-12-24T01:30:00Z'                 # возраст — от срока, не от проверки
+
+
+def test_пауза_закрытая_отменённая_молчат(h):
+    W = h.v_hod()
+    h.D('pauza', 'Z1', m(1), tg='common/tg-remlab/5086/1')
+    h.D('novaya', 'Z2', T0, tekst='вторая проба')
+    h.D('otmenena', 'Z2', m(2), tekst='не задача: тест молчания')
+    h.D('novaya', 'Z3', T0, tekst='третья проба')
+    h.D('ochered', 'Z3', T0)
+    h.D('naznacheno', 'Z3', T0, okno='common/рабочий 3', brief=h.brief())
+    W3 = dict(Z='Z3', nz=ZZ.nz_dlya(DT, 'Z3-n1'), poruchenie='Z3-n1', kto='р3')
+    h.rab('prinyal', W3, T0, otpechatok=ZZ.sha(open(h.brief(), 'rb').read())[:12])
+    h.rab('sdal', W3, m(1), sha=SHA)
+    h.D('zakryt', 'Z3', m(2), sha=SHA, proverka='проверено: SHA тот же, тесты зелёные')
+    h.shag(m(1500))                                                                    # больше суток: «забыта» не про закрытые, отменённые и приостановленные
+    assert h.sent == [] and h.eps() == []
+
+
+def test_одинаковый_эпизод_не_дублируется(h):
+    h.v_hod()
+    h.shag(m(31))
+    h.shag(m(32))
+    h.shag(m(33))
+    assert len(h.eps()) == 1
+
+
+# ── окно: «ушло» и «свободно» (состояние неизвестно ≠ ушло) ──
+
+def test_okno_ushlo_и_неизвестное_состояние_не_гасит(h):
+    h.v_hod()
+    h.rab('hod', dict(Z='Z1', nz=ZZ.nz_dlya(DT, 'Z1-n1'), poruchenie='Z1-n1', kto='р1'), m(1), tekst='ход')
+    h.snim(m(2), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(3))
+    assert not h.eps('okno_ushlo')
+    h.snim(m(10), [('рабочий 1', '%5', 'pusto', 's1')])
+    h.shag(m(11))
+    assert not h.eps('okno_ushlo')                                                     # очищено 1 мин — рано
+    h.snim(m(26), [('рабочий 1', '%5', 'pusto', 's1')])
+    h.shag(m(27))
+    ep = h.eps('okno_ushlo')[0]
+    assert 'окно common/рабочий 1 очищено' in ep['tekst'] and any('очищено' in s for s in h.sent)
+    ts_old = ep['start_ts']
+    h.snim(m(28), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(60))                                                                      # последний снимок — «занято» 32 мин назад (машина не читается): «вернулось» не доказано, эпизод остаётся
+    assert h.eps('okno_ushlo')[0]['sostoyanie'] == 'otkryt'
+    h.snim(m(101), [('рабочий 1', '%5', 'zanyat', 's2')])                              # занято, но ДРУГОЙ сессией — не вернулось
+    h.shag(m(101))
+    assert h.eps('okno_ushlo')[0]['sostoyanie'] == 'otkryt'
+    h.snim(m(102), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(102))
+    assert h.eps('okno_ushlo')[0]['sostoyanie'] == 'pogashen' and ts_old
+
+
+def test_okno_ushlo_несвежий_снимок_не_рождает_эпизод(h):
+    h.v_hod()
+    h.snim(m(1), [('рабочий 1', '%5', 'pusto', 's1')])
+    h.shag(m(40))                                                                      # «очищено» видно со снимка 39 мин назад — машина не читается, не «ушло»
+    assert not h.eps('okno_ushlo')
+
+
+def test_okno_ushlo_гаснет_освободил(h):
+    W = h.v_hod()
+    h.snim(m(1), [('рабочий 1', '%5', 'pusto', 's1')])
+    h.snim(m(20), [('рабочий 1', '%5', 'pusto', 's1')])
+    h.shag(m(21))
+    assert h.eps('okno_ushlo')
+    h.D('osvobodil', 'Z1', m(22), prover_do='2026-12-24T05:00Z')
+    h.shag(m(23))
+    assert h.eps('okno_ushlo')[0]['pogashen_pochemu'] == 'ОСВОБОДИЛ'
+
+
+def svobodnoe(h, now, mn=20, **kw):
+    """Окно рабочий 2 свободно mn минут; в очереди Z7."""
+    h.D('novaya', 'Z7', T0, tekst='очередь')
+    h.D('ochered', 'Z7', T0)
+    h.snim(now - timedelta(minutes=mn), [('рабочий 2', '%6', 'zhdyot', 's2')])
+    h.snim(now, [('рабочий 2', '%6', kw.pop('sost', 'zhdyot'), kw.pop('sid', 's2'), kw.pop('zs', None))])
+
+
+def test_razdaj_свободное_окно_и_очередь(h):
+    svobodnoe(h, m(30))
+    h.shag(m(30))
+    assert len(h.eps('razdaj')) == 1 and 'свободное окно common/рабочий 2' in h.sent[-1] and 'первая Z7' in h.sent[-1]
+
+
+@pytest.mark.parametrize('kw, chto', [
+    (dict(zs='2026-12-24T01:00:00+00:00'), 'открытый ❓ (ждёт директора)'),
+    (dict(sost='zanyat'), 'окно в ходе'),
+    (dict(sid=''), 'нет сессии'),
+])
+def test_razdaj_нет_если(h, kw, chto):
+    svobodnoe(h, m(30), **kw)
+    h.shag(m(30))
+    assert not h.eps('razdaj'), chto
+
+
+def test_razdaj_нет_при_фоне_и_старом_снимке_и_коротком_простое(h):
+    svobodnoe(h, m(30))
+    h.c.execute("INSERT INTO metki(mashina, sessiya, fon_ts) VALUES('common','s2',?)", ((m(30) - timedelta(minutes=20)).isoformat(),))
+    h.c.commit()
+    h.shag(m(30))
+    assert not h.eps('razdaj')                                                         # фон (<180 мин) — не простой
+    h.c.execute("UPDATE metki SET fon_ts=?", ((m(30) - timedelta(minutes=300)).isoformat(),))
+    h.c.commit()
+    h.shag(m(30))
+    assert h.eps('razdaj')                                                             # фон старше 3 ч — уже не «ждёт фон»
+    h2 = fresh(h, 'x')
+    svobodnoe(h2, m(30), mn=10)
+    h2.shag(m(30))
+    assert not h2.eps('razdaj')                                                        # простой 10 мин < 15
+    h3 = fresh(h, 'y')
+    svobodnoe(h3, m(30))
+    h3.shag(m(33))                                                                     # снимок 3 мин назад — не свежий (≤2 мин)
+    assert not h3.eps('razdaj')
+
+
+def test_razdaj_гаснет_выдачей_с_принял(h):
+    svobodnoe(h, m(30))
+    h.D('novaya', 'Z8', T0, tekst='вторая в очереди')
+    h.D('ochered', 'Z8', T0)
+    h.shag(m(30))
+    h.D('naznacheno', 'Z7', m(31), okno='common/рабочий 2', brief=h.brief())
+    h.shag(m(32))
+    assert h.eps('razdaj')[0]['sostoyanie'] == 'otkryt'                                # НАЗНАЧЕНА без ПРИНЯЛ — ещё не принято (Z8 ждёт)
+    W = dict(Z='Z7', nz=ZZ.nz_dlya(DT, 'Z7-n1'), poruchenie='Z7-n1', kto='р2')
+    h.rab('prinyal', W, m(33), otpechatok=ZZ.sha(open(h.brief(), 'rb').read())[:12])
+    h.shag(m(34))
+    assert h.eps('razdaj')[0]['pogashen_pochemu'] == 'окно получило НАЗНАЧЕНА+ПРИНЯЛ'
+
+
+def test_razdaj_гаснет_пустой_очередью(h):
+    svobodnoe(h, m(30))
+    h.shag(m(30))
+    assert h.eps('razdaj')
+    h.D('otmenena', 'Z7', m(31), tekst='не задача: очередь опустела')
+    h.shag(m(32))
+    assert h.eps('razdaj')[0]['pogashen_pochemu'] == 'очередь пуста'
+
+
+# ── квитанции ──
+
+def test_kvit_dal_гасит_только_принял_за_10_мин(h):
+    svobodnoe(h, m(30))
+    h.shag(m(30))
+    ep = h.eps('razdaj')[0]
+    ok, tx = h.kvit(ep, 'dal', 'Z7-n1', m(31))
+    assert ok and 'ПРИНЯЛ должен прийти за 10 мин' in tx
+    n = len(h.sent)
+    h.shag(m(35))
+    assert len(h.sent) == n                                                            # по квитанции «выдал» — молчим, ждём ПРИНЯЛ
+    h.shag(m(42))                                                                      # 11 мин, ПРИНЯЛ не пришёл
+    ep = h.eps('razdaj')[0]
+    assert ep['sostoyanie'] == 'otkryt' and 'квитанция без выдачи' in ep['tekst'] and ep['kvit_vid'] is None
+    assert len(h.sent) == n + 1 and 'квитанция без выдачи' in h.sent[-1]
+
+
+def test_kvit_dal_принял_гасит(h):
+    svobodnoe(h, m(30))
+    h.shag(m(30))
+    ep = h.eps('razdaj')[0]
+    h.D('naznacheno', 'Z7', m(31), okno='common/рабочий 2', brief=h.brief())
+    ok, tx = h.kvit(ep, 'dal', 'Z7-n1', m(31))
+    assert ok, tx
+    W = dict(Z='Z7', nz=ZZ.nz_dlya(DT, 'Z7-n1'), poruchenie='Z7-n1', kto='р2')
+    h.rab('prinyal', W, m(33), otpechatok=ZZ.sha(open(h.brief(), 'rb').read())[:12])
+    h.shag(m(34))
+    assert h.eps('razdaj')[0]['sostoyanie'] == 'pogashen'
+    assert h.eps('razdaj')[0]['pogashen_pochemu'] == 'квитанция dal: ПРИНЯЛ Z7-n1'
+
+
+def test_kvit_dal_принял_раньше_квитанции_засчитан_старый_нет(h):
+    svobodnoe(h, m(30))
+    h.shag(m(30))
+    ep = h.eps('razdaj')[0]
+    o = h.D('naznacheno', 'Z7', m(31), okno='common/рабочий 2', brief=h.brief())
+    h.rab('prinyal', dict(Z='Z7', nz=o['nz'], poruchenie='Z7-n1', kto='р2'), m(32), otpechatok=o['otpechatok'][:12])    # принял за секунды — до того как директор послал квитанцию
+    assert h.kvit(ep, 'dal', 'Z7-n1', m(33))[0]
+    h.shag(m(34))
+    assert h.eps('razdaj')[0]['pogashen_pochemu'] == 'квитанция dal: ПРИНЯЛ Z7-n1'
+    h2 = fresh(h, 'старый')                                                            # ПРИНЯЛ, что был ДО эпизода, выдачей не считается
+    W = h2.v_hod('Z8')
+    svobodnoe(h2, m(30))
+    h2.shag(m(30))
+    ep2 = h2.eps('razdaj')[0]
+    assert h2.kvit(ep2, 'dal', 'Z8-n1', m(31))[0]
+    h2.shag(m(36))
+    assert h2.eps('razdaj')[0]['sostoyanie'] == 'otkryt' and h2.eps('razdaj')[0]['kvit_vid'] == 'dal' and W
+
+
+def test_kvit_dal_чужое_поручение_не_засчитывается(h):
+    svobodnoe(h, m(30))
+    h.D('novaya', 'Z8', T0, tekst='вторая в очереди')
+    h.D('ochered', 'Z8', T0)
+    h.shag(m(30))
+    ep = h.eps('razdaj')[0]
+    h.D('naznacheno', 'Z7', m(31), okno='common/рабочий 2', brief=h.brief())
+    assert h.kvit(ep, 'dal', 'Z7-n1', m(31))[0]
+    h.D('osvobodil', 'Z7', m(32), prover_do='2026-12-24T05:00Z')
+    h.D('ochered', 'Z7', m(32))
+    o2 = h.D('naznacheno', 'Z7', m(33), okno='common/рабочий 2', brief=h.brief())
+    h.rab('prinyal', dict(Z='Z7', nz=o2['nz'], poruchenie='Z7-n2', kto='р2'), m(34), otpechatok=o2['otpechatok'][:12])
+    h.shag(m(35))
+    assert h.eps('razdaj')[0]['pogashen_pochemu'] == 'окно получило НАЗНАЧЕНА+ПРИНЯЛ'       # n1 никто не принимал — квитанция «выдал n1» не засчитана
+
+
+def test_kvit_dal_формат_поручения(h):
+    h.v_hod()
+    h.shag(m(31))
+    ep = h.eps('bez_hoda')[0]
+    ok, tx = h.kvit(ep, 'dal', 'не-поручение', m(32))
+    assert not ok and 'Z107-n2' in tx
+    assert h.kvit(ep, 'dal', None, m(32))[0] is False
+    assert h.kvit(dict(ep, klyuch='нет такого'), 'dal', 'Z1-n1', m(32))[0] is False
+    assert h.kvit(ep, 'неведомо', None, m(32))[0] is False
+
+
+def test_kvit_zhdat_молчим_возраст_прежний_третий_запрещён(h):
+    h.v_hod()
+    h.shag(m(31))
+    ep = h.eps('bez_hoda')[0]
+    n = len(h.sent)
+    ok, tx = h.kvit(ep, 'zhdat', '2026-12-24T02:00Z', m(32))
+    assert ok and 'перенос 1 из 2' in tx
+    h.shag(m(58))
+    h.shag(m(59))
+    assert len(h.sent) == n                                                            # до 02:00 (m(60)) молчим
+    assert h.eps('bez_hoda')[0]['start_ts'] == ep['start_ts']                          # возраст прежний
+    h.shag(m(62))
+    assert len(h.sent) == n + 1                                                        # срок прошёл — снова говорим
+    ok2, tx2 = h.kvit(h.eps('bez_hoda')[0], 'zhdat', '2026-12-24T03:00Z', m(63))
+    assert ok2 and 'перенос 2 из 2' in tx2
+    ok3, tx3 = h.kvit(h.eps('bez_hoda')[0], 'zhdat', '2026-12-24T04:30Z', m(64))
+    assert not ok3 and 'третий перенос запрещён' in tx3
+    assert h.eps('bez_hoda')[0]['utro'] == 1 and h.eps('bez_hoda')[0]['otlozhenij'] == 2
+
+
+def test_kvit_zhdat_срок_только_вперёд_и_до_4_часов_и_в_формате_UTC(h):
+    h.v_hod()
+    h.shag(m(31))
+    ep = h.eps('bez_hoda')[0]
+    assert not h.kvit(ep, 'zhdat', '2026-12-24T01:00Z', m(32))[0]
+    assert not h.kvit(ep, 'zhdat', '2026-12-24T07:00Z', m(32))[0]
+    assert not h.kvit(ep, 'zhdat', 'завтра утром', m(32))[0]
+    assert h.eps('bez_hoda')[0]['otlozhenij'] == 0
+
+
+def test_kvit_zakryt_только_если_причина_ушла(h):
+    W = h.v_hod()
+    h.shag(m(31))
+    ep = h.eps('bez_hoda')[0]
+    ok, tx = h.kvit(ep, 'zakryt', None, m(32))
+    assert not ok and 'причина не ушла' in tx and h.eps('bez_hoda')[0]['sostoyanie'] == 'otkryt'
+    h.rab('hod', W, m(33), tekst='ход')
+    ok, tx = h.kvit(ep, 'zakryt', None, m(34))
+    assert ok and h.eps('bez_hoda')[0]['pogashen_pochemu'].startswith('квитанция zakryt')
+
+
+# ── отправка: одна строка, повтор, недоставка, режимы ──
+
+def test_недоставка_повтор_через_2_мин_и_без_повтора_раньше(h):
+    h.v_hod()
+    h.fail = 'в окне открыт выбор'
+    r = h.shag(m(31))
+    assert r['nedostavleno'] == 1 and h.sent == [] and h.eps()[0]['nedostavleno'] == 1
+    h.fail = ''
+    h.shag(m(32))
+    assert h.sent == []                                                                # 1 мин — ещё рано, хотя доставка уже работает
+    h.shag(m(34))
+    assert len(h.sent) == 1 and h.eps()[0]['nedostavleno'] == 0
+    h.shag(m(35))
+    assert len(h.sent) == 1
+
+
+def test_одна_строка_на_все_открытые_и_новый_сразу(h):
+    W1 = h.v_hod('Z1')
+    h.v_hod('Z2', okno='common/рабочий 2')
+    h.shag(m(31))
+    assert len(h.sent) == 1 and h.sent[0].count('нет хода') == 2 and h.sent[0].startswith('[будильник журнала → директор]')
+    h.rab('stop', W1, m(33), tekst='встал')
+    h.shag(m(33))
+    assert len(h.sent) == 2 and 'СТОП' in h.sent[1]                                    # новый эпизод — сразу, не ждёт 15 мин
+
+
+def test_режим_ten_ничего_не_шлёт_но_считает(h):
+    h.v_hod()
+    r = h.shag(m(31), rezh='ten')
+    assert h.sent == [] and r['otpravleno'] == 1
+    lines = [json.loads(x) for x in open(h.ten, encoding='utf-8')]
+    assert len(lines) == 1 and lines[0]['strok'] == 1 and 'нет хода' in lines[0]['tekst']
+    assert all(e['rezhim'] == 'ten' for e in h.eps())
+    h.shag(m(32), rezh='vkl')                                                         # боевой режим — свои эпизоды, тень не расходует будущую тревогу
+    assert len(h.sent) == 1 and {e['rezhim'] for e in h.eps()} == {'ten', 'vkl'}
+
+
+def test_утренняя_сводка_60_мин_без_квитанции(h):
+    h.v_hod()
+    h.shag(m(31))
+    assert E.utro_stroki(h.c) == []
+    h.shag(m(31 + 60))
+    s = E.utro_stroki(h.c)
+    assert len(s) == 1 and 'без квитанции' in s[0]
+    ep = h.eps()[0]
+    h2 = fresh(h, 'q')
+    h2.v_hod()
+    h2.shag(m(31))
+    h2.kvit(h2.eps()[0], 'zhdat', '2026-12-24T05:00Z', m(32))
+    h2.shag(m(100))
+    assert E.utro_stroki(h2.c) == [] and ep                                           # получена квитанция — в утреннюю строку не идёт
+
+
+# ── вход, журнал, перенос сторожа ──
+
+def vhod(ne=(), rash=(), ned=()):
+    return dict(sverka=dict(zakryt=[], rashozhdeniya=list(rash), ne_razobrano=list(ne)), nedostupno=list(ned))
+
+
+def test_vhod_порог_5_10_20_и_гаснет_закрытием_но_не_при_недоступной_машине(h):
+    key = 'common/tg-remlab/501'
+    ne = lambda mn: [dict(klyuch=key, vozrast_min=mn, nachalo='сделай то-то')]          # noqa: E731
+    h.shag(m(4), vhod=vhod(ne(4)))
+    assert h.sent == []
+    h.shag(m(6), vhod=vhod(ne(6)))
+    assert len(h.sent) == 1 and 'слово владельца common/tg-remlab/501 без разбора 6 мин' in h.sent[0]
+    h.shag(m(8), vhod=vhod(ne(8)))
+    assert len(h.sent) == 1                                                            # тот же порог — повтор не по 15 мин, а по новому порогу
+    h.shag(m(11), vhod=vhod(ne(11)))
+    assert len(h.sent) == 2
+    h.shag(m(30), vhod=vhod(ne(30)))
+    assert len(h.sent) == 3
+    h.shag(m(31), vhod=vhod([], ned=['common']))                                       # машина не прочиталась — строки нет, это не «закрыто»
+    assert h.eps('vhod')[0]['sostoyanie'] == 'otkryt'
+    h.shag(m(32), vhod=None)                                                           # опрос не делался — состояние неизвестно
+    assert h.eps('vhod')[0]['sostoyanie'] == 'otkryt'
+    h.shag(m(33), vhod=vhod([], ned=[]))
+    assert h.eps('vhod')[0]['sostoyanie'] == 'pogashen'
+
+
+def test_vhod_расхождение_и_гашение(h):
+    r = dict(vid='adres_bez_zapisi', klyuch='algor/tg-sup2/77', chto='строка закрыта «задача Z9», а у Z9 в журнале задач этого TG нет')
+    h.shag(m(1), vhod=vhod(rash=[r]))
+    assert len(h.sent) == 1 and 'вход algor/tg-sup2/77' in h.sent[0]
+    h.shag(m(2), vhod=vhod())
+    assert h.eps('vhod')[0]['sostoyanie'] == 'pogashen'
+
+
+def test_журнал_повреждён_эпизод_и_гаснет_починкой(h):
+    h.v_hod()
+    with open(os.path.join(h.d, 'zhurnal.jsonl'), 'ab') as f:
+        f.write(b'{"n": 99, "oborvano')
+    h.shag(m(1))
+    ep = h.eps('zhurnal')[0]
+    assert 'журнал повреждён' in ep['tekst'] and len(h.sent) == 1
+    ZZ.pochinit(h.d, m(2))
+    h.shag(m(3))
+    assert h.eps('zhurnal')[0]['sostoyanie'] == 'pogashen'
+
+
+def test_запись_мимо_команды_эпизод(h):
+    h.v_hod()
+    p = os.path.join(h.d, 'zhurnal.jsonl')
+    s = open(p, encoding='utf-8').read().replace('проба задачи', 'правлено руками')
+    open(p, 'w', encoding='utf-8').write(s)
+    h.shag(m(1))
+    assert 'запись мимо команды' in h.eps('zhurnal')[0]['tekst']
+
+
+def test_перенос_сторожа_эпизоды_курсор_и_суточная_граница(h, tmp_path):
+    zh = str(tmp_path / 'storozh.jsonl')
+    with open(zh, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(dict(ts='2026-12-24T00:50:00Z', stroki=['common · рабочий 2 ждёт директора 5 мин — порог 5 мин', 'алерт два'])) + '\n')
+        f.write(json.dumps(dict(ts='2026-12-22T00:00:00Z', stroki=['старая строка']), ensure_ascii=False) + '\n')           # старше суток — не берём
+        f.write('мусор не json\n')
+    with h.c:
+        assert E.perenos_storozha(h.c, zh, m(1), 'vkl') == 2
+        assert h.c.execute("SELECT poz FROM kursor WHERE imya='storozh_ep'").fetchone()[0] == os.path.getsize(zh)     # курсор — конец прочитанного (включая мусорную строку)
+        assert E.perenos_storozha(h.c, zh, m(2), 'vkl') == 0                           # курсор: второй проход ничего нового
+    assert {e['vid'] for e in h.eps()} == {'storozh'} and len(h.eps()) == 2
+    with open(zh, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(dict(ts='2026-12-24T01:03:00Z', stroki=['новая']), ensure_ascii=False) + '\n')
+    with h.c:
+        assert E.perenos_storozha(h.c, zh, m(4), 'vkl') == 1
+    r = h.shag(m(5))
+    assert len(h.sent) == 1 and h.sent[0].count('сторож') == 3 and 'алерт два' in h.sent[0]
+    with h.c:
+        E.pogasit_storozh(h.c, m(5 + 61))
+    assert h.eps(sost='otkryt') == []                                                  # строка таймера — событие: через 60 мин гаснет
+
+
+def test_перенос_сторожа_без_файла_и_без_полной_строки(h, tmp_path):
+    with h.c:
+        assert E.perenos_storozha(h.c, str(tmp_path / 'нет.jsonl'), m(1), 'vkl') == 0
+    zh = tmp_path / 'z.jsonl'
+    zh.write_text(json.dumps(dict(ts='2026-12-24T00:50:00Z', stroki=['x'])), encoding='utf-8')     # без \n — запись ещё идёт
+    with h.c:
+        assert E.perenos_storozha(h.c, str(zh), m(1), 'vkl') == 0
+
+
+# ── живой шаг, команды, интеграция ──
+
+def test_шаг_зhivoj_off_и_нет_журнала(h, tmp_path):
+    assert E.shag_zhivoj(m(1), d=h.d, baza=str(tmp_path / 'rabochie.sqlite'), rezh='off') == dict(rezhim='off')
+    r = E.shag_zhivoj(m(1), d=str(tmp_path / 'нет'), baza=str(tmp_path / 'rabochie.sqlite'), rezh='vkl')
+    assert r['zhurnal'] == 'ещё не начат'
+    r = E.shag_zhivoj(m(1), d=h.d, baza=str(tmp_path / 'нет.sqlite'), rezh='vkl')
+    assert 'рабочих нет' in r['rabochie']
+
+
+def test_шаг_живой_целиком_и_режим_из_файла(h, tmp_path, monkeypatch):
+    h.v_hod()
+    f = tmp_path / 'rezhimy.json'
+    f.write_text(json.dumps({'budilnik_v1': 'vkl'}), encoding='utf-8')
+    monkeypatch.setenv('AD2_REZHIMY', str(f))
+    assert E.rezhim() == 'vkl'
+    r = E.shag_zhivoj(m(31), d=h.d, baza=str(tmp_path / 'rabochie.sqlite'), otpravit=h.otp, storozh=str(tmp_path / 'нет.jsonl'))
+    assert r['rezhim'] == 'vkl' and r['otpravleno'] == 1 and len(h.sent) == 1
+    f.write_text(json.dumps({'budilnik_v1': 'predlozhenie'}), encoding='utf-8')
+    assert E.rezhim() == 'ten'                                                         # прочие значения — тень
+    f.write_text(json.dumps({'budilnik_v1': 'off'}), encoding='utf-8')
+    assert E.rezhim() == 'off'
+    f.write_text('{}', encoding='utf-8')
+    assert E.rezhim() == 'ten'                                                         # по умолчанию — тень
+
+
+def test_шаг_живой_vhod_читается_не_чаще_5_мин(h, tmp_path):
+    h.v_hod()
+    n = []
+    kw = dict(d=h.d, baza=str(tmp_path / 'rabochie.sqlite'), rezh='ten', otpravit=h.otp, storozh=str(tmp_path / 'нет.jsonl'), ten_log=h.ten,
+              vhod_chitat=lambda: n.append(1) or vhod())
+    E.shag_zhivoj(m(1), **kw)
+    E.shag_zhivoj(m(3), **kw)
+    assert len(n) == 1
+    E.shag_zhivoj(m(7), **kw)
+    assert len(n) == 2
+
+
+def test_zadacha_epizody_и_kvit_через_main(h, tmp_path):
+    h.v_hod()
+    h.shag(m(31))
+    ep = h.eps()[0]
+    out = io.StringIO()
+    kw = dict(baza=str(tmp_path / 'rabochie.sqlite'))
+    assert ZZ.main(['epizody', '--dt', DT], d=h.d, now=m(32), out=out, epizody_kw=kw) == 0
+    assert E.eid(ep['klyuch']) in out.getvalue() and 'нет хода' in out.getvalue()
+    out = io.StringIO()
+    assert ZZ.main(['kvit', E.eid(ep['klyuch']), 'zhdat', '2026-12-24T02:30Z', '--dt', DT], d=h.d, now=m(32), out=out, epizody_kw=kw) == 0
+    assert json.loads(out.getvalue())['ok'] is True
+    assert ZZ.main(['kvit', E.eid(ep['klyuch']), 'zhdat', '2026-12-24T03:00Z', '--dt', 'чужой'], d=h.d, now=m(32), out=io.StringIO(), epizody_kw=kw) == 2     # без ключа директора — отказ
+    assert h.eps('bez_hoda')[0]['otlozhenij'] == 1                                     # и перенос не записан
+    out = io.StringIO()
+    assert ZZ.main(['kvit', 'E00000', 'zakryt', '--dt', DT], d=h.d, now=m(33), out=out, epizody_kw=kw) == 2
+
+
+def test_zadacha_otvet_через_main(h, tmp_path):
+    W = h.v_hod()
+    h.rab('zhdu', W, m(1), kogo='директора', do='2026-12-24T03:00Z')
+    h.snim(m(7), [('рабочий 1', '%5', 'zhdyot', 's1', m(1).isoformat())])
+    h.shag(m(7))
+    ep = h.eps('vopros')[0]
+    ins = []
+    kw = dict(baza=str(tmp_path / 'rabochie.sqlite'), vstavka=lambda mm, p, tx: ins.append((mm, p, tx)) or '')
+    out = io.StringIO()
+    assert ZZ.main(['otvet', E.eid(ep['klyuch']), 'вариант', 'Б', '--dt', DT], d=h.d, now=m(8), out=out, epizody_kw=kw) == 0
+    assert ins == [('common', '%5', 'вариант Б')] and ZZ.chitat(h.d)[0][-1]['cmd'] == 'otvet'
+    assert json.loads(out.getvalue())['vstavleno'] == 'common/рабочий 1'
+
+
+def test_budilnik_шаг_журнала_не_ломает_сторожа_и_не_шлёт_в_proba(tmp_path):
+    called = []
+    def shag(now, **kw):
+        called.append(kw)
+        return dict(rezhim='vkl', stroka='[будильник] x', nedostavleno=0)
+    argv_state = str(tmp_path / 'st.json')
+    kod = B.main([], now=T0, state=argv_state, rezhim='off', otpr=lambda m_: '', zhurnal_shag=shag)
+    assert kod == 0 and len(called) == 1
+    called.clear()
+    B.main(['--proba'], now=T0, state=argv_state, rezhim='off', zhurnal_shag=shag)
+    assert called == []                                                                # --proba ничего не отправляет и не пишет
+    called.clear()
+    B.main([], now=T0, state=argv_state, rezhim='off')
+    assert called == []                                                                # по умолчанию (в тестах) шаг журнала не вызывается
+    def упал(now, **kw):
+        raise RuntimeError('база заблокирована')
+    assert B.main([], now=T0, state=argv_state, rezhim='off', zhurnal_shag=упал) == 1  # упавший шаг журнала — код 1 и сообщение, но без исключения наружу
+    def не_дошло(now, **kw):
+        return dict(rezhim='vkl', stroka='x', nedostavleno=1)
+    assert B.main([], now=T0, state=argv_state, rezhim='off', zhurnal_shag=не_дошло) == 1
+
+
+def test_rabochie_zz_iz_zhurnala_и_обход_не_дублирует(h, monkeypatch, tmp_path):
+    assert R.zz_iz_zhurnala(str(tmp_path / 'нет')) is None                              # журнала нет — реестр, как было
+    h.v_hod('Z1')
+    h.D('novaya', 'Z2', T0, tekst='вторая')
+    h.D('otmenena', 'Z2', m(1), tekst='не задача: отменена в тесте')
+    zj = R.zz_iz_zhurnala(h.d)
+    assert zj == [dict(id='Z1', gde='', pr=0)]
+    monkeypatch.setattr(R, 'budilnik_vkl', lambda: True)
+    monkeypatch.setattr(R, 'dostavka_storozha', lambda *a, **k: (_ for _ in ()).throw(AssertionError('обход не должен звать при vkl')))
+    out = R.obhod(str(tmp_path / 'a.sqlite'), m(5), otvety=dict(okna=[], zhurnal=None, oshibki=[]), rabochie=str(tmp_path / 'r2.sqlite'), dostavit=True)
+    assert out['stroki'] is not None
+    monkeypatch.setattr(R, 'budilnik_vkl', lambda: False)
+    called = []
+    monkeypatch.setattr(R, 'dostavka_storozha', lambda *a, **k: called.append(1) or [])
+    R.obhod(str(tmp_path / 'a.sqlite'), m(6), otvety=dict(okna=[], zhurnal=None, oshibki=[]), rabochie=str(tmp_path / 'r3.sqlite'), dostavit=True)
+    assert called == [1]                                                               # при ten/off старый путь доставки работает как раньше
+
+
+def test_rabochie_без_окна_берёт_открытые_из_журнала(h, monkeypatch, tmp_path):
+    h.v_hod('Z1')
+    monkeypatch.setattr(ZZ, 'DIR', h.d)
+    monkeypatch.setattr(R, 'budilnik_vkl', lambda: True)
+    rf = str(tmp_path / 'r4.sqlite')
+    c = R.otkryt(rf)
+    c.execute("INSERT INTO porucheniya VALUES('common','sA',?,'brif','Z1','[]')", ((m(300) - timedelta(minutes=300)).isoformat(),))
+    c.execute("INSERT INTO sessii VALUES('common','sA',?,?,0)", ((m(300) - timedelta(minutes=300)).isoformat(), (m(300) - timedelta(minutes=90)).isoformat()))
+    c.commit()
+    c.close()
+    ot = dict(okna=[], zhurnal=None, oshibki=[])
+    out = R.obhod(str(tmp_path / 'a.sqlite'), m(300), otvety=ot, rabochie=rf, dostavit=False)
+    assert any(x.startswith('Z1 (в реестре 0 %) без окна') for x in out['stroki'])            # реестра нет (a.sqlite пуст), открытая Z — из журнала
+
+
+def test_приёмка_возраст_от_статуса_а_не_от_привязки_TG(h):
+    W = h.v_hod()
+    h.rab('sdal', W, m(1), sha=SHA)
+    h.D('privyazat', 'Z1', m(29), tg='common/tg-remlab/5086/1')                       # событие директора по Z не «двигает» срок приёмки
+    h.shag(m(32))
+    assert len(h.eps('priyomka')) == 1 and 'сдано 31 мин назад' in h.eps('priyomka')[0]['tekst']
+
+
+def test_otvet_чужая_сессия_в_окне_не_вставляется(h):
+    W = h.v_hod()
+    h.rab('zhdu', W, m(1), kogo='директора', do='2026-12-24T03:00Z')
+    h.snim(m(7), [('рабочий 1', '%5', 'zhdyot', 's1', m(1).isoformat())])
+    h.shag(m(7))
+    ep = h.eps('vopros')[0]
+    h.snim(m(8), [('рабочий 1', '%5', 'zhdyot', 's-другая')])                          # окно очищено и занято другой сессией
+    x = type('X', (), dict(pos=[E.eid(ep['klyuch']), 'ответ'], dt=DT, kto='д', id=None))()
+    ins = []
+    with pytest.raises(ZZ.Otkaz, match='другая сессия'):
+        E.komanda('otvet', x, h.d, m(8), io.StringIO(), baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda *a: ins.append(a) or '')
+    assert ins == []
+
+
+def test_otvet_только_на_открытый_вопрос_и_с_текстом(h):
+    W = h.v_hod()
+    h.shag(m(31))
+    ep = h.eps('bez_hoda')[0]
+    x = type('X', (), dict(pos=[E.eid(ep['klyuch']), 'ответ'], dt=DT, kto='д', id=None))()
+    with pytest.raises(ZZ.Otkaz, match='вопрос рабочего'):
+        E.komanda('otvet', x, h.d, m(32), io.StringIO(), baza=str(h.tmp / 'rabochie.sqlite'), vstavka=lambda *a: '')
+    x2 = type('X', (), dict(pos=[], dt=DT, kto='д', id=None))()
+    with pytest.raises(ZZ.Otkaz, match='номер эпизода'):
+        E.komanda('otvet', x2, h.d, m(32), io.StringIO(), baza=str(h.tmp / 'rabochie.sqlite'))
+
+
+def test_otvet_в_журнале_только_при_действующем_поручении(h):
+    h.D('novaya', 'Z1', T0, tekst='без поручения')
+    with pytest.raises(ZZ.Otkaz, match='нет действующего поручения'):
+        ZZ.vypolnit('otvet', dict(Z='Z1', id='o1', dt=DT, ver=1, epizod='Eabcde', tekst='да'), h.d, m(1))
+    with pytest.raises(ZZ.Otkaz, match='верный --dt'):
+        ZZ.vypolnit('otvet', dict(Z='Z1', id='o2', dt='чужой', ver=1, epizod='Eabcde', tekst='да'), h.d, m(1))
+
+
+def test_budilnik_vkl_читает_режим(monkeypatch, tmp_path):
+    f = tmp_path / 'rezhimy.json'
+    monkeypatch.setenv('AD2_REZHIMY', str(f))
+    f.write_text(json.dumps({'budilnik_v1': 'vkl'}), encoding='utf-8')
+    assert R.budilnik_vkl() is True
+    f.write_text(json.dumps({'budilnik_v1': 'ten'}), encoding='utf-8')
+    assert R.budilnik_vkl() is False
+    f.write_text('сломано', encoding='utf-8')
+    assert R.budilnik_vkl() is False                                                   # ошибка — «нет», обход как был
+
+
+def test_режим_budilnik_v1_зарегистрирован():
+    import resheniya
+    assert 'budilnik_v1' in resheniya.PUNKTY

@@ -612,6 +612,28 @@ def dostavka_storozha(c, zhurnal, now, uzhe):
     return out
 
 
+def budilnik_vkl():
+    """Журнал задач (budilnik_v1) — источник открытых задач и будильника: только при vkl; любая ошибка — «нет» (обход как был)."""
+    try:
+        import resheniya
+        return resheniya.rezhimy().get('budilnik_v1', 'ten') == 'vkl'
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def zz_iz_zhurnala(d=None):
+    """Открытые задачи из журнала задач в форме реестра (id, gde, pr<100) | None — журнал не начат или не читается (тогда реестр, как было)."""
+    try:
+        sys.path[:0] = [os.path.dirname(HERE)]
+        import zhurnal_zadach as ZZ
+        st, plohoj = ZZ.sostoyanie(d)
+        if not st['z'] and not st['dt_h']:
+            return None
+        return [dict(id=z, gde='', pr=0) for z in ZZ.spisok_ploskij(st)]
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, srok=UZEL_SROK_S, zhdat_s=90, povtor_min=None, dostavit=False):
     """Шаг обхода/сторожа: снимок → свой файл; сторожа → строки директору. Основную базу не пишет.
     zhdat_s — сколько ждать замка (сторож — 0: занято — пропускает минуту); povtor_min — строку, показанную за это время, не повторять."""
@@ -652,7 +674,8 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
                     stroki.append(f'{m} · {o} ждёт директора {mn} мин' + (f' ({zad})' if zad else '') + f' — порог {por} мин{ten}')
             stroki += prostoi_stroki(c, ved, now, rezh, ten)
             if oprosheno:
-                stroki += zadachi_bez_okna(c, zz, ved, now, rezh, ten)
+                zb = (zz_iz_zhurnala() if budilnik_vkl() else None)      # при budilnik_v1=vkl «открыта ли задача» — по журналу (план v2.2 § 1), иначе по реестру
+                stroki += zadachi_bez_okna(c, zz if zb is None else zb, ved, now, rezh, ten)
             teni = schet_teni(c, (now - timedelta(hours=24)).isoformat(timespec='seconds'))
             sost = {}
             for v in ved:
@@ -675,7 +698,8 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
                     stroki.append(x)
             else:
                 stroki += [x for x, _ in sost_l]
-            if dostavit:                                       # обход директора: что таймер записал в storozh.jsonl и директору ещё не отдано (круг 4 Astra ВАЖНО)
+            if dostavit and not budilnik_vkl():                # обход директора: что таймер записал в storozh.jsonl и директору ещё не отдано (круг 4 Astra ВАЖНО);
+                # при budilnik_v1=vkl эти строки идут эпизодами будильника (epizody.perenos_storozha) — обход их не дублирует
                 stroki += dostavka_storozha(c, os.path.join(os.path.dirname(p), 'storozh.jsonl'), now, set(stroki))
         return dict(rezhim=rezh, oprosheno=oprosheno, okon=len(ved), sostoyaniya=sost, novyh_sobytij=novyh, vladelec_zhdut=len(zhdut),
                     vladelec_starejshee_min=(zhdut[0][2] if zhdut else 0), rabochie_zhdut=len(rz), ten_sutki=teni, stroki=stroki)

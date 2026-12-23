@@ -128,7 +128,22 @@ def otpravit(msg, plan=None, run=subprocess.run):
     return puls.stroka_direktoru(msg, plan or puls.KTO.PLAN, run=run, shapka='')
 
 
-def main(argv=None, now=None, run=subprocess.run, otpr=None, state=STATE, **kw):
+def shag_zhurnala(now, run=subprocess.run, otpr=None, shag=None):
+    """Эпизоды журнала задач (epizody.py, режим budilnik_v1: off · ten · vkl): тот же таймер раз в 2 мин, но отдельно от проверки самого сторожа — сбой одного не гасит другого.
+    → 0 | 1 (шаг упал или директору не вставлено — повтор через 2 мин возьмёт нескоро доставленное)."""
+    try:
+        import epizody
+        r = (shag or epizody.shag_zhivoj)(now, otpravit=otpr or (lambda m: otpravit(m, run=run)), run=run,
+                                          vhod_chitat=lambda: epizody.vhod_chitat_zhivoj(None, now, run), ten_log=epizody.ten_put())
+    except Exception as e:  # noqa: BLE001 — журнал не готов/сломан: сторож сторожа всё равно работает
+        print(f'❗ шаг журнала задач упал: {type(e).__name__}: {e}'[:300], file=sys.stderr)
+        return 1
+    if r.get('stroka'):
+        print(r['stroka'] if r.get('rezhim') == 'vkl' else '[тень] ' + r['stroka'])
+    return 1 if r.get('nedostavleno') else 0
+
+
+def main(argv=None, now=None, run=subprocess.run, otpr=None, state=STATE, zhurnal_shag=None, **kw):
     ap = argparse.ArgumentParser(description='сторож будильника AD2')
     ap.add_argument('--proba', action='store_true')
     a = ap.parse_args(argv)
@@ -140,6 +155,8 @@ def main(argv=None, now=None, run=subprocess.run, otpr=None, state=STATE, **kw):
     bad = sostoyanie(now, run=run, **kw)
     chto = reshit(bad, st, now)
     kod = 0
+    if not a.proba and zhurnal_shag:                       # эпизоды журнала задач — только когда вызвано боем (True) или подставлено тестом; иначе проверка сторожа сама по себе
+        kod |= shag_zhurnala(now, run, otpr, None if zhurnal_shag is True else zhurnal_shag)
     if chto:
         msg = '[сторож будильника → директор] ' + time.strftime('%H:%M', now.timetuple()) + ' UTC · ' + ' | '.join(x for _, x in chto)
         print(msg)
@@ -158,4 +175,4 @@ def main(argv=None, now=None, run=subprocess.run, otpr=None, state=STATE, **kw):
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(zhurnal_shag=True))

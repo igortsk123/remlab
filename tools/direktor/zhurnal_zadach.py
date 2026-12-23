@@ -30,10 +30,11 @@ ZHDU_MAKS_CH = 4                         # «ЖДУ до» — не дальше
 OSVOBODIL_MAKS_CH = 24
 TEKST_MAKS = 300
 RAB = ('prinyal', 'hod', 'zhdu', 'sdal', 'stop')
-DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya')
+DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet')
+STATUS_CMD = ('novaya', 'import_novaya', 'ochered', 'naznacheno', 'prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil')   # события, что меняют статус Z
 IMENA = dict(novaya='НОВАЯ', ochered='ОЧЕРЕДЬ', naznacheno='НАЗНАЧЕНА', prinyal='ПРИНЯЛ', hod='ХОД', zhdu='ЖДУ', sdal='СДАЛ', stop='СТОП', zakryt='ЗАКРЫТ',
              otmenena='ОТМЕНЕНА', vozvrat='ВОЗВРАТ', pauza='ПАУЗА ВЛАДЕЛЬЦА', osvobodil='ОСВОБОДИЛ', privyazat='ПРИВЯЗКА', ne_zadacha='НЕ-ЗАДАЧА', smena_dt='СМЕНА ДИРЕКТОРА',
-             nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)')
+             nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)', otvet='ОТВЕТ ДИРЕКТОРА')
 STATUSY = dict(novaya='NOVAYA', ochered='OCHERED', naznacheno='NAZNACHENA', prinyal='PRINYAL', hod='HOD', zhdu='ZHDU', sdal='SDAL', stop='STOP', zakryt='ZAKRYT', otmenena='OTMENENA')
 ZAKRYTYE = ('ZAKRYT', 'OTMENENA')
 RABOCHIE = ('PRINYAL', 'HOD', 'ZHDU')
@@ -325,6 +326,13 @@ def perehod(st, cmd, a, z, now, d):
             if not now < t <= now + timedelta(hours=OSVOBODIL_MAKS_CH):
                 raise Otkaz(f'срок перепроверки — позже сейчас и не дальше {OSVOBODIL_MAKS_CH} ч')
             e['prover_do'] = a['prover_do']
+    elif cmd == 'otvet':                                             # ответ директора на вопрос рабочего (эпизод «vopros»): состояние Z не меняет, но остаётся в журнале
+        if not zs['por'] or s_ not in ('NAZNACHENA', *RABOCHIE, 'STOP', 'SDAL'):
+            raise Otkaz(f'ответ: у {z} нет действующего поручения ({s_})')
+        nuzhen(a, 'epizod', 'tekst')
+        e.update(epizod=a['epizod'], por=zs['por'], tekst=tekst_ok(a))
+        if a.get('vopros') is not None:
+            e['vopros'] = a['vopros']
     elif cmd == 'ochered':
         pass
     else:
@@ -547,7 +555,7 @@ def _vhod_zakryt(tg, adres):
     return zhurnal_vhod.zakryt_vhod(tg, adres)
 
 
-def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None):
+def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, epizody_kw=None):
     out = out or sys.stdout
     ap = argparse.ArgumentParser(prog='zadacha', description='журнал задач')
     ap.add_argument('cmd')
@@ -567,6 +575,9 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None):
     try:
         if cmd in ('sostoyanie', 'spisok', 'proverit', 'pochinit', 'povtor_brifa', 'import', 'vhod_sverka'):
             return _chtenie(cmd, x, d, now, out, vhod_primenit)
+        if cmd in ('kvit', 'otvet', 'epizody'):                           # эпизоды будильника живут в базе рабочих (epizody.py); команда та же — `zadacha`
+            import epizody
+            return epizody.komanda(cmd, x, d, now, out, **(epizody_kw or {}))
         z, tekst = None, None
         if cmd == 'ne_zadacha':
             tekst = ' '.join(x.pos) or None
