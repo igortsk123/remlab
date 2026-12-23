@@ -302,4 +302,24 @@ remont-lab.online {
 # Всё — 301 на основное имя с адресом целиком (`?k=` сохраняется).
 www.remont-lab.online {
 	redir https://remont-lab.online{uri} 301
+	# Журнал — тот же, что у основного имени (те же вырезанные ключи): по нему при включении прокси в Taucloud на этом имени смотрим, какой адрес и заголовки приходят (dlya-vykladki.md).
+	log {
+		output stdout
+		# Секреты и ключи-ссылки в журнал не пишем (b2b-02, verify 13.10): заголовки с ключами
+		# вырезаются, токены ссылок покупателей в адресах и Referer заменяются на «…».
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Manager-Key delete
+				request>headers>X-Partner-Key delete
+				request>headers>X-Internal-Token delete
+				request>headers>X-Trace-Token delete
+				request>headers>X-Telegram-Bot-Api-Secret-Token delete
+				# ключ наших машин для пробы (`lib/trial/own-key.ts`, T-20261110-24)
+				request>headers>X-Trial-Own-Key delete
+				request>headers>Referer delete
+				request>uri regexp "([?&]s=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/try/)[A-Za-z0-9_-]{22}" "${1}…"
+			}
+		}
+	}
 }

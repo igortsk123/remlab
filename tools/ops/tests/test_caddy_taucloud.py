@@ -130,13 +130,23 @@ def _xff_seen_by_app(tmp: Path, env: dict | None, sent: str | None) -> str:
 
 
 # ── www.remont-lab.online → 301 на апекс (отдельное имя у DNS/Taucloud) ─────────────────────────────────
-WWW_BLOCK = re.compile(r"^www\.remont-lab\.online \{\n\tredir https://remont-lab\.online\{uri\} 301\n\}\n", re.M)
+WWW_BLOCK = re.compile(r"^www\.remont-lab\.online \{\n\tredir https://remont-lab\.online\{uri\} 301\n(?:\t#[^\n]*\n)?(?P<log>\tlog \{\n.*?^\t\}\n)\}\n", re.M | re.S)
+FIRST_LOG = re.compile(r"^\tlog \{\n.*?^\t\}\n", re.M | re.S)
 
 
 @pytest.mark.parametrize("name", list(FILES))
 def test_www_block_is_in_both_caddyfiles_once(name):
     text = FILES[name].read_text(encoding="utf-8")
     assert len(WWW_BLOCK.findall(text)) == 1 and text.count("www.remont-lab.online {") == 1, name
+
+
+@pytest.mark.parametrize("name", list(FILES))
+def test_www_block_has_the_same_access_log_as_the_main_site(name):
+    """Журнал у www — копия журнала основного имени (те же вырезанные ключи и маски адреса), иначе на www в журнал попали бы ключи."""
+    text = FILES[name].read_text(encoding="utf-8")
+    assert WWW_BLOCK.search(text).group("log") == FIRST_LOG.search(text).group(0), name
+    for h in ("X-Manager-Key", "X-Partner-Key", "X-Internal-Token", "X-Trace-Token", "X-Telegram-Bot-Api-Secret-Token", "X-Trial-Own-Key", "Referer"):
+        assert f"request>headers>{h} delete" in WWW_BLOCK.search(text).group("log"), (name, h)
 
 
 @pytest.mark.parametrize("name", list(FILES))
@@ -159,10 +169,18 @@ def test_live_www_redirects_301_to_apex_keeping_the_address(need_docker, tmp_pat
             except OSError:
                 time.sleep(0.1)
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        c.request("GET", path, headers={"Host": f"www.remont-lab.online:{port}"})
+        c.request("GET", path, headers={"Host": f"www.remont-lab.online:{port}", "X-Forwarded-For": "1.2.3.4", "X-Real-IP": "5.6.7.8", "X-Manager-Key": "SECRETKEY123", "Referer": "https://x.test/?k=SECRET"})
         resp = c.getresponse()
         resp.read()
         assert resp.status == 301 and resp.getheader("Location") == f"https://remont-lab.online{path}", (resp.status, resp.getheader("Location"))
+        time.sleep(0.5)
+        lg = subprocess.run(["docker", "logs", cname], capture_output=True, text=True)
+        line = next((json.loads(x) for x in (lg.stdout + lg.stderr).splitlines() if x.startswith("{") and '"request"' in x and '"status":301' in x.replace(" ", "")), None)
+        assert line, lg.stdout + lg.stderr  # журнал у www есть: по нему смотрим живую пробу (адрес соединения и заголовки)
+        hd = line["request"]["headers"]
+        assert hd["X-Forwarded-For"] == ["1.2.3.4"] and hd["X-Real-Ip"] == ["5.6.7.8"], hd  # без доверенных узлов цепочку Caddy заменяет адресом соединения; здесь видно, что заголовки доходят в журнал
+        assert "X-Manager-Key" not in hd and "Referer" not in hd, hd
+        assert "SECRETKEY123" not in (lg.stdout + lg.stderr) and "SECRET\"" not in (lg.stdout + lg.stderr)
     finally:
         subprocess.run(["docker", "rm", "-f", cname], capture_output=True)
 
