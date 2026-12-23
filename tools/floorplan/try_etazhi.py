@@ -1627,11 +1627,6 @@ def povtor_polozhit(ctx: Ctx) -> dict:
         raise EtazhiError('pipeline_error', False, f'etazhi: {e}') from None
 
 
-def agent_env(ctx: Ctx) -> dict:
-    """Окружение раннера агента. Повтор записи стенда (Z101) — заглушка вместо `claude` и счётчика лимита; без `TRIAL_POVTOR_ZAPISI` — как было."""
-    return _env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **PZ.env_agenta())
-
-
 def agent_step(ctx: Ctx) -> int:
     """Агент по подписке → чистка → сверка → наложение → сторож: `run_sb100.agent.py` снимка на одном листе (вход — папка листа, выход — `<run>/<id>/opus/*`).
     Под общей очередью тяжёлых (1 ядро), потоки библиотек = 1. Пока агент читает — стадия «labels» (читается), как только ответ лёг — «walls» (проверяется)."""
@@ -1670,7 +1665,9 @@ def agent_step(ctx: Ctx) -> int:
             flag_ocr_zaranee(ctx)                              # под той же очередью тяжёлых, до прогонщика
             ctx.t['agent_t0'] = t_a = time.time()
             with open(ctx.root / 'runner.log', 'ab') as out:     # своя группа процессов: при обрыве останавливаем агента вместе с его `claude`, и только его
-                p = subprocess.Popen(cmd, env=agent_env(ctx), stdout=out, stderr=subprocess.STDOUT,
+                # `_env(…)` — прямо здесь: договор снимка (`snimok_dogovor.py`) читает переменные из вызова `_env` в agent_step.
+                # Повтор записи стенда (Z101): `PZ.env_agenta()` — заглушка вместо `claude` и счётчика лимита; режим выкл — пусто, как было.
+                p = subprocess.Popen(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **PZ.env_agenta()), stdout=out, stderr=subprocess.STDOUT,
                                      start_new_session=True)
                 _AGENTS_LIVE.append(p)                          # агент фоном: его SIGTERM-обработчик гасит и эту (отдельную) группу — иначе `claude` остался бы
                 try:

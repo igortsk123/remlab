@@ -180,7 +180,7 @@ def test_zadanie_po_zapisi_bez_vyzovov(zapisi, tmp_path, monkeypatch):
     def agent(ctx):                                                   # агент снимка увидел бы готовый ответ и не позвал бы нейросеть
         raw = ctx.run / 'vetka-a' / 'raw' / 'opus' / f'{ctx.sid}__b.txt'
         vidno['raw'] = raw.read_bytes()
-        vidno['env'] = te.agent_env(ctx)
+        vidno['env'] = PZ.env_agenta()                               # то, что agent_step добавляет к окружению раннера (связь — test_agent_step_peredayot_env_povtora)
         return T.fake_chain(tmp_path / 'f2')['agent'](ctx)
     (tmp_path / 'f2').mkdir()
     ch.update(labels5=te.labels5_step, labels6=te._komnaty_labels6, agent=agent)   # настоящие шаги подписей: лежащий ответ, без вызова
@@ -332,8 +332,7 @@ def test_vykl_nichego_ne_menyaet(tmp_path, monkeypatch):
     te.labels5_step(ctx)
     te._komnaty_labels6(ctx)
     assert zvali == ['reader_v2.py', te.LABELS6]
-    env = te.agent_env(ctx)
-    assert PZ.ZAGLUSHKA not in env.values() and env.get('OPUS_AGENT_CLAUDE') == os.environ.get('OPUS_AGENT_CLAUDE')   # агент — как раньше
+    assert PZ.env_agenta() == {}                                      # агент — как раньше: к окружению раннера ничего не добавлено
     import uchetki
     monkeypatch.delenv('OPUS_AGENT_LIMIT_CMD', raising=False)
     monkeypatch.setattr(uchetki, 'best_numbers', lambda: (1, 2, 3, 4))
@@ -361,3 +360,18 @@ def test_vkl_fon_vykl_i_vsem_detyam_zaglushka(monkeypatch):
     monkeypatch.setenv(wk.POVTOR, '/zapisi')
     assert wk.main(['--check']) == 2                                                               # токена нет — выход, но окружение уже с заглушкой
     assert os.environ['OPUS_AGENT_CLAUDE'] == os.environ['OPUS_AGENT_LIMIT_CMD'] == PZ.ZAGLUSHKA   # комментарии и доработка зовут claude — получат отказ
+
+
+def test_agent_step_peredayot_env_povtora():
+    """agent_step зовёт раннер с `_env(ctx, VORONKA_DIR=…, **agent_five_env(), **PZ.env_agenta())` прямо в своём теле:
+    договор снимка читает переменные именно из вызова `_env` в agent_step (prepush 9ba55f52e упал, когда вызов ушёл в помощника),
+    а заглушка повтора должна дойти до раннера."""
+    import ast
+    sys.path.insert(0, str(Path(te.__file__).resolve().parents[1] / 'ops'))
+    import snimok_dogovor as SD
+    assert SD.proverka_repo(json.loads(Path(SD.DOGOVOR).read_text(encoding='utf-8'))) == []
+    tree = ast.parse(Path(te.__file__).read_text(encoding='utf-8'))
+    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'agent_step')
+    vyzovy = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == '_env']
+    zvezdy = {ast.unparse(k.value) for c in vyzovy for k in c.keywords if k.arg is None}
+    assert 'PZ.env_agenta()' in zvezdy and 'agent_five_env()' in zvezdy, zvezdy
