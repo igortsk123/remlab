@@ -50,12 +50,9 @@ def test_obnovit_writes_files_and_meta_with_edit_date(papka):
     assert sorted(os.listdir(papka)) == sorted([*W.FAJLY, "meta.json"]), "временные файлы не остались"
 
 
-def test_obnovit_only_gets_public_urls():
+def test_obnovit_only_gets_public_urls(tmp_path):
     log = []
-    import tempfile
-    from pathlib import Path
-    with tempfile.TemporaryDirectory() as d:
-        W.obnovit(Path(d), fake_get(log=log), NOW)
+    W.obnovit(tmp_path, fake_get(log=log), NOW)
     assert log and all(u.startswith(("https://raw.githubusercontent.com/", "https://api.github.com/")) for u in log)
 
 
@@ -81,6 +78,21 @@ def test_lock_allows_address_in_list(papka):
     assert ok and "77.88.0.0/18" in why
     ok, _ = W.razreshit_zapis("remont-lab.online", "158.160.1.5", papka, NOW)
     assert ok and W.razreshit_zapis("x.test", "2a02:6b8::5", papka, NOW)[0]
+
+
+def test_lock_ipv4_mapped_address_counts_as_ipv4(papka):
+    assert W.razreshit_zapis("x.test", "::ffff:77.88.1.1", papka, NOW)[0]
+    assert not W.razreshit_zapis("x.test", "::ffff:89.167.127.0", papka, NOW)[0]
+
+
+def test_proverit_and_status_refuse_on_stale_list(papka, capsys):
+    m = W.chitat_meta(papka)
+    m["skachano"] = (datetime.now(timezone.utc) - timedelta(hours=W.SVEZHEST_CH + 1)).isoformat()
+    (papka / "meta.json").write_text(json.dumps(m))
+    assert W.main(["--papka", str(papka), "proverit", "77.88.1.1"]) == 2
+    assert "отказ" in capsys.readouterr().out
+    assert W.main(["--papka", str(papka), "status"]) == 2
+    assert "НЕ годен" in capsys.readouterr().out
 
 
 def test_lock_refuses_address_not_in_list(papka):

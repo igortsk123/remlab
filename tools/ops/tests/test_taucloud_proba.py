@@ -57,6 +57,7 @@ def test_only_reading_commands():
     for c in log:
         if c[0] == "curl":
             assert "-sI" in c and not any(x in c for x in ("-X", "-d", "--data", "-T", "-F", "-H"))
+            assert "--max-redirs" in c and c[c.index("--max-redirs") + 1] == "0" and "-L" not in c and "--location" not in c, c  # без перехода по редиректам: видим ответ САМОГО домена
         else:
             assert "NS" in c
     src = open(P.__file__, encoding="utf-8").read()
