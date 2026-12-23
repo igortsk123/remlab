@@ -1,7 +1,9 @@
 // Мост прод ↔ воркер DEV (план agent-trial-01, T-A; поправки Codex 09.11). ОГРАЖДЕНИЕ: claim → attempt+1 и новый
 // случайный lease_token; heartbeat/result — одним UPDATE с проверкой status/attempt/lease_token/lease_until>now(),
-// fail — тем же условием под блокировкой строки. Просроченная аренда не продлевается; claim берёт только
-// attempt < max_attempts, исчерпанные с истёкшей арендой — отдельным UPDATE в failed/lease_lost.
+// fail — тем же условием под блокировкой строки. Просроченную аренду result/fail не принимают, а HEARTBEAT её оживляет (Z120, 23.12:
+// DNS мигнул на минуту → воркер пережил, а аренда нет): пока задание running и attempt+lease_token свои, удар продлевает аренду и
+// после lease_until. Чужому ничего не уходит: claim меняет токен и attempt (reclaim → старый удар отвергнут), исчерпанные —
+// отдельным UPDATE в failed/lease_lost (статус уже не running). claim берёт только attempt < max_attempts.
 
 import { sql } from "drizzle-orm";
 import { type TrialClaimedS1, type TrialFailIn, type TrialHeartbeatIn, type TrialKomnatyPravka } from "@/contracts/trial";
@@ -13,6 +15,9 @@ import { claimable, iso, jsonOf, notWaiting, rows, terminalSet, workerLeaseHeld 
 const NOW_ISO = iso(sql`now()`);
 export const fence = (f: { id: string; attempt: number; leaseToken: string }) => sql`id = ${f.id} and status = 'running'
   and attempt = ${f.attempt} and lease_token = ${f.leaseToken} and lease_until > now()`;
+/** Ограждение УДАРА: то же, но без `lease_until > now()` — удар свой (тот же токен и попытка) оживляет просроченную аренду, пока её никто не забрал. */
+export const fenceBeat = (f: { id: string; attempt: number; leaseToken: string }) => sql`id = ${f.id} and status = 'running'
+  and attempt = ${f.attempt} and lease_token = ${f.leaseToken}`;
 export const spentSet = (v?: number) => sql`spent_usd = greatest(spent_usd, ${v ?? 0}::numeric)`;
 const stagePush = (stage: string) => sql`stages || jsonb_build_array(jsonb_build_object('stage', ${stage}::text, 'at', ${NOW_ISO}))`;
 
@@ -79,12 +84,13 @@ export async function claim(workerId: string): Promise<TrialClaimedS1 | null> {
   };
 }
 
-/** Продлить аренду и отметить шаг. null — аренда потеряна (истекла или задание забрал другой). */
+/** Продлить аренду и отметить шаг — и просроченную, если задание ещё running и токен с попыткой свои (`fenceBeat`). null — аренда потеряна
+ *  (задание забрал другой воркер — новый токен/attempt, — или оно уже failed/done/отменено). */
 export async function heartbeat(h: TrialHeartbeatIn): Promise<{ leaseUntil: string } | null> {
   const [r] = await rows<{ lease_until: string }>(sql`update trial_jobs set
       lease_until = now() + make_interval(secs => ${TRIAL_LEASE_SEC}::int), heartbeat_at = now(),
       stages = case when stage = ${h.stage} then stages else ${stagePush(h.stage)} end, stage = ${h.stage}, ${spentSet(h.spentUsd)}
-    where ${fence(h)} returning ${iso(sql`lease_until`)} as lease_until`);
+    where ${fenceBeat(h)} returning ${iso(sql`lease_until`)} as lease_until`);
   return r ? { leaseUntil: r.lease_until } : null;
 }
 

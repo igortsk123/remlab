@@ -166,7 +166,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
     expect(await L.repo.heartbeat({ id, attempt: b.attempt, leaseToken: b.leaseToken, stage: "raster" })).not.toBeNull();
   });
 
-  it("граница истечения: аренда ещё жива — не забрать, heartbeat продлевает; на миг истекла — забрать, heartbeat не оживляет", async () => {
+  it("граница истечения: аренда ещё жива — не забрать, heartbeat продлевает; на миг истекла и никто не забрал — свой heartbeat оживляет (Z120), забрать уже нельзя", async () => {
     const { id } = await seed();
     const a = (await L.repo.claim("w1"))!;
     await pg`update trial_jobs set lease_until = now() + interval '2 seconds' where id = ${id}`;
@@ -174,9 +174,37 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
     const hb = await L.repo.heartbeat({ id, attempt: 1, leaseToken: a.leaseToken, stage: "labels" });
     expect(new Date(hb!.leaseUntil).getTime()).toBeGreaterThan(Date.now() + 50_000);
     await pg`update trial_jobs set lease_until = now() - interval '1 millisecond' where id = ${id}`;
+    const back = await L.repo.heartbeat({ id, attempt: 1, leaseToken: a.leaseToken, stage: "walls" });
+    expect(new Date(back!.leaseUntil).getTime()).toBeGreaterThan(Date.now() + 50_000);
+    expect(await row(id)).toMatchObject({ stage: "walls", status: "running", attempt: 1 });
+    expect(await L.repo.claim("w2")).toBeNull();                                                              // аренда снова живая — задание не отдаётся
+    expect(await L.repo.acceptResult({ id, attempt: 1, leaseToken: a.leaseToken }, JSON.stringify(sampleResult()), "z".repeat(64))).toBe("ok");   // result после оживления принят
+  });
+
+  it("Z120: удар после истечения — только свой: чужой токен, чужая попытка, забранное, failed и done — отказ", async () => {
+    const { id } = await seed();
+    const a = (await L.repo.claim("w1"))!;
+    await expire(id);
+    expect(await L.repo.heartbeat({ id, attempt: 1, leaseToken: "x".repeat(24), stage: "walls" })).toBeNull();            // чужой токен
+    expect(await L.repo.heartbeat({ id, attempt: 2, leaseToken: a.leaseToken, stage: "walls" })).toBeNull();              // чужая попытка
+    expect((await row(id)).lease_until.getTime()).toBeLessThan(Date.now());                                              // отказы аренду не тронули
+    await pg`update trial_jobs set status = 'failed', error_code = 'lease_lost' where id = ${id}`;
+    expect(await L.repo.heartbeat({ id, attempt: 1, leaseToken: a.leaseToken, stage: "walls" })).toBeNull();            // уже failed — не оживает
+    await pg`update trial_jobs set status = 'done' where id = ${id}`;
     expect(await L.repo.heartbeat({ id, attempt: 1, leaseToken: a.leaseToken, stage: "walls" })).toBeNull();
-    expect((await row(id)).stage).toBe("labels");
-    expect((await L.repo.claim("w2"))?.attempt).toBe(2);
+  });
+
+  it("Z120: исчерпанные попытки: удар до exhaustExpired оживляет, после — failed/lease_lost и удар отвергнут", async () => {
+    const { id } = await seed();
+    await L.repo.claim("w1"); await expire(id);
+    const b = (await L.repo.claim("w1"))!;
+    expect(b.attempt).toBe(2);
+    await expire(id);
+    expect(await L.repo.heartbeat({ id, attempt: 2, leaseToken: b.leaseToken, stage: "walls" })).not.toBeNull();       // последняя попытка пережила мигание
+    await expire(id);
+    expect(await L.repo.exhaustExpired()).toBe(1);
+    expect(await row(id)).toMatchObject({ status: "failed", error_code: "lease_lost" });
+    expect(await L.repo.heartbeat({ id, attempt: 2, leaseToken: b.leaseToken, stage: "walls" })).toBeNull();
   });
 
   it("reclaim одновременно со старыми heartbeat/result/fail — старые отвергнуты, задание у нового", async () => {
@@ -185,13 +213,33 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
     await expire(id);
     const old = { id, attempt: a.attempt, leaseToken: a.leaseToken };
     const res = JSON.stringify(sampleResult());
-    const [b, hb, rs, fl] = await Promise.all([
-      L.repo.claim("w2"), L.repo.heartbeat({ ...old, stage: "walls" }), L.repo.acceptResult(old, res, "x".repeat(64)),
+    const [b, rs, fl] = await Promise.all([
+      L.repo.claim("w2"), L.repo.acceptResult(old, res, "x".repeat(64)),
       L.repo.failJob({ ...old, code: "pipeline_error", retryable: false }),
     ]);
     expect(b?.attempt).toBe(2);
-    expect([hb, rs, fl]).toEqual([null, "lease_lost", "lease_lost"]);
+    expect([rs, fl]).toEqual(["lease_lost", "lease_lost"]);
+    expect(await L.repo.heartbeat({ ...old, stage: "walls" })).toBeNull();                                    // старый удар ПОСЛЕ reclaim — отвергнут
     expect(await row(id)).toMatchObject({ status: "running", attempt: 2, worker_id: "w2", result: null });
+  });
+
+  it("Z120: удар и reclaim одновременно на просроченной аренде — выигрывает ровно один, второй видит чужое состояние", async () => {
+    for (let i = 0; i < 5; i++) {
+      await pg`delete from trial_jobs`;
+      const { id } = await seed();
+      const a = (await L.repo.claim("w1"))!;
+      await expire(id);
+      const old = { id, attempt: a.attempt, leaseToken: a.leaseToken };
+      const [b, hb] = await Promise.all([L.repo.claim("w2"), L.repo.heartbeat({ ...old, stage: "walls" })]);
+      const r = await row(id);
+      if (b) {                                                                                               // reclaim первым → старый удар отвергнут, задание у w2
+        expect(hb).toBeNull();
+        expect(r).toMatchObject({ attempt: 2, worker_id: "w2" });
+      } else {                                                                                               // удар первым → оживили, reclaim пуст, задание у w1
+        expect(hb).not.toBeNull();
+        expect(r).toMatchObject({ attempt: 1, worker_id: "w1" });
+      }
+    }
   });
 
   it("ABA: тот же worker_id забрал задание снова — запросы прошлой аренды отвергнуты в любой комбинации", async () => {
