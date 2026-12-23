@@ -118,6 +118,10 @@ REPO_SCAN_SIGN = re.compile(r"""_prod_files\(\)|['"]ls-files['"]|os\.walk\(os\.p
 # (`fajly_testov` из проверяемой копии) — своего списка шаблонов здесь нет
 POKRYTIE_TEST = 'tools/ops/tests/test_ci_pokrytie_testov.py'
 POKRYTIE_VHOD = ('.github/workflows/ci.yml', 'vitest.config.ts')
+# страж кода директора (красный CI main e0d58e0aa, 23.12): test_ad2_g_otkat обходит ВЕСЬ код tools/direktor/ad2/ в поисках команд, меняющих службы («systemctl --user enable» в строке
+# тревоги budilnik.py). Правка в tools/direktor/ не называет его файл — prepush его не брал, CI краснел. Идёт при ЛЮБОЙ правке под tools/direktor/ (в том числе новой, в bin/ и тестах AD2)
+AD2_STRAZHI = ('tools/ops/tests/test_ad2_g_otkat.py',)
+AD2_TRIGGER = ('tools/direktor/',)
 TOLKO_DOKI = re.compile(r'(\.md$|^\.memory_bank/)')
 # сторож окружения конвейера (красный CI main 22.12 11:30, починка fd29cd5ef: os.environ RT_DARK_RULES в tools/assets/runtime_mesh.py без записи в rules-label.json —
 # test_paint_run_all_card упал, а prepush его не выбрал: тест обходит скрипты цепочкой «рецепт покраски → импорты» и ни один не называет). Тест, чей КОД зовёт env_gaps(,
@@ -588,6 +592,7 @@ def select(units: list, changed: list, root: str) -> list:
     # стражи кода целиком — не при одних доках; стражи «весь репозиторий» — при ЛЮБОЙ правке в tools/ops/, caddy/, infra/server/ (и в их .md: опись PUTI.md лежит в infra/server)
     stragi = [(t, 'всегда (страж читает код целиком)') for t in ALWAYS_PYTEST if any(not TOLKO_DOKI.search(f) for f in changed)]
     stragi += [(t, 'всегда при правке tools/ops/, caddy/, infra/server/ (страж сканирует весь репозиторий)') for t in REPO_SCAN_TESTS if any(f.startswith(REPO_SCAN_TRIGGER) for f in changed)]
+    stragi += [(t, 'всегда при правке tools/direktor/ (страж обходит весь код директора: службы меняет только директор)') for t in AD2_STRAZHI if any(f.startswith(AD2_TRIGGER) for f in changed)]
     if any(f in POKRYTIE_VHOD for f in changed) or pokrytie_testy(root, changed):
         stragi.append((POKRYTIE_TEST, 'всегда при правке ci.yml, vitest.config.ts и тестов вне tools/ops (страж: каждый тест запускается в job ci.yml)'))
     for t, why in stragi:
@@ -1552,6 +1557,14 @@ jobs:
         su = select(real, [f], ROOT_DEFAULT)
         check(not any(POKRYTIE_TEST in ((u.get('pytest') or {}).get('tests') or []) for u in su), f'(−) правка {f} (не тест, не ci.yml) страж покрытия тестов не тянет',
               [u['cmd'][:70] for u in su][:8])
+    # 23.12 (красный CI main e0d58e0aa): страж кода директора test_ad2_g_otkat идёт при ЛЮБОЙ правке под tools/direktor/ — даже если файл он не называет; остальное — не тянет
+    for f in ('tools/direktor/ad2/budilnik.py', 'tools/direktor/bin/push-direktora.sh', 'tools/direktor/ad2/novyj_modul_proba.py'):
+        su = select(real, [f], ROOT_DEFAULT)
+        got = [u for u in su if u['cmd'].startswith('python -m pytest tools/ops/tests/test_ad2_g_otkat.py ')]
+        check(len(got) == 1 and got[0].get('obyazatelna'), f'настоящий ci.yml: правка {f} тянет test_ad2_g_otkat обязательным (23.12, красный CI main e0d58e0aa)', [u['cmd'][:70] for u in su][:10])
+    for f in ('tools/floorplan/etazhi/steny_core.py', 'tools/ops/rem-lab-matrix-check.py', 'README.md'):
+        s = [u['cmd'] for u in select(real, [f], ROOT_DEFAULT)]
+        check(not any('test_ad2_g_otkat' in x for x in s), f'(−) правка {f} вне tools/direktor/ test_ad2_g_otkat не тянет', s[:8])
     # список ведётся по признаку: тест в tools/ops/tests со сканом настоящего репозитория обязан быть в REPO_SCAN_TESTS (иначе новый страж молча выпадет из prepush)
     tdir = os.path.join(ROOT_DEFAULT, 'tools/ops/tests')
     skan = sorted('tools/ops/tests/' + n for n in os.listdir(tdir) if n.startswith('test_') and n.endswith('.py')
