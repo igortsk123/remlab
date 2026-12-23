@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE]
 import svodka_iz_bazy as sv  # noqa: E402  — импортируется лениво из sv.kratkaya_iz_bazy, когда sv уже загружен
 import sostav as sg  # noqa: E402
+import napravleniya as ng  # noqa: E402
 import pokazano as pk  # noqa: E402  — «готовое показать один раз» (пункт svodka_gotovoe)
 
 DNI_POLNYE = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье']
@@ -175,12 +176,28 @@ def spisok_z(zz_, maks=None):
 ZNAK_ZADACHI = re.compile(r'^\S+ (Z\d+[а-я]?) · ')
 
 
+def po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=(), bez_novogo=False):
+    """Строки «Детально» по направлениям (napravleniya.bloki) + строка «вне состава». Короткий текст — самый полный уровень, что влезает в
+    MAKS_STROK_SHABLON строк и MAKS_ZNAKOV_SHABLON знаков вместе с уже собранным `out` (с экранированием); /plan — полный уровень без предела."""
+    cikly = ng.cikly_iz_bazy(c)
+    vne = [f"Вне состава, направление не назначено: {spisok_z(g['vne_bez_napr'], MAKS_VNE)}"] if g['vne_bez_napr'] else []                      # в /plan её печатает «По задачам» (сюда /plan не доходит)
+    if podrobno:
+        return ng.bloki(sost, g, zz, cikly, now, prezhde, 0)
+    for u in range(1 if bez_novogo else 0, ng.UROVNI):                             # bez_novogo — «✅ Сделано» (pokazano.py) уже сказало об этом
+        bl = ng.bloki(sost, g, zz, cikly, now, prezhde, u, skryt) + (([''] if vne else []) + vne)
+        vse = out + bl
+        if len(vse) <= sv.MAKS_STROK_SHABLON and sum(len(sv.esc(x, True)) + 1 for x in vse) <= sv.MAKS_ZNAKOV_SHABLON:
+            break                                                                  # на последнем уровне — что есть (одна строка на направление)
+    return bl
+
+
 def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
-             c=None, podrobno=False, nepolnye=(), pokaz=None):
+             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False):
     """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования).
     pokaz (pokazano.py, пункт svodka_gotovoe) — словарь-приёмник: на входе `rezhim` ('vkl' — готовое показывается один раз и убирается; иначе текст прежний, только запись),
     `uzhe` (ключи, показанные по квитанциям), `nulevaya` (True — нулевая точка ещё не записана: всё принятое сейчас считается показанным); на выходе `vyvedeny`, `otkryto`, `vse`,
-    `zakryto`, `nulevaya_klyuchi`. /plan (podrobno) и состава нет — pokaz не действует."""
+    `zakryto`, `nulevaya_klyuchi`. /plan (podrobno) и состава нет — pokaz не действует.
+    po_napr (шаг 3 плана советника, пункт svodka_napravleniya=vkl) — «Детально» по направлениям (napravleniya.bloki), «по задачам» — в /plan."""
     out = [f'*{zagolovok(now)}*']
     if sost:
         prinyatye = sg.prinyatye_po_rezhimu(sost, prinyatye, zz)                  # режим состава «reestr» (Z104): 100 % в реестре тоже принято
@@ -222,6 +239,11 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         po_zadache = {m[1]: x for x in chast for m in [ZNAK_ZADACHI.match(x)] if m}      # готовые строки задач: что · % · дальше/ждёт/стоит
         novoe = (gp['sdelano'] + gp['vozvrat']) if gp else []                            # «✅ Сделано», «↩ Снова открыта» — один раз (pokazano.py)
         out += gotovye + novoe + ([''] if gotovye or novoe else []) + ['Детально:']
+        if po_napr:                                                                   # шаг 3 плана советника: вид по направлениям, «по задачам» — в /plan
+            out += po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=gp['skryt'] if gp else (), bez_novogo=bool(gp))   # «Сделано» уже есть — «Новое» не дублируем
+            if not podrobno:
+                return out
+            out += ['', 'По задачам:']
         for i, n in enumerate(g['napravleniya'], 1):
             if gp and n['id'] in gp['skryt']:                                            # закрытое направление — показано строкой выше (или раньше), блок не рисуется; номера не сдвигаются
                 continue

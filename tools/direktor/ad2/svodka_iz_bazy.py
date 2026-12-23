@@ -397,6 +397,15 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, dop=(), soobs
     return out + stroki + q
 
 
+def rezhim_po_napravleniyam():
+    """Шаг 3 плана советника: «Детально» по направлениям (2–4 строки на направление) — только в режиме svodka_napravleniya=vkl (включает директор после тени); иначе — как было."""
+    try:
+        import resheniya
+        return resheniya.rezhimy().get('svodka_napravleniya', 'ten') == 'vkl'
+    except Exception:  # noqa: BLE001 — не прочитался режим: сводка прежняя
+        return False
+
+
 def shablon_okna(c, now):
     """Окна рабочих кодом для сводки (Z76): None — режим не vkl или данных нет; сводка не падает из-за них."""
     try:
@@ -499,7 +508,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         kw = dict(voprosy=v_text, dengi=d, vykladka=vykladka_vladeltsu, rab=shb.rabotniki(c, now), prinyatye=pri['prinyatye'],
                   sut_v_baze={z['id'] for z in zz}, sost=sost, sha=sha, prichina=prichina, prior=shb.prioritet(c, sost),
                   ne_vidno=[x for x in p['ne_vidno'] if not x.startswith('рабочие ')], soobshch=soobshcheny(c), c=c, podrobno=shablon == 'plan',
-                  nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')])
+                  nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')], po_napr=rezhim_po_napravleniyam())
         pk_ = None
         if gotovoe in ('ten', 'vkl') and shablon is True:             # «готовое — один раз» (pokazano.py): не для /plan и не для вида Z104
             uzhe, est = pk.istoriya(c, poluchatel)

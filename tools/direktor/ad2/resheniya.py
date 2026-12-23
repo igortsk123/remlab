@@ -27,6 +27,7 @@ PUNKTY = {'p1': 'прогресс', 'p2': 'зависшие и указания'
           'workers_v2': 'рабочие и сторожа кодом (Z76)',
           'svodka_gotovoe': 'готовое в сводке — один раз'}   # круг 2 Astra А7: режим зарегистрирован — vklyuchit его не стирает, off не становится ten
 REZHIMY = ('off', 'ten', 'predlozhenie', 'vkl')
+PUNKTY['svodka_napravleniya'] = 'сводка владельцу по направлениям (план советника 23.12, шаг 3)'     # по умолчанию тень: текст владельцу прежний
 HOD = os.path.expanduser('~/remlab-logs/T-20261217-ai-director-2/hod.txt')
 
 

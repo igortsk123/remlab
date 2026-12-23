@@ -192,6 +192,86 @@ def md(sost, gotov, rows, cikly, now):
     return '\n'.join(L) + '\n'
 
 
+def cikly_iz_bazy(c):
+    """Последние циклы базы [(slot_utc, snapshot)] от новых к старым — для темпа; нет базы или цикла — []."""
+    if c is None:
+        return []
+    try:
+        return c.execute('SELECT slot_utc, snapshot FROM cycles ORDER BY slot_utc DESC LIMIT ?', (OKNO_TEMPA + 3,)).fetchall()
+    except Exception:  # noqa: BLE001 — сводка не падает из-за темпа
+        return []
+
+
+def _obr(t, n):
+    t = ' '.join(str(t).split())
+    if len(t) <= n:
+        return t
+    k = t.rfind(' ', 0, n - 1)
+    return t[:k if k > 0 else n - 2].rstrip(' ,;:—.') + ' …'
+
+
+UROVNI = 3                                                          # 0 — полный блок, 1 — без «Новое», 2 — одна строка на направление
+
+
+def novoe(n, po_id, prezhde):
+    """Подписи задач направления (этапы и bez_vesa), закончившихся с прошлого выпуска: в прошлом выпуске < 100 %, сейчас 100 %. Нет прошлого выпуска — пусто."""
+    if not prezhde:
+        return []
+    chto = {e['z']: e['chto'] for e in n['etapy']}
+    out = []
+    for zid in [e['z'] for e in n['etapy']] + list(n.get('bez_vesa', [])):
+        z = po_id.get(zid)
+        if z and z['pr'] >= 100 and isinstance(prezhde.get(zid), int) and prezhde[zid] < 100:
+            out.append(_obr(chto.get(zid) or z.get('chto') or zid, 60))
+    return out
+
+
+def bloki(sost, g, zz, cikly, now, prezhde=None, uroven=0, skryt=()):
+    """Вид сводки по направлениям (шаг 3 плана советника): на направление до 4 строк —
+      «N. Название — 80% · ориентир сегодня 17:00 (по темпу 17:40) · принято 2 из 4»;
+      «Делаем: … Цель: …» (что делаем — из 8-й колонки реестра главной задачи, цель — из файла);
+      «❗ ориентир прошёл …» / «⚠ по темпу не успеваем …» (если есть);
+      «Новое: закончено …» (только то, что закончилось с прошлого выпуска; уровень 0).
+    Скрытое направление «прочее» не показывается. uroven 1 — без «Новое», 2 — одна строка (тревога ориентира — в её конце)."""
+    po_id = {z['id']: z for z in zz}
+    out = []
+    k = 0
+    for n, gn in zip(sost['napravleniya'], g['napravleniya']):
+        if n.get('prochee'):
+            continue
+        k += 1
+        if n['id'] in skryt:                                        # закрытое направление уже показано строкой «готово один раз» (pokazano.py); номера не сдвигаются
+            continue
+        pct = gn['pct_hod']
+        o = ocenka(n, pct, seriya(n, cikly), now)
+        pr = f" · принято {gn['prinyato_n']} из {gn['vsego_n']}" if gn['vsego_n'] else ''
+        if pct is None:
+            s1 = f"{k}. {n['nazvanie']} — задач пока нет"
+        else:
+            s1 = f"{k}. {n['nazvanie']} — {pct}% · {stroka_orientira(n, o, now)}{pr}"
+        if uroven >= 2:
+            out.append(s1 + (f" · {o['text']}" if o['text'] else ''))
+            continue
+        out.append(s1)
+        gl = glavnaya(n, po_id, {e['z'] for e in gn['etapy'] if e['prinyat']})
+        if gl:
+            z = po_id.get(gl, {})
+            et = next((e['chto'] for e in n['etapy'] if e['z'] == gl), gl)
+            dalshe = z.get('chto') or et
+        elif pct is None:
+            dalshe = n.get('net_zadach', 'задач нет')
+        else:
+            dalshe = 'всё принято' if gn['prinyato_n'] == gn['vsego_n'] else 'ждёт приёмки'
+        dalshe = _obr(dalshe, 110).rstrip('.')
+        out.append(f'Делаем: {dalshe}.' + (f" Цель: {_obr(n['cel'], 80).rstrip('.')}." if n.get('cel') else ''))
+        if o['text']:
+            out.append(o['text'])
+        nov = novoe(n, po_id, prezhde) if uroven == 0 else []
+        if nov:
+            out.append('Новое: закончено ' + '; '.join(nov[:2]) + (f' … ещё {len(nov) - 2}' if len(nov) > 2 else '') + '.')
+    return out
+
+
 def najti(sost, kto):
     """№ (с 1, по порядку в файле) или id → индекс направления; не нашли — sostav.Oshibka."""
     nap = sost['napravleniya']
@@ -261,7 +341,7 @@ def main(argv=None, now=None):
             rows = [dict(id=z, razdel=f[1], pr=int(f[3]), kto=f[4], chto=(f[7].strip() if len(f) > 7 else '')) for z, f, _ in rows_raw]
             pri = sv.priyomki(c, now)
             gotov = sg.gotovnost(sost, sg.prinyatye_po_rezhimu(sost, pri['prinyatye'], rows), set(r['id'] for r in rows), rows)
-            cikly = c.execute('SELECT slot_utc, snapshot FROM cycles ORDER BY slot_utc DESC LIMIT ?', (OKNO_TEMPA + 3,)).fetchall()
+            cikly = cikly_iz_bazy(c)
         t = md(sost, gotov, rows, cikly, now)
         if a.v:
             open(a.v, 'w', encoding='utf-8').write(t)
