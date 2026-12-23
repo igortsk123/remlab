@@ -270,12 +270,34 @@ def test_vkl_pishet_ukazatel_i_zhurnal(vor, capsys):
     assert len(nonce) == 1 and ('кнопка владельца: nonce %s, chat_id %d' % (nonce[0], VLADELEC)) in jt
 
 
+def istoriya_vypuska(vor, *dop, snap=NEW, sha=None):
+    """защищённая история, как её пишет приёмщик: последний выпуск — включение снимка snap поверх OLD"""
+    h = vor['v'].parent / 'istoriya.jsonl'
+    zap = [{'n': 1, 'deystvie': 'vkl', 'faza': 'gotovo', 'nonce': 'a' * 32, 'snap': str(vor['v'] / snap), 'sha': sha or vor['sha_new'],
+            'prev_snap': str(vor['v'] / OLD), 'prev_sha': vor['sha_old'], 'sha_vorkera': REPO_SHA, 'at': 't'}] + list(dop)
+    h.write_text(''.join(json.dumps(z, ensure_ascii=False) + '\n' for z in zap), encoding='utf-8')
+    h.chmod(0o644)
+    return h
+
+
+def otkat_args(vor, *extra, snap=OLD, sha=None, istoriya='sama'):
+    a = ['otkat', '--voronka', str(vor['v']), '--snap', snap, '--sha', sha or vor['sha_old'], '--osnovanie', 'откат', '--zapis']
+    if istoriya == 'sama':
+        a += ['--istoriya', str(istoriya_vypuska(vor))]
+    elif istoriya is not None:
+        a += ['--istoriya', str(istoriya)]
+    return a + list(extra)
+
+
 def test_otkat_po_komande_iz_zhurnala_nastoyashchim_processom(vor):
-    assert ZS.main(vkl_args(vor, '--zapis')) == 0
+    h = istoriya_vypuska(vor)
+    assert ZS.main(vkl_args(vor, '--zapis', '--istoriya', str(h))) == 0
     md5_vkl = hashlib.md5(vor['ptr'].read_bytes()).hexdigest()
     parts = vor['jr'].read_text(encoding='utf-8').split('`')[1].split()      # «откат одной командой: `…`»
     assert parts[:2] == [sys.executable, '-I'] and parts[2] == str(OPS / 'zhivoy_set.py') and parts[3] == 'otkat' and '--zapis' in parts
-    r = subprocess.run([sys.executable, '-I', parts[2], 'otkat', '--voronka', str(vor['v']), '--snap', OLD, '--sha', vor['sha_old'], '--osnovanie', 'откат', '--zapis'],
+    assert parts[parts.index('--istoriya') + 1] == str(h)
+    r = subprocess.run([sys.executable, '-I', parts[2], 'otkat', '--voronka', str(vor['v']), '--snap', OLD, '--sha', vor['sha_old'], '--osnovanie', 'откат',
+                        '--istoriya', str(h), '--zapis'],
                        capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'), stdin=subprocess.DEVNULL, timeout=120)
     assert r.returncode == 0 and 'ГОТОВО' in r.stdout, r.stdout + r.stderr
     jt = vor['jr'].read_text(encoding='utf-8')
@@ -290,7 +312,7 @@ def test_otkat_ne_zovet_storozha(vor, monkeypatch):
         raise AssertionError('откат не должен упираться в проверки включения')
 
     monkeypatch.setattr(ZS, 'storozh_vkl', nelzya)
-    assert ZS.main(['otkat', '--voronka', str(vor['v']), '--snap', OLD, '--sha', vor['sha_old'], '--osnovanie', 'откат', '--zapis']) == 0
+    assert ZS.main(otkat_args(vor)) == 0
 
 
 def test_preduprezhdenie_kogda_otkat_ne_raven_tekushchemu(vor, capsys):
@@ -526,5 +548,63 @@ def test_g5_nonce_tratitsya_do_zapisi_ukazatelya(vor, monkeypatch):
 
 def test_g5_otkat_bez_podpisi(vor):
     assert ZS.main(vkl_args(vor, '--zapis')) == 0
-    assert ZS.main(['otkat', '--voronka', str(vor['v']), '--snap', OLD, '--sha', vor['sha_old'], '--osnovanie', 'откат', '--zapis',
-                    '--zamok', '/nonexistent-zamok']) == 0
+    assert ZS.main(otkat_args(vor, '--zamok', '/nonexistent-zamok')) == 0
+
+
+# ── Z101 Г2: откат с --zapis — только на предшественника из защищённой истории ──
+
+def na_new(vor):
+    """включили NEW (как приёмщик) и проверка, что откат его не тронул"""
+    assert ZS.main(vkl_args(vor, '--zapis')) == 0
+    return lambda: vor['ptr'].read_text(encoding='utf-8') == '%s\n%s\n' % (NEW, vor['sha_new'])
+
+
+def test_g2_otkat_bez_istorii_kod4(vor, capsys):
+    ostalsya = na_new(vor)
+    assert ZS.main(otkat_args(vor, istoriya=None)) == 4
+    assert 'нет защищённой истории' in capsys.readouterr().out and ostalsya()
+
+
+def test_g2_otkat_ne_na_predshestvennika_kod4(vor, capsys):
+    ostalsya = na_new(vor)
+    tretij = mk_snap(vor['v'] / 'versii' / 'tretij', {'z.txt': 'z\n'})
+    assert ZS.main(otkat_args(vor, snap='versii/tretij', sha=tretij)) == 4
+    assert 'только на предшественника' in capsys.readouterr().out and ostalsya()
+
+
+@pytest.mark.parametrize('dop,prichina', [
+    ({'n': 2, 'deystvie': 'otkat', 'faza': 'gotovo', 'snap': 'OLD', 'sha': 'old'}, 'по цепочке запрещён'),
+    ({'n': 2, 'deystvie': 'vkl', 'faza': 'nachato', 'nonce': 'b' * 32}, 'не закончено'),
+])
+def test_g2_otkat_cepochka_i_nezakonchennoe_kod4(vor, capsys, dop, prichina):
+    ostalsya = na_new(vor)
+    dop = {k: (str(vor['v'] / OLD) if v == 'OLD' else vor['sha_old'] if v == 'old' else v) for k, v in dop.items()}
+    assert ZS.main(otkat_args(vor, istoriya=istoriya_vypuska(vor, dop))) == 4
+    assert prichina in capsys.readouterr().out and ostalsya()
+
+
+def test_g2_otkat_ukazatel_ne_na_poslednem_vypuske_kod4(vor, capsys):
+    """указатель на OLD (ещё не включали), а история говорит «последний — NEW» — откат не по истории"""
+    assert ZS.main(otkat_args(vor)) == 4
+    assert 'не на последнем выпуске истории' in capsys.readouterr().out
+    assert vor['ptr'].read_text(encoding='utf-8') == '%s\n%s\n' % (OLD, vor['sha_old'])
+
+
+def test_g2_istoriya_ssylka_obshchaya_zapis_ili_musor_kod4(vor, capsys, tmp_path):
+    ostalsya = na_new(vor)
+    h = istoriya_vypuska(vor)
+    s = tmp_path / 'ssylka.jsonl'
+    s.symlink_to(h)
+    assert ZS.main(otkat_args(vor, istoriya=s)) == 4
+    assert 'не обычный файл' in capsys.readouterr().out
+    h.chmod(0o666)
+    assert ZS.main(otkat_args(vor, istoriya=h)) == 4
+    assert 'на запись не только владельцу' in capsys.readouterr().out
+    h.chmod(0o644)
+    h.write_text('не json\n', encoding='utf-8')
+    assert ZS.main(otkat_args(vor, istoriya=h)) == 4
+    assert 'не JSON' in capsys.readouterr().out and ostalsya()
+
+
+def test_g2_otkat_bez_zapisi_istoriya_ne_nuzhna(vor):
+    assert ZS.main(otkat_args(vor, istoriya=None)[:-1]) == 0      # без --zapis — проверка, как раньше

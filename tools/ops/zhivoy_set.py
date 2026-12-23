@@ -2,7 +2,7 @@
 Снимок и откат — ПАРАМЕТРАМИ; ничего не зашито в коде. Пишет указатель voronka/ZHIVOY (2 строки: путь снимка, sha256 его SHA256SUMS) + строку в ZHIVOY-ZHURNAL.md.
 
   zhivoy_set.py vkl   --snap ПАПКА --sha SHA256 --otkat-snap ПАПКА --otkat-sha SHA256 --osnovanie ТЕКСТ [--menyayu путь,путь] [--repo SHA] [--zapis --podpis ФАЙЛ]
-  zhivoy_set.py otkat --snap ПАПКА --sha SHA256 --osnovanie ТЕКСТ [--zapis]
+  zhivoy_set.py otkat --snap ПАПКА --sha SHA256 --osnovanie ТЕКСТ [--zapis --istoriya ФАЙЛ]
 
   --snap       папка снимка: путь от voronka (`versii/…`, `versii-kandidat/…`) или абсолютный; в указатель пишется как задан.
   --sha        ОЖИДАЕМЫЙ sha256 файла SHA256SUMS снимка (обязателен; «из кода» нет). Не сошёлся — СТОП (код 1), указатель не пишется.
@@ -15,7 +15,8 @@
                (`ssh-keygen -Y sign`, ключ ed25519 только у ворот на Hetzner, пространство имён remlab-zhivoy). Проверка — открытым ключом из /etc/remlab-zhivoy/allowed_signers
                (principal remlab-vorota), chat_id владельца — /etc/remlab-zhivoy/chat_id (оба — обычные файлы, на запись только владельцу). vkl --zapis без подписи
                или с неподходящей (не тот ключ/снимок/воркер (--repo — полный SHA)/чат, срок истёк или дальше 36 ч, nonce уже был — `<указатель>.nonce`) — код 4,
-               ПОСЛЕ всех проверок выше и ДО записи; nonce тратится до записи указателя. Без --zapis подпись проверяется, если задана. Откат подписи не требует (❓ 40).
+               ПОСЛЕ всех проверок выше и ДО записи; nonce тратится до записи указателя. Без --zapis подпись проверяется, если задана. Откат подписи не требует (❓ 40), но с --zapis —
+               только на непосредственного предшественника текущего выпуска из защищённой истории приёмщика (--istoriya; по цепочке нельзя), иначе код 4.
                Это страховка от ошибки, не замок: замок — владелец папки указателя (`remlab-zhivoy`), пишет служба-приёмщик (план Z101 Г5).
 БЕЗ --zapis — проверка: всё то же самое, печатает что запишет и строку журнала; ничего не пишет.
 
@@ -31,7 +32,7 @@
 Относительный путь в указателе читается от папки, где лежит указатель: указатель вне voronka → нужен абсолютный --snap (иначе СТОП до записи).
 Переопределения (для тестов и проб): --voronka, --pointer, --journal.
 Запускать из основной копии репо: команда отката в журнале ведёт на тот файл, которым включали.
-Коды: 0 готово/проверка прошла · 1 СТОП (не сошлось) · 3 отказ (запись без --osnovanie; отличия не названы или названо лишнее) · 4 нет подписи кнопки владельца или она не подходит."""
+Коды: 0 готово/проверка прошла · 1 СТОП (не сошлось) · 3 отказ (запись без --osnovanie; отличия не названы или названо лишнее) · 4 нет подписи кнопки владельца или она не подходит; откат не на предшественника из истории."""
 import argparse
 import hashlib
 import json
@@ -146,6 +147,49 @@ def proverit_podpis(podpis, zamok, pointer, sha, repo, now=None, run=subprocess.
     if d['nonce'] in byli:
         raise Zamok('nonce %s… уже использован — повтор нажатия не принимаю' % d['nonce'][:12])
     return d
+
+
+def istoriya_chitat(put):
+    """защищённая история выпусков /try (пишет только приёмщик `zhivoy_prinyat.py`, пользователь remlab-zhivoy): JSON-строки
+    {n, deystvie vkl|otkat, faza nachato|gotovo|otkaz|sorvano, nonce, snap, sha, prev_snap, prev_sha, sha_vorkera, at}. Файл — обычный, на запись только владельцу."""
+    if not put:
+        raise Zamok('нет защищённой истории выпусков (--istoriya): откат /try — только на предшественника из неё')
+    out = []
+    for i, ln in enumerate(_fajl_zamka(put, 'история выпусков').decode('utf-8').splitlines(), 1):
+        if not ln.strip():
+            continue
+        try:
+            z = json.loads(ln)
+        except ValueError:
+            raise Zamok('история выпусков, строка %d — не JSON' % i) from None
+        if not isinstance(z, dict) or z.get('deystvie') not in ('vkl', 'otkat') or z.get('faza') not in ('nachato', 'gotovo', 'otkaz', 'sorvano'):
+            raise Zamok('история выпусков, строка %d — не запись выпуска' % i)
+        out.append(z)
+    return out
+
+
+def predshestvennik(istoriya, pointer):
+    """→ (папка, sha256) непосредственного предшественника текущего выпуска — единственное, куда разрешён откат без кнопки (❓ 40).
+    Отказ (Zamok): истории нет/пусто; последнее действие не закончено (сперва восстановление); последний выпуск — уже откат (по цепочке нельзя);
+    указатель не на последнем выпуске истории; у выпуска нет предшественника."""
+    vse = istoriya_chitat(istoriya)
+    if vse and vse[-1]['faza'] == 'nachato':
+        raise Zamok('последнее действие истории не закончено (%s, nonce %s) — сперва восстановление приёмщиком' % (vse[-1]['deystvie'], vse[-1].get('nonce')))
+    gotovo = [z for z in vse if z['faza'] == 'gotovo']
+    if not gotovo:
+        raise Zamok('в истории нет ни одного выпуска — откатывать не на что')
+    last = gotovo[-1]
+    if last['deystvie'] == 'otkat':
+        raise Zamok('последний выпуск — уже откат; повторный откат по цепочке запрещён (другой снимок — только кнопкой)')
+    try:
+        cur, cur_sha = Z.read_pointer(pointer)
+    except Z.ZhivoyError as e:
+        raise Zamok('указатель не читается: %s' % e) from None
+    if cur != os.path.realpath(str(last.get('snap'))) or cur_sha != last.get('sha'):
+        raise Zamok('указатель (%s) не на последнем выпуске истории (%s) — откат не по истории' % (os.path.basename(cur), os.path.basename(str(last.get('snap')))))
+    if not last.get('prev_snap') or not re.fullmatch(r'[0-9a-f]{64}', str(last.get('prev_sha'))):
+        raise Zamok('у последнего выпуска нет предшественника в истории')
+    return os.path.realpath(last['prev_snap']), last['prev_sha']
 
 
 def potratit_nonce(pointer, nonce):
@@ -313,6 +357,7 @@ def main(argv=None):
     ap.add_argument('--zapis', action='store_true')
     ap.add_argument('--podpis', metavar='ФАЙЛ', help='(vkl) решение кнопки владельца (JSON) от ворот; подпись — ФАЙЛ.sig. Без неё vkl --zapis — код 4')
     ap.add_argument('--zamok', default=ZAMOK, help=argparse.SUPPRESS)   # папка allowed_signers + chat_id (для тестов)
+    ap.add_argument('--istoriya', metavar='ФАЙЛ', help='защищённая история выпусков приёмщика; otkat --zapis — только на предшественника из неё, иначе код 4')
     ap.add_argument('--voronka', default=Z.VORONKA)
     ap.add_argument('--pointer')
     ap.add_argument('--journal')
@@ -362,8 +407,18 @@ def main(argv=None):
                                                                            time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(reshenie['srok'])))
         except Zamok as e:
             zamok_net = str(e)
+    if a.mode == 'otkat' and a.zapis:                  # Г2: откат без кнопки — только на предшественника из защищённой истории
+        try:
+            cel = predshestvennik(a.istoriya, pointer)
+            if cel != (snap, a.sha):
+                raise Zamok('откат разрешён только на предшественника текущего выпуска (%s, sha256 %s…), а задан %s'
+                            % (os.path.basename(cel[0]), cel[1][:12], os.path.basename(snap)))
+        except Zamok as e:
+            zamok_net = str(e)
     if a.mode == 'vkl':
-        cmd = '%s -I %s otkat --snap %s --sha %s --osnovanie %s --zapis' % (shlex.quote(sys.executable), shlex.quote(me), shlex.quote(a.otkat_snap), a.otkat_sha, shlex.quote('откат'))
+        cmd = '%s -I %s otkat --snap %s --sha %s --osnovanie %s%s --zapis' % (
+            shlex.quote(sys.executable), shlex.quote(me), shlex.quote(a.otkat_snap), a.otkat_sha, shlex.quote('откат'),
+            ' --istoriya %s' % shlex.quote(a.istoriya) if a.istoriya else '')
         line = ('- %s (Лондон) · ВКЛЮЧЕНИЕ · снимок %s (файлов %d) · SHA репо %s · sha256(SHA256SUMS) %s · основание: %s · указатель до: md5 %s (%s) · '
                 'откат одной командой: `%s` → указатель %s, sha256(SHA256SUMS) %s (сверен целиком до записи)%s'
                 % (now, rel, n, a.repo, a.sha, osn or '—', before, old_txt, cmd, a.otkat_snap.rstrip('/'), a.otkat_sha, hvost))

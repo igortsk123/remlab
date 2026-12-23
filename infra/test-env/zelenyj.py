@@ -148,6 +148,94 @@ def _fajl_vladelca_chtenie(p: Path):
         raise Otkaz(f"allowed_signers доступен на запись не только владельцу: {p}")
 
 
+# --- «тест /try зелёный» (Z101 Г5/Г2): запись о кандидате-снимке /try, подписанная тем же ключом стенда, другим пространством имён ---
+# Её показывает бот выкладки («/try: снимок А → Б, отличия»), по ней ворота подписывают решение кнопки, а приёмщик на pakardev берёт путь снимка,
+# --menyayu и --prompt-sha для `zhivoy_set vkl`. Пишет её проверка /try стенда (прогон по записанным ответам, v3.5 п. 2.3 — ещё не построена).
+VID_TRY = "remlab-test-try-zelenyj/1"
+NAMESPACE_TRY = "remlab-test-try-zelenyj"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def podpis_bajtov(dannye: bytes, klyuch: Path, ns: str, run=subprocess.run) -> bytes:
+    """`ssh-keygen -Y sign` ключом (0600 у владельца, не ссылка) в пространстве имён ns → подпись."""
+    _fajl_vladelca(klyuch, "ключ подписи", 0o600)
+    r = run(["ssh-keygen", "-q", "-Y", "sign", "-n", ns, "-f", str(klyuch)], input=dannye, capture_output=True, timeout=60)
+    if r.returncode or b"BEGIN SSH SIGNATURE" not in r.stdout:
+        raise Otkaz("ssh-keygen -Y sign: " + (r.stderr or b"").decode(errors="replace")[-200:])
+    return r.stdout
+
+
+def proverit_bajty(dannye: bytes, sig: bytes, allowed_signers: Path, ns: str, principal: str, run=subprocess.run) -> dict:
+    """подпись principal в пространстве ns по allowed_signers (обычный файл, не ссылка, запись только владельцу) → разобранный JSON-объект."""
+    _fajl_vladelca_chtenie(allowed_signers)
+    with tempfile.TemporaryDirectory(prefix="zelenyj-") as t:
+        sp = Path(t) / "z.sig"
+        sp.write_bytes(sig)
+        r = run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", principal, "-n", ns, "-s", str(sp)],
+                input=dannye, capture_output=True, timeout=60)
+    if r.returncode:
+        raise Otkaz("подпись не принята: " + ((r.stderr or b"") + (r.stdout or b"")).decode(errors="replace").strip()[-200:])
+    try:
+        d = json.loads(dannye.decode("utf-8"))
+    except Exception:
+        raise Otkaz("запись не JSON") from None
+    if not isinstance(d, dict):
+        raise Otkaz("запись не объект JSON")
+    return d
+
+
+def zapis_try(sha_snimka: str, snap: str, sha_vorkera: str, menyayu: list, prompt_sha: str | None, proverki: dict, at: str) -> dict:
+    if not SHA256_RE.match(sha_snimka or ""):
+        raise Otkaz(f"sha снимка не 64 hex: {sha_snimka!r}")
+    if not os.path.isabs(snap or "") or ".." in Path(snap).parts:
+        raise Otkaz(f"путь снимка не абсолютный: {snap!r}")
+    if not SHA_RE.match(sha_vorkera or ""):
+        raise Otkaz(f"SHA воркера не 40 hex: {sha_vorkera!r}")
+    if prompt_sha is not None and not SHA256_RE.match(prompt_sha):
+        raise Otkaz("prompt_sha не 64 hex")
+    if not proverki or any(not ok for ok, _ in proverki.values()):
+        raise Otkaz("тест /try не зелёный — не подписываю")
+    return {"vid": VID_TRY, "zelenyj": True, "sha_snimka": sha_snimka, "snap": snap, "sha_vorkera": sha_vorkera,
+            "menyayu": sorted(str(m) for m in menyayu), "prompt_sha": prompt_sha,
+            "proverki": {k: {"ok": True, "chto": str(t)[:300]} for k, (_, t) in sorted(proverki.items())}, "at": at}
+
+
+def podpisat_try(d: dict, klyuch: Path, papka: Path, run=subprocess.run) -> Path:
+    """→ `<papka>/<sha снимка>.json` (+ .sig раньше записи)."""
+    if d.get("vid") != VID_TRY or d.get("zelenyj") is not True:
+        raise Otkaz("подписываю только запись «тест /try зелёный» своего вида")
+    dannye = kanon(d)
+    sig = podpis_bajtov(dannye, klyuch, NAMESPACE_TRY, run=run)
+    papka.mkdir(parents=True, exist_ok=True)
+    put = papka / (d["sha_snimka"] + ".json")
+    for p, b in ((put.with_name(put.name + ".sig"), sig), (put, dannye)):
+        t = p.with_name(p.name + ".tmp")
+        t.write_bytes(b)
+        os.replace(t, p)
+    return put
+
+
+def proverit_try(dannye: bytes, sig: bytes, allowed_signers: Path, sha_snimka: str, sha_vorkera: str | None = None, run=subprocess.run) -> dict:
+    """→ запись «тест /try зелёный» для этого снимка (и воркера); иначе Otkaz."""
+    d = proverit_bajty(dannye, sig, allowed_signers, NAMESPACE_TRY, PRINCIPAL, run=run)
+    if d.get("vid") != VID_TRY or d.get("zelenyj") is not True:
+        raise Otkaz("запись не «тест /try зелёный»")
+    if d.get("sha_snimka") != sha_snimka:
+        raise Otkaz(f"запись о снимке {str(d.get('sha_snimka'))[:12]}…, а нужен {sha_snimka[:12]}…")
+    if sha_vorkera is not None and d.get("sha_vorkera") != sha_vorkera:
+        raise Otkaz(f"запись о воркере {str(d.get('sha_vorkera'))[:12]}, а нужен {sha_vorkera[:12]}")
+    if not os.path.isabs(str(d.get("snap", ""))) or ".." in Path(str(d.get("snap"))).parts:
+        raise Otkaz("путь снимка в записи не абсолютный")
+    if not isinstance(d.get("menyayu"), list) or not all(isinstance(m, str) for m in d["menyayu"]):
+        raise Otkaz("отличия (menyayu) не список строк")
+    if d.get("prompt_sha") is not None and not SHA256_RE.match(str(d["prompt_sha"])):
+        raise Otkaz("prompt_sha не 64 hex")
+    pr = d.get("proverki")
+    if not isinstance(pr, dict) or not pr or any(not (isinstance(v, dict) and v.get("ok") is True) for v in pr.values()):
+        raise Otkaz("проверки /try не зелёные или их нет")
+    return d
+
+
 def klyuch_sozdat(env_dir: Path, run=subprocess.run) -> str:
     """Ключ стенда (если нет) → строка allowed_signers для ворот. Существующий ключ не перезаписывается."""
     k = env_dir / KLYUCH
@@ -159,7 +247,7 @@ def klyuch_sozdat(env_dir: Path, run=subprocess.run) -> str:
             raise Otkaz("ssh-keygen -t ed25519: " + r.stderr.decode(errors="replace")[-200:])
     _fajl_vladelca(k, "ключ подписи стенда", 0o600)
     pub = Path(str(k) + ".pub").read_text().split()
-    return f'{PRINCIPAL} namespaces="{NAMESPACE}" {pub[0]} {pub[1]}'
+    return f'{PRINCIPAL} namespaces="{NAMESPACE},{NAMESPACE_TRY}" {pub[0]} {pub[1]}'
 
 
 def main(argv=None) -> int:

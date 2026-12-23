@@ -1138,3 +1138,41 @@ def test_g1_zapis_refuses_red_missing_or_foreign_image():
         Z.zapis(SHA2, DIG, "x@sha256:" + "c" * 64, "f" * 64, ok, "t")
     with pytest.raises(Z.Otkaz, match="нет db/init"):
         Z.hesh_db_init(Path("/nonexistent-z101"))
+
+
+# --- Г2/Г5: запись «тест /try зелёный» (тот же ключ стенда, своё пространство имён) ---
+SNIMOK_SHA = "d" * 64
+
+
+@needs_keygen
+def test_try_zelenyj_podpis_i_otkazy(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    assert f'namespaces="{Z.NAMESPACE},{Z.NAMESPACE_TRY}"' in al.read_text()
+    zap = Z.zapis_try(SNIMOK_SHA, "/mnt/x/versii/20261223-0100", SHA2, ["b.py", "a.py"], None, {"zapisannye": (True, "12/12")}, "t")
+    p = Z.podpisat_try(zap, d / Z.KLYUCH, tmp_path / "try")
+    dannye, sig = p.read_bytes(), Path(str(p) + ".sig").read_bytes()
+    t = Z.proverit_try(dannye, sig, al, SNIMOK_SHA, SHA2)
+    assert t["menyayu"] == ["a.py", "b.py"] and t["snap"] == "/mnt/x/versii/20261223-0100"
+    with pytest.raises(Z.Otkaz, match="запись о снимке"):
+        Z.proverit_try(dannye, sig, al, "e" * 64)
+    with pytest.raises(Z.Otkaz, match="запись о воркере"):
+        Z.proverit_try(dannye, sig, al, SNIMOK_SHA, SHA1)
+    with pytest.raises(Z.Otkaz, match="подпись не принята"):          # запись «тест зелёный» сайта не годится как /try и наоборот
+        Z.proverit_try(dannye, _podpisat_kak_stend(d, dannye), al, SNIMOK_SHA)
+    with pytest.raises(Z.Otkaz, match="подпись не принята"):
+        Z.proverit(dannye, sig, al, DIG)
+    dn = Z.kanon({**t, "proverki": {"zapisannye": {"ok": False}}})
+    with pytest.raises(Z.Otkaz, match="не зелёные"):
+        Z.proverit_try(dn, Z.podpis_bajtov(dn, d / Z.KLYUCH, Z.NAMESPACE_TRY), al, SNIMOK_SHA)
+
+
+def test_try_zelenyj_zapis_otkazy():
+    ok = {"zapisannye": (True, "12/12")}
+    for args, why in (((SNIMOK_SHA, "otnositelnyj/put", SHA2, [], None, ok), "не абсолютный"),
+                      ((SNIMOK_SHA, "/a/../b", SHA2, [], None, ok), "не абсолютный"),
+                      (("abc", "/a", SHA2, [], None, ok), "не 64 hex"),
+                      ((SNIMOK_SHA, "/a", "abc", [], None, ok), "не 40 hex"),
+                      ((SNIMOK_SHA, "/a", SHA2, [], None, {"zapisannye": (False, "3/12")}), "не зелёный"),
+                      ((SNIMOK_SHA, "/a", SHA2, [], None, {}), "не зелёный")):
+        with pytest.raises(Z.Otkaz, match=why):
+            Z.zapis_try(*args, "t")
