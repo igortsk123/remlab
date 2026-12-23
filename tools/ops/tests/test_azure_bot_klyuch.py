@@ -596,6 +596,32 @@ def test_stop_podtverzhdeno_snimaet_contributor_i_gasit_tolko_remlab(tmp_path):
     assert 'Вернуть контроллеру право может только владелец' in o and NOVYJ not in o
 
 
+def test_stop_snimaet_tolko_contributor_kontrollera(tmp_path):
+    """Из ролей контроллера уходит только Contributor; его Reader и Contributor другого входа остаются."""
+    mir, b = stop_mir(tmp_path, eshche_sp_contributor=True)
+    mir.dobavit('ktl-reader', SP_KTL, B.READER, G)
+    b.obrabotat(cb('stop'))
+    b.obrabotat(cb('stop_da'))
+    ostalos = {(r['principal'], r['rol']) for r in mir.roli.values()}
+    assert (SP_KTL, B.READER) in ostalos and ('eeeeeeee-0000-4000-8000-00000000000e', B.CONTRIBUTOR) in ostalos
+    assert (SP_KTL, B.CONTRIBUTOR) not in ostalos and mir.snyatij == 1
+
+
+def test_vtoroj_klyuch_sohranit_upal_offset_ne_dvigaetsya(tmp_path):
+    """Долг удаления не записался на диск — offset возвращается назад: Telegram отдаст сообщение снова, а не потеряет."""
+    mir = Mir(delete_ok=False, tg_send_ok=False)
+    mir.obnovleniya = [upd(JSON_KLYUCH, mid=9) | {'update_id': 50}]
+    b, _ = bot(tmp_path, mir)
+    disk = {'offset': 50, 'v_rabote': {'msg': 5, 'etap': 'ne_udalil', 'zapisi': []}}
+
+    def sohranit(s):
+        if 9 in s.get('dolg_udalit', []):
+            raise OSError('диск')
+    with pytest.raises(OSError):
+        b.opros(disk, sohranit=sohranit)
+    assert disk['offset'] == 50 and 9 not in disk.get('dolg_udalit', [])
+
+
 def test_stop_podtverzhdenie_odnorazovoe_i_srok(tmp_path):
     mir, b = stop_mir(tmp_path)
     b.obrabotat(cb('stop'))
@@ -708,7 +734,9 @@ def test_instrukciya_ustanovki_ne_pokazyvaet_sekrety_i_ostanavlivaetsya():
                    'install -o remlab-guard -g remlab-guard -m 400 /home/pakar'):
         assert plohoe not in kod, plohoe
     assert '; break' not in kod and 'break; }' not in kod  # `break` останавливал только цикл — установка шла дальше
-    assert kod.count('exit 1') >= 3 and '&& sudo systemctl daemon-reload' in kod
+    stop = [s for s in kod.splitlines() if '— СТОП' in s and not s.lstrip().startswith('#')]
+    assert len(stop) == 3 and all('exit 1' in s for s in stop), stop  # каждая из трёх ошибок установки останавливает ВСЁ
+    assert '&& sudo systemctl daemon-reload' in kod
     assert 'read -rs' in kod and 'proverka_dostupa.py' in kod
     assert 'Блок 3 — директор теряет доступ' in ust and 'GUARD_CLIENT_ID' in ust
 
