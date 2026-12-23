@@ -149,7 +149,7 @@ def hvost(s) -> str:
 
 # ── карантин учётки (владелец TG 4826, 23.12: «балансировщик должен переключать в случае ЛЮБОЙ ошибки на другую учётку») ───────────────────────
 # Любая неудача вызова — следующая учётка в этом же вызове (run_claude). Карантин — чтобы следующие вызовы не начинались с заведомо мёртвой: ставится сразу при «подписка не оплачена»
-# и после неудачи, если ДРУГАЯ учётка этот же вызов выполнила (значит, виновата учётка, а не запрос). Нет ни одной вне карантина — пробуем и те, что в нём (вдруг ожили).
+# и после неудачи, если ДРУГАЯ учётка этот же вызов выполнила (значит, виновата учётка, а не запрос). Все в карантине — учётки нет: задание /try идёт на API сразу, не ждёт (владелец TG 4848).
 KARANTIN_TTL_MIN_DEFAULT = 30
 KARANTIN_SKIP = 'карантин'
 
@@ -360,14 +360,10 @@ def pick(rules: dict | None = None, env=None, run=subprocess.run, now: float | N
         if name in order:
             order.remove(name)
             skipped[name] = '%s (с %s UTC)' % (VHOD_SKIP, time.strftime('%H:%M', time.gmtime(t)))
-    kar = karantin_marked(rules, now)                   # карантин (любая прочая неудача): не берём, пока есть из кого выбрать; нет никого — пробуем и их
-    if kar and order:
-        vne = [n for n in order if n not in kar]
-        if vne:
-            for n in order:
-                if n in kar:
-                    skipped[n] = '%s: %s (с %s UTC)' % (KARANTIN_SKIP, kar[n].get('why') or 'сбой', time.strftime('%H:%M', time.gmtime(float(kar[n]['t']))))
-            order = vne
+    kar = karantin_marked(rules, now)                   # карантин (оплата, прочий сбой при ответе другой учётки): не берём; все в карантине — «учётки нет» (/try → API)
+    for n in [n for n in order if n in kar]:
+        order.remove(n)
+        skipped[n] = '%s: %s (с %s UTC)' % (KARANTIN_SKIP, kar[n].get('why') or 'сбой', time.strftime('%H:%M', time.gmtime(float(kar[n]['t']))))
     blocked = not order
     best = blocked_best(states, th) if blocked else next(s for s in states if s['name'] == order[0])
     return {'order': order, 'best': best, 'skipped': skipped, 'zapasy': zapasy(states), 'states': states, 'blocked': blocked}
@@ -595,11 +591,27 @@ def otvet_net_uchetki(out: str) -> str | None:
     return res if res.startswith((OTVET_NET_UCHETKI, OTVET_NET_ZAPASA)) else None
 
 
+def vse_otkazali(out: str) -> str | None:
+    """Ответ `run_claude`: перебор был (в строке `uchetka` есть попытки) и НИ ОДНА учётка не ответила (оплата, вход, лимит, ssh, нет программы, прочий сбой) → сводка «учётка — причина»;
+    иначе None. По ней задание /try уходит на API сразу (владелец TG 4848: при ЛЮБОЙ ошибке подписочных учёток — API, не ждать)."""
+    for ln in out.splitlines():
+        try:
+            ev = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get('type') == 'uchetka':
+            tr = [t for t in (ev.get('popytki') or []) if isinstance(t, dict)]
+            if tr and not any(t.get('itog') == 'ok' for t in tr):
+                return '; '.join('%s — %s' % (t.get('uchetka'), t.get('prichina') or t.get('itog')) for t in tr)
+    return None
+
+
 def perehod_na_api(argv: list[str], data: str, why: str) -> int:
     """Учётки нет — тот же вызов через шлюз Vercel (`api_opus`), строка в журнал выбора, сообщение владельцу в Telegram (не чаще раза в час). На подписку — со следующего вызова,
     как только учётка освободится: решение берётся на каждый вызов, ничего не запоминается."""
     import api_opus
     journal({'режим': 'вызов', 'итог': 'нет учётки — шлюз Vercel', 'ошибка': why})
+    sys.stderr.write('uchetki: ушло на API: %s\n' % why)                    # строка в журнал воркера/раннера: куда ушло и почему (владелец TG 4848)
     api_opus.soobshchit_perehod(why)
     return api_opus.otdat(*api_opus.vyzov(argv, data))
 
@@ -615,7 +627,7 @@ def main_claude(argv: list[str]) -> int:
         if '-p' in argv:
             data = sys.stdin.buffer.read().decode('utf-8')
             rc, out, err = run_claude(argv, data)
-            why = otvet_net_uchetki(out)
+            why = otvet_net_uchetki(out) or vse_otkazali(out)       # rc не смотрим: пустой ответ с rc=0 — тоже отказ учётки
             if why and api_opus.mozhno_bez_uchetok(argv):
                 return perehod_na_api(argv, data, why)
         else:

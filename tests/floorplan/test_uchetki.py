@@ -689,13 +689,28 @@ def test_all_past_due_is_clear_refusal_like_all_logins_expired(tmp_path):
     assert len((tmp_path / 'trevogi.log').read_text(encoding='utf-8').splitlines()) == 2
 
 
-def test_quarantine_never_locks_everyone_out():
+def test_all_quarantined_means_no_account_so_try_goes_to_api_not_waiting(monkeypatch):
     for n in 'ab':
-        U.karantin_mark(n, 'сбой', rules(), NOW)
+        U.karantin_mark(n, 'подписка не оплачена (past due)', rules(), NOW)
     f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': ok_out, 'b': ok_out})
     rc, out, _ = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW + 5)
-    assert rc == 0 and [c[0] for c in f.calls] == ['a']          # все в карантине — пробуем их (вдруг ожили), вызов не отказывает заранее
-    assert U.karantin_marked(rules(), NOW + 6).get('a') is None                                   # ответила — снята
+    assert rc == 1 and f.calls == []                                                              # на мёртвые учётки не звоним
+    why = U.otvet_net_uchetki(out)
+    assert why and why.startswith(U.OTVET_NET_ZAPASA) and 'карантин: подписка не оплачена' in why   # тот же признак «учётки нет»: задание /try уйдёт на API (владелец TG 4848)
+    real = U.net_uchetok.__wrapped__                                                              # и на старте задания: сразу API, а не «подписка»
+    assert 'карантин' in real(rules(('a', 'b')), {}, Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}), NOW + 5)
+    assert real(rules(('a', 'b')), {}, Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}), NOW + 1900) is None   # срок вышел — подписка снова
+
+
+def test_vse_otkazali_reads_attempts_from_stream():
+    f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': SimpleNamespace(returncode=7, stdout='', stderr='boom-a'), 'b': limit_event_out})
+    rc, out, _ = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW)
+    why = U.vse_otkazali(out)
+    assert rc != 0 and why and 'a — boom-a' in why and 'b — ' in why                              # сбой и лимит вперемешку: ни одна не ответила
+    f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': SimpleNamespace(returncode=7, stdout='', stderr='boom-a'), 'b': ok_out})
+    rc, out, _ = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW + 3600)
+    assert rc == 0 and U.vse_otkazali(out) is None                                                # b ответила — API не нужен
+    assert U.vse_otkazali(ok_out().stdout) is None and U.vse_otkazali('') is None                 # потока перебора нет — нечего решать
 
 
 def test_agent_parses_past_due_text_and_leaves_normal_answers_alone():

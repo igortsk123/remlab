@@ -102,6 +102,7 @@ def _zhurnal_perehoda(why: str, kto: str) -> None:
     try:
         import uchetki
         uchetki.journal({'режим': 'вызов', 'итог': 'нет учётки — шлюз Vercel', 'кто': kto, 'ошибка': why})
+        sys.stderr.write('api_opus: ушло на API (%s): %s\n' % (kto, why))     # строка в журнал воркера
     except Exception:  # noqa: BLE001
         pass
 

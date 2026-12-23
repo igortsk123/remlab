@@ -663,3 +663,67 @@ def test_prichina_sboya_svyazi_s_tekstom_bez_tokena():
     assert 'OSError' in m and 'failed' in m and TOK not in m and TOK.split(':')[0] not in m and 'bot***' in m and len(m) < 220
     assert e.value.__cause__ is None
     assert TM.prichina(ValueError('x ' + TOK), TOK) == 'ValueError: x ***'
+
+
+# ── любая ошибка подписочных учёток — сразу API, не ждать (владелец TG 4848, 23.12) ─────────────────────────────────────────────
+
+_RUN_CLAUDE = U.run_claude                                                                    # настоящий перебор (тесты ниже подменяют U.run_claude)
+
+
+def _perebor(kinds):
+    """Выход `run_claude` при заданных ответах учёток a, b…: (rc, поток) — через настоящий перебор, подделка вместо claude."""
+    from types import SimpleNamespace as NS
+    rl = {'porog': {'pyat_chasov': 100, 'nedelya': 100, 'predpochtenie_pyat_chasov': 100, 'predpochtenie_nedelya': 100}, 'tajmaut_schetchika_s': 5,
+          'uchetki': [{'name': n, 'enabled': True, 'host': 'u@h-%s' % n, 'home': '/h', 'cwd': '/h/c', 'claude': '/h/claude', 'limit': '/h/limit'} for n in kinds]}
+
+    def run(cmd, **kw):
+        h = next(c.split('@')[1][2:] for c in cmd if c.startswith('u@h-'))
+        if cmd[-1].endswith('--chisla'):
+            return NS(returncode=0, stdout='1 4102444800 1 4102444800\n', stderr='')
+        return kinds[h]
+    rc, out, err = _RUN_CLAUDE(['-p'], 'x', rl, env={}, run=run, now=1_800_000_000.0)
+    return rc, out, err
+
+
+PAST = "Claude Code can't use your Claude subscription, usually because a payment is past due"
+
+
+@pytest.mark.parametrize('kinds', [
+    {'a': SimpleNamespace(returncode=1, stdout=json.dumps({'type': 'result', 'is_error': True, 'result': PAST}) + '\n', stderr='')},
+    {'a': SimpleNamespace(returncode=7, stdout='', stderr='boom'), 'b': SimpleNamespace(returncode=255, stdout='', stderr='ssh: no route')},
+    {'a': SimpleNamespace(returncode=1, stdout=json.dumps({'type': 'result', 'is_error': True, 'result': 'usage limit reached'}) + '\n', stderr=''),
+     'b': SimpleNamespace(returncode=0, stdout='', stderr='')},
+], ids=['оплата', 'сбой+ssh', 'лимит+пусто'])
+def test_all_subscription_accounts_failed_any_way_goes_to_api_with_log_line(monkeypatch, capsys, perehod, kinds):
+    rc, out, err = _perebor(kinds)
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (rc, out, err))
+    stdin(monkeypatch, data())
+    got = vyzov_stub(monkeypatch)
+    assert U.main_claude(argv()) == 0 and len(got) == 1                                                    # то же задание, тот же вход — по API
+    cap = capsys.readouterr()
+    assert cap.out == 'API-OTVET\n' and 'ушло на API: ' in cap.err                                         # строка в журнал воркера
+    assert len(perehod) == 1 and all(n in perehod[0] for n in kinds)                                       # причина по каждой учётке в сообщении
+
+
+def test_api_line_in_worker_log_names_reason(monkeypatch, capsys, perehod):
+    rc, out, err = _perebor({'a': SimpleNamespace(returncode=7, stdout='', stderr='boom')})
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (rc, out, err))
+    stdin(monkeypatch, data())
+    vyzov_stub(monkeypatch)
+    U.main_claude(argv())
+    assert 'ушло на API: a — boom' in capsys.readouterr().err
+
+
+def test_one_account_answered_means_no_api_and_not_try_task_never_pays(monkeypatch, capsys, perehod):
+    ok = SimpleNamespace(returncode=0, stdout=json.dumps({'type': 'result', 'is_error': False, 'result': 'готово'}) + '\n', stderr='')
+    rc, out, err = _perebor({'a': SimpleNamespace(returncode=7, stdout='', stderr='boom'), 'b': ok})
+    assert rc == 0
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (rc, out, err))
+    monkeypatch.setattr(A, 'vyzov', lambda *a, **k: (_ for _ in ()).throw(AssertionError('платно нельзя')))
+    stdin(monkeypatch, data())
+    assert U.main_claude(argv()) == 0 and perehod == []
+    rc, out, err = _perebor({'a': SimpleNamespace(returncode=7, stdout='', stderr='boom')})
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (rc, out, err))
+    monkeypatch.delenv('TRIAL_OPUS_ZADANIE')                                                                 # экзамен/мерка — не задание /try: по API не платим
+    stdin(monkeypatch, data())
+    assert U.main_claude(argv()) != 0 and perehod == []
