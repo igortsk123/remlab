@@ -49,6 +49,8 @@ export const PRESETS = {
   ownerReview: (ip: string) => ({ paid: false, rules: [{ key: `owner-review:ip:${ip}`, limit: 600, windowSec: 600 }] }),
   pageEvent: (ip: string) => ({ paid: false, rules: [{ key: `page-event:ip:${ip}`, limit: 120, windowSec: 600 }] }),
   partnerReport: (ip: string) => ({ paid: false, rules: [{ key: `partner-report:ip:${ip}`, limit: 60, windowSec: 600 }] }),
+  // API партнёров v1 (план partner-api-01): страховка от перебора ключей с одного адреса; деньги и нагрузку держат лимит генераций и свой допуск
+  partnerApi: (ip: string) => ({ paid: false, rules: [{ key: `partner-api:ip:${ip}`, limit: 600, windowSec: 600 }] }),
   // Проба для агентов (agent-trial-01): загрузка плана — платный VLM на DEV, поэтому при сбое лимитера закрыто.
   // Суточный потолок на весь сайт (TRIAL_DAILY_CAP, 300) считается по созданным заданиям под замком в
   // `lib/trial/repo-create.ts` — счётчик здесь съедал бы потолок отказами (полная очередь, битый файл).

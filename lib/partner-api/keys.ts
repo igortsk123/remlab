@@ -1,0 +1,35 @@
+// Ключ API партнёра (план partner-api-01 v4 § «Ключи, допуск, приоритет»; v4 советника § 9): `rl_live_`/`rl_test_` + 32 случайных байта,
+// в базе только sha256 (`partner_keys.key_hash`, как ключи отчёта застройщика), одно право `api` (`partner_keys.scopes`; старые ключи — `report`).
+// Ключ показывается один раз — при выпуске; дальше его знает только партнёр.
+
+import { createHash, randomBytes } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { rows } from "@/lib/trial/sql";
+
+export const API_SCOPE = "api";
+export const KEY_RE = /^rl_(live|test)_[A-Za-z0-9_-]{43}$/;
+
+export type ApiPartner = { partnerId: string; mode: "test" | "live"; speed: "online" | "queue"; keyKind: "live" | "test" };
+
+export const apiKeyHash = (key: string): string => createHash("sha256").update(key).digest("hex");
+
+/** Новый ключ: сам ключ (отдать один раз) и его хеш (в базу). */
+export function newApiKey(kind: "live" | "test", gen: (n: number) => Buffer = randomBytes): { key: string; hash: string } {
+  const key = `rl_${kind}_${gen(32).toString("base64url")}`;
+  return { key, hash: apiKeyHash(key) };
+}
+
+/** `Authorization: Bearer <ключ>` → ключ нужного вида или null (ключ в адресе и в других заголовках не принимаем). */
+export function bearerKey(headers: Headers): string | null {
+  const m = /^Bearer (\S+)$/.exec(headers.get("authorization") ?? "");
+  return m && KEY_RE.test(m[1]!) ? m[1]! : null;
+}
+
+/** Партнёр по ключу: ключ активен, есть право `api`, партнёр не остановлен. Иначе null (ответ — 401 без подробностей). */
+export async function partnerByApiKey(key: string): Promise<ApiPartner | null> {
+  const [r] = await rows<{ partner_id: string; mode: "test" | "live"; speed: "online" | "queue" }>(sql`
+    select p.id as partner_id, p.mode, p.speed from partner_keys k join partners p on p.id = k.partner_id
+    where k.key_hash = ${apiKeyHash(key)} and k.active and ${API_SCOPE} = any(k.scopes) and not p.stopped limit 1`);
+  if (!r) return null;
+  return { partnerId: r.partner_id, mode: r.mode, speed: r.speed, keyKind: key.startsWith("rl_live_") ? "live" : "test" };
+}

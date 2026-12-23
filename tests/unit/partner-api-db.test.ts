@@ -1,0 +1,257 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type postgresT from "postgres";
+import type { TransactionSql } from "postgres";
+import type { SQL } from "drizzle-orm";
+import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
+import { png } from "./_trial-helpers";
+
+// API партнёров v1, ступень 1 на НАСТОЯЩЕЙ Postgres (план `.memory_bank/plans/partner-api-01.md` v4): ключ и право, приём через ручку,
+// повтор номера, лимит (резерв в транзакции, гонка за последнюю генерацию), изоляция партнёров, расчёт по итогу задания:
+// получилось — списано; «не план» (TG 4851 ❓306) и наш сбой — возврат; людям /try место не занимают.
+// Гоняется только при TEST_DATABASE_URL (CI — job с сервисом postgres), иначе пропускается.
+
+const URL = process.env.TEST_DATABASE_URL;
+const DIR = path.join(process.cwd(), ".vitest", `partner-api-db-${process.pid}`);
+
+type Lib = {
+  keys: typeof import("@/lib/partner-api/keys");
+  limit: typeof import("@/lib/partner-api/limit");
+  repo: typeof import("@/lib/trial/repo-worker");
+  create: typeof import("@/lib/trial/repo-create");
+  plans: typeof import("@/app/api/partner/v1/plans/route");
+  plan: typeof import("@/app/api/partner/v1/plans/[id]/route");
+  lim: typeof import("@/app/api/partner/v1/limit/route");
+};
+let L: Lib;
+let pg: ReturnType<typeof postgresT>;
+let dbLock: TrialDbLock | undefined;
+let ip = 0;
+
+async function partner(id: string, test = 10, extra: { stopped?: boolean; speed?: string } = {}): Promise<string> {
+  await pg`insert into partners (id, name, speed, stopped) values (${id}, ${id}, ${extra.speed ?? "online"}, ${extra.stopped ?? false})`;
+  const k = L.keys.newApiKey("test");
+  await pg`insert into partner_keys (key_hash, partner_id, scopes) values (${k.hash}, ${id}, ${["api"]})`;
+  if (test > 0) await L.limit.topup(id, "test", test);
+  return k.key;
+}
+
+function post(key: string | null, ref: string | null, bytes = png(2048), listing?: string): Promise<Response> {
+  const fd = new FormData();
+  if (ref !== null) fd.append("externalRef", ref);
+  if (listing) fd.append("listing", listing);
+  fd.append("file", new Blob([new Uint8Array(bytes)]), "plan.png");
+  const headers: Record<string, string> = { "x-forwarded-for": `10.1.${Math.floor(++ip / 200)}.${ip % 200}` };
+  if (key) headers.authorization = `Bearer ${key}`;
+  return L.plans.POST(new Request("http://app/api/partner/v1/plans", { method: "POST", body: fd, headers }));
+}
+const get = (key: string, id: string) => L.plan.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}` } }), { params: Promise.resolve({ id }) });
+const limit = async (key: string) => (await (await L.lim.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}` } }))).json()) as
+  { mode: string; remaining: number; total: number; reserved: number };
+const ledger = (jobId: string) => pg`select kind, qty from partner_limit_ledger where job_id = ${jobId} order by id`;
+
+describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
+  beforeAll(async () => {
+    dbLock = await lockTrialDb(URL!);
+    process.env.DATABASE_URL = URL;
+    process.env.TRIAL_DIR = DIR;
+    const postgres = (await import("postgres")).default;
+    pg = postgres(URL!, { max: 2, onnotice: () => undefined });
+    const initDir = path.join(process.cwd(), "db/init");
+    await pg.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(2026110999)`;
+      for (const f of (await fs.readdir(initDir)).filter((n) => /^\d{3}-.*\.sql$/.test(n) && !n.startsWith("002-")).sort()) {
+        await tx.unsafe(await fs.readFile(path.join(initDir, f), "utf8"));
+      }
+    });
+    L = {
+      keys: await import("@/lib/partner-api/keys"),
+      limit: await import("@/lib/partner-api/limit"),
+      repo: await import("@/lib/trial/repo-worker"),
+      create: await import("@/lib/trial/repo-create"),
+      plans: await import("@/app/api/partner/v1/plans/route"),
+      plan: await import("@/app/api/partner/v1/plans/[id]/route"),
+      lim: await import("@/app/api/partner/v1/limit/route"),
+    };
+  }, TRIAL_DB_LOCK_WAIT_MS);
+
+  beforeEach(async () => {
+    await pg`delete from partner_limit_ledger`;
+    await pg`delete from trial_jobs`;
+    await pg`delete from partner_keys where 'api' = any(scopes)`;
+    await pg`delete from partners`;
+    await pg`delete from rate_limits where key like 'partner-api%'`;
+    await fs.rm(DIR, { recursive: true, force: true });
+    await fs.mkdir(DIR, { recursive: true });
+    delete process.env.PARTNER_QUEUE_MAX;
+  });
+
+  afterAll(async () => {
+    await pg?.end();
+    await dbLock?.release();
+    await fs.rm(DIR, { recursive: true, force: true });
+    delete process.env.DATABASE_URL;
+  });
+
+  it("ключ: нет / чужого вида / отозван / без права api / партнёр остановлен → 401; задание не создаётся, файл не остаётся", async () => {
+    const key = await partner("p-one");
+    expect((await post(null, "r1")).status).toBe(401);
+    expect((await post("rl_test_" + "x".repeat(43), "r1")).status).toBe(401);
+    const report = L.keys.newApiKey("live");
+    await pg`insert into partner_keys (key_hash, partner_id) values (${report.hash}, 'p-one')`;    // старый ключ отчёта: scopes = {report}
+    expect((await post(report.key, "r1")).status).toBe(401);
+    await pg`update partners set stopped = true where id = 'p-one'`;
+    expect((await post(key, "r1")).status).toBe(401);
+    await pg`update partners set stopped = false where id = 'p-one'`;
+    await pg`update partner_keys set active = false where partner_id = 'p-one'`;
+    const r = await post(key, "r1");
+    expect(r.status).toBe(401);
+    expect(r.headers.get("www-authenticate")).toBe("Bearer");
+    expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(0);
+    expect(await fs.readdir(DIR)).toEqual([]);
+  });
+
+  it("приём: 201, резерв −1 в журнале, задание помечено партнёром и режимом; страница /try задания закрыта ключом; согласие и текст не нужны", async () => {
+    const key = await partner("p-one", 10, { speed: "queue" });
+    const r = await post(key, "ad-1");
+    expect(r.status).toBe(201);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    const b = (await r.json()) as { id: string; externalRef: string; status: string; remaining: number };
+    expect(b).toMatchObject({ externalRef: "ad-1", status: "queued", remaining: 9 });
+    const [j] = await pg`select partner_id, partner_ref, partner_speed, edit_key_hash, by_machine, input_path from trial_jobs where id = ${b.id}`;
+    expect(j).toMatchObject({ partner_id: "p-one", partner_ref: "ad-1", partner_speed: "queue", by_machine: false });
+    expect(j!.edit_key_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(await fs.readdir(DIR)).toEqual([j!.input_path]);
+    expect(await ledger(b.id)).toEqual([{ kind: "reserve", qty: -1 }]);
+    expect(await limit(key)).toEqual({ mode: "test", remaining: 9, total: 10, reserved: 1 });
+  });
+
+  it("повтор того же номера с тем же файлом — тот же заказ (200), второго резерва нет; другой файл с тем же номером — 422", async () => {
+    const key = await partner("p-one");
+    const a = (await (await post(key, "same")).json()) as { id: string };
+    const again = await post(key, "same");
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { id: string }).id).toBe(a.id);
+    const other = await post(key, "same", png(4096));
+    expect(other.status).toBe(422);
+    expect(((await other.json()) as { error: string }).error).toBe("ref_conflict");
+    expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(1);
+    expect((await limit(key)).remaining).toBe(9);
+    expect((await fs.readdir(DIR)).length).toBe(1);                 // отказанные `.part` удалены
+    expect((await post(key, "bad ref!")).status).toBe(400);
+    expect((await post(key, null)).status).toBe(400);
+  });
+
+  it("лимит: два одновременных запроса на последнюю генерацию → одно задание и один 402; повтор принятого номера проходит и при нуле", async () => {
+    const key = await partner("p-one", 1);
+    const [a, b] = await Promise.all([post(key, "x1", png(2048)), post(key, "x2", png(3000))]);
+    expect([a.status, b.status].sort()).toEqual([201, 402]);
+    const lost = a.status === 402 ? a : b;
+    expect(await lost.json()).toEqual({ error: "limit_exhausted", message: "лимит истёк" });
+    expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(1);
+    expect(await limit(key)).toMatchObject({ remaining: 0, reserved: 1 });
+    const won = a.status === 201 ? "x1" : "x2";
+    expect((await post(key, won, won === "x1" ? png(2048) : png(3000))).status).toBe(200);
+  });
+
+  it("резерв держит строку партнёра до конца транзакции: вторая на последнюю генерацию ждёт и получает «лимит истёк» (точная гонка)", async () => {
+    await partner("p-one", 1);
+    const { PgDialect } = await import("drizzle-orm/pg-core");
+    const dialect = new PgDialect();
+    // та же функция `reserve`, что у ручки, — на своём соединении теста, чтобы держать транзакцию открытой
+    const ex = (tx: TransactionSql) => ({ execute: async (s: SQL) => {
+      const c = dialect.sqlToQuery(s);
+      return tx.unsafe(c.sql, c.params as never[]);
+    } }) as unknown as Parameters<typeof L.limit.reserve>[0];
+    let release!: () => void;
+    const hold = new Promise<void>((r) => { release = r; });
+    let reservedA!: (v: unknown) => void;
+    const aReserved = new Promise((r) => { reservedA = r; });
+    const a = pg.begin(async (tx) => {
+      const r = await L.limit.reserve(ex(tx), "p-one", "job-a");
+      reservedA(r);
+      await hold;
+      return r;
+    });
+    expect(await aReserved).toMatchObject({ ok: true, remaining: 0 });
+    let bDone = false;
+    const b = pg.begin((tx) => L.limit.reserve(ex(tx), "p-one", "job-b")).finally(() => { bDone = true; });
+    try {
+      await new Promise((r) => setTimeout(r, 400));
+      expect(bDone).toBe(false);                                                             // (−) без `for update` B прошёл бы сразу
+    } finally {
+      release();
+    }
+    await a;
+    expect(await b).toEqual({ ok: false, error: "limit_exhausted" });
+    expect((await pg`select count(*)::int as n from partner_limit_ledger where kind = 'reserve'`)[0]!.n).toBe(1);
+  });
+
+  it("изоляция: чужое задание и несуществующее — одинаково 404; лимит — только свой", async () => {
+    const k1 = await partner("p-one");
+    const k2 = await partner("p-two", 3);
+    const { id } = (await (await post(k1, "mine")).json()) as { id: string };
+    expect((await get(k1, id)).status).toBe(200);
+    const foreign = await get(k2, id);
+    expect(foreign.status).toBe(404);
+    expect(await foreign.json()).toEqual({ error: "not_found", message: "нет такой планировки" });
+    expect((await get(k2, "../../etc/passwd")).status).toBe(404);
+    expect((await limit(k2)).remaining).toBe(3);
+  });
+
+  it("итог задания: получилось — charge (списано); «не план» — refund, лимит вернулся; повтор расчёта не двоит; ошибка наружу — из закрытого списка", async () => {
+    const key = await partner("p-one", 5);
+    const { id: okId } = (await (await post(key, "ok")).json()) as { id: string };
+    const { id: npId } = (await (await post(key, "np", png(3000))).json()) as { id: string };
+    const take = async (id: string) => {
+      for (;;) {
+        const c = await L.repo.claim("w-papi");
+        if (!c) throw new Error("нет задания");
+        if (c.id === id) return c;
+        await L.repo.failJob({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, code: "waiting_capacity", retryable: true, retryAfterSec: 600 });
+      }
+    };
+    const a = await take(okId);
+    expect(await L.repo.acceptResult({ id: a.id, attempt: a.attempt, leaseToken: a.leaseToken }, JSON.stringify({ version: 1 }), "f".repeat(64))).toBe("ok");
+    expect(await ledger(okId)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }]);
+    await pg`update trial_jobs set next_run_at = now() where id = ${npId}`;
+    const n = await take(npId);
+    expect(await L.repo.failJob({ id: n.id, attempt: n.attempt, leaseToken: n.leaseToken, code: "not_plan", retryable: false, detail: "Gemini: plan=no, kind=room_photo" })).toBe("failed");
+    expect(await ledger(npId)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
+    expect(await limit(key)).toEqual({ mode: "test", remaining: 4, total: 5, reserved: 0 });   // 5 − 1 списано; «не план» не списан
+    expect(await L.limit.settleAll()).toBe(0);                                              // всё уже рассчитано — второй раз ничего
+    await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values ('p-one', 'refund', 1, ${okId}) on conflict do nothing`;
+    expect((await ledger(okId)).length).toBe(2);                                           // (−) второй расчёт того же задания отброшен индексом
+    const v = (await (await get(key, npId)).json()) as Record<string, unknown>;
+    expect(v).toEqual({ id: npId, externalRef: "np", status: "failed", error: "not_plan", createdAt: expect.any(String),
+      finishedAt: expect.any(String), expiresAt: expect.any(String) });
+    expect(JSON.stringify(v)).not.toContain("Gemini");
+    expect(((await (await get(key, okId)).json()) as { status: string }).status).toBe("ready");
+  });
+
+  it("сверка settleAll: задание партнёра завершилось без расчёта (расчёт не дошёл) — рассчитывается; задания людей не трогает", async () => {
+    const key = await partner("p-one", 2);
+    const { id } = (await (await post(key, "s")).json()) as { id: string };
+    await pg`update trial_jobs set status = 'failed', error_code = 'pipeline_error', finished_at = now() where id = ${id}`;
+    expect(await L.limit.settleAll()).toBe(1);
+    expect(await ledger(id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
+    expect((await limit(key)).remaining).toBe(2);
+    expect((await pg`select count(*)::int as n from partner_limit_ledger where job_id is not null and partner_id <> 'p-one'`)[0]!.n).toBe(0);
+  });
+
+  it("свой допуск: задания партнёров не занимают очередь людей /try и наоборот; полная очередь партнёров — 503 с Retry-After", async () => {
+    const key = await partner("p-one", 10);
+    process.env.PARTNER_QUEUE_MAX = "2";
+    expect((await post(key, "q1")).status).toBe(201);
+    expect((await post(key, "q2", png(2100))).status).toBe(201);
+    const full = await post(key, "q3", png(2200));
+    expect(full.status).toBe(503);
+    expect(full.headers.get("retry-after")).toBe("120");
+    expect((await limit(key)).remaining).toBe(8);                                           // отказ по очереди резерва не берёт
+    const prevQ = process.env.TRIAL_QUEUE_MAX;
+    process.env.TRIAL_QUEUE_MAX = "1";
+    expect(await L.create.admissionPrecheck(process.env)).toBe("ok");                      // два задания партнёра в очереди — люди проходят
+    if (prevQ === undefined) delete process.env.TRIAL_QUEUE_MAX; else process.env.TRIAL_QUEUE_MAX = prevQ;
+  });
+});

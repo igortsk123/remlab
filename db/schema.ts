@@ -586,8 +586,42 @@ export const partnerKeys = pgTable(
     label: text("label"),
     active: boolean("active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // право ключа (`db/init/067-partner-api.sql`): `report` — страница отчёта застройщика, `api` — API партнёров v1
+    scopes: text("scopes").array().notNull().default(sql`'{report}'`),
   },
   (t) => [index("partner_keys_partner_idx").on(t.partnerId)],
+);
+
+// API партнёров v1 (план partner-api-01 v4; `db/init/067-partner-api.sql`, запросы — `lib/partner-api/*`, сырой SQL).
+export const partners = pgTable("partners", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  mode: text("mode").notNull().default("test"),
+  speed: text("speed").notNull().default("online"),
+  email: text("email"),
+  domains: text("domains").array().notNull().default(sql`'{}'`),
+  stopped: boolean("stopped").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Журнал лимита генераций: остаток = сумма qty; на задание — один reserve и один charge/refund (уникальные индексы).
+export const partnerLimitLedger = pgTable(
+  "partner_limit_ledger",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    partnerId: text("partner_id").notNull().references(() => partners.id),
+    kind: text("kind").notNull(),
+    qty: integer("qty").notNull(),
+    priceRub: numeric("price_rub", { precision: 10, scale: 2 }),
+    jobId: text("job_id"),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("partner_limit_ledger_partner_idx").on(t.partnerId, t.createdAt),
+    uniqueIndex("partner_limit_ledger_reserve_uq").on(t.jobId).where(sql`kind = 'reserve'`),
+    uniqueIndex("partner_limit_ledger_settle_uq").on(t.jobId).where(sql`kind in ('charge', 'refund')`),
+  ],
 );
 
 // Журнал удаления по срокам хранения (план b2b-04, ADR-0268).
@@ -673,8 +707,13 @@ export const trialJobs = pgTable(
     komnatyGoAt: timestamp("komnaty_go_at", { withTimezone: true }),
     traceRunId: text("trace_run_id"),
     traceSeq: integer("trace_seq"),
+    // задание партнёра API (`db/init/067-partner-api.sql`): чей, его externalRef, режим очереди с карточки при приёме
+    partnerId: text("partner_id"),
+    partnerRef: text("partner_ref"),
+    partnerSpeed: text("partner_speed"),
   },
   (t) => [
+    uniqueIndex("trial_jobs_partner_ref_uq").on(t.partnerId, t.partnerRef).where(sql`partner_id is not null`),
     index("trial_jobs_queue_idx").on(t.status, t.nextRunAt),
     index("trial_jobs_lease_idx").on(t.leaseUntil).where(sql`status = 'running'`),
     index("trial_jobs_hash_idx").on(t.inputHash),

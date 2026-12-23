@@ -1,0 +1,46 @@
+import { promises as fs } from "node:fs";
+import { EXTERNAL_REF_RE, partnerStatus } from "@/contracts/partner-api";
+import { papiFail, papiJson, partnerOf } from "@/lib/partner-api/http";
+import { acceptPartnerUpload, partnerJob, type Accept } from "@/lib/partner-api/repo";
+import { randomJobId } from "@/lib/token";
+import { trialDir } from "@/lib/trial/config";
+import { receiveUpload } from "@/lib/trial/upload";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+// Приём планировки от партнёра (план `.memory_bank/plans/partner-api-01.md` v4 § «Ручки v1» п. 1): multipart `file` (JPEG/PNG/WebP/PDF ≤ 15 МБ,
+// тип по содержимому — `lib/trial/upload.ts`), `externalRef` (номер партнёра, без ПДн), необязательно `listing` (текст объявления).
+// Режим очереди (`online`/`queue`) — из карточки партнёра, не из запроса (TG 4813). Повтор того же номера с тем же файлом — тот же заказ (200),
+// даже при полной очереди и кончившемся лимите; другой файл с тем же номером — 422. Лимит кончился — 402 «лимит истёк», задания нет.
+// Дальше — конвейер /try как есть; «не план» (решает Gemini на первом шаге) и наш сбой генерацию не списывают (TG 4851).
+export async function POST(req: Request): Promise<Response> {
+  const who = await partnerOf(req);
+  if ("res" in who) return who.res;
+  const id = randomJobId();
+  const dir = trialDir();
+  const up = await receiveUpload(req, dir, id, { partner: true });
+  if (!up.ok) return papiJson({ error: up.error }, up.status);
+  const ref = up.externalRef ?? "";
+  if (!EXTERNAL_REF_RE.test(ref)) {
+    await fs.rm(up.partPath, { force: true }).catch(() => undefined);
+    return papiFail(400, "bad_ref");
+  }
+  let a: Accept;
+  try {
+    a = await acceptPartnerUpload(up, id, dir, who.partner, ref);
+  } catch {
+    return papiFail(500, "internal");
+  }
+  switch (a.kind) {
+    case "new": return papiJson({ id: a.id, externalRef: ref, status: "queued", remaining: a.remaining }, 201);
+    case "same": {
+      const j = await partnerJob(who.partner.partnerId, a.id);
+      return papiJson({ id: a.id, externalRef: ref, status: partnerStatus(j?.status ?? "queued"), remaining: null }, 200);
+    }
+    case "ref_conflict": return papiFail(422, "ref_conflict");
+    case "limit_exhausted": return papiFail(402, "limit_exhausted");
+    case "stopped": return papiFail(401, "unauthorized");
+    case "busy": return papiFail(503, "busy", { "Retry-After": "120" });
+  }
+}

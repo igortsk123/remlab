@@ -17,10 +17,11 @@ import type { Staged } from "@/lib/trial/upload";
 const LOCK_KEY = 2026110908; // advisory-замок допуска заданий пробы
 export type Admission = "ok" | "busy" | "daily_cap";
 
-// задание, ждущее «Далее» на экране таблицы (С1), очередь не занимает — человек может думать сколько угодно
+// задание, ждущее «Далее» на экране таблицы (С1), очередь не занимает — человек может думать сколько угодно.
+// Задания партнёров API (`partner_id`) — свой допуск (`lib/partner-api/repo.ts`, план partner-api-01 § «Ключи, допуск, приоритет»): людям /try место не занимают.
 const COUNTS = sql`select count(*) filter (where status = 'queued' and ${notWaiting()})::int as queued,
   count(*) filter (where created_at > now() - interval '24 hours')::int as day
-  from trial_jobs where status = 'queued' or created_at > now() - interval '24 hours'`;
+  from trial_jobs where partner_id is null and (status = 'queued' or created_at > now() - interval '24 hours')`;
 
 /** `own` — наша машина (`lib/trial/own-key.ts`): суточный потолок сайта не проверяем, очередь — да. */
 function decide(c: { queued: number; day: number } | undefined, env: NodeJS.ProcessEnv, own: boolean): Admission {

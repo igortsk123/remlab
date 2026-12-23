@@ -15,7 +15,10 @@ import { LISTING_REQUIRED, listingFilled } from "@/lib/trial/listing-rule";
 import { HeicUnreadable, heicToJpeg, isHeic, readHead } from "@/lib/trial/heic";
 import { sniffMime, type TrialMime } from "@/lib/trial/storage";
 
-export type Staged = { partPath: string; mime: TrialMime; bytes: number; inputHash: string; listing: string | null };
+export type Staged = { partPath: string; mime: TrialMime; bytes: number; inputHash: string; listing: string | null; externalRef?: string };
+/** Приём от партнёра по ключу API (план partner-api-01 § «Ручки v1»): согласие — договором, а не галочкой; текст объявления необязателен;
+ *  номер партнёра — поле `externalRef` (проверка вида — у ручки). Файл, лимиты и сигнатура — те же, что у человека. */
+export type UploadMode = { partner?: boolean };
 export type UploadError = { status: number; error: string };
 export type UploadOutcome = ({ ok: true } & Staged) | ({ ok: false } & UploadError);
 
@@ -51,7 +54,7 @@ async function toJpegFile(partPath: string): Promise<Buffer> {
   return jpg;
 }
 
-export async function receiveUpload(req: Request, dir: string, id: string): Promise<UploadOutcome> {
+export async function receiveUpload(req: Request, dir: string, id: string, mode: UploadMode = {}): Promise<UploadOutcome> {
   const ct = req.headers.get("content-type") ?? "";
   if (!/^multipart\/form-data/i.test(ct)) return { ok: false, status: 415, error: "multipart_required" };
   const declared = Number(req.headers.get("content-length"));
@@ -110,11 +113,12 @@ export async function receiveUpload(req: Request, dir: string, id: string): Prom
     if (!st.sawFile || st.bytes === 0) throw new Reject(400, "no_file");
     if (!mime) throw new Reject(415, "unsupported_type");
     if (listing.length > TRIAL_LISTING_MAX) throw new Reject(400, "listing_too_long");
-    if (!CONSENT_YES.has((fields.get("consent") ?? "").toLowerCase())) throw new Reject(400, "consent_required");
-    if (!listingFilled(listing)) throw new Reject(400, LISTING_REQUIRED);   // текст обязателен (TG 2725): обход формы не пройдёт
+    if (!mode.partner && !CONSENT_YES.has((fields.get("consent") ?? "").toLowerCase())) throw new Reject(400, "consent_required");
+    if (!mode.partner && !listingFilled(listing)) throw new Reject(400, LISTING_REQUIRED);   // текст обязателен (TG 2725): обход формы не пройдёт
     const fileSha = hash.digest("hex");
     const inputHash = createHash("sha256").update(`${fileSha}\n${listing}`).digest("hex");
-    return { ok: true, partPath, mime, bytes: st.bytes, inputHash, listing: listing || null };
+    const ref = mode.partner ? { externalRef: fields.get("externalRef") ?? "" } : {};
+    return { ok: true, partPath, mime, bytes: st.bytes, inputHash, listing: listing || null, ...ref };
   } catch (e) {
     st.dead = true;
     src.destroy(); // остаток тела не дочитываем (15 МБ+ мимо памяти и диска)
