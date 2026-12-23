@@ -182,6 +182,24 @@ def test_vosstanovlenie_posle_sboya(mir):
     assert projti(mir) == 0 and istoriya(mir)[-1]['faza'] == 'gotovo'
 
 
+
+def test_z8_r4_vosstanovlenie_zhurnal_ne_pishetsya_ne_padat(mir, tmp_path):
+    """З8/R4 (r5 круг 2): при восстановлении журнал ZHIVOY не открывается на запись — приёмщик не падает, итог «gotovo (восстановлено)»,
+    в причине — «журнал не дописан» (тип ошибки, без текста)"""
+    k = dict(mir['k'], journal=str(tmp_path / 'zhurnal-papka'))
+    os.makedirs(k['journal'])                     # open(..., 'a') на папку — IsADirectoryError (OSError)
+    mir['kp'].write_text(json.dumps(k))
+    mir['k'] = k
+    z = {'deystvie': 'vkl', 'nonce': 'e' * 32, 'snap': str(mir['v'] / NEW), 'sha': mir['sha_new'], 'prev_snap': str(mir['v'] / OLD),
+         'prev_sha': mir['sha_old'], 'sha_vorkera': REPO_SHA}
+    Path(k['istoriya'] + '.nachato').write_text(json.dumps(z))
+    mir['ptr'].write_text('%s\n%s\n' % (mir['v'] / NEW, mir['sha_new']))
+    assert projti(mir) == 0
+    h = istoriya(mir)
+    assert h[0]['faza'] == 'gotovo' and h[0]['vosstanovleno'] is True
+    assert 'журнал не дописан: IsADirectoryError' in h[0]['prichina']
+    assert not os.path.exists(k['istoriya'] + '.nachato')
+
 def test_vosstanovlenie_ukazatel_prezhnij_sorvano(mir):
     z = {'deystvie': 'vkl', 'nonce': 'd' * 32, 'snap': str(mir['v'] / NEW), 'sha': mir['sha_new'], 'prev_snap': str(mir['v'] / OLD), 'prev_sha': mir['sha_old']}
     Path(mir['k']['istoriya'] + '.nachato').write_text(json.dumps(z))

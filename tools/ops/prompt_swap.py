@@ -5,7 +5,8 @@
   ~/venvs/scout/bin/python tools/ops/prompt_swap.py --gemini <файл> --zapis --osnovanie "TG 4511" [--push]
   ключи: --versiya v5 (иначе берётся из имени файла) · --zadanie <папка задания /try для дыма>. Один запуск — один промпт.
   ОТКАТ — той же командой с прежней версией из каталога: --opus tools/floorplan/prompty/opus/v3.md --zapis --osnovanie "откат"
-  Z101 Г5: если меняется снимок /try (Opus), --zapis — только с --podpis <решение кнопки владельца> (иначе СТОП до записи; zhivoy_set без неё — код 4).
+  Z101 Г5: если меняется снимок /try (Opus) и замок включён, --zapis — только с --podpis <решение кнопки владельца> (иначе СТОП до записи;
+  zhivoy_set без неё — код 4). Замка нет (до установки ворот) — переходный режим: zhivoy_set пишет с «ЗАМОК НЕ ВКЛЮЧЁН» (С9).
 
 ШАГИ. 1) файл проверен (не пуст, есть то, без чего код не разберёт ответ), версия свободна; 2) кандидат снимка = SHA ЖИВОГО снимка + только файлы промптов
 (git commit-tree, рабочая копия не меняется) → make_snapshot_sha; чужие правки main с промптом на сайт не уезжают; 3) кандидат против живого: отличаться вправе
@@ -253,6 +254,17 @@ def dym(repo, snap, zadanie, rabota, py, ozhidaem, private=None):
     return got
 
 
+def nuzhna_podpis(nashi, a, pointer):
+    """Г5 + С9 (приёмка r5, круг 2): замена, меняющая снимок /try, с --zapis без --podpis стопорится ДО записи и коммита, только
+    если замок включён (`ZS.zamok_vklyuchen`: папка замка или потраченная подпись) — тогда zhivoy_set всё равно дал бы код 4.
+    Замка нет — переходный режим до установки ворот: идём в zhivoy_set, он пропустит с громкой строкой «ЗАМОК НЕ ВКЛЮЧЁН»."""
+    return bool(nashi and a.zapis and not getattr(a, 'podpis', None) and ZS.zamok_vklyuchen(zamok_iz(a), pointer))
+
+
+def zamok_iz(a):
+    return os.path.abspath(getattr(a, 'zamok', None) or ZS.ZAMOK)
+
+
 def zapusk(cmd, chto):
     p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode != 0:
@@ -349,9 +361,10 @@ def zamena(a):
             cmd += ['--prompt-sha', P['sha256']]                       # замена заявлена: sha256 нового текста; без него zhivoy_set видит откат промпта и стопорит
         if getattr(a, 'podpis', None):
             cmd += ['--podpis', a.podpis]                              # Z101 Г5: решение кнопки владельца — zhivoy_set проверит и в сухом прогоне
+        cmd += ['--zamok', zamok_iz(a)]                                # тот же замок, по которому nuzhna_podpis решала (С9)
         return zapusk(cmd + (['--zapis'] if zapis else []), 'zhivoy_set')
 
-    if nashi and a.zapis and not getattr(a, 'podpis', None):          # Г5: без кнопки zhivoy_set vkl --zapis даст код 4 — не коммитить зря
+    if nuzhna_podpis(nashi, a, pointer):                               # Г5/С9: замок включён, без кнопки zhivoy_set vkl --zapis даст код 4 — не коммитить зря
         raise Stop('снимок /try меняется (%s): включение на прод — только с подписью кнопки владельца (--podpis), Z101 Г5. Без --zapis — сухой прогон'
                    % ', '.join(nashi))
     if nashi:
@@ -419,6 +432,7 @@ def main(argv=None):
     for k in ('--base-2234', '--base-2105', '--list'):
         ap.add_argument(k, help=argparse.SUPPRESS)
     ap.add_argument('--bez-pravok', action='store_true', help=argparse.SUPPRESS)
+    ap.add_argument('--zamok', help=argparse.SUPPRESS)   # папка замка zhivoy_set (по умолчанию ZS.ZAMOK; для тестов)
     t0 = time.time()
     try:
         rc = zamena(ap.parse_args(argv))

@@ -647,6 +647,15 @@ def test_s8_bez_vozvrata_posle_pervoj_podpisi(vor, tmp_path, capsys):
     assert "ЗАМОК НЕ ВКЛЮЧЁН" not in capsys.readouterr().out
 
 
+
+def test_z8_s2_visyachaya_ssylka_vmesto_papki_zamka_eto_zamok(vor, tmp_path, capsys):
+    """З8/S2 (r5 круг 2): папку замка подменили висячей ссылкой — это всё равно «замок включён» (lexists), не переходный режим"""
+    ssylka = tmp_path / "zamok-ssylka"
+    ssylka.symlink_to(tmp_path / "netu-takoj-papki")
+    assert ZS.zamok_vklyuchen(str(ssylka), str(vor["ptr"])) is True
+    assert ZS.main(vkl_args(vor, "--zapis", podpis=None, zamok=str(ssylka))) == 4
+    assert "ЗАМОК НЕ ВКЛЮЧЁН" not in capsys.readouterr().out and ne_zapisano(vor)
+
 def test_s8_suho_v_perehode_nichego_ne_pishet(vor, tmp_path):
     assert ZS.main(vkl_args(vor, podpis=None, zamok=str(tmp_path / "net"))) == 0 and ne_zapisano(vor)
 
