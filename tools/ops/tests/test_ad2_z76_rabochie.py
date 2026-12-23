@@ -257,8 +257,7 @@ def test_rabochij_zhdyot_direktora(tmp_path, rezh):
     R.obhod(str(tmp_path / 'a.sqlite'), now - timedelta(minutes=6), otvety={'router': otvet([d])}, rabochie=f)   # диалог виден с этого снимка, не со смены статуса 40 мин назад
     r = R.obhod(str(tmp_path / 'a.sqlite'), now, otvety={'router': otvet([w, d])}, rabochie=f)
     zhd = [x for x in r['stroki'] if 'ждёт директора' in x]
-    assert zhd == ['router · рабочий 2 ждёт директора 16 мин (Z76) — порог 5 мин [тень: не отправлено]',
-                   'router · рабочий 2 ждёт директора 16 мин (Z76) — порог 15 мин [тень: не отправлено]',
+    assert zhd == ['router · рабочий 2 ждёт директора 16 мин (Z76) — порог 15 мин [тень: не отправлено]',      # первый взгляд на 16-й минуте — одна строка за старший порог (круг 4 Б)
                    'router · r4 ждёт директора 6 мин — порог 5 мин [тень: не отправлено]'] and r['rabochie_zhdut'] == 2
     w2 = okno('%5', 'рабочий 2', status='idle', zapis=zap(vvod_ts=iso(1)))                          # директор ответил — не ждёт
     assert R.obhod(str(tmp_path / 'a.sqlite'), now, otvety={'router': otvet([w2, d])}, rabochie=f)['rabochie_zhdut'] == 1
@@ -367,4 +366,5 @@ def test_zamok_i_storozh_ne_povtoryaet(tmp_path, rezh):
     otv = {'router': otvet([okno('%1', 'r1', zapis=zap(poruch=[('t', 'brif', None, [])]))])}
     assert len(R.obhod(str(akt), at('12:00'), otvety=otv, povtor_min=60)['stroki']) == 1
     assert R.obhod(str(akt), at('12:01'), otvety=otv, povtor_min=60)['stroki'] == []    # та же строка за час — не дописывается
-    assert len(R.obhod(str(akt), at('13:05'), otvety=otv, povtor_min=60)['stroki']) == 1
+    assert R.obhod(str(akt), at('13:05'), otvety=otv, povtor_min=60)['stroki'] == []    # «нет номера Z» — раз в сутки на окно, не раз в час (круг 4 Д)
+    assert len(R.obhod(str(akt), at('12:02') + timedelta(days=1), otvety=otv, povtor_min=60)['stroki']) == 1

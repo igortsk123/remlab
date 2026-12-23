@@ -49,7 +49,15 @@ HRANIT_DNEJ = 7                      # снимки старше — удаля�
 STOIT_CH = 2.0                       # «стоит» задачи при vkl: ход старше 2 ч и окно задачи не в ходе
 ZHDYOT_MIN = (5, 10, 20)             # Т10.1: лист дел · окно директора · ❗ владельцу (директор 22.12, ❓4)
 RAB_ZHDYOT_MIN = (5, 15)             # рабочий ждёт директора: тревога директору · строка в сводку владельцу (TG 4533)
-ZHDYOT_OKNO_CH = 12                  # слово владельца старше — не «ждёт сейчас»
+ZHDYOT_PORYADOK = (5, 15, 30, 60, 180)   # «рабочий ждёт директора»: эскалация (Z76, круг 4 Astra Б); после 180 — раз в ZHDYOT_SHAG
+ZHDYOT_SHAG = 180
+PROSTOJ_MIN = (30, 60, 120, 240)         # окно ждёт ввода без вопроса: строка директору; после 240 — раз в PROSTOJ_SHAG
+PROSTOJ_SHAG = 240
+KOMMIT_MIN = (180, 360, 720, 1440)       # «по задаче нет git commit» (справка); после суток — раз в сутки
+KOMMIT_SHAG = 1440
+FON_MAKS_MIN = 180                       # фоновая команда без уведомления дольше этого — уже не «ждёт фон»
+NET_Z_POVTOR_MIN = 1440                  # «в поручении нет номера Z» — раз в сутки на окно (постоянное свойство брифа)
+ZHDYOT_OKNO_CH = 12                 # слово владельца старше — не «ждёт сейчас»
 SVEZHO_MIN = 60                      # снимок машины старше — для сводки его нет
 UZEL_SROK_S = 60
 ZHURNAL_MASHINY = ('algor', 'common', 'pakardev')   # боты, чьи журналы — слова владельца (import_tekushchee.ZHURNALY: D05 algor, D05c common, D05p pakardev)
@@ -63,6 +71,9 @@ CREATE TABLE IF NOT EXISTS pozicii(mashina TEXT NOT NULL, klyuch TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS sessii(mashina TEXT NOT NULL, sessiya TEXT NOT NULL, vvod_ts TEXT, otvet_ts TEXT, otvet_vopros INTEGER,
     PRIMARY KEY(mashina, sessiya));
 CREATE TABLE IF NOT EXISTS pokazano(stroka TEXT PRIMARY KEY, ts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS kursor(imya TEXT PRIMARY KEY, poz INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS metki(mashina TEXT NOT NULL, sessiya TEXT NOT NULL, kommit_ts TEXT, fon_ts TEXT, fon_konec_ts TEXT, stop_ts TEXT,
+    PRIMARY KEY(mashina, sessiya));
 CREATE TABLE IF NOT EXISTS porucheniya(mashina TEXT NOT NULL, sessiya TEXT NOT NULL, ts TEXT NOT NULL, vid TEXT NOT NULL, zadacha TEXT,
     papki TEXT NOT NULL, PRIMARY KEY(mashina, sessiya, ts));
 CREATE TABLE IF NOT EXISTS sobytiya(klyuch TEXT PRIMARY KEY, uvideno TEXT NOT NULL, mashina TEXT NOT NULL, sessiya TEXT, okno TEXT NOT NULL,
@@ -242,6 +253,10 @@ def zapisat(c, ts, otvety, papki=None):
                              otvet_vopros=CASE WHEN coalesce(excluded.otvet_ts,'') > coalesce(otvet_ts,'') THEN excluded.otvet_vopros ELSE otvet_vopros END,
                              otvet_ts=max(coalesce(otvet_ts,''), coalesce(excluded.otvet_ts,''))""",
                           (m, sid, z['vvod_ts'], z.get('otvet_ts'), int(bool(z.get('otvet_vopros')))))
+                c.execute("""INSERT INTO metki VALUES(?,?,?,?,?,?) ON CONFLICT(mashina,sessiya) DO UPDATE SET
+                             kommit_ts=nullif(max(coalesce(kommit_ts,''), coalesce(excluded.kommit_ts,'')), ''), fon_ts=nullif(max(coalesce(fon_ts,''), coalesce(excluded.fon_ts,'')), ''),
+                             fon_konec_ts=nullif(max(coalesce(fon_konec_ts,''), coalesce(excluded.fon_konec_ts,'')), ''), stop_ts=nullif(max(coalesce(stop_ts,''), coalesce(excluded.stop_ts,'')), '')""",
+                          (m, sid, z.get('kommit_ts'), z.get('fon_ts'), z.get('fon_konec_ts'), z.get('stop_ts')))
                 c.execute('INSERT OR REPLACE INTO pozicii VALUES(?,?,?,?)', (m, sid, z['poz'],
                           0 if z.get('golova') else int(z['propusk']) or (c.execute('SELECT propusk FROM pozicii WHERE mashina=? AND klyuch=?', (m, sid)).fetchone() or (0,))[0]))
             len_ = lenta([(t, v, n, json.loads(pp)) for t, v, n, pp in c.execute('SELECT ts, vid, zadacha, papki FROM porucheniya WHERE mashina=? AND sessiya=?', (m, sid))], papki)
@@ -274,7 +289,10 @@ def zhdyot_s(c, m, sid, st, ts, prezhde):
     if st != 'zhdyot':
         return None
     r = c.execute('SELECT vvod_ts, otvet_ts, otvet_vopros FROM sessii WHERE mashina=? AND sessiya=?', (m, sid)).fetchone()
-    return r[1] if r and r[2] and r[1] and r[1] > (r[0] or '') else None
+    if not (r and r[2] and r[1] and r[1] > (r[0] or '')):
+        return None
+    pr = prezhde[1] if prezhde and prezhde[0] == 'zhdyot' else None
+    return pr if pr and pr > (r[0] or '') else r[1]        # несколько ❓ подряд без ответа директора — время ПЕРВОГО открытого вопроса (круг 4 Astra Б)
 
 
 def vedomost(c, now=None, svezho_min=None):
@@ -283,8 +301,8 @@ def vedomost(c, now=None, svezho_min=None):
     for m, t in c.execute('SELECT mashina, max(ts) FROM snimki GROUP BY mashina ORDER BY mashina').fetchall():
         if svezho_min is not None and (now - dt(t)).total_seconds() > svezho_min * 60:
             continue
-        out += [dict(mashina=m, panel=p, okno=o, sostoyanie=st, zadacha=z, osnovanie=osn, zhdyot_s=zs, ts=t)
-                for p, o, st, z, osn, zs in c.execute('SELECT panel, okno, sostoyanie, zadacha, osnovanie, zhdyot_s FROM snimki WHERE mashina=? AND ts=? ORDER BY okno, panel', (m, t))]
+        out += [dict(mashina=m, panel=p, okno=o, sostoyanie=st, zadacha=z, osnovanie=osn, zhdyot_s=zs, ts=t, sessiya=sid)
+                for p, o, st, z, osn, zs, sid in c.execute('SELECT panel, okno, sostoyanie, zadacha, osnovanie, zhdyot_s, sessiya FROM snimki WHERE mashina=? AND ts=? ORDER BY okno, panel', (m, t))]
     return out
 
 
@@ -406,7 +424,117 @@ def zamok(path, zhdat_s):
             time.sleep(0.5)
 
 
-def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, srok=UZEL_SROK_S, zhdat_s=90, povtor_min=None):
+def porogi(mn, bazovye, shag):
+    """Пороги, пройденные эпизодом в mn минут: базовые, затем каждые shag минут после последнего."""
+    out = [x for x in bazovye if mn >= x]
+    k = 1
+    while bazovye[-1] + shag * k <= mn:
+        out.append(bazovye[-1] + shag * k)
+        k += 1
+    return out
+
+
+def eskalaciya(c, vid, obekt, spisok, now, rezh):
+    """Каждый пройденный порог записывается (один раз на ключ эпизода), строка — только за старший НОВЫЙ: после перерыва сторож не высыпает всё разом.
+    → порог | None."""
+    novyj = None
+    for p in spisok:
+        if trevoga(c, vid, obekt, p, now, rezh):
+            novyj = p
+    return novyj
+
+
+def prostoj_s(c, v):
+    """С какого времени окно непрерывно ждёт ввода (ISO) — по снимкам той же сессии и панели; /clear, смена сессии и задачи начинают новый эпизод. Эпизод от самого
+    первого снимка — с последнего ответа рабочего, если он старше (начало наблюдения не прячет часы простоя)."""
+    m, pa, sid = v['mashina'], v['panel'], v['sessiya']
+    posl = c.execute("SELECT max(ts) FROM snimki WHERE mashina=? AND panel=? AND sessiya=? AND sostoyanie!='zhdyot' AND ts<?", (m, pa, sid, v['ts'])).fetchone()[0]
+    if posl:
+        s_ = c.execute('SELECT min(ts) FROM snimki WHERE mashina=? AND panel=? AND sessiya=? AND ts>?', (m, pa, sid, posl)).fetchone()[0]
+    else:
+        s_ = c.execute('SELECT min(ts) FROM snimki WHERE mashina=? AND panel=? AND sessiya=?', (m, pa, sid)).fetchone()[0]
+    otv = (c.execute('SELECT otvet_ts FROM sessii WHERE mashina=? AND sessiya=?', (m, sid)).fetchone() or (None,))[0]
+    try:
+        if s_ and otv:        # ход короче минуты между снимками не виден — но ответ рабочего новее начала «ждёт» = простой считается с него; в первый взгляд — с ответа, если он старше
+            return iso_otvet(otv) if (dt(otv) > dt(s_) or not posl) else s_
+    except (TypeError, ValueError):
+        pass
+    return s_
+
+
+def iso_otvet(t):
+    return dt(t).isoformat(timespec='seconds')
+
+
+def prostoi_stroki(c, ved, now, rezh, ten):
+    """Строки директору о простое (круг 4 Astra А, В, Г; владелец TG 4717–4722: «простой рабочих должен решать ИИ-директор»):
+    • окно ждёт ввода БЕЗ открытого вопроса (отчёт сдан / остановлен директором) дольше 30/60/120/240 мин, дальше раз в 4 ч. «До утра/стоп» от директора — метка
+      «решить, пора ли», а не заглушка; нет задачи — «свободен»; фоновая команда, пока не пришло уведомление (до 3 ч) — не простой;
+    • справка «по задаче нет git commit» 3/6/12/24 ч (бывают задачи без кода — информация, не приговор)."""
+    out = []
+    for v in ved:
+        if v['sostoyanie'] not in ('zhdyot', 'zanyat') or not v.get('sessiya'):
+            continue
+        m, sid, zad = v['mashina'], v['sessiya'], v['zadacha']
+        kom, fon_ts, fon_k, stop = c.execute('SELECT kommit_ts, fon_ts, fon_konec_ts, stop_ts FROM metki WHERE mashina=? AND sessiya=?', (m, sid)).fetchone() or (None,) * 4
+        vvod = (c.execute('SELECT vvod_ts FROM sessii WHERE mashina=? AND sessiya=?', (m, sid)).fetchone() or (None,))[0]
+        try:
+            fon = bool(fon_ts and (not fon_k or fon_ts > fon_k) and (now - dt(fon_ts)).total_seconds() < FON_MAKS_MIN * 60)
+        except (TypeError, ValueError):
+            fon = False
+        if v['sostoyanie'] == 'zhdyot' and not v['zhdyot_s'] and not fon:
+            s_ = prostoj_s(c, v)
+            if s_:
+                mn = int((now - dt(s_)).total_seconds() // 60)
+                por = eskalaciya(c, 'prostoj', f"{m}/{v['panel']}/{sid}/{s_}", porogi(mn, PROSTOJ_MIN, PROSTOJ_SHAG), now, rezh)
+                if por:
+                    ostanovlen = bool(stop and stop >= (vvod or ''))
+                    out.append(f"{m} · {v['okno']} простаивает {mn} мин" + (f' ({zad})' if zad else ' (задачи нет — свободен)')
+                               + (' — остановлен директором («до утра»/стоп): решить, пора ли' if ostanovlen else ' — вопроса нет, ход закончен') + f' — порог {por} мин{ten}')
+        if zad:
+            ref = kom or (c.execute('SELECT min(ts) FROM porucheniya WHERE mashina=? AND sessiya=? AND zadacha=?', (m, sid, zad)).fetchone() or (None,))[0]
+            if ref:
+                try:
+                    mn = int((now - dt(ref)).total_seconds() // 60)
+                except (TypeError, ValueError):
+                    continue
+                por = eskalaciya(c, 'bez_kommita', f'{m}/{sid}/{zad}/{ref}', porogi(mn, KOMMIT_MIN, KOMMIT_SHAG), now, rezh)
+                if por:
+                    out.append(f"{m} · {v['okno']} ({zad}): {mn // 60} ч без вызова git commit ({'с последнего' if kom else 'с выдачи задачи'}), окно {IMENA[v['sostoyanie']]}"
+                               f' — справка: бывают задачи без кода; успех коммита не проверялся{ten}')
+    return out
+
+
+def dostavka_storozha(c, zhurnal, now, uzhe):
+    """Строки, что таймер записал в storozh.jsonl, а директору обход их не отдал: таймер расходует ключ тревоги первым, обход потом видит «уже было» (круг 4 Astra ВАЖНО).
+    Курсор — байт файла (таблица kursor, только свой файл рабочих); старше суток не отдаём; строка, что обход уже несёт, — не повторяется."""
+    if not os.path.isfile(zhurnal):
+        return []
+    poz = (c.execute("SELECT poz FROM kursor WHERE imya='storozh'").fetchone() or (0,))[0]
+    if poz > os.path.getsize(zhurnal):
+        poz = 0
+    with open(zhurnal, 'rb') as f:
+        f.seek(poz)
+        data = f.read()
+    konec = data.rfind(b'\n')
+    if konec < 0:
+        return []
+    out, gran = [], (now - timedelta(hours=24)).isoformat(timespec='seconds')
+    for ln in data[:konec + 1].split(b'\n'):
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or str(e.get('ts') or '') < gran:
+            continue
+        for s in e.get('stroki') or []:
+            if s not in uzhe and s not in out:
+                out.append(f"{s} · записано сторожем {str(e['ts'])[11:16]}")
+    c.execute("INSERT OR REPLACE INTO kursor VALUES('storozh', ?)", (poz + konec + 1,))
+    return out
+
+
+def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, srok=UZEL_SROK_S, zhdat_s=90, povtor_min=None, dostavit=False):
     """Шаг обхода/сторожа: снимок → свой файл; сторожа → строки директору. Основную базу не пишет.
     zhdat_s — сколько ждать замка (сторож — 0: занято — пропускает минуту); povtor_min — строку, показанную за это время, не повторять."""
     rezh = rezh or rezhim()
@@ -423,12 +551,13 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
         with c:
             posl = c.execute('SELECT max(ts) FROM mashiny').fetchone()[0]
             oprosheno = otvety is not None or esli_staree is None or not posl or (now - dt(posl)).total_seconds() > esli_staree * 60
-            novyh, stroki = 0, []
+            novyh, stroki, sost_l = 0, [], []          # stroki — пороги (уникальны по ключу тревоги); sost_l — строки состояния (повторяются, глушатся по тексту)
             if oprosheno:
                 if otvety is None:
                     import nablyudeniya as nab
                     otvety = snimok(pozicii(c, [m for m, _ in nab.MASHINY]), srok=srok)
-                novyh, stroki = zapisat(c, ts, otvety, papki_reestra(chitat_reestr(ad2)))
+                novyh, osh = zapisat(c, ts, otvety, papki_reestra(chitat_reestr(ad2)))
+                sost_l += [(x, povtor_min) for x in osh]
                 c.execute('DELETE FROM snimki WHERE ts < ?', ((now - timedelta(days=HRANIT_DNEJ)).isoformat(timespec='seconds'),))
                 c.execute('DELETE FROM trevogi WHERE ts < ?', ((now - timedelta(days=30)).isoformat(timespec='seconds'),))
             ved = vedomost(c)
@@ -438,10 +567,11 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
                     if mn >= porog and trevoga(c, 'vladelec', obekt, porog, now, rezh):
                         stroki.append(f'владелец ждёт ответа {mn} мин ({obekt}) — порог {porog} мин{ten}')
             rz = rab_zhdut(ved, now)
-            for m, o, mn, zad, panel, s_ in rz:
-                for porog in RAB_ZHDYOT_MIN:
-                    if mn >= porog and trevoga(c, 'rabochij', f'{m}/{panel}/{s_}', porog, now, rezh):
-                        stroki.append(f'{m} · {o} ждёт директора {mn} мин' + (f' ({zad})' if zad else '') + f' — порог {porog} мин{ten}')
+            for m, o, mn, zad, panel, s_ in rz:             # 5/15/30/60/180 мин, дальше раз в 3 ч; после перерыва — только старший новый порог (круг 4 Astra Б)
+                por = eskalaciya(c, 'rabochij', f'{m}/{panel}/{s_}', porogi(mn, ZHDYOT_PORYADOK, ZHDYOT_SHAG), now, rezh)
+                if por:
+                    stroki.append(f'{m} · {o} ждёт директора {mn} мин' + (f' ({zad})' if zad else '') + f' — порог {por} мин{ten}')
+            stroki += prostoi_stroki(c, ved, now, rezh, ten)
             teni = schet_teni(c, (now - timedelta(hours=24)).isoformat(timespec='seconds'))
             sost = {}
             for v in ved:
@@ -449,16 +579,26 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
                 if not oprosheno:
                     continue
                 if v['sostoyanie'] in ('dialog', 'limit', 'propalo', 'uzel', 'ne_vidno'):
-                    stroki.append(f"{v['mashina']} · {v['okno']} — {IMENA[v['sostoyanie']]}" + (f" ({v['zadacha']})" if v['zadacha'] else ''))
+                    sost_l.append((f"{v['mashina']} · {v['okno']} — {IMENA[v['sostoyanie']]}" + (f" ({v['zadacha']})" if v['zadacha'] else ''), povtor_min))
                 elif v['sostoyanie'] in ('zanyat', 'zhdyot') and not v['zadacha']:
-                    stroki.append(f"{v['mashina']} · {v['okno']} — " + (
+                    bez_nomera = v['osnovanie'] not in ('propusk', 'net_zapisi')
+                    sost_l.append((f"{v['mashina']} · {v['okno']} — " + (
                         'поручение раньше прочитанной записи — задача не видна' if v['osnovanie'] == 'propusk' else
                         'нет записи разговора — задача не видна' if v['osnovanie'] == 'net_zapisi' else
-                        'в поручении нет номера Z (P-071: первая строка «[рабочий N машина] Z… · фаза»)'))
-            if povtor_min is not None:                         # сторож: та же строка состояния каждую минуту — не дописывать (круг 3 Б4)
-                gran = (now - timedelta(minutes=povtor_min)).isoformat(timespec='seconds')
-                c.execute('DELETE FROM pokazano WHERE ts < ?', (gran,))
-                stroki = [x for x in stroki if c.execute('INSERT OR IGNORE INTO pokazano VALUES(?,?)', (x, ts)).rowcount]
+                        'в поручении нет номера Z (P-071: первая строка «[рабочий N машина] Z… · фаза»)'),
+                        max(povtor_min, NET_Z_POVTOR_MIN) if bez_nomera and povtor_min is not None else povtor_min))   # «нет номера» — постоянное свойство брифа: раз в сутки
+            if povtor_min is not None:                         # сторож: та же строка состояния каждую минуту — не дописывать (круг 3 Б4); пороги сюда не входят (Д, круг 4)
+                c.execute('DELETE FROM pokazano WHERE ts < ?', ((now - timedelta(minutes=max(povtor_min, NET_Z_POVTOR_MIN))).isoformat(timespec='seconds'),))
+                for x, okno_min in sost_l:
+                    r_ = c.execute('SELECT ts FROM pokazano WHERE stroka=?', (x,)).fetchone()
+                    if r_ and dt(r_[0]) >= now - timedelta(minutes=okno_min):
+                        continue
+                    c.execute('INSERT OR REPLACE INTO pokazano VALUES(?,?)', (x, ts))
+                    stroki.append(x)
+            else:
+                stroki += [x for x, _ in sost_l]
+            if dostavit:                                       # обход директора: что таймер записал в storozh.jsonl и директору ещё не отдано (круг 4 Astra ВАЖНО)
+                stroki += dostavka_storozha(c, os.path.join(os.path.dirname(p), 'storozh.jsonl'), now, set(stroki))
         return dict(rezhim=rezh, oprosheno=oprosheno, okon=len(ved), sostoyaniya=sost, novyh_sobytij=novyh, vladelec_zhdut=len(zhdut),
                     vladelec_starejshee_min=(zhdut[0][2] if zhdut else 0), rabochie_zhdut=len(rz), ten_sutki=teni, stroki=stroki)
     finally:
@@ -491,7 +631,7 @@ if __name__ == '__main__':
     x = a.parse_args()
     if x.cmd == 'obhod':
         now = dt(x.slot) if x.slot else datetime.now(timezone.utc)
-        print(json.dumps(obhod(x.db, now, esli_staree=x.esli_staree), ensure_ascii=False))
+        print(json.dumps(obhod(x.db, now, esli_staree=x.esli_staree, dostavit=True), ensure_ascii=False))
     elif x.cmd == 'storozh':
         storozh(x.db, datetime.now(timezone.utc))
     else:

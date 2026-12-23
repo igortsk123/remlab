@@ -27,6 +27,7 @@ VIDY = (('sha', re.compile(r'(?i:\b(?:SHA|коммит)\b)[^0-9a-f\n]{0,12}([0-9
         ('passed', re.compile(r'\b(\d+) passed\b')),
         ('prinyal', re.compile(r'\bПРИНЯЛ\b(?:\s+(Z\d+-r\d+-\d+)\b)?(?:\s+([0-9a-f]{6,64})\b)?')),   # только формат квитанции poruchenie.py — чужое слово не уходит (круг 3 А4)
         ('vopros', re.compile(r'❓')))
+STOP = re.compile(r'до утра|останов(?:и|ить|ка|лен)|\bстоп\b|не трать|пауз[аы]|ничего не делай|свободен', re.I)   # слова директора «рабочий остановлен» (Z76, TG 4722)
 ZHDU = re.compile(r'❓|жду (?:вашего |твоего )?(?:слова|ответа|решения|«да»|"да"|да\b)|(?:прошу|нужно|нужен) (?:разрешени|твоё слово|ваше слово)', re.I)
 LIMIT = re.compile(r'limit reached|usage limit|out of (?:extra )?usage|лимит (?:исчерпан|кончился)|5-hour limit|weekly limit', re.I)
 DIALOG = re.compile(r'Do you want to|❯\s*1\.\s*Yes|Allow (?:once|always)|\(y/n\)', re.I)
@@ -138,7 +139,8 @@ def zapis(cwd, sid, poz, golova_nado=False):
     if not os.path.isfile(put):
         return None
     stroki, nov, propusk = chitat(put, poz)
-    d = dict(poruch=[], sob=[], vvod_ts=None, vopros_ts=None, otvet_ts=None, otvet_vopros=None, poz=nov, propusk=propusk, golova=False)
+    d = dict(poruch=[], sob=[], vvod_ts=None, vopros_ts=None, otvet_ts=None, otvet_vopros=None, poz=nov, propusk=propusk, golova=False,
+             kommit_ts=None, fon_ts=None, fon_konec_ts=None, stop_ts=None)
     if propusk or golova_nado:
         pg, polno = golova(put, stroki[0][0] if stroki else nov)
         d['poruch'] += pg
@@ -155,13 +157,26 @@ def zapis(cwd, sid, poz, golova_nado=False):
         ts = e.get('timestamp')
         if e.get('type') == 'user':
             v = tekst(m.get('content'))
-            if not v.strip() or SLUZHEBNOE.match(v):
+            if not v.strip():
+                continue
+            if SLUZHEBNOE.match(v):
+                if v.lstrip().startswith('<task-notification'):
+                    d['fon_konec_ts'] = ts                   # фоновая команда закончилась (уведомление разбудило сессию)
                 continue
             d['vvod_ts'] = max(d['vvod_ts'] or '', ts or '') or None
             p = poruchenie(v)
             if p:
                 d['poruch'].append([ts] + p)
+                if p[0] == 'slovo' and STOP.search(v[:300]):         # только в начале слова директора — не цитата длинного текста
+                    d['stop_ts'] = ts                        # директор написал «до утра / стоп / свободен» — рабочий остановлен им (метка в строке простоя, сторож НЕ глохнет)
         elif e.get('type') == 'assistant':
+            for x in (m.get('content') if isinstance(m.get('content'), list) else []):
+                if isinstance(x, dict) and x.get('type') == 'tool_use':
+                    inp = x.get('input') or {}
+                    if 'git commit' in str(inp.get('command') or ''):
+                        d['kommit_ts'] = ts
+                    if inp.get('run_in_background'):
+                        d['fon_ts'] = ts
             t = tekst(m.get('content'))
             if not t.strip():
                 continue
