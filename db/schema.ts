@@ -625,10 +625,15 @@ export const partnerWebhookOutbox = pgTable(
     lastError: text("last_error"),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // письмо о лимите (`lib/partner-api/limit-mail.ts`): только у строк limit.*
+    mailStatus: text("mail_status"),
+    mailAttempts: integer("mail_attempts").notNull().default(0),
+    mailNextAt: timestamp("mail_next_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("partner_webhook_outbox_job_uq").on(t.jobId, t.type).where(sql`job_id is not null`),
     index("partner_webhook_outbox_due_idx").on(t.status, t.nextAt),
+    index("partner_webhook_outbox_mail_idx").on(t.mailNextAt).where(sql`mail_status = 'pending'`),
   ],
 );
 

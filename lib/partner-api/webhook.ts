@@ -153,9 +153,12 @@ const retryAfterSec = (v: string | null | undefined, now: Date): number | null =
 export async function flushPartnerWebhooks(now = new Date(), post: WebhookPost = httpsPost, env: Env = process.env, limit = 50): Promise<WebhookFlush> {
   const r: WebhookFlush = { sent: 0, retried: 0, failed: 0, noUrl: 0 };
   if (!partnerApiOn(env as NodeJS.ProcessEnv)) return r;
-  const due = await rows<Due>(sql`with c as (
+  // выбор — отдельным CTE с FOR UPDATE (такой CTE считается ровно один раз): LIMIT не «размножится» при повторном проходе подзапроса
+  const due = await rows<Due>(sql`with pick as (
+      select id from partner_webhook_outbox where status = 'pending' and next_at <= ${now.toISOString()} order by id limit ${limit} for update skip locked),
+    c as (
       update partner_webhook_outbox o set next_at = ${new Date(now.getTime() + LEASE_MS).toISOString()}
-      where o.id in (select id from partner_webhook_outbox where status = 'pending' and next_at <= ${now.toISOString()} order by id limit ${limit} for update skip locked)
+      from pick where o.id = pick.id
       returning o.id, o.event_id, o.type, o.payload, o.attempts, o.partner_id, o.created_at)
     select c.id, c.event_id, c.type, c.payload, c.attempts, to_char(c.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at,
       p.webhook_url as url, p.webhook_secret_enc as enc, p.webhook_secret_prev_enc as prev_enc,

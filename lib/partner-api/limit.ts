@@ -64,11 +64,11 @@ export async function reserve(tx: Exec, partnerId: string, jobId: string): Promi
   return { ok: true, remaining: before - 1, low };
 }
 
-/** Сообщение о лимите партнёру (вебхук, П2) — в той же транзакции резерва. Одно на пополнение: было такое после последнего пополнения
+/** Сообщение о лимите партнёру (вебхук и письмо — `limit-mail.ts`, П2) — в той же транзакции резерва. Одно на пополнение: было такое после последнего пополнения
  *  (возврат поднял остаток и следующий резерв снова перешёл порог) — второе не ставим (§ «Лимит»: «повторно — только после нового пополнения»). */
 const limitEventSql = (partnerId: string, jobId: string, type: "limit.low" | "limit.exhausted", remaining: number, lastTopup: number) => sql`
-  insert into partner_webhook_outbox (event_id, partner_id, type, job_id, payload)
-  select ${EVENT_ID}, ${partnerId}, ${type}, ${jobId}, jsonb_build_object('remaining', ${remaining}::int, 'lastTopup', ${lastTopup}::int)
+  insert into partner_webhook_outbox (event_id, partner_id, type, job_id, payload, mail_status)
+  select ${EVENT_ID}, ${partnerId}, ${type}, ${jobId}, jsonb_build_object('remaining', ${remaining}::int, 'lastTopup', ${lastTopup}::int), 'pending'
   where not exists (select 1 from partner_webhook_outbox o where o.partner_id = ${partnerId} and o.type = ${type}
     and o.created_at >= coalesce((select max(created_at) from partner_limit_ledger t where t.partner_id = ${partnerId} and t.kind in ('test', 'paid')), '-infinity'))
   on conflict do nothing`;

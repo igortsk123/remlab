@@ -19,6 +19,7 @@ type Lib = {
   keys: typeof import("@/lib/partner-api/keys");
   limit: typeof import("@/lib/partner-api/limit");
   wh: typeof import("@/lib/partner-api/webhook");
+  mail: typeof import("@/lib/partner-api/limit-mail");
   repo: typeof import("@/lib/trial/repo-worker");
   plans: typeof import("@/app/api/partner/v1/plans/route");
   flush: typeof import("@/app/api/internal/signals/flush/route");
@@ -92,6 +93,7 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
       keys: await import("@/lib/partner-api/keys"),
       limit: await import("@/lib/partner-api/limit"),
       wh: await import("@/lib/partner-api/webhook"),
+      mail: await import("@/lib/partner-api/limit-mail"),
       repo: await import("@/lib/trial/repo-worker"),
       plans: await import("@/app/api/partner/v1/plans/route"),
       flush: await import("@/app/api/internal/signals/flush/route"),
@@ -198,12 +200,14 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     await done(await post(key, "ref-a"));
     await done(await post(key, "ref-b", 3000));
     const calls: Call[] = [];
-    await L.wh.flushPartnerWebhooks(new Date(), fakePost([{ status: 200 }], calls), env(), 1);
+    expect((await L.wh.flushPartnerWebhooks(new Date(), fakePost([{ status: 200 }], calls), env(), 1)).sent).toBe(1);
+    expect(calls.length).toBe(1);                                                            // предел 1 за проход — ровно одна отправка
     const sig = (c: Call) => c.headers["webhook-signature"]!.split(" ");
     const one = (sec: string, c: Call) => L.wh.signOne(sec, c.headers["webhook-id"]!, Number(c.headers["webhook-timestamp"]), c.body);
     expect(sig(calls[0]!)).toEqual([one(s2.secret, calls[0]!), one(s1.secret, calls[0]!)]);
     await pg`update partners set webhook_secret_prev_until = now() - interval '1 second'`;
-    await L.wh.flushPartnerWebhooks(new Date(), fakePost([{ status: 200 }], calls), env());
+    expect((await L.wh.flushPartnerWebhooks(new Date(), fakePost([{ status: 200 }], calls), env())).sent).toBe(1);
+    expect(calls.length).toBe(2);
     expect(sig(calls[1]!)).toEqual([one(s2.secret, calls[1]!)]);
   });
 
@@ -230,6 +234,59 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     await post(key, "r4", 2300);
     await post(key, "r5", 2400);
     expect((await outbox()).filter((r) => r.type.startsWith("limit.")).map((r) => r.type)).toEqual(["limit.low", "limit.exhausted", "limit.low", "limit.exhausted"]);
+  });
+
+  type Mail = { to: string; subject: string; text: string };
+  const fakeMail = (oks: boolean[], sent: Mail[]) => async (to: string, subject: string, text: string) => {
+    sent.push({ to, subject, text });
+    return oks.shift() ?? true;
+  };
+  const mails = () => pg`select type, mail_status, mail_attempts, mail_next_at from partner_webhook_outbox order by id`;
+
+  it("письма о лимите: 15 % и ноль — на почту партнёра и копия владельцу, по одному; итог задания писем не шлёт", async () => {
+    const key = await partner("p-wh", 10);
+    await pg`update partners set name = 'Агентство Дом', email = 'ops@partner.example' where id = 'p-wh'`;
+    const ids: string[] = [];
+    for (let i = 0; i < 9; i++) ids.push(await post(key, `m${i}`, 2048 + i * 50));          // 10 → 1: порог 1,5 перейдён на 9-м
+    await done(ids[0]!);                                                                     // plan.ready — без письма
+    const sent: Mail[] = [];
+    const e = { ...env(), PARTNER_LIMIT_COPY_TO: "owner@remlab.example" };
+    expect(await L.mail.flushPartnerMails(new Date(), fakeMail([], sent), e)).toEqual({ sent: 1, retried: 0, failed: 0, noEmail: 0 });
+    expect(sent.map((m) => [m.to, m.subject])).toEqual([
+      ["ops@partner.example", "remont-lab: осталось 1 из 10 генераций"], ["owner@remlab.example", "[копия] remont-lab: осталось 1 из 10 генераций"]]);
+    expect(sent[0]!.text).toContain("У «Агентство Дом» осталось 1 из 10");
+    expect(sent[1]!.text).toContain("Партнёр: Агентство Дом <ops@partner.example>");
+    await post(key, "m9", 3000);                                                             // 1 → 0
+    expect(await L.mail.flushPartnerMails(new Date(), fakeMail([], sent), { ...env() })).toEqual({ sent: 1, retried: 0, failed: 0, noEmail: 0 });
+    expect(sent.slice(2).map((m) => [m.to, m.subject])).toEqual([["ops@partner.example", "remont-lab: лимит генераций исчерпан"]]);   // без COPY_TO — без копии
+    expect(await L.mail.flushPartnerMails(new Date(), fakeMail([], sent), e)).toEqual({ sent: 0, retried: 0, failed: 0, noEmail: 0 });   // отправленное — не повторяется
+    expect((await mails()).map((r) => [r.type, r.mail_status])).toEqual([["limit.low", "sent"], ["plan.ready", null], ["limit.exhausted", "sent"]]);
+  });
+
+  it("письма о лимите: нет почты — no_email; почта не ушла — повторы 1, 5, 15, 60 мин, потом failed; вебхук тем временем своим ходом", async () => {
+    const key = await partner("p-wh", 2);
+    await post(key, "r1");
+    await post(key, "r2", 2100);                                                             // limit.low + limit.exhausted
+    const sent: Mail[] = [];
+    expect(await L.mail.flushPartnerMails(new Date(), fakeMail([], sent), env())).toEqual({ sent: 0, retried: 0, failed: 0, noEmail: 2 });
+    expect(sent.length).toBe(0);
+    await pg`update partners set email = 'ops@partner.example'`;
+    await pg`update partner_webhook_outbox set mail_status = 'pending', mail_next_at = now() - interval '1 minute'`;   // снять аренду прошлого прохода
+    const t0 = new Date();
+    expect(await L.mail.flushPartnerMails(t0, fakeMail([false, false], sent), env())).toEqual({ sent: 0, retried: 2, failed: 0, noEmail: 0 });
+    const [r] = await mails();
+    expect([r!.mail_attempts, Math.round((r!.mail_next_at.getTime() - t0.getTime()) / 1000)]).toEqual([1, 60]);
+    expect(L.mail.MAIL_BACKOFF_MIN).toEqual([1, 5, 15, 60]);
+    await pg`update partner_webhook_outbox set mail_attempts = 4, mail_next_at = now() - interval '1 minute'`;
+    expect(await L.mail.flushPartnerMails(new Date(), fakeMail([false, false], sent), env())).toEqual({ sent: 0, retried: 0, failed: 2, noEmail: 0 });
+    expect((await outbox()).map((x) => x.status)).toEqual(["pending", "pending"]);           // вебхук этих строк не тронут
+    delete process.env.PARTNER_API;
+    try {
+      await pg`update partner_webhook_outbox set mail_status = 'pending', mail_attempts = 0, mail_next_at = now() - interval '1 minute'`;
+      expect(await L.mail.flushPartnerMails(new Date(), fakeMail([], sent), env())).toEqual({ sent: 0, retried: 0, failed: 0, noEmail: 0 });   // выкл — не шлём
+    } finally {
+      process.env.PARTNER_API = "1";
+    }
   });
 
   it("выключатель выкл: итог и сверка сообщений не ставят, таймер очередь не трогает", async () => {
@@ -260,9 +317,9 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
       expect(Object.keys(await call()).sort()).toEqual(["failed", "noChannel", "ok", "retried", "sent", "summaries"]);
       process.env.PARTNER_API = "1";
       await pg`insert into partners (id, name) values ('p-nourl', 'p-nourl')`;
-      await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload) values ('msg_n', 'p-nourl', 'limit.low', '{}')`;
+      await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload, mail_status) values ('msg_n', 'p-nourl', 'limit.low', '{}', 'pending')`;
       const on = await call();
-      expect([on.ok, on.partner]).toEqual([true, { sent: 0, retried: 0, failed: 0, noUrl: 1 }]);
+      expect([on.ok, on.partner, on.partnerMail]).toEqual([true, { sent: 0, retried: 0, failed: 0, noUrl: 1 }, { sent: 0, retried: 0, failed: 0, noEmail: 1 }]);
     } finally {
       if (prev === undefined) delete process.env.INTERNAL_API_TOKEN; else process.env.INTERNAL_API_TOKEN = prev;
     }

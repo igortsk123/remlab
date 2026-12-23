@@ -25,3 +25,10 @@ create table if not exists partner_webhook_outbox (
 );
 create unique index if not exists partner_webhook_outbox_job_uq on partner_webhook_outbox (job_id, type) where job_id is not null;
 create index if not exists partner_webhook_outbox_due_idx on partner_webhook_outbox (status, next_at);
+
+-- Письма о лимите (15 % и ноль, `lib/partner-api/limit-mail.ts`): та же строка `limit.*`, своя отметка письма — письмо и вебхук идут независимо.
+-- Строки итога (`plan.*`) писем не шлют: `mail_status` пуст.
+alter table partner_webhook_outbox add column if not exists mail_status text check (mail_status in ('pending', 'sent', 'failed', 'no_email'));
+alter table partner_webhook_outbox add column if not exists mail_attempts integer not null default 0;
+alter table partner_webhook_outbox add column if not exists mail_next_at timestamptz not null default now();
+create index if not exists partner_webhook_outbox_mail_idx on partner_webhook_outbox (mail_next_at) where mail_status = 'pending';
