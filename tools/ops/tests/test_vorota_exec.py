@@ -296,3 +296,228 @@ def test_zdorovye_http(monkeypatch):
 
     monkeypatch.setattr(X.urllib.request, "urlopen", nel)
     assert X.zdorovye_http("https://h/api/health", A) == (False, "OSError")
+
+
+# ── приёмка r5 (23.12): сбои не роняют проход (С1), порядок по времени (С2), таймаут юнита (С4), версия — 40 hex (З1), Т1–Т4 ──
+
+def isp_s(m, run):
+    return X.Ispolnitel(m["k"], run=run, zdorovye=lambda u, s: (True, "HTTP 200"), now=m["bot"].now, pauza=0, son=lambda s: None)
+
+
+def provalennye(m):
+    p = Path(m["k"]["svoe"]) / "provalennye.txt"
+    return p.read_text().split() if p.exists() else []
+
+
+def test_dva_seychas_vykladyvaetsya_novoe_odin_raz(mir):
+    n1 = soglasie(mir, A)                          # старое (раньше по времени)
+    n2 = soglasie(mir, B2)                         # новое
+    assert mir["isp"]().projti() == 0
+    assert [e["APP_VERSION"] for e in mir["deploy"]] == [B2], "выкладывается только последнее по времени подписи"
+    vylozheno(mir, B2)
+    log = (Path(mir["k"]["svoe"]) / "nonce.log").read_text()
+    assert f"{n1} zameneno\n" in log and f"{n2} seychas\n" in log and any("заменено более новым" in u for u in uved(mir))
+
+
+@pytest.mark.parametrize("i", range(6))           # имя файла решения = случайный nonce: порядок файлов не должен влиять
+def test_poryadok_po_vremeni_a_ne_po_imeni(mir, i):
+    soglasie(mir, A)
+    soglasie(mir, B2)
+    mir["isp"]().projti()
+    vylozheno(mir, B2)
+
+
+def test_staroe_reshenie_ne_otkatyvaet_novoe(mir, tmp_path):
+    n1 = soglasie(mir, A)
+    papka = Path(mir["k"]["resheniya"])
+    for x in (f"{n1}.json", f"{n1}.json.sig"):     # старое решение «задержалось в доставке»
+        (papka / x).rename(tmp_path / x)
+    soglasie(mir, B2)
+    mir["isp"]().projti()
+    vylozheno(mir, B2)
+    for x in (f"{n1}.json", f"{n1}.json.sig"):
+        (tmp_path / x).rename(papka / x)
+    assert mir["isp"]().projti() == 0
+    assert [e["APP_VERSION"] for e in mir["deploy"]] == [B2] and "старее действующего релиза" in uved(mir)[-1]
+    vylozheno(mir, B2)
+
+
+def test_staroe_nochnoe_ne_zamenyaet_novoe(mir, tmp_path):
+    n1 = soglasie(mir, A, "nochyu")
+    papka = Path(mir["k"]["resheniya"])
+    for x in (f"{n1}.json", f"{n1}.json.sig"):
+        (papka / x).rename(tmp_path / x)
+    soglasie(mir, B2, "nochyu")
+    mir["isp"]().projti()
+    for x in (f"{n1}.json", f"{n1}.json.sig"):
+        (tmp_path / x).rename(papka / x)
+    mir["isp"]().projti()
+    assert svoe(mir, "noch/ozhidaet.json")["sha"] == B2 and "старее уже отложенного" in uved(mir)[-1]
+
+
+def test_vremya_resheniya_chislo(mir):
+    n = soglasie(mir, A)
+    perepodpisat(mir, n, at="2026-12-23")
+    assert mir["isp"]().projti() == 0 and mir["deploy"] == [] and "время решения не число" in uved(mir)[-1]
+
+
+def test_deploy_zavis_otkat_na_prezhnij(mir):
+    soglasie(mir, A)
+    mir["isp"]().projti()
+    soglasie(mir, B2)
+
+    def run(cmd, **kw):
+        mir["deploy"].append(kw["env"]["APP_VERSION"])
+        if kw["env"]["APP_VERSION"] == B2:
+            raise subprocess.TimeoutExpired(cmd, X.DEPLOY_S)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    assert isp_s(mir, run).projti() == 0
+    assert mir["deploy"][-2:] == [B2, A] and provalennye(mir) == [B2]
+    vylozheno(mir, A)
+    assert "завис дольше 30 мин" in uved(mir)[-1] and "откатил на aaaaaaaaaaaa" in uved(mir)[-1] and uved(mir)[-1].startswith("❗")
+
+
+@pytest.mark.parametrize("osh", [FileNotFoundError, PermissionError])
+def test_deploy_ne_zapuskaetsya_prod_ne_tronut(mir, osh):
+    soglasie(mir, A)
+    mir["isp"]().projti()
+    soglasie(mir, B2)
+
+    def run(cmd, **kw):
+        raise osh(cmd[0])
+    assert isp_s(mir, run).projti() == 0
+    vylozheno(mir, A)
+    assert provalennye(mir) == [], "процесс не стартовал — версия не «провалившаяся»"
+    assert uved(mir)[-1].startswith("❗ Выкладка bbbbbbbbbbbb не начата: deploy-remote.sh не запускается")
+
+
+def test_otkat_ne_zapuskaetsya(mir):
+    soglasie(mir, A)
+    mir["isp"]().projti()
+    soglasie(mir, B2)
+    mir["bolnye"].add(B2)
+    vyzov = {"n": 0}
+
+    def run(cmd, **kw):
+        vyzov["n"] += 1
+        if vyzov["n"] > 1:
+            raise PermissionError(cmd[0])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    s = X.Ispolnitel(mir["k"], run=run, zdorovye=lambda u, sha: (sha != B2, "HTTP 500"), now=mir["bot"].now, pauza=0, son=lambda x: None)
+    assert s.projti() == 0
+    assert uved(mir)[-1].startswith("❗❗") and "откат на aaaaaaaaaaaa не запустился" in uved(mir)[-1]
+
+
+def test_neozhidannyj_sboj_ne_ronyaet_prohod(mir):
+    soglasie(mir, A)
+
+    def run(cmd, **kw):
+        raise RuntimeError("что-то странное")
+    assert isp_s(mir, run).projti() == 0
+    assert "сбой исполнителя (RuntimeError" in uved(mir)[-1] and uved(mir)[-1].startswith("❗")
+
+
+def test_zamok_zanyat_vladelcu_skazano(mir, monkeypatch):
+    soglasie(mir, A)
+    lk = open(mir["k"]["zamok"], "a")
+    fcntl.flock(lk, fcntl.LOCK_EX)
+    t = {"v": 0.0}
+
+    def mono():
+        t["v"] += 400
+        return t["v"]
+    monkeypatch.setattr(X.time, "monotonic", mono)
+    try:
+        assert mir["isp"]().projti() == 0
+    finally:
+        lk.close()
+    assert mir["deploy"] == [] and uved(mir)[-1].startswith("❗ Выкладка aaaaaaaaaaaa не начата: замок выкладки занят дольше 15 минут")
+
+
+def test_noch_sboj_deploy_skazano(mir):
+    soglasie(mir, A, "nochyu")
+    mir["isp"]().projti()
+
+    def run(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+    assert isp_s(mir, run).noch() == 0
+    assert uved(mir)[-1].startswith("❗ Ночная выкладка aaaaaaaaaaaa не начата")
+
+
+def test_versiya_ne_hex_v_deploy_ne_popadaet(mir):
+    bad = "x; touch /tmp/pwn #"
+    dig = DIGS[A]
+    z = {"vid": ZL.VID, "zelenyj": True, "sha": bad, "digest": dig, "image": f"{REPO}@{dig}", "db_init_sha256": ZL.hesh_db_init(mir["db"]),
+         "proverki": {k: {"ok": True, "chto": "ok"} for k in ZL.OBYAZATELNYE}, "at": "2026-12-23T10:00:00Z"}
+    b = ZL.kanon(z)
+    papka = mir["bot"].S / "vhod" / "zelenyj"
+    papka.mkdir(parents=True, exist_ok=True)
+    (papka / (dig[7:] + ".json.sig")).write_bytes(ZL.podpis_bajtov(b, mir["bot"].stend["klyuch"], ZL.NAMESPACE))
+    (papka / (dig[7:] + ".json")).write_bytes(b)
+    soobshchenie(mir["bot"], "/start seychas")
+    nazhat(mir["bot"])
+    mir["bot"].chasy["t"] += 10
+    assert mir["isp"]().projti() == 0 and mir["deploy"] == []
+    assert any("не принято: версия решения не 40 hex" in u for u in uved(mir)), uved(mir)
+    assert (Path(mir["k"]["svoe"]) / "nonce.log").read_text().endswith(" otkaz\n"), "отказ — на проверке решения, до выкладки"
+    with pytest.raises(X.NeNachato):
+        mir["isp"]().deploy(f"{REPO}@{dig}", bad)
+
+
+def test_timeout_yunitov_pokryvaet_hudshij_prohod():
+    hudshij = (X.ZAMOK_S + 2 * X.DEPLOY_S) / 60 + 2          # замок + deploy + откат (deploy) + здоровье, минут
+    papka = Path(X.__file__).resolve().parent / "systemd"
+    for imya in ("remlab-vorota-exec.service", "remlab-vorota-exec-noch.service"):
+        s = [ln for ln in (papka / imya).read_text().splitlines() if ln.startswith("TimeoutStartSec=")]
+        assert len(s) == 1 and s[0].endswith("min") and int(s[0].split("=")[1][:-3]) >= hudshij, (imya, s)
+
+
+def test_t1_reshenie_pod_chuzhim_imenem(mir):
+    n = soglasie(mir, A)
+    mir["isp"]().projti()
+    p = Path(mir["k"]["resheniya"]) / f"{n}.json"
+    n2 = "f" * 32
+    shutil.copy(p, p.with_name(f"{n2}.json"))
+    shutil.copy(str(p) + ".sig", str(p.with_name(f"{n2}.json")) + ".sig")
+    assert mir["isp"]().projti() == 0 and len(mir["deploy"]) == 1
+    assert "nonce решения не тот" in uved(mir)[-1]
+
+
+@pytest.mark.parametrize("izm", ["image", "db_init"])
+def test_t2_obraz_i_db_init_resheniya_ravny_zapisi(mir, izm):
+    drugoj = "ghcr.io/y/remlab"
+    mir["k"]["obrazy"] = [REPO, drugoj]
+    n = soglasie(mir, A)
+    if izm == "image":
+        perepodpisat(mir, n, image=f"{drugoj}@{DIGS[A]}")
+    else:
+        perepodpisat(mir, n, db_init_sha256="f" * 64)
+    assert mir["isp"]().projti() == 0 and mir["deploy"] == []
+    assert "образ или db/init решения ≠ записи теста" in uved(mir)[-1]
+
+
+def test_t3_noch_sha_rovno_otlozhennomu(mir):
+    soglasie(mir, A, "nochyu")
+    mir["isp"]().projti()
+    p = Path(mir["k"]["svoe"]) / "noch" / "ozhidaet.json"
+    p.write_bytes(B.kanon(dict(json.loads(p.read_text()), sha=B2)))
+    assert mir["isp"]().noch() == 0 and mir["deploy"] == []
+    assert "отложенное не совпадает с решением" in uved(mir)[-1]
+
+
+def test_t3_nochnoe_gasit_tolko_udachnaya_vykladka(mir):
+    soglasie(mir, A, "nochyu")
+    mir["isp"]().projti()
+    soglasie(mir, B2, at="2026-12-23T11:00:00Z")
+    mir["plohie_deploy"].add(B2)
+    mir["isp"]().projti()
+    assert svoe(mir, "noch/ozhidaet.json")["sha"] == A, "провалившаяся выкладка не гасит ночное согласие"
+    assert mir["isp"]().noch() == 0
+    vylozheno(mir, A)
+
+
+def test_t4_zapis_stenda_na_tu_zhe_versiyu(mir):
+    n = soglasie(mir, A)
+    perepodpisat(mir, n, sha=B2)                   # digest и запись — версии A, а решение — на B2
+    assert mir["isp"]().projti() == 0 and mir["deploy"] == []
+    assert "запись «тест зелёный»" in uved(mir)[-1]

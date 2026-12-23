@@ -39,6 +39,8 @@ SROK_MAKS = 36 * 3600
 PUTI = ("resheniya", "vhod_zelenyj", "svoe", "vypusk_dlya_bota", "uvedomleniya", "vorota_allowed_signers", "stend_allowed_signers",
         "db_init", "deploy", "zamok")
 NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
+ZAMOK_S = 900          # ждать общий замок выкладки
+DEPLOY_S = 1800        # один deploy-remote.sh; худший проход = замок + deploy + откат (deploy) + здоровье ≈ 77 мин < TimeoutStartSec юнитов (С4)
 OKRUZHENIE = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 
 
@@ -48,6 +50,10 @@ class Sboj(Exception):
 
 class Otkaz(Exception):
     """решение не исполняется; текст — причина"""
+
+
+class NeNachato(Exception):
+    """deploy-remote.sh не запустился (нет файла, нет прав): прод не тронут — версия не провалившаяся, откат не нужен"""
 
 
 def konfig_chitat(put: str) -> dict:
@@ -158,6 +164,10 @@ class Ispolnitel:
             raise Otkaz("поля решения не те, что подписывает бот")
         if d["deystvie"] != "vyklad" or d["rezhim"] not in VB.REZHIMY:
             raise Otkaz("действие/режим решения не выкладка сайта")
+        if not ZL.SHA_RE.match(str(d["sha"])) or not ZL.DIGEST_RE.match(str(d["digest"])):   # З1: версия идёт в окружение deploy-remote.sh
+            raise Otkaz("версия решения не 40 hex или digest не sha256:64 hex")
+        if type(d["at"]) is not int:
+            raise Otkaz("время решения не число")
         if d["chat_id"] != self.k["chat_id"] or type(d["chat_id"]) is not int:
             raise Otkaz("решение не из чата владельца")
         if not NONCE_RE.match(str(d["nonce"])) or d["nonce"] != p.stem:
@@ -193,7 +203,7 @@ class Ispolnitel:
     # --- выкладка ---
     def zamok(self):
         f = open(os.devnull if self.proba else self.k["zamok"], "a")
-        konec = time.monotonic() + 900
+        konec = time.monotonic() + ZAMOK_S
         while True:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -201,14 +211,23 @@ class Ispolnitel:
             except BlockingIOError:
                 if time.monotonic() > konec:
                     f.close()
-                    raise Sboj("замок выкладки занят дольше 15 минут") from None
+                    raise Otkaz(f"замок выкладки занят дольше {ZAMOK_S // 60} минут (идёт другая выкладка или cleanup) — нажмите снова") from None
                 self.son(5)
 
     def deploy(self, image: str, sha: str) -> tuple[bool, str]:
         if self.proba:
             return True, "проба"
-        r = self.run([self.k["deploy"]], env=dict(OKRUZHENIE, HOME=str(self.svoe), REMLAB_IMAGE=image, APP_VERSION=sha),
-                     capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL)
+        if not ZL.SHA_RE.match(sha or ""):
+            raise NeNachato(f"версия {sha[:20]!r} не 40 hex — в deploy-remote.sh не отдаю")
+        try:
+            r = self.run([self.k["deploy"]], env=dict(OKRUZHENIE, HOME=str(self.svoe), REMLAB_IMAGE=image, APP_VERSION=sha),
+                         capture_output=True, text=True, timeout=DEPLOY_S, stdin=subprocess.DEVNULL)
+        except OSError as e:                                   # С1: файла нет / нет прав — процесс не стартовал, прод не тронут
+            raise NeNachato(f"deploy-remote.sh не запускается ({type(e).__name__})") from None
+        except subprocess.TimeoutExpired:                      # С1: завис — прод в неизвестном состоянии: как провал, с откатом
+            return False, f"deploy-remote.sh завис дольше {DEPLOY_S // 60} мин"
+        except subprocess.SubprocessError as e:
+            return False, f"deploy-remote.sh: {type(e).__name__}"
         hvost = ((r.stdout or "") + (r.stderr or ""))[-300:].strip().replace("\n", " · ")
         return r.returncode == 0, hvost
 
@@ -233,11 +252,14 @@ class Ispolnitel:
             if prev and prev.get("sha") == d["sha"]:
                 self.skazat(f"Сайт {d['sha'][:12]} уже действует — выкладывать нечего.")
                 return True
+            if prev and type(prev.get("reshenie_at")) is int and d["at"] < prev["reshenie_at"]:       # С2: старое решение не откатывает новое
+                raise Otkaz(f"решение старее действующего релиза {str(prev.get('sha'))[:12]} — не выкладываю")
             ok, hvost = self.deploy(d["image"], d["sha"])
             zd = self.zdorov(d["sha"]) if ok else (False, "deploy-remote.sh: " + hvost)
             if zd[0]:
                 self.zapomnit_dejstvuyushchij({"sha": d["sha"], "digest": d["digest"], "image": d["image"], "nonce": d["nonce"],
-                                               "at": int(self.now()), "prev": prev and {x: prev.get(x) for x in ("sha", "digest", "image")}})
+                                               "reshenie_at": d["at"], "at": int(self.now()),
+                                               "prev": prev and {x: prev.get(x) for x in ("sha", "digest", "image", "reshenie_at")}})
                 self.skazat(f"✅ Сайт выложен: версия {d['sha'][:12]}, digest {d['digest'][7:19]}…; здоровье 3/3.")
                 return True
             self.provalilas(d["sha"])
@@ -253,7 +275,11 @@ class Ispolnitel:
         if prev["sha"] in self.provalennye():
             self.skazat(f"❗ Выкладка не удалась ({prichina}); прежний {prev['sha'][:12]} тоже проваливался — не откатываю, нужен человек.")
             return
-        ok, hvost = self.deploy(prev["image"], prev["sha"])
+        try:
+            ok, hvost = self.deploy(prev["image"], prev["sha"])
+        except NeNachato as e:
+            self.skazat(f"❗❗ Выкладка не удалась ({prichina}), а откат на {prev['sha'][:12]} не запустился ({e}) — нужен человек.")
+            return
         zd = self.zdorov(prev["sha"]) if ok else (False, hvost)
         if zd[0]:
             self.zapomnit_dejstvuyushchij(dict(prev, at=int(self.now()), otkat=True))
@@ -267,31 +293,52 @@ class Ispolnitel:
         p = Path(self.k["resheniya"])
         return sorted(p.glob("*.json")) if p.is_dir() else []
 
+    def vylozhit_skazat(self, d: dict, chto: str) -> bool:
+        """С1: vylozhit без падения прохода — любой сбой → ❗ владельцу (нажатие уже потрачено, он должен знать)"""
+        try:
+            return self.vylozhit(d)
+        except (Otkaz, NeNachato) as e:
+            self.skazat(f"❗ {chto} {d['sha'][:12]} не начата: {e}")
+        except Exception as e:  # noqa: BLE001 — служба не падает молча посреди решений
+            self.skazat(f"❗ {chto} {d['sha'][:12]}: сбой исполнителя ({type(e).__name__}: {str(e)[:200]}) — проверьте прод.")
+        return False
+
     def projti(self) -> int:
         byli = self.nonce_byli()
+        novye = []
         for p in self.resheniya():
             if p.stem in byli or not Path(str(p) + ".sig").exists():
                 continue
             try:
-                d = self.proverit(p)
+                novye.append((self.proverit(p), p))
             except (Otkaz, OSError) as e:
                 self.nonce_zapisat(p.stem, "otkaz")
                 self.skazat(f"❗ Решение выкладки {p.stem[:8]} не принято: {e}")
+        novye.sort(key=lambda x: (x[0]["at"], x[0]["nonce"]))      # С2: по времени подписи, не по случайному nonce в имени
+        zameneny = set()
+        for rezhim in ("nochyu", "seychas"):                         # из нескольких решений одного режима действует последнее
+            odnogo = [x for x in novye if x[0]["rezhim"] == rezhim]
+            for d, _p in odnogo[:-1]:
+                zameneny.add(d["nonce"])
+                self.nonce_zapisat(d["nonce"], "zameneno")
+                self.skazat(f"Решение на {d['sha'][:12]} ({VB.REZHIMY[rezhim]}) заменено более новым на {odnogo[-1][0]['sha'][:12]}.")
+        for d, p in novye:
+            if d["nonce"] in zameneny:
                 continue
             if d["rezhim"] == "nochyu":
                 self.nonce_zapisat(d["nonce"], "noch")
                 st = self.chitat(self.svoe / "noch" / "ozhidaet.json")
+                if st and st["at"] > d["at"]:
+                    self.skazat(f"❗ Ночное решение на {d['sha'][:12]} старее уже отложенного {st['sha'][:12]} — не беру.")
+                    continue
                 if st:
                     self.skazat(f"Ночное согласие на {st['sha'][:12]} заменено новым ({d['sha'][:12]}).")
                 self.zapisat(self.svoe / "noch" / "ozhidaet.json", VB.kanon({"reshenie": p.name, "sha": d["sha"], "at": d["at"]}))
                 self.skazat(f"Сайт {d['sha'][:12]} выложу ночью в 02:00 МСК.")
                 continue
             self.nonce_zapisat(d["nonce"], "seychas")
-            try:
-                if self.vylozhit(d):
-                    self.pogasit_nochnoe(d)
-            except Otkaz as e:
-                self.skazat(f"❗ Выкладка {d['sha'][:12]} не начата: {e}")
+            if self.vylozhit_skazat(d, "Выкладка"):
+                self.pogasit_nochnoe(d)
         return 0
 
     def pogasit_nochnoe(self, d: dict):
@@ -308,14 +355,15 @@ class Ispolnitel:
             return 0
         if not self.proba:
             os.replace(self.svoe / "noch" / "ozhidaet.json", self.svoe / "noch" / f"vzyato-{int(self.now())}.json")
-        p = Path(self.k["resheniya"]) / st["reshenie"]
+        p = Path(self.k["resheniya"]) / str(st.get("reshenie"))
         try:
             d = self.proverit(p)                         # заново: срок, провалившиеся, запись теста — на момент 02:00
             if d["rezhim"] != "nochyu" or d["sha"] != st["sha"]:
                 raise Otkaz("отложенное не совпадает с решением")
-            self.vylozhit(d)
         except (Otkaz, OSError) as e:
             self.skazat(f"❗ Ночная выкладка {str(st.get('sha'))[:12]} не сделана: {e}")
+            return 0
+        self.vylozhit_skazat(d, "Ночная выкладка")
         return 0
 
 
