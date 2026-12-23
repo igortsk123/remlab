@@ -58,7 +58,6 @@ KOMMIT_SHAG = 1440
 BEZ_OKNA_MIN = (60, 240, 1440)           # открытая Z без живого окна: строка директору; после суток — раз в сутки
 BEZ_OKNA_SHAG = 1440
 FON_MAKS_MIN = 180                      # фоновая команда без уведомления дольше этого — уже не «ждёт фон»
-NET_Z_POVTOR_MIN = 1440                  # «в поручении нет номера Z» — раз в сутки на окно (постоянное свойство брифа)
 ZHDYOT_OKNO_CH = 12                 # слово владельца старше — не «ждёт сейчас»
 SVEZHO_MIN = 60                      # снимок машины старше — для сводки его нет
 UZEL_SROK_S = 60
@@ -553,6 +552,32 @@ def zadachi_bez_okna(c, zz, ved, now, rezh, ten):
     return out
 
 
+def net_zadachi(c, v, now, rezh):
+    """Окно в ходе или ждёт ввода, а задачи у него нет → ОДНА строка директору, причина названа верно (п. 4 плана, Astra: «нет поручения», «бриф без Z» и «история неполна»
+    были одной тревогой — в ночь 22→23.12 «нет Z» в 33 из 63 строк, три утренних «задача не видна» — пропущенное начало записи):
+      • история неполна — поручение раньше прочитанной записи (propusk) или записи разговора нет (net_zapisi): задачу по записи не определить, это НЕ свойство брифа;
+      • нет поручения — запись прочитана целиком, а брифа и слова директора в ней нет;
+      • бриф без Z — бриф или слово директора есть, номера Z в шапке нет (P-071: первая строка «[рабочий N машина] Z… · фаза»).
+    Повтор — раз на сессию окна; бриф без Z — раз на конкретный бриф (время поручения в ключе): второй бриф в том же окне — новая строка, тот же — тишина.
+    Ключ тревоги (вид, окно, сессия[, бриф], режим) расходует тот, кто увидел первым (сторож) — директору обход его отдаёт из storozh.jsonl (dostavka_storozha). → строка | None."""
+    m, sid, osn = v['mashina'], v['sessiya'] or '', v['osnovanie']
+    obekt = f"{m}/{v['panel']}/{sid}"
+    pre = f"{m} · {v['okno']} — "
+    if osn == 'propusk':
+        vid, tekst = 'istoriya_nepolna', 'история неполна: поручение раньше прочитанной записи — задачу по записи определить нельзя'
+    elif osn == 'net_zapisi':
+        vid, tekst = 'istoriya_nepolna', 'история неполна: записи разговора нет — задачу определить нельзя'
+    elif osn == 'net_nomera':
+        r = c.execute('SELECT ts, vid FROM porucheniya WHERE mashina=? AND sessiya=? ORDER BY ts DESC LIMIT 1', (m, sid)).fetchone() or ('', 'brif')
+        obekt += f'/{r[0]}'
+        chto = 'бриф' if r[1] == 'brif' else 'слово директора'
+        hhmm = f' от {r[0][11:16]}' if len(r[0]) >= 16 and r[0][10:11] == 'T' else ''
+        vid, tekst = 'brif_bez_z', f'{chto}{hhmm} без номера Z (P-071: первая строка «[рабочий N машина] Z… · фаза»), а прежней задачи у окна нет'
+    else:
+        vid, tekst = 'net_porucheniya', 'нет поручения: запись прочитана, ни брифа, ни слова директора с задачей в ней нет'
+    return pre + tekst if trevoga(c, vid, obekt, 0, now, rezh) else None
+
+
 def dostavka_storozha(c, zhurnal, now, uzhe):
     """Строки, что таймер записал в storozh.jsonl, а директору обход их не отдал: таймер расходует ключ тревоги первым, обход потом видит «уже было» (круг 4 Astra ВАЖНО).
     Курсор — байт файла (таблица kursor, только свой файл рабочих); старше суток не отдаём; строка, что обход уже несёт, — не повторяется."""
@@ -632,14 +657,11 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
                 if v['sostoyanie'] in ('dialog', 'limit', 'propalo', 'uzel', 'ne_vidno'):
                     sost_l.append((f"{v['mashina']} · {v['okno']} — {IMENA[v['sostoyanie']]}" + (f" ({v['zadacha']})" if v['zadacha'] else ''), povtor_min))
                 elif v['sostoyanie'] in ('zanyat', 'zhdyot') and not v['zadacha']:
-                    bez_nomera = v['osnovanie'] not in ('propusk', 'net_zapisi')
-                    sost_l.append((f"{v['mashina']} · {v['okno']} — " + (
-                        'поручение раньше прочитанной записи — задача не видна' if v['osnovanie'] == 'propusk' else
-                        'нет записи разговора — задача не видна' if v['osnovanie'] == 'net_zapisi' else
-                        'в поручении нет номера Z (P-071: первая строка «[рабочий N машина] Z… · фаза»)'),
-                        max(povtor_min, NET_Z_POVTOR_MIN) if bez_nomera and povtor_min is not None else povtor_min))   # «нет номера» — постоянное свойство брифа: раз в сутки
+                    x = net_zadachi(c, v, now, rezh)           # три РАЗНЫЕ тревоги, каждая — раз на сессию (бриф без Z — раз на конкретный бриф); п. 4 плана «простой и проблемы суток»
+                    if x:
+                        stroki.append(x + ten)
             if povtor_min is not None:                         # сторож: та же строка состояния каждую минуту — не дописывать (круг 3 Б4); пороги сюда не входят (Д, круг 4)
-                c.execute('DELETE FROM pokazano WHERE ts < ?', ((now - timedelta(minutes=max(povtor_min, NET_Z_POVTOR_MIN))).isoformat(timespec='seconds'),))
+                c.execute('DELETE FROM pokazano WHERE ts < ?', ((now - timedelta(minutes=povtor_min)).isoformat(timespec='seconds'),))
                 for x, okno_min in sost_l:
                     r_ = c.execute('SELECT ts FROM pokazano WHERE stroka=?', (x,)).fetchone()
                     if r_ and dt(r_[0]) >= now - timedelta(minutes=okno_min):

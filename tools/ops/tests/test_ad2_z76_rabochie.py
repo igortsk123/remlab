@@ -208,7 +208,7 @@ def test_propusk_i_net_nomera_stroki(tmp_path, rezh):
     r = R.obhod(str(akt), at('12:00'), otvety={'router': otvet([okno('%1', 'r1', zapis=zap(propusk=True)), okno('%2', 'r2', sessiya='s2', zapis=zap(poruch=[('t', 'brif', None, [])])),
                                                                okno('%3', 'r3', sessiya='s3', zapis=None)])})
     s = '\n'.join(r['stroki'])
-    assert 'r1 — поручение раньше прочитанной записи' in s and 'r2 — в поручении нет номера Z' in s and 'r3 — нет записи разговора' in s
+    assert 'r1 — история неполна: поручение раньше прочитанной записи' in s and 'r2 — бриф без номера Z' in s and 'r3 — история неполна: записи разговора нет' in s   # три разные тревоги — test_ad2_z76_tri_trevogi.py
 
 
 # ── Т10.1 «владелец ждёт»: журнал владельца с машин ──
@@ -366,5 +366,5 @@ def test_zamok_i_storozh_ne_povtoryaet(tmp_path, rezh):
     otv = {'router': otvet([okno('%1', 'r1', zapis=zap(poruch=[('t', 'brif', None, [])]))])}
     assert len(R.obhod(str(akt), at('12:00'), otvety=otv, povtor_min=60)['stroki']) == 1
     assert R.obhod(str(akt), at('12:01'), otvety=otv, povtor_min=60)['stroki'] == []    # та же строка за час — не дописывается
-    assert R.obhod(str(akt), at('13:05'), otvety=otv, povtor_min=60)['stroki'] == []    # «нет номера Z» — раз в сутки на окно, не раз в час (круг 4 Д)
-    assert len(R.obhod(str(akt), at('12:02') + timedelta(days=1), otvety=otv, povtor_min=60)['stroki']) == 1
+    assert R.obhod(str(akt), at('13:05'), otvety=otv, povtor_min=60)['stroki'] == []    # бриф без Z — раз на конкретный бриф, не раз в час (круг 4 Д; п. 4 плана: было раз в сутки)
+    assert R.obhod(str(akt), at('12:02') + timedelta(days=1), otvety=otv, povtor_min=60)['stroki'] == []   # и через сутки тот же бриф молчит (п. 4: раз на сессию и бриф)
