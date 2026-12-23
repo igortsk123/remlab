@@ -9,11 +9,15 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu02, XClose } from "@untitledui/icons";
 import { cx } from "@/utils/cx";
-import { isActive, type MenuSection } from "@/components/lk/menu";
+import { ADMIN_ITEMS, isActive, type MenuSection } from "@/components/lk/menu";
 
 export type ShellAccount = { name: string; hint: string };
 
-type Props = { sections: MenuSection[]; account: ShellAccount; exitAction: string; children: ReactNode };
+// Из серверного макета в каркас идут только строки: иконки — функции, через границу сервер/браузер они не проходят (тест `lk-admin-partners`).
+// Пункты ЛК партнёра (`LK_ITEMS`) подключатся здесь же, когда у них будут страницы.
+type Props = { area: "admin"; account: ShellAccount; exitAction: string; children: ReactNode };
+
+const sectionsOf = (area: Props["area"]): MenuSection[] => (area === "admin" ? [{ title: "Админ", items: ADMIN_ITEMS }] : []);
 
 function Brand() {
   return (
@@ -81,7 +85,8 @@ function Account({ account, exitAction }: { account: ShellAccount; exitAction: s
   );
 }
 
-export function LkShell({ sections, account, exitAction, children }: Props) {
+export function LkShell({ area, account, exitAction, children }: Props) {
+  const sections = sectionsOf(area);
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const flat = sections.flatMap((s) => s.items);
@@ -89,7 +94,9 @@ export function LkShell({ sections, account, exitAction, children }: Props) {
     <div className="min-h-screen bg-secondary text-primary md:flex">
       {/* ПК: боковое меню */}
       <aside className="sticky top-0 hidden h-screen w-70 shrink-0 flex-col gap-6 border-r border-secondary bg-primary px-4 py-6 md:flex">
-        <Brand />
+        <div className="px-3">
+          <Brand />
+        </div>
         <Menu sections={sections} pathname={pathname} />
         <Account account={account} exitAction={exitAction} />
       </aside>

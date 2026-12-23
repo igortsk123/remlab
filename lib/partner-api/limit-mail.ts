@@ -34,7 +34,7 @@ export function limitMail(type: "limit.low" | "limit.exhausted", name: string, r
 }
 
 type Due = { id: number; type: "limit.low" | "limit.exhausted"; payload: { remaining?: number; lastTopup?: number }; mail_attempts: number;
-  email: string | null; name: string };
+  email: string | null; name: string; low_mail: boolean };
 
 /** Раз в минуту (таймер сигналов): созревшие письма о лимите. Аренда строк (SKIP LOCKED) — два запуска одно письмо не шлют. */
 export async function flushPartnerMails(now = new Date(), send: Mailer = sendLeadEmail, env: Env = process.env, limit = 20): Promise<MailFlush> {
@@ -47,10 +47,14 @@ export async function flushPartnerMails(now = new Date(), send: Mailer = sendLea
       update partner_webhook_outbox o set mail_next_at = ${new Date(now.getTime() + LEASE_MS).toISOString()}
       from pick where o.id = pick.id
       returning o.id, o.type, o.payload, o.mail_attempts, o.partner_id)
-    select c.id, c.type, c.payload, c.mail_attempts, p.email, p.name from c join partners p on p.id = c.partner_id order by c.id`);
+    select c.id, c.type, c.payload, c.mail_attempts, p.email, p.name, p.low_mail from c join partners p on p.id = c.partner_id order by c.id`);
   const mark = (id: number, s: SQL) => db().execute(sql`update partner_webhook_outbox set ${s} where id = ${id}`);
   const copyTo = (env.PARTNER_LIMIT_COPY_TO ?? "").trim();
   for (const d of due) {
+    if (d.type === "limit.low" && !d.low_mail) {   // переключатель «Написать партнёру при 15 %» выключен владельцем (кабинет «Админ», окно пакета)
+      await mark(d.id, sql`mail_status = 'off'`);
+      continue;
+    }
     if (!d.email) {
       r.noEmail++;
       await mark(d.id, sql`mail_status = 'no_email'`);

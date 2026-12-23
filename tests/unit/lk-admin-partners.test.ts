@@ -1,0 +1,77 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { crossedLow, LOW_SHARE } from "@/lib/partner-api/limit";
+import { leftLabel, mailLabel, num, statusOf } from "@/lib/admin/partners-view";
+
+// «Админ → Партнёры» (кадр 8): статус, «хватит на», письмо — те же границы, что у письма партнёру.
+
+describe("статус партнёра", () => {
+  it("кадр 8: 7 из 10 — активен, 14 из 250 — мало, 0 из 10 — лимит истёк", () => {
+    expect(statusOf(false, 7, 10)).toBe("active");
+    expect(statusOf(false, 14, 250)).toBe("low");
+    expect(statusOf(false, 0, 10)).toBe("exhausted");
+    expect(statusOf(false, 612, 1000)).toBe("active");
+  });
+
+  it("граница 15 % — как у письма: на самой границе «мало», на единицу выше — активен", () => {
+    expect(statusOf(false, 15, 100)).toBe("low");
+    expect(statusOf(false, 16, 100)).toBe("active");
+    expect(crossedLow(16, 15, 100)).toBe(true);
+    expect(crossedLow(17, 16, 100)).toBe(false);
+  });
+
+  it("остановленный — «остановлен», даже если пакет пуст; нет пополнений — не «мало»", () => {
+    expect(statusOf(true, 0, 10)).toBe("stopped");
+    expect(statusOf(true, 100, 100)).toBe("stopped");
+    expect(statusOf(false, 3, 0)).toBe("active");
+  });
+});
+
+describe("«хватит на»", () => {
+  it("по темпу последних 14 дней: дни, потом месяцы", () => {
+    expect(leftLabel(7, 14)).toBe("≈ 7 дн.");
+    expect(leftLabel(14, 14 * 14)).toBe("≈ 1 дн.");
+    expect(leftLabel(612, 14 * 7)).toBe("≈ 3 мес.");
+  });
+
+  it("нет остатка или нет заданий за 14 дней — прочерк; очень долго — «больше 2 лет»", () => {
+    expect(leftLabel(0, 20)).toBe("—");
+    expect(leftLabel(50, 0)).toBe("—");
+    expect(leftLabel(10_000, 14)).toBe("больше 2 лет");
+  });
+});
+
+describe("письмо при 15 %", () => {
+  it("выключено / отправлено ДД.ММ / включено", () => {
+    expect(mailLabel(false, null)).toBe("Выключено");
+    expect(mailLabel(false, "2026-12-21T10:00:00Z")).toBe("Выключено");
+    expect(mailLabel(true, "2026-12-21T10:00:00Z")).toBe("Отправлено 21.12");
+    expect(mailLabel(true, null)).toBe("Включено");
+  });
+
+  it("числа с неразрывным пробелом по тысячам", () => {
+    expect(num(1000)).toBe("1\u00a0000");
+    expect(num(612)).toBe("612");
+    expect(num(20000)).toBe("20\u00a0000");
+  });
+});
+
+describe("файлы, что уходят в браузер", () => {
+  it("partners-view не тянет серверный код (база, файлы): иначе страница не собирается", () => {
+    const src = readFileSync("lib/admin/partners-view.ts", "utf8");
+    expect(src).not.toMatch(/from "@\/lib\/(partner-api\/limit|trial|db|admin\/partners)"/);
+    expect(src).not.toMatch(/from "node:/);
+  });
+
+  it("серверный макет админки не передаёт каркасу иконки (функции через границу сервер/браузер не идут)", () => {
+    const src = readFileSync("app/admin/layout.tsx", "utf8");
+    expect(src).not.toMatch(/components\/lk\/menu/);
+    expect(src).not.toMatch(/sections=/);
+  });
+
+  it("порог 15 % в экране — тот же, что у письма", async () => {
+    const { statusOf } = await import("@/lib/admin/partners-view");
+    expect(statusOf(false, 100 * LOW_SHARE, 100)).toBe("low");
+    expect(statusOf(false, 100 * LOW_SHARE + 1, 100)).toBe("active");
+  });
+});
