@@ -31,6 +31,7 @@ type Lib = {
   trialPulse: typeof import("@/app/api/trial/[id]/pulse/route");
   tour: typeof import("@/app/try/[id]/tour/[[...path]]/route");
   upload: typeof import("@/app/api/trial/route");
+  uploads: typeof import("@/lib/partner-api/uploads");
 };
 let L: Lib;
 let pg: ReturnType<typeof postgresT>;
@@ -88,6 +89,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       trialPulse: await import("@/app/api/trial/[id]/pulse/route"),
       tour: await import("@/app/try/[id]/tour/[[...path]]/route"),
       upload: await import("@/app/api/trial/route"),
+      uploads: await import("@/lib/partner-api/uploads"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
 
@@ -609,6 +611,40 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const bad = P.client({ base: BASE, key: "rl_test_" + "x".repeat(43), fetch: routeFetch, sleep: async () => undefined });
     await expect(bad.getLimit()).rejects.toMatchObject({ status: 401, code: "unauthorized" });
     expect([...new Set(seen)].sort()).toEqual(["GET /limit", "GET /plans/{id}", "GET /plans/{id}/vector", "POST /plans"]);
+  });
+
+  it("П5: не больше двух загрузок партнёра разом — третья 429 too_many_uploads без задания и резерва; место освобождается и после отказа приёма", async () => {
+    const key = await partner("p-two", 5);
+    const other = await partner("p-other", 5);
+    const r1 = L.uploads.takeUploadSlot("p-two")!, r2 = L.uploads.takeUploadSlot("p-two")!;   // две загрузки «идут»
+    const third = await post(key, "two-3");
+    expect(third.status).toBe(429);
+    expect(third.headers.get("retry-after")).toBe(String(L.uploads.UPLOAD_RETRY_SEC));
+    expect(await third.json()).toEqual({ error: "too_many_uploads", message: "уже идут две загрузки этого партнёра — дождитесь их конца (Retry-After)" });
+    expect((await post(other, "oth-1")).status).toBe(201);                                       // у другого партнёра свои места
+    expect((await pg`select count(*)::int as n from trial_jobs where partner_id = 'p-two'`)[0]!.n).toBe(0);
+    expect(await limit(key)).toMatchObject({ remaining: 5, reserved: 0 });
+    r1();
+    expect((await post(key, "two-1")).status).toBe(201);                                         // место освободилось
+    expect(L.uploads.uploadsInFlight("p-two")).toBe(1);                                          // своя загрузка своё место вернула
+    expect((await post(key, "bad ref!")).status).toBe(400);                                      // отказ приёма — место тоже вернулось
+    expect((await post(key, "two-2", Buffer.from("не картинка ".repeat(30)))).status).toBe(415);
+    expect(L.uploads.uploadsInFlight("p-two")).toBe(1);
+    r2();
+    expect(L.uploads.uploadsInFlight("p-two")).toBe(0);
+  });
+
+  it("П5: через российский вход (Host ruapi.*, все с адреса входа) партнёр считается по ключу — не в общей корзине посетителей; ключа в счётчиках нет", async () => {
+    const key = await partner("p-ru", 3);
+    await pg`delete from rate_limits where key like 'ru%'`;
+    const viaRu = (k: string) => L.lim.GET(new Request("http://app/x", { headers: { host: "ruapi.rem-lab.online", "x-forwarded-for": "193.187.96.6", authorization: `Bearer ${k}` } }));
+    expect((await viaRu(key)).status).toBe(200);
+    const hits = (await pg`select key from rate_limits where key like 'partner-api%' or key like 'ru%'`).map((r) => r.key as string);
+    expect(hits.some((k) => k.startsWith("partner-api:key:"))).toBe(true);
+    expect(hits.some((k) => k.startsWith("ru-agg:partner-api:"))).toBe(true);
+    expect(hits.some((k) => k.includes("ru:none") || k.includes("193.187.96.6"))).toBe(false);
+    expect(hits.join(" ")).not.toContain(key.slice(8, 30));
+    await pg`delete from rate_limits where key like 'ru%'`;
   });
 
   it("свой допуск: задания партнёров не занимают очередь людей /try и наоборот; полная очередь партнёров — 503 с Retry-After", async () => {

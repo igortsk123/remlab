@@ -51,6 +51,8 @@ export const PRESETS = {
   partnerReport: (ip: string) => ({ paid: false, rules: [{ key: `partner-report:ip:${ip}`, limit: 60, windowSec: 600 }] }),
   // API партнёров v1 (план partner-api-01): страховка от перебора ключей с одного адреса; деньги и нагрузку держат лимит генераций и свой допуск
   partnerApi: (ip: string) => ({ paid: false, rules: [{ key: `partner-api:ip:${ip}`, limit: 600, windowSec: 600 }] }),
+  // то же по ключу партнёра — на российском входе (все приходят с адреса входа, `lib/partner-api/http.ts`); аргумент — отпечаток ключа, не ключ
+  partnerApiKey: (fp: string) => ({ paid: false, rules: [{ key: `partner-api:key:${fp}`, limit: 600, windowSec: 600 }] }),
   // Проба для агентов (agent-trial-01): загрузка плана — платный VLM на DEV, поэтому при сбое лимитера закрыто.
   // Суточный потолок на весь сайт (TRIAL_DAILY_CAP, 300) считается по созданным заданиям под замком в
   // `lib/trial/repo-create.ts` — счётчик здесь съедал бы потолок отказами (полная очередь, битый файл).

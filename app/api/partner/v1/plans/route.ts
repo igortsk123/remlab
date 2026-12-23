@@ -1,7 +1,9 @@
 import { promises as fs } from "node:fs";
 import { EXTERNAL_REF_RE, PARTNER_API_ERRORS, partnerStatus, type PartnerApiError } from "@/contracts/partner-api";
 import { papiFail, papiJson, partnerOf } from "@/lib/partner-api/http";
+import type { ApiPartner } from "@/lib/partner-api/keys";
 import { acceptPartnerUpload, partnerJob, type Accept } from "@/lib/partner-api/repo";
+import { takeUploadSlot, UPLOAD_RETRY_SEC } from "@/lib/partner-api/uploads";
 import { randomJobId } from "@/lib/token";
 import { trialDir } from "@/lib/trial/config";
 import { receiveUpload } from "@/lib/trial/upload";
@@ -14,9 +16,20 @@ export const dynamic = "force-dynamic";
 // Режим очереди (`online`/`queue`) — из карточки партнёра, не из запроса (TG 4813). Повтор того же номера с тем же файлом — тот же заказ (200),
 // даже при полной очереди и кончившемся лимите; другой файл с тем же номером — 422. Лимит кончился — 402 «лимит истёк», задания нет.
 // Дальше — конвейер /try как есть; «не план» (решает Gemini на первом шаге) и наш сбой генерацию не списывают (TG 4851).
+// Не больше двух загрузок партнёра разом (`lib/partner-api/uploads.ts`): третья — 429 `too_many_uploads`, файл не читаем.
 export async function POST(req: Request): Promise<Response> {
   const who = await partnerOf(req);
   if ("res" in who) return who.res;
+  const release = takeUploadSlot(who.partner.partnerId);
+  if (!release) return papiFail(429, "too_many_uploads", { "Retry-After": String(UPLOAD_RETRY_SEC) });
+  try {
+    return await accept(req, who.partner);
+  } finally {
+    release();
+  }
+}
+
+async function accept(req: Request, partner: ApiPartner): Promise<Response> {
   const id = randomJobId();
   const dir = trialDir();
   const up = await receiveUpload(req, dir, id, { partner: true });
@@ -30,14 +43,14 @@ export async function POST(req: Request): Promise<Response> {
   }
   let a: Accept;
   try {
-    a = await acceptPartnerUpload(up, id, dir, who.partner, ref);
+    a = await acceptPartnerUpload(up, id, dir, partner, ref);
   } catch {
     return papiFail(500, "internal");
   }
   switch (a.kind) {
     case "new": return papiJson({ id: a.id, externalRef: ref, status: "queued", remaining: a.remaining }, 201);
     case "same": {
-      const j = await partnerJob(who.partner.partnerId, a.id);
+      const j = await partnerJob(partner.partnerId, a.id);
       return papiJson({ id: a.id, externalRef: ref, status: partnerStatus(j?.status ?? "queued"), remaining: null }, 200);
     }
     case "ref_conflict": return papiFail(422, "ref_conflict");

@@ -104,6 +104,7 @@ export const PARTNER_API_ERRORS = {
   too_large: "файл больше 15 МБ",
   listing_too_long: "listing: не длиннее 5000 знаков",
   upload_aborted: "загрузка оборвалась, повторите",
+  too_many_uploads: "уже идут две загрузки этого партнёра — дождитесь их конца (Retry-After)",
   bad_format: "format: json или svg",
   internal: "внутренняя ошибка, повторите позже",
 } as const;
