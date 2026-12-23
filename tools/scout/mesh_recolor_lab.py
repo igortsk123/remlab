@@ -374,8 +374,15 @@ def recolor_texture(tex_rgb: np.ndarray, mp: list, pp: list, pairs: list) -> np.
     return out.reshape(H, W, 3)
 
 
+def vybor_kopii(before: dict, after: dict) -> str:
+    """Правило директора 23.12 (приёмка рабочего 2: у 13 из 46 копия хуже исходника, №22 ΔE 1,2 → 20,6): копия хуже исходника по ΔE до фото
+    (`de_all`, медианы Lab целиком) → берём ИСХОДНИК ('ishodnik'), копию не сохраняем; не хуже → 'kopiya'."""
+    return 'ishodnik' if after['de_all'] > before['de_all'] else 'kopiya'
+
+
 def recolor_glb(src: str, photo: tuple, dst: str, k: int = K) -> dict:
     """Копия `src` с перекрашенной базовой текстурой → `dst` (≤5 МБ; не влезло — ValueError, файла нет). Пишет во временный файл и ставит `os.replace`.
+    Копия ХУЖЕ исходника по ΔE до фото (`vybor_kopii`) — `dst` не создаётся, в ответе `vybor: 'ishodnik'` (нужен исходник); иначе `vybor: 'kopiya'`.
     Возвращает мерку до/после, пары частей и `ne_lechit` (металл модели ≥ METAL_NE_LECHIT: перенос идёт по цвету текстуры, а на экране его
     «съедает» металл — перекраска кодом такую модель не лечит; сперва matte_glb)."""
     check_dst(src, dst)
@@ -401,24 +408,27 @@ def recolor_glb(src: str, photo: tuple, dst: str, k: int = K) -> dict:
         else:
             raise ValueError(f'не влезло в {MAX_MB} МБ даже при JPEG q 70 (P-040): копия не создана')
         after = measure(tmp, photo, k)
-        os.replace(tmp, dst)
+        vybor = vybor_kopii(before, after)
+        if vybor == 'kopiya':
+            os.replace(tmp, dst)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
-    return {'before': before, 'after': after, 'ne_lechit': before.get('metal', 0.0) >= METAL_NE_LECHIT,
-            'mb': round(os.path.getsize(dst) / 1e6, 2), 'jpeg_q': q,
+    return {'before': before, 'after': after, 'vybor': vybor, 'ne_lechit': before.get('metal', 0.0) >= METAL_NE_LECHIT,
+            'mb': round(os.path.getsize(dst) / 1e6, 2) if vybor == 'kopiya' else None, 'jpeg_q': q,
             'pairs': [{'доля_модель': round(mp[i]['share'], 2), 'высота_модель': round(mp[i]['h'], 2), 'L_модель': round(mp[i]['mu'][0]),
                        'доля_фото': round(pp[j]['share'], 2), 'высота_фото': round(pp[j]['h'], 2), 'L_фото': round(pp[j]['mu'][0])}
                       for i, j in pairs]}
 
 
-def _synth_glb(path: str, size: int = 64) -> None:
-    """Маленький glb для проверок без файлов из ~: квадрат из двух треугольников, базовый цвет (бежевый шум) и MR (верх — металл, низ — нет)."""
+def _synth_glb(path: str, size: int = 64, rgb=(200, 180, 160), metal: bool = True) -> None:
+    """Маленький glb для проверок без файлов из ~: квадрат из двух треугольников, базовый цвет (шум около `rgb`) и MR (верх — металл, если `metal`, низ — нет)."""
     rng = np.random.default_rng(7)
-    base = np.clip(rng.normal([200, 180, 160], 6, (size, size, 3)), 0, 255).astype(np.uint8)
+    base = np.clip(rng.normal(list(rgb), 6, (size, size, 3)), 0, 255).astype(np.uint8)
     mr = np.zeros((size, size, 3), np.uint8)
     mr[..., 0], mr[..., 1] = 255, 90
-    mr[: size // 2, :, 2] = 255
+    if metal:
+        mr[: size // 2, :, 2] = 255
     b1, b2 = io.BytesIO(), io.BytesIO()
     Image.fromarray(base).save(b1, 'JPEG', quality=95)
     Image.fromarray(mr).save(b2, 'PNG')
@@ -466,7 +476,30 @@ def _selftest_files(check) -> int:
         jd2['images'][ii] = js['images'][ii]
         check('файлы: BIN-кусок байт в байт', rs == rd)
         check('файлы: JSON, кроме базовой картинки, равен', jd2 == js and jd['images'][ii] != js['images'][ii])
-        check('файлы: перекраска сдвинула цвет к фото', r['after']['de_all'] < r['before']['de_all'])
+        check('файлы: перекраска сдвинула цвет к фото (ΔE после < 0,5 × до)', r['after']['de_all'] < 0.5 * r['before']['de_all'])
+        check('файлы: лучшая копия сохранена (vybor kopiya, файл есть)', r['vybor'] == 'kopiya' and os.path.exists(dst))
+        check('файлы: металл ≥ 0,3 → ne_lechit', r['ne_lechit'] is True and r['before']['metal'] >= METAL_NE_LECHIT)
+        dm = os.path.join(td, 'nometal.glb')
+        _synth_glb(dm, metal=False)
+        rm_ = recolor_glb(dm, photo, os.path.join(td, 'nometal-kopiya.glb'))
+        check('файлы: металла нет → ne_lechit не ставится', rm_['ne_lechit'] is False and rm_['before']['metal'] < METAL_NE_LECHIT)
+        # копия хуже исходника (подменяем мерку: у копии ΔE выше) → копии нет, vybor ishodnik, исходник цел, временных нет
+        worse_dst = os.path.join(td, 'worse.glb')
+        real_measure = measure
+
+        def worse_measure(glb, ph, k=K):
+            m = real_measure(glb, ph, k)
+            return dict(m, de_all=m['de_all'] + 50.0) if glb != src else m
+        globals()['measure'] = worse_measure
+        try:
+            rw = recolor_glb(src, photo, worse_dst)
+        finally:
+            globals()['measure'] = real_measure
+        check('файлы: копия хуже исходника → берём исходник (vybor ishodnik, копии нет, исходник цел)',
+              rw['vybor'] == 'ishodnik' and rw['mb'] is None and not os.path.exists(worse_dst) and md5(src) == m0)
+        check('файлы: после отсечения временных файлов нет', not [f for f in os.listdir(td) if '.tmp' in f])
+        check('vybor_kopii: равно — копия, хуже — исходник', vybor_kopii({'de_all': 5.0}, {'de_all': 5.0}) == 'kopiya'
+              and vybor_kopii({'de_all': 1.2}, {'de_all': 20.6}) == 'ishodnik')
         check('файлы: исходник не изменился', md5(src) == m0)
         sl = os.path.join(td, 'sym.glb')
         os.symlink(src, sl)
@@ -506,6 +539,7 @@ def _selftest_files(check) -> int:
             except ValueError:
                 ok = True
             check('файлы: не влезло в предел → отказ и файла нет', ok and not os.path.exists(small))
+            check('файлы: после отказа recolor временных файлов нет (до второго вызова)', not [f for f in os.listdir(td) if '.tmp' in f])
             try:
                 matte_glb(src, small)
                 ok = False
@@ -519,6 +553,7 @@ def _selftest_files(check) -> int:
 
 
 def selftest() -> int:
+    import tempfile
     bad = 0
 
     def check(name, ok):
@@ -566,17 +601,27 @@ def selftest() -> int:
     check('матовая: светлое — металла нет', nm[0, 0, 2] == 0)
     check('матовая: чёрная ножка — металл остался', nm[0, 1, 2] == 255)
     check('матовая: светлое — шероховатость ≥ 0,6', nm[0, 0, 1] >= MATTE_ROUGH - 1)
-    bad += _selftest_files(check)
+    _selftest_files(check)                                         # ошибки считает сам check (nonlocal bad); `bad += …` затирало их (приёмка 23.12, Т1)
     # части в обе стороны: модель одного цвета против фото «корпус + тёмные ножки 30 %» — ножек на модели нет → ловится только обратной стороной
     mp1 = [{'mu': [60.0, 0.0, 0.0], 'share': 1.0}]
     pp1 = [{'mu': [60.0, 0.0, 0.0], 'share': 0.7}, {'mu': [25.0, 0.0, 0.0], 'share': 0.3}]
     g = part_gaps(mp1, pp1, de)
     check('части: у модели нет ножек фото — вперёд чисто, обратная сторона ловит', max(g[0]) < 1 and max(g[1]) > 30)
+    g2 = part_gaps([{'mu': [60.0, 0.0, 0.0], 'share': 0.7}, {'mu': [25.0, 0.0, 0.0], 'share': 0.3}], [{'mu': [60.0, 0.0, 0.0], 'share': 1.0}], de)     # у фото одна часть, у модели ещё и тёмная (ножки «лишние») — ловит прямая сторона
+    check('части: у модели лишние ножки — прямая сторона ловит, обратная чисто', max(g2[0]) > 30 and max(g2[1]) < 1)
     mp2 = [{'mu': [60.0, 0.0, 0.0], 'share': 0.7}, {'mu': [25.0, 0.0, 0.0], 'share': 0.3}]
     check('части: те же части — оба направления чисто', max(part_gaps(mp2, pp1, de)[0] + part_gaps(mp2, pp1, de)[1]) < 1)
     check('тёмные части: графит L 16 против фото L 28 — не брак', part_de([16, 0, 0], [28, 0, 1]) < 5)
     check('тёмные части: чёрный против тёмно-красного — брак', part_de([16, 0, 0], [28, 25, 10]) > 20)
     check('светлые части: строго (L 70 против 40)', part_de([70, 2, 8], [40, 2, 8]) > 25)
+    # `measure`: норма строгая (допуск тёмных не введён, ❓29 23.12): тёмная модель против тёмного фото — строго больше, чем со справочным допуском
+    with tempfile.TemporaryDirectory() as td:
+        dk = os.path.join(td, 'dark.glb')
+        _synth_glb(dk, rgb=(30, 30, 30), metal=False)
+        ph = (np.full((1000, 3), 70.0), np.linspace(0, 1, 1000))
+        mz = measure(dk, ph)
+        check('мерка: строгая норма не с допуском тёмных (de_part_max > de_part_max_dark, > 5)',
+              mz['de_part_max'] > 5 and mz['de_part_max'] > mz['de_part_max_dark'] + 2)
     print('ошибок', bad)
     return bad
 
