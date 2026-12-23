@@ -1,8 +1,12 @@
-"""Сторож «раннер job ops выбирается переменной репозитория» (Z117, откат одним действием).
-  + job `ops` — `runs-on: ${{ fromJSON(vars.RUNNER_OPS || '"ubuntu-latest"') }}`: переменной нет → ubuntu-latest, как было; переменная `RUNNER_OPS` = `"ubuntu-24.04"` (строка)
-    или `["self-hosted","azure-spot"]` (список меток) переносит job на другой раннер; удалить переменную → откат без правки файла;
-  + умолчание в выражении ровно прежнее значение `ubuntu-latest` (поведение без переменной не меняется);
-  + остальные job переменной пока НЕ управляются (по одной, после проверки на ops).
+"""Сторож «раннер job выбирается переменной репозитория» (Z117, откат одним действием).
+  + у каждой группы job — своя переменная репозитория: `runs-on: ${{ fromJSON(vars.RUNNER_<ГРУППА> || '"<прежнее значение>"') }}`.
+    Переменной нет → раннер ровно прежний (ubuntu-latest или закреплённый ubuntu-24.04); переменная = `"ubuntu-24.04"` (строка)
+    или `["self-hosted","метка"]` (список меток) переносит группу на другой раннер; удалить переменную → откат без правки файла;
+  + умолчание в выражении = прежнее значение (поведение без переменной не меняется);
+  + каждый job ci.yml — либо в группе ниже, либо в ЗАКРЕПЛЁННЫХ с причиной: новый job без решения роняет сторожа;
+  + переменная не должна попасть в чужую группу (одна переменная — один список job).
+  Образы (`image` arm64, `image-amd64`, `image-manifest`, `draft-image`) переменной не управляются: arm64 нельзя на обычный раннер,
+  сборка и push в GHCR идут с токеном выкладки; их значения держит test_ci_image_multiarch.py.
   python tools/ops/tests/test_ci_runs_on_var.py   (CI, job ops; pytest тоже подберёт)"""
 import os
 import re
@@ -10,7 +14,23 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
 CI = os.path.join(ROOT, '.github', 'workflows', 'ci.yml')
-OPS = "${{ fromJSON(vars.RUNNER_OPS || '\"ubuntu-latest\"') }}"
+
+# переменная -> (job'ы группы, прежнее значение runs-on)
+GRUPPY = {
+    'RUNNER_GATE': (('changes', 'gate', 'plan-evidence'), 'ubuntu-24.04'),
+    'RUNNER_E2E': (('e2e',), 'ubuntu-24.04'),
+    'RUNNER_DBINIT': (('db-init',), 'ubuntu-latest'),
+    'RUNNER_TESTS': (('solver', 'scout-render', 'scout-orient', 'scout-selftest'), 'ubuntu-latest'),
+    'RUNNER_FLOORPLAN': (('floorplan',), 'ubuntu-latest'),
+    'RUNNER_OPS': (('ops',), 'ubuntu-latest'),
+}
+# job'ы, которые переменной НЕ управляются: значение и причина
+ZAKREPLENNYE = {
+    'image': ('ubuntu-24.04-arm', 'нативная сборка arm64 для прода'),
+    'image-amd64': ('ubuntu-latest', 'сборка и push образа в GHCR'),
+    'image-manifest': ('ubuntu-latest', 'манифест образа в GHCR'),
+    'draft-image': ('ubuntu-latest', 'сборка образа сервиса кадров'),
+}
 
 
 def _jobs():
@@ -19,19 +39,54 @@ def _jobs():
         return yaml.safe_load(f)['jobs']
 
 
-def test_ops_vybor_raskhodnika():
-    assert _jobs()['ops']['runs-on'] == OPS
+def _vyrazhenie(var, znachenie):
+    return "${{ fromJSON(vars.%s || '\"%s\"') }}" % (var, znachenie)
+
+
+def test_kazhdyj_job_v_gruppe_ili_zakreplen():
+    jobs = _jobs()
+    v_gruppah = {j for js, _ in GRUPPY.values() for j in js}
+    sam = set(jobs)
+    assert not (v_gruppah & set(ZAKREPLENNYE)), 'job не может быть и в группе, и закреплённым'
+    nov = sorted(sam - v_gruppah - set(ZAKREPLENNYE))
+    assert not nov, f'job без решения о раннере: {nov} — добавить в группу с переменной RUNNER_* или в ZAKREPLENNYE с причиной'
+    net = sorted((v_gruppah | set(ZAKREPLENNYE)) - sam)
+    assert not net, f'в списке сторожа есть job, которого нет в ci.yml: {net}'
+
+
+def test_gruppy_vybor_raskhodnika():
+    jobs = _jobs()
+    for var, (js, znach) in GRUPPY.items():
+        for j in js:
+            assert jobs[j]['runs-on'] == _vyrazhenie(var, znach), f'{j}: ждал {_vyrazhenie(var, znach)}, в ci.yml {jobs[j]["runs-on"]!r}'
 
 
 def test_umolchanie_prezhnee():
-    m = re.search(r"fromJSON\(vars\.RUNNER_OPS \|\| '\"([^\"]+)\"'\)", _jobs()['ops']['runs-on'])
-    assert m and m.group(1) == 'ubuntu-latest', 'без переменной ops идёт на ubuntu-latest, как до правки'
+    # без переменной каждый job идёт на то же, что и до Z117
+    for var, (js, znach) in GRUPPY.items():
+        for j in js:
+            m = re.search(r"fromJSON\(vars\.(\w+) \|\| '\"([^\"]+)\"'\)", _jobs()[j]['runs-on'])
+            assert m and m.group(1) == var and m.group(2) == znach, f'{j}: умолчание должно быть {znach}'
+    assert GRUPPY['RUNNER_OPS'][1] == 'ubuntu-latest'
 
 
-def test_ostalnye_ne_upravlyayutsya():
-    for n, j in _jobs().items():
-        if n != 'ops':
-            assert 'vars.RUNNER' not in str(j.get('runs-on', '')), f'{n}: переменную раннера получает только ops, остальные — после проверки'
+def test_zakreplennye_znachenie():
+    jobs = _jobs()
+    for j, (znach, _prichina) in ZAKREPLENNYE.items():
+        assert jobs[j]['runs-on'] == znach, f'{j}: закреплён за {znach}, в ci.yml {jobs[j]["runs-on"]!r}'
+        assert 'vars.' not in str(jobs[j]['runs-on']), f'{j}: переменной раннера не получает'
+
+
+def test_peremennaya_tolko_svoej_gruppy():
+    for j, d in _jobs().items():
+        r = str(d.get('runs-on', ''))
+        for var, (js, _z) in GRUPPY.items():
+            if 'vars.' + var in r:
+                assert j in js, f'{j}: переменная {var} не его группы'
+
+
+def test_imena_peremennykh_razlichny():
+    assert len(GRUPPY) == len(set(GRUPPY)) and all(v.startswith('RUNNER_') for v in GRUPPY)
 
 
 if __name__ == '__main__':

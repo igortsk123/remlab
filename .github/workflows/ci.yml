@@ -16,7 +16,7 @@ jobs:
   changes:
     # Z117: решает, нужны ли тяжёлые job (e2e, floorplan, solver, scout-*, db-init, draft-image — 78 % минут). Нет — только заметки памяти от последнего УСПЕШНОГО прогона-предка:
     # тогда они пропускаются; gate (аудит памяти), ops, plan-evidence и образы идут всегда. Любое сомнение — полная проверка. Правила и сторож — tools/ops/ci_changes.py.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
     permissions:
       contents: read
       actions: read
@@ -34,7 +34,7 @@ jobs:
   gate:
     # 24.04 закреплён (29.10): ubuntu-latest переезжает на Ubuntu 26, Playwright 1.51 её не знает —
     # `playwright install --with-deps` падал, выкладка стояла с 28.10
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
     # Postgres+pgvector сервис — готов для integration-тестов Stage 1 (пока не используется).
     services:
       postgres:
@@ -145,7 +145,7 @@ jobs:
     # Playwright и лист/кадры браузером — отдельным job параллельно gate (T-20261217-ci-uskorenie, владелец TG 7092/7239): раньше шли в gate после vitest и сборки, ≈ 8 мин одним куском.
     # Части 1–4 — `pnpm e2e <файлы части>`: файлы делит tools/ops/e2e_shards.py по ВРЕМЕНИ (веса — tools/ops/e2e-shards.json; новая спека без веса попадает в какую-то часть сама; раньше `--shard=N/4` делил по числу тестов: 8,4 против 3,6 мин, Z85), у каждой своя postgres и свои три сервера пробы;
     # часть 5 — лист «со всех сторон» и кадры этапа (≈ 30 с, сборка сайта им не нужна). Шаги — те же, что были в gate; сторож деления — tools/ops/tests/test_ci_chasti.py.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.RUNNER_E2E || '"ubuntu-24.04"') }}   # Z117: Playwright, 5 частей; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
     strategy:
       fail-fast: false   # красная часть не гасит остальные: видно все падения за один прогон
       matrix:
@@ -225,7 +225,7 @@ jobs:
     # (continue-on-error + exit 0). Отдельный маленький job без needs — параллельно gate, основной путь не замедляет; только python3, без зависимостей.
     # sha пунктов — предки origin/main: checkout неглубокий, доливаем историю main за 45 дней (≈ 4 тыс. коммитов, ≈ 90 МБ, замер 14 с; полная — 100 МБ, 18 с).
     # Прод по /api/health; нет сети — «версия прода не прочитана», это не ошибка.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
     continue-on-error: true
     timeout-minutes: 10
     steps:
@@ -248,7 +248,7 @@ jobs:
     # smoke-тест с авто-откатом. Красный CI дешевле красного деплоя.
     # Прогон тем же скриптом, что и оба деплоя (`tools/apply-db-init.sh`) — иначе проверяли бы
     # похожий, но не тот путь, которым катится прод.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RUNNER_DBINIT || '"ubuntu-latest"') }}   # Z117: схема БД на Postgres (нужен docker/сервис); нет переменной — ubuntu-latest, как было; удалить переменную = откат
     services:
       postgres:
         image: mirror.gcr.io/pgvector/pgvector:pg17   # зеркало: Docker Hub отказывает раннерам GitHub (toomanyrequests, 16.12)
@@ -288,7 +288,7 @@ jobs:
     # перечень запущенных проверок до и после совпадает (−контроль: comm -23 = 0 строк, урок 853). Зависимости — явно, свой файл у каждого job.
     # Грабли: урок «chk: job planner целиком» (cv2 5.0/5.1, чужой импорт) — приёмка гоняет ВСЕ ЧЕТЫРЕ.
     # solver: Constraint-contract CI солвера (T6 truth-first, ADR-0080): совместная выполнимость правил, satisfiability посадочных групп, детерминизм — ловится ДО мерджа
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
     steps:
       - uses: actions/checkout@v4
         with:
@@ -310,7 +310,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # floorplan: планы этажей и проба /try (tests/floorplan, tools/floorplan/etazhi)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RUNNER_FLOORPLAN || '"ubuntu-latest"') }}   # Z117: планы этажей и /try, 6 долей; нет переменной — ubuntu-latest, как было; удалить переменную = откат
     timeout-minutes: 30   # норма 4–6 мин; 18.12 шард 2 завис на 92 % и стоял 2,5 ч, держа пуш (TG 7745) — снимаем сами, без ожидания
     # 5 шардов + хвост (T-20261217-ci-uskorenie, владелец TG 7004/7006/7007/7092/7239): главный pytest делится ПО ФАЙЛАМ на 5 долей, доля — из FLOORPLAN_SHARD (tests/floorplan/conftest.py ←
     # tools/ops/floorplan_shards.py, веса — tools/ops/floorplan-shards.json); шаги после главного pytest (одиночные, ~5 мин) идут ОТДЕЛЬНОЙ частью 6 (`if: matrix.shard == 6`), параллельно долям
@@ -477,7 +477,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # scout-render: scout, ассеты, покраска, рендер, правила конвейера
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
     strategy:
       fail-fast: false   # красная часть не гасит остальные: видно все падения за один прогон (T-20261217-ci-uskorenie)
       matrix:
@@ -1087,7 +1087,7 @@ jobs:
     if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # Контракт ориентаций мешей (ADR-0129/0131): процедурная фикстура, знаки замером —
     # регресс конвенции ловится до мерджа, а не на кривой сцене.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
     strategy:
       fail-fast: false   # красная часть не гасит остальные: видно все падения за один прогон (T-20261217-ci-uskorenie)
       matrix:
@@ -1335,7 +1335,7 @@ jobs:
     # размеров, реф-ссылок, наличия и свежести закреплены таблицами случаев; данные вне git
     # подменяются мини-фикстурами из tools/scout/tests/fixtures. Плюс сверка двух копий модуля
     # стратегий ассетов — их расхождение уже глушило предикат готовности мешей (03.09).
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
     strategy:
       fail-fast: false   # красная часть не гасит остальные: видно все падения за один прогон (T-20261217-ci-uskorenie)
       matrix:
