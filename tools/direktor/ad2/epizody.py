@@ -42,6 +42,7 @@ VHOD_OPROS_MIN = 5                    # журналы владельца по s
 SVEZHO_SNIMOK_MIN = 2                 # «свободное окно»: снимок моложе
 SVEZHO_MASHINY_MIN = 5
 FON_MAKS_MIN = 180
+VHOD_ZAKRYT_ZHDAT_MIN = 2             # решение записано, а строка владельца ещё открыта: команда может закрывать её прямо сейчас — не вмешиваться
 PLOHIE_OKNA = ('pusto', 'propalo')
 SHEMA = """
 CREATE TABLE IF NOT EXISTS epizody(klyuch TEXT PRIMARY KEY, vid TEXT NOT NULL, z TEXT, por TEXT, start_n INTEGER NOT NULL, start_ts TEXT NOT NULL, rezhim TEXT NOT NULL,
@@ -215,6 +216,8 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
                     r['klyuch'], None, p, f'vhod|{r["klyuch"]}|neraz')
         for r in vhod['sverka']['rashozhdeniya']:
             add('vhod', None, None, 0, iso(now), f'вход {r["klyuch"]}: {r["chto"]}', r['klyuch'], None, 0, f'vhod|{r["klyuch"]}|{r["vid"]}')
+        for r in vhod.get('neprikryto', []):
+            add('vhod', None, None, 0, iso(now), f'слово владельца {r["klyuch"]}: решение «{r["adres"]}» в журнале задач есть, а строка владельца открыта — {r["pochemu"]}', r['klyuch'], None, 0, f'vhod|{r["klyuch"]}|neprikryta')
     return out
 
 
@@ -279,6 +282,7 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
             return None
         gde = {r['klyuch']: 'ne_razobrano' for r in vhod['sverka']['ne_razobrano']}
         gde.update({r['klyuch'] + '|' + r['vid']: 'rashozhdenie' for r in vhod['sverka']['rashozhdeniya']})
+        gde.update({r['klyuch'] + '|neprikryta': 'neprikryto' for r in vhod.get('neprikryto', [])})
         zhivo = ep['okno'] in gde if ep['klyuch'].split('|')[2] == 'neraz' else any(k.startswith(ep['okno'] + '|') and k.endswith(ep['klyuch'].split('|')[2]) for k in gde)
         return None if zhivo else 'строка закрыта, TG есть в журнале'
     if vid == 'zhurnal':
@@ -404,9 +408,15 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
     return otchet
 
 
-def utro_stroki(c):
-    """Для утренней сводки: эпизоды без квитанции 60 мин и «третий перенос» (utro=1, ещё открытые)."""
-    return [f'{e["tekst"]} (с {e["start_ts"][11:16]} UTC, без квитанции)' for e in stroki_ep(c, "WHERE sostoyanie='otkryt' AND utro=1 ORDER BY start_ts")]
+def utro_stroki(c, rezh=None):
+    """Для утренней сводки (директору): эпизоды без квитанции 60 мин и «третий перенос» (utro=1, ещё открытые) ТОЛЬКО текущего режима:
+    после vkl теневые эпизоды ten в сводку не идут, в ten — идут с пометкой «тень». off и нет таблицы — пусто."""
+    rezh = rezh or rezhim()
+    try:
+        ep = stroki_ep(c, "WHERE sostoyanie='otkryt' AND utro=1 AND rezhim=? ORDER BY start_ts", (rezh,))
+    except sqlite3.OperationalError:
+        return []
+    return [('тень: ' if rezh == 'ten' else '') + f'{e["tekst"]} (с {e["start_ts"][11:16]} UTC, без квитанции)' for e in ep]
 
 
 # ── миграция сторожа ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -504,7 +514,38 @@ def _srez(c, d, now):
     return ev, ZZ.svernut(ev), po_zadacham(ev), R.vedomost(c)
 
 
-def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None):
+def dozakryt_vhod(vhod, ev, now, rezh, zakryt=None):
+    """Обрыв между записью решения и закрытием строки владельца (`zadacha novaya --tg`): в журнале решение есть, а строка открыта (sverka['zakryt']).
+    vkl — закрываю штатной командой сама; ten — только вижу. Что осталось открытым — vhod['neprikryto'] (эпизод «вход … neprikryta» в шаге).
+    Решение моложе VHOD_ZAKRYT_ZHDAT_MIN не трогаю: команда как раз закрывает. → копия vhod."""
+    if not vhod:
+        return vhod
+    import zhurnal_vhod
+    zakryt = zakryt or zhurnal_vhod.zakryt_vhod
+    kogda = {}
+    for e in ev:
+        if e.get('tg') and e['cmd'] in ('novaya', 'privyazat', 'otmenena', 'ne_zadacha'):
+            kogda[e['tg']] = e['ts']
+    ostalos = []
+    for tg, adres in vhod['sverka']['zakryt']:
+        if tg in kogda and minut(now, kogda[tg]) < VHOD_ZAKRYT_ZHDAT_MIN:
+            continue
+        try:
+            m, bot, nomer, _ = zhurnal_vhod.razobrat_tg(tg)
+            kl = f'{m}/{bot}/{nomer}'
+        except ValueError:
+            kl = tg
+        if rezh == 'vkl':
+            pr = zakryt(tg, adres)
+            if not pr:
+                continue
+        else:
+            pr = 'режим ten: сама не закрываю'
+        ostalos.append(dict(klyuch=kl, tg=tg, adres=adres, pochemu=pr))
+    return dict(vhod, neprikryto=ostalos)
+
+
+def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None):
     """Один проход будильника на боевых данных. Режим off — ничего. Журнала задач ещё нет (команда `nachat` не вызвана) — ничего. Ошибка шага не роняет сторожа будильника: её видит вызывающий.
     vhod_chitat() → dict(sverka=…, nedostupno=[…]) | None — чтение журналов владельца по ssh (не чаще VHOD_OPROS_MIN: время последнего чтения — в kursor)."""
     import rabochie as R
@@ -529,6 +570,7 @@ def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=
                     vhod = vhod_chitat()
                     if vhod is not None:
                         c.execute("INSERT OR REPLACE INTO kursor VALUES('vhod_opros', ?)", (int(now.timestamp()),))
+                        vhod = dozakryt_vhod(vhod, ev, now, rezh, vhod_zakryt)
             perenos_storozha(c, storozh or os.path.join(os.path.dirname(p), 'storozh.jsonl'), now, rezh)
             r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log)
             pogasit_storozh(c, now)

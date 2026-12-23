@@ -699,9 +699,9 @@ def test_режим_ten_ничего_не_шлёт_но_считает(h):
 def test_утренняя_сводка_60_мин_без_квитанции(h):
     h.v_hod()
     h.shag(m(31))
-    assert E.utro_stroki(h.c) == []
+    assert E.utro_stroki(h.c, 'vkl') == []
     h.shag(m(31 + 60))
-    s = E.utro_stroki(h.c)
+    s = E.utro_stroki(h.c, 'vkl')
     assert len(s) == 1 and 'без квитанции' in s[0]
     ep = h.eps()[0]
     h2 = fresh(h, 'q')
@@ -709,7 +709,7 @@ def test_утренняя_сводка_60_мин_без_квитанции(h):
     h2.shag(m(31))
     h2.kvit(h2.eps()[0], 'zhdat', '2026-12-24T05:00Z', m(32))
     h2.shag(m(100))
-    assert E.utro_stroki(h2.c) == [] and ep                                           # получена квитанция — в утреннюю строку не идёт
+    assert E.utro_stroki(h2.c, 'vkl') == [] and ep                                           # получена квитанция — в утреннюю строку не идёт
 
 
 # ── вход, журнал, перенос сторожа ──
@@ -823,6 +823,157 @@ def test_шаг_живой_целиком_и_режим_из_файла(h, tmp_p
     assert E.rezhim() == 'off'
     f.write_text('{}', encoding='utf-8')
     assert E.rezhim() == 'ten'                                                         # по умолчанию — тень
+
+
+TG = 'common/tg-remlab/5086/1'
+KL = 'common/tg-remlab/5086'
+
+
+def vhod_zakryt_spisok(*par):
+    """Сверка видит строки с решением в журнале, но открытые: (tg, адрес)."""
+    return dict(sverka=dict(zakryt=list(par), rashozhdeniya=[], ne_razobrano=[]), nedostupno=[])
+
+
+def test_dozakryt_vkl_закрывает_сама_после_ожидания(h):
+    h.D('novaya', 'Z1', T0, tekst='проба', tg=TG)
+    ev = ZZ.chitat(h.d)[0]
+    zv = []
+    v = vhod_zakryt_spisok((TG, 'задача Z1'))
+    r = E.dozakryt_vhod(v, ev, m(1), 'vkl', lambda tg, ad: zv.append((tg, ad)) or '')
+    assert zv == [] and r['neprikryto'] == []                                         # решению 1 мин: команда сама закрывает — не лезем
+    r = E.dozakryt_vhod(v, ev, m(3), 'vkl', lambda tg, ad: zv.append((tg, ad)) or '')
+    assert zv == [(TG, 'задача Z1')] and r['neprikryto'] == []
+    r = E.dozakryt_vhod(v, ev, m(3), 'vkl', lambda tg, ad: 'код 255: ssh')
+    assert r['neprikryto'] == [dict(klyuch=KL, tg=TG, adres='задача Z1', pochemu='код 255: ssh')]
+    assert E.dozakryt_vhod(None, ev, m(3), 'vkl') is None
+
+
+def test_dozakryt_ten_только_видит_и_ничего_не_закрывает(h):
+    h.D('novaya', 'Z1', T0, tekst='проба', tg=TG)
+    ev = ZZ.chitat(h.d)[0]
+    zv = []
+    r = E.dozakryt_vhod(vhod_zakryt_spisok((TG, 'задача Z1')), ev, m(5), 'ten', lambda tg, ad: zv.append(tg) or '')
+    assert zv == [] and [x['klyuch'] for x in r['neprikryto']] == [KL] and 'ten' in r['neprikryto'][0]['pochemu']
+
+
+def test_neprikryta_эпизод_поднимается_и_гаснет_когда_строка_закрыта(h):
+    h.D('novaya', 'Z1', T0, tekst='проба', tg=TG)
+    npk = dict(vhod_zakryt_spisok(), neprikryto=[dict(klyuch=KL, tg=TG, adres='задача Z1', pochemu='код 255: ssh')])
+    h.shag(m(6), vhod=npk)
+    ep = h.eps('vhod')
+    assert len(ep) == 1 and 'решение «задача Z1» в журнале задач есть, а строка владельца открыта' in ep[0]['tekst'] and 'код 255' in ep[0]['tekst'] and any('открыта' in s for s in h.sent)
+    h.shag(m(7), vhod=npk)
+    assert h.eps('vhod')[0]['sostoyanie'] == 'otkryt'
+    h.shag(m(8), vhod=None)                                                           # опроса не было — состояние неизвестно
+    assert h.eps('vhod')[0]['sostoyanie'] == 'otkryt'
+    h.shag(m(9), vhod=vhod())                                                         # опрос: строки закрыты
+    assert h.eps('vhod')[0]['sostoyanie'] == 'pogashen'
+
+
+def test_шаг_живой_закрывает_строку_в_vkl_и_только_видит_в_ten(h, tmp_path):
+    h.D('novaya', 'Z1', T0, tekst='проба', tg=TG)
+    zv = []
+    for rezh, ozhid in (('vkl', 0), ('ten', 1)):
+        sub = tmp_path / rezh
+        sub.mkdir()
+        hh = H(sub)
+        hh.D('novaya', 'Z1', T0, tekst='проба', tg=TG)
+        E.shag_zhivoj(m(10), d=hh.d, baza=str(sub / 'rabochie.sqlite'), rezh=rezh, otpravit=hh.otp, storozh=str(sub / 'нет.jsonl'), ten_log=hh.ten,
+                      vhod_chitat=lambda: vhod_zakryt_spisok((TG, 'задача Z1')), vhod_zakryt=lambda tg, ad: zv.append((rezh, tg)) or '')
+        assert len(hh.eps('vhod')) == ozhid, rezh
+    assert zv == [('vkl', TG)]
+
+
+def test_шаг_живой_vkl_закрыть_не_вышло_эпизод(h, tmp_path):
+    h.D('novaya', 'Z1', T0, tekst='проба', tg=TG)
+    E.shag_zhivoj(m(10), d=h.d, baza=str(tmp_path / 'rabochie.sqlite'), rezh='vkl', otpravit=h.otp, storozh=str(tmp_path / 'нет.jsonl'), ten_log=h.ten,
+                  vhod_chitat=lambda: vhod_zakryt_spisok((TG, 'задача Z1')), vhod_zakryt=lambda tg, ad: 'код 2: старая копия')
+    ep = h.eps('vhod')
+    assert len(ep) == 1 and 'код 2: старая копия' in ep[0]['tekst'] and ep[0]['rezhim'] == 'vkl'
+
+
+def test_утро_только_текущий_режим_и_пометка_тени(h, monkeypatch):
+    h.v_hod()
+    h.shag(m(31), rezh='ten')
+    h.shag(m(31), rezh='vkl')
+    h.shag(m(31 + 60), rezh='ten')
+    h.shag(m(31 + 60), rezh='vkl')
+    ten = E.utro_stroki(h.c, 'ten')
+    assert len(ten) == 1 and ten[0].startswith('тень: ')
+    vkl = E.utro_stroki(h.c, 'vkl')
+    assert len(vkl) == 1 and not vkl[0].startswith('тень') and 'без квитанции' in vkl[0]
+    assert E.utro_stroki(h.c, 'off') == []
+    monkeypatch.setattr(E, 'rezhim', lambda: 'vkl')
+    assert E.utro_stroki(h.c) == vkl                                                  # без режима в вызове — по budilnik_v1
+    monkeypatch.setattr(E, 'rezhim', lambda: 'ten')
+    assert E.utro_stroki(h.c) == ten
+
+
+def test_утро_нет_таблицы_пусто(tmp_path):
+    import sqlite3
+    c = sqlite3.connect(str(tmp_path / 'x.sqlite'))
+    assert E.utro_stroki(c, 'vkl') == []
+
+
+def test_утро_в_сводке_директору_по_режиму(h, tmp_path, monkeypatch):
+    import sqlite3
+    import svodka_iz_bazy as sb
+    h.v_hod()
+    h.shag(m(31), rezh='ten')
+    h.shag(m(31 + 60), rezh='ten')
+    h.shag(m(31), rezh='vkl')
+    h.shag(m(31 + 60), rezh='vkl')
+    h.c.commit()
+    ad2 = sqlite3.connect(str(tmp_path / 'ad2.sqlite'))                                # база AD2 лежит рядом с rabochie.sqlite
+    monkeypatch.setattr(E, 'rezhim', lambda: 'vkl')
+    s = sb.stroki_utro_zhurnala(ad2)
+    assert len(s) == 1 and s[0].startswith('журнал задач, без квитанции: ') and 'тень' not in s[0]
+    monkeypatch.setattr(E, 'rezhim', lambda: 'ten')
+    s = sb.stroki_utro_zhurnala(ad2)
+    assert len(s) == 1 and 'тень: ' in s[0]
+    monkeypatch.setattr(E, 'rezhim', lambda: 'off')
+    assert sb.stroki_utro_zhurnala(ad2) == []
+    assert sb.stroki_utro_zhurnala(None) == [] and R.utro_dlya_svodki(str(tmp_path / 'net' / 'ad2.sqlite')) == []
+
+
+def test_утро_в_настоящей_сводке_директору_только_текущего_режима(tmp_path, monkeypatch):
+    import sqlite3
+    from test_ad2_razbor_obhodov import podgotovit, svodka
+    db = podgotovit(tmp_path, monkeypatch)
+    c = sqlite3.connect(str(tmp_path / 'rabochie.sqlite'))
+    E.zagruzit(c)
+    for rezh, tekst in (('ten', 'теневая тревога'), ('vkl', 'боевая тревога')):
+        c.execute('INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst, okno, sessiya, porog, utro) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)',
+                  (f'k|{rezh}', 'bez_hoda', 'Z1', 'Z1-n1', 1, '2026-12-24T01:00:00Z', rezh, tekst, None, None, 30))
+    c.commit()
+    c.close()
+    for rezh, est, net in (('vkl', 'боевая тревога', 'теневая'), ('ten', 'теневая тревога', 'боевая')):
+        monkeypatch.setattr(E, 'rezhim', lambda rezh=rezh: rezh)
+        proch = {}
+        svodka(db, tmp_path, 'off', proch=proch)
+        stroki = [x for x in proch['direktoru'] if x.startswith('журнал задач, без квитанции: ')]
+        assert len(stroki) == 1 and est in stroki[0] and net not in stroki[0], (rezh, proch['direktoru'])
+    monkeypatch.setattr(E, 'rezhim', lambda: 'off')
+    proch = {}
+    svodka(db, tmp_path, 'off', proch=proch)
+    assert not [x for x in proch['direktoru'] if 'журнал задач' in x]
+
+
+def test_утро_сбои_файла_и_базы_сводку_не_роняют(tmp_path, monkeypatch):
+    import svodka_iz_bazy as sb
+    (tmp_path / 'rabochie.sqlite').write_bytes(b'ne sqlite ' * 100)
+    assert R.utro_dlya_svodki(str(tmp_path / 'ad2.sqlite')) == []                    # испорченный файл рабочих — пусто, не исключение
+    assert sb.stroki_utro_zhurnala(object()) == []                                    # база AD2 не отвечает — пусто
+
+
+def test_dozakryt_ожидание_для_каждого_вида_решения(h):
+    ZZ.vypolnit('ne_zadacha', dict(id='nz1', dt=DT, tekst='вопрос про время', tg=TG), h.d, T0)
+    ev = ZZ.chitat(h.d)[0]
+    zv = []
+    E.dozakryt_vhod(vhod_zakryt_spisok((TG, 'разобрано вопрос про время')), ev, m(1), 'vkl', lambda tg, ad: zv.append(tg) or '')
+    assert zv == []                                                                  # 1 мин: команда ne-zadacha закрывает сама
+    E.dozakryt_vhod(vhod_zakryt_spisok((TG, 'разобрано вопрос про время')), ev, m(3), 'vkl', lambda tg, ad: zv.append(tg) or '')
+    assert zv == [TG]
 
 
 def test_шаг_живой_vhod_читается_не_чаще_5_мин(h, tmp_path):

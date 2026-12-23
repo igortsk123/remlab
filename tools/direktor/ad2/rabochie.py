@@ -634,6 +634,23 @@ def zz_iz_zhurnala(d=None):
         return None
 
 
+def utro_dlya_svodki(ad2, env=None):
+    """Строки директору в сводку: тревоги журнала задач без квитанции 60 мин (epizody.utro_stroki) ТОЛЬКО текущего режима budilnik_v1.
+    Файла/таблицы нет, режим off или любой сбой — [] (выпуск не срывается)."""
+    try:
+        p = put(ad2, env)
+        if not os.path.isfile(p):
+            return []
+        import epizody
+        c = sqlite3.connect(f'file:{p}?mode=ro', uri=True)
+        try:
+            return epizody.utro_stroki(c)
+        finally:
+            c.close()
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, srok=UZEL_SROK_S, zhdat_s=90, povtor_min=None, dostavit=False):
     """Шаг обхода/сторожа: снимок → свой файл; сторожа → строки директору. Основную базу не пишет.
     zhdat_s — сколько ждать замка (сторож — 0: занято — пропускает минуту); povtor_min — строку, показанную за это время, не повторять."""

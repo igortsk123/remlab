@@ -599,8 +599,14 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
             adres = f'разобрано {a["tekst"]}' if cmd == 'ne_zadacha' else f'задача {a["Z"]}' if cmd != 'otmenena' else None
             if cmd == 'otmenena':
                 adres = f'разобрано {a.get("tekst") or "отменена по слову владельца " + a["tg"]}'
-            pr = (vhod or _vhod_zakryt)(a['tg'], adres)
-            otv['vhod'] = 'строка владельца закрыта' if not pr else f'строка владельца НЕ закрыта ({pr}) — закроет сверка'
+            try:
+                pr = (vhod or _vhod_zakryt)(a['tg'], adres)
+            except Exception as ex:  # noqa: BLE001 — решение уже в журнале: сбой закрытия не должен ронять команду молча
+                pr = f'{type(ex).__name__}: {ex}'[:200]
+            otv['vhod'] = 'строка владельца закрыта' if not pr else (f'строка владельца НЕ закрыта ({pr}) — повтори ту же команду (тот же --id) или `zadacha vhod-sverka`; '
+                                                                    'иначе её закроет будильник (vkl) или поднимет эпизодом (ten)')
+            if pr:
+                print(f'❗ решение {cmd} {a.get("Z") or a["tg"]} записано, а строка владельца {a["tg"]} не закрыта: {pr}', file=sys.stderr)
         print(json.dumps(otv, ensure_ascii=False), file=out)
         return 0
     except Otkaz as ex:

@@ -174,7 +174,7 @@ def test_zadacha_zakryvaet_stroku_posle_zapisi(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)['vhod'] == 'строка владельца закрыта' and zvano == [('common/tg-remlab/5086/1', 'задача Z1')]
     bad = lambda tg, adres: 'ssh упал'   # noqa: E731
     assert ZZ.main(['ne-zadacha', 'вопрос про время без задачи', '--dt', DT, '--id', 'b', '--tg', 'common/tg-remlab/5087/1'], d=d, now=NOW, vhod=bad) == 0
-    assert 'НЕ закрыта (ssh упал) — закроет сверка' in json.loads(capsys.readouterr().out)['vhod']
+    assert 'НЕ закрыта (ssh упал)' in json.loads(capsys.readouterr().out)['vhod']
     assert ZZ.main(['ne-zadacha', 'вопрос про время без задачи', '--dt', DT, '--id', 'b', '--tg', 'common/tg-remlab/5087/1'], d=d, now=NOW, vhod=ok) == 0    # повтор того же ID: событие не дублируется, закрытие повторяется
     o = json.loads(capsys.readouterr().out)
     assert o['povtor'] and o['vhod'] == 'строка владельца закрыта' and zvano[-1] == ('common/tg-remlab/5087/1', 'разобрано вопрос про время без задачи')
@@ -184,6 +184,25 @@ def test_zadacha_zakryvaet_stroku_posle_zapisi(tmp_path, capsys):
     capsys.readouterr()
     ZZ.main(['novaya', 'Z2', 'без TG', '--dt', DT, '--id', 'd', '--ver', '0'], d=d, now=NOW, vhod=ok)           # без --tg строка не трогается
     assert 'vhod' not in json.loads(capsys.readouterr().out) and len(zvano) == 3
+
+
+def test_zadacha_обрыв_закрытия_не_молчит_и_повтор_закрывает(tmp_path, capsys):
+    d = str(tmp_path / 'zz')
+    ZZ.vypolnit('nachat', dict(dt=DT, novyj=DT, id='nachalo'), d, NOW)
+    def padaet(tg, adres):
+        raise RuntimeError('ssh оборвался')
+    a = ['novaya', 'Z1', 'проба', '--dt', DT, '--id', 'a', '--ver', '0', '--tg', 'common/tg-remlab/5086/1']
+    assert ZZ.main(a, d=d, now=NOW, vhod=padaet) == 0                                            # решение записано; исключение закрытия не роняет команду без вывода
+    o = capsys.readouterr()
+    assert 'НЕ закрыта (RuntimeError: ssh оборвался)' in json.loads(o.out)['vhod'] and 'тот же --id' in json.loads(o.out)['vhod']
+    assert '❗' in o.err and 'не закрыта' in o.err and 'Z1' in o.err
+    assert len(ZZ.chitat(d)[0]) == 2
+    zvano = []
+    assert ZZ.main(a, d=d, now=NOW, vhod=lambda tg, ad: zvano.append((tg, ad)) or '') == 0       # повтор той же командой: событие не дублируется, строка закрывается
+    r = json.loads(capsys.readouterr().out)
+    assert r['povtor'] and r['vhod'] == 'строка владельца закрыта' and zvano == [('common/tg-remlab/5086/1', 'задача Z1')] and len(ZZ.chitat(d)[0]) == 2
+    ok = ZZ.main(a, d=d, now=NOW, vhod=lambda tg, ad: 'ssh упал')                                # причина без исключения — тоже вслух
+    assert ok == 0 and '❗' in capsys.readouterr().err
 
 
 def test_zadacha_vhod_sverka_cli(tmp_path, capsys):

@@ -134,6 +134,16 @@ def stroki_oshibok_reestra(c):
             for x in oshibki_reestra(c)]
 
 
+def stroki_utro_zhurnala(c):
+    """Строки директору (владельцу не идут): тревоги журнала задач, на которые за час нет квитанции (T-20261223-zhurnal-budilnik); только текущего режима budilnik_v1."""
+    try:
+        import rabochie
+        baza = next((f for _, n, f in c.execute('PRAGMA database_list') if n == 'main'), None) if c is not None else None
+        return ['журнал задач, без квитанции: ' + x for x in rabochie.utro_dlya_svodki(baza)] if baza else []
+    except Exception:  # noqa: BLE001 — сводка не падает из-за журнала задач
+        return []
+
+
 def salad_ne_vidno(operations):
     """Что писать в «не видно» про Salad по источнику `operations` цикла (nablyudeniya.salad_tekst):
     «Salad машин N …» — прочитан, ничего не пишем; «Salad не прочитался: причина» — эта фраза как есть (честная строка, без «?» и нулей);
@@ -510,7 +520,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         dop.append(f'❗ Не видно рабочих на: {rab[len("рабочие "):]} — «стоит N ч» по их задачам может быть неполным')
     v_text, v_plan, v_plohie = razdelit_voprosy(voprosy)
     if proch is not None:
-        proch.update(plan=p, direktoru=napr + rashozhdeniya_priemki(zz, pri) + stroki_oshibok_reestra(c), voprosy_plan=v_plan, voprosy_ne_po_formatu=v_plohie, priemka=pri)
+        proch.update(plan=p, direktoru=napr + rashozhdeniya_priemki(zz, pri) + stroki_oshibok_reestra(c) + stroki_utro_zhurnala(c), voprosy_plan=v_plan, voprosy_ne_po_formatu=v_plohie, priemka=pri)
     if shablon:
         import sostav as sg
         import svodka_shablon as shb
