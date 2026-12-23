@@ -123,6 +123,13 @@ class Cfg:
     base: Path = Path('~/remlab-logs/trial').expanduser()
     poll_s: float = 2.0
     heartbeat_s: float = 10.0
+    # окно терпения (директор 23.12, сбой 07:36: DNS мигнул — задание потеряло аренду). Аренда на сервере — 60 с (`TRIAL_LEASE_SEC`), удар раз в 10 с;
+    # запрос удара жил до 30 с, а разрешение имени в этот срок не входило — два зависших удара съедали аренду. Теперь: удар — не дольше heartbeat_http_s
+    # (по часам, включая DNS), после сбоя сети повтор через heartbeat_retry_s (не через 10 с), сбой сети задание НИКОГДА не снимает (только 409 от сервера);
+    # heartbeat_patience_s — когда писать в журнал «не проходит уже N с» (аренда истекает за 60 с)
+    heartbeat_http_s: float = 8.0
+    heartbeat_retry_s: float = 3.0
+    heartbeat_patience_s: float = 45.0
     stage_poll_s: float = 0.25                     # как часто смотреть `<папка>/stage`: смена шага → heartbeat сразу
     job_timeout_s: float = 900.0
     mem_min_gb: float = 3.0
@@ -331,6 +338,44 @@ class Heartbeat(threading.Thread):
         self.stop_ev, self.lost = threading.Event(), threading.Event()
         self.sent = []
         self.ask_sent = False
+        self.net_n, self.net_t0, self.net_warned = 0, 0.0, False      # подряд не прошедшие удары: сколько, с какого времени, писали ли «уже долго»
+
+    def _call(self, body: dict):
+        """Запрос удара с потолком по ЧАСАМ (heartbeat_http_s): срок `urlopen` не покрывает DNS, а зависший запрос съедал аренду (07:36).
+        Не уложился — NetError; брошенный поток доживёт сам (daemon), позднее его успех сервер примет как обычный удар."""
+        box = {}
+
+        def go():
+            try:
+                box['r'] = self.w.api.call('POST', self.path, body)
+            except BaseException as e:                    # noqa: BLE001 — любое падение запроса отдаём вызывающему
+                box['e'] = e
+
+        t = threading.Thread(target=go, daemon=True)
+        t.start()
+        t.join(self.w.cfg.heartbeat_http_s)
+        if t.is_alive():
+            raise NetError(f'POST {self.path}: нет ответа за {self.w.cfg.heartbeat_http_s:g} с (сеть/DNS)')
+        if 'e' in box:
+            raise box['e']
+        return box['r']
+
+    def net_fail(self, e: Exception) -> None:
+        now = time.time()
+        if not self.net_n:
+            self.net_t0, self.net_warned = now, False
+        self.net_n += 1
+        dur = now - self.net_t0
+        if self.net_n == 1:
+            log(f'{self.lease["id"]}: heartbeat: {e} — повторяю через {min(self.w.cfg.heartbeat_s, self.w.cfg.heartbeat_retry_s):g} с, задание не снимаю')
+        elif dur >= self.w.cfg.heartbeat_patience_s and not self.net_warned:
+            self.net_warned = True
+            log(f'{self.lease["id"]}: heartbeat не проходит уже {dur:.0f} с ({self.net_n} раз) — аренда на сервере 60 с, продолжаю повторять')
+
+    def net_ok(self) -> None:
+        if self.net_n:
+            log(f'{self.lease["id"]}: heartbeat снова проходит после {self.net_n} неудач за {time.time() - self.net_t0:.0f} с')
+        self.net_n, self.net_warned = 0, False
 
     def stage(self) -> str:
         try:
@@ -349,7 +394,8 @@ class Heartbeat(threading.Thread):
             return None
         return got if isinstance(got, dict) and isinstance(got.get('rooms'), dict) else None
 
-    def beat(self) -> None:
+    def beat(self) -> bool:
+        """Один удар. → False, если сеть не пропустила (или сервер ответил 5xx) — тогда следующий удар раньше обычного (`run`)."""
         body = {**self.lease, 'spentUsd': self.w.spent(self.wd)}
         if self.with_stage:
             body['stage'] = self.stage()
@@ -358,15 +404,17 @@ class Heartbeat(threading.Thread):
             body['progress'] = prog
         self.sent.append((time.time(), body.get('stage')))
         try:
-            st, _ = self.w.api.call('POST', self.path, body)
+            st, _ = self._call(body)
         except NetError as e:
-            log(f'{self.lease["id"]}: heartbeat: {e}')
-            return
+            self.net_fail(e)                                 # сбой сети задание не снимает: lost ставит только 409 сервера
+            return False
+        self.net_ok()
         if st == 409:
             log(f'{self.lease["id"]}: аренда потеряна (heartbeat 409)')
             self.lost.set()
         elif st != 200:
             log(f'{self.lease["id"]}: heartbeat {st}')
+        return st < 500
 
     def ask_once(self) -> None:
         """Вопрос человеку (try-ploshchadi-01): читатель подписей лёг в кэш и написал `<папка>/ask.json` — на сайт один раз
@@ -393,12 +441,13 @@ class Heartbeat(threading.Thread):
     def run(self) -> None:
         """Первый удар — сразу после claim (raster), дальше — при каждой смене шага (прод ставит метку времени шага
         только на heartbeat, `lib/trial/repo-worker.ts:heartbeat`) и не реже раза в heartbeat_s."""
-        last_t, last_s = 0.0, None
+        last_t, last_s, last_ok = 0.0, None, True
         while not self.stop_ev.is_set() and not self.lost.is_set():
             self.ask_once()
             s = (self.stage(), json.dumps(self.progress(), sort_keys=True))   # смена хода по комнатам — тоже удар сразу
-            if s != last_s or time.time() - last_t >= self.w.cfg.heartbeat_s:
-                self.beat()
+            gap = self.w.cfg.heartbeat_s if last_ok else min(self.w.cfg.heartbeat_s, self.w.cfg.heartbeat_retry_s)   # не прошёл — повтор скорее, пока аренда жива
+            if s != last_s or time.time() - last_t >= gap:
+                last_ok = self.beat()
                 last_t, last_s = time.time(), s
             self.stop_ev.wait(min(self.w.cfg.stage_poll_s, self.w.cfg.heartbeat_s))
 

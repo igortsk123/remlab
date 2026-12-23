@@ -1923,3 +1923,86 @@ def test_tour_marks_are_per_job_machine_stays_while_another_waits(tmp_path, monk
     w.cfg.reader = 'etazhi'
     w.tour_begin(a)
     assert live() == []                                                                         # путь Этажей: не греем ни на одной фазе (T-20261202-6 ч. 0)
+
+
+
+# ── 23.12, директор (сбой 07:36: DNS мигнул — задание потеряло аренду): окно терпения heartbeat ──
+
+class _NetApi:
+    """Подставной `Api.call`: ответы по списку (NetError — сбой сети, ('hang', с) — завис, иначе (статус, тело)); считает вызовы."""
+
+    def __init__(self, script):
+        self.script, self.n, self.times = list(script), 0, []
+
+    def call(self, method, path, body=None, **kw):
+        self.n += 1
+        self.times.append(time.time())
+        step = self.script.pop(0) if self.script else (200, {'ok': True})
+        if isinstance(step, tuple) and step and step[0] == 'hang':
+            time.sleep(step[1])
+            return 200, {'ok': True}
+        if step is wk.NetError:
+            raise wk.NetError('POST /api/trial/worker/heartbeat: URLError: [Errno -3] Temporary failure in name resolution')
+        return step
+
+
+def _hb(tmp_path, script, **cfg):
+    from types import SimpleNamespace
+    c = wk.Cfg(**{'heartbeat_s': 5.0, 'heartbeat_retry_s': 0.05, 'heartbeat_http_s': 1.0, 'stage_poll_s': 0.01, **cfg})
+    w = SimpleNamespace(api=_NetApi(script), cfg=c, spent=lambda wd: 0.0)
+    (tmp_path / 'stage').write_text('walls')
+    return wk.Heartbeat(w, {'id': 'J1', 'attempt': 1, 'leaseToken': 't'}, tmp_path), w
+
+
+def test_heartbeat_net_blip_keeps_the_task_and_retries_fast_not_after_the_full_period(tmp_path, capsys):
+    """Три удара подряд не прошли (DNS) — задание живо (lost не ставится), повторы идут через heartbeat_retry_s, а не через heartbeat_s=5 с;
+    четвёртый прошёл — в журнале «снова проходит»."""
+    hb, w = _hb(tmp_path, [wk.NetError, wk.NetError, wk.NetError, (200, {'ok': True})])
+    hb.start()
+    t0 = time.time()
+    while w.api.n < 4 and time.time() - t0 < 3:
+        time.sleep(0.02)
+    hb.stop_ev.set()
+    hb.join(2)
+    assert w.api.n >= 4 and time.time() - t0 < 2.5                        # четыре удара быстрее одного периода в 5 с
+    assert not hb.lost.is_set()
+    out = capsys.readouterr().out
+    assert 'задание не снимаю' in out and 'снова проходит после 3 неудач' in out
+    assert out.count('задание не снимаю') == 1                             # строка о первом сбое — одна, не по числу ударов
+
+
+def test_heartbeat_three_misses_over_45_seconds_task_alive_and_warning_once(tmp_path, monkeypatch, capsys):
+    """Ровно сегодняшний случай на часах: удары в 0, 20 и 45 с не прошли — задание живо, «не проходит уже 45 с» — один раз, четвёртый прошёл."""
+    now = [1000.0]
+    monkeypatch.setattr(wk, 'time', type('T', (), {'time': staticmethod(lambda: now[0]), 'sleep': staticmethod(time.sleep), 'strftime': staticmethod(time.strftime)}))
+    hb, w = _hb(tmp_path, [wk.NetError, wk.NetError, wk.NetError, wk.NetError, (200, {'ok': True})])
+    for dt in (0, 20, 25, 5):                                              # 0, 20, 45, 50 с
+        now[0] += dt
+        assert hb.beat() is False and not hb.lost.is_set()
+    out = capsys.readouterr().out
+    assert out.count('не проходит уже 45 с (3 раз)') == 1 and out.count('не проходит уже') == 1
+    assert hb.beat() is True and not hb.lost.is_set()
+    assert 'снова проходит после 4 неудач за 50 с' in capsys.readouterr().out
+    assert hb.net_n == 0
+
+
+def test_heartbeat_dns_hang_is_cut_by_wall_clock_not_by_urlopen_timeout(tmp_path):
+    """Зависший запрос (DNS вне срока urlopen) — не дольше heartbeat_http_s по часам: сбой сети, а не часы ожидания; цикл ударов не стоит."""
+    hb, w = _hb(tmp_path, [('hang', 4)], heartbeat_http_s=0.2)
+    t0 = time.time()
+    assert hb.beat() is False
+    assert time.time() - t0 < 1.5 and hb.net_n == 1 and not hb.lost.is_set()
+
+
+def test_heartbeat_server_409_still_loses_the_lease_even_after_net_blips(tmp_path):
+    """Терпение — только про сеть: 409 от сервера (аренда истекла/забрана) задание снимает, как раньше."""
+    hb, w = _hb(tmp_path, [wk.NetError, (409, {'error': 'lease_lost'})])
+    assert hb.beat() is False and not hb.lost.is_set()
+    hb.beat()
+    assert hb.lost.is_set()
+
+
+def test_heartbeat_server_5xx_counts_as_a_miss_for_the_retry_pace_but_is_not_a_net_failure(tmp_path):
+    hb, w = _hb(tmp_path, [(503, None), (200, {'ok': True})])
+    assert hb.beat() is False and hb.net_n == 0 and not hb.lost.is_set()
+    assert hb.beat() is True
