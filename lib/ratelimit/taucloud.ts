@@ -86,7 +86,7 @@ const looksLikeIp = (s: string): boolean => ipv4ToInt(s) !== null || isIpv6(s);
  *  - `auto` (по умолчанию) — как сказал директор: ни от чего не зависим, читаем `X-Forwarded-For` справа и `X-Real-IP`. ОСТАТОЧНЫЙ РИСК: если узел не ставит ни то ни другое, клиент может подсунуть своё слева;
  *  - `xff` — только `X-Forwarded-For` (после живой пробы, если узел дописывает туда адрес человека); `X-Real-IP` не читается вовсе;
  *  - `real-ip` — только `X-Real-IP`, цепочка левее узла игнорируется целиком (после живой пробы, если узел пишет свой `X-Real-IP`, затирая клиентский).
- *  Незнакомое значение — `null` (прежний путь): лучше «все на адресе узла», чем подделка. */
+ *  Незнакомое значение при включённом выключателе — адрес соединения (узла), а не первое значение цепочки (В3): лучше «все на адресе узла», чем подделка. */
 export type IpMode = "auto" | "xff" | "real-ip";
 export function ipMode(env = process.env): IpMode | null {
   const v = (env.TAUCLOUD_IP_HEADER ?? "").trim().toLowerCase();
@@ -96,18 +96,21 @@ export function ipMode(env = process.env): IpMode | null {
   return null;
 }
 
-/** Адрес человека при включённом выключателе: `null` — выключено, узлов нет, режим незнаком или нет `X-Forwarded-For` (тогда работает прежний путь).
+/** Адрес человека при включённом выключателе: `null` — выключено или нет `X-Forwarded-For` вовсе (тогда работает прежний путь). Включено, но нет узлов / режим незнаком /
+ *  — адрес соединения, НЕ первое значение цепочки (В3). Негоден сам последний адрес (вызов мимо Caddy, ключ `ru:…`) — `null`, прежний путь.
  *  `viaNode` — адрес остался адресом узла: человека определить нельзя. Элементы цепочки, которые не похожи на адрес, пропускаются (приёмка r5, В2:
  *  иначе «мусор, узел» давал бы новый ключ лимита на каждый запрос). */
 export function taucloudClient(h: Headers, env = process.env): { ip: string; viaNode: boolean } | null {
-  if (!taucloudOn(env)) return null;
+  if (!taucloudOn(env)) return null; // выключено — прежний путь, как до Taucloud
   const nodes = parseNodes(env.TAUCLOUD_NODES);
   const mode = ipMode(env);
-  if (nodes.length === 0 || mode === null) return null;
   const chain = list(h.get("x-forwarded-for"));
-  if (chain.length === 0) return null;
+  if (chain.length === 0) return null; // заголовка нет вовсе (в проде его всегда ставит Caddy) — прежний путь
   const peer = chain[chain.length - 1]!;
-  if (!looksLikeIp(peer)) return null; // последний адрес ставит Caddy; негодный — не наш случай, прежний путь
+  if (!looksLikeIp(peer)) return null; // последний адрес ставит Caddy; негодный = вызов мимо Caddy (внутренний ключ `ru:…` и т.п.), клиент его не пришлёт — прежний путь
+  // ВКЛЮЧЕНО, но настроено неверно (приёмка r5, В3): Caddy уже доверяет узлам, и «первое значение» цепочки — то, что прислал клиент. Прежний путь здесь открыл бы подделку,
+  // поэтому берём адрес соединения (последний в цепочке — его ставит Caddy; за Taucloud это адрес узла), заголовки клиента не читаем.
+  if (nodes.length === 0 || mode === null) return { ip: peer, viaNode: false };
   if (!isNodeIp(peer, nodes)) return { ip: peer, viaNode: false }; // соединение не от узла: адрес соединения, заголовки не читаем
   if (mode !== "real-ip") {
     for (let i = chain.length - 2; i >= 0; i--) {

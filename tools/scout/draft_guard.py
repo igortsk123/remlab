@@ -104,7 +104,7 @@ TAU_MIN_PREFIX = 8
 
 def _tau_mode():
     """Откуда брать адрес человека за узлом (`TAUCLOUD_IP_HEADER`, приёмка r5 В1): `auto` (по умолчанию) — `X-Forwarded-For` справа и `X-Real-IP`; `xff` — только цепочка;
-    `real-ip` — только `X-Real-IP` (цепочка левее узла игнорируется). Незнакомое — None: прежний путь."""
+    `real-ip` — только `X-Real-IP` (цепочка левее узла игнорируется). Незнакомое — None: при включённом выключателе берётся адрес соединения (В3)."""
     v = (os.environ.get('TAUCLOUD_IP_HEADER') or '').strip().lower()
     return {'': 'auto', 'auto': 'auto', 'xff': 'xff', 'x-forwarded-for': 'xff', 'real-ip': 'real-ip', 'x-real-ip': 'real-ip'}.get(v)
 
@@ -120,8 +120,12 @@ def _valid_ip(s: str) -> bool:
         return False
 
 
+def _tau_on() -> bool:
+    return os.environ.get('TAUCLOUD_REAL_IP') == '1'
+
+
 def _tau_nodes() -> list:
-    if os.environ.get('TAUCLOUD_REAL_IP') != '1':
+    if not _tau_on():
         return []
     out = []
     for part in re.split(r'[\s,]+', os.environ.get('TAUCLOUD_NODES', '')):
@@ -147,16 +151,20 @@ def _is_node(ip: str, nodes: list) -> bool:
 
 
 def real_ip(xff: str, xreal: str = '') -> str:
-    """Адрес человека. Выкл. (по умолчанию) — первое значение `X-Forwarded-For`, как было. Вкл.: «соединение» — ПОСЛЕДНИЙ адрес цепочки (Caddy кладёт туда адрес, с которого пришли);
+    """Адрес человека. Выкл. (по умолчанию) — первое значение `X-Forwarded-For`, как было. Вкл. при негодных узлах/режиме — адрес соединения (последний), негоден сам адрес соединения (вызов мимо Caddy, ключ `ru:…`) — прежний путь (В3). Вкл. и всё верно: «соединение» — ПОСЛЕДНИЙ адрес цепочки (Caddy кладёт туда адрес, с которого пришли);
     не из сетей Taucloud — это и есть адрес, заголовки левее и `X-Real-IP` не читаем (снаружи не подделать); из сети Taucloud — справа налево первый не-узел, нет — `X-Real-IP`
     (адрес и не узел), нет и его — адрес узла (счёт с коэффициентом, см. `node_factor`). Имя заголовка Taucloud не названо — читаем оба."""
     parts = [p.strip() for p in (xff or '').split(',') if p.strip()]
+    if not _tau_on() or not parts:  # выключено или цепочки нет вовсе — прежний путь
+        return parts[0] if parts else ''
+    # Включено, но настроено неверно (приёмка r5, В3): Caddy уже доверяет узлам, «первое значение» цепочки — то, что прислал клиент.
+    # Поэтому адрес соединения (последний в цепочке), а не первое значение; заголовки клиента не читаем.
     nodes = _tau_nodes()
     mode = _tau_mode()
-    if not nodes or not parts or mode is None or not _valid_ip(parts[-1]):
-        return parts[0] if parts else ''
     peer = parts[-1]
-    if not _is_node(peer, nodes):
+    if not _valid_ip(peer):  # вызов мимо Caddy (внутренний ключ `ru:…`): клиент последний адрес не ставит — прежний путь
+        return parts[0]
+    if not nodes or mode is None or not _is_node(peer, nodes):
         return peer
     if mode != 'real-ip':
         for p in reversed(parts[:-1]):

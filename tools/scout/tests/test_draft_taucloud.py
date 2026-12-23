@@ -45,10 +45,15 @@ def test_off_by_default_first_value_as_before(monkeypatch):
             monkeypatch.delenv(k)
 
 
-def test_on_without_nodes_changes_nothing(monkeypatch):
+def test_on_without_nodes_takes_connection_not_first_value(monkeypatch):
+    """В3 (приёмка r5): выключатель включён, узлов нет/не разобрались — Caddy уже мог довериться узлам, «первое значение» прислал клиент → берём адрес соединения."""
     monkeypatch.setenv('TAUCLOUD_REAL_IP', '1')
-    assert G.real_ip(f'7.7.7.7, {NODE}') == '7.7.7.7'
+    assert G.real_ip(f'7.7.7.7, {NODE}') == NODE
     assert G.real_ip(NODE, '6.6.6.6') == NODE
+    monkeypatch.setenv('TAUCLOUD_NODES', 'мусор 1.2.3 300.1.1.1 0.0.0.0/0')
+    assert G.real_ip(f'1.2.3.4, {NODE}') == NODE
+    assert G.limit_key({'X-Forwarded-For': f'1.2.3.4, {NODE}', 'Host': 'remont-lab.online'}) == (NODE, '', 'ip')
+    assert G.real_ip('') == ''                                                # заголовка нет вовсе — как было
     assert G.node_factor(NODE) == 1
 
 
@@ -138,7 +143,12 @@ def test_mode_auto_default_and_real_ip_ignores_left_chain(tau, monkeypatch):
     assert G.real_ip(f'9.9.9.9, {NODE}', '6.6.6.6') == '9.9.9.9'
     assert G.real_ip(NODE, '6.6.6.6') == NODE                               # X-Real-IP в этом режиме не читается
     monkeypatch.setenv('TAUCLOUD_IP_HEADER', 'gde-ya')
-    assert G.real_ip(f'9.9.9.9, {NODE}') == '9.9.9.9'                       # незнакомое — прежний путь (первое значение)
+    assert G.real_ip(f'9.9.9.9, {NODE}') == NODE                            # незнакомое: адрес соединения, НЕ первое значение (В3)
+    assert G.real_ip(f'1.2.3.4, {NODE}', '9.9.9.9') == NODE
+    assert G.limit_key({'X-Forwarded-For': f'1.2.3.4, {NODE}', 'Host': 'remont-lab.online'}) == (NODE, '', 'ip')
+    monkeypatch.setenv('TAUCLOUD_REAL_IP', '0')
+    assert G.real_ip(f'9.9.9.9, {NODE}') == '9.9.9.9'                       # выключено — как было, режим не важен
+    monkeypatch.setenv('TAUCLOUD_REAL_IP', '1')
     assert G.node_factor(NODE) == 50                                        # коэффициент от режима не зависит
 
 
@@ -154,6 +164,23 @@ def test_wide_nodes_networks_dropped(monkeypatch):
     monkeypatch.setenv('TAUCLOUD_REAL_IP', '1')
     monkeypatch.setenv('TAUCLOUD_NODES', '0.0.0.0/0 1.0.0.0/4 10.0.0.0/7')
     assert G._tau_nodes() == []
-    assert G.real_ip(f'9.9.9.9, {NODE}') == '9.9.9.9' and G.node_factor('8.8.8.8') == 1
+    assert G.real_ip(f'9.9.9.9, {NODE}') == NODE and G.node_factor('8.8.8.8') == 1  # узлов нет — адрес соединения (В3)
     monkeypatch.setenv('TAUCLOUD_NODES', '10.0.0.0/8 5.180.47.168/32 5.180.47.0/24')
     assert len(G._tau_nodes()) == 3
+
+
+@pytest.mark.parametrize('xff', ['9.9.9.9, мусор', 'ru:v:' + 'a' * 32])
+def test_on_garbage_connection_address_old_path(tau, xff):
+    """Последний адрес негоден = вызов мимо Caddy (приложение → draft шлёт ключ `ru:…`): прежний путь, ключ не теряется."""
+    assert G.real_ip(xff) == xff.split(',')[0].strip()
+
+
+def test_b3_r5_red_probes(monkeypatch):
+    """Красные пробы r5 (круг 2), Python-сторона: незнакомый режим / мусорные узлы при включённом выключателе + подмена слева."""
+    monkeypatch.setenv('TAUCLOUD_REAL_IP', '1')
+    monkeypatch.setenv('TAUCLOUD_NODES', f'{NODE} {NODE2}')
+    monkeypatch.setenv('TAUCLOUD_IP_HEADER', 'bogus')
+    assert G.real_ip(f'1.2.3.4, {NODE}') != '1.2.3.4'
+    monkeypatch.delenv('TAUCLOUD_IP_HEADER')
+    monkeypatch.setenv('TAUCLOUD_NODES', 'мусор')
+    assert G.real_ip(f'1.2.3.4, {NODE}') != '1.2.3.4'

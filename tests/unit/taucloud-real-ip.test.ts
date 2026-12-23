@@ -31,9 +31,9 @@ describe("без выключателя — как было", () => {
       for (const p of ["trialRead", "trialUpload", "parseLink", "sendRead"] as const) expect(rulesFor(H(NODE), p, e)).toEqual(PRESETS[p](NODE));
     }
   });
-  it("выключатель включён, но узлов нет — тоже как было", () => {
+  it("выключатель включён, но узлов нет — адрес соединения (последний в цепочке), НЕ первое значение (В3)", () => {
     const e = env({ TAUCLOUD_REAL_IP: "1" });
-    expect(clientIp(H(`7.7.7.7, ${NODE}`), e)).toBe("7.7.7.7");
+    expect(clientIp(H(`7.7.7.7, ${NODE}`), e)).toBe(NODE);
     expect(clientIp(H(NODE, { "x-real-ip": "6.6.6.6" }), e)).toBe(NODE);
     expect(rulesFor(H(NODE), "trialRead", e)).toEqual(PRESETS.trialRead(NODE));
   });
@@ -172,11 +172,11 @@ describe("В1: узел не дописывает адрес в цепочку �
       expect(taucloudClient(H(NODE, { "x-real-ip": "6.6.6.6" }), MODE(m))).toEqual({ ip: NODE, viaNode: true });
     }
   });
-  it("незнакомое значение — прежний путь (не подделка и не «всё доверено»)", () => {
+  it("незнакомое значение — адрес соединения (узла), а не первое значение цепочки (В3)", () => {
     const e = MODE("gde-ya");
     expect(ipMode(e)).toBeNull();
-    expect(taucloudClient(H(`9.9.9.9, ${NODE}`), e)).toBeNull();
-    expect(clientIp(H(`9.9.9.9, ${NODE}`), e)).toBe("9.9.9.9"); // первое значение цепочки, как до Taucloud
+    expect(taucloudClient(H(`9.9.9.9, ${NODE}`), e)).toEqual({ ip: NODE, viaNode: false });
+    expect(clientIp(H(`9.9.9.9, ${NODE}`), e)).toBe(NODE);
   });
 });
 
@@ -196,7 +196,7 @@ describe("В2: в цепочке только настоящие адреса", 
     expect(clientIp(H(`2a02:6b8::1, ${NODE}`), ON)).toBe("2a02:6b8::1");
   });
   it("негодный последний адрес (Caddy так не пишет) — прежний путь", () => {
-    expect(taucloudClient(H("9.9.9.9, junk"), ON)).toBeNull();
+    expect(taucloudClient(H("9.9.9.9, junk"), ON)).toBeNull(); // адрес соединения негоден = вызов мимо Caddy (внутренний ключ), прежний путь
   });
 });
 
@@ -204,10 +204,33 @@ describe("Ж1: слишком широкая сеть в списке узлов
   it("/0…/7 пропускаются, /8 и уже — берутся", () => {
     expect(parseNodes("0.0.0.0/0 1.0.0.0/4 10.0.0.0/7")).toHaveLength(0);
     expect(parseNodes("10.0.0.0/8 5.180.47.168/32 5.180.47.0/24")).toHaveLength(3);
-    expect(clientIp(H(`9.9.9.9, ${NODE}`), env({ TAUCLOUD_REAL_IP: "1", TAUCLOUD_NODES: "0.0.0.0/0" }))).toBe("9.9.9.9"); // узлов нет — прежний путь, а не «весь мир узлы»
+    expect(clientIp(H(`9.9.9.9, ${NODE}`), env({ TAUCLOUD_REAL_IP: "1", TAUCLOUD_NODES: "0.0.0.0/0" }))).toBe(NODE); // узлов нет — адрес соединения, а не «весь мир узлы»
   });
   it("в файле узлов репо нет сети шире /16", () => {
     const ips = readFileSync("caddy/taucloud-nodes.txt", "utf8").split("\n").map((x) => x.trim()).filter((x) => x && !x.startsWith("#"));
     for (const l of ips) expect(l.includes("/") ? Number(l.split("/")[1]) : 32).toBeGreaterThanOrEqual(16);
+  });
+});
+
+describe("В3 (приёмка r5, красные пробы): включено, но настроено неверно — адрес соединения, не первое значение цепочки", () => {
+  const ON = { TAUCLOUD_REAL_IP: "1", TAUCLOUD_NODES: NODE };
+  it("TAUCLOUD_IP_HEADER=опечатка + подмена слева: ключ не равен подделке (проба r5 №1)", () => {
+    const ip = clientIp(H(`1.2.3.4, ${NODE}`), env({ ...ON, TAUCLOUD_IP_HEADER: "bogus" }));
+    expect(ip).not.toBe("1.2.3.4");
+    expect(ip).toBe(NODE);
+  });
+  it("TAUCLOUD_NODES — мусор при включённом выключателе + подмена слева: не подделка (проба r5 №2)", () => {
+    const ip = clientIp(H(`1.2.3.4, ${NODE}`), env({ TAUCLOUD_REAL_IP: "1", TAUCLOUD_NODES: "мусор" }));
+    expect(ip).not.toBe("1.2.3.4");
+    expect(ip).toBe(NODE);
+  });
+  it("то же при X-Real-IP подделке и пустых узлах", () => {
+    expect(clientIp(H(`1.2.3.4, ${NODE}`, { "x-real-ip": "5.6.7.8" }), env({ TAUCLOUD_REAL_IP: "1" }))).toBe(NODE);
+  });
+  it("выключено — как было, режим и узлы не важны", () => {
+    expect(clientIp(H(`1.2.3.4, ${NODE}`), env({ TAUCLOUD_IP_HEADER: "bogus", TAUCLOUD_NODES: NODE }))).toBe("1.2.3.4");
+  });
+  it("адрес соединения негоден (вызов мимо Caddy, ключ ru:…) — прежний путь, ключ не теряется", () => {
+    expect(clientIp(H("ru:v:abc"), env({ ...ON, TAUCLOUD_IP_HEADER: "bogus" }))).toBe("ru:v:abc");
   });
 });
