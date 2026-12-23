@@ -61,6 +61,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     dbLock = await lockTrialDb(URL!);
     process.env.DATABASE_URL = URL;
     process.env.TRIAL_DIR = DIR;
+    process.env.PARTNER_API = "1";                                                   // общий выключатель (по умолчанию выкл, TG 4910)
     const postgres = (await import("postgres")).default;
     pg = postgres(URL!, { max: 2, onnotice: () => undefined });
     const initDir = path.join(process.cwd(), "db/init");
@@ -102,6 +103,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await dbLock?.release();
     await fs.rm(DIR, { recursive: true, force: true });
     delete process.env.DATABASE_URL;
+    delete process.env.PARTNER_API;
   });
 
   it("ключ: нет / чужого вида / отозван / без права api / партнёр остановлен → 401; задание не создаётся, файл не остаётся", async () => {
@@ -268,6 +270,56 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(await ledger(id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
     expect((await limit(key)).remaining).toBe(2);
     expect((await pg`select count(*)::int as n from partner_limit_ledger where job_id is not null and partner_id <> 'p-one'`)[0]!.n).toBe(0);
+  });
+
+  it("выключатель PARTNER_API выкл (по умолчанию, TG 4910): ручки v1 — 404 без записи лимита частоты; правки /try не действуют — допуск, ручки и расчёт как на origin/main; включили — сверка догоняет", async () => {
+    const key = await partner("p-one", 5);
+    const ids: string[] = [];
+    for (const [ref, size] of [["v1", 2048], ["v2", 3000], ["v3", 4000]] as const) ids.push(((await (await post(key, ref, png(size))).json()) as { id: string }).id);
+    const [done, np, stale] = ids as [string, string, string];
+    const prevQ = process.env.TRIAL_QUEUE_MAX;
+    delete process.env.PARTNER_API;
+    try {
+      const rl = async () => (await pg`select count(*)::int as n from rate_limits where key like 'partner-api%'`)[0]!.n;
+      const before = await rl();
+      const off = await post(key, "v4", png(5000));
+      expect(off.status).toBe(404);
+      expect(await off.json()).toEqual({ error: "not_found", message: "нет такой планировки" });
+      expect((await get(key, done)).status).toBe(404);
+      expect((await L.lim.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}` } }))).status).toBe(404);
+      expect(await rl()).toBe(before);                                                      // выключено — лимит частоты не пишется
+      expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(3);
+      process.env.TRIAL_QUEUE_MAX = "3";
+      expect(await L.create.admissionPrecheck(process.env)).toBe("busy");                    // как на origin/main: счёт без фильтра партнёров
+      const ctx = { params: Promise.resolve({ id: done }) };
+      expect((await L.trialView.GET(new Request("http://app/x"), ctx)).status).toBe(200);     // как на origin/main: только вид номера
+      const take = async (id: string) => {
+        for (;;) {
+          const c = await L.repo.claim("w-papi-off");
+          if (!c) throw new Error("нет задания");
+          if (c.id === id) return c;
+          await L.repo.failJob({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, code: "waiting_capacity", retryable: true, retryAfterSec: 600 });
+        }
+      };
+      const a = await take(done);
+      expect(await L.repo.acceptResult({ id: a.id, attempt: a.attempt, leaseToken: a.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+      await pg`update trial_jobs set next_run_at = now() where id = ${np}`;
+      const n = await take(np);
+      expect(await L.repo.failJob({ id: n.id, attempt: n.attempt, leaseToken: n.leaseToken, code: "not_plan", retryable: false })).toBe("failed");
+      await pg`update trial_jobs set next_run_at = now() where id = ${stale}`;
+      const { db } = await import("@/lib/db");
+      const { trialRetention } = await import("@/lib/trial/retention");
+      await db().transaction((tx) => trialRetention(tx, new Date(Date.now() + 25 * 3_600_000)));
+      expect((await pg`select status from trial_jobs where id = ${stale}`)[0]!.status).toBe("failed");
+      for (const id of ids) expect(await ledger(id)).toEqual([{ kind: "reserve", qty: -1 }]);   // (−) расчёта нет: смены статуса как на origin/main
+    } finally {
+      process.env.PARTNER_API = "1";
+      if (prevQ === undefined) delete process.env.TRIAL_QUEUE_MAX; else process.env.TRIAL_QUEUE_MAX = prevQ;
+    }
+    expect(await L.limit.settleAll()).toBe(3);                                               // включили — сверка рассчитала все три
+    expect(await ledger(done)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }]);
+    expect(await ledger(np)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
+    expect(await ledger(stale)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
   });
 
   it("свой допуск: задания партнёров не занимают очередь людей /try и наоборот; полная очередь партнёров — 503 с Retry-After", async () => {

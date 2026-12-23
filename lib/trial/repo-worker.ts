@@ -8,7 +8,7 @@
 import { sql } from "drizzle-orm";
 import { type TrialClaimedS1, type TrialFailIn, type TrialHeartbeatIn, type TrialKomnatyPravka } from "@/contracts/trial";
 import { db } from "@/lib/db";
-import { settleSql } from "@/lib/partner-api/settle";
+import { settleIfOn } from "@/lib/partner-api/settle";
 import { randomToken } from "@/lib/token";
 import { TRIAL_LEASE_SEC } from "@/lib/trial/config";
 import { claimable, iso, jsonOf, notWaiting, rows, terminalSet, workerLeaseHeld } from "@/lib/trial/sql";
@@ -48,7 +48,7 @@ export async function touchWorkerSingle(id: string, instance: string, version?: 
 export async function exhaustExpired(): Promise<number> {
   const r = await rows<{ id: string }>(sql`update trial_jobs set status = 'failed', error_code = 'lease_lost', ${terminalSet()}
     where status = 'running' and lease_until < now() and attempt >= max_attempts returning id`);
-  if (r.length) await db().execute(settleSql(sql.join(r.map((x) => sql`${x.id}`), sql`, `)));   // задание партнёра API — возврат резерва (наш сбой)
+  if (r.length) await settleIfOn(db(), sql.join(r.map((x) => sql`${x.id}`), sql`, `));   // задание партнёра API — возврат резерва (наш сбой)
   return r.length;
 }
 
@@ -105,7 +105,7 @@ export async function acceptResult(
       ${spentSet(f.spentUsd)}, ${terminalSet()}
     where ${fence(f)} returning id`);
   if (done.length) {
-    await db().execute(settleSql(sql`${f.id}`));   // задание партнёра API — списание резерва: планировка получилась (план partner-api-01 § «Как идёт»)
+    await settleIfOn(db(), sql`${f.id}`);   // задание партнёра API — списание резерва: планировка получилась (план partner-api-01 § «Как идёт»)
     return "ok";
   }
   const same = await rows<{ id: string }>(sql`select id from trial_jobs where id = ${f.id} and status = 'done'
@@ -132,7 +132,7 @@ export async function failJob(f: TrialFailIn): Promise<"queued" | "failed" | "le
       : sql`update trial_jobs set status = 'failed', error_code = ${f.code === "waiting_capacity" ? "timeout" : f.code},
           error_detail = ${detail}, ${spentSet(f.spentUsd)}, ${terminalSet()} where id = ${f.id}`);
     // задание партнёра API — возврат резерва: «не план» (решает Gemini, TG 4851 ❓306) и наш сбой не списываются
-    if (!requeue) await tx.execute(settleSql(sql`${f.id}`));
+    if (!requeue) await settleIfOn(tx, sql`${f.id}`);
     return requeue ? "queued" : "failed";
   });
 }

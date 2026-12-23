@@ -8,6 +8,7 @@ import path from "node:path";
 import { sql } from "drizzle-orm";
 import { trialJobs } from "@/db/schema";
 import { db } from "@/lib/db";
+import { partnerApiOn } from "@/lib/partner-api/switch";
 import { POLICY_VERSION } from "@/lib/legal/policy";
 import { trialDailyCap, trialQueueMax } from "@/lib/trial/config";
 import { notWaiting, rows } from "@/lib/trial/sql";
@@ -19,9 +20,14 @@ export type Admission = "ok" | "busy" | "daily_cap";
 
 // задание, ждущее «Далее» на экране таблицы (С1), очередь не занимает — человек может думать сколько угодно.
 // Задания партнёров API (`partner_id`) — свой допуск (`lib/partner-api/repo.ts`, план partner-api-01 § «Ключи, допуск, приоритет»): людям /try место не занимают.
-const COUNTS = sql`select count(*) filter (where status = 'queued' and ${notWaiting()})::int as queued,
+// API выключен (`lib/partner-api/switch.ts`) — счёт ровно как на origin/main (TG 4910 «старый /try не ломать»).
+const COUNTS_TRY = sql`select count(*) filter (where status = 'queued' and ${notWaiting()})::int as queued,
+  count(*) filter (where created_at > now() - interval '24 hours')::int as day
+  from trial_jobs where status = 'queued' or created_at > now() - interval '24 hours'`;
+const COUNTS_BEZ_PARTNEROV = sql`select count(*) filter (where status = 'queued' and ${notWaiting()})::int as queued,
   count(*) filter (where created_at > now() - interval '24 hours')::int as day
   from trial_jobs where partner_id is null and (status = 'queued' or created_at > now() - interval '24 hours')`;
+const counts = () => (partnerApiOn() ? COUNTS_BEZ_PARTNEROV : COUNTS_TRY);
 
 /** `own` — наша машина (`lib/trial/own-key.ts`): суточный потолок сайта не проверяем, очередь — да. */
 function decide(c: { queued: number; day: number } | undefined, env: NodeJS.ProcessEnv, own: boolean): Admission {
@@ -32,7 +38,7 @@ function decide(c: { queued: number; day: number } | undefined, env: NodeJS.Proc
 
 /** Без замка — только чтобы не принимать тело заведомо зря. */
 export async function admissionPrecheck(env = process.env, own = false): Promise<Admission> {
-  const [c] = await rows<{ queued: number; day: number }>(COUNTS);
+  const [c] = await rows<{ queued: number; day: number }>(counts());
   return decide(c, env, own);
 }
 
@@ -45,7 +51,7 @@ export async function commitUpload(
   try {
     const verdict = await db().transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK_KEY})`);
-      const c = ((await tx.execute(COUNTS)) as unknown as { queued: number; day: number }[])[0];
+      const c = ((await tx.execute(counts())) as unknown as { queued: number; day: number }[])[0];
       const v = decide(c, env, own);
       if (v !== "ok") return v;
       await tx.insert(trialJobs).values({
