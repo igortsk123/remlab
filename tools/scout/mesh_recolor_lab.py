@@ -65,6 +65,19 @@ def de(a, b) -> float:
     return float(np.linalg.norm(np.asarray(a, np.float64) - np.asarray(b, np.float64)))
 
 
+DARK_L, DARK_TOL = 35.0, 10.0   # обе части темнее L 35 — «чёрное»: на фото блики, в рендере чёрный металл; ΔL до 10 не считаем (цветность — как есть)
+
+
+def part_de(a, b) -> float:
+    """ΔE двух частей (Lab). Обе части тёмные (L < 35) — разницу яркости до DARK_TOL прощаем: чёрные ножки на фото серые от бликов, глаз видит «чёрное» в обоих.
+    Светлые и средние части — обычная ΔE (строго)."""
+    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    if a[0] < DARK_L and b[0] < DARK_L:
+        dl = max(0.0, abs(a[0] - b[0]) - DARK_TOL)
+        return float(np.hypot(dl, np.linalg.norm(a[1:] - b[1:])))
+    return float(np.linalg.norm(a - b))
+
+
 # ---------- k-means по частям ----------
 def _wmed(v: np.ndarray, w: np.ndarray) -> float:
     o = np.argsort(v)
@@ -230,11 +243,25 @@ def write_glb(j: dict, rest: bytes, out: str) -> None:
     open(out, 'wb').write(b'glTF' + struct.pack('<II', 2, total) + struct.pack('<I', len(js)) + b'JSON' + js + rest)
 
 
-def face_samples(glb: str):
-    """Цвета модели по граням: (RGB N×3, площадь N, высота грани 0…1) — текстура в центре грани, как `MC.surface_colour`."""
+ENV_REFL = 0.27      # полностью металлическая грань в нашем просмотрщике светит около 0,27 яркости цвета текстуры (линейный свет; кадр №7, 23.12)
+GAMMA = 2.2
+
+
+def apparent_rgb(rgb: np.ndarray, metal: np.ndarray) -> np.ndarray:
+    """Каким цвет ВИДИТ человек в рендере: цвет текстуры × (1 − металл) + цвет × металл × ENV_REFL (металл отражает окружение, а не свой цвет).
+    rgb N×3 (0…255), metal N (0…1). Металла нет — цвет как был."""
+    lin = (np.clip(rgb, 0, 255) / 255.0) ** GAMMA
+    k = (1.0 - metal) + metal * ENV_REFL
+    return 255.0 * (lin * k[:, None]) ** (1.0 / GAMMA)
+
+
+def face_samples(glb: str, appearance: bool = False, with_metal: bool = False):
+    """Цвета модели по граням: (RGB N×3, площадь N, высота грани 0…1) — текстура в центре грани, как `MC.surface_colour`.
+    appearance=True — цвет, каким он виден в рендере (с поправкой на металл материала: фактор × канал B текстуры MR); with_metal — добавить металл по граням.
+    Мерка «цвет модели против фото» берёт appearance=True: цвет текстуры при металле ≠ цвет на экране (Линвуд бежевый глянец: текстура беж, на экране тёмно-серый)."""
     import trimesh
     sc = trimesh.load(glb, force='scene')
-    cols, ws, ys = [], [], []
+    cols, ws, ys, mets = [], [], [], []
     lo, hi = 1e18, -1e18
     for m in sc.geometry.values():
         area = np.asarray(m.area_faces, np.float64)
@@ -251,7 +278,22 @@ def face_samples(glb: str):
         th, tw = tex.shape[:2]
         tx = np.clip((c[:, 0] % 1.0) * (tw - 1), 0, tw - 1).astype(int)
         ty = np.clip((1.0 - (c[:, 1] % 1.0)) * (th - 1), 0, th - 1).astype(int)
-        cols.append(tex[ty, tx].astype(np.float64))
+        col = tex[ty, tx].astype(np.float64)
+        mf = getattr(mat, 'metallicFactor', None)
+        mf = 1.0 if mf is None else float(mf)                  # glTF: фактор по умолчанию 1
+        mrt = getattr(mat, 'metallicRoughnessTexture', None)
+        if mrt is not None:
+            mt = mrt.convert('RGB')
+            mt.thumbnail((1024, 1024))
+            mx = np.asarray(mt)
+            mh, mw = mx.shape[:2]
+            met = mf * mx[np.clip((1.0 - (c[:, 1] % 1.0)) * (mh - 1), 0, mh - 1).astype(int),
+                          np.clip((c[:, 0] % 1.0) * (mw - 1), 0, mw - 1).astype(int), 2] / 255.0
+        else:
+            met = np.full(len(area), mf)
+        met = np.clip(met, 0.0, 1.0)
+        mets.append(met)
+        cols.append(apparent_rgb(col, met) if appearance else col)
         ws.append(area)
         vy = np.asarray(m.vertices)[:, 1]                     # glb — Y вверх
         ys.append(vy[np.asarray(m.faces)].mean(axis=1))
@@ -259,6 +301,8 @@ def face_samples(glb: str):
     if not cols:
         raise ValueError('у модели нет текстуры с развёрткой')
     H = (np.concatenate(ys) - lo) / max(hi - lo, 1e-9)
+    if with_metal:
+        return np.concatenate(cols), np.concatenate(ws), H, np.concatenate(mets)
     return np.concatenate(cols), np.concatenate(ws), H
 
 
@@ -266,7 +310,7 @@ def face_samples(glb: str):
 def measure(glb: str, photo: tuple, k: int = K) -> dict:
     """ΔE до фото (`photo` = (пиксели, высоты)): целиком (медианы Lab) и по частям (худшая часть модели ≥8 % площади против
     ближайшей значимой части фото)."""
-    C, W, Hm = face_samples(glb)
+    C, W, Hm, Mt = face_samples(glb, appearance=True, with_metal=True)
     mp = kmeans_parts(MC.lab(C), W, k, h=Hm)
     pp = kmeans_parts(MC.lab(photo[0]), None, k, h=photo[1])
     ms = MC.summary(C, W)
@@ -274,9 +318,9 @@ def measure(glb: str, photo: tuple, k: int = K) -> dict:
     parts = []
     for p in mp:
         if p['share'] >= 0.08:
-            parts.append(round(min(de(p['mu'], q['mu']) for q in pp if q['share'] >= 0.05), 1))
+            parts.append(round(min(part_de(p['mu'], q['mu']) for q in pp if q['share'] >= 0.05), 1))
     return {'de_all': round(de(ms['lab'], ps['lab']), 1), 'dL_all': round(ms['lab'][0] - ps['lab'][0], 1),
-            'de_part_max': max(parts) if parts else None, 'de_parts': parts,
+            'de_part_max': max(parts) if parts else None, 'de_parts': parts, 'metal': round(float((Mt * W).sum() / max(W.sum(), 1e-12)), 2),
             'model_rgb': ms['rgb'], 'photo_rgb': ps['rgb']}
 
 
@@ -365,6 +409,16 @@ def selftest() -> int:
     check('маска: белый корпус остался', m[60:80, 60:140].mean() > 0.9)
     check('маска: просвет между ножками — фон', m[105:125, 90:110].mean() < 0.1)
     check('маска: фон по краю — фон', m[:20, :].mean() == 0)
+    # металл: бежевый цвет текстуры при полном металле на экране тёмный (№7 Линвуд бежевый глянец: текстура 183,176,158 → в кадре 100,94,78)
+    beige = np.array([[183.0, 176.0, 158.0]])
+    check('металл 0 — цвет как в текстуре', np.abs(apparent_rgb(beige, np.array([0.0])) - beige).max() < 0.5)
+    ap = apparent_rgb(beige, np.array([1.0]))[0]
+    check('металл 1 — как в кадре (около 100,94,78)', np.abs(ap - [100, 94, 78]).max() < 12)
+    check('металл 1: ΔE до фото-бежевого больше порога 5', de(MC.lab(ap[None])[0], MC.lab(beige)[0]) > 25)
+    check('металл 0,5 — между', apparent_rgb(beige, np.array([1.0]))[0][0] < apparent_rgb(beige, np.array([0.5]))[0][0] < 183)
+    check('тёмные части: графит L 16 против фото L 28 — не брак', part_de([16, 0, 0], [28, 0, 1]) < 5)
+    check('тёмные части: чёрный против тёмно-красного — брак', part_de([16, 0, 0], [28, 25, 10]) > 20)
+    check('светлые части: строго (L 70 против 40)', part_de([70, 2, 8], [40, 2, 8]) > 25)
     print('ошибок', bad)
     return bad
 
