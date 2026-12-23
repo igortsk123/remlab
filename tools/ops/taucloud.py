@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Taucloud (вход с российскими адресами из белых списков): опись зоны, план переноса DNS и план включения прокси — T-20261223-taucloud.
 
-ТОЛЬКО ЧТЕНИЕ. Класс `Api` умеет один метод — GET: записать в Taucloud из этого файла нечем (ни POST, ни PUT, ни PATCH, ни DELETE). Команды `perenos` и `vkl-proxy` работают
-только с `--suho` и печатают, КАКИЕ запросы ушли бы; настоящая запись — отдельным решением, после слова директора/владельца.
+ЧТЕНИЕ: класс `Api` умеет один метод — GET; записать в Taucloud из ЭТОГО файла нечем (ни POST, ни PUT, ни PATCH, ни DELETE). `perenos` и `vkl-proxy` работают только с `--suho` и печатают,
+КАКИЕ запросы ушли бы. ЗАПИСЬ — только `proxy-vkl` / `proxy-vykl` (модуль `taucloud_zapis.py`): одно имя за вызов, по умолчанию сухо, настоящая — с `--da` и только по слову директора на это имя;
+каждая запись — строка «было → стало» и команда отката в `hod.txt`.
 
   python3 tools/ops/taucloud.py opis [--zona remont-lab.online]      # что сейчас в зоне: записи, настройки имён (TLS, защита, ожидание сертификата)
   python3 tools/ops/taucloud.py perenos --suho [--zona Z]            # какие записи создал бы перенос (по описи dns-opis.md), что уже есть, что расходится
   python3 tools/ops/taucloud.py vkl-proxy --suho [--zona Z]          # что включил бы на apex и www: origins 89.167.127.0, proxy, белый список
   python3 tools/ops/taucloud.py uzly                                 # свежий список адресов узлов (открытый, без ключа) против caddy/taucloud-nodes.txt
+  python3 tools/ops/taucloud.py proxy-vkl|proxy-vykl --imya ИМЯ [--origin IP] [--da]   # прокси на одном имени: без --da — сухо; с --da — запись + hod.txt (см. taucloud_zapis.py)
 
 Ключ — файл `~/.config/remlab-taucloud/token` (права 600; другой путь — `--token-file` или TAUCLOUD_TOKEN_FILE). В вывод, журнал и сообщения об ошибках он не попадает.
 Адрес API — https://www.taucloud.ru/api/v1 (`--base` или TAUCLOUD_API — для проверки на подменённом сервере в тестах). Коды выхода: 0 — всё совпало/план без расхождений,
@@ -235,7 +237,11 @@ def cmd_uzly(base: str, out, nodes_file: Path = NODES_FILE) -> int:
 def main(argv=None, out=None) -> int:
     out = out or sys.stdout
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=["opis", "perenos", "vkl-proxy", "uzly"])
+    ap.add_argument("cmd", choices=["opis", "perenos", "vkl-proxy", "uzly", "proxy-vkl", "proxy-vykl"])
+    ap.add_argument("--imya", help="имя для proxy-vkl / proxy-vykl (одно за вызов)")
+    ap.add_argument("--da", action="store_true", help="proxy-vkl / proxy-vykl: настоящая запись (без него — сухой прогон)")
+    ap.add_argument("--origin", help="proxy-vkl: сперва выставить адрес нашего сервера (IPv4)")
+    ap.add_argument("--hod", help="журнал записей (по умолчанию ~/remlab-logs/T-20261223-taucloud/hod.txt)")
     ap.add_argument("--zona", action="append", help="зона (можно несколько раз); по умолчанию remont-lab.online и rem-lab.online")
     ap.add_argument("--suho", action="store_true", help="сухой прогон: только показать план (для perenos и vkl-proxy обязателен)")
     ap.add_argument("--base", default=os.environ.get("TAUCLOUD_API", BASE))
@@ -245,6 +251,17 @@ def main(argv=None, out=None) -> int:
     if a.cmd in ("perenos", "vkl-proxy") and not a.suho:
         print(f"{a.cmd}: настоящая запись в Taucloud здесь не включена — только `--suho` (сухой прогон). Запись — после слова директора.", file=sys.stderr)
         return 2
+    if a.cmd in ("proxy-vkl", "proxy-vykl"):
+        if not a.imya or a.zona:
+            print(f"{a.cmd}: нужен --imya ИМЯ (одно имя за вызов), --zona не нужен", file=sys.stderr)
+            return 2
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import taucloud_zapis as Z  # noqa: PLC0415 — запись живёт отдельно, чтобы этот файл оставался «только чтение»
+        try:
+            return Z.izmenit(Z.ZapisApi(a.base, read_token(Path(a.token_file))), a.cmd, a.imya, list(ZONES), a.da, a.origin, Path(a.hod) if a.hod else Z.HOD, out)
+        except (ApiError, Z.ZapisError) as e:
+            print(f"ОШИБКА: {e}", file=sys.stderr)
+            return 3
     zones = a.zona or list(ZONES)
     for z in zones:
         if z not in ZONES:
