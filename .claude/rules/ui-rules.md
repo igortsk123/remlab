@@ -10,6 +10,10 @@ paths:
 
 # UI-правила (Untitled UI, план uui-migration)
 
+**Порядок (владелец TG 5065, разбор sup2 23.12):** экран на примерных данных → снимки 375 и ПК во всех
+состояниях → «да» владельца → логика. Страницы для людей — на Next.js/TS, Python отдаёт JSON; правишь
+Python-страницу — переносишь (сотню — только один в один и с «да» владельца).
+
 Дизайн-система — **Untitled UI React** (copy-paste): примитивы скопированы в
 `components/base/**` и `components/application/**` (React Aria + Tailwind v4).
 Токены: `styles/uui/theme.css` (семантика UUI) + `styles/brand.css` (палитра-гибрид:
