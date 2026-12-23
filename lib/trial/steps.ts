@@ -40,8 +40,8 @@ export type EtazhiKey = "received" | "read" | "build" | "check" | "verify" | "re
 export const ETAZHI_TITLES: Record<EtazhiKey, Record<TrialLang, string>> = {
   received: { en: "Plan photo received", ru: "Фото плана получено" },
   read: { en: "Reading the plan", ru: "План читается" },
-  build: { en: "Building the 3D plan", ru: "3D-план строится" },
-  check: { en: "Checking the 3D plan against the photo", ru: "3D-план сверяется с фото" },
+  build: { en: "Building the floor plan", ru: "Строится планировка" },
+  check: { en: "Checking the plan against the photo", ru: "Планировка сверяется с фото" },
   verify: { en: "Checking", ru: "Проверяю" },
   redraw: { en: "Didn't work out. Redrawing the 3D", ru: "Не получилось. Рисую 3D повторно" },
   ready: { en: "Ready", ru: "Готово" },
@@ -51,7 +51,9 @@ export const SECOND_PASS_KEPT: Record<TrialLang, string> = { en: "kept the first
 export const etazhiTitle = (key: EtazhiKey, lang: TrialLang): string => ETAZHI_TITLES[key][lang];
 /** Тексты шагов после «Подтвердить» на СТРАНИЦЕ ТУРА (`tour-page.ts:injectTour` → `window.__TOUR_STEPS`): те же, что в списке шагов задания.
  *  Ход мебели «Расставляем мебель: N из M комнат» — только на странице тура (`index.html`), здесь его нет. */
-export const confirmStepText = (lang: TrialLang): { build: string; ready: string } => ({ build: etazhiTitle("build", lang), ready: etazhiTitle("ready", lang) });
+/** Шаг «строится» на СТРАНИЦЕ ТУРА после «Подтвердить»: там уже собирается 3D (слова владельца 30.11, TG 2331). В списке шагов задания тот же шаг — про планировку (владелец 23.12, TG 4837/4838). */
+export const TOUR_BUILD_TITLE: Record<TrialLang, string> = { en: "Building the 3D plan", ru: "3D-план строится" };
+export const confirmStepText = (lang: TrialLang): { build: string; ready: string } => ({ build: TOUR_BUILD_TITLE[lang], ready: etazhiTitle("ready", lang) });
 const isEtazhi = (job: Pick<TrialJobView, "reader">) => job.reader === "etazhi";
 
 // ── Время работы системы ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -278,7 +280,24 @@ const ERRORS: Record<TrialErrorCode, Record<TrialLang, string>> = {
   stale: { en: "This plan waited too long and was not processed. Please upload it again.", ru: "План слишком долго ждал и не был обработан. Загрузите его ещё раз." },
   internal: INTERNAL,
 };
-export const errorText = (code: TrialErrorCode | null, lang: TrialLang): string => ERRORS[code ?? "internal"][lang];
+// Подпись сбоя — по шагу, на котором задание упало (владелец 23.12, TG 4837/4838): «при сборке 3D» писали и когда читался лист — 3D ещё не начинался. Шаг берём из `stage` задания;
+// общие коды (`pipeline_error`, `lease_lost`) говорят по шагу, остальные (не план, срок, лимит…) — свои тексты как были.
+const BY_STAGE_CODES: ReadonlyArray<TrialErrorCode> = ["pipeline_error", "lease_lost"];
+const PLAN_STAGES: ReadonlyArray<TrialStage> = ["queued", "raster", "labels"];      // читается лист, строится планировка
+const CHECK_STAGES: ReadonlyArray<TrialStage> = ["walls", "repair", "verify", "redraw"];   // планировка есть, её сверяют с фото
+export type FailPart = "plan" | "check" | "tour";
+/** Где упало: `plan` — до готовой планировки, `check` — планировку построили, сверка не дошла, `tour` — сборка 3D; `null` — код со своим текстом (или шага нет). */
+export function failPart(code: TrialErrorCode | null, stage: TrialStage | null | undefined): FailPart | null {
+  if (!code || !stage || !BY_STAGE_CODES.includes(code)) return null;
+  return PLAN_STAGES.includes(stage) ? "plan" : CHECK_STAGES.includes(stage) ? "check" : "tour";
+}
+// заголовок карточки уже говорит «не получилось построить планировку» (`msg.planFailedTitle`) — текст под ним не повторяет его
+const PLAN_FAIL = { en: "We couldn't finish reading this sheet. Please try again, or upload a sharper plan.", ru: "Не удалось дочитать этот лист до конца. Попробуйте ещё раз или загрузите более чёткий план." };
+const CHECK_FAIL = { en: "The floor plan was drawn, but we couldn't finish checking it against the photo. Please try again.", ru: "Планировку построили, но сверить её с фото не получилось. Попробуйте ещё раз." };
+export const errorText = (code: TrialErrorCode | null, lang: TrialLang, stage?: TrialStage | null): string => {
+  const part = failPart(code, stage);
+  return part === "plan" ? PLAN_FAIL[lang] : part === "check" ? CHECK_FAIL[lang] : ERRORS[code ?? "internal"][lang];
+};
 
 /** Ошибки загрузки (`app/api/trial/route.ts` и лимитер) → текст для формы. */
 const UPLOAD_ERRORS: Record<string, Record<TrialLang, string>> = {

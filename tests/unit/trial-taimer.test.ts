@@ -145,8 +145,8 @@ describe("шаги: по делу системы, только реально б
   const st = (j: JobLike) => stepsOf(j, "en").map((s) => `${s.key}:${s.state}`);
 
   it("полный путь: ровно 5 пунктов словами владельца, RU и EN", () => {
-    expect(titles(done())).toEqual(["Фото плана получено", "План читается", "3D-план строится", "3D-план сверяется с фото", "Готово"]);
-    expect(titles(done(), "en")).toEqual(["Plan photo received", "Reading the plan", "Building the 3D plan", "Checking the 3D plan against the photo", "Ready"]);
+    expect(titles(done())).toEqual(["Фото плана получено", "План читается", "Строится планировка", "Планировка сверяется с фото", "Готово"]);
+    expect(titles(done(), "en")).toEqual(["Plan photo received", "Reading the plan", "Building the floor plan", "Checking the plan against the photo", "Ready"]);
     expect(stepsOf(done(), "en").every((s) => s.state === "done")).toBe(true);
   });
 
@@ -200,10 +200,10 @@ describe("шаги: по делу системы, только реально б
   it("проверки не было (нет стадии walls) — шага «3D-план сверяется с фото» у готового задания нет; без таблицы — те же пять пунктов", () => {
     const noCheck = base({ status: "done", stage: "done", finishedAt: at(60), elapsedSec: 60, komnaty: { state: "go" },
       stages: [...PHASE1, ...PHASE2, { stage: "export", at: at(50) }, { stage: "done", at: at(60) }] });
-    expect(titles(noCheck, "en")).toEqual(["Plan photo received", "Reading the plan", "Building the 3D plan", "Ready"]);
+    expect(titles(noCheck, "en")).toEqual(["Plan photo received", "Reading the plan", "Building the floor plan", "Ready"]);
     const noTable = base({ status: "done", stage: "done", finishedAt: at(80), elapsedSec: 80,
       stages: [{ stage: "raster", at: at(1) }, { stage: "walls", at: at(40) }, { stage: "done", at: at(80) }] });
-    expect(titles(noTable, "en")).toEqual(["Plan photo received", "Reading the plan", "Building the 3D plan", "Checking the 3D plan against the photo", "Ready"]);
+    expect(titles(noTable, "en")).toEqual(["Plan photo received", "Reading the plan", "Building the floor plan", "Checking the plan against the photo", "Ready"]);
   });
 
   it("стадия repair — шаг «сверяется» крутится без пометки (проверка формы плана нейросетью убрана, Z26 п.6); ни на walls, ни на export пометок нет", () => {
@@ -264,7 +264,7 @@ describe("второй проход: шаги «Проверяю» и «Не п�
       expect(keys).not.toContain("verify");
       expect(keys).not.toContain("redraw");
     }
-    expect(stepsOf(done(), "ru").map((s) => s.title)).toEqual(["Фото плана получено", "План читается", "3D-план строится", "3D-план сверяется с фото", "Готово"]);
+    expect(stepsOf(done(), "ru").map((s) => s.title)).toEqual(["Фото плана получено", "План читается", "Строится планировка", "Планировка сверяется с фото", "Готово"]);
   });
 
   it("идёт «Проверяю»: шаг крутится, «сверяется» готов, «повторно» ещё нет", () => {

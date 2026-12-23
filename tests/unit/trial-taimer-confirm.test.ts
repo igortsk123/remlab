@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { confirmStepText, ETAZHI_TITLES } from "@/lib/trial/steps";
+import { confirmStepText, ETAZHI_TITLES, TOUR_BUILD_TITLE } from "@/lib/trial/steps";
 import { injectTour } from "@/lib/trial/tour-page";
 
 // ШАГИ ПОСЛЕ «ПОДТВЕРДИТЬ ПЛАНИРОВКУ» НА СТРАНИЦЕ ТУРА (T-try-taimer-2 ч.2; владелец TG 2361/2362, директор router 29.11, советы 101 и 104).
@@ -19,8 +19,8 @@ const barSrc = at("function tcfBarHtml(ob){", "\n}\n") + "\n}";
 const texts = { ru: confirmStepText("ru"), en: confirmStepText("en") };
 
 describe("steps.ts и подстановка текстов", () => {
-  it("тексты шагов страницы = ETAZHI_TITLES; хода мебели в steps.ts нет", () => {
-    expect(texts.ru).toEqual({ build: ETAZHI_TITLES.build.ru, ready: ETAZHI_TITLES.ready.ru });
+  it("тексты шагов страницы тура = TOUR_BUILD_TITLE и ETAZHI_TITLES.ready (там 3D собирается на самом деле); хода мебели в steps.ts нет", () => {
+    expect(texts.ru).toEqual({ build: TOUR_BUILD_TITLE.ru, ready: ETAZHI_TITLES.ready.ru });
     expect(texts.en).toEqual({ build: "Building the 3D plan", ready: "Ready" });
     expect("furnish" in ETAZHI_TITLES).toBe(false);
   });

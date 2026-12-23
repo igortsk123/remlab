@@ -45,15 +45,16 @@ describe("таблица комнат: система сама делает «Д
     expect(AUTO_GO_REQUEST).toBe("auto-komnaty-go");
   });
   // Страница ожидания при авто-«Далее»: человек таблицу не видел — ни «спасибо», ни «таблицы» (директор 30.11, vlit18); при показе таблицы — прежний текст
-  it("тексты ожидания: авто — без «спасибо» и «таблицы», слова владельца про 3D-план (RU и EN); с таблицей — прежние", () => {
+  it("тексты ожидания: авто — без «спасибо» и «таблицы», планировка, не 3D (владелец 23.12, TG 4837/4838) (RU и EN); с таблицей — прежние", () => {
     for (const lang of ["ru", "en"] as const) {
       const k = textOf(lang).komnaty;
       for (const x of [k.buildingAuto, k.buildingNoteAuto]) expect(x.toLowerCase()).not.toMatch(/спасибо|таблиц|thank|table/);
-      expect(k.buildingAuto).toMatch(/3D/);
-      expect(k.buildingNoteAuto).toMatch(/3D/);
+      for (const x of [k.buildingAuto, k.buildingNoteAuto]) expect(x).not.toMatch(/3D/);          // 3D ещё не начиналось: идёт чтение листа и планировка
+      expect(k.buildingAuto).toMatch(/планировк|floor plan/);
+      expect(k.buildingNoteAuto).toMatch(/планировк|floor plan/);
     }
-    expect(textOf("ru").komnaty.buildingAuto).toBe("Строим 3D-план");
-    expect(textOf("ru").komnaty.buildingNoteAuto).toBe("Строим 3D-план по вашему листу.");
+    expect(textOf("ru").komnaty.buildingAuto).toBe("Строим планировку");
+    expect(textOf("ru").komnaty.buildingNoteAuto).toBe("Строим планировку по вашему листу.");
     // −контроль: прежние тексты на месте (показ таблицы через TRIAL_KOMNATY_SHOW=1)
     expect(textOf("ru").komnaty.building).toBe("Строим план");
     expect(textOf("ru").komnaty.buildingNote).toBe("Спасибо — строим план по вашей таблице.");

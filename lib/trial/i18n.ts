@@ -75,7 +75,7 @@ const en = {
     errorTitle: "We can't reach the server", errorText: "Please check your connection.",
     missingTitle: "We can't find this tour", missingText: "Please check the link, or upload the plan again.",
     expiredTitle: "This tour has expired", expiredText: "We keep tours for 30 days. Upload the plan again to make a new one.",
-    failedTitle: "We couldn't build this tour", cancelledText: "This upload was cancelled. Please upload the plan again.",
+    failedTitle: "We couldn't build this tour", planFailedTitle: "We couldn't build the floor plan", cancelledText: "This upload was cancelled. Please upload the plan again.",
     noTourText: "We couldn't build a 3D tour from this plan. Please upload the plan again — a sharper image or a different plan usually helps.",
   },
   // адрес тура, пока тур не открывается (T-20261110-07): короткая страница вместо голого «not ready»
@@ -135,7 +135,7 @@ const en = {
     m: "m", m2: "m²", changed: "changed", outside: "outside the flat", asksTitle: "Please check",
     building: "Building the plan", buildingNote: "Thanks — we're building the plan from your table.",
     // «Далее» нажала система — человек таблицу не видел (TG 2333): слова пунктов владельца (TG 2331), без «спасибо» и «таблицы»
-    buildingAuto: "Building the 3D plan", buildingNoteAuto: "Building the 3D plan from your sheet.",
+    buildingAuto: "Building the floor plan", buildingNoteAuto: "Building the floor plan from your sheet.",
     waitingNote: "The room table is waiting for the uploader to press Next.",
     badNumber: "Enter a number, for example 3.2 or 14.5.", error: "Couldn't send. Please try again.",
     forbidden: "Only the uploader's link can confirm the table.", gone: "This table has already been sent.",
@@ -193,7 +193,7 @@ const ru: TrialText = {
     errorTitle: "Нет связи с сервером", errorText: "Проверьте подключение к интернету.",
     missingTitle: "Тур не найден", missingText: "Проверьте ссылку или загрузите план заново.",
     expiredTitle: "Срок тура истёк", expiredText: "Мы храним туры 30 дней. Загрузите план заново, чтобы сделать новый.",
-    failedTitle: "Не получилось собрать тур", cancelledText: "Эта загрузка отменена. Загрузите план заново.",
+    failedTitle: "Не получилось собрать тур", planFailedTitle: "Не получилось построить планировку", cancelledText: "Эта загрузка отменена. Загрузите план заново.",
     noTourText: "По этому плану не получилось собрать 3D‑тур. Загрузите план ещё раз — обычно помогает более чёткая картинка или другой план.",
   },
   tour: {
@@ -248,7 +248,7 @@ const ru: TrialText = {
     next: "Далее", sending: "Отправляем…", living: "жилая",
     m: "м", m2: "м²", changed: "изменено", outside: "вне квартиры", asksTitle: "Проверьте",
     building: "Строим план", buildingNote: "Спасибо — строим план по вашей таблице.",
-    buildingAuto: "Строим 3D-план", buildingNoteAuto: "Строим 3D-план по вашему листу.",
+    buildingAuto: "Строим планировку", buildingNoteAuto: "Строим планировку по вашему листу.",
     waitingNote: "Таблица комнат ждёт «Далее» от того, кто загрузил план.",
     badNumber: "Впишите число, например 3,2 или 14,5.", error: "Не удалось отправить. Попробуйте ещё раз.",
     forbidden: "Подтвердить таблицу можно только по ссылке загрузившего.", gone: "Таблица уже отправлена.",

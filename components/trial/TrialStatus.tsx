@@ -23,7 +23,7 @@ import { okOwnerKey } from "@/lib/trial/owner-check";
 import { sluzhebnyHref, sluzhebnyVisible } from "@/lib/trial/sluzhebny";
 import { textOf, withLang, type TrialLang, type TrialText } from "@/lib/trial/i18n";
 import { zhdiOff } from "@/lib/trial/zhdi-stranica";
-import { clock, errorText, geometryReady, progressOf, stepsOf, timer, tourMissing, waitingNote, workSec, type JobLike } from "@/lib/trial/steps";
+import { clock, errorText, failPart, geometryReady, progressOf, stepsOf, timer, tourMissing, waitingNote, workSec, type JobLike } from "@/lib/trial/steps";
 
 // `staff` — адрес кнопки «Служебный режим» (TG 2363): у задания Этажей без тура страницы итога нет, а владельцу страница проверки нужна именно тогда
 function Message({ t, lang, title, text, retry, staff }: { t: TrialText["msg"]; lang: TrialLang; title: string; text: string; retry?: () => void; staff?: { href: string; label: string } }) {
@@ -91,7 +91,8 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   const staff = sluzhebnyVisible(job.reader, owner) ? { href: sluzhebnyHref(id, kk), label: t.done.staff } : undefined;
   if (tourMissing(job)) return <Message {...m} title={t.msg.failedTitle} text={t.msg.noTourText} staff={staff} />;
   if (job.status === "failed" || job.status === "cancelled") {
-    return <Message {...m} title={t.msg.failedTitle} text={job.status === "cancelled" ? t.msg.cancelledText : errorText(job.errorCode, lang)} />;
+    const plan = job.status === "failed" && failPart(job.errorCode, job.stage) === "plan";   // упало до готовой планировки — про 3D не пишем
+    return <Message {...m} title={plan ? t.msg.planFailedTitle : t.msg.failedTitle} text={job.status === "cancelled" ? t.msg.cancelledText : errorText(job.errorCode, lang, job.stage)} />;
   }
   // «Спросить площади» (план try-ploshchadi-01): вопрос читателя подписей — карточкой над ожиданием; ключ правки — из ссылки агента
   const k = editKeyOf(id);
