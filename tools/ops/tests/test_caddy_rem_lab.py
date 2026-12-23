@@ -123,6 +123,43 @@ def test_file_shape_every_site_ends_in_404_and_old_site_is_not_in_it():
     assert "rem-lab.online" not in (CADDY / "Caddyfile").read_text(encoding="utf-8").replace("remont-lab.online", "")
 
 
+# ── СЖАТИЕ — ТОЛЬКО gzip (Z114, владелец TG 4507/4508, директор ❓9 23.12) ───────────────────────────────────────────────────────
+# zstd Caddy отдаёт страницу одним куском: пока он не пришёл целиком, браузеру нечего показать (из РФ — пустая страница без названия).
+# Защита от возврата: в обоих Caddyfile (боевой и новый прод) zstd нет нигде вне комментариев; каждое `encode` — ровно `encode gzip`.
+def _szhatie_oshibki(text: str) -> list[str]:
+    """Нарушения правила «только gzip» в тексте Caddyfile: zstd в любой директиве (encode, encode { … }, precompressed), encode не gzip, encode нет вовсе."""
+    code = [(n, l.split("#", 1)[0].strip()) for n, l in enumerate(text.splitlines(), 1)]
+    code = [(n, l) for n, l in code if l]
+    bad = [f"строка {n}: zstd — «{l}»" for n, l in code if re.search(r"\bzstd\b", l, re.I)]
+    enc = [(n, l) for n, l in code if re.match(r"encode\b", l)]
+    bad += [f"строка {n}: «{l}» — ждали «encode gzip»" for n, l in enc if l != "encode gzip"]
+    if not enc:
+        bad.append("нет ни одного encode — страницы уйдут несжатыми")
+    return bad
+
+
+@pytest.mark.parametrize("name", ["Caddyfile", "Caddyfile.rem-lab"])
+def test_compression_is_gzip_only_no_zstd(name):
+    assert _szhatie_oshibki((CADDY / name).read_text(encoding="utf-8")) == [], name
+
+
+@pytest.mark.parametrize("old,new", [
+    ("\tencode gzip\n", "\tencode zstd gzip\n"),                       # как было до Z114
+    ("\tencode gzip\n", "\tencode gzip zstd\n"),                       # другой порядок
+    ("\tencode gzip\n", "\tencode {\n\t\tzstd\n\t\tgzip 5\n\t}\n"),    # блочная форма
+    ("\tencode gzip\n", "\tencode gzip\n\tencode zstd\n"),             # второй encode
+    ("precompressed br gzip", "precompressed zstd br gzip"),           # заранее сжатые .zst
+    ("\tencode gzip\n", "\n"),                                         # сжатие снято вовсе
+])
+@pytest.mark.parametrize("name", ["Caddyfile", "Caddyfile.rem-lab"])
+def test_compression_check_catches_zstd_back(name, old, new):
+    text = (CADDY / name).read_text(encoding="utf-8")
+    assert text.count(old) == 1, (name, old)
+    assert _szhatie_oshibki(text.replace(old, new)), f"{name}: мутация «{new.strip()}» не поймана"
+    # комментарий со словом zstd — не нарушение (пояснение о причине стоит над encode)
+    assert _szhatie_oshibki(text.replace(old, old + "\t# zstd не ставить\n")) == []
+
+
 def test_tour_requests_from_code_are_all_open():
     """Д5: список запросов тура — по коду `lib/trial/tour.ts` (`tourTarget`) и `tour-page.ts` (пропуск песочницы): всё, что тур зовёт, открыто на основном имени; чужого нет."""
     tour = (ROOT / "lib/trial/tour.ts").read_text(encoding="utf-8")
