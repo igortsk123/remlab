@@ -18,6 +18,10 @@
                ПОСЛЕ всех проверок выше и ДО записи; nonce тратится до записи указателя. Без --zapis подпись проверяется, если задана. Откат подписи не требует (❓ 40), но с --zapis —
                только на непосредственного предшественника текущего выпуска из защищённой истории приёмщика (--istoriya; по цепочке нельзя), иначе код 4.
                Это страховка от ошибки, не замок: замок — владелец папки указателя (`remlab-zhivoy`), пишет служба-приёмщик (план Z101 Г5).
+               Переходный режим (С8, решение директора 23.12): пока папки замка (--zamok, /etc/remlab-zhivoy) нет и подпись кнопки ни разу
+               не тратилась (`<указатель>.nonce`), vkl --zapis без --podpis и otkat --zapis без --istoriya пишут как раньше — с громкой
+               строкой «ЗАМОК НЕ ВКЛЮЧЁН» в выводе и в журнале; папка появилась — только с подписью/историей, назад не вернуться.
+               --osnovanie в журнал идёт одной строкой (переводы строк и управляющие символы → пробел).
 БЕЗ --zapis — проверка: всё то же самое, печатает что запишет и строку журнала; ничего не пишет.
 
 При vkl, до записи (при otkat НЕ зовутся — откат не должен упираться в проверку):
@@ -59,6 +63,8 @@ ZAMOK = '/etc/remlab-zhivoy'            # allowed_signers (ключ ворот, 
 NS_PODPISI = 'remlab-zhivoy'
 PODPISANT = 'remlab-vorota'
 POLYA_PODPISI = ('deystvie', 'sha_snimka', 'sha_vorkera', 'nonce', 'srok', 'chat_id')
+NE_VKLYUCHEN = ('ЗАМОК НЕ ВКЛЮЧЁН (нет %s): запись без подписи кнопки — переходный режим до установки приёмщика, '
+                'только по письменному слову владельца в сообщении директора')
 SROK_MAKS = 36 * 3600                   # подпись дольше полутора суток вперёд — не наша («ночью 02:00 МСК» укладывается)
 GRUPPY = (('изменены', 'изменены'), ('новые', 'новые (в живом нет)'), ('пропали', 'пропали (в кандидате нет)'))
 
@@ -91,6 +97,17 @@ def kanon_podpisi(d):
 
 def nonce_fajl(pointer):
     return pointer + '.nonce'
+
+
+def zamok_vklyuchen(zamok, pointer):
+    """С8 (решение директора 23.12): замок включён, если есть папка замка ИЛИ подпись кнопки уже тратилась (`<указатель>.nonce`) —
+    после первого включения назад в переходный режим не вернуться, даже если папку убрать"""
+    return os.path.lexists(zamok) or os.path.lexists(nonce_fajl(pointer))
+
+
+def odna_stroka(s):
+    """текст в строку журнала: переводы строк и управляющие символы → пробел (С7: не вписать в журнал поддельных строк)"""
+    return ' '.join(re.sub('[\x00-\x1f\x7f\x85\u2028\u2029]', ' ', str(s)).split())
 
 
 def proverit_podpis(podpis, zamok, pointer, sha, repo, now=None, run=subprocess.run):
@@ -398,16 +415,20 @@ def main(argv=None):
     before = md5_of(pointer)
     old_txt = open(pointer, encoding='utf-8').read().strip().replace('\n', ' | ') if os.path.isfile(pointer) else 'нет файла'
     now = london_now()
-    osn = a.osnovanie.strip()
-    reshenie, zamok_net = None, None
-    if a.mode == 'vkl' and (a.zapis or a.podpis):     # Г5: после проверок порядка, до записи; откат — без кнопки (❓ 40)
+    osn = odna_stroka(a.osnovanie)                     # С7: основание — одной строкой журнала
+    reshenie, zamok_net, perehod = None, None, ''
+    zamok_est = zamok_vklyuchen(a.zamok, pointer)
+    if a.zapis and not zamok_est and ((a.mode == 'vkl' and not a.podpis) or (a.mode == 'otkat' and not a.istoriya)):
+        perehod = NE_VKLYUCHEN % a.zamok               # С8: до установки приёмщика — как раньше, но громко; папка замка появилась — назад нельзя
+        print('ВНИМАНИЕ · %s' % perehod)
+    elif a.mode == 'vkl' and (a.zapis or a.podpis):   # Г5: после проверок порядка, до записи; откат — без кнопки (❓ 40)
         try:
             reshenie = proverit_podpis(a.podpis, a.zamok, pointer, a.sha, a.repo)
             hvost += ' · кнопка владельца: nonce %s, chat_id %s, срок %s' % (reshenie['nonce'], reshenie['chat_id'],
                                                                            time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(reshenie['srok'])))
         except Zamok as e:
             zamok_net = str(e)
-    if a.mode == 'otkat' and a.zapis:                  # Г2: откат без кнопки — только на предшественника из защищённой истории
+    if a.mode == 'otkat' and a.zapis and not perehod:  # Г2: откат без кнопки — только на предшественника из защищённой истории
         try:
             cel = predshestvennik(a.istoriya, pointer)
             if cel != (snap, a.sha):
@@ -425,6 +446,8 @@ def main(argv=None):
     else:
         line = ('- %s (Лондон) · ОТКАТ · снимок %s (файлов %d) · sha256(SHA256SUMS) %s · основание: %s · указатель до: md5 %s (%s)'
                 % (now, rel, n, a.sha, osn or '—', before, old_txt))
+    if perehod:
+        line += ' · ' + perehod
     go = a.zapis and bool(osn) and zamok_net is None
     print('%s: указатель %s\n  было: md5 %s · %s\n  станет: %s | %s\n  снимок сверен целиком: %d файлов%s\n  журнал %s:\n%s'
           % ('ЗАПИСЫВАЮ' if go else 'СУХО (ничего не пишу)', pointer, before, old_txt, rel, a.sha, n,

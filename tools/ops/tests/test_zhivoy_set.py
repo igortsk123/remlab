@@ -608,3 +608,52 @@ def test_g2_istoriya_ssylka_obshchaya_zapis_ili_musor_kod4(vor, capsys, tmp_path
 
 def test_g2_otkat_bez_zapisi_istoriya_ne_nuzhna(vor):
     assert ZS.main(otkat_args(vor, istoriya=None)[:-1]) == 0      # без --zapis — проверка, как раньше
+
+
+# ── приёмка r5 (23.12): С8 переходный режим «замок не включён», С7 основание одной строкой ──
+
+def test_s8_perehod_bez_zamka_vkl_i_otkat_kak_ranshe_gromko(vor, tmp_path, capsys):
+    net = str(tmp_path / "net-zamka")
+    assert ZS.main(vkl_args(vor, "--zapis", podpis=None, zamok=net)) == 0
+    out = capsys.readouterr().out
+    assert "ВНИМАНИЕ · ЗАМОК НЕ ВКЛЮЧЁН" in out and "ГОТОВО" in out
+    assert vor['ptr'].read_text(encoding='utf-8') == '%s\n%s\n' % (NEW, vor['sha_new']) and nonce_net(vor)
+    zh = vor['jr'].read_text(encoding='utf-8').splitlines()
+    assert len(zh) == 1 and "ВКЛЮЧЕНИЕ" in zh[0] and "ЗАМОК НЕ ВКЛЮЧЁН (нет %s)" % net in zh[0]
+    assert ZS.main(otkat_args(vor, "--zamok", net, istoriya=None)) == 0
+    zh = vor['jr'].read_text(encoding='utf-8').splitlines()
+    assert len(zh) == 2 and "ОТКАТ" in zh[1] and "ЗАМОК НЕ ВКЛЮЧЁН" in zh[1] and ne_zapisano(vor) is False
+    assert vor['ptr'].read_text(encoding='utf-8') == '%s\n%s\n' % (OLD, vor['sha_old'])
+
+
+def test_s8_papka_zamka_est_tolko_s_podpisyu(vor, capsys):
+    assert ZS.main(vkl_args(vor, "--zapis", podpis=None)) == 4                 # папка замка есть (тестовая) — без подписи нельзя
+    out = capsys.readouterr().out
+    assert "ЗАМОК НЕ ВКЛЮЧЁН" not in out and ne_zapisano(vor)
+    assert ZS.main(otkat_args(vor, istoriya=None)[:-1] + ["--zamok", str(vor["vorota"]["zamok"]), "--zapis"]) == 4
+    assert "ЗАМОК НЕ ВКЛЮЧЁН" not in capsys.readouterr().out
+
+
+def test_s8_bez_vozvrata_posle_pervoj_podpisi(vor, tmp_path, capsys):
+    """подпись кнопки уже тратилась (<указатель>.nonce) — папку замка убрали, а переходного режима нет"""
+    assert ZS.main(vkl_args(vor, "--zapis")) == 0 and not nonce_net(vor)
+    net = str(tmp_path / "net-zamka")
+    capsys.readouterr()
+    assert ZS.main(otkat_args(vor, '--zamok', net, istoriya=None)) == 4
+    assert "ЗАМОК НЕ ВКЛЮЧЁН" not in capsys.readouterr().out
+    assert vor['ptr'].read_text(encoding='utf-8') == '%s\n%s\n' % (NEW, vor['sha_new'])
+    vor['ptr'].write_text('%s\n%s\n' % (OLD, vor['sha_old']), encoding='utf-8')
+    assert ZS.main(vkl_args(vor, "--zapis", podpis=None, zamok=net)) == 4
+    assert "ЗАМОК НЕ ВКЛЮЧЁН" not in capsys.readouterr().out
+
+
+def test_s8_suho_v_perehode_nichego_ne_pishet(vor, tmp_path):
+    assert ZS.main(vkl_args(vor, podpis=None, zamok=str(tmp_path / "net"))) == 0 and ne_zapisano(vor)
+
+
+def test_s7_osnovanie_odnoj_strokoj(vor):
+    osn = "плохо\n- 2026-12-23 (Лондон) · ВКЛЮЧЕНИЕ · снимок ПОДДЕЛКА · основание: кнопка владельца\r\x1b[2Kещё\u2028конец"
+    assert ZS.main(vkl_args(vor, "--zapis", osn=osn)) == 0
+    zh = vor['jr'].read_text(encoding='utf-8').splitlines()
+    assert len(zh) == 1 and "основание: плохо - 2026-12-23 (Лондон) · ВКЛЮЧЕНИЕ · снимок ПОДДЕЛКА · основание: кнопка владельца [2Kещё конец" in zh[0]
+    assert ZS.odna_stroka("a\n\tb\x00c\x7f\x85d  ") == "a b c d"
