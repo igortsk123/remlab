@@ -3,7 +3,6 @@
 // Ступень 1 (первый тестовый партнёр): статусы queued | running | ready | failed | expired; review/building — ступень 2 (окна, К3/К8).
 
 import { z } from "zod";
-import { trialErrorCode } from "@/contracts/trial";
 
 /** externalRef партнёра — непрозрачный номер, без ПДн (план § «Ручки v1» п. 1). */
 export const EXTERNAL_REF_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -11,8 +10,9 @@ export const EXTERNAL_REF_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const partnerPlanStatus = z.enum(["queued", "running", "ready", "failed", "expired"]);
 export type PartnerPlanStatus = z.infer<typeof partnerPlanStatus>;
 
-/** Ошибки задания наружу: закрытый список /try (`trialErrorCode`) без внутренних подробностей. */
-export const partnerPlanError = trialErrorCode;
+/** Ошибки задания наружу — свой закрытый список партнёра: что не так с файлом и «не успели»; любой наш сбой (бюджет, чтение листа, конвейер,
+ *  аренда, зависание) — один `internal`, без названий внутренних шагов (директор 23.12: `vlm_error` партнёру не показываем; список /try не трогаем). */
+export const partnerPlanError = z.enum(["not_plan", "no_plan", "unsupported", "pdf_unreadable", "too_large", "timeout", "read_timeout", "internal"]);
 
 export const partnerPlanView = z.object({
   id: z.string(),

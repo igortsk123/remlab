@@ -89,7 +89,7 @@ curl -X POST "$API/plans" -H "Authorization: Bearer $KEY" \
 | `unsupported`, `pdf_unreadable` | файл не читается | другой файл или PNG/JPEG вместо PDF |
 | `too_large` | файл слишком большой или слишком много страниц | уменьшить |
 | `timeout`, `read_timeout` | не успели прочитать | отправить снова с новым `externalRef` |
-| `budget`, `vlm_error`, `pipeline_error`, `lease_lost`, `stale`, `internal` | наш сбой | отправить снова с новым `externalRef`; повторяется — напишите нам |
+| `internal` | наш сбой | отправить снова с новым `externalRef`; повторяется — напишите нам |
 
 ## 3. Чертёж — `GET /plans/{id}/vector`
 

@@ -3,8 +3,9 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { PARTNER_API_ERRORS, partnerPlanStatus, partnerVector, partnerVectorOpening, partnerVectorRoom, partnerVectorWall } from "@/contracts/partner-api";
+import { PARTNER_API_ERRORS, partnerPlanError, partnerPlanStatus, partnerVector, partnerVectorOpening, partnerVectorRoom, partnerVectorWall } from "@/contracts/partner-api";
 import { trialErrorCode } from "@/contracts/trial";
+import { partnerError } from "@/contracts/partner-api";
 import { BACKOFF_MIN, newWebhookSecret, signatureHeader } from "@/lib/partner-api/webhook";
 import { SLED } from "./_partner-vector-fixture";
 
@@ -38,7 +39,8 @@ describe("инструкция партнёру ↔ код", () => {
     for (const r of all) expect(DOC, r).toContain(r);
   });
   it("каждая ошибка ручек, код отказа задания и статус — в инструкции", () => {
-    for (const k of [...Object.keys(PARTNER_API_ERRORS), ...trialErrorCode.options, ...partnerPlanStatus.options, "rate_limited"]) expect(DOC, k).toContain(`\`${k}\``);
+    for (const k of [...Object.keys(PARTNER_API_ERRORS), ...partnerPlanError.options, ...partnerPlanStatus.options, "rate_limited"]) expect(DOC, k).toContain(`\`${k}\``);
+    for (const k of trialErrorCode.options.filter((c) => !partnerPlanError.options.includes(c as never))) expect(DOC, k).not.toContain(k);   // внутренние — не в инструкции
   });
   it("каждое поле чертежа и каждый тип комнаты и проёма — в инструкции", () => {
     const fields = [partnerVector, partnerVectorWall, partnerVectorOpening, partnerVectorRoom].flatMap((s) => Object.keys(s.shape));
@@ -59,6 +61,16 @@ describe("инструкция партнёру ↔ код", () => {
     for (const w of [...SLED, "openai", "anthropic", "vercel", "salad", "/try"]) expect(out, w).not.toMatch(word(w));
     expect("timingSafeEqual").not.toMatch(word("timings"));
     expect("есть Диван тут").toMatch(word("диван"));
+  });
+});
+
+describe("код отказа партнёру", () => {
+  it("внутренние сбои /try — один internal; что не так с файлом и «не успели» — как есть; не упавшему — null", () => {
+    const internal = ["budget", "vlm_error", "pipeline_error", "lease_lost", "stale", "internal", "что-то новое", null];
+    for (const c of internal) expect(partnerError("failed", c), String(c)).toBe("internal");
+    for (const c of partnerPlanError.options) expect(partnerError("failed", c)).toBe(c);
+    expect(partnerError("ready", "vlm_error")).toBeNull();
+    expect(partnerPlanError.options.every((c) => trialErrorCode.options.includes(c as never))).toBe(true);   // подмножество /try: новых слов не придумали
   });
 });
 

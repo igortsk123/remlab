@@ -284,6 +284,8 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       finishedAt: expect.any(String), expiresAt: expect.any(String) });
     expect(JSON.stringify(v)).not.toContain("Gemini");
     expect(((await (await get(key, okId)).json()) as { status: string }).status).toBe("ready");
+    await pg`update trial_jobs set error_code = 'vlm_error' where id = ${npId}`;                // наш сбой — партнёру одним кодом internal (директор 23.12)
+    expect(((await (await get(key, npId)).json()) as { error: string }).error).toBe("internal");
   });
 
   it("воркер: claim несёт `partner`; таблицу комнат партнёра система проводит сама — и когда квартиру выбрал бы человек", async () => {
