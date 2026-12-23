@@ -282,13 +282,22 @@ class Bot:
         now = int(self.now())
         srok = now + 3600 if pr["rezhim"] == "seychas" else noch_posle(now) + 3600
         chto = []
-        if pr["sajt"]:
+        if pr["sajt"]:                                  # С3 (приёмка r5): сперва ОБЕ записи теста, потом подписи — «Не принято» = ничего не подписано
             z = pr["sajt"]["zapis"]
             p = self.S / "vhod" / "zelenyj" / (z["digest"][7:] + ".json")
             b = p.read_bytes()
             ZL.proverit(b, Path(str(p) + ".sig").read_bytes(), Path(self.k["stend_allowed_signers"]), z["digest"], z["sha"])
             if sha256(b) != pr["sajt"]["sha256"]:
                 raise Sboj("запись теста сайта изменилась после показа")
+        if pr["try"]:
+            z = pr["try"]["zapis"]
+            p = self.S / "vhod" / "try" / (z["sha_snimka"] + ".json")
+            b = p.read_bytes()
+            ZL.proverit_try(b, Path(str(p) + ".sig").read_bytes(), Path(self.k["stend_allowed_signers"]), z["sha_snimka"], z["sha_vorkera"])
+            if sha256(b) != pr["try"]["sha256"]:
+                raise Sboj("запись теста /try изменилась после показа")
+        if pr["sajt"]:
+            z = pr["sajt"]["zapis"]
             d = {"deystvie": "vyklad", "rezhim": pr["rezhim"], "sha": z["sha"], "digest": z["digest"], "image": z["image"],
                  "db_init_sha256": z["db_init_sha256"], "zapis_sha256": pr["sajt"]["sha256"], "nonce": pr["nonce"], "srok": srok,
                  "chat_id": self.vladelec, "at": now}
@@ -297,11 +306,6 @@ class Bot:
             chto.append(f"сайт {z['sha'][:12]}")
         if pr["try"]:
             z = pr["try"]["zapis"]
-            p = self.S / "vhod" / "try" / (z["sha_snimka"] + ".json")
-            b = p.read_bytes()
-            ZL.proverit_try(b, Path(str(p) + ".sig").read_bytes(), Path(self.k["stend_allowed_signers"]), z["sha_snimka"], z["sha_vorkera"])
-            if sha256(b) != pr["try"]["sha256"]:
-                raise Sboj("запись теста /try изменилась после показа")
             noch = self.S / "resheniya" / "zhivoy-noch"
             for st in sorted(noch.glob("*.json")) if noch.is_dir() else []:     # новое согласие гасит прежнее ночное
                 for x in (st, Path(str(st) + ".sig")):

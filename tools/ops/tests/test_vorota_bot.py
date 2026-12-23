@@ -223,6 +223,41 @@ def test_ne_prinyato(bot, chto, ozhid):
     assert ozhid in itog(bot) and resheniya(bot, "sajt") == [] and list((bot.S / "predlozheniya").glob("*.json")) == []
 
 
+@pytest.mark.parametrize("chto", ["propala", "izmenena", "podpis"])
+def test_ne_prinyato_try_nichego_ne_podpisano(bot, tmp_path, chto):
+    """С3 (приёмка r5, П6): «Да» на сайт + /try, запись /try пропала, изменилась или у неё подменили подпись после показа →
+    не подписано НИЧЕГО (и сайт тоже)"""
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    try_zelenyj(bot)
+    soobshchenie(bot, "/start seychas")
+    assert "/try" in bot.api.tolko("sendMessage")[-1]["text"]
+    if chto == "propala":
+        for p in (bot.S / "vhod" / "try").glob("*"):
+            p.rename(tmp_path / p.name)
+    elif chto == "podpis":                                       # байты те же, подпись — ключом ворот, не стенда
+        p = next((bot.S / "vhod" / "try").glob("*.json"))
+        Path(str(p) + ".sig").write_bytes(ZL.podpis_bajtov(p.read_bytes(), Path(bot.k["klyuch"]), ZL.NAMESPACE_TRY))
+    else:
+        for p in (bot.S / "vhod" / "try").glob("*"):
+            p.unlink()
+        try_zelenyj(bot, at="2026-12-23T12:00:00Z")
+    nazhat(bot)
+    assert "Не принято" in itog(bot)
+    assert resheniya(bot, "sajt") == [] and resheniya(bot, "zhivoy") == [] and not (bot.S / "vypuski" / "sajt-soglasie.json").exists()
+
+
+def test_t8_podpis_zapisi_sajta_proveryaetsya_pri_da(bot):
+    """Т8 (B7): после показа подменили только .sig записи сайта (байты те же) — «Да» не подписывает"""
+    p = sajt_zelenyj(bot)
+    soobshchenie(bot, "/start seychas")
+    sig = Path(str(p) + ".sig")
+    chuzhoj = ZL.podpis_bajtov(p.read_bytes(), Path(bot.k["klyuch"]), ZL.NAMESPACE)       # ключ ворот, не стенда
+    sig.write_bytes(chuzhoj)
+    nazhat(bot)
+    assert "Не принято" in itog(bot) and resheniya(bot, "sajt") == []
+
+
 # ── ночь ──
 
 def test_noch_posle():
