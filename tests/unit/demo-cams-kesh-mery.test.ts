@@ -95,6 +95,39 @@ describe("Z87 п.2: мера и покрытие камеры — один ра�
     expect(shared.ev, "общий на сборку — без предела").toBe(0);
     expect((o.rawc as { cap: number }).cap, "у общего на сборку предел не ставится").toBe(0);
   }, 600_000);
+  it("вытеснение — давнее по обращению: запись, к которой только что обратились, остаётся, уходит та, к которой не обращались (мера и покрытие)", () => {
+    type S = { camV2Raw: (c: Record<string, unknown>, its: It[], W: number, H: number, ids: number[]) => unknown; camV2Set: (its: It[], I: unknown) => { ids: number[] }; camZ: () => { intent?: unknown }; camCoverM: (c: Record<string, unknown>, its: It[], W: number, H: number, part: boolean) => unknown };
+    const scope = (cap: number) => ({ raw: new WeakMap(), lm: new WeakMap(), cv: new WeakMap(), ms: [] as unknown[], n: 0, cap, st: { max: 0, ev: 0 } });
+    const mk = (R: ReturnType<typeof scope>) => new Function("D", "R", `${block};CAM_RAWC=R;return {camV2Raw,camV2Set,camZ,camCoverM};`)({ room: fx.room }, R) as S;
+    const list = its(fx.variants[0]!), cam = (x: number) => ({ x, y: H / 2, rot: 90, fov: 78, view: 0, kind: "far" });
+    const key = (c: ReturnType<typeof cam>) => [c.x, c.y, c.rot, c.fov, W, H, c.view, c.kind].join(",");
+    // мера: запись = 3 + число строк (2 предмета → 5); предел 14 — две записи (10) влезают, третья (15) вытесняет ровно одну
+    const R1 = scope(14), a1 = mk(R1), ids = a1.camV2Set(list, a1.camZ().intent).ids.slice(0, 2), A = cam(100), B = cam(140), C = cam(180);
+    a1.camV2Raw(A, list, W, H, ids); a1.camV2Raw(B, list, W, H, ids); expect(R1.n).toBe(10);
+    a1.camV2Raw(A, list, W, H, ids);                       // обратились к A — теперь давняя B
+    a1.camV2Raw(C, list, W, H, ids);
+    const m1 = (R1.raw as WeakMap<object, Map<string, unknown>>).get(list)!;
+    expect(R1.st.ev, "вытеснена ровно одна запись").toBe(1);
+    expect(m1.has(key(A)), "A — свежая по обращению, осталась").toBe(true);
+    expect(m1.has(key(B)), "B — давняя, ушла").toBe(false);
+    expect(m1.has(key(C))).toBe(true);
+    expect(R1.n, "вес после вытеснения = вес живых записей").toBe(10);
+    // запись вытеснена посреди собственного заполнения (предел меньше одной записи): остальные её строки в вес не идут — вес = вес живых (ноль)
+    const R0 = scope(4), a0 = mk(R0), ids6 = a1.camV2Set(list, a1.camZ().intent).ids;
+    expect(ids6.length, "строк больше, чем нужно, чтобы вытеснение пришло посреди заполнения").toBeGreaterThanOrEqual(4);
+    a0.camV2Raw(A, list, W, H, ids6);
+    expect((R0.raw as WeakMap<object, Map<string, unknown>>).get(list)!.size, "запись ушла").toBe(0);
+    expect(R0.n, "вес вытесненной записи не копится дальше").toBe(0);
+    // покрытие: вес = ⌈предметов/8⌉ + 1; предел на 2 записи с запасом, третья вытесняет одну
+    const w = Math.ceil(list.length / 8) + 1, R2 = scope(Math.floor(w * 2.75)), a2 = mk(R2);
+    a2.camCoverM(A, list, W, H, false); a2.camCoverM(B, list, W, H, false); expect(R2.n).toBe(w * 2);
+    a2.camCoverM(A, list, W, H, false); a2.camCoverM(C, list, W, H, false);
+    const m2 = (R2.cv as WeakMap<object, Map<string, unknown>>).get(list)!, k2 = (c: ReturnType<typeof cam>) => [c.x, c.y, c.rot, c.fov, W, H].join(",");
+    expect(R2.st.ev).toBe(1);
+    expect(m2.has(k2(A)), "покрытие A — свежее, осталось").toBe(true);
+    expect(m2.has(k2(B)), "покрытие B — давнее, ушло").toBe(false);
+    expect(R2.n, "вес покрытий после вытеснения").toBe(w * 2);
+  });
   it("предел по умолчанию задан в коде (CAM_RAWC_CAP) и применяется к своей области", () => {
     expect(block).toMatch(/const CAM_RAWC_CAP=\d+;/);
     expect(block).toContain("o.cap=ext?(ext.cap||0):((opt&&opt.rawcap)||CAM_RAWC_CAP);");
