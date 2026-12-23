@@ -1,0 +1,50 @@
+# Z113 · сторож денег Azure — один «тик» раз в минуту (запускает remlab-guard.timer; сам по себе не живёт — код `tik` короткий).
+# ПРОБНЫЙ режим (REZHIM='proba' в remlab_guard.py): в Azure не ходит, ключей не читает, EnvironmentFile НЕТ — поэтому в юните нет ни одного секрета.
+# Боевой сторож (чтение Azure ключом из /etc/remlab-guard/guard.env и действия) — отдельный код k6, его в репозитории ещё нет:
+# когда он будет, в этот юнит добавляется ОДНА строка EnvironmentFile=/etc/remlab-guard/guard.env (и менять ExecStart), остальное остаётся.
+# Перезапуск при новом ключе делает remlab-guard-klyuch.service (`systemctl restart` для oneshot = запустить тик сейчас).
+# Пульс — /run/remlab-guard/heartbeat (его ждёт контроллер, план azure-01 §3а): папку создаёт systemd, права 755, файл читаем всем;
+# база и журнал — в /var/lib/remlab-guard (папка 700, закрыта для pakar и агентов).
+[Unit]
+Description=remlab-guard: сторож денег Azure (один тик, проба)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=remlab-guard
+Group=remlab-guard
+ExecStart=/usr/bin/python3 -I -B /opt/remlab-guard/remlab_guard.py --baza /var/lib/remlab-guard/guard.sqlite --porogi /etc/remlab-guard.d/porogi.json --puls /run/remlab-guard/heartbeat --zhurnal /var/lib/remlab-guard/alerts.log tik --snimok /var/lib/remlab-guard/snimok.json --ceny /etc/remlab-guard.d/ceny.json
+RuntimeDirectory=remlab-guard
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0022
+TimeoutStartSec=50s
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/remlab-guard
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=150M
+TasksMax=16

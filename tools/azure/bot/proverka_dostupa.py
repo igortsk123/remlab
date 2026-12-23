@@ -26,13 +26,13 @@ CHITAYUT = {'sh', 'bash', 'dash', 'zsh', 'su', 'env', 'python', 'python3', 'perl
 SVOJ_POLZOVATEL = 'remlab-guard'
 # утверждённый короткий перечень sudo для учётки директора (тот же, что в infra/azure-guard/sudo-ustanovka.md, блок 3; тест их сверяет)
 RAZRESHENO = frozenset({
-    '/usr/bin/systemctl status remlab-guard-bot.service remlab-guard-klyuch.path',
-    '/usr/bin/systemctl restart remlab-guard-bot.service remlab-guard-klyuch.path',
-    '/usr/bin/journalctl -u remlab-guard-bot.service --no-pager',
+    '/usr/bin/systemctl status --no-pager remlab-guard-bot.service remlab-guard-klyuch.path remlab-guard.service remlab-guard.timer',
+    '/usr/bin/systemctl restart remlab-guard-bot.service remlab-guard-klyuch.path remlab-guard.service remlab-guard.timer',
+    '/usr/bin/journalctl -u remlab-guard-bot.service -u remlab-guard.service --no-pager',
 })
 SUDO = next((p for p in ('/usr/bin/sudo', '/bin/sudo') if os.path.exists(p)), None)
 ZAGOLOVOK = 'may run the following commands'
-NET_SUDO = ('may not run sudo', 'is not allowed to run sudo', 'not in the sudoers file')
+NET_SUDO_STROKA = re.compile(r'^(sorry, user \S+ may not run sudo on \S+\.?|user \S+ is not allowed to run sudo on \S+\.?|\S+ is not in the sudoers file\.?.*)$', re.I)
 
 
 def proverit_puti(dostup=os.access, spisok=os.listdir, uid=None, puti=ZAKRYTO, korni=KORNI) -> list[str]:
@@ -63,12 +63,20 @@ def _komandy(ostalnoe: str) -> list[tuple[str, str]]:
     for kusok in re.split(r',\s*(?=\()', ostalnoe):
         m = re.match(r'^\s*\(([^)]*)\)\s*(.*)$', kusok)
         if not m:
+            out.append(('', ''))  # кусок, который не разобрался, — «неясно», а не пропуск (Codex r8)
             continue
         kem, ostatok = m.group(1), m.group(2)
         for c in ostatok.split(','):
-            c = re.sub(r'^(?:[A-Z_]+:\s*)+', '', c.strip())
-            if c:
-                out.append((kem, c))
+            c = c.strip()
+            m2 = re.match(r'^((?:[A-Za-z_]+:\s*)*)(.*)$', c)
+            tegi = set(re.findall(r'[A-Za-z_]+:', m2.group(1)))
+            if tegi - {'NOPASSWD:'}:  # SETENV:, EXEC:, неизвестные теги — это другие полномочия, не «та же команда» (Codex r8 [критично])
+                out.append((kem, 'TEG-VNE-PERECHNYA ' + ' '.join(sorted(tegi - {'NOPASSWD:'}))))
+                continue
+            if m2.group(2).strip():
+                out.append((kem, m2.group(2).strip()))
+            else:
+                out.append((kem, ''))  # пустая часть составного правила — не «потерять», а отметить как неясное
     return out
 
 
@@ -77,8 +85,8 @@ def razobrat_sudo(tekst: str, kod: int | None = None) -> tuple[list[str], list[s
     опасного. Всё остальное (пусто, пароль, ошибка, незнакомый формат, заголовок без правил) — «неясно», а не «закрыто»."""
     t = (tekst or '').strip()
     nizhe = t.lower()
-    if any(s in nizhe for s in NET_SUDO) and ZAGOLOVOK not in nizhe:
-        return [], []  # sudo этой учётке не разрешён вовсе (сообщение системы, и списка правил рядом нет)
+    if t and kod in (None, 1) and all(NET_SUDO_STROKA.match(s.strip()) for s in t.splitlines() if s.strip()):
+        return [], []  # sudo этой учётке не разрешён вовсе: ВЕСЬ вывод — одно сообщение системы, ни правил, ни примесей (Codex r8)
     if not t:
         return [], ['список sudo пуст или не прочитан — проверьте вручную: sudo -l']
     if 'password is required' in nizhe or 'a terminal is required' in nizhe:
@@ -98,10 +106,13 @@ def razobrat_sudo(tekst: str, kod: int | None = None) -> tuple[list[str], list[s
             neyasno.append('в списке sudo есть строка, которую не удалось разобрать — проверьте вручную: sudo -l')
             continue
         pravil += 1
-        komandy = _komandy(m.group(1))
-        if not komandy:
-            neyasno.append('правило sudo без команд или в незнакомом виде — проверьте вручную: sudo -l')
-        for kem, komanda in komandy:
+        for kem, komanda in _komandy(m.group(1)):  # пустая и неразобранная часть приходит как ('…', '') → «неясно» ниже
+            if not komanda:
+                neyasno.append('в правиле sudo есть пустая или не разобранная часть — проверьте вручную: sudo -l')
+                continue
+            if komanda.startswith('TEG-VNE-PERECHNYA'):
+                narusheniya.append(f'sudo даёт команде теги полномочий вне перечня ({komanda.split(" ", 1)[1]}): допустим только NOPASSWD')
+                continue
             if komanda.startswith('!'):
                 continue  # исключение, не разрешение
             polzovateli = {x for x in re.split(r'[,:\s]+', kem) if x}

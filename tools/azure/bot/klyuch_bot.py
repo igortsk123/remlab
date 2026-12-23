@@ -180,12 +180,18 @@ def pohozh_na_klyuch(tekst: str) -> bool:
     return bool(GUID_V_TEKSTE.search(tekst)) or bool(re.search(r'secret|password|client', tekst, re.I))
 
 
-TOKEN_V_TEKSTE = re.compile(r'[A-Za-z0-9~._\-]{24,}')
+TOKEN_V_TEKSTE = re.compile(r'[A-Za-z0-9~._\-]{20,}')   # та же длина, что у SEKRET (20–128): секрет бота и детектор не расходятся (Codex r8)
+GUID_OTDELNYJ = re.compile(r'(?<![A-Za-z0-9~._\-])' + GUID_V_TEKSTE.pattern + r'(?![A-Za-z0-9~._\-])')  # GUID внутри длинной строки не вырезаем
 
 
 def pohozh_na_sekret_v_tekste(tekst: str) -> bool:
-    """В тексте есть длинная строка вида секрета (24+ знаков без пробелов, не GUID): удаляем сообщение даже с пояснением или в кавычках."""
-    return bool(TOKEN_V_TEKSTE.search(GUID_V_TEKSTE.sub(' ', tekst)))
+    """В тексте есть длинная строка вида секрета (20+ знаков без пробелов, не GUID): удаляем сообщение даже с пояснением или в кавычках.
+    Чтобы не удалять обычное (имена юнитов `remlab-guard-bot.service`, `Microsoft.Authorization`), строка должна быть «секретной»: есть буква и
+    (цифра или «~»), либо она от 32 знаков. Платой остаются имена с цифрами и полные SHA — бот их удалит и скажет почему (план теста, п. 8а)."""
+    for t in TOKEN_V_TEKSTE.findall(GUID_OTDELNYJ.sub(' ', tekst)):
+        if len(t) >= 32 or (re.search(r'[A-Za-z]', t) and re.search(r'[0-9~]', t)):
+            return True
+    return False
 
 
 def razobrat(tekst: str) -> dict:
@@ -784,7 +790,9 @@ def najti_ili_sozdat_app(az: Azure, prezhnij_client: str | None) -> dict:
     if st == 200 and len(d.get('value') or []) > 1:  # два приложения с одним именем: выбрать «первое» — значит отозвать секреты не того (Codex r5)
         raise Otkaz(f'в каталоге несколько приложений «{IMYA_UZKOGO}» — не знаю, какое моё; ничего не менял')
     if st == 200 and d.get('value'):
-        return d['value'][0]
+        # приложение с таким именем есть, а прежнего ключа с его ID нет: бот его не создавал — менять его пароли и роли нельзя (Codex r8 [критично])
+        raise Otkaz(f'в каталоге уже есть приложение «{IMYA_UZKOGO}», которое бот не создавал — не трогаю его пароли. '
+                    'Удалите это приложение в портале (Microsoft Entra ID → App registrations) и вставьте ключ ещё раз; ничего не менял')
     if st not in (200, 403):  # 403 — с правом OwnedBy список чужих не читается: создаём своё
         raise Otkaz(f'Microsoft Graph не ответил (код {kod_oshibki(d) or st})')
     st, app = az.zapros('POST', GRAPH, '/applications', {'displayName': IMYA_UZKOGO, 'signInAudience': 'AzureADMyOrg',
@@ -1158,7 +1166,8 @@ class Bot:
         if not tekst or not self.lichno_ot_vladelca(m) or tekst in KOMANDY:
             return False
         peresl = bool(m.get('forward_origin') or m.get('forward_from'))
-        return pohozh_na_sekret_v_tekste(tekst) or (peresl and pohozh_na_klyuch(tekst))
+        komanda_s_hvostom = tekst.startswith('/')  # «/klyuch tenant=… password=…» — только удаление, как пересланное (Codex r8)
+        return pohozh_na_sekret_v_tekste(tekst) or ((peresl or komanda_s_hvostom) and pohozh_na_klyuch(tekst))
 
     def udalit_sekretnoe(self, m: dict) -> None:
         mid = m.get('message_id')
@@ -1173,8 +1182,8 @@ class Bot:
         """Это сообщение пойдёт в приём ключа (obrabotat → prinyat_klyuch): секрет на шаге 3 мастера — любое слово не-команда;
         на шагах 1–2 мастера — только если вставлен ключ целиком (со словом secret/password), а голый ID — это ответ мастеру."""
         tekst = m.get('text') or m.get('caption') or ''
-        if not self.ot_vladelca(m) or tekst.strip() in KOMANDY:
-            return False
+        if not self.ot_vladelca(m) or tekst.strip() in KOMANDY or tekst.strip().startswith('/'):
+            return False  # команда с «хвостом» никогда не приём ключа: её секрет только удаляется (tolko_udalit)
         mst = self._master()
         if mst and mst.get('shag') == 'secret':
             return bool(tekst.strip()) and not tekst.strip().startswith('/')
@@ -1357,12 +1366,13 @@ class Bot:
     def prosit_stop(self) -> None:
         """Вопрос «Остановить всё?» с ОДНОРАЗОВЫМ номером запроса в кнопках (Codex r6 [критично] №2): старая кнопка новую остановку
         не подтверждает; запрос привязан к текущему ключу сторожа; не записался на диск или вопрос не дошёл — остановки не будет."""
-        if not self._klyuch_opid():
+        opid = self._klyuch_opid()  # читаем один раз: проверка и запись в запрос — одно и то же значение (Codex r8)
+        if not opid:
             # без номера записи ключа привязать запрос не к чему (два пустых значения «совпали» бы) — Codex r7 №2
             self.otvet(f'Ключа сторожа нет или он без номера записи — останавливать нечем. Нажмите «{KNOPKA}», затем повторите.',
                        reply_markup=self.knopki())
             return
-        zapros = {'id': secrets.token_hex(6), 'do': self.sejchas().timestamp() + STOP_ZHIVET_S, 'opid': self._klyuch_opid()}
+        zapros = {'id': secrets.token_hex(6), 'do': self.sejchas().timestamp() + STOP_ZHIVET_S, 'opid': opid}
         try:
             self._kv_set('stop_do', zapros, strogo=True)
         except Exception:  # noqa: BLE001
@@ -1592,7 +1602,8 @@ class Bot:
                     for r in _spisok_rolej(az, oblast, f"assignedTo('{kontroller}')"):
                         if r['rol'] != CONTRIBUTOR or r['principal'] != str(kontroller).lower():
                             continue
-                        if not str(r['id']).lower().startswith(oblast.lower() + '/providers/microsoft.authorization/roleassignments/'):
+                        if not re.fullmatch(re.escape(oblast.lower()) + r'/providers/microsoft\.authorization/roleassignments/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+                                            str(r['id']).lower()):
                             plohoe.append(f'назначение у контроллера в «{g}» вернулось с чужим путём — не снимал (проверьте в портале)')
                             continue
                         if r['scope'].lower() != oblast.lower() or r['tip'] != 'ServicePrincipal':
@@ -1649,10 +1660,13 @@ class Bot:
             self._zabyt(uz['secret'])
             az.snimayu = ''
         self._zhurnal('stop_vse', itog=' | '.join(itog + plohoe)[:300])
-        golova = '❗ Остановил не всё' if plohoe else '✅ Запросы на остановку приняты'
+        prinyato = snyato + ostanovleno['vm'] + ostanovleno['job']
+        golova = ('❗ Часть запросов не прошла' if prinyato else '❗ Ни один запрос не принят') if plohoe else (
+            '✅ Запросы на остановку приняты' if prinyato else 'ℹ️ Останавливать было нечего: запросов не отправлял')
         tekst = golova + '\n' + '\n'.join(itog + [f'• ❗ {p}' for p in plohoe])
-        tekst += (f'\nАзур принял запросы, но это ещё не значит, что всё остановилось: через 5 минут нажмите «{KNOPKA_ZAPUSHCHENO}» и сверьте. '
-                  f'Не гашу: Container Apps, AKS и прочее без права у сторожа — смотрите «{KNOPKA_ZAPUSHCHENO}». '
+        tekst += ((f'\nАзур принял запросы ({prinyato}), но это ещё не значит, что всё остановилось: через 5 минут нажмите «{KNOPKA_ZAPUSHCHENO}» и сверьте. '
+                   if prinyato else f'\nСверьте состояние кнопкой «{KNOPKA_ZAPUSHCHENO}». ')
+                  + f'Не гашу: Container Apps, AKS и прочее без права у сторожа — смотрите «{KNOPKA_ZAPUSHCHENO}». '
                   'Вернуть контроллеру право может только владелец в портале: группа RemLab → Access control (IAM) → Add role assignment → Contributor.')
         return skryt(tekst, self._sekrety)
 
@@ -1689,9 +1703,8 @@ class Bot:
                         mid = m.get('message_id')
                         try:
                             self._dolg(mid, True, strogo=True)
-                        except Exception:  # noqa: BLE001 — не записалось: offset назад, Telegram отдаст сообщение снова
+                        except Exception:  # noqa: BLE001 — не записалось: offset назад, Telegram отдаст сообщение снова (_dolg сам откатил своё)
                             state['offset'] = predydushchij
-                            self._dolg(mid, False)
                             raise
                         novoe = self.udalit(mid, uzhe_net=False)
                         if novoe:
@@ -1709,9 +1722,8 @@ class Bot:
                     mid = m.get('message_id')
                     try:
                         self._dolg(mid, True, strogo=True)
-                    except Exception:  # noqa: BLE001
+                    except Exception:  # noqa: BLE001 — _dolg сам откатил добавленное, прежний долг по этому сообщению остаётся
                         state['offset'] = predydushchij
-                        self._dolg(mid, False)
                         raise
                 if sohranit:
                     try:
@@ -1735,7 +1747,8 @@ class Bot:
         if self._state is None or mid is None:
             return
         spisok = self._state.setdefault('dolg_udalit', [])
-        if dobavit and mid not in spisok:
+        dobavlen = dobavit and mid not in spisok
+        if dobavlen:
             spisok.append(mid)
         elif not dobavit and mid in spisok:
             spisok.remove(mid)
@@ -1746,6 +1759,12 @@ class Bot:
                 self._sohranit(self._state)
             except Exception:  # noqa: BLE001
                 if strogo:
+                    if dobavlen:  # откат только того, что добавили сейчас: прежний долг по тому же сообщению остаётся (Codex r8)
+                        self._state.setdefault('dolg_udalit', [])
+                        if mid in self._state['dolg_udalit']:
+                            self._state['dolg_udalit'].remove(mid)
+                        if not self._state['dolg_udalit']:
+                            self._state.pop('dolg_udalit', None)
                     raise
 
     def dolgi(self, state: dict, sohranit=None) -> None:

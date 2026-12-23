@@ -29,18 +29,19 @@ sudo install -d -o root -g root -m 755 /opt/remlab-guard
 
 ```bash
 # без временных файлов (Codex r4-2 №5): из git прямо в sudo install; любая ошибка — СТОП всей установки (exit 1 в подоболочке),
-# daemon-reload — только если все 6 файлов поставлены и совпали (Codex r5)
+# daemon-reload — только если все 8 файлов поставлены и совпали (Codex r5)
 ( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py \
          tools/azure/storozh/remlab_guard.py:/opt/remlab-guard/remlab_guard.py \
          infra/azure-guard/remlab-guard-bot.service:/etc/systemd/system/remlab-guard-bot.service \
          infra/azure-guard/remlab-guard-klyuch.path:/etc/systemd/system/remlab-guard-klyuch.path \
-         infra/azure-guard/remlab-guard-klyuch.service:/etc/systemd/system/remlab-guard-klyuch.service; do
+         infra/azure-guard/remlab-guard-klyuch.service:/etc/systemd/system/remlab-guard-klyuch.service \
+         infra/azure-guard/remlab-guard.service:/etc/systemd/system/remlab-guard.service infra/azure-guard/remlab-guard.timer:/etc/systemd/system/remlab-guard.timer; do
     git -C ~/igor/remlab cat-file -e "$C:${f%%:*}" || { echo "нет ${f%%:*} в $C — СТОП"; exit 1; }
     git -C ~/igor/remlab show "$C:${f%%:*}" | sudo install -o root -g root -m 644 /dev/stdin "${f#*:}" || { echo "не поставил ${f#*:} — СТОП"; exit 1; }
     [ "$(git -C ~/igor/remlab show "$C:${f%%:*}" | sha256sum)" = "$(sudo cat "${f#*:}" | sha256sum)" ] && echo "ok ${f#*:}" || { echo "НЕ СОВПАЛ ${f#*:} — СТОП"; exit 1; }
-  done ) && sudo systemctl daemon-reload && echo "все 6 файлов на месте"
+  done ) && sudo systemctl daemon-reload && echo "все 8 файлов на месте"
 ```
-Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 6 файлов), без временных файлов в `/tmp`; `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
+Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 8 файлов), без временных файлов в `/tmp`; `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
 `systemd-analyze security remlab-guard-bot.service` — оценка ниже 2,0 («OK»). Откат: файлы в `~/remlab-logs/_k-ubore/` + daemon-reload.
 
 ```bash
@@ -69,9 +70,9 @@ S=$(git -C ~/igor/remlab show "$C:tools/azure/bot/proverka_dostupa.py") && [ -n 
    не сработал и скрипт не запускался — результата нет, не принимать.
 2. Владелец (его слово) сам заменяет у учётки директора `ALL` на перечень из ТРЁХ точных строк (скрипт принимает только их):
 ```
-/usr/bin/systemctl status remlab-guard-bot.service remlab-guard-klyuch.path
-/usr/bin/systemctl restart remlab-guard-bot.service remlab-guard-klyuch.path
-/usr/bin/journalctl -u remlab-guard-bot.service --no-pager
+/usr/bin/systemctl status --no-pager remlab-guard-bot.service remlab-guard-klyuch.path remlab-guard.service remlab-guard.timer
+/usr/bin/systemctl restart remlab-guard-bot.service remlab-guard-klyuch.path remlab-guard.service remlab-guard.timer
+/usr/bin/journalctl -u remlab-guard-bot.service -u remlab-guard.service --no-pager
 ```
    (журнал бота — без ключей, `skryt`). **Права установки в перечень НЕ
    входят** (ни `install` в `/opt/remlab-guard`, `/etc/systemd/system`, `/etc/remlab-guard.d`, ни `useradd`, ни `enable`): тот, кто может

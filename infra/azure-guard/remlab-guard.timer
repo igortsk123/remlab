@@ -1,0 +1,13 @@
+# Z113 · тик сторожа раз в минуту (юнит remlab-guard.service). Пульс старше 2 минут → контроллер отказывает в новых заявках,
+# поэтому период 60 с и точность 1 с; Persistent не нужен (пропущенные тики сторож считает часовыми кусками сам)
+[Unit]
+Description=remlab-guard: тик сторожа раз в минуту
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=60s
+AccuracySec=1s
+Unit=remlab-guard.service
+
+[Install]
+WantedBy=timers.target

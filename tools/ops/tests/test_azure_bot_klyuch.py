@@ -6,6 +6,7 @@ import re
 import stat
 import sys
 import urllib.parse
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -107,6 +108,7 @@ class Mir:
                          versiya='2.0' if chuzhoe else None)
 
     def dobavit(self, nid, principal, rol, oblast, tip='ServicePrincipal', uslovie=None, versiya=None):
+        nid = nid if B.GUID.match(nid) else str(uuid.uuid5(uuid.NAMESPACE_DNS, nid))  # настоящий id назначения — GUID (Codex r8 №2.3)
         aid = f'{oblast}/providers/Microsoft.Authorization/roleAssignments/{nid}'
         self.roli[aid] = dict(principal=principal, rol=rol, scope=oblast, tip=tip, uslovie=uslovie, versiya=versiya)
 
@@ -194,8 +196,9 @@ class Mir:
             if '/applications?$filter' in url:
                 odno = {'id': 'obj-1', 'appId': 'app-uz', 'passwordCredentials': [{'keyId': 'star-1'}]}
                 return 200, {'value': ([odno, dict(odno, id='obj-2')] if self.p['app_est'] == 'dva' else [odno]) if self.p['app_est'] else []}
-            if "/applications(appId=" in url:
-                return 404, {}
+            if "/applications(appId=" in url:  # прежний ключ сторожа (файл guard.env с app-uz) — своё приложение найдено по ID
+                return (200, {'id': 'obj-1', 'appId': 'app-uz', 'passwordCredentials': [{'keyId': 'star-1'}]}) \
+                    if self.p['app_est'] and "appId='app-uz'" in url else (404, {})
             if put.endswith('/applications') and method == 'POST':
                 return 201, {'id': 'obj-1', 'appId': 'app-uz', 'passwordCredentials': []}
             if '/servicePrincipals(' in url:
@@ -513,6 +516,10 @@ def test_golyj_sekret_bez_mastera_udalyaetsya_i_v_azure_ne_idyom(tmp_path):
     assert 'v_rabote' not in state and not state.get('dolg_udalit')
 
 
+SEKRET20 = 'AbcDefGhij1234567890'  # ровно 20 знаков: нижняя граница SEKRET
+GUID_PRIMER = '7f3b2a10-1111-2222-3333-444455556666'
+
+
 @pytest.mark.parametrize('tekst, kw', [
     (SEKRET, {'forward_origin': {'type': 'user'}}),              # пересланное
     (SEKRET, {'forward_from': {'id': 1}}),
@@ -522,6 +529,15 @@ def test_golyj_sekret_bez_mastera_udalyaetsya_i_v_azure_ne_idyom(tmp_path):
     ('Value: ' + SEKRET, {}),                                    # с пояснением
     ('вот ключ "' + SEKRET + '"', {}),                           # в кавычках
     ('`' + SEKRET + '`', {}),
+    (SEKRET20, {'forward_origin': {'type': 'user'}}),            # секрет 20–23 знака (SEKRET принимает от 20): детектор и приём — одной длины (Codex r8)
+    ('/klyuch ' + SEKRET20, {}),
+    ('/start ' + SEKRET20, {}),
+    ('Value: ' + SEKRET20, {}),
+    ('вот ключ "' + SEKRET20 + '"', {}),
+    ('вот ' + SEKRET20, {}),
+    ('/klyuch ' + 'aB1~' + GUID_PRIMER + '-Qw9', {}),            # GUID внутри длинной строки не вырезается до проверки
+    (f'/klyuch\ntenant={TEN}\nappId={CLI}\npassword={SEKRET}', {}),  # команда с полным ключом: только удалить, не принимать
+    (f'/klyuch tenant={TEN}\nappId={CLI}\npassword=kor', {}),         # то же с коротким значением: детектор длины молчит, держит «команда + ключевые слова»
 ])
 def test_sekret_v_neobychnom_vide_udalyaetsya_i_v_azure_ne_idyom(tmp_path, tekst, kw):
     """Codex r7 [критично] №1: пересланное, команда с хвостом, пояснение/кавычки — сообщение удаляется, ключ не принимается."""
@@ -532,8 +548,26 @@ def test_sekret_v_neobychnom_vide_udalyaetsya_i_v_azure_ne_idyom(tmp_path, tekst
     b.opros(state, sohranit=snimok(disk))
     assert [d['message_id'] for m, d in mir.tg if m == 'deleteMessage'] == [30]
     assert [u for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == [] and not kf.exists()
-    assert 'похоже на секрет' in otvety(mir)[-1] and SEKRET not in vse_baity(mir, tmp_path)
+    assert 'похоже на секрет' in otvety(mir)[-1] and SEKRET not in vse_baity(mir, tmp_path) and SEKRET20 not in vse_baity(mir, tmp_path)
     assert 'v_rabote' not in state and not state.get('dolg_udalit')
+
+
+
+
+def test_dolg_ne_teryaetsya_pri_oshibke_zapisi():
+    """Codex r8 [важно]: сбой строгой записи откатывает только добавленное сейчас; прежний долг по тому же сообщению остаётся."""
+    b = B.Bot.__new__(B.Bot)
+    b._state = {'dolg_udalit': [50]}
+
+    def padenie(_s):
+        raise OSError('disk')
+    b._sohranit = padenie
+    with pytest.raises(OSError):
+        b._dolg(50, True, strogo=True)
+    assert b._state['dolg_udalit'] == [50]
+    with pytest.raises(OSError):
+        b._dolg(51, True, strogo=True)
+    assert b._state['dolg_udalit'] == [50]
 
 
 def test_sekret_v_komande_na_shage_secret_udalyaetsya_i_master_zhiv(tmp_path):
@@ -568,7 +602,17 @@ def test_obychnyj_tekst_bez_sekreta_ne_udalyaetsya(tmp_path, tekst):
     assert not [1 for m, d in mir.tg if m == 'deleteMessage'] or GUID_PRIMER in tekst
 
 
-GUID_PRIMER = '7f3b2a10-1111-2222-3333-444455556666'
+
+
+@pytest.mark.parametrize('tekst', ['Проверь remlab-guard-bot.service', 'Ошибка remlab-guard-klyuch.service', 'смотри Microsoft.Authorization/roleAssignments',
+                                   'сторож remlab-guard.timer и remlab-guard.service'])
+def test_obychnye_imena_yunitov_ne_udalyayutsya(tmp_path, tekst):
+    """Codex r8 [важно]: имена юнитов и пространств Azure без цифр не считаются секретом (бот им нужен для обычного разговора)."""
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    m = upd(tekst)['message']  # не сам апдейт, а сообщение: иначе проверка пустая
+    assert m.get('text') == tekst and B.Bot.lichno_ot_vladelca(m)
+    assert not b.tolko_udalit(m) and not b.klyuch_li(m)
 
 
 def test_master_okno_mezhdu_dvumya_proverkami_ne_teryaet_sekret(tmp_path):
@@ -905,7 +949,7 @@ def test_stop_contributor_vyshe_gruppy_ne_snimaem(tmp_path):
     b.obrabotat(cb('stop'))
     b.obrabotat(da(mir))
     o = otvety(mir)[-1]
-    assert mir.snyatij == 0 and 'назначен не прямо на группе' in o and o.startswith('❗ Остановил не всё'), o
+    assert mir.snyatij == 0 and 'назначен не прямо на группе' in o and o.startswith('❗ Часть запросов не прошла'), o
 
 
 def test_stop_podtverzhdeno_snimaet_contributor_i_gasit_tolko_remlab(tmp_path):
@@ -966,7 +1010,56 @@ def test_stop_chast_ne_vyshla_govorit_chestno(tmp_path):
     b.obrabotat(cb('stop'))
     b.obrabotat(da(mir))
     o = otvety(mir)[-1]
-    assert o.startswith('❗ Остановил не всё') and 'не остановилась' in o and 'машин принято: 0' in o and 'снято 1' in o, o
+    assert o.startswith('❗ Часть запросов не прошла') and 'не остановилась' in o and 'машин принято: 0' in o and 'снято 1' in o, o
+
+
+def _bez_kontrollera(mir):
+    for k in [k for k, r in mir.roli.items() if r['principal'] == SP_KTL]:
+        del mir.roli[k]
+
+
+def test_stop_nechego_ostanavlivat_ne_pishet_prinyato(tmp_path):
+    """Codex r8: ни ресурсов, ни роли контроллера — заголовок «останавливать было нечего», без «Азур принял запросы»."""
+    mir, b = stop_mir(tmp_path)
+    mir.p['arg'] = []
+    _bez_kontrollera(mir)
+    b.obrabotat(cb('stop'))
+    b.obrabotat(da(mir))
+    o = otvety(mir)[-1]
+    assert o.startswith('ℹ️ Останавливать было нечего') and 'Азур принял запросы' not in o and mir.deistviya == [], o
+
+
+def test_stop_ni_odin_zapros_ne_prinyat_tak_i_pishet(tmp_path):
+    mir, b = stop_mir(tmp_path, deistvie_kod=403)
+    _bez_kontrollera(mir)
+    b.obrabotat(cb('stop'))
+    b.obrabotat(da(mir))
+    o = otvety(mir)[-1]
+    assert o.startswith('❗ Ни один запрос не принят') and 'Азур принял запросы' not in o and 'не остановилась' in o, o
+
+
+def test_stop_id_naznacheniya_s_lishnim_hvostom_ne_snimaem(tmp_path):
+    """Codex r8 №2.3: после roleAssignments/ должен идти ровно один GUID; хвост или не-GUID — не снимаем."""
+    mir, b = stop_mir(tmp_path)
+    for k in [k for k, r in mir.roli.items() if r['principal'] == SP_KTL and r['rol'] == B.CONTRIBUTOR]:
+        mir.roli[k + '/extra'] = mir.roli.pop(k)
+    b.obrabotat(cb('stop'))
+    b.obrabotat(da(mir))
+    assert mir.snyatij == 0 and 'чужим путём' in otvety(mir)[-1]
+
+
+@pytest.mark.parametrize('tekst, ozhidanie', [
+    ('aB1~' + GUID_PRIMER + '-Qw9', True),            # GUID внутри длинной строки не вырезается — строка остаётся длинной
+    ('remlab-guard-bot.service', False),              # имя юнита без цифр
+    ('my-production-vm-01-eastus-ab', True),          # с цифрой — считаем секретом (цена ложного срабатывания — см. план теста 8б)
+    ('Microsoft.Authorization', False),
+    ('x' * 32, True),                                 # 32+ знака — всегда
+    ('x' * 19 + ' ' + 'y' * 19, False),
+    ('AbcDefGhij1234567890', True),                   # ровно 20 знаков: нижняя граница
+    ('AbcDefGhij123456789', False),                   # 19 — не секрет Azure
+])
+def test_detektor_sekreta_v_tekste_granicy(tekst, ozhidanie):
+    assert B.pohozh_na_sekret_v_tekste(tekst) is ozhidanie
 
 
 def test_stop_bez_klyucha_ne_ostanavlivaet(tmp_path):
@@ -977,11 +1070,20 @@ def test_stop_bez_klyucha_ne_ostanavlivaet(tmp_path):
     assert [u for m, u, _ in mir.vyzovy if u.startswith(B.ARM)] == []
 
 
+def bez_opid(kf):
+    """Файл ключа без строки AZURE_KEY_OPID, остальные поля целы (читаем ДО открытия на запись: open(…,'w') обнуляет файл — Codex r8 №4.1)."""
+    s = open(kf, encoding='utf-8').read()
+    assert 'AZURE_KEY_OPID=op-test-1\n' in s and 'AZURE_CLIENT_SECRET=' in s
+    with open(kf, 'w', encoding='utf-8') as f:
+        f.write(s.replace('AZURE_KEY_OPID=op-test-1\n', ''))
+    assert 'AZURE_KEY_OPID' not in open(kf, encoding='utf-8').read() and 'AZURE_CLIENT_SECRET=' in open(kf, encoding='utf-8').read()
+
+
 def test_stop_klyuch_bez_nomera_zapisi_ne_predlagaem(tmp_path):
     """Два пустых номера не «совпадают»: ключ без AZURE_KEY_OPID к запросу не привязать (Codex r7 №2)."""
     mir, b = stop_mir(tmp_path)
     kf = b.klyuch_file
-    open(kf, 'w').write(open(kf).read().replace('AZURE_KEY_OPID=op-test-1\n', ''))
+    bez_opid(kf)
     b.obrabotat(cb('stop'))
     assert 'без номера записи' in otvety(mir)[-1] and not b._kv('stop_do') and mir.deistviya == [] and mir.snyatij == 0
 
@@ -991,7 +1093,7 @@ def test_stop_zapros_s_pustym_opid_ne_vypolnyaetsya(tmp_path):
     b.obrabotat(cb('stop'))
     zapros = dict(b._kv('stop_do'), opid='')
     b._kv_set('stop_do', zapros)
-    open(b.klyuch_file, 'w').write(open(b.klyuch_file).read().replace('AZURE_KEY_OPID=op-test-1\n', ''))
+    bez_opid(b.klyuch_file)
     b.obrabotat(da(mir))
     assert 'ключ сторожа сменился' in otvety(mir)[-1] and mir.deistviya == [] and mir.snyatij == 0
 
@@ -1089,9 +1191,9 @@ def test_proverka_nichego_ne_chitaet(monkeypatch):
 
 SUDO_VSE = 'User dir may run the following commands on host:\n    (ALL : ALL) ALL\n    (ALL) NOPASSWD: ALL\n'
 SUDO_PERECHEN = ('User dir may run the following commands on host:\n'
-                 '    (root) NOPASSWD: /usr/bin/systemctl restart remlab-guard-bot.service remlab-guard-klyuch.path, '
-                 '/usr/bin/systemctl status remlab-guard-bot.service remlab-guard-klyuch.path\n'
-                 '    (root) NOPASSWD: /usr/bin/journalctl -u remlab-guard-bot.service --no-pager\n')
+                 '    (root) NOPASSWD: /usr/bin/systemctl restart remlab-guard-bot.service remlab-guard-klyuch.path remlab-guard.service remlab-guard.timer, '
+                 '/usr/bin/systemctl status --no-pager remlab-guard-bot.service remlab-guard-klyuch.path remlab-guard.service remlab-guard.timer\n'
+                 '    (root) NOPASSWD: /usr/bin/journalctl -u remlab-guard-bot.service -u remlab-guard.service --no-pager\n')
 
 
 @pytest.mark.parametrize('pravilo', [
@@ -1104,12 +1206,28 @@ SUDO_PERECHEN = ('User dir may run the following commands on host:\n'
     '(root) /usr/bin/install /some/file /opt/remlab-guard/klyuch_bot.py',
     '(root) /usr/bin/journalctl',
     '(root) /usr/bin/journalctl -u remlab-guard-bot.service',                   # без --no-pager — не из перечня
+    '(root) /usr/bin/systemctl status remlab-guard-bot.service remlab-guard-klyuch.path remlab-guard.service remlab-guard.timer',  # без --no-pager: less под root (Codex r8)
+    '(root) SETENV: /usr/bin/systemctl restart remlab-guard-bot.service remlab-guard-klyuch.path remlab-guard.service remlab-guard.timer',
+    '(root) NOPASSWD: SETENV: /usr/bin/journalctl -u remlab-guard-bot.service -u remlab-guard.service --no-pager',
+    '(root) WHATEVER: /usr/bin/journalctl -u remlab-guard-bot.service -u remlab-guard.service --no-pager',  # неизвестный тег
+    '(root) NOPASSWD: /usr/bin/journalctl -u remlab-guard-bot.service -u remlab-guard.service --no-pager, NOPASSWD:',  # пустая часть составного
 ])
 def test_sudo_vne_utverzhdyonnogo_perechnya_ne_zakryto(pravilo):
     """Codex r7 [критично] №3: закрыто — только если КАЖДАЯ команда из утверждённого перечня; пустое правило и незнакомое — не «закрыто»."""
     n, neyasno = PD.razobrat_sudo(SUDO_PERECHEN + '    ' + pravilo + '\n', 0)
     assert n or neyasno, pravilo
     assert PD.razobrat_sudo(SUDO_PERECHEN, 0) == ([], [])
+
+
+@pytest.mark.parametrize('pravilo', [
+    '(root) NOPASSWD:',                                                                               # правило без команд
+    '(root) NOPASSWD: /usr/bin/journalctl -u remlab-guard-bot.service -u remlab-guard.service --no-pager, NOPASSWD:',  # пустая часть составного
+    '(root) NOPASSWD: /usr/bin/journalctl -u remlab-guard-bot.service -u remlab-guard.service --no-pager, (root',  # оборванный кусок
+])
+def test_sudo_pustaya_ili_nerazobrannaya_chast_eto_neyasno(pravilo):
+    """Codex r8: пустая или неразобранная часть правила — «неясно» (код 2), а не молча пропущена и не «нарушение по случайной причине»."""
+    n, neyasno = PD.razobrat_sudo(SUDO_PERECHEN + '    ' + pravilo + '\n', 0)
+    assert neyasno and any('пустая или не разобранная' in x or 'не удалось разобрать' in x for x in neyasno), (n, neyasno)
 
 
 def test_sudo_smeshannyj_vyvod_ne_zakryt():
@@ -1128,10 +1246,30 @@ def test_sudo_net_sudo_vmeste_s_pravilami_ne_zakryt():
     assert n
 
 
+@pytest.mark.parametrize('tekst', [
+    'Sorry, user dir may not run sudo on host.\n    (root) NOPASSWD: ALL\n',                    # отрицание + правила без заголовка (Codex r8)
+    'Sorry, user dir may not run sudo on host.\nsudo: unable to resolve host x\n',
+    'Sorry, user dir may not run sudo on host.\n(ALL : ALL) ALL\n',
+])
+def test_sudo_otricanie_s_primesyu_ne_zakryto(tekst):
+    n, neyasno = PD.razobrat_sudo(tekst, 1)
+    assert n or neyasno
+
+
+def test_sudo_chistyj_otkaz_zakryt_tolko_s_kodom_otkaza():
+    assert PD.razobrat_sudo('Sorry, user dir may not run sudo on host.\n', 1) == ([], [])
+    assert PD.razobrat_sudo('User dir is not allowed to run sudo on host.', None) == ([], [])
+    n, neyasno = PD.razobrat_sudo('Sorry, user dir may not run sudo on host.\n', 0)  # такой текст при коде 0 — не наш случай
+    assert n or neyasno
+
+
 def test_sudo_perechen_instrukcii_sovpadaet_so_skriptom():
     ust = open(os.path.join(KORNI, 'infra', 'azure-guard', 'sudo-ustanovka.md'), encoding='utf-8').read()
     for komanda in PD.RAZRESHENO:
         assert komanda in ust, komanda
+    v_instrukcii = {s.strip() for s in ust.splitlines() if s.startswith('/usr/bin/systemctl ') or s.startswith('/usr/bin/journalctl ')}
+    assert v_instrukcii == set(PD.RAZRESHENO)  # ровно три строки, четвёртой в инструкции нет (Codex r8)
+    assert all('--no-pager' in k for k in PD.RAZRESHENO if ' status ' in k or 'journalctl' in k)
 
 
 def test_sudo_all_otkryvaet_dostup():
@@ -1156,9 +1294,9 @@ GOLOVA = 'User dir may run the following commands on host:\n    '
     ('(root) NOPASSWD: /usr/bin/ls /var/lib/remlab-guard', 'папкой сторожа'),
     ('(ALL) /usr/bin/*', 'шаблон'),  # Codex r6 §3.3 №3
     ('(ALL) /opt/tools/', 'шаблон'),
-    ('(root) NOPASSWD: /usr/bin/ls, NOEXEC: /usr/bin/cat', 'с любыми аргументами'),  # второй тег в середине строки
+    ('(root) NOPASSWD: /usr/bin/ls, NOEXEC: /usr/bin/cat', 'теги полномочий'),  # второй тег в середине строки
     ('(root) NOPASSWD: /usr/bin/ls, (remlab-guard) /usr/bin/id', 'от имени remlab-guard'),  # два (кем) в одной строке
-    ('(root) SETENV: /bin/bash', 'с любыми аргументами'),
+    ('(root) SETENV: /bin/bash', 'теги полномочий'),
     ('(root) NOPASSWD: /usr/bin/docker', 'с любыми аргументами'),
 ])
 def test_sudo_opasnye_stroki(stroka, chto):
@@ -1344,9 +1482,21 @@ def test_ne_udalilos_klyuch_ne_prinimaem(tmp_path, prava):
     assert not any(u.startswith((B.LOGIN, B.ARM, B.GRAPH)) for _, u, _ in mir.vyzovy)  # в Azure не ходили
 
 
+def test_prilozhenie_s_takim_imenem_ne_nashe_ne_trogaem(tmp_path):
+    """Codex r8 [критично]: приложение найдено только по имени (прежнего ключа с его ID нет) — бот его не создавал, паролей и ролей не трогает."""
+    mir = Mir(app_est=True)
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    o = otvety(mir)[-1]
+    assert 'которое бот не создавал' in o and not kf.exists()
+    assert not vse_zapisi(mir) and not [1 for m, u, _ in mir.vyzovy if m in ('POST', 'PATCH') and u.startswith(B.GRAPH)], mir.vyzovy
+    assert mir.otozvany == []
+
+
 def test_povtor_zamenyaet_i_otzyvaet_staryj(tmp_path):
     mir = Mir(app_est=True)
     b, kf = bot(tmp_path, mir)
+    kluch_u_storozha(kf)  # повторная вставка: прежний ключ сторожа с ID приложения (его создал бот) уже лежит в файле
     b.obrabotat(upd(JSON_KLYUCH))
     assert otvety(mir)[-1].startswith('✅')
     assert mir.otozvany == ['star-1']  # прежний секрет сторожа — отозван после записи нового
@@ -1457,6 +1607,25 @@ def test_yunit_bota_granicy():
     assert not any('/home/' in x for v in u.values() for x in v)
 
 
+def test_yunit_storozha_bez_sekretov_i_s_pulsom():
+    """Сторож (проба): oneshot по таймеру, под remlab-guard, без ключей, без сети; пульс там, где его ждут контроллер и бот."""
+    s, t = unit('remlab-guard.service'), unit('remlab-guard.timer')
+    assert s['Type'] == ['oneshot'] and s['User'] == ['remlab-guard'] and s['Group'] == ['remlab-guard']
+    assert 'EnvironmentFile' not in s and 'Environment' not in s                       # проба: ни ключей, ни путей к ним
+    assert s['PrivateNetwork'] == ['yes'] and s['RestrictAddressFamilies'] == ['AF_UNIX']  # в Azure не ходит
+    assert s['ReadWritePaths'] == ['/var/lib/remlab-guard'] and s['ProtectSystem'] == ['strict'] and s['NoNewPrivileges'] == ['yes']
+    assert not any('/etc/remlab-guard/' in x for v in s.values() for x in v)           # папка ключа и токена сторожу не нужна
+    assert s['ExecStart'][0].startswith('/usr/bin/python3 -I -B /opt/remlab-guard/remlab_guard.py ')
+    assert '--puls /run/remlab-guard/heartbeat' in s['ExecStart'][0] and s['RuntimeDirectory'] == ['remlab-guard']
+    assert s['RuntimeDirectoryMode'] == ['0755'] and s['RuntimeDirectoryPreserve'] == ['yes']  # пульс читают контроллер и бот
+    assert t['Unit'] == ['remlab-guard.service'] and t['OnUnitInactiveSec'] == ['60s']
+    kont = open(os.path.join(KORNI, 'tools', 'azure', 'kontroller', 'kontroller.py'), encoding='utf-8').read()
+    assert "PULS = '/run/remlab-guard/heartbeat'" in kont                             # контроллер ждёт пульс по этому пути
+    env = dict(e.split('=', 1) for e in unit('remlab-guard-bot.service')['Environment'])
+    assert env['GUARD_PULS'] == '/run/remlab-guard/heartbeat'                          # и бот читает тот же файл
+    assert 'REZHIM = \'proba\'' in open(RG.__file__, encoding='utf-8').read()          # боевой режим этим юнитом не включается
+
+
 def test_klyuch_vklyuchaet_storozha():
     p = unit('remlab-guard-klyuch.path')
     assert p['PathChanged'] == ['/etc/remlab-guard/guard.env'] and p['Unit'] == ['remlab-guard-klyuch.service']
@@ -1474,8 +1643,9 @@ def test_spisok_sudo_proveryaet_permission_denied():
     assert f'-o root -g root -m 644 /dev/stdin {B.KONTROLLER_FILE}' in t and '/tmp/rg-kontroller' not in t  # без предсказуемого /tmp (Codex r4 №9)
     assert '/tmp/rg-' not in t and '> /tmp/' not in t  # код и юниты — тоже из git прямо в install, без /tmp (Codex r4-2 №5)
     for f in ('klyuch_bot.py', 'chto_zapushcheno.py', 'remlab_guard.py', 'remlab-guard-bot.service', 'remlab-guard-klyuch.path',
-              'remlab-guard-klyuch.service'):
+              'remlab-guard-klyuch.service', 'remlab-guard.service', 'remlab-guard.timer'):
         assert t.count(f':/') and re.search(rf':\S*/{re.escape(f)}', t), f
+    assert 'все 8 файлов' in t and 'все 6 файлов' not in t
     assert '| sudo install -o root -g root -m 644 /dev/stdin "${f#*:}"' in t and 'cat-file -e' in t
     assert f'-o root -g root -m 755 {os.path.dirname(B.KONTROLLER_FILE)}' in t and 'KONTROLLER_OBJECT_ID=' in t
     assert os.path.dirname(B.KONTROLLER_FILE) not in open(os.path.join(KORNI, 'infra', 'azure-guard', 'remlab-guard-bot.service')).read()
@@ -1597,7 +1767,7 @@ def test_na_meste_suzhaet_i_snimaet_shirokie(tmp_path):
     assert svoya['uslovie'] == B.uslovie_snyatiya(SP_KTL)
     assert mir.roli_u(SP_KTL) == [(B.CONTRIBUTOR, G)] and mir.roli_u(VLADELEC_OID) == [(OWNER, S)]  # чужие роли не тронуты
     udal = [u for m, u in zapisi(mir) if m == 'DELETE']
-    assert [u.split('/roleAssignments/')[1].split('?')[0] for u in udal] == ['isx-1', 'isx-2']  # Contributor, потом UAA — последним
+    assert [u.split('/roleAssignments/')[1].split('?')[0] for u in udal] == [str(uuid.uuid5(uuid.NAMESPACE_DNS, 'isx-1')), str(uuid.uuid5(uuid.NAMESPACE_DNS, 'isx-2'))]  # Contributor, потом UAA — последним
     assert all(u.startswith(B.ARM + G + '/providers/') for u in udal)  # снимали только на группе
     t = kf.read_text()
     assert f'AZURE_CLIENT_ID={CLI}\n' in t and f'AZURE_CLIENT_SECRET={SEKRET}\n' in t and 'AZURE_KEY_EXPIRES=2027-06-30T23:59:59Z' in t
@@ -2369,6 +2539,7 @@ def test_fsync_papki_posle_replace_ne_otzyvaet_novyj_sekret(tmp_path, monkeypatc
     """Codex r5 [критично] №2: `os.replace` прошёл, fsync папки упал — файл уже новый, значит секрет в нём НЕ отзываем (и старые тоже)."""
     mir = Mir(app_est=True)  # (б), у приложения есть старый секрет star-1
     b, kf = bot(tmp_path, mir)
+    kluch_u_storozha(kf)
     orig = os.fsync
 
     def fsync(fd):
@@ -2387,6 +2558,7 @@ def test_obryv_pri_otzyve_staryh_sekretov_govorit_zapisan(tmp_path):
     mir = Mir(app_est=True, padenie_na=lambda m, u: u.endswith('/removePassword'))
     mir.obnovleniya = [upd(JSON_KLYUCH) | {'update_id': 41}]
     b, kf = bot(tmp_path, mir)
+    kluch_u_storozha(kf)
     disk = {}
     with pytest.raises(Padenie):
         b.opros({}, sohranit=snimok(disk))

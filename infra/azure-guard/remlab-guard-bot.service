@@ -16,6 +16,7 @@ Environment=GUARD_BOT_TOKEN=/etc/remlab-guard/bot.token
 Environment=GUARD_ENV=/etc/remlab-guard/guard.env
 Environment=GUARD_STATE=/var/lib/remlab-guard
 Environment=GUARD_GROUPS=RemLab
+Environment=GUARD_PULS=/run/remlab-guard/heartbeat
 Restart=always
 RestartSec=10s
 UMask=0077
