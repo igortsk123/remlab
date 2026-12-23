@@ -3,6 +3,7 @@ import { EXTERNAL_REF_RE, PARTNER_API_ERRORS, partnerStatus, type PartnerApiErro
 import { papiFail, papiJson, partnerOf } from "@/lib/partner-api/http";
 import type { ApiPartner } from "@/lib/partner-api/keys";
 import { acceptPartnerUpload, partnerJob, type Accept } from "@/lib/partner-api/repo";
+import { StripFailed, stripFile } from "@/lib/partner-api/strip";
 import { takeUploadSlot, UPLOAD_RETRY_SEC } from "@/lib/partner-api/uploads";
 import { randomJobId } from "@/lib/token";
 import { trialDir } from "@/lib/trial/config";
@@ -17,6 +18,8 @@ export const dynamic = "force-dynamic";
 // даже при полной очереди и кончившемся лимите; другой файл с тем же номером — 422. Лимит кончился — 402 «лимит истёк», задания нет.
 // Дальше — конвейер /try как есть; «не план» (решает Gemini на первом шаге) и наш сбой генерацию не списывают (TG 4851).
 // Не больше двух загрузок партнёра разом (`lib/partner-api/uploads.ts`): третья — 429 `too_many_uploads`, файл не читаем.
+// EXIF и метаданные PDF срезаем до записи в базу (`lib/partner-api/strip.ts`, § «Защита»: ПДн не берём); не разобрать устройство —
+// 415 `file_damaged`, файл не храним. Повтор номера сверяется по исходному файлу (отпечаток — до среза).
 export async function POST(req: Request): Promise<Response> {
   const who = await partnerOf(req);
   if ("res" in who) return who.res;
@@ -40,6 +43,15 @@ async function accept(req: Request, partner: ApiPartner): Promise<Response> {
   if (!EXTERNAL_REF_RE.test(ref)) {
     await fs.rm(up.partPath, { force: true }).catch(() => undefined);
     return papiFail(400, "bad_ref");
+  }
+  try {
+    up.bytes = await stripFile(up.partPath, up.mime);
+  } catch (e) {
+    await fs.rm(up.partPath, { force: true }).catch(() => undefined);
+    await fs.rm(`${up.partPath}.strip`, { force: true }).catch(() => undefined);
+    if (!(e instanceof StripFailed)) return papiFail(500, "internal");
+    console.warn(`[partner-api] срез метаданных: ${e.message}`);                   // устройство файла, без содержимого
+    return papiFail(415, "file_damaged");
   }
   let a: Accept;
   try {

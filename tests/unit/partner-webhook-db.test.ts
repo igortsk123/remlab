@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type postgresT from "postgres";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
-import { png } from "./_trial-helpers";
+import { validPng as png } from "./_trial-helpers";          // приём партнёра берёт только целый файл (срез свойств, П5а)
 
 // Вебхук партнёрам на НАСТОЯЩЕЙ Postgres (план partner-api-01 § «Ручки v1» п. 8, v4 § 5; П2): итог задания и порог лимита ставят
 // сообщение в той же транзакции; таймер шлёт его с подписью Standard Webhooks; повторы 1, 5, 15 мин…, `429` — сколько просит; номер

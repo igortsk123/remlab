@@ -101,6 +101,7 @@ export const PARTNER_API_ERRORS = {
   one_file_only: "один файл на планировку",
   unsupported_type: "файл — JPEG, PNG, WebP или PDF",
   heic_unreadable: "HEIC не читается: пришлите JPEG или PNG",
+  file_damaged: "файл повреждён или устроен непривычно — свойства файла (EXIF, метаданные PDF) не срезать; пересохраните его и пришлите снова",
   too_large: "файл больше 15 МБ",
   listing_too_long: "listing: не длиннее 5000 знаков",
   upload_aborted: "загрузка оборвалась, повторите",

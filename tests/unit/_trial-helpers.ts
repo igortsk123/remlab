@@ -4,6 +4,19 @@ import { randomBytes } from "node:crypto";
 
 export const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const png = (size: number): Buffer => Buffer.concat([PNG_HEAD, Buffer.alloc(Math.max(0, size - PNG_HEAD.length), 7)]);
+/** PNG с правильным устройством кусков (IHDR, IDAT, IEND) ровно в size байт: приём партнёра срезает свойства файла (П5а) и файл,
+ *  у которого куски не сходятся, не берёт — `png()` (подпись + байты) годится только для /try. Картинка внутри не настоящая. */
+export function validPng(size: number): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const h = Buffer.alloc(8);
+    h.writeUInt32BE(data.length, 0);
+    h.write(type, 4, "latin1");
+    return Buffer.concat([h, data, Buffer.alloc(4)]);
+  };
+  const ihdr = chunk("IHDR", Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
+  const iend = chunk("IEND", Buffer.alloc(0));
+  return Buffer.concat([PNG_HEAD, ihdr, chunk("IDAT", Buffer.alloc(Math.max(0, size - PNG_HEAD.length - ihdr.length - iend.length - 12), 7)), iend]);
+}
 
 export function sampleResult(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {

@@ -1,11 +1,11 @@
-import { promises as fs } from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type postgresT from "postgres";
 import type { TransactionSql } from "postgres";
 import type { SQL } from "drizzle-orm";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
-import { png } from "./_trial-helpers";
+import { validPng as png } from "./_trial-helpers";          // приём партнёра берёт только целый файл (срез свойств, П5а)
 import { partnerStatus } from "@/contracts/partner-api";
 import { SLED, vectorFixture } from "./_partner-vector-fixture";
 
@@ -629,6 +629,40 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       expect([r.status, ((await r.json()) as { error: string }).error, Number(r.headers.get("retry-after")) > 0]).toEqual([429, "rate_limited", true]);
     }
     expect((await L.lim.GET(new Request("http://app/x", { headers: { ...h(key), "x-forwarded-for": "10.1.253.10" } }))).status).toBe(200);   // другой адрес — свой счёт
+  });
+
+  it("П5а: EXIF и XMP срезаны до хранения (на томе и в базе — очищенный файл); повтор — тот же заказ; не разобрать — 415 file_damaged; у людей /try — как было", async () => {
+    const jpg = readFileSync(path.join(process.cwd(), "tests/fixtures/partner-strip/meta.jpg"));
+    const leak = /SEKRET|Exif\0\0|xmpmeta/;
+    expect(leak.test(jpg.toString("latin1"))).toBe(true);
+    const key = await partner("p-strip", 5);
+    const r = await post(key, "strip-1", jpg);
+    expect(r.status).toBe(201);
+    const { id } = (await r.json()) as { id: string };
+    const [j] = await pg`select input_path, input_bytes, input_mime from trial_jobs where id = ${id}`;
+    const stored = await fs.readFile(path.join(DIR, j!.input_path as string));
+    expect(leak.test(stored.toString("latin1"))).toBe(false);
+    expect([j!.input_mime, Number(j!.input_bytes), stored.length < jpg.length]).toEqual(["image/jpeg", stored.length, true]);
+    expect(stored.subarray(stored.indexOf(Buffer.from([0xff, 0xda]))).equals(jpg.subarray(jpg.indexOf(Buffer.from([0xff, 0xda]))))).toBe(true);
+    const again = await post(key, "strip-1", jpg);                                    // отпечаток — по присланному файлу: повтор узнаём
+    expect([again.status, ((await again.json()) as { id: string }).id]).toEqual([200, id]);
+
+    const files = (await fs.readdir(DIR)).sort();
+    const bad = await post(key, "strip-2", Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff, 1, 2, 3, 4]));
+    expect([bad.status, ((await bad.json()) as { error: string }).error]).toEqual([415, "file_damaged"]);
+    expect((await fs.readdir(DIR)).sort()).toEqual(files);                            // ни .part, ни .strip не осталось
+    expect((await pg`select count(*)::int as n from trial_jobs where partner_ref = 'strip-2'`)[0]!.n).toBe(0);
+    expect(await limit(key)).toMatchObject({ remaining: 4, reserved: 1 });
+
+    const fd = new FormData();                                                        // человек на /try — файл как прислан (срез только у партнёра)
+    fd.append("listing", "2-комн. квартира 54 м²");
+    fd.append("consent", "yes");
+    fd.append("file", new Blob([new Uint8Array(jpg)]), "plan.jpg");
+    const up = await L.upload.POST(new Request("http://app/api/trial", { method: "POST", body: fd, headers: { "x-forwarded-for": "10.9.9.6" } }));
+    expect(up.status).toBe(201);
+    const hid = ((await up.json()) as { id: string }).id;
+    const [h] = await pg`select input_path, input_bytes from trial_jobs where id = ${hid}`;
+    expect((await fs.readFile(path.join(DIR, h!.input_path as string))).equals(jpg)).toBe(true);
   });
 
   it("П5: не больше двух загрузок партнёра разом — третья 429 too_many_uploads без задания и резерва; место освобождается и после отказа приёма", async () => {
