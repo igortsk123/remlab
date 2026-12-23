@@ -328,7 +328,7 @@ def papka(tmp_path):
     return p
 
 
-def kontroller_fajl(tmp_path, oid=SP_KTL, ten=TEN, rezhim=0o644, klient=None):
+def kontroller_fajl(tmp_path, oid=SP_KTL, ten=TEN, rezhim=0o644, klient=CLI):
     d = tmp_path / 'guard-d'
     d.mkdir(exist_ok=True)
     os.chmod(d, 0o755)
@@ -365,7 +365,7 @@ def vse_baity(mir, tmp_path):
 
 # ── доступ ────────────────────────────────────────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize('u', [upd(JSON_KLYUCH, ot=12345), upd(JSON_KLYUCH, chat=-100500, tip='group'),
-                               upd(JSON_KLYUCH, forward_origin={'type': 'user'}), upd('/start', ot=1)])
+                               upd('/start', ot=1)])
 def test_chuzhoj_tishina(tmp_path, u):
     mir = Mir()
     log = tmp_path / 'bot.log'
@@ -513,6 +513,95 @@ def test_golyj_sekret_bez_mastera_udalyaetsya_i_v_azure_ne_idyom(tmp_path):
     assert 'v_rabote' not in state and not state.get('dolg_udalit')
 
 
+@pytest.mark.parametrize('tekst, kw', [
+    (SEKRET, {'forward_origin': {'type': 'user'}}),              # пересланное
+    (SEKRET, {'forward_from': {'id': 1}}),
+    (json.dumps({'appId': CLI, 'tenant': TEN, 'password': 'kor'}), {'forward_origin': {'type': 'user'}}),  # пересланный ключ, секрет короткий
+    ('/klyuch ' + SEKRET, {}),                                   # команда с «хвостом»
+    ('/start ' + SEKRET, {}),
+    ('Value: ' + SEKRET, {}),                                    # с пояснением
+    ('вот ключ "' + SEKRET + '"', {}),                           # в кавычках
+    ('`' + SEKRET + '`', {}),
+])
+def test_sekret_v_neobychnom_vide_udalyaetsya_i_v_azure_ne_idyom(tmp_path, tekst, kw):
+    """Codex r7 [критично] №1: пересланное, команда с хвостом, пояснение/кавычки — сообщение удаляется, ключ не принимается."""
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    state, disk = {}, {}
+    vstavka(mir, upd(tekst, mid=30, **kw) | {'update_id': 30}, n0=30)
+    b.opros(state, sohranit=snimok(disk))
+    assert [d['message_id'] for m, d in mir.tg if m == 'deleteMessage'] == [30]
+    assert [u for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == [] and not kf.exists()
+    assert 'похоже на секрет' in otvety(mir)[-1] and SEKRET not in vse_baity(mir, tmp_path)
+    assert 'v_rabote' not in state and not state.get('dolg_udalit')
+
+
+def test_sekret_v_komande_na_shage_secret_udalyaetsya_i_master_zhiv(tmp_path):
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    state, disk = {}, {}
+    b._state, b._sohranit = state, snimok(disk)
+    b._kv_set('master', {'shag': 'secret', 'app': CLI, 'tenant': TEN, 'ts': T0.timestamp()})
+    vstavka(mir, '/klyuch ' + SEKRET, n0=40)
+    b.opros(state, sohranit=snimok(disk))
+    assert [d['message_id'] for m, d in mir.tg if m == 'deleteMessage'] == [40] and not kf.exists()
+    assert [u for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []
+
+
+def test_sekret_v_neobychnom_vide_ne_udalilsya_dolg_zapisan_do_otveta(tmp_path):
+    """Не удалилось (или обрыв до ответа): сообщение в долге удаления, записанном вместе с offset."""
+    mir = Mir(delete_ok=False)
+    b, kf = bot(tmp_path, mir)
+    state, disk = {}, {}
+    vstavka(mir, upd(SEKRET, mid=50, forward_origin={'type': 'user'}) | {'update_id': 50}, n0=50)
+    b.opros(state, sohranit=snimok(disk))
+    assert disk['offset'] == 51 and disk['dolg_udalit'] == [50] and not kf.exists()
+
+
+@pytest.mark.parametrize('tekst', ['привет', 'какой расход за день?', '/foo', '7f3b2a10-1111-2222-3333-444455556666'])
+def test_obychnyj_tekst_bez_sekreta_ne_udalyaetsya(tmp_path, tekst):
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    state, disk = {}, {}
+    vstavka(mir, tekst, n0=60)
+    b.opros(state, sohranit=snimok(disk))
+    assert not [1 for m, d in mir.tg if m == 'deleteMessage'] or GUID_PRIMER in tekst
+
+
+GUID_PRIMER = '7f3b2a10-1111-2222-3333-444455556666'
+
+
+def test_master_okno_mezhdu_dvumya_proverkami_ne_teryaet_sekret(tmp_path):
+    """Codex r7 [критично] №1: мастер на шаге ID истекает ПОСЛЕ классификации — решение «это ответ мастеру» остаётся, секрет удалён."""
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    state, disk = {}, {}
+    b._state, b._sohranit = state, snimok(disk)
+    b._kv_set('master', {'shag': 'app', 'ts': T0.timestamp()})
+    vstavka(mir, SEKRET, n0=70)
+    zapis = snimok(disk)
+
+    def sohranit_i_vremya(s):
+        zapis(s)  # запись отметки идёт ПОСЛЕ классификации и ДО обработки: именно тут истекает мастер
+        b.sejchas = lambda: T0 + timedelta(seconds=B.MASTER_ZHIVET_S + 5)
+    b.opros(state, sohranit=sohranit_i_vremya)
+    assert [d['message_id'] for m, d in mir.tg if m == 'deleteMessage'] == [70] and not kf.exists()
+    assert 'не похоже на ID' in otvety(mir)[-1]  # решение «это ответ мастеру» принято на снимке; без снимка было бы «ввод не начат»
+
+
+@pytest.mark.parametrize('klient', [None, 'не-guid'])
+def test_klyuch_bez_zakreplyonnogo_klienta_otkaz_do_azure(tmp_path, klient):
+    """Codex r7: GUARD_CLIENT_ID обязателен — нет или неверный → ни одного вызова Azure, ничего не создано."""
+    mir = Mir()
+    kt = kontroller_fajl(tmp_path, klient=klient)
+    if klient is None:
+        kt.write_text(kt.read_text().replace('GUARD_CLIENT_ID=None\n', ''))
+    b, kf = bot(tmp_path, mir, kfajl=kt)
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert [u for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == [] and not kf.exists()
+    assert 'GUARD_CLIENT_ID' in otvety(mir)[-1]
+
+
 def test_golyj_sekret_posle_istyokshego_mastera(tmp_path):
     mir = Mir()
     b, kf = bot(tmp_path, mir)
@@ -561,7 +650,7 @@ def test_sekret_na_shage_id_dolg_zapisan_do_obrabotki(tmp_path):
     b._kv_set('master', {'shag': 'app', 'ts': T0.timestamp()})
     vstavka(mir, SEKRET, n0=40)
 
-    def oborvalos(upd, klyuch=None):
+    def oborvalos(upd, klyuch=None, udalit_tolko=None):
         raise RuntimeError('процесс упал')
     b.obrabotat = oborvalos
     with pytest.raises(RuntimeError):
@@ -624,7 +713,7 @@ def test_ne_udalil_i_stadiya_ne_zapisalas_dolg_ostaetsya(tmp_path):
 
 
 def kluch_u_storozha(kf):
-    kf.write_text(f'AZURE_TENANT_ID={TEN}\nAZURE_CLIENT_ID=app-uz\nAZURE_CLIENT_SECRET={NOVYJ}\nAZURE_SUBSCRIPTION_ID={SUB}\n')
+    kf.write_text(f'AZURE_TENANT_ID={TEN}\nAZURE_CLIENT_ID=app-uz\nAZURE_CLIENT_SECRET={NOVYJ}\nAZURE_SUBSCRIPTION_ID={SUB}\nAZURE_KEY_OPID=op-test-1\n')
     os.chmod(kf, 0o600)
 
 
@@ -674,7 +763,7 @@ def test_stop_resurs_s_chuzhim_id_ne_trogaem(tmp_path):
     mir.p['arg'] = arg
     b.obrabotat(cb('stop'))
     b.obrabotat(da(mir))
-    assert not [d for d in mir.deistviya if 'lovushka' in d] and 'Выключено машин: 1' in otvety(mir)[-1]
+    assert not [d for d in mir.deistviya if 'lovushka' in d] and 'принято: 1' in otvety(mir)[-1]
 
 
 def test_sostoyanie_bez_pulsa_i_bez_klyucha(tmp_path):
@@ -766,7 +855,7 @@ def test_stop_staraya_knopka_ne_podtverzhdaet_novyj_zapros(tmp_path):
     assert 'уже не действует' in otvety(mir)[-1] and mir.deistviya == [] and mir.snyatij == 0
     b.obrabotat(staraya_net)  # и старая «Отмена» новый запрос не отменяет
     b.obrabotat(novaya)
-    assert otvety(mir)[-1].startswith('✅ Остановил') and mir.snyatij == 1
+    assert otvety(mir)[-1].startswith('✅ Запросы на остановку приняты') and mir.snyatij == 1
 
 
 def test_stop_vopros_ne_doshyol_nichego_ne_podtverzhdaetsya(tmp_path):
@@ -801,9 +890,8 @@ def test_stop_zapros_ne_zapisalsya_vopros_ne_shlyom(tmp_path):
 def test_stop_klyuch_smenilsya_poka_dumal(tmp_path):
     mir, b = stop_mir(tmp_path)
     b.obrabotat(cb('stop'))
-    f = open(b.klyuch_file, 'a')
-    f.write('AZURE_KEY_OPID=drugoj\n')
-    f.close()
+    s = open(b.klyuch_file).read().replace('AZURE_KEY_OPID=op-test-1', 'AZURE_KEY_OPID=drugoj')
+    open(b.klyuch_file, 'w').write(s)
     b.obrabotat(da(mir))
     assert 'ключ сторожа сменился' in otvety(mir)[-1] and mir.deistviya == [] and mir.snyatij == 0
 
@@ -825,7 +913,7 @@ def test_stop_podtverzhdeno_snimaet_contributor_i_gasit_tolko_remlab(tmp_path):
     b.obrabotat(cb('stop'))
     b.obrabotat(da(mir))
     o = otvety(mir)[-1]
-    assert o.startswith('✅ Остановил') and 'снято 1' in o and 'Выключено машин: 1 (ещё 1 уже спали)' in o and 'остановлено задач: 1' in o, o
+    assert o.startswith('✅ Запросы на остановку приняты') and 'снято 1' in o and 'машин принято: 1 (ещё 1 уже спали)' in o and 'задач принято: 1' in o, o
     assert B.CONTRIBUTOR not in [r['rol'] for r in mir.roli.values() if r['principal'] == SP_KTL]  # у контроллера Contributor снят
     assert any(r['principal'] == VLADELEC_OID for r in mir.roli.values())  # роль владельца цела
     assert sorted(mir.deistviya) == sorted([f'{G}/providers/Microsoft.Compute/virtualMachines/vm1/deallocate',
@@ -878,15 +966,81 @@ def test_stop_chast_ne_vyshla_govorit_chestno(tmp_path):
     b.obrabotat(cb('stop'))
     b.obrabotat(da(mir))
     o = otvety(mir)[-1]
-    assert o.startswith('❗ Остановил не всё') and 'не остановилась' in o and 'Выключено машин: 0' in o and 'снято 1' in o, o
+    assert o.startswith('❗ Остановил не всё') and 'не остановилась' in o and 'машин принято: 0' in o and 'снято 1' in o, o
 
 
 def test_stop_bez_klyucha_ne_ostanavlivaet(tmp_path):
     mir = Mir(arg=arg_resursy())
     b, kf = bot(tmp_path, mir)
     b.obrabotat(cb('stop'))
+    assert 'Ключа сторожа нет' in otvety(mir)[-1] and not b._kv('stop_do') and not any(d.startswith('stop_da') for d in knopki_dannye(mir))
+    assert [u for m, u, _ in mir.vyzovy if u.startswith(B.ARM)] == []
+
+
+def test_stop_klyuch_bez_nomera_zapisi_ne_predlagaem(tmp_path):
+    """Два пустых номера не «совпадают»: ключ без AZURE_KEY_OPID к запросу не привязать (Codex r7 №2)."""
+    mir, b = stop_mir(tmp_path)
+    kf = b.klyuch_file
+    open(kf, 'w').write(open(kf).read().replace('AZURE_KEY_OPID=op-test-1\n', ''))
+    b.obrabotat(cb('stop'))
+    assert 'без номера записи' in otvety(mir)[-1] and not b._kv('stop_do') and mir.deistviya == [] and mir.snyatij == 0
+
+
+def test_stop_zapros_s_pustym_opid_ne_vypolnyaetsya(tmp_path):
+    mir, b = stop_mir(tmp_path)
+    b.obrabotat(cb('stop'))
+    zapros = dict(b._kv('stop_do'), opid='')
+    b._kv_set('stop_do', zapros)
+    open(b.klyuch_file, 'w').write(open(b.klyuch_file).read().replace('AZURE_KEY_OPID=op-test-1\n', ''))
     b.obrabotat(da(mir))
-    assert 'Ключа у сторожа нет' in otvety(mir)[-1] and [u for m, u, _ in mir.vyzovy if u.startswith(B.ARM)] == []
+    assert 'ключ сторожа сменился' in otvety(mir)[-1] and mir.deistviya == [] and mir.snyatij == 0
+
+
+def test_sudo_ischetsya_po_absolyutnomu_puti(monkeypatch):
+    """Codex r7: sudo — по абсолютному пути и без унаследованного PATH (подмена sudo в PATH не годится)."""
+    vyzvano = {}
+
+    class R:
+        stdout, stderr, returncode = 'x', '', 0
+
+    def fake(argv, **kw):
+        vyzvano['argv'], vyzvano['env'] = argv, kw.get('env')
+        return R()
+    monkeypatch.setattr(PD.subprocess, 'run', fake)
+    monkeypatch.setattr(PD, 'SUDO', '/usr/bin/sudo')
+    PD.spisok_sudo()
+    assert vyzvano['argv'][0] == '/usr/bin/sudo' and vyzvano['env']['PATH'] == '/usr/bin:/bin'
+    monkeypatch.setattr(PD, 'SUDO', None)
+    assert PD.spisok_sudo() == ('', None)
+
+
+def test_stop_otmena_ne_zapisalas_ne_govorit_otmenil_i_ne_zhivyot(tmp_path):
+    """Отмена записывается строго; не записалась — владельцу «не смог», запрос остаётся, но не «Отменил» (Codex r7 [критично] №2)."""
+    mir, b = stop_mir(tmp_path)
+    state, disk = {}, {}
+    b._state, b._sohranit = state, snimok(disk)
+    b.obrabotat(cb('stop'))
+    tok = b._kv('stop_do')['id']
+
+    def padaet(s):
+        raise OSError('диск')
+    b._sohranit = padaet
+    b.obrabotat(cb('otmena:' + tok))
+    o = otvety(mir)[-1]
+    assert 'Не смог записать отмену' in o and 'Отменил' not in o
+    b.obrabotat(upd('/cancel'))
+    assert 'Не смог записать отмену' in otvety(mir)[-1] and 'Отменил. Ничего не сохранено' not in otvety(mir)[-1]
+
+
+def test_stop_naznachenie_s_chuzhim_putyom_ne_snimaem(tmp_path):
+    """Свойства назначения про RemLab, а id — из другой области: DELETE не идёт (Codex r7 важно)."""
+    mir, b = stop_mir(tmp_path)
+    for aid in [k for k, r in mir.roli.items() if r['principal'] == SP_KTL and r['rol'] == B.CONTRIBUTOR]:
+        r = mir.roli.pop(aid)
+        mir.roli[f'/subscriptions/{SUB}/resourceGroups/Drugaya/providers/Microsoft.Authorization/roleAssignments/chuzhoj'] = r
+    b.obrabotat(cb('stop'))
+    b.obrabotat(da(mir))
+    assert mir.snyatij == 0 and 'чужим путём' in otvety(mir)[-1]
 
 
 # ── директор теряет доступ: проверка закрытости и инструкция (владелец 23.12, TG 4741/4742) ───────────────────────────────
@@ -935,8 +1089,49 @@ def test_proverka_nichego_ne_chitaet(monkeypatch):
 
 SUDO_VSE = 'User dir may run the following commands on host:\n    (ALL : ALL) ALL\n    (ALL) NOPASSWD: ALL\n'
 SUDO_PERECHEN = ('User dir may run the following commands on host:\n'
-                 '    (root) NOPASSWD: /usr/bin/systemctl restart remlab-guard-bot.service, /usr/bin/systemctl status remlab-guard-bot.service\n'
-                 '    (root) NOPASSWD: /usr/bin/journalctl -u remlab-guard-bot.service\n')
+                 '    (root) NOPASSWD: /usr/bin/systemctl restart remlab-guard-bot.service remlab-guard-klyuch.path, '
+                 '/usr/bin/systemctl status remlab-guard-bot.service remlab-guard-klyuch.path\n'
+                 '    (root) NOPASSWD: /usr/bin/journalctl -u remlab-guard-bot.service --no-pager\n')
+
+
+@pytest.mark.parametrize('pravilo', [
+    '(root) NOPASSWD:',                                                          # правило без команд
+    '(root) UNKNOWN_FORMAT',                                                     # неизвестная команда
+    '(root) /usr/bin/python3.12',                                                # версия интерпретатора
+    '(root) /usr/bin/chmod',
+    '(root) /usr/bin/chown',
+    '(root) /usr/bin/systemctl edit remlab-guard-bot.service',
+    '(root) /usr/bin/install /some/file /opt/remlab-guard/klyuch_bot.py',
+    '(root) /usr/bin/journalctl',
+    '(root) /usr/bin/journalctl -u remlab-guard-bot.service',                   # без --no-pager — не из перечня
+])
+def test_sudo_vne_utverzhdyonnogo_perechnya_ne_zakryto(pravilo):
+    """Codex r7 [критично] №3: закрыто — только если КАЖДАЯ команда из утверждённого перечня; пустое правило и незнакомое — не «закрыто»."""
+    n, neyasno = PD.razobrat_sudo(SUDO_PERECHEN + '    ' + pravilo + '\n', 0)
+    assert n or neyasno, pravilo
+    assert PD.razobrat_sudo(SUDO_PERECHEN, 0) == ([], [])
+
+
+def test_sudo_smeshannyj_vyvod_ne_zakryt():
+    """Нормальное правило + непонятное продолжение — не «закрыто» (Codex r7 [критично] №3)."""
+    tekst = SUDO_PERECHEN + 'sudo: unable to resolve host x\n    (root) NOPASSWD: ALL\n'
+    n, neyasno = PD.razobrat_sudo(tekst, 0)
+    assert n and neyasno
+    n, neyasno = PD.razobrat_sudo(SUDO_PERECHEN + 'какое-то продолжение\n', 0)
+    assert not n and neyasno
+
+
+def test_sudo_net_sudo_vmeste_s_pravilami_ne_zakryt():
+    """«may not run sudo» где-то в тексте не отменяет список правил рядом."""
+    tekst = 'User dir may run the following commands on host:\n    (root) NOPASSWD: ALL\nuser2 may not run sudo\n'
+    n, _ = PD.razobrat_sudo(tekst, 0)
+    assert n
+
+
+def test_sudo_perechen_instrukcii_sovpadaet_so_skriptom():
+    ust = open(os.path.join(KORNI, 'infra', 'azure-guard', 'sudo-ustanovka.md'), encoding='utf-8').read()
+    for komanda in PD.RAZRESHENO:
+        assert komanda in ust, komanda
 
 
 def test_sudo_all_otkryvaet_dostup():
@@ -1022,6 +1217,7 @@ def test_instrukciya_ustanovki_ne_pokazyvaet_sekrety_i_ostanavlivaetsya():
     assert len(stop) == 3 and all('exit 1' in s for s in stop), stop  # каждая из трёх ошибок установки останавливает ВСЁ
     assert '&& sudo systemctl daemon-reload' in kod
     assert 'read -rs' in kod and 'proverka_dostupa.py' in kod and 'set -o pipefail' in kod
+    assert '[ -n "$S" ] && python3 -I -c "$S"' in kod and 'PIPESTATUS' not in kod  # пустой git show не даёт ложный код 0 (Codex r7)
     # порядок (Codex r6, критично): раскладка → директор теряет доступ → ТОЛЬКО ПОТОМ токен и запуск
     i1, i3, i2 = (ust.index(h) for h in ('## Блок 1 —', '## Блок 3 —', '## Блок 2 —'))
     assert i1 < i3 < i2 and ust.index('read -rs') > i3 and ust.index('systemctl enable --now') > i3

@@ -52,7 +52,7 @@ printf '# id входа remlab-controller (Codex r3): только root пише
   | sudo install -o root -g root -m 644 /dev/stdin /etc/remlab-guard.d/kontroller.conf   # без временного файла в /tmp (Codex r4 №9)
 ```
 Зачем: условие на роли сторожа («снимать только Contributor у контроллера») ставится на этот id; бот берёт его ТОЛЬКО отсюда — по имени
-в каталоге его мог бы подменить кто угодно (Codex r3 [критично]); `GUARD_CLIENT_ID` — какое приложение бот вправе сузить на месте
+в каталоге его мог бы подменить кто угодно (Codex r3 [критично]); `GUARD_CLIENT_ID` (ОБЯЗАТЕЛЕН: без строки бот не принимает ключ) — какое приложение бот вправе принимать и сузить
 (другое приложение с теми же ролями не сузит). Папка и файл — root, без записи для других: `remlab-guard` и `pakar`
 их не поменяют; служба видит их только на чтение (`ProtectSystem=strict`). Не секрет — id и tenant. Ждём:
 `stat -c '%U %a' /etc/remlab-guard.d /etc/remlab-guard.d/kontroller.conf` → `root 755`, `root 644`. Откат: `sudo mv` в `_k-ubore`.
@@ -63,10 +63,17 @@ printf '# id входа remlab-controller (Codex r3): только root пише
 (запрет путей внутри `ALL` в sudoers обходится). Поэтому «закрыть» = убрать широкий sudo у учётки директора и оставить короткий перечень.
 1. Директор до — под своей учёткой, БЕЗ sudo (покажет «ДОСТУП НЕ ЗАКРЫТ: sudo БЕЗ ОГРАНИЧЕНИЙ», код 1: это ожидаемо):
 ```bash
-git -C ~/igor/remlab show "$C:tools/azure/bot/proverka_dostupa.py" | python3 -I -; echo "код: ${PIPESTATUS[1]}"
+S=$(git -C ~/igor/remlab show "$C:tools/azure/bot/proverka_dostupa.py") && [ -n "$S" ] && python3 -I -c "$S"; echo "код: $?"
 ```
-2. Владелец (его слово) сам заменяет у учётки директора `ALL` на перечень — ТОЛЬКО `systemctl status|restart remlab-guard-bot.service
-   remlab-guard-klyuch.path` и `journalctl -u remlab-guard-bot.service` (журнал бота без ключей, `skryt`). **Права установки в перечень НЕ
+   Код принимается ТОЛЬКО вместе с одной из строк скрипта («закрыто…» / «ДОСТУП НЕ ЗАКРЫТ» / «ПРОВЕРКА НЕ ЗАВЕРШЕНА»): если строки нет, `git show`
+   не сработал и скрипт не запускался — результата нет, не принимать.
+2. Владелец (его слово) сам заменяет у учётки директора `ALL` на перечень из ТРЁХ точных строк (скрипт принимает только их):
+```
+/usr/bin/systemctl status remlab-guard-bot.service remlab-guard-klyuch.path
+/usr/bin/systemctl restart remlab-guard-bot.service remlab-guard-klyuch.path
+/usr/bin/journalctl -u remlab-guard-bot.service --no-pager
+```
+   (журнал бота — без ключей, `skryt`). **Права установки в перечень НЕ
    входят** (ни `install` в `/opt/remlab-guard`, `/etc/systemd/system`, `/etc/remlab-guard.d`, ни `useradd`, ни `enable`): тот, кто может
    подменить код или юнит службы, получает её секреты косвенно (Codex r6 §3.1). Обновление кода/юнитов после этого — владелец сам (блок 1
    с новым `C`) или временным sudo по его слову. Без `cat`, `cp`, `tee`, `sh`, `bash`, `python*`, `env`, `su`, `systemd-run`, редакторов,
@@ -79,7 +86,12 @@ git -C ~/igor/remlab show "$C:tools/azure/bot/proverka_dostupa.py" | python3 -I 
    административными правами, членство в группах `docker`/`lxd`, root-крон и таймеры, чтение памяти процесса службы (`ptrace`, `/proc`
    под тем же UID — у бота и сторожа k6 одна учётка `remlab-guard`), резервные копии, историю терминалов и записи сессий. Остаточное:
    `root` и владелец виртуалки читают всё — это их машина.
-Откат блока 3: владелец возвращает прежний sudoers (копия в `_k-ubore` до правки).
+Откат блока 3: владелец возвращает прежний sudoers (копия в `_k-ubore` до правки). ❗ **Возврат широкого `sudo` снова открывает директору всё,
+что лежит на машине: токен и ключ сторожа.** До отката решите: либо сперва `sudo shred -u /etc/remlab-guard/bot.token
+/etc/remlab-guard/guard.env`, в Telegram `/revoke` и новый секрет в Azure (старые считать скомпрометированными), либо осознанно принять, что
+директор их увидит. Доверие к установке: после блока 3 директор уже не может сам доказать, что код и юниты в `/opt/remlab-guard` и
+`/etc/systemd/system` — те, что из `$C`: владелец сверяет их сам (`sha256sum` с `git show "$C:…" | sha256sum`), проверяет реальные `sudoers`,
+группы администраторов, другие службы с правами root и работающие привилегированные процессы.
 
 ## Блок 2 — токен, запуск и ключ Azure (фаза 2, ТОЛЬКО после блока 3, владелец сам; слово владельца)
 Перед запуском: токен никто другой не опрашивает (Telegram отдаёт сообщения одному получателю); сторож k6 умеет снимать роль

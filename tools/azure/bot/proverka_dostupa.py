@@ -24,6 +24,13 @@ CHITAYUT = {'sh', 'bash', 'dash', 'zsh', 'su', 'env', 'python', 'python3', 'perl
             'xxd', 'od', 'base64', 'openssl', 'curl', 'wget', 'git', 'ssh', 'scp', 'sudoedit', 'docker', 'lxc', 'nsenter', 'chroot',
             'unshare', 'machinectl', 'systemctl', 'script', 'gdb', 'strace', 'ltrace', 'busctl'}
 SVOJ_POLZOVATEL = 'remlab-guard'
+# утверждённый короткий перечень sudo для учётки директора (тот же, что в infra/azure-guard/sudo-ustanovka.md, блок 3; тест их сверяет)
+RAZRESHENO = frozenset({
+    '/usr/bin/systemctl status remlab-guard-bot.service remlab-guard-klyuch.path',
+    '/usr/bin/systemctl restart remlab-guard-bot.service remlab-guard-klyuch.path',
+    '/usr/bin/journalctl -u remlab-guard-bot.service --no-pager',
+})
+SUDO = next((p for p in ('/usr/bin/sudo', '/bin/sudo') if os.path.exists(p)), None)
 ZAGOLOVOK = 'may run the following commands'
 NET_SUDO = ('may not run sudo', 'is not allowed to run sudo', 'not in the sudoers file')
 
@@ -70,8 +77,8 @@ def razobrat_sudo(tekst: str, kod: int | None = None) -> tuple[list[str], list[s
     опасного. Всё остальное (пусто, пароль, ошибка, незнакомый формат, заголовок без правил) — «неясно», а не «закрыто»."""
     t = (tekst or '').strip()
     nizhe = t.lower()
-    if any(s in nizhe for s in NET_SUDO):
-        return [], []  # sudo этой учётке не разрешён вовсе
+    if any(s in nizhe for s in NET_SUDO) and ZAGOLOVOK not in nizhe:
+        return [], []  # sudo этой учётке не разрешён вовсе (сообщение системы, и списка правил рядом нет)
     if not t:
         return [], ['список sudo пуст или не прочитан — проверьте вручную: sudo -l']
     if 'password is required' in nizhe or 'a terminal is required' in nizhe:
@@ -80,13 +87,21 @@ def razobrat_sudo(tekst: str, kod: int | None = None) -> tuple[list[str], list[s
         return [], [f'sudo -n -l завершился с ошибкой (код {kod}) — проверьте вручную: sudo -l']
     if ZAGOLOVOK not in nizhe:
         return [], ['вывод sudo не распознан (нет списка разрешённых команд) — проверьте вручную: sudo -l']
-    narusheniya, pravil = [], 0
-    for line in t.splitlines():
+    narusheniya, neyasno, pravil = [], [], 0
+    stroki = t.splitlines()
+    nachalo = next(k for k, s in enumerate(stroki) if ZAGOLOVOK in s.lower()) + 1
+    for line in stroki[nachalo:]:
+        if not line.strip():
+            continue
         m = re.match(r'^\s*(\([^)]*\)\s*.*)$', line)
-        if not m:
+        if not m:  # строка после заголовка, которая не правило (продолжение, предупреждение, вывод другого потока): не знаем, что это
+            neyasno.append('в списке sudo есть строка, которую не удалось разобрать — проверьте вручную: sudo -l')
             continue
         pravil += 1
-        for kem, komanda in _komandy(m.group(1)):
+        komandy = _komandy(m.group(1))
+        if not komandy:
+            neyasno.append('правило sudo без команд или в незнакомом виде — проверьте вручную: sudo -l')
+        for kem, komanda in komandy:
             if komanda.startswith('!'):
                 continue  # исключение, не разрешение
             polzovateli = {x for x in re.split(r'[,:\s]+', kem) if x}
@@ -104,16 +119,22 @@ def razobrat_sudo(tekst: str, kod: int | None = None) -> tuple[list[str], list[s
                 narusheniya.append(f'sudo разрешает шаблон или целый каталог программ («{imya or prog}») — под ним может быть любая читающая программа')
             elif imya in CHITAYUT and (len(ish) == 1 or '*' in komanda):
                 narusheniya.append(f'sudo разрешает «{imya}» с любыми аргументами — им читается всё')
+            elif ' '.join(ish) not in RAZRESHENO:
+                # закрытым считается только утверждённый короткий перечень (Codex r7 [критично] №3): всё прочее — нарушение, даже если
+                # программа не в списке «читающих» (chmod, chown, install в каталог кода, systemctl edit…)
+                narusheniya.append(f'sudo разрешает команду вне утверждённого перечня (программа «{imya}»): допустимы только три команды из инструкции')
     if not pravil:
         return [], ['заголовок списка есть, а правил не найдено — вывод sudo не распознан, проверьте вручную: sudo -l']
-    return narusheniya, []
+    return narusheniya, neyasno
 
 
 def spisok_sudo() -> tuple[str, int | None]:
     """Вывод `sudo -n -l` на английском (LC_ALL=C) и код возврата; не вышло запустить — ('', None)."""
+    if not SUDO:
+        return '', None
     try:
-        r = subprocess.run(['sudo', '-n', '-l'], capture_output=True, text=True, timeout=15,
-                           env={'LC_ALL': 'C', 'LANG': 'C', 'PATH': os.environ.get('PATH', '/usr/bin:/bin')})
+        r = subprocess.run([SUDO, '-n', '-l'], capture_output=True, text=True, timeout=15,
+                           env={'LC_ALL': 'C', 'LANG': 'C', 'PATH': '/usr/bin:/bin'})  # sudo — по абсолютному пути, PATH не наследуем
     except (OSError, subprocess.SubprocessError):
         return '', None
     return (r.stdout or '') + (r.stderr or ''), r.returncode
@@ -136,7 +157,7 @@ def main() -> int:
         for n in neyasno:
             print(' ?', n)
         return 2
-    print('закрыто: файлы сторожа этой учёткой не читаются, sudo без ALL, без шаблонов и без путей сторожа '
+    print('закрыто: файлы сторожа этой учёткой не читаются, sudo — только утверждённый перечень из трёх команд '
           '(другие каналы доступа этим скриптом не проверяются — см. начало файла)')
     return 0
 
