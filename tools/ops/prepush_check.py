@@ -904,9 +904,75 @@ def git_salt(root: str) -> str:
         return ''
 
 
+# ───────────── метка чистого прогона (директор 23.12, push-chain: «пуш не прошёл» ×2 у z87-shag2) ─────────────
+# push-direktora.sh гоняет полный prepush САМ, потом `git push` — а хук pre-push (этот же скрипт) гонял обязательные проверки ВТОРОЙ раз; vitest страницы демо
+# (из памяти не берётся, 965–1200 с) не влезал в `timeout` пуша → «ПУШ НЕ ПРОШЁЛ» после чистого прогона, повтор — снова 35 минут. Теперь чистый ручной полный прогон
+# оставляет МЕТКУ «SHA коммита + SHA origin/main»; хук пропускает повторный прогон только если пушится ровно этот коммит поверх ровно этого origin/main
+# (протокол pre-push: local_sha и remote_sha совпали с меткой), метке не больше METKA_TTL и дерево было чистым. Любое отличие — полный прогон, как раньше.
+METKA_TTL = 6 * 3600
+
+
+def metka_dir() -> str:
+    return os.environ.get('PREPUSH_METKA_DIR') or os.path.expanduser('~/.cache/remlab-prepush/metki')
+
+
+def _sha(root: str, ref: str) -> str:
+    try:
+        r = subprocess.run(['git', '-C', root, 'rev-parse', '--verify', '-q', ref], capture_output=True, text=True, timeout=10)
+        s = r.stdout.strip()
+        return s if r.returncode == 0 and re.fullmatch(r'[0-9a-f]{40}', s) else ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def metka_put(root: str, out=sys.stdout) -> str:
+    """Записать метку после ЧИСТОГО полного ручного прогона (упало 0, не успел 0). Нет коммита/origin/main или дерево не чистое — не пишем. → путь метки или ''."""
+    head, base = _sha(root, 'HEAD'), _sha(root, 'origin/main')
+    if not head or not base:
+        return ''
+    try:
+        dirty = subprocess.run(['git', '-C', root, 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True, timeout=60).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    if dirty:
+        print('prepush: метку чистого прогона не пишу — в дереве есть незакоммиченные правки', file=out)
+        return ''
+    d = metka_dir()
+    try:
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, f'{head}-{base}.json')
+        with open(p + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump({'head': head, 'base': base, 't': int(time.time())}, f)
+        os.replace(p + '.tmp', p)
+    except OSError:
+        return ''
+    print(f'prepush: метка чистого прогона {head[:9]} поверх origin/main {base[:9]} (хук пуша не гоняет это второй раз, {METKA_TTL // 3600} ч)', file=out)
+    return p
+
+
+def metka_ok(protokol: list, now: float | None = None) -> str:
+    """Протокол pre-push принимает метка? Ровно одна строка, не удаление и не новая ветка: local_sha == метка.head, remote_sha == метка.base, свежая. → '' или «sha9 от base9»."""
+    now = time.time() if now is None else now
+    pushi = [p for p in (ln.split() for ln in protokol) if p]
+    if len(pushi) != 1 or len(pushi[0]) != 4:
+        return ''
+    _, head, _, base = pushi[0]
+    if head == ZERO or base == ZERO or not re.fullmatch(r'[0-9a-f]{40}', head) or not re.fullmatch(r'[0-9a-f]{40}', base):
+        return ''
+    p = os.path.join(metka_dir(), f'{head}-{base}.json')
+    try:
+        with open(p, encoding='utf-8') as f:
+            m = json.load(f)
+        if m.get('head') != head or m.get('base') != base or now - float(m.get('t', 0)) > METKA_TTL or float(m.get('t', 0)) > now + 60:
+            return ''
+    except (OSError, ValueError, TypeError):
+        return ''
+    return f'{head[:9]} от {base[:9]}'
+
+
 def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | None = None, out=sys.stdout,
               nodb: bool = True, jobs: int = 4, state_path: str | None = None, memory: bool = False, salt: str = '',
-              always_budget: float | None = None, nomnt: bool = True) -> int:
+              always_budget: float | None = None, nomnt: bool = True, clean_out: dict | None = None) -> int:
     """Запуск выбранных проверок в `jobs` потоков под общим потолком `budget`; обязательные (ALWAYS, `obyazatelna`) — под своим: не меньше `always_budget`
     (по умолчанию PREPUSH_ALWAYS_BUDGET или 900 с). nomnt — проверки не видят /mnt (как в CI); кроме тех, кому STEP_ENV нужен здешний набор файлов.
     state_path — файл состояния: по нему проверки идут от быстрых (длительность прошлых зелёных прогонов) и пишется результат; без него порядок как в `sel`.
@@ -1029,6 +1095,8 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
           (f', НЕ ЗАПУЩЕНО {len(notrun)} ({", ".join(sorted({"нет pytest" if u.get("pytest") and not have_pytest else "нет node_modules" for u in notrun}))})'
            if notrun else '') +
           (' — ПУШ ОСТАНОВЛЕН, почини и повтори (обойти: git push --no-verify)' if fails or notrun else ''), file=out)
+    if clean_out is not None:                                       # «упало 0, не успел 0» — то же условие, что у push-direktora.sh
+        clean_out['clean'] = not fails and not notrun and not late
     return 1 if fails or notrun else 0
 
 
@@ -1250,6 +1318,9 @@ ci.yml, не руками), и гоняет их до пуша. Всегда и 
                      (docker pgvector pg17) + схема db/init + `pnpm build` + `playwright test <спеки>` как в CI (CI=1), свободные порты (E2E_PORT, TRIAL_*_E2E_PORT), через
                      heavy-slot (очередь по памяти, ≥ 3 ГБ; потолок 1800 с); база гасится всегда. Нужны docker и node_modules. Время: сборка ~80 с + спеки + ожидание очереди
   --e2e-spec a b     вместе с --e2e: гнать эти спеки, не выбирать по изменённому
+  --no-metka         не принимать метку чистого прогона (то же PREPUSH_NO_METKA=1): хук гонит всё заново. Метку пишет ЧИСТЫЙ ручной полный прогон (упало 0, не успел 0,
+                     дерево без незакоммиченного): «SHA коммита + SHA origin/main» в ~/.cache/remlab-prepush/metki (PREPUSH_METKA_DIR), 6 ч; хук принимает её только
+                     если пушится ровно этот коммит поверх ровно этого origin/main (local_sha и remote_sha протокола), иначе — полный прогон как раньше
   --stdin-refs       читать протокол pre-push из stdin при ручном запуске
   --selftest         самопроверка этого скрипта на подставном репозитории (её запускает CI)
   --help, -h         эта справка
@@ -1284,6 +1355,11 @@ def main(argv: list) -> int:
     if not changed:
         print('prepush: изменённых файлов нет — проверять нечего')
         return 0
+    if protokol and '--dry' not in argv and '--no-metka' not in argv and os.environ.get('PREPUSH_NO_METKA') != '1':      # хук: этот коммит поверх этого origin/main уже прошёл полный чистый прогон
+        m = metka_ok(protokol.splitlines())
+        if m:
+            print(f'prepush: метка чистого полного прогона {m} — повторно не гоняю (метки конфликта выше проверены; --no-metka или PREPUSH_NO_METKA=1 — гнать заново)')
+            return 0
     sel = split_pytest(select(ci_units(os.path.join(root, '.github', 'workflows', 'ci.yml'), root), changed, root), jobs * 2, xdist=xdist_potokov(_python()))
     print(f'prepush: файлов {len(changed)}, проверок CI по ним {len(sel)}')
     e2e = {}
@@ -1308,7 +1384,10 @@ def main(argv: list) -> int:
     print('prepush: без живой базы (docker подменён, как в CI)' if nodb else 'prepush: --with-db — ЖИВАЯ БАЗА ДОСТУПНА (не как в CI)')
     with remlab_tmp.tmpdir('prepush-') as rt:
         nomnt = '--with-mnt' not in argv and os.environ.get('PREPUSH_WITH_MNT') != '1'
-        rc = run_units(sel, root, budget, rt, nodb=nodb, jobs=jobs, state_path=default_state_path(), memory=memory, salt=git_salt(root), nomnt=nomnt)
+        cl = {}
+        rc = run_units(sel, root, budget, rt, nodb=nodb, jobs=jobs, state_path=default_state_path(), memory=memory, salt=git_salt(root), nomnt=nomnt, clean_out=cl)
+    if rc == 0 and cl.get('clean') and not protokol and '--files' not in argv and nodb and not from_git_hook(argv):      # только ручной ПОЛНЫЙ прогон на настоящей базе-заглушке, не подставной список
+        metka_put(root)
     if e2e and rc == 0:      # быстрые упали — тяжёлый e2e не гоняем
         rc = e2e_cherez_ochered(root, sorted(e2e))
     elif e2e:
