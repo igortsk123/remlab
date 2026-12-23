@@ -152,10 +152,18 @@ run warmoff STUB_ROWS="$R1" TOUR_REISSUE_WARM=0 TOUR_REISSUE_WARM_CMD="$T/warm-s
 
 # 11. большой отчёт (22.12, проход 20261222-195118: 642 тура, итог был, а в журнал ушло «отчёта прохода нет (код 1)» второй строкой):
 # `printf | grep -m1` под pipefail — grep выходит на первой строке, printf ловит Broken pipe, срабатывала запасная ветка. Итог — одна строка
+# Второй прогон — с игнорируемым SIGPIPE, как на раннере GitHub (.NET; CI 23.12 на 2737f4cbc): там запись в закрытую трубу не убивает printf,
+# а печатает «write error: Broken pipe» — ловилось только в CI (`printf "$warns" | head -1`). Игнор наследуют bash прохода и его дети.
 R11=$(python3 -c 'import json; print(json.dumps([{"id": f"r{i}", "status": "refused", "why": "no_core"} for i in range(2000)]))')
+big_ok() {   # big_ok <случай> <надпись>
+  ! has "$1" 'отчёта прохода нет' && ! grep -q 'Broken pipe' "$T/out-$1.txt" && [ "$(grep -c . "$T/logs/reissue.log")" = 1 ] \
+    && grep -qP "^\\S+ \\S+\\twarn\\ttour_reissue: туров 2000 · .*отказ 2000 · \\d+ с · повод: проба $1\\tзамечаний 2000, первое — тур r0 — " "$T/logs/reissue.log" \
+    && ok "большой отчёт$2: итог прохода одной строкой, без ложного «отчёта нет» и Broken pipe" \
+    || bad "большой отчёт$2: $(cut -c1-300 "$T/logs/reissue.log"; grep -m3 -i 'pipe' "$T/out-$1.txt")"
+}
 run big STUB_ROWS="$R11"
-! has big 'отчёта прохода нет' && ! grep -q 'Broken pipe' "$T/out-big.txt" && [ "$(grep -c . "$T/logs/reissue.log")" = 1 ] \
-  && grep -qP '^\S+ \S+\twarn\ttour_reissue: туров 2000 · .*отказ 2000 · \d+ с · повод: проба big\t' "$T/logs/reissue.log" \
-  && ok "большой отчёт: итог прохода одной строкой, без ложного «отчёта нет»" || bad "большой отчёт: $(cut -c1-300 "$T/logs/reissue.log")"
+big_ok big ''
+( trap '' PIPE; run bigpipe STUB_ROWS="$R11" )
+big_ok bigpipe ' (SIGPIPE игнорируется, как в CI)'
 [ "$fail" = 0 ] && echo "tour-reissue selftest: все случаи прошли" || echo "tour-reissue selftest: ЕСТЬ ПРОВАЛЫ"
 exit "$fail"

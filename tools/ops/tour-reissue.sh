@@ -144,7 +144,9 @@ while :; do
   n=0; first=''
   if [ -n "$warns" ]; then
     n=$(printf '%s\n' "$warns" | grep -c .)
-    first=$(printf '%s\n' "$warns" | head -1 | sed 's/^WARN:tour_reissue: //' | tr '\t' ' ')
+    # первое замечание — без трубы: `printf | head -1` на тысячах замечаний пишет в закрытую трубу, а там, где SIGPIPE игнорируется
+    # (раннер GitHub на .NET, CI 23.12 на 2737f4cbc), printf печатает «write error: Broken pipe» в вывод прохода (самопроверка, случай 11)
+    first=${warns%%$'\n'*}; first=${first#WARN:tour_reissue: }; first=${first//$'\t'/ }
     [ "$NIGHT" = 1 ] || bash "$ALERT" "Туры после выкладки демо: $head. Замечаний $n, первое — $first. Отчёт: $RUN" >/dev/null 2>&1 9>&- || true
   fi
   printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$([ "$n" = 0 ] && echo ok || echo warn)" "$head" \
