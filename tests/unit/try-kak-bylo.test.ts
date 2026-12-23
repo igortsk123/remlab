@@ -62,6 +62,7 @@ async function scenario(): Promise<Record<string, unknown>> {
 
   const c1 = await L.repo.claim("w-kak-bylo");
   out.claimKeys = c1 ? Object.keys(c1).sort() : null;
+  if (c1 && "partner" in c1) out.claimPartner = c1.partner;                     // поле только при включённом API (шаг 3); на origin/main его нет
   out.claimA = c1 ? { id: label(c1.id), attempt: c1.attempt, kind: c1.kind, byMachine: c1.byMachine, komnaty: c1.komnaty } : null;
   const fA = { id: c1!.id, attempt: c1!.attempt, leaseToken: c1!.leaseToken };
   out.acceptA = [await L.repo.acceptResult(fA, JSON.stringify({ version: 1 }), "a".repeat(64)),
@@ -155,9 +156,16 @@ describe.skipIf(!URL)("/try как было (real postgres, образец origi
     expect(got).toEqual(JSON.parse(await fs.readFile(FIXTURE, "utf8")));
   });
 
-  it("API партнёров включён, заданий партнёров нет: путь человека тот же", async () => {
+  it("API партнёров включён, заданий партнёров нет: путь человека тот же (воркеру — лишь поле partner: false)", async () => {
     if (process.env.KAK_BYLO_ZAPISAT === "1") return;
     process.env.PARTNER_API = "1";
-    expect(await scenario()).toEqual(JSON.parse(await fs.readFile(FIXTURE, "utf8")));
+    const want = JSON.parse(await fs.readFile(FIXTURE, "utf8")) as Record<string, unknown>;
+    const got = await scenario();
+    // включённый API добавляет воркеру ровно одно поле: `partner: false` у задания человека (воркер по нему не меняет путь человека)
+    expect(got.claimPartner).toBe(false);
+    expect(got.claimKeys).toEqual([...(want.claimKeys as string[]), "partner"].sort());
+    delete got.claimPartner;
+    got.claimKeys = want.claimKeys;
+    expect(got).toEqual(want);
   });
 });

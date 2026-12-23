@@ -1191,7 +1191,7 @@ def ne_plan_step(ctx, l6: dict | None, kod=None) -> dict:
             k = (kod or _kod_lista)(ctx)
         except Exception as e:  # noqa: BLE001 — код листа не роняет чтение
             log(f'ne_plan: код листа — {type(e).__name__}: {e}')
-    res = NP.reshenie(k, chit, l6, R)
+    res = NP.reshenie(k, chit, l6, R, partner=bool(getattr(ctx, 'partner', False)))
     out = {'chitatel_plan': {x: chit[x] for x in ('plan', 'plan_raw', 'kind', 'what')},
            'ne_plan': {'otkaz': res['otkaz'], 'put': res['put'], 'kod': k, 'zhurnal': res['zhurnal']}}
     try:
@@ -1432,6 +1432,7 @@ class Ctx:
         self.wd, self.snap, self.job_id, self.sheet = Path(wd), snap, job_id, Path(sheet)
         self.listing_text, self.stage, self.timeout_s, self.py, self.slot = listing_text or '', stage, timeout_s, py, slot
         self.sajt_text = sajt_text or ''                        # объявление из наших index.csv по ссылке Этажей в тексте (`--sajt-file`, T-try-imya-fajla)
+        self.partner = False                                    # задание партнёра API (`--partner`): «не план» — одним голосом читателя, без экрана (TG 4851 ❓306)
         self.sid = 'try-' + re.sub(r'[^A-Za-z0-9_-]', '', job_id)[:16]
         self.root = self.wd / 'etazhi'
         self.plans = self.root / 'plans'
@@ -3888,6 +3889,7 @@ def run_job(a, chain=None) -> int:
         ctx = Ctx(W, snap, a.job_id, sheet, listing_text, stage, timeout, py, slot=not a.no_slot,
                   runs_base=Path(os.path.expanduser(a.runs_dir)) if a.runs_dir else None,
                   sajt_text=Path(a.sajt_file).read_text(errors='replace') if getattr(a, 'sajt_file', None) else '')
+        ctx.partner = bool(getattr(a, 'partner', False))
         if ctx.sajt_text:
             log(f'объявление с сайта по ссылке ({len(ctx.sajt_text)} зн.): в таблицу столбцом «объявление», без модели разбора')
         prepare_plans(ctx)
@@ -3936,7 +3938,7 @@ def run_job(a, chain=None) -> int:
         np_ = (tab.get('ne_plan') if isinstance(tab, dict) else None) or {}
         if np_.get('otkaz'):                                # T-try-ne-plan: два голоса — «не план». Машина рендера и Opus до слова человека не нужны
             log(f'не план: отказ ({np_.get("put")}) — {"; ".join(np_.get("zhurnal") or [])}')
-            if phase == 'all':
+            if phase == 'all' or (phase == 'komnaty' and ctx.partner):   # партнёру экрана отказа нет — сразу not_plan, лимит возвращается (TG 4851)
                 raise EtazhiError('not_plan', False, f'etazhi: не план ({np_.get("put")}): {(np_.get("kod") or {}).get("why", "")[:120]}')
             if phase == 'build':                            # человек нажал «Всё равно попробовать» — один раз на задание, дальше обычный путь; в журнал
                 try:
@@ -4050,6 +4052,7 @@ def main(argv=None) -> int:
     j.add_argument('--workdir', required=True)
     j.add_argument('--listing-file')
     j.add_argument('--sajt-file')                       # объявление из наших index.csv по ссылке Этажей в тексте (воркер, T-try-imya-fajla)
+    j.add_argument('--partner', action='store_true')    # задание партнёра API (claim `partner`): «не план» одним голосом, без экрана (TG 4851 ❓306)
     j.add_argument('--vlm-root')                           # аргументы `pipeline.py job` — принимаются, чтобы воркер звал тот же вид команды
     j.add_argument('--job-id', default='-')
     j.add_argument('--cap-usd', type=float, default=0.10)

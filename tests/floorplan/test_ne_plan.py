@@ -372,6 +372,45 @@ def test_kind_refusal_na_otvetah_merki_vkl_vykl():
 
 
 
+# ── партнёр API: «нет» читателя — отказ одним голосом (план partner-api-01 v4, TG 4851 ❓306) ───────────────────────────────────────────────
+
+def _partner(kod, l6, rules=None, partner=True):
+    rules = R if rules is None else rules
+    return NP.reshenie(kod, NP.chitatel_plan(l6, rules), l6, rules, partner=partner)
+
+
+def test_partner_net_odin_golos_otkaz_ne_uveren_i_polozhitelnyj_kind_net():
+    pr = R['partner_refusal']
+    assert pr['enabled'] is True and 'TG 4851' in pr['_why']
+    for kod in (KOD_PLAN, None, KOD_NE):                                                  # код «план», кода нет, код «не план» — решает читатель
+        d = _partner(kod, ans(plan='no', kind='other', rooms=True))
+        assert d['otkaz'] is True and d['put'] == 'partner' and any('партнёр' in x for x in d['zhurnal']), kod
+    assert _partner(KOD_PLAN, ans(plan='unsure', kind='other', rooms=False))['otkaz'] is False       # «не уверен» не отказывает
+    assert _partner(KOD_NE, ans(plan='no', kind='floor_plan', rooms=False))['put'] != 'partner'        # «нет» при положительном kind → «не уверен»
+    assert _partner(KOD_PLAN, ans(plan='yes', kind='floor_plan'))['otkaz'] is False                 # −контроль: план
+    assert _partner(KOD_PLAN, ans(plan='no', kind='other'), partner=False)['otkaz'] is False        # −контроль: человек /try — прежние два голоса
+    off = copy.deepcopy(R)
+    off['partner_refusal']['enabled'] = False
+    assert _partner(KOD_PLAN, ans(plan='no', kind='other'), off)['otkaz'] is False                  # откат одной строкой
+
+
+def test_partner_na_otvetah_merki():
+    n = {c: sum(cnt for (k, kod, plan, kind, pusto), cnt in MERKA.items()
+                if k == c and _partner(KOD_NE if kod else KOD_PLAN, ans(plan=plan, kind=kind, rooms=not pusto))['otkaz']) for c in ('da10', 'net90', 'real57')}
+    assert n == {'da10': 0, 'net90': 87, 'real57': 0}                                     # «нет» 87 из 90 (3 — «yes» читателя), ложных отказов 0 из 57 и 0 из 10
+
+
+def test_partner_komnaty_step_beryot_priznak_iz_ctx(tmp_path, monkeypatch):
+    import try_etazhi as te
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    ctx = _ctx(tmp_path)
+    no = lambda c: ans(plan='no', kind='other', rooms=True)                              # noqa: E731
+    assert te.komnaty_step(ctx, ROOMS, no, lambda c, l: None, kod=lambda c: KOD_PLAN)['ne_plan']['otkaz'] is False   # без признака — человек
+    ctx.partner = True
+    tab = te.komnaty_step(ctx, ROOMS, no, lambda c, l: None, kod=lambda c: KOD_PLAN)
+    assert tab['ne_plan']['otkaz'] is True and tab['ne_plan']['put'] == 'partner'
+
+
 # ── включение второго пути (решение советника 105, TG 2380) и счётчик «вероятно ложных» ────────────────────────────────────────────────────────────
 
 def test_kind_refusal_vkljuchen_v_pravilah_s_pochemu_spisok_kind_ne_izmenen():

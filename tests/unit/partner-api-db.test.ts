@@ -262,6 +262,51 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(((await (await get(key, okId)).json()) as { status: string }).status).toBe("ready");
   });
 
+  it("воркер: claim несёт `partner`; таблицу комнат партнёра система проводит сама — и когда квартиру выбрал бы человек", async () => {
+    const key = await partner("p-one");
+    const { id } = (await (await post(key, "k1")).json()) as { id: string };
+    const c = await L.repo.claim("w-papi");
+    expect(c).toMatchObject({ id, partner: true, byMachine: false });
+    const cl = { v: 3.2, yellow: false, why: null, src: "plan" };
+    const ekran = (apt: number) => ({
+      v: 1, title: ["Вот что удалось найти на плане."], cols: ["Комната", "Длина", "Ширина", "Площадь"], note: null, empty: null,
+      rows: [{ n: 0, name: "Кухня", outside: false, cells: { dlina: cl, shirina: cl, ploshchad: cl }, apt }],
+      total: { name: "Общая площадь", cell: cl, living: null }, asks: [], apartments: 2, manyApts: true,
+    });
+    const doc = { ...ekran(2), sajt: null, sverka: null, vyborNuzhen: true, kvartiry: [{ apt: 1, summa: 29.9, doc: ekran(1) }, { apt: 2, summa: 25.5, doc: ekran(2) }] };
+    const { acceptWorkerKomnaty } = await import("@/lib/trial/repo-komnaty");
+    const { trialKomnatyDoc } = await import("@/contracts/trial");
+    expect(await acceptWorkerKomnaty({ id, attempt: c!.attempt, leaseToken: c!.leaseToken }, trialKomnatyDoc.parse(doc))).toEqual({ ok: true });
+    const [j] = await pg`select status, komnaty_state from trial_jobs where id = ${id}`;
+    expect(j).toEqual({ status: "queued", komnaty_state: "go" });                            // (−) у человека тот же документ ждёт выбора (`wait`)
+    const again = await L.repo.claim("w-papi");
+    expect(again).toMatchObject({ id, partner: true, komnaty: { state: "go" } });
+  });
+
+  it("выключатель выкл: таблицу комнат задания партнёра ведём как у человека (ждёт выбора квартиры), в claim поля partner нет — как на origin/main", async () => {
+    const key = await partner("p-one");
+    const { id } = (await (await post(key, "k-off")).json()) as { id: string };
+    delete process.env.PARTNER_API;
+    try {
+      const c = await L.repo.claim("w-papi");
+      expect(c!.id).toBe(id);
+      expect("partner" in c!).toBe(false);
+      const cl = { v: 3.2, yellow: false, why: null, src: "plan" };
+      const ekran = (apt: number) => ({
+        v: 1, title: ["Вот что удалось найти на плане."], cols: ["Комната", "Длина", "Ширина", "Площадь"], note: null, empty: null,
+        rows: [{ n: 0, name: "Кухня", outside: false, cells: { dlina: cl, shirina: cl, ploshchad: cl }, apt }],
+        total: { name: "Общая площадь", cell: cl, living: null }, asks: [], apartments: 2, manyApts: true,
+      });
+      const doc = { ...ekran(2), sajt: null, sverka: null, vyborNuzhen: true, kvartiry: [{ apt: 1, summa: 29.9, doc: ekran(1) }, { apt: 2, summa: 25.5, doc: ekran(2) }] };
+      const { acceptWorkerKomnaty } = await import("@/lib/trial/repo-komnaty");
+      const { trialKomnatyDoc } = await import("@/contracts/trial");
+      expect(await acceptWorkerKomnaty({ id, attempt: c!.attempt, leaseToken: c!.leaseToken }, trialKomnatyDoc.parse(doc))).toEqual({ ok: true });
+      expect((await pg`select komnaty_state from trial_jobs where id = ${id}`)[0]!.komnaty_state).toBe("wait");   // (−) включён — «Далее» жмёт система
+    } finally {
+      process.env.PARTNER_API = "1";
+    }
+  });
+
   it("сверка settleAll: задание партнёра завершилось без расчёта (расчёт не дошёл) — рассчитывается; задания людей не трогает", async () => {
     const key = await partner("p-one", 2);
     const { id } = (await (await post(key, "s")).json()) as { id: string };
@@ -302,6 +347,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
         }
       };
       const a = await take(done);
+      expect("partner" in a).toBe(false);                                                    // claim — как на origin/main, поля партнёра нет
       expect(await L.repo.acceptResult({ id: a.id, attempt: a.attempt, leaseToken: a.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
       await pg`update trial_jobs set next_run_at = now() where id = ${np}`;
       const n = await take(np);

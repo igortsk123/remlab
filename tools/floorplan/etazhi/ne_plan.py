@@ -153,13 +153,19 @@ def chtenie_pustoe(l6: dict | None) -> bool:
     return not any(isinstance(l6.get(k), list) and l6.get(k) for k in ('rooms', 'dims', 'totals'))
 
 
-def reshenie(kod: dict | None, chit: dict, l6: dict | None, R: dict | None = None) -> dict:
-    """КОД + ЧИТАТЕЛЬ → {'otkaz': bool, 'put': 'kod+chitatel' | 'kind' | None, 'zhurnal': [строки для мерки]}.
-    kod — результат `kod_govorit` или None (код не отработал / ответа читателя нет — отказа не бывает: нет двух голосов)."""
+def reshenie(kod: dict | None, chit: dict, l6: dict | None, R: dict | None = None, partner: bool = False) -> dict:
+    """КОД + ЧИТАТЕЛЬ → {'otkaz': bool, 'put': 'kod+chitatel' | 'kind' | 'partner' | None, 'zhurnal': [строки для мерки]}.
+    kod — результат `kod_govorit` или None (код не отработал / ответа читателя нет — отказа не бывает: нет двух голосов).
+    `partner` — задание партнёра API (`trial_jobs.partner_id`): «нет» читателя — отказ одним голосом (`partner_refusal`, TG 4851 ❓306;
+    отказ партнёру не списывается). «Не уверен» и «нет» при положительном kind (`chitatel_plan`) не отказывают и здесь."""
     R = R or rules()
     zh = list(chit.get('zhurnal') or [])
     kod_ne = bool(kod and (kod.get('ne_plan') or kod.get('photo')))
     net = chit['plan'] == 'no'
+    pr = R.get('partner_refusal') or {}
+    if partner and pr.get('enabled') and net:
+        zh.append('партнёр: читатель no (kind=%s) → отказ одним голосом (код: %s)' % (chit.get('kind'), 'не план' if kod_ne else 'план' if kod else 'нет'))
+        return {'otkaz': True, 'put': 'partner', 'zhurnal': zh}
     pusto = chtenie_pustoe(l6) and l6 is not None
     if kod_ne and (net or pusto):
         return {'otkaz': True, 'put': 'kod+chitatel', 'zhurnal': zh}

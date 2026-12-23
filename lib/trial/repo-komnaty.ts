@@ -2,6 +2,7 @@
 // (снова queued, аренда снята, попытка возвращена; `claimable` его не отдаёт, «зависшим» не считается, в счёт очереди не идёт — ждёт сколько угодно,
 // TG 1961). «Далее» человека (ключ правки из ссылки) → `go` + журнал правок; задание снова в очереди, воркер строит план с правками.
 
+import { partnerApiOn } from "@/lib/partner-api/switch";
 import { sql } from "drizzle-orm";
 import { KOMNATY_POLYA, type TrialKomnatyDoc, type TrialKomnatyGoIn, type TrialKomnatyPravka } from "@/contracts/trial";
 import { trialKomnatyShow } from "@/lib/trial/config";
@@ -19,7 +20,11 @@ export type KomnatyAck = { ok: true } | { ok: false; status: number; error: stri
  *  или квартиру выбирает человек (`chooseByHuman`). */
 export async function acceptWorkerKomnaty(f: { id: string; attempt: number; leaseToken: string; spentUsd?: number }, whole: TrialKomnatyDoc, show = trialKomnatyShow()): Promise<KomnatyAck> {
   const { doc, zad } = splitDoc(whole);                          // задание Gemini — владельцу отдельно, в публичный документ не попадает
-  const auto = komnatyAutoGo(doc, show);
+  // задание партнёра API: человека у экрана нет — «Далее» система жмёт всегда, квартира по умолчанию (план partner-api-01 § «Как идёт»).
+  // API выключен (`lib/partner-api/switch.ts`) — запроса нет, решение как на origin/main.
+  const partner = partnerApiOn()
+    && (await rows<{ partner: boolean }>(sql`select partner_id is not null as partner from trial_jobs where id = ${f.id}`))[0]?.partner === true;
+  const auto = partner || komnatyAutoGo(doc, show);
   const state = auto
     ? sql`komnaty_state = 'go', komnaty_pravki = ${JSON.stringify({ request_id: AUTO_GO_REQUEST, pravki: [] })}::jsonb, komnaty_go_at = coalesce(komnaty_go_at, now()), next_run_at = now(),`
     : sql`komnaty_state = 'wait', komnaty_pravki = null,`;

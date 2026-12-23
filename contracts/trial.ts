@@ -659,6 +659,9 @@ export type TrialClaimed = {
   inputMime: string; inputBytes: number; inputHash: string | null; listingText: string | null; budgetUsd: number;
   /** true — задание поставила наша машина по ключу (сотня, замерщик, тесты); false — человек. Воркер заказывает автофото только у человека. */
   byMachine: boolean;
+  /** true — задание партнёра API (`trial_jobs.partner_id`): «не план» — одним голосом Gemini и сразу `not_plan`, экрана Э2 и отказа нет (TG 4851).
+   *  Поле есть только при включённом API (`lib/partner-api/switch.ts`); выключен — ответ claim как на origin/main (тест «/try как было»). */
+  partner?: boolean;
 };
 
 // ── Отметка владельца к заданию (T-try-etazhi-1): «можно строить» / «нужна правка» + комментарий; только по ссылке владельца (`lib/trial/owner-key.ts`) ──

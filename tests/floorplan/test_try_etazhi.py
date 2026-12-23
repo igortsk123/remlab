@@ -524,6 +524,24 @@ def test_job_ne_plan_phase_all_otkaz_not_plan(tmp_path, sheet, monkeypatch):
     assert calls == ['labels5'] and not (Path(a.workdir) / 'result.json').exists()
 
 
+def test_job_ne_plan_partner_phase_komnaty_srazu_not_plan_bez_ekrana(tmp_path, sheet, monkeypatch):
+    """Партнёр API (TG 4851 ❓306): читатель «нет» одним голосом → фаза komnaty сразу not_plan (экрана отказа нет — человека у партнёра нет);
+    тот же лист у человека /try — обычная таблица (один голос не отказ)."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    l6 = {'plan': 'no', 'kind': 'other', 'what': 'схема', 'rooms': L5['rooms'], 'dims': [], 'totals': []}
+    kod = dict(KOD_NE, ne_plan=False)
+    calls = []
+    a = job_args(tmp_path, sheet, phase='komnaty', partner=True)
+    assert te.run_job(a, refusal_chain(tmp_path, calls, l6=l6, kod=kod)) == 3
+    err = json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
+    assert err['code'] == 'not_plan' and err['retryable'] is False and 'partner' in err['detail']
+    assert calls == ['labels5'] and not (Path(a.workdir) / te.EKRAN_FILE).exists()
+    h = job_args(tmp_path / 'h', sheet, phase='komnaty')                                  # −контроль: человек — таблица, не отказ
+    assert te.run_job(h, refusal_chain(tmp_path / 'h', [], l6=l6, kod=kod)) == 0
+    assert 'refusal' not in json.loads((Path(h.workdir) / te.EKRAN_FILE).read_text(encoding='utf-8'))
+
+
 def test_job_ne_plan_phase_build_vsyo_ravno_poprobovat_idyot_dalshe_i_zhurnal(tmp_path, sheet, monkeypatch):
     """«Всё равно попробовать» = «Далее» без правок → фаза build: отказ не повторяется, чтение идёт обычным путём, в журнале «не план, попробовал»."""
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)

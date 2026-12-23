@@ -232,6 +232,16 @@ def test_worker_bez_podstanovki_molcha(prod, mk, R, text):
     assert 'sajt' not in prod.by('/api/trial/worker/komnaty')[0]['doc']
 
 
+@pytest.mark.parametrize('partner, est', [(True, True), (False, False), (None, False), ('true', False)])
+def test_worker_partner_flag_tolko_pri_true(prod, mk, R, partner, est):
+    """Задание партнёра API (claim `partner: true`, TG 4851 ❓306) → `try_etazhi.py --partner`; нет поля / не true — флага нет (человек /try)."""
+    prod.add_job(listingText=None, komnaty={'state': None, 'pravki': []}, **({} if partner is None else {'partner': partner}))
+    w = mk()
+    w.loop(max_iter=2)
+    wd = next((w.cfg.base / JID).glob('a*'))
+    assert ('--partner' in json.loads((wd / 'argv-komnaty.json').read_text())) is est
+
+
 def test_worker_sboj_poiska_ne_ronyaet(tmp_path, monkeypatch):
     monkeypatch.setenv('S_SAJTA_RULES', str(tmp_path / 'net.json'))
     assert wk.sajt_po_ssylke({'id': 'x', 'listingText': VORONEZH}, tmp_path) is None

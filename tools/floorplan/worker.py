@@ -1041,6 +1041,8 @@ class Worker:
             cmd += ['--sajt-file', str(wd / SAJT_TEKST)]
         if self.cfg.an_cache:
             cmd += ['--an-cache', self.cfg.an_cache]
+        if etazhi and job.get('partner') is True:         # задание партнёра API: «не план» — одним голосом Gemini, без экрана (TG 4851 ❓306)
+            cmd += ['--partner']
         if etazhi:
             cmd += ['--runs-dir', str(self.cfg.base)] + (['--snap', self.cfg.etazhi_snap] if self.cfg.etazhi_snap else [])
             if phase != 'all':
