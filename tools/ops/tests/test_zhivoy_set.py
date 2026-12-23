@@ -289,6 +289,15 @@ def otkat_args(vor, *extra, snap=OLD, sha=None, istoriya='sama'):
     return a + list(extra)
 
 
+def test_vkl_zhurnal_zakrytyj_repo(vor):
+    """Z101: снимок с закрытым репо — SHA воркера (--repo) основного репо, наложение промптов закрытого репо — в журнал из MANIFEST снимка."""
+    psha = 'e' * 40
+    (vor['v'] / NEW / 'MANIFEST.md').write_text('- закрытый репо: /x/priv, SHA **%s** (промпты)\n' % psha, encoding='utf-8')
+    vor['sha_new'] = _sums(vor['v'] / NEW)
+    assert ZS.main(vkl_args(vor, '--zapis')) == 0
+    assert 'SHA репо %s · закрытый репо %s · sha256' % (REPO_SHA, psha) in vor['jr'].read_text(encoding='utf-8')
+
+
 def test_otkat_po_komande_iz_zhurnala_nastoyashchim_processom(vor):
     h = istoriya_vypuska(vor)
     assert ZS.main(vkl_args(vor, '--zapis', '--istoriya', str(h))) == 0

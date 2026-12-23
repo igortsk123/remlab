@@ -110,6 +110,17 @@ def odna_stroka(s):
     return ' '.join(re.sub('[\x00-\x1f\x7f\x85\u2028\u2029]', ' ', str(s)).split())
 
 
+def sha_zakrytogo(snap):
+    """SHA закрытого репо, из которого собран снимок (строка «- закрытый репо: …, SHA **…**» его MANIFEST.md — пишет make_snapshot_sha); нет — None.
+    Один источник для prompt_swap и журнала ZHIVOY: SHA воркера (--repo) — основной репо, наложение промптов закрытого репо — эта строка (Z101)."""
+    try:
+        with open(os.path.join(snap, 'MANIFEST.md'), encoding='utf-8') as f:
+            m = re.search(r'закрытый репо: .*?SHA \*\*([0-9a-f]{40})\*\*', f.read())
+    except OSError:
+        return None
+    return m.group(1) if m else None
+
+
 def proverit_podpis(podpis, zamok, pointer, sha, repo, now=None, run=subprocess.run):
     """Решение кнопки `podpis` (JSON в каноническом виде) + подпись `podpis.sig` (ssh-keygen -Y sign ключом ворот):
     подпись ключом из `zamok/allowed_signers`, ровно поля POLYA_PODPISI, действие vkl, sha снимка = --sha, SHA воркера = --repo, chat_id = `zamok/chat_id`,
@@ -440,9 +451,11 @@ def main(argv=None):
         cmd = '%s -I %s otkat --snap %s --sha %s --osnovanie %s%s --zapis' % (
             shlex.quote(sys.executable), shlex.quote(me), shlex.quote(a.otkat_snap), a.otkat_sha, shlex.quote('откат'),
             ' --istoriya %s' % shlex.quote(a.istoriya) if a.istoriya else '')
-        line = ('- %s (Лондон) · ВКЛЮЧЕНИЕ · снимок %s (файлов %d) · SHA репо %s · sha256(SHA256SUMS) %s · основание: %s · указатель до: md5 %s (%s) · '
+        zakr = sha_zakrytogo(snap)                     # наложение промптов закрытого репо — в журнал рядом с SHA воркера (Z101)
+        line = ('- %s (Лондон) · ВКЛЮЧЕНИЕ · снимок %s (файлов %d) · SHA репо %s%s · sha256(SHA256SUMS) %s · основание: %s · указатель до: md5 %s (%s) · '
                 'откат одной командой: `%s` → указатель %s, sha256(SHA256SUMS) %s (сверен целиком до записи)%s'
-                % (now, rel, n, a.repo, a.sha, osn or '—', before, old_txt, cmd, a.otkat_snap.rstrip('/'), a.otkat_sha, hvost))
+                % (now, rel, n, a.repo, ' · закрытый репо %s' % zakr if zakr else '', a.sha, osn or '—', before, old_txt, cmd, a.otkat_snap.rstrip('/'),
+                   a.otkat_sha, hvost))
     else:
         line = ('- %s (Лондон) · ОТКАТ · снимок %s (файлов %d) · sha256(SHA256SUMS) %s · основание: %s · указатель до: md5 %s (%s)'
                 % (now, rel, n, a.sha, osn or '—', before, old_txt))

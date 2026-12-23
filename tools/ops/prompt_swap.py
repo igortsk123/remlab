@@ -10,6 +10,7 @@
   Подпись — на ТОТ ЖЕ кандидат (приёмка r8): 1) --sobrat — кандидат в voronka/versii-kandidat/prompt-<кто>-<версия>-<SHA12>, дым, печать «ДЛЯ ПОДПИСИ: sha_snimka,
   sha_vorkera»; 2) владелец подписывает эти sha; 3) та же команда с --zapis --podpis — берёт эту же папку (сверив файлы), не пересобирая. Кандидат воспроизводим:
   наложение — коммит с постоянными автором и датой (дата основы), папка без метки времени → те же входы дают те же SHA.
+  sha_vorkera = SHA основного репо кандидата (FLOORPLAN-SHA.txt): без закрытого репо — наложение, с закрытым — SHA основного репо живого снимка.
 
 ШАГИ. 1) файл проверен (не пуст, есть то, без чего код не разберёт ответ), версия свободна; 2) кандидат снимка = SHA ЖИВОГО снимка + только файлы промптов
 (git commit-tree, рабочая копия не меняется) → make_snapshot_sha; чужие правки main с промптом на сайт не уезжают; 3) кандидат против живого: отличаться вправе
@@ -72,13 +73,8 @@ def zakrytyj_repo(a):
 
 
 def sha_zakrytogo_zhivogo(snap):
-    """SHA закрытого репо, из которого собран живой снимок (строка в его MANIFEST.md, пишет make_snapshot_sha); снимок собран без закрытого репо — None."""
-    try:
-        with open(os.path.join(snap, 'MANIFEST.md'), encoding='utf-8') as f:
-            m = re.search(r'закрытый репо: .*?SHA \*\*([0-9a-f]{40})\*\*', f.read())
-    except OSError:
-        return None
-    return m.group(1) if m else None
+    """SHA закрытого репо, из которого собран снимок (строка MANIFEST.md); собран без закрытого репо — None. Разбор — один, в zhivoy_set."""
+    return ZS.sha_zakrytogo(snap)
 
 
 def versiya_iz_imeni(imya):
@@ -390,7 +386,10 @@ def zamena(a):
     overlay = kommit_poverh(koren, base_priv or osn_sha, {**P['drugoj'], **P['fajly']}, os.path.join(rabota, 'index'),
                             'снимок: промпт /try %s %s поверх живого' % (kto, P['versiya']))
     snap_sha = osn_sha if base_priv else overlay                      # что собирает сборщик: SHA основного репо (+ закрытое наложение) или наложение на основной
-    metka_repo = '%s+%s' % (osn_sha, overlay) if base_priv else overlay   # «SHA репо снимка» в журнале ZHIVOY
+    # SHA воркера (sha_vorkera подписи, --repo zhivoy_set) = SHA основного репо, из которого собран кандидат (его FLOORPLAN-SHA.txt): этот код исполняет
+    # воркер, его 40 hex ждут стенд, ворота и zhivoy_set. Наложение закрытого репо — данные снимка: его держит sha_snimka (промпты и строка MANIFEST в SHA256SUMS),
+    # в журнал его пишет zhivoy_set из MANIFEST. Прежнее «osn+overlay» подписать было нельзя (не 40 hex).
+    metka_repo = snap_sha
     imya = imya_kandidata(kto, P['versiya'], overlay)
     v_voronku = a.zapis or sobrat
     dest = os.path.join(voronka, 'versii-kandidat', imya) if v_voronku else os.path.join(rabota, 'kandidat')

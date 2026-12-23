@@ -96,8 +96,12 @@ def mir(repo, tmp_path, monkeypatch):
             dest.mkdir()
             (dest / 'FLOORPLAN-SHA.txt').write_text('SHA %s\n' % cmd[3], encoding='utf-8')
             (dest / 'fajl.txt').write_text('путь %s\n' % dest, encoding='utf-8')   # как KAK-ZAPUSKAT: путь папки входит в sha_snimka
-            (dest / 'SHA256SUMS').write_text(''.join('%s  %s\n' % (sha((dest / n).read_bytes()), n) for n in ('FLOORPLAN-SHA.txt', 'fajl.txt')),
-                                             encoding='utf-8')
+            imena = ['FLOORPLAN-SHA.txt', 'fajl.txt']
+            if '--private-sha' in cmd:                                    # как make_snapshot_sha: строка закрытого репо в MANIFEST (входит в SHA256SUMS)
+                (dest / 'MANIFEST.md').write_text('- закрытый репо: %s, SHA **%s** (промпты)\n' % (arg(cmd, '--private-repo'), arg(cmd, '--private-sha')),
+                                                  encoding='utf-8')
+                imena.append('MANIFEST.md')
+            (dest / 'SHA256SUMS').write_text(''.join('%s  %s\n' % (sha((dest / n).read_bytes()), n) for n in imena), encoding='utf-8')
         return 'zhivoy_set: ок\n'
     monkeypatch.setattr(S, 'zapusk', zapusk)
     (tmp_path / 'zadanie').mkdir()
@@ -109,7 +113,7 @@ def mir(repo, tmp_path, monkeypatch):
                  zamok=str(tmp_path / 'zamok'), private_repo=None, sobrat=False)
         d.update(kw)
         return SimpleNamespace(**d)
-    return SimpleNamespace(A=A, vyzovy=vyzovy, repo=repo, voronka=tmp_path / 'voronka', rabota=tmp_path / 'rabota')
+    return SimpleNamespace(A=A, vyzovy=vyzovy, repo=repo, voronka=tmp_path / 'voronka', rabota=tmp_path / 'rabota', zhivoj=zhivoj, osn=osn)
 
 
 def sborki(m):
@@ -148,6 +152,48 @@ def test_sobrat_podpis_do_progona_zapis_toj_zhe_papki(mir, capsys):
     assert arg(cmd, '--sha') == sha_snimka and arg(cmd, '--repo') == sha_vorkera and arg(cmd, '--podpis') == str(podpis)
     assert os.path.join(str(mir.voronka), arg(cmd, '--snap')) == stroka.split('папка ')[1].strip()
     assert g(mir.repo, 'show', 'HEAD:' + NOVYJ) == 'novyj'                # промпт закоммичен
+
+
+def test_zakrytyj_repo_sha_vorkera_osnovnoj_40(mir, tmp_path, capsys):
+    """Закрытый репо: sha_vorkera для подписи и --repo zhivoy_set = 40 hex SHA основного репо кандидата (не «osn+overlay»); наложение — в MANIFEST кандидата."""
+    priv = tmp_path / 'priv'
+    (priv / S.KATALOG_REPO).mkdir(parents=True)
+    (priv / AKT).write_text('{"staryj": 1}\n', encoding='utf-8')
+    g(priv, 'init', '-q', '-b', 'main')
+    g(priv, 'add', '-A')
+    g(priv, 'commit', '-qm', 'priv')
+    psha = g(priv, 'rev-parse', 'HEAD')
+    (mir.zhivoj / 'MANIFEST.md').write_text('- закрытый репо: %s, SHA **%s** (x)\n' % (priv, psha), encoding='utf-8')
+    assert S.zamena(mir.A(sobrat=True, private_repo=str(priv))) == 0
+    stroka = next(x for x in capsys.readouterr().out.splitlines() if 'ДЛЯ ПОДПИСИ' in x)
+    sha_vorkera = stroka.split('sha_vorkera ')[1].split(' ')[0]
+    assert sha_vorkera == mir.osn and S.ZS.re.fullmatch(r'[0-9a-f]{40}', sha_vorkera)
+    dest = Path(sborki(mir)[0][4])
+    overlay = arg(sborki(mir)[0], '--private-sha')
+    assert S.ZS.sha_zakrytogo(str(dest)) == overlay and g(priv, 'rev-parse', overlay + '^') == psha   # наложение — поверх закрытого SHA живого
+    assert S.zamena(mir.A(zapis=True, podpis='reshenie.json', private_repo=str(priv))) == 0
+    cmd = vkl_zapis(mir)[0]
+    assert arg(cmd, '--repo') == sha_vorkera and len(sborki(mir)) == 1
+    assert g(priv, 'show', 'HEAD:' + NOVYJ) == 'novyj' and g(mir.repo, 'log', '--format=%s', '-1') == 'baza'   # пишется в закрытом, основной не тронут
+
+
+def test_kandidat_iz_drugogo_nalozheniya_stop(mir, tmp_path):
+    """Папка кандидата цела по SHA256SUMS, но собрана из другого наложения закрытого репо → СТОП, не пишем."""
+    priv = tmp_path / 'priv'
+    (priv / S.KATALOG_REPO).mkdir(parents=True)
+    (priv / AKT).write_text('{"staryj": 1}\n', encoding='utf-8')
+    g(priv, 'init', '-q', '-b', 'main')
+    g(priv, 'add', '-A')
+    g(priv, 'commit', '-qm', 'priv')
+    (mir.zhivoj / 'MANIFEST.md').write_text('- закрытый репо: %s, SHA **%s** (x)\n' % (priv, g(priv, 'rev-parse', 'HEAD')), encoding='utf-8')
+    S.zamena(mir.A(sobrat=True, private_repo=str(priv)))
+    dest = Path(sborki(mir)[0][4])
+    (dest / 'MANIFEST.md').write_text('- закрытый репо: %s, SHA **%s** (подмена)\n' % (priv, 'c' * 40), encoding='utf-8')
+    imena = ['FLOORPLAN-SHA.txt', 'fajl.txt', 'MANIFEST.md']
+    (dest / 'SHA256SUMS').write_text(''.join('%s  %s\n' % (sha((dest / n).read_bytes()), n) for n in imena), encoding='utf-8')
+    with pytest.raises(S.Stop, match='собрана не из'):
+        S.zamena(mir.A(zapis=True, podpis='x', private_repo=str(priv)))
+    assert vkl_zapis(mir) == []
 
 
 def test_sobrat_dvazhdy_ta_zhe_papka(mir, capsys):
