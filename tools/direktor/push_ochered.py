@@ -275,6 +275,7 @@ def idti(och, *, ci=ci_po_umolchaniyu, nagruzka=nagruzka_seichas, rebase=rebase_
             och.otmetit(wt, USHLO, 'запушено', n)
         elif rc == 7:
             och.otmetit(wt, ZHDET_CI, 'CI красный (push-direktora.sh код 7): повтор после зелёного', n - 1)
+            sleep(POVTOR_CI_S)                                      # r4, CHANGES REQUIRED: сторож очереди видит «зелёный», а push-direktora.sh — красный (другой коммит/кэш) → без паузы 40 пушей за 40 кругов
         elif rc == 4 and 'НАГРУЗКА' in hvost:
             och.otmetit(wt, NAGRUZKA, 'push-direktora.sh отказал по нагрузке: повтор', n - 1)
             sleep(POVTOR_NAGRUZKI_S)

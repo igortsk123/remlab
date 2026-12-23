@@ -102,6 +102,92 @@ def test_push_direktora_vernul_7_vetka_vozvrashchaetsya_i_povtoryaetsya(och):
     assert och.zapisi()[0]['popytok'] == 1                                                               # красный CI попыткой не считается
 
 
+# ── пуш — только через push-direktora.sh (r4, вторая обязательная: тест должен ловить пуш мимо него) ──
+
+class Zapis:
+    """Подставной subprocess.run: пишет argv и env, ничего не запускает."""
+
+    def __init__(self):
+        self.vyzovy = []
+
+    def __call__(self, argv, **kw):
+        self.vyzovy.append((list(argv), kw.get('env')))
+        return subprocess.CompletedProcess(argv, 0, stdout='ok', stderr='')
+
+
+def test_push_idet_tolko_cherez_push_direktora_sh(tmp_path, monkeypatch):
+    monkeypatch.setenv('HOME', str(tmp_path))                                                            # журнал пуша пишется в ~/remlab-logs — не в настоящий
+    (tmp_path / 'remlab-logs').mkdir()
+    for chinka in (False, True):
+        z = Zapis()
+        assert PO.push_po_umolchaniyu('/w/a', chinka, run=z) == (0, 'ok')
+        assert len(z.vyzovy) == 1
+        argv, env = z.vyzovy[0]
+        assert argv == ['bash', str(tmp_path / 'remlab-logs' / 'push-direktora.sh'), '/w/a'], f'пуш мимо push-direktora.sh: {argv}'
+        assert not any(a in ('push', '--no-verify', '--force', '-f') for a in argv)
+        assert (env.get('CHINKA_CI') == '1') is chinka
+
+
+def test_ni_odin_vyzov_ochered_ne_delaet_git_push(tmp_path, monkeypatch):
+    """Прогоняем ВСЕ подставляемые по умолчанию шаги очереди (CI, rebase, push) через запись вызовов: среди них нет `git … push`, `--no-verify`, `--force`."""
+    monkeypatch.setenv('HOME', str(tmp_path))
+    (tmp_path / 'remlab-logs').mkdir()
+    z = Zapis()
+    PO.ci_po_umolchaniyu(run=z)
+    PO.rebase_po_umolchaniyu('/w/a', run=z)
+    PO.push_po_umolchaniyu('/w/a', False, run=z)
+    argvy = [a for a, _ in z.vyzovy]
+    assert len(argvy) == 4                                                                               # CI, fetch, rebase, push-direktora.sh
+    for a in argvy:
+        assert not ('git' in a and 'push' in a), f'очередь пушит сама, мимо push-direktora.sh: {a}'
+        assert '--no-verify' not in a and '--force' not in a and '--force-with-lease' not in a
+    assert sum(1 for a in argvy if a[0] == 'bash' and a[1].endswith('push-direktora.sh')) == 1
+
+
+def test_idti_po_umolchaniyu_pushit_cherez_push_direktora_sh():
+    """Подмена умолчания (idti(push=…) по умолчанию → что-то своё) краснит тест: умолчание — именно функция, что зовёт push-direktora.sh."""
+    assert PO.idti.__kwdefaults__['push'] is PO.push_po_umolchaniyu
+    assert PO.idti.__kwdefaults__['rebase'] is PO.rebase_po_umolchaniyu
+    assert PO.PUSH_SH.endswith('push-direktora.sh')
+
+
+def test_v_kode_ocheredi_net_git_push_v_spiskah_argumentov():
+    """Страж по тексту: ни один список аргументов процесса в push_ochered.py не содержит слов `push` (кроме имени push-direktora.sh), `--no-verify`, `--force`."""
+    import ast
+    drevo = ast.parse((ROOT / 'tools' / 'direktor' / 'push_ochered.py').read_text(encoding='utf-8'))
+    plokho = []
+    for u in ast.walk(drevo):
+        if isinstance(u, ast.List):
+            slova = [e.value for e in u.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+            if 'git' in slova and any(s in ('push', '--no-verify', '--force', '--force-with-lease') for s in slova):
+                plokho.append((u.lineno, slova))
+    assert not plokho, f'прямой git push в очереди (мимо push-direktora.sh): {plokho}'
+
+
+def test_posle_koda_7_est_pauza(och):
+    """r4, CHANGES REQUIRED: страж очереди видит «зелёный», push-direktora.sh отвечает 7 — раньше круг шёл без сна (40 пушей за 40 кругов, 0 пауз)."""
+    och.dobavit('/w/a')
+    h = Hod(kody={'a': [7, 7, 0]})
+    start(och, h, kon(['zelenyj']))
+    assert h.pushi == ['a', 'a', 'a'] and h.sny == [PO.POVTOR_CI_S] * 2
+
+
+def test_zelenyj_ci_i_vechnyj_kod_7_ne_krutitsya_bez_sna(och):
+    """Часы идут от сна и по секунде от каждого запроса (без сна цикл всё равно кончится по сроку, а не повиснет): за час при паузе 150 с — не больше 25 пушей, не сотни."""
+    och.dobavit('/w/a')
+    t = [0.0]
+    h = Hod(kody={'a': [7]})
+    h.och = och
+    h.sleep = lambda s: t.__setitem__(0, t[0] + s)
+
+    def chasy():
+        t[0] += 1
+        return t[0]
+    PO.idti(och, ci=kon(['zelenyj']), nagruzka=lambda: None, rebase=h.rebase, push=h.push, sleep=h.sleep, chasy=chasy, chasov=1.0, vyvod=lambda *a: None)
+    assert 1 <= len(h.pushi) <= 3600 // PO.POVTOR_CI_S + 1, f'{len(h.pushi)} пушей за час — очередь крутится без паузы'
+    assert statusy(och) == {'a': PO.ZHDET_CI}                                                            # ветка осталась в очереди, не выпала
+
+
 def test_chinka_idet_poverh_krasnogo_ostalnye_zhdut(och):
     och.dobavit('/w/a')
     och.dobavit('/w/fix', chinka=True)
