@@ -129,6 +129,44 @@ def _xff_seen_by_app(tmp: Path, env: dict | None, sent: str | None) -> str:
         up.shutdown()
 
 
+# ── www.remont-lab.online → 301 на апекс (отдельное имя у DNS/Taucloud) ─────────────────────────────────
+WWW_BLOCK = re.compile(r"^www\.remont-lab\.online \{\n\tredir https://remont-lab\.online\{uri\} 301\n\}\n", re.M)
+
+
+@pytest.mark.parametrize("name", list(FILES))
+def test_www_block_is_in_both_caddyfiles_once(name):
+    text = FILES[name].read_text(encoding="utf-8")
+    assert len(WWW_BLOCK.findall(text)) == 1 and text.count("www.remont-lab.online {") == 1, name
+
+
+@pytest.mark.parametrize("name", list(FILES))
+@pytest.mark.parametrize("path", ["/", "/try", "/try/abc?k=KEY&o=1", "/api/x?y=1"])
+def test_live_www_redirects_301_to_apex_keeping_the_address(need_docker, tmp_path, name, path):
+    """Настоящий Caddy с блоком ИЗ файла: любой путь и запрос уходят 301 на апекс целиком (ключ `?k=` не теряется)."""
+    port = _free_port()
+    block = WWW_BLOCK.search(FILES[name].read_text(encoding="utf-8")).group(0).replace("www.remont-lab.online {", f"http://www.remont-lab.online:{port} {{")
+    conf = tmp_path / "Caddyfile.w"
+    conf.write_text(f"{{\n\tauto_https off\n\tadmin off\n\thttp_port {port}\n}}\n{block}")
+    cname = f"taucloud-www-test-{uuid.uuid4().hex[:8]}"
+    try:
+        r = subprocess.run(["docker", "run", "-d", "--rm", "--name", cname, "--network", "host", "-v", f"{conf}:/etc/caddy/Caddyfile:ro", IMAGE, "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", path, headers={"Host": f"www.remont-lab.online:{port}"})
+        resp = c.getresponse()
+        resp.read()
+        assert resp.status == 301 and resp.getheader("Location") == f"https://remont-lab.online{path}", (resp.status, resp.getheader("Location"))
+    finally:
+        subprocess.run(["docker", "rm", "-f", cname], capture_output=True)
+
+
 def test_live_default_replaces_header_with_connection_address(need_docker, tmp_path):
     """Выключено (по умолчанию): что бы клиент ни прислал, приложение получает адрес соединения — как было."""
     assert _xff_seen_by_app(tmp_path, None, "9.9.9.9") == "127.0.0.1"

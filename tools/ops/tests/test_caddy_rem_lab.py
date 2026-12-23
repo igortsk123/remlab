@@ -71,7 +71,7 @@ D1_CLOSED = [  # должны быть 404 (хост, метод, путь)
 
 
 def test_matrix_is_well_formed():
-    assert set(HOSTS) == {"site", "www", "mirror", "api", "ru"}
+    assert set(HOSTS) == {"site", "www", "wwwm", "mirror", "api", "ru"}
     seen = set()
     for c in CASES:
         assert c["host"] in HOSTS and c["method"] in ("GET", "HEAD", "POST", "PATCH", "PUT", "DELETE") and c["path"].startswith("/") and c.get("src"), c
@@ -102,7 +102,7 @@ def test_file_shape_every_site_ends_in_404_and_old_site_is_not_in_it():
     cf = FILE.read_text(encoding="utf-8")
     blocks = re.findall(r"^([a-z0-9.-]+) \{\n(.*?)^\}\n", cf, re.M | re.S)
     names = [n for n, _ in blocks]
-    assert names == ["rem-lab.online", "www.rem-lab.online", "remont-lab.online", "api.rem-lab.online", "ruapi.rem-lab.online"], names
+    assert names == ["rem-lab.online", "www.rem-lab.online", "www.remont-lab.online", "remont-lab.online", "api.rem-lab.online", "ruapi.rem-lab.online"], names
     for name, body in blocks:
         if name.startswith("www."):
             continue

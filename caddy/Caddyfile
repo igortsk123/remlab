@@ -297,3 +297,9 @@ remont-lab.online {
 		import retry_restart
 	}
 }
+
+# www.remont-lab.online — отдельное имя (T-20261223-taucloud): Taucloud и DNS заводят www отдельно от апекса; без блока Caddy такого имени не знает (нет сертификата и ответа).
+# Всё — 301 на основное имя с адресом целиком (`?k=` сохраняется).
+www.remont-lab.online {
+	redir https://remont-lab.online{uri} 301
+}

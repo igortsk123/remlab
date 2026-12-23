@@ -1,6 +1,6 @@
 {
  "_doc": "Z101 Д1/Д5: таблица «хост × метод × путь → ответ» для нового прода (`caddy/Caddyfile.rem-lab`). Источник истины для двух проверок: `tools/ops/tests/test_caddy_rem_lab.py` (настоящий Caddy в Docker, подставные серверы за ним) и `tools/ops/rem-lab-matrix-check.py` (живой стенд или прод). x: app | draft | mesh — открыто, проксируется в соответствующий сервис; static:МЕТКА — отдаётся файлом (метка в теле тестовой папки); 404 | 403 — закрыто; redir:КОД:АДРЕС — переадресация ({path} — путь и query запроса). hosts — имя каждого ключа; headers — добавочные заголовки; up — путь, который увидит сервис.",
- "hosts": {"site": "rem-lab.online", "www": "www.rem-lab.online", "mirror": "remont-lab.online", "api": "api.rem-lab.online", "ru": "ruapi.rem-lab.online"},
+ "hosts": {"site": "rem-lab.online", "www": "www.rem-lab.online", "wwwm": "www.remont-lab.online", "mirror": "remont-lab.online", "api": "api.rem-lab.online", "ru": "ruapi.rem-lab.online"},
  "cases": [
   {"host": "site", "method": "GET", "path": "/", "x": "redir:302:/try", "src": "Д1/Д3: главная — 302 на /try"},
   {"host": "site", "method": "GET", "path": "/try", "x": "app", "src": "Д1: страницы /try и тур"},
@@ -172,6 +172,9 @@
   {"host": "www", "method": "GET", "path": "/", "x": "redir:301:https://rem-lab.online{path}", "src": "Д3: www → основное имя"},
   {"host": "www", "method": "GET", "path": "/try", "x": "redir:301:https://rem-lab.online{path}", "src": "Д3: www → основное имя"},
   {"host": "www", "method": "GET", "path": "/try/abc?k=KEY", "x": "redir:301:https://rem-lab.online{path}", "src": "Д3: www → основное имя"},
+  {"host": "wwwm", "method": "GET", "path": "/", "x": "redir:301:https://remont-lab.online{path}", "src": "T-20261223-taucloud: www.remont-lab.online → зеркало без www"},
+  {"host": "wwwm", "method": "GET", "path": "/try", "x": "redir:301:https://remont-lab.online{path}", "src": "T-20261223-taucloud: www.remont-lab.online → зеркало без www"},
+  {"host": "wwwm", "method": "GET", "path": "/try/abc?k=KEY", "x": "redir:301:https://remont-lab.online{path}", "src": "T-20261223-taucloud: www.remont-lab.online → зеркало без www"},
   {"host": "mirror", "method": "GET", "path": "/try", "x": "redir:301:https://rem-lab.online{path}", "src": "Д3 п.3: GET страниц /try → 301, ключ k сохраняется"},
   {"host": "mirror", "method": "GET", "path": "/try/abc?k=AAAAAAAAAAAAAAAAAAAAAA", "x": "redir:301:https://rem-lab.online{path}", "src": "Д3 п.3: GET страниц /try → 301, ключ k сохраняется"},
   {"host": "mirror", "method": "GET", "path": "/try/abc/tour", "x": "redir:301:https://rem-lab.online{path}", "src": "Д3 п.3: GET страниц /try → 301, ключ k сохраняется"},
