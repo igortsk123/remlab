@@ -749,8 +749,15 @@ class Fake(U.Obnovlenie):
         self.mounted = True
         self.health = [good_health(SHA2)]
         self.apply_fail = None
+        self.g1 = {k: (True, "ok") for k in ("g1_env", "g1_shema", "g1_brauzer")}
+        self.g1_zvan = 0
 
-    def sh(self, args, inp=None, env=None, timeout=600):
+    def proverki_g1(self, rel):
+        self.g1_zvan += 1
+        self.calls.append("g1")
+        return dict(self.g1)
+
+    def sh(self, args, inp=None, env=None, timeout=600, cwd=None):
         a = " ".join(str(x) for x in args)
         self.calls.append(a)
         rc = 0
@@ -1047,7 +1054,7 @@ def test_g1_green_signed_and_gates_accept(tmp_path):
     z, dannye, sig = _zapis_i_podpis(d)
     assert z.name == DIG.split(":")[1] + ".json"
     zap = Z.proverit(dannye, sig, al, DIG, SHA2)
-    assert zap["sha"] == SHA2 and zap["image"].endswith("@" + DIG) and set(zap["proverki"]) == {"health", "versiya", "vitrina"}
+    assert zap["sha"] == SHA2 and zap["image"].endswith("@" + DIG) and set(zap["proverki"]) == set(Z.OBYAZATELNYE)
     assert zap["db_init_sha256"] == Z.hesh_db_init(d / "release" / SHA2 / "db" / "init")
     lr = json.loads((d / "state" / "last_result.json").read_text())
     assert lr["zeleny"] is True and lr["podpis"] == str(z) and lr["digest"] == DIG
@@ -1176,3 +1183,50 @@ def test_try_zelenyj_zapis_otkazy():
                       ((SNIMOK_SHA, "/a", SHA2, [], None, {}), "не зелёный")):
         with pytest.raises(Z.Otkaz, match=why):
             Z.zapis_try(*args, "t")
+
+
+# ── Г1 (остаток): env, схема, браузер — после трёх проверок А7, до подписи (`g1_proverki.py`) ──
+
+@needs_keygen
+def test_g1_krasnyj_bez_podpisi_i_bez_otkata(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    f = Fake(d)
+    f.g1["g1_brauzer"] = (False, "не проверено: Playwright не настроен")
+    out = f.projti()
+    assert out.startswith("Тест красный (Г1): версия " + SHA2[:12]) and "g1_brauzer: не проверено" in out and "подпись НЕ поставлена" in out
+    assert not list((d / "state").glob("zelenyj/*.json"))
+    assert json.loads((d / "state" / "applied.json").read_text())["sha"] == SHA2, "стенд остаётся на версии: без петли «применить-откатить» раз в 5 мин"
+    assert not [c for c in f.calls if c.endswith("obnovit app")], "сайт работает (А7) — app не возвращаем"
+    lr = json.loads((d / "state" / "last_result.json").read_text())
+    assert lr["zeleny"] is False and lr["podpis"] is None
+    assert f.projti().startswith("обновлять нечего"), "тот же выпуск второй раз не применяется"
+
+
+def test_g1_ne_zovyotsya_pri_krasnom_a7(tmp_path):
+    f = Fake(env_dir(tmp_path, applied={"sha": SHA1, "image": "img@old"}))
+    f.health = [good_health(SHA2, show="fail")]
+    out = f.projti()
+    assert out.startswith("Тест красный: версия") and f.g1_zvan == 0
+
+
+def test_g1_sboj_proverok_ne_podpisyvaet(tmp_path, monkeypatch):
+    f = Fake(env_dir(tmp_path))
+    monkeypatch.setattr(U.G1, "Proverki", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    r = U.Obnovlenie.proverki_g1(f, tmp_path)
+    assert r == {"g1": (False, "не проверено: boom")}
+    assert not all(ok for ok, _ in r.values())
+
+
+def test_g1_fajly_brauzera_v_vypuske(tmp_path):
+    calls = []
+
+    class F2(Fake):
+        def sh(self, args, inp=None, env=None, timeout=600, cwd=None):
+            calls.append([str(x) for x in args])
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+    f = F2(env_dir(tmp_path))
+    (f.env_dir / "repo.git").mkdir(parents=True, exist_ok=True)
+    U.Obnovlenie.razlozhit_vypusk(f, SHA2)
+    arh = [c for c in calls if "archive" in c]
+    assert len(arh) == 2 and arh[1][-len(U.G1.FAJLY_BRAUZERA):] == list(U.G1.FAJLY_BRAUZERA) and "infra/test-env" in arh[0]
+    assert len([c for c in calls if c[0] == "tar"]) == 2, "файлы браузера распакованы в выпуск"

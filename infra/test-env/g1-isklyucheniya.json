@@ -1,0 +1,6 @@
+{
+  "zachem": "Г1: имена env прод↔тест, которым можно различаться — секреты и платное (на стенде их нет или они свои). Шаблоны — регулярные выражения на имя целиком. Дополнять по первому снимку прода (state/g1/prod-env.json), каждое — с причиной в коммите.",
+  "tolko_prod": [".*(API_KEY|_SECRET|_TOKEN|_PASSWORD|_PRIVATE_KEY).*", "YOOKASSA_.*", "GEMINI_.*", "OPENAI_.*", "ANTHROPIC_.*", "POSTHOG_.*", "SALAD_.*", "CLORE_.*", "TELEGRAM_.*", "YANDEX_.*", "SENTRY_.*", "SMTP_.*"],
+  "tolko_test": ["TEST_.*"],
+  "flag_raznye": ["REMLAB_FAKE_AI"]
+}

@@ -28,7 +28,7 @@ from pathlib import Path
 VID = "remlab-test-zelenyj/1"
 NAMESPACE = "remlab-test-zelenyj"
 PRINCIPAL = "remlab-test-stend"
-OBYAZATELNYE = ("health", "versiya", "vitrina")      # три проверки А7 (`test_env_update.razbor_zdorovya`)
+OBYAZATELNYE = ("health", "versiya", "vitrina", "g1_env", "g1_shema", "g1_brauzer")   # три проверки А7 (`test_env_update.razbor_zdorovya`) + Г1 (`g1_proverki.py`)
 KLYUCH = Path("podpis") / "zelenyj_ed25519"          # от папки стенда (TEST_ENV_DIR); папка 0700, файл 0600, владелец — пользователь стенда
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")

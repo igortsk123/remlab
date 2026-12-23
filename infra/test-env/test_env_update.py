@@ -38,6 +38,7 @@ from zoneinfo import ZoneInfo
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import zelenyj as Z  # noqa: E402 — Г1: подпись «тест зелёный» (рядом, в той же папке выпуска)
+import g1_proverki as G1  # noqa: E402 — Г1: env прод↔тест, схема, браузер
 REPO = os.environ.get("TEST_ENV_REPO", "igortsk123/remlab")
 IMAGE_REPO = os.environ.get("TEST_ENV_IMAGE_REPO", f"ghcr.io/{REPO.split('/')[0]}/remlab-app")
 WORKFLOW = "ci.yml"
@@ -113,8 +114,8 @@ class Obnovlenie:
         with urllib.request.urlopen(req, timeout=20) as r:
             return json.load(r)
 
-    def sh(self, args: list[str], inp: bytes | None = None, env: dict | None = None, timeout: int = 600) -> subprocess.CompletedProcess:
-        return subprocess.run(args, input=inp, capture_output=True, timeout=timeout, env={**os.environ, **(env or {})})
+    def sh(self, args: list[str], inp: bytes | None = None, env: dict | None = None, timeout: int = 600, cwd: str | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(args, input=inp, capture_output=True, timeout=timeout, env={**os.environ, **(env or {})}, cwd=cwd)
 
     def spit(self, sec: float):
         time.sleep(sec)
@@ -189,6 +190,10 @@ class Obnovlenie:
         t = self.sh(["tar", "-x", "-C", str(dst)], inp=a.stdout)
         if t.returncode:
             raise RuntimeError("выпуск не распаковался")
+        # Г1: проверки браузером — в выпусках до них этих файлов нет (тогда g1_brauzer «не проверено», выпуск не ломается)
+        b = self.sh(["git", "--git-dir", str(mirror), "archive", sha, *G1.FAJLY_BRAUZERA])
+        if b.returncode == 0:
+            self.sh(["tar", "-x", "-C", str(dst)], inp=b.stdout)
         return dst
 
     def primenit_vypusk(self, rel: Path, sha: str, image: str):
@@ -225,6 +230,13 @@ class Obnovlenie:
                 return res
             self.spit(pauza)
         return res
+
+    def proverki_g1(self, rel: Path) -> dict[str, tuple[bool, str]]:
+        """Г1 (остаток): env прод↔тест, схема ↔ db/init, браузер — после зелёных трёх проверок А7, до подписи"""
+        try:
+            return G1.Proverki(self.env_dir, rel, self.sh, self.prochitat_env()).vse()
+        except Exception as e:  # noqa: BLE001 — любой сбой проверки = не проверено = без подписи
+            return {"g1": (False, "не проверено: " + str(e)[:200])}
 
     def podpisat_zelenyj(self, rel: Path, sha: str, image: str, digest: str, itog: dict, n: datetime) -> tuple[str | None, str]:
         """Г1: запись «тест зелёный» с подписью ключом стенда (`zelenyj.py`) → (путь записи | None, текст для строки итога).
@@ -272,13 +284,20 @@ class Obnovlenie:
                 itog = self.proverit(sha)
             except Exception as e:  # noqa: BLE001 — любой сбой шага = красный итог и возврат app
                 itog = {"shag": (False, str(e)[:300])}
-            zelenyj = bool(itog) and all(ok for ok, _ in itog.values())
+            rabotaet = bool(itog) and all(ok for ok, _ in itog.values())
+            if rabotaet:
+                itog.update(self.proverki_g1(rel))
+            zelenyj = rabotaet and all(ok for ok, _ in itog.values())
             chto = ", ".join(f"{k}: {t}" for k, (_, t) in itog.items())
             podpis = None
-            if zelenyj:
+            if rabotaet:
                 self.zapisat_sostoyanie({"sha": sha, "image": image, "at": n.isoformat(), "prev": prev})
+            if zelenyj:
                 podpis, pod_t = self.podpisat_zelenyj(rel, sha, image, digest, itog, n)
                 line = f"Тест зелёный: версия {sha[:12]}, проверено {chto}; {pod_t}"
+            elif rabotaet:   # сайт работает (А7), но Г1 красный: стенд остаётся на версии, без подписи — ворота её не примут; без отката, иначе петля раз в 5 мин
+                plohie = ", ".join(f"{k}: {t}" for k, (ok, t) in itog.items() if not ok)
+                line = f"Тест красный (Г1): версия {sha[:12]}, {plohie}; стенд на этой версии, подпись НЕ поставлена — ворота этот digest не примут"
             else:
                 if prev.get("image"):
                     self.zapisat_env({"REMLAB_IMAGE": prev["image"], "APP_VERSION": prev["sha"]})
