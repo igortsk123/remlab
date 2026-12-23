@@ -78,8 +78,8 @@ def test_katalog_svodka(tmp_path):
     glb(str(tmp_path / '1_1.glb'), (0, 0, 0), (10000, 4900, 5600), scale=0.0002)      # 2,00 : 0,98 : 1,12 — кресло Alex
     glb(str(tmp_path / '1_2.glb'), (0, 0, 0), (4000, 4350, 4000), scale=0.0002)       # 0,80 : 0,87 : 0,80 — ровное
     tsv = tmp_path / 'k.tsv'
-    tsv.write_text('msid\trol\tsh\tv\tg\n1_1\tкресло\t80\t87\t80\n1_2\tкресло\t80\t87\t80\n1_3\tкресло\t80\t87\t80\n', encoding='utf-8')
+    tsv.write_text('msid\trol\tsh\tv\tg\n1_1\tкресло\t80\t87\t80\n1_2\tкресло\t80\t87\t80\n1_3\tкресло\t80\t87\t80\n1_4\tкресло\t\t\t\n', encoding='utf-8')
     rez = FZ.katalog(str(tsv), str(tmp_path))
-    assert [r.get('kod') for r in rez] == ['ne_proporcii', '', 'net_glb'], rez
+    assert [r.get('kod') for r in rez] == ['ne_proporcii', '', 'net_glb', 'net_razmerov'], rez
     s = FZ.svodka(rez, FZ.pravila())
-    assert 'кресл | 3 | 1 | 0 | 2 | 1 | 0 | 50.0 %' in s, s
+    assert 'кресл | 4 | 1 | 1 | 0 | 2 | 1 | 0 | 50.0 %' in s, s

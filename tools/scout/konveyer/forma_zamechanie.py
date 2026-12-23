@@ -131,6 +131,10 @@ def katalog(tsv: str, papka_rt: str, R: dict | None = None) -> list[dict]:
             rec = {'msid': msid, 'rol': rol}
             p = os.path.join(papka_rt, msid + '.glb')
             try:
+                if not (sh and v and g) or min(float(sh), float(v), float(g)) <= 0:
+                    rec['kod'] = 'net_razmerov'
+                    rez.append(rec)
+                    continue
                 karta = [float(sh), float(v), float(g)]
                 if not os.path.exists(p):
                     rec['kod'] = 'net_glb'
@@ -152,10 +156,10 @@ def svodka(rez: list[dict], R: dict) -> str:
     por = [1.25, R['neravnomernost_max'], 2.0, 3.0]
     tipy: dict = {}
     for r in rez:
-        t = tipy.setdefault(_tip(r['rol']), {'vsego': 0, 'net_glb': 0, 'oshibka': 0, 'proveren': 0, 'ne_proporcii': 0, 'lezhit': 0, 'nerav': []})
+        t = tipy.setdefault(_tip(r['rol']), {'vsego': 0, 'net_glb': 0, 'net_razmerov': 0, 'oshibka': 0, 'proveren': 0, 'ne_proporcii': 0, 'lezhit': 0, 'nerav': []})
         t['vsego'] += 1
-        if r.get('kod') == 'net_glb':
-            t['net_glb'] += 1
+        if r.get('kod') in ('net_glb', 'net_razmerov'):
+            t[r['kod']] += 1
         elif str(r.get('kod', '')).startswith('oshibka'):
             t['oshibka'] += 1
         elif r.get('primenimo'):
@@ -163,11 +167,11 @@ def svodka(rez: list[dict], R: dict) -> str:
             t['nerav'].append(r['chisla']['neravnomernost'])
             if r['kod'] in ('ne_proporcii', 'lezhit'):
                 t[r['kod']] += 1
-    s = ['тип | строк | нет glb | ошибок | проверено | замечаний «пропорции» | «лежит» | доля | неравномерность: медиана, ' + ', '.join(f'>{p:g}' for p in por)]
+    s = ['тип | строк | нет glb | нет размеров | ошибок | проверено | замечаний «пропорции» | «лежит» | доля | неравномерность: медиана, ' + ', '.join(f'>{p:g}' for p in por)]
     for k, t in sorted(tipy.items(), key=lambda kv: -kv[1]['vsego']):
         n = np.array(t['nerav']) if t['nerav'] else np.array([1.0])
         zam = t['ne_proporcii'] + t['lezhit']
-        s.append(f'{k} | {t["vsego"]} | {t["net_glb"]} | {t["oshibka"]} | {t["proveren"]} | {t["ne_proporcii"]} | {t["lezhit"]} | '
+        s.append(f'{k} | {t["vsego"]} | {t["net_glb"]} | {t["net_razmerov"]} | {t["oshibka"]} | {t["proveren"]} | {t["ne_proporcii"]} | {t["lezhit"]} | '
                  f'{100 * zam / max(t["proveren"], 1):.1f} % | {np.median(n):.2f}, ' + ', '.join(str(int((n > p).sum())) for p in por))
     return '\n'.join(s)
 
