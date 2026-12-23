@@ -132,7 +132,6 @@ services:
       # Taucloud (T-20261223-taucloud, `lib/ratelimit/taucloud.ts`): TAUCLOUD_REAL_IP=1 включает «адрес человека за узлом»; по умолчанию пусто = ВЫКЛ. Список узлов — тот же TAUCLOUD_NODES, что у Caddy.
       - TAUCLOUD_REAL_IP=${TAUCLOUD_REAL_IP:-}
       - TAUCLOUD_NODES=${TAUCLOUD_NODES:-}
-      - TAUCLOUD_IP_HEADER=${TAUCLOUD_IP_HEADER:-}
       - TAUCLOUD_NODE_FACTOR=${TAUCLOUD_NODE_FACTOR:-}
     volumes:
       - remlab-traces:/app/data/traces

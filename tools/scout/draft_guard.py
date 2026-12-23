@@ -125,17 +125,26 @@ def _is_node(ip: str, nodes: list) -> bool:
     return a.version == 4 and any(a in n for n in nodes)
 
 
-def real_ip(xff: str) -> str:
-    """Адрес человека из `X-Forwarded-For`. Выкл. — первое значение (как было). Вкл. — цепочка справа, узлы Taucloud пропускаются, первый не-узел — человек;
-    вся цепочка из узлов — первое значение (адрес узла: счёт идёт с коэффициентом, см. `node_factor`)."""
+def real_ip(xff: str, xreal: str = '') -> str:
+    """Адрес человека. Выкл. (по умолчанию) — первое значение `X-Forwarded-For`, как было. Вкл.: «соединение» — ПОСЛЕДНИЙ адрес цепочки (Caddy кладёт туда адрес, с которого пришли);
+    не из сетей Taucloud — это и есть адрес, заголовки левее и `X-Real-IP` не читаем (снаружи не подделать); из сети Taucloud — справа налево первый не-узел, нет — `X-Real-IP`
+    (адрес и не узел), нет и его — адрес узла (счёт с коэффициентом, см. `node_factor`). Имя заголовка Taucloud не названо — читаем оба."""
     parts = [p.strip() for p in (xff or '').split(',') if p.strip()]
     nodes = _tau_nodes()
     if not nodes or not parts:
         return parts[0] if parts else ''
-    for p in reversed(parts):
+    peer = parts[-1]
+    if not _is_node(peer, nodes):
+        return peer
+    for p in reversed(parts[:-1]):
         if not _is_node(p, nodes):
             return p
-    return parts[0]
+    r = (xreal or '').strip()
+    try:
+        ipaddress.ip_address(r)
+    except ValueError:
+        return peer
+    return peer if _is_node(r, nodes) else r
 
 
 def node_factor(ip: str) -> int:
@@ -147,7 +156,7 @@ def node_factor(ip: str) -> int:
 def limit_key(headers) -> tuple[str, str, str]:
     """(ключ счёта, имя русского входа, способ) запроса. Способ: `ip` | `visitor` | `none` | `app` (ключ `ru:…` пришёл от приложения).
     Адреса нет (внутренний вызов) — пустой ключ: счёта нет, как раньше."""
-    xff = real_ip(headers.get('X-Forwarded-For') or '')
+    xff = real_ip(headers.get('X-Forwarded-For') or '', headers.get('X-Real-IP') or '')
     if not xff:
         return '', '', 'ip'
     if xff.startswith('ru:'):

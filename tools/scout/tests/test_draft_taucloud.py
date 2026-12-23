@@ -1,5 +1,6 @@
 """T-20261223-taucloud: адрес человека за узлом Taucloud в сервисе кадров (то же, что `lib/ratelimit/taucloud.ts`). Выключатель TAUCLOUD_REAL_IP=1, по умолчанию выкл. —
-тогда `real_ip` отдаёт первое значение, лимит «с адреса» не расширяется (как было). Без HTTP-сервера и рендера: чистые функции и счётчик."""
+тогда `real_ip` отдаёт первое значение, лимит «с адреса» не расширяется (как было). Не зависим от имени заголовка: читаем X-Forwarded-For (справа, мимо сетей Taucloud) и
+X-Real-IP — но только если соединение (последний адрес X-Forwarded-For, его ставит Caddy) пришло из сети Taucloud. Без HTTP-сервера и рендера: чистые функции и счётчик."""
 
 import os
 import sys
@@ -14,13 +15,6 @@ import draft_guard as G  # noqa: E402
 NODE, NODE2 = '5.180.47.168', '87.228.32.93'
 
 
-@pytest.fixture
-def tau(monkeypatch):
-    monkeypatch.setenv('TAUCLOUD_REAL_IP', '1')
-    monkeypatch.setenv('TAUCLOUD_NODES', f'{NODE} {NODE2}')
-    monkeypatch.delenv('TAUCLOUD_NODE_FACTOR', raising=False)
-
-
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
     for k in ('TAUCLOUD_REAL_IP', 'TAUCLOUD_NODES', 'TAUCLOUD_NODE_FACTOR'):
@@ -32,12 +26,18 @@ def clean(monkeypatch):
     G._PINNED.clear()
 
 
+@pytest.fixture
+def tau(monkeypatch):
+    monkeypatch.setenv('TAUCLOUD_REAL_IP', '1')
+    monkeypatch.setenv('TAUCLOUD_NODES', f'{NODE} {NODE2}')
+
+
 def test_off_by_default_first_value_as_before(monkeypatch):
     for env in ({}, {'TAUCLOUD_NODES': NODE}, {'TAUCLOUD_REAL_IP': '0', 'TAUCLOUD_NODES': NODE}, {'TAUCLOUD_REAL_IP': 'true', 'TAUCLOUD_NODES': NODE}):
         for k, v in env.items():
             monkeypatch.setenv(k, v)
         assert G.real_ip(f'7.7.7.7, {NODE}') == '7.7.7.7'
-        assert G.real_ip(NODE) == NODE
+        assert G.real_ip(NODE, '6.6.6.6') == NODE
         assert G.real_ip('') == ''
         assert G.node_factor(NODE) == 1
         assert G.limit_key({'X-Forwarded-For': f'7.7.7.7, {NODE}', 'Host': 'remont-lab.online'}) == ('7.7.7.7', '', 'ip')
@@ -48,20 +48,31 @@ def test_off_by_default_first_value_as_before(monkeypatch):
 def test_on_without_nodes_changes_nothing(monkeypatch):
     monkeypatch.setenv('TAUCLOUD_REAL_IP', '1')
     assert G.real_ip(f'7.7.7.7, {NODE}') == '7.7.7.7'
-    assert G.real_ip(NODE) == NODE
+    assert G.real_ip(NODE, '6.6.6.6') == NODE
     assert G.node_factor(NODE) == 1
 
 
-def test_on_human_behind_node(tau):
+def test_connection_from_node_human_from_xff(tau):
     assert G.real_ip(f'9.9.9.9, {NODE}') == '9.9.9.9'
     assert G.real_ip(f'9.9.9.9, {NODE}, {NODE2}') == '9.9.9.9'
-    # клиент дописал чужой адрес слева — берём того, кого видел узел
-    assert G.real_ip(f'6.6.6.6, 9.9.9.9, {NODE}') == '9.9.9.9'
-    assert G.real_ip(f'{NODE}, 9.9.9.9, {NODE2}') == '9.9.9.9'
-    # прямой запрос: Caddy заменил заголовок адресом соединения
+    assert G.real_ip(f'6.6.6.6, 9.9.9.9, {NODE}') == '9.9.9.9'          # клиент дописал слева чужое
+    assert G.real_ip(f'{NODE}, 9.9.9.9, {NODE2}') == '9.9.9.9'          # выдал себя за узел слева
+    assert G.real_ip(f'9.9.9.9, {NODE}', '6.6.6.6') == '9.9.9.9'        # X-Forwarded-For выигрывает у X-Real-IP
+
+
+def test_connection_from_node_only_x_real_ip(tau):
+    assert G.real_ip(NODE, '9.9.9.9') == '9.9.9.9'
+    assert G.real_ip(NODE, '2a02:6b8::1') == '2a02:6b8::1'
+    for bad in ('', '  ', 'not-an-ip', '9.9.9.9, 8.8.8.8', '<script>', NODE2, '999.1.1.1'):
+        assert G.real_ip(NODE, bad) == NODE, bad                       # мусор или узел — остаётся адрес узла
+    assert G.real_ip(f'{NODE}, {NODE2}') == NODE2
+
+
+def test_forgery_from_outside_connection_not_node(tau):
+    assert G.real_ip('8.8.4.4', '6.6.6.6') == '8.8.4.4'                 # прямой запрос: чужой X-Real-IP не читается
     assert G.real_ip('8.8.4.4') == '8.8.4.4'
-    # цепочка целиком из узлов — остаётся адрес узла
-    assert G.real_ip(f'{NODE}, {NODE2}') == NODE
+    assert G.real_ip(f'{NODE}, 8.8.4.4') == '8.8.4.4'                  # цепочка с «узлом» слева, соединение — не узел
+    assert G.real_ip(f'9.9.9.9, {NODE}, 8.8.4.4', NODE2) == '8.8.4.4'
     assert G.real_ip('') == ''
 
 
@@ -71,11 +82,13 @@ def test_nodes_list_networks_mapped_and_garbage(monkeypatch):
     assert len(G._tau_nodes()) == 2
     assert G.real_ip('9.9.9.9, 10.20.30.40') == '9.9.9.9'
     assert G.real_ip('9.9.9.9, ::ffff:5.5.5.5') == '9.9.9.9'
-    assert G.real_ip('9.9.9.9, 11.0.0.1') == '11.0.0.1'  # не узел
+    assert G.real_ip('9.9.9.9, 11.0.0.1') == '11.0.0.1'                 # соединение не из узла
 
 
 def test_limit_key_uses_human_and_ru_key_still_passes(tau):
     assert G.limit_key({'X-Forwarded-For': f'9.9.9.9, {NODE}', 'Host': 'remont-lab.online'}) == ('9.9.9.9', '', 'ip')
+    assert G.limit_key({'X-Forwarded-For': NODE, 'X-Real-IP': '9.9.9.9', 'Host': 'remont-lab.online'}) == ('9.9.9.9', '', 'ip')
+    assert G.limit_key({'X-Forwarded-For': '8.8.4.4', 'X-Real-IP': '9.9.9.9', 'Host': 'remont-lab.online'}) == ('8.8.4.4', '', 'ip')
     k = 'ru:v:' + 'a' * 32
     assert G.limit_key({'X-Forwarded-For': k, 'Host': 'draft:8099'})[::2] == (k, 'app')
     assert G.limit_key({'Host': 'remont-lab.online'}) == ('', '', 'ip')
@@ -92,7 +105,6 @@ def test_node_factor(tau, monkeypatch):
 
 
 def test_limit_allowed_widens_only_for_node_address(tau, monkeypatch):
-    """Лимит с адреса узла шире в 50 раз; с адреса человека — обычный."""
     calls = []
     monkeypatch.setattr(G, 'ip_allowed', lambda ip, kind, now=None, factor=1: calls.append((ip, kind, factor)) or True)
     G.limit_allowed({'X-Forwarded-For': NODE, 'Host': 'remont-lab.online'}, 'render')

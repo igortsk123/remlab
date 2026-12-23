@@ -650,7 +650,7 @@ class H(BaseHTTPRequestHandler):
     def client_ip(self) -> str:
         """Адрес человека. Caddy (без trusted_proxies) кладёт в X-Forwarded-For реальный адрес
         клиента; внутренние вызовы (фоновое задание зовёт себя же) идут без заголовка — пусто."""
-        return real_ip(self.headers.get('X-Forwarded-For') or '')  # выкл. (по умолчанию) — первое значение, как было; Taucloud — см. `draft_guard.real_ip`
+        return real_ip(self.headers.get('X-Forwarded-For') or '', self.headers.get('X-Real-IP') or '')  # выкл. (по умолчанию) — первое значение, как было; Taucloud — см. `draft_guard.real_ip`
 
     def _frame_upload(self, n: int):
         """КАДР ИЗ БРАУЗЕРНОЙ СЦЕНЫ (demo-10, Codex 17.10 п.5): страница грузит каждый вид отдельным запросом — тело = JPEG, имя =

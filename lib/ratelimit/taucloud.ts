@@ -1,18 +1,19 @@
 // Вход через Taucloud (T-20261223-taucloud, план `T-20261223-rf-dostup/plan-dostup-rf.md` § 0): посетитель приходит НЕ напрямую, а через узел Taucloud
-// (список адресов узлов — https://www.taucloud.ru/api/ips-v4, обновляют; копия на 23.12 — `caddy/taucloud-nodes.txt`). Узел расшифровывает TLS и передаёт запрос
-// дальше; без доверия к узлу Caddy ЗАМЕНЯЕТ `X-Forwarded-For` адресом узла, и лимитер видит «одного человека на всю Россию».
+// (список адресов узлов — https://www.taucloud.ru/api/ips-v4; копия с датой снятия — `caddy/taucloud-nodes.txt`, свежий — `python3 tools/ops/taucloud.py uzly`).
+// Узел расшифровывает TLS и передаёт запрос дальше; без доверия к узлу Caddy ЗАМЕНЯЕТ `X-Forwarded-For` адресом узла, и лимитер видит «одного человека на всю Россию».
 //
 // ВЫКЛЮЧАТЕЛЬ — `TAUCLOUD_REAL_IP=1` (по умолчанию выключено: `clientIp` работает ровно как раньше, лимиты по адресу не меняются).
-// Параметры (все — окружение приложения; список узлов один и тот же у Caddy и у приложения, через пробел или запятую):
+// Параметры (окружение приложения; список узлов один и тот же у Caddy и у приложения, через пробел или запятую):
 //   TAUCLOUD_NODES        — адреса/сети узлов Taucloud (IPv4, `a.b.c.d` или `a.b.c.d/n`). Пусто — узлов нет, выключатель ничего не меняет;
-//   TAUCLOUD_IP_HEADER    — заголовок с адресом человека. По умолчанию `x-forwarded-for`. УТОЧНИТЬ: в открытых материалах Taucloud (23.12) имя заголовка в режиме
-//                           terminate не названо — сказано только, что в режиме passthrough заголовка нет и адрес идёт по PROXY protocol на отдельном порту.
-//                           Другой заголовок принимается ТОЛЬКО если запрос пришёл через узел (последний адрес в цепочке X-Forwarded-For — узел), иначе его мог выдумать кто угодно;
-//   TAUCLOUD_NODE_FACTOR  — во сколько раз шире лимит «с адреса», если адрес всё же остался адресом узла (заголовка нет/сломан). Как у SecRep: 80 → 4000, это ×50.
+//   TAUCLOUD_NODE_FACTOR  — во сколько раз шире лимит «с адреса», если адрес всё же остался адресом узла (адреса человека нет). Как у SecRep: 80 → 4000, это ×50.
 //
-// Как берётся адрес человека: цепочка `X-Forwarded-For` читается СПРАВА, адреса узлов Taucloud пропускаются, первый НЕ-узел — человек. Так выдуманный человеком
-// левый конец цепочки («1.2.3.4, <он сам>, узел») ничего не даёт: берётся тот, кого видел узел, а не то, что написал клиент. Прямой запрос (не через узел): Caddy
-// заменил заголовок адресом соединения — цепочка из одного не-узла, берётся он, как раньше. Адреса в журнал не пишем.
+// От имени заголовка не зависим (решение директора 23.12: у Taucloud в открытых материалах оно не названо). Правило такое:
+//   1. «Адрес соединения» — последний адрес в `X-Forwarded-For`: Caddy ВСЕГДА кладёт туда адрес, с которого пришло соединение (чужой заголовок заменяет, а от доверенных узлов дописывает в конец).
+//   2. Соединение НЕ из сетей Taucloud — это и есть адрес человека; `X-Forwarded-For` (левее) и `X-Real-IP` игнорируются: подделать их снаружи нельзя.
+//   3. Соединение из сети Taucloud — человек: справа налево по `X-Forwarded-For` первый адрес не из сетей Taucloud; нет такого — `X-Real-IP` (если это адрес и не узел);
+//      нет и его — остаётся адрес узла (`viaNode`), лимит ×TAUCLOUD_NODE_FACTOR.
+// Остаточный риск (проверить вживую при включении прокси): если узел не ставит ни `X-Forwarded-For`, ни свой `X-Real-IP`, а клиент прислал `X-Real-IP` сам — он пройдёт как адрес человека.
+// Адреса в журнал не пишем.
 
 export type Net4 = { base: number; mask: number };
 
@@ -58,23 +59,23 @@ export function nodeFactor(env = process.env): number {
 }
 
 const list = (v: string | null): string[] => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+/** Похоже на адрес (IPv4 или IPv6), а не на произвольную строку: заголовок приходит от клиента, в ключ счёта пустое и мусор не берём. */
+const looksLikeIp = (s: string): boolean => ipv4ToInt(s) !== null || (/^[0-9a-f:.]{2,45}$/i.test(s) && s.includes(":"));
 
-/** Адрес человека при включённом выключателе: `null` — выключено, узлов нет или адреса нет вовсе (тогда работает прежний путь).
- *  `viaNode` — адрес остался адресом узла (цепочка целиком из узлов): человека определить нельзя. */
+/** Адрес человека при включённом выключателе: `null` — выключено, узлов нет или `X-Forwarded-For` нет вовсе (тогда работает прежний путь).
+ *  `viaNode` — адрес остался адресом узла: человека определить нельзя. */
 export function taucloudClient(h: Headers, env = process.env): { ip: string; viaNode: boolean } | null {
   if (!taucloudOn(env)) return null;
   const nodes = parseNodes(env.TAUCLOUD_NODES);
   if (nodes.length === 0) return null;
   const chain = list(h.get("x-forwarded-for"));
   if (chain.length === 0) return null;
-  const header = (env.TAUCLOUD_IP_HEADER ?? "x-forwarded-for").trim().toLowerCase() || "x-forwarded-for";
-  if (header !== "x-forwarded-for") {
-    // свой заголовок — только если запрос пришёл через узел
-    const own = list(h.get(header))[0];
-    if (own && isNodeIp(chain[chain.length - 1]!, nodes) && !isNodeIp(own, nodes)) return { ip: own, viaNode: false };
-  }
-  for (let i = chain.length - 1; i >= 0; i--) {
+  const peer = chain[chain.length - 1]!;
+  if (!isNodeIp(peer, nodes)) return { ip: peer, viaNode: false }; // соединение не от узла: адрес соединения, заголовки не читаем
+  for (let i = chain.length - 2; i >= 0; i--) {
     if (!isNodeIp(chain[i]!, nodes)) return { ip: chain[i]!, viaNode: false };
   }
-  return { ip: chain[0]!, viaNode: true };
+  const real = (h.get("x-real-ip") ?? "").trim();
+  if (real && looksLikeIp(real) && !isNodeIp(real, nodes)) return { ip: real, viaNode: false };
+  return { ip: peer, viaNode: true };
 }
