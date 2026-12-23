@@ -85,7 +85,7 @@ def test_shema_svezhaya_pustaya():
 # ── Proverki с поддельным sh ──
 
 class Sh:
-    def __init__(self, env_test=ENV_TEST, zhivaya=SHEMA, svezhaya=SHEMA, init_rc=0, pw_out="  14 passed (12.0s)\n", pw_rc=0, pw_exc=None):
+    def __init__(self, env_test=ENV_TEST, zhivaya=SHEMA, svezhaya=SHEMA, init_rc=0, pw_out="  15 passed (12.0s)\n", pw_rc=0, pw_exc=None):
         self.calls, self.env_test, self.zh, self.sv, self.init_rc, self.pw_out, self.pw_rc, self.pw_exc = [], env_test, zhivaya, svezhaya, init_rc, pw_out, pw_rc, pw_exc
 
     def __call__(self, args, inp=None, env=None, timeout=600, cwd=None):
@@ -224,10 +224,10 @@ def test_brauzer_kuka_v_okruzhenii_no_ne_v_itoge(mir):
     assert os.readlink(mir["rel"] / "node_modules") == str(mir["nm"])
 
 
-@pytest.mark.parametrize("out,rc", [("  14 passed\n", 1), ("", 0), ("  14 passed\n  1 flaky\n", 0),
+@pytest.mark.parametrize("out,rc", [("  15 passed\n", 1), ("", 0), ("  15 passed\n  1 flaky\n", 0),
                                     # Я2: код 0, но прошло мало или что-то пропущено — не зелёный
-                                    ("  8 skipped\n", 0), ("  1 passed\n", 0), ("  0 passed, 8 skipped\n", 0), ("  13 passed\n", 0),
-                                    ("  14 passed\n  1 skipped\n", 0), ("  14 passed\n  2 did not run\n", 0), ("  14 passed\n  1 interrupted\n", 0)])
+                                    ("  8 skipped\n", 0), ("  1 passed\n", 0), ("  0 passed, 8 skipped\n", 0), ("  14 passed\n", 0),
+                                    ("  15 passed\n  1 skipped\n", 0), ("  15 passed\n  2 did not run\n", 0), ("  15 passed\n  1 interrupted\n", 0)])
 def test_brauzer_krasnyj(mir, out, rc):
     assert P(mir, Sh(pw_out=out, pw_rc=rc)).brauzer()[0] is False
 
@@ -387,3 +387,80 @@ def test_ya6v_papka_node_modules_v_vypuske_otkaz(mir):
     sh = Sh()
     ok, t = P(mir, sh).brauzer()
     assert not ok and "не ссылка" in t and sh.calls == []
+
+
+# ── Г1 красный 23.12: браузеры из stend.env, набор под стенд «только /try», исключения по снимку прода ──
+
+def test_brauzer_put_k_brauzeram_iz_stend_env(mir):
+    mir["okr"]["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/remlab-test/pw/ms-playwright"
+    sh = Sh()
+    ok, t = P(mir, sh).brauzer()
+    assert ok, t
+    assert sh.calls[0][1]["PLAYWRIGHT_BROWSERS_PATH"] == "/opt/remlab-test/pw/ms-playwright", "иначе Playwright ищет браузеры в HOME стенда"
+
+
+def test_brauzer_put_k_brauzeram_otnositelnyj(mir):
+    mir["okr"]["PLAYWRIGHT_BROWSERS_PATH"] = "pw/ms-playwright"
+    sh = Sh()
+    ok, t = P(mir, sh).brauzer()
+    assert not ok and "PLAYWRIGHT_BROWSERS_PATH" in t and sh.calls == []
+
+
+def test_brauzer_bez_puti_k_brauzeram_ne_peredayot(mir):
+    sh = Sh()
+    assert P(mir, sh).brauzer()[0]
+    assert "PLAYWRIGHT_BROWSERS_PATH" not in sh.calls[0][1]
+
+
+def test_nabor_brauzera_pod_stend_tolko_try():
+    root = TE.parents[1]
+    cfg = (root / "playwright.stend.config.ts").read_text()
+    pk, d375 = cfg.split('name: "375"')
+    assert '"**/e2e/smoke.spec.ts"' not in cfg and "e2e/smoke.spec.ts" not in G.FAJLY_BRAUZERA, \
+        "smoke — для старого сайта: на стенде «только /try» 5 из 6 падают на любом выпуске"
+    assert '"**/e2e/stend/*.pk.ts"' in pk and "*.pk.ts" not in d375, "закрытый контур — только на ПК"
+    s = (root / "e2e" / "stend" / "stranicy.stend.ts").read_text()
+    assert 'STRANICY = ["/", "/try", "/demo/", "/privacy"]' in s, "/calc на новом проде нет"
+    z = (root / "e2e" / "stend" / "zakryto.pk.ts").read_text()
+    testov = z.count("\ntest(") + 3 * z.count('for (const put of ["/calc", "/rooms", "/lab"])')
+    assert testov == 7 and G.BRAUZER_MIN == 4 * 2 + testov, "BRAUZER_MIN = все тесты набора (Я2): 4 страницы × 2 + 7 на ПК"
+
+
+def test_sverka_dlinnyj_spisok_i_eshchyo_n():
+    dop = "".join(f"NOVOE_{i}=x\n" for i in range(11))
+    ok, t = G.sverit_env(G.imena(ENV_PROD + dop), G.imena(ENV_TEST), ISKL)
+    assert not ok and "NOVOE_6 и ещё 3" in t, "список режется на 8 — сколько ещё, видно"
+
+
+PROD_2312 = ("AI_PROVIDER=gateway\nCONTACT_RETENTION_DAYS=\nEXTRACT_MODEL=openai/gpt-4o-mini\nLEADS_ADMIN_TG_CHAT_ID=123\n"
+             "LEADS_RETENTION_DAYS=\nLEADS_SMTP_PASS=p\nLEADS_SMTP_USER=u\nPARSE_PROXY_URLS=http://u:p@h:1\n"
+             "PAID_DAILY_CAP_GEN=200\nPAID_DAILY_CAP_PARSE=500\nTRIAL_WORKER_TOKEN=t\n")
+TEST_2312 = ("AI_PROVIDER=gateway\nCONTACT_RETENTION_DAYS=\nEXTRACT_MODEL=openai/gpt-4o-mini\n"
+             "APP_URL=https://192.168.0.44:8443\nHOME=/root\nTRIAL_WORKER_SINGLE=1\nTRIAL_WORKER_TOKENS=dev-stend=ab\n"
+             "PAID_DAILY_CAP_GEN=1\nPAID_DAILY_CAP_PARSE=1\n")
+
+
+def test_sverka_snimok_23_12_zelenyj_po_isklyucheniyam():
+    ok, t = G.sverit_env(G.imena(ENV_PROD + PROD_2312), G.imena(ENV_TEST + TEST_2312), ISKL)
+    assert ok, t
+
+
+@pytest.mark.parametrize("imya", ["AI_PROVIDER", "EXTRACT_MODEL", "CONTACT_RETENTION_DAYS"])
+def test_sverka_nastrojki_kak_na_prode_ne_isklyucheny(imya):
+    # несекретные настройки стенд берёт как прод (compose), а не прячет исключением: нет на стенде — красный
+    test = "".join(s + "\n" for s in TEST_2312.splitlines() if not s.startswith(imya + "="))
+    ok, t = G.sverit_env(G.imena(ENV_PROD + PROD_2312), G.imena(ENV_TEST + test), ISKL)
+    assert not ok and imya in t
+
+
+def test_compose_nastrojki_kak_na_prode():
+    c = (TE / "compose.yml").read_text()
+    for x in ("AI_PROVIDER", "EXTRACT_MODEL", "CONTACT_RETENTION_DAYS"):
+        assert f"- {x}=${{{x}:-}}" in c, x
+
+
+def test_isklyucheniya_s_prichinoj():
+    pr = ISKL["prichiny"]
+    for k in ("tolko_prod", "tolko_test", "flag_raznye", "flag_otkrytye"):
+        for p in ISKL.get(k, []):
+            assert str(pr.get(p, "")).strip(), f"{k}: {p} — без причины"

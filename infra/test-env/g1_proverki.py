@@ -30,9 +30,11 @@ SNIMOK_MAKS_S = 30 * 86400
 BRAUZER_S = 600
 SVERKA_BD = "remlab_g1_sverka"
 # Я2 (приёмка r5): сколько тестов браузера должно ПРОЙТИ — число живёт здесь, в установленной копии, а не в выпуске под проверкой
-# (иначе `test.skip` в кандидате дал бы зелёное): 4 страницы `e2e/stend/stranicy.stend.ts` + 3 из `e2e/smoke.spec.ts`, × проекты ПК и 375.
-BRAUZER_MIN = 14
-FAJLY_BRAUZERA = ("playwright.stend.config.ts", "e2e/stend", "e2e/smoke.spec.ts", "e2e/cookies-seen.json")
+# (иначе `test.skip` в кандидате дал бы зелёное): 4 страницы `e2e/stend/stranicy.stend.ts` × проекты ПК и 375 (8) + 7 проверок
+# `e2e/stend/zakryto.pk.ts` только на ПК. `e2e/smoke.spec.ts` здесь нет: он для старого сайта (лендинг, /calc, /rooms, /lab), а стенд
+# отдаёт Caddyfile нового прода «только /try» (Г1 красный 23.12: 5 из 6 smoke и /calc — 404 на любом выпуске).
+BRAUZER_MIN = 15
+FAJLY_BRAUZERA = ("playwright.stend.config.ts", "e2e/stend", "e2e/cookies-seen.json")
 # Я5 (приёмка r5): тип — format_type (vector(1536), enum по имени, а не «USER-DEFINED»); ограничения — pg_get_constraintdef
 # (PK, UNIQUE, CHECK, FK); последовательности; значения enum по порядку
 SQL_SHEMA = ("SELECT 'c|'||c.relname||'|'||a.attname||'|'||format_type(a.atttypid, a.atttypmod)||'|'||"
@@ -69,6 +71,10 @@ def _pod(spisok, imya) -> bool:
     return any(re.fullmatch(p, imya) for p in spisok)
 
 
+def _spisok(xs: list[str], n: int = 8) -> str:
+    return ", ".join(xs[:n]) + (f" и ещё {len(xs) - n}" if len(xs) > n else "")
+
+
 def sverit_env(prod: dict, test: dict, iskl: dict) -> tuple[bool, str]:
     tp, tt = set(prod["imena"]), set(test["imena"])
     tolko_p = sorted(x for x in tp - tt if not _pod(iskl.get("tolko_prod", []), x))
@@ -77,11 +83,11 @@ def sverit_env(prod: dict, test: dict, iskl: dict) -> tuple[bool, str]:
     flagi = sorted(x for x in tp & tt if (x in fp or x in ft) and fp.get(x) != ft.get(x) and not _pod(iskl.get("flag_raznye", []), x))
     chto = []
     if tolko_p:
-        chto.append("только на проде: " + ", ".join(tolko_p[:8]))
+        chto.append("только на проде: " + _spisok(tolko_p))
     if tolko_t:
-        chto.append("только на стенде: " + ", ".join(tolko_t[:8]))
+        chto.append("только на стенде: " + _spisok(tolko_t))
     if flagi:
-        chto.append("флаги разные: " + ", ".join(f"{x} {fp.get(x, '—')}≠{ft.get(x, '—')}" for x in flagi[:8]))
+        chto.append("флаги разные: " + _spisok([f"{x} {fp.get(x, '—')}≠{ft.get(x, '—')}" for x in flagi]))
     if chto:
         return False, "; ".join(chto)
     return True, f"имён {len(tt)}, флагов {len(set(fp) | set(ft))} — совпало (исключения по списку)"
@@ -177,6 +183,11 @@ class Proverki:
         tok = self.okr.get("TEST_ACCESS_TOKEN", "")
         if not tok:
             return False, "не проверено: нет личной ссылки стенда"
+        # браузеры — по PLAYWRIGHT_BROWSERS_PATH из stend.env (README); stend.env не в окружении службы — без проброса Playwright
+        # искал их в HOME стенда и падал «Executable doesn't exist» (Г1 красный 23.12)
+        bp = self.okr.get("PLAYWRIGHT_BROWSERS_PATH", "")
+        if bp and not os.path.isabs(bp):
+            return False, "не проверено: PLAYWRIGHT_BROWSERS_PATH в stend.env — не абсолютный путь"
         ust_cfg = self.ust / "playwright.stend.config.ts"
         if not ust_cfg.is_file():
             return False, f"не проверено: нет установленного {ust_cfg}"
@@ -196,6 +207,8 @@ class Proverki:
             t.symlink_to(nm)
             os.replace(t, link)
         okr = {"STEND_BASE_URL": self.okr.get("TEST_PUBLIC_URL") or "https://192.168.0.44:8443", "STEND_KUKA": tok, "CI": "1"}
+        if bp:
+            okr["PLAYWRIGHT_BROWSERS_PATH"] = bp
         try:
             r = self.sh([str(pw), "test", "-c", str(cfg)], env=okr, timeout=BRAUZER_S, cwd=str(self.rel))
         except subprocess.TimeoutExpired:

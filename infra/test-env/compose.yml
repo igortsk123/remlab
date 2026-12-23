@@ -94,7 +94,11 @@ services:
       - TRIAL_WORKER_SINGLE=1
       - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-50}
       - TRIAL_QUEUE_MAX=${TRIAL_QUEUE_MAX:-5}
-      # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_*, MANAGER_TG_*, TRIAL_OWN_KEY, MESH_REVIEW_*, INTERNAL_API_TOKEN, PARSE_PROXY_URLS
+      # Г1 (снимок прода 23.12): несекретные настройки — как на проде; значения кладёт директор в stend.env (пусто = как пусто на проде)
+      - AI_PROVIDER=${AI_PROVIDER:-}
+      - EXTRACT_MODEL=${EXTRACT_MODEL:-}
+      - CONTACT_RETENTION_DAYS=${CONTACT_RETENTION_DAYS:-}
+      # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_KEY, MESH_REVIEW_*, INTERNAL_API_TOKEN, PARSE_PROXY_URLS
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial

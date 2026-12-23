@@ -23,7 +23,9 @@ export default defineConfig({
   reporter: [["line"]],
   use: { baseURL: base, ignoreHTTPSErrors: true, trace: "off", storageState },
   projects: [
-    { name: "pk", testMatch: ["**/e2e/stend/*.stend.ts", "**/e2e/smoke.spec.ts"], use: { ...devices["Desktop Chrome"] } },
+    // ПК: страницы + закрытый контур нового прода (`*.pk.ts`: запросы без браузера — на 375 дали бы то же второй раз).
+    // e2e/smoke.spec.ts — для старого сайта, идёт в CI на локальном сервере; стенд отдаёт Caddyfile нового прода «только /try».
+    { name: "pk", testMatch: ["**/e2e/stend/*.stend.ts", "**/e2e/stend/*.pk.ts"], use: { ...devices["Desktop Chrome"] } },
     { name: "375", testMatch: ["**/e2e/stend/*.stend.ts"], use: { ...devices["Desktop Chrome"], viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true } },
   ],
 });
