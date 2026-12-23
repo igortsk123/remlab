@@ -996,6 +996,24 @@ def test_render_default_sni_main_address():
     assert "\tdefault_sni 192.168.0.44\n" in g + "\n", "без default_sni вход по IP за пробросом Docker — TLS alert"
 
 
+def test_render_trusts_nobody_by_default_and_nodes_from_env():
+    """Taucloud на стенде: как в боевых Caddyfile — доверие `X-Forwarded-For` только адресам из TAUCLOUD_NODES, по умолчанию 192.0.2.1/32 (никто)."""
+    g = R.render().split("\n}\n", 1)[0] + "\n}\n"
+    assert "\tservers {\n\t\ttrusted_proxies static {$TAUCLOUD_NODES:192.0.2.1/32}\n\t}\n" in g, g
+
+
+def test_compose_passes_taucloud_switches_default_off():
+    c = compose_config()
+    app = c["services"]["app"]["environment"]
+    for k in ("TAUCLOUD_REAL_IP", "TAUCLOUD_NODES", "TAUCLOUD_IP_HEADER", "TAUCLOUD_NODE_FACTOR"):
+        assert k in app and app[k] in ("", None), (k, app.get(k), "по умолчанию выключено/пусто — стенд ведёт себя как раньше")
+    assert c["services"]["caddy"]["environment"]["TAUCLOUD_NODES"] == "192.0.2.1/32"
+    c = compose_config(env={**ENV, "TAUCLOUD_REAL_IP": "1", "TAUCLOUD_NODES": "10.0.2.100", "TAUCLOUD_IP_HEADER": "xff"})
+    app = c["services"]["app"]["environment"]
+    assert (app["TAUCLOUD_REAL_IP"], app["TAUCLOUD_NODES"], app["TAUCLOUD_IP_HEADER"]) == ("1", "10.0.2.100", "xff")
+    assert c["services"]["caddy"]["environment"]["TAUCLOUD_NODES"] == "10.0.2.100"  # Caddy и приложение получают один список из stend.env
+
+
 @needs_caddy
 def test_ip_without_sni_behind_docker_gets_certificate(tmp_path):
     """Как у владельца: по IP (браузер не шлёт SNI), а Caddy видит другой локальный адрес (у стенда — адрес контейнера за

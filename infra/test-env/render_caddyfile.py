@@ -132,7 +132,10 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
     # default_sni: владелец открывает сайт по IP — браузер не шлёт SNI, а Caddy за пробросом rootless-Docker видит свой адрес
     # контейнера (172.x), не 192.168.0.44, и без имени не находит сертификат → «TLS alert internal error» (первый запуск 22.12)
     sni = urlsplit((adresa or ADRESA)[0]).hostname
-    glob = f"{{\n\tadmin off\n\tauto_https disable_redirects\n\tskip_install_trust\n\tdefault_sni {sni}\n}}\n"
+    # `servers { trusted_proxies … }` — как в боевых файлах: Caddy доверяет `X-Forwarded-For` только от адресов из TAUCLOUD_NODES (по умолчанию — никому). На стенде в роли «узла»
+    # можно назначить адрес, с которого приходит запрос (его видно в журнале Caddy как remote_ip) — и проверить код адреса посетителя целиком (dlya-vykladki.md, «проверка на тесте до прода»).
+    glob = ("{\n\tadmin off\n\tauto_https disable_redirects\n\tskip_install_trust\n\tdefault_sni " + sni + "\n"
+            "\tservers {\n\t\ttrusted_proxies static {$TAUCLOUD_NODES:192.0.2.1/32}\n\t}\n}\n")
     out = [
         "# СОБРАНО infra/test-env/render_caddyfile.py из caddy/Caddyfile.rem-lab — руками не править (тест = тот же файл, объявленные отличия — в шапке скрипта).\n",
         glob, "\n", "".join(s + "\n" for s in sn), STUB, "\n", GATE, "\n",

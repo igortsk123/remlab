@@ -26,6 +26,8 @@ services:
     environment:
       - TEST_ACCESS_TOKEN=${TEST_ACCESS_TOKEN:?нет TEST_ACCESS_TOKEN — личная ссылка (stend.sh ссылка)}
       - TEST_ACCESS_EXPIRES=${TEST_ACCESS_EXPIRES:?нет TEST_ACCESS_EXPIRES — срок ссылки, секунды Unix}
+      # Taucloud (T-20261223-taucloud): доверенные адреса узлов для `trusted_proxies` Caddy; не задано — 192.0.2.1/32 (TEST-NET-1), то есть никто. Значение — из stend.env.
+      - TAUCLOUD_NODES=${TAUCLOUD_NODES:-192.0.2.1/32}
     volumes:
       - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/Caddyfile:/etc/caddy/Caddyfile:ro
       - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/certs:/certs:ro
@@ -70,6 +72,11 @@ services:
       - APP_VERSION=${APP_VERSION:?нет APP_VERSION — SHA коммита выпуска}
       - DATABASE_URL=postgres://remlab:${POSTGRES_PASSWORD:?нет POSTGRES_PASSWORD}@db:5432/remlab
       # А6: публичные адреса приложения — адрес стенда с портом (Host/Origin сверяются с ним, куки Secure)
+      # Taucloud: выключатель и список узлов — те же имена, что на проде; не заданы в stend.env — выключено, поведение прежнее
+      - TAUCLOUD_REAL_IP=${TAUCLOUD_REAL_IP:-}
+      - TAUCLOUD_NODES=${TAUCLOUD_NODES:-}
+      - TAUCLOUD_IP_HEADER=${TAUCLOUD_IP_HEADER:-}
+      - TAUCLOUD_NODE_FACTOR=${TAUCLOUD_NODE_FACTOR:-}
       - APP_URL=${TEST_PUBLIC_URL:-https://192.168.0.44:8443}
       - TRACE_PUBLIC_BASE_URL=${TEST_PUBLIC_URL:-https://192.168.0.44:8443}
       - TRACE_DIR=/app/data/traces
