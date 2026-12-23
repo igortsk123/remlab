@@ -1670,9 +1670,11 @@ def agent_step(ctx: Ctx) -> int:
                 # Повтор записи стенда (Z101): `PZ.env_agenta()` — заглушка вместо `claude` и счётчика лимита; режим выкл — пусто, как было.
                 p = subprocess.Popen(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **PZ.env_agenta()), stdout=out, stderr=subprocess.STDOUT,
                                      start_new_session=True)
+                zapisat_runner(ctx, p)                          # pid раннера на диск: следующая попытка задания (аренда потеряна, воркер убит) остановит осиротевший
                 _AGENTS_LIVE.append(p)                          # агент фоном: его SIGTERM-обработчик гасит и эту (отдельную) группу — иначе `claude` остался бы
                 try:
-                    rc = wait_agent(ctx, p, agent_srok_s(), t_a)
+                    with _sigterm_gasit_agenta():
+                        rc = wait_agent(ctx, p, agent_srok_s(), t_a)
                 finally:
                     with contextlib.suppress(ValueError):
                         _AGENTS_LIVE.remove(p)
@@ -1680,6 +1682,67 @@ def agent_step(ctx: Ctx) -> int:
         stop.set()
     ctx.t['agent'] = round(time.time() - t0 - ctx.t.get('slot_wait', 0.0), 1)
     return rc
+
+
+RUNNER_PID = 'agent-runner.json'                               # `etazhi/agent-runner.json`: {pid, t0, run} — раннер агента, запущенный `agent_step` (своя сессия: смерть процесса задания его НЕ убивает)
+
+
+def zapisat_runner(ctx, p) -> None:
+    """Номер группы раннера агента — на диск. 23.12 (тур DnteKcq2…): пропал DNS, аренда потеряна, воркер убил процесс задания, а раннер (своя сессия) дочитал лист и дописал ответ и
+    `table.tsv` в `run/` уже НОВОЙ попытки — та перенесла `run/` в сторону, новый раннер отказал «уже есть table.tsv». Сбой записи — только журнал."""
+    try:
+        _atomic(Path(ctx.root) / RUNNER_PID, json.dumps({'pid': p.pid, 't0': time.time(), 'run': str(ctx.run)}))
+    except OSError as e:
+        log(f'агент: pid раннера не записан — {e}')
+
+
+def _runner_zhiv(pid, run) -> bool:
+    """Жив ли раннер агента с этим pid И этой папкой выхода: kill 0 + cmdline из /proc (pid мог достаться чужому процессу). Нет /proc — по kill 0."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
+        return False
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    try:
+        cmd = Path(f'/proc/{pid}/cmdline').read_bytes()
+    except OSError:
+        return True
+    return RUNNER.encode() in cmd and str(run).encode() in cmd
+
+
+def staryj_runner_stop(ctx) -> int | None:
+    """Раннер прошлой попытки этого задания ещё жив (воркер убит, а он в своей сессии дочитывает) — остановить его группу ДО переноса `run/` в сторону. → pid или None."""
+    rec = _json(Path(ctx.root) / RUNNER_PID)
+    pid = rec.get('pid') if isinstance(rec, dict) else None
+    if not _runner_zhiv(pid, ctx.run):
+        return None
+    stop_group_pid(pid, grace_s=10.0)
+    log(f'повтор: раннер прошлой попытки (pid {pid}) ещё работал — остановлен до переноса, дописать в новую run/ он не успеет')
+    return pid
+
+
+@contextlib.contextmanager
+def _sigterm_gasit_agenta():
+    """SIGTERM процессу задания (воркер потерял аренду / останов службы) гасит и раннер агента: он в отдельной сессии и сам бы жил дальше, жёг подписку и писал в `run/`.
+    Свой обработчик только если сигнал не занят (у `agent-fon` свой `_fon_sigterm`) и мы в главном потоке; выход — прежний обработчик на место."""
+    prev, ustanovlen = None, False
+    try:
+        if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) in (signal.SIG_DFL, None):
+            def gasit(signum, frame):
+                for pr in list(_AGENTS_LIVE):
+                    with contextlib.suppress(Exception):
+                        stop_group(pr, grace_s=5.0)
+                raise SystemExit(143)
+            prev = signal.signal(signal.SIGTERM, gasit)
+            ustanovlen = True
+    except (ValueError, OSError):
+        ustanovlen = False
+    try:
+        yield
+    finally:
+        if ustanovlen:
+            signal.signal(signal.SIGTERM, prev if prev is not None else signal.SIG_DFL)
 
 
 def agent_srok_s(env=None) -> float:
@@ -1926,6 +1989,7 @@ def nezakonchennyj_v_storonu(ctx) -> Path | None:
     с чистой `run/`. Ответ есть (сбой был позже) — не трогаем: второй раз не читаем."""
     if otvet_gotov(ctx.opus):
         return None
+    staryj_runner_stop(ctx)                                     # осиротевший раннер (аренда потеряна 23.12) — до переноса, иначе допишет в новую `run/`
     dest = _run_v_storonu(ctx, RUN_BROSHENO)
     if dest:
         log(f'повтор: прошлая попытка ответа не дала — написанное в {dest.name}, агент идёт заново')
