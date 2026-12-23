@@ -741,3 +741,51 @@ def test_alarm_send_attempt_is_caught_by_guard(monkeypatch, trevogi_popen):
     U.vhod_alarm('[тест] учётка x: сторож')
     assert len(trevogi_popen) == 1 and trevogi_popen[0][-1] == '[тест] учётка x: сторож'          # попытка поймана, ничего настоящего не запущено
     trevogi_popen.clear()                                                                         # проверка сама забирает запись, иначе тест упал бы по правилу сторожа
+
+
+# ── Z120: отказ учёток для ОДНОГО помеченного задания (живая проверка «ушло на API», владелец TG 4901: текущий /try ломаться не должен) ──
+
+
+def zapret(zid="J7", t=NOW, why="Z120 проба", name=None):
+    Path(name or U.otkaz_zadanij_file()).write_text(json.dumps({zid: {"t": t, "why": why}}), encoding="utf-8")
+
+
+def test_otkaz_zadaniya_viden_tolko_pomechennomu_zadaniyu():
+    zapret("J7")
+    r = U.pick(rules(("a", "b", "c")), env={"TRIAL_OPUS_ZADANIE": "J7"}, run=Fake(NUMS3), now=NOW)
+    assert r["blocked"] and r["order"] == [] and set(r["skipped"]) == {"a", "b", "c"}
+    assert all(v.startswith("проба отказа для задания J7: Z120 проба") for v in r["skipped"].values())
+    for env in ({"TRIAL_OPUS_ZADANIE": "J8"}, {"TRIAL_OPUS_ZADANIE": ""}, {}):                      # другое задание, пустой номер, нет номера (экзамен, мерка, ворота) — как обычно
+        r2 = U.pick(rules(("a", "b", "c")), env=env, run=Fake(NUMS3), now=NOW)
+        assert not r2["blocked"] and r2["order"] and not r2["skipped"], env
+
+
+def test_otkaz_zadaniya_ne_zovet_claude_ne_pishet_karantin_i_vhod_a_chuzhoj_vyzov_idet_po_uchetke():
+    zapret("J7")
+    f = Fake(NUMS3, {n: ok_out for n in "abc"})
+    rc, out, err = U.run_claude(["-p"], "x", rules(("a", "b", "c")), env={"TRIAL_OPUS_ZADANIE": "J7"}, run=f, now=NOW)
+    assert rc == 1 and f.calls == [] and U.otvet_net_uchetki(out)                                  # учётки не зовутся, ответ «нет запаса» → /try уйдёт на API
+    assert U.karantin_marked(rules(), NOW + 1) == {} and U.vhod_marked(rules(), NOW + 1) == {}     # боевые пометки не поставлены
+    g = Fake(NUMS3, {n: ok_out for n in "abc"})
+    rc2, out2, err2 = U.run_claude(["-p"], "x", rules(("a", "b", "c")), env={"TRIAL_OPUS_ZADANIE": "J8"}, run=g, now=NOW)       # чужое задание в тот же час
+    assert rc2 == 0 and [c[0] for c in g.calls] == ["a"]
+
+
+def test_otkaz_zadaniya_ne_dejstvuet_bez_metki_po_sroku_i_pri_bitom_fajle():
+    env = {"TRIAL_OPUS_ZADANIE": "J7"}
+    assert U.otkaz_zadaniya(env, NOW) is None                                                       # файла нет
+    zapret("J7", t=NOW)
+    assert U.otkaz_zadaniya(env, NOW + U.OTKAZ_ZADANIJ_TTL_S - 1) and U.otkaz_zadaniya(env, NOW + U.OTKAZ_ZADANIJ_TTL_S + 1) is None    # живёт час
+    Path(U.otkaz_zadanij_file()).write_text("{не json", encoding="utf-8")
+    assert U.otkaz_zadaniya(env, NOW) is None
+    Path(U.otkaz_zadanij_file()).write_text("[1, 2]", encoding="utf-8")
+    assert U.otkaz_zadaniya(env, NOW) is None
+    Path(U.otkaz_zadanij_file()).write_text(json.dumps({"J7": "не запись"}), encoding="utf-8")
+    assert U.otkaz_zadaniya(env, NOW) is None
+
+
+def test_net_uchetok_dlya_pomechennogo_zadaniya_nachalo_zadaniya_idet_na_api():
+    zapret("J7")                                                                                    # api_opus.otmetit_zadanie зовёт net_uchetok при старте задания
+    real = U.net_uchetok.__wrapped__                                                                # conftest подменяет net_uchetok на «есть»; настоящая — через __wrapped__
+    assert "проба отказа для задания J7" in real(rules(("a", "b", "c")), {"TRIAL_OPUS_ZADANIE": "J7"}, Fake(NUMS3), NOW)
+    assert real(rules(("a", "b", "c")), {"TRIAL_OPUS_ZADANIE": "J8"}, Fake(NUMS3), NOW) is None

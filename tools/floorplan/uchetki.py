@@ -347,6 +347,32 @@ def blocked_best(states: list[dict], th: tuple[int, int, int, int]) -> dict:
     return min(ok, key=until)
 
 
+OTKAZ_ZADANIJ_TTL_S = 3600
+
+
+def otkaz_zadanij_file() -> str:
+    return os.path.join(os.path.dirname(os.path.expanduser(os.environ.get('UCHETKI_LOG') or LOG_DEFAULT)), 'otkaz-zadanij.json')
+
+
+def otkaz_zadaniya(env=None, now: float | None = None) -> str | None:
+    """Живая проверка «все учётки отказали → API» на ОДНОМ настоящем задании (Z120, владелец TG 4901: текущий /try ломаться не должен). Файл `otkaz-zadanij.json` рядом с журналом:
+    `{"<номер задания>": {"t": время, "why": причина}}`. Вызов, чьё окружение несёт этот номер (`TRIAL_OPUS_ZADANIE` — его ставит воркер задания; у экзаменов, мерок, ворот и чужих
+    заданий его нет или другой), видит «учёток нет» — дальше всё как при настоящем отказе: задание идёт по API. Карантин, пометки входа, рубильник и сами учётки НЕ трогаются.
+    Метка живёт час и безвредна без номера; нет файла, битый файл, нет номера — None. → причина или None."""
+    env = os.environ if env is None else env
+    zid = str(env.get('TRIAL_OPUS_ZADANIE') or '').strip()
+    if not zid:
+        return None
+    try:
+        with open(otkaz_zadanij_file(), encoding='utf-8') as f:
+            rec = json.load(f).get(zid)
+        if not isinstance(rec, dict) or (time.time() if now is None else now) - float(rec.get('t') or 0) > OTKAZ_ZADANIJ_TTL_S:
+            return None
+        return 'проба отказа для задания %s: %s' % (zid, str(rec.get('why') or 'Z120')[:100])
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
 def pick(rules: dict | None = None, env=None, run=subprocess.run, now: float | None = None) -> dict:
     """Выбор перед вызовом. → {'order': [имена подходящих], 'best': состояние лучшей, 'skipped', 'zapasy', 'states', 'blocked': bool}. Нет ответивших — NoAccount."""
     rules = rules or load_rules()
@@ -364,6 +390,11 @@ def pick(rules: dict | None = None, env=None, run=subprocess.run, now: float | N
     for n in [n for n in order if n in kar]:
         order.remove(n)
         skipped[n] = '%s: %s (с %s UTC)' % (KARANTIN_SKIP, kar[n].get('why') or 'сбой', time.strftime('%H:%M', time.gmtime(float(kar[n]['t']))))
+    otk = otkaz_zadaniya(env, now)                      # живая проверка Z120: «учёток нет» только для помеченного задания, остальные вызовы и сами учётки не затронуты
+    if otk:
+        for n in order:
+            skipped[n] = otk
+        order = []
     blocked = not order
     best = blocked_best(states, th) if blocked else next(s for s in states if s['name'] == order[0])
     return {'order': order, 'best': best, 'skipped': skipped, 'zapasy': zapasy(states), 'states': states, 'blocked': blocked}

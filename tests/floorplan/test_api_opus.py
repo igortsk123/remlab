@@ -737,3 +737,44 @@ def test_quarantine_alarm_from_test_goes_to_tmp_file_not_to_director(monkeypatch
     assert U.karantin_mark('a', 'подписка не оплачена (past due)', {}, 1_800_000_000.0, alarm=True) is True
     assert 'учётка a: подписка не оплачена' in open(os.environ['TRIAL_TREVOGA_FILE'], encoding='utf-8').read()
     assert trevogi_popen == []
+
+
+# ── Z120: живая проверка на одном задании — отказ только у помеченного, остальные задания идут по подписке (владелец TG 4901) ──
+
+
+def _pomechennoe_zadanie(monkeypatch, tmp_path, zid, otmechennoe="J1"):
+    """main_claude настоящим перебором (`_RUN_CLAUDE`), учётки подделаны: считаем, кого позвали. Метка отказа стоит на задании `otmechennoe`, идёт задание `zid`."""
+    from types import SimpleNamespace as NS
+    (tmp_path / "otkaz-zadanij.json").write_text(json.dumps({otmechennoe: {"t": 1_800_000_000.0, "why": "Z120 проба"}}), encoding="utf-8")
+    monkeypatch.setenv("TRIAL_OPUS_ZADANIE", zid)
+    rl = {"porog": {"pyat_chasov": 100, "nedelya": 100, "predpochtenie_pyat_chasov": 100, "predpochtenie_nedelya": 100}, "tajmaut_schetchika_s": 5,
+          "uchetki": [{"name": n, "enabled": True, "host": "u@h-%s" % n, "home": "/h", "cwd": "/h/c", "claude": "/h/claude", "limit": "/h/limit"} for n in "ab"]}
+    zvali = []
+    ok = NS(returncode=0, stdout=json.dumps({"type": "result", "is_error": False, "result": "готово"}) + "\n", stderr="")
+
+    def run(cmd, **kw):
+        h = next(c.split("@")[1][2:] for c in cmd if c.startswith("u@h-"))
+        if cmd[-1].endswith("--chisla"):
+            return NS(returncode=0, stdout="1 4102444800 1 4102444800\n", stderr="")
+        zvali.append(h)
+        return ok
+    monkeypatch.setattr(U, "run_claude", lambda a, d: _RUN_CLAUDE(a, d, rl, env=os.environ, run=run, now=1_800_000_000.0))
+    return zvali
+
+
+def test_otkaz_odnogo_zadaniya_ono_idet_na_api_uchetki_ne_zvany_drugoe_zadanie_na_podpiske(monkeypatch, capsys, tmp_path, perehod):
+    zvali = _pomechennoe_zadanie(monkeypatch, tmp_path, "J1")
+    stdin(monkeypatch, data())
+    got = vyzov_stub(monkeypatch)
+    assert U.main_claude(argv()) == 0 and len(got) == 1 and zvali == []                               # помеченное: по API, подписочные учётки не зовутся
+    cap = capsys.readouterr()
+    assert cap.out == "API-OTVET\n" and "ушло на API: " in cap.err and "проба отказа для задания J1" in cap.err
+    assert U.karantin_marked({}, 1_800_000_001.0) == {}                                                # боевой карантин не тронут
+
+
+def test_otkaz_odnogo_zadaniya_chuzhoe_zadanie_v_tot_zhe_chas_idet_po_podpiske(monkeypatch, capsys, tmp_path, perehod):
+    zvali = _pomechennoe_zadanie(monkeypatch, tmp_path, "J2")                                          # метка на J1, идёт J2
+    stdin(monkeypatch, data())
+    got = vyzov_stub(monkeypatch)
+    assert U.main_claude(argv()) == 0 and got == [] and len(zvali) == 1                                # API не зовётся, учётка ответила
+    assert "ушло на API" not in capsys.readouterr().err
