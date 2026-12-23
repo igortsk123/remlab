@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -287,6 +288,8 @@ def run_matrix(tmp: Path, text: str, cases=CASES) -> list[str]:
 
 @pytest.fixture(scope="module")
 def need_docker():
+    if os.environ.get("PREPUSH_NODB_LOG"):   # под prepush docker подменён стражем — образ не зовём (иначе «проглотил отказ»); досчитать на pakardev
+        pytest.skip("под prepush docker подменён — настоящий Caddy досчитать на pakardev")
     why = _docker_ready()
     if why:
         pytest.skip(f"настоящий Caddy не проверен: {why}")

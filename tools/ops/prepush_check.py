@@ -110,7 +110,8 @@ ALWAYS_PYTEST = ('tools/ops/tests/test_sroki.py', 'tools/ops/tests/test_heavy_sl
 # назвал изменённый файл» их не видит, они ищут по содержимому). Идут обязательными при ЛЮБОЙ правке в tools/ops/, caddy/, infra/server/. Список ведётся по признаку REPO_SCAN_SIGN:
 # новый тест с таким признаком, которого здесь нет, роняет `--selftest` (он в CI)
 REPO_SCAN_TESTS = ('tools/ops/tests/test_ssh_keys.py', 'tools/ops/tests/test_hardening_conf_check.py', 'tools/ops/tests/test_git_config_untouched.py',
-                   'tools/ops/tests/test_import_bez_effektov.py', 'tools/ops/tests/test_snimok_pravila_kopii.py', 'tools/ops/tests/test_ci_pokrytie_testov.py')
+                   'tools/ops/tests/test_import_bez_effektov.py', 'tools/ops/tests/test_snimok_pravila_kopii.py', 'tools/ops/tests/test_ci_pokrytie_testov.py',
+                   'tools/ops/tests/test_net_vneshnih_iz_testa.py')
 REPO_SCAN_TRIGGER = ('tools/ops/', 'caddy/', 'infra/server/')
 REPO_SCAN_SIGN = re.compile(r"""_prod_files\(\)|['"]ls-files['"]|os\.walk\(os\.path\.join\(ROOT|\b(?:SCOUT|ROOT|REPO)\.rglob\(|ROOT / ["']tools["'] / ["']ops["'] / ["']hardening_conf_check\.py["']\)\],\s*capture""")
 # страж «каждый тест — в каком-то job ci.yml» (41dbc5f41, r3) краснеет не от tools/ops, а от правки ci.yml / vitest.config.ts и от нового или удалённого теста вне tools/ops/tests —
