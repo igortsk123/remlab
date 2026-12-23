@@ -28,7 +28,7 @@ JOB_V17 = 'x1GowGAo21fNCraLA2zS6w'
 OTVET = 'ответ агента v17 — {"levels": []}\r\n  с хвостом и пробелами  \n'.encode('utf-8')   # байты как есть: \r, пробелы, кириллица
 
 
-def v17(tmp, list_bytes, job=JOB_V17, opus=OTVET, bez=(), razbor=False, popytki=1, raznye=False, vhod='input.jpg'):
+def v17(tmp, list_bytes, job=JOB_V17, opus=OTVET, bez=(), razbor=False, popytki=1, raznye=False, vhod='input.jpg', sheet=None):
     """Папки сотни v17: itog.jsonl + trial/<job>/a1-*/ как у живой (input.jpg, vlm2, vlm6, vetka-a/raw/opus)."""
     sid = PZ._sid(job)
     trial = tmp / 'trial'
@@ -44,6 +44,8 @@ def v17(tmp, list_bytes, job=JOB_V17, opus=OTVET, bez=(), razbor=False, popytki=
              a1 / vhod: list_bytes}
         if razbor:
             f[a1 / 'komnaty-razbor.json'] = b'{"otvet": {}}'
+        if sheet is not None:
+            f[a1 / PZ.LIST] = sheet                                   # лист попытки после prepare — вход сборки «рамкой»
         for p, b in f.items():
             if p.name in bez:
                 continue
@@ -203,6 +205,95 @@ def test_zadanie_bez_zapisi_otkaz_bez_vyzovov(zapisi, tmp_path, monkeypatch):
     err = json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
     assert err['code'] == 'pipeline_error' and err['retryable'] is False and 'нет записанного ответа' in err['detail']
     assert zvali == []                                                # ни подписей, ни агента
+
+
+# ── второй ключ: лист сборки «Поправить рамкой» (sheet.png задания, не загрузка; директор 23.12) ───────────────────────
+@pytest.fixture
+def zapisi_s_listom(tmp_path, monkeypatch):
+    """Запись, где загрузка (input.jpg) и лист после prepare (sheet.png) — разные байты, как у живого задания v17."""
+    lst = _list(tmp_path)
+    itog, trial = v17(tmp_path, b'JPEG-zagruzka ' + lst.read_bytes(), sheet=lst.read_bytes())
+    out = tmp_path / 'zapisi'
+    assert PZ.sobrat(itog, trial, out)['zapisano'] == 1
+    monkeypatch.setenv(PZ.PEREM, str(out))
+    vhod = tmp_path / 'ramka' / 'dorabotka-vhod.png'                 # как `dorabotka_worker.sborka_v_processe`: копия sheet.png задания
+    vhod.parent.mkdir()
+    vhod.write_bytes(lst.read_bytes())
+    return out, vhod
+
+
+def test_sobrat_pishet_klyuch_lista_i_dopisyvaet_staroe(tmp_path):
+    lst = _list(tmp_path)
+    itog, trial = v17(tmp_path, b'JPEG-zagruzka ' + lst.read_bytes(), sheet=lst.read_bytes())
+    out = tmp_path / 'zapisi'
+    PZ.sobrat(itog, trial, out)
+    d = next(out.iterdir())
+    p = d / 'ISTOCHNIK.json'
+    ist = json.loads(p.read_text(encoding='utf-8'))
+    assert ist['sha256_sheet'] == PZ.sha_file(lst) != ist['sha256_lista']
+    del ist['sha256_sheet']                                          # запись, собранная до второго ключа
+    p.write_text(json.dumps(ist, ensure_ascii=False), encoding='utf-8')
+    do = {f.name: f.read_bytes() for f in d.iterdir() if f.name != 'ISTOCHNIK.json'}
+    sch = PZ.sobrat(itog, trial, out)
+    assert (sch['zapisano'], sch['dopolneno'], sch['uzhe']) == (0, 1, 0)
+    novoe = json.loads(p.read_text(encoding='utf-8'))
+    assert novoe == {**ist, 'sha256_sheet': PZ.sha_file(lst)}       # дописан только второй ключ
+    assert {f.name: f.read_bytes() for f in d.iterdir() if f.name != 'ISTOCHNIK.json'} == do   # ответы не тронуты
+    assert PZ.sobrat(itog, trial, out)['uzhe'] == 1
+
+
+def test_ramka_v_povtore_nahodit_zapis_po_listu(zapisi_s_listom, tmp_path):
+    _out, vhod = zapisi_s_listom
+    r = PZ.polozhit(vhod, tmp_path / 'wd', 'try-NovyjNomerLista')
+    assert r['istochnik']['job'] == JOB_V17 and len(r['polozheno']) == 5
+    raw = tmp_path / 'wd' / 'etazhi' / 'run' / 'vetka-a' / 'raw' / 'opus' / 'try-NovyjNomerLista__b.txt'
+    assert raw.read_bytes() == OTVET
+
+
+def test_ramka_v_povtore_sobiraetsya(zapisi_s_listom, tmp_path, monkeypatch):
+    """Сборка «рамкой» в режиме повтора: вход — копия sheet.png, ответ агента подменён (как у `sborka_v_processe`: агент не зовётся), подписи — записанные."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    _out, vhod = zapisi_s_listom
+    a = T.job_args(tmp_path, vhod)
+    ch = T.fake_chain(tmp_path)
+    ch.update(labels5=te.labels5_step, labels6=te._komnaty_labels6)
+    bez_seti(monkeypatch)
+    assert te.run_job(a, ch) == 0
+    res = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))
+    assert res['costUsd'] == 0.0 and res['etazhi']['verdict'] == 'ready'
+
+
+def test_ramka_dve_zapisi_s_odnim_listom_otkaz(zapisi_s_listom, tmp_path):
+    out, vhod = zapisi_s_listom
+    d = next(p for p in out.iterdir() if p.is_dir())
+    vtoraya = out / ('f' * 64)
+    vtoraya.mkdir()
+    for f in d.iterdir():
+        (vtoraya / f.name).write_bytes(f.read_bytes())
+    with pytest.raises(PZ.NetZapisi, match='записей с этим листом 2'):
+        PZ.polozhit(vhod, tmp_path / 'wd', 'try-x')
+    assert not (tmp_path / 'wd').exists()
+
+
+def test_ramka_chuzhoj_list_otkaz(zapisi_s_listom, tmp_path):
+    drugoj = tmp_path / 'drugoj.png'
+    drugoj.write_bytes(zapisi_s_listom[1].read_bytes() + b'\0')
+    with pytest.raises(PZ.NetZapisi, match='нет записанного ответа'):
+        PZ.polozhit(drugoj, tmp_path / 'wd', 'try-x')
+
+
+def test_ramka_bez_povtora_zapisi_ne_trogaet(tmp_path, monkeypatch):
+    """Боевой путь (переменной повтора нет): сборка «рамкой» из sheet.png идёт как раньше — записи не ищутся вовсе."""
+    monkeypatch.delenv(PZ.PEREM, raising=False)
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+
+    def nelzya(*_a, **_k):
+        raise AssertionError('без режима повтора записи искать нельзя')
+    for imya in ('zapis', 'polozhit', '_po_listu'):
+        monkeypatch.setattr(PZ, imya, nelzya)
+    a = T.job_args(tmp_path, _list(tmp_path))
+    assert te.run_job(a, T.fake_chain(tmp_path)) == 0
+    assert json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))['etazhi']['verdict'] == 'ready'
 
 
 def test_shagi_chteniya_ne_zovut_v_povtore(zapisi, tmp_path, monkeypatch):

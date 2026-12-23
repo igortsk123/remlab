@@ -7,7 +7,9 @@
   labels6-try.json, raw-T-labels6-try.txt, trace-try.jsonl → <run>/vlm6/<id>/ (таблица комнат)
   opus__b.txt                                    → <run>/vetka-a/raw/opus/<id>__b.txt (агент: раннер снимка видит «ответ уже был (повтора нет)»)
   komnaty-razbor.json (если был)                 → <задание>/komnaty-razbor.json
-  ISTOCHNIK.json — откуда (задание v17, лист) и sha256 каждого файла.
+  ISTOCHNIK.json — откуда (задание v17, лист) и sha256 каждого файла; `sha256_sheet` — sha256 `sheet.png` той попытки (второй ключ).
+Второй ключ (директор 23.12): «Поправить рамкой» собирает версию из `sheet.png` задания (`dorabotka_worker.sborka_v_processe`), не из загрузки —
+запись ищется сперва по sha загрузки, потом по `sha256_sheet` (ровно одна запись; ни одной или несколько — тот же честный отказ).
 Ответ кладётся байт в байт (copyfile + сверка sha256 с ISTOCHNIK.json), код его не правит (правило /try). Нет записи для листа — честный отказ
 «нет записанного ответа», вызова нейросети нет. Снимок кода не меняется: агенту подставляется эта же программа как `claude` и счётчик лимита
 (`OPUS_AGENT_CLAUDE`, `OPUS_AGENT_LIMIT_CMD`): отвечает только на проверку перед запуском, сети нет; спросят лист — отказ.
@@ -45,6 +47,7 @@ RASKLADKA = {
 NUZHNY = ('labels5.json', 'labels6-try.json', 'opus__b.txt')     # без любого из них лист читался бы платно — отказ до первого шага
 RAZBOR = 'komnaty-razbor.json'
 VHOD = ('input.jpg', 'input.png', 'input.webp', 'input.avif', 'input.pdf')   # = worker.EXT: лист задания как его положил воркер
+LIST = 'sheet.png'                                               # лист попытки после `pipeline.prepare` — вход сборки «рамкой»
 
 
 class NetZapisi(Exception):
@@ -67,10 +70,27 @@ def sha_file(p) -> str:
     return h.hexdigest()
 
 
+def _po_listu(kor: Path, kl: str) -> Path | None:
+    """Запись, у которой `sha256_sheet` = kl (вход сборки «рамкой» — `sheet.png` задания). Несколько — отказ: какая «та», не угадываем."""
+    naideno = []
+    for p in sorted(kor.glob('*/ISTOCHNIK.json')):
+        try:
+            ist = json.loads(p.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(ist, dict) and ist.get('sha256_sheet') == kl:
+            naideno.append(p.parent)
+    if len(naideno) > 1:
+        raise NetZapisi(f'{NET_ZAPISI} для этого листа: записей с этим листом {len(naideno)} (sha256 {kl[:12]}…) — не угадываю, нейросеть не зову')
+    return naideno[0] if naideno else None
+
+
 def zapis(list_path, env=None) -> Path:
-    """Папка записи листа по sha256 его байтов; нет или неполная — NetZapisi."""
+    """Папка записи листа: по sha256 его байтов (загрузка), иначе по `sha256_sheet` (лист сборки «рамкой»); нет или неполная — NetZapisi."""
     kl = sha_file(list_path)
     d = papka(env) / kl
+    if not (d / 'ISTOCHNIK.json').is_file():
+        d = _po_listu(papka(env), kl) or d
     if not (d / 'ISTOCHNIK.json').is_file():
         raise NetZapisi(f'{NET_ZAPISI} для этого листа (повтор записи стенда, sha256 {kl[:12]}…) — нейросеть не зову')
     net = [f for f in NUZHNY if not (d / f).is_file()]
@@ -147,7 +167,7 @@ def sobrat(itog: Path, trial: Path, out: Path) -> dict:
     """Записи по сотне v17: строка itog.jsonl → задание → попытка с полной записью → `<out>/<sha256 листа>/`. Ничего не правит и не вызывает.
     Две попытки с разными ответами — лист пропускается (какой ответ «тот», не угадываем). → счёт и причины пропусков."""
     out.mkdir(parents=True, exist_ok=True)
-    sch = {'vsego': 0, 'zapisano': 0, 'uzhe': 0, 'propusk': []}
+    sch = {'vsego': 0, 'zapisano': 0, 'uzhe': 0, 'dopolneno': 0, 'propusk': []}
     for line in itog.read_text(encoding='utf-8').splitlines():
         if not line.strip():
             continue
@@ -167,10 +187,18 @@ def sobrat(itog: Path, trial: Path, out: Path) -> dict:
         d = out / kl
         sha = {k: sha_file(v) for k, v in src.items()}
         ist = {'list': r.get('file'), 'id': r.get('id'), 'job': job, 'sid_v17': _sid(job), 'outcome': r.get('outcome'), 'sha256_lista': kl,
-               'iz': str(_run.parent.parent), 'sha256': sha}
+               'iz': str(_run.parent.parent), 'sha256': sha,
+               'sha256_sheet': sha_file(inp.parent / LIST) if (inp.parent / LIST).is_file() else None}
         if (d / 'ISTOCHNIK.json').is_file():
             was = json.loads((d / 'ISTOCHNIK.json').read_text(encoding='utf-8'))
             if was.get('sha256') == sha:
+                if ist['sha256_sheet'] and was.get('sha256_sheet') != ist['sha256_sheet']:   # запись до второго ключа: дописать только его
+                    was['sha256_sheet'] = ist['sha256_sheet']
+                    tmp_i = d / 'ISTOCHNIK.json.tmp'
+                    tmp_i.write_text(json.dumps(was, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+                    os.replace(tmp_i, d / 'ISTOCHNIK.json')
+                    sch['dopolneno'] += 1
+                    continue
                 sch['uzhe'] += 1
                 continue
             sch['propusk'].append(f'{r.get("id")}: запись {kl[:12]}… уже есть с другими ответами — не переписываю')
@@ -229,7 +257,7 @@ def main(argv=None) -> int:
     ap.add_argument('--out', required=True)
     a = ap.parse_args(argv[1:])
     sch = sobrat(Path(os.path.expanduser(a.itog)), Path(os.path.expanduser(a.trial)), Path(os.path.expanduser(a.out)))
-    print(f'записей: новых {sch["zapisano"]}, уже были {sch["uzhe"]}, строк {sch["vsego"]}, пропущено {len(sch["propusk"])}')
+    print(f'записей: новых {sch["zapisano"]}, уже были {sch["uzhe"]}, дописан ключ листа {sch["dopolneno"]}, строк {sch["vsego"]}, пропущено {len(sch["propusk"])}')
     for p in sch['propusk']:
         print('  пропуск', p)
     return 0
