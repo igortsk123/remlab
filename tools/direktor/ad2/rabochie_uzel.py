@@ -94,14 +94,56 @@ def chitat(put, poz):
     return out, start + end + 1, propusk
 
 
-def zapis(cwd, sid, poz):
+GOLOVA_MAKS_B = 400_000_000            # голову записи читаем ради одних поручений; длиннее — propusk остаётся
+GOLOVA_SROK_S = 20
+GOLOVA_PRE = re.compile('\\[(?:директор|рабочий|[рr]\\d)|T-\\d{8}-'.encode())   # дешёвый отсев: строка без шапки и без папки задачи поручением быть не может
+
+
+def golova(put, do_b, srok=GOLOVA_SROK_S):
+    """Поручения из НАЧАЛА записи — байты [0, do_b). Бриф лежит в начале файла, а первое чтение берёт хвост HVOST_B: у длинной сессии (>16 МБ)
+    поручение оказывалось «раньше прочитанной записи» навсегда и задача была не видна (ложная тревога 23.12: common рабочий 2/6/7, router r3/r4).
+    → (поручения [[ts, вид, Z, папки]], прочитано ли всё до do_b). События (sob) и ввод отсюда не берутся — только поручения."""
+    import time
+    out, off, t0 = [], 0, time.monotonic()
+    with open(put, 'rb') as f:
+        for b in f:
+            if off >= do_b:
+                break
+            if off > GOLOVA_MAKS_B or time.monotonic() - t0 > srok:
+                return out, False
+            off += len(b)
+            if b'"type":"user"' not in b or b'"tool_result"' in b or not GOLOVA_PRE.search(b):
+                continue
+            try:
+                e = json.loads(b.decode('utf-8', 'replace'))
+            except ValueError:
+                continue
+            if not isinstance(e, dict) or e.get('type') != 'user':
+                continue
+            v = tekst((e.get('message') or {}).get('content'))
+            if not v.strip() or SLUZHEBNOE.match(v):
+                continue
+            p = poruchenie(v)
+            if p:
+                out.append([e.get('timestamp')] + p)
+    return out, True
+
+
+def zapis(cwd, sid, poz, golova_nado=False):
     """Запись разговора с позиции → dict: poruch [[ts, вид, Z, папки]], sob [[ts, вид, значение, хеш строки]], vvod_ts — последний ввод
-    человека/директора (не служебный), vopros_ts — последний ответ рабочего с ❓ / «жду слова», poz, propusk. Нет файла — None."""
+    человека/директора (не служебный), vopros_ts — последний ответ рабочего с ❓ / «жду слова», poz, propusk, golova — начало записи
+    дочитано ради поручений (propusk снят). Начало читается, когда хвост его пропустил (первое чтение длинной записи) или его просят
+    (golova_nado: в базе стоит старый propusk). Нет файла — None."""
     put = os.path.expanduser(f"~/.claude/projects/{re.sub(r'[^A-Za-z0-9]', '-', cwd)}/{sid}.jsonl")
     if not os.path.isfile(put):
         return None
     stroki, nov, propusk = chitat(put, poz)
-    d = dict(poruch=[], sob=[], vvod_ts=None, vopros_ts=None, otvet_ts=None, otvet_vopros=None, poz=nov, propusk=propusk)
+    d = dict(poruch=[], sob=[], vvod_ts=None, vopros_ts=None, otvet_ts=None, otvet_vopros=None, poz=nov, propusk=propusk, golova=False)
+    if propusk or golova_nado:
+        pg, polno = golova(put, stroki[0][0] if stroki else nov)
+        d['poruch'] += pg
+        if polno:
+            d['propusk'], d['golova'] = False, True
     for _, line in stroki:
         try:
             e = json.loads(line)
@@ -210,7 +252,7 @@ def glavnaya(POZ):
             continue
         sid = str(s.get('sessionId') or '')
         try:
-            z = zapis(s.get('cwd') or '', sid, POZ.get(sid))
+            z = zapis(s.get('cwd') or '', sid, POZ.get(sid), bool(POZ.get(f'{sid}:golova')))
         except Exception as e:  # noqa: BLE001
             z = None
             out['oshibki'].append(f'запись {imya}: {type(e).__name__}')

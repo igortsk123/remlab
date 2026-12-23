@@ -189,9 +189,11 @@ def snimok(poz_po_mashinam, run=subprocess.run, mashiny=None, srok=UZEL_SROK_S):
 def pozicii(c, mashiny):
     """POZ для каждой машины: {sessionId: байт, 'zhurnal': байт|-1 (читать журнал, позиции нет)}; журнал — только машинам ZHURNAL_MASHINY."""
     out = {m: {} for m in mashiny}
-    for m, k, p in c.execute('SELECT mashina, klyuch, poz FROM pozicii'):
+    for m, k, p, pr in c.execute('SELECT mashina, klyuch, poz, propusk FROM pozicii'):
         if m in out:
             out[m][k] = p
+            if pr and k != 'zhurnal':
+                out[m][f'{k}:golova'] = 1          # старый propusk — узел дочитает начало записи ради поручений (брифа в хвосте нет; ложная тревога 23.12)
     for m in out:
         if m in ZHURNAL_MASHINY:
             out[m].setdefault('zhurnal', -1)
@@ -241,7 +243,7 @@ def zapisat(c, ts, otvety, papki=None):
                              otvet_ts=max(coalesce(otvet_ts,''), coalesce(excluded.otvet_ts,''))""",
                           (m, sid, z['vvod_ts'], z.get('otvet_ts'), int(bool(z.get('otvet_vopros')))))
                 c.execute('INSERT OR REPLACE INTO pozicii VALUES(?,?,?,?)', (m, sid, z['poz'],
-                          int(z['propusk']) or (c.execute('SELECT propusk FROM pozicii WHERE mashina=? AND klyuch=?', (m, sid)).fetchone() or (0,))[0]))
+                          0 if z.get('golova') else int(z['propusk']) or (c.execute('SELECT propusk FROM pozicii WHERE mashina=? AND klyuch=?', (m, sid)).fetchone() or (0,))[0]))
             len_ = lenta([(t, v, n, json.loads(pp)) for t, v, n, pp in c.execute('SELECT ts, vid, zadacha, papki FROM porucheniya WHERE mashina=? AND sessiya=?', (m, sid))], papki)
             if z is not None:
                 for e_ts, vid, zn, hh in z['sob']:
