@@ -12,12 +12,13 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
+from .korni import KB_ROOT
 from .canonical import derived_id, jcs_sha256
 from .io import read_jsonl, write_jsonl
 from .llm import MODEL_CHEAP, LLMStats, call_json
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-VERDICTS_PATH = REPO_ROOT / "remlab_knowledge_db_v1" / "registries" / \
+VERDICTS_PATH = KB_ROOT / "registries" / \
     "pair_verdicts.jsonl"
 PROMPT_VERSION = "pv1"
 

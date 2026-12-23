@@ -7,9 +7,9 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from kdb.korni import KB_ROOT
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-KB_ROOT = REPO_ROOT / "remlab_knowledge_db_v1"
 DEFAULT_SOURCES = KB_ROOT / "sources" / "RID_MITTON_NYSTUEN_2016_3E"
 DEFAULT_RUN_ID = "r20260810a"
 

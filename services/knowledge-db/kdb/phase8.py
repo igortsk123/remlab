@@ -10,11 +10,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .korni import KB_ROOT
 from .io import load_json_strict, read_jsonl, write_json, write_jsonl
 from .query import KBQuery
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-EVAL_PATH = REPO_ROOT / "remlab_knowledge_db_v1" / "eval" / \
+EVAL_PATH = KB_ROOT / "eval" / \
     "09_eval_queries.jsonl"
 
 

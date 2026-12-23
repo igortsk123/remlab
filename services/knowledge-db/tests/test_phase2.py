@@ -8,8 +8,9 @@ from kdb.io import load_json_strict, read_jsonl
 from kdb.phase0 import run_phase0
 from kdb.phase1 import run_phase1
 from kdb.phase2 import build_atomics, run_phase2
+from kdb.korni import KB_ROOT
 
-SRC = Path(__file__).resolve().parents[3] / "remlab_knowledge_db_v1" / "sources" / \
+SRC = KB_ROOT / "sources" / \
     "RID_MITTON_NYSTUEN_2016_3E"
 
 

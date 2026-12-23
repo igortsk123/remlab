@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 
+from .korni import KB_ROOT
 from . import identity as ident
 from .canonical import derived_id, jcs_sha256
 from .io import load_json_strict, read_jsonl, write_json, write_jsonl
@@ -23,7 +24,7 @@ from .verdicts import scope_signature
 from .vocab import load_registry as load_vocab
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-FAMSIG_PATH = REPO_ROOT / "remlab_knowledge_db_v1" / "registries" / \
+FAMSIG_PATH = KB_ROOT / "registries" / \
     "family_signature_map.json"
 
 CONFLICT_RELS = {"TRUE_CONFLICT", "POTENTIAL_CONFLICT",

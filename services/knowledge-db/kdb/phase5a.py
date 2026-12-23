@@ -13,6 +13,7 @@ import os
 from decimal import Decimal
 from pathlib import Path
 
+from .korni import KB_ROOT
 from .io import read_jsonl, write_json, write_jsonl
 from .llm import MODEL_STRONG, LLMStats
 from .pairing import build_candidates, subject_concept
@@ -22,7 +23,7 @@ from .verdicts import (judge_pairs, load_verdict_registry, pair_id,
                        verdict_key)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SEED_PATH = REPO_ROOT / "remlab_knowledge_db_v1" / "eval" / "seed_pairs.jsonl"
+SEED_PATH = KB_ROOT / "eval" / "seed_pairs.jsonl"
 EMB_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
 

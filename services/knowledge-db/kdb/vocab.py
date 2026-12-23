@@ -12,12 +12,13 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from .korni import KB_ROOT
 from .canonical import derived_id
 from .io import load_json_strict, write_json
 from .llm import MODEL_CHEAP, LLMStats, call_json
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-REGISTRY_PATH = REPO_ROOT / "remlab_knowledge_db_v1" / "registries" / \
+REGISTRY_PATH = KB_ROOT / "registries" / \
     "vocabulary_map.json"
 
 _STATUSES = ["EXACT", "SYNONYM", "NARROWER", "BROADER", "RELATED", "NEW_CONCEPT"]

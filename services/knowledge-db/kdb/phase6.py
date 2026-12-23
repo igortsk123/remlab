@@ -14,13 +14,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .korni import KB_ROOT
 from .canonical import derived_id
 from .io import read_jsonl, write_json, write_jsonl
 from .llm import MODEL_CHEAP, LLMStats, call_json
 from .phase4 import RUNTIME_CAPABILITIES
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-RU_ALIAS_PATH = REPO_ROOT / "remlab_knowledge_db_v1" / "registries" / \
+RU_ALIAS_PATH = KB_ROOT / "registries" / \
     "ru_aliases.json"
 
 _RU_SYS = (

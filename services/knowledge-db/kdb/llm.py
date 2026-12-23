@@ -18,6 +18,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .korni import KB_ROOT
 from .canonical import jcs_sha256
 
 API = "https://api.openai.com/v1/chat/completions"
@@ -27,7 +28,7 @@ MODEL_STRONG = "gpt-5.6-terra"
 PRICE = {MODEL_CHEAP: (0.20, 1.20), MODEL_STRONG: (2.00, 12.00)}
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-CACHE_DIR = REPO_ROOT / "remlab_knowledge_db_v1" / "llm_cache"
+CACHE_DIR = KB_ROOT / "llm_cache"
 
 
 class LLMDisabled(RuntimeError):

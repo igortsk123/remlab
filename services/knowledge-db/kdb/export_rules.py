@@ -15,11 +15,12 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
+from .korni import KB_ROOT
 from .io import read_jsonl, write_json
 from .query import KBQuery
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SNAPSHOT = REPO_ROOT / "remlab_knowledge_db_v1" / "runs" / "r20260810a"
+SNAPSHOT = KB_ROOT / "runs" / "r20260810a"
 OCCUPANCY = REPO_ROOT / "services" / "planner-solver" / "rules" / "occupancy.json"
 OUT_MD = REPO_ROOT / "docs" / "kb-rules-classification.md"
 OUT_JSON = REPO_ROOT / "docs" / "kb-rules-classification.json"

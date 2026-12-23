@@ -13,6 +13,7 @@ import os
 import shutil
 from pathlib import Path
 
+from .korni import KB_ROOT
 from . import (DERIVED_SCHEMA_VERSION, KNOWLEDGE_BASE_ID, PIPELINE_VERSION)
 from . import identity as ident
 from .canonical import jcs_sha256, sha256_hex
@@ -21,7 +22,6 @@ from .phase2 import build_atomics
 from .phase6 import eval_ast
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-KB_ROOT = REPO_ROOT / "remlab_knowledge_db_v1"
 
 PAYLOAD_ARTIFACTS = [
     "00_input_manifest.json", "01_raw_merged.json", "02_atomic_claims.jsonl",

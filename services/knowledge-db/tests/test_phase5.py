@@ -13,8 +13,9 @@ from kdb.phase3 import run_phase3
 from kdb.phase4 import run_phase4
 from kdb.phase5a import run_phase5a
 from kdb.phase5b import run_phase5b
+from kdb.korni import KB_ROOT
 
-SRC = Path(__file__).resolve().parents[3] / "remlab_knowledge_db_v1" / "sources" / \
+SRC = KB_ROOT / "sources" / \
     "RID_MITTON_NYSTUEN_2016_3E"
 
 

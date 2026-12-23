@@ -13,8 +13,9 @@ from kdb.phase2 import run_phase2
 from kdb.phase3 import run_phase3
 from kdb.symbolic import build_symbolic_view
 from kdb.units import build_numeric_view, parse_scalar
+from kdb.korni import KB_ROOT
 
-SRC = Path(__file__).resolve().parents[3] / "remlab_knowledge_db_v1" / "sources" / \
+SRC = KB_ROOT / "sources" / \
     "RID_MITTON_NYSTUEN_2016_3E"
 
 

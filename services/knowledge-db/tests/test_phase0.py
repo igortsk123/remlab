@@ -6,8 +6,9 @@ import pytest
 from kdb.io import load_json_strict
 from kdb.phase0 import run_phase0
 from kdb.schemacheck import validate_file
+from kdb.korni import KB_ROOT
 
-SRC = Path(__file__).resolve().parents[3] / "remlab_knowledge_db_v1" / "sources" / \
+SRC = KB_ROOT / "sources" / \
     "RID_MITTON_NYSTUEN_2016_3E"
 
 # Профиль корпуса 2026-08-10 (remlab_knowledge_db_v1/scratch_profile/)

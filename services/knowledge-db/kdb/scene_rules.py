@@ -13,9 +13,10 @@ import json
 import sys
 from pathlib import Path
 
+from .korni import KB_ROOT
 from .query import KBQuery
 
-SNAPSHOT = Path(__file__).resolve().parents[3] / "remlab_knowledge_db_v1" / \
+SNAPSHOT = KB_ROOT / \
     "runs" / "r20260810a"
 
 STRENGTH_RU = {"REQUIRED_MINIMUM": "минимум по коду",
