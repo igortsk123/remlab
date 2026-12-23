@@ -542,7 +542,12 @@ def spisok_ploskij(st):
 
 # ── командная строка ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def main(argv=None, d=None, now=None, out=None):
+def _vhod_zakryt(tg, adres):
+    import zhurnal_vhod
+    return zhurnal_vhod.zakryt_vhod(tg, adres)
+
+
+def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None):
     out = out or sys.stdout
     ap = argparse.ArgumentParser(prog='zadacha', description='журнал задач')
     ap.add_argument('cmd')
@@ -560,8 +565,8 @@ def main(argv=None, d=None, now=None, out=None):
                 return 2
     cmd = x.cmd.replace('-', '_')
     try:
-        if cmd in ('sostoyanie', 'spisok', 'proverit', 'pochinit', 'povtor_brifa', 'import'):
-            return _chtenie(cmd, x, d, now, out)
+        if cmd in ('sostoyanie', 'spisok', 'proverit', 'pochinit', 'povtor_brifa', 'import', 'vhod_sverka'):
+            return _chtenie(cmd, x, d, now, out, vhod_primenit)
         z, tekst = None, None
         if cmd == 'ne_zadacha':
             tekst = ' '.join(x.pos) or None
@@ -573,6 +578,12 @@ def main(argv=None, d=None, now=None, out=None):
                  sha=x.sha, proverka=x.proverka, kogo=x.kogo, do=x.do, prover_do=x.prover_do, mesto=x.mesto, novyj=x.novyj)
         a = {k: v for k, v in a.items() if v is not None}
         otv = vypolnit(cmd, a, d, now, otkuda=f"{os.uname().nodename}:{os.environ.get('TMUX_PANE', '')}")
+        if a.get('tg') and cmd in ('novaya', 'privyazat', 'otmenena', 'ne_zadacha'):          # решение уже в журнале; теперь — закрыть строку владельца (сверка доделает, если не вышло)
+            adres = f'разобрано {a["tekst"]}' if cmd == 'ne_zadacha' else f'задача {a["Z"]}' if cmd != 'otmenena' else None
+            if cmd == 'otmenena':
+                adres = f'разобрано {a.get("tekst") or "отменена по слову владельца " + a["tg"]}'
+            pr = (vhod or _vhod_zakryt)(a['tg'], adres)
+            otv['vhod'] = 'строка владельца закрыта' if not pr else f'строка владельца НЕ закрыта ({pr}) — закроет сверка'
         print(json.dumps(otv, ensure_ascii=False), file=out)
         return 0
     except Otkaz as ex:
@@ -580,8 +591,16 @@ def main(argv=None, d=None, now=None, out=None):
         return ex.kod
 
 
-def _chtenie(cmd, x, d, now, out):
+def _chtenie(cmd, x, d, now, out, vhod_primenit=None):
     st, plohoj = sostoyanie(d)
+    if cmd == 'vhod_sverka':                                                  # сверка со строками владельца: закрыть незакрытое, показать расхождения
+        _proverit_dt(st, x)
+        import zhurnal_vhod
+        ev, _ = chitat(d)
+        s_ts = ev[0]['ts'] if ev else iso(utc(now or datetime.now(timezone.utc)))
+        r = (vhod_primenit or zhurnal_vhod.primenit)(st, s_ts, utc(now or datetime.now(timezone.utc)))
+        print(json.dumps(r, ensure_ascii=False), file=out)
+        return 0
     if cmd == 'sostoyanie':
         z = x.pos[0] if x.pos else None
         print(json.dumps(st['z'].get(z) if z else {k: v['status'] for k, v in st['z'].items()}, ensure_ascii=False, indent=1), file=out)
