@@ -3,7 +3,7 @@ tier: 1
 topic: deployment
 scope: Деплой/откат/сервер exit-fi
 tier2: "domain/deployment-details.md"
-updated: 2026-12-17
+updated: 2026-12-22
 importance: high
 source: manual
 status: working
@@ -28,10 +28,10 @@ review_after: 2027-01-07
 exit-fi (2 vCPU/3.7G/38G), `/opt/remlab`, swap 4G; SSH root@ :22222 (деплой — по умолчанию). Соседей НЕ трогать: remnanode, rw-core,
 nginx :80. Секреты — `/opt/remlab/.env`.
 
-## Деплой (ADR-0179)
-Push в `main` → CI gate → `Deploy prod` (`deploy.yml`). Сервер — `infra/server/deploy-remote.sh` под `.deploy.lock`: `prev` → образ → БД →
-активация. `tools/ops/deploy-need.sh`: доки — без выката, предка прода не катит (ADR-0360), `--status`. `./deploy.sh` — запасной (не с DEV-VM).
-**«Прод позади» долго — собрал ли CI образ:** `docker manifest inspect ghcr.io/igortsk123/remlab-app:<sha>`, `tools/ops/ci-status.sh` (урок 713). /demo не опережает сервер (ADR-0433).
+## Деплой (ADR-0179; с 21.12 — ADR-0571)
+**С 21.12:** `deploy.yml` выключен; правка → тест → прод ТОЛЬКО кнопкой владельца в ботах (@remlabpush_bot); домены `rem-lab.online`, `api.`, `ruapi.`;
+шаги на сервере — директор по одному с откатом (ADR-0571, урок 1382). Прежний путь (до замка): сервер — `infra/server/deploy-remote.sh` под
+`.deploy.lock`; `tools/ops/deploy-need.sh --status` (ADR-0360); образ — `tools/ops/ci-status.sh` (урок 713).
 
 ## Откат / smoke
 - smoke = `ok=true` И `version == TARGET_SHA`; не 200 → откат на `prev`. Вручную: `/`=200, `/api/health` ok, remnanode Up.

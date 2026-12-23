@@ -3,9 +3,11 @@ title: "Замечания по странице «100 планов» — пла
 tier: 2
 topic: Замечания владельца по странице «100 планов» (листы 1–30) — общие правила на всю сотню
 scope: tools/floorplan/etazhi (PROMPT.md, окна, балконы, имена), рисовалка /try (PlanSvg, plan_to_result.py)
-status: in_progress
+status: partial
+pause_reason: "фокус сменился 21.12 (ADR-0571, 0574); не двигался с 07.12"
+resume_trigger: "слово владельца по листам сотни"
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-22
 owner: директор router
 source: владелец TG 4022–4038 (07.12 11:35–11:51), страница https://remont-lab.online/test/steny-100-acaa85f1/; свод РФ-правил /home/pakar/remlab-logs/T-20261207-13/rossiya-osobennosti.md
 ---

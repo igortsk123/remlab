@@ -5,12 +5,12 @@ workstream: mesh
 slug: mesh-sravnenie-dva-puti-01
 title: "Меши: сравнение двух путей на ~3 товарах каждого типа — TRELLIS.2 + UltraTex против Hunyuan (форма + покраска), качество и цена (владелец 08.12 16:09)"
 scope: Ф1 выбор и фото на одобрение; Ф2 вырезка текущим конвейером; Ф3 путь А TRELLIS.2 + UltraTex; Ф4 путь Б Hunyuan форма + покраска; Ф5 страница сравнения и цена
-status: in_progress
-pause_reason: ""
-resume_trigger: ""
+status: partial
+pause_reason: "с 08.12 без движения: фокус владельца — правка плана /try и покраска к6 (TG 4606, 4690)"
+resume_trigger: "слово владельца вернуться к сравнению путей"
 approved: "08.12 16:09 — владелец, TG 4677/4679 (голос): задание дано словами владельца"
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-23
 owner_source: TG 4677, 4679 (голос 08.12 16:09)
 ---
 

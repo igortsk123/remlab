@@ -3,6 +3,7 @@ workstream: mesh
 slug: paint-prevent-01
 title: Покраска StableGen «без ошибок сразу» — пакет А (настройки аддона, фото, тени, сборка на ноде) на наших 39; план, версия 3 (после Codex v2)
 status: draft
+review_after: 2027-01-05
 created: 2026-11-20
 updated: 2026-11-20
 completed:

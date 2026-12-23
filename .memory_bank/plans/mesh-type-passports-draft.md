@@ -3,6 +3,7 @@ workstream: mesh
 slug: mesh-type-passports-draft
 title: Черновик паспортов 23 типов товаров /demo — свод взглядов директора и Codex (текст, без кода)
 status: draft
+review_after: 2027-01-05
 created: 2026-11-20
 updated: 2026-11-20
 completed:

@@ -12,7 +12,7 @@
 
 | Файл | topic | Когда читать (scope) | Tier 2 | updated |
 |------|-------|----------------------|--------|---------|
-| `access-and-integrations.md` | access-and-integrations | Интеграции, доступы | `../domain/integrations.md` | 2026-12-21 |
+| `access-and-integrations.md` | access-and-integrations | Интеграции, доступы | `../domain/integrations.md` | 2026-12-22 |
 | `agent-trial.md` | agent-trial | Проба агента (UK) — воркер, стадии, тур /try | `../plans/MASTER-agent-trial.md` | 2026-12-11 |
 | `apartment-configurator.md` | apartment-configurator | 3D-конфигуратор квартиры | `../domain/flat3d-configurator.md` | 2026-12-10 |
 | `architecture.md` | architecture | Стек, модули, деплой | `../../docs/tech-spec-ts-stack.md` | 2026-12-18 |
@@ -27,7 +27,7 @@
 | `knowledge-db.md` | knowledge-db | Source-KB из книг — спека, KB0–KB9 | `../../remlab_knowledge_db_v1/spec/SPEC_source_kb_v1.md` | 2026-11-06 |
 | `layout.md` | layout | Расстановка: правила, зоны, прод-ядро | `../domain/occupancy-rules.md` | 2026-12-04 |
 | `leads.md` | leads | Лид-канал — заявка, TG-бот | — | 2026-10-18 |
-| `lessons.md` | lessons | Уроки перед планированием — что НЕ сработало | `../lessons/README.md` | 2026-12-21 |
+| `lessons.md` | lessons | Уроки перед планированием — что НЕ сработало | `../lessons/README.md` | 2026-12-22 |
 | `lr-composition.md` | lr-composition | Композиция гостиной — доли | `../domain/lr-composition-guide.md` | 2026-11-18 |
 | `manager-links.md` | manager-links | Ссылка менеджера покупателю — сигналы, страница, бот | `../domain/manager-links.md` | 2026-12-14 |
 | `market.md` | market | Рынок RU/UK — спрос, монетизация | `../domain/market-research.md` | 2026-12-11 |

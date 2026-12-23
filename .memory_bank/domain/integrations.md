@@ -3,7 +3,7 @@ tier: 2
 topic: integrations-details
 scope: Детали внешних интеграций — эндпоинты, форматы запросов/ответов, env-переменные, конфиги, цены
 tier1: ../core/access-and-integrations.md
-updated: 2026-12-21
+updated: 2026-12-22
 importance: high
 source: manual
 status: working
@@ -487,3 +487,22 @@ base 2833 против 85 у `gpt-4o`, то есть в долларах как 
 - `https://mcp.divan.ru/mcp`, JSON-RPC без ключа; `regionId` обязателен (Москва 1). `divan_get_category_products {slug, regionId, page}` — 24 товара/стр.; `divan_get_product {slug, regionId}` — ракурсы RGBA 2400 px (`cdn.servicecdn.ru`), размеры, наличие.
 
 - Дополнение к Гдеслону; основным — после прямого реф-кода (переключатель в плане). Разбор страниц сайта — нет, только MCP. План — `plans/divan-mcp-01.md`.
+
+## Прод: Hetzner API, бот выкладки, DNS (21.12, ADR-0571)
+- Hetzner cax11 hel1; ключ API (пишущий) — только на common `~/.config/hetzner-rescale/token` (600, не копировать, не печатать); сторож расширения `hetzner-rescale-storozh` + `hetzner-rescale.timer` (08:05/20:05 Лондон), расширять только словом владельца.
+- Бот-ключ выкладки @remlabpush_bot — токен на common `~/.config/remlab-push-bot/token` (600).
+- DNS `rem-lab.online`, `api.`, `ruapi.`, `remont-lab.online` — у владельца (GoDaddy), сами не правим; api → 89.167.127.0, ruapi → русский вход 193.187.96.6.
+
+## Azure (22.12, Z113, ADR-0575)
+- Подписка Sponsorship (кредиты), группа ресурсов **RemLab**, регион UK South. Приложение `remlab-controller` (Contributor на RemLab + Cost Management Reader на подписке) — pakardev `~/.config/remlab-azure/azure.env` (600, папка 700: tenant/client/secret, группа, регион); только `source`, не печатать. Секрет действует 6 мес. — **продлить до ~22.06.2027**. Вход client_credentials и Cost Management query (ActualCost MonthToDate) проверены 200. Ключ создавать группы не может (403) — всё внутри RemLab.
+- `remlab-guard` — второе приложение (Contributor + UAA с условием на RemLab), сужается до роли с ABAC по слову владельца; Cost Management Reader у guard на 22.12 нет.
+- Бот ключей @RemLab_Azure_bot — токен pakardev `~/.config/remlab-azure-bot/token` (600, папка 700); не запущен до установки (sudo по слову владельца).
+- ssh-ключ для машин Azure — pakardev `~/.ssh/remlab_azure` (ed25519; открытая часть у владельца).
+- Квоты UK South (22.12): Spot 3 vCPU (заявка на 40 в поддержке), D-семейства 65, видеокарт 0; Microsoft.Network зарегистрирован.
+
+## Тестовый стенд (Z101, 22.12, ADR-0577)
+- pakardev: диск `/mnt/test-sreda` (sdc1, fstab nofail), пользователь `remlab-test`, `/opt/remlab-test`, `remlab-test-docker`; порт 8443 открыт ufw только для 192.168.0.10 (компьютер владельца, LAN, главный путь) и 10.129.102.1 (его ZeroTier). Ссылка: `https://192.168.0.44:8443` (запасная `https://10.129.102.85:8443`). Пароли `stend.env` не печатать.
+- Витрина стенда — `/mnt/test-sreda/stend/demo`; листы этажей владельца Samples.zip (100 листов, TG 6517) — `~/remlab-logs/vladelec-fajly/Samples.zip`, распакованы в `/mnt/hdd/remlab-logs/etazhi-samples-20261217/Samples`.
+
+## GitHub (22.12, ADR-0576)
+- Репозиторий публичный, запись только у владельца; в контрибуторах чужой аккаунт remlab (REM AGENCY, 4 коммита 21.11). Закрытие — после своих раннеров Azure (Z117); образы ghcr — вместе с репо (потребителям ключ read:packages).

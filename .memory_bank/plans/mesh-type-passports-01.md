@@ -3,6 +3,7 @@ workstream: mesh
 slug: mesh-type-passports-01
 title: Паспорта типов товаров — реестр + тень на двух замеренных типах (кровать К1, подушка К3); план кода, версия 5
 status: draft
+review_after: 2027-01-05
 created: 2026-11-20
 updated: 2026-11-20
 completed:

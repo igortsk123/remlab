@@ -9,7 +9,7 @@ completed:
 plan_kind: track_master
 parent_plan: MASTER-cost-first
 assignee: opus-5.5
-review_after: 2026-12-13
+review_after: 2027-01-05
 pause_reason: "живой мастер трека: подпланы `conv-01/02/07/11/12/14` открыты (conv-07 — review 13.12); закрытые conv-04/06 → completed_plans, conv-09/13 → архив (superseded conv-14)"
 resume_trigger: решение владельца по методу стиля conv-01 (отметки)
 ---

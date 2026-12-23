@@ -3,6 +3,7 @@ workstream: mesh
 slug: mesh-type-passports-01-zamer
 title: Приложение к плану паспортов типов — замер порогов К1, К3 и С-правила на реальном каталоге (гистограммы)
 status: draft
+review_after: 2027-01-05
 created: 2026-11-20
 updated: 2026-11-20
 completed:

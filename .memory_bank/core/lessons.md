@@ -3,7 +3,7 @@ tier: 1
 topic: lessons
 scope: Уроки перед планированием — что НЕ сработало
 tier2: "../lessons/README.md"
-updated: 2026-12-21
+updated: 2026-12-22
 importance: high
 source: manual
 review_after: 2027-01-09
@@ -118,3 +118,5 @@ last_verified: 2026-12-09
 - 18–19.12 ночь (algor): перенос на `/` ниже порога heavy-slot уронил /try, приёмка TS без typecheck, тур получает новый экран только переизданием (живой прогон — после «опубликован» в pass.log), проходы переиздания копятся, плавающий тест trellis (1377) → `lessons/dev-ops.md`.
 - 19.12 (algor): проба шла из старого снимка с порогом 60 % вместо 97 % — сверка правил снимка с main (snimok_pravila.py); просроченный вход учётки → следующая; промпт — только словом владельца → `lessons/dev-ops.md` 1379
 - 20–21.12 (pakardev, common): ночь без сети, слот держал чужой прогон 25,5 ч, EXDEV между дисками, «старые пакеты» — входы кода, 7 полей zadachi.tsv, пустой кошелёк Salad → `lessons/dev-ops.md` 1380; автофото на чужом флаге, новое поле товара → shop_leak, два сборщика 3D, перевыпуск несёт старую мебель, id вместо имени → `lessons/floorplan-trial.md` 1381
+- 21–22.12 (common): перевыпуск туров стёр подкраску (carried_yaw), потолок prewarm, i18n-scan и heic-convert без node_modules, «кошелёк пуст» без слов владельца, деньги в тексте не ловятся, цена обхода → `lessons/dev-ops.md` 1382; к6 E2BIG (переменная >128 КБ → Exited 255), крюк поймал мимо сторожей, forma после платного gen, исключение из рецепта образа, слежение до конца → `lessons/mesh-salad-pool.md` 1383
+- 22–23.12 (common): тест запустил настоящий перевыпуск туров (сторож `test_tury_tolko_glavnaya.py`), SIGPIPE на раннере GitHub, очередь пушей при красном CI и по нагрузке, `tools/ops` — полный набор, `os.environ` → rules-label, `pgrep -f` находит себя, копия git рабочего, стенд (RequiresMountsFor, health по HTTP) → `lessons/dev-ops.md` 1384; числа без источника, глаз на каждый товар, экранирование ❓, состав AD2, поиск машин без порога, PLAN-STUCK → `lessons/memory-process.md` 1385
