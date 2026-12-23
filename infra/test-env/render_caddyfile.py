@@ -56,7 +56,7 @@ GATE = """(test_gate) {
 		redir {http.request.uri.path} 302
 	}
 	# воркер /try на pakardev (v3.5 п. 2.3) ключа-ссылки не имеет — только `Authorization: Bearer <именной токен>`; токен проверяет приложение (`dev-stend`)
-	# закрыто, если (НЕТ действующей куки со ссылкой) И (это не запрос воркера с именным токеном)
+	# закрыто, если (НЕТ действующей куки со ссылкой) И (это не запрос воркера с именным токеном) И (это не GET /api/health — только версия и состояние, без данных)
 	@gate_closed {
 		not {
 			header_regexp gate Cookie (?:^|;\\s*)rt_k={$TEST_ACCESS_TOKEN}(?:;|$)
@@ -65,6 +65,11 @@ GATE = """(test_gate) {
 		not {
 			path /api/trial/worker/*
 			header Authorization "Bearer *"
+		}
+		# предохранитель воркера (worker.py health_ok) спрашивает GET /api/health без токена и ссылки; не открыт — воркер стоит «prod_health» (Z101, 23.12)
+		not {
+			method GET
+			path /api/health
 		}
 	}
 	handle @gate_closed {

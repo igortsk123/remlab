@@ -548,7 +548,7 @@ COOKIE = {"Cookie": f"rt_k={TOKEN}"}
 
 @needs_caddy
 def test_stranger_gets_403_everywhere(caddy):
-    for method, path in [("GET", "/try"), ("GET", "/api/health"), ("GET", "/demo/"), ("GET", "/"), ("POST", "/api/trial"), ("GET", "/api/job"),
+    for method, path in [("GET", "/try"), ("POST", "/api/health"), ("GET", "/api/health/x"), ("GET", "/api/healthz"), ("GET", "/demo/"), ("GET", "/"), ("POST", "/api/trial"), ("GET", "/api/job"),
                          ("POST", "/api/render/frame"), ("GET", "/try/abc/tour"), ("GET", "/api/trial/worker/next")]:
         st, h, body = caddy.ask(method, path, body=b"{}" if method == "POST" else None)
         assert st == 403 and "UP:" not in body and "x-upstream" not in h, (method, path, st)
@@ -562,6 +562,16 @@ def test_stranger_gets_403_everywhere(caddy):
     assert st == 403, "кука с лишним хвостом не подходит"
     st, _, _ = caddy.ask("GET", "/try", headers={"Cookie": f"zrt_k={TOKEN}"})
     assert st == 403, "кука с похожим именем не подходит"
+
+
+@needs_caddy
+def test_health_get_open_for_worker_fuse(caddy):
+    # предохранитель воркера (worker.py health_ok) — GET /api/health без токена и ссылки (Z101 23.12: иначе «prod_health» навсегда)
+    st, _, body = caddy.ask("GET", "/api/health")
+    assert st == 200 and body.startswith("UP:app GET /api/health")
+    for method, path in [("POST", "/api/health"), ("GET", "/api/health/x"), ("GET", "/api/health?k=x")]:
+        st, _, body = caddy.ask(method, path, body=b"{}" if method == "POST" else None)
+        assert (st, "UP:" in body) == ((200, True) if path.startswith("/api/health?") else (403, False)), (method, path, st)
 
 
 @needs_caddy
@@ -598,7 +608,7 @@ def test_worker_bearer_passes_without_link_but_only_worker_paths(caddy):
     assert st == 200 and "UP:app POST /api/trial/worker/claim" in body
     st, _, _ = caddy.ask("POST", "/api/trial/worker/claim", body=b"{}")
     assert st == 403, "без Bearer и без ссылки — отказ"
-    st, _, _ = caddy.ask("GET", "/api/health", headers={"Authorization": "Bearer dev-stend-token"})
+    st, _, _ = caddy.ask("GET", "/api/trial", headers={"Authorization": "Bearer dev-stend-token"})
     assert st == 403, "Bearer открывает только ручки воркера"
     st, _, _ = caddy.ask("GET", "/try", headers={"Authorization": "Bearer dev-stend-token"})
     assert st == 403
