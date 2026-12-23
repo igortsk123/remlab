@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+"""zadacha — журнал задач (план советника v2.2): запись событий ТОЛЬКО этой командой; тело — `tools/direktor/zhurnal_zadach.py` (там описание всех команд и кодов возврата).
+Пишет на pakardev (с других машин — `r 'zadacha …'`). Ключ директора — `--dt @~/.local/state/remlab/direktor.klyuch`, ключ поручения — `--nz <ключ из ответа naznacheno>`.
+  zadacha spisok · zadacha sostoyanie Z107 · zadacha proverit"""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import zhurnal_zadach  # noqa: E402
+
+if __name__ == '__main__':
+    sys.exit(zhurnal_zadach.main())
