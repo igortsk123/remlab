@@ -176,7 +176,7 @@ def spisok_z(zz_, maks=None):
 ZNAK_ZADACHI = re.compile(r'^\S+ (Z\d+[а-я]?) · ')
 
 
-def po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=(), bez_novogo=False):
+def po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=(), bez_novogo=False, hvost=()):
     """Строки «Детально» по направлениям (napravleniya.bloki) + строка «вне состава». Короткий текст — самый полный уровень, что влезает в
     MAKS_STROK_SHABLON строк и MAKS_ZNAKOV_SHABLON знаков вместе с уже собранным `out` (с экранированием); /plan — полный уровень без предела."""
     cikly = ng.cikly_iz_bazy(c)
@@ -184,7 +184,7 @@ def po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=(), bez_
     if podrobno:
         return ng.bloki(sost, g, zz, cikly, now, prezhde, 0)
     for u in range(1 if bez_novogo else 0, ng.UROVNI):                             # bez_novogo — «✅ Сделано» (pokazano.py) уже сказало об этом
-        bl = ng.bloki(sost, g, zz, cikly, now, prezhde, u, skryt) + (([''] if vne else []) + vne)
+        bl = ng.bloki(sost, g, zz, cikly, now, prezhde, u, skryt) + (([''] if vne else []) + vne) + ((['']) + list(hvost) if hvost else [])   # hvost — «Разбор 4 обходов» (razbor.py): считается в предел
         vse = out + bl
         if len(vse) <= sv.MAKS_STROK_SHABLON and sum(len(sv.esc(x, True)) + 1 for x in vse) <= sv.MAKS_ZNAKOV_SHABLON:
             break                                                                  # на последнем уровне — что есть (одна строка на направление)
@@ -192,12 +192,13 @@ def po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=(), bez_
 
 
 def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
-             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False):
+             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=()):
     """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования).
     pokaz (pokazano.py, пункт svodka_gotovoe) — словарь-приёмник: на входе `rezhim` ('vkl' — готовое показывается один раз и убирается; иначе текст прежний, только запись),
     `uzhe` (ключи, показанные по квитанциям), `nulevaya` (True — нулевая точка ещё не записана: всё принятое сейчас считается показанным); на выходе `vyvedeny`, `otkryto`, `vse`,
     `zakryto`, `nulevaya_klyuchi`. /plan (podrobno) и состава нет — pokaz не действует.
-    po_napr (шаг 3 плана советника, пункт svodka_napravleniya=vkl) — «Детально» по направлениям (napravleniya.bloki), «по задачам» — в /plan."""
+    po_napr (шаг 3 плана советника, пункт svodka_napravleniya=vkl) — «Детально» по направлениям (napravleniya.bloki), «по задачам» — в /plan.
+    razbor (шаг 4, пункт svodka_razbor=vkl; razbor.stroki) — строка «Разбор 4 обходов: …» в конце сводки (в /plan — по строке на находку)."""
     out = [f'*{zagolovok(now)}*']
     if sost:
         prinyatye = sg.prinyatye_po_rezhimu(sost, prinyatye, zz)                  # режим состава «reestr» (Z104): 100 % в реестре тоже принято
@@ -240,7 +241,8 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         novoe = (gp['sdelano'] + gp['vozvrat']) if gp else []                            # «✅ Сделано», «↩ Снова открыта» — один раз (pokazano.py)
         out += gotovye + novoe + ([''] if gotovye or novoe else []) + ['Детально:']
         if po_napr:                                                                   # шаг 3 плана советника: вид по направлениям, «по задачам» — в /plan
-            out += po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=gp['skryt'] if gp else (), bez_novogo=bool(gp))   # «Сделано» уже есть — «Новое» не дублируем
+            out += po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=gp['skryt'] if gp else (), bez_novogo=bool(gp),   # «Сделано» уже есть — «Новое» не дублируем
+                                    hvost=() if podrobno else razbor)
             if not podrobno:
                 return out
             out += ['', 'По задачам:']
@@ -267,6 +269,8 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         else:
             while out and out[-1] == '':
                 out.pop()
+        if razbor:                                                                 # короткий вид без направлений (старый) и /plan; в коротком по направлениям — уже внутри po_napravleniyam
+            out += [''] + list(razbor)
     else:
         if podrobno:
             out += [f'Готовность пока не рассчитана: {prichina}.']

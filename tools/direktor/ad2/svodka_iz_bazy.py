@@ -406,6 +406,16 @@ def rezhim_po_napravleniyam():
         return False
 
 
+def rezhim_razbora():
+    """Шаг 4 плана советника: строка «Разбор 4 обходов» (razbor.py). off — нет; ten (по умолчанию) — владельцу ничего, строка идёт директору; vkl — строка в сводке владельцу."""
+    try:
+        import resheniya
+        r = resheniya.rezhimy().get('svodka_razbor', 'ten')
+        return r if r in ('off', 'ten', 'vkl') else 'ten'
+    except Exception:  # noqa: BLE001 — не прочитался режим: владельцу ничего
+        return 'off'
+
+
 def shablon_okna(c, now):
     """Окна рабочих кодом для сводки (Z76): None — режим не vkl или данных нет; сводка не падает из-за них."""
     try:
@@ -509,6 +519,15 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
                   sut_v_baze={z['id'] for z in zz}, sost=sost, sha=sha, prichina=prichina, prior=shb.prioritet(c, sost),
                   ne_vidno=[x for x in p['ne_vidno'] if not x.startswith('рабочие ')], soobshch=soobshcheny(c), c=c, podrobno=shablon == 'plan',
                   nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')], po_napr=rezhim_po_napravleniyam())
+        rzb = rezhim_razbora()
+        if rzb in ('ten', 'vkl'):                                         # разбор 4 прошлых выпусков и простоев (razbor.py): считает код, сбой — None, выпуск не срывается
+            import razbor_obhodov as razbor
+            rr = razbor.dlya_svodki(c, now, sost, reestr={z['id']: z['pr'] for z in zz}, gotovoe_vkl=gotovoe == 'vkl', poluchatel=poluchatel)
+            if rr is not None:
+                if rzb == 'vkl':
+                    kw['razbor'] = razbor.stroki(rr, podrobno=shablon == 'plan')
+                elif shablon is True and proch is not None and 'direktoru' in proch:      # тень: владельцу текст прежний, директору — что было бы в строке
+                    proch['direktoru'] = list(proch['direktoru']) + [f'тень svodka_razbor: {x}' for x in razbor.stroki(rr)]
         pk_ = None
         if gotovoe in ('ten', 'vkl') and shablon is True:             # «готовое — один раз» (pokazano.py): не для /plan и не для вида Z104
             uzhe, est = pk.istoriya(c, poluchatel)
