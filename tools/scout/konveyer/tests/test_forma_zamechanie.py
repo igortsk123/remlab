@@ -90,6 +90,8 @@ def test_prior_razmer_pod_voprosom_ne_sudim():
     pri = FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='prior:3')
     assert not pri['primenimo'] and pri['ok'] and pri['kod'] == 'razmer_pod_voprosom' and pri['prichina'].startswith(FZ.PODVOPROSOM), pri
     assert not FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='prior:2 drawing:1')['primenimo']
+    for ds in ('param:2 prior:1', 'param:1 prior:2 prior:1'):                       # ❓66: у дивана ширина и высота магазина, глубина по роли — тоже под вопросом
+        assert FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'диван', dims_source=ds)['kod'] == 'razmer_pod_voprosom', ds
     ok = FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='param:3')
     assert ok['primenimo'] and ok['kod'] == 'ne_proporcii'
     assert FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='')['primenimo']          # источник не записан — как раньше
