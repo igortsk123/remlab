@@ -194,6 +194,24 @@ def test_zhurnal_s_chuzhim_nachalom_otkaz(zapisi, tmp_path, chuzhoe):
     assert tr.read_bytes() == chuzhoe
 
 
+def test_pustoj_zhurnal_zapisi_ne_prinimaet_lyuboj(zapisi, tmp_path):
+    """Приёмка r4 З1: в записи trace-try.jsonl пустой — «начинается с записи» пусто, любой журнал задания не годится: отказ; пустой у задания — равный, проходит."""
+    out, lst = zapisi
+    d = next(p for p in out.iterdir() if p.is_dir())
+    (d / 'trace-try.jsonl').write_bytes(b'')
+    ist = json.loads((d / 'ISTOCHNIK.json').read_text(encoding='utf-8'))
+    ist['sha256']['trace-try.jsonl'] = PZ.sha_file(d / 'trace-try.jsonl')
+    (d / 'ISTOCHNIK.json').write_text(json.dumps(ist, ensure_ascii=False), encoding='utf-8')
+    tr = tmp_path / 'wd' / 'etazhi' / 'run' / 'vlm6' / 'try-x' / 'trace-try.jsonl'
+    tr.parent.mkdir(parents=True)
+    tr.write_bytes(b'{"lyuboj": 1}\n')
+    with pytest.raises(PZ.NetZapisi, match='не кладу поверх'):
+        PZ.polozhit(lst, tmp_path / 'wd', 'try-x')
+    assert tr.read_bytes() == b'{"lyuboj": 1}\n'
+    tr.write_bytes(b'')
+    assert 'trace-try.jsonl' not in PZ.polozhit(lst, tmp_path / 'wd', 'try-x')['polozheno']
+
+
 def test_dopisyvat_mozhno_tolko_zhurnal(zapisi, tmp_path):
     """Ответ с лишним хвостом — не журнал: отказ, как раньше (ответ берётся только байт в байт)."""
     _out, lst = zapisi
@@ -275,6 +293,23 @@ def test_sobrat_pishet_klyuch_lista_i_dopisyvaet_staroe(tmp_path):
     assert novoe == {**ist, 'sha256_sheet': PZ.sha_file(lst)}       # дописан только второй ключ
     assert {f.name: f.read_bytes() for f in d.iterdir() if f.name != 'ISTOCHNIK.json'} == do   # ответы не тронуты
     assert PZ.sobrat(itog, trial, out)['uzhe'] == 1
+
+
+def test_sobrat_ne_perepisyvaet_drugoj_klyuch_lista(tmp_path):
+    """Приёмка r4 З2: в записи уже ДРУГОЙ sha256_sheet при тех же ответах — не заменяю молча: запись как была, строка «ключ листа расходится»."""
+    lst = _list(tmp_path)
+    itog, trial = v17(tmp_path, b'JPEG-zagruzka ' + lst.read_bytes(), sheet=lst.read_bytes())
+    out = tmp_path / 'zapisi'
+    PZ.sobrat(itog, trial, out)
+    p = next(out.iterdir()) / 'ISTOCHNIK.json'
+    ist = json.loads(p.read_text(encoding='utf-8'))
+    ist['sha256_sheet'] = 'f' * 64
+    p.write_text(json.dumps(ist, ensure_ascii=False), encoding='utf-8')
+    bylo = p.read_bytes()
+    sch = PZ.sobrat(itog, trial, out)
+    assert (sch['zapisano'], sch['dopolneno'], sch['uzhe']) == (0, 0, 0)
+    assert len(sch['propusk']) == 1 and 'ключ листа расходится' in sch['propusk'][0]
+    assert p.read_bytes() == bylo
 
 
 def test_ramka_v_povtore_nahodit_zapis_po_listu(zapisi_s_listom, tmp_path):

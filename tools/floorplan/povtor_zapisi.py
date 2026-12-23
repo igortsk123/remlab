@@ -106,10 +106,11 @@ def _sverit(src: Path, nado: str) -> None:
 
 
 def _nachalo_sovpadaet(cel: Path, src: Path) -> bool:
-    """Файл задания начинается байт в байт с файла записи (и не короче его)."""
+    """Файл задания начинается байт в байт с файла записи (и не короче его). Пустая запись началом не служит (иначе подходит любой журнал; приёмка r4 З1) —
+    пустой файл задания при пустой записи проходит раньше, по равному sha."""
     n = src.stat().st_size
     with open(cel, 'rb') as a, open(src, 'rb') as b:
-        return cel.stat().st_size >= n and a.read(n) == b.read()
+        return n > 0 and cel.stat().st_size >= n and a.read(n) == b.read()
 
 
 def polozhit(list_path, wd, sid: str, env=None) -> dict:
@@ -202,7 +203,11 @@ def sobrat(itog: Path, trial: Path, out: Path) -> dict:
         if (d / 'ISTOCHNIK.json').is_file():
             was = json.loads((d / 'ISTOCHNIK.json').read_text(encoding='utf-8'))
             if was.get('sha256') == sha:
-                if ist['sha256_sheet'] and was.get('sha256_sheet') != ist['sha256_sheet']:   # запись до второго ключа: дописать только его
+                if ist['sha256_sheet'] and was.get('sha256_sheet') not in (None, ist['sha256_sheet']):   # ключ уже есть и другой — не переписываю (приёмка r4 З2)
+                    sch['propusk'].append(f'{r.get("id")}: запись {kl[:12]}… — ключ листа расходится (в записи {str(was["sha256_sheet"])[:12]}…, '
+                                          f'у задания {ist["sha256_sheet"][:12]}…) — оставляю как есть')
+                    continue
+                if ist['sha256_sheet'] and was.get('sha256_sheet') is None:   # запись до второго ключа: дописать только его
                     was['sha256_sheet'] = ist['sha256_sheet']
                     tmp_i = d / 'ISTOCHNIK.json.tmp'
                     tmp_i.write_text(json.dumps(was, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
