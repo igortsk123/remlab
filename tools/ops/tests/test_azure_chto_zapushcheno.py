@@ -180,4 +180,4 @@ def test_knopka_v_bote_uzkim_klyuchom(tmp_path):
     t = sent[-1]['text']
     assert t.startswith('Работает: 1, из них GPU: 1') and 'uzkijSEKRETnasto123456' not in json.dumps(sent)
     assert 'client_id=app-uz' in logins[0]  # вход именно узким ключом сторожа
-    assert sent[-1]['reply_markup']['keyboard'][0][0]['text'] == B.KNOPKA_ZAPUSHCHENO
+    assert B.KNOPKA_ZAPUSHCHENO in [k['text'] for ryad in sent[-1]['reply_markup']['inline_keyboard'] for k in ryad]  # кнопки меню под ответом

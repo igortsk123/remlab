@@ -69,7 +69,7 @@ class Mir:
                       bez_usloviya=False, eshche_sp_contributor=False, ktl_contributor=True,
                       graph_roli=[], wids=[], cherez_gruppu=False, uzhe_bez_usloviya=False, konflikt409=False,
                       rol_isporchena=False, rol_zaderzhka=0, kesh_udalennyh=0, uaa_obryv=False, delete_isklyuchenie=False,
-                      tg_send_ok=True, tg_send_fail_pref=(), tg_bez_ok=False, delete_otvet=None,
+                      tg_send_ok=True, tg_send_fail_pref=(), tg_bez_ok=False, delete_otvet=None, arg=[], deistvie_kod=202,
                       # Codex r4: группы подписки, роль через группу Entra на любой области, сбои чтения (401/403/429/5xx)
                       gruppy_podpiski=['RemLab', 'Drugaya'], cherez_gruppu_na=G, cherez_gruppu_rol=B.UAA,
                       sboj_spiska_posle_snyatiya=0, sboj_kod=429, sboj_s='snyatie', sboj_opredeleniya=0, padenie_na=None,
@@ -80,6 +80,7 @@ class Mir:
         self.kto_vyzov = []      # (method, url, oid токена) — кто звал
         self.tg = []
         self.otozvany = []
+        self.deistviya = []      # POST deallocate / stop, прошедшие (2xx)
         self.roli = {}
         self.opredeleniya = {}   # роли (roleDefinitions), как их записали
         self.chteniya_roli = 0
@@ -211,6 +212,13 @@ class Mir:
         if url.startswith(B.ARM):
             mesto = put[len(B.ARM):]
             oblast = mesto.split('/providers/Microsoft.Authorization')[0]
+            if put.endswith('/providers/Microsoft.ResourceGraph/resources') and method == 'POST':
+                return 200, {'data': self.p['arg']}
+            if method == 'POST' and (put.endswith('/deallocate') or put.endswith('/stop')):
+                if self.p['deistvie_kod'] < 300:
+                    self.deistviya.append(mesto)
+                    return self.p['deistvie_kod'], {}
+                return self.p['deistvie_kod'], {'error': {'code': 'AuthorizationFailed'}}
             if put.endswith('/subscriptions'):
                 return 200, {'value': [{'subscriptionId': s, 'state': 'Enabled'} for s in self.p['podpiski']]}
             if put.endswith('/resourcegroups') and method == 'GET':  # список групп: только те, что ключ видит (resourceGroups/read)
@@ -331,11 +339,11 @@ def kontroller_fajl(tmp_path, oid=SP_KTL, ten=TEN, rezhim=0o644, klient=None):
     return f
 
 
-def bot(tmp_path, mir, log=None, kfajl=None):
+def bot(tmp_path, mir, log=None, kfajl=None, **kw):
     kf = papka(tmp_path) / 'guard.env'
     kt = kfajl or kontroller_fajl(tmp_path)
     return B.Bot(TOKEN, net=mir, spat=lambda s: None, zhurnal=B.Zhurnal(str(log) if log else None), klyuch_file=str(kf),
-                 gruppy=['RemLab'], sejchas=lambda: T0, kontroller_file=str(kt), kontroller_uid=os.getuid()), kf
+                 gruppy=['RemLab'], sejchas=lambda: T0, kontroller_file=str(kt), kontroller_uid=os.getuid(), **kw), kf
 
 
 def upd(text, ot=B.VLADELEC, chat=None, tip='private', mid=7, **kw):
@@ -369,17 +377,261 @@ def test_chuzhoj_tishina(tmp_path, u):
     assert not kf.exists()
 
 
-def test_knopka_menyu(tmp_path):
+def cb(data, ot=B.VLADELEC, chat=None, tip='private', n=1):
+    """Нажатие inline-кнопки (callback_query)."""
+    return {'update_id': n, 'callback_query': {'id': f'cq{n}', 'from': {'id': ot}, 'data': data,
+                                                'message': {'message_id': 100, 'chat': {'id': chat or ot, 'type': tip}}}}
+
+
+def knopki_dannye(mir):
+    """callback_data всех кнопок последнего ответа с кнопками."""
+    for metod, d in reversed(mir.tg):
+        if metod == 'sendMessage' and 'inline_keyboard' in (d.get('reply_markup') or {}):
+            return [k['callback_data'] for ryad in d['reply_markup']['inline_keyboard'] for k in ryad]
+    return []
+
+
+def test_start_pokazyvaet_knopki_i_menyu_komand(tmp_path):
+    """Владелец 23.12: «бот пустой, кнопок нет» — /start даёт приветствие и кнопки; меню команд задано."""
     mir = Mir()
     b, _ = bot(tmp_path, mir)
-    b.obrabotat(upd(B.KNOPKA))
-    metody = [m for m, _ in mir.tg]
-    assert metody[:2] == ['setMyCommands', 'setChatMenuButton']
+    b.obrabotat(upd('/start'))
+    assert [m for m, _ in mir.tg][:2] == ['setMyCommands', 'setChatMenuButton']
     cmd = mir.tg[0][1]
-    assert cmd['scope'] == {'type': 'chat', 'chat_id': B.VLADELEC} and B.KNOPKA in [c['description'] for c in cmd['commands']] and cmd['commands'][0]['description'] == B.KNOPKA_ZAPUSHCHENO
-    assert 'Вставьте ключ' in otvety(mir)[0]
-    assert 'сохраню у сторожа уже узким' in otvety(mir)[0] and 'не храню' not in otvety(mir)[0]  # (а) хранит ваш же ключ, суженный (Codex r3)
-    assert B.KNOPKA in [k['text'] for ryad in mir.tg[-1][1]['reply_markup']['keyboard'] for k in ryad]
+    assert cmd['scope'] == {'type': 'chat', 'chat_id': B.VLADELEC}
+    assert [c['command'] for c in cmd['commands']] == ['start', 'klyuch', 'status', 'zapushcheno', 'stop', 'help', 'cancel']
+    assert knopki_dannye(mir) == ['klyuch', 'status', 'zapushcheno', 'stop', 'help']
+    tekst = otvety(mir)[0]
+    assert 'Сторож Azure' in tekst and 'удаляю' in tekst
+    nadpisi = [k['text'] for ryad in mir.tg[-1][1]['reply_markup']['inline_keyboard'] for k in ryad]
+    assert nadpisi[0] == '🔑 Вставить данные Azure' and '📊 Состояние' in nadpisi and '⛔ Остановить всё' in nadpisi and 'ℹ️ Помощь' in nadpisi
+
+
+@pytest.mark.parametrize('c', [cb('klyuch', ot=12345), cb('stop_da', chat=-100500, tip='group'), cb('status', ot=1, chat=95903801)])
+def test_nazhatie_chuzhogo_tishina(tmp_path, c):
+    """Кнопку нажал не владелец (или не в личном чате) — ни ответа, ни answerCallbackQuery, ни Azure."""
+    mir = Mir()
+    b, _ = bot(tmp_path, mir)
+    b.obrabotat(c)
+    assert mir.vyzovy == []
+
+
+def test_nazhatie_klyuch_nachinaet_master_i_answer(tmp_path):
+    mir = Mir()
+    b, _ = bot(tmp_path, mir)
+    b.obrabotat(cb('klyuch'))
+    assert mir.tg[0][0] == 'answerCallbackQuery' and mir.tg[0][1]['callback_query_id'] == 'cq1'
+    assert 'Шаг 1 из 3' in otvety(mir)[-1] and 'ID приложения' in otvety(mir)[-1]
+
+
+def vstavka(mir, *teksty, n0=10):
+    """Обновления getUpdates: тексты владельца подряд, у каждого свой message_id."""
+    mir.obnovleniya = [t if isinstance(t, dict) else upd(t, mid=n0 + i) | {'update_id': n0 + i} for i, t in enumerate(teksty)]
+
+
+def test_master_po_shagam_kazhdoe_soobshchenie_udalyaetsya_sekret_ne_vozvrashchaetsya(tmp_path):
+    """Мастер: ID приложения → ID каталога → секрет; каждое сообщение удалено сразу, секрет нигде не хранится и не печатается."""
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    disk = {}
+    vstavka(mir, cb('klyuch', n=9), CLI, TEN, SEKRET, n0=9)
+    b.opros(disk, sohranit=snimok(disk))
+    udaleno =[d['message_id'] for m, d in mir.tg if m == 'deleteMessage']
+    assert udaleno == [10, 11, 12]  # каждое — сразу
+    o = otvety(mir)
+    assert any('Шаг 2 из 3' in x for x in o) and any('Шаг 3 из 3' in x and 'Value' in x for x in o)
+    assert o[-1].startswith('✅ Принят, работает')
+    assert NOVYJ in kf.read_text() and SEKRET not in kf.read_text()
+    assert 'master' not in disk and 'v_rabote' not in disk and 'dolg_udalit' not in disk
+    for s in (SEKRET, NOVYJ, TOKEN):
+        assert s not in json.dumps(disk) and s not in vse_baity(mir, tmp_path)
+    assert SEKRET not in ' '.join(o)
+
+
+def test_master_neverny_id_prosit_snova(tmp_path):
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    disk = {}
+    vstavka(mir, cb('klyuch', n=9), 'не id', n0=9)
+    b.opros(disk, sohranit=snimok(disk))
+    assert [d['message_id'] for m, d in mir.tg if m == 'deleteMessage'] == [10]  # удалено всё равно
+    assert 'не похоже на ID' in otvety(mir)[-1] and b._master()['shag'] == 'app' and not kf.exists()
+
+
+def test_master_udalenie_id_ne_vyshlo_dolg_i_shag_dalshe(tmp_path):
+    mir = Mir(delete_ok=False)
+    b, _ = bot(tmp_path, mir)
+    disk = {}
+    vstavka(mir, cb('klyuch', n=9), CLI, n0=9)
+    b.opros(disk, sohranit=snimok(disk))
+    assert disk['dolg_udalit'] == [10] and disk['master']['shag'] == 'tenant' and 'удалите его сами' in otvety(mir)[-1]
+    mir.p['delete_ok'] = True
+    b.opros(disk, sohranit=snimok(disk))
+    assert 'dolg_udalit' not in disk  # следующий опрос удалил
+
+
+def test_master_sekret_ne_udalilsya_ne_prinyat(tmp_path):
+    mir = Mir(delete_ok=False)
+    b, kf = bot(tmp_path, mir)
+    disk = {}
+    vstavka(mir, cb('klyuch', n=9), CLI, TEN, SEKRET, n0=9)
+    b.opros(disk, sohranit=snimok(disk))
+    assert 'Не смог удалить' in ' '.join(otvety(mir)) and not kf.exists() and vhody(mir) == []
+    assert 'master' not in disk and SEKRET not in json.dumps(disk)
+
+
+def test_master_polnyj_klyuch_na_shage_priema_tozhe_rabotaet(tmp_path):
+    """Ключ целиком (JSON) вместо ID на шаге 1 — приём как раньше, мастер сбрасывается."""
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(cb('klyuch'))
+    b.obrabotat(upd(JSON_KLYUCH))
+    assert otvety(mir)[-1].startswith('✅ Принят') and kf.exists() and b._master() is None
+
+
+def test_master_cancel_i_ustarevanie(tmp_path):
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(cb('klyuch'))
+    b.obrabotat(upd('/cancel'))
+    assert b._master() is None and 'Отменил' in otvety(mir)[-1]
+    b.obrabotat(cb('klyuch'))
+    b._kv_set('master', {'shag': 'secret', 'app': CLI, 'tenant': TEN, 'ts': T0.timestamp() - B.MASTER_ZHIVET_S - 1})
+    assert b._master() is None  # молчали больше 15 минут — начинать заново
+
+
+def kluch_u_storozha(kf):
+    kf.write_text(f'AZURE_TENANT_ID={TEN}\nAZURE_CLIENT_ID=app-uz\nAZURE_CLIENT_SECRET={NOVYJ}\nAZURE_SUBSCRIPTION_ID={SUB}\n')
+    os.chmod(kf, 0o600)
+
+
+def test_sostoyanie_puls_dengi_potolok(tmp_path):
+    mir = Mir()
+    puls = tmp_path / 'puls.json'
+    puls.write_text(json.dumps({'ts': '2026-12-23T11:55:00+00:00', 'rezhim': 'proba', 'azure_ok': True, 'schetchik': 1, 'rol_snyata': False,
+                                'chas': 1.5, 'sutki': 12.25}))
+    b, kf = bot(tmp_path, mir, puls_file=str(puls), porogi_file=str(tmp_path / 'net.json'))
+    kluch_u_storozha(kf)
+    b.obrabotat(cb('status'))
+    o = otvety(mir)[-1]
+    assert 'на связи' in o and '5 мин' in o and 'пробный' in o and 'за сутки 12.25 долл.' in o and 'жёсткий 110' in o
+    assert 'потолок месяца 2000' in o and 'аварийный стоп 1900' in o and 'сегодня' in o
+    assert NOVYJ not in o and knopki_dannye(mir)
+
+
+def test_sostoyanie_bez_pulsa_i_bez_klyucha(tmp_path):
+    mir = Mir()
+    b, kf = bot(tmp_path, mir, puls_file=str(tmp_path / 'net.json'))
+    b.obrabotat(upd('/status'))
+    o = otvety(mir)[-1]
+    assert 'Ключа у сторожа нет' in o and 'пульса нет' in o and not [u for m, u, _ in mir.vyzovy if u.startswith(B.ARM)]
+
+
+def test_potolki_zashity_sovpadayut_s_porogami_kontrollera():
+    sys.path.insert(0, os.path.join(KORNI, 'tools', 'azure', 'kontroller'))
+    try:
+        import porogi
+    finally:
+        sys.path.pop(0)
+    for k, v in B.POTOLKI.items():
+        assert porogi.PO_UMOLCHANIYU[k] == v, k
+
+
+def test_potolki_iz_fajla_porogov(tmp_path):
+    mir = Mir()
+    por = tmp_path / 'porogi.json'
+    por.write_text(json.dumps({'mesyac': 1500, 'avariya': 1400, 'chas': 5}))
+    b, _ = bot(tmp_path, mir, porogi_file=str(por))
+    assert b._potolki()['mesyac'] == 1500 and b._potolki()['sutki_zhestko'] == 110
+
+
+def test_pomoshch_govorit_gde_vzyat_i_chego_bot_ne_vidit(tmp_path):
+    mir = Mir()
+    b, _ = bot(tmp_path, mir)
+    b.obrabotat(cb('help'))
+    o = otvety(mir)[-1]
+    assert 'Value' in o and 'Certificates & secrets' in o and 'отдельном ресурсе соседней группы' in o and 'Остановить всё' in o
+
+
+def arg_resursy():
+    gr = f'{S}/resourceGroups'
+    return [dict(id=f'{gr}/RemLab/providers/Microsoft.Compute/virtualMachines/vm1', name='vm1', type='microsoft.compute/virtualmachines',
+                 resourceGroup='RemLab', sost='PowerState/running'),
+            dict(id=f'{gr}/RemLab/providers/Microsoft.Compute/virtualMachines/vm2', name='vm2', type='microsoft.compute/virtualmachines',
+                 resourceGroup='RemLab', sost='PowerState/deallocated'),
+            dict(id=f'{gr}/RemLab/providers/Microsoft.App/jobs/job1', name='job1', type='microsoft.app/jobs', resourceGroup='RemLab', sost='Succeeded'),
+            dict(id=f'{gr}/Drugaya/providers/Microsoft.Compute/virtualMachines/chuzhaya', name='chuzhaya',
+                 type='microsoft.compute/virtualmachines', resourceGroup='Drugaya', sost='PowerState/running')]
+
+
+def stop_mir(tmp_path, **kw):
+    mir = Mir(arg=arg_resursy(), **kw)
+    mir.dobavit('uz-rol', SP_UZ, ROL_UZ, G)  # у узкого ключа сторожа есть своя роль на группе
+    b, kf = bot(tmp_path, mir)
+    kluch_u_storozha(kf)
+    return mir, b
+
+
+def test_stop_trebuet_podtverzhdeniya_i_nichego_ne_delaet_do_nego(tmp_path):
+    mir, b = stop_mir(tmp_path)
+    b.obrabotat(cb('stop'))
+    assert knopki_dannye(mir) == ['stop_da', 'otmena'] and 'Остановить всё?' in otvety(mir)[-1]
+    assert [m for m, u, _ in mir.vyzovy if u.startswith(B.ARM)] == [] and mir.snyatij == 0
+    b.obrabotat(cb('otmena'))
+    assert 'Ничего не остановлено' in otvety(mir)[-1]
+    b.obrabotat(cb('stop_da'))  # подтверждения не было (отменено) — не исполняется
+    assert 'устарело' in otvety(mir)[-1] and mir.snyatij == 0 and mir.deistviya == []
+
+
+def test_stop_podtverzhdeno_snimaet_contributor_i_gasit_tolko_remlab(tmp_path):
+    mir, b = stop_mir(tmp_path)
+    b.obrabotat(cb('stop'))
+    b.obrabotat(cb('stop_da', n=2))
+    o = otvety(mir)[-1]
+    assert o.startswith('✅ Остановил') and 'снято 1' in o and 'Выключено машин: 1 (ещё 1 уже спали)' in o and 'остановлено задач: 1' in o, o
+    assert B.CONTRIBUTOR not in [r['rol'] for r in mir.roli.values() if r['principal'] == SP_KTL]  # у контроллера Contributor снят
+    assert any(r['principal'] == VLADELEC_OID for r in mir.roli.values())  # роль владельца цела
+    assert sorted(mir.deistviya) == sorted([f'{G}/providers/Microsoft.Compute/virtualMachines/vm1/deallocate',
+                                            f'{G}/providers/Microsoft.App/jobs/job1/stop'])  # чужая группа не тронута, спящая VM — тоже
+    assert 'Вернуть контроллеру право может только владелец' in o and NOVYJ not in o
+
+
+def test_stop_podtverzhdenie_odnorazovoe_i_srok(tmp_path):
+    mir, b = stop_mir(tmp_path)
+    b.obrabotat(cb('stop'))
+    b.obrabotat(cb('stop_da'))
+    chislo = len(mir.deistviya)
+    b.obrabotat(cb('stop_da'))  # второй раз — нет
+    assert 'устарело или уже использовано' in otvety(mir)[-1] and len(mir.deistviya) == chislo
+    b.obrabotat(cb('stop'))
+    b._kv_set('stop_do', T0.timestamp() - 1)  # срок вышел
+    b.obrabotat(cb('stop_da'))
+    assert 'устарело' in otvety(mir)[-1]
+
+
+def test_stop_chast_ne_vyshla_govorit_chestno(tmp_path):
+    mir, b = stop_mir(tmp_path, deistvie_kod=403)
+    b.obrabotat(cb('stop'))
+    b.obrabotat(cb('stop_da'))
+    o = otvety(mir)[-1]
+    assert o.startswith('❗ Остановил не всё') and 'не остановилась' in o and 'Выключено машин: 0' in o and 'снято 1' in o, o
+
+
+def test_stop_bez_klyucha_ne_ostanavlivaet(tmp_path):
+    mir = Mir(arg=arg_resursy())
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(cb('stop'))
+    b.obrabotat(cb('stop_da'))
+    assert 'Ключа у сторожа нет' in otvety(mir)[-1] and [u for m, u, _ in mir.vyzovy if u.startswith(B.ARM)] == []
+
+
+def test_5xx_na_zapisi_ne_net_a_neizvestno(tmp_path):
+    """Codex r5: 5xx на записи — Azure мог принять; пометка «не сделано» была бы ложью."""
+    mir = Mir()
+    az = B.Azure(TEN, CLI, SEKRET, lambda method, url, headers=None, body=None, timeout=60:
+                 (200, {'access_token': jwt('t', SP_ISX)}) if url.startswith(B.LOGIN) else (503, {}), lambda s: None)
+    az.zapros('DELETE', B.ARM, f'{G}/providers/Microsoft.Authorization/roleAssignments/x?api-version=2022-04-01')
+    assert az.zapisi[-1]['itog'] == '?'
 
 
 # ── приём ключа ───────────────────────────────────────────────────────────────────────────────────────────────────
