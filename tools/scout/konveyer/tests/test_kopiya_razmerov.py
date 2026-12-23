@@ -30,6 +30,17 @@ def test_sql_zapisi_tolko_v_kopiyu():
     assert K.sql_kopii()[0] == 'create table public.products_kopiya_1223 as select * from public.products;'
 
 
+def test_sosednij_cvet_i_bylo_ne_zatiraetsya():
+    """❓76: Денди — своя карточка снята, размер у соседнего цвета: основание в dims_evidence, адрес-образец; `bylo` пишется один раз."""
+    nov = {'114667_9': (103.0, 100.0, 90.0)}
+    sosed = 'https://mnogomebeli.com/kresla/kresla-dandy/kreslo-krovat-dandy-rogozhka-malmo/!kreslo-krovat-dandy-rogozhka-malmo-siniy/'
+    s = K.sql_zapisi(nov, {'114667_9': sosed}, osnovaniya={'114667_9': K.SOSEDNIJ_CVET}, kto='директор ❓76')[0]
+    ev = json.loads(s.split("|| '")[1].split("'::jsonb")[0].replace("''", "'"))
+    assert all(ev[a]['basis'] == 'по соседнему цвету' and ev[a]['url'] == sosed and ev[a]['source'] == 'page' for a in 'wdh')
+    assert s.endswith("where shop_mid||'_'||external_id = '114667_9' and bylo is null;") and "'2026-12-23 директор ❓76'" in s
+    assert json.loads(K.sql_zapisi(nov, {})[0].split("|| '")[1].split("'::jsonb")[0])['w']['basis'] == 'card-gabarity'     # по умолчанию — своя карточка
+
+
 def test_sql_vida_dvojnik_na_kopii():
     vd = ' SELECT p.shop_mid,\n    p.w_cm\n   FROM products p\n     LEFT JOIN product_style_scores s USING (shop_mid, external_id)\n  WHERE p.in_stock;'
     v = K.sql_vida(vd)
