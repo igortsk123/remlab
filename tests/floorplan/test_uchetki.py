@@ -733,3 +733,11 @@ def test_e2e_preflight_survives_past_due_on_first_account(e2e):
     with pytest.raises(AG.AgentStop) as e:                                                        # все мертвы — честный отказ с причиной, не молчание
         AG.preflight(str(e2e.out))
     assert 'не оплачена' in str(e.value) or 'past due' in str(e.value)
+
+
+def test_alarm_send_attempt_is_caught_by_guard(monkeypatch, trevogi_popen):
+    """Защита 23.12 (тесты прислали директору настоящие тревоги): если в тесте окно тревог НЕ выключено, отправка не запускается, а ловится сторожем conftest (`trevogi_popen`)."""
+    monkeypatch.delenv('TRIAL_TREVOGA_OKNO', raising=False)
+    U.vhod_alarm('[тест] учётка x: сторож')
+    assert len(trevogi_popen) == 1 and trevogi_popen[0][-1] == '[тест] учётка x: сторож'          # попытка поймана, ничего настоящего не запущено
+    trevogi_popen.clear()                                                                         # проверка сама забирает запись, иначе тест упал бы по правилу сторожа

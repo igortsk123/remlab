@@ -73,6 +73,47 @@ def _rubilnik_podpiska(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def trevogi_popen(tmp_path_factory):
+    """Тревоги директору («[учётки] … карантин», `uchetki.vhod_alarm`) из теста не уходят никогда (23.12: тесты карантина прислали директору две настоящие тревоги про учётку «a»).
+    1) окно директора выключено (`TRIAL_TREVOGA_OKNO=0`), файл тревог — свой в tmp, не боевой `~/remlab-logs/trevogi-direktora.log`;
+    2) подстраховка: запуск отправки (`Popen` в `uchetki`) в тесте не запускает ничего, а записывается в список; тест, у которого после конца список не пуст, ПАДАЕТ.
+       Тест, который проверяет именно отправку (`test_uchetki.py::test_alarm_send_attempt_is_caught_by_guard`), забирает записи сам (`.clear()`).
+    Не через `monkeypatch` (тест вправе звать `monkeypatch.undo()`), как остальные подмены здесь."""
+    d = str(ROOT / 'tools' / 'floorplan')
+    added = d not in sys.path
+    if added:
+        sys.path.insert(0, d)
+    import types
+    import subprocess
+    import uchetki
+    was_env = {k: os.environ.get(k) for k in ('TRIAL_TREVOGA_OKNO', 'TRIAL_TREVOGA_FILE')}
+    os.environ['TRIAL_TREVOGA_OKNO'] = '0'
+    os.environ['TRIAL_TREVOGA_FILE'] = str(tmp_path_factory.getbasetemp() / 'bez-trevog' / 'trevogi-direktora.log')
+    popytki: list = []
+
+    class _Popen:
+        def __init__(self, args, *a, **k):
+            popytki.append(list(args))
+
+    was_sp = uchetki.subprocess
+    guard = types.SimpleNamespace(**{k: v for k, v in vars(subprocess).items() if not k.startswith('__')})
+    guard.Popen = _Popen
+    uchetki.subprocess = guard
+    try:
+        yield popytki
+    finally:
+        uchetki.subprocess = was_sp
+        for k, v in was_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        if added and d in sys.path:
+            sys.path.remove(d)
+    assert not popytki, 'тест запустил отправку тревоги директору (в окно ушла бы настоящая строка): %r' % (popytki,)
+
+
+@pytest.fixture(autouse=True)
 def _bez_zhivoj_bazy_korobok(request):
     """Подмена — не через `monkeypatch`: тест вправе звать `monkeypatch.undo()` посреди себя (test_try_etazhi так делает для «второй половины»),
     и это откатило бы нашу подмену вместе с его — база снова живая. Своё сохраняем и возвращаем сами."""

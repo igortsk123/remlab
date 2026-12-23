@@ -727,3 +727,13 @@ def test_one_account_answered_means_no_api_and_not_try_task_never_pays(monkeypat
     monkeypatch.delenv('TRIAL_OPUS_ZADANIE')                                                                 # экзамен/мерка — не задание /try: по API не платим
     stdin(monkeypatch, data())
     assert U.main_claude(argv()) != 0 and perehod == []
+
+
+def test_quarantine_alarm_from_test_goes_to_tmp_file_not_to_director(monkeypatch, tmp_path, trevogi_popen):
+    """Сценарий 23.12: тест карантина без своих настроек тревог. Окно директора выключено conftest, файл — в tmp, отправка не запускалась."""
+    import os
+    monkeypatch.setenv('UCHETKI_LOG', str(tmp_path / 'uchetki.jsonl'))                           # файл карантина — рядом с журналом, боевой не трогаем
+    assert os.environ['TRIAL_TREVOGA_OKNO'] == '0' and 'remlab-logs' not in os.environ['TRIAL_TREVOGA_FILE']
+    assert U.karantin_mark('a', 'подписка не оплачена (past due)', {}, 1_800_000_000.0, alarm=True) is True
+    assert 'учётка a: подписка не оплачена' in open(os.environ['TRIAL_TREVOGA_FILE'], encoding='utf-8').read()
+    assert trevogi_popen == []
