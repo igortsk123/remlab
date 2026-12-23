@@ -87,7 +87,7 @@ def sostoyanie(now, run=subprocess.run, baza=BAZA, rezhim=None):
     if t.get('LoadState', 'not-found') != 'loaded':
         bad['net_taymera'] = 'юнита нет в systemd --user (не установлен: cp в ~/.config/systemd/user/, daemon-reload, enable --now)'
     elif t.get('ActiveState') != 'active':
-        bad['net_taymera'] = f"состояние {t.get('ActiveState') or '?'} (запустить: systemctl --user enable --now {TAYMER})"
+        bad['net_taymera'] = f"состояние {t.get('ActiveState') or '?'} — таймер {TAYMER} не работает, включает директор"
     s = pokazat(SLUZHBA, ('Result', 'ExecMainStatus', 'ExecMainStartTimestamp'), run)
     nach = vremya(s.get('ExecMainStartTimestamp'))
     if 'net_taymera' not in bad:

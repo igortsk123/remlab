@@ -50,7 +50,7 @@ def test_vsyo_zhivo_tiho(tmp_path):
 def test_taymera_net_ili_ne_active(tmp_path):
     assert list(sost(tmp_path, systemctl(taymer=('not-found', 'inactive')))) == ['net_taymera']             # так 22.12 не стоял
     assert list(sost(tmp_path, systemctl(taymer=('loaded', 'inactive')))) == ['net_taymera']
-    assert 'enable --now' in sost(tmp_path, systemctl(taymer=('loaded', 'failed')))['net_taymera']
+    assert "включает директор" in sost(tmp_path, systemctl(taymer=('loaded', 'failed')))['net_taymera']
 
 
 def test_ne_hodil_bolshe_5_min(tmp_path):
