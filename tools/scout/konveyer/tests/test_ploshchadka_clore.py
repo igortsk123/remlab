@@ -45,6 +45,7 @@ def ploshchadka(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, 'migrate_groups', mg)
     monkeypatch.setitem(sys.modules, 'bench_run', types.ModuleType('bench_run'))
     monkeypatch.setattr(KD, 'check_image', lambda image, auth=None, **kw: (True, '', 22.0))
+    monkeypatch.setattr(D, 'metka_obraza', lambda *a, **kw: '')      # реестр не трогаем: обычный образ (метки k6-clore нет); не прочитали метку — драйвер не запускает (код 2)
     for imya in ('SALAD_API_KEY', 'HF_TOKEN'):
         monkeypatch.setenv(imya, 'do-testa')
     monkeypatch.delenv('SALAD_ALERT_FILE', raising=False)
