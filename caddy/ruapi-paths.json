@@ -178,6 +178,9 @@
   "app/api/partner/v1/limit": {
    "GET": "closed: API партнёров v1 (план partner-api-01) — партнёр зовёт основной адрес; вход из РФ — отдельное решение (TG 4858–4863)"
   },
+  "app/api/partner/v1/ping": {
+   "POST": "closed: API партнёров v1 (план partner-api-01) — партнёр зовёт основной адрес; вход из РФ — отдельное решение (TG 4858–4863)"
+  },
   "app/api/partner/v1/plans": {
    "POST": "closed: API партнёров v1 (план partner-api-01) — партнёр зовёт основной адрес; вход из РФ — отдельное решение (TG 4858–4863)"
   },
@@ -186,6 +189,10 @@
   },
   "app/api/partner/v1/plans/[id]/vector": {
    "GET": "closed: API партнёров v1 (план partner-api-01) — партнёр зовёт основной адрес; вход из РФ — отдельное решение (TG 4858–4863)"
+  },
+  "app/api/partner/v1/proba": {
+   "GET": "closed: API партнёров v1 (план partner-api-01) — партнёр зовёт основной адрес; вход из РФ — отдельное решение (TG 4858–4863)",
+   "POST": "closed: API партнёров v1 (план partner-api-01) — партнёр зовёт основной адрес; вход из РФ — отдельное решение (TG 4858–4863)"
   },
   "app/api/pay/yookassa/webhook": {
    "POST": "closed: вебхук: только api.* (Д4)"

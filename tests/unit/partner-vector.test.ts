@@ -34,6 +34,26 @@ describe("чертёж партнёра — JSON", () => {
     expect(d2).toMatchObject({ leaves: 2, wall: f.walls[3]!.id });
     expect(far!.wall).toBeNull();
   });
+  it("граница привязки проёма к стене: центр в 60 см от оси — эта стена, в 61 см — без стены (мутант V3 приёмки r8)", () => {
+    const at = (c: [number, number]) => {
+      const r = vectorFixture();
+      r.panels[0]!.openings[3]!.c = c;                                     // «далёкий» проём ставим в точку
+      return partnerVectorOf("job-1", "ref-1", 3, floorplanResult.parse(r)).floors[0]!;
+    };
+    const dist = (p: number[], a: number[], b: number[]) => {             // до отрезка, в мм выдачи
+      const dx = b[0]! - a[0]!, dy = b[1]! - a[1]!;
+      const t = Math.max(0, Math.min(1, ((p[0]! - a[0]!) * dx + (p[1]! - a[1]!) * dy) / (dx * dx + dy * dy)));
+      return Math.hypot(p[0]! - a[0]! - t * dx, p[1]! - a[1]! - t * dy);
+    };
+    for (const [y, want] of [[70, 0], [71, null]] as const) {               // ось стены 0 — y = 10 см; x = 200 см — прочие стены дальше
+      const g = at([200, y]);
+      const o = g.openings[3]!;
+      const d = g.walls.map((w) => dist(o.center, w.a, w.b));
+      expect(d[0]).toBe((y - 10) * 10);
+      expect(Math.min(...d.slice(1))).toBeGreaterThan(610);
+      expect(o.wall).toBe(want === null ? null : g.walls[want]!.id);
+    }
+  });
   it("номера непрозрачные: устойчивы, у разных заданий разные, без имён и номеров листа", () => {
     expect(partnerVectorOf("job-1", "ref-1", 3, fx)).toEqual(v);
     const other = partnerVectorOf("job-2", "ref-1", 3, fx);

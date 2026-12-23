@@ -32,6 +32,9 @@ type Lib = {
   tour: typeof import("@/app/try/[id]/tour/[[...path]]/route");
   upload: typeof import("@/app/api/trial/route");
   uploads: typeof import("@/lib/partner-api/uploads");
+  proba: typeof import("@/app/api/partner/v1/proba/route");
+  ping: typeof import("@/app/api/partner/v1/ping/route");
+  wh: typeof import("@/lib/partner-api/webhook");
 };
 let L: Lib;
 let pg: ReturnType<typeof postgresT>;
@@ -90,6 +93,9 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       tour: await import("@/app/try/[id]/tour/[[...path]]/route"),
       upload: await import("@/app/api/trial/route"),
       uploads: await import("@/lib/partner-api/uploads"),
+      proba: await import("@/app/api/partner/v1/proba/route"),
+      ping: await import("@/app/api/partner/v1/ping/route"),
+      wh: await import("@/lib/partner-api/webhook"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
 
@@ -613,6 +619,18 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect([...new Set(seen)].sort()).toEqual(["GET /limit", "GET /plans/{id}", "GET /plans/{id}/vector", "POST /plans"]);
   });
 
+  it("частота на прямом адресе: 600 запросов за 10 минут с адреса, дальше 429 rate_limited с Retry-After — и без ключа (мутант H2 приёмки r8)", async () => {
+    const key = await partner("p-rate", 1);
+    const h = (k: string | null) => ({ "x-forwarded-for": "10.1.253.9", ...(k ? { authorization: `Bearer ${k}` } : {}) });
+    expect((await L.lim.GET(new Request("http://app/x", { headers: h(key) }))).status).toBe(200);
+    await pg`update rate_limits set count = 600 where key = 'partner-api:ip:10.1.253.9'`;          // окно уже набрано
+    for (const k of [key, null]) {
+      const r = await L.lim.GET(new Request("http://app/x", { headers: h(k) }));
+      expect([r.status, ((await r.json()) as { error: string }).error, Number(r.headers.get("retry-after")) > 0]).toEqual([429, "rate_limited", true]);
+    }
+    expect((await L.lim.GET(new Request("http://app/x", { headers: { ...h(key), "x-forwarded-for": "10.1.253.10" } }))).status).toBe(200);   // другой адрес — свой счёт
+  });
+
   it("П5: не больше двух загрузок партнёра разом — третья 429 too_many_uploads без задания и резерва; место освобождается и после отказа приёма", async () => {
     const key = await partner("p-two", 5);
     const other = await partner("p-other", 5);
@@ -645,6 +663,180 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(hits.some((k) => k.includes("ru:none") || k.includes("193.187.96.6"))).toBe(false);
     expect(hits.join(" ")).not.toContain(key.slice(8, 30));
     await pg`delete from rate_limits where key like 'ru%'`;
+  });
+
+  it("П5: проба связи — 1 и 15 МБ туда и обратно со сверкой отпечатка; mb только 1|15, тело 1 байт…15 МБ; генерации не тратит; выкл — 404", async () => {
+    const { createHash, randomBytes } = await import("node:crypto");
+    const key = await partner("p-proba", 3);
+    const auth = { authorization: `Bearer ${key}`, "x-forwarded-for": "10.1.252.1" };
+    const down = (q: string) => L.proba.GET(new Request(`http://app/api/partner/v1/proba${q}`, { headers: auth }));
+    const up = (body: Uint8Array | null) => L.proba.POST(new Request("http://app/api/partner/v1/proba", {
+      method: "POST", body, headers: { ...auth, "content-type": "application/octet-stream" } }));
+    const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+    for (const mb of [1, 15]) {
+      const r = await down(`?mb=${mb}`);
+      expect(r.status).toBe(200);
+      expect([r.headers.get("content-type"), r.headers.get("cache-control"), r.headers.get("content-length")]).toEqual(["application/octet-stream", "no-store", String(mb * 1024 * 1024)]);
+      const b = new Uint8Array(await r.arrayBuffer());
+      expect(b.length).toBe(mb * 1024 * 1024);
+      expect(sha(b)).toBe(r.headers.get("x-proba-sha256"));
+    }
+    const a1 = new Uint8Array(await (await down("?mb=1")).arrayBuffer()), a2 = new Uint8Array(await (await down("?mb=1")).arrayBuffer());
+    expect(sha(a1)).not.toBe(sha(a2));                                                          // байты случайные: сжатие и кэш пробу не обманут
+    for (const q of ["?mb=2", "?mb=0", "?mb=1.5", "?mb=", ""]) expect([q, (await (await down(q)).json() as { error: string }).error]).toEqual([q, "bad_size"]);
+    for (const n of [1, 1024 * 1024, 15 * 1024 * 1024]) {
+      const body = new Uint8Array(randomBytes(n));
+      const r = await up(body);
+      expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ bytes: n, sha256: sha(body) });
+    }
+    const big = await up(new Uint8Array(15 * 1024 * 1024 + 1));
+    expect([big.status, ((await big.json()) as { error: string }).error]).toEqual([413, "too_large"]);
+    const { readProba } = await import("@/lib/partner-api/proba");                            // заявлено больше 15 МБ — отказ до чтения тела
+    let pulled = 0;
+    const lying = new Request("http://app/x", { method: "POST", headers: { "content-length": String(15 * 1024 * 1024 + 1) },
+      body: new ReadableStream({ pull(c) { pulled++; c.enqueue(new Uint8Array(10)); c.close(); } }, { highWaterMark: 0 }), duplex: "half" } as RequestInit);
+    expect(await readProba(lying)).toEqual({ ok: false, error: "too_large" });
+    expect(pulled).toBe(0);
+    const empty = await up(null);
+    expect([empty.status, ((await empty.json()) as { error: string }).error]).toEqual([400, "bad_size"]);
+    const zero = await up(new Uint8Array(0));
+    expect([zero.status, ((await zero.json()) as { error: string }).error]).toEqual([400, "bad_size"]);
+    expect((await L.proba.GET(new Request("http://app/x?mb=1", { headers: { "x-forwarded-for": "10.1.252.1" } }))).status).toBe(401);
+    expect(await limit(key)).toMatchObject({ remaining: 3, reserved: 0 });                       // генерации не тратит
+    expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(0);
+    // свой предел — 60 проб в час на партнёра (счётчик partner-api:proba:<партнёр>)
+    await pg`update rate_limits set count = 60 where key = 'partner-api:proba:p-proba'`;
+    const lim = await down("?mb=1");
+    expect([lim.status, ((await lim.json()) as { error: string }).error, Number(lim.headers.get("retry-after")) > 0]).toEqual([429, "rate_limited", true]);
+    delete process.env.PARTNER_API;
+    try {
+      expect((await down("?mb=1")).status).toBe(404);
+      expect((await up(new Uint8Array(10))).status).toBe(404);
+      expect((await L.ping.POST(new Request("http://app/x", { method: "POST", headers: auth }))).status).toBe(404);
+    } finally {
+      process.env.PARTNER_API = "1";
+    }
+  });
+
+  it("П5: ping — пробное сообщение тем же путём (очередь, подпись Standard Webhooks, тип ping); адреса нет — 409; пример программы проходит пробу и ping", async () => {
+    const { randomBytes } = await import("node:crypto");
+    const { pathToFileURL } = await import("node:url");
+    const prevKey = process.env.PARTNER_SECRET_KEY;
+    process.env.PARTNER_SECRET_KEY = randomBytes(32).toString("base64");
+    try {
+      const key = await partner("p-ping", 2);
+      const ping = () => L.ping.POST(new Request("http://app/api/partner/v1/ping", { method: "POST", headers: { authorization: `Bearer ${key}`, "x-forwarded-for": "10.1.252.2" } }));
+      const no = await ping();
+      expect([no.status, await no.json()]).toEqual([409, { error: "no_webhook", message: "адрес для сообщений не задан — его задаёт remont-lab при подключении" }]);
+      const set = await L.wh.setWebhook("p-ping", "https://hooks.partner.example/remlab");
+      expect(set.ok).toBe(true);
+      const r = await ping();
+      expect(r.status).toBe(202);
+      const { eventId, type } = (await r.json()) as { eventId: string; type: string };
+      expect([type, /^msg_[0-9a-f]{32}$/.test(eventId)]).toEqual(["ping", true]);
+      const calls: { url: string; body: string; headers: Record<string, string> }[] = [];
+      const flushed = await L.wh.flushPartnerWebhooks(new Date(), async (url, body, headers) => {
+        calls.push({ url, body, headers });
+        return { status: 204 };
+      });
+      expect(flushed).toMatchObject({ sent: 1, failed: 0 });
+      expect(calls.length).toBe(1);
+      const P = (await import(pathToFileURL(path.join(process.cwd(), "docs/partner-api-v1/primer.mjs")).href)) as {
+        verifyWebhook: (a: { secret: string; headers: Record<string, string>; body: string }) => { id: string; type: string; data: unknown };
+        client: (o: { base: string; key: string; fetch: typeof fetch; sleep: (ms: number) => Promise<void> }) => {
+          probaDown: (mb: number) => Promise<{ ok: boolean; bytes: number }>; probaUp: (mb: number) => Promise<{ ok: boolean; bytes: number }>;
+          ping: () => Promise<{ eventId: string }> };
+      };
+      const ev = P.verifyWebhook({ secret: (set as { secret: string }).secret, headers: calls[0]!.headers, body: calls[0]!.body });
+      expect([ev.id, ev.type, ev.data, calls[0]!.url]).toEqual([eventId, "ping", { ping: true }, "https://hooks.partner.example/remlab"]);
+      expect((await pg`select status, mail_status from partner_webhook_outbox where event_id = ${eventId}`)[0]).toEqual({ status: "sent", mail_status: null });
+      // пример программы по настоящим ручкам: проба 1 и 15 МБ в обе стороны и ping
+      const routeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        const u = new globalThis.URL(String(url));
+        const headers = new Headers(init?.headers);
+        headers.set("x-forwarded-for", "10.1.252.3");
+        const req = new Request(u, { ...init, headers, ...(init?.body ? { duplex: "half" } : {}) } as RequestInit);
+        const rest = u.pathname.slice("/api/partner/v1".length);
+        if (rest === "/proba") return (init?.method === "POST" ? L.proba.POST : L.proba.GET)(req);
+        if (rest === "/ping") return L.ping.POST(req);
+        return new Response("{}", { status: 404 });
+      }) as typeof fetch;
+      const api = P.client({ base: "https://api.example/api/partner/v1", key, fetch: routeFetch, sleep: async () => undefined });
+      for (const mb of [1, 15]) {
+        expect(await api.probaDown(mb)).toMatchObject({ ok: true, bytes: mb * 1024 * 1024 });
+        expect(await api.probaUp(mb)).toMatchObject({ ok: true, bytes: mb * 1024 * 1024 });
+      }
+      expect((await api.ping()).eventId).toMatch(/^msg_/);
+      await pg`update rate_limits set count = 10 where key = 'partner-api:ping:p-ping'`;
+      const many = await ping();
+      expect([many.status, ((await many.json()) as { error: string }).error]).toEqual([429, "rate_limited"]);
+      // R11/R12: пример программы замечает испорченные байты — в обе стороны («НЕ СОШЛОСЬ», а не «ok»)
+      const spoil = (async (url: string | URL | Request, init?: RequestInit) => {
+        const r = await routeFetch(url, init);
+        if (init?.method === "POST") {
+          const j = (await r.json()) as { bytes: number; sha256: string };
+          return new Response(JSON.stringify({ ...j, sha256: "0".repeat(64) }), { status: r.status, headers: r.headers });
+        }
+        const b = new Uint8Array(await r.arrayBuffer());
+        b[b.length - 1] = b[b.length - 1]! ^ 1;
+        return new Response(b, { status: r.status, headers: r.headers });
+      }) as typeof fetch;
+      await pg`delete from rate_limits where key = 'partner-api:proba:p-ping'`;
+      const bad = P.client({ base: "https://api.example/api/partner/v1", key, fetch: spoil, sleep: async () => undefined });
+      expect(await bad.probaDown(1)).toMatchObject({ ok: false, bytes: 1024 * 1024 });
+      expect(await bad.probaUp(1)).toMatchObject({ ok: false, bytes: 1024 * 1024 });
+      expect(await limit(key)).toMatchObject({ remaining: 2, reserved: 0 });
+    } finally {
+      if (prevKey === undefined) delete process.env.PARTNER_SECRET_KEY; else process.env.PARTNER_SECRET_KEY = prevKey;
+    }
+  });
+
+  it("остановленный партнёр: статус, чертёж, лимит, приём — 401 (проба B1 приёмки r8)", async () => {
+    const key = await partner("p-b1", 5);
+    const id = ((await (await post(key, "b1")).json()) as { id: string }).id;
+    await pg`update partners set stopped = true where id = 'p-b1'`;
+    expect((await get(key, id)).status).toBe(401);
+    expect((await L.vec.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}` } }), { params: Promise.resolve({ id }) })).status).toBe(401);
+    expect((await L.lim.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}` } }))).status).toBe(401);
+    expect((await post(key, "b2")).status).toBe(401);
+  });
+
+  it("зависшее задание партнёра (срок вышел) — failed, резерв вернулся, ровно одно plan.failed (проба B2 приёмки r8)", async () => {
+    const key = await partner("p-b2", 3);
+    const id = ((await (await post(key, "b3")).json()) as { id: string }).id;
+    const { db } = await import("@/lib/db");
+    const { trialRetention } = await import("@/lib/trial/retention");
+    await db().transaction(async (tx) => { await trialRetention(tx, new Date(Date.now() + 25 * 3_600_000), process.env); });
+    expect((await pg`select status from trial_jobs where id = ${id}`)[0]!.status).toBe("failed");
+    expect(await limit(key)).toMatchObject({ remaining: 3, reserved: 0 });
+    expect((await pg`select count(*)::int as n from partner_webhook_outbox where type = 'plan.failed' and job_id = ${id}`)[0]!.n).toBe(1);
+  });
+
+  it("двойной расчёт готового задания не бросает и не двоит: один charge, одно plan.ready (проба B3 приёмки r8)", async () => {
+    const key = await partner("p-b3", 3);
+    const id = ((await (await post(key, "b4")).json()) as { id: string }).id;
+    await pg`update trial_jobs set status = 'done' where id = ${id}`;
+    const { db } = await import("@/lib/db");
+    const { sql } = await import("drizzle-orm");
+    const { settleIfOn } = await import("@/lib/partner-api/settle");
+    await settleIfOn(db(), sql`${id}`);
+    await settleIfOn(db(), sql`${id}`);
+    expect((await pg`select count(*)::int as n from partner_limit_ledger where job_id = ${id} and kind in ('charge', 'refund')`)[0]!.n).toBe(1);
+    expect((await pg`select count(*)::int as n from partner_webhook_outbox where type = 'plan.ready' and job_id = ${id}`)[0]!.n).toBe(1);
+  });
+
+  it("граница 15 %: пополнение 20, остаток 4 → 3 — ровно одно limit.low (проба B4 приёмки r8)", async () => {
+    const key = await partner("p-b4", 20);
+    const prevQ = process.env.PARTNER_QUEUE_MAX;
+    process.env.PARTNER_QUEUE_MAX = "50";
+    try {
+      for (let i = 0; i < 17; i++) expect((await post(key, `c${i}`, png(2048 + i))).status).toBe(201);
+    } finally {
+      if (prevQ === undefined) delete process.env.PARTNER_QUEUE_MAX; else process.env.PARTNER_QUEUE_MAX = prevQ;
+    }
+    expect(await limit(key)).toMatchObject({ remaining: 3 });
+    expect((await pg`select count(*)::int as n from partner_webhook_outbox where type = 'limit.low' and partner_id = 'p-b4'`)[0]!.n).toBe(1);
   });
 
   it("свой допуск: задания партнёров не занимают очередь людей /try и наоборот; полная очередь партнёров — 503 с Retry-After", async () => {

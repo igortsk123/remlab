@@ -106,6 +106,9 @@ export const PARTNER_API_ERRORS = {
   upload_aborted: "загрузка оборвалась, повторите",
   too_many_uploads: "уже идут две загрузки этого партнёра — дождитесь их конца (Retry-After)",
   bad_format: "format: json или svg",
+  // проба связи (П5)
+  bad_size: "проба: mb — 1 или 15; тело — от 1 байта до 15 МБ",
+  no_webhook: "адрес для сообщений не задан — его задаёт remont-lab при подключении",
   internal: "внутренняя ошибка, повторите позже",
 } as const;
 export type PartnerApiError = keyof typeof PARTNER_API_ERRORS;
