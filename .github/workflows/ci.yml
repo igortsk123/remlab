@@ -239,6 +239,28 @@ jobs:
           fi
           exit 0
 
+  ruff:
+    # ruff по изменённым .py (T-20261223-sup2-analiz, шаг 3 разбора sup2): только поломки — E9, F63, F7, F82 (ruff.toml), красный блокирует.
+    # Без формата и --fix. Файлы — от base.sha PR или github.event.before; нет базы в истории — от прошлого коммита (tools/ops/ruff_changed.sh).
+    # Маленький job без needs — параллельно gate, ответ за полминуты. Откат — удалить job и 'ruff' из VSEGDA в tools/ops/tests/test_ci_changes.py.
+    runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 400   # база — предок в истории; глубже не нашлась — сравнение с прошлым коммитом (слабее, но не красный)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.17.8   # та же версия — в ~/venvs/scout на pakardev (prepush)
+      # самопроверка: неизвестное имя и break вне цикла — красный; стиль, лишний import, удаление — нет; база из нулей/чужая — прошлый коммит; пробел, кириллица, git add -f; нет ruff — код 2
+      - run: bash tools/ops/ruff_changed.sh --selftest
+      - run: bash tools/ops/ruff_changed.sh
+        env:
+          RUFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+
   db-init:
     needs: changes
     if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)

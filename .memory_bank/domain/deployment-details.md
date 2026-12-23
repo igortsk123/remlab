@@ -290,6 +290,10 @@ Claude и тысячи `playwright_*`. При квоте запись падае
   «не успел N» досчитывать до push (п. 8 приёмки).
   pnpm/docker/playwright/pip/pytest локально не гоняет — их ловит только CI (e2e — урок 09.11). Хук — в `.git/hooks`, не в git: на новой
   копии поставить ссылкой.
+- **ruff (23.12, T-20261223-sup2-analiz, шаг 3 разбора sup2):** job `ruff` — только поломки E9/F63/F7/F82 (`ruff.toml`) в изменённых `.py`
+  от base.sha PR / `github.event.before` (нет в истории — от прошлого коммита), файл целиком, красный блокирует; без формата и `--fix`.
+  Скрипт `tools/ops/ruff_changed.sh` (`--selftest`); ruff 0.17.8, локально — `~/venvs/scout/bin/ruff`, нет ruff — код 2, не зелёный.
+  Prepush зовёт его при правке самого скрипта. Старые находки (89 в 25 файлах) нетронутые файлы не красят — отдельная задача.
 - **«Как в CI» руками:** python в CI — 3.12 (`ci.yml`, job solver/floorplan/scout-render/ops — бывший planner, — scout-orient/scout-selftest), на DEV системный 3.14 (там `file://?v=` и
   forkserver ведут себя иначе) → `docker python:3.12-slim` под своим uid; новый питон-тест — в ЧИСТОМ venv 3.12 ровно с пакетами job
   (06.11 красный от opencv/pillow/pydantic/trimesh, которых в job нет; `trimesh.split` тянет scipy); env `CI=true GITHUB_ACTIONS=true

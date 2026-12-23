@@ -3,7 +3,7 @@ tier: 1
 topic: regression-net
 scope: Регресс-защита — тесты, CI, гардрейлы
 tier2: "../../docs/tech-spec-ts-stack.md"
-updated: 2026-12-02
+updated: 2026-12-23
 importance: high
 source: manual
 status: working
@@ -23,7 +23,7 @@ review_after: 2027-01-07
   правила — `tools/scout/catalog_rules.py`; на одноразовой БД — `tools/scout/tests/pipeline_chain_dbtest.py`.
 - **Стенд паритета комнат:** `tools/scout/parity_living.py --room living|bedroom|hall` — до/после правки общего конвейера
   на замороженных данных (`parity_guard.py`, `tools/scout/rules/parity-living.json`); код 3 — эталон старше данных.
-- **CI (`ci.yml`, 10 job):** gate (postgres; memory-project-audit → селфтесты → typecheck → lint → test → build → e2e), plan-evidence, db-init,
+- **CI (`ci.yml`):** gate (postgres; memory-project-audit → селфтесты → typecheck → lint → test → build → e2e), plan-evidence, ruff, db-init,
   solver/floorplan/scout-render/ops (был planner), draft-image, scout-orient, scout-selftest; `memory-audit.yml`; аудиты — `warn` (`_kit/gate-mode.txt`), `rules-lint` — блок всегда. Статус main —
   `tools/ops/ci-status.sh`; перед пушем — хук `tools/ops/prepush-check.sh`; пачка веток —
   `tools/ops/merge-queue.sh` (ADR-0406); Tier 2 — `domain/deployment-details.md` § CI.

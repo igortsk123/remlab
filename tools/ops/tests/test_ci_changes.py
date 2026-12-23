@@ -1,6 +1,6 @@
 """Сторож экономии минут CI (Z117): отмена перекрытых прогонов и пропуск тяжёлых job на пуше только с заметками.
   + job `changes` (лёгкая) решает через tools/ops/ci_changes.py; тяжёлые job стоят `needs: changes` + `if: heavy == 'true'`, и ТОЛЬКО они;
-  + gate (аудит памяти), ops, plan-evidence и образы (у них свой deploy-need) не пропускаются никогда;
+  + gate (аудит памяти), ops, plan-evidence, ruff и образы (у них свой deploy-need) не пропускаются никогда;
   + `concurrency` на CI: группа по ветке/PR, отмена выключается переменной репозитория CI_CANCEL=off;
   + правила решателя и сторож «тест тяжёлой job читает заметку» — `python tools/ops/ci_changes.py --selftest`.
   python tools/ops/tests/test_ci_changes.py   (CI, job ops; pytest тоже подберёт)"""
@@ -11,7 +11,7 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
 CI = os.path.join(ROOT, '.github', 'workflows', 'ci.yml')
 TYAZHELYE = ('e2e', 'db-init', 'solver', 'floorplan', 'scout-render', 'scout-orient', 'scout-selftest', 'draft-image')
-VSEGDA = ('gate', 'ops', 'plan-evidence', 'image', 'image-amd64', 'image-manifest')
+VSEGDA = ('gate', 'ops', 'plan-evidence', 'ruff', 'image', 'image-amd64', 'image-manifest')
 USLOVIE = "${{ needs.changes.outputs.heavy == 'true' }}"
 
 
