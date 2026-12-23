@@ -69,7 +69,7 @@ class Mir:
                       bez_usloviya=False, eshche_sp_contributor=False, ktl_contributor=True,
                       graph_roli=[], wids=[], cherez_gruppu=False, uzhe_bez_usloviya=False, konflikt409=False,
                       rol_isporchena=False, rol_zaderzhka=0, kesh_udalennyh=0, uaa_obryv=False, delete_isklyuchenie=False,
-                      tg_send_ok=True,
+                      tg_send_ok=True, tg_send_fail_pref=(), tg_bez_ok=False, delete_otvet=None,
                       # Codex r4: группы подписки, роль через группу Entra на любой области, сбои чтения (401/403/429/5xx)
                       gruppy_podpiski=['RemLab', 'Drugaya'], cherez_gruppu_na=G, cherez_gruppu_rol=B.UAA,
                       sboj_spiska_posle_snyatiya=0, sboj_kod=429, sboj_s='snyatie', sboj_opredeleniya=0, padenie_na=None,
@@ -161,9 +161,14 @@ class Mir:
             if metod == 'deleteMessage':
                 if self.p['delete_isklyuchenie']:
                     raise OSError('сеть оборвалась')
+                if self.p['delete_otvet']:
+                    return self.p['delete_otvet']
                 return 200, {'ok': self.p['delete_ok']}
-            if metod == 'sendMessage' and not self.p['tg_send_ok']:
-                return 502, {'ok': False}
+            if metod == 'sendMessage':
+                if not self.p['tg_send_ok'] or any(d.get('text', '').startswith(p) for p in self.p['tg_send_fail_pref']):
+                    return 502, {'ok': False}
+                if self.p['tg_bez_ok']:
+                    return 200, {}  # HTTP 200 без поля ok — не доставлено (Codex r5 №5)
             if metod == 'getUpdates':
                 r, self.obnovleniya = self.obnovleniya, []
                 return 200, {'ok': True, 'result': r}
@@ -186,7 +191,8 @@ class Mir:
             if not self.p['graph']:
                 return 403, {'error': {'code': 'Authorization_RequestDenied'}}
             if '/applications?$filter' in url:
-                return 200, {'value': [{'id': 'obj-1', 'appId': 'app-uz', 'passwordCredentials': [{'keyId': 'star-1'}]}] if self.p['app_est'] else []}
+                odno = {'id': 'obj-1', 'appId': 'app-uz', 'passwordCredentials': [{'keyId': 'star-1'}]}
+                return 200, {'value': ([odno, dict(odno, id='obj-2')] if self.p['app_est'] == 'dva' else [odno]) if self.p['app_est'] else []}
             if "/applications(appId=" in url:
                 return 404, {}
             if put.endswith('/applications') and method == 'POST':
@@ -314,12 +320,13 @@ def papka(tmp_path):
     return p
 
 
-def kontroller_fajl(tmp_path, oid=SP_KTL, ten=TEN, rezhim=0o644):
+def kontroller_fajl(tmp_path, oid=SP_KTL, ten=TEN, rezhim=0o644, klient=None):
     d = tmp_path / 'guard-d'
     d.mkdir(exist_ok=True)
     os.chmod(d, 0o755)
     f = d / 'kontroller.conf'
-    f.write_text(f'# id входа remlab-controller\nAZURE_TENANT_ID={ten}\nKONTROLLER_OBJECT_ID={oid}\n')
+    f.write_text(f'# id входа remlab-controller\nAZURE_TENANT_ID={ten}\nKONTROLLER_OBJECT_ID={oid}\n'
+                 + (f'GUARD_CLIENT_ID={klient}\n' if klient else ''))
     os.chmod(f, rezhim)
     return f
 
@@ -1292,7 +1299,12 @@ def test_ne_udalil_no_vladelec_znaet_stadiya_stiraetsya(tmp_path):
     b, kf = bot(tmp_path, mir)
     disk = {}
     b.opros({}, sohranit=snimok(disk))
-    assert disk == {'offset': 42} and 'удалите сообщение' in otvety(mir)[-1].lower() and vhody(mir) == []
+    # владелец знает — стадия приёма стёрта, но сообщение с ключом остаётся ДОЛГОМ удаления (Codex r5 №1): бот не бросает его в чате
+    assert disk == {'offset': 42, 'dolg_udalit': [7]} and 'удалите сообщение' in otvety(mir)[-1].lower() and vhody(mir) == []
+    mir.p['delete_ok'] = True
+    b.opros(disk, sohranit=snimok(disk))
+    assert disk == {'offset': 42}  # следующий опрос удалил и снял долг
+    assert [d['message_id'] for m, d in mir.tg if m == 'deleteMessage'][-1] == 7
 
 
 def test_vosstanovit_ne_udalil_povtoryaet_udalenie(tmp_path):
@@ -1329,6 +1341,24 @@ def test_novyj_klyuch_pri_nezakrytom_starom(tmp_path):
     assert disk['v_rabote'] == {'msg': 5, 'etap': 'ne_udalil', 'zapisi': []} and disk['offset'] == 51
     udaleniya = [d['message_id'] for m, d in mir.tg if m == 'deleteMessage']
     assert 5 in udaleniya and 9 in udaleniya and vhody(mir) == []
+
+
+def test_vtoroj_klyuch_pri_nezakrytom_pervom_ne_teryaetsya(tmp_path):
+    """Codex r5 [критично] №1: прошлое сообщение с ключом (5) не закрыто, пришло второе (9); удалить не вышло и предупредить не вышло.
+    Второе сообщение — отдельный ДОЛГ удаления (в состоянии, вместе с offset): после перезапуска бот удаляет и его, не только первое."""
+    mir = Mir(delete_ok=False, tg_send_ok=False)
+    mir.obnovleniya = [upd(JSON_KLYUCH, mid=9) | {'update_id': 50}]
+    b, kf = bot(tmp_path, mir)
+    disk = {'offset': 50, 'v_rabote': {'msg': 5, 'etap': 'ne_udalil', 'zapisi': []}}
+    b.opros(disk, sohranit=snimok(disk))
+    assert disk['offset'] == 51 and set(disk.get('dolg_udalit')) == {5, 9}, disk  # offset подтверждён — значит, 9 записано в долг (и 5 тоже)
+    mir.p.update(delete_ok=True, tg_send_ok=True)  # перезапуск: Telegram снова отвечает, новых сообщений нет (offset 51 уже подтверждён)
+    b2 = novyj_process(b)
+    n = len(mir.tg)
+    b2.opros(disk, sohranit=snimok(disk))
+    udal = [d['message_id'] for m, d in mir.tg[n:] if m == 'deleteMessage']
+    assert 9 in udal and 5 in udal and not disk.get('dolg_udalit') and 'v_rabote' not in disk, (udal, disk)
+    assert vhody(mir) == [] and not kf.exists()
 
 
 def test_obryv_posle_zapisi_klyucha_govorit_zapisan(tmp_path):
@@ -1471,3 +1501,126 @@ def test_na_meste_klyuch_kontrollera_ne_suzhaem(tmp_path):
     b.obrabotat(upd(JSON_KLYUCH))
     o = otvety(mir)[-1]
     assert 'remlab-controller' in o and 'не сужаю' in o and vse_zapisi(mir) == [] and not kf.exists(), o
+
+
+# ── Codex r5 (otvet6, 23.12) ──────────────────────────────────────────────────────────────────────────────────────────
+def test_fsync_papki_posle_replace_ne_otzyvaet_novyj_sekret(tmp_path, monkeypatch):
+    """Codex r5 [критично] №2: `os.replace` прошёл, fsync папки упал — файл уже новый, значит секрет в нём НЕ отзываем (и старые тоже)."""
+    mir = Mir(app_est=True)  # (б), у приложения есть старый секрет star-1
+    b, kf = bot(tmp_path, mir)
+    orig = os.fsync
+
+    def fsync(fd):
+        if os.path.isdir(os.readlink(f'/proc/self/fd/{fd}')):
+            raise OSError(5, 'I/O error')
+        return orig(fd)
+    monkeypatch.setattr(os, 'fsync', fsync)
+    b.obrabotat(upd(JSON_KLYUCH))
+    o = otvety(mir)[-1]
+    assert o.startswith('✅') and 'диск не подтвердил' in o and 'НЕ отзывал' in o, o
+    assert NOVYJ in kf.read_text() and mir.otozvany == [], mir.otozvany  # ни новый, ни старый не отозваны
+
+
+def test_obryv_pri_otzyve_staryh_sekretov_govorit_zapisan(tmp_path):
+    """Codex r5 №3: отзыв старых секретов — запись в Azure, стадия становится `azure`; признак «ключ записан» её переживает."""
+    mir = Mir(app_est=True, padenie_na=lambda m, u: u.endswith('/removePassword'))
+    mir.obnovleniya = [upd(JSON_KLYUCH) | {'update_id': 41}]
+    b, kf = bot(tmp_path, mir)
+    disk = {}
+    with pytest.raises(Padenie):
+        b.opros({}, sohranit=snimok(disk))
+    v = disk['v_rabote']
+    assert v['etap'] == 'azure' and v['zapisan'] is True and kf.exists()
+    assert B.chitat_pole(str(kf), 'AZURE_KEY_OPID') == v['opid']  # номер записи — и в стадии, и в файле
+    mir.p['padenie_na'] = None
+    novyj_process(b).vosstanovit(disk, snimok(disk))
+    o = otvety(mir)[-1]
+    assert 'уже записан' in o and 'ничего не сохранено' not in o and 'НЕ записан' not in o, o
+
+
+@pytest.mark.parametrize('v_fajle, ozhidanie', [('mine', 'уже записан'), ('other', 'НЕ записан'), (None, 'НЕ записан')])
+def test_zapisan_li_po_nomeru_zapisi(tmp_path, v_fajle, ozhidanie):
+    """Codex r5 №4: чужая замена файла другим процессом не считается нашей записью — решает номер, не mtime/inode."""
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    if v_fajle:
+        kf.write_text(f'AZURE_KEY_OPID={v_fajle}\n')
+    sdelano = [{'chto': 'снята роль Contributor', 'itog': 'ok', 'snyatie': 'Contributor'}]  # в Azure уже что-то менялось — текст про ключ точный
+    disk = {'offset': 42, 'v_rabote': {'msg': 7, 'etap': 'pishu_klyuch', 'opid': 'mine', 'do_zapisi': None, 'zapisi': sdelano}}
+    b.vosstanovit(disk, snimok(disk))
+    o = otvety(mir)[-1]
+    assert ozhidanie in o and (ozhidanie != 'НЕ записан' or 'уже записан' not in o), o
+
+
+def test_telegram_bez_ok_ne_dostavleno(tmp_path):
+    """Codex r5 №5: HTTP 200 без `ok: true` — не доставлено."""
+    mir = Mir(tg_bez_ok=True)
+    b, kf = bot(tmp_path, mir)
+    assert b.otvet('привет') is False
+
+
+def test_udalenie_not_found_tolko_pro_soobshchenie(tmp_path):
+    """Codex r5 №5: «chat not found» — не «сообщения нет»; повтор после обрыва признаёт только «message to delete not found»."""
+    mir = Mir(delete_otvet=(400, {'ok': False, 'description': 'Bad Request: chat not found'}))
+    b, kf = bot(tmp_path, mir)
+    assert b.udalit(7) is False
+    mir.p['delete_otvet'] = (400, {'ok': False, 'description': 'Bad Request: message to delete not found'})
+    assert b.udalit(7) is True and b.udalit(7, uzhe_net=False) is False  # первое удаление так не считаем
+    mir.p['delete_otvet'] = (200, {})
+    assert b.udalit(7) is False  # без ok: true — не удалено
+
+
+def test_itog_ne_doshyol_stadiya_derzhitsya_i_povtor(tmp_path):
+    """Codex r5 №6: сообщение с ключом удалено, итог владельцу (✅) не дошёл — стадия держится с текстом итога, повтор в тихом опросе."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False, tg_send_fail_pref=('✅',))
+    mir.obnovleniya = [upd(JSON_KLYUCH) | {'update_id': 41}]
+    b, kf = bot(tmp_path, mir)
+    disk = {}
+    b.opros({}, sohranit=snimok(disk))
+    v = disk['v_rabote']
+    assert kf.exists() and v['etap'] == 'itog_ne_doshyol' and v['itog'].startswith('✅')
+    assert SEKRET not in json.dumps(disk, ensure_ascii=False) and NOVYJ not in json.dumps(disk)
+    mir.p['tg_send_fail_pref'] = ()
+    b.opros(disk, sohranit=snimok(disk))
+    assert 'v_rabote' not in disk and otvety(mir)[-1].startswith('Повторяю итог') and '✅ Принят' in otvety(mir)[-1]
+
+
+def test_roli_403_na_odnom_resurse_chuzhoj_gruppy_ne_obryvaet_obhod(monkeypatch):
+    """Codex r5 В6: роли одного ресурса соседней группы не читаются (403) — остальные ресурсы этой группы всё равно проверяются."""
+    chuzhaya = f'{S}/resourceGroups/Drugaya/providers/Microsoft.Compute/virtualMachines/'
+    mir = Mir(isx=NA_MESTE + [(B.READER, S)], graph=False, admin=False, resursy=[chuzhaya + 'vm-a', chuzhaya + 'vm-b'])
+    az = B.Azure(TEN, CLI, SEKRET, mir, lambda s: None)
+    sprosili = []
+    nastoyashchaya = B._spisok_rolej
+
+    def spisok(az_, oblast, flt):
+        sprosili.append(oblast)
+        if oblast.endswith('vm-a'):
+            raise B.NeVidnoRolej('ключ не видит роли', 403)
+        return nastoyashchaya(az_, oblast, flt)
+    monkeypatch.setattr(B, '_spisok_rolej', spisok)
+    B.roli_vhoda(az, SUB, ['RemLab'], SP_ISX)
+    assert chuzhaya + 'vm-a' in sprosili and chuzhaya + 'vm-b' in sprosili
+
+
+def test_zakreplennyj_klient_suzhaem_tolko_ego(tmp_path):
+    """Codex r5: в root-файле закреплён ID приложения `remlab-guard` — другое приложение с теми же ролями на месте не сужается."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False)
+    b, kf = bot(tmp_path, mir, kfajl=kontroller_fajl(tmp_path, klient='99999999-9999-4999-8999-999999999999'))
+    b.obrabotat(upd(JSON_KLYUCH))
+    o = otvety(mir)[-1]
+    assert 'не то приложение' in o and vse_zapisi(mir) == [] and not kf.exists(), o
+    mir2 = Mir(isx=NA_MESTE, graph=False, admin=False)
+    (tmp_path / 'vtoroj').mkdir()
+    b2, kf2 = bot(tmp_path / 'vtoroj', mir2, kfajl=kontroller_fajl(tmp_path / 'vtoroj', klient=CLI.upper()))
+    b2.obrabotat(upd(JSON_KLYUCH))
+    assert otvety(mir2)[-1].startswith('✅') and kf2.exists()
+
+
+def test_dva_prilozheniya_s_odnim_imenem_otkaz(tmp_path):
+    """Codex r5: (б) не выбирает «первое» из двух приложений с именем сторожа — иначе отзовёт секреты не того."""
+    mir = Mir(app_est='dva')
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd(JSON_KLYUCH))
+    o = otvety(mir)[-1]
+    assert 'несколько приложений' in o and vse_zapisi(mir) == [] and not kf.exists(), o
