@@ -86,12 +86,15 @@ def test_katalog_svodka(tmp_path):
 
 
 def test_prior_razmer_pod_voprosom_ne_sudim():
-    """❓64: размер, выведенный приором по роли (`prior:N`), подставной — форму по нему не судим, даже при явном перекосе; настоящий источник — судим."""
-    pri = FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='prior:3')
+    """❓64: размер, выведенный по роли (`role_prior`) или правилом формы (`shape_rule`), подставной — форму по нему не судим, даже при явном перекосе.
+    Происхождение — по осям из `dims_evidence` («w:param h:param d:role_prior»). Источник `prior` при `value_source: param` — число магазина, приором определены только
+    единицы (см/мм): такой размер честный и судится (поправка 23.12: сперва ошибочно считал `prior` подставным)."""
+    pri = FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='w:param h:param d:role_prior')
     assert not pri['primenimo'] and pri['ok'] and pri['kod'] == 'razmer_pod_voprosom' and pri['prichina'].startswith(FZ.PODVOPROSOM), pri
-    assert not FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='prior:2 drawing:1')['primenimo']
-    for ds in ('param:2 prior:1', 'param:1 prior:2 prior:1'):                       # ❓66: у дивана ширина и высота магазина, глубина по роли — тоже под вопросом
+    for ds in ('w:prior h:prior d:role_prior', 'w:shape_rule:transformer h:shape_rule:transformer d:shape_rule:transformer'):   # ❓66: глубина по роли у дивана — под вопросом
         assert FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'диван', dims_source=ds)['kod'] == 'razmer_pod_voprosom', ds
+    for ds in ('w:prior h:prior d:prior', 'w:prior h:prior d:drawing', 'w:title-triple h:title-triple d:title-triple', 'w:param h:plaus d:param'):   # число магазина/чертежа — судим
+        assert FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source=ds)['primenimo'], ds
     ok = FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='param:3')
     assert ok['primenimo'] and ok['kod'] == 'ne_proporcii'
     assert FZ.proverit([1.989, 0.969, 1.108], [80, 87, 80], 'кресло', dims_source='')['primenimo']          # источник не записан — как раньше

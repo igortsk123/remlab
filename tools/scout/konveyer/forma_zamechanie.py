@@ -53,10 +53,10 @@ def rakursy(model_m, karta_sm) -> dict:
 
 
 def prichina_istochnika(dims_source: str | None, R: dict) -> str:
-    """Размеры каталога выведены, а не взяты у магазина: `dims_source` называет приор по роли (`prior:N`) — «чтобы влезло» (ADR-0310), подставные
+    """Размеры каталога выведены, а не взяты у магазина: происхождение осей (`dims_evidence`: «w:param h:param d:role_prior») называет приор по роли (`role_prior`) или правило формы (`shape_rule`) — «чтобы влезло» (ADR-0310), подставные
     (правило владельца: подставные размеры не брать, `feedback-konveyer-razmery-iz-mcp`). Пусто — источник годится."""
     ds = (dims_source or '').lower()
-    for tok in R.get('pod_voprosom_istochniki', ['prior']):
+    for tok in R.get('pod_voprosom_istochniki', ['role_prior', 'shape_rule']):
         if tok and tok in ds:
             return f'часть размеров выведена по роли, не взята у магазина (источник «{dims_source}»)'
     return ''
