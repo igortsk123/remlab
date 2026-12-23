@@ -34,6 +34,11 @@
 Часовой и ночной запуски не идут вместе (замок на время --apply). Перенос, как и раньше, только rsync со ссылкой на месте; рабочие копии git остаются (worktrees_block).
   python3 tools/ops/logs_archive.py --worktrees-ok   # (или archive.worktrees_block=false в rules) переносить и папки с рабочими копиями git: путь в
                                                      # .git/worktrees/*/gitdir остаётся прежним и через ссылку работает; по умолчанию такие папки остаются
+ПО ПОДПАПКАМ (23.12, директор; диск pakardev): `--podpapki` [`--podpapki-min-gb N`, по умолчанию 0,5] — папка первого уровня, которую оставляют «свежая» (один новый файл внутри) или
+«на имя есть ссылка», не держит свои старые подпапки: каждая подпапка первого уровня разбирается теми же правилами (старше days по самому свежему файлу внутри; не названа ПУТЁМ
+`remlab-logs/<папка>/<подпапка>` в репозитории; не вход/выход живого прогона — `папка/подпапка`, а путь, названный ровно на папку (`папка/`), оставляет всю папку на месте;
+не занята процессом; не рабочая копия git; ≥ min-gb). Уезжает подпапка `папка/подпапка` (rsync, ссылка на месте — как папка), сама папка остаётся настоящей. Сухо по умолчанию; без ключа
+поведение прежнее. На HDD такая папка остаётся «перенос не завершён» (`half_moved`) — удаление с HDD (`--prune-hdd`) её не берёт.
 УДАЛЕНИЕ СО ВТОРОГО ДИСКА (T-20261124-67; слово владельца TG 2685/2686 24.11): `--prune-hdd` — папки в `dst`, ПРОЛЕЖАВШИЕ там `hdd_prune.days` суток (14; считается от
 самого позднего из: свежий файл внутри, момент переноса = время ссылки на основном диске), КРОМЕ папок, на которые ссылается код (refs_scope), которые держит живой прогон
 и которые названы в ДЕЙСТВУЮЩЕМ плане (`.memory_bank/plans/*.md`, `status:` не completed/cancelled; нет `status:` — действующий). Сухо — всегда: список «удалил бы: N папок,
@@ -700,8 +705,9 @@ def _expand(x: str) -> str:
     return os.path.expanduser(os.path.expandvars(x))
 
 
-def src_regex(src: str) -> re.Pattern:
-    """Путь на папку первого уровня src в любой записи: полный, через ~ и через $HOME. Группа 1 — имя папки (может быть шаблоном с * ? [)."""
+def src_regex(src: str, deep: bool = False) -> re.Pattern:
+    """Путь на папку первого уровня src в любой записи: полный, через ~ и через $HOME. Группа 1 — имя папки (может быть шаблоном с * ? [).
+    `deep=True` (режим --podpapki): группа 2 — подпапка внутри неё, если путь идёт глубже (без неё группа 2 пуста — путь назван ровно на саму папку)."""
     exp = os.path.expanduser(src).rstrip('/')
     forms = {exp, os.path.realpath(exp), src.rstrip('/')}
     home = os.path.expanduser('~').rstrip('/')
@@ -710,7 +716,15 @@ def src_regex(src: str) -> re.Pattern:
             rel = f[len(home) + 1:]
             forms |= {'~/' + rel, '$HOME/' + rel, '${HOME}/' + rel}
     alt = '|'.join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
-    return re.compile('(?:' + alt + r")/([^/\s\"'`{}:,;()<>|\\]+)")
+    name = r"([^/\s\"'`{}:,;()<>|\\]+)"
+    return re.compile('(?:' + alt + ')/' + name + ('(?:/' + name + ')?' if deep else ''))
+
+
+def _note_ref(out: dict, m: re.Match, why: str, deep: bool) -> None:
+    """Запись найденного пути в out: ключ — имя папки; при deep — ещё `имя/подпапка` (глубже) или `имя/` (путь назван ровно на папку: процесс может писать в любую подпапку)."""
+    out.setdefault(m.group(1), why)
+    if deep:
+        out.setdefault(m.group(1) + '/' + (m.group(2) or ''), why)
 
 
 def hold_of(name: str, live: dict) -> str:
@@ -721,7 +735,7 @@ def hold_of(name: str, live: dict) -> str:
     return ''
 
 
-def _file_refs(path: str, rx: re.Pattern, out: dict, why: str, seen: set, depth: int) -> None:
+def _file_refs(path: str, rx: re.Pattern, out: dict, why: str, seen: set, depth: int, deep: bool = False) -> None:
     """Пути на src внутри текстового файла (и внутри файлов, на которые он ссылается; глубина LIVE_DEPTH, потолок LIVE_MAX_FILES файлов)."""
     if depth <= 0 or path in seen or len(seen) >= LIVE_MAX_FILES:
         return
@@ -734,18 +748,19 @@ def _file_refs(path: str, rx: re.Pattern, out: dict, why: str, seen: set, depth:
     except OSError:
         return
     for m in rx.finditer(text):
-        out.setdefault(m.group(1), why)
+        _note_ref(out, m, why, deep)
     for tok in set(re.findall(r"[~$/][^\s\"'`,;()<>|\[\]{}*?]+", text)):
         q = _expand(tok)
         if q.endswith(LIVE_SUFFIX) and os.path.isfile(q):
-            _file_refs(q, rx, out, why + ' → ' + os.path.basename(q), seen, depth - 1)
+            _file_refs(q, rx, out, why + ' → ' + os.path.basename(q), seen, depth - 1, deep)
 
 
-def live_refs(src: str, proc_root: str = '/proc', heavy_dir: str | None = None, monitor_max_h: float | None = None, stale_h: float | None = None) -> dict:
+def live_refs(src: str, proc_root: str = '/proc', heavy_dir: str | None = None, monitor_max_h: float | None = None, stale_h: float | None = None, deep: bool = False) -> dict:
     """{имя папки или шаблон: причина} — что сейчас вход/выход живого прогона. Источники: командная строка КАЖДОГО живого процесса (в том числе держателя heavy-slot и
     процесса из реестра групп Salad — это те же процессы), строка `cmd=` в `holder*` heavy-slot, файлы, названные в этих командных строках (правила `--rules x.json`, списки
-    входов): любая строка-путь на src внутри (out_root, base_root, shard_inputs_glob, parts_root, catalog …) — и файлы, на которые они ссылаются. Ничего не читает вне этого."""
-    rx = src_regex(src)
+    входов): любая строка-путь на src внутри (out_root, base_root, shard_inputs_glob, parts_root, catalog …) — и файлы, на которые они ссылаются. Ничего не читает вне этого.
+    `deep=True` (--podpapki) добавляет ключи `папка/подпапка` и `папка/` (путь назван ровно на папку); без него результат прежний."""
+    rx = src_regex(src, deep)
     out: dict = {}
     seen: set = set()
     me = str(os.getpid())
@@ -754,14 +769,14 @@ def live_refs(src: str, proc_root: str = '/proc', heavy_dir: str | None = None, 
         line = ' '.join(args)
         why = f'{tag} pid {pid}: {line[:90]}'
         for m in rx.finditer(line):
-            out.setdefault(m.group(1), why + ' (командная строка)')
+            _note_ref(out, m, why + ' (командная строка)', deep)
         for a in args[1:]:
             a = a.split('=', 1)[1] if a.startswith('--') and '=' in a else a
             fp = _expand(a)
             if cwd and not os.path.isabs(fp):
                 fp = os.path.join(cwd, fp)
             if fp.endswith(LIVE_SUFFIX) and os.path.isfile(fp):
-                _file_refs(fp, rx, out, why + ' → ' + os.path.basename(fp), seen, LIVE_DEPTH)
+                _file_refs(fp, rx, out, why + ' → ' + os.path.basename(fp), seen, LIVE_DEPTH, deep)
 
     try:
         pids = [x for x in os.listdir(proc_root) if x.isdigit() and x != me]
@@ -1055,6 +1070,7 @@ def candidates(r: dict, repo: str, now: float | None = None, refs=None, busy=Non
     wt = worktree_paths(repo)
     dirs = []
     skipped = []
+    split = []                                                  # --podpapki: папки, у которых разбираем подпапки (свежая целиком или названа по имени)
     for n in names:
         p = os.path.join(src, n)
         if os.path.islink(p):
@@ -1077,18 +1093,22 @@ def candidates(r: dict, repo: str, now: float | None = None, refs=None, busy=Non
             continue
         if newest_mtime(p, floor=cutoff) >= cutoff:
             skipped.append((n, f'свежая (≤ {r["days"]} сут)'))
+            split.append(n)
             continue
         dirs.append(n)
     referenced = refs(dirs, repo) if refs else repo_refs(dirs, repo, r.get('refs_exclude') or [], r.get('refs_scope'))
     sh = r.get('stale_holder_hours')                                 # T-96/1: забытый ждун/сервер не держит ПЕРЕНОС (не удаление с HDD); нет порога — вызовы ровно как раньше
     kw = {} if sh is None else {'stale_h': sh}
-    lv = live() if live else live_refs(r['src'], **kw)               # вход/выход живого прогона — вне зависимости от возраста и памяти
+    podpapki = bool(r.get('podpapki'))
+    lv = live() if live else live_refs(r['src'], **({'deep': True} if podpapki else {}), **kw)    # вход/выход живого прогона — вне зависимости от возраста и памяти
     dm = docs(dirs, repo) if docs else (memory_mentions([n for n in dirs if n not in referenced], repo, r.get('memory_paths')) if r.get('refs_scope') else {})
     todo = []
     for n in dirs:
         p = os.path.join(src, n)
         if n in referenced:
             skipped.append((n, 'на имя есть ссылка в репозитории'))
+            if podpapki:
+                split.append(n)
             continue
         held = hold_of(n, lv)
         if held:
@@ -1100,6 +1120,67 @@ def candidates(r: dict, repo: str, now: float | None = None, refs=None, busy=Non
             continue
         total, freed = sizes(p)
         todo.append({'name': n, 'path': p, 'total': total, 'freed': freed, 'age_d': round((now - newest_mtime(p)) / 86400, 1), 'docs': dm.get(n, 0)})
+    if podpapki and split:
+        sub_todo, sub_skipped = podpapki_candidates(r, repo, split, now, lv, refs=refs, busy=busy, **kw)
+        todo += sub_todo
+        skipped += sub_skipped
+    return todo, skipped
+
+
+def podpapki_candidates(r: dict, repo: str, tops: list, now: float, lv: dict, refs=None, busy=None, stale_h: float | None = None) -> tuple[list, list]:
+    """РЕЖИМ --podpapki (23.12, директор; диск pakardev): папка первого уровня целиком «свежая» или названа в репозитории по имени, хотя большая часть её байтов лежит
+    нетронутой днями (konveyer-75: 42 ГБ, свежих файлов 8 — держали все 42). Разбираем её подпапки ПЕРВОГО уровня каждую по тем же правилам, что и папки: старше `days` суток
+    (по самому свежему файлу внутри), не названа ПУТЁМ `remlab-logs/<папка>/<подпапка>` в репозитории (упоминание только самой папки подпапку не держит — папка остаётся на месте,
+    уезжает лишь подпапка), не вход/выход живого прогона (`папка/подпапка` или путь, названный ровно на папку — тогда не трогаем ничего из неё), не занята процессом, не
+    рабочая копия git, не защищена; размер ≥ `podpapki_min_gb` (по умолчанию 0,5 ГБ — мелочь не дробим). Запись как у папки, имя — `папка/подпапка`, ключ `sub_of` — папка.
+    Перенос — тот же `move_one` (rsync, ссылка на месте). Возвращает (к переносу, пропущено с причинами)."""
+    cutoff = now - float(r['days']) * 86400
+    src = r['src']
+    min_b = float(r.get('podpapki_min_gb', 0.5)) * GB
+    kw = {} if stale_h is None else {'stale_h': stale_h}
+    wt = worktree_paths(repo)
+    skipped, subs = [], []
+    for top in tops:
+        tp = os.path.join(src, top)
+        held = hold_of(top + '/', lv)
+        if held:
+            skipped.append((top, f'подпапки не разбираю: путь на саму папку у живого прогона ({held})'))
+            continue
+        try:
+            subnames = sorted(x for x in os.listdir(tp) if not x.startswith('.'))
+        except OSError:
+            continue
+        for x in subnames:
+            p = os.path.join(tp, x)
+            if os.path.islink(p) or not os.path.isdir(p):
+                continue                                        # уже перенесена / одиночный файл остаётся на месте
+            real = os.path.realpath(p)
+            if protected_by(p, r) or os.path.exists(os.path.join(p, '.git')) or any(w == real or w.startswith(real + '/') for w in wt):
+                continue
+            if newest_mtime(p, floor=cutoff) >= cutoff:
+                continue                                        # свежая подпапка — молча, как свежие файлы
+            subs.append(f'{top}/{x}')
+    if not subs:
+        return [], skipped
+    referenced = refs(subs, repo) if refs else repo_refs(subs, repo, r.get('refs_exclude') or [], r.get('refs_scope'))
+    todo = []
+    for nm in subs:
+        p = os.path.join(src, nm)
+        if nm in referenced:
+            skipped.append((nm, 'на путь подпапки есть ссылка в репозитории'))
+            continue
+        held = hold_of(nm, lv)
+        if held:
+            skipped.append((nm, f'вход/выход живого прогона: {held}'))
+            continue
+        who = (busy or (lambda q: busy_by(q, **kw)))(p)
+        if who:
+            skipped.append((nm, f'занята: {who}'))
+            continue
+        total, freed = sizes(p)
+        if total < min_b:
+            continue
+        todo.append({'name': nm, 'path': p, 'total': total, 'freed': freed, 'age_d': round((now - newest_mtime(p)) / 86400, 1), 'docs': 0, 'sub_of': nm.split('/', 1)[0]})
     return todo, skipped
 
 
@@ -1171,7 +1252,9 @@ def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, 
     who = (busy or (lambda q: busy_by(q, **kw)))(p)
     if who:
         return False, f'{n}: занята ({who}) — пропуск'
-    held = hold_of(n, (live or (lambda: live_refs(r['src'], **kw)))())
+    sub = '/' in n                                                    # --podpapki: имя `папка/подпапка`
+    lv = (live or (lambda: live_refs(r['src'], **({'deep': True} if sub else {}), **kw)))()
+    held = hold_of(n, lv) or (hold_of(n.split('/', 1)[0] + '/', lv) if sub else '')
     if held:
         return False, f'{n}: стала входом живого прогона ({held}) — пропуск'
     need = c['total'] * 1.1 / GB + hdd_reserve_gb(r)
@@ -1693,6 +1776,10 @@ def main(argv: list) -> int:
             r['days'], why_days = effective_days(r, free)
     if '--worktrees-ok' in argv:                              # перенос и рабочих копий git: ссылка на месте сохраняет путь, записанный в .git/worktrees/*/gitdir
         r['worktrees_block'] = False
+    if '--podpapki' in argv:                                  # 23.12: подпапки «свежих» и названных по имени папок разбираются отдельно (podpapki_candidates)
+        r['podpapki'] = True
+    if '--podpapki-min-gb' in argv and argv.index('--podpapki-min-gb') + 1 < len(argv):
+        r['podpapki_min_gb'] = float(argv[argv.index('--podpapki-min-gb') + 1])
     repo = os.environ.get('LOGS_ARCHIVE_REPO') or ROOT
     if '--worktrees' in argv:
         if apply_:
@@ -1724,7 +1811,8 @@ def main(argv: list) -> int:
         fit = [c for c in todo if c['total'] * 1.1 / GB + rs <= hf]
         print(f'  на HDD свободно {hf:.0f} ГБ, запас {rs:g} ГБ: по месту поместятся {len(fit)} из {len(todo)} папок (каждая проверяется отдельно, по мере переноса места меньше)')
     for c in todo:
-        print(f'  {"перенесу" if not apply_ else "переношу"} {c["name"]}  {c["total"] / GB:.2f} ГБ, освободит {c["freed"] / GB:.2f} ГБ, возраст {c["age_d"]} сут' + (f', упомянута в {c["docs"]} доках' if c.get('docs') else ''))
+        print(f'  {"перенесу" if not apply_ else "переношу"} {c["name"]}  {c["total"] / GB:.2f} ГБ, освободит {c["freed"] / GB:.2f} ГБ, возраст {c["age_d"]} сут' + (f', упомянута в {c["docs"]} доках' if c.get('docs') else '')
+              + (f' — подпапка, {c["sub_of"]} остаётся на месте' if c.get('sub_of') else ''))
     for n, why in skipped:
         print(f'  оставляю {n}: {why}')
     for ln in MONITOR_NOTES:                                  # T-89: забытые наблюдатели, которые папку не держат (процесс не убит)
