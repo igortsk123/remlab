@@ -167,8 +167,19 @@ function podskazkaSnimka() {                               // подсказка
 // оболочка пишет это словами вместо пустоты и «предметов нет»; пропадает само, когда данные пришли (страница тура шлёт состав заново)
 const mebelStavitsya = r => !!r && !!r.mebel_zhdem && !items(r).length;
 const zhdemChto = () => (!D ? '' : mebelStavitsya(room()) ? 'mebelstavim' : K && K.foto_zhdem ? 'fotogotovitsya' : '');
-function snimokUi() {
-  if (PROD) {                                              // боевой тур: заказ ведёт сама страница 3D; кнопка — только после изменений в комнате, пока нет снимка и если комнате можно фото (`foto_mozhno` = `photo_ok` страницы)
+// Z87 (23.12, директор ❓8): ПРАВИЛИ КОМНАТУ — КАДР НА «ФОТО» СТАРЫЙ. Заменили товар, отделку или расстановку (`menyali`) — вкладка «Фото» всё ещё показывает снимок до правки, а цена
+// сверху уже новая. Над снимком плашка «Кадр снят до замены — сделать новое фото»; ничего не заказывает (платное — только кнопкой 📷): нажатие ведёт на «Интерьер», где 📷 стоит.
+// Уходит, когда фото сделано (`fotoGotovo` снимает «меняли»). Статус заказа (`#snimok`) занимает то же место — пока он виден, плашки нет.
+function ustarelUi() {
+  const b = $('ustarel'), r = D && room();
+  const est = !!r && S.tab === 'foto' && fotos().length > 0 && !!menyali[r.id] && $('snimok').hidden;
+  if (est) b.textContent = t('ustarel');
+  b.hidden = !est;
+}
+$('ustarel').onclick = () => { Sh.set(0); S.tab = 'interyer'; S.snova = true; $('scroll').scrollTop = 0; draw(); };
+function snimokUi() { snimokUi1(); ustarelUi(); }
+function snimokUi1() {
+  if (PROD) {                                           // боевой тур: заказ ведёт сама страница 3D; кнопка — только после изменений в комнате, пока нет снимка и если комнате можно фото (`foto_mozhno` = `photo_ok` страницы)
     const byla = !$('snap').hidden;
     $('snap').hidden = S.tab === 'plan' || (S.tab === 'foto' && fotos().length > 0) || !items(room()).length || !menyali[room().id] || !room().foto_mozhno;
     if (byla === $('snap').hidden) Sh.layout();
