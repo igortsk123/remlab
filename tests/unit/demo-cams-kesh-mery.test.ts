@@ -46,6 +46,39 @@ describe("Z87 п.2: мера и покрытие камеры — один ра�
     expect(block).toContain("function camCoverM(");
     expect(block).toContain("function camLeafMerge(");
   });
+  it("ключ меры — вся камера и вид: тот же глаз, но вид 1 / вид 2 и другой смысл — своя мера (окно телефона судит главную группу вида), не чужая из кэша", () => {
+    type R = { camV2Raw: (c: Record<string, unknown>, its: It[], W: number, H: number, ids: number[]) => unknown; camV2Set: (its: It[], I: unknown) => { ids: number[] }; camZ: () => { intent?: unknown } };
+    // гостиная 07.11: у неё главное (диван) и то, что вид 2 обязан показать, — разные группы, у спальни они совпадают и вид на меру не влияет
+    const lv = JSON.parse(readFileSync("tests/fixtures/demo-layouts-neo-0711.json", "utf8")) as Fx, LW = lv.room.w, LH = lv.room.d;
+    const mk = (scoped: boolean) => new Function("D", `${block};${scoped ? "CAM_RAWC={raw:new WeakMap(),lm:new WeakMap(),cv:new WeakMap()};" : ""}return {camV2Raw,camV2Set,camZ};`)({ room: lv.room }) as R;
+    const list = its(lv.variants[0]!), plain = mk(false), sc = mk(true), ids = plain.camV2Set(list, plain.camZ().intent).ids;
+    const cams = (rot: number) => [{ x: LW / 2, y: LH / 2, rot, fov: 78, view: 0, kind: "far" }, { x: LW / 2, y: LH / 2, rot, fov: 78, view: 1, kind: "far" }, { x: LW / 2, y: LH / 2, rot, fov: 78, view: 1, kind: "dining" }, { x: LW / 2, y: LH / 2, rot, fov: 72, view: 0, kind: "far" }, { x: LW / 2, y: LH / 2, rot, fov: 78, view: 0, kind: "dining" }];
+    let differ = 0, differView = 0, differKind = 0;
+    for (let rot = 0; rot < 360; rot += 30) {
+      const want = cams(rot).map((c) => JSON.stringify(plain.camV2Raw(c, list, LW, LH, ids)));
+      if (new Set(want).size > 1) differ++;
+      if (want[1] !== want[2]) differKind++;   // тот же вид 2, но «обеденный» смысл: окно телефона судит стол и стулья, а не диван
+      if (want[2] !== want[4]) differView++;   // «обеденный» смысл у вида 1 и у вида 2: вид 1 всегда судит главную группу (диван)
+      // с кэшем — в двух порядках: каждая камера получает свою меру, а не ту, что легла в кэш первой
+      expect(cams(rot).map((c) => JSON.stringify(sc.camV2Raw(c, list, LW, LH, ids))), `rot ${rot}`).toEqual(want);
+      const back = mk(true);   // чистый кэш, камеры в обратном порядке
+      expect(cams(rot).reverse().map((c) => JSON.stringify(back.camV2Raw(c, list, LW, LH, ids))).reverse(), `rot ${rot}, обратный порядок`).toEqual(want);
+    }
+    expect(differ, "хотя бы при одном повороте мера видов/объективов разная — иначе тест ничего не проверяет").toBeGreaterThan(0);
+    expect(differKind, "хотя бы при одном повороте смысл вида 2 («обеденный» или нет) в одной точке даёт разную меру").toBeGreaterThan(0);
+    expect(differView, "хотя бы при одном повороте вид 1 и вид 2 с одним смыслом в одной точке дают разную меру").toBeGreaterThan(0);
+  });
+  it("мебель + створки: тот же массив, пока створки те же по содержимому; створку повернули — новый массив с новой створкой, не чужой из кэша", () => {
+    type M = { camLeafMerge: (its: It[], LV: It[]) => It[] };
+    const api = new Function("D", `${block};CAM_RAWC={raw:new WeakMap(),lm:new WeakMap(),cv:new WeakMap()};return {camLeafMerge};`)({ room: fx.room }) as M;
+    const list = its(fx.variants[0]!), leaf = (x: number): It => ({ role: "створка двери", x, y: 40, rot: 99, w: 80, d: 4, h: 202.5, leaf: true });
+    const a = api.camLeafMerge(list, [leaf(126)]), same = api.camLeafMerge(list, [leaf(126)]), moved = api.camLeafMerge(list, [leaf(300)]);
+    expect(same, "те же створки — тот же массив (ключ кэша меры)").toBe(a);
+    expect(moved).not.toBe(a);
+    expect(moved[moved.length - 1]!.x, "створка в новом массиве — новая").toBe(300);
+    expect(a[a.length - 1]!.x).toBe(126);
+    expect(a.length).toBe(list.length + 1);
+  });
   for (const [name, deg] of [["дверь закрыта (как в демо)", 0], ["створка открыта в комнату (−99°, в мебель добавляется створка)", -99]] as const) {
     it(`${name}: ответ с кэшем и без — тот же (камеры, WARN, ступень); с кэшем расчётов не больше`, () => {
       const room = roomWith(deg), a = make(room, true).go(), b = make(room, false).go();
