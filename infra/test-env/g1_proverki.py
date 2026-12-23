@@ -29,6 +29,9 @@ IMYA_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SNIMOK_MAKS_S = 30 * 86400
 BRAUZER_S = 600
 SVERKA_BD = "remlab_g1_sverka"
+# Я2 (приёмка r5): сколько тестов браузера должно ПРОЙТИ — число живёт здесь, в установленной копии, а не в выпуске под проверкой
+# (иначе `test.skip` в кандидате дал бы зелёное): 4 страницы `e2e/stend/stranicy.stend.ts` + 3 из `e2e/smoke.spec.ts`, × проекты ПК и 375.
+BRAUZER_MIN = 14
 FAJLY_BRAUZERA = ("playwright.stend.config.ts", "e2e/stend", "e2e/smoke.spec.ts", "e2e/cookies-seen.json")
 SQL_SHEMA = ("SELECT 'c|'||table_name||'|'||column_name||'|'||data_type||'|'||is_nullable||'|'||coalesce(column_default,'') FROM "
              "information_schema.columns WHERE table_schema='public' UNION ALL SELECT 'i|'||tablename||'|'||indexname||'|'||indexdef "
@@ -83,8 +86,11 @@ def raznica_shemy(zhivaya: list[str], svezhaya: list[str]) -> tuple[bool, str]:
 
 
 class Proverki:
-    def __init__(self, env_dir: Path, rel: Path, sh, okr: dict, now=time.time, stend=None):
+    def __init__(self, env_dir: Path, rel: Path, sh, okr: dict, now=time.time, stend=None, iskl=None):
         self.env_dir, self.rel, self.sh, self.okr, self.now = env_dir, rel, sh, okr, now
+        # Я1 (приёмка r5): исключения env — рядом с этим файлом (установленная копия стенда, root; менять — коммитом и переустановкой),
+        # НЕ из выпуска под проверкой: кандидат не может сам себя оправдать (`{"tolko_prod": [".*"]}`)
+        self.iskl = Path(iskl) if iskl else HERE / "g1-isklyucheniya.json"
         self.stend = stend or str(HERE / "stend.sh")
 
     def _out(self, r) -> str:
@@ -106,9 +112,10 @@ class Proverki:
         if self_.now() - p.stat().st_mtime > SNIMOK_MAKS_S:
             return False, "не проверено: снимок имён env прода старше 30 дней — снять заново"
         try:
-            iskl = json.loads((self_.rel / "infra" / "test-env" / "g1-isklyucheniya.json").read_text())
-        except (OSError, ValueError):
-            return False, "не проверено: нет списка исключений g1-isklyucheniya.json в выпуске"
+            iskl = json.loads(self_.iskl.read_text())
+            assert isinstance(iskl, dict)
+        except (OSError, ValueError, AssertionError):
+            return False, f"не проверено: нет списка исключений {self_.iskl.name} рядом с g1_proverki.py (установленная копия)"
         try:
             return sverit_env(prod, self_.env_test(), iskl)
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
@@ -159,10 +166,15 @@ class Proverki:
         except OSError as e:
             return False, f"не проверено: {type(e).__name__}"
         hvost = self._out(r).replace(tok, "***")
-        itog = [s.strip() for s in hvost.splitlines() if re.search(r"\b\d+ (passed|failed|flaky|skipped)\b", s)]
+        itog = [s.strip() for s in hvost.splitlines() if re.search(r"\b\d+ (passed|failed|flaky|skipped|interrupted|did not run)\b", s)]
         upali = [s.strip() for s in hvost.splitlines() if re.match(r"\s*\d+\) ", s)]
-        if r.returncode == 0 and itog and not any("failed" in s or "flaky" in s for s in itog):
+        chislo = {k: sum(int(m) for s in itog for m in re.findall(r"\b(\d+) " + k + r"\b", s))
+                  for k in ("passed", "failed", "flaky", "skipped", "interrupted", "did not run")}
+        if r.returncode == 0 and chislo["passed"] >= BRAUZER_MIN and not any(v for k, v in chislo.items() if k != "passed"):
             return True, " · ".join(itog)[:200]
+        if r.returncode == 0 and not upali and itog:   # Я2: код 0, но прошло меньше нужного или что-то пропущено — не зелёный
+            return False, (f"прошло {chislo['passed']} из нужных ≥ {BRAUZER_MIN}, пропущено/не шло "
+                           f"{chislo['skipped'] + chislo['did not run'] + chislo['interrupted']}: " + " · ".join(itog))[:300]
         return False, ("; ".join(upali[:4]) or " · ".join(itog) or "Playwright не дал итога")[:300]
 
     def vse(self) -> dict[str, tuple[bool, str]]:

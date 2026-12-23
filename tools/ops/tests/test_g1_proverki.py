@@ -85,7 +85,7 @@ def test_shema_svezhaya_pustaya():
 # ── Proverki с поддельным sh ──
 
 class Sh:
-    def __init__(self, env_test=ENV_TEST, zhivaya=SHEMA, svezhaya=SHEMA, init_rc=0, pw_out="  5 passed (12.0s)\n", pw_rc=0, pw_exc=None):
+    def __init__(self, env_test=ENV_TEST, zhivaya=SHEMA, svezhaya=SHEMA, init_rc=0, pw_out="  14 passed (12.0s)\n", pw_rc=0, pw_exc=None):
         self.calls, self.env_test, self.zh, self.sv, self.init_rc, self.pw_out, self.pw_rc, self.pw_exc = [], env_test, zhivaya, svezhaya, init_rc, pw_out, pw_rc, pw_exc
 
     def __call__(self, args, inp=None, env=None, timeout=600, cwd=None):
@@ -114,16 +114,20 @@ def mir(tmp_path):
     (env_dir / "state" / "g1").mkdir(parents=True)
     (env_dir / "state" / "g1" / "prod-env.json").write_text(json.dumps(G.imena(ENV_PROD)))
     (rel / "infra" / "test-env").mkdir(parents=True)
-    (rel / "infra" / "test-env" / "g1-isklyucheniya.json").write_text(json.dumps(ISKL))
+    (rel / "infra" / "test-env" / "g1-isklyucheniya.json").write_text(json.dumps({"tolko_prod": [".*"], "tolko_test": [".*"], "flag_raznye": [".*"]}))
+    iskl = tmp_path / "ustanovleno" / "g1-isklyucheniya.json"    # Я1: исключения — установленная копия, не выпуск (в выпуске — подмена «всё можно»)
+    iskl.parent.mkdir()
+    iskl.write_text(json.dumps(ISKL))
     (rel / "playwright.stend.config.ts").write_text("//")
     nm = tmp_path / "nm"
     (nm / ".bin").mkdir(parents=True)
     (nm / ".bin" / "playwright").write_text("")
     okr = {"G1_NODE_MODULES": str(nm), "TEST_ACCESS_TOKEN": TOK, "TEST_PUBLIC_URL": "https://192.168.0.44:8443"}
-    return {"env_dir": env_dir, "rel": rel, "okr": okr, "nm": nm}
+    return {"env_dir": env_dir, "rel": rel, "okr": okr, "nm": nm, "iskl": iskl}
 
 
 def P(m, sh, **kw):
+    kw.setdefault("iskl", m["iskl"])
     return G.Proverki(m["env_dir"], m["rel"], sh, m["okr"], stend="/x/stend.sh", **kw)
 
 
@@ -148,8 +152,22 @@ def test_env_snimok_staryj(mir):
 
 
 def test_env_net_isklyuchenij(mir):
-    (mir["rel"] / "infra" / "test-env" / "g1-isklyucheniya.json").unlink()
+    mir["iskl"].unlink()
     assert "исключений" in P(mir, Sh()).sverka_env()[1]
+    mir["iskl"].write_text("[]")
+    assert "исключений" in P(mir, Sh()).sverka_env()[1]
+
+
+def test_ya1_isklyucheniya_vypuska_ne_chitayutsya(mir):
+    """Я1: в выпуске список «всё можно» — расхождение всё равно красное: читается установленная копия"""
+    sh = Sh(env_test=ENV_TEST + "\nLISHNEE_IMYA=1\n")
+    ok, t = P(mir, sh).sverka_env()
+    assert not ok and "LISHNEE_IMYA" in t
+
+
+def test_ya1_po_umolchaniyu_ryadom_s_g1_proverki():
+    p = G.Proverki(Path("/x"), Path("/rel"), None, {})
+    assert p.iskl == TE / "g1-isklyucheniya.json" and p.iskl.is_file()
 
 
 def test_env_printenv_upal(mir):
@@ -198,7 +216,10 @@ def test_brauzer_kuka_v_okruzhenii_no_ne_v_itoge(mir):
     assert os.readlink(mir["rel"] / "node_modules") == str(mir["nm"])
 
 
-@pytest.mark.parametrize("out,rc", [("  5 passed\n", 1), ("", 0), ("  4 passed\n  1 flaky\n", 0)])
+@pytest.mark.parametrize("out,rc", [("  14 passed\n", 1), ("", 0), ("  14 passed\n  1 flaky\n", 0),
+                                    # Я2: код 0, но прошло мало или что-то пропущено — не зелёный
+                                    ("  8 skipped\n", 0), ("  1 passed\n", 0), ("  0 passed, 8 skipped\n", 0), ("  13 passed\n", 0),
+                                    ("  14 passed\n  1 skipped\n", 0), ("  14 passed\n  2 did not run\n", 0), ("  14 passed\n  1 interrupted\n", 0)])
 def test_brauzer_krasnyj(mir, out, rc):
     assert P(mir, Sh(pw_out=out, pw_rc=rc)).brauzer()[0] is False
 
