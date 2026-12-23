@@ -28,8 +28,16 @@ a = sys.argv[1:]
 open(os.environ["FAKE_LOG"], "a").write("docker " + " ".join(a) + "\n")
 e = os.environ
 if a[0] == "run":
-    sys.exit(int(e.get("FAKE_RUN_RC", "0")))
+    rc = int(e.get("FAKE_RUN_RC", "0"))
+    if rc == 0 and "--rm" not in a:          # образ объявляет VOLUME каталога данных: без своего тома и без --rm Docker заводит безымянный том (по имени контейнера)
+        open(e["FAKE_VOLS"], "a").write(a[a.index("--name") + 1] + "\n")
+    sys.exit(rc)
 if a[0] == "rm":
+    flags = "".join(x[1:] for x in a[1:] if x.startswith("-") and not x.startswith("--"))
+    if "v" in flags or "--volumes" in a:     # только `rm -v` убирает безымянные тома контейнера; `rm -f` без -v оставляет том
+        names = [x for x in a[1:] if not x.startswith("-")]
+        left = [n for n in (open(e["FAKE_VOLS"]).read().splitlines() if os.path.exists(e["FAKE_VOLS"]) else []) if n not in names]
+        open(e["FAKE_VOLS"], "w").write("".join(n + "\n" for n in left))
     sys.exit(0)
 if a[0] == "exec":
     rest = a[1:]
@@ -89,7 +97,7 @@ def st(tmp_path: Path):
     cf = tmp_path / "counts.txt"
     cf.write_text(counts())
     env = {**os.environ, "DST": str(dst), "DOCKER": str(dk), "ALERT": str(al), "ALERT_LOG": str(alog), "FAKE_LOG": str(log), "FAKE_STDIN": str(tmp_path / "stdin.sql"),
-           "FAKE_COUNTS": str(cf), "DRILL_WAIT": "0", "FAKE_MIG": str(tmp_path / "mig.sql"), "FAKE_CN": str(tmp_path / "cn")}
+           "FAKE_COUNTS": str(cf), "DRILL_WAIT": "0", "FAKE_MIG": str(tmp_path / "mig.sql"), "FAKE_CN": str(tmp_path / "cn"), "FAKE_VOLS": str(tmp_path / "vols.txt")}
     for k in ("FAKE_COUNTS2", "DRILL_MIGRATE", "DRILL_DB_INIT", "DRILL_MIGRATE_WARN_S", "FAKE_ERRORS", "FAKE_PSQL_RC", "FAKE_RUN_RC", "FAKE_READY_RC", "FAKE_EXTS", "FAKE_PROBE", "FAKE_COUNTS_RC", "DRILL_RESET"):
         env.pop(k, None)
 
@@ -569,3 +577,56 @@ def test_digest_migrations_line(tmp_path):
     assert slow.startswith("WARN:restore_drill_migracii:") and "200 с" in slow
     bad = devcheck_lines(tmp_path / "d", base, f"{t2} FAIL проход 1 из 2 упал на 003-x.sql")[-1]
     assert bad.startswith("WARN:restore_drill_migracii:") and "003-x.sql" in bad
+
+
+# ── Тома: репетиция не оставляет безымянных томов (23.12, диск pakardev: 38 томов без контейнера, 10,9 ГБ) ─────────────────────────────────
+# Образ pgvector/postgres объявляет VOLUME каталога данных: `docker run` без своего `-v`/`--rm` заводит безымянный том, а `docker rm -f` без `-v` его оставляет.
+# Подмена docker ведёт учёт таких томов (FAKE_VOLS): `run` без --rm — том есть, `rm -v` — тома нет, `rm -f` без -v — том остаётся.
+def vols(st) -> list[str]:
+    return st.text(st.tmp / "vols.txt").splitlines()
+
+
+def test_stand_models_the_leak(st):
+    """Сама подмена честная: без -v том остаётся, с -v — уходит (иначе тесты ниже ничего не проверяют)."""
+    dk = st.env["DOCKER"]
+    e = {**st.env}
+    subprocess.run([dk, "run", "-d", "--name", "x1", "img"], env=e, check=True)
+    subprocess.run([dk, "rm", "-f", "x1"], env=e, check=True)
+    assert vols(st) == ["x1"]
+    subprocess.run([dk, "rm", "-f", "-v", "x1"], env=e, check=True)
+    assert vols(st) == []
+    subprocess.run([dk, "run", "-d", "--rm", "--name", "x2", "img"], env=e, check=True)
+    assert vols(st) == []                                       # --rm: том уходит вместе с контейнером
+
+
+def test_no_volume_left_after_ok_runs(st):
+    st.put()
+    assert st.run().returncode == 0 and st.run().returncode == 0
+    assert any(l.startswith("docker run") for l in calls(st))
+    assert vols(st) == []
+
+
+def test_no_volume_left_after_failures(st):
+    st.put()
+    assert st.run(FAKE_PSQL_RC="3").returncode == 1            # сбой при подаче дампа
+    assert vols(st) == []
+    assert st.run(FAKE_READY_RC="1", DRILL_WAIT="0").returncode == 1    # база не поднялась
+    assert vols(st) == []
+    assert st.run(FAKE_EXTS="plpgsql").returncode == 1         # нет расширения
+    assert vols(st) == []
+
+
+def test_no_volume_left_after_migrations(stm):
+    stm.put()
+    assert mig(stm).returncode == 0
+    assert any(l.startswith("docker run") for l in calls(stm)) and vols(stm) == []
+    d = init_dir(stm, **{"001-x": "BOOM"})
+    assert mig(stm, init=d).returncode == 1                     # миграция упала — контейнер и том всё равно убраны
+    assert vols(stm) == []
+
+
+def test_every_docker_rm_in_the_script_removes_the_volume():
+    import re
+    rms = [l for l in SCRIPT.read_text(encoding="utf-8").splitlines() if re.search(r'"\$DOCKER"\s+rm\b', l) and not l.lstrip().startswith("#")]
+    assert rms, "в скрипте нет docker rm — тест устарел"
+    assert all(re.search(r'\srm\s+(-\w*v\w*|--volumes)\b|\srm\s+-f\s+-v\b', l) for l in rms), rms

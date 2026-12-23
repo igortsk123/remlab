@@ -31,7 +31,9 @@ BASE="$DST/drill-baseline.tsv"
 MIGRATE=${DRILL_MIGRATE:-0}
 for arg in "$@"; do case "$arg" in --migracii) MIGRATE=1;; *) echo "неизвестный аргумент: $arg (есть только --migracii)" >&2; exit 2;; esac; done
 mkdir -p "$DST"
-cleanup() { "$DOCKER" rm -f "$NAME" >/dev/null 2>&1; }
+# `-v`: образ pgvector/postgres объявляет VOLUME каталога данных — без своего `-v` Docker создаёт безымянный том на каждый запуск, и `docker rm -f` его не убирает
+# (23.12: на диске остались такие тома по 226 МБ после репетиций; общий «хвост» безымянных томов без контейнера — 10,9 ГБ). `rm -f -v` убирает контейнер вместе с его безымянным томом.
+cleanup() { "$DOCKER" rm -f -v "$NAME" >/dev/null 2>&1; }
 trap cleanup EXIT
 fail() { echo "$(date -u +%FT%TZ) FAIL $1" >> "$DST/drill.log"; bash "$ALERT" "🔴 репетиция восстановления базы не прошла: $1" || true; exit 1; }
 
