@@ -27,6 +27,9 @@ FIXTURES = ['demo-bedroom-1-1105', 'demo-bedroom-1-one-1107', 'demo-bedroom-2-on
 MAX_CLEAR = 13      # ПОТОЛОК, не цель: «мебель ближе 60 см» на камерах первых вариантов 11 фикстур (23.12 Z87: 13 из 22, с правилом страницы и без него одинаково).
                     # Жёсткий фильтр 60 см (36→22 камер из 50 по трём вариантам) ломает правила владельца: вид 1 в прихожей ≤100 см от двери (demo-cams-hall, 3 теста),
                     # «стол целиком» в гостиной и кровать в спальне 1 (demo-cams-v2 — 11 тестов, demo-cams-pair — 1) → страница берёт 60 см, только пока не хуже по ступени. Цель 0 — после решения ❓6.
+MAX_VIEW = 2        # ПОТОЛОК-храповик (директор 23.12 ❓7: вниз можно, вверх нельзя): «в кадре стена/предмет ближе 0,8 м или ≥20 % кадра» на камерах первых вариантов 11 фикстур.
+                    # 23.12: 2 из 22 (и 2 из 50 по трём вариантам) — с правилом страницы и без него одинаково; страница камеру в упор не берёт, если есть не худшая по ступени, но
+                    # такая нашлась не везде. Лишний фильтр по 60 см без этого правила загонял камеры В упор к стене (7 → 15 подмен) — поэтому оба фильтра идут вместе.
 fails = []
 
 
@@ -47,6 +50,15 @@ m = re.search(r'const CAM_RENDER_CLEAR=(\d+(?:\.\d+)?), CAM_RENDER_OBS_MIN=(\d+(
 ok('страница: CAM_RENDER_CLEAR / CAM_RENDER_OBS_MIN найдены', bool(m))
 if m:
     ok('страница = shell_geom: зазор CLEAR_CM', float(m.group(1)) == SG.CLEAR_CM, f'{m.group(1)} ≠ {SG.CLEAR_CM}')
+mv = re.search(r'const CAM_RENDER_VIEW=\{minWall:(\d+), near:(\d+), share:([\d.]+), tall:(\d+), eyeH:(\d+), wallH:(\d+), asp:1536/1116, rays:48\};', html)
+ok('страница: CAM_RENDER_VIEW найден', bool(mv))
+if mv:
+    got = tuple(float(x) for x in mv.groups())
+    want = (SG.MIN_WALL_CM, SG.NEAR_CM, SG.NEAR_SHARE_MAX, SG.OBS_TALL_CM, SG.EYE_H, SG.WALL_H)
+    ok('страница = shell_geom: MIN_WALL_CM, NEAR_CM, NEAR_SHARE_MAX, OBS_TALL_CM, EYE_H, WALL_H', got == want, f'{got} ≠ {want}')
+    ok('страница = сторож: кадр 1536×1116', abs(1536 / 1116 - CG.ASPECT) < 1e-12)
+    import inspect
+    ok('страница = shell_geom: 48 лучей по кадру', inspect.signature(SG.view_stats).parameters['n'].default == 48)
     ok('страница = shell_geom: порог высоты OBS_MIN_CM', float(m.group(2)) == SG.OBS_MIN_CM, f'{m.group(2)} ≠ {SG.OBS_MIN_CM}')
 dr = read('tools/scout/draft_render.py')
 pitch = re.search(r'^PHOTO_POSE_V3_PITCH = ([\d.]+)', dr, re.M)
@@ -80,7 +92,7 @@ JS = r'''
 import { readFileSync } from "node:fs";
 const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
 let block = html.slice(html.indexOf("// CAMFIT START"), html.indexOf("// CAMFIT END"));
-if (process.env.CLR_OFF) block = block.replace("function camRenderClear(c,its){", "function camRenderClear(c,its){return true;"); // без правила 60 см — для сравнения
+if (process.env.CLR_OFF) block = block.replace("function camRenderClear(c,its){", "function camRenderClear(c,its){return true;").replace("function camRenderView(c,its,W,H){", "function camRenderView(c,its,W,H){return true;"); // без правил страницы (60 см и упор в стену) — для сравнения
 const [out, ...files] = process.argv.slice(2);
 const rows = [];
 for (const f of files) {
@@ -106,12 +118,13 @@ def run_page(off):
                           env={**os.environ, **({'CLR_OFF': '1'} if off else {})})
 def count(p):
     rows = json.loads(p.stdout)
-    n_clear = n_all = 0
+    n_clear = n_all = n_view = 0
     for r in rows:
         got = CG.replaced({'w': r['W'], 'd': r['H']}, r['items'], r['cams'])
         n_all += len(got)
         n_clear += sum(1 for g in got if 'ближе' in g['why'])
-    return rows, n_all, n_clear
+        n_view += sum(1 for g in got if 'в кадре' in g['why'])
+    return rows, n_all, n_clear, n_view
 try:
     p = run_page(False)
     p_off = run_page(True)
@@ -119,11 +132,13 @@ finally:
     os.unlink(t.name)
 ok('CAMFIT по фикстурам отработал', p.returncode == 0 and p.stdout.strip().startswith('[') and p_off.returncode == 0, (p.stderr or '')[-300:])
 if p.returncode == 0 and p_off.returncode == 0:
-    rows, n_all, n_clear = count(p)
-    _, n_all_off, n_clear_off = count(p_off)
+    rows, n_all, n_clear, n_view = count(p)
+    _, n_all_off, n_clear_off, n_view_off = count(p_off)
     n_cam = sum(len(r['cams']) for r in rows)
     ok('ракурсы есть у каждого варианта', len(rows) == len(FIXTURES) and all(len(r['cams']) == 2 for r in rows), f'{len(rows)} вариантов')
-    print(f'  камер {n_cam}: подмена рендером {n_all}, из них «мебель ближе 60 см» {n_clear} (без правила страницы: {n_all_off} / {n_clear_off})')
+    print(f'  камер {n_cam}: подмена рендером {n_all}, из них «мебель ближе 60 см» {n_clear}, «в кадре стена/предмет близко» {n_view} (без правил страницы: {n_all_off} / {n_clear_off} / {n_view_off})')
+    ok('правило упора не ухудшает: «в кадре стена/предмет близко» не больше, чем без правил', n_view <= n_view_off, f'{n_view} против {n_view_off}')
+    ok('потолок MAX_VIEW (храповик: вниз можно, вверх нельзя)', n_view <= MAX_VIEW, f'{n_view}')
     ok('правило страницы не ухудшает: «мебель ближе 60 см» не больше, чем без него', n_clear <= n_clear_off, f'{n_clear} против {n_clear_off}')
     ok('потолок MAX_CLEAR (не цель — см. комментарий у константы)', n_clear <= MAX_CLEAR, f'{n_clear}')
 

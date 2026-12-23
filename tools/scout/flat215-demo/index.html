@@ -7990,6 +7990,29 @@ function camRenderClear(c,its){
     const hw=(it.w*ca+it.d*sa)/2, hd=(it.w*sa+it.d*ca)/2;
     return c.x>it.x-hw-CAM_RENDER_CLEAR&&c.x<it.x+hw+CAM_RENDER_CLEAR&&c.y>it.y-hd-CAM_RENDER_CLEAR&&c.y<it.y+hd+CAM_RENDER_CLEAR;});
 }
+// Z87 (23.12, директор ❓7): вторая причина подмены — «стена или высокий предмет в кадре ближе 0,8 м ИЛИ под ближним (< 2 м) ≥ 20 % кадра» (`shell_geom.view_good`/`view_stats`:
+// 48 лучей по ширине кадра, высота обзора по КАДРУ РЕНДЕРА 1536×1116). Числа — те же, что у `shell_geom` (`MIN_WALL_CM`, `NEAR_CM`, `NEAR_SHARE_MAX`, `OBS_TALL_CM`, `EYE_H`, `WALL_H`), сверяет
+// `test_cam_guard.py`. Комната — прямоугольник W×D (Г-образный контур рендер берёт сам: сторож камер назовёт подмену там); фон мира за проёмом (`bg`) здесь не считается.
+const CAM_RENDER_VIEW={minWall:80, near:200, share:0.20, tall:100, eyeH:135, wallH:270, asp:1536/1116, rays:48};
+function camRenderView(c,its,W,H){
+  const V=CAM_RENDER_VIEW, obs=(its||[]).filter(it=>!it.decor&&camItemH(it)>=V.tall).map(it=>{
+    const a=(it.rot||0)*Math.PI/180, ca=Math.abs(Math.cos(a)), sa=Math.abs(Math.sin(a)), hw=(it.w*ca+it.d*sa)/2, hd=(it.w*sa+it.d*ca)/2;
+    return [it.x-hw,it.y-hd,it.x+hw,it.y+hd,camItemH(it)];});
+  const rot=(c.rot||0)*Math.PI/180, ang=Math.atan2(-Math.cos(rot),Math.sin(rot)), th=Math.tan((c.fov||72)/2*Math.PI/180), tv=th/V.asp;
+  let minD=1e18, near=0;
+  for(let i=0;i<V.rays;i++){
+    const u=(i+0.5)/V.rays*2-1, a=ang+Math.atan(u*th), dx=Math.cos(a), dy=Math.sin(a);
+    let d=Math.min(dx>1e-12?(W-c.x)/dx:1e18, dx<-1e-12?(0-c.x)/dx:1e18, dy>1e-12?(H-c.y)/dy:1e18, dy<-1e-12?(0-c.y)/dy:1e18), top=V.wallH;
+    for(const [x0,y0,x1,y1,h] of obs){let t0=1e-6, t1=d, dead=false;
+      for(const [e,dd,lo,hi] of [[c.x,dx,x0,x1],[c.y,dy,y0,y1]]){
+        if(Math.abs(dd)<1e-12){if(e<lo||e>hi)dead=true; continue;}
+        const ta=(lo-e)/dd, tb=(hi-e)/dd; t0=Math.max(t0,Math.min(ta,tb)); t1=Math.min(t1,Math.max(ta,tb));}
+      if(!dead&&t0<=t1&&t0<d){d=t0; top=h;}}
+    const z=d*Math.cos(Math.atan(u*th)); minD=Math.min(minD,d);
+    if(d<V.near)near+=(Math.min(tv,Math.max(0,top-V.eyeH)/z)+Math.min(tv,V.eyeH/z))/(2*tv)/V.rays;
+  }
+  return minD>=V.minWall&&near<V.share;
+}
 // ПОДБОР ПАРОЙ ВКЛЮЧАЕТСЯ ВМЕСТЕ С ПЕРЕСЪЁМКОЙ (demo-12): у фото нейросети вариантов точки прежние, новая пара без пересъёмки
 // развела бы «Фото» и 3D. Владелец «включай» 17.10 — по умолчанию; `?cams=pair` и `CAMS_PAIR=1` остались для проверок
 const CAM_PAIR_DEFAULT=true;
@@ -9093,7 +9116,12 @@ function camPairV2k(L,W,H,cs,opt){
   if(camZ()!==CAM_ZONES.hall)[0,1].forEach(view=>{const cl=C[view].filter(c=>LM.every(its=>camRenderClear(c,its)));
    if(cl.length){if(cl.length<C[view].length)clNote.push(`C${view+1}:dropped=${C[view].length-cl.length}`); C[view]=cl;}
    else clNote.push(`C${view+1}:render_close`);});
-  const filt=C[0]!==Cfull[0]||C[1]!==Cfull[1];
+  // Z87 (23.12, директор ❓7): вторая причина подмены — кадр упирается в стену/высокий предмет (`camRenderView`). Тот же порядок: по виду отдельно, пока остаются другие; прихожая — исключение
+  const Cclear=[C[0],C[1]];
+  if(camZ()!==CAM_ZONES.hall)[0,1].forEach(view=>{const cl=C[view].filter(c=>LM.every(its=>camRenderView(c,its,W,H)));
+   if(cl.length){if(cl.length<C[view].length)clNote.push(`C${view+1}:view_dropped=${C[view].length-cl.length}`); C[view]=cl;}
+   else clNote.push(`C${view+1}:render_view`);});
+  const Cview=[C[0],C[1]];
   // покрытие (единицы `camUnits`) — по маске, только у отобранных
   const UN=L.map(camUnits), mustM=UN.map(us=>us.reduce((a,u,k)=>u.must&&k<31?a|(1<<k):a,0));
   const cvOf=c=>{if(!c.cv){c.cv=L.map(its=>camCoverP(c,its,W,H)); c.bits=c.cv.map((cv,v)=>UN[v].reduce((b,u,k)=>camUnitQ(cv,u)>=1-1e-9&&k<31?b|(1<<k):b,0));} return c.cv;};
@@ -9146,13 +9174,21 @@ function camPairV2k(L,W,H,cs,opt){
       if(best){pick=best; break;}}
     if(pick){relax=lev; break;}}
   return {pick,relax};};
-  let {pick,relax}=ladder();
-  if(filt&&(!pick||relax>CAM_V2_LADDER[0])){const keepC=[C[0],C[1]]; C[0]=Cfull[0]; C[1]=Cfull[1]; const alt=ladder();
-   // на ступени `CAM_V2_ANY` («любая пара») качество пары не держится ничем — отфильтрованная точка рядом с неотфильтрованной даёт лишь худший кадр (спальня 1: кровать срезана на 0,39, без правила — нет) — прежний выбор
-   if(alt.pick&&(!pick||alt.relax<relax||(alt.relax===relax&&relax>=CAM_V2_ANY))){pick=alt.pick; relax=alt.relax; [0,1].forEach(v=>{if(!clNote.some(s=>s.startsWith(`C${v+1}:render_close`)))clNote.push(`C${v+1}:render_close level=${alt.relax}`);});} else {C[0]=keepC[0]; C[1]=keepC[1];}}
+  // ступени отбора, от самой строгой: «ни помехи, ни упора» → «без помехи» → все точки; берётся первая, что не хуже по ступени подбора, чем уже найденная
+  // (строго лучшая — всегда; равная на `CAM_V2_ANY` — менее отфильтрованная: «любая пара» ничем не держится, лишний фильтр даёт лишь худший кадр — спальня 1: кровать срезана на 0,39)
+  const stages=[Cview,Cclear,Cfull].filter((s,i,a)=>a.findIndex(q=>q[0]===s[0]&&q[1]===s[1])===i);
+  let pick=null, relax=0, stage=-1;
+  for(let i=0;i<stages.length;i++){C[0]=stages[i][0]; C[1]=stages[i][1]; const r=ladder();
+   if(r.pick&&(!pick||r.relax<relax||(r.relax===relax&&relax>=CAM_V2_ANY))){pick=r.pick; relax=r.relax; stage=i;}
+   if(pick&&relax<=CAM_V2_LADDER[0])break;}
+  if(pick){C[0]=stages[stage][0]; C[1]=stages[stage][1];}
   if(!pick)return KEEP?null:fail('no_pair');
   if(c2Note)warns.push(`view=C2 relax=${relax} ${c2Note}`);
-  clNote.filter(s=>s.includes('render_close')).forEach(s=>warns.push(`view=${/^C[12]/.test(s)?s.slice(0,2):'pair'} relax=${relax} reason=render_clear min=${CAM_RENDER_CLEAR} ${s}`));
+  // что осталось неотфильтрованным: нет другой точки (`render_close`/`render_view` в notes) или ступень строже важнее (stage > 0 — берём менее фильтрованное, WARN `level`)
+  const stName=stages[stage]===Cview?'view':stages[stage]===Cclear?'clear':'full';
+  if(stName!=='view'||clNote.some(s=>/render_(close|view)$/.test(s))){
+   clNote.filter(s=>/render_(close|view)$/.test(s)).forEach(s=>warns.push(`view=${/^C[12]/.test(s)?s.slice(0,2):'C1'} relax=${relax} reason=${s.includes('render_view')?'render_view':'render_clear'} stage=${stName} min=${CAM_RENDER_CLEAR} ${s}`));
+   if(stName!=='view'&&!clNote.some(s=>/render_(close|view)$/.test(s)))warns.push(`view=C1 relax=${relax} reason=render_clear stage=${stName} min=${CAM_RENDER_CLEAR} level_first`);}
   // ШИРЕ УГОЛ ТЕСНОЙ КОМНАТЫ (T-20261220-krovat-podushki, директор 21.12 03:56): вид 1 из зоны двери — тем же отбором, но объектив 100/110° (только `camWideRoom`:
   // ванная, площадь < 6 м²); берётся, если главного в виде 1 < 2/3 и ранг `rankC` строго лучше, обязательное не хуже и покрытие не хуже (общий откат ниже).
   // Вид 2 — как был (≤ 90°). WARN wide_fov
@@ -9617,7 +9653,7 @@ function cycleCams(){
 // значения продолжали бы жить: после перевода камер вплотную в угол сохранённые с прежним
 // отступом так и стояли бы в 10 см от стены. Меняем правило — меняем версию, и каждый
 // получает новые углы по умолчанию (владелец 01.09).
-const CAMS_VER='v17-clear60';   // v17 (23.12, Z87 ❓4): глаз не ближе 60 см к мебели выше 40 см — как у рендера (`camRenderClear`), сохранённые ракурсы пересчитать; v16 (22.12, Z87): объектив подбора ≤ 78°, вид 2 не ближе `c2MainNear` к главной вещи — сохранённые ракурсы пересчитать; v15 (12.11, T-20261112-76/2): окошки ракурсов в «3D» — свой вид пишется в пару (`user:true`), профили видов кухни, санузла, прочих;   // v14 (12.11, T-20261112-30): «Другой ракурс» — с противоположной от входа стороны, вход — и проём без двери;   // v13 (02.11, demo-31): одна пара точек на все стили, после замены товара не пересчитывается;   // v12 (22.10, demo-22): покрытие каждого предмета первым, пара из данных витрины;   // v11 (17.10, demo-12): пара подбирается вместе (маска кадра, охват вдвоём);   // v10 (17.10, demo-11): ракурс 2 — не ближе 60 см к стенам угла;   // v9 (16.10): высокое (торшер, стеллаж) — целиком или вне кадра; v7 (14.10): ракурс 1 — лучший из четырёх углов, главное целиком; при смене правил сохранённые углы пересчитываются
+const CAMS_VER='v18-view100';   // v18 (23.12, Z87 ❓7): камера не берётся, если рендер отвергнет кадр по «стена/предмет ближе 0,8 м или ≥20 % кадра под ближним» (`camRenderView`); v17 (23.12, Z87 ❓4): глаз не ближе 60 см к мебели выше 40 см — как у рендера (`camRenderClear`), сохранённые ракурсы пересчитать; v16 (22.12, Z87): объектив подбора ≤ 78°, вид 2 не ближе `c2MainNear` к главной вещи — сохранённые ракурсы пересчитать; v15 (12.11, T-20261112-76/2): окошки ракурсов в «3D» — свой вид пишется в пару (`user:true`), профили видов кухни, санузла, прочих;   // v14 (12.11, T-20261112-30): «Другой ракурс» — с противоположной от входа стороны, вход — и проём без двери;   // v13 (02.11, demo-31): одна пара точек на все стили, после замены товара не пересчитывается;   // v12 (22.10, demo-22): покрытие каждого предмета первым, пара из данных витрины;   // v11 (17.10, demo-12): пара подбирается вместе (маска кадра, охват вдвоём);   // v10 (17.10, demo-11): ракурс 2 — не ближе 60 см к стенам угла;   // v9 (16.10): высокое (торшер, стеллаж) — целиком или вне кадра; v7 (14.10): ракурс 1 — лучший из четырёх углов, главное целиком; при смене правил сохранённые углы пересчитываются
 function camsKey(){const v=allVariants()[cur]||{};return 'flat215-cams-'+CAMS_VER+(CAM_PAIR_ON?'-pair':'')+'-'+(v.id||cur);}
 // ПОЗА КАМЕРЫ ДЛЯ 3D И СНИМКА: при подборе парой (demo-12) — со сдвигом вертикального кадра телефона, пересчитанным под
 // текущее положение камеры и мебели (камеру двигали руками — прежний сдвиг устарел)
