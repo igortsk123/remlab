@@ -19,6 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, os.path.join(HERE, '..', 'cycles_probe'))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_cam_guard')   # временный .mjs — в REMLAB_TMP, не в /tmp (test_tmp_hygiene)
 import cam_guard as CG  # noqa: E402
 import shell_geom as SG  # noqa: E402
 
