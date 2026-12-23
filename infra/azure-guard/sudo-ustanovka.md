@@ -3,10 +3,13 @@
 Цель (владелец TG 4624): бот и сторож — под системным пользователем `remlab-guard`, не `pakar`. Токен бота и узкий ключ —
 `remlab-guard`, 400/600, папка 700: `pakar`, агенты и контроллер их не читают. Код — `/opt/remlab-guard/` (root, только чтение).
 Служба — `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, писать только в свою папку. Журнал — без ключей.
-Ни одного вызова Azure этот список не делает. Блок 1 — установка (бот НЕ запускается). Блок 2 — запуск, только после слова (фаза 2).
+Ни одного вызова Azure этот список не делает.
+**Порядок строго 1 → 3 → 2 (Codex r6, критично):** блок 1 — раскладка кода БЕЗ токена и БЕЗ ключа Azure (бот не запускается); блок 3 —
+директор теряет доступ, проверка скриптом даёт код 0; и только потом блок 2 — владелец САМ кладёт новый токен, запускает бота и вставляет
+ключ Azure. Иначе директор успел бы прочитать новые секреты, и после закрытия пришлось бы менять оба ещё раз.
 `C` — SHA коммита бота в main (директор подставляет при пуше).
 
-## Блок 1 — установка (без запуска)
+## Блок 1 — установка (без запуска и БЕЗ токена)
 
 ```bash
 C=<SHA в main>
@@ -27,7 +30,7 @@ sudo install -d -o root -g root -m 755 /opt/remlab-guard
 ```bash
 # без временных файлов (Codex r4-2 №5): из git прямо в sudo install; любая ошибка — СТОП всей установки (exit 1 в подоболочке),
 # daemon-reload — только если все 6 файлов поставлены и совпали (Codex r5)
-( for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py \
+( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py \
          tools/azure/storozh/remlab_guard.py:/opt/remlab-guard/remlab_guard.py \
          infra/azure-guard/remlab-guard-bot.service:/etc/systemd/system/remlab-guard-bot.service \
          infra/azure-guard/remlab-guard-klyuch.path:/etc/systemd/system/remlab-guard-klyuch.path \
@@ -54,59 +57,65 @@ printf '# id входа remlab-controller (Codex r3): только root пише
 их не поменяют; служба видит их только на чтение (`ProtectSystem=strict`). Не секрет — id и tenant. Ждём:
 `stat -c '%U %a' /etc/remlab-guard.d /etc/remlab-guard.d/kontroller.conf` → `root 755`, `root 644`. Откат: `sudo mv` в `_k-ubore`.
 
+## Блок 3 — директор теряет доступ (сразу после блока 1, ДО токена и ключа Azure; слово владельца)
+Цель владельца (TG 4741/4742): директор и агенты не читают токен и ключ сторожа. Файлы и так 400/600 у `remlab-guard`; остаётся одно —
+**широкий `sudo` у учёток директора**: с `(ALL) ALL` любой файл читается через `sudo cat`, и никакие права файлов этого не закрывают
+(запрет путей внутри `ALL` в sudoers обходится). Поэтому «закрыть» = убрать широкий sudo у учётки директора и оставить короткий перечень.
+1. Директор до — под своей учёткой, БЕЗ sudo (покажет «ДОСТУП НЕ ЗАКРЫТ: sudo БЕЗ ОГРАНИЧЕНИЙ», код 1: это ожидаемо):
+```bash
+git -C ~/igor/remlab show "$C:tools/azure/bot/proverka_dostupa.py" | python3 -I -; echo "код: ${PIPESTATUS[1]}"
+```
+2. Владелец (его слово) сам заменяет у учётки директора `ALL` на перечень — ТОЛЬКО `systemctl status|restart remlab-guard-bot.service
+   remlab-guard-klyuch.path` и `journalctl -u remlab-guard-bot.service` (журнал бота без ключей, `skryt`). **Права установки в перечень НЕ
+   входят** (ни `install` в `/opt/remlab-guard`, `/etc/systemd/system`, `/etc/remlab-guard.d`, ни `useradd`, ни `enable`): тот, кто может
+   подменить код или юнит службы, получает её секреты косвенно (Codex r6 §3.1). Обновление кода/юнитов после этого — владелец сам (блок 1
+   с новым `C`) или временным sudo по его слову. Без `cat`, `cp`, `tee`, `sh`, `bash`, `python*`, `env`, `su`, `systemd-run`, редакторов,
+   шаблонов `*` и `-u remlab-guard`. Файл sudoers правит владелец через `visudo -f` (не агент); копия прежнего — в `_k-ubore`.
+3. Проверка тем же скриптом под учёткой директора, БЕЗ sudo. Три исхода: **код 0 «закрыто»** — принимается; **код 1 «ДОСТУП НЕ ЗАКРЫТ»** —
+   список находок; **код 2 «ПРОВЕРКА НЕ ЗАВЕРШЕНА»** (sudo просит пароль, ошибка, вывод не распознан) — НЕ принимается, смотреть `sudo -l` вручную.
+   Скрипт ловит `ALL`, шаблоны и каталоги программ, пути сторожа, `-u remlab-guard`, читающие программы без аргументов; печатает категорию
+   и имя программы, не аргументы.
+4. Так же проверяют `pakar` и учётки агентов (скрипт универсален). **Чего скрипт НЕ проверяет** (владелец решает сам): другие учётки с
+   административными правами, членство в группах `docker`/`lxd`, root-крон и таймеры, чтение памяти процесса службы (`ptrace`, `/proc`
+   под тем же UID — у бота и сторожа k6 одна учётка `remlab-guard`), резервные копии, историю терминалов и записи сессий. Остаточное:
+   `root` и владелец виртуалки читают всё — это их машина.
+Откат блока 3: владелец возвращает прежний sudoers (копия в `_k-ubore` до правки).
+
+## Блок 2 — токен, запуск и ключ Azure (фаза 2, ТОЛЬКО после блока 3, владелец сам; слово владельца)
+Перед запуском: токен никто другой не опрашивает (Telegram отдаёт сообщения одному получателю); сторож k6 умеет снимать роль
+(`remlab_guard.py` не в `REZHIM=proba`) — иначе ключ сузится, а снять Contributor у контроллера будет некому (Codex r3, блокер k6);
+и `remlab-guard.service` (сторож) установлен — его перезапускает `remlab-guard-klyuch.service`.
+
 **Токен — ротация без попадания в историю агента** (директор и агенты токен НЕ видят). Владелец в @BotFather: `/revoke` → бот
 @RemLab_Azure_bot → получает НОВЫЙ токен. Дальше — владелец САМ, в своём терминале (не в сессии агента), по ssh на эту машину:
 ```bash
-read -rs T && printf %s "$T" | sudo install -o remlab-guard -g remlab-guard -m 400 /dev/stdin /etc/remlab-guard/bot.token; unset T
+read -rs T; [ -n "$T" ] && printf %s "$T" | sudo install -o remlab-guard -g remlab-guard -m 400 /dev/stdin /etc/remlab-guard/bot.token; rc=$?; unset T; echo "код: $rc"
 ```
-Зачем: `read -s` не показывает ввод и не кладёт токен в аргументы команды и в историю; токен попадает сразу в файл `remlab-guard` 400. Старый
-токен после `/revoke` мёртв; его файл у `pakar` убирает сам `pakar`: `shred -u /home/pakar/.config/remlab-azure-bot/token`. Ждём:
-`sudo stat -c '%U %a %s' /etc/remlab-guard/bot.token` → `remlab-guard 400 46…47` (размер, не содержимое). Откат: `sudo mv` файла в `_k-ubore`.
-Копировать старый токен (`install … /home/pakar/.config/…`) больше не нужно — он считается скомпрометированным (лежал у `pakar`).
+Зачем: `read -s` не показывает ввод и не кладёт токен в аргументы и историю; пустое значение не принимается; токен попадает сразу в файл
+`remlab-guard` 400. Ждём `код: 0`. Старый токен после `/revoke` мёртв; его файл у `pakar` убирает сам `pakar`:
+`shred -u /home/pakar/.config/remlab-azure-bot/token` (на дисках со снимками и в копиях «стирание» не гарантировано — главное
+это `/revoke`). Проверка: `sudo stat -c '%U %a %s' /etc/remlab-guard/bot.token` → `remlab-guard 400 46…47` (размер, не содержимое).
+Откат: `sudo shred -u /etc/remlab-guard/bot.token` (секрет в `_k-ubore` не кладём).
 
 ```bash
-git -C ~/igor/remlab show "$C:tools/azure/bot/proverka_dostupa.py" | python3 -I -; echo "код выхода: $?"
 sudo -u remlab-guard env GUARD_BOT_TOKEN=/etc/remlab-guard/bot.token GUARD_ENV=/etc/remlab-guard/guard.env \
   GUARD_STATE=/var/lib/remlab-guard python3 -I -B /opt/remlab-guard/klyuch_bot.py --proba
-```
-Зачем: проверка владельца (TG 4624) — без чтения секретов (никаких `cat` токена и ключа, никаких копий в `/tmp`). Первая команда — скрипт из
-коммита `proverka_dostupa.py` под учёткой, доступ которой проверяем, БЕЗ sudo: он только спрашивает систему «могу ли я прочитать» (os.access,
-список папки) и разбирает `sudo -n -l`; содержимое файлов не открывается. Ждём: `закрыто: …` и код выхода 0 (`echo $?`); если `sudo` у учётки без
-ограничений (`ALL`) — скрипт скажет «ДОСТУП НЕ ЗАКРЫТ» (см. блок 3). Вторая — проба бота под `remlab-guard`: `проба: всё закрыто и на месте`,
-без сети (проверяет и `kontroller.conf`: root, без записи для других). Откат: не нужен.
-
-## Блок 2 — запуск (фаза 2, только после слова директора/владельца)
-Перед запуском: токен никто другой не опрашивает (Telegram отдаёт сообщения одному получателю); сторож k6 умеет снимать роль
-(`remlab_guard.py` не в `REZHIM=proba`) — иначе ключ сузится, а снять Contributor у контроллера будет некому (Codex r3, блокер k6).
-```bash
 sudo systemctl enable --now remlab-guard-klyuch.path remlab-guard-bot.service
 systemctl is-active remlab-guard-bot.service remlab-guard-klyuch.path
 sudo -u remlab-guard tail -3 /var/lib/remlab-guard/bot.log
 ```
-Зачем: бот ставит меню команд и по `/start` показывает кнопки («🔑 Вставить данные Azure», «📊 Состояние», «🟢 Что запущено»,
-«⛔ Остановить всё», «ℹ️ Помощь»); новый ключ → path-юнит перезапускает сторожа. Ждём: `active active`; в журнале строки без текста
-сообщений. Откат: `sudo systemctl disable --now remlab-guard-bot.service remlab-guard-klyuch.path`.
-Дальше — тест владельца по `plan-testa-vladelcu.md` (папка задачи Z113), потом блок 3.
-
-## Блок 3 — директор теряет доступ (после теста владельца, по его слову)
-Цель владельца (TG 4741/4742): директор и агенты не читают токен и ключ сторожа. Файлы и так 400/600 у `remlab-guard`; остаётся одно —
-**широкий `sudo` у учёток директора**: с `(ALL) ALL` любой файл читается через `sudo cat`, и никакие права файлов этого не закрывают
-(запрет путей внутри `ALL` в sudoers обходится). Поэтому «закрыть» = убрать широкий sudo у учётки директора и оставить перечень.
-1. Директор до: `python3 -I proverka_dostupa.py` (как в блоке 1) — покажет «ДОСТУП НЕ ЗАКРЫТ: sudo БЕЗ ОГРАНИЧЕНИЙ» — это ожидаемо.
-2. Владелец (его слово) заменяет у учётки директора `ALL` на перечень: установка и откат по этому списку, `systemctl status|restart
-   remlab-guard-bot.service remlab-guard-klyuch.path`, `journalctl -u remlab-guard-bot.service` (журнал бота без ключей, `skryt`).
-   Без `cat`, `cp`, `tee`, `sh`, `bash`, `python*`, `env`, `su`, любых редакторов и `-u remlab-guard`. Файл sudoers правит владелец
-   через `visudo -f` (не агент).
-3. Проверка: под учёткой директора, БЕЗ sudo — `git -C ~/igor/remlab show "$C:tools/azure/bot/proverka_dostupa.py" | python3 -I -`
-   → `закрыто: …`, код 0; `sudo -n -l` печатает только перечень. Скрипт ловит `ALL`, пути сторожа в командах, `-u remlab-guard` и
-   читающие программы с любыми аргументами (`cat *`, `bash` и т. п.).
-4. Так же проверяют `pakar` и учётки агентов (скрипт универсален). Остаточное: `root` и владелец виртуалки читают всё — это их машина.
-Откат блока 3: владелец возвращает прежний sudoers (копия в `_k-ubore` до правки).
+Зачем: первая команда — проба бота под `remlab-guard`: `проба: всё закрыто и на месте`, без сети (проверяет и `kontroller.conf`: root,
+без записи для других; полное содержимое файла она не проверяет — смотрите, что в нём три строки с вашими ID). Дальше бот ставит меню
+команд и по `/start` показывает кнопки («🔑 Вставить данные Azure», «📊 Состояние», «🟢 Что запущено», «⛔ Остановить всё», «ℹ️ Помощь»);
+новый ключ → path-юнит перезапускает сторожа. Ждём: `active active`; в журнале строки без текста сообщений. Откат:
+`sudo systemctl disable --now remlab-guard-bot.service remlab-guard-klyuch.path`.
+Дальше — тест владельца по `plan-testa-vladelcu.md` (папка задачи Z113).
 
 ## ❓ директору (владельцу)
 1. Старый токен лежал у `pakar` (`~/.config/remlab-azure-bot/token`, 600) — его могли читать сессии `pakar`. Полная гарантия «агенты не
-читают» — только новый токен: владелец в @BotFather `/revoke` и кладёт новый в `/etc/remlab-guard/bot.token` сам (`read -rs`, см. блок 1) —
-токен не проходит через сессию агента. Старый файл у `pakar` — `shred -u` самим `pakar` после `/revoke`. Советую: `/revoke` перед запуском бота.
+читают» — только новый токен: владелец в @BotFather `/revoke` и кладёт новый в `/etc/remlab-guard/bot.token` сам (`read -rs`, см. блок 2, ПОСЛЕ
+блока 3) — токен не проходит через сессию агента. Старый файл у `pakar` — `shred -u` самим `pakar` после `/revoke`. Советую: `/revoke` перед
+запуском бота.
 2. Object ID `remlab-controller` для `kontroller.conf` — откуда (не по имени в Graph). Советую: k6 печатает поле `oid` из токена своего входа
    (код контроллера читает `azure.env` сам, ключ не печатается: только `oid` и `tid`); запасной — владелец в портале: **Microsoft Entra ID** →
    **Enterprise applications** → `remlab-controller` → **Object ID** (не Application ID).

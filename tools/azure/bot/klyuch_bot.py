@@ -34,6 +34,7 @@ import fcntl
 import json
 import os
 import re
+import secrets
 import stat
 import sys
 import time
@@ -145,9 +146,12 @@ def skryt(tekst: str, sekrety) -> str:
     return tekst
 
 
+_NET_ZNACHENIYA = object()
+
+
 class Zhurnal:
     """Строка на событие: время, событие, разрешённые поля. Текст сообщений и ключи сюда не попадают по построению."""
-    POLYA = {'from_id', 'chat_type', 'shag', 'kod', 'prichina', 'sub', 'srok', 'gruppy', 'msg'}
+    POLYA = {'from_id', 'chat_type', 'shag', 'kod', 'prichina', 'sub', 'srok', 'gruppy', 'msg', 'itog'}
 
     def __init__(self, path: str | None):
         self.path = path
@@ -565,7 +569,7 @@ def zakreplennyj_klient(path: str | None = None) -> str | None:
                 v = line.split('=', 1)[1].strip().lower()
                 return v if GUID.match(v) else 'nevernyj'
     except OSError:
-        return None
+        return 'nevernyj'  # файл не прочитался — отказ, не «проверка выключена» (Codex r6)
     return None
 
 
@@ -1075,17 +1079,27 @@ class Bot:
     def _kv(self, klyuch: str):
         return (self._state if self._state is not None else self._lokal).get(klyuch)
 
-    def _kv_set(self, klyuch: str, znachenie) -> None:
+    def _kv_set(self, klyuch: str, znachenie, strogo: bool = False) -> None:
+        """`strogo`: не записалось на диск — значение в памяти возвращается как было и исключение идёт наверх (остановка: подтверждение
+        расходуется ТОЛЬКО записанным; Codex r6 №2)."""
         hran = self._state if self._state is not None else self._lokal
         if znachenie is None and klyuch not in hran:
             return  # менять нечего — и состояние зря не пишем
+        bylo = hran.get(klyuch, _NET_ZNACHENIYA)
         if znachenie is None:
             hran.pop(klyuch, None)
         else:
             hran[klyuch] = znachenie
         if self._state is not None and self._sohranit:
-            with contextlib.suppress(Exception):
+            try:
                 self._sohranit(self._state)
+            except Exception:  # noqa: BLE001
+                if strogo:
+                    if bylo is _NET_ZNACHENIYA:
+                        hran.pop(klyuch, None)
+                    else:
+                        hran[klyuch] = bylo
+                    raise
 
     def _master(self) -> dict | None:
         """Живой мастер ввода: не старше 15 минут (чтение, ничего не меняет)."""
@@ -1132,7 +1146,21 @@ class Bot:
             return bool(tekst.strip()) and not tekst.strip().startswith('/')
         if mst and mst.get('shag') in ('app', 'tenant'):
             return bool(re.search(r'secret|password', tekst, re.I))
-        return pohozh_na_klyuch(tekst)
+        return pohozh_na_klyuch(tekst) or self.golyj_sekret(tekst)
+
+    @staticmethod
+    def golyj_sekret(tekst: str) -> bool:
+        """Голая строка вида секрета Azure (20–128 знаков без пробелов, не ID): мастер уже закончился/не начат, второе сообщение подряд,
+        просроченный мастер — всё равно секрет: сообщение удаляется, в Azure не идём (Codex r6 [критично] №1)."""
+        t = tekst.strip()
+        return bool(SEKRET.match(t)) and not GUID.match(t)
+
+    def otvet_mastera(self, m: dict) -> bool:
+        """Сообщение-ответ на шаге 1–2 мастера (ID): оно тоже может оказаться секретом — удаление ставится в долг ДО подтверждения offset."""
+        tekst = (m.get('text') or m.get('caption') or '').strip()
+        mst = self._master()
+        return bool(tekst and self.ot_vladelca(m) and tekst not in KOMANDY and not tekst.startswith('/')
+                    and mst and mst.get('shag') in ('app', 'tenant'))
 
     def privet(self) -> None:
         self.otvet('Сторож Azure\n'
@@ -1148,7 +1176,9 @@ class Bot:
         """Шаги 1–2 мастера: ID приложения и каталога. Сообщение удаляется сразу (не удалилось — долг удаления, как у ключа)."""
         mid = m.get('message_id')
         udaleno = self.udalit(mid, uzhe_net=False)
-        if not udaleno:
+        if udaleno:
+            self._dolg(mid, False)  # долг записан в opros заранее (вместе с offset) — удалено, долг снят
+        else:
             self._dolg(mid, True)
         mst = self._master()
         znach = tekst.strip()
@@ -1180,7 +1210,9 @@ class Bot:
                 'Чего бот не видит: обычную роль Contributor, выданную другому входу на отдельном ресурсе соседней группы, — такие назначения '
                 'смотрите в портале (Access control → Role assignments).')
 
-    def obrabotat(self, upd: dict) -> None:
+    def obrabotat(self, upd: dict, klyuch: bool | None = None) -> None:
+        """`klyuch` — решение, принятое при отметке offset (opros): классифицируем сообщение ОДИН раз, иначе мастер, истёкший между двумя
+        проверками, превращал секрет в «не понял» без удаления (Codex r6 №1)."""
         if upd.get('callback_query'):
             self.nazhatie(upd['callback_query'])
             return
@@ -1219,13 +1251,16 @@ class Bot:
         if t in ('/help', KNOPKA_POMOSHCH):
             self.otvet(self.spravka(), reply_markup=self.knopki())
             return
-        if self.klyuch_li(m):
+        if klyuch is None:
+            klyuch = self.klyuch_li(m)
+        if klyuch:
             mst = self._master()
             self._kv_set('master', None)  # любой приём ключа заканчивает мастер (и ключ целиком вместо ID на шагах 1–2)
-            if mst and mst.get('shag') == 'secret':
-                if not re.search(r'[{}=:\s]', t):  # голый секрет (в нём нет скобок, «=», «:», пробелов): собираем ключ из шагов мастера
-                    tekst = json.dumps({'tenant': mst['tenant'], 'appId': mst['app'], 'password': t})
-            self.prinyat_klyuch(m, tekst)
+            golyj = not re.search(r'[{}=:\s]', t)  # голый секрет (в нём нет скобок, «=», «:», пробелов)
+            if mst and mst.get('shag') == 'secret' and golyj:  # собираем ключ из шагов мастера
+                tekst = json.dumps({'tenant': mst['tenant'], 'appId': mst['app'], 'password': t})
+                golyj = False
+            self.prinyat_klyuch(m, tekst, golyj_bez_mastera=golyj and self.golyj_sekret(t))
             return
         mst = self._master()
         if mst and mst.get('shag') in ('app', 'tenant'):
@@ -1251,34 +1286,67 @@ class Bot:
             self.otvet(self.zapushcheno(), reply_markup=self.knopki())
         elif d == 'stop':
             self.prosit_stop()
-        elif d == 'stop_da':
-            self.stop_podtverzhdeno()
-        elif d == 'otmena':
-            self._kv_set('stop_do', None)
-            self.otvet('Отменил. Ничего не остановлено.', reply_markup=self.knopki())
+        elif d.startswith('stop_da'):
+            self.stop_podtverzhdeno(d.partition(':')[2])
+        elif d.startswith('otmena'):
+            zapros, tok = self._kv('stop_do'), d.partition(':')[2]
+            if isinstance(zapros, dict) and tok and zapros.get('id') == tok:
+                self._kv_set('stop_do', None)
+                self.otvet('Отменил. Ничего не остановлено.', reply_markup=self.knopki())
+            else:
+                self.otvet('Эта кнопка уже не действует. Ничего не остановлено.', reply_markup=self.knopki())
         elif d == 'help':
             self.otvet(self.spravka(), reply_markup=self.knopki())
         else:
             self.privet()
 
-    def prosit_stop(self) -> None:
-        self._kv_set('stop_do', self.sejchas().timestamp() + STOP_ZHIVET_S)
-        self.otvet('⛔ Остановить всё?\nЯ сделаю два шага: (1) сниму у контроллера «remlab-controller» право создавать новое (роль Contributor) — '
-                   'вернуть её сможете только вы в портале; (2) выключу все машины и остановлю задачи в группе RemLab. Данные и диски не удаляются.\n'
-                   'Подтверждение действует 5 минут.',
-                   reply_markup={'inline_keyboard': [[{'text': '⛔ Да, остановить', 'callback_data': 'stop_da'},
-                                                      {'text': 'Отмена', 'callback_data': 'otmena'}]]})
+    def _klyuch_opid(self) -> str:
+        return chitat_pole(self.klyuch_file, 'AZURE_KEY_OPID') or ''
 
-    def stop_podtverzhdeno(self) -> None:
-        do = self._kv('stop_do')
-        self._kv_set('stop_do', None)  # подтверждение — на один раз
-        if not do or self.sejchas().timestamp() > do:
-            self.otvet(f'Подтверждение устарело или уже использовано. Нажмите «{KNOPKA_STOP}» ещё раз.', reply_markup=self.knopki())
+    def prosit_stop(self) -> None:
+        """Вопрос «Остановить всё?» с ОДНОРАЗОВЫМ номером запроса в кнопках (Codex r6 [критично] №2): старая кнопка новую остановку
+        не подтверждает; запрос привязан к текущему ключу сторожа; не записался на диск или вопрос не дошёл — остановки не будет."""
+        zapros = {'id': secrets.token_hex(6), 'do': self.sejchas().timestamp() + STOP_ZHIVET_S, 'opid': self._klyuch_opid()}
+        try:
+            self._kv_set('stop_do', zapros, strogo=True)
+        except Exception:  # noqa: BLE001
+            self._zhurnal('sboj', kod='sostoyanie', shag='stop')
+            self.otvet('❗ Не смог записать состояние бота — остановку не предлагаю, ничего не сделано. Попробуйте через минуту.',
+                       reply_markup=self.knopki())
+            return
+        dostavleno = self.otvet('⛔ Остановить всё?\nЯ сделаю два шага: (1) сниму у контроллера «remlab-controller» право создавать новое '
+                                '(роль Contributor) — вернуть её сможете только вы в портале; (2) выключу все машины и остановлю задачи '
+                                'в группе RemLab. Данные и диски не удаляются.\nПодтверждение действует 5 минут и работает один раз.',
+                                reply_markup={'inline_keyboard': [[{'text': '⛔ Да, остановить', 'callback_data': 'stop_da:' + zapros['id']},
+                                                                   {'text': 'Отмена', 'callback_data': 'otmena:' + zapros['id']}]]})
+        if not dostavleno:
+            self._kv_set('stop_do', None)  # вопроса владелец не видел — подтверждать нечего
+
+    def stop_podtverzhdeno(self, tok: str = '') -> None:
+        zapros = self._kv('stop_do')
+        if not (isinstance(zapros, dict) and tok and zapros.get('id') == tok):
+            self.otvet(f'Эта кнопка уже не действует (запрос другой, использован или отменён). Нажмите «{KNOPKA_STOP}» ещё раз.',
+                       reply_markup=self.knopki())
+            return
+        if self.sejchas().timestamp() > zapros.get('do', 0):
+            self._kv_set('stop_do', None)
+            self.otvet(f'Подтверждение устарело (прошло больше 5 минут). Нажмите «{KNOPKA_STOP}» ещё раз.', reply_markup=self.knopki())
+            return
+        if zapros.get('opid', '') != self._klyuch_opid():
+            self._kv_set('stop_do', None)
+            self.otvet(f'Пока вы думали, ключ сторожа сменился — остановку не делаю. Нажмите «{KNOPKA_STOP}» ещё раз.', reply_markup=self.knopki())
+            return
+        try:
+            self._kv_set('stop_do', None, strogo=True)  # подтверждение расходуется ТОЛЬКО записанным на диск
+        except Exception:  # noqa: BLE001
+            self._zhurnal('sboj', kod='sostoyanie', shag='stop')
+            self.otvet('❗ Не смог записать состояние бота — остановку не выполнял, ничего не изменено. Попробуйте через минуту.',
+                       reply_markup=self.knopki())
             return
         self.otvet('⏳ Останавливаю…')
         self.otvet(self.ostanovit_vse(), reply_markup=self.knopki())
 
-    def prinyat_klyuch(self, m: dict, tekst: str) -> None:
+    def prinyat_klyuch(self, m: dict, tekst: str, golyj_bez_mastera: bool = False) -> None:
         # 1. удалить сообщение с ключом — ДО любого другого шага; не удалилось — ключ НЕ принимаем (Codex r3 §4)
         udaleno = self.udalit(m.get('message_id'), uzhe_net=False)
         self._zhurnal('udalil' if udaleno else 'ne_udalil', msg=m.get('message_id'))
@@ -1286,6 +1354,8 @@ class Bot:
             self._etap(etap='udalil' if udaleno else 'ne_udalil')
         except Exception:  # noqa: BLE001 — стадия не записалась: в Azure не идём (Codex r4-2 №4, fail-closed)
             self._zhurnal('sboj', kod='sostoyanie', shag='udalil')
+            if not udaleno:
+                self._dolg(m.get('message_id'), True)  # ключ остался в чате: долг удаления, даже если стадию записать не вышло (Codex r6 В)
             if self.otvet('❗ Не смог записать состояние бота — ключ НЕ принимаю, в Azure ничего не делал. '
                           + ('' if udaleno else 'Удалите сообщение с ключом в чате сами (долгое нажатие → Удалить). ')
                           + 'Вставьте ключ ещё раз через несколько минут.') or udaleno:
@@ -1305,6 +1375,9 @@ class Bot:
         itog = ''
         bez_fsync = False
         try:
+            if golyj_bez_mastera:  # секрет без шагов мастера (мастер не начат, закончился или это второе сообщение подряд): удалён, в Azure не идём
+                raise Otkaz(f'это похоже на секрет без шагов: ввод данных не начат или уже закончился. Сообщение удалил. '
+                            f'Нажмите «{KNOPKA}» и пройдите шаги (или вставьте ключ целиком одним сообщением)')
             isxodnyj = razobrat(tekst)
             sekrety.append(isxodnyj['secret'])
             self._sekrety.append(isxodnyj['secret'])
@@ -1408,10 +1481,11 @@ class Bot:
             puls = json.load(open(self.puls_file, encoding='utf-8'))
             ts = datetime.fromisoformat(str(puls['ts']))
             minut = int((self.sejchas() - ts).total_seconds() // 60)
-            rezhim = 'пробный — только записывает, что сделал бы' if puls.get('rezhim') == 'proba' else 'боевой'
-            stroki.append(f'• Сторож: {"на связи" if minut <= 10 else "ПОЛЧАСА МОЛЧИТ" if minut <= 30 else "МОЛЧИТ"} '
-                          f'(последний пульс {minut} мин назад), режим {rezhim}')
-            stroki.append('• Azure читается' if puls.get('azure_ok') else '❗ Сторож не читает Azure')
+            rezhim = {'proba': 'пробный — только записывает, что сделал бы', 'boevoj': 'боевой'}.get(puls.get('rezhim'), 'НЕ ИЗВЕСТЕН')
+            sost = ('время пульса впереди часов — не верю пульсу' if minut < -2 else 'на связи' if minut <= 10
+                    else f'МОЛЧИТ {minut} мин' if minut <= 30 else 'ДАВНО МОЛЧИТ')
+            stroki.append(f'• Сторож: {sost} (последний пульс {minut} мин назад), режим {rezhim}')
+            stroki.append('• Azure читается' if puls.get('azure_ok') and 0 <= minut <= 10 else '❗ Сторож не читает Azure (или пульс устарел)')
             stroki.append(f'• Сторож насчитал: за час {puls.get("chas", 0)} долл. (предел {por["chas"]}), за сутки {puls.get("sutki", 0)} долл. '
                           f'(мягкий {por["sutki_myagko"]}, жёсткий {por["sutki_zhestko"]})')
             stroki.append(f'• Срабатываний за сутки: {puls.get("schetchik", 0)} из 3' + ('; ❗ право у контроллера уже снято' if puls.get('rol_snyata') else ''))
@@ -1459,6 +1533,11 @@ class Bot:
                     for r in _spisok_rolej(az, oblast, f"assignedTo('{kontroller}')"):
                         if r['rol'] != CONTRIBUTOR or r['principal'] != str(kontroller).lower():
                             continue
+                        if r['scope'].lower() != oblast.lower() or r['tip'] != 'ServicePrincipal':
+                            # назначение выше группы (подписка) или не прямое — этим ключом не снимаем: снесёт чужое (Codex r6)
+                            plohoe.append(f'Contributor у контроллера назначен не прямо на группе «{g}» ({r["scope"] or "область не указана"}) — '
+                                          'не снимал; снимите в портале: Access control (IAM) → Role assignments')
+                            continue
                         az.snimayu = 'Contributor у контроллера'
                         st, d = az.zapros('DELETE', ARM, f"{r['id']}?api-version=2022-04-01")
                         az.snimayu = ''
@@ -1478,6 +1557,8 @@ class Bot:
                 if str(r.get('resourceGroup', '')).lower() not in gruppy:
                     continue
                 t, rid = r.get('type', ''), str(r.get('id', ''))
+                if not rid.lower().startswith(f'/subscriptions/{sub}/resourcegroups/{str(r.get("resourceGroup", "")).lower()}/'.lower()):
+                    continue  # id не из своей подписки и группы — не трогаем (Codex r6)
                 if t in ('microsoft.compute/virtualmachines', 'microsoft.compute/virtualmachinescalesets'):
                     if str(r.get('sost') or '').lower() in ('powerstate/deallocated', 'powerstate/deallocating'):
                         spali += 1
@@ -1554,9 +1635,24 @@ class Bot:
                     continue
                 state['v_rabote'] = {'msg': m.get('message_id'), 'etap': 'vzyato', 'zapisi': []}
                 self._gotovo = False
+            elif self.otvet_mastera(m):
+                # ответ на шаге ID: вдруг это секрет. Долг удаления — вместе с offset; не записалось — offset назад (Codex r6 [критично] №1)
+                mid = m.get('message_id')
+                try:
+                    self._dolg(mid, True, strogo=True)
+                except Exception:  # noqa: BLE001
+                    state['offset'] = predydushchij
+                    self._dolg(mid, False)
+                    raise
             if sohranit:
-                sohranit(state)  # отметка «взято» — ДО обработки: перезапуск посреди шагов не повторит то же сообщение (Codex r3 §3)
-            self.obrabotat(upd)
+                try:
+                    sohranit(state)  # отметка «взято» — ДО обработки: перезапуск посреди шагов не повторит то же сообщение (Codex r3 §3)
+                except Exception:  # noqa: BLE001 — не записалась: offset назад и стадии нет, Telegram отдаст сообщение снова
+                    state['offset'] = predydushchij
+                    if klyuch:
+                        state.pop('v_rabote', None)
+                    raise
+            self.obrabotat(upd, klyuch=klyuch)
             if klyuch and self._gotovo and state.pop('v_rabote', None) is not None and sohranit:  # удалено или владелец знает
                 sohranit(state)
         if state.get('v_rabote') and not d.get('result'):  # повтор незакрытого и в тихие минуты
