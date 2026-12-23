@@ -134,6 +134,7 @@ describe.skipIf(!URL)("/try как было (real postgres, образец origi
 
   beforeEach(async () => {
     await pg`delete from trial_jobs`;
+    await pg`delete from rate_limits where key like 'trial:ip%:10.77.%'`;                    // счётчик загрузок с адресов сценария: образец снят на чистой базе
     await fs.rm(DIR, { recursive: true, force: true });
     await fs.mkdir(DIR, { recursive: true });
     for (const k of ENV_KEYS) delete process.env[k];

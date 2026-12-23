@@ -9,6 +9,7 @@ import { editKeyMatches } from "@/lib/trial/edit-key";
 import { scaleAsks, sizeAsk } from "@/lib/trial/size-ask";
 import { AUTO_GO_REQUEST } from "@/lib/trial/komnaty-auto";
 import { inLine, iso, jsonOf, rows, workerOnline } from "@/lib/trial/sql";
+import { laneFilter, tryWorkersOnly } from "@/lib/partner-api/lane";
 
 type ViewRow = {
   id: string; status: string; stage: string; stages: unknown; created_at: string; finished_at: string | null;
@@ -66,11 +67,11 @@ export async function jobView(id: string, k?: string | null): Promise<TrialJobVi
       greatest(0, floor(extract(epoch from coalesce(j.finished_at, now()) - j.created_at)))::int as elapsed_sec,
       j.error_code, j.result_version, j.bundle_version, j.result->'scale'->>'status' as scale_status,
       case when j.status = 'queued' then (select count(*)::int from trial_jobs o
-        where ${inLine(sql.raw("o"))} and (o.created_at, o.id) < (j.created_at, j.id)) end as queue_ahead,
-      exists (select 1 from trial_workers w where ${workerOnline(sql.raw("w"))}) as worker_alive,
-      exists (select 1 from trial_workers w where ${workerOnline(sql.raw("w"))} and w.paused_reason like 'etazhi_queue_busy%') as queue_busy,
+        where ${inLine(sql.raw("o"))}${laneFilter(sql.raw("o"), "try")} and (o.created_at, o.id) < (j.created_at, j.id)) end as queue_ahead,
+      exists (select 1 from trial_workers w where ${workerOnline(sql.raw("w"))}${tryWorkersOnly(sql.raw("w"))}) as worker_alive,
+      exists (select 1 from trial_workers w where ${workerOnline(sql.raw("w"))}${tryWorkersOnly(sql.raw("w"))} and w.paused_reason like 'etazhi_queue_busy%') as queue_busy,
       (select min(substring(w.paused_reason from 'свободно с ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)')) from trial_workers w
-        where ${workerOnline(sql.raw("w"))} and w.paused_reason like 'etazhi_queue_busy%') as queue_free_at,
+        where ${workerOnline(sql.raw("w"))}${tryWorkersOnly(sql.raw("w"))} and w.paused_reason like 'etazhi_queue_busy%') as queue_free_at,
       (select jsonb_build_object('status', r.status, 'code', r.error_code, 'kind', r.kind) from trial_rebuilds r where r.job_id = j.id
         order by r.created_at desc, r.id desc limit 1) as rebuild,
       j.edit_key_hash, j.komnaty_state, case when j.komnaty_state = 'wait' then j.komnaty end as komnaty, j.trace_seq,

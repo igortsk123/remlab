@@ -436,6 +436,31 @@ def test_happy_path_claim_input_heartbeat_result(prod, mk):
     assert (wd / 'listing.txt').read_text() == 'Lounge 3x4' and argv[argv.index('--cap-usd') + 1] == '0.1'
 
 
+def test_partner_lane_claim_tolko_svoya_ochered(prod, mk, tmp_path, monkeypatch):
+    """Воркер партнёров API (план partner-api-01, ❓331): тот же цикл, в claim — `lane: partner`, без пересборок; фото тура не заказывает."""
+    pe = wk.Worker(wk.Cfg(base=tmp_path / 'pe', reader='etazhi', furnish=False, lane='partner', worker_id='papi-x'), api=object())
+    te = wk.Worker(wk.Cfg(base=tmp_path / 'te', reader='etazhi', furnish=False), api=object())
+    assert pe.rebuild_skills() == {} and te.rebuild_skills() == {'rebuilds': True, 'edit': True, 'fon': True}   # (−) /try на пути Этажей — edit и fon
+    monkeypatch.setenv('TRIAL_TOUR_WARM', '1')
+    assert pe._tour_mod() is None                                                  # фото тура у партнёров нет и при включённых крючках
+    monkeypatch.delenv('TRIAL_TOUR_WARM')
+    prod.add_job()
+    w = mk(worker_id='papi-test', lane='partner')
+    w.loop(max_iter=1)
+    claims = prod.by('/api/trial/worker/claim')
+    assert claims and {k: v for k, v in claims[0].items() if k != 'instance'} == {'workerId': 'papi-test', 'version': wk.VERSION, 'paused': False, 'lane': 'partner'}
+
+
+def test_partner_lane_iz_okruzheniya():
+    assert wk.Cfg.from_env({}).lane == 'try'                                      # без переменной — прежний воркер /try
+    c = wk.Cfg.from_env({'TRIAL_WORKER_LANE': 'partner', 'TRIAL_WORKER_ID': 'papi-dev', 'TRIAL_READER': 'etazhi'})
+    assert (c.lane, c.worker_id, c.fon_mebel) == ('partner', 'papi-dev', False)  # фона мебели у партнёров на ступени 1 нет
+    with pytest.raises(ValueError, match='papi-'):
+        wk.Cfg.from_env({'TRIAL_WORKER_LANE': 'partner', 'TRIAL_WORKER_ID': 'dev-host'})   # имя не papi- — /try счёл бы его своим
+    with pytest.raises(ValueError, match='TRIAL_WORKER_LANE'):
+        wk.Cfg.from_env({'TRIAL_WORKER_LANE': 'partnr'})
+
+
 def test_preview_of_drawing_sent_before_result(prod, mk, monkeypatch):
     """T-20261112-52: разбор сделал превью чертежа → воркер шлёт его (Bearer, base64) ДО результата и версий страницы, которые на
     него ссылаются; нет превью — ничего не шлёт."""

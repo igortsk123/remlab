@@ -93,6 +93,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await pg`delete from partner_keys where 'api' = any(scopes)`;
     await pg`delete from partners`;
     await pg`delete from rate_limits where key like 'partner-api%'`;
+    await pg`delete from rate_limits where key like 'trial:ip%:10.9.9.%'`;                  // загрузки людей с постоянных адресов тестов (10 в час)
     await fs.rm(DIR, { recursive: true, force: true });
     await fs.mkdir(DIR, { recursive: true });
     delete process.env.PARTNER_QUEUE_MAX;
@@ -238,7 +239,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const { id: npId } = (await (await post(key, "np", png(3000))).json()) as { id: string };
     const take = async (id: string) => {
       for (;;) {
-        const c = await L.repo.claim("w-papi");
+        const c = await L.repo.claim("papi-w", "partner");
         if (!c) throw new Error("нет задания");
         if (c.id === id) return c;
         await L.repo.failJob({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, code: "waiting_capacity", retryable: true, retryAfterSec: 600 });
@@ -265,7 +266,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
   it("воркер: claim несёт `partner`; таблицу комнат партнёра система проводит сама — и когда квартиру выбрал бы человек", async () => {
     const key = await partner("p-one");
     const { id } = (await (await post(key, "k1")).json()) as { id: string };
-    const c = await L.repo.claim("w-papi");
+    const c = await L.repo.claim("papi-w", "partner");
     expect(c).toMatchObject({ id, partner: true, byMachine: false });
     const cl = { v: 3.2, yellow: false, why: null, src: "plan" };
     const ekran = (apt: number) => ({
@@ -279,8 +280,70 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(await acceptWorkerKomnaty({ id, attempt: c!.attempt, leaseToken: c!.leaseToken }, trialKomnatyDoc.parse(doc))).toEqual({ ok: true });
     const [j] = await pg`select status, komnaty_state from trial_jobs where id = ${id}`;
     expect(j).toEqual({ status: "queued", komnaty_state: "go" });                            // (−) у человека тот же документ ждёт выбора (`wait`)
-    const again = await L.repo.claim("w-papi");
+    const again = await L.repo.claim("papi-w", "partner");
     expect(again).toMatchObject({ id, partner: true, komnaty: { state: "go" } });
+  });
+
+  it("две очереди (❓331): воркер /try берёт только людей, воркер партнёров papi-… — только партнёров; имя ⇔ очередь; /try не считает воркер партнёров своим", async () => {
+    const key = await partner("p-one");
+    const { id: pid } = (await (await post(key, "lane")).json()) as { id: string };   // задание партнёра — раньше человека
+    const fd = new FormData();
+    fd.append("consent", "yes");
+    fd.append("file", new Blob([new Uint8Array(png(5000))]), "plan.png");
+    const up = await L.upload.POST(new Request("http://app/api/trial", { method: "POST", body: fd, headers: { "x-forwarded-for": "10.9.9.8" } }));
+    expect(up.status).toBe(201);
+    const human = ((await up.json()) as { id: string }).id;
+    const TOKEN = "w".repeat(40);
+    const prevTok = process.env.TRIAL_WORKER_TOKEN;
+    process.env.TRIAL_WORKER_TOKEN = TOKEN;
+    const { POST: claimR } = await import("@/app/api/trial/worker/claim/route");
+    const { jobView } = await import("@/lib/trial/repo-public");
+    const jc = async (body: Record<string, unknown>) => {
+      const res = await claimR(new Request("http://app/x", { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify(body) }));
+      return { status: res.status, body: (await res.json()) as { job?: { id: string } | null; error?: string } };
+    };
+    const view = async () => (await jobView(human)) as { queueAhead: number | null; workerAlive: boolean };
+    await pg`delete from trial_workers`;
+    try {
+      // выключен — воркеру партнёров «заданий нет», в живые не пишется; место человека считается как на origin/main (задание партнёра впереди)
+      delete process.env.PARTNER_API;
+      expect(await jc({ workerId: "papi-t", lane: "partner" })).toEqual({ status: 200, body: { ok: true, job: null } });
+      expect((await pg`select count(*)::int as n from trial_workers`)[0]!.n).toBe(0);
+      expect(await L.repo.claim("papi-t", "partner")).toBeNull();                           // и мимо ручки: очередь партнёров при выкл пуста
+      // пересборка взята после того, как задание партнёра встало в очередь; квота 1: выкл — «ждёт загрузка» (как на origin/main), вкл — ждущих людей нет
+      await pg`update trial_jobs set status = 'done' where id = ${human}`;
+      await pg`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, kind, started_at) values ('rb-lane', ${human}, 'rb-lane-0001', '[]', 1, 'furnish', now())`;
+      const { rebuildFirst } = await import("@/lib/trial/repo-rebuild-worker");
+      expect(await rebuildFirst({ ...process.env, TRIAL_REBUILD_QUOTA: "1" })).toBe(false);
+      process.env.PARTNER_API = "1";
+      expect(await rebuildFirst({ ...process.env, TRIAL_REBUILD_QUOTA: "1" })).toBe(true);                 // (−) без фильтра — false: пересборки людей ждали бы партнёра
+      delete process.env.PARTNER_API;
+      await pg`delete from trial_rebuilds where id = 'rb-lane'`;
+      await pg`update trial_jobs set status = 'queued' where id = ${human}`;
+      expect((await view()).queueAhead).toBe(1);
+      process.env.PARTNER_API = "1";
+      expect((await view()).queueAhead).toBe(0);                                          // (−) выкл — 1: задание партнёра не в очереди людей
+      expect(await jc({ workerId: "papi-t" })).toMatchObject({ status: 400, body: { error: "worker_lane" } });          // имя партнёров без очереди
+      expect(await jc({ workerId: "dev-t", lane: "partner" })).toMatchObject({ status: 400, body: { error: "worker_lane" } });
+      expect((await jc({ workerId: "papi-t", lane: "partner", paused: true })).body.job).toBeNull();
+      expect((await view()).workerAlive).toBe(false);                                     // жив только воркер партнёров — для /try «не на связи»
+      expect((await jc({ workerId: "dev-t", paused: true })).body.job).toBeNull();
+      expect((await view()).workerAlive).toBe(true);
+      expect((await jc({ workerId: "dev-t" })).body.job?.id).toBe(human);                // старшее задание партнёра воркер /try обходит
+      expect((await jc({ workerId: "dev-t" })).body.job ?? null).toBeNull();
+      expect((await jc({ workerId: "papi-t", lane: "partner" })).body.job?.id).toBe(pid);
+      const fd2 = new FormData();
+      fd2.append("consent", "yes");
+      fd2.append("file", new Blob([new Uint8Array(png(5001))]), "plan.png");
+      const up2 = await L.upload.POST(new Request("http://app/api/trial", { method: "POST", body: fd2, headers: { "x-forwarded-for": "10.9.9.7" } }));
+      const human2 = ((await up2.json()) as { id: string }).id;
+      expect((await jc({ workerId: "papi-t", lane: "partner" })).body.job ?? null).toBeNull();       // (−) без фильтра взял бы задание человека
+      expect((await jc({ workerId: "dev-t" })).body.job?.id).toBe(human2);
+    } finally {
+      process.env.PARTNER_API = "1";
+      if (prevTok === undefined) delete process.env.TRIAL_WORKER_TOKEN; else process.env.TRIAL_WORKER_TOKEN = prevTok;
+      await pg`delete from trial_workers where id in ('papi-t', 'dev-t')`;
+    }
   });
 
   it("выключатель выкл: таблицу комнат задания партнёра ведём как у человека (ждёт выбора квартиры), в claim поля partner нет — как на origin/main", async () => {

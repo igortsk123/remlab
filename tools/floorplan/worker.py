@@ -25,6 +25,9 @@ TRIAL_FURNISH=0) → POST …/result; heartbeat сразу после claim, с�
 (https://remont-lab.online), TRIAL_WORKER_ID (dev-<хост>), TRIAL_WORK_DIR (~/remlab-logs/trial), TRIAL_JOB_TIMEOUT_S (900),
 TRIAL_MEM_MIN_GB (3), TRIAL_DEV_KEEP_HOURS (24 — рабочие папки заданий с файлом владельца; потом удаляются),
 TRIAL_FP_CACHE (кэш analyze стенда, по умолчанию нет).
+TRIAL_WORKER_LANE=partner — отдельный запуск для заданий партнёров API (план partner-api-01, ❓331, TG 4944): та же программа и снимок, имя только
+`papi-…` (TRIAL_WORKER_ID), берёт только задания партнёров (сервер, `lib/partner-api/lane.ts`), без пересборок, фона мебели и фото тура (ступень 1 —
+партнёру чертёж). Пусто или `try` — прежний воркер /try.
 Путь чтения (T-try-etazhi-1, ADR-0498): TRIAL_READER=legacy|etazhi (умолчание legacy — прежний `pipeline.py`). etazhi — чтение путём Этажей из снимка
 (`try_etazhi.py job`: проверка SHA256SUMS снимка перед каждым заданием, агент Opus по подписке, сторож, переходник в result.json); первый проход —
 только стены, фото тура нет; из пересборок — только `edit` (`etazhi_edit.EtazhiEdit`): правка окон и дверей владельца (С4 — одна версия «стены и
@@ -182,6 +185,8 @@ class Cfg:
     # Z30 Ф2б (`fon-try.json → kamery_iz_proshloj`): «Подтвердить» с правками считает ракурсы только правленых комнат — у прочих берёт из версии, от которой идёт
     # пересборка (с сервера: `rebuild/<id>/base`). По умолчанию выкл. Сбой скачивания — считаем всё, как раньше.
     fon_kamery: bool = False
+    # чья очередь (TRIAL_WORKER_LANE): `try` — прежний воркер /try; `partner` — задания партнёров API, имя `papi-…` (сервер сверяет имя и очередь)
+    lane: str = 'try'
 
     @classmethod
     def from_env(cls, env=os.environ) -> 'Cfg':
@@ -198,12 +203,18 @@ class Cfg:
         reader = (env.get('TRIAL_READER') or 'legacy').strip().lower()
         if reader not in ('legacy', 'etazhi'):
             raise ValueError(f'TRIAL_READER={reader!r}: ждали legacy или etazhi')   # опечатка не должна молча дать прежний путь
+        lane = (env.get('TRIAL_WORKER_LANE') or 'try').strip().lower()
+        wid = env.get('TRIAL_WORKER_ID') or f'dev-{socket.gethostname()}'[:64]
+        if lane not in ('try', 'partner'):
+            raise ValueError(f'TRIAL_WORKER_LANE={lane!r}: ждали try или partner')       # опечатка не должна молча дать воркер /try
+        if lane == 'partner' and not wid.startswith('papi-'):
+            raise ValueError(f'TRIAL_WORKER_LANE=partner, а TRIAL_WORKER_ID={wid!r}: имя воркера партнёров — только papi-… (по нему /try не считает его своим)')
         povtor = bool((env.get(POVTOR) or '').strip())          # повтор записи стенда (Z101): только путь Этажей, без мебели и фото тура — денег 0
         if povtor and reader != 'etazhi':
             raise ValueError(f'{POVTOR} задана, а TRIAL_READER={reader!r}: повтор записи — только на пути Этажей (прежний путь зовёт нейросеть)')
         return cls(url=env.get('TRIAL_API_URL', 'https://remont-lab.online').rstrip('/'),
                    token=env.get('TRIAL_WORKER_TOKEN', ''),
-                   worker_id=env.get('TRIAL_WORKER_ID') or f'dev-{socket.gethostname()}'[:64],
+                   worker_id=wid, lane=lane,
                    base=Path(env.get('TRIAL_WORK_DIR') or '~/remlab-logs/trial').expanduser(),
                    job_timeout_s=f('TRIAL_JOB_TIMEOUT_S', 900.0), mem_min_gb=f('TRIAL_MEM_MIN_GB', 3.0),
                    pool_max=pool_max, pool_mb=max(1.0, f('TRIAL_POOL_MB_NA_LIST', 600.0)), pool_pct=max(0.1, f('TRIAL_POOL_PCT_NA_CHTENIE', 0.5)),
@@ -212,7 +223,7 @@ class Cfg:
                    reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
                    etazhi_furnish=env.get('TRIAL_ETAZHI_FURNISH', '1') != '0' and not povtor,   # повтор записи: мебели в записи нет — подтверждение без мебели
                    etazhi_nejroset=env.get('TRIAL_ETAZHI_FURNISH', '1') == '2' and not povtor,
-                   fon_mebel=fon_rule('mebel_srazu'), fon_kamery=fon_rule('kamery_iz_proshloj'),
+                   fon_mebel=fon_rule('mebel_srazu') and lane != 'partner', fon_kamery=fon_rule('kamery_iz_proshloj'),
                    scenes_root=Path(env.get('TRIAL_SCENES_ROOT') or '~/scout-scenes/trial').expanduser(),
                    living_timeout_s=f('TRIAL_LIVING_TIMEOUT_S', 1800.0), bedroom_timeout_s=f('TRIAL_BEDROOM_TIMEOUT_S', 1800.0),
                    cards=env.get('TRIAL_CARDS', '1') != '0')
@@ -748,7 +759,7 @@ class Worker:
             try:
                 st, body = self.api.call('POST', '/api/trial/worker/claim',
                                          {'workerId': self.cfg.worker_id, 'instance': INSTANCE, 'version': VERSION, 'paused': bool(pause), **({'pauseReason': str(pause)[:200]} if pause else {}),
-                                          **self.rebuild_skills()},
+                                          **self.rebuild_skills(), **({'lane': 'partner'} if self.cfg.lane == 'partner' else {})},
                                          read_max=CLAIM_READ_MAX)
             except NetError as e:
                 log(f'claim: {e}')
@@ -874,6 +885,8 @@ class Worker:
     def _tour_mod(self):
         if os.environ.get('TRIAL_TOUR_WARM', '0') != '1' or (os.environ.get(POVTOR) or '').strip():   # повтор записи стенда: платной машины фото нет
             return None
+        if self.cfg.lane == 'partner':                                               # воркер партнёров: фото тура на ступени 1 нет (партнёру — чертёж)
+            return None
         try:
             sc = str(HERE.parent / 'scout')
             if sc not in sys.path:
@@ -921,6 +934,7 @@ class Worker:
             if rt is None:
                 self.foto_ne_zakazano(jid, 'TRIAL_TOUR_WARM≠1 у службы воркера (крючки фото тура выключены)' if os.environ.get('TRIAL_TOUR_WARM', '0') != '1'
                                       else 'повтор записи стенда — фото тура не заказываем' if (os.environ.get(POVTOR) or '').strip()
+                                      else 'воркер партнёров — фото тура на ступени 1 нет' if self.cfg.lane == 'partner'
                                       else 'модуль фото тура не загружен')
                 return 0
             ef = str(HERE / 'etazhi')
@@ -1223,6 +1237,8 @@ class Worker:
 
     def rebuild_skills(self) -> dict:
         """Что воркер умеет из пересборок (claim): прежний путь с мебелью — всё; путь Этажей — только `edit` (окна и двери владельца, С4)."""
+        if self.cfg.lane == 'partner':
+            return {}                                                                # воркер партнёров: пересборок на ступени 1 нет
         oblast = {'rebuilds': True, 'oblast': True} if os.environ.get('TRIAL_DORABOTKA') == '1' else {}   # «Поправить рамкой» (Z44 К5в): только при флаге
         if self.cfg.furnish:
             return {'rebuilds': True, 'listing': True, 'edit': True, 'reparse': True, **({'fon': True} if self.cfg.reader == 'etazhi' else {}), **oblast}

@@ -1,6 +1,8 @@
 import { trialClaimIn } from "@/contracts/trial";
+import { isPartnerWorkerId } from "@/lib/partner-api/lane";
+import { partnerApiOn } from "@/lib/partner-api/switch";
 import { workerBound, workerGuard, workerInstanceConflict, workerInstanceRequired, workerInstanceSec, workerSingleOn } from "@/lib/trial/auth";
-import { parseBody, trialJson } from "@/lib/trial/http";
+import { fail, parseBody, trialJson } from "@/lib/trial/http";
 import { claimRebuild, rebuildFirst } from "@/lib/trial/repo-rebuild-worker";
 import { claim, touchWorker, touchWorkerSingle } from "@/lib/trial/repo-worker";
 
@@ -19,6 +21,11 @@ export async function POST(req: Request): Promise<Response> {
   // Z101: именной токен — только со своим workerId; при TRIAL_WORKER_SINGLE=1 ещё и один живой экземпляр на id (второй — 409)
   const unbound = workerBound(req, body.workerId);
   if (unbound) return unbound;
+  // Воркер партнёров (`lib/partner-api/lane.ts`): API выключен — «заданий нет», в список живых воркеров не пишем (как на origin/main);
+  // включён — имя и очередь должны совпасть (`papi-…` ⇔ lane=partner), иначе /try счёл бы его своим или он взял бы чужое.
+  const partnerLane = body.lane === "partner";
+  if (partnerLane && !partnerApiOn()) return trialJson({ ok: true, job: null });
+  if (partnerApiOn() && partnerLane !== isPartnerWorkerId(body.workerId)) return fail(400, "worker_lane");
   const pausedReason = body.paused ? body.pauseReason : undefined;
   if (workerSingleOn()) {
     if (!body.instance) return workerInstanceRequired();
@@ -27,6 +34,7 @@ export async function POST(req: Request): Promise<Response> {
     await touchWorker(body.workerId, body.version, pausedReason);
   }
   if (body.paused) return trialJson({ ok: true, job: null });
+  if (partnerLane) return trialJson({ ok: true, job: await claim(body.workerId, "partner") });   // пересборок у партнёров на ступени 1 нет
   if (!body.rebuilds) return trialJson({ ok: true, job: await claim(body.workerId) });
   const first = await rebuildFirst();
   // пересборки по тексту агента (Р2-текст), правки комнат (T-20261110-36) и «перечитать планировку» оператора (T-20261111-02) —

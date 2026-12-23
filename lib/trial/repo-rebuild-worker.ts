@@ -20,6 +20,7 @@ import { KEEP_VERSIONS, pinAfterPublish, type Published } from "@/lib/trial/repo
 import { chainFon, editsSig, loadEdits } from "@/lib/trial/fon-save";
 import { applyReparseMap } from "@/lib/trial/repo-reparse-map";
 import { claimable, iso, jsonOf, rows } from "@/lib/trial/sql";
+import { laneFilter } from "@/lib/partner-api/lane";
 import { repinCurrentRelease } from "@/lib/trial/tour-bundle";
 
 const fenceR = (f: TrialRebuildLease) => sql`id = ${f.id} and status = 'running'
@@ -53,7 +54,7 @@ export async function exhaustRebuilds(): Promise<void> {
 /** Пересборку раньше загрузки? Да, пока новая загрузка не ждёт или с её появления взято меньше `TRIAL_REBUILD_QUOTA` пересборок. */
 export async function rebuildFirst(env = process.env): Promise<boolean> {
   const [r] = await rows<{ waiting: boolean; since: number }>(sql`with w as (select min(created_at) as oldest from trial_jobs t
-      where ${claimable(sql.raw("t"))})
+      where ${claimable(sql.raw("t"))}${laneFilter(sql.raw("t"), "try")})
     select w.oldest is not null as waiting, (select count(*)::int from trial_rebuilds r where r.started_at >= w.oldest) as since from w`);
   return !r?.waiting || r.since < trialRebuildQuota(env);
 }
