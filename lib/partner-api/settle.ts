@@ -2,6 +2,8 @@
 // его берут смены статуса задания (`lib/trial/repo-worker.ts`, `lib/trial/retention.ts`) в той же транзакции/запросе.
 // done → charge (планировка получилась); failed / expired / cancelled → refund: «не план» (решает Gemini, TG 4851 ❓306 — не списываем) и наш сбой.
 // На задание — ровно один расчёт (уникальный индекс `partner_limit_ledger_settle_uq`): повтор отбрасывается. Задания людей /try не трогает.
+// Тем же ходом — сообщение партнёру (вебхук, П2): `plan.ready` / `plan.failed` в очередь `partner_webhook_outbox` (outbox: «итог» не ждёт сеть
+// партнёра, отправляет таймер — `lib/partner-api/webhook.ts`). Одно сообщение на задание и тип (уникальный индекс), повтор — без дубля.
 
 import { sql, type SQL } from "drizzle-orm";
 import { partnerApiOn } from "@/lib/partner-api/switch";
@@ -14,7 +16,26 @@ export const settleSql = (ids: SQL): SQL => sql`insert into partner_limit_ledger
     and exists (select 1 from partner_limit_ledger r where r.job_id = j.id and r.kind = 'reserve')
   on conflict do nothing`;
 
+/** Номер события (Standard Webhooks `webhook-id`): при повторе отправки — прежний, партнёр по нему отбрасывает дубль. */
+export const EVENT_ID = sql`'msg_' || replace(gen_random_uuid()::text, '-', '')`;
+
+/** Причина `plan.failed` — закрытый список, без внутренних кодов (§ «Защита»: никаких следов способа). */
+const FAIL_REASON = sql`case when j.error_code in ('not_plan', 'no_plan') then 'not_plan' when j.status = 'expired' then 'expired'
+  when j.status = 'cancelled' then 'cancelled' else 'error' end`;
+
+/** Сообщения итога по записанному расчёту: charge → `plan.ready`, refund → `plan.failed`. Тело тонкое — номер и `externalRef`;
+ *  подробности партнёр берёт ручкой `GET /plans/{id}` (закрытый список полей). */
+export const planEventsSql = (ids: SQL): SQL => sql`insert into partner_webhook_outbox (event_id, partner_id, type, job_id, payload)
+  select ${EVENT_ID}, l.partner_id, case when l.kind = 'charge' then 'plan.ready' else 'plan.failed' end, l.job_id,
+    case when l.kind = 'charge' then jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', 'done')
+      else jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', 'failed', 'reason', ${FAIL_REASON}) end
+  from partner_limit_ledger l join trial_jobs j on j.id = l.job_id
+  where l.job_id in (${ids}) and l.kind in ('charge', 'refund')
+  on conflict do nothing`;
+
 /** То же, но только при включённом API (`switch.ts`). Выключено — запроса нет: смены статуса /try как на origin/main. */
 export async function settleIfOn(ex: { execute: (q: SQL) => PromiseLike<unknown> }, ids: SQL): Promise<void> {
-  if (partnerApiOn()) await ex.execute(settleSql(ids));
+  if (!partnerApiOn()) return;
+  await ex.execute(settleSql(ids));
+  await ex.execute(planEventsSql(ids));
 }

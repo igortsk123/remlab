@@ -1,0 +1,74 @@
+import { randomBytes } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { open, seal } from "@/lib/partner-api/secret-box";
+import { addressAllowed, guardedLookup, signatureHeader, signOne, urlAllowed } from "@/lib/partner-api/webhook";
+
+// Вебхук партнёрам (план partner-api-01 § «Ручки v1» п. 8, § «Защита»; П2) без базы и сети: подпись по эталону Standard Webhooks,
+// внутренние адреса — отказ (и по имени после DNS), секрет — шифром ключа сервера с номером ключа.
+
+const K1 = randomBytes(32).toString("base64");
+const K2 = randomBytes(32).toString("base64");
+
+describe("подпись Standard Webhooks", () => {
+  it("эталон спецификации: секрет, номер, время, тело → v1,g0hM…", () => {
+    const sig = signOne("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "msg_p5jXN8AQM9LWM0D4loKWxJek", 1614265330, '{"test": 2432232314}');
+    expect(sig).toBe("v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=");
+  });
+  it("смена секрета: две подписи через пробел, каждая — своим секретом; другое тело или номер — другая подпись", () => {
+    const a = "whsec_" + randomBytes(24).toString("base64");
+    const b = "whsec_" + randomBytes(24).toString("base64");
+    const h = signatureHeader([a, b], "msg_1", 100, "{}");
+    expect(h.split(" ")).toEqual([signOne(a, "msg_1", 100, "{}"), signOne(b, "msg_1", 100, "{}")]);
+    expect(signOne(a, "msg_1", 100, "{ }")).not.toBe(signOne(a, "msg_1", 100, "{}"));
+    expect(signOne(a, "msg_2", 100, "{}")).not.toBe(signOne(a, "msg_1", 100, "{}"));
+  });
+});
+
+describe("адрес вебхука", () => {
+  it.each([
+    "10.0.0.1", "127.0.0.1", "0.0.0.0", "169.254.169.254", "172.16.0.1", "172.31.255.255", "192.168.1.1", "100.64.0.1", "224.0.0.1", "255.255.255.255",
+    "198.18.0.1", "192.0.2.1", "::1", "::", "fc00::1", "fd12::1", "fe80::1", "ff02::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "64:ff9b::a00:1", "2001:db8::1", "не-адрес",
+  ])("внутренний или служебный %s — нельзя", (ip) => expect(addressAllowed(ip)).toBe(false));
+  it.each(["8.8.8.8", "172.32.0.1", "100.128.0.1", "2a00:1450:4001::1", "::ffff:8.8.8.8"])("наружный %s — можно", (ip) => expect(addressAllowed(ip)).toBe(true));
+
+  it.each([
+    "http://partner.example/hook", "https://user:pw@partner.example/hook", "https://localhost/x", "https://remlab-app:3000/x", "https://db.internal/x",
+    "https://printer.local/x", "https://10.0.0.5/x", "https://[::1]/x", "https://[fd00::1]/x", "https://169.254.169.254/latest", "ftp://partner.example/x", "мусор",
+  ])("адрес %s — отказ", (u) => expect(urlAllowed(u)).toBe(false));
+  it.each(["https://partner.example/hooks/remlab", "https://api.partner.co.uk:8443/h?x=1", "https://8.8.8.8/h"])("адрес %s — годен", (u) => expect(urlAllowed(u)).toBe(true));
+
+  const fake = (list: { address: string; family: number }[]) =>
+    ((_h: string, _o: unknown, cb: (e: null, a: { address: string; family: number }[]) => void) => cb(null, list)) as never;
+  const ask = (list: { address: string; family: number }[]) => new Promise<{ err: string | null; addr: unknown }>((res) =>
+    guardedLookup(fake(list))("partner.example", { all: false }, (err, addr) => res({ err: err?.message ?? null, addr })));
+  it("DNS на каждом соединении: имя даёт внутренний адрес хоть одним — отказ; все наружные — первый", async () => {
+    expect(await ask([{ address: "93.184.216.34", family: 4 }, { address: "10.0.0.7", family: 4 }])).toEqual({ err: "blocked_address", addr: "" });
+    expect(await ask([{ address: "fd00::5", family: 6 }])).toEqual({ err: "blocked_address", addr: "" });
+    expect(await ask([])).toEqual({ err: "blocked_address", addr: "" });
+    expect(await ask([{ address: "93.184.216.34", family: 4 }])).toEqual({ err: null, addr: "93.184.216.34" });
+  });
+});
+
+describe("секрет — шифром ключа сервера", () => {
+  it("туда-обратно; запись не содержит секрета; каждый раз разная", () => {
+    const env = { PARTNER_SECRET_KEY: K1 };
+    const a = seal("whsec_abc", env);
+    expect(a).toMatch(/^v1\.[0-9a-f]{8}\./);
+    expect(a).not.toContain("abc");
+    expect(seal("whsec_abc", env)).not.toBe(a);
+    expect(open(a, env)).toBe("whsec_abc");
+  });
+  it("смена ключа: прежний в PARTNER_SECRET_KEY_PREV читает старые записи; без него — null; чужой ключ и подмена — null", () => {
+    const old = seal("s1", { PARTNER_SECRET_KEY: K1 });
+    expect(open(old, { PARTNER_SECRET_KEY: K2, PARTNER_SECRET_KEY_PREV: K1 })).toBe("s1");
+    expect(open(old, { PARTNER_SECRET_KEY: K2 })).toBeNull();
+    const parts = old.split(".");
+    const bad = [...parts.slice(0, 4), Buffer.from("x" + Buffer.from(parts[4]!, "base64url").toString("latin1")).toString("base64url")].join(".");
+    expect(open(bad, { PARTNER_SECRET_KEY: K1 })).toBeNull();
+    expect(open("v1.zz", { PARTNER_SECRET_KEY: K1 })).toBeNull();
+  });
+  it("нет ключа сервера или он не 32 байта — сохранять секрет нельзя", () => {
+    expect(() => seal("s", {})).toThrow("no_server_key");
+    expect(() => seal("s", { PARTNER_SECRET_KEY: Buffer.alloc(16).toString("base64") })).toThrow("no_server_key");
+  });
+});

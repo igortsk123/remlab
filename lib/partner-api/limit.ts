@@ -7,7 +7,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
 import PAKETY from "@/lib/partner-api/pakety.json";
-import { settleSql } from "@/lib/partner-api/settle";
+import { EVENT_ID, planEventsSql, settleSql } from "@/lib/partner-api/settle";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 type Exec = Pick<Tx, "execute">;
@@ -58,8 +58,20 @@ export async function reserve(tx: Exec, partnerId: string, jobId: string): Promi
   if (before < 1) return { ok: false, error: "limit_exhausted" };
   await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values (${partnerId}, 'reserve', -1, ${jobId})`);
   const last = (await q<{ qty: number }>(tx, LAST_TOPUP(partnerId)))[0]?.qty ?? 0;
-  return { ok: true, remaining: before - 1, low: crossedLow(before, before - 1, last) };
+  const low = crossedLow(before, before - 1, last);
+  if (low) await tx.execute(limitEventSql(partnerId, jobId, "limit.low", before - 1, last));
+  if (before - 1 === 0) await tx.execute(limitEventSql(partnerId, jobId, "limit.exhausted", 0, last));
+  return { ok: true, remaining: before - 1, low };
 }
+
+/** Сообщение о лимите партнёру (вебхук, П2) — в той же транзакции резерва. Одно на пополнение: было такое после последнего пополнения
+ *  (возврат поднял остаток и следующий резерв снова перешёл порог) — второе не ставим (§ «Лимит»: «повторно — только после нового пополнения»). */
+const limitEventSql = (partnerId: string, jobId: string, type: "limit.low" | "limit.exhausted", remaining: number, lastTopup: number) => sql`
+  insert into partner_webhook_outbox (event_id, partner_id, type, job_id, payload)
+  select ${EVENT_ID}, ${partnerId}, ${type}, ${jobId}, jsonb_build_object('remaining', ${remaining}::int, 'lastTopup', ${lastTopup}::int)
+  where not exists (select 1 from partner_webhook_outbox o where o.partner_id = ${partnerId} and o.type = ${type}
+    and o.created_at >= coalesce((select max(created_at) from partner_limit_ledger t where t.partner_id = ${partnerId} and t.kind in ('test', 'paid')), '-infinity'))
+  on conflict do nothing`;
 
 /** Пополнение (кабинет админа / консоль владельца): тест или оплаченное, цена за штуку — по пакету, если не задана. */
 export async function topup(partnerId: string, kind: "test" | "paid", qty: number, priceRub?: number, note?: string): Promise<number> {
@@ -74,5 +86,6 @@ export async function topup(partnerId: string, kind: "test" | "paid", qty: numbe
 export async function settleAll(): Promise<number> {
   const r = await rows<{ job_id: string }>(sql`${settleSql(sql`select r.job_id from partner_limit_ledger r where r.kind = 'reserve'
     and not exists (select 1 from partner_limit_ledger s where s.job_id = r.job_id and s.kind in ('charge', 'refund'))`)} returning job_id`);
+  if (r.length) await db().execute(planEventsSql(sql.join(r.map((x) => sql`${x.job_id}`), sql`, `)));   // сообщения итога — как при смене статуса
   return r.length;
 }

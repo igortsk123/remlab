@@ -88,6 +88,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
   }, TRIAL_DB_LOCK_WAIT_MS);
 
   beforeEach(async () => {
+    await pg`delete from partner_webhook_outbox`;
     await pg`delete from partner_limit_ledger`;
     await pg`delete from trial_jobs`;
     await pg`delete from partner_keys where 'api' = any(scopes)`;
@@ -469,6 +470,8 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       await db().transaction((tx) => trialRetention(tx, new Date(Date.now() + 25 * 3_600_000)));
       expect((await pg`select status from trial_jobs where id = ${stale}`)[0]!.status).toBe("failed");
       for (const id of ids) expect(await ledger(id)).toEqual([{ kind: "reserve", qty: -1 }]);   // (−) расчёта нет: смены статуса как на origin/main
+      const outbox = async () => (await pg`select type from partner_webhook_outbox where job_id is not null and type like 'plan.%' order by job_id`).map((r) => r.type);
+      expect(await outbox()).toEqual([]);                                                   // (−) и сообщений партнёру (вебхук П2) нет
     } finally {
       process.env.PARTNER_API = "1";
       if (prevQ === undefined) delete process.env.TRIAL_QUEUE_MAX; else process.env.TRIAL_QUEUE_MAX = prevQ;
@@ -477,6 +480,11 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(await ledger(done)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }]);
     expect(await ledger(np)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
     expect(await ledger(stale)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
+    const ev = await pg`select job_id, type, payload from partner_webhook_outbox where type like 'plan.%'`;   // сверка ставит и сообщения итога
+    expect(Object.fromEntries(ev.map((r) => [r.job_id, [r.type, r.payload.reason ?? null]]))).toEqual({
+      [done]: ["plan.ready", null], [np]: ["plan.failed", "not_plan"], [stale]: ["plan.failed", "error"] });
+    expect(await L.limit.settleAll()).toBe(0);
+    expect((await pg`select count(*)::int as n from partner_webhook_outbox where type like 'plan.%'`)[0]!.n).toBe(3);   // повтор сверки — без дублей
   });
 
   it("свой допуск: задания партнёров не занимают очередь людей /try и наоборот; полная очередь партнёров — 503 с Retry-After", async () => {

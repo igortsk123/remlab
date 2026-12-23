@@ -602,7 +602,35 @@ export const partners = pgTable("partners", {
   domains: text("domains").array().notNull().default(sql`'{}'`),
   stopped: boolean("stopped").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  // вебхук (`db/init/068-partner-webhook.sql`): секрет — шифром ключа сервера (`lib/partner-api/secret-box.ts`), прежний — на время смены
+  webhookUrl: text("webhook_url"),
+  webhookSecretEnc: text("webhook_secret_enc"),
+  webhookSecretPrevEnc: text("webhook_secret_prev_enc"),
+  webhookSecretPrevUntil: timestamp("webhook_secret_prev_until", { withTimezone: true }),
 });
+
+// Очередь сообщений партнёрам (вебхук, П2): ставится вместе с расчётом лимита, шлёт таймер сигналов (`lib/partner-api/webhook.ts`).
+export const partnerWebhookOutbox = pgTable(
+  "partner_webhook_outbox",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    eventId: text("event_id").notNull().unique(),
+    partnerId: text("partner_id").notNull().references(() => partners.id),
+    type: text("type").notNull(),
+    jobId: text("job_id"),
+    payload: jsonb("payload").notNull(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAt: timestamp("next_at", { withTimezone: true }).notNull().defaultNow(),
+    lastError: text("last_error"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("partner_webhook_outbox_job_uq").on(t.jobId, t.type).where(sql`job_id is not null`),
+    index("partner_webhook_outbox_due_idx").on(t.status, t.nextAt),
+  ],
+);
 
 // Журнал лимита генераций: остаток = сумма qty; на задание — один reserve и один charge/refund (уникальные индексы).
 export const partnerLimitLedger = pgTable(

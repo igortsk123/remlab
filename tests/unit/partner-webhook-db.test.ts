@@ -1,0 +1,270 @@
+import { randomBytes } from "node:crypto";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type postgresT from "postgres";
+import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
+import { png } from "./_trial-helpers";
+
+// Вебхук партнёрам на НАСТОЯЩЕЙ Postgres (план partner-api-01 § «Ручки v1» п. 8, v4 § 5; П2): итог задания и порог лимита ставят
+// сообщение в той же транзакции; таймер шлёт его с подписью Standard Webhooks; повторы 1, 5, 15 мин…, `429` — сколько просит; номер
+// события при повторе прежний; нет адреса / адрес внутренний — не шлём; выключатель выкл — очередь не трогается.
+// Гоняется только при TEST_DATABASE_URL (CI — job с сервисом postgres), иначе пропускается.
+
+const URL = process.env.TEST_DATABASE_URL;
+const DIR = path.join(process.cwd(), ".vitest", `partner-webhook-db-${process.pid}`);
+const SERVER_KEY = randomBytes(32).toString("base64");
+
+type Lib = {
+  keys: typeof import("@/lib/partner-api/keys");
+  limit: typeof import("@/lib/partner-api/limit");
+  wh: typeof import("@/lib/partner-api/webhook");
+  repo: typeof import("@/lib/trial/repo-worker");
+  plans: typeof import("@/app/api/partner/v1/plans/route");
+  flush: typeof import("@/app/api/internal/signals/flush/route");
+};
+let L: Lib;
+let pg: ReturnType<typeof postgresT>;
+let dbLock: TrialDbLock | undefined;
+let ip = 0;
+
+type Call = { url: string; body: string; headers: Record<string, string> };
+type Reply = { status: number; retryAfter?: string | null } | Error;
+const fakePost = (replies: Reply[], calls: Call[]) => async (url: string, body: string, headers: Record<string, string>) => {
+  calls.push({ url, body, headers });
+  const r = replies.shift() ?? { status: 200 };
+  if (r instanceof Error) throw r;
+  return r;
+};
+
+async function partner(id: string, test: number): Promise<string> {
+  await pg`insert into partners (id, name) values (${id}, ${id})`;
+  const k = L.keys.newApiKey("test");
+  await pg`insert into partner_keys (key_hash, partner_id, scopes) values (${k.hash}, ${id}, ${["api"]})`;
+  if (test > 0) await L.limit.topup(id, "test", test);
+  return k.key;
+}
+async function post(key: string, ref: string, size = 2048): Promise<string> {
+  const fd = new FormData();
+  fd.append("externalRef", ref);
+  fd.append("file", new Blob([new Uint8Array(png(size))]), "plan.png");
+  const r = await L.plans.POST(new Request("http://app/api/partner/v1/plans", { method: "POST", body: fd,
+    headers: { authorization: `Bearer ${key}`, "x-forwarded-for": `10.3.${Math.floor(++ip / 200)}.${ip % 200}` } }));
+  expect(r.status).toBe(201);
+  return ((await r.json()) as { id: string }).id;
+}
+async function take(id: string) {
+  for (;;) {
+    const c = await L.repo.claim("papi-wh", "partner");
+    if (!c) throw new Error("нет задания");
+    if (c.id === id) return c;
+    await L.repo.failJob({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, code: "waiting_capacity", retryable: true, retryAfterSec: 600 });
+  }
+}
+const done = async (id: string) => {
+  const c = await take(id);
+  expect(await L.repo.acceptResult({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+};
+const notPlan = async (id: string) => {
+  const c = await take(id);
+  expect(await L.repo.failJob({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, code: "not_plan", retryable: false })).toBe("failed");
+};
+const outbox = () => pg`select id, event_id, type, job_id, payload, status, attempts, next_at, last_error from partner_webhook_outbox order by id`;
+const env = () => ({ ...process.env });
+
+describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
+  beforeAll(async () => {
+    dbLock = await lockTrialDb(URL!);
+    process.env.DATABASE_URL = URL;
+    process.env.TRIAL_DIR = DIR;
+    process.env.PARTNER_API = "1";
+    process.env.PARTNER_SECRET_KEY = SERVER_KEY;
+    const postgres = (await import("postgres")).default;
+    pg = postgres(URL!, { max: 2, onnotice: () => undefined });
+    const initDir = path.join(process.cwd(), "db/init");
+    await pg.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(2026110999)`;
+      for (const f of (await fs.readdir(initDir)).filter((n) => /^\d{3}-.*\.sql$/.test(n) && !n.startsWith("002-")).sort()) {
+        await tx.unsafe(await fs.readFile(path.join(initDir, f), "utf8"));
+      }
+    });
+    L = {
+      keys: await import("@/lib/partner-api/keys"),
+      limit: await import("@/lib/partner-api/limit"),
+      wh: await import("@/lib/partner-api/webhook"),
+      repo: await import("@/lib/trial/repo-worker"),
+      plans: await import("@/app/api/partner/v1/plans/route"),
+      flush: await import("@/app/api/internal/signals/flush/route"),
+    };
+  }, TRIAL_DB_LOCK_WAIT_MS);
+
+  beforeEach(async () => {
+    await pg`delete from partner_webhook_outbox`;
+    await pg`delete from partner_limit_ledger`;
+    await pg`delete from trial_jobs`;
+    await pg`delete from partner_keys where 'api' = any(scopes)`;
+    await pg`delete from partners`;
+    await pg`delete from rate_limits where key like 'partner-api%'`;
+    await fs.rm(DIR, { recursive: true, force: true });
+    await fs.mkdir(DIR, { recursive: true });
+    process.env.PARTNER_API = "1";
+  });
+
+  afterAll(async () => {
+    await pg?.end();
+    await dbLock?.release();
+    await fs.rm(DIR, { recursive: true, force: true });
+    delete process.env.DATABASE_URL;
+    delete process.env.PARTNER_API;
+    delete process.env.PARTNER_SECRET_KEY;
+  });
+
+  it("итог задания → одно сообщение: получилось — plan.ready, «не план» — plan.failed с причиной; тело тонкое; повтор расчёта без дубля", async () => {
+    const key = await partner("p-wh", 10);
+    const a = await post(key, "ref-a");
+    const b = await post(key, "ref-b", 3000);
+    await done(a);
+    await notPlan(b);
+    expect(await L.limit.settleAll()).toBe(0);
+    const ev = await outbox();
+    expect(ev.map((r) => [r.type, r.job_id, r.payload, r.status])).toEqual([
+      ["plan.ready", a, { planId: a, externalRef: "ref-a", status: "done" }, "pending"],
+      ["plan.failed", b, { planId: b, externalRef: "ref-b", status: "failed", reason: "not_plan" }, "pending"],
+    ]);
+    expect(ev.every((r) => /^msg_[0-9a-f]{32}$/.test(r.event_id))).toBe(true);
+  });
+
+  it("отправка: подпись сверяется секретом из setWebhook, номер — webhook-id; 2xx → sent; нет адреса → no_url; адрес внутренний — не зовём", async () => {
+    const key = await partner("p-wh", 10);
+    const set = await L.wh.setWebhook("p-wh", "https://hooks.partner.example/remlab", env());
+    if (!set.ok) throw new Error(set.error);
+    expect(set.secret).toMatch(/^whsec_/);
+    const [p] = await pg`select webhook_secret_enc from partners where id = 'p-wh'`;
+    expect(p!.webhook_secret_enc).not.toContain(set.secret.slice(6, 20));                  // в базе — шифр, не секрет
+    await done(await post(key, "ref-a"));
+    const calls: Call[] = [];
+    expect(await L.wh.flushPartnerWebhooks(new Date(), fakePost([{ status: 204 }], calls), env())).toEqual({ sent: 1, retried: 0, failed: 0, noUrl: 0 });
+    const [ev] = await outbox();
+    expect(ev!.status).toBe("sent");
+    const c = calls[0]!;
+    expect(c.url).toBe("https://hooks.partner.example/remlab");
+    expect(c.headers["webhook-id"]).toBe(ev!.event_id);
+    expect(c.headers["webhook-signature"]).toBe(L.wh.signOne(set.secret, ev!.event_id, Number(c.headers["webhook-timestamp"]), c.body));
+    expect(JSON.parse(c.body)).toEqual({ type: "plan.ready", timestamp: expect.stringMatching(/^\d{4}-\d\d-\d\dT/), data: ev!.payload });
+    expect(await L.wh.flushPartnerWebhooks(new Date(), fakePost([], calls), env())).toEqual({ sent: 0, retried: 0, failed: 0, noUrl: 0 });   // отправленное — не повторяется
+
+    await pg`insert into partners (id, name) values ('p-nourl', 'p-nourl'), ('p-inner', 'p-inner')`;
+    await pg`update partners set webhook_url = 'https://10.0.0.5/h', webhook_secret_enc = (select webhook_secret_enc from partners where id = 'p-wh') where id = 'p-inner'`;
+    await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload) values ('msg_n', 'p-nourl', 'limit.low', '{}'), ('msg_i', 'p-inner', 'limit.low', '{}')`;
+    const n = calls.length;
+    expect(await L.wh.flushPartnerWebhooks(new Date(), fakePost([], calls), env())).toEqual({ sent: 0, retried: 0, failed: 1, noUrl: 1 });
+    expect(calls.length).toBe(n);                                                           // (−) на внутренний адрес запроса не было
+    expect((await outbox()).filter((r) => r.event_id !== ev!.event_id).map((r) => [r.event_id, r.status, r.last_error])).toEqual([
+      ["msg_n", "no_url", null], ["msg_i", "failed", "bad_url"]]);
+    expect(await L.wh.setWebhook("p-wh", "https://127.0.0.1/h", env())).toEqual({ ok: false, error: "bad_url" });
+    expect(await L.wh.setWebhook("p-wh", "https://ok.example/h", {})).toEqual({ ok: false, error: "no_server_key" });
+  });
+
+  it("повторы: 500 / сбой сети / 429 Retry-After; номер события прежний; после 8 повторов — failed", async () => {
+    const key = await partner("p-wh", 10);
+    const set = await L.wh.setWebhook("p-wh", "https://hooks.partner.example/remlab", env());
+    expect(set.ok).toBe(true);
+    await done(await post(key, "ref-a"));
+    const calls: Call[] = [];
+    const t0 = new Date();
+    const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
+    const nextAtSec = async () => ((await outbox())[0]!.next_at.getTime() - t0.getTime()) / 1000;
+    expect((await L.wh.flushPartnerWebhooks(t0, fakePost([{ status: 500 }], calls), env())).retried).toBe(1);
+    expect(await nextAtSec()).toBeCloseTo(60, 0);
+    expect((await L.wh.flushPartnerWebhooks(at(30), fakePost([], calls), env())).sent).toBe(0);   // рано — не шлём
+    expect((await L.wh.flushPartnerWebhooks(at(61), fakePost([new Error("ECONNRESET")], calls), env())).retried).toBe(1);
+    expect(await nextAtSec()).toBeCloseTo(61 + 300, 0);
+    expect((await L.wh.flushPartnerWebhooks(at(400), fakePost([{ status: 429, retryAfter: "120" }], calls), env())).retried).toBe(1);
+    expect(await nextAtSec()).toBeCloseTo(400 + 120, 0);                                    // 429 — ждём, сколько просит
+    expect(new Set(calls.map((c) => c.headers["webhook-id"])).size).toBe(1);                  // номер события при повторе прежний
+    const [r] = await outbox();
+    expect([r!.attempts, r!.last_error]).toEqual([3, "http_429"]);
+    await pg`update partner_webhook_outbox set attempts = 8, next_at = now() - interval '1 minute'`;
+    expect(await L.wh.flushPartnerWebhooks(new Date(), fakePost([{ status: 503 }], calls), env())).toEqual({ sent: 0, retried: 0, failed: 1, noUrl: 0 });
+    expect((await outbox())[0]!.status).toBe("failed");
+    expect(L.wh.BACKOFF_MIN).toEqual([1, 5, 15, 60, 180, 480, 1440, 1440]);
+  });
+
+  it("смена секрета: сутки две подписи (старым и новым), потом одна", async () => {
+    const key = await partner("p-wh", 10);
+    const s1 = await L.wh.setWebhook("p-wh", "https://hooks.partner.example/remlab", env());
+    const s2 = await L.wh.setWebhook("p-wh", "https://hooks.partner.example/remlab", env());
+    if (!s1.ok || !s2.ok) throw new Error("setWebhook");
+    await done(await post(key, "ref-a"));
+    await done(await post(key, "ref-b", 3000));
+    const calls: Call[] = [];
+    await L.wh.flushPartnerWebhooks(new Date(), fakePost([{ status: 200 }], calls), env(), 1);
+    const sig = (c: Call) => c.headers["webhook-signature"]!.split(" ");
+    const one = (sec: string, c: Call) => L.wh.signOne(sec, c.headers["webhook-id"]!, Number(c.headers["webhook-timestamp"]), c.body);
+    expect(sig(calls[0]!)).toEqual([one(s2.secret, calls[0]!), one(s1.secret, calls[0]!)]);
+    await pg`update partners set webhook_secret_prev_until = now() - interval '1 second'`;
+    await L.wh.flushPartnerWebhooks(new Date(), fakePost([{ status: 200 }], calls), env());
+    expect(sig(calls[1]!)).toEqual([one(s2.secret, calls[1]!)]);
+  });
+
+  it("ключ сервера сменили без PREV — сообщение не теряется: повтор позже, а не отправка без подписи", async () => {
+    const key = await partner("p-wh", 10);
+    await L.wh.setWebhook("p-wh", "https://hooks.partner.example/remlab", env());
+    await done(await post(key, "ref-a"));
+    const calls: Call[] = [];
+    const r = await L.wh.flushPartnerWebhooks(new Date(), fakePost([], calls), { ...env(), PARTNER_SECRET_KEY: randomBytes(32).toString("base64") });
+    expect([r.retried, calls.length, (await outbox())[0]!.last_error]).toEqual([1, 0, "no_server_key"]);
+  });
+
+  it("лимит: limit.low при переходе 15 % и limit.exhausted на нуле — по одному на пополнение; новое пополнение — снова", async () => {
+    const key = await partner("p-wh", 2);
+    const a = await post(key, "r1");
+    expect((await outbox()).map((r) => r.type)).toEqual([]);                                 // 2 → 1: порог 0,3 не перейдён
+    const b = await post(key, "r2", 2100);                                                    // 1 → 0: и порог, и ноль
+    expect((await outbox()).map((r) => [r.type, r.job_id, r.payload])).toEqual([
+      ["limit.low", b, { remaining: 0, lastTopup: 2 }], ["limit.exhausted", b, { remaining: 0, lastTopup: 2 }]]);
+    await notPlan(a);                                                                         // возврат: остаток 1
+    await post(key, "r3", 2200);                                                              // снова 1 → 0 — без новых сообщений лимита
+    expect((await outbox()).filter((r) => r.type.startsWith("limit.")).length).toBe(2);
+    await L.limit.topup("p-wh", "test", 2);
+    await post(key, "r4", 2300);
+    await post(key, "r5", 2400);
+    expect((await outbox()).filter((r) => r.type.startsWith("limit.")).map((r) => r.type)).toEqual(["limit.low", "limit.exhausted", "limit.low", "limit.exhausted"]);
+  });
+
+  it("выключатель выкл: итог и сверка сообщений не ставят, таймер очередь не трогает", async () => {
+    const key = await partner("p-wh", 10);
+    await L.wh.setWebhook("p-wh", "https://hooks.partner.example/remlab", env());
+    const a = await post(key, "ref-a");
+    await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload) values ('msg_x', 'p-wh', 'limit.low', '{}')`;
+    delete process.env.PARTNER_API;
+    try {
+      const c = await L.repo.claim("w-off");
+      expect(c?.id).toBe(a);
+      expect(await L.repo.acceptResult({ id: c!.id, attempt: c!.attempt, leaseToken: c!.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+      const calls: Call[] = [];
+      expect(await L.wh.flushPartnerWebhooks(new Date(), fakePost([], calls), env())).toEqual({ sent: 0, retried: 0, failed: 0, noUrl: 0 });
+      expect(calls.length).toBe(0);
+      expect((await outbox()).map((r) => [r.event_id, r.status, r.attempts])).toEqual([["msg_x", "pending", 0]]);
+    } finally {
+      process.env.PARTNER_API = "1";
+    }
+  });
+
+  it("таймер сигналов: выкл — ответ как на origin/main (без поля partner), вкл — и сообщения партнёрам; сбой вебхука сигналы не роняет", async () => {
+    const prev = process.env.INTERNAL_API_TOKEN;
+    process.env.INTERNAL_API_TOKEN = "t-wh";
+    const call = async () => (await (await L.flush.POST(new Request("http://app/x", { method: "POST", headers: { "x-internal-token": "t-wh" } }))).json()) as Record<string, unknown>;
+    try {
+      delete process.env.PARTNER_API;
+      expect(Object.keys(await call()).sort()).toEqual(["failed", "noChannel", "ok", "retried", "sent", "summaries"]);
+      process.env.PARTNER_API = "1";
+      await pg`insert into partners (id, name) values ('p-nourl', 'p-nourl')`;
+      await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload) values ('msg_n', 'p-nourl', 'limit.low', '{}')`;
+      const on = await call();
+      expect([on.ok, on.partner]).toEqual([true, { sent: 0, retried: 0, failed: 0, noUrl: 1 }]);
+    } finally {
+      if (prev === undefined) delete process.env.INTERNAL_API_TOKEN; else process.env.INTERNAL_API_TOKEN = prev;
+    }
+  });
+});

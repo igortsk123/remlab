@@ -1,0 +1,210 @@
+// Сообщения партнёру — вебхук (план partner-api-01 § «Ручки v1» п. 8, v4 § 5; П2). Ступень 1: `plan.ready`, `plan.failed`
+// (+ `limit.low`/`limit.exhausted` — `limit.ts`); `plan.review`/`plan.vector` — с окнами, ступень 2.
+// Подпись — Standard Webhooks: заголовки `webhook-id` (номер события, при повторе прежний), `webhook-timestamp` (секунды),
+// `webhook-signature: v1,<base64 HMAC-SHA256(секрет, "id.время.тело")>`; при смене секрета — две подписи через пробел.
+// Повторы: не ответил 2xx за 15 с — через 1, 5, 15 мин, 1, 3, 8, 24, 24 ч, потом `failed`; `429` — ждём, сколько просит (до 24 ч).
+// Защита (§ «Защита»): только https, без логина в адресе, без внутренних адресов (IPv4/IPv6, docker) — и по имени после DNS,
+// на каждом соединении (подмена DNS между проверкой и отправкой не проходит); перенаправления не выполняются; ответ читаем не больше 64 КБ.
+// Всё — только при включённом API (`switch.ts`); выключен — таймер сюда не заходит.
+
+import { createHmac, randomBytes } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns";
+import { request } from "node:https";
+import net from "node:net";
+import { sql, type SQL } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { open, seal } from "@/lib/partner-api/secret-box";
+import { partnerApiOn } from "@/lib/partner-api/switch";
+import { rows } from "@/lib/trial/sql";
+
+type Env = Record<string, string | undefined>;
+
+export const BACKOFF_MIN = [1, 5, 15, 60, 180, 480, 1440, 1440] as const;
+export const TIMEOUT_MS = 15_000;
+const LEASE_MS = 2 * 60_000;
+const READ_MAX = 64 * 1024;
+
+// ── подпись ──
+export const newWebhookSecret = (): string => `whsec_${randomBytes(24).toString("base64")}`;
+
+/** Подпись Standard Webhooks одним секретом `whsec_…` (тело — ровно те байты, что уйдут). */
+export function signOne(secret: string, id: string, ts: number, body: string): string {
+  const key = Buffer.from(secret.replace(/^whsec_/, ""), "base64");
+  return `v1,${createHmac("sha256", key).update(`${id}.${ts}.${body}`).digest("base64")}`;
+}
+
+export const signatureHeader = (secrets: string[], id: string, ts: number, body: string): string =>
+  secrets.map((s) => signOne(s, id, ts, body)).join(" ");
+
+// ── адрес ──
+/** Адрес можно звать: не внутренний, не служебный (RFC 1918, петля, link-local, CGNAT, ULA, многоадресные, зарезервированные). */
+export function addressAllowed(ip: string): boolean {
+  if (net.isIPv4(ip)) {
+    const [a, b, c] = ip.split(".").map(Number) as [number, number, number];
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 198 && (b === 18 || b === 19)) return false;
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
+    return true;
+  }
+  if (net.isIPv6(ip)) {
+    const x = ip.toLowerCase();
+    if (x === "::" || x === "::1") return false;
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(x);
+    if (mapped) return addressAllowed(mapped[1]!);
+    if (x.startsWith("::ffff:") || x.startsWith("64:ff9b:")) return false;  // IPv4 внутри IPv6 в иной записи — не разбираем, не зовём
+    if (/^f[cd]/.test(x) || /^fe[89ab]/.test(x) || x.startsWith("ff") || x.startsWith("2001:db8")) return false;
+    return true;
+  }
+  return false;
+}
+
+/** Адрес вебхука из карточки партнёра годен: https, без логина, не `localhost`/`.local`/`.internal`, IP-адрес — только наружный. */
+export function urlAllowed(raw: string): boolean {
+  if (raw.length > 2048) return false;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:" || u.username || u.password) return false;
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!host || host === "localhost" || /\.(localhost|local|internal|lan|home|arpa)$/.test(host) || !host.includes(".") && !net.isIP(host)) return false;
+  return net.isIP(host) ? addressAllowed(host) : true;
+}
+
+type LookupCb = (err: NodeJS.ErrnoException | null, address: string | { address: string; family: number }[], family?: number) => void;
+
+/** DNS для соединения: все адреса имени должны быть наружными, иначе отказ `blocked_address` (проверка на КАЖДОМ соединении). */
+export function guardedLookup(lookup: typeof dnsLookup = dnsLookup) {
+  return (host: string, opts: { all?: boolean } | number | undefined, cb: LookupCb): void => {
+    lookup(host, { all: true }, (err, list) => {
+      if (err) return cb(err, "");
+      const all = list as unknown as { address: string; family: number }[];
+      if (!all.length || all.some((a) => !addressAllowed(a.address))) {
+        const e = new Error("blocked_address") as NodeJS.ErrnoException;
+        e.code = "EBLOCKED";
+        return cb(e, "");
+      }
+      if (typeof opts === "object" && opts?.all) return cb(null, all);
+      cb(null, all[0]!.address, all[0]!.family);
+    });
+  };
+}
+
+export type WebhookReply = { status: number; retryAfter?: string | null };
+export type WebhookPost = (url: string, body: string, headers: Record<string, string>) => Promise<WebhookReply>;
+
+/** Отправка по https: без перенаправлений (3xx — как сбой), срок 15 с на всё, ответ — не больше 64 КБ, DNS — `guardedLookup`. */
+export const httpsPost: WebhookPost = (url, body, headers) =>
+  new Promise((resolve, reject) => {
+    const req = request(url, { method: "POST", headers: { ...headers, "content-length": String(Buffer.byteLength(body)) }, lookup: guardedLookup() as never, timeout: TIMEOUT_MS }, (res) => {
+      let n = 0;
+      res.on("data", (ch: Buffer) => {
+        n += ch.length;
+        if (n > READ_MAX) res.destroy();
+      });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, retryAfter: (res.headers["retry-after"] as string | undefined) ?? null }));
+      res.on("close", () => resolve({ status: res.statusCode ?? 0, retryAfter: (res.headers["retry-after"] as string | undefined) ?? null }));
+    });
+    const all = setTimeout(() => req.destroy(new Error("timeout")), TIMEOUT_MS);
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", (e) => reject(e));
+    req.on("close", () => clearTimeout(all));
+    req.end(body);
+  });
+
+// ── адрес и секрет партнёра ──
+/** Адрес вебхука и новый секрет партнёру (кабинет админа / консоль владельца). Секрет отдаётся ОДИН раз; прежний подписывает ещё 24 ч. */
+export async function setWebhook(partnerId: string, url: string, env: Env = process.env): Promise<{ ok: true; secret: string } | { ok: false; error: "bad_url" | "no_server_key" | "not_found" }> {
+  if (!urlAllowed(url)) return { ok: false, error: "bad_url" };
+  const secret = newWebhookSecret();
+  let enc: string;
+  try {
+    enc = seal(secret, env);
+  } catch {
+    return { ok: false, error: "no_server_key" };
+  }
+  const r = await rows<{ id: string }>(sql`update partners set webhook_url = ${url}, webhook_secret_enc = ${enc},
+      webhook_secret_prev_enc = webhook_secret_enc, webhook_secret_prev_until = case when webhook_secret_enc is null then null else now() + interval '24 hours' end
+    where id = ${partnerId} returning id`);
+  return r.length ? { ok: true, secret } : { ok: false, error: "not_found" };
+}
+
+// ── отправка ──
+type Due = { id: number; event_id: string; type: string; payload: unknown; attempts: number; created_at: string;
+  url: string | null; enc: string | null; prev_enc: string | null; prev_live: boolean };
+
+export type WebhookFlush = { sent: number; retried: number; failed: number; noUrl: number };
+
+const retryAfterSec = (v: string | null | undefined, now: Date): number | null => {
+  if (!v) return null;
+  const n = Number(v);
+  if (Number.isFinite(n) && n >= 0) return Math.min(n, 86_400);
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? null : Math.min(Math.max(0, (t - now.getTime()) / 1000), 86_400);
+};
+
+/** Раз в минуту (таймер сигналов): созревшие сообщения — партнёрам. Строки берутся арендой (SKIP LOCKED): два запуска одно не шлют. */
+export async function flushPartnerWebhooks(now = new Date(), post: WebhookPost = httpsPost, env: Env = process.env, limit = 50): Promise<WebhookFlush> {
+  const r: WebhookFlush = { sent: 0, retried: 0, failed: 0, noUrl: 0 };
+  if (!partnerApiOn(env as NodeJS.ProcessEnv)) return r;
+  const due = await rows<Due>(sql`with c as (
+      update partner_webhook_outbox o set next_at = ${new Date(now.getTime() + LEASE_MS).toISOString()}
+      where o.id in (select id from partner_webhook_outbox where status = 'pending' and next_at <= ${now.toISOString()} order by id limit ${limit} for update skip locked)
+      returning o.id, o.event_id, o.type, o.payload, o.attempts, o.partner_id, o.created_at)
+    select c.id, c.event_id, c.type, c.payload, c.attempts, to_char(c.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at,
+      p.webhook_url as url, p.webhook_secret_enc as enc, p.webhook_secret_prev_enc as prev_enc,
+      coalesce(p.webhook_secret_prev_until > now(), false) as prev_live
+    from c join partners p on p.id = c.partner_id order by c.id`);
+  const mark = (id: number, s: SQL) => db().execute(sql`update partner_webhook_outbox set ${s} where id = ${id}`);
+  const retry = async (d: Due, err: string, waitSec?: number | null) => {
+    const n = d.attempts + 1;
+    if (n > BACKOFF_MIN.length) {
+      r.failed++;
+      return mark(d.id, sql`status = 'failed', attempts = ${n}, last_error = ${err}`);
+    }
+    r.retried++;
+    const sec = waitSec ?? BACKOFF_MIN[n - 1]! * 60;
+    return mark(d.id, sql`attempts = ${n}, last_error = ${err}, next_at = ${new Date(now.getTime() + sec * 1000).toISOString()}`);
+  };
+  for (const d of due) {
+    if (!d.url || !d.enc) {
+      r.noUrl++;
+      await mark(d.id, sql`status = 'no_url'`);
+      continue;
+    }
+    if (!urlAllowed(d.url)) {
+      r.failed++;
+      await mark(d.id, sql`status = 'failed', last_error = 'bad_url'`);
+      continue;
+    }
+    const secrets = [open(d.enc, env), d.prev_live && d.prev_enc ? open(d.prev_enc, env) : null].filter((s): s is string => !!s);
+    if (!secrets.length) {
+      await retry(d, "no_server_key");                                   // ключ сервера не задан или сменён без PREV — ждём, не теряем
+      continue;
+    }
+    const body = JSON.stringify({ type: d.type, timestamp: d.created_at, data: d.payload });
+    const ts = Math.floor(now.getTime() / 1000);
+    const headers = { "content-type": "application/json", "user-agent": "remont-lab-webhooks/1", "webhook-id": d.event_id,
+      "webhook-timestamp": String(ts), "webhook-signature": signatureHeader(secrets, d.event_id, ts, body) };
+    let reply: WebhookReply;
+    try {
+      reply = await post(d.url, body, headers);
+    } catch (e) {
+      await retry(d, e instanceof Error ? e.message.slice(0, 200) : "error");
+      continue;
+    }
+    if (reply.status >= 200 && reply.status < 300) {
+      r.sent++;
+      await mark(d.id, sql`status = 'sent', attempts = ${d.attempts + 1}, sent_at = ${now.toISOString()}, last_error = null`);
+    } else {
+      await retry(d, `http_${reply.status}`, reply.status === 429 ? retryAfterSec(reply.retryAfter, now) : null);
+    }
+  }
+  return r;
+}
