@@ -184,7 +184,8 @@ def proverit_bajty(dannye: bytes, sig: bytes, allowed_signers: Path, ns: str, pr
     return d
 
 
-def zapis_try(sha_snimka: str, snap: str, sha_vorkera: str, menyayu: list, prompt_sha: str | None, proverki: dict, at: str) -> dict:
+def zapis_try(sha_snimka: str, snap: str, sha_vorkera: str, menyayu: list, prompt_sha: str | None, proverki: dict, at: str,
+              listov: int | None = None) -> dict:
     if not SHA256_RE.match(sha_snimka or ""):
         raise Otkaz(f"sha снимка не 64 hex: {sha_snimka!r}")
     if not os.path.isabs(snap or "") or ".." in Path(snap).parts:
@@ -197,7 +198,8 @@ def zapis_try(sha_snimka: str, snap: str, sha_vorkera: str, menyayu: list, promp
         raise Otkaz("тест /try не зелёный — не подписываю")
     return {"vid": VID_TRY, "zelenyj": True, "sha_snimka": sha_snimka, "snap": snap, "sha_vorkera": sha_vorkera,
             "menyayu": sorted(str(m) for m in menyayu), "prompt_sha": prompt_sha,
-            "proverki": {k: {"ok": True, "chto": str(t)[:300]} for k, (_, t) in sorted(proverki.items())}, "at": at}
+            "proverki": {k: {"ok": True, "chto": str(t)[:300]} for k, (_, t) in sorted(proverki.items())}, "at": at,
+            **({"listov": int(listov)} if listov is not None else {})}   # Ю3: сколько листов по записям прошло — видно боту и приёмке
 
 
 def podpisat_try(d: dict, klyuch: Path, papka: Path, run=subprocess.run) -> Path:
@@ -230,6 +232,8 @@ def proverit_try(dannye: bytes, sig: bytes, allowed_signers: Path, sha_snimka: s
         raise Otkaz("отличия (menyayu) не список строк")
     if d.get("prompt_sha") is not None and not SHA256_RE.match(str(d["prompt_sha"])):
         raise Otkaz("prompt_sha не 64 hex")
+    if "listov" in d and (type(d["listov"]) is not int or d["listov"] < 1):
+        raise Otkaz("listov не целое ≥ 1")
     pr = d.get("proverki")
     if not isinstance(pr, dict) or not pr or any(not (isinstance(v, dict) and v.get("ok") is True) for v in pr.values()):
         raise Otkaz("проверки /try не зелёные или их нет")

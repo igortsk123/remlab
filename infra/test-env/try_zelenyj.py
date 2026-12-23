@@ -35,6 +35,8 @@ import zelenyj as Z  # noqa: E402
 
 VID_ETALON = "remlab-try-etalon/1"
 VID_ITOGI = "remlab-try-itogi/1"
+MIN_LISTOV = 3                        # Ю3 (приёмка r5): набор из 1–2 листов «зелёным» не считается
+PROMPT_V_SNIMKE = "planwalk-src/repo/docs/PROMPT.md"   # промпт чтения Opus в снимке (тот же путь — zhivoy_set.PROMPT_V_SNIMKE)
 MAKS_LISTOV = 8                       # листов с записью; + 1 контроль = 9 загрузок на проверку
 MAKS_ZAGRUZOK = MAKS_LISTOV + 1
 SROK_ZADANIYA_S = 900
@@ -203,6 +205,7 @@ class Proverka:
         self.env_dir, self.sha, self.menyayu, self.prompt_sha = Path(env_dir), sha, list(menyayu), prompt_sha
         self.sha_vorkera_nado, self.prezhnij, self.menyaetsya = sha_vorkera, prezhnij, set(menyaetsya)
         self.etalon = Path(etalon) if etalon else self.env_dir / "try-etalon"
+        self.fajly_kandidata = {}
         self.state = self.env_dir / "state"
         self.api, self.run, self.sleep, self.now = api, run, sleep, now
         self.vorker_opt, self.root_uid, self.podpisat = vorker_opt, root_uid, podpisat
@@ -272,6 +275,7 @@ class Proverka:
             h, f = ln.split(None, 1)
             f = f.strip().lstrip("*")
             n += 1
+            self.fajly_kandidata[f] = h
             p = kopiya / f
             if ".." in Path(f).parts or not p.is_file() or sha_fajla(p) != h:
                 plohie.append(f)
@@ -284,8 +288,8 @@ class Proverka:
         if e.get("vid") != VID_ETALON:
             raise Krasnyj("ETALON.json не того вида")
         nabor = e["nabor"]
-        if not nabor or len(nabor) > MAKS_LISTOV:
-            raise Krasnyj(f"листов в наборе 1…{MAKS_LISTOV}")
+        if len(nabor) < MIN_LISTOV or len(nabor) > MAKS_LISTOV:
+            raise Krasnyj(f"листов в наборе {len(nabor)}, нужно {MIN_LISTOV}…{MAKS_LISTOV}")
         neizv = self.menyaetsya - {x["id"] for x in nabor}
         if neizv:
             raise Krasnyj("заявлены изменения листов не из набора: " + ", ".join(sorted(neizv)))
@@ -342,6 +346,35 @@ class Proverka:
             z["dollarov"] = [res.get("costUsd"), (res.get("etazhi") or {}).get("costUsd")]
         return z
 
+    def sverit_zayavlennoe(self):
+        """Ю2 (приёмка r5): то, что попадёт в подписанную запись и бот покажет владельцу, — сверено с кандидатом, а не взято на слово:
+        каждый файл `--menyayu` есть в SHA256SUMS кандидата; `prompt_sha` — sha256 промпта чтения В КАНДИДАТЕ (задан другой — красный).
+        Точное «кандидат против живого» (что ничего не забыто) делает zhivoy_set vkl на проде — там же живой снимок."""
+        net = sorted(m for m in self.menyayu if os.path.normpath(m) not in self.fajly_kandidata)
+        if net:
+            raise Krasnyj("заявлены отличия, которых нет в кандидате: " + ", ".join(net[:5]))
+        u_kandidata = self.fajly_kandidata.get(PROMPT_V_SNIMKE)
+        if self.prompt_sha is not None and self.prompt_sha.lower() != u_kandidata:
+            raise Krasnyj(f"--prompt-sha {self.prompt_sha[:12]} ≠ промпту чтения в кандидате ({(u_kandidata or 'файла нет')[:12]})")
+        if self.prompt_sha is not None or PROMPT_V_SNIMKE in self.menyayu:
+            self.prompt_sha = u_kandidata
+        return f"отличия ({len(self.menyayu)}) есть в кандидате" + (f"; промпт чтения {self.prompt_sha[:12]} — из кандидата" if self.prompt_sha else "")
+
+    def otozvat(self) -> str | None:
+        """Ю1 (приёмка r5): красный прогон отзывает прежнюю зелёную запись ЭТОГО снимка — переносом в `try-zelenyj/_otozvano/`
+        (не удаление): поломку среды при том же снимке и воркере иначе ворота не увидят"""
+        papka = self.state / "try-zelenyj"
+        zap = papka / f"{self.sha}.json"
+        if not (zap.exists() or Path(str(zap) + ".sig").exists()):
+            return None
+        kuda = papka / "_otozvano"
+        kuda.mkdir(parents=True, exist_ok=True)
+        metka = time.strftime("%Y%m%d-%H%M%S", time.gmtime(self.now()))
+        for x in (Path(str(zap) + ".sig"), zap):          # сперва подпись: решение без подписи ворота не примут
+            if x.exists():
+                os.replace(x, kuda / f"{metka}-{x.name}")
+        return str(kuda)
+
     def projti(self) -> dict:
         """→ отчёт; зелёный — с путём подписанной записи. Порядок: воркер → контур → снимок → набор → прогон → тот же воркер и снимок."""
         try:
@@ -350,6 +383,7 @@ class Proverka:
             self.proverki["kontur"] = (True, self.kontur(v["show"]))
             put, imya, n = self.snimok(v["show"])
             self.proverki["snimok"] = (True, f"указатель стенда на {imya} {self.sha[:12]}, копия сверена целиком ({n} файлов)")
+            self.proverki["zayavleno"] = (True, self.sverit_zayavlennoe())
             listy, osnova, prezhnij = self.nabor()
             itogi, raznye, zhdal = {}, [], []
             for i, raw in listy:
@@ -384,16 +418,23 @@ class Proverka:
             self.proverki["kontrol"] = (True, "лист без записи — честный отказ pipeline_error до чтения")
             self.proverki["platnoe"] = (True, f"0 долл. на всех {k} листах; все прочитаны кандидатом {self.sha[:12]}")
             zap = Z.zapis_try(self.sha, put, v["sha"], self.menyayu, self.prompt_sha, self.proverki,
-                              time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now())))
-            zapisat_atomarno(self.state / "try-itogi" / f"{self.sha}.json",
-                             json.dumps({"vid": VID_ITOGI, "sha_snimka": self.sha, "otkuda": "проверка /try стенда", "itogi": itogi},
-                                        ensure_ascii=False, sort_keys=True).encode())
+                              time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now())), listov=k)
             if self.podpisat:
                 self.otchet["zapis"] = str(Z.podpisat_try(zap, self.env_dir / Z.KLYUCH, self.state / "try-zelenyj"))
+                # итоги — основа следующей сверки — только после успешной подписи (прогон без подписи основой не становится)
+                zapisat_atomarno(self.state / "try-itogi" / f"{self.sha}.json",
+                                 json.dumps({"vid": VID_ITOGI, "sha_snimka": self.sha, "otkuda": "проверка /try стенда", "itogi": itogi},
+                                            ensure_ascii=False, sort_keys=True).encode())
             self.otchet["zelenyj"] = True
         except (Krasnyj, Z.Otkaz, OSError, ValueError, KeyError, TypeError) as e:
             self.otchet["zelenyj"] = False
             self.otchet["prichina"] = str(e) if isinstance(e, (Krasnyj, Z.Otkaz)) else f"{type(e).__name__}: {e}"
+            try:
+                o = self.otozvat()
+                if o:
+                    self.otchet["otozvano"] = o
+            except OSError as e2:
+                self.otchet["otozvano"] = f"НЕ ОТОЗВАНО ({type(e2).__name__}) — прежняя зелёная запись этого снимка на месте"
         self.otchet["proverki"] = {k: t for k, (_, t) in self.proverki.items()}
         self.otchet["zagruzheno"] = self.zagruzheno
         zapisat_atomarno(self.state / "try-proverka" / f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime(self.now()))}-{self.sha[:12]}.json",

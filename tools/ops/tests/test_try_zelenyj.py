@@ -123,13 +123,14 @@ def zapisi_net(w):
 
 
 def test_zelenyj_zapis_podpisana_i_prinimaetsya(mir):
-    o = proverka(mir, prompt_sha="a" * 64).projti()
+    o = proverka(mir).projti()
     assert o["zelenyj"] is True, o
     p = Path(o["zapis"])
     assert p == mir["env"] / "state" / "try-zelenyj" / f"{mir['sha']}.json"
     d = Z.proverit_try(p.read_bytes(), Path(str(p) + ".sig").read_bytes(), allowed(mir), mir["sha"], VORKER)
-    assert d["snap"] == PROD_PUT and d["menyayu"] == ["run_sb100.agent.py"] and d["prompt_sha"] == "a" * 64
-    assert set(d["proverki"]) == {"vorker", "kontur", "snimok", "zapisannye", "kontrol", "platnoe"}
+    assert d["snap"] == PROD_PUT and d["menyayu"] == ["run_sb100.agent.py"] and d["prompt_sha"] is None
+    assert d["listov"] == len(IDS)
+    assert set(d["proverki"]) == {"vorker", "kontur", "snimok", "zayavleno", "zapisannye", "kontrol", "platnoe"}
     assert "3/3 листов" in d["proverki"]["zapisannye"]["chto"] and PREZHNIJ[:12] in d["proverki"]["zapisannye"]["chto"]
     assert len(mir["zagruzki"]) == 4 and mir["zagruzki"][-1].startswith(b"povernut-"), "3 листа + контроль последним"
     itogi = json.loads((mir["env"] / "state" / "try-itogi" / f"{mir['sha']}.json").read_text())
@@ -430,3 +431,93 @@ def test_api_stenda_kuka_v_zagolovke_oshibki_bez_adresa(mir, monkeypatch):
     assert bylo[0] == ("https://stend:1/api/trial", "POST", "rt_k=" + KUKA, ("ctx", str(mir["env"] / "certs" / "ca.pem")))
     kod, telo = z("GET", "/api/trial/plohoj?k=" + KLYUCH_PRAVKI)
     assert kod == 0 and telo == {"error": "URLError"} and KLYUCH_PRAVKI not in json.dumps(telo)
+
+
+
+# ── приёмка r5 круг 2: Ю1 красный отзывает прежнюю зелёную, Ю2 заявленное сверено с кандидатом, Ю3 минимум листов ──
+
+def kandidat_s_promptom(w, tekst="промпт v18\n"):
+    """кладёт в кандидата промпт чтения (вложенный путь) и пересчитывает SHA256SUMS, указатель и снимок в итогах"""
+    k = w["kand"]
+    p = k / T.PROMPT_V_SNIMKE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(tekst)
+    fajly = sorted(str(x.relative_to(k)) for x in k.rglob("*") if x.is_file() and x.name != "SHA256SUMS")
+    (k / "SHA256SUMS").write_text("".join(f"{sha((k / f).read_bytes())}  {f}\n" for f in fajly))
+    w["sha"] = sha((k / "SHA256SUMS").read_bytes())
+    (w["env"] / "voronka" / "ZHIVOY").write_text(f"{PROD_PUT}\n{w['sha']}\n")
+    for i in IDS:
+        w["itog"][i]["etazhi"]["snapshot"]["sha256"] = w["sha"]
+    return sha(tekst.encode())
+
+
+def test_yu2_menyayu_ne_iz_kandidata_krasnyj(mir):
+    o = proverka(mir, menyayu=["ne_suschestvuet.py"]).projti()
+    assert o["zelenyj"] is False and "нет в кандидате: ne_suschestvuet.py" in o["prichina"] and zapisi_net(mir)
+
+
+def test_yu2_prompt_sha_iz_kandidata(mir):
+    h = kandidat_s_promptom(mir)
+    o = proverka(mir, menyayu=[T.PROMPT_V_SNIMKE], prompt_sha=h.upper()).projti()
+    assert o["zelenyj"] is True, o
+    d = json.loads(Path(o["zapis"]).read_bytes())
+    assert d["prompt_sha"] == h and d["menyayu"] == [T.PROMPT_V_SNIMKE]
+
+
+def test_yu2_prompt_v_menyayu_bez_sha_beryotsya_iz_kandidata(mir):
+    h = kandidat_s_promptom(mir)
+    o = proverka(mir, menyayu=[T.PROMPT_V_SNIMKE]).projti()
+    assert o["zelenyj"] is True and json.loads(Path(o["zapis"]).read_bytes())["prompt_sha"] == h
+
+
+@pytest.mark.parametrize("prompt", ["est", "net"])
+def test_yu2_chuzhoj_prompt_sha_krasnyj(mir, prompt):
+    if prompt == "est":
+        kandidat_s_promptom(mir)
+    o = proverka(mir, prompt_sha="a" * 64).projti()
+    assert o["zelenyj"] is False and "--prompt-sha aaaaaaaaaaaa ≠ промпту чтения в кандидате" in o["prichina"] and zapisi_net(mir)
+
+
+@pytest.mark.parametrize("n", [1, 2])
+def test_yu3_malo_listov_krasnyj(mir, tmp_path, n):
+    T.sobrat_etalon(mir["zap"], IDS[:n], IDS[0], tmp_path / "malo", povernut=lambda raw: b"povernut-" + raw)
+    o = proverka(mir, etalon=tmp_path / "malo").projti()
+    assert o["zelenyj"] is False and f"листов в наборе {n}, нужно 3" in o["prichina"] and zapisi_net(mir)
+
+
+def test_yu3_listov_v_zapisi_proveryaetsya():
+    zap = Z.zapis_try("a" * 64, "/x/s", "b" * 40, [], None, {"x": (True, "t")}, "t", listov=3)
+    assert zap["listov"] == 3
+    assert "listov" not in Z.zapis_try("a" * 64, "/x/s", "b" * 40, [], None, {"x": (True, "t")}, "t")
+
+
+def test_yu1_krasnyj_otzyvaet_prezhnyuyu_zelenuyu(mir):
+    o = proverka(mir).projti()
+    assert o["zelenyj"] is True
+    p = Path(o["zapis"])
+    mir["kontrol"] = {"status": "done", "errorCode": None, "stages": [{"stage": "done"}]}     # среда сломалась: контроль больше не отказывает
+    o2 = proverka(mir).projti()
+    assert o2["zelenyj"] is False and o2["otozvano"].endswith("_otozvano")
+    assert not p.exists() and not Path(str(p) + ".sig").exists()
+    ot = sorted(x.name for x in (p.parent / "_otozvano").iterdir())
+    assert len(ot) == 2 and all(x.endswith((p.name, p.name + ".sig")) for x in ot)
+
+
+def test_yu1_krasnyj_bez_prezhnej_nichego_ne_pishet(mir):
+    o = proverka(mir, menyayu=["netu.py"]).projti()
+    assert o["zelenyj"] is False and "otozvano" not in o and zapisi_net(mir)
+
+
+def test_yu1_drugoj_snimok_ne_otzyvaetsya(mir):
+    papka = mir["env"] / "state" / "try-zelenyj"
+    papka.mkdir(parents=True)
+    (papka / ("f" * 64 + ".json")).write_text("{}")
+    proverka(mir, menyayu=["netu.py"]).projti()
+    assert (papka / ("f" * 64 + ".json")).exists()
+
+
+def test_itogi_tolko_posle_podpisi(mir):
+    o = proverka(mir, podpisat=False).projti()
+    assert o["zelenyj"] is True and not (mir["env"] / "state" / "try-itogi" / f"{mir['sha']}.json").exists()
+    o = proverka(mir).projti()
+    assert o["zelenyj"] is True and (mir["env"] / "state" / "try-itogi" / f"{mir['sha']}.json").exists()
