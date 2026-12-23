@@ -1,7 +1,7 @@
 """Включение/откат «живого» снимка кода чтения /try (voronka/ZHIVOY) — с договором и сверкой «кандидат против живого» (T-20261204-20, совет 192).
 Снимок и откат — ПАРАМЕТРАМИ; ничего не зашито в коде. Пишет указатель voronka/ZHIVOY (2 строки: путь снимка, sha256 его SHA256SUMS) + строку в ZHIVOY-ZHURNAL.md.
 
-  zhivoy_set.py vkl   --snap ПАПКА --sha SHA256 --otkat-snap ПАПКА --otkat-sha SHA256 --osnovanie ТЕКСТ [--menyayu путь,путь] [--repo SHA] [--zapis]
+  zhivoy_set.py vkl   --snap ПАПКА --sha SHA256 --otkat-snap ПАПКА --otkat-sha SHA256 --osnovanie ТЕКСТ [--menyayu путь,путь] [--repo SHA] [--zapis --podpis ФАЙЛ]
   zhivoy_set.py otkat --snap ПАПКА --sha SHA256 --osnovanie ТЕКСТ [--zapis]
 
   --snap       папка снимка: путь от voronka (`versii/…`, `versii-kandidat/…`) или абсолютный; в указатель пишется как задан.
@@ -11,6 +11,12 @@
   --prompt-sha (vkl) sha256 НОВОГО текста промпта чтения: кандидат, чей planwalk-src/repo/docs/PROMPT.md отличается от живого, без него (или с другим sha) — СТОП (код 1),
                название файла в сообщении: так обычная сборка/включение не вернёт старый промпт. Замена промпта — prompt_swap.py, он передаёт sha сам.
   --osnovanie  текст основания для журнала (слово владельца/директора); без него запись не делается (код 3).
+  --podpis     (vkl) решение кнопки владельца от ворот (Z101 Г5): JSON {deystvie, sha_snimka, sha_vorkera, nonce, srok, chat_id} в каноническом виде и рядом ФАЙЛ.sig
+               (`ssh-keygen -Y sign`, ключ ed25519 только у ворот на Hetzner, пространство имён remlab-zhivoy). Проверка — открытым ключом из /etc/remlab-zhivoy/allowed_signers
+               (principal remlab-vorota), chat_id владельца — /etc/remlab-zhivoy/chat_id (оба — обычные файлы, на запись только владельцу). vkl --zapis без подписи
+               или с неподходящей (не тот ключ/снимок/воркер (--repo — полный SHA)/чат, срок истёк или дальше 36 ч, nonce уже был — `<указатель>.nonce`) — код 4,
+               ПОСЛЕ всех проверок выше и ДО записи; nonce тратится до записи указателя. Без --zapis подпись проверяется, если задана. Откат подписи не требует (❓ 40).
+               Это страховка от ошибки, не замок: замок — владелец папки указателя (`remlab-zhivoy`), пишет служба-приёмщик (план Z101 Г5).
 БЕЗ --zapis — проверка: всё то же самое, печатает что запишет и строку журнала; ничего не пишет.
 
 При vkl, до записи (при otkat НЕ зовутся — откат не должен упираться в проверку):
@@ -25,12 +31,15 @@
 Относительный путь в указателе читается от папки, где лежит указатель: указатель вне voronka → нужен абсолютный --snap (иначе СТОП до записи).
 Переопределения (для тестов и проб): --voronka, --pointer, --journal.
 Запускать из основной копии репо: команда отката в журнале ведёт на тот файл, которым включали.
-Коды: 0 готово/проверка прошла · 1 СТОП (не сошлось) · 3 отказ (запись без --osnovanie; отличия не названы или названо лишнее)."""
+Коды: 0 готово/проверка прошла · 1 СТОП (не сошлось) · 3 отказ (запись без --osnovanie; отличия не названы или названо лишнее) · 4 нет подписи кнопки владельца или она не подходит."""
 import argparse
 import hashlib
+import json
 import os
 import re
 import shlex
+import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -44,11 +53,107 @@ import zhivoy as Z  # noqa: E402
 SLUZHEBNYE = {'SHA256SUMS', 'SHA256SUMS-ORIGINALY', 'SNIMOK.md', 'MANIFEST.md', 'KAK-ZAPUSKAT.md', 'FLOORPLAN-SHA.txt'}
 PROMPT_V_SNIMKE = 'planwalk-src/repo/docs/PROMPT.md'   # промпт чтения Opus в снимке (тот же путь — make_snapshot_sha.py, prompt_swap.py)
 IMYA_SNIMKA = re.compile(r'^\d{8}-\d{4}')
+# Z101 Г5: подпись кнопки владельца (ворота на Hetzner, ключ ed25519 только у них; здесь — открытый ключ)
+ZAMOK = '/etc/remlab-zhivoy'            # allowed_signers (ключ ворот, namespaces=NS_PODPISI) и chat_id владельца; root, не писать другим
+NS_PODPISI = 'remlab-zhivoy'
+PODPISANT = 'remlab-vorota'
+POLYA_PODPISI = ('deystvie', 'sha_snimka', 'sha_vorkera', 'nonce', 'srok', 'chat_id')
+SROK_MAKS = 36 * 3600                   # подпись дольше полутора суток вперёд — не наша («ночью 02:00 МСК» укладывается)
 GRUPPY = (('изменены', 'изменены'), ('новые', 'новые (в живом нет)'), ('пропали', 'пропали (в кандидате нет)'))
 
 
 class Stop(Exception):
     pass
+
+
+class Zamok(Exception):
+    """нет подписи кнопки владельца или она не подходит → код 4, указатель не пишется"""
+
+
+def _fajl_zamka(p, chto):
+    try:
+        s = os.lstat(p)
+    except FileNotFoundError:
+        raise Zamok('%s нет: %s' % (chto, p)) from None
+    if stat.S_ISLNK(s.st_mode) or not stat.S_ISREG(s.st_mode):
+        raise Zamok('%s — не обычный файл (ссылка?): %s' % (chto, p))
+    if s.st_mode & 0o022:
+        raise Zamok('%s доступен на запись не только владельцу: %s' % (chto, p))
+    with open(p, 'rb') as f:
+        return f.read()
+
+
+def kanon_podpisi(d):
+    """байты решения кнопки, которые подписывают ворота: JSON, ключи по алфавиту, без пробелов, \\n в конце"""
+    return (json.dumps(d, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8')
+
+
+def nonce_fajl(pointer):
+    return pointer + '.nonce'
+
+
+def proverit_podpis(podpis, zamok, pointer, sha, repo, now=None, run=subprocess.run):
+    """Решение кнопки `podpis` (JSON в каноническом виде) + подпись `podpis.sig` (ssh-keygen -Y sign ключом ворот):
+    подпись ключом из `zamok/allowed_signers`, ровно поля POLYA_PODPISI, действие vkl, sha снимка = --sha, SHA воркера = --repo, chat_id = `zamok/chat_id`,
+    срок не истёк и не дальше SROK_MAKS, nonce ещё не использован (`<указатель>.nonce`). → решение; иначе Zamok с причиной."""
+    if not podpis:
+        raise Zamok('нет подписи кнопки владельца (--podpis): включение на прод /try — только кнопкой «Да, выложить»')
+    allowed = os.path.join(zamok, 'allowed_signers')
+    _fajl_zamka(allowed, 'открытый ключ ворот')
+    try:
+        vladelec = int(_fajl_zamka(os.path.join(zamok, 'chat_id'), 'chat_id владельца').decode().strip())
+    except ValueError:
+        raise Zamok('chat_id владельца в %s — не число' % zamok) from None
+    try:
+        with open(podpis, 'rb') as f:
+            dannye = f.read()
+        sig_put = podpis + '.sig'
+        if os.path.islink(sig_put):
+            raise Zamok('подпись — ссылка: %s' % sig_put)
+        r = run(['ssh-keygen', '-Y', 'verify', '-f', allowed, '-I', PODPISANT, '-n', NS_PODPISI, '-s', sig_put],
+                input=dannye, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Zamok('подпись не читается или не проверяется: %s' % e) from None
+    if r.returncode:
+        raise Zamok('подпись не ключа ворот или решение изменено: %s'
+                    % ((r.stderr or b'') + (r.stdout or b'')).decode(errors='replace').strip()[-160:])
+    try:
+        d = json.loads(dannye.decode('utf-8'))
+    except ValueError:
+        raise Zamok('решение кнопки — не JSON') from None
+    if not isinstance(d, dict) or sorted(d) != sorted(POLYA_PODPISI):
+        raise Zamok('поля решения не те: %s (нужны %s)' % (sorted(d) if isinstance(d, dict) else type(d).__name__, ', '.join(POLYA_PODPISI)))
+    if d['deystvie'] != 'vkl':
+        raise Zamok('подписано действие %r, а не включение' % d['deystvie'])
+    if d['sha_snimka'] != sha:
+        raise Zamok('подписан снимок sha256 %s…, а включают %s…' % (str(d['sha_snimka'])[:12], sha[:12]))
+    if not re.fullmatch(r'[0-9a-f]{40}', str(d['sha_vorkera'])) or d['sha_vorkera'] != repo:
+        raise Zamok('подписан воркер %s, а включают с --repo %s' % (str(d['sha_vorkera'])[:12], (repo or '—')[:12]))
+    if type(d['chat_id']) is not int or d['chat_id'] != vladelec:
+        raise Zamok('подписано не из чата владельца (chat_id %s)' % d['chat_id'])
+    now = time.time() if now is None else now
+    if type(d['srok']) is not int or d['srok'] < now:
+        raise Zamok('срок подписи истёк (%s)' % d['srok'])
+    if d['srok'] - now > SROK_MAKS:
+        raise Zamok('срок подписи дальше %d ч — не принимаю' % (SROK_MAKS // 3600))
+    if not re.fullmatch(r'[0-9a-f]{32,64}', str(d['nonce'])):
+        raise Zamok('nonce не 32–64 hex')
+    try:
+        with open(nonce_fajl(pointer), encoding='utf-8') as f:
+            byli = {ln.strip() for ln in f}
+    except FileNotFoundError:
+        byli = set()
+    if d['nonce'] in byli:
+        raise Zamok('nonce %s… уже использован — повтор нажатия не принимаю' % d['nonce'][:12])
+    return d
+
+
+def potratit_nonce(pointer, nonce):
+    """до записи указателя: сбой после этого — решение потрачено, нужна новая кнопка (повтора не будет)"""
+    with open(nonce_fajl(pointer), 'a', encoding='utf-8') as f:
+        f.write(nonce + '\n')
+        f.flush()
+        os.fsync(f.fileno())
 
 
 def md5_of(p):
@@ -206,6 +311,8 @@ def main(argv=None):
     ap.add_argument('--osnovanie', default='')
     ap.add_argument('--repo', default='—', help='SHA репо снимка (для журнала)')
     ap.add_argument('--zapis', action='store_true')
+    ap.add_argument('--podpis', metavar='ФАЙЛ', help='(vkl) решение кнопки владельца (JSON) от ворот; подпись — ФАЙЛ.sig. Без неё vkl --zapis — код 4')
+    ap.add_argument('--zamok', default=ZAMOK, help=argparse.SUPPRESS)   # папка allowed_signers + chat_id (для тестов)
     ap.add_argument('--voronka', default=Z.VORONKA)
     ap.add_argument('--pointer')
     ap.add_argument('--journal')
@@ -247,6 +354,14 @@ def main(argv=None):
     old_txt = open(pointer, encoding='utf-8').read().strip().replace('\n', ' | ') if os.path.isfile(pointer) else 'нет файла'
     now = london_now()
     osn = a.osnovanie.strip()
+    reshenie, zamok_net = None, None
+    if a.mode == 'vkl' and (a.zapis or a.podpis):     # Г5: после проверок порядка, до записи; откат — без кнопки (❓ 40)
+        try:
+            reshenie = proverit_podpis(a.podpis, a.zamok, pointer, a.sha, a.repo)
+            hvost += ' · кнопка владельца: nonce %s, chat_id %s, срок %s' % (reshenie['nonce'], reshenie['chat_id'],
+                                                                           time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(reshenie['srok'])))
+        except Zamok as e:
+            zamok_net = str(e)
     if a.mode == 'vkl':
         cmd = '%s -I %s otkat --snap %s --sha %s --osnovanie %s --zapis' % (shlex.quote(sys.executable), shlex.quote(me), shlex.quote(a.otkat_snap), a.otkat_sha, shlex.quote('откат'))
         line = ('- %s (Лондон) · ВКЛЮЧЕНИЕ · снимок %s (файлов %d) · SHA репо %s · sha256(SHA256SUMS) %s · основание: %s · указатель до: md5 %s (%s) · '
@@ -255,7 +370,7 @@ def main(argv=None):
     else:
         line = ('- %s (Лондон) · ОТКАТ · снимок %s (файлов %d) · sha256(SHA256SUMS) %s · основание: %s · указатель до: md5 %s (%s)'
                 % (now, rel, n, a.sha, osn or '—', before, old_txt))
-    go = a.zapis and bool(osn)
+    go = a.zapis and bool(osn) and zamok_net is None
     print('%s: указатель %s\n  было: md5 %s · %s\n  станет: %s | %s\n  снимок сверен целиком: %d файлов%s\n  журнал %s:\n%s'
           % ('ЗАПИСЫВАЮ' if go else 'СУХО (ничего не пишу)', pointer, before, old_txt, rel, a.sha, n,
              (' · откат-снимок сверен целиком' if otk else ''), journal, line))
@@ -264,8 +379,13 @@ def main(argv=None):
     if a.zapis and not osn:
         print('ОТКАЗ · запись без --osnovanie (слово владельца/директора для журнала) не делаю')
         return 3
+    if zamok_net:
+        print('ОТКАЗ (код 4) · %s — указатель не пишу' % zamok_net)
+        return 4
     if not go:
         return 0
+    if reshenie:
+        potratit_nonce(pointer, reshenie['nonce'])
     with open(pointer + '.new', 'w', encoding='utf-8') as f:
         f.write('%s\n%s\n' % (rel, a.sha))
     os.replace(pointer + '.new', pointer)

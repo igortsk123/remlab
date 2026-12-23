@@ -127,6 +127,10 @@ def proverki(tmp):
     ps = (REPO / 'tools/ops/prompt_swap.py').read_text(encoding='utf-8')
     check("if kto == 'opus':" in ps and "'--prompt-sha', P['sha256']" in ps, 'prompt_swap передаёт --prompt-sha для Opus')
     check("'--prompt-sha'" in (REPO / 'tools/ops/zhivoy_set.py').read_text(encoding='utf-8'), 'zhivoy_set знает --prompt-sha')
+    # Z101 Г5: замена, меняющая снимок /try, пишет только с подписью кнопки — передаёт её zhivoy_set и без неё стопорит до записи и коммита
+    check("cmd += ['--podpis', a.podpis]" in ps and "if nashi and a.zapis and not getattr(a, 'podpis', None):" in ps
+          and ps.index("if nashi and a.zapis and not getattr(a, 'podpis', None):") < ps.index("git(koren, 'add', '--', *sorted(P['fajly']))"),
+          'prompt_swap: --podpis передаётся, без него --zapis с заменой снимка — СТОП до записи')
 
 
 if __name__ == '__main__':

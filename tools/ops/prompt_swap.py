@@ -5,6 +5,7 @@
   ~/venvs/scout/bin/python tools/ops/prompt_swap.py --gemini <файл> --zapis --osnovanie "TG 4511" [--push]
   ключи: --versiya v5 (иначе берётся из имени файла) · --zadanie <папка задания /try для дыма>. Один запуск — один промпт.
   ОТКАТ — той же командой с прежней версией из каталога: --opus tools/floorplan/prompty/opus/v3.md --zapis --osnovanie "откат"
+  Z101 Г5: если меняется снимок /try (Opus), --zapis — только с --podpis <решение кнопки владельца> (иначе СТОП до записи; zhivoy_set без неё — код 4).
 
 ШАГИ. 1) файл проверен (не пуст, есть то, без чего код не разберёт ответ), версия свободна; 2) кандидат снимка = SHA ЖИВОГО снимка + только файлы промптов
 (git commit-tree, рабочая копия не меняется) → make_snapshot_sha; чужие правки main с промптом на сайт не уезжают; 3) кандидат против живого: отличаться вправе
@@ -346,10 +347,15 @@ def zamena(a):
                '--osnovanie', a.osnovanie.strip() or 'сухой прогон', '--voronka', voronka, '--pointer', pointer, '--journal', journal]
         if kto == 'opus':
             cmd += ['--prompt-sha', P['sha256']]                       # замена заявлена: sha256 нового текста; без него zhivoy_set видит откат промпта и стопорит
+        if getattr(a, 'podpis', None):
+            cmd += ['--podpis', a.podpis]                              # Z101 Г5: решение кнопки владельца — zhivoy_set проверит и в сухом прогоне
         return zapusk(cmd + (['--zapis'] if zapis else []), 'zhivoy_set')
 
+    if nashi and a.zapis and not getattr(a, 'podpis', None):          # Г5: без кнопки zhivoy_set vkl --zapis даст код 4 — не коммитить зря
+        raise Stop('снимок /try меняется (%s): включение на прод — только с подписью кнопки владельца (--podpis), Z101 Г5. Без --zapis — сухой прогон'
+                   % ', '.join(nashi))
     if nashi:
-        vkl(False)                                                    # договор «репо ↔ снимок» и сверка — до любой записи
+        vkl(False)                                                  # договор «репо ↔ снимок» и сверка — до любой записи
         skazat('zhivoy_set (проверка): сходится')
     otkat = 'prompt_swap.py --%s %s/%s/%s.md --zapis --osnovanie "откат"%s' % (kto, KATALOG_REPO, kto, P['staraya'], ' --private-repo %s' % koren if base_priv else '')
     if not a.zapis:
@@ -399,6 +405,7 @@ def main(argv=None):
     ap.add_argument('--versiya')
     ap.add_argument('--zapis', action='store_true')
     ap.add_argument('--osnovanie', default='')
+    ap.add_argument('--podpis', metavar='ФАЙЛ', help='Z101 Г5: решение кнопки владельца (JSON + ФАЙЛ.sig) для zhivoy_set vkl; без него --zapis с заменой снимка — СТОП')
     ap.add_argument('--push', action='store_true')
     ap.add_argument('--zadanie')
     ap.add_argument('--repo', default=ROOT)

@@ -2,9 +2,14 @@
 Договор «репо ↔ снимок» в большинстве проверок подменён (мир из трёх файлов договору не отвечает); настоящий договор — на подставном снимке в конце.
 Запуск: `python -m pytest tools/ops/tests/test_zhivoy_set.py -q -p no:cacheprovider`."""
 import hashlib
+import itertools
+import json
 import os
+import secrets
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -38,25 +43,82 @@ def mk_snap(d, files):
 
 
 OBSHCHIE = {'put.py': "ROOT = '{SAM}'\n", 'imya.sh': 'SNAP=versii-kandidat/{IMYA}\n', 'sub/same.txt': 's\n'}
+REPO_SHA = '3cb01a94e' + '0' * 31          # SHA воркера (полный): его подписывает кнопка
+VLADELEC = 424242                           # тестовый chat_id владельца (не настоящий)
+_nomer = itertools.count()
+
+
+def _klyuch(d, imya):
+    subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', imya, '-f', str(d / imya)], check=True, capture_output=True)
+    return d / imya
+
+
+def _zamok(d, klyuch, chat=VLADELEC):
+    """папка как /etc/remlab-zhivoy: allowed_signers (открытый ключ ворот) + chat_id; обычные файлы 0644"""
+    d.mkdir()
+    pub = Path(str(klyuch) + '.pub').read_text().split()
+    (d / 'allowed_signers').write_text('%s namespaces="%s" %s %s\n' % (ZS.PODPISANT, ZS.NS_PODPISI, pub[0], pub[1]))
+    (d / 'chat_id').write_text('%d\n' % chat)
+    for p in d.iterdir():
+        p.chmod(0o644)
+    return d
+
+
+@pytest.fixture(scope='session')
+def vorota(tmp_path_factory):
+    """тестовый ключ «ворот» — только во временной папке; настоящий /etc/remlab-zhivoy тесты не читают (кроме проверки изоляции)"""
+    if shutil.which('ssh-keygen') is None:
+        return None
+    d = tmp_path_factory.mktemp('vorota')
+    k = _klyuch(d, 'vorota_ed25519')
+    return {'klyuch': k, 'zamok': _zamok(d / 'zamok', k), 'papka': d}
+
+
+def podpisat(vor, klyuch=None, ns=ZS.NS_PODPISI, **izm):
+    """решение кнопки, как его подпишут ворота: JSON канонический + .sig → путь"""
+    vt = vor['vorota']
+    if vt is None:
+        pytest.skip('нужен ssh-keygen')
+    d = {'deystvie': 'vkl', 'sha_snimka': vor['sha_new'], 'sha_vorkera': REPO_SHA, 'nonce': secrets.token_hex(16),
+         'srok': int(time.time()) + 3600, 'chat_id': VLADELEC}
+    d.update(izm)
+    d = {k: v for k, v in d.items() if v is not ...}
+    dannye = ZS.kanon_podpisi(d)
+    put = vor['v'].parent / ('reshenie-%d.json' % next(_nomer))
+    put.write_bytes(dannye)
+    r = subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-n', ns, '-f', str(klyuch or vt['klyuch'])], input=dannye, capture_output=True)
+    assert r.returncode == 0, r.stderr
+    Path(str(put) + '.sig').write_bytes(r.stdout)
+    return put
 
 
 @pytest.fixture
-def vor(tmp_path, monkeypatch):
+def vor(tmp_path, monkeypatch, vorota):
     monkeypatch.delenv('ZHIVOY_FILE', raising=False)
     monkeypatch.setattr(ZS.SD, 'proverit', lambda **kw: {'rc': 0, 'oshibki': [], 'ne_prochitano': [], 'zametki': [], 'snimok': None})
     v = tmp_path / 'voronka'
     sha_old = mk_snap(v / OLD, dict(OBSHCHIE, **{'a.py': 'x = 1\n', 'b.txt': 'b\n', 'SNIMOK.md': 'шапка старой\n'}))
     sha_new = mk_snap(v / NEW, dict(OBSHCHIE, **{'a.py': 'x = 2\n', 'c.txt': 'c\n', 'SNIMOK.md': 'шапка новой\n', 'MANIFEST.md': 'm\n'}))
     (v / 'ZHIVOY').write_text('%s\n%s\n' % (OLD, sha_old), encoding='utf-8')
-    return {'v': v, 'sha_old': sha_old, 'sha_new': sha_new, 'ptr': v / 'ZHIVOY', 'jr': v / 'ZHIVOY-ZHURNAL.md'}
+    return {'v': v, 'sha_old': sha_old, 'sha_new': sha_new, 'ptr': v / 'ZHIVOY', 'jr': v / 'ZHIVOY-ZHURNAL.md', 'vorota': vorota}
 
 
-def vkl_args(vor, *extra, osn='TG 2034 тест', menyayu=OTLICHIYA):
-    a = ['vkl', '--voronka', str(vor['v']), '--snap', NEW, '--sha', vor['sha_new'], '--otkat-snap', OLD, '--otkat-sha', vor['sha_old'], '--repo', '3cb01a94e']
+def vkl_args(vor, *extra, osn='TG 2034 тест', menyayu=OTLICHIYA, podpis='sama', zamok='test'):
+    """podpis: 'sama' — к --zapis тестовая подпись кнопки (старые сценарии записи); None — без подписи; путь — эта.
+    zamok: 'test' — временная папка ключа ворот; None — не задавать (берётся настоящий ZS.ZAMOK); путь — этот."""
+    a = ['vkl', '--voronka', str(vor['v']), '--snap', NEW, '--sha', vor['sha_new'], '--otkat-snap', OLD, '--otkat-sha', vor['sha_old'], '--repo', REPO_SHA]
     if osn is not None:
         a += ['--osnovanie', osn]
     if menyayu is not None:
         a += ['--menyayu', menyayu]
+    if zamok == 'test':
+        a += ['--zamok', str(vor['vorota']['zamok']) if vor['vorota'] else '/nonexistent-zamok']
+    elif zamok is not None:
+        a += ['--zamok', str(zamok)]
+    if podpis == 'sama' and '--zapis' in extra:
+        a += ['--podpis', str(podpisat(vor))]
+    elif podpis not in ('sama', None):
+        a += ['--podpis', str(podpis)]
     return a + list(extra)
 
 
@@ -204,6 +266,8 @@ def test_vkl_pishet_ukazatel_i_zhurnal(vor, capsys):
     assert jt.count('\n') == 1 and all(x in jt for x in ('ВКЛЮЧЕНИЕ', vor['sha_new'], '3cb01a94e', 'TG 2034 тест', 'указатель до: md5 ' + old_md5, 'otkat', OLD, vor['sha_old']))
     assert 'против живого 20261201-0400-old — изменены: a.py; новые: c.txt; пропали: b.txt' in jt and 'договор снимка: сходится' in jt
     assert not os.path.exists(str(vor['ptr']) + '.new')
+    nonce = (vor['ptr'].parent / 'ZHIVOY.nonce').read_text(encoding='utf-8').split()
+    assert len(nonce) == 1 and ('кнопка владельца: nonce %s, chat_id %d' % (nonce[0], VLADELEC)) in jt
 
 
 def test_otkat_po_komande_iz_zhurnala_nastoyashchim_processom(vor):
@@ -290,7 +354,7 @@ TEKST_NOVYJ = 'промпт v-новый\n'
 
 
 @pytest.fixture
-def vor_prompt(tmp_path, monkeypatch):
+def vor_prompt(tmp_path, monkeypatch, vorota):
     """мир как vor, но в обоих снимках есть промпт чтения, в кандидате — другой текст (откат или замена); временные папки, живой ZHIVOY не трогаем"""
     monkeypatch.delenv('ZHIVOY_FILE', raising=False)
     monkeypatch.setattr(ZS.SD, 'proverit', lambda **kw: {'rc': 0, 'oshibki': [], 'ne_prochitano': [], 'zametki': [], 'snimok': None})
@@ -298,7 +362,7 @@ def vor_prompt(tmp_path, monkeypatch):
     sha_old = mk_snap(v / OLD, dict(OBSHCHIE, **{'a.py': 'x = 1\n', PROMPT: 'промпт v-прежний\n'}))
     sha_new = mk_snap(v / NEW, dict(OBSHCHIE, **{'a.py': 'x = 1\n', PROMPT: TEKST_NOVYJ}))
     (v / 'ZHIVOY').write_text('%s\n%s\n' % (OLD, sha_old), encoding='utf-8')
-    return {'v': v, 'sha_old': sha_old, 'sha_new': sha_new, 'ptr': v / 'ZHIVOY', 'jr': v / 'ZHIVOY-ZHURNAL.md'}
+    return {'v': v, 'sha_old': sha_old, 'sha_new': sha_new, 'ptr': v / 'ZHIVOY', 'jr': v / 'ZHIVOY-ZHURNAL.md', 'vorota': vorota}
 
 
 def test_prompt_drugoj_bez_klyucha_otkaz_nazyvaet_fajl(vor_prompt, capsys):
@@ -333,3 +397,134 @@ def test_prompt_propal_v_kandidate_otkaz(vor_prompt, capsys):
     a[a.index('--sha') + 1] = sha
     assert ZS.main(a) == 1
     assert 'файла нет' in capsys.readouterr().out
+
+
+# ── Z101 Г5: подпись кнопки владельца — без неё vkl --zapis код 4 ──
+
+def nonce_net(vor):
+    return not (vor['ptr'].parent / 'ZHIVOY.nonce').exists()
+
+
+def test_g5_zapis_bez_podpisi_kod4(vor, capsys):
+    assert ZS.main(vkl_args(vor, '--zapis', podpis=None)) == 4
+    out = capsys.readouterr().out
+    assert 'ОТКАЗ (код 4)' in out and 'нет подписи кнопки владельца' in out and 'ГОТОВО' not in out
+    assert ne_zapisano(vor) and nonce_net(vor)
+
+
+def test_g5_suho_bez_podpisi_kak_ranshe(vor):
+    assert ZS.main(vkl_args(vor, podpis=None)) == 0 and ne_zapisano(vor)
+
+
+@pytest.mark.parametrize('izm,prichina', [
+    ({'chat_id': VLADELEC + 1}, 'не из чата владельца'),
+    ({'chat_id': str(VLADELEC)}, 'не из чата владельца'),
+    ({'srok': int(time.time()) - 5}, 'срок подписи истёк'),
+    ({'srok': int(time.time()) + 40 * 3600}, 'дальше 36 ч'),
+    ({'srok': float(int(time.time()) + 600)}, 'срок'),
+    ({'sha_snimka': '1' * 64}, 'подписан снимок'),
+    ({'sha_vorkera': 'f' * 40}, 'подписан воркер'),
+    ({'deystvie': 'otkat'}, 'не включение'),
+    ({'lishnee': 1}, 'поля решения не те'),
+    ({'nonce': ...}, 'поля решения не те'),
+    ({'nonce': 'не-hex'}, 'nonce не'),
+])
+def test_g5_ne_ta_podpis_kod4(vor, capsys, izm, prichina):
+    p = podpisat(vor, **izm)
+    assert ZS.main(vkl_args(vor, '--zapis', podpis=p)) == 4
+    out = capsys.readouterr().out
+    assert 'ОТКАЗ (код 4)' in out and prichina in out, out[-400:]
+    assert ne_zapisano(vor) and nonce_net(vor)
+
+
+def test_g5_chuzhoj_klyuch_prostranstvo_i_pravka_kod4(vor, tmp_path, capsys):
+    if vor['vorota'] is None:
+        pytest.skip('нужен ssh-keygen')
+    chuzhoj = _klyuch(tmp_path, 'chuzhoj_ed25519')
+    for p in (podpisat(vor, klyuch=chuzhoj), podpisat(vor, ns='file')):
+        assert ZS.main(vkl_args(vor, '--zapis', podpis=p)) == 4
+        assert 'подпись не ключа ворот' in capsys.readouterr().out
+    p = podpisat(vor)
+    p.write_bytes(p.read_bytes().replace(REPO_SHA.encode(), b'4' * 40))       # решение поправили после подписи
+    assert ZS.main(vkl_args(vor, '--zapis', '--repo', '4' * 40, podpis=p)) == 4
+    assert 'подпись не ключа ворот' in capsys.readouterr().out
+    assert ne_zapisano(vor) and nonce_net(vor)
+
+
+def test_g5_povtor_nonce_kod4(vor, capsys):
+    p = podpisat(vor)
+    assert ZS.main(vkl_args(vor, '--zapis', podpis=p)) == 0
+    vor['ptr'].write_text('%s\n%s\n' % (OLD, vor['sha_old']), encoding='utf-8')    # вернули живой — то же нажатие ещё раз
+    assert ZS.main(vkl_args(vor, '--zapis', podpis=p)) == 4
+    assert 'уже использован' in capsys.readouterr().out
+    assert vor['ptr'].read_text(encoding='utf-8') == '%s\n%s\n' % (OLD, vor['sha_old'])
+
+
+@pytest.mark.parametrize('chto,kod', [('osn', 3), ('menyayu', 3), ('sha', 1), ('dogovor', 1)])
+def test_g5_kod4_posle_proverok_poryadka(vor, capsys, monkeypatch, chto, kod):
+    """порядок (план Z101 Г5, поправка 11): --osnovanie, договор, --prompt-sha, --menyayu, sha снимка — раньше кода 4"""
+    kw = {'osn': None} if chto == 'osn' else {'menyayu': None} if chto == 'menyayu' else {}
+    a = vkl_args(vor, '--zapis', podpis=None, **kw)
+    if chto == 'sha':
+        a[a.index('--sha') + 1] = '1' * 64
+    if chto == 'dogovor':
+        monkeypatch.setattr(ZS.SD, 'proverit', lambda **kw: {'rc': 1, 'oshibki': ['x'], 'ne_prochitano': [], 'zametki': []})
+    assert ZS.main(a) == kod
+    assert 'код 4' not in capsys.readouterr().out and ne_zapisano(vor)
+
+
+def test_g5_izolyaciya_testovoj_podpisi(vor, capsys):
+    """тестовая подпись годится только с тестовой папкой ключа: с настоящим замком (ZS.ZAMOK) — код 4, указатель не тронут"""
+    assert ZS.ZAMOK == '/etc/remlab-zhivoy'
+    p = podpisat(vor)
+    assert ZS.main(vkl_args(vor, '--zapis', podpis=p, zamok=None)) == 4
+    assert 'ОТКАЗ (код 4)' in capsys.readouterr().out and ne_zapisano(vor) and nonce_net(vor)
+
+
+def test_g5_fajly_zamka_ssylka_i_obshchaya_zapis_kod4(vor, tmp_path, capsys):
+    if vor['vorota'] is None:
+        pytest.skip('нужен ssh-keygen')
+    z = _zamok(tmp_path / 'z2', vor['vorota']['klyuch'])
+    (z / 'allowed_signers').chmod(0o666)
+    assert ZS.main(vkl_args(vor, '--zapis', zamok=z)) == 4
+    assert 'на запись не только владельцу' in capsys.readouterr().out
+    z3 = tmp_path / 'z3'
+    z3.mkdir()
+    (z3 / 'allowed_signers').symlink_to(vor['vorota']['zamok'] / 'allowed_signers')
+    (z3 / 'chat_id').write_text('%d\n' % VLADELEC)
+    (z3 / 'chat_id').chmod(0o644)
+    assert ZS.main(vkl_args(vor, '--zapis', zamok=z3)) == 4
+    assert 'не обычный файл' in capsys.readouterr().out
+    p = podpisat(vor)
+    os.replace(str(p) + '.sig', str(p) + '.sig-nastoyashchaya')
+    os.symlink(str(p) + '.sig-nastoyashchaya', str(p) + '.sig')
+    assert ZS.main(vkl_args(vor, '--zapis', podpis=p)) == 4
+    assert 'подпись — ссылка' in capsys.readouterr().out
+    assert ne_zapisano(vor) and nonce_net(vor)
+
+
+def test_g5_suho_proveryaet_podpis_i_ne_tratit_nonce(vor, capsys):
+    assert ZS.main(vkl_args(vor, podpis=podpisat(vor, chat_id=1))) == 4
+    assert ZS.main(vkl_args(vor, podpis=podpisat(vor))) == 0
+    assert 'кнопка владельца: nonce' in capsys.readouterr().out and nonce_net(vor) and ne_zapisano(vor)
+
+
+def test_g5_nonce_tratitsya_do_zapisi_ukazatelya(vor, monkeypatch):
+    """сбой между nonce и указателем: решение потрачено, указатель прежний — повтора того же нажатия не будет"""
+    p = podpisat(vor)
+    nonce = json.loads(p.read_bytes())['nonce']
+
+    def sboj(*a, **kw):
+        raise OSError('сбой диска')
+
+    monkeypatch.setattr(ZS.os, 'replace', sboj)
+    with pytest.raises(OSError):
+        ZS.main(vkl_args(vor, '--zapis', podpis=p))
+    assert (vor['ptr'].parent / 'ZHIVOY.nonce').read_text(encoding='utf-8') == nonce + '\n'
+    assert vor['ptr'].read_text(encoding='utf-8') == '%s\n%s\n' % (OLD, vor['sha_old'])
+
+
+def test_g5_otkat_bez_podpisi(vor):
+    assert ZS.main(vkl_args(vor, '--zapis')) == 0
+    assert ZS.main(['otkat', '--voronka', str(vor['v']), '--snap', OLD, '--sha', vor['sha_old'], '--osnovanie', 'откат', '--zapis',
+                    '--zamok', '/nonexistent-zamok']) == 0
