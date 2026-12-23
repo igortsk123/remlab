@@ -208,6 +208,22 @@ def vhod_prosrochen(parsed, stderr=''):
     return None
 
 
+# Подписка учётки не работает (не оплачена): «Claude Code can't use your Claude subscription, usually because a payment is past due» (23.12: algor, два тура владельца упали,
+# перебор такой ответ не узнавал и отдавал заказчику). Не лимит и не сбой задания: учётка уходит в карантин, вызов — на следующую.
+PLATEZH_RX = re.compile(r"(payment is past due|past due|can.?t use your claude subscription|cannot use your claude subscription|subscription (has )?(expired|ended|lapsed|is inactive)|credit balance is too low)", re.I)
+
+
+def platezh_prosrochen(parsed, stderr=''):
+    """Текст про неоплаченную подписку учётки (ошибка результата или stderr при оборванной программе) или None."""
+    res = (parsed or {}).get('result') or {}
+    txt = str(res.get('result') or '') if (not res or res.get('is_error')) else ''
+    for s in (txt, stderr if not res else ''):
+        m = PLATEZH_RX.search(s or '')
+        if m:
+            return (s or '').strip()[:200]
+    return None
+
+
 def limit_hit(parsed):
     """Признак лимита подписки: статус события лимита не allowed*, либо ошибка результата с текстом про лимит."""
     r = parsed.get('rate') or {}

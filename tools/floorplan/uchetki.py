@@ -147,6 +147,70 @@ def hvost(s) -> str:
     return '%s\n…[пропущено %d знаков]…\n%s' % (s[:GOLOVA_ZNAKOV], len(s) - GOLOVA_ZNAKOV - KONEC_ZNAKOV, s[-KONEC_ZNAKOV:])
 
 
+# ── карантин учётки (владелец TG 4826, 23.12: «балансировщик должен переключать в случае ЛЮБОЙ ошибки на другую учётку») ───────────────────────
+# Любая неудача вызова — следующая учётка в этом же вызове (run_claude). Карантин — чтобы следующие вызовы не начинались с заведомо мёртвой: ставится сразу при «подписка не оплачена»
+# и после неудачи, если ДРУГАЯ учётка этот же вызов выполнила (значит, виновата учётка, а не запрос). Нет ни одной вне карантина — пробуем и те, что в нём (вдруг ожили).
+KARANTIN_TTL_MIN_DEFAULT = 30
+KARANTIN_SKIP = 'карантин'
+
+
+def karantin_file() -> str:
+    return os.path.join(os.path.dirname(os.path.expanduser(os.environ.get('UCHETKI_LOG') or LOG_DEFAULT)), 'karantin.json')
+
+
+def karantin_read() -> dict:
+    try:
+        with open(karantin_file(), encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def karantin_write(d: dict) -> None:
+    path = karantin_file()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(path + '.tmp', path)
+    except OSError as e:
+        sys.stderr.write('uchetki: карантин не записан: %s\n' % e)
+
+
+def karantin_ttl(rules: dict) -> float:
+    try:
+        return float(rules.get('karantin_min', KARANTIN_TTL_MIN_DEFAULT)) * 60
+    except (TypeError, ValueError):
+        return KARANTIN_TTL_MIN_DEFAULT * 60.0
+
+
+def karantin_marked(rules: dict, now: float) -> dict:
+    """{имя учётки: {'t', 'why'}} — кто в карантине, срок ещё не вышел."""
+    ttl = karantin_ttl(rules)
+    return {k: v for k, v in karantin_read().items() if isinstance(v, dict) and now - float(v.get('t') or 0) < ttl}
+
+
+def karantin_clear(name: str) -> None:
+    d = karantin_read()
+    if name in d:
+        del d[name]
+        karantin_write(d)
+
+
+def karantin_mark(name: str, why: str, rules: dict, now: float | None = None, alarm: bool = False) -> bool:
+    """Учётку — в карантин на `karantin_min` минут с причиной. alarm — ещё и строка директору (не чаще раза в час на учётку). → была ли отправлена тревога."""
+    now = time.time() if now is None else now
+    d = karantin_read()
+    old = d.get(name) if isinstance(d.get(name), dict) else {}
+    trevoga = alarm and now - float(old.get('trevoga') or 0) >= VHOD_TREVOGA_RAZ_S
+    d[name] = {'t': now, 'why': str(why)[:200], 'trevoga': now if trevoga else old.get('trevoga')}
+    karantin_write(d)
+    if trevoga:
+        vhod_alarm('[%s UTC] учётка %s: %s — в карантин на %d мин, вызовы идут на остальные' % (time.strftime('%Y-%m-%d %H:%M', time.gmtime(now)), name, why, karantin_ttl(rules) // 60))
+    return trevoga
+
+
 # ── правила ────────────────────────────────────────────────────────────────────────────────────────────────
 
 def load_rules(path: str | None = None) -> dict:
@@ -296,6 +360,14 @@ def pick(rules: dict | None = None, env=None, run=subprocess.run, now: float | N
         if name in order:
             order.remove(name)
             skipped[name] = '%s (с %s UTC)' % (VHOD_SKIP, time.strftime('%H:%M', time.gmtime(t)))
+    kar = karantin_marked(rules, now)                   # карантин (любая прочая неудача): не берём, пока есть из кого выбрать; нет никого — пробуем и их
+    if kar and order:
+        vne = [n for n in order if n not in kar]
+        if vne:
+            for n in order:
+                if n in kar:
+                    skipped[n] = '%s: %s (с %s UTC)' % (KARANTIN_SKIP, kar[n].get('why') or 'сбой', time.strftime('%H:%M', time.gmtime(float(kar[n]['t']))))
+            order = vne
     blocked = not order
     best = blocked_best(states, th) if blocked else next(s for s in states if s['name'] == order[0])
     return {'order': order, 'best': best, 'skipped': skipped, 'zapasy': zapasy(states), 'states': states, 'blocked': blocked}
@@ -355,11 +427,13 @@ def _die_with_parent():
 
 
 def attempt_kind(acct: dict, p, oa) -> str:
-    """Итог одной попытки: 'ok' | 'vhod' (вход учётки просрочен — помечаем, идём дальше) | 'limit' (лимит подписки — идём дальше) | 'transport' (ssh не дошёл — идём дальше)
-    | 'fail' (прочий сбой — отдаём потребителю как есть)."""
+    """Итог одной попытки: 'ok' | 'vhod' (вход учётки просрочен) | 'platezh' (подписка не оплачена — карантин) | 'limit' (лимит подписки) | 'transport' (ssh не дошёл)
+    | 'fail' (прочий сбой). Всё, кроме 'ok', — следующая учётка (владелец TG 4826: любая ошибка → другая учётка)."""
     parsed = oa.parse_stream(p.stdout)
     if oa.vhod_prosrochen(parsed, p.stderr):
         return 'vhod'
+    if oa.platezh_prosrochen(parsed, p.stderr):
+        return 'platezh'
     if oa.limit_hit(parsed):
         return 'limit'
     if not parsed['result'] and oa.LIMIT_RX.search(p.stderr or ''):
@@ -369,6 +443,15 @@ def attempt_kind(acct: dict, p, oa) -> str:
     if p.returncode != 0 or not parsed['result'] or parsed['result'].get('is_error'):
         return 'fail'
     return 'ok'
+
+
+def prichina(p, oa) -> str:
+    """Короткая причина неудачной попытки: текст ошибки результата или конец stderr (без запроса и ключей)."""
+    parsed = oa.parse_stream(p.stdout)
+    res = parsed['result'] or {}
+    txt = str(res.get('result') or '') if res.get('is_error') else ''
+    txt = txt or (p.stderr or '').strip()[-200:] or 'rc=%s без ответа' % p.returncode
+    return ' '.join(txt.split())[:200]
 
 
 def zapustit(acct: dict, args: list[str], rules: dict, env, run, **kw) -> tuple:
@@ -423,20 +506,34 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
         a = by[name]
         q, mimo, why = zapustit(a, args, rules, env, run, input=data, capture_output=True, text=True, timeout=None, preexec_fn=_die_with_parent)
         if q is None:
-            tries.append({'uchetka': name, 'itog': 'net_programmy', 'rc': None, 'zapuskov': mimo, 'oshibka': why})
+            tries.append({'uchetka': name, 'itog': 'net_programmy', 'rc': None, 'zapuskov': mimo, 'oshibka': why, 'prichina': 'программа claude не запустилась'})
             continue
         p, vzyata = q, name
         kind = attempt_kind(a, p, oa)
         tries.append(dict({'uchetka': name, 'itog': kind, 'rc': p.returncode}, **({'ne_zapuskalas': mimo, 'oshibka': why} if mimo else {})))
+        if kind != 'ok':
+            tries[-1]['prichina'] = prichina(p, oa)
         if kind == 'vhod':                             # вход просрочен: пометка до конца действия, тревога директору, сразу следующая учётка
             tries[-1]['trevoga'] = vhod_mark(name, rules, now)
+        elif kind == 'platezh':                        # подписка не оплачена (23.12, algor): карантин сразу, тревога директору, следующая учётка
+            tries[-1]['trevoga'] = karantin_mark(name, 'подписка не оплачена (past due)', rules, now, alarm=True)
         elif kind == 'ok':
             vhod_clear(name)
-        if kind in ('ok', 'fail'):
+            karantin_clear(name)
+            for t in tries[:-1]:                       # ответила другая учётка → прочий сбой прежних — их беда, а не запроса: в карантин (запрос-виновник карантина не получает)
+                if t['itog'] == 'fail':
+                    t['karantin'] = True
+                    karantin_mark(t['uchetka'], t['prichina'], rules, now)
             break
     rec.update(выбрана=vzyata, попытки=tries)
-    if tries and tries[-1]['itog'] == 'vhod':          # дошли до конца списка, и последняя тоже с просроченным входом: понятный отказ (как «учётки нет» — /try пойдёт на шлюз Vercel)
-        why = 'вход просрочен у учёток: %s (нужен новый вход)' % ', '.join(t['uchetka'] for t in tries if t['itog'] == 'vhod')
+    bad = [t for t in tries if t['itog'] != 'ok']
+    svodka = '; '.join('%s — %s' % (t['uchetka'], t.get('prichina') or t['itog']) for t in bad)       # какая учётка и почему пропущена: в stderr потребителю (его журнал) и в журнал выбора
+    if bad:
+        rec['пропущены_в_вызове'] = svodka
+    if tries and tries[-1]['itog'] in ('vhod', 'platezh') and not any(t['itog'] == 'ok' for t in tries):   # дошли до конца списка, последняя тоже мёртвая: понятный отказ (как «учётки нет» — /try пойдёт на шлюз Vercel)
+        vh = [t['uchetka'] for t in tries if t['itog'] == 'vhod']
+        pl = [t['uchetka'] for t in tries if t['itog'] == 'platezh']
+        why = '; '.join(x for x in ('вход просрочен у учёток: %s (нужен новый вход)' % ', '.join(vh) if vh else '', 'подписка не оплачена у учёток: %s' % ', '.join(pl) if pl else '') if x)
         rec['ошибка'] = why
         journal(rec)
         ev = {'type': 'uchetka', 'uchetka': None, 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': tries}
@@ -449,7 +546,10 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
         return 1, json.dumps({'type': 'result', 'is_error': True, 'result': why}, ensure_ascii=False) + '\n' + json.dumps(ev, ensure_ascii=False) + '\n', why
     journal(rec)
     out = p.stdout or ''
-    return p.returncode, out + ('' if out.endswith('\n') or not out else '\n') + json.dumps(ev, ensure_ascii=False) + '\n', p.stderr or ''
+    err = p.stderr or ''
+    if bad:                                            # потребитель кладёт stderr в свой журнал / текст отказа: видно, какие учётки пропущены и почему
+        err = (err + ('' if err.endswith('\n') or not err else '\n') + 'uchetki: пропущены в этом вызове — %s; ответила: %s' % (svodka, vzyata if tries[-1]['itog'] == 'ok' else 'никто'))
+    return p.returncode, out + ('' if out.endswith('\n') or not out else '\n') + json.dumps(ev, ensure_ascii=False) + '\n', err
 
 
 def run_plain(args: list[str], rules: dict | None = None, env=None, run=subprocess.run) -> tuple[int, str, str]:

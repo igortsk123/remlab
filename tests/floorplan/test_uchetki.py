@@ -201,7 +201,7 @@ def test_limit_text_on_stderr_and_result_error_go_to_next():
     assert rc == 0 and [c[0] for c in f.calls] == ['a', 'b', 'c']
 
 
-def test_ssh_transport_failure_goes_to_next_but_plain_failure_does_not():
+def test_ssh_transport_failure_and_plain_failure_both_go_to_next():
     down = SimpleNamespace(returncode=255, stdout='', stderr='ssh: connect to host: Connection refused')
     f = Fake({'a': (1, FUT, 1, FUT2), 'b': (2, FUT, 1, FUT2)}, {'a': down, 'b': ok_out})
     rc, out, _ = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW)
@@ -209,7 +209,7 @@ def test_ssh_transport_failure_goes_to_next_but_plain_failure_does_not():
     crash = SimpleNamespace(returncode=7, stdout='', stderr='boom')
     f = Fake({'a': (1, FUT, 1, FUT2), 'b': (2, FUT, 1, FUT2)}, {'a': crash, 'b': ok_out})
     rc, out, err = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW)
-    assert rc == 7 and err == 'boom' and [c[0] for c in f.calls] == ['a']                         # прочий сбой — потребителю как есть (его повтор/счёт отказов), не перебор
+    assert rc == 0 and [c[0] for c in f.calls] == ['a', 'b']                                      # владелец TG 4826: ЛЮБАЯ ошибка — на другую учётку (раньше прочий сбой отдавался потребителю)
 
 
 def test_all_accounts_hit_limit_returns_limit_to_consumer():
@@ -382,6 +382,8 @@ if mode == 'sleep':
     import time
     time.sleep(60)
 print(json.dumps({'type': 'system', 'subtype': 'init', 'apiKeySource': 'none'}))
+if mode == 'platezh':
+    print(json.dumps({'type': 'result', 'is_error': True, 'result': "Claude Code can't use your Claude subscription, usually because a payment is past due. Update your payment method"})); sys.exit(1)
 if mode == 'limit':
     print(json.dumps({'type': 'rate_limit_event', 'rate_limit_info': {'status': 'rejected', 'resetsAt': 1796295600, 'rateLimitType': 'five_hour'}}))
     print(json.dumps({'type': 'result', 'is_error': True, 'result': 'x'})); sys.exit(1)
@@ -565,7 +567,8 @@ def test_program_own_failure_is_not_repeated(e2e, pauzy):
     c = e2e.tmp / 'pak' / 'claude'
     c.write_text('#!/bin/sh\necho x >> %s/count\nexit 127\n' % c.parent)                          # программа ЕСТЬ и сама вышла с ошибкой (локальная учётка)
     rc, _, _ = U.run_claude(['-p'], OTVET)
-    assert rc == 127 and pauzy.spali == [] and (c.parent / 'count').read_text().split() == ['x'] and not (e2e.tmp / 'alg' / 'count').exists()
+    assert rc == 0 and pauzy.spali == [] and (c.parent / 'count').read_text().split() == ['x']      # на той же учётке не повторяется (без пауз), вызов идёт на следующую
+    assert (e2e.tmp / 'alg' / 'count').read_text().split() == ['x']
 
 
 def test_remote_program_not_found_is_absent_too(pauzy):
@@ -605,3 +608,113 @@ def test_hvost_keeps_head_and_end_once():
     assert h.startswith('Traceback') and h.endswith('FileNotFoundError: нет claude') and 'пропущено' in h and len(h) < 1900
     assert U.hvost('сбой программы rc=1: ' + h) == 'сбой программы rc=1: ' + h                     # потребитель добавил приставку — второй раз не режем
     assert U.hvost('boom') == 'boom' and U.hvost(None) == ''
+
+
+# ── любая ошибка учётки — на другую (владелец TG 4826, 23.12: два тура упали на algor с «payment is past due», перебор такой ответ не узнавал) ──────────────
+
+PAST_DUE = "Claude Code can't use your Claude subscription, usually because a payment is past due. Update your payment method at claude.ai/settings/billing"
+
+
+def past_due_out():
+    return vhod_out(PAST_DUE)
+
+
+def kinds():
+    """Каждый вид отказа учётки a (подделка ответа claude, без настоящих вызовов): (имя, ответ, ожидаемый итог попытки)."""
+    return [
+        ('past due в результате', past_due_out(), 'platezh'),
+        ('past due в stderr', SimpleNamespace(returncode=1, stdout='', stderr='Error: ' + PAST_DUE), 'platezh'),
+        ('вход просрочен', vhod_out(), 'vhod'),
+        ('лимит событием', limit_event_out(), 'limit'),
+        ('лимит текстом', vhod_out('Claude AI usage limit reached|1796295600'), 'limit'),
+        ('ssh не дошёл', SimpleNamespace(returncode=255, stdout='', stderr='ssh: connect to host: Connection refused'), 'transport'),
+        ('прочий сбой с кодом', SimpleNamespace(returncode=7, stdout='', stderr='boom'), 'fail'),
+        ('пустой ответ и rc=0', SimpleNamespace(returncode=0, stdout='', stderr=''), 'fail'),
+        ('ошибка результата', vhod_out('API Error: 500 internal'), 'fail'),
+        ('мусор вместо потока', SimpleNamespace(returncode=0, stdout='<html>502 Bad Gateway</html>\n', stderr=''), 'fail'),
+    ]
+
+
+@pytest.mark.parametrize('nazvanie,otvet,itog', kinds(), ids=[k[0] for k in kinds()])
+def test_every_kind_of_account_failure_goes_to_next_account(nazvanie, otvet, itog):
+    f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': otvet, 'b': lambda: ok_out('ОТВЕТ-B')})
+    rc, out, err = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW)
+    assert rc == 0 and [c[0] for c in f.calls] == ['a', 'b'] and 'ОТВЕТ-B' in out
+    ev = AG.parse_stream(out)['uchetka']
+    assert ev['uchetka'] == 'b' and [t['itog'] for t in ev['popytki']] == [itog, 'ok']
+    assert 'a —' in err and 'ответила: b' in err                                                 # потребитель (его журнал) видит, какая учётка пропущена и почему
+
+
+def test_past_due_account_is_quarantined_alarmed_and_not_tried_again_until_ttl(jr, tmp_path):
+    f = Fake(NUMS3, {'a': past_due_out, 'b': ok_out, 'c': ok_out})
+    rc, out, err = U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f, now=NOW)
+    assert rc == 0 and [c[0] for c in f.calls] == ['a', 'b']
+    assert 'a' in U.karantin_marked(rules(), NOW + 1) and 'past due' in U.karantin_marked(rules(), NOW + 1)['a']['why']
+    assert 'учётка a: подписка не оплачена' in (tmp_path / 'trevogi.log').read_text(encoding='utf-8')          # строка директору
+    f2 = Fake(NUMS3, {'a': ok_out, 'b': ok_out, 'c': ok_out})
+    U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f2, now=NOW + 60)
+    assert [c[0] for c in f2.calls] == ['b']                                                      # следующий вызов с мёртвой не начинается
+    sk = U.pick(rules(('a', 'b', 'c')), env={}, run=Fake(NUMS3), now=NOW + 60)['skipped']['a']
+    assert sk.startswith('карантин: подписка не оплачена')
+    f3 = Fake(NUMS3, {'a': ok_out, 'b': ok_out, 'c': ok_out})
+    U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f3, now=NOW + 1900)           # срок (30 мин) вышел
+    assert [c[0] for c in f3.calls] == ['a'] and U.karantin_marked(rules(), NOW + 1901) == {}      # ответила — карантин снят
+
+
+def test_plain_failure_quarantines_only_if_another_account_answered_the_same_call():
+    crash = SimpleNamespace(returncode=7, stdout='', stderr='boom')
+    f = Fake(NUMS3, {'a': crash, 'b': ok_out, 'c': ok_out})
+    U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f, now=NOW)
+    assert U.karantin_marked(rules(), NOW + 1)['a']['why'] == 'boom'                              # b ответила → виновата a
+    bad = Fake(NUMS3, {'a': crash, 'b': crash, 'c': crash})
+    U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=bad, now=NOW + 1900)
+    assert [c[0] for c in bad.calls] == ['a', 'b', 'c']
+    assert U.karantin_marked(rules(), NOW + 1901) == {}                                            # у всех сбой — виноват запрос: новых карантинов нет (старый a истёк)
+
+
+def test_all_accounts_failed_plainly_is_honest_refusal_with_reason_per_account():
+    f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': SimpleNamespace(returncode=7, stdout='', stderr='boom-a'), 'b': vhod_out('API Error: 500 internal')})
+    rc, out, err = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW)
+    assert rc == 1 and [c[0] for c in f.calls] == ['a', 'b']
+    assert 'a — boom-a' in err and 'b — API Error: 500 internal' in err and 'ответила: никто' in err
+    assert AG.parse_stream(out)['result']['is_error']
+
+
+def test_all_past_due_is_clear_refusal_like_all_logins_expired(tmp_path):
+    f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': past_due_out, 'b': past_due_out})
+    rc, out, err = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW)
+    assert rc == 1 and [c[0] for c in f.calls] == ['a', 'b']
+    why = U.otvet_net_uchetki(out)
+    assert why and 'подписка не оплачена у учёток: a, b' in why
+    assert len((tmp_path / 'trevogi.log').read_text(encoding='utf-8').splitlines()) == 2
+
+
+def test_quarantine_never_locks_everyone_out():
+    for n in 'ab':
+        U.karantin_mark(n, 'сбой', rules(), NOW)
+    f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': ok_out, 'b': ok_out})
+    rc, out, _ = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW + 5)
+    assert rc == 0 and [c[0] for c in f.calls] == ['a']          # все в карантине — пробуем их (вдруг ожили), вызов не отказывает заранее
+    assert U.karantin_marked(rules(), NOW + 6).get('a') is None                                   # ответила — снята
+
+
+def test_agent_parses_past_due_text_and_leaves_normal_answers_alone():
+    assert AG.platezh_prosrochen(AG.parse_stream(past_due_out().stdout))
+    assert AG.platezh_prosrochen(AG.parse_stream(''), 'Error: ' + PAST_DUE)
+    assert not AG.platezh_prosrochen(AG.parse_stream(ok_out('Платёж past due — так называется ошибка').stdout))   # обычный ответ не трогаем
+    assert not AG.platezh_prosrochen(AG.parse_stream(limit_event_out().stdout))
+    assert not AG.vhod_prosrochen(AG.parse_stream(past_due_out().stdout)) and not AG.limit_hit(AG.parse_stream(past_due_out().stdout))   # раньше это был «прочий сбой» — корень 23.12
+
+
+def test_e2e_preflight_survives_past_due_on_first_account(e2e):
+    (e2e.tmp / 'pak' / 'mode').write_text('platezh')                                              # pak — первая по запасу (5 %), у неё подписка не оплачена
+    p = AG.preflight(str(e2e.out))                                                                # контрольный вызов НЕ падает «агент не готов»: ответила alg
+    assert p['учётка'] == 'alg' and [t['itog'] for t in p['учётки_попытки']] == ['platezh', 'ok']
+    assert (e2e.tmp / 'pak' / 'count').read_text().split() == ['x']
+    p2 = AG.preflight(str(e2e.out))                                                               # следующий — без захода на мёртвую
+    assert p2['учётка'] == 'alg' and (e2e.tmp / 'pak' / 'count').read_text().split() == ['x']
+    (e2e.tmp / 'alg' / 'mode').write_text('platezh')
+    (e2e.tmp / 'com' / 'mode').write_text('platezh')
+    with pytest.raises(AG.AgentStop) as e:                                                        # все мертвы — честный отказ с причиной, не молчание
+        AG.preflight(str(e2e.out))
+    assert 'не оплачена' in str(e.value) or 'past due' in str(e.value)
