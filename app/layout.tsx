@@ -9,6 +9,7 @@ import "./globals.css";
 const inter = Inter({ subsets: ["latin", "cyrillic"], variable: "--font-inter" });
 import { Providers } from "@/components/Providers";
 import { SiteHeader } from "@/components/SiteHeader";
+import { SiteChrome } from "@/components/SiteChrome";
 import { VersionWatcher } from "@/components/VersionWatcher";
 import { MetrikaPageviews } from "@/components/MetrikaPageviews";
 import { CookieBanner } from "@/components/legal/CookieBanner";
@@ -44,18 +45,18 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body>
         <Providers>
-        <SiteHeader />
+        <SiteChrome><SiteHeader /></SiteChrome>
         {children}
-        <footer className="container" style={{ paddingTop: 32, paddingBottom: 24 }}>
+        <SiteChrome><footer className="container" style={{ paddingTop: 32, paddingBottom: 24 }}>
           <p className="muted" style={{ fontSize: 12, margin: 0 }}>
             ИП Шубина Юлия Александровна · ОГРНИП 325420500121439 · ИНН 420221376189
           </p>
           <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>
             <a href="/privacy">Политика обработки данных</a> · <a href="/cookies">Cookie</a> · <a href="/terms">Условия</a>
           </p>
-        </footer>
+        </footer></SiteChrome>
         </Providers>
-        <CookieBanner />
+        <SiteChrome><CookieBanner /></SiteChrome>
         <VersionWatcher current={APP_VERSION} />
         <MetrikaPageviews />
         <Script id="yandex-metrika" strategy="afterInteractive">

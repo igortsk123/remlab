@@ -1,0 +1,149 @@
+"use client";
+
+// Каркас ЛК и «Админ» (макет T-20261223-lk-dizajn, кадры 7 и 8): на ПК — боковое меню шириной 280 (логотип, пункты, раздел, карточка
+// аккаунта, «Выйти»); на телефоне — шапка (меню, бренд, «Выйти») и ряд чипов-разделов, меню выезжает слева.
+// Пункты приходят снаружи (`menu.ts`): страница сама решает, какие разделы показать этому человеку.
+
+import { useState, type ReactNode } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Menu02, XClose } from "@untitledui/icons";
+import { cx } from "@/utils/cx";
+import { isActive, type MenuSection } from "@/components/lk/menu";
+
+export type ShellAccount = { name: string; hint: string };
+
+type Props = { sections: MenuSection[]; account: ShellAccount; exitAction: string; children: ReactNode };
+
+function Brand() {
+  return (
+    <div className="flex items-center gap-3">
+      <span aria-hidden className="size-6 rounded-full bg-brand-solid" />
+      <span className="text-lg font-semibold text-primary">RemLab ЛК</span>
+    </div>
+  );
+}
+
+function ExitForm({ action, className }: { action: string; className?: string }) {
+  return (
+    <form method="post" action={action}>
+      <button type="submit" className={cx("min-h-11 cursor-pointer text-sm font-semibold text-tertiary hover:text-primary", className)}>
+        Выйти
+      </button>
+    </form>
+  );
+}
+
+function Menu({ sections, pathname, onNavigate }: { sections: MenuSection[]; pathname: string; onNavigate?: () => void }) {
+  return (
+    <nav aria-label="Разделы кабинета" className="flex flex-col gap-1">
+      {sections.map((s, i) => (
+        <div key={s.title ?? i} className={cx("flex flex-col gap-1", i > 0 && "mt-4")}>
+          {s.title && <div className="px-3 pb-1 pt-2 text-xs font-semibold text-quaternary">{s.title}</div>}
+          {s.items.map((it) => {
+            const on = isActive(pathname, it.href);
+            return (
+              <Link
+                key={it.href}
+                href={it.href}
+                onClick={onNavigate}
+                aria-current={on ? "page" : undefined}
+                className={cx(
+                  "flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-semibold md:min-h-9",
+                  on ? "bg-brand-primary text-brand-secondary" : "text-secondary hover:bg-secondary_hover",
+                )}
+              >
+                <it.icon aria-hidden className={cx("size-5", on ? "text-fg-brand-secondary" : "text-fg-quaternary")} />
+                {it.label}
+              </Link>
+            );
+          })}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+function Account({ account, exitAction }: { account: ShellAccount; exitAction: string }) {
+  return (
+    <div className="mt-auto flex flex-col gap-3">
+      <div className="flex items-center gap-3 rounded-xl border border-secondary p-3">
+        <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand-primary text-sm font-semibold text-brand-secondary">
+          {account.name.slice(0, 1)}
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-sm font-semibold text-primary">{account.name}</div>
+          <div className="truncate text-xs text-tertiary">{account.hint}</div>
+        </div>
+      </div>
+      <ExitForm action={exitAction} className="px-3 text-left" />
+    </div>
+  );
+}
+
+export function LkShell({ sections, account, exitAction, children }: Props) {
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  const flat = sections.flatMap((s) => s.items);
+  return (
+    <div className="min-h-screen bg-secondary text-primary md:flex">
+      {/* ПК: боковое меню */}
+      <aside className="sticky top-0 hidden h-screen w-70 shrink-0 flex-col gap-6 border-r border-secondary bg-primary px-4 py-6 md:flex">
+        <Brand />
+        <Menu sections={sections} pathname={pathname} />
+        <Account account={account} exitAction={exitAction} />
+      </aside>
+
+      {/* Телефон: шапка и ряд разделов */}
+      <header className="sticky top-0 z-20 border-b border-secondary bg-primary md:hidden">
+        <div className="flex items-center justify-between px-4 py-2">
+          <div className="flex items-center gap-2">
+            <button type="button" aria-label="Открыть меню" onClick={() => setOpen(true)} className="flex size-11 cursor-pointer items-center justify-center text-fg-secondary">
+              <Menu02 aria-hidden className="size-5" />
+            </button>
+            <Brand />
+          </div>
+          <ExitForm action={exitAction} className="text-fg-brand-secondary" />
+        </div>
+        <nav aria-label="Разделы" className="flex gap-2 overflow-x-auto px-4 pb-3">
+          {flat.map((it) => {
+            const on = isActive(pathname, it.href);
+            return (
+              <Link
+                key={it.href}
+                href={it.href}
+                aria-current={on ? "page" : undefined}
+                className={cx(
+                  "flex min-h-11 shrink-0 items-center rounded-full px-4 text-sm font-semibold ring-1 ring-inset",
+                  on ? "bg-brand-solid text-white ring-transparent" : "bg-primary text-secondary ring-primary",
+                )}
+              >
+                {it.label}
+              </Link>
+            );
+          })}
+        </nav>
+      </header>
+
+      {open && (
+        <div className="fixed inset-0 z-30 md:hidden">
+          <button type="button" aria-label="Закрыть меню" onClick={() => setOpen(false)} className="absolute inset-0 cursor-pointer bg-black/40" />
+          <div className="absolute inset-y-0 left-0 flex w-75 flex-col gap-6 bg-primary px-4 py-6 shadow-xl">
+            <div className="flex items-center justify-between">
+              <Brand />
+              <button type="button" aria-label="Закрыть меню" onClick={() => setOpen(false)} className="flex size-11 cursor-pointer items-center justify-center text-fg-quaternary">
+                <XClose aria-hidden className="size-5" />
+              </button>
+            </div>
+            <Menu sections={sections} pathname={pathname} onNavigate={() => setOpen(false)} />
+            <Account account={account} exitAction={exitAction} />
+          </div>
+        </div>
+      )}
+
+      <main className="min-w-0 flex-1 px-4 py-6 md:px-10 md:py-8">
+        <div className="mx-auto w-full max-w-[1080px]">{children}</div>
+      </main>
+    </div>
+  );
+}

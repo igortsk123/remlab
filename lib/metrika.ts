@@ -63,7 +63,7 @@ declare global {
  * Функция САМОДОСТАТОЧНА: её текст вставлен в скрипт старта счётчика `app/layout.tsx`.
  */
 export function noMetrikaPath(p: string): boolean {
-  return p.indexOf("/manager") === 0 || p.indexOf("/partner") === 0 || p === "/try" || p.indexOf("/try/") === 0;
+  return p.indexOf("/manager") === 0 || p.indexOf("/partner") === 0 || p.indexOf("/lk") === 0 || p.indexOf("/admin") === 0 || p === "/try" || p.indexOf("/try/") === 0;
 }
 
 /** Можно ли слать событие сейчас (b2b-04): не на страницах `noMetrikaPath` и, в английском режиме, только после
