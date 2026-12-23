@@ -8901,8 +8901,20 @@ function camV2State(w,it){
   return {s:q>=CAM_V2.full-1e-9?1:2,fr,q};
 }
 // окно телефона судит только главную группу вида (`camPhoneIds`): остальное на телефоне досматривают пальцем — для них мера = кадр фото
-function camV2Raw(c,its,W,H,ids){ const ws=camV2Wins(c,its,W,H), g=new Set(camPhoneIds(c,its)), jp=CAM_V2_WIN.indexOf('phone_photo'), jf=CAM_V2_WIN.indexOf('photo');
-  return ids.map(i=>{const r=ws.map((w,j)=>j===jp&&!g.has(i)?null:camV2State(w,its[i])); if(r[jp]===null)r[jp]=r[jf]; return r;}); }
+// Z87 п.2 (23.12, директор): МЕРА ОДИН РАЗ НА КАМЕРУ. Подбор пары зовёт `camV2Raw` для одной и той же камеры и той же мебели снова и снова (три захода `camPairV2k`:
+// основной, «главное лицом» к виду 1 и к виду 2, второй проход `mustRelax`; ступени отбора `stages`; `camV2Out` при итоге) — замер на гостиной 07.11: 125 488 вызовов,
+// 44 490 разных. Мера зависит только от камеры (x, y, rot, fov), мебели, размеров комнаты и вида/смысла (`view`, `kind` — окно телефона судит главную группу вида); считается
+// один раз на (мебель, камера, вид, смысл) в пределах одного `camPairV2` (`CAM_RAWC`, вне подбора — без кэша: мебель на странице меняется на месте). Строки результата только читаются.
+let CAM_RAWC=null;
+function camV2Raw(c,its,W,H,ids){
+  const R=CAM_RAWC; let ent=null;
+  if(R){let m=R.raw.get(its); if(!m)R.raw.set(its,m=new Map());
+    const k=c.x+','+c.y+','+c.rot+','+c.fov+','+W+','+H+','+c.view+','+c.kind; ent=m.get(k); if(!ent)m.set(k,ent={ws:null,rows:new Map()});
+    if(ids.every(i=>ent.rows.has(i)))return ids.map(i=>ent.rows.get(i));}
+  const ws=(ent&&ent.ws)||camV2Wins(c,its,W,H); if(ent)ent.ws=ws;
+  const g=new Set(camPhoneIds(c,its)), jp=CAM_V2_WIN.indexOf('phone_photo'), jf=CAM_V2_WIN.indexOf('photo');
+  return ids.map(i=>{let r=ent&&ent.rows.get(i); if(r)return r;
+    r=ws.map((w,j)=>j===jp&&!g.has(i)?null:camV2State(w,its[i])); if(r[jp]===null)r[jp]=r[jf]; if(ent)ent.rows.set(i,r); return r;}); }
 // физика точки (как `camCandEval`): предмет перед объективом, ТВ со спины, стена в упор, мебель в шаге, подоконник/карниз
 function camV2Phys(c,its,W,H){ const b=camBlock(c,its); return Math.max(b.cov/CAM_BLOCK,camTvBack(c,its)?2:0)<=1&&!camHard(c,its,0,CAM_B_CLEAR); }
 const camV2Free=(c,W,H,soft)=>camGraze(c,W,H,soft)<=1&&!camFixNear(c)&&!camRodHook(c);
@@ -9019,11 +9031,24 @@ function camMainNear(c,its,W,H){
       if(Math.abs(Math.atan2(px*fy-py*fx,f))<=half+1e-9)dmin=Math.min(dmin,Math.hypot(px,py));}}
   return dmin;
 }
+// мебель вида + створки дверей (`camLeafIts`): в пределах одного `camPairV2` — один и тот же массив (ключ кэша `camV2Raw`); створки сверяются по содержимому
+// покрытие точки (маска `camMask` — самое дорогое в подборе) один раз на (мебель, камера) в пределах `camPairV2`: точки каждого захода `camPairV2k` строятся заново,
+// но камеры те же; вне подбора — без кэша. Результат только читается (`part` дописывает сам `camCoverP` при создании)
+function camCoverM(c,its,W,H,part){
+  const R=CAM_RAWC; if(!R)return part?camCoverP(c,its,W,H):camCover(c,its,W,H);
+  let m=R.cv.get(its); if(!m)R.cv.set(its,m=new Map());
+  const k=c.x+','+c.y+','+c.rot+','+c.fov+','+W+','+H+(part?'p':''); let r=m.get(k); if(!r)m.set(k,r=part?camCoverP(c,its,W,H):camCover(c,its,W,H)); return r;
+}
+function camLeafMerge(its,LV){
+  const R=CAM_RAWC; if(!R)return its.concat(LV);
+  const sig=JSON.stringify(LV), e=R.lm.get(its); if(e&&e.sig===sig)return e.arr;
+  const arr=its.concat(LV); R.lm.set(its,{sig,arr}); return arr;
+}
 function camPairV2k(L,W,H,cs,opt){
   const FOVS=camFovs(W,H);
   opt=opt||{}; const G=CAM_V2, Z=camZ(), I=Z.intent||{}, V=L.length, warns=[], KEEP=opt.keep||null, RLX=!!opt.mustRelax;
   // мера и физика точки — с открытыми створками дверей (`camLeafIts`); покрытие, обложка и окна превью — по мебели стиля
-  const LV=camLeafIts(W,H), LM=LV.length?L.map(its=>its.concat(LV)):L;
+  const LV=camLeafIts(W,H), LM=LV.length?L.map(its=>camLeafMerge(its,LV)):L;
   const cmp=(x,y)=>{for(let i=0;i<x.length;i++){if(x[i]<y[i]-1e-9)return -1; if(x[i]>y[i]+1e-9)return 1;} return 0;};
   const kmax=ks=>ks.reduce((m,k)=>m?m.map((x,i)=>Math.max(x,k[i])):k.slice(),null);
   const fail=reason=>{
@@ -9075,7 +9100,7 @@ function camPairV2k(L,W,H,cs,opt){
   const extra=view=>(view===0?its0.filter(it=>(Z.must||[]).includes(camRole(it))):view===1&&kind!=='dining'?S[0].need.map(i=>its0[i]):[]);
   // доля главной вещи вида 1 — по КАДРУ ЖИВОГО 3D и с заслонением (`camCover`: inF — доля силуэта в кадре, vis — не заслонённая); считается по требованию
   const mqOf=c=>{const e=camLiveSpot(c,W,H), cl=Object.assign({},c,{x:e.x,y:e.y}); let q=1;
-    for(let v=0;v<V;v++){const ms=S[v].mains; if(!ms.length)continue; const cv=camCover(cl,LM[v],W,H);
+    for(let v=0;v<V;v++){const ms=S[v].mains; if(!ms.length)continue; const cv=camCoverM(cl,LM[v],W,H,false);
       q=Math.min(q,Math.max(0,...ms.map(i=>Math.min(1,cv[i].inF,cv[i].vis))));} return q;};
   const MQ=c=>{if(c.mq==null)c.mq=mqOf(c); return c.mq;};
   // ранг вида 1 (меньше — лучше): сперва «главного мало» (а при нём — чем больше доля, тем лучше, ступенями по 25 %: мелкая прибавка не стоит упора), потом упор
@@ -9124,7 +9149,7 @@ function camPairV2k(L,W,H,cs,opt){
   const Cview=[C[0],C[1]];
   // покрытие (единицы `camUnits`) — по маске, только у отобранных
   const UN=L.map(camUnits), mustM=UN.map(us=>us.reduce((a,u,k)=>u.must&&k<31?a|(1<<k):a,0));
-  const cvOf=c=>{if(!c.cv){c.cv=L.map(its=>camCoverP(c,its,W,H)); c.bits=c.cv.map((cv,v)=>UN[v].reduce((b,u,k)=>camUnitQ(cv,u)>=1-1e-9&&k<31?b|(1<<k):b,0));} return c.cv;};
+  const cvOf=c=>{if(!c.cv){c.cv=L.map(its=>camCoverM(c,its,W,H,true)); c.bits=c.cv.map((cv,v)=>UN[v].reduce((b,u,k)=>camUnitQ(cv,u)>=1-1e-9&&k<31?b|(1<<k):b,0));} return c.cv;};
   const keyOf=(c,lev,mask)=>kmax(L.map((_,v)=>camV2View(c.raw[v],S[v],camV2Req(S[v],c.view,kind,lev),lev,mask?cvOf(c)[v]:null)));
   const tie=(a,b)=>(a.fov-b.fov)||(a.x-b.x)||(a.y-b.y)||(a.rot-b.rot);
   const top0=(view,lev,pred)=>{const out=[];
@@ -9327,6 +9352,10 @@ function camPairV2k(L,W,H,cs,opt){
 // журнального столика: слепок 07.11 — у лофта, неоклассики, джапанди диван лицом от двери только со срезом столика (0,09 кадра фото,
 // WARN `major_cut` вида 1; чистой такой точки нет — проверено пробой, лишние попытки «сперва без среза» удваивали время сборки). Спальни, прихожая, кухня — без `hero`, не меняются
 function camPairV2(L,W,H,cs,opt){
+  const own=!CAM_RAWC; if(own)CAM_RAWC={raw:new WeakMap(),lm:new WeakMap(),cv:new WeakMap()};
+  try{return camPairV2o(L,W,H,cs,opt);}finally{if(own)CAM_RAWC=null;}
+}
+function camPairV2o(L,W,H,cs,opt){
   const r=camPairV2h(L,W,H,cs,opt), lowOf=x=>{const m=/view=C1 relax=\d+ reason=main_low share=([0-9.]+)/.exec(((x&&x.warns)||[]).join(' ')); return m?+m[1]:1;};
   // ДОПУСК ПО ОБЯЗАТЕЛЬНОМУ (директор 21.12, ❓8 «б»): главное в виде 1 итоговой пары < `inside` — второй проход, где вид с главной вещью берётся,
   // пока в паре не меньше `mustMin` обязательных. Результат берётся, только если главного в виде 1 в нём больше. Прежний итог (в т.ч. найденный
