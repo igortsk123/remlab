@@ -1767,7 +1767,9 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
             say('нужен --image: образ-образец (hunyuan21) на Clore не запускаем')
             return 2
         MG.env_from_file()
-        ok, why, gib = (image_check or (lambda im, au: KD.check_image(im, au, dlya='clore')))(a.image, MG.ghcr_auth())
+        if image_check is None or image_check is KD.check_image:           # `trellis_trial.main` подаёт проверку Salad: она режет образ k6-clore (метка remlab.tolko_clore) до заказа — у Clore своя
+            image_check = lambda im, au: KD.check_image(im, au, dlya='clore')  # noqa: E731
+        ok, why, gib = image_check(a.image, MG.ghcr_auth())
         if not ok:
             say(why)
             return 2

@@ -385,3 +385,39 @@ def test_porog_vhoda_k6_clore_otbiraet_medlennye_mashiny(tmp_path):
         pass
     else:
         raise AssertionError('нулевой порог не принимается')
+
+
+# ---- найдено пробой на 101321 (23.12): main трёллис-пробы подаёт проверку Salad, образ k6-clore отказывался до заказа
+
+def test_trial_beryot_proverku_clore_a_ne_salad_ot_main(monkeypatch):
+    """Как зовёт `trellis_trial.main`: run_auto(a, MG, BR, image_check=KD.check_image). Для образа k6-clore Salad-проверка отказывает; драйвер Clore обязан взять свою."""
+    D = _driver()
+    import kit_driver as KD
+    import trellis_trial as TT
+    vyzovy = []
+
+    def proverka(image, auth=None, *a, dlya='salad', **kw):
+        vyzovy.append(dlya)
+        return (True, 'ok', 10.0) if dlya == 'clore' else (False, 'образ только для Clore (метка remlab.tolko_clore=1)', 0.0)
+
+    class MG:
+        @staticmethod
+        def env_from_file(): pass
+
+        @staticmethod
+        def ghcr_auth(): return None
+
+    class Klient:
+        @staticmethod
+        def marketplace(): return []
+
+    def main_kak_u_trellis_trial():
+        return TT.run_auto(SimpleNamespace(image='ghcr.io/o/n@sha256:' + 'a' * 64, apply=False), MG, None, image_check=KD.check_image)
+
+    monkeypatch.setattr(KD, 'check_image', proverka)
+    monkeypatch.setattr(D, 'metka_obraza', lambda *a, **kw: '')
+    monkeypatch.setattr(TT, 'main', main_kak_u_trellis_trial)
+    slova = []
+    monkeypatch.setattr(D, 'say', lambda *a, **kw: slova.append(' '.join(map(str, a))))
+    assert D.trial(['--image', 'x'], klient=lambda: Klient) == 0, slova
+    assert vyzovy == ['clore'], vyzovy
