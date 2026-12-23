@@ -33,6 +33,50 @@ export const partnerLimitView = z.object({
 }).strict();
 export type PartnerLimitView = z.infer<typeof partnerLimitView>;
 
+// ── чертёж (П3, план § «Ручки v1» п. 3): мм, округление до 10 мм, номера непрозрачные; `lib/partner-api/vector.ts` ──
+const mmInt = z.number().int();
+const mmPt = z.tuple([mmInt, mmInt]);
+const vecId = (p: string) => z.string().regex(new RegExp(`^${p}_[A-Za-z0-9_-]{12}$`));
+
+export const partnerVectorWall = z.object({
+  id: vecId("w"), a: mmPt, b: mmPt, thickness: mmInt.positive(), exterior: z.boolean(),
+}).strict();
+export const partnerVectorOpening = z.object({
+  id: vecId("o"),
+  type: z.enum(["door", "window", "opening"]),
+  center: mmPt,
+  width: mmInt.positive(),
+  exterior: z.boolean(),
+  leaves: z.union([z.literal(1), z.literal(2)]),
+  /** стена проёма (null — центр дальше 60 см от любой оси) */
+  wall: vecId("w").nullable(),
+  /** сторона открывания двери: `toward` — единичный вектор, куда уходит створка (y вниз), `hinge` — петля; null — не знаем */
+  swing: z.object({ toward: z.tuple([z.number(), z.number()]), hinge: mmPt.nullable() }).strict().nullable(),
+}).strict();
+export const partnerVectorRoom = z.object({
+  id: vecId("r"),
+  name: z.string().max(80),
+  type: z.enum(["living", "bedroom", "kitchen", "bathroom", "hall", "outdoor", "other"]),
+  contour: z.array(mmPt).min(3),
+  areaM2: z.number().nonnegative(),
+  /** площадь примерная (на листе не напечатана) */
+  areaApprox: z.boolean(),
+}).strict();
+export const partnerVector = z.object({
+  planId: z.string(),
+  externalRef: z.string(),
+  vectorVersion: z.number().int().nonnegative(),
+  units: z.literal("mm"),
+  floors: z.array(z.object({
+    id: vecId("f"),
+    title: z.string().max(120),
+    walls: z.array(partnerVectorWall),
+    openings: z.array(partnerVectorOpening),
+    rooms: z.array(partnerVectorRoom),
+  }).strict()).min(1),
+}).strict();
+export type PartnerVector = z.infer<typeof partnerVector>;
+
 /** Ответ на приём: новый заказ (`201`) или тот же по повтору номера (`200`). */
 export const partnerAcceptView = z.object({
   id: z.string(),
@@ -50,6 +94,8 @@ export const PARTNER_API_ERRORS = {
   limit_exhausted: "лимит истёк",
   busy: "очередь партнёров полна, повторите позже",
   stopped: "доступ партнёра остановлен",
+  not_ready: "чертежа ещё нет: планировка не готова (статус — GET /plans/{id})",
+  bad_format: "format: json или svg",
   internal: "внутренняя ошибка, повторите позже",
 } as const;
 export type PartnerApiError = keyof typeof PARTNER_API_ERRORS;

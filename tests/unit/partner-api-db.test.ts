@@ -6,6 +6,7 @@ import type { TransactionSql } from "postgres";
 import type { SQL } from "drizzle-orm";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
 import { png } from "./_trial-helpers";
+import { SLED, vectorFixture } from "./_partner-vector-fixture";
 
 // API партнёров v1, ступень 1 на НАСТОЯЩЕЙ Postgres (план `.memory_bank/plans/partner-api-01.md` v4): ключ и право, приём через ручку,
 // повтор номера, лимит (резерв в транзакции, гонка за последнюю генерацию), изоляция партнёров, расчёт по итогу задания:
@@ -22,6 +23,7 @@ type Lib = {
   create: typeof import("@/lib/trial/repo-create");
   plans: typeof import("@/app/api/partner/v1/plans/route");
   plan: typeof import("@/app/api/partner/v1/plans/[id]/route");
+  vec: typeof import("@/app/api/partner/v1/plans/[id]/vector/route");
   lim: typeof import("@/app/api/partner/v1/limit/route");
   trialView: typeof import("@/app/api/trial/[id]/route");
   trialResult: typeof import("@/app/api/trial/[id]/result/route");
@@ -78,6 +80,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       create: await import("@/lib/trial/repo-create"),
       plans: await import("@/app/api/partner/v1/plans/route"),
       plan: await import("@/app/api/partner/v1/plans/[id]/route"),
+      vec: await import("@/app/api/partner/v1/plans/[id]/vector/route"),
       lim: await import("@/app/api/partner/v1/limit/route"),
       trialView: await import("@/app/api/trial/[id]/route"),
       trialResult: await import("@/app/api/trial/[id]/result/route"),
@@ -485,6 +488,40 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       [done]: ["plan.ready", null], [np]: ["plan.failed", "not_plan"], [stale]: ["plan.failed", "error"] });
     expect(await L.limit.settleAll()).toBe(0);
     expect((await pg`select count(*)::int as n from partner_webhook_outbox where type like 'plan.%'`)[0]!.n).toBe(3);   // повтор сверки — без дублей
+  });
+
+  it("чертёж (П3): JSON и SVG той же геометрии только своему партнёру и только готовой планировки; формат — json|svg; выкл — 404", async () => {
+    const key = await partner("p-one", 5);
+    const key2 = await partner("p-two", 5);
+    const id = ((await (await post(key, "vec-1")).json()) as { id: string }).id;
+    const vec = (k: string, q = "") => L.vec.GET(new Request(`http://app/x${q}`, { headers: { authorization: `Bearer ${k}` } }), { params: Promise.resolve({ id }) });
+    expect([(await vec(key)).status, ((await (await vec(key)).json()) as { error: string }).error]).toEqual([409, "not_ready"]);   // в очереди — чертежа нет
+    const c = await L.repo.claim("papi-vec", "partner");
+    expect(c?.id).toBe(id);
+    expect(await L.repo.acceptResult({ id: c!.id, attempt: c!.attempt, leaseToken: c!.leaseToken }, JSON.stringify(vectorFixture()), "f".repeat(64))).toBe("ok");
+    const r = await vec(key);
+    expect([r.status, r.headers.get("cache-control")]).toEqual([200, "no-store"]);
+    const v = (await r.json()) as { planId: string; externalRef: string; vectorVersion: number; units: string; floors: { walls: { a: number[] }[]; rooms: unknown[] }[] };
+    expect([v.planId, v.externalRef, v.units, v.floors[0]!.walls.length, v.floors[0]!.rooms.length]).toEqual([id, "vec-1", "mm", 5, 3]);
+    expect(v.vectorVersion).toBe((await pg`select result_version from trial_jobs where id = ${id}`)[0]!.result_version);
+    const s = await vec(key, "?format=svg");
+    expect([s.status, s.headers.get("content-type")]).toEqual([200, "image/svg+xml; charset=utf-8"]);
+    const svg = await s.text();
+    const w0 = v.floors[0]!.walls[0]!.a;
+    expect(svg).toContain(`x1="${w0[0]}" y1="${w0[1]}"`);
+    const all = (JSON.stringify(v) + svg).toLowerCase();
+    for (const w of SLED) expect(all, w).not.toContain(w.toLowerCase());
+    expect((await vec(key, "?format=dxf")).status).toBe(400);
+    await pg`update trial_jobs set status = 'cancelled' where id = ${id}`;                     // результат есть, но задание не «готово» — чертежа нет
+    expect((await vec(key)).status).toBe(409);
+    await pg`update trial_jobs set status = 'done' where id = ${id}`;
+    expect((await vec(key2)).status).toBe(404);                                                // чужое — как нет такого
+    process.env.PARTNER_API = "";
+    try {
+      expect((await vec(key)).status).toBe(404);
+    } finally {
+      process.env.PARTNER_API = "1";
+    }
   });
 
   it("свой допуск: задания партнёров не занимают очередь людей /try и наоборот; полная очередь партнёров — 503 с Retry-After", async () => {

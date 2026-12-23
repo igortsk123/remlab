@@ -67,6 +67,13 @@ export type PartnerJobRow = {
   created_at: string; finished_at: string | null; result_expires_at: string | null;
 };
 
+/** Результат задания для чертежа (П3) — только своего партнёра; чужое — null. */
+export async function partnerJobResult(partnerId: string, id: string): Promise<{ id: string; partner_ref: string; status: string; result_version: number; result: unknown } | null> {
+  const [r] = await rows<{ id: string; partner_ref: string; status: string; result_version: number; result: unknown }>(sql`select id, partner_ref, status,
+      result_version, result from trial_jobs where id = ${id} and partner_id = ${partnerId}`);
+  return r ?? null;
+}
+
 /** Задание только своего партнёра: чужое — как «нет такого» (404, план § «Защита»: изоляция). */
 export async function partnerJob(partnerId: string, id: string): Promise<PartnerJobRow | null> {
   const [r] = await rows<PartnerJobRow>(sql`select id, partner_ref, status, error_code, ${iso(sql`created_at`)} as created_at,
