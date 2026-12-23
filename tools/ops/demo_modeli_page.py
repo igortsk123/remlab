@@ -54,6 +54,8 @@ REMOTE_ROOT = "/opt/remlab/test"
 URL_ROOT = "https://remont-lab.online/test"
 NAME_RE = r"[a-z0-9][a-z0-9-]{0,60}"
 NET_MODELI = "нет модели Pixal3D"
+PODPIS = "Модель Pixal3D, без переноса фото"      # подпись под моделью по умолчанию; у ручной строки списка свой 6-й столбец
+SHAPKA = "с моделью Pixal3D"                       # слова в шапке страницы; другой набор — --shapka
 
 # причина шага gen → кратко для человека (первое совпадение). Не нашлось — первые слова самой причины.
 KRATKO = [
@@ -135,8 +137,10 @@ def razobrat_vhod(lines: list[str], papka: str = "") -> list[dict]:
             c = [x.strip() for x in ln.split("\t")]
             if len(c) < 4:
                 raise ValueError(f"строка вручную: id<TAB>glb<TAB>фото<TAB>замечание[<TAB>название]: {ln!r}")
+            # 6-й столбец — подпись под моделью (не Pixal3D: каталожные меши Hunyuan и копии /rt/), 7-й — размеры каталога для заголовка карточки
             out.append({"id": c[0], "zamechanie": c[3], "glb": None if c[1] in ("", "-") else c[1],
-                        "foto": None if c[2] in ("", "-") else c[2], "razmer": "", "name": c[4] if len(c) > 4 else ""})
+                        "foto": None if c[2] in ("", "-") else c[2], "razmer": c[6] if len(c) > 6 else "", "name": c[4] if len(c) > 4 else "",
+                        "podpis": c[5] if len(c) > 5 else ""})
             continue
         s = ln.strip()
         d = s if os.path.isdir(os.path.expanduser(s)) else os.path.join(os.path.expanduser(papka), s.replace(":", "_", 1)) if papka else s
@@ -285,7 +289,7 @@ def sobrat(a, imena=None) -> dict:
             print(f"ОТКАЗ фото {mid}: {exc}", file=sys.stderr, flush=True)
     json.dump(cache, open(cpath, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     items.sort(key=lambda e: (e["model"] is None, bool(e["zamechanie"])))   # сперва с моделью (без замечаний выше), потом «нет модели Pixal3D»
-    open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(render(items, a.zagolovok, a.name))
+    open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(render(items, a.zagolovok, a.name, getattr(a, "shapka", None) or SHAPKA))
     s_modelyu = sum(1 for e in items if e["model"])
     stat = {"built": time.strftime("%H:%M:%S", time.gmtime()) + " UTC", "total": len(items), "s_modelyu": s_modelyu,
             "bez_modeli": len(items) - s_modelyu, "s_zamechaniem": sum(1 for e in items if e["zamechanie"]),
@@ -311,19 +315,19 @@ def karta(e: dict, n: int) -> str:
             if e["fotofile"] else '<figure class="ref"><div class="none">Фото магазина не найдено</div></figure>')
     mv = (f'<figure><model-viewer src="{e["model"]["file"]}" camera-controls touch-action="pan-y" loading="lazy" reveal="auto" '
           f'shadow-intensity="0.8" exposure="1" environment-image="neutral" camera-orbit="30deg 70deg auto" interaction-prompt="none" '
-          f'alt="{nm} — модель Pixal3D"></model-viewer><figcaption>Модель Pixal3D, без переноса фото · {e["model"]["size"]/1e6:.1f} МБ · крутите пальцем или мышью</figcaption></figure>')
+          f'alt="{nm} — {x(e.get("podpis") or "модель Pixal3D")}"></model-viewer><figcaption>{x(e.get("podpis") or PODPIS)} · {e["model"]["size"]/1e6:.1f} МБ · крутите пальцем или мышью</figcaption></figure>')
     return (f'<section class="pair" id="p{n}" data-item="{x(e["id"])}"><h2><span class="n">{n}</span> {nm}{razm}</h2>'
             f'<div class="row">{foto}{mv}</div><div class="bar">{knopka}{zam}</div></section>')
 
 
-def render(items: list[dict], zagolovok: str, name: str = "demo-modeli") -> str:
+def render(items: list[dict], zagolovok: str, name: str = "demo-modeli", shapka: str = SHAPKA) -> str:
     cards, nd = [], []
     for k, e in enumerate(items, 1):
         (cards if e["model"] else nd).append(karta(e, k))
     parts = ["\n".join(cards)]
     if nd:
         parts.append(f'<h3 class="ndh">{NET_MODELI}</h3><div class="ndl">' + "\n".join(nd) + "</div>")
-    return (PAGE.replace("@@TITLE@@", html.escape(zagolovok)).replace("@@NAME@@", html.escape(name))
+    return (PAGE.replace("@@SHAPKA@@", html.escape(shapka)).replace("@@TITLE@@", html.escape(zagolovok)).replace("@@NAME@@", html.escape(name))
             .replace("@@M@@", str(len(cards))).replace("@@N@@", str(len(nd))).replace("@@ALL@@", str(len(items)))
             .replace("@@BUILT@@", time.strftime("%H:%M", time.gmtime()) + " UTC")
             .replace("@@CARDS@@", "\n".join(parts) or "<p>Список пуст.</p>"))
@@ -387,7 +391,7 @@ PAGE = """<!doctype html>
 </style>
 </head>
 <body data-page="@@NAME@@">
-<header><b>@@TITLE@@</b> <span>— с моделью Pixal3D @@M@@, без модели @@N@@ (всего @@ALL@@) · в браке: <span id="nbad">…</span><span class="t"> · @@BUILT@@</span></span><div id="msg"></div></header>
+<header><b>@@TITLE@@</b> <span>— @@SHAPKA@@ @@M@@, без модели @@N@@ (всего @@ALL@@) · в браке: <span id="nbad">…</span><span class="t"> · @@BUILT@@</span></span><div id="msg"></div></header>
 <main>
 @@CARDS@@
 </main>
@@ -450,6 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--iz-skriptov", help="маска скриптов пачки (a-noch-*.sh): пары --spisok/--papka и файлы --dop берутся из них")
     ap.add_argument("--dop", action="append", help="файл прогона с карточками MCP (dop-*.json): название и тип, если товара нет в каталоге")
     ap.add_argument("--zagolovok", default="Модели Pixal3D: фото слева, модель справа")
+    ap.add_argument("--shapka", default=SHAPKA, help="слова шапки перед числом моделей (по умолчанию «с моделью Pixal3D»; для каталожных мешей — «с моделью»)")
     ap.add_argument("--out", help="куда собрать страницу (по умолчанию ~/remlab-logs/demo-modeli/<name>)")
     ap.add_argument("--name", default="demo-modeli", help="папка на проде: /opt/remlab/test/<name>/ (латиница, цифры, дефис); он же имя страницы в записи «Брак»")
     ap.add_argument("--publish", action="store_true")
