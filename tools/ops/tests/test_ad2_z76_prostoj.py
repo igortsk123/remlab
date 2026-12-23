@@ -117,12 +117,12 @@ def test_bez_kommita_spravka(tmp_path, rezh):
     rezh('vkl')
     start = at('12:00')
     res = idut(tmp_path, start, 60, 6, lambda now: [okno('%5', 'рабочий 2', status='busy', sessiya='s5', ekran=ek(esc=True), zapis=z2(now, brif_min=200 + (now - start).total_seconds() / 60))])
-    st = [x for _, ss in res for x in ss if 'git commit' in x]
+    st = [x for _, ss in res for x in ss if 'коммита' in x]
     assert len(st) == 2 and 'с выдачи задачи' in st[0] and st[0].startswith('router · рабочий 2 (Z76): 3 ч') and ': 6 ч' in st[1]
     res = idut(tmp_path, start + timedelta(days=2), 60, 3, lambda now: [okno('%5', 'рабочий 2', status='busy', sessiya='s5', ekran=ek(esc=True),
                                                                               zapis=z2(now, brif_min=600, kommit_ts=(now - timedelta(minutes=30)).isoformat()))],
                 rabochie=str(tmp_path / 'r2.sqlite'))
-    assert not [x for _, ss in res for x in ss if 'git commit' in x]                            # свежий коммит — справки нет
+    assert not [x for _, ss in res for x in ss if 'коммита' in x]                            # свежий коммит — справки нет
 
 
 def test_rabochij_zhdyot_eskalaciya_posle_pereryva_odna_stroka(tmp_path, rezh):

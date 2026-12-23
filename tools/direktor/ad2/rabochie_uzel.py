@@ -130,7 +130,20 @@ def golova(put, do_b, srok=GOLOVA_SROK_S):
     return out, True
 
 
-def zapis(cwd, sid, poz, golova_nado=False):
+KOMMIT_OK = re.compile(r'\[[^\]\n]{1,80} [0-9a-f]{7,40}\]')      # строка итога `git commit`: «[ветка хеш] …» — есть только у состоявшегося коммита
+NOTIF_ID = re.compile(r'<tool-use-id>\s*([\w-]{6,80})\s*</tool-use-id>')
+OZHID_DNEJ = 1                                                    # открытый вызов старше суток — забыт (запись ушла, окно перезапущено)
+
+
+def rez_tekst(x, e):
+    """Текст результата инструмента для разбора МАРКЕРА (наружу не идёт): блоки content + stdout из toolUseResult."""
+    c = x.get('content')
+    t = c if isinstance(c, str) else ' '.join(str(b.get('text') or '') for b in c if isinstance(b, dict)) if isinstance(c, list) else ''
+    tur = e.get('toolUseResult')
+    return t + (' ' + str(tur.get('stdout') or '') if isinstance(tur, dict) else '')
+
+
+def zapis(cwd, sid, poz, golova_nado=False, ozhid=None):
     """Запись разговора с позиции → dict: poruch [[ts, вид, Z, папки]], sob [[ts, вид, значение, хеш строки]], vvod_ts — последний ввод
     человека/директора (не служебный), vopros_ts — последний ответ рабочего с ❓ / «жду слова», poz, propusk, golova — начало записи
     дочитано ради поручений (propusk снят). Начало читается, когда хвост его пропустил (первое чтение длинной записи) или его просят
@@ -141,6 +154,7 @@ def zapis(cwd, sid, poz, golova_nado=False):
     stroki, nov, propusk = chitat(put, poz)
     d = dict(poruch=[], sob=[], vvod_ts=None, vopros_ts=None, otvet_ts=None, otvet_vopros=None, poz=nov, propusk=propusk, golova=False,
              kommit_ts=None, fon_ts=None, fon_konec_ts=None, stop_ts=None)
+    ozh = {k: list(v) for k, v in (ozhid or {}).items() if isinstance(v, (list, tuple)) and len(v) == 2}      # {id вызова: [вид kom|fon, ts]} — открытые вызовы с прошлых чтений
     if propusk or golova_nado:
         pg, polno = golova(put, stroki[0][0] if stroki else nov)
         d['poruch'] += pg
@@ -155,6 +169,18 @@ def zapis(cwd, sid, poz, golova_nado=False):
             continue
         m = e.get('message') or {}
         ts = e.get('timestamp')
+        if e.get('type') == 'user' and isinstance(m.get('content'), list):
+            tur = e.get('toolUseResult')
+            for x in m['content']:
+                if not (isinstance(x, dict) and x.get('type') == 'tool_result'):
+                    continue
+                tid, kind = str(x.get('tool_use_id') or ''), (ozh.get(str(x.get('tool_use_id') or '')) or [None])[0]
+                if kind == 'kom':
+                    ozh.pop(tid, None)
+                    if not x.get('is_error') and KOMMIT_OK.search(rez_tekst(x, e)):
+                        d['kommit_ts'] = ts                      # коммит УДАЛСЯ — есть строка итога git; отказ крюка/«нечего коммитить» — нет
+                elif kind != 'fon' and isinstance(tur, dict) and tur.get('backgroundTaskId') and tid:
+                    ozh[tid] = ['fon', ts]                       # команда ушла в фон сама (по таймауту) — ждём уведомление с этим же id вызова
         if e.get('type') == 'user':
             v = tekst(m.get('content'))
             if not v.strip():
@@ -162,6 +188,9 @@ def zapis(cwd, sid, poz, golova_nado=False):
             if SLUZHEBNOE.match(v):
                 if v.lstrip().startswith('<task-notification'):
                     d['fon_konec_ts'] = ts                   # фоновая команда закончилась (уведомление разбудило сессию)
+                    for i_ in NOTIF_ID.findall(v):
+                        if (ozh.get(i_) or [None])[0] == 'fon':
+                            ozh.pop(i_)                      # закрыта именно ЭТА фоновая команда (круг 4 Astra Г: по id вызова, не «любое уведомление»)
                 continue
             d['vvod_ts'] = max(d['vvod_ts'] or '', ts or '') or None
             p = poruchenie(v)
@@ -173,10 +202,11 @@ def zapis(cwd, sid, poz, golova_nado=False):
             for x in (m.get('content') if isinstance(m.get('content'), list) else []):
                 if isinstance(x, dict) and x.get('type') == 'tool_use':
                     inp = x.get('input') or {}
-                    if 'git commit' in str(inp.get('command') or ''):
-                        d['kommit_ts'] = ts
-                    if inp.get('run_in_background'):
-                        d['fon_ts'] = ts
+                    tid = str(x.get('id') or '')
+                    if tid and 'git commit' in str(inp.get('command') or ''):
+                        ozh[tid] = ['kom', ts]               # успех — по результату этого вызова, не по самому вызову
+                    if tid and inp.get('run_in_background'):
+                        ozh[tid] = ['fon', ts]
             t = tekst(m.get('content'))
             if not t.strip():
                 continue
@@ -187,6 +217,8 @@ def zapis(cwd, sid, poz, golova_nado=False):
             for x in t.split('\n'):
                 for vid, zn in sobytiya_stroki(x):
                     d['sob'].append([ts, vid, zn, h(f'{ts}\n{x}')])
+    d['ozhid'] = ozh                                             # состояние открытых вызовов — в базу сторожа, назад в следующее чтение
+    d['fon_ts'] = min((v[1] for v in ozh.values() if v[0] == 'fon' and v[1]), default=None)   # самая давняя ещё не закончившаяся фоновая команда
     return d
 
 
@@ -267,7 +299,7 @@ def glavnaya(POZ):
             continue
         sid = str(s.get('sessionId') or '')
         try:
-            z = zapis(s.get('cwd') or '', sid, POZ.get(sid), bool(POZ.get(f'{sid}:golova')))
+            z = zapis(s.get('cwd') or '', sid, POZ.get(sid), bool(POZ.get(f'{sid}:golova')), POZ.get(f'{sid}:ozhid'))
         except Exception as e:  # noqa: BLE001
             z = None
             out['oshibki'].append(f'запись {imya}: {type(e).__name__}')
