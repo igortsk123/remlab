@@ -171,6 +171,41 @@ def test_chuzhoj_fajl_v_zadanii_ne_perepisyvaet(zapisi, tmp_path):
     assert raw.read_bytes() == 'чужой ответ'.encode()
 
 
+def test_zhurnal_s_dopisannymi_strokami_ne_otkaz(zapisi, tmp_path):
+    """trace-try.jsonl: задание дописывает свои строки после записанных — копия папки (сборка «рамкой») не отказ; файл не переписан."""
+    _out, lst = zapisi
+    wd = tmp_path / 'wd'
+    PZ.polozhit(lst, wd, 'try-x')
+    tr = wd / 'etazhi' / 'run' / 'vlm6' / 'try-x' / 'trace-try.jsonl'
+    s_hvostom = tr.read_bytes() + b'{"stepName": "try_effort_reshenie"}\n'
+    tr.write_bytes(s_hvostom)
+    assert PZ.polozhit(lst, wd, 'try-x')['polozheno'] == []
+    assert tr.read_bytes() == s_hvostom
+
+
+@pytest.mark.parametrize('chuzhoe', [b'{"chuzhaya": 1}\n', b''])     # другое начало или короче записи — отказ
+def test_zhurnal_s_chuzhim_nachalom_otkaz(zapisi, tmp_path, chuzhoe):
+    _out, lst = zapisi
+    tr = tmp_path / 'wd' / 'etazhi' / 'run' / 'vlm6' / 'try-x' / 'trace-try.jsonl'
+    tr.parent.mkdir(parents=True)
+    tr.write_bytes(chuzhoe)
+    with pytest.raises(PZ.NetZapisi, match='не кладу поверх'):
+        PZ.polozhit(lst, tmp_path / 'wd', 'try-x')
+    assert tr.read_bytes() == chuzhoe
+
+
+def test_dopisyvat_mozhno_tolko_zhurnal(zapisi, tmp_path):
+    """Ответ с лишним хвостом — не журнал: отказ, как раньше (ответ берётся только байт в байт)."""
+    _out, lst = zapisi
+    wd = tmp_path / 'wd'
+    PZ.polozhit(lst, wd, 'try-x')
+    raw = wd / 'etazhi' / 'run' / 'vetka-a' / 'raw' / 'opus' / 'try-x__b.txt'
+    raw.write_bytes(raw.read_bytes() + b'hvost')
+    with pytest.raises(PZ.NetZapisi, match='не кладу поверх'):
+        PZ.polozhit(lst, wd, 'try-x')
+    assert PZ.DOPISYVAEMYE == ('trace-try.jsonl',)
+
+
 # ── задание целиком: запись → без вызовов, нет записи → отказ ────────────────────────────────────────────────────
 def test_zadanie_po_zapisi_bez_vyzovov(zapisi, tmp_path, monkeypatch):
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)

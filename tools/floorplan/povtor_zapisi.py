@@ -44,6 +44,7 @@ RASKLADKA = {
     'trace-try.jsonl': ('run/vlm6/{sid}', 'trace-try.jsonl'),
     'opus__b.txt': ('run/vetka-a/raw/opus', '{sid}__b.txt'),
 }
+DOPISYVAEMYE = ('trace-try.jsonl',)                              # журнал: задание дописывает свои строки (решение усилия) после записанных
 NUZHNY = ('labels5.json', 'labels6-try.json', 'opus__b.txt')     # без любого из них лист читался бы платно — отказ до первого шага
 RAZBOR = 'komnaty-razbor.json'
 VHOD = ('input.jpg', 'input.png', 'input.webp', 'input.avif', 'input.pdf')   # = worker.EXT: лист задания как его положил воркер
@@ -104,6 +105,13 @@ def _sverit(src: Path, nado: str) -> None:
         raise NetZapisi(f'запись {src.name} не сошлась с ISTOCHNIK.json — не беру (ответ берётся только байт в байт)')
 
 
+def _nachalo_sovpadaet(cel: Path, src: Path) -> bool:
+    """Файл задания начинается байт в байт с файла записи (и не короче его)."""
+    n = src.stat().st_size
+    with open(cel, 'rb') as a, open(src, 'rb') as b:
+        return cel.stat().st_size >= n and a.read(n) == b.read()
+
+
 def polozhit(list_path, wd, sid: str, env=None) -> dict:
     """Разложить запись листа в папку задания байт в байт (до первого шага чтения). Равный файл не переписывается; чужой — отказ.
     → {'istochnik': ISTOCHNIK.json, 'polozheno': [имена]}."""
@@ -124,6 +132,8 @@ def polozhit(list_path, wd, sid: str, env=None) -> dict:
         if cel.exists():
             if sha_file(cel) == sha[f]:
                 continue                                       # фаза «строим» в папке фазы «таблица» — уже лежит то же
+            if f in DOPISYVAEMYE and _nachalo_sovpadaet(cel, d / f):
+                continue                                       # журнал задания: запись лежит в начале, дальше — строки самого задания (сборка «рамкой»)
             raise NetZapisi(f'в задании уже лежит другой {imya.format(sid=sid)} — запись не кладу поверх')
         cel.parent.mkdir(parents=True, exist_ok=True)
         tmp = cel.with_name(cel.name + '.povtor-tmp')
