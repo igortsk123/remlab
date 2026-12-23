@@ -110,7 +110,7 @@ if (shared && list.some(onSpare) && list.some((v) => !onSpare(v))) {
 // смысл видов не выполнить — она, а не случайная
 const v2 =shared && all && all.relax != null;
 if (v2 && all.relax > 0) {
-  const own = list.map((v, vi) => api.camPairAll([IT[vi]], W, H, corners, { rawc, prev: prevOf(v) }));
+  const own = list.map((v, vi) => api.camPairAll([IT[vi]], W, H, corners, { cvc, rawc, prev: prevOf(v) }));
   // та же ступень — своя, если ключ видов (`keys`: обязательное, его недобор, крупные срезы, главное на телефоне, масса, недобор доли;
   // сумма C1 + C2) лучше
   const sc = (o) => [o.relax, ...[0, 1, 2, 3, 4, 5].map((i) => (o.keys ?? []).reduce((a, k) => a + (k[i] ?? 0), 0))];

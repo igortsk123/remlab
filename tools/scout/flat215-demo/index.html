@@ -8519,7 +8519,10 @@ function camPair(its,W,H,cs){return camPairAll([its],W,H,cs);}
 // остальных — `demo-cams.mjs`); такой пары нет — null, а не углы.
 // подбор без `cutNear` (`camCutSkip`) живёт только внутри одного подбора пары: снаружи вид зоны проверяется с условием.
 // ПРАВИЛО ВИДОВ v2 (`camPairV2`) — у зоны с `intent` (гостиная, спальни, прихожая); у прочих (кухня) и по `opt.v1` — прежний подбор
-function camPairAll(L,W,H,cs,opt){ camRoomWH=[W,H]; L=L.map(camDecorAdd);
+// `camDecorAdd` каждый раз возвращает НОВЫЙ массив (мебель + декор-призраки): ключи кэшей по массиву (`opt.rawc`, `opt.cvc`) между подборами не совпадали бы. С `opt.rawc` (общий на сборку) —
+// один и тот же результат на один и тот же исходный массив мебели
+function camPairAll(L,W,H,cs,opt){ camRoomWH=[W,H]; const dm=opt&&opt.rawc?(opt.rawc.dec||(opt.rawc.dec=new WeakMap())):null;
+  L=L.map(its=>{if(!dm||!its)return camDecorAdd(its); let r=dm.get(its); if(!r)dm.set(its,r=camDecorAdd(its)); return r;});
   try{ return camTinyFix(L,W,H,CAM_PAIR_ON&&camZ().intent&&!(opt&&opt.v1)?camPairV2(L,W,H,cs,opt):camPairAll0(L,W,H,cs,opt)); } finally { camCutSkip=false; camCutRelax=0; camRoomWH=null; } }
 // КРОШЕЧНАЯ КОМНАТА (< `CAM_TINY_M2`, кладовая 62×191 см со стеллажом; директор 21.12 06:54: лист 018 — «кладовая сплошная стена»): зона двери и «упор»
 // в нише не работают — выбранный вид смотрел в стену, мебель за кадром. Пара — по сетке: глаз (в 25 см от стен, не внутри мебели) × поворот × объектив до 110°,
