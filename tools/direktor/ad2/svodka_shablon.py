@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE]
 import svodka_iz_bazy as sv  # noqa: E402  — импортируется лениво из sv.kratkaya_iz_bazy, когда sv уже загружен
 import sostav as sg  # noqa: E402
+import pokazano as pk  # noqa: E402  — «готовое показать один раз» (пункт svodka_gotovoe)
 
 DNI_POLNYE = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье']
 NET_DANNYH = 'нет свежих данных'
@@ -110,10 +111,11 @@ def prioritet(c, sostav_d):
     return obrezat(r[0], 160) if r else None
 
 
-def predlozheniya(napr, po_id, stoit, rab_napr_ok):
-    """2–3 простых предложения: что готово · что делаем сейчас · что мешает (или «нет свежих данных»). po_id — {Zn: задача реестра}."""
+def predlozheniya(napr, po_id, stoit, rab_napr_ok, *, gotovo=True):
+    """2–3 простых предложения: что готово · что делаем сейчас · что мешает (или «нет свежих данных»). po_id — {Zn: задача реестра}.
+    gotovo=False (пункт svodka_gotovoe=vkl, pokazano.py): готовое владельцу уже показано один раз строкой «✅ Сделано» — «Готово: …» не повторяется."""
     prin = [e for e in napr['etapy'] if e['prinyat']]
-    out = ['Готово: ' + '; '.join(obrezat(e['chto'], 60) for e in prin[-2:]) + '.' if prin else 'Принятых этапов пока нет.']
+    out = (['Готово: ' + '; '.join(obrezat(e['chto'], 60) for e in prin[-2:]) + '.' if prin else 'Принятых этапов пока нет.'] if gotovo else [])
     ne_prinyaty = [(e, po_id.get(e['z'])) for e in napr['etapy'] if not e['prinyat']]
     otkr = [(e, z) for e, z in ne_prinyaty if z and z['pr'] < 100]
     zhdut_priemki = [e for e, z in ne_prinyaty if z and z['pr'] >= 100]
@@ -174,13 +176,30 @@ ZNAK_ZADACHI = re.compile(r'^\S+ (Z\d+[а-я]?) · ')
 
 
 def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
-             c=None, podrobno=False, nepolnye=()):
-    """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования)."""
+             c=None, podrobno=False, nepolnye=(), pokaz=None):
+    """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования).
+    pokaz (pokazano.py, пункт svodka_gotovoe) — словарь-приёмник: на входе `rezhim` ('vkl' — готовое показывается один раз и убирается; иначе текст прежний, только запись),
+    `uzhe` (ключи, показанные по квитанциям), `nulevaya` (True — нулевая точка ещё не записана: всё принятое сейчас считается показанным); на выходе `vyvedeny`, `otkryto`, `vse`,
+    `zakryto`, `nulevaya_klyuchi`. /plan (podrobno) и состава нет — pokaz не действует."""
     out = [f'*{zagolovok(now)}*']
     if sost:
         prinyatye = sg.prinyatye_po_rezhimu(sost, prinyatye, zz)                  # режим состава «reestr» (Z104): 100 % в реестре тоже принято
     g = sg.gotovnost(sost, prinyatye, sut_v_baze, zz) if sost else None          # zz — открытые задачи вне состава видны (Z76 этап 0)
     out.append(f'*Общая готовность проекта: {g["obshchaya"]}%*' if g else 'Готовность проекта: пока не рассчитана')
+    gp = None                                                                    # решение «показано один раз» (None — прежний вид)
+    chast = sv.kratkaya(zz, prezhde, stoit, now, (), maks=10 ** 6, soobshch=soobshch)[1:]
+    gotovye = [x for x in chast if x.startswith('✅')]
+    if pokaz is not None and g and not podrobno:
+        uzhe = set(pokaz.get('uzhe') or ())
+        if pokaz.get('nulevaya'):
+            pokaz['nulevaya_klyuchi'] = pk.reshit(g, prinyatye, set())['vse']
+            uzhe |= pokaz['nulevaya_klyuchi']
+        gp = pk.reshit(g, prinyatye, uzhe, sv.gotovye_v_tekste('\n'.join(gotovye)))
+        pokaz.update(vyvedeny=gp['vyvedeny'], otkryto=gp['otkryto'], vse=gp['vse'], zakryto=gp['zakryto'], sdelano=gp['sdelano'], vozvrat=gp['vozvrat'], skryt=sorted(gp['skryt']))
+        if pokaz.get('rezhim') != 'vkl':
+            gp = None
+    if gp and gp['zakryto']:
+        out.append(f"Закрыто направлений: {gp['zakryto']} из {len(g['napravleniya'])} — в /plan")
     out += [''] + stroki_rabotnikov(rab) + ['']
     mesh = ['⛔️ Что мешает работе']
     mesh += [f"• {kratko_z(z)} — стоит {round(stoit[z['id']])} ч" for z in zz
@@ -198,18 +217,21 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         out += list(voprosy) + ['']
     if prior:
         out += [f'🎯 Главный приоритет: {prior}', '']
-    chast = sv.kratkaya(zz, prezhde, stoit, now, (), maks=10 ** 6, soobshch=soobshch)[1:]
-    gotovye = [x for x in chast if x.startswith('✅')]
     if g:
         po_id = {z['id']: z for z in zz}
         po_zadache = {m[1]: x for x in chast for m in [ZNAK_ZADACHI.match(x)] if m}      # готовые строки задач: что · % · дальше/ждёт/стоит
-        out += gotovye + ([''] if gotovye else []) + ['Детально:']
+        novoe = (gp['sdelano'] + gp['vozvrat']) if gp else []                            # «✅ Сделано», «↩ Снова открыта» — один раз (pokazano.py)
+        out += gotovye + novoe + ([''] if gotovye or novoe else []) + ['Детально:']
         for i, n in enumerate(g['napravleniya'], 1):
+            if gp and n['id'] in gp['skryt']:                                            # закрытое направление — показано строкой выше (или раньше), блок не рисуется; номера не сдвигаются
+                continue
             ids = [e['z'] for e in n['etapy']] + list(n.get('vne') or [])   # задачи вне состава этого направления — тоже его рабочие (круг 2 Astra А6)
             out.append(f"{i}. {n['nazvanie']} | {n['pct']}%" + (f" · состав неполон: {spisok_z(n['vne'])}" if n['vne'] else ''))
             rn = rabotniki_napravleniya(c, now, ids) if c is not None else None
             out.append('👷 ' + (' · '.join(f'{m} — {k}' for m, k in rn.items()) if rn else NET_DANNYH))
-            out.append(' '.join(predlozheniya(n, po_id, stoit, rn is not None)))
+            pr = predlozheniya(n, po_id, stoit, rn is not None, gotovo=not gp)
+            if pr:
+                out.append(' '.join(pr))
             otkr = [po_zadache[e['z']] for e in n['etapy'] if not e['prinyat'] and e['z'] in po_zadache and not po_zadache[e['z']].startswith('✅')]
             lim = len(otkr) if podrobno else MAKS_ZADACH_V_NAPRAVLENII
             out += otkr[:lim] + ([f'… ещё {len(otkr) - lim} — в /plan'] if len(otkr) > lim else [])

@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
+import pokazano as pk  # noqa: E402  — «готовое показать один раз»
 from nablyudeniya import MASHINY, k5_papka, oshibki_reestra, papka, posl_batch, zadachi  # noqa: E402
 
 LONDON = ZoneInfo('Europe/London')
@@ -405,12 +406,14 @@ def shablon_okna(c, now):
         return None
 
 
-def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, shablon=False):
+def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, shablon=False, gotovoe='off', pokaz=None):
     """Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из последней ДОШЕДШЕЙ сводки; застрявшие — ход > SVEZHO_CH.
     voprosy — строки ❓ директора: по формату — в текст (≤ MAKS_VOPROSOV), прочие — в /plan. proch — словарь-приёмник (None — не нужен) для того, что
     владельцу НЕ идёт: plan (plan_dnya — счётчики), direktoru (строки сбоев, 🤖 решения, выкладка в покое), voprosy_plan, voprosy_ne_po_formatu.
     shablon (Z110 п. 4–5): True — вид по образцу владельца (svodka_shablon.py: время, общая готовность из состава проекта, работники по серверам, ⛔️, ❓, 🎯, «Детально»);
-    'plan' — тот же вид для /plan (+ этапы с весами и «как считается»). False — прежний вид Z104 (строка на задачу)."""
+    'plan' — тот же вид для /plan (+ этапы с весами и «как считается»). False — прежний вид Z104 (строка на задачу).
+    gotovoe (pokazano.py, пункт svodka_gotovoe): 'off' — как раньше; 'ten' — текст прежний, но считается и кладётся в pokaz['ten'], что изменилось бы; 'vkl' — готовое показывается
+    один раз и убирается. pokaz — словарь-приёмник: vyvedeny, otkryto (в снимок выпуска), nulevaya_klyuchi (нулевую точку пишет dostavka), ten."""
     import vladelec
     voprosy, _ = vladelec.otfiltrovat_voprosy(c, voprosy, now.isoformat() if getattr(now, 'tzinfo', None) else None)   # закрытые владельцем вопросы не повторяем
     _, rows = zadachi(c)
@@ -487,10 +490,20 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         import sostav as sg
         import svodka_shablon as shb
         sost, sha, prichina = sg.zagruzit()
-        t = shb.kratkaya(zz, prezhde, stoit, now, voprosy=v_text, dengi=d, vykladka=vykladka_vladeltsu, rab=shb.rabotniki(c, now), prinyatye=pri['prinyatye'],
-                         sut_v_baze={z['id'] for z in zz}, sost=sost, sha=sha, prichina=prichina, prior=shb.prioritet(c, sost),
-                         ne_vidno=[x for x in p['ne_vidno'] if not x.startswith('рабочие ')], soobshch=soobshcheny(c), c=c, podrobno=shablon == 'plan',
-                         nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')])
+        kw = dict(voprosy=v_text, dengi=d, vykladka=vykladka_vladeltsu, rab=shb.rabotniki(c, now), prinyatye=pri['prinyatye'],
+                  sut_v_baze={z['id'] for z in zz}, sost=sost, sha=sha, prichina=prichina, prior=shb.prioritet(c, sost),
+                  ne_vidno=[x for x in p['ne_vidno'] if not x.startswith('рабочие ')], soobshch=soobshcheny(c), c=c, podrobno=shablon == 'plan',
+                  nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')])
+        pk_ = None
+        if gotovoe in ('ten', 'vkl') and shablon is True:             # «готовое — один раз» (pokazano.py): не для /plan и не для вида Z104
+            uzhe, est = pk.istoriya(c, poluchatel)
+            pk_ = dict(rezhim=gotovoe, uzhe=uzhe, nulevaya=not est)
+        t = shb.kratkaya(zz, prezhde, stoit, now, pokaz=pk_, **kw)
+        if pk_ is not None and pokaz is not None:
+            pokaz.update(pk_)
+            if gotovoe == 'ten':                                      # тень: владелец видит прежний текст; здесь — что изменилось бы при включении
+                novyj = shb.kratkaya(zz, prezhde, stoit, now, pokaz=dict(pk_, rezhim='vkl'), **kw)
+                pokaz['ten'] = dict(bylo=len(t), stalo=len(novyj), skryto=[x for x in t if x not in novyj], dobavleno=[x for x in novyj if x not in t])
     else:
         t = kratkaya(zz, prezhde, stoit, now, v_text, dop=dop, soobshch=soobshcheny(c))
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]

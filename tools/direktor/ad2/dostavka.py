@@ -39,6 +39,7 @@ import bulletin  # noqa: E402
 import d_repeticiya as rep  # noqa: E402
 import dispatcher as d  # noqa: E402
 import nablyudeniya as nab  # noqa: E402
+import pokazano as pk  # noqa: E402
 import resheniya as rs  # noqa: E402
 import sostav as sg  # noqa: E402
 import store as s  # noqa: E402
@@ -82,7 +83,9 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         sost_, sha_, prichina_ = sg.zagruzit()
         sg.zapomnit(c, sha_, sost_, prichina_)                          # смена файла состава (весов) — событие ad2.sostav
         voprosy, k_zapisi, zametki_q = vp.rasschitat(c, list(voprosy), now)        # Z110 п. 6: открытые вопросы идут в каждый выпуск, пока не отвечены; запись — когда выпуск создан
-        tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, voprosy, proch=proch, poluchatel=d.TARGET, shablon=True))   # владельцу: строка на задачу, ≤ MAKS_STROK (Z104); счётчики — в proch
+        gotovoe = 'vkl' if rs.rezhimy()['svodka_gotovoe'] == 'vkl' else 'ten'      # пункт svodka_gotovoe (pokazano.py): ten — текст прежний, считается и пишется в журнал; vkl — готовое один раз
+        pokaz = {}
+        tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, voprosy, proch=proch, poluchatel=d.TARGET, shablon=True, gotovoe=gotovoe, pokaz=pokaz))   # владельцу: строка на задачу, ≤ MAKS_STROK (Z104); счётчики — в proch
         # полное — в /plan: тот же снимок, свой состав и своё подтверждение (plan-zapisan); чтение /plan — не уведомление
         snimok = s.sha(s.encode([slot, nab.posl_batch(c, 'D03')]))[:8]
         eshche_q = proch['voprosy_plan'] + proch['voprosy_ne_po_formatu']
@@ -91,9 +94,13 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
                           + ([sv.esc('❓ ещё вопросы владельцу (в сообщение не вошли):', True)] + [sv.esc(x, True) for x in eshche_q] if eshche_q else [])
                           + [sv.esc(f'снимок {now.astimezone(sv.LONDON):%d.%m %H:%M} · {snimok}', True)]) + '\n'
         sostav = dict(snimok=snimok, gotovye=sorted(sv.gotovye_v_tekste(tekst)), plan_sha=s.sha(polnyj), plan_gotovye=sorted(sv.gotovye_v_tekste(polnyj)),
-                      schet=proch['plan'])                                  # счётчики плана дня — в снимок выпуска (аудит), не в текст
+                      schet=proch['plan'],                                  # счётчики плана дня — в снимок выпуска (аудит), не в текст
+                      pokazano=pokaz.get('vyvedeny', []) if gotovoe == 'vkl' else [],   # «готовое один раз»: что ВОШЛО в текст (показанным станет по квитанции)
+                      pokazano_otkryto=pokaz.get('otkryto', []))                    # …и что в этом выпуске ещё открыто (снимает прежнее «показано» — возврат)
         if not bulletin.P['resume'] <= f'{now.astimezone(sv.LONDON):%H:%M}' < bulletin.P['quiet_from']:
             return dict(vypusk=None, pochemu=f"тихие часы с {bulletin.P['quiet_from']} (P-073): обычной сводки нет, аварию директор пишет сам", proshlyj=proshlyj)
+        if gotovoe == 'vkl' and pokaz.get('nulevaya') and 'nulevaya_klyuchi' in pokaz:      # ❓2 плана: при первом выпуске после включения всё принятое — уже показано
+            pk.zapisat_nulevuyu(c, d.TARGET, pokaz['nulevaya_klyuchi'])
         rid = d.release(c, t, now, freeze=rep.freezer(tekst, now, gotovye=set(sostav['gotovye']), dop=sostav))
         if not rid:
             zhdet = c.execute("""SELECT x.state,r.id FROM deliveries x JOIN reports r ON r.id=x.report WHERE r.recipient=?
@@ -101,6 +108,8 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
             return dict(vypusk=None, pochemu=f'прошлый выпуск не подтверждён ({zhdet[0]}): {zhdet[1]} — dostavka.py kvitanciya' if zhdet
                         else 'нет выпуска: тихие часы или слот уже выпущен', proshlyj=proshlyj)
         vp.zapisat(c, k_zapisi)
+        if pokaz.get('ten'):
+            proch['direktoru'] = list(proch['direktoru']) + [zhurnal_teni(pokaz['ten'], now, rid)]
         # файлы — до выдачи: не записались (нет места) — выпуск не «отправляется», а откатывается целиком
         Path(papka).mkdir(parents=True, exist_ok=True)
         fayl = Path(papka) / (slot.replace(':', '') + '.md')
@@ -112,6 +121,20 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
                                                   for x in proch['voprosy_ne_po_formatu']]
     return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()), fayl_plan=str(fayl_plan), proshlyj=proshlyj,
                 schetchiki=proch['plan'], direktoru=napr, voprosov_v_plan=len(eshche_q))
+
+
+def zhurnal_teni(t, now, rid, put=None):
+    """Тень пункта svodka_gotovoe: текст владельцу прежний; здесь — что изменилось бы при включении (строка директору + журнал `svodka-gotovoe-ten.jsonl`, одна строка JSON на выпуск)."""
+    f = put or rs.put('svodka-gotovoe-ten.jsonl', 'AD2_SVODKA_GOTOVOE_TEN')
+    try:
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, 'a', encoding='utf-8') as fh:
+            fh.write(json.dumps(dict(vremya=now.isoformat(timespec='seconds'), vypusk=rid, **t), ensure_ascii=False) + '\n')
+        gde = f'журнал {f}'
+    except OSError as e:                                           # выпуск уже заморожен — журнал его не отменяет
+        gde = f'журнал не записан ({type(e).__name__})'
+    return (f"ДИРЕКТОРУ (AD2): тень «готовое один раз» (svodka_gotovoe): строк {t['bylo']} → {t['stalo']}; убралось {len(t['skryto'])}, "
+            f"добавилось {len(t['dobavleno'])}; {gde}")
 
 
 def zhurnal_schetchikov(r, now, put=None):
