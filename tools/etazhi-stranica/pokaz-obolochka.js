@@ -167,16 +167,27 @@ function podskazkaSnimka() {                               // подсказка
 // оболочка пишет это словами вместо пустоты и «предметов нет»; пропадает само, когда данные пришли (страница тура шлёт состав заново)
 const mebelStavitsya = r => !!r && !!r.mebel_zhdem && !items(r).length;
 const zhdemChto = () => (!D ? '' : mebelStavitsya(room()) ? 'mebelstavim' : K && K.foto_zhdem ? 'fotogotovitsya' : '');
-// Z87 (23.12, директор ❓8): ПРАВИЛИ КОМНАТУ — КАДР НА «ФОТО» СТАРЫЙ. Заменили товар, отделку или расстановку (`menyali`) — вкладка «Фото» всё ещё показывает снимок до правки, а цена
-// сверху уже новая. Над снимком плашка «Кадр снят до замены — сделать новое фото»; ничего не заказывает (платное — только кнопкой 📷): нажатие ведёт на «Интерьер», где 📷 стоит.
-// Уходит, когда фото сделано (`fotoGotovo` снимает «меняли»). Статус заказа (`#snimok`) занимает то же место — пока он виден, плашки нет.
+// Z87 (23.12, владелец TG 4748): ПРАВИЛИ КОМНАТУ — ФОТО УСТАРЕЛИ. Заменили товар, отделку или расстановку (`menyali`) — вкладка «Фото» всё ещё показывает снимок до правки, а цена
+// сверху уже новая. Над снимком подсказка «Фотографии устарели» + кнопка «Обновить». ПЛАТНОЕ — ТОЛЬКО ПО НАЖАТИЮ «Обновить» (`obnovitFoto`: тот же заказ, что у 📷, но и при готовом кадре).
+// Уходит, когда фото сделано (`fotoGotovo` снимает «меняли»). Статус заказа (`#snimok`) занимает то же место — пока он виден, подсказки нет.
 function ustarelUi() {
   const b = $('ustarel'), r = D && room();
   const est = !!r && S.tab === 'foto' && fotos().length > 0 && !!menyali[r.id] && $('snimok').hidden;
-  if (est) b.textContent = t('ustarel');
+  if (est) { $('ustareltext').textContent = t('ustarel'); $('obnovit').textContent = t('obnovit'); }
   b.hidden = !est;
 }
-$('ustarel').onclick = () => { Sh.set(0); S.tab = 'interyer'; S.snova = true; $('scroll').scrollTop = 0; draw(); };
+function obnovitFoto() {                                    // заказ нового снимка комнаты, как 📷, — но кадр уже есть, поэтому «Фото» не открываем, а идём снимать на «Интерьер»
+  podskazkaUbrat(); Sh.set(0);
+  if (PROD) {
+    S.tab = 'interyer'; S.snova = true; S.snap = room().id; $('scroll').scrollTop = 0; draw();
+    if (gotovo) { vStsenu({type: 'foto', komnata: S.snap}); S.snap = ''; }
+    return;
+  }
+  if (sn && sn.st === 'hod') return;
+  sn = {komnata: room().id, st: 'hod'}; S.tab = 'interyer'; draw(); snimokUi();
+  tell({type: 'snimok', komnata: room().id});
+}
+$('obnovit').onclick = obnovitFoto;
 function snimokUi() { snimokUi1(); ustarelUi(); }
 function snimokUi1() {
   if (PROD) {                                           // боевой тур: заказ ведёт сама страница 3D; кнопка — только после изменений в комнате, пока нет снимка и если комнате можно фото (`foto_mozhno` = `photo_ok` страницы)

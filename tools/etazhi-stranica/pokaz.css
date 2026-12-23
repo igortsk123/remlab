@@ -255,7 +255,9 @@ h3 a.tovar:hover{text-decoration:underline}
 /* Фото по кнопке (TG 3365/3418/3419): ход над кадром и подсказка со стрелкой на 📷 — показывается один раз */
 .view .snimok{position:absolute;left:50%;top:68px;transform:translateX(-50%);z-index:4;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;border:0;padding:9px 16px;font:inherit;font-weight:600;font-size:13px}
 .view .snimok[data-st="gotovo"]{background:var(--t);cursor:pointer}
-.view .ustarel{cursor:pointer}
+.view .ustarel{display:flex;align-items:center;gap:10px;padding:4px 4px 4px 16px;overflow:visible}
+.view .ustarel span{overflow:hidden;text-overflow:ellipsis}
+.view .ustarel button{border:0;border-radius:999px;background:var(--t);color:#fff;font:inherit;font-weight:600;font-size:13px;padding:6px 14px;cursor:pointer;flex:none}
 .view .snimok[hidden],.podsk[hidden]{display:none}
 .podsk{position:fixed;left:10px;z-index:8;display:flex;align-items:flex-start;gap:8px;width:min(300px,calc(100% - 20px));box-sizing:border-box;padding:12px 8px 12px 14px;border-radius:14px;background:#2b2622;color:#fff;font-size:14px;line-height:1.35;box-shadow:0 8px 24px rgba(0,0,0,.28)}
 .podsk button{flex:none;width:30px;height:30px;margin-top:-4px;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;font-size:15px;cursor:pointer}
