@@ -58,7 +58,7 @@ def razobrat(tekst):
             raise Oshibka('у направления нет id или названия, либо id повторяется')
         ids.add(n['id'])
         et = n.get('etapy')
-        if not isinstance(et, list) or not et:
+        if not isinstance(et, list) or (not et and not n.get('net_zadach')):          # пустое — только с причиной `net_zadach` (направление ещё без задач)
             raise Oshibka(f"в направлении {n['id']} нет этапов")
         for e in et:
             if not isinstance(e, dict) or not re.fullmatch('Z[0-9]+', str(e.get('z', ''))) or not str(e.get('chto', '')).strip():
@@ -83,6 +83,9 @@ def razobrat(tekst):
             bez.add(z)
     if d.get('prinyato_po', 'priyomka') not in REZHIMY:
         raise Oshibka(f"prinyato_po — одно из {', '.join(REZHIMY)}")
+    import napravleniya as ng                                      # цель, ориентир, главная задача, «прочее» — необязательные поля направления (шаг 2 плана «по направлениям»)
+    for n in nap:
+        ng.proverit_napravlenie(n, {e['z'] for e in n['etapy']})
     return d
 
 
@@ -146,9 +149,16 @@ def gotovnost(sostav, prinyatye, sut_v_baze, zz=None):
         vse_ves += v
         gotov += g
         vne = po_napr.get(n['id'], [])
-        pct = round(100 * g / v)
-        out.append(dict(id=n['id'], nazvanie=n['nazvanie'], pct=min(pct, 99) if vne else pct, vesa=v, prinyato=g, vne=vne, etapy=et))
-    obshchaya = round(100 * gotov / vse_ves)
+        pct = round(100 * g / v) if v else 0
+        ph = None
+        if zz is not None:                                         # % по ходу: средняя % задач из реестра с весами (принятая — 100); «принято N из M» — отдельно
+            import napravleniya as ng
+            ph = ng.pct_po_hodu(n['etapy'], {z['id']: z['pr'] for z in zz}, prinyatye)
+            ph = min(ph, 99) if (ph is not None and vne) else ph
+        out.append(dict(id=n['id'], nazvanie=n['nazvanie'], pct=min(pct, 99) if vne else pct, vesa=v, prinyato=g, vne=vne, etapy=et,
+                        pct_hod=ph, prinyato_n=sum(1 for e in et if e['prinyat']), vsego_n=len(et), cel=n.get('cel'), orientir=n.get('orientir'),
+                        prochee=bool(n.get('prochee')), glavnaya=n.get('glavnaya'), net_zadach=n.get('net_zadach')))
+    obshchaya = round(100 * gotov / vse_ves)                       # общая готовность — по ПРИНЯТЫМ весам, как раньше (% по ходу её не меняет)
     return dict(obshchaya=min(obshchaya, 99) if (po_napr or bez_napr) else obshchaya, napravleniya=out,
                 ne_proveryaetsya=sorted(e['z'] for n in out for e in n['etapy'] if not e['v_baze']), vne_bez_napr=bez_napr)
 
@@ -163,3 +173,9 @@ def zapomnit(c, sha, sost, prichina):
     import store as s
     vesa = {e['z']: e['ves'] for n in sost['napravleniya'] for e in n['etapy']} if sost else None
     s.audit(c, 'ad2.sostav', sha[:16], sha=sha, utverzhdeno=sost['utverzhdeno'] if sost else None, prichina=prichina, vesa=vesa)
+
+
+if __name__ == "__main__":                                         # `sostav.py orientir <№|id> "24.12 18:00" --sessiya …` · `sostav.py md [--v файл]` (napravleniya.py)
+    import sys
+    import napravleniya
+    sys.exit(napravleniya.main())
