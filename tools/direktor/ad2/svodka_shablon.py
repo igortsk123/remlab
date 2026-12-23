@@ -127,7 +127,7 @@ def predlozheniya(napr, po_id, stoit, rab_napr_ok, *, gotovo=True):
         zhdut = [(e, z) for e, z in otkr if sv.ZHDYOT.search(z.get('kto', ''))]
         if mesh:
             e, z = max(mesh, key=lambda x: stoit[x[1]['id']])
-            out.append(f"Мешает: {obrezat(e['chto'], 50)} стоит {round(stoit[z['id']])} ч.")
+            out.append(f"Мешает: {obrezat(e['chto'], 50)} стоит {round(stoit[z['id']])} ч" + (f" (последнее: {z['stoit_ist']})." if z.get('stoit_ist') else '.'))
         elif zhdut:
             e, z = zhdut[0]
             out.append('Ждёт: ' + obrezat(sv.hvost_zadachi(z, None).removeprefix('ждёт: ') or 'внешнего', 70) + '.')
@@ -202,7 +202,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         out.append(f"Закрыто направлений: {gp['zakryto']} из {len(g['napravleniya'])} — в /plan")
     out += [''] + stroki_rabotnikov(rab) + ['']
     mesh = ['⛔️ Что мешает работе']
-    mesh += [f"• {kratko_z(z)} — стоит {round(stoit[z['id']])} ч" for z in zz
+    mesh += [f"• {kratko_z(z)} — стоит {round(stoit[z['id']])} ч" + (f" (последнее: {z['stoit_ist']})" if z.get('stoit_ist') else '') for z in zz
              if z['id'] in stoit and z['pr'] < 100 and not z.get('prinyata') and not sv.ZHDYOT.search(z.get('kto', ''))][:3]
     mesh += [x for x in (dengi or '').split('\n') if x.strip()] + ([vykladka] if vykladka else [])
     d = okna_rabochih(c, now)                                       # TG 4533: рабочий ждёт директора ≥ 15 мин — владельцу (только vkl)

@@ -320,7 +320,7 @@ def hvost_zadachi(z, stoit_ch):
     if kto.startswith('очередь'):
         return 'в очереди' if x == 'очередь' else x
     if stoit_ch:
-        return f'стоит {round(stoit_ch)} ч' + (f' — {x}' if x else '')
+        return f'стоит {round(stoit_ch)} ч' + (f' (последнее: {z["stoit_ist"]})' if z.get('stoit_ist') else '') + (f' — {x}' if x else '')
     return f'дальше: {x}' if x else ''
 
 
@@ -443,26 +443,32 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         h = posl_nabl(c, z['id'], 'hod_last') if z['pr'] < 100 else None
         if h and h[0]:
             z['hod'] = h[0]                                        # запасной «дальше», когда «кто» пусто
-        if h and h[2] == 'measured':
-            ch = (now - datetime.fromisoformat(h[1])).total_seconds() / 3600
-            z['svezho'] = ch <= SVEZHO_CH                          # ход свежий — иначе в образце «нет свежих данных»
-            if ch > SVEZHO_CH:
-                stoit[z['id']] = ch
     okna = shablon_okna(c, now)                                    # Z76 (круг 2 Astra А6): при workers_v2=vkl ход — и по событиям рабочих, окно в ходе — не стоит
-    if okna:
-        import rabochie
-        for z in zz:
-            if z['pr'] >= 100:
-                continue
-            h = posl_nabl(c, z['id'], 'hod_last')
-            hod_txt = h[1] if h and h[2] == 'measured' else None
-            zanyata, sob = z['id'] in okna['zanyaty'], okna['hod'].get(z['id'])
-            ch = rabochie.stoit(hod_txt, sob, zanyata, now)
-            stoit.pop(z['id'], None)
-            if ch is not None:
-                stoit[z['id']] = ch
-            if hod_txt or sob or zanyata:
-                z['svezho'] = ch is None
+    # Z113: ход задачи — новейшее из пяти мест (hod.txt, окно рабочего, время в реестре, коммит с Zn, закрытие слова владельца с Zn), «стоит» — только если все старше порога
+    import hod_zadachi as hz
+    zhur = hz.zhurnal_zakrytiya(c)
+
+    def ocenka(z, kom):
+        h = posl_nabl(c, z['id'], 'hod_last')
+        hod_txt = h[1] if h and h[2] == 'measured' else None
+        dop = {'reestr': hz.vremya_reestra(z.get('kto'), now), 'zhurnal': zhur.get(z['id']), 'kommit': kom.get(z['id'])}
+        if okna:
+            import rabochie
+            return hz.ocenit(hod_txt, okna['hod'].get(z['id']), z['id'] in okna['zanyaty'], dop, now, porog=rabochie.STOIT_CH, okna=True)
+        return hz.ocenit(hod_txt, None, False, dop, now, porog=SVEZHO_CH, okna=False)
+
+    otkr = [z for z in zz if z['pr'] < 100]
+    ocenki = {z['id']: ocenka(z, {}) for z in otkr}
+    kom = hz.kommity(now) if any(o['stoit'] is not None for o in ocenki.values()) and not os.environ.get('AD2_BEZ_SETI') else {}   # git — только когда есть кому «стоять»; тесты AD2 его не зовут
+    if kom:
+        ocenki = {z['id']: (ocenka(z, kom) if ocenki[z['id']]['stoit'] is not None else ocenki[z['id']]) for z in otkr}
+    for z in otkr:
+        o = ocenki[z['id']]
+        if o['svezho'] is not None:
+            z['svezho'] = o['svezho']                              # ход свежий — иначе в образце «нет свежих данных»
+        if o['stoit'] is not None:
+            stoit[z['id']] = o['stoit']
+            z['stoit_ist'] = o['ist']
     try:                                                           # AD2: сводка не падает из-за строк пп. 1–5
         import vosstanovlenie
         napr = vosstanovlenie.stroki_svodki(c, cikly[0][1]) if cikly else []
