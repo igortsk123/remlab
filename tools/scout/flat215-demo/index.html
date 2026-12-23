@@ -9351,8 +9351,11 @@ function camPairV2k(L,W,H,cs,opt){
 // (в) ничего — прежняя пара и WARN `living_front_missing`; иначе — WARN `hero_front_c1|c2` (какой вид держит). Диван лицом важнее края
 // журнального столика: слепок 07.11 — у лофта, неоклассики, джапанди диван лицом от двери только со срезом столика (0,09 кадра фото,
 // WARN `major_cut` вида 1; чистой такой точки нет — проверено пробой, лишние попытки «сперва без среза» удваивали время сборки). Спальни, прихожая, кухня — без `hero`, не меняются
+// область кэша — `opt.rawc` (объект от вызывающего, живёт всю сборку: `demo-cams.mjs` зовёт подбор по общей мебели, потом по каждому стилю — камеры и мебель те же, как у `opt.cvc`)
+// или своя на один `camPairV2` (страница: мебель правится на месте, между подборами кэш не живёт)
 function camPairV2(L,W,H,cs,opt){
-  const own=!CAM_RAWC; if(own)CAM_RAWC={raw:new WeakMap(),lm:new WeakMap(),cv:new WeakMap()};
+  const own=!CAM_RAWC, ext=opt&&opt.rawc;
+  if(own){const o=ext||{}; if(!o.raw){o.raw=new WeakMap(); o.lm=new WeakMap(); o.cv=new WeakMap();} CAM_RAWC=o;}
   try{return camPairV2o(L,W,H,cs,opt);}finally{if(own)CAM_RAWC=null;}
 }
 function camPairV2o(L,W,H,cs,opt){

@@ -74,8 +74,8 @@ const corners = [{ x: p, y: p }, { x: W - p, y: p }, { x: W - p, y: H - p }, { x
 const shared = !!D.one_layout && list.length > 1 && !geo.cams_own;
 // мебель стиля — один массив на комнату, покрытие точки при ней — один раз (`cvc`, T-20261107-47/2): подбор по стилю (ниже, «с двух
 // концов») берёт его готовым из общего подбора; точки и выбор те же, данные побайтно те же
-const IT = list.map(itsOf), cvc = new Map();
-let all = shared ? api.camPairAll(IT, W, H, corners, { cvc, prev: prevOf(list[0]) }) : null;
+const IT = list.map(itsOf), cvc = new Map(), rawc = {};   // `rawc` — мера камер и покрытие, один раз на сборку комнаты (`camPairV2`, `opt.rawc`)
+let all = shared ? api.camPairAll(IT, W, H, corners, { cvc, rawc, prev: prevOf(list[0]) }) : null;
 if (shared) console.log(`${rid === "living" ? "" : `${rid}: `}одна пара на ${list.length} вариантов: ${all.how}`);
 // СТИЛЬ НА ЗАПАСНОМ НЕ ПОРТИТ ПОКРЫТИЕ ОСТАЛЬНЫХ (T-20261107-11/3, ведущий): неоклассика на запасном нейтральном ковре
 // (`fill[].rug_universal`, T-11/2) сдвинула общую пару, и сканди, современный и минимализм потеряли торшер. Ключ пары — худший по
@@ -110,7 +110,7 @@ if (shared && list.some(onSpare) && list.some((v) => !onSpare(v))) {
 // смысл видов не выполнить — она, а не случайная
 const v2 =shared && all && all.relax != null;
 if (v2 && all.relax > 0) {
-  const own = list.map((v, vi) => api.camPairAll([IT[vi]], W, H, corners, { prev: prevOf(v) }));
+  const own = list.map((v, vi) => api.camPairAll([IT[vi]], W, H, corners, { rawc, prev: prevOf(v) }));
   // та же ступень — своя, если ключ видов (`keys`: обязательное, его недобор, крупные срезы, главное на телефоне, масса, недобор доли;
   // сумма C1 + C2) лучше
   const sc = (o) => [o.relax, ...[0, 1, 2, 3, 4, 5].map((i) => (o.keys ?? []).reduce((a, k) => a + (k[i] ?? 0), 0))];
