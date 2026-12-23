@@ -1,0 +1,10 @@
+[Unit]
+Description=remlab: сторож ворот раз в минуту (Z101 Г2; ЧЕРНОВИК)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

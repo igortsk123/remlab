@@ -1,0 +1,16 @@
+[Unit]
+Description=remlab: сторож ворот — образ app = одобренному, здоровье вне объявленного окна, возврат одобренного (Z101 Г2/Г3; ЧЕРНОВИК, не установлен)
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=remlab-vorota-exec
+Group=remlab-vorota-exec
+# тот же пользователь, что у исполнителя: docker, deploy-remote.sh, общий замок /opt/remlab/.deploy.lock
+SupplementaryGroups=docker remlab-vorota
+UMask=0027
+ExecStart=/usr/bin/python3 -I /opt/remlab-vorota/infra/vorota/vorota_storozh.py
+TimeoutStartSec=40min
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
