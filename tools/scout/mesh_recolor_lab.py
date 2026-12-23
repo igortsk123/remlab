@@ -149,6 +149,34 @@ def _hrows(msk: np.ndarray) -> np.ndarray:
     return 1.0 - (ys - y0) / max(y1 - y0, 1)
 
 
+BG_NEAR = 5.0        # пиксель ближе к цвету фона (ΔE) — «как фон»
+BG_PURE = 1.5        # «ровно фон» (ΔE)
+BG_BIG = 0.01        # связная область «ровно фон» больше 1 % кадра — фон, даже если не касается края (просвет между ножками)
+
+
+def _product_mask(a: np.ndarray, bg_lab) -> np.ndarray:
+    """Маска товара на фото с фоном. Белый товар на белом фоне не пропадает: фон — связные области «как фон» (ΔE ≤ 5), что касаются
+    края кадра, и крупные просветы «ровно фон» (ΔE ≤ 1,5); всё остальное — товар (прежний порог ΔE>12 от фона выбрасывал белые корпуса).
+    Кромка в 1 пиксель (смесь с фоном) снимается, если от товара остаётся больше половины."""
+    from scipy import ndimage
+    h, w = a.shape[:2]
+    d = np.linalg.norm(MC.lab(a.reshape(-1, 3)) - np.asarray(bg_lab), axis=1).reshape(h, w)
+    near = d <= BG_NEAR
+    lab_, n = ndimage.label(near)
+    bgm = np.zeros((h, w), bool)
+    if n:
+        edge = set(np.unique(np.concatenate([lab_[0], lab_[-1], lab_[:, 0], lab_[:, -1]]))) - {0}
+        bgm = np.isin(lab_, list(edge))
+    pure = d <= BG_PURE                                       # просвет: фон виден насквозь — ровно цвет фона, у товара такой ровности нет
+    lab2, n2 = ndimage.label(pure)
+    if n2:
+        sizes = ndimage.sum(pure, lab2, range(1, n2 + 1))
+        bgm |= np.isin(lab2, [i + 1 for i, s in enumerate(sizes) if s > BG_BIG * h * w])
+    prod = ~bgm
+    er = ndimage.binary_erosion(prod, structure=np.ones((3, 3)))
+    return er if er.sum() > 0.5 * prod.sum() else prod
+
+
 def photo_pixels(path: str, with_h: bool = False):
     """sRGB-пиксели товара: вырезка — альфа > 50 %; фото на фоне — пиксели дальше ΔE 12 от медианы рамки (как `MC.photo_colour`).
     with_h → (пиксели, высота каждого 0…1); нет товара на кадре — None."""
@@ -165,7 +193,7 @@ def photo_pixels(path: str, with_h: bool = False):
         k = max(1, int(min(h, w) * 0.03))
         border = np.concatenate([a[:k].reshape(-1, 3), a[-k:].reshape(-1, 3), a[:, :k].reshape(-1, 3), a[:, -k:].reshape(-1, 3)])
         bg = MC.lab(np.median(border, axis=0))[0]
-        msk = (np.linalg.norm(MC.lab(a.reshape(-1, 3)) - bg, axis=1) > MC.BG_DE).reshape(h, w)
+        msk = _product_mask(a, bg)
     px = a[msk]
     if len(px) < MC.MIN_PX:
         return None
@@ -327,6 +355,16 @@ def selftest() -> int:
         check('исходный glb не перезаписывается', False)
     except ValueError:
         check('исходный glb не перезаписывается', True)
+    # маска: белый корпус с серой кромкой на белом фоне не пропадает; просвет между ножками — фон
+    img = np.full((200, 200, 3), 255.0)
+    img[40:90, 40:160] = 245.0                                   # светлый корпус
+    img[40:42, 40:160] = 200.0; img[88:90, 40:160] = 200.0; img[40:90, 40:42] = 200.0; img[40:90, 158:160] = 200.0   # кромка
+    img[90:180, 40:46] = 60.0; img[90:180, 154:160] = 60.0       # ножки
+    img[100:130, 80:120] = 253.0                                 # просвет между ножками (почти фон, не у края кадра)
+    m = _product_mask(img, MC.lab(np.array([255.0, 255.0, 255.0]))[0])
+    check('маска: белый корпус остался', m[60:80, 60:140].mean() > 0.9)
+    check('маска: просвет между ножками — фон', m[105:125, 90:110].mean() < 0.1)
+    check('маска: фон по краю — фон', m[:20, :].mean() == 0)
     print('ошибок', bad)
     return bad
 
