@@ -119,6 +119,19 @@ def test_odinakovye_razmery_raznyh_form_pod_voprosom(tmp_path):
     assert 'Скамья' in txt and '110×45×51' in txt and FZ.PODVOPROSOM in txt and 'Пуф малый' not in txt
 
 
+def test_odinakovye_razmery_podtverzhden_kartochkoj_sudim(tmp_path):
+    """Две строки: один размер, меши разной формы. Размер сверен с карточкой (`mcp:3`, `page:3`) — метки нет, форму судим; без сверки (`param:3`) — «под вопросом»."""
+    glb(str(tmp_path / '4_1.glb'), (0, 0, 0), (10000, 4000, 4000), scale=0.0002)      # скамья 2,0 : 0,8 : 0,8
+    glb(str(tmp_path / '4_2.glb'), (0, 0, 0), (10000, 9000, 10000), scale=0.0002)     # квадратный пуф 2,0 : 1,8 : 2,0
+    for ds, pod in (('mcp:3', False), ('page:3', False), ('param:3', True)):
+        tsv = tmp_path / 'k.tsv'
+        tsv.write_text(f'msid\trol\tsh\tv\tg\tdims_source\n4_1\tпуф\t110\t45\t51\t{ds}\n4_2\tпуф\t110\t45\t51\t{ds}\n', encoding='utf-8')
+        rez = FZ.katalog(str(tsv), str(tmp_path))
+        assert [r['kod'] == 'razmer_pod_voprosom' for r in rez] == [pod, pod], (ds, rez)
+        assert all(r['primenimo'] for r in rez) is (not pod)                         # сверенный размер — форму судим, а не пропускаем
+    assert FZ.podtverzhden('w:page h:page d:page', FZ.pravila()) and not FZ.podtverzhden('prior:2 prior:1', FZ.pravila())
+
+
 def test_odinakovye_razmery_odnoj_formy_sudim(tmp_path):
     glb(str(tmp_path / '3_1.glb'), (0, 0, 0), (10000, 4000, 4000), scale=0.0002)
     glb(str(tmp_path / '3_2.glb'), (0, 0, 0), (10000, 4100, 4000), scale=0.0002)       # другой меш, форма та же — размер не подозрительный

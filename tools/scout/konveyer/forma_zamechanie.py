@@ -174,12 +174,20 @@ def raznica_form(a, b) -> float:
     return float(s.max() / s.min())
 
 
+def podtverzhden(dims_source: str | None, R: dict) -> bool:
+    """Размер сверен с карточкой магазина (23.12, директор ❓74): в записи происхождения есть слово из `podtverzhdeno_istochniki` («page:3» — взят со страницы товара,
+    «mcp:3» — совпал с MCP divan.ru). Одинаковый размер у разных мешей такого товара — не «размер серии», а настоящий размер и разные меши: метку не ставим, форму судим."""
+    toks = set((dims_source or '').lower().replace(':', ' ').replace(',', ' ').split())
+    return any(t in toks for t in R.get('podtverzhdeno_istochniki', ['page', 'mcp']))
+
+
 def odinakovye_razmery(rez: list[dict], R: dict) -> None:
     """Одни и те же Ш×В×Г у РАЗНЫХ мешей разной формы (≥ `forma_raznaya_max` друг от друга) — одному размеру не подходят оба: у серии (Citilux Solo, Плум) каталог
-    пишет размер серии на все модели. Такие строки переводятся в «размер под вопросом» (не в замечание по форме): судить форму по ним нельзя (директор ❓64)."""
+    пишет размер серии на все модели. Такие строки переводятся в «размер под вопросом» (не в замечание по форме): судить форму по ним нельзя (директор ❓64).
+    Кроме строк, где размер подтверждён карточкой магазина (`podtverzhden`): там размер верный, расходятся меши (директор ❓74)."""
     gr: dict = {}
     for r in rez:
-        if r.get('primenimo') and r.get('gabarit'):
+        if r.get('primenimo') and r.get('gabarit') and not podtverzhden(r.get('dims_source'), R):
             gr.setdefault(tuple(r['karta_sm']), []).append(r)
     for k, rows in gr.items():
         meshi: dict = {}

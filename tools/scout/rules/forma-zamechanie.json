@@ -5,5 +5,6 @@
   "roli_ne": ["садов", "уличн"],
   "neravnomernost_max": 1.5,
   "pod_voprosom_istochniki": ["role_prior", "shape_rule"],
+  "podtverzhdeno_istochniki": ["page", "mcp"],
   "forma_raznaya_max": 1.5
 }
