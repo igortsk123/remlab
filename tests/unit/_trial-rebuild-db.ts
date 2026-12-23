@@ -169,15 +169,19 @@ export function rebuildDbTests(c: () => Ctx): void {
       expect(await view(id)).toMatchObject({ rebuild: "failed", rebuildError: "stale" });
     });
 
-    it("аренда: просрочена — heartbeat/publish отказ; перехват даёт попытку 2; старая не пишет; исчерпана — failed/lease_lost", async () => {
+    it("аренда: просрочена и никто не забрал — свой heartbeat оживляет (Z120); перехват даёт попытку 2; старая не пишет; исчерпана — failed/lease_lost", async () => {
       const id = await doneJob();
       await ask(id, body());
       const w = await W();
       const a = (await w.claimRebuild("w1"))!;
       await c().pg`update trial_rebuilds set lease_until = now() - interval '1 second'`;
-      expect(await w.heartbeatRebuild(lease(a))).toBeNull();
+      expect(await w.heartbeatRebuild(lease(a))).not.toBeNull();                                                    // мигание сети: свой удар оживил
+      expect((await c().pg`select lease_until > now() as live from trial_rebuilds`)[0]!.live).toBe(true);
+      expect(await w.claimRebuild("w2")).toBeNull();                                                                // аренда живая — не отдаётся
+      await c().pg`update trial_rebuilds set lease_until = now() - interval '1 second'`;
+      const b = (await w.claimRebuild("w2"))!;                                                                      // а тут никто не успел — перехват
+      expect(await w.heartbeatRebuild(lease(a))).toBeNull();                                                        // старый удар после перехвата — отвергнут
       expect((await worker("rebuild/heartbeat", lease(a))).status).toBe(409);
-      const b = (await w.claimRebuild("w2"))!;
       expect(b.attempt).toBe(2);
       const text = furnishedBundle(id);
       expect((await worker("rebuild/publish", { ...lease(a), jobId: id, bundle: text, sha256: sha(text) })).status).toBe(409);
@@ -187,6 +191,45 @@ export function rebuildDbTests(c: () => Ctx): void {
       expect(await w.claimRebuild("w3")).toBeNull();
       expect(await view(id)).toMatchObject({ rebuild: "failed", rebuildError: "lease_lost" });
       expect(await c().row(id)).toMatchObject({ bundle_version: 1 });
+    });
+
+    it("Z120: удар пересборки после истечения — только свой; ход (progress) при оживлении записывается; чужой токен/попытка/failed/done — отказ", async () => {
+      const id = await doneJob();
+      await ask(id, body());
+      const w = await W();
+      const a = (await w.claimRebuild("w1"))!;
+      const expire = () => c().pg`update trial_rebuilds set lease_until = now() - interval '1 second'`;
+      await expire();
+      expect(await w.heartbeatRebuild({ ...lease(a), leaseToken: "x".repeat(24) })).toBeNull();                      // чужой токен
+      expect(await w.heartbeatRebuild({ ...lease(a), attempt: a.attempt + 1 })).toBeNull();                          // чужая попытка
+      expect((await c().pg`select lease_until > now() as live from trial_rebuilds`)[0]!.live).toBe(false);          // отказы аренду не тронули
+      const text = furnishedBundle(id);
+      expect((await worker("rebuild/publish", { ...lease(a), jobId: id, bundle: text, sha256: sha(text) })).status).toBe(409);   // итог по просроченной аренде — не принимается (только удар живёт)
+      expect(await c().row(id)).toMatchObject({ bundle_version: 1 });
+      const hb = await w.heartbeatRebuild({ ...lease(a), progress: { total: 2, done: 1, rooms: { living: "ready" } } } as never);
+      expect(hb).not.toBeNull();
+      expect((await c().pg`select progress from trial_rebuilds`)[0]!.progress).toMatchObject({ done: 1 });
+      await c().pg`update trial_rebuilds set status = 'failed', error_code = 'stale'`;
+      await expire();
+      expect(await w.heartbeatRebuild(lease(a))).toBeNull();                                                         // устарела/отменена — удар не воскрешает
+      await c().pg`update trial_rebuilds set status = 'done'`;
+      expect(await w.heartbeatRebuild(lease(a))).toBeNull();
+    });
+
+    it("Z120: последняя попытка пересборки: удар до exhaustRebuilds оживляет, после — failed/lease_lost и 409", async () => {
+      const id = await doneJob();
+      await ask(id, body());
+      const w = await W();
+      await w.claimRebuild("w1");
+      await c().pg`update trial_rebuilds set lease_until = now() - interval '1 second'`;
+      const b = (await w.claimRebuild("w1"))!;
+      expect(b.attempt).toBe(2);
+      await c().pg`update trial_rebuilds set lease_until = now() - interval '1 second'`;
+      expect(await w.heartbeatRebuild(lease(b))).not.toBeNull();
+      await c().pg`update trial_rebuilds set lease_until = now() - interval '1 second'`;
+      await w.exhaustRebuilds();
+      expect(await view(id)).toMatchObject({ rebuild: "failed", rebuildError: "lease_lost" });
+      expect((await worker("rebuild/heartbeat", lease(b))).status).toBe(409);
     });
 
     it("сбой у воркера: повторяемый — снова в очереди; занят — попытку не тратит; иначе failed с кодом", async () => {

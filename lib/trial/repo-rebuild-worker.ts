@@ -1,5 +1,6 @@
 // Пересборки «Обустроить» для воркера DEV (план agent-trial-08, Р1). Аренда и ограждение — как у заданий (`repo-worker.ts`): claim →
-// attempt+1 и новый lease_token; heartbeat/publish/fail — с проверкой status/attempt/lease_token/lease_until>now(). Публикация —
+// attempt+1 и новый lease_token; publish/fail — с проверкой status/attempt/lease_token/lease_until>now(); heartbeat — без срока: свой удар оживляет
+// просроченную аренду, пока пересборка running и токен с попыткой свои (Z120, 23.12 — как у заданий, `repo-worker.ts:fenceBeat`). Публикация —
 // транзакция: строка пересборки и строка задания под замком → `base_version` ещё текущая (иначе `stale`, ничего не пишем) → файл
 // новой версии → манифест задания (+ накопленные снятые комнаты) → пересборка `done`. Повтор того же тела той же аренды — успех без
 // новой версии. Приоритет над новыми загрузками — с квотой (`rebuildFirst`).
@@ -23,6 +24,9 @@ import { repinCurrentRelease } from "@/lib/trial/tour-bundle";
 
 const fenceR = (f: TrialRebuildLease) => sql`id = ${f.id} and status = 'running'
   and attempt = ${f.attempt} and lease_token = ${f.leaseToken} and lease_until > now()`;
+/** Ограждение УДАРА пересборки: без `lease_until > now()` — мигание сети не убивает аренду живого воркера. Чужому: reclaim меняет токен/attempt,
+ *  исчерпанные и устаревшие (`exhaustRebuilds`), отменённые человеком — уже не running. */
+const fenceRBeat = (f: TrialRebuildLease) => sql`id = ${f.id} and status = 'running' and attempt = ${f.attempt} and lease_token = ${f.leaseToken}`;
 // конец пересборки: текст агента (`listing`) больше не нужен — не храним
 const doneSet = sql`finished_at = now(), lease_until = null, listing_text = null`;
 /** Ход на публикации: все комнаты хода посчитаны (`done = total`), замеры стадий — для оценки следующих пересборок (`rebuild-eta.ts`). */
@@ -159,11 +163,11 @@ export async function leasedRebuildBase(f: TrialRebuildLease, dir = trialDir()):
   return r ? { version: r.base_version, text: await readBundle(dir, r.job_id, r.base_version) } : undefined;
 }
 
-/** Продление аренды; `progress` (T-20261111-16) — ход по комнатам от воркера: поверх хода строки (оценку времени сервера не трогает). */
+/** Продление аренды — и просроченной, пока никто не забрал (`fenceRBeat`); `progress` (T-20261111-16) — ход по комнатам от воркера: поверх хода строки (оценку времени сервера не трогает). */
 export async function heartbeatRebuild(f: TrialRebuildLease & { progress?: TrialRebuildProgressIn }): Promise<{ leaseUntil: string } | null> {
   const p = f.progress ? sql`, progress = coalesce(progress, '{}'::jsonb) || ${JSON.stringify(f.progress)}::jsonb` : sql``;
   const [r] = await rows<{ lease_until: string }>(sql`update trial_rebuilds set heartbeat_at = now(),
-      lease_until = now() + make_interval(secs => ${TRIAL_LEASE_SEC}::int) ${p} where ${fenceR(f)}
+      lease_until = now() + make_interval(secs => ${TRIAL_LEASE_SEC}::int) ${p} where ${fenceRBeat(f)}
       returning ${iso(sql`lease_until`)} as lease_until`);
   return r ? { leaseUntil: r.lease_until } : null;
 }
