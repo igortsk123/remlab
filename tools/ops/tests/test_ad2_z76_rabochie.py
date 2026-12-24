@@ -305,6 +305,20 @@ def test_dlya_svodki_vkl_svezhest_po_mashine_i_isporchennyj(tmp_path, rezh):
     assert R.dlya_svodki(str(akt), now) is None                                    # испорченный файл — сводка как была, без падения
 
 
+def test_dlya_svodki_vkl_берёт_журнал_только_при_budilnik_vkl(tmp_path, rezh, monkeypatch):
+    akt, _ = aktivnaya(tmp_path, pokazano='')
+    now = at('12:00')
+    otv = {'common': otvet([okno('%1', 'рабочий 1', zapis=zap(poruch=[('t', 'brif', 'Z76', [])]))])}
+    R.obhod(str(akt), now, otvety=otv)
+    rezh('vkl')
+    monkeypatch.setattr(R, 'iz_zhurnala_naznach', lambda n, h, d=None: ({'ZZ1': {'common': 1}}, {'ZZ1': 'x'}))
+    monkeypatch.setattr(R, 'budilnik_vkl', lambda: False)
+    assert R.dlya_svodki(str(akt), now)['naznach'] == {'Z76': {'common': 1}}        # журнал в ten: сводка по окнам, как была
+    monkeypatch.setattr(R, 'budilnik_vkl', lambda: True)
+    d = R.dlya_svodki(str(akt), now)
+    assert d['naznach'] == {'ZZ1': {'common': 1}} and d['hod'] == {'ZZ1': 'x'} and d['zanyaty'] == {'Z76'}      # vkl: назначения и ход — журнала; занятость окон — по окнам
+
+
 def test_svodka_obedinyaet_naznacheniya(tmp_path, rezh, monkeypatch):
     import store as s
     import svodka_shablon as shb

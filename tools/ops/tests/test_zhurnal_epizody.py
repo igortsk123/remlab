@@ -487,6 +487,68 @@ def test_razdaj_свободное_окно_и_очередь(h):
     assert len(h.eps('razdaj')) == 1 and 'свободное окно common/рабочий 2' in h.sent[-1] and 'первая Z7' in h.sent[-1]
 
 
+def test_razdaj_первая_по_месту_в_очереди_потом_новые_по_номеру(h):
+    h.D('novaya', 'Z3', T0, tekst='без места')                                          # NOVAYA без места — после всех с местом
+    for z, mesto in (('Z9', 1), ('Z5', 2)):
+        h.D('novaya', z, T0, tekst='в очереди')
+        h.D('ochered', z, T0, mesto=mesto)
+    h.snim(m(10), [('рабочий 2', '%6', 'zhdyot', 's2')])
+    h.snim(m(30), [('рабочий 2', '%6', 'zhdyot', 's2')])
+    h.shag(m(30))
+    assert 'первая Z9' in h.sent[-1] and 'в очереди 3' in h.sent[-1]                   # место 1 главнее номера: не Z3, не Z5
+
+
+def test_razdaj_закрытые_и_отменённые_в_очередь_не_входят(h):
+    h.D('novaya', 'Z1', T0, tekst='отменена')
+    h.D('otmenena', 'Z1', T0, tekst='не задача: проба отмены')
+    svobodnoe(h, m(30))
+    h.shag(m(30))
+    assert 'в очереди 1: первая Z7' in h.sent[-1]
+
+
+def test_для_сводки_при_vkl_назначения_и_ход_из_журнала(h, monkeypatch):
+    h.v_hod('Z1', T0, 'common/рабочий 1')                                              # журнал: Z1 у common/рабочий 1, ПРИНЯЛ в T0
+    h.D('novaya', 'Z2', T0, tekst='ещё не назначена')                                  # не живая — в назначения не идёт
+    naz, hod = R.iz_zhurnala_naznach({'Z1': {'router': 3}, 'Z77': {'algor': 1}}, {'Z1': '2026-12-24T00:00:00+00:00', 'Z77': '2026-12-24T00:30:00+00:00'}, h.d)
+    assert naz == {'Z1': {'common': 1}, 'Z77': {'algor': 1}}                          # журнал главнее окна для известной Z; неизвестная журналу Z — как в окнах
+    assert R.dt(hod['Z1']) == T0 and hod['Z77'] == '2026-12-24T00:30:00+00:00'      # новее: событие журнала T0 против окон 00:00; чужую Z не трогаем
+
+
+def test_для_сводки_ход_не_откатывается_к_старому_событию_журнала(h):
+    h.v_hod('Z1', T0, 'common/рабочий 1')
+    naz, hod = R.iz_zhurnala_naznach({}, {'Z1': '2026-12-24T03:00:00+00:00'}, h.d)
+    assert hod['Z1'] == '2026-12-24T03:00:00+00:00'                                    # окна новее журнала — остаётся новее (сравнение моментами, не строками)
+
+
+def test_для_сводки_закрытые_задачи_в_назначения_не_идут(h):
+    W = h.v_hod('Z1', T0, 'common/рабочий 1')
+    h.rab('sdal', W, T0, sha='a' * 40)
+    h.D('zakryt', 'Z1', T0, sha='a' * 40, proverka='проверено вручную, итог ок')
+    naz, _ = R.iz_zhurnala_naznach({}, {}, h.d)
+    assert naz == {}                                                                   # у ЗАКРЫТ окно в записи осталось, а в назначениях её нет
+
+
+def test_для_сводки_ход_сравнивается_моментами_при_разных_часовых_поясах(h):
+    h.v_hod('Z1', T0, 'common/рабочий 1')                                              # журнал: 01:00 UTC
+    _, hod = R.iz_zhurnala_naznach({}, {'Z1': '2026-12-24T03:00:00+03:00'}, h.d)       # окна: 00:00 UTC, но строкой «03» больше «01»
+    assert R.dt(hod['Z1']) == T0                                                       # строками выиграло бы старое время окон
+
+
+def test_для_сводки_сбой_чтения_журнала_аргументы_как_были(h, monkeypatch):
+    def boom(d=None):
+        raise OSError('диск')
+    monkeypatch.setattr(ZZ, 'sostoyanie', boom)
+    a, b = {'Z1': {'router': 1}}, {'Z1': 'x'}
+    assert R.iz_zhurnala_naznach(a, b, h.d) == (a, b)                                  # не пустое: сводка при сбое журнала остаётся как по окнам
+
+
+def test_для_сводки_журнал_не_начат_или_испорчен_аргументы_как_были(tmp_path):
+    a, b = {'Z1': {'router': 1}}, {'Z1': 'x'}
+    assert R.iz_zhurnala_naznach(a, b, str(tmp_path / 'нет')) == (a, b)
+    (tmp_path / 'zhurnal.jsonl').write_bytes(b'\xff\xfe musor\n' * 10)
+    assert R.iz_zhurnala_naznach(a, b, str(tmp_path)) == (a, b)
+
+
 @pytest.mark.parametrize('kw, chto', [
     (dict(zs='2026-12-24T01:00:00+00:00'), 'открытый ❓ (ждёт директора)'),
     (dict(sost='zanyat'), 'окно в ходе'),

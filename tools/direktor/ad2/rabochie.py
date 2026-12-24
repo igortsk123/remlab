@@ -378,7 +378,10 @@ def dlya_svodki(ad2, now, env=None):
                     hod[z] = t
                 except (TypeError, ValueError):
                     pass
-            return dict(naznach=naznacheniya(ved), hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'},
+            naznach = naznacheniya(ved)
+            if budilnik_vkl():                                           # при vkl истина — журнал задач; окна дополняют только Z, которых журнал не знает
+                naznach, hod = iz_zhurnala_naznach(naznach, hod)
+            return dict(naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'},
                         zhdut=rab_zhdut(ved, now, RAB_ZHDYOT_MIN[1]))
         finally:
             c.close()
@@ -632,6 +635,35 @@ def zz_iz_zhurnala(d=None):
         return [dict(id=z, gde='', pr=0) for z in ZZ.spisok_ploskij(st)]
     except Exception:  # noqa: BLE001
         return None
+
+
+ZHIVYE_ZZ = ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP', 'PAUZA')
+
+
+def iz_zhurnala_naznach(naznach_okon, hod_sob, d=None):
+    """(naznach, hod) для сводки из журнала задач: {Z: {машина: 1}} по полю окна живых задач журнала, ход — время последнего события Z в журнале
+    (новее из журнала и событий рабочего); Z, которых в журнале нет совсем, — как в окнах. Журнал не начат/не читается — аргументы как были."""
+    try:
+        sys.path[:0] = [os.path.dirname(HERE)]
+        import zhurnal_zadach as ZZ
+        st, _ = ZZ.sostoyanie(d)
+        if not st['z'] and not st['dt_h']:
+            return naznach_okon, hod_sob
+        naz = {z: {zs['okno'].split('/')[0]: 1} for z, zs in st['z'].items() if zs['status'] in ZHIVYE_ZZ and zs['okno'] and '/' in zs['okno']}
+        for z, v in naznach_okon.items():
+            if z not in st['z']:
+                naz[z] = v
+        hod = dict(hod_sob)
+        for z, zs in st['z'].items():
+            if z in naz and zs['ts']:
+                try:
+                    if z not in hod or dt(zs['ts']) > dt(hod[z]):                  # форматы времени разные — сравниваем моментами, не строками
+                        hod[z] = zs['ts']
+                except (TypeError, ValueError):
+                    pass
+        return naz, hod
+    except Exception:  # noqa: BLE001
+        return naznach_okon, hod_sob
 
 
 def utro_dlya_svodki(ad2, env=None):
