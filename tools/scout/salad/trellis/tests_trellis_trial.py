@@ -474,6 +474,11 @@ try:
 except ValueError as e:
     ok('build_jobs: старая версия цепочки — отказ с причиной', 'версия цепочки' in str(e), str(e)[:120])
 ok('build_jobs: актуальная метка — задания есть', len(T.build_jobs(['a:1'], T.parse_plan('1024:1'), {'a:1': {'input_png_sha256': 'x', 'origin': _good}}, 42)) == 1)
+_dg = 'ghcr.io/o/n@sha256:' + 'a' * 64
+for _sf in ('k6', 'comfy-d3d'):   # «образ только по digest»: digest с переводом строки в конце — отказ, как тег
+    ok(f'{_sf}: digest — можно, digest+перевод строки — отказ',
+       T.d3d_flags_error([{'align': 'fit'}], {'PIXTEX_SHAPE_FROM': _sf}, _dg) is None
+       and 'digest' in (T.d3d_flags_error([{'align': 'fit'}], {'PIXTEX_SHAPE_FROM': _sf}, _dg + '\n') or ''))
 for what, mut in (('нет origin (как у старых входов)', lambda e: e.pop('origin')), ('старая версия цепочки', lambda e: e['origin'].update(chain_version='c0')),
                   ('чужой способ', lambda e: e['origin'].update(method='cutout_sync')), ('чужие веса маски', lambda e: e['origin']['mask'].update(revision='0' * 40))):
     d = tempfile.mkdtemp(prefix='tt-')

@@ -631,11 +631,11 @@ def supra_options(a) -> dict | None:
 def d3d_flags_error(aligns: list[dict], wenv: dict, image: str | None) -> str | None:
     """Токены d3… — только проба Direct3D (comfy-d3d); в ней только fit и int8 (других весов в образе нет) и образ только по digest (совет 299, ADR-0137). Текст отказа или None."""
     d3d_mode = wenv.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d'
-    if wenv.get('PIXTEX_SHAPE_FROM') == 'k6' and not re.search(r'@sha256:[0-9a-f]{64}$', str(image or '')):
+    if wenv.get('PIXTEX_SHAPE_FROM') == 'k6' and not re.search(r'@sha256:[0-9a-f]{64}\Z', str(image or '')):
         return 'k6: --image только по digest (…@sha256:…), тег запрещён — кэш Salad отдаёт старые слои'
     if wenv.get('PIXTEX_SHAPE_FROM') == 'k6' and (any(x['align'] != 'fit' for x in aligns) or wenv.get('PIXTEX_COMFY_QUANT', 'int8') != 'int8'):
         return 'k6: только вариант fit и PIXTEX_COMFY_QUANT=int8 (граф владельца — int8)'
-    if d3d_mode and not re.search(r'@sha256:[0-9a-f]{64}$', str(image or '')):
+    if d3d_mode and not re.search(r'@sha256:[0-9a-f]{64}\Z', str(image or '')):
         return 'comfy-d3d: --image только по digest (…@sha256:…), тег запрещён — кэш Salad отдаёт старые слои'
     if not d3d_mode and any(x.get('d3d') for x in aligns):
         return 'pixal3d-tex: токены d3… (Direct3D) — только с --worker-env PIXTEX_SHAPE_FROM=comfy-d3d'

@@ -108,13 +108,13 @@ def apply_overrides(body: dict, image: str | None, env_pairs: list[str] | None) 
     не переопределяются: секреты группы приходят с образца, перебить их опечаткой — сломать приёмник. Отказ — ValueError."""
     import re
     if image:
-        if not re.match(IMAGE_RE, image):
+        if not re.fullmatch(IMAGE_RE, image):
             raise ValueError(f'--image {image!r}: только ghcr.io/igortsk123/mesh-hunyuan@sha256:<64 hex>')
         body['container']['image'] = image
     env = body['container']['environment_variables']
     for pair in env_pairs or []:
         k, sep, v = pair.partition('=')
-        if not sep or not re.match(ENV_KEY_RE, k):
+        if not sep or not re.fullmatch(ENV_KEY_RE, k):
             raise ValueError(f'--env {pair!r}: нужно KEY=значение, ключ латиницей в верхнем регистре')
         if any(s in k for s in ('TOKEN', 'KEY', 'SECRET', 'PASSWORD')):
             raise ValueError(f'--env {k}: секреты группы не переопределяются (приходят с образца)')

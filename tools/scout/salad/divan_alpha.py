@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RULES_PATH = os.path.join(os.path.dirname(HERE), 'rules', 'divan-alpha.json')
 MASK_SOURCE = 'divan-mcp-alpha'            # источник маски в метке происхождения входа формы (`cutout_origin`, допуск — `rules/cutout-mask-sources.json`)
 MASK_REPO = 'divan.ru/product-png-alpha'   # «репозиторий» источника в метке
-_TOKEN_RE = re.compile(r'/([A-Za-z0-9_-]{16,})\.[A-Za-z0-9]{3,4}$')
+_TOKEN_RE = re.compile(r'/([A-Za-z0-9_-]{16,})\.[A-Za-z0-9]{3,4}\Z')   # \Z, не $: «…\n» в конце не проходит
 _HOST_DEFAULT = (r'^cdn\.servicecdn\.ru$', r'^cdn\d*\.divan\.ru$')
 
 
@@ -61,7 +61,7 @@ def image_token(url: str | None, cfg: dict | None = None) -> str | None:
     if url.startswith('//'):
         url = 'https:' + url
     host = (urlparse(url).hostname or '').lower()
-    if not any(re.match(p, host) for p in cfg.get('host_patterns', _HOST_DEFAULT)):
+    if not any(re.fullmatch(p, host) for p in cfg.get('host_patterns', _HOST_DEFAULT)):
         return None
     m = _TOKEN_RE.search(urlparse(url).path)
     if not m:

@@ -93,6 +93,8 @@ def main() -> None:
     check(bool(ov_refused('ghcr.io/igortsk123/mesh-hunyuan:color03-x', [])), 'образ по тегу — отказ (только digest)')
     check(bool(ov_refused('ghcr.io/other/mesh-hunyuan@sha256:' + 'ab' * 32, [])), 'чужой репозиторий — отказ')
     check('секреты' in ov_refused(None, ['RECEIVER_TOKEN=x']), 'переопределить секрет — отказ')
+    check(bool(ov_refused(dig + '\n', [])), 'digest с переводом строки в конце — отказ (у ^…$ с match прошёл бы)')
+    check(bool(ov_refused(None, ['DUMP_MAX\n=5'])), 'ключ --env с переводом строки в конце — отказ')
     check(bool(ov_refused(None, ['pipeline_version=x'])) and bool(ov_refused(None, ['NOEQ'])), 'кривой ключ или без = — отказ')
 
     # queue_setup.build: опытный образ — только у канарейки, боевой по умолчанию; переменные поверх образца
