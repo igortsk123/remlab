@@ -234,7 +234,7 @@ def test_сухой_прогон_до_плана_НОВАЯ_после_план�
     o = V.proba(rows, papka, baza_p, T0 + timedelta(minutes=61), minut_vsego=65)
     assert o['import'].get('novaya', (0, 0))[0] == 6 and o['import']['novaya'][1] == 15            # без расстановки: тревога на каждую Z через 15 мин
     assert o['plan'].get('novaya', (0, 0))[0] == 0 and o['plan'].get('ne_prinyal', (0, 0))[0] == 0   # с планом: ни НОВАЯ, ни «не принял»
-    assert o['plan']['bez_hoda'] == (2, 30)                                                         # честно: окна без ключа не пишут ХОД → через 30 мин по окнам
+    assert o['plan']['zhurnal_molchit'] == (2, 30) and 'bez_hoda' not in o['plan']                 # окна в ходе, ключа у них нет: журнал молчит → строка «журнал не ведётся» через 30 мин (24.12, не «нет хода»)
     assert o['plan_statusy'] == dict(OCHERED=4, PRINYAL=2)
     assert not boevoj.exists() and hash_dir(papka) == do[0] and open(baza_p, 'rb').read() == do[1]
 

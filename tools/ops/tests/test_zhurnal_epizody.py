@@ -1549,3 +1549,46 @@ def test_ждёт_директора_только_вопрос_директор�
     assert not U.zhdu("Сводка: ❓18 у владельца, остальное готово.\n\n❓18 у владельца — ждёт ответа")
     assert not U.zhdu("Вопрос был: ❓ 2. брать ли ветку?\n\nРешил сам, готово, SHA abc123")
     assert U.zhdu("Готово.\n\nжду слова: вливать?")
+
+
+# ── сверка журнала с ведомостью окон (24.12, советник пп. 6–7): «нет хода» только при окне не в ходе; «раздай» только по свободному окну ──
+
+def test_нет_хода_ложь_если_окно_в_ходе_одна_строка_журнал_не_ведётся_и_тревога_возвращается(h):
+    W = h.v_hod()
+    h.snim(m(31), [('рабочий 1', '%5', 'zanyat', 's1')])
+    r = h.shag(m(31))
+    assert h.eps('bez_hoda') == [] and len(h.eps('zhurnal_molchit')) == 1                    # окно работает — «нет хода» не звучит
+    assert len(h.sent) == 1 and 'работает, а журнал 31 мин молчит' in h.sent[0] and 'нет хода' not in h.sent[0]
+    h.snim(m(45), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(45))
+    h.snim(m(62), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(62))
+    assert len(h.sent) == 1                                                                    # одна строка на поручение, не повторяется
+    h.snim(m(70), [('рабочий 1', '%5', 'zhdyot', 's1')])
+    h.shag(m(70))
+    assert h.eps('zhurnal_molchit')[0]['pogashen_pochemu'] == 'окно уже не в ходе'
+    assert len(h.eps('bez_hoda')) == 1 and h.eps('bez_hoda')[0]['sostoyanie'] == 'otkryt' and len(h.sent) == 2 and 'нет хода' in h.sent[1]     # окно встало без ХОДа — вот теперь тревога
+    h.snim(m(75), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(75))
+    assert h.eps('bez_hoda')[0]['pogashen_pochemu'].startswith('окно в ходе')
+    h.snim(m(90), [('рабочий 1', '%5', 'zhdyot', 's1')])
+    h.shag(m(90))
+    assert h.eps('bez_hoda')[0]['sostoyanie'] == 'otkryt' and len(h.sent) == 3                 # снова встало — тревога вернулась одной строкой
+    h.rab('hod', W, m(91), tekst='шаг')
+    h.shag(m(92))
+    assert h.eps('bez_hoda')[0]['pogashen_pochemu'] == 'новое ХОД/ЖДУ/СДАЛ'
+
+
+def test_свободное_окно_с_задачей_по_брифу_не_раздай_а_запиши_назначение(h):
+    svobodnoe(h, m(30))
+    with h.c:
+        h.c.execute("UPDATE snimki SET zadacha='Z101' WHERE okno='рабочий 2'")              # ведомость: у окна по брифу Z101, журнал о нём не знает
+    h.shag(m(30))
+    assert not h.eps('razdaj')
+    es = h.eps('zhurnal_otstal')
+    assert len(es) == 1 and 'работает над Z101 (по брифу)' in es[0]['tekst'] and 'zadacha naznacheno Z101 --okno common/рабочий 2' in h.sent[-1]
+    h.D('novaya', 'Z101', m(31), tekst='задача окна')                                           # назначение записали в журнал
+    h.D('naznacheno', 'Z101', m(31), okno='common/рабочий 2', brief=h.brief())
+    h.snim(m(32), [('рабочий 2', '%6', 'zhdyot', 's2')])
+    h.shag(m(32))
+    assert h.eps('zhurnal_otstal')[0]['pogashen_pochemu'] == 'назначение записано в журнал'

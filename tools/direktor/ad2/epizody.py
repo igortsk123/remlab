@@ -5,7 +5,7 @@
 той же базы (запись эпизода и отметка порога — одна транзакция), гаснет СВОИМ условием для каждого вида (§ 9.7), а не «любым событием». Состояние неизвестно (снимок не свежий,
 машина не прочиталась) — эпизод остаётся открытым.
 
-Виды и пороги (постоянные первую неделю; пересчёт p75 — «потом»): novaya 15 мин · ne_prinyal 10 · bez_hoda 30 (повтор с ❗ с 55) · vopros 15 (было 5; повтор дня 23.12, решение директора 24.12) · priyomka 30 · stop сразу · zabyta 24 ч ·
+Виды и пороги (постоянные первую неделю; пересчёт p75 — «потом»): novaya 15 мин · ne_prinyal 10 · bez_hoda 30 (повтор с ❗ с 55; только если окно не в ходе — иначе zhurnal_molchit, одна строка на поручение) · zhurnal_otstal (окно с задачей по брифу, которой нет в журнале — вместо «раздай») · vopros 15 (было 5; повтор дня 23.12, решение директора 24.12) · priyomka 30 · stop сразу · zabyta 24 ч ·
 okno_ushlo 15 · razdaj 15 · prover_srok (срок ОСВОБОДИЛ) · vhod (5/10/20 мин, дальше раз в час) · zhurnal (повреждён / запись мимо команды / закрыто без приёмки) · storozh (перенос строк
 таймера-сторожа). ЖДУ до срока молчит до `до`+10 мин. Закрытая и отменённая Z молчит, пока её не вернули (ВОЗВРАТ / НОВАЯ). ПАУЗА ВЛАДЕЛЬЦА молчит.
 
@@ -174,7 +174,11 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
         elif s_ == 'NAZNACHENA' and mn >= POROG['ne_prinyal']:
             add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин — бриф не дошёл: вставь его в окно заново (текст — zadacha povtor-brifa {z})', okno)
         elif s_ in ('PRINYAL', 'HOD') and mn >= POROG['bez_hoda']:
-            add('bez_hoda', z, por, last['n'], last['ts'], f'{z}: нет хода {mn} мин ({okno}, {por})', okno)
+            o_ = okno_sostoyanie(c, ved, okno, now) if okno else None
+            if o_ and o_[0] == 'zanyat':                  # окно по ведомости в ходе, а журнал молчит: «нет хода» — ложь (24.12, 7 из 7); один раз на поручение — строка «журнал не ведётся»
+                add('zhurnal_molchit', z, por, last['n'], last['ts'], f'{z}: окно {okno} работает, а журнал {mn} мин молчит ({por}) — строку «ХОД …» в бриф рабочему', okno, o_[2])
+            else:
+                add('bez_hoda', z, por, last['n'], last['ts'], f'{z}: нет хода {mn} мин ({okno}, {por})', okno)
         elif s_ == 'ZHDU':
             do = t_(zs['do_utc'])
             if now >= do + timedelta(minutes=POROG['zhdu_posle']):
@@ -205,6 +209,10 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
             if not mashina_svezha(ved, v['mashina'], now, SVEZHO_SNIMOK_MIN) or _fon(c, v, now):
                 continue
             o = okno_sostoyanie(c, ved, okno, now)
+            if v.get('zadacha') and o and minut(now, o[1]) >= POROG['razdaj']:     # у окна по брифу есть задача, а журнал о ней не знает: не «раздай», а «запиши назначение» (24.12, советник п. 7)
+                add('zhurnal_otstal', v['zadacha'], None, 0, o[1], f'окно {okno} работает над {v["zadacha"]} (по брифу), а журнал о назначении не знает — запиши: zadacha naznacheno {v["zadacha"]} --okno {okno} --brief <файл брифа>', okno, o[2],
+                    kl=f'zhurnal_otstal|{okno}|{v["zadacha"]}')
+                continue
             if o and minut(now, o[1]) >= POROG['razdaj']:
                 add('razdaj', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, в очереди {len(ochered)}: первая {ochered[0]} — раздай', okno, o[2], kl=f'razdaj|{okno}|{o[1]}')
     for b in bad_zhurnal:
@@ -243,7 +251,7 @@ def _fon(c, v, now):
 def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
     """→ причина погашения | None. Состояние неизвестно → None (эпизод открыт)."""
     vid, z, n = ep['vid'], ep['z'], ep['start_n']
-    if vid in ('vhod', 'zhurnal', 'razdaj', 'storozh'):
+    if vid in ('vhod', 'zhurnal', 'razdaj', 'storozh', 'zhurnal_otstal'):
         pass
     elif z:
         zs = zst['z'].get(z)
@@ -252,7 +260,21 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
     sob = po_z.get(z, []) if z else []
     por = ep['por']
     if vid == 'bez_hoda':
-        return 'новое ХОД/ЖДУ/СДАЛ' if posle(sob, n, ('hod', 'zhdu', 'sdal'), por) else None
+        if posle(sob, n, ('hod', 'zhdu', 'sdal'), por):
+            return 'новое ХОД/ЖДУ/СДАЛ'
+        o_ = okno_sostoyanie(c, ved, ep['okno'], now) if ep['okno'] else None
+        return 'окно в ходе (журнал молчит — отдельная строка)' if o_ and o_[0] == 'zanyat' else None
+    if vid == 'zhurnal_molchit':
+        if posle(sob, n, ('hod', 'zhdu', 'sdal'), por):
+            return 'новое ХОД/ЖДУ/СДАЛ'
+        o_ = okno_sostoyanie(c, ved, ep['okno'], now) if ep['okno'] else None
+        return 'окно уже не в ходе' if o_ and o_[0] != 'zanyat' else None
+    if vid == 'zhurnal_otstal':
+        if any(zs['okno'] == ep['okno'] and zs['status'] in ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP') for zs in zst['z'].values()):
+            return 'назначение записано в журнал'
+        o_ = okno_sostoyanie(c, ved, ep['okno'], now) if ep['okno'] else None
+        v_ = next((x for x in ved if f"{x['mashina']}/{x['okno']}" == ep['okno']), None)
+        return 'окно уже без задачи по брифу' if o_ and (not v_ or not v_.get('zadacha') or o_[0] not in ('zhdyot', 'pusto', 'zanyat')) else None
     if vid == 'vopros':
         return 'ответ директора (zadacha otvet)' if any(e.get('epizod') == eid(ep['klyuch']) for e in posle(sob, n, ('otvet_vstavlen',))) else None
     if vid == 'stop':
@@ -399,6 +421,8 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
             staryj = c.execute('SELECT tekst FROM epizody WHERE klyuch=?', (k,)).fetchone()[0]
             suffix = ' · квитанция без выдачи' if staryj.endswith(' · квитанция без выдачи') else ''
             c.execute("UPDATE epizody SET tekst=?, porog=coalesce(?, porog) WHERE klyuch=? AND sostoyanie='otkryt'", (ob['tekst'] + suffix, ob['porog'], k))
+            c.execute("UPDATE epizody SET sostoyanie='otkryt', pogashen_ts=NULL, pogashen_pochemu=NULL, otpravok=0, nedostavleno=0, posl_otpravka=NULL, posl_popytka=NULL, tekst=? "
+                      "WHERE klyuch=? AND sostoyanie='pogashen' AND pogashen_pochemu LIKE 'окно в ходе%'", (ob['tekst'], k))          # окно снова не в ходе, а ХОДа нет — тревога возвращается (одна новая строка)
     for ep in stroki_ep(c, "WHERE sostoyanie='otkryt' AND rezhim=?", (rezh,)):
         if ep['kvit_vid'] == 'dal':                                 # квитанция «выдал»: ждём ПРИНЯЛ того поручения
             sob = po_z.get(ep['kvit_por'].split('-n')[0], [])                  # поручение называет свою Z (у «раздай» своей Z у эпизода нет)
