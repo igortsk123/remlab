@@ -3676,3 +3676,105 @@ def test_servisy_knopka_v_menyu_i_spravke(tmp_path):
     assert otvety(mir)[-1].startswith('☁️ Сервисы Azure')
     b.obrabotat(upd('/help', mid=8))
     assert '«☁️ Сервисы»' in otvety(mir)[-1]
+
+
+# ── приёмка r5 по 23e8f7bcd: umask 077 юнита (C2), целые пороги, только ASCII-цифры ──────────────────────────────────────────────────────
+@pytest.fixture
+def umask_077():
+    """Юнит remlab-guard-bot.service стартует с UmaskPrivate/UMask=077: новые файлы без прав «группа и прочие»; тест обязан идти при ней, а не при 022 раннера."""
+    staroe = os.umask(0o077)
+    try:
+        yield
+    finally:
+        os.umask(staroe)
+
+
+def test_umask_yunita_077_zapis_porogov_dayot_644_i_sverhu_i_poverh_starogo(tmp_path, umask_077):
+    """Сторож и контроллер читают файл порогов под другими учётками → после записи он ОБЯЗАН быть 644 даже при umask 077 (явный chmod)."""
+    put = str(tmp_path / 'porogi.json')
+    B.zapisat_porogi(put, dict(PG.PO_UMOLCHANIYU))                                            # нового файла не было
+    assert stat.S_IMODE(os.stat(put).st_mode) == 0o644
+    os.chmod(put, 0o600)                                                                       # лежал закрытый (миграция/ручная правка)
+    B.zapisat_porogi(put, dict(PG.PO_UMOLCHANIYU, chas=8))
+    assert stat.S_IMODE(os.stat(put).st_mode) == 0o644 and json.load(open(put))['chas'] == 8
+    assert sorted(os.listdir(tmp_path)) == ['porogi.json']                                    # временного файла не осталось
+
+
+def test_umask_yunita_077_smena_poroga_iz_bota_do_konca_fajl_644(tmp_path, umask_077):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas 8'))
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    assert 'Порог изменён' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 8
+    assert stat.S_IMODE(os.stat(pf).st_mode) == 0o644
+    kontroller, storozh = PG.zagruzit(str(pf)), RG.chitat(str(pf))
+    assert kontroller == storozh and kontroller['chas'] == 8
+
+
+def test_umask_yunita_077_bez_chmod_fajl_byl_by_600_testy_eto_lovyat(tmp_path, umask_077, monkeypatch):
+    """Страховка самого теста (мутация): если убрать chmod, при umask 077 файл выходит 600 — значит, проверка выше действительно ловит пропажу chmod."""
+    monkeypatch.setattr(os, 'chmod', lambda *a, **k: None)
+    put = str(tmp_path / 'porogi.json')
+    B.zapisat_porogi(put, dict(PG.PO_UMOLCHANIYU))
+    assert stat.S_IMODE(os.stat(put).st_mode) == 0o600
+
+
+@pytest.mark.parametrize('imya, tekst', [('parallel.vm', '2.5'), ('parallel.vm', '2,5'), ('parallel.gpu', '0.5'), ('parallel.vcpu', '60.5'),
+                                         ('storozh_puls_s', '90.5'), ('schet_molchit_min', '30.5'), ('ceny_maks_ch', '12.5')])
+def test_celye_porogi_drobnoe_otkaz(tmp_path, imya, tekst):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    do = pf.read_text()
+    b.obrabotat(upd(f'/set {imya} {tekst}'))
+    assert 'только целое число' in otvety(mir)[-1] and b._kv('porog_do') is None and pf.read_text() == do
+
+
+def test_celye_porogi_celoe_s_nulyom_i_drobnye_gde_mozhno(tmp_path):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set parallel.vm 3.0'))                                                   # 3.0 — это 3
+    assert 'Одновременно: машин: 4 → 3' in otvety(mir)[-1].replace('\n', ' ') or '4 → 3' in otvety(mir)[-1]
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    assert json.load(open(pf))['parallel']['vm'] == 3 and isinstance(json.load(open(pf))['parallel']['vm'], int)
+    for imya, tekst in (('chas', '7.5'), ('ci_ca_maks.vcpu', '0.5'), ('zhizn_ch.vm', '5.5'), ('zapazdyvanie_dolya', '0.2')):   # деньги, 0,5 ядра, часы, доля — дробные можно
+        b.obrabotat(upd(f'/set {imya} {tekst}', mid=9))
+        assert 'только целое' not in otvety(mir)[-1] and 'Подтвердить' in str(mir.tg[-1][1].get('reply_markup')), imya
+        b.obrabotat(cb('pg_net:' + zapros_id(mir), n=3))
+
+
+def test_celye_porogi_podmena_v_zaprose_ne_prohodit_pri_zapisi(tmp_path):
+    """Защита второго рубежа: даже если в ждущем запросе оказалось дробное для целого порога, файл не пишется."""
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set parallel.vm 3'))
+    tok = zapros_id(mir)
+    zapros = b._kv('porog_do')
+    zapros['stalo'] = 2.5
+    do = pf.read_text()
+    b.obrabotat(cb('pg_da:' + tok))
+    assert 'не проходит проверку' in otvety(mir)[-1] and pf.read_text() == do
+
+
+@pytest.mark.parametrize('tekst', ['٣', '٣.٥', '８', '²', '1٢', '𝟑'])
+def test_chislo_tolko_ascii_cifry(tekst):
+    assert B.chislo_iz_teksta(tekst) is None
+
+
+def test_chislo_ascii_po_prezhnemu():
+    assert B.chislo_iz_teksta('8') == 8 and B.chislo_iz_teksta('7,5') == 7.5 and B.chislo_iz_teksta(' 0.1 ') == 0.1 and B.chislo_iz_teksta('8.') is None
+
+
+def test_set_s_arabskoj_ciforoj_otkaz_i_podskazka(tmp_path):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas ٨'))
+    assert 'Как менять порог' in otvety(mir)[-1] and b._kv('porog_do') is None
+
+
+def test_net_regexp_s_backslash_d_v_kode_azure():
+    """Не \\d (в Python принимает цифры любых письменностей): в коде бота, сторожа и «что запущено» только [0-9]."""
+    for put in (os.path.join('tools', 'azure', 'bot', 'klyuch_bot.py'), os.path.join('tools', 'azure', 'bot', 'chto_zapushcheno.py'),
+                os.path.join('tools', 'azure', 'storozh', 'remlab_guard.py')):
+        kod = open(os.path.join(KORNI, put), encoding='utf-8').read()
+        for i, s in enumerate(kod.splitlines(), 1):
+            assert not re.search(r"r['\"].*\\d", s.split('#')[0]), f'{put}:{i}: {s.strip()}'

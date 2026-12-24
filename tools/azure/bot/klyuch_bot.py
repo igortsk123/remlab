@@ -1037,6 +1037,17 @@ KNOPKI_POROGOV_TEKST = {'chas': 'Час', 'sutki_myagko': 'Сутки (мягк�
                         'zhizn_ch.vm': 'Жизнь машины, ч'}
 
 
+# пороги, которые считаются штуками, секундами, минутами и часами цены — только целые (2,5 машины или 90,5 секунды бессмысленны и сторож/контроллер их не ждут);
+# деньги, доли, дни, часы жизни машины и ядра/память задачи сборки (бывает 0,5 ядра) — дробные допустимы
+CELYE_POROGI = frozenset({'parallel.vm', 'parallel.gpu', 'parallel.a100', 'parallel.a10', 'parallel.vcpu', 'parallel.ci_ca', 'parallel.ci_vm',
+                          'storozh_puls_s', 'schet_molchit_min', 'ceny_maks_ch'})
+
+
+def ne_celoe(imya: str, x) -> bool:
+    """Порог только целый, а число дробное (или не число/булево)?"""
+    return imya in CELYE_POROGI and (isinstance(x, bool) or not isinstance(x, int))
+
+
 def oslablyaet(imya: str, bylo, stalo) -> bool:
     """Смена делает сторожа мягче (разрешает больше трат / дольше молчать)? Тогда она ждёт 15 минут; ужесточение применяется сразу."""
     return (stalo > bylo) != (imya in STROGIE_KOGDA_BOLSHE)
@@ -1065,7 +1076,7 @@ def predel_porog(imya: str):
 def chislo_iz_teksta(t: str):
     """«8», «7,5», «0.1» → число (целое, если целое). Не число, бесконечность, NaN, булево — None."""
     s = t.strip().replace(',', '.')
-    if not re.fullmatch(r'\d+(\.\d+)?', s):
+    if not re.fullmatch(r'[0-9]+(\.[0-9]+)?', s):  # только ASCII-цифры: \d в Python принимает и арабские, и другие цифры Unicode
         return None
     x = float(s)
     if not math.isfinite(x):
@@ -2106,6 +2117,9 @@ class Bot:
         staroe = poluchit_porog(p, imya)
         if isinstance(staroe, int) and isinstance(novoe, float) and novoe == int(novoe):
             novoe = int(novoe)
+        if ne_celoe(imya, novoe):
+            self.otvet(f'❌ «{podpis}» — только целое число ({ed}); {pokazat_chislo(novoe)} не подходит. Ничего не изменено.', reply_markup=self.knopki())
+            return
         if novoe == staroe:
             self.otvet(f'«{podpis}» и так {pokazat_chislo(staroe)} {ed}. Ничего не меняю.'.replace('  ', ' '), reply_markup=self.knopki())
             return
@@ -2190,7 +2204,7 @@ class Bot:
         """Записать порог в файл атомарно, перечитать, сверить, занести в журнал и сказать владельцу «было → стало» и отпечатки."""
         nov = copy.deepcopy(p)
         postavit_porog(nov, imya, novoe)
-        if P.proverit(nov):  # коридор мог измениться вместе с кодом — проверяем ещё раз перед записью
+        if P.proverit(nov) or ne_celoe(imya, novoe):  # коридор мог измениться вместе с кодом — проверяем ещё раз перед записью
             self.otvet('❌ Новое значение не проходит проверку — порог не менял.', reply_markup=self.knopki())
             return
         try:

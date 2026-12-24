@@ -318,13 +318,13 @@ def nomer_servisa(sluzhba: str | None, schetchik: str | None) -> int:
     Разбивка внутри Virtual Machines и Storage — по названию счётчика Azure, приблизительная (раннеры на VM Spot считаются вместе с CPU-машинами)."""
     s, m = (sluzhba or '').strip().lower(), (schetchik or '').strip().lower()
     if s == 'virtual machines':
-        return 1 if re.match(r'n[cdv]\d', m) else 2 if re.match(r'd\d', m) else 0
+        return 1 if re.match(r'n[cdv][0-9]', m) else 2 if re.match(r'd[0-9]', m) else 0
     if 'openai' in s or 'foundry' in s or (s == 'cognitive services' and 'openai' in m):
         return 3
     if 'document intelligence' in s or 'form recognizer' in s or (s == 'cognitive services' and ('document' in m or 'form' in m)):
         return 4
     if s == 'storage':
-        if 'disk' in m or 'snapshot' in m or re.match(r'[pes]\d+\b', m):
+        if 'disk' in m or 'snapshot' in m or re.match(r'[pes][0-9]+\b', m):
             return 0
         return 6 if re.search(r'cool|cold|archive', m) else 5
     for nomer, chast in ((7, 'container registry'), (8, 'service bus'), (10, 'key vault'), (12, 'postgresql'), (13, 'container apps')):

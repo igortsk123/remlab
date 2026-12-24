@@ -239,7 +239,7 @@ def prichina_ru(oshibka):
     """Причина «Azure не читается» простыми словами (в бот и в пульс). Вход — безопасная строка azure_storozh.Oshibka: этап, числовой
     код, error.code Azure; ни ключа, ни тела ответа в ней нет. Неизвестное — как есть (обрезано), чтобы не потерять сигнал."""
     s = str(oshibka or '').strip()
-    m = re.fullmatch(r'токен: (\d{3})\s*(\S*)', s)
+    m = re.fullmatch(r'токен: ([0-9]{3})\s*(\S*)', s)
     if m:
         kod, kl = int(m.group(1)), m.group(2)
         if kl in ('invalid_client', 'unauthorized_client') or kod == 401:
@@ -247,7 +247,7 @@ def prichina_ru(oshibka):
         if kod == 429 or kod >= 500:
             return f'Azure временно не отвечает на вход ({s})'
         return f'вход ключом не удался: проверьте ID приложения и ID каталога ({s})'
-    m = re.fullmatch(r'чтение (\d{3})\s*(\S*)', s)
+    m = re.fullmatch(r'чтение ([0-9]{3})\s*(\S*)', s)
     if m:
         kod = int(m.group(1))
         if kod == 403:
