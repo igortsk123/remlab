@@ -93,16 +93,6 @@ class Azure:
                 raise Oshibka('nextLink вне Azure')
         raise Oshibka('слишком много страниц')
 
-    def zapros_raskhodov(self, oblast, telo):
-        """ЧТЕНИЕ: запрос Cost Management (по протоколу это POST, но ничего не меняет). Только по адресу запроса расходов своей области; в любом режиме."""
-        put = f'{oblast}/providers/Microsoft.CostManagement/query?api-version=2023-03-01'
-        if not re.fullmatch(r'/subscriptions/' + GUID + r'(/resourceGroups/[A-Za-z0-9_.\-]{1,90})?/providers/Microsoft\.CostManagement/query\?api-version=2023-03-01', put, re.I):
-            raise Oshibka('область расходов')
-        st, d = self.http('POST', self._url(put), dict(self._token(), **{'Content-Type': 'application/json'}), json.dumps(telo).encode())
-        if st != 200 or not isinstance(d, dict):
-            raise Oshibka(f'расходы {st} {_kod(d)}'.strip())
-        return d
-
     def zapis(self, method, put, telo=None):
         """POST/DELETE ресурса группы. Только в боевом режиме (в `chitat` — отказ ДО сети). Возвращает числовой код."""
         if self.rezhim != 'boevoj':
@@ -231,58 +221,73 @@ def ceny_zhivye(http, snimok_, kesh, now):
     return dict(ts=now.isoformat(), ceny=ceny)
 
 
-SCHET_KESH_S, SCHET_POVTOR_S = 900, 300    # Cost Management ограничивает частоту, данные и так опаздывают; сбой чтения — повтор через 5 мин
+SCHET_KESH_S, SCHET_POVTOR_S = 120, 60     # метрики Azure Monitor запаздывают на минуту: читаем не чаще раза в 2 минуты; сбой — повтор через минуту
+# Цены Global Standard, долл. за 1 млн токенов (вход, выход), публичный прайс (r4, 24.12). Свои — в файле цен сторожа: {"gpt_1m": {"модель": [вход, выход]}}.
+# Модель не из таблицы — цена самой дорогой модели (запас, как «нет цены» у VM). Длинный контекст (вход > 200 тыс.) дороже вдвое — метрики его не различают.
+CENY_GPT_1M = {'gpt-6.3-astra': (8.0, 40.0), 'gpt-6-luna': (0.1, 0.5)}
 
 
-def _sluzhba_gpt(sluzhba, schetchik):
-    """Строка расходов — GPT? Как в боте (сервис 3 «Azure OpenAI»): OpenAI / Foundry, либо Cognitive Services со счётчиком OpenAI."""
-    s, m = str(sluzhba or '').strip().lower(), str(schetchik or '').strip().lower()
-    return 'openai' in s or 'foundry' in s or (s == 'cognitive services' and 'openai' in m)
+def _ceny_gpt(ceny_gpt):
+    tab = dict(CENY_GPT_1M)
+    for k, v in (ceny_gpt or {}).items():
+        if isinstance(v, (list, tuple)) and len(v) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0 for x in v):
+            tab[str(k)] = (float(v[0]), float(v[1]))
+    return tab
 
 
-def schet_gpt(az, oblast, now):
-    """Расход GPT по счёту Azure (Cost Management, только чтение): {'ok', 'oshibka', 'sutki', 'mesyac', 'valyuta', 'nepolno', 'na'}.
-    «Сутки» — бо́льшее из «сегодня» и «вчера» по UTC (Azure досылает строки за вчера позже; сегодня — неполный день). Не доллары — ok=False."""
-    seg = now.astimezone(timezone.utc).date()
-    vch = seg - timedelta(days=1)
-    mes = seg.replace(day=1)
-    out = dict(ok=False, oshibka='', sutki=0.0, mesyac=0.0, valyuta='USD', nepolno=False, na=now.isoformat())
-    d = az.zapros_raskhodov(oblast, {'type': 'ActualCost', 'timeframe': 'Custom',
-                                     'timePeriod': {'from': f'{min(mes, vch).isoformat()}T00:00:00Z', 'to': f'{seg.isoformat()}T23:59:59Z'},
-                                     'dataset': {'granularity': 'Daily', 'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}},
-                                                 'grouping': [{'type': 'Dimension', 'name': 'ServiceName'}, {'type': 'Dimension', 'name': 'Meter'}]}})
-    sv = d.get('properties') or {}
-    kol = [c.get('name') for c in sv.get('columns') or []]
-    out['nepolno'] = bool(sv.get('nextLink'))
-    po_dnyam, valyuty = {}, set()
-    for row in sv.get('rows') or []:
-        z = dict(zip(kol, row))
-        if not _sluzhba_gpt(z.get('ServiceName'), z.get('Meter')):
+def _tokeny_po_razv(az, uchetka_id, ot, do, shag):
+    """Метрики токенов учётки по развёртываниям за [ot, do): {имя развёртывания: [вход, выход]}. Только чтение (Azure Monitor)."""
+    t = lambda d: d.strftime('%Y-%m-%dT%H:%M:%SZ')  # noqa: E731
+    q = urllib.parse.urlencode({'api-version': API['metrics'], 'metricnames': 'ProcessedPromptTokens,GeneratedTokens', 'aggregation': 'Total',
+                                'timespan': f'{t(ot)}/{t(do)}', 'interval': shag, '$filter': "ModelDeploymentName eq '*'"}, quote_via=urllib.parse.quote)
+    out = {}
+    for m in az.get(f'{uchetka_id}/providers/microsoft.insights/metrics?{q}').get('value') or []:
+        k = {'processedprompttokens': 0, 'generatedtokens': 1}.get(str((m.get('name') or {}).get('value', '')).lower())
+        if k is None:
             continue
-        try:
-            cena = float(z.get('Cost') or z.get('PreTaxCost') or 0)
-            den = datetime.strptime(str(int(z.get('UsageDate') or 0)), '%Y%m%d').date()
-        except (TypeError, ValueError):
-            continue
-        valyuty.add(str(z.get('Currency') or '').strip().upper() or None)
-        po_dnyam[den] = po_dnyam.get(den, 0.0) + cena
-    if valyuty - {'USD'}:
-        out['valyuta'] = next(iter(valyuty)) if len(valyuty) == 1 else None
-        out['oshibka'] = f'счёт GPT не в долларах ({out["valyuta"] or "валюты разные"}) — с порогами в долларах не сравнить'
-        return out
-    out.update(ok=True, sutki=max(po_dnyam.get(seg, 0.0), po_dnyam.get(vch, 0.0)), mesyac=sum(v for k, v in po_dnyam.items() if k >= mes))
+        for ts in m.get('timeseries') or []:
+            imya = next((str(v.get('value')) for v in ts.get('metadatavalues') or [] if str((v.get('name') or {}).get('value', '')).lower() == 'modeldeploymentname'), None)
+            if imya is None:
+                raise Oshibka('метрики без имени развёртывания')
+            out.setdefault(imya, [0.0, 0.0])[k] += sum(float(p.get('total') or 0) for p in ts.get('data') or [])
     return out
 
 
-def schet_gpt_zhivoj(az, oblast, kesh, now):
-    """Кэш чтения счёта GPT: свежий — как есть, иначе читаем; сбой Azure — ok=False и повтор через 5 минут. Возвращает {'ts', 'data'}."""
+def schet_gpt(az, uchetki, now, ceny_gpt=None):
+    """Расход GPT по токенам из метрик Azure Monitor × цена модели, долл. (Cost Management опаздывает на часы и отвечает в фунтах — не годится как быстрый предел).
+    uchetki — ресурсы-учётки снимка (id, razv_info: имя развёртывания → модель). Возвращает {'ok','oshibka','sutki','mesyac','valyuta','po_razv','bez_ceny','na'}.
+    «Сутки» — скользящие 24 часа; «месяц» — с 1-го числа 00:00 UTC. Развёртывание, которого нет в снимке (удалено недавно), считается по самой дорогой цене."""
+    ceny = _ceny_gpt(ceny_gpt)
+    dorogo = (max(v[0] for v in ceny.values()), max(v[1] for v in ceny.values()))
+    now = now.astimezone(timezone.utc)
+    start_mes = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    out = dict(ok=False, oshibka='', sutki=0.0, mesyac=0.0, valyuta='USD', po_razv={}, bez_ceny=[], na=now.isoformat())
+    for u in uchetki:
+        model = {str(z.get('imya')): z.get('model') for z in u.get('razv_info') or []}
+        for klyuch, ot, shag in (('sutki', now - timedelta(hours=24), 'PT1H'), ('mesyac', start_mes, 'P1D')):
+            for imya, (vh, vy) in _tokeny_po_razv(az, u['id'], ot, now, shag).items():
+                c = (ceny.get(model.get(imya) or '') or ceny.get(imya)
+                     or next((v for k, v in ceny.items() if k.split('-')[-1].lower() in imya.lower()), None))      # «test-…-luna» → цена luna
+                if c is None:
+                    c = dorogo
+                    if imya not in out['bez_ceny']:
+                        out['bez_ceny'].append(imya)
+                s = (vh * c[0] + vy * c[1]) / 1e6
+                out[klyuch] += s
+                out['po_razv'].setdefault(imya, {'sutki': 0.0, 'mesyac': 0.0})[klyuch] += s
+    out['ok'] = True
+    return out
+
+
+def schet_gpt_zhivoj(az, uchetki, kesh, now, ceny_gpt=None):
+    """Кэш чтения расхода GPT: свежий — как есть, иначе читаем; сбой Azure — ok=False и повтор через минуту. Возвращает {'ts', 'data'}."""
     if kesh and kesh.get('ts') and kesh.get('data') is not None and (now - datetime.fromisoformat(kesh['ts'])).total_seconds() < SCHET_KESH_S:
         return kesh
     try:
-        return dict(ts=now.isoformat(), data=schet_gpt(az, oblast, now))
+        return dict(ts=now.isoformat(), data=schet_gpt(az, uchetki, now, ceny_gpt))
     except Oshibka as e:
         return dict(ts=(now - timedelta(seconds=SCHET_KESH_S - SCHET_POVTOR_S)).isoformat(),
-                    data=dict(ok=False, oshibka=f'счёт GPT не читается: {e}', sutki=0.0, mesyac=0.0, valyuta='USD', na=now.isoformat()))
+                    data=dict(ok=False, oshibka=f'расход GPT не читается: {e}', sutki=0.0, mesyac=0.0, valyuta='USD', po_razv={}, bez_ceny=[], na=now.isoformat()))
 
 
 # ── действия ────────────────────────────────────────────────────────────────────────────────────
