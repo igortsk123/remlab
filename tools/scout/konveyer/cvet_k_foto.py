@@ -34,7 +34,10 @@ DEFAULTS = {
     'zalivat_ot': 0.002,          # доля подтянутых текселов меньше — файл «чист», не трогаем
     'dolya_max': 0.5,             # подтянуто больше половины картинки — это не пятна, а цвет текстуры; смотреть глазом, файл не меняем
     'erozia_foto_px': 3,          # край вырезки (подпись, тень, кайма) в цвет фото не берём
-    'blok': 256,                  # строк за раз (4096² в float32 целиком в память не кладём)
+    'svetlota': False,            # «стало 2»: в заплатке подтягивать и светлоту к соседним местам (по умолчанию выкл. — владелец выбирает по странице было | стало | стало 2)
+    'svetlota_sigma_dolya': 1 / 128,   # размах «соседних мест» в долях стороны картинки (2048 → 16 px)
+    'zaplata_kaima_px': 2,        # кайма заплаты, где светлота тоже подтягивается (плавно)
+    'blok': 256,                 # строк за раз (4096² в float32 целиком в память не кладём)
 }
 
 
@@ -86,14 +89,21 @@ def cvet_foto(rgba: str, R: dict | None = None) -> dict:
 
 
 def podognat(tex, ab, razbros: float, R: dict | None = None):
-    """tex: uint8 H×W×3 → (новая картинка, доля подтянутых текселов). Светлота L* не меняется; тексел ближе `lo` к цвету фото остаётся байт в байт."""
+    """tex: uint8 H×W×3 → (новая картинка, доля подтянутых текселов). Тексел ближе `lo` к цвету фото остаётся байт в байт.
+    Светлота L* по умолчанию не меняется (блик остаётся). `R['svetlota']` = True («стало 2»): в самой заплатке светлота ещё и подтягивается к соседним местам картинки
+    (блик рисовался нейросетью вместе с оранжевым — он такой же чужой); вне заплатки и её каймы — байт в байт."""
     import numpy as np
+    from scipy import ndimage
     R = R or DEFAULTS
     lo, hi = R['lo'] + razbros, R['hi'] + razbros
     cel = np.asarray(ab, np.float32)
+    H, W = tex.shape[:2]
     out = np.empty_like(tex)
     n = 0
-    for y0 in range(0, tex.shape[0], int(R['blok'])):
+    svet = bool(R.get('svetlota'))
+    L = np.empty((H, W), np.float32) if svet else None
+    wfull = np.empty((H, W), np.float32) if svet else None
+    for y0 in range(0, H, int(R['blok'])):
         blk = tex[y0:y0 + int(R['blok'])]
         lab = srgb_to_lab(blk)
         d = np.hypot(lab[..., 1] - cel[0], lab[..., 2] - cel[1])
@@ -102,7 +112,27 @@ def podognat(tex, ab, razbros: float, R: dict | None = None):
         lab2[..., 1:] = (1 - w) * lab[..., 1:] + w * cel
         out[y0:y0 + len(blk)] = np.where(w > 0, lab_to_srgb(lab2), blk)
         n += int((w[..., 0] > 0.5).sum())
-    return out, n / float(tex.shape[0] * tex.shape[1])
+        if svet:
+            L[y0:y0 + len(blk)], wfull[y0:y0 + len(blk)] = lab[..., 0], w[..., 0]
+    if svet and (wfull > 0).any():
+        zaplata = ndimage.binary_dilation(wfull > 0, iterations=int(R['zaplata_kaima_px']))
+        valid = (~zaplata).astype(np.float32)
+        sigma = max(4.0, H * float(R['svetlota_sigma_dolya']))
+        num = ndimage.gaussian_filter(L * valid, sigma)
+        den = ndimage.gaussian_filter(valid, sigma)
+        glob = float(np.median(L[~zaplata])) if (~zaplata).any() else float(np.median(L))
+        Lsos = np.where(den > 0.05, num / np.maximum(den, 1e-6), glob)            # внутри большой заплаты соседей нет — берём медиану всей картинки вне заплат
+        mix = np.maximum(zaplata.astype(np.float32), ndimage.gaussian_filter(zaplata.astype(np.float32), 1.5))   # внутри заплаты 1, наружу плавно к 0
+        mix = np.where(mix < 0.05, 0.0, mix).astype(np.float32)                    # дальний хвост обрезан: вне каймы — байт в байт
+        for y0 in range(0, H, int(R['blok'])):
+            sl = slice(y0, min(y0 + int(R['blok']), H))
+            m = mix[sl]
+            if not (m > 0.001).any():
+                continue
+            lab = srgb_to_lab(out[sl])                                            # цвет уже подтянут — меняем только светлоту
+            lab[..., 0] = lab[..., 0] + m * (Lsos[sl] - lab[..., 0])
+            out[sl] = np.where((m > 0.001)[..., None], lab_to_srgb(lab), out[sl])
+    return out, n / float(H * W)
 
 
 def _kartinka_cveta(glb: str):

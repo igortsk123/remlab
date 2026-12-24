@@ -146,3 +146,20 @@ def test_ne_podklyucheno_ni_v_odnom_konvejere():
     for f in os.listdir(papka):
         if f.startswith('shagi') and f.endswith('.json'):
             assert 'cvet_k_foto' not in open(os.path.join(papka, f), encoding='utf-8').read(), f
+
+
+def test_svetlota_zaplatki_k_sosedyam_tolko_v_zaplatke(tmp_path):
+    """«Стало 2»: в заплатке светлота подтягивается к соседним местам (блик нарисован вместе с оранжевым), вне заплаты и каймы — байт в байт; по умолчанию светлота не трогается."""
+    glb = _model(tmp_path / 'm.glb', _tex(CHERNYJ, OR, 0.25))
+    foto = _foto(tmp_path / 'f.png', CHERNYJ)
+    R = {**CF.DEFAULTS, 'svetlota': True}
+    r = CF.proverit(glb, foto, R)
+    assert r['itog'] == CF.ITOG_PODOGNANO, r
+    t = CF._kartinka_cveta(glb)
+    L, h = _lab_hroma(t[60, 100])
+    assert abs(L - _lab_hroma(CHERNYJ)[0]) < 2.5 and h < 3.5, (L, h)             # заплата слилась с чёрным: и цвет, и светлота
+    assert (t[200, 20] == np.array(CHERNYJ)).all() and (t[150, 100] == np.array(CHERNYJ)).all()    # вдали от заплаты — байт в байт
+    assert CF.proverit(glb, foto, R)['itog'] == CF.ITOG_CHISTO               # повтор ничего не меняет
+    obychnyj = _model(tmp_path / 'm2.glb', _tex(CHERNYJ, OR, 0.25))
+    CF.proverit(obychnyj, foto)
+    assert _lab_hroma(CF._kartinka_cveta(obychnyj)[60, 100])[0] > 30             # без svetlota блик остаётся
