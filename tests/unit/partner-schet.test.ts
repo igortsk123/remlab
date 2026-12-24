@@ -188,7 +188,7 @@ describe("настройка счёта партнёру — один источ
   const POKUPATEL = PRIMER_SCHETA.pokupatel;
   const POZICII = [{ nazvanie: "Услуга «Планировка в 3D» (доступ партнёра)", kolvo: 120, ed: "шт", cena: 150 }];
 
-  it("файл настройки проходит проверку; до ответа владельца — «Без НДС», нумерация с 1", () => {
+  it("файл настройки проходит проверку; решение владельца (❓353) — «Без НДС» (ИП), нумерация с 1", () => {
     const n = nastrojkiScheta();
     expect(n.nds.stavka).toBeNull();
     expect(n.nomer.nachalo).toBe(1);
