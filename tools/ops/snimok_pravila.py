@@ -6,7 +6,7 @@
   • числа и строки-константы (WEEK_STOP и др.) в файлах, названных там же (opus_agent.py, uchetki.py).
 Исключение — только явной строкой в `isklyucheniya` с причиной (снимок нарочно старше: промпты, код чтения).
 Для СНИМКА кода есть ещё `isklyucheniya_snimka` (образцы путей с причиной): правила, которых цепочка чтения листа не читает (воркер берёт из снимка только скрипты из `skripty`
-договора snimok_dogovor.json и то, что они импортируют — замыкание `import` по ast), исполняет код из main, и отставание снимка на них ничего не меняет. Исключение снимается само,
+договора snimok_dogovor.json и то, что они импортируют, подгружают по пути или запускают — `import` (и относительные), `.py`, названный строкой в коде; разбор ast), исполняет код из main, и отставание снимка на них ничего не меняет. Исключение снимается само,
 если код цепочки называет файл по имени. Нет корня цепочки в папке — исключений нет (строго). Копии git и срезы для Salad/Clore этих исключений не получают: их правила читает код, который едет вместе с ними.
 Сверяются файлы, которые ЕСТЬ в снимке и в main
 по одному пути; файла нет в снимке или нет в main — не расхождение. Читает только чтение: main берётся из git (`git show <ref>:<путь>`), в снимок ничего не пишется.
@@ -59,8 +59,15 @@ def korni_cepochki(path: Path = KORNI_DOGOVOR) -> list:
     return sorted(json.loads(Path(path).read_text(encoding='utf-8')).get('skripty', {}))
 
 
+PY_PUT = re.compile(r'\w[\w./-]*\.py')   # строка-литерал в коде, названная как путь к .py: `'okno_lodzhiya.py'`, `'tools/scout/env_keys.py'`
+
+
 def cepochka_snimka(snap, korni=None):
-    """→ {путь от корня снимка: текст} — файлы, до которых доходит исполнение корней (замыкание `import` по ast; ничего не исполняется, ленивые `import` внутри функций тоже).
+    """→ {путь от корня снимка: текст} — файлы, до которых доходит исполнение корней (ничего не исполняется; разбор ast). Три способа дойти:
+      • `import` — обычный, ленивый (внутри функции), `from X import Y` (Y — подмодуль тоже), относительный (`from . import y`);
+      • модуль, ЗАГРУЖЕННЫЙ ПО ПУТИ (`importlib.util.spec_from_file_location`, `exec_module`) или запущенный отдельным процессом (`subprocess`): в коде названа строка `*.py`;
+        путь ищется от папки файла, который её называет, и от корня снимка (одно совпадение имени где-то в снимке не годится: `worker.py` назван, а это воркер main);
+      • корни — скрипты из договора.
     Корня в снимке нет — None: это не снимок кода чтения, исключения снимка не применяются (сверка строгая)."""
     snap = Path(snap)
     korni = korni_cepochki() if korni is None else list(korni)
@@ -68,6 +75,12 @@ def cepochka_snimka(snap, korni=None):
         return None
     vid: dict[str, str] = {}
     ochered = list(korni)
+
+    def dobavit(cand: str):
+        cand = os.path.normpath(cand).replace(os.sep, '/')
+        if not cand.startswith('..') and cand not in vid and (snap / cand).is_file():
+            ochered.append(cand)
+
     while ochered:
         rel = ochered.pop()
         if rel in vid:
@@ -81,19 +94,28 @@ def cepochka_snimka(snap, korni=None):
             derevo = ast.parse(src)
         except SyntaxError:
             continue
+        papka = Path(rel).parent
         for n in ast.walk(derevo):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and PY_PUT.fullmatch(n.value):
+                for pre in (papka.as_posix(), ''):
+                    dobavit(os.path.join(pre, n.value))
+                continue
             if isinstance(n, ast.Import):
-                imena = [a.name for a in n.names]
-            elif isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
-                imena = [n.module] + [n.module + '.' + a.name for a in n.names]
+                varianty = [(pre, a.name) for a in n.names for pre in PUTI_IMPORTOV]
+            elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
+                varianty = [(pre, m) for m in [n.module] + [n.module + '.' + a.name for a in n.names] for pre in PUTI_IMPORTOV]
+            elif isinstance(n, ast.ImportFrom) and n.level > 0:                       # `from . import y`, `from ..x import y`: от папки файла, level-1 уровней вверх
+                baza = papka
+                for _ in range(n.level - 1):
+                    baza = baza.parent
+                pref = (n.module + '.') if n.module else ''
+                varianty = [(baza.as_posix(), m) for m in ([n.module] if n.module else []) + [pref + a.name for a in n.names]]
             else:
                 continue
-            for m in imena:
-                for pre in PUTI_IMPORTOV:
-                    p = Path(pre, *m.split('.')).as_posix()
-                    for cand in (p + '.py', p + '/__init__.py'):
-                        if (snap / cand).is_file() and cand not in vid:
-                            ochered.append(cand)
+            for pre, m in varianty:
+                p = os.path.join(pre, *m.split('.'))
+                dobavit(p + '.py')
+                dobavit(os.path.join(p, '__init__.py'))
     return vid
 
 

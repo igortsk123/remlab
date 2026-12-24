@@ -299,3 +299,58 @@ def test_isklyucheniya_snimka_v_repo_zhivye():
         assert len(str(x["prichina"]).strip()) > 40 and any(SP.REPO.glob(x['obrazec'])), x['obrazec']
     assert {'run_sb100.agent.py', 'reader_v2.py', 'plan_to_result.py'} <= set(SP.korni_cepochki())
 
+
+
+# ---- Z101 / приёмка a1: цепочка доходит и до модулей, загруженных по пути, запущенных подпроцессом, относительных и из пакета ----
+def _bez_pozy(cepochka_dop: dict, tmp_path):
+    """Снимок с цепочкой CEPOCHKA + добавки; в main правило POZY новее. → строки расхождений (пути правил)."""
+    d = _snimok_chteniya(tmp_path, {**STARYE}, {**CEPOCHKA, **cepochka_dop})
+    r = SP.proverit(d, chitat({**STARYE, POZY: NOVYE[POZY]}), SPISOK_SN, ploskij=False)
+    return [x.split(':')[0] for x in r['rashozhdeniya']], {p for p, _ in r['propushcheno']}
+
+
+NAZYVAET_POZY = "P = 'tools/scout/rules/pozy.json'\n"
+OKNO_PO_PUTI = ("import importlib.util\nimport os\n\n\ndef _okno():\n"
+                "    sp = importlib.util.spec_from_file_location('okno', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'okno_lodzhiya.py'))\n"
+                "    m = importlib.util.module_from_spec(sp)\n    sp.loader.exec_module(m)\n    return m\n")
+
+
+def test_modul_zagruzhennyj_po_puti_sveryaetsya(tmp_path):
+    """Живой случай a1: neutral_names грузит okno_lodzhiya.py по пути (не import), тот читает правило окна — оно не уходит в исключения."""
+    rash, propusk = _bez_pozy({'neutral_names.py': CEPOCHKA['neutral_names.py'] + OKNO_PO_PUTI, 'okno_lodzhiya.py': NAZYVAET_POZY}, tmp_path)
+    assert rash == [POZY] and POZY not in propusk
+
+
+def test_modul_zapushchennyj_podprocessom_sveryaetsya(tmp_path):
+    rash, _ = _bez_pozy({'reader_v2.py': "import subprocess\nsubprocess.run(['python', 'dop_skript.py'])\n", 'dop_skript.py': NAZYVAET_POZY}, tmp_path)
+    assert rash == [POZY]
+
+
+def test_put_ishchetsya_ot_papki_nazyvayushchego_faila(tmp_path):
+    rash, _ = _bez_pozy({'neutral_names.py': CEPOCHKA['neutral_names.py'] + "X = 'sosed.py'\n", 'tools/scout/sosed.py': NAZYVAET_POZY, 'tools/scout/vyzov.py': "Y = 'sosed.py'\n",
+                         'tools/ops/run_manifest.py': CEPOCHKA['tools/ops/run_manifest.py'] + "import vyzov\n"}, tmp_path)
+    assert rash == [POZY]          # vyzov.py (tools/scout) назван из цепочки, он называет sosed.py — от СВОЕЙ папки находит
+
+
+def test_odinakovoe_imya_v_chuzhoj_papke_ne_chastj_cepochki(tmp_path):
+    """`worker.py` назван в цепочке, но рядом с ней его нет — а воркер main лежит в tools/floorplan/: по одному имени по всему снимку не подтягиваем."""
+    rash, propusk = _bez_pozy({'reader_v2.py': "W = 'worker.py'\n", 'tools/floorplan/worker.py': NAZYVAET_POZY}, tmp_path)
+    assert rash == [] and POZY in propusk
+
+
+def test_otnositelnyj_import_sveryaetsya(tmp_path):
+    rash, _ = _bez_pozy({'neutral_names.py': CEPOCHKA['neutral_names.py'] + "import pk.a\n", 'tools/scout/pk/__init__.py': '', 'tools/scout/pk/a.py': 'from . import b\n',
+                         'tools/scout/pk/b.py': NAZYVAET_POZY}, tmp_path)
+    assert rash == [POZY]
+
+
+def test_podmodul_paketa_cherez_from_import_sveryaetsya(tmp_path):
+    rash, _ = _bez_pozy({'neutral_names.py': CEPOCHKA['neutral_names.py'] + "from pk import sub\n", 'tools/scout/pk/__init__.py': '', 'tools/scout/pk/sub.py': NAZYVAET_POZY}, tmp_path)
+    assert rash == [POZY]
+
+
+def test_put_ishchetsya_i_ot_kornya_snimka(tmp_path):
+    """Файл в tools/floorplan называет модуль путём от корня снимка (как api_opus → tools/scout/env_keys.py)."""
+    rash, _ = _bez_pozy({'neutral_names.py': CEPOCHKA['neutral_names.py'] + "import api_ish\n", 'tools/floorplan/api_ish.py': "SP = 'tools/scout/ek.py'\n",
+                         'tools/scout/ek.py': NAZYVAET_POZY}, tmp_path)
+    assert rash == [POZY]
