@@ -43,10 +43,13 @@ def test_6_заявок_Azure_при_факте_0_расхождение_а_0_з
 
 def test_заявки_из_базы_контроллера_все_или_боевые_и_формы_записи(tmp_path):
     fk = CH.fakty(NOW, ad2=str(tmp_path / 'нет'), azure=azure_baza(tmp_path, vse=3, boevye=1), zhurnal_dir=str(tmp_path / 'zz'))
-    assert fk['zayavok_azure']['znach'] == {3, 1}
-    assert CH.sverit('Azure: 3 заявки', fk)['rashozhdeniya'] == [] and CH.sverit('Azure: 1 заявка', fk)['rashozhdeniya'] == []
+    assert fk['zayavok_azure']['znach'] == {1} and fk['zayavok_azure_imit']['znach'] == {2}                    # боевые отдельно от имитаций (Astra, п.6)
+    assert CH.sverit('Azure: 1 заявка', fk)['rashozhdeniya'] == [] and CH.sverit('Azure: 2 имитации', fk)['rashozhdeniya'] == []
+    r = CH.sverit('Azure: 3 заявки', fk)
+    assert len(r['rashozhdeniya']) == 1 and 'боевых заявок 1' in r['rashozhdeniya'][0] and 'всего с имитацией 3' in r['rashozhdeniya'][0]      # общее число боевыми не считается
     assert len(CH.sverit('Заявок Azure: 5', fk)['rashozhdeniya']) == 1
-    assert CH.sverit('Подали 6 заявок на ремонт', fk) == dict(rashozhdeniya=[], bez_istochnika=[], ok=0)      # без слова Azure число не трогаем
+    r = CH.sverit('Подали 6 заявок на ремонт', fk)
+    assert r['rashozhdeniya'] == [] and r['bez_istochnika'] == [] and r['ok'] == 0                           # без слова Azure число не трогаем
 
 
 def test_источник_не_читается_не_расхождение_а_сверить_нечем(tmp_path):
@@ -120,10 +123,57 @@ def test_итог_только_за_48_часов(tmp_path):
     stare = (NOW - timedelta(hours=60)).isoformat(timespec='seconds')
     svezho = (NOW - timedelta(hours=1)).isoformat(timespec='seconds')
     p.write_text('\n'.join(json.dumps(dict(ts=t, rezhim='pometka', ok=0, rashozhdeniya=r, bez_istochnika=0)) for t, r in ((stare, ['❗ x']), (svezho, []), (svezho, ['❗ y']))) + '\n', encoding='utf-8')
-    assert CH.itog(put=str(p), now=NOW) == dict(provereno=2, s_rashozhdeniem=1, bez_istochnika=0, chasov=48)
+    assert CH.itog(put=str(p), now=NOW) == dict(provereno=2, s_rashozhdeniem=1, bez_istochnika=0, ne_razobrano=0, utverzhdenij=0, chisel_v_tekstah=0, ohvat_pct=None, chasov=48)
 
 
 def test_устаревший_факт_не_сверяется_даже_если_значение_есть():
     fk = {'rabotnikov': dict(znach={5}, istochnik='тест', svezho=False)}
     r = CH.sverit('Работников: 9', fk)
     assert r['rashozhdeniya'] == [] and len(r['bez_istochnika']) == 1
+
+
+def test_6_заявок_при_боевых_0_и_всего_6_с_имитацией_расхождение_правильный_ноль_проходит(tmp_path):
+    """Промах 23.12: «6 заявок Azure», а боевых 0. Раньше проходило, если ВСЕГО (с имитацией) тоже 6."""
+    fk = CH.fakty(NOW, ad2=str(tmp_path / 'нет'), azure=azure_baza(tmp_path, vse=6, boevye=0), zhurnal_dir=str(tmp_path / 'zz'))
+    r = CH.sverit('Azure: 6 заявок', fk)
+    assert len(r['rashozhdeniya']) == 1 and r['ok'] == 0
+    r = CH.sverit('Azure: 0 заявок, 6 имитаций', fk)
+    assert r['rashozhdeniya'] == [] and r['ok'] == 2                              # «0 заявок» верно; «6 имитаций» — в той же строке считается имитациями
+    assert CH.sverit('Azure: 0 боевых заявок', fk)['rashozhdeniya'] == []
+
+
+def test_источник_не_читается_пометка_пишет_не_сверено_а_блок_не_пропускает(tmp_path, monkeypatch):
+    monkeypatch.setenv('CHISLA_ZHURNAL', str(tmp_path / 'ж.jsonl'))
+    bad = tmp_path / 'испорчена.sqlite'
+    bad.write_text('не база', encoding='utf-8')
+    fk = CH.fakty(NOW, ad2=str(tmp_path / 'нет'), azure=str(bad), zhurnal_dir=str(tmp_path / 'zz'))
+    hook = json.dumps(dict(tool_input=dict(chat_id='1', text='Azure: 6 заявок')))
+    out, err = io.StringIO(), io.StringIO()
+    assert CH.main(['--hook'], stdin=io.StringIO(hook), out=out, err=err, fk=fk) == 0
+    assert '⚠ не сверено' in json.loads(out.getvalue())['hookSpecificOutput']['additionalContext']                   # пометка видна директору
+    out, err = io.StringIO(), io.StringIO()
+    assert CH.main(['--hook', '--blok'], stdin=io.StringIO(hook), out=out, err=err, fk=fk) == 2 and 'не отправлено' in err.getvalue()
+    assert CH.main(['--hook', '--blok'], stdin=io.StringIO(json.dumps(dict(tool_input=dict(text='Просто привет')))), out=io.StringIO(), err=io.StringIO(), fk=fk) == 0     # без чисел — не мешаем
+
+
+def test_крюк_незнакомое_поле_и_битый_json_не_разрешают_молча(tmp_path, monkeypatch):
+    monkeypatch.setenv('CHISLA_ZHURNAL', str(tmp_path / 'ж.jsonl'))
+    fk = F(zayavok_azure=0)
+    for syroe in (json.dumps(dict(tool_input=dict(chat_id='1', soobschenie='Azure: 6 заявок'))), 'не json', json.dumps(dict(bez_tool_input=1))):
+        out, err = io.StringIO(), io.StringIO()
+        assert CH.main(['--hook', '--blok'], stdin=io.StringIO(syroe), out=out, err=err, fk=fk) == 2, syroe
+        assert 'не прочитала вызов' in err.getvalue()
+        out = io.StringIO()
+        assert CH.main(['--hook'], stdin=io.StringIO(syroe), out=out, err=io.StringIO(), fk=fk) == 0
+        assert 'не прочитала вызов' in json.loads(out.getvalue())['hookSpecificOutput']['additionalContext']
+    for tool_input in (dict(chat_id='1', message='Azure: 0 заявок'), dict(chat_id='1', files=['/x.png']), dict(chat_id='1', caption='Azure: 0 заявок', files=['/x.png'])):
+        assert CH.main(['--hook', '--blok'], stdin=io.StringIO(json.dumps(dict(tool_input=tool_input))), out=io.StringIO(), err=io.StringIO(), fk=fk) == 0, tool_input     # известные формы и ответ только с файлом
+
+
+def test_итог_считает_не_разобранные_и_охват(tmp_path, monkeypatch):
+    monkeypatch.setenv('CHISLA_ZHURNAL', str(tmp_path / 'ж.jsonl'))
+    fk = F(zayavok_azure=0)
+    CH.main(['--hook'], stdin=io.StringIO(json.dumps(dict(tool_input=dict(text='Azure: 0 заявок, 17 задач, 3 окна')))), out=io.StringIO(), err=io.StringIO(), fk=fk)
+    CH.main(['--hook'], stdin=io.StringIO('не json'), out=io.StringIO(), err=io.StringIO(), fk=fk)
+    i = CH.itog()
+    assert i['provereno'] == 2 and i['ne_razobrano'] == 1 and i['utverzhdenij'] == 1 and i['chisel_v_tekstah'] == 3 and i['ohvat_pct'] == 33
