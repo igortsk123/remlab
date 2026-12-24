@@ -233,7 +233,7 @@ def summarize(feats: dict[int, dict], roles: dict[int, dict], rules: dict) -> di
             "no_channel_area_share": round(no_ch / tot_all, 4) if tot_all else 0.0, "unknown_reasons": reasons, "area_by_role": by_role}
 
 
-def features_for_glb(glb: str, part: "np.ndarray", cam_az: float | None = None, sam_rules_path: str = SAM_RULES) -> dict[int, dict]:
+def features_for_glb(glb: str, part: "np.ndarray", cam_az: float | None = None, sam_rules_path: str = SAM_RULES) -> dict[int, dict]:  # noqa: F821 — np — только строковая аннотация (from __future__ import annotations), numpy ввозится внутри функции; Z122, ложная находка
     """Признаки частей по ТОЙ ЖЕ склейке геометрий GLB, что даёт порядок граней `part` (parts.npz этапа 3): вершины/грани всех геометрий подряд, форма — `part_shapes`, соседство — `weld_adjacency`.
     agree/seen — None (у PartLLM их нет)."""
     import numpy as np
@@ -262,7 +262,7 @@ def features_for_glb(glb: str, part: "np.ndarray", cam_az: float | None = None, 
     return pfe.part_features(part, vertices, fcs, kind_f, pr.part_kinds(part, kind_f), lab=None, cam_az=cam_az, adj=adj, agree=None, seen=None, **pro.load_rules()["features_params"])
 
 
-def run_glb(glb: str, part: "np.ndarray", names: list[str], product_role: str | None, channels: set[str] | None = None, channel_classes: dict[str, str] | None = None,
+def run_glb(glb: str, part: "np.ndarray", names: list[str], product_role: str | None, channels: set[str] | None = None, channel_classes: dict[str, str] | None = None,  # noqa: F821 — np — только строковая аннотация (from __future__ import annotations), numpy ввозится внутри функции; Z122, ложная находка
             cam_az: float | None = None, rules: dict | None = None) -> dict:
     """Один товар целиком: признаки → роли по именам → мерка. → {mode, roles: {id: {...}}, summary, group, product_role, channels, camera}. Ошибка расчёта — {error}: части остаются."""
     import parts_roles as pro

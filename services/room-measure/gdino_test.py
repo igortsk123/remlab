@@ -1,4 +1,4 @@
-import cv2, numpy as np, torch, sys
+import cv2, numpy as np, torch, sys, os
 from PIL import Image
 from transformers import AutoProcessor, AutoModelForZeroShotObjectDetection
 D=os.path.dirname(os.path.abspath(__file__)); RUN="/tmp/room-measure/run-14"

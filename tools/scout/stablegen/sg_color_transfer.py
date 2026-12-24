@@ -409,7 +409,7 @@ def chamfer_ratio(native_path: str, shape_path: str, n: int = 40000, strip_plate
     return float((d1.mean() + d2.mean()) / 2 / diag), float(max(np.percentile(d1, 99), np.percentile(d2, 99)) / diag)
 
 
-def _cap_points(tgt, pts, ref_V, plate_rep: dict) -> 'np.ndarray':
+def _cap_points(tgt, pts, ref_V, plate_rep: dict) -> 'np.ndarray':  # noqa: F821 — np — только строковая аннотация (from __future__ import annotations), numpy ввозится внутри функции; Z122, ложная находка
     """Точки упрощённой, лежащие на крышках торцев: нижняя зона `cap.zone_frac` (plate-strip.json) И дальше порога переноса MAX_DIST от родной без плиты. Правило выключено / плиты не было — пусто."""
     import numpy as np
     from scipy.spatial import cKDTree
