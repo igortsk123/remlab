@@ -6,7 +6,9 @@ import { MemoryCounterStore } from "@/lib/ratelimit/store";
 import { rulesFor } from "@/lib/ratelimit/http";
 import { partnerRules } from "@/lib/partner-api/http";
 import { apiKeyHash } from "@/lib/partner-api/keys";
-import { MAX_UPLOADS, takeUploadSlot, uploadsInFlight } from "@/lib/partner-api/uploads";
+import { createHash } from "node:crypto";
+import { PROBA_CHUNK, probaStream } from "@/lib/partner-api/proba";
+import { MAX_PROBAS, MAX_UPLOADS, probasInFlight, takeProbaSlot, takeUploadSlot, uploadsInFlight } from "@/lib/partner-api/uploads";
 
 const KEY_A = `rl_test_${"A".repeat(43)}`;
 const KEY_B = `rl_live_${"B".repeat(43)}`;
@@ -78,5 +80,53 @@ describe("не больше двух загрузок партнёра разо�
     a2(); a3(); b1!();
     expect(uploadsInFlight("p-a")).toBe(0);
     expect(uploadsInFlight("p-b")).toBe(0);
+  });
+});
+
+describe("проба связи без 15 МБ в памяти и не больше двух разом (приёмка a1 У2)", () => {
+  const readAll = async (b: ReadableStream<Uint8Array>) => {
+    const r = b.getReader();
+    const parts: Uint8Array[] = [];
+    for (;;) {
+      const { done, value } = await r.read();
+      if (done) return parts;
+      parts.push(value);
+    }
+  };
+  it("тело — ровно столько байт, отпечаток сходится, куски ≤ 64 КБ, каждый раз другие; конец — onEnd один раз", async () => {
+    for (const n of [1, PROBA_CHUNK, PROBA_CHUNK + 1, 3 * PROBA_CHUNK - 7]) {
+      let ends = 0;
+      const p = probaStream(n, () => ends++);
+      const parts = await readAll(p.body);
+      const all = Buffer.concat(parts);
+      expect(all.length).toBe(n);
+      expect(parts.every((x) => x.length <= PROBA_CHUNK)).toBe(true);
+      expect(createHash("sha256").update(all).digest("hex")).toBe(p.sha256);
+      expect(ends).toBe(1);
+    }
+    expect(probaStream(1024).sha256).not.toBe(probaStream(1024).sha256);
+    const z = Buffer.concat(await readAll(probaStream(PROBA_CHUNK).body));
+    expect(z.equals(Buffer.alloc(PROBA_CHUNK))).toBe(false);                               // не нули: поток ключа, а не исходные нули
+  });
+  it("обрыв — onEnd один раз; повторный обрыв не зовёт ещё", async () => {
+    let ends = 0;
+    const p = probaStream(15 * 1024 * 1024, () => ends++);
+    const r = p.body.getReader();
+    await r.read();
+    await r.cancel();
+    await r.cancel().catch(() => undefined);
+    expect(ends).toBe(1);
+  });
+  it("места проб — свои: две пробы не мешают загрузкам и наоборот", () => {
+    expect(MAX_PROBAS).toBe(2);
+    const p1 = takeProbaSlot("p-c")!, p2 = takeProbaSlot("p-c")!;
+    expect(takeProbaSlot("p-c")).toBeNull();
+    const u1 = takeUploadSlot("p-c")!;
+    expect(u1).toBeTypeOf("function");
+    expect([probasInFlight("p-c"), uploadsInFlight("p-c")]).toEqual([2, 1]);
+    p1(); p1();
+    expect(probasInFlight("p-c")).toBe(1);
+    p2(); u1();
+    expect([probasInFlight("p-c"), uploadsInFlight("p-c")]).toEqual([0, 0]);
   });
 });

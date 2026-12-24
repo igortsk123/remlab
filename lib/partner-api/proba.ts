@@ -3,7 +3,7 @@
 // отпечатка) и `POST /api/partner/v1/ping` (пробное сообщение на адрес партнёра — тот же путь, подпись и повторы, что у прочих сообщений).
 // Генерации не тратит; байты пробы нигде не храним.
 
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { EVENT_ID } from "@/lib/partner-api/settle";
 import { rows } from "@/lib/trial/sql";
@@ -12,6 +12,46 @@ export const MB = 1024 * 1024;
 export const PROBA_SIZES_MB: readonly number[] = [1, 15];
 /** Тело `POST /proba` — не больше файла планировки (15 МБ). */
 export const PROBA_MAX_BYTES = 15 * MB;
+
+/** Кусок тела `GET /proba`: в памяти на пробу — около двух кусков, а не 15 МБ и копия (приёмка a1 У2). */
+export const PROBA_CHUNK = 64 * 1024;
+/** Место пробы держится не дольше этого (клиент пропал, а поток не закрылся): потом освобождается само. */
+export const PROBA_SLOT_MAX_MS = 15 * 60_000;
+
+/** Случайные байты пробы потоком: поток ключа AES-256-CTR со случайным ключом (не сжимается, как случайные байты), прогнанный дважды —
+ *  сперва ради отпечатка (он уходит заголовком до тела), потом телом кусками по 64 КБ. `onEnd` — один раз: тело ушло целиком или оборвалось. */
+export function probaStream(bytes: number, onEnd: () => void = () => undefined): { sha256: string; body: ReadableStream<Uint8Array> } {
+  const key = randomBytes(32);
+  const iv = randomBytes(16);
+  const zero = Buffer.alloc(PROBA_CHUNK);
+  const h = createHash("sha256");
+  const first = createCipheriv("aes-256-ctr", key, iv);
+  for (let left = bytes; left > 0; left -= PROBA_CHUNK) h.update(first.update(zero.subarray(0, Math.min(PROBA_CHUNK, left))));
+  const again = createCipheriv("aes-256-ctr", key, iv);
+  let left = bytes;
+  let ended = false;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    onEnd();
+  };
+  const body = new ReadableStream<Uint8Array>({
+    pull(ctl) {
+      if (left <= 0) {
+        ctl.close();
+        end();
+        return;
+      }
+      const n = Math.min(PROBA_CHUNK, left);
+      left -= n;
+      ctl.enqueue(new Uint8Array(again.update(zero.subarray(0, n))));
+    },
+    cancel() {
+      end();
+    },
+  }, { highWaterMark: 1 });
+  return { sha256: h.digest("hex"), body };
+}
 
 export type ProbaRead = { ok: true; bytes: number; sha256: string } | { ok: false; error: "too_large" | "bad_size" | "upload_aborted" };
 

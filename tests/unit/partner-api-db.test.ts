@@ -699,6 +699,34 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await pg`delete from rate_limits where key like 'ru%'`;
   });
 
+  it("У2: не больше двух проб партнёра разом (GET и POST вместе) — третья 429 too_many_probes; место — до конца тела или обрыва; тело кусками ≤ 64 КБ", async () => {
+    const key = await partner("p-pr2", 1);
+    const other = await partner("p-pr3", 1);
+    const h = (k: string) => ({ authorization: `Bearer ${k}`, "x-forwarded-for": "10.1.253.1" });
+    const down = (k = key) => L.proba.GET(new Request("http://app/api/partner/v1/proba?mb=15", { headers: h(k) }));
+    const up = () => L.proba.POST(new Request("http://app/api/partner/v1/proba", { method: "POST", body: new Uint8Array(1000),
+      headers: { ...h(key), "content-type": "application/octet-stream" } }));
+    const r1 = await down(), r2 = await down();                                             // две пробы «идут»: тела ещё не прочитаны
+    expect([r1.status, r2.status]).toEqual([200, 200]);
+    expect(L.uploads.probasInFlight("p-pr2")).toBe(2);
+    for (const third of [await down(), await up()]) {
+      expect([third.status, Number(third.headers.get("retry-after")) > 0, await third.json()]).toEqual(
+        [429, true, { error: "too_many_probes", message: "уже идут две пробы этого партнёра — дождитесь их конца (Retry-After)" }]);
+    }
+    expect((await down(other)).status).toBe(200);                                           // у другого партнёра свои места
+    expect(L.uploads.uploadsInFlight("p-pr2")).toBe(0);                                     // проба не занимает место загрузки
+    const reader = r1.body!.getReader();
+    const first = await reader.read();
+    expect(first.value!.length).toBeLessThanOrEqual(64 * 1024);                            // кусками, а не 15 МБ разом
+    await reader.cancel();                                                                  // обрыв — место освободилось
+    expect(L.uploads.probasInFlight("p-pr2")).toBe(1);
+    const whole = new Uint8Array(await r2.arrayBuffer());                                   // дочитали — освободилось
+    expect(whole.length).toBe(15 * 1024 * 1024);
+    expect(L.uploads.probasInFlight("p-pr2")).toBe(0);
+    const ok = await up();
+    expect([ok.status, L.uploads.probasInFlight("p-pr2")]).toEqual([200, 0]);              // POST отпускает место после ответа
+  });
+
   it("П5: проба связи — 1 и 15 МБ туда и обратно со сверкой отпечатка; mb только 1|15, тело 1 байт…15 МБ; генерации не тратит; выкл — 404", async () => {
     const { createHash, randomBytes } = await import("node:crypto");
     const key = await partner("p-proba", 3);

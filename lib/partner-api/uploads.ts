@@ -5,12 +5,20 @@
 export const MAX_UPLOADS = 2;
 export const UPLOAD_RETRY_SEC = 15;
 
-const g = globalThis as unknown as { __remlabPartnerUploads?: Map<string, number> };
+// Пробы связи (`GET|POST /proba`, 1 и 15 МБ, медленная дорога держит их минутами) — тоже не больше двух разом, своим счётом:
+// проба не занимает место загрузки и наоборот (приёмка a1 У2: 30 одновременных проб по 15 МБ роняли приложение при mem_limit 1g).
+export const MAX_PROBAS = 2;
+
+const g = globalThis as unknown as { __remlabPartnerUploads?: Map<string, number>; __remlabPartnerProbas?: Map<string, number> };
 const busy = (): Map<string, number> => (g.__remlabPartnerUploads ??= new Map());
+const busyProba = (): Map<string, number> => (g.__remlabPartnerProbas ??= new Map());
 
 /** Занять место загрузки партнёра: функция «освободить» (вызывать один раз, в finally) или `null` — мест нет. */
-export function takeUploadSlot(partnerId: string, max = MAX_UPLOADS): (() => void) | null {
-  const m = busy();
+export const takeUploadSlot = (partnerId: string, max = MAX_UPLOADS): (() => void) | null => takeSlot(busy(), partnerId, max);
+/** Занять место пробы партнёра — так же; освобождать, когда тело пробы ушло целиком или оборвалось. */
+export const takeProbaSlot = (partnerId: string, max = MAX_PROBAS): (() => void) | null => takeSlot(busyProba(), partnerId, max);
+
+function takeSlot(m: Map<string, number>, partnerId: string, max: number): (() => void) | null {
   const n = m.get(partnerId) ?? 0;
   if (n >= max) return null;
   m.set(partnerId, n + 1);
@@ -26,3 +34,5 @@ export function takeUploadSlot(partnerId: string, max = MAX_UPLOADS): (() => voi
 
 /** Сколько загрузок партнёра идёт сейчас (для тестов и журнала). */
 export const uploadsInFlight = (partnerId: string): number => busy().get(partnerId) ?? 0;
+/** Сколько проб партнёра идёт сейчас. */
+export const probasInFlight = (partnerId: string): number => busyProba().get(partnerId) ?? 0;

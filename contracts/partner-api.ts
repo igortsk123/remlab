@@ -109,6 +109,7 @@ export const PARTNER_API_ERRORS = {
   bad_format: "format: json или svg",
   // проба связи (П5)
   bad_size: "проба: mb — 1 или 15; тело — от 1 байта до 15 МБ",
+  too_many_probes: "уже идут две пробы этого партнёра — дождитесь их конца (Retry-After)",
   no_webhook: "адрес для сообщений не задан — его задаёт remont-lab при подключении",
   internal: "внутренняя ошибка, повторите позже",
 } as const;
