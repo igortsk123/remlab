@@ -1,10 +1,29 @@
 #!/usr/bin/env python3
 """zadacha — журнал задач (план советника v2.2): запись событий ТОЛЬКО этой командой; тело — `tools/direktor/zhurnal_zadach.py` (там описание всех команд и кодов возврата).
-Пишет на pakardev (с других машин — `r 'zadacha …'`). Ключ директора — `--dt @~/.local/state/remlab/direktor.klyuch`, ключ поручения — `--nz <ключ из ответа naznacheno>`.
+Пишет на pakardev; с других машин (копия файла в ~/.local/bin) сама уходит туда по ssh. Ключ директора — `--dt @~/.local/state/remlab/direktor.klyuch`, ключ поручения — `--nz <ключ из ответа naznacheno>`.
   zadacha spisok · zadacha sostoyanie Z107 · zadacha proverit · zadacha epizody · zadacha kvit <E…> dal|zhdat|zakryt · zadacha otvet <E…> «текст»
 Запускается из репозитория (`tools/direktor/bin/`) и копией в `~/.local/bin/`: тогда репозиторий — `REMLAB_REPO` или `~/igor/remlab`."""
 import os
+import shlex
 import sys
+
+UZEL_ZHURNALA = 'pakardev'             # журнал и база эпизодов лежат только здесь; с других машин команда уходит сюда по ssh (как )
+HOST = 'pakar@192.168.0.44'
+
+
+def perenapravit(argv, uzel=None, env=None):
+    """Не на машине журнала → argv ssh, который выполнит ту же команду на pakardev (очередь 2, шаг 2 Astra: zadacha на 4 машинах); на pakardev, при ZADACHA_ZDES=1 или своём каталоге журнала (тесты) — None."""
+    env = os.environ if env is None else env
+    if (uzel or os.uname().nodename) == UZEL_ZHURNALA or env.get('ZADACHA_ZDES') or env.get('ZHURNAL_ZADACH_DIR'):
+        return None
+    udalyonno = 'cd ~/igor/remlab && ZADACHA_ZDES=1 python3 tools/direktor/bin/zadacha ' + ' '.join(shlex.quote(x) for x in argv)
+    return ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', env.get('TAMARA_HOST') or HOST, udalyonno]
+
+
+if __name__ == '__main__':
+    _ssh = perenapravit(sys.argv[1:])
+    if _ssh:
+        os.execvp(_ssh[0], _ssh)                                                   # ключ директора и nz — пути/значения на pakardev:  раскрывает сама команда там
 
 
 def _koren():
