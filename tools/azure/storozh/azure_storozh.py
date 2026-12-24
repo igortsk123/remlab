@@ -149,6 +149,7 @@ def _snimok(az, sub, grupa, now, videl):
             continue                                         # чужое из ответа не берём
         tip = _tip(x['type'])
         r = dict(id=id_, tip=tip, teg_job=(x.get('tags') or {}).get('job'), teg_servis=(x.get('tags') or {}).get('remlab-servis'),
+                 teg_do=(x.get('tags') or {}).get('remlab-do'),
                  rabotaet=False, loc=x.get('location'))
         if tip == 'vm':
             d = az.get(f"{id_}?api-version={API['vm']}&$expand=instanceView")

@@ -30,6 +30,7 @@ VCPU = {'Standard_NC24ads_A100_v4': 24, 'Standard_NC48ads_A100_v4': 48, 'Standar
 RAZMERY = set(VCPU)
 # Пределы сторожа по ресурсам (§3а, §5) — кроме тех, что в файле порогов (parallel, zhizn_ch и денежные).
 PROSTOJ_MIN, PROSTOJ_CPU, PROSTOJ_SET_MB = 20, 5, 1
+PROSROCHKA_MIN = 10                                                   # запас после метки remlab-do: таймер удаления может чуть опоздать
 HRANILISHCHE = {'blob_hot_gb': 1000, 'blob_cool_gb': 3000, 'acr_gb': 200, 'trafik_gb_sutki': 50}
 AZURE_NE_CHITAETSYA_MIN = 15
 KONTROLLER_PULS_S = 120
@@ -178,6 +179,15 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
                 'остановить' if r['tip'] in VYCHISLITELNYE else 'не трогать, ❗')
         elif (r['tip'] == 'publichnyj_ip' and zakazy is not None and r['teg_job'] not in teg and r['teg_job'] not in teg_vm):
             dob(r, 'осиротевший публичный IP: метка job есть, а заказа и машины с ней нет', 'не трогать, ❗', 0)   # не растрата — счёт не растёт
+    for r in res:                                                            # срок жизни метки вышел, а ресурс жив: удаление не прошло (политика, сбой)
+        if r.get('teg_job') and r.get('teg_do'):
+            try:
+                prosrochen = utc(r['teg_do']) + timedelta(minutes=PROSROCHKA_MIN) < now
+                prichina = f"срок жизни remlab-do вышел ({r['teg_do']}), а ресурс жив: удаление не прошло"
+            except ValueError:
+                prosrochen, prichina = True, f"метка срока remlab-do не читается ({str(r['teg_do'])[:30]})"
+            if prosrochen:
+                dob(r, prichina, 'не трогать, ❗', 0)                          # владельцу; счёт не растёт — это не растрата контроллера
     for r in vm + [r for r in res if r['tip'] == 'ca_job' and r.get('rabotaet')]:
         nach = utc(r['nachalo']) if r.get('nachalo') else now
         zhizn = porogi['zhizn_ch']['ci_ca' if r['tip'] == 'ca_job' else ('ci_vm' if str(r.get('teg_job', '')).startswith('ci-') else 'vm')]

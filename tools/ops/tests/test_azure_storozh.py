@@ -235,3 +235,37 @@ def test_uchetka_openai_bez_metki_gpt_i_bez_job_neizvestnaya_ostanovit(g, servis
 def test_uchetka_openai_s_job_kak_ranshe_izvestnaya(g):
     r = g.tik(T0, [oai(job='z113-o', servis=None)], zakazy=zak(T0))
     assert not [n for n in r['novye'] if n['resurs'] == 'oai1']
+
+
+# ── Z113: метка remlab-do прошла, а ресурс жив — удаление не прошло (политика «MFA на удаление», сбой таймера) → ❗ владельцу ──
+def srok(min_nazad):
+    return (T0 - timedelta(minutes=min_nazad)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def test_srok_vyshel_a_resurs_zhiv_trevoga_raz_schet_ne_rastet(g):
+    r = g.tik(T0, [ip(job='ci-z113-1', teg_do=srok(30)), dict(id='disk1', tip='disk', teg_job='ci-z113-1', teg_do=srok(30), rabotaet=False)],
+              zakazy=zak(T0, 'ci-z113-1'))
+    n = {x['resurs']: x for x in r['novye']}
+    assert set(n) == {'ip1', 'disk1'} and all(x['deistvie'] == 'не трогать, ❗' and 'удаление не прошло' in str(x) for x in n.values())
+    assert r['schetchik'] == 0
+    r2 = g.tik(T0 + timedelta(minutes=5), [ip(job='ci-z113-1', teg_do=srok(35)), dict(id='disk1', tip='disk', teg_job='ci-z113-1', teg_do=srok(35), rabotaet=False)],
+               zakazy=zak(T0, 'ci-z113-1'))
+    assert not r2['novye']                                                                    # один раз на ресурс
+
+
+def test_srok_eshche_ne_vyshel_ili_v_zapase_tishina(g):
+    r = g.tik(T0, [ip(job='ci-z113-1', teg_do=srok(-20)), dict(id='disk1', tip='disk', teg_job='ci-z113-1', teg_do=srok(5), rabotaet=False)],
+              zakazy=zak(T0, 'ci-z113-1'))
+    assert not r['novye']                                                                     # впереди 20 мин; позади 5 мин — в пределах запаса 10 мин
+
+
+def test_net_metki_remlab_do_ili_net_job_srok_ne_proveryaetsya(g):
+    r = g.tik(T0, [ip(job='ci-z113-1'), dict(id='d2', tip='disk', teg_job=None, teg_do=srok(300), rabotaet=False)], zakazy=zak(T0, 'ci-z113-1'))
+    assert not [x for x in r['novye'] if x['resurs'] == 'ip1']
+
+
+@pytest.mark.parametrize('musor', ['вчера', '', '2026-13-40', 'None'])
+def test_metka_sroka_nechitaema_trevoga_raz(g, musor):
+    r = g.tik(T0, [dict(id='disk1', tip='disk', teg_job='ci-z113-1', teg_do=musor or 'x', rabotaet=False)], zakazy=zak(T0, 'ci-z113-1'))
+    n = [x for x in r['novye'] if x['resurs'] == 'disk1']
+    assert len(n) == 1 and 'не читается' in str(n[0]) and r['schetchik'] == 0

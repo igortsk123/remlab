@@ -701,3 +701,17 @@ def test_boevoj_ip_rannera_s_metkoj_job_bez_trevogi_a_bez_metki_trevoga(s):
     s.fa.prochee = [dict(id=f'{OBL}/providers/Microsoft.Network/publicIPAddresses/ip-bez-metki', type='Microsoft.Network/publicIPAddresses', location='x', tags={})]
     s.tik('boevoj', T0 + timedelta(minutes=5))
     assert any('publichnyj_ip' in z and 'не трогать' in z for z in s.zhurnal()) and s.fa.zapisi() == []
+
+
+def test_boevoj_snimok_chitaet_remlab_do_i_prosrochennyj_resurs_dayot_trevogu_bez_dejstvij(s):
+    tegi = {'job': 'ci-z113-1', 'remlab-do': '2026-12-23T09:00:00Z'}                         # T0 позже срока на часы
+    s.fa.prochee = [dict(id=f'{OBL}/providers/Microsoft.Network/publicIPAddresses/ci-ip', type='Microsoft.Network/publicIPAddresses', location='x', tags=tegi),
+                    dict(id=f'{OBL}/providers/Microsoft.Storage/storageAccounts/z113blob', type='Microsoft.Storage/storageAccounts', location='x',
+                         tags={'job': 'z113-blob'})]                                          # без remlab-do — срок не проверяется
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
+    po = {r['id'].rsplit('/', 1)[-1]: r for r in sn['resursy']}
+    assert po['ci-ip']['teg_do'] == '2026-12-23T09:00:00Z' and po['z113blob']['teg_do'] is None
+    s.tik('boevoj')
+    assert any('ci-ip' in z and 'удаление не прошло' in z and 'не трогать' in z for z in s.zhurnal()) and s.fa.zapisi() == []
+    assert not any('z113blob' in z for z in s.zhurnal())
