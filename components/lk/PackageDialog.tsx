@@ -10,7 +10,7 @@ import { Input } from "@/components/base/input/input";
 import { Toggle } from "@/components/base/toggle/toggle";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import type { PartnerItem } from "@/lib/admin/partners";
-import { KIND_LABEL, PAID_FROM, QUICK_SIZES, MAX_SIZE, chargeOf, num, packKind, parseSize, remainingAfter } from "@/lib/admin/partners-view";
+import { KIND_LABEL, PAID_FROM, QUICK_SIZES, MAX_SIZE, chargeOf, num, parseSize, remainingAfter } from "@/lib/admin/partners-view";
 
 export type PackageTarget = { kind: "add" } | { kind: "edit"; partner: PartnerItem };
 export type Saved = { id: string; name: string; remaining: number; size: number; added: boolean };
@@ -39,11 +39,11 @@ export function PackageDialog({ target, onClose, onSaved }: { target: PackageTar
 }
 
 /** Строка про деньги: ровно то, что спишет расчёт — разница с выданным по цене ступени КП (`chargeOf`). */
-function chargeLine(size: number, issued: number, kind: "test" | "paid"): string {
-  const c = chargeOf(size, issued);
+function chargeLine(size: number, issued: number, kind: "test" | "paid", invoiceUnit?: number): string {
+  const c = chargeOf(size, issued, invoiceUnit);
   if (c.delta === 0) return "Размер не меняется: ничего не добавится и не будет к оплате";
   if (kind === "test") return `Добавится ${num(c.delta)} планировок, тестовый пакет бесплатный`;
-  return `Добавится ${num(c.delta)} планировок × ${c.unit} ₽ = ${num(c.sum)} ₽ к оплате (цена по КП для пакета ${num(size)})`;
+  return `Добавится ${num(c.delta)} планировок × ${c.unit} ₽ = ${num(c.sum)} ₽ к оплате (${invoiceUnit !== undefined ? "цена из счёта партнёра" : `цена по сетке для ${num(size)}`})`;
 }
 
 function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: () => void; onSaved: (s: Saved) => void }) {
@@ -66,7 +66,8 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
   const size = parseSize(sizeText);
   const tooSmall = edit !== null && size !== null && size < issued;
   const sizeProblem = sizeText.trim() === "" ? null : size === null ? ERRORS.bad_size : tooSmall ? `Нельзя поставить меньше уже выданного: сейчас ${num(issued)}.` : null;
-  const kind = size ? packKind(size) : null;
+  const invoiceUnit = edit?.request && edit.request.qty > 0 ? Math.round(edit.request.sum / edit.request.qty) : undefined;
+  const kind = size ? chargeOf(size, issued, invoiceUnit).kind : null;
   // Кнопка «Добавить партнёра» всегда активна: без названия она не молчит, а говорит, чего не хватает (правка дизайнера C6).
   const canSave = size !== null && !tooSmall && !saving;
   // Письмо без адреса уйдёт в никуда: у нового партнёра без почты переключатель выключен и недоступен (B5, C7).
@@ -173,7 +174,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
             {edit ? "Станет" : "Будет"}: осталось {num(remainingAfter(size, used))} из {num(size)}
             {edit ? ` (${num(used)} уже использовано)` : ""}
           </p>
-          <p className="mt-0.5 text-tertiary">{chargeLine(size, issued, kind)}</p>
+          <p className="mt-0.5 text-tertiary">{chargeLine(size, issued, kind, invoiceUnit)}</p>
         </div>
       )}
 

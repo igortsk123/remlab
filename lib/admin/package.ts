@@ -35,8 +35,10 @@ export async function setPackage(partnerId: string, size: number, lowMail: boole
     const issued = t!.total;
     const delta = size - issued;
     if (delta < 0) return { ok: false, error: "below_issued", issued };
-    const kind = packKind(size);
-    if (delta > 0) await topup(partnerId, kind, delta, kind === "paid" ? packPrice(size) : undefined, `пакет до ${size}`, tx);
+    // Есть выставленный счёт (партнёр пополнял по месячной сетке) — это оплаченная покупка и по цене из счёта, каким бы малым ни был размер пакета.
+    const [rq] = await q<{ unit_rub: number }>(tx, sql`select unit_rub from partner_topup_requests where partner_id = ${partnerId} and status = 'open'`);
+    const kind: PackKind = rq && delta > 0 ? "paid" : packKind(size);
+    if (delta > 0) await topup(partnerId, kind, delta, kind === "paid" ? (rq ? rq.unit_rub : packPrice(size)) : undefined, rq ? `по счёту, пакет до ${size}` : `пакет до ${size}`, tx);
     if (delta > 0) await tx.execute(closeRequestSql(partnerId));   // партнёр просил пополнить — админ пополнил: заявка закрыта
     // тест → боевой — только вверх, и только когда добавили платное; назад окно режим не возвращает
     await tx.execute(sql`update partners set low_mail = ${lowMail}, mode = case when ${kind === "paid" && delta > 0} then 'live' else mode end where id = ${partnerId}`);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barHeights, currentTier, lowAtOf, plan, plural, quote, shortDate, stateOf, tiers, total14, usedLabel, usedPercent } from "@/lib/lk/limit-view";
+import { barHeights, currentTier, lowAtOf, monthName, plan, plural, qtyForTier, quote, resetLabel, shortDate, stateOf, tiers, total14, usedLabel, usedPercent } from "@/lib/lk/limit-view";
 
 // Кабинет партнёра → «Лимит» (кадры 4, 4а, 4б, 4г): подписи, цвет полосы, порог письма, ступени цен, столбики.
 
@@ -51,28 +51,48 @@ describe("полоса и подписи", () => {
   });
 });
 
-describe("ступени цен", () => {
-  it("девять плиток, как в кадре; первая — «До 100», остальные — «От N»; цены по КП", () => {
+describe("месячная сетка цен (правка 5 владельца)", () => {
+  it("ступени: 1–9 → 249, 10–49 → 199, 50–99 → 149, от 100 → 130, дальше по пакетам", () => {
     const t = tiers();
-    expect(t.map((x) => x.label)).toEqual(["До 100", "От 100", "От 250", "От 500", "От 1\u00a0000", "От 2\u00a0000", "От 5\u00a0000", "От 10\u00a0000", "От 20\u00a0000"]);
-    expect(t.map((x) => x.rub)).toEqual([149, 130, 120, 110, 100, 90, 80, 60, 50]);
+    expect(t.slice(0, 4).map((x) => [x.from, x.to, x.rub])).toEqual([[1, 9, 249], [10, 49, 199], [50, 99, 149], [100, 249, 130]]);
+    expect(t.slice(0, 3).map((x) => x.label)).toEqual(["1–9", "10–49", "50–99"]);
+    expect(t.at(-1)).toMatchObject({ from: 20000, to: null, rub: 50 });
+    expect(t.map((x) => x.rub)).toEqual([...t.map((x) => x.rub)].sort((a, b) => b - a));   // чем больше — тем дешевле
   });
 
-  it("нажатие на плитку подставляет размер ступени; на первую — небольшой пакет (меньше 100)", () => {
-    const t = tiers();
-    expect(t[0]!.qty).toBeLessThan(100);
-    expect(t.slice(1).map((x) => x.qty)).toEqual([100, 250, 500, 1000, 2000, 5000, 10000, 20000]);
+  it("текущая ступень — по «куплено с 1-го числа + одна новая»: 0 → 1–9; 9 → 10–49; 99 → «от 100»", () => {
+    expect([0, 8, 9, 48, 49, 98, 99, 30000].map(currentTier)).toEqual([0, 0, 1, 1, 2, 2, 3, 10]);
   });
 
-  it("подсвечена ступень текущего размера: 10 → «До 100», 100 → «От 100», 249 → «От 100», 250 → «От 250», 30000 → последняя", () => {
-    expect([10, 99, 100, 249, 250, 20000, 30000, 0].map(currentTier)).toEqual([0, 0, 1, 1, 2, 8, 8, 0]);
+  it("сколько купить, чтобы попасть на ступень: с нуля — её начало; уже куплено 30 — до 50 ещё 20; не меньше 1", () => {
+    expect(qtyForTier(3, 0)).toBe(100);
+    expect(qtyForTier(2, 30)).toBe(20);
+    expect(qtyForTier(1, 500)).toBe(1);
   });
 
-  it("расчёт заявки: 250 × 120 = 30 000; 10 × 149 = 1 490; граница ступени — вся партия по новой цене", () => {
-    expect(quote(250)).toEqual({ qty: 250, unit: 120, sum: 30000 });
-    expect(quote(10)).toEqual({ qty: 10, unit: 149, sum: 1490 });
+  it("расчёт: цена одна на всю покупку — по сумме «куплено + новая»", () => {
+    expect(quote(5)).toMatchObject({ qty: 5, unit: 249, sum: 1245 });
+    expect(quote(10)).toMatchObject({ unit: 199, sum: 1990 });
     expect(quote(99).unit).toBe(149);
-    expect(quote(100)).toEqual({ qty: 100, unit: 130, sum: 13000 });
+    expect(quote(100)).toMatchObject({ unit: 130, sum: 13000 });
+    expect(quote(250)).toMatchObject({ unit: 120, sum: 30000 });
+  });
+
+  it("пример владельца: уже куплено много — покупка 100 стоит 130; куплено 95 — покупка 5 тоже по 130", () => {
+    expect(quote(100, 5000).unit).toBe(80);
+    expect(quote(100, 100)).toMatchObject({ unit: 130, total: 200 });
+    expect(quote(5, 95)).toMatchObject({ unit: 130, sum: 650 });
+    expect(quote(5, 0).unit).toBe(249);
+  });
+
+  it("подсказка «до следующей ступени»: покупка 40 с нуля → ещё 10 — и цена 149; на последней ступени подсказки нет", () => {
+    expect(quote(40)).toMatchObject({ unit: 199, nextRub: 149, toNext: 10, nextFrom: 50 });
+    expect(quote(30000)).toMatchObject({ nextRub: null, toNext: null });
+  });
+
+  it("месяц и день сброса пишутся по-русски, по Москве", () => {
+    expect(monthName(new Date("2026-12-24T10:00:00Z"))).toBe("декабрь");
+    expect(resetLabel("2027-01-01")).toBe("1 января");
   });
 });
 

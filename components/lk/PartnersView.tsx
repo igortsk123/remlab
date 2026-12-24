@@ -38,7 +38,7 @@ function RequestBadge({ p }: { p: PartnerItem }) {
   if (!p.request) return null;
   return (
     <Badge type="pill-color" size="sm" color="brand" className="whitespace-nowrap">
-      Заявка на {num(p.request.qty)}
+      {p.request.nomer ? `Счёт № ${p.request.nomer} на ${num(p.request.qty)}` : `Заявка на ${num(p.request.qty)}`}
     </Badge>
   );
 }

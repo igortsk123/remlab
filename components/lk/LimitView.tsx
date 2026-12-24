@@ -1,15 +1,15 @@
 "use client";
 
 // «Лимит» кабинета партнёра (макет T-20261223-lk-dizajn, кадры 4, 4а, 4б, 4г, 4д): сколько осталось в пакете, цвет полосы, расход за 14 дней, цены пакетов.
-// Состояния: загрузка, ошибка с «Повторить», обычный / «мало» (≤ 15 %) / «лимит истёк». «Пополнить пакет» — окно заявки; после отправки — строка «Заявка … ждём подтверждения».
+// Состояния: загрузка, ошибка с «Повторить», обычный / «мало» (≤ 15 %) / «лимит истёк». «Пополнить» — окно «счёт на оплату»; после отправки — строка «Счёт … ждём оплату».
 
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num } from "@/lib/admin/partners-view";
-import { PACK_NAME, barHeights, currentTier, plan, shortDate, tiers, total14, usedLabel, usedPercent, type LimitData, type LimitState } from "@/lib/lk/limit-view";
-import { TopupDialog, type SentRequest } from "@/components/lk/TopupDialog";
+import { PACK_NAME, barHeights, currentTier, monthName, plan, qtyForTier, resetLabel, shortDate, tiers, total14, usedLabel, usedPercent, type LimitData, type LimitState } from "@/lib/lk/limit-view";
+import { InvoiceLink, TopupDialog, type SentRequest } from "@/components/lk/TopupDialog";
 
 const FILL: Record<LimitState, string> = { active: "bg-brand-solid", low: "bg-[var(--color-bg-warning-solid)]", exhausted: "bg-error-solid" };
 
@@ -33,12 +33,12 @@ function Banner({ d, onTopup }: { d: LimitData; onTopup: () => void }) {
         <p className="font-semibold">{out ? "Лимит истёк" : "Пакет почти закончился"}</p>
         <p className="mt-0.5">
           {out
-            ? `Пакет «${PACK_NAME[d.pack]}» (${plan(d.size)}) закончился: новые планировки не принимаются, принятые обрабатываются. Чтобы продолжить, пополните пакет.`
-            : `Осталось ${num(d.remaining)} из ${num(d.size)}. ${d.mailSent ? "Мы написали вам на почту. " : ""}Чтобы приём не остановился, пополните пакет.`}
+            ? `Пакет «${PACK_NAME[d.pack]}» (${plan(d.size)}) закончился: новые планировки не принимаются, принятые обрабатываются. Чтобы продолжить, пополните лимит.`
+            : `Осталось ${num(d.remaining)} из ${num(d.size)}. ${d.mailSent ? "Мы написали вам на почту. " : ""}Чтобы приём не остановился, пополните лимит.`}
         </p>
       </div>
       <Button size="sm" color="primary" onPress={onTopup} className="w-full md:w-auto">
-        Пополнить пакет
+        Пополнить
       </Button>
     </div>
   );
@@ -94,30 +94,41 @@ function Days({ d }: { d: LimitData }) {
   );
 }
 
+/** Тарифная сетка на месяц: показывает ступени, ту, по которой партнёр купит сейчас, и сколько осталось до следующей. Прошедшие ступени — серые, не нажимаются. */
 function Prices({ d, onPick }: { d: LimitData; onPick: (qty: number) => void }) {
   const all = tiers();
-  const cur = currentTier(d.size);
+  const cur = currentTier(d.monthBought);
+  const next = all[cur + 1] ?? null;
   return (
     <div className="card flex flex-col gap-4">
-      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Пополнить пакет</div>
+      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Тарифная сетка на {monthName()}</div>
       <p className="text-sm text-tertiary">
-        Пакеты оплачиваются заранее. Цена зависит от объёма. Нажмите на ступень — откроется заявка на пополнение. Ваш размер сейчас — «{all[cur]!.label}».
+        Цена за планировку зависит от того, сколько вы купили с 1-го числа месяца (по Москве), вместе с новой покупкой. Чем больше — тем дешевле каждая.
+        Счёт месяца начнётся заново {resetLabel(d.monthResetsOn)}.
       </p>
-      <div className="grid grid-cols-3 gap-3 md:grid-cols-9">
-        {all.map((t, i) => (
-          <button
-            key={t.from}
-            type="button"
-            aria-pressed={i === cur}
-            onClick={() => onPick(t.qty)}
-            className={`flex min-h-16 cursor-pointer flex-col items-start justify-center rounded-lg border px-3 py-2 text-left outline-focus-ring focus-visible:outline-2 ${
-              i === cur ? "border-brand bg-primary ring-1 ring-brand" : "border-secondary bg-secondary hover:bg-primary_hover"
-            }`}
-          >
-            <span className="text-xs text-tertiary">{t.label}</span>
-            <span className="whitespace-nowrap text-md font-semibold text-primary">{t.rub}&nbsp;₽<span className="text-xs font-normal text-tertiary">/шт.</span></span>
-          </button>
-        ))}
+      <p className="text-sm font-semibold text-primary">
+        В этом месяце куплено: {num(d.monthBought)}. Ваша цена сейчас — {all[cur]!.rub}&nbsp;₽ за планировку.
+        {next ? <span className="font-normal text-tertiary"> До цены {next.rub}&nbsp;₽ осталось купить {num(next.from - d.monthBought)}.</span> : null}
+      </p>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+        {all.map((t, i) => {
+          const passed = i < cur;
+          return (
+            <button
+              key={t.from}
+              type="button"
+              disabled={passed}
+              aria-pressed={i === cur}
+              onClick={() => onPick(qtyForTier(i, d.monthBought))}
+              className={`flex min-h-16 flex-col items-start justify-center rounded-lg border px-3 py-2 text-left outline-focus-ring focus-visible:outline-2 ${
+                i === cur ? "cursor-pointer border-brand bg-primary ring-1 ring-brand" : passed ? "cursor-default border-secondary bg-secondary opacity-50" : "cursor-pointer border-secondary bg-secondary hover:bg-primary_hover"
+              }`}
+            >
+              <span className="text-xs text-tertiary">{t.label} шт.{passed ? " · пройдена" : i === cur ? " · сейчас" : ""}</span>
+              <span className="whitespace-nowrap text-md font-semibold text-primary">{t.rub}&nbsp;₽<span className="text-xs font-normal text-tertiary">/шт.</span></span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -153,7 +164,7 @@ export function LimitView() {
       </div>
       {onTopup && (
         <Button size="md" color="primary" onPress={onTopup} className="hidden md:inline-flex">
-          Пополнить пакет
+          Пополнить
         </Button>
       )}
     </div>
@@ -184,10 +195,10 @@ export function LimitView() {
     );
   }
 
-  const open = () => setDialog(tiers()[Math.min(currentTier(d.size) + 1, tiers().length - 1)]!.qty);
+  const open = () => setDialog(qtyForTier(Math.min(currentTier(d.monthBought) + 1, tiers().length - 1), d.monthBought));
   const sent = (r: SentRequest) => {
     setDialog(null);
-    setD({ ...d, request: { qty: r.qty, sum: r.sum, at: new Date().toISOString() } });
+    setD({ ...d, request: { id: r.id, qty: r.qty, unit: r.unit, sum: r.sum, at: new Date().toISOString(), nomer: r.nomer } });
     void load();
   };
   const empty = d.size === 0;
@@ -201,12 +212,12 @@ export function LimitView() {
         <div>
           <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Пакет «{PACK_NAME[d.pack]}»</div>
           <p className="mt-1 text-sm text-tertiary">
-            Размер пакета задаёт администратор RemLab. Каждая отправленная планировка уменьшает остаток.{" "}
+            Каждая отправленная планировка уменьшает остаток.{" "}
             {d.lowMail ? `Письмо придёт, когда останется ${plan(d.lowAt)} (порог 15 %).` : "Письмо о малом остатке выключено."}
           </p>
         </div>
         {empty ? (
-          <p className="note">Пакет ещё не выдан. Нажмите «Пополнить пакет» — отправим заявку администратору.</p>
+          <p className="note">Планировки ещё не выданы. Нажмите «Пополнить» — выставим счёт на оплату.</p>
         ) : (
           <>
             <div className="flex flex-col gap-1 text-sm sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
@@ -222,9 +233,12 @@ export function LimitView() {
           </>
         )}
         {d.request && (
-          <p className="note" role="status">
-            Заявка на {plan(d.request.qty)} ({num(d.request.sum)}&nbsp;₽) отправлена {shortDate(d.request.at)} — ждём подтверждения.
-          </p>
+          <div className="note flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" role="status">
+            <p>
+              Счёт{d.request.nomer ? ` № ${d.request.nomer}` : ""} на {plan(d.request.qty)} ({num(d.request.sum)}&nbsp;₽) выставлен {shortDate(d.request.at)} — ждём оплату.
+            </p>
+            {d.request.nomer && <InvoiceLink id={d.request.id} />}
+          </div>
         )}
       </section>
 
@@ -236,10 +250,10 @@ export function LimitView() {
       <Prices d={d} onPick={setDialog} />
 
       <Button size="md" color="primary" onPress={open} className="w-full md:hidden">
-        Пополнить пакет
+        Пополнить
       </Button>
 
-      <TopupDialog open={dialog !== null} initialQty={dialog ?? 250} onClose={() => setDialog(null)} onSent={sent} />
+      <TopupDialog open={dialog !== null} initialQty={dialog ?? 10} monthBought={d.monthBought} buyer={d.buyer} onClose={() => setDialog(null)} onSent={sent} />
     </div>
   );
 }

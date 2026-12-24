@@ -18,7 +18,11 @@ export type LimitData = {
   lowMail: boolean;
   mailSent: boolean;       // письмо «мало» уже ушло после последнего пополнения
   days: { day: string; n: number }[];   // 14 дней по Лондону, от старого к сегодняшнему
-  request: { qty: number; sum: number; at: string } | null;
+  /** Выставленный и ещё не оплаченный счёт (заявка на пополнение) или null. */
+  request: { id: number; qty: number; unit: number; sum: number; at: string; nomer: string | null } | null;
+  monthBought: number;     // куплено (оплаченное) с 1-го числа месяца по Москве
+  monthResetsOn: string;   // «2027-01-01»: когда счёт месяца начнётся заново
+  buyer: { name: string; inn: string; kpp: string };   // данные для счёта, введённые раньше (пусто — ещё не вводили)
 };
 
 /** Слово по числу: 1 планировка, 2 планировки, 5 планировок. */
@@ -51,33 +55,49 @@ export function usedLabel(remaining: number, size: number, state: LimitState): s
   return `${usedPercent(remaining, size)} % израсходовано${state === "low" ? " · мало" : ""}`;
 }
 
-/** Ступени цен для плиток. Первая — «До 100» (кадр 4): пакеты меньше следующей ступени. */
-export type Tier = { from: number; rub: number; label: string; qty: number };
+/** Ступень сетки: «от `from` до `to` штук за месяц — `rub` ₽ за штуку». Последняя — без верхней границы (`to` = null). */
+export type Tier = { from: number; to: number | null; rub: number; label: string };
 export function tiers(): Tier[] {
   const ot = [...PAKETY.ot].sort((a, b) => a.ot - b.ot);
-  return ot.map((s, i) => ({
-    from: s.ot,
-    rub: s.rub,
-    label: i === 0 && ot[1] ? `До ${num(ot[1].ot)}` : `От ${num(s.ot)}`,
-    qty: i === 0 ? Math.min(50, (ot[1]?.ot ?? 100) - 1) : s.ot,   // что подставляем в окно при нажатии
-  }));
+  return ot.map((s, i) => {
+    const to = ot[i + 1] ? ot[i + 1]!.ot - 1 : null;
+    return { from: s.ot, to, rub: s.rub, label: to === null ? `от\u00a0${num(s.ot)}` : s.ot === to ? String(s.ot) : `${num(s.ot)}–${num(to)}` };
+  });
 }
-/** Ступень, на которой стоит текущий пакет (подсветка плитки). */
-export const currentTier = (size: number): number => {
-  const t = tiers();
+/** Номер ступени, в которую попадает сумма «куплено за месяц + эта покупка». */
+export function tierIndex(total: number): number {
   let k = 0;
-  t.forEach((x, i) => {
-    if (x.from <= Math.max(1, size)) k = i;
+  tiers().forEach((x, i) => {
+    if (x.from <= Math.max(1, total)) k = i;
   });
   return k;
-};
-
-/** Расчёт заявки — ровно то, что получит администратор: штук × цена ступени КП. */
-export function quote(qty: number): { qty: number; unit: number; sum: number } {
-  const unit = unitPrice(qty);
-  return { qty, unit, sum: qty * unit };
 }
-export const QUICK = [100, 250, 500, 1000, 2000, 5000] as const;
+/** Ступень, по которой партнёр купит ближайшую планировку (подсветка плитки): учитывается всё, что он уже купил в этом месяце. */
+export const currentTier = (monthBought: number): number => tierIndex(monthBought + 1);
+/** Сколько купить, чтобы попасть в ступень `i`: не меньше 1 (нижние ступени уже пройдены). */
+export const qtyForTier = (i: number, monthBought: number): number => Math.max(1, tiers()[i]!.from - monthBought);
+
+/**
+ * Расчёт покупки — ровно то, что попадёт в счёт: цена за штуку одна на всю покупку, по ступени суммы «куплено с 1-го числа + эта покупка»
+ * (пример владельца: уже купил много → докупает 100 по 130). `toNext` — сколько ещё купить в этой покупке, чтобы цена за штуку упала.
+ */
+export type Quote = { qty: number; bought: number; total: number; unit: number; sum: number; from: number; nextFrom: number | null; nextRub: number | null; toNext: number | null };
+export function quote(qty: number, bought = 0): Quote {
+  const total = bought + qty;
+  const t = tiers();
+  const i = tierIndex(total);
+  const unit = unitPrice(total);
+  const next = t[i + 1] ?? null;
+  return { qty, bought, total, unit, sum: qty * unit, from: t[i]!.from, nextFrom: next?.from ?? null, nextRub: next?.rub ?? null, toNext: next ? next.from - total : null };
+}
+export const QUICK = [10, 50, 100, 250, 500, 1000] as const;
+
+const MONTH = new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "Europe/Moscow" });
+const DAY_MONTH = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
+/** «декабрь» — месяц тарифа по Москве (нужен и в тексте счёта). */
+export const monthName = (d: Date = new Date()): string => MONTH.format(d);
+/** «1 января» — день, когда счёт «куплено за месяц» начинается заново (`2027-01-01`). */
+export const resetLabel = (isoDay: string): string => DAY_MONTH.format(new Date(`${isoDay}T00:00:00Z`));
 export { MAX_SIZE, PAID_FROM, packKind };
 
 const dm = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", timeZone: "Europe/London" });

@@ -62,10 +62,12 @@ export const remainingAfter = (size: number, used: number): number => size - use
  * Что сделает сохранение пакета — то же, что считает сервер (`setPackage` в package.ts): в журнал идёт РАЗНИЦА «новый размер − выдано»,
  * цена за штуку — ступень КП для нового размера целиком. Окно показывает именно это: «добавится N × цена = сумма».
  */
-export function chargeOf(size: number, issued: number): { delta: number; kind: PackKind; unit: number; sum: number } {
+export function chargeOf(size: number, issued: number, invoiceUnit?: number): { delta: number; kind: PackKind; unit: number; sum: number } {
   const delta = Math.max(0, size - issued);
-  const kind = packKind(size);
-  const unit = unitPrice(size);
+  // Выставлен счёт партнёру (месячная сетка): прибавка — платная по цене счёта, даже если пакет меньше 100
+  const billed = invoiceUnit !== undefined && delta > 0;
+  const kind = billed ? "paid" : packKind(size);
+  const unit = billed ? invoiceUnit : unitPrice(size);
   return { delta, kind, unit, sum: kind === "paid" ? delta * unit : 0 };
 }
 

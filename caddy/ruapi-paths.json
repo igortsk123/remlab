@@ -205,6 +205,9 @@
   "app/api/lk/limit": {
    "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
+  "app/api/lk/limit/invoice/[id]": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
   "app/api/lk/limit/request": {
    "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
   },

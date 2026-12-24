@@ -1,9 +1,11 @@
-// «Пополнить пакет» — заявка админу с расчётом `{ qty }`. Чужой Origin — 403; нет сессии — 401; частота — 5 заявок за 10 минут на партнёра.
+// «Пополнить» — сразу счёт на оплату: `{ qty, name, inn, kpp? }` → номер счёта и сумма (PDF — по `/api/lk/limit/invoice/{id}`).
+// Чужой Origin — 403; нет сессии — 401; частота — 5 счетов за 10 минут на партнёра. Сумму считает сервер, с экрана берутся только штуки и данные покупателя.
 
 import { NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/http/origin";
 import { partnerOfRequest } from "@/lib/lk/auth";
 import { isQty, requestTopup } from "@/lib/lk/limit";
+import { checkBuyer } from "@/lib/lk/buyer";
 import { checkLimits } from "@/lib/ratelimit";
 
 export const dynamic = "force-dynamic";
@@ -13,16 +15,19 @@ export async function POST(req: Request): Promise<Response> {
   if (foreignOrigin(req)) return NextResponse.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   const p = await partnerOfRequest(req);
   if (!p) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: NO_STORE });
-  let qty: unknown = null;
+  let body: { qty?: unknown; name?: unknown; inn?: unknown; kpp?: unknown } = {};
   try {
-    qty = ((await req.json()) as { qty?: unknown } | null)?.qty;
+    const j = (await req.json()) as unknown;
+    if (j && typeof j === "object") body = j as typeof body;
   } catch {
-    qty = null;
+    body = {};
   }
-  if (!isQty(qty)) return NextResponse.json({ error: "bad_qty" }, { status: 400, headers: NO_STORE });   // кривое число — отказ без счёта попыток
+  if (!isQty(body.qty)) return NextResponse.json({ error: "bad_qty" }, { status: 400, headers: NO_STORE });   // кривое число — отказ без счёта попыток
+  const buyer = checkBuyer(body);
+  if (!buyer.ok) return NextResponse.json({ error: buyer.error }, { status: 400, headers: NO_STORE });
   const rate = await checkLimits({ paid: false, rules: [{ key: `lk-topup:${p.id}`, limit: 5, windowSec: 600 }] });
   if (!rate.ok) return NextResponse.json({ error: "rate" }, { status: 429, headers: { ...NO_STORE, "Retry-After": String(Math.max(1, rate.retryAfterSec ?? 60)) } });
-  const r = await requestTopup(p.id, p.staffId, qty);
-  if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.error === "bad_qty" ? 400 : 404, headers: NO_STORE });
-  return NextResponse.json({ ok: true, qty: r.qty, sum: r.sum, unit: r.unit }, { headers: NO_STORE });
+  const r = await requestTopup(p.id, p.staffId, body.qty, body);
+  if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.error === "not_found" ? 404 : 400, headers: NO_STORE });
+  return NextResponse.json({ ok: true, id: r.id, nomer: r.nomer, qty: r.qty, sum: r.sum, unit: r.unit }, { headers: NO_STORE });
 }
