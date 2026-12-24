@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Мост hod.txt → журнал задач (план Astra-2/советника 8.1, очередь 2): рабочие уже пишут `~/remlab-logs/T-…/hod.txt` (медиана 12 мин), а в журнале у них 0 ХОД.
+Строка с номером Z → событие ХОД по действующему поручению этой Z; простой тогда виден без новой привычки.
+
+  zadacha most-hod --dt @~/.local/state/remlab/direktor.klyuch [--papka ~/remlab-logs] [--dni 2]
+
+Идёт от лица директора (ключ `nz` выводится из ключа директора — рабочий ключ нигде не лежит): службе будильника ключ не нужен, мост зовёт директор (обход, раз в 10–15 мин).
+Номер Z — из СТРОКИ (`Z113`, `Z60б`), иначе из имени папки (`T-…-z120`). Строка без Z и папка без Z — «нет Z» (список, ничего не пишется).
+Время строки — «ГГГГ-ММ-ДД ЧЧ:ММ», «[Пн] ДД.ММ ЧЧ:ММ», «ЧЧ:ММ», «ДД.ММ» (UTC; в декабре Лондон = UTC); без времени — по файлу. Строка раньше поручения и старше `--dni` суток не берётся.
+Z в статусе НАЗНАЧЕНА — сперва мост пишет ПРИНЯЛ (kto=most-hod, отпечаток из журнала): рабочий, который пишет ход, поручение видел. НОВАЯ/ОЧЕРЕДЬ/СДАЛ/ЗАКРЫТА… — строка пропускается.
+Повтор прохода — 0 дублей: ID события = хеш (файл, время, текст). Ход считается по ЛЮБОЙ строке с этой Z (ревьюер тоже двигает задачу): ложное «хода нет» хуже ложного «ход есть»."""
+import json
+import os
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import zhurnal_zadach as ZZ  # noqa: E402
+
+KTO = 'most-hod'
+RX_Z = re.compile(r'(?<![A-Za-zА-Яа-я0-9])Z(\d+[а-я]?)(?![A-Za-z0-9])')
+RX_PAPKA_Z = re.compile(r'(?:^|-)z(\d+[а-я]?)(?:-|$)', re.I)
+RX_VREMYA = (
+    (re.compile(r'^\s*(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})'), 'ymd_hm'),
+    (re.compile(r'^\s*(?:[A-Z][a-z]{2}\s+)?(\d{1,2})\.(\d{2})(?:\.(\d{4}))?\s+(\d{1,2}):(\d{2})'), 'dm_hm'),
+    (re.compile(r'^\s*(\d{1,2}):(\d{2})\b'), 'hm'),
+    (re.compile(r'^\s*(?:[^\s:]{1,20}:\s*)?(\d{1,2})\.(\d{2})\b'), 'dm'),
+)
+
+
+def vremya_stroki(s, mtime, now):
+    """→ datetime UTC | None (строка не начинается ни с какой даты/времени — берём время файла)."""
+    for rx, kind in RX_VREMYA:
+        m = rx.match(s)
+        if not m:
+            continue
+        g = m.groups()
+        try:
+            if kind == 'ymd_hm':
+                return datetime(int(g[0]), int(g[1]), int(g[2]), int(g[3]), int(g[4]), tzinfo=timezone.utc)
+            if kind == 'dm_hm':
+                return datetime(int(g[2] or mtime.year), int(g[1]), int(g[0]), int(g[3]), int(g[4]), tzinfo=timezone.utc)
+            if kind == 'hm':
+                t = datetime(mtime.year, mtime.month, mtime.day, int(g[0]), int(g[1]), tzinfo=timezone.utc)
+                return t - timedelta(days=1) if t > now + timedelta(minutes=5) else t
+            t = datetime(mtime.year, int(g[1]), int(g[0]), 12, 0, tzinfo=timezone.utc)          # только дата: в день файла — время файла, иначе полдень
+            return mtime if t.date() == mtime.date() else t
+        except ValueError:
+            continue
+    return None
+
+
+def chitat_stroki(path, now):
+    try:
+        mtime = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
+        tekst = open(path, encoding='utf-8', errors='replace').read()
+    except OSError:
+        return []
+    out = []
+    for i, s in enumerate(tekst.splitlines(), 1):
+        if s.strip():
+            out.append(dict(i=i, s=s.strip(), t=vremya_stroki(s, mtime, now) or mtime))
+    return out
+
+
+def nomer_z(stroka, papka):
+    m = RX_Z.search(stroka)
+    if m:
+        return 'Z' + m.group(1)
+    m = RX_PAPKA_Z.search(os.path.basename(papka))
+    return 'Z' + m.group(1) if m else None
+
+
+def nachalo_poruchenij(ev):
+    """{Z: время последнего НАЗНАЧЕНА} — строки раньше этого к действующему поручению не относятся."""
+    nach = {}
+    for e in ev:
+        if e.get('cmd') == 'naznacheno' and e.get('Z'):
+            nach[e['Z']] = datetime.fromisoformat(e['ts'].replace('Z', '+00:00'))
+    return nach
+
+
+def projti(korni, dt, d, now, dni=2):
+    """→ dict(hod, prinyal, povtor, bez_z [папки], propusheno {Z: статус}, otkazy [строки])."""
+    now = ZZ.utc(now)
+    ot = now - timedelta(days=dni)
+    ev, _ = ZZ.chitat(d)
+    st = ZZ.svernut(ev)
+    nach = nachalo_poruchenij(ev)
+    itog = dict(hod=0, prinyal=0, povtor=0, bez_z=[], propusheno={}, otkazy=[])
+    papki = []
+    for kor in korni:
+        try:
+            papki += [os.path.join(kor, n) for n in sorted(os.listdir(kor)) if n.startswith('T-')]
+        except OSError:
+            continue
+    zapisi = []
+    for pap in papki:
+        f = os.path.join(pap, 'hod.txt')
+        if not os.path.isfile(f) or datetime.fromtimestamp(os.path.getmtime(f), timezone.utc) < ot:
+            continue
+        strok = [x for x in chitat_stroki(f, now) if ot <= x['t'] <= now + timedelta(minutes=5)]
+        if strok and not any(nomer_z(x['s'], pap) for x in strok):
+            itog['bez_z'].append(os.path.basename(pap))
+            continue
+        for x in strok:
+            z = nomer_z(x['s'], pap)
+            if z:
+                zapisi.append((x['t'], f, x['i'], z, x['s']))
+    zapisi.sort()
+    for t, f, i, z, s in zapisi:
+        zs = st['z'].get(z)
+        stat = zs['status'] if zs else None
+        if stat not in ('NAZNACHENA', *ZZ.RABOCHIE) or not zs.get('por'):
+            itog['propusheno'][z] = stat or 'нет в журнале'
+            continue
+        if t < nach.get(z, t):
+            continue
+        nz = ZZ.nz_dlya(dt, zs['por'])
+        try:
+            if stat == 'NAZNACHENA':
+                p = ZZ.vypolnit('prinyal', dict(Z=z, nz=nz, poruchenie=zs['por'], otpechatok=zs['otp'][:12], kto=KTO, id=f'most-prinyal-{zs["por"]}'), d, t, otkuda='most_hod')
+                itog['prinyal'] += not p.get('povtor')
+                st = ZZ.svernut(ZZ.chitat(d)[0])
+            idh = 'most-hod-' + ZZ.sha(f'{f}|{t.isoformat()}|{s}')[:16]
+            o = ZZ.vypolnit('hod', dict(Z=z, nz=nz, poruchenie=zs['por'], tekst=s[:ZZ.TEKST_MAKS - 5], kto=KTO, id=idh), d, t, otkuda='most_hod')
+            itog['povtor' if o.get('povtor') else 'hod'] += 1
+        except ZZ.Otkaz as ex:
+            itog['otkazy'].append(f'{z} {os.path.basename(os.path.dirname(f))}:{i}: {str(ex)[:120]}')
+    return itog
+
+
+def komanda(x, d, now, out):
+    st, _ = ZZ.sostoyanie(d)
+    ZZ._proverit_dt(st, x)
+    papka = os.path.expanduser(getattr(x, 'papka', None) or '~/remlab-logs')
+    dni = int(getattr(x, 'dni', None) or 2)
+    now = ZZ.utc(now or datetime.now(timezone.utc))
+    itog = projti([papka], x.dt.strip(), d, now, dni)
+    for p in itog['bez_z']:
+        print(f'❗ нет Z: в {p}/hod.txt строки без номера задачи — ХОД не записан (добавь Z в строку или в имя папки)', file=sys.stderr)
+    print(json.dumps(itog, ensure_ascii=False), file=out)
+    return 0

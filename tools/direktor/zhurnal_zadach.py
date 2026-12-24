@@ -13,7 +13,7 @@
   novaya Z «текст» [--tg М/БОТ/ID/REV]     ochered Z [--mesto N]      naznacheno Z --okno «М/окно» --brief Ф      prinyal Z --poruchenie П --otpechatok Х
   hod Z «что → дальше»      zhdu Z --kogo «…» --do ВРЕМЯ «…»      sdal Z --sha Х «…»      stop Z «…»      zakryt Z --sha Х --proverka «что проверено»
   otmenena Z (--tg … | «не задача: причина»)      vozvrat Z «…»      pauza Z --tg …      osvobodil Z --prover-do ВРЕМЯ «…»      privyazat Z --tg …      ne-zadacha --tg … «причина»
-  nachat | smena-dt --novyj КЛЮЧ      povtor-brifa Z      sostoyanie [Z]      spisok      proverit      pochinit      import --tsv zadachi.tsv
+  most-hod [--papka ~/remlab-logs] [--dni 2] (hod.txt рабочих → ХОД)      nachat | smena-dt --novyj КЛЮЧ      povtor-brifa Z      sostoyanie [Z]      spisok      proverit      pochinit      import --tsv zadachi.tsv
 Код возврата: 0 — готово, 2 — отказ (переход, права, данные), 3 — «перечитай» (--ver), 5 — коллизия ID, 6 — журнал повреждён."""
 import argparse
 import fcntl
@@ -581,7 +581,7 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
     ap = argparse.ArgumentParser(prog='zadacha', description='журнал задач')
     ap.add_argument('cmd')
     ap.add_argument('pos', nargs='*')
-    for k in ('id', 'dt', 'nz', 'ver', 'kto', 'tg', 'okno', 'brief', 'poruchenie', 'otpechatok', 'sha', 'proverka', 'kogo', 'do', 'prover_do', 'mesto', 'novyj', 'tsv'):
+    for k in ('id', 'dt', 'nz', 'ver', 'kto', 'tg', 'okno', 'brief', 'poruchenie', 'otpechatok', 'sha', 'proverka', 'kogo', 'do', 'prover_do', 'mesto', 'novyj', 'tsv', 'papka', 'dni'):
         ap.add_argument('--' + k.replace('_', '-'), dest=k)
     x = ap.parse_args(argv)
     for k in ('dt', 'nz', 'novyj'):                                   # «@путь» — ключ из файла: в командной строке (ps, история) его не видно
@@ -596,6 +596,10 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
     try:
         if cmd in ('sostoyanie', 'spisok', 'proverit', 'pochinit', 'povtor_brifa', 'import', 'vhod_sverka'):
             return _chtenie(cmd, x, d, now, out, vhod_primenit)
+        if cmd == 'most_hod':                                              # hod.txt рабочих → ХОД журнала (очередь 2, 8.1); идёт от директора: --dt
+            sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
+            import most_hod
+            return most_hod.komanda(x, d, now, out)
         if cmd in ('kvit', 'otvet', 'epizody'):                           # эпизоды будильника живут в базе рабочих (epizody.py); команда та же — `zadacha`
             sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ad2')]
             import epizody
