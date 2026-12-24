@@ -224,7 +224,7 @@ const Trigger: FC<TriggerProps> = ({ children, style, className, asChild = false
 
     const computedClassName = typeof className === "function" ? className({ isDisabled }) : className;
 
-    const defaultAriaLabel = direction === "prev" ? "Previous Page" : "Next Page";
+    const defaultAriaLabel = direction === "prev" ? "Предыдущая страница" : "Следующая страница";
 
     // If the children is a render prop, we need to pass the isDisabled and onClick to the render prop.
     if (typeof children === "function") {
@@ -304,7 +304,7 @@ const PaginationItem = ({ value, isCurrent, children, style, className, ariaLabe
                     onClick: handleClick,
                     value,
                     "aria-current": isCurrent ? "page" : undefined,
-                    "aria-label": ariaLabel || `Page ${value}`,
+                    "aria-label": ariaLabel || `Страница ${value}`,
                 })}
             </>
         );
@@ -315,7 +315,7 @@ const PaginationItem = ({ value, isCurrent, children, style, className, ariaLabe
         return cloneElement(children, {
             onClick: handleClick,
             "aria-current": isCurrent ? "page" : undefined,
-            "aria-label": ariaLabel || `Page ${value}`,
+            "aria-label": ariaLabel || `Страница ${value}`,
             style: { ...(children.props as HTMLAttributes<HTMLElement>).style, ...style },
             className: [computedClassName, (children.props as HTMLAttributes<HTMLElement>).className].filter(Boolean).join(" ") || undefined,
         } as HTMLAttributes<HTMLElement>);
@@ -327,7 +327,7 @@ const PaginationItem = ({ value, isCurrent, children, style, className, ariaLabe
             style={style}
             className={computedClassName}
             aria-current={isCurrent ? "page" : undefined}
-            aria-label={ariaLabel || `Page ${value}`}
+            aria-label={ariaLabel || `Страница ${value}`}
             role="listitem"
         >
             {children}

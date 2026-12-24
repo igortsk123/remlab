@@ -1,0 +1,312 @@
+"use client";
+
+// «Админ → Все загрузки» (макет T-20261223-lk-dizajn, кадры 5 и 5б): счётчики, поиск по номеру или IP, фильтры, таблица на ПК и карточки на телефоне,
+// страницы по 20, «Выгрузить в Excel». Состояния: первая загрузка, ошибка с «Повторить», «Загрузок пока нет», «Ничего не найдено» со сбросом, список.
+// «Открыть» (карточка загрузки) появится вместе с карточкой — страница передаст `hrefFor`.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { SearchLg } from "@untitledui/icons";
+import { Button } from "@/components/base/buttons/button";
+import { Badge, BadgeWithDot } from "@/components/base/badges/badges";
+import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
+import { Input } from "@/components/base/input/input";
+import { NativeSelect } from "@/components/base/select/select-native";
+import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
+import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components/application/pagination/pagination";
+import { Table, TableCard } from "@/components/application/table/table";
+import type { UploadItem, UploadsResult } from "@/lib/admin/uploads";
+import { num } from "@/lib/admin/partners-view";
+import { ACTIVATION_LABEL, DEFAULT_QUERY, PERIOD_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type Activation, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
+
+type Color = "success" | "warning" | "error" | "gray";
+const STATUS_COLOR: Record<UploadStatus, Color> = { done: "success", running: "warning", queued: "gray", failed: "error", cancelled: "gray", expired: "warning" };
+const ACT_COLOR: Record<Activation, Color> = { yes: "success", no: "gray", open: "gray" };
+
+const STATUS_OPTIONS = [{ label: "Все статусы", value: "all" }, ...(Object.keys(STATUS_LABEL) as UploadStatus[]).map((v) => ({ label: STATUS_LABEL[v], value: v }))];
+const PERIOD_OPTIONS = (Object.keys(PERIOD_LABEL) as (keyof typeof PERIOD_LABEL)[]).map((v) => ({ label: PERIOD_LABEL[v], value: v }));
+
+const dash = (v: string | null): string => v ?? "—";
+const partnerOf = (u: UploadItem): string => u.partnerName ?? "Свободная проба";
+
+function Pill({ color, children }: { color: Color; children: string }) {
+  return (
+    <BadgeWithDot type="pill-color" size="sm" color={color}>
+      {children}
+    </BadgeWithDot>
+  );
+}
+
+function Activated({ u }: { u: UploadItem }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <Pill color={ACT_COLOR[u.activation]}>{ACTIVATION_LABEL[u.activation]}</Pill>
+      {u.activatedAt && <span className="whitespace-nowrap text-xs text-tertiary">{fmtDateTime(u.activatedAt)}</span>}
+    </span>
+  );
+}
+
+function Stat({ label, value, hint, tone }: { label: string; value: string; hint?: React.ReactNode; tone?: "error" }) {
+  return (
+    <div className="card flex flex-col gap-1 !p-5">
+      <p className="text-sm font-medium text-tertiary">{label}</p>
+      <p className={`text-display-sm font-semibold tabular-nums ${tone === "error" ? "text-error-primary" : "text-primary"}`}>{value}</p>
+      <p className="min-h-4 text-xs text-tertiary">{hint}</p>
+    </div>
+  );
+}
+
+const share = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)} %` : "0 %");
+
+type Props = { hrefFor?: (u: UploadItem) => string };
+
+export function UploadsView({ hrefFor }: Props) {
+  const [query, setQuery] = useState<UploadsQuery>(DEFAULT_QUERY);
+  const [text, setText] = useState("");
+  const [data, setData] = useState<UploadsResult | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const seq = useRef(0);
+
+  const load = useCallback(async (q: UploadsQuery) => {
+    const my = ++seq.current;
+    setFailed(false);
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/admin/uploads?${toParams(q)}`, { cache: "no-store" });
+      if (!r.ok) throw new Error(String(r.status));
+      const d = (await r.json()) as UploadsResult;
+      if (my !== seq.current) return;
+      setData(d);
+      if (d.page !== q.page) setQuery((p) => ({ ...p, page: d.page }));
+    } catch {
+      if (my === seq.current) setFailed(true);
+    } finally {
+      if (my === seq.current) setBusy(false);
+    }
+  }, []);
+  useEffect(() => {
+    void load(query);
+  }, [load, query]);
+
+  // Поиск — после паузы в наборе, чтобы не слать запрос на каждую букву.
+  useEffect(() => {
+    const t = setTimeout(() => setQuery((p) => (p.q === text.trim() ? p : { ...p, q: text.trim(), page: 1 })), 350);
+    return () => clearTimeout(t);
+  }, [text]);
+
+  const set = (patch: Partial<UploadsQuery>) => setQuery((p) => ({ ...p, ...patch, page: 1 }));
+  const reset = () => {
+    setText("");
+    setQuery(DEFAULT_QUERY);
+  };
+  const exportHref = `/api/admin/uploads/export?${toParams(query, false)}`;
+
+  const header = (
+    <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+      <div>
+        <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Все загрузки</div>
+        <p className="mt-1 text-sm text-tertiary">Планировки, загруженные на /try: ссылки, адрес и браузер загрузки, подтверждение</p>
+      </div>
+      <Button size="md" color="secondary" href={exportHref} download isDisabled={!data || data.total === 0} className="hidden md:inline-flex">
+        Выгрузить в Excel
+      </Button>
+    </div>
+  );
+
+  if (failed && !data) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <div role="alert" className="card flex flex-col items-start gap-3">
+          <p className="text-md font-semibold text-primary">Не получилось загрузить список</p>
+          <p className="text-sm text-tertiary">Проверьте соединение и попробуйте ещё раз.</p>
+          <Button size="md" color="secondary" onPress={() => void load(query)}>
+            Повторить
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (!data) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <div className="flex justify-center py-16">
+          <LoadingIndicator type="line-spinner" size="md" label="Загружаем список…" />
+        </div>
+      </div>
+    );
+  }
+
+  const st = data.stats;
+  const partnerOptions = [{ label: "Все партнёры", value: "all" }, { label: "Свободная проба", value: "none" }, ...data.partners.map((p) => ({ label: p.name, value: p.id }))];
+  const filtered = isFiltered(query);
+  const from = (data.page - 1) * 20 + 1;
+  const none = data.items.length === 0;
+
+  const filters = (
+    <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:px-5 md:py-4 min-[1360px]:flex-nowrap">
+      <Input size="md" placeholder="IP или номер" icon={SearchLg} value={text} onChange={setText} wrapperClassName="md:w-44" aria-label="IP или номер загрузки" />
+      <div className="md:w-36"><NativeSelect aria-label="Статус" size="md" value={query.status} onChange={(e) => set({ status: e.target.value as UploadsQuery["status"] })} options={STATUS_OPTIONS} /></div>
+      <div className="md:w-44"><NativeSelect aria-label="Партнёр" size="md" value={query.partner} onChange={(e) => set({ partner: e.target.value })} options={partnerOptions} /></div>
+      <ButtonGroup
+        aria-label="Ссылка покупателя"
+        size="sm"
+        selectionMode="single"
+        disallowEmptySelection
+        selectedKeys={[query.act]}
+        onSelectionChange={(k) => set({ act: ([...k][0] as UploadsQuery["act"]) ?? "all" })}
+      >
+        <ButtonGroupItem id="all">Все</ButtonGroupItem>
+        <ButtonGroupItem id="yes">Активированы</ButtonGroupItem>
+        <ButtonGroupItem id="no">Не активированы</ButtonGroupItem>
+      </ButtonGroup>
+      <div className="md:ml-auto md:w-32"><NativeSelect aria-label="Период" size="md" value={query.period} onChange={(e) => set({ period: e.target.value as UploadsQuery["period"] })} options={PERIOD_OPTIONS} /></div>
+    </div>
+  );
+
+  const empty = (
+    <div className="flex flex-col items-start gap-3 px-5 pb-8 pt-4">
+      <p className="text-md font-semibold text-primary">{filtered ? "Ничего не найдено" : "Загрузок пока нет"}</p>
+      <p className="text-sm text-tertiary">{filtered ? "Измените номер, IP или фильтры — или сбросьте их." : "Здесь появятся планировки, как только их загрузят."}</p>
+      {filtered && (
+        <Button size="md" color="secondary" onPress={reset}>
+          Сбросить фильтры
+        </Button>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      {header}
+      <p className="note hidden md:block">
+        {data.access
+          ? "Каждый просмотр ссылок и ключей пишется в журнал. Адрес и браузер загрузки хранятся 365 дней — столько же, сколько и сам тур."
+          : "Адрес и браузер загрузки начнут записываться после выкладки журнала — до этого в этих столбцах прочерк."}
+      </p>
+
+      <div className="hidden grid-cols-4 gap-4 md:grid">
+        <Stat label="Загрузок за 30 дней" value={num(st.n30)} hint={`сегодня ${num(st.today)}`} />
+        <Stat label="Активировали ссылку" value={num(st.activated30)} hint={`${share(st.activated30, st.n30)} от загрузок`} />
+        <Stat label="Ещё в работе" value={num(st.busy)} hint={`в очереди ${num(st.queued)}`} />
+        <Stat
+          label="Ошибок"
+          value={num(st.failed30)}
+          tone={st.failed30 > 0 ? "error" : undefined}
+          hint={
+            st.failed30 > 0 ? (
+              <button type="button" className="font-medium text-brand-secondary underline-offset-2 hover:underline" onClick={() => set({ status: "failed", period: "30d" })}>
+                {share(st.failed30, st.n30)} · показать ошибки →
+              </button>
+            ) : (
+              "за 30 дней"
+            )
+          }
+        />
+      </div>
+
+      <div className={busy ? "opacity-70 transition-opacity" : "transition-opacity"} aria-busy={busy}>
+        {failed && (
+          <p role="alert" className="note mb-4">
+            Не удалось обновить список. <button type="button" className="font-semibold underline" onClick={() => void load(query)}>Повторить</button>
+          </p>
+        )}
+
+        {/* ПК: таблица */}
+        <div className="hidden md:block">
+          <TableCard.Root size="sm">
+            <div className="flex flex-col gap-1 border-b border-secondary px-5 py-4">
+              <div className="flex items-center gap-2">
+                <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Загрузки</div>
+                <Badge type="modern" color="gray" size="sm">{num(data.total)}</Badge>
+              </div>
+              <p className="text-sm text-tertiary">{none ? "Показано 0" : `Показано ${num(from)}–${num(from + data.items.length - 1)} из ${num(data.total)}`}</p>
+            </div>
+            {filters}
+            {none ? (
+              empty
+            ) : (
+              <>
+                <Table aria-label="Загрузки" size="sm">
+                  <Table.Header>
+                    <Table.Head id="date" isRowHeader label="Дата" />
+                    <Table.Head id="partner" label="Партнёр" />
+                    <Table.Head id="num" label="Номер" />
+                    <Table.Head id="status" label="Статус" />
+                    <Table.Head id="buyer" label="Ссылка покупателя" />
+                    <Table.Head id="ip" label="IP загрузки" />
+                    <Table.Head id="browser" label="Браузер" />
+                    <Table.Head id="act" label="" />
+                  </Table.Header>
+                  <Table.Body items={data.items}>
+                    {(u) => (
+                      <Table.Row id={u.id}>
+                        <Table.Cell className="whitespace-nowrap text-tertiary">{fmtDateTime(u.createdAt)}</Table.Cell>
+                        <Table.Cell className="text-secondary">{partnerOf(u)}</Table.Cell>
+                        <Table.Cell className="whitespace-nowrap font-semibold text-primary">{u.short}</Table.Cell>
+                        <Table.Cell><Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill></Table.Cell>
+                        <Table.Cell><Activated u={u} /></Table.Cell>
+                        <Table.Cell className="whitespace-nowrap tabular-nums text-secondary">{dash(u.uploadIp)}</Table.Cell>
+                        <Table.Cell className="text-secondary">{dash(u.browser)}</Table.Cell>
+                        <Table.Cell className="whitespace-nowrap pr-4 text-right">
+                          {hrefFor && (
+                            <Button size="sm" color="link-color" href={hrefFor(u)} aria-label={`Открыть загрузку ${u.short}`}>
+                              Открыть
+                            </Button>
+                          )}
+                        </Table.Cell>
+                      </Table.Row>
+                    )}
+                  </Table.Body>
+                </Table>
+                {data.pages > 1 && <PaginationPageDefault page={data.page} total={data.pages} onPageChange={(p) => setQuery((q) => ({ ...q, page: p }))} className="px-5 pb-4" />}
+              </>
+            )}
+          </TableCard.Root>
+        </div>
+
+        {/* Телефон: карточки */}
+        <div className="flex flex-col gap-4 md:hidden">
+          {filters}
+          {none && <div className="card">{empty}</div>}
+          {data.items.map((u) => (
+            <section key={u.id} aria-label={`Загрузка ${u.short}`} className="card flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-3">
+                <div role="heading" aria-level={2} className="text-md font-semibold text-primary">{u.short}</div>
+                <Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill>
+              </div>
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span className="text-tertiary">Ссылка покупателя</span>
+                <Pill color={ACT_COLOR[u.activation]}>{ACTIVATION_LABEL[u.activation]}</Pill>
+              </div>
+              {u.activatedAt && <Row k="Активирована" v={fmtDateTime(u.activatedAt)} />}
+              <Row k="Дата" v={fmtDateTime(u.createdAt)} />
+              <Row k="Партнёр" v={partnerOf(u)} />
+              <Row k="IP загрузки" v={dash(u.uploadIp)} />
+              <Row k="Браузер" v={dash(u.browser)} />
+              {hrefFor && (
+                <Button size="md" color="secondary" className="mt-2 w-full" href={hrefFor(u)}>
+                  Открыть карточку
+                </Button>
+              )}
+            </section>
+          ))}
+          {data.pages > 1 && <PaginationPageMinimalCenter page={data.page} total={data.pages} onPageChange={(p) => setQuery((q) => ({ ...q, page: p }))} />}
+          <Button size="md" color="secondary" href={exportHref} download isDisabled={data.total === 0} className="w-full">
+            Выгрузить в Excel
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Row({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3 text-sm">
+      <span className="text-tertiary">{k}</span>
+      <span className="text-right font-semibold text-primary">{v}</span>
+    </div>
+  );
+}

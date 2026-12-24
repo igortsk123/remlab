@@ -1,0 +1,187 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type postgresT from "postgres";
+import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
+
+// «Админ → Все загрузки» на НАСТОЯЩЕЙ Postgres (T-20261223-lk-dizajn, кадр 5): ручки видны только владельцу, список новые первыми, активация по подтверждению
+// агента, фильтры, поиск по номеру, страницы по 20, счётчики, выгрузка с записью в журнал; ключей и текста объявления в ответе нет.
+// Гоняется только при TEST_DATABASE_URL (CI — job с сервисом postgres), иначе пропускается.
+
+const URL = process.env.TEST_DATABASE_URL;
+const KEY = "o".repeat(40);
+const P = "lkup-";
+
+type Lib = {
+  list: typeof import("@/app/api/admin/uploads/route");
+  exp: typeof import("@/app/api/admin/uploads/export/route");
+  session: typeof import("@/lib/admin/session");
+};
+let L: Lib;
+let pg: ReturnType<typeof postgresT>;
+let dbLock: TrialDbLock | undefined;
+
+const owner = () => `${L.session.ADMIN_COOKIE}=${L.session.signAdminToken(Date.now())!}`;
+const get = (qs = "", cookie: string | null = owner()) => L.list.GET(new Request(`https://x.test/api/admin/uploads?${qs}`, { headers: cookie ? { cookie } : {} }));
+const body = async (qs = "") => (await get(qs)).json() as Promise<{ items: { id: string; short: string; partnerName: string | null; status: string; activation: string; activatedAt: string | null; createdAt: string }[]; total: number; page: number; pages: number; stats: Record<string, number>; partners: { id: string; name: string }[]; access: boolean }>;
+const csv = (qs = "") => L.exp.GET(new Request(`https://x.test/api/admin/uploads/export?${qs}`, { headers: { cookie: owner() } }));
+
+type J = { status?: string; partner?: string | null; key?: boolean; confirmed?: boolean; ago?: string; listing?: string };
+async function job(id: string, o: J = {}) {
+  await pg`insert into trial_jobs (id, status, partner_id, edit_key_hash, input_mime, input_bytes, listing_text, created_at)
+    values (${P + id}, ${o.status ?? "done"}, ${o.partner ?? null}, ${o.key === false ? null : "h".repeat(64)}, 'image/png', 10, ${o.listing ?? null}, now() - ${o.ago ?? "1 second"}::interval)`;
+  if (o.confirmed) {
+    await pg`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, status, kind, progress, created_at)
+      values (${P + id + "-r"}, ${P + id}, ${"req-" + id + "-12345"}, '["*"]'::jsonb, 1, 'done', 'edit', '{"confirm": true}'::jsonb, now() - ${o.ago ?? "1 second"}::interval + interval '2 minutes')`;
+  }
+}
+
+describe.skipIf(!URL)("админка: все загрузки (real postgres)", () => {
+  beforeAll(async () => {
+    dbLock = await lockTrialDb(URL!);
+    process.env.DATABASE_URL = URL;
+    process.env.TRIAL_OWN_KEY = KEY;
+    process.env.PARTNER_API = "1";
+    const postgres = (await import("postgres")).default;
+    pg = postgres(URL!, { max: 2, onnotice: () => undefined });
+    const initDir = path.join(process.cwd(), "db/init");
+    await pg.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(2026110999)`;
+      for (const f of (await fs.readdir(initDir)).filter((n) => /^\d{3}-.*\.sql$/.test(n) && !n.startsWith("002-")).sort()) {
+        await tx.unsafe(await fs.readFile(path.join(initDir, f), "utf8"));
+      }
+    });
+    L = {
+      list: await import("@/app/api/admin/uploads/route"),
+      exp: await import("@/app/api/admin/uploads/export/route"),
+      session: await import("@/lib/admin/session"),
+    };
+  }, TRIAL_DB_LOCK_WAIT_MS);
+
+  const clean = async () => {
+    await pg`delete from trial_rebuilds where job_id like ${P + "%"}`;
+    await pg`delete from trial_jobs where id like ${P + "%"}`;
+    await pg`delete from partners where id like ${P + "%"}`;
+    await pg`delete from admin_audit_log where action = 'uploads.export'`;
+  };
+  const partner = async (id: string, name: string) => {
+    await pg`insert into partners (id, name, mode) values (${P + id}, ${name}, 'live')`;
+    return P + id;
+  };
+  beforeEach(clean);
+  afterAll(async () => {
+    if (dbLock) await clean();
+    await pg?.end();
+    await dbLock?.release();
+  });
+
+  it("без входа владельца обе ручки отвечают 404, с чужой cookie — тоже", async () => {
+    expect((await get("", null)).status).toBe(404);
+    expect((await get("", "lk_admin=1800000000000." + "0".repeat(64))).status).toBe(404);
+    expect((await L.exp.GET(new Request("https://x.test/api/admin/uploads/export"))).status).toBe(404);
+    expect((await get()).status).toBe(200);
+  });
+
+  it("новые первыми; партнёр по названию, свободная проба без партнёра; активация — по подтверждению агента", async () => {
+    const pa = await partner("a", "Сайт «Квартиры 24»");
+    await job("old", { partner: pa, ago: "3 hours", key: true, confirmed: true });
+    await job("mid", { partner: pa, ago: "2 hours", key: true });
+    await job("new", { partner: null, ago: "1 hour", key: false });
+    const d = (await body(`partner=${pa}`)).items.map((i) => i.activation);
+    expect(d).toEqual(["no", "yes"]);
+    const all = await body("q=lkup-");
+    expect(all.items.map((i) => i.id)).toEqual([P + "new", P + "mid", P + "old"]);
+    expect(all.items.map((i) => i.partnerName)).toEqual([null, "Сайт «Квартиры 24»", "Сайт «Квартиры 24»"]);
+    expect(all.items.map((i) => i.activation)).toEqual(["open", "no", "yes"]);
+    const yes = all.items.find((i) => i.activation === "yes")!;
+    expect(yes.activatedAt).toBeTruthy();
+    expect(new Date(yes.activatedAt!).getTime() - new Date(yes.createdAt).getTime()).toBeGreaterThan(60_000);
+    expect(all.items.find((i) => i.activation === "no")!.activatedAt).toBeNull();
+  });
+
+  it("в ответе нет ключа агента, текста объявления и полного номера в подписях", async () => {
+    await job("secret", { listing: "Продаётся квартира, КВ-48213, звоните", confirmed: true });
+    const raw = await (await get("q=lkup-secret")).text();
+    expect(raw).not.toContain("hhhhhhhh");
+    expect(raw).not.toContain("КВ-48213");
+    expect(raw).not.toContain("edit_key");
+    expect(raw).not.toContain("listing");
+    expect((await body("q=lkup-secret")).items[0]!.short).toBe("lkup-s");
+  });
+
+  it("фильтры: статус, партнёр, активация, период, поиск по началу номера", async () => {
+    const pa = await partner("a", "Партнёр A");
+    await job("1", { partner: pa, status: "failed", ago: "1 second" });
+    await job("2", { partner: pa, status: "done", ago: "2 days", confirmed: true });
+    await job("3", { partner: null, status: "queued", ago: "40 days" });
+    await job("4", { partner: null, status: "done", ago: "1 second", key: false });
+    const ids = async (qs: string) => (await body(`q=lkup-&${qs}`)).items.map((i) => i.id.slice(P.length)).sort();
+    expect(await ids("")).toEqual(["1", "2", "4"]);                  // по умолчанию — 30 дней
+    expect(await ids("period=all")).toEqual(["1", "2", "3", "4"]);
+    expect(await ids("period=7d")).toEqual(["1", "2", "4"]);
+    expect(await ids("period=today")).toEqual(["1", "4"]);
+    expect(await ids("status=failed")).toEqual(["1"]);
+    expect(await ids(`partner=${pa}`)).toEqual(["1", "2"]);
+    expect(await ids("partner=none")).toEqual(["4"]);
+    expect(await ids("act=yes")).toEqual(["2"]);
+    expect(await ids("act=no")).toEqual(["1"]);                      // без ключа («открыта») ни в «активированы», ни в «не активированы»
+    expect(await ids("status=nonsense")).toEqual(["1", "2", "4"]);   // чужое значение = «все»
+    expect((await body("q=lkup-3&period=all")).items).toHaveLength(1);
+    expect((await body("q=nothing-like-this")).items).toHaveLength(0);
+    expect((await body("q=%25&period=all")).items).toHaveLength(0);  // «%» в поиске — просто символ, не маска
+  });
+
+  it("страницы по 20: 45 загрузок → 3 страницы, на последней 5; страница за краем — последняя", async () => {
+    const pa = await partner("a", "Много");
+    for (let i = 0; i < 45; i++) await job(String(i).padStart(2, "0"), { partner: pa, ago: `${i + 1} minutes` });
+    const p1 = await body(`partner=${pa}`);
+    expect([p1.total, p1.pages, p1.page, p1.items.length]).toEqual([45, 3, 1, 20]);
+    const p3 = await body(`partner=${pa}&page=3`);
+    expect([p3.page, p3.items.length]).toEqual([3, 5]);
+    const far = await body(`partner=${pa}&page=99`);
+    expect([far.page, far.items.length]).toEqual([3, 5]);
+    expect(new Set([...p1.items, ...(await body(`partner=${pa}&page=2`)).items, ...p3.items].map((i) => i.id)).size).toBe(45);
+  });
+
+  it("счётчики: за 30 дней, сегодня, активировали, в работе, в очереди, ошибок; список партнёров для фильтра", async () => {
+    const before = (await body()).stats;
+    const pa = await partner("a", "Счёт");
+    await job("1", { partner: pa, status: "done", confirmed: true });
+    await job("2", { partner: pa, status: "queued" });
+    await job("3", { partner: pa, status: "running" });
+    await job("4", { partner: pa, status: "failed" });
+    await job("5", { partner: pa, status: "done", ago: "40 days", confirmed: true });
+    const d = await body();
+    const diff = (k: string) => d.stats[k]! - before[k]!;
+    expect([diff("n30"), diff("today"), diff("activated30"), diff("busy"), diff("queued"), diff("failed30")]).toEqual([4, 4, 1, 2, 1, 1]);
+    expect(d.partners.find((p) => p.id === pa)?.name).toBe("Счёт");
+    expect(d.access).toBe(false);
+  });
+
+  it("пока журнала адресов нет, IP и браузер — null (прочерк), список всё равно работает", async () => {
+    await job("1");
+    const raw = await (await get("q=lkup-1")).json() as { items: Record<string, unknown>[] };
+    expect(raw.items[0]).toMatchObject({ uploadIp: null, browser: null });
+  });
+
+  it("выгрузка: файл CSV с меткой UTF-8, те же фильтры, строки совпадают со списком, факт выгрузки — в журнале", async () => {
+    const pa = await partner("a", "Сайт; «Квартиры»");
+    await job("1", { partner: pa, status: "done", confirmed: true });
+    await job("2", { partner: pa, status: "failed" });
+    const r = await csv(`partner=${pa}&status=done`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/csv");
+    expect(r.headers.get("content-disposition")).toMatch(/^attachment; filename="zagruzki-\d{4}-\d{2}-\d{2}\.csv"$/);
+    const buf = new Uint8Array(await r.clone().arrayBuffer());
+    expect([...buf.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);   // метка UTF-8 в самом файле (text() её снимает)
+    const text = "\ufeff" + (await r.text());
+    const lines = text.trimEnd().split("\r\n");
+    expect(lines[0]).toBe("\ufeffДата;Партнёр;Номер;Статус;Ссылка покупателя;Активирована;IP загрузки;Браузер");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain("\"Сайт; «Квартиры»\"");
+    expect(lines[1]).toContain(";Готово;Активирована;");
+    expect(text).not.toContain("hhhhhhhh");
+    const [a] = await pg`select detail from admin_audit_log where action = 'uploads.export'`;
+    expect(a!.detail).toMatchObject({ rows: 1, filters: { partner: pa, status: "done" } });
+  });
+});
