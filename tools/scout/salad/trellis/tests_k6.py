@@ -125,6 +125,28 @@ os.environ.pop('PIXTEX_K6_VIDY')
 ok('проба видов: лишь один новый узел K6vidy (SaveImage ← 370), остальное = обычный граф задания', sorted(set(gv) - set(g)) == [W.K6_VIDY] and all(gv[k] == g[k] for k in g)
    and gv[W.K6_VIDY]['class_type'] == 'SaveImage' and gv[W.K6_VIDY]['inputs']['images'] == ['370', 0])
 ok('без PIXTEX_K6_VIDY узла видов нет', W.K6_VIDY not in W.k6_graph('k6_t2.png', 't2'))
+for _rezhim in (W.K6_ENV, W.K6T_ENV):                               # проба внимания UltraTex (Z116, совет Astra №1): меняет только 368/367, без переменной — граф как есть
+    _g0 = W.k6_graph('k6_t1.png', 't1', _rezhim)
+    os.environ['PIXTEX_K6_UT_ATT'] = '50'
+    _g50 = W.k6_graph('k6_t1.png', 't1', _rezhim)
+    os.environ['PIXTEX_K6_UT_ATT'] = 'off'
+    _goff = W.k6_graph('k6_t1.png', 't1', _rezhim)
+    _plohie = []
+    for _v in ('0', '101', 'полное', '5.5'):
+        os.environ['PIXTEX_K6_UT_ATT'] = _v
+        try:
+            W.k6_graph('k6_t1.png', 't1', _rezhim)
+            _plohie.append(_v)
+        except ValueError:
+            pass
+    os.environ.pop('PIXTEX_K6_UT_ATT')
+    ok(f'{_rezhim}: без PIXTEX_K6_UT_ATT внимание UltraTex как в графе (368 keep 20, 367 ← 368)', _g0['368']['inputs']['selection.keep_percent'] == P['368']['inputs']['selection.keep_percent'] == 20
+       and _g0['367']['inputs']['model'] == ['368', 0])
+    ok(f'{_rezhim}: PIXTEX_K6_UT_ATT=50 — меняется лишь keep_percent узла 368', sorted(k for k in _g0 if _g0[k] != _g50.get(k)) == ['368']
+       and {a for a in _g0['368']['inputs'] if _g0['368']['inputs'][a] != _g50['368']['inputs'][a]} == {'selection.keep_percent'} and _g50['368']['inputs']['selection.keep_percent'] == 50)
+    ok(f'{_rezhim}: PIXTEX_K6_UT_ATT=off — узла 368 нет, 367 берёт модель прямо из 363, остальное как есть', '368' not in _goff and _goff['367']['inputs']['model'] == ['363', 0]
+       and sorted(k for k in set(_g0) | set(_goff) if _g0.get(k) != _goff.get(k)) == ['367', '368'])
+    ok(f'{_rezhim}: кривое значение PIXTEX_K6_UT_ATT — ошибка, а не тихий граф', not _plohie, _plohie)
 
 print('[4] итог — ровно выход 380 этого задания')
 res, glb, sent = run_job()
