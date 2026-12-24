@@ -895,3 +895,57 @@ def test_gpt_stupen_zaprosa_neizvestna_schitaem_po_dlinnoj_a_svoya_cena_iz_dvuh_
     assert AZ.schet_gpt(Az(), u, T0, {ASTRA: [1, 2]})["sutki"] == pytest.approx(3)                      # две цифры — на обе ступени
     assert AZ.schet_gpt(Az(), u, T0, {ASTRA: [1, 2, 3, 4]})["sutki"] == pytest.approx(7)                # четыре — длинная: вход 3, выход 4
     assert AZ.schet_gpt(Az(), u, T0, {ASTRA: [-1, 2]})["sutki"] == pytest.approx(76)                    # плохая цена в файле — таблица по умолчанию
+
+
+# ── Z113 приёмка a1 (269b0fe15): сторож сперва в режиме чтения, потом боевой — боевой обязан снять ──
+def test_gpt_chitat_a_potom_boevoj_na_tom_zhe_prohode_snimaet_razvertyvaniya(s):
+    """Сухой прогон (чтение) записал «сняла бы»; следующий тик в боевом на той же базе обязан снять и сказать «снимаю», а не молчать."""
+    gpt_stend(s, {ASTRA: (2_000, 0)}, porogi={'gpt_sutki': 0.01, 'potolki_gpt': 0.01})
+    s.tik('chitat')
+    assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == [ASTRA] and 'сняла бы развёртывания' in ' '.join(s.zhurnal())
+    s.tik('chitat', T0 + timedelta(minutes=3))
+    assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == [ASTRA]
+    s.tik('boevoj', T0 + timedelta(minutes=6))
+    assert [m for m, u in s.fa.zapisi()] == ['DELETE'] and s.fa.oai[GPT_ID] == []
+    assert 'снимаю развёртывания учётки remlab-openai-sc' in ' '.join(s.zhurnal())
+    assert any('снимаю развёртывания' in t for t in s.outbox())
+    sn = G.sost(G.otkryt(str(s.t / 'g.sqlite')), 'gpt_snyato')
+    assert len(sn) == 1 and sn[0]['razv'][0]['imya'] == ASTRA
+    s.tik('boevoj', T0 + timedelta(minutes=9))
+    assert len([m for m, u in s.fa.zapisi() if m == 'DELETE']) == 1                              # пусто — второй раз не трогает
+
+
+def test_gpt_boevoj_potom_chitat_ne_pishet_vtoruyu_zapis_i_ne_govorit_snyala_by(s):
+    gpt_stend(s, {ASTRA: (2_000, 0)}, porogi={'gpt_sutki': 0.01, 'potolki_gpt': 0.01})
+    s.tik('boevoj')
+    assert s.fa.oai[GPT_ID] == []
+    s.fa.oai[GPT_ID] = [ASTRA]                                                                   # развёртывание вернули руками, а служба опять в чтении
+    n = len(s.zhurnal())
+    s.tik('chitat', T0 + timedelta(minutes=5))
+    assert len(s.fa.zapisi()) == 1 and 'сняла бы' not in ' '.join(s.zhurnal()[n:])                # чтение ничего не пишет в Azure и второй записи не делает
+
+
+def test_chitat_potom_boevoj_ne_udvaivaet_schetchik_i_snimaet_chuzhuyu_uchetku(s):
+    """То же для остальных правил: неизвестная учётка OpenAI видна в чтении, в боевом её гасят; в счёте срабатываний за сутки — одно, не два."""
+    oai_id = f'{OBL}/providers/Microsoft.CognitiveServices/accounts/oai-chuzhaya'
+    s.fa.oai[oai_id] = ['gpt-x']
+    s.fa.oai_tegi[oai_id] = {}
+    s.tik('chitat')
+    assert s.fa.zapisi() == [] and s.fa.oai[oai_id] == ['gpt-x']
+    p = s.tik('boevoj', T0 + timedelta(minutes=5))
+    assert [m for m, u in s.fa.zapisi()] == ['DELETE'] and s.fa.oai[oai_id] == []
+    c = G.otkryt(str(s.t / 'g.sqlite'))
+    assert c.execute('SELECT count(*) FROM srabatyvaniya').fetchone()[0] == 1 and p['schetchik'] == 1
+
+
+def test_proba_i_chitat_ne_gasyat_boevoe_srabatyvanie_vtoroj_raz(s):
+    """Вернулись в чтение после боевого: ключ боевого срабатывания не пересекается с ключом чтения (в базе ровно одна запись)."""
+    oai_id = f'{OBL}/providers/Microsoft.CognitiveServices/accounts/oai-chuzhaya'
+    s.fa.oai[oai_id] = ['gpt-x']
+    s.fa.oai_tegi[oai_id] = {}
+    s.tik('boevoj')
+    s.tik('chitat', T0 + timedelta(minutes=5))
+    c = G.otkryt(str(s.t / 'g.sqlite'))
+    kl = [k for (k,) in c.execute('SELECT klyuch FROM srabatyvaniya')]
+    boev = [k[:-len('|boevoj')] for k in kl if k.endswith('|boevoj')]
+    assert len(boev) == 1 and boev[0] not in kl                                                   # запись чтения не повторяет боевую (ключи разные)

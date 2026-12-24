@@ -63,6 +63,8 @@ ROL_DEJSTVIYA = PRAVA_CHTENIYA + sorted({p for v in PRAVA_DEJSTVIJ.values() for 
 CONTRIBUTOR = 'b24988ac-6180-42a0-ab88-20f7382dd24c'   # встроенная роль Contributor — её сторож снимает у контроллера
 KONTROLLER = 'remlab-controller'                       # имя приложения контроллера в Entra ID
 
+SUFFIKS_BOEVOJ = '|boevoj'                             # ключ срабатывания, сделанного в боевом режиме (запись чтения/пробы — без суффикса)
+
 SHEMA = '''
 CREATE TABLE IF NOT EXISTS rashod(ts TEXT NOT NULL, summa REAL NOT NULL, resurs TEXT, chto TEXT);
 CREATE TABLE IF NOT EXISTS srabatyvaniya(ts TEXT NOT NULL, klyuch TEXT NOT NULL UNIQUE, resurs TEXT, prichina TEXT, deistvie TEXT, schet INTEGER NOT NULL);
@@ -333,6 +335,13 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
             uchteno = set()                                  # одно действие над ресурсом за проход = одно срабатывание, причины — все
             for kl, res, pr, de, sc in lestnica(c, now, snimok, ceny, porogi, zakazy):
                 sc = 0 if res in uchteno else sc
+                # Запись «сделал бы» (чтение) и запись «сделал» (боевой) — разные: иначе срабатывание, увиденное в режиме чтения,
+                # молча гасит то же срабатывание в боевом (проверка 24.12: чтение → боевой не снимал). Боевой заменяет запись чтения, счёт не удваивается.
+                if rezhim == 'boevoj':
+                    c.execute('DELETE FROM srabatyvaniya WHERE klyuch=?', (kl,))
+                    kl = kl + SUFFIKS_BOEVOJ
+                elif c.execute('SELECT 1 FROM srabatyvaniya WHERE klyuch=?', (kl + SUFFIKS_BOEVOJ,)).fetchone():
+                    continue                                 # уже сделано в боевом — чтение второй записи не пишет
                 if c.execute('INSERT OR IGNORE INTO srabatyvaniya VALUES (?,?,?,?,?,?)', (now.isoformat(), kl, res, pr, de, sc)).rowcount:
                     uchteno.add(res)
                     novye.append(dict(resurs=res, prichina=pr, deistvie=de))
