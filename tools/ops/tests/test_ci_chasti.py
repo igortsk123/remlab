@@ -87,7 +87,7 @@ def test_gate_i_e2e():
     assert len(ii) == 1 and ii[0] < steps.index(main[0]) and steps[ii[0]].get('if') == main[0].get('if'), 'e2e: схема БД (tools/apply-db-init.sh) накатывается ДО e2e в тех же частях — в доле с чистой базой нет trial_jobs'
     assert 'remlab' in steps[ii[0]]['env']['PSQL_CMD'] and steps[ii[0]]['env']['PGPASSWORD'] == 'test', 'e2e: PSQL_CMD/PGPASSWORD для схемы'
     # все шаги после подготовки — либо общая установка браузера, либо привязаны к части
-    free_ok = ('Playwright — системные пакеты', 'Playwright — браузер')
+    free_ok = ('Playwright — системные пакеты', 'Playwright — браузер', 'Playwright — кэш браузера')   # Z117 п. В: кэш браузера — общий для всех частей
     for i, s in enumerate(e2e['steps']):
         if i < 4:
             assert not s.get('if'), 'e2e: подготовка без if, шаг %d' % i
