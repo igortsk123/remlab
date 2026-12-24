@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { crossedLow, LOW_SHARE } from "@/lib/partner-api/limit";
-import { leftLabel, mailLabel, num, statusOf } from "@/lib/admin/partners-view";
+import { chargeOf, leftLabel, mailLabel, num, statusOf } from "@/lib/admin/partners-view";
 
 // «Админ → Партнёры» (кадр 8): статус, «хватит на», письмо — те же границы, что у письма партнёру.
 
@@ -73,5 +73,20 @@ describe("файлы, что уходят в браузер", () => {
     const { statusOf } = await import("@/lib/admin/partners-view");
     expect(statusOf(false, 100 * LOW_SHARE, 100)).toBe("low");
     expect(statusOf(false, 100 * LOW_SHARE + 1, 100)).toBe("active");
+  });
+});
+
+describe("окно пакета: сколько добавится и сколько к оплате", () => {
+  it("10 → 250: добавится 240 по цене ступени 250 (120 ₽) = 28 800 ₽, не 250 × 120", () => {
+    expect(chargeOf(250, 10)).toEqual({ delta: 240, kind: "paid", unit: 120, sum: 28800 });
+  });
+  it("новый партнёр: выдано 0 — вся сумма пакета; тест — бесплатно; без изменения размера — ноль", () => {
+    expect(chargeOf(250, 0)).toMatchObject({ delta: 250, sum: 30000 });
+    expect(chargeOf(10, 0)).toMatchObject({ delta: 10, kind: "test", sum: 0 });
+    expect(chargeOf(250, 250)).toMatchObject({ delta: 0, sum: 0 });
+  });
+  it("то же число, что кладёт в журнал сервер: количество — разница, цена — packPrice(новый размер)", async () => {
+    const { packPrice } = await import("@/lib/partner-api/limit");
+    for (const [size, issued] of [[250, 10], [100, 50], [1000, 250]] as const) expect(chargeOf(size, issued).unit).toBe(packPrice(size));
   });
 });

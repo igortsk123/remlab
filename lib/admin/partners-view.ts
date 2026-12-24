@@ -58,6 +58,17 @@ export function unitPrice(size: number): number {
 /** Сколько останется, если поставить размер `size` при уже использованных `used`: размер − использовано. */
 export const remainingAfter = (size: number, used: number): number => size - used;
 
+/**
+ * Что сделает сохранение пакета — то же, что считает сервер (`setPackage` в package.ts): в журнал идёт РАЗНИЦА «новый размер − выдано»,
+ * цена за штуку — ступень КП для нового размера целиком. Окно показывает именно это: «добавится N × цена = сумма».
+ */
+export function chargeOf(size: number, issued: number): { delta: number; kind: PackKind; unit: number; sum: number } {
+  const delta = Math.max(0, size - issued);
+  const kind = packKind(size);
+  const unit = unitPrice(size);
+  return { delta, kind, unit, sum: kind === "paid" ? delta * unit : 0 };
+}
+
 /** Целое из поля ввода: только цифры (пробелы в тысячах можно), иначе null. */
 export function parseSize(text: string): number | null {
   const t = text.replace(/[\s\u00a0]/g, "");

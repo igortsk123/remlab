@@ -10,7 +10,7 @@ import { Input } from "@/components/base/input/input";
 import { Toggle } from "@/components/base/toggle/toggle";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import type { PartnerItem } from "@/lib/admin/partners";
-import { KIND_LABEL, PAID_FROM, QUICK_SIZES, MAX_SIZE, num, packKind, parseSize, remainingAfter, unitPrice } from "@/lib/admin/partners-view";
+import { KIND_LABEL, PAID_FROM, QUICK_SIZES, MAX_SIZE, chargeOf, num, packKind, parseSize, remainingAfter } from "@/lib/admin/partners-view";
 
 export type PackageTarget = { kind: "add" } | { kind: "edit"; partner: PartnerItem };
 export type Saved = { id: string; name: string; remaining: number; size: number; added: boolean };
@@ -34,6 +34,14 @@ export function PackageDialog({ target, onClose, onSaved }: { target: PackageTar
       </Modal>
     </ModalOverlay>
   );
+}
+
+/** Строка про деньги: ровно то, что спишет расчёт — разница с выданным по цене ступени КП (`chargeOf`). */
+function chargeLine(size: number, issued: number, kind: "test" | "paid"): string {
+  const c = chargeOf(size, issued);
+  if (c.delta === 0) return "Размер не меняется: ничего не добавится и не будет к оплате";
+  if (kind === "test") return `Добавится ${num(c.delta)} планировок, тестовый пакет бесплатный`;
+  return `Добавится ${num(c.delta)} планировок × ${c.unit} ₽ = ${num(c.sum)} ₽ к оплате (цена по КП для пакета ${num(size)})`;
 }
 
 function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: () => void; onSaved: (s: Saved) => void }) {
@@ -136,9 +144,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
             {edit ? "Станет" : "Будет"}: осталось {num(remainingAfter(size, used))} из {num(size)}
             {edit ? ` (${num(used)} уже использовано)` : ""}
           </p>
-          <p className="mt-0.5 text-tertiary">
-            {kind === "paid" ? `${num(size)} × ${unitPrice(size)} ₽ = ${num(size * unitPrice(size))} ₽ (по КП)` : "Тестовый пакет бесплатный"}
-          </p>
+          <p className="mt-0.5 text-tertiary">{chargeLine(size, issued, kind)}</p>
         </div>
       )}
 
