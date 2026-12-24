@@ -110,10 +110,10 @@ def test_пауза_20_мин_короче_порога_30_не_пропуск(t
     assert r['n']['propuskov'] == 0 and r['n']['bez_signala_po_zamyslu'] == [('короче порога', 1)]
 
 
-def test_пауза_20_мин_с_вопросом_ловится_порогом_вопроса_5_мин(tmp_path):
+def test_пауза_с_вопросом_ловится_порогом_вопроса_15_мин(tmp_path):
     p, c = baza(tmp_path, [(0, 9, 'zanyat'), (10, 40, 'zhdyot'), (41, 50, 'zanyat')], zs_s='2026-12-23T10:10:00Z')
     r = prognat(tmp_path, p)
-    assert r['cep'][0]['signal']['vid'] == 'vopros' and r['cep'][0]['signal']['zaderzhka'] <= 7
+    assert r['cep'][0]['signal']['vid'] == 'vopros' and r['cep'][0]['signal']['zaderzhka'] <= 17 and r['cep'][0]['signal']['zaderzhka'] >= 15    # порог 15 мин (решение директора 24.12)
 
 
 def test_работающее_окно_не_даёт_ни_эпизодов_ни_строк(tmp_path):
@@ -251,11 +251,12 @@ def test_слово_директора_до_вопроса_ответом_не_�
     assert vop['sostoyanie'] == 'otkryt'
 
 
-def test_сигнал_когда_окно_не_видно_ложный_а_по_короткой_паузе_нет(tmp_path):
+def test_сигнал_когда_окно_не_видно_ложный_а_по_короткой_паузе_нет(tmp_path, monkeypatch):
     p, c = baza(tmp_path, [(0, 9, 'zanyat'), (10, 90, 'ne_vidno')])
     r = prognat(tmp_path, p, ne_vidno_v_hode=False)
     assert r['n']['lozhnyh'] == 1 and r['n']['korotkih'] == 0 and r['n']['lozhnyh_dolya'] == 100
     (tmp_path / 'k').mkdir()
+    monkeypatch.setitem(E.POROG, 'vopros', 5)                                          # боевой порог 15 = порогу паузы, короткой паузе сигнала нет; короткую паузу даёт только короткий порог
     p2, c2 = baza(tmp_path / 'k', [(0, 9, 'zanyat'), (10, 18, 'zhdyot'), (19, 40, 'zanyat')], zs_s='2026-12-23T10:10:00Z')
     r2 = prognat(tmp_path / 'k', p2)
     assert r2['n']['korotkih'] == 1 and r2['n']['lozhnyh'] == 0 and r2['paus'] == []

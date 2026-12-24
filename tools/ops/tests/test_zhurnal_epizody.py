@@ -93,8 +93,20 @@ class H:
 
 
 @pytest.fixture
-def h(tmp_path):
+def h(tmp_path, monkeypatch):
+    monkeypatch.setitem(E.POROG, 'vopros', 5)                                          # механика ответа проверяется на коротком пороге; боевой 15 мин — тест test_vopros_порог_15_мин_боевой
     return H(tmp_path)
+
+
+def test_vopros_порог_15_мин_боевой(tmp_path):
+    assert E.POROG['vopros'] == 15                                                     # решение директора 24.12 (❓7): 5 мин давало до 8 новых строк в час
+    h = H(tmp_path)
+    W = h.v_hod()
+    h.rab('zhdu', W, m(1), kogo='директора: выбор А или Б', do='2026-12-24T03:00Z')
+    h.shag(m(15))
+    assert h.sent == []                                                                # 14 мин ожидания — тихо
+    h.shag(m(17))
+    assert len(h.sent) == 1 and 'ждёт ответа директора' in h.sent[0]                   # 16 мин — строка
 
 
 def fresh(h, name):

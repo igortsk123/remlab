@@ -5,7 +5,7 @@
 той же базы (запись эпизода и отметка порога — одна транзакция), гаснет СВОИМ условием для каждого вида (§ 9.7), а не «любым событием». Состояние неизвестно (снимок не свежий,
 машина не прочиталась) — эпизод остаётся открытым.
 
-Виды и пороги (постоянные первую неделю; пересчёт p75 — «потом»): novaya 15 мин · ne_prinyal 10 · bez_hoda 30 (повтор с ❗ с 55) · vopros 5 · priyomka 30 · stop сразу · zabyta 24 ч ·
+Виды и пороги (постоянные первую неделю; пересчёт p75 — «потом»): novaya 15 мин · ne_prinyal 10 · bez_hoda 30 (повтор с ❗ с 55) · vopros 15 (было 5; повтор дня 23.12, решение директора 24.12) · priyomka 30 · stop сразу · zabyta 24 ч ·
 okno_ushlo 15 · razdaj 15 · prover_srok (срок ОСВОБОДИЛ) · vhod (5/10/20 мин, дальше раз в час) · zhurnal (повреждён / запись мимо команды / закрыто без приёмки) · storozh (перенос строк
 таймера-сторожа). ЖДУ до срока молчит до `до`+10 мин. Закрытая и отменённая Z молчит, пока её не вернули (ВОЗВРАТ / НОВАЯ). ПАУЗА ВЛАДЕЛЬЦА молчит.
 
@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), os.path.join(HERE, 'db'), HERE]
 import zhurnal_zadach as ZZ  # noqa: E402
 
-POROG = dict(novaya=15, ne_prinyal=10, bez_hoda=30, vopros=5, priyomka=30, zabyta=24 * 60, okno_ushlo=15, razdaj=15, zhdu_posle=10)
+POROG = dict(novaya=15, ne_prinyal=10, bez_hoda=30, vopros=15, priyomka=30, zabyta=24 * 60, okno_ushlo=15, razdaj=15, zhdu_posle=10)
 VOSKLIC_MIN = 55                      # bez_hoda: повтор с ❗
 POVTOR_MIN = 15
 POVTOR_NEDOSTAVLENO_MIN = 2
