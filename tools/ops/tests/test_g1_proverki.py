@@ -92,7 +92,7 @@ class Sh:
         a = [str(x) for x in args]
         self.calls.append((a, env, timeout, cwd))
         ok = lambda out="": subprocess.CompletedProcess(a, 0, out.encode(), b"")     # noqa: E731
-        if a[1:4] == ["exec", "app", "printenv"]:
+        if a[1:] == ["env-app"]:
             return ok(self.env_test)
         if a[1:3] == ["exec", "db"]:
             baza, sql = a[a.index("-d") + 1], a[-1]
@@ -177,17 +177,33 @@ def test_ya1_po_umolchaniyu_ryadom_s_g1_proverki():
     assert p.iskl == TE / "g1-isklyucheniya.json" and p.iskl.is_file()
 
 
-def test_env_printenv_upal(mir):
+def test_env_snimok_stenda_upal(mir):
     sh = Sh()
     sh.env_test = None
     orig = sh.__call__
 
     def upal(args, **kw):
-        if list(args)[1:4] == ["exec", "app", "printenv"]:
+        if list(args)[1:] == ["env-app"]:
             return subprocess.CompletedProcess(args, 1, b"", b"")
         return orig(args, **kw)
     ok, t = P(mir, upal).sverka_env()
     assert not ok and "не прочитан" in t
+
+
+def test_env_stenda_tem_zhe_sposobom_chto_prod_i_HOME_ne_isklyuchen(mir):
+    """HOME — не исключение: стенд снимается как прод (Config.Env, команда `env-app`), а не printenv; HOME на стенде теперь — настоящее расхождение"""
+    sh = Sh()
+    assert P(mir, sh).sverka_env()[0]
+    assert [c[0][1:] for c in sh.calls] == [["env-app"]], "один способ снимка с продом; printenv/exec не зовётся"
+    assert "HOME" not in json.loads((TE / "g1-isklyucheniya.json").read_text()).get("tolko_test", [])
+    assert "HOME" not in json.loads((TE / "g1-isklyucheniya.json").read_text()).get("prichiny", {})
+    ok, t = P(mir, Sh(env_test=ENV_TEST + "\nHOME=/root\n")).sverka_env()
+    assert not ok and "HOME" in t
+
+
+def test_stend_sh_env_app_est_i_bez_printenv():
+    s = (TE / "stend.sh").read_text()
+    assert "env-app)" in s and "{{range .Config.Env}}" in s and "printenv" not in s
 
 
 def test_shema_vremennaya_baza_sozdana_i_udalena(mir):
@@ -436,7 +452,7 @@ PROD_2312 = ("AI_PROVIDER=gateway\nCONTACT_RETENTION_DAYS=\nEXTRACT_MODEL=openai
              "LEADS_RETENTION_DAYS=\nLEADS_SMTP_PASS=p\nLEADS_SMTP_USER=u\nPARSE_PROXY_URLS=http://u:p@h:1\n"
              "PAID_DAILY_CAP_GEN=200\nPAID_DAILY_CAP_PARSE=500\nTRIAL_WORKER_TOKEN=t\n")
 TEST_2312 = ("AI_PROVIDER=gateway\nCONTACT_RETENTION_DAYS=\nEXTRACT_MODEL=openai/gpt-4o-mini\n"
-             "APP_URL=https://192.168.0.44:8443\nHOME=/root\nTRIAL_WORKER_SINGLE=1\nTRIAL_WORKER_TOKENS=dev-stend=ab\n"
+             "APP_URL=https://192.168.0.44:8443\nTRIAL_WORKER_SINGLE=1\nTRIAL_WORKER_TOKENS=dev-stend=ab\n"
              "PAID_DAILY_CAP_GEN=1\nPAID_DAILY_CAP_PARSE=1\n")
 
 

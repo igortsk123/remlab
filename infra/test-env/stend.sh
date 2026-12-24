@@ -4,6 +4,7 @@
 #   stend.sh stop         остановить (контейнеры; тома и диск остаются)
 #   stend.sh status       что запущено и какая версия
 #   stend.sh ssylka       личная ссылка владельцу на 30 дней (новая; прежняя перестаёт действовать после перезапуска Caddy)
+#   stend.sh env-app      имена и значения env app из конфигурации контейнера (docker inspect .Config.Env — как снимок прода для Г1)
 #   stend.sh sertifikat   сертификат по сроку: проба без замены, при < 20 дн. — замена и перезапуск caddy (таймер remlab-test-cert.timer, А11)
 # Окружение стенда — файл `$TEST_ENV_DIR/stend.env` (600, на диске стенда, не в репозитории): REMLAB_IMAGE (…@sha256:…), APP_VERSION, POSTGRES_PASSWORD, TEST_ACCESS_TOKEN, TEST_ACCESS_EXPIRES …
 set -euo pipefail
@@ -92,6 +93,12 @@ case "$cmd" in
     shift
     dc exec -T "$@"
     ;;
+  env-app)    # env app как его задали контейнеру (Config.Env), а не как видит процесс (тот добавляет HOME и т. п.): тот же способ, что у снимка прода (Г1)
+    [ -r "$TEST_ENV_DIR/stend.env" ] || fail "нет $TEST_ENV_DIR/stend.env"
+    cid="$(dc ps -q app)"
+    [ -n "$cid" ] || fail "контейнер app стенда не создан"
+    docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$cid"
+    ;;
   ssylka)
     set -a; . "$TEST_ENV_DIR/stend.env"; set +a
     [ -n "${TEST_ACCESS_TOKEN:-}" ] || fail "в stend.env нет TEST_ACCESS_TOKEN"
@@ -99,5 +106,5 @@ case "$cmd" in
     [ "$exp" -gt "$(date +%s)" ] || fail "срок ссылки вышел — выпустить новую (test_env_update.py --novaya-ssylka)"
     echo "${TEST_PUBLIC_URL:-https://192.168.0.44:8443}/?k=$TEST_ACCESS_TOKEN  (до $(date -d "@$exp" '+%Y-%m-%d %H:%M %Z'))"
     ;;
-  *) fail "команды: zapusk | stop | status | rabotaet | obnovit | zdorove | psql | ssylka | sertifikat";;
+  *) fail "команды: zapusk | stop | status | rabotaet | obnovit | zdorove | psql | exec | env-app | ssylka | sertifikat";;
 esac

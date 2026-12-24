@@ -123,7 +123,8 @@ class Proverki:
         return (r.stdout or b"").decode(errors="replace") if isinstance(r.stdout, (bytes, type(None))) else r.stdout
 
     def env_test(self, otkrytye=()) -> dict:
-        r = self.sh([self.stend, "exec", "app", "printenv"], timeout=60)
+        # тот же способ, что у снимка прода: Config.Env контейнера (не printenv — он добавляет HOME, HOSTNAME и пр., и исключения прятали бы способ, а не настройку)
+        r = self.sh([self.stend, "env-app"], timeout=60)
         if r.returncode:
             raise RuntimeError("env app стенда не прочитан")
         return imena(self._out(r), otkrytye)
