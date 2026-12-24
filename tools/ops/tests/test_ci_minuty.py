@@ -57,6 +57,14 @@ def test_stop_pri_pervom_krasnom():
         assert not any((s.get('name') or '').startswith('Остановить запуск') for s in jobs[imya].get('steps') or []), f'{imya}: останавливать запуск не должен'
 
 
+def test_myagkie_job_ci_status():
+    """Z122: job с `continue-on-error: true` не краснит прогон — ci_status.failed_steps их пропускает (MYAGKIE_JOB); список обязан совпадать с ci.yml."""
+    import ci_status
+    myagkie = {n for n, j in _jobs().items() if j.get('continue-on-error') is True}
+    assert myagkie == set(ci_status.MYAGKIE_JOB), f'continue-on-error в ci.yml {sorted(myagkie)} ≠ MYAGKIE_JOB в ci_status.py {sorted(ci_status.MYAGKIE_JOB)}'
+    assert myagkie <= set(BEZ_STOP), 'мягкий job не гасит запуск (BEZ_STOP)'
+
+
 def test_vse_job_razobrany():
     """Новый job — осознанно: либо тестовый (получает шаг остановки), либо в списке без остановки."""
     neizvestnye = set(_jobs()) - set(STOP_JOBY) - set(BEZ_STOP)

@@ -30,7 +30,7 @@ import tempfile
 SCOPE = ('tools/floorplan/', 'tools/scout/konveyer/', 'tools/scout/salad/', 'tools/scout/clore/', 'tools/ops/')
 HARD = ('reportUndefinedVariable', 'reportAttributeAccessIssue', 'reportCallIssue', 'reportIndexIssue', 'reportRedeclaration', 'reportPossiblyUnbound')
 NE_ZAPUSHCHEN = 75
-TEST = re.compile(r'(^|/)(tests?|__tests__)/|(^|/)test_[^/]*\.py$|_test\.py$')
+TEST = re.compile(r'(^|/)(tests?|__tests__)/|(^|/)tests?_[^/]*\.py$|_tests?\.py$|(^|/)conftest\.py$')
 HUNK = re.compile(r'^@@ -\S+ \+(\d+)(?:,(\d+))? @@', re.M)
 
 
@@ -111,12 +111,17 @@ def proverit(root: str, env=None) -> int:
     n = red = 0
     for x in d['generalDiagnostics']:
         rule = x.get('rule') or ''
+        if rule not in HARD:
+            continue
+        try:
+            line = x['range']['start']['line'] + 1       # у части диагностик («Code is too complex…») диапазона нет — пропускаем, не падаем
+        except (KeyError, TypeError):
+            continue
         f = os.path.relpath(x.get('file', ''), os.path.realpath(root)) if os.path.isabs(x.get('file', '')) else x.get('file', '')
-        line = x['range']['start']['line'] + 1
-        if rule not in HARD or f not in rows or line not in rows[f]:
+        if f not in rows or line not in rows[f]:
             continue
         n += 1
-        msg = ' '.join(x['message'].split())[:300]
+        msg = ' '.join(str(x.get('message', '')).split())[:300]
         red += rule in block
         print(f'::warning file={f},line={line},title=pyright {rule}::{esc(msg)}' if gh else f'{f}:{line}: {rule}: {msg}')
     print(f'pyright_changed: находок на изменённых строках: {n}' + (f', из них красных (PYRIGHT_BLOCK): {red}' if block else ' (мягко: код 0)'))
@@ -196,9 +201,13 @@ def selftest() -> int:
         put('tools/ops/test_b.py', 'z = q\n')
         put('tools/other/o.py', 'z = q\n')
         put('tests/floorplan/t.py', 'z = q\n')
+        put('tools/scout/salad/tests_trellis_trial.py', 'z = q\n')
+        put('tools/ops/conftest.py', 'z = q\n')
         commit('c1')
         d = [diag('tools/ops/a.py', 3, 'reportUndefinedVariable'), diag('tools/ops/a.py', 1, 'reportUndefinedVariable'), diag('tools/ops/a.py', 3, 'reportOptionalMemberAccess'),
-             diag('tools/ops/a.py', 3, 'reportArgumentType')]
+             diag('tools/ops/a.py', 3, 'reportArgumentType'),
+             {'file': os.path.join(root, 'tools/ops/a.py'), 'severity': 'error', 'message': 'Code is too complex to analyze', 'rule': 'reportCallIssue'},   # без range — не падать
+             {'file': os.path.join(root, 'tools/ops/a.py'), 'severity': 'error', 'message': 'Code is too complex to analyze'}]                          # без range и без rule
         run('на изменённой строке — показано; на старой, Optional и ArgumentType — нет; код 0 (мягко)', 0, d, ['tools/ops/a.py:3: reportUndefinedVariable', 'находок на изменённых строках: 1'],
                   ['a.py:1:', 'OptionalMemberAccess', 'ArgumentType'])
         a = args()
@@ -206,7 +215,7 @@ def selftest() -> int:
             print('FAIL в pyright ушли тесты или файлы вне области: ' + repr(a))
             fail = 1
         else:
-            print('ok   в pyright ушёл только tools/ops/a.py (без tests/, test_*.py и чужих папок)')
+            print('ok   в pyright ушёл только tools/ops/a.py (без tests/, test_*.py, tests_*.py, conftest.py и чужих папок)')
 
         run('режим CI: аннотация ::warning file=…,line=…', 0, d, ['::warning file=tools/ops/a.py,line=3,title=pyright reportUndefinedVariable::'], [], {'GITHUB_ACTIONS': 'true'})
         run('PYRIGHT_BLOCK на найденное правило → код 1', 1, d, ['красных (PYRIGHT_BLOCK): 1'], [], {'PYRIGHT_BLOCK': 'reportCallIssue, reportUndefinedVariable'})

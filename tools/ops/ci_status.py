@@ -22,6 +22,8 @@ from datetime import datetime, timezone
 API = 'https://api.github.com'
 REPO_DEFAULT = 'igortsk123/remlab'
 DECISIVE = {'success', 'failure', 'timed_out', 'startup_failure'}
+# Z122: мягкие job (в ci.yml job-уровня `continue-on-error: true`: plan-evidence, pyright, image-amd64, image-manifest) — их упавший шаг прогон не краснит, а GitHub шаг всё равно пишет «failure»; без пропуска отменённый новым пушем прогон ложно краснел. Список = такие job в ci.yml (сторож test_ci_minuty)
+MYAGKIE_JOB = {'plan-evidence', 'pyright', 'image-amd64', 'image-manifest'}
 
 
 def repo_of_remote(url: str) -> str:
@@ -96,6 +98,8 @@ def verdict(runs: list, workflow: str = 'CI gate', jobs_of=None) -> dict:
 def failed_steps(jobs: dict) -> list:
     out = []
     for j in (jobs or {}).get('jobs') or []:
+        if j.get('name') in MYAGKIE_JOB:
+            continue
         bad = [s.get('name', '?') for s in j.get('steps') or [] if s.get('conclusion') in ('failure', 'timed_out')]
         # Z117 п. А: job, чей шаг остановки погасил запуск, сам получает итог «cancelled», а упавший шаг в нём остаётся — такой job тоже красный
         if j.get('conclusion') not in ('failure', 'timed_out') and not bad:
@@ -216,6 +220,9 @@ def _selftest() -> int:
     check(v4['state'] == 'red' and v4['last']['id'] == 3 and v4['last'].get('otmenen_za_krasnyj'), 'отменённый прогон с упавшим job — красный (п. А)', v4)
     check(verdict(prog, jobs_of=sam_pogasil)['state'] == 'red' and failed_steps(sam_pogasil(3)) == ['ops: Run pytest'],
           'job с упавшим шагом, сам получивший «cancelled» от шага остановки — красный, виден шаг')
+    myagkij = lambda i: {'jobs': [{'name': 'pyright', 'conclusion': 'failure', 'steps': [{'name': 'Run python3 tools/ops/pyright_changed.py', 'conclusion': 'failure'}]},
+                                  {'name': 'gate', 'conclusion': 'cancelled', 'steps': [{'name': 'Run pnpm test', 'conclusion': 'cancelled'}]}]}
+    check(verdict(prog, jobs_of=myagkij)['state'] == 'green' and failed_steps(myagkij(3)) == [], 'мягкий job (pyright) упал, прогон отменён новым пушем — не красный (Z122)')
     check(verdict(prog, jobs_of=chistyj)['state'] == 'green', 'отменённый новым пушем (job не падал) — не решает', verdict(prog, jobs_of=chistyj))
     check(verdict(prog, jobs_of=net_otveta)['state'] == 'green' and verdict(prog)['state'] == 'green', 'API job’ов не ответил или не просили — отменённый не решает, как прежде')
     check(verdict([_run(5, 'f00d', 'cancelled', '2026-11-07T17:00:00Z', name='memory-audit')], jobs_of=krasnyj)['state'] == 'unknown', 'чужой workflow не трогаем')

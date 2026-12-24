@@ -23,6 +23,10 @@ def test_oblast():
     assert not pc.v_oblasti('tools/ops/tests/test_x.py')          # тесты — шум
     assert not pc.v_oblasti('tools/ops/test_x.py')
     assert not pc.v_oblasti('tools/scout/salad/x_test.py')
+    assert not pc.v_oblasti('tools/scout/salad/tests_trellis_trial.py')   # r11 Z122: tests_*.py — тоже тест
+    assert not pc.v_oblasti('tools/scout/salad/x_tests.py')
+    assert not pc.v_oblasti('tools/ops/conftest.py')
+    assert pc.v_oblasti('tools/scout/salad/contests.py')                   # слово «tests» внутри имени — не тест
     assert not pc.v_oblasti('tests/floorplan/test_worker.py')
     assert not pc.v_oblasti('tools/scout/viz.py')                  # вне области
     assert not pc.v_oblasti('tools/ops/x.sh')
