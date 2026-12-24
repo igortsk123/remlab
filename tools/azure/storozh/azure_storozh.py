@@ -222,16 +222,19 @@ def ceny_zhivye(http, snimok_, kesh, now):
 
 
 SCHET_KESH_S, SCHET_POVTOR_S = 120, 60     # метрики Azure Monitor запаздывают на минуту: читаем не чаще раза в 2 минуты; сбой — повтор через минуту
-# Цены Global Standard, долл. за 1 млн токенов (вход, выход), публичный прайс (r4, 24.12). Свои — в файле цен сторожа: {"gpt_1m": {"модель": [вход, выход]}}.
-# Модель не из таблицы — цена самой дорогой модели (запас, как «нет цены» у VM). Длинный контекст (вход > 200 тыс.) дороже вдвое — метрики его не различают.
-CENY_GPT_1M = {'gpt-6.3-astra': (8.0, 40.0), 'gpt-6-luna': (0.1, 0.5)}
+# Цены Global Standard, долл. за 1 млн токенов: (вход, выход, вход длинного контекста, выход длинного контекста), публичный прайс (r4, 24.12).
+# Свои — в файле цен сторожа: {"gpt_1m": {"модель": [вход, выход]}} (длинная = короткая) или [вход, выход, вход_длинный, выход_длинный].
+# Метрики Azure Monitor дают сумму токенов за интервал, а не размер каждого запроса: ступень запроса (вход > 200 тыс. — длинная) неизвестна →
+# считаем по длинной (решение директора 24.12, ❓44: недосчёт опаснее для потолка владельца). Модель не из таблицы — цена самой дорогой модели.
+CENY_GPT_1M = {'gpt-6.3-astra': (8.0, 40.0, 16.0, 60.0), 'gpt-6-luna': (0.1, 0.5, 0.2, 0.75)}
+STUPEN_NEIZVESTNA = 2        # индекс цены входа в кортеже: 2 = длинная ступень (выход — следующий)
 
 
 def _ceny_gpt(ceny_gpt):
     tab = dict(CENY_GPT_1M)
     for k, v in (ceny_gpt or {}).items():
-        if isinstance(v, (list, tuple)) and len(v) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0 for x in v):
-            tab[str(k)] = (float(v[0]), float(v[1]))
+        if isinstance(v, (list, tuple)) and len(v) in (2, 4) and all(isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0 for x in v):
+            tab[str(k)] = tuple(float(x) for x in (v if len(v) == 4 else (v[0], v[1], v[0], v[1])))
     return tab
 
 
@@ -256,9 +259,10 @@ def _tokeny_po_razv(az, uchetka_id, ot, do, shag):
 def schet_gpt(az, uchetki, now, ceny_gpt=None):
     """Расход GPT по токенам из метрик Azure Monitor × цена модели, долл. (Cost Management опаздывает на часы и отвечает в фунтах — не годится как быстрый предел).
     uchetki — ресурсы-учётки снимка (id, razv_info: имя развёртывания → модель). Возвращает {'ok','oshibka','sutki','mesyac','valyuta','po_razv','bez_ceny','na'}.
-    «Сутки» — скользящие 24 часа; «месяц» — с 1-го числа 00:00 UTC. Развёртывание, которого нет в снимке (удалено недавно), считается по самой дорогой цене."""
+    «Сутки» — скользящие 24 часа; «месяц» — с 1-го числа 00:00 UTC. Ступень запроса неизвестна → длинная цена. Развёртывание, которого нет в снимке (удалено недавно), — по имени, иначе по самой дорогой цене."""
     ceny = _ceny_gpt(ceny_gpt)
-    dorogo = (max(v[0] for v in ceny.values()), max(v[1] for v in ceny.values()))
+    i = STUPEN_NEIZVESTNA
+    dorogo = (0.0, 0.0, max(v[i] for v in ceny.values()), max(v[i + 1] for v in ceny.values()))   # индексы как у таблицы; i == 2
     now = now.astimezone(timezone.utc)
     start_mes = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     out = dict(ok=False, oshibka='', sutki=0.0, mesyac=0.0, valyuta='USD', po_razv={}, bez_ceny=[], na=now.isoformat())
@@ -272,7 +276,7 @@ def schet_gpt(az, uchetki, now, ceny_gpt=None):
                     c = dorogo
                     if imya not in out['bez_ceny']:
                         out['bez_ceny'].append(imya)
-                s = (vh * c[0] + vy * c[1]) / 1e6
+                s = (vh * c[i] + vy * c[i + 1]) / 1e6
                 out[klyuch] += s
                 out['po_razv'].setdefault(imya, {'sutki': 0.0, 'mesyac': 0.0})[klyuch] += s
     out['ok'] = True

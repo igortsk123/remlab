@@ -767,11 +767,11 @@ def test_gpt_zapros_metrik_tolko_chtenie_i_po_razvertyvaniyam(s):
 
 
 def test_gpt_sutki_vyshe_poroga_boevoj_snimaet_razvertyvanie_pishet_trevogu_i_ne_schitaet_oshibkoj(s):
-    gpt_stend(s, {ASTRA: (2_000_000, 150_000)})                                                # 16 + 6 = 22 долл.
+    gpt_stend(s, {ASTRA: (2_000_000, 150_000)})                                                # длинная цена astra: 32 + 9 = 41 долл.
     p = s.tik('boevoj')
     assert [m for m, u in s.fa.zapisi()] == ['DELETE'] and s.fa.oai[GPT_ID] == []
     z = ' '.join(s.zhurnal())
-    assert '❗ GPT: сутки 22.00 долл. ≥ 20' in z and 'снимаю развёртывания учётки remlab-openai-sc' in z and 'remlab_guard vernut-gpt' in z
+    assert '❗ GPT: сутки 41.00 долл. ≥ 20' in z and 'снимаю развёртывания учётки remlab-openai-sc' in z and 'remlab_guard vernut-gpt' in z
     assert p['schetchik'] == 0 and p['rol_snyata'] is False                                    # не ошибка контроллера: роль цела
     sn = G.sost(G.otkryt(str(s.t / 'g.sqlite')), 'gpt_snyato')
     assert sn[0]['razv'] == [dict(imya=ASTRA, model=ASTRA, versiya='2026-12-01', sku='GlobalStandard', tpm_k=1)]
@@ -780,30 +780,30 @@ def test_gpt_sutki_vyshe_poroga_boevoj_snimaet_razvertyvanie_pishet_trevogu_i_ne
 
 
 def test_gpt_cena_po_modelyam_te_zhe_tokeny_luna_ne_srabatyvaet_astra_srabatyvaet(s):
-    gpt_stend(s, {'gpt-6-luna': (2_000_000, 150_000)}, razv=('gpt-6-luna',), modeli={'gpt-6-luna': 'gpt-6-luna'})   # 0,2 + 0,075 = 0,28 долл.
+    gpt_stend(s, {'gpt-6-luna': (2_000_000, 150_000)}, razv=('gpt-6-luna',), modeli={'gpt-6-luna': 'gpt-6-luna'})   # длинная цена luna: 0,4 + 0,11 = 0,51 долл.
     s.tik('boevoj')
     assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == ['gpt-6-luna']
-    gpt_stend(s, {ASTRA: (2_000_000, 150_000)}, razv=(ASTRA,))                                  # те же токены — но astra: в 80 раз дороже
+    gpt_stend(s, {ASTRA: (2_000_000, 150_000)}, razv=(ASTRA,))                                  # те же токены — но astra: в 80 раз дороже (цены те же ступени)
     s.tik('boevoj', T0 + timedelta(minutes=5))
-    assert s.fa.oai[GPT_ID] == [] and 'сутки 22.00' in ' '.join(s.zhurnal())
+    assert s.fa.oai[GPT_ID] == [] and 'сутки 41.00' in ' '.join(s.zhurnal())
 
 
 def test_gpt_obe_modeli_v_odnoj_uchetke_summiruyutsya_po_svoim_cenam(s):
-    gpt_stend(s, {ASTRA: (1_000_000, 100_000), 'gpt-6-luna': (10_000_000, 1_000_000)}, razv=(ASTRA, 'gpt-6-luna'), modeli={'gpt-6-luna': 'gpt-6-luna'})
-    s.tik('boevoj')                                                                              # astra 8+4=12; luna 1+0,5=1,5; всего 13,5 < 20
+    gpt_stend(s, {ASTRA: (500_000, 50_000), 'gpt-6-luna': (2_000_000, 200_000)}, razv=(ASTRA, 'gpt-6-luna'), modeli={'gpt-6-luna': 'gpt-6-luna'})
+    s.tik('boevoj')                                                                              # длинные цены: astra 8+3=11; luna 0,4+0,15=0,55; всего 11,55 < 20
     assert s.fa.zapisi() == []
-    gpt_stend(s, {ASTRA: (1_500_000, 150_000), 'gpt-6-luna': (10_000_000, 1_000_000)})          # astra 12+6=18; +1,5 = 19,5 < 20
+    gpt_stend(s, {ASTRA: (800_000, 90_000), 'gpt-6-luna': (2_000_000, 200_000)})                  # astra 12,8+5,4=18,2; +0,55 = 18,75 < 20
     s.tik('boevoj', T0 + timedelta(minutes=5))
     assert s.fa.zapisi() == []
-    gpt_stend(s, {ASTRA: (1_500_000, 170_000), 'gpt-6-luna': (10_000_000, 1_000_000)})          # 12+6,8+1,5 = 20,3 ≥ 20
+    gpt_stend(s, {ASTRA: (800_000, 120_000), 'gpt-6-luna': (2_000_000, 200_000)})                 # 12,8+7,2+0,55 = 20,55 ≥ 20
     s.tik('boevoj', T0 + timedelta(minutes=10))
-    assert s.fa.oai[GPT_ID] == [] and 'сутки 20.30' in ' '.join(s.zhurnal())
+    assert s.fa.oai[GPT_ID] == [] and 'сутки 20.55' in ' '.join(s.zhurnal())
 
 
 def test_gpt_razvertyvanie_ne_iz_tablicy_cen_schitaetsya_po_samoj_dorogoj(s):
     gpt_stend(s, {'mystery': (2_000_000, 150_000)}, razv=('mystery',), modeli={'mystery': 'mystery-model'})
     s.tik('boevoj')
-    assert s.fa.oai[GPT_ID] == [] and 'сутки 22.00' in ' '.join(s.zhurnal())                   # цена astra — запас
+    assert s.fa.oai[GPT_ID] == [] and 'сутки 41.00' in ' '.join(s.zhurnal())                   # цена astra — запас
 
 
 def test_gpt_imya_s_luna_iz_snyatogo_razvertyvaniya_idet_po_cene_luna():
@@ -813,14 +813,14 @@ def test_gpt_imya_s_luna_iz_snyatogo_razvertyvaniya_idet_po_cene_luna():
             return {'value': [dict(name=dict(value=n), timeseries=[dict(metadatavalues=[dict(name=dict(value='ModelDeploymentName'), value='test-udalenie-luna')],
                                                                      data=[dict(total=v)])]) for n, v in (('ProcessedPromptTokens', 10_000_000.0), ('GeneratedTokens', 0.0))]}
     d = AZ.schet_gpt(Az(), [dict(id=GPT_ID, razv_info=[])], T0)                                 # развёртывания уже нет в снимке, имя — по подстроке «luna»
-    assert ceny and d['ok'] and d['sutki'] == pytest.approx(1.0) and d['bez_ceny'] == [] and d['po_razv']['test-udalenie-luna']['sutki'] == pytest.approx(1.0)
+    assert ceny and d['ok'] and d['sutki'] == pytest.approx(2.0) and d['bez_ceny'] == [] and d['po_razv']['test-udalenie-luna']['sutki'] == pytest.approx(2.0)
 
 
 def test_gpt_mesyac_vyshe_potolka_snimaet_a_sutki_malo(s):
     gpt_stend(s, {ASTRA: (10_000, 1_000)}, mes={ASTRA: (1_000_000, 100_000)}, porogi={'potolki_gpt': 10})     # месяц 8+4 = 12 ≥ 10
     s.tik('boevoj')
     z = [x for x in s.zhurnal() if '❗ GPT' in x][0]
-    assert s.fa.oai[GPT_ID] == [] and 'месяц 12.00 долл. ≥ 10' in z and 'сутки' not in z
+    assert s.fa.oai[GPT_ID] == [] and 'месяц 22.00 долл. ≥ 10' in z and 'сутки' not in z
 
 
 def test_gpt_proba_na_poroge_0_01_v_kopii_porogov_chitat_ne_snimaet_nastoyashchee(s):
@@ -828,7 +828,7 @@ def test_gpt_proba_na_poroge_0_01_v_kopii_porogov_chitat_ne_snimaet_nastoyashche
     s.tik('chitat')
     assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == [ASTRA]                                   # чтение: «сняла бы», Azure не тронут
     z = ' '.join(s.zhurnal())
-    assert 'сняла бы развёртывания' in z and 'сутки 0.02 долл. ≥ 0.01' in z and 'месяц 0.02 долл. ≥ 0.01' in z
+    assert 'сняла бы развёртывания' in z and 'сутки 0.03 долл. ≥ 0.01' in z and 'месяц 0.03 долл. ≥ 0.01' in z
     s.tik('proba', T0 + timedelta(minutes=30))
     assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == [ASTRA]
 
@@ -851,7 +851,7 @@ def test_vernut_gpt_pechataet_chto_vernut_pauza_sutochnogo_a_mesyachnyj_ne_snima
     p['potolki']['gpt'] = 10
     s.porogi.write_text(json.dumps(p))
     s.tik('boevoj', T0 + timedelta(minutes=60))
-    assert s.fa.oai[GPT_ID] == [] and 'месяц 22.00' in ' '.join(s.zhurnal())                    # месячный паузой не снимается
+    assert s.fa.oai[GPT_ID] == [] and 'месяц 41.00' in ' '.join(s.zhurnal())                    # месячный паузой не снимается
     assert G.sost(G.otkryt(str(s.t / 'g.sqlite')), 'gpt_snyato')[0]['razv']
     capsys.readouterr()
     G.main(argv)
@@ -884,3 +884,14 @@ def test_gpt_metriki_bez_imeni_razvertyvaniya_oshibka_a_ne_nol():
             return {'value': [dict(name=dict(value='ProcessedPromptTokens'), timeseries=[dict(metadatavalues=[], data=[dict(total=5)])])]}
     with pytest.raises(AZ.Oshibka):
         AZ.schet_gpt(Az(), [dict(id=GPT_ID, razv_info=[])], T0)
+
+
+def test_gpt_stupen_zaprosa_neizvestna_schitaem_po_dlinnoj_a_svoya_cena_iz_dvuh_chisel_odna_na_obe_stupeni():
+    class Az:
+        def get(self, put):
+            return {"value": [dict(name=dict(value=n), timeseries=[dict(metadatavalues=[dict(name=dict(value="ModelDeploymentName"), value=ASTRA)], data=[dict(total=v)])]) for n, v in (("ProcessedPromptTokens", 1_000_000.0), ("GeneratedTokens", 1_000_000.0))]}
+    u = [dict(id=GPT_ID, razv_info=[dict(imya=ASTRA, model=ASTRA)])]
+    assert AZ.schet_gpt(Az(), u, T0)["sutki"] == pytest.approx(16 + 60)                                # не 8 + 40: длинная ступень
+    assert AZ.schet_gpt(Az(), u, T0, {ASTRA: [1, 2]})["sutki"] == pytest.approx(3)                      # две цифры — на обе ступени
+    assert AZ.schet_gpt(Az(), u, T0, {ASTRA: [1, 2, 3, 4]})["sutki"] == pytest.approx(7)                # четыре — длинная: вход 3, выход 4
+    assert AZ.schet_gpt(Az(), u, T0, {ASTRA: [-1, 2]})["sutki"] == pytest.approx(76)                    # плохая цена в файле — таблица по умолчанию

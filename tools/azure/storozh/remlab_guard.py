@@ -515,8 +515,9 @@ def main(argv=None, http=None):
             sost_zapisat(c, 'gpt_pauza_do', do.isoformat())
             sost_zapisat(c, 'gpt_snyato', [])
             print(json.dumps(dict(pauza_sutochnogo_poroga_do=do.isoformat(), snyato=snyato, kak_vernut=(
-                'сторож развёртывания сам не создаёт (у его ключа нет права записи): создайте их заново по списку «snyato» (лист создания учётки r4, '
-                'sozdat-openai.py, или портал Azure). Месячный порог паузой не снимается: если месячный расход ≥ порога, сначала поднимите потолок gpt '
+                'сторож развёртывания сам не создаёт (у его ключа нет права записи): создайте их заново по списку «snyato» (лист r4 '
+                'sozdat-openai.sh: OAI_MODEL=<модель> OAI_DEPL=<имя> OAI_TPM_K=<тыс. токенов в минуту> bash sozdat-openai.sh sozdat --da; '
+                'версии: astra 2026-12-11, luna 2026-09-22; или портал Azure). Месячный порог паузой не снимается: если месячный расход ≥ порога, сначала поднимите потолок gpt '
                 'в файле порогов (бот, экран «Пороги»).')), ensure_ascii=False))
             return 0
         if x.azure and chitat_rezhim(x.rezhim_fajl) != 'proba':
