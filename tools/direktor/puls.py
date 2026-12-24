@@ -27,7 +27,8 @@ VIDY = {'obhod': 'дневной обход', 'noch': 'ночной обход',
 BEZ_DUBLEY = ('obhod', 'noch')          # утро и свод памяти редкие — встают в очередь, а не пропадают
 BUFER = 'remlab-puls'
 OCHERED = 5
-KODY = {3: 'в окне открыт выбор или запрос разрешения', 4: 'окна нет в tmux', OCHERED: 'прошлое сообщение ещё ждёт в очереди'}
+ZAMOK = 6
+KODY = {3: 'в окне открыт выбор или запрос разрешения', 4: 'окна нет в tmux', OCHERED: 'прошлое сообщение ещё ждёт в очереди', ZAMOK: 'вставка в это окно занята другим текстом больше минуты'}
 
 
 def tekst(vid: str, papka: str = HERE) -> str:
@@ -53,8 +54,10 @@ def skript(okno: str, vid: str, proba: bool = False, shapka: str | None = None, 
     if shapka is None:
         shapka = f'[пульс с pakardev · {VIDY[vid]}] Выполни текст ниже. '
     klavishi = f'tmux send-keys -t "$p" -l {shlex.quote(shapka)} && ' if shapka else ''   # '' — строка сама несёт свою метку
-    return s + (f'tmux load-buffer -b {BUFER} - && {klavishi}'
-                f'tmux paste-buffer -p -d -b {BUFER} -t "$p" && sleep 2 && tmux send-keys -t "$p" Enter')
+    # свой буфер на каждую отправку и замок на панель (24.12, советник A16): два параллельных текста не вставляют друг друга и не теряются; замок ждёт ≤60 с (код 6)
+    return s + (f'b={BUFER}-$$; l=/tmp/{BUFER}-$(printf %s "$p" | tr -c "A-Za-z0-9" _).lock; '
+                f'( flock -w 60 9 || exit {ZAMOK}; tmux load-buffer -b "$b" - && {klavishi}'
+                f'tmux paste-buffer -p -d -b "$b" -t "$p" && sleep 2 && tmux send-keys -t "$p" Enter ) 9>"$l"')
 
 
 def komanda(mashina: str, sh: str) -> list[str]:
