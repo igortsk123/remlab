@@ -55,6 +55,7 @@ remlab — бесплатная платформа «планировка → 3D
 | Дизайн демо в Фигме | `core/design-figma.md` | `completed_plans/design-01-figma-export.md` |
 | Состав гостиной — роли и пригодность | `core/lr-checklist.md` | `domain/living-room-checklist.md` |
 | Опрос на /demo | `core/onboarding-quiz.md` | `domain/onboarding-quiz.md` |
+| UI/UX экранов remlab — что проверять при рисовании и приёмке (сводка; правила с кодами и ссылками — в tier2) | `core/ux-baza.md` | `domain/ux-baza.md` |
 <!-- GENERATED:decision-tree END -->
 
 ## Always-on и «что сейчас»
