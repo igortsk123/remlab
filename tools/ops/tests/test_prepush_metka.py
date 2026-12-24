@@ -331,6 +331,43 @@ def test_P9_unsigned_forged_mark_passes_known_limit(st):
     assert 'повторно не гоняю' in h.stdout, h.stdout
 
 
+# ───── три теста на мутации, которые пережили приёмку r4 (priemka-r4-metka-2.md: M10, M12+M14, M18) ─────
+
+@pytest.mark.parametrize('delta', [10 ** 6, 3600, 120])
+def test_future_time_is_refused(tmp_path, monkeypatch, delta):
+    """M10: метка с временем в будущем (дальше минутного допуска на часы) живёт вечно — «возраст» отрицательный и никогда не больше 6 ч. Отказ."""
+    monkeypatch.setenv('PREPUSH_METKA_DIR', str(tmp_path))
+    head, base, fl = 'a' * 40, 'b' * 40, ['a.txt']
+    line = f'refs/heads/main {head} refs/heads/main {base}'
+    (tmp_path / f'{head}-{base}.json').write_text(mark_body(head, base, fl, t=int(time.time()) + delta))
+    assert pc.metka_ok([line], fl) == ''
+    (tmp_path / f'{head}-{base}.json').write_text(mark_body(head, base, fl, t=int(time.time()) + 10))
+    assert pc.metka_ok([line], fl) != '', 'контроль: расхождение часов до минуты метку не портит'
+
+
+def test_hook_run_leaves_no_mark(st):
+    """M12+M14: прогон ПО ХУКУ метки не пишет. Хук проверил local_sha из протокола, а метка снималась бы с HEAD и origin/main копии — они могут быть другими.
+    Защит две (`not protokol` и `not from_git_hook`), по одной они равнозначны — тест ловит снятие обеих."""
+    h = st.hook()                                                      # метки нет → хук гонит всё, прогон чистый
+    assert h.returncode == 0 and st.runs() == 1 and 'проверок CI по ним' in h.stdout, h.stdout
+    assert st.marks() == [], 'ДЫРА: прогон по хуку оставил метку'
+    h = subprocess.run([sys.executable, str(SCRIPT), '--stdin-refs', '--budget', '60'], cwd=st.repo, env=st.env,
+                       input=f'refs/heads/main {st.head} refs/heads/main {st.base}\n', capture_output=True, text=True, timeout=300)
+    assert h.returncode == 0 and st.marks() == [], 'ДЫРА: прогон с --stdin-refs оставил метку'
+
+
+def test_e2e_failure_leaves_no_mark(st, monkeypatch, capsys):
+    """M18: быстрые проверки чисты, но затребованный --e2e упал (rc≠0) — метки нет. e2e подменён (docker не нужен); контроль — зелёный e2e метку оставляет."""
+    for k in ('PREPUSH_STATE', 'PREPUSH_METKA_DIR', 'PREPUSH_NO_MEMORY'):
+        monkeypatch.setenv(k, st.env[k])
+    seen = []
+    monkeypatch.setattr(pc, 'e2e_cherez_ochered', lambda root, specs: seen.append(specs) or 1)
+    argv = ['--budget', '60', '--root', str(st.repo), '--e2e', '--e2e-spec', 'e2e/x.spec.ts']
+    assert pc.main(argv) == 1 and seen == [['e2e/x.spec.ts']] and st.marks() == [], capsys.readouterr().out
+    monkeypatch.setattr(pc, 'e2e_cherez_ochered', lambda root, specs: seen.append(specs) or 0)
+    assert pc.main(argv) == 0 and len(seen) == 2 and len(st.marks()) == 1, 'контроль: зелёный e2e — метка есть'
+
+
 def test_P10_mark_is_written_after_e2e_in_code():
     """Метку пишем после e2e (r4, замечание): в тексте main() вызов metka_put позже вызова e2e_cherez_ochered."""
     src = Path(pc.__file__).read_text(encoding='utf-8')
