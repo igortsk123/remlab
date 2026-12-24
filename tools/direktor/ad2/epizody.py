@@ -341,6 +341,32 @@ def narusheniya_zhurnala(d, ev, plohoj):
     return [b for b in bad] + ([dict(n=0, chto=f'журнал повреждён: {plohoj}')] if plohoj and not any('повреждён' in b['chto'] for b in bad) else [])
 
 
+MAX_GRUPP = 10          # в одной строке директору — не больше стольких групп «тип × кол-во»
+V_GRUPPE = 4            # номеров эпизодов в группе; остальные — «и ещё N»
+POLNYH = 3              # эпизодов одного типа до этого числа идут полными строками, больше — «тип × N»
+
+
+def stroki_gruppy(eps, now):
+    """Эпизоды → части строки директору: по типу (`vid`), крупные группы первыми; один эпизод — его полная строка, несколько — «тип × N: E…, E…»; групп не больше MAX_GRUPP."""
+    po = {}
+    for e in eps:
+        po.setdefault(e['vid'], []).append(e)
+    gr = sorted(po.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    out, skryto = [], 0
+    for vid, es in gr:
+        if len(es) <= POLNYH:                                             # немного — полными строками (как раньше); уже показанный, у которого вырос порог, — «E… 5→15 мин»
+            chasti = [f'[{eid(e["klyuch"])}] порог {e["porog_otpr"]}→{e["porog"]} мин' if e['otpravok'] and e['porog_otpr'] else stroka_ep(e, now) for e in es]
+        else:                                                             # много одного типа — «тип × N» с номерами первых
+            chasti = [f'{vid} × {len(es)}: ' + ', '.join(f'[{eid(e["klyuch"])}]' for e in es[:V_GRUPPE]) + (f' и ещё {len(es) - V_GRUPPE}' if len(es) > V_GRUPPE else '')]
+        if len(out) + len(chasti) <= MAX_GRUPP:
+            out += chasti
+        else:
+            skryto += len(es)
+    if skryto:
+        out.append(f'ещё {skryto} (все — zadacha epizody)')
+    return out
+
+
 def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None):
     """Один проход. c — открытая база рабочих (транзакцию ведёт вызывающий). → dict(novyh, ushlo, otpravleno, nedostavleno, strok_directoru, sluzhebnoe)."""
     zagruzit(c)
@@ -387,16 +413,22 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
             ok = (now - t_(ep['posl_popytka'])).total_seconds() >= POVTOR_NEDOSTAVLENO_MIN * 60
         elif not ep['otpravok']:
             ok = True
-        elif ep['vid'] == 'vhod' and ep['porog']:                            # слова владельца без решения: порог 5/10/20 мин, дальше раз в час — не раз в 15 мин
-            ok = ep['porog'] > (ep['porog_otpr'] or 0)
-        else:
-            ok = (now - t_(ep['posl_otpravka'])).total_seconds() >= POVTOR_MIN * 60
+        else:                                                                # уже показанное не повторяем, пока не сменилось (24.12, приёмка vkl: один и тот же список каждые 4 мин):
+            ok = bool(ep['porog']) and ep['porog'] > (ep['porog_otpr'] or 0)     # вырос порог (5→15 мин) — одной строкой; иначе молчим (60 мин без квитанции — в утреннюю сводку)
+            sent = t_(ep['posl_otpravka']) if ep['posl_otpravka'] else None
+            if sent and ep['kvit_vid'] == 'zhdat' and ep['otlozhen_do'] and now >= t_(ep['otlozhen_do']) and sent < t_(ep['otlozhen_do']):
+                ok = True                                                    # срок «жду» вышел — один раз сказать снова
+            if sent and ep['vid'] == 'bez_hoda' and minut(now, ep['start_ts']) >= VOSKLIC_MIN and sent < t_(ep['start_ts']) + timedelta(minutes=VOSKLIC_MIN):
+                ok = True                                                    # с 55 мин простоя — один раз с восклицанием
         if ok:
             k_otpravke.append(ep)
     otchet = dict(novyh=len(nov), ushlo=len(uhod), otkryto=len(otkr), k_otpravke=len(k_otpravke), otpravleno=0, nedostavleno=0, stroka=None)
     if k_otpravke:
-        v_stroke = [e for e in otkr if e['kvit_vid'] != 'dal' and not (e['otlozhen_do'] and now < t_(e['otlozhen_do']))]       # отложенное квитанцией молчит до срока — и в общей строке тоже
-        msg = '[будильник журнала → директор] ' + now.strftime('%H:%M') + f' UTC · открыто {len(otkr)}: ' + ' | '.join(stroka_ep(e, now) for e in v_stroke)
+        # В строке — только то, что пора сказать (k_otpravke: новое и повторы в срок; отложенное квитанцией молчит до срока), по типам «тип × кол-во», не больше MAX_GRUPP групп
+        # (24.12, первый пинок при vkl: «открыто 579» одной строкой со всей историей; весь список — `zadacha epizody`)
+        novyh = sum(1 for e in k_otpravke if not e['otpravok'] or e['nedostavleno'])
+        msg = ('[будильник журнала → директор] ' + now.strftime('%H:%M') + f' UTC · новых {novyh}' + (f', повторов {len(k_otpravke) - novyh}' if len(k_otpravke) > novyh else '')
+               + f', открыто всего {len(otkr)}: ' + ' | '.join(stroki_gruppy(k_otpravke, now)))
         msg += ' · квитанция: zadacha kvit <E…> dal <поручение> | zhdat <UTC> | zakryt'
         otchet['stroka'] = msg
         if rezh == 'ten':

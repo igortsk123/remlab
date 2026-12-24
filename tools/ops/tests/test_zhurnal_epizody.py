@@ -123,11 +123,13 @@ def test_bez_hoda_30_min_повтор_15_воскл_55_и_гаснет_ходо�
     r = h.shag(m(31))
     assert r['novyh'] == 1 and len(h.sent) == 1 and 'нет хода 31 мин' in h.sent[0] and '❗' not in h.sent[0]
     h.shag(m(33))
-    assert len(h.sent) == 1                                                            # повтор — не раньше 15 мин
+    assert len(h.sent) == 1                                                            # уже показанное не повторяем (24.12, приёмка vkl)
     h.shag(m(47))
-    assert len(h.sent) == 2
+    assert len(h.sent) == 1                                                            # и через 15 мин — тихо: раз в 15 мин тот же список был шумом
     h.shag(m(62))
-    assert len(h.sent) == 3 and '❗' in h.sent[2]                                       # с 55 мин — с восклицанием
+    assert len(h.sent) == 2 and '❗' in h.sent[1]                                       # с 55 мин простоя — один раз с восклицанием
+    h.shag(m(80))
+    assert len(h.sent) == 2
     h.rab('hod', W, m(63), tekst='сделал шаг 1')
     r = h.shag(m(64))
     assert r['ushlo'] == 1 and h.eps(sost='otkryt') == []
@@ -853,9 +855,9 @@ def test_отложенный_квитанцией_эпизод_не_идёт_в
     h.shag(m(26))                                                                      # Z2 созрела, Z1 отложена до 03:00
     assert 'Z2' in h.sent[-1] and 'Z1 ' not in h.sent[-1]                              # молчим до срока и в общей строке тоже
     h.shag(m(26 + 15))
-    assert len(h.sent) == 3 and 'Z1 ' not in h.sent[-1]                                # повтор по Z2 — и снова без Z1
-    h.shag(m(125))                                                                     # срок отсрочки вышел — Z1 возвращается в строку
-    assert 'Z1 ' in h.sent[-1]
+    assert len(h.sent) == 2                                                            # Z2 уже показана — не повторяем; Z1 отложена
+    h.shag(m(125))                                                                     # срок отсрочки вышел — Z1 возвращается в строку, один раз
+    assert len(h.sent) == 3 and 'Z1 ' in h.sent[-1] and 'Z2' not in h.sent[-1]
 
 
 def test_журнал_повреждён_квитанция_zakryt_не_гасит_живое_нарушение(h):
@@ -1389,3 +1391,21 @@ def test_bin_zadacha_копия_вне_репо_берёт_репозитори�
     assert r.returncode == 0 and 'Traceback' not in r.stderr, r.stderr[-400:]
     r = zapusk(h, 'epizody', '--dt', DT, bin_=str(kopiya), REMLAB_REPO=str(tmp_path / 'нет-репо'), HOME=str(tmp_path))
     assert r.returncode != 0 and 'REMLAB_REPO' in (r.stderr + r.stdout) and 'Traceback' not in r.stderr          # нет репозитория — понятный отказ
+
+
+def test_пинок_много_одного_типа_схлопывается_в_тип_на_число_и_без_повторов(h):
+    for i in range(1, 7):
+        h.D('novaya', f'Z{i}', T0, tekst=f'проба {i}')
+    h.shag(m(16))
+    assert len(h.sent) == 1 and "novaya × 6" in h.sent[0] and h.sent[0].count("[E") == 4 and "и ещё 2" in h.sent[0] and "новых 6" in h.sent[0]      # не 6 строк, а «тип × число»
+    for mn in (20, 31, 46, 80):
+        h.shag(m(mn))
+    assert len(h.sent) == 1                                                            # показанное не повторяется, пока не сменилось
+
+
+def test_строк_в_пинке_не_больше_десяти_и_порог_вырос_одной_строкой(h):
+    eps = [dict(vid=f'v{i}', klyuch=f'k{i}|vkl', tekst=f'тип {i}', start_ts='2026-12-24T01:00:00Z', otpravok=0, porog_otpr=None, porog=None) for i in range(13)]
+    chasti = E.stroki_gruppy(eps, T0)
+    assert len(chasti) == E.MAX_GRUPP + 1 and chasti[-1].startswith("ещё 3 ")        # десять строк и хвост «ещё N»
+    ep = dict(vid='vhod', klyuch='vhod|x|vkl', tekst='ждёт 15 мин', start_ts='2026-12-24T01:00:00Z', otpravok=1, porog_otpr=5, porog=15)
+    assert E.stroki_gruppy([ep], T0) == [f"[{E.eid(ep["klyuch"])}] порог 5→15 мин"]
