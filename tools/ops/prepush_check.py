@@ -1488,7 +1488,7 @@ jobs:
       PSQL_CMD: psql -h localhost -U remlab -d remlab -q
     steps:
       - run: bash tools/ops/db_init.sh
-      - run: python tools/scout/m2.py --selftest
+      - run: python tools/ops/db_obychny.py --selftest
   baza-step:
     steps:
       - run: bash tools/ops/db_init2.sh
@@ -1497,6 +1497,9 @@ jobs:
       - run: python tools/ops/db_py.py
         env:
           PSQL_CMD: psql -h localhost
+  baza-cmd:
+    steps:
+      - run: PSQL_CMD="psql -h localhost" bash tools/ops/db_init3.sh
   other:
     steps:
       - run: python -m pytest tools/pl2/test_x.py tools/pl2/test_y.py -q -p no:cacheprovider
@@ -1507,6 +1510,8 @@ jobs:
         'tools/ops/db_init.sh': '# зовётся из infra/deploy.sh\n: "${PSQL_CMD:?PSQL_CMD не задан}"\neval "$PSQL_CMD" < /dev/null\n',
         'tools/ops/db_init2.sh': '# зовётся из infra/deploy.sh\n: "${PSQL_CMD:?PSQL_CMD не задан}"\neval "$PSQL_CMD" < /dev/null\n',
         'tools/ops/db_py.py': 'import os\nos.environ["PSQL_CMD"]\n',
+        'tools/ops/db_init3.sh': '# зовётся с PSQL_CMD в самой команде шага\n: "${PSQL_CMD:?PSQL_CMD не задан}"\neval "$PSQL_CMD" < /dev/null\n',
+        'tools/ops/db_obychny.py': 'print("базу не просит")\n',                 # обычный шаг job с PSQL_CMD: своя команда, не дубль чужого шага (иначе отбор повторов прятал бы её)
         'infra/deploy.sh': 'bash tools/ops/db_init.sh\nbash tools/ops/db_init2.sh\n',
         'tools/pl/tests/__init__.py': '',
         'tools/pl/tests/test_hash.py': 'FILES = {"tools/scout/rules/pt.json": "abc"}\n',          # упоминает файл правил (как эталон хеша спальни)
@@ -1621,10 +1626,15 @@ jobs:
     check('bash -n tools/ops/db_init.sh' in cmds and 'bash -n tools/ops/db_init2.sh' in cmds and 'bash tools/ops/db_init.sh' not in cmds and 'bash tools/ops/db_init2.sh' not in cmds,
           'база: `bash x.sh` с PSQL_CMD (в env job и в env шага) → `bash -n x.sh`, не запуск без базы', cmds)
     bu = {u['cmd']: u for u in units if u.get('baza')}
-    check(set(bu) == {'bash -n tools/ops/db_init.sh', 'bash -n tools/ops/db_init2.sh', 'python tools/ops/db_py.py'} and not bu['bash -n tools/ops/db_init.sh']['slow']
-          and bu['python tools/ops/db_py.py']['slow'], 'база: скрипт — локальный `bash -n`; прочая команда с PSQL_CMD — «медленная» (CI), как docker/pnpm', sorted(bu))
-    check('python tools/scout/m2.py --selftest' in cmds and not any(u.get('baza') for u in units if u['cmd'] == 'python tools/scout/m2.py --selftest'),
-          '(−) база: в job с PSQL_CMD обычный шаг (не `bash x.sh`) базу не просит — прежнее поведение', cmds)
+    v_komande = 'PSQL_CMD="psql -h localhost" bash tools/ops/db_init3.sh'
+    check(set(bu) == {'bash -n tools/ops/db_init.sh', 'bash -n tools/ops/db_init2.sh', 'python tools/ops/db_py.py', v_komande} and not bu['bash -n tools/ops/db_init.sh']['slow']
+          and bu['python tools/ops/db_py.py']['slow'] and bu[v_komande]['slow'],
+          'база: скрипт — локальный `bash -n`; прочая команда с PSQL_CMD (в env шага или в самой команде) — «медленная» (CI), как docker/pnpm', sorted(bu))
+    ob = [u for u in units if u['cmd'] == 'python tools/ops/db_obychny.py --selftest']
+    check(len(ob) == 1 and not ob[0].get('baza') and not ob[0]['slow'],
+          '(−) база: в job с PSQL_CMD обычный шаг (не `bash x.sh`, своя команда) базу не просит и идёт локально — прежнее поведение', ob)
+    s = pick(['tools/ops/db_obychny.py'])
+    check(s == ['python tools/ops/db_obychny.py --selftest'], '(−) база: правка обычного скрипта job с PSQL_CMD — prepush его гонит, как раньше', s)
     s = pick(['infra/deploy.sh'])
     check(s == ['bash -n tools/ops/db_init.sh', 'bash -n tools/ops/db_init2.sh'], 'база: правка скрипта, который зовёт db_init.sh → его `bash -n`, не запуск', s)
     s = pick(['tools/ops/db_py.py'])
