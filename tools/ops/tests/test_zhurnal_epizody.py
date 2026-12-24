@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -914,7 +915,7 @@ def test_журнал_повторный_шаг_не_плодит_эпизоды
 def test_перенос_сторожа_эпизоды_курсор_и_суточная_граница(h, tmp_path):
     zh = str(tmp_path / 'storozh.jsonl')
     with open(zh, 'w', encoding='utf-8') as f:
-        f.write(json.dumps(dict(ts='2026-12-24T00:50:00Z', stroki=['common · рабочий 2 ждёт директора 5 мин — порог 5 мин', 'алерт два'])) + '\n')
+        f.write(json.dumps(dict(ts='2026-12-24T00:50:00Z', stroki=['common · рабочий 2 не видно (экран/статус)', 'алерт два'])) + '\n')
         f.write(json.dumps(dict(ts='2026-12-22T00:00:00Z', stroki=['старая строка']), ensure_ascii=False) + '\n')           # старше суток — не берём
         f.write('мусор не json\n')
     with h.c:
@@ -929,8 +930,10 @@ def test_перенос_сторожа_эпизоды_курсор_и_суточ
     r = h.shag(m(5))
     assert len(h.sent) == 1 and h.sent[0].count('сторож') == 3 and 'алерт два' in h.sent[0]
     with h.c:
-        E.pogasit_storozh(h.c, m(5 + 61))
-    assert h.eps(sost='otkryt') == []                                                  # строка таймера — событие: через 60 мин гаснет
+        E.pogasit_storozh(h.c, m(6))
+        assert len(h.eps(sost='otkryt')) == 3                                          # строка только что была — состояние живо
+        E.pogasit_storozh(h.c, m(400))
+    assert h.eps(sost='otkryt') == []                                                  # не повторялась больше 75 мин — состояние ушло, гаснет
 
 
 def _storozh_fajl(tmp_path, *stroki):
@@ -1435,7 +1438,8 @@ def test_воскл_55_мин_не_теряется_в_группе_тип_на_
 def test_команда_квитанции_из_пинка_существует_по_указанному_пути(h):
     h.D("novaya", "Z1", T0, tekst="проба")
     h.shag(m(16))
-    assert len(h.sent) == 1 and E.KVIT_PODSKAZKA in h.sent[0]
+    assert len(h.sent) == 1 and re.search(r'zadacha kvit E[0-9a-f]{5,6} dal', h.sent[0]) and '<E…>' not in h.sent[0].split('квитанция:')[1].split(' · ')[0]      # номер настоящий, не заготовка
+    assert E.KVIT_PODSKAZKA.split('<E…>')[1] in h.sent[0]
     put = E.KVIT_PODSKAZKA.split()[1]                                  # «tools/direktor/bin/zadacha» — от корня проекта; голого «zadacha» в PATH нет
     assert put.startswith("tools/") and os.path.isfile(os.path.join(REPO, put)) and "--dt @" in E.KVIT_PODSKAZKA
     assert "квитанция: zadacha" not in h.sent[0]
@@ -1464,3 +1468,31 @@ def test_пинок_со_словом_владельца_даёт_команду
     h.D("novaya", "Z9", m(7), tekst="проба")
     h.shag(m(30))
     assert len(h.sent) == 2 and "ne-zadacha" not in h.sent[1]
+
+
+def test_сторож_одно_состояние_три_часа_один_эпизод_а_свои_виды_не_переносятся(h, tmp_path):
+    zh = str(tmp_path / 'storozh.jsonl')
+    with open(zh, 'w', encoding='utf-8') as f:
+        for k in range(4):                                                              # сторож повторяет раз в час: 00:50, 01:50, 02:50, 03:50
+            f.write(json.dumps(dict(ts=f'2026-12-24T0{k}:50:00Z', stroki=[
+                f'common · рабочий 4 — не видно (экран/статус) (Z101) · сторож 0{k}:50',
+                f'common · рабочий 3 простаивает {30 + 60 * k} мин (Z76) — порог {30 + 60 * k} мин',                # свой эпизод razdaj
+                f'common · рабочий 2 ждёт директора {5 + 60 * k} мин — порог {5 + 60 * k} мин',                    # свой эпизод vopros
+                f'владелец ждёт ответа {5 + k} мин (common/tg-remlab/5209@628000) — порог 5 мин',                # свой эпизод vhod
+                f'справка: бывают задачи без кода {k}',
+                f'common · рабочий 8 (Z101): {3 + k} ч без удавшегося коммита (с последнего), окно в ходе'], ), ensure_ascii=False) + '\n')
+    with h.c:
+        assert E.perenos_storozha(h.c, zh, m(1), 'vkl') == 1
+    es = h.eps('storozh')
+    assert len(es) == 1 and 'не видно' in es[0]['tekst'] and es[0]['sostoyanie'] == 'otkryt'      # четыре часа одного состояния = один эпизод, свои виды и справка не переносятся
+    with h.c:
+        E.pogasit_storozh(h.c, m(1))
+    assert len(h.eps(sost='otkryt')) == 1                                              # повторялось — живо
+    with h.c:
+        E.pogasit_storozh(h.c, m(1 + 24 * 60))                                         # через сутки молчания сторожа состояние погашено
+    assert h.eps(sost='otkryt') == []
+    with open(zh, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(dict(ts='2026-12-24T05:50:00Z', stroki=['common · рабочий 4 — не видно (экран/статус) (Z101) · сторож 05:50']), ensure_ascii=False) + '\n')
+    with h.c:
+        assert E.perenos_storozha(h.c, zh, m(2), 'vkl') == 1                           # вернулось после погашения — новый эпизод
+    assert len(h.eps('storozh')) == 2

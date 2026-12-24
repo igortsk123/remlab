@@ -38,6 +38,7 @@ KVIT_DAL_MIN = 10
 KVIT_ZHDAT_MAKS = 2
 KVIT_ZHDAT_CH = 4
 BEZ_KVITANCII_MIN = 60
+STOROZH_ZHIV_MIN = 75                 # состояние сторожа живо, пока строка о нём повторяется (сторож повторяет раз в 60 мин); не повторилась 75 мин — состояние ушло
 VHOD_OPROS_MIN = 5                    # журналы владельца по ssh — не чаще
 SVEZHO_SNIMOK_MIN = 2                 # «свободное окно»: снимок моложе
 SVEZHO_MASHINY_MIN = 5
@@ -442,7 +443,7 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
         novyh = sum(1 for e in k_otpravke if not e['otpravok'] or e['nedostavleno'])
         msg = ('[будильник журнала → директор] ' + now.strftime('%H:%M') + f' UTC · новых {novyh}' + (f', повторов {len(k_otpravke) - novyh}' if len(k_otpravke) > novyh else '')
                + f', открыто всего {len(otkr)}: ' + ' | '.join(stroki_gruppy(k_otpravke, now)))
-        msg += ' · квитанция: ' + KVIT_PODSKAZKA
+        msg += ' · квитанция: ' + KVIT_PODSKAZKA.replace('<E…>', eid(k_otpravke[0]['klyuch']))          # готовая команда с настоящим номером первого эпизода пинка
         if any(e['vid'] == 'vhod' for e in k_otpravke):
             msg += ' · слово владельца — ' + NZ_PODSKAZKA
         otchet['stroka'] = msg
@@ -476,6 +477,21 @@ def utro_stroki(c, rezh=None):
 
 # ── миграция сторожа ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+# Строки сторожа, у которых уже есть СВОЙ эпизод или которые не будят (24.12, советник п. 3): «простаивает/ждёт директора/владелец ждёт … — порог N мин» (razdaj, vopros, vhod),
+# «справка: …» и «N ч без удавшегося коммита» (место — сводка). Остальное (не видно, машина не видна, лимит, диалог, бриф без Z…) — состояние: один эпизод, пока оно держится.
+RX_STOROZH_SVOJ = re.compile(r' — порог \d+ мин|^справка:|ч без удавшегося коммита')
+RX_STOROZH_VREMYA = re.compile(r'\b\d{1,2}:\d{2}\b|\d+(?= (?:мин|ч)\b)')
+
+
+def storozh_svoj(s):
+    return bool(RX_STOROZH_SVOJ.search(s))
+
+
+def storozh_lichnost(s):
+    """Строка сторожа → ключ состояния без времени (часы:минуты и «N мин/ч» выброшены): та же тревога в другой час — то же состояние."""
+    return hashlib.sha256(RX_STOROZH_VREMYA.sub('', s).encode('utf-8')).hexdigest()[:12]
+
+
 def perenos_storozha(c, zhurnal, now, rezh):
     """Строки, что таймер записал в storozh.jsonl (старше суток не берём), → эпизоды `storozh`; свой курсор файла у каждого режима (kursor 'storozh_ep_<режим>', первый раз — курсор обхода 'storozh'). Эпизод гаснет квитанцией/сроком 60 мин
     (событие, не состояние: снова «ждёт 5 мин» через час — новая строка таймера, новый эпизод). → число новых."""
@@ -502,7 +518,13 @@ def perenos_storozha(c, zhurnal, now, rezh):
         if not isinstance(e, dict) or t_(e.get('ts') or '1970-01-01T00:00:00Z') < gran:
             continue
         for s in e.get('stroki') or []:
-            k = f'storozh|{hashlib.sha256(s.encode("utf-8")).hexdigest()[:12]}|{e["ts"]}|0|{rezh}'
+            if storozh_svoj(s):
+                continue                                                                     # у этой строки свой эпизод (или она в сводку, а не в пинок)
+            lich = storozh_lichnost(s)
+            c.execute('INSERT OR REPLACE INTO kursor VALUES(?, ?)', (f'storozh_zhiv|{lich}|{rezh}', int(t_(e['ts']).timestamp())))       # состояние снова видно сторожу
+            if c.execute("SELECT 1 FROM epizody WHERE vid='storozh' AND rezhim=? AND sostoyanie='otkryt' AND klyuch LIKE ?", (rezh, f'storozh|{lich}|%')).fetchone():
+                continue                                                                     # то же состояние уже открыто — повтор не новый эпизод
+            k = f'storozh|{lich}|{e["ts"]}|0|{rezh}'
             if not c.execute('SELECT 1 FROM epizody WHERE klyuch=?', (k,)).fetchone():
                 c.execute('INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst) VALUES(?,?,?,?,?,?,?,?)', (k, 'storozh', None, None, 0, e['ts'], rezh, f'{s} · сторож {str(e["ts"])[11:16]}'))
                 n += 1
@@ -514,9 +536,13 @@ def perenos_storozha(c, zhurnal, now, rezh):
 
 
 def pogasit_storozh(c, now):
-    """Строка таймера — событие: гасим через 60 мин (без квитанции — строка в утреннюю сводку уже есть)."""
-    c.execute("UPDATE epizody SET sostoyanie='pogashen', pogashen_ts=?, pogashen_pochemu='событие сторожа: срок вышел' WHERE vid='storozh' AND sostoyanie='otkryt' AND start_ts < ?",
-              (iso(now), iso(now - timedelta(minutes=BEZ_KVITANCII_MIN))))
+    """Состояние сторожа живо, пока строка о нём повторяется: не повторялась STOROZH_ZHIV_MIN минут (kursor 'storozh_zhiv|…', иначе — старт эпизода) — гасим."""
+    for kl, st in c.execute("SELECT klyuch, start_ts FROM epizody WHERE vid='storozh' AND sostoyanie='otkryt'").fetchall():
+        ch = kl.split('|')
+        r = c.execute('SELECT poz FROM kursor WHERE imya=?', (f'storozh_zhiv|{ch[1]}|{ch[-1]}',)).fetchone() if len(ch) >= 3 else None
+        videl = max(int(t_(st).timestamp()), r[0] if r else 0)
+        if now.timestamp() - videl >= STOROZH_ZHIV_MIN * 60:
+            c.execute("UPDATE epizody SET sostoyanie='pogashen', pogashen_ts=?, pogashen_pochemu='событие сторожа: состояние не повторяется' WHERE klyuch=? AND sostoyanie='otkryt'", (iso(now), kl))
 
 
 # ── вставка ответа в окно ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
