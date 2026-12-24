@@ -40,29 +40,38 @@ def net_vneshnih_deystvij(request, monkeypatch, _papka_zaglushek):
     monkeypatch.setenv('PATH', _papka_zaglushek + os.pathsep + os.environ.get('PATH', ''))
 
 
+# Настоящие функции берём при импорте: тесты подменяют os.scandir/os.listdir/os.lstat через monkeypatch (test_logs_size_report), а прибиратель
+# иногда отрабатывает до отката подмены — os.walk (он зовёт os.scandir) тогда падал «'Ctx' object is not an iterator». Свой обход их не использует.
+_LISTDIR, _LSTAT, _CHMOD = os.listdir, os.lstat, os.chmod
+
+
 def vernut_prava_na_zapis(koren) -> int:
     """Каталогам — rwx владельцу, файлам — rw: тест, который снял права (режим 0555, `chmod 0644` по каталогу), не оставляет папку, которую не удалить
     ни pytest при следующем запуске, ни человек (24.12: в pytest-root лежали каталоги без записи и без входа). Ссылки не трогаем. Возвращает, сколько исправлено."""
-    n = 0
-    for dp, dn, fn in os.walk(koren, followlinks=False):
-        for imya, bit in [(d, stat.S_IRWXU) for d in dn] + [(f, stat.S_IRUSR | stat.S_IWUSR) for f in fn]:
-            p = os.path.join(dp, imya)
+    n, stek = 0, [str(koren)]
+    while stek:
+        dp = stek.pop()
+        try:
+            m = _LSTAT(dp).st_mode
+            if stat.S_ISLNK(m) or not stat.S_ISDIR(m):
+                continue
+            if (m & stat.S_IRWXU) != stat.S_IRWXU:         # сперва сам каталог — иначе в него не войти
+                _CHMOD(dp, m | stat.S_IRWXU)
+                n += 1
+            imena = _LISTDIR(dp)
+        except OSError:
+            continue
+        for imya in imena:
+            p = dp + os.sep + imya
             try:
-                if os.path.islink(p):
-                    continue
-                m = os.lstat(p).st_mode
-                if (m & bit) != bit:
-                    os.chmod(p, m | bit)
+                m = _LSTAT(p).st_mode
+                if stat.S_ISDIR(m):
+                    stek.append(p)
+                elif stat.S_ISREG(m) and (m & (stat.S_IRUSR | stat.S_IWUSR)) != (stat.S_IRUSR | stat.S_IWUSR):
+                    _CHMOD(p, m | stat.S_IRUSR | stat.S_IWUSR)
                     n += 1
             except OSError:
                 pass
-        try:
-            m = os.lstat(dp).st_mode
-            if (m & stat.S_IRWXU) != stat.S_IRWXU:
-                os.chmod(dp, m | stat.S_IRWXU)
-                n += 1
-        except OSError:
-            pass
     return n
 
 
