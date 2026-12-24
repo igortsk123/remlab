@@ -13,6 +13,7 @@ CI = os.path.join(ROOT, '.github', 'workflows', 'ci.yml')
 TYAZHELYE = ('e2e', 'db-init', 'solver', 'floorplan', 'scout-render', 'scout-orient', 'scout-selftest', 'draft-image')
 VSEGDA = ('gate', 'ops', 'plan-evidence', 'ruff', 'image', 'image-amd64', 'image-manifest')
 USLOVIE = "${{ needs.changes.outputs.heavy == 'true' }}"
+USLOVIE_E2E = "${{ needs.changes.outputs.heavy == 'true' && needs.changes.outputs.ts != 'false' }}"
 
 
 def _ci():
@@ -42,14 +43,20 @@ def test_tyazhelye_za_changes():
     for n in TYAZHELYE:
         assert n in jobs, n
         assert jobs[n].get('needs') == 'changes', f'{n}: needs: changes'
-        assert jobs[n].get('if') == USLOVIE, f'{n}: if по heavy'
+        # Z117 п. Б: e2e — ещё и «нужны TS-проверки» (ts != 'false': нет ответа от changes — значит гоняем); сторож — test_ci_minuty.py
+        want = USLOVIE_E2E if n == 'e2e' else USLOVIE
+        assert jobs[n].get('if') == want, f'{n}: if по heavy'
 
 
 def test_legkie_ne_propuskayutsya():
     jobs = _ci()['jobs']
     for n in VSEGDA:
         assert n in jobs, n
-        assert 'changes' not in (jobs[n].get('needs') or []) and 'changes' != jobs[n].get('needs'), f'{n}: от changes не зависит'
+        if n == 'gate':
+            # Z117 п. Б: gate читает решение ts (TS-шаги), но сам идёт всегда — `!cancelled()` держит его, даже если changes упала; шаги — test_ci_minuty.py
+            assert jobs[n].get('needs') == 'changes' and jobs[n].get('if') == '${{ !cancelled() }}', 'gate: needs changes + !cancelled()'
+        else:
+            assert 'changes' not in (jobs[n].get('needs') or []) and 'changes' != jobs[n].get('needs'), f'{n}: от changes не зависит'
         assert 'heavy' not in str(jobs[n].get('if', '')), f'{n}: heavy в условии не нужен'
     # всё, что в ci.yml есть, — либо тяжёлая, либо всегда, либо решающая: новая job без решения красит сторож
     left = set(jobs) - set(TYAZHELYE) - set(VSEGDA) - {'changes'}

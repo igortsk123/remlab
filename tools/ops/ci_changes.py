@@ -29,6 +29,21 @@ FIKSTURY = {
     'tools/scout/tests/test_prepush_pravila.py': 'пути — строки для отбора правил, файлы не открываются',
     'services/planner-solver/tests/test_passage_norms.py': 'только ссылка на канон в докстринге, заметка не открывается',
 }
+# Z117 п. Б: «зоны без TS» — каталоги, чья правка не меняет ни vitest/typecheck/lint, ни сборку сайта, ни Playwright (gate-часть TS и job e2e на таком пуше пропускаются).
+# Каталог входит, только если сторож (tools/ops/tests/test_ci_minuty.py) доказал: TS-сторона и питоновские скрипты gate/e2e его не упоминают и не импортируют.
+# Новый каталог — в этот список вместе с прогоном сторожа; сомнение — не добавлять (лишний прогон дешевле пропущенного красного).
+ZONY = (
+    'tools/scout/konveyer/',     # конвейер k6: python и его json-настройки
+    'tools/scout/clore/',        # аренда машин Clore
+    'tools/azure/',
+    'tools/direktor/ad2/',       # доставка и сводки директора
+    'tools/floorplan/prompty/',  # тексты запросов нейросети по этажам (читает воркер, не TS-проверки)
+    'infra/server/hardening/',   # защита сервера
+    'infra/ci-runner/',          # свой раннер CI
+    'infra/azure-guard/',
+)
+# Рассмотрены и НЕ вошли (сторож нашёл путь из TS-проверок): tools/scout/salad, render_gpu, cycles_probe, tools/direktor, tools/ops/tests, tests/floorplan — часть файлов упоминается в строках запуска
+# скриптов gate/e2e (сторож осторожен: упоминание в докстроке он от запуска не отличает). Добавлять — только вместе с зелёным сторожем.
 TEST_DIRS = ('tests/floorplan/', 'services/', 'tools/scout/', 'tools/floorplan/', 'tools/assets/', 'e2e/', 'tests/unit/')
 
 
@@ -37,6 +52,17 @@ def tolko_zametki(files):
     for f in files:
         if not (f.startswith('.memory_bank/') and f.endswith('.md')) or f in HEAVY_DOCS:
             return f
+    return ''
+
+
+def tolko_bez_ts(files):
+    """Z117 п. Б. Пустая строка — все пути либо заметки памяти (как в tolko_zametki), либо внутри зон ZONY; иначе первый путь, который TS-проверки обязаны увидеть."""
+    for f in files:
+        if f.startswith(ZONY):
+            continue
+        if f.startswith('.memory_bank/') and f.endswith('.md') and f not in HEAVY_DOCS:
+            continue
+        return f
     return ''
 
 
@@ -69,6 +95,25 @@ def reshenie(event, ref, runs, tek_id, predok, diff):
     return False, f'от успешного {base[:8]} изменены только заметки ({len(files)} файлов `.memory_bank/**/*.md`) — тяжёлые проверки пропущены'
 
 
+def reshenie_ts(event, ref, runs, tek_id, predok, diff):
+    """Z117 п. Б. -> (ts: bool, причина): нужны ли TS-проверки — gate (pnpm install/typecheck/lint/vitest/opening_golden) и job e2e. Пропуск (False) — только на пуше в main при доказанном
+    «от успешного предка менялись лишь заметки памяти и зоны ZONY»; всё остальное и любое сомнение (нет базы, нет API, git упал, пустая разница, не main) — True."""
+    if event != 'push' or ref != 'refs/heads/main':
+        return True, f'событие {event or "?"} на {ref or "?"}: пропуск TS-проверок только для пуша в main'
+    base = vybrat_bazu(runs, tek_id, predok)
+    if not base:
+        return True, 'нет успешного прогона-предка в истории — TS-проверки идут'
+    files = diff(base)
+    if files is None:
+        return True, f'git diff {base[:8]}..HEAD не прочитан — TS-проверки идут'
+    if not files:
+        return True, f'от {base[:8]} изменений нет (повторный запуск) — TS-проверки идут'
+    first = tolko_bez_ts(files)
+    if first:
+        return True, f'от успешного {base[:8]} изменено {len(files)} файлов, в том числе {first} — TS-проверки идут'
+    return False, f'от успешного {base[:8]} изменены только заметки памяти и зоны без TS ({len(files)} файлов) — gate (TS) и e2e пропущены'
+
+
 def _git(*args):
     return subprocess.run(['git', '-C', ROOT, *args], capture_output=True, text=True, timeout=120)
 
@@ -96,8 +141,14 @@ def _main():
         heavy, why = reshenie(event, ref, runs, tek, predok, diff)
     except Exception as e:   # любое неожиданное — полная проверка, не пропуск
         heavy, why = True, f'сбой решателя ({type(e).__name__}: {str(e)[:80]}) — полная проверка'
+    try:
+        ts, why_ts = reshenie_ts(event, ref, runs, tek, predok, diff)
+    except Exception as e:
+        ts, why_ts = True, f'сбой решателя ({type(e).__name__}: {str(e)[:80]}) — TS-проверки идут'
     print(f'heavy={"true" if heavy else "false"} — {why}')
-    for var, text in (('GITHUB_OUTPUT', f'heavy={"true" if heavy else "false"}\n'), ('GITHUB_STEP_SUMMARY', f'**Тяжёлые проверки: {"идут" if heavy else "пропущены"}** — {why}\n')):
+    print(f'ts={"true" if ts else "false"} — {why_ts}')
+    for var, text in (('GITHUB_OUTPUT', f'heavy={"true" if heavy else "false"}\nts={"true" if ts else "false"}\n'),
+                      ('GITHUB_STEP_SUMMARY', f'**Тяжёлые проверки: {"идут" if heavy else "пропущены"}** — {why}\n\n**TS-проверки (gate, e2e): {"идут" if ts else "пропущены"}** — {why_ts}\n')):
         p = os.environ.get(var)
         if p:
             with open(p, 'a', encoding='utf-8') as fh:
@@ -168,6 +219,40 @@ def _selftest():
     for ev, ref in (('pull_request', 'refs/pull/1/merge'), ('workflow_dispatch', 'refs/heads/main'), ('push', 'refs/heads/x'), ('', '')):
         h, _ = reshenie(ev, ref, runs, 0, lambda s: True, lambda b: docs)
         check(h is True, f'{ev or "?"} {ref or "?"}: только пуш в main пропускает')
+    # Z117 п. Б: TS-проверки (gate: vitest/typecheck/lint/сборка; e2e) — таблица «что изменилось → нужны ли»
+    zona = ZONY[0] + 'shag_gen.py'
+    for files, want_ts, name in [
+        ([zona], False, 'питон конвейера'),
+        ([zona, '.memory_bank/plans/x.md'], False, 'питон конвейера + заметка'),
+        (['.memory_bank/plans/x.md'], False, 'одна заметка'),
+        (['tools/scout/clore/clore_api.py', 'tools/azure/bot/x.py'], False, 'аренда машин и azure'),
+        (['tools/ops/tests/test_x.py', 'tests/floorplan/test_y.py'], True, 'питон-тесты — не в зонах (сторож не доказал)'),
+        ([zona, 'lib/trial/a.ts'], True, 'зона + TS'),
+        ([zona, 'package.json'], True, 'зона + package.json'),
+        (['pnpm-lock.yaml'], True, 'lock-файл'),
+        (['tools/scout/trial_bundle.py'], True, 'питон вне зон — его гоняют TS-тесты'),
+        (['tools/scout/rules/quiz.json'], True, 'правила читают TS-тесты'),
+        (['data/flat3d/x.json'], True, 'данные сайта'),
+        (['public/vendor/a.js'], True, 'статика сайта'),
+        (['db/init/01.sql'], True, 'схема БД'),
+        (['.github/workflows/ci.yml'], True, 'сам CI'),
+        (['tools/ops/ci_changes.py'], True, 'сам решатель'),
+        (['.memory_bank/domain/try-isklyucheniya.md'], True, 'заметка из HEAVY_DOCS'),
+        (['.memory_bank/guides/map.json'], True, 'не заметка .md'),
+        (['tools/scout/konveyer_x/a.py'], True, 'похожий префикс зоны'),
+        (['Dockerfile'], True, 'Dockerfile'),
+    ]:
+        ts, _ = reshenie_ts('push', 'refs/heads/main', runs, 0, lambda s: True, lambda b, f=files: f)
+        check(ts is want_ts, f'reshenie_ts: {name} {files}: ждали ts={want_ts}')
+    for args, name in [(('push', 'refs/heads/main', runs, 0, lambda s: False, lambda b: [zona]), 'нет базы'),
+                       (('push', 'refs/heads/main', [], 0, lambda s: True, lambda b: [zona]), 'API не дал прогонов'),
+                       (('push', 'refs/heads/main', runs, 0, lambda s: True, lambda b: None), 'git diff упал'),
+                       (('push', 'refs/heads/main', runs, 0, lambda s: True, lambda b: []), 'пустая разница'),
+                       (('pull_request', 'refs/pull/1/merge', runs, 0, lambda s: True, lambda b: [zona]), 'pull_request'),
+                       (('workflow_dispatch', 'refs/heads/main', runs, 0, lambda s: True, lambda b: [zona]), 'ручной запуск'),
+                       (('push', 'refs/heads/x', runs, 0, lambda s: True, lambda b: [zona]), 'не main')]:
+        ts, _ = reshenie_ts(*args)
+        check(ts is True, f'reshenie_ts: {name} — сомнение, TS-проверки идут')
     # сторож: тест тяжёлой job читает заметку — в HEAVY_DOCS или в FIKSTURY с причиной
     for p, hits in zametki_v_testah().items():
         if p in FIKSTURY:

@@ -22,6 +22,7 @@ jobs:
       actions: read
     outputs:
       heavy: ${{ steps.c.outputs.heavy }}
+      ts: ${{ steps.c.outputs.ts }}   # Z117 п. Б: нужны ли TS-проверки (gate: vitest/typecheck/lint/сборка; e2e)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,6 +35,8 @@ jobs:
   gate:
     # 24.04 закреплён (29.10): ubuntu-latest переезжает на Ubuntu 26, Playwright 1.51 её не знает —
     # `playwright install --with-deps` падал, выкладка стояла с 28.10
+    needs: changes   # Z117 п. Б: читает решение ts; сам не пропускается никогда
+    if: ${{ !cancelled() }}   # changes упала — gate всё равно идёт (ts пуст → TS-шаги тоже идут)
     runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
     permissions:
       contents: read
@@ -95,52 +98,73 @@ jobs:
             echo "::warning::memory-project-audit нашёл проблемы (gate=warn — не блокирует; список выше)"
           fi
           exit 0
-      - run: pnpm install --frozen-lockfile
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: pnpm install --frozen-lockfile
       # ночной прогрев кадров демо: сверка кадра по состоянию И точке съёмки — предикатом самой страницы (T-20261022-16)
-      - run: node tools/ops/demo-warm.mjs --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: node tools/ops/demo-warm.mjs --selftest
       # пары RU/EN страницы демо: новая надпись без пары, кириллица в английском словаре — красный (T-20261112-116, владелец TG 1341)
-      - run: node tools/ops/demo-i18n-scan.mjs --check
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: node tools/ops/demo-i18n-scan.mjs --check
       # ночная досъёмка фото нейросети: потолок 200 ₽ (TG 356), трата по счётчику шлюза, прерванное — потрачено, пропуск после неудачной публикации (demo-29)
-      - run: node tools/ops/demo-realistic.mjs --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: node tools/ops/demo-realistic.mjs --selftest
       # сторож «в цене — значит в 3D» и ядро гостиной (диван, столик, носитель ТВ) кодом сцены страницы: подложенная лампа без комода,
       # вариант без столика — отказ; спальни — пока WARN; тур — только новые строки (T-20261113-23, владелец TG 1619/1623). Нужны node_modules
-      - run: python3 tools/scout/tests/test_priced_3d_guard.py
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: python3 tools/scout/tests/test_priced_3d_guard.py
       # автофото тура (T-20261112-115 Ф3): задание, выбор варианта, комнаты по одной на заглушках страницы, Bearer только к туру, заказ — заглушка
-      - run: node tools/ops/tour-auto-photos.mjs --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: node tools/ops/tour-auto-photos.mjs --selftest
       # состояние CI на main для ночной сводки и людей: последний решающий прогон, красная полоса с часами, упавший шаг; API — подменой (T-20261107-41)
-      - run: python3 tools/ops/ci_status.py --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: python3 tools/ops/ci_status.py --selftest
       # сторож CI (T-20261118-20/8): зелёный→красный — одно сообщение владельцу и толчок директору, красный >30 мин — повтор раз в час, красный→зелёный — строка, сбой API — молча
-      - run: python3 tools/ops/ci_watch.py --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: python3 tools/ops/ci_watch.py --selftest
       # скорость фото нейросети: медленно → WARN, отказы 503 считаются, пустой журнал — «заданий 0», старый журнал без двойного счёта (T-20261107-37)
-      - run: python3 tools/ops/photo-speed.py --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: python3 tools/ops/photo-speed.py --selftest
       # сторож ночной живой проверки демо: красных ≥ порога (данные — tools/scout/rules/demo-live.json) → rc 1 и DIGEST:!, ниже → rc 0; ядро — любой красный; нет итога → rc 1 (T-20261119-115/2)
-      - run: python3 tools/ops/demo-live-gate.py --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: python3 tools/ops/demo-live-gate.py --selftest
       # сводка прода: 5xx — по журналу доступа Caddy, без двойного счёта строк журнала ошибок (T-20261106-66)
-      - run: bash infra/server/prod-digest.sh --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: bash infra/server/prod-digest.sh --selftest
       # мёртвая рука Salad: живая группа = есть машины; pending без машин не гасим (кэш образа), без счётчиков — как раньше (T-20261106-92)
-      - run: python3 infra/server/salad-deadman.py --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: python3 infra/server/salad-deadman.py --selftest
       # сторож рендер-машины: решения гасить/не гасить; --help не падает на чтении ключа (T-20261118-10/9)
-      - run: python3 infra/server/render-guard.py --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: python3 infra/server/render-guard.py --selftest
       # выкладка только при изменении не-документов с выкатанной версии; белый список путей, сомнение → выкладка (T-20261106-66/2);
       # цель старше прода (CI закончились не по порядку) → пропуск, не откат (T-20261110-01)
-      - run: bash tools/ops/deploy-need.sh --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: bash tools/ops/deploy-need.sh --selftest
       # выкладка страницы-папки на /test/<имя>/ (П1.159): плохое имя/папка (симлинк, скрытый файл, нет index) — отказ до сервера; --dry без сервера;
       # мало места / имя занято / scp упал — ничего не оставлено; боевой путь на подменённых ssh/scp/curl; ключ хоста не отключён
-      - run: bash tools/publish-test-dir.sh --selftest
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: bash tools/publish-test-dir.sh --selftest
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: pnpm typecheck
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: pnpm lint
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: pnpm test
         env:
           TEST_DATABASE_URL: postgres://remlab:test@localhost:5432/remlab
       # реестр конвейера (tools/ops/conveyor-manifest.yml): эталон проёмов = пересборка, ручная правка — красный (T-20261112-121).
       # Здесь, а не в scout-orient: пересборке нужны node_modules (esbuild) и numpy; python ставим последним шагом — прежние шаги gate не меняются
-      - uses: actions/setup-python@v5
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements-ci-gate.txt
-      - run: pip install -r requirements-ci-gate.txt   # один набор на job вместо отдельных pip install по шагам (T-20261212-testy-vse)
-      - run: python tools/assets/opening_golden.py --check
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: pip install -r requirements-ci-gate.txt   # один набор на job вместо отдельных pip install по шагам (T-20261212-testy-vse)
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: python tools/assets/opening_golden.py --check
       # Z117 п. А: первый красный job гасит запуск — остальные доли красному запуску не нужны (красные запуски тратили 17 % минут; первым падает чаще всего тяжёлый job).
       # Итог запуска остаётся красным для людей и стражей (ci_status.py читает job'ы «отменённого» запуска). Выключатель — переменная репозитория CI_STOP=off (без правки файла).
       - name: Остановить запуск — этот job красный
@@ -151,7 +175,7 @@ jobs:
 
   e2e:
     needs: changes
-    if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
+    if: ${{ needs.changes.outputs.heavy == 'true' && needs.changes.outputs.ts != 'false' }}   # Z117: только заметки памяти — не гоняем; п. Б: и когда менялись лишь заметки и зоны без TS (tools/ops/ci_changes.py)
     # Playwright и лист/кадры браузером — отдельным job параллельно gate (T-20261217-ci-uskorenie, владелец TG 7092/7239): раньше шли в gate после vitest и сборки, ≈ 8 мин одним куском.
     # Части 1–4 — `pnpm e2e <файлы части>`: файлы делит tools/ops/e2e_shards.py по ВРЕМЕНИ (веса — tools/ops/e2e-shards.json; новая спека без веса попадает в какую-то часть сама; раньше `--shard=N/4` делил по числу тестов: 8,4 против 3,6 мин, Z85), у каждой своя postgres и свои три сервера пробы;
     # часть 5 — лист «со всех сторон» и кадры этапа (≈ 30 с, сборка сайта им не нужна). Шаги — те же, что были в gate; сторож деления — tools/ops/tests/test_ci_chasti.py.
