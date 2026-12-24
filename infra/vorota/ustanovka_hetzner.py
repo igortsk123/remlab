@@ -152,7 +152,7 @@ def proverit_pub(it: Itog, put: str | None) -> str | None:
     except OSError as e:
         it.beda(f"--stend-pub не читается: {type(e).__name__}")
         return None
-    if "\n" in s or not PUB_RE.match(s):
+    if not PUB_RE.match(s):                          # без re.M: вторая строка не пройдёт
         it.beda("--stend-pub: не одна строка «ssh-ed25519 AAAA…»")
         return None
     if not s.endswith(" " + ZL.PRINCIPAL):

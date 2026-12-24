@@ -81,7 +81,7 @@ def test_konfig_s_putyom_vne_plana_i_plohoj_konfig(chisto, monkeypatch):
     monkeypatch.setitem(U.EXEC_JSON, "svoe", "/srv/drugoe")
     monkeypatch.setitem(U.BOT_JSON, "github", "ne repo")
     rc, t = zapusk()
-    assert rc == 1 and "exec.json: svoe = /srv/drugoe — путь план не создаёт" in t and "bot.json: github" in t
+    assert rc == 1 and "❗ exec.json: svoe = /srv/drugoe — путь план не создаёт" in t and "❗ bot.json: github" in t
 
 
 def test_yunity_s_chuzhim_polzovatelem(chisto, monkeypatch):
@@ -97,7 +97,7 @@ def test_gryaznaya_kopiya(monkeypatch):
     assert rc == 1 and "НЕ чистая" in t
 
 
-@pytest.mark.parametrize("telo", ["ssh-rsa AAAAB3NzaC1yc2E x", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA\nssh-ed25519 AAAA", "мусор"])
+@pytest.mark.parametrize("telo", ["ssh-rsa AAAAB3NzaC1yc2E x", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5" + "A" * 48 + " remlab-test-stend\nssh-ed25519 AAAA", "мусор"])
 def test_plohoj_klyuch_stenda(tmp_path, chisto, telo):
     p = tmp_path / "k.pub"
     p.write_text(telo)
@@ -110,7 +110,7 @@ def test_net_klyucha_stenda(chisto):
     assert rc == 1 and "нет --stend-pub" in t and "<ssh-ed25519 AAAA… из шага 1>" in t
 
 
-@pytest.mark.parametrize("dlina,rezhim,chto", [(46, 0o644, "шире 600"), (5, 0o600, "длина 5"), (200, 0o600, "длина 200")])
+@pytest.mark.parametrize("dlina,rezhim,chto", [(46, 0o644, "шире 600"), (46, 0o640, "0o640 — шире 600"), (5, 0o600, "длина 5"), (200, 0o600, "длина 200")])
 def test_token_proverka_bez_chteniya(tmp_path, chisto, dlina, rezhim, chto):
     rc, t = zapusk("--token-fajl", str(token(tmp_path, dlina, rezhim)))
     assert chto in t and "CANARY" not in t
