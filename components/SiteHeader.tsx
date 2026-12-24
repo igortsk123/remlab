@@ -80,9 +80,12 @@ export function SiteHeader() {
               <Link href="/lab" className={`nav-link${labActive ? " nav-link--active" : ""}`} style={{ padding: "8px 0" }}>
                 Моя лаборатория<LabBadge />
               </Link>
+              {/* Партнёрам: вход в кабинет (на ПК — тут, на телефоне — первым пунктом ряда ниже) */}
+              <Link href="/lk/vhod" className="hidden md:inline-flex items-center whitespace-nowrap rounded-full border border-primary bg-primary text-sm font-semibold text-brand-secondary px-3.5 py-1.5 hover:bg-secondary">Войти в кабинет</Link>
             </span>
           </div>
           <nav className="site-nav" aria-label="Разделы сайта">
+            <Link href="/lk/vhod" className="inline-flex md:hidden min-h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-primary bg-primary text-sm font-semibold text-brand-secondary px-4">Войти в кабинет</Link>
             <Link href="/calc" className={`nav-cta${materialsActive ? " nav-cta--active" : ""}`}>
               Посчитать материалы
             </Link>
