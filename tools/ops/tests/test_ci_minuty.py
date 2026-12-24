@@ -197,6 +197,43 @@ def test_zametki_ne_chitayutsya_shagami_gate():
                 assert 'memory_bank' not in _kod_bez_komentariev(_tekst(q)), f'{q}: шаг gate читает заметки — добавьте в ZAMETKI_NE_CHITAET с причиной или не пропускайте gate на заметках'
 
 
+def _vetka_skip_re():
+    """Пути-приставки из SKIP_RE tools/ops/deploy-need.sh (белый список «выкладка не нужна»)."""
+    m = re.search(r"^SKIP_RE='\^\((.*)\)'", _tekst('tools/ops/deploy-need.sh'), re.M)
+    assert m, 'в deploy-need.sh не найдена строка SKIP_RE'
+    return [a.replace('\\.', '.') for a in m.group(1).split('|') if a.endswith('/')]
+
+
+def test_zony_ne_vyezzhayut_na_server():
+    """Z117 п. Г: зоны из ZONY — в белом списке deploy-need.sh (выкладка пропускается), поэтому их файлов нет ни в образах, ни среди файлов, что deploy.yml везёт на сервер."""
+    import ci_changes as CC
+    osnovnye = {'.memory_bank/', 'docs/', '.claude/', '.vscode/'}
+    lishnie = set(_vetka_skip_re()) - osnovnye
+    assert lishnie == set(CC.ZONY), f'SKIP_RE и ZONY разошлись: только в SKIP_RE {sorted(lishnie - set(CC.ZONY))}, только в ZONY {sorted(set(CC.ZONY) - lishnie)}'
+    deploy = _tekst('.github/workflows/deploy.yml')
+    # файлы, что deploy.yml копирует на сервер: scp/rsync/compose — пути репозитория вида infra|tools|caddy|db|docker-compose…
+    na_server = set(re.findall(r'\b((?:infra|tools|caddy|db|services|scripts)/[A-Za-z0-9_./*-]+)', deploy)) | {'docker-compose.yml'}
+    kopii = set()   # источники COPY всех Dockerfile, которые собирают workflows (сайт и кадры)
+    for df in ('Dockerfile', 'infra/draft/Dockerfile'):
+        for s in _tekst(df).split('\n'):
+            if s.strip().startswith(('COPY', 'ADD')) and '--from' not in s:
+                kopii |= {x for x in s.split()[1:-1] if not x.startswith('-')}
+    ignor = [s.strip().rstrip('/') for s in _tekst('.dockerignore').split('\n') if s.strip() and not s.startswith('#')]
+    for zona in CC.ZONY:
+        z = zona.rstrip('/')
+        for put in na_server:
+            assert not (put.startswith(z) or z.startswith(put.rstrip('/') + '/') or put == z), f'зона {zona} пересекается с путём {put}, который deploy.yml везёт на сервер'
+        for src in kopii:
+            s = src.rstrip('/')
+            assert not (s == z or s.startswith(z + '/') or z.startswith(s + '/')), f'зона {zona} пересекается с COPY {src} в Dockerfile образов'
+        assert z.split('/')[0] in ignor or z in ignor, f'{zona}: верхний каталог не в .dockerignore — файлы зоны попадают в образ сайта (`COPY . .`)'
+    # сами файлы, которые едут на сервер, существуют и ни один не лежит в зоне (защита от тихой смены списка deploy.yml)
+    for put in na_server:
+        if '*' in put or not os.path.isfile(os.path.join(ROOT, put)):
+            continue
+        assert not put.startswith(tuple(CC.ZONY)), f'{put} едет на сервер, а лежит в зоне пропуска выкладки'
+
+
 def test_gate_ts_shagi_pod_usloviem():
     """Все шаги gate, кроме checkout/pnpm/node/memory-project-audit/остановки, идут только при ts != 'false'; аудит памяти — всегда; сам gate не пропускается."""
     g = _jobs()['gate']

@@ -26,7 +26,10 @@ HIST_DEPTH=${HIST_DEPTH:-100}
 # БЕЛЫЙ СПИСОК — только то, что не попадает ни в образ app/draft, ни на сервер (deploy.yml копирует compose,
 # db/init, infra/server/*, tools/apply-db-init.sh, caddy/Caddyfile). Корневые *.md отсекает .dockerignore.
 # tools/, tests/, e2e/, .github/ сюда НЕ входят: draft копирует tools/scout/*, сервер — tools/apply-db-init.sh.
-SKIP_RE='^(\.memory_bank/|docs/|\.claude/|\.vscode/|[^/]+\.md$)'
+# Z117 п. Г (директор, 24.12): + «зоны без TS» (список ZONY в tools/ops/ci_changes.py — те же каталоги): их нет ни в образе app (.dockerignore: tools, infra), ни в образе draft (COPY — только
+# tools/scout/{rules/*.json,draft_*.py}, tools/ops/ustanovit_gltfpack.py, services/planner-solver), ни в списке файлов, что deploy.yml везёт на сервер. Сторож — tools/ops/tests/test_ci_minuty.py
+# (test_zony_ne_vyezzhayut_na_server): строка ниже и ZONY совпадают, пути зон нет в deploy.yml/Dockerfile'ах/draft-Dockerfile. Новая зона — в оба списка и под сторож.
+SKIP_RE='^(\.memory_bank/|docs/|\.claude/|\.vscode/|tools/scout/konveyer/|tools/scout/clore/|tools/azure/|tools/direktor/ad2/|tools/floorplan/prompty/|infra/server/hardening/|infra/ci-runner/|infra/azure-guard/|[^/]+\.md$)'
 
 # stdin — список путей; 0 = все из белого списка (пустой список — деревья равны — тоже 0)
 docs_only() {
@@ -103,6 +106,11 @@ selftest() {
   printf 'docs2/a.md\n' | check_list 1 "похожий префикс docs2/"
   printf '.memory_bank_x/a\n' | check_list 1 "похожий префикс .memory_bank_x/"
   printf 'tools/scout/draft_service.py\n' | check_list 1 "tools/ (попадает в образ кадров)"
+  printf 'tools/scout/konveyer/x_net.py\ntools/scout/clore/x_net.py\ninfra/server/hardening/x_net.sh\n' | check_list 0 "зоны без TS (п. Г Z117): конвейер, Clore, защита сервера"
+  printf 'tools/scout/konveyer/x_net.py\ntools/scout/rules/asset-strategies.json\n' | check_list 1 "зона + правила, что едут в образ кадров"
+  printf 'tools/scout/konveyer_x/x_net.py\n' | check_list 1 "похожий префикс зоны"
+  printf 'infra/server/deploy-remote.sh\n' | check_list 1 "infra/server/* — едет на сервер"
+  printf 'infra/draft/Dockerfile\n' | check_list 1 "infra/draft — сборка образа кадров"
   printf 'caddy/Caddyfile\n' | check_list 1 "Caddyfile (едет на сервер)"
   printf '.github/workflows/deploy.yml\n' | check_list 1 ".github/"
 
