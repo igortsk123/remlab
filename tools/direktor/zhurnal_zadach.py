@@ -13,6 +13,7 @@
   novaya Z «текст» [--tg М/БОТ/ID/REV]     ochered Z [--mesto N]      naznacheno Z --okno «М/окно» --brief Ф      prinyal Z --poruchenie П --otpechatok Х
   hod Z «что → дальше»      zhdu Z --kogo «…» --do ВРЕМЯ «…»      sdal Z --sha Х «…»      stop Z «…»      zakryt Z --sha Х --proverka «что проверено»
   otmenena Z (--tg … | «не задача: причина»)      vozvrat Z «…»      pauza Z --tg …      osvobodil Z --prover-do ВРЕМЯ «…»      privyazat Z --tg …      ne-zadacha --tg … «причина»
+  priemka Z --okno «М/окно» --sha Х (окно принимает результат Z; статус не меняет)
   pohozhaya «текст» [--tsv Ф] (перед novaya: «уже есть Zn»; novaya --tg без --ne-dubl «чем отличается» при похожей отказывает кодом 4)
   most-hod [--papka ~/remlab-logs] [--dni 2] (hod.txt рабочих → ХОД)      vhod-spisok (закрытые «разобрано» без НЕ-ЗАДАЧИ + кандидаты адреса)      nachat | smena-dt --novyj КЛЮЧ      povtor-brifa Z      sostoyanie [Z]      spisok      proverit      pochinit      import --tsv zadachi.tsv
 Код возврата: 0 — готово, 2 — отказ (переход, права, данные), 3 — «перечитай» (--ver), 5 — коллизия ID, 6 — журнал повреждён."""
@@ -31,10 +32,10 @@ ZHDU_MAKS_CH = 4                         # «ЖДУ до» — не дальше
 OSVOBODIL_MAKS_CH = 24
 TEKST_MAKS = 300
 RAB = ('prinyal', 'hod', 'zhdu', 'sdal', 'stop')
-DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen')
+DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'priemka', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen')
 STATUS_CMD = ('novaya', 'import_novaya', 'ochered', 'naznacheno', 'prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil')   # события, что меняют статус Z
 IMENA = dict(novaya='НОВАЯ', ochered='ОЧЕРЕДЬ', naznacheno='НАЗНАЧЕНА', prinyal='ПРИНЯЛ', hod='ХОД', zhdu='ЖДУ', sdal='СДАЛ', stop='СТОП', zakryt='ЗАКРЫТ',
-             otmenena='ОТМЕНЕНА', vozvrat='ВОЗВРАТ', pauza='ПАУЗА ВЛАДЕЛЬЦА', osvobodil='ОСВОБОДИЛ', privyazat='ПРИВЯЗКА', ne_zadacha='НЕ-ЗАДАЧА', smena_dt='СМЕНА ДИРЕКТОРА',
+             otmenena='ОТМЕНЕНА', vozvrat='ВОЗВРАТ', pauza='ПАУЗА ВЛАДЕЛЬЦА', osvobodil='ОСВОБОДИЛ', privyazat='ПРИВЯЗКА', priemka='ПРИЁМКА', ne_zadacha='НЕ-ЗАДАЧА', smena_dt='СМЕНА ДИРЕКТОРА',
              nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)', otvet='ОТВЕТ ДИРЕКТОРА', otvet_vstavlen='ОТВЕТ ВСТАВЛЕН')
 STATUSY = dict(novaya='NOVAYA', ochered='OCHERED', naznacheno='NAZNACHENA', prinyal='PRINYAL', hod='HOD', zhdu='ZHDU', sdal='SDAL', stop='STOP', zakryt='ZAKRYT', otmenena='OTMENENA')
 ZAKRYTYE = ('ZAKRYT', 'OTMENENA')
@@ -107,7 +108,7 @@ def chitat(d=None):
 
 def novoe_z(e=None):
     return dict(status=None, ver=0, por=None, otp=None, nz_h=None, okno=None, sha=None, do_utc=None, kogo=None, tg=[], ts=None, vozvrat=0, prover_do=None, mesto=None, nazn=0,
-                tekst='', pered_pauzoj=None, pered_do=None, pered_kogo=None, proshlye=[], tg_ne_zadacha=[])
+                tekst='', pered_pauzoj=None, pered_do=None, pered_kogo=None, proshlye=[], tg_ne_zadacha=[], priemki={})
 
 
 def primenit(st, e):
@@ -140,6 +141,8 @@ def primenit(st, e):
             zs['sha'] = e['sha']
         if cmd in ('zakryt', 'otmenena'):
             zs['prover_do'] = None
+    elif cmd == 'priemka':                                                       # окно принимает чужой результат этой Z: статус задачи не меняется (приёмщик — не исполнитель)
+        zs['priemki'][e['okno']] = e.get('sha')
     elif cmd == 'vozvrat':
         zs['status'] = zs['pered_pauzoj'] if zs['status'] == 'PAUZA' and zs['pered_pauzoj'] else 'HOD'
         zs['vozvrat'] += 1
@@ -157,6 +160,8 @@ def primenit(st, e):
         if zs['por']:
             zs['proshlye'].append(zs['por'])
         zs.update(status='OCHERED', por=None, nz_h=None, okno=None, sha=None, do_utc=None, kogo=None, prover_do=e['prover_do'])
+    if cmd in ('naznacheno', 'vozvrat', 'osvobodil', 'zakryt', 'otmenena'):      # новое поручение/возврат/конец — прежние приёмки не действуют
+        zs['priemki'] = {}
     return st
 
 
@@ -294,6 +299,15 @@ def perehod(st, cmd, a, z, now, d):
             raise Otkaz('бриф пустой')
         por = f'{z}-n{zs["nazn"] + 1}'
         e.update(poruchenie=por, otpechatok=sha(b), okno=a['okno'], nz_h=sha(nz_dlya(a['dt'], por)), brif_b=b)
+    elif cmd == 'priemka':                                                            # приёмщик (r6 принимает SHA исполнителя): записать окно приёмки, чтобы будильник не звал «запиши назначение»
+        if s_ not in OKNO_ZANYATO:
+            raise Otkaz(f'ПРИЁМКА только по задаче в работе или сданной (НАЗНАЧЕНА…СТОП), а {z} — {s_}')
+        nuzhen(a, 'okno', 'sha')
+        if not re.fullmatch(r'[0-9a-f]{7,64}', a['sha']):
+            raise Otkaz('--sha: хеш принимаемого результата (7–64 hex)')
+        if a['okno'] == zs['okno']:
+            raise Otkaz(f"окно {a['okno']} — исполнитель {z}, а не приёмщик: принимает другое окно")
+        e.update(okno=a['okno'], sha=a['sha'])
     elif cmd == 'privyazat':
         nuzhen(a, 'tg')
         if not RX_TG.fullmatch(a['tg']):

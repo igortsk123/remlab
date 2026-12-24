@@ -475,3 +475,37 @@ def test_main_kody_vozvrata_i_vyvod(d, tmp_path, capsys):
     assert ZZ.main(['spisok'], d=d, out=sys.stdout) == 0
     assert json.loads(capsys.readouterr().out) == {'NOVAYA': ['Z1']}
     assert ZZ.main(['proverit'], d=d, out=sys.stdout) == 0
+
+
+# ── ПРИЁМКА: окно приёмщика записано в журнал (r6 принимает SHA исполнителя; naznacheno ему отказывает — Z уже у исполнителя) ──
+
+def test_priemka_записывает_окно_и_sha_статус_не_трогает(d, tmp_path):
+    put_v_hod(d, tmp_path)
+    s0 = sostoyanie(d)
+    D('priemka', d, 'Z1', 'pm1', s0['ver'], okno='common/рабочий 9', sha='abc1234')
+    s = sostoyanie(d)
+    assert s['status'] == s0['status'] and s['priemki'] == {'common/рабочий 9': 'abc1234'} and s['ver'] == s0['ver'] + 1 and s['okno'] == s0['okno']
+
+
+def test_priemka_отказы_окно_исполнителя_плохой_sha_чужая_Z_и_только_директор(d, tmp_path):
+    put_v_hod(d, tmp_path)
+    ver = sostoyanie(d)['ver']
+    with pytest.raises(ZZ.Otkaz, match='исполнитель'):
+        D('priemka', d, 'Z1', 'pm1', ver, okno='common/rabochiy-1', sha='abc1234')
+    with pytest.raises(ZZ.Otkaz, match='7–64 hex'):
+        D('priemka', d, 'Z1', 'pm2', ver, okno='common/рабочий 9', sha='xyz')
+    with pytest.raises(ZZ.Otkaz, match='нужно: sha'):
+        D('priemka', d, 'Z1', 'pm3', ver, okno='common/рабочий 9')
+    D('novaya', d, 'Z2', 'e2', 0, tekst='ещё в очереди')
+    with pytest.raises(ZZ.Otkaz, match='ПРИЁМКА только'):
+        D('priemka', d, 'Z2', 'pm4', 1, okno='common/рабочий 9', sha='abc1234')
+    with pytest.raises(ZZ.Otkaz, match='ключ'):
+        ZZ.vypolnit('priemka', dict(Z='Z1', id='pm5', ver=ver, dt='чужой', okno='common/рабочий 9', sha='abc1234'), d, NOW)
+
+
+def test_priemka_забывается_при_возврате_и_закрытии(d, tmp_path):
+    o, W = put_v_hod(d, tmp_path)
+    D('priemka', d, 'Z1', 'pm1', sostoyanie(d)['ver'], okno='common/рабочий 9', sha='abc1234')
+    W_(d, 'sdal', W, 'sd1', sha=SHA1, tekst='сдал')
+    D('vozvrat', d, 'Z1', 'vz1', sostoyanie(d)['ver'], tekst='на доработку')
+    assert sostoyanie(d)['priemki'] == {}

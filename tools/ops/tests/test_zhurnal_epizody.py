@@ -1602,6 +1602,43 @@ def test_свободное_окно_с_задачей_по_брифу_не_ра
     assert h.eps('zhurnal_otstal')[0]['pogashen_pochemu'] == 'назначение записано в журнал'
 
 
+def _zadacha_u_ispolnitelya(h):
+    h.D('novaya', 'Z101', T0, tekst='задача исполнителя')
+    h.D('naznacheno', 'Z101', T0, okno='common/рабочий 5', brief=h.brief())                      # исполнитель — в другом окне
+
+
+def test_приёмщик_zadacha_priemka_до_тревоги_ни_раздай_ни_запиши_назначение(h):
+    _zadacha_u_ispolnitelya(h)
+    svobodnoe(h, m(30))
+    with h.c:
+        h.c.execute("UPDATE snimki SET zadacha='Z101' WHERE okno='рабочий 2'")                  # r6-подобное окно: бриф про Z101, а исполнитель — не оно
+    h.D('priemka', 'Z101', m(29), okno='common/рабочий 2', sha='a' * 40)
+    h.shag(m(30))
+    assert not h.eps('zhurnal_otstal') and not h.eps('razdaj')
+
+
+def test_приёмщик_без_zadacha_priemka_тревога_есть_а_запись_её_гасит(h):
+    _zadacha_u_ispolnitelya(h)
+    svobodnoe(h, m(30))
+    with h.c:
+        h.c.execute("UPDATE snimki SET zadacha='Z101' WHERE okno='рабочий 2'")
+    h.shag(m(30))
+    assert len(h.eps('zhurnal_otstal')) == 1                                                    # раньше всех приёмщиков звали «запиши назначение» — а naznacheno отказывает
+    h.D('priemka', 'Z101', m(31), okno='common/рабочий 2', sha='b' * 40)
+    h.shag(m(32))
+    assert h.eps('zhurnal_otstal')[0]['pogashen_pochemu'] == 'приёмка записана в журнал'
+
+
+def test_приёмка_другого_окна_тревогу_этого_не_гасит(h):
+    _zadacha_u_ispolnitelya(h)
+    svobodnoe(h, m(30))
+    with h.c:
+        h.c.execute("UPDATE snimki SET zadacha='Z101' WHERE okno='рабочий 2'")
+    h.D('priemka', 'Z101', m(29), okno='common/рабочий 3', sha='c' * 40)
+    h.shag(m(30))
+    assert len(h.eps('zhurnal_otstal')) == 1
+
+
 # ── «оплата»: подписка не работает — беда машины, владельцу кодом (24.12 11:30–14:13 вся common стояла 3 ч молча) ──
 
 def test_экран_оплата_подписки_это_состояние_оплата_а_слова_посреди_экрана_нет(monkeypatch):

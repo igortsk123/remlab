@@ -220,6 +220,8 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
             if not mashina_svezha(ved, v['mashina'], now, SVEZHO_SNIMOK_MIN) or _fon(c, v, now):
                 continue
             o = okno_sostoyanie(c, ved, okno, now)
+            if v.get('zadacha') and okno in ((zst['z'].get(v['zadacha']) or {}).get('priemki') or {}):
+                continue                                                           # приёмщик: окно принимает результат этой Z (zadacha priemka) — ни «раздай», ни «запиши назначение»
             if v.get('zadacha') and o and minut(now, o[1]) >= POROG['razdaj']:     # у окна по брифу есть задача, а журнал о ней не знает: не «раздай», а «запиши назначение» (24.12, советник п. 7)
                 add('zhurnal_otstal', v['zadacha'], None, 0, o[1], f'окно {okno} работает над {v["zadacha"]} (по брифу), а журнал о назначении не знает — запиши: zadacha naznacheno {v["zadacha"]} --okno {okno} --brief <файл брифа>', okno, o[2],
                     kl=kl_obekta(f'zhurnal_otstal|{okno}|{v["zadacha"]}'))
@@ -294,6 +296,8 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
     if vid == 'zhurnal_otstal':
         if any(zs['okno'] == ep['okno'] and zs['status'] in ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP') for zs in zst['z'].values()):
             return 'назначение записано в журнал'
+        if ep['okno'] in ((zst['z'].get(ep['z']) or {}).get('priemki') or {}):
+            return 'приёмка записана в журнал'
         o_ = okno_sostoyanie(c, ved, ep['okno'], now) if ep['okno'] else None
         v_ = next((x for x in ved if f"{x['mashina']}/{x['okno']}" == ep['okno']), None)
         return 'окно уже без задачи по брифу' if o_ and (not v_ or not v_.get('zadacha') or o_[0] not in ('zhdyot', 'pusto', 'zanyat')) else None
@@ -843,7 +847,7 @@ def okna_sverka(zst, ved, now):
         vsego += 1
         zb = v.get('zadacha')
         zapisano = po_oknu.get(okno, [])
-        if zb and zb in zapisano:
+        if zb and (zb in zapisano or okno in ((zst['z'].get(zb) or {}).get('priemki') or {})):      # исполнитель этой Z или её приёмщик (zadacha priemka)
             sovpalo += 1
             continue
         status = (zst['z'].get(zb) or {}).get('status') if zb else None

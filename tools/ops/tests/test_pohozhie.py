@@ -188,3 +188,10 @@ def test_сверка_окон_машина_без_свежего_снимка_�
     t = zst(Z1=('PRINYAL', 'common/рабочий 1'))
     старое = dict(v('common', 'рабочий 1', z='Z1'), ts='2026-12-24T15:00:00Z')
     assert EP.okna_sverka(t, [старое], NOW) == ([], 0, 0)
+
+
+def test_сверка_окон_приёмщик_это_совпадение_а_чужое_окно_приёмки_нет():
+    t = zst(Z1=('SDAL', 'common/рабочий 1'))
+    t['z']['Z1']['priemki'] = {'common/рабочий 4': 'abc1234'}
+    strok, vsego, sovpalo = EP.okna_sverka(t, [v('common', 'рабочий 4', z='Z1'), v('common', 'рабочий 5', z='Z1')], NOW)
+    assert (vsego, sovpalo) == (2, 0 + 1) and len(strok) == 1 and 'common/рабочий 5' in strok[0]
