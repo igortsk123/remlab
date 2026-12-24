@@ -182,8 +182,8 @@ export function UploadsView({ hrefFor }: Props) {
       {header}
       <p className="note hidden md:block">
         {data.access
-          ? "Каждый просмотр ссылок и ключей пишется в журнал. Адрес и браузер загрузки хранятся 365 дней — столько же, сколько и сам тур."
-          : "Адрес и браузер загрузки начнут записываться после выкладки журнала — до этого в этих столбцах прочерк."}
+          ? "Каждый просмотр ссылок и ключей пишется в журнал. Адрес и браузер загрузки хранятся 365 дней — дольше, чем сам тур."
+          : "Запись адресов посетителей сейчас выключена: у новых загрузок в столбцах «IP загрузки» и «Браузер» прочерк."}
       </p>
 
       <div className="hidden grid-cols-4 gap-4 md:grid">
@@ -237,7 +237,7 @@ export function UploadsView({ hrefFor }: Props) {
                     <Table.Head id="buyer" label="Ссылка покупателя" />
                     <Table.Head id="ip" label="IP загрузки" />
                     <Table.Head id="browser" label="Браузер" />
-                    <Table.Head id="act" label="" />
+                    {hrefFor ? <Table.Head id="act" label="" /> : null}
                   </Table.Header>
                   <Table.Body items={data.items}>
                     {(u) => (
@@ -248,14 +248,14 @@ export function UploadsView({ hrefFor }: Props) {
                         <Table.Cell><Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill></Table.Cell>
                         <Table.Cell><Activated u={u} /></Table.Cell>
                         <Table.Cell className="whitespace-nowrap tabular-nums text-secondary">{dash(u.uploadIp)}</Table.Cell>
-                        <Table.Cell className="text-secondary">{dash(u.browser)}</Table.Cell>
-                        <Table.Cell className="whitespace-nowrap pr-4 text-right">
+                        <Table.Cell className="whitespace-nowrap text-secondary">{dash(u.browser)}</Table.Cell>
+                        {hrefFor ? (<Table.Cell className="whitespace-nowrap pr-4 text-right">
                           {hrefFor && (
                             <Button size="sm" color="link-color" href={hrefFor(u)} aria-label={`Открыть загрузку ${u.short}`}>
                               Открыть
                             </Button>
                           )}
-                        </Table.Cell>
+                        </Table.Cell>) : null}
                       </Table.Row>
                     )}
                   </Table.Body>

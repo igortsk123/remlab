@@ -59,6 +59,7 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
   }, TRIAL_DB_LOCK_WAIT_MS);
 
   const clean = async () => {
+    await pg`delete from trial_access_log where job_id like ${P + "%"}`;
     await pg`delete from trial_rebuilds where job_id like ${P + "%"}`;
     await pg`delete from trial_jobs where id like ${P + "%"}`;
     await pg`delete from partners where id like ${P + "%"}`;
@@ -158,10 +159,41 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
     expect(d.access).toBe(false);
   });
 
-  it("пока журнала адресов нет, IP и браузер — null (прочерк), список всё равно работает", async () => {
+  const seen = (id: string, event: string, ip: string, ua: string | null, at = "1 second") =>
+    pg`insert into trial_access_log (job_id, event, ip, user_agent, at) values (${P + id}, ${event}, ${ip}, ${ua}, now() - ${at}::interval)`;
+  const CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  const SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
+  type Item = { id: string; uploadIp: string | null; browser: string | null; confirmIp: string | null; confirmBrowser: string | null };
+  const items = async (qs: string) => ((await (await get(qs)).json()) as { items: Item[] }).items;
+
+  it("IP и браузер берутся из журнала доступа: первая загрузка и первое подтверждение; нет записи — null (прочерк)", async () => {
+    await job("1", { confirmed: true });
+    await job("2");
+    await seen("1", "upload", "203.0.113.7", CHROME, "10 minutes");
+    await seen("1", "upload", "203.0.113.99", SAFARI, "5 minutes");   // повторная запись не затирает первую
+    await seen("1", "confirm", "198.51.100.9", SAFARI, "3 minutes");
+    await seen("1", "key_view", "192.0.2.1", CHROME);                   // просмотр ключа админом — не загрузка
+    const raw = await (await get("q=lkup-")).json() as { items: (Item & { id: string })[] };
+    const one = raw.items.find((i) => i.id === P + "1")!;
+    const two = raw.items.find((i) => i.id === P + "2")!;
+    expect(one).toMatchObject({ uploadIp: "203.0.113.7", browser: "Chrome 131 · Windows", confirmIp: "198.51.100.9" });
+    expect(one.confirmBrowser).toContain("Safari");
+    expect(two).toMatchObject({ uploadIp: null, browser: null, confirmIp: null, confirmBrowser: null });
+  });
+
+  it("поиск по IP: точный и по началу, по IP загрузки и подтверждения; не похожее на IP ищется только по номеру", async () => {
     await job("1");
-    const raw = await (await get("q=lkup-1")).json() as { items: Record<string, unknown>[] };
-    expect(raw.items[0]).toMatchObject({ uploadIp: null, browser: null });
+    await job("2");
+    await job("3");
+    await seen("1", "upload", "203.0.113.7", CHROME);
+    await seen("2", "upload", "10.0.0.5", CHROME);
+    await seen("2", "confirm", "203.0.113.55", SAFARI);
+    await seen("3", "key_view", "203.0.113.1", CHROME);
+    const ids = async (q: string) => (await items("q=" + encodeURIComponent(q))).map((i) => i.id).sort();
+    expect(await ids("203.0.113.")).toEqual([P + "1", P + "2"]);
+    expect(await ids("203.0.113.7")).toEqual([P + "1"]);
+    expect(await ids("10.0.0.5")).toEqual([P + "2"]);
+    expect(await ids("203.0.113.%")).toEqual([]);   // % — не символ IP: шаблон не пускаем
   });
 
   it("выгрузка: файл CSV с меткой UTF-8, те же фильтры, строки совпадают со списком, факт выгрузки — в журнале", async () => {
@@ -176,7 +208,7 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
     expect([...buf.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);   // метка UTF-8 в самом файле (text() её снимает)
     const text = "\ufeff" + (await r.text());
     const lines = text.trimEnd().split("\r\n");
-    expect(lines[0]).toBe("\ufeffДата;Партнёр;Номер;Статус;Ссылка покупателя;Активирована;IP загрузки;Браузер");
+    expect(lines[0]).toBe("\ufeffДата;Партнёр;Номер;Статус;Активация;Когда активирована;IP загрузки;Браузер загрузки;IP подтверждения;Браузер подтверждения");
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain("\"Сайт; «Квартиры»\"");
     expect(lines[1]).toContain(";Готово;Активирована;");

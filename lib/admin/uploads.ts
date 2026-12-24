@@ -6,7 +6,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
 import { CONFIRMED_SQL } from "@/lib/trial/buyer-gate";
-import { ACCESS_READY, accessFor, jobsByIp } from "@/lib/admin/uploads-access";
+import { accessFor, accessLogOn, jobsByIp } from "@/lib/admin/uploads-access";
 import { EXPORT_MAX, PER_PAGE, ACTIVATION_LABEL, STATUS_LABEL, browserLabel, fmtDateTime, shortId, toCsv, toParams, type Activation, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
 
 export type UploadItem = {
@@ -20,6 +20,8 @@ export type UploadItem = {
   activatedAt: string | null;
   uploadIp: string | null;
   browser: string | null;
+  confirmIp: string | null;
+  confirmBrowser: string | null;
 };
 
 export type UploadStats = { n30: number; today: number; activated30: number; busy: number; queued: number; failed30: number };
@@ -31,7 +33,7 @@ export type UploadsResult = {
   pages: number;
   stats: UploadStats;
   partners: { id: string; name: string }[];
-  /** Журнал адресов уже пишется: иначе в столбцах IP и браузер — прочерки. */
+  /** Запись IP посетителей включена (TRIAL_ACCESS_LOG=1): иначе у новых загрузок в столбцах IP и браузер — прочерки. */
   access: boolean;
 };
 
@@ -55,7 +57,7 @@ async function where(q: UploadsQuery): Promise<SQL> {
   if (q.act === "yes") c.push(sql`j.edit_key_hash is not null and ${CONFIRMED_SQL}`);
   if (q.act === "no") c.push(sql`j.edit_key_hash is not null and not ${CONFIRMED_SQL}`);
   if (q.q) {
-    const ids = ACCESS_READY ? await jobsByIp(q.q) : [];
+    const ids = await jobsByIp(q.q);
     c.push(ids.length ? sql`(starts_with(j.id, ${q.q}) or j.id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}))` : sql`starts_with(j.id, ${q.q})`);
   }
   return c.length ? sql`where ${sql.join(c, sql` and `)}` : sql``;
@@ -70,7 +72,7 @@ type Raw = { id: string; created_at: string; partner_id: string | null; partner_
 
 async function fetchRows(w: SQL, tail: SQL): Promise<UploadItem[]> {
   const r = await rows<Raw>(sql`${SELECT} ${w} order by j.created_at desc, j.id ${tail}`);
-  const acc = ACCESS_READY ? await accessFor(r.map((x) => x.id)) : new Map();
+  const acc = await accessFor(r.map((x) => x.id));
   return r.map((x) => {
     const a = acc.get(x.id);
     return {
@@ -84,6 +86,8 @@ async function fetchRows(w: SQL, tail: SQL): Promise<UploadItem[]> {
       activatedAt: x.activated_at,
       uploadIp: a?.uploadIp ?? null,
       browser: browserLabel(a?.uploadUa),
+      confirmIp: a?.confirmIp ?? null,
+      confirmBrowser: browserLabel(a?.confirmUa),
     };
   });
 }
@@ -110,7 +114,7 @@ export async function listUploads(q: UploadsQuery): Promise<UploadsResult> {
     stats(),
     rows<{ id: string; name: string }>(sql`select id, name from partners order by lower(name), id`),
   ]);
-  return { items, total: n, page, pages, stats: st, partners, access: ACCESS_READY };
+  return { items, total: n, page, pages, stats: st, partners, access: accessLogOn() };
 }
 
 /** Выгрузка для Excel: те же фильтры, без страниц, не больше EXPORT_MAX строк; факт выгрузки (с фильтрами и числом строк) — в журнал. */
@@ -118,7 +122,7 @@ export async function exportUploads(q: UploadsQuery): Promise<{ csv: string; cou
   const w = await where(q);
   const items = await fetchRows(w, sql`limit ${EXPORT_MAX}`);
   const csv = toCsv(
-    ["Дата", "Партнёр", "Номер", "Статус", "Ссылка покупателя", "Активирована", "IP загрузки", "Браузер"],
+    ["Дата", "Партнёр", "Номер", "Статус", "Активация", "Когда активирована", "IP загрузки", "Браузер загрузки", "IP подтверждения", "Браузер подтверждения"],
     items.map((i) => [
       fmtDateTime(i.createdAt),
       i.partnerName ?? "Свободная проба /try",
@@ -128,6 +132,8 @@ export async function exportUploads(q: UploadsQuery): Promise<{ csv: string; cou
       i.activatedAt ? fmtDateTime(i.activatedAt) : "",
       i.uploadIp,
       i.browser,
+      i.confirmIp,
+      i.confirmBrowser,
     ]),
   );
   await db().execute(sql`insert into admin_audit_log (action, detail) values ('uploads.export', ${JSON.stringify({ filters: Object.fromEntries(toParams(q, false)), rows: items.length })}::jsonb)`);
