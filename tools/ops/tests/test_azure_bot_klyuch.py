@@ -76,7 +76,7 @@ class Mir:
                       gruppy_podpiski=['RemLab', 'Drugaya'], cherez_gruppu_na=G, cherez_gruppu_rol=B.UAA,
                       sboj_spiska_posle_snyatiya=0, sboj_kod=429, sboj_s='snyatie', sboj_opredeleniya=0, padenie_na=None,
                       resursy=[f'{G}/providers/Microsoft.Compute/virtualMachines/vm0'], cost_otvet=None, uchetki=[],
-                      provajdery=None, tokeny_sutki={}, tokeny_chas={}, metriki_kod=None, arg_kod=200)
+                      provajdery=None, tokeny_sutki={}, tokeny_chas={}, metriki_kod=None, arg_kod=200, sobytiya=[])
         self.p.update(prava)
         self.vyzovy = []
         self.cost_zaprosy = []   # тела запросов Cost Management (только если задан cost_otvet)
@@ -340,6 +340,8 @@ class Mir:
                     self.cost_zaprosy.append(json.loads(b) if b else {})
                     return self.p['cost_otvet']
                 return 200, {'properties': {'rows': [[0.0, 'USD']]}}
+        if 'eventtypes/management/values' in url:                       # журнал событий Azure (когда стартовала машина): только чтение; по умолчанию пусто
+            return 200, {'value': list(self.p['sobytiya'])}
         raise AssertionError('неожиданный вызов: ' + method + ' ' + url)
 
 
@@ -3736,51 +3738,49 @@ def ekran_knopki(mir):
 
 
 def chisla_v_spiske(o):
-    """Суммы строк списка (созданные — «Имя — N», не созданные — «в месяце было N») и «Месяц» из шапки."""
+    """Суммы строк списка («Имя — <b>N</b>», созданные и «сейчас не создан» с деньгами) и «Потрачено» из первой строки."""
     summa = 0.0
     for s in o.split('\n'):
-        if '<b>' in s:
-            continue
-        if s.startswith(('⚠️', '🛑', '✅', '❔')):
-            m = re.search(r' — ([0-9]+(?:,[0-9]+)?)', s)
-            summa += float(m.group(1).replace(',', '.')) if m else 0.0
-        elif s.startswith('⚪'):
-            m = re.search(r'в месяце было ([0-9]+(?:,[0-9]+)?)', s)
-            summa += float(m.group(1).replace(',', '.')) if m else 0.0
-    shapka = re.search(r'Месяц: ([0-9]+(?:,[0-9]+)?)', o)
-    return summa, float(shapka.group(1).replace(',', '.')) if shapka else None
+        if s.startswith(('⚠️', '🛑', '✅', '❔', '⚪', '❗')):
+            m = re.search(r' — <b>([0-9][0-9 ]*(?:,[0-9]+)?)</b>', s)
+            summa += float(m.group(1).replace(' ', '').replace(',', '.')) if m else 0.0
+    shapka = re.search(r'Потрачено ([0-9][0-9 ]*(?:,[0-9]+)?)', o)
+    return summa, float(shapka.group(1).replace(' ', '').replace(',', '.')) if shapka else None
 
 
-def test_spisok_shapka_porjadok_znachki_i_summa_strok_ravna_mesyacu(tmp_path):
+def test_spisok_krupno_potracheno_i_ostalos_tolko_sozdannye_summa_strok_ravna_mesyacu(tmp_path):
     mir = mir_servisy()
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
-    strochki = o.split('\n')
-    assert strochki[0] == '🧾 <b>Сервисы — включено 3 из 13, в пределах лимитов</b>'
-    assert strochki[1] == 'Месяц: 179,00 из 2000 долл. · сегодня 12,00'
-    assert [s.split(' — ')[0] for s in strochki[3:17]] == ['✅ Процессор', '✅ GPT', '✅ Файлы', '⚪ Видеокарты', '⚪ Чтение листов', '⚪ Копии', '⚪ Образы',
-                                                           '⚪ Очередь', '⚪ Журналы', '⚪ Сейф ключей', '⚪ Функции', '⚪ База-копия', '⚪ Проверки кода', '✅ Прочее']
-    assert strochki[4] == '✅ GPT — 12,00 из 450 · сутки 11,00 из 20'                   # деньги без «долл.» в строке, лимит месяца и суток
-    assert '⚪ Видеокарты — не создан · в месяце было 158 долл. · нужна заявка' in strochki
-    assert '⚪ Образы — не создан · нужна кнопка' in strochki                           # провайдер Container Registry в ответе Azure не включён
-    assert '⚪ Очередь — не создан' in strochki                                          # Service Bus уже включён — хвоста нет
-    summa, mesyac = chisla_v_spiske(o)
-    assert abs(summa - mesyac) < 0.011, (summa, mesyac)                               # сумма строк = «Месяц» в шапке (схема «Для тестов r3»)
-    assert 'Счёт Azure опаздывает до суток' in o and 'Проверено: ср 23.12 12:00' in o
-    assert mir.tg[-1][1]['parse_mode'] == 'HTML'
+    assert o.split('\n') == [
+        '🧾 <b>Потрачено 179,00 · осталось 1 821,00 долл.</b>',
+        'за декабрь, из 2000 · сегодня 12,00',
+        '',
+        '✅ Процессор — <b>3,00</b> · осталось 77,00',
+        '✅ GPT — <b>12,00</b> · осталось 438',
+        '✅ Файлы — <b>0,80</b> · осталось 119',
+        '⚪ Видеокарты — <b>158</b> · сейчас не создан',      # создавали и удалили: деньги в счёте есть — в списке, иначе сумма строк не сойдётся
+        '⚪ Копии — <b>0,20</b> · сейчас не создан',
+        '✅ Прочее — <b>5,00</b> · осталось 120',
+        '⚪ Не созданы: 8 — денег не тратят',
+        '',
+        'ср 23.12 12:00 · счёт Azure опаздывает до суток']
+    summa, potracheno = chisla_v_spiske(o)
+    assert abs(summa - potracheno) < 0.011, (summa, potracheno)                      # схема «Для тестов r3»: сумма строк = месяц
+    assert mir.tg[-1][1]['parse_mode'] == 'HTML' and 'фунт' not in o and 'Зачем' not in o and 'Сейчас' not in o      # минимум текста: фунты и «зачем» — в «Подробнее»
 
 
-def test_spisok_knopki_poryadok_podpisi_i_nizhnij_ryad(tmp_path):
+def test_spisok_knopki_sozdannye_potom_ne_sozdany_i_nizhnij_ryad(tmp_path):
     mir = mir_servisy()
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     ryady = ekran_knopki(mir)
     assert all(len(r) <= 2 for r in ryady) and all(len(k['text']) <= 20 for r in ryady for k in r)
-    assert [k['callback_data'] for r in ryady for k in r] == ['sv:2', 'sv:3', 'sv:5', 'sv:1', 'sv:4', 'sv:6', 'sv:7', 'sv:8', 'sv:9', 'sv:10', 'sv:11',
-                                                              'sv:12', 'sv:13', 'sv:0', 'sv_obn', 'menu']
+    assert [k['callback_data'] for r in ryady for k in r] == ['sv:2', 'sv:3', 'sv:5', 'sv:1', 'sv:6', 'sv:0', 'sv_ne', 'sv_obn', 'menu']
+    assert [k['text'] for r in ryady for k in r] == ['✅ Процессор', '✅ GPT', '✅ Файлы', '⚪ Видеокарты', '⚪ Копии', '✅ Прочее', '⚪ Не созданы · 8',
+                                                     '🔄 Обновить', '🏠 Меню']
     assert [k['text'] for k in ryady[-1]] == ['🔄 Обновить', '🏠 Меню']
-    assert ryady[0][0]['text'] == '✅ Процессор' and ryady[1][1]['text'] == '⚪ Видеокарты'
 
 
 def test_knopki_pravyat_soobshchenie_na_meste_i_menyu_vozvrashchaet_menyu(tmp_path):
@@ -3791,8 +3791,9 @@ def test_knopki_pravyat_soobshchenie_na_meste_i_menyu_vozvrashchaet_menyu(tmp_pa
     assert metod == 'editMessageText' and d['message_id'] == 100 and d['chat_id'] == B.VLADELEC and d['parse_mode'] == 'HTML'
     assert not otvety(mir) and any(m == 'answerCallbackQuery' for m, _ in mir.tg)                       # новых сообщений нет, «часики» сняты
     b.obrabotat(cb('sv:3', n=2))
-    assert mir.tg[-1][0] == 'editMessageText' and ekran(mir).startswith('🧾 <b>GPT')
-    assert [k['callback_data'] for r in ekran_knopki(mir) for k in r] == ['sv_obn:3', 'porogi', 'servisy', 'menu']
+    assert mir.tg[-1][0] == 'editMessageText' and ekran(mir).startswith('✅ <b>GPT: потрачено')
+    assert [k['callback_data'] for r in ekran_knopki(mir) for k in r] == ['sv_obn:3', 'sv_inf:3', 'porogi', 'servisy', 'menu']
+    assert [k['text'] for r in ekran_knopki(mir) for k in r] == ['🔄 Обновить', 'ℹ️ Подробнее', '💰 Пороги денег', '◀️ Назад', '🏠 Меню']
     b.obrabotat(cb('menu', n=3))
     assert mir.tg[-1][0] == 'editMessageText' and ekran(mir) == B.PRIVET_TEKST
     assert [k['callback_data'] for r in ekran_knopki(mir) for k in r] == GLAVNYE_KNOPKI
@@ -3809,7 +3810,7 @@ def test_pravka_ne_udalas_ekran_prihodit_novym_soobshcheniem_ne_izmeneno_ne_oshi
         return nast(metod, **kw)
     b.tg = tg
     b.obrabotat(cb('servisy'))
-    assert otvety(mir) and otvety(mir)[-1].startswith('🧾 <b>Сервисы')
+    assert otvety(mir) and otvety(mir)[-1].startswith('🧾 <b>Потрачено')
     mir2 = mir_servisy()
     (tmp_path / 'dva').mkdir()
     b2, _ = bot_servisy(tmp_path / 'dva', mir2)
@@ -3819,30 +3820,43 @@ def test_pravka_ne_udalas_ekran_prihodit_novym_soobshcheniem_ne_izmeneno_ne_oshi
     assert not otvety(mir2)
 
 
-def test_karta_gpt_tochnye_stroki_razvernuto_dorogaya_pervoj(tmp_path):
+def test_karta_gpt_tochnye_stroki_potracheno_ostalos_astra_i_luna(tmp_path):
     mir = mir_servisy()
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(cb('sv:3'))
-    s = ekran(mir).split('\n')
-    assert s[:4] == ['🧾 <b>GPT — в пределах лимита</b>', 'Azure OpenAI · remlab-openai-sc · Sweden Central', '',
-                     'Сейчас: около 1,40 долл./ч (за последний час)']
-    assert s[4] == 'Сутки: 11,00 из 20 долл. · 55 %' and s[5] == 'Месяц: 12,00 из 450 долл. · 3 %' and s[6] == '░░░░░░░░░░'
-    i = s.index('Развёрнуто:')
-    assert s[i + 1:i + 3] == ['• Astra · <code>gpt-6.3-astra</code> · сутки 10,80', '• luna · <code>gpt-6-luna</code> · сутки 0,20']
-    assert any(x.startswith('Зачем: ') for x in s)
+    assert ekran(mir).split('\n') == [
+        '✅ <b>GPT: потрачено 12,00 · осталось 438,00</b>', 'из 450 долл. за декабрь', '░░░░░░░░░░', '',
+        'Сегодня: 11,00 · осталось 9,00 из 20', '• Astra — 10,80 сегодня', '• luna — 0,20 сегодня', '', 'ср 23.12 12:00']
     assert len(mir.metriki) == 2 and all('ProcessedPromptTokens' in u for u in mir.metriki)              # сутки (PT1H) и час (PT1M), месяц из счёта
+
+
+def test_podrobnee_gpt_zachem_imya_modeli_istochniki_i_nazad_na_kartochku(tmp_path):
+    mir = mir_servisy()
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(cb('sv_inf:3'))
+    assert mir.tg[-1][0] == 'editMessageText'
+    s = ekran(mir).split('\n')
+    assert s[0] == 'ℹ️ <b>GPT — подробнее</b>' and s[1] == 'Azure OpenAI · remlab-openai-sc · Sweden Central'
+    assert 'Зачем: обогащение товаров, сверка листов этажей, эмбеддинги' in s and 'Сейчас: около 1,40 долл./ч (за последний час)' in s
+    assert '• Astra · <code>gpt-6.3-astra</code>' in s and '• luna · <code>gpt-6-luna</code>' in s
+    assert any(x.startswith('Сутки и «сейчас» — по токенам Azure') for x in s)
+    assert [k['callback_data'] for r in ekran_knopki(mir) for k in r] == ['sv:3', 'menu']
+    b.obrabotat(cb('sv:3'))
+    assert ekran(mir).startswith('✅ <b>GPT: потрачено')
 
 
 def test_gpt_blizko_i_lymit_ishcherpan_pervye_stroki_i_udaleno_storozhem(tmp_path):
     mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)})            # 16,00 + 1,00 = 17 из 20 = 85 %
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
-    assert ekran(mir).split('\n')[0] == '⚠️ <b>GPT — 85 % суточного лимита</b>' and '⚠️ GPT — 12,00 из 450 · сутки 17,00 из 20' in ekran(mir)
+    assert ekran(mir).split('\n')[0] == '⚠️ <b>GPT сегодня: осталось 3,00 из 20</b>' and '⚠️ GPT — <b>12,00</b> · осталось 438' in ekran(mir)
     mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)})                                           # 32 из 20: исчерпан, развёртывания ещё есть
     (tmp_path / 'b').mkdir()
     b, _ = bot_servisy(tmp_path / 'b', mir)
     b.obrabotat(upd('/servisy'))
     assert ekran(mir).split('\n')[0] == '🛑 <b>GPT — лимит исчерпан, новые запуски не разрешаю</b>'
+    b.obrabotat(cb('sv:3'))
+    assert ekran(mir).split('\n')[0] == '🛑 <b>GPT — лимит исчерпан</b>' and 'Сегодня: 32,00 из 20 — лимит исчерпан' in ekran(mir)
     mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)}, uchetki=[dict(UCHETKA, razv=[])])         # сторож снял развёртывания
     (tmp_path / 'c').mkdir()
     b, _ = bot_servisy(tmp_path / 'c', mir)
@@ -3852,8 +3866,9 @@ def test_gpt_blizko_i_lymit_ishcherpan_pervye_stroki_i_udaleno_storozhem(tmp_pat
     assert ekran(mir).split('\n')[0] == '🛑 <b>GPT — лимит исчерпан, развёртывания удалены</b>'
     b.obrabotat(cb('sv:3'))
     o = ekran(mir)
-    assert o.split('\n')[0] == '🛑 <b>GPT — лимит исчерпан, развёртывания удалены</b>' and '⛔ Развёртывания удалены сторожем в 11:20: суточный лимит — вернёт директор' in o
-    assert 'Развёрнуто:' not in o
+    assert o.split('\n')[0] == '🛑 <b>GPT — лимит исчерпан, развёртывания удалены</b>'
+    assert '⛔ Astra и luna — удалено сторожем в 11:20: сутки 32,00 из 20. Вернёт директор после смены суток' in o
+    assert '• Astra' not in o and 'Развёрнуто:' not in o
 
 
 def test_gpt_probnaya_zapis_saget_bi_ne_schitaetsya_snyatiem(tmp_path):
@@ -3863,7 +3878,7 @@ def test_gpt_probnaya_zapis_saget_bi_ne_schitaetsya_snyatiem(tmp_path):
         f.write(json.dumps(dict(ts='2026-12-23T11:20:00+00:00', stroka='❗ GPT: x — сняла бы развёртывания учётки remlab-openai-sc')) + '\n')
     b.obrabotat(cb('sv:3'))
     o = ekran(mir)
-    assert 'Развёрнуто: ничего — GPT сейчас денег не тратит' in o and 'удалены сторожем в' not in o and o.split('\n')[0].startswith('🧾')
+    assert 'Развёрнуто: ничего — GPT сейчас денег не тратит' in o and 'удалено сторожем' not in o and o.startswith('✅ <b>GPT')
 
 
 def test_gpt_metriki_ne_chitayutsya_net_dannyh_a_ne_nol_i_cost_ostaetsya(tmp_path):
@@ -3871,25 +3886,29 @@ def test_gpt_metriki_ne_chitayutsya_net_dannyh_a_ne_nol_i_cost_ostaetsya(tmp_pat
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(cb('sv:3'))
     o = ekran(mir)
-    assert 'Сейчас: нет данных' in o and 'Сутки: нет данных' in o and 'Месяц: 12,00 из 450 долл. · 3 %' in o and '❗ Токены GPT не прочитаны' in o
+    assert 'Сегодня: нет данных' in o and o.startswith('✅ <b>GPT: потрачено 12,00 · осталось 438,00</b>') and '❗ GPT по токенам не прочитан' in o
     assert '0,00' not in o and 'Traceback' not in o
     b.obrabotat(upd('/servisy', mid=9))
-    assert '✅ GPT — 12,00 из 450 · сутки нет данных' in ekran(mir)
+    assert '✅ GPT — <b>12,00</b> · осталось 438' in ekran(mir)                                  # месяц из счёта остаётся
 
 
-def test_ne_sozdan_nikakih_nulej_hvosty_i_karta_ne_sozdannogo(tmp_path):
+def test_ne_sozdany_odna_stroka_perechen_po_knopke_i_karta_ne_sozdannogo(tmp_path):
     mir = mir_servisy(cost_otvet=cost_otvet((12.0, '20261215', 'Azure OpenAI', 'gpt')), provajdery={'microsoft.servicebus': 'Registered'})
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
-    for s in o.split('\n'):
-        if s.startswith('⚪'):
-            assert not re.search(r'[0-9]', s) or 'в месяце было' in s, s                            # у не созданного ни «0», ни выдуманных цифр
-    assert '⚪ Образы — не создан · нужна кнопка' in o and '⚪ Видеокарты — не создан · нужна заявка' in o and '⚪ Очередь — не создан' in o.split('\n')
+    assert '⚪ Не созданы: 10 — денег не тратят' in o.split('\n') and 'Образы' not in o and 'Видеокарты' not in o
+    assert not [s for s in o.split('\n') if s.startswith('⚪') and re.search(r'[0-9]', s.replace('10', ''))]            # ни «0», ни выдуманных цифр у не созданных
+    b.obrabotat(cb('sv_ne', n=2))
+    p = ekran(mir).split('\n')
+    assert mir.tg[-1][0] == 'editMessageText' and p[0] == '⚪ <b>Не созданы: 10 — денег не тратят</b>'
+    assert 'Видеокарты — нужна заявка' in p and any(x.endswith(' — нужна кнопка в портале') and 'Образы' in x and 'Очередь' not in x for x in p)
+    assert any(x.endswith(' — можно создать по вашему «да»') and 'Очередь' in x and 'Процессор' not in x for x in p)      # Service Bus уже включён
+    assert [k['callback_data'] for r in ekran_knopki(mir) for k in r][-2:] == ['servisy', 'menu'] and ekran_knopki(mir)[0][0]['text'] == '⚪ Видеокарты'
     b.obrabotat(cb('sv:7', n=2))
     k = ekran(mir)
     assert k.split('\n')[0] == '⚪ <b>Образы — не создан</b>' and 'Денег не тратит.' in k and 'Microsoft.ContainerRegistry' in k and 'Register' in k
-    assert [x['callback_data'] for r in ekran_knopki(mir) for x in r] == ['servisy', 'menu']
+    assert [x['callback_data'] for r in ekran_knopki(mir) for x in r] == ['sv_ne', 'menu']                 # назад — к перечню, откуда пришли
     b.obrabotat(cb('sv:1', n=3))
     assert 'квота 0' in ekran(mir) and 'Денег не тратит.' in ekran(mir)
     b.obrabotat(cb('sv:8', n=4))
@@ -3901,10 +3920,12 @@ def test_prochee_rasshifrovka_i_neznakomoe_vydeleno(tmp_path):
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(cb('sv:0'))
     o = ekran(mir)
-    assert 'диски 1,00' in o and 'трафик 4,00' in o and '❗ незнакомое: Strannyj Servis — 9,00 долл.' in o and 'Месяц: 14,00' in o
+    assert o.split('\n')[0] == '❗ <b>Прочее: потрачено 14,00 · осталось 111,00</b>'
+    assert 'диски 1,00 · трафик 4,00' in o and '❗ незнакомое: Strannyj Servis — 9,00 долл., проверьте' in o
     b.obrabotat(upd('/servisy', mid=9))
-    summa, mesyac = chisla_v_spiske(ekran(mir))
-    assert abs(summa - mesyac) < 0.011                                                         # незнакомое попало в «Прочее», итог сошёлся
+    assert '❗ Прочее — <b>14,00</b> · есть незнакомое' in ekran(mir)
+    summa, potracheno = chisla_v_spiske(ekran(mir))
+    assert abs(summa - potracheno) < 0.011                                                     # незнакомое попало в «Прочее», итог сошёлся
 
 
 def test_funty_bez_kursa_net_dannyh_s_kursom_peresschet_i_podpis(tmp_path):
@@ -3912,36 +3933,39 @@ def test_funty_bez_kursa_net_dannyh_s_kursom_peresschet_i_podpis(tmp_path):
     b, pf = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
-    assert 'Месяц: нет данных' in o and 'Нет курса фунта — суммы не показываю' in o and o.split('\n')[0].startswith('❗')
-    assert '✅ GPT — нет данных · сутки 11,00 из 20' in o and 'Счёт Azure в фунтах' not in o                 # фунты под видом долларов не показываем
+    assert o.split('\n')[0] == '❗ <b>Нет курса фунта — суммы не показываю</b>' and 'Потрачено' not in o
+    assert '✅ GPT — нет данных' in o.split('\n') and 'фунтах' not in o                              # фунты под видом долларов не показываем
     p = json.loads(pf.read_text())
     p['kurs_gbp'] = 1.25
     pf.write_text(json.dumps(p))
     b.obrabotat(cb('sv_obn', n=2))
     o = ekran(mir)
-    assert 'Месяц: 223,75 из 2000 долл.' in o and 'Счёт Azure в фунтах, пересчитал по 1,25 · опаздывает до суток' in o
-    assert '✅ GPT — 15,00 из 450' in o                                                              # 12 £ × 1,25
-    summa, mesyac = chisla_v_spiske(o)
-    assert abs(summa - mesyac) < 0.51                                                          # строки списка в целых от 100 — округление до долл.
+    assert o.split('\n')[0] == '🧾 <b>Потрачено 223,75 · осталось 1 776,25 долл.</b>' and 'ср 23.12 12:00 · счёт Azure опаздывает до суток' in o
+    assert '✅ GPT — <b>15,00</b> · осталось 435' in o.split('\n')                                    # 12 £ × 1,25
+    summa, potracheno = chisla_v_spiske(o)
+    assert abs(summa - potracheno) < 0.51                                                      # строки списка в целых от 100 — округление до долл.
+    b.obrabotat(cb('sv_inf:3', n=2))
+    assert 'Счёт Azure в фунтах, пересчитал по 1,25 долл. за фунт' in ekran(mir)
     mir3 = mir_servisy(cost_otvet=cost_otvet(*STROKI_COST, valyuta='EUR'))
     (tmp_path / 'e').mkdir()
     b3, _ = bot_servisy(tmp_path / 'e', mir3)
     b3.obrabotat(upd('/servisy'))
-    assert 'Месяц: нет данных' in ekran(mir3) and 'Валюта счёта Azure — EUR' in ekran(mir3)
+    assert ekran(mir3).split('\n')[0] == '❗ <b>Валюта счёта Azure — EUR: суммы не показываю</b>'
 
 
 def test_porog_pomenyali_posle_obnovit_novoe_chislo_i_schet_azure_ne_chashche_15_minut(tmp_path):
     mir = mir_servisy()
     b, pf = bot_servisy(tmp_path, mir)
-    b.obrabotat(cb('servisy'))
-    assert 'сутки 11,00 из 20' in ekran(mir)
+    b.obrabotat(cb('sv:3'))
+    assert 'Сегодня: 11,00 · осталось 9,00 из 20' in ekran(mir)
     p = json.loads(pf.read_text())
     p['gpt_sutki'] = 40
     pf.write_text(json.dumps(p))
     b.obrabotat(cb('sv_obn', n=2))
-    o = ekran(mir)
-    assert 'сутки 11,00 из 40' in o and 'Счёт Azure обновлю в 12:15' in o
-    assert len(mir.cost_zaprosy) == 1 and len(mir.metriki) == 4                                  # счёт — из сохранённого, токены и ресурсы — заново
+    assert 'Счёт Azure обновлю в 12:15' in ekran(mir)
+    b.obrabotat(cb('sv_obn:3', n=2))
+    assert 'Сегодня: 11,00 · осталось 29,00 из 40' in ekran(mir)
+    assert len(mir.cost_zaprosy) == 1                                                          # счёт — из сохранённого, токены и ресурсы — заново
     b.sejchas = lambda: T0 + timedelta(minutes=16)
     b.obrabotat(cb('sv_obn', n=3))
     assert len(mir.cost_zaprosy) == 2 and 'Счёт Azure обновлю' not in ekran(mir)
@@ -3952,8 +3976,8 @@ def test_rashod_ne_chitaetsya_pervaya_stroka_i_net_dannyh_a_ne_nol(tmp_path):
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
-    assert o.split('\n')[0] == '❗ <b>Счёт Azure не читается — часть цифр недоступна</b>' and 'Месяц: нет данных' in o and 'расходы не читаются (код 403)' in o
-    assert '✅ GPT — нет данных · сутки 11,00 из 20' in o and '0,00' not in o and ' 0 ' not in o
+    assert o.split('\n')[0] == '❗ <b>Расход не читается — цифр нет</b>' and 'расходы не читаются (код 403)' in o and 'Потрачено' not in o
+    assert '✅ GPT — нет данных' in o.split('\n') and '0,00' not in o and ' 0 ' not in o
 
 
 def test_resursy_ne_chitayutsya_sozdan_neizvestno_znachok_vopros(tmp_path):
@@ -3968,8 +3992,8 @@ def test_tolko_chtenie_v_azure_sekret_ne_pechataetsya(tmp_path):
     mir = mir_servisy()
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
-    b.obrabotat(cb('sv:3', n=2))
-    b.obrabotat(cb('sv_obn:3', n=3))
+    for d in ('sv:3', 'sv_inf:3', 'sv_obn:3', 'sv_ne', 'sv:0', 'sv_inf:0'):
+        b.obrabotat(cb(d, n=2))
     assert zapisi(mir) == [] and vse_zapisi(mir) == [] and NOVYJ not in vse_baity(mir, tmp_path)
     razresheno = ('Microsoft.CostManagement/query', 'Microsoft.ResourceGraph/resources')
     assert all(m == 'GET' or u.split('?')[0].endswith(razresheno) for m, u, _ in mir.vyzovy if u.startswith(B.ARM))
@@ -3980,7 +4004,7 @@ def test_servisy_net_klyucha_i_net_fajla_porogov(tmp_path):
     b, _ = bot(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
-    assert 'ключа у сторожа нет' in o and 'Месяц: нет данных' in o and not [1 for m, u, _ in mir.vyzovy if 'CostManagement' in u or 'ResourceGraph' in u]
+    assert 'ключа у сторожа нет' in o and 'Потрачено' not in o and not [1 for m, u, _ in mir.vyzovy if 'CostManagement' in u or 'ResourceGraph' in u]
     assert o.split('\n')[0].startswith('❗')
 
 
@@ -4035,6 +4059,7 @@ def test_sozdannost_schitaet_resursy_i_provajdery_chitayutsya_po_stranicam():
 
 
 def test_den_i_znachki_formaty_schemy():
+    assert SE.den(1996.6) == '1 996,60' and SE.den(1996.6, False) == '1 997'
     assert SE.den(6.2) == '6,20' and SE.den(0.004) == 'меньше 0,01' and SE.den(None) == 'нет данных' and SE.den(318, False) == '318' and SE.den(318) == '318,00'
     assert SE.v_dollary(10, 'USD', None) == 10 and SE.v_dollary(10, 'GBP', 1.3) == 13 and SE.v_dollary(10, 'GBP', None) is None and SE.v_dollary(10, None, 1.3) is None
     assert SE.shkala(71) == '▓▓▓▓▓▓▓░░░' and SE.shkala(None) == '░' * 10 and SE.shkala(250) == '▓' * 10

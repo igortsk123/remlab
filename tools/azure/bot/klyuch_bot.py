@@ -1544,6 +1544,10 @@ class Bot:
             self.pokazat_servisy(cq, int(d[3:]))
         elif d.startswith('sv_obn:') and d[7:].isdigit() and int(d[7:]) in CZ.PO_NOMERU:
             self.pokazat_servisy(cq, int(d[7:]), obnovit=True)
+        elif d == 'sv_ne':
+            self.pokazat_servisy(cq, vid='ne')
+        elif d.startswith('sv_inf:') and d[7:].isdigit() and int(d[7:]) in CZ.PO_NOMERU:
+            self.pokazat_servisy(cq, int(d[7:]), vid='inf')
         elif d == 'menu':
             self.pokazat_menyu(cq)
         elif d.startswith('pg:') and d[3:] in PODPISI_POROGOV:
@@ -2110,10 +2114,16 @@ class Bot:
                 m['gpt']['snyato_v'] = snyato.astimezone(london).strftime('%H:%M')
         return m
 
-    def pokazat_servisy(self, cq: dict | None, n: int | None = None, obnovit: bool = False) -> None:
-        """Список сервисов или карточка одного. Нажатие кнопки (`cq`) правит сообщение на месте; команда /servisy — новое сообщение."""
+    def pokazat_servisy(self, cq: dict | None, n: int | None = None, obnovit: bool = False, vid: str = '') -> None:
+        """Список сервисов, перечень не созданных (vid='ne'), карточка одного или её «Подробнее» (vid='inf'). Нажатие кнопки (`cq`) правит сообщение на месте;
+        команда /servisy — новое сообщение."""
         m = self._dannye_ekrana(obnovit)
-        tekst, markup = SE.spisok(m) if n is None else SE.kartochka(m, n)
+        if vid == 'ne':
+            tekst, markup = SE.spisok_ne_sozdannyh(m)
+        elif n is None:
+            tekst, markup = SE.spisok(m)
+        else:
+            tekst, markup = SE.podrobnee(m, n) if vid == 'inf' else SE.kartochka(m, n)
         if cq is None:
             self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
         else:
