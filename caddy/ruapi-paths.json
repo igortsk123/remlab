@@ -207,7 +207,14 @@
   "app/api/lk/login/verify": {
    "POST": "closed: вход в кабинет партнёра (по телефону): не для рамки"
   },
-  "app/api/lk/session": {
+  "app/api/lk/plans": {
+  "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
+ },
+ "app/api/lk/plans/[id]": {
+  "DELETE": "closed: кабинет партнёра (cookie входа): не для рамки",
+  "PATCH": "closed: кабинет партнёра (cookie входа): не для рамки"
+ },
+ "app/api/lk/session": {
    "GET": "closed: вход в кабинет партнёра (по телефону): не для рамки"
   },
   "app/api/lk/tg/webhook": {

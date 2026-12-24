@@ -1,0 +1,127 @@
+// Задания партнёра для кабинета (экран «Задания»): список со статусами и сроком тура, «Ваш номер», «Снять».
+// Партнёр видит только своё: каждый запрос — по id из сессии, чужое задание неотличимо от несуществующего. Файлы, ключи и текст объявления в ответ не идут.
+
+import { sql, type SQL } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { iso, rows } from "@/lib/trial/sql";
+import { PER_PAGE, shortId, type PlanFilter, type PlanStatus, type PlansQuery } from "@/lib/lk/plans-view";
+
+export type PlanItem = {
+  id: string;
+  short: string;
+  /** Что на экране в «Ваш номер»: свой текст партнёра, иначе номер из API (externalRef). */
+  yourNumber: string;
+  /** Свой текст партнёра (пусто — не задан), для окна правки. */
+  label: string | null;
+  createdAt: string;
+  status: PlanStatus;
+  /** Когда тур перестанет открываться (для «Готово» и «Истёк срок»), иначе null. */
+  tourUntil: string | null;
+  /** Целых дней до конца (округление вверх), для «Готово»; иначе null. */
+  daysLeft: number | null;
+  canRevoke: boolean;
+};
+
+export type PlansResult = {
+  items: PlanItem[];
+  total: number;
+  page: number;
+  pages: number;
+  /** Сколько заданий в каждом фильтре (без поиска) — число на выбранном чипе. */
+  counts: Record<PlanFilter, number>;
+  /** Лимит исчерпан — на экране красная полоса с кнопкой «Пополнить». */
+  exhausted: boolean;
+};
+
+/** Статус для экрана: «снято» партнёром и «срок вышел» (готовое, но результат уже просрочен — уборка ещё не пришла) — отдельные от статуса задания. */
+const STATUS = sql`(case when j.partner_revoked_at is not null then 'revoked'
+  when j.status = 'done' and j.result_expires_at < now() then 'expired' else j.status end)`;
+
+const FILTER_SQL: Record<PlanFilter, SQL | null> = {
+  all: null,
+  done: sql`${STATUS} = 'done'`,
+  busy: sql`j.status in ('queued', 'running') and j.partner_revoked_at is null`,
+  failed: sql`j.status = 'failed' and j.partner_revoked_at is null`,
+  expired: sql`${STATUS} = 'expired'`,
+};
+
+type Raw = {
+  id: string; label: string | null; ref: string; created_at: string; status: PlanStatus; until: string | null; days_left: number | null;
+};
+
+function where(partnerId: string, q: PlansQuery, withFilter: boolean): SQL {
+  const c: SQL[] = [sql`j.partner_id = ${partnerId}`];
+  const f = withFilter ? FILTER_SQL[q.filter] : null;
+  if (f) c.push(f);
+  // поиск: начало нашего номера или кусок «Вашего номера» (свой текст или номер из API), без учёта регистра; без LIKE — спецзнаки не нужны
+  if (withFilter && q.q) {
+    c.push(sql`(starts_with(j.id, ${q.q}) or position(lower(${q.q}) in lower(coalesce(j.partner_label, '') || ' ' || coalesce(j.partner_ref, ''))) > 0)`);
+  }
+  return sql`where ${sql.join(c, sql` and `)}`;
+}
+
+export async function listPlans(partnerId: string, q: PlansQuery): Promise<PlansResult> {
+  const w = where(partnerId, q, true);
+  const [{ n } = { n: 0 }] = await rows<{ n: number }>(sql`select count(*)::int as n from trial_jobs j ${w}`);
+  const pages = Math.max(1, Math.ceil(n / PER_PAGE));
+  const page = Math.min(q.page, pages);
+  const [list, cnt, lim] = await Promise.all([
+    rows<Raw>(sql`select j.id, j.partner_label as label, coalesce(j.partner_ref, '') as ref, ${iso(sql`j.created_at`)} as created_at, ${STATUS} as status,
+        case when ${STATUS} in ('done', 'expired') then ${iso(sql`j.result_expires_at`)} end as until,
+        case when ${STATUS} = 'done' then ceil(extract(epoch from (j.result_expires_at - now())) / 86400)::int end as days_left
+      from trial_jobs j ${w} order by j.created_at desc, j.id limit ${PER_PAGE} offset ${(page - 1) * PER_PAGE}`),
+    rows<Record<PlanFilter, number>>(sql`select count(*)::int as "all",
+        count(*) filter (where ${STATUS} = 'done')::int as "done",
+        count(*) filter (where j.status in ('queued', 'running') and j.partner_revoked_at is null)::int as "busy",
+        count(*) filter (where j.status = 'failed' and j.partner_revoked_at is null)::int as "failed",
+        count(*) filter (where ${STATUS} = 'expired')::int as "expired"
+      from trial_jobs j where j.partner_id = ${partnerId}`),
+    rows<{ remaining: number; total: number }>(sql`select coalesce(sum(qty), 0)::int as remaining,
+        coalesce(sum(qty) filter (where kind in ('test', 'paid')), 0)::int as total from partner_limit_ledger where partner_id = ${partnerId}`),
+  ]);
+  const items = list.map((x): PlanItem => ({
+    id: x.id,
+    short: shortId(x.id),
+    yourNumber: x.label ?? x.ref,
+    label: x.label,
+    createdAt: x.created_at,
+    status: x.status,
+    tourUntil: x.until,
+    daysLeft: x.days_left,
+    canRevoke: x.status === "done",
+  }));
+  return {
+    items,
+    total: n,
+    page,
+    pages,
+    counts: cnt[0] ?? { all: 0, done: 0, busy: 0, failed: 0, expired: 0 },
+    exhausted: (lim[0]?.total ?? 0) > 0 && (lim[0]?.remaining ?? 0) <= 0,
+  };
+}
+
+/** «Ваш номер» своего задания. label null — вернуть номер из API. Нет такого (или чужое) — false. */
+export async function setLabel(partnerId: string, id: string, label: string | null): Promise<boolean> {
+  const r = await rows<{ id: string }>(sql`update trial_jobs set partner_label = ${label} where id = ${id} and partner_id = ${partnerId} returning id`);
+  return r.length === 1;
+}
+
+export type RevokeResult = "ok" | "not_found" | "not_done";
+
+/** «Снять публикацию»: только готовое задание своего партнёра. Результат и тур закрываются сразу (так же, как делает суточная уборка по сроку:
+ *  статус `expired`, данные стёрты; файл и папку данных страницы уборка заберёт следующим проходом), в списке остаётся строка «Снято».
+ *  Лимит не возвращается: повторная отправка спишет новую планировку. Уже снятое и не готовое (в очереди, ошибка, срок вышел) — `not_done`. */
+export async function revokePlan(partnerId: string, id: string): Promise<RevokeResult> {
+  return db().transaction(async (tx) => {
+    const q = async <T>(s: SQL) => (await tx.execute(s)) as unknown as T[];
+    const [j] = await q<{ status: string; revoked: boolean }>(sql`select status, partner_revoked_at is not null as revoked from trial_jobs
+      where id = ${id} and partner_id = ${partnerId} for update`);
+    if (!j) return "not_found";
+    if (j.status !== "done" || j.revoked) return "not_done";
+    await tx.execute(sql`update trial_jobs set status = 'expired', result = null, result_hash = null, listing_text = null, preview_path = null,
+        uluchsh_path = null, zadaniya = null, input_hash = null, error_detail = null, lease_token = null, bundle_version = 0, bundle_hash = null,
+        result_expires_at = now(), expires_at = least(coalesce(expires_at, now()), now()), partner_revoked_at = now()
+      where id = ${id} and partner_id = ${partnerId}`);
+    return "ok";
+  });
+}
