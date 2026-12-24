@@ -352,10 +352,92 @@ def gotovyj_glb(nomer: str, dop: dict) -> tuple[str, str] | None:
     return None
 
 
-def gotovo_bez_mashiny(tovar: K.Tovar, kontekst: K.Kontekst) -> bool:
-    """`run.py`: посчитанному товару машина и деньги не нужны. Переделка с другим зерном — уже новый расчёт."""
+ZAPROSY = 'zaprosy-oplaty.json'    # в папке `out-*` пачки: {k: ключ оплаты} — что именно заказано; пишется ДО запуска машины (драйвер остановили — запись уже есть)
+
+
+def klyuch_oplaty(dop: dict, put: str, variant: str, rgba: str, seed: int) -> str:
+    """Хеш платного заказа `gen`: фото (sha файла `rgba`), путь, зерно формы и текстуры, образ, ветка, вид файла, окружение воркера. Совпал — заказ тот же, второй раз не платим.
+    Нужны ВСЕ поля: образ или зерно другие — модель другая, берём новую."""
+    return K.sha_dannyh({'put': put, 'variant': variant if put == 'odno' else 'mv', 'image': dop.get('gen_image') or IMAGE, 'rgba': K.sha_fayla(rgba), 'seed': seed,
+                         'vetka': _vetka(dop, put), 'vid': dop.get('gen_vid') or '', 'env': dop.get('gen_worker_env') or {}})
+
+
+def _zapisat_zaprosy(out: str, spisok: list, dop: dict) -> None:
+    """До запуска машины: в `out/zaprosy-oplaty.json` — ключ оплаты каждого товара пачки. Нет записи (диск, права) — защита по этой пачке не сработает, но прогон идёт."""
+    p = os.path.join(out, ZAPROSY)
+    try:
+        try:
+            with open(p, encoding='utf-8') as f:
+                zapisano = json.load(f)
+        except (OSError, ValueError):
+            zapisano = {}
+        for x in spisok:
+            zapisano[x['k']] = klyuch_oplaty(dop, x['put'], x['variant'], x['rgba'], x['seed'])
+        tmp = p + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(zapisano, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def _glb_celyj(p: str) -> bool:
+    """Файл дописан до конца: заголовок glTF и длина в заголовке = размер файла (обрыв посреди записи не пройдёт)."""
+    try:
+        with open(p, 'rb') as f:
+            zagolovok = f.read(12)
+        return len(zagolovok) == 12 and zagolovok[:4] == b'glTF' and struct.unpack('<I', zagolovok[8:12])[0] == os.path.getsize(p)
+    except OSError:
+        return False
+
+
+def poschitannyj_glb(tovar: K.Tovar, kontekst: K.Kontekst) -> tuple[str, str] | None:
+    """Защита «посчитанный gen не оплачивается повторно» (❓20, пакет 12 — пачка ушла на Salad второй раз). Платным шагом перед заказом: в соседних запусках ТОГО ЖЕ пакета
+    (`<пакет>/*/gen-paket/out-*`, плюс `dop.gen_poisk` — шаблоны путей) ищем пачку, где этому товару уже заказан ТОТ ЖЕ платный заказ (`klyuch_oplaty`) и лежит
+    целый файл. → (нужный файл, сетка до уточнения) | None. Отключается `dop.gen_bez_zashchity` (нарочный платный повтор)."""
+    dop = kontekst.dop or {}
+    if dop.get('gen_bez_zashchity') or KD.est(tovar):
+        return None
+    try:
+        rgba = tovar.fayl('rgba')
+        pop = PUT.popytka_tovara(tovar)
+    except K.NetFayla:
+        return None
+    base = dop.get('gen_tex_align', 'fit')
+    variant = base if not pop['seed'] else f'{base}+d{pop["seed"]}'
+    seed = SEED + int(pop['seed_tex'])
+    k = tovar.nomer.replace(':', '_', 1)
+    nuzhen = klyuch_oplaty(dop, 'odno', variant, rgba, seed)
+    shablony = [os.path.join(os.path.dirname(os.path.abspath(kontekst.papka_progona)), '*', 'gen-paket', 'out-*')] + [os.path.expanduser(s) for s in dop.get('gen_poisk') or []]
+    hvost, vid = _hvost(dop), dop.get('gen_vid') or ''
+    for shablon in shablony:
+        for papka in sorted(glob.glob(shablon)):
+            try:
+                with open(os.path.join(papka, ZAPROSY), encoding='utf-8') as f:
+                    if json.load(f).get(k) != nuzhen:
+                        continue
+            except (OSError, ValueError, AttributeError):
+                continue
+            p = _najti_glb(papka, k, 'odno', seed, vid)
+            baza = p[:-len(hvost)] + '.glb' if p and p.endswith(hvost) else None
+            if p and _glb_celyj(p) and (not vid or (baza and _glb_celyj(baza))):
+                return p, baza or p
+    return None
+
+
+def gotovyj_tovara(tovar: K.Tovar, kontekst: K.Kontekst) -> tuple[str, str] | None:
+    """Готовый файл товара без оплаты: заданный вызывающим (`gen_gotovye`, только базовое задание) → найденный защитой по хешу заказа."""
     pop = PUT.popytka_tovara(tovar)
-    return not pop['seed'] and not pop['seed_tex'] and gotovyj_glb(tovar.nomer, kontekst.dop or {}) is not None
+    if not pop['seed'] and not pop['seed_tex']:
+        yavnyj = gotovyj_glb(tovar.nomer, kontekst.dop or {})
+        if yavnyj:
+            return yavnyj
+    return poschitannyj_glb(tovar, kontekst)
+
+
+def gotovo_bez_mashiny(tovar: K.Tovar, kontekst: K.Kontekst) -> bool:
+    """`run.py`: посчитанному товару машина и деньги не нужны. Переделка с другим зерном — новый расчёт, если такой же заказ не лежит посчитанным (хеш заказа)."""
+    return gotovyj_tovara(tovar, kontekst) is not None
 
 
 def _sovmeshchenie(dop: dict, baza: str, glb: str) -> tuple[dict, str]:
@@ -371,10 +453,15 @@ def _sovmeshchenie(dop: dict, baza: str, glb: str) -> tuple[dict, str]:
     return {'iou_min': s['min']}, ''
 
 
-def _iz_gotovogo(tovar: K.Tovar, dop: dict) -> K.Rezultat:
-    glb, baza = gotovyj_glb(tovar.nomer, dop)
+def _iz_gotovogo(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
+    dop = kontekst.dop or {}
+    glb, baza = gotovyj_tovara(tovar, kontekst)
     chisla, otkaz = _sovmeshchenie(dop, baza, glb)
     gen = {'vesa': dop.get('gen_image') or IMAGE, 'vetka': _vetka(dop, 'odno'), 'seed': SEED, 'istochnik': glb}
+    pop = PUT.popytka_tovara(tovar)
+    if pop['seed'] or pop['seed_tex']:                                         # переделка: заказ с этим зерном уже оплачен ранее — берём его; зерно пишем как при платном заходе
+        zerno = SEED + int(pop['seed_tex'])
+        gen['seed'] = f'{zerno}:{dop.get("gen_tex_align", "fit")}+d{pop["seed"]}' if pop['seed'] else zerno
     if otkaz:
         return K.Rezultat(status='ne_proshla', prichina=otkaz, chisla=chisla, pasport={'gen': gen})
     dst = tovar.novyj_put('glb_syroy')
@@ -409,7 +496,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
     if gotovo_bez_mashiny(tovar, kontekst):
-        return _iz_gotovogo(tovar, dop)
+        return _iz_gotovogo(tovar, kontekst)
     try:
         with open(os.path.join(dop.get('vyrezki') or '', 'inputs.json'), encoding='utf-8') as f:
             row = json.load(f).get(nomer)
@@ -462,6 +549,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
     stage, out = os.path.join(root, f'vhod-{suf}'), os.path.join(root, f'out-{suf}')
     os.makedirs(os.path.join(stage, 'forma-c'), exist_ok=True)
     os.makedirs(out, exist_ok=True)
+    _zapisat_zaprosy(out, spisok, dop)                                          # ДО запуска машины: остановят драйвер — следующий запуск по ключу найдёт посчитанное и не заплатит снова
     rows = {}
     for x in spisok:
         shutil.copyfile(x['rgba'], os.path.join(stage, x['k'] + '.rgba.png'))
