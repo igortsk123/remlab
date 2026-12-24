@@ -1007,7 +1007,7 @@ def test_шаг_живой_целиком_и_режим_из_файла(h, tmp_p
     f.write_text(json.dumps({'budilnik_v1': 'vkl'}), encoding='utf-8')
     monkeypatch.setenv('AD2_REZHIMY', str(f))
     assert E.rezhim() == 'vkl'
-    r = E.shag_zhivoj(m(31), d=h.d, baza=str(tmp_path / 'rabochie.sqlite'), otpravit=h.otp, storozh=str(tmp_path / 'нет.jsonl'))
+    r = E.shag_zhivoj(m(31), d=h.d, baza=str(tmp_path / 'rabochie.sqlite'), otpravit=h.otp, storozh=str(tmp_path / 'нет.jsonl'), v_teni=())          # v_teni=() — вид созрел; умолчание проверяет тест про сутки ХОД
     assert r['rezhim'] == 'vkl' and r['otpravleno'] == 1 and len(h.sent) == 1
     f.write_text(json.dumps({'budilnik_v1': 'predlozhenie'}), encoding='utf-8')
     assert E.rezhim() == 'ten'                                                         # прочие значения — тень
@@ -1794,3 +1794,31 @@ def test_строка_ложных_в_сводке_директору(h, tmp_pat
     monkeypatch.setattr(E, 'rezhim', lambda: 'vkl')
     assert sb.stroki_lozhnye_zhurnala(ad2) == ['журнал задач, ложных тревог за сутки: 100 % (1 из 1) · razdaj 1/1']
     assert sb.stroki_lozhnye_zhurnala(None) == [] and sb.stroki_lozhnye_zhurnala(object()) == []
+
+
+
+def test_нет_хода_в_тени_пока_нет_суток_записей_ХОД_потом_идёт(h):
+    W = h.v_hod()
+    h.shag(m(31), v_teni=('bez_hoda',))
+    assert h.sent == [] and len(h.eps('bez_hoda', 'otkryt')) == 1                                  # эпизод считается, директору не идёт
+    assert any('v_teni' in json.loads(x) for x in open(h.ten, encoding='utf-8'))                  # след — в теневом журнале
+    h.shag(m(32), v_teni=())
+    assert len(h.sent) == 1 and 'нет хода' in h.sent[0]                                            # вид созрел — та же строка уходит
+
+
+def test_ХОД_суточной_давности_делает_нет_хода_зрелым(h):
+    W = h.v_hod()
+    ev = lambda: ZZ.chitat(h.d)[0]  # noqa: E731
+    assert not E.hod_zrelyj(ev(), m(60 * 30))                                                      # ХОДа нет совсем
+    h.rab('hod', W, m(5), tekst='шаг 1')
+    assert not E.hod_zrelyj(ev(), m(5 + 60 * 23))                                                  # прошло 23 ч
+    assert E.hod_zrelyj(ev(), m(5 + 60 * 25))                                                      # прошло 25 ч
+
+
+def test_живой_шаг_по_умолчанию_держит_нет_хода_в_тени_без_суток_ХОД(h):
+    h.v_hod()
+    h.c.close()
+    E.shag_zhivoj(m(31), d=h.d, baza=str(h.tmp / 'rabochie.sqlite'), otpravit=h.otp, rezh='vkl', ten_log=h.ten)
+    assert h.sent == []
+    c = R.otkryt(str(h.tmp / 'rabochie.sqlite'))
+    assert c.execute("SELECT count(*) FROM epizody WHERE vid='bez_hoda' AND sostoyanie='otkryt'").fetchone()[0] == 1

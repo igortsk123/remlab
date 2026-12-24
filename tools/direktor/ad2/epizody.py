@@ -38,6 +38,7 @@ KVIT_DAL_MIN = 10
 KVIT_ZHDAT_MAKS = 2
 KVIT_ZHDAT_CH = 4
 BEZ_KVITANCII_MIN = 60
+BEZ_HODA_ZRELOST_CH = 24              # «нет хода» уходит директору, только когда в журнале есть записи ХОД суточной давности (иначе 100 % ложных: рабочие ещё не пишут)
 LOZHNAYA_MOLCHAT_CH = 6               # «ложная» гасит ту же тревогу (вид + объект) на столько часов; вернулась после — новая строка
 STOROZH_ZHIV_MIN = 75                 # состояние сторожа живо, пока строка о нём повторяется (сторож повторяет раз в 60 мин); не повторилась 75 мин — состояние ушло
 VHOD_OPROS_MIN = 5                    # журналы владельца по ssh — не чаще
@@ -162,7 +163,7 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
         """Ключ «вид + объект» БЕЗ времени (24.12, Astra-2 шаг 5): пока эпизод открыт, он один; погас и тревога вернулась — следующий номер, новая строка."""
         molchit = iso(now - timedelta(hours=LOZHNAYA_MOLCHAT_CH))
         n_ = c.execute("SELECT count(*) FROM epizody WHERE klyuch LIKE ? AND rezhim=? AND sostoyanie!='otkryt' "
-                       "AND NOT (kvit_vid='lozhnaya' AND pogashen_ts>?)", (prefix + '|%', rezh, molchit)).fetchone()[0]
+                       "AND (coalesce(kvit_vid, '')!='lozhnaya' OR pogashen_ts<=?)", (prefix + '|%', rezh, molchit)).fetchone()[0]
         return f'{prefix}|{n_}'
 
     def add(vid, z, por, start_n, start_ts, tekst, okno=None, sessiya=None, porog=None, kl=None):
@@ -433,6 +434,12 @@ def stroki_gruppy(eps, now):
 PEREPRO_VIDY = ('razdaj', 'bez_hoda', 'zhurnal_molchit', 'zhurnal_otstal')          # тревоги про окно, которые ложны, если окно уже в ходе
 
 
+def hod_zrelyj(ev, now):
+    """Есть ли в журнале записи ХОД суточной давности: самый ранний ХОД старше BEZ_HODA_ZRELOST_CH часов. Нет — «нет хода» остаётся в тени (очередь 2, 24.12)."""
+    ts = [e['ts'] for e in ev if e.get('cmd') == 'hod' and e.get('ts')]
+    return bool(ts) and t_(min(ts)) <= now - timedelta(hours=BEZ_HODA_ZRELOST_CH)
+
+
 def perepro_zhivoj(eps, ved, run=subprocess.run):
     """Свежий экран окна ПЕРЕД отправкой (24.12, Astra-2 шаг 5: база и снимок бывают старше нескольких минут): окно уже в ходе — тревогу про него не шлём сейчас.
     → {klyuch: причина} только для снятых; экран не прочитался — не снимаем (состояние неизвестно ≠ в ходе). Только чтение."""
@@ -453,7 +460,7 @@ def perepro_zhivoj(eps, ved, run=subprocess.run):
     return snyat
 
 
-def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None, vladelcu=None, perepro=None):
+def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None, vladelcu=None, perepro=None, v_teni=()):
     """Один проход. c — открытая база рабочих (транзакцию ведёт вызывающий). → dict(novyh, ushlo, otpravleno, nedostavleno, strok_directoru, sluzhebnoe)."""
     zagruzit(c)
     ev, plohoj = ZZ.chitat(d)
@@ -517,9 +524,15 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
     if perepro and k_otpravke:                                                    # перепроверка свежим экраном: окно уже работает — не шлём сейчас (эпизод остаётся открытым, решит следующий проход)
         otlozheno = perepro(k_otpravke) or {}
         k_otpravke = [e for e in k_otpravke if e['klyuch'] not in otlozheno]
+    teni = [e for e in k_otpravke if e['vid'] in v_teni]                       # виды «в тени»: считаются и пишутся в теневой журнал, директору не идут (эпизод открыт — уйдёт, как только вид созреет)
+    if teni:
+        k_otpravke = [e for e in k_otpravke if e['vid'] not in v_teni]
+        if ten_log:
+            with open(ten_log, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(dict(ts=iso(now), v_teni=[eid(e['klyuch']) for e in teni], tekst='; '.join(e['tekst'] for e in teni)[:600]), ensure_ascii=False) + '\n')
     k_oplata = [e for e in k_otpravke if e['vid'] == 'oplata']                 # беда, которую директор сам не услышит: владельцу ботом машины, мимо директора
     k_otpravke = [e for e in k_otpravke if e['vid'] != 'oplata']
-    otchet = dict(novyh=len(nov), ushlo=len(uhod), otkryto=len(otkr), k_otpravke=len(k_otpravke), otpravleno=0, nedostavleno=0, stroka=None, oplata=0, snyato=len(otlozheno))
+    otchet = dict(novyh=len(nov), ushlo=len(uhod), otkryto=len(otkr), k_otpravke=len(k_otpravke), otpravleno=0, nedostavleno=0, stroka=None, oplata=0, snyato=len(otlozheno), v_teni=len(teni))
     for ep in k_oplata:
         if rezh == 'ten':
             if ten_log:
@@ -742,7 +755,7 @@ def dozakryt_vhod(vhod, ev, now, rezh, zakryt=None):
     return dict(vhod, neprikryto=ostalos)
 
 
-def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None, vladelcu=None, perepro=None):
+def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None, vladelcu=None, perepro=None, v_teni=None):
     """Один проход будильника на боевых данных. Режим off — ничего. Журнала задач ещё нет (команда `nachat` не вызвана) — ничего. Ошибка шага не роняет сторожа будильника: её видит вызывающий.
     vhod_chitat() → dict(sverka=…, nedostupno=[…]) | None — чтение журналов владельца по ssh (не чаще VHOD_OPROS_MIN: время последнего чтения — в kursor)."""
     import rabochie as R
@@ -772,7 +785,9 @@ def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=
             pogasit_storozh(c, now)                                               # просроченное гасим ДО отправки (24.12, Astra-2 шаг 5: на пачке 09:46 из 23 просроченных уходило 23)
             if perepro is None and rezh == 'vkl' and os.environ.get('AD2_BEZ_SETI') != '1':
                 perepro = lambda eps: perepro_zhivoj(eps, ved, run)               # noqa: E731
-            r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log, vladelcu=vladelcu, perepro=perepro)
+            if v_teni is None:                                                    # «нет хода» — в тени, пока у рабочих нет суток записей ХОД (мост hod.txt пишет их с первого прохода)
+                v_teni = () if hod_zrelyj(ZZ.chitat(d)[0], now) else ('bez_hoda',)
+            r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log, vladelcu=vladelcu, perepro=perepro, v_teni=v_teni)
         return dict(r, rezhim=rezh)
     finally:
         c.close()
