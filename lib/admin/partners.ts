@@ -17,7 +17,7 @@ export type PartnerItem = {
   left: string;
   mail: string;
   lowMail: boolean;
-  /** Телефон для входа («+7 (999) 123-45-67») или null; постоянный код — выдан ли; бот — подключил ли человек Телеграм. */
+  /** Телефон для входа («+7 999 123-45-67») или null; постоянный код — выдан ли; бот — подключил ли человек Телеграм. */
   phone: string | null;
   hasCode: boolean;
   tgBound: boolean;

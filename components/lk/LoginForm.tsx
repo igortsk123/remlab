@@ -3,6 +3,8 @@
 // Вход партнёра по телефону (владелец, TG 5225/5226): телефон → код из Телеграм-бота; второй способ — постоянный код из 6 цифр.
 // Состояния: «телефон», «код из Телеграма», «подключите бота» (человек ещё не открывал бота), «постоянный код».
 // Экран не выдаёт, подключён ли телефон: «неверный телефон или код» — одна фраза. Кнопка всегда активна: пустое поле — подсказка у поля.
+// Дизайнер d1, круг 1 (24.12): на шаге кода — «Неверный код»; закрытый вход — не ошибка поля, а плашка со временем и неактивной кнопкой;
+// бот открывается кнопкой; номер везде одного вида «+7 900 123-45-67»; вход сам на 6-й цифре.
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
@@ -16,13 +18,15 @@ const TEXT = {
   emptyCode: "Введите 6 цифр кода.",
   badCode: "Код — это 6 цифр.",
   wrong: "Неверный телефон или код. Проверьте и попробуйте ещё раз.",
-  locked: "Слишком много неверных попыток. Вход закрыт на 15 минут.",
+  wrongTg: "Неверный код. Проверьте сообщение в боте.",
   server: "Не получилось. Попробуйте ещё раз.",
-  rate: (min: number) => `Слишком много попыток. Подождите ${min} мин. и попробуйте снова.`,
+  blocked: (at: string) => `Слишком много попыток. Вход откроется в ${at}.`,
 };
 const RESEND_SEC = 45;
+const LOCK_FALLBACK_SEC = 15 * 60;
 
 type Step = "phone" | "code" | "bot" | "perm";
+type Kind = "tg" | "perm";
 
 function Logo() {
   return (
@@ -48,21 +52,38 @@ function StepNo({ n }: { n: number }) {
   );
 }
 
+const clock = (ms: number) => new Date(ms).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+
 export function LoginForm({ contact, botLink }: { contact: string | null; botLink: string | null }) {
   const [step, setStep] = useState<Step>("phone");
   const [phoneText, setPhoneText] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [botOff, setBotOff] = useState(false);
   const [busy, setBusy] = useState(false);
   const [wait, setWait] = useState(0);
+  const [until, setUntil] = useState<number | null>(null);
+  const [now, setNow] = useState(0);
   const phone = normalizePhone(phoneText);
+  const blocked = until !== null && now < until;
 
   useEffect(() => {
     if (wait <= 0) return;
     const t = setTimeout(() => setWait((w) => w - 1), 1000);
     return () => clearTimeout(t);
   }, [wait]);
+
+  useEffect(() => {
+    if (until === null) return;
+    setNow(Date.now());
+    const t = setInterval(() => {
+      const n = Date.now();
+      setNow(n);
+      if (n >= until) setUntil(null);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [until]);
 
   const go = (s: Step) => {
     setStep(s);
@@ -74,15 +95,18 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
     if (phoneText.trim() === "") return TEXT.emptyPhone;
     return phone ? null : TEXT.badPhone;
   }
-  function failText(status: number, j: Record<string, unknown>): string {
-    if (status === 401) return TEXT.wrong;
-    if (status === 429) return j.error === "locked" ? TEXT.locked : TEXT.rate(Math.max(1, Math.ceil((Number(j.retryAfterSec) || 60) / 60)));
-    return TEXT.server;
+  /** Ответ не 200: закрытый вход — плашка со временем (не ошибка поля); иначе текст ошибки. */
+  function fail(status: number, j: Record<string, unknown>, kind: Kind | null): void {
+    if (status === 429) {
+      setUntil(Date.now() + Math.max(1, Number(j.retryAfterSec) || (j.error === "locked" ? LOCK_FALLBACK_SEC : 60)) * 1000);
+      return;
+    }
+    setError(status === 401 ? (kind === "tg" ? TEXT.wrongTg : TEXT.wrong) : TEXT.server);
   }
 
   /** Запросить код в Телеграм: «ушёл» → шаг кода; «нужен бот» → шаг бота; «бота нет» → постоянный код с пояснением. */
   async function requestCode() {
-    if (busy) return;
+    if (busy || blocked) return;
     const p = phoneProblem();
     if (p) return setError(p);
     setBusy(true);
@@ -98,31 +122,34 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
           setWait(RESEND_SEC);
         } else if (state === "need_bot") setStep("bot");
         else {
+          setBotOff(true);
           setStep("perm");
           setNotice("Код из Телеграма пока не подключён — войдите постоянным кодом.");
         }
-      } else setError(status === 400 ? TEXT.badPhone : failText(status, json));
+      } else if (status === 400) setError(TEXT.badPhone);
+      else fail(status, json, null);
     } catch {
       setError(TEXT.server);
     }
     setBusy(false);
   }
 
-  async function enter(kind: "tg" | "perm") {
-    if (busy) return;
+  async function enter(kind: Kind, value: string = code) {
+    if (busy || blocked) return;
     const p = phoneProblem();
     if (p) return setError(p);
-    if (code.trim() === "") return setError(TEXT.emptyCode);
-    if (!/^\d{6}$/.test(code.trim())) return setError(TEXT.badCode);
+    const c = value.trim();
+    if (c === "") return setError(TEXT.emptyCode);
+    if (!/^\d{6}$/.test(c)) return setError(TEXT.badCode);
     setBusy(true);
     setError(null);
     try {
-      const { status, json } = await post("/api/lk/login/verify", { phone: phoneText, code: code.trim(), kind });
+      const { status, json } = await post("/api/lk/login/verify", { phone: phoneText, code: c, kind });
       if (status === 200 && typeof json.next === "string") {
         window.location.assign(json.next);
         return;
       }
-      setError(failText(status, json));
+      fail(status, json, kind);
     } catch {
       setError(TEXT.server);
     }
@@ -156,6 +183,11 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
       {error}
     </p>
   );
+  const blockedPlate = blocked && until !== null && (
+    <p role="alert" className="rounded-lg border border-secondary bg-secondary px-3 py-2 text-sm font-medium text-primary">
+      {TEXT.blocked(clock(until))}
+    </p>
+  );
   const phoneField = (
     <Input
       label="Телефон"
@@ -169,26 +201,42 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
         setPhoneText(v);
         setError(null);
       }}
-      autoFocus
-    />
-  );
-  const codeField = (label: string, secret: boolean) => (
-    <Input
-      label={label}
-      type={secret ? "password" : "text"}
-      autoComplete={secret ? "current-password" : "one-time-code"}
-      inputMode="numeric"
-      maxLength={6}
-      placeholder="000000"
-      isInvalid={error !== null}
-      value={code}
-      onChange={(v) => {
-        setCode(v.replace(/\D/g, ""));
-        setError(null);
+      onBlur={() => {
+        if (phone) setPhoneText(formatPhone(phone));
       }}
       autoFocus
     />
   );
+  const codeField = (label: string, kind: Kind) => (
+    <Input
+      label={label}
+      type={kind === "perm" ? "password" : "text"}
+      autoComplete={kind === "perm" ? "current-password" : "one-time-code"}
+      inputMode="numeric"
+      maxLength={6}
+      placeholder="6 цифр"
+      isInvalid={error !== null}
+      value={code}
+      onChange={(v) => {
+        const d = v.replace(/\D/g, "");
+        setCode(d);
+        setError(null);
+        if (d.length === 6 && phone && !busy && !blocked) void enter(kind, d);
+      }}
+      autoFocus
+    />
+  );
+  const submit = (label: string) => (
+    <Button type="submit" size="lg" color="primary" isLoading={busy} isDisabled={blocked} className="w-full">
+      {label}
+    </Button>
+  );
+  const openBot = (label: string) =>
+    botLink && (
+      <Button href={botLink} target="_blank" rel="noopener noreferrer" size="lg" color="secondary" className="w-full">
+        {label}
+      </Button>
+    );
   const noAccess = (
     <p className="text-center text-sm text-tertiary">
       Нет доступа?{" "}
@@ -197,7 +245,7 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
           Написать нам
         </a>
       ) : (
-        <span className="font-semibold text-secondary">Попросите нас подключить ваш телефон</span>
+        <span>Попросите, чтобы вам подключили телефон.</span>
       )}
     </p>
   );
@@ -206,13 +254,13 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
     return shell(
       <>
         {head("Введите код из Телеграма", <>Мы отправили код в Телеграм (бот {LK_BOT_LABEL}) на номер <span className="font-semibold text-secondary">{phone ? formatPhone(phone) : phoneText}</span>. Он действует 10 минут и сработает один раз.</>)}
-        {codeField("Код из 6 цифр", false)}
+        {openBot("Открыть бота в Телеграме")}
+        {codeField("Код из 6 цифр", "tg")}
         {errorLine}
-        <Button type="submit" size="lg" color="primary" isLoading={busy} className="w-full">
-          Войти
-        </Button>
+        {blockedPlate}
+        {submit("Войти")}
         <div className="flex flex-col">
-          <button type="button" className={linkBtn} disabled={wait > 0 || busy} onClick={() => void requestCode()}>
+          <button type="button" className={linkBtn} disabled={wait > 0 || busy || blocked} onClick={() => void requestCode()}>
             {wait > 0 ? `Отправить код ещё раз через ${wait} с` : "Отправить код ещё раз"}
           </button>
           <button type="button" className={linkBtn} onClick={() => go("phone")}>Изменить номер</button>
@@ -232,15 +280,10 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
           <li className="flex gap-3"><StepNo n={2} /><span>Нажмите «Start» (или «Запустить»).</span></li>
           <li className="flex gap-3"><StepNo n={3} /><span>Нажмите «Поделиться номером».</span></li>
         </ol>
-        {botLink && (
-          <Button href={botLink} target="_blank" rel="noopener noreferrer" size="lg" color="secondary" className="w-full">
-            Открыть бота
-          </Button>
-        )}
+        {openBot("Открыть бота в Телеграме")}
         {errorLine}
-        <Button type="submit" size="lg" color="primary" isLoading={busy} className="w-full">
-          Готово — получить код
-        </Button>
+        {blockedPlate}
+        {submit("Готово — получить код")}
         <div className="flex flex-col">
           <button type="button" className={linkBtn} onClick={() => go("phone")}>Изменить номер</button>
           <button type="button" className={linkBtn} onClick={() => go("perm")}>Войти постоянным кодом</button>
@@ -256,21 +299,22 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
         {head("Вход постоянным кодом", "Телефон и постоянный код из 6 цифр, который вам выдали. Бот не нужен.")}
         {notice && <p role="status" className="rounded-lg border border-secondary bg-secondary px-3 py-2 text-sm text-secondary">{notice}</p>}
         {phoneField}
-        {codeField("Постоянный код", true)}
+        {codeField("Постоянный код", "perm")}
         {errorLine}
-        <Button type="submit" size="lg" color="primary" isLoading={busy} className="w-full">
-          Войти
-        </Button>
-        <button
-          type="button"
-          className={linkBtn}
-          onClick={() => {
-            setNotice(null);
-            go("phone");
-          }}
-        >
-          Получить код в Телеграме
-        </button>
+        {blockedPlate}
+        {submit("Войти")}
+        {!botOff && (
+          <button
+            type="button"
+            className={linkBtn}
+            onClick={() => {
+              setNotice(null);
+              go("phone");
+            }}
+          >
+            Получить код в Телеграме
+          </button>
+        )}
         {noAccess}
       </>,
       () => void enter("perm"),
@@ -282,9 +326,8 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
       {head("Вход в кабинет партнёра", "Введите номер телефона, который вы дали нам при подключении, — пришлём код в Телеграм. Пароль не нужен.")}
       {phoneField}
       {errorLine}
-      <Button type="submit" size="lg" color="primary" isLoading={busy} className="w-full">
-        Получить код в Телеграме
-      </Button>
+      {blockedPlate}
+      {submit("Получить код в Телеграме")}
       <button type="button" className={linkBtn} onClick={() => go("perm")}>Войти постоянным кодом</button>
       {noAccess}
     </>,

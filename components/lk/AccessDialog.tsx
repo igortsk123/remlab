@@ -108,6 +108,8 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
   }
 
   const phoneChanged = info !== null && phone.trim() !== (info.phone ?? "");
+  // Ошибка телефона — под полем вместо подсказки (дизайнер d1, п. 5); остальное — строкой внизу окна.
+  const fieldError = error === ERRORS.bad_phone || error === ERRORS.phone_taken ? error : null;
 
   return (
     <div className="flex flex-col gap-4 p-5 sm:p-6">
@@ -148,13 +150,14 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
               type="tel"
               inputMode="tel"
               placeholder="+7 900 123-45-67"
-              hint="Партнёр входит по этому номеру: код придёт в Телеграм-бота. Пусто — вход закрыт."
+              hint={fieldError ?? "Партнёр входит по этому номеру: код придёт в Телеграм-бота. Пусто — вход закрыт."}
               value={phone}
               onChange={(v) => {
                 setPhone(v);
                 setSaved(false);
+                setError(null);
               }}
-              isInvalid={error !== null && busy === null && error !== ERRORS.server && error.startsWith("Проверьте номер")}
+              isInvalid={fieldError !== null}
             />
             <div className="flex flex-wrap items-center gap-3">
               <Button type="submit" size="md" color="secondary" isLoading={busy === "phone"} isDisabled={!phoneChanged || busy !== null} className="w-full sm:w-auto">
@@ -184,11 +187,11 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
               </p>
             </div>
             {code && (
-              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-brand bg-brand-primary px-4 py-3" role="status">
-                <span className="font-mono text-display-xs font-semibold tracking-[0.3em] text-primary" aria-label={`Код ${code.split("").join(" ")}`}>{code}</span>
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-secondary bg-secondary px-4 py-3" role="status">
+                <span className="flex h-10 items-center font-mono text-display-xs font-semibold tracking-[0.3em] text-primary" aria-label={`Код ${code.split("").join(" ")}`}>{code}</span>
                 <Button
                   type="button"
-                  size="sm"
+                  size="md"
                   color="secondary"
                   onPress={() => {
                     void navigator.clipboard?.writeText(code).then(() => setCopied(true), () => undefined);
@@ -206,7 +209,7 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
         </>
       )}
 
-      {error && (
+      {error && !fieldError && (
         <p role="alert" className="text-sm font-medium text-error-primary">
           {error}
         </p>

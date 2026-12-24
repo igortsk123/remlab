@@ -36,7 +36,7 @@ const realFetch = globalThis.fetch;
 const ip = () => `198.51.100.${1 + Math.floor(Math.random() * 250)}`;
 let seq = 0;
 const newPhone = (): string => `${PHONE_PREFIX}${String(Date.now() % 1_000_000).padStart(6, "0").slice(-4)}${String(seq++).padStart(3, "0")}`;
-const pretty = (p: string) => `+${p[0]} (${p.slice(1, 4)}) ${p.slice(4, 7)}-${p.slice(7, 9)}-${p.slice(9)}`;
+const pretty = (p: string) => `+${p[0]} ${p.slice(1, 4)} ${p.slice(4, 7)}-${p.slice(7, 9)}-${p.slice(9)}`;
 const post = (route: { POST: (r: Request) => Promise<Response> }, url: string, body: unknown, headers: Record<string, string> = {}, addr = ip()) =>
   route.POST(new Request(url, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": addr, ...headers }, body: JSON.stringify(body) }));
 const ask = (phone: unknown, extra: Record<string, string> = {}, addr = ip()) => post(L.login, "https://x.test/api/lk/login", { phone }, extra, addr);
@@ -308,7 +308,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect((await pg`select phone from partners where id = ${id}`)[0]!.phone).toBe(phone);
     expect(await L.pkg.createPartner({ name: "Другой lklg", email: "", size: 10, lowMail: false, phone: "12" })).toMatchObject({ ok: false, error: "bad_phone" });
     expect(await L.pkg.createPartner({ name: "Третий lklg", email: "", size: 10, lowMail: false, phone })).toMatchObject({ ok: false, error: "phone_taken" });
-    expect(await L.access.accessInfo(id)).toMatchObject({ ok: true, phone: pretty(phone).replace("+7 (", "+7 (").replace(/^\+7 \((\d{3})\) (\d{3})-(\d{2})-(\d{2})$/, "+7 ($1) $2-$3-$4"), tgBound: false, hasCode: false });
+    expect(await L.access.accessInfo(id)).toMatchObject({ ok: true, phone: pretty(phone), tgBound: false, hasCode: false });
     const code = (await L.access.issueAccessCode(id)) as { ok: true; code: string };
     const next = newPhone();
     expect(await L.access.setAccessPhone(id, next)).toEqual({ ok: true });

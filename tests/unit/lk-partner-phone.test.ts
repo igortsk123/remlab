@@ -11,8 +11,8 @@ describe("телефон входа", () => {
     for (const bad of ["", "abc", "123", "+7 900 12", "+1 202 555 0100", "7900123456789", "6 900 123 45 67", "x".repeat(41), null, undefined, 79001234567]) expect(normalizePhone(bad)).toBeNull();
   });
   it("вид на экране и в подсказках", () => {
-    expect(formatPhone("79001234567")).toBe("+7 (900) 123-45-67");
-    expect(maskPhone("79001234567")).toBe("+7 (900) ***-**-67");
+    expect(formatPhone("79001234567")).toBe("+7 900 123-45-67");
+    expect(maskPhone("79001234567")).toBe("+7 900 ***-**-67");
     expect(formatPhone("bad")).toBe("bad");
     expect(maskPhone("bad")).toBe("***");
   });
