@@ -61,7 +61,7 @@ def plavaet(s):
 
 
 def videno_put(d):
-    return os.path.join(d, 'most-hod-videno.json')
+    return os.path.join(d or ZZ.DIR, 'most-hod-videno.json')           # d=None — боевой каталог журнала (команда `zadacha` без своего каталога); раньше TypeError в os.path.join
 
 
 def videno_zagruzit(d):
@@ -179,6 +179,7 @@ def projti(korni, dt, d, now, dni=2):
 
 
 def komanda(x, d, now, out):
+    d = d or ZZ.DIR
     st, _ = ZZ.sostoyanie(d)
     ZZ._proverit_dt(st, x)
     papka = os.path.expanduser(getattr(x, 'papka', None) or '~/remlab-logs')

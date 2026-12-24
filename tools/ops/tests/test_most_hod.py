@@ -176,6 +176,28 @@ def test_команда_только_с_ключом_директора(s):
     assert ZZ.main(['most-hod', '--dt', DT, '--papka', str(s.logs)], d=s.d, now=NOW, out=out) == 0 and '"hod": 0' in out.getvalue()
 
 
+def test_мост_через_bin_zadacha_без_каталога_и_без_papka_не_падает(s, tmp_path):
+    """Живой вызов: `zadacha most-hod --dt @ключ` — каталога журнала в аргументах нет (d=None), --papka нет: раньше TypeError в videno_put/progony_put (os.path.join(None, …))."""
+    import subprocess
+    s.naznachit('Z1')
+    kf = tmp_path / 'direktor.klyuch'
+    kf.write_text(DT, encoding='utf-8')
+    kf.chmod(0o600)
+    dom = tmp_path / 'dom'
+    (dom / 'remlab-logs' / 'T-1-z1').mkdir(parents=True)
+    f = dom / 'remlab-logs' / 'T-1-z1' / 'hod.txt'
+    f.write_text('11:00 [р1] Z1 · сделал шаг\n', encoding='utf-8')
+    env = dict(os.environ, ZHURNAL_ZADACH_DIR=s.d, HOME=str(dom))
+    r = subprocess.run([sys.executable, os.path.join(HERE, '..', '..', 'direktor', 'bin', 'zadacha'), 'most-hod', '--dt', '@' + str(kf)], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and 'TypeError' not in r.stderr and '"hod"' in r.stdout, (r.stdout, r.stderr[-600:])
+    assert os.path.isfile(os.path.join(s.d, 'most-hod-videno.json'))
+
+
+def test_пути_моста_при_d_None_берут_боевой_каталог(monkeypatch, tmp_path):
+    monkeypatch.setattr(ZZ, 'DIR', str(tmp_path / 'zz-boevoj'))
+    assert MH.videno_put(None) == str(tmp_path / 'zz-boevoj' / 'most-hod-videno.json')
+
+
 def test_naznacheno_печатает_блок_для_брифа_с_настоящими_номерами_и_ключом(s, tmp_path):
     b = tmp_path / 'b.md'
     b.write_text('[рабочий 1 common] Z5 · бриф', encoding='utf-8')
