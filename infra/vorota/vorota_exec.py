@@ -164,13 +164,13 @@ class Ispolnitel:
             raise Otkaz("поля решения не те, что подписывает бот")
         if d["deystvie"] != "vyklad" or d["rezhim"] not in VB.REZHIMY:
             raise Otkaz("действие/режим решения не выкладка сайта")
-        if not ZL.SHA_RE.match(str(d["sha"])) or not ZL.DIGEST_RE.match(str(d["digest"])):   # З1: версия идёт в окружение deploy-remote.sh
+        if not ZL.SHA_RE.fullmatch(str(d["sha"])) or not ZL.DIGEST_RE.fullmatch(str(d["digest"])):   # З1: версия идёт в окружение deploy-remote.sh
             raise Otkaz("версия решения не 40 hex или digest не sha256:64 hex")
         if type(d["at"]) is not int:
             raise Otkaz("время решения не число")
         if d["chat_id"] != self.k["chat_id"] or type(d["chat_id"]) is not int:
             raise Otkaz("решение не из чата владельца")
-        if not NONCE_RE.match(str(d["nonce"])) or d["nonce"] != p.stem:
+        if not NONCE_RE.fullmatch(str(d["nonce"])) or d["nonce"] != p.stem:
             raise Otkaz("nonce решения не тот")
         if type(d["srok"]) is not int or d["srok"] < self.now():
             raise Otkaz("срок решения истёк")
@@ -217,7 +217,7 @@ class Ispolnitel:
     def deploy(self, image: str, sha: str) -> tuple[bool, str]:
         if self.proba:
             return True, "проба"
-        if not ZL.SHA_RE.match(sha or ""):
+        if not ZL.SHA_RE.fullmatch(sha or ""):
             raise NeNachato(f"версия {sha[:20]!r} не 40 hex — в deploy-remote.sh не отдаю")
         try:
             r = self.run([self.k["deploy"]], env=dict(OKRUZHENIE, HOME=str(self.svoe), REMLAB_IMAGE=image, APP_VERSION=sha),

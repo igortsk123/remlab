@@ -521,3 +521,37 @@ def test_itogi_tolko_posle_podpisi(mir):
     assert o["zelenyj"] is True and not (mir["env"] / "state" / "try-itogi" / f"{mir['sha']}.json").exists()
     o = proverka(mir).projti()
     assert o["zelenyj"] is True and (mir["env"] / "state" / "try-itogi" / f"{mir['sha']}.json").exists()
+
+
+# ── перевод строки в конце — отказ: `$` в ^…$ пропускал «…\n», проверки — fullmatch (директор 24.12) ──
+def test_nl_sha_kandidata(mir):
+    with pytest.raises(T.Krasnyj, match="64 hex"):
+        proverka(mir, sha=mir["sha"] + "\n")
+
+
+def test_nl_kod_vorkera(mir):
+    p = mir["opt"] / ("c" * 40 + "\n")
+    p.mkdir()
+    (mir["opt"] / "current").unlink()
+    (mir["opt"] / "current").symlink_to(p)
+    krasnyj(mir, "код воркера", zagruzok=0)
+
+
+def test_nl_nomer_zadaniya(mir):
+    a = api(mir)
+
+    def zapros(method, path, data=None, ctype=None):
+        st, b = a(method, path, data, ctype)
+        if method == "POST" and st == 201:
+            b = dict(b, id=b["id"] + "\n")
+        return st, b
+    krasnyj(mir, "номер задания странный", api=zapros)
+
+
+def test_nl_etalon_snimok_i_id(mir, tmp_path):
+    with pytest.raises(T.Krasnyj, match="нет записи"):
+        T.sobrat_etalon(mir["zap"], IDS[:2] + [IDS[2] + "\n"], IDS[0], tmp_path / "n1", povernut=lambda raw: b"p" + raw)
+    p = mir["prod"] / IDS[1] / "result.json"
+    p.write_text(json.dumps(dict(plan(2), etazhi={"snapshot": {"sha256": PREZHNIJ + "\n"}})))
+    with pytest.raises(T.Krasnyj, match="нет снимка"):
+        T.sobrat_etalon(mir["zap"], IDS, IDS[0], tmp_path / "n2", povernut=lambda raw: b"p" + raw)

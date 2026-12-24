@@ -191,7 +191,7 @@ def make_handler(state: StubState):
             return self._send(code, out, extra)
 
         def do_GET(self):
-            m = ID_RE.match(self.path)
+            m = ID_RE.fullmatch(self.path)
             if not m or m.group(1) not in state.jobs:
                 state.hit("other")
                 return self._send(404, {"ok": False, "error": "not_found"})

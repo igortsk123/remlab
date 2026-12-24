@@ -117,7 +117,7 @@ def sobrat_etalon(zapisi: Path, ids: list, kontrol_iz: str, kuda: Path, povernut
     kuda.mkdir(parents=True, exist_ok=True)
     nabor, itogi, snimki = [], {}, set()
     for i in ids:
-        if not ID_RE.match(i) or i not in istochniki:
+        if not ID_RE.fullmatch(i) or i not in istochniki:
             raise Krasnyj(f"нет записи {i!r} в {zapisi}")
         ist = istochniki[i]
         iz = Path(ist["iz"])
@@ -126,7 +126,7 @@ def sobrat_etalon(zapisi: Path, ids: list, kontrol_iz: str, kuda: Path, povernut
             raise Krasnyj(f"{i}: лист прода не равен ключу записи")
         res = json.loads((iz / "result.json").read_text(encoding="utf-8"))
         sn = ((res.get("etazhi") or {}).get("snapshot") or {}).get("sha256")
-        if not SHA256_RE.match(str(sn)):
+        if not SHA256_RE.fullmatch(str(sn)):
             raise Krasnyj(f"{i}: в итоге прода нет снимка")
         snimki.add(sn)
         zapisat_atomarno(kuda / f"{i}.jpg", raw)
@@ -200,7 +200,7 @@ def multipart(raw: bytes) -> tuple:
 class Proverka:
     def __init__(self, env_dir: Path, sha: str, menyayu: list, prompt_sha=None, sha_vorkera=None, prezhnij=None, menyaetsya=(),
                  etalon=None, api=None, run=subprocess.run, sleep=time.sleep, now=time.time, vorker_opt=VORKER_OPT, root_uid=0, podpisat=True):
-        if not SHA256_RE.match(sha or ""):
+        if not SHA256_RE.fullmatch(sha or ""):
             raise Krasnyj("--sha: sha256 SHA256SUMS снимка-кандидата, 64 hex")
         self.env_dir, self.sha, self.menyayu, self.prompt_sha = Path(env_dir), sha, list(menyayu), prompt_sha
         self.sha_vorkera_nado, self.prezhnij, self.menyaetsya = sha_vorkera, prezhnij, set(menyaetsya)
@@ -219,7 +219,7 @@ class Proverka:
             raise Krasnyj(f"{cur}: не ссылка root")
         cel = os.readlink(cur)
         sha_v = os.path.basename(cel.rstrip("/"))
-        if not Z.SHA_RE.match(sha_v) or os.path.dirname(cel.rstrip("/")) != str(Path(self.vorker_opt)):
+        if not Z.SHA_RE.fullmatch(sha_v) or os.path.dirname(cel.rstrip("/")) != str(Path(self.vorker_opt)):
             raise Krasnyj(f"код воркера {cel!r}: не {self.vorker_opt}/<40 hex>")
         sd = os.stat(cel)
         if sd.st_uid != self.root_uid or sd.st_mode & 0o022:
@@ -323,7 +323,7 @@ class Proverka:
         if st != 201 or not isinstance(body, dict) or not body.get("id") or not body.get("editKey"):
             raise Krasnyj(f"загрузка листа: код {st}, {(body or {}).get('error') if isinstance(body, dict) else ''}")
         jid, k = str(body["id"]), str(body["editKey"])
-        if not ID_RE.match(jid):
+        if not ID_RE.fullmatch(jid):
             raise Krasnyj("номер задания странный")
         t0, job = self.now(), {}
         while self.now() - t0 < SROK_ZADANIYA_S:

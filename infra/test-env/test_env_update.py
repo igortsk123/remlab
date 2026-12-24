@@ -60,7 +60,7 @@ def vybrat_vypusk(runs: list[dict], primenen: str | None, vperedi) -> dict | Non
     """Последний успешный `ci.yml` main (push), строго впереди применённого. None — обновлять нечего.
     `vperedi(base, head)` → True, если head строго впереди base по порядку коммитов (GitHub compare: status == ahead)."""
     ok = [r for r in runs if r.get("conclusion") == "success" and r.get("status", "completed") == "completed"
-          and r.get("event") == "push" and r.get("head_branch") == "main" and SHA_RE.match(r.get("head_sha", ""))]
+          and r.get("event") == "push" and r.get("head_branch") == "main" and SHA_RE.fullmatch(r.get("head_sha", ""))]
     ok.sort(key=lambda r: r.get("created_at", ""), reverse=True)
     for r in ok:
         sha = r["head_sha"]
@@ -269,7 +269,7 @@ class Obnovlenie:
                 return "обновлять нечего: новее применённого зелёного выпуска нет"
             sha = vyp["head_sha"]
             digest, plats = self.digest_vypuska(sha)
-            if not DIGEST_RE.match(digest):
+            if not DIGEST_RE.fullmatch(digest):
                 return f"выпуск {sha[:12]}: digest не получен"
             if NEED_PLATFORM not in plats:
                 return f"ОТКАЗ выпуск {sha[:12]}: образ не мультиархитектурный (есть {', '.join(plats) or '—'}, нужен {NEED_PLATFORM}) — А2"
@@ -332,7 +332,7 @@ class Obnovlenie:
                 return "повторять нечего: последний итог не о применённом выпуске"
             if last.get("zeleny"):
                 return f"выпуск {sha[:12]} уже зелёный — повтор не нужен"
-            if not DIGEST_RE.match(digest) or not image.endswith("@" + digest):
+            if not DIGEST_RE.fullmatch(digest) or not image.endswith("@" + digest):
                 return f"ОТКАЗ повтор {sha[:12]}: digest итога ≠ образу применённого выпуска"
             rel = self.env_dir / "release" / sha
             if not rel.is_dir():

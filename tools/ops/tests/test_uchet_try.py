@@ -200,3 +200,9 @@ def test_sg_novyj_fajl_pravil_v_floorplan_gluboko_ne_otnesen_krasnyj(tmp_path):
     assert any('tools/floorplan/etazhi/rules/novoe.json не отнесён' in e for e in res['errors']), res
     res = _sg(root, {'rules': [], 'try_rules': [pr(flags=[FL + '#b'])]}, [FL], {'tools/floorplan/etazhi/*': 'проба — данные'})
     assert res['errors'] == [], res
+
+
+# ── перевод строки в конце — отказ: `$` в ^…$ пропускал «…\n», проверки — fullmatch (директор 24.12) ──
+def test_try_rule_id_s_perevodom_stroki_krasnyj(tmp_path):
+    _, errs, _ = audit(mir(tmp_path), [pr(rid="R-TRY-X\n")])
+    assert any("не по шаблону" in e[2] for e in errs), errs

@@ -55,9 +55,9 @@ def hesh_db_init(papka: Path) -> str:
 
 def zapis(sha: str, digest: str, image: str, db_init_sha256: str, proverki: dict, at: str) -> dict:
     """Запись «тест зелёный». `proverki` — {имя: (ok, текст)}; подписывается только если ВСЕ ok и есть каждая обязательная."""
-    if not SHA_RE.match(sha or ""):
+    if not SHA_RE.fullmatch(sha or ""):
         raise Otkaz(f"версия не 40 hex: {sha!r}")
-    if not DIGEST_RE.match(digest or ""):
+    if not DIGEST_RE.fullmatch(digest or ""):
         raise Otkaz(f"digest не sha256:…: {digest!r}")
     if not image.endswith("@" + digest):
         raise Otkaz("образ не по этому digest")
@@ -106,7 +106,7 @@ def podpisat(d: dict, klyuch: Path, papka: Path, run=subprocess.run) -> Path:
 def proverit(dannye: bytes, sig: bytes, allowed_signers: Path, digest: str, sha: str | None = None, run=subprocess.run) -> dict:
     """Ворота: → запись, если её можно принять для релиза с этим digest (и версией); иначе Otkaz с причиной."""
     _fajl_vladelca_chtenie(allowed_signers)
-    if not DIGEST_RE.match(digest or ""):
+    if not DIGEST_RE.fullmatch(digest or ""):
         raise Otkaz(f"digest релиза не sha256:…: {digest!r}")
     with tempfile.TemporaryDirectory(prefix="zelenyj-") as t:
         sp = Path(t) / "z.sig"
@@ -132,7 +132,7 @@ def proverit(dannye: bytes, sig: bytes, allowed_signers: Path, digest: str, sha:
     plohie += [k for k, v in pr.items() if k not in OBYAZATELNYE and not (isinstance(v, dict) and v.get("ok") is True)]
     if plohie:
         raise Otkaz("проверки не зелёные или их нет: " + ", ".join(plohie))
-    if not re.match(r"^[0-9a-f]{64}$", str(d.get("db_init_sha256", ""))):
+    if not SHA256_RE.fullmatch(str(d.get("db_init_sha256", ""))):
         raise Otkaz("нет хеша db/init")
     return d
 
@@ -186,13 +186,13 @@ def proverit_bajty(dannye: bytes, sig: bytes, allowed_signers: Path, ns: str, pr
 
 def zapis_try(sha_snimka: str, snap: str, sha_vorkera: str, menyayu: list, prompt_sha: str | None, proverki: dict, at: str,
               listov: int | None = None) -> dict:
-    if not SHA256_RE.match(sha_snimka or ""):
+    if not SHA256_RE.fullmatch(sha_snimka or ""):
         raise Otkaz(f"sha снимка не 64 hex: {sha_snimka!r}")
     if not os.path.isabs(snap or "") or ".." in Path(snap).parts:
         raise Otkaz(f"путь снимка не абсолютный: {snap!r}")
-    if not SHA_RE.match(sha_vorkera or ""):
+    if not SHA_RE.fullmatch(sha_vorkera or ""):
         raise Otkaz(f"SHA воркера не 40 hex: {sha_vorkera!r}")
-    if prompt_sha is not None and not SHA256_RE.match(prompt_sha):
+    if prompt_sha is not None and not SHA256_RE.fullmatch(prompt_sha):
         raise Otkaz("prompt_sha не 64 hex")
     if not proverki or any(not ok for ok, _ in proverki.values()):
         raise Otkaz("тест /try не зелёный — не подписываю")
@@ -230,7 +230,7 @@ def proverit_try(dannye: bytes, sig: bytes, allowed_signers: Path, sha_snimka: s
         raise Otkaz("путь снимка в записи не абсолютный")
     if not isinstance(d.get("menyayu"), list) or not all(isinstance(m, str) for m in d["menyayu"]):
         raise Otkaz("отличия (menyayu) не список строк")
-    if d.get("prompt_sha") is not None and not SHA256_RE.match(str(d["prompt_sha"])):
+    if d.get("prompt_sha") is not None and not SHA256_RE.fullmatch(str(d["prompt_sha"])):
         raise Otkaz("prompt_sha не 64 hex")
     if "listov" in d and (type(d["listov"]) is not int or d["listov"] < 1):
         raise Otkaz("listov не целое ≥ 1")

@@ -521,3 +521,20 @@ def test_t4_zapis_stenda_na_tu_zhe_versiyu(mir):
     perepodpisat(mir, n, sha=B2)                   # digest и запись — версии A, а решение — на B2
     assert mir["isp"]().projti() == 0 and mir["deploy"] == []
     assert "запись «тест зелёный»" in uved(mir)[-1]
+
+
+# ── перевод строки в конце — отказ: `$` в ^…$ пропускал «…\n», проверки — fullmatch (директор 24.12) ──
+@pytest.mark.parametrize("pole,prichina", [("sha", "версия решения не 40 hex"), ("digest", "версия решения не 40 hex"), ("nonce", "nonce решения не тот")])
+def test_otkaz_perevod_stroki_v_reshenii(mir, pole, prichina):
+    n = soglasie(mir, A)
+    d = json.loads((Path(mir["k"]["resheniya"]) / f"{n}.json").read_bytes())
+    perepodpisat(mir, n, **{pole: d[pole] + "\n"})
+    assert mir["isp"]().projti() == 0
+    assert mir["deploy"] == [] and prichina in uved(mir)[-1], uved(mir)
+    assert svoe(mir, "dejstvuyushchij.json") is None
+
+
+def test_deploy_sha_s_perevodom_stroki_ne_otdaetsya(mir):
+    with pytest.raises(X.NeNachato, match="не 40 hex"):
+        mir["isp"]().deploy(f"{REPO}@{DIGS[A]}", A + "\n")
+    assert mir["deploy"] == []

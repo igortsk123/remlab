@@ -522,7 +522,7 @@ def audit(registry_path: str = REGISTRY, passports_path: str = PASSPORTS, ci_pat
         if miss:
             add(rid, C_BROKEN, 'нет полей: %s' % ', '.join(miss), True)
             continue
-        if not ID_RE.match(rid):
+        if not ID_RE.fullmatch(rid):
             add(rid, C_BROKEN, 'rule_id не по шаблону R-XXX', True)
         if rid in seen:
             add(rid, C_BROKEN, 'rule_id повторяется', True)
@@ -609,7 +609,7 @@ def audit(registry_path: str = REGISTRY, passports_path: str = PASSPORTS, ci_pat
                 gaps.append('положительного теста на пример типа')
             if not r['test_negative']:
                 gaps.append('отрицательного теста на пример типа')
-            if not (isinstance(r['run_id'], str) and RUN_ID_RE.match(r['run_id'] or '')):
+            if not (isinstance(r['run_id'], str) and RUN_ID_RE.fullmatch(r['run_id'] or '')):
                 gaps.append('run_id прогона')
             if gaps:
                 add(rid, C_NOPAIR, 'active без: %s — такое правило должно быть trial' % ', '.join(gaps), True)
@@ -651,7 +651,7 @@ def audit_try(reg: dict, root: str, ci: str, add) -> dict | None:
             add(rid, C_BROKEN, '/try: нет полей: %s' % ', '.join(miss), True)
             continue
         out['n'] += 1
-        if not TRY_ID_RE.match(rid):
+        if not TRY_ID_RE.fullmatch(rid):
             add(rid, C_BROKEN, '/try: rule_id не по шаблону R-TRY-XXX', True)
         if rid in seen or rid in ids:
             add(rid, C_BROKEN, '/try: rule_id повторяется', True)

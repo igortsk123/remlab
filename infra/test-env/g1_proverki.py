@@ -72,10 +72,10 @@ def imena(tekst: str, otkrytye=()) -> dict:
     im, fl = set(), {}
     for s in tekst.splitlines():
         k, est, v = s.partition("=")
-        if not est or not IMYA_RE.match(k):
+        if not est or not IMYA_RE.fullmatch(k):
             continue
         im.add(k)
-        if (not SEKRET_RE.search(k) or _pod(otkrytye, k)) and FLAG_RE.match(v.strip()):
+        if (not SEKRET_RE.search(k) or _pod(otkrytye, k)) and FLAG_RE.fullmatch(v.strip()):
             fl[k] = v.strip().lower()
     return {"imena": sorted(im), "flagi": dict(sorted(fl.items()))}
 

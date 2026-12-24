@@ -718,7 +718,7 @@ def test_pick_newest_and_monotonic():
 def test_digest_is_sha256_of_manifest_and_platforms():
     raw = json.dumps({"manifests": [{"platform": {"os": "linux", "architecture": "arm64"}}, {"platform": {"os": "linux", "architecture": "amd64"}}]}).encode()
     d, plats = U.digest_i_platformy(raw)
-    assert d == "sha256:" + hashlib.sha256(raw).hexdigest() and U.DIGEST_RE.match(d)
+    assert d == "sha256:" + hashlib.sha256(raw).hexdigest() and U.DIGEST_RE.fullmatch(d)
     assert "linux/amd64" in plats and "linux/arm64" in plats
     d2, p2 = U.digest_i_platformy(json.dumps({"manifests": [{"platform": {"os": "linux", "architecture": "arm64"}}]}).encode())
     assert U.NEED_PLATFORM not in p2
@@ -1334,3 +1334,70 @@ def test_ya4_povtor_itog_o_drugom_vypuske(tmp_path):
     f = Fake(env_dir(tmp_path, applied={"sha": SHA1, "image": U.IMAGE_REPO + "@" + DIG}))
     (f.state_dir / "last_result.json").write_text(json.dumps({"sha": SHA2, "digest": DIG, "zeleny": False}))
     assert f.povtor_g1().startswith("повторять нечего") and f.g1_zvan == 0
+
+
+# ── перевод строки в конце — отказ: `$` в ^…$ пропускал «…\n», проверки — fullmatch (директор 24.12) ──
+NL = "\n"
+
+
+def test_nl_zapis_sha_i_digest():
+    ok = {k: (True, "ok") for k in Z.OBYAZATELNYE}
+    with pytest.raises(Z.Otkaz, match="версия не 40 hex"):
+        Z.zapis(SHA2 + NL, DIG, f"x@{DIG}", "f" * 64, ok, "t")
+    with pytest.raises(Z.Otkaz, match="digest не sha256"):
+        Z.zapis(SHA2, DIG + NL, f"x@{DIG}{NL}", "f" * 64, ok, "t")
+
+
+@needs_keygen
+def test_nl_proverit_digest_i_db_init(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    Fake(d).projti()
+    _, dannye, sig = _zapis_i_podpis(d)
+    with pytest.raises(Z.Otkaz, match="digest релиза не sha256"):
+        Z.proverit(dannye, sig, al, DIG + NL, SHA2)
+    zap = json.loads(dannye)
+    dn = Z.kanon({**zap, "db_init_sha256": zap["db_init_sha256"] + NL})
+    with pytest.raises(Z.Otkaz, match="нет хеша db/init"):
+        Z.proverit(dn, _podpisat_kak_stend(d, dn), al, DIG, SHA2)
+
+
+@pytest.mark.parametrize("n,why", [(0, "sha снимка не 64 hex"), (2, "SHA воркера не 40 hex"), (4, "prompt_sha не 64 hex")])
+def test_nl_zapis_try(n, why):
+    a = [SNIMOK_SHA, "/mnt/x/versii/1", SHA2, [], "e" * 64]
+    a[n] += NL
+    with pytest.raises(Z.Otkaz, match=why):
+        Z.zapis_try(*a, {"zapisannye": (True, "1/1")}, "t")
+
+
+@needs_keygen
+def test_nl_proverit_try_prompt_sha(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    zap = Z.zapis_try(SNIMOK_SHA, "/mnt/x/versii/1", SHA2, [], "e" * 64, {"zapisannye": (True, "1/1")}, "t")
+    dn = Z.kanon({**zap, "prompt_sha": "e" * 64 + NL})
+    with pytest.raises(Z.Otkaz, match="prompt_sha не 64 hex"):
+        Z.proverit_try(dn, Z.podpis_bajtov(dn, d / Z.KLYUCH, Z.NAMESPACE_TRY), al, SNIMOK_SHA, SHA2)
+
+
+def test_nl_vybrat_vypusk():
+    assert U.vybrat_vypusk([run_(SHA1 + NL, "2026-12-22T10:00:00Z")], None, lambda b, h: True) is None
+    assert U.vybrat_vypusk([run_(SHA1, "2026-12-22T10:00:00Z")], None, lambda b, h: True)["head_sha"] == SHA1
+
+
+def test_nl_digest_vypuska(tmp_path):
+    f = Fake(env_dir(tmp_path))
+    f.digest_vypuska = lambda sha: (DIG + NL, f.plats)
+    assert "digest не получен" in f.projti() and "razlozhit" not in f.calls
+
+
+@needs_keygen
+def test_nl_povtor_digest_itoga(tmp_path):
+    d, al = _stend_s_klyuchom(tmp_path)
+    f = Fake(d)
+    f.g1["g1_brauzer"] = (False, "x")
+    f.projti()
+    for imya, pole in (("last_result.json", "digest"), ("applied.json", "image")):
+        p = d / "state" / imya
+        j = json.loads(p.read_text())
+        j[pole] += NL
+        p.write_text(json.dumps(j))
+    assert "digest итога ≠ образу" in f.povtor_g1()
