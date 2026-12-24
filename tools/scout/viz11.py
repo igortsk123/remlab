@@ -34,7 +34,7 @@ d.polygon([P(RX,0.9,1.4),P(RX,0.9,2.8),P(RX,2.1,2.8),P(RX,2.1,1.4)],fill=(210,22
 for z in (RZ,):
     d.line([P(0,0,z),P(RX,0,z)],fill=(210,195,175),width=3)
 def cutout(im):
-    im=clean_bg(im).convert('RGBA')
+    im=clean_bg(im).convert('RGBA')  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
     px=im.load(); w,h=im.size
     for y in range(h):
         for x in range(w):

@@ -105,7 +105,7 @@ def cutout(im,solid=False):
     """Фон → прозрачность flood-fill от границ (вотермарки уходят). Для МОНОЛИТНЫХ ролей
     (solid=True): флуд прожёг корпус white-on-white (тумба-шагрень) — заполненность bbox
     <35% → фото прямоугольником без вырезки. Тонкие предметы (торшер/люстра) не трогаем."""
-    base=clean_bg(im).convert('RGBA')
+    base=clean_bg(im).convert('RGBA')  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
     out=_flood(base.copy(),190,34)
     if solid:
         cc=content_crop(out); w,h=cc.size; px=cc.load()
@@ -362,9 +362,9 @@ PROMPT=("Photoreal interior photo from this draft of a SMALL city-flat living ro
  "no people, text or watermarks. Every object complete, never cut off."
  +(" These small items MUST be visible: "+", ".join(_tiny)+"." if _tiny else "")+
  " Products (role: «name» WxH, colour — match colours exactly): "+PRODUCTS+"; "
- +"; ".join(f"{ROLE_DESC[r]} is {name_color(it.get('name','')) or 'RGB'+str(HERO_RGB[r])}"
+ +"; ".join(f"{ROLE_DESC[r]} is {name_color(it.get('name','')) or 'RGB'+str(HERO_RGB[r])}"  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
     for r,it in items.items() if r in ROLE_DESC and r!='растение'
-    and (name_color(it.get('name','')) or r in HERO_RGB))+".")
+    and (name_color(it.get('name','')) or r in HERO_RGB))+".")  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
 CALLS=[0]
 QUAL=sys.argv[sys.argv.index('--q')+1] if '--q' in sys.argv else 'medium'  # low ≈ $0.016, medium ≈ $0.07
 def img_edit(base_jpg,prompt,mask_png=None,refs=()):

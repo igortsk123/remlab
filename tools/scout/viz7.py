@@ -29,10 +29,10 @@ for i,(role,it) in enumerate(items,1):
     if u.startswith('//'): u='https:'+u
     req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'})
     im=Image.open(io.BytesIO(urllib.request.urlopen(req,timeout=25).read())).convert('RGB')
-    im.thumbnail((640,640)); im=clean_bg(im)
+    im.thumbnail((640,640)); im=clean_bg(im)  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
     buf=io.BytesIO(); im.save(buf,'JPEG',quality=88)
     files.append((f"item{i}.jpg",buf.getvalue()))
-    col=name_color(it['name']); hint=SHAPE_HINT.get(role,'')
+    col=name_color(it['name']); hint=SHAPE_HINT.get(role,'')  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
     d=f"image {i}: the {ROLE_EN[role]}"
     extra=', '.join(x for x in (col and 'true color: '+col, hint) if x)
     if extra: d+=f" ({extra})"

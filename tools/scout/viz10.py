@@ -36,7 +36,7 @@ ZONES={'диван':(0.32,0.80,2.6),'кресло':(0.62,0.74,2.2),'столик
 ORDER=['люстра','торшер','кашпо','тв-тумба','кресло','диван','лампа','столик','пуф']
 def cutout(im):
     """clean_bg + альфа: белое → прозрачное."""
-    im=clean_bg(im).convert('RGBA')
+    im=clean_bg(im).convert('RGBA')  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
     px=im.load(); w,h=im.size
     for y in range(h):
         for x in range(w):

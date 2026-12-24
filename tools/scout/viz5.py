@@ -23,10 +23,10 @@ for i,(role,it) in enumerate(items,1):
     if u.startswith('//'): u='https:'+u
     req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'})
     im=Image.open(io.BytesIO(urllib.request.urlopen(req,timeout=25).read())).convert('RGB')
-    im.thumbnail((640,640)); im=clean_bg(im)
+    im.thumbnail((640,640)); im=clean_bg(im)  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
     buf=io.BytesIO(); im.save(buf,'JPEG',quality=88)
     files.append((f"item{i}.jpg",buf.getvalue()))
-    col=name_color(it['name'])
+    col=name_color(it['name'])  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
     descs.append(f"image {i}: the {ROLE_EN.get(role,role)}"+(f" ({col})" if col else ""))
 m2=s['m2']
 prompt=(f"Create a photorealistic photo of a cozy {m2:.0f} sq m living room (3.8x4.0 m, one window with daylight, "

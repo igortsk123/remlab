@@ -106,7 +106,7 @@ def fetch(it, maxpx=700):
             req = urllib.request.Request(cand, headers={'User-Agent': 'Mozilla/5.0'})
             ph = Image.open(io.BytesIO(urllib.request.urlopen(req, timeout=25).read())).convert('RGB')
             ph.thumbnail((maxpx, maxpx))
-            return clean_bg(ph).convert('RGBA')
+            return clean_bg(ph).convert('RGBA')  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
         except Exception:
             continue
     return None

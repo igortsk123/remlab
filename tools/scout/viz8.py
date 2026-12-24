@@ -34,7 +34,7 @@ for role,it in items:
     if u.startswith('//'): u='https:'+u
     req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'})
     im=Image.open(io.BytesIO(urllib.request.urlopen(req,timeout=25).read())).convert('RGB')
-    im.thumbnail((640,640)); im=clean_bg(im); imgs[role]=im
+    im.thumbnail((640,640)); im=clean_bg(im); imgs[role]=im  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
     idx+=1
     buf=io.BytesIO(); im.save(buf,'JPEG',quality=88)
     files.append((f"i{idx}.jpg",buf.getvalue()))

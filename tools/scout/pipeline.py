@@ -27,7 +27,7 @@ dr.polygon([P(RX,0,0.01),P(RX,0,RZ),P(RX,RY,RZ),P(RX,RY,0.01)],fill=(240,229,211
 dr.polygon([P(0,RY,0.01),P(RX,RY,0.01),P(RX,RY,RZ),P(0,RY,RZ)],fill=(250,247,242))
 dr.polygon([P(RX,0.9,1.4),P(RX,0.9,2.8),P(RX,2.1,2.8),P(RX,2.1,1.4)],fill=(210,228,240),outline=(255,255,255),width=6)
 def cutout(im):
-    im=clean_bg(im).convert('RGBA')
+    im=clean_bg(im).convert('RGBA')  # noqa: F821 — имя приходит из exec(viz3.py до HERE=) — Z122, ложная находка
     px=im.load(); w,h=im.size
     for y in range(h):
         for x in range(w):
