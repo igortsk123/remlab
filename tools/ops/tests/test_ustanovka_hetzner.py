@@ -175,3 +175,130 @@ def test_pechat_ne_soderzhit_sekretov_i_hosty_tolko_svoi(chisto):
     hosty = set(re.findall(r"\b\w+@[\d.]+", t))
     assert hosty <= {U.HETZNER, U.COMMON}, hosty
     assert "cat ~/.config/remlab-push-bot/token' | ssh" in t                # токен — только трубой, не на экран
+
+
+# --- пробы r8 (приёмка 7c321f3a2, priemka-r8-ustanovka.md): P2–P10 — сверх авторских ---
+def plan_bez_zagolovka(t):
+    for zag in ("Команды шагов 4–10 (печать, ничего не выполнено):\n", "Команды шагов 4–8 (печать, ничего не выполнено):\n"):
+        if zag in t:
+            return t.split(zag, 1)[1].rsplit("\nИтог", 1)[0]
+    raise AssertionError("нет заголовка плана")
+
+
+def test_P2_plan_posle_podstanovki_razbiraetsya_bash(tmp_path, chisto):
+    k = klyuch(tmp_path)
+    z = zapis_podpisannaya(tmp_path, k)
+    rc, t = zapusk("--stend-pub", f"{k}.pub", "--zapis", str(z), "--sha", SHA, "--digest", DIG)
+    f = tmp_path / "plan.sh"
+    f.write_text(plan_bez_zagolovka(t).replace("S=<SHA из итога бота>", "S=x"))      # шаг 10: значение известно только после кнопки
+    r = subprocess.run(["bash", "-n", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_P3_shag5_JSON_razbiraetsya_i_vorota_ego_chitayut(tmp_path, chisto):
+    k = klyuch(tmp_path)
+    rc, t = zapusk("--stend-pub", f"{k}.pub", "--sha", SHA, "--digest", DIG)
+    stroka = next(s for s in t.splitlines() if s.startswith("R=$(printf "))
+    r = subprocess.run(["bash", "-c", stroka + '; printf "%s" "$R"'], capture_output=True, text=True)
+    d = json.loads(r.stdout)
+    assert d["sha"] == SHA and d["digest"] == DIG and d["image"] == f"{U.OBRAZ}@{DIG}" and isinstance(d["at"], int)
+    assert set(d) == {"sha", "digest", "image", "at"}
+
+
+def test_P4_token_variant_B_kak_v_ostalos(chisto):
+    rc, t = zapusk()
+    ozhid = ("ssh common@192.168.0.45 'cat ~/.config/remlab-push-bot/token' | ssh root@89.167.127.0 "
+             "'install -o remlab-vorota -g remlab-vorota -m 400 /dev/stdin /etc/remlab-vorota/bot-token'")
+    assert ozhid in t
+
+
+def test_P5_token_ne_otkryvaetsya_dazhe_pri_600(tmp_path, chisto, monkeypatch):
+    p = token(tmp_path, rezhim=0o600)
+    otkryto = []
+    import builtins
+    nast = builtins.open
+    monkeypatch.setattr(builtins, "open", lambda f, *a, **kw: (otkryto.append(str(f)), nast(f, *a, **kw))[1])
+    nast_rb = U.Path.read_bytes
+    monkeypatch.setattr(U.Path, "read_bytes", lambda self: (otkryto.append(str(self)), nast_rb(self))[1])
+    nast_rt = U.Path.read_text
+    monkeypatch.setattr(U.Path, "read_text", lambda self, *a, **kw: (otkryto.append(str(self)), nast_rt(self, *a, **kw))[1])
+    rc, t = zapusk("--token-fajl", str(p))
+    assert not [x for x in otkryto if str(p) in x], otkryto
+    assert "✅ токен" in t
+
+
+def test_P6_proba_ne_zovyot_ssh_sudo_scp_curl(tmp_path, chisto, monkeypatch):
+    k = klyuch(tmp_path)
+    z = zapis_podpisannaya(tmp_path, k)
+    zvali = []
+    nast = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda c, *a, **kw: (zvali.append(list(c)[0]), nast(c, *a, **kw))[1])
+    rc, t = zapusk("--stend-pub", f"{k}.pub", "--zapis", str(z), "--sha", SHA, "--digest", DIG, "--token-fajl", str(token(tmp_path)))
+    assert set(zvali) <= {"git", "sha256sum", "ssh-keygen"}, zvali      # ssh-keygen -Y — только локальная проверка подписи
+    for ch in ("ssh", "scp", "sudo", "curl"):
+        assert ch not in zvali
+
+
+def test_P7_shag5_kladyot_i_vypusk_dlya_bota_toj_zhe_zapisyu(chisto):
+    rc, t = zapusk("--sha", SHA, "--digest", DIG)
+    assert 'install -o remlab-vorota-exec -g remlab-vorota -m 640 /dev/stdin /var/lib/remlab-vorota/vypuski/sajt.json' in t
+    assert 'install -o remlab-vorota-exec -g remlab-vorota-exec -m 600 /dev/stdin /var/lib/remlab-vorota-exec/dejstvuyushchij.json' in t
+
+
+def test_P9_gryaznaya_kopiya_odna_daet_krasnoe(tmp_path, monkeypatch):
+    """всё остальное в порядке — только грязная копия: должен быть ❗ и код 1 (у автора rc==1 держит и отсутствие --stend-pub)"""
+    k = klyuch(tmp_path)
+    nast = U.git
+    monkeypatch.setattr(U, "git", lambda *a: " M x" if a[:1] == ("status",) else nast(*a))
+    rc, t = zapusk("--stend-pub", f"{k}.pub", "--sha", SHA, "--digest", DIG, "--token-fajl", str(token(tmp_path)))
+    assert rc == 1 and t.count("\n  ❗") == 1 and "НЕ чистая" in t and "Итог: ❗ 1" in t
+
+
+def test_P10_unit_s_papkoj_vne_plana_krasnyj(tmp_path, chisto, monkeypatch):
+    k = klyuch(tmp_path)
+    nast = U.sozdayot_plan
+    monkeypatch.setattr(U, "sozdayot_plan", lambda: {x for x in nast() if x != "/var/lib/remlab-vorota"})
+    rc, t = zapusk("--stend-pub", f"{k}.pub", "--sha", SHA, "--digest", DIG, "--token-fajl", str(token(tmp_path)))
+    assert rc == 1 and "ReadWritePaths /var/lib/remlab-vorota — эту папку план не создаёт" in t
+
+
+def test_P8_adresa_i_puti_kak_v_ostalos(chisto):
+    rc, t = zapusk()
+    assert "root@89.167.127.0" in t and "common@192.168.0.45" in t
+    assert "sudo cat /mnt/test-sreda/stend/state/zelenyj/$H.json | ssh root@89.167.127.0" in t
+    assert "--digest sha256:$H --sha " in t and "--allowed-signers /etc/remlab-vorota/stend_allowed_signers" in t
+    assert "useradd --system --no-create-home --shell /usr/sbin/nologin -G docker,remlab-vorota remlab-vorota-exec" in t
+
+
+# --- P1 r8: sha из тела записи стенда идёт в команду для root-оболочки — только 40 hex и в кавычках ---
+@pytest.mark.parametrize("plohoj", ["a;touch /tmp/PWNED;#", "a" * 40 + "\n", "A" * 40, "a" * 39, 12345, None, "$(id)"])
+def test_P1_sha_zapisi_ne_40_hex_ne_podstavlyaetsya(tmp_path, chisto, plohoj):
+    h = "d" * 64
+    p = tmp_path / f"{h}.json"
+    p.write_text(json.dumps({"sha": plohoj}))
+    (tmp_path / f"{h}.json.sig").write_bytes(b"x")
+    k = klyuch(tmp_path)
+    rc, t = zapusk("--stend-pub", f"{k}.pub", "--zapis", str(p))
+    plan_ = plan_bez_zagolovka(t)
+    assert rc == 1 and "PWNED" not in plan_ and "$(id)" not in plan_ and "sha не 40 hex — в шаг 7 не подставлен" in t
+    assert "--sha '<SHA записи стенда>'" in plan_
+
+
+def test_P1_sha_v_komande_v_kavychkah(monkeypatch):
+    """Даже если значение мимо проверки дойдёт до plan(), оболочка получит его одним словом."""
+    stroka = next(s for s in U.plan("c" * 40, [], None, "d" * 64, "a;touch /tmp/PWNED;#", None).splitlines() if "--sha " in s)
+    assert "--sha 'a;touch /tmp/PWNED;#'" in stroka
+
+
+@pytest.mark.parametrize("sha,dig", [("a" * 40 + "\n", DIG), (SHA, DIG + "\n")])
+def test_reliz_s_perevodom_stroki_ne_goden(chisto, sha, dig):
+    rc, t = zapusk("--sha", sha, "--digest", dig)
+    assert rc == 1 and "нужны --sha (40 hex)" in t and '"sha":"<SHA>"' in t
+
+
+def test_U4_shag_10_sveryaet_dejstvuyushchij_s_vypuskom_bota(chisto):
+    rc, t = zapusk()
+    st = t.splitlines()
+    cmp_ = f"cmp {U.VX}/dejstvuyushchij.json {U.V}/vypuski/sajt.json"
+    i = next(n for n, s in enumerate(st) if s.startswith(cmp_))
+    assert st.index("# Шаг 10 — после итога «✅ Сайт выложен»; на Hetzner, root:") < i < next(n for n, s in enumerate(st) if "vorota_storozh.py proba" in s)

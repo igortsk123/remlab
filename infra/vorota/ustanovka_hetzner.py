@@ -161,6 +161,11 @@ def proverit_pub(it: Itog, put: str | None) -> str | None:
     return " ".join(s.split()[:2])
 
 
+def sha_goden(x) -> bool:
+    """Ровно 40 hex (fullmatch: `$` в ZL.SHA_RE пропустил бы перевод строки в конце)."""
+    return isinstance(x, str) and bool(ZL.SHA_RE.fullmatch(x))
+
+
 def proverit_zapis(it: Itog, put: str | None, pub: str | None) -> tuple[str | None, str | None]:
     if not put:
         it.net(f"запись стенда (--zapis) не дана: шаг 7 — с <H> и <SHA> вместо значений; взять из `sudo ls {STEND_ZELENYJ}/`")
@@ -180,6 +185,9 @@ def proverit_zapis(it: Itog, put: str | None, pub: str | None) -> tuple[str | No
         sha = json.loads(dannye.decode("utf-8")).get("sha")
     except (ValueError, AttributeError):
         pass
+    if not sha_goden(sha):      # значение из файла идёт в команду для root-оболочки: только 40 hex, иначе — заглушка
+        it.beda("в записи стенда sha не 40 hex — в шаг 7 не подставлен")
+        sha = None
     if not pub:
         it.beda("запись есть, но без --stend-pub подпись не проверить")
         return m.group(1), sha
@@ -199,7 +207,7 @@ def proverit_reliz(it: Itog, sha: str | None, digest: str | None) -> bool:
     if sha is None and digest is None:
         it.net("действующий релиз (--sha, --digest) не дан: шаг 5 — с <SHA>/<DIGEST>, значения — командой шага 5")
         return False
-    good = bool(ZL.SHA_RE.match(sha or "")) and bool(ZL.DIGEST_RE.match(digest or ""))
+    good = sha_goden(sha) and isinstance(digest, str) and bool(ZL.DIGEST_RE.fullmatch(digest))
     (it.ok if good else it.beda)("действующий релиз: " + ("версия 40 hex, digest sha256:<64 hex>" if good else "нужны --sha (40 hex) и --digest (sha256:<64 hex>)"))
     return good
 
@@ -275,7 +283,7 @@ def plan(sha_koda: str, yunity: list, pub: str | None, h: str | None, sha_z: str
         f"sudo cat {STEND_ZELENYJ}/$H.json | ssh {HETZNER} \"install -o remlab-vorota -g remlab-vorota -m 640 /dev/stdin {V}/vhod/zelenyj/$H.json\"",
         f"sudo cat {STEND_ZELENYJ}/$H.json.sig | ssh {HETZNER} \"install -o remlab-vorota -g remlab-vorota -m 640 /dev/stdin {V}/vhod/zelenyj/$H.json.sig\"",
         f"ssh {HETZNER} \"sudo -u remlab-vorota-exec python3 -I {OPT}/infra/test-env/zelenyj.py proverit --zapis {V}/vhod/zelenyj/$H.json "
-        f"--allowed-signers {ETC}/stend_allowed_signers --digest sha256:$H --sha {SZ}\"      # код 0",
+        f"--allowed-signers {ETC}/stend_allowed_signers --digest sha256:$H --sha {q(SZ)}\"      # код 0",
         "",
         "# Шаг 8 — пробы без действий, потом службы; на Hetzner, root:",
         f"sudo -u remlab-vorota python3 -I {OPT}/infra/vorota/vorota_bot.py proba",
