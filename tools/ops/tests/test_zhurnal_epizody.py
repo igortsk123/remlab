@@ -2018,3 +2018,29 @@ def test_vladelcu_запасной_бот_только_если_первый_з�
         pr = VL.soobshchit('common', 'беда', run=run)
         assert (len(zv) == 2) is vtoroj, kod
         assert (pr == '') is vtoroj, kod                                                       # 8 (ответ не пришёл) — второй бот не пробуем: мог уйти дубль
+
+
+def test_ekran_limita_команда_и_epizody_показывают_строку_экрана(h):
+    W = h.v_hod()
+    h.rab('zhdu', W, m(1), kogo='директора: выбор', do='2026-12-24T03:00Z')
+    h.snim(m(7), [('рабочий 1', '%5', 'zhdyot', 's1', m(1).isoformat())])
+    h.shag(m(7))
+    ep = h.eps('vopros')[0]
+    with h.c:
+        h.c.execute("UPDATE epizody SET tekst='common · рабочий 1 — лимит' WHERE klyuch=?", (ep['klyuch'],))
+        h.c.execute("INSERT INTO ekran_limita VALUES(?,?,?,?,?,?)", (m(7).isoformat(timespec='seconds'), 'common', '%5', 'рабочий 1', 'zanyat', '5ч 100 %'))
+    kw = dict(baza=str(h.tmp / 'rabochie.sqlite'))
+    out = io.StringIO()
+    x = type('X', (), dict(pos=[E.eid(ep['klyuch'])], dt=DT, kto='директор', id=None))()
+    assert E.komanda('ekran_limita', x, h.d, m(8), out, **kw) == 0
+    assert 'итог «в ходе»: «5ч 100 %»' in out.getvalue() and 'common/рабочий 1' in out.getvalue()
+    out = io.StringIO()
+    x0 = type('X', (), dict(pos=[], dt=DT, kto='директор', id=None))()
+    assert E.komanda('epizody', x0, h.d, m(8), out, **kw) == 0
+    assert 'экран: «5ч 100 %»' in out.getvalue()
+    out = io.StringIO()
+    with h.c:
+        h.c.execute('DELETE FROM ekran_limita')
+    assert E.komanda('ekran_limita', x, h.d, m(8), out, **kw) == 0 and 'строка экрана не сохранена' in out.getvalue()
+    with pytest.raises(ZZ.Otkaz):
+        E.komanda('ekran_limita', type('X', (), dict(pos=['E000000'], dt=DT, kto='д', id=None))(), h.d, m(8), io.StringIO(), **kw)

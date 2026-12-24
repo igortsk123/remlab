@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS sessii(mashina TEXT NOT NULL, sessiya TEXT NOT NULL, 
     PRIMARY KEY(mashina, sessiya));
 CREATE TABLE IF NOT EXISTS pokazano(stroka TEXT PRIMARY KEY, ts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kursor(imya TEXT PRIMARY KEY, poz INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ekran_limita(ts TEXT NOT NULL, mashina TEXT NOT NULL, panel TEXT NOT NULL, okno TEXT NOT NULL, sostoyanie TEXT NOT NULL, stroka TEXT NOT NULL,
+    PRIMARY KEY(ts, mashina, panel));
 CREATE TABLE IF NOT EXISTS metki(mashina TEXT NOT NULL, sessiya TEXT NOT NULL, kommit_ts TEXT, fon_ts TEXT, fon_konec_ts TEXT, stop_ts TEXT, ozhid TEXT,
     PRIMARY KEY(mashina, sessiya));
 CREATE TABLE IF NOT EXISTS porucheniya(mashina TEXT NOT NULL, sessiya TEXT NOT NULL, ts TEXT NOT NULL, vid TEXT NOT NULL, zadacha TEXT,
@@ -290,6 +292,10 @@ def zapisat(c, ts, otvety, papki=None):
             elif z is None:
                 osn = 'net_zapisi'
             st = sostoyanie(w)
+            ls_ = (w.get('ekran') or {}).get('limit_stroka')
+            if ls_:                                                 # строка экрана, по которой узел увидел «лимит»: сохраняем и когда итог не «лимит» (в ходе) — ради разбора ложных; хранится 7 суток
+                c.execute('INSERT OR REPLACE INTO ekran_limita VALUES(?,?,?,?,?,?)', (ts, m, w['panel'], w['okno'], st, str(ls_)[:160]))
+                c.execute('DELETE FROM ekran_limita WHERE ts < ?', ((dt(ts) - timedelta(days=7)).strftime('%Y-%m-%dT%H:%M:%S'),))
             pr = bylo.get(w['panel'])
             c.execute('INSERT OR REPLACE INTO snimki VALUES(?,?,?,?,?,?,?,?,?)', (ts, m, w['panel'], w['okno'], sid, st, zad, osn,
                                                                              zhdyot_s(c, m, sid, st, ts, pr[3:] if pr and pr[1] == sid else None)))

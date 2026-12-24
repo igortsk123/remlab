@@ -70,17 +70,23 @@ def est_kontekst(t):
     return any(KONTEKST.search(x) and not x.strip().startswith('●') for x in zona_limita(stroki_ekrana(t)))
 
 
-def est_limit(t):
-    """Хвост экрана → лимит исчерпан? (сообщение системы в зоне поля ввода или 100 % в строке состояния; «Context limit reached» — не лимит)."""
+def stroka_limita(t):
+    """Хвост экрана → строка, по которой решено «лимит исчерпан» (до 160 знаков), иначе None. Сообщение системы в зоне поля ввода или 100 % в строке состояния;
+    «Context limit reached» — не лимит. Строку сохраняет база рабочих (ekran_limita) — по ней разбирают ложные тревоги «лимит» (владелец, ❓17, 24.12)."""
     for ln in zona_limita(stroki_ekrana(t)):
         x = ln.strip()
         if any(int(m) >= 100 for m in STATUS_LIMIT.findall(x)):
-            return True
+            return x[:160]
         if KONTEKST.search(x):
             continue
         if LIMIT.search(x) and (not x.startswith(CHUZHOJ) or (x.startswith('⎿') and SBROS.search(x))):         # вывод команды — не сообщение системы; настоящее сообщение несёт время сброса
-            return True
-    return False
+            return x[:160]
+    return None
+
+
+def est_limit(t):
+    """Хвост экрана → лимит исчерпан? (см. stroka_limita)."""
+    return stroka_limita(t) is not None
 
 
 def zhdu(t):
@@ -321,7 +327,11 @@ def priznaki_teksta(t):
     """Текст экрана (любой длины) → признаки по последним 15 непустым строкам; тот же разбор, что у узла (свежая проверка перед отправкой берёт им экран по ssh)."""
     t = '\n'.join([x for x in t.split('\n') if x.strip()][-15:])
     fon = any(FON.search(x) for x in stroki_ekrana(t)[-3:])
-    return dict(dialog=bool(DIALOG.search(t)), limit=est_limit(t), kontekst=est_kontekst(t), oplata=est_oplata(t), pusto='контекст 0%' in t, esc='esc to interrupt' in t or fon, fon=fon)
+    lim = stroka_limita(t)
+    r = dict(dialog=bool(DIALOG.search(t)), limit=lim is not None, kontekst=est_kontekst(t), oplata=est_oplata(t), pusto='контекст 0%' in t, esc='esc to interrupt' in t or fon, fon=fon)
+    if lim:
+        r['limit_stroka'] = lim                                  # основание тревоги «лимит» — строка экрана; нет лимита — ключа нет
+    return r
 
 
 def zhiv(pid):

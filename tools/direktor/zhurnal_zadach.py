@@ -13,6 +13,7 @@
   novaya Z «текст» [--tg М/БОТ/ID/REV]     ochered Z [--mesto N]      naznacheno Z --okno «М/окно» --brief Ф      prinyal Z --poruchenie П --otpechatok Х
   hod Z «что → дальше»      zhdu Z --kogo «…» --do ВРЕМЯ «…»      sdal Z --sha Х «…»      stop Z «…»      zakryt Z --sha Х --proverka «что проверено»
   otmenena Z (--tg … | «не задача: причина»)      vozvrat Z «…»      pauza Z --tg …      osvobodil Z --prover-do ВРЕМЯ «…»      privyazat Z --tg …      ne-zadacha --tg … «причина»
+  ekran-limita [E…] (строки экрана, давшие тревогу «лимит»)
   priemka Z --okno «М/окно» --sha Х (окно принимает результат Z; статус не меняет)
   pohozhaya «текст» [--tsv Ф] (перед novaya: «уже есть Zn»; novaya --tg без --ne-dubl «чем отличается» при похожей отказывает кодом 4)
   most-hod [--papka ~/remlab-logs] [--dni 2] (hod.txt рабочих → ХОД)      vhod-spisok (закрытые «разобрано» без НЕ-ЗАДАЧИ + кандидаты адреса)      nachat | smena-dt --novyj КЛЮЧ      povtor-brifa Z      sostoyanie [Z]      spisok      proverit      pochinit      import --tsv zadachi.tsv
@@ -655,7 +656,7 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
             sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
             import most_hod
             return most_hod.komanda(x, d, now, out)
-        if cmd in ('kvit', 'otvet', 'epizody', 'okna_sverka'):                           # эпизоды будильника живут в базе рабочих (epizody.py); команда та же — `zadacha`
+        if cmd in ('kvit', 'otvet', 'epizody', 'okna_sverka', 'ekran_limita'):                           # эпизоды будильника живут в базе рабочих (epizody.py); команда та же — `zadacha`
             sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ad2')]
             import epizody
             return epizody.komanda(cmd, x, d, now, out, **(epizody_kw or {}))

@@ -863,6 +863,20 @@ def okna_sverka(zst, ved, now):
     return strok, vsego, sovpalo
 
 
+def ekran_dlya(c, ep, now):
+    """Строки экрана, по которым узел видел «лимит» в окне эпизода (с начала до погашения; окно — из текста «машина · окно — …»): [(ts, машина/окно, итог, строка)], подряд одинаковые слиты."""
+    do = ep['pogashen_ts'] or iso(now)
+    rows = c.execute('SELECT ts, mashina, okno, sostoyanie, stroka FROM ekran_limita WHERE ts >= ? AND ts <= ? ORDER BY ts', (ep['start_ts'], do)).fetchall()
+    out = []
+    for ts, m, o, s, ln in rows:
+        if f'{m} · {o}' not in (ep['tekst'] or ''):
+            continue
+        if out and out[-1][1:] == (f'{m}/{o}', s, ln):
+            continue
+        out.append((ts, f'{m}/{o}', s, ln))
+    return out
+
+
 def komanda(cmd, x, d, now, out, baza=None, vstavka=None, otpravit=None, proverka=None):
     """`zadacha kvit <эпизод> dal <поручение> | zhdat <UTC> | zakryt`, `zadacha otvet <эпизод> «текст»`, `zadacha epizody` (открытые). Нужен --dt директора."""
     import rabochie as R
@@ -882,7 +896,21 @@ def komanda(cmd, x, d, now, out, baza=None, vstavka=None, otpravit=None, proverk
             return 0
         if cmd == 'epizody':
             for e in stroki_ep(c, "WHERE sostoyanie='otkryt' ORDER BY start_ts"):
-                print(f'{eid(e["klyuch"])} {e["rezhim"]} {e["vid"]} с {e["start_ts"][:16]} · {e["tekst"]}', file=out)
+                ek = ekran_dlya(c, e, now)[-1:] if 'лимит' in (e['tekst'] or '') else []
+                print(f'{eid(e["klyuch"])} {e["rezhim"]} {e["vid"]} с {e["start_ts"][:16]} · {e["tekst"]}' + (f' · экран: «{ek[0][3]}»' if ek else ''), file=out)
+            return 0
+        if cmd == 'ekran_limita':                                                     # `zadacha ekran-limita [E…]`: какие строки экрана дали тревогу «лимит» (без номера — все открытые «лимит»)
+            vse = stroki_ep(c, '' if x.pos else "WHERE sostoyanie='otkryt'")
+            vybrano = [e for e in vse if (eid(e['klyuch']) == x.pos[0] if x.pos else 'лимит' in (e['tekst'] or ''))]
+            if x.pos and not vybrano:
+                raise ZZ.Otkaz(f'{x.pos[0]}: такого эпизода нет')
+            for e in vybrano:
+                print(f'{eid(e["klyuch"])} с {e["start_ts"][:16]} · {e["tekst"]}', file=out)
+                es = ekran_dlya(c, e, now)
+                for ts, o, s, ln in es:
+                    print(f'    {ts[11:16]} {o} итог «{R.IMENA.get(s, s)}»: «{ln}»', file=out)
+                if not es:
+                    print('    строка экрана не сохранена (эпизод до включения записи или узел не прислал)', file=out)
             return 0
         if not x.pos:
             raise ZZ.Otkaz(f'{cmd}: нужен номер эпизода (E…): zadacha epizody')
