@@ -40,6 +40,22 @@ def net_vneshnih_deystvij(request, monkeypatch, _papka_zaglushek):
     monkeypatch.setenv('PATH', _papka_zaglushek + os.pathsep + os.environ.get('PATH', ''))
 
 
+# 24.12 (советник AD2, п. 8): тесты писали в БОЕВОЕ состояние AD2 — тень сводки дописывала живой svodka-gotovoe-ten.jsonl. Пути состояния по умолчанию — во временную папку теста;
+# тест, которому нужен свой, ставит переменную сам (monkeypatch.setenv). Запасной замок — resheniya.boevoj_pod_pytest (отказ, если путь всё же боевой).
+AD2_PUTI = dict(AD2_RESHENIYA='resheniya.jsonl', AD2_REZHIMY='rezhimy.json', AD2_PAUZA='pauza-do', AD2_VNESHNIJ='vneshnij.json', AD2_PROGRESS_PREDL='progress-predlozhenie.tsv',
+                AD2_SBOI='sboi.jsonl', AD2_SCHETCHIKI='obhod-schetchiki.jsonl', AD2_SVODKA_GOTOVOE_TEN='svodka-gotovoe-ten.jsonl', AD2_STROKI='stroki-direktoru.jsonl',
+                AD2_REZERV='rezerv', AD2_SOSTAV='sostav-proekta.json', AD2_VYKLADKA='vykladka.json')
+
+
+@pytest.fixture(autouse=True)
+def ad2_bez_boevogo_sostoyaniya(monkeypatch, tmp_path_factory):
+    papka = None
+    for env, imya in AD2_PUTI.items():
+        if env not in os.environ:
+            papka = papka or str(tmp_path_factory.mktemp('ad2-sostoyanie'))
+            monkeypatch.setenv(env, os.path.join(papka, imya))
+
+
 # Настоящие функции берём при импорте: тесты подменяют os.scandir/os.listdir/os.lstat через monkeypatch (test_logs_size_report), а прибиратель
 # иногда отрабатывает до отката подмены — os.walk (он зовёт os.scandir) тогда падал «'Ctx' object is not an iterator». Свой обход их не использует.
 _LISTDIR, _LSTAT, _CHMOD = os.listdir, os.lstat, os.chmod

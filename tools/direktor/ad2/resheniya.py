@@ -33,8 +33,15 @@ PUNKTY['svodka_razbor'] = 'строка «Разбор 4 обходов» в с�
 HOD = os.path.expanduser('~/remlab-logs/T-20261217-ai-director-2/hod.txt')
 
 
+def boevoj_pod_pytest(p):
+    """Тест пишет в БОЕВОЕ состояние (24.12, советник п. 8: тень сводки писала в живой svodka-gotovoe-ten.jsonl) — отказ, пока путь не задан переменной AD2_* или аргументом."""
+    if os.environ.get('PYTEST_CURRENT_TEST') and os.path.abspath(p).startswith(os.path.expanduser('~/.local/state/remlab/')):
+        raise RuntimeError(f'тест обращается к боевому пути {p}: задай AD2_*-переменную или путь (tmp_path)')
+    return p
+
+
 def put(imya, env):
-    return os.environ.get(env) or os.path.expanduser(f'~/.local/state/remlab/ad2/{imya}')
+    return os.environ.get(env) or boevoj_pod_pytest(os.path.expanduser(f'~/.local/state/remlab/ad2/{imya}'))
 
 
 def rezhimy():
