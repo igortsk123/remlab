@@ -1,5 +1,5 @@
 // Счёт на оплату PDF для кабинета партнёра (Z120, владелец TG 5225): `schet(dannye)` → Buffer с PDF.
-// Формат — образец счёта РФ как в 1С (см. `razmetka.ts`), шрифт с кириллицей встроен (`shrift.ts`, урезанный Liberation Sans).
+// Формат — образец счёта РФ как в 1С (см. `razmetka.ts`), шрифт с кириллицей встроен в PDF (`shrift.ts` → `shrift/*.ttf`, урезанный Liberation Sans).
 // Данные проверяет `SchetSchema` (ИНН, БИК, счета — по числу цифр; цена — до копеек); ошибка — исключение с понятным текстом.
 // Один и тот же вход → один и тот же файл (даты PDF — дата счёта), чтобы счёт можно было пересобрать и сверить.
 
@@ -8,7 +8,7 @@ import { PDFDocument, rgb, type PDFFont } from "pdf-lib";
 import { SchetSchema, type SchetVhod } from "./dannye";
 import { dannyeSchetaPartneru, type SchetPartneruVhod } from "./nastrojki";
 import { LIST, razmetka, type Izmerit } from "./razmetka";
-import { SHRIFT_OBYCHNYJ_B64, SHRIFT_ZHIRNYJ_B64 } from "./shrift";
+import { shriftyFajly } from "./shrift";
 
 export { poschitat, rubli, SchetSchema, type Itogi, type Schet, type SchetVhod } from "./dannye";
 export { summaPropisyu } from "./propis";
@@ -17,8 +17,9 @@ export { nastrojkiScheta, nomerScheta, dannyeSchetaPartneru, type Nastrojki, typ
 /** Шрифты счёта в документе: обычный и жирный, с урезкой до нужных букв. */
 export async function shrifty(pdf: PDFDocument): Promise<{ obych: PDFFont; zhir: PDFFont; izm: Izmerit }> {
   pdf.registerFontkit(fontkit);
-  const obych = await pdf.embedFont(Buffer.from(SHRIFT_OBYCHNYJ_B64, "base64"), { subset: true });
-  const zhir = await pdf.embedFont(Buffer.from(SHRIFT_ZHIRNYJ_B64, "base64"), { subset: true });
+  const f = shriftyFajly();
+  const obych = await pdf.embedFont(f.obych, { subset: true });
+  const zhir = await pdf.embedFont(f.zhir, { subset: true });
   return { obych, zhir, izm: (s, size, bold) => (bold ? zhir : obych).widthOfTextAtSize(s, size) };
 }
 

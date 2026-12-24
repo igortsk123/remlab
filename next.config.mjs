@@ -9,6 +9,9 @@ const nextConfig = {
   env: {
     APP_VERSION: process.env.APP_VERSION ?? "dev",
   },
+  // Файлы, что код читает с диска, а не импортом: шрифты счёта PDF (Z120, lib/partner/schet/shrift.ts) — в standalone всем страницам,
+  // кто бы ни подключил счёт (кабинет партнёра). Без строки сборка их не положит: счёт упадёт «нет файла».
+  outputFileTracingIncludes: { "/**": ["./lib/partner/schet/shrift/*.ttf"] },
   // Проба для агентов (agent-trial-01): ключ ссылки /try/<id> не уходит в Referer и в поиск. На проде то же (и
   // Cache-Control: private, no-store) ставит Caddy `@trialpage`; здесь — для запуска без Caddy (dev, e2e).
   async headers() {

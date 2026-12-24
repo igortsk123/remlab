@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import fontkit from "@pdf-lib/fontkit";
-import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
+import { PDFDict, PDFDocument, PDFName, type PDFObject, type PDFRef } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import { dannyeSchetaPartneru, nastrojkiScheta, nomerScheta, poschitat, rubli, schet, schetPartneru, SchetSchema, shrifty, summaPropisyu } from "@/lib/partner/schet";
 import { NastrojkiSchema } from "@/lib/partner/schet/nastrojki";
@@ -9,7 +9,7 @@ import { dataStr, type SchetVhod } from "@/lib/partner/schet/dannye";
 import { PRIMER_SCHETA } from "@/lib/partner/schet/primer";
 import { rubliSlovami } from "@/lib/partner/schet/propis";
 import { LIST, POLE, razmetka, type Op } from "@/lib/partner/schet/razmetka";
-import { SHRIFT_OBYCHNYJ_B64, SHRIFT_ZHIRNYJ_B64 } from "@/lib/partner/schet/shrift";
+import { SHRIFT_PAPKA, shriftyFajly } from "@/lib/partner/schet/shrift";
 
 // Счёт на оплату PDF (Z120, владелец TG 5225): суммы и НДС, прописью, разметка (всё нужное есть, ничего не за полями), сам PDF.
 // SCHET_PRIMER_DIR=<папка> — записать примеры счёта для кадра (образец, 70 позиций, ИП).
@@ -237,11 +237,22 @@ describe("настройка счёта партнёру — один источ
 
 describe("PDF", () => {
   it("шрифт знает все буквы счёта: кириллица, Ё, №, «», — (знака ₽ в Liberation нет — пишем «руб.», как 1С)", () => {
-    for (const b64 of [SHRIFT_OBYCHNYJ_B64, SHRIFT_ZHIRNYJ_B64]) {
-      const f = fontkit.create(Buffer.from(b64, "base64"));
+    const { obych, zhir } = shriftyFajly();
+    for (const bajty of [obych, zhir]) {
+      const f = fontkit.create(bajty);
       const nado = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя№«»—–…0123456789,.:;()%-/+ ";
       for (const ch of nado) expect(f.hasGlyphForCodePoint(ch.codePointAt(0)!), `${f.postscriptName}: ${ch}`).toBe(true);
     }
+  });
+
+  it("шрифты — файлами .ttf (не строкой в коде), в git и в сборке standalone (outputFileTracingIncludes)", () => {
+    const ttf = readdirSync(path.join(process.cwd(), SHRIFT_PAPKA)).filter((f) => f.endsWith(".ttf")).sort();
+    expect(ttf).toEqual(["LiberationSans-Bold-schet.ttf", "LiberationSans-Regular-schet.ttf"]);
+    const kod = readFileSync(path.join(process.cwd(), "lib/partner/schet/shrift.ts"), "utf8");
+    for (const f of ttf) expect(kod).toContain(`${SHRIFT_PAPKA}/${f}`);
+    expect(kod).not.toMatch(/[A-Za-z0-9+/]{200,}/); // base64 в коде conveyor_ids принимает за ID туров
+    expect(readFileSync(path.join(process.cwd(), "next.config.mjs"), "utf8")).toContain(`"./${SHRIFT_PAPKA}/*.ttf"`);
+    expect(readFileSync(path.join(process.cwd(), ".dockerignore"), "utf8")).not.toMatch(/^(\*\.ttf|lib\/?|lib\/partner.*)$/m);
   });
 
   it("schet() → настоящий PDF A4 со встроенным шрифтом; тот же вход — тот же файл; меньше 100 КБ", async () => {
@@ -254,7 +265,7 @@ describe("PDF", () => {
     expect([Math.round(width), Math.round(height)]).toEqual([595, 842]);
     expect(doc.getTitle()).toBe("Счет на оплату № ЛК-2026-0001");
     expect(doc.getCreationDate()?.toISOString()).toBe("2026-12-24T00:00:00.000Z");
-    const vstroeno = doc.context.enumerateIndirectObjects().filter(([, o]) => o instanceof PDFDict && o.has(PDFName.of("FontFile2")));
+    const vstroeno = doc.context.enumerateIndirectObjects().filter(([, o]: [PDFRef, PDFObject]) => o instanceof PDFDict && o.has(PDFName.of("FontFile2")));
     expect(vstroeno).toHaveLength(2); // обычный и жирный — внутри файла, у получателя не подменятся
     expect((await schet(PRIMER_SCHETA)).equals(buf)).toBe(true);
     const dir = process.env.SCHET_PRIMER_DIR;
