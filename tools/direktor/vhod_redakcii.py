@@ -283,19 +283,29 @@ def zapisat_teni(zapis, put=None):
         pass
 
 
-def sozrelo(now, put=None, chasov=TENI_CH):
-    """Тень прошла: записи есть ≥ chasov часов, и за этот срок в тени нет записи с propusheno > 0 (или «нет данных» — машина недоступна не считается пропуском)."""
+MASHINY_TENI = ('pakardev', 'common', 'algor')
+SVEROK_V_SUTKI = 24                                                           # на каждую машину — не меньше стольких УДАВШИХСЯ сверок за сутки (раз в час и чаще)
+SVEZHEST_SVERKI_CH = 2                                                        # и последняя удавшаяся — не старше стольких часов (сторож встал — тень не зреет)
+
+
+def sozrelo(now, put=None, chasov=TENI_CH, mashiny=MASHINY_TENI):
+    """Тень прошла: за последние chasov часов у КАЖДОЙ машины — удавшиеся сверки пропусков (запись `proverennye`; недоступная машина сверкой не считается) в числе не меньше
+    SVEROK_V_SUTKI, первая — не позже чем chasov часов назад, последняя — свежая; и ни в одной записи за срок нет propusheno > 0 или битых строк журнала."""
     put = put or teni_put()
-    zap = []
     try:
         with open(put, encoding='utf-8') as f:
             zap = [json.loads(ln) for ln in f if ln.strip()]
     except (OSError, ValueError):
         return False
-    if not zap or (now - V.dt_(zap[0]['ts'])).total_seconds() < chasov * 3600:
-        return False
     granica = now - timedelta(hours=chasov)
-    return not any(z.get('propusheno', 0) > 0 for z in zap if V.dt_(z['ts']) >= granica)
+    if any(z.get('propusheno', 0) > 0 or z.get('bitye_novyh', 0) > 0 for z in zap if V.dt_(z['ts']) >= granica):
+        return False
+    for m in mashiny:
+        ts = sorted(V.dt_(z['ts']) for z in zap if m in (z.get('proverennye') or ()))
+        v_sutkah = [t for t in ts if t >= granica]
+        if not ts or (now - ts[0]).total_seconds() < chasov * 3600 or len(v_sutkah) < SVEROK_V_SUTKI or (now - ts[-1]).total_seconds() > SVEZHEST_SVERKI_CH * 3600:
+            return False
+    return True
 
 
 def vhod_chitat(zst, s_ts, now, run=None, mashiny=None, mashiny_spisok=('pakardev', 'common', 'algor'), kesh_put=None, teni=None):
@@ -308,13 +318,14 @@ def vhod_chitat(zst, s_ts, now, run=None, mashiny=None, mashiny_spisok=('pakarde
     novye = vhody_iz_keshi(kesh, mashiny_spisok)
     nov_sv = sverka(zst, novye, s_ts, now)
     teni = teni or teni_put()
-    zrelo = sozrelo(now, teni)
+    zrelo = sozrelo(now, teni, mashiny=mashiny_spisok)
     if zrelo:
         return dict(sverka=nov_sv, nedostupno=list(ned), rezhim='redakcii')
     stare, ned_st = V.chitat_vhody(mashiny_spisok, run or __import__('subprocess').run, mashiny)
     st_sv = V.sverka(zst, stare, s_ts, now)
-    propusk = [] if (ned or ned_st) else sverka_propuskov(stare, {k: v for k, v in novye.items()}, now)
-    zapisat_teni(dict(ts=now.isoformat(timespec='seconds'), propusheno=len(propusk), propusk=propusk[:5], nedostupno=sorted(set(ned) | set(ned_st)),
+    prov = [m for m in mashiny_spisok if m not in ned and m not in ned_st]       # сверка — по каждой машине отдельно: недоступность одной не обнуляет проверку остальных
+    propusk = sverka_propuskov({k: v for k, v in stare.items() if k[0] in prov}, {k: v for k, v in novye.items() if k[0] in prov}, now)
+    zapisat_teni(dict(ts=now.isoformat(timespec='seconds'), propusheno=len(propusk), propusk=propusk[:5], proverennye=prov, nedostupno=sorted(set(ned) | set(ned_st)),
                       ne_razobrano_staroe=len(st_sv['ne_razobrano']), ne_razobrano_novoe=len(nov_sv['ne_razobrano']),
                       s_pravkami=sum(1 for v in novye.values() if len(v['revizii']) > 1), razobrano_spisok=len(nov_sv['razobrano_spisok'])), teni)
     return dict(sverka=st_sv, nedostupno=sorted(set(ned_st)), rezhim='teni')

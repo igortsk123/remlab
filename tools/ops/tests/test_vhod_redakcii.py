@@ -225,20 +225,54 @@ def test_сверка_пропусков_и_сутки_в_тени(tmp_path):
     z = [json.loads(x) for x in open(tp, encoding='utf-8')]
     assert len(z) == 1 and z[0]['propusheno'] == 0 and z[0]['ne_razobrano_staroe'] == z[0]['ne_razobrano_novoe'] == 1
     assert VR.sozrelo(NOW + timedelta(hours=23), tp) is False                                # сутки ещё не прошли
-    for ch in (6, 12, 18, 24):
+    for ch in range(1, 24):
         VR.vhod_chitat(zst, S_TS, NOW + timedelta(hours=ch), s, MASH, kesh_put=kp, teni=tp)
-    assert VR.sozrelo(NOW + timedelta(hours=24), tp) is True
-    r = VR.vhod_chitat(zst, S_TS, NOW + timedelta(hours=25), s, MASH, kesh_put=kp, teni=tp)
+    assert VR.sozrelo(NOW + timedelta(hours=23), tp, mashiny=tuple(MASH)) is False           # первой сверке ещё нет суток
+    assert VR.sozrelo(NOW + timedelta(hours=24), tp, mashiny=tuple(MASH)) is True            # 24 удавшиеся сверки на каждую машину, первой — ровно сутки
+    r = VR.vhod_chitat(zst, S_TS, NOW + timedelta(hours=24), s, MASH, kesh_put=kp, teni=tp)
     assert r['rezhim'] == 'redakcii'
-    assert len([x for x in open(tp, encoding='utf-8')]) == 4                                 # после созревания (проход в 24-й час уже по-новому) тень не пишется
+    assert len([x for x in open(tp, encoding='utf-8')]) == 24                                # после созревания (проход в 24-й час уже по-новому) тень не пишется
+
+
+def _teni(tp, chasy, mashiny=tuple(MASH), **kw):
+    for ch in chasy:
+        VR.zapisat_teni(dict(ts=(NOW + timedelta(hours=ch)).isoformat(timespec='seconds'), propusheno=0, proverennye=list(mashiny), **kw), tp)
 
 
 def test_пропуск_в_тени_не_даёт_созреть(tmp_path):
     tp = str(tmp_path / 'teni.jsonl')
-    VR.zapisat_teni(dict(ts=NOW.isoformat(timespec='seconds'), propusheno=0), tp)
-    VR.zapisat_teni(dict(ts=(NOW + timedelta(hours=10)).isoformat(timespec='seconds'), propusheno=2, propusk=['x']), tp)
-    assert VR.sozrelo(NOW + timedelta(hours=30), tp) is False
-    assert VR.sozrelo(NOW + timedelta(hours=40), tp) is True                                 # пропуск вышел за последние сутки
+    _teni(tp, range(0, 11))
+    VR.zapisat_teni(dict(ts=(NOW + timedelta(hours=10, minutes=30)).isoformat(timespec='seconds'), propusheno=2, propusk=['x'], proverennye=list(MASH)), tp)
+    _teni(tp, range(11, 41))
+    assert VR.sozrelo(NOW + timedelta(hours=30), tp, mashiny=tuple(MASH)) is False
+    assert VR.sozrelo(NOW + timedelta(hours=40), tp, mashiny=tuple(MASH)) is True            # пропуск вышел за последние сутки
+
+
+def test_одна_запись_суточной_давности_тень_не_созревает(tmp_path):
+    tp = str(tmp_path / 'teni.jsonl')
+    _teni(tp, [0])
+    assert VR.sozrelo(NOW + timedelta(hours=30), tp, mashiny=tuple(MASH)) is False           # сторож встал: сверок за сутки нет, нет и свежей
+    _teni(tp, range(1, 31), mashiny=('pakardev', 'common'))                                    # algor не сверялся (недоступен) — машина без удавшейся сверки не созревает
+    assert VR.sozrelo(NOW + timedelta(hours=30), tp, mashiny=tuple(MASH)) is False
+    assert VR.sozrelo(NOW + timedelta(hours=30), tp, mashiny=('pakardev', 'common')) is True
+    _teni(tp, list(range(1, 36)) * 2)                                                                 # теперь сверены все три, но последняя — 5 часов назад
+    assert VR.sozrelo(NOW + timedelta(hours=40), tp, mashiny=tuple(MASH)) is False           # последняя удавшаяся сверка старше 2 ч
+
+
+def test_редкие_сверки_за_сутки_тень_не_созревает(tmp_path):
+    tp = str(tmp_path / 'teni.jsonl')
+    _teni(tp, range(0, 31, 6))                                                                  # пять записей за 30 ч — наблюдения мало
+    assert VR.sozrelo(NOW + timedelta(hours=30), tp, mashiny=tuple(MASH)) is False
+
+
+def test_недоступная_машина_не_обнуляет_сверку_остальных(tmp_path):
+    s = Set(common=[msg(1, '2026-12-23T21:00:00Z')], pakardev=[msg(2, '2026-12-23T21:00:00Z')])
+    zst = sost(tmp_path, ('novaya', dict(Z='Z1', id='a', ver=0, tekst='задача А', tg='common/tg-remlab/9/0')))
+    kp, tp = str(tmp_path / 'kesh.json'), str(tmp_path / 'teni.jsonl')
+    s.upavshie.add('algor')
+    VR.vhod_chitat(zst, S_TS, NOW, s, MASH, kesh_put=kp, teni=tp)
+    z = [json.loads(x) for x in open(tp, encoding='utf-8')][0]
+    assert z['proverennye'] == ['pakardev', 'common'] and z['nedostupno'] == ['algor']      # две машины сверены, третья — нет
 
 
 def test_сверка_пропусков_находит_слово_которого_нет_в_новом():
