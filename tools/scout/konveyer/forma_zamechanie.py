@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import os
 import re
 import struct
@@ -68,8 +69,10 @@ def proverit(model_m, karta_sm, rol: str | None, R: dict | None = None, dims_sou
     Размер под вопросом (директор ❓64, 23.12): форму по такому размеру не судим — `primenimo` остаётся False, `kod` называет причину, товар — в список на починку каталога."""
     R = R or pravila()
     out: dict = {'primenimo': False, 'ok': True, 'kod': '', 'prichina': '', 'chisla': {}}
-    if not R.get('enabled', True) or not primenimo(rol, R) or karta_sm is None or None in list(karta_sm) or min(karta_sm) <= 0:
+    if not R.get('enabled', True) or not primenimo(rol, R) or karta_sm is None or None in list(karta_sm):
         return out
+    if not all(math.isfinite(float(x)) and float(x) > 0 for x in karta_sm) or not all(math.isfinite(float(x)) for x in model_m):
+        return out                                            # NaN/inf/ноль в мере каталога или меша — судить нечем (раньше NaN давал тихое «ок»)
     pv = prichina_istochnika(dims_source, R)
     if pv:
         out.update(kod='razmer_pod_voprosom', prichina=f'{PODVOPROSOM}: {pv}')
@@ -151,7 +154,7 @@ def katalog(tsv: str, papka_rt: str, R: dict | None = None) -> list[dict]:
             rec = {'msid': msid, 'rol': rol, 'dims_source': ds, 'name': c[6] if len(c) > 6 else ''}
             p = os.path.join(papka_rt, msid + '.glb')
             try:
-                if not (sh and v and g) or min(float(sh), float(v), float(g)) <= 0:
+                if not (sh and v and g) or not all(math.isfinite(float(x)) and float(x) > 0 for x in (sh, v, g)):
                     rec['kod'] = 'net_razmerov'
                     rez.append(rec)
                     continue
@@ -163,7 +166,7 @@ def katalog(tsv: str, papka_rt: str, R: dict | None = None) -> list[dict]:
                     rec.update(proverit(gab, karta, rol, R, ds))
                     rec.update(karta_sm=karta, gabarit=gab, mesh=os.path.realpath(p))
                     rec['tekst_fida_sovpal'] = len(c) > 7 and podtverzhdeno_tekstom(c[7], karta, R)
-            except (ValueError, KeyError, OSError) as e:
+            except (ValueError, KeyError, IndexError, TypeError, OSError, RecursionError) as e:       # битый GLB (в т.ч. цикл узлов) — строка «oshibka», не падение прогона
                 rec['kod'] = 'oshibka: ' + str(e)[:80]
             rez.append(rec)
     odinakovye_razmery(rez, R)

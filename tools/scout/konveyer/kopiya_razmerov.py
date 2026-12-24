@@ -3,7 +3,7 @@
 Вход — таблица `nastoyashchij-razmer.tsv` (прогон карточек): строки списка на починку (207: 164 товара с осью по роли/правилу формы и 43 «серии»), где
 карточка магазина дала Ш×Г×В (колонка 6, «Ш×Г×В», порядок осей карточки: ширина, глубина, высота). Что делает `main`:
   1. `create table products_kopiya_1223 as select * from products` + колонки `bylo` (json прежних значений) и `stalo_kogda`;
-  2. в копии у найденных: w_cm = Ш, d_cm = Г, h_cm = В, `dims_source = 'page:3'`, в `dims_evidence` по осям источник `page` и адрес карточки (прежние ключи кроме w/h/d остаются);
+  2. в копии у найденных: w_cm = Ш, d_cm = Г, h_cm = В, `dims_source = 'scrape'` (не `page:3`: такое значение загрузка фида затёрла бы), в `dims_evidence` по осям источник `page` и адрес карточки (прежние ключи кроме w/h/d остаются);
   3. представление `catalog_ready_kopiya_1223` — тот же текст, что у `catalog_ready`, но на копии (чтобы сравнить пригодность);
   4. проверка: живая `products` не изменилась (md5 по затронутым строкам до и после), число строк то же;
   5. `bylo-stalo-<N>.tsv` и `itogi.txt`: оси, площадь основания, пригодность (`размеры_есть`, `готовность`, активный каталог), правдоподобие, форма до и после.
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import collections
 import json
+import math
 import re
 import subprocess
 import sys
@@ -22,9 +23,7 @@ TABLICA = 'products_kopiya_1223'
 VID = 'catalog_ready_kopiya_1223'
 KOGDA = '2026-12-23'
 SOURCE = 'page'                       # источник оси в dims_evidence: страница товара магазина
-DIMS_SOURCE = 'page:3'
-PREDEL = {'диван': 470.0}             # потолок оси по роли, см (как ROLE_MAX_CM в dim_resolver); остальным 400, высота ≤ 330
-PREDEL_PO_UMOLCHANIYU, PREDEL_VYSOTY = 400.0, 330.0
+DIMS_SOURCE = 'scrape'   # то, что бережёт загрузка фида (`load3.py`: dims_source in ('scrape','manual') не затирается) и «банк готов» (`bank_ready.py`); «страница магазина» — в `dims_evidence` по осям
 
 
 def q(s) -> str:
@@ -72,8 +71,11 @@ def sql_vida(viewdef: str, tablica: str = TABLICA, vid: str = VID) -> str:
 
 
 def pravdopodobno(rol: str, sh: float, g: float, v: float) -> bool:
-    """Новая тройка не выходит за пределы: каждая ось ≥ 5 см, ≤ потолка роли (диван 470, остальные 400), высота ≤ 330."""
-    return min(sh, g, v) >= 5 and max(sh, g, v) <= PREDEL.get((rol or '').split(' ')[0], PREDEL_PO_UMOLCHANIYU) and v <= PREDEL_VYSOTY
+    """Новая тройка в пределах правдоподобия РОЛИ — из таблиц `dim_resolver` (`role_min`/`role_max`: ROLE_MAX_CM, ROLE_MAX_H_CM, ROLE_MIN_H_CM, ROLE_MIN_D_CM, MIN_CM),
+    своих чисел здесь нет (приёмка r4/r5: стенка 420 см годна, ваза 300 см нет, зеркало глубиной 2 см годно). Ось — число конечное: NaN/inf не правдоподобны."""
+    from tools.scout import dim_resolver as DR
+    r = (rol or '').strip()
+    return all(math.isfinite(x) and DR.role_min(r, d) <= x <= DR.role_max(r, d) for d, x in (('w', sh), ('d', g), ('h', v)))
 
 
 def aktiven(flags: list[str]) -> bool:

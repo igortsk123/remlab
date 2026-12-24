@@ -139,6 +139,13 @@ def test_odinakovye_razmery_tekst_fida_podtverzhdaet(tmp_path):
     assert FZ.podtverzhdeno_tekstom(tekst, [51, 164, 51], R)
     assert not FZ.podtverzhdeno_tekstom(tekst, [42, 164, 42], R)                     # высота совпала, остальных мер в тексте нет
     assert not FZ.podtverzhdeno_tekstom('шнур длиной 2м', [51, 164, 51], R) and not FZ.podtverzhdeno_tekstom('', [51, 164, 51], R)
+    # дыры, найденные мутациями приёмки r4:
+    assert not FZ.podtverzhdeno_tekstom('диаметр 51см, ширина 51см', [51, 164, 51], R)                     # высота обязательна: две меры без высоты не подтверждают
+    assert FZ.podtverzhdeno_tekstom('высота 1,64м, диаметр 51см', [51, 164, 42], R)                         # Ш≠Г: хватает высоты и одной из двух мер
+    assert FZ.podtverzhdeno_tekstom('высота 1640 мм, диаметр 510 мм', [51, 164, 51], R)                     # миллиметры — это /10, не сантиметры
+    assert not FZ.podtverzhdeno_tekstom('164 смотри, диаметр 51 см', [51, 164, 51], R)                     # «164 смотри» — не 164 см
+    assert FZ.podtverzhdeno_tekstom('высота 164 см, диаметр 52 см', [51, 164, 51], R)                       # допуск 1 см включительно
+    assert not FZ.podtverzhdeno_tekstom('высота 164 см, диаметр 52,5 см', [51, 164, 51], R)                 # 1,5 см — уже нет
     glb(str(tmp_path / '5_1.glb'), (0, 0, 0), (4000, 9000, 4000), scale=0.0002)       # узкий торшер 0,8 : 1,8 : 0,8
     glb(str(tmp_path / '5_2.glb'), (0, 0, 0), (10000, 9000, 10000), scale=0.0002)     # широкий: форма другая
     glb(str(tmp_path / '5_3.glb'), (0, 0, 0), (4000, 9000, 4000), scale=0.0002)       # узкий, как первый, но текста в фиде нет
@@ -148,6 +155,27 @@ def test_odinakovye_razmery_tekst_fida_podtverzhdaet(tmp_path):
     rez = FZ.katalog(str(tsv), str(tmp_path))
     assert rez[0]['kod'] != 'razmer_pod_voprosom' and rez[0]['primenimo']            # подтверждён текстом фида — судим по форме
     assert [r['kod'] for r in rez[1:]] == ['razmer_pod_voprosom'] * 2                # соседи без текста: размер у разных по форме мешей — под вопросом
+
+
+def test_nan_v_mere_i_cikl_uzlov_ne_ok(tmp_path):
+    """Приёмка r5 З1/З2: NaN в мере каталога — не тихое «ок», а «нет размеров»; цикл узлов в битом GLB — строка «oshibka», прогон не падает."""
+    nan = float('nan')
+    assert not FZ.proverit([0.8, 0.87, 0.8], [80, nan, 80], 'кресло')['primenimo']
+    assert not FZ.proverit([0.8, nan, 0.8], [80, 87, 80], 'кресло')['primenimo']
+    glb(str(tmp_path / '6_1.glb'), (0, 0, 0), (4000, 4000, 4000), scale=0.0002)
+    j = {'asset': {'version': '2.0'}, 'scenes': [{'nodes': [0]}], 'nodes': [{'children': [1]}, {'children': [0]}]}      # узлы ссылаются друг на друга
+    b = json.dumps(j).encode()
+    b += b' ' * (-len(b) % 4)
+    (tmp_path / '6_2.glb').write_bytes(struct.pack('<4sII', b'glTF', 2, 20 + len(b)) + struct.pack('<I4s', len(b), b'JSON') + b)
+    tsv = tmp_path / 'k.tsv'
+    tsv.write_text('msid\trol\tsh\tv\tg\n6_1\tпуф\t40\tnan\t40\n6_2\tпуф\t40\t45\t40\n', encoding='utf-8')
+    rez = FZ.katalog(str(tsv), str(tmp_path))
+    assert rez[0]['kod'] == 'net_razmerov' and rez[1]['kod'].startswith('oshibka'), rez
+
+
+def test_scrape_podtverzhdaet_razmer():
+    """После записи в живую таблицу `dims_source` = scrape (приёмка r4 В1): так записанный размер — со страницы магазина, метку «серии» не получает."""
+    assert FZ.podtverzhden('scrape', FZ.pravila()) and FZ.podtverzhden('w:page h:page d:page', FZ.pravila()) and not FZ.podtverzhden('prior:2', FZ.pravila())
 
 
 def test_odinakovye_razmery_odnoj_formy_sudim(tmp_path):

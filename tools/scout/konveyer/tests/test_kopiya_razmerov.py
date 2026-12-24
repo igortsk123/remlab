@@ -23,7 +23,7 @@ def test_sql_zapisi_tolko_v_kopiyu():
     sql = K.sql_zapisi(NOV, ADRESA)
     assert len(sql) == 3 and all(s.startswith('update public.products_kopiya_1223 set bylo = jsonb_build_object(') for s in sql)
     s1 = sql[0]
-    assert 'w_cm = 355, d_cm = 178, h_cm = 94' in s1 and "dims_source = 'page:3'" in s1 and "where shop_mid||'_'||external_id = '114082_1'" in s1
+    assert 'w_cm = 355, d_cm = 178, h_cm = 94' in s1 and "dims_source = 'scrape'" in s1 and "where shop_mid||'_'||external_id = '114082_1'" in s1
     ev = json.loads(s1.split("|| '")[1].split("'::jsonb")[0].replace("''", "'"))                                    # evidence в SQL — читаемый json с адресом карточки
     assert ev['d']['raw'] == 178.0 and ev['w']['url'] == 'https://DIVANBOSS.RU/divany/boss/'
     assert not any(' public.products ' in s or 'update products ' in s for s in sql), 'живая products не трогается'
@@ -65,7 +65,23 @@ def test_bylo_stalo_chisla():
     assert st['форма стало: норма'] == 3
 
 
-def test_pravdopodobie_i_aktivnost():
-    assert K.pravdopodobno('диван', 450, 100, 90) and not K.pravdopodobno('кресло', 450, 100, 90)   # потолок дивана 470, прочих 400
-    assert not K.pravdopodobno('пуф', 50, 4, 40) and not K.pravdopodobno('пуф', 50, 50, 340)
+def test_dims_source_scrape_zagruzka_fida_ne_zatret():
+    """Приёмка r4 В1: `page:3` загрузка фида (`load3.py`: бережёт только scrape/manual) затёрла бы — пишем `scrape`, «страница магазина» остаётся в dims_evidence."""
+    assert K.DIMS_SOURCE in ('scrape', 'manual')
+    s = K.sql_zapisi({'114082_1': (355.0, 178.0, 94.0)}, {})[0]
+    assert "dims_source = 'scrape'" in s and 'page:3' not in s.split('dims_evidence')[0]
+    assert json.loads(s.split("|| '")[1].split("'::jsonb")[0])['d']['source'] == 'page'
+
+
+def test_pravdopodobie_iz_tablic_dim_resolver():
+    """Приёмка r4 В2: пределы — `ROLE_MAX_CM`/`ROLE_MAX_H_CM`/`ROLE_MIN_D_CM` из dim_resolver, не свои: стенка 420 годна, ваза 300 нет, зеркало глубиной 2 см годно."""
+    from tools.scout import dim_resolver as DR
+    assert K.pravdopodobno('стенка', 420, 60, 200) and not K.pravdopodobno('ваза', 300, 20, 30)
+    assert K.pravdopodobno('зеркало', 80, 2, 120) and not K.pravdopodobno('пуф', 50, 4, 40)       # глубина зеркала — толщина (ROLE_MIN_D_CM), у пуфа 4 см нельзя
+    assert K.pravdopodobno('диван', DR.ROLE_MAX_CM['диван'], 100, 90) and not K.pravdopodobno('диван', DR.ROLE_MAX_CM['диван'] + 1, 100, 90)
+    assert K.pravdopodobno('ваза', 20, 20, DR.ROLE_MAX_H_CM['ваза']) and not K.pravdopodobno('ваза', 20, 20, DR.ROLE_MAX_H_CM['ваза'] + 1)    # у вазы высота своя
+    assert not K.pravdopodobno('кресло', 450, 100, 90) and not K.pravdopodobno('пуф', 50, 50, 340) and not K.pravdopodobno('пуф', float('nan'), 50, 40)
+
+
+def test_aktivnost():
     assert K.aktiven(['t', 'меш готов', 't', 'лофт']) and not K.aktiven(['f', 'меш готов', 't', 'лофт']) and not K.aktiven(['t', 'меш готов', 't', ''])
