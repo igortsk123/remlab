@@ -800,7 +800,8 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       const { eventId, type } = (await r.json()) as { eventId: string; type: string };
       expect([type, /^msg_[0-9a-f]{32}$/.test(eventId)]).toEqual(["ping", true]);
       const calls: { url: string; body: string; headers: Record<string, string> }[] = [];
-      const flushed = await L.wh.flushPartnerWebhooks(new Date(), async (url, body, headers) => {
+      const flushed = await L.wh.flushPartnerWebhooks(new Date(Date.now() + 1000), // на секунду позже вставки: next_at базы — микросекунды, Date — миллисекунды (CI 51645140776)
+        async (url, body, headers) => {
         calls.push({ url, body, headers });
         return { status: 204 };
       });
