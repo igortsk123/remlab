@@ -345,8 +345,11 @@ def test_compose_limits_logging_and_dependencies():
 def test_compose_no_keys_no_payments_public_urls_with_port():
     c = compose_config()
     env = c["services"]["app"]["environment"]
-    bad = [k for k in env if SECRET_ENV.search(k) and k != "TRIAL_WORKER_TOKENS"]
+    bad = [k for k in env if SECRET_ENV.search(k) and k not in ("TRIAL_WORKER_TOKENS", "TRIAL_OWN_KEY")]
     assert not bad, f"в окружении стенда не должно быть ключей/платного: {bad}"
+    # TRIAL_OWN_KEY (Z120, директор 24.12) — СВОЙ ключ владельца стенда для входа в «Админ» и кабинет: только из stend.env, по умолчанию пусто
+    assert compose_config({**ENV, "TRIAL_OWN_KEY": ""})["services"]["app"]["environment"]["TRIAL_OWN_KEY"] == ""
+    assert compose_config({**ENV, "TRIAL_OWN_KEY": "s" * 48})["services"]["app"]["environment"]["TRIAL_OWN_KEY"] == "s" * 48
     assert env["APP_URL"] == env["TRACE_PUBLIC_BASE_URL"] == "https://192.168.0.44:8443", "А6: публичные адреса — стенд с портом"
     assert env["PAID_DAILY_CAP_PARSE"] == "1" and env["PAID_DAILY_CAP_GEN"] == "1"
     assert env["TRIAL_WORKER_SINGLE"] == "1" and env["TRIAL_READER"] == "etazhi"

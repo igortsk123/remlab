@@ -504,8 +504,10 @@ def test_compose_nastrojki_kak_na_prode():
     assert not re.search(r"^\s*- TRIAL_WORKER_TOKEN=", c, re.M), "общий токен воркера на стенд не кладём"
     for x in ("TRIAL_FILE_RETENTION_HOURS", "TRIAL_RESULT_RETENTION_DAYS"):   # сроки хранения /try — как на проде (24.12), значение из stend.env
         assert f"- {x}=${{{x}:-}}" in c, x
-    for x in ("VERCEL_AI_GATEWAY_KEY", "TRIAL_OWN_KEY", "TRIAL_OWN_IPS"):
+    for x in ("VERCEL_AI_GATEWAY_KEY", "TRIAL_OWN_IPS"):
         assert not re.search(rf"^\s*- {x}=", c, re.M), f"{x}: на стенде нельзя"
+    # ключ владельца (Z120, директор 24.12): только СВОЙ из stend.env, пусто по умолчанию — значения прода в compose не бывает
+    assert re.findall(r"^\s*- TRIAL_OWN_KEY=.*$", c, re.M) == ["      - TRIAL_OWN_KEY=${TRIAL_OWN_KEY:-}"]
 
 
 def test_imena_app_boevogo_compose_protiv_compose_stenda_zelenye_po_isklyucheniyam():
