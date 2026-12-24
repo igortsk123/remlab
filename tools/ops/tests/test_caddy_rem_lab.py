@@ -120,8 +120,9 @@ def test_file_shape_every_site_ends_in_404_and_old_site_is_not_in_it():
     assert re.findall(r"/api/draft\S*", code) == ["/api/draft/paid"], re.findall(r"/api/draft\S*", code)
     assert re.findall(r"/api/events\S*", code) == ["/api/events"] and "method POST\n\t\tpath /api/events" in code
     assert sorted(set(re.findall(r"/api/render\S*", code))) == ["/api/render/frame"], "из /api/render* открыт только /api/render/frame"
-    # боевой файл не тронут и не знает про новый
-    assert "rem-lab.online" not in (CADDY / "Caddyfile").read_text(encoding="utf-8").replace("remont-lab.online", "")
+    # боевой файл не знает про НОВЫЙ прод: ни api., ни ruapi. (с 24.12 в нём есть rem-lab.online и www.rem-lab.online как имена полного сайта — таблица имён: test_caddy_prod_names.py)
+    old = (CADDY / "Caddyfile").read_text(encoding="utf-8")
+    assert "api.rem-lab.online" not in old and "ruapi.rem-lab.online" not in old
 
 
 # ── СЖАТИЕ — ТОЛЬКО gzip (Z114, владелец TG 4507/4508, директор ❓9 23.12) ───────────────────────────────────────────────────────

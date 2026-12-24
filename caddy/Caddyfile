@@ -23,7 +23,11 @@
 	request_buffers 1MB
 }
 
-remont-lab.online {
+# ИМЕНА ПОЛНОГО САЙТА (владелец TG 5142, 24.12): `rem-lab.online` — второе имя ТОГО ЖЕ сайта, что и `remont-lab.online` (оба — весь блок ниже). Директор завёл его на проде вручную
+# (`/opt/remlab/caddy/Caddyfile`, строка с адресом сайта + `docker restart remlab-caddy`); здесь то же самое в репозитории, иначе следующая выкладка кнопкой его стёрла бы.
+# `www.rem-lab.online` и `www.remont-lab.online` — отдельные блоки ниже (301 на своё основное имя, как в `caddy/Caddyfile.rem-lab`). Таблица имён — тест `tools/ops/tests/test_caddy_prod_names.py`.
+# Прямого API и русского входа (имена с приставками api и ruapi) здесь нет — они только в новом проде (`Caddyfile.rem-lab`).
+remont-lab.online, rem-lab.online {
 	# СЖАТИЕ — ТОЛЬКО gzip (Z114, владелец TG 4507/4508): zstd Caddy отдаёт страницу ОДНИМ куском (try-pokaz: 38 КБ одним блоком) —
 	# пока кусок не пришёл целиком, браузеру нечего показать: при обрыве связи из РФ (check-host ru1 22.12) — пустая страница без названия.
 	# gzip распаковывается по ходу: начало страницы (название, «Загружаем…», карточка ошибки) видно сразу. Заранее сжатые .br/.gz — ниже, как были.
@@ -303,6 +307,31 @@ remont-lab.online {
 www.remont-lab.online {
 	redir https://remont-lab.online{uri} 301
 	# Журнал — тот же, что у основного имени (те же вырезанные ключи): по нему при включении прокси в Taucloud на этом имени смотрим, какой адрес и заголовки приходят (dlya-vykladki.md).
+	log {
+		output stdout
+		# Секреты и ключи-ссылки в журнал не пишем (b2b-02, verify 13.10): заголовки с ключами
+		# вырезаются, ключи в адресах (`?s=`, `?k=`, `?o=` — значение целиком, и 22+ знака после /api/sends/, /api/collections/, /api/trial/, /try/) заменяются на «…», Referer не пишем.
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Manager-Key delete
+				request>headers>X-Partner-Key delete
+				request>headers>X-Internal-Token delete
+				request>headers>X-Trace-Token delete
+				request>headers>X-Telegram-Bot-Api-Secret-Token delete
+				# ключ наших машин для пробы (`lib/trial/own-key.ts`, T-20261110-24)
+				request>headers>X-Trial-Own-Key delete
+				request>headers>Referer delete
+				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
+			}
+		}
+	}
+}
+
+# www.rem-lab.online (24.12): как в новом проде — 301 на основное имя `rem-lab.online` с адресом целиком (`?k=` сохраняется). Журнал — тот же, что у основного имени.
+# На проде сейчас (ручная правка) это имя отдаёт полный сайт; после выкладки — 301 (человек попадает на то же основное имя).
+www.rem-lab.online {
+	redir https://rem-lab.online{uri} 301
 	log {
 		output stdout
 		# Секреты и ключи-ссылки в журнал не пишем (b2b-02, verify 13.10): заголовки с ключами
