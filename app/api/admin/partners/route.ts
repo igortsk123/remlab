@@ -25,6 +25,7 @@ export async function POST(req: Request): Promise<Response> {
     const r = await createPartner({
       name: typeof b.name === "string" ? b.name : "",
       email: typeof b.email === "string" ? b.email : "",
+      phone: typeof b.phone === "string" ? b.phone : "",
       size: typeof b.size === "number" ? b.size : NaN,
       lowMail: b.lowMail !== false,
     });

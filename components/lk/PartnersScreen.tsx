@@ -4,17 +4,21 @@
 
 import { useState } from "react";
 import { PartnersView } from "@/components/lk/PartnersView";
+import { AccessDialog } from "@/components/lk/AccessDialog";
+import type { PartnerItem } from "@/lib/admin/partners";
 import { PackageDialog, type PackageTarget, type Saved } from "@/components/lk/PackageDialog";
 import { num } from "@/lib/admin/partners-view";
 
 export function PartnersScreen() {
   const [target, setTarget] = useState<PackageTarget | null>(null);
+  const [access, setAccess] = useState<PartnerItem | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [done, setDone] = useState<string | null>(null);
 
   return (
     <>
-      <PartnersView onAdd={() => setTarget({ kind: "add" })} onEdit={(p) => setTarget({ kind: "edit", partner: p })} reloadKey={reloadKey} notice={done} />
+      <PartnersView onAdd={() => setTarget({ kind: "add" })} onEdit={(p) => setTarget({ kind: "edit", partner: p })} onAccess={setAccess} reloadKey={reloadKey} notice={done} />
+      <AccessDialog partner={access} onClose={() => setAccess(null)} onChanged={() => setReloadKey((k) => k + 1)} />
       <PackageDialog
         target={target}
         onClose={() => setTarget(null)}

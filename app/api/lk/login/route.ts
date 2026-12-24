@@ -1,11 +1,13 @@
-// Запрос ссылки входа: почта → письмо со ссылкой (если такая почта подключена). Ответ ВСЕГДА один — `{ ok: true }`: по нему нельзя узнать,
-// есть ли почта в кабинете. Не похожее на почту — 400 (форма проверяет это сама). Чужой Origin — 403.
-// Частота: с одного адреса 10 запросов за 10 минут и 100 за сутки; на одну почту — 5 за 15 минут (письма — не оружие против чужого ящика).
+// Запрос кода входа: телефон → код в Телеграм-бот. Ответ — состояние для экрана: `sent` (код ушёл — или такого телефона нет: по ответу не видно),
+// `need_bot` (телефон подключён, но бот ещё не открыт), `no_bot` (бот не настроен — только постоянный код). Не телефон — 400. Чужой Origin — 403.
+// Частота: с одного адреса 10 запросов за 10 минут и 100 за сутки; на один телефон — 5 за 15 минут (код в чужой Телеграм — не оружие).
 
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
-import { foreignOrigin, publicOrigin } from "@/lib/http/origin";
-import { EMAIL_RE, normalizeEmail, requestLoginLink } from "@/lib/lk/login-link";
+import { foreignOrigin } from "@/lib/http/origin";
+import { requestTgCode } from "@/lib/lk/login-code";
+import { normalizePhone } from "@/lib/lk/phone";
+import { lkTgSender } from "@/lib/lk/tg-bot";
 import { checkLimits } from "@/lib/ratelimit";
 import { clientIp } from "@/lib/ratelimit/http";
 
@@ -15,23 +17,22 @@ const H = { "Cache-Control": "no-store" };
 
 export async function POST(req: Request): Promise<Response> {
   if (foreignOrigin(req)) return NextResponse.json({ error: "forbidden" }, { status: 403, headers: H });
-  const body = (await req.json().catch(() => null)) as { email?: unknown } | null;
-  const email = typeof body?.email === "string" && body.email.length <= 254 ? normalizeEmail(body.email) : "";
-  if (!EMAIL_RE.test(email)) return NextResponse.json({ error: "bad_email" }, { status: 400, headers: H });
+  const body = (await req.json().catch(() => null)) as { phone?: unknown } | null;
+  const phone = normalizePhone(body?.phone);
+  if (!phone) return NextResponse.json({ error: "bad_phone" }, { status: 400, headers: H });
 
   const ip = clientIp(req.headers);
-  const who = createHash("sha256").update(email).digest("hex").slice(0, 24);   // почту в счётчиках не храним
+  const who = createHash("sha256").update(phone).digest("hex").slice(0, 24);   // телефон в счётчиках не храним
   const lim = await checkLimits({
     paid: false,
     rules: [
       { key: `lk-login:ip:${ip}`, limit: 10, windowSec: 600 },
       { key: `lk-login:ip-day:${ip}`, limit: 100, windowSec: 86_400 },
-      { key: `lk-login:mail:${who}`, limit: 5, windowSec: 900 },
+      { key: `lk-login:tel:${who}`, limit: 5, windowSec: 900 },
     ],
   });
   if (!lim.ok) return NextResponse.json({ error: "rate", retryAfterSec: lim.retryAfterSec }, { status: 429, headers: { ...H, "Retry-After": String(lim.retryAfterSec) } });
 
-  const r = await requestLoginLink(email, publicOrigin(req));
-  void r.send;   // письмо уходит само, ответ его не ждёт (иначе по времени ответа видно, есть ли почта)
-  return NextResponse.json({ ok: true }, { headers: H });
+  const state = await requestTgCode(phone, lkTgSender());
+  return NextResponse.json({ state }, { headers: H });
 }

@@ -15,7 +15,7 @@ export async function readJson(req: Request): Promise<Record<string, unknown> | 
   }
 }
 
-const STATUS: Record<Fail["error"], number> = { not_found: 404, bad_size: 400, bad_name: 400, bad_email: 400, below_issued: 409, name_taken: 409 };
+const STATUS: Record<Fail["error"], number> = { not_found: 404, bad_size: 400, bad_name: 400, bad_email: 400, below_issued: 409, name_taken: 409, bad_phone: 400, phone_taken: 409 };
 
 export const failResponse = (f: Fail): Response => Response.json({ error: f.error, ...(f.issued !== undefined ? { issued: f.issued } : {}) }, { status: STATUS[f.error], headers: NO_STORE });
 

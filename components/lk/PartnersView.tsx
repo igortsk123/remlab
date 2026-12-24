@@ -55,9 +55,9 @@ function Left({ p }: { p: PartnerItem }) {
   );
 }
 
-type Props = { onAdd?: () => void; onEdit?: (p: PartnerItem) => void; reloadKey?: number; notice?: string | null };
+type Props = { onAdd?: () => void; onEdit?: (p: PartnerItem) => void; onAccess?: (p: PartnerItem) => void; reloadKey?: number; notice?: string | null };
 
-export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Props) {
+export function PartnersView({ onAdd, onEdit, onAccess, reloadKey = 0, notice = null }: Props) {
   const [items, setItems] = useState<PartnerItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
@@ -201,11 +201,18 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Pr
                     <Table.Cell className="px-3"><StatusBadge status={p.status} /></Table.Cell>
                     <Table.Cell className="whitespace-nowrap px-3 text-tertiary">{p.mail}</Table.Cell>
                     <Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
-                      {onEdit && (
-                        <Button size="sm" color="link-color" onPress={() => onEdit(p)} aria-label={`Изменить пакет: ${p.name}`}>
-                          Изменить
-                        </Button>
-                      )}
+                      <div className="flex items-center justify-end gap-3">
+                        {onAccess && (
+                          <Button size="sm" color="link-gray" onPress={() => onAccess(p)} aria-label={`Вход в кабинет: ${p.name}`}>
+                            Вход
+                          </Button>
+                        )}
+                        {onEdit && (
+                          <Button size="sm" color="link-color" onPress={() => onEdit(p)} aria-label={`Изменить пакет: ${p.name}`}>
+                            Изменить
+                          </Button>
+                        )}
+                      </div>
                     </Table.Cell>
                   </Table.Row>
                 )}
@@ -233,10 +240,19 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Pr
             </div>
             <Row k="Хватит примерно на" v={p.left} />
             <Row k="Письмо при 15 %" v={p.mail} />
-            {onEdit && (
-              <Button size="md" color="secondary" className="mt-2 w-full" onPress={() => onEdit(p)} aria-label={`Изменить пакет: ${p.name}`}>
-                Изменить
-              </Button>
+            {(onEdit || onAccess) && (
+              <div className="mt-2 flex gap-2">
+                {onEdit && (
+                  <Button size="md" color="secondary" className="min-h-11 flex-1" onPress={() => onEdit(p)} aria-label={`Изменить пакет: ${p.name}`}>
+                    Изменить
+                  </Button>
+                )}
+                {onAccess && (
+                  <Button size="md" color="secondary" className="min-h-11 flex-1" onPress={() => onAccess(p)} aria-label={`Вход в кабинет: ${p.name}`}>
+                    Вход
+                  </Button>
+                )}
+              </div>
             )}
           </section>
         ))}

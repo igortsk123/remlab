@@ -3,6 +3,7 @@
 
 import { sql } from "drizzle-orm";
 import { rows } from "@/lib/trial/sql";
+import { formatPhone } from "@/lib/lk/phone";
 import { leftLabel, mailLabel, statusOf, type PartnerStatus } from "@/lib/admin/partners-view";
 
 export type PartnerItem = {
@@ -16,6 +17,10 @@ export type PartnerItem = {
   left: string;
   mail: string;
   lowMail: boolean;
+  /** Телефон для входа («+7 (999) 123-45-67») или null; постоянный код — выдан ли; бот — подключил ли человек Телеграм. */
+  phone: string | null;
+  hasCode: boolean;
+  tgBound: boolean;
   /** Открытая заявка партнёра на пополнение (экран «Лимит» в его кабинете) — или null. */
   request: { qty: number; sum: number; at: string } | null;
 };
@@ -24,11 +29,14 @@ type Raw = {
   id: string; name: string; mode: "test" | "live"; stopped: boolean; low_mail: boolean;
   remaining: number; total: number; last_topup: number | null; used14: number; mail_sent_at: string | null;
   rq_qty: number | null; rq_sum: number | null; rq_at: string | null;
+  phone: string | null; has_code: boolean; tg_bound: boolean;
 };
 
 export async function listPartners(): Promise<PartnerItem[]> {
   const r = await rows<Raw>(sql`
-    select p.id, p.name, p.mode, p.stopped, p.low_mail,
+    select p.id, p.name, p.mode, p.stopped, p.low_mail, p.phone,
+      exists (select 1 from partner_staff s where s.partner_id = p.id and s.code_hash is not null and s.active) as has_code,
+      (p.phone is not null and exists (select 1 from lk_tg_contacts c where c.phone = p.phone)) as tg_bound,
       coalesce(sum(l.qty), 0)::int as remaining,
       coalesce(sum(l.qty) filter (where l.kind in ('test', 'paid')), 0)::int as total,
       (select t.qty from partner_limit_ledger t where t.partner_id = p.id and t.kind in ('test', 'paid') order by t.id desc limit 1) as last_topup,
@@ -52,6 +60,9 @@ export async function listPartners(): Promise<PartnerItem[]> {
     left: leftLabel(x.remaining, x.used14),
     mail: mailLabel(x.low_mail, x.mail_sent_at),
     lowMail: x.low_mail,
+    phone: x.phone ? formatPhone(x.phone) : null,
+    hasCode: x.has_code,
+    tgBound: x.tg_bound,
     request: x.rq_qty === null ? null : { qty: x.rq_qty, sum: x.rq_sum ?? 0, at: x.rq_at ?? "" },
   }));
 }

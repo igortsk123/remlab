@@ -1,75 +1,84 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type postgresT from "postgres";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
 
-// Вход партнёра в кабинет по ссылке с почты на НАСТОЯЩЕЙ Postgres (T-20261223-lk-dizajn, кадр 1, решение ❓33):
-// почта → письмо со ссылкой → кнопка → cookie → «кто вошёл». Ответ на запрос ссылки один для любой почты; ссылка одноразовая и на 15 минут;
-// остановленный партнёр и выключенный сотрудник не входят и сразу вылетают; чужой Origin — 403; перебор — 429.
-// Гоняется только при TEST_DATABASE_URL (CI — job с сервисом postgres), иначе пропускается.
-
-const mails: { to: string; subject: string; text: string }[] = [];
-vi.mock("@/lib/leads/mailer", () => ({
-  sendLeadEmail: async (to: string, subject: string, text: string) => {
-    mails.push({ to, subject, text });
-    return true;
-  },
-}));
+// Вход партнёра в кабинет по телефону на НАСТОЯЩЕЙ Postgres (T-20261223-lk-dizajn, правка 1, владелец TG 5225/5226):
+// телефон → код в Телеграм-бот (10 минут, один раз) или постоянный 6-значный код → cookie → «кто вошёл».
+// По ответам нельзя узнать, подключён ли телефон; пять неверных подряд закрывают вход на 15 минут; остановленный партнёр не входит;
+// бот принимает только СВОЙ контакт человека и только с верным секретом вебхука; чужой Origin — 403.
+// Телеграм подменён: `fetch` к api.telegram.org записывает сообщения. Гоняется только при TEST_DATABASE_URL, иначе пропускается.
 
 const URL = process.env.TEST_DATABASE_URL;
 const OWN = "o".repeat(40);
 const P = "lklg-";
-const E = "lklg-test.example";   // все почты теста — на этом домене, чистим по нему
+const PHONE_PREFIX = "7999";   // все телефоны теста — 7999XXXXXXX, чистим по нему
 
 type Lib = {
   login: typeof import("@/app/api/lk/login/route");
-  enter: typeof import("@/app/api/lk/enter/route");
+  verify: typeof import("@/app/api/lk/login/verify/route");
+  webhook: typeof import("@/app/api/lk/tg/webhook/route");
   session: typeof import("@/app/api/lk/session/route");
-  link: typeof import("@/lib/lk/login-link");
+  access: typeof import("@/lib/admin/login-access");
+  pkg: typeof import("@/lib/admin/package");
   lk: typeof import("@/lib/lk/session");
-  admin: typeof import("@/lib/admin/session");
 };
 let L: Lib;
 let pg: ReturnType<typeof postgresT>;
 let dbLock: TrialDbLock | undefined;
 
-// у каждого запроса свой «адрес», иначе счётчики попыток (они в базе) мешают повторам
+type Sent = { chat_id: number; text: string; reply_markup?: unknown };
+const sent: Sent[] = [];
+const realFetch = globalThis.fetch;
+
+// у каждого запроса свой «адрес» и телефон, иначе счётчики попыток (они в базе) мешают повторам
 const ip = () => `198.51.100.${1 + Math.floor(Math.random() * 250)}`;
 let seq = 0;
-const mail = () => `u${Date.now().toString(36)}${seq++}@${E}`;
-const ask = (email: unknown, extra: Record<string, string> = {}, addr = ip()) =>
-  L.login.POST(new Request("https://x.test/api/lk/login", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": addr, ...extra }, body: typeof email === "string" && email.startsWith("{") ? email : JSON.stringify({ email }) }));
-const press = (t: string, extra: Record<string, string> = {}) => {
-  const f = new FormData();
-  f.set("t", t);
-  return L.enter.POST(new Request("https://x.test/api/lk/enter", { method: "POST", headers: { "x-forwarded-for": ip(), ...extra }, body: f }));
-};
+const newPhone = (): string => `${PHONE_PREFIX}${String(Date.now() % 1_000_000).padStart(6, "0").slice(-4)}${String(seq++).padStart(3, "0")}`;
+const pretty = (p: string) => `+${p[0]} (${p.slice(1, 4)}) ${p.slice(4, 7)}-${p.slice(7, 9)}-${p.slice(9)}`;
+const post = (route: { POST: (r: Request) => Promise<Response> }, url: string, body: unknown, headers: Record<string, string> = {}, addr = ip()) =>
+  route.POST(new Request(url, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": addr, ...headers }, body: JSON.stringify(body) }));
+const ask = (phone: unknown, extra: Record<string, string> = {}, addr = ip()) => post(L.login, "https://x.test/api/lk/login", { phone }, extra, addr);
+const enter = (phone: unknown, code: unknown, kind: string, extra: Record<string, string> = {}, addr = ip()) =>
+  post(L.verify, "https://x.test/api/lk/login/verify", { phone, code, kind }, extra, addr);
 const whoami = (cookie: string | null) => L.session.GET(new Request("https://x.test/api/lk/session", { headers: cookie ? { cookie } : {} }));
 const cookieOf = (r: Response): string | null => {
   const sc = r.headers.get("set-cookie");
   return sc ? sc.split(";")[0]! : null;
 };
-/** Ссылка из последнего письма на эту почту. */
-const tokenFor = (email: string): string => {
-  const m = [...mails].reverse().find((x) => x.to === email);
-  const t = m && /\/lk\/vhod\/ssylka\?t=([A-Za-z0-9_-]{43})/.exec(m.text)?.[1];
-  if (!t) throw new Error("нет письма со ссылкой для " + email);
-  return t;
+/** Код из последнего сообщения бота в этот чат. */
+const codeSentTo = (chat: number): string => {
+  const m = [...sent].reverse().find((x) => x.chat_id === chat && /Код для входа/.test(x.text));
+  const c = m && /: (\d{6})\n/.exec(m.text)?.[1];
+  if (!c) throw new Error("нет кода для чата " + chat);
+  return c;
 };
-/** Запросить и войти: возвращает cookie. */
-async function enterAs(email: string): Promise<string> {
-  await ask(email);
-  await vi.waitFor(() => expect(mails.some((x) => x.to === email)).toBe(true));
-  const r = await press(tokenFor(email));
-  return cookieOf(r)!;
+const tgUpdate = (body: unknown, secret: string | null = "whsec") =>
+  L.webhook.POST(new Request("https://x.test/api/lk/tg/webhook", { method: "POST", headers: { "content-type": "application/json", ...(secret ? { "x-telegram-bot-api-secret-token": secret } : {}) }, body: JSON.stringify(body) }));
+/** Человек открыл бота и поделился СВОИМ номером. */
+const share = (phone: string, chat: number) => tgUpdate({ message: { chat: { id: chat, type: "private" }, from: { id: chat }, contact: { phone_number: `+${phone}`, user_id: chat } } });
+let chatSeq = 700_000;
+const newChat = () => ++chatSeq;
+
+async function partner(id: string, name: string, phone: string | null, o: { stopped?: boolean } = {}) {
+  await pg`insert into partners (id, name, mode, phone, stopped) values (${id}, ${name}, 'live', ${phone}, ${o.stopped ?? false})`;
+}
+const staffOf = async (phone: string) => (await pg`select id::int as id, login_fails, locked_until, code_hash from partner_staff where phone = ${phone}`)[0];
+
+function bot(on: boolean) {
+  if (on) {
+    process.env.LK_TG_TOKEN = "123:TEST";
+    process.env.LK_TG_BOT = "remlab_lk_test_bot";
+    process.env.LK_TG_WEBHOOK_SECRET = "whsec";
+  } else {
+    delete process.env.LK_TG_TOKEN;
+    delete process.env.LK_TG_BOT;
+    delete process.env.LK_TG_WEBHOOK_SECRET;
+  }
 }
 
-async function partner(id: string, name: string, email: string | null, o: { stopped?: boolean } = {}) {
-  await pg`insert into partners (id, name, mode, email, stopped) values (${id}, ${name}, 'live', ${email}, ${o.stopped ?? false})`;
-}
-
-describe.skipIf(!URL)("кабинет партнёра: вход по ссылке с почты (real postgres)", () => {
+describe.skipIf(!URL)("кабинет партнёра: вход по телефону (real postgres)", () => {
   beforeAll(async () => {
     dbLock = await lockTrialDb(URL!);
     process.env.DATABASE_URL = URL;
@@ -86,236 +95,229 @@ describe.skipIf(!URL)("кабинет партнёра: вход по ссылк
     });
     L = {
       login: await import("@/app/api/lk/login/route"),
-      enter: await import("@/app/api/lk/enter/route"),
+      verify: await import("@/app/api/lk/login/verify/route"),
+      webhook: await import("@/app/api/lk/tg/webhook/route"),
       session: await import("@/app/api/lk/session/route"),
-      link: await import("@/lib/lk/login-link"),
+      access: await import("@/lib/admin/login-access"),
+      pkg: await import("@/lib/admin/package"),
       lk: await import("@/lib/lk/session"),
-      admin: await import("@/lib/admin/session"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
 
   const clean = async () => {
-    await pg`delete from lk_login_links where staff_id in (select id from partner_staff where partner_id like ${P + "%"})`;
-    await pg`delete from partner_staff where partner_id like ${P + "%"}`;
-    await pg`delete from partners where id like ${P + "%"}`;
-    mails.length = 0;
+    await pg`delete from lk_login_codes where staff_id in (select id from partner_staff where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg'))`;
+    await pg`delete from partner_staff where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg')`;
+    await pg`delete from partner_limit_ledger where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg')`;
+    await pg`delete from admin_audit_log where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg')`;
+    await pg`delete from partners where id like ${P + "%"} or name like '% lklg'`;
+    await pg`delete from lk_tg_contacts where phone like ${PHONE_PREFIX + "%"}`;
+    sent.length = 0;
   };
-  beforeEach(clean);
+  beforeEach(async () => {
+    await clean();
+    bot(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown, init?: { body?: string }) => {
+        if (String(input).startsWith("https://api.telegram.org/")) {
+          sent.push(JSON.parse(init?.body ?? "{}") as Sent);
+          return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
+        }
+        return realFetch(input as Request);
+      }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    bot(false);
+  });
   afterAll(async () => {
     if (dbLock) await clean();
     await pg?.end();
     await dbLock?.release();
   });
 
-  it("почта партнёра из «Партнёры»: письмо со ссылкой, в базе только хеш, кнопка → cookie → партнёр виден; почты и ссылки в ответах нет", async () => {
-    const email = mail();
-    await partner(P + "a", "Сайт «Квартиры 24»", email);
-    const r = await ask(`  ${email.toUpperCase()} `.trim());   // регистр не важен
+  it("телефон из «Партнёры» → бот подключён → код в Телеграм → вход: cookie, партнёр виден; код в базе только подписью, второй раз не сработает", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    await partner(P + "a", "Сайт «Квартиры 24»", phone);
+    await share(phone, chat);
+    const r = await ask(pretty(phone));   // любая привычная запись телефона
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ ok: true });
-    await vi.waitFor(() => expect(mails).toHaveLength(1));
-    expect(mails[0]!.to).toBe(email);
-    expect(mails[0]!.subject).toBe("Вход в кабинет RemLab");
-    expect(mails[0]!.text).toContain("15 минут");
-    const t = tokenFor(email);
-    expect(mails[0]!.text).toContain(`https://remont-lab.online/lk/vhod/ssylka?t=${t}`);   // чужой хост в запросе → адрес сайта (publicOrigin)
+    expect(await r.json()).toEqual({ state: "sent" });
+    const code = codeSentTo(chat);
+    expect(sent.at(-1)!.text).toContain("10 минут");
+    const [row] = await pg`select code_hash, extract(epoch from expires_at - created_at)::float as ttl from lk_login_codes order by id desc limit 1`;
+    expect(row!.code_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(Math.round(row!.ttl)).toBe(600);
 
-    const [row] = await pg`select token_hash, used_at, extract(epoch from expires_at - created_at)::float as ttl from lk_login_links`;
-    expect(row!.token_hash).toBe(L.link.tokenHash(t));
-    expect(JSON.stringify(row)).not.toContain(t);
-    expect(row!.used_at).toBeNull();
-    expect(Math.abs(Number(row!.ttl) - 900)).toBeLessThan(2);   // 15 минут
-    const [staff] = await pg`select role, active from partner_staff where email = ${email}`;
-    expect(staff).toMatchObject({ role: "admin", active: true });
-
-    const go = await press(t);
-    expect(go.status).toBe(303);
-    expect(go.headers.get("location")).toBe("/lk/limit");
-    const sc = go.headers.get("set-cookie")!;
-    expect(sc).toMatch(/HttpOnly/);
-    expect(sc).toMatch(/SameSite=Lax/);
-    expect(sc).not.toContain(t);
-    const me = await whoami(cookieOf(go));
-    expect(me.status).toBe(200);
-    const txt = await me.text();
-    expect(JSON.parse(txt)).toEqual({ partner: { id: P + "a", name: "Сайт «Квартиры 24»" }, role: "admin" });
-    expect(txt).not.toContain(email);
+    const go = await enter(pretty(phone), code, "tg");
+    expect(go.status).toBe(200);
+    expect(await go.json()).toEqual({ ok: true, next: "/lk/limit" });
+    const cookie = cookieOf(go)!;
+    expect(cookie).toContain(L.lk.LK_COOKIE);
+    expect(await (await whoami(cookie)).json()).toEqual({ partner: { id: P + "a", name: "Сайт «Квартиры 24»" }, role: "admin" });
+    expect((await enter(phone, code, "tg")).status).toBe(401);   // одноразовый
   });
 
-  it("неизвестная и неправильная почта: тот же ответ 200 {ok:true}, письма и записей нет; не почта — 400", async () => {
-    await partner(P + "a", "Есть", mail());
-    for (const e of [mail(), "никто@" + E, "x@y.zz"]) {
-      const r = await ask(e);
-      expect(r.status).toBe(200);
-      expect(await r.json()).toEqual({ ok: true });
-    }
-    await new Promise((r) => setTimeout(r, 100));
-    expect(mails).toHaveLength(0);
-    expect(Number((await pg`select count(*)::int as n from lk_login_links`)[0]!.n)).toBe(0);
-    for (const bad of ["", "abc", "a@b", 42, null, "{не json", "x".repeat(300) + "@" + E]) expect((await ask(bad)).status).toBe(400);
-  });
-
-  it("ссылка одноразовая: второе нажатие — на вход с пометкой, без cookie", async () => {
-    const email = mail();
-    await partner(P + "a", "Один раз", email);
-    await ask(email);
-    await vi.waitFor(() => expect(mails).toHaveLength(1));
-    const t = tokenFor(email);
-    expect(await L.link.peekLoginLink(t)).toBe(true);   // страница ничего не гасит
-    expect(await L.link.peekLoginLink(t)).toBe(true);
-    expect(cookieOf(await press(t))).not.toBeNull();
-    expect(await L.link.peekLoginLink(t)).toBe(false);
-    const again = await press(t);
-    expect(again.status).toBe(303);
-    expect(again.headers.get("location")).toBe("/lk/vhod?e=link");
-    expect(again.headers.get("set-cookie")).toBeNull();
-  });
-
-  it("два нажатия одновременно: войдёт одно", async () => {
-    const email = mail();
-    await partner(P + "a", "Гонка", email);
-    await ask(email);
-    await vi.waitFor(() => expect(mails).toHaveLength(1));
-    const t = tokenFor(email);
-    const res = await Promise.all([press(t), press(t), press(t)]);
-    expect(res.filter((r) => r.headers.get("set-cookie")).length).toBe(1);
-  });
-
-  it("срок 15 минут: старая ссылка не входит; новый запрос гасит прежнюю ссылку", async () => {
-    const email = mail();
-    await partner(P + "a", "Срок", email);
-    await ask(email);
-    await vi.waitFor(() => expect(mails).toHaveLength(1));
-    const old = tokenFor(email);
-    await pg`update lk_login_links set expires_at = now() - interval '1 second'`;
-    expect(await L.link.peekLoginLink(old)).toBe(false);
-    expect((await press(old)).headers.get("location")).toBe("/lk/vhod?e=link");
-
-    await ask(email);
-    await vi.waitFor(() => expect(mails).toHaveLength(2));
-    const first = tokenFor(email);
-    await ask(email);
-    await vi.waitFor(() => expect(mails).toHaveLength(3));
-    const second = tokenFor(email);
+  it("новый код гасит прежний; просроченный (больше 10 минут) не входит", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    await partner(P + "b", "Б", phone);
+    await share(phone, chat);
+    await ask(phone);
+    const first = codeSentTo(chat);
+    await ask(phone);
+    const second = codeSentTo(chat);
     expect(second).not.toBe(first);
-    expect((await press(first)).headers.get("location")).toBe("/lk/vhod?e=link");   // прежняя погашена новым запросом
-    expect(cookieOf(await press(second))).not.toBeNull();
+    expect((await enter(phone, first, "tg")).status).toBe(401);
+    await pg`update lk_login_codes set expires_at = now() - interval '1 second'`;
+    expect((await enter(phone, second, "tg")).status).toBe(401);
   });
 
-  it("мусор вместо ссылки и чужая ссылка — на вход, без cookie", async () => {
-    for (const t of ["", "x", "A".repeat(43), "A".repeat(44), "../../etc"]) {
-      const r = await press(t);
-      expect(r.headers.get("location")).toBe("/lk/vhod?e=link");
-      expect(r.headers.get("set-cookie")).toBeNull();
-    }
-    const nofield = await L.enter.POST(new Request("https://x.test/api/lk/enter", { method: "POST", headers: { "x-forwarded-for": ip() }, body: new FormData() }));
-    expect(nofield.headers.get("location")).toBe("/lk/vhod?e=link");
+  it("ответ одинаков для неизвестного телефона и подключённого; неподключённому — «открыть бота»; без бота на сервере — «только постоянный код»", async () => {
+    const known = newPhone();
+    const unbound = newPhone();
+    const chat = newChat();
+    await partner(P + "c", "Подключён", known);
+    await partner(P + "d", "Не открывал бота", unbound);
+    await share(known, chat);
+    const a = await (await ask(newPhone())).json();   // такого телефона нет
+    const b = await (await ask(known)).json();
+    expect(a).toEqual({ state: "sent" });
+    expect(b).toEqual(a);
+    expect(sent.filter((x) => /Код для входа/.test(x.text))).toHaveLength(1);   // чужому — ничего не ушло
+    expect(await (await ask(unbound)).json()).toEqual({ state: "need_bot" });
+    bot(false);
+    expect(await (await ask(newPhone())).json()).toEqual({ state: "no_bot" });
   });
 
-  it("остановленный партнёр не получает ссылку; уже вошедшего кабинет закрывает сразу (по базе, не по сроку cookie)", async () => {
-    const email = mail();
-    await partner(P + "s", "Скоро остановят", email);
-    const cookie = await enterAs(email);
+  it("постоянный код: админ выдаёт, виден один раз, в базе подпись; вход без бота; новый код отменяет прежний; в журнале кода нет", async () => {
+    const phone = newPhone();
+    await partner(P + "e", "Постоянный", phone);
+    bot(false);   // бота нет — постоянный код работает
+    const g1 = await L.access.issueAccessCode(P + "e");
+    expect(g1.ok).toBe(true);
+    const code = (g1 as { code: string }).code;
+    expect(code).toMatch(/^\d{6}$/);
+    const st = await staffOf(phone);
+    expect(st!.code_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(st!.code_hash).not.toContain(code);
+    const go = await enter(phone, code, "perm");
+    expect(go.status).toBe(200);
+    expect(((await (await whoami(cookieOf(go))).json()) as { partner: { id: string } }).partner.id).toBe(P + "e");
+    expect((await enter(phone, code, "tg")).status).toBe(401);   // постоянный код не годится как код из бота
+    let g2 = (await L.access.issueAccessCode(P + "e")) as { code: string };
+    while (g2.code === code) g2 = (await L.access.issueAccessCode(P + "e")) as { code: string };   // раз в миллион выпадет тот же
+    expect((await enter(phone, code, "perm")).status).toBe(401);
+    expect((await enter(phone, g2.code, "perm")).status).toBe(200);
+    const audit = await pg`select detail::text as d from admin_audit_log where partner_id = ${P + "e"} and action = 'partner.code'`;
+    expect(audit.length).toBeGreaterThanOrEqual(2);
+    expect(audit.every((x) => !x.d!.includes(code) && !x.d!.includes(g2.code))).toBe(true);
+  });
+
+  it("пять неверных подряд закрывают вход на 15 минут, даже верный код не пускает; потом работает; чужой телефон — тот же ответ «неверно»", async () => {
+    const phone = newPhone();
+    await partner(P + "f", "Перебор", phone);
+    const code = ((await L.access.issueAccessCode(P + "f")) as { code: string }).code;
+    const wrong = code === "000000" ? "111111" : "000000";
+    for (let i = 0; i < 4; i++) expect((await enter(phone, wrong, "perm")).status).toBe(401);
+    const fifth = await enter(phone, wrong, "perm");
+    expect(fifth.status).toBe(429);
+    expect(await fifth.json()).toEqual({ error: "locked" });
+    expect((await enter(phone, code, "perm")).status).toBe(429);
+    await pg`update partner_staff set locked_until = now() - interval '1 second' where phone = ${phone}`;
+    expect((await enter(phone, code, "perm")).status).toBe(200);
+    expect((await staffOf(phone))!.login_fails).toBe(0);   // верный вход обнуляет счётчик
+    const none = await enter(newPhone(), wrong, "perm");
+    expect(none.status).toBe(401);
+    expect(await none.json()).toEqual({ error: "bad" });
+  });
+
+  it("остановленный партнёр и выключенный сотрудник не входят; вошедший вылетает сразу", async () => {
+    const phone = newPhone();
+    await partner(P + "g", "Стоп", phone);
+    const code = ((await L.access.issueAccessCode(P + "g")) as { code: string }).code;
+    const cookie = cookieOf(await enter(phone, code, "perm"))!;
     expect((await whoami(cookie)).status).toBe(200);
-    await pg`update partners set stopped = true where id = ${P + "s"}`;
+    await pg`update partners set stopped = true where id = ${P + "g"}`;
     expect((await whoami(cookie)).status).toBe(401);
-    mails.length = 0;
-    await ask(email);
-    await new Promise((r) => setTimeout(r, 100));
-    expect(mails).toHaveLength(0);
-    await pg`update partners set stopped = false where id = ${P + "s"}`;
-    expect((await whoami(cookie)).status).toBe(200);
-    await pg`delete from lk_login_links`;
-    await pg`delete from partner_staff where partner_id = ${P + "s"}`;
-    await pg`delete from partners where id = ${P + "s"}`;
-    expect((await whoami(cookie)).status).toBe(401);   // партнёр удалён
+    expect((await enter(phone, code, "perm")).status).toBe(401);
+    await pg`update partners set stopped = false where id = ${P + "g"}`;
+    await pg`update partner_staff set active = false where phone = ${phone}`;
+    expect((await whoami(cookie)).status).toBe(401);
+    expect((await enter(phone, code, "perm")).status).toBe(401);
   });
 
-  it("ссылка, выданная до остановки, после остановки не входит; выключенный сотрудник — тоже", async () => {
-    const email = mail();
-    await partner(P + "a", "Остановка", email);
-    await ask(email);
-    await vi.waitFor(() => expect(mails).toHaveLength(1));
-    const t = tokenFor(email);
-    await pg`update partners set stopped = true where id = ${P + "a"}`;
-    const r = await press(t);
-    expect(r.headers.get("set-cookie")).toBeNull();
-    expect(r.headers.get("location")).toBe("/lk/vhod?e=link");
-
-    await pg`update partners set stopped = false where id = ${P + "a"}`;
-    await ask(email);
-    await vi.waitFor(() => expect(mails).toHaveLength(2));
-    const t2 = tokenFor(email);
-    await pg`update partner_staff set active = false where email = ${email}`;
-    expect((await press(t2)).headers.get("set-cookie")).toBeNull();
-    mails.length = 0;
-    await ask(email);
-    await new Promise((r) => setTimeout(r, 100));
-    expect(mails).toHaveLength(0);   // выключенному ссылку не шлём, и «внести заново» из почты партнёра не получается
+  it("бот: только свой контакт; чужой контакт и неверный секрет не подключают; без токена — 404; без секрета в заголовке — 403", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    await partner(P + "h", "Бот", phone);
+    const own = { message: { chat: { id: chat, type: "private" }, from: { id: chat }, contact: { phone_number: `+${phone}`, user_id: chat } } };
+    // чужой контакт: человек прислал номер другого (user_id не его)
+    await tgUpdate({ message: { chat: { id: chat, type: "private" }, from: { id: chat }, contact: { phone_number: `+${phone}`, user_id: chat + 1 } } });
+    expect(await pg`select 1 from lk_tg_contacts where phone = ${phone}`).toHaveLength(0);
+    expect((await tgUpdate(own, "wrong")).status).toBe(403);
+    expect((await tgUpdate(own, null)).status).toBe(403);
+    expect(await pg`select 1 from lk_tg_contacts where phone = ${phone}`).toHaveLength(0);
+    // /start просит поделиться номером кнопкой
+    await tgUpdate({ message: { chat: { id: chat, type: "private" }, from: { id: chat }, text: "/start lk" } });
+    expect(JSON.stringify(sent.at(-1)!.reply_markup)).toContain("request_contact");
+    // свой контакт — подключено
+    expect((await tgUpdate(own)).status).toBe(200);
+    expect(Number((await pg`select chat_id from lk_tg_contacts where phone = ${phone}`)[0]!.chat_id)).toBe(chat);
+    // группа — игнор
+    const before = sent.length;
+    await tgUpdate({ message: { chat: { id: -5, type: "group" }, from: { id: chat }, text: "/start" } });
+    expect(sent.length).toBe(before);
+    bot(false);
+    expect((await tgUpdate({ message: { chat: { id: chat, type: "private" }, text: "/start" } })).status).toBe(404);
   });
 
-  it("каждый видит только своё: два партнёра, два сотрудника; подмена сотрудника в cookie, cookie без подписи и cookie владельца — 401", async () => {
-    const ea = mail();
-    const eb = mail();
-    await partner(P + "a", "Первый", ea);
-    await partner(P + "b", "Второй", eb);
-    const ca = await enterAs(ea);
-    const cb = await enterAs(eb);
-    expect(((await (await whoami(ca)).json()) as { partner: { name: string } }).partner.name).toBe("Первый");
-    expect(((await (await whoami(cb)).json()) as { partner: { name: string } }).partner.name).toBe("Второй");
-    const [, rest] = ca.split("=") as [string, string];
-    const [id, until, mac] = rest.split(".") as [string, string, string];
-    expect((await whoami(`${L.lk.LK_COOKIE}=${Number(id) + 1}.${until}.${mac}`)).status).toBe(401);
-    expect((await whoami(null)).status).toBe(401);
-    expect((await whoami(`${L.lk.LK_COOKIE}=garbage`)).status).toBe(401);
-    expect((await whoami(`${L.lk.LK_COOKIE}=${P}a.${until}.${mac}`)).status).toBe(401);   // старый вид cookie (по ключу) не годится
-    expect((await whoami(`${L.admin.ADMIN_COOKIE}=${L.admin.signAdminToken(Date.now())!}`)).status).toBe(401);
+  it("не телефон — 400; чужой Origin — 403; неизвестный вид кода — 400; код не из шести цифр — 401", async () => {
+    expect((await ask("abc")).status).toBe(400);
+    expect((await ask("")).status).toBe(400);
+    expect((await ask(null)).status).toBe(400);
+    expect((await ask("+7 900 12")).status).toBe(400);
+    expect((await ask(newPhone(), { origin: "https://evil.example" })).status).toBe(403);
+    expect((await enter(newPhone(), "123456", "perm", { origin: "https://evil.example" })).status).toBe(403);
+    expect((await enter(newPhone(), "123456", "other")).status).toBe(400);
+    expect((await enter(newPhone(), "12345", "perm")).status).toBe(401);
+    expect((await enter(newPhone(), "abcdef", "tg")).status).toBe(401);
   });
 
-  it("одна почта — один кабинет: у двух партнёров та же почта — входит первый, второй не отбирает", async () => {
-    const email = mail();
-    await partner(P + "a", "Старший", email);
-    await new Promise((r) => setTimeout(r, 20));
-    await partner(P + "b", "Младший", email);
-    const c = await enterAs(email);
-    expect(((await (await whoami(c)).json()) as { partner: { id: string } }).partner.id).toBe(P + "a");
-  });
-
-  it("роль «бухгалтер» из partner_staff доходит до ответа; сотрудник со своей почтой входит без почты партнёра", async () => {
-    await partner(P + "a", "С бухгалтером", null);
-    const acc = mail();
-    await pg`insert into partner_staff (partner_id, email, role) values (${P + "a"}, ${acc}, 'accountant')`;
-    const c = await enterAs(acc);
-    expect(await (await whoami(c)).json()).toEqual({ partner: { id: P + "a", name: "С бухгалтером" }, role: "accountant" });
-  });
-
-  it("чужой Origin — 403 и на запросе ссылки, и на кнопке; свой хост — можно", async () => {
-    const email = mail();
-    await partner(P + "o", "Origin", email);
-    const r = await ask(email, { origin: "https://evil.example" });
-    expect(r.status).toBe(403);
-    await new Promise((x) => setTimeout(x, 50));
-    expect(mails).toHaveLength(0);
-    expect((await ask(email, { origin: "https://x.test" })).status).toBe(200);
-    await vi.waitFor(() => expect(mails).toHaveLength(1));
-    const t = tokenFor(email);
-    const bad = await press(t, { origin: "https://evil.example" });
-    expect(bad.status).toBe(403);
-    expect(bad.headers.get("set-cookie")).toBeNull();
-    expect(await L.link.peekLoginLink(t)).toBe(true);   // чужой запрос ссылку не сжёг
-  });
-
-  it("частота: с одного адреса 10 запросов за 10 минут, одиннадцатый — 429 с Retry-After; на одну почту — 5 за 15 минут", async () => {
-    const addr = ip();
-    for (let i = 0; i < 10; i++) expect((await ask(mail(), {}, addr)).status).toBe(200);
-    const r = await ask(mail(), {}, addr);
-    expect(r.status).toBe(429);
-    expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
-
-    const same = mail();
-    for (let i = 0; i < 5; i++) expect((await ask(same)).status).toBe(200);
-    const sixth = await ask(same);
+  it("частота: на один телефон 5 запросов кода за 15 минут, шестой — 429 с Retry-After; с одного адреса — 10 за 10 минут", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    await partner(P + "i", "Частота", phone);
+    await share(phone, chat);
+    for (let i = 0; i < 5; i++) expect((await ask(phone)).status).toBe(200);
+    const sixth = await ask(phone);
     expect(sixth.status).toBe(429);
-    expect((await ask(mail())).status).toBe(200);   // другая почта с другого адреса — не затронута
+    expect(Number(sixth.headers.get("retry-after"))).toBeGreaterThan(0);
+    const same = ip();
+    for (let i = 0; i < 10; i++) expect((await ask(newPhone(), {}, same)).status).toBe(200);
+    expect((await ask(newPhone(), {}, same)).status).toBe(429);
+  });
+
+  it("админ: телефон при создании (плохой — bad_phone, занятый — phone_taken), смена и снятие телефона; без телефона код не выдаётся", async () => {
+    const phone = newPhone();
+    const made = await L.pkg.createPartner({ name: "Лофт lklg", email: "", size: 10, lowMail: false, phone: pretty(phone) });
+    expect(made.ok).toBe(true);
+    const id = (made as { id: string }).id;
+    expect((await pg`select phone from partners where id = ${id}`)[0]!.phone).toBe(phone);
+    expect(await L.pkg.createPartner({ name: "Другой lklg", email: "", size: 10, lowMail: false, phone: "12" })).toMatchObject({ ok: false, error: "bad_phone" });
+    expect(await L.pkg.createPartner({ name: "Третий lklg", email: "", size: 10, lowMail: false, phone })).toMatchObject({ ok: false, error: "phone_taken" });
+    expect(await L.access.accessInfo(id)).toMatchObject({ ok: true, phone: pretty(phone).replace("+7 (", "+7 (").replace(/^\+7 \((\d{3})\) (\d{3})-(\d{2})-(\d{2})$/, "+7 ($1) $2-$3-$4"), tgBound: false, hasCode: false });
+    const code = (await L.access.issueAccessCode(id)) as { ok: true; code: string };
+    const next = newPhone();
+    expect(await L.access.setAccessPhone(id, next)).toEqual({ ok: true });
+    expect((await enter(phone, code.code, "perm")).status).toBe(401);   // старый номер больше не входит
+    expect((await enter(next, code.code, "perm")).status).toBe(200);    // код остался за человеком
+    expect(await L.access.setAccessPhone(id, "")).toEqual({ ok: true });
+    expect(await L.access.issueAccessCode(id)).toEqual({ ok: false, error: "no_phone" });
+    expect((await enter(next, code.code, "perm")).status).toBe(401);
+    expect(await L.access.setAccessPhone(id, "5")).toEqual({ ok: false, error: "bad_phone" });
+    expect(await L.access.setAccessPhone("lklg-net", next)).toEqual({ ok: false, error: "not_found" });
   });
 });

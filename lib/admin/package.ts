@@ -8,6 +8,7 @@ import { db } from "@/lib/db";
 import { packPrice, topup } from "@/lib/partner-api/limit";
 import { MAX_SIZE, packKind, type PackKind } from "@/lib/admin/partners-view";
 import { closeRequestSql } from "@/lib/lk/limit";
+import { normalizePhone } from "@/lib/lk/phone";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 
@@ -18,7 +19,7 @@ const TOTAL = (id: string) => sql`select coalesce(sum(qty) filter (where kind in
 
 export type PackageOk = { ok: true; size: number; remaining: number; kind: PackKind; delta: number };
 export type CreateOk = PackageOk & { id: string };
-export type PackageError = "not_found" | "bad_size" | "below_issued" | "bad_name" | "bad_email" | "name_taken";
+export type PackageError = "not_found" | "bad_size" | "below_issued" | "bad_name" | "bad_email" | "name_taken" | "bad_phone" | "phone_taken";
 export type Fail = { ok: false; error: PackageError; issued?: number };
 
 const audit = (action: string, partnerId: string, detail: Record<string, unknown>) =>
@@ -58,7 +59,8 @@ export function slugify(name: string): string {
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export type CreateInput = { name: string; email: string; size: number; lowMail: boolean };
+/** `phone` — телефон для входа администратора кабинета (необязателен: партнёра можно добавить и без него, телефон ставится позже в окне «Вход»). */
+export type CreateInput = { name: string; email: string; size: number; lowMail: boolean; phone?: string };
 
 /** Новый партнёр: строка, первое пополнение (тест — до 100, платное — от 100). Почта не обязательна. */
 export async function createPartner(input: CreateInput): Promise<CreateOk | Fail> {
@@ -66,6 +68,9 @@ export async function createPartner(input: CreateInput): Promise<CreateOk | Fail
   const email = input.email.trim();
   if (name.length < 2 || name.length > 80) return { ok: false, error: "bad_name" };
   if (email && (email.length > 120 || !EMAIL.test(email))) return { ok: false, error: "bad_email" };
+  const phoneText = (input.phone ?? "").trim();
+  const phone = phoneText ? normalizePhone(phoneText) : null;
+  if (phoneText && !phone) return { ok: false, error: "bad_phone" };
   const size = input.size;
   if (!Number.isInteger(size) || size < 1 || size > MAX_SIZE) return { ok: false, error: "bad_size" };
   return db().transaction(async (tx): Promise<CreateOk | Fail> => {
@@ -73,13 +78,14 @@ export async function createPartner(input: CreateInput): Promise<CreateOk | Fail
     // сравниваем в коде, не в SQL: lower() в базе с локалью C кириллицу не сворачивает; партнёров — единицы–сотни
     const same = (await q<{ name: string }>(tx, sql`select name from partners`)).some((r) => r.name.toLowerCase() === name.toLowerCase());
     if (same) return { ok: false, error: "name_taken" };
+    if (phone && (await q<{ n: number }>(tx, sql`select (select count(*) from partners where phone = ${phone}) + (select count(*) from partner_staff where phone = ${phone}) as n`))[0]!.n > 0) return { ok: false, error: "phone_taken" };
     const base = slugify(name);
     let id = base;
     for (let i = 2; (await q<{ n: number }>(tx, sql`select count(*)::int as n from partners where id = ${id}`))[0]!.n > 0; i++) id = `${base}-${i}`;
     const kind = packKind(size);
-    await tx.execute(sql`insert into partners (id, name, mode, email, low_mail) values (${id}, ${name}, ${kind === "paid" ? "live" : "test"}, ${email || null}, ${input.lowMail})`);
+    await tx.execute(sql`insert into partners (id, name, mode, email, low_mail, phone) values (${id}, ${name}, ${kind === "paid" ? "live" : "test"}, ${email || null}, ${input.lowMail}, ${phone})`);
     await topup(id, kind, size, kind === "paid" ? packPrice(size) : undefined, "первый пакет", tx);
-    await tx.execute(audit("partner.create", id, { size, kind, lowMail: input.lowMail, hasEmail: !!email }));
+    await tx.execute(audit("partner.create", id, { size, kind, lowMail: input.lowMail, hasEmail: !!email, hasPhone: !!phone }));
     return { ok: true, id, size, remaining: size, kind, delta: size };
   });
 }

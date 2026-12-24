@@ -18,6 +18,8 @@ export type Saved = { id: string; name: string; remaining: number; size: number;
 const ERRORS: Record<string, string> = {
   bad_name: "Введите название: от 2 до 80 знаков.",
   bad_email: "Проверьте почту: не похоже на адрес.",
+  bad_phone: "Проверьте номер: он должен быть вида +7 900 123-45-67.",
+  phone_taken: "Этот номер уже подключён к другому партнёру.",
   bad_size: `Введите размер пакета: целое число от 1 до ${num(MAX_SIZE)}.`,
   name_taken: "Партнёр с таким названием уже есть.",
   not_found: "Такого партнёра больше нет — обновите список.",
@@ -50,6 +52,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
   const used = edit ? edit.size - edit.remaining : 0;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [sizeText, setSizeText] = useState(edit ? String(edit.size) : "10");
   const [lowMail, setLowMail] = useState(edit ? edit.lowMail : true);
   const [saving, setSaving] = useState(false);
@@ -58,7 +61,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
   useEffect(() => {
     setError(null);
     setNameProblem(null);
-  }, [name, email, sizeText]);
+  }, [name, email, phone, sizeText]);
 
   const size = parseSize(sizeText);
   const tooSmall = edit !== null && size !== null && size < issued;
@@ -82,7 +85,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
       const r = await fetch(edit ? `/api/admin/partners/${encodeURIComponent(edit.id)}/package` : "/api/admin/partners", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(edit ? { size, lowMail } : { name, email, size, lowMail: mailOn }),
+        body: JSON.stringify(edit ? { size, lowMail } : { name, email, phone, size, lowMail: mailOn }),
       });
       const j = (await r.json().catch(() => ({}))) as { error?: string; issued?: number; id?: string; remaining?: number };
       if (!r.ok) {
@@ -112,7 +115,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
       <div className="flex items-start justify-between gap-4">
         <div>
           <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">{edit ? "Пакет партнёра" : "Добавить партнёра"}</div>
-          <p className="mt-0.5 text-sm text-tertiary">{edit ? edit.name : "Название, почта для писем и размер пакета"}</p>
+          <p className="mt-0.5 text-sm text-tertiary">{edit ? edit.name : "Название, телефон для входа, почта для писем и размер пакета"}</p>
         </div>
         <button type="button" aria-label="Закрыть" onClick={onClose} className="-mr-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg-quaternary outline-focus-ring hover:text-fg-quaternary_hover focus-visible:outline-2">
           <XClose className="size-5" />
@@ -139,6 +142,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
       {!edit && (
         <>
           <Input label="Название партнёра" placeholder="Например, Студия «Лофт»" hint={nameProblem ?? "Так партнёр будет называться в списке"} isInvalid={nameProblem !== null} value={name} onChange={setName} isRequired hideRequiredIndicator autoFocus />
+          <Input label="Телефон для входа в кабинет" type="tel" inputMode="tel" placeholder="+7 900 123-45-67" hint="Не обязательно: можно указать позже в окне «Вход». По номеру партнёр получает код в Телеграм" value={phone} onChange={setPhone} />
           <Input label="Почта партнёра" type="email" placeholder="name@example.ru" hint="На неё уйдёт письмо, когда останется 15 % пакета" value={email} onChange={setEmail} />
         </>
       )}

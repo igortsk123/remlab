@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { LK_COOKIE, LK_TTL_MS, lkCookieFromHeader, lkSetCookie, signLkToken, verifyLkToken } from "@/lib/lk/session";
 import { ADMIN_COOKIE, signAdminToken, verifyAdminToken } from "@/lib/admin/session";
-import { EMAIL_RE, isToken, normalizeEmail, tokenHash } from "@/lib/lk/login-link";
-import { LOGIN_LINK_MINUTES, loginLinkMail } from "@/lib/mail/lk-login";
 
-// Cookie входа в кабинет партнёра и мелочи ссылки входа: чистые функции, без базы.
+// Cookie входа в кабинет партнёра (вход по телефону — в lk-partner-phone*.test.ts): чистые функции, без базы.
 const ENV = { TRIAL_OWN_KEY: "o".repeat(40) } as unknown as NodeJS.ProcessEnv;
 const NOW = 1_800_000_000_000;
 
@@ -60,32 +58,5 @@ describe("вход партнёра: cookie", () => {
     expect(off).toContain(`${LK_COOKIE}=;`);
     expect(off).toContain("Max-Age=0");
     expect(off).not.toMatch(/Secure/);
-  });
-});
-
-describe("ссылка входа: почта, хеш, письмо", () => {
-  it("почта приводится к нижнему регистру; мусор не проходит", () => {
-    expect(normalizeEmail("  Anna@Example.RU ")).toBe("anna@example.ru");
-    for (const ok of ["a@b.ru", "anna.k+lk@example.com"]) expect(EMAIL_RE.test(ok)).toBe(true);
-    for (const bad of ["", "a", "a@b", "a b@c.ru", "@b.ru", "a@@b.ru", "a@b.r"]) expect(EMAIL_RE.test(bad)).toBe(false);
-  });
-
-  it("ссылка — 43 знака base64url; хеш стабилен и не равен самой ссылке", () => {
-    const t = "A".repeat(43);
-    expect(isToken(t)).toBe(true);
-    for (const bad of ["", "A".repeat(42), "A".repeat(44), "A".repeat(42) + "=", "a b" + "A".repeat(40), 5, null]) expect(isToken(bad)).toBe(false);
-    expect(tokenHash(t)).toMatch(/^[0-9a-f]{64}$/);
-    expect(tokenHash(t)).toBe(tokenHash(t));
-    expect(tokenHash(t)).not.toContain(t);
-  });
-
-  it("письмо: адрес входа, 15 минут, один раз, «если не просили — не открывайте»; без внутренних слов", () => {
-    const m = loginLinkMail("https://remont-lab.online/lk/vhod/ssylka?t=XYZ");
-    expect(m.subject).toBe("Вход в кабинет RemLab");
-    expect(m.text).toContain("https://remont-lab.online/lk/vhod/ssylka?t=XYZ");
-    expect(m.text).toContain(`${LOGIN_LINK_MINUTES} минут`);
-    expect(m.text).toContain("сработает один раз");
-    expect(m.text).toContain("Если вы не просили — просто не открывайте");
-    expect(LOGIN_LINK_MINUTES).toBe(15);
   });
 });
