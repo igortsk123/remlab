@@ -97,7 +97,10 @@ services:
       # API партнёров (ветка partner-api-vkl; на проде — `docker-compose.yml`): стенд = будущий прод, имена те же, чтобы Г1 не краснел после выкладки.
       # PARTNER_API пусто = ВЫКЛ (/api/partner/v1/* → 404, как на проде без включения); включает директор строкой в stend.env + `stend.sh obnovit app`.
       # PARTNER_LIMIT_COPY_TO — копия писем «осталось 15 %/ноль» (на стенде пусто = копии нет, письма наружу из закрытого контура не идут); PARTNER_QUEUE_MAX — потолок очереди (пусто = по умолчанию кода).
-      # PARTNER_SECRET_KEY и _PREV на стенд не кладём: по шаблону `.*_SECRET.*` они только на проде (А4, секреты).
+      # PARTNER_SECRET_KEY (32 байта base64, шифр секретов вебхука партнёров) и _PREV (прежний на время смены): на стенде СВОИ значения, не прода (владелец TG 5293, ❓357);
+      # создаёт и дописывает в stend.env лист sudo `sudo-stend-sekrety.sh`, значений нигде не печатает. Нет в stend.env — пусто, как на проде без ключа (секрет вебхука не сохранить).
+      - PARTNER_SECRET_KEY=${PARTNER_SECRET_KEY:-}
+      - PARTNER_SECRET_KEY_PREV=${PARTNER_SECRET_KEY_PREV:-}
       - PARTNER_API=${PARTNER_API:-}
       - PARTNER_LIMIT_COPY_TO=${PARTNER_LIMIT_COPY_TO:-}
       - PARTNER_QUEUE_MAX=${PARTNER_QUEUE_MAX:-}
