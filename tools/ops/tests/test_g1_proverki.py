@@ -500,3 +500,92 @@ def test_brauzer_okruzhenie_tolko_chetyre_imeni_ostalnoe_iz_stend_env_ne_idyot(m
     env = sh.calls[0][1]
     assert set(env) == {"STEND_BASE_URL", "STEND_KUKA", "CI", "PLAYWRIGHT_BROWSERS_PATH"}, sorted(env)
     assert "CANARY" not in " ".join(env.values())
+
+
+# ── временное исключение TAUCLOUD_* (24.12): прод ещё без выкладки Taucloud, стенд (compose) уже отдаёт app 4 пустых имени ──
+
+TAUCLOUD = ["TAUCLOUD_REAL_IP", "TAUCLOUD_NODES", "TAUCLOUD_IP_HEADER", "TAUCLOUD_NODE_FACTOR"]
+ENV_TEST_TAU = ENV_TEST + "".join(f"{x}=\n" for x in TAUCLOUD)
+
+
+def _utc(den: str) -> float:                       # полдень по UTC указанного дня
+    import calendar
+    import datetime
+    d = datetime.date.fromisoformat(den)
+    return calendar.timegm(d.timetuple()) + 12 * 3600
+
+
+def test_vremennoe_taucloud_zelenyj_do_sroka_i_vidno_v_itoge():
+    for den, ost in (("2026-12-24", 7), ("2026-12-31", 0)):
+        ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(ENV_TEST_TAU), ISKL, now=_utc(den))
+        assert ok, (den, t)
+        assert f"ВРЕМЕННО допущено до 2026-12-31 (осталось {ost} дн.)" in t and "TAUCLOUD_REAL_IP" in t, t
+
+
+def test_vremennoe_taucloud_posle_sroka_krasnyj_s_napominaniem():
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(ENV_TEST_TAU), ISKL, now=_utc("2027-01-01"))
+    assert not ok
+    assert "только на стенде: TAUCLOUD_IP_HEADER, TAUCLOUD_NODES, TAUCLOUD_NODE_FACTOR, TAUCLOUD_REAL_IP" in t, t
+    assert "срок временного исключения вышел 2026-12-31" in t and "снять после выкладки на прод" in t
+
+
+def test_vremennoe_tolko_chetyre_imeni_ostalnye_tauclud_krasnye():
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(ENV_TEST_TAU + "TAUCLOUD_DRUGOE=\n"), ISKL, now=_utc("2026-12-25"))
+    assert not ok and "только на стенде: TAUCLOUD_DRUGOE" in t and "TAUCLOUD_REAL_IP" not in t.split("ВРЕМЕННО")[0]
+
+
+def test_vremennoe_ne_pryachet_tolko_na_prode_i_flagi():
+    ok, t = G.sverit_env(G.imena(ENV_PROD + "TAUCLOUD_REAL_IP=\n"), G.imena(ENV_TEST), ISKL, now=_utc("2026-12-25"))
+    assert not ok and "только на проде: TAUCLOUD_REAL_IP" in t, "список tolko_test не действует на имя, которого нет на стенде"
+
+
+def test_vremennoe_posle_vykladki_na_prod_molchit_dazhe_posle_sroka():
+    """прод получил имена — исключение не нужно, красного и предупреждения нет (в тестах с настоящим файлом бомбы замедленного действия нет)"""
+    for den in ("2026-12-25", "2027-03-01"):
+        ok, t = G.sverit_env(G.imena(ENV_PROD + "".join(f"{x}=\n" for x in TAUCLOUD)), G.imena(ENV_TEST_TAU), ISKL, now=_utc(den))
+        assert ok and "ВРЕМЕННО" not in t, (den, t)
+
+
+def _vr(**kw):
+    e = {"spisok": "tolko_test", "imena": ["NOVOE_IMYA"], "prichina": "проба", "s": "2026-12-24", "do": "2026-12-28"}
+    e.update(kw)
+    return dict(ISKL, vremennye=[e])
+
+
+@pytest.mark.parametrize("kw", [
+    {"do": "2027-01-01"},                          # окно 8 дней — длиннее недели
+    {"do": "2026-12-23"},                          # конец раньше начала
+    {"do": "завтра"}, {"s": None}, {"prichina": " "}, {"spisok": "flag_raznye"}, {"imena": "NOVOE_IMYA"},
+], ids=["okno-8-dnej", "konec-ran'she", "data-slovom", "net-nachala", "net-prichiny", "chuzhoj-spisok", "imena-ne-spisok"])
+def test_vremennoe_isporchennoe_ne_dejstvuet(kw):
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(ENV_TEST + "NOVOE_IMYA=\n"), _vr(**kw), now=_utc("2026-12-25"))
+    assert not ok and "только на стенде: NOVOE_IMYA" in t, t
+
+
+def test_vremennoe_rabochee_dejstvuet():
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(ENV_TEST + "NOVOE_IMYA=\n"), _vr(), now=_utc("2026-12-25"))
+    assert ok and "осталось 3 дн." in t
+
+
+def test_vremennye_v_faile_s_prichinoj_i_oknom_do_nedeli():
+    import datetime
+    vr = ISKL.get("vremennye", [])
+    assert vr and all(set(e) == {"spisok", "imena", "prichina", "s", "do"} for e in vr), "каждое временное: список, имена, причина, даты"
+    for e in vr:
+        assert e["spisok"] in ("tolko_prod", "tolko_test") and e["imena"] and all(re_.isidentifier() for re_ in e["imena"]), e
+        assert e["prichina"].strip() and "снят" in e["prichina"], "причина — и когда снимать"
+        s, do = datetime.date.fromisoformat(e["s"]), datetime.date.fromisoformat(e["do"])
+        assert 0 <= (do - s).days <= G.VREMENNOE_MAKS_DNEJ, e
+
+
+def test_vremennoe_taucloud_cherez_sverku_stenda(mir):
+    """полный путь Proverki.sverka_env: исключение читается из УСТАНОВЛЕННОГО файла, дата — из now() проверки"""
+    p = mir["env_dir"] / "state" / "g1" / "prod-env.json"
+    d = json.loads(p.read_text())
+    d["at"] = int(_utc("2026-12-25"))
+    p.write_text(json.dumps(d))
+    sh = Sh(env_test=ENV_TEST_TAU)
+    ok, t = P(mir, sh, now=lambda: _utc("2026-12-26")).sverka_env()
+    assert ok and "ВРЕМЕННО допущено до 2026-12-31" in t, t
+    ok, t = P(mir, sh, now=lambda: _utc("2027-01-02")).sverka_env()
+    assert not ok and "TAUCLOUD_REAL_IP" in t and "срок временного исключения вышел" in t, t

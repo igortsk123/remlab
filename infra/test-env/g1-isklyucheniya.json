@@ -1,5 +1,5 @@
 {
-  "zachem": "Г1: имена env прод↔тест, которым можно различаться. Шаблоны — регулярные выражения на имя целиком. Каждое — с причиной в prichiny (тест test_isklyucheniya_s_prichinoj); дополнено по первому снимку прода 23.12.",
+  "zachem": "Г1: имена env прод↔тест, которым можно различаться. Шаблоны — регулярные выражения на имя целиком. Каждое — с причиной в prichiny (тест test_isklyucheniya_s_prichinoj); дополнено по первому снимку прода 23.12. «vremennye» — временные допуски точных имён на срок не дольше 7 дней (причина, s, do): после do не действуют, Г1 красный с напоминанием; итог зелёного показывает «ВРЕМЕННО допущено до …».",
   "tolko_prod": [
     ".*(API_KEY|_SECRET|_TOKEN|_PASSWORD|_PRIVATE_KEY).*",
     "YOOKASSA_.*",
@@ -28,6 +28,15 @@
     "REMLAB_FAKE_AI",
     "PAID_DAILY_CAP_GEN",
     "PAID_DAILY_CAP_PARSE"
+  ],
+  "vremennye": [
+    {
+      "spisok": "tolko_test",
+      "imena": ["TAUCLOUD_REAL_IP", "TAUCLOUD_NODES", "TAUCLOUD_IP_HEADER", "TAUCLOUD_NODE_FACTOR"],
+      "prichina": "прод ещё без выкладки Taucloud (в env прода TAUCLOUD_* нет, снимок 23.12); снять после кнопки владельца и нового снимка прода",
+      "s": "2026-12-24",
+      "do": "2026-12-31"
+    }
   ],
   "prichiny": {
     ".*(API_KEY|_SECRET|_TOKEN|_PASSWORD|_PRIVATE_KEY).*": "секреты: на стенде свои или нет вовсе",

@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -27,6 +28,7 @@ SEKRET_RE = re.compile(r"KEY|TOKEN|SECRET|PASS|PWD|DSN|_URL$|^DATABASE|COOKIE|SA
 FLAG_RE = re.compile(r"^(0|1|true|false|on|off|yes|no)$", re.I)
 IMYA_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SNIMOK_MAKS_S = 30 * 86400
+VREMENNOE_MAKS_DNEJ = 7        # временное исключение: не дольше недели; дольше — только новым коммитом с новыми датами
 BRAUZER_S = 600
 SVERKA_BD = "remlab_g1_sverka"
 # управляющие последовательности терминала (line-репортёр Playwright перерисовывает строку: ESC[1A ESC[2K, цвета) —
@@ -78,10 +80,53 @@ def _spisok(xs: list[str], n: int = 8) -> str:
     return ", ".join(xs[:n]) + (f" и ещё {len(xs) - n}" if len(xs) > n else "")
 
 
-def sverit_env(prod: dict, test: dict, iskl: dict) -> tuple[bool, str]:
+def _data(s) -> datetime.date | None:
+    try:
+        return datetime.date.fromisoformat(s)
+    except (TypeError, ValueError):
+        return None
+
+
+def vremennye(iskl: dict, segodnya: datetime.date) -> tuple[dict, dict]:
+    """Временные исключения `vremennye` из g1-isklyucheniya.json: {"spisok": tolko_prod|tolko_test, "imena": [точные имена], "prichina", "s", "do"}.
+    Действует, пока сегодня ≤ do. Без списка/имён/причины, с неверными датами или окном длиннее недели — не действует.
+    → ({(список, имя): (do, дней осталось)} действующие, {(список, имя): почему не действует})"""
+    deyst, net = {}, {}
+    for e in iskl.get("vremennye", []) if isinstance(iskl.get("vremennye", []), list) else []:
+        if not isinstance(e, dict) or e.get("spisok") not in ("tolko_prod", "tolko_test") or not str(e.get("prichina", "")).strip():
+            continue
+        imena_ = [x for x in e["imena"] if isinstance(x, str)] if isinstance(e.get("imena"), list) else []
+        s, do = _data(e.get("s")), _data(e.get("do"))
+        for x in imena_:
+            k = (e["spisok"], x)
+            if s is None or do is None or do < s or (do - s).days > VREMENNOE_MAKS_DNEJ:
+                net[k] = f"даты временного исключения неверны или окно длиннее {VREMENNOE_MAKS_DNEJ} дней"
+            elif segodnya > do:
+                net[k] = f"срок временного исключения вышел {do.isoformat()}: снять после выкладки на прод или продлить новым коммитом"
+            else:
+                deyst[k] = (do, (do - segodnya).days)
+    return deyst, net
+
+
+def sverit_env(prod: dict, test: dict, iskl: dict, now: float | None = None) -> tuple[bool, str]:
+    segodnya = datetime.datetime.fromtimestamp(time.time() if now is None else now, datetime.timezone.utc).date()
+    deyst, net = vremennye(iskl, segodnya)
+    dop, vyshlo = [], []                       # временно допущенные имена; причины, почему временное не спасло
+
+    def bez_vremennyh(sp: str, spisok: list[str]) -> list[str]:
+        ostal = []
+        for x in spisok:
+            if (sp, x) in deyst:
+                dop.append((x, *deyst[(sp, x)]))
+            else:
+                ostal.append(x)
+                if (sp, x) in net and net[(sp, x)] not in vyshlo:
+                    vyshlo.append(net[(sp, x)])
+        return ostal
+
     tp, tt = set(prod["imena"]), set(test["imena"])
-    tolko_p = sorted(x for x in tp - tt if not _pod(iskl.get("tolko_prod", []), x))
-    tolko_t = sorted(x for x in tt - tp if not _pod(iskl.get("tolko_test", []), x))
+    tolko_p = bez_vremennyh("tolko_prod", sorted(x for x in tp - tt if not _pod(iskl.get("tolko_prod", []), x)))
+    tolko_t = bez_vremennyh("tolko_test", sorted(x for x in tt - tp if not _pod(iskl.get("tolko_test", []), x)))
     fp, ft = prod.get("flagi", {}), test.get("flagi", {})
     flagi = sorted(x for x in tp & tt if (x in fp or x in ft) and fp.get(x) != ft.get(x) and not _pod(iskl.get("flag_raznye", []), x))
     chto = []
@@ -92,8 +137,12 @@ def sverit_env(prod: dict, test: dict, iskl: dict) -> tuple[bool, str]:
     if flagi:
         chto.append("флаги разные: " + _spisok([f"{x} {fp.get(x, '—')}≠{ft.get(x, '—')}" for x in flagi]))
     if chto:
-        return False, "; ".join(chto)
-    return True, f"имён {len(tt)}, флагов {len(set(fp) | set(ft))} — совпало (исключения по списку)"
+        return False, "; ".join(chto + vyshlo)
+    itog = f"имён {len(tt)}, флагов {len(set(fp) | set(ft))} — совпало (исключения по списку)"
+    if dop:                                    # зелёный, но временное видно в итоге: прод ещё без этих имён
+        do = min(d for _, d, _ in dop)
+        itog += f"; ВРЕМЕННО допущено до {do.isoformat()} (осталось {min(n for _, _, n in dop)} дн.): {_spisok(sorted(x for x, _, _ in dop))}"
+    return True, itog
 
 
 def raznica_shemy(zhivaya: list[str], svezhaya: list[str]) -> tuple[bool, str]:
@@ -149,7 +198,7 @@ class Proverki:
         except (OSError, ValueError, AssertionError):
             return False, f"не проверено: нет списка исключений {self_.iskl.name} рядом с g1_proverki.py (установленная копия)"
         try:
-            return sverit_env(prod, self_.env_test(iskl.get("flag_otkrytye", [])), iskl)
+            return sverit_env(prod, self_.env_test(iskl.get("flag_otkrytye", [])), iskl, self_.now())
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             return False, f"не проверено: {str(e)[:150]}"
 
