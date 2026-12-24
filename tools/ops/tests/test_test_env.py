@@ -510,7 +510,8 @@ class TlsCaddy:
         (tmp / "stubs" / "POST" / "api" / "render" / "frame.json").write_text('{"frame":"zapis"}')
         assert run(["bash", str(TE / "gen-cert.sh"), str(tmp / "certs"), *ip]).returncode == 0
         for p in (tmp / "certs").iterdir():
-            p.chmod(0o644)  # внутри контейнера Caddy читает от другого uid
+            # внутри контейнера Caddy читает от другого uid; ТОЛЬКО файлам: каталоги ca/ и proba/ с 0644 теряли `x` — в них не зайти и не удалить (24.12)
+            p.chmod(0o644 if p.is_file() else 0o755)
         conf = R.render([f"https://{adres or '127.0.0.1'}:{self.port}"])
         conf = conf.replace("remlab-app:3000", f"127.0.0.1:{self.app.server_port}")
         (tmp / "Caddyfile").write_text(conf)

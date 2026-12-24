@@ -8,6 +8,7 @@
 INT/TERM группе раннера, раннер снимает задачу и выходит сам за секунды."""
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -30,7 +31,8 @@ trap 'echo INT >> "$OUT/signaly"; exit 0' INT
 trap 'echo TERM >> "$OUT/signaly"; exit 0' TERM
 [ -n "${SAM_VYJTI:-}" ] && exit "$SAM_VYJTI"
 touch "$OUT/gotov"
-while :; do sleep 0.1; done
+# не вечно: если тест убит без «finally» (таймаут prepush, kill pytest), подставной раннер сам уйдёт, а не будет жить сутки (24.12: 328 штук)
+for _ in $(seq 1 900); do sleep 0.1; done
 """
 
 
@@ -53,6 +55,73 @@ def _rannner(tmp_path: Path) -> Path:
     lst.write_text(PODSTAVNOJ_LISTENER, encoding="utf-8")
     lst.chmod(0o755)
     return r
+
+
+def _zhivye(tmp_path: Path) -> list[tuple[int, str]]:
+    """Живые процессы, чья командная строка называет папку этого теста: run.sh, run-helper.sh, подставной раннер. Нужен именно поиск по папке:
+    run.sh с RUNNER_MANUALLY_TRAP_SIG включает `set -m`, и run-helper.sh с раннером уходят в СВОЮ группу процессов — `killpg(главного)` их не достаёт
+    (24.12: сбой теста оставлял их живыми, за сутки набралось 328)."""
+    metka, svoj, nashli = str(tmp_path), os.getpid(), []
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) == svoj:
+            continue
+        try:
+            cmd = Path(f"/proc/{d}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if metka in cmd:
+            nashli.append((int(d), cmd.strip()))
+    return nashli
+
+
+def _ubit_vsyo(p: subprocess.Popen, tmp_path: Path) -> None:
+    """Для `finally`: главный процесс с его группой и ВСЕХ, кто назвал папку теста (в том числе в других группах). Только процессы этого теста."""
+    if p.poll() is None:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    konec = time.monotonic() + 5
+    while time.monotonic() < konec:
+        zhivye = _zhivye(tmp_path)
+        if not zhivye:
+            break
+        for pid, _ in zhivye:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
+    p.wait()
+
+
+@contextlib.contextmanager
+def _storozh_potomkov(tmp_path: Path):
+    """Сторож: после блока от него не остаётся живых процессов. Остались — добиваем (чтобы не копились) и роняем тест: чинить `finally`, а не терпеть."""
+    yield
+    ostalis = _zhivye(tmp_path)
+    for pid, _ in ostalis:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    assert not ostalis, f"тест оставил живые процессы: {ostalis}"
+
+
+@pytest.fixture(autouse=True)
+def net_zhivyh_potomkov(tmp_path):
+    with _storozh_potomkov(tmp_path):
+        yield
+
+
+def test_storozh_ronyaet_test_s_zhivym_potomkom(tmp_path):
+    """Сам сторож: оставленный живым процесс с папкой теста в командной строке — AssertionError, и процесс добит."""
+    with pytest.raises(AssertionError, match="оставил живые процессы"):
+        with _storozh_potomkov(tmp_path):
+            subprocess.Popen(["bash", "-c", "for _ in $(seq 1 300); do sleep 0.1; done", "--", str(tmp_path)], start_new_session=True)
+            time.sleep(0.3)
+    time.sleep(0.2)
+    assert _zhivye(tmp_path) == []
 
 
 def _sreda(tmp_path: Path, **dop: str) -> dict:
@@ -109,9 +178,7 @@ def _signal_i_vyhod(tmp_path: Path, sig: int) -> None:
         kod = p.wait(timeout=15)
         za = time.monotonic() - t0
     finally:
-        if p.poll() is None:
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
+        _ubit_vsyo(p, tmp_path)
     out = tmp_path / "out"
     assert (out / "signaly").read_text().split() == ["INT"], "run.sh пересылает группе раннера INT (и на TERM тоже)"
     assert (out / "listener").read_text().strip() == "run --jitconfig JITCFG123"
@@ -126,9 +193,7 @@ def test_zadacha_konchilas_sama_vyhod_bez_povtora(tmp_path):
     try:
         kod = p.wait(timeout=15)
     finally:
-        if p.poll() is None:
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
+        _ubit_vsyo(p, tmp_path)
     vyvod = p.stdout.read().decode(errors="replace")
     assert kod == 0 and vyvod.count("Exiting runner") == 1 and "Restarting" not in vyvod, vyvod
 
@@ -145,8 +210,22 @@ def test_bez_peremennoj_signal_do_rannera_ne_dohodit(tmp_path):
         assert p.poll() is None, "run.sh вышел — значит, сигнал теперь ловит сам; пересмотреть RUNNER_MANUALLY_TRAP_SIG"
         assert not (tmp_path / "out" / "signaly").exists()
     finally:
+        _ubit_vsyo(p, tmp_path)
+
+
+def test_ubit_vsyo_dobivaet_raner_v_drugoj_gruppe(tmp_path):
+    """Корень утечки 24.12: после `killpg(главного)` run-helper.sh и подставной раннер (своя группа из-за `set -m`) остаются живыми.
+    Контроль показывает дыру, `_ubit_vsyo` её закрывает — если убрать поиск по папке теста, второй assert красный."""
+    p = _zapusk_cherez_nash_skript(tmp_path)
+    try:
+        _zhdat(tmp_path / "out" / "gotov")
         os.killpg(p.pid, signal.SIGKILL)
         p.wait()
+        ostalis = _zhivye(tmp_path)
+        assert any("Runner.Listener" in c for _, c in ostalis), f"killpg главного теперь достаёт раннера — пересмотреть _ubit_vsyo: {ostalis}"
+    finally:
+        _ubit_vsyo(p, tmp_path)
+    assert _zhivye(tmp_path) == []
 
 
 def test_zapusk_stavit_peremennuyu():

@@ -38,3 +38,46 @@ def net_vneshnih_deystvij(request, monkeypatch, _papka_zaglushek):
     if request.node.get_closest_marker('vneshnee_nastoyashchee'):
         return
     monkeypatch.setenv('PATH', _papka_zaglushek + os.pathsep + os.environ.get('PATH', ''))
+
+
+def vernut_prava_na_zapis(koren) -> int:
+    """Каталогам — rwx владельцу, файлам — rw: тест, который снял права (режим 0555, `chmod 0644` по каталогу), не оставляет папку, которую не удалить
+    ни pytest при следующем запуске, ни человек (24.12: в pytest-root лежали каталоги без записи и без входа). Ссылки не трогаем. Возвращает, сколько исправлено."""
+    n = 0
+    for dp, dn, fn in os.walk(koren, followlinks=False):
+        for imya, bit in [(d, stat.S_IRWXU) for d in dn] + [(f, stat.S_IRUSR | stat.S_IWUSR) for f in fn]:
+            p = os.path.join(dp, imya)
+            try:
+                if os.path.islink(p):
+                    continue
+                m = os.lstat(p).st_mode
+                if (m & bit) != bit:
+                    os.chmod(p, m | bit)
+                    n += 1
+            except OSError:
+                pass
+        try:
+            m = os.lstat(dp).st_mode
+            if (m & stat.S_IRWXU) != stat.S_IRWXU:
+                os.chmod(dp, m | stat.S_IRWXU)
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+@pytest.fixture(autouse=True)
+def prava_dlya_ochistki(request):
+    """После КАЖДОГО теста — вернуть права на запись во всём, что тест положил в свой `tmp_path` (только его папка: обход всей базовой папки после каждого
+    теста растёт с числом тестов). os.walk идёт сверху вниз и исправляет каталоги списка до входа в них, поэтому каталог без `x` внутри тоже открывается."""
+    yield
+    t = request.node.funcargs.get('tmp_path') if hasattr(request.node, 'funcargs') else None
+    if t is not None:
+        vernut_prava_na_zapis(str(t))
+
+
+@pytest.fixture(scope='session', autouse=True)
+def prava_dlya_ochistki_v_konce(tmp_path_factory):
+    """Страховка на конец прогона: то, что положили сеансовые/фабричные каталоги (`tmp_path_factory`), — тоже с правом на запись."""
+    yield
+    vernut_prava_na_zapis(str(tmp_path_factory.getbasetemp()))

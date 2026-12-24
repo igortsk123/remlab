@@ -1077,9 +1077,13 @@ def test_g5_direktor_ne_v_proc_view_ok_i_proveryaetsya_pered_ustanovkoj(tmp_path
 
 def test_g5_rezhim_kataloga_0555_ne_prinimaetsya_edino_0755(tmp_path):
     w = world(tmp_path)
-    (w["opt"] / COMMIT / "tools").chmod(0o555)
-    r = lib(w, 'verify_installed "$OPT/$COMMIT" "$REL"')
-    assert r.returncode == 1 and "режим каталога не 0755" in r.stderr, r.stderr
+    tools = w["opt"] / COMMIT / "tools"
+    tools.chmod(0o555)
+    try:
+        r = lib(w, 'verify_installed "$OPT/$COMMIT" "$REL"')
+        assert r.returncode == 1 and "режим каталога не 0755" in r.stderr, r.stderr
+    finally:
+        tools.chmod(0o755)            # каталог без записи нельзя удалить — pytest-root копил такие (24.12)
 
 
 def test_g5_tajmer_bez_zapuska_prosit_dozhdatsya_pervogo_uspeshnogo(tmp_path):
