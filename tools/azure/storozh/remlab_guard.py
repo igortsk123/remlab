@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -234,6 +235,36 @@ def denezhnyj_predel(c, now, snimok, porogi, sroki):
 PREFIKS = {'proba': '[проба: сделал бы] ', 'chitat': '[чтение: сделал бы] ', 'boevoj': ''}
 
 
+def prichina_ru(oshibka):
+    """Причина «Azure не читается» простыми словами (в бот и в пульс). Вход — безопасная строка azure_storozh.Oshibka: этап, числовой
+    код, error.code Azure; ни ключа, ни тела ответа в ней нет. Неизвестное — как есть (обрезано), чтобы не потерять сигнал."""
+    s = str(oshibka or '').strip()
+    m = re.fullmatch(r'токен: (\d{3})\s*(\S*)', s)
+    if m:
+        kod, kl = int(m.group(1)), m.group(2)
+        if kl in ('invalid_client', 'unauthorized_client') or kod == 401:
+            return f'Azure не принял ключ сторожа: секрет отозван, удалён или просрочен ({s})'
+        if kod == 429 or kod >= 500:
+            return f'Azure временно не отвечает на вход ({s})'
+        return f'вход ключом не удался: проверьте ID приложения и ID каталога ({s})'
+    m = re.fullmatch(r'чтение (\d{3})\s*(\S*)', s)
+    if m:
+        kod = int(m.group(1))
+        if kod == 403:
+            return f'у ключа сторожа сняли права: Azure отвечает «нет доступа» ({s})'
+        if kod == 401:
+            return f'Azure отклонил вход ключа во время чтения ({s})'
+        if kod == 404:
+            return f'группа или ресурс не найдены — проверьте, что группа RemLab на месте ({s})'
+        if kod == 429 or kod >= 500:
+            return f'Azure временно не отвечает ({s})'
+    if s == 'сеть':
+        return 'нет связи с Azure (сеть)'
+    if s.startswith('нет tenant/client/secret') or s.startswith('нет AZURE_SUBSCRIPTION_ID'):
+        return 'ключа сторожа нет или он записан не целиком — вставьте его в боте'
+    return s[:120]
+
+
 def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None):
     """Один проход. Возвращает итог; пишет пульс и журнал тревог. Не в боевом режиме действия только записываются («сделал бы»)."""
     rezhim = rezhim or REZHIM
@@ -243,6 +274,14 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
         if azure_ok:
             sost_zapisat(c, 'azure_ok_ts', now.isoformat())
             nakopit(c, now, snimok, ceny)
+        vozvrat = None                                       # Azure снова читается: сказать владельцу, сколько не читался (в пробе не считаем — там Azure не читают вовсе)
+        if rezhim != 'proba':
+            ne_ok = sost(c, 'azure_ne_ok_s')
+            if azure_ok and ne_ok:
+                vozvrat = max(0, int((now - utc(ne_ok)).total_seconds() // 60))
+                sost_zapisat(c, 'azure_ne_ok_s', None)
+            elif not azure_ok and not ne_ok:
+                sost_zapisat(c, 'azure_ne_ok_s', now.isoformat())
         sroki = None
         r = c.execute("SELECT znachenie FROM vvod WHERE vid='sroki' ORDER BY ts DESC, rowid DESC LIMIT 1").fetchone()
         if r:
@@ -275,7 +314,12 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
     puls = dict(ts=now.isoformat(), rezhim=rezhim, azure_ok=azure_ok, porogi_sha=otpechatok(porogi), schetchik=schetchik,
                 rol_snyata=bool(rol_snyata), chas=round(summa(c, now - timedelta(hours=1)), 4), sutki=round(summa(c, now - timedelta(days=1)), 4))
     if not azure_ok:
-        stroki.append('Azure не читается' + (f" ({snimok['oshibka']})" if snimok.get('oshibka') else ''))
+        prichina = prichina_ru(snimok.get('oshibka')) if snimok.get('oshibka') else ''
+        stroki.append('Azure не читается' + (f': {prichina}' if prichina else ''))
+        if prichina:
+            puls['prichina'] = prichina                      # бот показывает её в «Сторож» и «Состояние»
+    elif vozvrat is not None:
+        stroki.append(f'Azure снова читается (не читался {vozvrat} мин)')
     if schetchik == 2 and novye:
         stroki.append('счётчик 2 из 3 — осталась одна попытка')
     zhurnal_dopisat(zhurnal_put, now, rezhim, stroki)

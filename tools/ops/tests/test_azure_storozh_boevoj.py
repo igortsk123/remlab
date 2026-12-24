@@ -283,7 +283,7 @@ def test_oshibka_chteniya_eto_azure_ne_ok_nichego_ne_gasim_i_sekreta_net_nigde(s
     p = s.tik('boevoj')
     assert p['azure_ok'] is False and any(z.startswith('Azure не читается') for z in s.zhurnal())
     assert s.fa.zapisi() == [] and s.fa.vms[vmid('vm1')]['run'] is True          # не прочитали — ничего не гасим
-    assert SEKRET not in s.vse_teksty() and 'drugoj-' not in s.vse_teksty() and 'секрет' not in s.vse_teksty()
+    assert SEKRET not in s.vse_teksty() and 'drugoj-' not in s.vse_teksty() and 'Zq~' not in s.vse_teksty()   # тело ответа Azure («секрет …») не попадает никуда
 
 
 def test_nextlink_chuzhoj_otvergaetsya_do_zaprosa(s):
@@ -605,3 +605,59 @@ def test_pulsu_storozha_verit_kontroller_tolko_v_boevom_rezhime(s, rezhim, zhivo
     s.tik(rezhim)
     prichina = K.puls_storozha(str(s.puls), T0, P.PO_UMOLCHANIYU)
     assert (prichina is None) == zhivoj, prichina
+
+
+# ── причины «Azure не читается» простыми словами и «снова читается» (Z113, тест владельца: отозвать права — сторож должен заметить и сказать) ──
+@pytest.mark.parametrize("oshibka,chast", [
+    ('токен: 401 invalid_client', 'секрет отозван, удалён или просрочен'),
+    ('токен: 400 unauthorized_client', 'секрет отозван'),
+    ('токен: 400 invalid_request', 'проверьте ID приложения'),
+    ('токен: 503', 'временно не отвечает'),
+    ('чтение 403 AuthorizationFailed', 'сняли права'),
+    ('чтение 401', 'отклонил вход'),
+    ('чтение 404 ResourceGroupNotFound', 'группа RemLab на месте'),
+    ('чтение 500', 'временно не отвечает'),
+    ('сеть', 'нет связи'),
+    ('нет tenant/client/secret ключа сторожа', 'вставьте его в боте'),
+    ('что-то новое', 'что-то новое'),])
+def test_prichina_ru_po_kodu_chelovecheski(oshibka, chast):
+    r = G.prichina_ru(oshibka)
+    assert chast in r and len(r) <= 200
+
+
+def test_klyuch_otozvan_sekret_udalen_vladeltsu_skazano_prichinoj(s, monkeypatch):
+    """Владелец удалил временный секрет в портале: вход даёт 401 — в пульсе, журнале и тревоге владельцу причина словами, секрета нет нигде."""
+    monkeypatch.setenv('AZURE_CLIENT_SECRET', 'drugoj-' + SEKRET)
+    p = s.tik('chitat')
+    assert p['azure_ok'] is False and 'секрет отозван, удалён или просрочен' in p['prichina']
+    tr = [t for t in s.outbox() if t.startswith('Azure не читается') or 'Azure не читается' in t]
+    assert len(tr) == 1 and 'секрет отозван, удалён или просрочен' in tr[0] and 'invalid_client' in tr[0]
+    assert SEKRET not in s.vse_teksty() and 'drugoj-' not in s.vse_teksty()
+
+
+def test_prava_snyaty_403_vladeltsu_skazano_prichinoj(s):
+    """Владелец снял роль у ключа: вход проходит, чтение даёт 403 — «у ключа сторожа сняли права»; ничего не гасим."""
+    s.fa.vm('vm1', cpu=1.0)
+    s.fa.kod = {'/resources?': 403}
+    p = s.tik('boevoj')
+    assert p['azure_ok'] is False and 'сняли права' in p['prichina']
+    assert any('сняли права' in t for t in s.outbox()) and s.fa.zapisi() == []
+    assert SEKRET not in s.vse_teksty()
+
+
+def test_snova_chitaetsya_odin_raz_i_tolko_posle_sboya(s):
+    s.fa.kod = {'/resources?': 500}
+    s.tik('chitat', T0)
+    s.fa.kod = {}
+    p = s.tik('chitat', T0 + timedelta(minutes=7))
+    assert p['azure_ok'] is True and 'prichina' not in p
+    assert [t.split('] ')[-1] for t in s.outbox() if 'снова читается' in t] == ['Azure снова читается (не читался 7 мин)']
+    s.tik('chitat', T0 + timedelta(minutes=8))
+    assert len([t for t in s.outbox() if 'снова читается' in t]) == 1                 # второй раз не говорим
+
+
+def test_proba_ne_zapominaet_sboj_i_pervoe_chtenie_ne_govorit_snova(s):
+    """В пробе Azure не читают — «не читается» там не сбой; первое настоящее чтение после установки не должно объявлять «снова»."""
+    s.tik('proba', T0, http=lambda *a, **k: pytest.fail('сеть'))
+    s.tik('chitat', T0 + timedelta(minutes=30))
+    assert not [t for t in s.outbox() if 'снова' in t]
