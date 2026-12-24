@@ -8,6 +8,7 @@
 память «зелёного» выключена (PREPUSH_NO_MEMORY=1), метки и состояние — во временных папках. Запуск: `python -m pytest tools/ops/tests/test_prepush_metka.py -q`."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -139,7 +140,8 @@ def test_failed_run_leaves_no_mark(st):
 
 def test_late_check_leaves_no_mark(st):
     """«Не успел в потолок» — не стоп (проверит CI), но и не «чисто»: push-direktora.sh требует «не успел 0», метка — то же."""
-    (st.repo / 'tools' / 'ops' / 'slow.txt').write_text('медленно')       # не закоммичено: untracked на чистоту дерева не влияет
+    (st.repo / 'tools' / 'ops' / 'slow.txt').write_text('медленно')       # закоммичено: неотслеживаемый файл теперь тоже лишает метки, а проверяем «не успел»
+    st.commit('медленная проверка')
     r = st.manual(budget='2')
     assert r.returncode == 0 and 'не успел в 2 с' in r.stdout and st.marks() == [], r.stdout
 
@@ -165,20 +167,172 @@ def test_no_metka_flag_and_env_force_full_run(st):
     assert 'повторно не гоняю' not in h.stdout and st.runs() == 3, h.stdout
 
 
+def mark_body(head, base, changed, **kw):
+    """Тело метки как пишет metka_put; kw подменяют/добавляют поля (в том числе негодные)."""
+    m = {'head': head, 'base': base, 't': int(time.time()), 'files': pc.metka_files(changed), 'nomnt': True, 'nodb': True}
+    m.update(kw)
+    return json.dumps(m)
+
+
 def test_metka_ok_accepts_only_exact_single_push(tmp_path, monkeypatch):
     monkeypatch.setenv('PREPUSH_METKA_DIR', str(tmp_path))
-    head, base = 'a' * 40, 'b' * 40
-    (tmp_path / f'{head}-{base}.json').write_text(json.dumps({'head': head, 'base': base, 't': int(time.time())}))
+    head, base, fl = 'a' * 40, 'b' * 40, ['tools/ops/x.py', 'a.txt']
+    (tmp_path / f'{head}-{base}.json').write_text(mark_body(head, base, fl))
     ok = f'refs/heads/main {head} refs/heads/main {base}'
-    assert pc.metka_ok([ok]) == f'{"a" * 9} от {"b" * 9}'
-    assert pc.metka_ok([ok, ok]) == ''                                     # два пуша сразу — не берём
-    (tmp_path / f'{head}-{ZERO}.json').write_text(json.dumps({'head': head, 'base': ZERO, 't': int(time.time())}))     # даже метка с нулевой основой
-    assert pc.metka_ok([f'refs/heads/main {head} refs/heads/main {ZERO}']) == ''     # новая ветка на удалённой стороне
-    assert pc.metka_ok([f'(delete) {ZERO} refs/heads/main {base}']) == ''            # удаление
-    assert pc.metka_ok([f'refs/heads/main {"c" * 40} refs/heads/main {base}']) == ''
-    assert pc.metka_ok(['мусор']) == '' and pc.metka_ok([]) == ''
-    assert pc.metka_ok([ok], now=time.time() + 7 * 3600) == ''             # просрочена
-    (tmp_path / f'{head}-{base}.json').write_text(json.dumps({'head': 'd' * 40, 'base': base, 't': int(time.time())}))
-    assert pc.metka_ok([ok]) == ''                                         # содержимое не совпало с именем
+    assert pc.metka_ok([ok], fl) == f'{"a" * 9} от {"b" * 9}'
+    assert pc.metka_ok([ok], list(reversed(fl)) + fl) != '', 'порядок и повторы файлов не важны'
+    assert pc.metka_ok([ok, ok], fl) == ''                                 # два пуша сразу — не берём
+    (tmp_path / f'{head}-{ZERO}.json').write_text(mark_body(head, ZERO, fl))     # даже метка с нулевой основой
+    assert pc.metka_ok([f'refs/heads/main {head} refs/heads/main {ZERO}'], fl) == ''     # новая ветка на удалённой стороне
+    assert pc.metka_ok([f'(delete) {ZERO} refs/heads/main {base}'], fl) == ''            # удаление
+    assert pc.metka_ok([f'refs/heads/main {"c" * 40} refs/heads/main {base}'], fl) == ''
+    assert pc.metka_ok(['мусор'], fl) == '' and pc.metka_ok([], fl) == ''
+    assert pc.metka_ok([ok], fl, now=time.time() + 7 * 3600) == ''         # просрочена
+    (tmp_path / f'{head}-{base}.json').write_text(mark_body('d' * 40, base, fl))
+    assert pc.metka_ok([ok], fl) == ''                                     # содержимое не совпало с именем
     (tmp_path / f'{head}-{base}.json').write_text('не json')
-    assert pc.metka_ok([ok]) == ''
+    assert pc.metka_ok([ok], fl) == ''
+
+
+@pytest.mark.parametrize('t', ['NaN', 'Infinity', '-Infinity', '"сейчас"', 'null', 'true'])
+def test_forged_time_is_refused(tmp_path, monkeypatch, t):
+    """P7 (r4): `"t": NaN` проходил обе проверки времени (сравнения с NaN ложны) — метка вечная. Конечное число — единственное допустимое время."""
+    monkeypatch.setenv('PREPUSH_METKA_DIR', str(tmp_path))
+    head, base, fl = 'a' * 40, 'b' * 40, ['a.txt']
+    body = mark_body(head, base, fl).replace(json.dumps(json.loads(mark_body(head, base, fl))['t']), t, 1)
+    assert f'"t": {t}' in body
+    (tmp_path / f'{head}-{base}.json').write_text(body)
+    assert pc.metka_ok([f'refs/heads/main {head} refs/heads/main {base}'], fl) == ''
+
+
+@pytest.mark.parametrize('kw', [{'files': 'не тот отпечаток'}, {'files': None}, {'nomnt': False}, {'nodb': False}, {'nomnt': 1}, {'nodb': 'да'}])
+def test_label_fields_must_match(tmp_path, monkeypatch, kw):
+    """Отпечаток набора файлов и флаги «без /mnt, без живой базы» — часть метки; чужое значение или тип — отказ (P1/P2/P6, подделка полей)."""
+    monkeypatch.setenv('PREPUSH_METKA_DIR', str(tmp_path))
+    head, base, fl = 'a' * 40, 'b' * 40, ['a.txt']
+    (tmp_path / f'{head}-{base}.json').write_text(mark_body(head, base, fl, **kw))
+    assert pc.metka_ok([f'refs/heads/main {head} refs/heads/main {base}'], fl) == ''
+    (tmp_path / f'{head}-{base}.json').write_text(mark_body(head, base, fl))
+    assert pc.metka_ok([f'refs/heads/main {head} refs/heads/main {base}'], fl + ['b.txt']) == '', 'набор хука шире проверенного — отказ'
+    assert pc.metka_ok([f'refs/heads/main {head} refs/heads/main {base}'], fl) != ''
+
+
+# ───── пробы приёмки рабочего 4 (priemka-r4-metka.md, 24.12; ~/remlab-wt/r4_probes_metka.py) — теперь тесты ─────
+
+def test_P1_with_mnt_flag_leaves_no_mark(st):
+    """Прогон с --with-mnt (проверки видят /mnt — не как в CI) метки не оставляет: хук пропустил бы свой прогон без /mnt."""
+    r = st.manual('--with-mnt')
+    assert r.returncode == 0 and st.marks() == [], r.stdout
+
+
+def test_P2_with_mnt_env_leaves_no_mark(st):
+    st.env['PREPUSH_WITH_MNT'] = '1'
+    st.manual()
+    assert st.marks() == []
+
+
+def test_P2b_with_db_leaves_no_mark(st):
+    st.manual('--with-db')
+    assert st.marks() == []
+
+
+def test_P3_untracked_file_leaves_no_mark(st):
+    """Неотслеживаемого файла нет в пушимом коммите, а прогон с ним мог быть зелёным (его импортирует тест) — метки нет."""
+    (st.repo / 'tools' / 'ops' / 'pomogaika.py').write_text('x = 1\n')
+    r = st.manual()
+    assert r.returncode == 0 and st.marks() == [] and 'неотслеживаемые' in r.stdout, r.stdout
+
+
+def test_P3b_gitignored_file_does_not_block_mark(st):
+    """Игнорируемое git (кэши, __pycache__, node_modules) метке не мешает — иначе её не получить никогда."""
+    (st.repo / '.gitignore').write_text('*.cache\n')
+    st.commit('игнор')
+    (st.repo / 'tools' / 'ops' / 'x.cache').write_text('кэш')
+    st.manual()
+    assert len(st.marks()) == 1
+
+
+def start_slow(st):
+    """Долгий прогон в фоне: проверка спит 30 с (slow.txt закоммичен — дерево чистое), мы успеваем сдвинуть HEAD / origin/main."""
+    (st.repo / 'tools' / 'ops' / 'slow.txt').write_text('1')
+    st.commit('медленная проверка')
+    st.head = st.sha()
+    p = subprocess.Popen([sys.executable, str(SCRIPT), '--budget', '120'], cwd=st.repo, env=st.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for _ in range(100):                                        # ждём, пока проверка реально началась (счётчик пишется в её первой строке)
+        if st.runs():
+            break
+        time.sleep(0.2)
+    assert st.runs() == 1
+    return p
+
+
+def test_P4_head_moves_during_run_leaves_no_mark(st):
+    """Пока шёл прогон, в копии сделан новый коммит: метки нет ни на старый (дерево уже другое), ни на новый (его прогон не видел)."""
+    p = start_slow(st)
+    (st.repo / 'новый.txt').write_text('непроверенное\n')
+    st.commit('непроверенный коммит поверх')
+    out, _ = p.communicate(timeout=200)
+    assert st.marks() == [] and 'сдвинулись за время прогона' in out, (st.marks(), out)
+
+
+def test_P5_origin_main_moves_during_run_leaves_no_mark(st):
+    p = start_slow(st)
+    st.g('update-ref', 'refs/remotes/origin/main', st.head)      # фоновый fetch подвинул origin/main
+    out, _ = p.communicate(timeout=200)
+    assert st.marks() == [] and 'сдвинулись за время прогона' in out, (st.marks(), out)
+
+
+def test_P5b_without_moves_the_same_long_run_leaves_mark(st):
+    """Контроль к P4/P5: тот же долгий прогон без сдвигов — метка есть (иначе P4/P5 были бы зелёными по другой причине)."""
+    p = start_slow(st)
+    out, _ = p.communicate(timeout=200)
+    assert [m for m in st.marks() if m.startswith(st.head)], (st.marks(), out)
+
+
+def test_P6_non_fast_forward_leaves_no_mark(st):
+    """origin/main ушёл вперёд на другое (HEAD не потомок): набор файлов хука (`remote..local`, 2 точки) шире ручного (`origin/main...HEAD`, 3 точки)."""
+    st.g('checkout', '-q', '-b', 'side', st.base)
+    (st.repo / 'tools' / 'ops' / 'drugoe.txt').write_text('main ушёл\n')
+    st.commit('main ушёл')
+    side = st.sha()
+    st.g('checkout', '-q', 'main')
+    st.g('update-ref', 'refs/remotes/origin/main', side)
+    r = st.manual()
+    assert st.marks() == [] and 'не потомок' in r.stdout, (st.marks(), r.stdout)
+    h = st.hook(st.head, side)
+    assert 'повторно не гоняю' not in h.stdout
+
+
+def test_P6b_hook_set_wider_than_label_is_refused(st):
+    """Метка про один набор файлов, а набор хука (`remote..local`) другой — отказ, даже если SHA совпали (страховка к проверке «потомок»)."""
+    st.manual()
+    p = st.metki / f'{st.head}-{st.base}.json'
+    m = json.loads(p.read_text())
+    m['files'] = pc.metka_files(['tools/ops/chk.py', 'drugoj.txt'])      # метка про другой набор, чем у хука (у хука — один chk.py)
+    p.write_text(json.dumps(m))
+    h = st.hook()
+    assert 'повторно не гоняю' not in h.stdout, h.stdout
+
+
+def test_P7_forged_nan_time_in_real_hook(st):
+    st.manual()
+    p = st.metki / f'{st.head}-{st.base}.json'
+    p.write_text(p.read_text().replace(str(json.loads(p.read_text())['t']), 'NaN'))
+    h = st.hook()
+    assert 'повторно не гоняю' not in h.stdout and st.runs() == 2, h.stdout
+
+
+def test_P9_unsigned_forged_mark_passes_known_limit(st):
+    """Известное и принятое: подпись метки не требуем (подделка по всем правилам = то же, что `--no-verify`, решение r4). Тест фиксирует границу, чтобы её не забыли."""
+    st.metki.mkdir(parents=True, exist_ok=True)
+    changed = pc.changed_files(str(st.repo), [], io.StringIO(''))
+    (st.metki / f'{st.head}-{st.base}.json').write_text(mark_body(st.head, st.base, changed))
+    h = st.hook()
+    assert 'повторно не гоняю' in h.stdout, h.stdout
+
+
+def test_P10_mark_is_written_after_e2e_in_code():
+    """Метку пишем после e2e (r4, замечание): в тексте main() вызов metka_put позже вызова e2e_cherez_ochered."""
+    src = Path(pc.__file__).read_text(encoding='utf-8')
+    main_src = src[src.index('def main(argv'):]
+    assert main_src.index('e2e_cherez_ochered(root') < main_src.index('metka_put(root')

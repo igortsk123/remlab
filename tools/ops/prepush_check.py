@@ -54,6 +54,7 @@ import concurrent.futures
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shlex
@@ -925,33 +926,47 @@ def _sha(root: str, ref: str) -> str:
         return ''
 
 
-def metka_put(root: str, out=sys.stdout) -> str:
-    """Записать метку после ЧИСТОГО полного ручного прогона (упало 0, не успел 0). Нет коммита/origin/main или дерево не чистое — не пишем. → путь метки или ''."""
-    head, base = _sha(root, 'HEAD'), _sha(root, 'origin/main')
-    if not head or not base:
+def metka_files(changed: list) -> str:
+    """Отпечаток набора изменённых файлов прогона: хук сверяет со СВОИМ набором (`remote..local`) — метка не пускает набор шире проверенного."""
+    return hashlib.sha256('\n'.join(sorted(set(changed))).encode('utf-8')).hexdigest()
+
+
+def metka_put(root: str, head0: str, base0: str, changed: list, out=sys.stdout) -> str:
+    """Записать метку после ЧИСТОГО полного ручного прогона (упало 0, не успел 0, без /mnt и без живой базы — это проверяет вызывающий).
+    head0/base0 — HEAD и origin/main, снятые В НАЧАЛЕ прогона (он идёт 20–37 мин: коммит или fetch за это время — метки нет, приёмка r4 24.12, P4/P5);
+    HEAD обязан быть потомком base0 (иначе набор файлов хука `remote..local` шире ручного `origin/main...HEAD`, P6); в дереве нет ни правок, ни
+    неотслеживаемых файлов (P3: файл, которого нет в коммите, мог сделать прогон зелёным). → путь метки или ''."""
+    if not head0 or not base0:
+        return ''
+    if _sha(root, 'HEAD') != head0 or _sha(root, 'origin/main') != base0:
+        print('prepush: метку не пишу — HEAD или origin/main сдвинулись за время прогона (проверен был другой коммит)', file=out)
         return ''
     try:
-        dirty = subprocess.run(['git', '-C', root, 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True, timeout=60).stdout.strip()
+        if subprocess.run(['git', '-C', root, 'merge-base', '--is-ancestor', base0, head0], capture_output=True, timeout=60).returncode != 0:
+            print('prepush: метку не пишу — коммит не потомок origin/main (main ушёл вперёд: сделай rebase и повтори прогон)', file=out)
+            return ''
+        dirty = subprocess.run(['git', '-C', root, 'status', '--porcelain', '--untracked-files=normal'], capture_output=True, text=True, timeout=120).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ''
     if dirty:
-        print('prepush: метку чистого прогона не пишу — в дереве есть незакоммиченные правки', file=out)
+        print('prepush: метку чистого прогона не пишу — в дереве есть незакоммиченные правки или неотслеживаемые файлы', file=out)
         return ''
     d = metka_dir()
     try:
         os.makedirs(d, exist_ok=True)
-        p = os.path.join(d, f'{head}-{base}.json')
+        p = os.path.join(d, f'{head0}-{base0}.json')
         with open(p + '.tmp', 'w', encoding='utf-8') as f:
-            json.dump({'head': head, 'base': base, 't': int(time.time())}, f)
+            json.dump({'head': head0, 'base': base0, 't': int(time.time()), 'files': metka_files(changed), 'nomnt': True, 'nodb': True}, f)
         os.replace(p + '.tmp', p)
     except OSError:
         return ''
-    print(f'prepush: метка чистого прогона {head[:9]} поверх origin/main {base[:9]} (хук пуша не гоняет это второй раз, {METKA_TTL // 3600} ч)', file=out)
+    print(f'prepush: метка чистого прогона {head0[:9]} поверх origin/main {base0[:9]} (хук пуша не гоняет это второй раз, {METKA_TTL // 3600} ч)', file=out)
     return p
 
 
-def metka_ok(protokol: list, now: float | None = None) -> str:
-    """Протокол pre-push принимает метка? Ровно одна строка, не удаление и не новая ветка: local_sha == метка.head, remote_sha == метка.base, свежая. → '' или «sha9 от base9»."""
+def metka_ok(protokol: list, changed: list, now: float | None = None) -> str:
+    """Протокол pre-push принимает метка? Ровно одна строка, не удаление и не новая ветка: local_sha == метка.head, remote_sha == метка.base, свежая и
+    конечная по времени (NaN/inf — отказ), набор файлов хука (`changed`) тот же, что у прогона, прогон шёл без /mnt и без живой базы. → '' или «sha9 от base9»."""
     now = time.time() if now is None else now
     pushi = [p for p in (ln.split() for ln in protokol) if p]
     if len(pushi) != 1 or len(pushi[0]) != 4:
@@ -963,7 +978,12 @@ def metka_ok(protokol: list, now: float | None = None) -> str:
     try:
         with open(p, encoding='utf-8') as f:
             m = json.load(f)
-        if m.get('head') != head or m.get('base') != base or now - float(m.get('t', 0)) > METKA_TTL or float(m.get('t', 0)) > now + 60:
+        t = m.get('t')
+        if not isinstance(t, (int, float)) or not math.isfinite(t):
+            return ''
+        if m.get('head') != head or m.get('base') != base or now - t > METKA_TTL or t > now + 60:
+            return ''
+        if m.get('nomnt') is not True or m.get('nodb') is not True or m.get('files') != metka_files(changed):
             return ''
     except (OSError, ValueError, TypeError):
         return ''
@@ -1319,8 +1339,9 @@ ci.yml, не руками), и гоняет их до пуша. Всегда и 
                      heavy-slot (очередь по памяти, ≥ 3 ГБ; потолок 1800 с); база гасится всегда. Нужны docker и node_modules. Время: сборка ~80 с + спеки + ожидание очереди
   --e2e-spec a b     вместе с --e2e: гнать эти спеки, не выбирать по изменённому
   --no-metka         не принимать метку чистого прогона (то же PREPUSH_NO_METKA=1): хук гонит всё заново. Метку пишет ЧИСТЫЙ ручной полный прогон (упало 0, не успел 0,
-                     дерево без незакоммиченного): «SHA коммита + SHA origin/main» в ~/.cache/remlab-prepush/metki (PREPUSH_METKA_DIR), 6 ч; хук принимает её только
-                     если пушится ровно этот коммит поверх ровно этого origin/main (local_sha и remote_sha протокола), иначе — полный прогон как раньше
+                     без /mnt и без живой базы, дерево без правок и без неотслеживаемых файлов, коммит — потомок origin/main, HEAD и origin/main за время прогона
+                     не сдвигались): «SHA коммита + SHA origin/main + отпечаток набора файлов» в ~/.cache/remlab-prepush/metki (PREPUSH_METKA_DIR), 6 ч; хук принимает её
+                     только если пушится ровно этот коммит поверх ровно этого origin/main (local_sha и remote_sha протокола) и его набор файлов тот же, иначе — полный прогон
   --stdin-refs       читать протокол pre-push из stdin при ручном запуске
   --selftest         самопроверка этого скрипта на подставном репозитории (её запускает CI)
   --help, -h         эта справка
@@ -1356,7 +1377,7 @@ def main(argv: list) -> int:
         print('prepush: изменённых файлов нет — проверять нечего')
         return 0
     if protokol and '--dry' not in argv and '--no-metka' not in argv and os.environ.get('PREPUSH_NO_METKA') != '1':      # хук: этот коммит поверх этого origin/main уже прошёл полный чистый прогон
-        m = metka_ok(protokol.splitlines())
+        m = metka_ok(protokol.splitlines(), changed)
         if m:
             print(f'prepush: метка чистого полного прогона {m} — повторно не гоняю (метки конфликта выше проверены; --no-metka или PREPUSH_NO_METKA=1 — гнать заново)')
             return 0
@@ -1382,16 +1403,18 @@ def main(argv: list) -> int:
     import remlab_tmp
     nodb = '--with-db' not in argv and os.environ.get('PREPUSH_WITH_DB') != '1'
     print('prepush: без живой базы (docker подменён, как в CI)' if nodb else 'prepush: --with-db — ЖИВАЯ БАЗА ДОСТУПНА (не как в CI)')
+    head0, base0 = _sha(root, 'HEAD'), _sha(root, 'origin/main')      # для метки: что именно проверяем — снято ДО прогона
     with remlab_tmp.tmpdir('prepush-') as rt:
         nomnt = '--with-mnt' not in argv and os.environ.get('PREPUSH_WITH_MNT') != '1'
         cl = {}
         rc = run_units(sel, root, budget, rt, nodb=nodb, jobs=jobs, state_path=default_state_path(), memory=memory, salt=git_salt(root), nomnt=nomnt, clean_out=cl)
-    if rc == 0 and cl.get('clean') and not protokol and '--files' not in argv and nodb and not from_git_hook(argv):      # только ручной ПОЛНЫЙ прогон на настоящей базе-заглушке, не подставной список
-        metka_put(root)
     if e2e and rc == 0:      # быстрые упали — тяжёлый e2e не гоняем
         rc = e2e_cherez_ochered(root, sorted(e2e))
     elif e2e:
         print('prepush: e2e не запущен — сперва почини упавшие проверки')
+    # метка — в самом конце (после e2e) и только у ручного ПОЛНОГО прогона «как в CI»: без /mnt, без живой базы, не подставной список файлов
+    if rc == 0 and cl.get('clean') and not protokol and '--files' not in argv and nodb and nomnt and not from_git_hook(argv):
+        metka_put(root, head0, base0, changed)
     return rc
 
 
