@@ -30,20 +30,21 @@ sudo install -d -o root -g root -m 755 /opt/remlab-guard
 Откат: `sudo rmdir` пустых папок.
 
 ```bash
-# без временных файлов (Codex r4-2 №5): из git прямо в sudo install; любая ошибка — СТОП всей установки (exit 1 в подоболочке),
+# через временный файл в своей папке (24.12: установка из трубы на pakardev не работает — «No such file or directory»);
+# любая ошибка — СТОП всей установки (exit 1 в подоболочке),
 # daemon-reload — только если все 11 файлов поставлены и совпали (Codex r5)
-( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py tools/azure/bot/servisy_ekran.py:/opt/remlab-guard/servisy_ekran.py \
+TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py tools/azure/bot/servisy_ekran.py:/opt/remlab-guard/servisy_ekran.py \
          tools/azure/kontroller/porogi.py:/opt/remlab-guard/porogi.py tools/azure/storozh/remlab_guard.py:/opt/remlab-guard/remlab_guard.py tools/azure/storozh/azure_storozh.py:/opt/remlab-guard/azure_storozh.py \
          infra/azure-guard/remlab-guard-bot.service:/etc/systemd/system/remlab-guard-bot.service \
          infra/azure-guard/remlab-guard-klyuch.path:/etc/systemd/system/remlab-guard-klyuch.path \
          infra/azure-guard/remlab-guard-klyuch.service:/etc/systemd/system/remlab-guard-klyuch.service \
          infra/azure-guard/remlab-guard.service:/etc/systemd/system/remlab-guard.service infra/azure-guard/remlab-guard.timer:/etc/systemd/system/remlab-guard.timer; do
     git -C ~/igor/remlab cat-file -e "$C:${f%%:*}" || { echo "нет ${f%%:*} в $C — СТОП"; exit 1; }
-    git -C ~/igor/remlab show "$C:${f%%:*}" | sudo install -o root -g root -m 644 /dev/stdin "${f#*:}" || { echo "не поставил ${f#*:} — СТОП"; exit 1; }
+    git -C ~/igor/remlab show "$C:${f%%:*}" > "$TMP/f" && sudo install -o root -g root -m 644 "$TMP/f" "${f#*:}" || { echo "не поставил ${f#*:} — СТОП"; exit 1; }
     [ "$(git -C ~/igor/remlab show "$C:${f%%:*}" | sha256sum)" = "$(sudo cat "${f#*:}" | sha256sum)" ] && echo "ok ${f#*:}" || { echo "НЕ СОВПАЛ ${f#*:} — СТОП"; exit 1; }
   done ) && sudo systemctl daemon-reload && echo "все 11 файлов на месте"
 ```
-Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 11 файлов), без временных файлов в `/tmp`; `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем); `azure_storozh.py` — чтение и действия в Azure, лежит рядом и в пробе не загружается (сети и ключа в пробе нет; боевой режим — отдельным шагом по слову владельца, drop-in `remlab-guard.service.d/chtenie.conf`). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
+Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 11 файлов); временный файл — в `~/remlab-scratch`, не в `/tmp` (после шага папку `$TMP` уберите: `mv "$TMP" ~/remlab-logs/_k-ubore/`); `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем); `azure_storozh.py` — чтение и действия в Azure, лежит рядом и в пробе не загружается (сети и ключа в пробе нет; боевой режим — отдельным шагом по слову владельца, drop-in `remlab-guard.service.d/chtenie.conf`). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
 `systemd-analyze security remlab-guard-bot.service` — оценка ниже 2,0 («OK»). Откат: файлы в `~/remlab-logs/_k-ubore/` + daemon-reload.
 
 ```bash
@@ -51,8 +52,9 @@ KTL=<object ID входа remlab-controller>   # см. ❓ 2 ниже — не �
 TEN=<Directory (tenant) ID>
 APP=<Application (client) ID приложения remlab-guard>   # закрепляет, какое приложение бот сужает на месте (Codex r5)
 sudo install -d -o root -g root -m 755 /etc/remlab-guard.d
-printf '# id входа remlab-controller (Codex r3): только root пишет\nAZURE_TENANT_ID=%s\nKONTROLLER_OBJECT_ID=%s\nGUARD_CLIENT_ID=%s\n' "$TEN" "$KTL" "$APP" \
-  | sudo install -o root -g root -m 644 /dev/stdin /etc/remlab-guard.d/kontroller.conf   # без временного файла в /tmp (Codex r4 №9)
+TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX)
+printf '# id входа remlab-controller (Codex r3): только root пишет\nAZURE_TENANT_ID=%s\nKONTROLLER_OBJECT_ID=%s\nGUARD_CLIENT_ID=%s\n' "$TEN" "$KTL" "$APP" > "$TMP/k.conf" \
+  && sudo install -o root -g root -m 644 "$TMP/k.conf" /etc/remlab-guard.d/kontroller.conf   # временный файл — в своей папке (не из трубы: так на pakardev не работает)
 ```
 Зачем: условие на роли сторожа («снимать только Contributor у контроллера») ставится на этот id; бот берёт его ТОЛЬКО отсюда — по имени
 в каталоге его мог бы подменить кто угодно (Codex r3 [критично]); `GUARD_CLIENT_ID` (ОБЯЗАТЕЛЕН: без строки бот не принимает ключ) — какое приложение бот вправе принимать и сузить
@@ -63,8 +65,8 @@ printf '# id входа remlab-controller (Codex r3): только root пише
 **Пороги и пробный сторож (круг 9) — тоже ДО блока 3, потом у директора `install` и `enable` нет.** Сторож без файла порогов не стартует, поэтому порядок такой: пороги → проверка юнитов → один тик → таймер. Каждый следующий шаг идёт только после «ok» предыдущего (`&&`):
 ```bash
 sudo install -d -o remlab-guard -g remlab-guard -m 755 /etc/remlab-guard-porogi \
-  && S=$(git -C ~/igor/remlab show "$C:tools/azure/kontroller/porogi.py") && [ -n "$S" ] && python3 -I -c 'import json,sys,types; m=types.ModuleType("p"); exec(sys.argv[1], m.__dict__); print(json.dumps(m.zagruzit(), ensure_ascii=False, sort_keys=True))' "$S" \
-  | sudo install -o remlab-guard -g remlab-guard -m 644 /dev/stdin /etc/remlab-guard-porogi/porogi.json \
+  && TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && S=$(git -C ~/igor/remlab show "$C:tools/azure/kontroller/porogi.py") && [ -n "$S" ] && python3 -I -c 'import json,sys,types; m=types.ModuleType("p"); exec(sys.argv[1], m.__dict__); print(json.dumps(m.zagruzit(), ensure_ascii=False, sort_keys=True))' "$S" > "$TMP/porogi.json" \
+  && sudo install -o remlab-guard -g remlab-guard -m 644 "$TMP/porogi.json" /etc/remlab-guard-porogi/porogi.json \
   && sudo ln -sfn /etc/remlab-guard-porogi/porogi.json /etc/remlab-guard.d/porogi.json \
   && systemd-analyze verify /etc/systemd/system/remlab-guard.service /etc/systemd/system/remlab-guard.timer \
   && sudo systemctl start remlab-guard.service && ls -l /run/remlab-guard/heartbeat \
@@ -117,7 +119,7 @@ S=$(git -C ~/igor/remlab show "$C:tools/azure/bot/proverka_dostupa.py") && [ -n 
 **Токен — ротация без попадания в историю агента** (директор и агенты токен НЕ видят). Владелец в @BotFather: `/revoke` → бот
 @RemLab_Azure_bot → получает НОВЫЙ токен. Дальше — владелец САМ, в своём терминале (не в сессии агента), по ssh на эту машину:
 ```bash
-read -rs T; [ -n "$T" ] && printf %s "$T" | sudo install -o remlab-guard -g remlab-guard -m 400 /dev/stdin /etc/remlab-guard/bot.token; rc=$?; unset T; echo "код: $rc"
+read -rs T; umask 077; TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX); [ -n "$T" ] && printf %s "$T" > "$TMP/t" && sudo install -o remlab-guard -g remlab-guard -m 400 "$TMP/t" /etc/remlab-guard/bot.token; rc=$?; unset T; shred -u "$TMP/t" 2>/dev/null; echo "код: $rc"
 ```
 Зачем: `read -s` не показывает ввод и не кладёт токен в аргументы и историю; пустое значение не принимается; токен попадает сразу в файл
 `remlab-guard` 400. Ждём `код: 0`. Старый токен после `/revoke` мёртв; его файл у `pakar` убирает сам `pakar`:

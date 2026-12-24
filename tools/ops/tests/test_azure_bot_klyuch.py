@@ -1886,13 +1886,15 @@ def test_spisok_sudo_proveryaet_permission_denied():
     assert 'proverka_dostupa.py' in t and 'cat /etc/remlab-guard' not in t
     assert '-m 700 /etc/remlab-guard' in t and '-m 400' in t
     # файл id контроллера (Codex r3): тот же путь, что ждёт бот, и он — root, без записи для других
-    assert f'-o root -g root -m 644 /dev/stdin {B.KONTROLLER_FILE}' in t and '/tmp/rg-kontroller' not in t  # без предсказуемого /tmp (Codex r4 №9)
+    assert f'-o root -g root -m 644 "$TMP/k.conf" {B.KONTROLLER_FILE}' in t and '/tmp/rg-kontroller' not in t  # временный файл — в своей папке, не в предсказуемом /tmp (Codex r4 №9)
+    kod = '\n'.join(re.findall(r'```bash\n(.*?)```', t, re.S))
+    assert '/dev/stdin' not in kod, 'sudo install из трубы на pakardev не работает («No such file or directory», директор 24.12): только временный файл'
     assert '/tmp/rg-' not in t and '> /tmp/' not in t  # код и юниты — тоже из git прямо в install, без /tmp (Codex r4-2 №5)
     for f in ('klyuch_bot.py', 'chto_zapushcheno.py', 'servisy_ekran.py', 'porogi.py', 'remlab_guard.py', 'azure_storozh.py', 'remlab-guard-bot.service', 'remlab-guard-klyuch.path',
               'remlab-guard-klyuch.service', 'remlab-guard.service', 'remlab-guard.timer'):
         assert t.count(f':/') and re.search(rf':\S*/{re.escape(f)}', t), f
     assert 'все 11 файлов' in t and 'все 10 файлов' not in t and 'все 9 файлов' not in t and 'все 8 файлов' not in t and 'все 6 файлов' not in t
-    assert '| sudo install -o root -g root -m 644 /dev/stdin "${f#*:}"' in t and 'cat-file -e' in t
+    assert 'sudo install -o root -g root -m 644 "$TMP/f" "${f#*:}"' in t and 'cat-file -e' in t and 'TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX)' in t
     assert f'-o root -g root -m 755 {os.path.dirname(B.KONTROLLER_FILE)}' in t and 'KONTROLLER_OBJECT_ID=' in t
     assert os.path.dirname(B.KONTROLLER_FILE) not in open(os.path.join(KORNI, 'infra', 'azure-guard', 'remlab-guard-bot.service')).read()
     # в /opt ставится каждый наш модуль, который бот импортирует (иначе служба падает при старте)
@@ -3737,6 +3739,12 @@ def ekran_knopki(mir):
     return []
 
 
+def upd_spisok(b, mir):
+    """Показать список заново (после карточки) и вернуть подделку, чтобы ekran() взял последний экран."""
+    b.obrabotat(cb('servisy', n=9))
+    return mir
+
+
 def chisla_v_spiske(o):
     """Суммы строк списка («Имя — <b>N</b>», созданные и «сейчас не создан» с деньгами) и «Потрачено» из первой строки."""
     summa = 0.0
@@ -3754,15 +3762,15 @@ def test_spisok_krupno_potracheno_i_ostalos_tolko_sozdannye_summa_strok_ravna_me
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
     assert o.split('\n') == [
-        '🧾 <b>Потрачено 179,00 · осталось 1 821,00 долл.</b>',
-        'за декабрь, из 2000 · сегодня 12,00',
+        '🧾 <b>Потрачено 190 · осталось 1 810 долл.</b>',              # d1: от 10 — целым, чтобы жирная строка помещалась на 375
+        'за декабрь, из 2000 · сегодня 12',
         '',
-        '✅ Процессор — <b>3,00</b> · осталось 77,00',
-        '✅ GPT — <b>12,00</b> · осталось 438',
+        '✅ Процессор — <b>3</b> · осталось 77',
+        '✅ GPT — <b>23</b> · осталось 427',                             # месяц GPT = счёт до вчера (12) + счётчик за 24 часа (11): не меньше суток
         '✅ Файлы — <b>0,80</b> · осталось 119',
-        '⚪ Видеокарты — <b>158</b> · сейчас не создан',      # создавали и удалили: деньги в счёте есть — в списке, иначе сумма строк не сойдётся
-        '⚪ Копии — <b>0,20</b> · сейчас не создан',
-        '✅ Прочее — <b>5,00</b> · осталось 120',
+        '⚪ Видеокарты — <b>158</b> · удалены',      # создавали и удалили: деньги в счёте есть — в списке, иначе сумма строк не сойдётся
+        '⚪ Копии — <b>0,20</b> · удалены',
+        '✅ Прочее — <b>5</b> · осталось 120',
         '⚪ Не созданы: 8 — денег не тратят',
         '',
         'ср 23.12 12:00 · счёт Azure опаздывает до суток']
@@ -3825,8 +3833,8 @@ def test_karta_gpt_tochnye_stroki_potracheno_ostalos_astra_i_luna(tmp_path):
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(cb('sv:3'))
     assert ekran(mir).split('\n') == [
-        '✅ <b>GPT: потрачено 12,00 · осталось 438,00</b>', 'из 450 долл. за декабрь', '░░░░░░░░░░', '',
-        'Сегодня: 11,00 · осталось 9,00 из 20', '• Astra — 10,80 сегодня', '• luna — 0,20 сегодня', '', 'ср 23.12 12:00']
+        '✅ <b>GPT: потрачено 23 · осталось 427</b>', 'из 450 долл. за декабрь', '░░░░░░░░░░', '',
+        'За 24 часа: 11 · осталось 9 из 20', '• Astra — 11 за 24 часа', '• luna — 0,20 за 24 часа', '', 'ср 23.12 12:00']
     assert len(mir.metriki) == 2 and all('ProcessedPromptTokens' in u for u in mir.metriki)              # сутки (PT1H) и час (PT1M), месяц из счёта
 
 
@@ -3837,9 +3845,9 @@ def test_podrobnee_gpt_zachem_imya_modeli_istochniki_i_nazad_na_kartochku(tmp_pa
     assert mir.tg[-1][0] == 'editMessageText'
     s = ekran(mir).split('\n')
     assert s[0] == 'ℹ️ <b>GPT — подробнее</b>' and s[1] == 'Azure OpenAI · remlab-openai-sc · Sweden Central'
-    assert 'Зачем: обогащение товаров, сверка листов этажей, эмбеддинги' in s and 'Сейчас: около 1,40 долл./ч (за последний час)' in s
+    assert 'Зачем: обогащение товаров, сверка листов этажей, поиск похожих товаров' in s and 'Сейчас: около 1,40 долл./ч (за последний час)' in s
     assert '• Astra · <code>gpt-6.3-astra</code>' in s and '• luna · <code>gpt-6-luna</code>' in s
-    assert any(x.startswith('Сутки и «сейчас» — по токенам Azure') for x in s)
+    assert 'Цифры: за 24 часа — счётчик Azure, месяц — счёт Azure (до суток)' in s and not any('эмбеддинг' in x for x in s)
     assert [k['callback_data'] for r in ekran_knopki(mir) for k in r] == ['sv:3', 'menu']
     b.obrabotat(cb('sv:3'))
     assert ekran(mir).startswith('✅ <b>GPT: потрачено')
@@ -3849,14 +3857,16 @@ def test_gpt_blizko_i_lymit_ishcherpan_pervye_stroki_i_udaleno_storozhem(tmp_pat
     mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)})            # 16,00 + 1,00 = 17 из 20 = 85 %
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
-    assert ekran(mir).split('\n')[0] == '⚠️ <b>GPT сегодня: осталось 3,00 из 20</b>' and '⚠️ GPT — <b>12,00</b> · осталось 438' in ekran(mir)
+    assert ekran(mir).split('\n')[0] == '⚠️ <b>GPT за 24 часа: осталось 3 из 20</b>' and '⚠️ GPT — <b>29</b> · за 24 часа осталось 3 из 20' in ekran(mir)
     mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)})                                           # 32 из 20: исчерпан, развёртывания ещё есть
     (tmp_path / 'b').mkdir()
     b, _ = bot_servisy(tmp_path / 'b', mir)
     b.obrabotat(upd('/servisy'))
     assert ekran(mir).split('\n')[0] == '🛑 <b>GPT — лимит исчерпан, новые запуски не разрешаю</b>'
     b.obrabotat(cb('sv:3'))
-    assert ekran(mir).split('\n')[0] == '🛑 <b>GPT — лимит исчерпан</b>' and 'Сегодня: 32,00 из 20 — лимит исчерпан' in ekran(mir)
+    k = ekran(mir).split('\n')
+    assert k[0] == '🛑 <b>GPT за 24 часа: 32 из 20 — стоп</b>' and k[1] == '<b>потрачено 44 · осталось 406</b>'     # d1: «потрачено · осталось» под тревогой
+    assert '🛑 GPT — <b>44</b> · за 24 часа 32 из 20' in ekran(upd_spisok(b, mir))
     mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)}, uchetki=[dict(UCHETKA, razv=[])])         # сторож снял развёртывания
     (tmp_path / 'c').mkdir()
     b, _ = bot_servisy(tmp_path / 'c', mir)
@@ -3867,14 +3877,15 @@ def test_gpt_blizko_i_lymit_ishcherpan_pervye_stroki_i_udaleno_storozhem(tmp_pat
     b.obrabotat(cb('sv:3'))
     o = ekran(mir)
     assert o.split('\n')[0] == '🛑 <b>GPT — лимит исчерпан, развёртывания удалены</b>'
-    assert '⛔ Astra и luna — удалено сторожем в 11:20: сутки 32,00 из 20. Вернёт директор после смены суток' in o
+    assert '⛔ Astra и luna — удалено сторожем в 11:20: за 24 часа 32 из 20. Вернёт директор, когда расход за 24 часа упадёт' in o
+    assert o.split('\n')[1].startswith('<b>потрачено ')
     assert '• Astra' not in o and 'Развёрнуто:' not in o
 
 
 def test_pri_trevoge_potracheno_i_ostalos_vtoroj_strokoj_vsegda(tmp_path):
     """Владелец (TG 5355, ❓50): тревога занимает первую строку, но «Потрачено · осталось» остаётся второй; нет цифр — строки нет, а не «0»."""
     for i, (imya, mir, pervaya) in enumerate((
-            ('blizko', mir_servisy(tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)}), '⚠️ <b>GPT сегодня: осталось 3,00 из 20</b>'),
+            ('blizko', mir_servisy(tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)}), '⚠️ <b>GPT за 24 часа: осталось 3 из 20</b>'),
             ('ischerpan', mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)}), '🛑 <b>GPT — лимит исчерпан, новые запуски не разрешаю</b>'))):
         d = tmp_path / imya
         d.mkdir()
@@ -3890,7 +3901,7 @@ def test_pri_trevoge_potracheno_i_ostalos_vtoroj_strokoj_vsegda(tmp_path):
     b, _ = bot_servisy(d, mir)
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
-    assert o.split('\n')[0] == '❗ <b>Расход не читается — цифр нет</b>' and 'Потрачено' not in o        # цифр нет — строки нет
+    assert o.split('\n')[0] == '❗ <b>Счёт Azure не читается — цифр нет</b>' and 'Потрачено' not in o        # цифр нет — строки нет
     d = tmp_path / 'net-kursa'
     d.mkdir()
     mir = mir_servisy(cost_otvet=cost_otvet(*STROKI_COST, valyuta='GBP'))
@@ -3914,10 +3925,11 @@ def test_gpt_metriki_ne_chitayutsya_net_dannyh_a_ne_nol_i_cost_ostaetsya(tmp_pat
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(cb('sv:3'))
     o = ekran(mir)
-    assert 'Сегодня: нет данных' in o and o.startswith('✅ <b>GPT: потрачено 12,00 · осталось 438,00</b>') and '❗ GPT по токенам не прочитан' in o
-    assert '0,00' not in o and 'Traceback' not in o
+    assert o.startswith('❔ <b>GPT: потрачено 12 · осталось 438</b>') and '❗ Счётчик GPT не читается — суточный лимит не проверяю. Чинит директор.' in o
+    assert '0,00' not in o and 'Traceback' not in o and 'Сегодня' not in o
     b.obrabotat(upd('/servisy', mid=9))
-    assert '✅ GPT — <b>12,00</b> · осталось 438' in ekran(mir)                                  # месяц из счёта остаётся
+    sp = ekran(mir).split('\n')
+    assert sp[0] == '❗ <b>GPT: суточный лимит сейчас не проверяю</b>' and '❔ GPT — <b>12</b> · за 24 часа нет данных' in sp      # месяц из счёта остаётся
 
 
 def test_ne_sozdany_odna_stroka_perechen_po_knopke_i_karta_ne_sozdannogo(tmp_path):
@@ -3935,10 +3947,10 @@ def test_ne_sozdany_odna_stroka_perechen_po_knopke_i_karta_ne_sozdannogo(tmp_pat
     assert [k['callback_data'] for r in ekran_knopki(mir) for k in r][-2:] == ['servisy', 'menu'] and ekran_knopki(mir)[0][0]['text'] == '⚪ Видеокарты'
     b.obrabotat(cb('sv:7', n=2))
     k = ekran(mir)
-    assert k.split('\n')[0] == '⚪ <b>Образы — не создан</b>' and 'Денег не тратит.' in k and 'Microsoft.ContainerRegistry' in k and 'Register' in k
+    assert k.split('\n')[:2] == ['⚪ <b>Образы — пока нет</b>', 'Денег не тратят'] and 'Microsoft.ContainerRegistry' in k and 'Register' in k
     assert [x['callback_data'] for r in ekran_knopki(mir) for x in r] == ['sv_ne', 'menu']                 # назад — к перечню, откуда пришли
     b.obrabotat(cb('sv:1', n=3))
-    assert 'квота 0' in ekran(mir) and 'Денег не тратит.' in ekran(mir)
+    assert 'квота 0' in ekran(mir) and 'Денег не тратят' in ekran(mir) and 'Заявку подаёт директор — нужно ваше «да»' in ekran(mir)
     b.obrabotat(cb('sv:8', n=4))
     assert 'Можно создать сразу' in ekran(mir) and 'Microsoft.ServiceBus' not in ekran(mir)
 
@@ -3948,10 +3960,10 @@ def test_prochee_rasshifrovka_i_neznakomoe_vydeleno(tmp_path):
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(cb('sv:0'))
     o = ekran(mir)
-    assert o.split('\n')[0] == '❗ <b>Прочее: потрачено 14,00 · осталось 111,00</b>'
-    assert 'диски 1,00 · трафик 4,00' in o and '❗ незнакомое: Strannyj Servis — 9,00 долл., проверьте' in o
+    assert o.split('\n')[0] == '❗ <b>Прочее: потрачено 14 · осталось 111</b>'
+    assert 'диски 1 · трафик 4' in o and '❗ незнакомое: Strannyj Servis — 9 долл. — директор разберёт, что это' in o
     b.obrabotat(upd('/servisy', mid=9))
-    assert '❗ Прочее — <b>14,00</b> · есть незнакомое' in ekran(mir)
+    assert '❗ Прочее — <b>14</b> · есть незнакомое' in ekran(mir)
     summa, potracheno = chisla_v_spiske(ekran(mir))
     assert abs(summa - potracheno) < 0.011                                                     # незнакомое попало в «Прочее», итог сошёлся
 
@@ -3962,14 +3974,15 @@ def test_funty_bez_kursa_net_dannyh_s_kursom_peresschet_i_podpis(tmp_path):
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
     assert o.split('\n')[0] == '❗ <b>Нет курса фунта — суммы не показываю</b>' and 'Потрачено' not in o
-    assert '✅ GPT — нет данных' in o.split('\n') and 'фунтах' not in o                              # фунты под видом долларов не показываем
+    assert '❔ GPT — нет данных' in o.split('\n') and 'фунтах' not in o                              # фунты под видом долларов не показываем; нет цифры — ❔, не ✅
+    assert 'Лимит на декабрь — 2000 долл.' in o.split('\n') and 'из 2000' not in o
     p = json.loads(pf.read_text())
     p['kurs_gbp'] = 1.25
     pf.write_text(json.dumps(p))
     b.obrabotat(cb('sv_obn', n=2))
     o = ekran(mir)
-    assert o.split('\n')[0] == '🧾 <b>Потрачено 223,75 · осталось 1 776,25 долл.</b>' and 'ср 23.12 12:00 · счёт Azure опаздывает до суток' in o
-    assert '✅ GPT — <b>15,00</b> · осталось 435' in o.split('\n')                                    # 12 £ × 1,25
+    assert o.split('\n')[0] == '🧾 <b>Потрачено 235 · осталось 1 765 долл.</b>' and 'ср 23.12 12:00 · счёт Azure опаздывает до суток' in o
+    assert '✅ GPT — <b>26</b> · осталось 424' in o.split('\n')                                    # 12 £ × 1,25 = 15 + счётчик за 24 часа 11
     summa, potracheno = chisla_v_spiske(o)
     assert abs(summa - potracheno) < 0.51                                                      # строки списка в целых от 100 — округление до долл.
     b.obrabotat(cb('sv_inf:3', n=2))
@@ -3985,14 +3998,14 @@ def test_porog_pomenyali_posle_obnovit_novoe_chislo_i_schet_azure_ne_chashche_15
     mir = mir_servisy()
     b, pf = bot_servisy(tmp_path, mir)
     b.obrabotat(cb('sv:3'))
-    assert 'Сегодня: 11,00 · осталось 9,00 из 20' in ekran(mir)
+    assert 'За 24 часа: 11 · осталось 9 из 20' in ekran(mir)
     p = json.loads(pf.read_text())
     p['gpt_sutki'] = 40
     pf.write_text(json.dumps(p))
     b.obrabotat(cb('sv_obn', n=2))
     assert 'Счёт Azure обновлю в 12:15' in ekran(mir)
     b.obrabotat(cb('sv_obn:3', n=2))
-    assert 'Сегодня: 11,00 · осталось 29,00 из 40' in ekran(mir)
+    assert 'За 24 часа: 11 · осталось 29 из 40' in ekran(mir)
     assert len(mir.cost_zaprosy) == 1                                                          # счёт — из сохранённого, токены и ресурсы — заново
     b.sejchas = lambda: T0 + timedelta(minutes=16)
     b.obrabotat(cb('sv_obn', n=3))
@@ -4004,8 +4017,11 @@ def test_rashod_ne_chitaetsya_pervaya_stroka_i_net_dannyh_a_ne_nol(tmp_path):
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
-    assert o.split('\n')[0] == '❗ <b>Расход не читается — цифр нет</b>' and 'расходы не читаются (код 403)' in o and 'Потрачено' not in o
-    assert '✅ GPT — нет данных' in o.split('\n') and '0,00' not in o and ' 0 ' not in o
+    assert o.split('\n')[0] == '❗ <b>Счёт Azure не читается — цифр нет</b>' and 'Потрачено' not in o
+    assert o.split('\n')[1] == 'У сторожа нет прав на счёт. Чинит директор.' and '403' not in o and 'расходы не читаются' not in o   # код — только в «Подробнее»
+    assert '❔ GPT — нет данных' in o.split('\n') and '0,00' not in o and ' 0 ' not in o
+    b.obrabotat(cb('sv_inf:3', n=2))
+    assert 'Счёт Azure не прочитан: расходы не читаются (код 403)' in ekran(mir)
 
 
 def test_resursy_ne_chitayutsya_sozdan_neizvestno_znachok_vopros(tmp_path):
@@ -4013,7 +4029,7 @@ def test_resursy_ne_chitayutsya_sozdan_neizvestno_znachok_vopros(tmp_path):
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
-    assert o.split('\n')[0] == '❗ <b>Список ресурсов Azure не читается — что включено, не знаю</b>' and '⚪' not in o and '❔ Видеокарты' in o
+    assert o.split('\n')[0] == '❗ <b>Не вижу, что включено в Azure — цифры из счёта</b>' and '⚪' not in o and '❔ Видеокарты' in o
 
 
 def test_tolko_chtenie_v_azure_sekret_ne_pechataetsya(tmp_path):
@@ -4032,8 +4048,10 @@ def test_servisy_net_klyucha_i_net_fajla_porogov(tmp_path):
     b, _ = bot(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
-    assert 'ключа у сторожа нет' in o and 'Потрачено' not in o and not [1 for m, u, _ in mir.vyzovy if 'CostManagement' in u or 'ResourceGraph' in u]
-    assert o.split('\n')[0].startswith('❗')
+    assert o.split('\n')[0] == '❗ <b>У сторожа нет ключа Azure — цифр нет</b>' and 'Потрачено' not in o and 'ключа у сторожа нет' not in o
+    assert not [1 for m, u, _ in mir.vyzovy if 'CostManagement' in u or 'ResourceGraph' in u]
+    assert ekran_knopki(mir)[0] == [{'text': B.KNOPKA, 'callback_data': 'klyuch'}] and SE.KNOPKA_KLYUCH == B.KNOPKA     # кнопка первой, во всю ширину
+    assert o.split('\n').count('') == 1 and o.split('\n')[-1] == 'ср 23.12 12:00'                                       # без лишних пустых строк и без курсива
 
 
 def test_kurs_gbp_neobyazatelnyj_kluch_porogov_sovmestim_s_prezhnim_failom():
@@ -4093,3 +4111,108 @@ def test_den_i_znachki_formaty_schemy():
     assert SE.shkala(71) == '▓▓▓▓▓▓▓░░░' and SE.shkala(None) == '░' * 10 and SE.shkala(250) == '▓' * 10
     assert SE.sklon(1, ('сервис', 'сервиса', 'сервисов')) == '1 сервис' and SE.sklon(3, ('сервис', 'сервиса', 'сервисов')) == '3 сервиса'
     assert SE.sklon(11, ('сервис', 'сервиса', 'сервисов')) == '11 сервисов'
+
+
+# ── правки d1 кругов 1–2 (24.12): суммы, «за 24 часа», месяц не меньше суток, «удалены»/«пока нет», ❔, склонение ──────────────────────────────────────
+@pytest.mark.parametrize('x, ozhid', [(179.0, '179'), (1821.0, '1 821'), (9.999, '10'), (10.4, '10'), (99.5, '100'), (3.0, '3'), (0.8, '0,80'), (3.4, '3,40'),
+                                      (0.004, 'меньше 0,01'), (0.0, 'меньше 0,01'), (None, 'нет данных'), (1996.6, '1 997')])
+def test_kr_summy_ot_10_celym_menshe_10_s_kopejkami_tolko_esli_est(x, ozhid):
+    assert SE.kr(x) == ozhid
+    assert SE.den(3.0) == '3,00' and SE.den(1996.6) == '1 996,60'                                  # «Подробнее» и старые места — с копейками, как было
+
+
+def test_mesyac_gpt_ne_menshe_sutok_schet_otstaet(tmp_path):
+    """Счёт Azure опаздывает: месяц GPT = большее из «счёт за месяц» и «счёт до вчера + счётчик за 24 часа»; на ту же разницу растёт итог (d1, круг 1 п. 5)."""
+    mir = mir_servisy(cost_otvet=cost_otvet((2.0, '20261215', 'Azure OpenAI', 'gpt-6-luna Input Tokens'), (3.0, '20261222', 'Azure OpenAI', 'x')))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    o = ekran(mir).split('\n')
+    # счёт до вчера = 2 (вчерашние 3 долл. в нём уже есть и в «до вчера» не входят), счётчик 11 → 13; месяц по счёту 5 < 13
+    assert any(s.startswith('✅ GPT — <b>13</b>') for s in o), o
+    summa, potracheno = chisla_v_spiske(ekran(mir))
+    assert abs(summa - potracheno) < 0.011 and potracheno >= 11                                    # месяц ≥ 24 часа, сумма строк равна итогу
+    mir2 = mir_servisy(cost_otvet=cost_otvet((50.0, '20261215', 'Azure OpenAI', 'gpt-6-luna Input Tokens')))
+    (tmp_path / 'b').mkdir()
+    b2, _ = bot_servisy(tmp_path / 'b', mir2)
+    b2.obrabotat(upd('/servisy'))
+    assert any(s.startswith('✅ GPT — <b>61</b>') for s in ekran(mir2).split('\n'))              # 50 + 11: счёт тоже не больше, чем «до вчера + 24 часа»
+
+
+def test_karta_videokarty_udaleny_bez_nuzhnykh_strok_i_processor_odna_mashina(tmp_path):
+    mir = mir_servisy()
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(cb('sv:1'))
+    k = ekran(mir).split('\n')
+    assert k[0].startswith('⚪ <b>Видеокарты') or k[0].startswith('✅ <b>Видеокарты') or k[0].startswith('⚠️ <b>Видеокарты'), k
+    assert 'Удалены — больше не тратят' in k and 'Сейчас: нет данных' not in k and not any('Сейчас не создан' in s for s in k)
+    b.obrabotat(cb('sv:2', n=2))
+    k = ekran(mir).split('\n')
+    assert 'Сейчас работает 1 машина' in k                                                          # склонение: 1 машина, не «1 машин»
+    assert k.count('') == 2 and k[-2] == '' and k[-1] == 'ср 23.12 12:00'                         # одна пустая строка перед временем и одна после шкалы
+
+
+def test_sklon_mashin():
+    assert [SE.sklon(n, SE.EDINICY[2]) for n in (1, 2, 5, 11, 21)] == ['1 машина', '2 машины', '5 машин', '11 машин', '21 машина']
+
+
+def test_znachok_tolko_po_cifre_net_cifry_vopros(tmp_path):
+    mir = mir_servisy(cost_otvet=cost_otvet((12.0, '20261215', 'Azure OpenAI', 'gpt')))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    o = ekran(mir).split('\n')
+    assert not any(s.startswith('✅') and 'нет данных' in s for s in o)
+    knopki = [k['text'] for r in ekran_knopki(mir) for k in r]
+    assert '❔ Процессор' in knopki and not [k for k in knopki if k.startswith('✅') and k != '✅ GPT']      # у Процессора цифры нет — вопрос на кнопке, не галочка
+    mir2 = mir_servisy(cost_otvet=(403, {'error': {'code': 'AuthorizationFailed'}}))
+    (tmp_path / 'b').mkdir()
+    b2, _ = bot_servisy(tmp_path / 'b', mir2)
+    b2.obrabotat(upd('/servisy'))
+    assert not any(k['text'].startswith('✅') for r in ekran_knopki(mir2) for k in r)             # ни одной зелёной галочки без цифры
+    b2.obrabotat(cb('sv:2', n=2))
+    k = ekran(mir2).split('\n')
+    assert k[0].startswith('❔ <b>Процессор') and not k[0].startswith('✅')
+
+
+def test_karta_neizvestnogo_rashoda_bez_povtorov(tmp_path):
+    mir = mir_servisy(cost_otvet=cost_otvet((12.0, '20261215', 'Azure OpenAI', 'gpt')))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(cb('sv:2'))
+    k = ekran(mir).split('\n')
+    assert k[0] == '❔ <b>Процессор: расход ещё не пришёл</b>' and k[1] == 'лимит 80 долл. за декабрь · счёт Azure опаздывает до суток'
+    assert 'Сейчас работает 1 машина' in k and sum('расход ещё не пришёл' in s for s in k) == 1 and 'Сейчас: нет данных' not in k
+
+
+def test_gpt_karta_blizko_potracheno_ostalos_pod_trevogoj_i_za_24_chasa_vezde(tmp_path):
+    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)})            # 17 из 20
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(cb('sv:3'))
+    o = ekran(mir)
+    k = o.split('\n')
+    assert k[0] == '⚠️ <b>GPT за 24 часа: осталось 3 из 20</b>' and k[1] == '<b>потрачено 29 · осталось 421</b>'
+    assert 'Сегодня' not in o and 'сегодня' not in o                                                 # везде «за 24 часа»: строка, карточка, тревога, «Подробнее»
+    b.obrabotat(cb('sv_inf:3', n=2))
+    assert 'Сегодня' not in ekran(mir) and 'сегодня' not in ekran(mir)
+
+
+def test_proverka_ne_gasit_kartochku_gpt_bez_schetchika_i_ne_obeshchaet_chego_net(tmp_path):
+    mir = mir_servisy(metriki_kod=403)
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    o = ekran(mir)
+    assert o.split('\n')[0].startswith('❗ <b>GPT: суточный лимит сейчас не проверяю') and 'Потрачено' in o       # цифры месяца остаются, а слепота названа первой строкой
+    assert 'Директор уже знает' not in o                                                              # обещаем только то, что сторож делает: «Чинит директор»
+
+
+@pytest.mark.parametrize('kod, ozhid', [(403, 'У сторожа нет прав на счёт. Чинит директор.'), (401, 'У сторожа нет прав на счёт. Чинит директор.'),
+                                        (429, 'Azure просит подождать — счёт прочитаю позже.'), (503, 'Azure сейчас не отвечает — счёт прочитаю позже.'),
+                                        (418, None)])
+def test_schet_ne_chitaetsya_prostymi_slovami_bez_kodov_na_ekrane(tmp_path, kod, ozhid):
+    mir = mir_servisy(cost_otvet=(kod, {'error': {'code': 'X'}}))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    s = ekran(mir).split('\n')
+    assert s[0] == '❗ <b>Счёт Azure не читается — цифр нет</b>'
+    assert (s[1] == ozhid) if ozhid else (s[1] == '')                                                 # неизвестный код — без выдуманной причины и без номера
+    assert str(kod) not in ekran(mir) and 'код' not in ekran(mir)                                     # номер — только в «Подробнее» и журнале
+    b.obrabotat(cb('sv_inf:2', n=2))
+    assert f'(код {kod})' in ekran(mir)
