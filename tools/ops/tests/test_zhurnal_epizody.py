@@ -1459,6 +1459,7 @@ def test_пинок_со_словом_владельца_даёт_команду
     h.shag(m(6), vhod=vhod([dict(klyuch="common/tg-remlab/5209", vozrast_min=6, nachalo="голос")]))
     assert len(h.sent) == 1 and E.NZ_PODSKAZKA in h.sent[0]
     assert "tools/direktor/bin/zadacha ne-zadacha" in h.sent[0] and "--tg <машина>/<бот>/<N>/0" in h.sent[0]
+    assert "privyazat.sh <Z>" in h.sent[0] and "zadacha privyazat <Z>" in h.sent[0] and "--ver <ver" in h.sent[0] and "ne-zadacha.sh <N" in h.sent[0]
     # пинок без «входа» команды НЕ-ЗАДАЧА не несёт
     h.D("novaya", "Z9", m(7), tekst="проба")
     h.shag(m(30))

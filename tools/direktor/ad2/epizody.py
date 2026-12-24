@@ -333,7 +333,8 @@ def kvit(c, ep_id, vid, arg, now, proverit_ushlo=None):
 KVIT_PODSKAZKA = 'python3 tools/direktor/bin/zadacha kvit <E…> dal <поручение>|zhdat <UTC>|zakryt --dt @~/.local/state/remlab/direktor.klyuch'
 
 
-NZ_PODSKAZKA = 'python3 tools/direktor/bin/zadacha ne-zadacha --id nz-<N> --tg <машина>/<бот>/<N>/0 --dt @~/.local/state/remlab/direktor.klyuch «причина»'    # ревизия в ключе — 0 (сверка её не смотрит); пачкой: ~/remlab-logs/T-20261223-zhurnal-budilnik/ne-zadacha.sh
+NZ_PODSKAZKA = ('не задача: ~/remlab-logs/ne-zadacha.sh <N,N…> «причина от 10 знаков» (вручную: python3 tools/direktor/bin/zadacha ne-zadacha --id nz-<N> --tg <машина>/<бот>/<N>/0 --dt @~/.local/state/remlab/direktor.klyuch «причина»); '
+                'задача: ~/remlab-logs/privyazat.sh <Z> <N,N…> — версию берёт сама (вручную: … zadacha privyazat <Z> --id pv-<Z>-<N> --tg <машина>/<бот>/<N>/0 --ver <ver из: … zadacha sostoyanie <Z>> --dt @…klyuch)')    # ревизия в ключе — 0 (сверка её не смотрит)
 
 
 def voskl(ep, now):
@@ -443,7 +444,7 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
                + f', открыто всего {len(otkr)}: ' + ' | '.join(stroki_gruppy(k_otpravke, now)))
         msg += ' · квитанция: ' + KVIT_PODSKAZKA
         if any(e['vid'] == 'vhod' for e in k_otpravke):
-            msg += ' · слово владельца без задачи: ' + NZ_PODSKAZKA
+            msg += ' · слово владельца — ' + NZ_PODSKAZKA
         otchet['stroka'] = msg
         if rezh == 'ten':
             if ten_log:
