@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -39,7 +40,14 @@ ESC_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # `e2e/stend/zakryto.pk.ts` только на ПК. `e2e/smoke.spec.ts` здесь нет: он для старого сайта (лендинг, /calc, /rooms, /lab), а стенд
 # отдаёт Caddyfile нового прода «только /try» (Г1 красный 23.12: 5 из 6 smoke и /calc — 404 на любом выпуске).
 BRAUZER_MIN = 15
-FAJLY_BRAUZERA = ("playwright.stend.config.ts", "e2e/stend", "e2e/cookies-seen.json")
+FAJLY_BRAUZERA = ("playwright.stend.config.ts", "e2e/stend", "e2e/cookies-seen.json", "lib/metrika.ts")   # metrika: где Метрика есть по продукту (stranicy.stend.ts)
+# Я7 (директор 24.12, Г1 edb377b53): файлы стенда, которые исполняются и читаются из УСТАНОВЛЕННОЙ копии (/opt/remlab-test, root); выпуск app
+# их не ставит, ставит директор листом. Сверка sha256 с той же версией в распаковке выпуска: разошлись — красный «файлы Г1 в /opt не от
+# этой версии», а не тихий старый код (24.12: в /opt были файлы r6 при выпуске с другими). Юниты systemd и .md — не здесь (не код проверки).
+FAJLY_USTANOVKI = tuple(f"infra/test-env/{f}" for f in (
+    "g1_proverki.py", "g1-isklyucheniya.json", "zelenyj.py", "try_zelenyj.py", "test_env_update.py", "stend.sh", "compose.yml",
+    "render_caddyfile.py", "check-mount.sh", "egress-check.sh", "gen-cert.sh")) + ("playwright.stend.config.ts", "tools/apply-db-init.sh")
+BRAUZER_OTCHET = "brauzer.txt"     # полный вывод Playwright последнего прогона (ключ ссылки — ***), рядом со снимком прода: state/g1/
 # Я5 (приёмка r5): тип — format_type (vector(1536), enum по имени, а не «USER-DEFINED»); ограничения — pg_get_constraintdef
 # (PK, UNIQUE, CHECK, FK); последовательности; значения enum по порядку
 SQL_SHEMA = ("SELECT 'c|'||c.relname||'|'||a.attname||'|'||format_type(a.atttypid, a.atttypmod)||'|'||"
@@ -157,9 +165,31 @@ def raznica_shemy(zhivaya: list[str], svezhaya: list[str]) -> tuple[bool, str]:
     return False, (f"лишнее на стенде {len(lishnee)}: {kratko(lishnee)}; " if lishnee else "") + (f"нет на стенде {len(net)}: {kratko(net)}" if net else "")
 
 
+def sha256_fajla(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def sverit_ustanovku(ust: Path, rel: Path, fajly=FAJLY_USTANOVKI) -> tuple[bool, str]:
+    raznye, svereno = [], 0
+    for f in fajly:
+        v, u = Path(rel) / f, Path(ust) / f
+        if not v.is_file():
+            continue
+        svereno += 1
+        if not u.is_file() or sha256_fajla(u) != sha256_fajla(v):
+            raznye.append(f)
+    if raznye:
+        imena_ = ", ".join(raznye[:8]) + (f" и ещё {len(raznye) - 8}" if len(raznye) > 8 else "")
+        return False, f"файлы Г1 в /opt не от этой версии ({len(raznye)} из {svereno}): {imena_} — поставить из этой версии (лист Г1), потом --povtor-g1"
+    if not svereno:
+        return False, "не проверено: в выпуске нет файлов стенда для сверки"
+    return True, f"файлы стенда в /opt = эта версия ({svereno} по sha256)"
+
+
 class Proverki:
-    def __init__(self, env_dir: Path, rel: Path, sh, okr: dict, now=time.time, stend=None, iskl=None, ust=None):
+    def __init__(self, env_dir: Path, rel: Path, sh, okr: dict, now=time.time, stend=None, iskl=None, ust=None, fajly_ust=FAJLY_USTANOVKI):
         self.env_dir, self.rel, self.sh, self.okr, self.now = env_dir, rel, sh, okr, now
+        self.fajly_ust = tuple(fajly_ust)
         # Я3 (приёмка r5): код, который исполняется на хосте под пользователем стенда (у него ключ подписи), — из УСТАНОВЛЕННОЙ копии
         # (/opt/remlab-test, root): tools/apply-db-init.sh и playwright.stend.config.ts. Из выпуска — только db/init и спеки e2e.
         self.ust = Path(ust) if ust else HERE.parents[1]
@@ -228,6 +258,10 @@ class Proverki:
         except (OSError, subprocess.SubprocessError) as e:
             return False, f"не проверено: {type(e).__name__}"
 
+    def ustanovka(self) -> tuple[bool, str]:
+        """Я7: файлы стенда в установленной копии = эти же файлы версии под проверкой (sha256). Нет файла в выпуске (старый выпуск) — не сравнимо, пропуск."""
+        return sverit_ustanovku(self.ust, self.rel, self.fajly_ust)
+
     def brauzer(self) -> tuple[bool, str]:
         nm = self.okr.get("G1_NODE_MODULES", "")
         pw = Path(nm) / ".bin" / "playwright"
@@ -269,6 +303,11 @@ class Proverki:
         except OSError as e:
             return False, f"не проверено: {type(e).__name__}"
         hvost = ESC_RE.sub("", self._out(r)).replace(tok, "***")
+        try:                                                   # текст ошибки (чей хост, какой код) — в файл: в строку итога влезают лишь имена тестов
+            (self.env_dir / "state" / "g1").mkdir(parents=True, exist_ok=True)
+            (self.env_dir / "state" / "g1" / BRAUZER_OTCHET).write_text(hvost[-200_000:], encoding="utf-8")
+        except OSError:
+            pass
         itog = [s.strip() for s in hvost.splitlines() if re.search(r"\b\d+ (passed|failed|flaky|skipped|interrupted|did not run)\b", s)]
         upali = [s.strip() for s in hvost.splitlines() if re.match(r"\s*\d+\) ", s)]
         chislo = {k: sum(int(m) for s in itog for m in re.findall(r"\b(\d+) " + k + r"\b", s))
@@ -281,7 +320,7 @@ class Proverki:
         return False, ("; ".join(upali[:4]) or " · ".join(itog) or "Playwright не дал итога")[:300]
 
     def vse(self) -> dict[str, tuple[bool, str]]:
-        return {"g1_env": self.sverka_env(), "g1_shema": self.shema(), "g1_brauzer": self.brauzer()}
+        return {"g1_ustanovka": self.ustanovka(), "g1_env": self.sverka_env(), "g1_shema": self.shema(), "g1_brauzer": self.brauzer()}
 
 
 def main(argv=None) -> int:
@@ -295,6 +334,10 @@ def main(argv=None) -> int:
         d["at"] = int(time.time())
         print(json.dumps(d, ensure_ascii=False, indent=1))
         return 0
+    if argv[:1] == ["ustanovka"] and len(argv) in (2, 3):         # лист директора: сверка /opt ↔ распаковка выпуска без sudo, без запуска проверок
+        ok, t = sverit_ustanovku(Path(argv[2]) if len(argv) == 3 else HERE.parents[1], Path(argv[1]))
+        print(("OK " if ok else "НЕТ ") + t)
+        return 0 if ok else 1
     print(__doc__)
     return 2
 

@@ -752,7 +752,7 @@ class Fake(U.Obnovlenie):
         self.mounted = True
         self.health = [good_health(SHA2)]
         self.apply_fail = None
-        self.g1 = {k: (True, "ok") for k in ("g1_env", "g1_shema", "g1_brauzer")}
+        self.g1 = {k: (True, "ok") for k in ("g1_ustanovka", "g1_env", "g1_shema", "g1_brauzer")}
         self.g1_zvan = 0
 
     def proverki_g1(self, rel):

@@ -2,6 +2,7 @@
 в `test_env_update.py`. Без docker и сети: поддельный sh. Запуск: `python -m pytest tools/ops/tests/test_g1_proverki.py -q -p no:cacheprovider`."""
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -120,6 +121,8 @@ def mir(tmp_path):
     iskl.write_text(json.dumps(ISKL))
     (rel / "playwright.stend.config.ts").write_text("// конфиг ВЫПУСКА — не исполняется")
     (rel / "e2e" / "stend").mkdir(parents=True)
+    (rel / "tools").mkdir()
+    (rel / "tools" / "apply-db-init.sh").write_text("# установленный")      # Я7: та же версия, что в /opt
     ust = tmp_path / "ust"                                         # Я3: установленная копия (/opt/remlab-test): исполняемое — отсюда
     (ust / "tools").mkdir(parents=True)
     (ust / "tools" / "apply-db-init.sh").write_text("# установленный")
@@ -134,13 +137,14 @@ def mir(tmp_path):
 def P(m, sh, **kw):
     kw.setdefault("iskl", m["iskl"])
     kw.setdefault("ust", m["ust"])
+    kw.setdefault("fajly_ust", ("tools/apply-db-init.sh",))
     return G.Proverki(m["env_dir"], m["rel"], sh, m["okr"], stend="/x/stend.sh", **kw)
 
 
 def test_vse_zelenye(mir):
     sh = Sh()
     r = P(mir, sh).vse()
-    assert set(r) == {"g1_env", "g1_shema", "g1_brauzer"} and all(ok for ok, _ in r.values()), r
+    assert set(r) == {"g1_ustanovka", "g1_env", "g1_shema", "g1_brauzer"} and all(ok for ok, _ in r.values()), r
     assert set(r) == set(Z.OBYAZATELNYE) - {"health", "versiya", "vitrina"}, "ворота требуют все проверки Г1"
 
 
@@ -272,7 +276,14 @@ def test_fajly_brauzera_est_i_bez_chuzhih_importov():
         assert (root / f).exists(), f
     for f in (root / "e2e" / "stend").glob("*.ts"):
         imp = [s for s in f.read_text().splitlines() if s.startswith("import ")]
-        assert all('"@playwright/test"' in s or '"node:' in s for s in imp), f"{f.name}: в выпуск попадают только эти файлы — локальных импортов нельзя"
+        for s in imp:
+            if '"@playwright/test"' in s or '"node:' in s:
+                continue
+            # локальный импорт — только файла, который сам едет в распаковку выпуска (FAJLY_BRAUZERA), иначе на стенде «Cannot find module»
+            m = re.search(r'from "(\.{1,2}/[^"]+)"', s)
+            cel = (f.parent / m.group(1)).resolve() if m else None
+            vezut = {(root / x).resolve() for x in G.FAJLY_BRAUZERA}
+            assert cel and any(cel.with_suffix(".ts") == v or v in cel.parents for v in vezut), f"{f.name}: {s} — этого файла в выпуске нет"
     cfg = (root / "playwright.stend.config.ts").read_text()
     assert "STEND_KUKA" in cfg and "e2e/cookies-seen.json" in cfg and "width: 375, height: 667" in cfg and "workers: 1" in cfg
     assert "e2e/cookies-seen.json" in G.FAJLY_BRAUZERA, "конфиг читает его из корня выпуска"
@@ -589,3 +600,84 @@ def test_vremennoe_taucloud_cherez_sverku_stenda(mir):
     assert ok and "ВРЕМЕННО допущено до 2026-12-31" in t, t
     ok, t = P(mir, sh, now=lambda: _utc("2027-01-02")).sverka_env()
     assert not ok and "TAUCLOUD_REAL_IP" in t and "срок временного исключения вышел" in t, t
+
+
+# ── Я7 (директор 24.12): файлы стенда в /opt — той же версии, что выпуск под проверкой ──
+
+def _dve_kopii(tmp_path, fajly):
+    ust, rel = tmp_path / "opt", tmp_path / "vypusk"
+    for f in fajly:
+        for d in (ust, rel):
+            (d / f).parent.mkdir(parents=True, exist_ok=True)
+            (d / f).write_text("версия " + f)
+    return ust, rel
+
+
+def test_ustanovka_sovpala(tmp_path):
+    ust, rel = _dve_kopii(tmp_path, G.FAJLY_USTANOVKI)
+    ok, t = G.sverit_ustanovku(ust, rel)
+    assert ok and f"({len(G.FAJLY_USTANOVKI)} по sha256)" in t, t
+
+
+@pytest.mark.parametrize("f", ["infra/test-env/g1_proverki.py", "infra/test-env/g1-isklyucheniya.json", "infra/test-env/zelenyj.py",
+                               "playwright.stend.config.ts", "tools/apply-db-init.sh"])
+def test_ustanovka_staryj_fajl_krasnyj(tmp_path, f):
+    ust, rel = _dve_kopii(tmp_path, G.FAJLY_USTANOVKI)
+    (ust / f).write_text("старая версия")                         # 24.12: в /opt были файлы r6, выпуск — с другими
+    ok, t = G.sverit_ustanovku(ust, rel)
+    assert not ok and "файлы Г1 в /opt не от этой версии (1 из" in t and f in t, t
+
+
+def test_ustanovka_net_v_opt_krasnyj_net_v_vypuske_propusk(tmp_path):
+    ust, rel = _dve_kopii(tmp_path, G.FAJLY_USTANOVKI)
+    (ust / "infra/test-env/stend.sh").unlink()
+    ok, t = G.sverit_ustanovku(ust, rel)
+    assert not ok and "infra/test-env/stend.sh" in t
+    ust, rel = _dve_kopii(tmp_path / "2", G.FAJLY_USTANOVKI)
+    (rel / "infra/test-env/try_zelenyj.py").unlink()             # старый выпуск без файла — сравнить не с чем, не красный
+    ok, t = G.sverit_ustanovku(ust, rel)
+    assert ok and f"({len(G.FAJLY_USTANOVKI) - 1} по sha256)" in t, t
+    ok, t = G.sverit_ustanovku(tmp_path / "pusto", tmp_path / "pusto2")
+    assert not ok and t.startswith("не проверено"), "нечего сверять — не зелёный"
+
+
+def test_ustanovka_spisok_vse_fajly_stenda():
+    """Новый исполняемый файл в infra/test-env не уходит мимо сверки: всё, кроме юнитов systemd и .md, — в FAJLY_USTANOVKI."""
+    koren = TE.parents[1]
+    est = {f"infra/test-env/{p.name}" for p in TE.iterdir() if p.is_file() and p.suffix not in (".service", ".timer", ".conf", ".md")}
+    assert est <= set(G.FAJLY_USTANOVKI), sorted(est - set(G.FAJLY_USTANOVKI))
+    assert all((koren / f).is_file() for f in G.FAJLY_USTANOVKI)
+
+
+def test_ustanovka_v_vorotah_obyazatelna(mir):
+    assert "g1_ustanovka" in Z.OBYAZATELNYE, "ворота не примут запись без сверки установки — старый g1_proverki в /opt её не даст"
+    (mir["ust"] / "tools" / "apply-db-init.sh").write_text("# старый")
+    r = P(mir, Sh()).vse()
+    assert r["g1_ustanovka"][0] is False and "tools/apply-db-init.sh" in r["g1_ustanovka"][1]
+
+
+def test_ustanovka_cli(tmp_path, capsys):
+    ust, rel = _dve_kopii(tmp_path, G.FAJLY_USTANOVKI)
+    assert G.main(["ustanovka", str(rel), str(ust)]) == 0 and capsys.readouterr().out.startswith("OK ")
+    (ust / "infra/test-env/compose.yml").write_text("x")
+    assert G.main(["ustanovka", str(rel), str(ust)]) == 1 and "compose.yml" in capsys.readouterr().out
+
+
+# ── отчёт браузера: текст ошибки сохраняется (24.12: в итоге были лишь имена тестов), ключ ссылки — *** ──
+
+def test_brauzer_otchet_v_fajl_bez_klyucha(mir):
+    out = f"  1) [pk] › e2e/stend/stranicy.stend.ts:10:7 › /privacy\n    Error: запросы на чужие хосты\n    + \"mc.yandex.ru\" rt_k={TOK}\n  1 failed\n"
+    ok, _ = P(mir, Sh(pw_out=out, pw_rc=1)).brauzer()
+    f = mir["env_dir"] / "state" / "g1" / G.BRAUZER_OTCHET
+    assert not ok and "mc.yandex.ru" in f.read_text() and TOK not in f.read_text() and "rt_k=***" in f.read_text()
+
+
+def test_brauzer_berjot_metriku_iz_vypuska():
+    """stranicy.stend.ts берёт noMetrikaPath из lib/metrika.ts — он едет в распаковку выпуска и сам ничего не импортирует."""
+    koren = TE.parents[1]
+    assert "lib/metrika.ts" in G.FAJLY_BRAUZERA
+    m = (koren / "lib" / "metrika.ts").read_text()
+    assert not [s for s in m.splitlines() if s.startswith("import ")], "metrika.ts копируется один — импортов быть не должно"
+    sp = (koren / "e2e" / "stend" / "stranicy.stend.ts").read_text()
+    assert 'from "../../lib/metrika"' in sp and "dopustimyj(kuda, h)" in sp and "METRIKA_HOST = /^mc\\.yandex\\.(ru|com)$/" in sp
+
