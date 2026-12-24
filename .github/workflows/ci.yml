@@ -322,6 +322,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+  pyright:
+    # pyright по изменённым .py воркера /try и конвейера (T-20261223-sup2-analiz, шаг 4 разбора sup2; Z122, владелец TG 5355) — МЯГКО: continue-on-error, находки — жёлтые `::warning`.
+    # Только изменённые строки и жёсткие правила (неизвестное имя, атрибут, вызов, индекс, повтор, possibly unbound); тесты и Optional* — нет (шум: замер 300 коммитов, pyright-plan.md).
+    # Файлы — tools/ops/pyright_changed.py (область, база как у ruff: base.sha PR или github.event.before). Красным — отдельным коммитом по журналу 07.01.2027 (PYRIGHT_BLOCK, не раньше).
+    # Маленький job без needs — параллельно gate. Откат — удалить job и 'pyright' из VSEGDA (tools/ops/tests/test_ci_changes.py) и из GRUPPY (test_ci_runs_on_var.py).
+    runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs; нет переменной — ubuntu-24.04, как было
+    continue-on-error: true
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 400   # база — предок в истории; глубже не нашлась — сравнение с прошлым коммитом (слабее, но не красный)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pyright-python   # pyright-python сам тянет Node и пакет pyright при первом запуске; с кэшем — без сети
+          key: pyright-1.1.414-${{ runner.os }}
+      - run: pip install pyright==1.1.414   # версия зафиксирована — как в замере (300 коммитов); сменить — пересчитать шум
+      # самопроверка на подставном pyright: находка только на изменённой строке и жёсткого правила, тесты/чужие папки не уходят в pyright, PYRIGHT_BLOCK, база, нет pyright — код 75
+      - run: python3 tools/ops/pyright_changed.py --selftest
+      - run: python3 tools/ops/pyright_changed.py
+        env:
+          PYRIGHT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+
   db-init:
     needs: changes
     if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)

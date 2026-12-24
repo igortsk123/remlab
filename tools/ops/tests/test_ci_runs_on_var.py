@@ -17,7 +17,7 @@ CI = os.path.join(ROOT, '.github', 'workflows', 'ci.yml')
 
 # переменная -> (job'ы группы, прежнее значение runs-on)
 GRUPPY = {
-    'RUNNER_GATE': (('changes', 'gate', 'plan-evidence', 'ruff'), 'ubuntu-24.04'),
+    'RUNNER_GATE': (('changes', 'gate', 'plan-evidence', 'ruff', 'pyright'), 'ubuntu-24.04'),
     'RUNNER_E2E': (('e2e',), 'ubuntu-24.04'),
     'RUNNER_DBINIT': (('db-init',), 'ubuntu-latest'),
     'RUNNER_TESTS': (('solver', 'scout-render', 'scout-orient', 'scout-selftest'), 'ubuntu-latest'),

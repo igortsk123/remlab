@@ -11,7 +11,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 CI = os.path.join(ROOT, '.github', 'workflows', 'ci.yml')
 SNIMOK = os.path.join(ROOT, 'tools', 'ops', 'ci-obyazatelnye.txt')
 STOP_JOBY = ['gate', 'e2e', 'db-init', 'solver', 'floorplan', 'scout-render', 'ops', 'scout-orient', 'scout-selftest', 'ruff']   # тестовые job: красный гасит запуск
-BEZ_STOP = ['changes', 'plan-evidence', 'draft-image', 'image', 'image-amd64', 'image-manifest']                              # решение/маяк/сборка образов: отмена посреди публикации опаснее
+BEZ_STOP = ['changes', 'plan-evidence', 'draft-image', 'image', 'image-amd64', 'image-manifest', 'pyright']                              # решение/маяк/сборка образов: отмена посреди публикации опаснее; pyright — мягкий (continue-on-error), красным не бывает (Z122)
 
 
 def _jobs():

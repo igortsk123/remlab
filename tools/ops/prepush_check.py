@@ -38,6 +38,7 @@ T-20261112-121; страж заморозки `tools/floorplan/etazhi/test_no_fr
 Fable 28.11): при любой правке, в порядке `ALWAYS`;
 не успела в потолок — стоп, как упавшая.
 Окружение — как у job: его `env:`, CI=true, GITHUB_ACTIONS=true, RUNNER_TEMP; `python` — venv scout, если есть.
+Код выхода проверки 75 (`NE_ZAPUSHCHEN`: нужного инструмента нет, напр. pyright в pyright_changed.py) — «НЕ ЗАПУЩЕНА», считается «не успел» (проверит CI), не зелёный (Z122).
 БЕЗ ЖИВОЙ БАЗЫ (урок 757, T-20261119-111): в CI нет контейнера `remlab-devdb`, а на DEV он есть — тест, который молча ходил
 в базу (`tools/scout/*.py: PSQL = ['docker','exec','-i','remlab-devdb','psql',…]`), был зелёным здесь и красным там (CI `scout-orient`
 37 мин, 19.11). Поэтому команды идут с `docker` из подмены в начале PATH: `docker exec …` → «No such container: remlab-devdb», код 1,
@@ -71,6 +72,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT_DEFAULT = os.path.abspath(os.path.join(HERE, '..', '..'))
 SLOW = re.compile(r'^(pnpm|npx|docker|pip|pip3|apt|apt-get|sudo)\b|playwright')
 RUNNERS = ('python', 'python3', 'node', 'bash', 'sh', 'diff')
+NE_ZAPUSHCHEN = 75     # код выхода проверки «нужного инструмента нет, проверка НЕ запускалась» (pyright_changed.py): считается «не успел» (проверит CI), а не «ok» и не стоп; у обязательных — FAIL
 # `python -m pytest <цели> <опции>` (T-20261127-175 / карта prepush): раньше такие шаги считались «медленными» и не выбирались вовсе — тест, упоминающий
 # изменённый файл (эталонный хеш файла правил спальни в services/planner-solver/tests), prepush не запускал, и CI main краснел (27.11, переименование
 # _meta → _about в tools/scout/rules/bedroom-composition.json). Теперь цели раскрываются в тестовые файлы, и берётся КАЖДЫЙ тест, который изменён или упоминает
@@ -1086,6 +1088,10 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
             p.communicate()
             return ('late', u)
         dur = time.time() - t
+        if p.returncode == NE_ZAPUSHCHEN:
+            with lock:
+                print(f"НЕ ЗАПУЩЕНА (нужного инструмента нет, код {NE_ZAPUSHCHEN}) — считается «не успел»: {u['cmd'].splitlines()[0][:100]}  ← {', '.join(u['why'])[:60]}\n     " + ' '.join((text or '').split())[:200], file=out, flush=True)
+            return ('late', u)
         pt = u.get('pytest')
         ok = p.returncode == 0 or bool(p.returncode == 5 and pt and not pt.get('nodeid') and bez_testov(root, pt['tests']))
         if not ok and no_nm and NET_MODULEJ.search(text or ''):
@@ -1619,6 +1625,14 @@ jobs:
     rc = run_units(select(units, ['tools/scout/slow.py'], root), root, 3, rt, py=sys.executable, out=buf)
     check(rc == 0 and 'не успел в 3 с' in buf.getvalue() and time.time() - t < 15,
           'потолок времени: долгую проверку обрываем, «не успел» — не стоп (её проверит CI)', (rc, buf.getvalue()))
+    buf = io.StringIO()      # Z122: код 75 — нужного инструмента нет (pyright_changed.py без pyright): «НЕ ЗАПУЩЕНА», считается «не успел», не «ok» и не стоп
+    u75 = {'job': 'x', 'cmd': "bash -c 'echo нет pyright; exit 75'", 'env': {}, 'paths': [], 'slow': False, 'why': ['pyright']}
+    rc = run_units([u75], root, 60, rt, py=sys.executable, out=buf)
+    check(rc == 0 and 'НЕ ЗАПУЩЕНА' in buf.getvalue() and 'нет pyright' in buf.getvalue() and 'не успел 1' in buf.getvalue() and 'ok  ' not in buf.getvalue(),
+          'код 75 проверки: «НЕ ЗАПУЩЕНА», в итоге «не успел 1» (не зелёная, не стоп)', (rc, buf.getvalue()))
+    buf = io.StringIO()
+    rc = run_units([dict(u75, always=True)], root, 60, rt, py=sys.executable, out=buf)
+    check(rc == 1 and 'НЕ ЗАПУЩЕНА' in buf.getvalue() and 'FAIL не успел' in buf.getvalue(), 'код 75 у обязательной («всегда») проверки — стоп, как «не успела»', (rc, buf.getvalue()))
     # шаги CI с живой базой (24.12: правка deploy-remote.sh → `bash tools/apply-db-init.sh` без PSQL_CMD → «FAIL … PSQL_CMD не задан», дыра prepush)
     nb = {k: v for k, v in os.environ.items() if k != BAZA_ENV}
     check(subprocess.run(['bash', os.path.join(root, 'tools/ops/db_init.sh')], env=nb, capture_output=True).returncode != 0,

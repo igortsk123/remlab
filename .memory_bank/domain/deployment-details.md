@@ -294,6 +294,12 @@ Claude и тысячи `playwright_*`. При квоте запись падае
   от base.sha PR / `github.event.before` (нет в истории — от прошлого коммита), файл целиком, красный блокирует; без формата и `--fix`.
   Скрипт `tools/ops/ruff_changed.sh` (`--selftest`); ruff 0.17.8, локально — `~/venvs/scout/bin/ruff`, нет ruff — код 2, не зелёный.
   Prepush зовёт его при правке самого скрипта. Старые находки (89 в 25 файлах) нетронутые файлы не красят — отдельная задача.
+- **pyright (24.12, Z122, владелец TG 5355, шаг 4 разбора sup2):** job `pyright` — МЯГКО (`continue-on-error`, находки жёлтым `::warning`), pyright 1.1.414 (зафиксирована, кэш
+  `~/.cache/pyright-python`), `pyrightconfig.json` (basic, py312, Optional* и missing imports выключены). Скрипт `tools/ops/pyright_changed.py` (`--selftest` на подставном pyright):
+  изменённые `.py` в `tools/floorplan`, `tools/scout/{konveyer,salad,clore}`, `tools/ops` без тестов; только изменённые строки и правила Undefined/Attribute/Call/Index/Redeclaration/PossiblyUnbound.
+  Замер 300 коммитов (`T-20261223-sup2-analiz/pyright-plan.md`): на файле целиком красных 156/174, на строках с жёсткими правилами — 17/174, настоящих ошибок 0 (шум: noqa, заглушки тестов, вывод типов);
+  всё дерево воркера — 9 мин, 3372 ошибки, целиком не гонять. Код 75 скрипта (нет pyright) — prepush: «НЕ ЗАПУЩЕНА», «не успел». **План: через 2 недели (07.01.2027) — журнал
+  предупреждений → красными `reportUndefinedVariable`/`reportCallIssue` (env `PYRIGHT_BLOCK`, убрать `continue-on-error`), если шум < 20 %.**
 - **«Как в CI» руками:** python в CI — 3.12 (`ci.yml`, job solver/floorplan/scout-render/ops — бывший planner, — scout-orient/scout-selftest), на DEV системный 3.14 (там `file://?v=` и
   forkserver ведут себя иначе) → `docker python:3.12-slim` под своим uid; новый питон-тест — в ЧИСТОМ venv 3.12 ровно с пакетами job
   (06.11 красный от opencv/pillow/pydantic/trimesh, которых в job нет; `trimesh.split` тянет scipy); env `CI=true GITHUB_ACTIONS=true

@@ -3,7 +3,7 @@ tier: 1
 topic: regression-net
 scope: Регресс-защита — тесты, CI, гардрейлы
 tier2: "../../docs/tech-spec-ts-stack.md"
-updated: 2026-12-23
+updated: 2026-12-24
 importance: high
 source: manual
 status: working
@@ -23,10 +23,10 @@ review_after: 2027-01-07
   правила — `tools/scout/catalog_rules.py`; на одноразовой БД — `tools/scout/tests/pipeline_chain_dbtest.py`.
 - **Стенд паритета комнат:** `tools/scout/parity_living.py --room living|bedroom|hall` — до/после правки общего конвейера
   на замороженных данных (`parity_guard.py`, `tools/scout/rules/parity-living.json`); код 3 — эталон старше данных.
-- **CI (`ci.yml`):** gate (postgres; memory-project-audit → селфтесты → typecheck → lint → test → build → e2e), plan-evidence, ruff, db-init,
+- **CI (`ci.yml`):** gate (postgres; memory-project-audit → селфтесты → typecheck → lint → test → build → e2e), plan-evidence, ruff, pyright, db-init,
   solver/floorplan/scout-render/ops (был planner), draft-image, scout-orient, scout-selftest; `memory-audit.yml`; аудиты — `warn` (`_kit/gate-mode.txt`), `rules-lint` — блок всегда. Статус main —
   `tools/ops/ci-status.sh`; перед пушем — хук `tools/ops/prepush-check.sh`; пачка веток —
-  `tools/ops/merge-queue.sh` (ADR-0406); Tier 2 — `domain/deployment-details.md` § CI.
+  `tools/ops/merge-queue.sh` (ADR-0406); Tier 2 — `deployment-details.md` § CI.
 - **Observability:** трейс LLM (`lib/trace/`); health (`lib/health.ts:dbCheck`) + `infra/server/health-watch.sh`.
 - **Конвейер и надписи (ADR-0407):** реестр `tools/ops/conveyor-manifest.yml` + `tools/ops/conveyor_check.py`, хук
   `tools/hooks/guard_conveyor.py`, разрешение `tools/ops/conveyor_permit.py`, линт ID `conveyor_ids.py` (блок с 20.11);
