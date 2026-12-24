@@ -2,12 +2,12 @@
 
 // «Админ → Все загрузки» (макет T-20261223-lk-dizajn, кадры 5 и 5б): счётчики, поиск по номеру или IP, фильтры, таблица на ПК и карточки на телефоне,
 // страницы по 20, «Выгрузить в Excel». Состояния: первая загрузка, ошибка с «Повторить», «Загрузок пока нет», «Ничего не найдено» со сбросом, список.
-// «Открыть» (карточка загрузки) появится вместе с карточкой — страница передаст `hrefFor`.
+// «Открыть» (карточка загрузки) — страница передаёт `cardBase` (адрес карточки без номера; функции в клиентский компонент передавать нельзя).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
-import { Badge, BadgeWithDot } from "@/components/base/badges/badges";
+import { Badge } from "@/components/base/badges/badges";
 import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
 import { Input } from "@/components/base/input/input";
 import { NativeSelect } from "@/components/base/select/select-native";
@@ -16,25 +16,13 @@ import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components
 import { Table, TableCard } from "@/components/application/table/table";
 import type { UploadItem, UploadsResult } from "@/lib/admin/uploads";
 import { num } from "@/lib/admin/partners-view";
-import { ACTIVATION_LABEL, DEFAULT_QUERY, PERIOD_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type Activation, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
-
-type Color = "success" | "warning" | "error" | "gray";
-const STATUS_COLOR: Record<UploadStatus, Color> = { done: "success", running: "warning", queued: "gray", failed: "error", cancelled: "gray", expired: "warning" };
-const ACT_COLOR: Record<Activation, Color> = { yes: "success", no: "gray", open: "gray" };
+import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
+import { ACTIVATION_LABEL, DEFAULT_QUERY, PERIOD_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
 
 const STATUS_OPTIONS = [{ label: "Все статусы", value: "all" }, ...(Object.keys(STATUS_LABEL) as UploadStatus[]).map((v) => ({ label: STATUS_LABEL[v], value: v }))];
 const PERIOD_OPTIONS = (Object.keys(PERIOD_LABEL) as (keyof typeof PERIOD_LABEL)[]).map((v) => ({ label: PERIOD_LABEL[v], value: v }));
 
-const dash = (v: string | null): string => v ?? "—";
 const partnerOf = (u: UploadItem): string => u.partnerName ?? "Свободная проба";
-
-function Pill({ color, children }: { color: Color; children: string }) {
-  return (
-    <BadgeWithDot type="pill-color" size="sm" color={color}>
-      {children}
-    </BadgeWithDot>
-  );
-}
 
 function Activated({ u }: { u: UploadItem }) {
   return (
@@ -57,9 +45,10 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
 
 const share = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)} %` : "0 %");
 
-type Props = { hrefFor?: (u: UploadItem) => string };
+type Props = { cardBase?: string };
 
-export function UploadsView({ hrefFor }: Props) {
+export function UploadsView({ cardBase }: Props) {
+  const hrefFor = cardBase ? (u: UploadItem): string => `${cardBase}${u.id}` : undefined;
   const [query, setQuery] = useState<UploadsQuery>(DEFAULT_QUERY);
   const [text, setText] = useState("");
   const [data, setData] = useState<UploadsResult | null>(null);

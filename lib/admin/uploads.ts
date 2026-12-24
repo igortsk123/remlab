@@ -44,8 +44,8 @@ const SINCE: Record<UploadsQuery["period"], SQL | null> = {
   "30d": sql`(now() - interval '30 days')`,
   all: null,
 };
-const iso = (c: SQL) => sql`to_char(${c} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
-const ACTIVATED_AT = sql`(select min(r.created_at) from trial_rebuilds r where r.job_id = j.id and r.kind = 'edit' and r.progress @> '{"confirm": true}'::jsonb)`;
+export const iso = (c: SQL) => sql`to_char(${c} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
+export const ACTIVATED_AT = sql`(select min(r.created_at) from trial_rebuilds r where r.job_id = j.id and r.kind = 'edit' and r.progress @> '{"confirm": true}'::jsonb)`;
 
 async function where(q: UploadsQuery): Promise<SQL> {
   const c: SQL[] = [];

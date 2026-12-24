@@ -1,0 +1,267 @@
+"use client";
+
+// «Админ → карточка загрузки» (макет T-20261223-lk-dizajn, кадры 6 и 6б): ссылки (ключ агента — только по кнопке «Показать»), откуда и когда загружено,
+// подтверждение, путь задания, журнал просмотров этой загрузки. Состояния: первая загрузка, ошибка с «Повторить», «нет такой загрузки», карточка.
+// Кнопки «Показать» и «Копировать» пишут себя в журнал просмотров (сервер: показ; браузер сообщает о копировании и открытии).
+
+import { useCallback, useEffect, useState } from "react";
+import { ChevronLeft } from "@untitledui/icons";
+import { Button } from "@/components/base/buttons/button";
+import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
+import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
+import { ACTIVATION_LABEL, STATUS_LABEL, fmtDateTime } from "@/lib/admin/uploads-view";
+import { VIEW_LABEL, daysLeftLabel, fmtDate, type CardData, type ClientEvent } from "@/lib/admin/card-view";
+
+const MASK = "••••••••••••";
+const bare = (url: string): string => url.replace(/^https?:\/\//, "");
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-1.5 text-sm">
+      <dt className="text-tertiary">{label}</dt>
+      <dd className="min-w-0 break-words text-right font-medium text-primary">{children}</dd>
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="card flex flex-col gap-3">
+      <div role="heading" aria-level={2} className="text-md font-semibold text-primary">{title}</div>
+      {children}
+    </section>
+  );
+}
+
+function LinkBox({ label, value, children }: { label: string; value: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-lg bg-secondary px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-xs font-medium text-tertiary">{label}</p>
+        <p className="break-all font-mono text-sm text-primary">{value}</p>
+      </div>
+      {children && <div className="flex shrink-0 gap-2">{children}</div>}
+    </div>
+  );
+}
+
+const copy = async (text: string): Promise<boolean> => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; backHref?: string }) {
+  const [card, setCard] = useState<CardData | null>(null);
+  const [state, setState] = useState<"load" | "error" | "none" | "ok">("load");
+  const [agentUrl, setAgentUrl] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setState("load");
+    try {
+      const r = await fetch(`/api/admin/uploads/${encodeURIComponent(id)}`, { cache: "no-store" });
+      if (r.status === 404) return setState("none");
+      if (!r.ok) throw new Error(String(r.status));
+      setCard((await r.json()) as CardData);
+      setState("ok");
+    } catch {
+      setState("error");
+    }
+  }, [id]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const note = (action: ClientEvent) => {
+    void fetch(`/api/admin/uploads/${encodeURIComponent(id)}/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) })
+      .then(() => load())
+      .catch(() => undefined);
+  };
+
+  const show = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await fetch(`/api/admin/uploads/${encodeURIComponent(id)}/link`, { method: "POST", cache: "no-store" });
+      const j = (await r.json().catch(() => ({}))) as { agentUrl?: string; error?: string };
+      if (r.ok && j.agentUrl) {
+        setAgentUrl(j.agentUrl);
+        await load();
+      } else {
+        setMsg(
+          j.error === "not_saved" ? "Ссылка агента не сохранялась." : j.error === "gone" ? "Срок тура вышел — ссылки больше нет." : j.error === "no_secret" ? "На сайте не включён ключ шифра — показать нельзя." : "Не получилось показать ссылку. Попробуйте ещё раз.",
+        );
+      }
+    } catch {
+      setMsg("Не получилось показать ссылку. Попробуйте ещё раз.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyAgent = async () => {
+    if (!agentUrl) return;
+    setMsg((await copy(agentUrl)) ? "Ссылка агента скопирована." : "Не получилось скопировать — выделите ссылку вручную.");
+    note("copy_agent");
+  };
+  const copyBuyer = async () => {
+    if (!card?.buyerUrl) return;
+    setMsg((await copy(card.buyerUrl)) ? "Ссылка покупателя скопирована." : "Не получилось скопировать — выделите ссылку вручную.");
+    note("copy_buyer");
+  };
+
+  const back = (
+    <Button size="sm" color="link-color" iconLeading={ChevronLeft} href={backHref}>
+      Все загрузки
+    </Button>
+  );
+
+  if (state === "load" && !card) {
+    return (
+      <div className="flex flex-col gap-6">
+        {back}
+        <div className="flex justify-center py-16"><LoadingIndicator type="line-spinner" size="md" label="Открываем карточку…" /></div>
+      </div>
+    );
+  }
+  if (state === "none") {
+    return (
+      <div className="flex flex-col gap-6">
+        {back}
+        <div className="card flex flex-col items-start gap-3">
+          <p className="text-md font-semibold text-primary">Такой загрузки нет</p>
+          <p className="text-sm text-tertiary">Возможно, номер набран с ошибкой. Вернитесь к списку и найдите её по номеру или IP.</p>
+        </div>
+      </div>
+    );
+  }
+  if (state === "error" && !card) {
+    return (
+      <div className="flex flex-col gap-6">
+        {back}
+        <div role="alert" className="card flex flex-col items-start gap-3">
+          <p className="text-md font-semibold text-primary">Не получилось открыть карточку</p>
+          <p className="text-sm text-tertiary">Проверьте соединение и попробуйте ещё раз.</p>
+          <Button size="md" color="secondary" onPress={() => void load()}>Повторить</Button>
+        </div>
+      </div>
+    );
+  }
+  if (!card) return null;
+
+  const c = card;
+  const sub = [fmtDateTime(c.createdAt), c.partnerRef ? `объявление ${c.partnerRef}` : null].filter(Boolean).join(" · ");
+  const left = daysLeftLabel(c.daysLeft);
+  const buyerShown = c.buyerUrl ? bare(c.buyerUrl) : null;
+  const agentMasked = c.agentLink === "saved" ? `${bare(c.origin)}/try/${c.id}?k=${MASK}` : null;
+
+  return (
+    <div className="flex flex-col gap-6">
+      {back}
+      <div className="flex flex-col gap-1 border-b border-secondary pb-5">
+        <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Загрузка {c.short}</div>
+        <p className="text-sm text-tertiary">{sub}</p>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Pill color={STATUS_COLOR[c.status]}>{STATUS_LABEL[c.status]}</Pill>
+        <Pill color={ACT_COLOR[c.activation]}>{ACTIVATION_LABEL[c.activation]}</Pill>
+      </div>
+
+      {state === "error" && (
+        <p role="alert" className="note">
+          Не удалось обновить карточку. <button type="button" className="font-semibold underline" onClick={() => void load()}>Повторить</button>
+        </p>
+      )}
+      {msg && <p role="status" className="note">{msg}</p>}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+        <div className="flex flex-col gap-6">
+          <Section title="Ссылки">
+            {c.agentLink === "saved" && (
+              <>
+                <LinkBox label="Ссылка агента (с ключом правки)" value={agentUrl ? bare(agentUrl) : agentMasked}>
+                  {agentUrl ? (
+                    <Button size="sm" color="secondary" onPress={() => void copyAgent()}>Копировать</Button>
+                  ) : c.keysReadable ? (
+                    <Button size="sm" color="secondary" isLoading={busy} onPress={() => void show()}>Показать</Button>
+                  ) : null}
+                </LinkBox>
+                <p className="text-xs text-tertiary">
+                  {c.keysReadable ? "Показ ссылки запишется в журнал просмотров." : "На сайте не включён ключ шифра: ссылку с ключом показать нельзя."}
+                </p>
+              </>
+            )}
+            {c.agentLink === "not_saved" && (
+              <LinkBox label="Ссылка агента (с ключом правки)" value="Не сохранялась — задание создано до 23.12" />
+            )}
+            {c.agentLink === "open" && <LinkBox label="Ссылка агента" value="Нет — у этого задания ключа правки нет, тур открыт по номеру" />}
+            {c.agentLink === "gone" && <LinkBox label="Ссылка агента" value="Срок тура вышел — ссылки больше нет" />}
+            {c.buyerUrl && buyerShown && (
+              <LinkBox label="Ссылка покупателя" value={buyerShown}>
+                <Button size="sm" color="secondary" href={c.buyerUrl} target="_blank" rel="noopener noreferrer" onPress={() => note("open_buyer")}>Открыть</Button>
+                <Button size="sm" color="secondary" onPress={() => void copyBuyer()}>Копировать</Button>
+              </LinkBox>
+            )}
+          </Section>
+
+          <Section title="Загрузка">
+            <dl className="divide-y divide-secondary">
+              <Row label="Дата и время">{fmtDateTime(c.createdAt)}</Row>
+              <Row label="Партнёр">{c.partnerName ?? "Свободная проба"}</Row>
+              {c.partnerRef && <Row label="Объявление">{c.partnerRef}</Row>}
+              <Row label="IP загрузки">{dash(c.uploadIp)}</Row>
+              <Row label="Браузер">{dash(c.browser)}</Row>
+              <Row label="Тур действует до">{c.expiresAt ? `${fmtDate(c.expiresAt)}${left ? ` · ${left}` : ""}` : "—"}</Row>
+              <Row label="Адрес и браузер хранятся до">{c.accessUntil ? fmtDate(c.accessUntil) : "—"}</Row>
+            </dl>
+          </Section>
+
+          <Section title="Подтверждение">
+            <dl className="divide-y divide-secondary">
+              <Row label="Активирована">{c.activation === "yes" ? "Да" : c.activation === "open" ? "Не требуется" : "Нет"}</Row>
+              <Row label="Когда">{c.activation === "yes" && c.confirmAt ? fmtDateTime(c.confirmAt) : "—"}</Row>
+              <Row label="IP подтверждения">{dash(c.confirmIp)}</Row>
+              <Row label="Браузер">{dash(c.confirmBrowser)}</Row>
+            </dl>
+          </Section>
+        </div>
+
+        <div className="flex flex-col gap-6">
+          <Section title="Путь задания">
+            <ol className="flex flex-col gap-3">
+              {c.steps.map((s) => (
+                <li key={s.label} className="flex items-center gap-3 text-sm text-primary">
+                  <span aria-hidden className={`size-2.5 shrink-0 rounded-full ${s.tone === "ok" ? "bg-success-solid" : s.tone === "bad" ? "bg-error-solid" : "bg-quaternary"}`} />
+                  <span>{s.label} · {new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }).format(new Date(s.at))}</span>
+                </li>
+              ))}
+            </ol>
+          </Section>
+
+          <Section title="Журнал просмотров">
+            <p className="text-sm text-tertiary">Кто и когда смотрел ссылки и ключи этой загрузки.</p>
+            {c.views.length === 0 ? (
+              <p className="text-sm text-tertiary">Записей пока нет.</p>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {c.views.slice(0, 8).map((v, i) => (
+                  <li key={`${v.at}-${i}`} className="flex flex-col">
+                    <span className="text-sm font-semibold text-primary">Владелец · {VIEW_LABEL[v.action].charAt(0).toLowerCase() + VIEW_LABEL[v.action].slice(1)}</span>
+                    <span className="text-xs text-tertiary">{fmtDateTime(v.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Button size="sm" color="link-color" href="/admin/journal">Весь журнал</Button>
+          </Section>
+        </div>
+      </div>
+    </div>
+  );
+}
