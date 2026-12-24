@@ -87,6 +87,30 @@ def test_правка_закрытого_слова_требует_одного_
     assert sv['ne_razobrano'] == [] and sv['zakryt'] == [('common/tg-remlab/5159/1', 'задача Z2')]                       # ровно один новый разбор — строка закрывается им
 
 
+def test_закрытие_старой_редакции_правку_не_закрывает_и_повтор_старой_команды_тоже(tmp_path):
+    km = dict(smeshenie=0, rows={})
+    VR.sloit(km, stroka(msg(1, '2026-12-23T21:00:00Z')) + stroka(msg(1, '2026-12-24T09:00:00Z', 'правка', rev=1)) + stroka(dict(zk(1, '2026-12-24T09:05:00Z', 'задача Z1'), rev=0)))
+    revs = km['rows'][f'{BOT}|1']['revs']
+    assert [(r['rev'], r['adres']) for r in revs] == [(0, 'задача Z1'), (1, None)]            # директор видел редакцию 0 — правка осталась открытой
+    VR.sloit(km, stroka(dict(zk(1, '2026-12-24T09:10:00Z', 'задача Z1'), rev=0)))              # повтор старой команды
+    assert revs[1]['adres'] is None
+    VR.sloit(km, stroka(dict(zk(1, '2026-12-24T09:20:00Z', 'задача Z2'), rev=1)))
+    assert revs[1]['adres'] == 'задача Z2' and revs[0]['adres'] == 'задача Z1'
+    VR.sloit(km, stroka(zk(1, '2026-12-24T09:30:00Z', 'разобрано старой командой')))          # закрытие без rev (старая команда) — по-прежнему последней
+    assert revs[1]['adres'] == 'разобрано старой командой'
+    VR.sloit(km, stroka(dict(zk(1, '2026-12-24T09:40:00Z', 'х'), rev=7)))                      # такой редакции нет — ничего не закрывается
+    assert revs[1]['adres'] == 'разобрано старой командой'
+
+
+def test_привязка_Z_убирает_слово_из_списка_разобрано(tmp_path):
+    s = Set(common=[msg(10, '2026-12-23T21:00:00Z'), zk(10, '2026-12-24T01:00:00Z', 'разобрано, ушло в Z7')])
+    st = sost(tmp_path / 'a', ('novaya', dict(Z='Z7', id='a', ver=0, tekst='задача А', tg='common/tg-remlab/99/0')))
+    assert [x['klyuch'] for x in VR.sverka(st, prochitat(s)[2], S_TS, NOW)['razobrano_spisok']] == ['common/tg-remlab/10']
+    st = sost(tmp_path / 'b', ('novaya', dict(Z='Z7', id='a', ver=0, tekst='задача А', tg='common/tg-remlab/10/0')))
+    sv = VR.sverka(st, prochitat(s)[2], S_TS, NOW)
+    assert sv['razobrano_spisok'] == [] and sv['rashozhdeniya'] == []                          # директор привязал Z сам — решение есть
+
+
 def test_слово_без_правок_номер_редакции_в_связке_не_сверяется(tmp_path):
     s = Set(common=[msg(5086, '2026-12-23T21:00:00Z')])
     st = sost(tmp_path, ('novaya', dict(Z='Z1', id='a', ver=0, tekst='задача', tg='common/tg-remlab/5086/1')))

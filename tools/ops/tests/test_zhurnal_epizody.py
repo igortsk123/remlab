@@ -817,6 +817,13 @@ def test_vhod_порог_5_10_20_и_гаснет_закрытием_но_не_п
     assert h.eps('vhod')[0]['sostoyanie'] == 'pogashen'
 
 
+def test_vhod_правка_слова_подсказка_с_ключом_правки_а_не_нулём(h):
+    h.shag(m(6), vhod=vhod([dict(klyuch='common/tg-remlab/501/2', vozrast_min=6, nachalo='правка', redakciya=2)]))
+    assert len(h.sent) == 1 and 'правка слова владельца (ред. 2)' in h.sent[0] and 'common/tg-remlab/501/2 (не /0' in h.sent[0]
+    h.shag(m(8), vhod=vhod([dict(klyuch='common/tg-remlab/502', vozrast_min=8, nachalo='слово')]))
+    assert 'не /0' not in h.sent[-1]                                                         # слово без правок — подсказка прежняя
+
+
 def test_vhod_расхождение_и_гашение(h):
     r = dict(vid='adres_bez_zapisi', klyuch='algor/tg-sup2/77', chto='строка закрыта «задача Z9», а у Z9 в журнале задач этого TG нет')
     h.shag(m(1), vhod=vhod(rash=[r]))

@@ -234,7 +234,7 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
         for r in vhod['sverka']['ne_razobrano']:
             p = _porog_vhoda(r['vozrast_min'])
             if p:
-                add('vhod', None, None, 0, iso(now - timedelta(minutes=r['vozrast_min'])), f'{"правка слова владельца (ред. " + str(r["redakciya"]) + ")" if r.get("redakciya") else "слово владельца"} {r["klyuch"]} без разбора {r["vozrast_min"]} мин — «{r["nachalo"]}»: задача или нет?',
+                add('vhod', None, None, 0, iso(now - timedelta(minutes=r['vozrast_min'])), f'{"правка слова владельца (ред. " + str(r["redakciya"]) + ")" if r.get("redakciya") else "слово владельца"} {r["klyuch"]} без разбора {r["vozrast_min"]} мин — «{r["nachalo"]}»: задача или нет?' + (f' Ключ для привязки и не-задачи — {r["klyuch"]} (не /0: правка — своя редакция)' if r.get("redakciya") else ''),
                     r['klyuch'], None, p, f'vhod|{r["klyuch"]}|neraz')
         for r in vhod['sverka']['rashozhdeniya']:
             add('vhod', None, None, 0, iso(now), f'вход {r["klyuch"]}: {r["chto"]}', r['klyuch'], None, 0, f'vhod|{r["klyuch"]}|{r["vid"]}')

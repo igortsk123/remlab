@@ -77,7 +77,7 @@ def test_zakryt_vhod_komanda_i_otkaz():
     s = Set(common=[msg('tg-remlab', 5086, '2026-12-23T21:00:00Z')])
     assert V.zakryt_vhod('common/tg-remlab/5086/1', 'задача Z1', s, MASH) == ''
     host, sh = s.zvano[0]
-    assert host == 'common' and '--bot tg-remlab zakryt 5086' in sh and shlex.split(sh)[-1] == 'задача Z1'
+    assert host == 'common' and '--bot tg-remlab zakryt 5086' in sh and shlex.split(sh)[-3:] == ['задача Z1', '--rev', '1']       # закрывается именно та редакция, что видел директор
     s.upavshie.add('common')
     assert 'код 255' in V.zakryt_vhod('common/tg-remlab/5086/1', 'задача Z1', s, MASH)
     assert V.zakryt_vhod('нет-такого', 'задача Z1', s, MASH).startswith('ValueError')
@@ -223,3 +223,25 @@ def test_zadacha_vhod_sverka_cli(tmp_path, capsys):
     assert ZZ.main(['vhod-sverka', '--dt', DT], d=d, now=NOW, vhod_primenit=lambda st, s_ts, now: got.append((sorted(st['z']), s_ts)) or dict(ok=1)) == 0
     assert got == [(['Z1'], '2026-12-24T01:00:00Z')] and json.loads(capsys.readouterr().out) == dict(ok=1)
     assert ZZ.main(['vhod-sverka', '--dt', 'нет'], d=d, now=NOW, vhod_primenit=lambda *a: dict()) == 2
+
+
+def test_zakryt_vhod_staraya_komanda_bez_rev_tolko_dlya_slova_bez_pravok():
+    zv = []
+
+    def staraya(cmd, **kw):
+        zv.append(cmd[-1])
+        r = type('R', (), {})()
+        r.returncode, r.stdout, r.stderr = (2, '', 'zhurnal-vladeltsa: error: unrecognized arguments: --rev 0') if '--rev' in cmd[-1] else (0, '', '')
+        return r
+    assert V.zakryt_vhod('common/tg-remlab/5086/0', 'задача Z1', staraya, MASH) == ''
+    assert len(zv) == 2 and '--rev' in zv[0] and '--rev' not in zv[1]                                  # слово без правок: повтор старой командой
+    zv.clear()
+    assert 'unrecognized' in V.zakryt_vhod('common/tg-remlab/5086/2', 'задача Z1', staraya, MASH) and len(zv) == 1                  # правка (ред. 2): старой командой не закрываем — она закрыла бы последнюю редакцию вслепую
+
+
+def test_zakryt_vhod_prishla_pravka_komanda_otkazyvaet():
+    def novaya(cmd, **kw):
+        r = type('R', (), {})()
+        r.returncode, r.stdout, r.stderr = 3, '', 'пришла правка (ред. 2): перечитай'
+        return r
+    assert 'код 3' in V.zakryt_vhod('common/tg-remlab/5086/1', 'задача Z1', novaya, MASH) and 'перечитай' in V.zakryt_vhod('common/tg-remlab/5086/1', 'задача Z1', novaya, MASH)

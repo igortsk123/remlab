@@ -68,7 +68,10 @@ def sloit(km, tekst):
                 r = e.get('rev')
                 row['revs'].append(dict(rev=r if isinstance(r, int) and r > posl else posl + 1, ts=e.get('ts'), nachalo=e.get('nachalo', ''), adres=None, closed_ts=None))
         elif row is not None and t == 'zakryt':
-            row['revs'][-1]['adres'], row['revs'][-1]['closed_ts'] = e.get('adres'), e.get('ts')
+            r = e.get('rev')
+            cel = row['revs'][-1] if not isinstance(r, int) else next((x for x in row['revs'] if x['rev'] == r), None)      # закрытие несёт редакцию, которую видел директор (zakryt --rev): правка, пришедшая позже, остаётся открытой
+            if cel is not None:
+                cel['adres'], cel['closed_ts'] = e.get('adres'), e.get('ts')
         elif row is not None and t == 'tekst' and e.get('nachalo'):
             row['revs'][-1]['nachalo'] = e['nachalo']
     return len(gotovo.encode('utf-8'))
@@ -224,7 +227,7 @@ def sverka(zst, vhody, s_ts, now):
         mz = V.RX_ADRES_Z.match(ad)
         if mz and poslezhe and not (zr and zr[0] == mz[1]):
             rash.append(dict(vid='adres_bez_zapisi', klyuch=kl, chto=f'строка закрыта «{ad}», а у {mz[1]} в журнале задач {"этой редакции" if mnogo else "этого TG"} нет'))
-        elif ad.startswith('разобрано') and poslezhe and not nzr and not otr:
+        elif ad.startswith('разобрано') and poslezhe and not nzr and not otr and not zr:                      # привязал Z сам — решение есть, из списка уходит
             kand = kandidaty(zst, k, ad)
             spisok.append(dict(klyuch=kl, adres=ad[:160], kandidaty=kand, ocenka='нет' if not kand else 'одно' if len(kand) == 1 else 'несколько'))
             chto = 'строка закрыта «разобрано …», а события НЕ-ЗАДАЧА с этим TG в журнале нет' + (

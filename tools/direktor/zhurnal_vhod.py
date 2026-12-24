@@ -45,9 +45,11 @@ def komanda(mashina, sh, mashiny=None):
 def zakryt_vhod(tg, adres, run=subprocess.run, mashiny=None):
     """Закрыть строку владельца штатной командой на её машине. → '' — закрыта, иначе причина (повторить сверкой)."""
     try:
-        m, bot, nomer, _rev = razobrat_tg(tg)
+        m, bot, nomer, rev = razobrat_tg(tg)
         sh = f'{ZHURNAL_VLADELTSA} --bot {shlex.quote(bot)} zakryt {nomer} {shlex.quote(adres)}'
-        r = run(komanda(m, sh, mashiny), capture_output=True, encoding='utf-8', errors='replace', timeout=60)
+        r = run(komanda(m, sh + f' --rev {rev}', mashiny), capture_output=True, encoding='utf-8', errors='replace', timeout=60)     # именно ту редакцию, что видел директор: пришла правка — команда откажет (код 3), перечитать
+        if r.returncode == 2 and rev == 0 and 'unrecognized arguments' in (r.stderr or ''):                                          # старая команда без --rev: правки в журнал ещё не пишутся (плагин без патча), гонке неоткуда взяться
+            r = run(komanda(m, sh, mashiny), capture_output=True, encoding='utf-8', errors='replace', timeout=60)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as e:
         return f'{type(e).__name__}: {e}'[:200]
     return '' if r.returncode == 0 else f'код {r.returncode}: {(r.stderr or r.stdout or "").strip()[-160:]}'
