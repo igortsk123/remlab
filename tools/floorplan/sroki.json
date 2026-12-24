@@ -52,6 +52,7 @@
   "TRIAL_TREVOGA_OKNO": {"tip": "odno_iz", "znacheniya": ["0"], "chto": "тревога суточного потолка ещё и вставляется в окно директора (tools/direktor/stroka.py); 0 — только журнал и журнал воркера (тесты)"},
   "TRIAL_TOUR_WARM": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "платная машина фото тура: только 1 — вкл (инцидент 28.11)"},
   "TRIAL_WORKER_ID": {"tip": "tekst", "chto": "имя воркера"},
+  "TRIAL_WORKER_LANE": {"tip": "odno_iz", "znacheniya": ["try", "partner"], "pusto": "try", "chto": "чья очередь у воркера: try — задания людей /try (как было), partner — задания партнёров API отдельным запуском (имя papi-…, план partner-api-01, ❓331, TG 4944); иное воркер не запускает (tools/floorplan/worker.py)"},
   "TRIAL_WORKER_TOKEN": {"tip": "sekret", "chto": "токен воркера — значение не печатается и не сверяется"},
   "TRIAL_WORK_DIR": {"tip": "put", "chto": "папка заданий"}
  }

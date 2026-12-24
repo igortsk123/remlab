@@ -2,7 +2,7 @@
 tier: 2
 topic: try-isklyucheniya-spisok
 scope: "/try: всё, что код меняет поверх ответа нейросети (2D, 3D, мебель)"
-updated: 2026-12-20
+updated: 2026-12-24
 importance: high
 source: T-20261220-isklyucheniya (Z97), владелец TG 3704; код eb555fc72
 status: working
@@ -74,6 +74,7 @@ tier1: ../core/try-isklyucheniya.md
 | Что видит человек | Что делает код | Чьё слово | Где в коде | Выключатель |
 |---|---|---|---|---|
 | «Это не план» | отказывается показывать: не план или ни одной комнаты | TG 2253, TG 2380 | `tools/floorplan/try_etazhi.py:to_result` | `ne-plan.json:kind_refusal=вкл` |
+| Партнёр API получает отказ «не план» (человек /try этого не видит) | задание партнёра: «нет» читателя — отказ одним голосом, без экрана «Всё равно попробовать», генерация не списывается; задания людей /try — прежние два голоса | TG 4851 ❓306 (план partner-api-01 v4) | `tools/floorplan/etazhi/ne_plan.py:reshenie` | `ne-plan.json:partner_refusal=вкл` |
 | Наложение плана на лист стоит иначе | рамка «точкой» — берёт другую привязку; сам план не меняет | оставлено: советник за владельца 20.12 (TG 3709), ADR-0569 (п.9) | `tools/floorplan/try_etazhi.py:privyazka_ne_tochka` | `privyazka_tochka.json:vkl=вкл` |
 | Страница осталась прежней | «Доработать»: не публикует, только если шаг сборки оборвался по сроку или отказал (там версия до `publish` не доходит); версия, где мебелированных комнат стало меньше, **публикуется**, потеря — строка в журнал тревог директора и в его окно | советник за владельца 20.12 (TG 3709), ADR-0569 (п.9: «меньше мебели — не публикуем» заменено на «сбой шага — не публикуем»; привязка к точке — оставлена); плана агента нет — как было | `tools/floorplan/etazhi_edit.py:publish` | `try-sovetnik-0569.json:publikaciya_po_sboyu=вкл` |
 | Пометки «проверено / частично» | только проверяет, план не меняет | — | `tools/floorplan/try_etazhi.py:human_guard`, `tools/floorplan/try_etazhi.py:celostnost_plana`, `tools/floorplan/try_etazhi.py:proverki_po_mestu` | `celostnost.json:enabled=вкл` |
