@@ -422,12 +422,14 @@ def utro_stroki(c, rezh=None):
 # ── миграция сторожа ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def perenos_storozha(c, zhurnal, now, rezh):
-    """Строки, что таймер записал в storozh.jsonl (старше суток не берём), → эпизоды `storozh`; свой курсор файла (kursor 'storozh_ep'). Эпизод гаснет квитанцией/сроком 60 мин
+    """Строки, что таймер записал в storozh.jsonl (старше суток не берём), → эпизоды `storozh`; свой курсор файла у каждого режима (kursor 'storozh_ep_<режим>', первый раз — курсор обхода 'storozh'). Эпизод гаснет квитанцией/сроком 60 мин
     (событие, не состояние: снова «ждёт 5 мин» через час — новая строка таймера, новый эпизод). → число новых."""
     if not os.path.isfile(zhurnal):
         return 0
     zagruzit(c)
-    poz = (c.execute("SELECT poz FROM kursor WHERE imya='storozh_ep'").fetchone() or (0,))[0]
+    imya = f'storozh_ep_{rezh}'                                                           # свой курсор у каждого режима: тень не съедает строки будущего боевого
+    svoj = c.execute('SELECT poz FROM kursor WHERE imya=?', (imya,)).fetchone()
+    poz = svoj[0] if svoj else (c.execute("SELECT poz FROM kursor WHERE imya='storozh'").fetchone() or (0,))[0]     # первый раз — с курсора обхода: что директор уже получил, не повторяем
     if poz > os.path.getsize(zhurnal):
         poz = 0
     with open(zhurnal, 'rb') as f:
@@ -449,7 +451,10 @@ def perenos_storozha(c, zhurnal, now, rezh):
             if not c.execute('SELECT 1 FROM epizody WHERE klyuch=?', (k,)).fetchone():
                 c.execute('INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst) VALUES(?,?,?,?,?,?,?,?)', (k, 'storozh', None, None, 0, e['ts'], rezh, f'{s} · сторож {str(e["ts"])[11:16]}'))
                 n += 1
-    c.execute("INSERT OR REPLACE INTO kursor VALUES('storozh_ep', ?)", (poz + konec + 1,))
+    c.execute('INSERT OR REPLACE INTO kursor VALUES(?, ?)', (imya, poz + konec + 1))
+    if rezh == 'vkl':                                                                     # обход при vkl сторожа не отдаёт; курсор обхода идёт следом — откат режима не повторит строки за сутки
+        old = (c.execute("SELECT poz FROM kursor WHERE imya='storozh'").fetchone() or (0,))[0]
+        c.execute("INSERT OR REPLACE INTO kursor VALUES('storozh', ?)", (max(old, poz + konec + 1),))
     return n
 
 

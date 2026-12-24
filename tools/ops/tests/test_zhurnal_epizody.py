@@ -776,7 +776,7 @@ def test_перенос_сторожа_эпизоды_курсор_и_суточ
         f.write('мусор не json\n')
     with h.c:
         assert E.perenos_storozha(h.c, zh, m(1), 'vkl') == 2
-        assert h.c.execute("SELECT poz FROM kursor WHERE imya='storozh_ep'").fetchone()[0] == os.path.getsize(zh)     # курсор — конец прочитанного (включая мусорную строку)
+        assert h.c.execute("SELECT poz FROM kursor WHERE imya='storozh_ep_vkl'").fetchone()[0] == os.path.getsize(zh)     # курсор — конец прочитанного (включая мусорную строку)
         assert E.perenos_storozha(h.c, zh, m(2), 'vkl') == 0                           # курсор: второй проход ничего нового
     assert {e['vid'] for e in h.eps()} == {'storozh'} and len(h.eps()) == 2
     with open(zh, 'a', encoding='utf-8') as f:
@@ -788,6 +788,52 @@ def test_перенос_сторожа_эпизоды_курсор_и_суточ
     with h.c:
         E.pogasit_storozh(h.c, m(5 + 61))
     assert h.eps(sost='otkryt') == []                                                  # строка таймера — событие: через 60 мин гаснет
+
+
+def _storozh_fajl(tmp_path, *stroki):
+    zh = str(tmp_path / 'storozh.jsonl')
+    with open(zh, 'w', encoding='utf-8') as f:
+        for i, s in enumerate(stroki):
+            f.write(json.dumps(dict(ts=f'2026-12-24T00:5{i}:00Z', stroki=[s]), ensure_ascii=False) + '\n')
+    return zh
+
+
+def _kursor(c, imya):
+    r = c.execute('SELECT poz FROM kursor WHERE imya=?', (imya,)).fetchone()
+    return r[0] if r else None
+
+
+def test_перенос_сторожа_тень_не_съедает_строки_боевого_режима(h, tmp_path):
+    zh = _storozh_fajl(tmp_path, 'тревога один', 'тревога два')
+    with h.c:
+        assert E.perenos_storozha(h.c, zh, m(1), 'ten') == 2                           # ночью тень прочитала файл целиком…
+        assert _kursor(h.c, 'storozh_ep_ten') == os.path.getsize(zh) and _kursor(h.c, 'storozh_ep_vkl') is None
+        assert E.perenos_storozha(h.c, zh, m(2), 'vkl') == 2                           # …а при vkl строки всё равно становятся боевыми эпизодами
+    assert sorted(e['rezhim'] for e in h.eps('storozh')) == ['ten', 'ten', 'vkl', 'vkl']
+
+
+def test_перенос_сторожа_первый_раз_с_курсора_обхода_без_повтора_уже_отданного(h, tmp_path):
+    zh = _storozh_fajl(tmp_path, 'уже отдана обходом', 'ещё не отдана')
+    pervaya = len(open(zh, 'rb').readline())
+    with h.c:
+        h.c.execute("INSERT INTO kursor VALUES('storozh', ?)", (pervaya,))             # обход дошёл до конца первой строки
+        assert E.perenos_storozha(h.c, zh, m(1), 'vkl') == 1
+    assert [e['tekst'].split(' · ')[0] for e in h.eps('storozh')] == ['ещё не отдана']
+
+
+def test_перенос_сторожа_при_vkl_курсор_обхода_идёт_следом_и_не_откатывается(h, tmp_path):
+    zh = _storozh_fajl(tmp_path, 'а', 'б')
+    razmer = os.path.getsize(zh)
+    with h.c:
+        E.perenos_storozha(h.c, zh, m(1), 'ten')
+        assert _kursor(h.c, 'storozh') is None                                         # тень курсор обхода не двигает: обход ещё сам отдаёт строки
+        E.perenos_storozha(h.c, zh, m(2), 'vkl')
+        assert _kursor(h.c, 'storozh') == razmer                                       # откат режима не повторит строки за сутки
+        h.c.execute("UPDATE kursor SET poz=? WHERE imya='storozh'", (razmer + 1000,))
+        with open(zh, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(dict(ts='2026-12-24T01:03:00Z', stroki=['в']), ensure_ascii=False) + '\n')
+        E.perenos_storozha(h.c, zh, m(4), 'vkl')
+        assert _kursor(h.c, 'storozh') == razmer + 1000                                 # назад не идёт: max из двух
 
 
 def test_перенос_сторожа_без_файла_и_без_полной_строки(h, tmp_path):
