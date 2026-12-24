@@ -148,7 +148,8 @@ def _snimok(az, sub, grupa, now, videl):
         if not id_.lower().startswith(oblast.lower() + '/providers/'):
             continue                                         # чужое из ответа не берём
         tip = _tip(x['type'])
-        r = dict(id=id_, tip=tip, teg_job=(x.get('tags') or {}).get('job'), rabotaet=False, loc=x.get('location'))
+        r = dict(id=id_, tip=tip, teg_job=(x.get('tags') or {}).get('job'), teg_servis=(x.get('tags') or {}).get('remlab-servis'),
+                 rabotaet=False, loc=x.get('location'))
         if tip == 'vm':
             d = az.get(f"{id_}?api-version={API['vm']}&$expand=instanceView")
             p, st = d.get('properties', {}), [s for s in (d.get('properties', {}).get('instanceView', {}).get('statuses') or [])]

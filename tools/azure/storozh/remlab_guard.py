@@ -160,10 +160,24 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
     def dob(r, prichina, deistvie, schet=1):
         out.append((f"{r.get('id')}@{r.get('nachalo', '')}#{prichina.split(':')[0]}", r.get('id'), prichina, deistvie, schet))
 
+    teg_vm = {r.get('teg_job') for r in res if r['tip'] == 'vm' and r.get('teg_job')}      # метки машин, которые ещё есть в группе
+
+    def svoj(r):
+        """Известный ресурс: вычислительный — с меткой job; учётка OpenAI — с меткой remlab-servis=gpt (r4, 24.12: job на ней нет);
+        публичный IP — с меткой job (раннер CI на время жизни: IP ставит тот же лист создания, что и VM)."""
+        if r['tip'] == 'openai':
+            return bool(r.get('teg_job')) or r.get('teg_servis') == 'gpt'
+        if r['tip'] == 'publichnyj_ip':
+            return bool(r.get('teg_job'))
+        return r['tip'] in IZVESTNYE and not (r['tip'] in VYCHISLITELNYE and not r.get('teg_job'))
+
     for r in res:                                                            # неизвестный ресурс
-        if r['tip'] not in IZVESTNYE or (r['tip'] in VYCHISLITELNYE and not r.get('teg_job')):
-            dob(r, f"неизвестный ресурс: {r['tip']}, тег job {'есть' if r.get('teg_job') else 'нет'}",
+        if not svoj(r):
+            dob(r, f"неизвестный ресурс: {r['tip']}, тег {'remlab-servis' if r['tip'] == 'openai' else 'job'} "
+                   f"{'есть' if r.get('teg_job') or (r['tip'] == 'openai' and r.get('teg_servis')) else 'нет'}",
                 'остановить' if r['tip'] in VYCHISLITELNYE else 'не трогать, ❗')
+        elif (r['tip'] == 'publichnyj_ip' and zakazy is not None and r['teg_job'] not in teg and r['teg_job'] not in teg_vm):
+            dob(r, 'осиротевший публичный IP: метка job есть, а заказа и машины с ней нет', 'не трогать, ❗', 0)   # не растрата — счёт не растёт
     for r in vm + [r for r in res if r['tip'] == 'ca_job' and r.get('rabotaet')]:
         nach = utc(r['nachalo']) if r.get('nachalo') else now
         zhizn = porogi['zhizn_ch']['ci_ca' if r['tip'] == 'ca_job' else ('ci_vm' if str(r.get('teg_job', '')).startswith('ci-') else 'vm')]

@@ -1931,64 +1931,112 @@ class Bot:
         kesh, t = getattr(self, '_sv_kesh', None), self.sejchas().timestamp()
         if kesh and 0 <= t - kesh[0] < SERVISY_KESH_S:
             return kesh[1], ''
-        uz = uzkij_iz_fajla(self.klyuch_file)
-        if not uz:
-            return None, f'ключа у сторожа нет (нажмите «{KNOPKA}»)'
-        self._sekrety.append(uz['secret'])
-        az = Azure(uz['tenant'], uz['client'], uz['secret'], self.net, self.spat)
-        oblast = f'/subscriptions/{uz["sub"]}' if uz['cost'] == 'subscription' else f'/subscriptions/{uz["sub"]}/resourceGroups/{self.gruppy[0]}'
-        try:
-            d = CZ.rashody_po_servisam(az, oblast, self.sejchas())
-        except Otkaz as e:
-            return None, skryt('Azure не пустил ключ: ' + str(e), self._sekrety)
-        except OSError:
-            return None, 'нет связи с Azure (сеть)'
-        except Exception as e:  # noqa: BLE001
-            self._zhurnal('sboj', kod=type(e).__name__, shag='servisy')
-            return None, 'сбой при чтении расходов'
-        finally:
-            self._zabyt(uz['secret'])
-            uz = az = None
+        def chitat(az, uz):
+            oblast = f'/subscriptions/{uz["sub"]}' if uz['cost'] == 'subscription' else f'/subscriptions/{uz["sub"]}/resourceGroups/{self.gruppy[0]}'
+            return CZ.rashody_po_servisam(az, oblast, self.sejchas())
+        d, pr = self._klyuchom_storozha('servisy', 'сбой при чтении расходов', chitat)
+        if d is None:
+            return None, pr
         if not d['ok']:
             return None, d['oshibka']
         self._sv_kesh = (t, d)
         return d, ''
 
+    def _klyuchom_storozha(self, shag: str, sboj: str, chitat) -> tuple[dict | None, str]:
+        """Только чтение ключом сторожа: chitat(az, uz) → результат. Нет ключа / не пустил / сеть / сбой — (None, причина простыми словами)."""
+        uz = uzkij_iz_fajla(self.klyuch_file)
+        if not uz:
+            return None, f'ключа у сторожа нет (нажмите «{KNOPKA}»)'
+        self._sekrety.append(uz['secret'])
+        az = Azure(uz['tenant'], uz['client'], uz['secret'], self.net, self.spat)
+        try:
+            return chitat(az, uz), ''
+        except Otkaz as e:
+            return None, skryt('Azure не пустил ключ: ' + str(e), self._sekrety)
+        except OSError:
+            return None, 'нет связи с Azure (сеть)'
+        except Exception as e:  # noqa: BLE001
+            self._zhurnal('sboj', kod=type(e).__name__, shag=shag)
+            return None, sboj
+        finally:
+            self._zabyt(uz['secret'])
+            uz = az = None
+
+    def _uchetki_gpt(self) -> tuple[dict | None, str]:
+        """Учётки Azure OpenAI и их развёртывания (только чтение, кэш 10 минут). Нет данных — (None, причина)."""
+        kesh, t = getattr(self, '_ou_kesh', None), self.sejchas().timestamp()
+        if kesh and 0 <= t - kesh[0] < SERVISY_KESH_S:
+            return kesh[1], ''
+        d, pr = self._klyuchom_storozha('uchetki_gpt', 'сбой при чтении учёток OpenAI', lambda az, uz: CZ.uchetki_openai(az, uz['sub']))
+        if d is None:
+            return None, pr
+        if not d['ok']:
+            return None, d['oshibka']
+        self._ou_kesh = (t, d)
+        return d, ''
+
+    def _stroki_uchetok(self) -> list[str]:
+        d, pr = self._uchetki_gpt()
+        if d is None:
+            return [f'Учётка OpenAI: не прочитана — {pr}']
+        if not d['uchetki']:
+            return ['Учётка OpenAI: в подписке нет ни одной']
+        out = []
+        for u in d['uchetki']:
+            razv = '; '.join(f'{x["imya"]} ({x["sku"] or "тип не указан"}' + (f', {x["tpm"]} тыс. токенов/мин' if x['tpm'] else '') + ')' for x in u['razv'])
+            out.append(f'Учётка OpenAI: {u["imya"]} ({u["region"] or "регион не указан"}) — развёртывания: {razv or "нет"}'
+                       + ('' if u['metka_gpt'] else '. ⚠️ Метки «remlab-servis = gpt» на ней нет — сторож посчитает её чужой и погасит развёртывания'))
+        return out
+
     @staticmethod
-    def _dollary(x: float | None) -> str:
-        return 'нет данных' if x is None else CZ.dolly(x) + ' долл.'
+    def _dollary(x: float | None, valyuta: str | None = 'USD') -> str:
+        """Сумма в валюте ИЗ ОТВЕТА Azure (USD → «долл.»); нет строки — «нет данных», не 0; валюту не определили — говорим об этом."""
+        if x is None:
+            return 'нет данных'
+        return CZ.dolly(x) + (' долл.' if valyuta == 'USD' else f' {valyuta}' if valyuta else ' (валюта не определена)')
 
     def _potolok_servisa(self, n: int) -> float | None:
         p, _ = self._tekushchie_porogi()
         return (p or {}).get('potolki', {}).get(CZ.PO_NOMERU[n][4])
 
-    def _stroka_potolka(self, mesyac: float | None, potolok: float | None) -> str:
+    @staticmethod
+    def _potolok_tekst(mesyac: float | None, potolok: float | None, valyuta: str | None = 'USD') -> str:
+        """Потолок (в долларах, как в файле порогов) и доля. Расход не в долларах — сравнивать нельзя, процент не считаем."""
         if potolok is None:
-            return 'потолок не прочитан (нет файла порогов)'
+            return 'не прочитан (нет файла порогов)'
+        t = f'{CZ.dolly(potolok)} долл.'
         if mesyac is None:
-            return f'потолок {CZ.dolly(potolok)} долл.'
-        dolya = mesyac / potolok * 100 if potolok else 0
-        return f'потолок {CZ.dolly(potolok)} долл., использовано {dolya:.0f} %' + (' ⚠️ выше потолка' if mesyac > potolok else '')
+            return t
+        if valyuta != 'USD':
+            return t + f' (расход в {valyuta or "неопределённой валюте"}, потолок в долларах — процент не считаю)'
+        return t + f', использовано {(mesyac / potolok * 100 if potolok else 0):.0f} %' + (' ⚠️ выше потолка' if mesyac > potolok else '')
 
     def servisy(self) -> str:
         d, pr = self._dannye_servisov()
+        val = d['valyuta'] if d else 'USD'
         out = ['☁️ Сервисы Azure — расход с начала месяца и потолок']
         if d:
             out.append(f'Данные Azure на {self._vr(d["na"])} (Лондон). Azure показывает с задержкой до суток. Строки разнесены по названиям счётчиков Azure — это приблизительно.')
+            if d.get('nepolno'):
+                out.append('⚠️ Данные неполные — Azure отдал не всё; суммы могут быть занижены.')
         else:
             out.append(f'❗ Нет данных: {pr}. Числа беру только из расходов Azure (Cost Management) и файла порогов, своих не придумываю.')
         for n, kratko, *_ in CZ.SERVISY:
             a = (d or {}).get('servisy', {}).get(n)
-            out.append(f'{n or "—"}. {kratko}: ' + (self._dollary(a['mesyac'] if a else None)) + '; ' + self._stroka_potolka(a['mesyac'] if a else None, self._potolok_servisa(n)))
+            mesyac = a['mesyac'] if a else None
+            out.append(f'{n or "—"}. {kratko}: {self._dollary(mesyac, val)}; потолок ' + self._potolok_tekst(mesyac, self._potolok_servisa(n), val))
         p, _ = self._tekushchie_porogi()
         if d:
-            out.append(f'Всего за месяц: {CZ.dolly(d["itogo"])} долл.' + (f' из {CZ.dolly(p["mesyac"])}' if p else '') + (' (данные неполные — Azure отдал не всё)' if d.get('nepolno') else ''))
+            out.append(f'Всего за месяц: {self._dollary(d["itogo"], val)}' + (f' из {CZ.dolly(p["mesyac"])} долл.' if p else '')
+                       + ('' if val == 'USD' or not p else ' (валюты разные — процент не считаю)')
+                       + (' (данные неполные — Azure отдал не всё)' if d.get('nepolno') else ''))
         out.append('Нажмите сервис — расход сегодня, вчера и за месяц, зачем он и что взамен.')
         return '\n'.join(out)
 
     def servis(self, n: int) -> str:
         _, kratko, nazv, zachem, _kl, vzamen = CZ.PO_NOMERU[n]
         d, pr = self._dannye_servisov()
+        val = d['valyuta'] if d else 'USD'
         out = [f'☁️ {n}. {nazv}' if n else f'☁️ {nazv}', f'Зачем: {zachem}.']
         if not d:
             out.append(f'❗ Расход: нет данных — {pr}.')
@@ -1996,22 +2044,27 @@ class Bot:
         else:
             a = d['servisy'].get(n)
             out.append(f'Расход (данные Azure на {self._vr(d["na"])}, Лондон):')
+            if d.get('nepolno'):
+                out.append('⚠️ Данные неполные — Azure отдал не всё; суммы могут быть занижены.')
             if a is None:
                 out.append('• нет данных — Azure не прислал ни одной строки расхода по этому сервису')
-            else:
-                out += [f'• сегодня (неполный день): {self._dollary(a["segodnya"])}', f'• вчера: {self._dollary(a["vchera"])}',
-                        f'• с начала месяца: {self._dollary(a["mesyac"])}']
-        out.append('Потолок на месяц: ' + self._stroka_potolka(a['mesyac'] if a else None, self._potolok_servisa(n)))
+            else:   # None по любому из трёх — в данных Azure нет строк за этот день/период: «нет данных», не 0
+                out += [f'• сегодня (неполный день): {self._dollary(a["segodnya"], val)}', f'• вчера: {self._dollary(a["vchera"], val)}',
+                        f'• с начала месяца: {self._dollary(a["mesyac"], val)}']
+        out.append('Потолок на месяц: ' + self._potolok_tekst(a['mesyac'] if a else None, self._potolok_servisa(n), val))
         p, _ = self._tekushchie_porogi()
         if p and n == 1:
             out.append(f'  из них A100 {CZ.dolly(p["potolki"]["gpu_a100"])}, A10 {CZ.dolly(p["potolki"]["gpu_a10"])} долл.')
         if p and n == 3:
             out.append(f'Потолок GPT на сутки: {CZ.dolly(p["gpt_sutki"])} долл.')
+        if n == 3:
+            out += self._stroki_uchetok()
+            out.append('Расход GPT здесь — из счетов Azure (Cost Management); токены сторож не читает, суточный расход считает контроллер.')
         if n in (2, 13):
             out.append('Раннеры на VM Spot Azure считает вместе с CPU-машинами — отдельно их не видно.')
         if n == 0 and d:
             drugie = sorted(d['drugie'].items(), key=lambda kv: -kv[1])[:6]
-            out.append('В «прочем» за месяц: ' + ('; '.join(f'{k} — {CZ.dolly(v)} долл.' for k, v in drugie) if drugie else 'нет данных'))
+            out.append('В «прочем» за месяц: ' + ('; '.join(f'{k} — {self._dollary(v, val)}' for k, v in drugie) if drugie else 'нет данных'))
         out.append(f'Если кредит кончится: {vzamen}.')
         return '\n'.join(out)
 

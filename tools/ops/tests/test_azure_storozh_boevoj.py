@@ -41,6 +41,7 @@ class FakeAzure:
     def __init__(self):
         self.vyzovy, self.vms, self.jobs, self.oai, self.diski, self.roli, self.prochee = [], {}, {}, {}, [], [], []
         self.vmss, self.bez_vremeni = {}, False
+        self.oai_tegi = {}                  # учётка → метки (нет — job как раньше)
         self.kod = {}                       # подстрока пути → код ответа (сбой)
         self.deallocate_ne_gasit = False
         self.strany = None                  # нет → один ответ списка ресурсов
@@ -125,7 +126,7 @@ class FakeAzure:
     def _resursy(self):
         out = [dict(id=i, type='Microsoft.Compute/virtualMachines', location='westeurope', tags={'job': v['tag']} if v['tag'] else {}) for i, v in self.vms.items()]
         out += [dict(id=i, type='Microsoft.App/jobs', location='westeurope', tags={'job': 'z113-j'}) for i in self.jobs]
-        out += [dict(id=i, type='Microsoft.CognitiveServices/accounts', location='westeurope', tags={'job': 'z113-o'}) for i in self.oai]
+        out += [dict(id=i, type='Microsoft.CognitiveServices/accounts', location='westeurope', tags=self.oai_tegi.get(i, {'job': 'z113-o'})) for i in self.oai]
         out += [dict(id=i, type='Microsoft.Compute/virtualMachineScaleSets', location='westeurope', tags={'job': 'z113-1'}) for i in self.vmss]
         out += self.prochee
         return out
@@ -661,3 +662,42 @@ def test_proba_ne_zapominaet_sboj_i_pervoe_chtenie_ne_govorit_snova(s):
     s.tik('proba', T0, http=lambda *a, **k: pytest.fail('сеть'))
     s.tik('chitat', T0 + timedelta(minutes=30))
     assert not [t for t in s.outbox() if 'снова' in t]
+
+
+# ── Z113: снимок читает метки раннера CI и учётки OpenAI (job / remlab-servis) ──
+def test_snimok_chitaet_metku_rannera_na_ip_i_metku_servisa_uchetki_openai(s):
+    oai_id = f'{OBL}/providers/Microsoft.CognitiveServices/accounts/remlab-openai-sc'
+    s.fa.oai[oai_id] = ['gpt-6-luna']
+    s.fa.oai_tegi[oai_id] = {'remlab-servis': 'gpt', 'remlab-sozdal': 'r4', 'remlab-potolok-doll-mes': '450'}
+    ipid = f'{OBL}/providers/Microsoft.Network/publicIPAddresses/ci-ip'
+    s.fa.prochee = [dict(id=ipid, type='Microsoft.Network/publicIPAddresses', location='x', tags={'job': 'ci-z113-1', 'remlab-do': '2026-12-24T20:00:00Z'})]
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
+    po = {r['id'].rsplit('/', 1)[-1]: r for r in sn['resursy']}
+    assert po['remlab-openai-sc']['teg_servis'] == 'gpt' and po['remlab-openai-sc']['teg_job'] is None and po['remlab-openai-sc']['rabotaet']
+    assert po['ci-ip']['tip'] == 'publichnyj_ip' and po['ci-ip']['teg_job'] == 'ci-z113-1'
+
+
+def test_boevoj_uchetka_gpt_s_razvertyvaniem_ne_gasitsya_i_net_trevogi(s):
+    oai_id = f'{OBL}/providers/Microsoft.CognitiveServices/accounts/remlab-openai-sc'
+    s.fa.oai[oai_id] = ['gpt-6-luna']
+    s.fa.oai_tegi[oai_id] = {'remlab-servis': 'gpt'}
+    s.tik('boevoj')
+    assert s.fa.zapisi() == [] and s.fa.oai[oai_id] == ['gpt-6-luna'] and 'неизвестный ресурс' not in s.vse_teksty()
+
+
+def test_boevoj_uchetka_openai_bez_metok_po_prezhnemu_теряет_razvertyvaniya(s):
+    oai_id = f'{OBL}/providers/Microsoft.CognitiveServices/accounts/oai-chuzhaya'
+    s.fa.oai[oai_id] = ['gpt-x']
+    s.fa.oai_tegi[oai_id] = {}
+    s.tik('boevoj')
+    assert [m for m, u in s.fa.zapisi()] == ['DELETE'] and s.fa.oai[oai_id] == []
+
+
+def test_boevoj_ip_rannera_s_metkoj_job_bez_trevogi_a_bez_metki_trevoga(s):
+    s.fa.prochee = [dict(id=f'{OBL}/providers/Microsoft.Network/publicIPAddresses/ci-ip', type='Microsoft.Network/publicIPAddresses', location='x', tags={'job': 'ci-z113-1'})]
+    s.tik('boevoj')
+    assert 'publichnyj_ip' not in s.vse_teksty() and s.fa.zapisi() == []
+    s.fa.prochee = [dict(id=f'{OBL}/providers/Microsoft.Network/publicIPAddresses/ip-bez-metki', type='Microsoft.Network/publicIPAddresses', location='x', tags={})]
+    s.tik('boevoj', T0 + timedelta(minutes=5))
+    assert any('publichnyj_ip' in z and 'не трогать' in z for z in s.zhurnal()) and s.fa.zapisi() == []

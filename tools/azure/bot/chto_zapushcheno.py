@@ -337,6 +337,26 @@ def nomer_servisa(sluzhba: str | None, schetchik: str | None) -> int:
     return 0
 
 
+def uchetki_openai(az, sub: str) -> dict:
+    """Учётки Azure OpenAI подписки и их развёртывания — два чтения GET (меню «Сервисы», сервис 3). Метка remlab-servis=gpt — как её ставит
+    лист создания учётки (r4, 24.12); сторож по ней отличает свою учётку от чужой. Ошибка чтения → {'ok': False, 'oshibka': простыми словами}."""
+    st, d = az.zapros('GET', ARM, f'/subscriptions/{sub}/providers/Microsoft.CognitiveServices/accounts?api-version=2024-10-01')
+    if st != 200:
+        return dict(ok=False, oshibka=f'учётки OpenAI не читаются (код {st})')
+    uchetki = []
+    for a in d.get('value') or []:
+        if str(a.get('kind') or '').lower() != 'openai':
+            continue
+        st2, dd = az.zapros('GET', ARM, f"{a['id']}/deployments?api-version=2024-10-01")
+        if st2 != 200:
+            return dict(ok=False, oshibka=f'развёртывания учётки {a.get("name", "?")} не читаются (код {st2})')
+        razv = [dict(imya=str(x.get('name') or '?'), sku=str((x.get('sku') or {}).get('name') or ''), tpm=(x.get('sku') or {}).get('capacity'))
+                for x in dd.get('value') or []]
+        uchetki.append(dict(imya=str(a.get('name') or '?'), region=str(a.get('location') or ''), razv=razv,
+                            metka_gpt=(a.get('tags') or {}).get('remlab-servis') == 'gpt'))
+    return dict(ok=True, oshibka='', uchetki=uchetki)
+
+
 def rashody_po_servisam(az, oblast: str, sejchas: datetime) -> dict:
     """Cost Management (только чтение, ОДИН запрос): расход по дням с начала месяца (и вчера, если вчера в прошлом месяце) по сервисам и счётчикам.
     Возвращает {'ok', 'oshibka', 'valyuta', 'na', 'servisy': {№: {'segodnya', 'vchera', 'mesyac'}}, 'drugie': {ServiceName: месяц}, 'itogo': месяц}.
@@ -357,6 +377,7 @@ def rashody_po_servisam(az, oblast: str, sejchas: datetime) -> dict:
     svojstva = d.get('properties') or {}
     cols = [c['name'] for c in svojstva.get('columns') or []]
     out['nepolno'] = bool(svojstva.get('nextLink'))
+    valyuty: set = set()
     for row in svojstva.get('rows') or []:
         z = dict(zip(cols, row))
         try:
@@ -364,18 +385,21 @@ def rashody_po_servisam(az, oblast: str, sejchas: datetime) -> dict:
             den = datetime.strptime(str(int(z.get('UsageDate') or 0)), '%Y%m%d').date()
         except (TypeError, ValueError):
             continue
-        out['valyuta'] = z.get('Currency') or out['valyuta']
+        valyuty.add(str(z.get('Currency') or '').strip().upper() or None)
         n = nomer_servisa(z.get('ServiceName'), z.get('Meter'))
-        a = out['servisy'].setdefault(n, {'segodnya': 0.0, 'vchera': 0.0, 'mesyac': 0.0})
+        # None = «в данных Azure строк за этот период нет» (не 0): сумма появляется только когда строка была
+        a = out['servisy'].setdefault(n, {'segodnya': None, 'vchera': None, 'mesyac': None})
         if den == segodnya:
-            a['segodnya'] += cena
+            a['segodnya'] = (a['segodnya'] or 0.0) + cena
         if den == vchera:
-            a['vchera'] += cena
+            a['vchera'] = (a['vchera'] or 0.0) + cena
         if den >= mesyac_s:
-            a['mesyac'] += cena
+            a['mesyac'] = (a['mesyac'] or 0.0) + cena
             out['itogo'] += cena
             if n == 0:
                 imya = (z.get('ServiceName') or '?')
                 out['drugie'][imya] = out['drugie'].get(imya, 0.0) + cena
+    # валюта — из ответа Azure (колонка Currency); одна → её код; нет колонки или разные → None («валюта не определена»), суммы не складываем с потолком
+    out['valyuta'] = next(iter(valyuty)) if len(valyuty) == 1 else None if valyuty else 'USD'
     out['ok'] = True
     return out

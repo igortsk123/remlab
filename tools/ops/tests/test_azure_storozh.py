@@ -178,3 +178,60 @@ def test_odin_resurs_za_prohod_odno_srabatyvanie(g):
     a = vm('a', nach=T0 - timedelta(hours=7), cpu_pct=1, set_mb_min=0.1)
     r = g.tik(T0, [a], zakazy=None)
     assert len(r['novye']) == 3 and r['schetchik'] == 1 and not r['rol_snyata']
+
+
+# ── Z113: раннер CI с публичным IP и меткой — не тревога; учётка OpenAI remlab-openai-sc (метка remlab-servis=gpt, job на ней нет) ──
+def ip(id_='ip1', job='ci-z113-1', **kw):
+    d = dict(id=id_, tip='publichnyj_ip', teg_job=job, rabotaet=False)
+    d.update(kw)
+    return d
+
+
+def oai(id_='oai1', job=None, servis='gpt', razv=('gpt-a',)):
+    return dict(id=id_, tip='openai', teg_job=job, teg_servis=servis, rabotaet=bool(razv), razv=list(razv), nachalo=T0.isoformat())
+
+
+def test_ip_rannera_s_metkoj_job_i_zakazom_ne_trevoga(g):
+    r = g.tik(T0, [ip(), vm('r1', teg_job='ci-z113-1', sku='Standard_D8as_v5', cpu_pct=90)], zakazy=zak(T0, 'ci-z113-1'))
+    assert not [n for n in r['novye'] if 'publichnyj_ip' in str(n)] and r['schetchik'] == 0
+
+
+def test_ip_bez_metki_job_trevoga_i_schet(g):
+    r = g.tik(T0, [ip(job=None)], zakazy=zak(T0))
+    n = [n for n in r['novye'] if n['resurs'] == 'ip1']
+    assert len(n) == 1 and n[0]['deistvie'] == 'не трогать, ❗' and r['schetchik'] == 1 and 'тег job нет' in str(n[0])
+
+
+def test_osirotevshij_ip_s_metkoj_trevoga_raz_i_schet_ne_rastet(g):
+    r = g.tik(T0, [ip(job='ci-z113-9')], zakazy=zak(T0, 'z113-1'))
+    n = [n for n in r['novye'] if n['resurs'] == 'ip1']
+    assert len(n) == 1 and n[0]['deistvie'] == 'не трогать, ❗' and 'осиротевший' in str(n[0]) and r['schetchik'] == 0
+    r2 = g.tik(T0 + timedelta(minutes=1), [ip(job='ci-z113-9')], zakazy=zak(T0, 'z113-1'))
+    assert not [n for n in r2['novye'] if n['resurs'] == 'ip1'] and r2['schetchik'] == 0       # один раз
+
+
+def test_ip_poka_est_mashina_s_toj_zhe_metkoj_ne_sirota(g):
+    r = g.tik(T0, [ip(job='ci-z113-9'), vm('r9', teg_job='ci-z113-9', rabotaet=False)], zakazy=zak(T0, 'z113-1'))   # VM остановлена, но есть
+    assert not [n for n in r['novye'] if n['resurs'] == 'ip1']
+
+
+def test_osirotevshij_ip_ne_proveryaetsya_kogda_zakazov_net(g):
+    r = g.tik(T0, [ip(job='ci-z113-9')], zakazy=None)
+    assert not [n for n in r['novye'] if n['resurs'] == 'ip1']
+
+
+def test_uchetka_openai_s_metkoj_remlab_servis_gpt_izvestnaya_net_ostanovki(g):
+    r = g.tik(T0, [oai(servis='gpt')], zakazy=zak(T0))
+    assert not [n for n in r['novye'] if n['resurs'] == 'oai1'] and r['schetchik'] == 0
+
+
+@pytest.mark.parametrize('servis', [None, '', 'gpu', 'GPT'])
+def test_uchetka_openai_bez_metki_gpt_i_bez_job_neizvestnaya_ostanovit(g, servis):
+    r = g.tik(T0, [oai(servis=servis)], zakazy=zak(T0))
+    n = [n for n in r['novye'] if n['resurs'] == 'oai1']
+    assert len(n) == 1 and n[0]['deistvie'] == 'остановить' and r['schetchik'] == 1
+
+
+def test_uchetka_openai_s_job_kak_ranshe_izvestnaya(g):
+    r = g.tik(T0, [oai(job='z113-o', servis=None)], zakazy=zak(T0))
+    assert not [n for n in r['novye'] if n['resurs'] == 'oai1']
