@@ -261,6 +261,84 @@ ok('ODIN_FAJL — только у flux', df.count('ODIN_FAJL=') == 1)
 ok('код узлов после весов (Р4)', df.index('ComfyUI-3DPrintNodes/archive') > df.rindex('hf_hub_download'))
 ok('в образе нет докачки на ноде (PIXTEX_K6_FETCH)', 'PIXTEX_K6_FETCH' not in df)
 
+print('[8т] конвейер 6т (Z116, TG 5155/5158): форма TRELLIS.2 выключателем шаблона владельца, остальное — граф к6')
+P6, P6T, CP = W.k6_prompt('k6'), W.k6_prompt('k6t'), W.COMFY_PROMPT
+ok('k6_prompt("k6") == K6_PROMPT, к6 не тронут', P6 == W.K6_PROMPT and W.k6_graph('a.png', 'j') == W.k6_graph('a.png', 'j', 'k6'))
+ok('к6т: узлы Pixal3D 298/319 убраны, 299/40 — из шаблона владельца как есть', set(P6) ^ set(P6T) == {'298', '319', '299', '40'} and P6T['299'] == CP['299'] and P6T['40'] == CP['40']
+   and P6T['299']['class_type'] == 'Trellis2Conditioning' and P6T['40']['inputs']['unet_name'] == 'trellis_2_int8_convrot.safetensors')
+ok('замена = выключатель 316 шаблона: 314/315 (условие) и 318 (модель) в положении TRELLIS дают 299/40', CP['314']['inputs']['on_true'] == ['299', 0] and CP['315']['inputs']['on_true'] == ['299', 1]
+   and CP['318']['inputs']['on_true'] == ['40', 0] and CP['314']['inputs']['on_false'] == ['298', 0] and CP['318']['inputs']['on_false'] == ['319', 0])
+
+
+def _bez_ssylok(g, zamena):
+    return {k: {**v, 'inputs': {a: ([zamena.get(b[0], b[0]), b[1]] if isinstance(b, list) and len(b) == 2 else b) for a, b in v['inputs'].items()}} for k, v in g.items() if k not in zamena}
+
+
+ok('прочие узлы к6т == к6 (настройки шагов, cfg, сдвиг, сиды, Direct3D, UltraTex — по графу владельца), ссылки переведены 298→299, 319→40',
+   _bez_ssylok(P6, W.K6T_ZAMENA) == {k: v for k, v in P6T.items() if k not in ('299', '40')})
+ok('в к6т ни одной ссылки на Pixal3D', not any(isinstance(b, list) and b and b[0] in ('298', '319') for n in P6T.values() for b in n['inputs'].values())
+   and 'Pixal3DConditioning' not in {n['class_type'] for n in P6T.values()})
+ok('классы узлов к6т = к6 − Pixal3DConditioning + Trellis2Conditioning (нового покраса и переноса фото нет)',
+   {n['class_type'] for n in P6T.values()} == ({n['class_type'] for n in P6.values()} - {'Pixal3DConditioning'}) | {'Trellis2Conditioning'})
+ok('шаги/cfg пробоотборников формы те же, что у к6', all(P6T[n]['inputs'][k] == P6[n]['inputs'][k] for n in ('3', '18') for k in ('steps', 'cfg', 'seed', 'sampler_name', 'scheduler')))
+gt = W.k6_graph('a.png', 'j', 'k6t')
+ok('граф задания к6т: вход и маска как у к6', gt[W.K6_VHOD]['inputs']['image'] == 'a.png' and W.K6_MASKA in gt and '299' in gt and '298' not in gt)
+vt, v6 = W.k6_vesa('k6t'), W.k6_vesa('k6')
+ok('веса к6т = веса к6, Pixal3D int8 → TRELLIS.2 int8 ревизии шаблона', set(v6) ^ set(vt) == {('Comfy-Org/Pixal3D', 'diffusion_models/pixal3d_int8_convrot.safetensors', W.K6_REVS['Comfy-Org/Pixal3D']),
+   ('Comfy-Org/TRELLIS.2', 'diffusion_models/trellis_2_int8_convrot.safetensors', W.COMFY_REVS['Comfy-Org/TRELLIS.2'])} and len(vt) == 12)
+imena_t = {v for n in P6T.values() for v in n['inputs'].values() if isinstance(v, str) and v.endswith('.safetensors')}
+ok('веса к6т = РОВНО файлы графа к6т', {os.path.basename(f) for _, f, _ in vt} == imena_t)
+st = W.k6_vesa_sha('k6t')
+ok('sha256 для всех 12 весов к6т; K6_SHA256 к6 без лишних записей', len(st) == 12 and set(W.K6_SHA256) == {(r, f) for r, f, _ in v6} and all(len(x[3]) == 64 for x in st))
+ok('ComfyK6TBackend: режим k6t, веса к6т, только int8', W.ComfyK6TBackend.REZHIM == 'k6t' and W.ComfyK6TBackend()._models('int8') == vt and W.ComfyK6Backend()._models('int8') == v6)
+try:
+    W.k6_prompt('k7')
+    err = None
+except ValueError as e:
+    err = str(e)
+ok('неизвестный режим → ошибка, не тихий к6', err is not None and 'k7' in err, err)
+old = W.K6_PROMPT
+W.K6_PROMPT = {k: v for k, v in old.items() if k != '298'}
+try:
+    W.k6t_prompt()
+    err = None
+except RuntimeError as e:
+    err = str(e)
+finally:
+    W.K6_PROMPT = old
+ok('граф к6 сменился (нет 298) → к6т отказывает, а не тихо собирает', err is not None and '298' in err, err)
+os.environ.update(MODEL='pixal3d-tex', PIXTEX_SHAPE_FROM='k6t')
+ok('backend(): pixal3d-tex + PIXTEX_SHAPE_FROM=k6t → ComfyK6TBackend', type(W.backend()) is W.ComfyK6TBackend)
+for k in ('MODEL', 'PIXTEX_SHAPE_FROM'):
+    os.environ.pop(k)
+ok('k6t: сторож пускает при графе к6 и шаблоне владельца', T.put_c_guard(a_(['PIXTEX_SHAPE_FROM=k6t']), env={}) is None and T.put_c_k6_rezhim(a_(['PIXTEX_SHAPE_FROM=k6t'])) == 'k6t')
+with tempfile.TemporaryDirectory() as d:
+    wp = os.path.join(d, 'worker_trellis.py')
+    src = open(os.path.join(HERE, 'worker_trellis.py'), encoding='utf-8').read()
+    i_cp = src.index("COMFY_PROMPT = json.loads(r" + "'" * 3)
+    j_cp = src.index('"seed": 56', i_cp) if '"seed": 56' in src[i_cp:] else src.index('"seed":56', i_cp)
+    with open(wp, 'w', encoding='utf-8') as f:
+        f.write(src[:j_cp] + src[j_cp:].replace('56', '57', 1))
+    err_t = T.put_c_guard(a_(['PIXTEX_SHAPE_FROM=k6t']), env={}, worker_py=wp)
+    err_6 = T.put_c_guard(a_(['PIXTEX_SHAPE_FROM=k6']), env={}, worker_py=wp)
+    ok('изменённый шаблон COMFY_PROMPT → к6т отказ (узлы TRELLIS.2 из него), к6 — пускаем', err_t is not None and 'ОТКАЗ' in err_t and err_6 is None, (err_t, err_6))
+ok('k6t: образ по тегу → отказ; по digest → пускаем; не int8 → отказ', 'digest' in (T.d3d_flags_error([{'align': 'fit'}], {'PIXTEX_SHAPE_FROM': 'k6t'}, 'ghcr.io/x:k6t') or '')
+   and T.d3d_flags_error([{'align': 'fit'}], {'PIXTEX_SHAPE_FROM': 'k6t'}, DIG) is None
+   and T.d3d_flags_error([{'align': 'fit'}], {'PIXTEX_SHAPE_FROM': 'k6t', 'PIXTEX_COMFY_QUANT': 'bf16'}, DIG) is not None)
+
+dft = open(os.path.join(HERE, 'Dockerfile.k6t'), encoding='utf-8').read()
+kachaet_t = [x for x in dft.split('\nRUN ') if 'hf_hub_download' in x and 'ENV HF_HUB_OFFLINE=1' not in dft.split(x)[0]]
+v_obraze_t = {(r, f, v) for x in kachaet_t for r, f, v in re.findall(r"\('([^']+)', '([^']+\.safetensors)', '([0-9a-f]{40})'\)", x)}
+ok('Dockerfile.k6t кладёт РОВНО веса графа к6т (k6_vesa("k6t")), Pixal3D int8 нет', v_obraze_t == set(vt) and 'pixal3d_int8' not in dft, sorted(v_obraze_t ^ set(vt)))
+prov_t = dft[dft.index('ENV HF_HUB_OFFLINE=1'):]
+ok('Dockerfile.k6t: после HF_HUB_OFFLINE=1 сверка всех 12 файлов к6т офлайн', all(f in prov_t for _, f, _ in vt))
+_kod_df = lambda t: [x for x in t.splitlines() if not x.startswith('#') and 'hf_hub_download' not in x and not x.startswith('RUN { echo')]
+ok('Dockerfile.k6t = Dockerfile.k6 во всём, кроме весов и описания (основа, ComfyUI, узлы, pymeshfix, офлайн)', _kod_df(dft) == _kod_df(df), [x for x in set(_kod_df(dft)) ^ set(_kod_df(df))][:4])
+ok('слой TRELLIS.2 int8 ≤ 5,2 ГиБ (рецепт) и без пометки ODIN_FAJL', W.K6T_SHA256[('Comfy-Org/TRELLIS.2', 'diffusion_models/trellis_2_int8_convrot.safetensors')][1] / 2 ** 30 <= 5.2 and dft.count('ODIN_FAJL=') == 1)
+wft = open(os.path.join(HERE, '..', '..', '..', '..', '.github', 'workflows', 'build-k6t-trial.yml'), encoding='utf-8').read()
+ok('сборка к6т: только пуш в trial/k6t, свой тег :k6t, проверка образа в режиме k6t', "branches: ['trial/k6t']" in wft and "refs/heads/trial/k6t'" in wft and 'mesh-pixal3d-trial:k6t\n' in wft
+   and '-e PIXTEX_SHAPE_FROM=k6t' in wft and 'Dockerfile.k6t' in wft and "'tools/scout/salad/trellis/Dockerfile.k6'" not in wft)
+
 print('[9] шаг размера каждой сборки build-*-trial.yml читает предел из рецепта и получает число (сборка 50861918132: KeyError max_compressed_gib после публикации)')
 import glob  # noqa: E402
 import subprocess  # noqa: E402

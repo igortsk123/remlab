@@ -9,6 +9,7 @@
      если бы старт что-то качал, он бы упал;
   4) граф задания к6 (`k6_graph`) отправляется в ComfyUI: он проверяет имена узлов и входов, типы связей и имена файлов весов. Расчёт не нужен.
 Код 0 — всё принято.
+Режим — PIXTEX_SHAPE_FROM (нет — k6): k6t (Z116, форма TRELLIS.2) сверяет свои веса `k6_vesa('k6t')`, свой граф и класс воркера; сборка к6т и машина Clore задают его явно.
 
 Режим `--bez-vesov` (сборка образа k6-clore БЕЗ весов, `docker run --network none`; ответ советника 310 п. 6а): пункты 2–4 (веса, запуск ComfyUI, граф) невозможны без весов, поэтому вместо них —
 импорт torch/pymeshfix; файлы REF (ComfyUI и пакет узлов) = константам воркера; `torch.freeze` образа = pip freeze (основа не сменилась); HF_HUB_OFFLINE=1; кэш весов /data/hf пуст
@@ -25,6 +26,8 @@ os.environ.update({'PIXTEX_COMFY_FLAGS': '--cpu', 'PIXTEX_COMFY_ROOT': '/tmp/k6-
 
 import worker_trellis as W  # noqa: E402
 from PIL import Image  # noqa: E402
+
+REZHIM = os.environ.get('PIXTEX_SHAPE_FROM') or W.K6_ENV
 
 bad = 0
 
@@ -69,7 +72,7 @@ def vesa() -> None:
     """Все веса графа — в образе, нужных ревизий, целые; лишних файлов весов в кэше нет (основа похудела)."""
     from huggingface_hub import hf_hub_download
     ok('HF_HUB_OFFLINE=1 в образе', os.environ.get('HF_HUB_OFFLINE') == '1', repr(os.environ.get('HF_HUB_OFFLINE')))
-    nado = W.k6_vesa()
+    nado = W.k6_vesa(REZHIM)
     vsego = 0
     for repo, fn, rev in nado:
         try:
@@ -104,18 +107,21 @@ def bez_vesov() -> None:
 
 
 def main() -> int:
+    ok(f'режим {REZHIM} известен воркеру ({", ".join(W.K6_REZHIMY)})', REZHIM in W.K6_REZHIMY)
+    if bad:
+        return 1
     meshfix()
     if '--bez-vesov' in sys.argv[1:]:
         mark = os.path.join(os.path.dirname(W.K6_NODES_SRC), 'REF')
         ok('пакет узлов в образе — коммит воркера', os.path.isfile(mark) and open(mark).read().strip() == W.K6_NODES_REF and os.path.isfile(os.path.join(W.K6_NODES_SRC, 'clean_mesh.py')))
         bez_vesov()
-        ok('в коде воркера для всех 12 весов есть sha256', len(W.k6_vesa_sha()) == len(W.k6_vesa()) == 12)
+        ok(f'в коде воркера для всех 12 весов режима {REZHIM} есть sha256', len(W.k6_vesa_sha(REZHIM)) == len(W.k6_vesa(REZHIM)) == 12)
         print('ИТОГО: ' + ('образ k6-clore (без весов) готов' if not bad else f'ошибок {bad}'))
         return 1 if bad else 0
     mark = os.path.join(os.path.dirname(W.K6_NODES_SRC), 'REF')
     ok('пакет узлов в образе — коммит воркера', os.path.isfile(mark) and open(mark).read().strip() == W.K6_NODES_REF and os.path.isfile(os.path.join(W.K6_NODES_SRC, 'clean_mesh.py')))
     vesa()
-    be = W.ComfyK6Backend()
+    be = W.ComfyK6TBackend() if REZHIM == W.K6T_ENV else W.ComfyK6Backend()
     print('запуск ComfyUI образа (без сети):', json.dumps(be.load(), ensure_ascii=False))
     real = urllib.request.urlopen
     img = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
@@ -133,7 +139,7 @@ def main() -> int:
 
     try:
         info = json.loads(real(f'http://127.0.0.1:{be.port}/object_info', timeout=60).read())
-        need = {n['class_type'] for n in W.k6_graph('x.png', 'check').values()}
+        need = {n['class_type'] for n in W.k6_graph('x.png', 'check', REZHIM).values()}
         ok(f'все {len(need)} классов узлов графа есть в ComfyUI образа', need <= set(info), ', '.join(sorted(need - set(info))))
         urllib.request.urlopen = post
         try:
@@ -143,7 +149,7 @@ def main() -> int:
         finally:
             urllib.request.urlopen = real
         r = json.load(io.BytesIO(answer.get('body') or b'{}'))
-        ok('граф задания к6 принят ComfyUI образа', bool(r.get('prompt_id')) and not r.get('node_errors') and not r.get('error'), json.dumps(r, ensure_ascii=False)[:3000])
+        ok(f'граф задания {REZHIM} принят ComfyUI образа', bool(r.get('prompt_id')) and not r.get('node_errors') and not r.get('error'), json.dumps(r, ensure_ascii=False)[:3000])
     finally:
         be.proc.terminate()
     print('ИТОГО: ' + ('образ к6 готов' if not bad else f'ошибок {bad}'))

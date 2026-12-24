@@ -1,6 +1,8 @@
 {
  "_about": "ДОПУСК КОНВЕЙЕРА 6 (Z99, T-20261221-k6-3dprint; владелец TG 3792/3798): граф владельца ComfyUI-3DPrintNodes «Pixal3D + Direct3D-V3 + UltraTex» целиком. Читает tools/scout/salad/trellis/trellis_trial.py (put_c_k6 → put_c_guard, d3d_flags_error). Сторож пускает pixal3d-tex с PIXTEX_SHAPE_FROM=k6, только пока граф воркера K6_PROMPT (канонически) == sha256_kanon и файл графа владельца ui_graf == ui_sha256; образ — только по digest. Форма из --shape-dir (куб шага gen) воркером к6 не используется. Пересчёт сумм — только вместе с переводом графа (graf_k6.py) и словом владельца на смену графа.",
  "env": "PIXTEX_SHAPE_FROM=k6",
+ "env_k6t": "PIXTEX_SHAPE_FROM=k6t",
+ "env_k6t_about": "Z116 (владелец TG 5155/5158, 24.12): тот же граф K6_PROMPT, форма TRELLIS.2 выключателем шаблона владельца (worker_trellis.k6t_prompt); сторож сверяет и K6_PROMPT (sha256_kanon здесь), и шаблон COMFY_PROMPT (put-c.json), узлы TRELLIS.2 берутся из него",
  "models": ["pixal3d-tex"],
  "sha256_kanon": "9d8936c2ed757f4771ae28f70cf31da6ff5b5700521713ae5e91d7e193d0a62a",
  "sha256_kanon_kak": "sha256 от json.dumps(K6_PROMPT, sort_keys=True, separators=(',', ':'), ensure_ascii=False) — как graph_canon_sha",

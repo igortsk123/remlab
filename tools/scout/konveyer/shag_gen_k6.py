@@ -20,11 +20,14 @@ NASTROJKI = {'gen_image': OBRAZ,
              'gen_max_min': 600, 'gen_ready_min': 60}
 
 
-def graf_sha() -> str:
-    """Сумма графа к6 воркера (K6_PROMPT, как у сторожа драйвера) — в паспорт вместо суммы графа конвейера 1."""
+def graf_sha(rezhim: str = 'k6') -> str:
+    """Сумма графа режима воркера (k6 — K6_PROMPT, как у сторожа драйвера; k6t — k6t_prompt) — в паспорт вместо суммы графа конвейера 1."""
     try:
         sys.path.insert(0, G.TRELLIS_DIR)
         import trellis_trial as TT
+        if rezhim != 'k6':
+            import worker_trellis as W
+            return TT.graph_canon_sha(W.k6_prompt(rezhim))
         src = open(os.path.join(G.TRELLIS_DIR, 'worker_trellis.py'), encoding='utf-8').read()
         m = re.search(r"K6_PROMPT = json\.loads\(r'''(.*?)'''\)", src, re.S)
         import json
@@ -33,22 +36,25 @@ def graf_sha() -> str:
         return 'neizvestno'
 
 
-def _k6(kontekst):
+def _k6(kontekst, nastrojki: dict | None = None):
     if kontekst.dop is None:
         kontekst.dop = {}
-    for klyuch, znachenie in NASTROJKI.items():
+    for klyuch, znachenie in (nastrojki or NASTROJKI).items():
         if znachenie:
             kontekst.dop.setdefault(klyuch, znachenie)
     return kontekst
 
 
-def oshibka_obraza(dop: dict) -> str:
-    """Конвейер 6 — только образ к6 по digest: образ к1 без пакета узлов и pymeshfix упал бы после оплаченного прогрева."""
+def oshibka_obraza(dop: dict, rezhim: str = 'k6') -> str:
+    """Конвейер 6 — только образ к6 по digest: образ к1 без пакета узлов и pymeshfix упал бы после оплаченного прогрева.
+    k6t: и не образ к6 для Salad — в нём нет весов TRELLIS.2 (на машине не качаем, рецепт Р3), задание упало бы после прогрева."""
     obraz = str(dop.get('gen_image') or '')
-    if not re.search(r'@sha256:[0-9a-f]{64}$', obraz):
-        return 'не подключено: нет digest образа к6 (shag_gen_k6.OBRAZ или dop.gen_image) — машину не запускаем'
+    if not re.search(r'@sha256:[0-9a-f]{64}\Z', obraz):
+        return f'не подключено: нет digest образа {rezhim} (OBRAZ шага или dop.gen_image) — машину не запускаем'
     if obraz == G.IMAGE:
-        return 'не подключено: gen_image — образ конвейера 1, а к6 нужен образ Dockerfile.k6'
+        return f'не подключено: gen_image — образ конвейера 1, а {rezhim} нужен образ Dockerfile.k6'
+    if rezhim == 'k6t' and obraz == G.K6_IMAGE:
+        return 'не подключено: gen_image — образ к6 (Pixal3D), в нём нет весов TRELLIS.2; к6т нужен Dockerfile.k6t (Salad) или k6-clore (Clore)'
     return ''
 
 
@@ -74,14 +80,14 @@ def gotovo_bez_mashiny(tovar, kontekst) -> bool:
     return G.gotovo_bez_mashiny(tovar, _k6(kontekst))
 
 
-def run_paket(tovary: list, kontekst) -> dict:
-    _k6(kontekst)
-    err = oshibka_obraza(kontekst.dop)
+def run_paket(tovary: list, kontekst, nastrojki: dict | None = None, rezhim: str = 'k6') -> dict:
+    _k6(kontekst, nastrojki)
+    err = oshibka_obraza(kontekst.dop, rezhim)
     if err:
         return {t.nomer: K.ne_provereno(err) for t in tovary}
     rez = G.run_paket(tovary, kontekst)
     pull_slow_kak_net_mashiny(rez, kontekst.dop)
-    sha = graf_sha()
+    sha = graf_sha(rezhim)
     for r in rez.values():
         gen = (r.pasport or {}).get('gen')
         if isinstance(gen, dict) and 'graf_sha' in gen:

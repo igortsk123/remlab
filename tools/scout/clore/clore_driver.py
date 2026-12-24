@@ -518,15 +518,19 @@ def baza_k6_clore(image: str, auth: dict | None, gib: float | None, n_k6: dict |
 
 def k6_fajly(telo_salad: dict) -> list:
     """Файлы образа k6-clore, которые драйвер кладёт на машину по ssh ДО скачки весов (в образе их нет, ответ советника 310 п. 2): скрипт скачки, список весов с sha256 (один источник —
-    worker_trellis.k6_vesa_sha), проверка образа и код воркера (проверка его импортирует). → [(путь на машине, байты)]."""
+    worker_trellis.k6_vesa_sha), проверка образа и код воркера (проверка его импортирует). → [(путь на машине, байты)].
+    Режим — PIXTEX_SHAPE_FROM задания (нет — k6): k6t (Z116, форма TRELLIS.2) качает свои веса; режим кладётся файлом k6_rezhim для проверки образа на машине."""
     src, _, _ = paket(telo_salad)
+    rezhim = str(((telo_salad.get('container') or {}).get('environment_variables') or {}).get('PIXTEX_SHAPE_FROM') or 'k6')
     trellis = os.path.join(SALAD, 'trellis')
     if trellis not in sys.path:
         sys.path.append(trellis)
     import worker_trellis
+    if rezhim not in worker_trellis.K6_REZHIMY:
+        raise CloreOtkaz(f'образ k6-clore — только режимы {", ".join(worker_trellis.K6_REZHIMY)}, а у задания PIXTEX_SHAPE_FROM={rezhim}')
     chitat = lambda *p: open(os.path.join(HERE, *p), 'rb').read()
     return [('/opt/w/k6_vesa_pri_starte.py', chitat('k6_vesa_pri_starte.py')), ('/opt/w/k6_image_check.py', chitat('..', 'salad', 'trellis', 'k6_image_check.py')),
-            ('/opt/w/vesa.json', json.dumps(worker_trellis.k6_vesa_sha()).encode()), ('/opt/w/worker_trellis.py', src)]
+            ('/opt/w/vesa.json', json.dumps(worker_trellis.k6_vesa_sha(rezhim)).encode()), ('/opt/w/k6_rezhim', rezhim.encode()), ('/opt/w/worker_trellis.py', src)]
 
 
 PORT_SVOBODEN = ('python3 -c "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((\'0.0.0.0\', 8000))"')

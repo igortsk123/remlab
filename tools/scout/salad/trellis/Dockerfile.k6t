@@ -1,0 +1,47 @@
+# ОБРАЗ КОНВЕЙЕРА 6т (Z116; владелец TG 5155/5158 24.12: «форму делай треллис вместо pixal3d, затем покраска ультратекс»): граф владельца к6
+# ComfyUI-3DPrintNodes «Pixal3D + Direct3D-V3 + UltraTex», форму делает TRELLIS.2 (worker_trellis.k6t_prompt, режим PIXTEX_SHAPE_FROM=k6t, ComfyK6TBackend).
+# = Dockerfile.k6 (рецепт Salad tools/scout/rules/salad-image-recipe.json: все веса В ОБРАЗЕ — Р2, на машине ничего не качается — Р3, HF_HUB_OFFLINE=1), но
+# слой 2 — TRELLIS.2 int8 (4,89 ГиБ) вместо Pixal3D int8 (5,20 ГиБ): ровно 12 файлов графа к6т (= worker_trellis.k6_vesa('k6t'); сверяет tests_k6.py).
+# Свой тег `…:k6t` (сборка build-k6t-trial.yml пушем в trial/k6t): образ к6 и его Dockerfile.k6 НЕ ТРОГАЮТСЯ. Размер — около 31 ГиБ, как у к6 (предел 33, TG 3944).
+ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec
+FROM ${BASE}
+ARG BASE
+ENV HF_HUB_ENABLE_HF_TRANSFER=0
+# ComfyUI: коммит = worker_trellis.py COMFY_D3D_REF, папка = COMFY_D3D_SRC (воркер сверяет файл REF). huggingface_hub — тот же пин, что в образе пробы Direct3D.
+# torch основы меняться НЕ должен (расширения собраны под него): строки `^torch` из pip freeze до установки обязаны остаться после неё
+RUN mkdir -p /opt/comfy-d3d \
+    && curl -fsSL --retry 5 --retry-all-errors https://github.com/Comfy-Org/ComfyUI/archive/96489a738aa2b10cf8505d63348543d5d9e0595a.tar.gz | tar xz --strip-components=1 -C /opt/comfy-d3d \
+    && python3 -m pip freeze | grep -iE '^torch' | sort > /tmp/torch.before && test -s /tmp/torch.before \
+    && python3 -m pip install --no-cache-dir -q -r /opt/comfy-d3d/requirements.txt 'huggingface_hub==0.35.3' \
+    && python3 -m pip freeze | grep -iE '^torch' | sort > /tmp/torch.after \
+    && if [ -n "$(comm -23 /tmp/torch.before /tmp/torch.after)" ]; then echo "torch основы сменился:"; diff /tmp/torch.before /tmp/torch.after; exit 1; fi \
+    && cp /tmp/torch.after /opt/comfy-d3d/torch.freeze && rm /tmp/torch.before /tmp/torch.after \
+    && echo 96489a738aa2b10cf8505d63348543d5d9e0595a > /opt/comfy-d3d/REF
+# веса: слой на файл или малую группу (≤ 5,2 ГиБ), ревизии = worker_trellis.K6T_REVS
+# слой 1 (около 2,6 ГиБ): VAE формы, DINOv3-L, MoGe-2, BiRefNet
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/Pixal3D', 'vae/trellis_2_shape_vae_bf16.safetensors', '18e1dedea2294d98e81a74897e6e760fb268ac07'), ('Comfy-Org/Pixal3D', 'clip_vision/dino_v3_L_naf_fp32.safetensors', '18e1dedea2294d98e81a74897e6e760fb268ac07'), ('Comfy-Org/MoGe', 'geometry_estimation/moge_2_vitl_normal_fp16.safetensors', '1484985258ba7ef45c314144fcf0e90924ffbf44'), ('Comfy-Org/BiRefNet', 'background_removal/birefnet.safetensors', '884af709e9b795d89dafbf97f29c8d6a2386f5c6'))]"
+# слой 2 (4,89 ГиБ): TRELLIS.2 int8 — форма к6т (вместо Pixal3D int8 к6)
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/TRELLIS.2', 'diffusion_models/trellis_2_int8_convrot.safetensors', '430a9d09b2416687018c8fe8edced2ad4858a439'),)]"
+# слой 3 (около 2,35 ГиБ): Direct3D-V3 1024 int8 и DINOv3 ViT-H
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_1024_int8_convrot.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'), ('Comfy-Org/Direct3D-v3', 'clip_vision/dino_v3_vit_h_bf16.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'))]"
+# слой 4 (8,79 ГиБ): FLUX.2-klein 9B int8 UltraTex — неделимый файл больше 5,2: своим слоем, в слое только он, пометка ODIN_FAJL (рецепт 4.3, советник otvet-common-3 / otvet-308)
+RUN ODIN_FAJL=flux-2-klein-base-9b_int8_convrot.safetensors python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/UltraTex', 'diffusion_models/flux-2-klein-base-9b_int8_convrot.safetensors', '42368baa82740df7888146a94989eb9f566651bd'),)]"
+# слой 5 (около 2,6 ГиБ): две LoRA, VAE и пустой текст UltraTex
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/UltraTex', 'loras/flux-2-klein-9b_distill_lora_avg_rank_345_bf16.safetensors', '42368baa82740df7888146a94989eb9f566651bd'), ('Comfy-Org/UltraTex', 'loras/ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors', '42368baa82740df7888146a94989eb9f566651bd'), ('Comfy-Org/UltraTex', 'vae/ultratex_flux2_vae_fp32.safetensors', '42368baa82740df7888146a94989eb9f566651bd'), ('Comfy-Org/UltraTex', 'embeddings/flux-2-klein-9b_empty_prompt.safetensors', '42368baa82740df7888146a94989eb9f566651bd'))]"
+# дальше сети за весами нет: ни при проверке ниже, ни на ноде
+ENV HF_HUB_OFFLINE=1
+# все 12 файлов графа к6т лежат в образе именно этих ревизий (офлайн) — иначе сборка падает
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/Pixal3D', 'vae/trellis_2_shape_vae_bf16.safetensors', '18e1dedea2294d98e81a74897e6e760fb268ac07'), ('Comfy-Org/Pixal3D', 'clip_vision/dino_v3_L_naf_fp32.safetensors', '18e1dedea2294d98e81a74897e6e760fb268ac07'), ('Comfy-Org/MoGe', 'geometry_estimation/moge_2_vitl_normal_fp16.safetensors', '1484985258ba7ef45c314144fcf0e90924ffbf44'), ('Comfy-Org/BiRefNet', 'background_removal/birefnet.safetensors', '884af709e9b795d89dafbf97f29c8d6a2386f5c6'), ('Comfy-Org/TRELLIS.2', 'diffusion_models/trellis_2_int8_convrot.safetensors', '430a9d09b2416687018c8fe8edced2ad4858a439'), ('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_1024_int8_convrot.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'), ('Comfy-Org/Direct3D-v3', 'clip_vision/dino_v3_vit_h_bf16.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'), ('Comfy-Org/UltraTex', 'diffusion_models/flux-2-klein-base-9b_int8_convrot.safetensors', '42368baa82740df7888146a94989eb9f566651bd'), ('Comfy-Org/UltraTex', 'loras/flux-2-klein-9b_distill_lora_avg_rank_345_bf16.safetensors', '42368baa82740df7888146a94989eb9f566651bd'), ('Comfy-Org/UltraTex', 'loras/ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors', '42368baa82740df7888146a94989eb9f566651bd'), ('Comfy-Org/UltraTex', 'vae/ultratex_flux2_vae_fp32.safetensors', '42368baa82740df7888146a94989eb9f566651bd'), ('Comfy-Org/UltraTex', 'embeddings/flux-2-klein-9b_empty_prompt.safetensors', '42368baa82740df7888146a94989eb9f566651bd'))]"
+# код последним (Р4): pymeshfix — зависимость пакета узлов (scipy ставит ComfyUI выше); torch/numpy меняться не должны
+RUN python3 -m pip freeze | grep -i -E '^(torch|torchvision|numpy)==' > /tmp/do.txt \
+    && python3 -m pip install --no-cache-dir -q 'pymeshfix==0.18.1' \
+    && python3 -m pip freeze | grep -i -E '^(torch|torchvision|numpy)==' > /tmp/posle.txt \
+    && diff /tmp/do.txt /tmp/posle.txt && rm /tmp/do.txt /tmp/posle.txt \
+    && python3 -c "import scipy, pymeshfix; print('scipy', scipy.__version__, 'pymeshfix', pymeshfix.__version__)"
+# пакет узлов = worker_trellis.K6_NODES_REF, папка = K6_NODES_SRC (воркер сверяет файл REF; другого источника у воркера нет)
+RUN mkdir -p /opt/k6-nodes/ComfyUI-3DPrintNodes \
+    && curl -fsSL --retry 5 --retry-all-errors https://github.com/bentay85/ComfyUI-3DPrintNodes/archive/133214adb4d831199d57a5f34c044e463459173a.tar.gz \
+       | tar xz --strip-components=1 -C /opt/k6-nodes/ComfyUI-3DPrintNodes \
+    && echo 133214adb4d831199d57a5f34c044e463459173a > /opt/k6-nodes/REF
+# размер: du БЕЗ разыменования ссылок (урок 802: кэш HF = blobs + ссылки)
+RUN { echo "Конвейер 6т (Z116, форма TRELLIS.2): ComfyUI v0.48.0 (96489a738aa2) в /opt/comfy-d3d; 12 файлов весов графа в /data/hf; ComfyUI-3DPrintNodes 133214adb4d8 в /opt/k6-nodes; pymeshfix 0.18.1; основа ${BASE}"; du -sh /data/hf /opt/comfy-d3d /opt/k6-nodes; cat /opt/comfy-d3d/torch.freeze; } | tee -a /opt/BUILD_INFO_PIXAL3D_BW.txt

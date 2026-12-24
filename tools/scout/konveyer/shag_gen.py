@@ -65,6 +65,8 @@ TEX = ['--model', 'pixal3d-tex', '--worker-env', 'PIXTEX_SHAPE_FROM=comfy', '--w
 MV_DRIVER = os.path.join(TRELLIS_DIR, 'mv_driver.py')                                # драйвер «несколько фото» — в репозитории (T-20261212-09); `dop.mv_skript` — только подмена (тесты)
 MV_IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:18f58234199ec22822c1f8a0776a3a6719ecff332a24ad48774eb69d02befc8c'   # образ с весами _mv и einops (Dockerfile.pixal3d-mv, сборка 12.12 19:21 UTC, метка рецепта 1d309c9528b3); ТОЛЬКО digest — драйвер mv отказывает по тегу (13.12 20:47: дорога оборвана у товара без `dop.mv_image`); один источник, как IMAGE; `dop.mv_image` — лишь подмена и в запрос gen идёт только если задан
 K6_IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:0f5b04672879604339b6320d016093afe544ae22b947ebda747c4b29e064d663'   # образ конвейера 6 v2 (Dockerfile.k6: все 12 весов графа внутри; сборка build-k6-trial 50861918132 21.12 18:11, сжато 29,81 ГиБ; Z99)
+K6T_IMAGE = ''          # образ конвейера 6т (Z116, Dockerfile.k6t: веса графа к6т внутри; сборка build-k6t-trial пушем в trial/k6t) — digest после сборки; пусто — на Salad шаг машину не запускает
+K6_CLORE_IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:8682842936feb6500b95721cdb388b58f98df8960fd9a0ab3eab8c2ad0079605'   # к6 для Clore без весов (Dockerfile.k6-clore + слой sshd, тег k6-clore-sshd-1, 23.12; веса режима качает скрипт драйвера Clore)
 MV_ARGS = ['--model', 'pixal3d','--card', 'RTX 5090 (32 GB)', '--decimation', '700000', '--texture', '4096']
 SEED = 42
 STOP_TRIES = 3

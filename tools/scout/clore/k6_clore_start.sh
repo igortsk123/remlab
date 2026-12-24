@@ -16,6 +16,8 @@ v0=$(date +%s)
 python3 /opt/w/k6_vesa_pri_starte.py < /opt/w/vesa.json
 zamer "веса скачаны, sha256 сошлись: $(( $(date +%s) - v0 )) с"
 v1=$(date +%s)
+# режим задания (k6 или k6t, Z116) — файлом от драйвера: проверка образа сверяет веса и граф этого режима
+export PIXTEX_SHAPE_FROM="$(cat /opt/w/k6_rezhim 2>/dev/null || echo k6)"
 HF_HUB_OFFLINE=1 python3 /opt/w/k6_image_check.py
 zamer "полная проверка образа без сети прошла: $(( $(date +%s) - v1 )) с"
 touch /opt/w/ustanovka.ok

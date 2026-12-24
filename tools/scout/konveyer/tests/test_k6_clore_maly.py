@@ -263,9 +263,41 @@ def test_k6_fajly_skript_spisok_proverka_i_kod_vorkera():
     D = _driver()
     w = _worker()
     fl = dict(D.k6_fajly(TELO))
-    assert set(fl) == {'/opt/w/k6_vesa_pri_starte.py', '/opt/w/k6_image_check.py', '/opt/w/vesa.json', '/opt/w/worker_trellis.py'}
+    assert set(fl) == {'/opt/w/k6_vesa_pri_starte.py', '/opt/w/k6_image_check.py', '/opt/w/vesa.json', '/opt/w/k6_rezhim', '/opt/w/worker_trellis.py'}
     assert fl['/opt/w/k6_vesa_pri_starte.py'] == open(SKRIPT, 'rb').read() and fl['/opt/w/k6_image_check.py'] == open(os.path.join(TRELLIS, 'k6_image_check.py'), 'rb').read()
-    assert json.loads(fl['/opt/w/vesa.json']) == [list(x) for x in w.k6_vesa_sha()]
+    assert json.loads(fl['/opt/w/vesa.json']) == [list(x) for x in w.k6_vesa_sha()] and fl['/opt/w/k6_rezhim'] == b'k6'
+
+
+def _telo(rezhim):
+    return {'container': {**TELO['container'], 'environment_variables': {**TELO['container']['environment_variables'], 'PIXTEX_SHAPE_FROM': rezhim}}}
+
+
+def test_k6t_vesa_trellis_vmesto_pixal3d_i_rezhim_fajlom():
+    """Z116: задание k6t на образе k6-clore — машина качает веса к6т (TRELLIS.2 int8 вместо Pixal3D int8, sha256 с HF), проверка образа узнаёт режим из k6_rezhim."""
+    D, w = _driver(), _worker()
+    fl = dict(D.k6_fajly(_telo('k6t')))
+    sp = json.loads(fl['/opt/w/vesa.json'])
+    assert fl['/opt/w/k6_rezhim'] == b'k6t' and sp == [list(x) for x in w.k6_vesa_sha('k6t')] and len(sp) == 12
+    fajly = {x[1] for x in sp}
+    assert 'diffusion_models/trellis_2_int8_convrot.safetensors' in fajly and 'diffusion_models/pixal3d_int8_convrot.safetensors' not in fajly
+    assert all(re.fullmatch(r'[0-9a-f]{64}', x[3]) and x[4] > 0 for x in sp)
+    assert json.loads(dict(D.k6_fajly(_telo('k6')))['/opt/w/vesa.json']) == [list(x) for x in w.k6_vesa_sha()], 'к6 — прежний список'
+
+
+def test_k6_clore_chuzhoj_rezhim_otkaz_do_zakaza():
+    D = _driver()
+    try:
+        D.k6_fajly(_telo('comfy-d3d'))
+    except D.CloreOtkaz as e:
+        assert 'comfy-d3d' in str(e)
+    else:
+        raise AssertionError('образ k6-clore с чужим режимом должен отказывать до заказа')
+
+
+def test_start_sh_rezhim_iz_fajla_do_proverki():
+    sh = _chitat(os.path.join(CLORE, 'k6_clore_start.sh'))
+    i0, i2 = sh.index('export PIXTEX_SHAPE_FROM="$(cat /opt/w/k6_rezhim'), sh.index('HF_HUB_OFFLINE=1 python3 /opt/w/k6_image_check.py')
+    assert i0 < i2 and '|| echo k6)"' in sh
 
 
 def test_start_sh_poryadok_skachka_polnaya_proverka_ofline_potom_ok():

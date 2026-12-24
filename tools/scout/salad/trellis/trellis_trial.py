@@ -105,12 +105,22 @@ def put_c_d3d_opyt(a) -> bool:
 PUT_C_K6_RULES = os.path.join(SCOUT, 'rules', 'put-c-k6.json')        # конвейер 6 (Z99, владелец TG 3792/3798): граф владельца 3DPrintNodes целиком
 
 
-def put_c_k6(a) -> bool:
-    """Запрошен конвейер 6 (действует последнее значение PIXTEX_SHAPE_FROM) для разрешённой ему модели."""
+K6_REZHIMY = ('k6', 'k6t')                                            # k6 — форма Pixal3D; k6t (Z116, TG 5155/5158) — тот же граф, форма TRELLIS.2
+
+
+def put_c_k6_rezhim(a) -> str | None:
+    """'k6' или 'k6t' — запрошен конвейер 6 (действует последнее значение PIXTEX_SHAPE_FROM) для разрешённой ему модели; иначе None."""
     r = json.load(open(PUT_C_K6_RULES, encoding='utf-8'))
     name = r['env'].split('=', 1)[0] + '='
     vals = [str(x).strip() for x in (getattr(a, 'worker_env', None) or []) if str(x).strip().startswith(name)]
-    return getattr(a, 'model', None) in r['models'] and bool(vals) and vals[-1] == r['env']
+    if getattr(a, 'model', None) not in r['models'] or not vals:
+        return None
+    return {r['env']: 'k6', r['env_k6t']: 'k6t'}.get(vals[-1])
+
+
+def put_c_k6(a) -> bool:
+    """Запрошен конвейер 6 (k6 или k6t) для разрешённой ему модели."""
+    return put_c_k6_rezhim(a) is not None
 
 
 def put_c_k6_error(worker_py: str | None = None, rules: dict | None = None) -> str | None:
@@ -212,9 +222,12 @@ def put_c_guard(a, env=None, rules: dict | None = None, worker_py: str | None = 
             say(f"режим comfy-vbmv: покраска нашей сетки графом владельца ({', '.join(hits)}; TG 5491/5495)")
         return f"ОТКАЗ ({', '.join(hits)}): путь С: {err} (TG 5495)" if err else None
     if put_c_k6(a):                                                      # конвейер 6: свой граф владельца; куб --shape-dir воркер к6 не берёт
+        rezhim = put_c_k6_rezhim(a)
         err = put_c_k6_error(worker_py)
+        if not err and rezhim == 'k6t':                                  # к6т: узлы TRELLIS.2 (299, 40) воркер берёт из шаблона владельца — он обязан совпадать так же
+            err = put_c_graph_error(r, worker_py)
         if not err:
-            say(f"режим k6: граф владельца 3DPrintNodes целиком ({', '.join(hits)}; TG 3798)")
+            say(f"режим {rezhim}: граф владельца 3DPrintNodes целиком{', форма TRELLIS.2 (TG 5155/5158)' if rezhim == 'k6t' else ''} ({', '.join(hits)}; TG 3798)")
         return f"ОТКАЗ ({', '.join(hits)}): к6: {err} (TG 3798)" if err else None
     comfy =any(str(x).strip() == r['comfy_env'] for x in (getattr(a, 'worker_env', None) or []))
     comfy = comfy or put_c_d3d_opyt(a)                                   # проба Direct3D строится из того же графа шаблона — он обязан совпадать так же
@@ -631,10 +644,11 @@ def supra_options(a) -> dict | None:
 def d3d_flags_error(aligns: list[dict], wenv: dict, image: str | None) -> str | None:
     """Токены d3… — только проба Direct3D (comfy-d3d); в ней только fit и int8 (других весов в образе нет) и образ только по digest (совет 299, ADR-0137). Текст отказа или None."""
     d3d_mode = wenv.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d'
-    if wenv.get('PIXTEX_SHAPE_FROM') == 'k6' and not re.search(r'@sha256:[0-9a-f]{64}\Z', str(image or '')):
-        return 'k6: --image только по digest (…@sha256:…), тег запрещён — кэш Salad отдаёт старые слои'
-    if wenv.get('PIXTEX_SHAPE_FROM') == 'k6' and (any(x['align'] != 'fit' for x in aligns) or wenv.get('PIXTEX_COMFY_QUANT', 'int8') != 'int8'):
-        return 'k6: только вариант fit и PIXTEX_COMFY_QUANT=int8 (граф владельца — int8)'
+    k6 = wenv.get('PIXTEX_SHAPE_FROM') if wenv.get('PIXTEX_SHAPE_FROM') in K6_REZHIMY else None
+    if k6 and not re.search(r'@sha256:[0-9a-f]{64}\Z', str(image or '')):
+        return f'{k6}: --image только по digest (…@sha256:…), тег запрещён — кэш Salad отдаёт старые слои'
+    if k6 and (any(x['align'] != 'fit' for x in aligns) or wenv.get('PIXTEX_COMFY_QUANT', 'int8') != 'int8'):
+        return f'{k6}: только вариант fit и PIXTEX_COMFY_QUANT=int8 (граф владельца — int8)'
     if d3d_mode and not re.search(r'@sha256:[0-9a-f]{64}\Z', str(image or '')):
         return 'comfy-d3d: --image только по digest (…@sha256:…), тег запрещён — кэш Salad отдаёт старые слои'
     if not d3d_mode and any(x.get('d3d') for x in aligns):

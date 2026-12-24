@@ -1,0 +1,103 @@
+# ОБРАЗ КОНВЕЙЕРА 6т: граф владельца к6, форма TRELLIS.2 вместо Pixal3D (Dockerfile.k6t; Z116, владелец TG 5155/5158 24.12). Копия build-k6-trial.yml.
+# Запускается ТОЛЬКО пушем в ветку `trial/k6t` (или вручную из неё). Свой тег `mesh-pixal3d-trial:k6t`: образ к6 (`:k6`) и к1/к2 не трогаются.
+# Шаги: освободить диск → собрать → ComfyUI образа принимает граф к6т (без сети и видеокарты, PIXTEX_SHAPE_FROM=k6t) → слои → push в GHCR → порог размера. Деплоя нет.
+name: build-k6t-trial
+
+on:
+  push:
+    branches: ['trial/k6t']
+    # paths = КАЖДЫЙ файл образа и его проверки; сверка — tools/ops/trial_build_paths_check.py (CI)
+    paths:
+      - 'tools/scout/salad/trellis/Dockerfile.k6t'
+      - 'tools/scout/salad/trellis/k6_image_check.py'
+      - 'tools/scout/salad/trellis/graf_k6.py'
+      - 'tools/scout/salad/trellis/k6/**'
+      - 'tools/scout/salad/trellis/worker_trellis.py'
+      - '.github/workflows/build-k6t-trial.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: build-k6t-trial
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mesh-pixal3d-trial:k6t
+  CTX: tools/scout/salad/trellis
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/trial/k6t'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Освободить диск сборщика
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      /usr/share/swift /usr/local/share/powershell /usr/local/julia* || true
+          sudo docker system prune -af || true
+          sudo apt-get clean || true
+          df -h /
+          FREE_GB=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
+          [ "$FREE_GB" -ge 45 ] || { echo "::error::после очистки меньше 45 ГБ — образ может не поместиться"; exit 1; }
+
+      - name: Вход в GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Рецепт образа Salad — до сборки
+        run: |
+          python3 tools/ops/image_recipe_check.py --dockerfile "$CTX/Dockerfile.k6t" --workflow .github/workflows/build-k6t-trial.yml
+          echo "RECIPE_SEAL=$(python3 tools/ops/image_recipe_check.py --print-seal)" >> "$GITHUB_ENV"
+
+      - name: Сборка
+        run: |
+          set +e
+          docker build --label "remlab.recipe=$RECIPE_SEAL" --progress=plain -f "$CTX/Dockerfile.k6t" -t "$IMAGE" "$CTX" > build.log 2>&1
+          rc=$?
+          tail -40 build.log
+          if [ "$rc" -ne 0 ]; then
+            python3 "$CTX/ci_annotate.py" build.log 96 12
+            exit "$rc"
+          fi
+          docker run --rm --entrypoint tail "$IMAGE" -3 /opt/BUILD_INFO_PIXAL3D_BW.txt
+          df -h /
+
+      - name: Веса графа к6т в образе, целые; ComfyUI образа без сети принимает граф к6т (без видеокарты)
+        run: |
+          set +e
+          docker run --rm --network none -v "$PWD/$CTX:/w:ro" --entrypoint python3 -e PYTHONDONTWRITEBYTECODE=1 -e PIXTEX_SHAPE_FROM=k6t "$IMAGE" /w/k6_image_check.py > check.log 2>&1
+          rc=$?
+          tail -60 check.log
+          if [ "$rc" -ne 0 ]; then
+            python3 "$CTX/ci_annotate.py" check.log 96 12
+            exit "$rc"
+          fi
+          echo "::notice::проверка графа к6т в образе: $(grep -E '✓|✗|ИТОГО' check.log | tr '\n' ' ')"
+
+      - name: Слои весов — по рецепту
+        run: |
+          docker history --no-trunc --human=false --format '{{.Size}}\t{{.CreatedBy}}' "$IMAGE" > history.tsv
+          python3 tools/ops/image_recipe_check.py --history history.tsv
+
+      - name: Публикация в GHCR и порог размера
+        run: |
+          set -e
+          docker push "$IMAGE"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          COMPRESSED=$(docker manifest inspect "$DIGEST" 2>/dev/null | python3 -c 'import json,sys; m=json.load(sys.stdin); print(sum(l["size"] for l in m.get("layers",[])))' || echo 0)
+          GB=$(python3 -c "print(round($COMPRESSED/2**30,2))")
+          LIM=$(python3 -c "import json; print(json.load(open('tools/scout/rules/salad-image-recipe.json'))['predely']['max_compressed_gib'])")   # предел — из рецепта (4.6, otvet-308)
+          {
+            echo "### Образ конвейера 6т (TRELLIS.2 + Direct3D-V3 + UltraTex)"
+            echo "- адрес: \`$IMAGE\`"
+            echo "- digest: \`$DIGEST\`"
+            echo "- сжатый размер в реестре: **${GB} ГиБ** (предел рецепта ${LIM} ГиБ)"
+            echo "- коммит: \`${GITHUB_SHA}\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice::образ $IMAGE digest $DIGEST сжатый ${GB} ГиБ"
+          python3 -c "import sys; sys.exit(1 if $COMPRESSED <= 0 or $COMPRESSED/2**30 > $LIM else 0)" || { echo "::error::размер сжатого образа ${GB} ГиБ: больше ${LIM} (рецепт) или не измерен"; exit 1; }
