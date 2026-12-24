@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { open, seal } from "@/lib/partner-api/secret-box";
-import { addressAllowed, guardedLookup, signatureHeader, signOne, urlAllowed } from "@/lib/partner-api/webhook";
+import { addressAllowed, guardedLookup, nameLeadsInside, signatureHeader, signOne, urlAllowed } from "@/lib/partner-api/webhook";
 
 // Вебхук партнёрам (план partner-api-01 § «Ручки v1» п. 8, § «Защита»; П2) без базы и сети: подпись по эталону Standard Webhooks,
 // внутренние адреса — отказ (и по имени после DNS), секрет — шифром ключа сервера с номером ключа.
@@ -36,6 +36,38 @@ describe("адрес вебхука", () => {
     "https://printer.local/x", "https://10.0.0.5/x", "https://[::1]/x", "https://[fd00::1]/x", "https://169.254.169.254/latest", "ftp://partner.example/x", "мусор",
   ])("адрес %s — отказ", (u) => expect(urlAllowed(u)).toBe(false));
   it.each(["https://partner.example/hooks/remlab", "https://api.partner.co.uk:8443/h?x=1", "https://8.8.8.8/h"])("адрес %s — годен", (u) => expect(urlAllowed(u)).toBe(true));
+
+  // Н3 (приёмка r5): туннели с вложенным IPv4, иная запись тех же адресов, точка в конце имени
+  it.each([
+    "2002:7f00:1::", "2002:a00:1::1", "2002:808:808::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "2001::1", "192.88.99.1",
+    "0:0:0:0:0:0:0:1", "0000::0001", "0:0::", "::127.0.0.1", "::7f00:1", "::ffff:7f00:1", "::ffff:a00:1", "0:0:0:0:0:ffff:10.0.0.1",
+    "2001:0db8::1", "0fc0::1", "fd00:0::1", "fe80::1%eth0", "fec0::1", "100::1", "64:ff9b:1::a00:1", "4000::1", "3fff::1", "3fff:fff::1",
+  ])("внутренний, туннель или служебный %s — нельзя", (ip) => expect(addressAllowed(ip)).toBe(false));
+  it.each(["2a00:1450:4001:0828::200e", "2001:4860:4860::8888", "2606:4700::1111", "::ffff:808:808", "0:0:0:0:0:ffff:8.8.8.8", "3fff:1000::1", "2c0f:fb50::1"])(
+    "наружный %s — можно",
+    (ip) => expect(addressAllowed(ip)).toBe(true),
+  );
+  it.each(["https://localhost./x", "https://localhost../x", "https://printer.local./x", "https://db.internal./x", "https://[2002:7f00:1::]/x", "https://[2001::1]/x", "https://127.0.0.1./x", "https://./x"])(
+    "адрес %s — отказ",
+    (u) => expect(urlAllowed(u)).toBe(false),
+  );
+  it("точка в конце обычного имени — годен (то же имя)", () => expect(urlAllowed("https://partner.example./h")).toBe(true));
+});
+
+describe("сверка имени при сохранении (Н3)", () => {
+  const dns = (list: { address: string; family: number }[] | null, delayMs = 0) =>
+    ((_h: string, _o: unknown, cb: (e: Error | null, l: unknown) => void) =>
+      setTimeout(() => (list ? cb(null, list) : cb(Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" }), [])), delayMs)) as never;
+  it("имя ведёт внутрь (любой из адресов) — true; все наружные — false", async () => {
+    expect(await nameLeadsInside("127.0.0.1.nip.io", dns([{ address: "127.0.0.1", family: 4 }]))).toBe(true);
+    expect(await nameLeadsInside("mix.example", dns([{ address: "8.8.8.8", family: 4 }, { address: "2002:a00:1::", family: 6 }]))).toBe(true);
+    expect(await nameLeadsInside("ok.example", dns([{ address: "8.8.8.8", family: 4 }, { address: "2606:4700::1111", family: 6 }]))).toBe(false);
+  });
+  it("имени нет, DNS молчит дольше срока, IP в адресе — false (решает проверка при отправке)", async () => {
+    expect(await nameLeadsInside("nope.example", dns(null))).toBe(false);
+    expect(await nameLeadsInside("slow.example", dns([{ address: "10.0.0.1", family: 4 }], 200), 20)).toBe(false);
+    expect(await nameLeadsInside("10.0.0.1", dns([{ address: "10.0.0.1", family: 4 }]))).toBe(false);
+  });
 
   const fake = (list: { address: string; family: number }[]) =>
     ((_h: string, _o: unknown, cb: (e: null, a: { address: string; family: number }[]) => void) => cb(null, list)) as never;

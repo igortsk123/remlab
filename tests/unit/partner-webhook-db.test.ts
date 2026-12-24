@@ -165,6 +165,12 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
       ["msg_n", "no_url", null], ["msg_i", "failed", "bad_url"]]);
     expect(await L.wh.setWebhook("p-wh", "https://127.0.0.1/h", env())).toEqual({ ok: false, error: "bad_url" });
     expect(await L.wh.setWebhook("p-wh", "https://ok.example/h", {})).toEqual({ ok: false, error: "no_server_key" });
+    // Н3 (приёмка r5): «localhost.» и имя, которое уже сейчас ведёт внутрь, — не сохраняются; адрес и секрет карточки прежние
+    const before = (await pg`select webhook_url, webhook_secret_enc from partners where id = 'p-wh'`)[0];
+    const inside = ((_h: string, _o: unknown, cb: (e: Error | null, l: unknown) => void) => cb(null, [{ address: "127.0.0.1", family: 4 }])) as never;
+    expect(await L.wh.setWebhook("p-wh", "https://localhost./h", env())).toEqual({ ok: false, error: "bad_url" });
+    expect(await L.wh.setWebhook("p-wh", "https://127.0.0.1.nip.io/h", env(), inside)).toEqual({ ok: false, error: "bad_url" });
+    expect((await pg`select webhook_url, webhook_secret_enc from partners where id = 'p-wh'`)[0]).toEqual(before);
 
     // Н2 (приёмка r5): шифр секрета партнёра p-wh, перенесённый в карточку p-copy с годным адресом, не открывается — подписать нечем, запроса нет
     await pg`insert into partners (id, name) values ('p-copy', 'p-copy')`;

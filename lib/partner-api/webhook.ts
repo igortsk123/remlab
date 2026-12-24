@@ -37,7 +37,25 @@ export const signatureHeader = (secrets: string[], id: string, ts: number, body:
   secrets.map((s) => signOne(s, id, ts, body)).join(" ");
 
 // ── адрес ──
-/** Адрес можно звать: не внутренний, не служебный (RFC 1918, петля, link-local, CGNAT, ULA, многоадресные, зарезервированные). */
+/** IPv6 → 8 чисел по 16 бит (любая запись: `::`, ведущие нули, IPv4 в хвосте, зона `%eth0` отброшена); не IPv6 — null. */
+export function v6Groups(ip: string): number[] | null {
+  let s = ip.toLowerCase().replace(/%.*$/, "");
+  if (!net.isIPv6(s)) return null;
+  const v4 = /^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(2).map(Number) as [number, number, number, number];
+    s = `${v4[1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = s.includes("::") ? (s.split("::") as [string, string]) : [s, null];
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const g = [...h, ...Array<string>(tail === null ? 0 : 8 - h.length - t.length).fill("0"), ...t].map((x) => parseInt(x, 16));
+  return g.length === 8 && g.every((x) => x >= 0 && x <= 0xffff) ? g : null;
+}
+
+/** Адрес можно звать: не внутренний, не служебный (RFC 1918, петля, link-local, CGNAT, ULA, многоадресные, зарезервированные).
+ *  IPv6 сверяется по числам, не по записи (`0:0::1`, `2001:0db8::` — те же адреса). Наружу — только 2000::/3, и в нём не туннели
+ *  с вложенным IPv4 (6to4 2002::/16, Teredo 2001::/32 — внутри может быть 127.0.0.1; приёмка r5 Н3), не документация и не NAT64. */
 export function addressAllowed(ip: string): boolean {
   if (net.isIPv4(ip)) {
     const [a, b, c] = ip.split(".").map(Number) as [number, number, number];
@@ -48,18 +66,17 @@ export function addressAllowed(ip: string): boolean {
     if (a === 100 && b >= 64 && b <= 127) return false;
     if (a === 198 && (b === 18 || b === 19)) return false;
     if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
+    if (a === 192 && b === 88 && c === 99) return false;                  // ретрансляторы 6to4
     return true;
   }
-  if (net.isIPv6(ip)) {
-    const x = ip.toLowerCase();
-    if (x === "::" || x === "::1") return false;
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(x);
-    if (mapped) return addressAllowed(mapped[1]!);
-    if (x.startsWith("::ffff:") || x.startsWith("64:ff9b:")) return false;  // IPv4 внутри IPv6 в иной записи — не разбираем, не зовём
-    if (/^f[cd]/.test(x) || /^fe[89ab]/.test(x) || x.startsWith("ff") || x.startsWith("2001:db8")) return false;
-    return true;
-  }
-  return false;
+  const g = v6Groups(ip);
+  if (!g) return false;
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return addressAllowed(`${g[6]! >> 8}.${g[6]! & 255}.${g[7]! >> 8}.${g[7]! & 255}`);
+  if ((g[0]! & 0xe000) !== 0x2000) return false;                          // ::, ::1, ::a.b.c.d, 64:ff9b::, 100::, fc00::/7, fe80::/10, ff00::/8 …
+  if (g[0] === 0x2002) return false;                                       // 6to4
+  if (g[0] === 0x2001 && (g[1] === 0 || g[1] === 0xdb8)) return false;     // Teredo, документация
+  if (g[0] === 0x3fff && g[1]! < 0x1000) return false;                     // документация 3fff::/20 (RFC 9637)
+  return true;
 }
 
 /** Адрес вебхука из карточки партнёра годен: https, без логина, не `localhost`/`.local`/`.internal`, IP-адрес — только наружный. */
@@ -72,12 +89,28 @@ export function urlAllowed(raw: string): boolean {
     return false;
   }
   if (u.protocol !== "https:" || u.username || u.password) return false;
-  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.+$/, "");   // «localhost.» — тот же localhost (приёмка r5 Н3)
   if (!host || host === "localhost" || /\.(localhost|local|internal|lan|home|arpa)$/.test(host) || !host.includes(".") && !net.isIP(host)) return false;
   return net.isIP(host) ? addressAllowed(host) : true;
 }
 
 type LookupCb = (err: NodeJS.ErrnoException | null, address: string | { address: string; family: number }[], family?: number) => void;
+
+export const SAVE_DNS_MS = 2_000;
+
+/** При сохранении адреса: имя уже сейчас ведёт внутрь (`127.0.0.1.nip.io`, запись DNS на 10.x) — true, адрес не берём (приёмка r5 Н3).
+ *  Имя не нашлось, DNS молчит дольше `SAVE_DNS_MS` или IP в адресе — false: решает проверка на каждом соединении (`guardedLookup`). */
+export function nameLeadsInside(host: string, lookup: typeof dnsLookup = dnsLookup, ms = SAVE_DNS_MS): Promise<boolean> {
+  if (net.isIP(host)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), ms);
+    lookup(host, { all: true }, (err, list) => {
+      clearTimeout(t);
+      const all = (err ? [] : list) as unknown as { address: string }[];
+      resolve(all.some((a) => !addressAllowed(a.address)));
+    });
+  });
+}
 
 /** DNS для соединения: все адреса имени должны быть наружными, иначе отказ `blocked_address` (проверка на КАЖДОМ соединении). */
 export function guardedLookup(lookup: typeof dnsLookup = dnsLookup) {
@@ -120,8 +153,14 @@ export const httpsPost: WebhookPost = (url, body, headers) =>
 
 // ── адрес и секрет партнёра ──
 /** Адрес вебхука и новый секрет партнёру (кабинет админа / консоль владельца). Секрет отдаётся ОДИН раз; прежний подписывает ещё 24 ч. */
-export async function setWebhook(partnerId: string, url: string, env: Env = process.env): Promise<{ ok: true; secret: string } | { ok: false; error: "bad_url" | "no_server_key" | "not_found" }> {
+export async function setWebhook(
+  partnerId: string,
+  url: string,
+  env: Env = process.env,
+  lookup: typeof dnsLookup = dnsLookup,
+): Promise<{ ok: true; secret: string } | { ok: false; error: "bad_url" | "no_server_key" | "not_found" }> {
   if (!urlAllowed(url)) return { ok: false, error: "bad_url" };
+  if (await nameLeadsInside(new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, ""), lookup)) return { ok: false, error: "bad_url" };
   if (!partnerId) return { ok: false, error: "not_found" };
   const secret = newWebhookSecret();
   let enc: string;
