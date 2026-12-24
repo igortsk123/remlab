@@ -94,7 +94,8 @@ class Stand:
 
     def render(self, text: str) -> str:
         t = re.sub(r"\A\{.*?^\}\n", f"{{\n\tauto_https off\n\tadmin off\n\thttp_port {self.port}\n}}\n", text, count=1, flags=re.S | re.M)
-        t = re.sub(r"^([a-z0-9.-]+) \{$", lambda m: f"http://{m.group(1)}:{self.port} {{", t, flags=re.M)
+        # имя сайта или список «a, b» (боевой: remont-lab.online, rem-lab.online — 24.12): каждое имя → http://имя:порт
+        t = re.sub(r"^([a-z0-9.-]+(?:, [a-z0-9.-]+)*) \{$", lambda m: ", ".join(f"http://{h}:{self.port}" for h in m.group(1).split(", ")) + " {", t, flags=re.M)
         for real, n in (("remlab-app:3000", "app"), ("draft:8099", "draft"), ("mesh-receiver:8770", "mesh")):
             t = t.replace(real, f"127.0.0.1:{self.svc[n].server_port}")
         return t
