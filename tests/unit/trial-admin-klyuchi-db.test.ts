@@ -197,6 +197,17 @@ describe.skipIf(!URL)("ссылки и IP для админа (real postgres)", 
     const ret2 = await L.db.db().transaction((tx) => L.retention.trialRetention(tx, new Date()));
     expect(ret2.find((r) => r.kind === "trial_access_log")).toEqual({ kind: "trial_access_log", days: 30, deleted: 1 });
     expect(await logRows()).toEqual([]);
+    // журнал выкл. и стирать нечего — строки в отчёте нет (как на origin/main); вкл. — есть и с нулём
+    const prevOn = process.env.TRIAL_ACCESS_LOG;
+    try {
+      delete process.env.TRIAL_ACCESS_LOG;
+      expect((await L.db.db().transaction((tx) => L.retention.trialRetention(tx, new Date()))).some((r) => r.kind === "trial_access_log")).toBe(false);
+      process.env.TRIAL_ACCESS_LOG = "1";
+      expect((await L.db.db().transaction((tx) => L.retention.trialRetention(tx, new Date()))).find((r) => r.kind === "trial_access_log"))
+        .toEqual({ kind: "trial_access_log", days: 30, deleted: 0 });
+    } finally {
+      if (prevOn === undefined) delete process.env.TRIAL_ACCESS_LOG; else process.env.TRIAL_ACCESS_LOG = prevOn;
+    }
   });
 
   it("ручки админа: без TRIAL_ADMIN_KEY_HASH, чужой ключ, без заголовка — 404 (ручки как нет)", async () => {

@@ -10,7 +10,8 @@ import { png } from "./_trial-helpers";
 // Итог сверяется с образцом `fixtures/try-kak-bylo-klyuchi.json`, снятым этим же файлом на origin/main `9110a4ed2` (до правки):
 //   KAK_BYLO_ZAPISAT=1 TEST_DATABASE_URL=… npx vitest run tests/unit/try-kak-bylo-klyuchi.test.ts   (в копии на 9110a4ed2)
 // Сверка — при выключенном (по умолчанию) и при включённом сохранении ключа, записи IP и входе админа: человек видит то же.
-// Единственное отличие нового кода — строка уборки журнала доступа (`trial_access_log`) в отчёте уборки: проверяется отдельно.
+// Выключено — отличий нет совсем (строки уборки журнала доступа в отчёте нет); включено — единственное отличие — строка уборки
+// журнала (`trial_access_log`) в отчёте уборки: проверяется отдельно.
 // Файл не знает про админа — поэтому идёт и на старом коде. Что выключатели действительно включают — `trial-admin-klyuchi-db.test.ts`.
 // Сценарий — тот же, что у API партнёров (`try-kak-bylo.test.ts` ветки partner-api-st1). Гоняется только при TEST_DATABASE_URL.
 
@@ -163,9 +164,8 @@ describe.skipIf(!URL)("/try как было при ссылках и IP адми
       await fs.writeFile(FIXTURE, JSON.stringify(raw, null, 2) + "\n");
       return;
     }
-    const { got, row } = withoutAccessLog(raw);
-    expect(row).toEqual({ kind: ACCESS_LOG_KIND, days: 365, deleted: 0 });
-    expect(got).toEqual(JSON.parse(await fs.readFile(FIXTURE, "utf8")));
+    expect(withoutAccessLog(raw).row).toBeUndefined();                              // журнал выкл. — и строки уборки нет
+    expect(raw).toEqual(JSON.parse(await fs.readFile(FIXTURE, "utf8")));
   });
 
   it("включено (секрет ключа, запись IP, вход админа): путь человека тот же", async () => {

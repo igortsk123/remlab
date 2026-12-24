@@ -8,7 +8,7 @@ import path from "node:path";
 import { sql, type SQL } from "drizzle-orm";
 import type { db } from "@/lib/db";
 import { TRIAL_STALE_HOURS, TRIAL_TOMBSTONE_DAYS, trialDir, trialFileHours, trialKeepSourceForTour, trialResultDays } from "@/lib/trial/config";
-import { accessLogDays } from "@/lib/trial/access-log";
+import { accessLogDays, accessLogOn } from "@/lib/trial/access-log";
 import { removeBundles } from "@/lib/trial/bundle";
 import { settleIfOn } from "@/lib/partner-api/settle";
 import { notWaiting, terminalSet } from "@/lib/trial/sql";
@@ -123,7 +123,9 @@ export async function trialRetention(tx: Tx, now: Date, env = process.env, rm: t
   }
   const tomb = await q<{ id: string }>(tx, sql`delete from trial_jobs where status = 'expired'
     and result_expires_at < ${new Date(now.getTime() - TRIAL_TOMBSTONE_DAYS * 86_400_000).toISOString()} returning id`);
-  // журнал доступа для админа (T-20261223-admin-klyuchi, ✅337): 365 дней, дольше задания
+  // журнал доступа для админа (T-20261223-admin-klyuchi, ✅337): 365 дней, дольше задания. Стираем всегда (и после выключения — старые
+  // строки уходят по сроку), а строкой в отчёт — только когда журнал включён или было что стирать: выключено — отчёт как на origin/main
+  // (TG 4963 «/try как было»; тест `try-kak-bylo.test.ts` API партнёров сверяет отчёт уборки целиком).
   const logDays = accessLogDays(env);
   const logGone = await q<{ id: string }>(tx, sql`delete from trial_access_log where at < ${new Date(now.getTime() - logDays * 86_400_000).toISOString()} returning id`);
   return [
@@ -132,7 +134,7 @@ export async function trialRetention(tx: Tx, now: Date, env = process.env, rm: t
     { kind: "trial_results", days: trialResultDays(env), deleted: results.length },
     { kind: "trial_bundles", days: trialResultDays(env), deleted: results.length - bundlesKept, kept: bundlesKept },
     { kind: "trial_tombstones", days: TRIAL_TOMBSTONE_DAYS, deleted: tomb.length },
-    { kind: "trial_access_log", days: logDays, deleted: logGone.length },
+    ...(accessLogOn(env) || logGone.length ? [{ kind: "trial_access_log", days: logDays, deleted: logGone.length }] : []),
     { kind: "trial_orphans", days: null, deleted: (await orphans(tx, now, dir)) + (await orphanBundleDirs(tx, now, dir, rm)) },
   ];
 }
