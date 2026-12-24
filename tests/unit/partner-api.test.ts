@@ -67,6 +67,13 @@ describe("статус и поля наружу", () => {
     expect(partnerError("ready", "not_plan")).toBeNull();
   });
 
+  it("ждало мощности дольше потолка или сутки не взято (`stale`) — партнёру «не успели» (`timeout`), не «наш сбой» (Z120 ❓1)", () => {
+    expect(partnerError("failed", "stale")).toBe("timeout");
+    expect(partnerError("ready", "stale")).toBeNull();
+    expect(partnerError("failed", "constructor")).toBe("internal");   // синоним ищется только среди своих ключей, не по прототипу
+    expect(partnerError("failed", null)).toBe("internal");
+  });
+
   it("вид планировки — закрытый список: лишнее поле (версия промпта, модель, стадия) не проходит", () => {
     const ok = { id: "a", externalRef: "r", status: "ready", error: null, createdAt: "t", finishedAt: null, expiresAt: null };
     expect(partnerPlanView.safeParse(ok).success).toBe(true);

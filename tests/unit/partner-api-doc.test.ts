@@ -68,10 +68,11 @@ describe("инструкция партнёру ↔ код", () => {
 });
 
 describe("код отказа партнёру", () => {
-  it("внутренние сбои /try — один internal; что не так с файлом и «не успели» — как есть; не упавшему — null", () => {
-    const internal = ["budget", "vlm_error", "pipeline_error", "lease_lost", "stale", "internal", "что-то новое", null];
+  it("внутренние сбои /try — один internal; что не так с файлом и «не успели» (и stale) — timeout или как есть; не упавшему — null", () => {
+    const internal = ["budget", "vlm_error", "pipeline_error", "lease_lost", "internal", "что-то новое", null];
     for (const c of internal) expect(partnerError("failed", c), String(c)).toBe("internal");
     for (const c of partnerPlanError.options) expect(partnerError("failed", c)).toBe(c);
+    expect(partnerError("failed", "stale")).toBe("timeout");   // долго ждало мощности или сутки не взято — «не успели», не «наш сбой» (Z120 ❓1)
     expect(partnerError("ready", "vlm_error")).toBeNull();
     expect(partnerPlanError.options.every((c) => trialErrorCode.options.includes(c as never))).toBe(true);   // подмножество /try: новых слов не придумали
   });

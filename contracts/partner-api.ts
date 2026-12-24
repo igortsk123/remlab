@@ -162,9 +162,14 @@ export function partnerStatus(trialStatus: string): PartnerPlanStatus {
   }
 }
 
-/** Код ошибки задания → наружу: только из закрытого списка, остальное — `internal`; у не-упавшего — null. */
+/** Наш код → слово партнёра, где смысл тот же: `stale` (ждало мощности дольше потолка или сутки не взято) для партнёра — «не успели прочитать,
+ *  отправьте снова» (`timeout`), а не «наш сбой» (Z120, директор 24.12, ❓1). */
+const PARTNER_ERROR_ALIAS: Readonly<Record<string, z.infer<typeof partnerPlanError>>> = { stale: "timeout" };
+
+/** Код ошибки задания → наружу: только из закрытого списка (или его синоним выше), остальное — `internal`; у не-упавшего — null. */
 export function partnerError(status: PartnerPlanStatus, code: string | null): z.infer<typeof partnerPlanError> | null {
   if (status !== "failed") return null;
+  if (code !== null && Object.hasOwn(PARTNER_ERROR_ALIAS, code)) return PARTNER_ERROR_ALIAS[code]!;
   const p = partnerPlanError.safeParse(code);
   return p.success ? p.data : "internal";
 }

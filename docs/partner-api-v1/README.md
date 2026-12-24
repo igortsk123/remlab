@@ -89,7 +89,7 @@ curl -X POST "$API/plans" -H "Authorization: Bearer $KEY" \
 | `not_plan`, `no_plan` | на файле нет планировки квартиры | прислать план, а не фото комнаты или документ |
 | `unsupported`, `pdf_unreadable` | файл не читается | другой файл или PNG/JPEG вместо PDF |
 | `too_large` | файл слишком большой или слишком много страниц | уменьшить |
-| `timeout`, `read_timeout` | не успели прочитать | отправить снова с новым `externalRef` |
+| `timeout`, `read_timeout` | не успели прочитать (в том числе слишком долго ждали очереди) | отправить снова с новым `externalRef` |
 | `internal` | наш сбой | отправить снова с новым `externalRef`; повторяется — напишите нам |
 
 ## 3. Чертёж — `GET /plans/{id}/vector`
