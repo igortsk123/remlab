@@ -7,6 +7,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { packPrice, topup } from "@/lib/partner-api/limit";
 import { MAX_SIZE, packKind, type PackKind } from "@/lib/admin/partners-view";
+import { closeRequestSql } from "@/lib/lk/limit";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 
@@ -35,6 +36,7 @@ export async function setPackage(partnerId: string, size: number, lowMail: boole
     if (delta < 0) return { ok: false, error: "below_issued", issued };
     const kind = packKind(size);
     if (delta > 0) await topup(partnerId, kind, delta, kind === "paid" ? packPrice(size) : undefined, `пакет до ${size}`, tx);
+    if (delta > 0) await tx.execute(closeRequestSql(partnerId));   // партнёр просил пополнить — админ пополнил: заявка закрыта
     // тест → боевой — только вверх, и только когда добавили платное; назад окно режим не возвращает
     await tx.execute(sql`update partners set low_mail = ${lowMail}, mode = case when ${kind === "paid" && delta > 0} then 'live' else mode end where id = ${partnerId}`);
     await tx.execute(audit("partner.package", partnerId, { size, issued, delta, kind, lowMail }));
