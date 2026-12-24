@@ -549,8 +549,11 @@ def test_nl_nomer_zadaniya(mir):
 
 
 def test_nl_etalon_snimok_i_id(mir, tmp_path):
+    p = mir["zap"] / "k2" / "ISTOCHNIK.json"              # запись с таким же «id + перевод строки» — без fullmatch лист прошёл бы
+    p.write_text(json.dumps(dict(json.loads(p.read_text()), id=IDS[2] + "\n")))
     with pytest.raises(T.Krasnyj, match="нет записи"):
         T.sobrat_etalon(mir["zap"], IDS[:2] + [IDS[2] + "\n"], IDS[0], tmp_path / "n1", povernut=lambda raw: b"p" + raw)
+    p.write_text(json.dumps(dict(json.loads(p.read_text()), id=IDS[2])))
     p = mir["prod"] / IDS[1] / "result.json"
     p.write_text(json.dumps(dict(plan(2), etazhi={"snapshot": {"sha256": PREZHNIJ + "\n"}})))
     with pytest.raises(T.Krasnyj, match="нет снимка"):
