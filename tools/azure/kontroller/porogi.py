@@ -51,14 +51,20 @@ KORIDOR = {'mesyac': 2000, 'blok_novyh': 2000, 'avariya': 2000, 'rezerv': 2000, 
            'sutki_zhestko': 150, 'chas': 50, 'gpt_sutki': 100, 'balans_blok_dnej': 30, 'balans_avariya_dnej': 30,
            'storozh_puls_s': 600, 'schet_molchit_min': 240, 'ceny_maks_ch': 72, 'srok_stop_dnej': 30}
 KORIDOR_VLOZH = {'potolki': 2000, 'parallel': 100, 'zhizn_ch': 24, 'ci_ca_maks': 16, 'spot_maks': 10}
+# Необязательные ключи (файл годен и без них; есть — проверяются по коридору). kurs_gbp — доллары за фунт для экрана «Сервисы» бота (счёт Azure приходит в
+# фунтах); пишет директор/владелец, из бота не меняется; нет ключа — суммы в фунтах не показываются (Z113 ❓46, директор 24.12).
+NEOBYAZATELNYE = {'kurs_gbp': (0.5, 3)}
 
 
 def proverit(p):
     """Список ошибок файла порогов (пусто — годен). Лишний или пропущенный ключ — ошибка: молча по умолчанию не считаем."""
     osh = []
-    if set(p) != set(PO_UMOLCHANIYU):
-        osh.append(f'ключи: лишние {sorted(set(p) - set(PO_UMOLCHANIYU))}, нет {sorted(set(PO_UMOLCHANIYU) - set(p))}')
+    if set(p) - set(NEOBYAZATELNYE) != set(PO_UMOLCHANIYU):
+        osh.append(f'ключи: лишние {sorted(set(p) - set(PO_UMOLCHANIYU) - set(NEOBYAZATELNYE))}, нет {sorted(set(PO_UMOLCHANIYU) - set(p))}')
         return osh
+    for k, (nizhe, vyshe) in NEOBYAZATELNYE.items():
+        if k in p and (isinstance(p[k], bool) or not isinstance(p[k], (int, float)) or not nizhe <= p[k] <= vyshe):
+            osh.append(f'{k}={p[k]!r} вне [{nizhe}, {vyshe}]')
     for k, gran in KORIDOR.items():
         v = p[k]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= gran:
@@ -90,6 +96,12 @@ def zagruzit(put=None):
     if osh:
         raise ValueError('пороги негодны: ' + '; '.join(osh))
     return p
+
+
+def kurs_gbp(p):
+    """Доллары за фунт из файла порогов или None (ключа нет — курса нет)."""
+    v = (p or {}).get('kurs_gbp')
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
 
 
 def otpechatok(p):

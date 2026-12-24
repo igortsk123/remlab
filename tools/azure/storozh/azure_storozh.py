@@ -260,27 +260,39 @@ def schet_gpt(az, uchetki, now, ceny_gpt=None):
     """Расход GPT по токенам из метрик Azure Monitor × цена модели, долл. (Cost Management опаздывает на часы и отвечает в фунтах — не годится как быстрый предел).
     uchetki — ресурсы-учётки снимка (id, razv_info: имя развёртывания → модель). Возвращает {'ok','oshibka','sutki','mesyac','valyuta','po_razv','bez_ceny','na'}.
     «Сутки» — скользящие 24 часа; «месяц» — с 1-го числа 00:00 UTC. Ступень запроса неизвестна → длинная цена. Развёртывание, которого нет в снимке (удалено недавно), — по имени, иначе по самой дорогой цене."""
-    ceny = _ceny_gpt(ceny_gpt)
-    i = STUPEN_NEIZVESTNA
-    dorogo = (0.0, 0.0, max(v[i] for v in ceny.values()), max(v[i + 1] for v in ceny.values()))   # индексы как у таблицы; i == 2
     now = now.astimezone(timezone.utc)
     start_mes = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     out = dict(ok=False, oshibka='', sutki=0.0, mesyac=0.0, valyuta='USD', po_razv={}, bez_ceny=[], na=now.isoformat())
-    for u in uchetki:
-        model = {str(z.get('imya')): z.get('model') for z in u.get('razv_info') or []}
-        for klyuch, ot, shag in (('sutki', now - timedelta(hours=24), 'PT1H'), ('mesyac', start_mes, 'P1D')):
-            for imya, (vh, vy) in _tokeny_po_razv(az, u['id'], ot, now, shag).items():
-                c = (ceny.get(model.get(imya) or '') or ceny.get(imya)
-                     or next((v for k, v in ceny.items() if k.split('-')[-1].lower() in imya.lower()), None))      # «test-…-luna» → цена luna
-                if c is None:
-                    c = dorogo
-                    if imya not in out['bez_ceny']:
-                        out['bez_ceny'].append(imya)
-                s = (vh * c[i] + vy * c[i + 1]) / 1e6
-                out[klyuch] += s
-                out['po_razv'].setdefault(imya, {'sutki': 0.0, 'mesyac': 0.0})[klyuch] += s
+    for klyuch, ot, shag in (('sutki', now - timedelta(hours=24), 'PT1H'), ('mesyac', start_mes, 'P1D')):
+        itogo, po_razv, bez_ceny = raskhod_gpt_okno(az, uchetki, ot, now, shag, ceny_gpt)
+        out[klyuch] = itogo
+        for imya, s in po_razv.items():
+            out['po_razv'].setdefault(imya, {'sutki': 0.0, 'mesyac': 0.0})[klyuch] += s
+        out['bez_ceny'] += [x for x in bez_ceny if x not in out['bez_ceny']]
     out['ok'] = True
     return out
+
+
+def raskhod_gpt_okno(az, uchetki, ot, do, shag, ceny_gpt=None):
+    """Расход GPT в долларах за окно [ot, do) по токенам × цена модели (ступень неизвестна → длинная): (итого, {развёртывание: долл.}, [без цены]).
+    Один источник цен и ступени для потолка сторожа и для экрана «Сервисы» бота. Только чтение."""
+    ceny = _ceny_gpt(ceny_gpt)
+    i = STUPEN_NEIZVESTNA
+    dorogo = (0.0, 0.0, max(v[i] for v in ceny.values()), max(v[i + 1] for v in ceny.values()))   # индексы как у таблицы; i == 2
+    itogo, po_razv, bez_ceny = 0.0, {}, []
+    for u in uchetki:
+        model = {str(z.get('imya')): z.get('model') for z in u.get('razv_info') or []}
+        for imya, (vh, vy) in _tokeny_po_razv(az, u['id'], ot, do, shag).items():
+            c = (ceny.get(model.get(imya) or '') or ceny.get(imya)
+                 or next((v for k, v in ceny.items() if k.split('-')[-1].lower() in imya.lower()), None))      # «test-…-luna» → цена luna
+            if c is None:
+                c = dorogo
+                if imya not in bez_ceny:
+                    bez_ceny.append(imya)
+            s = (vh * c[i] + vy * c[i + 1]) / 1e6
+            itogo += s
+            po_razv[imya] = po_razv.get(imya, 0.0) + s
+    return itogo, po_razv, bez_ceny
 
 
 def schet_gpt_zhivoj(az, uchetki, kesh, now, ceny_gpt=None):

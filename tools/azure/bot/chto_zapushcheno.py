@@ -29,8 +29,11 @@ ZAPROS = """resources
          min_repl = toint(properties.template.scale.minReplicas),
          gb = toint(properties.diskSizeGB),
          sozdan = tostring(coalesce(properties.timeCreated, properties.creationTime)),
-         start = tostring(tags['remlab-start'])
-| project id, name, type = tolower(type), resourceGroup, location, razmer, tir, sost, kolvo, min_repl, gb, sozdan, start"""
+         start = tostring(tags['remlab-start']),
+         vid = tolower(tostring(kind)),
+         dostup = tolower(tostring(properties.accessTier)),
+         zadanie = tostring(tags['job'])
+| project id, name, type = tolower(type), resourceGroup, location, razmer, tir, sost, kolvo, min_repl, gb, sozdan, start, vid, dostup, zadanie"""
 
 GPU_PREFIKSY = ('standard_n',)  # NC, ND, NV, NG — все GPU-серии Azure начинаются на N
 
@@ -350,9 +353,10 @@ def uchetki_openai(az, sub: str) -> dict:
         st2, dd = az.zapros('GET', ARM, f"{a['id']}/deployments?api-version=2024-10-01")
         if st2 != 200:
             return dict(ok=False, oshibka=f'развёртывания учётки {a.get("name", "?")} не читаются (код {st2})')
-        razv = [dict(imya=str(x.get('name') or '?'), sku=str((x.get('sku') or {}).get('name') or ''), tpm=(x.get('sku') or {}).get('capacity'))
+        razv = [dict(imya=str(x.get('name') or '?'), sku=str((x.get('sku') or {}).get('name') or ''), tpm=(x.get('sku') or {}).get('capacity'),
+                     model=str(((x.get('properties') or {}).get('model') or {}).get('name') or ''))
                 for x in dd.get('value') or []]
-        uchetki.append(dict(imya=str(a.get('name') or '?'), region=str(a.get('location') or ''), razv=razv,
+        uchetki.append(dict(id=str(a.get('id') or ''), imya=str(a.get('name') or '?'), region=str(a.get('location') or ''), razv=razv,
                             metka_gpt=(a.get('tags') or {}).get('remlab-servis') == 'gpt'))
     return dict(ok=True, oshibka='', uchetki=uchetki)
 
@@ -402,4 +406,58 @@ def rashody_po_servisam(az, oblast: str, sejchas: datetime) -> dict:
     # валюта — из ответа Azure (колонка Currency); одна → её код; нет колонки или разные → None («валюта не определена»), суммы не складываем с потолком
     out['valyuta'] = next(iter(valyuty)) if len(valyuty) == 1 else None if valyuty else 'USD'
     out['ok'] = True
+    return out
+
+
+# ── «Сервисы»: создан ли сервис (по списку ресурсов) и включён ли провайдер в портале (схема d1 § 4а, 24.12) ──────────────────────────────────────
+# Провайдер Azure, который владелец включает кнопкой в портале (Subscriptions → Resource providers → Register); «NotRegistered» → в списке «нужна кнопка».
+PROVAJDERY = {2: 'microsoft.compute', 3: 'microsoft.cognitiveservices', 4: 'microsoft.cognitiveservices', 5: 'microsoft.storage', 6: 'microsoft.storage',
+              7: 'microsoft.containerregistry', 8: 'microsoft.servicebus', 9: 'microsoft.operationalinsights', 10: 'microsoft.keyvault', 11: 'microsoft.web',
+              12: 'microsoft.dbforpostgresql', 13: 'microsoft.app'}
+
+
+def nomera_resursa(r: dict) -> list[int]:
+    """К каким сервисам плана относится ресурс (по типу, размеру и меткам): пусто — ни к одному из 13 (диск, сеть и т. п. — «прочее»).
+    Откуда берётся «создан»: Resource Graph. Hot и Cool у Blob различаем по уровню доступа аккаунта хранения (на контейнеры Cool/Archive внутри аккаунта
+    Resource Graph не смотрит). Раннер CI — машина с меткой job или среда/задание Container Apps."""
+    t, razmer, vid = r.get('type', ''), (r.get('razmer') or '').lower(), (r.get('vid') or '').lower()
+    if t in ('microsoft.compute/virtualmachines', 'microsoft.compute/virtualmachinescalesets'):
+        if gpu(razmer):
+            return [1]
+        return [13] if r.get('zadanie') else [2] if razmer.startswith('standard_d') else []
+    if t == 'microsoft.cognitiveservices/accounts':
+        return [3] if vid == 'openai' else [4] if vid in ('formrecognizer', 'documentintelligence') else []
+    if t == 'microsoft.storage/storageaccounts':
+        return [6] if (r.get('dostup') or '') in ('cool', 'cold') else [5]
+    if t == 'microsoft.web/sites':
+        return [11] if 'functionapp' in vid else []
+    return [n for n, ts in {7: ('microsoft.containerregistry/registries',), 8: ('microsoft.servicebus/namespaces',),
+                             9: ('microsoft.operationalinsights/workspaces',), 10: ('microsoft.keyvault/vaults',),
+                             12: ('microsoft.dbforpostgresql/flexibleservers',), 13: ('microsoft.app/managedenvironments', 'microsoft.app/jobs')}.items() if t in ts]
+
+
+def sozdannost(rs: list[dict]) -> dict[int, int]:
+    """{№ сервиса: сколько ресурсов создано}; нет ключа — не создан. Сервис 0 («прочее») здесь не считаем."""
+    out: dict[int, int] = {}
+    for r in rs:
+        for n in nomera_resursa(r):
+            out[n] = out.get(n, 0) + 1
+    return out
+
+
+def provajdery(az, sub: str) -> dict[str, str] | None:
+    """{пространство имён в нижнем регистре: registrationState} по подписке (GET, до 5 страниц); не прочиталось — None (хвост «нужна кнопка» не показываем)."""
+    put, out = f'/subscriptions/{sub}/providers?api-version=2021-04-01', {}
+    for _ in range(5):
+        st, d = az.zapros('GET', ARM, put)
+        if st != 200 or not isinstance(d, dict):
+            return None
+        for p in d.get('value') or []:
+            out[str(p.get('namespace') or '').lower()] = str(p.get('registrationState') or '')
+        nl = d.get('nextLink')
+        if not nl:
+            return out
+        if not str(nl).startswith(ARM):
+            return None
+        put = str(nl)[len(ARM):]
     return out

@@ -55,6 +55,8 @@ if not os.path.exists(os.path.join(_ZDES, 'porogi.py')):  # пороги: ряд
 import chto_zapushcheno as CZ  # noqa: E402 — рядом в /opt/remlab-guard
 import porogi as P  # noqa: E402 — коридор и отпечаток порогов: один источник с контроллером
 import remlab_guard as RG  # noqa: E402 — права роли сторожа: один источник со сторожем (директор 22.12, ❓10)
+import azure_storozh as AZ  # noqa: E402 — расчёт GPT по токенам: один источник цен и ступени со сторожем
+import servisy_ekran as SE  # noqa: E402 — тексты и кнопки экрана «Сервисы» (схема d1 § 4а)
 
 VLADELEC = 95903801
 KNOPKA = '🔑 Вставить данные Azure'
@@ -102,12 +104,17 @@ KNOPKA_STORAZH = '🛡 Сторож'
 KNOPKA_TREVOGI = '🚨 Тревоги'
 KNOPKA_POROGI = '⚙️ Пороги'
 KNOPKA_PROVERKA = '🔍 Проверить ключ'
-KNOPKA_SERVISY = '☁️ Сервисы'
-SERVISY_KESH_S = 600  # расход по сервисам — не чаще раза в 10 минут: Cost Management ограничивает частоту, а данные и так опаздывают
+KNOPKA_SERVISY = '🧾 Сервисы'
+SERVISY_KESH_S = 900  # счёт Azure по сервисам — не чаще раза в 15 минут (схема d1): Cost Management ограничивает частоту, а данные и так опаздывают
 KOMANDY = ('/servisy', KNOPKA_SERVISY,'/start', '/menu', '/klyuch', KNOPKA, KNOPKA_STARAYA, '/zapushcheno', KNOPKA_ZAPUSHCHENO, '/status', KNOPKA_STATUS,
            '/stop', KNOPKA_STOP, '/help', KNOPKA_POMOSHCH, '/cancel', '/storozh', KNOPKA_STORAZH, '/trevogi', KNOPKA_TREVOGI,
            '/porogi', KNOPKA_POROGI, '/proverka', KNOPKA_PROVERKA)
 # журнал тревог сторожа (построчный JSON {ts, rezhim, stroka}): после установки боевого кода — /var/log/remlab-guard (755/644), в пробе — папка состояния
+PRIVET_TEKST = ('Сторож Azure\n'
+                'Здесь вы отдаёте сторожу ключ от Azure, смотрите, что запущено и сколько потрачено, и можете всё остановить одной кнопкой. '
+                'Все сообщения с ключом я сразу удаляю из чата.\n\nВыберите кнопку:')
+CENY_FAJL = '/etc/remlab-guard.d/ceny.json'  # цены сторожа (ключ gpt_1m); нет файла — цены по умолчанию из azure_storozh
+ZHIVYE_KESH_S = 60  # список ресурсов, провайдеры, токены GPT — читаются дёшево, но не на каждое нажатие подряд
 ZHURNAL_TREVOG = [os.environ.get('GUARD_ALERTS', '/var/log/remlab-guard/alerts.log'), '/var/lib/remlab-guard/alerts.log']
 try:
     from zoneinfo import ZoneInfo
@@ -1150,8 +1157,10 @@ class Bot:
     _zamorozhen = _NET_ZNACHENIYA  # снимок мастера на время одного обновления (opros); вне опроса — читаем состояние
 
     def __init__(self, token: str, net=http, spat=time.sleep, zhurnal=None, klyuch_file=KLYUCH_FILE, gruppy=None, sejchas=None,
-                 kontroller_file=None, kontroller_uid=None, puls_file=None, porogi_file=None, outbox=None, alerts_file=None, porogi_log=None):
+                 kontroller_file=None, kontroller_uid=None, puls_file=None, porogi_file=None, outbox=None, alerts_file=None, porogi_log=None,
+                 ceny_file=None):
         self._token = token
+        self.ceny_file = ceny_file or CENY_FAJL
         self.outbox = outbox or OUTBOX
         self.alerts_files = [alerts_file] if alerts_file else list(ZHURNAL_TREVOG)
         self.puls_file, self.porogi_file = puls_file or PULS_FILE, porogi_file or POROGI_FILE
@@ -1205,6 +1214,25 @@ class Bot:
             if i == 0:
                 self.spat(5)
         return False
+
+    def pravit(self, cq: dict, tekst: str, markup: dict | None = None) -> bool:
+        """Экран правится на месте (editMessageText, HTML): одно сообщение-меню, чат не растёт (схема d1 § 0). Не вышло (сообщение старое или удалено) —
+        тот же экран новым сообщением. «Сообщение не изменилось» — не ошибка."""
+        mid = (cq.get('message') or {}).get('message_id')
+        if mid:
+            try:
+                kw = dict(chat_id=VLADELEC, message_id=mid, text=skryt(tekst, self._sekrety), parse_mode='HTML', disable_web_page_preview=True)
+                if markup:
+                    kw['reply_markup'] = markup
+                st, d = self.tg('editMessageText', **kw)
+                if st == 200 and d.get('ok') is True:
+                    return True
+                if st == 400 and 'message is not modified' in str(d.get('description', '')).lower():
+                    return True
+                self._zhurnal('tg_ne_pravil', kod=str(st))
+            except Exception as e:  # noqa: BLE001
+                self._zhurnal('tg_ne_pravil', kod=type(e).__name__)
+        return self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, **({'reply_markup': markup} if markup else {}))
 
     def udalit(self, msg, uzhe_net: bool = True) -> bool:
         """deleteMessage; True — удалено. `uzhe_net`: «message to delete not found» тоже удалено (повтор после обрыва:
@@ -1360,9 +1388,7 @@ class Bot:
                     and mst and mst.get('shag') in ('app', 'tenant'))
 
     def privet(self) -> None:
-        self.otvet('Сторож Azure\n'
-                   'Здесь вы отдаёте сторожу ключ от Azure, смотрите, что запущено и сколько потрачено, и можете всё остановить одной кнопкой. '
-                   'Все сообщения с ключом я сразу удаляю из чата.\n\nВыберите кнопку:', reply_markup=self.knopki())
+        self.otvet(PRIVET_TEKST, reply_markup=self.knopki())
 
     def nachat_master(self) -> None:
         self._kv_set('master', {'shag': 'app', 'ts': self.sejchas().timestamp()})
@@ -1457,7 +1483,7 @@ class Bot:
             self.pokazat_porogi()
             return
         if t in ('/servisy', KNOPKA_SERVISY):
-            self.pokazat_servisy()
+            self.pokazat_servisy(None)
             return
         for komanda, knopka, ekran in (('/storozh', KNOPKA_STORAZH, self.storozh), ('/trevogi', KNOPKA_TREVOGI, self.ekran_trevog),
                                        ('/proverka', KNOPKA_PROVERKA, self.proverka)):
@@ -1511,9 +1537,15 @@ class Bot:
         elif d == 'porogi':
             self.pokazat_porogi()
         elif d == 'servisy':
-            self.pokazat_servisy()
+            self.pokazat_servisy(cq)
+        elif d == 'sv_obn':
+            self.pokazat_servisy(cq, obnovit=True)
         elif d.startswith('sv:') and d[3:].isdigit() and int(d[3:]) in CZ.PO_NOMERU:
-            self.pokazat_servisy(int(d[3:]))
+            self.pokazat_servisy(cq, int(d[3:]))
+        elif d.startswith('sv_obn:') and d[7:].isdigit() and int(d[7:]) in CZ.PO_NOMERU:
+            self.pokazat_servisy(cq, int(d[7:]), obnovit=True)
+        elif d == 'menu':
+            self.pokazat_menyu(cq)
         elif d.startswith('pg:') and d[3:] in PODPISI_POROGOV:
             self.vybrat_porog(d[3:])
         elif d.startswith('pg_da:'):
@@ -1925,12 +1957,13 @@ class Bot:
         ryady.append([{'text': '◀ Меню', 'callback_data': 'menu'}])
         return {'inline_keyboard': ryady}
 
-    # ── «☁️ Сервисы» (владелец TG 5267): один из сервисов плана azure-01 § 2 → расход и потолок. Числа — только из Cost Management и файла порогов ──
+    # ── «🧾 Сервисы» (владелец TG 5267; схема дизайнера d1 § 4а, 24.12). Тексты — `servisy_ekran`; здесь только чтение данных Azure ключом сторожа ──
     def _dannye_servisov(self) -> tuple[dict | None, str]:
-        """Расход по сервисам из Cost Management ключом сторожа (только чтение); кэш 10 минут — Azure ограничивает частоту. Нет данных — (None, причина)."""
+        """Счёт Azure по сервисам (Cost Management) ключом сторожа, только чтение; кэш 15 минут — Azure ограничивает частоту. Нет данных — (None, причина)."""
         kesh, t = getattr(self, '_sv_kesh', None), self.sejchas().timestamp()
         if kesh and 0 <= t - kesh[0] < SERVISY_KESH_S:
             return kesh[1], ''
+
         def chitat(az, uz):
             oblast = f'/subscriptions/{uz["sub"]}' if uz['cost'] == 'subscription' else f'/subscriptions/{uz["sub"]}/resourceGroups/{self.gruppy[0]}'
             return CZ.rashody_po_servisam(az, oblast, self.sejchas())
@@ -1962,127 +1995,133 @@ class Bot:
             self._zabyt(uz['secret'])
             uz = az = None
 
-    def _uchetki_gpt(self) -> tuple[dict | None, str]:
-        """Учётки Azure OpenAI и их развёртывания (только чтение, кэш 10 минут). Нет данных — (None, причина)."""
-        kesh, t = getattr(self, '_ou_kesh', None), self.sejchas().timestamp()
-        if kesh and 0 <= t - kesh[0] < SERVISY_KESH_S:
-            return kesh[1], ''
-        d, pr = self._klyuchom_storozha('uchetki_gpt', 'сбой при чтении учёток OpenAI', lambda az, uz: CZ.uchetki_openai(az, uz['sub']))
-        if d is None:
-            return None, pr
-        if not d['ok']:
-            return None, d['oshibka']
-        self._ou_kesh = (t, d)
-        return d, ''
+    def _ceny_gpt(self) -> dict | None:
+        """Цены GPT сторожа (`ceny.json`, ключ `gpt_1m`): один файл со сторожем; нет или негоден — None (цены по умолчанию из azure_storozh)."""
+        try:
+            with open(self.ceny_file, encoding='utf-8') as f:
+                v = json.load(f)
+            return v.get('gpt_1m') if isinstance(v, dict) and isinstance(v.get('gpt_1m'), dict) else None
+        except (OSError, ValueError):
+            return None
 
-    def _stroki_uchetok(self) -> list[str]:
-        d, pr = self._uchetki_gpt()
-        if d is None:
-            return [f'Учётка OpenAI: не прочитана — {pr}']
-        if not d['uchetki']:
-            return ['Учётка OpenAI: в подписке нет ни одной']
-        out = []
-        for u in d['uchetki']:
-            razv = '; '.join(f'{x["imya"]} ({x["sku"] or "тип не указан"}' + (f', {x["tpm"]} тыс. токенов/мин' if x['tpm'] else '') + ')' for x in u['razv'])
-            out.append(f'Учётка OpenAI: {u["imya"]} ({u["region"] or "регион не указан"}) — развёртывания: {razv or "нет"}'
-                       + ('' if u['metka_gpt'] else '. ⚠️ Метки «remlab-servis = gpt» на ней нет — сторож посчитает её чужой и погасит развёртывания'))
+    def _gpt_snyato(self) -> datetime | None:
+        """Когда сторож в последний раз снимал развёртывания GPT (запись «❗ GPT: … снимаю» в журнале тревог, не старше 3 суток); нет — None."""
+        put, vremya = None, -1.0
+        for p in self.alerts_files:
+            with contextlib.suppress(OSError):
+                mt = os.stat(p).st_mtime
+                if mt > vremya:
+                    put, vremya = p, mt
+        if not put:
+            return None
+        try:
+            with open(put, 'rb') as f:
+                razmer = f.seek(0, 2)
+                f.seek(max(0, razmer - 65536))
+                stroki = f.read().decode('utf-8', errors='replace').splitlines()
+        except OSError:
+            return None
+        sejchas, nashel = self.sejchas(), None
+        for s_ in stroki:
+            with contextlib.suppress(ValueError, KeyError, TypeError):
+                z = json.loads(s_)
+                ts = datetime.fromisoformat(str(z['ts']))
+                ts = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+                if '❗ GPT:' in str(z['stroka']) and ' снимаю развёртывания' in str(z['stroka']) and 0 <= (sejchas - ts).total_seconds() < 3 * 86400:
+                    nashel = ts
+        return nashel
+
+    def _chitat_gpt(self, az, sub: str, now: datetime) -> dict:
+        """Учётка OpenAI, её развёртывания и расход по токенам (Azure Monitor): сейчас (час), сутки (скользящие 24 ч) — той же ценой и ступенью, что у потолка сторожа."""
+        class Klient:   # у расчёта сторожа клиент с `.get(путь)`; здесь — клиент бота (только GET)
+            def get(self_, put):
+                st, d = az.zapros('GET', ARM, put)
+                if st != 200 or not isinstance(d, dict):
+                    raise AZ.Oshibka(f'чтение {st}')
+                return d
+        u = CZ.uchetki_openai(az, sub)
+        if not u['ok']:
+            return dict(ok=False, osh=u['oshibka'])
+        uch = [x for x in u['uchetki'] if x['metka_gpt']] or u['uchetki']
+        if not uch:
+            return dict(ok=True, uchetka=None, razv=[], razvernuto=0, sutki=0.0, chas=0.0, po_razv_sutki={}, bez_ceny=[])
+        razv = [dict(z, uchetka=x['imya']) for x in uch for z in x['razv']]
+        uchetki_az = [dict(id=x['id'], razv_info=[dict(imya=z['imya'], model=z['model']) for z in x['razv']]) for x in uch if x.get('id')]
+        ceny = self._ceny_gpt()
+        try:
+            sutki, po_razv, bez = AZ.raskhod_gpt_okno(Klient(), uchetki_az, now - timedelta(hours=24), now, 'PT1H', ceny)
+            chas, _, _ = AZ.raskhod_gpt_okno(Klient(), uchetki_az, now - timedelta(hours=1), now, 'PT1M', ceny)
+        except AZ.Oshibka as e:
+            return dict(ok=False, osh=skryt(str(e), self._sekrety), uchetka=uch[0]['imya'], razv=razv, razvernuto=len(razv))
+        regiony = {'swedencentral': 'Sweden Central', 'uksouth': 'UK South', 'eastus': 'East US', 'eastus2': 'East US 2', 'westeurope': 'West Europe'}
+        return dict(ok=True, uchetka=uch[0]['imya'], region=regiony.get(uch[0]['region'], uch[0]['region']), razv=razv, razvernuto=len(razv),
+                    sutki=sutki, chas=chas, po_razv_sutki=po_razv, bez_ceny=bez)
+
+    def _chitat_zhivye(self, az, uz) -> dict:
+        """Что создано и работает (Resource Graph), какие провайдеры включены, GPT по токенам. Только GET и один POST-запрос Resource Graph на чтение."""
+        sub, now = uz['sub'], self.sejchas()
+        out = dict(sozdan=None, rabotaet=None, osh_resursov='', provajdery=None, gpt=None)
+        try:
+            rs = CZ.resursy(az, sub)
+            out['sozdan'] = CZ.sozdannost(rs)
+            rab: dict = {}
+            for r in rs:
+                if CZ.razryad(r) == 'rabotaet':
+                    for n in CZ.nomera_resursa(r):
+                        rab[n] = rab.get(n, 0) + 1
+            out['rabotaet'] = rab
+        except CZ.NeChitaetsya as e:
+            out['osh_resursov'] = str(e)
+        out['provajdery'] = CZ.provajdery(az, sub)
+        try:
+            out['gpt'] = self._chitat_gpt(az, sub, now)
+        except (AZ.Oshibka, CZ.NeChitaetsya) as e:
+            out['gpt'] = dict(ok=False, osh=skryt(str(e), self._sekrety))
         return out
 
-    @staticmethod
-    def _dollary(x: float | None, valyuta: str | None = 'USD') -> str:
-        """Сумма в валюте ИЗ ОТВЕТА Azure (USD → «долл.»); нет строки — «нет данных», не 0; валюту не определили — говорим об этом."""
-        if x is None:
-            return 'нет данных'
-        return CZ.dolly(x) + (' долл.' if valyuta == 'USD' else f' {valyuta}' if valyuta else ' (валюта не определена)')
+    def _zhivye_dannye(self, obnovit: bool) -> tuple[dict | None, str]:
+        kesh, t = getattr(self, '_zh_kesh', None), self.sejchas().timestamp()
+        if not obnovit and kesh and 0 <= t - kesh[0] < ZHIVYE_KESH_S:
+            return kesh[1], ''
+        d, pr = self._klyuchom_storozha('zhivye', 'сбой при чтении Azure', self._chitat_zhivye)
+        if d is None:
+            return None, pr
+        self._zh_kesh = (t, d)
+        return d, ''
 
-    def _potolok_servisa(self, n: int) -> float | None:
+    def _dannye_ekrana(self, obnovit: bool = False) -> dict:
+        """Всё, что нужно экрану «Сервисы», одним словарём; чего не прочиталось — None (экран пишет «нет данных», не ноль)."""
+        london = _LONDON or timezone.utc
+        m = dict(vremya=self.sejchas().astimezone(london))
         p, _ = self._tekushchie_porogi()
-        return (p or {}).get('potolki', {}).get(CZ.PO_NOMERU[n][4])
+        m.update(potolki=(p or {}).get('potolki') or {}, gpt_sutki=(p or {}).get('gpt_sutki'), mesyac_potolok=(p or {}).get('mesyac'), kurs=P.kurs_gbp(p))
+        kesh, t = getattr(self, '_sv_kesh', None), self.sejchas().timestamp()
+        if obnovit and kesh and 0 <= t - kesh[0] < SERVISY_KESH_S:   # счёт Azure не чаще раза в 15 минут: показываем сохранённый и говорим, когда обновим
+            m['obnovlenie_scheta'] = datetime.fromtimestamp(kesh[0] + SERVISY_KESH_S, london).strftime('%H:%M')
+        m['rashod'], m['rashod_osh'] = self._dannye_servisov()
+        zh, pr = self._zhivye_dannye(obnovit)
+        if zh is None:
+            m.update(sozdan=None, rabotaet=None, provajdery=None, gpt=dict(ok=False, osh=pr), osh_resursov=pr)
+            return m
+        m.update(sozdan=zh['sozdan'], rabotaet=zh['rabotaet'], provajdery=zh['provajdery'], gpt=zh['gpt'], osh_resursov=zh['osh_resursov'])
+        if m['gpt'] and m['gpt'].get('ok') and m['gpt'].get('razvernuto') == 0:
+            snyato = self._gpt_snyato()
+            if snyato:
+                m['gpt']['snyato_v'] = snyato.astimezone(london).strftime('%H:%M')
+        return m
 
-    @staticmethod
-    def _potolok_tekst(mesyac: float | None, potolok: float | None, valyuta: str | None = 'USD') -> str:
-        """Потолок (в долларах, как в файле порогов) и доля. Расход не в долларах — сравнивать нельзя, процент не считаем."""
-        if potolok is None:
-            return 'не прочитан (нет файла порогов)'
-        t = f'{CZ.dolly(potolok)} долл.'
-        if mesyac is None:
-            return t
-        if valyuta != 'USD':
-            return t + f' (расход в {valyuta or "неопределённой валюте"}, потолок в долларах — процент не считаю)'
-        return t + f', использовано {(mesyac / potolok * 100 if potolok else 0):.0f} %' + (' ⚠️ выше потолка' if mesyac > potolok else '')
-
-    def servisy(self) -> str:
-        d, pr = self._dannye_servisov()
-        val = d['valyuta'] if d else 'USD'
-        out = ['☁️ Сервисы Azure — расход с начала месяца и потолок']
-        if d:
-            out.append(f'Данные Azure на {self._vr(d["na"])} (Лондон). Azure показывает с задержкой до суток. Строки разнесены по названиям счётчиков Azure — это приблизительно.')
-            if d.get('nepolno'):
-                out.append('⚠️ Данные неполные — Azure отдал не всё; суммы могут быть занижены.')
+    def pokazat_servisy(self, cq: dict | None, n: int | None = None, obnovit: bool = False) -> None:
+        """Список сервисов или карточка одного. Нажатие кнопки (`cq`) правит сообщение на месте; команда /servisy — новое сообщение."""
+        m = self._dannye_ekrana(obnovit)
+        tekst, markup = SE.spisok(m) if n is None else SE.kartochka(m, n)
+        if cq is None:
+            self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
         else:
-            out.append(f'❗ Нет данных: {pr}. Числа беру только из расходов Azure (Cost Management) и файла порогов, своих не придумываю.')
-        for n, kratko, *_ in CZ.SERVISY:
-            a = (d or {}).get('servisy', {}).get(n)
-            mesyac = a['mesyac'] if a else None
-            out.append(f'{n or "—"}. {kratko}: {self._dollary(mesyac, val)}; потолок ' + self._potolok_tekst(mesyac, self._potolok_servisa(n), val))
-        p, _ = self._tekushchie_porogi()
-        if d:
-            out.append(f'Всего за месяц: {self._dollary(d["itogo"], val)}' + (f' из {CZ.dolly(p["mesyac"])} долл.' if p else '')
-                       + ('' if val == 'USD' or not p else ' (валюты разные — процент не считаю)')
-                       + (' (данные неполные — Azure отдал не всё)' if d.get('nepolno') else ''))
-        out.append('Нажмите сервис — расход сегодня, вчера и за месяц, зачем он и что взамен.')
-        return '\n'.join(out)
+            self.pravit(cq, tekst, markup)
 
-    def servis(self, n: int) -> str:
-        _, kratko, nazv, zachem, _kl, vzamen = CZ.PO_NOMERU[n]
-        d, pr = self._dannye_servisov()
-        val = d['valyuta'] if d else 'USD'
-        out = [f'☁️ {n}. {nazv}' if n else f'☁️ {nazv}', f'Зачем: {zachem}.']
-        if not d:
-            out.append(f'❗ Расход: нет данных — {pr}.')
-            a = None
-        else:
-            a = d['servisy'].get(n)
-            out.append(f'Расход (данные Azure на {self._vr(d["na"])}, Лондон):')
-            if d.get('nepolno'):
-                out.append('⚠️ Данные неполные — Azure отдал не всё; суммы могут быть занижены.')
-            if a is None:
-                out.append('• нет данных — Azure не прислал ни одной строки расхода по этому сервису')
-            else:   # None по любому из трёх — в данных Azure нет строк за этот день/период: «нет данных», не 0
-                out += [f'• сегодня (неполный день): {self._dollary(a["segodnya"], val)}', f'• вчера: {self._dollary(a["vchera"], val)}',
-                        f'• с начала месяца: {self._dollary(a["mesyac"], val)}']
-        out.append('Потолок на месяц: ' + self._potolok_tekst(a['mesyac'] if a else None, self._potolok_servisa(n), val))
-        p, _ = self._tekushchie_porogi()
-        if p and n == 1:
-            out.append(f'  из них A100 {CZ.dolly(p["potolki"]["gpu_a100"])}, A10 {CZ.dolly(p["potolki"]["gpu_a10"])} долл.')
-        if p and n == 3:
-            out.append(f'Потолок GPT на сутки: {CZ.dolly(p["gpt_sutki"])} долл.')
-        if n == 3:
-            out += self._stroki_uchetok()
-            out.append('Расход GPT здесь — из счетов Azure (Cost Management); токены сторож не читает, суточный расход считает контроллер.')
-        if n in (2, 13):
-            out.append('Раннеры на VM Spot Azure считает вместе с CPU-машинами — отдельно их не видно.')
-        if n == 0 and d:
-            drugie = sorted(d['drugie'].items(), key=lambda kv: -kv[1])[:6]
-            out.append('В «прочем» за месяц: ' + ('; '.join(f'{k} — {self._dollary(v, val)}' for k, v in drugie) if drugie else 'нет данных'))
-        out.append(f'Если кредит кончится: {vzamen}.')
-        return '\n'.join(out)
-
-    @staticmethod
-    def servisy_knopki() -> dict:
-        ryady, ryad = [], []
-        for n, kratko, *_ in CZ.SERVISY:
-            ryad.append({'text': f'{n}. {kratko}' if n else kratko, 'callback_data': f'sv:{n}'})
-            if len(ryad) == 2:
-                ryady.append(ryad)
-                ryad = []
-        if ryad:
-            ryady.append(ryad)
-        ryady.append([{'text': '◀ Меню', 'callback_data': 'menu'}])
-        return {'inline_keyboard': ryady}
-
-    def pokazat_servisy(self, n: int | None = None) -> None:
-        self.otvet(self.servisy() if n is None else self.servis(n), reply_markup=self.servisy_knopki())
+    def pokazat_menyu(self, cq: dict) -> None:
+        """«🏠 Меню»: то же сообщение превращается в главное меню."""
+        self.pravit(cq, PRIVET_TEKST, self.knopki())
 
     def pokazat_porogi(self) -> None:
         self.otvet(self.porogi(), reply_markup=self.porogi_knopki())
