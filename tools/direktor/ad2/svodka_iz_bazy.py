@@ -144,6 +144,28 @@ def stroki_utro_zhurnala(c):
         return []
 
 
+def stroki_lozhnye_zhurnala(c):
+    """Строка директору (владельцу не идёт): доля ложных тревог журнала за сутки по отметкам `zadacha kvit … lozhnaya` (план Astra-2, 8.2; мерило ≤ 10 %)."""
+    try:
+        import epizody
+        import sqlite3
+        baza = next((f for _, n, f in c.execute('PRAGMA database_list') if n == 'main'), None) if c is not None else None
+        if not baza:
+            return []
+        import rabochie
+        p = rabochie.put(baza)
+        if not os.path.isfile(p):
+            return []
+        cc = sqlite3.connect(f'file:{p}?mode=ro', uri=True)
+        try:
+            x = epizody.stroka_lozhnyh(cc, datetime.now(timezone.utc))
+        finally:
+            cc.close()
+        return ['журнал задач, ' + x] if x else []
+    except Exception:  # noqa: BLE001 — сводка не падает из-за журнала задач
+        return []
+
+
 def salad_ne_vidno(operations):
     """Что писать в «не видно» про Salad по источнику `operations` цикла (nablyudeniya.salad_tekst):
     «Salad машин N …» — прочитан, ничего не пишем; «Salad не прочитался: причина» — эта фраза как есть (честная строка, без «?» и нулей);
@@ -520,7 +542,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         dop.append(f'❗ Не видно рабочих на: {rab[len("рабочие "):]} — «стоит N ч» по их задачам может быть неполным')
     v_text, v_plan, v_plohie = razdelit_voprosy(voprosy)
     if proch is not None:
-        proch.update(plan=p, direktoru=napr + rashozhdeniya_priemki(zz, pri) + stroki_oshibok_reestra(c) + stroki_utro_zhurnala(c), voprosy_plan=v_plan, voprosy_ne_po_formatu=v_plohie, priemka=pri)
+        proch.update(plan=p, direktoru=napr + rashozhdeniya_priemki(zz, pri) + stroki_oshibok_reestra(c) + stroki_utro_zhurnala(c) + stroki_lozhnye_zhurnala(c), voprosy_plan=v_plan, voprosy_ne_po_formatu=v_plohie, priemka=pri)
     if shablon:
         import sostav as sg
         import svodka_shablon as shb

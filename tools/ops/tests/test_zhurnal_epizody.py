@@ -1744,3 +1744,53 @@ def test_склейка_вид_плюс_объект_без_времени_см�
     h.snim(m(90), [('рабочий 2', '%6', 'pusto', 's2')])
     h.shag(m(90))
     assert len(h.eps('razdaj')) == 2 and h.eps('razdaj')[1]['klyuch'].split('|')[2] == '1'     # погас и вернулся — следующий номер, новая строка
+
+
+
+def test_квитанция_ложная_закрывает_эпизод_с_причиной_и_та_же_тревога_молчит_6_часов(h):
+    svobodnoe(h, m(30))
+    h.shag(m(30))
+    ep = h.eps('razdaj')[0]
+    ok, t = h.kvit(ep, 'lozhnaya', 'коротко', m(31))
+    assert not ok and 'не короче 10' in t and h.eps('razdaj')[0]['sostoyanie'] == 'otkryt'          # причина обязательна
+    ok, t = h.kvit(ep, 'lozhnaya', 'окно работало, снимок опоздал', m(31))
+    e = h.eps('razdaj')[0]
+    assert ok and e['sostoyanie'] == 'pogashen' and e['kvit_vid'] == 'lozhnaya' and e['pogashen_pochemu'].startswith('ложная: окно работало')
+    n = len(h.sent)
+    h.snim(m(45), [('рабочий 2', '%6', 'zhdyot', 's2')])
+    h.shag(m(45))
+    assert len(h.eps('razdaj')) == 1 and len(h.sent) == n                                          # беда та же, окно то же — нового эпизода и строки нет
+    h.snim(m(60 * 7), [('рабочий 2', '%6', 'zhdyot', 's2')])
+    h.shag(m(60 * 7))
+    assert len(h.eps('razdaj')) == 2                                                               # через 6 часов вернулась — новая строка
+
+
+def test_доля_ложных_10_эпизодов_2_отмечены_20_процентов_в_утренней_строке(h):
+    now = m(60)
+    with h.c:
+        for i in range(10):
+            h.c.execute("INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst, otpravok, kvit_vid, sostoyanie) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        (f'k{i}|vkl', 'razdaj' if i < 6 else 'storozh', None, None, 0, E.iso(now - timedelta(hours=2)), 'vkl', 'т', 1, 'lozhnaya' if i in (1, 7) else None, 'pogashen'))
+        h.c.execute("INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst, otpravok, sostoyanie) VALUES('старый|vkl','razdaj',NULL,NULL,0,?,'vkl','т',1,'pogashen')",
+                    (E.iso(now - timedelta(hours=30)),))                                           # вне суток
+        h.c.execute("INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst, otpravok, sostoyanie) VALUES('тихий|vkl','razdaj',NULL,NULL,0,?,'vkl','т',0,'otkryt')",
+                    (E.iso(now - timedelta(hours=1)),))                                            # директору не уходил — не считается
+    d = E.dolya_lozhnyh(h.c, now, 'vkl')
+    assert (d['vsego'], d['lozhnyh'], d['proc']) == (10, 2, 20) and d['po_vidam'] == {'razdaj': (6, 1), 'storozh': (4, 1)}
+    t = E.stroka_lozhnyh(h.c, now, 'vkl')
+    assert t.startswith('ложных тревог за сутки: 20 % (2 из 10)') and 'razdaj 1/6' in t
+    h.c.execute('DELETE FROM epizody')
+    assert E.stroka_lozhnyh(h.c, now, 'vkl') == ''                                                  # считать нечего — строки нет
+
+
+def test_строка_ложных_в_сводке_директору(h, tmp_path, monkeypatch):
+    import sqlite3
+    import svodka_iz_bazy as sb
+    now = datetime.now(timezone.utc)
+    with h.c:
+        h.c.execute("INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst, otpravok, kvit_vid, sostoyanie) VALUES('a|vkl','razdaj',NULL,NULL,0,?,'vkl','т',1,'lozhnaya','pogashen')",
+                    (E.iso(now - timedelta(hours=1)),))
+    ad2 = sqlite3.connect(str(tmp_path / 'ad2.sqlite'))                                # база AD2 лежит рядом с rabochie.sqlite
+    monkeypatch.setattr(E, 'rezhim', lambda: 'vkl')
+    assert sb.stroki_lozhnye_zhurnala(ad2) == ['журнал задач, ложных тревог за сутки: 100 % (1 из 1) · razdaj 1/1']
+    assert sb.stroki_lozhnye_zhurnala(None) == [] and sb.stroki_lozhnye_zhurnala(object()) == []

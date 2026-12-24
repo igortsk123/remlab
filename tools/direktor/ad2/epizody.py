@@ -10,7 +10,7 @@ okno_ushlo 15 · razdaj 15 · oplata (сразу, на машину, владе�
 таймера-сторожа). ЖДУ до срока молчит до `до`+10 мин. Закрытая и отменённая Z молчит, пока её не вернули (ВОЗВРАТ / НОВАЯ). ПАУЗА ВЛАДЕЛЬЦА молчит.
 
 Отправка: ОДНА строка со всеми открытыми эпизодами, новый — сразу, повтор раз в 15 мин; не доставлено (диалог в окне, смена директора, перезапуск) — помечено и повтор через 2 мин;
-адрес директора — из kto.py при каждой отправке. Квитанция `zadacha kvit <эпизод> dal <поручение> | zhdat <UTC> | zakryt`:
+адрес директора — из kto.py при каждой отправке. Квитанция `zadacha kvit <эпизод> dal <поручение> | zhdat <UTC> | zakryt | lozhnaya <почему>`:
   dal — гасит, только если ПРИНЯЛ этого поручения придёт за 10 мин, иначе эпизод открывается снова «квитанция без выдачи»;
   zhdat — молчим до срока, возраст эпизода прежний, перенесено ≤2 раз (третий — отказ + строка в утреннюю сводку);
   zakryt — только если код сам видит, что причина ушла.
@@ -38,6 +38,7 @@ KVIT_DAL_MIN = 10
 KVIT_ZHDAT_MAKS = 2
 KVIT_ZHDAT_CH = 4
 BEZ_KVITANCII_MIN = 60
+LOZHNAYA_MOLCHAT_CH = 6               # «ложная» гасит ту же тревогу (вид + объект) на столько часов; вернулась после — новая строка
 STOROZH_ZHIV_MIN = 75                 # состояние сторожа живо, пока строка о нём повторяется (сторож повторяет раз в 60 мин); не повторилась 75 мин — состояние ушло
 VHOD_OPROS_MIN = 5                    # журналы владельца по ssh — не чаще
 SVEZHO_SNIMOK_MIN = 2                 # «свободное окно»: снимок моложе
@@ -159,7 +160,9 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
 
     def kl_obekta(prefix):
         """Ключ «вид + объект» БЕЗ времени (24.12, Astra-2 шаг 5): пока эпизод открыт, он один; погас и тревога вернулась — следующий номер, новая строка."""
-        n_ = c.execute("SELECT count(*) FROM epizody WHERE klyuch LIKE ? AND rezhim=? AND sostoyanie!='otkryt'", (prefix + '|%', rezh)).fetchone()[0]
+        molchit = iso(now - timedelta(hours=LOZHNAYA_MOLCHAT_CH))
+        n_ = c.execute("SELECT count(*) FROM epizody WHERE klyuch LIKE ? AND rezhim=? AND sostoyanie!='otkryt' "
+                       "AND NOT (kvit_vid='lozhnaya' AND pogashen_ts>?)", (prefix + '|%', rezh, molchit)).fetchone()[0]
         return f'{prefix}|{n_}'
 
     def add(vid, z, por, start_n, start_ts, tekst, okno=None, sessiya=None, porog=None, kl=None):
@@ -365,13 +368,19 @@ def kvit(c, ep_id, vid, arg, now, proverit_ushlo=None):
             return False, f'{ep_id}: причина не ушла — закрыть нельзя (код видит её)'
         c.execute("UPDATE epizody SET sostoyanie='pogashen', pogashen_ts=?, pogashen_pochemu=? WHERE klyuch=?", (iso(now), 'квитанция zakryt: ' + p, k))
         return True, f'{ep_id}: закрыт ({p})'
-    return False, 'квитанция: dal | zhdat | zakryt'
+    if vid == 'lozhnaya':
+        pochemu = (arg or '').strip()
+        if len(pochemu) < 10:
+            return False, 'lozhnaya <почему>: причина не короче 10 знаков (что было не так: окно работало / срок не наступил / …)'
+        c.execute("UPDATE epizody SET sostoyanie='pogashen', pogashen_ts=?, pogashen_pochemu=?, kvit_vid='lozhnaya', kvit_ts=? WHERE klyuch=?", (iso(now), 'ложная: ' + pochemu[:200], iso(now), k))
+        return True, f'{ep_id}: закрыт как ложная тревога ({pochemu[:80]}); та же тревога молчит {LOZHNAYA_MOLCHAT_CH} ч'
+    return False, 'квитанция: dal | zhdat | zakryt | lozhnaya <почему>'
 
 
 # ── шаг ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 # Команда квитанции — путь от корня проекта (в PATH команды zadacha нет); ключ директора — файл на pakardev (24.12: «zadacha kvit» из пинка не запускалась)
-KVIT_PODSKAZKA = 'python3 tools/direktor/bin/zadacha kvit <E…> dal <поручение>|zhdat <UTC>|zakryt --dt @~/.local/state/remlab/direktor.klyuch'
+KVIT_PODSKAZKA = 'python3 tools/direktor/bin/zadacha kvit <E…> dal <поручение>|zhdat <UTC>|zakryt|lozhnaya <почему> --dt @~/.local/state/remlab/direktor.klyuch'
 
 
 NZ_PODSKAZKA = ('не задача: ~/remlab-logs/ne-zadacha.sh <N,N…> «причина от 10 знаков» (вручную: python3 tools/direktor/bin/zadacha ne-zadacha --id nz-<N> --tg <машина>/<бот>/<N>/0 --dt @~/.local/state/remlab/direktor.klyuch «причина»); '
@@ -550,6 +559,34 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
         otchet['otpravleno' if not prichina else 'nedostavleno'] = len(k_otpravke)
         otchet['prichina'] = prichina
     return otchet
+
+
+def dolya_lozhnyh(c, now, rezh=None, chasov=24):
+    """Доля ложных тревог за сутки (директор отметил `kvit … lozhnaya`): среди эпизодов, которые хоть раз ушли директору (отправок > 0) и начались за `chasov` часов.
+    → dict(vsego, lozhnyh, proc | None, po_vidam {вид: (всего, ложных)})."""
+    rezh = rezh or rezhim()
+    ot = iso(now - timedelta(hours=chasov))
+    try:
+        rows = c.execute("SELECT vid, kvit_vid FROM epizody WHERE rezhim=? AND otpravok>0 AND start_ts>=?", (rezh, ot)).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    po = {}
+    for vid, kv in rows:
+        a = po.setdefault(vid, [0, 0])
+        a[0] += 1
+        a[1] += kv == 'lozhnaya'
+    vsego = len(rows)
+    lozh = sum(a[1] for a in po.values())
+    return dict(vsego=vsego, lozhnyh=lozh, proc=round(100 * lozh / vsego) if vsego else None, po_vidam={k: tuple(v) for k, v in po.items()})
+
+
+def stroka_lozhnyh(c, now, rezh=None):
+    """Строка для утренней сводки директору. Эпизодов за сутки не было — пустая строка (нечего считать)."""
+    d = dolya_lozhnyh(c, now, rezh)
+    if not d['vsego']:
+        return ''
+    vidy = ', '.join(f'{v} {a[1]}/{a[0]}' for v, a in sorted(d['po_vidam'].items(), key=lambda kv: -kv[1][1]) if a[1])
+    return f'ложных тревог за сутки: {d["proc"]} % ({d["lozhnyh"]} из {d["vsego"]})' + (f' · {vidy}' if vidy else '') + ('' if d['lozhnyh'] else ' — никто не отметил (`zadacha kvit <E…> lozhnaya <почему>`)')
 
 
 def utro_stroki(c, rezh=None):
@@ -775,7 +812,8 @@ def komanda(cmd, x, d, now, out, baza=None, vstavka=None, otpravit=None, proverk
             def proverit_ushlo(ep):
                 return ushlo(ep, c, zst, po_z, ved, now, None, plohie)
             with c:
-                ok, tekst = kvit(c, ep_id, x.pos[1] if len(x.pos) > 1 else '', x.pos[2] if len(x.pos) > 2 else None, now, proverit_ushlo)
+                vid_ = x.pos[1] if len(x.pos) > 1 else ''
+                ok, tekst = kvit(c, ep_id, vid_, (' '.join(x.pos[2:]) if vid_ == 'lozhnaya' else x.pos[2] if len(x.pos) > 2 else None), now, proverit_ushlo)
             print(json.dumps(dict(ok=ok, otvet=tekst), ensure_ascii=False), file=out)
             return 0 if ok else 2
         ep = next((e for e in stroki_ep(c, "WHERE sostoyanie='otkryt'") if eid(e['klyuch']) == ep_id), None)         # otvet
