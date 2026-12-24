@@ -1496,3 +1496,56 @@ def test_сторож_одно_состояние_три_часа_один_эп�
     with h.c:
         assert E.perenos_storozha(h.c, zh, m(2), 'vkl') == 1                           # вернулось после погашения — новый эпизод
     assert len(h.eps('storozh')) == 2
+
+
+# ── экраны рабочих: контекст ≠ лимит, лимит только внизу и не в ходе, фон = в ходе, «❓ у владельца» не ждёт директора (24.12, советник пп. 4–5) ──
+
+PODVAL = "  Opus 5.5 · 5ч 26% · 7д 78% · контекст 88%\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+POLE = "──────────\n❯ \n──────────\n"
+
+
+def _ekran(monkeypatch, tekst, status='idle'):
+    import rabochie_uzel as U
+    import rabochie as R
+    monkeypatch.setattr(U, 'tmux', lambda *a: tekst)
+    e = U.priznaki('%1')
+    return R.sostoyanie(dict(ekran=e, status=status)), e
+
+
+def test_экран_контекст_полон_это_compact_а_не_лимит(monkeypatch):
+    sost, e = _ekran(monkeypatch, "● работаю\n  ⎿  Context limit reached · /compact or /clear to continue\n" + POLE + PODVAL)
+    assert sost == 'kontekst' and e['kontekst'] and not e['limit']
+    sost, e = _ekran(monkeypatch, "  Context limit reached · /compact or /clear to continue\n" + POLE + PODVAL)                       # и без ⎿ в начале строки
+    assert sost == 'kontekst' and not e['limit']
+
+
+def test_экран_настоящий_лимит_внизу_и_сообщение_с_временем_сброса(monkeypatch):
+    assert _ekran(monkeypatch, "● готово\n  5-hour limit reached ∙ resets 3pm\n" + POLE + PODVAL)[0] == 'limit'
+    assert _ekran(monkeypatch, "● готово\n  ⎿  5-hour limit reached ∙ resets 3pm\n" + POLE + PODVAL)[0] == 'limit'
+    assert _ekran(monkeypatch, "● готово\n" + POLE + "  Opus 5.5 · 5ч 100% · 7д 78% · контекст 10%")[0] == 'limit'       # 100 % в строке состояния
+
+
+def test_экран_слова_usage_limit_в_выводе_посреди_экрана_не_лимит(monkeypatch):
+    seredina = "  Error: usage limit reached (codex)\n● разбираю вывод\n● пишу отчёт\n● ещё строка\n● ещё строка\n● ещё строка\n"
+    sost, e = _ekran(monkeypatch, seredina + POLE + PODVAL)
+    assert sost == 'zhdyot' and not e['limit']
+    assert _ekran(monkeypatch, "  ⎿  $ r 'git grep \"limit reached\"'\n" + POLE + PODVAL)[0] == 'zhdyot'                    # строка команды, без времени сброса
+
+
+def test_экран_окно_в_ходе_с_лимитом_на_экране_всё_равно_в_ходе(monkeypatch):
+    assert _ekran(monkeypatch, "  5-hour limit reached ∙ resets 3pm\n✢ Misting… (22m 12s)\n" + POLE + PODVAL + " · esc to interrupt")[0] == 'zanyat'
+    assert _ekran(monkeypatch, "  5-hour limit reached ∙ resets 3pm\n" + POLE + PODVAL, status='busy')[0] == 'zanyat'
+
+
+def test_экран_фоновые_задачи_в_подвале_окно_в_ходе_а_не_ждёт_ввода(monkeypatch):
+    sost, e = _ekran(monkeypatch, "● запустил прогон\n" + POLE + "  Opus 5.5 · 5ч 26% · 7д 78% · контекст 40%\n  ⏵⏵ auto mode on · 2 background tasks")
+    assert sost == 'zanyat' and e['fon']
+    assert _ekran(monkeypatch, "● запустил прогон\n" + POLE + PODVAL)[0] == 'zhdyot'                                          # без фона — ждёт ввода
+
+
+def test_ждёт_директора_только_вопрос_директору_в_последнем_абзаце():
+    import rabochie_uzel as U
+    assert U.zhdu("Сделал, тесты зелёные.\n\n❓ 1\\. оставить vkl — советую да")
+    assert not U.zhdu("Сводка: ❓18 у владельца, остальное готово.\n\n❓18 у владельца — ждёт ответа")
+    assert not U.zhdu("Вопрос был: ❓ 2. брать ли ветку?\n\nРешил сам, готово, SHA abc123")
+    assert U.zhdu("Готово.\n\nжду слова: вливать?")

@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS slova(mashina TEXT NOT NULL, bot TEXT NOT NULL, id TE
 CREATE TABLE IF NOT EXISTS trevogi(klyuch TEXT PRIMARY KEY, ts TEXT NOT NULL, vid TEXT NOT NULL, porog INTEGER NOT NULL, obekt TEXT NOT NULL,
     rezhim TEXT NOT NULL);
 """
-IMENA = dict(zanyat='в ходе', dialog='ждёт разрешения', limit='лимит', pusto='очищено', zhdyot='ждёт ввода', ne_vidno='не видно (экран/статус)',
+IMENA = dict(zanyat='в ходе', dialog='ждёт разрешения', limit='лимит', kontekst='контекст полон — нужен /compact', pusto='очищено', zhdyot='ждёт ввода', ne_vidno='не видно (экран/статус)',
              propalo='окно пропало', uzel='машина не видна')
 
 
@@ -134,10 +134,12 @@ def sostoyanie(w):
         return 'zanyat' if st == 'busy' else 'ne_vidno'
     if e.get('dialog'):
         return 'dialog'
+    if st == 'busy' or e.get('esc'):                                    # работающее окно «лимитом» не называем, даже если на экране слова о лимите (24.12, п. 4)
+        return 'zanyat'
+    if e.get('kontekst'):
+        return 'kontekst'
     if e.get('limit'):
         return 'limit'
-    if st == 'busy' or e.get('esc'):
-        return 'zanyat'
     if st != 'idle':
         return 'ne_vidno'
     return 'pusto' if e.get('pusto') else 'zhdyot'
@@ -321,7 +323,7 @@ def vedomost(c, now=None, svezho_min=None):
     return out
 
 
-ZHIVYE = ('zanyat', 'zhdyot', 'dialog', 'limit', 'ne_vidno')
+ZHIVYE = ('zanyat', 'zhdyot', 'dialog', 'limit', 'kontekst', 'ne_vidno')
 KVITANCIYA = re.compile(r'(Z\d+)-r\d+-\d+\b')       # номер поручения poruchenie.vydat: Z задачи, редакция, порядок выдачи
 
 
@@ -731,7 +733,7 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
                 sost[v['sostoyanie']] = sost.get(v['sostoyanie'], 0) + 1
                 if not oprosheno:
                     continue
-                if v['sostoyanie'] in ('dialog', 'limit', 'propalo', 'uzel', 'ne_vidno'):
+                if v['sostoyanie'] in ('dialog', 'limit', 'kontekst', 'propalo', 'uzel', 'ne_vidno'):
                     sost_l.append((f"{v['mashina']} · {v['okno']} — {IMENA[v['sostoyanie']]}" + (f" ({v['zadacha']})" if v['zadacha'] else ''), povtor_min))
                 elif v['sostoyanie'] in ('zanyat', 'zhdyot') and not v['zadacha']:
                     x = net_zadachi(c, v, now, rezh)           # три РАЗНЫЕ тревоги, каждая — раз на сессию (бриф без Z — раз на конкретный бриф); п. 4 плана «простой и проблемы суток»

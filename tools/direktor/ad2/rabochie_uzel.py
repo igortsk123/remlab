@@ -36,13 +36,48 @@ STATUS_LIMIT = re.compile(r'\b(?:5ч|7д)\s*(\d{2,3})\s*%')
 CHUZHOJ = ('●', '⎿', '$', '❯', '>')                                                            # слова работника, вывод и строки команд — не сообщение системы
 
 
+SBROS = re.compile(r'\bresets?\b|сброс', re.I)
+KONTEKST = re.compile(r'context limit reached|контекст (?:исчерпан|полон)', re.I)       # «Context limit reached» — нужен /compact, это НЕ лимит подписки (24.12, советник п. 4)
+FON = re.compile(r'\b\d+ (?:background|shell|local agent)s?(?: tasks?)?\b', re.I)       # подвал Claude Code: «2 background tasks» — окно ждёт фон, а не ввод (п. 5в)
+VOPROS_CHUZHOJ = re.compile(r'у владельца|владельцу (?:отправлен|ушл)|владельца ждёт', re.I)  # «❓18 у владельца» — вопрос не директору (п. 5б)
+
+
+def stroki_ekrana(t):
+    return [x for x in t.split('\n') if x.strip()]
+
+
+def zona_limita(lines):
+    """Где настоящее сообщение системы: 3 строки над полем ввода («❯») и 3 нижние строки; середина экрана (вывод команд, слова работника) не смотрится."""
+    idx = max((k for k, x in enumerate(lines) if x.strip().startswith('❯')), default=None)
+    zona = lines[-3:]
+    if idx is not None:
+        zona = lines[max(0, idx - 3):idx] + zona
+    return zona
+
+
+def est_kontekst(t):
+    """Контекст окна полон («Context limit reached»): нужен /compact — отдельное состояние, не лимит."""
+    return any(KONTEKST.search(x) and not x.strip().startswith('●') for x in zona_limita(stroki_ekrana(t)))
+
+
 def est_limit(t):
-    """Хвост экрана → лимит исчерпан? (сообщение системы или 100 % в строке состояния)."""
-    for ln in t.split('\n'):
+    """Хвост экрана → лимит исчерпан? (сообщение системы в зоне поля ввода или 100 % в строке состояния; «Context limit reached» — не лимит)."""
+    for ln in zona_limita(stroki_ekrana(t)):
         x = ln.strip()
         if any(int(m) >= 100 for m in STATUS_LIMIT.findall(x)):
             return True
-        if LIMIT.search(x) and not x.startswith(CHUZHOJ):
+        if KONTEKST.search(x):
+            continue
+        if LIMIT.search(x) and (not x.startswith(CHUZHOJ) or (x.startswith('⎿') and SBROS.search(x))):         # вывод команды — не сообщение системы; настоящее сообщение несёт время сброса
+            return True
+    return False
+
+
+def zhdu(t):
+    """Последний ответ рабочего → ждёт директора? Только последний абзац; вопрос не к директору («❓18 у владельца») не считается."""
+    abz = [a for a in re.split(r'\n\s*\n', t.strip()) if a.strip()]
+    for x in (abz[-1].split('\n') if abz else []):
+        if ZHDU.search(x) and not VOPROS_CHUZHOJ.search(x):
             return True
     return False
 
@@ -228,7 +263,7 @@ def zapis(cwd, sid, poz, golova_nado=False, ozhid=None):
             if not t.strip():
                 continue
             d['otvet_ts'] = ts
-            d['otvet_vopros'] = bool(ZHDU.search(t))             # ждёт — только если ПОСЛЕДНИЙ ответ с ❓/«жду слова» (закончил «готово» — не ждёт; круг 3 Б1)
+            d['otvet_vopros'] = zhdu(t)             # ждёт — только если ПОСЛЕДНИЙ ответ с ❓/«жду слова» (закончил «готово» — не ждёт; круг 3 Б1)
             if d['otvet_vopros']:
                 d['vopros_ts'] = ts
             for x in t.split('\n'):
@@ -269,7 +304,8 @@ def priznaki(panel):
         t = '\n'.join([x for x in tmux('capture-pane', '-p', '-t', panel).split('\n') if x.strip()][-15:])
     except Exception:  # noqa: BLE001
         return None
-    return dict(dialog=bool(DIALOG.search(t)), limit=est_limit(t), pusto='контекст 0%' in t, esc='esc to interrupt' in t)
+    fon = any(FON.search(x) for x in stroki_ekrana(t)[-3:])
+    return dict(dialog=bool(DIALOG.search(t)), limit=est_limit(t), kontekst=est_kontekst(t), pusto='контекст 0%' in t, esc='esc to interrupt' in t or fon, fon=fon)
 
 
 def zhiv(pid):
