@@ -20,10 +20,10 @@ const ACTION_OPTIONS = [{ label: "Все действия", value: "all" }, ...(
 
 const what = (i: JournalItem): string => (i.action === "export" && i.count !== null ? `${VIEW_LABEL.export}: ${num(i.count)}` : VIEW_LABEL[i.action]);
 
-export function JournalView({ cardBase }: { cardBase?: string }) {
+export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; initialQ?: string }) {
   const hrefFor = cardBase ? (jobId: string): string => `${cardBase}${jobId}` : undefined;
-  const [query, setQuery] = useState<JournalQuery>(DEFAULT_JOURNAL);
-  const [text, setText] = useState("");
+  const [query, setQuery] = useState<JournalQuery>({ ...DEFAULT_JOURNAL, q: initialQ });
+  const [text, setText] = useState(initialQ);
   const [data, setData] = useState<JournalResult | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -96,7 +96,7 @@ export function JournalView({ cardBase }: { cardBase?: string }) {
     <div className="flex flex-col gap-3 md:flex-row md:items-center md:px-5 md:py-4">
       <div className="md:w-64"><Input size="md" placeholder="Загрузка или партнёр" icon={SearchLg} value={text} onChange={setText} aria-label="Номер загрузки или партнёр" /></div>
       <div className="md:w-56">
-        <NativeSelect aria-label="Действие" size="md" value={query.action} onChange={(e) => setQuery((p) => ({ ...p, action: e.target.value as JournalQuery["action"], page: 1 }))} options={ACTION_OPTIONS} />
+        <NativeSelect selectClassName="pr-9" aria-label="Действие" size="md" value={query.action} onChange={(e) => setQuery((p) => ({ ...p, action: e.target.value as JournalQuery["action"], page: 1 }))} options={ACTION_OPTIONS} />
       </div>
     </div>
   );

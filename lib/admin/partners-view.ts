@@ -26,12 +26,12 @@ export function leftLabel(remaining: number, used14: number): string {
   return months > 24 ? "больше 2 лет" : `≈ ${months} мес.`;
 }
 
-const dm = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", timeZone: "Europe/London" });
+const dm = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", timeZone: "Europe/London" });
 
-/** «Письмо при 15 %»: выключено / отправлено ДД.ММ (после последнего пополнения) / включено. */
+/** «Письмо»: выключено / отправлено «21 дек» (после последнего пополнения) / включено. Даты — как везде в кабинете: число и месяц словом. */
 export function mailLabel(lowMail: boolean, sentAt: string | null): string {
   if (!lowMail) return "Выключено";
-  return sentAt ? `Отправлено ${dm.format(new Date(sentAt))}` : "Включено";
+  return sentAt ? `Отправлено ${dm.format(new Date(sentAt)).replace(".", "")}` : "Включено";
 }
 
 /** Число с неразрывными пробелами по тысячам: 1 000. */

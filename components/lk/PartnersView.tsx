@@ -52,16 +52,20 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Pr
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [pack, setPack] = useState("all");
+  const [busy, setBusy] = useState(false);
 
+  // При перечитывании (после «Сохранить пакет») старый список остаётся на месте, чтобы не терять место в нём; индикатор — только в первый раз.
   const load = useCallback(async () => {
     setFailed(false);
-    setItems(null);
+    setBusy(true);
     try {
       const r = await fetch("/api/admin/partners", { cache: "no-store" });
       if (!r.ok) throw new Error(String(r.status));
       setItems(((await r.json()) as { partners: PartnerItem[] }).partners);
     } catch {
       setFailed(true);
+    } finally {
+      setBusy(false);
     }
   }, []);
   useEffect(() => {
@@ -87,7 +91,7 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Pr
     </div>
   );
 
-  if (failed) {
+  if (failed && items === null) {
     return (
       <div className="flex flex-col gap-6">
         {header}
@@ -128,7 +132,7 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Pr
   const filters = (
     <div className="flex flex-col gap-3 md:flex-row md:px-5 md:py-4">
       <Input size="md" placeholder="Название партнёра" icon={SearchLg} value={query} onChange={setQuery} wrapperClassName="md:w-60" aria-label="Название партнёра" />
-      <NativeSelect aria-label="Пакет" size="md" value={pack} onChange={(e) => setPack(e.target.value)} options={PACK_OPTIONS} className="hidden md:block md:w-48" />
+      <div className="md:w-48"><NativeSelect selectClassName="pr-9" aria-label="Пакет" size="md" value={pack} onChange={(e) => setPack(e.target.value)} options={PACK_OPTIONS} /></div>
     </div>
   );
 
@@ -136,12 +140,18 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Pr
   return (
     <div className="flex flex-col gap-6">
       {header}
+      {failed && (
+        <p role="alert" className="note">
+          Не удалось обновить список. <button type="button" className="font-semibold underline" onClick={() => void load()}>Повторить</button>
+        </p>
+      )}
       {notice && (
         <p role="status" className="note">
           {notice}
         </p>
       )}
 
+      <div className={busy ? "flex flex-col gap-6 opacity-70 transition-opacity" : "flex flex-col gap-6 transition-opacity"} aria-busy={busy}>
       {/* ПК: таблица */}
       <div className="hidden md:block">
         <TableCard.Root size="sm">
@@ -159,25 +169,25 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Pr
             <Table aria-label="Партнёры" size="sm">
               <Table.Header>
                 <Table.Head id="name" isRowHeader label="Партнёр" />
-                <Table.Head id="pack" label="Пакет" />
-                <Table.Head id="size" label="Размер" className="text-right" />
-                <Table.Head id="left" label="Осталось" className="text-right" />
-                <Table.Head id="enough" label="Хватит на" />
-                <Table.Head id="status" label="Статус" />
-                <Table.Head id="mail" label="Письмо при 15 %" />
-                <Table.Head id="act" label="" />
+                <Table.Head id="pack" label="Пакет" className="px-3" />
+                <Table.Head id="size" label="Размер" className="px-3 text-right" />
+                <Table.Head id="left" label="Осталось" className="px-3 text-right" />
+                <Table.Head id="enough" label="Хватит на" className="px-3" />
+                <Table.Head id="status" label="Статус" className="px-3" />
+                <Table.Head id="mail" label="Письмо" tooltip="Письмо партнёру, когда в пакете останется 15 %" className="px-3" />
+                <Table.Head id="act" label="" className="px-3" />
               </Table.Header>
               <Table.Body items={shown}>
                 {(p) => (
                   <Table.Row id={p.id}>
-                    <Table.Cell className="font-semibold text-primary">{p.name}</Table.Cell>
-                    <Table.Cell className="text-tertiary">{packLabel(p)}</Table.Cell>
-                    <Table.Cell className="text-right tabular-nums text-tertiary">{num(p.size)}</Table.Cell>
-                    <Table.Cell><Left p={p} /></Table.Cell>
-                    <Table.Cell className="whitespace-nowrap text-secondary">{p.left}</Table.Cell>
-                    <Table.Cell><StatusBadge status={p.status} /></Table.Cell>
-                    <Table.Cell className="whitespace-nowrap text-tertiary">{p.mail}</Table.Cell>
-                    <Table.Cell className="whitespace-nowrap pr-4 text-right">
+                    <Table.Cell className="font-semibold text-primary"><span className="block max-w-48 truncate" title={p.name}>{p.name}</span></Table.Cell>
+                    <Table.Cell className="px-3 text-tertiary">{packLabel(p)}</Table.Cell>
+                    <Table.Cell className="px-3 text-right tabular-nums text-tertiary">{num(p.size)}</Table.Cell>
+                    <Table.Cell className="px-3"><Left p={p} /></Table.Cell>
+                    <Table.Cell className="whitespace-nowrap px-3 text-secondary">{p.left}</Table.Cell>
+                    <Table.Cell className="px-3"><StatusBadge status={p.status} /></Table.Cell>
+                    <Table.Cell className="whitespace-nowrap px-3 text-tertiary">{p.mail}</Table.Cell>
+                    <Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
                       {onEdit && (
                         <Button size="sm" color="link-color" onPress={() => onEdit(p)} aria-label={`Изменить пакет: ${p.name}`}>
                           Изменить
@@ -210,12 +220,13 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Pr
             <Row k="Хватит примерно на" v={p.left} />
             <Row k="Письмо при 15 %" v={p.mail} />
             {onEdit && (
-              <Button size="md" color="secondary" className="mt-2 w-full" onPress={() => onEdit(p)}>
-                Изменить пакет
+              <Button size="md" color="secondary" className="mt-2 w-full" onPress={() => onEdit(p)} aria-label={`Изменить пакет: ${p.name}`}>
+                Изменить
               </Button>
             )}
           </section>
         ))}
+      </div>
       </div>
     </div>
   );

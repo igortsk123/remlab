@@ -102,8 +102,8 @@ export function LkShell({ area, account, exitAction, children }: Props) {
       </aside>
 
       {/* Телефон: шапка и ряд разделов */}
-      <header className="sticky top-0 z-20 border-b border-secondary bg-primary md:hidden">
-        <div className="flex items-center justify-between px-4 py-2">
+      <header className="contents md:hidden">
+        <div className="sticky top-0 z-20 flex items-center justify-between border-b border-secondary bg-primary px-4 py-2">
           <div className="flex items-center gap-2">
             <button type="button" aria-label="Открыть меню" onClick={() => setOpen(true)} className="flex size-11 cursor-pointer items-center justify-center text-fg-secondary">
               <Menu02 aria-hidden className="size-5" />
@@ -112,7 +112,7 @@ export function LkShell({ area, account, exitAction, children }: Props) {
           </div>
           <ExitForm action={exitAction} className="text-fg-brand-secondary" />
         </div>
-        <nav aria-label="Разделы" className="flex gap-2 overflow-x-auto px-4 pb-3">
+        <nav aria-label="Разделы" className="flex gap-2 overflow-x-auto border-b border-secondary bg-primary px-4 py-3">
           {flat.map((it) => {
             const on = isActive(pathname, it.href);
             return (

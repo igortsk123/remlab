@@ -45,7 +45,7 @@ describe("письмо при 15 %", () => {
   it("выключено / отправлено ДД.ММ / включено", () => {
     expect(mailLabel(false, null)).toBe("Выключено");
     expect(mailLabel(false, "2026-12-21T10:00:00Z")).toBe("Выключено");
-    expect(mailLabel(true, "2026-12-21T10:00:00Z")).toBe("Отправлено 21.12");
+    expect(mailLabel(true, "2026-12-21T10:00:00Z")).toBe("Отправлено 21 дек");
     expect(mailLabel(true, null)).toBe("Включено");
   });
 

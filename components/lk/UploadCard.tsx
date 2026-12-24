@@ -60,6 +60,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
   const [agentUrl, setAgentUrl] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<"agent" | "buyer" | null>(null);
 
   const load = useCallback(async () => {
     setState("load");
@@ -104,14 +105,25 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
     }
   };
 
+  // Успех — на самой кнопке («Скопировано» две секунды): плашка над карточками далеко от кнопки и на телефоне вне экрана; плашка — только для ошибок.
+  const flash = (which: "agent" | "buyer") => {
+    setCopied(which);
+    setTimeout(() => setCopied((c) => (c === which ? null : c)), 2000);
+  };
   const copyAgent = async () => {
     if (!agentUrl) return;
-    setMsg((await copy(agentUrl)) ? "Ссылка агента скопирована." : "Не получилось скопировать — выделите ссылку вручную.");
+    if (await copy(agentUrl)) {
+      setMsg(null);
+      flash("agent");
+    } else setMsg("Не получилось скопировать — выделите ссылку вручную.");
     note("copy_agent");
   };
   const copyBuyer = async () => {
     if (!card?.buyerUrl) return;
-    setMsg((await copy(card.buyerUrl)) ? "Ссылка покупателя скопирована." : "Не получилось скопировать — выделите ссылку вручную.");
+    if (await copy(card.buyerUrl)) {
+      setMsg(null);
+      flash("buyer");
+    } else setMsg("Не получилось скопировать — выделите ссылку вручную.");
     note("copy_buyer");
   };
 
@@ -187,7 +199,10 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
               <>
                 <LinkBox label="Ссылка агента (с ключом правки)" value={agentUrl ? bare(agentUrl) : agentMasked}>
                   {agentUrl ? (
-                    <Button size="sm" color="secondary" onPress={() => void copyAgent()}>Копировать</Button>
+                    <>
+                      <Button size="sm" color="secondary" onPress={() => void copyAgent()}>{copied === "agent" ? "Скопировано" : "Копировать"}</Button>
+                      <Button size="sm" color="secondary" onPress={() => setAgentUrl(null)}>Скрыть</Button>
+                    </>
                   ) : c.keysReadable ? (
                     <Button size="sm" color="secondary" isLoading={busy} onPress={() => void show()}>Показать</Button>
                   ) : null}
@@ -198,14 +213,14 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
               </>
             )}
             {c.agentLink === "not_saved" && (
-              <LinkBox label="Ссылка агента (с ключом правки)" value="Не сохранялась — задание создано до 23.12" />
+              <LinkBox label="Ссылка агента (с ключом правки)" value="Не сохранялась — задание создано до 23 дек" />
             )}
             {c.agentLink === "open" && <LinkBox label="Ссылка агента" value="Нет — у этого задания ключа правки нет, тур открыт по номеру" />}
             {c.agentLink === "gone" && <LinkBox label="Ссылка агента" value="Срок тура вышел — ссылки больше нет" />}
             {c.buyerUrl && buyerShown && (
               <LinkBox label="Ссылка покупателя" value={buyerShown}>
                 <Button size="sm" color="secondary" href={c.buyerUrl} target="_blank" rel="noopener noreferrer" onPress={() => note("open_buyer")}>Открыть</Button>
-                <Button size="sm" color="secondary" onPress={() => void copyBuyer()}>Копировать</Button>
+                <Button size="sm" color="secondary" onPress={() => void copyBuyer()}>{copied === "buyer" ? "Скопировано" : "Копировать"}</Button>
               </LinkBox>
             )}
           </Section>
@@ -258,7 +273,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
                 ))}
               </ul>
             )}
-            <Button size="sm" color="link-color" href="/admin/journal">Весь журнал</Button>
+            <Button size="sm" color="link-color" href={`/admin/journal?q=${encodeURIComponent(c.short)}`}>Весь журнал</Button>
           </Section>
         </div>
       </div>

@@ -26,7 +26,7 @@ const ERRORS: Record<string, string> = {
 
 export function PackageDialog({ target, onClose, onSaved }: { target: PackageTarget | null; onClose: () => void; onSaved: (s: Saved) => void }) {
   return (
-    <ModalOverlay isOpen={target !== null} isDismissable onOpenChange={(o) => !o && onClose()}>
+    <ModalOverlay isOpen={target !== null} isDismissable={false} onOpenChange={(o) => !o && onClose()}>
       <Modal className="max-w-[520px]">
         <Dialog aria-label={target?.kind === "edit" ? "Пакет партнёра" : "Добавить партнёра"}>
           {target && <Form key={target.kind === "edit" ? target.partner.id : "add"} target={target} onClose={onClose} onSaved={onSaved} />}
@@ -54,15 +54,27 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
   const [lowMail, setLowMail] = useState(edit ? edit.lowMail : true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => setError(null), [name, email, sizeText]);
+  const [nameProblem, setNameProblem] = useState<string | null>(null);
+  useEffect(() => {
+    setError(null);
+    setNameProblem(null);
+  }, [name, email, sizeText]);
 
   const size = parseSize(sizeText);
   const tooSmall = edit !== null && size !== null && size < issued;
   const sizeProblem = sizeText.trim() === "" ? null : size === null ? ERRORS.bad_size : tooSmall ? `Нельзя поставить меньше уже выданного: сейчас ${num(issued)}.` : null;
   const kind = size ? packKind(size) : null;
-  const canSave = size !== null && !tooSmall && !saving && (edit !== null || name.trim().length >= 2);
+  // Кнопка «Добавить партнёра» всегда активна: без названия она не молчит, а говорит, чего не хватает (правка дизайнера C6).
+  const canSave = size !== null && !tooSmall && !saving;
+  // Письмо без адреса уйдёт в никуда: у нового партнёра без почты переключатель выключен и недоступен (B5, C7).
+  const hasEmail = edit !== null || email.trim() !== "";
+  const mailOn = lowMail && hasEmail;
 
   async function save() {
+    if (!edit && name.trim().length < 2) {
+      setNameProblem(ERRORS.bad_name!);
+      return;
+    }
     if (!canSave || size === null) return;
     setSaving(true);
     setError(null);
@@ -70,10 +82,11 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
       const r = await fetch(edit ? `/api/admin/partners/${encodeURIComponent(edit.id)}/package` : "/api/admin/partners", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(edit ? { size, lowMail } : { name, email, size, lowMail }),
+        body: JSON.stringify(edit ? { size, lowMail } : { name, email, size, lowMail: mailOn }),
       });
       const j = (await r.json().catch(() => ({}))) as { error?: string; issued?: number; id?: string; remaining?: number };
       if (!r.ok) {
+        if (j.error === "bad_name") setNameProblem(ERRORS.bad_name!);
         setError(j.error === "below_issued" ? `Нельзя поставить меньше уже выданного: сейчас ${num(j.issued ?? issued)}.` : (ERRORS[j.error ?? "server"] ?? ERRORS.server!));
         setSaving(false);
         return;
@@ -89,6 +102,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
 
   return (
     <form
+      noValidate
       className="flex flex-col gap-4 p-5 sm:p-6"
       onSubmit={(e) => {
         e.preventDefault();
@@ -113,7 +127,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
 
       {!edit && (
         <>
-          <Input label="Название партнёра" placeholder="Например, Студия «Лофт»" hint="Так партнёр будет называться в списке" value={name} onChange={setName} isRequired hideRequiredIndicator autoFocus />
+          <Input label="Название партнёра" placeholder="Например, Студия «Лофт»" hint={nameProblem ?? "Так партнёр будет называться в списке"} isInvalid={nameProblem !== null} value={name} onChange={setName} isRequired hideRequiredIndicator autoFocus />
           <Input label="Почта партнёра" type="email" placeholder="name@example.ru" hint="На неё уйдёт письмо, когда останется 15 % пакета" value={email} onChange={setEmail} />
         </>
       )}
@@ -148,7 +162,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
         </div>
       )}
 
-      <Toggle size="sm" isSelected={lowMail} onChange={setLowMail} label="Написать партнёру, когда останется 15 %" hint="Письмо уйдёт один раз на почту партнёра из ЛК" />
+      <Toggle size="sm" isSelected={mailOn} isDisabled={!hasEmail} onChange={setLowMail} label="Написать партнёру, когда останется 15 %" hint={hasEmail ? "Письмо уйдёт один раз на почту партнёра из ЛК" : "Укажите почту, чтобы включить письмо"} />
 
       {error && (
         <p role="alert" className="text-sm font-medium text-error-primary">
@@ -156,7 +170,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
         </p>
       )}
 
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className="sticky bottom-0 -mx-5 -mb-5 mt-1 flex flex-col-reverse gap-3 border-t border-secondary bg-primary px-5 py-4 sm:-mx-6 sm:-mb-6 sm:flex-row sm:justify-end sm:px-6">
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">
           Отмена
         </Button>

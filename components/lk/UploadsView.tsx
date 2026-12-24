@@ -134,23 +134,29 @@ export function UploadsView({ cardBase }: Props) {
   const none = data.items.length === 0;
 
   const filters = (
-    <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:px-5 md:py-4 min-[1360px]:flex-nowrap">
-      <Input size="md" placeholder="IP или номер" icon={SearchLg} value={text} onChange={setText} wrapperClassName="md:w-44" aria-label="IP или номер загрузки" />
-      <div className="md:w-36"><NativeSelect aria-label="Статус" size="md" value={query.status} onChange={(e) => set({ status: e.target.value as UploadsQuery["status"] })} options={STATUS_OPTIONS} /></div>
-      <div className="md:w-44"><NativeSelect aria-label="Партнёр" size="md" value={query.partner} onChange={(e) => set({ partner: e.target.value })} options={partnerOptions} /></div>
+    <div className={`flex flex-col gap-3 md:flex-row md:items-center md:px-5 md:py-4 ${filtered ? "md:flex-wrap" : "md:flex-nowrap"}`}>
+      <div className="md:w-[190px] md:shrink-0"><Input size="md" placeholder="IP или №" icon={SearchLg} value={text} onChange={setText} aria-label="IP или номер загрузки" /></div>
+      <div className="md:w-[140px] md:shrink-0"><NativeSelect selectClassName="pr-9" aria-label="Статус" size="md" className="w-full" value={query.status} onChange={(e) => set({ status: e.target.value as UploadsQuery["status"] })} options={STATUS_OPTIONS} /></div>
+      <div className="md:w-[160px] md:shrink-0"><NativeSelect selectClassName="pr-9" aria-label="Партнёр" size="md" className="w-full" value={query.partner} onChange={(e) => set({ partner: e.target.value })} options={partnerOptions} /></div>
       <ButtonGroup
         aria-label="Ссылка покупателя"
-        size="sm"
+        size="md"
+        className="w-full md:w-auto"
         selectionMode="single"
         disallowEmptySelection
         selectedKeys={[query.act]}
         onSelectionChange={(k) => set({ act: ([...k][0] as UploadsQuery["act"]) ?? "all" })}
       >
-        <ButtonGroupItem id="all">Все</ButtonGroupItem>
-        <ButtonGroupItem id="yes">Активированы</ButtonGroupItem>
-        <ButtonGroupItem id="no">Не активированы</ButtonGroupItem>
+        <ButtonGroupItem id="all" className="min-h-11 flex-1 justify-center md:min-h-0 md:flex-none">Все</ButtonGroupItem>
+        <ButtonGroupItem id="yes" className="min-h-11 flex-1 justify-center md:min-h-0 md:flex-none">Активированы</ButtonGroupItem>
+        <ButtonGroupItem id="no" className="min-h-11 flex-1 justify-center md:min-h-0 md:flex-none">Не активированы</ButtonGroupItem>
       </ButtonGroup>
-      <div className="md:ml-auto md:w-32"><NativeSelect aria-label="Период" size="md" value={query.period} onChange={(e) => set({ period: e.target.value as UploadsQuery["period"] })} options={PERIOD_OPTIONS} /></div>
+      <div className="md:w-[120px] md:shrink-0"><NativeSelect selectClassName="pr-9" aria-label="Период" size="md" className="w-full" value={query.period} onChange={(e) => set({ period: e.target.value as UploadsQuery["period"] })} options={PERIOD_OPTIONS} /></div>
+      {filtered && (
+        <Button size="md" color="link-color" onPress={reset} className="self-start md:ml-auto md:self-auto">
+          Сбросить фильтры
+        </Button>
+      )}
     </div>
   );
 
@@ -171,7 +177,7 @@ export function UploadsView({ cardBase }: Props) {
       {header}
       <p className="note hidden md:block">
         {data.access
-          ? "Каждый просмотр ссылок и ключей пишется в журнал. Адрес и браузер загрузки хранятся 365 дней — дольше, чем сам тур."
+          ? "Каждый просмотр ссылок и ключей пишется в журнал. Адрес и браузер загрузки хранятся столько же, сколько и сам тур."
           : "Запись адресов посетителей сейчас выключена: у новых загрузок в столбцах «IP загрузки» и «Браузер» прочерк."}
       </p>
 
@@ -220,25 +226,25 @@ export function UploadsView({ cardBase }: Props) {
                 <Table aria-label="Загрузки" size="sm">
                   <Table.Header>
                     <Table.Head id="date" isRowHeader label="Дата" />
-                    <Table.Head id="partner" label="Партнёр" />
-                    <Table.Head id="num" label="Номер" />
-                    <Table.Head id="status" label="Статус" />
-                    <Table.Head id="buyer" label="Ссылка покупателя" />
-                    <Table.Head id="ip" label="IP загрузки" />
-                    <Table.Head id="browser" label="Браузер" />
-                    {hrefFor ? <Table.Head id="act" label="" /> : null}
+                    <Table.Head id="partner" label="Партнёр" className="px-3" />
+                    <Table.Head id="num" label="Номер" className="px-3" />
+                    <Table.Head id="status" label="Статус" className="px-3" />
+                    <Table.Head id="buyer" label="Ссылка покупателя" className="px-3" />
+                    <Table.Head id="ip" label="IP загрузки" className="px-3" />
+                    <Table.Head id="browser" label="Браузер" className="px-3" />
+                    {hrefFor ? <Table.Head id="act" label="" className="px-3" /> : null}
                   </Table.Header>
                   <Table.Body items={data.items}>
                     {(u) => (
                       <Table.Row id={u.id}>
                         <Table.Cell className="whitespace-nowrap text-tertiary">{fmtDateTime(u.createdAt)}</Table.Cell>
-                        <Table.Cell className="text-secondary">{partnerOf(u)}</Table.Cell>
-                        <Table.Cell className="whitespace-nowrap font-semibold text-primary">{u.short}</Table.Cell>
-                        <Table.Cell><Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill></Table.Cell>
-                        <Table.Cell><Activated u={u} /></Table.Cell>
-                        <Table.Cell className="whitespace-nowrap tabular-nums text-secondary">{dash(u.uploadIp)}</Table.Cell>
-                        <Table.Cell className="whitespace-nowrap text-secondary">{dash(u.browser)}</Table.Cell>
-                        {hrefFor ? (<Table.Cell className="whitespace-nowrap pr-4 text-right">
+                        <Table.Cell className="px-3 text-secondary">{partnerOf(u)}</Table.Cell>
+                        <Table.Cell className="whitespace-nowrap px-3 font-semibold text-primary">{u.short}</Table.Cell>
+                        <Table.Cell className="px-3"><Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill></Table.Cell>
+                        <Table.Cell className="px-3"><Activated u={u} /></Table.Cell>
+                        <Table.Cell className="whitespace-nowrap px-3 tabular-nums text-secondary">{dash(u.uploadIp)}</Table.Cell>
+                        <Table.Cell className="whitespace-nowrap px-3 text-secondary">{dash(u.browser)}</Table.Cell>
+                        {hrefFor ? (<Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
                           {hrefFor && (
                             <Button size="sm" color="link-color" href={hrefFor(u)} aria-label={`Открыть загрузку ${u.short}`}>
                               Открыть
