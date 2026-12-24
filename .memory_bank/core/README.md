@@ -49,7 +49,7 @@
 | `stock-and-dims.md` | stock-and-dims | Размеры: наличие, честность, парсер, footprint | `../domain/stock-and-dims.md` | 2026-12-12 |
 | `styles.md` | styles | Стили — паспорта, скоринг, сеты | `../domain/interior-styles.md` | 2026-11-18 |
 | `trial-ramka.md` | trial-ramka | Правка рамкой /try (Z44) | `../plans/etazhi-dorabotka-01.md` | 2026-12-18 |
-| `try-isklyucheniya.md` | try-isklyucheniya | Исключения /try | `../domain/try-isklyucheniya.md` | 2026-12-20 |
+| `try-isklyucheniya.md` | try-isklyucheniya | Исключения /try | `../domain/try-isklyucheniya.md` | 2026-12-24 |
 | `user-flow.md` | user-flow | Stage 1 UX-flow, аналитика | `../domain/user-flow-details.md` | 2026-12-13 |
 | `bedroom.md` | bedroom | Спальня — каталог, наборы, показ, детская | `../domain/pipeline-order-details.md` | 2026-11-24 |
 | `design-figma.md` | design-figma | Дизайн демо в Фигме | `../completed_plans/design-01-figma-export.md` | 2026-11-10 |
