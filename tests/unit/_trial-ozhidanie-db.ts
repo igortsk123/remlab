@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type postgresT from "postgres";
 
 // Потолок ожидания мощности (Z120 шаг 4, совет 23.12 § 5 п. 4) на НАСТОЯЩЕЙ Postgres: `waiting_capacity` попытку не тратит, но от первого возврата
-// (`waiting_since`) не дольше `trialWaitCapMin` (30 мин) — дальше задание закрыто честным отказом `stale` с причиной ожидания в `error_detail`,
+// (`waiting_since`) не дольше `trialWaitCapMin` (30 мин; у партнёров «за сутки» — 24 ч) — дальше задание закрыто честным отказом `stale` с причиной ожидания в `error_detail`,
 // ручка `fail` отвечает воркеру меткой `potolok: "ozhidanie"` (по ней — тревога директору). Подключается внутрь `describe` trial-claim.test.ts.
 
 type Ctx = {
@@ -47,7 +47,7 @@ export function ozhidanieDbTests(c: () => Ctx): void {
       const { id } = await c().seed();
       expect(await zhdat(await claim(id))).toBe("queued");
       await c().pg`update trial_jobs set waiting_since = now() - interval '31 minutes' where id = ${id}`;
-      expect(await zhdat(await claim(id), "API Vercel: нет денег (402)")).toBe("wait_cap");
+      expect(await zhdat(await claim(id), "API Vercel: нет денег (402)")).toEqual({ waitCap: 30 });
       const r = await row(id);
       expect(r).toMatchObject({ status: "failed", error_code: "stale" });
       expect(r.error_detail).toBe("ждало мощности дольше 30 мин: API Vercel: нет денег (402)");
@@ -59,7 +59,7 @@ export function ozhidanieDbTests(c: () => Ctx): void {
       await c().pg`update trial_jobs set waiting_since = now() - interval '29 minutes' where id = ${id}`;
       expect(await zhdat(await claim(id))).toBe("queued");
       expect(await c().repo.failJob({ ...(await claim(id)), code: "waiting_capacity", retryable: true, retryAfterSec: 1 }, { ...process.env, TRIAL_WAIT_CAP_MIN: "20" }))
-        .toBe("wait_cap");
+        .toEqual({ waitCap: 20 });
       expect(await row(id)).toMatchObject({ status: "failed", error_code: "stale", error_detail: "ждало мощности дольше 20 мин: без причины" });
     });
 
@@ -74,7 +74,26 @@ export function ozhidanieDbTests(c: () => Ctx): void {
       expect(((await row(id)).waiting_since as Date | null)?.getTime()).toBe(was);   // отсчёт ожидания прочий сбой не сбрасывает и не сдвигает
     });
 
-    it("ручка fail: потолок → {status: failed, potolok: ozhidanie, minut}; обычный возврат — без метки", async () => {
+    it("партнёр «за сутки» (partner_speed = queue): потолок 24 ч, не 30 мин; «онлайн» — 30 мин (Z120 ❓2)", async () => {
+      const { id } = await c().seed();
+      await c().pg`update trial_jobs set partner_speed = 'queue' where id = ${id}`;
+      expect(await zhdat(await claim(id))).toBe("queued");
+      await c().pg`update trial_jobs set waiting_since = now() - interval '23 hours 50 minutes' where id = ${id}`;
+      expect(await zhdat(await claim(id))).toBe("queued");                                     // 30 мин давно прошли — у «за сутки» ещё ждём
+      expect(await row(id)).toMatchObject({ status: "queued", attempt: 0, error_code: null });
+      await c().pg`update trial_jobs set waiting_since = now() - interval '24 hours 1 minute' where id = ${id}`;
+      expect(await c().repo.failJob({ ...(await claim(id)), code: "waiting_capacity", retryable: true, retryAfterSec: 1 }, { ...process.env, TRIAL_WAIT_CAP_MIN: "20" }))
+        .toEqual({ waitCap: 1440 });                                                            // TRIAL_WAIT_CAP_MIN «за сутки» не укорачивает
+      expect(await row(id)).toMatchObject({ status: "failed", error_code: "stale", error_detail: "ждало мощности дольше 1440 мин: без причины" });
+
+      const { id: on } = await c().seed();
+      await c().pg`update trial_jobs set partner_speed = 'online' where id = ${on}`;
+      expect(await zhdat(await claim(on))).toBe("queued");
+      await c().pg`update trial_jobs set waiting_since = now() - interval '31 minutes' where id = ${on}`;
+      expect(await zhdat(await claim(on))).toEqual({ waitCap: 30 });
+    });
+
+    it("ручка fail: потолок → {status: failed, potolok: ozhidanie, minut}; обычный возврат — без метки; у «за сутки» minut = 1440", async () => {
       const { id } = await c().seed();
       const a = await claim(id);
       expect(await postFail({ ...a, code: "waiting_capacity", retryable: true, retryAfterSec: 1, detail: "позже" }))
@@ -84,6 +103,13 @@ export function ozhidanieDbTests(c: () => Ctx): void {
       expect(await postFail({ ...b, code: "waiting_capacity", retryable: true, retryAfterSec: 1, detail: "позже" }))
         .toEqual({ status: 200, body: { ok: true, status: "failed", potolok: "ozhidanie", minut: 30 } });
       expect(await postFail({ ...b, code: "waiting_capacity", retryable: true })).toMatchObject({ status: 409 });   // задание закрыто — аренды нет
+
+      const { id: q } = await c().seed();
+      await c().pg`update trial_jobs set partner_speed = 'queue' where id = ${q}`;
+      expect(await postFail({ ...(await claim(q)), code: "waiting_capacity", retryable: true, retryAfterSec: 1 })).toMatchObject({ body: { status: "queued" } });
+      await c().pg`update trial_jobs set waiting_since = now() - interval '25 hours' where id = ${q}`;
+      expect(await postFail({ ...(await claim(q)), code: "waiting_capacity", retryable: true, retryAfterSec: 1 }))
+        .toEqual({ status: 200, body: { ok: true, status: "failed", potolok: "ozhidanie", minut: 1440 } });
     });
   });
 }

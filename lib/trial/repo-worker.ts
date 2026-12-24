@@ -12,7 +12,7 @@ import { type Lane, laneFilter, laneOrder, lanePick } from "@/lib/partner-api/la
 import { settleIfOn, type SettleEx } from "@/lib/partner-api/settle";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { randomToken } from "@/lib/token";
-import { TRIAL_LEASE_SEC, trialWaitCapMin } from "@/lib/trial/config";
+import { TRIAL_LEASE_SEC, TRIAL_WAIT_CAP_QUEUE_MIN, trialWaitCapMin } from "@/lib/trial/config";
 import { claimable, iso, jsonOf, notWaiting, rows, terminalSet, workerLeaseHeld } from "@/lib/trial/sql";
 
 const NOW_ISO = iso(sql`now()`);
@@ -131,12 +131,14 @@ export async function acceptResult(
 
 /** Сбой у воркера: повторяемый и попытки есть → снова в очередь; иначе failed. `waiting_capacity` попытку не тратит, но не дольше потолка ожидания
  *  (Z120 шаг 4, `trialWaitCapMin`, от первого возврата — `waiting_since`): дальше — честный отказ `stale` («План слишком долго ждал…»), ответ
- *  `wait_cap` — ручка отдаёт его воркеру, а тот шлёт тревогу директору. Причина ожидания (лимит подписки / нет денег API / DEV занят) — в `error_detail`. */
-export async function failJob(f: TrialFailIn, env = process.env): Promise<"queued" | "failed" | "wait_cap" | "lease_lost"> {
+ *  `{ waitCap: минут }` — ручка отдаёт его воркеру, а тот шлёт тревогу директору. Причина ожидания (лимит подписки / нет денег API / DEV занят) — в `error_detail`.
+ *  Потолок у задания партнёра «за сутки» (`partner_speed = 'queue'`) — `TRIAL_WAIT_CAP_QUEUE_MIN` (24 ч), у остальных — `trialWaitCapMin` (директор 24.12, ❓2). */
+export async function failJob(f: TrialFailIn, env = process.env): Promise<"queued" | "failed" | { waitCap: number } | "lease_lost"> {
   return db().transaction(async (tx) => {
-    const got = (await tx.execute(sql`select attempt, max_attempts,
-        coalesce(waiting_since, now()) <= now() - make_interval(mins => ${trialWaitCapMin(env)}::int) as wait_over
-      from trial_jobs where ${fence(f)} for update`)) as unknown as { attempt: number; max_attempts: number; wait_over: boolean }[];
+    const capMin = sql`(case when partner_speed = 'queue' then ${TRIAL_WAIT_CAP_QUEUE_MIN}::int else ${trialWaitCapMin(env)}::int end)`;
+    const got = (await tx.execute(sql`select attempt, max_attempts, ${capMin} as cap_min,
+        coalesce(waiting_since, now()) <= now() - make_interval(mins => ${capMin}) as wait_over
+      from trial_jobs where ${fence(f)} for update`)) as unknown as { attempt: number; max_attempts: number; cap_min: number; wait_over: boolean }[];
     const cur = got[0];
     if (!cur) return "lease_lost";
     const waiting = f.code === "waiting_capacity";
@@ -146,7 +148,7 @@ export async function failJob(f: TrialFailIn, env = process.env): Promise<"queue
     const requeue = (refund || f.retryable) && attempt < cur.max_attempts && !capped;
     const code = refund ? null : f.code;
     const why = f.detail?.slice(0, 2000) ?? null;
-    const detail = capped ? `ждало мощности дольше ${trialWaitCapMin(env)} мин: ${why ?? "без причины"}`.slice(0, 2000) : why;
+    const detail = capped ? `ждало мощности дольше ${cur.cap_min} мин: ${why ?? "без причины"}`.slice(0, 2000) : why;
     await tx.execute(requeue
       ? sql`update trial_jobs set status = 'queued', attempt = ${attempt}, lease_token = null, lease_until = null,
           next_run_at = now() + make_interval(secs => ${f.retryAfterSec ?? 30}::int), error_code = ${code},
@@ -156,7 +158,7 @@ export async function failJob(f: TrialFailIn, env = process.env): Promise<"queue
           error_detail = ${detail}, ${spentSet(f.spentUsd)}, ${terminalSet()} where id = ${f.id}`);
     // задание партнёра API — возврат резерва: «не план» (решает Gemini, TG 4851 ❓306) и наш сбой не списываются
     if (!requeue) await settleIfOn(tx, sql`${f.id}`);
-    return requeue ? "queued" : capped ? "wait_cap" : "failed";
+    return requeue ? "queued" : capped ? { waitCap: cur.cap_min } : "failed";
   });
 }
 
