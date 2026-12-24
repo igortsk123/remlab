@@ -6,11 +6,13 @@
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont } from "pdf-lib";
 import { SchetSchema, type SchetVhod } from "./dannye";
+import { dannyeSchetaPartneru, type SchetPartneruVhod } from "./nastrojki";
 import { LIST, razmetka, type Izmerit } from "./razmetka";
 import { SHRIFT_OBYCHNYJ_B64, SHRIFT_ZHIRNYJ_B64 } from "./shrift";
 
 export { poschitat, rubli, SchetSchema, type Itogi, type Schet, type SchetVhod } from "./dannye";
 export { summaPropisyu } from "./propis";
+export { nastrojkiScheta, nomerScheta, dannyeSchetaPartneru, type Nastrojki, type SchetPartneruVhod } from "./nastrojki";
 
 /** Шрифты счёта в документе: обычный и жирный, с урезкой до нужных букв. */
 export async function shrifty(pdf: PDFDocument): Promise<{ obych: PDFFont; zhir: PDFFont; izm: Izmerit }> {
@@ -43,4 +45,9 @@ export async function schet(dannye: SchetVhod): Promise<Buffer> {
     }
   }
   return Buffer.from(await pdf.save());
+}
+
+/** Счёт партнёру из кабинета: реквизиты продавца, банк, НДС, нумерация и подписи — из настройки `nastrojki.json`. */
+export async function schetPartneru(v: SchetPartneruVhod): Promise<Buffer> {
+  return schet(dannyeSchetaPartneru(v));
 }

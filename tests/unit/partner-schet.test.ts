@@ -1,8 +1,10 @@
-import { writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
 import { describe, expect, it } from "vitest";
-import { poschitat, rubli, schet, SchetSchema, shrifty, summaPropisyu } from "@/lib/partner/schet";
+import { dannyeSchetaPartneru, nastrojkiScheta, nomerScheta, poschitat, rubli, schet, schetPartneru, SchetSchema, shrifty, summaPropisyu } from "@/lib/partner/schet";
+import { NastrojkiSchema } from "@/lib/partner/schet/nastrojki";
 import { dataStr, type SchetVhod } from "@/lib/partner/schet/dannye";
 import { PRIMER_SCHETA } from "@/lib/partner/schet/primer";
 import { rubliSlovami } from "@/lib/partner/schet/propis";
@@ -138,7 +140,8 @@ describe("разметка листа", () => {
 
   it("ни одна надпись и линия не выходит за поля листа — на любом счёте (длинные названия, много позиций, три подписи)", async () => {
     const izm = await izmeritel();
-    const varianty = [s(), s(DLINNYJ), s(IP)];
+    const nashSchet = SchetSchema.parse(dannyeSchetaPartneru({ poryadkovyj: 1, data: "2026-12-24", pokupatel: PRIMER_SCHETA.pokupatel, pozicii: PRIMER_SCHETA.pozicii }));
+    const varianty = [s(), s(DLINNYJ), s(IP), nashSchet];
     for (const v of varianty) {
       const listy = razmetka(v, izm);
       for (const ops of listy)
@@ -178,6 +181,57 @@ describe("разметка листа", () => {
     expect(mnogo.at(-1)!).toContain("Всего к оплате:");
     expect(mnogo.flat()).toContain("Без налога (НДС)");
     expect(mnogo.flat().filter((x) => /^\d+$/.test(x) && Number(x) >= 1 && Number(x) <= 70).length).toBeGreaterThanOrEqual(70);
+  });
+});
+
+describe("настройка счёта партнёру — один источник (nastrojki.json)", () => {
+  const POKUPATEL = PRIMER_SCHETA.pokupatel;
+  const POZICII = [{ nazvanie: "Услуга «Планировка в 3D» (доступ партнёра)", kolvo: 120, ed: "шт", cena: 150 }];
+
+  it("файл настройки проходит проверку; до ответа владельца — «Без НДС», нумерация с 1", () => {
+    const n = nastrojkiScheta();
+    expect(n.nds.stavka).toBeNull();
+    expect(n.nomer.nachalo).toBe(1);
+    expect(n.prodavec.kpp).toBeUndefined(); // ИП — без КПП
+    expect(n.prodavec.inn).toHaveLength(12);
+  });
+
+  it("реквизиты не зашиты в код: ИНН, ОГРНИП, БИК и счета есть только в nastrojki.json", () => {
+    const n = nastrojkiScheta();
+    const znachenija = [n.prodavec.inn, n.prodavec.ogrn!, n.bank.bik, n.bank.korSchet, n.bank.schet];
+    const dir = path.join(process.cwd(), "lib/partner/schet");
+    const kod = readdirSync(dir).filter((f) => f.endsWith(".ts"));
+    expect(kod.length).toBeGreaterThanOrEqual(6);
+    for (const f of kod) for (const z of znachenija) expect(readFileSync(path.join(dir, f), "utf8"), `${f}: ${z}`).not.toContain(z);
+    for (const z of znachenija) expect(readFileSync(path.join(dir, "nastrojki.json"), "utf8")).toContain(z);
+  });
+
+  it("номер счёта: с первого номера настройки, по шаблону; меньше первого — ошибка", () => {
+    const n = nastrojkiScheta();
+    expect(nomerScheta(1, "2026-12-24")).toBe("1");
+    expect(nomerScheta(42, "2026-12-24")).toBe("42");
+    expect(() => nomerScheta(0, "2026-12-24")).toThrow(/меньше первого/);
+    const svoj = NastrojkiSchema.parse({ ...n, nomer: { nachalo: 100, shablon: "RL-{god}-{n}" } });
+    expect(nomerScheta(100, "2027-01-05", svoj)).toBe("RL-2027-100");
+    expect(() => nomerScheta(99, "2027-01-05", svoj)).toThrow();
+    expect(NastrojkiSchema.safeParse({ ...n, nomer: { nachalo: 1, shablon: "RL-2026" } }).success).toBe(false);
+    expect(NastrojkiSchema.safeParse({ ...n, bank: { ...n.bank, bik: "123" } }).success).toBe(false);
+  });
+
+  it("счёт партнёру: продавец, банк, «Без налога (НДС)», подпись ИП — из настройки; ставка из настройки меняет счёт", async () => {
+    const izm = await izmeritel();
+    const n = nastrojkiScheta();
+    const vhod = { poryadkovyj: 1, data: "2026-12-24", pokupatel: POKUPATEL, pozicii: POZICII };
+    const t = teksty(razmetka(SchetSchema.parse(dannyeSchetaPartneru(vhod)), izm)).flat();
+    for (const nuzhno of ["Счет на оплату № 1 от 24 декабря 2026 г.", "Без налога (НДС)", n.bank.bik, n.bank.korSchet, n.bank.schet, `ИНН ${n.prodavec.inn}`, "Предприниматель", "Всего наименований 1, на сумму 18 000,00 руб.", "Восемнадцать тысяч рублей 00 копеек"])
+      expect(t, nuzhno).toContain(nuzhno);
+    expect(t.join(" ")).toContain(`ОГРНИП ${n.prodavec.ogrn}`);
+    expect(t.some((x) => x.startsWith("В том числе НДС"))).toBe(false);
+    const s20 = poschitat(SchetSchema.parse(dannyeSchetaPartneru(vhod, { ...n, nds: { stavka: 20, vCene: true } })));
+    expect(s20.ndsKop).toBe(300_000);
+    const buf = await schetPartneru(vhod);
+    expect((await PDFDocument.load(buf)).getTitle()).toBe("Счет на оплату № 1");
+    if (process.env.SCHET_PRIMER_DIR) writeFileSync(`${process.env.SCHET_PRIMER_DIR}/schet-partneru.pdf`, buf);
   });
 });
 

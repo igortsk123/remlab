@@ -15,6 +15,8 @@ export const StoronaSchema = z.object({
   nazvanie: stroka("название"),
   inn: cifry("ИНН", [10, 12]),
   kpp: cifry("КПП", [9]).optional(),
+  /** ОГРН (13 цифр) или ОГРНИП (15). */
+  ogrn: cifry("ОГРН/ОГРНИП", [13, 15]).optional(),
   adres: stroka("адрес").optional(),
   telefon: stroka("телефон", 60).optional(),
 });

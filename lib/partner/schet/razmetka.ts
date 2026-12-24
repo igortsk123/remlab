@@ -50,7 +50,8 @@ export function perenos(s: string, shir: number, size: number, bold: boolean, iz
 
 /** «ООО «Ромашка», ИНН …, КПП …, адрес, тел.: …» — строка стороны, как в 1С. */
 export function storonaStr(s: Storona): string {
-  return [s.nazvanie, `ИНН ${s.inn}`, s.kpp ? `КПП ${s.kpp}` : null, s.adres ?? null, s.telefon ? `тел.: ${s.telefon}` : null].filter(Boolean).join(", ");
+  const ogrn = s.ogrn ? `${s.ogrn.length === 15 ? "ОГРНИП" : "ОГРН"} ${s.ogrn}` : null;
+  return [s.nazvanie, `ИНН ${s.inn}`, s.kpp ? `КПП ${s.kpp}` : null, ogrn, s.adres ?? null, s.telefon ? `тел.: ${s.telefon}` : null].filter(Boolean).join(", ");
 }
 
 /** Счёт → команды рисования по листам. */
