@@ -1,45 +1,47 @@
 import { describe, expect, it } from "vitest";
 import { LK_COOKIE, LK_TTL_MS, lkCookieFromHeader, lkSetCookie, signLkToken, verifyLkToken } from "@/lib/lk/session";
 import { ADMIN_COOKIE, signAdminToken, verifyAdminToken } from "@/lib/admin/session";
+import { EMAIL_RE, isToken, normalizeEmail, tokenHash } from "@/lib/lk/login-link";
+import { LOGIN_LINK_MINUTES, loginLinkMail } from "@/lib/mail/lk-login";
 
-// Cookie входа партнёра в кабинет (кадр 1): чистые функции, без базы.
+// Cookie входа в кабинет партнёра и мелочи ссылки входа: чистые функции, без базы.
 const ENV = { TRIAL_OWN_KEY: "o".repeat(40) } as unknown as NodeJS.ProcessEnv;
 const NOW = 1_800_000_000_000;
 
 describe("вход партнёра: cookie", () => {
-  it("подписали — проверили: тот же партнёр; срок — 12 часов", () => {
-    const t = signLkToken("kvartiry-24", NOW, ENV)!;
-    expect(verifyLkToken(t, NOW + 1000, ENV)).toBe("kvartiry-24");
-    expect(verifyLkToken(t, NOW + LK_TTL_MS - 1, ENV)).toBe("kvartiry-24");
+  it("подписали — проверили: тот же сотрудник; срок — 12 часов", () => {
+    const t = signLkToken(17, NOW, ENV)!;
+    expect(verifyLkToken(t, NOW + 1000, ENV)).toBe(17);
+    expect(verifyLkToken(t, NOW + LK_TTL_MS - 1, ENV)).toBe(17);
     expect(verifyLkToken(t, NOW + LK_TTL_MS + 1, ENV)).toBeNull();
     expect(LK_TTL_MS).toBe(12 * 3600 * 1000);
   });
 
-  it("подмена партнёра, срока или подписи, пустое и мусор — не входят", () => {
-    const t = signLkToken("p-one", NOW, ENV)!;
+  it("подмена сотрудника, срока или подписи, пустое и мусор — не входят", () => {
+    const t = signLkToken(5, NOW, ENV)!;
     const [id, until, mac] = t.split(".") as [string, string, string];
-    expect(verifyLkToken(`p-two.${until}.${mac}`, NOW, ENV)).toBeNull();
+    expect(verifyLkToken(`6.${until}.${mac}`, NOW, ENV)).toBeNull();
     expect(verifyLkToken(`${id}.${Number(until) + 999999}.${mac}`, NOW, ENV)).toBeNull();
     expect(verifyLkToken(`${id}.${until}.${"0".repeat(64)}`, NOW, ENV)).toBeNull();
-    for (const bad of ["", null, undefined, "x", `${id}.${until}`, "..", "p one.1.2"]) expect(verifyLkToken(bad as string, NOW, ENV)).toBeNull();
+    for (const bad of ["", null, undefined, "x", `${id}.${until}`, "..", "0.1.2", "p-one.1700000000000." + "a".repeat(64)]) expect(verifyLkToken(bad as string, NOW, ENV)).toBeNull();
   });
 
   it("другая подпись сервера — не входит; нет ключа на сервере (< 32 знаков) — пропуска нет ни у кого", () => {
-    const t = signLkToken("p-one", NOW, ENV)!;
+    const t = signLkToken(5, NOW, ENV)!;
     expect(verifyLkToken(t, NOW, { TRIAL_OWN_KEY: "x".repeat(40) } as unknown as NodeJS.ProcessEnv)).toBeNull();
     const none = { TRIAL_OWN_KEY: "короткий" } as unknown as NodeJS.ProcessEnv;
-    expect(signLkToken("p-one", NOW, none)).toBeNull();
+    expect(signLkToken(5, NOW, none)).toBeNull();
     expect(verifyLkToken(t, NOW, none)).toBeNull();
   });
 
-  it("id партнёра не по форме — токен не выдаётся", () => {
-    for (const bad of ["", "P-One", "a", "x.y", "a b", "-p", "p".repeat(41)]) expect(signLkToken(bad, NOW, ENV)).toBeNull();
+  it("номер сотрудника не по форме — токен не выдаётся", () => {
+    for (const bad of [0, -1, 1.5, Number.NaN, 2 ** 60]) expect(signLkToken(bad, NOW, ENV)).toBeNull();
   });
 
   it("cookie владельца партнёру не подходит, и наоборот", () => {
     const owner = signAdminToken(NOW, ENV)!;
     expect(verifyLkToken(owner, NOW, ENV)).toBeNull();
-    const partner = signLkToken("p-one", NOW, ENV)!;
+    const partner = signLkToken(5, NOW, ENV)!;
     expect(verifyAdminToken(partner, NOW, ENV)).toBe(false);
     expect(LK_COOKIE).not.toBe(ADMIN_COOKIE);
   });
@@ -58,5 +60,32 @@ describe("вход партнёра: cookie", () => {
     expect(off).toContain(`${LK_COOKIE}=;`);
     expect(off).toContain("Max-Age=0");
     expect(off).not.toMatch(/Secure/);
+  });
+});
+
+describe("ссылка входа: почта, хеш, письмо", () => {
+  it("почта приводится к нижнему регистру; мусор не проходит", () => {
+    expect(normalizeEmail("  Anna@Example.RU ")).toBe("anna@example.ru");
+    for (const ok of ["a@b.ru", "anna.k+lk@example.com"]) expect(EMAIL_RE.test(ok)).toBe(true);
+    for (const bad of ["", "a", "a@b", "a b@c.ru", "@b.ru", "a@@b.ru", "a@b.r"]) expect(EMAIL_RE.test(bad)).toBe(false);
+  });
+
+  it("ссылка — 43 знака base64url; хеш стабилен и не равен самой ссылке", () => {
+    const t = "A".repeat(43);
+    expect(isToken(t)).toBe(true);
+    for (const bad of ["", "A".repeat(42), "A".repeat(44), "A".repeat(42) + "=", "a b" + "A".repeat(40), 5, null]) expect(isToken(bad)).toBe(false);
+    expect(tokenHash(t)).toMatch(/^[0-9a-f]{64}$/);
+    expect(tokenHash(t)).toBe(tokenHash(t));
+    expect(tokenHash(t)).not.toContain(t);
+  });
+
+  it("письмо: адрес входа, 15 минут, один раз, «если не просили — не открывайте»; без внутренних слов", () => {
+    const m = loginLinkMail("https://remont-lab.online/lk/vhod/ssylka?t=XYZ");
+    expect(m.subject).toBe("Вход в кабинет RemLab");
+    expect(m.text).toContain("https://remont-lab.online/lk/vhod/ssylka?t=XYZ");
+    expect(m.text).toContain(`${LOGIN_LINK_MINUTES} минут`);
+    expect(m.text).toContain("сработает один раз");
+    expect(m.text).toContain("Если вы не просили — просто не открывайте");
+    expect(LOGIN_LINK_MINUTES).toBe(15);
   });
 });
