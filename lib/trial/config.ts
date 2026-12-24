@@ -29,6 +29,9 @@ export const trialDailyCap = (env = process.env) => envInt(env.TRIAL_DAILY_CAP, 
 export const trialQueueMax = (env = process.env) => envInt(env.TRIAL_QUEUE_MAX, 5, 100);
 /** Результат — 30 дней (потом 410). */
 export const trialResultDays = (env = process.env) => envInt(env.TRIAL_RESULT_RETENTION_DAYS, 30, 365);
+/** Результат задания партнёра — 365 дней (владелец TG 4793; на экране «Задания» — «действует до» и «осталось N дн.»). Свой срок только у заданий
+ *  с `partner_id`; людей /try (30 дней) он не трогает. `PARTNER_TOUR_DAYS` — только короче (диагностика): дольше года не живёт. */
+export const partnerTourDays = (env = process.env) => envInt(env.PARTNER_TOUR_DAYS, 365, 365);
 /** Исходный файл — столько же, сколько тур: 30 дней после финального статуса (владелец 10.11, TG 744: «в течение месяца человек может
  *  поправить план»; до 16.12.2026 — и в FAQ лендинга). `TRIAL_FILE_RETENTION_HOURS` — только короче (диагностика), не дольше тура. */
 export const trialFileHours = (env = process.env) => {

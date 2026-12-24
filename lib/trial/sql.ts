@@ -4,7 +4,7 @@
 
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { TRIAL_WORKER_ALIVE_SEC, trialFileHours, trialResultDays } from "@/lib/trial/config";
+import { TRIAL_WORKER_ALIVE_SEC, partnerTourDays, trialFileHours, trialResultDays } from "@/lib/trial/config";
 
 /** Время в ISO-8601 UTC (строки драйвера `2026-11-09 13:12:00+00` Date разбирает не везде). */
 export const iso = (col: SQL): SQL => sql`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -36,10 +36,11 @@ export const workerLeaseHeld = (w: SQL): SQL => sql`(exists (select 1 from trial
  *  своей таблицы. Аренда — чтением, без записи в trial_workers: heartbeat не знает workerId/версии и не затрёт paused_reason. */
 export const workerOnline = (w: SQL): SQL => sql`(${w}.last_seen > now() - make_interval(secs => ${TRIAL_WORKER_ALIVE_SEC}::int) or ${workerLeaseHeld(w)})`;
 
-/** Поля финального статуса: сроки файла и результата (оба 30 дн., `lib/trial/config.ts`) считаются от него. Пересборки срок не продлевают. */
+/** Поля финального статуса: сроки файла и результата (оба 30 дн., `lib/trial/config.ts`) считаются от него; у задания партнёра (`partner_id`) — оба 365 дн.
+ *  (`partnerTourDays`, владелец TG 4793). Пересборки срок не продлевают. Использовать только в `update trial_jobs` — `partner_id` берётся из строки. */
 export const terminalSet = (env = process.env): SQL => sql`finished_at = now(), lease_until = null,
-  expires_at = now() + make_interval(hours => ${trialFileHours(env)}::int),
-  result_expires_at = now() + make_interval(days => ${trialResultDays(env)}::int)`;
+  expires_at = now() + case when partner_id is not null then make_interval(days => ${partnerTourDays(env)}::int) else make_interval(hours => ${trialFileHours(env)}::int) end,
+  result_expires_at = now() + make_interval(days => case when partner_id is not null then ${partnerTourDays(env)}::int else ${trialResultDays(env)}::int end)`;
 
 /** Строки запроса как массив (postgres-js отдаёт массив-результат). */
 export async function rows<T>(q: SQL): Promise<T[]> {
