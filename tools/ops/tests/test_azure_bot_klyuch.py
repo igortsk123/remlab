@@ -386,6 +386,9 @@ def cb(data, ot=B.VLADELEC, chat=None, tip='private', n=1):
                                                 'message': {'message_id': 100, 'chat': {'id': chat or ot, 'type': tip}}}}
 
 
+GLAVNYE_KNOPKI = ['klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'proverka', 'stop', 'help']   # главное меню под сообщением
+
+
 def knopki_dannye(mir):
     """callback_data всех кнопок последнего ответа с кнопками."""
     for metod, d in reversed(mir.tg):
@@ -402,8 +405,9 @@ def test_start_pokazyvaet_knopki_i_menyu_komand(tmp_path):
     assert [m for m, _ in mir.tg][:2] == ['setMyCommands', 'setChatMenuButton']
     cmd = mir.tg[0][1]
     assert cmd['scope'] == {'type': 'chat', 'chat_id': B.VLADELEC}
-    assert [c['command'] for c in cmd['commands']] == ['start', 'klyuch', 'status', 'zapushcheno', 'stop', 'help', 'cancel']
-    assert knopki_dannye(mir) == ['klyuch', 'status', 'zapushcheno', 'stop', 'help']
+    assert [c['command'] for c in cmd['commands']] == ['start', 'klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'proverka',
+                                                       'stop', 'help', 'cancel']
+    assert knopki_dannye(mir) == GLAVNYE_KNOPKI
     tekst = otvety(mir)[0]
     assert 'Сторож Azure' in tekst and 'удаляю' in tekst
     nadpisi = [k['text'] for ryad in mir.tg[-1][1]['reply_markup']['inline_keyboard'] for k in ryad]
@@ -1032,7 +1036,7 @@ def test_stop_zapros_ne_zapisalsya_vopros_ne_shlyom(tmp_path):
     mir, b = stop_mir(tmp_path)
     b._state, b._sohranit = {'offset': 0}, lambda s: (_ for _ in ()).throw(OSError('диск'))
     b.obrabotat(cb('stop'))
-    assert 'остановку не предлагаю' in otvety(mir)[-1] and knopki_dannye(mir) == ['klyuch', 'status', 'zapushcheno', 'stop', 'help']
+    assert 'остановку не предлагаю' in otvety(mir)[-1] and knopki_dannye(mir) == GLAVNYE_KNOPKI
 
 
 def test_stop_klyuch_smenilsya_poka_dumal(tmp_path):
@@ -1765,7 +1769,7 @@ def test_tolko_stdlib_i_net_print_klyucha():
     mods = {n.names[0].name.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import)}
     mods |= {n.module.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom) and n.module}
     assert mods <= {'__future__', 'json', 'os', 're', 'stat', 'sys', 'time', 'urllib', 'uuid', 'datetime', 'chto_zapushcheno', 'base64', 'remlab_guard',
-                    'contextlib', 'fcntl', 'secrets'}
+                    'contextlib', 'fcntl', 'secrets', 'zoneinfo'}
     assert 'print(' not in src.replace("print('проба: '", '')  # печать только в --proba, без ключей
 
 
@@ -2907,3 +2911,202 @@ def test_dva_prilozheniya_s_odnim_imenem_otkaz(tmp_path):
     b.obrabotat(upd(JSON_KLYUCH))
     o = otvety(mir)[-1]
     assert 'несколько приложений' in o and vse_zapisi(mir) == [] and not kf.exists(), o
+
+
+# ── Z113 «бот готов»: сторож, тревоги, пороги, проверка ключа, отмена кнопкой (владелец TG 5240) ──────────────────────────────────────
+def vtoroj_papka(tmp_path):
+    p = tmp_path / 'v2'
+    p.mkdir(exist_ok=True)
+    return p
+
+
+def puls_fajl(tmp_path, **izm):
+    p = tmp_path / 'puls.json'
+    d = {'ts': '2026-12-23T11:59:00+00:00', 'rezhim': 'chitat', 'azure_ok': True, 'schetchik': 0, 'rol_snyata': False, 'chas': 0.5, 'sutki': 3.0}
+    d.update(izm)
+    p.write_text(json.dumps(d))
+    return p
+
+
+@pytest.mark.parametrize('komanda, ekran, dannye', [('/storozh', '🛡 Сторож', 'storozh'), ('/trevogi', '🚨 Тревоги', 'trevogi'),
+                                                    ('/porogi', '⚙️ Пороги', 'porogi'), ('🛡 Сторож', '🛡 Сторож', 'storozh'),
+                                                    ('🚨 Тревоги', '🚨 Тревоги', 'trevogi'), ('⚙️ Пороги', '⚙️ Пороги', 'porogi')])
+def test_novye_ekrany_otvechayut_tekstom_i_knopkoj_i_ne_hodyat_v_azure(tmp_path, komanda, ekran, dannye):
+    mir = Mir()
+    b, _ = bot(tmp_path, mir, puls_file=str(puls_fajl(tmp_path)), alerts_file=str(tmp_path / 'net.log'), porogi_file=str(tmp_path / 'net.json'))
+    b.obrabotat(upd(komanda))
+    assert otvety(mir)[-1].startswith(ekran) and knopki_dannye(mir) == GLAVNYE_KNOPKI
+    assert [m for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []                 # ни входа, ни чтения Azure
+    mir2 = Mir()
+    b2, _ = bot(vtoroj_papka(tmp_path), mir2, puls_file=str(puls_fajl(tmp_path)), alerts_file=str(tmp_path / 'net.log'), porogi_file=str(tmp_path / 'net.json'))
+    b2.obrabotat(cb(dannye))
+    assert otvety(mir2)[-1] == otvety(mir)[-1]                                                  # кнопка и команда дают одно и то же
+
+
+def test_storozh_azure_ne_chitaetsya_prichina_slovami_i_rol_snyata(tmp_path):
+    mir = Mir()
+    p = puls_fajl(tmp_path, azure_ok=False, prichina='у ключа сторожа сняли права: Azure отвечает «нет доступа» (чтение 403 AuthorizationFailed)',
+                  rol_snyata=True, schetchik=3)
+    b, _ = bot(tmp_path, mir, puls_file=str(p))
+    b.obrabotat(cb('storozh'))
+    o = otvety(mir)[-1]
+    assert 'на связи' in o and 'Режим: чтение' in o
+    assert '❗ Azure: не читается' in o and 'сняли права' in o and 'Срабатываний за сутки: 3 из 3' in o and 'уже снято' in o and 'remlab-controller' in o
+    assert 'НЕ ИЗВЕСТЕН' not in o
+
+
+def test_storozh_proba_ne_chitaet_azure_eto_norma_i_net_pulsa_ne_norma(tmp_path):
+    mir = Mir()
+    b, _ = bot(tmp_path, mir, puls_file=str(puls_fajl(tmp_path, rezhim='proba', azure_ok=False)))
+    b.obrabotat(cb('storozh'))
+    assert 'так и должно быть' in otvety(mir)[-1] and '❗' not in otvety(mir)[-1]
+    mir2 = Mir()
+    b2, _ = bot(vtoroj_papka(tmp_path), mir2, puls_file=str(tmp_path / 'net.json'))
+    b2.obrabotat(cb('storozh'))
+    assert 'Пульса нет' in otvety(mir2)[-1] and 'никто не охраняет' in otvety(mir2)[-1]
+
+
+def test_sostoyanie_rezhim_chitat_izvesten_i_prichina_v_stroke_azure(tmp_path):
+    """Режим «чтение» появился в боевой ветке: раньше «Состояние» писало бы «режим НЕ ИЗВЕСТЕН»."""
+    mir = Mir()
+    p = puls_fajl(tmp_path, azure_ok=False, prichina='нет связи с Azure (сеть)')
+    b, _ = bot(tmp_path, mir, puls_file=str(p), porogi_file=str(tmp_path / 'net.json'))
+    b.obrabotat(cb('status'))
+    o = otvety(mir)[-1]
+    assert 'режим чтение' in o and 'НЕ ИЗВЕСТЕН' not in o and '❗ Сторож не читает Azure' in o and 'Причина: нет связи с Azure (сеть)' in o
+
+
+def zhurnal_trevog(put, zapisi):
+    put.write_text(''.join(json.dumps({'ts': t, 'rezhim': 'chitat', 'stroka': s}, ensure_ascii=False) + '\n' for t, s in zapisi))
+
+
+def test_trevogi_novye_sverhu_odinakovye_podryad_svernuty_musor_propushchen(tmp_path):
+    mir = Mir()
+    zh = tmp_path / 'alerts.log'
+    zhurnal_trevog(zh, [('2026-12-23T10:00:00+00:00', 'освободить: vm1 — простой'),
+                        ('2026-12-23T10:01:00+00:00', 'Azure не читается: нет связи с Azure (сеть)'),
+                        ('2026-12-23T10:02:00+00:00', 'Azure не читается: нет связи с Azure (сеть)'),
+                        ('2026-12-23T10:03:00+00:00', 'Azure не читается: нет связи с Azure (сеть)'),
+                        ('2026-12-23T10:30:00+00:00', 'Azure снова читается (не читался 29 мин)')])
+    with open(zh, 'a', encoding='utf-8') as f:
+        f.write('не json\n{"ts": "плохо", "stroka": 1}\n')
+    b, _ = bot(tmp_path, mir, alerts_file=str(zh))
+    b.obrabotat(cb('trevogi'))
+    o = otvety(mir)[-1]
+    stroki = [s for s in o.splitlines() if s.startswith('• ')]
+    assert len(stroki) == 3 and 'снова читается' in stroki[0] and '(×3)' in stroki[1] and '10:01–10:03' in stroki[1] and 'простой' in stroki[2]
+    assert ('по Лондону' in o or 'UTC' in o) and 'приходят сюда сразу' in o
+
+
+def test_trevogi_pustoj_ili_nechitaemyj_zhurnal_chestno(tmp_path):
+    mir = Mir()
+    b, _ = bot(tmp_path, mir, alerts_file=str(tmp_path / 'net.log'))
+    b.obrabotat(cb('trevogi'))
+    assert 'Журнал пуст' in otvety(mir)[-1]
+    zh = tmp_path / 'zakryt.log'
+    zh.write_text('x')
+    os.chmod(zh, 0)
+    if os.access(zh, os.R_OK):
+        pytest.skip('тест идёт под root: закрытый файл читается')
+    b.alerts_files = [str(zh)]
+    b.obrabotat(cb('trevogi'))
+    assert 'не читается (нет доступа)' in otvety(mir)[-1]
+
+
+def test_trevogi_beryot_svezhij_iz_dvuh_zhurnalov(tmp_path):
+    mir = Mir()
+    staryj, novyj = tmp_path / 'staryj.log', tmp_path / 'novyj.log'
+    zhurnal_trevog(staryj, [('2026-12-22T10:00:00+00:00', 'старая запись пробы')])
+    zhurnal_trevog(novyj, [('2026-12-23T10:00:00+00:00', 'новая запись боевого')])
+    os.utime(staryj, (1, 1))
+    b, _ = bot(tmp_path, mir)
+    b.alerts_files = [str(staryj), str(novyj)]
+    b.obrabotat(cb('trevogi'))
+    assert 'новая запись боевого' in otvety(mir)[-1] and 'старая запись пробы' not in otvety(mir)[-1]
+
+
+def test_porogi_iz_fajla_i_bez_fajla_nichego_ne_menyayut(tmp_path):
+    import porogi as P
+    mir = Mir()
+    pf = tmp_path / 'porogi.json'
+    pf.write_text(json.dumps(P.PO_UMOLCHANIYU))
+    b, _ = bot(tmp_path, mir, porogi_file=str(pf))
+    b.obrabotat(cb('porogi'))
+    o = otvety(mir)[-1]
+    assert 'источник: файл порогов сторожа' in o and 'машин 4, видеокарт 2 (A100 — 1, A10 — 1), ядер 80' in o and 'обычная 6 ч' in o
+    assert 'Месяц: потолок 2000' in o and 'Менять пороги из бота нельзя' in o and 'дольше 15 мин' in o
+    mir2 = Mir()
+    b2, _ = bot(vtoroj_papka(tmp_path), mir2, porogi_file=str(tmp_path / 'net.json'))
+    b2.obrabotat(cb('porogi'))
+    o2 = otvety(mir2)[-1]
+    assert 'файл порогов не прочитал' in o2 and 'Сутки: больше 75' in o2 and 'Одновременно' not in o2
+    assert pf.read_text() == json.dumps(P.PO_UMOLCHANIYU) and mir.vyzovy and all('api.telegram.org' in u for m, u, _ in mir.vyzovy)
+
+
+def test_proverka_klyucha_vse_horosho_tolko_chtenie_sekreta_net(tmp_path):
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    kluch_u_storozha(kf)
+    b.obrabotat(cb('proverka'))
+    o = otvety(mir)[-1]
+    assert '✅ Вход' in o and '✅ Группа «RemLab» видна' in o and '✅ Расходы читаются' in o and 'Ключ работает' in o and '❌' not in o
+    assert zapisi(mir) == [] and vse_zapisi(mir) == [] and NOVYJ not in vse_baity(mir, tmp_path) and knopki_dannye(mir) == GLAVNYE_KNOPKI
+
+
+def test_proverka_klyucha_net_klyucha(tmp_path):
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd('/proverka'))
+    assert 'Ключа у сторожа нет' in otvety(mir)[-1] and [u for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []
+
+
+def test_proverka_prava_otozvany_skazano_gde_i_chto_delat(tmp_path):
+    """Тест владельца: роль у ключа сняли — вход проходит, группа не читается (403): бот называет это и что делать."""
+    mir = Mir(uzkij_chitaet=False)
+    b, kf = bot(tmp_path, mir)
+    kluch_u_storozha(kf)
+    b.obrabotat(cb('proverka'))
+    o = otvety(mir)[-1]
+    assert '✅ Вход' in o and '❌ Группа «RemLab»: у ключа нет доступа' in o and 'AuthorizationFailed' in o and 'работает не полностью' in o
+    assert 'Access control (IAM)' in o and NOVYJ not in o and zapisi(mir) == []
+
+
+def test_proverka_sekret_otozvan_vhod_ne_prohodit_dalshe_ne_idyom(tmp_path):
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    kluch_u_storozha(kf)
+    kf.write_text(kf.read_text().replace(NOVYJ, 'otozvannyj~' + NOVYJ))
+    b.obrabotat(cb('proverka'))
+    o = otvety(mir)[-1]
+    assert '❌ Вход: секрет не подошёл' in o and 'Вставьте новый ключ' in o and 'Группа' not in o
+    assert [u for m, u, _ in mir.vyzovy if u.startswith(B.ARM)] == [] and 'otozvannyj' not in vse_baity(mir, tmp_path)
+
+
+def test_proverka_gruppy_net(tmp_path):
+    mir = Mir(vidit_gruppu=False)
+    b, kf = bot(tmp_path, mir)
+    kluch_u_storozha(kf)
+    b.obrabotat(cb('proverka'))
+    assert 'такой группы нет' in otvety(mir)[-1] and 'работает не полностью' in otvety(mir)[-1]
+
+
+def test_otmena_knopkoj_pod_kazhdym_shagom_mastera(tmp_path):
+    mir = Mir()
+    b, _ = bot(tmp_path, mir)
+    b.obrabotat(cb('klyuch'))
+    assert knopki_dannye(mir) == ['cancel']
+    b.obrabotat(upd(CLI))
+    assert 'Шаг 2 из 3' in otvety(mir)[-1] and knopki_dannye(mir) == ['cancel']
+    b.obrabotat(upd('не id', mid=8))
+    assert 'не похоже на ID' in otvety(mir)[-1] and knopki_dannye(mir) == ['cancel']
+    b.obrabotat(upd(TEN, mid=9))
+    assert 'Шаг 3 из 3' in otvety(mir)[-1] and knopki_dannye(mir) == ['cancel'] and b._master()
+    b.obrabotat(cb('cancel'))
+    assert 'Отменил. Ничего не сохранено' in otvety(mir)[-1] and b._master() is None and knopki_dannye(mir) == GLAVNYE_KNOPKI
+
+
+def test_spravka_opisyvaet_vse_knopki():
+    b = B.Bot(TOKEN, net=lambda *a, **k: (200, {'ok': True}), spat=lambda s: None)
+    t = b.spravka()
+    for k in (B.KNOPKA, B.KNOPKA_STATUS, B.KNOPKA_STORAZH, B.KNOPKA_ZAPUSHCHENO, B.KNOPKA_TREVOGI, B.KNOPKA_POROGI, B.KNOPKA_PROVERKA, B.KNOPKA_STOP):
+        assert k in t, k

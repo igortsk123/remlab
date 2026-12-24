@@ -84,8 +84,23 @@ LOGIN = 'https://login.microsoftonline.com'
 COST_READER = '72fafb9e-0641-4937-9268-a91bfd8191a3'  # встроенная роль Cost Management Reader
 READER = 'acdd72a7-3385-48ef-bd42-f6fdba7d9c94'  # встроенная роль Reader — только чтение, для «Что запущено» по всей подписке
 KNOPKA_ZAPUSHCHENO = '🟢 Что запущено'
+KNOPKA_STORAZH = '🛡 Сторож'
+KNOPKA_TREVOGI = '🚨 Тревоги'
+KNOPKA_POROGI = '⚙️ Пороги'
+KNOPKA_PROVERKA = '🔍 Проверить ключ'
 KOMANDY = ('/start', '/menu', '/klyuch', KNOPKA, KNOPKA_STARAYA, '/zapushcheno', KNOPKA_ZAPUSHCHENO, '/status', KNOPKA_STATUS,
-           '/stop', KNOPKA_STOP, '/help', KNOPKA_POMOSHCH, '/cancel')
+           '/stop', KNOPKA_STOP, '/help', KNOPKA_POMOSHCH, '/cancel', '/storozh', KNOPKA_STORAZH, '/trevogi', KNOPKA_TREVOGI,
+           '/porogi', KNOPKA_POROGI, '/proverka', KNOPKA_PROVERKA)
+# журнал тревог сторожа (построчный JSON {ts, rezhim, stroka}): после установки боевого кода — /var/log/remlab-guard (755/644), в пробе — папка состояния
+ZHURNAL_TREVOG = [os.environ.get('GUARD_ALERTS', '/var/log/remlab-guard/alerts.log'), '/var/lib/remlab-guard/alerts.log']
+try:
+    from zoneinfo import ZoneInfo
+    _LONDON = ZoneInfo('Europe/London')
+except Exception:  # noqa: BLE001 — нет базы часовых поясов: время в тревогах покажем по UTC
+    _LONDON = None
+REZHIMY = {'proba': 'пробный — только записывает, что сделал бы',
+           'chitat': 'чтение — смотрит Azure, ничего не гасит, записывает, что сделал бы',
+           'boevoj': 'боевой — гасит машины и снимает право у контроллера'}
 DEJSTVIYA = RG.ROL_DEJSTVIYA  # своя роль сторожа на группах «RemLab» — ровно то, что делает сторож (лестница §3а)
 CONTRIBUTOR = RG.CONTRIBUTOR
 UAA = '18d7d88d-d35e-4fb5-a5c3-7773c20a72d9'  # встроенная User Access Administrator
@@ -1014,9 +1029,10 @@ class Bot:
     _zamorozhen = _NET_ZNACHENIYA  # снимок мастера на время одного обновления (opros); вне опроса — читаем состояние
 
     def __init__(self, token: str, net=http, spat=time.sleep, zhurnal=None, klyuch_file=KLYUCH_FILE, gruppy=None, sejchas=None,
-                 kontroller_file=None, kontroller_uid=None, puls_file=None, porogi_file=None, outbox=None):
+                 kontroller_file=None, kontroller_uid=None, puls_file=None, porogi_file=None, outbox=None, alerts_file=None):
         self._token = token
         self.outbox = outbox or OUTBOX
+        self.alerts_files = [alerts_file] if alerts_file else list(ZHURNAL_TREVOG)
         self.puls_file, self.porogi_file = puls_file or PULS_FILE, porogi_file or POROGI_FILE
         self._lokal: dict = {}               # master / stop_do, пока состояние опроса не передано (прямой вызов obrabotat)
         self.net, self.spat = net, spat
@@ -1085,7 +1101,9 @@ class Bot:
     def menyu(self):
         komandy = [{'command': 'start', 'description': 'Главное меню с кнопками'},
                    {'command': 'klyuch', 'description': KNOPKA}, {'command': 'status', 'description': KNOPKA_STATUS},
-                   {'command': 'zapushcheno', 'description': KNOPKA_ZAPUSHCHENO}, {'command': 'stop', 'description': KNOPKA_STOP},
+                   {'command': 'storozh', 'description': KNOPKA_STORAZH}, {'command': 'zapushcheno', 'description': KNOPKA_ZAPUSHCHENO},
+                   {'command': 'trevogi', 'description': KNOPKA_TREVOGI}, {'command': 'porogi', 'description': KNOPKA_POROGI},
+                   {'command': 'proverka', 'description': KNOPKA_PROVERKA}, {'command': 'stop', 'description': KNOPKA_STOP},
                    {'command': 'help', 'description': KNOPKA_POMOSHCH}, {'command': 'cancel', 'description': 'Отменить ввод данных'}]
         self.tg('setMyCommands', commands=komandy, scope={'type': 'chat', 'chat_id': VLADELEC})
         self.tg('setChatMenuButton', chat_id=VLADELEC, menu_button={'type': 'commands'})
@@ -1094,8 +1112,15 @@ class Bot:
     def knopki() -> dict:
         """Главное меню под сообщением (inline): нажатие приходит как callback_query, текст в чате не появляется."""
         return {'inline_keyboard': [[{'text': KNOPKA, 'callback_data': 'klyuch'}],
-                                    [{'text': KNOPKA_STATUS, 'callback_data': 'status'}, {'text': KNOPKA_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}],
+                                    [{'text': KNOPKA_STATUS, 'callback_data': 'status'}, {'text': KNOPKA_STORAZH, 'callback_data': 'storozh'}],
+                                    [{'text': KNOPKA_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}, {'text': KNOPKA_TREVOGI, 'callback_data': 'trevogi'}],
+                                    [{'text': KNOPKA_POROGI, 'callback_data': 'porogi'}, {'text': KNOPKA_PROVERKA, 'callback_data': 'proverka'}],
                                     [{'text': KNOPKA_STOP, 'callback_data': 'stop'}, {'text': KNOPKA_POMOSHCH, 'callback_data': 'help'}]]}
+
+    @staticmethod
+    def knopka_otmeny() -> dict:
+        """Под вопросами мастера ввода: отмена одной кнопкой (то же, что /cancel)."""
+        return {'inline_keyboard': [[{'text': '✖ Отмена', 'callback_data': 'cancel'}]]}
 
     # ── небольшое состояние мастера и подтверждения (в bot-state.json, если опрос его передал; без секретов) ──
     def _kv(self, klyuch: str):
@@ -1217,7 +1242,8 @@ class Bot:
     def nachat_master(self) -> None:
         self._kv_set('master', {'shag': 'app', 'ts': self.sejchas().timestamp()})
         self.otvet('Шаг 1 из 3. Пришлите ID приложения — в портале Azure: Microsoft Entra ID → App registrations → remlab-guard → '
-                   '«Application (client) ID». Это не секрет; сообщение я сразу удалю. Отменить — /cancel.')
+                   '«Application (client) ID». Это не секрет; сообщение я сразу удалю. Отменить — кнопка ниже или /cancel.',
+                   reply_markup=self.knopka_otmeny())
 
     def shag_id(self, m: dict, tekst: str) -> None:
         """Шаги 1–2 мастера: ID приложения и каталога. Сообщение удаляется сразу (не удалилось — долг удаления, как у ключа)."""
@@ -1235,21 +1261,27 @@ class Bot:
             return
         if not GUID.match(znach):
             self.otvet('Это не похоже на ID: нужен набор вида 8-4-4-4-12 символов, например 3f2504e0-4f89-11d3-9a0c-0305e82c3301. '
-                       'Пришлите ещё раз или /cancel.' + plokho)
+                       'Пришлите ещё раз или нажмите «Отмена».' + plokho, reply_markup=self.knopka_otmeny())
             return
         if mst['shag'] == 'app':
             self._kv_set('master', {'shag': 'tenant', 'app': znach, 'ts': self.sejchas().timestamp()})
-            self.otvet('Шаг 2 из 3. Пришлите ID каталога — «Directory (tenant) ID» на той же странице приложения.' + plokho)
+            self.otvet('Шаг 2 из 3. Пришлите ID каталога — «Directory (tenant) ID» на той же странице приложения.' + plokho,
+                       reply_markup=self.knopka_otmeny())
         else:
             self._kv_set('master', {'shag': 'secret', 'app': mst['app'], 'tenant': znach, 'ts': self.sejchas().timestamp()})
             self.otvet('Шаг 3 из 3. Пришлите секрет — колонка «Value» (НЕ «Secret ID») у секрета приложения в Certificates & secrets. '
-                       'Я удалю сообщение сразу, на экран секрет не вернётся. Отменить — /cancel.' + plokho)
+                       'Я удалю сообщение сразу, на экран секрет не вернётся. Отменить — кнопка ниже или /cancel.' + plokho,
+                       reply_markup=self.knopka_otmeny())
 
     def spravka(self) -> str:
         return ('Что здесь делают:\n'
                 f'• «{KNOPKA}» — бот по шагам спросит ID приложения, ID каталога и секрет. Каждое ваше сообщение удаляется сразу.\n'
                 f'• «{KNOPKA_STATUS}» — есть ли ключ у сторожа, что считает сторож, деньги за день и месяц, потолок.\n'
+                f'• «{KNOPKA_STORAZH}» — жив ли сторож, в каком он режиме, читает ли Azure и если нет — почему.\n'
                 f'• «{KNOPKA_ZAPUSHCHENO}» — что сейчас запущено в Azure и сколько стоит.\n'
+                f'• «{KNOPKA_TREVOGI}» — последние тревоги сторожа (новые приходят сюда сами).\n'
+                f'• «{KNOPKA_POROGI}» — на каких числах сторож гасит машины и снимает право. Менять отсюда нельзя.\n'
+                f'• «{KNOPKA_PROVERKA}» — прямо сейчас войти ключом сторожа и прочитать группу и расходы; ничего не меняет. Нужна, если права отозвали.\n'
                 f'• «{KNOPKA_STOP}» — снять у контроллера право создавать новое и погасить машины и задачи (данные не удаляются). Просит подтверждение.\n\n'
                 'Где взять данные: портал Azure → Microsoft Entra ID → App registrations → remlab-guard. '
                 'ID приложения и ID каталога — на первой странице; секрет — Certificates & secrets → New client secret → колонка Value '
@@ -1287,9 +1319,7 @@ class Bot:
             self.nachat_master()
             return
         if t == '/cancel':
-            self._kv_set('master', None)
-            if self._otmenit_stop():
-                self.otvet('Отменил. Ничего не сохранено.', reply_markup=self.knopki())
+            self.otmena_vvoda()
             return
         if t in ('/zapushcheno', KNOPKA_ZAPUSHCHENO):
             self.otvet(self.zapushcheno(), reply_markup=self.knopki())
@@ -1297,6 +1327,11 @@ class Bot:
         if t in ('/status', KNOPKA_STATUS):
             self.otvet(self.sostoyanie(), reply_markup=self.knopki())
             return
+        for komanda, knopka, ekran in (('/storozh', KNOPKA_STORAZH, self.storozh), ('/trevogi', KNOPKA_TREVOGI, self.ekran_trevog),
+                                       ('/porogi', KNOPKA_POROGI, self.porogi), ('/proverka', KNOPKA_PROVERKA, self.proverka)):
+            if t in (komanda, knopka):
+                self.otvet(ekran(), reply_markup=self.knopki())
+                return
         if t in ('/stop', KNOPKA_STOP):
             self.prosit_stop()
             return
@@ -1336,6 +1371,10 @@ class Bot:
             self.otvet(self.sostoyanie(), reply_markup=self.knopki())
         elif d == 'zapushcheno':
             self.otvet(self.zapushcheno(), reply_markup=self.knopki())
+        elif d in ('storozh', 'trevogi', 'porogi', 'proverka'):
+            self.otvet(getattr(self, {'trevogi': 'ekran_trevog'}.get(d, d))(), reply_markup=self.knopki())
+        elif d == 'cancel':
+            self.otmena_vvoda()
         elif d == 'stop':
             self.prosit_stop()
         elif d.startswith('stop_da'):
@@ -1351,6 +1390,12 @@ class Bot:
             self.otvet(self.spravka(), reply_markup=self.knopki())
         else:
             self.privet()
+
+    def otmena_vvoda(self) -> None:
+        """/cancel и кнопка «✖ Отмена»: мастер ввода сброшен, висящий запрос остановки тоже."""
+        self._kv_set('master', None)
+        if self._otmenit_stop():
+            self.otvet('Отменил. Ничего не сохранено.', reply_markup=self.knopki())
 
     def _klyuch_opid(self) -> str:
         return chitat_pole(self.klyuch_file, 'AZURE_KEY_OPID') or ''
@@ -1556,11 +1601,11 @@ class Bot:
             puls = json.load(open(self.puls_file, encoding='utf-8'))
             ts = datetime.fromisoformat(str(puls['ts']))
             minut = int((self.sejchas() - ts).total_seconds() // 60)
-            rezhim = {'proba': 'пробный — только записывает, что сделал бы', 'boevoj': 'боевой'}.get(puls.get('rezhim'), 'НЕ ИЗВЕСТЕН')
-            sost = ('время пульса впереди часов — не верю пульсу' if minut < -2 else 'на связи' if minut <= 10
-                    else f'МОЛЧИТ {minut} мин' if minut <= 30 else 'ДАВНО МОЛЧИТ')
+            rezhim = REZHIMY.get(puls.get('rezhim'), 'НЕ ИЗВЕСТЕН')
+            sost = self._svyaz(minut)
             stroki.append(f'• Сторож: {sost} (последний пульс {minut} мин назад), режим {rezhim}')
-            stroki.append('• Azure читается' if puls.get('azure_ok') and 0 <= minut <= 10 else '❗ Сторож не читает Azure (или пульс устарел)')
+            stroki.append('• Azure читается' if puls.get('azure_ok') and 0 <= minut <= 10 else '❗ Сторож не читает Azure (или пульс устарел)'
+                          + self._prichina_pulsa(puls))
             stroki.append(f'• Сторож насчитал: за час {puls.get("chas", 0)} долл. (предел {por["chas"]}), за сутки {puls.get("sutki", 0)} долл. '
                           f'(мягкий {por["sutki_myagko"]}, жёсткий {por["sutki_zhestko"]})')
             stroki.append(f'• Срабатываний за сутки: {puls.get("schetchik", 0)} из 3' + ('; ❗ право у контроллера уже снято' if puls.get('rol_snyata') else ''))
@@ -1587,6 +1632,161 @@ class Bot:
                 uz = az = None
         stroki.append(f'Подробный список ресурсов — «{KNOPKA_ZAPUSHCHENO}».')
         return skryt('\n'.join(stroki), self._sekrety)
+
+    @staticmethod
+    def _svyaz(minut: int) -> str:
+        return ('время пульса впереди часов — не верю пульсу' if minut < -2 else 'на связи' if minut <= 10
+                else f'МОЛЧИТ {minut} мин' if minut <= 30 else 'ДАВНО МОЛЧИТ')
+
+    @staticmethod
+    def _prichina_pulsa(puls: dict) -> str:
+        """Причина «Azure не читается», которую сторож написал словами в пульс (без секретов; бот всё равно прогонит через skryt)."""
+        p = puls.get('prichina')
+        return f' Причина: {p[:200]}' if isinstance(p, str) and p else ''
+
+    def storozh(self) -> str:
+        """Кнопка «Сторож»: жив ли, в каком режиме, читает ли Azure (и если нет — почему), срабатывания за сутки. Только чтение пульса."""
+        try:
+            puls = json.load(open(self.puls_file, encoding='utf-8'))
+            minut = int((self.sejchas() - datetime.fromisoformat(str(puls['ts']))).total_seconds() // 60)
+        except (OSError, ValueError, KeyError, TypeError):
+            return ('🛡 Сторож\n❗ Пульса нет: служба сторожа не запущена (или ещё не записала пульс). Пока её нет, деньги никто не охраняет. '
+                    'Включает службу директор.')
+        rezhim = puls.get('rezhim')
+        stroki = ['🛡 Сторож', f'• Связь: {self._svyaz(minut)} (последний пульс {minut} мин назад)',
+                  f'• Режим: {REZHIMY.get(rezhim, "НЕ ИЗВЕСТЕН")}']
+        if puls.get('azure_ok') and 0 <= minut <= 10:
+            stroki.append('• Azure: читается')
+        elif rezhim == 'proba':
+            stroki.append('• Azure: не читается — в пробном режиме так и должно быть, сторож туда не ходит')
+        else:
+            stroki.append('❗ Azure: не читается (или пульс устарел).' + self._prichina_pulsa(puls))
+        stroki.append(f'• Срабатываний за сутки: {puls.get("schetchik", 0)} из 3 (на третьем у контроллера снимается право создавать машины)')
+        if puls.get('rol_snyata'):
+            stroki.append('❗ Право у контроллера уже снято. Вернуть может только владелец: портал Azure → группа RemLab → Access control (IAM) → '
+                          'Add role assignment → Contributor → remlab-controller.')
+        stroki.append(f'• Насчитал: за час {puls.get("chas", 0)} долл., за сутки {puls.get("sutki", 0)} долл.')
+        stroki.append(f'Что сторож говорил — «{KNOPKA_TREVOGI}»; его пороги — «{KNOPKA_POROGI}»; работает ли ключ — «{KNOPKA_PROVERKA}».')
+        return skryt('\n'.join(stroki), self._sekrety)
+
+    def ekran_trevog(self) -> str:
+        """Кнопка «Тревоги»: последние записи журнала тревог сторожа, одинаковые подряд свёрнуты. Только чтение файла."""
+        put, vremya = None, -1.0
+        for p in self.alerts_files:                                  # свежее из существующих (в пробе и после боевой установки журналы в разных папках)
+            with contextlib.suppress(OSError):
+                m = os.stat(p).st_mtime
+                if m > vremya:
+                    put, vremya = p, m
+        if not put:
+            return '🚨 Тревоги\nЖурнал пуст: сторож ещё ничего не записал (или служба сторожа не запущена).'
+        try:
+            with open(put, 'rb') as f:
+                razmer = f.seek(0, 2)
+                f.seek(max(0, razmer - 65536))
+                syrye = f.read().decode('utf-8', errors='replace')
+        except OSError:
+            return '🚨 Тревоги\n❗ Журнал сторожа не читается (нет доступа). Скажите директору.'
+        stroki = syrye.splitlines()
+        if razmer > 65536:
+            stroki = stroki[1:]                                       # первая строка среза обрезана
+        gruppy: list[list] = []                                       # [ts первой, ts последней, сколько, текст]
+        for s in stroki:
+            try:
+                z = json.loads(s)
+                ts, tekst = datetime.fromisoformat(str(z['ts'])), str(z['stroka'])
+            except (ValueError, KeyError, TypeError):
+                continue
+            if gruppy and gruppy[-1][3] == tekst:
+                gruppy[-1][1], gruppy[-1][2] = ts, gruppy[-1][2] + 1
+            else:
+                gruppy.append([ts, ts, 1, tekst])
+        if not gruppy:
+            return '🚨 Тревоги\nЖурнал пуст: сторож ещё ничего не записал (или служба сторожа не запущена).'
+        tz = _LONDON or timezone.utc
+
+        def vr(t: datetime) -> str:
+            return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(tz).strftime('%d.%m %H:%M')
+        out = [f'🚨 Тревоги — последние {min(10, len(gruppy))} записей (время {"по Лондону" if _LONDON else "UTC"}, одинаковые подряд свёрнуты)']
+        for t0, t1, n, tekst in reversed(gruppy[-10:]):
+            out.append(f'• {vr(t0)}' + (f'–{vr(t1)[6:]}' if n > 1 else '') + f' {tekst[:300]}' + (f' (×{n})' if n > 1 else ''))
+        out.append('Новые тревоги приходят сюда сразу сообщением «🚨 Сторож денег Azure: …».')
+        return skryt('\n'.join(out), self._sekrety)
+
+    def porogi(self) -> str:
+        """Кнопка «Пороги»: чем сторож меряет деньги и машины и что делает при превышении. Только чтение файла порогов; менять отсюда нельзя."""
+        p = self._potolki()
+        try:
+            d = json.load(open(self.porogi_file, encoding='utf-8'))
+            istochnik = 'файл порогов сторожа'
+        except (OSError, ValueError):
+            d, istochnik = {}, 'основные числа по умолчанию (файл порогов не прочитал)'
+        d = d if isinstance(d, dict) else {}
+        par = d.get('parallel') if isinstance(d.get('parallel'), dict) else {}
+        zh = d.get('zhizn_ch') if isinstance(d.get('zhizn_ch'), dict) else {}
+        out = [f'⚙️ Пороги сторожа (источник: {istochnik})',
+               f'• Месяц: потолок {p["mesyac"]} долл.; при {p["avariya"]} долл. сторож сразу снимает право у контроллера.',
+               f'• Сутки: больше {p["sutki_myagko"]} долл. — гасится самая дорогая машина; больше {p["sutki_zhestko"]} долл. — право у контроллера снимается сразу.',
+               f'• Час: больше {p["chas"]} долл. — гасится самая дорогая машина.']
+        if par:
+            out.append(f'• Одновременно: машин {par.get("vm", "?")}, видеокарт {par.get("gpu", "?")} (A100 — {par.get("a100", "?")}, A10 — {par.get("a10", "?")}), '
+                       f'ядер {par.get("vcpu", "?")}. Лишние — новейшие — освобождаются.')
+        if zh:
+            out.append(f'• Сколько живёт машина: обычная {zh.get("vm", "?")} ч, сборочная {zh.get("ci_vm", "?")} ч, задача сборки {zh.get("ci_ca", "?")} ч; дольше — освобождается.')
+        out.append(f'• Простой: машина без нагрузки {RG.PROSTOJ_MIN} мин и дольше (процессор < {RG.PROSTOJ_CPU} %, сеть почти нулевая) — освобождается.')
+        out.append('• Лестница: каждое срабатывание за сутки — +1; на третьем у контроллера снимается право создавать машины, вернуть может только владелец.')
+        out.append(f'• Azure не читается дольше {RG.AZURE_NE_CHITAETSYA_MIN} мин, пока работают платные машины, — право снимается сразу.')
+        out.append('Менять пороги из бота нельзя: их файл правит директор по слову владельца, сторож и контроллер сверяют отпечаток.')
+        return skryt('\n'.join(out), self._sekrety)
+
+    def proverka(self) -> str:
+        """Кнопка «Проверить ключ»: прямо сейчас войти ключом сторожа и прочитать группу и расходы. Только чтение, ничего не меняет.
+        Нужна и для теста «владелец отозвал права — сторож должен заметить»: покажет, что именно не работает."""
+        uz = uzkij_iz_fajla(self.klyuch_file)
+        if not uz:
+            return f'Ключа у сторожа нет — проверять нечего. Нажмите «{KNOPKA}».'
+        self._sekrety.append(uz['secret'])
+        az = Azure(uz['tenant'], uz['client'], uz['secret'], self.net, self.spat)
+        sub = uz['sub']
+        out, plokho = ['🔍 Проверка ключа сторожа (только чтение, ничего не меняю)'], False
+        try:
+            try:
+                az.token(ARM)
+                out.append('✅ Вход: Azure ключ принял')
+            except Otkaz as e:
+                return skryt('\n'.join(out + [f'❌ Вход: {e}', 'Сторож с таким ключом Azure не видит. Вставьте новый ключ — «' + KNOPKA + '».']), self._sekrety)
+            except OSError:
+                return '\n'.join(out + ['❌ Вход: нет связи с Azure (сеть). Повторите через минуту.'])
+            for g in self.gruppy:
+                try:
+                    st, d = az.zapros('GET', ARM, f'/subscriptions/{sub}/resourceGroups/{g}?api-version=2021-04-01')
+                except OSError:
+                    out.append(f'❌ Группа «{g}»: нет связи с Azure (сеть)')
+                    plokho = True
+                    continue
+                if st == 200:
+                    out.append(f'✅ Группа «{g}» видна')
+                else:
+                    plokho = True
+                    out.append(f'❌ Группа «{g}»: ' + ('у ключа нет доступа — права сняты или ещё не расходятся по Azure' if st in (401, 403)
+                                                      else 'такой группы нет' if st == 404 else 'Azure временно не отвечает') + f' (код {kod_oshibki(d) or st})')
+            oblast = f'/subscriptions/{sub}' if uz['cost'] == 'subscription' else f'/subscriptions/{sub}/resourceGroups/{self.gruppy[0]}'
+            try:
+                st, d = az.zapros('POST', ARM, f'{oblast}/providers/Microsoft.CostManagement/query?api-version=2023-03-01',
+                                  {'type': 'ActualCost', 'timeframe': 'MonthToDate', 'dataset': {'granularity': 'None',
+                                   'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}}}})
+            except OSError:
+                st, d = 0, {}
+            if st == 200:
+                out.append('✅ Расходы читаются')
+            else:
+                plokho = True
+                out.append('❌ Расходы не читаются' + (f' (код {kod_oshibki(d) or st})' if st else ' (нет связи с Azure)'))
+        finally:
+            self._zabyt(uz['secret'])
+            az = None
+        out.append('❗ Ключ работает не полностью: сторож не сможет читать или гасить. Верните права в портале (группа RemLab → Access control (IAM)) '
+                   f'или вставьте ключ заново — «{KNOPKA}».' if plokho else 'Ключ работает: сторож его видит, группа и расходы читаются.')
+        return skryt('\n'.join(out), self._sekrety)
 
     def ostanovit_vse(self) -> str:
         """«Остановить всё»: (1) снять Contributor у контроллера (новое создавать не сможет), (2) выключить VM и остановить задачи
