@@ -21,6 +21,10 @@
 по-прежнему строит старый вход. Созрело — новый вход заменяет старый, когда прошли TENI_CH часов и в журнале тени за эти часы нет ни одной записи «пропущено > 0»
 (сверка с журналом владельца: каждая открытая строка и каждая закрытая за HRANIT_DNEJ, которую видит старое чтение, обязана быть в новом). Закрывает строки владельца только
 штатной командой, как прежде. Модель не вызывается."""
+import base64
+import contextlib
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -54,15 +58,22 @@ def sloit(km, tekst):
         try:
             e = json.loads(ln)
         except ValueError:
+            km['bitye'] = km.get('bitye', 0) + 1                                  # битая законченная строка: не теряем молча — счёт идёт в тень (тень с битыми строками не созревает) и в ответ чтения
+            km['bitaya'] = ln[:80]
             continue
-        if not isinstance(e, dict) or not isinstance(e.get('id'), int):
+        if not isinstance(e, dict):
+            km['bitye'] = km.get('bitye', 0) + 1
+            km['bitaya'] = ln[:80]
+            continue
+        if not isinstance(e.get('id'), int):
             continue
         k = f"{e.get('bot', '')}|{e['id']}"
         t = e.get('t')
         row = km['rows'].get(k)
         if t == 'msg':
             if row is None:
-                km['rows'][k] = dict(revs=[dict(rev=0, ts=e.get('ts'), nachalo=e.get('nachalo', ''), adres=None, closed_ts=None)])
+                r0 = e.get('rev')
+                km['rows'][k] = dict(revs=[dict(rev=r0 if isinstance(r0, int) and r0 > 0 else 0, ts=e.get('ts'), nachalo=e.get('nachalo', ''), adres=None, closed_ts=None)])
             else:
                 posl = row['revs'][-1]['rev']
                 r = e.get('rev')
@@ -86,6 +97,19 @@ def zabyt_starye(km, now):
             del km['rows'][k]
 
 
+@contextlib.contextmanager
+def zamok(put=None):
+    """Общий замок на кеш: будильник и команда директора `vhod-spisok` не читают и не пишут кеш одновременно (чтение журнала — до минуты, ssh)."""
+    put = (put or os.path.join(papka(), 'kesh.json')) + '.lock'
+    os.makedirs(os.path.dirname(put), exist_ok=True)
+    with open(put, 'a') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def kesh_zagruzit(put=None):
     try:
         with open(put or os.path.join(papka(), 'kesh.json'), encoding='utf-8') as f:
@@ -104,8 +128,29 @@ def kesh_sohranit(kesh, put=None):
     os.replace(tmp, put)
 
 
-def _sh_chteniya(smeshenie):
-    return f'echo RAZMER=$(wc -c < {V.FAJL}); tail -c +{smeshenie + 1} {V.FAJL}'
+HVOST_B = 256                                                                  # сколько последних прочитанных байтов запоминаем как отпечаток «тот же файл»
+
+
+def _sh_chteniya(smeshenie, n_hvosta=0):
+    """Размер, номер файла (inode), отпечаток уже прочитанного конца (n_hvosta байтов перед смещением) и приращение."""
+    a = max(smeshenie - n_hvosta, 0) + 1
+    return (f'F={V.FAJL}; echo RAZMER=$(wc -c < $F); echo INODE=$(stat -c %i $F); '
+            f'echo KONEC=$(tail -c +{a} $F | head -c {n_hvosta} | sha1sum | cut -c1-16); tail -c +{smeshenie + 1} $F')
+
+
+def _otpechatok(b):
+    return hashlib.sha1(b).hexdigest()[:16]
+
+
+def _golova(vyvod):
+    """→ (razmer, inode, konec, telo) | None."""
+    chasti = vyvod.split('\n', 3)
+    if len(chasti) < 4 or not (chasti[0].startswith('RAZMER=') and chasti[1].startswith('INODE=') and chasti[2].startswith('KONEC=')):
+        return None
+    try:
+        return int(chasti[0][7:]), chasti[1][6:].strip(), chasti[2][6:].strip(), chasti[3]
+    except ValueError:
+        return None
 
 
 def chitat(mashiny_spisok, kesh, now, run=None, mashiny=None):
@@ -117,23 +162,30 @@ def chitat(mashiny_spisok, kesh, now, run=None, mashiny=None):
         km = kesh['mashiny'].setdefault(m, dict(smeshenie=0, rows={}))
         for popytka in (0, 1):
             try:
-                r = run(V.komanda(m, _sh_chteniya(km['smeshenie']), mashiny), capture_output=True, encoding='utf-8', errors='replace', timeout=60)
+                r = run(V.komanda(m, _sh_chteniya(km['smeshenie'], len(base64.b64decode(km.get('hvost') or ''))), mashiny), capture_output=True, encoding='utf-8', errors='replace', timeout=60)
             except (KeyError, OSError, subprocess.SubprocessError) as e:
                 ned[m] = f'{type(e).__name__}: {e}'[:120]
                 break
             if r.returncode != 0:
                 ned[m] = f'код {r.returncode}: {(r.stderr or "").strip()[-100:]}'
                 break
-            golova, _, telo = (r.stdout or '').partition('\n')
-            try:
-                razmer = int(golova.split('=', 1)[1])
-            except (IndexError, ValueError):
+            g = _golova(r.stdout or '')
+            if g is None:
                 ned[m] = 'размер журнала не прочитан'
                 break
-            if razmer < km['smeshenie'] and popytka == 0:                      # файл стал короче (пересоздан) — читаем с начала
-                km['smeshenie'], km['rows'] = 0, {}
+            razmer, inode, konec, telo = g
+            hvost = base64.b64decode(km.get('hvost') or '')
+            zamenen = razmer < km['smeshenie'] or (km.get('inode') and km['inode'] != inode) or konec != _otpechatok(hvost)       # короче, другой файл или не тот конец: журнал заменён — читаем заново с начала
+            if zamenen and popytka == 0:
+                km['smeshenie'], km['rows'], km['hvost'], km['inode'] = 0, {}, '', None
                 continue
-            km['smeshenie'] += sloit(km, telo)
+            if zamenen:
+                ned[m] = 'журнал меняется под руками: отпечаток не сошёлся дважды'
+                break
+            prochitano = sloit(km, telo)
+            km['hvost'] = base64.b64encode((hvost + telo.encode('utf-8')[:prochitano])[-HVOST_B:]).decode('ascii')
+            km['inode'] = inode
+            km['smeshenie'] += prochitano
             zabyt_starye(km, now)
             ned.pop(m, None)
             break
@@ -211,7 +263,7 @@ def sverka(zst, vhody, s_ts, now):
     otm = _po_slovu([(m, bot, nomer, rev, True) for m, bot, nomer, rev, (z, _) in tg_z if zst['z'][z]['status'] == 'OTMENENA'])
     for k, row in sorted(vhody.items()):
         rev = row['rev']
-        mnogo = len(row['revizii']) > 1
+        mnogo = len(row['revizii']) > 1 or rev > 0                                      # правка, чей оригинал в журнале не виден (хвост/смена файла), — тоже слово с правками
         kl = klyuch_stroki(k, rev)
         ad = row['adres'] or ''
         zr, nzr, otr = _naiti(tz, k, rev, mnogo), _naiti(tnz, k, rev, mnogo), _naiti(otm, k, rev, mnogo)
@@ -312,31 +364,35 @@ def vhod_chitat(zst, s_ts, now, run=None, mashiny=None, mashiny_spisok=('pakarde
     """Один проход чтения входа для будильника. Тень — результат старого чтения (эпизоды строит оно) + запись в журнал тени; созрело — результат нового.
     → dict(sverka, nedostupno=[…], rezhim='teni'|'redakcii')."""
     kesh_put = kesh_put or os.path.join(papka(), 'kesh.json')
-    kesh = kesh_zagruzit(kesh_put)
-    ned = chitat(mashiny_spisok, kesh, now, run, mashiny)
-    kesh_sohranit(kesh, kesh_put)
+    with zamok(kesh_put):
+        kesh = kesh_zagruzit(kesh_put)
+        bit0 = sum(km.get('bitye', 0) for km in kesh['mashiny'].values())
+        ned = chitat(mashiny_spisok, kesh, now, run, mashiny)
+        kesh_sohranit(kesh, kesh_put)
+    bitye_novyh = sum(km.get('bitye', 0) for km in kesh['mashiny'].values()) - bit0
     novye = vhody_iz_keshi(kesh, mashiny_spisok)
     nov_sv = sverka(zst, novye, s_ts, now)
     teni = teni or teni_put()
     zrelo = sozrelo(now, teni, mashiny=mashiny_spisok)
     if zrelo:
-        return dict(sverka=nov_sv, nedostupno=list(ned), rezhim='redakcii')
+        return dict(sverka=nov_sv, nedostupno=list(ned), rezhim='redakcii', bitye=bitye_novyh)
     stare, ned_st = V.chitat_vhody(mashiny_spisok, run or __import__('subprocess').run, mashiny)
     st_sv = V.sverka(zst, stare, s_ts, now)
     prov = [m for m in mashiny_spisok if m not in ned and m not in ned_st]       # сверка — по каждой машине отдельно: недоступность одной не обнуляет проверку остальных
     propusk = sverka_propuskov({k: v for k, v in stare.items() if k[0] in prov}, {k: v for k, v in novye.items() if k[0] in prov}, now)
-    zapisat_teni(dict(ts=now.isoformat(timespec='seconds'), propusheno=len(propusk), propusk=propusk[:5], proverennye=prov, nedostupno=sorted(set(ned) | set(ned_st)),
+    zapisat_teni(dict(ts=now.isoformat(timespec='seconds'), propusheno=len(propusk), propusk=propusk[:5], proverennye=prov, bitye_novyh=bitye_novyh, nedostupno=sorted(set(ned) | set(ned_st)),
                       ne_razobrano_staroe=len(st_sv['ne_razobrano']), ne_razobrano_novoe=len(nov_sv['ne_razobrano']),
                       s_pravkami=sum(1 for v in novye.values() if len(v['revizii']) > 1), razobrano_spisok=len(nov_sv['razobrano_spisok'])), teni)
-    return dict(sverka=st_sv, nedostupno=sorted(set(ned_st)), rezhim='teni')
+    return dict(sverka=st_sv, nedostupno=sorted(set(ned_st)), rezhim='teni', bitye=bitye_novyh)
 
 
 def spisok_razobrano(zst, s_ts, now, run=None, mashiny=None, mashiny_spisok=('pakardev', 'common', 'algor'), kesh_put=None):
     """Для директора: слова, закрытые «разобрано …» без НЕ-ЗАДАЧИ, с кандидатами адреса. Читает (и обновляет) кеш; ничего не закрывает и не создаёт."""
     kesh_put = kesh_put or os.path.join(papka(), 'kesh.json')
-    kesh = kesh_zagruzit(kesh_put)
-    ned = chitat(mashiny_spisok, kesh, now, run, mashiny)
-    kesh_sohranit(kesh, kesh_put)
+    with zamok(kesh_put):
+        kesh = kesh_zagruzit(kesh_put)
+        ned = chitat(mashiny_spisok, kesh, now, run, mashiny)
+        kesh_sohranit(kesh, kesh_put)
     sv = sverka(zst, vhody_iz_keshi(kesh, mashiny_spisok), s_ts, now)
     return dict(spisok=sv['razobrano_spisok'], nedostupno=ned)
 

@@ -1,5 +1,6 @@
 """Вход по редакции TG (`tools/direktor/vhod_redakcii.py`, очередь 4 плана Astra-2, шаг 3): правка закрытого слова требует нового разбора, открытое слово не пропадает за хвостом 800 КБ,
 «разобрано» без НЕ-ЗАДАЧИ — список директору, сутки в тени. Сети нет: ssh подставляется."""
+import hashlib
 import io
 import json
 import os
@@ -39,6 +40,16 @@ class Set:
         self.f = {m: ''.join(stroka(e) for e in zhurnaly.get(m, [])).encode('utf-8') for m in MASH}
         self.upavshie = set()
         self.zvano = []
+        self.inode = {m: 100 for m in MASH}
+
+    def zamenit_fajl(self, m, *sobytiya):
+        """Журнал подменён новым файлом (другой inode)."""
+        self.f[m] = ''.join(stroka(e) for e in sobytiya).encode('utf-8')
+        self.inode[m] += 1
+
+    def perepisat_na_meste(self, m, b):
+        """Тот же файл (тот же inode), содержимое заменено (длина — как у вызывающего)."""
+        self.f[m] = b
 
     def dobavit(self, m, *sobytiya, syroe=''):
         self.f[m] += ''.join(stroka(e) for e in sobytiya).encode('utf-8') + syroe.encode('utf-8')
@@ -52,9 +63,10 @@ class Set:
             r.returncode, r.stderr = 255, 'ssh: connect timed out'
             return r
         b = self.f[host]
-        m = re.search(r'tail -c \+(\d+)', sh)
-        if m:
-            r.stdout = f'RAZMER={len(b)}\n' + b[int(m[1]) - 1:].decode('utf-8')
+        if 'RAZMER=' in sh:
+            a, n = (int(x) for x in re.search(r'tail -c \+(\d+) \$F \| head -c (\d+)', sh).groups())
+            k = int(re.search(r'tail -c \+(\d+) \$F$', sh)[1])
+            r.stdout = f'RAZMER={len(b)}\nINODE={self.inode[host]}\nKONEC={hashlib.sha1(b[a - 1:a - 1 + n]).hexdigest()[:16]}\n' + b[k - 1:].decode('utf-8')
         else:
             r.stdout = b[-int(re.search(r'tail -c (\d+)', sh)[1]):].decode('utf-8', 'replace')
         return r
@@ -168,6 +180,76 @@ def test_файл_стал_короче_читается_заново_и_нед�
     s.upavshie.add('common')
     _, ned, v = prochitat(s, kesh=kesh)
     assert 'common' in ned and ('common', BOT, 9) in v                                       # свёртка прежняя: «нет» по недоступной машине не выводим
+
+
+def test_журнал_заменён_файлом_той_же_длины_или_длиннее_читается_заново():
+    s = Set(common=[msg(1, '2026-12-23T21:00:00Z'), msg(2, '2026-12-23T21:01:00Z')])
+    kesh, _, _ = prochitat(s)
+    assert {k[2] for k in VR.vhody_iz_keshi(kesh, ('common',))} == {1, 2}
+    razmer = len(s.f['common'])
+    s.zamenit_fajl('common', msg(7, '2026-12-23T23:00:00Z'), msg(8, '2026-12-23T23:01:00Z'), msg(9, '2026-12-23T23:02:00Z'))            # длиннее прежнего
+    assert len(s.f['common']) > razmer
+    _, _, v = prochitat(s, kesh=kesh)
+    assert {k[2] for k in v if k[0] == 'common'} == {7, 8, 9}                                  # прежнее забыто: читали с начала, а не с хвоста нового файла
+    s2 = Set(common=[msg(1, '2026-12-23T21:00:00Z'), msg(2, '2026-12-23T21:01:00Z')])
+    kesh, _, _ = prochitat(s2)
+    s2.perepisat_na_meste('common', ''.join(stroka(e) for e in (msg(5, '2026-12-23T21:00:00Z'), msg(6, '2026-12-23T21:01:00Z'))).encode('utf-8'))       # тот же inode, та же длина
+    assert len(s2.f['common']) == razmer
+    _, _, v = prochitat(s2, kesh=kesh)
+    assert {k[2] for k in v if k[0] == 'common'} == {5, 6}                                     # отпечаток прочитанного конца не сошёлся — заново
+
+
+def test_подмена_файла_с_тем_же_содержимым_но_другим_inode_читается_заново():
+    s = Set(common=[msg(1, '2026-12-23T21:00:00Z')])
+    kesh, _, _ = prochitat(s)
+    s.zvano.clear()
+    s.inode['common'] += 1                                                                    # ротация: содержимое то же (и конец тот же), файл — другой
+    prochitat(s, kesh=kesh)
+    assert sum(1 for h, c in s.zvano if h == 'common' and c.endswith('tail -c +1 $F')) == 1 and kesh['mashiny']['common']['inode'] == '101'
+
+
+def test_битая_законченная_строка_не_теряется_молча():
+    s = Set(common=[msg(1, '2026-12-23T21:00:00Z')])
+    s.dobavit('common', syroe='{"t":"msg","bot":"tg-remlab","id":2,"ts":"2026-12-23T22:00:00Z","nachalo":"об\n')                           # законченная, но битая строка
+    s.dobavit('common', msg(3, '2026-12-23T23:00:00Z'))
+    kesh, _, v = prochitat(s)
+    assert {k[2] for k in v} == {1, 3} and kesh['mashiny']['common']['bitye'] == 1 and kesh['mashiny']['common']['bitaya'].startswith('{"t":"msg"')
+    prochitat(s, kesh=kesh)
+    assert kesh['mashiny']['common']['bitye'] == 1                                             # одну и ту же битую строку дважды не считаем
+
+
+def test_битые_строки_сутки_в_тени_не_зреют_и_идут_в_ответ(tmp_path):
+    s = Set(common=[msg(1, '2026-12-23T21:00:00Z')])
+    s.dobavit('common', syroe='не json\n')
+    zst = sost(tmp_path, ('novaya', dict(Z='Z1', id='a', ver=0, tekst='задача А', tg='common/tg-remlab/9/0')))
+    kp, tp = str(tmp_path / 'kesh.json'), str(tmp_path / 'teni.jsonl')
+    r = VR.vhod_chitat(zst, S_TS, NOW, s, MASH, kesh_put=kp, teni=tp)
+    z = [json.loads(x) for x in open(tp, encoding='utf-8')][0]
+    assert r['bitye'] == 1 and z['bitye_novyh'] == 1
+    for ch in range(1, 25):
+        VR.vhod_chitat(zst, S_TS, NOW + timedelta(hours=ch), s, MASH, kesh_put=kp, teni=tp)
+    assert VR.sozrelo(NOW + timedelta(hours=10), tp, mashiny=tuple(MASH)) is False          # битая строка в последние сутки
+    assert VR.sozrelo(NOW + timedelta(hours=25), tp, mashiny=tuple(MASH)) is True            # и вышла из них
+
+
+def test_замок_кеша_не_пускает_второго_читателя(tmp_path):
+    import fcntl
+    import subprocess as sp
+    kp = str(tmp_path / 'kesh.json')
+    kod = 'import sys, fcntl\nf = open(sys.argv[1] + ".lock", "a")\ntry:\n    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept OSError:\n    print("занят")\n'
+    with VR.zamok(kp):
+        assert 'занят' in sp.run([sys.executable, '-c', kod, kp], capture_output=True, text=True).stdout
+    assert 'занят' not in sp.run([sys.executable, '-c', kod, kp], capture_output=True, text=True).stdout
+
+
+def test_правка_без_оригинала_в_журнале_держит_свою_редакцию(tmp_path):
+    km = dict(smeshenie=0, rows={})
+    VR.sloit(km, stroka(msg(5, '2026-12-24T09:00:00Z', 'правка', rev=2)))
+    assert [r['rev'] for r in km['rows'][f'{BOT}|5']['revs']] == [2]
+    s = Set(common=[msg(5, '2026-12-24T09:00:00Z', 'правка', rev=2)])
+    st = sost(tmp_path, ('novaya', dict(Z='Z1', id='a', ver=0, tekst='задача', tg='common/tg-remlab/5/0')))
+    sv = VR.sverka(st, prochitat(s)[2], S_TS, NOW)
+    assert sv['zakryt'] == [] and [r['klyuch'] for r in sv['ne_razobrano']] == ['common/tg-remlab/5/2']      # решение редакции 0 правку 2 не закрывает
 
 
 def test_забывает_старые_закрытые_открытые_нет():
