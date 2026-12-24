@@ -4,10 +4,13 @@
 // Смена секрета: новый — в `TRIAL_KEY_SECRET`, прежний — в `TRIAL_KEY_SECRET_PREV`; каждая запись несёт номер своего секрета (`kid`).
 // Запись привязана к номеру задания (доп. данные GCM): шифр одного задания, переставленный в другое, не откроется.
 // Вид: `v1.<kid>.<iv>.<tag>.<шифр>` (base64url) — как у секретов вебхуков партнёров (`lib/partner-api/secret-box.ts`).
+// Тег — ровно 16 байт (приёмка r5 Н1, 24.12): иначе GCM принял бы усечённый тег, и подлинность записи была бы 32 бита. Прежние записи — с тегом 16, читаются.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
 type Env = Record<string, string | undefined>;
+
+const TAG_LEN = 16;
 
 const keyOf = (b64: string | undefined): Buffer | null => {
   if (!b64) return null;
@@ -26,7 +29,7 @@ export function sealEditKey(jobId: string, key: string, env: Env = process.env):
   const k = keyOf(env.TRIAL_KEY_SECRET);
   if (!k) return null;
   const iv = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", k, iv);
+  const c = createCipheriv("aes-256-gcm", k, iv, { authTagLength: TAG_LEN });
   c.setAAD(aad(jobId));
   const ct = Buffer.concat([c.update(key, "utf8"), c.final()]);
   return ["v1", kidOf(k), b64u(iv), b64u(c.getAuthTag()), b64u(ct)].join(".");
@@ -38,10 +41,12 @@ export function openEditKey(jobId: string, box: string, env: Env = process.env):
   if (v !== "v1" || !kid || !iv || !tag || ct === undefined || rest.length) return null;
   const k = [keyOf(env.TRIAL_KEY_SECRET), keyOf(env.TRIAL_KEY_SECRET_PREV)].find((x) => x && kidOf(x) === kid);
   if (!k) return null;
+  const t = Buffer.from(tag, "base64url");
+  if (t.length !== TAG_LEN) return null;
   try {
-    const d = createDecipheriv("aes-256-gcm", k, Buffer.from(iv, "base64url"));
+    const d = createDecipheriv("aes-256-gcm", k, Buffer.from(iv, "base64url"), { authTagLength: TAG_LEN });
     d.setAAD(aad(jobId));
-    d.setAuthTag(Buffer.from(tag, "base64url"));
+    d.setAuthTag(t);
     return Buffer.concat([d.update(Buffer.from(ct, "base64url")), d.final()]).toString("utf8");
   } catch {
     return null;

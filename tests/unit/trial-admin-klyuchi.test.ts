@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ACCESS_LOG_DAYS, UA_MAX, accessLogDays, accessLogOn, seenOf, visitorSeen } from "@/lib/trial/access-log";
-import { adminKeyHash, csvCell, cursorOf, isAdmin, parseCursor, toCsv, type AdminRow } from "@/lib/trial/admin";
+import { adminKeyHash, csvCell, cursorOf, IP_Q_RE, isAdmin, parseCursor, toCsv, type AdminRow } from "@/lib/trial/admin";
 import { keyBoxOn, openEditKey, sealEditKey } from "@/lib/trial/key-box";
 
 // Ссылки и IP для админа (T-20261223-admin-klyuchi): шифр ключа правки, вход админа, курсор, выгрузка для Excel, журнал доступа — без базы.
@@ -47,6 +47,22 @@ describe("ключ правки шифром (key-box)", () => {
     const next = { TRIAL_KEY_SECRET: sec() };
     expect(openEditKey(ID, box, next)).toBeNull();
     expect(openEditKey(ID, box, { ...next, TRIAL_KEY_SECRET_PREV: old.TRIAL_KEY_SECRET })).toBe(KEY);
+  });
+
+  it("Н1 (приёмка r5): усечённый тег GCM (4, 8, 12, 15 байт) и лишний байт — null; тег только 16 байт", () => {
+    const env = { TRIAL_KEY_SECRET: sec() };
+    const [v, kid, iv, tag, ct] = sealEditKey(ID, KEY, env)!.split(".");
+    const t = Buffer.from(tag!, "base64url");
+    expect(t.length).toBe(16);
+    for (const n of [4, 8, 12, 15]) expect(openEditKey(ID, [v, kid, iv, t.subarray(0, n).toString("base64url"), ct].join("."), env)).toBeNull();
+    expect(openEditKey(ID, [v, kid, iv, Buffer.concat([t, Buffer.from([0])]).toString("base64url"), ct].join("."), env)).toBeNull();
+  });
+});
+
+describe("поиск по IP (приёмка r5 Н4 / A7)", () => {
+  it("только цифры, a–f, точка, двоеточие, до 45 знаков: % и _ (маски LIKE) и прочее — отказ (ручка ответит 400)", () => {
+    for (const ok of ["1", "10.0.", "193.187.96.6", "2a02:6b8::1", "ABCD:ef::", "f".repeat(45)]) expect(IP_Q_RE.test(ok)).toBe(true);
+    for (const bad of ["", "%", "1%", "10.0.%", "_", "1_2", "10.0.0._", "1 2", "1\n", "1;", "'", "g", "f".repeat(46), "1.2.3.4/24"]) expect(IP_Q_RE.test(bad)).toBe(false);
   });
 });
 
