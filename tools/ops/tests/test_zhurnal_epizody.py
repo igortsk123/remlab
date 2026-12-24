@@ -1616,19 +1616,19 @@ def test_оплата_один_эпизод_на_машину_владельцу
     otvety = []
     vl = lambda m, t: otvety.append((m, t)) or ''
     _oplata(h, m(1))
-    r = h.shag(m(1), vladelcu=vl)
+    r = h.shag(m(1), vladelcu_vkl=True, vladelcu=vl)
     assert len(h.eps('oplata')) == 1 and h.eps('oplata')[0]['okno'] == 'common'              # на машину, не на окно
     assert len(otvety) == 1 and otvety[0][0] == 'common' and 'рабочий 1, рабочий 2' in otvety[0][1] and 'проверь оплату' in otvety[0][1]
     assert h.sent == [] and r['oplata'] == 1                                                    # директору — ничего: он той же учётки, тоже стоит
     _oplata(h, m(3))
-    h.shag(m(3), vladelcu=vl)
-    h.shag(m(30), vladelcu=vl)
+    h.shag(m(3), vladelcu_vkl=True, vladelcu=vl)
+    h.shag(m(30), vladelcu_vkl=True, vladelcu=vl)
     assert len(otvety) == 1                                                                     # повторно не шлём, пока держится
     _oplata(h, m(32), sost='zhdyot')
-    h.shag(m(32), vladelcu=vl)
+    h.shag(m(32), vladelcu_vkl=True, vladelcu=vl)
     assert h.eps('oplata')[0]['sostoyanie'] == 'pogashen' and 'оплата прошла' in h.eps('oplata')[0]['pogashen_pochemu']
     _oplata(h, m(60))
-    h.shag(m(60), vladelcu=vl)
+    h.shag(m(60), vladelcu_vkl=True, vladelcu=vl)
     assert len(h.eps('oplata')) == 2 and len(otvety) == 2                                       # вернулась беда — новая строка
 
 
@@ -1636,9 +1636,9 @@ def test_оплата_не_доставлена_повторяется_а_в_т�
     otv = []
     plokho = lambda m, t: 'Telegram не принял'
     _oplata(h, m(1), okna=('рабочий 1',))
-    r = h.shag(m(1), vladelcu=plokho)
+    r = h.shag(m(1), vladelcu_vkl=True, vladelcu=plokho)
     assert h.eps('oplata')[0]['nedostavleno'] == 1 and r['oplata'] == 0
-    h.shag(m(4), vladelcu=lambda m_, t: otv.append(t) or '')
+    h.shag(m(4), vladelcu_vkl=True, vladelcu=lambda m_, t: otv.append(t) or '')
     assert len(otv) == 1 and h.eps('oplata')[0]['nedostavleno'] == 0                           # повтор через 2 мин доставил
     (tmp_path / 'ten').mkdir()
     h2 = H(tmp_path / 'ten')
@@ -1738,7 +1738,10 @@ def test_склейка_вид_плюс_объект_без_времени_см�
     h.snim(m(60), [('рабочий 2', '%6', 'pusto', 's2')])
     h.shag(m(60))
     assert len(h.eps('razdaj')) == 1 and len(h.sent) == 1                                      # то же окно, та же беда — один эпизод и одна строка, сколько бы ни менялось начало состояния
-    assert h.c.execute("SELECT poz FROM kursor WHERE imya='skleeno_2026-12-24'").fetchone()[0] >= 1     # склеенное считается за сутки
+    assert h.c.execute("SELECT poz FROM kursor WHERE imya='skleeno_2026-12-24'").fetchone()[0] == 1     # склеенное считается за сутки — СОБЫТИЯМИ: ещё проходы с тем же состоянием счёт не растят
+    h.shag(m(61))
+    h.shag(m(62))
+    assert h.c.execute("SELECT poz FROM kursor WHERE imya='skleeno_2026-12-24'").fetchone()[0] == 1
     with h.c:
         h.c.execute("UPDATE epizody SET sostoyanie='pogashen', pogashen_ts='x' WHERE vid='razdaj'")
     h.snim(m(90), [('рабочий 2', '%6', 'pusto', 's2')])
@@ -1822,3 +1825,40 @@ def test_живой_шаг_по_умолчанию_держит_нет_хода_
     assert h.sent == []
     c = R.otkryt(str(h.tmp / 'rabochie.sqlite'))
     assert c.execute("SELECT count(*) FROM epizody WHERE vid='bez_hoda' AND sostoyanie='otkryt'").fetchone()[0] == 1
+
+
+def test_оплата_без_слова_не_уходит_владельцу_а_идёт_обычной_строкой_директору(h):
+    otvety = []
+    _oplata(h, m(1))
+    r = h.shag(m(1), vladelcu=lambda m_, t: otvety.append(t) or '')                         # vkl, пункт budilnik_vladelcu не включён
+    assert otvety == [] and r['oplata'] == 0 and len(h.sent) == 1 and 'оплат' in h.sent[0]       # вне плана: владельцу кодом не шлём, директор услышит как всякий эпизод
+    h.shag(m(3), vladelcu=lambda m_, t: otvety.append(t) or '')
+    assert otvety == [] and len(h.sent) == 1                                                  # и не повторяется каждый проход
+
+
+def test_живой_шаг_отправка_владельцу_включается_только_пунктом_budilnik_vladelcu(h, tmp_path, monkeypatch):
+    import resheniya
+    otvety = []
+    _oplata(h, m(1))
+    h.c.close()
+    kw = dict(d=h.d, baza=str(h.tmp / 'rabochie.sqlite'), otpravit=h.otp, rezh='vkl', ten_log=h.ten, storozh=str(tmp_path / 'нет.jsonl'), vladelcu=lambda m_, t: otvety.append(t) or '')
+    E.shag_zhivoj(m(1), **kw)
+    assert otvety == [] and len(h.sent) == 1                                                  # по умолчанию (пункта нет в rezhimy.json) — выключено
+    monkeypatch.setattr(resheniya, 'rezhimy', lambda: {'budilnik_vladelcu': 'vkl'})
+    c = R.otkryt(str(h.tmp / 'rabochie.sqlite'))
+    with c:
+        c.execute("UPDATE epizody SET otpravok=0, nedostavleno=0 WHERE vid='oplata'")
+    c.close()
+    E.shag_zhivoj(m(3), **kw)
+    assert len(otvety) == 1                                                                   # включили словом — ушло владельцу
+
+
+def test_ХОД_моста_внесённый_задним_числом_зрелым_не_делает(h):
+    W = h.v_hod()
+    ev = lambda: ZZ.chitat(h.d)[0]  # noqa: E731
+    h.n += 1
+    ZZ.vypolnit('hod', dict(W, id=f'w{h.n}', tekst='шаг из hod.txt'), h.d, m(5), otkuda='most_hod', zapisano=m(60 * 30))          # строка двухдневной давности, записана только что
+    e = [x for x in ev() if x['cmd'] == 'hod'][0]
+    assert e['ts'] != e['zapisano'] and e['otkuda'] == 'most_hod'
+    assert not E.hod_zrelyj(ev(), m(60 * 30 + 60 * 23))                                           # от ЗАПИСИ прошло 23 ч
+    assert E.hod_zrelyj(ev(), m(60 * 30 + 60 * 25))                                               # 25 ч

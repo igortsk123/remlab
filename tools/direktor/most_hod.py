@@ -121,11 +121,11 @@ def projti(korni, dt, d, now, dni=2):
         nz = ZZ.nz_dlya(dt, zs['por'])
         try:
             if stat == 'NAZNACHENA':
-                p = ZZ.vypolnit('prinyal', dict(Z=z, nz=nz, poruchenie=zs['por'], otpechatok=zs['otp'][:12], kto=KTO, id=f'most-prinyal-{zs["por"]}'), d, t, otkuda='most_hod')
+                p = ZZ.vypolnit('prinyal', dict(Z=z, nz=nz, poruchenie=zs['por'], otpechatok=zs['otp'][:12], kto=KTO, id=f'most-prinyal-{zs["por"]}'), d, t, otkuda='most_hod', zapisano=now)
                 itog['prinyal'] += not p.get('povtor')
                 st = ZZ.svernut(ZZ.chitat(d)[0])
             idh = 'most-hod-' + ZZ.sha(f'{f}|{t.isoformat()}|{s}')[:16]
-            o = ZZ.vypolnit('hod', dict(Z=z, nz=nz, poruchenie=zs['por'], tekst=s[:ZZ.TEKST_MAKS - 5], kto=KTO, id=idh), d, t, otkuda='most_hod')
+            o = ZZ.vypolnit('hod', dict(Z=z, nz=nz, poruchenie=zs['por'], tekst=s[:ZZ.TEKST_MAKS - 5], kto=KTO, id=idh), d, t, otkuda='most_hod', zapisano=now)
             itog['povtor' if o.get('povtor') else 'hod'] += 1
         except ZZ.Otkaz as ex:
             itog['otkazy'].append(f'{z} {os.path.basename(os.path.dirname(f))}:{i}: {str(ex)[:120]}')

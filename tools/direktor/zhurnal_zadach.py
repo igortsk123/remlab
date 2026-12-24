@@ -393,7 +393,7 @@ def dopisat(p, stroka, fsync=True):
         os.close(fd)
 
 
-def vypolnit(cmd, a, d=None, now=None, otkuda=None):
+def vypolnit(cmd, a, d=None, now=None, otkuda=None, zapisano=None):
     """Одна команда: flock → полномочия → ID → --ver → переход → запись+fsync → (индекс). → ответ dict; Otkaz — отказ с кодом."""
     now = utc(now or datetime.now(timezone.utc))
     P = puti(d)
@@ -430,6 +430,8 @@ def vypolnit(cmd, a, d=None, now=None, otkuda=None):
         n = len(ev) + 1
         zs_ver = (zs['ver'] if zs else 0) + (1 if z and cmd not in ('ne_zadacha', 'smena_dt', 'nachat') else 0)
         ev_ = dict(n=n, id=a['id'], ch=ch, ts=iso(now), cmd=cmd, sobytie=IMENA[cmd], kto=a.get('kto') or '?', otkuda=otkuda or '', **e)
+        if zapisano is not None:                                    # событие внесено задним числом (мост hod.txt пишет ХОД со временем строки): когда оно записано на самом деле
+            ev_['zapisano'] = iso(utc(zapisano))
         if z:
             ev_['Z'] = z
             ev_['ver'] = zs_ver

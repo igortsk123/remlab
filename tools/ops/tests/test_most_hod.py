@@ -64,6 +64,7 @@ def test_папка_с_Z_и_3_строками_даёт_3_ХОД_а_первой
     assert [e['cmd'] for e in s.sob() if e['cmd'] in ('prinyal', 'hod')] == ['prinyal', 'hod', 'hod', 'hod']
     hods = s.sob('hod')
     assert [e['ts'][11:16] for e in hods] == ['11:00', '12:15', '13:40'] and all(e['kto'] == 'most-hod' for e in hods)     # время — строки, не прохода
+    assert all(e['zapisano'] > e['ts'] or e['zapisano'][:16] == e['ts'][:16] for e in hods) and len({e['zapisano'] for e in hods}) == 1       # время ЗАПИСИ — одно, прохода (по нему зреет «нет хода»)
     assert ZZ.sostoyanie(s.d)[0]['z']['Z1']['status'] == 'HOD'
 
 
