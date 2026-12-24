@@ -5,7 +5,7 @@
 // после lease_until. Чужому ничего не уходит: claim меняет токен и attempt (reclaim → старый удар отвергнут), исчерпанные —
 // отдельным UPDATE в failed/lease_lost (статус уже не running). claim берёт только attempt < max_attempts.
 
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { type TrialClaimedS1, type TrialFailIn, type TrialHeartbeatIn, type TrialKomnatyPravka } from "@/contracts/trial";
 import { db } from "@/lib/db";
 import { type Lane, laneFilter, laneOrder, lanePick } from "@/lib/partner-api/lane";
@@ -46,12 +46,22 @@ export async function touchWorkerSingle(id: string, instance: string, version?: 
   return r.length > 0;
 }
 
+type Ex = { execute: (q: SQL) => PromiseLike<unknown> };
+const exRows = async <T>(ex: Ex, q: SQL): Promise<T[]> => (await ex.execute(q)) as unknown as T[];
+
+/** Смена статуса и расчёт генерации партнёра — ОДНОЙ транзакцией при включённом API (приёмка a1, У1): иначе статус уже сменился, а расчёт
+ *  мог упасть или оборваться — резерв висел бы без возврата и без `plan.ready`. Сбой расчёта откатывает и смену статуса: задание остаётся
+ *  прежним, воркер повторит итог / следующий claim — истёкшую аренду. Выключено — без транзакции, ровно как на origin/main. */
+const settling = <T>(fn: (ex: Ex) => Promise<T>): Promise<T> => (partnerApiOn() ? db().transaction((tx) => fn(tx)) : fn(db()));
+
 /** Исчерпанные попытки с истёкшей арендой → failed/lease_lost (иначе висели бы «running» навсегда). */
 export async function exhaustExpired(): Promise<number> {
-  const r = await rows<{ id: string }>(sql`update trial_jobs set status = 'failed', error_code = 'lease_lost', ${terminalSet()}
-    where status = 'running' and lease_until < now() and attempt >= max_attempts returning id`);
-  if (r.length) await settleIfOn(db(), sql.join(r.map((x) => sql`${x.id}`), sql`, `));   // задание партнёра API — возврат резерва (наш сбой)
-  return r.length;
+  return settling(async (ex) => {
+    const r = await exRows<{ id: string }>(ex, sql`update trial_jobs set status = 'failed', error_code = 'lease_lost', ${terminalSet()}
+      where status = 'running' and lease_until < now() and attempt >= max_attempts returning id`);
+    if (r.length) await settleIfOn(ex, sql.join(r.map((x) => sql`${x.id}`), sql`, `));   // задание партнёра API — возврат резерва (наш сбой)
+    return r.length;
+  });
 }
 
 type ClaimRow = {
@@ -105,14 +115,15 @@ export async function heartbeat(h: TrialHeartbeatIn): Promise<{ leaseUntil: stri
 export async function acceptResult(
   f: { id: string; attempt: number; leaseToken: string; spentUsd?: number }, json: string, hash: string,
 ): Promise<"ok" | "again" | "lease_lost"> {
-  const done = await rows<{ id: string }>(sql`update trial_jobs set status = 'done', stage = 'done', stages = ${stagePush("done")},
-      result = ${json}::jsonb, result_hash = ${hash}, result_version = result_version + 1, error_code = null,
-      ${spentSet(f.spentUsd)}, ${terminalSet()}
-    where ${fence(f)} returning id`);
-  if (done.length) {
-    await settleIfOn(db(), sql`${f.id}`);   // задание партнёра API — списание резерва: планировка получилась (план partner-api-01 § «Как идёт»)
-    return "ok";
-  }
+  const done = await settling(async (ex) => {
+    const r = await exRows<{ id: string }>(ex, sql`update trial_jobs set status = 'done', stage = 'done', stages = ${stagePush("done")},
+        result = ${json}::jsonb, result_hash = ${hash}, result_version = result_version + 1, error_code = null,
+        ${spentSet(f.spentUsd)}, ${terminalSet()}
+      where ${fence(f)} returning id`);
+    if (r.length) await settleIfOn(ex, sql`${f.id}`);   // задание партнёра API — списание резерва: планировка получилась (план partner-api-01 § «Как идёт»)
+    return r.length > 0;
+  });
+  if (done) return "ok";
   const same = await rows<{ id: string }>(sql`select id from trial_jobs where id = ${f.id} and status = 'done'
     and attempt = ${f.attempt} and lease_token = ${f.leaseToken} and result_hash = ${hash}`);
   return same.length ? "again" : "lease_lost";

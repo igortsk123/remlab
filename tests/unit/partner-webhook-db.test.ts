@@ -324,4 +324,61 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
       if (prev === undefined) delete process.env.INTERNAL_API_TOKEN; else process.env.INTERNAL_API_TOKEN = prev;
     }
   });
+
+  it("У1: таймер сигналов рассчитывает повисший резерв (итог без расчёта — сбой или API был выкл) и ставит plan.*; повтор — ничего", async () => {
+    const prev = process.env.INTERNAL_API_TOKEN;
+    process.env.INTERNAL_API_TOKEN = "t-wh";
+    const call = async () => (await (await L.flush.POST(new Request("http://app/x", { method: "POST", headers: { "x-internal-token": "t-wh" } }))).json()) as Record<string, unknown>;
+    try {
+      const key = await partner("p-hang", 5);
+      const ok = await post(key, "hang-ok");
+      const bad = await post(key, "hang-bad");
+      // статус сменился, а расчёта нет — как если бы расчёт упал после смены статуса или задание кончилось при выключенном API
+      await pg`update trial_jobs set status = 'done', finished_at = now() where id = ${ok}`;
+      await pg`update trial_jobs set status = 'failed', error_code = 'pipeline_error', finished_at = now() where id = ${bad}`;
+      const led = async (id: string) => (await pg`select kind from partner_limit_ledger where job_id = ${id} order by id`).map((r) => r.kind);
+      expect([await led(ok), await led(bad)]).toEqual([["reserve"], ["reserve"]]);
+      const on = await call();
+      expect(on.partnerSettled).toBe(2);
+      expect([await led(ok), await led(bad)]).toEqual([["reserve", "charge"], ["reserve", "refund"]]);
+      expect((await outbox()).filter((r) => r.job_id).map((r) => [r.job_id, r.type, r.status])).toEqual(
+        expect.arrayContaining([[ok, "plan.ready", "no_url"], [bad, "plan.failed", "no_url"]]));   // поставлены и тем же ходом таймера взяты в отправку (адреса нет)
+      expect(on.partner).toMatchObject({ noUrl: 2 });
+      expect((await call()).partnerSettled).toBe(0);
+      expect((await pg`select count(*)::int as n from partner_limit_ledger where kind in ('charge', 'refund')`)[0]!.n).toBe(2);
+    } finally {
+      if (prev === undefined) delete process.env.INTERNAL_API_TOKEN; else process.env.INTERNAL_API_TOKEN = prev;
+    }
+  });
+
+  it("У1: расчёт — той же транзакцией, что смена статуса: сбой расчёта откатывает и итог, и «попытки кончились»; повтор проходит", async () => {
+    const key = await partner("p-tx", 5);
+    const a = await post(key, "tx-done");
+    const b = await post(key, "tx-lost");
+    await pg.unsafe(`create or replace function papi_u1_boom() returns trigger language plpgsql as $$
+      begin if new.kind in ('charge', 'refund') then raise exception 'u1 boom'; end if; return new; end $$`);
+    await pg.unsafe("create trigger papi_u1_boom before insert on partner_limit_ledger for each row execute function papi_u1_boom()");
+    const st = async (id: string) => (await pg`select status from trial_jobs where id = ${id}`)[0]!.status;
+    try {
+      const c = await take(a);
+      const f = { id: c.id, attempt: c.attempt, leaseToken: c.leaseToken };
+      await expect(L.repo.acceptResult(f, JSON.stringify({ version: 1 }), "e".repeat(64))).rejects.toThrow();
+      expect(await st(a)).toBe("running");                                                   // итог не записан: воркер повторит
+      const d = await take(b);
+      await pg`update trial_jobs set lease_until = now() - interval '1 second', max_attempts = attempt where id = ${d.id}`;
+      await expect(L.repo.exhaustExpired()).rejects.toThrow();
+      expect(await st(b)).toBe("running");
+      expect((await pg`select count(*)::int as n from partner_limit_ledger where kind in ('charge', 'refund')`)[0]!.n).toBe(0);
+      await pg.unsafe("drop trigger papi_u1_boom on partner_limit_ledger");
+      expect(await L.repo.acceptResult(f, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+      expect(await L.repo.exhaustExpired()).toBe(1);
+      expect([await st(a), await st(b)]).toEqual(["done", "failed"]);
+      const kinds = async (id: string) => (await pg`select kind from partner_limit_ledger where job_id = ${id} order by id`).map((r) => r.kind);
+      expect([await kinds(a), await kinds(b)]).toEqual([["reserve", "charge"], ["reserve", "refund"]]);
+      expect((await outbox()).filter((r) => r.job_id).map((r) => r.type).sort()).toEqual(["plan.failed", "plan.ready"]);
+    } finally {
+      await pg.unsafe("drop trigger if exists papi_u1_boom on partner_limit_ledger");
+      await pg.unsafe("drop function if exists papi_u1_boom()");
+    }
+  });
 });

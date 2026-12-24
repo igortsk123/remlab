@@ -82,10 +82,14 @@ export async function topup(partnerId: string, kind: "test" | "paid", qty: numbe
   return (await rows<{ n: number }>(BALANCE(partnerId)))[0]!.n;
 }
 
-/** Сверка: все завершённые задания партнёров без расчёта — рассчитать (страховка на случай, если расчёт при смене статуса не дошёл). */
+/** Сверка: все завершённые задания партнёров без расчёта — рассчитать (страховка на случай, если расчёт при смене статуса не дошёл,
+ *  и для заданий, кончившихся, пока API был выключен). Зовёт таймер сигналов раз в минуту при включённом API
+ *  (`app/api/internal/signals/flush`, приёмка a1 У1). Расчёт и сообщения итога — одной транзакцией: расчёт без `plan.*` не остаётся. */
 export async function settleAll(): Promise<number> {
-  const r = await rows<{ job_id: string }>(sql`${settleSql(sql`select r.job_id from partner_limit_ledger r where r.kind = 'reserve'
-    and not exists (select 1 from partner_limit_ledger s where s.job_id = r.job_id and s.kind in ('charge', 'refund'))`)} returning job_id`);
-  if (r.length) await db().execute(planEventsSql(sql.join(r.map((x) => sql`${x.job_id}`), sql`, `)));   // сообщения итога — как при смене статуса
-  return r.length;
+  return db().transaction(async (tx) => {
+    const r = await q<{ job_id: string }>(tx, sql`${settleSql(sql`select r.job_id from partner_limit_ledger r where r.kind = 'reserve'
+      and not exists (select 1 from partner_limit_ledger s where s.job_id = r.job_id and s.kind in ('charge', 'refund'))`)} returning job_id`);
+    if (r.length) await tx.execute(planEventsSql(sql.join(r.map((x) => sql`${x.job_id}`), sql`, `)));   // сообщения итога — как при смене статуса
+    return r.length;
+  });
 }
