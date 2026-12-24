@@ -12,11 +12,11 @@
 
 | Файл | topic | Когда читать (scope) | Tier 2 | updated |
 |------|-------|----------------------|--------|---------|
-| `access-and-integrations.md` | access-and-integrations | Интеграции, доступы | `../domain/integrations.md` | 2026-12-22 |
+| `access-and-integrations.md` | access-and-integrations | Интеграции, доступы | `../domain/integrations.md` | 2026-12-24 |
 | `agent-trial.md` | agent-trial | Проба агента (UK) — воркер, стадии, тур /try | `../plans/MASTER-agent-trial.md` | 2026-12-11 |
 | `apartment-configurator.md` | apartment-configurator | 3D-конфигуратор квартиры | `../domain/flat3d-configurator.md` | 2026-12-10 |
 | `architecture.md` | architecture | Стек, модули, деплой | `../../docs/tech-spec-ts-stack.md` | 2026-12-18 |
-| `catalog.md` | catalog | Каталог — фиды, свежесть, сторожа | `../domain/catalog-enrichment.md` | 2026-12-14 |
+| `catalog.md` | catalog | Каталог — фиды, свежесть, сторожа | `../domain/catalog-enrichment.md` | 2026-12-24 |
 | `data-model.md` | data-model | Схема БД, миграции, pgvector | `../../docs/tech-spec-ts-stack.md` | 2026-12-02 |
 | `demo-planner.md` | demo-planner | Демо для партнёра | `../domain/demo-planner-ui.md` | 2026-12-15 |
 | `demo-scenarios.md` | demo-scenarios | Сценарии /demo | `../domain/demo-scenario-map.md` | 2026-12-08 |

@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-22",
+ "generated": "2026-12-24",
  "paragraphs": [
   {
    "line": 36,
@@ -64,7 +64,7 @@
    "plans": [
     {
      "slug": "serye-korobki-01",
-     "status": "in_progress"
+     "status": "partial"
     }
    ],
    "verdict": "ok"
@@ -111,7 +111,7 @@
    "plans": [
     {
      "slug": "etazhi-sotnya-noch-01",
-     "status": "in_progress"
+     "status": "partial"
     }
    ],
    "verdict": "ok"
@@ -252,7 +252,7 @@
    "plans": [
     {
      "slug": "serye-korobki-01",
-     "status": "in_progress"
+     "status": "partial"
     }
    ],
    "verdict": "ok"

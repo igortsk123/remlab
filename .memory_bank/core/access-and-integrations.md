@@ -3,12 +3,12 @@ tier: 1
 topic: access-and-integrations
 scope: Интеграции, доступы
 tier2: "../domain/integrations.md"
-updated: 2026-12-22
+updated: 2026-12-24
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-17
+last_verified: 2026-12-24
 review_after: 2027-01-09
 ---
 
@@ -36,6 +36,6 @@ review_after: 2027-01-09
 - **Clore.ai**, **RunPod**, **GitHub CI** (ключ Actions до ≈17.02.2027), мост мешей, divan.ru MCP — Tier 2.
 - **Гдеслон (03.09):** фиды первичны, API — комиссия; связь по `article` (id округлён) — ADR-0171.
 - **Telegram `@remlabservice_bot`:** токен в `tools/scout/.env.alert` (+ сторож каталога на сервере); клиентский бот, UptimeRobot — Tier 2.
-- **Hetzner API, бот выкладки, DNS (21.12, ADR-0571)** — ключи на common, DNS у владельца → Tier 2 § Прод.
+- **Hetzner API, бот выкладки, DNS (21.12, ADR-0571)** — ключи на common → Tier 2 § Прод. DNS с 23.12 — Taucloud; запись русского имени — только через замок `tools/ops/rf_whitelist.py zapis` → Tier 2 § Taucloud.
 - **Azure, стенд Z101, GitHub (22.12, ADR-0575…0577)** — Tier 2.
 - **Tectly** — не покупать; **etagi.com** — Tier 2.

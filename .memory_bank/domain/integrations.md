@@ -3,7 +3,7 @@ tier: 2
 topic: integrations-details
 scope: Детали внешних интеграций — эндпоинты, форматы запросов/ответов, env-переменные, конфиги, цены
 tier1: ../core/access-and-integrations.md
-updated: 2026-12-22
+updated: 2026-12-24
 importance: high
 source: manual
 status: working
@@ -511,3 +511,5 @@ base 2833 против 85 у `gpt-4o`, то есть в долларах как 
 ## Taucloud и доступ из РФ (23.12)
 - Оба домена (remont-lab.online, rem-lab.online) с 23.12 на NS Taucloud. Адрес посетителя за узлом — выключатель `TAUCLOUD_REAL_IP` (по умолчанию выкл; в main 817f60259/e7ff1ecbe/f68366391), скрипт `tools/ops/taucloud.py` (только чтение). `ruapi.rem-lab.online → 193.187.96.6` — явное исключение замка DNS `rf_whitelist.py` (партнёрам не выдавать, пока не проверены дороги).
 - Причина отказов из РФ (друг владельца, TG 4853–4885): не белые списки, а ТСПУ — 4-я TLS-сессия к одному SNI за 60 с и большой ClientHello iOS 26; лечат HTTP/2 (одно соединение) и MTU около 900. Ветка rf-try-kartochka — карточка «страница не открылась» и одно соединение h2.
+- **Замок DNS русского входа** (`tools/ops/rf_whitelist.py`, T-20261223-rf-dostup, в main с 24.12): перед ЛЮБОЙ записью A русского имени — `rf_whitelist.py zapis ИМЯ IP` (0 — можно, 2 — отказ, 3 — сбой). Адрес должен входить в белый список мобильного интернета РФ (`hxehex/russia-mobile-internet-whitelist`, `obnovit` раз в сутки, папка `~/.local/state/rf-whitelist`); отказ, если список старше 36 ч, пуст, адрес не публичный или сеть шире /8 (IPv6 /16). Исключения — только строкой `ISKLYUCHENIYA` по слову директора (тест сверяет таблицу целиком). Сторож `tools/ops/tests/test_dns_zapis_zamok_storozh.py`: код записи DNS в `tools/` без вызова замка — красный. Список — подсказка, не правда (secrep.ru работает и вне списка).
+- Проба «домены на Taucloud и сайт отвечает» — `tools/ops/taucloud_proba.py` (только чтение: `dig NS` через 1.1.1.1 и 77.88.8.8 + `curl -sI`; 0 — всё переключилось).

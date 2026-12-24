@@ -611,3 +611,5 @@ date	doc	reason	claims	mismatch	fixed	note
 2026-12-17	.memory_bank/core/access-and-integrations.md	rotation	24	0	0	уточнён путь разбора fal locked
 2026-12-18	core/architecture.md	rotation	50	4	4	
 2026-12-21	core/bedroom.md	rotation	33	0	0	
+2026-12-24	core/catalog.md	rotation	27	2	2	
+2026-12-24	core/access-and-integrations.md	code	14	0	0	

@@ -3,12 +3,12 @@ tier: 1
 topic: catalog
 scope: Каталог — фиды, свежесть, сторожа
 tier2: "../domain/catalog-enrichment.md"
-updated: 2026-12-14
+updated: 2026-12-24
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-09
+last_verified: 2026-12-24
 review_after: 2027-01-09
 ---
 
@@ -27,9 +27,9 @@ API (`catalog_api_sync.py`, ежедневно, ADR-0239) — `charge`, пуст
 **hoff — фид не Гдеслона** (14.12): только Москва, наличие по фиду, адрес фида с ключом — лишь в `.env` (`HOFF_FEED_URL`); Tier 2 § «14.12».
 
 **Дельта (`load3.py:HASH_VERSION` = 10; смена правил `dim_resolver` — подъём, сторож `RULES_FINGERPRINT`):** text/geometry/image/attrs → `stale`
-(commercial и image_hd — счётчики), смена контракта → baseline. Исчез → `missing`; 3 прогона подряд (`missing_runs`) → `archived`.
+(commercial и image_hd — счётчики), смена контракта → baseline. Исчез → `missing`; 3 дня подряд (`missing_runs`, второй прогон за день пропуск не добавляет) → `archived`.
 Порог «< 70 %» — по магазину против последнего успеха (`catalog_import_runs`).
-Карантин фидов — `feed_guard.py`; обогащение — `enrich.py --vision` ежедневно (Tier 2).
+Карантин фидов — `feed_guard.py`; обогащение — `enrich.py --vision` ежедневно, если нет `tools/scout/openai.off` (Tier 2).
 
 **Мёртвые фото** — `tools/scout/page_photo.py`, `tools/scout/photo_proof.py`; Tier 2 § «10.12».
 
