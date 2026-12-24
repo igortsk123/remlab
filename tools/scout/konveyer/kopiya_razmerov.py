@@ -127,7 +127,7 @@ def psql(sql: str, tuples: bool = True) -> str:
     return p.stdout
 
 
-def dopisat(nov: dict, adresa: dict, osnovaniya: dict, kto: str, tab: str = TABLICA) -> int:
+def dopisat(nov: dict, adresa: dict, osnovaniya: dict, kto: str, tab: str = TABLICA, kogda: str = KOGDA) -> int:
     """Дописать ещё размеры в УЖЕ СДЕЛАННУЮ копию (директор ❓76): копия есть, у этих строк `bylo` пуст (ещё не писали), живая `products` по этим строкам не меняется. → число записанных строк."""
     if not psql(f"select to_regclass('public.{tab}')").strip():
         raise SystemExit('копии нет: ' + tab)
@@ -137,7 +137,7 @@ def dopisat(nov: dict, adresa: dict, osnovaniya: dict, kto: str, tab: str = TABL
     if int(psql(f"select count(*) from {tab} where shop_mid||'_'||external_id in ({ids}) and bylo is null").strip()) != len(nov):
         raise SystemExit('не у всех строк bylo пуст или строк нет в копии')
     do = psql(sql_ch).strip()
-    psql('begin;\n' + '\n'.join(sql_zapisi(nov, adresa, tab, KOGDA, osnovaniya, kto)) + '\ncommit;', tuples=False)
+    psql('begin;\n' + '\n'.join(sql_zapisi(nov, adresa, tab, kogda, osnovaniya, kto)) + '\ncommit;', tuples=False)
     if psql(sql_ch).strip() != do:
         raise SystemExit('ЖИВАЯ products изменилась!')
     return int(psql(f"select count(*) from {tab} where shop_mid||'_'||external_id in ({ids}) and bylo is not null and stalo_kogda like {q('%' + kto)}").strip())

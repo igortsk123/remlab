@@ -39,6 +39,8 @@ def test_sosednij_cvet_i_bylo_ne_zatiraetsya():
     assert all(ev[a]['basis'] == 'по соседнему цвету' and ev[a]['url'] == sosed and ev[a]['source'] == 'page' for a in 'wdh')
     assert s.endswith("where shop_mid||'_'||external_id = '114667_9' and bylo is null;") and "'2026-12-23 директор ❓76'" in s
     assert json.loads(K.sql_zapisi(nov, {})[0].split("|| '")[1].split("'::jsonb")[0])['w']['basis'] == 'card-gabarity'     # по умолчанию — своя карточка
+    s2 = K.sql_zapisi(nov, {}, kogda='2026-12-24', osnovaniya={'114667_9': 'сайт производителя'})[0]                      # дата и основание — параметры (сайт производителя, 24.12)
+    assert "'2026-12-24 директор ❓71'" in s2 and '"checked": "2026-12-24"' in s2 and 'сайт производителя' in s2
 
 
 def test_sql_vida_dvojnik_na_kopii():
