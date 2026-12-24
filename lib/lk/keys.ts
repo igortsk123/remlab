@@ -3,14 +3,15 @@
 
 import { sql } from "drizzle-orm";
 import { iso, rows } from "@/lib/trial/sql";
-import { API_SCOPE, newApiKey } from "@/lib/partner-api/keys";
+import { API_SCOPE, hintOf, newApiKey } from "@/lib/partner-api/keys";
 import { setWebhook, urlAllowed } from "@/lib/partner-api/webhook";
-import { KEY_MAX } from "@/lib/lk/keys-view";
+import { KEY_DEFAULT_LABEL, KEY_MAX } from "@/lib/lk/keys-view";
 
-export type KeyItem = { id: string; label: string; createdAt: string; active: boolean };
+/** `label` — null, если название не вводили (экран назовёт «Ключ от 24.12, 19:32»); `hint` — «rl_test_vh8V…W1BU» (у старых ключей null). */
+export type KeyItem = { id: string; label: string | null; hint: string | null; createdAt: string; active: boolean };
 export type KeysData = {
   keys: KeyItem[];
-  webhook: { url: string | null; hasSecret: boolean; /** До какого часа ещё подписывает прежний секрет после смены (ISO), иначе null. */ prevUntil: string | null };
+  webhook: { url: string | null; hasSecret: boolean; /** Начало и конец секрета («whsec_U3uq…2WFm»), когда выдан (ISO); у секретов, выданных раньше, null. */ secretHint: string | null; secretAt: string | null; /** До какого часа ещё подписывает прежний секрет после смены (ISO), иначе null. */ prevUntil: string | null };
 };
 
 /** Номер ключа для кнопки «Отозвать»: начало хеша (сам хеш наружу не отдаём). */
@@ -18,17 +19,17 @@ export const keyId = (hash: string): string => hash.slice(0, 16);
 export const validKeyId = (id: string): boolean => /^[0-9a-f]{16}$/.test(id);
 
 export async function lkKeys(partnerId: string): Promise<KeysData | null> {
-  const [p] = await rows<{ url: string | null; has_secret: boolean; prev_until: string | null }>(sql`
-    select webhook_url as url, webhook_secret_enc is not null as has_secret,
+  const [p] = await rows<{ url: string | null; has_secret: boolean; hint: string | null; at: string | null; prev_until: string | null }>(sql`
+    select webhook_url as url, webhook_secret_enc is not null as has_secret, webhook_secret_hint as hint, ${iso(sql`webhook_secret_at`)} as at,
       case when webhook_secret_prev_until > now() then ${iso(sql`webhook_secret_prev_until`)} end as prev_until
     from partners where id = ${partnerId}`);
   if (!p) return null;
-  const ks = await rows<{ key_hash: string; label: string | null; active: boolean; created_at: string }>(sql`
-    select key_hash, label, active, ${iso(sql`created_at`)} as created_at from partner_keys
-    where partner_id = ${partnerId} and ${API_SCOPE} = any(scopes) order by created_at desc, key_hash limit 50`);
+  const ks = await rows<{ key_hash: string; label: string | null; hint: string | null; active: boolean; created_at: string }>(sql`
+    select key_hash, label, hint, active, ${iso(sql`created_at`)} as created_at from partner_keys
+    where partner_id = ${partnerId} and ${API_SCOPE} = any(scopes) order by active desc, created_at desc, key_hash limit 50`);
   return {
-    keys: ks.map((k) => ({ id: keyId(k.key_hash), label: k.label ?? "Ключ сайта", createdAt: k.created_at, active: k.active })),
-    webhook: { url: p.url, hasSecret: p.has_secret, prevUntil: p.prev_until },
+    keys: ks.map((k) => ({ id: keyId(k.key_hash), label: k.label && k.label !== KEY_DEFAULT_LABEL ? k.label : null, hint: k.hint, createdAt: k.created_at, active: k.active })),
+    webhook: { url: p.url, hasSecret: p.has_secret, secretHint: p.has_secret ? p.hint : null, secretAt: p.has_secret ? p.at : null, prevUntil: p.prev_until },
   };
 }
 
@@ -40,7 +41,7 @@ export async function createKey(partnerId: string, label: string): Promise<{ ok:
   if (!p) return { ok: false, error: "not_found" };
   if (p.n >= KEY_MAX) return { ok: false, error: "too_many" };
   const { key, hash } = newApiKey(p.mode === "live" ? "live" : "test");
-  await rows(sql`insert into partner_keys (key_hash, partner_id, label, scopes) values (${hash}, ${partnerId}, ${label}, array[${API_SCOPE}]::text[]) returning 1`);
+  await rows(sql`insert into partner_keys (key_hash, partner_id, label, hint, scopes) values (${hash}, ${partnerId}, ${label}, ${hintOf(key, 12)}, array[${API_SCOPE}]::text[]) returning 1`);
   return { ok: true, key };
 }
 

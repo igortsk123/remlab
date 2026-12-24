@@ -13,6 +13,7 @@ import { request } from "node:https";
 import net from "node:net";
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { hintOf } from "@/lib/partner-api/keys";
 import { open, seal } from "@/lib/partner-api/secret-box";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { rows } from "@/lib/trial/sql";
@@ -169,7 +170,7 @@ export async function setWebhook(
   } catch {
     return { ok: false, error: "no_server_key" };
   }
-  const r = await rows<{ id: string }>(sql`update partners set webhook_url = ${url}, webhook_secret_enc = ${enc},
+  const r = await rows<{ id: string }>(sql`update partners set webhook_url = ${url}, webhook_secret_enc = ${enc}, webhook_secret_hint = ${hintOf(secret, 10)}, webhook_secret_at = now(),
       webhook_secret_prev_enc = webhook_secret_enc, webhook_secret_prev_until = case when webhook_secret_enc is null then null else now() + interval '24 hours' end
     where id = ${partnerId} returning id`);
   return r.length ? { ok: true, secret } : { ok: false, error: "not_found" };

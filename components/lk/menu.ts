@@ -10,7 +10,7 @@ export type MenuSection = { title?: string; items: MenuItem[] };
 
 export const LK_ITEMS: MenuItem[] = [
   { href: "/lk/zadaniya", label: "Задания", icon: List },
-  { href: "/lk/klyuchi", label: "Секрет подписи", icon: Key01 },
+  { href: "/lk/klyuchi", label: "Ключи и секрет", icon: Key01 },
   { href: "/lk/limit", label: "Лимит", icon: Speedometer02 },
 ];
 

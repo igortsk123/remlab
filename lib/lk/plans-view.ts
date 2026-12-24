@@ -85,5 +85,7 @@ const hm = new Intl.DateTimeFormat("ru-RU", { timeZone: MSK, hour: "2-digit", mi
 
 /** «23.12, 14:20» — по Москве. */
 export const fmtCreated = (iso: string): string => `${dm.format(new Date(iso))}, ${hm.format(new Date(iso))}`;
+/** «24.12.2026, 19:32» — по Москве. */
+export const fmtStamp = (iso: string): string => `${full.format(new Date(iso))}, ${hm.format(new Date(iso))}`;
 /** «22.01.2027» — по Москве. */
 export const fmtDate = (iso: string): string => full.format(new Date(iso));

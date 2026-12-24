@@ -1,7 +1,7 @@
 "use client";
 
 // Окна экрана «Секрет подписи» (макет, кадры 3, 3б): «Новый ключ» (название), «Показ один раз» (ключ или секрет) и «Отозвать ключ».
-// Окна с полем и окно с показом секрета не закрываются кликом мимо — набранное и секрет нельзя потерять случайно.
+// Окна с полем и окно с показом секрета не закрываются кликом мимо; показ ключа и секрета не закрывается и клавишей Esc — закрывает только «Готово» (иначе ключ потерян навсегда).
 
 import { useEffect, useState } from "react";
 import { AlertTriangle, XClose } from "@untitledui/icons";
@@ -12,7 +12,7 @@ import { KEY_LABEL_MAX, KEY_MAX, cleanKeyLabel } from "@/lib/lk/keys-view";
 
 export const KEY_ERRORS: Record<string, string> = {
   bad_label: `Название — любой текст до ${KEY_LABEL_MAX} знаков, без переносов и знаков < >.`,
-  bad_url: "Адрес не подошёл: нужен https и открытый в интернете сайт (не внутренняя сеть).",
+  bad_url: "До этого адреса не достучаться из интернета — это внутренняя сеть. Нужен открытый адрес вашего сервера.",
   too_many: `Действующих ключей уже ${KEY_MAX}. Отзовите ненужный и создайте новый.`,
   no_url: "Сначала сохраните адрес для сообщений.",
   rate: "Слишком много действий подряд. Подождите несколько минут.",
@@ -50,7 +50,7 @@ export function ShownDialog({ shown, onClose }: { shown: Shown | null; onClose: 
   useEffect(() => setCopied(false), [shown]);
   const isKey = shown?.kind === "key";
   return (
-    <ModalOverlay isOpen={shown !== null} isDismissable={false} onOpenChange={(o) => !o && onClose()}>
+    <ModalOverlay isOpen={shown !== null} isDismissable={false} isKeyboardDismissDisabled onOpenChange={(o) => !o && onClose()}>
       <Modal className="max-w-[520px]">
         <Dialog aria-label={isKey ? "Ключ создан" : "Секрет подписи"}>
           {shown && (
@@ -176,5 +176,30 @@ function RevokeForm({ target, onClose, onDone }: { target: { id: string; label: 
         <Button type="button" size="md" color="primary-destructive" onPress={() => void go()} isLoading={saving} className="w-full sm:w-auto">Отозвать ключ</Button>
       </div>
     </div>
+  );
+}
+
+/** Подтверждение смены секрета: случайное нажатие запускает отсчёт — через 24 часа сайт перестанет принимать наши сообщения, если не заменить секрет. */
+export function RotateSecretDialog({ until, onClose, onConfirm }: { until: string | null; onClose: () => void; onConfirm: () => void }) {
+  return (
+    <ModalOverlay isOpen={until !== null} isDismissable={false} onOpenChange={(o) => !o && onClose()}>
+      <Modal className="max-w-[480px]">
+        <Dialog aria-label="Сменить секрет подписи">
+          {until && (
+            <div className="flex flex-col gap-4 p-5 sm:p-6">
+              <div className="flex items-start justify-between gap-4">
+                <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Сменить секрет подписи?</div>
+                <Close onClick={onClose} />
+              </div>
+              <p className="text-sm text-tertiary">Выдадим новый. Прежний будет работать ещё 24 часа — до {until} (по Москве); за это время поставьте новый на сайт.</p>
+              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Отмена</Button>
+                <Button type="button" size="md" color="primary" onPress={onConfirm} className="w-full sm:w-auto">Сменить секрет</Button>
+              </div>
+            </div>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
   );
 }

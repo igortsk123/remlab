@@ -36,7 +36,7 @@ const revoke = (cookie: string | null, id: string) =>
 const putUrl = (cookie: string | null, url: unknown) => L.hook.PUT(new Request("https://x.test/api/lk/webhook", { method: "PUT", headers: hdr(cookie), body: JSON.stringify({ url }) }));
 const rotate = (cookie: string | null) => L.hook.POST(new Request("https://x.test/api/lk/webhook", { method: "POST", headers: hdr(cookie), body: "{}" }));
 
-type Data = { keys: { id: string; label: string; createdAt: string; active: boolean }[]; webhook: { url: string | null; hasSecret: boolean; prevUntil: string | null } };
+type Data = { keys: { id: string; label: string | null; hint: string | null; createdAt: string; active: boolean }[]; webhook: { url: string | null; hasSecret: boolean; secretHint: string | null; secretAt: string | null; prevUntil: string | null } };
 const data = async (cookie: string): Promise<Data> => (await list(cookie)).json() as Promise<Data>;
 
 async function make(name: string, mode = "test"): Promise<{ id: string; cookie: string }> {
@@ -108,7 +108,35 @@ describe.skipIf(!URL)("кабинет партнёра: секрет подпи�
     expect((await L.api.partnerByApiKey(key))?.partnerId).toBe(a.id);
     const t = await make("Т", "test");
     expect(((await (await create(t.cookie, {})).json()) as { key: string }).key).toMatch(/^rl_test_/);
-    expect((await data(t.cookie)).keys[0]!.label).toBe("Ключ сайта");
+    expect((await data(t.cookie)).keys[0]!.label).toBeNull();   // без названия: экран назовёт «Ключ от 24.12, 19:32»
+  });
+
+
+  it("список: у ключа видны начало и конец (середины нет нигде), действующие сверху, отозванные ниже; у секрета — подсказка и время выдачи, после смены — новая", async () => {
+    const a = await make("А", "live");
+    const k1 = ((await (await create(a.cookie, { label: "первый" })).json()) as { key: string }).key;
+    const k2 = ((await (await create(a.cookie, {})).json()) as { key: string }).key;
+    const d0 = await data(a.cookie);
+    const first = d0.keys.find((k) => k.label === "первый")!;
+    expect(first.hint).toBe(`${k1.slice(0, 12)}…${k1.slice(-4)}`);
+    expect(d0.keys.find((k) => k.label === null)!.hint).toBe(`${k2.slice(0, 12)}…${k2.slice(-4)}`);   // без названия — null: экран назовёт по дате
+    expect((await pg`select hint from partner_keys where partner_id = ${a.id} and key_hash = ${L.api.apiKeyHash(k1)}`)[0]!.hint).not.toContain(k1.slice(12, -4));
+    expect((await revoke(a.cookie, first.id)).status).toBe(200);
+    const d1 = await data(a.cookie);
+    expect(d1.keys.map((k) => k.active)).toEqual([true, false]);
+    expect(d1.keys[1]!.label).toBe("первый");
+    const txt = JSON.stringify(d1);
+    expect(txt).not.toContain(k1);
+    expect(txt).not.toContain(k2);
+
+    expect(d1.webhook).toMatchObject({ secretHint: null, secretAt: null });
+    const s1 = ((await (await putUrl(a.cookie, "https://example.com/remlab/webhook")).json()) as { secret: string }).secret;
+    const d2 = await data(a.cookie);
+    expect(d2.webhook.secretHint).toBe(`${s1.slice(0, 10)}…${s1.slice(-4)}`);
+    expect(Math.abs(Date.now() - Date.parse(d2.webhook.secretAt!))).toBeLessThan(60_000);
+    expect(JSON.stringify(d2)).not.toContain(s1);
+    const s2 = ((await (await rotate(a.cookie)).json()) as { secret: string }).secret;
+    expect((await data(a.cookie)).webhook.secretHint).toBe(`${s2.slice(0, 10)}…${s2.slice(-4)}`);
   });
 
   it("кривое название — 400 и ничего не создано; больше десяти действующих — 409; отзыв освобождает место", async () => {

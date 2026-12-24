@@ -13,6 +13,9 @@ export type ApiPartner = { partnerId: string; mode: "test" | "live"; speed: "onl
 
 export const apiKeyHash = (key: string): string => createHash("sha256").update(key).digest("hex");
 
+/** Как узнать ключ или секрет в списке, не раскрывая его: начало и конец («rl_test_vh8V…W1BU»); середины не храним. */
+export const hintOf = (secret: string, head: number): string => `${secret.slice(0, head)}…${secret.slice(-4)}`;
+
 /** Новый ключ: сам ключ (отдать один раз) и его хеш (в базу). */
 export function newApiKey(kind: "live" | "test", gen: (n: number) => Buffer = randomBytes): { key: string; hash: string } {
   const key = `rl_${kind}_${gen(32).toString("base64url")}`;
