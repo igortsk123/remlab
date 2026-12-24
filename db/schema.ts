@@ -722,6 +722,8 @@ export const trialJobs = pgTable(
     bundleHash: text("bundle_hash"),
     // «Обустроить» (`db/init/024-trial-rebuilds.sql`): sha256 ключа правки агента и накопленные комнаты, снятые с проверки размера
     editKeyHash: text("edit_key_hash"),
+    // ключ правки зашифрованным для админа (`db/init/070-trial-admin-klyuchi.sql`, `lib/trial/key-box.ts`); null — секрета нет или задание старое
+    editKeyEnc: text("edit_key_enc"),
     // кем поставлено (`db/init/063-trial-by-machine.sql`): true — наша машина по ключу, false — человек
     byMachine: boolean("by_machine").notNull().default(false),
     releasedRooms: jsonb("released_rooms").$type<string[]>().notNull().default([]),
@@ -754,6 +756,21 @@ export const trialJobs = pgTable(
     index("trial_jobs_result_expires_idx").on(t.resultExpiresAt),
     index("trial_jobs_created_idx").on(t.createdAt),
   ],
+);
+
+// Журнал доступа /try для админа (`db/init/070-trial-admin-klyuchi.sql`, `lib/trial/access-log.ts`): загрузка и подтверждение — при
+// TRIAL_ACCESS_LOG=1, просмотр ссылки агента админом — всегда; 365 дней (уборка), без внешнего ключа — живёт дольше задания.
+export const trialAccessLog = pgTable(
+  "trial_access_log",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    jobId: text("job_id").notNull(),
+    event: text("event").notNull(),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("trial_access_log_job_idx").on(t.jobId, t.at), index("trial_access_log_at_idx").on(t.at)],
 );
 
 // «Жив ли воркер»: last_seen — на каждом опросе claim (и когда воркер сам себя притормозил).

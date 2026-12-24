@@ -8,6 +8,7 @@ import path from "node:path";
 import { sql, type SQL } from "drizzle-orm";
 import type { db } from "@/lib/db";
 import { TRIAL_STALE_HOURS, TRIAL_TOMBSTONE_DAYS, trialDir, trialFileHours, trialKeepSourceForTour, trialResultDays } from "@/lib/trial/config";
+import { accessLogDays } from "@/lib/trial/access-log";
 import { removeBundles } from "@/lib/trial/bundle";
 import { settleIfOn } from "@/lib/partner-api/settle";
 import { notWaiting, terminalSet } from "@/lib/trial/sql";
@@ -99,7 +100,8 @@ export async function trialRetention(tx: Tx, now: Date, env = process.env, rm: t
   if (stale.length) await settleIfOn(tx, sql.join(stale.map((r) => sql`${r.id}`), sql`, `));   // задание партнёра API — возврат резерва
   const f = await files(tx, now, dir, rm, trialKeepSourceForTour(env));
   const results = await q<{ id: string }>(tx, sql`update trial_jobs set status = 'expired', result = null, result_hash = null,
-      listing_text = null, preview_path = null, uluchsh_path = null, zadaniya = null, input_hash = null, error_detail = null, lease_token = null, bundle_version = 0, bundle_hash = null
+      listing_text = null, preview_path = null, uluchsh_path = null, zadaniya = null, input_hash = null, error_detail = null, lease_token = null, bundle_version = 0, bundle_hash = null,
+      edit_key_enc = null
     where status in ('done', 'failed', 'cancelled') and input_path is null and result_expires_at < ${now.toISOString()} returning id`);
   // текст агента «размеры своими словами» (Р2-текст) не переживает результат, даже если пересборка так и не дошла до воркера
   await tx.execute(sql`update trial_rebuilds r set listing_text = null from trial_jobs j
@@ -121,12 +123,16 @@ export async function trialRetention(tx: Tx, now: Date, env = process.env, rm: t
   }
   const tomb = await q<{ id: string }>(tx, sql`delete from trial_jobs where status = 'expired'
     and result_expires_at < ${new Date(now.getTime() - TRIAL_TOMBSTONE_DAYS * 86_400_000).toISOString()} returning id`);
+  // журнал доступа для админа (T-20261223-admin-klyuchi, ✅337): 365 дней, дольше задания
+  const logDays = accessLogDays(env);
+  const logGone = await q<{ id: string }>(tx, sql`delete from trial_access_log where at < ${new Date(now.getTime() - logDays * 86_400_000).toISOString()} returning id`);
   return [
     { kind: "trial_stale", days: null, deleted: stale.length },
     { kind: "trial_files", days: Math.ceil(trialFileHours(env) / 24), deleted: f.deleted, kept: f.kept },
     { kind: "trial_results", days: trialResultDays(env), deleted: results.length },
     { kind: "trial_bundles", days: trialResultDays(env), deleted: results.length - bundlesKept, kept: bundlesKept },
     { kind: "trial_tombstones", days: TRIAL_TOMBSTONE_DAYS, deleted: tomb.length },
+    { kind: "trial_access_log", days: logDays, deleted: logGone.length },
     { kind: "trial_orphans", days: null, deleted: (await orphans(tx, now, dir)) + (await orphanBundleDirs(tx, now, dir, rm)) },
   ];
 }

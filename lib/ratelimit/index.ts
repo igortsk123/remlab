@@ -56,6 +56,8 @@ export const PRESETS = {
   // проба связи партнёра (П5): до 15 МБ за раз — 60 проб в час на партнёра (сутки раз в 10 мин по 4 пробы — 24 в час); пробное сообщение — 10 в час
   partnerProba: (partnerId: string) => ({ paid: false, rules: [{ key: `partner-api:proba:${partnerId}`, limit: 60, windowSec: 3600 }] }),
   partnerPing: (partnerId: string) => ({ paid: false, rules: [{ key: `partner-api:ping:${partnerId}`, limit: 10, windowSec: 3600 }] }),
+  // админ: все загрузки и ссылка агента (T-20261223-admin-klyuchi; договор с ЛК — 60 в минуту)
+  admin: (ip: string) => ({ paid: false, rules: [{ key: `admin:ip:${ip}`, limit: 60, windowSec: 60 }] }),
   // Проба для агентов (agent-trial-01): загрузка плана — платный VLM на DEV, поэтому при сбое лимитера закрыто.
   // Суточный потолок на весь сайт (TRIAL_DAILY_CAP, 300) считается по созданным заданиям под замком в
   // `lib/trial/repo-create.ts` — счётчик здесь съедал бы потолок отказами (полная очередь, битый файл).

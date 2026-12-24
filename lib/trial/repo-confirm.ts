@@ -11,6 +11,7 @@ import { db } from "@/lib/db";
 import { randomToken } from "@/lib/token";
 import { readBundle } from "@/lib/trial/bundle";
 import { trialDir } from "@/lib/trial/config";
+import { logAccess, type Seen } from "@/lib/trial/access-log";
 import { editKeyMatches } from "@/lib/trial/edit-key";
 import { pageRooms, roomByKey, roomsAtOpening, type PageRoom } from "@/lib/trial/plan-rooms";
 import { etaOf, stageEstimate } from "@/lib/trial/rebuild-eta";
@@ -29,7 +30,7 @@ const no = (status: number, error: string, version?: number): ConfirmAsk => ({ o
 /** Галочка меняет сборку только у гостиной/спальни без права на фото в этой версии; у прочих — запоминается без пересчёта комнаты. */
 const dimsMatter = (r: PageRoom): boolean => (r.kind === "living" || r.kind === "bedroom") && !r.photoOk;
 
-export async function askConfirm(id: string, inp: TrialConfirmIn, dir = trialDir()): Promise<ConfirmAsk> {
+export async function askConfirm(id: string, inp: TrialConfirmIn, dir = trialDir(), seen: Seen | null = null): Promise<ConfirmAsk> {
   return db().transaction(async (tx): Promise<ConfirmAsk> => {
     const [job] = await q<JobRow>(tx, sql`select status, edit_key_hash, bundle_version, bundle_hash,
         coalesce(result_expires_at < now(), false) as past_term from trial_jobs where id = ${id} for update`);
@@ -65,6 +66,7 @@ export async function askConfirm(id: string, inp: TrialConfirmIn, dir = trialDir
     const sameVersion = furnishedVersion(bundle) && (await sameEditsAsVersion(tx, id, job.bundle_version));
     await tx.execute(sql`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, kind, progress)
         values (${rid}, ${id}, ${inp.request_id}, '[]'::jsonb, ${job.bundle_version}, 'edit', '{"confirm": true}'::jsonb)`);
+    if (seen) await logAccess(tx, id, "confirm", seen);    // журнал админа (TRIAL_ACCESS_LOG=1): кто подтвердил; повтор `request_id` выше — без строки
     const counts = await confirmDrafts(tx, id, rid);
     await markDims(tx, id, rid, bundle, rooms, ok, inp.request_id);
     const touched = await touchedRooms(tx, id, rid, rooms);

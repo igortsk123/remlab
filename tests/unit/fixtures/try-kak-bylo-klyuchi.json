@@ -1,0 +1,248 @@
+{
+  "upload": {
+    "A": {
+      "status": 201,
+      "keys": [
+        "editKey",
+        "id",
+        "ok",
+        "url"
+      ],
+      "error": null
+    },
+    "B": {
+      "status": 201,
+      "keys": [
+        "editKey",
+        "id",
+        "ok",
+        "url"
+      ],
+      "error": null
+    },
+    "C": {
+      "status": 201,
+      "keys": [
+        "editKey",
+        "id",
+        "ok",
+        "url"
+      ],
+      "error": null
+    },
+    "D": {
+      "status": 201,
+      "keys": [
+        "editKey",
+        "id",
+        "ok",
+        "url"
+      ],
+      "error": null
+    },
+    "full": {
+      "status": 503,
+      "keys": [
+        "error",
+        "ok"
+      ],
+      "error": "busy"
+    },
+    "E2": {
+      "status": 201,
+      "keys": [
+        "editKey",
+        "id",
+        "ok",
+        "url"
+      ],
+      "error": null
+    },
+    "noConsent": {
+      "status": 400,
+      "keys": [
+        "error",
+        "ok"
+      ],
+      "error": "consent_required"
+    },
+    "noListing": {
+      "status": 201,
+      "keys": [
+        "editKey",
+        "id",
+        "ok",
+        "url"
+      ],
+      "error": null
+    }
+  },
+  "precheck": {
+    "full": "busy",
+    "after": "ok"
+  },
+  "claimKeys": [
+    "attempt",
+    "budgetUsd",
+    "byMachine",
+    "id",
+    "inputBytes",
+    "inputHash",
+    "inputMime",
+    "kind",
+    "komnaty",
+    "leaseToken",
+    "leaseUntil",
+    "listingText"
+  ],
+  "claimA": {
+    "id": "A",
+    "attempt": 1,
+    "kind": "floorplan",
+    "byMachine": false,
+    "komnaty": {
+      "state": null,
+      "pravki": []
+    }
+  },
+  "acceptA": [
+    "ok",
+    "again"
+  ],
+  "failB": {
+    "id": "B",
+    "r": "queued"
+  },
+  "failC": {
+    "id": "C",
+    "r": "failed"
+  },
+  "claimD": "D",
+  "exhausted": 1,
+  "retention": [
+    {
+      "kind": "trial_stale",
+      "days": null,
+      "deleted": 3
+    },
+    {
+      "kind": "trial_files",
+      "days": 30,
+      "deleted": 0,
+      "kept": 0
+    },
+    {
+      "kind": "trial_results",
+      "days": 30,
+      "deleted": 0
+    },
+    {
+      "kind": "trial_bundles",
+      "days": 30,
+      "deleted": 0,
+      "kept": 0
+    },
+    {
+      "kind": "trial_tombstones",
+      "days": 90,
+      "deleted": 0
+    },
+    {
+      "kind": "trial_orphans",
+      "days": null,
+      "deleted": 0
+    }
+  ],
+  "jobs": [
+    {
+      "id": "A",
+      "status": "done",
+      "error_code": null,
+      "attempt": 1,
+      "result_version": 1,
+      "has_result": true,
+      "has_key": true,
+      "by_machine": false,
+      "consent": true
+    },
+    {
+      "id": "B",
+      "status": "failed",
+      "error_code": "stale",
+      "attempt": 1,
+      "result_version": 0,
+      "has_result": false,
+      "has_key": true,
+      "by_machine": false,
+      "consent": true
+    },
+    {
+      "id": "C",
+      "status": "failed",
+      "error_code": "not_plan",
+      "attempt": 1,
+      "result_version": 0,
+      "has_result": false,
+      "has_key": true,
+      "by_machine": false,
+      "consent": true
+    },
+    {
+      "id": "D",
+      "status": "failed",
+      "error_code": "lease_lost",
+      "attempt": 2,
+      "result_version": 0,
+      "has_result": false,
+      "has_key": true,
+      "by_machine": false,
+      "consent": true
+    },
+    {
+      "id": "E",
+      "status": "failed",
+      "error_code": "stale",
+      "attempt": 0,
+      "result_version": 0,
+      "has_result": false,
+      "has_key": true,
+      "by_machine": false,
+      "consent": true
+    },
+    {
+      "id": "G",
+      "status": "failed",
+      "error_code": "stale",
+      "attempt": 0,
+      "result_version": 0,
+      "has_result": false,
+      "has_key": true,
+      "by_machine": false,
+      "consent": true
+    }
+  ],
+  "public": {
+    "A": {
+      "view": 200,
+      "result": 403
+    },
+    "B": {
+      "view": 200,
+      "result": 404
+    },
+    "C": {
+      "view": 200,
+      "result": 404
+    },
+    "D": {
+      "view": 200,
+      "result": 404
+    },
+    "E": {
+      "view": 200,
+      "result": 404
+    },
+    "bad": 404,
+    "tourA": 403
+  }
+}

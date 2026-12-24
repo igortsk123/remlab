@@ -115,6 +115,17 @@ services:
       - TRIAL_WORKER_SINGLE=${TRIAL_WORKER_SINGLE:-}
       # Z101: токены съёмщика автофото `имя=sha256` (ручки photos/*; свой секрет, не токен воркера). Пусто → photos/* принимают токены воркера, как раньше.
       - TRIAL_PHOTO_TOKENS=${TRIAL_PHOTO_TOKENS:-}
+      # Ссылки и IP для админа (T-20261223-admin-klyuchi, владелец ✅336/✅337; `lib/trial/key-box.ts`, `access-log.ts`, `admin.ts`). Всё пусто = ВЫКЛ, /try как было.
+      # TRIAL_KEY_SECRET — 32 байта в base64: ключ правки новых заданий хранится шифром (AES-256-GCM) рядом с отпечатком; пусто → не хранится.
+      # TRIAL_KEY_SECRET_PREV — прежний секрет на время смены (читает старые записи). Секрет потерян — старые ссылки агента не достать (/try не ломается).
+      # TRIAL_ACCESS_LOG=1 — IP и браузер загрузки и подтверждения в журнал `trial_access_log` (TRIAL_ACCESS_LOG_DAYS, пусто → 365 дн.);
+      # включать ТОЛЬКО после правки текста политики (сейчас там «IP до двух дней»). Просмотр ссылки админом пишется всегда.
+      # TRIAL_ADMIN_KEY_HASH — sha256 (hex) ключа `rl_admin_…` для ручек `/api/admin/v1/uploads*` (Bearer; до входа админа в ЛК). Пусто → ручки 404.
+      - TRIAL_KEY_SECRET=${TRIAL_KEY_SECRET:-}
+      - TRIAL_KEY_SECRET_PREV=${TRIAL_KEY_SECRET_PREV:-}
+      - TRIAL_ACCESS_LOG=${TRIAL_ACCESS_LOG:-}
+      - TRIAL_ACCESS_LOG_DAYS=${TRIAL_ACCESS_LOG_DAYS:-}
+      - TRIAL_ADMIN_KEY_HASH=${TRIAL_ADMIN_KEY_HASH:-}
       - TRIAL_OWN_KEY=${TRIAL_OWN_KEY:-}
       - TRIAL_OWN_IPS=${TRIAL_OWN_IPS:-}
       - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-300}

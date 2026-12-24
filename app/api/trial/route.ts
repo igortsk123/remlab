@@ -2,7 +2,9 @@ import { foreignOrigin } from "@/lib/http/origin";
 import { guard } from "@/lib/ratelimit/http";
 import { randomJobId } from "@/lib/token";
 import { trialDir } from "@/lib/trial/config";
+import { visitorSeen } from "@/lib/trial/access-log";
 import { newEditKey } from "@/lib/trial/edit-key";
+import { sealEditKey } from "@/lib/trial/key-box";
 import { fail, trialJson } from "@/lib/trial/http";
 import { isMachineByKey, isOwnMachine } from "@/lib/trial/own-key";
 import { admissionPrecheck, commitUpload, type Admission } from "@/lib/trial/repo-create";
@@ -34,7 +36,9 @@ export async function POST(req: Request): Promise<Response> {
   const edit = newEditKey();
   let verdict: Admission;
   try {
-    verdict = await commitUpload(up, id, dir, process.env, edit.hash, own, isMachineByKey(req.headers));
+    // для админа (T-20261223-admin-klyuchi): ключ — шифром (нет TRIAL_KEY_SECRET — null), IP и браузер — в журнал (только TRIAL_ACCESS_LOG=1); ответ тот же
+    verdict = await commitUpload(up, id, dir, process.env, edit.hash, own, isMachineByKey(req.headers),
+      { editKeyEnc: sealEditKey(id, edit.key), seen: visitorSeen(req.headers) });
   } catch {
     return fail(500, "internal");
   }
