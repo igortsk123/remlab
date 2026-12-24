@@ -119,6 +119,12 @@ ok('в 122/248/376/380 изменены только эти поля', {k for k 
    and {k for k in g['380']['inputs'] if g['380']['inputs'][k] != P['380']['inputs'][k]} == {'filename_prefix'}
    and {k for k in g['376']['inputs'] if g['376']['inputs'][k] != P['376']['inputs'][k]} == {'filename_prefix'})
 ok('K6_PROMPT не испорчен сборкой задания', W.K6_PROMPT == G.api_k6())
+os.environ['PIXTEX_K6_VIDY'] = '1'                                  # проба видов (Z116): только новый SaveImage на выходе 370, остальное как без пробы
+gv = W.k6_graph('k6_t1.png', 't1')
+os.environ.pop('PIXTEX_K6_VIDY')
+ok('проба видов: лишь один новый узел K6vidy (SaveImage ← 370), остальное = обычный граф задания', sorted(set(gv) - set(g)) == [W.K6_VIDY] and all(gv[k] == g[k] for k in g)
+   and gv[W.K6_VIDY]['class_type'] == 'SaveImage' and gv[W.K6_VIDY]['inputs']['images'] == ['370', 0])
+ok('без PIXTEX_K6_VIDY узла видов нет', W.K6_VIDY not in W.k6_graph('k6_t2.png', 't2'))
 
 print('[4] итог — ровно выход 380 этого задания')
 res, glb, sent = run_job()
