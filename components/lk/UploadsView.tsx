@@ -135,9 +135,9 @@ export function UploadsView({ cardBase }: Props) {
 
   const filters = (
     <div className={`flex flex-col gap-3 md:flex-row md:items-center md:px-5 md:py-4 ${filtered ? "md:flex-wrap" : "md:flex-nowrap"}`}>
-      <div className="md:w-[190px] md:shrink-0"><Input size="md" placeholder="IP или №" icon={SearchLg} value={text} onChange={setText} aria-label="IP или номер загрузки" /></div>
-      <div className="md:w-[140px] md:shrink-0"><NativeSelect selectClassName="pr-9" aria-label="Статус" size="md" className="w-full" value={query.status} onChange={(e) => set({ status: e.target.value as UploadsQuery["status"] })} options={STATUS_OPTIONS} /></div>
-      <div className="md:w-[160px] md:shrink-0"><NativeSelect selectClassName="pr-9" aria-label="Партнёр" size="md" className="w-full" value={query.partner} onChange={(e) => set({ partner: e.target.value })} options={partnerOptions} /></div>
+      <div className="md:w-[190px] md:shrink-0"><Input size="md" inputClassName="min-h-11 md:min-h-0" placeholder="IP или №" icon={SearchLg} value={text} onChange={setText} aria-label="IP или номер загрузки" /></div>
+      <div className="min-w-0 md:w-[140px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Статус" size="md" className="w-full" value={query.status} onChange={(e) => set({ status: e.target.value as UploadsQuery["status"] })} options={STATUS_OPTIONS} /></div>
+      <div className="min-w-0 md:w-[160px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Партнёр" size="md" className="w-full" value={query.partner} onChange={(e) => set({ partner: e.target.value })} options={partnerOptions} /></div>
       <ButtonGroup
         aria-label="Ссылка покупателя"
         size="md"
@@ -147,11 +147,11 @@ export function UploadsView({ cardBase }: Props) {
         selectedKeys={[query.act]}
         onSelectionChange={(k) => set({ act: ([...k][0] as UploadsQuery["act"]) ?? "all" })}
       >
-        <ButtonGroupItem id="all" className="min-h-11 flex-1 justify-center md:min-h-0 md:flex-none">Все</ButtonGroupItem>
-        <ButtonGroupItem id="yes" className="min-h-11 flex-1 justify-center md:min-h-0 md:flex-none">Активированы</ButtonGroupItem>
-        <ButtonGroupItem id="no" className="min-h-11 flex-1 justify-center md:min-h-0 md:flex-none">Не активированы</ButtonGroupItem>
+        <ButtonGroupItem id="all" className="min-h-11 flex-1 justify-center px-2 md:min-h-0 md:flex-none md:px-4">Все</ButtonGroupItem>
+        <ButtonGroupItem id="yes" className="min-h-11 flex-1 justify-center px-2 md:min-h-0 md:flex-none md:px-4">Активированы</ButtonGroupItem>
+        <ButtonGroupItem id="no" className="min-h-11 flex-1 justify-center px-2 md:min-h-0 md:flex-none md:px-4">Не активированы</ButtonGroupItem>
       </ButtonGroup>
-      <div className="md:w-[120px] md:shrink-0"><NativeSelect selectClassName="pr-9" aria-label="Период" size="md" className="w-full" value={query.period} onChange={(e) => set({ period: e.target.value as UploadsQuery["period"] })} options={PERIOD_OPTIONS} /></div>
+      <div className="min-w-0 md:w-[120px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Период" size="md" className="w-full" value={query.period} onChange={(e) => set({ period: e.target.value as UploadsQuery["period"] })} options={PERIOD_OPTIONS} /></div>
       {filtered && (
         <Button size="md" color="link-color" onPress={reset} className="self-start md:ml-auto md:self-auto">
           Сбросить фильтры
