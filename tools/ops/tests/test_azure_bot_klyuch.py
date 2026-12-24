@@ -3332,7 +3332,7 @@ def test_ekran_porogov_pokazyvaet_otpechatok_i_poslednie_pravki_i_storozh_sverka
     zh.write_text(json.dumps({'ts': T0.isoformat(), 'imya': 'chas', 'podpis': 'Час', 'bylo': 9, 'stalo': 10}) + '\n')
     b.obrabotat(cb('porogi'))
     o = otvety(mir)[-1]
-    assert f'Отпечаток порогов: {sha[:8]}…' in o and 'Час 9 → 10' in o and '/set chas 8' in o
+    assert f'Отпечаток порогов: {sha[:8]}…' in o and 'Час: 9 → 10' in o and '/set chas 8' in o
     b.obrabotat(cb('storozh', n=2))                                                       # в пульсе нет отпечатка (старый сторож) — строки про пороги нет
     assert 'Пороги: сторож' not in otvety(mir)[-1]
     json.dump({**json.load(open(p)), 'porogi_sha': sha}, open(p, 'w'))
@@ -3349,3 +3349,145 @@ def test_porogi_menyu_knopka_vozvrashchaet_v_menyu_i_spravka_opisyvaet_smenu(tmp
     b.obrabotat(cb('menu'))
     assert knopki_dannye(mir) == GLAVNYE_KNOPKI
     assert '✅ Подтвердить' in b.spravka() and '/set' in b.spravka()
+
+
+# ── ослабление порога — через 15 минут, ужесточение сразу; контроллер и сторож читают один файл (директор 24.12) ───────────────────────────
+@pytest.mark.parametrize('imya, bylo, stalo, zhdat', [
+    ('chas', 10, 12, True), ('chas', 10, 8, False), ('mesyac', 2000, 1500, False), ('parallel.vm', 4, 5, True), ('potolki.gpu', 750, 700, False),
+    ('storozh_puls_s', 120, 300, True),                                                   # больше = дольше терпим молчание сторожа — мягче
+    ('rezerv', 120, 200, False), ('rezerv', 120, 100, True),                              # больше запас кредита — строже
+    ('zapazdyvanie_dolya', 0.1, 0.2, False), ('balans_blok_dnej', 3, 2, True), ('srok_stop_dnej', 2, 3, False)])
+def test_oslablyaet_tablica(imya, bylo, stalo, zhdat):
+    assert B.oslablyaet(imya, bylo, stalo) is zhdat
+
+
+def test_ozhidanie_15_minut_ne_pishet_srazu_pishet_po_istechenii_odin_raz(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas 12'))
+    assert 'ослабляет защиту' in otvety(mir)[-1] and 'через 15 минут' in otvety(mir)[-1]
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    o = otvety(mir)[-1]
+    assert o.startswith('⏳ Принято') and '10 → 12' in o and 'через 15 минут' in o and knopki_dannye(mir)[0].startswith('pg_stop:')
+    assert json.load(open(pf))['chas'] == 10 and not zh.exists()                          # сразу — не пишем
+    b.sejchas = lambda: T0 + timedelta(seconds=899)
+    b.primenit_otlozhennye()
+    assert json.load(open(pf))['chas'] == 10
+    b.sejchas = lambda: T0 + timedelta(seconds=901)
+    b.primenit_otlozhennye()
+    assert json.load(open(pf))['chas'] == 12 and 'после 15 минут ожидания' in otvety(mir)[-1] and json.loads(open(zh).read())['zaderzhka'] is True
+    n = len(mir.tg)
+    b.primenit_otlozhennye()                                                              # второй раз ничего не делает
+    assert len(mir.tg) == n and b._kv('porog_zhdet') is None
+
+
+def test_ozhidanie_idyot_iz_opros_a_ne_tolko_ruchnym_vyzovom(tmp_path):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    sostoyanie = b._state = {}                                                            # как в службе: всё состояние бота — один словарь
+    b.obrabotat(upd('/set chas 12'))
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    b.sejchas = lambda: T0 + timedelta(seconds=901)
+    b.opros(sostoyanie)
+    assert json.load(open(pf))['chas'] == 12
+
+
+def test_ozhidanie_otmena_knopkoj_i_komandoj(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas 12'))
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    tok = knopki_dannye(mir)[0][8:]
+    b.obrabotat(cb('porogi', n=2))
+    assert '⏳ Ждёт 15 минут: Час: гасится самая дорогая машина 10 → 12' in otvety(mir)[-1] and 'pg_stop:' + tok in knopki_dannye(mir)
+    b.obrabotat(cb('pg_stop:' + tok, n=3))
+    assert 'Отменил. Порог не менялся' in otvety(mir)[-1] and b._ozhidayushchaya() is None
+    b.sejchas = lambda: T0 + timedelta(seconds=2000)
+    b.primenit_otlozhennye()
+    assert json.load(open(pf))['chas'] == 10 and not zh.exists()
+    b.obrabotat(cb('pg_stop:' + tok, n=4))                                                # повторно — уже не действует
+    assert 'уже не действует' in otvety(mir)[-1]
+    b.sejchas = lambda: T0
+    b.obrabotat(upd('/set chas 12', mid=9))
+    b.obrabotat(cb('pg_da:' + zapros_id(mir), n=5))
+    b.obrabotat(upd('/cancel', mid=10))
+    assert b._ozhidayushchaya() is None
+
+
+def test_ozhidanie_ujestochenie_idyot_srazu_a_vtoroe_oslablenie_otkaz(tmp_path):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas 12'))
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    b.obrabotat(upd('/set gpt_sutki 5', mid=9))                                           # строже — разрешено и применяется сразу
+    assert 'ужесточает защиту' in otvety(mir)[-1]
+    b.obrabotat(cb('pg_da:' + zapros_id(mir), n=2))
+    assert json.load(open(pf))['gpt_sutki'] == 5 and json.load(open(pf))['chas'] == 10
+    b.obrabotat(upd('/set sutki_myagko 80', mid=10))                                      # ещё одно ослабление, пока первое ждёт — отказ
+    assert 'уже ждёт своих 15 минут' in otvety(mir)[-1] and b._kv('porog_do') is None
+
+
+def test_ozhidanie_porog_izmenilsya_poka_zhdali_ne_primenyaem(tmp_path):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas 12'))
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    b.obrabotat(upd('/set chas 9', mid=9))                                                # владелец же ужесточил тот же порог
+    b.obrabotat(cb('pg_da:' + zapros_id(mir), n=2))
+    assert json.load(open(pf))['chas'] == 9
+    b.sejchas = lambda: T0 + timedelta(seconds=901)
+    b.primenit_otlozhennye()
+    assert 'не применена' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 9 and b._ozhidayushchaya() is None
+
+
+def test_ozhidanie_predel_pravok_v_sutki_na_momente_primeneniya(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas 12'))
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    zh.write_text(''.join(json.dumps({'ts': (T0 + timedelta(minutes=i)).isoformat(), 'imya': 'gpt_sutki', 'podpis': 'GPT', 'bylo': 20, 'stalo': 19}) + '\n'
+                          for i in range(5)))
+    b.sejchas = lambda: T0 + timedelta(seconds=901)
+    b.primenit_otlozhennye()
+    assert 'не применена' in otvety(mir)[-1] and '5 правок' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 10
+
+
+def test_ozhidanie_perezhivaet_perezapusk_i_ne_primenyaetsya_dvazhdy(tmp_path):
+    """Ждущая смена лежит в состоянии бота (на диск): новый экземпляр бота с тем же состоянием применяет её один раз."""
+    mir = Mir()
+    sostoyanie, zapisi_s = {}, []
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b._state, b._sohranit = sostoyanie, lambda s: zapisi_s.append(json.dumps(s))
+    b.obrabotat(upd('/set chas 12'))
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    zhivoe = json.loads(zapisi_s[-1])
+    assert zhivoe['porog_zhdet']['imya'] == 'chas'
+    mir2 = Mir()
+    (tmp_path / 'b2').mkdir()
+    b2, _ = bot(tmp_path / 'b2', mir2, porogi_file=str(pf), porogi_log=str(tmp_path / 'porogi-pravki.log'))
+    b2._state, b2._sohranit = zhivoe, lambda s: None
+    b2.sejchas = lambda: T0 + timedelta(seconds=901)
+    b2.primenit_otlozhennye()
+    b2.primenit_otlozhennye()
+    assert json.load(open(pf))['chas'] == 12 and len([m for m in otvety(mir2) if 'Порог изменён' in m]) == 1
+
+
+def test_kontroller_i_storozh_chitayut_odin_fajl_i_otpechatok_sovpadaet(tmp_path):
+    """Бот пишет файл → контроллер (`porogi.zagruzit`) и сторож (`remlab_guard.chitat`) по ПУТИ ИЗ ЮНИТОВ (ссылка /etc/remlab-guard.d/porogi.json →
+    файл в папке бота) видят одни числа и один отпечаток; он же в сообщении бота."""
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    ssylka = tmp_path / 'remlab-guard.d' / 'porogi.json'
+    ssylka.parent.mkdir()
+    ssylka.symlink_to(pf)
+    b.obrabotat(upd('/set chas 8'))
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    kontroller = PG.zagruzit(str(ssylka))
+    storozh = RG.chitat(str(ssylka))
+    assert kontroller == storozh and kontroller['chas'] == 8
+    assert PG.otpechatok(kontroller) == RG.otpechatok(storozh) and PG.otpechatok(kontroller)[:8] in otvety(mir)[-1]
+    for yunit in ('remlab-guard.service', os.path.join('remlab-guard.service.d', 'chtenie.conf')):    # сторож в юнитах читает именно этот путь
+        t = open(os.path.join(KORNI, 'infra', 'azure-guard', yunit), encoding='utf-8').read()
+        assert '--porogi /etc/remlab-guard.d/porogi.json' in t, yunit
+    assert 'ln -sfn /etc/remlab-guard-porogi/porogi.json /etc/remlab-guard.d/porogi.json' in open(
+        os.path.join(KORNI, 'infra', 'azure-guard', 'sudo-ustanovka.md'), encoding='utf-8').read()
