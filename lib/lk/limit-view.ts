@@ -52,7 +52,7 @@ export const usedPercent = (remaining: number, size: number): number => (size > 
 
 /** Подпись справа над полосой: «30 % израсходовано», «90 % израсходовано · мало». */
 export function usedLabel(remaining: number, size: number, state: LimitState): string {
-  return `${usedPercent(remaining, size)} % израсходовано${state === "low" ? " · мало" : ""}`;
+  return `${usedPercent(remaining, size)}\u00a0% израсходовано${state === "low" ? " · мало" : ""}`;
 }
 
 /** Ступень сетки: «от `from` до `to` штук за месяц — `rub` ₽ за штуку». Последняя — без верхней границы (`to` = null). */

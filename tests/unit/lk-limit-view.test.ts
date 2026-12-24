@@ -42,9 +42,9 @@ describe("цвет полосы и порог письма", () => {
 describe("полоса и подписи", () => {
   it("7 из 10 — 30 % израсходовано; 1 из 10 — 90 % и «мало»; 0 из 10 — 100 %; пакета нет — 0 %", () => {
     expect(usedPercent(7, 10)).toBe(30);
-    expect(usedLabel(7, 10, "active")).toBe("30 % израсходовано");
-    expect(usedLabel(1, 10, "low")).toBe("90 % израсходовано · мало");
-    expect(usedLabel(0, 10, "exhausted")).toBe("100 % израсходовано");
+    expect(usedLabel(7, 10, "active")).toBe("30\u00a0% израсходовано");
+    expect(usedLabel(1, 10, "low")).toBe("90\u00a0% израсходовано · мало");
+    expect(usedLabel(0, 10, "exhausted")).toBe("100\u00a0% израсходовано");
     expect(usedPercent(0, 0)).toBe(0);
     expect(usedPercent(-3, 10)).toBe(100);
     expect(usedPercent(20, 10)).toBe(0);

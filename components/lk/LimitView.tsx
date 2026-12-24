@@ -1,7 +1,7 @@
 "use client";
 
 // «Лимит» кабинета партнёра (макет T-20261223-lk-dizajn, кадры 4, 4а, 4б, 4г, 4д): сколько осталось в пакете, цвет полосы, расход за 14 дней, цены пакетов.
-// Состояния: загрузка, ошибка с «Повторить», обычный / «мало» (≤ 15 %) / «лимит истёк». «Пополнить» — окно «счёт на оплату»; после отправки — строка «Счёт … ждём оплату».
+// Состояния: загрузка, ошибка с «Повторить», обычный / «мало» (≤ 15 %) / «лимит истёк». «Пополнить» — окно «счёт на оплату»; после отправки — строка «Счёт … ждём оплату».
 
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle } from "@untitledui/icons";
@@ -47,7 +47,7 @@ function Banner({ d, onTopup }: { d: LimitData; onTopup: () => void }) {
 function Legend() {
   const rows: { color: string; title: string; text: string }[] = [
     { color: "bg-brand-solid", title: "Норма", text: "пакет расходуется спокойно" },
-    { color: "bg-[var(--color-bg-warning-solid)]", title: "Мало", text: "осталось 15 % и меньше, мы пишем письмо на почту" },
+    { color: "bg-[var(--color-bg-warning-solid)]", title: "Мало", text: "осталось 15 % и меньше, мы пишем письмо на почту" },
     { color: "bg-error-solid", title: "Пакет кончился", text: "новые планировки не принимаются" },
   ];
   return (
@@ -213,7 +213,7 @@ export function LimitView() {
           <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Пакет «{PACK_NAME[d.pack]}»</div>
           <p className="mt-1 text-sm text-tertiary">
             Каждая отправленная планировка уменьшает остаток.{" "}
-            {d.lowMail ? `Письмо придёт, когда останется ${plan(d.lowAt)} (порог 15 %).` : "Письмо о малом остатке выключено."}
+            {d.lowMail ? `Письмо придёт, когда останется ${plan(d.lowAt)} (порог 15 %).` : "Письмо о малом остатке выключено."}
           </p>
         </div>
         {empty ? (

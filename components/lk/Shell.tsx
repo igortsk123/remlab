@@ -93,12 +93,15 @@ export function LkShell({ area, account, exitAction, children }: Props) {
   return (
     <div className="min-h-screen bg-secondary text-primary md:flex">
       {/* ПК: боковое меню */}
-      <aside className="sticky top-0 hidden h-screen w-70 shrink-0 flex-col gap-6 border-r border-secondary bg-primary px-4 py-6 md:flex">
-        <div className="px-3">
-          <Brand />
+      {/* Колонка тянется на всю высоту страницы (фон не обрывается), само меню внутри — липкое на высоту окна */}
+      <aside className="hidden w-70 shrink-0 border-r border-secondary bg-primary md:block">
+        <div className="sticky top-0 flex h-screen flex-col gap-6 px-4 py-6">
+          <div className="px-3">
+            <Brand />
+          </div>
+          <Menu sections={sections} pathname={pathname} />
+          <Account account={account} exitAction={exitAction} />
         </div>
-        <Menu sections={sections} pathname={pathname} />
-        <Account account={account} exitAction={exitAction} />
       </aside>
 
       {/* Телефон: шапка и ряд разделов */}

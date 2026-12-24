@@ -184,7 +184,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, reloadKey = 0, notice = 
                 <Table.Head id="left" label="Осталось" className="px-3 text-right" />
                 <Table.Head id="enough" label="Хватит на" className="px-3" />
                 <Table.Head id="status" label="Статус" className="px-3" />
-                <Table.Head id="mail" label="Письмо" tooltip="Письмо партнёру, когда в пакете останется 15 %" className="px-3" />
+                <Table.Head id="mail" label="Письмо" tooltip="Письмо партнёру, когда в пакете останется 15 %" className="px-3" />
                 <Table.Head id="act" label="" className="px-3" />
               </Table.Header>
               <Table.Body items={shown}>
@@ -239,7 +239,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, reloadKey = 0, notice = 
               <Left p={p} />
             </div>
             <Row k="Хватит примерно на" v={p.left} />
-            <Row k="Письмо при 15 %" v={p.mail} />
+            <Row k="Письмо при 15 %" v={p.mail} />
             {(onEdit || onAccess) && (
               <div className="mt-2 flex gap-2">
                 {onEdit && (

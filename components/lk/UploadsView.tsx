@@ -43,7 +43,7 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
   );
 }
 
-const share = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)} %` : "0 %");
+const share = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)}\u00a0%` : "0\u00a0%");
 
 type Props = { cardBase?: string };
 
