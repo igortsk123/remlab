@@ -88,9 +88,16 @@ def test_k6_ne_tronut():
 
 
 def test_fajl_shagov_k6t_kak_k6_krome_gen():
+    """к6т = к6, кроме gen (форма TRELLIS.2) и шага цвета: cvet сразу после forma, канон цвета в dop (как к3–к5), без рычага переделки (gen не пересчитывается)."""
     k6, k6t = R.zagruzit_konfig(os.path.join(KONV, 'shagi-k6.json')), R.zagruzit_konfig(os.path.join(KONV, 'shagi-k6t.json'))
     assert k6t['shagi']['gen']['modul'] == 'tools.scout.konveyer.shag_gen_k6t'
-    assert {k: v for k, v in k6t.items() if k not in ('_about', 'shagi', 'konvejer')} == {k: v for k, v in k6.items() if k not in ('_about', 'shagi', 'konvejer')}
-    assert {s: v for s, v in k6t['shagi'].items() if s != 'gen'} == {s: v for s, v in k6['shagi'].items() if s != 'gen'}
+    bez_cveta = {k: ([s for s in v if s != 'cvet'] if k in ('poryadok', 'obyazatelnye') else v) for k, v in k6t.items() if k not in ('_about', 'shagi', 'konvejer', 'dop')}
+    assert bez_cveta == {k: v for k, v in k6.items() if k not in ('_about', 'shagi', 'konvejer')}
+    assert k6t['dop'] == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True} and 'dop' not in k6
+    for k in ('poryadok', 'obyazatelnye'):
+        assert k6t[k][k6t[k].index('forma') + 1] == 'cvet'
+    cv = k6t['shagi']['cvet']
+    assert cv['modul'] == 'tools.scout.konveyer.shag_cvet' and not cv['mashina'] and cv['ocenka_dollary'] == 0.0 and not cv.get('popytka')
+    assert {s: v for s, v in k6t['shagi'].items() if s not in ('gen', 'cvet')} == {s: v for s, v in k6['shagi'].items() if s != 'gen'}
     assert {k: v for k, v in k6t['shagi']['gen'].items() if k != 'modul'} == {k: v for k, v in k6['shagi']['gen'].items() if k != 'modul'}
-    assert not {'cvet', 'chasti', 'proekciya', 'dozalivka', 'shvy'} & set(k6t['shagi'])                        # краска — UltraTex графа; переноса пикселей фото нет
+    assert not {'chasti', 'proekciya', 'dozalivka', 'shvy'} & set(k6t['shagi'])                                # краска — UltraTex графа; переноса пикселей фото нет (cvet лишь сдвигает цвет материала)

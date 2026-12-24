@@ -180,7 +180,7 @@ def test_chto_ubiraetsya_po_konvejeram():
     zhdem = {f: {'glb_forma', 'glb_cvet'} for f in ('shagi', 'shagi-k2', 'shagi-k3', 'shagi-k4', 'shagi-k5')}                  # cvet бесплатный везде (совет 328) — его выход тоже пересчитываем
     zhdem['shagi-k4-bez-chastej'] = {'glb_forma'}                                                                                  # без шагов shvy/chasti/cvet: убирается только форма (советник, ответ 13)
     zhdem['shagi-k6'] = {'glb_forma'}                                                                                              # к6 (Z99): краска — граф на машине, своего cvet нет
-    zhdem['shagi-k6t'] = {'glb_forma'}                                                                                             # к6т (Z116): тот же граф, форма TRELLIS.2 — убирается так же, как у к6
+    zhdem['shagi-k6t'] = {'glb_forma', 'glb_cvet'}                                                                                 # к6т (Z116): тот же граф, форма TRELLIS.2; свой бесплатный cvet после формы — его выход тоже пересчитываем
     papka = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ubirat = set(CH.pravila()['ubirat'])
     fajly = [f[:-5] for f in os.listdir(papka) if f.startswith('shagi') and f.endswith('.json')]
