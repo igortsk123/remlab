@@ -1,0 +1,607 @@
+"""Боевая часть сторожа (Z113, k6): чтение Azure ключом и действия. Поддельный Azure — `FakeAzure`; настоящих ключей и сети нет.
+Проверяется: `proba` не ходит в сеть, `chitat` не пишет в Azure, `boevoj` действует только в группе, секрет не попадает ни в журнал, ни в пульс, ни в вывод."""
+import ast
+import json
+import os
+import re
+import sys
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+KORNI = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+STOROZH = os.path.join(KORNI, 'tools', 'azure', 'storozh')
+sys.path.insert(0, STOROZH)
+sys.path.insert(0, os.path.join(KORNI, 'tools', 'azure', 'kontroller'))
+
+import azure_storozh as AZ  # noqa: E402
+import porogi as P  # noqa: E402
+import remlab_guard as G  # noqa: E402
+
+T0 = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+SUB = '11111111-1111-4111-8111-111111111111'
+TEN = '22222222-2222-4222-8222-222222222222'
+CLI = '33333333-3333-4333-8333-333333333333'
+KTL = '44444444-4444-4444-8444-444444444444'
+SEKRET = 'Zq~SEKRET-guard.1234567890abcdefXYZ'
+OBL = f'/subscriptions/{SUB}/resourceGroups/RemLab'
+DRUGAYA = f'/subscriptions/{SUB}/resourceGroups/Drugaya'
+ENV = dict(AZURE_SUBSCRIPTION_ID=SUB, AZURE_TENANT_ID=TEN, AZURE_CLIENT_ID=CLI, AZURE_CLIENT_SECRET=SEKRET)
+CENY = {'Standard_D8as_v5|spot': 0.074, 'Standard_NC24ads_A100_v4|spot': 0.93}
+
+
+def vmid(n, obl=OBL):
+    return f'{obl}/providers/Microsoft.Compute/virtualMachines/{n}'
+
+
+class FakeAzure:
+    """Минимальный ARM/Monitor/Login: состояние в полях, все вызовы — в `vyzovy`."""
+
+    def __init__(self):
+        self.vyzovy, self.vms, self.jobs, self.oai, self.diski, self.roli, self.prochee = [], {}, {}, {}, [], [], []
+        self.vmss, self.bez_vremeni = {}, False
+        self.kod = {}                       # подстрока пути → код ответа (сбой)
+        self.deallocate_ne_gasit = False
+        self.strany = None                  # нет → один ответ списка ресурсов
+
+    def vm(self, n, tag='z113-1', sku='Standard_D8as_v5', run=True, minut=30, spot=True, tochki=25, cpu=1.0, set_b=1000.0, obl=OBL):
+        self.vms[vmid(n, obl)] = dict(n=n, tag=tag, sku=sku, run=run, minut=minut, spot=spot, tochki=tochki, cpu=cpu, set_b=set_b)
+
+    def __call__(self, method, url, zagolovki, telo, taimaut=15):
+        self.vyzovy.append((method, url))
+        for k, kod in self.kod.items():
+            if k in url:
+                return kod, {'error': {'code': 'Boom', 'message': 'секрет ' + SEKRET}}   # тело с секретом — в журнал попасть не должно
+        if url.startswith(AZ.LOGIN):
+            ok = telo and urllib.parse.parse_qs(telo.decode()).get('client_secret') == [SEKRET]
+            return (200, {'access_token': 'tok-1'}) if ok else (401, {'error': 'invalid_client'})
+        if url.startswith(AZ.PRICES):
+            return 200, {'Items': [{'currencyCode': 'USD', 'retailPrice': 0.08, 'skuName': 'D8as v5 Spot', 'productName': 'Dasv5 Series'},
+                                   {'currencyCode': 'USD', 'retailPrice': 0.4, 'skuName': 'D8as v5', 'productName': 'Dasv5 Series'},
+                                   {'currencyCode': 'USD', 'retailPrice': 0.9, 'skuName': 'D8as v5', 'productName': 'Dasv5 Series Windows'},
+                                   {'currencyCode': 'USD', 'retailPrice': 0.01, 'skuName': 'D8as v5 Low Priority', 'productName': 'Dasv5 Series'},
+                                   {'currencyCode': 'EUR', 'retailPrice': 0.02, 'skuName': 'D8as v5', 'productName': 'Dasv5 Series'}]}
+        assert zagolovki.get('Authorization') == 'Bearer tok-1', url
+        p = urllib.parse.unquote(url[len(AZ.ARM):])
+        if method in ('POST', 'DELETE'):
+            assert method == 'DELETE' or telo is not None, 'POST без тела: Azure может ответить 411'
+            return self._zapis(method, p), {}
+        if p.startswith(OBL + '/resources?') or p.startswith('/page2'):
+            if self.strany == 'chuzhaya':
+                return 200, {'value': [], 'nextLink': 'https://evil.example/x'}
+            if self.strany and not p.startswith('/page2'):
+                return 200, {'value': [], 'nextLink': AZ.ARM + '/page2?x=1'}
+            return 200, {'value': self._resursy()}
+        if '/providers/Microsoft.Compute/disks?' in p:
+            return 200, {'value': [{'properties': {'diskSizeGB': g}} for g in self.diski]}
+        if '/providers/microsoft.insights/metrics?' in p:
+            v = self.vms[p.split('/providers/microsoft.insights')[0]]
+            pts = [dict(timeStamp=f'2026-12-23T11:{i:02d}:00Z', average=v['cpu'], total=v['set_b']) for i in range(v['tochki'])]
+            return 200, {'value': [dict(name=dict(value=n), timeseries=[dict(data=pts)]) for n in ('Percentage CPU', 'Network In Total', 'Network Out Total')]}
+        if '/providers/Microsoft.Authorization/roleAssignments?' in p:
+            return 200, {'value': self.roli}
+        m = re.match(r'(.*)/executions\?', p)
+        if m:
+            return 200, {'value': [dict(properties=dict(status='Running', startTime=(T0 - timedelta(minutes=5)).isoformat()))] if self.jobs[m.group(1)]['run'] else []}
+        m = re.match(r'(.*)/deployments\?', p)
+        if m:
+            return 200, {'value': [dict(id=f'{m.group(1)}/deployments/{d}') for d in self.oai[m.group(1)]]}
+        i = p.split('?')[0]
+        if i in self.vms:
+            v = self.vms[i]
+            st = [dict(code='PowerState/running', **({} if self.bez_vremeni else dict(time=(T0 - timedelta(minutes=v['minut'])).isoformat())))] if v['run'] else [dict(code='PowerState/deallocated')]
+            return 200, dict(properties=dict(hardwareProfile=dict(vmSize=v['sku']), priority='Spot' if v['spot'] else 'Regular', instanceView=dict(statuses=st)))
+        if i in self.vmss:
+            return 200, dict(sku=dict(capacity=self.vmss[i]['capacity']))
+        if i in self.jobs:
+            return 200, dict(properties=dict(template=dict(containers=[dict(resources=dict(cpu='2.0', memory='4Gi'))])))
+        return 404, {}
+
+    def _zapis(self, method, p):
+        i = p.split('?')[0]
+        if method == 'POST' and i.endswith('/deallocate') and i[:-11] in self.vms:
+            if not self.deallocate_ne_gasit:
+                self.vms[i[:-11]]['run'] = False
+            return 202
+        if method == 'DELETE' and i in self.vms:
+            del self.vms[i]
+            return 200
+        if method == 'POST' and i.endswith('/deallocate') and i[:-11] in self.vmss:
+            self.vmss[i[:-11]]['capacity'] = 0
+            return 202
+        if method == 'POST' and i.endswith('/stop') and i[:-5] in self.jobs:
+            self.jobs[i[:-5]]['run'] = False
+            return 202
+        m = re.match(r'(.*)/deployments/(.*)', i)
+        if method == 'DELETE' and m and m.group(1) in self.oai:
+            self.oai[m.group(1)].remove(m.group(2))
+            return 200
+        if method == 'DELETE' and '/roleAssignments/' in i:
+            self.roli = [a for a in self.roli if a['id'] != i]
+            return 200
+        return 404
+
+    def _resursy(self):
+        out = [dict(id=i, type='Microsoft.Compute/virtualMachines', location='westeurope', tags={'job': v['tag']} if v['tag'] else {}) for i, v in self.vms.items()]
+        out += [dict(id=i, type='Microsoft.App/jobs', location='westeurope', tags={'job': 'z113-j'}) for i in self.jobs]
+        out += [dict(id=i, type='Microsoft.CognitiveServices/accounts', location='westeurope', tags={'job': 'z113-o'}) for i in self.oai]
+        out += [dict(id=i, type='Microsoft.Compute/virtualMachineScaleSets', location='westeurope', tags={'job': 'z113-1'}) for i in self.vmss]
+        out += self.prochee
+        return out
+
+    def zapisi(self):
+        return [(m, u) for m, u in self.vyzovy if m in ('POST', 'DELETE') and not u.startswith(AZ.LOGIN)]
+
+
+def rol(naz, rol_id=AZ.CONTRIBUTOR, scope=OBL, principal=KTL, id_scope=None):
+    return dict(id=f'{id_scope or scope}/providers/Microsoft.Authorization/roleAssignments/{naz}', properties=dict(
+        principalId=principal, roleDefinitionId=f'/subscriptions/{SUB}/providers/Microsoft.Authorization/roleDefinitions/{rol_id}', scope=scope))
+
+
+G1, G2, G3 = (f'aaaaaaaa-0000-4000-8000-00000000000{k}' for k in '123')
+
+
+class Stend:
+    def __init__(self, tmp_path, monkeypatch, fa):
+        self.t, self.fa = tmp_path, fa
+        for k, v in ENV.items():
+            monkeypatch.setenv(k, v)
+        self.porogi = tmp_path / 'porogi.json'
+        self.porogi.write_text(json.dumps(P.PO_UMOLCHANIYU))
+        self.ceny = tmp_path / 'ceny.json'
+        self.ceny.write_text(json.dumps(CENY))
+        self.kont = tmp_path / 'kontroller.conf'
+        self.kont.write_text(f'AZURE_TENANT_ID={TEN}\nKONTROLLER_OBJECT_ID={KTL}\nGUARD_CLIENT_ID={CLI}\n')
+        self.rez = tmp_path / 'rezhim'
+        self.puls, self.zh, self.out = tmp_path / 'heartbeat', tmp_path / 'alerts.log', tmp_path / 'outbox'
+
+    def tik(self, rezhim='boevoj', now=T0, http='fa'):
+        if rezhim is not None:
+            self.rez.write_text(rezhim)
+        argv = ['--baza', str(self.t / 'g.sqlite'), '--porogi', str(self.porogi), '--puls', str(self.puls), '--zhurnal', str(self.zh),
+                '--sejchas', now.isoformat(), 'tik', '--ceny', str(self.ceny), '--azure', '--rezhim-fajl', str(self.rez),
+                '--kontroller-fajl', str(self.kont), '--outbox', str(self.out)]
+        assert G.main(argv, http=self.fa if http == 'fa' else http) == 0
+        return json.loads(self.puls.read_text())
+
+    def zhurnal(self):
+        return [json.loads(x)['stroka'] for x in open(self.zh, encoding='utf-8')] if self.zh.exists() else []
+
+    def outbox(self):
+        return sorted(json.loads((self.out / f).read_text())['tekst'] for f in os.listdir(self.out)) if self.out.exists() else []
+
+    def vse_teksty(self):
+        t = ''
+        for p in (self.puls, self.zh):
+            t += p.read_text() if p.exists() else ''
+        return t + ''.join(sorted(self.outbox()))
+
+
+@pytest.fixture
+def s(tmp_path, monkeypatch):
+    return Stend(tmp_path, monkeypatch, FakeAzure())
+
+
+# ── режимы ──────────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize('rezhim', [None, 'proba', 'мусор', '', 'BOEVOJ', 'boevoj\x00'])
+def test_proba_i_мусор_в_файле_режима_не_ходят_в_сеть(s, rezhim):
+    def net(*a, **k):
+        raise AssertionError('сеть в пробе')
+    if rezhim is not None:
+        s.rez.write_text(rezhim)
+    assert G.chitat_rezhim(str(s.rez)) == 'proba'
+    s.tik(rezhim=None, http=net)
+    assert json.loads(s.puls.read_text())['rezhim'] == 'proba' and s.fa.vyzovy == []
+
+
+def test_chitat_читает_но_не_пишет_в_azure(s):
+    s.fa.vm('vm1', cpu=1.0)                       # простой ≥ 20 мин
+    p = s.tik('chitat')
+    assert p['rezhim'] == 'chitat' and p['azure_ok'] is True
+    assert s.fa.zapisi() == []                   # ни POST, ни DELETE (кроме токена)
+    assert [m for m, u in s.fa.vyzovy if u.startswith(AZ.LOGIN)] == ['POST']
+    assert s.fa.vms[vmid('vm1')]['run'] is True
+    assert any(z.startswith('[чтение: сделал бы] освободить') for z in s.zhurnal()), s.zhurnal()
+    assert not any(z.startswith(('гашу', 'удаляю', '❗ не удалось', 'остановлено')) or 'не удалось' in z for z in s.zhurnal())   # в чтении исполнитель не работает вовсе
+    assert len([1 for m, u in s.fa.vyzovy if m != 'GET']) == 1                                                                 # только токен
+
+
+def test_zapis_отказывает_вне_боевого_режима_до_сети():
+    az = AZ.Azure(TEN, CLI, SEKRET, http=lambda *a, **k: pytest.fail('сеть'), rezhim='chitat')
+    for m in ('POST', 'DELETE'):
+        with pytest.raises(AZ.Oshibka):
+            az.zapis(m, OBL + '/x')
+    az2 = AZ.Azure(TEN, CLI, SEKRET, http=lambda *a, **k: (200, {'access_token': 't'}), rezhim='boevoj')
+    with pytest.raises(AZ.Oshibka):
+        az2.zapis('PUT', OBL + '/x')
+
+
+# ── чтение ──────────────────────────────────────────────────────────────────────────────────────
+def test_snimok_vm_job_openai_i_diski(s):
+    s.fa.vm('vm1', sku='Standard_NC24ads_A100_v4', spot=True, tag='z113-1')
+    s.fa.vm('vm2', run=False)
+    s.fa.jobs[f'{OBL}/providers/Microsoft.App/jobs/job1'] = dict(run=True)
+    s.fa.oai[f'{OBL}/providers/Microsoft.CognitiveServices/accounts/oai1'] = ['gpt-a']
+    s.fa.diski = [128, 256]
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    sn, videl = AZ.snimok(az, sub, 'RemLab', T0, {})
+    assert sn['azure_ok'] and sn['hranilishche']['diski_gb'] == 384
+    po = {r['id'].rsplit('/', 1)[-1]: r for r in sn['resursy']}
+    assert po['vm1']['rabotaet'] and po['vm1']['sku'] == 'Standard_NC24ads_A100_v4' and po['vm1']['spot'] and po['vm1']['teg_job'] == 'z113-1'
+    assert po['vm1']['cpu_pct'] == 1.0 and po['vm1']['set_mb_min'] == pytest.approx(0.002)
+    assert not po['vm2']['rabotaet'] and 'nachalo' not in po['vm2']
+    assert po['job1']['rabotaet'] and po['job1']['vcpu'] == 2.0 and po['job1']['gib'] == 4.0
+    assert po['oai1']['rabotaet'] and po['oai1']['razv'][0].endswith('/deployments/gpt-a')
+    assert set(videl) == {vmid('vm1'), f'{OBL}/providers/Microsoft.App/jobs/job1', f'{OBL}/providers/Microsoft.CognitiveServices/accounts/oai1'}
+
+
+def test_malo_tochek_metrik_eto_ne_prostoj(s):
+    s.fa.vm('vm1', tochki=10)
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    r = AZ.snimok(az, sub, 'RemLab', T0, {})[0]['resursy'][0]
+    assert 'cpu_pct' not in r and 'set_mb_min' not in r
+
+
+def test_chuzhaya_gruppa_iz_otveta_ignoriruetsya_i_ne_trogaetsya(s):
+    s.fa.vm('vm1')
+    s.fa.prochee = [dict(id=vmid('chuzhaya', DRUGAYA), type='Microsoft.Compute/virtualMachines', location='x', tags={})]
+    s.tik('boevoj')
+    assert not [u for m, u in s.fa.vyzovy if 'Drugaya' in u]
+
+
+def test_nachalo_pervyj_raz_derzhitsya_mezhdu_tikami(s):
+    s.fa.vm('vm1')
+    s.fa.vms[vmid('vm1')]['minut'] = 0
+    orig = s.fa.__call__
+    # статус без времени: сторож запоминает, когда ВПЕРВЫЕ увидел машину запущенной
+    s.fa.vms[vmid('vm1')]['bez_vremeni'] = True
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', lambda m, u, h, t, taimaut=15: (lambda r: (r[0], _bez_vremeni(r[1])))(orig(m, u, h, t)))
+    sn1, v1 = AZ.snimok(az, sub, 'RemLab', T0, {})
+    sn2, v2 = AZ.snimok(az, sub, 'RemLab', T0 + timedelta(minutes=7), v1)
+    assert sn1['resursy'][0]['nachalo'] == T0.isoformat() and sn2['resursy'][0]['nachalo'] == T0.isoformat() and v2 == v1
+
+
+def _bez_vremeni(d):
+    try:
+        for st in d['properties']['instanceView']['statuses']:
+            st.pop('time', None)
+    except (KeyError, TypeError):
+        pass
+    return d
+
+
+@pytest.mark.parametrize('sbor', ['nextlink_chuzhoj', 'token_401', 'resursy_500', 'metriki_429', 'diski_403'])
+def test_oshibka_chteniya_eto_azure_ne_ok_nichego_ne_gasim_i_sekreta_net_nigde(s, monkeypatch, sbor):
+    s.fa.vm('vm1', cpu=1.0)                         # простой: при удачном чтении её бы погасили
+    if sbor == 'nextlink_chuzhoj':
+        s.fa.strany = 'chuzhaya'
+    elif sbor == 'token_401':
+        monkeypatch.setenv('AZURE_CLIENT_SECRET', 'drugoj-' + SEKRET)
+    else:
+        s.fa.kod = {'resursy_500': {'/resources?': 500}, 'metriki_429': {'/metrics?': 429}, 'diski_403': {'/disks?': 403}}[sbor]
+    p = s.tik('boevoj')
+    assert p['azure_ok'] is False and any(z.startswith('Azure не читается') for z in s.zhurnal())
+    assert s.fa.zapisi() == [] and s.fa.vms[vmid('vm1')]['run'] is True          # не прочитали — ничего не гасим
+    assert SEKRET not in s.vse_teksty() and 'drugoj-' not in s.vse_teksty() and 'секрет' not in s.vse_teksty()
+
+
+def test_nextlink_chuzhoj_otvergaetsya_do_zaprosa(s):
+    s.fa.strany = 'chuzhaya'
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    with pytest.raises(AZ.Oshibka, match='nextLink вне Azure'):
+        az.get_vse(f'{OBL}/resources?api-version=2021-04-01')
+    assert not [u for m, u in s.fa.vyzovy if 'evil' in u]
+
+
+def test_nextlink_vnutri_azure_chitaetsya_po_stranicam(s):
+    s.fa.vm('vm1')
+    s.fa.strany = True
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
+    assert sn['azure_ok'] and [r['id'] for r in sn['resursy']] == [vmid('vm1')]
+
+
+def test_oshibka_azure_pishet_tolko_kod_bez_tela(s):
+    s.fa.vm('vm1')
+    s.fa.kod = {'/resources?': 500}
+    s.tik('chitat')
+    z = ' '.join(s.zhurnal())
+    assert 'чтение 500 Boom' in z and SEKRET not in z and 'секрет' not in z
+
+
+# ── действия ────────────────────────────────────────────────────────────────────────────────────
+def test_prostoj_gasit_одну_vm_posle_chteniya_i_не_повторяет_пока_гаснет(s):
+    s.fa.vm('vm1', cpu=1.0)
+    s.fa.vm('vm2', tag='z113-2', cpu=80.0, set_b=5e7)       # рабочая — не трогаем
+    s.tik('boevoj')
+    assert s.fa.vms[vmid('vm1')]['run'] is False and s.fa.vms[vmid('vm2')]['run'] is True
+    assert s.fa.zapisi() == [('POST', AZ.ARM + vmid('vm1') + '/deallocate?api-version=2024-03-01')]
+    s.tik('boevoj', T0 + timedelta(minutes=1))
+    assert len(s.fa.zapisi()) == 1                             # уже остановлена — второй раз не шлём
+    assert any(z.startswith('остановлено: vm1') for z in s.zhurnal())
+    assert any('освободить: ' in t or 'гашу: vm1' in t for t in s.outbox())
+
+
+def test_не_гаснет_три_попытки_с_паузой_и_тревога_один_раз(s):
+    s.fa.vm('vm1', cpu=1.0)
+    s.fa.deallocate_ne_gasit = True
+    for k in range(8):
+        s.tik('boevoj', T0 + timedelta(seconds=100 * k))
+    assert len(s.fa.zapisi()) == 3
+    assert len([z for z in s.zhurnal() if z.startswith('❗ не гаснет после 3 попыток: vm1')]) == 1
+    s.tik('boevoj', T0 + timedelta(seconds=30))                 # пауза между попытками: раньше 90 с не повторяем
+    assert len(s.fa.zapisi()) == 3
+
+
+def test_пауза_90_секунд_между_попытками(s):
+    s.fa.vm('vm1', cpu=1.0)
+    s.fa.deallocate_ne_gasit = True
+    s.tik('boevoj', T0)
+    s.tik('boevoj', T0 + timedelta(seconds=60))
+    assert len(s.fa.zapisi()) == 1
+    s.tik('boevoj', T0 + timedelta(seconds=95))
+    assert len(s.fa.zapisi()) == 2
+
+
+def test_неизвестная_vm_без_тега_останавливается_а_хранилище_только_тревога(s):
+    s.fa.vm('vm1', tag=None, cpu=90.0, set_b=5e7)
+    s.fa.prochee = [dict(id=f'{OBL}/providers/Microsoft.Storage/storageAccounts/st1', type='Microsoft.Storage/storageAccounts', location='x', tags={}),
+                    dict(id=f'{OBL}/providers/Microsoft.Network/publicIPAddresses/ip1', type='Microsoft.Network/publicIPAddresses', location='x', tags={})]
+    s.tik('boevoj')
+    assert [u.split('/')[-1].split('?')[0] for m, u in s.fa.zapisi()] == ['deallocate']
+    assert any('publichnyj_ip' in z and 'не трогать' in z for z in s.zhurnal())
+
+
+def test_vmss_всегда_неизвестный_вычислительный_и_освобождается(s):
+    vs = f'{OBL}/providers/Microsoft.Compute/virtualMachineScaleSets/set1'
+    s.fa.vmss[vs] = dict(capacity=2)
+    p = s.tik('boevoj')
+    assert [(m, u) for m, u in s.fa.zapisi()] == [('POST', AZ.ARM + vs + '/deallocate?api-version=2024-03-01')]
+    assert s.fa.vmss[vs]['capacity'] == 0 and p['azure_ok']
+
+
+def test_третье_срабатывание_снимает_только_contributor_контроллера_на_группе(s):
+    for n in ('a', 'b', 'c'):
+        s.fa.vm(n, tag=None, cpu=90.0, set_b=5e7)
+    s.fa.roli = [rol(G1), rol(G2, rol_id='acdd72a7-3385-48ef-bd42-f606fba81ae7'),                      # Reader — остаётся
+                 rol(G3, scope=f'/subscriptions/{SUB}'), rol('aaaaaaaa-0000-4000-8000-000000000009', principal='55555555-5555-4555-8555-555555555555')]
+    p = s.tik('boevoj')
+    assert p['rol_snyata'] is True
+    udal = [u for m, u in s.fa.zapisi() if m == 'DELETE']
+    assert len(udal) == 1 and G1 in udal[0] and len([1 for m, u in s.fa.zapisi() if u.endswith('deallocate?api-version=2024-03-01')]) == 3
+    assert {a['id'].rsplit('/', 1)[-1] for a in s.fa.roli} == {G2, G3, 'aaaaaaaa-0000-4000-8000-000000000009'}
+    z = ' '.join(s.zhurnal())
+    assert 'роль Contributor у remlab-controller снята (1)' in z and 'ещё 0' not in z
+    n0 = len(s.fa.zapisi())
+    s.tik('boevoj', T0 + timedelta(minutes=1))
+    assert len([1 for m, u in s.fa.zapisi() if m == 'DELETE']) == 1 and len(s.fa.zapisi()) == n0          # роль уже снята — повторно не трогаем
+
+
+def test_contributor_выше_группы_не_снимается_и_это_тревога(s):
+    for n in ('a', 'b', 'c'):
+        s.fa.vm(n, tag=None, cpu=90.0, set_b=5e7)
+    s.fa.roli = [rol(G3, scope=f'/subscriptions/{SUB}')]
+    s.tik('boevoj')
+    assert not [1 for m, u in s.fa.zapisi() if m == 'DELETE'] and any('вне группы — снять не могу' in z for z in s.zhurnal())
+
+
+def test_роль_снимается_и_когда_azure_не_читается(s):
+    s.fa.roli = [rol(G1)]
+    az, sub = AZ.iz_okruzheniya(ENV, 'boevoj', s.fa)
+    isp = AZ.Ispolnitel(az, sub, 'RemLab', KTL)
+    gas = {vmid('v'): dict(popytok=1, ts=T0.isoformat(), trevoga=False, udalit=False)}
+    do = json.loads(json.dumps(gas))
+    stroki, gas2, sdelano = isp.primenit(dict(azure_ok=False), [], dict(prichina='денежный предел'), T0, gas, False)
+    assert sdelano and gas2 == do and any('снята' in x for x in stroki) and s.fa.roli == []   # очередь гашения не тронута, пока Azure не читается
+    assert not any('остановлено' in x for x in stroki)
+
+
+def test_нет_id_контроллера_роль_не_снята_и_тревога(s):
+    az, sub = AZ.iz_okruzheniya(ENV, 'boevoj', s.fa)
+    stroki, _, sdelano = AZ.Ispolnitel(az, sub, 'RemLab', None).primenit(dict(azure_ok=True, resursy=[]), [], dict(prichina='x'), T0, {}, False)
+    assert not sdelano and any('роль не снята' in x for x in stroki) and s.fa.zapisi() == []
+
+
+def test_денежный_предел_удаляет_vm_и_развёртывания_openai_данные_не_трогает(s):
+    s.fa.vm('vm1', cpu=90.0, set_b=5e7)
+    oai = f'{OBL}/providers/Microsoft.CognitiveServices/accounts/oai1'
+    s.fa.oai[oai] = ['gpt-a', 'gpt-b']
+    s.fa.prochee = [dict(id=f'{OBL}/providers/Microsoft.Storage/storageAccounts/st1', type='Microsoft.Storage/storageAccounts', location='x', tags={})]
+    s.fa.roli = [rol(G1)]
+    az, sub = AZ.iz_okruzheniya(ENV, 'boevoj', s.fa)
+    sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
+    stroki, gas, _ = AZ.Ispolnitel(az, sub, 'RemLab', KTL).primenit(sn, [], dict(prichina='денежный предел: сутки 200 > 110'), T0, {}, False)
+    assert vmid('vm1') not in s.fa.vms and s.fa.oai[oai] == []
+    assert not [u for m, u in s.fa.zapisi() if 'storage' in u.lower()]          # хранилище и его данные не трогаем никогда
+    assert [m for m, u in s.fa.zapisi()].count('DELETE') == 4                    # VM + 2 развёртывания + роль контроллера
+
+
+def test_job_останавливается_кнопкой_stop(s):
+    j = f'{OBL}/providers/Microsoft.App/jobs/job1'
+    s.fa.jobs[j] = dict(run=True)
+    s.tik('boevoj')
+    assert s.fa.zapisi() == [('POST', AZ.ARM + j + '/stop?api-version=2024-03-01')] and s.fa.jobs[j]['run'] is False
+
+
+def test_svoj_отвергает_чужое_и_ловушки():
+    isp = AZ.Ispolnitel(None, SUB, 'RemLab', KTL)
+    assert isp.svoj(vmid('a'))
+    for плохо in (vmid('a', DRUGAYA), vmid('a') + '/../../x', vmid('a') + '?x=1', f'/subscriptions/{SUB}/resourceGroups/RemLabX/providers/a', OBL, ''):
+        assert not isp.svoj(плохо), плохо
+
+
+# ── тревоги ─────────────────────────────────────────────────────────────────────────────────────
+def test_outbox_азure_не_читается_не_чаще_раза_в_30_минут_и_только_не_в_пробе(s):
+    s.fa.kod = {'/resources?': 500}
+    for k in range(4):
+        s.tik('chitat', T0 + timedelta(minutes=k))
+    assert len([t for t in s.outbox() if 'Azure не читается' in t]) == 1
+    s.tik('chitat', T0 + timedelta(minutes=31))
+    assert len([t for t in s.outbox() if 'Azure не читается' in t]) == 2
+    s.out.rename(s.t / 'old')
+    s.tik('proba', T0 + timedelta(minutes=40), http=lambda *a, **k: pytest.fail('сеть'))
+    assert not s.out.exists()
+
+
+def test_outbox_пишет_только_безопасный_текст_и_не_переполняется(tmp_path):
+    G.outbox_dopisat(str(tmp_path / 'o'), T0, ['а'] * 5, maks=3)
+    assert len(os.listdir(tmp_path / 'o')) == 3
+    G.outbox_dopisat(str(tmp_path / 'o'), T0, ['б'] * 5, maks=3)
+    assert len(os.listdir(tmp_path / 'o')) == 3
+    G.outbox_dopisat(None, T0, ['x'])
+
+
+def test_vernut_rol_сбрасывает_признак_снятия(s):
+    s.fa.roli = [rol(G1)]
+    c = G.otkryt(str(s.t / 'g.sqlite'))
+    G.sost_zapisat(c, 'rol_sdelano', True)
+    c.close()
+    assert G.main(['--baza', str(s.t / 'g.sqlite'), '--porogi', str(s.porogi), '--puls', str(s.puls), '--zhurnal', str(s.zh), 'vernut-rol']) == 0
+    c = G.otkryt(str(s.t / 'g.sqlite'))
+    assert G.sost(c, 'rol_sdelano') is False
+
+
+# ── цены ────────────────────────────────────────────────────────────────────────────────────────
+def test_zhivye_ceny_spot_i_obychnaya_без_windows_и_кэш_на_сутки(s):
+    s.fa.vm('vm1')
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
+    k = AZ.ceny_zhivye(s.fa, sn, None, T0)
+    assert k['ceny'] == {'Standard_D8as_v5|spot': 0.08, 'Standard_D8as_v5|obych': 0.4}
+    n = len(s.fa.vyzovy)
+    assert AZ.ceny_zhivye(s.fa, sn, k, T0 + timedelta(hours=23)) is k and len(s.fa.vyzovy) == n
+    assert AZ.ceny_zhivye(s.fa, sn, k, T0 + timedelta(hours=25))['ts'] != k['ts']
+
+
+def test_файл_цен_главнее_живых(s):
+    s.fa.vm('vm1', cpu=90.0, set_b=5e7)
+    s.ceny.write_text(json.dumps({'Standard_D8as_v5|spot': 7.0}))
+    s.tik('chitat')
+    c = G.otkryt(str(s.t / 'g.sqlite'))
+    assert G.sost(c, 'ceny_kesh')['ceny']['Standard_D8as_v5|spot'] == 0.08   # живая цена в кэше, а расчёт идёт по файлу (проверено ниже)
+    s.tik('chitat', T0 + timedelta(minutes=60))
+    assert round(c.execute('SELECT sum(summa) FROM rashod').fetchone()[0], 2) == 7.0
+
+
+# ── структура ───────────────────────────────────────────────────────────────────────────────────
+def test_azure_storozh_только_стандартная_библиотека_и_без_опасного():
+    t = open(os.path.join(STOROZH, 'azure_storozh.py'), encoding='utf-8').read()
+    for zapret in ('subprocess', 'os.system', 'claude', 'tmux', 'print(', 'logging', 'guard.env', 'open(0', 'eval(', 'exec('):
+        assert zapret not in t, zapret
+    moduli = {a.name.split('.')[0] for u in ast.walk(ast.parse(t)) if isinstance(u, ast.Import) for a in u.names}
+    moduli |= {u.module.split('.')[0] for u in ast.walk(ast.parse(t)) if isinstance(u, ast.ImportFrom)}
+    assert moduli <= set(sys.stdlib_module_names), moduli
+    hosty = set(re.findall(r'https://[a-z.]+', t))
+    assert hosty == {'https://management.azure.com', 'https://login.microsoftonline.com', 'https://prices.azure.com'}, hosty
+
+
+def test_sekret_не_попадает_в_исключения_и_repr():
+    az = AZ.Azure(TEN, CLI, SEKRET, http=lambda *a, **k: (401, {'error': {'code': 'invalid_client', 'message': SEKRET}}))
+    with pytest.raises(AZ.Oshibka) as e:
+        az.get(OBL + '/resources')
+    assert SEKRET not in str(e.value) and 'invalid_client' in str(e.value)
+    assert SEKRET not in repr(vars(az).get('http', '')) and 'client_secret' not in str(e.value)
+
+
+def test_error_code_с_секретом_внутри_не_печатается():
+    az = AZ.Azure(TEN, CLI, SEKRET, http=lambda *a, **k: (401, {'error': {'code': SEKRET}}))
+    with pytest.raises(AZ.Oshibka) as e:
+        az.get(OBL + '/resources')
+    assert SEKRET not in str(e.value) and str(e.value) == 'токен: 401'
+
+
+def test_назначение_с_чужим_scope_или_чужим_id_не_снимается(s):
+    s.fa.roli = [rol(G1, scope=f'/subscriptions/{SUB}', id_scope=OBL),         # id в группе, а scope — вся подписка
+                 rol(G2, scope=OBL, id_scope=f'/subscriptions/{SUB}')]          # scope — группа, а id — на подписке
+    az, sub = AZ.iz_okruzheniya(ENV, 'boevoj', s.fa)
+    snyato, vne = AZ.Ispolnitel(az, sub, 'RemLab', KTL).snyat_rol()
+    assert (snyato, vne) == (0, 2) and s.fa.zapisi() == [] and len(s.fa.roli) == 2
+
+
+def test_отказ_azure_при_снятии_роли_это_тревога_и_повтор_на_следующем_тике(s):
+    s.fa.roli = [rol(G1)]
+    az, sub = AZ.iz_okruzheniya(ENV, 'boevoj', s.fa)
+    s.fa.kod = {'/roleAssignments/': 500}
+    stroki, _, sdelano = AZ.Ispolnitel(az, sub, 'RemLab', KTL).primenit(dict(azure_ok=True, resursy=[]), [], dict(prichina='x'), T0, {}, False)
+    assert not sdelano and any(x.startswith('❗ роль не снята: снять роль: 500') for x in stroki) and len(s.fa.roli) == 1
+    s.fa.kod = {}
+    stroki, _, sdelano = AZ.Ispolnitel(az, sub, 'RemLab', KTL).primenit(dict(azure_ok=True, resursy=[]), [], dict(prichina='x'), T0, {}, False)
+    assert sdelano and s.fa.roli == []
+
+
+def test_kontroller_id_только_настоящий_guid(tmp_path):
+    f = tmp_path / 'k.conf'
+    for plokho in ('KONTROLLER_OBJECT_ID=../../x', 'KONTROLLER_OBJECT_ID=', 'drugoe=1', f'KONTROLLER_OBJECT_ID={KTL[:-1]}'):
+        f.write_text(plokho + '\n')
+        assert AZ.kontroller_id(str(f)) is None, plokho
+    f.write_text(f'AZURE_TENANT_ID={TEN}\nKONTROLLER_OBJECT_ID={KTL.upper()}\n')
+    assert AZ.kontroller_id(str(f)) == KTL
+    assert AZ.kontroller_id(str(tmp_path / 'net')) is None
+
+
+def test_videl_держится_между_тиками_и_простой_накапливается(s):
+    s.fa.bez_vremeni = True                         # статус без времени: «когда впервые увидели» — единственный источник
+    s.fa.vm('vm1', cpu=1.0)
+    s.tik('boevoj', T0)
+    assert s.fa.zapisi() == [] and s.fa.vms[vmid('vm1')]['run'] is True          # простоя ещё 0 минут
+    s.tik('boevoj', T0 + timedelta(minutes=21))
+    assert s.fa.vms[vmid('vm1')]['run'] is False                                 # 21 минута простоя — гасим
+
+
+def test_outbox_старше_суток_чистится(tmp_path):
+    papka = tmp_path / 'o'
+    papka.mkdir()
+    staryj, svezhij = papka / 'old.json', papka / 'new.json'
+    for f in (staryj, svezhij):
+        f.write_text('{}')
+    t = os.path.getmtime(staryj) - 90000
+    os.utime(staryj, (t, t))
+    G.outbox_dopisat(str(papka), T0, ['а'])
+    assert not staryj.exists() and svezhij.exists() and len(os.listdir(papka)) == 2
+
+
+def test_кривой_tenant_и_адрес_вне_azure_отвергаются():
+    with pytest.raises(AZ.Oshibka):
+        AZ.Azure('../x', CLI, SEKRET)
+    with pytest.raises(AZ.Oshibka):
+        AZ.http_urllib('GET', 'https://evil.example/x', {}, None)
+    with pytest.raises(AZ.Oshibka):
+        AZ.http_urllib('GET', 'http://management.azure.com/x', {}, None)
+
+
+def test_права_роли_сторожа_покрывают_чтение_executions_и_действия():
+    # каждый вызов чтения в azure_storozh.py → право в роли (иначе бой «слеп» на этом виде ресурса)
+    for p in ('Microsoft.Resources/subscriptions/resourceGroups/resources/read', 'Microsoft.Compute/virtualMachines/read',
+              'Microsoft.Compute/virtualMachines/instanceView/read', 'Microsoft.Compute/disks/read', 'Microsoft.Compute/virtualMachineScaleSets/read',
+              'Microsoft.App/jobs/read', 'Microsoft.CognitiveServices/accounts/deployments/read', 'Microsoft.Insights/metrics/read',
+              'Microsoft.Authorization/roleAssignments/read'):
+        assert p in G.PRAVA_CHTENIYA, p
+    assert 'Microsoft.App/jobs/executions/read' in G.PRAVA_CHTENIYA
+    for p in ('Microsoft.Compute/virtualMachines/deallocate/action', 'Microsoft.App/jobs/stop/action',
+              'Microsoft.CognitiveServices/accounts/deployments/delete', 'Microsoft.Authorization/roleAssignments/delete'):
+        assert p in G.ROL_DEJSTVIYA
+
+
+def test_dropin_chtenie_отключает_изоляцию_сети_и_подключает_ключ():
+    t = open(os.path.join(KORNI, 'infra', 'azure-guard', 'remlab-guard.service.d', 'chtenie.conf'), encoding='utf-8').read()
+    kv = {}
+    for line in t.splitlines():
+        if '=' in line and not line.startswith('#'):
+            kv.setdefault(line.split('=', 1)[0], []).append(line.split('=', 1)[1])
+    assert kv['PrivateNetwork'] == ['no'] and kv['RestrictAddressFamilies'] == ['', 'AF_UNIX AF_INET AF_INET6']
+    assert kv['EnvironmentFile'] == ['/etc/remlab-guard/guard.env'] and kv['LogsDirectory'] == ['remlab-guard'] and kv['LogsDirectoryMode'] == ['0755']
+    ex = [x for x in kv['ExecStart'] if x]
+    assert len(ex) == 1 and kv['ExecStart'][0] == '' and '--azure' in ex[0] and '--rezhim-fajl /etc/remlab-guard.d/rezhim' in ex[0]
+    assert '--zhurnal /var/log/remlab-guard/alerts.log' in ex[0] and '--outbox /var/log/remlab-guard/outbox' in ex[0]
+    assert 'ReadWritePaths' not in kv or all('/etc' not in x for x in kv['ReadWritePaths'])
+
+
+
+@pytest.mark.parametrize("rezhim, zhivoj", [("proba", False), ("chitat", False), ("boevoj", True)])
+def test_pulsu_storozha_verit_kontroller_tolko_v_boevom_rezhime(s, rezhim, zhivoj):
+    """Сквозная проверка: настоящий пульс сторожа (а не нарисованный в тестах контроллера) читает настоящий контроллер."""
+    import kontroller as K
+    s.tik(rezhim)
+    prichina = K.puls_storozha(str(s.puls), T0, P.PO_UMOLCHANIYU)
+    assert (prichina is None) == zhivoj, prichina

@@ -9,7 +9,7 @@
 переходник к AD2 — после решения ❓243. `--imitaciya` держит разрешённую заявку открытой (место, резерв) — для проверки
 параллельности и остатка без машин.
 
-Закрыто по умолчанию: нет пульса сторожа, баланса, сроков кредита, свежей цены или ответа счёта — отказ с причиной.
+Закрыто по умолчанию: нет пульса сторожа (или он не в боевом режиме), баланса, сроков кредита, свежей цены или ответа счёта — отказ с причиной.
 """
 import argparse
 import json
@@ -55,7 +55,8 @@ def posledniy_vvod(c, vid):
 
 
 def puls_storozha(put, now, porogi):
-    """Пульс сторожа: файл JSON {ts, azure_ok, porogi_sha}. Причина отказа или None."""
+    """Пульс сторожа: файл JSON {ts, rezhim, azure_ok, porogi_sha}. Причина отказа или None.
+    Живым считается только БОЕВОЙ сторож: в `proba` и `chitat` он ничего не гасит и не снимает роль, значит страховки нет (Z113, k6)."""
     try:
         with open(put, encoding='utf-8') as f:
             p = json.load(f)
@@ -66,6 +67,9 @@ def puls_storozha(put, now, porogi):
         return f'сторож молчит: пульс {int((now - ts).total_seconds())} с назад'
     if not p.get('azure_ok'):
         return 'сторож не читает Azure'
+    if p.get('rezhim') != 'boevoj':                       # нет поля, мусор, proba, chitat — одинаково: гасить некому
+        r = p.get('rezhim')
+        return f'сторож не в боевом режиме ({r if r in ("proba", "chitat") else "режим не известен"}) — ничего не гасит'
     if p.get('porogi_sha') != P.otpechatok(porogi):
         return 'пороги сторожа и контроллера разные'
     return None

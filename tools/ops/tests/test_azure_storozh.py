@@ -143,12 +143,16 @@ def test_rashod_vyshe_normy_gasit_vinovnika(g):
 
 
 def test_puls_storozha_prinimaet_kontroller(g, tmp_path):
-    """Связка: пульс сторожа — контроллер больше не пишет «сторож молчит»; другие пороги у сторожа — отказ."""
+    """Связка: пульс сторожа — контроллер больше не пишет «сторож молчит»; другие пороги у сторожа — отказ.
+    Пробный сторож (`proba`) гасить не умеет — контроллер ему не верит; боевой (тот же пульс с `rezhim=boevoj`) — верит (Z113, k6)."""
     g.tik(T0, [])
     kc = K.otkryt(str(tmp_path / 'k.sqlite'))
-    assert K.puls_storozha(g.puls, T0 + timedelta(seconds=30), P.PO_UMOLCHANIYU) is None
-    assert 'разные' in K.puls_storozha(g.puls, T0, dict(P.PO_UMOLCHANIYU, chas=9))
-    assert 'молчит' in K.puls_storozha(g.puls, T0 + timedelta(minutes=3), P.PO_UMOLCHANIYU)
+    assert 'не в боевом режиме (proba)' in K.puls_storozha(g.puls, T0 + timedelta(seconds=30), P.PO_UMOLCHANIYU)
+    boevoj = tmp_path / 'puls-boevoj'
+    boevoj.write_text(json.dumps(dict(json.load(open(g.puls, encoding='utf-8')), rezhim='boevoj')))
+    assert K.puls_storozha(str(boevoj), T0 + timedelta(seconds=30), P.PO_UMOLCHANIYU) is None
+    assert 'разные' in K.puls_storozha(str(boevoj), T0, dict(P.PO_UMOLCHANIYU, chas=9))
+    assert 'молчит' in K.puls_storozha(str(boevoj), T0 + timedelta(minutes=3), P.PO_UMOLCHANIYU)
     kc.close()
 
 
@@ -163,7 +167,10 @@ def test_tolko_standartnaya_biblioteka_i_bez_azure():
             moduli |= {a.name.split('.')[0] for a in u.names}
         elif isinstance(u, ast.ImportFrom):
             moduli.add(u.module.split('.')[0])
-    assert moduli <= set(sys.stdlib_module_names), moduli - set(sys.stdlib_module_names)
+    # единственное «своё» — azure_storozh (боевая часть рядом), и только ЛЕНИВО внутри функции: проба его не загружает (сети и ключа нет)
+    assert moduli - {'azure_storozh'} <= set(sys.stdlib_module_names), moduli - set(sys.stdlib_module_names)
+    verh = {a.name for u in ast.parse(t).body if isinstance(u, ast.Import) for a in u.names} | {u.module for u in ast.parse(t).body if isinstance(u, ast.ImportFrom)}
+    assert 'azure_storozh' not in verh
 
 
 def test_odin_resurs_za_prohod_odno_srabatyvanie(g):

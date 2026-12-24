@@ -4,9 +4,11 @@
 `remlab-guard`, 400/600, папка 700: `pakar`, агенты и контроллер их не читают. Код — `/opt/remlab-guard/` (root, только чтение).
 Служба — `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, писать только в свою папку. Журнал — без ключей.
 Ни одного вызова Azure этот список не делает.
-**Порядок строго 1 → 3 → 2 (Codex r6, критично):** блок 1 — раскладка кода БЕЗ токена и БЕЗ ключа Azure (бот не запускается); блок 3 —
-директор теряет доступ, проверка скриптом даёт код 0; и только потом блок 2 — владелец САМ кладёт новый токен, запускает бота и вставляет
-ключ Azure. Иначе директор успел бы прочитать новые секреты, и после закрытия пришлось бы менять оба ещё раз.
+**Порядок — по слову владельца 23.12 (TG 4920), подробно — лист `list-ustanovki-v2-poryadok-vladelca.md`:** 1) блок 1 — раскладка кода БЕЗ
+токена и БЕЗ ключа Azure; 2) токен (копия прежнего) и запуск бота, владелец САМ вписывает в бота секрет `remlab-guard` и жмёт кнопки;
+3) только по его слову блок 3 — директор теряет доступ, проверка скриптом даёт код 0; 4) после блока 3 токен бота ОБЯЗАТЕЛЬНО меняют
+(директор знал прежний), а владелец подменяет ключ своим. Прежний порядок (Codex r6) «1 → 3 → 2» — самый строгий, он оставлен в блоках
+ниже: при нём директор не видит ни токена, ни ключа вообще; шаги 2 и 4 нужны только пока владелец хочет проверить бота до закрытия доступа.
 `C` — SHA коммита бота в main (директор подставляет при пуше).
 
 ## Блок 1 — установка (без запуска и БЕЗ токена)
@@ -29,9 +31,9 @@ sudo install -d -o root -g root -m 755 /opt/remlab-guard
 
 ```bash
 # без временных файлов (Codex r4-2 №5): из git прямо в sudo install; любая ошибка — СТОП всей установки (exit 1 в подоболочке),
-# daemon-reload — только если все 8 файлов поставлены и совпали (Codex r5)
+# daemon-reload — только если все 9 файлов поставлены и совпали (Codex r5)
 ( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py \
-         tools/azure/storozh/remlab_guard.py:/opt/remlab-guard/remlab_guard.py \
+         tools/azure/storozh/remlab_guard.py:/opt/remlab-guard/remlab_guard.py tools/azure/storozh/azure_storozh.py:/opt/remlab-guard/azure_storozh.py \
          infra/azure-guard/remlab-guard-bot.service:/etc/systemd/system/remlab-guard-bot.service \
          infra/azure-guard/remlab-guard-klyuch.path:/etc/systemd/system/remlab-guard-klyuch.path \
          infra/azure-guard/remlab-guard-klyuch.service:/etc/systemd/system/remlab-guard-klyuch.service \
@@ -39,9 +41,9 @@ sudo install -d -o root -g root -m 755 /opt/remlab-guard
     git -C ~/igor/remlab cat-file -e "$C:${f%%:*}" || { echo "нет ${f%%:*} в $C — СТОП"; exit 1; }
     git -C ~/igor/remlab show "$C:${f%%:*}" | sudo install -o root -g root -m 644 /dev/stdin "${f#*:}" || { echo "не поставил ${f#*:} — СТОП"; exit 1; }
     [ "$(git -C ~/igor/remlab show "$C:${f%%:*}" | sha256sum)" = "$(sudo cat "${f#*:}" | sha256sum)" ] && echo "ok ${f#*:}" || { echo "НЕ СОВПАЛ ${f#*:} — СТОП"; exit 1; }
-  done ) && sudo systemctl daemon-reload && echo "все 8 файлов на месте"
+  done ) && sudo systemctl daemon-reload && echo "все 9 файлов на месте"
 ```
-Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 8 файлов), без временных файлов в `/tmp`; `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
+Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 9 файлов), без временных файлов в `/tmp`; `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем); `azure_storozh.py` — чтение и действия в Azure, лежит рядом и в пробе не загружается (сети и ключа в пробе нет; боевой режим — отдельным шагом по слову владельца, drop-in `remlab-guard.service.d/chtenie.conf`). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
 `systemd-analyze security remlab-guard-bot.service` — оценка ниже 2,0 («OK»). Откат: файлы в `~/remlab-logs/_k-ubore/` + daemon-reload.
 
 ```bash

@@ -59,6 +59,7 @@ KNOPKA_STOP = '⛔ Остановить всё'
 KNOPKA_POMOSHCH = 'ℹ️ Помощь'
 PULS_FILE = os.environ.get('GUARD_PULS', '/var/lib/remlab-guard/puls.json')          # пульс сторожа (его пишет remlab_guard.py --puls)
 POROGI_FILE = os.environ.get('GUARD_POROGI', '/etc/remlab-guard.d/porogi.json')      # файл порогов сторожа (необязательно)
+OUTBOX = os.environ.get('GUARD_OUTBOX', '/var/log/remlab-guard/outbox')               # тревоги сторожа владельцу: по файлу JSON {ts, tekst}
 POTOLKI = {'mesyac': 2000, 'avariya': 1900, 'sutki_myagko': 75, 'sutki_zhestko': 110, 'chas': 10}  # как tools/azure/kontroller/porogi.py; тест сверяет
 MASTER_ZHIVET_S = 900     # мастер ввода данных: 15 минут молчания — начать заново
 STOP_ZHIVET_S = 300       # подтверждение «Остановить всё» действует 5 минут и один раз
@@ -1013,8 +1014,9 @@ class Bot:
     _zamorozhen = _NET_ZNACHENIYA  # снимок мастера на время одного обновления (opros); вне опроса — читаем состояние
 
     def __init__(self, token: str, net=http, spat=time.sleep, zhurnal=None, klyuch_file=KLYUCH_FILE, gruppy=None, sejchas=None,
-                 kontroller_file=None, kontroller_uid=None, puls_file=None, porogi_file=None):
+                 kontroller_file=None, kontroller_uid=None, puls_file=None, porogi_file=None, outbox=None):
         self._token = token
+        self.outbox = outbox or OUTBOX
         self.puls_file, self.porogi_file = puls_file or PULS_FILE, porogi_file or POROGI_FILE
         self._lokal: dict = {}               # master / stop_do, пока состояние опроса не передано (прямой вызов obrabotat)
         self.net, self.spat = net, spat
@@ -1690,6 +1692,8 @@ class Bot:
             return
         self._state, self._sohranit = state, sohranit
         self.dolgi(state, sohranit)  # сообщения с секретом, которые ещё не удалены, — повтор в каждом опросе (Codex r5 №1)
+        with contextlib.suppress(Exception):  # тревоги сторожа не должны мешать приёму ключа
+            self.trevogi(state, sohranit)
         for upd in d.get('result', []):
             self._zamorozhen = self._master()  # один снимок мастера на всё обновление: классификация и обработка видят одно и то же (Codex r7 №1)
             try:
@@ -1770,6 +1774,41 @@ class Bot:
                         if not self._state['dolg_udalit']:
                             self._state.pop('dolg_udalit', None)
                     raise
+
+    def trevogi(self, state: dict, sohranit=None) -> None:
+        """Тревоги сторожа владельцу: файлы `{ts, tekst}` из папки `outbox` (их пишет remlab_guard.py; сторож в Telegram не ходит).
+        Не больше 20 за опрос, по возрастанию имён; доставленные помнятся в состоянии (`outbox_poslano`), Telegram не ответил — повтор
+        в следующем опросе (хуже всего — дубль после обрыва между отправкой и записью состояния). Файл удаляет сам сторож (старше суток).
+        Текст — через `otvet` (там `skryt`), не длиннее 500 знаков; папка и файлы не ссылки, файл не больше 4 КБ."""
+        papka = self.outbox
+        if not os.path.isdir(papka) or os.path.islink(papka):
+            return
+        imena = sorted(f for f in os.listdir(papka) if re.fullmatch(r'[0-9]{8}T[0-9]{6}-[0-9]{2}\.json', f))
+        poslano = [f for f in (state.get('outbox_poslano') or []) if f in imena]   # забываем то, чего в папке уже нет
+        poslali = 0
+        for f in imena:
+            if f in poslano:
+                continue
+            if poslali >= 20:
+                break
+            put = os.path.join(papka, f)
+            tekst = ''
+            if not os.path.islink(put):
+                with contextlib.suppress(OSError, ValueError):
+                    with open(put, encoding='utf-8') as fh:
+                        t = json.loads(fh.read(4096)).get('tekst')
+                    tekst = t.strip()[:500] if isinstance(t, str) else ''
+            if tekst and not self.otvet('🚨 Сторож денег Azure: ' + tekst):
+                self._zhurnal('trevoga_ne_ushla', fajl=f)
+                break                                           # Telegram не принимает — остальные позже, по порядку
+            poslano.append(f)                                   # пустой или битый файл тоже закрываем, иначе будет читаться вечно
+            poslali += 1
+            state['outbox_poslano'] = poslano
+            if sohranit:
+                with contextlib.suppress(Exception):
+                    sohranit(state)
+            self._zhurnal('trevoga_ushla', fajl=f)
+        state['outbox_poslano'] = poslano
 
     def dolgi(self, state: dict, sohranit=None) -> None:
         """Повтор удаления по каждому долгу; «not found» на повторе — удалено. Владельцу — раз в 30 минут, пока что-то не удаляется."""

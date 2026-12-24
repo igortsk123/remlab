@@ -15,11 +15,12 @@ import json
 import os
 import sqlite3
 import sys
+import time
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 REZHIM = 'proba'
-VYCHISLITELNYE = {'vm', 'ca_job', 'openai'}                     # их сторож останавливает; прочее — только ❗
+VYCHISLITELNYE = {'vm', 'vmss', 'ca_job', 'openai'}              # их сторож останавливает; прочее — только ❗
 IZVESTNYE = VYCHISLITELNYE | {'blob', 'acr', 'servicebus', 'monitor', 'keyvault', 'disk', 'sshkey', 'ca_env', 'set'}
 GPU_KLASS = {'Standard_NC24ads_A100_v4': 'a100', 'Standard_NC48ads_A100_v4': 'a100', 'Standard_NV18ads_A10_v5': 'a10',
              'Standard_NV36ads_A10_v5': 'a10', 'Standard_NC4as_T4_v3': 't4'}
@@ -37,7 +38,7 @@ KONTROLLER_PULS_S = 120
 PRAVA_CHTENIYA = [
     'Microsoft.Resources/subscriptions/resourceGroups/read', 'Microsoft.Resources/subscriptions/resourceGroups/resources/read',
     'Microsoft.Compute/virtualMachines/read', 'Microsoft.Compute/virtualMachines/instanceView/read', 'Microsoft.Compute/disks/read',
-    'Microsoft.Compute/virtualMachineScaleSets/read', 'Microsoft.App/jobs/read',
+    'Microsoft.Compute/virtualMachineScaleSets/read', 'Microsoft.App/jobs/read', 'Microsoft.App/jobs/executions/read',
     'Microsoft.CognitiveServices/accounts/read', 'Microsoft.CognitiveServices/accounts/deployments/read',
     'Microsoft.Insights/metrics/read', 'Microsoft.Insights/eventtypes/values/read',
     'Microsoft.Authorization/roleAssignments/read',   # бот сверяет, что у ключа сторожа нет лишних ролей; сторож находит назначение контроллера
@@ -230,8 +231,12 @@ def denezhnyj_predel(c, now, snimok, porogi, sroki):
     return pr
 
 
-def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put):
-    """Один проход. Возвращает итог; пишет пульс и журнал тревог. В пробе действия только записываются («сделал бы»)."""
+PREFIKS = {'proba': '[проба: сделал бы] ', 'chitat': '[чтение: сделал бы] ', 'boevoj': ''}
+
+
+def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None):
+    """Один проход. Возвращает итог; пишет пульс и журнал тревог. Не в боевом режиме действия только записываются («сделал бы»)."""
+    rezhim = rezhim or REZHIM
     c.execute('BEGIN IMMEDIATE')
     try:
         azure_ok = bool(snimok.get('azure_ok'))
@@ -267,21 +272,53 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put):
     except BaseException:
         c.execute('ROLLBACK')
         raise
-    puls = dict(ts=now.isoformat(), rezhim=REZHIM, azure_ok=azure_ok, porogi_sha=otpechatok(porogi), schetchik=schetchik,
+    puls = dict(ts=now.isoformat(), rezhim=rezhim, azure_ok=azure_ok, porogi_sha=otpechatok(porogi), schetchik=schetchik,
                 rol_snyata=bool(rol_snyata), chas=round(summa(c, now - timedelta(hours=1)), 4), sutki=round(summa(c, now - timedelta(days=1)), 4))
     if not azure_ok:
-        stroki.append('Azure не читается')
+        stroki.append('Azure не читается' + (f" ({snimok['oshibka']})" if snimok.get('oshibka') else ''))
     if schetchik == 2 and novye:
         stroki.append('счётчик 2 из 3 — осталась одна попытка')
-    if stroki:
-        with open(zhurnal_put, 'a', encoding='utf-8') as f:
-            for s in stroki:
-                f.write(json.dumps(dict(ts=now.isoformat(), rezhim=REZHIM, stroka=('[проба: сделал бы] ' if REZHIM == 'proba' else '') + s),
-                                   ensure_ascii=False) + '\n')
+    zhurnal_dopisat(zhurnal_put, now, rezhim, stroki)
     with open(puls_put + '.tmp', 'w', encoding='utf-8') as f:
         json.dump(puls, f, ensure_ascii=False)
     os.replace(puls_put + '.tmp', puls_put)
-    return dict(puls, novye=novye, stroki=stroki)
+    return dict(puls, novye=novye, stroki=stroki, rol=rol_snyata)
+
+
+def zhurnal_dopisat(zhurnal_put, now, rezhim, stroki, prefiks=True):
+    """Строки тревог в alerts.log (построчный JSON). Только имена ресурсов, числа и причины — ни ключей, ни тел ответов Azure."""
+    if stroki:
+        with open(zhurnal_put, 'a', encoding='utf-8') as f:
+            for s in stroki:
+                f.write(json.dumps(dict(ts=now.isoformat(), rezhim=rezhim, stroka=(PREFIKS.get(rezhim, '') if prefiks else '') + s),
+                                   ensure_ascii=False) + '\n')
+
+
+def outbox_dopisat(papka, now, stroki, maks=200):
+    """Тревоги владельцу: по файлу на строку в `outbox` (его отправляет бот под той же учёткой; сторож в Telegram не ходит и токена не знает)."""
+    if not papka or not stroki:
+        return
+    os.makedirs(papka, exist_ok=True)
+    for f in os.listdir(papka):                          # бот читает, но удалить не может (папка сторожа): старше суток убираем сами
+        p = os.path.join(papka, f)
+        if f.endswith('.json') and time.time() - os.path.getmtime(p) > 86400:
+            os.unlink(p)
+    esche = maks - len(os.listdir(papka))
+    for k, s in enumerate(stroki[:max(esche, 0)]):
+        put = os.path.join(papka, f"{now.strftime('%Y%m%dT%H%M%S')}-{k:02d}.json")
+        with open(put + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(dict(ts=now.isoformat(), tekst=s), f, ensure_ascii=False)
+        os.replace(put + '.tmp', put)
+
+
+def chitat_rezhim(put):
+    """proba | chitat | boevoj из файла root; нет файла, пусто, мусор — proba (безопаснее всего: сеть и ключ не нужны)."""
+    try:
+        with open(put, encoding='utf-8') as f:
+            v = f.read(32).strip()
+    except OSError:
+        return 'proba'
+    return v if v in ('chitat', 'boevoj') else 'proba'
 
 
 def chitat(put, default=None):
@@ -294,7 +331,45 @@ def chitat(put, default=None):
         return default
 
 
-def main(argv=None):
+def azure_tik(c, x, now, http=None):
+    """chitat/boevoj: свежее чтение Azure → тик → (боевой) действия. Возвращает (итог тика, строки действий). Ключ — из окружения службы."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import azure_storozh as AZ          # рядом, root: под `python3 -I` каталога скрипта в sys.path нет
+    rezhim = chitat_rezhim(x.rezhim_fajl)
+    az, sub = None, None
+    try:
+        az, sub = AZ.iz_okruzheniya(os.environ, rezhim, http)    # ключ — из окружения службы (EnvironmentFile), здесь его не называем
+        snimok, videl = AZ.snimok(az, sub, x.grupa, now, sost(c, 'videl', {}))
+    except AZ.Oshibka as e:
+        snimok, videl = dict(azure_ok=False, oshibka=str(e)), sost(c, 'videl', {})
+    if snimok.get('azure_ok'):
+        sost_zapisat(c, 'videl', videl)
+    ceny = chitat(x.ceny, {})
+    if snimok.get('azure_ok'):                        # цены: файл — основа, живые Retail Prices дополняют (кэш на сутки)
+        kesh = AZ.ceny_zhivye(http or AZ.http_urllib, snimok, sost(c, 'ceny_kesh'), now)
+        sost_zapisat(c, 'ceny_kesh', kesh)
+        ceny = dict(kesh['ceny'], **ceny)
+    r = tik(c, now, snimok, ceny, chitat(x.porogi), chitat(x.zakazy), x.puls, x.zhurnal, rezhim)
+    deistviya = []
+    if rezhim == 'boevoj':
+        isp = AZ.Ispolnitel(az, sub, x.grupa, AZ.kontroller_id(x.kontroller_fajl)) if az else None
+        if isp:
+            deistviya, gas, sdelano = isp.primenit(snimok, r['novye'], r['rol'], now, sost(c, 'gas', {}), sost(c, 'rol_sdelano', False))
+            sost_zapisat(c, 'gas', gas)
+            sost_zapisat(c, 'rol_sdelano', sdelano)
+            zhurnal_dopisat(x.zhurnal, now, rezhim, deistviya)
+    vse = list(r['stroki']) + deistviya                 # владельцу — всё, но «Azure не читается» не чаще раза в 30 минут (иначе бот засыпает чат)
+    if any(s.startswith('Azure не читается') for s in vse):
+        posl = sost(c, 'outbox_azure_ts')
+        if posl and (now - utc(posl)).total_seconds() < 1800:
+            vse = [s for s in vse if not s.startswith('Azure не читается')]
+        else:
+            sost_zapisat(c, 'outbox_azure_ts', now.isoformat())
+    outbox_dopisat(x.outbox, now, [PREFIKS.get(rezhim, '') + s for s in vse])
+    return dict(r, deistviya=deistviya, rezhim=rezhim)
+
+
+def main(argv=None, http=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--baza', required=True)
     ap.add_argument('--porogi', required=True, help='тот же файл порогов, что у контроллера')
@@ -303,9 +378,14 @@ def main(argv=None):
     ap.add_argument('--sejchas')
     sub = ap.add_subparsers(dest='cmd', required=True)
     a = sub.add_parser('tik')
-    a.add_argument('--snimok', required=True, help='проба: снимок ресурсов (поддельный Azure)')
+    a.add_argument('--snimok', help='проба: снимок ресурсов (поддельный Azure)')
     a.add_argument('--ceny', required=True)
     a.add_argument('--zakazy', help='пульс и заказы контроллера (teg_job, puls_ts)')
+    a.add_argument('--azure', action='store_true', help='режим из --rezhim-fajl: proba — как раньше (файлы), chitat/boevoj — настоящий Azure')
+    a.add_argument('--rezhim-fajl', default='/etc/remlab-guard.d/rezhim')
+    a.add_argument('--kontroller-fajl', default='/etc/remlab-guard.d/kontroller.conf')
+    a.add_argument('--grupa', default='RemLab')
+    a.add_argument('--outbox', help='папка тревог владельцу (их отправляет бот)')
     a = sub.add_parser('vvod')
     a.add_argument('vid', choices=['sroki'])
     a.add_argument('json')
@@ -325,9 +405,13 @@ def main(argv=None):
         if x.cmd == 'vernut-rol':
             sost_zapisat(c, 'rol_snyata', None)
             sost_zapisat(c, 'schetchik_sbros', now.isoformat())
+            sost_zapisat(c, 'rol_sdelano', False)
             return 0
-        snimok = chitat(x.snimok, dict(azure_ok=False))
-        r = tik(c, now, snimok, chitat(x.ceny, {}), porogi, chitat(x.zakazy), x.puls, x.zhurnal)
+        if x.azure and chitat_rezhim(x.rezhim_fajl) != 'proba':
+            r = azure_tik(c, x, now, http)
+        else:
+            snimok = chitat(x.snimok, dict(azure_ok=False))
+            r = tik(c, now, snimok, chitat(x.ceny, {}), porogi, chitat(x.zakazy), x.puls, x.zhurnal)
         print(json.dumps(r, ensure_ascii=False))
         return 0
 

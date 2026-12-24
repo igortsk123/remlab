@@ -38,9 +38,12 @@ ITEMS = [dict(vm('Standard_NC24ads_A100_v4', 0.93), productName='NCads A100 v4 S
               retailPrice=4e-06, unitOfMeasure='1 GiB Second')]
 
 
-def puls(tmp_path, ts=NOW, ok=True, porogi=None):
+def puls(tmp_path, ts=NOW, ok=True, porogi=None, rezhim='boevoj'):
     p = tmp_path / 'heartbeat'
-    p.write_text(json.dumps(dict(ts=ts.isoformat(), azure_ok=ok, porogi_sha=P.otpechatok(porogi or P.PO_UMOLCHANIYU))))
+    pulse = dict(ts=ts.isoformat(), rezhim=rezhim, azure_ok=ok, porogi_sha=P.otpechatok(porogi or P.PO_UMOLCHANIYU))
+    if rezhim is None:                                   # старый пульс пробного сторожа — поля нет
+        del pulse['rezhim']
+    p.write_text(json.dumps(pulse))
     return str(p)
 
 
@@ -91,11 +94,30 @@ def test_zakryto_po_umolchaniyu(tmp_path):
     (dict(ts=NOW - timedelta(minutes=3)), 'сторож молчит'),
     (dict(ok=False), 'не читает Azure'),
     (dict(porogi=dict(P.PO_UMOLCHANIYU, chas=9)), 'пороги сторожа'),
+    (dict(rezhim='proba'), 'не в боевом режиме (proba)'),
+    (dict(rezhim='chitat'), 'не в боевом режиме (chitat)'),
+    (dict(rezhim=None), 'не в боевом режиме (режим не известен)'),
+    (dict(rezhim='BOEVOJ'), 'не в боевом режиме (режим не известен)'),
+    (dict(rezhim=['boevoj']), 'не в боевом режиме (режим не известен)'),
 ])
 def test_puls_storozha(gotov, tmp_path, kak, slovo):
     c, _ = gotov
     r = K.zayavka(c, z(), NOW, P.PO_UMOLCHANIYU, puls(tmp_path, **kak))
     assert r['reshenie'] == 'отказал бы' and any(slovo in x for x in r['prichiny'])
+
+
+def test_puls_boevogo_storozha_zayavka_prohodit(gotov, tmp_path):
+    """Контроль к отказам выше: боевой сторож с верными порогами — отказа из-за пульса нет."""
+    c, _ = gotov
+    r = K.zayavka(c, z(), NOW, P.PO_UMOLCHANIYU, puls(tmp_path, rezhim='boevoj'))
+    assert not any('сторож' in x for x in r['prichiny'])
+    assert K.puls_storozha(puls(tmp_path, rezhim='boevoj'), NOW, P.PO_UMOLCHANIYU) is None
+
+
+def test_puls_rezhim_ne_boevoj_ostanavlivaet_novye_zayavki_v_status(gotov, tmp_path):
+    c, _ = gotov
+    st = K.status(c, NOW, P.PO_UMOLCHANIYU, puls(tmp_path, rezhim='chitat'))
+    assert st['novye_zayavki'] == 'стоп'
 
 
 def test_cena_ustarela_i_spot_dorozhe(gotov, tmp_path):

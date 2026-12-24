@@ -554,6 +554,110 @@ def test_sekret_v_neobychnom_vide_udalyaetsya_i_v_azure_ne_idyom(tmp_path, tekst
 
 
 
+def _outbox(tmp_path, *faily):
+    """Папка тревог сторожа: (имя, содержимое-строка или dict)."""
+    p = tmp_path / 'outbox'
+    p.mkdir(exist_ok=True)
+    for imya, sod in faily:
+        (p / imya).write_text(sod if isinstance(sod, str) else json.dumps(sod, ensure_ascii=False), encoding='utf-8')
+    return p
+
+
+def _opros_trevog(tmp_path, mir, papka_, state=None, **kw):
+    b, _ = bot(tmp_path, mir, outbox=str(papka_), **kw)
+    state = {} if state is None else state
+    b.opros(state, sohranit=lambda s: None)
+    return b, state
+
+
+def test_trevogi_storozha_idut_vladeltsu_po_poryadku_i_ne_povtoryayutsya(tmp_path):
+    mir = Mir()
+    p = _outbox(tmp_path, ('20261223T120000-01.json', dict(ts='x', tekst='вторая')), ('20261223T120000-00.json', dict(ts='x', tekst='первая')))
+    b, state = _opros_trevog(tmp_path, mir, p)
+    t = otvety(mir)
+    assert len(t) == 2 and t[0].endswith('первая') and t[1].endswith('вторая') and t[0].startswith('🚨 Сторож денег Azure: ')
+    assert state['outbox_poslano'] == ['20261223T120000-00.json', '20261223T120000-01.json']
+    b.opros(state, sohranit=lambda s: None)   # второй опрос: те же файлы лежат, но уже отправлены
+    assert len(otvety(mir)) == 2
+
+
+def test_trevogi_telegram_ne_prinyal_povtor_v_sleduyushchem_oprose(tmp_path):
+    mir = Mir(tg_send_ok=False)
+    p = _outbox(tmp_path, ('20261223T120000-00.json', dict(ts='x', tekst='тревога')))
+    b, state = _opros_trevog(tmp_path, mir, p)
+    assert not state.get('outbox_poslano')
+    mir.p['tg_send_ok'] = True
+    mir.tg.clear()
+    b.opros(state, sohranit=lambda s: None)
+    assert len(otvety(mir)) == 1 and state['outbox_poslano'] == ['20261223T120000-00.json']
+
+
+def test_trevogi_tolko_nastoyashchie_fajly_ne_ssylki_ne_chuzhie_imena_bitye_zakryvayutsya(tmp_path):
+    mir = Mir()
+    p = _outbox(tmp_path, ('20261223T120000-00.json', 'не json'), ('20261223T120000-01.json', '{"tekst": 5}'), ('lishnij.json', dict(tekst='чужое')),
+                ('20261223T120000-02.json.tmp', dict(tekst='недописано')))
+    sekret = tmp_path / 'sekret.json'
+    sekret.write_text(json.dumps(dict(tekst='ИЗ-ССЫЛКИ')), encoding='utf-8')
+    os.symlink(sekret, p / '20261223T120000-03.json')
+    _, state = _opros_trevog(tmp_path, mir, p)
+    assert otvety(mir) == []                                   # ничего не ушло
+    assert state['outbox_poslano'] == ['20261223T120000-00.json', '20261223T120000-01.json', '20261223T120000-03.json']   # закрыты только настоящие имена
+
+
+def test_trevogi_dlinnyj_tekst_режется_и_токен_бота_маскируется(tmp_path):
+    mir = Mir()
+    p = _outbox(tmp_path, ('20261223T120000-00.json', dict(tekst=TOKEN + ' ' + 'я' * 900)))
+    _opros_trevog(tmp_path, mir, p)
+    t = otvety(mir)[0]
+    assert TOKEN not in t and len(t) <= len('🚨 Сторож денег Azure: ') + 500
+
+
+def test_trevogi_papka_ssylka_ne_chitaetsya(tmp_path):
+    nastoyashchaya = _outbox(tmp_path, ('20261223T120000-00.json', dict(tekst='из чужой папки')))
+    ssylka = tmp_path / 'outbox-link'
+    os.symlink(nastoyashchaya, ssylka)
+    mir = Mir()
+    b, _ = bot(tmp_path, mir, outbox=str(ssylka))
+    st = {}
+    b.opros(st, sohranit=lambda s: None)
+    assert otvety(mir) == [] and not st.get('outbox_poslano')
+
+
+def test_trevogi_fajl_bolshe_4_kb_ne_chitaetsya_celikom(tmp_path):
+    mir = Mir()
+    p = _outbox(tmp_path, ('20261223T120000-00.json', dict(ts='я' * 5000, tekst='не должно уйти')))
+    _, state = _opros_trevog(tmp_path, mir, p)
+    assert otvety(mir) == [] and state['outbox_poslano'] == ['20261223T120000-00.json']   # обрезанный JSON — битый, закрыт без отправки
+
+
+def test_trevogi_sostoyanie_sohranyaetsya_posle_kazhdoj_otpravki(tmp_path):
+    mir = Mir()
+    p = _outbox(tmp_path, ('20261223T120000-00.json', dict(tekst='а')), ('20261223T120000-01.json', dict(tekst='б')))
+    snimki = []
+    b, _ = bot(tmp_path, mir, outbox=str(p))
+    b.opros({}, sohranit=lambda s: snimki.append(list(s.get('outbox_poslano') or [])))
+    assert [len(s) for s in snimki if s] == [1, 2]   # оборвёмся между отправками — после старта не продублируем уже ушедшее
+
+
+def test_trevogi_ne_bolshe_20_za_opros_ostalnye_potom(tmp_path):
+    mir = Mir()
+    p = _outbox(tmp_path, *[(f'20261223T120000-{k:02d}.json', dict(tekst=f'т{k}')) for k in range(25)])
+    b, state = _opros_trevog(tmp_path, mir, p)
+    assert len(otvety(mir)) == 20
+    b.opros(state, sohranit=lambda s: None)
+    assert len(otvety(mir)) == 25
+
+
+def test_trevogi_udalyonnye_fajly_zabyvayutsya_i_net_papki_ne_oshibka(tmp_path):
+    mir = Mir()
+    (tmp_path / 'vtoroj').mkdir()
+    _, state = _opros_trevog(tmp_path, mir, tmp_path / 'net-takoj', state={'outbox_poslano': ['staryj.json']})
+    assert otvety(mir) == []
+    p = _outbox(tmp_path, ('20261223T120000-00.json', dict(tekst='а')))
+    b, state = _opros_trevog(tmp_path / 'vtoroj', mir, p, state={'outbox_poslano': ['20200101T000000-00.json', '20261223T120000-00.json']})
+    assert state['outbox_poslano'] == ['20261223T120000-00.json'] and otvety(mir) == []
+
+
 def test_dolg_ne_teryaetsya_pri_oshibke_zapisi():
     """Codex r8 [важно]: сбой строгой записи откатывает только добавленное сейчас; прежний долг по тому же сообщению остаётся."""
     b = B.Bot.__new__(B.Bot)
@@ -1747,10 +1851,10 @@ def test_spisok_sudo_proveryaet_permission_denied():
     # файл id контроллера (Codex r3): тот же путь, что ждёт бот, и он — root, без записи для других
     assert f'-o root -g root -m 644 /dev/stdin {B.KONTROLLER_FILE}' in t and '/tmp/rg-kontroller' not in t  # без предсказуемого /tmp (Codex r4 №9)
     assert '/tmp/rg-' not in t and '> /tmp/' not in t  # код и юниты — тоже из git прямо в install, без /tmp (Codex r4-2 №5)
-    for f in ('klyuch_bot.py', 'chto_zapushcheno.py', 'remlab_guard.py', 'remlab-guard-bot.service', 'remlab-guard-klyuch.path',
+    for f in ('klyuch_bot.py', 'chto_zapushcheno.py', 'remlab_guard.py', 'azure_storozh.py', 'remlab-guard-bot.service', 'remlab-guard-klyuch.path',
               'remlab-guard-klyuch.service', 'remlab-guard.service', 'remlab-guard.timer'):
         assert t.count(f':/') and re.search(rf':\S*/{re.escape(f)}', t), f
-    assert 'все 8 файлов' in t and 'все 6 файлов' not in t
+    assert 'все 9 файлов' in t and 'все 8 файлов' not in t and 'все 6 файлов' not in t
     assert '| sudo install -o root -g root -m 644 /dev/stdin "${f#*:}"' in t and 'cat-file -e' in t
     assert f'-o root -g root -m 755 {os.path.dirname(B.KONTROLLER_FILE)}' in t and 'KONTROLLER_OBJECT_ID=' in t
     assert os.path.dirname(B.KONTROLLER_FILE) not in open(os.path.join(KORNI, 'infra', 'azure-guard', 'remlab-guard-bot.service')).read()
@@ -2739,6 +2843,47 @@ def test_roli_403_na_odnom_resurse_chuzhoj_gruppy_ne_obryvaet_obhod(monkeypatch)
     monkeypatch.setattr(B, '_spisok_rolej', spisok)
     B.roli_vhoda(az, SUB, ['RemLab'], SP_ISX)
     assert chuzhaya + 'vm-a' in sprosili and chuzhaya + 'vm-b' in sprosili
+
+
+CHUZHOE_PRILOZHENIE = SP_KTL.replace('cccccccc', 'dddddddd')   # client id другого приложения (например, remlab-controller), не закреплённого в файле
+
+
+@pytest.mark.parametrize('client', [CHUZHOE_PRILOZHENIE, CHUZHOE_PRILOZHENIE.upper(), SP_KTL, CLI[:-1] + '3', CLI[:8] + SP_KTL[8:], SP_KTL[:8] + CLI[8:]])
+def test_klyuch_chuzhogo_prilozheniya_otkaz_do_lyubogo_vyzova_azure(tmp_path, client):
+    """Слово директора 23.12: ключ приложения, которое НЕ закреплено (GUARD_CLIENT_ID), — отказ ещё до Azure: ни входа с этим секретом,
+    ни чтения, ни записи; сообщение с ключом удалено, файл ключа не создан, роли и права в Azure не тронуты."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False)
+    b, kf = bot(tmp_path, mir)                                         # в файле владельца закреплён CLI
+    roli_do = json.dumps(mir.roli, sort_keys=True, default=str)
+    b.obrabotat(upd(json.dumps({'appId': client, 'displayName': 'x', 'password': SEKRET, 'tenant': TEN})))
+    assert 'не то приложение' in otvety(mir)[-1] and otvety(mir)[-1].startswith('❗ Не подошёл')
+    assert [u for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []        # ни одного запроса к login / ARM / Graph
+    assert [d['message_id'] for m, d in mir.tg if m == 'deleteMessage'] == [7] and not kf.exists()
+    assert json.dumps(mir.roli, sort_keys=True, default=str) == roli_do and vse_zapisi(mir) == []
+    assert SEKRET not in vse_baity(mir, tmp_path)
+
+
+def test_klyuch_svoego_prilozheniya_v_verhnem_registre_prinimaetsya(tmp_path):
+    """ID приложения в портале копируют и строчными, и прописными: то же приложение — принято (сверка без учёта регистра)."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False)
+    pin = 'abcdefab-0000-4000-8000-0000000000ab'     # в CLI одни цифры — регистр на нём не проверишь
+    b, kf = bot(tmp_path, mir, kfajl=kontroller_fajl(tmp_path, klient=pin))
+    b.obrabotat(upd(json.dumps({'appId': pin.upper(), 'displayName': 'x', 'password': SEKRET, 'tenant': TEN})))
+    assert otvety(mir)[-1].startswith('✅') and kf.exists()
+
+
+def test_klyuch_chuzhogo_prilozheniya_cherez_master_tozhe_otkaz_do_azure(tmp_path):
+    """То же, когда ID приложения введён отдельным шагом мастера, а секрет — следующим сообщением."""
+    mir = Mir(isx=NA_MESTE, graph=False, admin=False)
+    b, kf = bot(tmp_path, mir)
+    state, disk = {}, {}
+    b._state, b._sohranit = state, snimok(disk)
+    b._kv_set('master', {'shag': 'secret', 'app': CHUZHOE_PRILOZHENIE, 'tenant': TEN, 'ts': T0.timestamp()})
+    vstavka(mir, SEKRET, n0=40)
+    b.opros(state, sohranit=snimok(disk))
+    assert 'не то приложение' in otvety(mir)[-1]
+    assert [u for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []
+    assert [d['message_id'] for m, d in mir.tg if m == 'deleteMessage'] == [40] and not kf.exists() and vse_zapisi(mir) == []
 
 
 def test_zakreplennyj_klient_suzhaem_tolko_ego(tmp_path):
