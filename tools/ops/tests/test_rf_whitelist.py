@@ -286,3 +286,123 @@ def test_exception_does_not_depend_on_list_state_and_is_visible_in_cli(tmp_path,
     assert out.startswith("МОЖНО: ИСКЛЮЧЕНИЕ") and "не выдавать" in out
     assert W.main(["--papka", str(net), "zapis", "remont-lab.online", PROXY_IP]) == 2
     assert "ОТКАЗ" in capsys.readouterr().out
+
+
+# --- `domeny`: наши русские имена — адреса A в списке / исключении и сайт отвечает (только чтение; DNS и сайт подменены) ---
+def fake_run(dns, kody=None, log=None):
+    """dns: {(имя, резолвер): текст `dig +short` | None (резолвер молчит)}; kody: {имя: код | None (curl не ответил)}."""
+    kody = kody or {}
+
+    def run(cmd):
+        if log is not None:
+            log.append(cmd)
+        if cmd[0] == "dig":
+            out = dns.get((cmd[-2], cmd[-1][1:]), "")
+            return (9, "") if out is None else (0, out)
+        if cmd[0] == "curl":
+            dm = cmd[-1].split("/")[2]
+            k = kody.get(dm, "200")
+            return (k, "000") if isinstance(k, int) else (28, "000") if k is None else (0, k)
+        raise AssertionError(cmd)
+    return run
+
+
+def domeny(papka, capsys, dns, kody=None, args=(), log=None):
+    rc = W.main(["--papka", str(papka), "domeny", *args], run=fake_run(dns, kody, log))
+    return rc, capsys.readouterr().out
+
+
+def vse_dns(ip="77.88.1.1", imena=W.DOMENY_RF):
+    return {(d, r): f"{ip}\n" for d in imena for r in W.RESOLVERY}
+
+
+def test_domeny_all_in_list_ok_and_line_per_domain(papka, capsys):
+    log = []
+    rc, out = domeny(papka, capsys, vse_dns(), log=log)
+    stroki = out.strip().splitlines()
+    assert rc == 0 and len(stroki) == len(W.DOMENY_RF) + 1
+    for d, s in zip(W.DOMENY_RF, stroki):
+        assert s.startswith(f"✅ {d}: 77.88.1.1 в списке (77.88.0.0/18)") and s.endswith("сайт 200")
+    assert stroki[-1].startswith(f"итог: годны {len(W.DOMENY_RF)} из {len(W.DOMENY_RF)}") and "не из России" in stroki[-1]
+    assert {c[0] for c in log} == {"dig", "curl"}                                       # только чтение: dig A и curl -I
+    assert all(c[:6] == ["dig", "+short", "+time=3", "+tries=1", "A", c[5]] for c in log if c[0] == "dig")
+    assert all("-I" in c and "-X" not in c and "-d" not in c for c in log if c[0] == "curl")
+
+
+def test_domeny_address_not_in_list(papka, capsys):
+    dns = vse_dns()
+    dns[("remont-lab.online", "77.88.8.8")] = dns[("remont-lab.online", "1.1.1.1")] = "8.8.8.8\n"
+    rc, out = domeny(papka, capsys, dns)
+    assert rc == 2 and "❗ remont-lab.online: 8.8.8.8 НЕТ в списке; сайт 200" in out and f"годны {len(W.DOMENY_RF) - 1} из" in out
+
+
+def test_domeny_ruapi_exception_only_for_its_pair(papka, capsys):
+    dns = vse_dns()
+    dns[("ruapi.rem-lab.online", "1.1.1.1")] = dns[("ruapi.rem-lab.online", "77.88.8.8")] = "193.187.96.6\n"
+    rc, out = domeny(papka, capsys, dns)
+    assert rc == 0 and "✅ ruapi.rem-lab.online: 193.187.96.6 — исключение" in out
+    dns[("rem-lab.online", "1.1.1.1")] = dns[("rem-lab.online", "77.88.8.8")] = "193.187.96.6\n"
+    rc, out = domeny(papka, capsys, dns)
+    assert rc == 2 and "❗ rem-lab.online: 193.187.96.6 НЕТ в списке" in out
+
+
+def test_domeny_cname_lines_skipped_and_mixed_answers(papka, capsys):
+    dns = vse_dns()
+    dns[("www.remont-lab.online", "1.1.1.1")] = "remont-lab.online.\n77.88.1.1\n"
+    dns[("www.remont-lab.online", "77.88.8.8")] = "remont-lab.online.\n77.88.1.1\n8.8.4.4\n"
+    rc, out = domeny(papka, capsys, dns)
+    s = next(x for x in out.splitlines() if "www.remont-lab.online" in x)
+    assert rc == 2 and s.startswith("❗") and "8.8.4.4 НЕТ в списке" in s and "резолверы отвечают по-разному" in s and "remont-lab.online." not in s.split(":")[1]
+
+
+def test_domeny_resolver_silent_or_no_a(papka, capsys):
+    dns = vse_dns()
+    dns[("rem-lab.online", "77.88.8.8")] = None
+    dns[("www.rem-lab.online", "1.1.1.1")] = dns[("www.rem-lab.online", "77.88.8.8")] = ""
+    rc, out = domeny(papka, capsys, dns)
+    a = next(x for x in out.splitlines() if x.startswith("❗ rem-lab.online"))
+    b = next(x for x in out.splitlines() if "www.rem-lab.online" in x)
+    assert rc == 2 and "не ответил резолвер 77.88.8.8" in a and b.startswith("❗") and "адресов A нет" in b
+    dns[("www.rem-lab.online", "1.1.1.1")] = dns[("www.rem-lab.online", "77.88.8.8")] = None
+    assert "DNS не ответил" in domeny(papka, capsys, dns)[1]
+
+
+@pytest.mark.parametrize("kod,goden", [("301", True), ("404", True), ("502", False), (None, False)])
+def test_domeny_site_code(papka, capsys, kod, goden):
+    rc, out = domeny(papka, capsys, vse_dns(), {"rem-lab.online": kod})
+    s = next(x for x in out.splitlines() if x.startswith(("✅ rem-lab.online", "❗ rem-lab.online")))
+    assert s.startswith("✅" if goden else "❗") and (s.endswith(f"сайт {kod}") if kod else s.endswith("сайт не отвечает (нет ответа за 10 с, curl 28)"))
+    assert rc == (0 if goden else 2)
+
+
+def test_domeny_non_public_address_not_ok_even_if_listed(tmp_path, capsys):
+    p = _spisok(tmp_path, "10.0.0.0/8\n77.88.0.0/18\n")
+    rc, out = domeny(p, capsys, vse_dns("10.1.2.3"))
+    assert rc == 2 and "10.1.2.3 НЕТ в списке" in out
+
+
+def test_domeny_refuses_on_stale_list_and_runs_nothing(papka, capsys):
+    W.obnovit(papka, fake_get(), NOW - timedelta(hours=40))
+    log = []
+    rc, out = domeny(papka, capsys, vse_dns(), log=log)
+    assert rc == 2 and out.startswith("отказ: ") and log == []
+
+
+def test_domeny_own_names_and_resolver(papka, capsys):
+    log = []
+    rc, out = domeny(papka, capsys, {("x.example", "9.9.9.9"): "77.88.1.2\n"}, args=("--domen", "x.example", "--resolver", "9.9.9.9"), log=log)
+    assert rc == 0 and out.startswith("✅ x.example: 77.88.1.2 в списке") and {c[-1] for c in log if c[0] == "dig"} == {"@9.9.9.9"}
+
+
+def test_domeny_names_are_caddy_blocks():
+    caddy = open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "caddy", "Caddyfile.rem-lab"), encoding="utf-8").read()
+    bloki = {m.split()[0] for m in caddy.splitlines() if m.endswith("{") and not m.startswith((" ", "\t", "(", "#"))}
+    assert set(W.DOMENY_RF) <= bloki, set(W.DOMENY_RF) - bloki
+    assert "ruapi.rem-lab.online" in W.DOMENY_RF and "remont-lab.online" in W.DOMENY_RF
+
+
+@pytest.mark.parametrize("rc,prichina", [(60, "сертификат не подходит"), (35, "TLS"), (7, "соединение не принято"), (77, "сбой, curl 77")])
+def test_domeny_site_failure_reason(papka, capsys, rc, prichina):
+    rc_, out = domeny(papka, capsys, vse_dns(), {"rem-lab.online": rc})
+    s = next(x for x in out.splitlines() if " rem-lab.online:" in x)
+    assert rc_ == 2 and s.startswith("❗") and prichina in s and s.endswith(f"curl {rc})")

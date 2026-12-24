@@ -10,9 +10,11 @@
 Сторож: `tools/ops/tests/test_dns_zapis_zamok_storozh.py` — любой код записи DNS в `tools/` обязан сперва звать `zapis` и отказывать при отказе.
 
 Команды (код выхода: 0 — можно, 2 — отказ/нельзя, 3 — сбой чтения/сети):
-  python3 tools/ops/rf_whitelist.py obnovit                 — скачать оба файла и дату правки (единственное, что ходит в сеть; только GET публичных адресов)
+  python3 tools/ops/rf_whitelist.py obnovit                 — скачать оба файла и дату правки (в сеть ходят только он — GET публичных адресов — и `domeny` — чтение DNS и сайта)
   python3 tools/ops/rf_whitelist.py status                  — дата скачивания, дата правки в источнике, число сетей
   python3 tools/ops/rf_whitelist.py proverit IP [метка=IP …] — каждый адрес: ДА (подсеть) / нет
+  python3 tools/ops/rf_whitelist.py domeny [--domen ИМЯ …]  — наши русские имена (DOMENY_RF): адреса A из DNS (два резолвера) в списке или в исключениях,
+                                                              сайт отвечает; строка на домен. ТОЛЬКО ЧТЕНИЕ: `dig A` и `curl -I`, в DNS ничего не пишет
   python3 tools/ops/rf_whitelist.py zapis ИМЯ IP            — ЗАМОК: можно ли ставить запись A ИМЯ → IP. Звать перед ЛЮБОЙ записью DNS русского имени (`ИМЯ` — то, что станет русским входом).
 Папка списка — `~/.local/state/rf-whitelist` (`--papka`, `RF_WHITELIST_DIR`). Только стандартная библиотека; ключей не читает и не пишет.
 """
@@ -23,6 +25,9 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import urllib.request
@@ -42,6 +47,10 @@ MIN_PREFIKS = {4: 8, 6: 16}  # сеть короче (шире) — не при�
 ISKLYUCHENIYA = {
     ("ruapi.rem-lab.online", "193.187.96.6"): "имя для рамки партнёров, дорог нет — партнёрам не выдавать (директор 23.12, ❓4; вход `proxy` AdminVPS, в белом списке его нет)",
 }
+
+# Наши русские имена — что проверяет `domeny` (решение директора 24.12, ❓45 r5): сайт и ruapi. Имена — блоки `caddy/Caddyfile.rem-lab` (тест сверяет).
+DOMENY_RF = ("remont-lab.online", "www.remont-lab.online", "rem-lab.online", "www.rem-lab.online", "ruapi.rem-lab.online")
+RESOLVERY = ("1.1.1.1", "77.88.8.8")  # общий и Яндекс — как имя видят из России
 
 
 def seti_iz_teksta(text: str, shirokie: list | None = None) -> list:
@@ -178,6 +187,73 @@ def razreshit_zapis(imya: str, ip: str, papka: Path = PAPKA, now: datetime | Non
     return True, f"{ip} в списке (подсеть {hit}); {why}" + "".join(f"; ⚠ {w}" for w in warns)
 
 
+def _vypolnit(cmd: list, timeout: int = 20) -> tuple[int, str]:
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        return r.returncode, r.stdout
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return 124, type(e).__name__
+
+
+def adresa_a(domen: str, resolver: str, run=_vypolnit) -> list | None:
+    """Адреса A имени по ответу резолвера (CNAME и прочее пропускаем); None — резолвер не ответил."""
+    rc, out = run(["dig", "+short", "+time=3", "+tries=1", "A", domen, f"@{resolver}"])
+    if rc != 0:
+        return None
+    adr = set()
+    for x in out.splitlines():
+        try:
+            a = ipaddress.ip_address(x.strip())
+        except ValueError:
+            continue
+        if a.version == 4:
+            adr.add(str(a))
+    return sorted(adr, key=ipaddress.ip_address)
+
+
+CURL_PRICHINY = {6: "имя не найдено", 7: "соединение не принято", 28: "нет ответа за 10 с", 35: "не договорились о шифровании TLS",
+                 51: "сертификат не на это имя", 60: "сертификат не подходит: чужое имя или не доверенный"}
+
+
+def kod_sajta(domen: str, run=_vypolnit) -> tuple[str, str]:
+    """(код ответа `https://домен/` на HEAD без перехода по редиректам, причина); код "" — не ответил, причина — по коду curl."""
+    rc, out = run(["curl", "-s", "-o", "/dev/null", "-I", "--max-time", "10", "-w", "%{http_code}", f"https://{domen}/"])
+    out = out.strip()
+    if re.fullmatch(r"[1-5][0-9][0-9]", out):                       # код есть — сайт ответил; нет ответа — curl пишет 000
+        return out, ""
+    return "", f"{CURL_PRICHINY.get(rc, 'сбой')}, curl {rc}"
+
+
+def proverit_domen(domen: str, seti: list, resolvery=RESOLVERY, run=_vypolnit) -> dict:
+    po = {r: adresa_a(domen, r, run) for r in resolvery}
+    vse = sorted({a for v in po.values() if v for a in v}, key=ipaddress.ip_address)
+    adresa = [(ip, v_spiske(ip, seti), isklyuchenie(domen, ip)) for ip in vse]
+    kod, prichina = kod_sajta(domen, run)
+    return {"domen": domen, "po": po, "adresa": adresa, "kod": kod, "prichina": prichina}
+
+
+def domen_goden(z: dict) -> bool:
+    """Каждый резолвер ответил, адреса есть, каждый — в списке или в исключении, сайт ответил не 5xx."""
+    return (all(v is not None for v in z["po"].values()) and bool(z["adresa"]) and all(hit or isk for _, hit, isk in z["adresa"])
+            and z["kod"] != "" and z["kod"][0] in "1234")
+
+
+def stroka_domena(z: dict) -> str:
+    chasti = []
+    for ip, hit, isk in z["adresa"]:
+        chasti.append(f"{ip} в списке ({hit})" if hit else f"{ip} — исключение" if isk else f"{ip} НЕТ в списке")
+    if not z["adresa"]:
+        chasti.append("адресов A нет" if any(v is not None for v in z["po"].values()) else "DNS не ответил")
+    molchat = [r for r, v in z["po"].items() if v is None]
+    if molchat:
+        chasti.append("не ответил резолвер " + ", ".join(molchat))
+    otvety = {r: tuple(v) for r, v in z["po"].items() if v is not None}
+    if len(set(otvety.values())) > 1:
+        chasti.append("⚠ резолверы отвечают по-разному: " + "; ".join(f"{r} → {', '.join(v) or 'пусто'}" for r, v in otvety.items()))
+    chasti.append(f"сайт {z['kod']}" if z["kod"] else f"сайт не отвечает ({z['prichina']})")
+    return f"{'✅' if domen_goden(z) else '❗'} {z['domen']}: " + "; ".join(chasti)
+
+
 def _get(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "rf-whitelist/1", "Accept": "*/*"})
     with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 — только публичные https-адреса списка, GET
@@ -215,7 +291,7 @@ def obnovit(papka: Path = PAPKA, get=_get, now: datetime | None = None) -> dict:
     return meta
 
 
-def main(argv=None, get=_get) -> int:
+def main(argv=None, get=_get, run=_vypolnit) -> int:
     ap = argparse.ArgumentParser(description="Замок DNS: белый список мобильного интернета РФ")
     ap.add_argument("--papka", default=str(PAPKA))
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -223,6 +299,9 @@ def main(argv=None, get=_get) -> int:
     sub.add_parser("status")
     p = sub.add_parser("proverit")
     p.add_argument("adresa", nargs="+")
+    d = sub.add_parser("domeny")
+    d.add_argument("--domen", action="append", help="своё имя вместо DOMENY_RF (можно несколько)")
+    d.add_argument("--resolver", action="append", help="свой резолвер вместо RESOLVERY")
     z = sub.add_parser("zapis")
     z.add_argument("imya")
     z.add_argument("ip")
@@ -254,6 +333,22 @@ def main(argv=None, get=_get) -> int:
             for w in warns:
                 print(f"⚠ {w}")
             return 0 if vse else 2
+        if a.cmd == "domeny":
+            ok, why, warns = sostoyanie(papka, now)
+            if not ok:
+                print(f"отказ: {why}")
+                return 2
+            net = [x for x in ("dig", "curl") if run is _vypolnit and not shutil.which(x)]
+            if net:
+                print("сбой: нет " + ", ".join(net), file=sys.stderr)
+                return 3
+            seti = zagruzit(papka)
+            zz = [proverit_domen(dm, seti, tuple(a.resolver or RESOLVERY), run) for dm in (a.domen or DOMENY_RF)]
+            for z in zz:
+                print(stroka_domena(z))
+            godny = sum(domen_goden(z) for z in zz)
+            print(f"итог: годны {godny} из {len(zz)}; {why}; сайт проверен отсюда, не из России" + "".join(f"; ⚠ {w}" for w in warns))
+            return 0 if godny == len(zz) else 2
         ok, why = razreshit_zapis(a.imya, a.ip, papka, now)
         print(("МОЖНО: " if ok else "ОТКАЗ: ") + why)
         return 0 if ok else 2
