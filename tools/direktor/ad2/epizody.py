@@ -329,6 +329,13 @@ def kvit(c, ep_id, vid, arg, now, proverit_ushlo=None):
 
 # ── шаг ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+# Команда квитанции — путь от корня проекта (в PATH команды zadacha нет); ключ директора — файл на pakardev (24.12: «zadacha kvit» из пинка не запускалась)
+KVIT_PODSKAZKA = 'python3 tools/direktor/bin/zadacha kvit <E…> dal <поручение>|zhdat <UTC>|zakryt --dt @~/.local/state/remlab/direktor.klyuch'
+
+
+NZ_PODSKAZKA = 'python3 tools/direktor/bin/zadacha ne-zadacha --id nz-<N> --tg <машина>/<бот>/<N>/0 --dt @~/.local/state/remlab/direktor.klyuch «причина»'    # ревизия в ключе — 0 (сверка её не смотрит); пачкой: ~/remlab-logs/T-20261223-zhurnal-budilnik/ne-zadacha.sh
+
+
 def voskl(ep, now):
     """Простой без хода дошёл до VOSKLIC_MIN — строка идёт с ❗ (и в одиночной строке, и в группе «тип × N»)."""
     return ep['vid'] == 'bez_hoda' and minut(now, ep['start_ts']) >= VOSKLIC_MIN
@@ -434,7 +441,9 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
         novyh = sum(1 for e in k_otpravke if not e['otpravok'] or e['nedostavleno'])
         msg = ('[будильник журнала → директор] ' + now.strftime('%H:%M') + f' UTC · новых {novyh}' + (f', повторов {len(k_otpravke) - novyh}' if len(k_otpravke) > novyh else '')
                + f', открыто всего {len(otkr)}: ' + ' | '.join(stroki_gruppy(k_otpravke, now)))
-        msg += ' · квитанция: zadacha kvit <E…> dal <поручение> | zhdat <UTC> | zakryt'
+        msg += ' · квитанция: ' + KVIT_PODSKAZKA
+        if any(e['vid'] == 'vhod' for e in k_otpravke):
+            msg += ' · слово владельца без задачи: ' + NZ_PODSKAZKA
         otchet['stroka'] = msg
         if rezh == 'ten':
             if ten_log:

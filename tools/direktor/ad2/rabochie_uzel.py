@@ -29,7 +29,24 @@ VIDY = (('sha', re.compile(r'(?i:\b(?:SHA|коммит)\b)[^0-9a-f\n]{0,12}([0-9
         ('vopros', re.compile(r'❓')))
 STOP = re.compile(r'до утра|останов(?:и|ить|ка|лен)|\bстоп\b|не трать|пауз[аы]|ничего не делай|свободен', re.I)   # слова директора «рабочий остановлен» (Z76, TG 4722)
 ZHDU = re.compile(r'❓|жду (?:вашего |твоего )?(?:слова|ответа|решения|«да»|"да"|да\b)|(?:прошу|нужно|нужен) (?:разрешени|твоё слово|ваше слово)', re.I)
-LIMIT = re.compile(r'limit reached|usage limit|out of (?:extra )?usage|лимит (?:исчерпан|кончился)|5-hour limit|weekly limit', re.I)
+# Лимит — только настоящие признаки: сообщение «limit reached»/«hit your limit»/«out of usage» вне текста работника и вне вывода команд, либо в строке состояния «5ч N%»/«7д N%» N ≥ 100.
+# Голые «usage limit», «5-hour limit», «weekly limit» и «контекст N%» лимитом НЕ считаются: их пишет и работник в своих словах, и /usage (24.12: «рабочий 1 — лимит» при 5ч 26 %, контекст 88 %).
+LIMIT = re.compile(r'(?:limit|usage) reached|hit your (?:usage |session |weekly |5-hour )?limit|out of (?:extra )?usage|лимит (?:исчерпан|кончился)', re.I)
+STATUS_LIMIT = re.compile(r'\b(?:5ч|7д)\s*(\d{2,3})\s*%')
+CHUZHOJ = ('●', '⎿', '$', '❯', '>')                                                            # слова работника, вывод и строки команд — не сообщение системы
+
+
+def est_limit(t):
+    """Хвост экрана → лимит исчерпан? (сообщение системы или 100 % в строке состояния)."""
+    for ln in t.split('\n'):
+        x = ln.strip()
+        if any(int(m) >= 100 for m in STATUS_LIMIT.findall(x)):
+            return True
+        if LIMIT.search(x) and not x.startswith(CHUZHOJ):
+            return True
+    return False
+
+
 DIALOG = re.compile(r'Do you want to|❯\s*1\.\s*Yes|Allow (?:once|always)|\(y/n\)', re.I)
 
 
@@ -252,7 +269,7 @@ def priznaki(panel):
         t = '\n'.join([x for x in tmux('capture-pane', '-p', '-t', panel).split('\n') if x.strip()][-15:])
     except Exception:  # noqa: BLE001
         return None
-    return dict(dialog=bool(DIALOG.search(t)), limit=bool(LIMIT.search(t)), pusto='контекст 0%' in t, esc='esc to interrupt' in t)
+    return dict(dialog=bool(DIALOG.search(t)), limit=est_limit(t), pusto='контекст 0%' in t, esc='esc to interrupt' in t)
 
 
 def zhiv(pid):

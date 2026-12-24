@@ -1430,3 +1430,36 @@ def test_воскл_55_мин_не_теряется_в_группе_тип_на_
     assert '❗' not in E.stroki_gruppy(eps[:5], now)[0]                                  # у свежих ❗ нет
     assert len([x for x in E.stroki_gruppy(eps[:1] + eps[5:], now) if '❗' in x]) == 1  # ≤3 — полные строки: ❗ только у давнего
     assert E.stroka_ep(ep(9, 0), now).startswith(f'[{E.eid("bez_hoda|9|vkl")}] ❗ ')
+
+
+def test_команда_квитанции_из_пинка_существует_по_указанному_пути(h):
+    h.D("novaya", "Z1", T0, tekst="проба")
+    h.shag(m(16))
+    assert len(h.sent) == 1 and E.KVIT_PODSKAZKA in h.sent[0]
+    put = E.KVIT_PODSKAZKA.split()[1]                                  # «tools/direktor/bin/zadacha» — от корня проекта; голого «zadacha» в PATH нет
+    assert put.startswith("tools/") and os.path.isfile(os.path.join(REPO, put)) and "--dt @" in E.KVIT_PODSKAZKA
+    assert "квитанция: zadacha" not in h.sent[0]
+
+
+def test_лимит_по_экрану_только_настоящий_контекст_и_слова_работника_не_лимит():
+    import rabochie_uzel as U
+    stroka = "  Opus 5.5 · 5ч 26% · 7д 78% · контекст 88%"
+    assert not U.est_limit(stroka)                                                  # 24.12: «рабочий 1 — лимит» при 5ч 26 %, контекст 88 %
+    assert not U.est_limit("  Opus 5.5 · 5ч 26% · 7д 78% · контекст 100%")           # контекст 100 % — не лимит
+    assert not U.est_limit("● Проверил weekly limit и usage limit: запас есть, 5-hour limit не достигнут\n" + stroka)
+    assert not U.est_limit("  ⎿  $ r 'git grep -n \"limit reached\"'\n" + stroka)
+    assert not U.est_limit("  5-hour limit: 26% used · weekly limit: 78% used\n" + stroka)     # вывод /usage
+    assert U.est_limit("  5-hour limit reached ∙ resets 3pm\n" + stroka)
+    assert U.est_limit("  You've hit your limit · resets 4pm\n" + stroka)
+    assert U.est_limit("  Opus 5.5 · 5ч 100% · 7д 78% · контекст 10%")                   # строка состояния: пять часов исчерпаны
+    assert U.est_limit("  Opus 5.5 · 5ч 26% · 7д 100% · контекст 10%")
+
+
+def test_пинок_со_словом_владельца_даёт_команду_не_задача_а_без_слова_владельца_не_даёт(h):
+    h.shag(m(6), vhod=vhod([dict(klyuch="common/tg-remlab/5209", vozrast_min=6, nachalo="голос")]))
+    assert len(h.sent) == 1 and E.NZ_PODSKAZKA in h.sent[0]
+    assert "tools/direktor/bin/zadacha ne-zadacha" in h.sent[0] and "--tg <машина>/<бот>/<N>/0" in h.sent[0]
+    # пинок без «входа» команды НЕ-ЗАДАЧА не несёт
+    h.D("novaya", "Z9", m(7), tekst="проба")
+    h.shag(m(30))
+    assert len(h.sent) == 2 and "ne-zadacha" not in h.sent[1]
