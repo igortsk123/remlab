@@ -19,5 +19,10 @@
   "tools/floorplan/opus_agent.py",
   "tools/floorplan/uchetki.py"
  ],
- "isklyucheniya": []
+ "isklyucheniya": [],
+ "isklyucheniya_snimka": [
+  {"obrazec": "tools/scout/rules/*.json", "prichina": "правила конвейеров мешей, расстановки мебели, поз, Salad/Clore, реестра и выключателей: их исполняет код из main (воркер /try запущен из основной копии), цепочка чтения листа из снимка их не читает; читаемые ею (dev-disk.json, trial-room.json) сверяются, потому что код цепочки их называет (Z101, 24.12)"},
+  {"obrazec": "tools/floorplan/etazhi/rules/*.json", "prichina": "правила шагов /try, которые исполняет код из main (ne_plan.py, komnaty_tablica.py, …); читаемое цепочкой чтения листа (imena.json — neutral_names.py) сверяется, потому что код цепочки его называет (Z101, 24.12)"},
+  {"obrazec": "tools/floorplan/sroki.json", "prichina": "сроки и допустимые значения TRIAL_* читают tools/ops/sroki.py и воркер из main; в цепочке чтения листа снимка файл не назван (Z101, 24.12)"}
+ ]
 }

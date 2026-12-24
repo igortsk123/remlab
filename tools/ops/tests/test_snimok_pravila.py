@@ -215,3 +215,87 @@ def test_spisok_repo_ne_ustarel():
         assert any(korni.glob(o)), o
     r =SP.proverit(korni, lambda put: (korni / put).read_bytes() if (korni / put).is_file() else None, spisok, ploskij=False)
     assert r['ok'] and r['sveren'] > 50
+
+
+# ---- Z101: исключения СНИМКА — правила, которых цепочка чтения листа не читает (isklyucheniya_snimka) ----
+IMENA = 'tools/floorplan/etazhi/rules/imena.json'
+POZY = 'tools/scout/rules/pozy.json'
+TRIAL = 'tools/scout/rules/trial-room.json'
+DEVDISK = 'tools/scout/rules/dev-disk.json'
+SALAD = 'tools/scout/rules/salad-resources.json'
+STARYE = {p: json.dumps({'v': 1}) for p in (IMENA, POZY, TRIAL, DEVDISK, SALAD)}
+NOVYE = {p: json.dumps({'v': 2}) for p in STARYE}
+CEPOCHKA = {   # корни = ключи `skripty` договора; нужные файлы правил цепочка называет сама (как neutral_names, run_manifest, plan_to_result в снимке)
+    'run_sb100.agent.py': 'def main():\n    import neutral_names as NN\n',
+    'reader_v2.py': 'X = 1\n',
+    'plan_to_result.py': "TR = 'tools/scout/rules/trial-room.json'   # тот же файл правил\n",
+    'neutral_names.py': "import run_manifest\nV3 = ('tools/floorplan/etazhi/rules/imena.json', 'rules/imena.json')\n",
+    'tools/ops/run_manifest.py': "RULES_PATH = 'tools/scout/rules/dev-disk.json'\n",
+}
+PRICHINA = 'цепочка чтения листа этот файл не читает (тест)'
+SPISOK_SN = {'pravila_json': ['tools/**/rules/*.json'], 'konstanty_v': [],
+             'isklyucheniya': [], 'isklyucheniya_snimka': [{'obrazec': 'tools/scout/rules/*.json', 'prichina': PRICHINA},
+                                                           {'obrazec': 'tools/floorplan/etazhi/rules/*.json', 'prichina': PRICHINA}]}
+
+
+def _snimok_chteniya(tmp_path, pravila, cepochka=CEPOCHKA):
+    return snimok(tmp_path, {**cepochka, **pravila})
+
+
+def test_snimok_pravilo_ne_iz_cepochki_ne_rashozhdenie(tmp_path):
+    d = _snimok_chteniya(tmp_path, {**STARYE})
+    glavnoe = {**STARYE, POZY: NOVYE[POZY], SALAD: NOVYE[SALAD]}
+    r = SP.proverit(d, chitat(glavnoe), SPISOK_SN, ploskij=False)
+    assert r['ok'] and r['rashozhdeniya'] == []
+    assert {p for p, _ in r["propushcheno"]} == {POZY, SALAD}
+    assert all(pr == PRICHINA for _, pr in r['propushcheno'])
+
+
+def test_snimok_pravilo_iz_cepochki_sveryaetsya_i_na_nastoyashchem_spiske(tmp_path):
+    """Настоящий список из репо: imena / dev-disk / trial-room, которые код цепочки называет, остаются под сверкой; прочее (pozy, salad-resources) — пропуск."""
+    d = _snimok_chteniya(tmp_path, {**STARYE})
+    r = SP.proverit(d, chitat(NOVYE), SP.zagruzit_spisok(), ploskij=False)
+    assert sorted(x.split(':')[0] for x in r['rashozhdeniya']) == sorted([IMENA, DEVDISK, TRIAL])
+    assert {p for p, _ in r['propushcheno']} == {POZY, SALAD}
+
+
+def test_snimok_chtenie_cherez_vtoroj_import_tozhe_sveryaetsya(tmp_path):
+    cep = {**CEPOCHKA, 'neutral_names.py': CEPOCHKA['neutral_names.py'] + 'import pomoshnik\n', 'tools/scout/pomoshnik.py': "P = 'tools/scout/rules/pozy.json'\n"}
+    d = _snimok_chteniya(tmp_path, {**STARYE}, cep)
+    r = SP.proverit(d, chitat({**STARYE, POZY: NOVYE[POZY]}), SPISOK_SN, ploskij=False)
+    assert [x.split(':')[0] for x in r['rashozhdeniya']] == [POZY]
+
+
+def test_snimok_bez_kornej_cepochki_isklyuchenij_net(tmp_path):
+    """Папка без скриптов договора (не снимок кода чтения) — сверка строгая, как была."""
+    d = snimok(tmp_path, {**STARYE})
+    r = SP.proverit(d, chitat({**STARYE, POZY: NOVYE[POZY]}), SPISOK_SN, ploskij=False)
+    assert [x.split(':')[0] for x in r['rashozhdeniya']] == [POZY] and r['propushcheno'] == []
+
+
+def test_kopiya_i_srez_ne_poluchayut_isklyuchenij_snimka(tmp_path):
+    """Копия git / code.tar для Salad (osnova есть): правило читает код, который едет вместе с ней — исключения снимка не действуют, даже при корнях цепочки в папке."""
+    d = _snimok_chteniya(tmp_path, {**STARYE})
+    glavnoe = {**STARYE, POZY: NOVYE[POZY]}
+    r = SP.proverit(d, chitat(glavnoe), SPISOK_SN, osnova=chitat(STARYE), ploskij=False)
+    assert [x.split(':')[0] for x in r['rashozhdeniya']] == [POZY] and r['propushcheno'] == []
+
+
+def test_isklyuchenie_snimka_bez_prichiny_otkaz(tmp_path):
+    f = tmp_path / 'spisok.json'
+    f.write_text(json.dumps({**SPISOK_SN, 'isklyucheniya_snimka': [{'obrazec': 'tools/scout/rules/*.json', 'prichina': ' '}]}), encoding='utf-8')
+    with pytest.raises(SP.NeSvereno):
+        SP.zagruzit_spisok(f)
+    f.write_text(json.dumps({**SPISOK_SN, 'isklyucheniya_snimka': [{'prichina': 'есть'}]}), encoding='utf-8')
+    with pytest.raises(SP.NeSvereno):
+        SP.zagruzit_spisok(f)
+
+
+def test_isklyucheniya_snimka_v_repo_zhivye():
+    """Каждый образец исключения находит файлы в репо (список не протух), причина не пустая; корни цепочки — ключи договора, и это не пустой список."""
+    spisok = SP.zagruzit_spisok()
+    assert spisok['isklyucheniya_snimka']
+    for x in spisok['isklyucheniya_snimka']:
+        assert len(str(x["prichina"]).strip()) > 40 and any(SP.REPO.glob(x['obrazec'])), x['obrazec']
+    assert {'run_sb100.agent.py', 'reader_v2.py', 'plan_to_result.py'} <= set(SP.korni_cepochki())
+

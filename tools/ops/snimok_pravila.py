@@ -4,7 +4,11 @@
 Снимок может быть цел (SHA256SUMS сошёлся), но держать старые значения правил. По умолчанию ВСЕ правила снимка обязаны совпадать с main:
   • JSON-файлы правил по образцам из `tools/floorplan/snimok_pravila.json` (rules/*.json, *_rules.json, sroki.json …);
   • числа и строки-константы (WEEK_STOP и др.) в файлах, названных там же (opus_agent.py, uchetki.py).
-Исключение — только явной строкой в `isklyucheniya` с причиной (снимок нарочно старше: промпты, код чтения). Сверяются файлы, которые ЕСТЬ в снимке и в main
+Исключение — только явной строкой в `isklyucheniya` с причиной (снимок нарочно старше: промпты, код чтения).
+Для СНИМКА кода есть ещё `isklyucheniya_snimka` (образцы путей с причиной): правила, которых цепочка чтения листа не читает (воркер берёт из снимка только скрипты из `skripty`
+договора snimok_dogovor.json и то, что они импортируют — замыкание `import` по ast), исполняет код из main, и отставание снимка на них ничего не меняет. Исключение снимается само,
+если код цепочки называет файл по имени. Нет корня цепочки в папке — исключений нет (строго). Копии git и срезы для Salad/Clore этих исключений не получают: их правила читает код, который едет вместе с ними.
+Сверяются файлы, которые ЕСТЬ в снимке и в main
 по одному пути; файла нет в снимке или нет в main — не расхождение. Читает только чтение: main берётся из git (`git show <ref>:<путь>`), в снимок ничего не пишется.
 
 Те же правила — для рабочих копий git (`--derevo`, wt-*; kit_driver.require_slot перед платным) и срезов кода `code.tar` для Salad/Clore (stage_trial.preflight): там «отстало» = main менял правило
@@ -22,7 +26,7 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -40,7 +44,74 @@ def zagruzit_spisok(path: Path = SPISOK) -> dict:
     for x in d.get('isklyucheniya', []):
         if not x.get('put') or not str(x.get('prichina', '')).strip():
             raise NeSvereno('в %s исключение без пути или причины: %r' % (Path(path).name, x))
+    for x in d.get('isklyucheniya_snimka', []):
+        if not x.get('obrazec') or not str(x.get('prichina', '')).strip():
+            raise NeSvereno('в %s исключение снимка без образца или причины: %r' % (Path(path).name, x))
     return d
+
+
+KORNI_DOGOVOR = REPO / 'tools' / 'floorplan' / 'snimok_dogovor.json'
+PUTI_IMPORTOV = ('', 'tools/floorplan', 'tools/floorplan/etazhi', 'tools/scout', 'tools/ops', 'tools')   # где исполнение корней ищет `import` (sys.path цепочки: корень снимка и tools/…)
+
+
+def korni_cepochki(path: Path = KORNI_DOGOVOR) -> list:
+    """Скрипты, которые репо запускает ИЗ снимка (ключи `skripty` договора snimok_dogovor.json): корни цепочки чтения листа."""
+    return sorted(json.loads(Path(path).read_text(encoding='utf-8')).get('skripty', {}))
+
+
+def cepochka_snimka(snap, korni=None):
+    """→ {путь от корня снимка: текст} — файлы, до которых доходит исполнение корней (замыкание `import` по ast; ничего не исполняется, ленивые `import` внутри функций тоже).
+    Корня в снимке нет — None: это не снимок кода чтения, исключения снимка не применяются (сверка строгая)."""
+    snap = Path(snap)
+    korni = korni_cepochki() if korni is None else list(korni)
+    if not korni or not all((snap / k).is_file() for k in korni):
+        return None
+    vid: dict[str, str] = {}
+    ochered = list(korni)
+    while ochered:
+        rel = ochered.pop()
+        if rel in vid:
+            continue
+        try:
+            src = (snap / rel).read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+        vid[rel] = src
+        try:
+            derevo = ast.parse(src)
+        except SyntaxError:
+            continue
+        for n in ast.walk(derevo):
+            if isinstance(n, ast.Import):
+                imena = [a.name for a in n.names]
+            elif isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
+                imena = [n.module] + [n.module + '.' + a.name for a in n.names]
+            else:
+                continue
+            for m in imena:
+                for pre in PUTI_IMPORTOV:
+                    p = Path(pre, *m.split('.')).as_posix()
+                    for cand in (p + '.py', p + '/__init__.py'):
+                        if (snap / cand).is_file() and cand not in vid:
+                            ochered.append(cand)
+    return vid
+
+
+def chitaet_cepochka(cepochka: dict, put: str) -> bool:
+    """Назван ли файл правил (по имени) в коде цепочки. Упоминание в комментарии тоже считается: лишняя сверка лучше пропущенной."""
+    rx = re.compile(r'(?<![\w.-])' + re.escape(put.rsplit('/', 1)[-1]) + r'(?![\w-])')
+    return any(rx.search(s) for s in cepochka.values())
+
+
+def isklyuchenie_snimka(put: str, obrazcy: list, cepochka):
+    """→ причина, если файл правил сверять со снимком НЕ нужно (его не читает цепочка чтения листа), иначе None.
+    Исключение снимается само, когда цепочка файл называет: новое чтение правила в коде снимка сверяется без правки списка."""
+    if cepochka is None:
+        return None
+    for obrazec, prichina in obrazcy:
+        if PurePosixPath(put).match(obrazec) and not chitaet_cepochka(cepochka, put):
+            return prichina
+    return None
 
 
 def chitat_main_git(ref: str, repo: Path = REPO):
@@ -125,6 +196,9 @@ def proverit(snap, chitat, spisok: dict | None = None, osnova=None, ploskij: boo
         raise NeSvereno('снимок %s не найден' % snap)
     spisok = spisok or zagruzit_spisok()
     iskl = {x['put']: x['prichina'] for x in spisok.get('isklyucheniya', [])}
+    # исключения СНИМКА — только для снимка кода (osnova=None); копии git и срезы для Salad/Clore (osnova есть) их НЕ получают: их правила читает исполняемый там код
+    iskl_obr = [(x['obrazec'], x['prichina']) for x in spisok.get('isklyucheniya_snimka', [])] if osnova is None else []
+    cepochka = cepochka_snimka(snap) if iskl_obr else None
     perenosy = [tuple(x) for x in spisok.get('perenosy', [])]
     r = {'ok': True, 'rashozhdeniya': [], 'sveren': 0, 'propushcheno': []}
 
@@ -150,6 +224,10 @@ def proverit(snap, chitat, spisok: dict | None = None, osnova=None, ploskij: boo
     for put, (put_main, vid) in sorted(puti.items()):
         if put in iskl:
             r['propushcheno'].append((put, iskl[put]))
+            continue
+        prichina = isklyuchenie_snimka(put, iskl_obr, cepochka)
+        if prichina:
+            r['propushcheno'].append((put, prichina))
             continue
         main = chitat(put_main)
         if main is None:
