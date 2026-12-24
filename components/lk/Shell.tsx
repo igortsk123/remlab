@@ -9,15 +9,15 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu02, XClose } from "@untitledui/icons";
 import { cx } from "@/utils/cx";
-import { ADMIN_ITEMS, isActive, type MenuSection } from "@/components/lk/menu";
+import { ADMIN_ITEMS, LK_ITEMS, isActive, type MenuSection } from "@/components/lk/menu";
 
 export type ShellAccount = { name: string; hint: string };
 
 // Из серверного макета в каркас идут только строки: иконки — функции, через границу сервер/браузер они не проходят (тест `lk-admin-partners`).
-// Пункты ЛК партнёра (`LK_ITEMS`) подключатся здесь же, когда у них будут страницы.
-type Props = { area: "admin"; account: ShellAccount; exitAction: string; children: ReactNode };
+// Пункты ЛК партнёра (`LK_ITEMS`) — для области "lk": партнёр видит только свои разделы, раздела «Админ» у него нет.
+type Props = { area: "admin" | "lk"; account: ShellAccount; exitAction: string; children: ReactNode };
 
-const sectionsOf = (area: Props["area"]): MenuSection[] => (area === "admin" ? [{ title: "Админ", items: ADMIN_ITEMS }] : []);
+const sectionsOf = (area: Props["area"]): MenuSection[] => (area === "admin" ? [{ title: "Админ", items: ADMIN_ITEMS }] : [{ items: LK_ITEMS }]);
 
 function Brand() {
   return (
