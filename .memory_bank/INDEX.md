@@ -22,13 +22,13 @@ remlab — бесплатная платформа «планировка → 3D
 | Смета — калькуляторы, /go/ реф | `core/estimate.md` | `domain/pricing-works-ru.md` |
 | Этажи — РФ-планы → 3D | `core/etazhi-plans.md` | `domain/etazhi-vneshnee-issledovanie-2026-11-26.md` |
 | Мебель — сеты, визуализация | `core/furniture.md` | `domain/viz-fidelity-playbook.md` |
-| Цели v0.4 — сценарий, монетизация, порядок ступеней | `core/goals.md` | `plans/MASTER-cost-first.md` |
+| Цели v0.4 — сценарий, монетизация | `core/goals.md` | `plans/MASTER-cost-first.md` |
 | Source-KB из книг — спека, KB0–KB9 | `core/knowledge-db.md` | `../remlab_knowledge_db_v1/spec/SPEC_source_kb_v1.md` |
 | Расстановка: правила, зоны, прод-ядро | `core/layout.md` | `domain/occupancy-rules.md` |
 | Лид-канал — заявка, TG-бот | `core/leads.md` | — |
 | Уроки перед планированием — что НЕ сработало | `core/lessons.md` | `lessons/README.md` |
 | Композиция гостиной — доли | `core/lr-composition.md` | `domain/lr-composition-guide.md` |
-| Ссылка менеджера покупателю — сигналы, страница, бот | `core/manager-links.md` | `domain/manager-links.md` |
+| Ссылка менеджера покупателю | `core/manager-links.md` | `domain/manager-links.md` |
 | Рынок RU/UK — спрос, монетизация | `core/market.md` | `domain/market-research.md` |
 | Реклама — Яндекс, семантика | `core/marketing-acquisition.md` | `domain/wordstat-semantics.md` |
 | Цвет мешей — диагноз, мерка, рычаги | `core/mesh-color.md` | `domain/viz-fidelity-playbook.md` |
@@ -55,7 +55,7 @@ remlab — бесплатная платформа «планировка → 3D
 | Дизайн демо в Фигме | `core/design-figma.md` | `completed_plans/design-01-figma-export.md` |
 | Состав гостиной — роли и пригодность | `core/lr-checklist.md` | `domain/living-room-checklist.md` |
 | Опрос на /demo | `core/onboarding-quiz.md` | `domain/onboarding-quiz.md` |
-| UI/UX экранов remlab — что проверять при рисовании и приёмке (сводка; правила с кодами и ссылками — в tier2) | `core/ux-baza.md` | `domain/ux-baza.md` |
+| UI/UX — приёмка экранов | `core/ux-baza.md` | `domain/ux-baza.md` |
 <!-- GENERATED:decision-tree END -->
 
 ## Always-on и «что сейчас»

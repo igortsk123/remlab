@@ -1,7 +1,7 @@
 ---
 tier: 1
 topic: manager-links
-scope: Ссылка менеджера покупателю — сигналы, страница, бот
+scope: Ссылка менеджера покупателю
 tier2: "../domain/manager-links.md"
 updated: 2026-12-14
 importance: high

@@ -23,13 +23,13 @@
 | `estimate.md` | estimate | Смета — калькуляторы, /go/ реф | `../domain/pricing-works-ru.md` | 2026-12-16 |
 | `etazhi-plans.md` | etazhi-plans | Этажи — РФ-планы → 3D | `../domain/etazhi-vneshnee-issledovanie-2026-11-26.md` | 2026-12-15 |
 | `furniture.md` | furniture | Мебель — сеты, визуализация | `../domain/viz-fidelity-playbook.md` | 2026-12-11 |
-| `goals.md` | goals | Цели v0.4 — сценарий, монетизация, порядок ступеней | `../plans/MASTER-cost-first.md` | 2026-12-11 |
+| `goals.md` | goals | Цели v0.4 — сценарий, монетизация | `../plans/MASTER-cost-first.md` | 2026-12-11 |
 | `knowledge-db.md` | knowledge-db | Source-KB из книг — спека, KB0–KB9 | `../../remlab_knowledge_db_v1/spec/SPEC_source_kb_v1.md` | 2026-11-06 |
 | `layout.md` | layout | Расстановка: правила, зоны, прод-ядро | `../domain/occupancy-rules.md` | 2026-12-04 |
 | `leads.md` | leads | Лид-канал — заявка, TG-бот | — | 2026-10-18 |
 | `lessons.md` | lessons | Уроки перед планированием — что НЕ сработало | `../lessons/README.md` | 2026-12-22 |
 | `lr-composition.md` | lr-composition | Композиция гостиной — доли | `../domain/lr-composition-guide.md` | 2026-11-18 |
-| `manager-links.md` | manager-links | Ссылка менеджера покупателю — сигналы, страница, бот | `../domain/manager-links.md` | 2026-12-14 |
+| `manager-links.md` | manager-links | Ссылка менеджера покупателю | `../domain/manager-links.md` | 2026-12-14 |
 | `market.md` | market | Рынок RU/UK — спрос, монетизация | `../domain/market-research.md` | 2026-12-11 |
 | `marketing-acquisition.md` | marketing-acquisition | Реклама — Яндекс, семантика | `../domain/wordstat-semantics.md` | 2026-12-16 |
 | `mesh-color.md` | mesh-color | Цвет мешей — диагноз, мерка, рычаги | `../domain/viz-fidelity-playbook.md` | 2026-12-11 |
@@ -55,7 +55,7 @@
 | `design-figma.md` | design-figma | Дизайн демо в Фигме | `../completed_plans/design-01-figma-export.md` | 2026-11-10 |
 | `lr-checklist.md` | lr-checklist | Состав гостиной — роли и пригодность | `../domain/living-room-checklist.md` | 2026-11-13 |
 | `onboarding-quiz.md` | onboarding-quiz | Опрос на /demo | `../domain/onboarding-quiz.md` | 2026-11-18 |
-| `ux-baza.md` | ux-baza | UI/UX экранов remlab — что проверять при рисовании и приёмке (сводка; правила с кодами и ссылками — в tier2) | `../domain/ux-baza.md` | 2026-12-24 |
+| `ux-baza.md` | ux-baza | UI/UX — приёмка экранов | `../domain/ux-baza.md` | 2026-12-24 |
 <!-- GENERATED:core-registry END -->
 
 > Реестр и decision tree в INDEX регенерирует `tools/memory-audit.mjs` (или `/memory-check`

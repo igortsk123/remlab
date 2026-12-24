@@ -5,6 +5,7 @@ title: Рельеф/рисунок фасада на невидимых стор
 status: draft
 created: 2026-11-23
 updated: 2026-11-23
+review_after: 2027-01-07
 completed:
 ---
 

@@ -1,7 +1,7 @@
 ---
 tier: 1
 topic: goals
-scope: Цели v0.4 — сценарий, монетизация, порядок ступеней
+scope: Цели v0.4 — сценарий, монетизация
 tier2: "../plans/MASTER-cost-first.md"
 updated: 2026-12-11
 importance: high

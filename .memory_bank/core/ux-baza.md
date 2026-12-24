@@ -1,7 +1,7 @@
 ---
 tier: 1
 topic: ux-baza
-scope: UI/UX экранов remlab — что проверять при рисовании и приёмке (сводка; правила с кодами и ссылками — в tier2)
+scope: UI/UX — приёмка экранов
 tier2: "../domain/ux-baza.md"
 updated: 2026-12-24
 importance: med
