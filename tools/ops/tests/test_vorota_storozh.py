@@ -363,3 +363,69 @@ def test_zh5_okno_konchilos_komanda_ostanovlena(mir, capsys):
     mir["komanda_dolgo"] = True
     assert mir["s"].idti(["systemctl", "stop", "x"]) == 4
     assert "окно кончилось, команда остановлена" in capsys.readouterr().err
+
+
+# --- `proba` (Z101 шаг 10): что сделал бы сторож — без выкладки, сообщений и записей ---
+def proba(w):
+    import io
+    isp = VE.Ispolnitel(w["k"], proba=True, run=w["s"].run, zdorovye=w["isp"].zdorovye, now=w["isp"].now)
+    out = io.StringIO()
+    rc = S.Storozh(w["k"], isp=isp, run=w["s"].run, now=w["isp"].now).proba(out=out)
+    assert w["deploy"] == [] and uved(w) == [] and not (Path(w["k"]["svoe"]) / "storozh.json").exists()   # только чтение
+    return rc, out.getvalue()
+
+
+def test_proba_net_reliza(mir):
+    rc, t = proba(mir)
+    assert rc == 1 and "сперва шаг 5" in t
+
+
+def test_proba_vse_v_poryadke(mir):
+    dej(mir)
+    rc, t = proba(mir)
+    assert rc == 0 and "✅" in t and "таймер можно включать" in t
+
+
+def test_proba_po_digest(mir):
+    dej(mir)
+    mir["obraz"] = "remlab-app@sha256:" + "1" * 64
+    assert proba(mir)[0] == 0
+
+
+def test_proba_chuzhoj_obraz_vylozhil_by(mir):
+    dej(mir)
+    mir["obraz"] = IMG2
+    rc, t = proba(mir)
+    assert rc == 1 and "ВЫЛОЖИЛ БЫ одобренный" in t and "Таймер не включать" in t
+    assert projti(mir) == 0 and mir["deploy"] == [(IMG, SHA)]      # и настоящий проход правда выкладывает — проба говорит то же
+
+
+def test_proba_app_net_i_provalennyj(mir):
+    dej(mir)
+    mir["inspect_rc"] = 1
+    assert "app не найден" in proba(mir)[1]
+    (Path(mir["k"]["svoe"]) / "provalennye.txt").write_text(SHA + "\n")
+    rc, t = proba(mir)
+    assert rc == 1 and "не вернул бы" in t
+
+
+def test_proba_docker_ne_otvechaet(mir):
+    dej(mir)
+    mir["inspect_rc"], mir["inspect_err"] = 1, "Cannot connect to the Docker daemon"
+    rc, t = proba(mir)
+    assert rc == 1 and "docker не отвечает" in t
+
+
+def test_proba_zdorove(mir):
+    dej(mir)
+    mir["zdorov"] = {}
+    rc, t = proba(mir)
+    assert rc == 1 and "здоровье" in t and "прод недоступен" in t
+
+
+def test_proba_main_s_ispolnitelem_proboj(mir, monkeypatch):
+    bylo = []
+    monkeypatch.setattr(VE, "konfig_chitat", lambda p: mir["k"])
+    monkeypatch.setattr(S.Storozh, "proba", lambda self, out=None: bylo.append(self.isp.proba) or 0)
+    monkeypatch.setattr(S.Storozh, "projti", lambda self: bylo.append("projti") or 0)
+    assert S.main(["proba"]) == 0 and bylo == [True]

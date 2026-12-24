@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Z101, шаги 4–8 листа `remlab-logs/T-20261222-z101-stend/ostalos.md`: ворота выкладки на Hetzner (вариант токена Б).
 
-Только `--proba`: печатает команды шагов 4–8 с подставленными значениями и проверяет вход. Ничего не ставит, sudo не зовёт,
+Только `--proba`: печатает команды шагов 4–10 (9 — кнопка владельца, 10 — проверки после неё) с подставленными значениями и проверяет вход. Ничего не ставит, sudo не зовёт,
 на Hetzner и прод не ходит, токен бота не читает (только `lstat`: тип, права, длина). Запускать из чистой копии main на pakardev —
 команды `scp` берут файлы из ЭТОЙ копии.
 
@@ -283,6 +283,16 @@ def plan(sha_koda: str, yunity: list, pub: str | None, h: str | None, sha_z: str
         "systemctl daemon-reload",
         "systemctl enable --now " + " ".join(VKLYUCHIT),
         f"# {', '.join(POZZHE)} — только после первой выкладки (шаг 10)",
+        "",
+        "# Шаг 9 — владелец: @remlabpush_bot → /vylozhit_seychas (или /vylozhit_nochyu) → «Да»; ждать итог бота.",
+        "",
+        "# Шаг 10 — после итога «✅ Сайт выложен»; на Hetzner, root:",
+        "S=<SHA из итога бота>",
+        "curl -s https://remont-lab.online/api/health      # version = $S",
+        f"cat {VX}/dejstvuyushchij.json      # sha = $S, в prev — прежний релиз (шаг 5)",
+        f"cmp {VX}/dejstvuyushchij.json {V}/vypuski/sajt.json      # одинаковые: бот не предложит действующую",
+        f"sudo -u remlab-vorota-exec python3 -I {OPT}/infra/vorota/vorota_storozh.py proba && systemctl enable --now {' '.join(POZZHE)}",
+        "# proba сторожа — без выкладки и сообщений: код 0 = образ на проде = одобренному и здоровье в порядке; иначе таймер не включается",
     ]
     return "\n".join(L)
 
@@ -311,7 +321,7 @@ def main(argv=None, out=sys.stdout) -> int:
     for f in KOD:
         r = subprocess.run(["sha256sum", str(KOREN / f)], capture_output=True, text=True)
         print("  " + (r.stdout.split()[0] if r.returncode == 0 else "?") + "  " + f, file=out)
-    print("\nКоманды шагов 4–8 (печать, ничего не выполнено):\n", file=out)
+    print("\nКоманды шагов 4–10 (печать, ничего не выполнено):\n", file=out)
     print(plan(sha_koda, yunity, pub, h, sha_z, reliz), file=out)
     print(f"\nИтог: {'вход в порядке' if not it.plohih else f'❗ {it.plohih} — поправить до шага 4'}", file=out)
     return 1 if it.plohih else 0

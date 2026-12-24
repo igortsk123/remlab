@@ -5,6 +5,7 @@
   vorota_storozh.py okno obyavit --nachalo "2026-12-25 03:00" --minut 20 --zachem … --ne-rabotaet … --otkat … [--avariya причина]
   vorota_storozh.py okno idti -- <команда>   # команда выключения/перезапуска прода — только внутри объявленного окна
   vorota_storozh.py okno spisok
+  vorota_storozh.py proba            # что сделал бы сторож сейчас — без выкладки, сообщений и записей (Z101 шаг 10: перед включением таймера)
 
 Сторож (Г2): под общим замком выкладки (`zamok` конфига; занят — выкладка или откат идёт, пропуск) сверяет образ работающего `app`
 (`docker inspect`) с действующим релизом (`dejstvuyushchij.json` исполнителя). Расхождение → ❗ владельцу и возврат одобренного
@@ -183,6 +184,35 @@ class Storozh:
             return None, None
         return None, " ".join((r.stderr or r.stdout or f"код {r.returncode}").split())[:120]
 
+    @staticmethod
+    def obraz_veren(obraz: str | None, dej: dict) -> bool:
+        return obraz is not None and (obraz == dej["image"] or bool(dej.get("digest")) and obraz.endswith("@" + dej["digest"]))
+
+    def proba(self, out=sys.stdout) -> int:
+        """Только чтение: запись релиза, окно, `docker inspect`, одно /api/health. 0 — сторож бы молчал; 1 — выложил бы или сообщил о беде."""
+        dej = self.isp.dejstvuyushchij()
+        if not dej or not dej.get("image") or not dej.get("sha"):
+            print("действующего релиза в записи нет — сторож бы молчал (сторожить нечего); включать рано: сперва шаг 5", file=out)
+            return 1
+        print(f"действующий релиз: {dej['sha'][:12]}, образ …{dej['image'][-30:]}", file=out)
+        if self.okno_seychas():
+            print("сейчас объявленное окно — сторож бы молчал", file=out)
+        obraz, oshibka = self.obraz_app()
+        if oshibka is not None:
+            print(f"❗ docker не отвечает ({oshibka}) — сторож сообщил бы владельцу, выкладки бы не было", file=out)
+            return 1
+        if not self.obraz_veren(obraz, dej):
+            chto = "app не найден" if obraz is None else f"на проде …{obraz[-30:]}"
+            dalshe = "не вернул бы (версия проваливалась), сообщил бы" if dej["sha"] in self.isp.provalennye() else "ВЫЛОЖИЛ БЫ одобренный"
+            print(f"❗ {chto}, а одобрен {dej['sha'][:12]} — сторож {dalshe}. Таймер не включать, пока не совпадёт", file=out)
+            return 1
+        ok, chto = self.isp.zdorovye(self.k["health_url"], dej["sha"])
+        if not ok:
+            print(f"❗ образ верный, но здоровье: {chto} — сторож сообщил бы «прод недоступен»", file=out)
+            return 1
+        print(f"✅ образ на проде = одобренному, здоровье: {chto} — сторож бы молчал; таймер можно включать", file=out)
+        return 0
+
     def projti(self) -> int:
         dej = self.isp.dejstvuyushchij()
         if not dej or not dej.get("image") or not dej.get("sha"):
@@ -204,8 +234,7 @@ class Storozh:
             if oshibka is not None:                              # Ж1: демон перезапускается и т. п. — не повод выкладывать
                 self.beda("docker", f"❗ Сторож: docker не отвечает ({oshibka}) — проверить образ нельзя, выкладку не запускаю.", st)
                 return 0
-            verno = obraz is not None and (obraz == dej["image"] or (dej.get("digest") and obraz.endswith("@" + dej["digest"])))
-            if not verno:
+            if not self.obraz_veren(obraz, dej):
                 chto = f"на проде {'app не найден' if obraz is None else obraz[-30:]}, а одобрен {dej['sha'][:12]}"
                 prov = dej["sha"] in self.isp.provalennye()
                 novaya = self.beda("obraz:" + str(obraz), f"❗ Сторож: {chto}; " + ("одобренный сам проваливался — не возвращаю, нужен человек."
@@ -252,9 +281,13 @@ def main(argv=None) -> int:
     i = o.add_parser("idti")
     i.add_argument("komanda", nargs=argparse.REMAINDER)
     o.add_parser("spisok")
+    sub.add_parser("proba")
     a = ap.parse_args(argv)
     try:
-        s = Storozh(VE.konfig_chitat(VE.KONFIG))
+        k = VE.konfig_chitat(VE.KONFIG)
+        if a.cmd == "proba":                                     # исполнитель-проба: записи, сообщения и deploy — пустые
+            return Storozh(k, isp=VE.Ispolnitel(k, proba=True)).proba()
+        s = Storozh(k)
         os.umask(0o027)
         if a.cmd != "okno":
             return s.projti()

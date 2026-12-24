@@ -162,6 +162,14 @@ def test_zapis_ne_dostupna(tmp_path, chisto):
     assert rc == 1 and "сперва копия через sudo" in t and f"H={'d' * 64}" in t
 
 
+def test_shag_10_storozh_tolko_posle_proby(chisto):
+    rc, t = zapusk()
+    assert "# Шаг 9" in t and "/vylozhit_seychas" in t
+    vkl = [s for s in t.splitlines() if "systemctl enable --now remlab-vorota-storozh.timer" in s]
+    assert vkl == [f"sudo -u remlab-vorota-exec python3 -I {U.OPT}/infra/vorota/vorota_storozh.py proba && systemctl enable --now remlab-vorota-storozh.timer"]
+    assert t.index("# Шаг 10") < t.index(vkl[0]) and "storozh" not in t[:t.index("# Шаг 10")].split("systemctl enable --now")[-1].split("\n")[0]
+
+
 def test_pechat_ne_soderzhit_sekretov_i_hosty_tolko_svoi(chisto):
     rc, t = zapusk()
     hosty = set(re.findall(r"\b\w+@[\d.]+", t))
