@@ -1,0 +1,79 @@
+// «Секрет подписи» кабинета партнёра: адрес для сообщений о готовности, секрет подписи (показывается один раз) и ключи сайта (`partner_keys`, право `api`).
+// Только свой партнёр (id из сессии). Ключ и секрет в базе — хеш и шифр; в ответ список отдаёт название, дату и статус, но не сам ключ.
+
+import { sql } from "drizzle-orm";
+import { iso, rows } from "@/lib/trial/sql";
+import { API_SCOPE, newApiKey } from "@/lib/partner-api/keys";
+import { setWebhook, urlAllowed } from "@/lib/partner-api/webhook";
+import { KEY_MAX } from "@/lib/lk/keys-view";
+
+export type KeyItem = { id: string; label: string; createdAt: string; active: boolean };
+export type KeysData = {
+  keys: KeyItem[];
+  webhook: { url: string | null; hasSecret: boolean; /** До какого часа ещё подписывает прежний секрет после смены (ISO), иначе null. */ prevUntil: string | null };
+};
+
+/** Номер ключа для кнопки «Отозвать»: начало хеша (сам хеш наружу не отдаём). */
+export const keyId = (hash: string): string => hash.slice(0, 16);
+export const validKeyId = (id: string): boolean => /^[0-9a-f]{16}$/.test(id);
+
+export async function lkKeys(partnerId: string): Promise<KeysData | null> {
+  const [p] = await rows<{ url: string | null; has_secret: boolean; prev_until: string | null }>(sql`
+    select webhook_url as url, webhook_secret_enc is not null as has_secret,
+      case when webhook_secret_prev_until > now() then ${iso(sql`webhook_secret_prev_until`)} end as prev_until
+    from partners where id = ${partnerId}`);
+  if (!p) return null;
+  const ks = await rows<{ key_hash: string; label: string | null; active: boolean; created_at: string }>(sql`
+    select key_hash, label, active, ${iso(sql`created_at`)} as created_at from partner_keys
+    where partner_id = ${partnerId} and ${API_SCOPE} = any(scopes) order by created_at desc, key_hash limit 50`);
+  return {
+    keys: ks.map((k) => ({ id: keyId(k.key_hash), label: k.label ?? "Ключ сайта", createdAt: k.created_at, active: k.active })),
+    webhook: { url: p.url, hasSecret: p.has_secret, prevUntil: p.prev_until },
+  };
+}
+
+/** Новый ключ сайта: вид (`live`/`test`) — по режиму партнёра. Сам ключ отдаём один раз; больше десяти действующих не выдаём. */
+export async function createKey(partnerId: string, label: string): Promise<{ ok: true; key: string } | { ok: false; error: "too_many" | "not_found" }> {
+  const [p] = await rows<{ mode: string; n: number }>(sql`
+    select p.mode, (select count(*)::int from partner_keys k where k.partner_id = p.id and k.active and ${API_SCOPE} = any(k.scopes)) as n
+    from partners p where p.id = ${partnerId}`);
+  if (!p) return { ok: false, error: "not_found" };
+  if (p.n >= KEY_MAX) return { ok: false, error: "too_many" };
+  const { key, hash } = newApiKey(p.mode === "live" ? "live" : "test");
+  await rows(sql`insert into partner_keys (key_hash, partner_id, label, scopes) values (${hash}, ${partnerId}, ${label}, array[${API_SCOPE}]::text[]) returning 1`);
+  return { ok: true, key };
+}
+
+/** Отозвать ключ: с этой минуты он не принимается. Чужой, несуществующий и уже отозванный — одинаково «нет». */
+export async function revokeKey(partnerId: string, id: string): Promise<boolean> {
+  if (!validKeyId(id)) return false;
+  const r = await rows<{ x: number }>(sql`update partner_keys set active = false
+    where partner_id = ${partnerId} and left(key_hash, 16) = ${id} and ${API_SCOPE} = any(scopes) and active returning 1 as x`);
+  return r.length > 0;
+}
+
+export type UrlResult = { ok: true; secret?: string } | { ok: false; error: "bad_url" | "no_server_key" | "not_found" };
+
+/** Сохранить адрес для сообщений. Пусто (null) — убрать адрес. Первый адрес выдаёт и секрет (отдаём один раз); смена адреса секрет не трогает. */
+export async function saveWebhookUrl(partnerId: string, url: string | null, env = process.env): Promise<UrlResult> {
+  if (url === null) {
+    const r = await rows<{ id: string }>(sql`update partners set webhook_url = null where id = ${partnerId} returning id`);
+    return r.length ? { ok: true } : { ok: false, error: "not_found" };
+  }
+  if (!urlAllowed(url)) return { ok: false, error: "bad_url" };
+  const [p] = await rows<{ has_secret: boolean }>(sql`select webhook_secret_enc is not null as has_secret from partners where id = ${partnerId}`);
+  if (!p) return { ok: false, error: "not_found" };
+  if (!p.has_secret) return setWebhook(partnerId, url, env);
+  await rows(sql`update partners set webhook_url = ${url} where id = ${partnerId} returning id`);
+  return { ok: true };
+}
+
+/** Сменить секрет: новый отдаём один раз, прежний подписывает ещё 24 часа. Нужен сохранённый адрес. */
+export async function rotateWebhookSecret(partnerId: string, env = process.env): Promise<{ ok: true; secret: string } | { ok: false; error: "no_url" | "no_server_key" | "not_found" }> {
+  const [p] = await rows<{ url: string | null }>(sql`select webhook_url as url from partners where id = ${partnerId}`);
+  if (!p) return { ok: false, error: "not_found" };
+  if (!p.url) return { ok: false, error: "no_url" };
+  const r = await setWebhook(partnerId, p.url, env);
+  if (r.ok) return r;
+  return { ok: false, error: r.error === "bad_url" ? "no_url" : r.error };
+}

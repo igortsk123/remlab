@@ -1,0 +1,180 @@
+"use client";
+
+// Окна экрана «Секрет подписи» (макет, кадры 3, 3б): «Новый ключ» (название), «Показ один раз» (ключ или секрет) и «Отозвать ключ».
+// Окна с полем и окно с показом секрета не закрываются кликом мимо — набранное и секрет нельзя потерять случайно.
+
+import { useEffect, useState } from "react";
+import { AlertTriangle, XClose } from "@untitledui/icons";
+import { Button } from "@/components/base/buttons/button";
+import { Input } from "@/components/base/input/input";
+import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
+import { KEY_LABEL_MAX, KEY_MAX, cleanKeyLabel } from "@/lib/lk/keys-view";
+
+export const KEY_ERRORS: Record<string, string> = {
+  bad_label: `Название — любой текст до ${KEY_LABEL_MAX} знаков, без переносов и знаков < >.`,
+  bad_url: "Адрес не подошёл: нужен https и открытый в интернете сайт (не внутренняя сеть).",
+  too_many: `Действующих ключей уже ${KEY_MAX}. Отзовите ненужный и создайте новый.`,
+  no_url: "Сначала сохраните адрес для сообщений.",
+  rate: "Слишком много действий подряд. Подождите несколько минут.",
+  unauthorized: "Сессия закончилась — войдите снова.",
+  not_found: "Такого ключа уже нет. Обновите страницу.",
+  server: "Не получилось. Попробуйте ещё раз.",
+};
+
+export type CallResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+export async function call<T = Record<string, never>>(url: string, init: RequestInit): Promise<CallResult<T>> {
+  try {
+    const r = await fetch(url, { ...init, cache: "no-store" });
+    const j = (await r.json().catch(() => ({}))) as T & { error?: string };
+    if (r.ok) return { ok: true, data: j };
+    return { ok: false, error: KEY_ERRORS[j.error ?? "server"] ?? KEY_ERRORS.server! };
+  } catch {
+    return { ok: false, error: KEY_ERRORS.server! };
+  }
+}
+
+function Close({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" aria-label="Закрыть" onClick={onClick} className="-mr-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-tertiary outline-focus-ring hover:bg-primary_hover focus-visible:outline-2">
+      <XClose className="size-5" />
+    </button>
+  );
+}
+
+export type Shown = { kind: "key" | "secret"; value: string };
+
+/** Показ один раз: ключ сайта или секрет подписи. Закрыли — увидеть снова нельзя. */
+export function ShownDialog({ shown, onClose }: { shown: Shown | null; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => setCopied(false), [shown]);
+  const isKey = shown?.kind === "key";
+  return (
+    <ModalOverlay isOpen={shown !== null} isDismissable={false} onOpenChange={(o) => !o && onClose()}>
+      <Modal className="max-w-[520px]">
+        <Dialog aria-label={isKey ? "Ключ создан" : "Секрет подписи"}>
+          {shown && (
+            <div className="flex flex-col gap-4 p-5 sm:p-6">
+              <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">{isKey ? "Ключ создан" : "Новый секрет подписи"}</div>
+              <div role="alert" className="flex items-start gap-3 rounded-lg bg-secondary p-3 text-sm text-primary">
+                <AlertTriangle aria-hidden className="size-5 shrink-0 text-warning-primary" />
+                <p>
+                  {isKey ? "Ключ показывается один раз." : "Секрет показывается один раз."} Закроете окно — увидеть его снова нельзя; потеряли — {isKey ? "создайте новый" : "смените секрет"}.
+                </p>
+              </div>
+              <p className="select-all break-all rounded-lg bg-secondary px-4 py-3 font-mono text-sm font-semibold text-primary" aria-label={isKey ? "Ключ" : "Секрет"}>{shown.value}</p>
+              {!isKey && <p className="text-sm text-tertiary">Положите его в настройки программы вашего сайта. Прежний секрет подписывает ещё 24 часа — успеете заменить без пропусков.</p>}
+              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Готово</Button>
+                <Button
+                  type="button"
+                  size="md"
+                  color="primary"
+                  className="w-full sm:w-auto"
+                  onPress={() => {
+                    void navigator.clipboard?.writeText(shown.value).then(() => setCopied(true), () => undefined);
+                  }}
+                >
+                  {copied ? "Скопировано" : isKey ? "Копировать ключ" : "Копировать секрет"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
+export function NewKeyDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (key: string) => void }) {
+  return (
+    <ModalOverlay isOpen={open} isDismissable={false} onOpenChange={(o) => !o && onClose()}>
+      <Modal className="max-w-[480px]">
+        <Dialog aria-label="Новый ключ">{open && <NewKeyForm onClose={onClose} onCreated={onCreated} />}</Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
+function NewKeyForm({ onClose, onCreated }: { onClose: () => void; onCreated: (key: string) => void }) {
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setError(null), [text]);
+  const clean = cleanKeyLabel(text);
+  const problem = clean === undefined ? KEY_ERRORS.bad_label! : null;
+  async function save() {
+    if (clean === undefined) return;
+    setSaving(true);
+    setError(null);
+    const r = await call<{ key: string }>("/api/lk/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: clean }) });
+    if (!r.ok) {
+      setError(r.error);
+      setSaving(false);
+      return;
+    }
+    onCreated(r.data.key);
+  }
+  return (
+    <form
+      noValidate
+      className="flex flex-col gap-4 p-5 sm:p-6"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Новый ключ</div>
+        <Close onClick={onClose} />
+      </div>
+      <Input label="Название" placeholder="Например, сайт" value={text} onChange={setText} isInvalid={!!problem} hint={problem ?? "Чтобы потом узнать ключ в списке. Можно оставить пустым."} />
+      {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>
+        <Button type="submit" size="md" color="primary" isDisabled={clean === undefined} isLoading={saving} className="w-full sm:w-auto">Создать ключ</Button>
+      </div>
+    </form>
+  );
+}
+
+export function RevokeKeyDialog({ target, onClose, onDone }: { target: { id: string; label: string } | null; onClose: () => void; onDone: () => void }) {
+  return (
+    <ModalOverlay isOpen={target !== null} isDismissable={false} onOpenChange={(o) => !o && onClose()}>
+      <Modal className="max-w-[480px]">
+        <Dialog aria-label="Отозвать ключ">{target && <RevokeForm target={target} onClose={onClose} onDone={onDone} />}</Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
+function RevokeForm({ target, onClose, onDone }: { target: { id: string; label: string }; onClose: () => void; onDone: () => void }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function go() {
+    setSaving(true);
+    setError(null);
+    const r = await call(`/api/lk/keys/${encodeURIComponent(target.id)}`, { method: "DELETE" });
+    if (!r.ok) {
+      setError(r.error);
+      setSaving(false);
+      return;
+    }
+    onDone();
+  }
+  return (
+    <div className="flex flex-col gap-4 p-5 sm:p-6">
+      <div className="flex items-start justify-between gap-4">
+        <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Отозвать ключ «{target.label}»?</div>
+        <Close onClick={onClose} />
+      </div>
+      <p className="text-sm font-semibold text-primary">С этой минуты сайт с этим ключом не сможет отправлять планировки.</p>
+      <p className="text-sm text-tertiary">Вернуть ключ нельзя — понадобится создать новый и поставить его на сайт. Уже отправленные задания не пропадут.</p>
+      {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>
+        <Button type="button" size="md" color="primary-destructive" onPress={() => void go()} isLoading={saving} className="w-full sm:w-auto">Отозвать ключ</Button>
+      </div>
+    </div>
+  );
+}

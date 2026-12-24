@@ -195,6 +195,13 @@
   "app/api/leads/tg-client": {
    "POST": "closed: вебхук: только api.* (Д4)"
   },
+  "app/api/lk/keys": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки",
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/keys/[id]": {
+   "DELETE": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
   "app/api/lk/limit": {
    "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
@@ -208,17 +215,21 @@
    "POST": "closed: вход в кабинет партнёра (по телефону): не для рамки"
   },
   "app/api/lk/plans": {
-  "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
- },
- "app/api/lk/plans/[id]": {
-  "DELETE": "closed: кабинет партнёра (cookie входа): не для рамки",
-  "PATCH": "closed: кабинет партнёра (cookie входа): не для рамки"
- },
- "app/api/lk/session": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/plans/[id]": {
+   "DELETE": "closed: кабинет партнёра (cookie входа): не для рамки",
+   "PATCH": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/session": {
    "GET": "closed: вход в кабинет партнёра (по телефону): не для рамки"
   },
   "app/api/lk/tg/webhook": {
    "POST": "closed: вебхук Телеграм-бота кабинета (секрет вебхука): не для рамки"
+  },
+  "app/api/lk/webhook": {
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки",
+   "PUT": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
   "app/api/manager": {
    "GET": "closed: менеджерская цепочка (Д1, ❓217): откроется решением, не по умолчанию"
