@@ -234,7 +234,7 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
         for r in vhod['sverka']['ne_razobrano']:
             p = _porog_vhoda(r['vozrast_min'])
             if p:
-                add('vhod', None, None, 0, iso(now - timedelta(minutes=r['vozrast_min'])), f'слово владельца {r["klyuch"]} без разбора {r["vozrast_min"]} мин — «{r["nachalo"]}»: задача или нет?',
+                add('vhod', None, None, 0, iso(now - timedelta(minutes=r['vozrast_min'])), f'{"правка слова владельца (ред. " + str(r["redakciya"]) + ")" if r.get("redakciya") else "слово владельца"} {r["klyuch"]} без разбора {r["vozrast_min"]} мин — «{r["nachalo"]}»: задача или нет?',
                     r['klyuch'], None, p, f'vhod|{r["klyuch"]}|neraz')
         for r in vhod['sverka']['rashozhdeniya']:
             add('vhod', None, None, 0, iso(now), f'вход {r["klyuch"]}: {r["chto"]}', r['klyuch'], None, 0, f'vhod|{r["klyuch"]}|{r["vid"]}')
@@ -795,13 +795,11 @@ def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=
 
 def vhod_chitat_zhivoj(d, now, run=subprocess.run):
     """Чтение журналов владельца и сверка (для шага): dict(sverka, nedostupno) | None, если журнал задач не начат."""
-    import zhurnal_vhod
+    import vhod_redakcii                                                          # очередь 4: чтение приращением и по редакциям; первые сутки — в тени (эпизоды строит прежнее чтение)
     ev, _ = ZZ.chitat(d)
     if not ev:
         return None
-    zst = ZZ.svernut(ev)
-    vhody, nedostupno = zhurnal_vhod.chitat_vhody(('pakardev', 'common', 'algor'), run)
-    return dict(sverka=zhurnal_vhod.sverka(zst, vhody, ev[0]['ts'], now), nedostupno=list(nedostupno))
+    return vhod_redakcii.vhod_chitat(ZZ.svernut(ev), ev[0]['ts'], now, run)
 
 
 def komanda(cmd, x, d, now, out, baza=None, vstavka=None, otpravit=None, proverka=None):

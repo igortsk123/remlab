@@ -44,7 +44,7 @@ def net_vneshnih_deystvij(request, monkeypatch, _papka_zaglushek):
 # тест, которому нужен свой, ставит переменную сам (monkeypatch.setenv). Запасной замок — resheniya.boevoj_pod_pytest (отказ, если путь всё же боевой).
 AD2_PUTI = dict(AD2_RESHENIYA='resheniya.jsonl', AD2_REZHIMY='rezhimy.json', AD2_PAUZA='pauza-do', AD2_VNESHNIJ='vneshnij.json', AD2_PROGRESS_PREDL='progress-predlozhenie.tsv',
                 AD2_SBOI='sboi.jsonl', AD2_SCHETCHIKI='obhod-schetchiki.jsonl', AD2_SVODKA_GOTOVOE_TEN='svodka-gotovoe-ten.jsonl', AD2_STROKI='stroki-direktoru.jsonl',
-                AD2_REZERV='rezerv', AD2_SOSTAV='sostav-proekta.json', AD2_VYKLADKA='vykladka.json')
+                AD2_REZERV='rezerv', AD2_SOSTAV='sostav-proekta.json', AD2_VYKLADKA='vykladka.json', VHOD_REDAKCII_PAPKA='vhod-redakcii')
 
 
 @pytest.fixture(autouse=True)
