@@ -1434,6 +1434,8 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/salad/tests_sink_gate.py   # ворота приёмника и чистка — одна мера с зазором, счётчик = диск (mesh-12)
       - if: matrix.part == 1
+        run: python tools/scout/salad/tests_sink_assets.py   # ассеты заданий приёмника (fmt 2): имя = sha256 содержимого, /have, обход пути, DELETE по <ab>/<sha256>, счётчик = диск; sha256 с переводом строки — 400 (раньше в CI не шёл)
+      - if: matrix.part == 1
         run: python tools/scout/salad/tests_sink_keeper_alert.py   # тревога сторожа приёмника: одно при переходе в красное и раз в сутки, не на каждом тике (было ≈ 68 в сутки), простыми словами (Z102)
       - if: matrix.part == 1
         run: python tools/scout/salad/tests_sink_render_free.py   # резерв места приёмника для рендера: метка машины и кадры фото принимаются при 3,7 ГБ свободных, меши — 507 (T-20261210-p-demofoto)
