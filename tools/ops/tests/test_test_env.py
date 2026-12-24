@@ -220,12 +220,12 @@ def test_stend_obnovit_caddy_force_recreate(tmp_path):
     assert calls == ["up -d --no-deps app", "up -d --no-deps --force-recreate caddy"], calls
 
 # ── А1/А2/А4/А5/А8: compose ───────────────────────────────────────────────────────────────────────────────────────────────
-ENV = {"REMLAB_IMAGE": f"ghcr.io/o/remlab-app@{DIG}", "APP_VERSION": SHA1, "POSTGRES_PASSWORD": "x", "TEST_ACCESS_TOKEN": TOKEN, "TEST_ACCESS_EXPIRES": "9999999999"}
+ENV = {"REMLAB_IMAGE": f"ghcr.io/o/remlab-app@{DIG}", "APP_VERSION": SHA1, "POSTGRES_PASSWORD": "x", "TEST_ACCESS_TOKEN": TOKEN, "TEST_ACCESS_EXPIRES": "9999999999", "AI_PROVIDER": "gateway", "EXTRACT_MODEL": "m"}
 FORBID_PORTS = [*range(3001, 3011), 8600, 8791, 5433, *range(18700, 18800)]
 SECRET_ENV = re.compile(r"(GEMINI|VERCEL|OPENAI|ANTHROPIC|YOOKASSA|LEADS_|MANAGER_TG|TRIAL_OWN_KEY|TRIAL_WORKER_TOKEN$|MESH_REVIEW|INTERNAL_API|PARSE_PROXY|SMTP|BOT_TOKEN|POSTHOG|METRIKA)", re.I)
 
 
-_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([-?])([^}]*))?\}")
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?)([-?])([^}]*))?\}")
 _SIZE = {"b": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3}
 
 
@@ -234,12 +234,12 @@ class _ComposeError(Exception):
 
 
 def _interp(v, env):
-    """Подстановка `${VAR}`, `${VAR:-по умолчанию}`, `${VAR:?сообщение}` как в compose (пустое = не задано)."""
+    """Подстановка `${VAR}`, `${VAR:-…}`, `${VAR:?…}` (пустое = не задано) и `${VAR-…}`, `${VAR?…}` (пустое — задано) как в compose."""
     if isinstance(v, str):
         def sub(m):
-            name, op, arg = m.groups()
+            name, dvoet, op, arg = m.groups()
             val = env.get(name, "")
-            if val:
+            if val or (op and not dvoet and name in env):
                 return val
             if op == "-":
                 return arg
@@ -303,8 +303,10 @@ def test_compose_project_and_services():
 def test_compose_image_only_by_digest_and_required_env():
     r = compose_config(env={k: v for k, v in ENV.items() if k != "REMLAB_IMAGE"}, expect_ok=False)
     assert r.returncode != 0 and "digest" in r.stderr
-    for miss in ("APP_VERSION", "POSTGRES_PASSWORD", "TEST_ACCESS_TOKEN", "TEST_ACCESS_EXPIRES"):
+    for miss in ("APP_VERSION", "POSTGRES_PASSWORD", "TEST_ACCESS_TOKEN", "TEST_ACCESS_EXPIRES", "AI_PROVIDER", "EXTRACT_MODEL"):
         assert compose_config(env={k: v for k, v in ENV.items() if k != miss}, expect_ok=False).returncode != 0, miss
+    pusto = compose_config(env={**ENV, "AI_PROVIDER": "", "EXTRACT_MODEL": ""})   # пустое значение (как на проде) — можно, нельзя только без имени
+    assert pusto["services"]["app"]["environment"]["AI_PROVIDER"] == "" and pusto["services"]["app"]["environment"]["EXTRACT_MODEL"] == ""
     assert "@sha256:" in compose_config()["services"]["app"]["image"]
 
 

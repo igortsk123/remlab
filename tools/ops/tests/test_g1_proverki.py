@@ -455,8 +455,9 @@ def test_sverka_nastrojki_kak_na_prode_ne_isklyucheny(imya):
 
 def test_compose_nastrojki_kak_na_prode():
     c = (TE / "compose.yml").read_text()
-    for x in ("AI_PROVIDER", "EXTRACT_MODEL", "CONTACT_RETENTION_DAYS"):
-        assert f"- {x}=${{{x}:-}}" in c, x
+    for x in ("AI_PROVIDER", "EXTRACT_MODEL"):
+        assert f"- {x}=${{{x}?" in c, x                    # нет в stend.env — стенд не встаёт (приёмка r6)
+    assert "- CONTACT_RETENTION_DAYS=${CONTACT_RETENTION_DAYS:-}" in c
 
 
 def test_isklyucheniya_s_prichinoj():
@@ -467,8 +468,19 @@ def test_isklyucheniya_s_prichinoj():
 
 
 def test_brauzer_itog_bez_upravlyayushchih_simvolov(mir):
-    out = f"\x1b[1A\x1b[2K  1) [pk] \u203a e2e/stend/zakryto.pk.ts \u203a /calc \x1b[31mrt_k={TOK}\x1b[39m\n\x1b[1A\x1b[2K  1 failed\n  14 passed\n"
+    out = f"\x1b[?25l\x1b[1A\x1b[2K  1) [pk] \u203a e2e/stend/zakryto.pk.ts \u203a /calc \x1b[1;31mrt_k={TOK}\x1b[39m\n\x1b[1A\x1b[2K  1 failed\n  14 passed\n"
     ok, t = P(mir, Sh(pw_out=out, pw_rc=1)).brauzer()
     assert not ok and "\x1b" not in t and t.startswith("1) [pk]") and TOK not in t
     ok, t = P(mir, Sh(pw_out="\x1b[1A\x1b[2K  15 passed (1.1m)\n", pw_rc=0)).brauzer()
     assert ok and t == "15 passed (1.1m)", t
+
+
+def test_brauzer_okruzhenie_tolko_chetyre_imeni_ostalnoe_iz_stend_env_ne_idyot(mir):
+    """Приёмка r6: из stend.env в браузер идёт только путь к браузерам; пароли базы, срок ссылки, ключи — нет (мутация «весь stend.env» выживала)."""
+    mir["okr"]["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/remlab-test/pw/ms-playwright"
+    mir["okr"].update({"POSTGRES_PASSWORD": "CANARY-PG", "GEMINI_API_KEY": "CANARY-KEY", "TEST_ACCESS_EXPIRES": "9999999999", "HOME": "/CANARY-HOME"})
+    sh = Sh()
+    assert P(mir, sh).brauzer()[0]
+    env = sh.calls[0][1]
+    assert set(env) == {"STEND_BASE_URL", "STEND_KUKA", "CI", "PLAYWRIGHT_BROWSERS_PATH"}, sorted(env)
+    assert "CANARY" not in " ".join(env.values())
