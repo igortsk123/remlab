@@ -39,6 +39,7 @@ REPO = "hxehex/russia-mobile-internet-whitelist"
 RAW = "https://raw.githubusercontent.com/" + REPO + "/HEAD/{}"
 API = "https://api.github.com/repos/" + REPO + "/commits?path={}&per_page=1"
 PAPKA = Path(os.environ.get("RF_WHITELIST_DIR") or Path.home() / ".local" / "state" / "rf-whitelist")
+VYVOD_DNEJ = 30   # `domeny`: список правили в источнике давнее — «нет в списке» не вывод, а «не знаем»
 SVEZHEST_CH = 36  # список тянется раз в сутки; старше 36 ч — отказ (нельзя ставить запись по неизвестно каким данным)
 DAVNO_DNEJ = 120  # правка источника старше — предупреждение (не отказ)
 MIN_PREFIKS = {4: 8, 6: 16}  # сеть короче (шире) — не принимаем: `0.0.0.0/0` разрешил бы любой адрес
@@ -130,6 +131,13 @@ def _t(s: str | None) -> datetime | None:
         return None
 
 
+def pravka_spiska(meta: dict | None) -> datetime | None:
+    """Последняя правка файлов списка в источнике (по meta.json) или None."""
+    prav = [_t(v) for v in ((meta or {}).get("pravka") or {}).values()] if isinstance((meta or {}).get("pravka"), dict) else []
+    prav = [p for p in prav if p]
+    return max(prav) if prav else None
+
+
 def sostoyanie(papka: Path, now: datetime) -> tuple[bool, str, list]:
     """(годен, пояснение, предупреждения). Годен — список есть, не пуст и скачан не позже SVEZHEST_CH назад."""
     warns: list = []
@@ -146,10 +154,8 @@ def sostoyanie(papka: Path, now: datetime) -> tuple[bool, str, list]:
         return False, "список пуст" + (f" (отброшено слишком широких сетей: {len(shirokie)})" if shirokie else ""), warns
     if shirokie:
         warns.append(f"отброшено слишком широких сетей (короче /{MIN_PREFIKS[4]} для IPv4, /{MIN_PREFIKS[6]} для IPv6): {len(shirokie)} — {', '.join(str(n) for n in shirokie[:3])}")
-    prav = [_t(v) for v in (meta.get("pravka") or {}).values()]
-    prav = [p for p in prav if p]
-    if prav:
-        poslednyaya = max(prav)
+    poslednyaya = pravka_spiska(meta)
+    if poslednyaya:
         if now - poslednyaya > timedelta(days=DAVNO_DNEJ):
             warns.append(f"в источнике список правили {poslednyaya:%d.%m.%Y} — давно (старше {DAVNO_DNEJ} дн.)")
     else:
@@ -224,24 +230,29 @@ def kod_sajta(domen: str, run=_vypolnit) -> tuple[str, str]:
     return "", f"{CURL_PRICHINY.get(rc, 'сбой')}, curl {rc}"
 
 
-def proverit_domen(domen: str, seti: list, resolvery=RESOLVERY, run=_vypolnit) -> dict:
+def proverit_domen(domen: str, seti: list, resolvery=RESOLVERY, run=_vypolnit, staryj: bool = False) -> dict:
     po = {r: adresa_a(domen, r, run) for r in resolvery}
     vse = sorted({a for v in po.values() if v for a in v}, key=ipaddress.ip_address)
     adresa = [(ip, v_spiske(ip, seti), isklyuchenie(domen, ip)) for ip in vse]
     kod, prichina = kod_sajta(domen, run)
-    return {"domen": domen, "po": po, "adresa": adresa, "kod": kod, "prichina": prichina}
+    return {"domen": domen, "po": po, "adresa": adresa, "kod": kod, "prichina": prichina, "staryj": staryj}
+
+
+def _krome_spiska(z: dict) -> bool:
+    """Всё, кроме списка: каждый резолвер ответил, адреса есть, сайт ответил не 5xx."""
+    return all(v is not None for v in z["po"].values()) and bool(z["adresa"]) and z["kod"] != "" and z["kod"][0] in "1234"
 
 
 def domen_goden(z: dict) -> bool:
     """Каждый резолвер ответил, адреса есть, каждый — в списке или в исключении, сайт ответил не 5xx."""
-    return (all(v is not None for v in z["po"].values()) and bool(z["adresa"]) and all(hit or isk for _, hit, isk in z["adresa"])
-            and z["kod"] != "" and z["kod"][0] in "1234")
+    return _krome_spiska(z) and all(hit or isk for _, hit, isk in z["adresa"])
 
 
 def stroka_domena(z: dict) -> str:
     chasti = []
     for ip, hit, isk in z["adresa"]:
-        chasti.append(f"{ip} в списке ({hit})" if hit else f"{ip} — исключение" if isk else f"{ip} НЕТ в списке")
+        chasti.append(f"{ip} в списке ({hit})" if hit else f"{ip} — исключение" if isk
+                      else f"{ip} нет в старом списке — не знаем" if z.get("staryj") else f"{ip} НЕТ в списке")
     if not z["adresa"]:
         chasti.append("адресов A нет" if any(v is not None for v in z["po"].values()) else "DNS не ответил")
     molchat = [r for r, v in z["po"].items() if v is None]
@@ -251,7 +262,8 @@ def stroka_domena(z: dict) -> str:
     if len(set(otvety.values())) > 1:
         chasti.append("⚠ резолверы отвечают по-разному: " + "; ".join(f"{r} → {', '.join(v) or 'пусто'}" for r, v in otvety.items()))
     chasti.append(f"сайт {z['kod']}" if z["kod"] else f"сайт не отвечает ({z['prichina']})")
-    return f"{'✅' if domen_goden(z) else '❗'} {z['domen']}: " + "; ".join(chasti)
+    ne_znaem = z.get("staryj") and _krome_spiska(z)   # список старый, а больше ничего не сломано — «не знаем»; сломано другое — ❗
+    return f"{'✅' if domen_goden(z) else '❓' if ne_znaem else '❗'} {z['domen']}: " + "; ".join(chasti)
 
 
 def _get(url: str) -> bytes:
@@ -343,11 +355,17 @@ def main(argv=None, get=_get, run=_vypolnit) -> int:
                 print("сбой: нет " + ", ".join(net), file=sys.stderr)
                 return 3
             seti = zagruzit(papka)
-            zz = [proverit_domen(dm, seti, tuple(a.resolver or RESOLVERY), run) for dm in (a.domen or DOMENY_RF)]
+            m = chitat_meta(papka) or {}
+            pr = pravka_spiska(m)
+            staryj = pr is None or now - pr > timedelta(days=VYVOD_DNEJ)
+            zz = [proverit_domen(dm, seti, tuple(a.resolver or RESOLVERY), run, staryj) for dm in (a.domen or DOMENY_RF)]
             for z in zz:
                 print(stroka_domena(z))
             godny = sum(domen_goden(z) for z in zz)
-            print(f"итог: годны {godny} из {len(zz)}; {why}; сайт проверен отсюда, не из России" + "".join(f"; ⚠ {w}" for w in warns))
+            spisok = f"список {REPO}, правка {f'{pr:%d.%m.%Y}' if pr else 'неизвестна'}, {why.replace('список ', '')}"
+            print(f"итог: годны {godny} из {len(zz)}; {spisok}; сайт проверен отсюда, не из России"
+                  + (f"; ❓ список старше {VYVOD_DNEJ} дн. — «нет в списке» не вывод, а «не знаем»" if staryj else "")
+                  + "".join(f"; ⚠ {w}" for w in warns))
             return 0 if godny == len(zz) else 2
         ok, why = razreshit_zapis(a.imya, a.ip, papka, now)
         print(("МОЖНО: " if ok else "ОТКАЗ: ") + why)

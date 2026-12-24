@@ -307,7 +307,12 @@ def fake_run(dns, kody=None, log=None):
     return run
 
 
-def domeny(papka, capsys, dns, kody=None, args=(), log=None):
+def domeny(papka, capsys, dns, kody=None, args=(), log=None, pravka="2026-12-20T00:00:00Z"):
+    """Список скачан сейчас (main берёт настоящие часы), правка в источнике — `pravka` (свежая по умолчанию)."""
+    m = W.chitat_meta(papka)
+    if m and m["skachano"] == NOW.isoformat():
+        m["skachano"], m["pravka"] = datetime.now(timezone.utc).isoformat(), {f: pravka for f in W.FAJLY}
+        (papka / "meta.json").write_text(json.dumps(m))
     rc = W.main(["--papka", str(papka), "domeny", *args], run=fake_run(dns, kody, log))
     return rc, capsys.readouterr().out
 
@@ -406,3 +411,56 @@ def test_domeny_site_failure_reason(papka, capsys, rc, prichina):
     rc_, out = domeny(papka, capsys, vse_dns(), {"rem-lab.online": rc})
     s = next(x for x in out.splitlines() if " rem-lab.online:" in x)
     assert rc_ == 2 and s.startswith("❗") and prichina in s and s.endswith(f"curl {rc})")
+
+
+# --- дата списка и старый список (директор 24.12 по живому прогону: список от 11.05 — «нет в списке» не вывод) ---
+def test_domeny_itog_names_list_source_and_date(papka, capsys):
+    rc, out = domeny(papka, capsys, vse_dns())
+    itog = out.strip().splitlines()[-1]
+    assert rc == 0 and f"список {W.REPO}, правка 20.12.2026, скачан " in itog and "❓" not in itog
+
+
+@pytest.mark.parametrize("pravka", ["2026-05-11T15:50:54Z", None])
+def test_domeny_old_or_unknown_list_is_dont_know_not_verdict(papka, capsys, pravka):
+    dns = vse_dns()
+    dns[("remont-lab.online", "1.1.1.1")] = dns[("remont-lab.online", "77.88.8.8")] = "8.8.8.8\n"
+    dns[("ruapi.rem-lab.online", "1.1.1.1")] = dns[("ruapi.rem-lab.online", "77.88.8.8")] = "193.187.96.6\n"
+    if pravka is None:
+        m = W.chitat_meta(papka)
+        m["pravka"] = {}
+        (papka / "meta.json").write_text(json.dumps(m))
+        m["skachano"] = NOW.isoformat()
+    rc, out = domeny(papka, capsys, dns, pravka=pravka or "")
+    stroki = out.strip().splitlines()
+    s = next(x for x in stroki if " remont-lab.online:" in x)
+    assert rc == 2 and s.startswith("❓ remont-lab.online: 8.8.8.8 нет в старом списке — не знаем") and "НЕТ в списке" not in out
+    assert next(x for x in stroki if "ruapi" in x).startswith("✅")                  # исключение и адрес из списка — вывод и при старом
+    assert next(x for x in stroki if " rem-lab.online:" in x).startswith("✅")
+    assert f"❓ список старше {W.VYVOD_DNEJ} дн." in stroki[-1] and ("правка 11.05.2026" in stroki[-1] if pravka else "правка неизвестна" in stroki[-1])
+
+
+@pytest.mark.parametrize("ip", ["77.88.1.1", "8.8.8.8"])                # адрес в списке и вне старого списка
+def test_domeny_old_list_site_down_is_still_red(papka, capsys, ip):
+    dns = vse_dns()
+    dns[("rem-lab.online", "1.1.1.1")] = dns[("rem-lab.online", "77.88.8.8")] = ip + "\n"
+    rc, out = domeny(papka, capsys, dns, {"rem-lab.online": 35}, pravka="2026-05-11T15:50:54Z")
+    assert next(x for x in out.splitlines() if " rem-lab.online:" in x).startswith("❗")
+
+
+def test_domeny_old_list_resolver_down_is_still_red(papka, capsys):
+    dns = vse_dns()
+    dns[("rem-lab.online", "1.1.1.1")] = "8.8.8.8\n"
+    dns[("rem-lab.online", "77.88.8.8")] = None
+    rc, out = domeny(papka, capsys, dns, pravka="2026-05-11T15:50:54Z")
+    assert next(x for x in out.splitlines() if " rem-lab.online:" in x).startswith("❗")
+
+
+@pytest.mark.parametrize("chasov,staryj", [(-1, False), (1, True)])      # час до 30 дн. и час после
+def test_vyvod_boundary_is_30_days(papka, capsys, chasov, staryj):
+    gran = (datetime.now(timezone.utc) - timedelta(days=W.VYVOD_DNEJ, hours=chasov)).isoformat()
+    assert ("❓ список" in domeny(papka, capsys, vse_dns(), pravka=gran)[1].splitlines()[-1]) is staryj
+
+
+def test_pravka_spiska_is_newest_of_files():
+    assert W.pravka_spiska({"pravka": {"a": "2026-05-09T10:41:42Z", "b": "2026-12-20T00:00:00Z"}}).day == 20
+    assert W.pravka_spiska({"pravka": {}}) is None and W.pravka_spiska(None) is None and W.pravka_spiska({"pravka": "x"}) is None
