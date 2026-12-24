@@ -170,7 +170,7 @@ def test_list_obnovleniya_snimka_stenda():
     assert sh.is_file() and 'infra/test-env/stend-snimok.sh' in SS.STEND_KOMANDA
     assert subprocess.run(['bash', '-n', str(sh)], capture_output=True, text=True).returncode == 0
     t = sh.read_text(encoding='utf-8')
-    assert all(m in t for m in ('proba)', 'ustanovit)', 'otkat)')) and 'идёт задание' in t       # перезапуск воркера — только без задания
+    assert all(m in t for m in ('proba)', 'ustanovit)', 'dopolnit)', 'otkat)', 'tools/scout', 'VERCEL_AI_GATEWAY_KEY')) and 'идёт задание' in t       # перезапуск воркера — только без задания
     import os
     if os.geteuid() != 0:
         r = subprocess.run(['bash', str(sh), 'proba'], capture_output=True, text=True)
