@@ -20,6 +20,10 @@ export const partnerQueueMax = (env = process.env): number => {
   return Number.isInteger(n) && n > 0 ? n : 50;
 };
 
+/** Ключ блокировки допуска: счёт «ждут воркера» и вставка — по одному, иначе гонка пропустит больше предела (приёмка a1 З5).
+ *  Порядок блокировок у всех приёмов один (номер заказа → очередь → строка партнёра) — взаимной блокировки нет. */
+export const PARTNER_QUEUE_LOCK = "partner-queue";
+
 export type Accept =
   | { kind: "new"; id: string; remaining: number; low: boolean }
   | { kind: "same"; id: string }
@@ -40,6 +44,7 @@ export async function acceptPartnerUpload(
       const [was] = await q<{ id: string; input_hash: string | null }>(sql`select id, input_hash from trial_jobs
         where partner_id = ${partner.partnerId} and partner_ref = ${externalRef}`);
       if (was) return was.input_hash === staged.inputHash ? { kind: "same", id: was.id } : { kind: "ref_conflict" };
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${PARTNER_QUEUE_LOCK}))`);
       const [c] = await q<{ n: number }>(sql`select count(*)::int as n from trial_jobs where partner_id is not null and status = 'queued'`);
       if ((c?.n ?? 0) >= partnerQueueMax(env)) return { kind: "busy" };
       const r = await reserve(tx, partner.partnerId, id);

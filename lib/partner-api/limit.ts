@@ -73,9 +73,13 @@ const limitEventSql = (partnerId: string, jobId: string, type: "limit.low" | "li
     and o.created_at >= coalesce((select max(created_at) from partner_limit_ledger t where t.partner_id = ${partnerId} and t.kind in ('test', 'paid')), '-infinity'))
   on conflict do nothing`;
 
-/** Пополнение (кабинет админа / консоль владельца): тест или оплаченное, цена за штуку — по пакету, если не задана. */
+/** Цена за штуку годна для `price_rub numeric(10, 2)`: больше нуля, в копейках, меньше 10⁸ (приёмка a1 З3). */
+export const validPrice = (p: number): boolean => Number.isFinite(p) && p > 0 && p < 1e8 && Math.abs(p * 100 - Math.round(p * 100)) < 1e-6;
+
+/** Пополнение (кабинет админа / консоль владельца): тест (без цены) или оплаченное, цена за штуку — по пакету, если не задана. */
 export async function topup(partnerId: string, kind: "test" | "paid", qty: number, priceRub?: number, note?: string): Promise<number> {
   if (!Number.isInteger(qty) || qty < 1) throw new Error("bad_qty");
+  if (kind === "paid" && priceRub !== undefined && !validPrice(priceRub)) throw new Error("bad_price");
   const price = kind === "paid" ? (priceRub ?? packPrice(qty)) : null;
   await db().execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, price_rub, note)
     values (${partnerId}, ${kind}, ${qty}, ${price}, ${note ?? null})`);

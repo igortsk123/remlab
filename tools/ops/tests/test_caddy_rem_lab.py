@@ -439,6 +439,8 @@ def test_every_log_filter_drops_authorization(path):
     text = path.read_text(encoding="utf-8")
     filters = re.findall(r"format filter \{(.*?)\n\s*\}\n\s*\}", text, re.S)
     assert filters, f"{path.name}: нет фильтра журнала"
+    logs = re.findall(r"^\s*log\b", text, re.M)               # каждый журнал — с фильтром: новый `log { output … }` без него — провал (a1 З2)
+    assert len(logs) == len(filters), f"{path.name}: журналов {len(logs)}, фильтров {len(filters)}"
     for f in filters:                                           # Caddy по умолчанию пишет Authorization как REDACTED; строка держит это и при log_credentials
         assert re.search(r"^\s*request>headers>Authorization delete$", f, re.M), f"{path.name}: фильтр журнала без Authorization"
 

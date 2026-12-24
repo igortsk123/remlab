@@ -5,7 +5,8 @@
 //  • PNG — tEXt, zTXt, iTXt (там же XMP), eXIf, tIME и всё после IEND. • WebP — куски EXIF и XMP, флаги VP8X.
 //  • AVIF — содержимое элементов Exif и XMP (mime application/rdf+xml) зануляем на месте: длины и смещения не двигаются.
 //  • PDF — на месте, той же длиной (таблица смещений остаётся верной): строки словаря /Info (и в сжатых потоках объектов),
-//    потоки XMP (/Type /Metadata) — пробелами (сжатые — сжатыми пробелами той же длины), EXIF/XMP/комментарии во встроенных JPEG.
+//    потоки XMP (/Type /Metadata) — пробелами (сжатые — сжатыми пробелами той же длины), EXIF/XMP/комментарии во встроенных JPEG
+//    (и под [/FlateDecode /DCTDecode] — пересжатыми той же длины). Данные потоков перескакиваем по /Length.
 //    Не трогаем: подписи к пометкам, вложенные файлы — это содержимое документа, не свойства.
 // Не разобрали устройство — StripFailed: файл не принимаем (обещание «ПДн не берём» — без исключений).
 
@@ -16,15 +17,40 @@ import type { TrialMime } from "@/lib/trial/storage";
 export class StripFailed extends Error {}
 const fail = (why: string): never => { throw new StripFailed(why); };
 
+/** Сколько файлов срезается разом на всё приложение (все партнёры вместе): файл читается в память целиком (до 15 МБ × 2–3 копии),
+ *  места загрузок считаются по партнёру — без общего предела много партнёров разом уронили бы приложение (mem_limit 1g, приёмка a1 З5).
+ *  Остальные ждут очереди: файл уже принят на том, в памяти ждущий не держит ничего. */
+export const STRIP_MAX = 3;
+const g = globalThis as unknown as { __remlabPartnerStrip?: { n: number; wait: Array<() => void> } };
+const gate = () => (g.__remlabPartnerStrip ??= { n: 0, wait: [] });
+
+async function stripSlot(): Promise<() => void> {
+  const q = gate();
+  if (q.n >= STRIP_MAX) await new Promise<void>((go) => q.wait.push(go));          // место передаёт отпустивший — счёт не меняется
+  else q.n++;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const next = q.wait.shift();
+    if (next) next(); else q.n--;
+  };
+}
+
 /** Файл на томе — без свойств, подменой (читатель не видит половину файла). Возвращает новую длину. */
 export async function stripFile(partPath: string, mime: TrialMime): Promise<number> {
-  const src = await fs.readFile(partPath);
-  const out = stripMeta(src, mime);
-  if (out.equals(src)) return src.length;
-  const tmp = `${partPath}.strip`;
-  await fs.writeFile(tmp, out, { mode: 0o600 });
-  await fs.rename(tmp, partPath);
-  return out.length;
+  const release = await stripSlot();
+  try {
+    const src = await fs.readFile(partPath);
+    const out = stripMeta(src, mime);
+    if (out.equals(src)) return src.length;
+    const tmp = `${partPath}.strip`;
+    await fs.writeFile(tmp, out, { mode: 0o600 });
+    await fs.rename(tmp, partPath);
+    return out.length;
+  } finally {
+    release();
+  }
 }
 
 export function stripMeta(buf: Buffer, mime: TrialMime): Buffer {
@@ -80,20 +106,21 @@ function stripJpeg(b: Buffer): Buffer {
   }
 }
 
-/** То же для JPEG внутри PDF — на месте: содержимое сегментов-свойств зануляем, длины те же. */
-function blankJpegInPlace(b: Buffer, start: number, end: number): void {
-  if (b[start] !== 0xff || b[start + 1] !== 0xd8) return;                         // не JPEG по факту — нечего чистить
-  let i = start + 2;
+/** То же для JPEG внутри PDF — на месте: содержимое сегментов-свойств зануляем, длины те же. Было что чистить — true. */
+function blankJpegInPlace(b: Buffer, start: number, end: number): boolean {
+  if (b[start] !== 0xff || b[start + 1] !== 0xd8) return false;                   // не JPEG по факту — нечего чистить
+  let i = start + 2, hit = false;
   while (i + 4 <= end && b[i] === 0xff) {
     const m = b[i + 1]!;
     if (m === 0xff) { i++; continue; }
-    if (m === 0xda || m === 0xd9) return;                                          // дальше — картинка
+    if (m === 0xda || m === 0xd9) break;                                           // дальше — картинка
     if ((m >= 0xd0 && m <= 0xd7) || m === 0x01) { i += 2; continue; }
     const segEnd = i + 2 + b.readUInt16BE(i + 2);
-    if (segEnd > end || segEnd < i + 4) return;
-    if (jpegMetaSegment(m, b.subarray(i + 4, segEnd))) b.fill(0, i + 4, segEnd);
+    if (segEnd > end || segEnd < i + 4) break;
+    if (jpegMetaSegment(m, b.subarray(i + 4, segEnd)) && b.subarray(i + 4, segEnd).some((x) => x !== 0)) { b.fill(0, i + 4, segEnd); hit = true; }
     i = segEnd;
   }
+  return hit;
 }
 
 // ── PNG ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -273,8 +300,21 @@ function blankStrings(b: Buffer, s: string, from: number, to: number, refs?: Set
 
 type PdfObj = { num: number; gen: number; at: number; dict: [number, number] | null; data: [number, number] | null };
 
+/** Конец данных потока: по /Length (число или ссылка «N G R» на объект-число), если за ним endstream; иначе — первый endstream. */
+function streamEnd(s: string, from: number, dict: string, lens: () => Map<string, number>): number {
+  const v = /\/Length\s+(?:(\d+)\s+(\d+)\s+R|(\d+))/.exec(dict);
+  const len = v?.[3] !== undefined ? Number(v[3]) : v ? lens().get(`${v[1]} ${v[2]}`) : undefined;
+  if (len !== undefined && from + len <= s.length && /^\s*endstream/.test(s.slice(from + len, from + len + 16))) return from + len;
+  const e = s.indexOf("endstream", from);
+  return e < 0 ? fail("pdf: поток без конца") : e;
+}
+
+/** Объекты «N G obj». Данные потоков перескакиваем (по /Length): «N G obj» в картинке или шрифте — не объект; иначе ложный объект
+ *  дал бы лишний отказ, а ложный /Type /Metadata затёр бы кусок картинки (приёмка a1 З1). */
 function pdfObjects(s: string): PdfObj[] {
   const r: PdfObj[] = [];
+  let lenObjs: Map<string, number> | undefined;                                     // объекты-числа для /Length N G R (последний — правка)
+  const lens = () => (lenObjs ??= new Map([...s.matchAll(/(?<![0-9])(\d+)\s+(\d+)\s+obj\s+(\d+)\s+endobj/g)].map((m) => [`${m[1]} ${m[2]}`, Number(m[3])])));
   const re = /(?<![0-9])(\d+)\s+(\d+)\s+obj\b/g;
   for (let m = re.exec(s); m; m = re.exec(s)) {
     let i = m.index + m[0].length;
@@ -289,9 +329,9 @@ function pdfObjects(s: string): PdfObj[] {
         k += 6;
         if (s[k] === "\r") k++;
         if (s[k] === "\n") k++;
-        o.data = [k, -1];                                                            // конец — по /Length, когда все объекты известны
+        o.data = [k, streamEnd(s, k, s.slice(i, e), lens)];
       }
-      re.lastIndex = o.data ? o.data[0] : e;
+      re.lastIndex = o.data ? o.data[1] : e;
     }
     r.push(o);
   }
@@ -347,24 +387,7 @@ function stripPdf(src: Buffer): Buffer {
   const byRef = new Map<string, PdfObj[]>();
   for (const o of objs) { const k = `${o.num} ${o.gen}`; byRef.set(k, [...(byRef.get(k) ?? []), o]); }
   const key = (o: PdfObj) => (o.dict ? s.slice(o.dict[0], o.dict[1]) : "");
-  const intOf = (v: string | undefined): number | null => {
-    if (!v) return null;
-    const ref = /^(\d+)\s+(\d+)\s+R/.exec(v);
-    if (!ref) return /^\d+/.test(v) ? Number(/^\d+/.exec(v)![0]) : null;
-    const t = byRef.get(`${ref[1]} ${ref[2]}`)?.at(-1);
-    if (!t) return null;
-    const m = /obj\s+(\d+)/.exec(s.slice(t.at, t.at + 64));
-    return m ? Number(m[1]) : null;
-  };
-  // конец данных каждого потока: по /Length, иначе по endstream
-  for (const o of objs) {
-    if (!o.data) continue;
-    const len = intOf(/\/Length\s+(\d+\s+\d+\s+R|\d+)/.exec(key(o))?.[1]);
-    const end = len !== null && o.data[0] + len <= b.length && /^\s*endstream/.test(s.slice(o.data[0] + len, o.data[0] + len + 16))
-      ? o.data[0] + len : s.indexOf("endstream", o.data[0]);
-    if (end < 0) fail("pdf: поток без конца");
-    o.data[1] = end;
-  }
+  const intOf = (v: string | undefined): number | null => (v && /^\d+$/.test(v) ? Number(v) : null);
   const filterOf = (o: PdfObj) => {
     const d = key(o);
     const m = /\/Filter\s*(\[[^\]]*\]|\/[A-Za-z0-9]+)/.exec(d);
@@ -427,7 +450,18 @@ function stripPdf(src: Buffer): Buffer {
         const z = zlibOfLength(Buffer.alloc(0), e - a);
         if (z) z.copy(b, a); else b.fill(0x20, a, e);                                // крошечный поток — пустое место
       } else fail("pdf: XMP в незнакомом сжатии");
-    } else if (filters.length === 1 && filters[0] === "DCTDecode") blankJpegInPlace(b, a, e);
+    } else if (filters.includes("DCTDecode")) {
+      if (filters.length === 1) blankJpegInPlace(b, a, e);
+      else if (filters.length === 2 && filters[0] === "FlateDecode" && !parms) {      // JPEG, сжатый ещё раз (приёмка a1 З1)
+        let jpg: Buffer;
+        try { jpg = inflateSync(b.subarray(a, e)); } catch { return fail("pdf: сжатый JPEG не распаковать"); }
+        if (blankJpegInPlace(jpg, 0, jpg.length)) {
+          const z = zlibOfLength(jpg, e - a);
+          if (!z) fail("pdf: сжатый JPEG не уложить в прежнюю длину");
+          z!.copy(b, a);
+        }
+      } else fail("pdf: JPEG в незнакомом сжатии");                                   // свойства фото не прочесть — не берём
+    }
   }
   return b;
 }

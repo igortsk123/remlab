@@ -46,7 +46,7 @@
 	log {
 		output stdout
 		# Секреты и ключи-ссылки в журнал не пишем: заголовки с ключами вырезаются (ключ API партнёров — `Authorization: Bearer`); ключ в адресе — `s=`, `k=`, `o=` (значение целиком)
-		# и 22 знака+ после /api/sends/, /api/collections/, /api/trial/, /try/ (план partner-api-01 § «Журналы»).
+		# и 22 знака+ после /api/sends/, /api/collections/, /api/trial/, /api/partner/v1/plans/, /try/ (план partner-api-01 § «Журналы»).
 		format filter {
 			wrap json
 			fields {
@@ -384,7 +384,7 @@ www.remont-lab.online {
 	log {
 		output stdout
 		# Секреты и ключи-ссылки в журнал не пишем: заголовки с ключами вырезаются (ключ API партнёров — `Authorization: Bearer`); ключ в адресе — `s=`, `k=`, `o=` (значение целиком)
-		# и 22 знака+ после /api/sends/, /api/collections/, /api/trial/, /try/ (план partner-api-01 § «Журналы»).
+		# и 22 знака+ после /api/sends/, /api/collections/, /api/trial/, /api/partner/v1/plans/, /try/ (план partner-api-01 § «Журналы»).
 		format filter {
 			wrap json
 			fields {

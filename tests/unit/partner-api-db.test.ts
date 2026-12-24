@@ -35,6 +35,7 @@ type Lib = {
   proba: typeof import("@/app/api/partner/v1/proba/route");
   ping: typeof import("@/app/api/partner/v1/ping/route");
   wh: typeof import("@/lib/partner-api/webhook");
+  prepo: typeof import("@/lib/partner-api/repo");
 };
 let L: Lib;
 let pg: ReturnType<typeof postgresT>;
@@ -96,6 +97,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       proba: await import("@/app/api/partner/v1/proba/route"),
       ping: await import("@/app/api/partner/v1/ping/route"),
       wh: await import("@/lib/partner-api/webhook"),
+      prepo: await import("@/lib/partner-api/repo"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
 
@@ -899,6 +901,38 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     }
     expect(await limit(key)).toMatchObject({ remaining: 3 });
     expect((await pg`select count(*)::int as n from partner_webhook_outbox where type = 'limit.low' and partner_id = 'p-b4'`)[0]!.n).toBe(1);
+  });
+
+  it("допуск очереди партнёров — под общей блокировкой: гонка разных партнёров не превышает PARTNER_QUEUE_MAX (приёмка a1 З5)", async () => {
+    const keys = [await partner("p-qa", 10), await partner("p-qb", 10), await partner("p-qc", 10)];
+    process.env.PARTNER_QUEUE_MAX = "2";
+    let held: Promise<Response> | undefined;
+    await pg.begin(async (t) => {
+      await t`select pg_advisory_xact_lock(hashtext(${L.prepo.PARTNER_QUEUE_LOCK}))`;
+      held = post(keys[0]!, "w1", png(2300));
+      const r = await Promise.race([held.then(() => "прошёл"), new Promise((ok) => setTimeout(() => ok("ждёт"), 1500))]);
+      expect(r).toBe("ждёт");                                                              // блокировку держит другой — приём ждёт
+    });
+    expect((await held!).status).toBe(201);
+    const all = await Promise.all(keys.flatMap((k, i) => [post(k, `r${i}a`, png(2400 + i)), post(k, `r${i}b`, png(2500 + i))]));
+    expect(all.map((r) => r.status).sort()).toEqual([201, 503, 503, 503, 503, 503]);
+    expect((await pg`select count(*)::int as n from trial_jobs where partner_id is not null and status = 'queued'`)[0]!.n).toBe(2);
+  });
+
+  it("пополнение: оплаченное — цена из кабинета или по пакету; цена ≤ 0, не в копейках, не число — отказ; тест — без цены (приёмка a1 З3)", async () => {
+    await partner("p-top", 0);
+    await L.limit.topup("p-top", "paid", 10, 123.5);
+    await L.limit.topup("p-top", "paid", 10);
+    await L.limit.topup("p-top", "test", 5, 999);
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.234, 1e8]) {
+      await expect(L.limit.topup("p-top", "paid", 1, bad)).rejects.toThrow("bad_price");
+    }
+    const got = await pg<{ kind: string; qty: number; price_rub: string | null }[]>`select kind, qty, price_rub from partner_limit_ledger
+      where partner_id = 'p-top' order by id`;
+    expect(L.limit.packPrice(10)).not.toBe(123.5);
+    expect(got.map((r) => [r.kind, r.qty, r.price_rub === null ? null : Number(r.price_rub)]))
+      .toEqual([["paid", 10, 123.5], ["paid", 10, L.limit.packPrice(10)], ["test", 5, null]]);
+    expect([L.limit.validPrice(0.01), L.limit.validPrice(99999999.99), L.limit.validPrice(0.305)]).toEqual([true, true, false]);
   });
 
   it("свой допуск: задания партнёров не занимают очередь людей /try и наоборот; полная очередь партнёров — 503 с Retry-After", async () => {

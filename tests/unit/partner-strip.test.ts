@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
+import { promises, readFileSync } from "node:fs";
 import path from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
-import { StripFailed, stripMeta, zlibOfLength } from "@/lib/partner-api/strip";
+import { describe, expect, it, vi } from "vitest";
+import { STRIP_MAX, StripFailed, stripFile, stripMeta, zlibOfLength } from "@/lib/partner-api/strip";
 
 // Срез EXIF и метаданных PDF при приёме файла партнёра (план partner-api-01 § «Защита», П5а). Образцы — настоящие картинки PIL
 // с EXIF (автор, камера, GPS, поворот), XMP, комментарием и ICC (`tests/fixtures/partner-strip/`); PDF собираем здесь: обычный,
@@ -251,9 +251,68 @@ describe("срез метаданных — PDF", () => {
     expect([out.length, has(src, /SEKRET/), has(out, /SEKRET/)]).toEqual([src.length, true, false]);
   });
 
+  it("PDF: JPEG под [/FlateDecode /DCTDecode] — EXIF вычищен, поток пересжат той же длины; незнакомая цепочка — отказ (приёмка a1 З1)", () => {
+    const photo = (filter: string, data: Buffer) => pdf14({
+      1: "<< /Type /Catalog /Pages 2 0 R >>",
+      2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      3: "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 48 32] /Resources << /XObject << /Im0 6 0 R >> >> /Contents 8 0 R >>",
+      6: stream(`/Type /XObject /Subtype /Image /Width 48 /Height 32 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter ${filter}`, data),
+      8: stream("", "q 48 0 0 32 0 0 cm /Im0 Do Q"),
+    }, "");
+    const src = photo("[/FlateDecode /DCTDecode]", deflateSync(FX("meta.jpg")));
+    expect(has(inflateSync(streamData(src, 6)), /Exif\0\0|SEKRET/)).toBe(true);
+    const out = stripMeta(src, "application/pdf");
+    expect([out.length, xrefOk(out), streamData(out, 6).length]).toEqual([src.length, true, streamData(src, 6).length]);
+    const jpg = inflateSync(streamData(out, 6));                                       // правильный сжатый поток: inflate не бросает
+    expect(has(jpg, /Exif\0\0|SEKRET|xmpmeta/)).toBe(false);
+    expect(scan(jpg).equals(scan(FX("meta.jpg")))).toBe(true);                         // картинка — те же байты
+    expect(jpg.includes(Buffer.from("ICC_PROFILE\0", "latin1"))).toBe(true);
+    expect(stripMeta(out, "application/pdf").equals(out)).toBe(true);                 // второй срез ничего не меняет
+    expect(() => stripMeta(photo("[/ASCIIHexDecode /DCTDecode]", Buffer.from(FX("meta.jpg").toString("hex") + ">", "latin1")), "application/pdf")).toThrow(StripFailed);
+  });
+
+  it("PDF: «N G obj» внутри данных потока — не объект: данные перескакиваем по /Length (и по ссылке N G R) (приёмка a1 З1)", () => {
+    const fake = "q 1 0 0 1 0 0 cm\nendstream\n12 0 obj\n<< /Type /Metadata /Subtype /XML >>\nstream\nKARTINKA-DANNYE-0123456789\nQ";
+    const direct = pdf14({ 1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [] /Count 0 >>", 8: stream("", fake) }, "");
+    const ref = pdf14({
+      1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [] /Count 0 >>",
+      8: `<< /Length 9 0 R >>\nstream\n${fake}\nendstream`, 9: String(fake.length),
+    }, "");
+    for (const src of [direct, ref]) {
+      expect(src.toString("latin1")).toContain("KARTINKA-DANNYE");
+      expect(stripMeta(src, "application/pdf").equals(src)).toBe(true);               // ложный /Metadata не затёр данные
+    }
+  });
+
   it("PDF: /Info не найти (поток объектов в незнакомом сжатии) — отказ", () => {
     const src = pdf15(INFO.replace("/Producer 7 0 R ", ""), (d) => ["/Filter /LZWDecode", d]);
     expect(() => stripMeta(src, "application/pdf")).toThrow(StripFailed);
+  });
+
+  it("срез — разом не больше STRIP_MAX файлов на всё приложение, остальные ждут; сбой чтения место отпускает (приёмка a1 З5)", async () => {
+    const clean = stripMeta(FX("meta.png"), "image/png");
+    const gates: Array<(fail?: boolean) => void> = [];
+    const spy = vi.spyOn(promises, "readFile").mockImplementation((() =>
+      new Promise<Buffer>((ok, no) => gates.push((fail) => (fail ? no(new Error("eio")) : ok(clean))))) as never);
+    const tick = () => new Promise((r) => setTimeout(r, 20));
+    try {
+      const runs = Array.from({ length: STRIP_MAX + 2 }, (_, i) => stripFile(`/net/takogo/${i}.part`, "image/png"));
+      const first = runs[0]!.catch((e: Error) => e.message);
+      await tick();
+      expect(gates.length).toBe(STRIP_MAX);                                            // двое ждут, файл не читают
+      gates[0]!(true);
+      await tick();
+      expect([await first, gates.length]).toEqual(["eio", STRIP_MAX + 1]);              // сбой отпустил место — следующий пошёл
+      for (let k = 1; k < STRIP_MAX + 2; k++) { while (!gates[k]) await tick(); gates[k]!(); }
+      expect(await Promise.all(runs.slice(1))).toEqual(Array(STRIP_MAX + 1).fill(clean.length));
+      const more = Array.from({ length: STRIP_MAX + 1 }, (_, i) => stripFile(`/net/takogo/m${i}.part`, "image/png"));
+      await tick();
+      expect(gates.length).toBe(2 * STRIP_MAX + 2);                                    // места свободны все и не больше STRIP_MAX
+      for (let k = STRIP_MAX + 2; k < 2 * STRIP_MAX + 3; k++) { while (!gates[k]) await tick(); gates[k]!(); }
+      await Promise.all(more);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("сжатое той же длины: правильный поток с добивкой; не влезает добивка — обычный поток и пробелы после; не влезает ничто — null", () => {
