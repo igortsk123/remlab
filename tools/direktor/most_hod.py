@@ -8,7 +8,7 @@
 Номер Z — из СТРОКИ (`Z113`, `Z60б`), иначе из имени папки (`T-…-z120`). Строка без Z и папка без Z — «нет Z» (список, ничего не пишется).
 Время строки — «ГГГГ-ММ-ДД ЧЧ:ММ», «[Пн] ДД.ММ ЧЧ:ММ», «ЧЧ:ММ», «ДД.ММ» (UTC; в декабре Лондон = UTC); без времени — по файлу. Строка раньше поручения и старше `--dni` суток не берётся.
 Z в статусе НАЗНАЧЕНА — сперва мост пишет ПРИНЯЛ (kto=most-hod, отпечаток из журнала): рабочий, который пишет ход, поручение видел. НОВАЯ/ОЧЕРЕДЬ/СДАЛ/ЗАКРЫТА… — строка пропускается.
-Повтор прохода — 0 дублей: ID события = хеш (файл, время, текст). Ход считается по ЛЮБОЙ строке с этой Z (ревьюер тоже двигает задачу): ложное «хода нет» хуже ложного «ход есть»."""
+Повтор прохода — 0 дублей: ID события = хеш (файл, время, текст); время строки без времени помнится с первой встречи (`most-hod-videno.json` рядом с журналом): дописали файл — старые строки не оживают. Ход считается по ЛЮБОЙ строке с этой Z (ревьюер тоже двигает задачу): ложное «хода нет» хуже ложного «ход есть»."""
 import json
 import os
 import re
@@ -52,16 +52,58 @@ def vremya_stroki(s, mtime, now):
     return None
 
 
-def chitat_stroki(path, now):
+def plavaet(s):
+    """Время строки зависит от времени ФАЙЛА (нет времени вовсе, только «ЧЧ:ММ» или только «ДД.ММ» за день файла): дописали файл — «время» всех таких строк сдвинулось бы."""
+    for rx, kind in RX_VREMYA:
+        if rx.match(s):
+            return kind in ('hm', 'dm')
+    return True
+
+
+def videno_put(d):
+    return os.path.join(d, 'most-hod-videno.json')
+
+
+def videno_zagruzit(d):
+    try:
+        with open(videno_put(d), encoding='utf-8') as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def videno_sohranit(d, videno):
+    put = videno_put(d)
+    tmp = put + f'.tmp{os.getpid()}'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(videno, f, ensure_ascii=False)
+    os.replace(tmp, put)
+
+
+def chitat_stroki(path, now, videno=None):
+    """Строки файла с временем. Строка, чьё время берётся по файлу (`plavaet`), получает его ОДИН раз — при первой встрече — и дальше помнится в `videno` (ключ — файл, текст, какая по счёту
+    такая же строка): дописывание файла старые строки «не освежает» (иначе у них новые ID: фиктивные ХОД, ПРИНЯЛ, снятое ЖДУ)."""
     try:
         mtime = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
         tekst = open(path, encoding='utf-8', errors='replace').read()
     except OSError:
         return []
     out = []
+    povtory = {}
     for i, s in enumerate(tekst.splitlines(), 1):
-        if s.strip():
-            out.append(dict(i=i, s=s.strip(), t=vremya_stroki(s, mtime, now) or mtime))
+        if not s.strip():
+            continue
+        s = s.strip()
+        t = vremya_stroki(s, mtime, now) or mtime
+        if videno is not None and plavaet(s):
+            povtory[s] = povtory.get(s, 0) + 1
+            k = ZZ.sha(f'{path}|{povtory[s]}|{s}')[:20]
+            if k in videno:
+                t = datetime.fromisoformat(videno[k])
+            else:
+                videno[k] = t.isoformat()
+        out.append(dict(i=i, s=s, t=t))
     return out
 
 
@@ -96,12 +138,14 @@ def projti(korni, dt, d, now, dni=2):
             papki += [os.path.join(kor, n) for n in sorted(os.listdir(kor)) if n.startswith('T-')]
         except OSError:
             continue
+    videno = videno_zagruzit(d)
+    videno0 = dict(videno)
     zapisi = []
     for pap in papki:
         f = os.path.join(pap, 'hod.txt')
         if not os.path.isfile(f) or datetime.fromtimestamp(os.path.getmtime(f), timezone.utc) < ot:
             continue
-        strok = [x for x in chitat_stroki(f, now) if ot <= x['t'] <= now + timedelta(minutes=5)]
+        strok = [x for x in chitat_stroki(f, now, videno) if ot <= x['t'] <= now + timedelta(minutes=5)]
         if strok and not any(nomer_z(x['s'], pap) for x in strok):
             itog['bez_z'].append(os.path.basename(pap))
             continue
@@ -110,6 +154,8 @@ def projti(korni, dt, d, now, dni=2):
             if z:
                 zapisi.append((x['t'], f, x['i'], z, x['s']))
     zapisi.sort()
+    if videno != videno0:
+        videno_sohranit(d, videno)
     for t, f, i, z, s in zapisi:
         zs = st['z'].get(z)
         stat = zs['status'] if zs else None

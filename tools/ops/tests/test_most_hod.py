@@ -110,6 +110,43 @@ def test_старый_файл_и_старые_строки_не_берутся(
     assert s.idti()['hod'] == 1
 
 
+def test_дописывание_файла_не_оживляет_старые_строки_без_времени_и_не_снимает_ЖДУ(s):
+    s.naznachit('Z1')
+    s.hod('T-20261224-z1', ['начал править Z1', '11:30 Z1 дальше'], mtime=NOW)
+    assert s.idti()['hod'] == 2
+    st = ZZ.sostoyanie(s.d)[0]['z']['Z1']
+    ZZ.vypolnit('zhdu', dict(Z='Z1', nz=ZZ.nz_dlya(DT, st['por']), poruchenie=st['por'], kogo='директора: выбор А или Б', do='2026-12-24T18:00Z', kto='р1', id='zh1'), s.d, NOW + timedelta(minutes=1))
+    assert ZZ.sostoyanie(s.d)[0]['z']['Z1']['status'] == 'ZHDU'
+    pozzhe = NOW + timedelta(hours=1)
+    s.hod('T-20261224-z1', ['начал править Z1', '11:30 Z1 дальше', '12:00 Z1 новая строка с временем'], mtime=pozzhe)                  # файл дописан: у старых строк без времени «время файла» — другое
+    r = s.idti(now=pozzhe)
+    assert r['hod'] == 1 and r['povtor'] == 2 and len(s.sob('hod')) == 3                                                         # новая только одна; старые — повтор, не новые ХОД
+    st = ZZ.sostoyanie(s.d)[0]['z']['Z1']
+    assert sorted(e['ts'][11:16] for e in s.sob('hod')) == ['11:30', '12:00', '15:00']                                               # у первой строки время — первой встречи, не нового дописывания
+
+
+def test_строка_только_с_часами_на_следующий_день_не_получает_новую_дату(s):
+    s.naznachit('Z1')
+    s.hod('T-20261224-z1', ['11:30 Z1 вчерашний ход'], mtime=NOW)
+    assert s.idti()['hod'] == 1
+    sleduyushchij = datetime(2026, 12, 25, 14, 0, tzinfo=timezone.utc)
+    s.hod('T-20261224-z1', ['11:30 Z1 вчерашний ход', '13:50 Z1 сегодняшний'], mtime=sleduyushchij - timedelta(hours=1))        # дописали на следующий день: «11:30» без даты
+    r = s.idti(now=sleduyushchij)
+    assert r['hod'] == 1 and r['povtor'] == 1 and sorted(e['ts'][:16] for e in s.sob('hod')) == ['2026-12-24T11:30', '2026-12-25T13:50']
+    r = s.idti(now=sleduyushchij + timedelta(minutes=10))
+    assert (r['hod'], r['povtor']) == (0, 2)
+
+
+def test_такая_же_строка_без_времени_дописана_позже_это_новый_ход(s):
+    s.naznachit('Z1')
+    s.hod('T-20261224-z1', ['делаю Z1 дальше'], mtime=NOW)
+    assert s.idti()['hod'] == 1
+    pozzhe = NOW + timedelta(hours=1)
+    s.hod('T-20261224-z1', ['делаю Z1 дальше', 'делаю Z1 дальше'], mtime=pozzhe)
+    r = s.idti(now=pozzhe)
+    assert (r['hod'], r['povtor']) == (1, 1) and sorted(e['ts'][11:16] for e in s.sob('hod')) == ['15:00', '16:00']        # вторая такая же — своя запись со своим временем
+
+
 def test_формат_времени_строки():
     mt = datetime(2026, 12, 24, 15, 19, tzinfo=timezone.utc)
     v = lambda t: MH.vremya_stroki(t, mt, NOW)  # noqa: E731
