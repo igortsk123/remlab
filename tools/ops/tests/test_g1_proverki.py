@@ -497,10 +497,27 @@ def test_compose_nastrojki_kak_na_prode():
     for x in ("AI_PROVIDER", "EXTRACT_MODEL"):
         assert f"- {x}=${{{x}?" in c, x                    # нет в stend.env — стенд не встаёт (приёмка r6)
     assert "- CONTACT_RETENTION_DAYS=${CONTACT_RETENTION_DAYS:-}" in c
+    assert "- TRIAL_WORKER_LEGACY=${TRIAL_WORKER_LEGACY:-}" in c, "есть в боевом compose с 21.12 — без строки Г1 покраснеет после выкладки (r4)"
+    assert not re.search(r"^\s*- TRIAL_WORKER_TOKEN=", c, re.M), "общий токен воркера на стенд не кладём"
     for x in ("TRIAL_FILE_RETENTION_HOURS", "TRIAL_RESULT_RETENTION_DAYS"):   # сроки хранения /try — как на проде (24.12), значение из stend.env
         assert f"- {x}=${{{x}:-}}" in c, x
     for x in ("VERCEL_AI_GATEWAY_KEY", "TRIAL_OWN_KEY", "TRIAL_OWN_IPS"):
         assert not re.search(rf"^\s*- {x}=", c, re.M), f"{x}: на стенде нельзя"
+
+
+def test_imena_app_boevogo_compose_protiv_compose_stenda_zelenye_po_isklyucheniyam():
+    """24.12 (замечание r4): имя, добавленное в боевой docker-compose.yml (TRIAL_WORKER_LEGACY, 21.12), без строки в compose стенда
+    краснило бы Г1 только после выкладки. Статически: имена env сервиса app боевого compose против стенда по исключениям."""
+    import yaml
+
+    def imena_app(p):
+        env = yaml.safe_load(p.read_text(encoding="utf-8"))["services"]["app"].get("environment", [])
+        return sorted({str(x).split("=", 1)[0] for x in (env if isinstance(env, list) else list(env))})
+
+    prod, stend = imena_app(TE.parents[1] / "docker-compose.yml"), imena_app(TE / "compose.yml")
+    assert "TRIAL_WORKER_LEGACY" in prod, "проверка потеряла смысл: имя ушло из боевого compose — убрать и из стенда, если не нужно"
+    ok, t = G.sverit_env({"imena": prod, "flagi": {}}, {"imena": stend, "flagi": {}}, ISKL)
+    assert ok, t
 
 
 def test_isklyucheniya_s_prichinoj():

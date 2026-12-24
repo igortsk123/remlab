@@ -92,6 +92,8 @@ services:
       # v3.5 п. 2.3–2.4: задания /try разрешены в закрытом контуре; воркер — свой, именной токен `dev-stend`; значение `dev-stend=sha256(токен)` — из окружения стенда
       - TRIAL_WORKER_TOKENS=${TRIAL_WORKER_TOKENS:-}
       - TRIAL_WORKER_SINGLE=1
+      # старый общий токен воркера: на проде есть в боевом compose с 21.12 (`TRIAL_WORKER_LEGACY=1` — лишь на время перехода); на стенде токен именной, общий TRIAL_WORKER_TOKEN не задан → пусто = выключено, имя нужно только для сверки Г1 (замечание r4, 24.12)
+      - TRIAL_WORKER_LEGACY=${TRIAL_WORKER_LEGACY:-}
       - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-50}
       - TRIAL_QUEUE_MAX=${TRIAL_QUEUE_MAX:-5}
       # Г1 (снимок прода 23.12): несекретные настройки — как на проде; значения кладёт директор в stend.env (пусто = как пусто на проде).
