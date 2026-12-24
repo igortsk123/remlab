@@ -8,6 +8,7 @@
 Запуск: ~/venvs/ci-ops/bin/python -m pytest tools/ops/tests/test_caddy_rem_lab.py"""
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -406,3 +407,73 @@ def test_mutation_old_demo_page_alias_is_caught(need_docker, tmp_path):
     txt = _mut(FILE.read_text(encoding="utf-8"), "\t# главная — старый калькулятор", "\tredir /demo /demo/ 301\n\t# главная — старый калькулятор")
     bad = run_matrix(tmp_path, txt)
     assert any("/demo" in b for b in bad), bad[:5]
+
+
+# ── API ПАРТНЁРОВ v1 (план partner-api-01 § «Новый прод», «Журналы»; директор 23.12) ─────────────────────────────────────────────
+# Открыто на основном имени и зеркале (GET, HEAD, POST; тело ≤ 16 МБ); на api. и ruapi. — нет, пока директор не решит адрес API. Ключ партнёра
+# (`Authorization: Bearer`) и номер заказа в пути в журнал не попадают — в каждом фильтре журнала обоих файлов (боевой и новый прод).
+PARTNER_V1 = [  # независимый список (хост, метод, путь, куда): пропала строка таблицы — тест покажет
+    *[(h, m, p, "app") for h in ("site", "mirror") for m, p in (
+        ("GET", "/api/partner/v1/limit"), ("POST", "/api/partner/v1/plans"), ("GET", "/api/partner/v1/plans/abc"), ("GET", "/api/partner/v1/plans/abc/vector?format=svg"),
+        ("GET", "/api/partner/v1/proba?mb=1"), ("POST", "/api/partner/v1/proba"), ("POST", "/api/partner/v1/ping"))],
+    *[(h, "DELETE", "/api/partner/v1/plans/abc", "404") for h in ("site", "mirror")],
+    *[(h, m, p, "404") for h in ("api", "ru") for m, p in (("POST", "/api/partner/v1/plans"), ("GET", "/api/partner/v1/limit"))],
+]
+
+
+def test_partner_api_v1_rows_in_matrix():
+    rows = {(c["host"], c["method"], c["path"]): c["x"] for c in CASES if not c.get("headers")}
+    for host, method, path, x in PARTNER_V1:
+        assert rows.get((host, method, path)) == x, f"API партнёров: в таблице нет {host} {method} {path} → {x} (есть: {rows.get((host, method, path))})"
+
+
+def test_partner_api_v1_snippet_only_on_site_and_mirror():
+    cf = FILE.read_text(encoding="utf-8")
+    blocks = dict(re.findall(r"^([a-z0-9.-]+) \{\n(.*?)^\}\n", cf, re.M | re.S))
+    where = sorted(n for n, b in blocks.items() if re.search(r"^\timport site_partner_api$", b, re.M))
+    assert where == ["rem-lab.online", "remont-lab.online"], where
+
+
+@pytest.mark.parametrize("path", [FILE, CADDY / "Caddyfile"], ids=["новый прод", "боевой"])
+def test_every_log_filter_drops_authorization(path):
+    text = path.read_text(encoding="utf-8")
+    filters = re.findall(r"format filter \{(.*?)\n\s*\}\n\s*\}", text, re.S)
+    assert filters, f"{path.name}: нет фильтра журнала"
+    for f in filters:                                           # Caddy по умолчанию пишет Authorization как REDACTED; строка держит это и при log_credentials
+        assert re.search(r"^\s*request>headers>Authorization delete$", f, re.M), f"{path.name}: фильтр журнала без Authorization"
+
+
+def _send(port: int, method: str, path: str, body: bytes | None, key: str) -> tuple[int | str, str | None]:
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    try:
+        c.request(method, path, body=body, headers={"Host": HOSTS["mirror"], "Authorization": f"Bearer {key}", "Content-Type": "application/octet-stream"})
+        r = c.getresponse()
+        r.read()
+        return r.status, r.getheader("X-Upstream")
+    except (BrokenPipeError, ConnectionResetError):           # Caddy ответил отказом и закрыл, не дочитав тело
+        try:
+            r = c.getresponse()
+            return r.status, r.getheader("X-Upstream")
+        except Exception:                                       # noqa: BLE001 — ответа не дождались
+            return "оборвано", None
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("name", ["Caddyfile.rem-lab", "Caddyfile"], ids=["новый прод", "боевой"])
+def test_partner_api_v1_body_cap_and_no_key_in_log_on_real_caddy(need_docker, tmp_path, name):
+    key, plan = "rl_live_SEKRETKEY0123456789abcdefABCDEF", "AbCdEfGhIjKlMnOpQrStUv"
+    st = Stand(tmp_path)
+    try:
+        st.start((CADDY / name).read_text(encoding="utf-8"))
+        assert _send(st.port, "POST", "/api/partner/v1/plans", b"x" * (15 * 1024 * 1024), key) == (200, "app")
+        big = _send(st.port, "POST", "/api/partner/v1/plans", b"x" * (16 * 1024 * 1024 + 1), key)
+        assert big[1] is None and big[0] in (413, "оборвано"), big          # до приложения не дошло
+        assert _send(st.port, "GET", f"/api/partner/v1/plans/{plan}/vector", None, key) == (200, "app")
+        logs = subprocess.run(["docker", "logs", st.name], capture_output=True, text=True)
+        text = logs.stdout + logs.stderr
+        assert "/api/partner/v1/plans" in text, "журнал обращений пуст — проверка ничего не доказывает"
+        assert "SEKRETKEY" not in text, "ключ партнёра попал в журнал"
+        assert plan not in text and "/api/partner/v1/plans/…/vector" in text, "номер заказа партнёра попал в журнал"
+    finally:
+        st.stop()

@@ -238,6 +238,11 @@ LOG_CASES = [
     (f"/api/trial/worker/{KEY32}", "/api/trial/worker/…"),
     (f"/api/sends/{KEY32}", "/api/sends/…"),
     (f"/api/collections/{KEY32}", "/api/collections/…"),
+    # номер заказа партнёра (план partner-api-01 § «Журналы»): 22 знака `randomJobId`
+    (f"/api/partner/v1/plans/{KEY22}", "/api/partner/v1/plans/…"),
+    (f"/api/partner/v1/plans/{KEY22}/vector?format=svg", "/api/partner/v1/plans/…/vector?format=svg"),
+    ("/api/partner/v1/plans", "/api/partner/v1/plans"),
+    ("/api/partner/v1/limit", "/api/partner/v1/limit"),
 ]
 ALL_LOG_BLOCKS = [(n, i, b) for n, p in FILES.items() for i, b in enumerate(_log_blocks(p.read_text(encoding="utf-8")))]
 
@@ -255,7 +260,7 @@ def test_every_log_block_masks_link_keys_in_uri(name, idx, block):
     rx = re.compile(m.group("re"))
     for src, want in LOG_CASES:
         assert rx.sub(m.group("to").replace("${1}", r"\1"), src) == want, (name, idx, src)
-    for h in ("X-Manager-Key", "X-Partner-Key", "X-Internal-Token", "X-Trace-Token", "X-Telegram-Bot-Api-Secret-Token", "X-Trial-Own-Key", "Referer"):
+    for h in ("X-Manager-Key", "X-Partner-Key", "X-Internal-Token", "X-Trace-Token", "X-Telegram-Bot-Api-Secret-Token", "X-Trial-Own-Key", "Referer", "Authorization"):
         assert f"request>headers>{h} delete" in block, (name, idx, h)
 
 
@@ -271,7 +276,7 @@ def test_live_every_log_block_masks_link_keys(need_docker, tmp_path, name, idx, 
     conf = tmp_path / "Caddyfile.l"
     conf.write_text(f"{{\n\tauto_https off\n\tadmin off\n\thttp_port {port}\n}}\nhttp://x.test:{port} {{\n{block}\n\trespond \"ok\" 200\n}}\n")
     cname = f"taucloud-log-test-{uuid.uuid4().hex[:8]}"
-    paths = [f"/try/x?k={KEY32}", f"/p?o={KEY32}", f"/p?s={KEY32}", f"/try/{KEY22}", f"/api/trial/{KEY32}"]
+    paths = [f"/try/x?k={KEY32}", f"/p?o={KEY32}", f"/p?s={KEY32}", f"/try/{KEY22}", f"/api/trial/{KEY32}", f"/api/partner/v1/plans/{KEY22}/vector"]
     try:
         r = subprocess.run(["docker", "run", "-d", "--rm", "--name", cname, "--network", "host", "-v", f"{conf}:/etc/caddy/Caddyfile:ro", IMAGE, "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"],
                            capture_output=True, text=True)
@@ -284,13 +289,13 @@ def test_live_every_log_block_masks_link_keys(need_docker, tmp_path, name, idx, 
                 time.sleep(0.1)
         for path in paths:
             c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-            c.request("GET", path, headers={"Host": f"x.test:{port}", "X-Manager-Key": "SECRETKEY123", "Referer": "https://x.test/?k=REFSECRET"})
+            c.request("GET", path, headers={"Host": f"x.test:{port}", "X-Manager-Key": "SECRETKEY123", "Referer": "https://x.test/?k=REFSECRET", "Authorization": "Bearer PARTNERSECRET"})
             c.getresponse().read()
         time.sleep(0.5)
         lg = subprocess.run(["docker", "logs", cname], capture_output=True, text=True)
         out = lg.stdout + lg.stderr
         assert out.count('"request"') >= len(paths), out
-        for secret in (KEY32, KEY22, "SECRETKEY123", "REFSECRET"):
+        for secret in (KEY32, KEY22, "SECRETKEY123", "REFSECRET", "PARTNERSECRET"):
             assert secret not in out, (name, idx, secret)
         assert "…" in out
     finally:

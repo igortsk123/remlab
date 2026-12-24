@@ -38,19 +38,21 @@ remont-lab.online, rem-lab.online {
 	log {
 		output stdout
 		# Секреты и ключи-ссылки в журнал не пишем (b2b-02, verify 13.10): заголовки с ключами
-		# вырезаются, ключи в адресах (`?s=`, `?k=`, `?o=` — значение целиком, и 22+ знака после /api/sends/, /api/collections/, /api/trial/, /try/) заменяются на «…», Referer не пишем.
+		# вырезаются, ключи в адресах (`?s=`, `?k=`, `?o=` — значение целиком, и 22+ знака после /api/sends/, /api/collections/, /api/trial/, /api/partner/v1/plans/, /try/) заменяются на «…», Referer не пишем.
 		format filter {
 			wrap json
 			fields {
 				request>headers>X-Manager-Key delete
 				request>headers>X-Partner-Key delete
+				# ключ API партнёров v1 (`Authorization: Bearer`, план partner-api-01 § «Журналы»)
+				request>headers>Authorization delete
 				request>headers>X-Internal-Token delete
 				request>headers>X-Trace-Token delete
 				request>headers>X-Telegram-Bot-Api-Secret-Token delete
 				# ключ наших машин для пробы (`lib/trial/own-key.ts`, T-20261110-24)
 				request>headers>X-Trial-Own-Key delete
 				request>headers>Referer delete
-				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
+				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/api/partner/v1/plans/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
 			}
 		}
 	}
@@ -112,6 +114,22 @@ remont-lab.online, rem-lab.online {
 	}
 	handle @nextrce {
 		respond "Запрос отклонён." 403
+	}
+
+	# API партнёров v1 (план partner-api-01, директор 23.12): тело ≤ 16 МБ — внешний заслон, как у /api/trial (файл ≤ 15 МБ считает приложение);
+	# ключ, частоту и выключатель PARTNER_API проверяет само приложение. Без этого блока путь уходил в общий хвост без предела тела.
+	@partnerapi {
+		method GET HEAD POST
+		path /api/partner/v1/*
+		not header Next-Action *
+	}
+	handle @partnerapi {
+		request_body {
+			max_size 16MB
+		}
+		reverse_proxy remlab-app:3000 {
+			import retry_restart
+		}
 	}
 
 	# Загрузка плана и мост воркера DEV (agent-trial-01). Не /api/job*: тот префикс уходит в сервис кадров draft:8099
@@ -310,19 +328,21 @@ www.remont-lab.online {
 	log {
 		output stdout
 		# Секреты и ключи-ссылки в журнал не пишем (b2b-02, verify 13.10): заголовки с ключами
-		# вырезаются, ключи в адресах (`?s=`, `?k=`, `?o=` — значение целиком, и 22+ знака после /api/sends/, /api/collections/, /api/trial/, /try/) заменяются на «…», Referer не пишем.
+		# вырезаются, ключи в адресах (`?s=`, `?k=`, `?o=` — значение целиком, и 22+ знака после /api/sends/, /api/collections/, /api/trial/, /api/partner/v1/plans/, /try/) заменяются на «…», Referer не пишем.
 		format filter {
 			wrap json
 			fields {
 				request>headers>X-Manager-Key delete
 				request>headers>X-Partner-Key delete
+				# ключ API партнёров v1 (`Authorization: Bearer`, план partner-api-01 § «Журналы»)
+				request>headers>Authorization delete
 				request>headers>X-Internal-Token delete
 				request>headers>X-Trace-Token delete
 				request>headers>X-Telegram-Bot-Api-Secret-Token delete
 				# ключ наших машин для пробы (`lib/trial/own-key.ts`, T-20261110-24)
 				request>headers>X-Trial-Own-Key delete
 				request>headers>Referer delete
-				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
+				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/api/partner/v1/plans/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
 			}
 		}
 	}

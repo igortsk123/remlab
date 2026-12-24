@@ -8,7 +8,7 @@
 #
 # ЧЕГО ЗДЕСЬ НЕТ (уходит с прода, код остаётся в репозитории; Д2): `/` (302 на `/try`), `/calc*`, `/estimates`, `/flat`, `/go/*`, `/p/*`, `/start`, `/styles`, `/sovety`, `/rooms`, `/soon`,
 # `/embed/*` на основном имени (рамка — только `api.` и `ruapi.`), `/partner/report`, `/e/*`, `/lab*`, `/test/*` кроме `/test/share/*` (страницы показа владельцу — на тест), `/api/calc|collections|flat|
-# partner|lab|trace|events|draft|warm|share|render/*` (кроме `/api/render/frame`), `/test/buildup*` (прежняя заглушка 410 — теперь просто 404). `imagor` останавливает релиз (`docker compose stop imagor`).
+# partner|lab|trace|events|draft|warm|share|render/*` (кроме `/api/render/frame` и API партнёров `/api/partner/v1/*`), `/test/buildup*` (прежняя заглушка 410 — теперь просто 404). `imagor` останавливает релиз (`docker compose stop imagor`).
 # РЕШЕНИЯ ДИРЕКТОРА (Д1, ответы на ❓2–❓5): `/demo/*` остаётся целиком (ссылки менеджера и тур; сужать — потом отдельным решением); ПРИЁМНОЕ — вебхуки и заявки (`/api/leads/*`), `/api/manager-bot`, ЮKassa, `/mesh-sink/*` —
 # только на `api.` и на зеркале `remont-lab.online`, НЕ на основном имени (раздел Е). Всё, что страницы `/demo/` и `/manager` зовут по относительному пути (`/api/sends/*`, `/api/manager*`, `/test/share/*`, подборки, события, `GET /api/draft/paid`), открыто на всех
 # именах, где открыты сами страницы, — включая основное. `/api/sends/*` остаётся (v3.3 п. 5). Платное и «шлёт людям» (`/api/warm`, `/api/render*`, `/api/share`) не открыто нигде — вопрос ❓6 директору.
@@ -45,18 +45,20 @@
 	encode gzip
 	log {
 		output stdout
-		# Секреты и ключи-ссылки в журнал не пишем: заголовки с ключами вырезаются; ключ в адресе — `s=`, `k=`, `o=` (значение целиком) и 22 знака+ после /api/sends/, /api/collections/, /api/trial/, /try/.
+		# Секреты и ключи-ссылки в журнал не пишем: заголовки с ключами вырезаются (ключ API партнёров — `Authorization: Bearer`); ключ в адресе — `s=`, `k=`, `o=` (значение целиком)
+		# и 22 знака+ после /api/sends/, /api/collections/, /api/trial/, /try/ (план partner-api-01 § «Журналы»).
 		format filter {
 			wrap json
 			fields {
 				request>headers>X-Manager-Key delete
 				request>headers>X-Partner-Key delete
+				request>headers>Authorization delete
 				request>headers>X-Internal-Token delete
 				request>headers>X-Trace-Token delete
 				request>headers>X-Telegram-Bot-Api-Secret-Token delete
 				request>headers>X-Trial-Own-Key delete
 				request>headers>Referer delete
-				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
+				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/api/partner/v1/plans/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
 			}
 		}
 	}
@@ -214,6 +216,26 @@
 	}
 }
 
+# API ПАРТНЁРОВ v1 (план partner-api-01 § «Новый прод», директор 23.12): `/api/partner/v1/*` — приём планировок, статус, чертёж, лимит, проба связи, пробное сообщение.
+# Ключ (`Authorization: Bearer`), частоту и выключатель проверяет приложение (`lib/partner-api/http.ts`): PARTNER_API выкл — оно само отвечает 404. Тело ≤ 16 МБ — внешний
+# заслон, файл и тело пробы ≤ 15 МБ считает приложение по прочитанным байтам (как /api/trial). Методы — GET, HEAD, POST. Только `rem-lab.online` и `remont-lab.online`:
+# на `api.` и `ruapi.` НЕ открыто — адрес API решает директор вместе с веткой «Россия» (директор 23.12: ruapi не открывать).
+(site_partner_api) {
+	@partnerapi {
+		method GET HEAD POST
+		path /api/partner/v1/*
+		not header Next-Action *
+	}
+	handle @partnerapi {
+		request_body {
+			max_size 16MB
+		}
+		reverse_proxy remlab-app:3000 {
+			import retry_restart
+		}
+	}
+}
+
 # ВЕБХУКИ (Е1; владелец ❓217: остаются): боты заявок (`/api/leads/tg-admin`, `/tg-client`, `max` — пустой скелет), бот менеджеров, уведомления ЮKassa (до проверки платежей, раздел Е).
 # Защита — секрет в заголовке и список адресов ЮKassa в самом приложении; на `api.` это основной адрес, на зеркале — прежний (старые вебхуки не теряются); на основном имени `rem-lab.online` их НЕТ (решение директора по разделу Е).
 (site_webhooks) {
@@ -330,6 +352,7 @@ rem-lab.online {
 		}
 	}
 	import site_trial_api
+	import site_partner_api
 	import site_assets
 	# юридические страницы (/try собирает данные — нужны)
 	@legal path /privacy /terms /cookies
@@ -360,18 +383,20 @@ www.remont-lab.online {
 	# Журнал — тот же, что у основного имени (те же вырезанные ключи): по нему при включении прокси в Taucloud на этом имени смотрим, какой адрес и заголовки приходят (dlya-vykladki.md).
 	log {
 		output stdout
-		# Секреты и ключи-ссылки в журнал не пишем: заголовки с ключами вырезаются; ключ в адресе — `s=`, `k=`, `o=` (значение целиком) и 22 знака+ после /api/sends/, /api/collections/, /api/trial/, /try/.
+		# Секреты и ключи-ссылки в журнал не пишем: заголовки с ключами вырезаются (ключ API партнёров — `Authorization: Bearer`); ключ в адресе — `s=`, `k=`, `o=` (значение целиком)
+		# и 22 знака+ после /api/sends/, /api/collections/, /api/trial/, /try/ (план partner-api-01 § «Журналы»).
 		format filter {
 			wrap json
 			fields {
 				request>headers>X-Manager-Key delete
 				request>headers>X-Partner-Key delete
+				request>headers>Authorization delete
 				request>headers>X-Internal-Token delete
 				request>headers>X-Trace-Token delete
 				request>headers>X-Telegram-Bot-Api-Secret-Token delete
 				request>headers>X-Trial-Own-Key delete
 				request>headers>Referer delete
-				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
+				request>uri regexp "([?&](?:s|k|o)=|/api/sends/|/api/collections/|/api/trial/|/api/trial/worker/|/api/partner/v1/plans/|/try/)[A-Za-z0-9_-]{22,}" "${1}…"
 			}
 		}
 	}
@@ -395,6 +420,7 @@ remont-lab.online {
 		}
 	}
 	import site_trial_api
+	import site_partner_api
 	import site_assets
 	@legal path /privacy /terms /cookies
 	handle @legal {
