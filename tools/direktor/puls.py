@@ -38,10 +38,12 @@ def tekst(vid: str, papka: str = HERE) -> str:
     return t
 
 
-def skript(okno: str, vid: str, proba: bool = False, shapka: str | None = None) -> str:
-    """Команда для машины директора; текст сообщения приходит на stdin (многострочный — вставкой, не клавишами)."""
+def skript(okno: str, vid: str, proba: bool = False, shapka: str | None = None, po_id: bool = False) -> str:
+    """Команда для машины директора; текст сообщения приходит на stdin (многострочный — вставкой, не клавишами).
+    po_id — «окно» это ID панели tmux (%N), а не «сессия:окно» (ответ директора рабочему, журнал-будильник); вставка та же."""
+    imya = '#{pane_id}' if po_id else '#{session_name}:#{window_name}'
     s = ('LC_ALL=C.UTF-8; export LC_ALL; '
-         f'p={shlex.quote(okno)}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
+         f'p={shlex.quote(okno)}; tmux list-panes -a -F "{imya}" 2>/dev/null | grep -qxF "$p" || exit 4; '
          'ekran=$(tmux capture-pane -p -t "$p") || exit 4; '
          'case "$ekran" in *"Enter to confirm"*|*"Esc to cancel"*) exit 3;; esac; ')
     if vid in BEZ_DUBLEY:
@@ -58,6 +60,16 @@ def skript(okno: str, vid: str, proba: bool = False, shapka: str | None = None) 
 def komanda(mashina: str, sh: str) -> list[str]:
     host = KTO.MASHINY[mashina].ssh
     return ['bash', '-c', sh] if host is None else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, sh]
+
+
+def ekran_paneli(mashina: str, panel: str, run=subprocess.run) -> str | None:
+    """Текст экрана панели (последние 300 строк, переносы склеены) | None — панели нет, машина не ответила, чтение не удалось. Только чтение."""
+    sh = f'p={shlex.quote(panel)}; tmux list-panes -a -F "#{{pane_id}}" 2>/dev/null | grep -qxF "$p" || exit 4; tmux capture-pane -p -J -S -300 -t "$p"'
+    try:
+        r = run(komanda(mashina, sh), capture_output=True, encoding='utf-8', errors='replace', timeout=60)
+    except (KeyError, OSError, subprocess.SubprocessError):
+        return None
+    return (r.stdout or '') if r.returncode == 0 else None
 
 
 def stroka_direktoru(stroka: str, plan: str = KTO.PLAN, run=subprocess.run, shapka: str = '[конвейер] ') -> str:

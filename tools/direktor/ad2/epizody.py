@@ -171,7 +171,7 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
         if s_ == 'NOVAYA' and mn >= POROG['novaya']:
             add('novaya', z, None, last['n'], last['ts'], f'{z} «{nm}»: НОВАЯ без решения {mn} мин — в очередь или в окно (zadacha ochered / naznacheno)')
         elif s_ == 'NAZNACHENA' and mn >= POROG['ne_prinyal']:
-            add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин — бриф не дошёл: повтори тот же ID (zadacha povtor-brifa {z})', okno)
+            add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин — бриф не дошёл: вставь его в окно заново (текст — zadacha povtor-brifa {z})', okno)
         elif s_ in ('PRINYAL', 'HOD') and mn >= POROG['bez_hoda']:
             add('bez_hoda', z, por, last['n'], last['ts'], f'{z}: нет хода {mn} мин ({okno}, {por})', okno)
         elif s_ == 'ZHDU':
@@ -207,7 +207,9 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
             if o and minut(now, o[1]) >= POROG['razdaj']:
                 add('razdaj', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, в очереди {len(ochered)}: первая {ochered[0]} — раздай', okno, o[2], kl=f'razdaj|{okno}|{o[1]}')
     for b in bad_zhurnal:
-        add('zhurnal', None, None, 0, iso(now), 'журнал задач: ' + b['chto'], porog=0, kl='zhurnal|' + hashlib.sha256(re.sub(r'\d+', '#', b['chto']).encode()).hexdigest()[:10])
+        pref = 'zhurnal|' + hashlib.sha256(re.sub(r'\d+', '#', b['chto']).encode()).hexdigest()[:10]
+        n_ = c.execute("SELECT count(*) FROM epizody WHERE vid='zhurnal' AND klyuch LIKE ? AND rezhim=? AND sostoyanie!='otkryt'", (pref + '|%', rezh)).fetchone()[0]       # сколько таких уже погасло
+        add('zhurnal', None, None, 0, iso(now), 'журнал задач: ' + b['chto'], porog=0, kl=f'{pref}|{n_}')      # открытое держит свой номер; ушло и вернулось — следующий номер, новая строка
     if vhod:
         for r in vhod['sverka']['ne_razobrano']:
             p = _porog_vhoda(r['vozrast_min'])
@@ -333,14 +335,19 @@ def stroka_ep(ep, now):
     return f'[{eid(ep["klyuch"])}] {pre}{ep["tekst"]}'
 
 
+def narusheniya_zhurnala(d, ev, plohoj):
+    """Живые нарушения журнала (свежая проверка): [dict(n, chto)] — для обнаружения, погашения и для квитанции zakryt (закрыть можно только ушедшее)."""
+    bad = ZZ.proverit(d) if ev or plohoj else []
+    return [b for b in bad] + ([dict(n=0, chto=f'журнал повреждён: {plohoj}')] if plohoj and not any('повреждён' in b['chto'] for b in bad) else [])
+
+
 def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None):
     """Один проход. c — открытая база рабочих (транзакцию ведёт вызывающий). → dict(novyh, ushlo, otpravleno, nedostavleno, strok_directoru, sluzhebnoe)."""
     zagruzit(c)
     ev, plohoj = ZZ.chitat(d)
     zst = ZZ.svernut(ev)
     po_z = po_zadacham(ev)
-    bad = ZZ.proverit(d) if ev or plohoj else []
-    bad_zhurnal = [b for b in bad] + ([dict(n=0, chto=f'журнал повреждён: {plohoj}')] if plohoj and not any('повреждён' in b['chto'] for b in bad) else [])
+    bad_zhurnal = narusheniya_zhurnala(d, ev, plohoj)
     nov, uhod = [], []
     for ob in obnaruzhit(c, zst, ev, ved, now, rezh, vhod, bad_zhurnal):
         k = f"{ob['kl']}|{rezh}"
@@ -388,7 +395,8 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
             k_otpravke.append(ep)
     otchet = dict(novyh=len(nov), ushlo=len(uhod), otkryto=len(otkr), k_otpravke=len(k_otpravke), otpravleno=0, nedostavleno=0, stroka=None)
     if k_otpravke:
-        msg = '[будильник журнала → директор] ' + now.strftime('%H:%M') + f' UTC · открыто {len(otkr)}: ' + ' | '.join(stroka_ep(e, now) for e in otkr if e['kvit_vid'] != 'dal')
+        v_stroke = [e for e in otkr if e['kvit_vid'] != 'dal' and not (e['otlozhen_do'] and now < t_(e['otlozhen_do']))]       # отложенное квитанцией молчит до срока — и в общей строке тоже
+        msg = '[будильник журнала → директор] ' + now.strftime('%H:%M') + f' UTC · открыто {len(otkr)}: ' + ' | '.join(stroka_ep(e, now) for e in v_stroke)
         msg += ' · квитанция: zadacha kvit <E…> dal <поручение> | zhdat <UTC> | zakryt'
         otchet['stroka'] = msg
         if rezh == 'ten':
@@ -466,14 +474,11 @@ def pogasit_storozh(c, now):
 
 # ── вставка ответа в окно ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def vstavit_v_panel(mashina, panel, tekst, run=subprocess.run, mashiny=None):
-    """Строка в панель tmux окна рабочего (вставкой, как puls.skript): не в окно выбора. → '' | причина."""
+def vstavit_v_panel(mashina, panel, tekst, run=subprocess.run):
+    """Строка в панель tmux окна рабочего — тем же путём, что пульс директору (puls.skript по ID панели): не в окно выбора. → '' | причина."""
     import puls
-    sh = ('LC_ALL=C.UTF-8; export LC_ALL; ' f'p={_q(panel)}; tmux list-panes -a -F "#{{pane_id}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
-          'ekran=$(tmux capture-pane -p -t "$p") || exit 4; case "$ekran" in *"Enter to confirm"*|*"Esc to cancel"*) exit 3;; esac; '
-          f'tmux load-buffer -b {puls.BUFER} - && tmux paste-buffer -p -d -b {puls.BUFER} -t "$p" && sleep 2 && tmux send-keys -t "$p" Enter')
     try:
-        r = run(puls.komanda(mashina, sh), input=tekst, capture_output=True, encoding='utf-8', errors='replace', timeout=90)
+        r = run(puls.komanda(mashina, puls.skript(panel, 'otvet', shapka='', po_id=True)), input=tekst, capture_output=True, encoding='utf-8', errors='replace', timeout=90)
     except (KeyError, OSError, subprocess.SubprocessError) as e:
         return f'{type(e).__name__}: {e}'[:200]
     return '' if r.returncode == 0 else puls.KODY.get(r.returncode, f'код {r.returncode} {(r.stderr or "").strip()[-120:]}')
@@ -482,14 +487,8 @@ def vstavit_v_panel(mashina, panel, tekst, run=subprocess.run, mashiny=None):
 def proverit_v_panel(mashina, panel, tekst, run=subprocess.run):
     """Виден ли текст ответа на экране окна (повтор после обрыва: не вставить дважды). → True | False | None (экран не прочитан)."""
     import puls
-    sh = f'p={_q(panel)}; tmux list-panes -a -F "#{{pane_id}}" 2>/dev/null | grep -qxF "$p" || exit 4; tmux capture-pane -p -J -S -300 -t "$p"'
-    try:
-        r = run(puls.komanda(mashina, sh), capture_output=True, encoding='utf-8', errors='replace', timeout=60)
-    except (KeyError, OSError, subprocess.SubprocessError):
-        return None
-    if r.returncode != 0:
-        return None
-    return tekst_na_ekrane(tekst, r.stdout or '')
+    ekran = puls.ekran_paneli(mashina, panel, run=run)
+    return None if ekran is None else tekst_na_ekrane(tekst, ekran)
 
 
 def tekst_na_ekrane(tekst, ekran):
@@ -498,11 +497,6 @@ def tekst_na_ekrane(tekst, ekran):
     ekran = ' '.join(ekran.split())
     chast = [n] if len(n) <= 160 else [n[:80], n[-80:]]
     return all(ch in ekran for ch in chast)
-
-
-def _q(s):
-    import shlex
-    return shlex.quote(s)
 
 
 # ── живой шаг и команды ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -614,8 +608,9 @@ def komanda(cmd, x, d, now, out, baza=None, vstavka=None, otpravit=None, proverk
         ep_id = x.pos[0]
         ev, zst, po_z, ved = _srez(c, d, now)
         if cmd == 'kvit':
+            plohie = narusheniya_zhurnala(d, ev, ZZ.chitat(d)[1])
             def proverit_ushlo(ep):
-                return ushlo(ep, c, zst, po_z, ved, now, None, ())
+                return ushlo(ep, c, zst, po_z, ved, now, None, plohie)
             with c:
                 ok, tekst = kvit(c, ep_id, x.pos[1] if len(x.pos) > 1 else '', x.pos[2] if len(x.pos) > 2 else None, now, proverit_ushlo)
             print(json.dumps(dict(ok=ok, otvet=tekst), ensure_ascii=False), file=out)

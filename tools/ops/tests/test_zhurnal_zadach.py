@@ -408,6 +408,54 @@ def test_zakryto_bez_priyomki_i_sobytie_bez_indeksa(d):
     assert any('нет в индексе' in b['chto'] for b in ZZ.proverit(d))      # не последнее событие без индекса — мимо команды
 
 
+def test_proverit_ловит_перестановку_строк_журнала_хеш_связан_с_предыдущим(d):
+    for i in (1, 2, 3):
+        D('novaya', d, f'Z{i}', f'e{i}', 0, tekst='проба')
+    assert ZZ.proverit(d) == []
+    p = ZZ.puti(d)['zhurnal']
+    s = open(p, encoding='utf-8').read().splitlines(keepends=True)
+    s[2], s[3] = s[3], s[2]                                                # строки с хешами целы, но стоят не в том порядке
+    open(p, 'w', encoding='utf-8').write(''.join(s))
+    assert any('хеш цепочки не сходится' in b['chto'] for b in ZZ.proverit(d))
+
+
+def test_okno_zanyato_drugoj_zadachej_nelzya_naznachit(d, tmp_path):
+    put_v_hod(d, tmp_path, 'Z1')                                           # Z1 в ходе в окне common/rabochiy-1
+    D('novaya', d, 'Z2', 'e-z2', 0, tekst='вторая')
+    with pytest.raises(ZZ.Otkaz, match='занято Z1'):
+        D('naznacheno', d, 'Z2', 'n-z2', 1, okno='common/rabochiy-1', brief=brief(tmp_path, name='b2.md'))
+    D('naznacheno', d, 'Z2', 'n-z2b', 1, okno='common/rabochiy-2', brief=brief(tmp_path, name='b3.md'))     # другое окно — можно
+
+
+def test_okno_osvobozhdeno_i_zakryto_mozhno_zanovo(d, tmp_path):
+    o, W = put_v_hod(d, tmp_path, 'Z1')
+    D('osvobodil', d, 'Z1', 'osv', sostoyanie(d)['ver'], prover_do='2026-12-24T05:00Z')
+    D('novaya', d, 'Z2', 'e-z2', 0, tekst='вторая')
+    D('naznacheno', d, 'Z2', 'n-z2', 1, okno='common/rabochiy-1', brief=brief(tmp_path, name='b2.md'))     # ОСВОБОДИЛ освободил окно
+
+
+def test_okno_ta_zhe_zadacha_mozhet_perenaznachitsya_v_to_zhe_okno(d, tmp_path):
+    D('novaya', d, 'Z1', 'e-nov', 0, tekst='проба')
+    D('naznacheno', d, 'Z1', 'n1', 1, okno='common/rabochiy-1', brief=brief(tmp_path))
+    D('osvobodil', d, 'Z1', 'osv', 2, prover_do='2026-12-24T05:00Z')
+    D('naznacheno', d, 'Z1', 'n2', 3, okno='common/rabochiy-1', brief=brief(tmp_path))                     # своё же окно не «занято»
+
+
+def test_tg_ne_zadacha_na_privyazannyj_tg_otkaz(d):
+    D('novaya', d, 'Z1', 'e1', 0, tekst='проба', tg=TG)
+    with pytest.raises(ZZ.Otkaz, match='уже привязано к Z1'):
+        ZZ.vypolnit('ne_zadacha', dict(id='nz1', dt=DT, tg=TG, tekst='это не задача, просто вопрос'), d, NOW)
+
+
+def test_tg_novaya_i_privyazat_na_ne_zadachu_otkaz(d):
+    ZZ.vypolnit('ne_zadacha', dict(id='nz1', dt=DT, tg=TG, tekst='это не задача, просто вопрос'), d, NOW)
+    with pytest.raises(ZZ.Otkaz, match='не-задачей'):
+        D('novaya', d, 'Z1', 'e1', 0, tekst='проба', tg=TG)
+    D('novaya', d, 'Z1', 'e2', 0, tekst='проба без TG')
+    with pytest.raises(ZZ.Otkaz, match='не-задачей'):
+        D('privyazat', d, 'Z1', 'p1', 1, tg=TG)
+
+
 def test_klyuch_iz_fajla(d, tmp_path, capsys):
     kf = tmp_path / 'direktor.klyuch'
     kf.write_text(DT + '\n', encoding='utf-8')

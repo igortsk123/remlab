@@ -118,6 +118,7 @@ def sverka(zst, vhody, s_ts, now):
             except ValueError:
                 continue
             tg_z[(m, bot, nomer)] = (z, tg)
+    otmeneny = {k for k, (z, _) in tg_z.items() if zst['z'][z]['status'] == 'OTMENENA'}            # слово владельца → отмена задачи: тоже законное «разобрано»
     for tg, prichina in zst['ne_zadacha'].items():
         try:
             m, bot, nomer, _ = razobrat_tg(tg)
@@ -142,7 +143,7 @@ def sverka(zst, vhody, s_ts, now):
         mz = RX_ADRES_Z.match(ad)
         if mz and poslezhe and not (k in tg_z and tg_z[k][0] == mz[1]):                 # строка → журнал: адрес без записи
             rash.append(dict(vid='adres_bez_zapisi', klyuch=kl, chto=f'строка закрыта «{ad}», а у {mz[1]} в журнале задач этого TG нет'))
-        elif ad.startswith('разобрано') and poslezhe and k not in tg_nz:
+        elif ad.startswith('разобрано') and poslezhe and k not in tg_nz and k not in otmeneny:
             rash.append(dict(vid='razobrano_bez_ne_zadachi', klyuch=kl, chto='строка закрыта «разобрано …», а события НЕ-ЗАДАЧА с этим TG в журнале нет'))
         elif not ad and row.get('ts') and dt_(row['ts']) >= dt_(s_ts) and k not in tg_z and k not in tg_nz:
             neraz.append(dict(klyuch=kl, vozrast_min=int((now - dt_(row['ts'])).total_seconds() // 60), nachalo=row.get('nachalo', '')[:80]))

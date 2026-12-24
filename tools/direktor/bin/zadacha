@@ -1,11 +1,24 @@
 #!/usr/bin/env python3
 """zadacha — журнал задач (план советника v2.2): запись событий ТОЛЬКО этой командой; тело — `tools/direktor/zhurnal_zadach.py` (там описание всех команд и кодов возврата).
 Пишет на pakardev (с других машин — `r 'zadacha …'`). Ключ директора — `--dt @~/.local/state/remlab/direktor.klyuch`, ключ поручения — `--nz <ключ из ответа naznacheno>`.
-  zadacha spisok · zadacha sostoyanie Z107 · zadacha proverit"""
+  zadacha spisok · zadacha sostoyanie Z107 · zadacha proverit · zadacha epizody · zadacha kvit <E…> dal|zhdat|zakryt · zadacha otvet <E…> «текст»
+Запускается из репозитория (`tools/direktor/bin/`) и копией в `~/.local/bin/`: тогда репозиторий — `REMLAB_REPO` или `~/igor/remlab`."""
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+
+def _koren():
+    """Папка `tools/direktor` с zhurnal_zadach.py: рядом с этим файлом (запуск из репо, символьные ссылки разрешены) или в рабочей копии."""
+    ryadom = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..')
+    kopiya = os.path.join(os.environ.get('REMLAB_REPO') or os.path.expanduser('~/igor/remlab'), 'tools', 'direktor')
+    for k in (ryadom, kopiya):
+        if os.path.isfile(os.path.join(k, 'zhurnal_zadach.py')):
+            return os.path.abspath(k)
+    sys.exit(f'zadacha: нет zhurnal_zadach.py ни рядом ({os.path.abspath(ryadom)}), ни в {kopiya} — задайте REMLAB_REPO')
+
+
+KOREN = _koren()
+sys.path[:0] = [KOREN]                                                              # ad2 и его db добавляют zhurnal_zadach и epizody сами
 import zhurnal_zadach  # noqa: E402
 
 if __name__ == '__main__':

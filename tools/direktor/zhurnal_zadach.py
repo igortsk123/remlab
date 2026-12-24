@@ -38,6 +38,7 @@ IMENA = dict(novaya='НОВАЯ', ochered='ОЧЕРЕДЬ', naznacheno='НАЗН
 STATUSY = dict(novaya='NOVAYA', ochered='OCHERED', naznacheno='NAZNACHENA', prinyal='PRINYAL', hod='HOD', zhdu='ZHDU', sdal='SDAL', stop='STOP', zakryt='ZAKRYT', otmenena='OTMENENA')
 ZAKRYTYE = ('ZAKRYT', 'OTMENENA')
 RABOCHIE = ('PRINYAL', 'HOD', 'ZHDU')
+OKNO_ZANYATO = ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP', 'PAUZA')       # окно держит задача в этих статусах
 RX_SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})')
 RX_Z = re.compile(r'Z\d+[а-я]?')
 RX_UTC = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\dZ')
@@ -221,6 +222,8 @@ def perehod(st, cmd, a, z, now, d):
             raise Otkaz('--tg: машина/бот/номер/редакция')
         if len(a.get('tekst') or '') < 10:
             raise Otkaz('не-задача: причина не короче 10 знаков')
+        if st['tg'].get(a['tg']):
+            raise Otkaz(f"{a['tg']} уже привязано к {st['tg'][a['tg']]} — одно слово владельца не бывает и задачей, и «не задачей»")
         return dict(tg=a['tg'], tekst=tekst_ok(a))
     if not z or not RX_Z.fullmatch(z):
         raise Otkaz(f'номер задачи Zn, а не «{z}»')
@@ -236,6 +239,8 @@ def perehod(st, cmd, a, z, now, d):
             chuzhoj = st['tg'].get(a['tg'])
             if chuzhoj and chuzhoj != z:
                 raise Otkaz(f"{a['tg']} уже привязано к {chuzhoj}")
+            if a['tg'] in st['ne_zadacha']:
+                raise Otkaz(f"{a['tg']} уже объявлено не-задачей — одно слово владельца не бывает и задачей, и «не задачей»")
             e['tg'] = a['tg']
     elif cmd == 'ochered':
         if s_ not in ('NOVAYA', 'OCHERED'):
@@ -246,6 +251,9 @@ def perehod(st, cmd, a, z, now, d):
         if s_ not in ('NOVAYA', 'OCHERED'):
             raise Otkaz(f'НАЗНАЧЕНА только из НОВАЯ/ОЧЕРЕДЬ, а {z} — {s_}')
         nuzhen(a, 'okno', 'brief')
+        for z2, zs2 in st['z'].items():                                                   # окно освобождается только событием ОСВОБОДИЛ (план § 3)
+            if zs2['okno'] == a['okno'] and zs2['status'] in OKNO_ZANYATO:
+                raise Otkaz(f"окно {a['okno']} занято {z2} ({zs2['status']}): сперва ОСВОБОДИЛ/СДАЛ→ЗАКРЫТ той задачи")
         try:
             b = open(a['brief'], 'rb').read()
         except OSError as ex:
@@ -261,6 +269,8 @@ def perehod(st, cmd, a, z, now, d):
         chuzhoj = st['tg'].get(a['tg'])
         if chuzhoj and chuzhoj != z:
             raise Otkaz(f"{a['tg']} уже привязано к {chuzhoj}")
+        if a['tg'] in st['ne_zadacha']:
+            raise Otkaz(f"{a['tg']} уже объявлено не-задачей — одно слово владельца не бывает и задачей, и «не задачей»")
         if s_ is None:
             raise Otkaz(f'{z} нет в журнале')
         e['tg'] = a['tg']
@@ -582,6 +592,7 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
         if cmd in ('sostoyanie', 'spisok', 'proverit', 'pochinit', 'povtor_brifa', 'import', 'vhod_sverka'):
             return _chtenie(cmd, x, d, now, out, vhod_primenit)
         if cmd in ('kvit', 'otvet', 'epizody'):                           # эпизоды будильника живут в базе рабочих (epizody.py); команда та же — `zadacha`
+            sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ad2')]
             import epizody
             return epizody.komanda(cmd, x, d, now, out, **(epizody_kw or {}))
         z, tekst = None, None

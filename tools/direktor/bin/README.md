@@ -17,7 +17,7 @@
 | `limity-plan-chas` | pakardev `~/.local/bin/`, таймер `limity-plan.timer` (ЧЧ:02) | 29.11 15:23 | тревоги счёта лимитов (`limity_plan.py --trevoga`) — в окно директора |
 | `pamyat-noch` | pakardev `~/.local/bin/` (источник; algor — копия), таймер `pamyat-noch.timer` | 17.11 14:21 | ночной свод памяти проектов машины |
 | `sbor-storozh` | pakardev `~/.local/bin/`, таймер `sbor-storozh.timer` (5 мин) | 30.11 12:31 | сторож сбора объявлений — в окно директора |
-| `zadacha` (в репозитории, обёртка над `../zhurnal_zadach.py`) | — | 23.12 | журнал задач (план советника v2.2): единственный писатель журнала `~/.local/state/remlab/zhurnal-zadach/zhurnal.jsonl`; flock, ID, --ver, fsync, права директора (--dt) и работника (--nz), цепочка хешей; ставит директор копированием в `~/.local/bin/` |
+| `zadacha` (в репозитории, обёртка над `../zhurnal_zadach.py`) | — | 23.12 | журнал задач (план советника v2.2): единственный писатель журнала `~/.local/state/remlab/zhurnal-zadach/zhurnal.jsonl`; flock, ID, --ver, fsync, права директора (--dt) и работника (--nz), цепочка хешей; ставит директор копированием в `~/.local/bin/` (копия берёт код из репозитория: `REMLAB_REPO` или `~/igor/remlab`) |
 
 Отличаются от живых (ставит директор после приёмки): `limity-plan-chas` и `sbor-storozh` — адресат тревог по `kto.py` через
 `tools/direktor/stroka.py` / `puls.stroka_direktoru`, а не жёстко router (п. 7; тест `tools/ops/tests/test_trevogi_kto.py`).

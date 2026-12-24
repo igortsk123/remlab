@@ -154,6 +154,16 @@ def test_sverka_zakryto_na_cuzhoe_i_razobrano_bez_ne_zadachi(tmp_path):
                    ('razobrano_bez_ne_zadachi', 'common/tg-remlab/5089'), ('razobrano_bez_ne_zadachi', 'common/tg-remlab/5094')]
 
 
+def test_sverka_otmenena_po_slovu_vladeltsa_razobrano_zakonno(tmp_path):
+    st = sost(tmp_path, ('novaya', dict(Z='Z1', id='a', ver=0, tekst='задача')),
+              ('otmenena', dict(Z='Z1', id='b', ver=1, tg='common/tg-remlab/5095/1')),
+              ('novaya', dict(Z='Z2', id='c', ver=0, tekst='вторая', tg='common/tg-remlab/5096/1')))
+    s = Set(common=[msg('tg-remlab', 5095, '2026-12-23T21:00:00Z'), zk('tg-remlab', 5095, '2026-12-23T21:01:00Z', 'разобрано отменена по слову владельца'),     # ОТМЕНЕНА с этим TG
+                    msg('tg-remlab', 5096, '2026-12-23T21:00:00Z'), zk('tg-remlab', 5096, '2026-12-23T21:01:00Z', 'разобрано отменена по слову владельца')])   # у живой Z2 отмены нет
+    r = V.primenit(st, S_TS, NOW, nuzhno_zakryt=False, run=s, mashiny=MASH)
+    assert [(x['vid'], x['klyuch']) for x in r['sverka']['rashozhdeniya']] == [('razobrano_bez_ne_zadachi', 'common/tg-remlab/5096')]
+
+
 def test_sverka_ne_razobrano_tolko_posle_starta_zhurnala(tmp_path):
     st = sost(tmp_path)
     s = Set(common=[msg('tg-remlab', 1, '2026-12-23T19:00:00Z'), msg('tg-remlab', 2, '2026-12-24T00:30:00Z', 'новое слово'), msg('tg-remlab', 3, '2026-11-01T00:00:00Z')])

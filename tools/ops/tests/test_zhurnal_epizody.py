@@ -87,8 +87,9 @@ class H:
 
     def kvit(self, ep, vid, arg, now):
         ev, zst, po_z, ved = E._srez(self.c, self.d, now)
+        plohie = E.narusheniya_zhurnala(self.d, ev, ZZ.chitat(self.d)[1])               # свежая проверка, как в настоящей команде
         with self.c:
-            return E.kvit(self.c, E.eid(ep['klyuch']), vid, arg, now, lambda e: E.ushlo(e, self.c, zst, po_z, ved, now, None, ()))
+            return E.kvit(self.c, E.eid(ep['klyuch']), vid, arg, now, lambda e: E.ushlo(e, self.c, zst, po_z, ved, now, None, plohie))
 
 
 @pytest.fixture
@@ -830,6 +831,72 @@ def test_запись_мимо_команды_эпизод(h):
     assert 'запись мимо команды' in h.eps('zhurnal')[0]['tekst']
 
 
+def test_отложенный_квитанцией_эпизод_не_идёт_в_общую_строку(h):
+    h.D('novaya', 'Z1', T0, tekst='первая')
+    h.shag(m(16))
+    ep1 = h.eps('novaya')[0]
+    ok, _ = h.kvit(ep1, 'zhdat', '2026-12-24T03:00Z', m(17))
+    assert ok
+    h.D('novaya', 'Z2', m(10), tekst='вторая')
+    h.shag(m(26))                                                                      # Z2 созрела, Z1 отложена до 03:00
+    assert 'Z2' in h.sent[-1] and 'Z1 ' not in h.sent[-1]                              # молчим до срока и в общей строке тоже
+    h.shag(m(26 + 15))
+    assert len(h.sent) == 3 and 'Z1 ' not in h.sent[-1]                                # повтор по Z2 — и снова без Z1
+    h.shag(m(125))                                                                     # срок отсрочки вышел — Z1 возвращается в строку
+    assert 'Z1 ' in h.sent[-1]
+
+
+def test_журнал_повреждён_квитанция_zakryt_не_гасит_живое_нарушение(h):
+    h.v_hod()
+    with open(os.path.join(h.d, 'zhurnal.jsonl'), 'ab') as f:
+        f.write(b'{"n": 99, "oborvano')
+    h.shag(m(1))
+    ep = h.eps('zhurnal')[0]
+    ok, tx = h.kvit(ep, 'zakryt', None, m(2))
+    assert not ok and 'причина не ушла' in tx and h.eps('zhurnal')[0]['sostoyanie'] == 'otkryt'      # нарушение на месте — закрыть нельзя
+    ZZ.pochinit(h.d, m(3))
+    ok, tx = h.kvit(h.eps('zhurnal')[0], 'zakryt', None, m(4))
+    assert ok and h.eps('zhurnal')[0]['sostoyanie'] == 'pogashen'                      # ушло — закрыть можно
+
+
+def test_zadacha_kvit_zakryt_через_main_смотрит_свежее_нарушение_журнала(h, tmp_path):
+    h.v_hod()
+    with open(os.path.join(h.d, 'zhurnal.jsonl'), 'ab') as f:
+        f.write(b'{"n": 99, "oborvano')
+    h.shag(m(1))
+    k = E.eid(h.eps('zhurnal')[0]['klyuch'])
+    kw = dict(baza=str(tmp_path / 'rabochie.sqlite'))
+    out = io.StringIO()
+    assert ZZ.main(['kvit', k, 'zakryt', '--dt', DT], d=h.d, now=m(2), out=out, epizody_kw=kw) == 2          # настоящая команда: нарушение живое — отказ
+    assert 'причина не ушла' in out.getvalue() and h.eps('zhurnal')[0]['sostoyanie'] == 'otkryt'
+    ZZ.pochinit(h.d, m(3))
+    assert ZZ.main(['kvit', k, 'zakryt', '--dt', DT], d=h.d, now=m(4), out=io.StringIO(), epizody_kw=kw) == 0
+    assert h.eps('zhurnal')[0]['sostoyanie'] == 'pogashen'
+
+
+def test_журнал_нарушение_вернулось_после_ухода_новый_эпизод_и_новая_строка(h):
+    h.v_hod()
+    p = os.path.join(h.d, 'zhurnal.jsonl')
+    for i, mm in enumerate((1, 10)):
+        with open(p, 'ab') as f:
+            f.write(b'{"n": 99, "oborvano')
+        h.shag(m(mm))
+        ZZ.pochinit(h.d, m(mm + 1))
+        h.shag(m(mm + 2))
+        assert len(h.eps('zhurnal')) == i + 1 and h.eps('zhurnal', 'otkryt') == []
+    assert len(h.sent) == 2                                                            # второй раз сигнал «журнал правили мимо команды» не молчит
+    assert len({e['klyuch'] for e in h.eps('zhurnal')}) == 2
+
+
+def test_журнал_повторный_шаг_не_плодит_эпизоды_одного_нарушения(h):
+    h.v_hod()
+    with open(os.path.join(h.d, 'zhurnal.jsonl'), 'ab') as f:
+        f.write(b'{"n": 99, "oborvano')
+    for mm in (1, 2, 3):
+        h.shag(m(mm))
+    assert len(h.eps('zhurnal')) == 1
+
+
 def test_перенос_сторожа_эпизоды_курсор_и_суточная_граница(h, tmp_path):
     zh = str(tmp_path / 'storozh.jsonl')
     with open(zh, 'w', encoding='utf-8') as f:
@@ -1238,3 +1305,75 @@ def test_budilnik_vkl_читает_режим(monkeypatch, tmp_path):
 def test_режим_budilnik_v1_зарегистрирован():
     import resheniya
     assert 'budilnik_v1' in resheniya.PUNKTY
+
+
+def test_vstavit_v_panel_идёт_через_puls_по_id_панели():
+    import puls
+    zvano = []
+
+    class R_:
+        def __init__(self, kod):
+            self.returncode, self.stdout, self.stderr = kod, '', 'err'
+
+    def run(cmd, **kw):
+        zvano.append((cmd, kw))
+        return R_(3)
+    assert E.vstavit_v_panel('common', '%7', 'ответ\nв две строки', run=run) == puls.KODY[3]       # окно выбора — отказ тем же текстом, что у пульса
+    cmd, kw = zvano[0]
+    sh = cmd[-1]
+    assert kw['input'] == 'ответ\nв две строки' and '#{pane_id}' in sh and 'paste-buffer -p -d' in sh and "p=%7;" in sh
+    assert 'send-keys -t "$p" -l' not in sh                                            # без шапки пульса: ответ вставляется как есть
+    assert E.vstavit_v_panel('common', '%7', 'x', run=lambda c, **k: R_(0)) == ''
+
+
+def test_в_epizody_нет_своего_tmux():
+    src = open(os.path.join(HERE, '..', '..', 'direktor', 'ad2', 'epizody.py'), encoding='utf-8').read()
+    for chto in ('send-keys', 'paste-buffer', 'load-buffer', 'capture-pane'):
+        assert chto not in src, f'{chto}: вставка и чтение окна — только через puls'
+
+
+def test_puls_ekran_paneli_чтение():
+    import puls
+
+    class R_:
+        def __init__(self, kod, out=''):
+            self.returncode, self.stdout = kod, out
+    assert puls.ekran_paneli('common', '%5', run=lambda c, **k: R_(0, 'экран')) == 'экран'
+    assert puls.ekran_paneli('common', '%5', run=lambda c, **k: R_(4, 'экран')) is None
+    assert puls.ekran_paneli('нет-такой', '%5', run=lambda c, **k: R_(0, 'x')) is None
+
+
+# ── настоящая команда `zadacha` подпроцессом из чужой папки (приёмка р8, п. 2) ──────────────────────────────────────────────────────────
+
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+BIN = os.path.join(REPO, 'tools', 'direktor', 'bin', 'zadacha')
+
+
+def zapusk(h, *argv, bin_=BIN, **env):
+    import subprocess
+    e = dict(os.environ, ZHURNAL_ZADACH_DIR=h.d, AD2_RABOCHIE=str(h.tmp / 'rabochie.sqlite'), AD2_BEZ_SETI='1', **env)
+    e.pop('PYTHONPATH', None)                                                          # путь не должен браться из окружения теста — только из самого файла
+    return subprocess.run([sys.executable, bin_, *argv], cwd=str(h.tmp), env=e, capture_output=True, encoding='utf-8', timeout=120)
+
+
+def test_bin_zadacha_epizody_kvit_otvet_подпроцессом_из_другой_папки(h):
+    h.D('novaya', 'Z1', T0, tekst='проба задачи')
+    h.shag(m(20))
+    k = h.eps('novaya')[0]['klyuch']
+    r = zapusk(h, 'epizody', '--dt', DT)
+    assert r.returncode == 0 and E.eid(k) in r.stdout and 'ModuleNotFoundError' not in r.stderr, r.stderr[-400:]
+    do = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%MZ')
+    r = zapusk(h, 'kvit', E.eid(k), 'zhdat', do, '--dt', DT)
+    assert r.returncode == 0 and '"ok": true' in r.stdout and 'ModuleNotFoundError' not in r.stderr, r.stdout + r.stderr[-400:]
+    r = zapusk(h, 'otvet', 'Eнет', 'да', '--dt', DT)
+    assert r.returncode == 2 and 'ModuleNotFoundError' not in r.stderr and 'Traceback' not in r.stderr, r.stderr[-400:]      # отказ по делу, не падение запуска
+
+
+def test_bin_zadacha_копия_вне_репо_берёт_репозиторий_из_REMLAB_REPO(h, tmp_path):
+    kopiya = tmp_path / 'bin-kopiya' / 'zadacha'
+    kopiya.parent.mkdir()
+    kopiya.write_bytes(open(BIN, 'rb').read())                                         # как «cp -p в ~/.local/bin»: рядом репозитория нет
+    r = zapusk(h, 'epizody', '--dt', DT, bin_=str(kopiya), REMLAB_REPO=REPO, HOME=str(tmp_path))      # ~/igor/remlab здесь нет — репозиторий только из переменной
+    assert r.returncode == 0 and 'Traceback' not in r.stderr, r.stderr[-400:]
+    r = zapusk(h, 'epizody', '--dt', DT, bin_=str(kopiya), REMLAB_REPO=str(tmp_path / 'нет-репо'), HOME=str(tmp_path))
+    assert r.returncode != 0 and 'REMLAB_REPO' in (r.stderr + r.stdout) and 'Traceback' not in r.stderr          # нет репозитория — понятный отказ
