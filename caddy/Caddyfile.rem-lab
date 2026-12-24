@@ -220,7 +220,18 @@
 # Ключ (`Authorization: Bearer`), частоту и выключатель проверяет приложение (`lib/partner-api/http.ts`): PARTNER_API выкл — оно само отвечает 404. Тело ≤ 16 МБ — внешний
 # заслон, файл и тело пробы ≤ 15 МБ считает приложение по прочитанным байтам (как /api/trial). Методы — GET, HEAD, POST. Только `rem-lab.online` и `remont-lab.online`:
 # на `api.` и `ruapi.` НЕ открыто — адрес API решает директор вместе с веткой «Россия» (директор 23.12: ruapi не открывать).
+# «ДОКУМЕНТАЦИЯ API» (владелец TG 5188): страница `/partner/api` и пример программы `/partner/api/primer.mjs` — открыты без входа, только чтение (GET, HEAD);
+# там же, где сам API (основное имя и зеркало). Прочие `/partner/*` (`/partner/report`) — по-прежнему 404.
 (site_partner_api) {
+	@partnerdocs {
+		method GET HEAD
+		path /partner/api /partner/api/primer.mjs
+	}
+	handle @partnerdocs {
+		reverse_proxy remlab-app:3000 {
+			import retry_restart
+		}
+	}
 	@partnerapi {
 		method GET HEAD POST
 		path /api/partner/v1/*

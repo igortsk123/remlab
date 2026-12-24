@@ -476,6 +476,9 @@
   "app/lk/exit": {
    "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
+  "app/partner/api/primer.mjs": {
+   "GET": "closed: пример программы со страницы «Документация API» (/partner/api), рамке не нужен"
+  },
   "app/try/[id]/tour/[[...path]]": {
    "GET": "open"
   }

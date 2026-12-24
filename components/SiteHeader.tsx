@@ -23,9 +23,14 @@ function matches(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((p) => pathname === p || pathname.startsWith(p.endsWith("/") ? p : `${p}/`));
 }
 
+/** Страницы со своей шапкой — сквозную над ними не рисуем: «Документация API» `/partner/api` (Z119, владелец TG 5188; шапка в духе ЛК). */
+export const OWN_HEADER: string[] = ["/partner/api"];
+export const hasOwnHeader = (pathname: string): boolean => matches(pathname, OWN_HEADER);
+
 export function SiteHeader() {
   const pathname = usePathname();
   const ref = useRef<HTMLElement>(null);
+  const own = hasOwnHeader(pathname);
 
   // Публикуем высоту шапки в CSS-переменную — под ней липнут вторичные шапки (напр. итоги калькулятора).
   useEffect(() => {
@@ -36,7 +41,7 @@ export function SiteHeader() {
     const ro = new ResizeObserver(setVar);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [own]);
 
   // Прокрутка вниз → класс collapsed (ряд кнопок скрывает media query — только узкие окна).
   // Пороги 160/40: зазор БОЛЬШЕ высоты сворачиваемого ряда (~46px), иначе изменение высоты
@@ -60,12 +65,13 @@ export function SiteHeader() {
       window.removeEventListener("scroll", onScroll);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, []);
+  }, [own]);
 
   const materialsActive = pathname === "/calc" || (pathname.startsWith("/calc/") && pathname !== "/calc/remont");
   const costActive = pathname === "/calc/remont";
   const labActive = matches(pathname, ["/lab", "/rooms"]);
 
+  if (own) return null;
   return (
     <header ref={ref} className="site-header">
       <div className="site-header-inner">

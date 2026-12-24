@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Пример программы для API планировок remont-lab v1 (инструкция — README.md рядом). Node.js 18+, без пакетов.
 //
-//   export REMONTLAB_API_BASE=https://<адрес API>/api/partner/v1
+//   export REMONTLAB_API_BASE=https://remont-lab.online/api/partner/v1
 //   export REMONTLAB_API_KEY=rl_test_…
 //   node primer.mjs send plan.pdf flat-1024 ["текст объявления"]   — отправить, ответ: номер планировки
 //   node primer.mjs wait <id>                                       — ждать готовности (опрос раз в 30 с)
