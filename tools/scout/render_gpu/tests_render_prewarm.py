@@ -359,17 +359,24 @@ try:
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
             self.now = self.peak = 0
+            self.spans = []                       # (начало, конец) каждого кадра по монотонным часам — перекрытие считаем по ним, а не по общему времени прогона
             self.lk = threading.Lock()
 
         def render(self, snap, out_dir, progress):
             with self.lk:
                 self.now += 1
                 self.peak = max(self.peak, self.now)
+            t_in = time.monotonic()
             try:
                 return super().render(snap, out_dir, progress)
             finally:
                 with self.lk:
                     self.now -= 1
+                    self.spans.append((t_in, time.monotonic()))
+
+    def overlap(spans):
+        """Два кадра шли одновременно: интервалы двух разных кадров пересекаются (начало одного раньше конца другого и наоборот)."""
+        return any(a[0] < b[1] and b[0] < a[1] for i, a in enumerate(spans) for b in spans[i + 1:])
 
     def run_par(ww, human=False):
         d = tempfile.mkdtemp(dir=TMP)
@@ -378,20 +385,19 @@ try:
         ex_.up = True
         q_ = RJ.RenderQueue(st_, ex_, workers=1, warm_workers=ww)
         q_.start()
-        t0 = time.time()
         for i in range(4):
             q_.submit(snap(f'p{i}'), f'kp{i}', tour=f'demo:p{i}', warm=True)
         done = wait_for(lambda: all(st_.cached(f'kp{i}') is not None for i in range(4)), 30)
-        dt = time.time() - t0
         q_.close()
-        return done, ex_.peak, dt, sorted(ex_.calls)
-    d1, p1, t1, c1 = run_par(0)
-    d2, p2, t2, c2 = run_par(2)
-    d3, p3, t3, c3 = run_par(1)
+        return done, ex_.peak, overlap(ex_.spans), sorted(ex_.calls)
+    # время прогона не сравниваем (24.12, CI 9110a4ed: на загруженном раннере «t2 < t1*0.8» дало 1,15 против 1,40 с): параллельность — по числу одновременных кадров и перекрытию их интервалов
+    d1, p1, o1, c1 = run_par(0)
+    d2, p2, o2, c2 = run_par(2)
+    d3, p3, o3, c3 = run_par(1)
     ok(d1 and p1 == 1 and c1 == ['p0', 'p1', 'p2', 'p3'], 'без дополнительных потоков (по умолчанию) — по одному кадру за раз, как раньше')
     ok(d2 and p2 == 2 and c2 == c1, 'два потока заготовок: два кадра одновременно, набор и число кадров те же (деньги не растут)')
-    ok(t2 < t1 * 0.8, f'4 кадра по 0,3 с: {t2:.2f} с вместо {t1:.2f} с')
-    ok(d3 and p3 == 1 and c3 == c1, '10.12: есть свой поток заготовок — основной их не берёт (он свободен для заказа человека), кадры те же')
+    ok(o2 and not o1, f'два потока: интервалы кадров пересекаются (два кадра шли одновременно); без дополнительных — нет ({o2=}, {o1=})')
+    ok(d3 and p3 == 1 and not o3 and c3 == c1, '10.12: есть свой поток заготовок — основной их не берёт (он свободен для заказа человека), кадры те же')
     d = tempfile.mkdtemp(dir=TMP)
     st_ = RJ.RenderStore(os.path.join(d, 'jobs.json'), os.path.join(d, 'res'))
     ex_ = Par(st_, 0.0)
