@@ -689,6 +689,18 @@ def test_ustanovka_v_vorotah_obyazatelna(mir):
     assert r["g1_ustanovka"][0] is False and "tools/apply-db-init.sh" in r["g1_ustanovka"][1]
 
 
+def test_ustanovka_odin_razmer_raznoe_soderzhimoe_krasnyj(tmp_path, capsys):
+    """Приёмка r4 (мутация «размер вместо sha256» выжила): старый и новый файл ОДНОГО размера, содержимое разное — красный, и в функции, и в CLI."""
+    ust, rel = _dve_kopii(tmp_path, G.FAJLY_USTANOVKI)
+    f = "infra/test-env/stend.sh"
+    (rel / f).write_bytes(b"#!/bin/sh\n" + b"x" * 100 + b"A\n")
+    (ust / f).write_bytes(b"#!/bin/sh\n" + b"x" * 100 + b"B\n")          # одна буква: размер тот же
+    assert (rel / f).stat().st_size == (ust / f).stat().st_size
+    ok, t = G.sverit_ustanovku(ust, rel)
+    assert not ok and f in t and f"(1 из {len(G.FAJLY_USTANOVKI)})" in t, t
+    assert G.main(["ustanovka", str(rel), str(ust)]) == 1 and f in capsys.readouterr().out
+
+
 def test_ustanovka_cli(tmp_path, capsys):
     ust, rel = _dve_kopii(tmp_path, G.FAJLY_USTANOVKI)
     assert G.main(["ustanovka", str(rel), str(ust)]) == 0 and capsys.readouterr().out.startswith("OK ")
