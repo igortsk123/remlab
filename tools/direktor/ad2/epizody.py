@@ -154,7 +154,22 @@ def okno_sostoyanie(c, ved, okno, now):
 
 # ── обнаружение ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
+MOST_SVEZH_MIN = 30                       # мост hod.txt ходил не раньше стольки минут назад — ему можно верить; старше/нет отметок — «не проверено», тревога идёт с пометкой
+
+
+def most_prover(most_posl, ts, now):
+    """«Не принял» — только если и hod.txt молчит (директор 24.12). most_posl: False — проверка выключена (прямой вызов шага) | None — моста не было | время последнего прохода.
+    → '' (мост смотрел после срока — тревога без оговорок) | 'zhdem' (смотрел до срока — ждём следующего прохода) | « (…не проверено)» (мост не ходит — сказать честно)."""
+    if most_posl is False:
+        return ''
+    if most_posl is None:
+        return ' (мост hod.txt ещё не ходил — не проверено)'
+    if now - most_posl > timedelta(minutes=MOST_SVEZH_MIN):
+        return f' (мост hod.txt не ходил {minut(now, iso(most_posl))} мин — не проверено)'
+    return '' if most_posl >= t_(ts) + timedelta(minutes=POROG['ne_prinyal']) else 'zhdem'
+
+
+def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=False):
     """→ [dict(vid, z, por, start_n, start_ts, tekst, okno, sessiya, porog)] — условия, которые сейчас выполняются."""
     out = []
     po_z = po_zadacham(ev)
@@ -181,7 +196,10 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
         if s_ == 'NOVAYA' and mn >= POROG['novaya']:
             add('novaya', z, None, last['n'], last['ts'], f'{z} «{nm}»: НОВАЯ без решения {mn} мин — в очередь или в окно (zadacha ochered / naznacheno)')
         elif s_ == 'NAZNACHENA' and mn >= POROG['ne_prinyal']:
-            add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин — бриф не дошёл: вставь его в окно заново (текст — zadacha povtor-brifa {z})', okno)
+            prover = most_prover(most_posl, last['ts'], now)
+            if prover == 'zhdem':
+                continue                                  # мост hod.txt ещё не заглядывал после срока — молчим до его прохода (24.12: «r8 не принял Z101» было ложным, r8 писал в hod.txt)
+            add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин и в hod.txt по {z} пусто{prover} — бриф не дошёл: вставь его в окно заново (текст — zadacha povtor-brifa {z})', okno)
         elif s_ in ('PRINYAL', 'HOD') and mn >= POROG['bez_hoda']:
             o_ = okno_sostoyanie(c, ved, okno, now) if okno else None
             if o_ and o_[0] == 'zanyat':                  # окно по ведомости в ходе, а журнал молчит: «нет хода» — ложь (24.12, 7 из 7); один раз на поручение — строка «журнал не ведётся»
@@ -480,7 +498,7 @@ def perepro_zhivoj(eps, ved, run=subprocess.run):
     return snyat
 
 
-def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None, vladelcu=None, perepro=None, v_teni=(), vladelcu_vkl=False):
+def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None, vladelcu=None, perepro=None, v_teni=(), vladelcu_vkl=False, most_posl=False):
     """Один проход. c — открытая база рабочих (транзакцию ведёт вызывающий). → dict(novyh, ushlo, otpravleno, nedostavleno, strok_directoru, sluzhebnoe)."""
     zagruzit(c)
     ev, plohoj = ZZ.chitat(d)
@@ -488,7 +506,7 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
     po_z = po_zadacham(ev)
     bad_zhurnal = narusheniya_zhurnala(d, ev, plohoj)
     nov, uhod = [], []
-    for ob in obnaruzhit(c, zst, ev, ved, now, rezh, vhod, bad_zhurnal):
+    for ob in obnaruzhit(c, zst, ev, ved, now, rezh, vhod, bad_zhurnal, most_posl):
         k = f"{ob['kl']}|{rezh}"
         if not c.execute('SELECT 1 FROM epizody WHERE klyuch=?', (k,)).fetchone():
             c.execute('INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst, okno, sessiya, porog) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -778,7 +796,7 @@ def dozakryt_vhod(vhod, ev, now, rezh, zakryt=None):
     return dict(vhod, neprikryto=ostalos)
 
 
-def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None, vladelcu=None, perepro=None, v_teni=None, vladelcu_vkl=None):
+def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None, vladelcu=None, perepro=None, v_teni=None, vladelcu_vkl=None, most_posl=None):
     """Один проход будильника на боевых данных. Режим off — ничего. Журнала задач ещё нет (команда `nachat` не вызвана) — ничего. Ошибка шага не роняет сторожа будильника: её видит вызывающий.
     vhod_chitat() → dict(sverka=…, nedostupno=[…]) | None — чтение журналов владельца по ssh (не чаще VHOD_OPROS_MIN: время последнего чтения — в kursor)."""
     import rabochie as R
@@ -813,7 +831,10 @@ def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=
             if vladelcu_vkl is None:                                              # отправка беды владельцу кодом: по умолчанию выключена (вне плана), включается словом — resheniya.py vklyuchit budilnik_vladelcu vkl
                 import resheniya
                 vladelcu_vkl = resheniya.rezhimy().get('budilnik_vladelcu', 'off') == 'vkl'
-            r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log, vladelcu=vladelcu, perepro=perepro, v_teni=v_teni, vladelcu_vkl=vladelcu_vkl)
+            if most_posl is None:                                                 # когда мост hod.txt смотрел в последний раз: None — отметок нет (тревога «не принял» идёт с пометкой «не проверено»)
+                import most_hod
+                most_posl = most_hod.poslednij_progon(d or ZZ.DIR)
+            r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log, vladelcu=vladelcu, perepro=perepro, v_teni=v_teni, vladelcu_vkl=vladelcu_vkl, most_posl=most_posl)
         return dict(r, rezhim=rezh)
     finally:
         c.close()

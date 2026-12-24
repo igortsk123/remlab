@@ -90,6 +90,16 @@ def progon_zapisat(d, now):
     os.replace(tmp, put)
 
 
+def poslednij_progon(d):
+    """Время последнего прохода моста (datetime UTC) | None — отметок нет/файл битый."""
+    try:
+        with open(progony_put(d), encoding='utf-8') as f:
+            r = json.load(f)
+        return max(datetime.fromisoformat(x) for x in r['progony'] if isinstance(x, str))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def nablyudenie_sutki(d, now, chasov=OKNO_NABLYUDENIYA_CH, dyra_ch=DYRA_MAKS_CH):
     """Мост работает сутки подряд: первый проход старше `chasov` ч, и за последние `chasov` ч нет перерыва между проходами (и до «сейчас») длиннее `dyra_ch` ч. Нет файла/битый — нет."""
     now = ZZ.utc(now)

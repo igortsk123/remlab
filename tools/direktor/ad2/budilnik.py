@@ -20,7 +20,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
@@ -128,9 +128,41 @@ def otpravit(msg, plan=None, run=subprocess.run):
     return puls.stroka_direktoru(msg, plan or puls.KTO.PLAN, run=run, shapka='')
 
 
-def shag_zhurnala(now, run=subprocess.run, otpr=None, shag=None):
+MOST_MIN = 10                                                                   # мост hod.txt → журнал: не чаще раза в 10 мин (таймер сторожа ходит раз в 2 мин) — директор 24.12
+KLYUCH_DIREKTORA = os.environ.get('AD2_KLYUCH_DIREKTORA') or os.path.expanduser('~/.local/state/remlab/direktor.klyuch')
+HOD_KORNI = os.path.expanduser('~/remlab-logs')
+
+
+def most_hoda(now, klyuch=None, korni=None, d=None):
+    """Проход моста hod.txt → ХОД/ПРИНЯЛ (tools/direktor/most_hod.py), когда с прошлого прохода прошло MOST_MIN мин. Ключ директора — из файла (не из аргументов).
+    → строка итога | '' (рано/нет ключа) ; ошибка наружу не идёт — её видит вызывающий как текст «❗ …»."""
+    sys.path.insert(0, os.path.join(REPO, 'tools', 'direktor'))
+    import most_hod
+    import zhurnal_zadach as ZZ
+    d = d or ZZ.DIR
+    posl = most_hod.poslednij_progon(d)
+    if posl and now - posl < timedelta(minutes=MOST_MIN):
+        return ''
+    try:
+        dt = open(klyuch or KLYUCH_DIREKTORA, encoding='utf-8').read().strip()
+    except OSError:
+        return ''                                                                    # журнал ещё без ключа директора — моста нет, тревога «не принял» скажет «не проверено»
+    if not dt:
+        return ''
+    itog = most_hod.projti(korni or [HOD_KORNI], dt, d, now)
+    return f"мост hod.txt: ХОД {itog['hod']}, ПРИНЯЛ {itog['prinyal']}, повторов {itog['povtor']}, отказов {len(itog['otkazy'])}"
+
+
+def shag_zhurnala(now, run=subprocess.run, otpr=None, shag=None, most=False):
     """Эпизоды журнала задач (epizody.py, режим budilnik_v1: off · ten · vkl): тот же таймер раз в 2 мин, но отдельно от проверки самого сторожа — сбой одного не гасит другого.
     → 0 | 1 (шаг упал или директору не вставлено — повтор через 2 мин возьмёт нескоро доставленное)."""
+    if most:                                                   # мост hod.txt — ДО эпизодов: свежие ПРИНЯЛ/ХОД гасят «не принял»/«нет хода» в этом же проходе; сбой моста не гасит шаг
+        try:
+            itog = most(now)
+            if itog and 'отказов 0' not in itog:
+                print(itog, file=sys.stderr)
+        except Exception as e:  # noqa: BLE001
+            print(f'❗ мост hod.txt упал: {type(e).__name__}: {e}'[:300], file=sys.stderr)
     try:
         import epizody
         dop = {}
@@ -161,7 +193,7 @@ def main(argv=None, now=None, run=subprocess.run, otpr=None, state=STATE, zhurna
     chto = reshit(bad, st, now)
     kod = 0
     if not a.proba and zhurnal_shag:                       # эпизоды журнала задач — только когда вызвано боем (True) или подставлено тестом; иначе проверка сторожа сама по себе
-        kod |= shag_zhurnala(now, run, otpr, None if zhurnal_shag is True else zhurnal_shag)
+        kod |= shag_zhurnala(now, run, otpr, None if zhurnal_shag is True else zhurnal_shag, most=most_hoda if zhurnal_shag is True else False)       # мост hod.txt — только боевой вход (`__main__`), тесты с подставным шагом живых папок не трогают
     if chto:
         msg = '[сторож будильника → директор] ' + time.strftime('%H:%M', now.timetuple()) + ' UTC · ' + ' | '.join(x for _, x in chto)
         print(msg)

@@ -15,6 +15,7 @@ import zhurnal_zadach as ZZ  # noqa: E402
 import epizody as E  # noqa: E402
 import rabochie as R  # noqa: E402
 import budilnik as B  # noqa: E402
+import most_hod as MH  # noqa: E402
 
 DT = 'KLYUCH-DIREKTORA'
 T0 = datetime(2026, 12, 24, 1, 0, tzinfo=timezone.utc)
@@ -2064,3 +2065,95 @@ def test_perenos_гасит_тревогу_про_старое_окно_и_но�
     h.snim(m(60), [('рабочий 1', '%5', 'pusto', 's1')])
     h.shag(m(61))
     assert len(h.eps('okno_ushlo')) == 1                                                 # старое окно задачу больше не держит: новой тревоги нет
+
+
+# ── мост hod.txt в будильнике и «не принял» только при молчащем hod.txt (директор 24.12: E3b0d9 «r8 не принял Z101» — ложная) ─────────────────────────────
+
+@pytest.mark.parametrize('posl,ozhid', [
+    (False, ''),                                                    # проверка выключена (прямой вызов шага)
+    (None, ' (мост hod.txt ещё не ходил — не проверено)'),
+    (T0 + timedelta(minutes=9), 'zhdem'),                           # мост смотрел за минуту до срока — ждём его следующего прохода
+    (T0 + timedelta(minutes=10), ''),                               # смотрел ровно на сроке — hod.txt молчит
+])
+def test_most_prover_все_ветки(posl, ozhid):
+    assert E.most_prover(posl, E.iso(T0), m(12)) == ozhid
+
+
+def test_most_prover_мост_стоит_дольше_30_мин_честно_не_проверено():
+    r = E.most_prover(T0 + timedelta(minutes=12), E.iso(T0), m(50))
+    assert r.startswith(' (мост hod.txt не ходил 38 мин') and 'не проверено' in r
+
+
+def _naznacheno(h):
+    h.D('novaya', 'Z1', T0, tekst='проба задачи')
+    return h.D('naznacheno', 'Z1', T0, okno=OKNO, brief=h.brief())
+
+
+def test_не_принял_ждёт_прохода_моста_и_говорит_что_hod_txt_пуст(h):
+    _naznacheno(h)
+    h.shag(m(11), most_posl=m(5))                                   # 11 мин, но мост смотрел до срока: молчим
+    assert h.sent == [] and h.eps('ne_prinyal') == []
+    h.shag(m(13), most_posl=m(12))                                  # мост смотрел после срока — hod.txt пуст: тревога
+    assert len(h.sent) == 1 and 'не приняло Z1-n1' in h.sent[0] and 'в hod.txt по Z1 пусто' in h.sent[0] and 'не проверено' not in h.sent[0]
+
+
+def test_не_принял_без_моста_идёт_с_пометкой_не_проверено(h):
+    _naznacheno(h)
+    h.shag(m(11), most_posl=None)
+    assert len(h.sent) == 1 and 'не проверено' in h.sent[0]
+
+
+def test_мост_в_будильнике_пишет_ПРИНЯЛ_из_hod_txt_и_не_принял_не_открывается(h, tmp_path):
+    _naznacheno(h)
+    logs = tmp_path / 'logs'
+    (logs / 'T-20261224-z1').mkdir(parents=True)
+    f = logs / 'T-20261224-z1' / 'hod.txt'
+    f.write_text('24.12 01:08 р1: Z1 начал, читаю бриф\n', encoding='utf-8')
+    os.utime(f, (m(11).timestamp(), m(11).timestamp()))
+    kf = tmp_path / 'direktor.klyuch'
+    kf.write_text(DT, encoding='utf-8')
+    kf.chmod(0o600)
+    itog = B.most_hoda(m(12), klyuch=str(kf), korni=[str(logs)], d=h.d)
+    assert 'ПРИНЯЛ 1' in itog and 'ХОД 1' in itog and ZZ.sostoyanie(h.d)[0]['z']['Z1']['status'] == 'HOD'
+    h.shag(m(12), most_posl=MH.poslednij_progon(h.d))
+    assert h.sent == [] and h.eps('ne_prinyal') == []
+
+
+def test_мост_в_будильнике_не_чаще_раза_в_10_мин_и_без_ключа_молчит(h, tmp_path):
+    _naznacheno(h)
+    kf = tmp_path / 'direktor.klyuch'
+    kf.write_text(DT, encoding='utf-8')
+    kf.chmod(0o600)
+    kw = dict(klyuch=str(kf), korni=[str(tmp_path / 'net-takoj')], d=h.d)
+    assert B.most_hoda(m(1), **kw).startswith('мост hod.txt')
+    assert B.most_hoda(m(9), **kw) == ''                            # прошло 8 мин — рано
+    assert B.most_hoda(m(11), **kw).startswith('мост hod.txt')      # прошло 10 — снова
+    assert B.most_hoda(m(40), klyuch=str(tmp_path / 'нет-ключа'), korni=kw['korni'], d=h.d) == ''
+    assert MH.poslednij_progon(h.d) == m(11)
+
+
+def test_будильник_зовёт_мост_до_эпизодов_сбой_моста_шаг_не_гасит(capsys):
+    poryadok = []
+    def most(now):
+        poryadok.append('most')
+        raise RuntimeError('мост упал')
+    def shag(now, **kw):
+        poryadok.append('shag')
+        return dict(rezhim='vkl', nedostavleno=0)
+    assert B.shag_zhurnala(T0, shag=shag, most=most) == 0
+    assert poryadok == ['most', 'shag'] and 'мост hod.txt упал: RuntimeError' in capsys.readouterr().err
+
+
+def test_будильник_мост_только_на_боевом_входе(monkeypatch, tmp_path):
+    zv = []
+    monkeypatch.setattr(B, 'shag_zhurnala', lambda now, run, otpr, shag, most=False: zv.append((shag, most)) or 0)
+    B.main([], now=T0, state=str(tmp_path / 's.json'), rezhim='off', otpr=lambda m_: '', zhurnal_shag=lambda now, **kw: {})
+    B.main([], now=T0, state=str(tmp_path / 's2.json'), rezhim='off', otpr=lambda m_: '', zhurnal_shag=True)
+    assert zv[0][1] is False and zv[1] == (None, B.most_hoda)       # подставной шаг (тесты) живых папок не трогает; боевой — зовёт мост
+
+
+def test_мост_в_будильнике_пустой_ключ_не_запускает_мост(h, tmp_path):
+    _naznacheno(h)
+    kf = tmp_path / "direktor.klyuch"
+    kf.write_text("  \n", encoding="utf-8")
+    assert B.most_hoda(m(30), klyuch=str(kf), korni=[str(tmp_path)], d=h.d) == "" and MH.poslednij_progon(h.d) is None
