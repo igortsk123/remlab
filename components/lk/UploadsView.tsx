@@ -147,9 +147,9 @@ export function UploadsView({ cardBase }: Props) {
         selectedKeys={[query.act]}
         onSelectionChange={(k) => set({ act: ([...k][0] as UploadsQuery["act"]) ?? "all" })}
       >
-        <ButtonGroupItem id="all" className="min-h-11 flex-1 justify-center px-2 md:min-h-0 md:flex-none md:px-4">Все</ButtonGroupItem>
-        <ButtonGroupItem id="yes" className="min-h-11 flex-1 justify-center px-2 md:min-h-0 md:flex-none md:px-4">Активированы</ButtonGroupItem>
-        <ButtonGroupItem id="no" className="min-h-11 flex-1 justify-center px-2 md:min-h-0 md:flex-none md:px-4">Не активированы</ButtonGroupItem>
+        <ButtonGroupItem id="all" className="min-h-11 flex-1 justify-center px-2 tracking-tight not-last:pr-2 md:min-h-0 md:flex-none md:px-4 md:tracking-normal md:not-last:pr-[calc(calc(var(--spacing)*4)+1px)]">Все</ButtonGroupItem>
+        <ButtonGroupItem id="yes" className="min-h-11 flex-1 justify-center px-2 tracking-tight not-last:pr-2 md:min-h-0 md:flex-none md:px-4 md:tracking-normal md:not-last:pr-[calc(calc(var(--spacing)*4)+1px)]">Активированы</ButtonGroupItem>
+        <ButtonGroupItem id="no" className="min-h-11 flex-1 justify-center px-2 tracking-tight not-last:pr-2 md:min-h-0 md:flex-none md:px-4 md:tracking-normal md:not-last:pr-[calc(calc(var(--spacing)*4)+1px)]">Не активированы</ButtonGroupItem>
       </ButtonGroup>
       <div className="min-w-0 md:w-[120px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Период" size="md" className="w-full" value={query.period} onChange={(e) => set({ period: e.target.value as UploadsQuery["period"] })} options={PERIOD_OPTIONS} /></div>
       {filtered && (

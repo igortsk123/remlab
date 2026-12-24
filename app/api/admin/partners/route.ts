@@ -2,6 +2,7 @@
 // Только владелец, вошедший в «Админ»; иначе «нет такой» (404), без намёка, что ручка есть.
 
 import { isAdminRequest } from "@/lib/admin/session";
+import { foreignOrigin } from "@/lib/http/origin";
 import { listPartners } from "@/lib/admin/partners";
 import { createPartner } from "@/lib/admin/package";
 import { NO_STORE, failResponse, notFound, readJson, serverError } from "@/lib/admin/http";
@@ -19,6 +20,7 @@ export async function GET(req: Request): Promise<Response> {
 
 export async function POST(req: Request): Promise<Response> {
   if (!isAdminRequest(req)) return notFound();
+  if (foreignOrigin(req)) return Response.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   const b = await readJson(req);
   if (!b) return Response.json({ error: "bad_size" }, { status: 400, headers: NO_STORE });
   try {

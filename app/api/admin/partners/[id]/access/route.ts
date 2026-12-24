@@ -3,6 +3,7 @@
 // Только владелец, вошедший в «Админ»; иначе «нет такой» (404).
 
 import { isAdminRequest } from "@/lib/admin/session";
+import { foreignOrigin } from "@/lib/http/origin";
 import { accessInfo, issueAccessCode, setAccessPhone, type AccessFail } from "@/lib/admin/login-access";
 import { NO_STORE, notFound, readJson, serverError } from "@/lib/admin/http";
 
@@ -25,6 +26,7 @@ export async function GET(req: Request, { params }: Ctx): Promise<Response> {
 
 export async function POST(req: Request, { params }: Ctx): Promise<Response> {
   if (!isAdminRequest(req)) return notFound();
+  if (foreignOrigin(req)) return Response.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   const b = await readJson(req);
   if (!b) return Response.json({ error: "bad_phone" }, { status: 400, headers: NO_STORE });
   const id = (await params).id;

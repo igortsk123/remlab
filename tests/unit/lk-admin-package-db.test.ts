@@ -87,6 +87,19 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     expect(await pg`select 1 from partners where name = ${N + "новый"}`).toHaveLength(0);
   });
 
+  it("чужой Origin (даже с входом владельца) — 403 и ничего не меняется; свой Origin и запрос без Origin проходят", async () => {
+    await partner("lkt-o", { size: 10 });
+    const evil = { origin: "https://evil.example" };
+    const withOrigin = (url: string, body: unknown, h: Record<string, string>) =>
+      new Request(`https://x.test${url}`, { method: "POST", headers: { "content-type": "application/json", cookie: owner(), ...h }, body: JSON.stringify(body) });
+    const id = "lkt-o";
+    expect((await L.pack.POST(withOrigin(`/api/admin/partners/${id}/package`, { size: 250 }, evil), { params: Promise.resolve({ id }) })).status).toBe(403);
+    expect((await L.list.POST(withOrigin("/api/admin/partners", { name: N + "чужой", size: 10 }, evil))).status).toBe(403);
+    expect(await sum(id)).toBe(10);
+    expect(await pg`select 1 from partners where name = ${N + "чужой"}`).toHaveLength(0);
+    expect((await L.pack.POST(withOrigin(`/api/admin/partners/${id}/package`, { size: 250 }, { origin: "https://x.test" }), { params: Promise.resolve({ id }) })).status).toBe(200);
+  });
+
   it("8б: тест 10, использовано 3 → размер 250: в журнал одна запись на разницу (240, платная, цена по КП), остаток 247, партнёр — боевой, запись в журнале действий", async () => {
     await partner("lkt-b", { size: 10, used: 3 });
     const r = await setPack("lkt-b", { size: 250, lowMail: true });

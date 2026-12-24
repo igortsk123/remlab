@@ -25,6 +25,41 @@
   "app/api/admin/v1/uploads/[id]/link": {
    "POST": "closed: ручка админа (ключи и IP; T-20261223-admin-klyuchi), не для рамки партнёра"
   },
+  "app/admin/enter": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/admin/exit": {
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/partners": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/partners/[id]/access": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/partners/[id]/package": {
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/uploads": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/uploads/[id]": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/uploads/[id]/event": {
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/uploads/[id]/link": {
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/uploads/export": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/views": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
   "app/api/apartments/[id]": {
    "GET": "open"
   },
@@ -159,6 +194,24 @@
   },
   "app/api/leads/tg-client": {
    "POST": "closed: вебхук: только api.* (Д4)"
+  },
+  "app/api/lk/limit": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/limit/request": {
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/login": {
+   "POST": "closed: вход в кабинет партнёра (по телефону): не для рамки"
+  },
+  "app/api/lk/login/verify": {
+   "POST": "closed: вход в кабинет партнёра (по телефону): не для рамки"
+  },
+  "app/api/lk/session": {
+   "GET": "closed: вход в кабинет партнёра (по телефону): не для рамки"
+  },
+  "app/api/lk/tg/webhook": {
+   "POST": "closed: вебхук Телеграм-бота кабинета (секрет вебхука): не для рамки"
   },
   "app/api/manager": {
    "GET": "closed: менеджерская цепочка (Д1, ❓217): откроется решением, не по умолчанию"
@@ -398,6 +451,9 @@
   },
   "app/go/[eid]/[iid]": {
    "GET": "closed: реф-переход страниц старого сайта, рамке не нужен"
+  },
+  "app/lk/exit": {
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
   "app/try/[id]/tour/[[...path]]": {
    "GET": "open"
