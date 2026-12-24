@@ -284,6 +284,29 @@ describe("срез метаданных — PDF", () => {
     }
   });
 
+  it("PDF: неверная /Length (больше и меньше настоящей) — конец потока по endstream, /Info после потока вычищен (приёмка a1 Т-Y4)", () => {
+    const data = "q 1 0 0 1 0 0 cm\nQ";
+    const info = "<< /Author (SEKRET-Y4-AVTOR) /Producer (SEKRET-Y4-PROG) >>";
+    const make = (len: number) => pdf14({
+      1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [] /Count 0 >>",
+      3: `<< /Length ${String(len).padStart(4, "0")} >>\nstream\n${data}\nendstream`, 4: info,
+    }, "/Info 4 0 R");
+    const probe = make(0).toString("latin1");
+    const from = probe.indexOf("stream\n") + "stream\n".length;
+    const past = probe.indexOf("xref") - from;                                      // /Length «до таблицы смещений» — перескочила бы весь объект /Info
+    expect(probe.indexOf("4 0 obj")).toBeGreaterThan(from);
+    expect(past).toBeLessThan(10000);
+    for (const len of [past, data.length - 5]) {
+      const src = make(len);
+      expect(has(src, /SEKRET-Y4/)).toBe(true);
+      const out = stripMeta(src, "application/pdf");
+      expect(out.length).toBe(src.length);
+      expect(xrefOk(out)).toBe(true);
+      expect(has(out, /SEKRET-Y4/)).toBe(false);                                    // /Info найден и вычищен
+      expect(out.toString("latin1")).toContain(`stream\n${data}\nendstream`);       // данные потока — те же
+    }
+  });
+
   it("PDF: /Info не найти (поток объектов в незнакомом сжатии) — отказ", () => {
     const src = pdf15(INFO.replace("/Producer 7 0 R ", ""), (d) => ["/Filter /LZWDecode", d]);
     expect(() => stripMeta(src, "application/pdf")).toThrow(StripFailed);

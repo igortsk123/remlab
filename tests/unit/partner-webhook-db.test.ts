@@ -422,4 +422,38 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
       if (prev === undefined) delete process.env.INTERNAL_API_TOKEN; else process.env.INTERNAL_API_TOKEN = prev;
     }
   });
+
+  it("Т-Kd: сбой записи сообщения plan.* — статус записан, расчёта и сообщения нет (откатились вместе); таймер догоняет оба (приёмка a1)", async () => {
+    const prev = process.env.INTERNAL_API_TOKEN;
+    process.env.INTERNAL_API_TOKEN = "t-wh";
+    const call = async () => (await (await L.flush.POST(new Request("http://app/x", { method: "POST", headers: { "x-internal-token": "t-wh" } }))).json()) as Record<string, unknown>;
+    const key = await partner("p-kd", 5);
+    const a = await post(key, "kd-done");
+    const c = await post(key, "kd-fail");
+    await pg.unsafe(`create or replace function papi_kd_boom() returns trigger language plpgsql as $$
+      begin if new.type like 'plan.%' then raise exception 'kd boom'; end if; return new; end $$`);
+    await pg.unsafe("create trigger papi_kd_boom before insert on partner_webhook_outbox for each row execute function papi_kd_boom()");
+    const st = async (id: string) => (await pg`select status from trial_jobs where id = ${id}`)[0]!.status;
+    const kinds = async (id: string) => (await pg`select kind from partner_limit_ledger where job_id = ${id} order by id`).map((r) => r.kind);
+    const planMsgs = async () => (await outbox()).filter((r) => r.job_id === a || r.job_id === c).map((r) => r.type).sort();
+    try {
+      const ja = await take(a);
+      expect(await L.repo.acceptResult({ id: ja.id, attempt: ja.attempt, leaseToken: ja.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+      const jc = await take(c);
+      expect(await L.repo.failJob({ id: jc.id, attempt: jc.attempt, leaseToken: jc.leaseToken, code: "not_plan", retryable: false })).toBe("failed");
+      expect([await st(a), await st(c)]).toEqual(["done", "failed"]);                       // смена статуса не упала
+      expect([await kinds(a), await kinds(c)]).toEqual([["reserve"], ["reserve"]]);        // расчёт откатился вместе с plan.* — не «списано без сообщения»
+      expect(await planMsgs()).toEqual([]);
+      expect((await call()).partnerSettled).toHaveProperty("error");                          // сбой держится — таймер пишет ошибку, не половину
+      expect([await kinds(a), await kinds(c)]).toEqual([["reserve"], ["reserve"]]);
+      await pg.unsafe("drop trigger papi_kd_boom on partner_webhook_outbox");
+      expect((await call()).partnerSettled).toBe(2);                                        // догнал оба: расчёт и сообщение
+      expect([await kinds(a), await kinds(c)]).toEqual([["reserve", "charge"], ["reserve", "refund"]]);
+      expect(await planMsgs()).toEqual(["plan.failed", "plan.ready"]);
+    } finally {
+      await pg.unsafe("drop trigger if exists papi_kd_boom on partner_webhook_outbox");
+      await pg.unsafe("drop function if exists papi_kd_boom()");
+      if (prev === undefined) delete process.env.INTERNAL_API_TOKEN; else process.env.INTERNAL_API_TOKEN = prev;
+    }
+  });
 });

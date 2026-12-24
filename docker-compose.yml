@@ -146,6 +146,14 @@ services:
       - TAUCLOUD_NODE_FACTOR=${TAUCLOUD_NODE_FACTOR:-}
       # откуда брать адрес человека за узлом: пусто/auto (читаем и X-Forwarded-For справа, и X-Real-IP), xff, real-ip — выбирается ЖИВОЙ пробой заголовков (приёмка r5, В1)
       - TAUCLOUD_IP_HEADER=${TAUCLOUD_IP_HEADER:-}
+      # API партнёров (план partner-api-01, `lib/partner-api/*`): PARTNER_API=1 открывает /api/partner/v1/*, по умолчанию пусто = ВЫКЛ (404, смены статуса /try — как было).
+      # Включает директор по слову владельца: строка в /opt/remlab/.env + `up -d app`. PARTNER_SECRET_KEY — ключ шифра секретов вебхука (32 байта base64; без него
+      # секрет вебхука не сохранить), _PREV — прежний на время смены; PARTNER_LIMIT_COPY_TO — копия писем «осталось 15 %/ноль»; PARTNER_QUEUE_MAX — потолок очереди.
+      - PARTNER_API=${PARTNER_API:-}
+      - PARTNER_SECRET_KEY=${PARTNER_SECRET_KEY:-}
+      - PARTNER_SECRET_KEY_PREV=${PARTNER_SECRET_KEY_PREV:-}
+      - PARTNER_LIMIT_COPY_TO=${PARTNER_LIMIT_COPY_TO:-}
+      - PARTNER_QUEUE_MAX=${PARTNER_QUEUE_MAX:-}
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial
