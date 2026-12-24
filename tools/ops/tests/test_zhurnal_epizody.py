@@ -1409,3 +1409,24 @@ def test_строк_в_пинке_не_больше_десяти_и_порог_�
     assert len(chasti) == E.MAX_GRUPP + 1 and chasti[-1].startswith("ещё 3 ")        # десять строк и хвост «ещё N»
     ep = dict(vid='vhod', klyuch='vhod|x|vkl', tekst='ждёт 15 мин', start_ts='2026-12-24T01:00:00Z', otpravok=1, porog_otpr=5, porog=15)
     assert E.stroki_gruppy([ep], T0) == [f"[{E.eid(ep["klyuch"])}] порог 5→15 мин"]
+
+
+def test_порог_5_5_не_пишется_после_срока_жду_идёт_обычная_строка(h):
+    """r5: после срока «жду» эпизод слова владельца уходил строкой «порог 5→5 мин» — порог не вырос, строка должна быть обычной."""
+    ep = dict(vid='vhod', klyuch='vhod|x|vkl', tekst='слово владельца без решения 5 мин', start_ts=E.iso(T0), otpravok=1, porog_otpr=5, porog=5)
+    (s,) = E.stroki_gruppy([ep], T0 + timedelta(minutes=20))
+    assert '5→5' not in s and 'слово владельца без решения' in s
+    ep['porog'] = 15                                                                   # порог вырос — прежняя короткая строка
+    assert E.stroki_gruppy([ep], T0 + timedelta(minutes=20)) == [f'[{E.eid(ep["klyuch"])}] порог 5→15 мин']
+
+
+def test_воскл_55_мин_не_теряется_в_группе_тип_на_число(h):
+    """r5: в «тип × N» (больше 3 одного типа) терялся ❗ простоя с 55-й минуты: такие номера идут первыми и с ❗, свежие — без."""
+    now = T0 + timedelta(minutes=60)
+    ep = lambda i, start_min: dict(vid='bez_hoda', klyuch=f'bez_hoda|{i}|vkl', tekst=f'нет хода {i}', start_ts=E.iso(T0 + timedelta(minutes=start_min)), otpravok=0, porog_otpr=None, porog=None)
+    eps = [ep(i, 40) for i in range(5)] + [ep(9, 0)]                                    # пять свежих (20 мин) и один давний (60 мин)
+    (s,) = E.stroki_gruppy(eps, now)
+    assert s.startswith('bez_hoda × 6: ❗[' + E.eid('bez_hoda|9|vkl') + ']') and s.count('❗') == 1 and 'и ещё 2' in s       # давний — первым и с ❗
+    assert '❗' not in E.stroki_gruppy(eps[:5], now)[0]                                  # у свежих ❗ нет
+    assert len([x for x in E.stroki_gruppy(eps[:1] + eps[5:], now) if '❗' in x]) == 1  # ≤3 — полные строки: ❗ только у давнего
+    assert E.stroka_ep(ep(9, 0), now).startswith(f'[{E.eid("bez_hoda|9|vkl")}] ❗ ')

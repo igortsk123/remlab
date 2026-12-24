@@ -329,9 +329,13 @@ def kvit(c, ep_id, vid, arg, now, proverit_ushlo=None):
 
 # ── шаг ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+def voskl(ep, now):
+    """Простой без хода дошёл до VOSKLIC_MIN — строка идёт с ❗ (и в одиночной строке, и в группе «тип × N»)."""
+    return ep['vid'] == 'bez_hoda' and minut(now, ep['start_ts']) >= VOSKLIC_MIN
+
+
 def stroka_ep(ep, now):
-    mn = minut(now, ep['start_ts'])
-    pre = '❗ ' if ep['vid'] == 'bez_hoda' and mn >= VOSKLIC_MIN else ''
+    pre = '❗ ' if voskl(ep, now) else ''
     return f'[{eid(ep["klyuch"])}] {pre}{ep["tekst"]}'
 
 
@@ -354,10 +358,11 @@ def stroki_gruppy(eps, now):
     gr = sorted(po.items(), key=lambda kv: (-len(kv[1]), kv[0]))
     out, skryto = [], 0
     for vid, es in gr:
-        if len(es) <= POLNYH:                                             # немного — полными строками (как раньше); уже показанный, у которого вырос порог, — «E… 5→15 мин»
-            chasti = [f'[{eid(e["klyuch"])}] порог {e["porog_otpr"]}→{e["porog"]} мин' if e['otpravok'] and e['porog_otpr'] else stroka_ep(e, now) for e in es]
-        else:                                                             # много одного типа — «тип × N» с номерами первых
-            chasti = [f'{vid} × {len(es)}: ' + ', '.join(f'[{eid(e["klyuch"])}]' for e in es[:V_GRUPPE]) + (f' и ещё {len(es) - V_GRUPPE}' if len(es) > V_GRUPPE else '')]
+        if len(es) <= POLNYH:                                             # немного — полными строками (как раньше); уже показанный, у которого порог ВЫРОС, — «E… порог 5→15 мин»
+            chasti = [f'[{eid(e["klyuch"])}] порог {e["porog_otpr"]}→{e["porog"]} мин' if e['otpravok'] and e['porog_otpr'] and (e['porog'] or 0) > e['porog_otpr'] else stroka_ep(e, now) for e in es]
+        else:                                                             # много одного типа — «тип × N» с номерами первых; ❗ (55 мин простоя) не теряется: такие номера первыми и с ❗
+            es = sorted(es, key=lambda e: not voskl(e, now))
+            chasti = [f'{vid} × {len(es)}: ' + ', '.join(('❗' if voskl(e, now) else '') + f'[{eid(e["klyuch"])}]' for e in es[:V_GRUPPE]) + (f' и ещё {len(es) - V_GRUPPE}' if len(es) > V_GRUPPE else '')]
         if len(out) + len(chasti) <= MAX_GRUPP:
             out += chasti
         else:
