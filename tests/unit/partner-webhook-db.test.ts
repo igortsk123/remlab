@@ -351,34 +351,75 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     }
   });
 
-  it("У1: расчёт — той же транзакцией, что смена статуса: сбой расчёта откатывает и итог, и «попытки кончились»; повтор проходит", async () => {
+  it("У1: итог и расчёт видны разом — пока расчёт пишется, снаружи задание ещё «в работе»; возврат «попытки кончились» — тем же ходом", async () => {
+    const key = await partner("p-vis", 5);
+    const a = await post(key, "vis-done");
+    const b = await post(key, "vis-lost");
+    await pg.unsafe(`create or replace function papi_u1_slow() returns trigger language plpgsql as $$
+      begin if new.kind in ('charge', 'refund') then perform pg_sleep(0.8); end if; return new; end $$`);
+    await pg.unsafe("create trigger papi_u1_slow before insert on partner_limit_ledger for each row execute function papi_u1_slow()");
+    const look = async (id: string) => [(await pg`select status from trial_jobs where id = ${id}`)[0]!.status,
+      (await pg`select kind from partner_limit_ledger where job_id = ${id} order by id`).map((r) => r.kind)];
+    const wait = () => new Promise((r) => setTimeout(r, 300));
+    try {
+      const ja = await take(a);
+      const jb = await take(b);
+      const accepted = L.repo.acceptResult({ id: ja.id, attempt: ja.attempt, leaseToken: ja.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64));
+      await wait();
+      expect(await look(a)).toEqual(["running", ["reserve"]]);                               // «готово» без списания снаружи не видно
+      expect(await accepted).toBe("ok");
+      expect(await look(a)).toEqual(["done", ["reserve", "charge"]]);
+      await pg`update trial_jobs set lease_until = now() - interval '1 second', max_attempts = attempt where id = ${jb.id}`;
+      const lost = L.repo.exhaustExpired();
+      await wait();
+      expect(await look(b)).toEqual(["running", ["reserve"]]);
+      expect(await lost).toBe(1);
+      expect(await look(b)).toEqual(["failed", ["reserve", "refund"]]);                    // возврат сразу, не через минуту таймером
+    } finally {
+      await pg.unsafe("drop trigger if exists papi_u1_slow on partner_limit_ledger");
+      await pg.unsafe("drop function if exists papi_u1_slow()");
+    }
+  });
+
+  it("К1: сбой расчёта не держит очередь — итог, отказ и «попытки кончились» записаны, claim выдаёт задание /try; резерв догоняет таймер", async () => {
+    const prev = process.env.INTERNAL_API_TOKEN;
+    process.env.INTERNAL_API_TOKEN = "t-wh";
+    const call = async () => (await (await L.flush.POST(new Request("http://app/x", { method: "POST", headers: { "x-internal-token": "t-wh" } }))).json()) as Record<string, unknown>;
     const key = await partner("p-tx", 5);
     const a = await post(key, "tx-done");
     const b = await post(key, "tx-lost");
+    const c = await post(key, "tx-fail");
     await pg.unsafe(`create or replace function papi_u1_boom() returns trigger language plpgsql as $$
       begin if new.kind in ('charge', 'refund') then raise exception 'u1 boom'; end if; return new; end $$`);
     await pg.unsafe("create trigger papi_u1_boom before insert on partner_limit_ledger for each row execute function papi_u1_boom()");
     const st = async (id: string) => (await pg`select status from trial_jobs where id = ${id}`)[0]!.status;
+    const settled = async () => (await pg`select count(*)::int as n from partner_limit_ledger where kind in ('charge', 'refund')`)[0]!.n;
     try {
-      const c = await take(a);
-      const f = { id: c.id, attempt: c.attempt, leaseToken: c.leaseToken };
-      await expect(L.repo.acceptResult(f, JSON.stringify({ version: 1 }), "e".repeat(64))).rejects.toThrow();
-      expect(await st(a)).toBe("running");                                                   // итог не записан: воркер повторит
-      const d = await take(b);
-      await pg`update trial_jobs set lease_until = now() - interval '1 second', max_attempts = attempt where id = ${d.id}`;
-      await expect(L.repo.exhaustExpired()).rejects.toThrow();
-      expect(await st(b)).toBe("running");
-      expect((await pg`select count(*)::int as n from partner_limit_ledger where kind in ('charge', 'refund')`)[0]!.n).toBe(0);
+      const ja = await take(a);
+      expect(await L.repo.acceptResult({ id: ja.id, attempt: ja.attempt, leaseToken: ja.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+      const jb = await take(b);
+      await pg`update trial_jobs set lease_until = now() - interval '1 second', max_attempts = attempt where id = ${jb.id}`;
+      const jc = await take(c);                                                              // claim начинается с exhaustExpired — не падает
+      expect(await L.repo.failJob({ id: jc.id, attempt: jc.attempt, leaseToken: jc.leaseToken, code: "not_plan", retryable: false })).toBe("failed");
+      // люди /try: одно задание ждёт, у другого аренда истекла и попыток нет
+      await pg`insert into trial_jobs (id, input_path, input_mime, input_bytes) values ('k1-human-q', 'k1humanqueued000000000.png', 'image/png', 1)`;
+      await pg`insert into trial_jobs (id, input_path, input_mime, input_bytes, status, attempt, max_attempts, lease_token, lease_until)
+        values ('k1-human-r', 'k1humanrunning00000000.png', 'image/png', 1, 'running', 3, 3, 'tok-k1', now() - interval '1 second')`;
+      expect((await L.repo.claim("w-k1", "try"))?.id).toBe("k1-human-q");                 // задание людям выдано
+      expect([await st(a), await st(b), await st(c), await st("k1-human-r")]).toEqual(["done", "failed", "failed", "failed"]);
+      expect(await settled()).toBe(0);                                                       // расчёт откатился один, статусы — записаны
+      expect((await outbox()).filter((r) => r.job_id).length).toBe(0);
       await pg.unsafe("drop trigger papi_u1_boom on partner_limit_ledger");
-      expect(await L.repo.acceptResult(f, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
-      expect(await L.repo.exhaustExpired()).toBe(1);
-      expect([await st(a), await st(b)]).toEqual(["done", "failed"]);
+      const on = await call();
+      expect(on.partnerSettled).toBe(3);                                                     // таймер догнал все три резерва
       const kinds = async (id: string) => (await pg`select kind from partner_limit_ledger where job_id = ${id} order by id`).map((r) => r.kind);
-      expect([await kinds(a), await kinds(b)]).toEqual([["reserve", "charge"], ["reserve", "refund"]]);
-      expect((await outbox()).filter((r) => r.job_id).map((r) => r.type).sort()).toEqual(["plan.failed", "plan.ready"]);
+      expect([await kinds(a), await kinds(b), await kinds(c)]).toEqual([["reserve", "charge"], ["reserve", "refund"], ["reserve", "refund"]]);
+      expect((await outbox()).filter((r) => r.job_id).map((r) => r.type).sort()).toEqual(["plan.failed", "plan.failed", "plan.ready"]);
+      expect((await call()).partnerSettled).toBe(0);
     } finally {
       await pg.unsafe("drop trigger if exists papi_u1_boom on partner_limit_ledger");
       await pg.unsafe("drop function if exists papi_u1_boom()");
+      if (prev === undefined) delete process.env.INTERNAL_API_TOKEN; else process.env.INTERNAL_API_TOKEN = prev;
     }
   });
 });

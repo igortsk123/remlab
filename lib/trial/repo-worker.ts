@@ -9,7 +9,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { type TrialClaimedS1, type TrialFailIn, type TrialHeartbeatIn, type TrialKomnatyPravka } from "@/contracts/trial";
 import { db } from "@/lib/db";
 import { type Lane, laneFilter, laneOrder, lanePick } from "@/lib/partner-api/lane";
-import { settleIfOn } from "@/lib/partner-api/settle";
+import { settleIfOn, type SettleEx } from "@/lib/partner-api/settle";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { randomToken } from "@/lib/token";
 import { TRIAL_LEASE_SEC } from "@/lib/trial/config";
@@ -46,12 +46,12 @@ export async function touchWorkerSingle(id: string, instance: string, version?: 
   return r.length > 0;
 }
 
-type Ex = { execute: (q: SQL) => PromiseLike<unknown> };
+type Ex = SettleEx;
 const exRows = async <T>(ex: Ex, q: SQL): Promise<T[]> => (await ex.execute(q)) as unknown as T[];
 
-/** Смена статуса и расчёт генерации партнёра — ОДНОЙ транзакцией при включённом API (приёмка a1, У1): иначе статус уже сменился, а расчёт
- *  мог упасть или оборваться — резерв висел бы без возврата и без `plan.ready`. Сбой расчёта откатывает и смену статуса: задание остаётся
- *  прежним, воркер повторит итог / следующий claim — истёкшую аренду. Выключено — без транзакции, ровно как на origin/main. */
+/** Смена статуса и расчёт генерации партнёра — ОДНОЙ транзакцией при включённом API (приёмка a1, У1): обрыв между ними не оставит
+ *  резерв без возврата и без `plan.ready`. Сбой самого расчёта статус НЕ откатывает (точка сохранения в `settleIfOn`, приёмка a1 К1):
+ *  очередь /try идёт дальше, резерв догоняет `settleAll`. Выключено — без транзакции, ровно как на origin/main. */
 const settling = <T>(fn: (ex: Ex) => Promise<T>): Promise<T> => (partnerApiOn() ? db().transaction((tx) => fn(tx)) : fn(db()));
 
 /** Исчерпанные попытки с истёкшей арендой → failed/lease_lost (иначе висели бы «running» навсегда). */

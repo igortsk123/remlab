@@ -6,6 +6,7 @@
 // партнёра, отправляет таймер — `lib/partner-api/webhook.ts`). Одно сообщение на задание и тип (уникальный индекс), повтор — без дубля.
 
 import { sql, type SQL } from "drizzle-orm";
+import type { db } from "@/lib/db";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 
 /** `ids` — список номеров (`sql.join`) или подзапрос, дающий номера заданий. */
@@ -37,9 +38,23 @@ export const planEventsSql = (ids: SQL): SQL => sql`insert into partner_webhook_
   where l.job_id in (${ids}) and l.kind in ('charge', 'refund')
   on conflict do nothing`;
 
-/** То же, но только при включённом API (`switch.ts`). Выключено — запроса нет: смены статуса /try как на origin/main. */
-export async function settleIfOn(ex: { execute: (q: SQL) => PromiseLike<unknown> }, ids: SQL): Promise<void> {
-  if (!partnerApiOn()) return;
-  await ex.execute(settleSql(ids));
-  await ex.execute(planEventsSql(ids));
+/** База или открытая транзакция смены статуса: у обеих есть `transaction` (у транзакции — точка сохранения). */
+export type SettleEx = Pick<ReturnType<typeof db>, "execute" | "transaction">;
+
+/** То же, но только при включённом API (`switch.ts`). Выключено — запроса нет: смены статуса /try как на origin/main.
+ *  Внутри транзакции смены статуса — ТОЧКОЙ СОХРАНЕНИЯ (приёмка a1 К1): сбой расчёта откатывает только расчёт, статус записывается.
+ *  Иначе стойкий сбой расчёта ронял бы каждый `claim` (он начинается с `exhaustExpired`) — заданий не получали бы оба воркера, и люди /try,
+ *  а итог воркера не записывался бы никогда. Нерассчитанный резерв догоняет `settleAll` (таймер сигналов, раз в минуту). false — сбой. */
+export async function settleIfOn(ex: SettleEx, ids: SQL): Promise<boolean> {
+  if (!partnerApiOn()) return true;
+  try {
+    await ex.transaction(async (sp) => {
+      await sp.execute(settleSql(ids));
+      await sp.execute(planEventsSql(ids));
+    });
+    return true;
+  } catch (e) {
+    console.error(`[partner-api] расчёт генерации не записан, догонит таймер: ${e instanceof Error ? e.message : String(e)}`.slice(0, 500));
+    return false;
+  }
 }
