@@ -33,6 +33,16 @@ function StatusBadge({ status }: { status: PartnerStatus }) {
   );
 }
 
+/** Заявка партнёра на пополнение: видна в строке, пока админ не поднимет пакет. */
+function RequestBadge({ p }: { p: PartnerItem }) {
+  if (!p.request) return null;
+  return (
+    <Badge type="pill-color" size="sm" color="brand" className="whitespace-nowrap">
+      Заявка на {num(p.request.qty)}
+    </Badge>
+  );
+}
+
 function Left({ p }: { p: PartnerItem }) {
   const share = p.size > 0 ? Math.min(100, Math.round((p.remaining / p.size) * 100)) : 0;
   return (
@@ -180,7 +190,10 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Pr
               <Table.Body items={shown}>
                 {(p) => (
                   <Table.Row id={p.id}>
-                    <Table.Cell className="font-semibold text-primary"><span className="block max-w-48 truncate" title={p.name}>{p.name}</span></Table.Cell>
+                    <Table.Cell className="font-semibold text-primary">
+                      <span className="block max-w-48 truncate" title={p.name}>{p.name}</span>
+                      {p.request && <span className="mt-1 block"><RequestBadge p={p} /></span>}
+                    </Table.Cell>
                     <Table.Cell className="px-3 text-tertiary">{packLabel(p)}</Table.Cell>
                     <Table.Cell className="px-3 text-right tabular-nums text-tertiary">{num(p.size)}</Table.Cell>
                     <Table.Cell className="px-3"><Left p={p} /></Table.Cell>
@@ -212,6 +225,7 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Pr
               <div role="heading" aria-level={2} className="text-md font-semibold text-primary">{p.name}</div>
               <StatusBadge status={p.status} />
             </div>
+            {p.request && <div><RequestBadge p={p} /></div>}
             <Row k="Пакет" v={`${packLabel(p)} · ${num(p.size)}`} />
             <div className="flex items-center justify-between gap-3 text-sm">
               <span className="text-tertiary">Осталось</span>

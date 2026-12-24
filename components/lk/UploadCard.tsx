@@ -24,9 +24,9 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, children, place = "" }: { title: string; children: React.ReactNode; place?: string }) {
   return (
-    <section className="card flex flex-col gap-3">
+    <section className={`card flex flex-col gap-3 ${place}`}>
       <div role="heading" aria-level={2} className="text-md font-semibold text-primary">{title}</div>
       {children}
     </section>
@@ -192,9 +192,10 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
       )}
       {msg && <p role="status" className="note">{msg}</p>}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
-        <div className="flex flex-col gap-6">
-          <Section title="Ссылки">
+      {/* Карточки одного ряда — одной высоты (владелец, TG 5181): на ПК пять карточек стоят рядами по две, на телефоне — одним столбцом. */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="contents">
+          <Section title="Ссылки" place="lg:col-start-1 lg:row-start-1">
             {c.agentLink === "saved" && (
               <>
                 <LinkBox label="Ссылка агента (с ключом правки)" value={agentUrl ? bare(agentUrl) : agentMasked}>
@@ -225,7 +226,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
             )}
           </Section>
 
-          <Section title="Загрузка">
+          <Section title="Загрузка" place="lg:col-start-1 lg:row-start-2">
             <dl className="divide-y divide-secondary">
               <Row label="Дата и время">{fmtDateTime(c.createdAt)}</Row>
               <Row label="Партнёр">{c.partnerName ?? "Свободная проба"}</Row>
@@ -237,7 +238,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
             </dl>
           </Section>
 
-          <Section title="Подтверждение">
+          <Section title="Подтверждение" place="lg:col-start-1 lg:row-start-3">
             <dl className="divide-y divide-secondary">
               <Row label="Активирована">{c.activation === "yes" ? "Да" : c.activation === "open" ? "Не требуется" : "Нет"}</Row>
               <Row label="Когда">{c.activation === "yes" && c.confirmAt ? fmtDateTime(c.confirmAt) : "—"}</Row>
@@ -247,8 +248,8 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
           </Section>
         </div>
 
-        <div className="flex flex-col gap-6">
-          <Section title="Путь задания">
+        <div className="contents">
+          <Section title="Путь задания" place="lg:col-start-2 lg:row-start-1">
             <ol className="flex flex-col gap-3">
               {c.steps.map((s) => (
                 <li key={s.label} className="flex items-center gap-3 text-sm text-primary">
@@ -259,7 +260,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
             </ol>
           </Section>
 
-          <Section title="Журнал просмотров">
+          <Section title="Журнал просмотров" place="lg:col-start-2 lg:row-start-2">
             <p className="text-sm text-tertiary">Кто и когда смотрел ссылки и ключи этой загрузки.</p>
             {c.views.length === 0 ? (
               <p className="text-sm text-tertiary">Записей пока нет.</p>

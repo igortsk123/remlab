@@ -55,6 +55,7 @@ describe.skipIf(!URL)("админка: партнёры (real postgres)", () => 
   }, TRIAL_DB_LOCK_WAIT_MS);
 
   const clean = async () => {
+    await pg`delete from partner_topup_requests where partner_id like ${P + "%"}`;
     await pg`delete from partner_webhook_outbox where partner_id like ${P + "%"}`;
     await pg`delete from partner_limit_ledger where partner_id like ${P + "%"}`;
     await pg`delete from partners where id like ${P + "%"}`;
@@ -104,5 +105,17 @@ describe.skipIf(!URL)("админка: партнёры (real postgres)", () => 
     expect(sent[0]).toContain("исчерпан");
     const st = await pg`select type, mail_status from partner_webhook_outbox where partner_id = ${P + "m"} order by type`;
     expect(Object.fromEntries(st.map((x) => [x.type, x.mail_status]))).toEqual({ "limit.exhausted": "sent", "limit.low": "off" });
+  });
+
+  it("заявка партнёра на пополнение видна в списке, пока открыта; закрытая не показывается", async () => {
+    await partner("q", { size: 10 });
+    await partner("n", { size: 10 });
+    await pg`insert into partner_topup_requests (partner_id, qty, unit_rub, sum_rub) values (${P + "q"}, 250, 120, 30000)`;
+    await pg`insert into partner_topup_requests (partner_id, qty, unit_rub, sum_rub, status, closed_at) values (${P + "n"}, 100, 130, 13000, 'done', now())`;
+    const j = (await (await ask(owner())).json()) as { partners: { id: string; request: { qty: number; sum: number; at: string } | null }[] };
+    const by = new Map(j.partners.map((x) => [x.id, x]));
+    expect(by.get(P + "q")!.request).toMatchObject({ qty: 250, sum: 30000 });
+    expect(by.get(P + "q")!.request!.at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(by.get(P + "n")!.request).toBeNull();
   });
 });

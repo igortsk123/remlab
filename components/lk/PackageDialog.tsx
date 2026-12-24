@@ -125,6 +125,17 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
         </p>
       )}
 
+      {edit?.request && (
+        <div className="flex flex-col gap-2 rounded-lg border border-brand bg-brand-primary px-4 py-3 text-sm">
+          <p className="text-primary">
+            <b className="font-semibold">Заявка партнёра:</b> {num(edit.request.qty)} × {num(Math.round(edit.request.sum / edit.request.qty))}&nbsp;₽ = {num(edit.request.sum)}&nbsp;₽
+          </p>
+          <Button type="button" size="sm" color="secondary" className="w-full sm:w-auto sm:self-start" onPress={() => setSizeText(String(issued + edit.request!.qty))}>
+            Поставить {num(issued + edit.request.qty)}
+          </Button>
+        </div>
+      )}
+
       {!edit && (
         <>
           <Input label="Название партнёра" placeholder="Например, Студия «Лофт»" hint={nameProblem ?? "Так партнёр будет называться в списке"} isInvalid={nameProblem !== null} value={name} onChange={setName} isRequired hideRequiredIndicator autoFocus />
