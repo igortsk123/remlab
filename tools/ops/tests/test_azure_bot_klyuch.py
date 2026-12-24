@@ -14,6 +14,7 @@ import pytest
 KORNI = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 sys.path.insert(0, os.path.join(KORNI, 'tools', 'azure', 'bot'))
 import klyuch_bot as B  # noqa: E402
+import chto_zapushcheno as CZ  # noqa: E402
 import remlab_guard as RG  # noqa: E402 — бот кладёт рядом путь к сторожу (tools/azure/storozh)
 
 T0 = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
@@ -74,9 +75,10 @@ class Mir:
                       # Codex r4: группы подписки, роль через группу Entra на любой области, сбои чтения (401/403/429/5xx)
                       gruppy_podpiski=['RemLab', 'Drugaya'], cherez_gruppu_na=G, cherez_gruppu_rol=B.UAA,
                       sboj_spiska_posle_snyatiya=0, sboj_kod=429, sboj_s='snyatie', sboj_opredeleniya=0, padenie_na=None,
-                      resursy=[f'{G}/providers/Microsoft.Compute/virtualMachines/vm0'])
+                      resursy=[f'{G}/providers/Microsoft.Compute/virtualMachines/vm0'], cost_otvet=None)
         self.p.update(prava)
         self.vyzovy = []
+        self.cost_zaprosy = []   # тела запросов Cost Management (только если задан cost_otvet)
         self.statusy = []        # (method, url, код ответа)
         self.kto_vyzov = []      # (method, url, oid токена) — кто звал
         self.tg = []
@@ -309,6 +311,9 @@ class Mir:
                     return 403, {'error': {'code': 'AuthorizationFailed'}}
                 return 200, {'name': 'RemLab'}
             if put.endswith('/Microsoft.CostManagement/query'):
+                if self.p['cost_otvet'] is not None:
+                    self.cost_zaprosy.append(json.loads(b) if b else {})
+                    return self.p['cost_otvet']
                 return 200, {'properties': {'rows': [[0.0, 'USD']]}}
         raise AssertionError('неожиданный вызов: ' + method + ' ' + url)
 
@@ -386,7 +391,7 @@ def cb(data, ot=B.VLADELEC, chat=None, tip='private', n=1):
                                                 'message': {'message_id': 100, 'chat': {'id': chat or ot, 'type': tip}}}}
 
 
-GLAVNYE_KNOPKI = ['klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'proverka', 'stop', 'help']   # главное меню под сообщением
+GLAVNYE_KNOPKI = ['klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'servisy', 'porogi', 'proverka', 'stop', 'help']   # главное меню под сообщением
 KNOPKI_POROGOV_DANNYE = ['pg:' + k for k in B.KNOPKI_POROGOV] + ['menu']   # экран порогов: кнопки порогов и «Меню»
 
 
@@ -406,7 +411,7 @@ def test_start_pokazyvaet_knopki_i_menyu_komand(tmp_path):
     assert [m for m, _ in mir.tg][:2] == ['setMyCommands', 'setChatMenuButton']
     cmd = mir.tg[0][1]
     assert cmd['scope'] == {'type': 'chat', 'chat_id': B.VLADELEC}
-    assert [c['command'] for c in cmd['commands']] == ['start', 'klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'proverka',
+    assert [c['command'] for c in cmd['commands']] == ['start', 'klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'servisy', 'proverka',
                                                        'stop', 'help', 'cancel']
     assert knopki_dannye(mir) == GLAVNYE_KNOPKI
     tekst = otvety(mir)[0]
@@ -3491,3 +3496,183 @@ def test_kontroller_i_storozh_chitayut_odin_fajl_i_otpechatok_sovpadaet(tmp_path
         assert '--porogi /etc/remlab-guard.d/porogi.json' in t, yunit
     assert 'ln -sfn /etc/remlab-guard-porogi/porogi.json /etc/remlab-guard.d/porogi.json' in open(
         os.path.join(KORNI, 'infra', 'azure-guard', 'sudo-ustanovka.md'), encoding='utf-8').read()
+
+
+# ── «☁️ Сервисы» (владелец TG 5267): расход по сервисам плана azure-01 § 2 — только из Cost Management и файла порогов ─────────────────────────
+COST_KOLONKI = [{'name': n} for n in ('Cost', 'UsageDate', 'ServiceName', 'Meter', 'Currency')]
+
+
+def cost_otvet(*stroki, nextlink=False):
+    """Ответ Cost Management: строки (цена, ГГГГММДД, сервис, счётчик)."""
+    svojstva = {'columns': COST_KOLONKI, 'rows': [[c, int(d), s, m, 'USD'] for c, d, s, m in stroki]}
+    if nextlink:
+        svojstva['nextLink'] = 'https://management.azure.com/next'
+    return 200, {'properties': svojstva}
+
+
+STROKI_COST = [(100.0, '20261201', 'Virtual Machines', 'NC24ads A100 v4 Spot'), (50.0, '20261222', 'Virtual Machines', 'NC24ads A100 v4 Spot'),
+               (8.0, '20261223', 'Virtual Machines', 'NV18ads A10 v5 Spot'), (3.0, '20261222', 'Virtual Machines', 'D8as v5 Spot'),
+               (12.0, '20261215', 'Azure OpenAI', 'gpt-6-luna Input Tokens'), (0.8, '20261222', 'Storage', 'Hot LRS Data Stored'),
+               (0.2, '20261222', 'Storage', 'Cool LRS Data Stored'), (1.0, '20261222', 'Storage', 'P10 LRS Disk'),
+               (4.0, '20261223', 'Bandwidth', 'Standard Data Transfer Out')]
+
+
+def bot_servisy(tmp_path, mir):
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    kluch_u_storozha(tmp_path / 'etc-guard' / 'guard.env')
+    return b, pf
+
+
+@pytest.mark.parametrize('sluzhba, schetchik, n', [
+    ('Virtual Machines', 'NC24ads A100 v4 Spot', 1), ('Virtual Machines', 'NV18ads A10 v5', 1), ('Virtual Machines', 'D8as v5 Spot', 2),
+    ('Virtual Machines', 'B2s', 0), ('Virtual Machines', '', 0), ('Azure OpenAI', 'gpt Input', 3), ('Foundry Models', 'x', 3),
+    ('Cognitive Services', 'Azure OpenAI tokens', 3), ('Cognitive Services', 'Read Pages', 0), ('Azure Document Intelligence', 'Read', 4),
+    ('Cognitive Services', 'Document Intelligence Read', 4), ('Storage', 'Hot LRS Data Stored', 5), ('Storage', 'LRS Write Operations', 5),
+    ('Storage', 'Cool LRS Data Stored', 6), ('Storage', 'Archive LRS Data Stored', 6), ('Storage', 'P10 LRS Disk', 0), ('Storage', 'Standard SSD Snapshots', 0),
+    ('Container Registry', 'Standard Registry Unit', 7), ('Service Bus', 'Standard Base Unit', 8), ('Azure Monitor', 'Data Ingestion', 9),
+    ('Log Analytics', 'x', 9), ('Key Vault', 'Operations', 10), ('Functions', 'Execution Time', 11), ('Azure Database for PostgreSQL', 'B2s', 12),
+    ('Azure Container Apps', 'vCPU Duration', 13), ('Bandwidth', 'Data Transfer Out', 0), (None, None, 0)])
+def test_servisy_nomer_servisa(sluzhba, schetchik, n):
+    assert CZ.nomer_servisa(sluzhba, schetchik) == n
+
+
+def test_servisy_tablica_plana_chetyrnadcat_strok_potolki_est_v_porogah():
+    assert [s[0] for s in CZ.SERVISY] == list(range(1, 14)) + [0]
+    assert {s[4] for s in CZ.SERVISY} <= set(PG.PO_UMOLCHANIYU['potolki'])                       # каждому сервису — потолок из файла порогов
+
+
+def test_servisy_spisok_mesyac_potolok_i_net_dannyh_ne_nol(tmp_path):
+    mir = Mir(cost_otvet=cost_otvet(*STROKI_COST))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    o = otvety(mir)[-1]
+    assert '1. GPU-машины: 158 долл.; потолок 750 долл., использовано 21 %' in o      # A100 100+50, A10 7,5
+    assert '2. CPU-машины: 3 долл.; потолок 80 долл., использовано 4 %' in o
+    assert '3. Azure OpenAI: 12 долл.; потолок 450 долл., использовано 3 %' in o
+    assert '5. Blob Hot: 0.8 долл.' in o and '6. Blob Cool/Archive: 0.2 долл.' in o
+    for n, imya in ((4, 'Чтение листов'), (7, 'Реестр образов'), (8, 'Очередь'), (9, 'Мониторинг'), (10, 'Сейф ключей'), (11, 'Functions'),
+                    (12, 'PostgreSQL'), (13, 'Раннеры CI')):
+        assert f'{n}. {imya}: нет данных; потолок ' in o, imya                                   # нет строк в Azure — «нет данных», не 0
+    assert '—. Прочее: 5 долл.; потолок 125 долл., использовано 4 %' in o                      # диск 1 + трафик 4
+    assert 'Всего за месяц: 179 долл. из 2000' in o and 'Данные Azure на 23.12 12:00' in o
+    assert knopki_dannye(mir) == ['sv:' + str(n) for n in list(range(1, 14)) + [0]] + ['menu']
+
+
+def test_servisy_ekran_odnogo_segodnya_vchera_mesyac_potolok_i_zapasnoj_put(tmp_path):
+    mir = Mir(cost_otvet=cost_otvet(*STROKI_COST))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(cb('sv:1'))
+    o = otvety(mir)[-1]
+    assert o.startswith('☁️ 1. GPU-машины Spot (A100, A10)') and '• сегодня (неполный день): 8 долл.' in o
+    assert '• вчера: 50 долл.' in o and '• с начала месяца: 158 долл.' in o
+    assert 'Потолок на месяц: потолок 750 долл., использовано 21 %' in o and 'из них A100 600, A10 150 долл.' in o
+    assert 'Если кредит кончится: Salad как сегодня' in o
+    b.obrabotat(cb('sv:3', n=2))
+    assert 'Потолок GPT на сутки: 20 долл.' in otvety(mir)[-1]
+    b.obrabotat(cb('sv:4', n=3))
+    o = otvety(mir)[-1]
+    assert '• нет данных — Azure не прислал ни одной строки расхода по этому сервису' in o and 'сегодня' not in o
+    b.obrabotat(cb('sv:0', n=4))
+    o = otvety(mir)[-1]
+    assert 'Bandwidth — 4 долл.' in o and 'Storage — 1 долл.' in o
+
+
+def test_servisy_est_v_mesyace_no_net_strok_segodnya_pokazyvaem_nol(tmp_path):
+    """Сервис есть в данных месяца, но сегодня/вчера строк нет → сегодня/вчера показываются как 0 долл. (Azure по нему считал, строк в эти дни нет)."""
+    mir = Mir(cost_otvet=cost_otvet((12.0, '20261215', 'Azure OpenAI', 'gpt')))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(cb('sv:3'))
+    o = otvety(mir)[-1]
+    assert '• с начала месяца: 12 долл.' in o and '• сегодня (неполный день): 0 долл.' in o
+
+
+def test_servisy_rashody_ne_chitayutsya_vse_net_dannyh_ne_nol(tmp_path):
+    mir = Mir(cost_otvet=(403, {'error': {'code': 'AuthorizationFailed'}}))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    o = otvety(mir)[-1]
+    assert '❗ Нет данных: расходы не читаются (код 403)' in o and 'своих не придумываю' in o
+    assert o.count('нет данных; потолок') == 14 and 'Всего за месяц' not in o
+    b.obrabotat(cb('sv:1', n=2))
+    o = otvety(mir)[-1]
+    assert '❗ Расход: нет данных — расходы не читаются (код 403)' in o and 'Потолок на месяц: потолок 750 долл.' in o and 'использовано' not in o
+    assert b._sv_kesh is None                                                                  # ошибку не кэшируем
+
+
+def test_servisy_net_klyucha_i_net_fajla_porogov(tmp_path):
+    mir = Mir(cost_otvet=cost_otvet(*STROKI_COST))
+    b, kf = bot(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    o = otvety(mir)[-1]
+    assert 'Нет данных: ключа у сторожа нет' in o and [u for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []
+    kluch_u_storozha(kf)                                                                       # ключ есть, файла порогов нет
+    b.obrabotat(upd('/servisy', mid=8))
+    o = otvety(mir)[-1]
+    assert '1. GPU-машины: 158 долл.; потолок не прочитан (нет файла порогов)' in o
+
+
+def test_servisy_tolko_chtenie_odin_zapros_kesh_10_minut_sekret_ne_pechataetsya(tmp_path):
+    mir = Mir(cost_otvet=cost_otvet(*STROKI_COST))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    b.obrabotat(cb('sv:1', n=2))
+    b.obrabotat(cb('sv:2', n=3))
+    assert len(mir.cost_zaprosy) == 1                                                          # три экрана — один запрос в Azure
+    b.sejchas = lambda: T0 + timedelta(seconds=601)
+    b.obrabotat(cb('sv:2', n=4))
+    assert len(mir.cost_zaprosy) == 2
+    assert zapisi(mir) == [] and vse_zapisi(mir) == [] and NOVYJ not in vse_baity(mir, tmp_path)
+    assert all(m == 'GET' or u.split('?')[0].endswith('Microsoft.CostManagement/query') for m, u, _ in mir.vyzovy if u.startswith(B.ARM))
+
+
+def test_servisy_zapros_cost_gruppirovka_i_period(tmp_path):
+    mir = Mir(cost_otvet=cost_otvet(*STROKI_COST))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    z = mir.cost_zaprosy[0]
+    assert z['type'] == 'ActualCost' and z['timeframe'] == 'Custom' and z['dataset']['granularity'] == 'Daily'
+    assert [g['name'] for g in z['dataset']['grouping']] == ['ServiceName', 'Meter']
+    assert z['timePeriod'] == {'from': '2026-12-01T00:00:00Z', 'to': '2026-12-23T23:59:59Z'}
+
+
+def test_servisy_pervoe_chislo_vchera_iz_proshlogo_mesyaca_ne_idet_v_mesyac(tmp_path):
+    mir = Mir(cost_otvet=cost_otvet((30.0, '20261130', 'Azure OpenAI', 'gpt'), (2.0, '20261201', 'Azure OpenAI', 'gpt')))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.sejchas = lambda: datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    b.obrabotat(cb('sv:3'))
+    o = otvety(mir)[-1]
+    assert mir.cost_zaprosy[0]['timePeriod']['from'] == '2026-11-30T00:00:00Z'
+    assert '• сегодня (неполный день): 2 долл.' in o and '• вчера: 30 долл.' in o and '• с начала месяца: 2 долл.' in o
+
+
+def test_servisy_nepolnye_dannye_i_neizvestnyj_servis_v_prochem(tmp_path):
+    mir = Mir(cost_otvet=cost_otvet((9.0, '20261222', 'Strannyj Servis', 'x'), nextlink=True))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    o = otvety(mir)[-1]
+    assert 'Прочее: 9 долл.' in o and 'Всего за месяц: 9 долл. из 2000 (данные неполные' in o
+    b.obrabotat(cb('sv:0', n=2))
+    assert 'Strannyj Servis — 9 долл.' in otvety(mir)[-1]
+
+
+def test_servisy_chuzhoj_chat_i_chuzhoj_nomer(tmp_path):
+    mir = Mir(cost_otvet=cost_otvet(*STROKI_COST))
+    b, _ = bot_servisy(tmp_path, mir)
+    n = len(otvety(mir))
+    b.obrabotat(upd('/servisy', ot=5))
+    b.obrabotat(cb('sv:1', ot=5, n=2))
+    assert len(otvety(mir)) == n and mir.cost_zaprosy == []                                     # чужим — тишина, в Azure не ходили
+    b.obrabotat(cb('sv:99', n=3))
+    b.obrabotat(cb('sv:x', n=4))
+    assert mir.cost_zaprosy == []                                                              # такого сервиса нет — в Azure не ходим
+
+
+def test_servisy_knopka_v_menyu_i_spravke(tmp_path):
+    mir = Mir(cost_otvet=cost_otvet(*STROKI_COST))
+    b, _ = bot_servisy(tmp_path, mir)
+    b.menyu()
+    assert any(c['command'] == 'servisy' for d in [dd for mm, dd in mir.tg if mm == 'setMyCommands'][-1:] for c in d['commands'])
+    b.obrabotat(upd('☁️ Сервисы'))
+    assert otvety(mir)[-1].startswith('☁️ Сервисы Azure')
+    b.obrabotat(upd('/help', mid=8))
+    assert '«☁️ Сервисы»' in otvety(mir)[-1]

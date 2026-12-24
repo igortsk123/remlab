@@ -102,7 +102,9 @@ KNOPKA_STORAZH = '🛡 Сторож'
 KNOPKA_TREVOGI = '🚨 Тревоги'
 KNOPKA_POROGI = '⚙️ Пороги'
 KNOPKA_PROVERKA = '🔍 Проверить ключ'
-KOMANDY = ('/start', '/menu', '/klyuch', KNOPKA, KNOPKA_STARAYA, '/zapushcheno', KNOPKA_ZAPUSHCHENO, '/status', KNOPKA_STATUS,
+KNOPKA_SERVISY = '☁️ Сервисы'
+SERVISY_KESH_S = 600  # расход по сервисам — не чаще раза в 10 минут: Cost Management ограничивает частоту, а данные и так опаздывают
+KOMANDY = ('/servisy', KNOPKA_SERVISY,'/start', '/menu', '/klyuch', KNOPKA, KNOPKA_STARAYA, '/zapushcheno', KNOPKA_ZAPUSHCHENO, '/status', KNOPKA_STATUS,
            '/stop', KNOPKA_STOP, '/help', KNOPKA_POMOSHCH, '/cancel', '/storozh', KNOPKA_STORAZH, '/trevogi', KNOPKA_TREVOGI,
            '/porogi', KNOPKA_POROGI, '/proverka', KNOPKA_PROVERKA)
 # журнал тревог сторожа (построчный JSON {ts, rezhim, stroka}): после установки боевого кода — /var/log/remlab-guard (755/644), в пробе — папка состояния
@@ -1151,6 +1153,7 @@ class Bot:
         self.gruppy = gruppy or GRUPPY
         self.sejchas = sejchas or (lambda: datetime.now(timezone.utc))
         self._sekrety: list[str] = [token]
+        self._sv_kesh: tuple | None = None  # (время, расход по сервисам) — «☁️ Сервисы»
         self._state: dict | None = None      # состояние опроса (offset + v_rabote) и как его сохранить — журнал стадии (Codex r4 №3)
         self._sohranit = None
         self._gotovo = True                  # приём ключа закончен так, что стадию можно стереть (удалено или владелец знает)
@@ -1212,6 +1215,7 @@ class Bot:
                    {'command': 'klyuch', 'description': KNOPKA}, {'command': 'status', 'description': KNOPKA_STATUS},
                    {'command': 'storozh', 'description': KNOPKA_STORAZH}, {'command': 'zapushcheno', 'description': KNOPKA_ZAPUSHCHENO},
                    {'command': 'trevogi', 'description': KNOPKA_TREVOGI}, {'command': 'porogi', 'description': KNOPKA_POROGI},
+                   {'command': 'servisy', 'description': KNOPKA_SERVISY},
                    {'command': 'proverka', 'description': KNOPKA_PROVERKA}, {'command': 'stop', 'description': KNOPKA_STOP},
                    {'command': 'help', 'description': KNOPKA_POMOSHCH}, {'command': 'cancel', 'description': 'Отменить ввод данных'}]
         self.tg('setMyCommands', commands=komandy, scope={'type': 'chat', 'chat_id': VLADELEC})
@@ -1223,7 +1227,8 @@ class Bot:
         return {'inline_keyboard': [[{'text': KNOPKA, 'callback_data': 'klyuch'}],
                                     [{'text': KNOPKA_STATUS, 'callback_data': 'status'}, {'text': KNOPKA_STORAZH, 'callback_data': 'storozh'}],
                                     [{'text': KNOPKA_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}, {'text': KNOPKA_TREVOGI, 'callback_data': 'trevogi'}],
-                                    [{'text': KNOPKA_POROGI, 'callback_data': 'porogi'}, {'text': KNOPKA_PROVERKA, 'callback_data': 'proverka'}],
+                                    [{'text': KNOPKA_SERVISY, 'callback_data': 'servisy'}, {'text': KNOPKA_POROGI, 'callback_data': 'porogi'}],
+                                    [{'text': KNOPKA_PROVERKA, 'callback_data': 'proverka'}],
                                     [{'text': KNOPKA_STOP, 'callback_data': 'stop'}, {'text': KNOPKA_POMOSHCH, 'callback_data': 'help'}]]}
 
     @staticmethod
@@ -1388,6 +1393,7 @@ class Bot:
                 f'• «{KNOPKA_STATUS}» — есть ли ключ у сторожа, что считает сторож, деньги за день и месяц, потолок.\n'
                 f'• «{KNOPKA_STORAZH}» — жив ли сторож, в каком он режиме, читает ли Azure и если нет — почему.\n'
                 f'• «{KNOPKA_ZAPUSHCHENO}» — что сейчас запущено в Azure и сколько стоит.\n'
+                f'• «{KNOPKA_SERVISY}» — выберите один из сервисов плана (машины GPU и CPU, GPT, хранилище и др.): сколько он стоит сегодня, вчера и за месяц и какой у него потолок. Нет данных от Azure — так и написано, не ноль.\n'
                 f'• «{KNOPKA_TREVOGI}» — последние тревоги сторожа (новые приходят сюда сами).\n'
                 f'• «{KNOPKA_POROGI}» — на каких числах сторож гасит машины и снимает право. Здесь же меняются: нажмите порог, пришлите число, затем «✅ Подтвердить» (2 минуты, один раз); или /set имя число.\n'
                 f'• «{KNOPKA_PROVERKA}» — прямо сейчас войти ключом сторожа и прочитать группу и расходы; ничего не меняет. Нужна, если права отозвали.\n'
@@ -1438,6 +1444,9 @@ class Bot:
             return
         if t in ('/porogi', KNOPKA_POROGI):
             self.pokazat_porogi()
+            return
+        if t in ('/servisy', KNOPKA_SERVISY):
+            self.pokazat_servisy()
             return
         for komanda, knopka, ekran in (('/storozh', KNOPKA_STORAZH, self.storozh), ('/trevogi', KNOPKA_TREVOGI, self.ekran_trevog),
                                        ('/proverka', KNOPKA_PROVERKA, self.proverka)):
@@ -1490,6 +1499,10 @@ class Bot:
             self.otvet(self.zapushcheno(), reply_markup=self.knopki())
         elif d == 'porogi':
             self.pokazat_porogi()
+        elif d == 'servisy':
+            self.pokazat_servisy()
+        elif d.startswith('sv:') and d[3:].isdigit() and int(d[3:]) in CZ.PO_NOMERU:
+            self.pokazat_servisy(int(d[3:]))
         elif d.startswith('pg:') and d[3:] in PODPISI_POROGOV:
             self.vybrat_porog(d[3:])
         elif d.startswith('pg_da:'):
@@ -1900,6 +1913,112 @@ class Bot:
             ryady.append([{'text': '✖ Отменить ждущую смену', 'callback_data': 'pg_stop:' + z['id']}])
         ryady.append([{'text': '◀ Меню', 'callback_data': 'menu'}])
         return {'inline_keyboard': ryady}
+
+    # ── «☁️ Сервисы» (владелец TG 5267): один из сервисов плана azure-01 § 2 → расход и потолок. Числа — только из Cost Management и файла порогов ──
+    def _dannye_servisov(self) -> tuple[dict | None, str]:
+        """Расход по сервисам из Cost Management ключом сторожа (только чтение); кэш 10 минут — Azure ограничивает частоту. Нет данных — (None, причина)."""
+        kesh, t = getattr(self, '_sv_kesh', None), self.sejchas().timestamp()
+        if kesh and 0 <= t - kesh[0] < SERVISY_KESH_S:
+            return kesh[1], ''
+        uz = uzkij_iz_fajla(self.klyuch_file)
+        if not uz:
+            return None, f'ключа у сторожа нет (нажмите «{KNOPKA}»)'
+        self._sekrety.append(uz['secret'])
+        az = Azure(uz['tenant'], uz['client'], uz['secret'], self.net, self.spat)
+        oblast = f'/subscriptions/{uz["sub"]}' if uz['cost'] == 'subscription' else f'/subscriptions/{uz["sub"]}/resourceGroups/{self.gruppy[0]}'
+        try:
+            d = CZ.rashody_po_servisam(az, oblast, self.sejchas())
+        except Otkaz as e:
+            return None, skryt('Azure не пустил ключ: ' + str(e), self._sekrety)
+        except OSError:
+            return None, 'нет связи с Azure (сеть)'
+        except Exception as e:  # noqa: BLE001
+            self._zhurnal('sboj', kod=type(e).__name__, shag='servisy')
+            return None, 'сбой при чтении расходов'
+        finally:
+            self._zabyt(uz['secret'])
+            uz = az = None
+        if not d['ok']:
+            return None, d['oshibka']
+        self._sv_kesh = (t, d)
+        return d, ''
+
+    @staticmethod
+    def _dollary(x: float | None) -> str:
+        return 'нет данных' if x is None else CZ.dolly(x) + ' долл.'
+
+    def _potolok_servisa(self, n: int) -> float | None:
+        p, _ = self._tekushchie_porogi()
+        return (p or {}).get('potolki', {}).get(CZ.PO_NOMERU[n][4])
+
+    def _stroka_potolka(self, mesyac: float | None, potolok: float | None) -> str:
+        if potolok is None:
+            return 'потолок не прочитан (нет файла порогов)'
+        if mesyac is None:
+            return f'потолок {CZ.dolly(potolok)} долл.'
+        dolya = mesyac / potolok * 100 if potolok else 0
+        return f'потолок {CZ.dolly(potolok)} долл., использовано {dolya:.0f} %' + (' ⚠️ выше потолка' if mesyac > potolok else '')
+
+    def servisy(self) -> str:
+        d, pr = self._dannye_servisov()
+        out = ['☁️ Сервисы Azure — расход с начала месяца и потолок']
+        if d:
+            out.append(f'Данные Azure на {self._vr(d["na"])} (Лондон). Azure показывает с задержкой до суток. Строки разнесены по названиям счётчиков Azure — это приблизительно.')
+        else:
+            out.append(f'❗ Нет данных: {pr}. Числа беру только из расходов Azure (Cost Management) и файла порогов, своих не придумываю.')
+        for n, kratko, *_ in CZ.SERVISY:
+            a = (d or {}).get('servisy', {}).get(n)
+            out.append(f'{n or "—"}. {kratko}: ' + (self._dollary(a['mesyac'] if a else None)) + '; ' + self._stroka_potolka(a['mesyac'] if a else None, self._potolok_servisa(n)))
+        p, _ = self._tekushchie_porogi()
+        if d:
+            out.append(f'Всего за месяц: {CZ.dolly(d["itogo"])} долл.' + (f' из {CZ.dolly(p["mesyac"])}' if p else '') + (' (данные неполные — Azure отдал не всё)' if d.get('nepolno') else ''))
+        out.append('Нажмите сервис — расход сегодня, вчера и за месяц, зачем он и что взамен.')
+        return '\n'.join(out)
+
+    def servis(self, n: int) -> str:
+        _, kratko, nazv, zachem, _kl, vzamen = CZ.PO_NOMERU[n]
+        d, pr = self._dannye_servisov()
+        out = [f'☁️ {n}. {nazv}' if n else f'☁️ {nazv}', f'Зачем: {zachem}.']
+        if not d:
+            out.append(f'❗ Расход: нет данных — {pr}.')
+            a = None
+        else:
+            a = d['servisy'].get(n)
+            out.append(f'Расход (данные Azure на {self._vr(d["na"])}, Лондон):')
+            if a is None:
+                out.append('• нет данных — Azure не прислал ни одной строки расхода по этому сервису')
+            else:
+                out += [f'• сегодня (неполный день): {self._dollary(a["segodnya"])}', f'• вчера: {self._dollary(a["vchera"])}',
+                        f'• с начала месяца: {self._dollary(a["mesyac"])}']
+        out.append('Потолок на месяц: ' + self._stroka_potolka(a['mesyac'] if a else None, self._potolok_servisa(n)))
+        p, _ = self._tekushchie_porogi()
+        if p and n == 1:
+            out.append(f'  из них A100 {CZ.dolly(p["potolki"]["gpu_a100"])}, A10 {CZ.dolly(p["potolki"]["gpu_a10"])} долл.')
+        if p and n == 3:
+            out.append(f'Потолок GPT на сутки: {CZ.dolly(p["gpt_sutki"])} долл.')
+        if n in (2, 13):
+            out.append('Раннеры на VM Spot Azure считает вместе с CPU-машинами — отдельно их не видно.')
+        if n == 0 and d:
+            drugie = sorted(d['drugie'].items(), key=lambda kv: -kv[1])[:6]
+            out.append('В «прочем» за месяц: ' + ('; '.join(f'{k} — {CZ.dolly(v)} долл.' for k, v in drugie) if drugie else 'нет данных'))
+        out.append(f'Если кредит кончится: {vzamen}.')
+        return '\n'.join(out)
+
+    @staticmethod
+    def servisy_knopki() -> dict:
+        ryady, ryad = [], []
+        for n, kratko, *_ in CZ.SERVISY:
+            ryad.append({'text': f'{n}. {kratko}' if n else kratko, 'callback_data': f'sv:{n}'})
+            if len(ryad) == 2:
+                ryady.append(ryad)
+                ryad = []
+        if ryad:
+            ryady.append(ryad)
+        ryady.append([{'text': '◀ Меню', 'callback_data': 'menu'}])
+        return {'inline_keyboard': ryady}
+
+    def pokazat_servisy(self, n: int | None = None) -> None:
+        self.otvet(self.servisy() if n is None else self.servis(n), reply_markup=self.servisy_knopki())
 
     def pokazat_porogi(self) -> None:
         self.otvet(self.porogi(), reply_markup=self.porogi_knopki())

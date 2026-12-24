@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import re
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
@@ -286,3 +287,95 @@ def chto_zapushcheno(az, sub: str, vidit: str, oblast_rashodov: str, sejchas: da
     rs = resursy(az, sub)
     dop = dochitat(az, rs, sub, sejchas)
     return otchet(rs, dop, rashody(az, oblast_rashodov, sejchas), sejchas, vidit)
+
+
+# ── «Сервисы» (владелец TG 5267): расход по каждому из сервисов плана azure-01 § 2 ────────────────────────────────────────────────────────
+# (№, коротко, название, зачем, ключ потолка в файле порогов potolki, что взамен, когда кредит кончится). № 0 — «прочее»: диски, трафик, сеть и всё, что не узнали.
+SERVISY = (
+    (1, 'GPU-машины', 'GPU-машины Spot (A100, A10)', 'форма и покраска мешей, что Salad не берёт', 'gpu',
+     'Salad как сегодня; тяжёлое — Clore по слову владельца'),
+    (2, 'CPU-машины', 'CPU-машины Spot (D8as)', 'пакеты, что душат pakardev: проверки наличия, сжатие .glb, разбор фидов', 'cpu',
+     'pakardev в heavy-slot, ночью; дольше'),
+    (3, 'Azure OpenAI', 'Azure OpenAI (GPT)', 'обогащение товаров, сверка листов этажей, эмбеддинги', 'gpt', 'Vercel-шлюз как сегодня, платим картой'),
+    (4, 'Чтение листов', 'Document Intelligence', 'первичный разбор листов этажей до GPT (кандидат, после пилота)', 'docint',
+     'лист читает GPT или Opus целиком'),
+    (5, 'Blob Hot', 'Blob Hot', 'результаты и входы заданий Azure, зеркало lite-мешей', 'blob', 'диск pakardev и exit-fi'),
+    (6, 'Blob Cool/Archive', 'Blob Cool и Archive', 'вторая копия: бэкапы, дампы БД, оригиналы мешей', 'kopii', 'HDD pakardev и копия на другой нашей машине'),
+    (7, 'Реестр образов', 'Container Registry', 'образы GPU для Azure-машин', 'acr', 'ghcr (основной и сегодня)'),
+    (8, 'Очередь', 'Service Bus', 'очередь заданий Azure-машин, повтор, мёртвая очередь', 'ochered', 'Salad Job Queue и файловая очередь pakardev'),
+    (9, 'Мониторинг', 'Azure Monitor и Log Analytics', 'метрики для сторожа, журналы машин и заданий', 'monitor', 'журналы на pakardev, render-guard'),
+    (10, 'Сейф ключей', 'Key Vault', 'ключи контроллера вместо файла (секрет сторожа сюда не кладём)', 'sejf', '.env вне Git, как сегодня'),
+    (11, 'Functions', 'Azure Functions', 'ночная сверка Blob и pakardev, разбор событий', 'funkcii', 'cron на pakardev или exit-fi'),
+    (12, 'PostgreSQL', 'PostgreSQL Flexible', 'проверка бэкапа: раз в неделю поднять копию каталога из дампа', 'postgres', 'наш postgres на exit-fi, проверка на pakardev'),
+    (13, 'Раннеры CI', 'Раннеры CI (Container Apps)', 'проверки и сборки образов на своих машинах (раздел 2а плана)', 'ci', 'раннеры GitHub, как сегодня'),
+    (0, 'Прочее', 'Диски, трафик, сеть и прочее', 'всё, что не разнесено по сервисам выше', 'diski', '—'),
+)
+PO_NOMERU = {s[0]: s for s in SERVISY}
+
+
+def nomer_servisa(sluzhba: str | None, schetchik: str | None) -> int:
+    """Какому сервису плана принадлежит строка Cost Management (ServiceName + Meter). Не узнали — 0 («прочее»): лучше показать отдельно, чем угадать.
+    Разбивка внутри Virtual Machines и Storage — по названию счётчика Azure, приблизительная (раннеры на VM Spot считаются вместе с CPU-машинами)."""
+    s, m = (sluzhba or '').strip().lower(), (schetchik or '').strip().lower()
+    if s == 'virtual machines':
+        return 1 if re.match(r'n[cdv]\d', m) else 2 if re.match(r'd\d', m) else 0
+    if 'openai' in s or 'foundry' in s or (s == 'cognitive services' and 'openai' in m):
+        return 3
+    if 'document intelligence' in s or 'form recognizer' in s or (s == 'cognitive services' and ('document' in m or 'form' in m)):
+        return 4
+    if s == 'storage':
+        if 'disk' in m or 'snapshot' in m or re.match(r'[pes]\d+\b', m):
+            return 0
+        return 6 if re.search(r'cool|cold|archive', m) else 5
+    for nomer, chast in ((7, 'container registry'), (8, 'service bus'), (10, 'key vault'), (12, 'postgresql'), (13, 'container apps')):
+        if chast in s:
+            return nomer
+    if 'monitor' in s or 'log analytics' in s or 'insight' in s:
+        return 9
+    if 'functions' in s:
+        return 11
+    return 0
+
+
+def rashody_po_servisam(az, oblast: str, sejchas: datetime) -> dict:
+    """Cost Management (только чтение, ОДИН запрос): расход по дням с начала месяца (и вчера, если вчера в прошлом месяце) по сервисам и счётчикам.
+    Возвращает {'ok', 'oshibka', 'valyuta', 'na', 'servisy': {№: {'segodnya', 'vchera', 'mesyac'}}, 'drugie': {ServiceName: месяц}, 'itogo': месяц}.
+    Сервиса нет в словаре — в данных Azure его нет: «нет данных», не 0. Данные Azure опаздывают до суток; «сегодня» неполное."""
+    segodnya = sejchas.astimezone(timezone.utc).date()
+    vchera = segodnya - timedelta(days=1)
+    mesyac_s = segodnya.replace(day=1)
+    ot = min(mesyac_s, vchera)
+    out = {'ok': False, 'oshibka': None, 'valyuta': 'USD', 'na': sejchas.isoformat(), 'servisy': {}, 'drugie': {}, 'itogo': 0.0, 'nepolno': False}
+    st, d = az.zapros('POST', ARM, f'{oblast}/providers/Microsoft.CostManagement/query?api-version=2023-03-01',
+                      {'type': 'ActualCost', 'timeframe': 'Custom',
+                       'timePeriod': {'from': f'{ot.isoformat()}T00:00:00Z', 'to': f'{segodnya.isoformat()}T23:59:59Z'},
+                       'dataset': {'granularity': 'Daily', 'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}},
+                                   'grouping': [{'type': 'Dimension', 'name': 'ServiceName'}, {'type': 'Dimension', 'name': 'Meter'}]}})
+    if st != 200:
+        out['oshibka'] = f'расходы не читаются (код {st})'
+        return out
+    svojstva = d.get('properties') or {}
+    cols = [c['name'] for c in svojstva.get('columns') or []]
+    out['nepolno'] = bool(svojstva.get('nextLink'))
+    for row in svojstva.get('rows') or []:
+        z = dict(zip(cols, row))
+        try:
+            cena = float(z.get('Cost') or z.get('PreTaxCost') or 0)
+            den = datetime.strptime(str(int(z.get('UsageDate') or 0)), '%Y%m%d').date()
+        except (TypeError, ValueError):
+            continue
+        out['valyuta'] = z.get('Currency') or out['valyuta']
+        n = nomer_servisa(z.get('ServiceName'), z.get('Meter'))
+        a = out['servisy'].setdefault(n, {'segodnya': 0.0, 'vchera': 0.0, 'mesyac': 0.0})
+        if den == segodnya:
+            a['segodnya'] += cena
+        if den == vchera:
+            a['vchera'] += cena
+        if den >= mesyac_s:
+            a['mesyac'] += cena
+            out['itogo'] += cena
+            if n == 0:
+                imya = (z.get('ServiceName') or '?')
+                out['drugie'][imya] = out['drugie'].get(imya, 0.0) + cena
+    out['ok'] = True
+    return out
