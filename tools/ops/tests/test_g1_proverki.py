@@ -464,3 +464,11 @@ def test_isklyucheniya_s_prichinoj():
     for k in ("tolko_prod", "tolko_test", "flag_raznye", "flag_otkrytye"):
         for p in ISKL.get(k, []):
             assert str(pr.get(p, "")).strip(), f"{k}: {p} — без причины"
+
+
+def test_brauzer_itog_bez_upravlyayushchih_simvolov(mir):
+    out = f"\x1b[1A\x1b[2K  1) [pk] \u203a e2e/stend/zakryto.pk.ts \u203a /calc \x1b[31mrt_k={TOK}\x1b[39m\n\x1b[1A\x1b[2K  1 failed\n  14 passed\n"
+    ok, t = P(mir, Sh(pw_out=out, pw_rc=1)).brauzer()
+    assert not ok and "\x1b" not in t and t.startswith("1) [pk]") and TOK not in t
+    ok, t = P(mir, Sh(pw_out="\x1b[1A\x1b[2K  15 passed (1.1m)\n", pw_rc=0)).brauzer()
+    assert ok and t == "15 passed (1.1m)", t

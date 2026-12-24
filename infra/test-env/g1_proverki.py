@@ -29,6 +29,9 @@ IMYA_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SNIMOK_MAKS_S = 30 * 86400
 BRAUZER_S = 600
 SVERKA_BD = "remlab_g1_sverka"
+# управляющие последовательности терминала (line-репортёр Playwright перерисовывает строку: ESC[1A ESC[2K, цвета) —
+# в итог и last_result.json не идут (23.12: строка браузера читалась как «\u001b[1A\u001b[2K  13 failed»)
+ESC_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # Я2 (приёмка r5): сколько тестов браузера должно ПРОЙТИ — число живёт здесь, в установленной копии, а не в выпуске под проверкой
 # (иначе `test.skip` в кандидате дал бы зелёное): 4 страницы `e2e/stend/stranicy.stend.ts` × проекты ПК и 375 (8) + 7 проверок
 # `e2e/stend/zakryto.pk.ts` только на ПК. `e2e/smoke.spec.ts` здесь нет: он для старого сайта (лендинг, /calc, /rooms, /lab), а стенд
@@ -215,7 +218,7 @@ class Proverki:
             return False, f"браузер дольше {BRAUZER_S // 60} мин"
         except OSError as e:
             return False, f"не проверено: {type(e).__name__}"
-        hvost = self._out(r).replace(tok, "***")
+        hvost = ESC_RE.sub("", self._out(r)).replace(tok, "***")
         itog = [s.strip() for s in hvost.splitlines() if re.search(r"\b\d+ (passed|failed|flaky|skipped|interrupted|did not run)\b", s)]
         upali = [s.strip() for s in hvost.splitlines() if re.match(r"\s*\d+\) ", s)]
         chislo = {k: sum(int(m) for s in itog for m in re.findall(r"\b(\d+) " + k + r"\b", s))
