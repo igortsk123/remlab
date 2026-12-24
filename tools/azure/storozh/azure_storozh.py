@@ -93,6 +93,16 @@ class Azure:
                 raise Oshibka('nextLink вне Azure')
         raise Oshibka('слишком много страниц')
 
+    def zapros_raskhodov(self, oblast, telo):
+        """ЧТЕНИЕ: запрос Cost Management (по протоколу это POST, но ничего не меняет). Только по адресу запроса расходов своей области; в любом режиме."""
+        put = f'{oblast}/providers/Microsoft.CostManagement/query?api-version=2023-03-01'
+        if not re.fullmatch(r'/subscriptions/' + GUID + r'(/resourceGroups/[A-Za-z0-9_.\-]{1,90})?/providers/Microsoft\.CostManagement/query\?api-version=2023-03-01', put, re.I):
+            raise Oshibka('область расходов')
+        st, d = self.http('POST', self._url(put), dict(self._token(), **{'Content-Type': 'application/json'}), json.dumps(telo).encode())
+        if st != 200 or not isinstance(d, dict):
+            raise Oshibka(f'расходы {st} {_kod(d)}'.strip())
+        return d
+
     def zapis(self, method, put, telo=None):
         """POST/DELETE ресурса группы. Только в боевом режиме (в `chitat` — отказ ДО сети). Возвращает числовой код."""
         if self.rezhim != 'boevoj':
@@ -179,7 +189,10 @@ def _snimok(az, sub, grupa, now, videl):
                 r['nachalo'] = novoe[id_]
         elif tip == 'openai':
             razv = az.get_vse(f"{id_}/deployments?api-version={API['oai']}")
-            r.update(razv=[str(z['id']) for z in razv], rabotaet=bool(razv))
+            r.update(razv=[str(z['id']) for z in razv], rabotaet=bool(razv),
+                     razv_info=[dict(imya=str(z.get('name') or str(z['id']).rsplit('/', 1)[-1]), model=((z.get('properties') or {}).get('model') or {}).get('name'),
+                                     versiya=((z.get('properties') or {}).get('model') or {}).get('version'), sku=(z.get('sku') or {}).get('name'),
+                                     tpm_k=(z.get('sku') or {}).get('capacity')) for z in razv])        # что вернуть, если сторож снимет по счёту
             if razv:
                 novoe[id_] = videl.get(id_) or now_s
                 r['nachalo'] = novoe[id_]
@@ -216,6 +229,60 @@ def ceny_zhivye(http, snimok_, kesh, now):
                 continue
             ceny[f"{sku}|{'spot' if 'Spot' in nm else 'obych'}"] = it['retailPrice']
     return dict(ts=now.isoformat(), ceny=ceny)
+
+
+SCHET_KESH_S, SCHET_POVTOR_S = 900, 300    # Cost Management ограничивает частоту, данные и так опаздывают; сбой чтения — повтор через 5 мин
+
+
+def _sluzhba_gpt(sluzhba, schetchik):
+    """Строка расходов — GPT? Как в боте (сервис 3 «Azure OpenAI»): OpenAI / Foundry, либо Cognitive Services со счётчиком OpenAI."""
+    s, m = str(sluzhba or '').strip().lower(), str(schetchik or '').strip().lower()
+    return 'openai' in s or 'foundry' in s or (s == 'cognitive services' and 'openai' in m)
+
+
+def schet_gpt(az, oblast, now):
+    """Расход GPT по счёту Azure (Cost Management, только чтение): {'ok', 'oshibka', 'sutki', 'mesyac', 'valyuta', 'nepolno', 'na'}.
+    «Сутки» — бо́льшее из «сегодня» и «вчера» по UTC (Azure досылает строки за вчера позже; сегодня — неполный день). Не доллары — ok=False."""
+    seg = now.astimezone(timezone.utc).date()
+    vch = seg - timedelta(days=1)
+    mes = seg.replace(day=1)
+    out = dict(ok=False, oshibka='', sutki=0.0, mesyac=0.0, valyuta='USD', nepolno=False, na=now.isoformat())
+    d = az.zapros_raskhodov(oblast, {'type': 'ActualCost', 'timeframe': 'Custom',
+                                     'timePeriod': {'from': f'{min(mes, vch).isoformat()}T00:00:00Z', 'to': f'{seg.isoformat()}T23:59:59Z'},
+                                     'dataset': {'granularity': 'Daily', 'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}},
+                                                 'grouping': [{'type': 'Dimension', 'name': 'ServiceName'}, {'type': 'Dimension', 'name': 'Meter'}]}})
+    sv = d.get('properties') or {}
+    kol = [c.get('name') for c in sv.get('columns') or []]
+    out['nepolno'] = bool(sv.get('nextLink'))
+    po_dnyam, valyuty = {}, set()
+    for row in sv.get('rows') or []:
+        z = dict(zip(kol, row))
+        if not _sluzhba_gpt(z.get('ServiceName'), z.get('Meter')):
+            continue
+        try:
+            cena = float(z.get('Cost') or z.get('PreTaxCost') or 0)
+            den = datetime.strptime(str(int(z.get('UsageDate') or 0)), '%Y%m%d').date()
+        except (TypeError, ValueError):
+            continue
+        valyuty.add(str(z.get('Currency') or '').strip().upper() or None)
+        po_dnyam[den] = po_dnyam.get(den, 0.0) + cena
+    if valyuty - {'USD'}:
+        out['valyuta'] = next(iter(valyuty)) if len(valyuty) == 1 else None
+        out['oshibka'] = f'счёт GPT не в долларах ({out["valyuta"] or "валюты разные"}) — с порогами в долларах не сравнить'
+        return out
+    out.update(ok=True, sutki=max(po_dnyam.get(seg, 0.0), po_dnyam.get(vch, 0.0)), mesyac=sum(v for k, v in po_dnyam.items() if k >= mes))
+    return out
+
+
+def schet_gpt_zhivoj(az, oblast, kesh, now):
+    """Кэш чтения счёта GPT: свежий — как есть, иначе читаем; сбой Azure — ok=False и повтор через 5 минут. Возвращает {'ts', 'data'}."""
+    if kesh and kesh.get('ts') and kesh.get('data') is not None and (now - datetime.fromisoformat(kesh['ts'])).total_seconds() < SCHET_KESH_S:
+        return kesh
+    try:
+        return dict(ts=now.isoformat(), data=schet_gpt(az, oblast, now))
+    except Oshibka as e:
+        return dict(ts=(now - timedelta(seconds=SCHET_KESH_S - SCHET_POVTOR_S)).isoformat(),
+                    data=dict(ok=False, oshibka=f'счёт GPT не читается: {e}', sutki=0.0, mesyac=0.0, valyuta='USD', na=now.isoformat()))
 
 
 # ── действия ────────────────────────────────────────────────────────────────────────────────────

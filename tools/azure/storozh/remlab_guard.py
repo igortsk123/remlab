@@ -179,6 +179,18 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
                 'остановить' if r['tip'] in VYCHISLITELNYE else 'не трогать, ❗')
         elif (r['tip'] == 'publichnyj_ip' and zakazy is not None and r['teg_job'] not in teg and r['teg_job'] not in teg_vm):
             dob(r, 'осиротевший публичный IP: метка job есть, а заказа и машины с ней нет', 'не трогать, ❗', 0)   # не растрата — счёт не растёт
+    gs = snimok.get('gpt_schet')                                             # боевой потолок GPT по счёту Azure (владелец через r4, ❓90)
+    if gs and gs.get('ok'):
+        pauza = sost(c, 'gpt_pauza_do')
+        potolok_m = (porogi.get('potolki') or {}).get('gpt')
+        pr = []
+        if porogi.get('gpt_sutki') is not None and gs['sutki'] >= porogi['gpt_sutki'] and not (pauza and now < utc(pauza)):
+            pr.append(f"сутки {gs['sutki']:.2f} долл. ≥ {porogi['gpt_sutki']}")
+        if potolok_m is not None and gs['mesyac'] >= potolok_m:            # месячный потолок паузой не снимается — только поднять порог (владелец)
+            pr.append(f"месяц {gs['mesyac']:.2f} долл. ≥ {potolok_m}")
+        for r in res:
+            if r['tip'] == 'openai' and r.get('teg_servis') == 'gpt' and r.get('rabotaet') and pr:
+                dob(r, 'GPT по счёту Azure: ' + '; '.join(pr), 'остановить', 0)   # снять развёртывания учётки; счёт не растёт — это не ошибка контроллера
     for r in res:                                                            # срок жизни метки вышел, а ресурс жив: удаление не прошло (политика, сбой)
         if r.get('teg_job') and r.get('teg_do'):
             try:
@@ -325,6 +337,21 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                     uchteno.add(res)
                     novye.append(dict(resurs=res, prichina=pr, deistvie=de))
                     stroki.append(f'{de}: {res} — {pr} (+{sc})')
+            for n in [n for n in novye if n['prichina'].startswith('GPT по счёту Azure')]:
+                imya = n['resurs'].rsplit('/', 1)[-1]
+                stroki.append(f"❗ GPT: {n['prichina'].split(': ', 1)[1]} — {'снимаю' if rezhim == 'boevoj' else 'сняла бы'} развёртывания учётки {imya}; "
+                              f"вернуть: remlab_guard vernut-gpt (печатает, что и как вернуть)")
+                if rezhim == 'boevoj':                       # что именно сняли — для возврата (имя, модель, версия, размещение, ёмкость)
+                    r_ = next((x for x in snimok.get('resursy', []) if x.get('id') == n['resurs']), {})
+                    sn = sost(c, 'gpt_snyato', [])
+                    sn.append(dict(ts=now.isoformat(), resurs=n['resurs'], prichina=n['prichina'], razv=r_.get('razv_info', [])))
+                    sost_zapisat(c, 'gpt_snyato', sn)
+            gs_ = snimok.get('gpt_schet')
+            if gs_ and not gs_.get('ok'):                    # потолок по счёту не работает: сказать, не чаще раза в 6 ч
+                posl = sost(c, 'gpt_schet_oshibka_ts')
+                if not posl or (now - utc(posl)).total_seconds() >= 6 * 3600:
+                    sost_zapisat(c, 'gpt_schet_oshibka_ts', now.isoformat())
+                    stroki.append(f"❗ потолок GPT по счёту Azure сейчас не работает: {gs_.get('oshibka') or 'причина не названа'}")
         schetchik = c.execute('SELECT coalesce(sum(schet),0) FROM srabatyvaniya WHERE ts > ? AND ts > ?',
                               ((now - timedelta(days=1)).isoformat(), sost(c, 'schetchik_sbros', ''))).fetchone()[0]
         if schetchik >= 3 and not rol_snyata:
@@ -417,6 +444,10 @@ def azure_tik(c, x, now, http=None):
         kesh = AZ.ceny_zhivye(http or AZ.http_urllib, snimok, sost(c, 'ceny_kesh'), now)
         sost_zapisat(c, 'ceny_kesh', kesh)
         ceny = dict(kesh['ceny'], **ceny)
+    if snimok.get('azure_ok') and az and any(r_['tip'] == 'openai' and r_.get('teg_servis') == 'gpt' for r_ in snimok.get('resursy', [])):
+        kesh = AZ.schet_gpt_zhivoj(az, f'/subscriptions/{sub}/resourceGroups/{x.grupa}', sost(c, 'gpt_schet_kesh'), now)   # только чтение; кэш 15 мин
+        sost_zapisat(c, 'gpt_schet_kesh', kesh)
+        snimok['gpt_schet'] = kesh['data']
     r = tik(c, now, snimok, ceny, chitat(x.porogi), chitat(x.zakazy), x.puls, x.zhurnal, rezhim)
     deistviya = []
     if rezhim == 'boevoj':
@@ -458,6 +489,8 @@ def main(argv=None, http=None):
     a.add_argument('vid', choices=['sroki'])
     a.add_argument('json')
     sub.add_parser('vernut-rol', help='владелец вернул роль в портале: обнулить счётчик')
+    a = sub.add_parser('vernut-gpt', help='после снятия GPT по счёту: печатает, что вернуть, и ставит паузу суточного порога')
+    a.add_argument('--do', help='до какого времени не срабатывать по СУТОЧНОМУ порогу (ISO, UTC); по умолчанию — до начала суток через одни после сегодняшних')
     x = ap.parse_args(argv)
     now = utc(x.sejchas) if x.sejchas else datetime.now(timezone.utc).replace(microsecond=0)
     porogi = chitat(x.porogi)
@@ -474,6 +507,16 @@ def main(argv=None, http=None):
             sost_zapisat(c, 'rol_snyata', None)
             sost_zapisat(c, 'schetchik_sbros', now.isoformat())
             sost_zapisat(c, 'rol_sdelano', False)
+            return 0
+        if x.cmd == 'vernut-gpt':
+            snyato = sost(c, 'gpt_snyato', [])
+            do = utc(x.do) if x.do else datetime.combine(now.astimezone(timezone.utc).date() + timedelta(days=2), datetime.min.time(), tzinfo=timezone.utc)
+            sost_zapisat(c, 'gpt_pauza_do', do.isoformat())
+            sost_zapisat(c, 'gpt_snyato', [])
+            print(json.dumps(dict(pauza_sutochnogo_poroga_do=do.isoformat(), snyato=snyato, kak_vernut=(
+                'сторож развёртывания сам не создаёт (у его ключа нет права записи): создайте их заново по списку «snyato» (лист создания учётки r4, '
+                'sozdat-openai.py, или портал Azure). Месячный порог паузой не снимается: если месячный расход ≥ порога, сначала поднимите потолок gpt '
+                'в файле порогов (бот, экран «Пороги»).')), ensure_ascii=False))
             return 0
         if x.azure and chitat_rezhim(x.rezhim_fajl) != 'proba':
             r = azure_tik(c, x, now, http)

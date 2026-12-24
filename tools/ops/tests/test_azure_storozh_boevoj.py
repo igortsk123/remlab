@@ -42,6 +42,7 @@ class FakeAzure:
         self.vyzovy, self.vms, self.jobs, self.oai, self.diski, self.roli, self.prochee = [], {}, {}, {}, [], [], []
         self.vmss, self.bez_vremeni = {}, False
         self.oai_tegi = {}                  # учётка → метки (нет — job как раньше)
+        self.schet, self.cost_zaprosy = [], []   # строки расходов (цена, ГГГГММДД, сервис, счётчик, валюта) или код сбоя
         self.kod = {}                       # подстрока пути → код ответа (сбой)
         self.deallocate_ne_gasit = False
         self.strany = None                  # нет → один ответ списка ресурсов
@@ -65,6 +66,11 @@ class FakeAzure:
                                    {'currencyCode': 'EUR', 'retailPrice': 0.02, 'skuName': 'D8as v5', 'productName': 'Dasv5 Series'}]}
         assert zagolovki.get('Authorization') == 'Bearer tok-1', url
         p = urllib.parse.unquote(url[len(AZ.ARM):])
+        if method == 'POST' and p.split('?')[0].endswith('/providers/Microsoft.CostManagement/query'):      # запрос расходов — чтение
+            self.cost_zaprosy.append(json.loads(telo))
+            if isinstance(self.schet, int):
+                return self.schet, {'error': {'code': 'AuthorizationFailed'}}
+            return 200, {'properties': {'columns': [{'name': k} for k in ('Cost', 'UsageDate', 'ServiceName', 'Meter', 'Currency')], 'rows': self.schet}}
         if method in ('POST', 'DELETE'):
             assert method == 'DELETE' or telo is not None, 'POST без тела: Azure может ответить 411'
             return self._zapis(method, p), {}
@@ -87,7 +93,8 @@ class FakeAzure:
             return 200, {'value': [dict(properties=dict(status='Running', startTime=(T0 - timedelta(minutes=5)).isoformat()))] if self.jobs[m.group(1)]['run'] else []}
         m = re.match(r'(.*)/deployments\?', p)
         if m:
-            return 200, {'value': [dict(id=f'{m.group(1)}/deployments/{d}') for d in self.oai[m.group(1)]]}
+            return 200, {'value': [dict(id=f'{m.group(1)}/deployments/{d}', name=d, properties=dict(model=dict(name='gpt-6.3-astra', version='2026-12-01')),
+                                        sku=dict(name='GlobalStandard', capacity=1)) for d in self.oai[m.group(1)]]}
         i = p.split('?')[0]
         if i in self.vms:
             v = self.vms[i]
@@ -132,7 +139,7 @@ class FakeAzure:
         return out
 
     def zapisi(self):
-        return [(m, u) for m, u in self.vyzovy if m in ('POST', 'DELETE') and not u.startswith(AZ.LOGIN)]
+        return [(m, u) for m, u in self.vyzovy if m in ('POST', 'DELETE') and not u.startswith(AZ.LOGIN) and 'CostManagement/query' not in u]
 
 
 def rol(naz, rol_id=AZ.CONTRIBUTOR, scope=OBL, principal=KTL, id_scope=None):
@@ -715,3 +722,132 @@ def test_boevoj_snimok_chitaet_remlab_do_i_prosrochennyj_resurs_dayot_trevogu_be
     s.tik('boevoj')
     assert any('ci-ip' in z and 'удаление не прошло' in z and 'не трогать' in z for z in s.zhurnal()) and s.fa.zapisi() == []
     assert not any('z113blob' in z for z in s.zhurnal())
+
+
+# ── Z113 ❓90: боевой потолок GPT по счёту Azure (сутки gpt_sutki, месяц potolki.gpt) → сторож снимает развёртывания, ❗, возврат командой ──
+GPT_ID = f'{OBL}/providers/Microsoft.CognitiveServices/accounts/remlab-openai-sc'
+
+
+def gpt_stend(s, *strochki, razv=('gpt-6.3-astra',), porogi=None):
+    """Учётка с меткой remlab-servis=gpt и развёртываниями; расход GPT по счёту — строки (цена, дата, сервис, счётчик); пороги — копия с правкой."""
+    s.fa.oai[GPT_ID] = list(razv)
+    s.fa.oai_tegi[GPT_ID] = {'remlab-servis': 'gpt'}
+    s.fa.schet = [[c, int(d), 'Azure OpenAI', 'gpt-6.3-astra', 'USD'] for c, d in strochki]
+    if porogi:
+        p = json.loads(json.dumps(P.PO_UMOLCHANIYU))
+        for k, v in porogi.items():
+            if k == 'potolki_gpt':
+                p['potolki']['gpt'] = v
+            else:
+                p[k] = v
+        s.porogi.write_text(json.dumps(p))
+
+
+def test_gpt_schet_ne_vyshe_potolkov_nichego_ne_snimaet_a_chtenie_raz_v_15_minut(s):
+    gpt_stend(s, (5.0, '20261223'), (1.0, '20261222'))
+    s.tik('boevoj')
+    s.tik('boevoj', T0 + timedelta(minutes=10))
+    assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == ['gpt-6.3-astra'] and len(s.fa.cost_zaprosy) == 1       # кэш: второй тик не читает
+    s.tik('boevoj', T0 + timedelta(minutes=16))
+    assert len(s.fa.cost_zaprosy) == 2 and s.fa.zapisi() == [] and '❗ GPT' not in s.vse_teksty()
+
+
+def test_gpt_sutki_vyshe_poroga_boevoj_snimaet_razvertyvanie_pishet_trevogu_i_ne_schitaet_oshibkoj(s):
+    gpt_stend(s, (21.5, '20261223'))
+    p = s.tik('boevoj')
+    assert [m for m, u in s.fa.zapisi()] == ['DELETE'] and s.fa.oai[GPT_ID] == []
+    z = ' '.join(s.zhurnal())
+    assert '❗ GPT: сутки 21.50 долл. ≥ 20' in z and 'снимаю развёртывания учётки remlab-openai-sc' in z and 'remlab_guard vernut-gpt' in z
+    assert p['schetchik'] == 0 and p['rol_snyata'] is False                                                    # не ошибка контроллера: роль цела
+    sn = G.sost(G.otkryt(str(s.t / 'g.sqlite')), 'gpt_snyato')
+    assert sn[0]['razv'] == [dict(imya='gpt-6.3-astra', model='gpt-6.3-astra', versiya='2026-12-01', sku='GlobalStandard', tpm_k=1)]
+    s.tik('boevoj', T0 + timedelta(minutes=2))
+    assert len([m for m, u in s.fa.zapisi() if m == 'DELETE']) == 1                                            # пусто — второй раз не трогает
+
+
+def test_gpt_sutki_beretsya_bolshee_iz_segodnya_i_vchera(s):
+    gpt_stend(s, (3.0, '20261223'), (25.0, '20261222'))
+    s.tik('boevoj')
+    assert s.fa.oai[GPT_ID] == [] and 'сутки 25.00' in ' '.join(s.zhurnal())
+
+
+def test_gpt_mesyac_vyshe_potolka_snimaet_i_summa_tolko_gpt(s):
+    gpt_stend(s, (4.0, '20261201'), (4.0, '20261215'), (4.0, '20261223'), porogi={'potolki_gpt': 10})
+    s.fa.schet.append([900.0, 20261223, 'Virtual Machines', 'D8as v5 Spot', 'USD'])                                # чужое в счёт GPT не идёт
+    s.tik('boevoj')
+    z = [x for x in s.zhurnal() if '❗ GPT' in x][0]
+    assert s.fa.oai[GPT_ID] == [] and 'месяц 12.00 долл. ≥ 10' in z and 'сутки' not in z
+
+
+def test_gpt_proba_na_poroge_0_01_v_kopii_porogov_chitat_ne_snimaet_nastoyashchee(s):
+    gpt_stend(s, (0.05, '20261223'), porogi={'gpt_sutki': 0.01, 'potolki_gpt': 0.01})
+    s.tik('chitat')
+    assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == ['gpt-6.3-astra']                                       # чтение: «сняла бы», Azure не тронут
+    z = ' '.join(s.zhurnal())
+    assert 'сняла бы развёртывания' in z and 'сутки 0.05 долл. ≥ 0.01' in z and 'месяц 0.05 долл. ≥ 0.01' in z
+    s.tik('proba', T0 + timedelta(minutes=30))
+    assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == ['gpt-6.3-astra']
+
+
+def test_vernut_gpt_pechataet_chto_vernut_pauza_sutochnogo_a_mesyachnyj_ne_snimaetsya(s, capsys):
+    gpt_stend(s, (25.0, '20261223'))
+    s.tik('boevoj')
+    assert s.fa.oai[GPT_ID] == []
+    s.tik('boevoj', T0 + timedelta(minutes=2))                                                                    # служба видит пустую учётку — очередь гашения закрыта
+    argv = ['--baza', str(s.t / 'g.sqlite'), '--porogi', str(s.porogi), '--puls', str(s.puls), '--zhurnal', str(s.zh), '--sejchas', (T0 + timedelta(minutes=10)).isoformat(),
+            'vernut-gpt']
+    capsys.readouterr()
+    assert G.main(argv) == 0
+    o = json.loads(capsys.readouterr().out)
+    assert o['snyato'][0]['razv'][0]['imya'] == 'gpt-6.3-astra' and o['pauza_sutochnogo_poroga_do'] == '2026-12-25T00:00:00+00:00' and 'создайте их заново' in o['kak_vernut']
+    s.fa.oai[GPT_ID] = ['gpt-6.3-astra']                                                                         # вернули руками (сторож сам не создаёт)
+    s.tik('boevoj', T0 + timedelta(minutes=40))
+    assert s.fa.oai[GPT_ID] == ['gpt-6.3-astra']                                                                 # суточный порог на паузе — не снимает
+    p = json.loads(json.dumps(P.PO_UMOLCHANIYU))
+    p['potolki']['gpt'] = 10
+    s.porogi.write_text(json.dumps(p))
+    s.tik('boevoj', T0 + timedelta(minutes=60))
+    assert s.fa.oai[GPT_ID] == [] and 'месяц 25.00' in ' '.join(s.zhurnal())                                    # месячный паузой не снимается
+    assert G.sost(G.otkryt(str(s.t / 'g.sqlite')), 'gpt_snyato')[0]['razv']                                       # и снова записано, что снято
+    capsys.readouterr()
+    G.main(argv)
+    assert json.loads(capsys.readouterr().out)['snyato']
+
+
+def test_gpt_schet_ne_chitaetsya_trevoga_raz_v_6_chasov_i_nichego_ne_snimaetsya(s):
+    gpt_stend(s, (99.0, '20261223'))
+    s.fa.schet = 403
+    s.tik('boevoj')
+    z = ' '.join(s.zhurnal())
+    assert '❗ потолок GPT по счёту Azure сейчас не работает: счёт GPT не читается: расходы 403 AuthorizationFailed' in z and SEKRET not in s.vse_teksty()
+    assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == ['gpt-6.3-astra']
+    s.tik('boevoj', T0 + timedelta(minutes=30))
+    assert len([x for x in s.zhurnal() if 'не работает' in x]) == 1
+    s.tik('boevoj', T0 + timedelta(hours=7))
+    assert len([x for x in s.zhurnal() if 'не работает' in x]) == 2
+
+
+def test_gpt_schet_ne_v_dollarah_ne_sravnivaem_trevoga_bez_dejstvij(s):
+    gpt_stend(s, (99.0, '20261223'))
+    s.fa.schet = [[99.0, 20261223, 'Azure OpenAI', 'gpt-6.3-astra', 'EUR']]
+    s.tik('boevoj')
+    assert s.fa.zapisi() == [] and 'не в долларах (EUR)' in ' '.join(s.zhurnal())
+
+
+def test_gpt_schet_ne_chitaetsya_esli_net_uchetki_s_metkoj_gpt(s):
+    s.fa.oai[GPT_ID] = ['x']
+    s.fa.oai_tegi[GPT_ID] = {'job': 'z113-o'}                                                                    # старая учётка без remlab-servis
+    s.tik('boevoj')
+    assert s.fa.cost_zaprosy == []
+
+
+def test_gpt_zapros_raskhodov_tolko_chtenie_svoej_oblasti():
+    az = AZ.Azure(TEN, CLI, SEKRET, http=lambda *a, **k: (200, {'access_token': 't'}) if a[1].startswith(AZ.LOGIN) else (200, {}), rezhim='chitat')
+    for plokho in ('/subscriptions/x', f'/subscriptions/{SUB}/providers/Microsoft.Compute', f'{OBL}/../x', '/etc'):
+        with pytest.raises(AZ.Oshibka):
+            az.zapros_raskhodov(plokho, {})
+    assert az.zapros_raskhodov(OBL, {}) == {}                                                                    # в chitat разрешён: это чтение
+    with pytest.raises(AZ.Oshibka):
+        az.zapis('POST', OBL + '/providers/Microsoft.CostManagement/query', b'{}')                               # а запись в chitat по-прежнему нельзя
+
+

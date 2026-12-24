@@ -269,3 +269,15 @@ def test_metka_sroka_nechitaema_trevoga_raz(g, musor):
     r = g.tik(T0, [dict(id='disk1', tip='disk', teg_job='ci-z113-1', teg_do=musor or 'x', rabotaet=False)], zakazy=zak(T0, 'ci-z113-1'))
     n = [x for x in r['novye'] if x['resurs'] == 'disk1']
     assert len(n) == 1 and 'не читается' in str(n[0]) and r['schetchik'] == 0
+
+def test_gpt_lestnica_bez_azure_unit(g):
+    ok = dict(ok=True, sutki=31.0, mesyac=100.0, valyuta='USD')
+    r = g.tik(T0, [oai(servis='gpt')], zakazy=zak(T0), gpt_schet=ok)
+    n = [x for x in r['novye'] if x['resurs'] == 'oai1']
+    assert len(n) == 1 and n[0]['deistvie'] == 'остановить' and r['schetchik'] == 0
+    r2 = g.tik(T0 + timedelta(minutes=1), [oai(servis='gpt')], zakazy=zak(T0), gpt_schet=ok)
+    assert not r2['novye']                                                                                       # один раз на жизнь развёртывания
+    r3 = g.tik(T0, [oai(id_='oai2', servis='gpt', razv=())], zakazy=zak(T0), gpt_schet=ok)                       # развёртываний нет — снимать нечего
+    assert not [x for x in r3['novye'] if x['resurs'] == 'oai2']
+    r4 = g.tik(T0, [oai(id_='oai3', job='z113-o', servis=None)], zakazy=zak(T0), gpt_schet=ok)                   # не наша (без remlab-servis=gpt) — не трогаем
+    assert not [x for x in r4['novye'] if x['resurs'] == 'oai3']
