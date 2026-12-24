@@ -31,7 +31,9 @@ from __future__ import annotations
 import base64
 import contextlib
 import fcntl
+import copy
 import json
+import math
 import os
 import re
 import secrets
@@ -48,7 +50,10 @@ _ZDES = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _ZDES)
 if not os.path.exists(os.path.join(_ZDES, 'remlab_guard.py')):  # в /opt/remlab-guard — рядом; в репозитории — tools/azure/storozh
     sys.path.insert(1, os.path.join(os.path.dirname(_ZDES), 'storozh'))
+if not os.path.exists(os.path.join(_ZDES, 'porogi.py')):  # пороги: рядом в /opt/remlab-guard; в репозитории — tools/azure/kontroller
+    sys.path.insert(2, os.path.join(os.path.dirname(_ZDES), 'kontroller'))
 import chto_zapushcheno as CZ  # noqa: E402 — рядом в /opt/remlab-guard
+import porogi as P  # noqa: E402 — коридор и отпечаток порогов: один источник с контроллером
 import remlab_guard as RG  # noqa: E402 — права роли сторожа: один источник со сторожем (директор 22.12, ❓10)
 
 VLADELEC = 95903801
@@ -58,11 +63,17 @@ KNOPKA_STATUS = '📊 Состояние'
 KNOPKA_STOP = '⛔ Остановить всё'
 KNOPKA_POMOSHCH = 'ℹ️ Помощь'
 PULS_FILE = os.environ.get('GUARD_PULS', '/var/lib/remlab-guard/puls.json')          # пульс сторожа (его пишет remlab_guard.py --puls)
-POROGI_FILE = os.environ.get('GUARD_POROGI', '/etc/remlab-guard.d/porogi.json')      # файл порогов сторожа (необязательно)
+# файл порогов: общий со сторожем и контроллером (оба только читают); пишет ТОЛЬКО бот по кнопке «✅ Подтвердить» владельца — поэтому папка
+# `/etc/remlab-guard-porogi` принадлежит remlab-guard (755, файл 644): директор, рабочие и контроллер его не меняют (владелец TG 4440)
+POROGI_FILE = os.environ.get('GUARD_POROGI', '/etc/remlab-guard-porogi/porogi.json')
+POROGI_ZHURNAL = os.environ.get('GUARD_POROGI_LOG', '/var/lib/remlab-guard/porogi-pravki.log')  # кто что менял: «было → стало» (JSON по строке)
 OUTBOX = os.environ.get('GUARD_OUTBOX', '/var/log/remlab-guard/outbox')               # тревоги сторожа владельцу: по файлу JSON {ts, tekst}
 POTOLKI = {'mesyac': 2000, 'avariya': 1900, 'sutki_myagko': 75, 'sutki_zhestko': 110, 'chas': 10}  # как tools/azure/kontroller/porogi.py; тест сверяет
 MASTER_ZHIVET_S = 900     # мастер ввода данных: 15 минут молчания — начать заново
 STOP_ZHIVET_S = 300       # подтверждение «Остановить всё» действует 5 минут и один раз
+POROG_ZHIVET_S = 120      # подтверждение смены порога — 2 минуты и один раз (владелец, d1 ❓1)
+POROG_VVOD_S = 300        # после кнопки порога ждём число 5 минут
+POROG_PRAVOK_V_SUTKI = 5  # план azure-01 §3а: не больше 5 правок порогов в сутки
 TOKEN_FILE = os.environ.get('GUARD_BOT_TOKEN', '/etc/remlab-guard/bot.token')
 KLYUCH_FILE = os.environ.get('GUARD_ENV', '/etc/remlab-guard/guard.env')
 STATE_DIR = os.environ.get('GUARD_STATE', '/var/lib/remlab-guard')
@@ -991,6 +1002,95 @@ def otpechatok(path: str) -> list | None:
     return [s.st_ino, s.st_mtime_ns, s.st_size]
 
 
+# ── пороги: что можно менять и как записать (владелец TG 4440: «пороги меняет только владелец — через бота») ──────────────────────
+# подпись порога словами и единица; порядок — как показываем. Остальные (preduprezhdeniya) из бота не меняются — правкой файла по слову владельца.
+PODPISI_POROGOV = {
+    'mesyac': ('Месяц: потолок', 'долл.'), 'blok_novyh': ('Месяц: новые дорогие задачи стоп (расчёт)', 'долл.'),
+    'avariya': ('Месяц: сторож снимает право', 'долл.'), 'rezerv': ('Запас кредита, который не трогаем', 'долл.'),
+    'zapazdyvanie_dolya': ('Запас на запаздывание счёта (доля)', ''), 'sutki_myagko': ('Сутки: гасится самая дорогая машина', 'долл.'),
+    'sutki_zhestko': ('Сутки: право снимается сразу', 'долл.'), 'chas': ('Час: гасится самая дорогая машина', 'долл.'),
+    'gpt_sutki': ('GPT за сутки', 'долл.'), 'balans_blok_dnej': ('Остаток кредита: новые стоп, если хватит меньше', 'дн.'),
+    'balans_avariya_dnej': ('Остаток кредита: авария, если хватит меньше', 'дн.'), 'storozh_puls_s': ('Пульс сторожа: молчит дольше — отказ', 'с'),
+    'schet_molchit_min': ('Счёт Azure молчит дольше', 'мин'), 'ceny_maks_ch': ('Цена старше — отказ', 'ч'),
+    'srok_stop_dnej': ('До конца срока кредита меньше — стоп', 'дн.'),
+    'potolki.gpu': ('Потолок: видеокарты', 'долл.'), 'potolki.gpu_a100': ('Потолок: A100', 'долл.'), 'potolki.gpu_a10': ('Потолок: A10', 'долл.'),
+    'potolki.cpu': ('Потолок: обычные машины', 'долл.'), 'potolki.gpt': ('Потолок: GPT', 'долл.'), 'potolki.docint': ('Потолок: разбор документов', 'долл.'),
+    'potolki.blob': ('Потолок: хранилище Blob', 'долл.'), 'potolki.kopii': ('Потолок: копии', 'долл.'), 'potolki.acr': ('Потолок: реестр образов', 'долл.'),
+    'potolki.ochered': ('Потолок: очереди', 'долл.'), 'potolki.monitor': ('Потолок: мониторинг', 'долл.'), 'potolki.sejf': ('Потолок: сейф ключей', 'долл.'),
+    'potolki.funkcii': ('Потолок: функции', 'долл.'), 'potolki.postgres': ('Потолок: база Postgres', 'долл.'), 'potolki.ci': ('Потолок: сборки', 'долл.'),
+    'potolki.diski': ('Потолок: диски', 'долл.'),
+    'parallel.vm': ('Одновременно: машин', 'шт.'), 'parallel.gpu': ('Одновременно: видеокарт', 'шт.'), 'parallel.a100': ('Одновременно: A100', 'шт.'),
+    'parallel.a10': ('Одновременно: A10', 'шт.'), 'parallel.vcpu': ('Одновременно: ядер', 'шт.'), 'parallel.ci_ca': ('Одновременно: задач сборки', 'шт.'),
+    'parallel.ci_vm': ('Одновременно: сборочных машин', 'шт.'),
+    'zhizn_ch.vm': ('Сколько живёт машина', 'ч'), 'zhizn_ch.ci_vm': ('Сколько живёт сборочная машина', 'ч'), 'zhizn_ch.ci_ca': ('Сколько живёт задача сборки', 'ч'),
+    'ci_ca_maks.vcpu': ('Задача сборки: ядер не больше', 'шт.'), 'ci_ca_maks.gib': ('Задача сборки: памяти не больше', 'ГиБ'),
+    'spot_maks.Standard_NC24ads_A100_v4': ('Цена A100 Spot не выше', 'долл./ч'),
+}
+KNOPKI_POROGOV = ['chas', 'sutki_myagko', 'sutki_zhestko', 'avariya', 'mesyac', 'gpt_sutki', 'parallel.vm', 'parallel.gpu', 'parallel.vcpu', 'zhizn_ch.vm']
+KNOPKI_POROGOV_TEKST = {'chas': 'Час', 'sutki_myagko': 'Сутки (мягкий)', 'sutki_zhestko': 'Сутки (жёсткий)', 'avariya': 'Авария месяца', 'mesyac': 'Месяц',
+                        'gpt_sutki': 'GPT за сутки', 'parallel.vm': 'Машин сразу', 'parallel.gpu': 'Видеокарт сразу', 'parallel.vcpu': 'Ядер сразу',
+                        'zhizn_ch.vm': 'Жизнь машины, ч'}
+
+
+def poluchit_porog(p: dict, imya: str):
+    uzel = p
+    for chast in imya.split('.'):
+        uzel = uzel[chast]
+    return uzel
+
+
+def postavit_porog(p: dict, imya: str, znachenie) -> None:
+    chasti = imya.split('.')
+    uzel = p
+    for chast in chasti[:-1]:
+        uzel = uzel[chast]
+    uzel[chasti[-1]] = znachenie
+
+
+def predel_porog(imya: str):
+    """Верхний край коридора порога (нижний — всегда больше нуля) — из `porogi.KORIDOR`."""
+    return P.KORIDOR[imya] if imya in P.KORIDOR else P.KORIDOR_VLOZH[imya.split('.')[0]]
+
+
+def chislo_iz_teksta(t: str):
+    """«8», «7,5», «0.1» → число (целое, если целое). Не число, бесконечность, NaN, булево — None."""
+    s = t.strip().replace(',', '.')
+    if not re.fullmatch(r'\d+(\.\d+)?', s):
+        return None
+    x = float(s)
+    if not math.isfinite(x):
+        return None
+    return int(x) if x == int(x) else x
+
+
+def pokazat_chislo(x) -> str:
+    return str(int(x)) if isinstance(x, float) and x == int(x) else str(x)
+
+
+def zapisat_porogi(path: str, p: dict) -> None:
+    """Файл порогов — атомарно: временный файл в той же папке → fsync → os.replace → fsync папки. Права 644: читают сторож и контроллер."""
+    tekst = json.dumps(p, ensure_ascii=False, sort_keys=True)
+    tmp = path + '.tmp'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(tekst)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    with contextlib.suppress(OSError):
+        dfd = os.open(os.path.dirname(path) or '.', os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+
+
 def chitat_pole(path: str, imya: str) -> str | None:
     """Одно НЕсекретное поле своего файла ключа (AZURE_CLIENT_ID, AZURE_KEY_EXPIRES); секрет отсюда не читается."""
     if imya == 'AZURE_CLIENT_SECRET':
@@ -1029,11 +1129,12 @@ class Bot:
     _zamorozhen = _NET_ZNACHENIYA  # снимок мастера на время одного обновления (opros); вне опроса — читаем состояние
 
     def __init__(self, token: str, net=http, spat=time.sleep, zhurnal=None, klyuch_file=KLYUCH_FILE, gruppy=None, sejchas=None,
-                 kontroller_file=None, kontroller_uid=None, puls_file=None, porogi_file=None, outbox=None, alerts_file=None):
+                 kontroller_file=None, kontroller_uid=None, puls_file=None, porogi_file=None, outbox=None, alerts_file=None, porogi_log=None):
         self._token = token
         self.outbox = outbox or OUTBOX
         self.alerts_files = [alerts_file] if alerts_file else list(ZHURNAL_TREVOG)
         self.puls_file, self.porogi_file = puls_file or PULS_FILE, porogi_file or POROGI_FILE
+        self.porogi_log = porogi_log or POROGI_ZHURNAL
         self._lokal: dict = {}               # master / stop_do, пока состояние опроса не передано (прямой вызов obrabotat)
         self.net, self.spat = net, spat
         self.log = zhurnal or Zhurnal(None)
@@ -1280,7 +1381,7 @@ class Bot:
                 f'• «{KNOPKA_STORAZH}» — жив ли сторож, в каком он режиме, читает ли Azure и если нет — почему.\n'
                 f'• «{KNOPKA_ZAPUSHCHENO}» — что сейчас запущено в Azure и сколько стоит.\n'
                 f'• «{KNOPKA_TREVOGI}» — последние тревоги сторожа (новые приходят сюда сами).\n'
-                f'• «{KNOPKA_POROGI}» — на каких числах сторож гасит машины и снимает право. Менять отсюда нельзя.\n'
+                f'• «{KNOPKA_POROGI}» — на каких числах сторож гасит машины и снимает право. Здесь же меняются: нажмите порог, пришлите число, затем «✅ Подтвердить» (2 минуты, один раз); или /set имя число.\n'
                 f'• «{KNOPKA_PROVERKA}» — прямо сейчас войти ключом сторожа и прочитать группу и расходы; ничего не меняет. Нужна, если права отозвали.\n'
                 f'• «{KNOPKA_STOP}» — снять у контроллера право создавать новое и погасить машины и задачи (данные не удаляются). Просит подтверждение.\n\n'
                 'Где взять данные: портал Azure → Microsoft Entra ID → App registrations → remlab-guard. '
@@ -1327,19 +1428,27 @@ class Bot:
         if t in ('/status', KNOPKA_STATUS):
             self.otvet(self.sostoyanie(), reply_markup=self.knopki())
             return
+        if t in ('/porogi', KNOPKA_POROGI):
+            self.pokazat_porogi()
+            return
         for komanda, knopka, ekran in (('/storozh', KNOPKA_STORAZH, self.storozh), ('/trevogi', KNOPKA_TREVOGI, self.ekran_trevog),
-                                       ('/porogi', KNOPKA_POROGI, self.porogi), ('/proverka', KNOPKA_PROVERKA, self.proverka)):
+                                       ('/proverka', KNOPKA_PROVERKA, self.proverka)):
             if t in (komanda, knopka):
                 self.otvet(ekran(), reply_markup=self.knopki())
                 return
         if t in ('/stop', KNOPKA_STOP):
             self.prosit_stop()
             return
+        if t == '/set' or t.startswith('/set '):
+            self.komanda_set(t)
+            return
         if t in ('/help', KNOPKA_POMOSHCH):
             self.otvet(self.spravka(), reply_markup=self.knopki())
             return
         if klyuch is None:
             klyuch = self.klyuch_li(m)
+        if not klyuch and self.prinyat_chislo_porogu(t):  # ответ на кнопку порога — число
+            return
         if klyuch:
             mst = self._master()
             self._kv_set('master', None)  # любой приём ключа заканчивает мастер (и ключ целиком вместо ID на шагах 1–2)
@@ -1371,7 +1480,15 @@ class Bot:
             self.otvet(self.sostoyanie(), reply_markup=self.knopki())
         elif d == 'zapushcheno':
             self.otvet(self.zapushcheno(), reply_markup=self.knopki())
-        elif d in ('storozh', 'trevogi', 'porogi', 'proverka'):
+        elif d == 'porogi':
+            self.pokazat_porogi()
+        elif d.startswith('pg:') and d[3:] in PODPISI_POROGOV:
+            self.vybrat_porog(d[3:])
+        elif d.startswith('pg_da:'):
+            self.porog_podtverzhden(d.partition(':')[2])
+        elif d.startswith('pg_net:'):
+            self.porog_otmena(d.partition(':')[2])
+        elif d in ('storozh', 'trevogi', 'proverka'):
             self.otvet(getattr(self, {'trevogi': 'ekran_trevog'}.get(d, d))(), reply_markup=self.knopki())
         elif d == 'cancel':
             self.otmena_vvoda()
@@ -1394,6 +1511,9 @@ class Bot:
     def otmena_vvoda(self) -> None:
         """/cancel и кнопка «✖ Отмена»: мастер ввода сброшен, висящий запрос остановки тоже."""
         self._kv_set('master', None)
+        self._kv_set('porog_vvod', None)
+        with contextlib.suppress(Exception):
+            self._kv_set('porog_do', None)
         if self._otmenit_stop():
             self.otvet('Отменил. Ничего не сохранено.', reply_markup=self.knopki())
 
@@ -1661,6 +1781,10 @@ class Bot:
             stroki.append('• Azure: не читается — в пробном режиме так и должно быть, сторож туда не ходит')
         else:
             stroki.append('❗ Azure: не читается (или пульс устарел).' + self._prichina_pulsa(puls))
+        sha, sha_puls = self._sha_porogov(), puls.get('porogi_sha')
+        if sha and isinstance(sha_puls, str) and sha_puls:
+            stroki.append('• Пороги: сторож считает по тем же числам, что в файле' if sha == sha_puls else
+                          '• Пороги: сторож ещё считает по прежним числам (подхватит новые за минуту; пока контроллер отказывает новым заявкам)')
         stroki.append(f'• Срабатываний за сутки: {puls.get("schetchik", 0)} из 3 (на третьем у контроллера снимается право создавать машины)')
         if puls.get('rol_snyata'):
             stroki.append('❗ Право у контроллера уже снято. Вернуть может только владелец: портал Azure → группа RemLab → Access control (IAM) → '
@@ -1735,8 +1859,202 @@ class Bot:
         out.append(f'• Простой: машина без нагрузки {RG.PROSTOJ_MIN} мин и дольше (процессор < {RG.PROSTOJ_CPU} %, сеть почти нулевая) — освобождается.')
         out.append('• Лестница: каждое срабатывание за сутки — +1; на третьем у контроллера снимается право создавать машины, вернуть может только владелец.')
         out.append(f'• Azure не читается дольше {RG.AZURE_NE_CHITAETSYA_MIN} мин, пока работают платные машины, — право снимается сразу.')
-        out.append('Менять пороги из бота нельзя: их файл правит директор по слову владельца, сторож и контроллер сверяют отпечаток.')
+        sha = self._sha_porogov()
+        if sha:
+            out.append(f'Отпечаток порогов: {sha[:8]}… (по нему сторож и контроллер проверяют, что считают по одним числам).')
+        pravki = self._pravki(3)
+        if pravki:
+            out.append('Последние правки: ' + '; '.join(f'{self._vr(z["ts"])} {z["podpis"]} {z["bylo"]} → {z["stalo"]}' for z in pravki))
+        out.append('Чтобы изменить: нажмите порог ниже или пришлите /set имя число (например /set chas 8). Каждая смена — только после кнопки '
+                   '«✅ Подтвердить» (2 минуты, один раз). Остальные пороги и сам коридор — правкой файла по слову владельца.')
         return skryt('\n'.join(out), self._sekrety)
+
+    # ── смена порога из бота: число → «было → стало» → «✅ Подтвердить» (2 мин, один раз) → файл атомарно (владелец TG 4440, d1 ❓1) ──
+    def porogi_knopki(self) -> dict:
+        ryady, ryad = [], []
+        for imya in KNOPKI_POROGOV:
+            ryad.append({'text': '✏️ ' + KNOPKI_POROGOV_TEKST[imya], 'callback_data': 'pg:' + imya})
+            if len(ryad) == 2:
+                ryady.append(ryad)
+                ryad = []
+        if ryad:
+            ryady.append(ryad)
+        ryady.append([{'text': '◀ Меню', 'callback_data': 'menu'}])
+        return {'inline_keyboard': ryady}
+
+    def pokazat_porogi(self) -> None:
+        self.otvet(self.porogi(), reply_markup=self.porogi_knopki())
+
+    def _tekushchie_porogi(self) -> tuple[dict | None, str]:
+        """Текущий файл порогов целиком и проверенный; нет или негоден — (None, причина словами): менять то, чего не прочитал, нельзя."""
+        try:
+            return P.zagruzit(self.porogi_file), ''
+        except FileNotFoundError:
+            return None, 'файла порогов нет (его кладёт директор при установке)'
+        except PermissionError:
+            return None, 'нет доступа к файлу порогов'
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            return None, 'файл порогов негоден: ' + str(e)[:200]
+
+    def _sha_porogov(self) -> str | None:
+        p, _ = self._tekushchie_porogi()
+        return P.otpechatok(p) if p else None
+
+    def _vr(self, ts) -> str:
+        with contextlib.suppress(ValueError, TypeError):
+            t = datetime.fromisoformat(str(ts))
+            return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(_LONDON or timezone.utc).strftime('%d.%m %H:%M')
+        return '?'
+
+    def _pravki(self, skolko: int = 100, za_sutki: bool = False) -> list[dict]:
+        """Журнал правок порогов (последние `skolko`, новые последними); нет файла — пусто."""
+        out = []
+        try:
+            with open(self.porogi_log, encoding='utf-8') as f:
+                for s in f.readlines()[-200:]:
+                    with contextlib.suppress(ValueError, KeyError, TypeError):
+                        z = json.loads(s)
+                        z['ts'], z['bylo'], z['stalo'], z['podpis']
+                        out.append(z)
+        except OSError:
+            return []
+        if za_sutki:
+            sejchas = self.sejchas()
+            out = [z for z in out if (sejchas - datetime.fromisoformat(z['ts'])).total_seconds() < 86400]
+        return out[-skolko:]
+
+    def vybrat_porog(self, imya: str) -> None:
+        """Кнопка порога: показать «сейчас» и коридор, ждать число 5 минут."""
+        p, prichina = self._tekushchie_porogi()
+        if not p or imya not in PODPISI_POROGOV:
+            self.otvet(f'Менять нечего: {prichina or "такого порога нет"}. Скажите директору.', reply_markup=self.knopki())
+            return
+        podpis, ed = PODPISI_POROGOV[imya]
+        self._kv_set('master', None)
+        self._kv_set('porog_vvod', {'imya': imya, 'do': self.sejchas().timestamp() + POROG_VVOD_S})
+        self.otvet(f'✏️ {podpis}\nСейчас: {pokazat_chislo(poluchit_porog(p, imya))} {ed}'.rstrip() + f'. Можно больше 0 и до {pokazat_chislo(predel_porog(imya))}.\n'
+                   'Пришлите новое число одним сообщением (например 8). Отменить — кнопка ниже.', reply_markup=self.knopka_otmeny())
+
+    def prinyat_chislo_porogu(self, tekst: str) -> bool:
+        """Число после кнопки порога: True — сообщение было ответом на неё (даже если число плохое)."""
+        vvod = self._kv('porog_vvod')
+        if not (isinstance(vvod, dict) and self.sejchas().timestamp() <= vvod.get('do', 0)):
+            return False
+        x = chislo_iz_teksta(tekst)
+        if x is None:
+            self.otvet('Это не число. Пришлите число одним сообщением (например 8) или нажмите «Отмена».', reply_markup=self.knopka_otmeny())
+            return True
+        self._kv_set('porog_vvod', None)
+        self.predlozhit_porog(vvod['imya'], x)
+        return True
+
+    def komanda_set(self, t: str) -> None:
+        """/set имя число — любой порог по имени (chas, parallel.vm, potolki.gpu …); без аргументов — подсказка со списком имён."""
+        chasti = t.split()
+        if len(chasti) != 3 or chasti[1] not in PODPISI_POROGOV or chislo_iz_teksta(chasti[2]) is None:
+            imena = ', '.join(PODPISI_POROGOV)
+            self.otvet('Как менять порог: /set имя число, например /set chas 8. Имена: ' + imena, reply_markup=self.knopki())
+            return
+        self._kv_set('porog_vvod', None)
+        self.predlozhit_porog(chasti[1], chislo_iz_teksta(chasti[2]))
+
+    def predlozhit_porog(self, imya: str, novoe) -> None:
+        """Проверить смену целиком (коридор, порядок порогов, лимит правок) и показать «было → стало» с кнопкой «✅ Подтвердить». Файл не трогаем."""
+        p, prichina = self._tekushchie_porogi()
+        if not p:
+            self.otvet(f'❗ Менять нечего: {prichina}. Скажите директору.', reply_markup=self.knopki())
+            return
+        podpis, ed = PODPISI_POROGOV[imya]
+        staroe = poluchit_porog(p, imya)
+        if isinstance(staroe, int) and isinstance(novoe, float) and novoe == int(novoe):
+            novoe = int(novoe)
+        if novoe == staroe:
+            self.otvet(f'«{podpis}» и так {pokazat_chislo(staroe)} {ed}. Ничего не меняю.'.replace('  ', ' '), reply_markup=self.knopki())
+            return
+        nov = copy.deepcopy(p)
+        postavit_porog(nov, imya, novoe)
+        osh = P.proverit(nov)
+        if osh:
+            self.otvet(f'❌ Так нельзя: {"; ".join(osh)[:300]}. Ничего не изменено. Коридор зашит в код; выше — только правкой кода по слову владельца.',
+                       reply_markup=self.knopki())
+            return
+        if len(self._pravki(za_sutki=True)) >= POROG_PRAVOK_V_SUTKI:
+            self.otvet(f'Сегодня уже {POROG_PRAVOK_V_SUTKI} правок порогов — это предел за сутки. Ничего не изменено; завтра или через директора.',
+                       reply_markup=self.knopki())
+            return
+        zapros = {'id': secrets.token_hex(6), 'do': self.sejchas().timestamp() + POROG_ZHIVET_S, 'imya': imya, 'bylo': staroe, 'stalo': novoe,
+                  'sha': P.otpechatok(p)}
+        try:
+            self._kv_set('porog_do', zapros, strogo=True)
+        except Exception:  # noqa: BLE001
+            self._zhurnal('sboj', kod='sostoyanie', shag='porog')
+            self.otvet('❗ Не смог записать состояние бота — смену не предлагаю, ничего не изменено. Попробуйте через минуту.', reply_markup=self.knopki())
+            return
+        dostavleno = self.otvet(
+            f'⚙️ Изменить порог?\n{podpis}: {pokazat_chislo(staroe)} → {pokazat_chislo(novoe)} {ed}'.rstrip()
+            + f'\nОтпечаток порогов изменится: {zapros["sha"][:8]}… → {P.otpechatok(nov)[:8]}… (сторож и контроллер подхватят новый сами).'
+            + '\nПодтверждение действует 2 минуты и работает один раз.',
+            reply_markup={'inline_keyboard': [[{'text': '✅ Подтвердить', 'callback_data': 'pg_da:' + zapros['id']},
+                                               {'text': '✖ Отмена', 'callback_data': 'pg_net:' + zapros['id']}]]})
+        if not dostavleno:
+            self._kv_set('porog_do', None)
+
+    def porog_podtverzhden(self, tok: str) -> None:
+        """«✅ Подтвердить»: тот же запрос, не истёк, файл за это время не менялся → записать атомарно и пересчитать отпечаток."""
+        zapros = self._kv('porog_do')
+        if not (isinstance(zapros, dict) and tok and zapros.get('id') == tok):
+            self.otvet('Эта кнопка уже не действует (запрос другой, использован или отменён). Порог не менялся.', reply_markup=self.knopki())
+            return
+        if self.sejchas().timestamp() > zapros.get('do', 0):
+            self._kv_set('porog_do', None)
+            self.otvet('Подтверждение устарело (прошло больше 2 минут). Порог не менялся — выберите его заново.', reply_markup=self.knopki())
+            return
+        p, prichina = self._tekushchie_porogi()
+        if not p or P.otpechatok(p) != zapros.get('sha'):
+            self._kv_set('porog_do', None)
+            self.otvet('Пока вы думали, файл порогов изменился или не читается — порог не менял. Выберите его заново.', reply_markup=self.knopki())
+            return
+        try:
+            self._kv_set('porog_do', None, strogo=True)  # подтверждение расходуется ТОЛЬКО записанным на диск
+        except Exception:  # noqa: BLE001
+            self._zhurnal('sboj', kod='sostoyanie', shag='porog')
+            self.otvet('❗ Не смог записать состояние бота — порог не менял. Попробуйте через минуту.', reply_markup=self.knopki())
+            return
+        imya, novoe = zapros['imya'], zapros['stalo']
+        nov = copy.deepcopy(p)
+        postavit_porog(nov, imya, novoe)
+        if P.proverit(nov):  # коридор мог измениться вместе с кодом — проверяем ещё раз перед записью
+            self.otvet('❌ Новое значение не проходит проверку — порог не менял.', reply_markup=self.knopki())
+            return
+        try:
+            zapisat_porogi(self.porogi_file, nov)
+            proverka, _ = self._tekushchie_porogi()
+        except OSError as e:
+            self._zhurnal('sboj', kod='porogi_zapis', oshibka=str(e.strerror or e)[:80])
+            self.otvet('❗ Не смог записать файл порогов (нет прав на папку или диск) — порог не изменён. Скажите директору.', reply_markup=self.knopki())
+            return
+        if proverka != nov:
+            self.otvet('❗ Файл порогов записан, но при перечитывании отличается от задуманного. Не трогайте — скажите директору.', reply_markup=self.knopki())
+            return
+        podpis, ed = PODPISI_POROGOV[imya]
+        sha_stalo = P.otpechatok(nov)
+        with contextlib.suppress(OSError), open(self.porogi_log, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'ts': self.sejchas().isoformat(), 'imya': imya, 'podpis': podpis, 'bylo': zapros['bylo'], 'stalo': novoe,
+                                'sha_bylo': zapros['sha'][:8], 'sha_stalo': sha_stalo[:8]}, ensure_ascii=False) + '\n')
+        self._zhurnal('porog', imya=imya, bylo=zapros['bylo'], stalo=novoe)
+        self.otvet(f'✅ Порог изменён\n{podpis}: {pokazat_chislo(zapros["bylo"])} → {pokazat_chislo(novoe)} {ed}'.rstrip()
+                   + f'\nОтпечаток порогов: {zapros["sha"][:8]}… → {sha_stalo[:8]}…\n'
+                   'Сторож подхватит на ближайшей минуте. Пока отпечатки не сошлись, контроллер откажет новым заявкам — это нормально, '
+                   f'смотрите «{KNOPKA_STORAZH}».', reply_markup=self.knopki())
+
+    def porog_otmena(self, tok: str) -> None:
+        zapros = self._kv('porog_do')
+        if isinstance(zapros, dict) and tok and zapros.get('id') == tok:
+            with contextlib.suppress(Exception):
+                self._kv_set('porog_do', None, strogo=True)
+            self.otvet('Отменил. Порог не менялся.', reply_markup=self.knopki())
+        else:
+            self.otvet('Эта кнопка уже не действует. Порог не менялся.', reply_markup=self.knopki())
 
     def proverka(self) -> str:
         """Кнопка «Проверить ключ»: прямо сейчас войти ключом сторожа и прочитать группу и расходы. Только чтение, ничего не меняет.

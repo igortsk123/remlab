@@ -387,6 +387,7 @@ def cb(data, ot=B.VLADELEC, chat=None, tip='private', n=1):
 
 
 GLAVNYE_KNOPKI = ['klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'proverka', 'stop', 'help']   # главное меню под сообщением
+KNOPKI_POROGOV_DANNYE = ['pg:' + k for k in B.KNOPKI_POROGOV] + ['menu']   # экран порогов: кнопки порогов и «Меню»
 
 
 def knopki_dannye(mir):
@@ -1490,7 +1491,7 @@ def test_yunit_bota_zakryt_ot_pakar_i_doma():
     yun = open(os.path.join(KORNI, 'infra', 'azure-guard', 'remlab-guard-bot.service'), encoding='utf-8').read()
     strok = {s.strip() for s in yun.splitlines()}
     assert {'User=remlab-guard', 'ProtectHome=yes', 'PrivateTmp=yes', 'NoNewPrivileges=yes', 'ProtectSystem=strict',
-            'ReadWritePaths=/etc/remlab-guard /var/lib/remlab-guard'} <= strok
+            'ReadWritePaths=/etc/remlab-guard /var/lib/remlab-guard -/etc/remlab-guard-porogi'} <= strok
     assert '/home/pakar' not in ''.join(s for s in yun.splitlines() if not s.startswith('#'))
 
 
@@ -1769,7 +1770,7 @@ def test_tolko_stdlib_i_net_print_klyucha():
     mods = {n.names[0].name.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import)}
     mods |= {n.module.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom) and n.module}
     assert mods <= {'__future__', 'json', 'os', 're', 'stat', 'sys', 'time', 'urllib', 'uuid', 'datetime', 'chto_zapushcheno', 'base64', 'remlab_guard',
-                    'contextlib', 'fcntl', 'secrets', 'zoneinfo'}
+                    'contextlib', 'fcntl', 'secrets', 'zoneinfo', 'copy', 'math', 'porogi'}
     assert 'print(' not in src.replace("print('проба: '", '')  # печать только в --proba, без ключей
 
 
@@ -1813,7 +1814,7 @@ def test_yunit_bota_granicy():
     for k, v in {'NoNewPrivileges': 'yes', 'ProtectSystem': 'strict', 'ProtectHome': 'yes', 'PrivateTmp': 'yes',
                  'PrivateDevices': 'yes', 'RestrictSUIDSGID': 'yes', 'UMask': '0077', 'CapabilityBoundingSet': ''}.items():
         assert u[k] == [v], k
-    assert u['ReadWritePaths'] == ['/etc/remlab-guard /var/lib/remlab-guard']  # писать — только своё
+    assert u['ReadWritePaths'] == ['/etc/remlab-guard /var/lib/remlab-guard -/etc/remlab-guard-porogi']  # писать — только своё
     assert u['ExecStart'] == ['/usr/bin/python3 -I -B /opt/remlab-guard/klyuch_bot.py']  # код из /opt (root), без сайта и venv
     env = dict(e.split('=', 1) for e in u['Environment'])
     assert env['GUARD_BOT_TOKEN'].startswith('/etc/remlab-guard/') and env['GUARD_ENV'].startswith('/etc/remlab-guard/')
@@ -1855,17 +1856,17 @@ def test_spisok_sudo_proveryaet_permission_denied():
     # файл id контроллера (Codex r3): тот же путь, что ждёт бот, и он — root, без записи для других
     assert f'-o root -g root -m 644 /dev/stdin {B.KONTROLLER_FILE}' in t and '/tmp/rg-kontroller' not in t  # без предсказуемого /tmp (Codex r4 №9)
     assert '/tmp/rg-' not in t and '> /tmp/' not in t  # код и юниты — тоже из git прямо в install, без /tmp (Codex r4-2 №5)
-    for f in ('klyuch_bot.py', 'chto_zapushcheno.py', 'remlab_guard.py', 'azure_storozh.py', 'remlab-guard-bot.service', 'remlab-guard-klyuch.path',
+    for f in ('klyuch_bot.py', 'chto_zapushcheno.py', 'porogi.py', 'remlab_guard.py', 'azure_storozh.py', 'remlab-guard-bot.service', 'remlab-guard-klyuch.path',
               'remlab-guard-klyuch.service', 'remlab-guard.service', 'remlab-guard.timer'):
         assert t.count(f':/') and re.search(rf':\S*/{re.escape(f)}', t), f
-    assert 'все 9 файлов' in t and 'все 8 файлов' not in t and 'все 6 файлов' not in t
+    assert 'все 10 файлов' in t and 'все 9 файлов' not in t and 'все 8 файлов' not in t and 'все 6 файлов' not in t
     assert '| sudo install -o root -g root -m 644 /dev/stdin "${f#*:}"' in t and 'cat-file -e' in t
     assert f'-o root -g root -m 755 {os.path.dirname(B.KONTROLLER_FILE)}' in t and 'KONTROLLER_OBJECT_ID=' in t
     assert os.path.dirname(B.KONTROLLER_FILE) not in open(os.path.join(KORNI, 'infra', 'azure-guard', 'remlab-guard-bot.service')).read()
     # в /opt ставится каждый наш модуль, который бот импортирует (иначе служба падает при старте)
     import ast
-    nashi = {n.names[0].name for n in ast.walk(ast.parse(open(B.__file__, encoding='utf-8').read())) if isinstance(n, ast.Import)} & {'chto_zapushcheno', 'remlab_guard'}
-    for mod, papka_ in (('klyuch_bot', 'bot'), ('chto_zapushcheno', 'bot'), ('remlab_guard', 'storozh')):
+    nashi = {n.names[0].name for n in ast.walk(ast.parse(open(B.__file__, encoding='utf-8').read())) if isinstance(n, ast.Import)} & {'chto_zapushcheno', 'remlab_guard', 'porogi'}
+    for mod, papka_ in (('klyuch_bot', 'bot'), ('chto_zapushcheno', 'bot'), ('remlab_guard', 'storozh'), ('porogi', 'kontroller')):
         assert mod in nashi | {'klyuch_bot'} and f'{papka_}/{mod}.py' in t, mod
 
 
@@ -2935,7 +2936,7 @@ def test_novye_ekrany_otvechayut_tekstom_i_knopkoj_i_ne_hodyat_v_azure(tmp_path,
     mir = Mir()
     b, _ = bot(tmp_path, mir, puls_file=str(puls_fajl(tmp_path)), alerts_file=str(tmp_path / 'net.log'), porogi_file=str(tmp_path / 'net.json'))
     b.obrabotat(upd(komanda))
-    assert otvety(mir)[-1].startswith(ekran) and knopki_dannye(mir) == GLAVNYE_KNOPKI
+    assert otvety(mir)[-1].startswith(ekran) and knopki_dannye(mir) == (KNOPKI_POROGOV_DANNYE if dannye == 'porogi' else GLAVNYE_KNOPKI)
     assert [m for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []                 # ни входа, ни чтения Azure
     mir2 = Mir()
     b2, _ = bot(vtoroj_papka(tmp_path), mir2, puls_file=str(puls_fajl(tmp_path)), alerts_file=str(tmp_path / 'net.log'), porogi_file=str(tmp_path / 'net.json'))
@@ -3034,7 +3035,7 @@ def test_porogi_iz_fajla_i_bez_fajla_nichego_ne_menyayut(tmp_path):
     b.obrabotat(cb('porogi'))
     o = otvety(mir)[-1]
     assert 'источник: файл порогов сторожа' in o and 'машин 4, видеокарт 2 (A100 — 1, A10 — 1), ядер 80' in o and 'обычная 6 ч' in o
-    assert 'Месяц: потолок 2000' in o and 'Менять пороги из бота нельзя' in o and 'дольше 15 мин' in o
+    assert 'Месяц: потолок 2000' in o and 'Остальные пороги и сам коридор' in o and 'дольше 15 мин' in o
     mir2 = Mir()
     b2, _ = bot(vtoroj_papka(tmp_path), mir2, porogi_file=str(tmp_path / 'net.json'))
     b2.obrabotat(cb('porogi'))
@@ -3110,3 +3111,241 @@ def test_spravka_opisyvaet_vse_knopki():
     t = b.spravka()
     for k in (B.KNOPKA, B.KNOPKA_STATUS, B.KNOPKA_STORAZH, B.KNOPKA_ZAPUSHCHENO, B.KNOPKA_TREVOGI, B.KNOPKA_POROGI, B.KNOPKA_PROVERKA, B.KNOPKA_STOP):
         assert k in t, k
+
+
+# ── смена порогов из бота (владелец TG 4440; директор 24.12: «✅ Подтвердить», 2 мин, один раз, только владелец; бот пишет файл атомарно) ──────
+import porogi as PG  # noqa: E402
+
+
+def bot_porogi(tmp_path, mir, **kw):
+    """Бот с рабочим файлом порогов и журналом правок в своей папке; возвращает (бот, путь файла, путь журнала)."""
+    papka_p = tmp_path / 'porogi-dir'
+    papka_p.mkdir(exist_ok=True)
+    pf, zh = papka_p / 'porogi.json', tmp_path / 'porogi-pravki.log'
+    if not pf.exists():
+        pf.write_text(json.dumps(PG.PO_UMOLCHANIYU))
+    b, _ = bot(tmp_path, mir, porogi_file=str(pf), porogi_log=str(zh), **kw)
+    return b, pf, zh
+
+
+def zapros_id(mir):
+    """id запроса из кнопок последнего вопроса (pg_da:<id>, pg_net:<id>)."""
+    dannye = knopki_dannye(mir)
+    assert len(dannye) == 2 and dannye[0].startswith('pg_da:') and dannye[1] == 'pg_net:' + dannye[0][6:], dannye
+    return dannye[0][6:]
+
+
+def vne_telegram(mir):
+    return [(m, u) for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u]
+
+
+def test_smena_porogov_kazhdyj_klyuch_podpisan_i_v_koridore():
+    """Подписи — на каждый порог, который бот может менять: имена из файла порогов, внутри коридора контроллера; остальное — правкой файла."""
+    vse = set(PG.KORIDOR) | {f'{k}.{kk}' for k in PG.KORIDOR_VLOZH for kk in PG.PO_UMOLCHANIYU[k]}
+    assert set(B.PODPISI_POROGOV) == vse
+    assert 'preduprezhdeniya' not in B.PODPISI_POROGOV and all(k in B.PODPISI_POROGOV for k in B.KNOPKI_POROGOV)
+    assert set(B.KNOPKI_POROGOV_TEKST) == set(B.KNOPKI_POROGOV)
+    for imya in vse:
+        assert B.predel_porog(imya) > 0 and B.poluchit_porog(PG.PO_UMOLCHANIYU, imya) > 0
+
+
+def test_smena_porogov_knopka_chislo_podtverdit_pishet_fajl_i_otpechatok(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    sha0 = PG.otpechatok(PG.zagruzit(str(pf)))
+    b.obrabotat(cb('pg:chas'))
+    o = otvety(mir)[-1]
+    assert 'Сейчас: 10 долл.' in o and 'до 50' in o and knopki_dannye(mir) == ['cancel']
+    b.obrabotat(upd('8', mid=20))
+    o = otvety(mir)[-1]
+    assert 'Час: гасится самая дорогая машина: 10 → 8 долл.' in o and 'Подтверждение действует 2 минуты' in o and sha0[:8] in o
+    assert json.load(open(pf))['chas'] == 10                                              # до кнопки файл не тронут
+    tok = zapros_id(mir)
+    b.obrabotat(cb('pg_da:' + tok, n=2))
+    nov = PG.zagruzit(str(pf))                                                            # файл годен для контроллера и сторожа
+    assert nov['chas'] == 8 and {k: v for k, v in nov.items() if k != 'chas'} == {k: v for k, v in PG.PO_UMOLCHANIYU.items() if k != 'chas'}
+    sha1 = PG.otpechatok(nov)
+    o = otvety(mir)[-1]
+    assert o.startswith('✅ Порог изменён') and '10 → 8 долл.' in o and f'{sha0[:8]}… → {sha1[:8]}…' in o and sha0 != sha1
+    assert stat.S_IMODE(os.stat(pf).st_mode) == 0o644 and [p.name for p in pf.parent.iterdir()] == ['porogi.json']   # читают сторож и контроллер; временного файла нет
+    z = [json.loads(s) for s in open(zh)]
+    assert len(z) == 1 and z[0]['imya'] == 'chas' and z[0]['bylo'] == 10 and z[0]['stalo'] == 8 and z[0]['sha_stalo'] == sha1[:8]
+    assert vne_telegram(mir) == [] and knopki_dannye(mir) == GLAVNYE_KNOPKI
+    b.obrabotat(cb('pg_da:' + tok, n=3))                                                  # одноразовая: второе нажатие ничего не меняет
+    assert 'уже не действует' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 8 and len(list(open(zh))) == 1
+
+
+def test_smena_porogov_komanda_set_vlozhennyj_i_drobnyj(tmp_path):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set parallel.vm 3'))
+    assert 'Одновременно: машин: 4 → 3 шт.' in otvety(mir)[-1]
+    b.obrabotat(cb('pg_da:' + zapros_id(mir)))
+    b.obrabotat(upd('/set zapazdyvanie_dolya 0,2', mid=8))
+    assert '0.1 → 0.2' in otvety(mir)[-1]
+    b.obrabotat(cb('pg_da:' + zapros_id(mir), n=2))
+    nov = PG.zagruzit(str(pf))
+    assert nov['parallel']['vm'] == 3 and nov['parallel']['gpu'] == 2 and nov['zapazdyvanie_dolya'] == 0.2
+    b.obrabotat(upd('/set chas 10', mid=9))
+    assert 'и так 10' in otvety(mir)[-1] and knopki_dannye(mir) == GLAVNYE_KNOPKI
+    b.obrabotat(upd('/set', mid=10))
+    assert 'Как менять порог' in otvety(mir)[-1] and 'potolki.gpu' in otvety(mir)[-1]
+    b.obrabotat(upd('/set nesushchestvuet 5', mid=11))
+    assert 'Как менять порог' in otvety(mir)[-1]
+
+
+@pytest.mark.parametrize('komanda, kusok', [
+    ('/set chas 51', 'вне (0, 50]'), ('/set chas 0', 'вне (0, 50]'), ('/set chas -3', 'Как менять порог'), ('/set mesyac 2001', 'вне (0, 2000]'),
+    ('/set sutki_myagko 120', 'sutki_myagko ≤ sutki_zhestko'), ('/set avariya 1700', 'blok_novyh ≤ avariya'), ('/set parallel.vm 101', 'вне (0, 100]')])
+def test_smena_porogov_vne_koridora_otkaz_fajl_ne_tronut(tmp_path, komanda, kusok):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    iskhodnyj = pf.read_text()
+    b.obrabotat(upd(komanda))
+    o = otvety(mir)[-1]
+    assert kusok in o, o
+    assert pf.read_text() == iskhodnyj and not zh.exists() and b._kv('porog_do') is None and knopki_dannye(mir) == GLAVNYE_KNOPKI
+
+
+def test_smena_porogov_podtverzhdenie_ustarelo_cherez_2_minuty(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas 8'))
+    tok = zapros_id(mir)
+    b.sejchas = lambda: T0 + timedelta(seconds=121)
+    b.obrabotat(cb('pg_da:' + tok))
+    assert 'устарело' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 10 and not zh.exists() and b._kv('porog_do') is None
+    b.sejchas = lambda: T0
+    b.obrabotat(upd('/set chas 8', mid=9))
+    tok = zapros_id(mir)
+    b.sejchas = lambda: T0 + timedelta(seconds=119)                                       # в пределах 2 минут — проходит
+    b.obrabotat(cb('pg_da:' + tok, n=2))
+    assert json.load(open(pf))['chas'] == 8
+
+
+def test_smena_porogov_chuzhoj_tishina_staryj_zapros_ne_zhivet(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas 8'))
+    tok = zapros_id(mir)
+    n_do = len(mir.vyzovy)
+    for c in (cb('pg_da:' + tok, ot=12345), cb('pg_da:' + tok, chat=-100500, tip='group'), upd('/set chas 1', ot=12345, chat=12345)):
+        b.obrabotat(c)
+    assert len(mir.vyzovy) == n_do and json.load(open(pf))['chas'] == 10                  # чужим — ни ответа, ни записи
+    b.obrabotat(upd('/set chas 7', mid=9))                                                # новый вопрос гасит старую кнопку
+    tok2 = zapros_id(mir)
+    b.obrabotat(cb('pg_da:' + tok, n=2))
+    assert 'уже не действует' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 10
+    b.obrabotat(cb('pg_da:podstavnoj', n=3))
+    assert 'уже не действует' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 10
+    b.obrabotat(cb('pg_net:' + tok2, n=4))
+    assert 'Отменил. Порог не менялся' in otvety(mir)[-1] and b._kv('porog_do') is None and not zh.exists()
+
+
+def test_smena_porogov_fajl_izmenilsya_poka_dumal_ne_perezapisyvaem(tmp_path):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas 8'))
+    tok = zapros_id(mir)
+    chuzhoj = json.loads(pf.read_text())
+    chuzhoj['gpt_sutki'] = 15
+    pf.write_text(json.dumps(chuzhoj))
+    b.obrabotat(cb('pg_da:' + tok))
+    assert 'файл порогов изменился' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 10 and json.load(open(pf))['gpt_sutki'] == 15
+
+
+def test_smena_porogov_ne_chislo_posle_knopki_ozhidanie_ostayotsya_otmena_snimaet(tmp_path):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(cb('pg:sutki_zhestko'))
+    b.obrabotat(upd('много', mid=9))
+    assert 'Это не число' in otvety(mir)[-1] and b._kv('porog_vvod')
+    b.obrabotat(cb('cancel', n=2))
+    assert b._kv('porog_vvod') is None and 'Отменил' in otvety(mir)[-1]
+    b.obrabotat(upd('8', mid=10))
+    assert 'Не понял' in otvety(mir)[-1] and json.load(open(pf))['sutki_zhestko'] == 110    # без кнопки число — просто число
+    b.obrabotat(cb('pg:sutki_zhestko', n=3))
+    b.sejchas = lambda: T0 + timedelta(seconds=301)                                       # ожидание числа — 5 минут
+    b.obrabotat(upd('100', mid=11))
+    assert 'Не понял' in otvety(mir)[-1] and json.load(open(pf))['sutki_zhestko'] == 110
+
+
+def test_smena_porogov_pyat_pravok_v_sutki_predel(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    zh.write_text(''.join(json.dumps({'ts': (T0 - timedelta(hours=i + 1)).isoformat(), 'imya': 'chas', 'podpis': 'Час', 'bylo': 9, 'stalo': 10}) + '\n'
+                          for i in range(5)))
+    b.obrabotat(upd('/set chas 8'))
+    assert '5 правок порогов' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 10
+    zh.write_text(''.join(json.dumps({'ts': (T0 - timedelta(days=2)).isoformat(), 'imya': 'chas', 'podpis': 'Час', 'bylo': 9, 'stalo': 10}) + '\n'
+                          for _ in range(5)))
+    b.obrabotat(upd('/set chas 8', mid=9))
+    assert 'Изменить порог?' in otvety(mir)[-1]
+
+
+def test_smena_porogov_net_fajla_ili_negoden_menyat_nechego(tmp_path):
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    pf.unlink()
+    b.obrabotat(cb('pg:chas'))
+    assert 'файла порогов нет' in otvety(mir)[-1] and b._kv('porog_vvod') is None
+    b.obrabotat(upd('/set chas 8', mid=9))
+    assert 'файла порогов нет' in otvety(mir)[-1] and not pf.exists()
+    pf.write_text('{не json')
+    b.obrabotat(upd('/set chas 8', mid=10))
+    assert 'негоден' in otvety(mir)[-1] and pf.read_text() == '{не json'
+    pf.write_text(json.dumps({**PG.PO_UMOLCHANIYU, 'chas': 999}))
+    b.obrabotat(upd('/set chas 8', mid=11))
+    assert 'негоден' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 999            # негодный файл не «чиним» молча
+
+
+def test_smena_porogov_zapis_upala_chestno_fajl_ne_izmenyon(tmp_path, monkeypatch):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set chas 8'))
+    tok = zapros_id(mir)
+
+    def plohaya(path, p):
+        raise PermissionError(13, 'Permission denied')
+    monkeypatch.setattr(B, 'zapisat_porogi', plohaya)
+    b.obrabotat(cb('pg_da:' + tok))
+    assert 'Не смог записать файл порогов' in otvety(mir)[-1] and json.load(open(pf))['chas'] == 10 and not zh.exists()
+
+
+def test_zapisat_porogi_atomarno_oborvannaya_zamena_ostavlyaet_staryj_fajl(tmp_path, monkeypatch):
+    pf = tmp_path / 'porogi.json'
+    pf.write_text(json.dumps(PG.PO_UMOLCHANIYU))
+
+    def plohoj_replace(a, b_):
+        raise OSError('диск')
+    monkeypatch.setattr(os, 'replace', plohoj_replace)
+    with pytest.raises(OSError):
+        B.zapisat_porogi(str(pf), {**PG.PO_UMOLCHANIYU, 'chas': 8})
+    assert json.load(open(pf)) == PG.PO_UMOLCHANIYU and [p.name for p in tmp_path.iterdir()] == ['porogi.json']   # старый цел, временный убран
+
+
+def test_ekran_porogov_pokazyvaet_otpechatok_i_poslednie_pravki_i_storozh_sverka(tmp_path):
+    mir = Mir()
+    p = puls_fajl(tmp_path)
+    b, pf, zh = bot_porogi(tmp_path, mir, puls_file=str(p))
+    sha = PG.otpechatok(PG.zagruzit(str(pf)))
+    zh.write_text(json.dumps({'ts': T0.isoformat(), 'imya': 'chas', 'podpis': 'Час', 'bylo': 9, 'stalo': 10}) + '\n')
+    b.obrabotat(cb('porogi'))
+    o = otvety(mir)[-1]
+    assert f'Отпечаток порогов: {sha[:8]}…' in o and 'Час 9 → 10' in o and '/set chas 8' in o
+    b.obrabotat(cb('storozh', n=2))                                                       # в пульсе нет отпечатка (старый сторож) — строки про пороги нет
+    assert 'Пороги: сторож' not in otvety(mir)[-1]
+    json.dump({**json.load(open(p)), 'porogi_sha': sha}, open(p, 'w'))
+    b.obrabotat(cb('storozh', n=3))
+    assert 'сторож считает по тем же числам, что в файле' in otvety(mir)[-1]
+    json.dump({**json.load(open(p)), 'porogi_sha': 'ff' * 32}, open(p, 'w'))
+    b.obrabotat(cb('storozh', n=4))
+    assert 'ещё считает по прежним' in otvety(mir)[-1]
+
+
+def test_porogi_menyu_knopka_vozvrashchaet_v_menyu_i_spravka_opisyvaet_smenu(tmp_path):
+    mir = Mir()
+    b, _, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(cb('menu'))
+    assert knopki_dannye(mir) == GLAVNYE_KNOPKI
+    assert '✅ Подтвердить' in b.spravka() and '/set' in b.spravka()

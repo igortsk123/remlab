@@ -31,9 +31,9 @@ sudo install -d -o root -g root -m 755 /opt/remlab-guard
 
 ```bash
 # без временных файлов (Codex r4-2 №5): из git прямо в sudo install; любая ошибка — СТОП всей установки (exit 1 в подоболочке),
-# daemon-reload — только если все 9 файлов поставлены и совпали (Codex r5)
+# daemon-reload — только если все 10 файлов поставлены и совпали (Codex r5)
 ( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py \
-         tools/azure/storozh/remlab_guard.py:/opt/remlab-guard/remlab_guard.py tools/azure/storozh/azure_storozh.py:/opt/remlab-guard/azure_storozh.py \
+         tools/azure/kontroller/porogi.py:/opt/remlab-guard/porogi.py tools/azure/storozh/remlab_guard.py:/opt/remlab-guard/remlab_guard.py tools/azure/storozh/azure_storozh.py:/opt/remlab-guard/azure_storozh.py \
          infra/azure-guard/remlab-guard-bot.service:/etc/systemd/system/remlab-guard-bot.service \
          infra/azure-guard/remlab-guard-klyuch.path:/etc/systemd/system/remlab-guard-klyuch.path \
          infra/azure-guard/remlab-guard-klyuch.service:/etc/systemd/system/remlab-guard-klyuch.service \
@@ -41,9 +41,9 @@ sudo install -d -o root -g root -m 755 /opt/remlab-guard
     git -C ~/igor/remlab cat-file -e "$C:${f%%:*}" || { echo "нет ${f%%:*} в $C — СТОП"; exit 1; }
     git -C ~/igor/remlab show "$C:${f%%:*}" | sudo install -o root -g root -m 644 /dev/stdin "${f#*:}" || { echo "не поставил ${f#*:} — СТОП"; exit 1; }
     [ "$(git -C ~/igor/remlab show "$C:${f%%:*}" | sha256sum)" = "$(sudo cat "${f#*:}" | sha256sum)" ] && echo "ok ${f#*:}" || { echo "НЕ СОВПАЛ ${f#*:} — СТОП"; exit 1; }
-  done ) && sudo systemctl daemon-reload && echo "все 9 файлов на месте"
+  done ) && sudo systemctl daemon-reload && echo "все 10 файлов на месте"
 ```
-Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 9 файлов), без временных файлов в `/tmp`; `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем); `azure_storozh.py` — чтение и действия в Azure, лежит рядом и в пробе не загружается (сети и ключа в пробе нет; боевой режим — отдельным шагом по слову владельца, drop-in `remlab-guard.service.d/chtenie.conf`). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
+Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 10 файлов), без временных файлов в `/tmp`; `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем); `azure_storozh.py` — чтение и действия в Azure, лежит рядом и в пробе не загружается (сети и ключа в пробе нет; боевой режим — отдельным шагом по слову владельца, drop-in `remlab-guard.service.d/chtenie.conf`). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
 `systemd-analyze security remlab-guard-bot.service` — оценка ниже 2,0 («OK»). Откат: файлы в `~/remlab-logs/_k-ubore/` + daemon-reload.
 
 ```bash
@@ -62,13 +62,15 @@ printf '# id входа remlab-controller (Codex r3): только root пише
 
 **Пороги и пробный сторож (круг 9) — тоже ДО блока 3, потом у директора `install` и `enable` нет.** Сторож без файла порогов не стартует, поэтому порядок такой: пороги → проверка юнитов → один тик → таймер. Каждый следующий шаг идёт только после «ok» предыдущего (`&&`):
 ```bash
-S=$(git -C ~/igor/remlab show "$C:tools/azure/kontroller/porogi.py") && [ -n "$S" ] && python3 -I -c 'import json,sys,types; m=types.ModuleType("p"); exec(sys.argv[1], m.__dict__); print(json.dumps(m.zagruzit(), ensure_ascii=False, sort_keys=True))' "$S" \
-  | sudo install -o root -g root -m 644 /dev/stdin /etc/remlab-guard.d/porogi.json \
+sudo install -d -o remlab-guard -g remlab-guard -m 755 /etc/remlab-guard-porogi \
+  && S=$(git -C ~/igor/remlab show "$C:tools/azure/kontroller/porogi.py") && [ -n "$S" ] && python3 -I -c 'import json,sys,types; m=types.ModuleType("p"); exec(sys.argv[1], m.__dict__); print(json.dumps(m.zagruzit(), ensure_ascii=False, sort_keys=True))' "$S" \
+  | sudo install -o remlab-guard -g remlab-guard -m 644 /dev/stdin /etc/remlab-guard-porogi/porogi.json \
+  && sudo ln -sfn /etc/remlab-guard-porogi/porogi.json /etc/remlab-guard.d/porogi.json \
   && systemd-analyze verify /etc/systemd/system/remlab-guard.service /etc/systemd/system/remlab-guard.timer \
   && sudo systemctl start remlab-guard.service && ls -l /run/remlab-guard/heartbeat \
   && sudo systemctl enable --now remlab-guard.timer && echo "сторож (проба) запущен"
 ```
-Зачем: файл порогов один на сторож и контроллер (их отпечаток должен совпасть); проверка юнитов и один пробный тик — до включения таймера; таймер включается только если все шаги прошли.
+Зачем: файл порогов один на сторож и контроллер (их отпечаток должен совпасть); лежит в папке бота `/etc/remlab-guard-porogi` (755, файл 644, хозяин `remlab-guard`): менять пороги может только владелец кнопкой «✅ Подтвердить» в боте (TG 4440), директор и контроллер файл только читают; старый путь `/etc/remlab-guard.d/porogi.json` — ссылка на него, юниты и контроллер не меняются; проверка юнитов и один пробный тик — до включения таймера; таймер включается только если все шаги прошли.
 Ждём: `сторож (проба) запущен`; `/run/remlab-guard/heartbeat` с правами `-rw-r--r--`; через 2–3 минуты время файла обновляется. Пульс покажет `azure_ok=false` (снимка Azure нет — сторож пока в пробе; контроллер при этом отказывает в новых заявках, так и надо). Откат: `sudo systemctl disable --now remlab-guard.timer`, затем файл порогов `sudo mv` в `_k-ubore`. Подробности и проверки — `~/remlab-logs/T-20261222-azure/list-ustanovki-remlab-guard.md`.
 
 ## Блок 3 — директор теряет доступ (сразу после блока 1, ДО токена и ключа Azure; слово владельца)
