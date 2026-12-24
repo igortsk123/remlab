@@ -868,7 +868,7 @@ def test_worker_fail_read_timeout_falls_back_when_site_rejects():
     for first, want in ((400, ['read_timeout', 'timeout']), (200, ['read_timeout'])):
         sent = []
 
-        def post(path, body, sent=sent, first=first):
+        def post(path, body, sent=sent, first=first, **kw):   # Worker.fail шлёт и otvet= (тело ответа для потолка ожидания, Z120 шаг 4)
             sent.append(body['code'])
             return first if len(sent) == 1 else 200
         me = SimpleNamespace(flush_trace=lambda *a, **k: None, _post=post, spent=lambda wd: 0.0, done=[], streak=0,

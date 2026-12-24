@@ -67,9 +67,11 @@ export function ozhidanieDbTests(c: () => Ctx): void {
       const { id } = await c().seed();
       expect(await zhdat(await claim(id))).toBe("queued");
       await c().pg`update trial_jobs set waiting_since = now() - interval '2 hours' where id = ${id}`;
+      const was = ((await row(id)).waiting_since as Date).getTime();
       const f = await claim(id);
       expect(await c().repo.failJob({ ...f, code: "vlm_error", retryable: true, retryAfterSec: 1 })).toBe("queued");
       expect(await row(id)).toMatchObject({ status: "queued", attempt: 1, error_code: "vlm_error" });
+      expect(((await row(id)).waiting_since as Date | null)?.getTime()).toBe(was);   // отсчёт ожидания прочий сбой не сбрасывает и не сдвигает
     });
 
     it("ручка fail: потолок → {status: failed, potolok: ozhidanie, minut}; обычный возврат — без метки", async () => {
