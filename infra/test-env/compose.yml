@@ -107,7 +107,10 @@ services:
       # Ссылки и IP для админа (ветка admin-klyuchi; на проде — `docker-compose.yml`): стенд = будущий прод, имена те же, чтобы Г1 не краснел после выкладки.
       # TRIAL_ACCESS_LOG=1 пишет IP и браузер загрузки в журнал `trial_access_log` (TRIAL_ACCESS_LOG_DAYS, пусто → 365 дн.); пусто = ВЫКЛ, как на проде. Включать только после правки текста политики.
       # TRIAL_ADMIN_KEY_HASH — sha256 (hex) ключа админа для `/api/admin/v1/uploads*`; на стенде свой хеш из stend.env (пусто → ручки 404). Секрета в имени нет — это отпечаток.
-      # TRIAL_KEY_SECRET и _PREV на стенд не кладём: по шаблону `.*_SECRET.*` они только на проде (А4, секреты).
+      # TRIAL_KEY_SECRET (32 байта base64, шифр ссылки агента) и _PREV (прежний на время смены): на стенде СВОИ значения, не прода (владелец TG 5293, ❓357);
+      # создаёт и дописывает в stend.env лист sudo `sudo-stend-sekrety.sh`, значений нигде не печатает. Нет в stend.env — пусто: ссылка агента не хранится, /try как было.
+      - TRIAL_KEY_SECRET=${TRIAL_KEY_SECRET:-}
+      - TRIAL_KEY_SECRET_PREV=${TRIAL_KEY_SECRET_PREV:-}
       - TRIAL_ACCESS_LOG=${TRIAL_ACCESS_LOG:-}
       - TRIAL_ACCESS_LOG_DAYS=${TRIAL_ACCESS_LOG_DAYS:-}
       - TRIAL_ADMIN_KEY_HASH=${TRIAL_ADMIN_KEY_HASH:-}
