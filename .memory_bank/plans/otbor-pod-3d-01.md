@@ -5,12 +5,12 @@ workstream: mesh
 slug: otbor-pod-3d-01
 title: "Отбор товаров под 3D: только подкатегории, отобранные глазом, и фото без лишнего — П1.263"
 scope: Ф1 подкатегории глазом (сделано); Ф2 фильтр фото (сделан, выкл); Ф3 включить и слить с очередью мешей; Ф4 очередь → перегон способом пути С
-status: in_progress
-pause_reason: ""
+status: partial
+pause_reason: "без движения с 09.12; фокус 23→24.12 — k6, Z101, rf, партнёры (директор 24.12, гейт PLAN-STUCK)"
 resume_trigger: "способ покраски выбран пробой Дигарса (mesh-variant-c-pixal3d-01 Ш7)"
 approved: "08.12 — владелец, TG 4785, 4798"
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-24
 owner_source: TG 4785, 4798
 importance: med
 tier1: ../core/mesh-pipeline.md

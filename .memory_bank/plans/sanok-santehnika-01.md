@@ -5,12 +5,12 @@ workstream: catalog
 slug: sanok-santehnika-01
 title: "Санок в каталог: сантехника (ванны, унитазы, раковины, полотенцесушители…) с размерами — П1.260"
 scope: Ф1 загрузка и размеры (сделано); Ф2 подсчёт стиля ночью и показ на сайте; Ф3 проверка на санузлах туров
-status: in_progress
-pause_reason: ""
+status: partial
+pause_reason: "без движения с 09.12; фокус 23→24.12 — k6, Z101, rf, партнёры (директор 24.12, гейт PLAN-STUCK)"
 resume_trigger: "ночной подсчёт стиля 10.12 → утром сверка числа на сайте"
 approved: "08.12 — владелец, TG 4685/4698/4700"
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-24
 owner_source: TG 4685, 4698, 4700
 importance: med
 tier1: ../core/catalog.md

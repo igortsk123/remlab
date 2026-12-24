@@ -3,9 +3,11 @@ title: "100 планов этажей к утру — ночь 08→09.12"
 tier: 2
 topic: etazhi-sotnya-noch
 scope: Ночь 08→09.12 — 100 планов этажей к утру: v8, мебель по ответу Opus, туры, недостающие модели, калькулятор
-status: in_progress
+status: partial
+pause_reason: "без движения с 09.12; фокус 23→24.12 — k6, Z101, rf, партнёры (директор 24.12, гейт PLAN-STUCK)"
+resume_trigger: "слово владельца или очередь П1 после ночных задач"
 created: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-24
 importance: high
 ---
 

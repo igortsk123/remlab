@@ -5,12 +5,12 @@ workstream: mesh
 slug: mesh-variant-c-pixal3d-01
 title: "Меши: вариант С — Pixal3D по шаблону ComfyUI (форма + покраска одним заходом) на контрольных, сравнение с А; подготовка фото"
 scope: Ш1 один диван; Ш2 69 контрольных + спасение 15 крупным фото; Ш3 фото перед 3D — матирование бликов, с ним и без; Ш4 страница А | С; Ш5 при успехе — путь А на ComfyUI (5 товаров)
-status: in_progress
-pause_reason: ""
-resume_trigger: ""
+status: partial
+pause_reason: "без движения с 09.12; фокус 23→24.12 — k6, Z101, rf, партнёры (директор 24.12, гейт PLAN-STUCK)"
+resume_trigger: "слово владельца или очередь П1 после ночных задач (mesh-путь С сейчас идёт в k6, T-20261222-k6-clore)"
 approved: "09.12 — владелец, TG 4982/4983, 3894, 3900–3906, 3953–3964"
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-24
 owner_source: TG 4982, 4983, 3878–3906, 3953, 3954, 3956–3958, 3961–3964
 importance: high
 tier1: ../core/mesh-pipeline.md
