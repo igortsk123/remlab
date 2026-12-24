@@ -477,6 +477,19 @@ def test_gpu_import():
         ok(st['no_node'] == 1 and st['imported'] == 0, 'маска не fp32 (старый образ) → не берём')
 
 
+def test_default_cfg():
+    print('18. get/put без cfg берут правила видеокарты (Z122, ruff F821: раньше — NameError «rules»)')
+    p = photo(41)
+    alpha = Image.new('L', p.size, 55)
+    with tempfile.TemporaryDirectory() as td:
+        with env(**gpu_env(td)):
+            tag = MC.env_tag_gpu(CO1.BIREFNET_REPO, CO1.BIREFNET_REVISION, GPU_W)
+            ok(MC.get(p, tag) is None, 'get без cfg: пусто в хранилище → None, не NameError')
+            ok(MC.put(alpha, p, tag) is True, 'put без cfg: записано в папку из правил видеокарты')
+            got = MC.get(p, tag)
+            ok(got is not None and same(got, alpha) and os.path.isdir(os.path.join(td, 'gpu')), 'get без cfg: читает то, что записал put без cfg')
+
+
 if __name__ == '__main__':
     test_get_corrupt()
     test_atomic_and_writers()
@@ -488,5 +501,6 @@ if __name__ == '__main__':
     test_gpu_origin()
     test_gpu_make_input()
     test_gpu_import()
+    test_default_cfg()
     print(f'tests_mask_cache: ошибок {len(bad)}')
     sys.exit(1 if bad else 0)

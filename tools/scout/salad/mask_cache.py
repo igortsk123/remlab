@@ -104,7 +104,7 @@ def min_free_gb() -> tuple[float, str]:
 
 def get(src: Image.Image, tag: str, cfg: dict | None = None) -> Image.Image | None:
     """Альфа из кэша (режим 'L', размер как у фото) или None (нет/битый — битый с пояснением). При попадании обновляет давность использования."""
-    cfg = cfg or rules()
+    cfg = cfg or gpu_rules()        # Z122 (ruff F821): `rules()` осталось от убранного кэша на ЦП (17.12) — по умолчанию правила видеокарты, как в mask_import
     p = path_for(cfg['dir'], key_for(src, tag))
     if not os.path.exists(p):
         return None
@@ -161,7 +161,7 @@ def evict(root: str, need: int, max_bytes: int) -> int:
 
 def put(alpha: Image.Image, src: Image.Image, tag: str, cfg: dict | None = None) -> bool:
     """Записать альфу в кэш атомарно. → записано ли. Не бросает: нет места / не пишется — строка и результат вычисления остаётся у вызывающего."""
-    cfg = cfg or rules()
+    cfg = cfg or gpu_rules()        # Z122 (ruff F821): было `rules()` — функции нет
     try:
         need_gb, guard = min_free_gb()
         os.makedirs(cfg['dir'], exist_ok=True)

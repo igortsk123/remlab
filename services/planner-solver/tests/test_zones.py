@@ -448,3 +448,35 @@ def test_validate_fast_hard_equivalence():
             assert full == fast, (os.path.basename(f), full, fast)
             checked += 1
     assert checked >= 20
+
+
+def test_window_nook_gate_rejected_diag_in_meta(monkeypatch):
+    """Z122 (ruff F821 zones.py:1084): гейт качества отклонил оконный уголок (+wr) — в meta.window_nook пробовали и не встал (placed=False, gate_rejected), а не «placed=True»."""
+    import copy
+
+    import planner.quality as Q
+    import planner.template as TP
+    from planner.models import Item, Opening, Room
+    from planner.zones import solve_zoned
+    items = [Item(role="диван", w_cm=220, d_cm=95, h_cm=85), Item(role="тв-тумба", w_cm=160, d_cm=40, h_cm=50),
+             Item(role="столик", w_cm=100, d_cm=60, h_cm=45), Item(role="кресло", w_cm=80, d_cm=85, h_cm=80)]
+    room = Room(width_cm=400, depth_cm=520, band="21-25",
+                openings=[Opening(kind="door", wall="south", offset_cm=40, width_cm=90, swing_cm=92),
+                          Opening(kind="window", wall="north", offset_cm=100, width_cm=140, swing_cm=0)])
+    sample = []
+
+    def fake_wr(room_, keep, free, fixed=None):          # оконный уголок «нашёл место»: диагноз шаблона + одна расстановка
+        TP.WINDOW_DIAG.clear()
+        TP.WINDOW_DIAG.update({"placed": "window_anchor", "candidates": 3})
+        return [copy.copy(sample[0])] if sample else None
+
+    monkeypatch.setattr(TP, "place_window_reading", fake_wr)
+    outs, _ = solve_zoned(room, items, top_k=1)
+    sample.append(outs[0].placements[-1])
+    outs, gid = solve_zoned(room, items, top_k=1)
+    assert gid.endswith("+wr") and outs[0].meta["window_nook"]["placed"] is True        # гейт пропустил: уголок на плане
+    monkeypatch.setattr(Q, "not_worse", lambda a, b: False)                                   # гейт отклоняет всё
+    outs, gid = solve_zoned(room, items, top_k=1)
+    assert not gid.endswith("+wr")
+    nook = outs[0].meta["window_nook"]
+    assert nook["placed"] is False and nook["gate_rejected"] is True and nook["candidates"] == 3, nook

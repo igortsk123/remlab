@@ -1080,10 +1080,11 @@ def _solve_zoned_core(room: Room, items, _ladder_skip: int = 0, **kw):
                               f"щели {_q_before['sliver_m2']:.2f}→{_q_after['sliver_m2']:.2f} м²",
                               file=_s.stderr, flush=True)
                     if tag == '+wr':
-                        try:                       # Q10-0: «пробовали и не влезло» ≠ «не пробовали»
-                            lay.meta.setdefault('window_nook', {}).update(_tplmod.WINDOW_DIAG)
-                        except Exception:
-                            pass
+                        # Q10-0: «пробовали и не влезло» ≠ «не пробовали». Раскладки (`lay`) здесь ещё нет — пишем в _WR_DIAG,
+                        # его кладут в meta.window_nook в конце (Z122: прежний `lay.meta…` в try/except тихо падал NameError)
+                        _WR_DIAG.update(getattr(_tplmod, 'WINDOW_DIAG', {}) or {})
+                        _WR_DIAG['placed'] = False            # гейт отклонил — на плане уголка нет
+                        _WR_DIAG['gate_rejected'] = True
                     if tag == '+qz':
                         # Q5 (Codex): отказ гейта качества — в QUIET_DIAG, иначе сертификат
                         # second_pod показывал «placed», а зоны в плане нет
