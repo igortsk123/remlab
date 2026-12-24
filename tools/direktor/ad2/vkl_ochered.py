@@ -128,13 +128,20 @@ def okna_sejchas(c, svezho=SVEZHO_SNIMOK_MIN):
 
 # ── план ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def sostavit(otk, okna, temy, zz):
-    """→ (строки плана, вторые окна). Строка: dict(Z, kak 'naznacheno'|'ochered', okno, mesto, pct, tema, tekst, osnovanie)."""
+def sostavit(otk, okna, temy, zz, reshenie=None):
+    """→ (строки плана, вторые окна). Строка: dict(Z, kak 'naznacheno'|'ochered', okno, mesto, pct, tema, tekst, osnovanie).
+    reshenie {Z: 'машина/окно'} — выбор директора, какое окно держит Z (когда её держат два): остальные окна Z — «вторые»."""
     rows, vtorye = [], []
     ochered = []
+    reshenie = reshenie or {}
     for z in sorted(otk, key=nomer):
         o = otk[z]
-        if z in okna:
+        if z in reshenie:
+            ok = reshenie[z]
+            rest = [r for r in okna.get(z, []) if r['okno'] != ok]
+            rows.append(dict(Z=z, kak='naznacheno', okno=ok, mesto='', pct=o['pct'], tema=o['tema'], tekst=o['tekst'], osnovanie=f'окно {ok} держит {z} по решению директора'))
+            vtorye += [(r['okno'], z) for r in rest]
+        elif z in okna:
             h, *rest = okna[z]
             rows.append(dict(Z=z, kak='naznacheno', okno=h['okno'], mesto='', pct=o['pct'], tema=o['tema'], tekst=o['tekst'],
                              osnovanie=f"окно {h['okno']} ({h['sost']}) держит {z} с {h['s_ts'][5:16].replace('T', ' ')} UTC"))
@@ -334,6 +341,7 @@ def main(argv=None, out=None, now=None):
     ap.add_argument('--dt')
     ap.add_argument('--zhurnal', default=None, help='каталог боевого журнала (по умолчанию ZHURNAL_ZADACH_DIR или ~/.local/state/remlab/zhurnal-zadach)')
     ap.add_argument('--nz-fajl', default=NZ_FAJL)
+    ap.add_argument('--okno', action='append', default=[], metavar='Z=машина/окно', help='plan: решение директора — какое окно держит Z (можно несколько раз)')
     x = ap.parse_args(argv)
     now = now or utc_now()
     plan_p = os.path.join(x.papka, 'vkl-plan.tsv')
@@ -341,7 +349,14 @@ def main(argv=None, out=None, now=None):
         c = sqlite3.connect(f'file:{x.baza}?mode=ro', uri=True)
         otk = otkrytye(x.tsv)
         temy, zz = glavnye_ranki(x.glavnye)
-        rows, vtorye = sostavit(otk, okna_sejchas(c), temy, zz)
+        reshenie = {}
+        for s in x.okno:
+            m = re.fullmatch(r'(Z\d+)=([\w.-]+/(?:рабочий \d+|r\d+))', s)
+            if not m or m[1] not in otk:
+                print(f'ОТКАЗ: --okno «{s}»: нужно Zn=машина/окно, и Z открыта в реестре', file=sys.stderr)
+                return 2
+            reshenie[m[1]] = m[2]
+        rows, vtorye = sostavit(otk, okna_sejchas(c), temy, zz, reshenie)
         p = zapisat_plan(rows, vtorye, x.papka, otk)
         print(f'план: {p} — {len(rows)} строк (НАЗНАЧЕНА {sum(1 for r in rows if r["kak"] == "naznacheno")}, ОЧЕРЕДЬ {sum(1 for r in rows if r["kak"] == "ochered")}); брифы — {x.papka}/vkl-brify', file=out)
         return 0

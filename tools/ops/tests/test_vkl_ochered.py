@@ -114,6 +114,27 @@ def test_план_записывается_и_читается_обратно_с
     assert 'common/рабочий 1' in b and 'внедрить журнал' in b and '~/remlab-logs/Z2' in b and not (tmp_path / 'vkl' / 'vkl-brify' / 'Z3.md').exists()
 
 
+def test_решение_директора_выбирает_окно_а_остальные_становятся_вторыми(tmp_path):
+    otk, okna, temy, zz = sostav(tmp_path)
+    rows, vtorye = V.sostavit(otk, okna, temy, zz, {'Z2': 'common/рабочий 2'})
+    z2 = next(r for r in rows if r['Z'] == 'Z2')
+    assert z2['okno'] == 'common/рабочий 2' and 'по решению директора' in z2['osnovanie'] and vtorye == [('common/рабочий 1', 'Z2')]
+    rows2, v2 = V.sostavit(otk, okna, temy, zz, {'Z3': 'router/r5'})                       # Z из очереди можно посадить в окно — слово директора
+    assert next(r for r in rows2 if r['Z'] == 'Z3')['kak'] == 'naznacheno' and [r['Z'] for r in rows2 if r['kak'] == 'ochered'] == ['Z1', 'Z5', 'Z6']
+
+
+def test_main_plan_okno_переопределяет_и_плохой_аргумент_отказ(tmp_path):
+    a = obshchie(tmp_path)
+    rc, out, _ = zapusk(['plan', '--okno', 'Z2=common/рабочий 2'] + a)
+    assert rc == 0
+    plan = V.chitat_plan(str(tmp_path / 'vkl' / 'vkl-plan.tsv'))
+    assert next(r for r in plan if r['Z'] == 'Z2')['okno'] == 'common/рабочий 2'
+    assert 'вторая окно той же Z, в журнал не идёт: common/рабочий 1 — Z2' in (tmp_path / 'vkl' / 'vkl-plan.tsv').read_text(encoding='utf-8')
+    assert 'common/рабочий 2' in (tmp_path / 'vkl' / 'vkl-brify' / 'Z2.md').read_text(encoding='utf-8')
+    for плохо in ('Z2=рабочий 2', 'Z4=common/рабочий 2', 'Z2'):                             # без машины; Z закрыта (100 %); без «=»
+        assert zapusk(['plan', '--okno', плохо] + a)[0] == 2
+
+
 @pytest.mark.parametrize('строки, что', [
     ('Z1\tochered\t\t\t90\tt\tx\to\n', 'нет места'),
     ('Z1\tnaznacheno\tрабочий 1\t\t90\tt\tx\to\n', 'нужно «машина/окно»'),
