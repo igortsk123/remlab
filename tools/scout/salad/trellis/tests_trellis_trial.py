@@ -1195,10 +1195,10 @@ ok('категории: UVAtlas (в любом регистре и записи)
    and cf('RuntimeError: CUDA driver error', {'fatal': True}) == 'cuda' and cf('ValueError: форма: нет мешей') == 'other' and cf(None) == 'other')
 ok('приоритеты: UVAtlas важнее прочего, убитый контейнер важнее «CUDA» в том же тексте', cf('CUDA out of memory in UVAtlas') == 'uvatlas' and cf('CUDA context lost; код -9') == 'oom_ram')
 jm = T.job_mem({'metrics': {'peak_vram_gb': 18.5, 'peak_rss_gb': 21.0, 'peak_cgroup_gb': 27.5}}, 32.0)
-ok('пики из метрик done: видео, процесс, группа и лимит группы', jm == {'peak_vram_gb': 18.5, 'peak_rss_gb': 21.0, 'peak_cgroup_gb': 27.5, 'mem_limit_gb': 32.0}, str(jm))
+ok('пики из метрик done: видео, процесс, группа и лимит группы', jm == {'peak_vram_gb': 18.5, 'peak_rss_gb': 21.0, 'peak_cgroup_gb': 27.5, 'mem_limit_gb': 32.0, 'karta_gb': None}, str(jm))
 jf = T.job_mem({'diag': {'peak_rss_gb': 30.5, 'stage_mem': {'start': {'peak_allocated_gb': 1.0, 'cgroup_gb': 12.0}, 'views': {'peak_allocated_gb': 14.0, 'cgroup_gb': 29.0}}, 'mem': {'peak_allocated_gb': 2.0, 'cgroup_gb': 30.5}}}, 32.0)
-ok('пики упавшего задания — из диагностики воркера (стадии до падения + текущий замер)', jf == {'peak_vram_gb': 14.0, 'peak_rss_gb': 30.5, 'peak_cgroup_gb': 30.5, 'mem_limit_gb': 32.0}, str(jf))
-ok('нет данных — None, а не ноль', T.job_mem({}, 32.0) == {'peak_vram_gb': None, 'peak_rss_gb': None, 'peak_cgroup_gb': None, 'mem_limit_gb': 32.0})
+ok('пики упавшего задания — из диагностики воркера (стадии до падения + текущий замер)', jf == {'peak_vram_gb': 14.0, 'peak_rss_gb': 30.5, 'peak_cgroup_gb': 30.5, 'mem_limit_gb': 32.0, 'karta_gb': None}, str(jf))
+ok('нет данных — None, а не ноль', T.job_mem({}, 32.0) == {'peak_vram_gb': None, 'peak_rss_gb': None, 'peak_cgroup_gb': None, 'mem_limit_gb': 32.0, 'karta_gb': None})   # карта — None: ни nvidia-smi, ни total_gb
 
 
 class MemGW(FakeGW):
@@ -1225,7 +1225,14 @@ sm7 = json.load(open(os.path.join(d, 'out', 'summary-trial-mvadapter-i2tex-q1.js
 ok('итог по товару: пики видео/процесса/группы и лимит группы (из профиля) у каждого товара', all(sm7['by_sku'][k]['peak_rss_gb'] == 22.5 and sm7['by_sku'][k]['peak_cgroup_gb'] == 26.0 and sm7['by_sku'][k]['peak_vram_gb'] == 17.0
                                                                                       and sm7['by_sku'][k]['mem_limit_gb'] == _PM / 1024 for k in ('a:1', 'b:2', 'c:3')), str(sm7['by_sku']))
 ok('счётчик отказов в summary: все категории и not_run есть, при успехе — нули', sm7['fail_classes'] == {'uvatlas': 0, 'oom_gpu': 0, 'oom_ram': 0, 'shape_changed': 0, 'cuda': 0, 'other': 0, 'not_run': 0}, str(sm7['fail_classes']))
-ok('в строке «товар …» память видна: видео, процесс, группа из лимита', 'видео 17.0 ГБ, процесс 22.5 ГБ, группа 26.0 из ' + f'{_PM / 1024:.1f} ГБ' in buf7.getvalue() and '"fail_classes"' in buf7.getvalue())
+ok('в строке «товар …» память видна: видео из карты (нет данных — «?»), процесс, группа из лимита профиля',
+   'видео 17.0 из ? ГБ карты, процесс 22.5 ГБ, группа 26.0 из ' + f'{_PM / 1024:.1f} ГБ профиля' in buf7.getvalue() and '"fail_classes"' in buf7.getvalue())
+_jm = T.job_mem({'metrics': {'peak_vram_gb': 24.24, 'gpu_after': {'name': 'NVIDIA GeForce RTX 5090', 'memory_total_mib': 32607}}}, 24.0)
+ok('Z116: «из N ГБ» у видео — настоящая карта по nvidia-smi узла (RTX 5090 → 31.8), не лимит профиля 24.0',
+   _jm['karta_gb'] == 31.8 and T.stroka_pamyati(_jm).startswith('видео 24.24 из 31.8 ГБ карты,') and 'группа None из 24.0 ГБ профиля' in T.stroka_pamyati(_jm), T.stroka_pamyati(_jm))
+ok('Z116: нет nvidia-smi — карта из драйвера по стадиям (total_gb), нет и его — «из ?»',
+   T.job_mem({'diag': {'stage_mem': {'a': {'peak_allocated_gb': 9.0, 'total_gb': 23.99}}}}, 24.0)['karta_gb'] == 24.0
+   and T.stroka_pamyati(T.job_mem({}, 24.0)).startswith('видео None из ? ГБ карты,'))
 buf8 = io.StringIO()
 with __import__('contextlib').redirect_stdout(buf8):
     rc, mg8, br8, _ = go(d, model='mvadapter-i2tex', skus=['a:1', 'b:2', 'c:3'], shape_dir=cat2, texture_mesh=None, gw=MemGW, script={'fail_jobs': 2}, mem_mb=None, fail_streak=9, suffix='q2')

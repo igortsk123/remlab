@@ -441,7 +441,24 @@ def job_mem(x: dict, mem_limit_gb: float | None) -> dict:
     vram = m.get('peak_vram_gb') if m.get('peak_vram_gb') is not None else mx([v.get('peak_allocated_gb') for v in stages])
     rss = m.get('peak_rss_gb') if m.get('peak_rss_gb') is not None else dg.get('peak_rss_gb')
     cg = m.get('peak_cgroup_gb') if m.get('peak_cgroup_gb') is not None else mx([v.get('cgroup_gb') for v in stages])
-    return {'peak_vram_gb': vram, 'peak_rss_gb': rss, 'peak_cgroup_gb': cg, 'mem_limit_gb': mem_limit_gb}
+    return {'peak_vram_gb': vram, 'peak_rss_gb': rss, 'peak_cgroup_gb': cg, 'mem_limit_gb': mem_limit_gb, 'karta_gb': karta_gb(m, stages)}
+
+
+def karta_gb(m: dict, stages: list) -> float | None:
+    """Память настоящей карты узла, ГБ: nvidia-smi воркера (`gpu_after.memory_total_mib`), запасной — драйвер по стадиям (`total_gb` из mem_get_info). Нет — None
+    (не профиль: лимит группы — память контейнера, не видеокарты; Z116, владелец поймал «видео 24,2 из 24» на RTX 5090 32 ГБ)."""
+    mib = (m.get('gpu_after') or {}).get('memory_total_mib') if isinstance(m.get('gpu_after'), dict) else None
+    if isinstance(mib, (int, float)) and mib > 0:
+        return round(mib / 1024, 1)
+    vals = [v.get('total_gb') for v in stages if isinstance(v.get('total_gb'), (int, float)) and v.get('total_gb') > 0]
+    return round(max(vals), 1) if vals else None
+
+
+def stroka_pamyati(v: dict) -> str:
+    """Память товара строкой журнала: «видео П из К ГБ карты» (К — настоящая карта, нет данных — «?»), процесс, группа из лимита профиля."""
+    karta = v.get('karta_gb')
+    return (f'видео {v.get("peak_vram_gb")} из {karta if karta is not None else "?"} ГБ карты, процесс {v.get("peak_rss_gb")} ГБ, '
+            f'группа {v.get("peak_cgroup_gb")} из {v.get("mem_limit_gb")} ГБ профиля')
 
 
 def save_stages(out: str, sku: str, job_id: str, data: bytes) -> dict:
@@ -2050,7 +2067,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                      'fail_class': classify_failure(x.get('error'), x.get('diag')) if x.get('status') == 'failed' else None, **job_mem(x, mem_limit_gb)} if x else
                     {'job_id': j['job_id'], 'status': 'not_run', 'seconds': None, 'glb': None, 'error': None, 'fail_class': None, **job_mem({}, mem_limit_gb)})
             for sku, v in summary['by_sku'].items():
-                say('товар', sku, v['status'], v['fail_class'] or '', f'видео {v["peak_vram_gb"]} ГБ, процесс {v["peak_rss_gb"]} ГБ, группа {v["peak_cgroup_gb"]} из {v["mem_limit_gb"]} ГБ',
+                say('товар', sku, v['status'], v['fail_class'] or '', stroka_pamyati(v),
                     v['glb'] or v['error'] or '')
         fc = {k: 0 for k in FAIL_CLASSES}                  # счётчик отказов по категориям (для любой модели) + не дошедшие до запуска
         for x in summary['jobs']:
