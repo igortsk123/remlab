@@ -9,6 +9,8 @@ CI (с 24.11, ревью Fable Б9/Б10): блокирует `--since 2026-11-25
   BRIEF-PIPELINE  нет какой-то из 4 строк конвейера: «правило изменено», «где ещё действует», «шаг пересоберёт», «особый случай» (P-071)
   BRIEF-BOUNDS    нет раздела/строки «Границы» (P-072)
   BRIEF-MEMCHECK  нет «/memory-check не запускать — свод директор» (P-072/P-071)
+  BRIEF-Z         в первой строке нет номера задачи `Z…` и нет строки «Z-нет: причина» (план Astra-2, очередь 2): без Z сторож и журнал рабочего не видят (33 из 63 строк ночи 22→23.12)
+  BRIEF-HOD       нет строки журнала «ПРИНЯЛ … ХОД … ЖДУ» (команды `zadacha prinyal/hod/zhdu`; готовый блок печатает `zadacha naznacheno`, поле `rabochemu`) или «Журнал-нет: причина»
 «N/A: причина» вместо содержимого допустимо — проверяется наличие самой строки, не её смысл. Без зависимостей (python 3.9+).
 Запуск: `python tools/ops/brief_lint.py [файл …] [--since 20261123|2026-11-23] [--block КАТ,…] [--root .]`; тест: `python -m pytest tools/ops/tests/test_brief_lint.py -q`."""
 from __future__ import annotations
@@ -21,7 +23,11 @@ from pathlib import Path
 LABEL = re.compile(r"^\[[^\]\n]{2,40}\]\s+T-\d{8}-\d+")
 NAME = re.compile(r"^brief-T-(\d{8})-\d+.*\.md$")
 PIPELINE = (("правило изменено", "правило изменено"), ("где ещё действует", "где ещё действует"), ("шаг пересоберёт", "пересоберёт"), ("особый случай", "особый случай"))
-CATEGORIES = ("BRIEF-LABEL", "BRIEF-SALAD", "BRIEF-CLEAN", "BRIEF-PIPELINE", "BRIEF-BOUNDS", "BRIEF-MEMCHECK")
+CATEGORIES = ("BRIEF-LABEL", "BRIEF-SALAD", "BRIEF-CLEAN", "BRIEF-PIPELINE", "BRIEF-BOUNDS", "BRIEF-MEMCHECK", "BRIEF-Z", "BRIEF-HOD")
+RX_Z = re.compile(r"(?<![A-Za-zА-Яа-я0-9])Z\d+[а-я]?(?![A-Za-z0-9])")
+RX_Z_NET = re.compile(r"^\s*Z-нет:\s*\S.{9,}", re.M)                          # исход для срочного брифа без задачи: причина не короче 10 знаков
+RX_ZHURNAL_NET = re.compile(r"^\s*Журнал-нет:\s*\S.{9,}", re.M)
+RX_HOD = re.compile(r"ПРИНЯЛ[\s\S]{0,600}?ХОД[\s\S]{0,600}?ЖДУ")
 
 
 def lint_brief(text: str) -> list[tuple[str, str]]:
@@ -43,6 +49,10 @@ def lint_brief(text: str) -> list[tuple[str, str]]:
         f.append(("BRIEF-BOUNDS", "нет «Границы»"))
     if not re.search(r"memory-check[^\n]{0,80}(не запуска|свод\s+директор|директор[^\n]{0,20}свод)", low):
         f.append(("BRIEF-MEMCHECK", "нет «/memory-check не запускать — свод директор»"))
+    if not RX_Z.search(first) and not RX_Z_NET.search(t):
+        f.append(("BRIEF-Z", "в первой строке нет номера задачи Z… (бриф без Z сторож и журнал не видят); срочное без задачи — строка «Z-нет: причина»"))
+    if not RX_HOD.search(t) and not RX_ZHURNAL_NET.search(t):
+        f.append(("BRIEF-HOD", "нет строки журнала «ПРИНЯЛ / ХОД каждые ≤30 мин / ЖДУ до» (блок печатает `zadacha naznacheno`) или «Журнал-нет: причина»"))
     return f
 
 

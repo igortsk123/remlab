@@ -136,3 +136,17 @@ def test_команда_только_с_ключом_директора(s):
         MH.komanda(x, s.d, NOW, io.StringIO())
     out = io.StringIO()
     assert ZZ.main(['most-hod', '--dt', DT, '--papka', str(s.logs)], d=s.d, now=NOW, out=out) == 0 and '"hod": 0' in out.getvalue()
+
+
+def test_naznacheno_печатает_блок_для_брифа_с_настоящими_номерами_и_ключом(s, tmp_path):
+    b = tmp_path / 'b.md'
+    b.write_text('[рабочий 1 common] Z5 · бриф', encoding='utf-8')
+    s.D('novaya', 'Z5', tekst='проба')
+    out = io.StringIO()
+    assert ZZ.main(['naznacheno', 'Z5', '--id', 'n5', '--dt', DT, '--ver', '1', '--okno', 'common/рабочий 1', '--brief', str(b)], d=s.d, now=T0, out=out) == 0
+    o = __import__('json').loads(out.getvalue())
+    r = o['rabochemu']
+    assert o['poruchenie'] == 'Z5-n1' and o['nz'] in r and 'zadacha prinyal Z5 --poruchenie Z5-n1' in r and o['otpechatok'][:12] in r
+    assert 'zadacha hod Z5' in r and 'zadacha zhdu Z5' in r
+    st = ZZ.sostoyanie(s.d)[0]['z']['Z5']
+    assert st['status'] == 'NAZNACHENA' and 'rabochemu' not in str(ZZ.chitat(s.d)[0])                  # блок — только в ответе, в журнал не пишется

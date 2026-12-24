@@ -178,6 +178,16 @@ def nz_dlya(dt, por):
     return sha(f'{dt}:{por}')[:16]
 
 
+def podskazka_rabochemu(z, por, nz, otp):
+    """Блок для брифа (очередь 2, шаг 2 Astra): три команды рабочему с настоящими номерами — вставляется в бриф как есть. На любой машине `zadacha` ходит на pakardev сама."""
+    k = f'--poruchenie {por} --nz {nz}'
+    return (f'Журнал задач ({z}, поручение {por}). Три команды, одна строка каждая:\n'
+            f'ПРИНЯЛ — сразу, как прочитал бриф: zadacha prinyal {z} {k} --otpechatok {otp[:12]} --kto <твой номер> --id prinyal-{por}\n'
+            f'ХОД — каждые ≤30 мин и после каждого шага: zadacha hod {z} «что сделано» {k} --kto <твой номер> --id hod-$(date +%s)\n'
+            f'ЖДУ — когда ждёшь ответ/машину (до {ZHDU_MAKS_CH} ч): zadacha zhdu {z} {k} --kogo «кого или чего» --do $(date -u -d "+2 hours" +%Y-%m-%dT%H:%MZ) --kto <твой номер> --id zhdu-$(date +%s)\n'
+            f'Нет команды zadacha — то же через r: r \'python3 tools/direktor/bin/zadacha …\'. Молчание больше 60 мин директор видит как простой.')
+
+
 def hod_ch(cmd, a):
     """Хеш СОДЕРЖИМОГО команды (без ID, ключей и версии): тот же ID с другим содержимым — коллизия."""
     return sha(kanon(dict(cmd=cmd, **{k: v for k, v in a.items() if k not in ('id', 'dt', 'nz', 'ver', 'otkuda', 'novyj') and v is not None})))
@@ -627,6 +637,8 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
                                                                     'иначе её закроет будильник (vkl) или поднимет эпизодом (ten)')
             if pr:
                 print(f'❗ решение {cmd} {a.get("Z") or a["tg"]} записано, а строка владельца {a["tg"]} не закрыта: {pr}', file=sys.stderr)
+        if cmd == 'naznacheno' and otv.get('nz'):
+            otv['rabochemu'] = podskazka_rabochemu(a['Z'], otv['poruchenie'], otv['nz'], otv['otpechatok'])    # не в журнале: только в ответе, для брифа
         print(json.dumps(otv, ensure_ascii=False), file=out)
         return 0
     except Otkaz as ex:

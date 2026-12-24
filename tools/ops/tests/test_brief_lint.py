@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import brief_lint as bl  # noqa: E402
 
-GOOD = """[директор] T-20261123-99/1 · задание · что-то
+GOOD = """[директор] T-20261123-99/1 Z99 · задание · что-то
 
 ## Конвейер (P-032)
 - правило изменено: общее правило X;
@@ -19,6 +19,8 @@ GOOD = """[директор] T-20261123-99/1 · задание · что-то
 Временные файлы — в своей папке.
 ## Salad или наши ядра
 Наши.
+## Журнал
+ПРИНЯЛ — сразу; ХОД — каждые 30 мин; ЖДУ — когда ждёшь.
 ## Границы
 Без sudo. `/memory-check` не запускать — свод директор.
 """
@@ -124,3 +126,31 @@ def test_cli_warn_vs_block(tmp_path, capsys):
     assert bl.main(["--root", str(tmp_path), "--block", "BRIEF-SALAD"]) == 1
     assert bl.main([str(tmp_path / "нет.md")]) == 2
     assert "BRIEF-CLEAN" in capsys.readouterr().out
+
+
+def test_BRIEF_Z_номер_в_первой_строке_или_Z_нет_с_причиной():
+    assert cats(GOOD.replace(" Z99", "")) == ["BRIEF-Z"]
+    assert cats(GOOD.replace("T-20261123-99/1 Z99", "T-20261123-99/1") + "Z-нет: срочная правка без задачи, владелец сказал голосом\n") == []
+    assert cats(GOOD.replace(" Z99", "") + "Z-нет: коротко\n") == ["BRIEF-Z"]                                      # причина не короче 10 знаков
+    assert cats(GOOD.replace(" Z99", "\n[x]") + "тут Z7 во втором абзаце") == ["BRIEF-Z"]                         # Z не в первой строке — не считается
+    assert cats(GOOD.replace("Z99", "AZ99")) == ["BRIEF-Z"]
+
+
+def test_BRIEF_HOD_блок_журнала_или_Журнал_нет_с_причиной():
+    bez = GOOD.replace("## Журнал\nПРИНЯЛ — сразу; ХОД — каждые 30 мин; ЖДУ — когда ждёшь.\n", "")
+    assert cats(bez) == ["BRIEF-HOD"]
+    assert cats(bez + "Журнал-нет: разовая справка, рабочий ничего не ведёт\n") == []
+    assert cats(GOOD.replace("ПРИНЯЛ", "принял")) == ["BRIEF-HOD"]
+    assert cats(GOOD.replace("ХОД — каждые 30 мин; ", "")) == ["BRIEF-HOD"]
+
+
+def test_блок_только_для_брифов_с_25_12(tmp_path):
+    d = tmp_path / ".memory_bank" / "_intake"
+    d.mkdir(parents=True)
+    bez = GOOD.replace(" Z99", "")
+    (d / "brief-T-20261224-01.md").write_text(bez, encoding="utf-8")
+    assert bl.main(["--root", str(tmp_path), "--since", "2026-12-25", "--block", "BRIEF-Z"]) == 0                  # старый бриф — не трогаем
+    (d / "brief-T-20261225-01.md").write_text(bez, encoding="utf-8")
+    assert bl.main(["--root", str(tmp_path), "--since", "2026-12-25", "--block", "BRIEF-Z"]) == 1                  # новый без Z — блок
+    (d / "brief-T-20261225-01.md").write_text(GOOD, encoding="utf-8")
+    assert bl.main(["--root", str(tmp_path), "--since", "2026-12-25", "--block", "BRIEF-Z"]) == 0

@@ -910,6 +910,7 @@ jobs:
       - run: command -v rsync && command -v ionice && python -m pytest tools/ops/tests/test_bekap_hdd_logi.py tools/ops/tests/test_backup_pull.py -q -p no:cacheprovider -rs
       - run: python tools/ops/plan_lint.py .memory_bank/plan-zadach.md --block PLAN-DIRECTOR,PLAN-DUP,PLAN-CHECK   # план: «Директор:» ровно одна, один T-ID у одного исполнителя, ✅ только у 100 %; остальное — предупреждения (на 23.11: 0 находок этих трёх категорий)
       - run: python tools/ops/brief_lint.py --root . --since 2026-11-25 --block BRIEF-PIPELINE,BRIEF-SALAD,BRIEF-CLEAN   # блок для брифов с 25.11: 4 строки конвейера, Salad/ядра, что чистит шаг (P-071/P-072; ревью Fable 24.11 Б9/Б10); старые брифы (23–24.11) не трогаем
+      - run: python tools/ops/brief_lint.py --root . --since 2026-12-25 --block BRIEF-Z   # с 25.12 бриф без номера Z (или «Z-нет: причина») не проходит (очередь 2, план Astra-2)
       - run: python tools/ops/brief_lint.py --root . || echo "::warning::brief_lint нашёл пропуски в брифах 23.11+ (метка, границы, memory-check — warn, не блок)"
       - run: python -m pytest tools/tokeny/tests -q -p no:cacheprovider   # учёт токенов (кит _optional/tokeny): цены, машины, % недели (T-20261105-19)
       - run: python tools/ops/tests/test_otbor_chistyj.py   # отборщик «до заморозки» tools/ops/otbor_chistyj.py: из кандидатов в новый набор вычёркивает листы, упомянутые в репо (путь/содержимое, git grep -F -w) и входящие в другие списки наборов; свой временный git-репо (remlab_tmp), ±контроли, «похожее» имя не цепляет
