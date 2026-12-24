@@ -26,11 +26,31 @@ import remlab_tmp  # noqa: E402
 remlab_tmp.use('test_render_cycles_service')
 TMP = tempfile.mkdtemp()
 os.environ['INTERNAL_API_TOKEN'] = 'tok-secret'
+# ГЕРМЕТИЧНО (24.12, красный CI на 180d36e80: POST заказа висел в `scene_inputs.orient_table` — живой https://remont-lab.online/…/orient.json с раннера не отвечал
+# за 20 с таймаута вызова теста): таблица разворота мешей — закреплённый файл теста, в сеть тест не ходит (как `test_render_input.py`).
+# Непустая: пустая таблица для сервиса = «таблицы нет», комната не заказывается.
+ORIENT_FILE = os.path.join(TMP, 'orient.json')
+json.dump({sid: {'yaw': 90.0, 'status': 'auto_resolved', 'png': sid + '.png'} for sid in ('s1', 's2', 'c1')}, open(ORIENT_FILE, 'w', encoding='utf-8'))
+os.environ['SCENE_INPUTS_ORIENT'] = ORIENT_FILE
+os.environ['RENDER_ORIENT_FETCH'] = '0'
 import draft_service as DS  # noqa: E402
 import render_jobs as RJ  # noqa: E402
 import render_exec as RX  # noqa: E402
 
 BAD = []
+NET = []                                  # обращения к чужим адресам (не 127.0.0.1): должно остаться пусто
+_real_urlopen = urllib.request.urlopen
+
+
+def _urlopen_local_only(url, *a, **k):
+    u = getattr(url, 'full_url', None) or str(url)
+    if not u.startswith('http://127.0.0.1:'):
+        NET.append(u)
+        raise urllib.error.URLError('тест герметичный: в сеть не ходит')   # сервис, как при недоступном сайте, берёт закреплённую копию
+    return _real_urlopen(url, *a, **k)
+
+
+urllib.request.urlopen = _urlopen_local_only
 
 
 def ok(cond, msg):
@@ -298,5 +318,7 @@ DS.H._cycles_post_inner, DS._STALL = orig_inner, orig_watch
 q.close()
 dev.shutdown()
 prod.shutdown()
+print('герметичность')
+ok(not NET, f'тест не выходил за пределы 127.0.0.1 (живой сайт не нужен для зелёного CI): {NET[:3]}')
 print('итог:', 'чисто' if not BAD else f'{len(BAD)} провал(ов)')
 sys.exit(1 if BAD else 0)
