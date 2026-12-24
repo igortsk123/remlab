@@ -136,9 +136,12 @@ class T(unittest.TestCase):
             '6. **Ш8 UltraTex** — выключен по умолчанию (ADR-0466)\n'                              # с оговоркой — нет
             'шаги: форма, Ш0, части, камера, 06, 07, 08, мерки (UltraTex выкл)\n'                  # без UltraTex — нет
             'к6т: форма TRELLIS.2 → CleanMesh → Unwrap → виды → UltraTex → запекание\n'                  # конвейер к6/к6т — действующая цепочка, не конфликт
-            'Ш8 UltraTex как этап\n')},                                                            # Ш8 UltraTex без оговорки — конфликт
+            'Ш8 UltraTex как этап\n'                                                             # Ш8 UltraTex без оговорки — конфликт
+            'Этапы к5 (в к6 иначе): форма, 06, Ш8 UltraTex, мерки\n'                              # «к6» не в начале строки — не спасает (мутант r6)
+            '- **к6т** — форма TRELLIS.2 → CleanMesh → Unwrap → виды → UltraTex → запекание\n'     # пункт списка, начало — к6т: норма
+            'CleanMesh → Unwrap → виды → UltraTex → запекание, узлы — из K6_PROMPT\n')},
             self._real_subset(['paint-stages-ultratex-off']))
-        self.assertEqual([c['line'] for c in MC.check(d, MC.load(rp))['conflicts']], [1, 2, 6])
+        self.assertEqual([c['line'] for c in MC.check(d, MC.load(rp))['conflicts']], [1, 2, 6, 7])
 
     def test_ultratex_k6_fact(self):
         # ADR-0581: в к5 UltraTex выкл по умолчанию, в к6/к6т — действующий шаг; старое «в к6 UltraTex выключен» — конфликт
