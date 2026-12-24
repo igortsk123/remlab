@@ -194,11 +194,17 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const [a, b] = await Promise.all([post(key, "x1", png(2048)), post(key, "x2", png(3000))]);
     expect([a.status, b.status].sort()).toEqual([201, 402]);
     const lost = a.status === 402 ? a : b;
-    expect(await lost.json()).toEqual({ error: "limit_exhausted", message: "лимит истёк", buyerUrl: expect.stringMatching(/^https?:\/\/[^/]+\/try\/later$/) });   // адрес страницы для покупателя (шаг 7 ЛК)
+    expect(await lost.json()).toEqual({ error: "limit_exhausted", message: "лимит истёк", buyerUrl: expect.stringMatching(/^https?:\/\/[^/]+\/try\/later\?p=p-one$/) });   // адрес страницы для покупателя (шаг 7 ЛК)
     expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(1);
     expect(await limit(key)).toMatchObject({ remaining: 0, reserved: 1 });
     const won = a.status === 201 ? "x1" : "x2";
     expect((await post(key, won, won === "x1" ? png(2048) : png(3000))).status).toBe(200);
+    // нуль не закрывает принятое: статус уже принятой планировки отдаётся как обычно (закрыты только новые), страница покупателя называет партнёра по id из buyerUrl
+    const accepted = (await pg`select id from trial_jobs where partner_ref = ${won}`)[0]!.id as string;
+    expect((await get(key, accepted)).status).toBe(200);
+    const { buyerNameOf } = await import("@/lib/partner-api/buyer-name");
+    expect(await buyerNameOf("p-one")).toBe("p-one");
+    expect(await buyerNameOf("net-takogo")).toBeNull();
   });
 
   it("резерв держит строку партнёра до конца транзакции: вторая на последнюю генерацию ждёт и получает «лимит истёк» (точная гонка)", async () => {

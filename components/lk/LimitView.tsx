@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { BUYER_TEXT } from "@/contracts/partner-api";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num } from "@/lib/admin/partners-view";
 import { PACK_NAME, barHeights, currentTier, monthName, plan, qtyForTier, resetLabel, shortDate, tiers, total14, usedLabel, usedPercent, type LimitData, type LimitState } from "@/lib/lk/limit-view";
@@ -66,7 +67,7 @@ function Legend() {
       </ul>
       <p className="note flex items-start gap-3">
         <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
-        <span>Покупатели на вашем сайте, когда пакет закончится, увидят: «Сейчас не получится сделать 3D-тур».</span>
+        <span>Покупатели на вашем сайте, когда пакет закончится, увидят: «{BUYER_TEXT.limit_exhausted.ru.promise}»</span>
       </p>
     </div>
   );

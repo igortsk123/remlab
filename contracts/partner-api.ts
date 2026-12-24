@@ -115,6 +115,42 @@ export const PARTNER_API_ERRORS = {
 } as const;
 export type PartnerApiError = keyof typeof PARTNER_API_ERRORS;
 
+/**
+ * Что видит покупатель партнёра, когда сайту сейчас не принимают новые планировки (лимит кончился или партнёр остановлен): страница `/try/later?p=<id партнёра>`.
+ * Один источник слов: из него берут и страница покупателя, и строка «Покупатели увидят …» на экране «Лимит» кабинета — обещание и экран совпадают слово в слово
+ * (d1, `z120-try-limit-ukazaniya.md`). Без слов «лимит», «пакет», «оплата», «ошибка»; `{name}` — короткое имя партнёра (`buyerPartnerName`).
+ */
+export const BUYER_TEXT = {
+  limit_exhausted: {
+    ru: { title: "3D-тур сейчас недоступен", text: "Сайт «{name}» временно не принимает новые планировки. Попробуйте позже.",
+      textNoName: "Этот сайт временно не принимает новые планировки. Попробуйте позже.", back: "Вернуться на сайт «{name}»", backNoName: "Вернуться на сайт",
+      tab: "3D-тур недоступен — {name}", tabNoName: "3D-тур недоступен", promise: "3D-тур сейчас недоступен. Попробуйте позже." },
+    en: { title: "3D tour is unavailable right now", text: "{name} isn't taking new floor plans at the moment. Please try again later.",
+      textNoName: "This site isn't taking new floor plans at the moment. Please try again later.", back: "Back to {name}", backNoName: "Back to the site",
+      tab: "3D tour unavailable — {name}", tabNoName: "3D tour unavailable", promise: "3D tour is unavailable right now. Please try again later." },
+  },
+} as const;
+
+/** Короткое имя партнёра для покупателя: без «ООО», «АО», «ИП», LLC и кавычек юрлица («ООО «Домклик»» → «Домклик»); пусто → null. */
+export function buyerPartnerName(raw: string | null | undefined): string | null {
+  let s = (raw ?? "").replace(/\s+/g, " ").trim();
+  s = s.replace(/^(?:ооо|зао|пао|оао|ао|ип|нко|llc|ltd|inc|gmbh|plc)\.?\s+/i, "");
+  s = s.replace(/^[«"“„'”]+|[»"”“'’]+$/g, "").trim();
+  return s ? s.slice(0, 60) : null;
+}
+
+export type BuyerLaterView = { title: string; text: string; back: string; tab: string };
+
+/** Слова страницы «сейчас недоступно» на языке покупателя; чистая функция — её проверяют тесты и e2e без базы. */
+export function buyerLaterView(lang: "ru" | "en", name: string | null): BuyerLaterView {
+  const t = BUYER_TEXT.limit_exhausted[lang];
+  const n = buyerPartnerName(name);
+  const put = (s: string) => (n ? s.replace("{name}", () => n) : s);
+  return n
+    ? { title: t.title, text: put(t.text), back: put(t.back), tab: put(t.tab) }
+    : { title: t.title, text: t.textNoName, back: t.backNoName, tab: t.tabNoName };
+}
+
 /** Статус задания /try → статус партнёру. «done» на ступени 1 — готов чертёж (вектор — П3); «cancelled» — как «failed». */
 export function partnerStatus(trialStatus: string): PartnerPlanStatus {
   switch (trialStatus) {

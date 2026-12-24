@@ -68,7 +68,7 @@ async function accept(req: Request, partner: ApiPartner): Promise<Response> {
     }
     case "ref_conflict": return papiFail(422, "ref_conflict");
     // `buyerUrl` — страница для покупателя («сейчас не получится», /try/later, кадр 4в ЛК): партнёр может отправить покупателя на неё; без слов про пакет и лимит. Поле необязательное.
-    case "limit_exhausted": return papiJson({ error: "limit_exhausted", message: PARTNER_API_ERRORS.limit_exhausted, buyerUrl: `${publicOrigin(req)}/try/later` }, 402);
+    case "limit_exhausted": return papiJson({ error: "limit_exhausted", message: PARTNER_API_ERRORS.limit_exhausted, buyerUrl: `${publicOrigin(req)}/try/later?p=${partner.partnerId}` }, 402);
     case "stopped": return papiFail(401, "unauthorized");
     case "busy": return papiFail(503, "busy", { "Retry-After": "120" });
   }

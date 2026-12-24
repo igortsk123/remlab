@@ -55,13 +55,6 @@ const en = {
     title: "RemLab for Agents",
     description: "Upload a PDF or photo and get a tour link for buyers.",
     jobTitle: "Your tour · RemLab for Agents",
-    pausedTitle: "Not available right now · RemLab",
-  },
-  // покупатель сайта-партнёра, которому сейчас не принимают новые планировки: без слов про пакет, лимит, партнёра (шаг 7 ЛК, кадр 4в)
-  paused: {
-    title: "We can't make a 3D tour right now",
-    text: "New floor plans aren't being accepted on this site at the moment. Please check back a little later, or write to the site you came from.",
-    back: "Back to the site",
   },
   shell: {
     beta: "© 2026 RemLab · Beta", privacy: "Privacy", contact: "Contact",
@@ -180,12 +173,6 @@ const ru: TrialText = {
     title: "RemLab для агентов",
     description: "Загрузите PDF или фото плана и получите ссылку на тур для покупателей.",
     jobTitle: "Ваш тур · RemLab для агентов",
-    pausedTitle: "Сейчас недоступно · RemLab",
-  },
-  paused: {
-    title: "Сейчас не получится сделать 3D-тур",
-    text: "Новые планировки на этом сайте временно не принимаются. Загляните сюда чуть позже или напишите на сайт, откуда пришли.",
-    back: "Вернуться на сайт",
   },
   shell: {
     beta: "© 2026 RemLab · Бета", privacy: "Конфиденциальность", contact: "Контакты",

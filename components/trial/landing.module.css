@@ -270,10 +270,13 @@
   .one .drop { padding: 34px 16px; }
 }
 
-/* /try/later — покупателю партнёра сейчас не принимают планировки (кадр 4в ЛК): значок, заголовок, фраза, «Вернуться на сайт» по центру экрана */
-.root .paused { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; width: 100%; max-width: 440px; margin: 0 auto; padding: 24px 16px; }
-.pausedIcon { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 999px; background: var(--color-brand-50);
-  color: var(--color-text-tertiary); margin-bottom: 6px; }
-.root .paused h1 { font-size: 20px; text-wrap: balance; }
-.root .paused p { color: var(--color-text-tertiary); font-size: 15px; text-wrap: balance; }
-.root .paused .btn { margin-top: 14px; min-height: 44px; }
+/* /try/later — покупателю партнёра сейчас не принимают планировки (кадр 4в ЛК, указания d1): серый значок-часы (пауза, не поломка), заголовок, фраза, одна кнопка.
+   Карточка по центру до 480 px; на телефоне кнопка во всю ширину, без тени и без рамки в рамке. */
+.root .paused { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 16px; width: 100%; max-width: 480px; margin: 0 auto; padding: 24px 16px; }
+.pausedIcon { display: inline-flex; align-items: center; justify-content: center; width: 56px; height: 56px; border-radius: 999px; background: var(--color-neutral-100);
+  color: var(--color-neutral-600); }
+.pausedBody { display: flex; flex-direction: column; gap: 4px; }
+.root .paused h1 { font-size: 18px; line-height: 28px; font-weight: 600; color: var(--color-text-primary); text-wrap: balance; }
+.root .paused p { color: var(--color-text-tertiary); font-size: 16px; line-height: 24px; max-width: 65ch; text-wrap: balance; }
+.root .paused .btn { min-height: 44px; width: 100%; }
+@media (min-width: 640px) { .root .paused .btn { width: auto; } }
