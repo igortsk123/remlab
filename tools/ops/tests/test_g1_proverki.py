@@ -461,8 +461,9 @@ def test_sverka_dlinnyj_spisok_i_eshchyo_n():
 
 PROD_2312 = ("AI_PROVIDER=gateway\nCONTACT_RETENTION_DAYS=\nEXTRACT_MODEL=openai/gpt-4o-mini\nLEADS_ADMIN_TG_CHAT_ID=123\n"
              "LEADS_RETENTION_DAYS=\nLEADS_SMTP_PASS=p\nLEADS_SMTP_USER=u\nPARSE_PROXY_URLS=http://u:p@h:1\n"
-             "PAID_DAILY_CAP_GEN=200\nPAID_DAILY_CAP_PARSE=500\nTRIAL_WORKER_TOKEN=t\n")
-TEST_2312 = ("AI_PROVIDER=gateway\nCONTACT_RETENTION_DAYS=\nEXTRACT_MODEL=openai/gpt-4o-mini\n"
+             "PAID_DAILY_CAP_GEN=200\nPAID_DAILY_CAP_PARSE=500\nTRIAL_WORKER_TOKEN=t\n"
+             "TRIAL_FILE_RETENTION_HOURS=24\nTRIAL_RESULT_RETENTION_DAYS=7\nTRIAL_OWN_IPS=1.2.3.4\nTRIAL_OWN_KEY=k\nVERCEL_AI_GATEWAY_KEY=v\n")   # снимок 24.12 (Г1 красный на edb377b5)
+TEST_2312 = ("AI_PROVIDER=gateway\nCONTACT_RETENTION_DAYS=\nEXTRACT_MODEL=openai/gpt-4o-mini\nTRIAL_FILE_RETENTION_HOURS=24\nTRIAL_RESULT_RETENTION_DAYS=7\n"
              "APP_URL=https://192.168.0.44:8443\nTRIAL_WORKER_SINGLE=1\nTRIAL_WORKER_TOKENS=dev-stend=ab\n"
              "PAID_DAILY_CAP_GEN=1\nPAID_DAILY_CAP_PARSE=1\n")
 
@@ -472,7 +473,18 @@ def test_sverka_snimok_23_12_zelenyj_po_isklyucheniyam():
     assert ok, t
 
 
-@pytest.mark.parametrize("imya", ["AI_PROVIDER", "EXTRACT_MODEL", "CONTACT_RETENTION_DAYS"])
+@pytest.mark.parametrize("imya", ["VERCEL_AI_GATEWAY_KEY", "TRIAL_OWN_KEY", "TRIAL_OWN_IPS"])
+def test_sverka_sekrety_i_adresa_vladeltsa_tolko_na_prode_dopustimy(imya):
+    """24.12: три имени, которых на стенде быть не должно, названы в исключениях прямо (шаблон API_KEY их не ловил); нет их на проде — тоже не красный."""
+    assert imya in ISKL["tolko_prod"] and ISKL["prichiny"][imya].strip()
+    ok, t = G.sverit_env(G.imena(ENV_PROD + PROD_2312), G.imena(ENV_TEST + TEST_2312), ISKL)
+    assert ok, t
+    bez = "".join(s + "\n" for s in PROD_2312.splitlines() if not s.startswith(imya + "="))
+    ok, t = G.sverit_env(G.imena(ENV_PROD + bez), G.imena(ENV_TEST + TEST_2312), ISKL)
+    assert ok, "нет имени и на проде — тоже не красный"
+
+
+@pytest.mark.parametrize("imya", ["AI_PROVIDER", "EXTRACT_MODEL", "CONTACT_RETENTION_DAYS", "TRIAL_FILE_RETENTION_HOURS", "TRIAL_RESULT_RETENTION_DAYS"])
 def test_sverka_nastrojki_kak_na_prode_ne_isklyucheny(imya):
     # несекретные настройки стенд берёт как прод (compose), а не прячет исключением: нет на стенде — красный
     test = "".join(s + "\n" for s in TEST_2312.splitlines() if not s.startswith(imya + "="))
@@ -485,6 +497,10 @@ def test_compose_nastrojki_kak_na_prode():
     for x in ("AI_PROVIDER", "EXTRACT_MODEL"):
         assert f"- {x}=${{{x}?" in c, x                    # нет в stend.env — стенд не встаёт (приёмка r6)
     assert "- CONTACT_RETENTION_DAYS=${CONTACT_RETENTION_DAYS:-}" in c
+    for x in ("TRIAL_FILE_RETENTION_HOURS", "TRIAL_RESULT_RETENTION_DAYS"):   # сроки хранения /try — как на проде (24.12), значение из stend.env
+        assert f"- {x}=${{{x}:-}}" in c, x
+    for x in ("VERCEL_AI_GATEWAY_KEY", "TRIAL_OWN_KEY", "TRIAL_OWN_IPS"):
+        assert not re.search(rf"^\s*- {x}=", c, re.M), f"{x}: на стенде нельзя"
 
 
 def test_isklyucheniya_s_prichinoj():

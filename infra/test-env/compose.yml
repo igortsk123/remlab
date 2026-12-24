@@ -99,7 +99,10 @@ services:
       - AI_PROVIDER=${AI_PROVIDER?нет AI_PROVIDER в stend.env — взять с прода (лист Г1, шаг 3)}
       - EXTRACT_MODEL=${EXTRACT_MODEL?нет EXTRACT_MODEL в stend.env — взять с прода (лист Г1, шаг 3)}
       - CONTACT_RETENTION_DAYS=${CONTACT_RETENTION_DAYS:-}
-      # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_KEY, MESH_REVIEW_*, INTERNAL_API_TOKEN, PARSE_PROXY_URLS
+      # сроки хранения /try (24.12, Г1 красный: на проде заданы, на стенде нет — стенд хранил бы иначе): значения — из stend.env, пусто = по умолчанию кода, как на проде без значения
+      - TRIAL_FILE_RETENTION_HOURS=${TRIAL_FILE_RETENTION_HOURS:-}
+      - TRIAL_RESULT_RETENTION_DAYS=${TRIAL_RESULT_RETENTION_DAYS:-}
+      # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_KEY, TRIAL_OWN_IPS (адреса владельца для обхода лимита), MESH_REVIEW_*, INTERNAL_API_TOKEN, PARSE_PROXY_URLS
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial
