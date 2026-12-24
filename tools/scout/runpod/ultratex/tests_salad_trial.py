@@ -429,7 +429,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # 27. пакет «затвор → веса → задания» на одной ноде (--diag-first): в теле группы ULTRATEX_DIAG_FIRST=1, токен HF и веса остаются, диск 80 ГиБ; без флага — нет
 os.environ['HF_TOKEN'] = 'SECRET-HF'
-_a = argparse.Namespace(image='img@sha256:1', jobs='k1', shape_dir=tmp_shape if 'tmp_shape' in globals() else '/nonexistent', shape_name='{key}.prep.glb', inputs='/nonexistent', tier='low',
+_a = argparse.Namespace(image='img@sha256:1', jobs='k1', shape_dir=tmp_shape if 'tmp_shape' in globals() else '/nonexistent', shape_name='{key}.prep.glb', inputs='/nonexistent', tier='low',  # noqa: F821 — имя создаётся через globals() (строка 176 / проверка in globals()) — ruff не видит; Z122, ложная находка
                         max_min=120, idle_s=900, env=['ULTRATEX_MEM_CHUNK=4096'], diag=False, diag_first=True)
 _b = S.make_spec(_a).build_body('n', 'cls', {})
 _e = _b['container']['environment_variables']
@@ -458,7 +458,7 @@ with tempfile.TemporaryDirectory() as tmp:
 import types
 _real_time = S.time
 with tempfile.TemporaryDirectory() as tmp:
-    S.time = types.SimpleNamespace(time=lambda: CLK.t, strftime=_real_time.strftime, gmtime=_real_time.gmtime)
+    S.time = types.SimpleNamespace(time=lambda: CLK.t, strftime=_real_time.strftime, gmtime=_real_time.gmtime)  # noqa: F821 — имя создаётся через globals() (строка 176 / проверка in globals()) — ruff не видит; Z122, ложная находка
     try:
         rc, summ, out, mg, br = drive(tmp, 'a,b,c', ready_after=20.0, job_s=60.0, gate_first_min=5)
     finally:
@@ -468,14 +468,14 @@ with tempfile.TemporaryDirectory() as tmp:
 with tempfile.TemporaryDirectory() as tmp:
     os.makedirs(os.path.join(tmp, 'out'))
     open(os.path.join(tmp, 'out', 'GO'), 'w').write('')
-    S.time = types.SimpleNamespace(time=lambda: CLK.t, strftime=_real_time.strftime, gmtime=_real_time.gmtime)
+    S.time = types.SimpleNamespace(time=lambda: CLK.t, strftime=_real_time.strftime, gmtime=_real_time.gmtime)  # noqa: F821 — имя создаётся через globals() (строка 176 / проверка in globals()) — ruff не видит; Z122, ложная находка
     try:
         rc, summ, out, mg, br = drive(tmp, 'a,b,c', ready_after=20.0, job_s=60.0, gate_first_min=5)
     finally:
         S.time = _real_time
     check(rc == 0 and summ.get('stopped_by') == 'done' and set(summ.get('jobs', {})) == {'a', 'b', 'c'}, 'затвор: файл GO есть → все три задания идут на той же ноде')
 with tempfile.TemporaryDirectory() as tmp:
-    S.time = types.SimpleNamespace(time=lambda: CLK.t, strftime=_real_time.strftime, gmtime=_real_time.gmtime)
+    S.time = types.SimpleNamespace(time=lambda: CLK.t, strftime=_real_time.strftime, gmtime=_real_time.gmtime)  # noqa: F821 — имя создаётся через globals() (строка 176 / проверка in globals()) — ruff не видит; Z122, ложная находка
     try:
         rc, summ, out, mg, br = drive(tmp, 'a,b,c', ready_after=20.0, job_s=60.0, fail=True, gate_first_min=5)
     finally:

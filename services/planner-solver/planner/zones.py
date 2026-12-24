@@ -79,6 +79,14 @@ def usable_m2(room: Room) -> float:
     return usable_polygon(room).area / 10_000
 
 
+def usable_lost_m2(room: Room) -> float:
+    """C-7 свода №11: площадь полезной зоны, которую `usable_polygon` теряет, когда блокеры режут её на части
+    (остаётся крупнейшая, остальные — потерянные ветви комнаты). 0.0 — зона цельная. Z122: расчёт вынесен из solver_run."""
+    out = room_polygon(room).difference(unary_union(list(static_blockers(room)) + [route_reserve(room)]))
+    geoms = sorted(getattr(out, 'geoms', [out]), key=lambda g: -g.area)
+    return sum(g.area for g in geoms[1:]) / 10_000
+
+
 def pick_group(room: Room, roles_available: set[str] | dict, seats_target: int | None = None) -> dict:
     """Выбор посадочной группы: band по usable-площади → самая вместительная группа band'а,
     чьи обязательные роли доступны в каталоге сета. Футпринты — reference (правка владельца),

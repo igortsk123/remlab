@@ -599,6 +599,8 @@ def attempt_beam():
     room_p = _Rm(width_cm=RW, depth_cm=RD, band=BAND,
                  contour=(json.loads(_ctr) if _ctr else None),
                  openings=openings_p, radiators=radiators_p)
+    global ROOM_P
+    ROOM_P = room_p          # Z122: экспорт `_usable_lost_m2` ниже, на уровне модуля, берёт комнату отсюда (раньше звал локальное room_p — NameError, глотал except)
     its = []
     for role, (w, d) in FLOOR:
         src = items.get(role) or {}
@@ -945,13 +947,10 @@ out['_axes']=globals().get('QUALITY_AXES')    # пакет G: новые оси 
 # C-7 свода №11 (Кодекс §5-риски): usable_polygon при MultiPolygon оставляет крупнейший
 # компонент — потерянная ветвь комнаты видна из экспорта, не теряется молча
 try:
-    from planner.geometry import room_polygon as _rpU, static_blockers as _sbU
-    from planner.zones import route_reserve as _rrU
-    from shapely.ops import unary_union as _uuU
-    _outU=_rpU(room_p).difference(_uuU(list(_sbU(room_p))+[_rrU(room_p)]))
-    _geoms=list(getattr(_outU,'geoms',[_outU]))
-    if len(_geoms)>1:
-        _lost=sum(g.area for g in sorted(_geoms,key=lambda g:-g.area)[1:])/10_000
+    from planner.zones import usable_lost_m2 as _ulU      # Z122: расчёт — в planner.zones (там тест); комнату кладёт attempt_beam в ROOM_P
+    _roomU=globals().get('ROOM_P')                         # не beam-движок (dfs) — комнаты планера нет, поле не пишем
+    _lost=_ulU(_roomU) if _roomU is not None else 0.0
+    if _lost>0:
         out['_usable_lost_m2']=round(_lost,2)
 except Exception:
     pass

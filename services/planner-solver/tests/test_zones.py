@@ -480,3 +480,23 @@ def test_window_nook_gate_rejected_diag_in_meta(monkeypatch):
     assert not gid.endswith("+wr")
     nook = outs[0].meta["window_nook"]
     assert nook["placed"] is False and nook["gate_rejected"] is True and nook["candidates"] == 3, nook
+
+
+def test_usable_lost_m2_split_zone(monkeypatch):
+    """Z122 (ruff F821 в solver_run): потерянная ветвь полезной зоны считается в planner.zones; solver_run кладёт комнату в ROOM_P."""
+    import os
+
+    from shapely.geometry import box
+
+    import planner.zones as Z
+    room = _room(400, 300)
+    monkeypatch.setattr(Z, "route_reserve", lambda r: box(100, 0, 120, 300))     # полоса через всю комнату режет её на две части
+    monkeypatch.setattr(Z, "static_blockers", lambda r: [])
+    lost = Z.usable_lost_m2(room)
+    # слева от полосы 100×300 = 3 м² — меньшая часть, остаётся правая 280×300
+    assert abs(lost - 3.0) < 1e-6, lost
+    monkeypatch.setattr(Z, "route_reserve", lambda r: box(0, 0, 10, 10))        # −контроль: угловой блокер зону не режет
+    assert Z.usable_lost_m2(room) == 0.0
+    src = open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "tools", "scout", "solver_run.py"), encoding="utf-8").read()
+    assert "ROOM_P = room_p" in src and "globals().get('ROOM_P')" in src and "_rpU(room_p)" not in src, \
+        "экспорт _usable_lost_m2 на уровне модуля берёт комнату из ROOM_P, а не из локального room_p"

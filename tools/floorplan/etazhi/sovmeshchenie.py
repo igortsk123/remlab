@@ -268,9 +268,9 @@ def sovmestit(plan, g, fit, R, TC=None, sheet=None):
             zh['sten_s_polosoj_do'] = len(K)
             zh['doli_do'] = doli_sten(K, R)
             zh['soglasnyh_polosa_do'] = soglasnyh(zh['doli_do'], R)
-        elif m < m_pred:                                                 # уточнение ухудшило перемер — назад на прошлую привязку, стоп (не бродить)
-            f, K, s, soshlos = f_pred, K_pred, s_pred, True
-            hist.append({'it': it, 'otkat': 'совпало %d < %d' % (m, m_pred)})
+        elif m < m_pred:                                                 # уточнение ухудшило перемер — назад на прошлую привязку, стоп (не бродить)  # noqa: F821 — ветка elif только при it ≥ 1; прошлые f/K/s/m записаны строкой 279 на it = 0 (иначе return/break выше), ruff не видит порядок витков; Z122, ложная находка
+            f, K, s, soshlos = f_pred, K_pred, s_pred, True  # noqa: F821 — ветка elif только при it ≥ 1; прошлые f/K/s/m записаны строкой 279 на it = 0 (иначе return/break выше), ruff не видит порядок витков; Z122, ложная находка
+            hist.append({'it': it, 'otkat': 'совпало %d < %d' % (m, m_pred)})  # noqa: F821 — ветка elif только при it ≥ 1; прошлые f/K/s/m записаны строкой 279 на it = 0 (иначе return/break выше), ruff не видит порядок витков; Z122, ложная находка
             break
         if len(K) < R['shag0_sten_min']:
             return None, dict(zh, prichina='стен с полосой %d < %d' % (len(K), R['shag0_sten_min']), sten_s_polosoj=len(K))

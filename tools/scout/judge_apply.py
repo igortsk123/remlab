@@ -18,15 +18,15 @@ kept=swapped=0; swaps_n=0
 for r in report:
     i=r['set']-1; s=pre[i]
     sg=r.get('style_grade'); r['swaps']=[]
-    if s.get('style') and sg is not None and sg>=STYLE_THR:
+    if s.get('style') and sg is not None and sg>=STYLE_THR:  # noqa: F821 — имя даёт exec(начало judge.py) выше — единый источник (judge.py); Z122, ложная находка
         kept+=1; r['policy']='kept (style_grade>=THR)'
         continue
     for o in (r.get('outliers') or [])[:3]:
         role=o.get('role')
         alts=(s.get('alternates') or {}).get(role) or []
-        ba=best_alt(alts,s.get('style'))
+        ba=best_alt(alts,s.get('style'))  # noqa: F821 — имя даёт exec(начало judge.py) выше — единый источник (judge.py); Z122, ложная находка
         if role in s['items'] and ba:
-            alt=fetch_alt(ba['mid'],ba['eid'])
+            alt=fetch_alt(ba['mid'],ba['eid'])  # noqa: F821 — имя даёт exec(начало judge.py) выше — единый источник (judge.py); Z122, ложная находка
             if alt:
                 old=s['items'][role]['name'][:45]
                 keep_q=s['items'][role].get('qty',1)
@@ -44,5 +44,5 @@ _ensure_ids(pre)
 json.dump(pre,open(os.path.join(HERE,'sets3.json'),'w'),ensure_ascii=False,indent=1)
 json.dump(report,open(os.path.join(HERE,'judge-report3.json'),'w'),ensure_ascii=False,indent=1)
 gr=[r.get('style_grade') for r in report if r.get('style_grade') is not None]
-print(f"style_grade: мин {min(gr)} сред {sum(gr)/len(gr):.1f} макс {max(gr)}; порог {STYLE_THR}")
+print(f"style_grade: мин {min(gr)} сред {sum(gr)/len(gr):.1f} макс {max(gr)}; порог {STYLE_THR}")  # noqa: F821 — имя даёт exec(начало judge.py) выше — единый источник (judge.py); Z122, ложная находка
 print(f"OK: нетронуто {kept}, с заменами {swapped} (замен {swaps_n}); sets3.json финализирован")
