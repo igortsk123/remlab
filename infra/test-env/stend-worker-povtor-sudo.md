@@ -17,7 +17,9 @@
 1. Пользователь (п. 1 плана): `sudo useradd --system --no-create-home --shell /usr/sbin/nologin remlab-stend-worker`
 2. Код (п. 2 плана, ❓12 да) — из `git archive`, не из рабочей копии:
    `sudo install -d -o root -g root -m 755 /opt/remlab-stend-worker/<APP_VERSION>`
-   `git -C ~/igor/remlab archive <APP_VERSION> tools/floorplan tools/scout tools/ops | sudo tar -x -C /opt/remlab-stend-worker/<APP_VERSION> --no-same-owner`
+   `git -C ~/igor/remlab archive <APP_VERSION> tools/floorplan tools/scout tools/ops services/planner-solver public/vendor/planwalk public/scene data/demo data/partners data/flat3d lib/etazhi/dorabotka.json lib/trial/dorabotka.json | sudo tar -x -C /opt/remlab-stend-worker/<APP_VERSION> --no-same-owner`
+   Лишние папки кроме `tools/*` нужны сборке 3D и «Поправить рамкой»: без них задание закрывается «готово без тура» (экран «Не получилось собрать тур», 24.12), а в журнале воркера — `FileNotFoundError`.
+   Список держит тест `tools/ops/tests/test_stend_worker_kod.py`: `python3 tools/ops/stend_worker_skan.py` печатает всё, что код воркера читает вне `tools/*`; новая папка в коде — красный тест, строку `archive` дополнить здесь.
    `sudo ln -sfn /opt/remlab-stend-worker/<APP_VERSION> /opt/remlab-stend-worker/current`
    Проверка: `test -x /opt/remlab-stend-worker/current/tools/floorplan/povtor_zapisi.py` — бит исполнения нужен (агент снимка зовёт её как программу claude).
 3. Записи — только чтение для службы, писать может только root:
