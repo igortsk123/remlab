@@ -36,3 +36,32 @@ export function mailLabel(lowMail: boolean, sentAt: string | null): string {
 
 /** Число с неразрывными пробелами по тысячам: 1 000. */
 export const num = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
+
+// ── Пакет партнёра (окно «Пакет партнёра» 8б и «Добавить партнёра» 8в) ──
+
+/** От стольки планировок пакет считается платным (кадр: «От 100 планировок пакет считается платным, до 100 — тестовым»). */
+export const PAID_FROM = 100;
+export const MAX_SIZE = 100000;
+/** Быстрые размеры в окне. */
+export const QUICK_SIZES = [10, 100, 250, 500, 1000, 2000, 5000] as const;
+
+export type PackKind = "test" | "paid";
+export const packKind = (size: number): PackKind => (size >= PAID_FROM ? "paid" : "test");
+export const KIND_LABEL: Record<PackKind, string> = { test: "тестовый", paid: "платный" };
+
+/** Цена за штуку по лестнице КП (тот же файл, что у `packPrice` в limit.ts; тест следит, чтобы совпадали). */
+export function unitPrice(size: number): number {
+  const step = [...PAKETY.ot].sort((a, b) => a.ot - b.ot).filter((s) => s.ot <= size).at(-1);
+  return step ? step.rub : PAKETY.ot[0]!.rub;
+}
+
+/** Сколько останется, если поставить размер `size` при уже использованных `used`: размер − использовано. */
+export const remainingAfter = (size: number, used: number): number => size - used;
+
+/** Целое из поля ввода: только цифры (пробелы в тысячах можно), иначе null. */
+export function parseSize(text: string): number | null {
+  const t = text.replace(/[\s\u00a0]/g, "");
+  if (!/^\d{1,7}$/.test(t)) return null;
+  const n = Number(t);
+  return n >= 1 && n <= MAX_SIZE ? n : null;
+}

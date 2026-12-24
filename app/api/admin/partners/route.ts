@@ -1,17 +1,35 @@
-// GET /api/admin/partners — список партнёров с остатком (кадр 8). Только владелец, вошедший в «Админ»; иначе «нет такой» (404), без намёка, что ручка есть.
+// GET /api/admin/partners — список партнёров с остатком (кадр 8); POST — новый партнёр (кадр 8в: название, почта, размер пакета, письмо при 15 %).
+// Только владелец, вошедший в «Админ»; иначе «нет такой» (404), без намёка, что ручка есть.
 
 import { isAdminRequest } from "@/lib/admin/session";
 import { listPartners } from "@/lib/admin/partners";
+import { createPartner } from "@/lib/admin/package";
+import { NO_STORE, failResponse, notFound, readJson, serverError } from "@/lib/admin/http";
 
 export const dynamic = "force-dynamic";
 
-const HEADERS = { "Cache-Control": "no-store" };
-
 export async function GET(req: Request): Promise<Response> {
-  if (!isAdminRequest(req)) return new Response("Not found", { status: 404, headers: HEADERS });
+  if (!isAdminRequest(req)) return notFound();
   try {
-    return Response.json({ partners: await listPartners() }, { headers: HEADERS });
+    return Response.json({ partners: await listPartners() }, { headers: NO_STORE });
   } catch {
-    return Response.json({ error: "server" }, { status: 500, headers: HEADERS });
+    return serverError();
+  }
+}
+
+export async function POST(req: Request): Promise<Response> {
+  if (!isAdminRequest(req)) return notFound();
+  const b = await readJson(req);
+  if (!b) return Response.json({ error: "bad_size" }, { status: 400, headers: NO_STORE });
+  try {
+    const r = await createPartner({
+      name: typeof b.name === "string" ? b.name : "",
+      email: typeof b.email === "string" ? b.email : "",
+      size: typeof b.size === "number" ? b.size : NaN,
+      lowMail: b.lowMail !== false,
+    });
+    return r.ok ? Response.json(r, { status: 201, headers: NO_STORE }) : failResponse(r);
+  } catch {
+    return serverError();
   }
 }

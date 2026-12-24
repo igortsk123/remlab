@@ -76,14 +76,14 @@ const limitEventSql = (partnerId: string, jobId: string, type: "limit.low" | "li
 /** Цена за штуку годна для `price_rub numeric(10, 2)`: больше нуля, в копейках, меньше 10⁸ (приёмка a1 З3). */
 export const validPrice = (p: number): boolean => Number.isFinite(p) && p > 0 && p < 1e8 && Math.abs(p * 100 - Math.round(p * 100)) < 1e-6;
 
-/** Пополнение (кабинет админа / консоль владельца): тест (без цены) или оплаченное, цена за штуку — по пакету, если не задана. */
-export async function topup(partnerId: string, kind: "test" | "paid", qty: number, priceRub?: number, note?: string): Promise<number> {
+/** Пополнение (кабинет админа / консоль владельца): тест (без цены) или оплаченное, цена за штуку — по пакету, если не задана. `ex` — транзакция вызывающего (окно «Пакет партнёра» держит блокировку партнёра). */
+export async function topup(partnerId: string, kind: "test" | "paid", qty: number, priceRub?: number, note?: string, ex: Exec = db()): Promise<number> {
   if (!Number.isInteger(qty) || qty < 1) throw new Error("bad_qty");
   if (kind === "paid" && priceRub !== undefined && !validPrice(priceRub)) throw new Error("bad_price");
   const price = kind === "paid" ? (priceRub ?? packPrice(qty)) : null;
-  await db().execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, price_rub, note)
+  await ex.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, price_rub, note)
     values (${partnerId}, ${kind}, ${qty}, ${price}, ${note ?? null})`);
-  return (await rows<{ n: number }>(BALANCE(partnerId)))[0]!.n;
+  return (await q<{ n: number }>(ex, BALANCE(partnerId)))[0]!.n;
 }
 
 /** Сверка: все завершённые задания партнёров без расчёта — рассчитать (страховка на случай, если расчёт при смене статуса не дошёл,

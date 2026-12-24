@@ -36,8 +36,8 @@ function StatusBadge({ status }: { status: PartnerStatus }) {
 function Left({ p }: { p: PartnerItem }) {
   const share = p.size > 0 ? Math.min(100, Math.round((p.remaining / p.size) * 100)) : 0;
   return (
-    <div className="flex items-center justify-end gap-3">
-      <ProgressBarBase value={share} className="h-1.5 w-14 shrink-0" progressClassName="bg-brand-solid" />
+    <div className="flex items-center justify-end gap-2">
+      <ProgressBarBase value={share} className="h-1.5 w-10 shrink-0" progressClassName="bg-brand-solid" />
       <span className="whitespace-nowrap tabular-nums text-primary">
         {num(p.remaining)} из {num(p.size)}
       </span>
@@ -45,9 +45,9 @@ function Left({ p }: { p: PartnerItem }) {
   );
 }
 
-type Props = { onAdd?: () => void; onEdit?: (p: PartnerItem) => void; reloadKey?: number };
+type Props = { onAdd?: () => void; onEdit?: (p: PartnerItem) => void; reloadKey?: number; notice?: string | null };
 
-export function PartnersView({ onAdd, onEdit, reloadKey = 0 }: Props) {
+export function PartnersView({ onAdd, onEdit, reloadKey = 0, notice = null }: Props) {
   const [items, setItems] = useState<PartnerItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
@@ -136,6 +136,11 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0 }: Props) {
   return (
     <div className="flex flex-col gap-6">
       {header}
+      {notice && (
+        <p role="status" className="note">
+          {notice}
+        </p>
+      )}
 
       {/* ПК: таблица */}
       <div className="hidden md:block">
@@ -172,7 +177,7 @@ export function PartnersView({ onAdd, onEdit, reloadKey = 0 }: Props) {
                     <Table.Cell className="whitespace-nowrap text-secondary">{p.left}</Table.Cell>
                     <Table.Cell><StatusBadge status={p.status} /></Table.Cell>
                     <Table.Cell className="whitespace-nowrap text-tertiary">{p.mail}</Table.Cell>
-                    <Table.Cell>
+                    <Table.Cell className="whitespace-nowrap pr-4 text-right">
                       {onEdit && (
                         <Button size="sm" color="link-color" onPress={() => onEdit(p)} aria-label={`Изменить пакет: ${p.name}`}>
                           Изменить

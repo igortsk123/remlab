@@ -1,0 +1,198 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type postgresT from "postgres";
+import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
+
+// Окна «Пакет партнёра» и «Добавить партнёра» на НАСТОЯЩЕЙ Postgres (T-20261223-lk-dizajn, кадры 8б, 8в): только владелец, в журнал идёт разница
+// с выданным (через topup), двойной клик = одно пополнение, меньше выданного — отказ, одно письмо на пополнение, новый партнёр с понятным кодом.
+// Гоняется только при TEST_DATABASE_URL, иначе пропускается.
+
+const URL = process.env.TEST_DATABASE_URL;
+const KEY = "o".repeat(40);
+const N = "ЛКТ ";   // имена наших партнёров — по ним чистим
+
+type Lib = {
+  list: typeof import("@/app/api/admin/partners/route");
+  pack: typeof import("@/app/api/admin/partners/[id]/package/route");
+  session: typeof import("@/lib/admin/session");
+  limit: typeof import("@/lib/partner-api/limit");
+  pkg: typeof import("@/lib/admin/package");
+  db: typeof import("@/lib/db");
+};
+let L: Lib;
+let pg: ReturnType<typeof postgresT>;
+let dbLock: TrialDbLock | undefined;
+
+const owner = () => `${L.session.ADMIN_COOKIE}=${L.session.signAdminToken(Date.now())!}`;
+const post = (url: string, body: unknown, cookie?: string) =>
+  new Request(`https://x.test${url}`, { method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });
+const setPack = (id: string, body: unknown, cookie = owner()) => L.pack.POST(post(`/api/admin/partners/${id}/package`, body, cookie), { params: Promise.resolve({ id }) });
+const add = (body: unknown, cookie = owner()) => L.list.POST(post("/api/admin/partners", body, cookie));
+
+async function partner(id: string, o: { size: number; used?: number; mode?: "test" | "live"; email?: string }) {
+  await pg`insert into partners (id, name, mode, email) values (${id}, ${N + id}, ${o.mode ?? "test"}, ${o.email ?? null})`;
+  await pg`insert into partner_limit_ledger (partner_id, kind, qty, price_rub) values (${id}, ${o.mode === "live" ? "paid" : "test"}, ${o.size}, ${o.mode === "live" ? 120 : null})`;
+  if (o.used) await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) select ${id}, 'reserve', -1, ${id + "-j"} || g from generate_series(1, ${o.used}) g`;
+}
+const ledger = (id: string) => pg`select kind, qty, price_rub::float as price, note from partner_limit_ledger where partner_id = ${id} order by id`;
+const sum = async (id: string) => Number((await pg`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${id}`)[0]!.n);
+
+describe.skipIf(!URL)("админка: пакет партнёра (real postgres)", () => {
+  beforeAll(async () => {
+    dbLock = await lockTrialDb(URL!);
+    process.env.DATABASE_URL = URL;
+    process.env.TRIAL_OWN_KEY = KEY;
+    process.env.PARTNER_API = "1";
+    const postgres = (await import("postgres")).default;
+    pg = postgres(URL!, { max: 4, onnotice: () => undefined });
+    const initDir = path.join(process.cwd(), "db/init");
+    await pg.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(2026110999)`;
+      for (const f of (await fs.readdir(initDir)).filter((n) => /^\d{3}-.*\.sql$/.test(n) && !n.startsWith("002-")).sort()) {
+        await tx.unsafe(await fs.readFile(path.join(initDir, f), "utf8"));
+      }
+    });
+    L = {
+      list: await import("@/app/api/admin/partners/route"),
+      pack: await import("@/app/api/admin/partners/[id]/package/route"),
+      session: await import("@/lib/admin/session"),
+      limit: await import("@/lib/partner-api/limit"),
+      pkg: await import("@/lib/admin/package"),
+      db: await import("@/lib/db"),
+    };
+  }, TRIAL_DB_LOCK_WAIT_MS);
+
+  const clean = async () => {
+    const ids = (await pg`select id from partners where name like ${N + "%"}`).map((r) => r.id as string);
+    if (!ids.length) return;
+    await pg`delete from admin_audit_log where partner_id = any(${ids})`;
+    await pg`delete from partner_webhook_outbox where partner_id = any(${ids})`;
+    await pg`delete from partner_limit_ledger where partner_id = any(${ids})`;
+    await pg`delete from partners where id = any(${ids})`;
+  };
+  beforeEach(clean);
+  afterAll(async () => {
+    if (dbLock) await clean();
+    await pg?.end();
+    await dbLock?.release();
+  });
+
+  it("без входа владельца оба POST отвечают 404 и ничего не меняют", async () => {
+    await partner("lkt-a", { size: 10 });
+    expect((await setPack("lkt-a", { size: 250 }, "")).status).toBe(404);
+    expect((await setPack("lkt-a", { size: 250 }, "lk_admin=1800000000000." + "0".repeat(64))).status).toBe(404);
+    expect((await add({ name: N + "новый", size: 10 }, "")).status).toBe(404);
+    expect(await sum("lkt-a")).toBe(10);
+    expect(await pg`select 1 from partners where name = ${N + "новый"}`).toHaveLength(0);
+  });
+
+  it("8б: тест 10, использовано 3 → размер 250: в журнал одна запись на разницу (240, платная, цена по КП), остаток 247, партнёр — боевой, запись в журнале действий", async () => {
+    await partner("lkt-b", { size: 10, used: 3 });
+    const r = await setPack("lkt-b", { size: 250, lowMail: true });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ ok: true, size: 250, remaining: 247, kind: "paid", delta: 240 });
+    const rowsL = await ledger("lkt-b");
+    expect(rowsL.filter((x) => x.kind === "paid")).toEqual([{ kind: "paid", qty: 240, price: 120, note: "пакет до 250" }]);
+    expect(await sum("lkt-b")).toBe(247);
+    expect((await pg`select mode from partners where id = 'lkt-b'`)[0]!.mode).toBe("live");
+    const a = await pg`select action, detail from admin_audit_log where partner_id = 'lkt-b'`;
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ action: "partner.package", detail: { size: 250, issued: 10, delta: 240, kind: "paid", lowMail: true } });
+  });
+
+  it("двойной клик: два запроса одновременно на тот же размер — одно пополнение", async () => {
+    await partner("lkt-c", { size: 10, used: 2 });
+    const [r1, r2] = await Promise.all([setPack("lkt-c", { size: 100 }), setPack("lkt-c", { size: 100 })]);
+    expect([r1.status, r2.status]).toEqual([200, 200]);
+    expect((await ledger("lkt-c")).filter((x) => x.kind === "paid")).toHaveLength(1);
+    expect(await sum("lkt-c")).toBe(98);   // 100 − 2 использовано
+    const ds = [(await r1.json()).delta, (await r2.json()).delta].sort((x, y) => x - y);
+    expect(ds).toEqual([0, 90]);
+  });
+
+  it("меньше выданного — 409 below_issued с числом, в журнал ничего; тот же размер — только переключатель письма", async () => {
+    await partner("lkt-d", { size: 250, used: 4, mode: "live" });
+    const r = await setPack("lkt-d", { size: 100 });
+    expect(r.status).toBe(409);
+    expect(await r.json()).toEqual({ error: "below_issued", issued: 250 });
+    expect(await ledger("lkt-d")).toHaveLength(1 + 4);
+    const same = await setPack("lkt-d", { size: 250, lowMail: false });
+    expect(await same.json()).toMatchObject({ ok: true, delta: 0, remaining: 246 });
+    expect(await ledger("lkt-d")).toHaveLength(1 + 4);
+    expect((await pg`select low_mail from partners where id = 'lkt-d'`)[0]!.low_mail).toBe(false);
+  });
+
+  it("до 100 — тестовое пополнение без цены и режим остаётся «тест»; плохой размер и нет партнёра — отказы", async () => {
+    await partner("lkt-e", { size: 10 });
+    const r = await setPack("lkt-e", { size: 50 });
+    expect(await r.json()).toMatchObject({ kind: "test", delta: 40, remaining: 50 });
+    expect((await ledger("lkt-e")).at(-1)).toEqual({ kind: "test", qty: 40, price: null, note: "пакет до 50" });
+    expect((await pg`select mode from partners where id = 'lkt-e'`)[0]!.mode).toBe("test");
+    for (const bad of [0, -3, 2.5, "10", null, 100001]) expect((await setPack("lkt-e", { size: bad })).status, String(bad)).toBe(400);
+    expect((await setPack("lkt-net", { size: 10 })).status).toBe(404);
+  });
+
+  it("одно письмо на пополнение: после нового пополнения 15 % и «истёк» снова доходят до исходящих по одному", async () => {
+    await partner("lkt-f", { size: 10 });
+    const reserve = (job: string) => L.db.db().transaction((tx) => L.limit.reserve(tx, "lkt-f", job));
+    await reserve("f1"); await reserve("f2"); await reserve("f3"); await reserve("f4"); await reserve("f5");   // 10 → 5
+    await reserve("f6"); await reserve("f7"); await reserve("f8");                                              // 5 → 2
+    await reserve("f9");                                                                                        // 2 → 1: ≤ 1,5 — первое «мало»
+    await reserve("f10");                                                                                       // 1 → 0: «лимит истёк»
+    const types = async () => (await pg`select type from partner_webhook_outbox where partner_id = 'lkt-f' order by type`).map((x) => x.type);
+    expect(await types()).toEqual(["limit.exhausted", "limit.low"]);
+    await setPack("lkt-f", { size: 100 });   // +90, остаток 90; порог 15 % от 90 = 13,5
+    await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) select 'lkt-f', 'reserve', -1, 'bulk' || g from generate_series(1, 76) g`;   // 90 → 14
+    await reserve("f11");   // 14 → 13: перешли порог нового пополнения
+    await reserve("f12");   // 13 → 12: уже ниже — второго письма нет
+    expect(await types()).toEqual(["limit.exhausted", "limit.low", "limit.low"]);
+  });
+
+  it("8в: новый партнёр — строка, первое пополнение, код из названия; тест 10 и платный 250; почта не обязательна и не попадает в журнал действий", async () => {
+    const a = await add({ name: N + "Студия «Лофт»", email: " loft@example.ru ", size: 10, lowMail: true });
+    expect(a.status).toBe(201);
+    const ja = await a.json();
+    expect(ja).toMatchObject({ ok: true, size: 10, remaining: 10, kind: "test", delta: 10 });
+    expect(ja.id).toMatch(/^lkt-studiya-loft$/);
+    const rowA = (await pg`select mode, email, low_mail from partners where id = ${ja.id}`)[0]!;
+    expect(rowA).toEqual({ mode: "test", email: "loft@example.ru", low_mail: true });
+    const b = await add({ name: N + "Платный", size: 250, lowMail: false });
+    const jb = await b.json();
+    expect(jb).toMatchObject({ kind: "paid", remaining: 250 });
+    expect((await pg`select mode, email, low_mail from partners where id = ${jb.id}`)[0]).toEqual({ mode: "live", email: null, low_mail: false });
+    expect((await ledger(jb.id)).filter((x) => x.kind === "paid")).toEqual([{ kind: "paid", qty: 250, price: 120, note: "первый пакет" }]);
+    const log = JSON.stringify(await pg`select detail from admin_audit_log where partner_id in (${ja.id}, ${jb.id})`);
+    expect(log).not.toContain("@");
+    expect(log).toContain('"hasEmail":true');
+  });
+
+  it("8в: то же название — 409 name_taken (в любом регистре); одинаковые коды у разных названий получают «-2»; два одновременных — один партнёр", async () => {
+    expect((await add({ name: N + "Лофт", size: 10 })).status).toBe(201);
+    const dup = await add({ name: (N + "лофт").toUpperCase(), size: 10 });
+    expect(dup.status).toBe(409);
+    expect(await dup.json()).toEqual({ error: "name_taken" });
+    const ids = new Set<string>();
+    for (const name of ["Дом+", "Дом-", "Дом"]) ids.add((await (await add({ name: N + name, size: 10 })).json()).id);
+    expect([...ids].sort()).toEqual(["lkt-dom", "lkt-dom-2", "lkt-dom-3"]);
+    const [x, y] = await Promise.all([add({ name: N + "Гонка", size: 10 }), add({ name: N + "Гонка", size: 10 })]);
+    expect([x.status, y.status].sort()).toEqual([201, 409]);
+    expect(await pg`select 1 from partners where name = ${N + "Гонка"}`).toHaveLength(1);
+  });
+
+  it("8в: проверки полей — короткое название, плохая почта, плохой размер; ничего не создаётся", async () => {
+    const before = Number((await pg`select count(*)::int as n from partners`)[0]!.n);
+    const cases: [unknown, string][] = [
+      [{ name: "Я", size: 10 }, "bad_name"],
+      [{ name: N + "ok", email: "не-почта", size: 10 }, "bad_email"],
+      [{ name: N + "ok", size: 0 }, "bad_size"],
+      [{ name: N + "ok", size: "10" }, "bad_size"],
+    ];
+    for (const [body, err] of cases) {
+      const r = await add(body);
+      expect(r.status, err).toBe(400);
+      expect(await r.json()).toEqual({ error: err });
+    }
+    expect(Number((await pg`select count(*)::int as n from partners`)[0]!.n)).toBe(before);
+  });
+});
