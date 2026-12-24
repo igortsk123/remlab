@@ -596,11 +596,23 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
     for k in ('id', 'dt', 'nz', 'ver', 'kto', 'tg', 'okno', 'brief', 'poruchenie', 'otpechatok', 'sha', 'proverka', 'kogo', 'do', 'prover_do', 'mesto', 'novyj', 'tsv', 'papka', 'dni'):
         ap.add_argument('--' + k.replace('_', '-'), dest=k)
     x = ap.parse_args(argv)
-    for k in ('dt', 'nz', 'novyj'):                                   # «@путь» — ключ из файла: в командной строке (ps, история) его не видно
+    for k in ('dt', 'nz', 'novyj'):                                   # «@путь» — ключ из файла: в командной строке (ps, история) его не видно; «@env:ИМЯ» — из окружения (так приходит по ssh)
         v = getattr(x, k)
-        if v and v.startswith('@'):
+        if v and v.startswith('@env:'):
+            if not os.environ.get(v[5:]):
+                print(f'ОТКАЗ: ключ {k}: переменной {v[5:]} нет', file=sys.stderr)
+                return 2
+            setattr(x, k, os.environ[v[5:]].strip())
+        elif v and v.startswith('@'):
+            put = os.path.expanduser(v[1:])
             try:
-                setattr(x, k, open(os.path.expanduser(v[1:]), encoding='utf-8').read().strip())
+                rezhim = os.stat(put).st_mode & 0o777
+                if rezhim & 0o077:                                        # Astra, п.5: ключ директора читают только владелец файла (0600); у остальных — предупреждение
+                    if k == 'dt':
+                        print(f'ОТКАЗ: ключ директора {put} доступен другим (права {rezhim:o}) — chmod 600', file=sys.stderr)
+                        return 2
+                    print(f'❗ ключ {k} {put}: права {rezhim:o}, нужны 600', file=sys.stderr)
+                setattr(x, k, open(put, encoding='utf-8').read().strip())
             except OSError as ex:
                 print(f'ОТКАЗ: ключ {k} из файла не прочитан: {ex}', file=sys.stderr)
                 return 2

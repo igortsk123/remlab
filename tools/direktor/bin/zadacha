@@ -11,17 +11,54 @@ UZEL_ZHURNALA = 'pakardev'             # журнал и база эпизодо
 HOST = 'pakar@192.168.0.44'
 
 
-def perenapravit(argv, uzel=None, env=None):
+SEKRETNYE = ('--dt', '--nz', '--novyj')       # ключи: значение «сам ключ» в аргументах видно в ps (здесь и по ssh на pakardev); «@путь» — не секрет, путь читается там
+
+
+def spryatat_sekrety(argv, sekrety):
+    """Явные значения ключей (`--nz abc`, `--dt=abc`) → `@env:ZADACHA_S<n>`, сами значения — в `sekrety` (уйдут по stdin ssh, не в командной строке). «@путь» остаётся как есть."""
+    out, i = [], 0
+    while i < len(argv):
+        a = argv[i]
+        for k in SEKRETNYE:
+            znach = None
+            if a == k and i + 1 < len(argv):
+                znach, i = argv[i + 1], i + 1
+            elif a.startswith(k + '='):
+                znach = a[len(k) + 1:]
+            else:
+                continue
+            if znach.startswith('@') or znach.startswith('@env:'):
+                out += [k, znach]
+            else:
+                if '\n' in znach or '\r' in znach:
+                    sys.exit('zadacha: ключ с переводом строки не передать (положите его в файл и дайте --dt @путь)')
+                sekrety.append(znach)
+                out += [k, f'@env:ZADACHA_S{len(sekrety) - 1}']
+            break
+        else:
+            out.append(a)
+        i += 1
+    return out
+
+
+def perenapravit(argv, uzel=None, env=None, sekrety=None):
     """Не на машине журнала → argv ssh, который выполнит ту же команду на pakardev (очередь 2, шаг 2 Astra: zadacha на 4 машинах); на pakardev, при ZADACHA_ZDES=1 или своём каталоге журнала (тесты) — None."""
     env = os.environ if env is None else env
     if (uzel or os.uname().nodename) == UZEL_ZHURNALA or env.get('ZADACHA_ZDES') or env.get('ZHURNAL_ZADACH_DIR'):
         return None
-    udalyonno = 'cd ~/igor/remlab && ZADACHA_ZDES=1 python3 tools/direktor/bin/zadacha ' + ' '.join(shlex.quote(x) for x in argv)
+    sek = [] if sekrety is None else sekrety
+    argv = spryatat_sekrety(argv, sek)
+    chtenie = ''.join(f'IFS= read -r ZADACHA_S{n} && export ZADACHA_S{n} && ' for n in range(len(sek)))          # значения ключей приходят первыми строками stdin
+    udalyonno = chtenie + 'cd ~/igor/remlab && ZADACHA_ZDES=1 python3 tools/direktor/bin/zadacha ' + ' '.join(shlex.quote(x) for x in argv)
     return ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', env.get('TAMARA_HOST') or HOST, udalyonno]
 
 
 if __name__ == '__main__':
-    _ssh = perenapravit(sys.argv[1:])
+    _sek = []
+    _ssh = perenapravit(sys.argv[1:], sekrety=_sek)
+    if _ssh and _sek:                                                              # ключи — через stdin, не в аргументах; после них команде stdin не нужен
+        import subprocess
+        sys.exit(subprocess.run(_ssh, input=''.join(x + '\n' for x in _sek), text=True).returncode)
     if _ssh:
         os.execvp(_ssh[0], _ssh)                                                   # ключ директора и nz — пути/значения на pakardev:  раскрывает сама команда там
 

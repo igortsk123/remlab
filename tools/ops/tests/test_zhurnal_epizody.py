@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -1848,7 +1849,9 @@ def test_живой_шаг_отправка_владельцу_включает�
     otvety = []
     _oplata(h, m(1))
     h.c.close()
-    kw = dict(d=h.d, baza=str(h.tmp / 'rabochie.sqlite'), otpravit=h.otp, rezh='vkl', ten_log=h.ten, storozh=str(tmp_path / 'нет.jsonl'), vladelcu=lambda m_, t: otvety.append(t) or '')
+    beda = "● готово\n  ⎿  API Error: Your account can't use your Claude subscription right now\n" + POLE + PODVAL                 # перепроверка оплаты читает свежий экран окна
+    kw = dict(d=h.d, baza=str(h.tmp / 'rabochie.sqlite'), otpravit=h.otp, rezh='vkl', ten_log=h.ten, storozh=str(tmp_path / 'нет.jsonl'), vladelcu=lambda m_, t: otvety.append(t) or '',
+              run=lambda cmd, **k: type('R', (), dict(returncode=0, stdout=beda, stderr=''))())
     E.shag_zhivoj(m(1), **kw)
     assert otvety == [] and len(h.sent) == 1                                                  # по умолчанию (пункта нет в rezhimy.json) — выключено
     monkeypatch.setattr(resheniya, 'rezhimy', lambda: {'budilnik_vladelcu': 'vkl'})
@@ -1934,3 +1937,47 @@ def test_оплата_не_отправляется_владельцу_если_
     assert otvety == [] and r['oplata'] == 0 and h.eps('oplata')[0]['sostoyanie'] == 'otkryt'
     r = h.shag(m(4), vladelcu_vkl=True, vladelcu=lambda mm, t: otvety.append(t) or '', perepro=lambda eps: {})
     assert len(otvety) == 1 and r['oplata'] == 1                                                  # следующий проход подтвердил — ушло
+
+
+def test_vladelcu_токен_не_в_аргументах_ни_одного_процесса_а_файл_настроек_удаляется(tmp_path):
+    """Astra, п.5: скрипт отправки владельцу запускается на настоящем bash с подставным curl; смотрим, что curl и кто угодно видит в аргументах."""
+    import vladelcu as VL
+    home = tmp_path / 'home'
+    (home / '.claude' / 'channels' / 'tg-remlab').mkdir(parents=True)
+    (home / '.claude' / 'channels' / 'tg-remlab' / '.env').write_text('TELEGRAM_BOT_TOKEN=СЕКРЕТНЫЙ-ТОКЕН\n', encoding='utf-8')
+    bin_ = tmp_path / 'bin'
+    bin_.mkdir()
+    fake = '#!/bin/sh\necho "ARGV: $*" >> "$LOG"\nfor a; do case "$a" in -K) k=1;; *) [ "$k" = 1 ] && cfg="$a" && k=0;; esac; done\n[ -n "$cfg" ] && { echo "CFG: $(cat "$cfg")" >> "$LOG"; echo "$cfg" > "$LOG.cfg"; ls -l "$cfg" >> "$LOG"; }\n' \
+           'for a; do case "$a" in text@*) echo "TEXT: $(cat "${a#text@}")" >> "$LOG";; esac; done\n[ "$ISXOD" = timeout ] && exit 28\n[ "$ISXOD" = fail ] && { echo \'{"ok":false}\'; exit 0; }\necho \'{"ok":true}\'\n'
+    (bin_ / 'curl').write_text(fake, encoding='utf-8')
+    (bin_ / 'curl').chmod(0o755)
+    log = tmp_path / 'log'
+    log.write_text('', encoding='utf-8')
+
+    def go(isxod='ok', tekst='беда\nвторая строка'):
+        env = dict(os.environ, HOME=str(home), PATH=f'{bin_}{os.pathsep}{os.environ["PATH"]}', LOG=str(log), ISXOD=isxod)
+        return subprocess.run(['bash', '-c', VL.SKRIPT], input=tekst, capture_output=True, text=True, env=env).returncode
+    assert go() == 0
+    t = log.read_text(encoding='utf-8')
+    arg = [x for x in t.splitlines() if x.startswith('ARGV:')][0]
+    assert 'СЕКРЕТНЫЙ-ТОКЕН' not in arg and 'api.telegram.org' not in arg                       # в аргументах curl — ни токена, ни адреса с ним
+    assert 'CFG: url = "https://api.telegram.org/botСЕКРЕТНЫЙ-ТОКЕН/sendMessage"' in t           # токен — в файле настроек
+    assert 'TEXT: беда\nвторая строка' in t.replace('\n', '\n') or ('TEXT: беда' in t and 'вторая строка' in t)
+    assert '-rw-------' in t                                                                   # файл настроек 0600
+    assert not os.path.exists((tmp_path / 'log.cfg').read_text(encoding='utf-8').strip())      # временная папка удалена
+    assert go('fail') == 7 and go('timeout') == 8                                              # Telegram отказал / ответа нет
+    (home / '.claude' / 'channels' / 'tg-remlab' / '.env').write_text('', encoding='utf-8')
+    assert go() == 6                                                                           # бота нет
+
+
+def test_vladelcu_запасной_бот_только_если_первый_заведомо_не_доставил():
+    import vladelcu as VL
+    for kod, vtoroj in ((6, True), (7, True), (8, False), (1, False)):
+        zv = []
+
+        def run(cmd, input=None, _k=kod, **kw):
+            zv.append(cmd)
+            return type('R', (), dict(returncode=_k if len(zv) == 1 else 0, stdout='', stderr=''))()
+        pr = VL.soobshchit('common', 'беда', run=run)
+        assert (len(zv) == 2) is vtoroj, kod
+        assert (pr == '') is vtoroj, kod                                                       # 8 (ответ не пришёл) — второй бот не пробуем: мог уйти дубль

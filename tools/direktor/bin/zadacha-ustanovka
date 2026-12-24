@@ -4,25 +4,48 @@
 #   zadacha-ustanovka           — ПРОБА, ничего не меняет: есть ли python3/ssh, дойдёт ли машина до pakardev, что лежит в ~/.local/bin/zadacha
 #   zadacha-ustanovka --da      — поставить: копия файла в ~/.local/bin/zadacha на common, algor, router (старый — в zadacha.bak-<дата>) и ссылка на pakardev; потом проба `zadacha proverit`
 # Запускает директор (с pakardev: к algor нужен полный ключ). Выполняется ТОЛЬКО по слову директора — это живые папки ~/.local/bin машин.
+# Код возврата: 0 — на всех машинах всё прошло; 1 — хоть где-то отказ (ssh, резервная копия, копирование, проба) — печатается «❗ <машина>: что» и в конце «ИТОГ» (Astra, п.5:
+# раньше конвейеры с tail/sed и `true` скрывали отказ ssh и неудачную резервную копию — итог был «успех» при пустой установке).
 SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)/zadacha"
-MASHINY="common@192.168.0.45 algor@192.168.0.33 common@192.168.0.195"
+MASHINY="${ZADACHA_MASHINY:-common@192.168.0.45 algor@192.168.0.33 common@192.168.0.195}"
+PAKARDEV="${ZADACHA_PAKARDEV:-pakar@192.168.0.44}"
 DA=0
 [ "$1" = "--da" ] && DA=1
 [ -f "$SRC" ] || { echo "нет файла $SRC"; exit 2; }
 D="$(date +%Y%m%d-%H%M)"
 rc=0
+SSH="ssh -n -o BatchMode=yes -o ConnectTimeout=8"
+PROBA_UDALENNO="r=0; command -v python3 >/dev/null && command -v ssh >/dev/null && echo 'python3+ssh есть' || { echo 'НЕТ python3 или ssh'; r=1; }; ssh -o BatchMode=yes -o ConnectTimeout=8 $PAKARDEV true && echo 'до pakardev доходит' || { echo 'НЕ доходит до pakardev'; r=1; }; ls -la ~/.local/bin/zadacha 2>&1 | head -1; exit \$r"
+
+# stroka(машина, команда…): команда ssh; вывод — построчно с отступом; rc команды возвращается (а не rc sed)
+udalenno() {
+  local m="$1" cmd="$2" out r
+  out=$($SSH "$m" "$cmd" 2>&1); r=$?
+  [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/   /'
+  return $r
+}
+
 for m in $MASHINY; do
   echo "== $m"
-  ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$m" 'command -v python3 >/dev/null && command -v ssh >/dev/null && echo "python3+ssh есть"; ssh -o BatchMode=yes -o ConnectTimeout=8 pakar@192.168.0.44 true && echo "до pakardev доходит"; ls -la ~/.local/bin/zadacha 2>&1 | head -1' 2>&1 | sed 's/^/   /'
+  udalenno "$m" "$PROBA_UDALENNO" || { echo "   ❗ $m: проба не прошла (ssh отказал или нет python3/pakardev)"; rc=1; continue; }
   if [ "$DA" = 1 ]; then
-    ssh -n -o BatchMode=yes "$m" "mkdir -p ~/.local/bin && [ -e ~/.local/bin/zadacha ] && cp -a ~/.local/bin/zadacha ~/.local/bin/zadacha.bak-$D; true" || rc=1
-    scp -q -o BatchMode=yes "$SRC" "$m:.local/bin/zadacha.new" && ssh -n -o BatchMode=yes "$m" 'chmod 755 ~/.local/bin/zadacha.new && mv -f ~/.local/bin/zadacha.new ~/.local/bin/zadacha && ~/.local/bin/zadacha proverit | tail -1' 2>&1 | sed 's/^/   zadacha proverit: /' || rc=1
+    udalenno "$m" "mkdir -p ~/.local/bin && { [ ! -e ~/.local/bin/zadacha ] || cp -a ~/.local/bin/zadacha ~/.local/bin/zadacha.bak-$D; }" || { echo "   ❗ $m: нет резервной копии старого zadacha — не ставлю"; rc=1; continue; }
+    scp -q -o BatchMode=yes "$SRC" "$m:.local/bin/zadacha.new" || { echo "   ❗ $m: копирование не удалось"; rc=1; continue; }
+    udalenno "$m" 'chmod 755 ~/.local/bin/zadacha.new && mv -f ~/.local/bin/zadacha.new ~/.local/bin/zadacha && o=$(~/.local/bin/zadacha proverit 2>&1); r=$?; printf "zadacha proverit: %s\n" "$(printf %s "$o" | tail -1)"; exit $r' \
+      || { echo "   ❗ $m: после установки zadacha proverit не прошла"; rc=1; }
   fi
 done
 echo "== pakardev (эта машина)"
 if [ "$DA" = 1 ]; then
-  mkdir -p ~/.local/bin && ln -sfn "$SRC" ~/.local/bin/zadacha && ~/.local/bin/zadacha proverit | tail -1 | sed 's/^/   zadacha proverit: /'
+  if mkdir -p ~/.local/bin && ln -sfn "$SRC" ~/.local/bin/zadacha; then
+    o=$(~/.local/bin/zadacha proverit 2>&1); r=$?
+    printf '   zadacha proverit: %s\n' "$(printf %s "$o" | tail -1)"
+    [ $r -eq 0 ] || { echo "   ❗ pakardev: zadacha proverit не прошла"; rc=1; }
+  else
+    echo "   ❗ pakardev: ссылка не поставлена"; rc=1
+  fi
 else
   ls -la ~/.local/bin/zadacha 2>&1 | head -1 | sed 's/^/   /'
 fi
+if [ $rc -eq 0 ]; then echo "ИТОГ: всё прошло"; else echo "ИТОГ: ❗ есть отказы (код 1) — смотри строки с ❗ выше"; fi
 exit $rc
