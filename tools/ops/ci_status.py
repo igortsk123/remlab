@@ -54,8 +54,29 @@ def _ts(s: str) -> datetime:
     return datetime.fromisoformat(s.replace('Z', '+00:00'))
 
 
-def verdict(runs: list, workflow: str = 'CI gate') -> dict:
-    """Из списка прогонов (новые первыми, как отдаёт API): последний решающий, начало красной полосы."""
+MAX_OTMENENNYH = 8   # сколько новейших отменённых прогонов проверяем на красный job (по запросу на прогон)
+
+
+def otmenennyj_krasnyj(runs: list, workflow: str, jobs_of) -> list:
+    """Z117 п. А: первый красный job гасит запуск (`gh run cancel`), и GitHub пишет итог «cancelled» — красное стало бы невидимым. Отменённый прогон этого workflow
+    с упавшим job считаем красным (`failure`); отменённый новым пушем (concurrency, job'ы не падали) остаётся нерешающим. `jobs_of(id) → ответ API /jobs`; не ответил — прогон как был."""
+    novye, proveno = [], 0
+    for r in runs:
+        if r.get('name') == workflow and r.get('status') == 'completed' and r.get('conclusion') == 'cancelled' and proveno < MAX_OTMENENNYH:
+            proveno += 1
+            try:
+                if failed_steps(jobs_of(r['id'])):
+                    r = {**r, 'conclusion': 'failure', 'otmenen_za_krasnyj': True}
+            except Exception:  # noqa: BLE001 — не знаем: не решающий, как прежде
+                pass
+        novye.append(r)
+    return novye
+
+
+def verdict(runs: list, workflow: str = 'CI gate', jobs_of=None) -> dict:
+    """Из списка прогонов (новые первыми, как отдаёт API): последний решающий, начало красной полосы. `jobs_of` — чтение job'ов прогона: отменённый с красным job считается красным."""
+    if jobs_of:
+        runs = otmenennyj_krasnyj(runs, workflow, jobs_of)
     rs = [r for r in runs if r.get('name') == workflow and r.get('status') == 'completed' and r.get('conclusion') in DECISIVE]
     rs.sort(key=lambda r: r.get('created_at') or '', reverse=True)
     if not rs:
@@ -75,9 +96,10 @@ def verdict(runs: list, workflow: str = 'CI gate') -> dict:
 def failed_steps(jobs: dict) -> list:
     out = []
     for j in (jobs or {}).get('jobs') or []:
-        if j.get('conclusion') not in ('failure', 'timed_out'):
-            continue
         bad = [s.get('name', '?') for s in j.get('steps') or [] if s.get('conclusion') in ('failure', 'timed_out')]
+        # Z117 п. А: job, чей шаг остановки погасил запуск, сам получает итог «cancelled», а упавший шаг в нём остаётся — такой job тоже красный
+        if j.get('conclusion') not in ('failure', 'timed_out') and not bad:
+            continue
         out.append(f"{j.get('name', '?')}: {bad[0] if bad else 'job упал без шага'}" + (f' (+{len(bad) - 1})' if len(bad) > 1 else ''))
     return out
 
@@ -107,7 +129,7 @@ def status(repo: str, branch: str, workflow: str, now: datetime, wfile: str = 'c
         runs = fetch(f'/repos/{repo}/actions/workflows/{wfile}/runs?branch={branch}&status=completed&per_page=100').get('workflow_runs') or []
     except Exception as e:  # сеть, лимит API, плохой JSON — честное «неизвестно», не зелёный
         return f'CI на {branch}: неизвестно — API GitHub не ответил ({type(e).__name__}: {str(e)[:80]})', 2
-    v = verdict(runs, workflow)
+    v = verdict(runs, workflow, jobs_of=lambda i: fetch(f'/repos/{repo}/actions/runs/{i}/jobs'))
     steps = []
     if v['state'] == 'red':
         try:
@@ -181,6 +203,22 @@ def _selftest() -> int:
     check(v3['state'] == 'red' and not v3['closed'] and '≥ 12 ч (зелёного в выборке нет)' in line(v3, [], now),
           'зелёного в выборке нет — «≥ N ч»', line(v3, [], now))
     check(verdict([_run(1, 'x', None, '2026-11-07T17:00:00Z', status='in_progress')])['state'] == 'unknown', 'нет завершённых — неизвестно')
+    # Z117 п. А: первый красный job гасит запуск → итог «cancelled»; красное не должно пропасть. Отмена новым пушем (job'ы не падали) — по-прежнему не решает
+    prog = [_run(3, 'cafe', 'cancelled', '2026-11-07T17:00:00Z'), _run(2, 'bead', 'success', '2026-11-07T16:00:00Z')]
+    krasnyj = lambda i: jobs
+    chistyj = lambda i: {'jobs': [{'name': 'gate', 'conclusion': 'cancelled', 'steps': [{'name': 'Run pnpm test', 'conclusion': 'cancelled'}]}]}
+    sam_pogasil = lambda i: {'jobs': [{'name': 'ops', 'conclusion': 'cancelled', 'steps': [{'name': 'Run pytest', 'conclusion': 'failure'},
+                                                                                         {'name': 'Остановить запуск — этот job красный', 'conclusion': 'cancelled'}]}]}
+
+    def net_otveta(i):
+        raise OSError('API')
+    v4 = verdict(prog, jobs_of=krasnyj)
+    check(v4['state'] == 'red' and v4['last']['id'] == 3 and v4['last'].get('otmenen_za_krasnyj'), 'отменённый прогон с упавшим job — красный (п. А)', v4)
+    check(verdict(prog, jobs_of=sam_pogasil)['state'] == 'red' and failed_steps(sam_pogasil(3)) == ['ops: Run pytest'],
+          'job с упавшим шагом, сам получивший «cancelled» от шага остановки — красный, виден шаг')
+    check(verdict(prog, jobs_of=chistyj)['state'] == 'green', 'отменённый новым пушем (job не падал) — не решает', verdict(prog, jobs_of=chistyj))
+    check(verdict(prog, jobs_of=net_otveta)['state'] == 'green' and verdict(prog)['state'] == 'green', 'API job’ов не ответил или не просили — отменённый не решает, как прежде')
+    check(verdict([_run(5, 'f00d', 'cancelled', '2026-11-07T17:00:00Z', name='memory-audit')], jobs_of=krasnyj)['state'] == 'unknown', 'чужой workflow не трогаем')
     check(repo_of_remote('git@github.com:igortsk123/remlab.git') == 'igortsk123/remlab'
           and repo_of_remote('https://github.com/a-b/c.d') == 'a-b/c.d' and repo_of_remote('') == REPO_DEFAULT, 'репозиторий из origin')
     # весь путь скрипта: подмена API файлами, коды выхода и --digest

@@ -19,6 +19,11 @@ def _jobs():
         return yaml.safe_load(f)['jobs']
 
 
+def _is_stop(step):
+    """Z117 п. А: шаг «Остановить запуск» стоит последним в каждом тестовом job и ходит при красном любой части — к частям не привязан (сторож — test_ci_minuty.py)."""
+    return str(step.get('name') or '').startswith('Остановить запуск')
+
+
 def _is_setup(step):
     r = step.get('run') or ''
     return 'uses' in step or r.startswith('pip install') or 'ustanovit_gltfpack' in r
@@ -33,6 +38,8 @@ def test_scout_chasti():
         used = {p: 0 for p in parts}
         for i, s in enumerate(j['steps']):
             cond = s.get('if')
+            if _is_stop(s):
+                continue
             if i < k:
                 assert _is_setup(s) and not cond, '%s: шаг %d — подготовка, без if: %r' % (name, i, s)
                 continue
@@ -55,7 +62,7 @@ def test_floorplan_hvost_i_doli():
     tail = [s for s in j['steps'] if s.get('if') == 'matrix.shard == %d' % hvost]
     assert len(tail) >= 30, 'хвост одиночных шагов потерян: %d' % len(tail)
     for i, s in enumerate(j['steps']):
-        if i >= 3:
+        if i >= 3 and not _is_stop(s):
             assert s.get('if') in ('matrix.shard != %d' % hvost, 'matrix.shard == %d' % hvost), 'floorplan: шаг %d без if доли/хвоста: %r' % (i, str(s.get('run'))[:90])
 
 

@@ -1,0 +1,498 @@
+job changes
+job db-init
+job draft-image
+job e2e
+job floorplan
+job gate
+job image
+job image-amd64
+job image-manifest
+job ops
+job plan-evidence
+job ruff
+job scout-orient
+job scout-render
+job scout-selftest
+job solver
+shag DOCKER_BUILDKIT=1 docker build -f infra/draft/Dockerfile --build-arg DRAFT_VERSION=ci -t remlab-draft:ci .
+shag NO_3D_DB=0 python tools/scout/tests/test_no_3d_gate.py
+shag NO_3D_DB=0 python tools/scout/tests/test_views_gate.py
+shag Playwright — браузер
+shag Playwright — системные пакеты
+shag REMLAB_FRAMES_E2E=1 python tools/assets/tests/test_frames_stage.py
+shag REMLAB_SHEET_E2E=1 python tools/assets/tests/test_sides_sheet.py
+shag actions/checkout@v4
+shag actions/setup-node@v4
+shag actions/setup-python@v5
+shag bash infra/server/prod-digest.sh --selftest
+shag bash tools/ops/cron-pause.sh selftest
+shag bash tools/ops/deploy-need.sh --selftest
+shag bash tools/ops/heavy-slot-selftest.sh
+shag bash tools/ops/ruff_changed.sh
+shag bash tools/ops/ruff_changed.sh --selftest
+shag bash tools/ops/tour-reissue-selftest.sh
+shag bash tools/publish-test-dir.sh --selftest
+shag cd services/knowledge-db && python -m pytest -q -p no:cacheprovider
+shag cd tools/scout/stablegen && python -m unittest tests_sg
+shag command -v rsync && command -v ionice && python -m pytest tools/ops/tests/test_bekap_hdd_logi.py tools/ops/tes
+shag diff -q tools/scout/asset_strategy.py tools/scout/salad/asset_strategy.py
+shag diff -q tools/scout/rules/asset-strategies.json tools/scout/salad/asset-strategies.json
+shag docker/login-action@v3
+shag docker/setup-buildx-action@v3
+shag docker/setup-qemu-action@v3
+shag for m in dim_resolver reflink stock_truth feed_guard load3 category_map page_alive stock_check footprint dim_a
+shag memory-project-audit
+shag node tools/ops/demo-i18n-scan.mjs --check
+shag node tools/ops/demo-realistic.mjs --selftest
+shag node tools/ops/demo-warm.mjs --selftest
+shag node tools/ops/tour-auto-photos.mjs --selftest
+shag node tools/scout/cycles_probe/test_file_sig.mjs
+shag node tools/scout/precompress.mjs --selftest
+shag pip install -r requirements-ci-floorplan.txt
+shag pip install -r requirements-ci-gate.txt
+shag pip install -r requirements-ci-ops.txt
+shag pip install -r requirements-ci-scout-orient.txt
+shag pip install -r requirements-ci-scout-render.txt
+shag pip install -r requirements-ci-scout-selftest.txt
+shag pip install -r requirements-ci-solver.txt
+shag pip install ruff==0.17.8
+shag plan_evidence --check (warn — не валит)
+shag pnpm build
+shag pnpm e2e $(python3 tools/ops/e2e_shards.py --list ${{ matrix.part }}/4)
+shag pnpm install --frozen-lockfile
+shag pnpm lint
+shag pnpm test
+shag pnpm typecheck
+shag pnpm/action-setup@v4
+shag python -m pytest -p no:randomly tests/floorplan/test_etazhi_nejroset.py tests/floorplan/test_fon_try.py tests/
+shag python -m pytest -q tools/scout/tests/test_hoff_feed.py
+shag python -m pytest -q tools/scout/tests/test_sad_roli.py
+shag python -m pytest infra/server/ads-watchdog/tests -q -p no:cacheprovider
+shag python -m pytest services/planner-solver/tests/ -q
+shag python -m pytest tests/floorplan -q -p no:cacheprovider $PYTEST_POTOKI
+shag python -m pytest tests/floorplan/test_opus_bez_povtorov.py -q -p no:cacheprovider
+shag python -m pytest tests/floorplan/test_opus_pustye_komnaty.py -q -p no:cacheprovider
+shag python -m pytest tests/floorplan/test_render_foto.py -q -p no:cacheprovider
+shag python -m pytest tests/floorplan/test_sboi_try.py -q -p no:cacheprovider
+shag python -m pytest tools/floorplan/etazhi/tests/test_imena_v3.py -q -p no:cacheprovider
+shag python -m pytest tools/floorplan/etazhi/tests/test_neutral_names_dogadki.py -q -p no:cacheprovider
+shag python -m pytest tools/floorplan/etazhi/tests/test_prompt_strany.py -q -p no:cacheprovider
+shag python -m pytest tools/floorplan/etazhi/tests/test_sanuzel.py -q -p no:cacheprovider
+shag python -m pytest tools/floorplan/etazhi/tests/test_zamena.py -q -p no:cacheprovider
+shag python -m pytest tools/ops/tests -q -p no:cacheprovider $PYTEST_POTOKI
+shag python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test
+shag python -m pytest tools/scout/konveyer/tests/test_kodom.py tools/scout/konveyer/tests/test_pozy.py tools/scout/
+shag python -m pytest tools/scout/tests/test_cams_par.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_compose_bedroom_groups.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_curtain_rules.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_draft_ruapi.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_draft_taucloud.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_draft_trial.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_lamp_rules.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_okno_lodzhiya.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_opus_dekor.py tools/scout/tests/test_opus_dekor_kesh.py tools/scout/te
+shag python -m pytest tools/scout/tests/test_opus_dveri.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_opus_mebel_tur.py tools/scout/tests/test_opus_mebel_tur_fajl.py tools/
+shag python -m pytest tools/scout/tests/test_paid_switches.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_render_bundle_guard.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_rules_one.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_trial_bedroom.py -q -p no:cacheprovider -k missing_bank
+shag python -m pytest tools/scout/tests/test_trial_bundle.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_trial_demo.py -q -p no:cacheprovider -k does_not_empty_the_room
+shag python -m pytest tools/scout/tests/test_trial_reissue.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_trial_room.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_trial_walls.py -q -p no:cacheprovider
+shag python -m pytest tools/scout/tests/test_wall_art.py -q -p no:cacheprovider
+shag python -m pytest tools/tokeny/tests -q -p no:cacheprovider
+shag python tools/assets/opening_golden.py --check
+shag python tools/assets/scene_extras_golden.py --check
+shag python tools/assets/tests/test_cam_decor.py
+shag python tools/assets/tests/test_demo_ids.py
+shag python tools/assets/tests/test_detail_guard.py
+shag python tools/assets/tests/test_floor_materials.py
+shag python tools/assets/tests/test_front_continuity.py
+shag python tools/assets/tests/test_galereya_dobavit.py
+shag python tools/assets/tests/test_painted_binding.py
+shag python tools/assets/tests/test_phone_copy.py
+shag python tools/assets/tests/test_plants.py
+shag python tools/assets/tests/test_rt_dark.py
+shag python tools/assets/tests/test_rt_material.py
+shag python tools/assets/tests/test_rt_net_retry.py
+shag python tools/assets/tests/test_rt_normals.py
+shag python tools/assets/tests/test_rt_texture_guard.py
+shag python tools/assets/tests/test_rt_weight.py
+shag python tools/assets/tests/test_sides_eval.py && python tools/scout/front_axis.py --selftest && python tools/sc
+shag python tools/assets/tests/test_surface_eval.py
+shag python tools/floorplan/etazhi/steny/test_4v_b.py
+shag python tools/floorplan/etazhi/steny/test_4v_b2.py
+shag python tools/floorplan/etazhi/steny/test_4v_b3.py
+shag python tools/floorplan/etazhi/steny/test_4v_b4.py
+shag python tools/floorplan/etazhi/steny/test_hold_b_pure.py
+shag python tools/floorplan/etazhi/steny/test_target_center.py
+shag python tools/floorplan/etazhi/test_area_flag_storozh.py
+shag python tools/floorplan/etazhi/test_d_ready.py
+shag python tools/floorplan/etazhi/test_ext.py && python tools/floorplan/etazhi/test_ext_live.py
+shag python tools/floorplan/etazhi/test_ext_masshtab.py
+shag python tools/floorplan/etazhi/test_glaz_nabor.py
+shag python tools/floorplan/etazhi/test_krug2b.py
+shag python tools/floorplan/etazhi/test_krug2g.py
+shag python tools/floorplan/etazhi/test_krug2v.py
+shag python tools/floorplan/etazhi/test_krug3b.py
+shag python tools/floorplan/etazhi/test_nalozhenie.py
+shag python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py
+shag python tools/floorplan/etazhi/test_p10_tip.py
+shag python tools/floorplan/etazhi/test_p3_spravka.py
+shag python tools/floorplan/etazhi/test_plan_to_result_fasad.py
+shag python tools/floorplan/etazhi/test_plan_to_result_kinds.py
+shag python tools/floorplan/etazhi/test_ramka.py
+shag python tools/floorplan/etazhi/test_shag_v2_p7s.py
+shag python tools/floorplan/etazhi/test_shag_v_p7s.py
+shag python tools/floorplan/etazhi/test_steny.py
+shag python tools/floorplan/etazhi/test_storozh_fon.py
+shag python tools/floorplan/etazhi/tests/test_dveri_min.py
+shag python tools/floorplan/etazhi/tests/test_kachestvo_lista.py
+shag python tools/floorplan/etazhi/tests/test_neutral_names.py
+shag python tools/floorplan/etazhi/tests/test_podgonka_proemov.py
+shag python tools/hooks/guard_conveyor_test.py
+shag python tools/hooks/guard_heredoc_test.py
+shag python tools/ops/brief_lint.py --root . --since 2026-11-25 --block BRIEF-PIPELINE,BRIEF-SALAD,BRIEF-CLEAN
+shag python tools/ops/brief_lint.py --root . || echo "::warning::brief_lint нашёл пропуски в брифах 23.11+ (метка, 
+shag python tools/ops/conveyor_check.py && python tools/ops/conveyor_check.py --selftest
+shag python tools/ops/conveyor_ids.py && python tools/ops/conveyor_ids.py --selftest
+shag python tools/ops/conveyor_permit.py --selftest
+shag python tools/ops/disk-keeper.py --selftest
+shag python tools/ops/heavy_slot_guard.py
+shag python tools/ops/image_recipe_check.py --wiring
+shag python tools/ops/merge_queue.py --selftest
+shag python tools/ops/plan_lint.py .memory_bank/plan-zadach.md --block PLAN-DIRECTOR,PLAN-DUP,PLAN-CHECK
+shag python tools/ops/prepush_check.py --selftest
+shag python tools/ops/rule_registry_audit.py --check --strict-types --base HEAD^1
+shag python tools/ops/rule_switch_guard.py --check
+shag python tools/ops/salad_guards_check.py && python tools/ops/salad_guards_check.py --selftest && python infra/se
+shag python tools/ops/stage_outputs.py --selftest
+shag python tools/ops/tests/test_otbor_chistyj.py
+shag python tools/ops/tests/test_prompt_swap.py
+shag python tools/ops/trial_build_paths_check.py && python tools/ops/trial_build_paths_check.py --selftest
+shag python tools/ops/ustanovit_gltfpack.py "$RUNNER_TEMP/gltfpack" && echo "$RUNNER_TEMP/gltfpack" >> "$GITHUB_PAT
+shag python tools/scout/asset_coverage.py --selftest
+shag python tools/scout/atomic_io.py --selftest && python tools/scout/tests/test_publish_demo.py
+shag python tools/scout/bed_headboard.py --selftest && python tools/scout/tests/test_bed_headboard.py
+shag python tools/scout/bed_headboard_fringe.py --selftest && python tools/scout/tests/test_bed_headboard_fringe.py
+shag python tools/scout/build_stamp.py --selftest
+shag python tools/scout/cams_gate.py --selftest
+shag python tools/scout/catalog_items.py --selftest
+shag python tools/scout/catalog_items_shadow.py --selftest
+shag python tools/scout/clore/tests_clore.py
+shag python tools/scout/clore/tests_clore_driver.py
+shag python tools/scout/cycles_probe/read_guard.py
+shag python tools/scout/cycles_probe/test_frame_qa.py
+shag python tools/scout/cycles_probe/test_rug_silhouette.py
+shag python tools/scout/cycles_probe/test_shell_geom.py
+shag python tools/scout/env_keys.py --selftest
+shag python tools/scout/flat_orient.py --selftest
+shag python tools/scout/form_flat.py --selftest
+shag python tools/scout/gallery_binding_shadow.py --selftest
+shag python tools/scout/hall_catalog.py --selftest
+shag python tools/scout/kitchen_fit.py --check
+shag python tools/scout/korpus_pered.py --selftest && python tools/scout/tests/test_korpus_pered.py
+shag python tools/scout/mesh_c_ao.py --selftest && python tools/scout/mesh_c_dims.py --selftest && python tools/sco
+shag python tools/scout/mesh_c_cards.py --selftest
+shag python tools/scout/mesh_c_pose.py --selftest
+shag python tools/scout/mesh_color_check.py --selftest
+shag python tools/scout/mesh_dark.py --selftest
+shag python tools/scout/mesh_grey_top.py --selftest
+shag python tools/scout/mesh_photo_survey.py --selftest
+shag python tools/scout/mesh_quarantine.py --selftest
+shag python tools/scout/mesh_type_passports.py --selftest && python tools/scout/passport_measure.py --selftest && p
+shag python tools/scout/mirror_plane.py --selftest
+shag python tools/scout/mirror_step.py --selftest
+shag python tools/scout/names_drift.py --selftest
+shag python tools/scout/opening_ir.py --selftest
+shag python tools/scout/orient_policy.py --selftest
+shag python tools/scout/orient_selftest.py
+shag python tools/scout/photo_hash.py --selftest
+shag python tools/scout/photo_same.py --selftest
+shag python tools/scout/post_stall.py --selftest
+shag python tools/scout/product_names.py --selftest
+shag python tools/scout/razmer_yavnyj.py --selftest
+shag python tools/scout/render_exec.py --selftest
+shag python tools/scout/render_gpu/tests_bench_run_stop.py
+shag python tools/scout/render_gpu/tests_qa_night.py
+shag python tools/scout/render_gpu/tests_render_executor.py
+shag python tools/scout/render_gpu/tests_render_gate.py
+shag python tools/scout/render_gpu/tests_render_machine.py
+shag python tools/scout/render_gpu/tests_render_prewarm.py
+shag python tools/scout/render_gpu/tests_render_tour.py
+shag python tools/scout/render_jobs.py --selftest
+shag python tools/scout/render_snapshot.py --selftest
+shag python tools/scout/room_bindings.py --selftest
+shag python tools/scout/room_candidate.py --selftest && python tools/scout/compose_hall.py --selftest && python too
+shag python tools/scout/room_mesh_demand.py --selftest
+shag python tools/scout/room_mesh_demand.py --selftest && python tools/scout/room_mesh_jobs.py --selftest
+shag python tools/scout/room_photo_heal.py --selftest
+shag python tools/scout/room_profile.py --selftest && python tools/scout/room_profile.py --lint
+shag python tools/scout/room_publish.py --selftest && python tools/scout/mesh_publish.py --selftest
+shag python tools/scout/runpod/ultratex/tests_salad_trial.py
+shag python tools/scout/salad/divan_alpha.py --selftest && python tools/scout/tests/test_divan_alpha.py
+shag python tools/scout/salad/gallery_build.py --selftest
+shag python tools/scout/salad/ocr/tests_control_words.py
+shag python tools/scout/salad/ocr/tests_ocr.py
+shag python tools/scout/salad/parts/tests_parts_zones.py && python tools/scout/salad/parts/tests_parts.py
+shag python tools/scout/salad/pose/tests_pose.py
+shag python tools/scout/salad/queue_run.py --selftest
+shag python tools/scout/salad/render/tests_form_checks.py && python tools/scout/salad/render/tests_vlm_judge.py && 
+shag python tools/scout/salad/render/tests_render.py
+shag python tools/scout/salad/salad_groups.py --selftest && python tools/scout/salad/tests_batch_window.py
+shag python tools/scout/salad/stage/tests_chain.py
+shag python tools/scout/salad/stage/tests_page07.py
+shag python tools/scout/salad/stage/tests_stage.py
+shag python tools/scout/salad/steny/tests_steny.py
+shag python tools/scout/salad/tests_accept_finish.py
+shag python tools/scout/salad/tests_alien_debris.py
+shag python tools/scout/salad/tests_body_holes.py
+shag python tools/scout/salad/tests_cutout_one.py
+shag python tools/scout/salad/tests_edge_gap.py
+shag python tools/scout/salad/tests_edge_halo.py
+shag python tools/scout/salad/tests_gasit_tolko_svoyo.py
+shag python tools/scout/salad/tests_ghcr_auth.py
+shag python tools/scout/salad/tests_holder_registry.py
+shag python tools/scout/salad/tests_image_append.py
+shag python tools/scout/salad/tests_kit.py
+shag python tools/scout/salad/tests_kit_loop.py
+shag python tools/scout/salad/tests_kit_warm.py
+shag python tools/scout/salad/tests_ladder_tails.py
+shag python tools/scout/salad/tests_mask_cache.py
+shag python tools/scout/salad/tests_money_guard.py
+shag python tools/scout/salad/tests_paint_knobs.py
+shag python tools/scout/salad/tests_pool.py
+shag python tools/scout/salad/tests_queue.py
+shag python tools/scout/salad/tests_recreate_group.py
+shag python tools/scout/salad/tests_salad_ceiling.py
+shag python tools/scout/salad/tests_salad_guards.py
+shag python tools/scout/salad/tests_salad_names.py
+shag python tools/scout/salad/tests_sink_assets.py
+shag python tools/scout/salad/tests_sink_gate.py
+shag python tools/scout/salad/tests_sink_keeper_alert.py
+shag python tools/scout/salad/tests_sink_render_free.py
+shag python tools/scout/salad/tests_studio_bg.py
+shag python tools/scout/salad/tests_tier_ladder.py
+shag python tools/scout/salad/tests_topview_step.py
+shag python tools/scout/salad/tests_view_guard.py
+shag python tools/scout/salad/trellis/graf_k6.py --check
+shag python tools/scout/salad/trellis/tests_a1_tone.py
+shag python tools/scout/salad/trellis/tests_ab_tint.py
+shag python tools/scout/salad/trellis/tests_camera_check.py && python tools/scout/salad/trellis/tests_legs_check.py
+shag python tools/scout/salad/trellis/tests_d3d.py
+shag python tools/scout/salad/trellis/tests_forma_check.py
+shag python tools/scout/salad/trellis/tests_k6.py
+shag python tools/scout/salad/trellis/tests_mv_geometry.py && python tools/scout/salad/trellis/tests_tex_coverage.p
+shag python tools/scout/salad/trellis/tests_mvadapter.py && python tools/scout/salad/trellis/mv_sheet.py --selftest
+shag python tools/scout/salad/trellis/tests_mvpainter.py
+shag python tools/scout/salad/trellis/tests_photo_front.py && python tools/scout/salad/trellis/tests_chain_v9.py &&
+shag python tools/scout/salad/trellis/tests_pixal_tex.py
+shag python tools/scout/salad/trellis/tests_pose_rank.py
+shag python tools/scout/salad/trellis/tests_put_c_guard.py
+shag python tools/scout/salad/trellis/tests_stage_mask_gate.py
+shag python tools/scout/salad/trellis/tests_supratex.py
+shag python tools/scout/salad/trellis/tests_texel_pad.py
+shag python tools/scout/salad/trellis/tests_texture_synth.py
+shag python tools/scout/salad/trellis/tests_trellis_trial.py
+shag python tools/scout/salad/trellis/trial_table.py --selftest
+shag python tools/scout/scene_checks.py --selftest
+shag python tools/scout/stablegen/tests_color_transfer.py && python tools/scout/tests/test_ladder_checks.py
+shag python tools/scout/stablegen/tests_edge_sharpen.py
+shag python tools/scout/stablegen/tests_shard_measure.py
+shag python tools/scout/tests/test_alert_retry.py
+shag python tools/scout/tests/test_alert_routes.py
+shag python tools/scout/tests/test_available_room_catalog.py
+shag python tools/scout/tests/test_bank_ready_bans.py
+shag python tools/scout/tests/test_bank_rehearsal.py
+shag python tools/scout/tests/test_bank_spec_golden.py
+shag python tools/scout/tests/test_bank_state.py
+shag python tools/scout/tests/test_bath_catalog.py
+shag python tools/scout/tests/test_bench_nook.py
+shag python tools/scout/tests/test_browser_sheet.py
+shag python tools/scout/tests/test_cam_guard.py
+shag python tools/scout/tests/test_catalog_media_names.py
+shag python tools/scout/tests/test_ceiling_seen.py
+shag python tools/scout/tests/test_chandelier.py
+shag python tools/scout/tests/test_circle_origin.py
+shag python tools/scout/tests/test_component_guard.py
+shag python tools/scout/tests/test_contracts_fuse.py
+shag python tools/scout/tests/test_cut_checks.py
+shag python tools/scout/tests/test_decor_dims.py
+shag python tools/scout/tests/test_demo_bedroom.py
+shag python tools/scout/tests/test_demo_cams_timeout.py
+shag python tools/scout/tests/test_demo_dopusk.py
+shag python tools/scout/tests/test_demo_en_roles.py
+shag python tools/scout/tests/test_demo_glaz.py
+shag python tools/scout/tests/test_demo_hidden.py
+shag python tools/scout/tests/test_demo_own_spare.py
+shag python tools/scout/tests/test_demo_room_build.py
+shag python tools/scout/tests/test_demo_room_golden.py && python tools/scout/tests/test_demo_room.py
+shag python tools/scout/tests/test_demo_soft.py
+shag python tools/scout/tests/test_demo_swatch.py
+shag python tools/scout/tests/test_dims_gabarit.py
+shag python tools/scout/tests/test_draft_image_rules.py
+shag python tools/scout/tests/test_drawing_dims.py
+shag python tools/scout/tests/test_edge_keep.py
+shag python tools/scout/tests/test_export_hermetic.py
+shag python tools/scout/tests/test_export_npz_cache.py
+shag python tools/scout/tests/test_export_server_cache.py
+shag python tools/scout/tests/test_export_tex_memo.py
+shag python tools/scout/tests/test_family_colour_feed.py
+shag python tools/scout/tests/test_floor_shadow.py
+shag python tools/scout/tests/test_form_meta.py
+shag python tools/scout/tests/test_frame_background.py
+shag python tools/scout/tests/test_frame_black_ceiling.py
+shag python tools/scout/tests/test_front_roles.py
+shag python tools/scout/tests/test_gltfpack_arch.py
+shag python tools/scout/tests/test_grey_soft.py
+shag python tools/scout/tests/test_heavy_slot_guard.py
+shag python tools/scout/tests/test_home_rooms.py
+shag python tools/scout/tests/test_img_fallback.py
+shag python tools/scout/tests/test_improve_prompt.py
+shag python tools/scout/tests/test_improve_render_source.py
+shag python tools/scout/tests/test_improve_sheet.py
+shag python tools/scout/tests/test_kids_textile.py
+shag python tools/scout/tests/test_light_metrics.py
+shag python tools/scout/tests/test_light_shoulder.py
+shag python tools/scout/tests/test_live_cam_exec.py
+shag python tools/scout/tests/test_live_cam_snapshot.py
+shag python tools/scout/tests/test_living_color.py
+shag python tools/scout/tests/test_load_parts_nocopy.py
+shag python tools/scout/tests/test_log_stamp.py
+shag python tools/scout/tests/test_match_luma.py
+shag python tools/scout/tests/test_merka_reglamenta.py
+shag python tools/scout/tests/test_mesh_bind_args.py
+shag python tools/scout/tests/test_mesh_cache_refresh.py
+shag python tools/scout/tests/test_mesh_lite.py
+shag python tools/scout/tests/test_mesh_quarantine_manual.py
+shag python tools/scout/tests/test_mesh_ready_phase.py
+shag python tools/scout/tests/test_mesh_ready_photo.py
+shag python tools/scout/tests/test_mesh_subcats.py
+shag python tools/scout/tests/test_mesh_szhatye.py
+shag python tools/scout/tests/test_mesh_type_passports.py
+shag python tools/scout/tests/test_mesh_winding.py
+shag python tools/scout/tests/test_names_en.py
+shag python tools/scout/tests/test_no_hard_tmp.py
+shag python tools/scout/tests/test_orient_role_policy.py
+shag python tools/scout/tests/test_page_alive_redirect.py
+shag python tools/scout/tests/test_page_photo.py
+shag python tools/scout/tests/test_paint_check.py && python tools/scout/tests_plan09.py
+shag python tools/scout/tests/test_paint_color_check.py
+shag python tools/scout/tests/test_paint_decisions.py
+shag python tools/scout/tests/test_paint_delight.py
+shag python tools/scout/tests/test_paint_frame_gate.py
+shag python tools/scout/tests/test_paint_palette.py
+shag python tools/scout/tests/test_paint_run_all.py
+shag python tools/scout/tests/test_paint_run_all_card.py
+shag python tools/scout/tests/test_paint_stops.py
+shag python tools/scout/tests/test_paint_surface_checks.py
+shag python tools/scout/tests/test_paint_web.py
+shag python tools/scout/tests/test_parity_living.py
+shag python tools/scout/tests/test_parity_prune.py
+shag python tools/scout/tests/test_pattern_metric.py
+shag python tools/scout/tests/test_photo_alive_shown.py
+shag python tools/scout/tests/test_photo_cut.py
+shag python tools/scout/tests/test_photo_project.py
+shag python tools/scout/tests/test_photo_proof.py
+shag python tools/scout/tests/test_photo_replace.py
+shag python tools/scout/tests/test_photo_set_roles.py
+shag python tools/scout/tests/test_plate_strip.py
+shag python tools/scout/tests/test_pod_atomic.py
+shag python tools/scout/tests/test_prepush_data_readers.py
+shag python tools/scout/tests/test_prepush_env_scan.py
+shag python tools/scout/tests/test_prepush_konveyer.py
+shag python tools/scout/tests/test_prepush_pravila.py
+shag python tools/scout/tests/test_prepush_switch_guard.py
+shag python tools/scout/tests/test_prepush_tmp_hygiene.py
+shag python tools/scout/tests/test_price_segments.py
+shag python tools/scout/tests/test_prod_texts.py
+shag python tools/scout/tests/test_recolor_carry_orientation.py
+shag python tools/scout/tests/test_recolor_lp.py
+shag python tools/scout/tests/test_recolor_variants_gate.py
+shag python tools/scout/tests/test_recolor_window.py
+shag python tools/scout/tests/test_refresh_db_wait.py
+shag python tools/scout/tests/test_refresh_digest.py
+shag python tools/scout/tests/test_registry_protect.py
+shag python tools/scout/tests/test_render_clore_hands.py
+shag python tools/scout/tests/test_render_clore_rules.py
+shag python tools/scout/tests/test_render_clore_worker.py
+shag python tools/scout/tests/test_render_cycles_service.py
+shag python tools/scout/tests/test_render_hotwarm.py
+shag python tools/scout/tests/test_render_input.py
+shag python tools/scout/tests/test_render_texwarm.py
+shag python tools/scout/tests/test_render_tint.py
+shag python tools/scout/tests/test_room_bank_chain.py
+shag python tools/scout/tests/test_room_bank_flags.py
+shag python tools/scout/tests/test_room_bootstrap.py
+shag python tools/scout/tests/test_room_distinct.py
+shag python tools/scout/tests/test_room_guards.py
+shag python tools/scout/tests/test_room_scores.py
+shag python tools/scout/tests/test_rug_kids.py
+shag python tools/scout/tests/test_rug_mask.py
+shag python tools/scout/tests/test_rule_examples.py
+shag python tools/scout/tests/test_rule_record.py
+shag python tools/scout/tests/test_rule_registry_audit.py
+shag python tools/scout/tests/test_rule_switch_guard.py
+shag python tools/scout/tests/test_rules_guard.py
+shag python tools/scout/tests/test_rules_label.py
+shag python tools/scout/tests/test_sanok_card_dims.py
+shag python tools/scout/tests/test_scene3d_cache_trim.py
+shag python tools/scout/tests/test_scene3d_nopreview.py
+shag python tools/scout/tests/test_scene_items_guard.py
+shag python tools/scout/tests/test_solver_weekly.py
+shag python tools/scout/tests/test_style_calib.py
+shag python tools/scout/tests/test_style_color.py
+shag python tools/scout/tests/test_style_fallback.py
+shag python tools/scout/tests/test_tame_new_light.py
+shag python tools/scout/tests/test_tmp_hygiene.py
+shag python tools/scout/tests/test_tone_report.py
+shag python tools/scout/tests/test_tour_room_dress.py
+shag python tools/scout/tests/test_trial_hero.py
+shag python tools/scout/tests/test_typical_dims.py
+shag python tools/scout/tests/test_wall_plane.py
+shag python tools/scout/tests/test_zhurnal_vladeltsa.py && python tools/scout/tests/test_tg_patch_zhurnal.py
+shag python tools/scout/tests_acceptance_limits.py
+shag python tools/scout/tests_bank_isolation.py
+shag python tools/scout/tests_scene_dims.py
+shag python tools/scout/tour_timing.py --selftest
+shag python tools/scout/unfit.py --selftest
+shag python3 infra/server/render-guard.py --selftest
+shag python3 infra/server/salad-deadman.py --selftest
+shag python3 tools/assets/tests/test_brick_ids.py
+shag python3 tools/assets/tests/test_glass_finish.py
+shag python3 tools/assets/tests/test_loop5.py
+shag python3 tools/assets/tests/test_material_class.py
+shag python3 tools/assets/tests/test_material_parts.py
+shag python3 tools/assets/tests/test_material_stage.py
+shag python3 tools/assets/tests/test_part_photo.py
+shag python3 tools/assets/tests/test_parts_features.py
+shag python3 tools/assets/tests/test_parts_names_roles.py
+shag python3 tools/assets/tests/test_parts_role_cleanup.py
+shag python3 tools/assets/tests/test_parts_role_planes.py
+shag python3 tools/assets/tests/test_parts_role_regions.py
+shag python3 tools/assets/tests/test_parts_sam_run.py
+shag python3 tools/assets/tests/test_parts_vote.py
+shag python3 tools/assets/tests/test_sheen_tint.py
+shag python3 tools/assets/tests/test_three_layers.py
+shag python3 tools/ops/ci_changes.py
+shag python3 tools/ops/ci_status.py --selftest
+shag python3 tools/ops/ci_watch.py --selftest
+shag python3 tools/ops/demo-live-gate.py --selftest
+shag python3 tools/ops/photo-speed.py --selftest
+shag python3 tools/scout/tests/test_priced_3d_guard.py
+shag set +e; python tools/scout/tests/test_mesh_photo.py > mp.log 2>&1; rc=$?; cat mp.log
+shag Декодер gltfpack собирается и запускается на arm64
+shag Нужна ли выкладка
+shag Общий манифест <SHA> из <SHA>-arm64 и (если есть) <SHA>-amd64
+shag Повторное применение (прод делает это на каждом деплое)
+shag Сборка нужна?
+shag Сборка+push образа сайта (amd64, кэш слоёв; тег <SHA>-amd64)
+shag Сборка+push образа сайта (arm64, кэш слоёв; тег <SHA>-arm64, общий тег <SHA> ставит image-manifest)
+shag Сборка+push образа сервиса кадров (arm64)
+shag Сервис кадров отвечает на /health
+shag Схема БД (db/init) — как на проде
+shag Таблицы, которые читает приложение, на месте
+shag Чистая БД — вся прод-схема применяется

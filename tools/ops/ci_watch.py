@@ -267,7 +267,7 @@ def tick(actor, plan_text: str, now: datetime, repo: str, st_path: str, tail_fn=
     except Exception as e:  # noqa: BLE001 — сеть, лимит, плохой JSON: не тревога
         print(f'ci_watch: API не ответил ({type(e).__name__}: {str(e)[:80]}) — молчу, состояние прежнее')
         return 2
-    v = CS.verdict(runs)
+    v = CS.verdict(runs, jobs_of=lambda i: CS.fetch(f'/repos/{repo}/actions/runs/{i}/jobs'))   # Z117 п. А: отменённый за красный job — красный
     if v['state'] == 'unknown':
         print(f'ci_watch: нет завершённых прогонов — {v.get("why", "")}; молчу')
         return 2
