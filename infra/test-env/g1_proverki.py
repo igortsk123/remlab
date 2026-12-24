@@ -66,6 +66,18 @@ SQL_SHEMA = ("SELECT 'c|'||c.relname||'|'||a.attname||'|'||format_type(a.atttypi
 G1_KONFIG = "playwright.g1.config.ts"     # Я3: копия УСТАНОВЛЕННОГО конфига браузера, кладётся в выпуск перед запуском
 
 
+OSHIBKA_RE = re.compile(r"\w*Error\b|Cannot find|ENOENT|EACCES|doesn't exist|not found|No such file|Permission denied", re.I)
+
+
+def oshibka_playwright(hvost: str, kod) -> str:
+    """Playwright не дошёл до счётчика тестов (спека не загрузилась, нет браузера, нет файла): в итог — код и первая строка с ошибкой
+    (ключ ссылки в `hvost` уже заменён на `***`), иначе последняя непустая строка. Полный вывод — в `state/g1/brauzer.txt`."""
+    stroki = [s.strip() for s in hvost.splitlines() if s.strip()]
+    if not stroki:
+        return f" (код {kod}, вывод пуст)"
+    return f" (код {kod}): " + next((s for s in stroki if OSHIBKA_RE.search(s)), stroki[-1])[:160]
+
+
 def imena(tekst: str, otkrytye=()) -> dict:
     """KEY=VAL → {"imena": [...], "flagi": {имя: значение}}; значение берётся только у флага (0/1/true/…) с несекретным именем
     или с именем из белого списка `flag_otkrytye` исключений (Я6б: ENABLE_TOKEN_AUTH=0/1 — флаг, а не секрет)"""
@@ -278,6 +290,11 @@ class Proverki:
         ust_cfg = self.ust / "playwright.stend.config.ts"
         if not ust_cfg.is_file():
             return False, f"не проверено: нет установленного {ust_cfg}"
+        # Г1 красный 24.12: выпуск распаковали списком без lib/metrika.ts, а спека его импортирует — Playwright не загрузил спеку, итога нет.
+        # Распаковка делается один раз на версию (повтор Г1 её не обновляет), поэтому перед запуском — все файлы списка на месте.
+        net = [f for f in FAJLY_BRAUZERA if not (self.rel / f).exists()]
+        if net:
+            return False, f"не проверено: в выпуске нет {', '.join(net)} — распакован без них (после новой установки кода нужна распаковка заново)"
         if not (self.rel / "e2e" / "stend").is_dir():
             return False, "не проверено: в выпуске нет e2e/stend"
         cfg = self.rel / G1_KONFIG                             # рядом со спеками: testDir и node_modules — как у конфига выпуска
@@ -317,7 +334,7 @@ class Proverki:
         if r.returncode == 0 and not upali and itog:   # Я2: код 0, но прошло меньше нужного или что-то пропущено — не зелёный
             return False, (f"прошло {chislo['passed']} из нужных ≥ {BRAUZER_MIN}, пропущено/не шло "
                            f"{chislo['skipped'] + chislo['did not run'] + chislo['interrupted']}: " + " · ".join(itog))[:300]
-        return False, ("; ".join(upali[:4]) or " · ".join(itog) or "Playwright не дал итога")[:300]
+        return False, ("; ".join(upali[:4]) or " · ".join(itog) or ("Playwright не дал итога" + oshibka_playwright(hvost, r.returncode)))[:300]
 
     def vse(self) -> dict[str, tuple[bool, str]]:
         return {"g1_ustanovka": self.ustanovka(), "g1_env": self.sverka_env(), "g1_shema": self.shema(), "g1_brauzer": self.brauzer()}

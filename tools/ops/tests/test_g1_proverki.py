@@ -121,6 +121,9 @@ def mir(tmp_path):
     iskl.write_text(json.dumps(ISKL))
     (rel / "playwright.stend.config.ts").write_text("// конфиг ВЫПУСКА — не исполняется")
     (rel / "e2e" / "stend").mkdir(parents=True)
+    (rel / "e2e" / "cookies-seen.json").write_text("{}")             # все файлы FAJLY_BRAUZERA — в распаковке (иначе «не проверено: в выпуске нет …»)
+    (rel / "lib").mkdir()
+    (rel / "lib" / "metrika.ts").write_text("export {}")
     (rel / "tools").mkdir()
     (rel / "tools" / "apply-db-init.sh").write_text("# установленный")      # Я7: та же версия, что в /opt
     ust = tmp_path / "ust"                                         # Я3: установленная копия (/opt/remlab-test): исполняемое — отсюда
@@ -715,6 +718,43 @@ def test_brauzer_otchet_v_fajl_bez_klyucha(mir):
     ok, _ = P(mir, Sh(pw_out=out, pw_rc=1)).brauzer()
     f = mir["env_dir"] / "state" / "g1" / G.BRAUZER_OTCHET
     assert not ok and "mc.yandex.ru" in f.read_text() and TOK not in f.read_text() and "rt_k=***" in f.read_text()
+
+
+@pytest.mark.parametrize("fajl", [f for f in G.FAJLY_BRAUZERA if f != "playwright.stend.config.ts"])
+def test_brauzer_net_fajla_vypuska_ne_zapuskaet(mir, fajl):
+    """Г1 красный 24.12: выпуск распакован без lib/metrika.ts → Playwright «не дал итога». Теперь — «в выпуске нет …» до запуска, имя файла в итоге."""
+    p = mir["rel"] / fajl
+    (p.unlink() if p.is_file() else p.rmdir())
+    sh = Sh()
+    ok, t = P(mir, sh).brauzer()
+    assert not ok and t.startswith("не проверено: в выпуске нет") and fajl in t and sh.calls == [] and not (mir["rel"] / "node_modules").exists()
+
+
+def test_brauzer_net_neskolkih_fajlov_vse_v_itoge(mir):
+    (mir["rel"] / "lib" / "metrika.ts").unlink()
+    (mir["rel"] / "e2e" / "cookies-seen.json").unlink()
+    ok, t = P(mir, Sh()).brauzer()
+    assert not ok and "lib/metrika.ts" in t and "e2e/cookies-seen.json" in t
+
+
+def test_brauzer_bez_itoga_v_itoge_pervaya_oshibka(mir):
+    out = f"\x1b[31mError: Cannot find module '../../lib/metrika'\x1b[0m\nRequire stack:\n- /x/e2e/stend/stranicy.stend.ts rt_k={TOK}\n    at Module._resolveFilename\n"
+    ok, t = P(mir, Sh(pw_out=out, pw_rc=1)).brauzer()
+    assert not ok and t.startswith("Playwright не дал итога (код 1): Error: Cannot find module '../../lib/metrika'") and TOK not in t and "\x1b" not in t
+
+
+def test_brauzer_bez_itoga_bez_oshibki_poslednyaya_stroka(mir):
+    ok, t = P(mir, Sh(pw_out="zapusk\nnichego ne ponyatno\n", pw_rc=1)).brauzer()
+    assert not ok and t == "Playwright не дал итога (код 1): nichego ne ponyatno"
+
+
+def test_brauzer_bez_itoga_pustoj_vyvod(mir):
+    assert P(mir, Sh(pw_out="", pw_rc=0)).brauzer() == (False, "Playwright не дал итога (код 0, вывод пуст)")
+
+
+def test_brauzer_oshibka_v_itoge_ne_dlinnee_300(mir):
+    ok, t = P(mir, Sh(pw_out="Error: " + "x" * 500 + "\n", pw_rc=1)).brauzer()
+    assert not ok and len(t) <= 300 and t.startswith("Playwright не дал итога (код 1): Error: xxx")
 
 
 def test_brauzer_berjot_metriku_iz_vypuska():
