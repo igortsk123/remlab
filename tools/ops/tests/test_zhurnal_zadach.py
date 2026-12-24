@@ -509,3 +509,39 @@ def test_priemka_забывается_при_возврате_и_закрыти�
     W_(d, 'sdal', W, 'sd1', sha=SHA1, tekst='сдал')
     D('vozvrat', d, 'Z1', 'vz1', sostoyanie(d)['ver'], tekst='на доработку')
     assert sostoyanie(d)['priemki'] == {}
+
+
+# ── ПЕРЕНОС: окно задачи сменилось (переезд окон на другую машину) ──────────────────────────────────────────────────────────
+
+def test_perenos_меняет_окно_статус_и_ключ_те_же(d, tmp_path):
+    o, W = put_v_hod(d, tmp_path)
+    s0 = sostoyanie(d)
+    D('perenos', d, 'Z1', 'pn1', s0['ver'], okno='router/r7')
+    s = sostoyanie(d)
+    assert s['okno'] == 'router/r7' and s['okno_bylo'] == s0['okno'] and s['status'] == s0['status'] and s['nz_h'] == s0['nz_h'] and s['ver'] == s0['ver'] + 1
+    W_(d, 'hod', W, 'h-pn', tekst='ход после переезда')                                    # тот же ключ поручения работает
+
+
+def test_perenos_отказы(d, tmp_path):
+    put_v_hod(d, tmp_path)
+    ver = sostoyanie(d)['ver']
+    with pytest.raises(ZZ.Otkaz, match='уже в окне'):
+        D('perenos', d, 'Z1', 'pn1', ver, okno=sostoyanie(d)['okno'])
+    with pytest.raises(ZZ.Otkaz, match='машина/окно'):
+        D('perenos', d, 'Z1', 'pn2', ver, okno='r7')
+    with pytest.raises(ZZ.Otkaz, match='нужно: okno'):
+        D('perenos', d, 'Z1', 'pn3', ver)
+    D('novaya', d, 'Z2', 'e2', 0, tekst='в очереди')
+    with pytest.raises(ZZ.Otkaz, match='ПЕРЕНОС только'):
+        D('perenos', d, 'Z2', 'pn4', 1, okno='router/r8')
+    with pytest.raises(ZZ.Otkaz, match='ключ'):
+        ZZ.vypolnit('perenos', dict(Z='Z1', id='pn5', ver=ver, dt='чужой', okno='router/r7'), d, NOW)
+
+
+def test_perenos_в_занятое_другой_задачей_окно_отказ(d, tmp_path):
+    put_v_hod(d, tmp_path)
+    D('novaya', d, 'Z2', 'e2', 0, tekst='вторая')
+    (tmp_path / 'brief2.md').write_text('[р] Z2 · бриф', encoding='utf-8')
+    D('naznacheno', d, 'Z2', 'n2', 1, okno='router/r7', brief=str(tmp_path / 'brief2.md'))
+    with pytest.raises(ZZ.Otkaz, match='занято Z2'):
+        D('perenos', d, 'Z1', 'pn1', sostoyanie(d)['ver'], okno='router/r7')

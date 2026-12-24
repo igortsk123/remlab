@@ -283,6 +283,9 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
             return 'задача закрыта/отменена'
     sob = po_z.get(z, []) if z else []
     por = ep['por']
+    zs_ = zst['z'].get(z) if z else None
+    if vid in ('okno_ushlo', 'bez_hoda', 'zhurnal_molchit') and zs_ and ep['okno'] and zs_['okno'] and zs_['okno'] != ep['okno'] and posle(sob, n, ('perenos',)):
+        return 'задача перенесена в другое окно (zadacha perenos)'              # переезд окна: тревога про старое окно ложная
     if vid == 'bez_hoda':
         if posle(sob, n, ('hod', 'zhdu', 'sdal'), por):
             return 'новое ХОД/ЖДУ/СДАЛ'

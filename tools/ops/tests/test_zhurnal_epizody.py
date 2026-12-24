@@ -2031,6 +2031,7 @@ def test_ekran_limita_команда_и_epizody_показывают_строк�
         h.c.execute("INSERT INTO ekran_limita VALUES(?,?,?,?,?,?)", (m(7).isoformat(timespec='seconds'), 'common', '%5', 'рабочий 1', 'zanyat', '5ч 100 %'))
     kw = dict(baza=str(h.tmp / 'rabochie.sqlite'))
     out = io.StringIO()
+    assert ZZ.main(['ekran-limita', E.eid(ep['klyuch']), '--dt', DT], d=h.d, now=m(8), out=out, epizody_kw=kw) == 0          # настоящая точка входа: команда зарегистрирована
     x = type('X', (), dict(pos=[E.eid(ep['klyuch'])], dt=DT, kto='директор', id=None))()
     assert E.komanda('ekran_limita', x, h.d, m(8), out, **kw) == 0
     assert 'итог «в ходе»: «5ч 100 %»' in out.getvalue() and 'common/рабочий 1' in out.getvalue()
@@ -2044,3 +2045,22 @@ def test_ekran_limita_команда_и_epizody_показывают_строк�
     assert E.komanda('ekran_limita', x, h.d, m(8), out, **kw) == 0 and 'строка экрана не сохранена' in out.getvalue()
     with pytest.raises(ZZ.Otkaz):
         E.komanda('ekran_limita', type('X', (), dict(pos=['E000000'], dt=DT, kto='д', id=None))(), h.d, m(8), io.StringIO(), **kw)
+
+
+def test_perenos_гасит_тревогу_про_старое_окно_и_новой_не_рождает(h):
+    h.v_hod()
+    h.rab('hod', dict(Z='Z1', nz=ZZ.nz_dlya(DT, 'Z1-n1'), poruchenie='Z1-n1', kto='р1'), m(1), tekst='ход')
+    h.snim(m(2), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(3))
+    h.snim(m(10), [('рабочий 1', '%5', 'pusto', 's1')])
+    h.snim(m(26), [('рабочий 1', '%5', 'pusto', 's1')])
+    h.shag(m(27))
+    assert len(h.eps('okno_ushlo')) == 1 and h.eps('okno_ushlo')[0]['sostoyanie'] == 'otkryt'      # окно закрыли при переезде — журнал об этом не знает
+    h.D('perenos', 'Z1', m(28), okno='router/r7')
+    h.snim(m(29), [('рабочий 1', '%5', 'pusto', 's1')])
+    h.shag(m(30))
+    ep = h.eps('okno_ushlo')[0]
+    assert ep['sostoyanie'] == 'pogashen' and 'перенесена' in ep['pogashen_pochemu']
+    h.snim(m(60), [('рабочий 1', '%5', 'pusto', 's1')])
+    h.shag(m(61))
+    assert len(h.eps('okno_ushlo')) == 1                                                 # старое окно задачу больше не держит: новой тревоги нет
