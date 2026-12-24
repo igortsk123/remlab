@@ -112,3 +112,66 @@ def test_cli_kod_vyhoda_i_json(tmp_path):
     assert bad.returncode == 1 and 'НЕ сходится' in bad.stdout and '- reader_v2.py' in bad.stdout
     badj = subprocess.run([sys.executable, sc, '--snap', str(d), '--json'], capture_output=True, text=True)
     assert badj.returncode == 1 and json.loads(badj.stdout)['bad'] == ['reader_v2.py']
+
+
+# ── стенд не отстал от прода (Z101, 24.12) ─────────────────────────────────────────────────────────────────
+OLD, NEW, CAND = 'a' * 64, 'b' * 64, 'c' * 64
+
+
+def ukazateli(tmp_path, prod_sha, stend_sha, zhurnal='- 2026-12-23 ВКЛЮЧЕНИЕ · sha256(SHA256SUMS) %s · основание: x\n' % OLD + '- 2026-12-23 ВКЛЮЧЕНИЕ · sha256(SHA256SUMS) %s · основание: y\n' % NEW):
+    prod, stend = tmp_path / 'prod' / 'ZHIVOY', tmp_path / 'stend' / 'ZHIVOY'
+    prod.parent.mkdir(), stend.parent.mkdir()
+    prod.write_text('versii-kandidat/p\n%s\n' % prod_sha, encoding='utf-8')
+    stend.write_text('/x/y\n%s\n' % stend_sha, encoding='utf-8')
+    if zhurnal is not None:
+        (prod.parent / 'ZHIVOY-ZHURNAL.md').write_text(zhurnal, encoding='utf-8')
+    return str(prod), str(stend)
+
+
+def test_stend_otstal(tmp_path):
+    prod, stend = ukazateli(tmp_path, NEW, OLD)           # прод включил NEW, стенд остался на OLD, который прод когда-то включал
+    s = SS.stend_otstaet(prod, stend)
+    assert s.startswith('снимок СТЕНДА') and OLD[:12] in s and NEW[:12] in s and 'stend-snimok.sh' in s
+
+
+def test_stend_toj_zhe_tiho(tmp_path):
+    prod, stend = ukazateli(tmp_path, NEW, NEW)
+    assert SS.stend_otstaet(prod, stend) == ''
+
+
+def test_stend_vperedi_kandidat_tiho(tmp_path):
+    prod, stend = ukazateli(tmp_path, NEW, CAND)          # кандидат на проверке: прод его ещё не включал — норма
+    assert SS.stend_otstaet(prod, stend) == ''
+
+
+def test_stend_net_ukazatelya_ili_zhurnala_tiho(tmp_path):
+    prod, stend = ukazateli(tmp_path, NEW, OLD)
+    assert SS.stend_otstaet(prod, str(tmp_path / 'net-takogo')) == ''          # машина без стенда
+    (tmp_path / 'prod' / 'ZHIVOY-ZHURNAL.md').unlink()
+    assert SS.stend_otstaet(prod, stend) == ''                                  # журнала нет — сказать нечего, не тревожим
+
+
+def test_stend_cli_json_i_tekst(tmp_path, monkeypatch):
+    d = snimok(tmp_path)
+    ptr = tmp_path / 'ZHIVOY'
+    ptr.write_text('%s\n%s\n' % (d.name, sha((d / 'SHA256SUMS').read_bytes())), encoding='utf-8')
+    prod, stend = ukazateli(tmp_path, NEW, OLD)
+    env = {**__import__('os').environ, 'STEND_ZHIVOY': stend, 'TRIAL_ETAZHI_ZHIVOY': prod}
+    sc = str(OPS / 'snimok_sverka.py')
+    p = subprocess.run([sys.executable, sc, '--snap', str(d), '--json'], capture_output=True, text=True, env=env)
+    assert p.returncode == 0 and json.loads(p.stdout)['stend'].startswith('снимок СТЕНДА')   # код выхода — про живой снимок, стенд его не меняет
+    t = subprocess.run([sys.executable, sc, '--snap', str(d)], capture_output=True, text=True, env=env)
+    assert '❗ снимок СТЕНДА' in t.stdout
+
+
+def test_list_obnovleniya_snimka_stenda():
+    """Лист, который называет тревога (`STEND_KOMANDA`), существует, синтаксически цел и знает три режима; без sudo отказывает, не трогая стенд."""
+    sh = OPS.parent.parent / 'infra' / 'test-env' / 'stend-snimok.sh'
+    assert sh.is_file() and 'infra/test-env/stend-snimok.sh' in SS.STEND_KOMANDA
+    assert subprocess.run(['bash', '-n', str(sh)], capture_output=True, text=True).returncode == 0
+    t = sh.read_text(encoding='utf-8')
+    assert all(m in t for m in ('proba)', 'ustanovit)', 'otkat)')) and 'идёт задание' in t       # перезапуск воркера — только без задания
+    import os
+    if os.geteuid() != 0:
+        r = subprocess.run(['bash', str(sh), 'proba'], capture_output=True, text=True)
+        assert r.returncode == 1 and 'через sudo' in r.stdout

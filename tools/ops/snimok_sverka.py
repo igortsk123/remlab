@@ -9,6 +9,9 @@
     python3 tools/ops/snimok_sverka.py [--snap ПУТЬ] [--zhivoy УКАЗАТЕЛЬ] [--json]
 Выход: 0 — сошлось; 1 — нет (список файлов и причин: человеку — строками, `--json` — {"ok", "dir", "name", "files", "bad", "prichiny", "sums_sha", "vybor"}).
 
+Сверка «стенд не отстал от прода» (Z101, 24.12): указатель снимка стенда (`stend_otstaet`, `STEND_ZHIVOY`) не должен быть на снимке, который прод уже сменил;
+отстал — строка «❗ снимок СТЕНДА …» с командой обновления (`infra/test-env/stend-snimok.sh`). Стенд впереди прода (кандидат) — тихо. Код выхода не меняет.
+
 Ещё одна сверка (советник 17 § 4, 13.12): выбор учёток (`porog.nedelya` файла UCHETKI_RULES) не выше действующего стопа читалки снимка (`vybor_vyshe_stopa`).
 Выше сегодня — строка «❗ …» в выводе (её видит обход) и в журнале воркера при старте; выше только с завтрашнего дня (UTC: допуск кончается) — «❗ продлить
 допуск». Код выхода она не меняет: 1 — только про снимок. Счётчик листов допуска (N) не сверяется: читалка считает его в журнале СВОЕГО задания
@@ -136,6 +139,40 @@ def pravila_vyshe_main(spec: str | None = None, zhivoy: str | None = None) -> st
     return 'правила снимка %s не такие, как в main: %s%s — %s' % (Path(d).name, '; '.join(r['rashozhdeniya'][:4]), ' …(+%d)' % (len(r['rashozhdeniya']) - 4) if len(r['rashozhdeniya']) > 4 else '', SP.KOMANDA)
 
 
+STEND_ZHIVOY_DEFAULT = '/mnt/test-sreda/stend/voronka/ZHIVOY'
+STEND_KOMANDA = 'sudo bash infra/test-env/stend-snimok.sh proba, затем ustanovit (лист директору; воркер стенда перезапускается сам, только без задания)'
+
+
+def _sha_ukazatelya(p: Path) -> str | None:
+    """Строка 2 указателя ZHIVOY (sha256 SHA256SUMS снимка); нет файла/строки/не 64 hex — None."""
+    try:
+        s = p.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return None
+    return s[1].strip() if len(s) > 1 and re.fullmatch(r'[0-9a-f]{64}', s[1].strip()) else None
+
+
+def stend_otstaet(prod: str | None = None, stend: str | None = None, journal: str | None = None, env=None) -> str:
+    """'' — тихо; иначе строка тревоги: прод уже сменил живой снимок, а указатель СТЕНДА остался на прежнем (Z101, 24.12: стенд на v17 без пути «API» при проде на z120 —
+    задание стенда упало pipeline_error). Стенд впереди прода (кандидат на проверке: его sha в журнале прода ещё не встречался) — норма, тихо. Нет указателя стенда
+    (машина без стенда), нет указателя/журнала прода — тихо (про прод скажет `proverit`). Только чтение, не бросает."""
+    env = os.environ if env is None else env
+    try:
+        st = Path(stend or env.get('STEND_ZHIVOY') or STEND_ZHIVOY_DEFAULT)
+        if not st.is_file():
+            return ''
+        pr = Path(os.path.expanduser(prod or env.get('TRIAL_ETAZHI_ZHIVOY') or TE.ZHIVOY_DEFAULT))
+        zh = Path(journal) if journal else pr.parent / 'ZHIVOY-ZHURNAL.md'
+        sp, ss = _sha_ukazatelya(pr), _sha_ukazatelya(st)
+        if not sp or not ss or sp == ss:
+            return ''
+        if ss not in zh.read_text(encoding='utf-8'):           # стенд на снимке, которого прод не включал, — кандидат впереди прода
+            return ''
+    except Exception:  # noqa: BLE001 — сторож не роняет обход
+        return ''
+    return 'снимок СТЕНДА (%s…) отстал от прода (%s…): прод включил новый, стенд читает старым кодом — задания стенда не повторят прод. Обновить: %s' % (ss[:12], sp[:12], STEND_KOMANDA)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='сверка ЖИВОГО снимка /try с его SHA256SUMS (как боевой resolve_snapshot)')
     ap.add_argument('--snap', help='папка снимка или указатель (по умолчанию — как у боевого /try: TRIAL_ETAZHI_SNAP, иначе ZHIVOY)')
@@ -145,6 +182,7 @@ def main(argv=None) -> int:
     r = proverit(a.snap or os.environ.get('TRIAL_ETAZHI_SNAP') or None, a.zhivoy)
     r['vybor'] = vybor_vyshe_stopa(a.snap, {**os.environ, **okruzhenie_sluzhby()}, zhivoy=a.zhivoy)
     r['pravila'] = pravila_vyshe_main(a.snap, a.zhivoy)
+    r['stend'] = stend_otstaet(a.zhivoy)
     if a.json:
         print(json.dumps(r, ensure_ascii=False))
     elif r['ok']:
@@ -157,6 +195,8 @@ def main(argv=None) -> int:
         print('❗ ' + r['vybor'])
     if r['pravila'] and not a.json:
         print('❗ ' + r['pravila'])
+    if r['stend'] and not a.json:
+        print('❗ ' + r['stend'])
     return 0 if r['ok'] else 1
 
 
