@@ -282,6 +282,51 @@ def test_docker_volumes_only_ours_and_old():
     assert len(kept) == 3 and any('не проверен' in w for _, w in kept)
 
 
+HEX_A, HEX_B, HEX_C, HEX_D, HEX_E = ('a' * 64, 'b' * 64, 'c' * 64, 'd' * 64, 'e' * 64)
+
+
+def anon_volumes(now):
+    """Безымянные тома без контейнера: A чужой 3 сут, B чужой полсуток, C наш 30 сут (кандидат на удаление), D с именем, E наш 3 сут (моложе порога удаления)."""
+    return {'ls': (0, '\n'.join([HEX_A, HEX_B, HEX_C, 'pw-cache', HEX_E]) + '\n'),
+            'sizes': {HEX_A: 3 * 10 ** 9, HEX_B: 5 * 10 ** 9, HEX_C: 150 * 10 ** 6, 'pw-cache': 7 * 10 ** 9, HEX_E: 10 ** 9},
+            'created': {HEX_A: now - 3 * 86400, HEX_B: now - 43200, HEX_C: now - 30 * 86400, 'pw-cache': now - 90 * 86400, HEX_E: now - 3 * 86400},
+            'owner': {HEX_A: 'pg17 без наших маркеров', HEX_B: 'не postgres', HEX_C: 'наш', 'pw-cache': 'не postgres', HEX_E: 'наш'}}
+
+
+def test_anon_volumes_without_container_older_than_day_are_reported():
+    now = time.time()
+    items, kept = dc.rule_docker_volumes({'id': 'pg_volumes', 'min_age_days': 7}, NOREFS, now, docker=anon_volumes(now))
+    assert [i['target'] for i in items] == [f'том {HEX_C}'], 'кандидат на удаление — прежний: наш и старше 7 суток'
+    warn = [(t, w) for t, w in kept if '(WARN)' in w]
+    assert len(warn) == 1, kept                                             # одна строка на все тома, не по строке на том
+    w = warn[0][1]
+    assert '2 шт.' in w and '4.00 ГБ' in w and 'старше 1 сут' in w, w       # A (3 ГБ) и E (1 ГБ); B моложе суток, C — кандидат, D с именем
+    assert HEX_A[:12] in w and HEX_E[:12] in w and HEX_B[:12] not in w and HEX_C[:12] not in w and 'pw-cache' not in w
+    assert 'pg17 без наших маркеров ×1' in w and 'наш ×1' in w and 'вручную' in w
+
+
+def test_anon_volumes_report_threshold_and_switch_off():
+    now = time.time()
+    R = {'id': 'pg_volumes', 'min_age_days': 7}
+    _, kept = dc.rule_docker_volumes({**R, 'warn_anon_days': 5}, NOREFS, now, docker=anon_volumes(now))
+    assert not any('(WARN)' in w for _, w in kept), 'порог 5 суток: тома A и E (3 сут) ещё не в отчёте'
+    _, kept = dc.rule_docker_volumes({**R, 'warn_anon_days': 0}, NOREFS, now, docker=anon_volumes(now))
+    assert not any('(WARN)' in w for _, w in kept), 'warn_anon_days 0 — отчёт выключен'
+    _, kept = dc.rule_docker_volumes({**R, 'warn_anon_days': 0.2}, NOREFS, now, docker=anon_volumes(now))
+    assert '3 шт.' in [w for _, w in kept if '(WARN)' in w][0], 'порог 0,2 суток: к A и E добавляется B (полсуток)'
+
+
+def test_anon_volumes_never_become_candidates_and_nothing_to_report_when_clean():
+    now = time.time()
+    d = anon_volumes(now)
+    items, _ = dc.rule_docker_volumes({'id': 'pg_volumes', 'min_age_days': 7}, NOREFS, now, docker=d)
+    assert all(i['act'][0] == 'docker-vol' and i['act'][1] == HEX_C for i in items), 'отчёт ничего не добавляет к удалению'
+    d['ls'] = (0, 'pw-cache\n')
+    assert not any('(WARN)' in w for _, w in dc.rule_docker_volumes({'id': 'x'}, NOREFS, now, docker=d)[1])
+    d['ls'] = (0, '')
+    assert dc.rule_docker_volumes({'id': 'x'}, NOREFS, now, docker=d) == ([], [])
+
+
 def test_docker_containers():
     now = time.time()
     d = {'ps': (0, 't31-pg\texited\nt33-pg\trunning\nremlab-devdb\texited\ntamara-api\texited\nremlab-trial-pages-pg\texited\n'),

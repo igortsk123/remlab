@@ -11,6 +11,8 @@
   mesh_generations  — поколение меша, на которое не указывает НИЧТО (база, реестр ассетов, галерея, самое свежее у товара);
                       уходят только тяжёлые файлы, json-записи остаются; база не ответила — правило пусто;
   docker_volumes    — висячий том docker, в котором найдены наши таблицы (проба только на чтение), старше min_age_days;
+                      безымянные тома без контейнера старше warn_anon_days (по умолчанию 1 сут), которые под удаление НЕ попали (чужие,
+                      непонятные, помоложе порога), — одна строка `WARN:disk_clean:` со счётом и ГБ, только отчёт (23.12: 38 таких, 10,7 ГБ);
   docker_containers — остановленный контейнер стенда БД (по имени), кроме never;
   spisok            — только файлы из согласованного tsv (sha256 в правиле), каждый проверяется заново: есть, не ссылка,
                       не изменился, не открыт, не читали idle_days, внутри roots, «<папка>/<имя>» не названо в базе и
@@ -394,6 +396,9 @@ def probe_volumes(names, markers, image):
     return res
 
 
+ANON_VOLUME = re.compile(r'^[0-9a-f]{64}$')      # безымянный том docker: имя — 64 шестнадцатеричных знака (создан без `--name`, `docker rm` без `-v`)
+
+
 def rule_docker_volumes(R, refs, now, docker=None):
     d = docker or {}
     c, out = d.get('ls') or sh(['docker', 'volume', 'ls', '-q', '-f', 'dangling=true'], timeout=120)
@@ -437,7 +442,8 @@ def rule_docker_volumes(R, refs, now, docker=None):
                 pass
         owner = cache
     min_age = float(R.get('min_age_days', 7)) * 86400
-    out_, kept = [], []
+    warn_age = float(R.get('warn_anon_days', 1)) * 86400
+    out_, kept, anon = [], [], []
     for n in names:
         who = owner.get(n, 'не проверен')
         age = now - created.get(n, now)
@@ -449,6 +455,18 @@ def rule_docker_volumes(R, refs, now, docker=None):
         else:
             out_.append({'rule': R['id'], 'target': f'том {n}', 'bytes': size, 'act': ['docker-vol', n],
                          'why': f'висячий, в нём наши таблицы, создан {age / 86400:.0f} сут назад'})
+            continue
+        if warn_age > 0 and ANON_VOLUME.match(n) and age >= warn_age:      # не кандидат на удаление, но лежит без контейнера дольше суток
+            anon.append((n, who, size, age))
+    if anon:
+        total = sum(s for _, _, s, _ in anon)
+        who = collections.Counter(w for _, w, _, _ in anon)
+        top = sorted(anon, key=lambda x: -x[2])[:3]
+        kept.append(('безымянные тома без контейнера',
+                     f'(WARN) {len(anon)} шт., {total / 1e9:.2f} ГБ, старше {warn_age / 86400:g} сут; чьи: '
+                     + ', '.join(f'{w} ×{c}' for w, c in who.most_common()) + '; крупнейшие: '
+                     + ', '.join(f'{n[:12]} {s / 1e9:.2f} ГБ {a / 86400:.1f} сут' for n, _, s, a in top)
+                     + ' — только отчёт: вручную `docker volume rm <имя>` (список: `docker volume ls -qf dangling=true`)'))
     return out_, kept
 
 
