@@ -1592,3 +1592,81 @@ def test_свободное_окно_с_задачей_по_брифу_не_ра
     h.snim(m(32), [('рабочий 2', '%6', 'zhdyot', 's2')])
     h.shag(m(32))
     assert h.eps('zhurnal_otstal')[0]['pogashen_pochemu'] == 'назначение записано в журнал'
+
+
+# ── «оплата»: подписка не работает — беда машины, владельцу кодом (24.12 11:30–14:13 вся common стояла 3 ч молча) ──
+
+def test_экран_оплата_подписки_это_состояние_оплата_а_слова_посреди_экрана_нет(monkeypatch):
+    for msg in ("  ⎿  API Error: Your account can't use your Claude subscription right now", "  Your payment is past due — update billing to continue", "  payment past due"):
+        sost, e = _ekran(monkeypatch, "● готово\n" + msg + "\n" + POLE + PODVAL)
+        assert sost == 'oplata' and e['oplata'], msg
+    sost, e = _ekran(monkeypatch, "● читаю письмо: payment is past due у клиента\n  ⎿  ok\n" * 4 + "● дальше\n  работаю\n" + POLE + PODVAL)          # слова работника посреди экрана
+    assert not e['oplata'] and sost != 'oplata'
+    sost, e = _ekran(monkeypatch, "  в логе клиента: payment is past due\n" + "  x\n" * 3 + "\n".join(["  y"]*6) + "\n" + POLE + PODVAL)
+    assert not e["oplata"]
+    sost, e = _ekran(monkeypatch, "$ grep 'payment is past due' log\n" + "  x\n" * 8 + POLE + PODVAL)
+    assert not e['oplata']
+
+
+def _oplata(h, now, okna=('рабочий 1', 'рабочий 2'), sost='oplata', mashina='common'):
+    h.snim(now, [(o, f'%{i}', sost, f's{i}') for i, o in enumerate(okna, 1)], mashina=mashina)
+
+
+def test_оплата_один_эпизод_на_машину_владельцу_кодом_мимо_директора_и_гаснет(h):
+    otvety = []
+    vl = lambda m, t: otvety.append((m, t)) or ''
+    _oplata(h, m(1))
+    r = h.shag(m(1), vladelcu=vl)
+    assert len(h.eps('oplata')) == 1 and h.eps('oplata')[0]['okno'] == 'common'              # на машину, не на окно
+    assert len(otvety) == 1 and otvety[0][0] == 'common' and 'рабочий 1, рабочий 2' in otvety[0][1] and 'проверь оплату' in otvety[0][1]
+    assert h.sent == [] and r['oplata'] == 1                                                    # директору — ничего: он той же учётки, тоже стоит
+    _oplata(h, m(3))
+    h.shag(m(3), vladelcu=vl)
+    h.shag(m(30), vladelcu=vl)
+    assert len(otvety) == 1                                                                     # повторно не шлём, пока держится
+    _oplata(h, m(32), sost='zhdyot')
+    h.shag(m(32), vladelcu=vl)
+    assert h.eps('oplata')[0]['sostoyanie'] == 'pogashen' and 'оплата прошла' in h.eps('oplata')[0]['pogashen_pochemu']
+    _oplata(h, m(60))
+    h.shag(m(60), vladelcu=vl)
+    assert len(h.eps('oplata')) == 2 and len(otvety) == 2                                       # вернулась беда — новая строка
+
+
+def test_оплата_не_доставлена_повторяется_а_в_тени_не_уходит(h, tmp_path):
+    otv = []
+    plokho = lambda m, t: 'Telegram не принял'
+    _oplata(h, m(1), okna=('рабочий 1',))
+    r = h.shag(m(1), vladelcu=plokho)
+    assert h.eps('oplata')[0]['nedostavleno'] == 1 and r['oplata'] == 0
+    h.shag(m(4), vladelcu=lambda m_, t: otv.append(t) or '')
+    assert len(otv) == 1 and h.eps('oplata')[0]['nedostavleno'] == 0                           # повтор через 2 мин доставил
+    (tmp_path / 'ten').mkdir()
+    h2 = H(tmp_path / 'ten')
+    _oplata(h2, m(1), okna=('рабочий 1',))
+    h2.shag(m(1), rezh='ten', vladelcu=lambda m_, t: otv.append('ТЕНЬ') or '')
+    assert 'ТЕНЬ' not in otv and 'vladelcu' in open(h2.ten, encoding='utf-8').read()
+
+
+def test_vladelcu_бот_машины_потом_pakardev_токен_не_в_аргументах():
+    import vladelcu as VL
+    zv = []
+
+    def run(cmd, input=None, **kw):
+        zv.append((cmd, input))
+        return type('R', (), dict(returncode=6 if len(zv) == 1 else 0, stdout='', stderr=''))()
+    assert VL.soobshchit('common', 'беда', run=run) == ''
+    assert len(zv) == 2 and zv[0][0][0] == 'ssh' and zv[0][1] == 'беда' and zv[1][0][0] == 'bash'                # common по ssh, затем pakardev локально
+    assert 'TELEGRAM_BOT_TOKEN' in zv[0][0][-1] and 'беда' not in ' '.join(zv[0][0])
+    assert VL.soobshchit('common', 'x', run=lambda *a, **k: type('R', (), dict(returncode=7, stdout='', stderr=''))()).startswith('common: Telegram не принял')
+
+
+def test_будильник_передаёт_шагу_отправку_владельцу_ботом_машины(monkeypatch):
+    uvideno = {}
+    monkeypatch.setattr(E, 'shag_zhivoj', lambda now, **kw: uvideno.update(kw) or dict(rezhim='vkl'))
+    monkeypatch.setattr(E, 'ten_put', lambda: None)
+    zv = []
+    def run(cmd, input=None, **kw):
+        zv.append((cmd, input))
+        return type('R', (), dict(returncode=0, stdout='', stderr=''))()
+    assert B.shag_zhurnala(T0, run=run) == 0
+    assert uvideno['vladelcu']('common', 'беда') == '' and zv and zv[0][1] == 'беда'

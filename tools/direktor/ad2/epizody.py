@@ -6,7 +6,7 @@
 машина не прочиталась) — эпизод остаётся открытым.
 
 Виды и пороги (постоянные первую неделю; пересчёт p75 — «потом»): novaya 15 мин · ne_prinyal 10 · bez_hoda 30 (повтор с ❗ с 55; только если окно не в ходе — иначе zhurnal_molchit, одна строка на поручение) · zhurnal_otstal (окно с задачей по брифу, которой нет в журнале — вместо «раздай») · vopros 15 (было 5; повтор дня 23.12, решение директора 24.12) · priyomka 30 · stop сразу · zabyta 24 ч ·
-okno_ushlo 15 · razdaj 15 · prover_srok (срок ОСВОБОДИЛ) · vhod (5/10/20 мин, дальше раз в час) · zhurnal (повреждён / запись мимо команды / закрыто без приёмки) · storozh (перенос строк
+okno_ushlo 15 · razdaj 15 · oplata (сразу, на машину, владельцу кодом) · prover_srok (срок ОСВОБОДИЛ) · vhod (5/10/20 мин, дальше раз в час) · zhurnal (повреждён / запись мимо команды / закрыто без приёмки) · storozh (перенос строк
 таймера-сторожа). ЖДУ до срока молчит до `до`+10 мин. Закрытая и отменённая Z молчит, пока её не вернули (ВОЗВРАТ / НОВАЯ). ПАУЗА ВЛАДЕЛЬЦА молчит.
 
 Отправка: ОДНА строка со всеми открытыми эпизодами, новый — сразу, повтор раз в 15 мин; не доставлено (диалог в окне, смена директора, перезапуск) — помечено и повтор через 2 мин;
@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), os.path.join(HERE, 'db'), HERE]
 import zhurnal_zadach as ZZ  # noqa: E402
 
-POROG = dict(novaya=15, ne_prinyal=10, bez_hoda=30, vopros=15, priyomka=30, zabyta=24 * 60, okno_ushlo=15, razdaj=15, zhdu_posle=10)
+POROG = dict(novaya=15, ne_prinyal=10, bez_hoda=30, vopros=15, priyomka=30, zabyta=24 * 60, okno_ushlo=15, razdaj=15, zhdu_posle=10, oplata=0)
 VOSKLIC_MIN = 55                      # bez_hoda: повтор с ❗
 POVTOR_MIN = 15
 POVTOR_NEDOSTAVLENO_MIN = 2
@@ -229,6 +229,12 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
             add('vhod', None, None, 0, iso(now), f'вход {r["klyuch"]}: {r["chto"]}', r['klyuch'], None, 0, f'vhod|{r["klyuch"]}|{r["vid"]}')
         for r in vhod.get('neprikryto', []):
             add('vhod', None, None, 0, iso(now), f'слово владельца {r["klyuch"]}: решение «{r["adres"]}» в журнале задач есть, а строка владельца открыта — {r["pochemu"]}', r['klyuch'], None, 0, f'vhod|{r["klyuch"]}|neprikryta')
+    for m in sorted({v['mashina'] for v in ved if v['sostoyanie'] == 'oplata'}):                 # беда машины, не окна: один эпизод на машину (24.12, три часа молчания common)
+        okna = sorted(v['okno'] for v in ved if v['mashina'] == m and v['sostoyanie'] == 'oplata')
+        ts = min(v['ts'] for v in ved if v['mashina'] == m)
+        otkryt = c.execute("SELECT klyuch FROM epizody WHERE vid='oplata' AND okno=? AND rezhim=? AND sostoyanie='otkryt'", (m, rezh)).fetchone()
+        kl = otkryt[0].rsplit('|', 1)[0] if otkryt else f'oplata|{m}|{ts}'          # открытый держит свой ключ; погас и вернулся — новый ключ, новая строка
+        add('oplata', None, None, 0, ts, f'❗ {m}: подписка Claude не работает (оплата) — окна {", ".join(okna)} пишут «can\'t use your Claude subscription / payment is past due»; работа машины стоит, проверь оплату', m, None, 0, kl)
     return out
 
 
@@ -251,6 +257,11 @@ def _fon(c, v, now):
 def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
     """→ причина погашения | None. Состояние неизвестно → None (эпизод открыт)."""
     vid, z, n = ep['vid'], ep['z'], ep['start_n']
+    if vid == 'oplata':                                           # эпизод машины (в okno — имя машины): гаснет, когда ни одно её окно по свежему снимку не пишет про оплату
+        rows = [v for v in ved if v['mashina'] == ep['okno']]
+        if rows and not any(v['sostoyanie'] == 'oplata' for v in rows):
+            return 'оплата прошла: окна машины снова работают'
+        return None
     if vid in ('vhod', 'zhurnal', 'razdaj', 'storozh', 'zhurnal_otstal'):
         pass
     elif z:
@@ -403,7 +414,7 @@ def stroki_gruppy(eps, now):
     return out
 
 
-def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None):
+def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None, vladelcu=None):
     """Один проход. c — открытая база рабочих (транзакцию ведёт вызывающий). → dict(novyh, ushlo, otpravleno, nedostavleno, strok_directoru, sluzhebnoe)."""
     zagruzit(c)
     ev, plohoj = ZZ.chitat(d)
@@ -460,7 +471,23 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
                 ok = True                                                    # с 55 мин простоя — один раз с восклицанием
         if ok:
             k_otpravke.append(ep)
-    otchet = dict(novyh=len(nov), ushlo=len(uhod), otkryto=len(otkr), k_otpravke=len(k_otpravke), otpravleno=0, nedostavleno=0, stroka=None)
+    k_oplata = [e for e in k_otpravke if e['vid'] == 'oplata']                 # беда, которую директор сам не услышит: владельцу ботом машины, мимо директора
+    k_otpravke = [e for e in k_otpravke if e['vid'] != 'oplata']
+    otchet = dict(novyh=len(nov), ushlo=len(uhod), otkryto=len(otkr), k_otpravke=len(k_otpravke), otpravleno=0, nedostavleno=0, stroka=None, oplata=0)
+    for ep in k_oplata:
+        if rezh == 'ten':
+            if ten_log:
+                with open(ten_log, 'a', encoding='utf-8') as f:
+                    f.write(json.dumps(dict(ts=iso(now), vladelcu=ep['okno'], epizody=[eid(ep['klyuch'])], tekst=ep['tekst']), ensure_ascii=False) + '\n')
+            prichina = ''
+        else:
+            prichina = (vladelcu or (lambda m, t: 'нет функции отправки владельцу'))(ep['okno'], ep['tekst'])
+        if prichina:
+            c.execute('UPDATE epizody SET nedostavleno=1, posl_popytka=? WHERE klyuch=?', (iso(now), ep['klyuch']))
+            otchet['prichina_oplata'] = prichina
+        else:
+            c.execute('UPDATE epizody SET nedostavleno=0, posl_otpravka=?, posl_popytka=?, otpravok=otpravok+1, porog_otpr=? WHERE klyuch=?', (iso(now), iso(now), ep['porog'], ep['klyuch']))
+            otchet['oplata'] += 1
     if k_otpravke:
         # В строке — только то, что пора сказать (k_otpravke: новое и повторы в срок; отложенное квитанцией молчит до срока), по типам «тип × кол-во», не больше MAX_GRUPP групп
         # (24.12, первый пинок при vkl: «открыто 579» одной строкой со всей историей; весь список — `zadacha epizody`)
@@ -641,7 +668,7 @@ def dozakryt_vhod(vhod, ev, now, rezh, zakryt=None):
     return dict(vhod, neprikryto=ostalos)
 
 
-def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None):
+def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None, vladelcu=None):
     """Один проход будильника на боевых данных. Режим off — ничего. Журнала задач ещё нет (команда `nachat` не вызвана) — ничего. Ошибка шага не роняет сторожа будильника: её видит вызывающий.
     vhod_chitat() → dict(sverka=…, nedostupno=[…]) | None — чтение журналов владельца по ssh (не чаще VHOD_OPROS_MIN: время последнего чтения — в kursor)."""
     import rabochie as R
@@ -668,7 +695,7 @@ def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=
                         c.execute("INSERT OR REPLACE INTO kursor VALUES('vhod_opros', ?)", (int(now.timestamp()),))
                         vhod = dozakryt_vhod(vhod, ev, now, rezh, vhod_zakryt)
             perenos_storozha(c, storozh or os.path.join(os.path.dirname(p), 'storozh.jsonl'), now, rezh)
-            r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log)
+            r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log, vladelcu=vladelcu)
             pogasit_storozh(c, now)
         return dict(r, rezhim=rezh)
     finally:

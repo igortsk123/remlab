@@ -133,8 +133,12 @@ def shag_zhurnala(now, run=subprocess.run, otpr=None, shag=None):
     → 0 | 1 (шаг упал или директору не вставлено — повтор через 2 мин возьмёт нескоро доставленное)."""
     try:
         import epizody
+        dop = {}
+        if shag is None:                                       # «оплата» — владельцу ботом машины, мимо директора (24.12); подменные шаги тестов этого параметра не знают
+            import vladelcu
+            dop['vladelcu'] = lambda mashina, tekst: vladelcu.soobshchit(mashina, tekst, run=run)
         r = (shag or epizody.shag_zhivoj)(now, otpravit=otpr or (lambda m: otpravit(m, run=run)), run=run,
-                                          vhod_chitat=lambda: epizody.vhod_chitat_zhivoj(None, now, run), ten_log=epizody.ten_put())
+                                          vhod_chitat=lambda: epizody.vhod_chitat_zhivoj(None, now, run), ten_log=epizody.ten_put(), **dop)
     except Exception as e:  # noqa: BLE001 — журнал не готов/сломан: сторож сторожа всё равно работает
         print(f'❗ шаг журнала задач упал: {type(e).__name__}: {e}'[:300], file=sys.stderr)
         return 1

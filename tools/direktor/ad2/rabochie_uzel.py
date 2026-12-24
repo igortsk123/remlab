@@ -55,6 +55,14 @@ def zona_limita(lines):
     return zona
 
 
+OPLATA = re.compile(r"can.?t use your Claude subscription|payment (?:is )?past due|subscription (?:is )?(?:past due|expired)|оплата (?:подписки )?(?:просрочена|не прошла)", re.I)
+
+
+def est_oplata(t):
+    """Подписка не работает (сбой оплаты, 24.12 11:30–14:13 вся машина стояла молча): сообщение системы в зоне поля ввода, не вывод команды и не слова работника."""
+    return any(OPLATA.search(x) and not x.strip().startswith(('●', '$', '❯', '>')) for x in zona_limita(stroki_ekrana(t)))
+
+
 def est_kontekst(t):
     """Контекст окна полон («Context limit reached»): нужен /compact — отдельное состояние, не лимит."""
     return any(KONTEKST.search(x) and not x.strip().startswith('●') for x in zona_limita(stroki_ekrana(t)))
@@ -305,7 +313,7 @@ def priznaki(panel):
     except Exception:  # noqa: BLE001
         return None
     fon = any(FON.search(x) for x in stroki_ekrana(t)[-3:])
-    return dict(dialog=bool(DIALOG.search(t)), limit=est_limit(t), kontekst=est_kontekst(t), pusto='контекст 0%' in t, esc='esc to interrupt' in t or fon, fon=fon)
+    return dict(dialog=bool(DIALOG.search(t)), limit=est_limit(t), kontekst=est_kontekst(t), oplata=est_oplata(t), pusto='контекст 0%' in t, esc='esc to interrupt' in t or fon, fon=fon)
 
 
 def zhiv(pid):
