@@ -252,7 +252,21 @@ def pytest_parse(cmd: str, root: str, files: list):
     return {'tests': tests, 'opts': opts, 'nodeid': nodeid} if tests else None
 
 
+BAZA_ENV = 'PSQL_CMD'      # шаг CI с этой переменной ходит в живую Postgres (service-контейнер job); в prepush базы нет (docker подменён, как в CI)
+GOLY_SH = re.compile(r'bash\s+(\S+\.sh)')
+
+
+def nuzhna_baza(cmd: str, job_env: dict, step_env: dict) -> bool:
+    """Шаг CI работает с живой базой? PSQL_CMD в env шага или в самой команде; в env job — только у «голого» `bash скрипт.sh` (остальные шаги job базу не просят)."""
+    if BAZA_ENV in step_env or BAZA_ENV in cmd:
+        return True
+    return BAZA_ENV in job_env and bool(GOLY_SH.fullmatch(cmd.strip()))
+
+
 def ci_units(ci_path: str, root: str) -> list:
+    """Шаги ci.yml → проверки. Шаг, которому нужна живая база (`nuzhna_baza`), здесь НЕ запускается как есть (без PSQL_CMD он падал: 24.12, правка deploy-remote.sh
+    → `bash tools/apply-db-init.sh` — «PSQL_CMD не задан»; CI-env шага не читался вовсе): скрипт `bash x.sh` → `bash -n x.sh` (синтаксис; метка `baza`, в выводе
+    видно, что это не прогон на базе), прочее — «медленная» проверка CI. Саму схему на живой базе проверяют CI и `prepush --e2e` (накатывает db/init во временную базу)."""
     import yaml
     with open(ci_path, encoding='utf-8') as f:
         d = yaml.safe_load(f)
@@ -264,13 +278,20 @@ def ci_units(ci_path: str, root: str) -> list:
             run = st.get('run')
             if not run:
                 continue
+            step_env = {k: str(v) for k, v in (st.get('env') or {}).items()}
             for cmd in units_of(run, root):
                 if cmd in seen:
                     continue
                 seen.add(cmd)
+                baza = nuzhna_baza(cmd, env, step_env)
+                m = GOLY_SH.fullmatch(cmd.strip()) if baza else None
+                if m and os.path.isfile(os.path.join(root, m.group(1))):
+                    cmd = 'bash -n ' + m.group(1)
                 first = _first_word(cmd)
-                slow = bool(SLOW.search(cmd)) or first not in RUNNERS
+                slow = bool(SLOW.search(cmd)) or first not in RUNNERS or (baza and not m)
                 unit = {'job': job, 'cmd': cmd, 'env': env, 'paths': _paths(cmd, root), 'slow': slow}
+                if baza:
+                    unit['baza'] = True
                 if POTOKI in cmd:
                     unit['potoki'] = True
                 if not slow and re.search(r'-m\s+pytest\b', cmd):
@@ -1383,6 +1404,8 @@ def main(argv: list) -> int:
             return 0
     sel = split_pytest(select(ci_units(os.path.join(root, '.github', 'workflows', 'ci.yml'), root), changed, root), jobs * 2, xdist=xdist_potokov(_python()))
     print(f'prepush: файлов {len(changed)}, проверок CI по ним {len(sel)}')
+    if any(u.get('baza') for u in sel):
+        print('prepush: шаги CI с живой базой (PSQL_CMD) здесь — только `bash -n` (синтаксис); схему на базе проверяют CI и `--e2e` — зелёное здесь это не заменяет')
     e2e = {}
     if '--e2e' in argv:      # по желанию: затронутые спеки Playwright (обязательным не делаем, решение директора 18.12)
         if '--e2e-spec' in argv:
@@ -1460,6 +1483,20 @@ jobs:
     steps:
       - run: pip install -r tools/req.txt
       - run: python -m pytest tools/pl/tests/ -q
+  baza-job:
+    env:
+      PSQL_CMD: psql -h localhost -U remlab -d remlab -q
+    steps:
+      - run: bash tools/ops/db_init.sh
+      - run: python tools/scout/m2.py --selftest
+  baza-step:
+    steps:
+      - run: bash tools/ops/db_init2.sh
+        env:
+          PSQL_CMD: psql -h localhost
+      - run: python tools/ops/db_py.py
+        env:
+          PSQL_CMD: psql -h localhost
   other:
     steps:
       - run: python -m pytest tools/pl2/test_x.py tools/pl2/test_y.py -q -p no:cacheprovider
@@ -1467,6 +1504,10 @@ jobs:
       - run: python -m pytest -q
 """,
         'tools/req.txt': 'x\n',
+        'tools/ops/db_init.sh': '# зовётся из infra/deploy.sh\n: "${PSQL_CMD:?PSQL_CMD не задан}"\neval "$PSQL_CMD" < /dev/null\n',
+        'tools/ops/db_init2.sh': '# зовётся из infra/deploy.sh\n: "${PSQL_CMD:?PSQL_CMD не задан}"\neval "$PSQL_CMD" < /dev/null\n',
+        'tools/ops/db_py.py': 'import os\nos.environ["PSQL_CMD"]\n',
+        'infra/deploy.sh': 'bash tools/ops/db_init.sh\nbash tools/ops/db_init2.sh\n',
         'tools/pl/tests/__init__.py': '',
         'tools/pl/tests/test_hash.py': 'FILES = {"tools/scout/rules/pt.json": "abc"}\n',          # упоминает файл правил (как эталон хеша спальни)
         'tools/pl/tests/test_other.py': 'print("ничего не читает")\n',
@@ -1573,6 +1614,32 @@ jobs:
     rc = run_units(select(units, ['tools/scout/slow.py'], root), root, 3, rt, py=sys.executable, out=buf)
     check(rc == 0 and 'не успел в 3 с' in buf.getvalue() and time.time() - t < 15,
           'потолок времени: долгую проверку обрываем, «не успел» — не стоп (её проверит CI)', (rc, buf.getvalue()))
+    # шаги CI с живой базой (24.12: правка deploy-remote.sh → `bash tools/apply-db-init.sh` без PSQL_CMD → «FAIL … PSQL_CMD не задан», дыра prepush)
+    nb = {k: v for k, v in os.environ.items() if k != BAZA_ENV}
+    check(subprocess.run(['bash', os.path.join(root, 'tools/ops/db_init.sh')], env=nb, capture_output=True).returncode != 0,
+          'база: подставной скрипт без PSQL_CMD и вправду падает (проба настоящая: прежняя команда была бы красной)')
+    check('bash -n tools/ops/db_init.sh' in cmds and 'bash -n tools/ops/db_init2.sh' in cmds and 'bash tools/ops/db_init.sh' not in cmds and 'bash tools/ops/db_init2.sh' not in cmds,
+          'база: `bash x.sh` с PSQL_CMD (в env job и в env шага) → `bash -n x.sh`, не запуск без базы', cmds)
+    bu = {u['cmd']: u for u in units if u.get('baza')}
+    check(set(bu) == {'bash -n tools/ops/db_init.sh', 'bash -n tools/ops/db_init2.sh', 'python tools/ops/db_py.py'} and not bu['bash -n tools/ops/db_init.sh']['slow']
+          and bu['python tools/ops/db_py.py']['slow'], 'база: скрипт — локальный `bash -n`; прочая команда с PSQL_CMD — «медленная» (CI), как docker/pnpm', sorted(bu))
+    check('python tools/scout/m2.py --selftest' in cmds and not any(u.get('baza') for u in units if u['cmd'] == 'python tools/scout/m2.py --selftest'),
+          '(−) база: в job с PSQL_CMD обычный шаг (не `bash x.sh`) базу не просит — прежнее поведение', cmds)
+    s = pick(['infra/deploy.sh'])
+    check(s == ['bash -n tools/ops/db_init.sh', 'bash -n tools/ops/db_init2.sh'], 'база: правка скрипта, который зовёт db_init.sh → его `bash -n`, не запуск', s)
+    s = pick(['tools/ops/db_py.py'])
+    check(s == [], 'база: правка скрипта с PSQL_CMD в «медленной» проверке — prepush её не гонит (CI)', s)
+    buf = io.StringIO()
+    rc = run_units(select(units, ['infra/deploy.sh'], root), root, 30, rt, py=sys.executable, out=buf)
+    check(rc == 0 and 'PSQL_CMD' not in buf.getvalue() and 'bash -n tools/ops/db_init.sh' in buf.getvalue(), 'база: прогон — зелёный, `bash -n` назван в выводе, без «PSQL_CMD не задан»', (rc, buf.getvalue()))
+    sloman = os.path.join(root, 'tools/ops/db_init.sh')
+    with open(sloman, 'a', encoding='utf-8') as f:
+        f.write('if then\n')
+    buf = io.StringIO()
+    rc = run_units(select(units, ['tools/ops/db_init.sh'], root), root, 30, rt, py=sys.executable, out=buf)
+    check(rc == 1 and 'FAIL' in buf.getvalue(), '(−) база: сломанный синтаксис скрипта — `bash -n` красный, не «зелёный молча»', (rc, buf.getvalue()))
+    with open(sloman, 'w', encoding='utf-8') as f:
+        f.write('# зовётся из infra/deploy.sh\n: "${PSQL_CMD:?PSQL_CMD не задан}"\neval "$PSQL_CMD" < /dev/null\n')
     # протокол pre-push и --files
     check(changed_files(root, ['--files', 'a.py', 'b/c.sh', '--dry'], None) == ['a.py', 'b/c.sh'], '--files — подставной список')
     # протокол pre-push (stdin) на этом репо: коммит HEAD против его родителя — файлы того коммита
