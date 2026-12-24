@@ -104,6 +104,13 @@ services:
       # сроки хранения /try (24.12, Г1 красный: на проде заданы, на стенде нет — стенд хранил бы иначе): значения — из stend.env, пусто = по умолчанию кода, как на проде без значения
       - TRIAL_FILE_RETENTION_HOURS=${TRIAL_FILE_RETENTION_HOURS:-}
       - TRIAL_RESULT_RETENTION_DAYS=${TRIAL_RESULT_RETENTION_DAYS:-}
+      # Ссылки и IP для админа (ветка admin-klyuchi; на проде — `docker-compose.yml`): стенд = будущий прод, имена те же, чтобы Г1 не краснел после выкладки.
+      # TRIAL_ACCESS_LOG=1 пишет IP и браузер загрузки в журнал `trial_access_log` (TRIAL_ACCESS_LOG_DAYS, пусто → 365 дн.); пусто = ВЫКЛ, как на проде. Включать только после правки текста политики.
+      # TRIAL_ADMIN_KEY_HASH — sha256 (hex) ключа админа для `/api/admin/v1/uploads*`; на стенде свой хеш из stend.env (пусто → ручки 404). Секрета в имени нет — это отпечаток.
+      # TRIAL_KEY_SECRET и _PREV на стенд не кладём: по шаблону `.*_SECRET.*` они только на проде (А4, секреты).
+      - TRIAL_ACCESS_LOG=${TRIAL_ACCESS_LOG:-}
+      - TRIAL_ACCESS_LOG_DAYS=${TRIAL_ACCESS_LOG_DAYS:-}
+      - TRIAL_ADMIN_KEY_HASH=${TRIAL_ADMIN_KEY_HASH:-}
       # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_KEY, TRIAL_OWN_IPS (адреса владельца для обхода лимита), MESH_REVIEW_*, INTERNAL_API_TOKEN, PARSE_PROXY_URLS
     volumes:
       - remlab-traces:/app/data/traces
