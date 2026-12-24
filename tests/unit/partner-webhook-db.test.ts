@@ -165,6 +165,15 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
       ["msg_n", "no_url", null], ["msg_i", "failed", "bad_url"]]);
     expect(await L.wh.setWebhook("p-wh", "https://127.0.0.1/h", env())).toEqual({ ok: false, error: "bad_url" });
     expect(await L.wh.setWebhook("p-wh", "https://ok.example/h", {})).toEqual({ ok: false, error: "no_server_key" });
+
+    // Н2 (приёмка r5): шифр секрета партнёра p-wh, перенесённый в карточку p-copy с годным адресом, не открывается — подписать нечем, запроса нет
+    await pg`insert into partners (id, name) values ('p-copy', 'p-copy')`;
+    await pg`update partners set webhook_url = 'https://hooks.copy.example/h', webhook_secret_enc = (select webhook_secret_enc from partners where id = 'p-wh') where id = 'p-copy'`;
+    await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload) values ('msg_c', 'p-copy', 'limit.low', '{}')`;
+    const m = calls.length;
+    expect(await L.wh.flushPartnerWebhooks(new Date(), fakePost([], calls), env())).toEqual({ sent: 0, retried: 1, failed: 0, noUrl: 0 });
+    expect(calls.length).toBe(m);
+    expect((await outbox()).find((r) => r.event_id === "msg_c")!.last_error).toBe("no_server_key");
   });
 
   it("повторы: 500 / сбой сети / 429 Retry-After; номер события прежний; после 8 повторов — failed", async () => {

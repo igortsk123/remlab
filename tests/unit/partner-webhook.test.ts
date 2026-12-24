@@ -52,23 +52,44 @@ describe("адрес вебхука", () => {
 describe("секрет — шифром ключа сервера", () => {
   it("туда-обратно; запись не содержит секрета; каждый раз разная", () => {
     const env = { PARTNER_SECRET_KEY: K1 };
-    const a = seal("whsec_abc", env);
-    expect(a).toMatch(/^v1\.[0-9a-f]{8}\./);
+    const a = seal("whsec_abc", "p-a", env);
+    expect(a).toMatch(/^v2\.[0-9a-f]{8}\./);
     expect(a).not.toContain("abc");
-    expect(seal("whsec_abc", env)).not.toBe(a);
-    expect(open(a, env)).toBe("whsec_abc");
+    expect(a).not.toContain("p-a");
+    expect(seal("whsec_abc", "p-a", env)).not.toBe(a);
+    expect(open(a, "p-a", env)).toBe("whsec_abc");
   });
   it("смена ключа: прежний в PARTNER_SECRET_KEY_PREV читает старые записи; без него — null; чужой ключ и подмена — null", () => {
-    const old = seal("s1", { PARTNER_SECRET_KEY: K1 });
-    expect(open(old, { PARTNER_SECRET_KEY: K2, PARTNER_SECRET_KEY_PREV: K1 })).toBe("s1");
-    expect(open(old, { PARTNER_SECRET_KEY: K2 })).toBeNull();
+    const old = seal("s1", "p-a", { PARTNER_SECRET_KEY: K1 });
+    expect(open(old, "p-a", { PARTNER_SECRET_KEY: K2, PARTNER_SECRET_KEY_PREV: K1 })).toBe("s1");
+    expect(open(old, "p-a", { PARTNER_SECRET_KEY: K2 })).toBeNull();
     const parts = old.split(".");
     const bad = [...parts.slice(0, 4), Buffer.from("x" + Buffer.from(parts[4]!, "base64url").toString("latin1")).toString("base64url")].join(".");
-    expect(open(bad, { PARTNER_SECRET_KEY: K1 })).toBeNull();
-    expect(open("v1.zz", { PARTNER_SECRET_KEY: K1 })).toBeNull();
+    expect(open(bad, "p-a", { PARTNER_SECRET_KEY: K1 })).toBeNull();
+    expect(open("v2.zz", "p-a", { PARTNER_SECRET_KEY: K1 })).toBeNull();
   });
-  it("нет ключа сервера или он не 32 байта — сохранять секрет нельзя", () => {
-    expect(() => seal("s", {})).toThrow("no_server_key");
-    expect(() => seal("s", { PARTNER_SECRET_KEY: Buffer.alloc(16).toString("base64") })).toThrow("no_server_key");
+  it("нет ключа сервера или он не 32 байта — сохранять секрет нельзя; без владельца — тоже", () => {
+    expect(() => seal("s", "p-a", {})).toThrow("no_server_key");
+    expect(() => seal("s", "p-a", { PARTNER_SECRET_KEY: Buffer.alloc(16).toString("base64") })).toThrow("no_server_key");
+    expect(() => seal("s", "", { PARTNER_SECRET_KEY: K1 })).toThrow("no_owner");
+  });
+  it("Н1 (приёмка r5): усечённый тег GCM (4, 8, 12, 15 байт) — null; тег только 16 байт", () => {
+    const env = { PARTNER_SECRET_KEY: K1 };
+    const box = seal("whsec_abc", "p-a", env);
+    const p = box.split(".");
+    const tag = Buffer.from(p[3]!, "base64url");
+    expect(tag.length).toBe(16);
+    for (const n of [4, 8, 12, 15]) {
+      expect(open([p[0], p[1], p[2], tag.subarray(0, n).toString("base64url"), p[4]].join("."), "p-a", env)).toBeNull();
+    }
+    expect(open([p[0], p[1], p[2], Buffer.concat([tag, Buffer.from([0])]).toString("base64url"), p[4]].join("."), "p-a", env)).toBeNull();
+  });
+  it("Н2 (приёмка r5): шифр привязан к партнёру — в карточке другого не открывается; запись v1 без привязки не читается; без владельца — null", () => {
+    const env = { PARTNER_SECRET_KEY: K1 };
+    const a = seal("whsec_A", "p-a", env);
+    expect(open(a, "p-b", env)).toBeNull();
+    expect(open(a, "p-a ", env)).toBeNull();
+    expect(open(a, "", env)).toBeNull();
+    expect(open(a.replace(/^v2\./, "v1."), "p-a", env)).toBeNull();
   });
 });

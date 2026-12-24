@@ -122,10 +122,11 @@ export const httpsPost: WebhookPost = (url, body, headers) =>
 /** Адрес вебхука и новый секрет партнёру (кабинет админа / консоль владельца). Секрет отдаётся ОДИН раз; прежний подписывает ещё 24 ч. */
 export async function setWebhook(partnerId: string, url: string, env: Env = process.env): Promise<{ ok: true; secret: string } | { ok: false; error: "bad_url" | "no_server_key" | "not_found" }> {
   if (!urlAllowed(url)) return { ok: false, error: "bad_url" };
+  if (!partnerId) return { ok: false, error: "not_found" };
   const secret = newWebhookSecret();
   let enc: string;
   try {
-    enc = seal(secret, env);
+    enc = seal(secret, partnerId, env);                                  // шифр привязан к партнёру: в чужой карточке не откроется
   } catch {
     return { ok: false, error: "no_server_key" };
   }
@@ -136,7 +137,7 @@ export async function setWebhook(partnerId: string, url: string, env: Env = proc
 }
 
 // ── отправка ──
-type Due = { id: number; event_id: string; type: string; payload: unknown; attempts: number; created_at: string;
+type Due = { id: number; event_id: string; partner_id: string; type: string; payload: unknown; attempts: number; created_at: string;
   url: string | null; enc: string | null; prev_enc: string | null; prev_live: boolean };
 
 export type WebhookFlush = { sent: number; retried: number; failed: number; noUrl: number };
@@ -160,7 +161,7 @@ export async function flushPartnerWebhooks(now = new Date(), post: WebhookPost =
       update partner_webhook_outbox o set next_at = ${new Date(now.getTime() + LEASE_MS).toISOString()}
       from pick where o.id = pick.id
       returning o.id, o.event_id, o.type, o.payload, o.attempts, o.partner_id, o.created_at)
-    select c.id, c.event_id, c.type, c.payload, c.attempts, to_char(c.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at,
+    select c.id, c.event_id, c.partner_id, c.type, c.payload, c.attempts, to_char(c.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at,
       p.webhook_url as url, p.webhook_secret_enc as enc, p.webhook_secret_prev_enc as prev_enc,
       coalesce(p.webhook_secret_prev_until > now(), false) as prev_live
     from c join partners p on p.id = c.partner_id order by c.id`);
@@ -186,7 +187,7 @@ export async function flushPartnerWebhooks(now = new Date(), post: WebhookPost =
       await mark(d.id, sql`status = 'failed', last_error = 'bad_url'`);
       continue;
     }
-    const secrets = [open(d.enc, env), d.prev_live && d.prev_enc ? open(d.prev_enc, env) : null].filter((s): s is string => !!s);
+    const secrets = [open(d.enc, d.partner_id, env), d.prev_live && d.prev_enc ? open(d.prev_enc, d.partner_id, env) : null].filter((s): s is string => !!s);
     if (!secrets.length) {
       await retry(d, "no_server_key");                                   // ключ сервера не задан или сменён без PREV — ждём, не теряем
       continue;
