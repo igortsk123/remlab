@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, '..'))
+sys.path.insert(0, HERE)
 import puls  # noqa: E402
 
 VLADELEC = 95903801                      # TG владельца (как в pamyat-noch)

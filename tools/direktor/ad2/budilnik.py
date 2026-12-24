@@ -135,6 +135,7 @@ def shag_zhurnala(now, run=subprocess.run, otpr=None, shag=None):
         import epizody
         dop = {}
         if shag is None:                                       # «оплата» — владельцу ботом машины, мимо директора (24.12); подменные шаги тестов этого параметра не знают
+            sys.path.insert(0, os.path.join(REPO, 'tools', 'direktor'))                   # отправка вне ad2/ (как puls.py): AD2 по живому пути сам не действует — это проверяет test_ad2_g_otkat
             import vladelcu
             dop['vladelcu'] = lambda mashina, tekst: vladelcu.soobshchit(mashina, tekst, run=run)
         r = (shag or epizody.shag_zhivoj)(now, otpravit=otpr or (lambda m: otpravit(m, run=run)), run=run,

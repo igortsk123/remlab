@@ -317,7 +317,10 @@ def zhdyot_s(c, m, sid, st, ts, prezhde):
 def vedomost(c, now=None, svezho_min=None):
     """Последний снимок каждой машины → [dict]; svezho_min — только машины со снимком не старше (сводка)."""
     out = []
+    poslednij = dict(c.execute('SELECT mashina, ts FROM mashiny WHERE ok=1').fetchall())     # последний УДАВШИЙСЯ опрос машины
     for m, t in c.execute('SELECT mashina, max(ts) FROM snimki GROUP BY mashina ORDER BY mashina').fetchall():
+        if poslednij.get(m, '') > t:                                                          # успешный опрос новее последнего снимка: окон на машине нет — пустой снимок = 0 окон, а не «не видно» по старой строке (algor 23.12 19:36, 24.12 10:44)
+            continue
         if svezho_min is not None and (now - dt(t)).total_seconds() > svezho_min * 60:
             continue
         out += [dict(mashina=m, panel=p, okno=o, sostoyanie=st, zadacha=z, osnovanie=osn, zhdyot_s=zs, ts=t, sessiya=sid)

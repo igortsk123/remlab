@@ -106,7 +106,7 @@ def chitat(d=None):
 
 def novoe_z(e=None):
     return dict(status=None, ver=0, por=None, otp=None, nz_h=None, okno=None, sha=None, do_utc=None, kogo=None, tg=[], ts=None, vozvrat=0, prover_do=None, mesto=None, nazn=0,
-                tekst='', pered_pauzoj=None, proshlye=[], tg_ne_zadacha=[])
+                tekst='', pered_pauzoj=None, pered_do=None, pered_kogo=None, proshlye=[], tg_ne_zadacha=[])
 
 
 def primenit(st, e):
@@ -143,9 +143,14 @@ def primenit(st, e):
         zs['status'] = zs['pered_pauzoj'] if zs['status'] == 'PAUZA' and zs['pered_pauzoj'] else 'HOD'
         zs['vozvrat'] += 1
         zs['pered_pauzoj'] = None
-        zs['do_utc'] = zs['kogo'] = None
+        if zs['status'] == 'ZHDU':                                                   # ЖДУ → ПАУЗА → ВОЗВРАТ: срок и адресат ожидания возвращаются (24.12, советник A8: раньше обнулялись и роняли проход будильника)
+            zs['do_utc'], zs['kogo'] = zs['pered_do'], zs['pered_kogo']
+        else:
+            zs['do_utc'] = zs['kogo'] = None
+        zs['pered_do'] = zs['pered_kogo'] = None
     elif cmd == 'pauza':
         zs['pered_pauzoj'] = zs['status']
+        zs['pered_do'], zs['pered_kogo'] = zs['do_utc'], zs['kogo']
         zs['status'] = 'PAUZA'
     elif cmd == 'osvobodil':
         if zs['por']:

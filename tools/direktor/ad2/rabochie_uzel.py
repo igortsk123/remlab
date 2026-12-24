@@ -309,9 +309,15 @@ def tmux(*a):
 def priznaki(panel):
     """Хвост экрана → признаки (без текста); не снялся — None (а не «ждёт ввода»)."""
     try:
-        t = '\n'.join([x for x in tmux('capture-pane', '-p', '-t', panel).split('\n') if x.strip()][-15:])
+        t = tmux('capture-pane', '-p', '-t', panel)
     except Exception:  # noqa: BLE001
         return None
+    return priznaki_teksta(t)
+
+
+def priznaki_teksta(t):
+    """Текст экрана (любой длины) → признаки по последним 15 непустым строкам; тот же разбор, что у узла (свежая проверка перед отправкой берёт им экран по ssh)."""
+    t = '\n'.join([x for x in t.split('\n') if x.strip()][-15:])
     fon = any(FON.search(x) for x in stroki_ekrana(t)[-3:])
     return dict(dialog=bool(DIALOG.search(t)), limit=est_limit(t), kontekst=est_kontekst(t), oplata=est_oplata(t), pusto='контекст 0%' in t, esc='esc to interrupt' in t or fon, fon=fon)
 

@@ -157,6 +157,11 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
     out = []
     po_z = po_zadacham(ev)
 
+    def kl_obekta(prefix):
+        """Ключ «вид + объект» БЕЗ времени (24.12, Astra-2 шаг 5): пока эпизод открыт, он один; погас и тревога вернулась — следующий номер, новая строка."""
+        n_ = c.execute("SELECT count(*) FROM epizody WHERE klyuch LIKE ? AND rezhim=? AND sostoyanie!='otkryt'", (prefix + '|%', rezh)).fetchone()[0]
+        return f'{prefix}|{n_}'
+
     def add(vid, z, por, start_n, start_ts, tekst, okno=None, sessiya=None, porog=None, kl=None):
         out.append(dict(vid=vid, z=z, por=por, start_n=start_n, start_ts=start_ts, tekst=tekst, okno=okno, sessiya=sessiya, porog=porog,
                         kl=kl or f'{vid}|{z or ""}|{por or ""}|{start_n}'))
@@ -180,7 +185,9 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
             else:
                 add('bez_hoda', z, por, last['n'], last['ts'], f'{z}: нет хода {mn} мин ({okno}, {por})', okno)
         elif s_ == 'ZHDU':
-            do = t_(zs['do_utc'])
+            do = t_(zs['do_utc']) if zs['do_utc'] else None                      # ЖДУ без срока (старые записи после ВОЗВРАТа) — не падаем: отсчёт от самого события
+            if do is None:
+                do = t_(last['ts']) + timedelta(minutes=POROG['bez_hoda'] - POROG['zhdu_posle'])
             if now >= do + timedelta(minutes=POROG['zhdu_posle']):
                 add('bez_hoda', z, por, last['n'], iso(do), f'{z}: ЖДУ «{zs["kogo"]}» истекло {zs["do_utc"]}, хода нет {minut(now, iso(do))} мин ({okno}, {por})', okno)
             if 'директор' in (zs['kogo'] or '').lower() and mn >= POROG['vopros']:
@@ -198,7 +205,7 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
             o = okno_sostoyanie(c, ved, okno, now)
             if o and o[0] in PLOHIE_OKNA and minut(now, o[1]) >= POROG['okno_ushlo']:
                 add('okno_ushlo', z, por, last['n'], o[1], f'{z}: журнал говорит «{ZZ.IMENA[last["cmd"]]}», а окно {okno} {"очищено" if o[0] == "pusto" else "пропало"} {minut(now, o[1])} мин', okno, o[2],
-                    kl=f'okno_ushlo|{z}|{por}|{last["n"]}|{o[1]}')                # начало ухода в ключе: ушло, вернулось, ушло снова — новый эпизод
+                    kl=kl_obekta(f'okno_ushlo|{z}|{por}|{okno}'))          # без времени в ключе: ушло, вернулось, ушло снова — следующий номер
     ochered = sorted((z for z, zs in zst['z'].items() if zs['status'] in ('NOVAYA', 'OCHERED')), key=lambda z: (zst['z'][z]['mesto'] if zst['z'][z]['mesto'] is not None else 10 ** 6, int(re.search(r'\d+', z)[0])))
     if ochered:
         derzhat = {zs['okno'] for zs in zst['z'].values() if zs['okno'] and zs['status'] in ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP')}
@@ -211,10 +218,10 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=()):
             o = okno_sostoyanie(c, ved, okno, now)
             if v.get('zadacha') and o and minut(now, o[1]) >= POROG['razdaj']:     # у окна по брифу есть задача, а журнал о ней не знает: не «раздай», а «запиши назначение» (24.12, советник п. 7)
                 add('zhurnal_otstal', v['zadacha'], None, 0, o[1], f'окно {okno} работает над {v["zadacha"]} (по брифу), а журнал о назначении не знает — запиши: zadacha naznacheno {v["zadacha"]} --okno {okno} --brief <файл брифа>', okno, o[2],
-                    kl=f'zhurnal_otstal|{okno}|{v["zadacha"]}')
+                    kl=kl_obekta(f'zhurnal_otstal|{okno}|{v["zadacha"]}'))
                 continue
             if o and minut(now, o[1]) >= POROG['razdaj']:
-                add('razdaj', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, в очереди {len(ochered)}: первая {ochered[0]} — раздай', okno, o[2], kl=f'razdaj|{okno}|{o[1]}')
+                add('razdaj', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, в очереди {len(ochered)}: первая {ochered[0]} — раздай', okno, o[2], kl=kl_obekta(f'razdaj|{okno}'))
     for b in bad_zhurnal:
         pref = 'zhurnal|' + hashlib.sha256(re.sub(r'\d+', '#', b['chto']).encode()).hexdigest()[:10]
         n_ = c.execute("SELECT count(*) FROM epizody WHERE vid='zhurnal' AND klyuch LIKE ? AND rezhim=? AND sostoyanie!='otkryt'", (pref + '|%', rezh)).fetchone()[0]       # сколько таких уже погасло
@@ -414,7 +421,30 @@ def stroki_gruppy(eps, now):
     return out
 
 
-def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None, vladelcu=None):
+PEREPRO_VIDY = ('razdaj', 'bez_hoda', 'zhurnal_molchit', 'zhurnal_otstal')          # тревоги про окно, которые ложны, если окно уже в ходе
+
+
+def perepro_zhivoj(eps, ved, run=subprocess.run):
+    """Свежий экран окна ПЕРЕД отправкой (24.12, Astra-2 шаг 5: база и снимок бывают старше нескольких минут): окно уже в ходе — тревогу про него не шлём сейчас.
+    → {klyuch: причина} только для снятых; экран не прочитался — не снимаем (состояние неизвестно ≠ в ходе). Только чтение."""
+    import puls
+    import rabochie_uzel as U
+    snyat = {}
+    for e in eps:
+        if e['vid'] not in PEREPRO_VIDY or not e['okno']:
+            continue
+        m, nm = razbor_okna(e['okno'])
+        v = next((x for x in ved if x['mashina'] == m and x['okno'] == nm), None)
+        if not v or not v['panel'] or v['panel'] == '*':
+            continue
+        t = puls.ekran_paneli(m, v['panel'], run=run)
+        f = U.priznaki_teksta(t) if t else None
+        if f and f['esc']:
+            snyat[e['klyuch']] = 'свежий экран: окно в ходе'
+    return snyat
+
+
+def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None, vladelcu=None, perepro=None):
     """Один проход. c — открытая база рабочих (транзакцию ведёт вызывающий). → dict(novyh, ushlo, otpravleno, nedostavleno, strok_directoru, sluzhebnoe)."""
     zagruzit(c)
     ev, plohoj = ZZ.chitat(d)
@@ -429,7 +459,10 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
                       (k, ob['vid'], ob['z'], ob['por'], ob['start_n'], ob['start_ts'], rezh, ob['tekst'], ob['okno'], ob['sessiya'], ob['porog']))
             nov.append(k)
         else:                                                     # тот же эпизод: текст обновляем (растёт «мин»), порог ввода — отдельно
-            staryj = c.execute('SELECT tekst FROM epizody WHERE klyuch=?', (k,)).fetchone()[0]
+            staryj, st_ts = c.execute('SELECT tekst, start_ts FROM epizody WHERE klyuch=?', (k,)).fetchone()
+            if st_ts != ob['start_ts'] and ob['vid'] in ('razdaj', 'okno_ushlo', 'zhurnal_otstal'):              # то же окно, но начало состояния другое: раньше был бы НОВЫЙ эпизод и новая строка — счётчик «склеено» за сутки (страховка: сверить с прежним счётом)
+                kz = 'skleeno_' + iso(now)[:10]
+                c.execute('INSERT INTO kursor VALUES(?,1) ON CONFLICT(imya) DO UPDATE SET poz=poz+1', (kz,))
             suffix = ' · квитанция без выдачи' if staryj.endswith(' · квитанция без выдачи') else ''
             c.execute("UPDATE epizody SET tekst=?, porog=coalesce(?, porog) WHERE klyuch=? AND sostoyanie='otkryt'", (ob['tekst'] + suffix, ob['porog'], k))
             c.execute("UPDATE epizody SET sostoyanie='otkryt', pogashen_ts=NULL, pogashen_pochemu=NULL, otpravok=0, nedostavleno=0, posl_otpravka=NULL, posl_popytka=NULL, tekst=? "
@@ -471,9 +504,13 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
                 ok = True                                                    # с 55 мин простоя — один раз с восклицанием
         if ok:
             k_otpravke.append(ep)
+    otlozheno = {}
+    if perepro and k_otpravke:                                                    # перепроверка свежим экраном: окно уже работает — не шлём сейчас (эпизод остаётся открытым, решит следующий проход)
+        otlozheno = perepro(k_otpravke) or {}
+        k_otpravke = [e for e in k_otpravke if e['klyuch'] not in otlozheno]
     k_oplata = [e for e in k_otpravke if e['vid'] == 'oplata']                 # беда, которую директор сам не услышит: владельцу ботом машины, мимо директора
     k_otpravke = [e for e in k_otpravke if e['vid'] != 'oplata']
-    otchet = dict(novyh=len(nov), ushlo=len(uhod), otkryto=len(otkr), k_otpravke=len(k_otpravke), otpravleno=0, nedostavleno=0, stroka=None, oplata=0)
+    otchet = dict(novyh=len(nov), ushlo=len(uhod), otkryto=len(otkr), k_otpravke=len(k_otpravke), otpravleno=0, nedostavleno=0, stroka=None, oplata=0, snyato=len(otlozheno))
     for ep in k_oplata:
         if rezh == 'ten':
             if ten_log:
@@ -668,7 +705,7 @@ def dozakryt_vhod(vhod, ev, now, rezh, zakryt=None):
     return dict(vhod, neprikryto=ostalos)
 
 
-def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None, vladelcu=None):
+def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None, vladelcu=None, perepro=None):
     """Один проход будильника на боевых данных. Режим off — ничего. Журнала задач ещё нет (команда `nachat` не вызвана) — ничего. Ошибка шага не роняет сторожа будильника: её видит вызывающий.
     vhod_chitat() → dict(sverka=…, nedostupno=[…]) | None — чтение журналов владельца по ssh (не чаще VHOD_OPROS_MIN: время последнего чтения — в kursor)."""
     import rabochie as R
@@ -695,8 +732,10 @@ def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=
                         c.execute("INSERT OR REPLACE INTO kursor VALUES('vhod_opros', ?)", (int(now.timestamp()),))
                         vhod = dozakryt_vhod(vhod, ev, now, rezh, vhod_zakryt)
             perenos_storozha(c, storozh or os.path.join(os.path.dirname(p), 'storozh.jsonl'), now, rezh)
-            r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log, vladelcu=vladelcu)
-            pogasit_storozh(c, now)
+            pogasit_storozh(c, now)                                               # просроченное гасим ДО отправки (24.12, Astra-2 шаг 5: на пачке 09:46 из 23 просроченных уходило 23)
+            if perepro is None and rezh == 'vkl' and os.environ.get('AD2_BEZ_SETI') != '1':
+                perepro = lambda eps: perepro_zhivoj(eps, ved, run)               # noqa: E731
+            r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log, vladelcu=vladelcu, perepro=perepro)
         return dict(r, rezhim=rezh)
     finally:
         c.close()

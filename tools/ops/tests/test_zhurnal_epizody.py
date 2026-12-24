@@ -1670,3 +1670,77 @@ def test_будильник_передаёт_шагу_отправку_влад�
         return type('R', (), dict(returncode=0, stdout='', stderr=''))()
     assert B.shag_zhurnala(T0, run=run) == 0
     assert uvideno['vladelcu']('common', 'беда') == '' and zv and zv[0][1] == 'беда'
+
+
+def test_ЖДУ_ПАУЗА_ВОЗВРАТ_возвращает_срок_и_не_роняет_проход_а_соседняя_тревога_идёт(h):
+    W = h.v_hod()
+    h.v_hod('Z2', okno='common/рабочий 2')
+    h.rab('zhdu', W, m(1), kogo='CI', do='2026-12-24T01:30Z')
+    h.D('pauza', 'Z1', m(2), tg='common/tg-remlab/5086/1')
+    h.D('vozvrat', 'Z1', m(3))
+    zs = ZZ.sostoyanie(h.d)[0]['z']['Z1']
+    assert zs['status'] == 'ZHDU' and zs['do_utc'] == '2026-12-24T01:30Z' and zs['kogo'] == 'CI'      # срок и адресат вернулись
+    h.shag(m(41))
+    assert any('Z1: ЖДУ «CI» истекло 2026-12-24T01:30Z' in e['tekst'] for e in h.eps('bez_hoda'))
+    assert any(e['z'] == 'Z2' for e in h.eps('bez_hoda'))                                      # соседняя тревога не пропала
+
+
+def test_пустой_успешный_опрос_машины_это_ноль_окон_а_не_старый_uzel(h):
+    h.snim(m(1), [('*', '*', 'uzel', None)], mashina='algor')                          # 23.12 19:36: машина не ответила
+    h.snim(m(2), [('рабочий 1', '%5', 'zhdyot', 's1')], mashina='common')
+    assert {v['mashina'] for v in R.vedomost(h.c)} == {'algor', 'common'}
+    with h.c:                                                                           # позже algor ответил, окон нет: строк снимка нет, в mashiny — ok=1
+        h.c.execute('INSERT OR REPLACE INTO mashiny VALUES(?,?,1,NULL)', ('algor', m(10).isoformat(timespec='seconds')))
+    assert {v['mashina'] for v in R.vedomost(h.c)} == {'common'}
+    h.shag(m(11))
+    assert not any('algor' in e['tekst'] for e in h.eps('storozh'))
+    with h.c:                                                                           # а неудавшийся опрос (ok=0) старую строку «не видно» не прячет
+        h.c.execute('INSERT OR REPLACE INTO mashiny VALUES(?,?,0,NULL)', ('algor', m(20).isoformat(timespec='seconds')))
+    assert {v['mashina'] for v in R.vedomost(h.c)} == {'algor', 'common'}
+
+
+def test_перепроверка_свежим_экраном_окно_уже_в_ходе_тревогу_не_шлём_эпизод_остаётся(h):
+    svobodnoe(h, m(30))
+    r = h.shag(m(30), perepro=lambda eps: {e['klyuch']: 'свежий экран: окно в ходе' for e in eps})
+    assert h.sent == [] and r["snyato"] == 1 and h.eps("razdaj")[0]["sostoyanie"] == "otkryt" and h.eps("razdaj")[0]["otpravok"] == 0
+    h.shag(m(32))
+    assert len(h.sent) == 1                                                                    # окно так и стоит — следующий проход сказал
+
+
+def test_перепроверка_читает_свежий_экран_окна_и_не_снимает_если_экран_не_прочитался(h):
+    svobodnoe(h, m(30))
+    h.shag(m(30), perepro=lambda eps: {})
+    ep = h.eps('razdaj')[0]
+    ved = R.vedomost(h.c)
+    ekran = lambda tekst, rc=0: (lambda cmd, **kw: type('R', (), dict(returncode=rc, stdout=tekst, stderr=''))())
+    zhdyot = '● готово\n' + '❯ \n  Opus 5.5 · 5ч 17% · 7д 40% · контекст 10%'
+    rabotaet = '● работаю\n✻ Думаю… (12s · esc to interrupt)\n' + '❯ \n  Opus 5.5 · 5ч 17% · 7д 40% · контекст 10%'
+    assert E.perepro_zhivoj([ep], ved, run=ekran(rabotaet)) == {ep['klyuch']: 'свежий экран: окно в ходе'}
+    assert E.perepro_zhivoj([ep], ved, run=ekran(zhdyot)) == {}
+    assert E.perepro_zhivoj([ep], ved, run=ekran('', rc=4)) == {}                              # панели нет/не ответила — состояние неизвестно, не «в ходе»
+
+
+def test_просроченный_сторож_гаснет_ДО_отправки_а_не_уходит_строкой(h, tmp_path):
+    zh = str(tmp_path / 'storozh.jsonl')
+    with open(zh, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(dict(ts='2026-12-24T00:50:00Z', stroki=['common · рабочий 2 не видно (экран/статус)']), ensure_ascii=False) + '\n')
+    h.c.close()
+    E.shag_zhivoj(m(400), d=h.d, baza=str(h.tmp / 'rabochie.sqlite'), otpravit=h.otp, rezh='vkl', storozh=zh, ten_log=h.ten)
+    assert h.sent == []                                                                         # строке 7 ч — состояние давно ушло: не слать пачку старья (09:46)
+    c = R.otkryt(str(h.tmp / 'rabochie.sqlite'))
+    assert c.execute("SELECT sostoyanie FROM epizody WHERE vid='storozh'").fetchone()[0] == 'pogashen'
+
+
+def test_склейка_вид_плюс_объект_без_времени_смена_состояния_окна_не_плодит_эпизоды(h):
+    svobodnoe(h, m(30))
+    h.shag(m(30))
+    h.snim(m(31), [('рабочий 2', '%6', 'pusto', 's2')])
+    h.snim(m(60), [('рабочий 2', '%6', 'pusto', 's2')])
+    h.shag(m(60))
+    assert len(h.eps('razdaj')) == 1 and len(h.sent) == 1                                      # то же окно, та же беда — один эпизод и одна строка, сколько бы ни менялось начало состояния
+    assert h.c.execute("SELECT poz FROM kursor WHERE imya='skleeno_2026-12-24'").fetchone()[0] >= 1     # склеенное считается за сутки
+    with h.c:
+        h.c.execute("UPDATE epizody SET sostoyanie='pogashen', pogashen_ts='x' WHERE vid='razdaj'")
+    h.snim(m(90), [('рабочий 2', '%6', 'pusto', 's2')])
+    h.shag(m(90))
+    assert len(h.eps('razdaj')) == 2 and h.eps('razdaj')[1]['klyuch'].split('|')[2] == '1'     # погас и вернулся — следующий номер, новая строка
