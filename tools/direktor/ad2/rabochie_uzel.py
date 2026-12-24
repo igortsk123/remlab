@@ -60,7 +60,9 @@ OPLATA = re.compile(r"can.?t use your Claude subscription|payment (?:is )?past d
 
 def est_oplata(t):
     """Подписка не работает (сбой оплаты, 24.12 11:30–14:13 вся машина стояла молча): сообщение системы в зоне поля ввода, не вывод команды и не слова работника."""
-    return any(OPLATA.search(x) and not x.strip().startswith(('●', '$', '❯', '>')) for x in zona_limita(stroki_ekrana(t)))
+    return any(OPLATA.search(x) and not x.strip().startswith(('●', '$', '❯', '>'))
+               and not (x.strip().startswith('⎿') and not re.search(r'API Error', x, re.I))              # «⎿ payment past due» — вывод команды; системное сообщение несёт «API Error» (Astra, п.4)
+               for x in zona_limita(stroki_ekrana(t)))
 
 
 def est_kontekst(t):

@@ -17,6 +17,7 @@ FAKE_TMUX = '''#!/bin/sh
 echo "$1" >> "$FAKE_LOG"
 case "$1" in
   list-panes) echo "$FAKE_OKNO" ;;
+  display-message) echo "%7" ;;
   capture-pane) echo "$FAKE_EKRAN" ;;
   load-buffer) cat > "$FAKE_LOG.buf" ;;
   send-keys) shift; echo "keys: $*" >> "$FAKE_LOG" ;;
@@ -50,7 +51,7 @@ def test_vstavka_tselikom_i_enter(tmux):
     rc, log, buf = tmux('obhod')
     assert rc == 0 and buf == 'строка 1\nстрока 2'
     rows = log.split('\n')
-    assert [r.split(':')[0] for r in rows if r] == ['list-panes', 'capture-pane', 'load-buffer', 'send-keys', 'keys', 'paste-buffer', 'send-keys', 'keys']
+    assert [r.split(':')[0] for r in rows if r] == ['list-panes', 'display-message', 'capture-pane', 'capture-pane', 'load-buffer', 'send-keys', 'keys', 'paste-buffer', 'send-keys', 'keys']
     assert 'пульс с pakardev · дневной обход' in log and rows[-2].endswith('Enter')
 
 

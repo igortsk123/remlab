@@ -210,3 +210,22 @@ def test_naznacheno_печатает_блок_для_брифа_с_настоя�
     assert 'zadacha hod Z5' in r and 'zadacha zhdu Z5' in r
     st = ZZ.sostoyanie(s.d)[0]['z']['Z5']
     assert st['status'] == 'NAZNACHENA' and 'rabochemu' not in str(ZZ.chitat(s.d)[0])                  # блок — только в ответе, в журнал не пишется
+
+
+def test_каждый_проход_моста_оставляет_отметку_и_сутки_считаются_по_ним(tmp_path):
+    import json as _j
+    d = str(tmp_path / 'd')
+    os.makedirs(d)
+    t0 = datetime(2026, 12, 24, 0, 0, tzinfo=timezone.utc)
+    assert not MH.nablyudenie_sutki(d, t0)                                                       # файла нет
+    MH.projti([str(tmp_path / 'нет')], 'x', d, t0)                                               # пустой проход всё равно отмечается
+    r = _j.load(open(os.path.join(d, 'most-hod-progony.json'), encoding='utf-8'))
+    assert r['pervyj'].startswith('2026-12-24T00:00') and len(r['progony']) == 1
+    for k in range(1, 49):
+        MH.progon_zapisat(d, t0 + timedelta(minutes=30 * k))
+    assert MH.nablyudenie_sutki(d, t0 + timedelta(hours=24))
+    assert not MH.nablyudenie_sutki(d, t0 + timedelta(hours=23))                                 # первому проходу нет суток
+    assert not MH.nablyudenie_sutki(d, t0 + timedelta(hours=24, minutes=30 + 3 * 60))            # потом молчание больше 3 ч
+    MH.progon_zapisat(d, t0 + timedelta(hours=60))
+    r = _j.load(open(os.path.join(d, 'most-hod-progony.json'), encoding='utf-8'))
+    assert r['pervyj'].startswith('2026-12-24T00:00') and len(r['progony']) < 49                  # старые проходы (>36 ч) убраны, первый помнится

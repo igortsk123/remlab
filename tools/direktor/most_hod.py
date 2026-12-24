@@ -60,6 +60,53 @@ def plavaet(s):
     return True
 
 
+PROGONY_HRANIT_CH = 36
+OKNO_NABLYUDENIYA_CH = 24
+DYRA_MAKS_CH = 3
+
+
+def progony_put(d):
+    return os.path.join(d, 'most-hod-progony.json')
+
+
+def progon_zapisat(d, now):
+    """Каждый проход моста оставляет отметку (Astra, п.4): «сутки наблюдения» считаются с фактической работы моста, а не по возрасту одной старой записи ХОД.
+    Хранится первый проход и проходы последних PROGONY_HRANIT_CH часов."""
+    now = ZZ.utc(now)
+    try:
+        with open(progony_put(d), encoding='utf-8') as f:
+            r = json.load(f)
+        if not isinstance(r, dict):
+            r = {}
+    except (OSError, ValueError):
+        r = {}
+    ts = [x for x in r.get('progony', []) if isinstance(x, str)]
+    ts = [x for x in ts if datetime.fromisoformat(x) > now - timedelta(hours=PROGONY_HRANIT_CH)] + [now.isoformat()]
+    r = dict(pervyj=r.get('pervyj') or now.isoformat(), progony=ts)
+    put = progony_put(d)
+    tmp = put + f'.tmp{os.getpid()}'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(r, f)
+    os.replace(tmp, put)
+
+
+def nablyudenie_sutki(d, now, chasov=OKNO_NABLYUDENIYA_CH, dyra_ch=DYRA_MAKS_CH):
+    """Мост работает сутки подряд: первый проход старше `chasov` ч, и за последние `chasov` ч нет перерыва между проходами (и до «сейчас») длиннее `dyra_ch` ч. Нет файла/битый — нет."""
+    now = ZZ.utc(now)
+    try:
+        with open(progony_put(d), encoding='utf-8') as f:
+            r = json.load(f)
+        pervyj = datetime.fromisoformat(r['pervyj'])
+        ts = sorted(datetime.fromisoformat(x) for x in r['progony'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if pervyj > now - timedelta(hours=chasov):
+        return False
+    nach = now - timedelta(hours=chasov)
+    tochki = [nach] + [t for t in ts if nach < t <= now] + [now]
+    return all((b - a) <= timedelta(hours=dyra_ch) for a, b in zip(tochki, tochki[1:]))
+
+
 def videno_put(d):
     return os.path.join(d or ZZ.DIR, 'most-hod-videno.json')           # d=None — боевой каталог журнала (команда `zadacha` без своего каталога); раньше TypeError в os.path.join
 
@@ -131,6 +178,10 @@ def projti(korni, dt, d, now, dni=2):
     ev, _ = ZZ.chitat(d)
     st = ZZ.svernut(ev)
     nach = nachalo_poruchenij(ev)
+    try:
+        progon_zapisat(d, now)
+    except OSError:
+        pass                                                                   # отметка прохода не должна ломать сам мост
     itog = dict(hod=0, prinyal=0, povtor=0, bez_z=[], propusheno={}, otkazy=[])
     papki = []
     for kor in korni:

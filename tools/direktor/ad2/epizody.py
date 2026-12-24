@@ -434,10 +434,16 @@ def stroki_gruppy(eps, now):
 PEREPRO_VIDY = ('razdaj', 'bez_hoda', 'zhurnal_molchit', 'zhurnal_otstal')          # тревоги про окно, которые ложны, если окно уже в ходе
 
 
-def hod_zrelyj(ev, now):
-    """Есть ли в журнале записи ХОД суточной давности: самый ранний ХОД старше BEZ_HODA_ZRELOST_CH часов. Нет — «нет хода» остаётся в тени (очередь 2, 24.12)."""
+def hod_zrelyj(ev, now, d=None):
+    """Созрел ли вид «нет хода»: (1) в журнале есть записи ХОД суточной давности — самый ранний старше BEZ_HODA_ZRELOST_CH часов; (2) если задан каталог журнала `d` —
+    ещё и сам мост hod.txt отработал сутки подряд без перерыва больше 3 ч (Astra, п.4: одной старой записи ХОД мало — мост мог стоять). Нет — «нет хода» остаётся в тени."""
     ts = [e.get('zapisano') or e['ts'] for e in ev if e.get('cmd') == 'hod' and e.get('ts')]       # время ЗАПИСИ события: мост пишет ХОД со временем строки hod.txt (вчерашняя строка ≠ сутки записей)
-    return bool(ts) and t_(min(ts)) <= now - timedelta(hours=BEZ_HODA_ZRELOST_CH)
+    if not (bool(ts) and t_(min(ts)) <= now - timedelta(hours=BEZ_HODA_ZRELOST_CH)):
+        return False
+    if d is None:
+        return True
+    import most_hod
+    return most_hod.nablyudenie_sutki(d or ZZ.DIR, now)
 
 
 def perepro_zhivoj(eps, ved, run=subprocess.run):
@@ -447,6 +453,13 @@ def perepro_zhivoj(eps, ved, run=subprocess.run):
     import rabochie_uzel as U
     snyat = {}
     for e in eps:
+        if e['vid'] == 'oplata' and e['okno']:                                    # беда машины: перед сообщением владельцу окна машины с «оплатой» читаются ещё раз (Astra, п.4)
+            kto = [x for x in ved if x['mashina'] == e['okno'] and x['sostoyanie'] == 'oplata' and x['panel'] and x['panel'] != '*']
+            ekrany = [puls.ekran_paneli(e['okno'], x['panel'], run=run) for x in kto]
+            if any(t and U.est_oplata(t) for t in ekrany):
+                continue                                                          # подтверждено свежим экраном — отправка идёт
+            snyat[e['klyuch']] = ('свежий экран: оплата прошла' if ekrany and all(t is not None for t in ekrany) else 'свежий экран не прочитан — оплата не подтверждена')
+            continue
         if e['vid'] not in PEREPRO_VIDY or not e['okno']:
             continue
         m, nm = razbor_okna(e['okno'])
@@ -789,7 +802,7 @@ def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=
             if perepro is None and rezh == 'vkl' and os.environ.get('AD2_BEZ_SETI') != '1':
                 perepro = lambda eps: perepro_zhivoj(eps, ved, run)               # noqa: E731
             if v_teni is None:                                                    # «нет хода» — в тени, пока у рабочих нет суток записей ХОД (мост hod.txt пишет их с первого прохода)
-                v_teni = () if hod_zrelyj(ZZ.chitat(d)[0], now) else ('bez_hoda',)
+                v_teni = () if hod_zrelyj(ZZ.chitat(d)[0], now, d or ZZ.DIR) else ('bez_hoda',)
             if vladelcu_vkl is None:                                              # отправка беды владельцу кодом: по умолчанию выключена (вне плана), включается словом — resheniya.py vklyuchit budilnik_vladelcu vkl
                 import resheniya
                 vladelcu_vkl = resheniya.rezhimy().get('budilnik_vladelcu', 'off') == 'vkl'

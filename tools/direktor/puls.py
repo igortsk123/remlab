@@ -43,10 +43,13 @@ def skript(okno: str, vid: str, proba: bool = False, shapka: str | None = None, 
     """Команда для машины директора; текст сообщения приходит на stdin (многострочный — вставкой, не клавишами).
     po_id — «окно» это ID панели tmux (%N), а не «сессия:окно» (ответ директора рабочему, журнал-будильник); вставка та же."""
     imya = '#{pane_id}' if po_id else '#{session_name}:#{window_name}'
-    s = ('LC_ALL=C.UTF-8; export LC_ALL; '
-         f'p={shlex.quote(okno)}; tmux list-panes -a -F "{imya}" 2>/dev/null | grep -qxF "$p" || exit 4; '
-         'ekran=$(tmux capture-pane -p -t "$p") || exit 4; '
-         'case "$ekran" in *"Enter to confirm"*|*"Esc to cancel"*) exit 3;; esac; ')
+    # окно → ID панели ДО замка (Astra, п.4: замок по имени окна и по %ID одной панели были двумя разными замками)
+    pr = ('LC_ALL=C.UTF-8; export LC_ALL; '
+          f'p={shlex.quote(okno)}; tmux list-panes -a -F "{imya}" 2>/dev/null | grep -qxF "$p" || exit 4; '
+          'p=$(tmux display-message -p -t "$p" "#{pane_id}") || exit 4; ')
+    proverka = ('ekran=$(tmux capture-pane -p -t "$p") || exit 4; '
+                'case "$ekran" in *"Enter to confirm"*|*"Esc to cancel"*) exit 3;; esac; ')
+    s = pr + proverka
     if vid in BEZ_DUBLEY:
         s += f'case "$ekran" in *"to edit queued messages"*) exit {OCHERED};; esac; '
     if proba:
@@ -55,8 +58,10 @@ def skript(okno: str, vid: str, proba: bool = False, shapka: str | None = None, 
         shapka = f'[пульс с pakardev · {VIDY[vid]}] Выполни текст ниже. '
     klavishi = f'tmux send-keys -t "$p" -l {shlex.quote(shapka)} && ' if shapka else ''   # '' — строка сама несёт свою метку
     # свой буфер на каждую отправку и замок на панель (24.12, советник A16): два параллельных текста не вставляют друг друга и не теряются; замок ждёт ≤60 с (код 6)
+    # экран проверяется ещё раз ПОД замком: пока ждали очередь, в окне мог открыться выбор — Enter выбрал бы пункт (Astra, п.4)
+    pod_zamkom = (proverka + (f'case "$ekran" in *"to edit queued messages"*) exit {OCHERED};; esac; ' if vid in BEZ_DUBLEY else ''))
     return s + (f'b={BUFER}-$$; l=/tmp/{BUFER}-$(printf %s "$p" | tr -c "A-Za-z0-9" _).lock; '
-                f'( flock -w 60 9 || exit {ZAMOK}; tmux load-buffer -b "$b" - && {klavishi}'
+                f'( flock -w 60 9 || exit {ZAMOK}; {pod_zamkom}tmux load-buffer -b "$b" - && {klavishi}'
                 f'tmux paste-buffer -p -d -b "$b" -t "$p" && sleep 2 && tmux send-keys -t "$p" Enter ) 9>"$l"')
 
 

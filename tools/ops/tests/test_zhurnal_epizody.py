@@ -1869,3 +1869,68 @@ def test_ХОД_моста_внесённый_задним_числом_зрел
     assert e['ts'] != e['zapisano'] and e['otkuda'] == 'most_hod'
     assert not E.hod_zrelyj(ev(), m(60 * 30 + 60 * 23))                                           # от ЗАПИСИ прошло 23 ч
     assert E.hod_zrelyj(ev(), m(60 * 30 + 60 * 25))                                               # 25 ч
+
+
+# ── Astra, п.4 (24.12): сутки наблюдения моста, перепроверка оплаты, вывод команды не оплата ──
+
+def test_вывод_команды_с_стрелкой_про_оплату_не_оплата_а_системная_ошибка_API_да(monkeypatch):
+    sost, e = _ekran(monkeypatch, "● grep по логу\n  ⎿  payment past due\n" + POLE + PODVAL)
+    assert not e['oplata'] and sost != 'oplata'                                                  # вывод команды внизу экрана
+    sost, e = _ekran(monkeypatch, "● готово\n  ⎿  API Error: Your account can't use your Claude subscription right now\n" + POLE + PODVAL)
+    assert sost == 'oplata' and e['oplata']                                                      # настоящее сообщение системы
+
+
+def test_hod_zrelyj_с_каталогом_требует_сутки_работы_моста_без_перерыва(h):
+    import most_hod as MH
+    W = h.v_hod()
+    ev = lambda: ZZ.chitat(h.d)[0]  # noqa: E731
+    h.rab('hod', W, m(5), tekst='шаг 1')
+    teper = m(5 + 60 * 25)
+    assert E.hod_zrelyj(ev(), teper) and not E.hod_zrelyj(ev(), teper, h.d)                      # старый ХОД есть, а моста в журнале прогонов нет — не созрело
+    for k in range(0, 25 * 60 + 1, 30):                                                          # мост работает каждые полчаса 25 ч подряд
+        MH.progon_zapisat(h.d, m(5 + k))
+    assert E.hod_zrelyj(ev(), teper, h.d)
+    assert not E.hod_zrelyj(ev(), m(5 + 60 * 25 + 5 * 60), h.d)                                   # потом мост 5 ч молчал — перерыв больше 3 ч
+    assert not E.hod_zrelyj(ev(), m(5 + 60 * 22), h.d)                                            # и до суток ещё не дошло (и ХОДу нет суток)
+
+
+def test_hod_zrelyj_дыра_в_середине_суток_держит_тень(h, tmp_path):
+    import most_hod as MH
+    W = h.v_hod()
+    h.rab('hod', W, m(5), tekst='шаг 1')
+    teper = m(5 + 60 * 26)
+    for k in range(0, 26 * 60 + 1, 30):
+        if not (10 * 60 < k < 14 * 60):                                                          # перерыв 4 ч посреди суток
+            MH.progon_zapisat(h.d, m(5 + k))
+    assert not E.hod_zrelyj(ZZ.chitat(h.d)[0], teper, h.d)
+    MH.progon_zapisat(h.d, m(5 + 12 * 60))                                                       # дыру закрыли отметкой — теперь ≤3 ч везде? (10–12 ч и 12–14 ч по 2 ч)
+    assert E.hod_zrelyj(ZZ.chitat(h.d)[0], teper, h.d)
+
+
+def test_hod_zrelyj_битый_файл_прогонов_не_созрело(h):
+    W = h.v_hod()
+    h.rab('hod', W, m(5), tekst='шаг 1')
+    open(os.path.join(h.d, 'most-hod-progony.json'), 'w', encoding='utf-8').write('{не json')
+    assert not E.hod_zrelyj(ZZ.chitat(h.d)[0], m(5 + 60 * 26), h.d)
+
+
+def test_перепроверка_оплаты_свежим_экраном(h):
+    _oplata(h, m(1))
+    h.shag(m(1), vladelcu_vkl=False)
+    ep = h.eps('oplata')[0]
+    ved = R.vedomost(h.c)
+    ekran = lambda tekst, rc=0: (lambda cmd, **kw: type('R', (), dict(returncode=rc, stdout=tekst, stderr=''))())  # noqa: E731
+    beda = "● готово\n  ⎿  API Error: Your account can't use your Claude subscription right now\n" + POLE + PODVAL
+    norma = "● работаю\n" + POLE + PODVAL
+    assert E.perepro_zhivoj([ep], ved, run=ekran(beda)) == {}                                      # подтверждено — отправка идёт
+    assert 'оплата прошла' in E.perepro_zhivoj([ep], ved, run=ekran(norma))[ep['klyuch']]          # экран читается, беды нет — не шлём
+    assert 'не подтверждена' in E.perepro_zhivoj([ep], ved, run=ekran('', rc=4))[ep['klyuch']]     # экран не прочитался — не шлём владельцу вслепую
+
+
+def test_оплата_не_отправляется_владельцу_если_перепроверка_сняла_но_эпизод_открыт(h):
+    otvety = []
+    _oplata(h, m(1))
+    r = h.shag(m(1), vladelcu_vkl=True, vladelcu=lambda mm, t: otvety.append(t) or '', perepro=lambda eps: {e['klyuch']: 'свежий экран: оплата прошла' for e in eps if e['vid'] == 'oplata'})
+    assert otvety == [] and r['oplata'] == 0 and h.eps('oplata')[0]['sostoyanie'] == 'otkryt'
+    r = h.shag(m(4), vladelcu_vkl=True, vladelcu=lambda mm, t: otvety.append(t) or '', perepro=lambda eps: {})
+    assert len(otvety) == 1 and r['oplata'] == 1                                                  # следующий проход подтвердил — ушло
