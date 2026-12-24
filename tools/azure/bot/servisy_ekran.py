@@ -219,9 +219,14 @@ def pervaya_stroka(m: dict, sost: dict, ch: dict) -> str:
         if s['hudshij'] == 'суточного':
             return f'⚠️ <b>GPT сегодня: осталось {den(ostalos(m["gpt_sutki"], (m.get("gpt") or {}).get("sutki")), False)} из {predel(m["gpt_sutki"])}</b>'
         return f'⚠️ <b>{e(NAZVANIYA[n])}: осталось {den(ostalos(limit(m, n), (ch["po"].get(n) or {}).get("mesyac")), False)} из {predel(limit(m, n))}</b>'
+    return itog_stroka(m, ch) or '🧾 <b>Потрачено: нет данных</b>'
+
+
+def itog_stroka(m: dict, ch: dict) -> str | None:
+    """«🧾 Потрачено X · осталось Y долл.» — владелец (TG 5355, ❓50): при любой тревоге строка остаётся второй; нет цифр — None."""
     mes, lim = ch['itogo'], m.get('mesyac_potolok')
-    if mes is None:
-        return '🧾 <b>Потрачено: нет данных</b>'
+    if mes is None or not m.get('rashod') or ch['prichina']:
+        return None
     ost = ostalos(lim, mes)
     return f'🧾 <b>Потрачено {den(mes)}' + (f' · осталось {den(ost)}' if ost is not None else '') + ' долл.</b>'
 
@@ -261,6 +266,9 @@ def spisok(m: dict) -> tuple[str, dict]:
     nomera = [n for n in poryadok(m) if v_spiske(m, n, ch)]
     sost = {n: sostoyanie(m, n, ch) for n in nomera}
     stroki = [pervaya_stroka(m, sost, ch)]
+    itog = itog_stroka(m, ch)
+    if itog and not stroki[0].startswith('🧾'):
+        stroki.append(itog)
     lim = m.get('mesyac_potolok')
     seg = f' · сегодня {den(ch["segodnya"])}' if ch['segodnya'] is not None else ''
     if m.get('rashod'):

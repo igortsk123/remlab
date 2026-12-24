@@ -3871,6 +3871,34 @@ def test_gpt_blizko_i_lymit_ishcherpan_pervye_stroki_i_udaleno_storozhem(tmp_pat
     assert '• Astra' not in o and 'Развёрнуто:' not in o
 
 
+def test_pri_trevoge_potracheno_i_ostalos_vtoroj_strokoj_vsegda(tmp_path):
+    """Владелец (TG 5355, ❓50): тревога занимает первую строку, но «Потрачено · осталось» остаётся второй; нет цифр — строки нет, а не «0»."""
+    for i, (imya, mir, pervaya) in enumerate((
+            ('blizko', mir_servisy(tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)}), '⚠️ <b>GPT сегодня: осталось 3,00 из 20</b>'),
+            ('ischerpan', mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)}), '🛑 <b>GPT — лимит исчерпан, новые запуски не разрешаю</b>'))):
+        d = tmp_path / imya
+        d.mkdir()
+        b, _ = bot_servisy(d, mir)
+        b.obrabotat(upd('/servisy'))
+        s = ekran(mir).split('\n')
+        assert s[0] == pervaya, (imya, s[:3])
+        assert s[1].startswith('🧾 <b>Потрачено ') and ' · осталось ' in s[1] and s[1].endswith(' долл.</b>', ), (imya, s[:3])
+        assert s[2].startswith('за декабрь, из 2000'), (imya, s[:3])
+    d = tmp_path / 'net-cifr'
+    d.mkdir()
+    mir = mir_servisy(cost_otvet=(403, {'error': {'code': 'AuthorizationFailed'}}))
+    b, _ = bot_servisy(d, mir)
+    b.obrabotat(upd('/servisy'))
+    o = ekran(mir)
+    assert o.split('\n')[0] == '❗ <b>Расход не читается — цифр нет</b>' and 'Потрачено' not in o        # цифр нет — строки нет
+    d = tmp_path / 'net-kursa'
+    d.mkdir()
+    mir = mir_servisy(cost_otvet=cost_otvet(*STROKI_COST, valyuta='GBP'))
+    b, _ = bot_servisy(d, mir)
+    b.obrabotat(upd('/servisy'))
+    assert 'Потрачено' not in ekran(mir)                                                          # фунты под видом долларов не показываем
+
+
 def test_gpt_probnaya_zapis_saget_bi_ne_schitaetsya_snyatiem(tmp_path):
     mir = mir_servisy(uchetki=[dict(UCHETKA, razv=[])])                                        # развёртываний нет, а в журнале только «сняла бы» (пробный режим)
     b, _ = bot_servisy(tmp_path, mir)
