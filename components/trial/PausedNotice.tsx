@@ -1,7 +1,9 @@
 "use client";
 
 // Что видит покупатель, когда у сайта-партнёра кончился запас генераций (кадр 4в, T-20261223-lk-dizajn, шаг 7): спокойное «сейчас не получится»,
-// без слов про пакет, лимит и партнёра. Кнопка «Вернуться на сайт» — назад по истории браузера; если страницу открыли напрямую (назад некуда) — кнопки нет.
+// без слов про пакет, лимит и партнёра. Кнопка «Вернуться на сайт» — назад по истории браузера, и только если покупатель пришёл по ссылке с другой страницы:
+// есть и запись «назад», и адрес, откуда пришли (referrer). Одной длины истории мало: в настоящем Chrome 158 адрес, набранный во вкладке «Новая вкладка»,
+// даёт history.length = 2 — кнопка вела бы на пустую «Новую вкладку» (проверено руками в Chrome, 24.12). Если сайт-источник скрыл referrer — кнопки нет, только текст.
 
 import { useEffect, useState } from "react";
 import l from "@/components/trial/landing.module.css";
@@ -10,7 +12,7 @@ import { textOf, type TrialLang } from "@/lib/trial/i18n";
 export function PausedNotice({ lang }: { lang: TrialLang }) {
   const t = textOf(lang).paused;
   const [canGoBack, setCanGoBack] = useState(false);
-  useEffect(() => setCanGoBack(window.history.length > 1), []);
+  useEffect(() => setCanGoBack(window.history.length > 1 && document.referrer !== ""), []);
   return (
     <section className={l.paused} aria-labelledby="paused-title">
       <span className={l.pausedIcon} aria-hidden>
