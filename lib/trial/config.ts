@@ -20,6 +20,9 @@ export const TRIAL_BUNDLE_MAX_BYTES = 8 * 1024 * 1024; // данные стра�
 export const TRIAL_LEASE_SEC = 60; // heartbeat раз в 10 с продлевает на 60 с
 export const TRIAL_WORKER_ALIVE_SEC = 30; // воркер опрашивает раз в 2 с; 30 с тишины — «не на связи»
 export const TRIAL_STALE_HOURS = 24; // незавершённое задание старше суток — failed/stale (retention)
+/** Потолок ожидания мощности (Z120 шаг 4): сколько минут задание может возвращаться с `waiting_capacity` (попытку не тратит), считая от первого
+ *  возврата (`trial_jobs.waiting_since`); дольше — честный отказ `stale` и тревога директору (`repo-worker.ts:failJob`). */
+export const trialWaitCapMin = (env = process.env) => envInt(env.TRIAL_WAIT_CAP_MIN, 30, 24 * 60);
 export const TRIAL_TOMBSTONE_DAYS = 90; // «надгробие» (410) живёт ещё 90 дней после снятия результата
 
 /** Суточный потолок заданий на весь сайт: 300 (владелец 10.11, TG 744: с адреса 30 в сутки — общий 30 упёрся бы раньше адресного).

@@ -136,7 +136,7 @@ def test_voker_shlet_plan_bez_sluzhebnyh_poley(tmp_path, monkeypatch):
     _, plan = _build(tmp_path / 'run', monkeypatch, True)
     w = wk.Worker(wk.Cfg(base=tmp_path), api=object())
     got = []
-    w._post = lambda path, body, tries=5: got.append((path, body)) or 200
+    w._post = lambda path, body, tries=5, **kw: got.append((path, body)) or 200
     wd = tmp_path / 'run'
     assert w.send_plan(JOB, wd) is True
     sent = got[0][1]['plan']

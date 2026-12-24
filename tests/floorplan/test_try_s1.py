@@ -258,7 +258,7 @@ def test_failed_job_trace_sent_before_fail(prod, mk, monkeypatch):
 def test_waiting_capacity_writes_no_trace(tmp_path):
     w = wk.Worker(wk.Cfg(base=tmp_path, reader='etazhi', furnish=False), api=object())
     posts = []
-    w._post = lambda path, body, tries=5: posts.append(path) or 200
+    w._post = lambda path, body, tries=5, **kw: posts.append(path) or 200
     w.trace_for = ({'id': JID, 'attempt': 1, 'leaseToken': 'L' * 32}, tmp_path, 'all')
     w.fail({'id': JID, 'attempt': 1, 'leaseToken': 'L' * 32}, tmp_path, 'waiting_capacity', True, 'позже')
     assert posts == ['/api/trial/worker/fail'] and w.trace_for is not None        # «позже» — не конец задания
@@ -269,7 +269,7 @@ def test_waiting_capacity_writes_no_trace(tmp_path):
 def test_send_plan_posts_plan_clean_with_fake_post(tmp_path):
     w = wk.Worker(wk.Cfg(base=tmp_path), api=object())
     got = []
-    w._post = lambda path, body, tries=5: got.append((path, body, tries)) or 200
+    w._post = lambda path, body, tries=5, **kw: got.append((path, body, tries)) or 200
     wd = tmp_path / 'wd'
     assert w.send_plan(JID, wd) is False and got == []                             # файла нет — тихо пропустить
     p = w.plan_file(wd, JID)

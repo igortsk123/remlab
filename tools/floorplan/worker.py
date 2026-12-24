@@ -622,6 +622,25 @@ class Worker:
         n = (body or {}).get('queued') if st == 200 else None
         return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
 
+    def trevoga_ozhidaniya(self, job_id: str, minut, detail: str, now: float | None = None) -> None:
+        """Сайт закрыл задание по потолку ожидания мощности (Z120 шаг 4, `lib/trial/repo-worker.ts:failJob`): человек видит честный отказ «План слишком долго ждал»,
+        директору — строка в журнал тревог (`try_etazhi.trevoga_file`) и в окно (`trevoga_okno`, в своём потоке). Причина ожидания — как прислал воркер
+        (лимит подписки, нет денег API, DEV занят). Сбой записи цикл не роняет."""
+        import try_etazhi
+        now = time.time() if now is None else now
+        line = (f'[{time.strftime("%Y-%m-%d %H:%M", time.gmtime(now))} UTC] ТРЕВОГА /try: задание {job_id} ждало мощности дольше {minut} мин — '
+                f'закрыто честным отказом «слишком долго ждал». Причина ожидания: {(detail or "не указана")[:300]}')
+        log(line)
+        try:
+            f = try_etazhi.trevoga_file()
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with open(f, 'a', encoding='utf-8') as fh:
+                fh.write(line + '\n')
+        except OSError as e:
+            log(f'тревога ожидания: журнал не записан: {e}')
+        self.trevoga_thread = threading.Thread(target=self.trevoga_okno, args=(line,), daemon=True)   # вставка в окно директора — до 150 с, задание не держим
+        self.trevoga_thread.start()
+
     def trevoga_okno(self, line: str) -> None:
         import try_etazhi
         why = try_etazhi.trevoga_direktoru(line)
@@ -785,11 +804,13 @@ class Worker:
         except (OSError, ValueError):
             return 0.0
 
-    def _post(self, path: str, body: dict, tries: int = 5) -> int | None:
-        """POST с повтором при обрыве (result идемпотентен: тот же хэш тела → 200). → статус или None."""
+    def _post(self, path: str, body: dict, tries: int = 5, otvet: dict | None = None) -> int | None:
+        """POST с повтором при обрыве (result идемпотентен: тот же хэш тела → 200). → статус или None; тело ответа — в `otvet['telo']`, если словарь дан."""
         for k in range(tries):
             try:
                 st, resp = self.api.call('POST', path, body)
+                if otvet is not None:
+                    otvet['telo'] = resp
                 if st < 500:
                     if st not in (200, 409):
                         log(f'{body.get("id")}: {path} {st} {json.dumps(resp, ensure_ascii=False)[:500]}')
@@ -850,12 +871,16 @@ class Worker:
         body = {**lease, 'code': code, 'retryable': retryable, 'detail': detail[:2000], 'spentUsd': self.spent(wd)}
         if retry_after:
             body['retryAfterSec'] = int(retry_after)
-        st = self._post('/api/trial/worker/fail', body)
+        otvet: dict = {}
+        st = self._post('/api/trial/worker/fail', body, otvet=otvet)
         if st == 400 and code in CODE_FALLBACK:          # сайт ещё не знает новый код (выкладка позже воркера) — шлём прежний, задание не виснет до конца аренды
             log(f'{lease["id"]}: fail {code} → 400, шлём {CODE_FALLBACK[code]}')
             code = body['code'] = CODE_FALLBACK[code]
-            st = self._post('/api/trial/worker/fail', body)
+            st = self._post('/api/trial/worker/fail', body, otvet=otvet)
         log(f'{lease["id"]}: fail {code} retryable={retryable} → {st}')
+        telo = otvet.get('telo') if st == 200 else None
+        if code == 'waiting_capacity' and isinstance(telo, dict) and telo.get('potolok') == 'ozhidanie':
+            self.trevoga_ozhidaniya(lease['id'], telo.get('minut'), detail)
         self.done.append((lease['id'], f'fail:{code}:{st}'))
         if code != 'waiting_capacity' and code not in USER_CODES:
             with _STREAK_LOCK:                           # пул: сбои идут из разных потоков (замок общий на модуль: Worker.fail зовут и на заглушке без полей)
