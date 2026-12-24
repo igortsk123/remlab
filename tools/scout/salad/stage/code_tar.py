@@ -56,7 +56,7 @@ def git(repo: str, *args: str, text: bool = True):
 
 def resolve_sha(repo: str, ref: str) -> str:
     sha = git(repo, 'rev-parse', '--verify', f'{ref}^{{commit}}').strip()
-    if not SHA_RE.match(sha):
+    if not SHA_RE.fullmatch(sha):
         raise CodeTarError(f'не SHA коммита: {ref!r} → {sha!r}')
     return sha
 

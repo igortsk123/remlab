@@ -234,6 +234,7 @@ class HttpTests(unittest.TestCase):
         self.state.phase = 'ready'
         post = lambda b: self.gw.call('POST', '/jobs', b)[0]
         self.assertEqual(post(self.body('../evil')), 400)
+        self.assertEqual(post(self.body('b0\n')), 400)      # перевод строки в конце — отказ (`$` его пропускал)
         self.assertEqual(post(self.body('b1', glb=b'not a glb')), 400)
         self.assertEqual(post(self.body('b2', views=['нет'])), 400)
         self.assertEqual(post(self.body('b3', views=['az000', 'az000'])), 400)

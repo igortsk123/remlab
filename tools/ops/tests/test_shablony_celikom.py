@@ -1,7 +1,7 @@
 """Страж: проверки по шаблону `^…$` — только `fullmatch` (директор 24.12, дыра ворот).
 
 `re.match(r"^[0-9a-f]{40}$", "a" * 40 + "\\n")` — совпадение: `$` пропускает перевод строки в конце, и значение «40 hex + \\n»
-проходило проверку ворот и шло дальше (в окружение deploy-remote.sh, в команды). Здесь — разбор кода ворот, стенда и проверок
+проходило проверку ворот и шло дальше (в окружение deploy-remote.sh, в команды). Здесь — разбор кода ворот, стенда, воркеров Salad и проверок
 реестра: у шаблона с `$` в конце нельзя звать `.match(`/`.search(`, и `re.match/re.search` с таким шаблоном строкой — тоже.
 Запуск: `python -m pytest tools/ops/tests/test_shablony_celikom.py -q -p no:cacheprovider`."""
 from __future__ import annotations
@@ -14,11 +14,13 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 PAPKI = ("infra/vorota", "infra/test-env")
+PAPKI_VGLUB = ("tools/scout/salad",)   # воркеры Salad и драйвер (r8 ❓8): job_id, code_sha, digest образа — то же «целиком»
 FAJLY = ("tools/ops/rule_registry_audit.py", "tools/ops/trial_stub.py")   # проверки rule_id/run_id реестра, номер задания заглушки
 
 
 def fajly():
     out = [p for d in PAPKI for p in sorted((ROOT / d).glob("*.py"))]
+    out += [p for d in PAPKI_VGLUB for p in sorted((ROOT / d).rglob("*.py"))]
     return out + [ROOT / f for f in FAJLY]
 
 
@@ -32,7 +34,8 @@ def _shablon(node) -> str | None:
 
 
 def s_dollarom(p: str) -> bool:
-    return p.endswith("$") and not p.endswith("\\$")
+    """Проверка целиком: ^…$ (вытаскивание куска поиском — без ^ — не проверка, его не трогаем)."""
+    return p.startswith("^") and p.endswith("$") and not p.endswith("\\$")
 
 
 def imena_shablonov(derevya) -> set:
@@ -73,7 +76,7 @@ def test_dollar_propuskaet_perevod_stroki():
 
 def test_v_vorotah_i_stende_tolko_fullmatch():
     f = fajly()
-    assert len(f) >= 10 and all(p.exists() for p in f), f
+    assert len(f) >= 100 and all(p.exists() for p in f), len(f)
     nar = narusheniya({str(p.relative_to(ROOT)): p.read_text(encoding="utf-8") for p in f})
     assert nar == [], "шаблон ^…$ проверяется .match/.search — пропустит «…\\n»; нужен fullmatch:\n" + "\n".join(nar)
 
@@ -81,7 +84,7 @@ def test_v_vorotah_i_stende_tolko_fullmatch():
 def test_shablony_vorot_najdeny():
     """Страж смотрит на настоящие шаблоны (а не молчит, ничего не найдя)."""
     im = imena_shablonov(ast.parse(p.read_text(encoding="utf-8")) for p in fajly())
-    assert {"SHA_RE", "DIGEST_RE", "SHA256_RE", "NONCE_RE", "ID_RE", "TRY_ID_RE", "RUN_ID_RE", "IMYA_RE", "FLAG_RE"} <= im, im
+    assert {"SHA_RE", "DIGEST_RE", "SHA256_RE", "NONCE_RE", "ID_RE", "TRY_ID_RE", "RUN_ID_RE", "IMYA_RE", "FLAG_RE", "JOB_RE", "CAST_RE"} <= im, im
 
 
 @pytest.mark.parametrize("kod,plohoj", [
@@ -91,6 +94,7 @@ def test_shablony_vorot_najdeny():
     ('import re\nX_RE = re.compile(r"^[0-9a-f]{40}$")\ndef f(s):\n    return X_RE.fullmatch(s)\n', False),
     ('import re\nX_RE = re.compile(r"^T-\\d+")\ndef f(s):\n    return X_RE.match(s)\n', False),      # префикс без $ — не проверка целиком
     ('import re\nX_RE = re.compile(r"^a\\$")\ndef f(s):\n    return X_RE.match(s)\n', False),         # «\\$» — знак доллара, не конец
+    ('import re\nX_RE = re.compile(r"/([a-z]{16,})\\.png$")\ndef f(s):\n    return X_RE.search(s)\n', False),  # кусок из адреса — не проверка целиком
 ])
 def test_strazh_lovit_i_molchit(kod, plohoj):
     assert bool(narusheniya({"x.py": kod})) is plohoj

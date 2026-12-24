@@ -155,6 +155,15 @@ finally:
             sys.modules[n] = m
 ok(rc == 0 and sorted(br.stops) == sorted(br.alive), f'--stop-only гасит группу и обе ступени выше ({br.stops})')
 
+# ---------------- job_id задания — целиком (первая проверка parse_job, сети не нужны: эта часть идёт и без torch)
+import worker_steny as WS0  # noqa: E402
+for jid in ('j1\n', '../a', ''):
+    try:
+        WS0.parse_job({'job_id': jid}, None)
+        ok(False, f'job_id {jid!r}: задание принято')
+    except Exception as exc:  # noqa: BLE001  не ValueError (дошло до сетей) — значит job_id пропущен
+        ok(isinstance(exc, ValueError) and 'job_id' in str(exc), f'job_id {jid!r} — отказ ({type(exc).__name__}: {exc})')
+
 # ---------------- сети и воркер
 try:
     import cv2
@@ -183,7 +192,7 @@ else:
     png = base64.b64encode(cv2.imencode('.png', rgb)[1].tobytes()).decode()
     good = {'job_id': 'j1', 'img_b64': png, 'net': 'mitunet', 'variant': 'g1024', 'thr': [0.35, 0.65]}
     ok(WS.parse_job(good, seti)['variant'] == seti.VARIANTS['g1024'], 'задание: имя варианта раскрывается')
-    for patch in ({'net': 'x'}, {'variant': 'x'}, {'thr': ['argmax']}, {'variant': {'mode': 'tile', 'win': 512, 'overlap': 512}}, {'img_b64': base64.b64encode(b'zzzz').decode()}, {'job_id': '../a'}):
+    for patch in ({'net': 'x'}, {'variant': 'x'}, {'thr': ['argmax']}, {'variant': {'mode': 'tile', 'win': 512, 'overlap': 512}}, {'img_b64': base64.b64encode(b'zzzz').decode()}, {'job_id': '../a'}, {'job_id': 'j1\n'}):
         try:
             WS.parse_job({**good, **patch}, seti)
             ok(False, f'плохое задание принято: {list(patch)}')

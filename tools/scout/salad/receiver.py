@@ -448,7 +448,7 @@ class Handler(BaseHTTPRequestHandler):
         ассета не пишут в один файл), хеш и длина сверяются, затем атомарная подмена; «уже есть» (тот же размер) — успех, файл не трогаем. Место — своё
         (`ASSET_MAX_GB`) + общее свободное на диске; резерв под замком, как у заданий."""
         seg = prefix.strip('/').split('/')
-        if len(seg) != 2 or not HEX2.match(seg[1]) or not HEX64.match(name) or name[:2] != seg[1]:
+        if len(seg) != 2 or not HEX2.fullmatch(seg[1]) or not HEX64.fullmatch(name) or name[:2] != seg[1]:
             return self._send(400, {'detail': 'плохое имя ассета (нужно <ab>/<sha256 полный>)'})
         if n > SERVE_MAX_MB * 2 ** 20:
             return self._send(413, {'detail': 'файл слишком большой'})
@@ -519,7 +519,7 @@ class Handler(BaseHTTPRequestHandler):
         missing, have = [], 0
         for it in items:
             sha, size = (it.get('sha256'), it.get('size')) if isinstance(it, dict) else (None, None)
-            if not isinstance(sha, str) or not HEX64.match(sha) or not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            if not isinstance(sha, str) or not HEX64.fullmatch(sha) or not isinstance(size, int) or isinstance(size, bool) or size < 0:
                 return self._send(400, {'detail': 'элемент: нужны sha256 (64 hex) и size'})
             p = os.path.join(ROOT, ASSET_PREFIX, sha[:2], sha)
             try:
@@ -606,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {'detail': 'нельзя удалить каталог префикса целиком — только задание внутри'})
         if is_asset(rel_del):                                         # ассет — файл `renderassets/<ab>/<sha256>`; шард/весь префикс — нельзя
             seg = rel_del.strip('/').split('/')
-            if len(seg) != 3 or not HEX2.match(seg[1]) or not HEX64.match(seg[2]) or seg[2][:2] != seg[1]:
+            if len(seg) != 3 or not HEX2.fullmatch(seg[1]) or not HEX64.fullmatch(seg[2]) or seg[2][:2] != seg[1]:
                 return self._send(400, {'detail': 'ассет удаляется по <ab>/<sha256>'})
             if not _inside_real(p, ROOT):
                 return self._send(404, {'detail': 'нет такого'})

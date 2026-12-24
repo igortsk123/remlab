@@ -72,7 +72,7 @@ def header_dtypes(path: str) -> dict:
 def blocks_in_bf16(path: str) -> bool:
     """Все тензоры, которые должны быть bf16 (CAST_RE), — BF16, и такие тензоры есть."""
     d = header_dtypes(path)
-    cast = [k for k in d if CAST_RE.match(k)]
+    cast = [k for k in d if CAST_RE.fullmatch(k)]
     return bool(cast) and all(d[k] == 'BF16' for k in cast)
 
 
@@ -94,7 +94,7 @@ def convert_file(src: str, dst: str) -> dict:
         meta = dict(f.metadata() or {}) or {'format': 'pt'}
         for k in f.keys():
             t = f.get_tensor(k)
-            if CAST_RE.match(k) and t.dtype == torch.float32:
+            if CAST_RE.fullmatch(k) and t.dtype == torch.float32:
                 t = t.to(torch.bfloat16)
                 n_cast += 1
             out[k] = t.contiguous()

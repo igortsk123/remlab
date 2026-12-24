@@ -33,7 +33,7 @@ log = logging.getLogger('steny')
 def parse_job(b: dict, seti) -> dict:
     """Проверка тела задания; плохое — ValueError с причиной (400, задание не берём)."""
     jid, net = str(b.get('job_id') or ''), str(b.get('net') or '')
-    if not JOB_RE.match(jid):
+    if not JOB_RE.fullmatch(jid):
         raise ValueError('job_id: буквы, цифры, . _ -, до 150 знаков')
     if net not in seti.WEIGHTS:
         raise ValueError(f'net: один из {sorted(seti.WEIGHTS)}')
@@ -148,7 +148,7 @@ class Handler(KW.KitHandler):
         if path == '/jobs':
             self.send_json(200, {'jobs': [self.pool.view(k) for k in list(self.pool.jobs)], **self.pool.counts()})
             return True
-        m = re.match(r'^/jobs/([A-Za-z0-9._\-]+)(/result)?$', path)
+        m = re.fullmatch(r'^/jobs/([A-Za-z0-9._\-]+)(/result)?$', path)
         if not m:
             return False
         v = self.pool.view(m.group(1))

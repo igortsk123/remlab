@@ -1509,8 +1509,8 @@ ok('revision (4.3): в mv_weights.json коммиты (40 hex) для Pixal3D и
 ok('bf16 (305): каждая bf16-точка — из списка ckpts, у каждой закреплён sha256 исходника (64 hex), точек четыре (все DiT)',
    len(_FETCH.BF16) == 4 and set(_FETCH.BF16) <= set(_WT.MV_CKPTS) and all(_re.fullmatch(r'[0-9a-f]{64}', _FETCH.SRC_SHA256.get(c, '')) for c in _FETCH.BF16) and all('_dit_' in c for c in _FETCH.BF16))
 ok('bf16 (305): CAST_RE — линейные слои блоков (веса и смещения); нормы, modulation, вход/выход, t_embedder и adaLN остаются fp32',
-   all(_FETCH.CAST_RE.match(k) for k in ('blocks.3.self_attn.to_qkv.weight', 'blocks.29.cross_attn.cross_attn_block.to_kv.bias', 'blocks.0.cross_attn.proj_linear.weight', 'blocks.7.mlp.mlp.2.bias'))
-   and not any(_FETCH.CAST_RE.match(k) for k in ('blocks.3.modulation', 'blocks.3.norm2.weight', 'blocks.3.self_attn.q_rms_norm.gamma', 'input_layer.weight', 'out_layer.bias', 't_embedder.mlp.0.weight', 'adaLN_modulation.1.weight', 'rope_phases')))
+   all(_FETCH.CAST_RE.fullmatch(k) for k in ('blocks.3.self_attn.to_qkv.weight', 'blocks.29.cross_attn.cross_attn_block.to_kv.bias', 'blocks.0.cross_attn.proj_linear.weight', 'blocks.7.mlp.mlp.2.bias'))
+   and not any(_FETCH.CAST_RE.fullmatch(k) for k in ('blocks.3.modulation', 'blocks.3.norm2.weight', 'blocks.3.self_attn.q_rms_norm.gamma', 'input_layer.weight', 'out_layer.bias', 't_embedder.mlp.0.weight', 'adaLN_modulation.1.weight', 'rope_phases')))
 try:
     import torch as _torch
     from safetensors.torch import save_file as _save

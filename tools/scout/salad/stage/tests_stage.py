@@ -674,7 +674,7 @@ except ValueError:
 ok(set(WS.COMMANDS) == {'06', '07', 'seam', '08', 'ref_zone', 'render_unlit'}, f'whitelist: ровно 6 команд ({sorted(WS.COMMANDS)})')
 good_args = ['--zones', '@in/zones.npy', '--n', '3', '0.5', '@out']
 ok(WS.check_args(good_args) == good_args and WS.check_args(None) == [], 'args: флаги, слова, числа, @in/…, @out — принимаются')
-for bad in (['; rm -rf /'], ['$HOME'], ['../x'], ['/etc/passwd'], ['--Bad'], ['@in/../x'], ['a b'], ['`id`'], ['@in//x'], [1], ['x'] * 41, 'строка'):
+for bad in (['; rm -rf /'], ['$HOME'], ['../x'], ['/etc/passwd'], ['--Bad'], ['@in/../x'], ['a b'], ['`id`'], ['@in//x'], [1], ['x'] * 41, 'строка', ['--n\n'], ['3\n'], ['@in/zones.npy\n']):   # перевод строки в конце — отказ (`$` его пропускал)
     try:
         WS.check_args(bad)
         ok(False, f'args: {str(bad)[:30]!r} — отказ')
@@ -821,6 +821,8 @@ with_code = dict(vis_files, **{'code.tar': ra['tar'], 'zones/z1.npy': b'z'})
 cases = (('без code.tar (запасной путь выключен)', dict(files=mkzip(vis_files), code_sha=sha_a, tsha='')),
          ('без code_sha', dict(files=mkzip(with_code), code_sha='', tsha=ra['tar_sha256'])),
          ('code_sha не 40 hex', dict(files=mkzip(with_code), code_sha='abc', tsha=ra['tar_sha256'])),
+         ('code_sha с переводом строки в конце', dict(files=mkzip(with_code), code_sha=sha_a + '\n', tsha=ra['tar_sha256'])),
+         ('sha256 tar с переводом строки в конце', dict(files=mkzip(with_code), code_sha=sha_a, tsha=ra['tar_sha256'] + '\n')),
          ('sha256 tar не совпал', dict(files=mkzip(with_code), code_sha=sha_a, tsha='0' * 64)),
          ('sha256 tar не указан', dict(files=mkzip(with_code), code_sha=sha_a, tsha='')),
          ('args с «;»', dict(files=mkzip(with_code), code_sha=sha_a, tsha=ra['tar_sha256'], args=['; id'])),
@@ -894,6 +896,10 @@ c4, r4 = http4(zb('07', with_code, jid='h-5', args=['; id']))
 ok(c4 == 400 and 'args' in r4['error'], 'HTTP: недопустимые args — 400')
 c4, r4 = http4(zb('render_unlit', {'code.tar': ra['tar']}, jid='h-6'))
 ok(c4 == 400 and 'нет файлов' in r4['error'], 'HTTP: render_unlit без model.glb — 400 с перечнем недостающего')
+c4, r4 = http4(zb('07', with_code, sha=sha_a + '\n', jid='h-8'))
+ok(c4 == 400 and 'code_sha' in r4['error'], 'HTTP: code_sha с переводом строки в конце — 400')
+c4, r4 = http4(zb('07', with_code, jid='h-9\n'))
+ok(c4 == 400 and 'job_id' in r4['error'], 'HTTP: job_id с переводом строки в конце — 400')
 c4, r4 = http4(zb('07', with_code, jid='h-7'))
 ok(c4 == 202, f'HTTP: 07 с code.tar и code_sha принят ({c4}, {r4})')
 ok(wait_done(pool4, ['h-7']), 'HTTP: задание с кодом из входа закончилось')
@@ -1093,6 +1099,13 @@ rb = bigb['container']['resources']
 ok(rb['cpu'] == 8 and rb['memory'] == 16384 and bigb['container']['environment_variables']['STAGE_FILL_PROCS'] == '4', f'тело группы big: 8 vCPU / 16 ГБ из профиля cpu_stage, STAGE_FILL_PROCS=4 ({rb["cpu"]}, {rb["memory"]})')
 ok(4 * 3.4 < rb['memory'] / 1024 * 0.9, 'big: 4 задания 07 по пику ≈3,4 ГБ (замер T-24) влезают в 16 ГБ с запасом 10 %')
 
+# ---------------------------------------------------------------- перевод строки в конце — отказ (r8 ❓8, директор 24.12: `$` в ^…$ пропускал «…\n»)
+try:
+    KD.split_image('ghcr.io/o/n@sha256:' + 'a' * 64 + '\n')
+    ok(False, 'образ: digest с переводом строки в конце должен отказывать')
+except KD.ImageRefused:
+    ok(True, 'образ: digest с переводом строки в конце — отказ')
+ok(len(KD.split_image('ghcr.io/o/n@sha256:' + 'a' * 64)) == 3, 'образ: тот же digest без перевода строки — принят')
 
 print('ПРОВАЛЕНО: ' + str(len(FAILS)) if FAILS else 'ВСЕ ТЕСТЫ ЗЕЛЁНЫЕ')
 sys.exit(1 if FAILS else 0)

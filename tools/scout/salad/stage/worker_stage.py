@@ -121,7 +121,7 @@ def check_args(args) -> list[str]:
     if not isinstance(args, list) or len(args) > MAX_ARGS or any(not isinstance(x, str) for x in args):
         raise ValueError(f'args: список строк, не больше {MAX_ARGS}')
     for x in args:
-        if x == '@out' or ARG_FLAG.match(x) or ARG_WORD.match(x) or (ARG_PATH.match(x) and '..' not in x.split('/')):
+        if x == '@out' or ARG_FLAG.fullmatch(x) or ARG_WORD.fullmatch(x) or (ARG_PATH.fullmatch(x) and '..' not in x.split('/')):
             continue
         raise ValueError(f'args: недопустимый аргумент {x[:60]!r}')
     return list(args)
@@ -310,7 +310,7 @@ class Pool:
         """Принять задание: распаковать вход, распаковать `code.tar` (если есть) в `<задание>/code`. Код — только из задания; без него — только при STAGE_ALLOW_BAKED=1 (запасной путь образа)."""
         if stage not in COMMANDS:
             raise ValueError(f'команда вне whitelist: {stage!r} (разрешены {list(COMMANDS)})')
-        if not SHA_RE.match(code_sha or ''):
+        if not SHA_RE.fullmatch(code_sha or ''):
             raise ValueError('нет code_sha (40 hex) — без SHA кода задание не принимается')
         with self.lock:
             if jid in self.jobs:
@@ -322,7 +322,7 @@ class Pool:
             if 'code.tar' in names:
                 tar = open(os.path.join(d, 'in', 'code.tar'), 'rb').read()
                 got = hashlib.sha256(tar).hexdigest()
-                if not SHA256_RE.match(code_tar_sha256 or '') or got != code_tar_sha256:
+                if not SHA256_RE.fullmatch(code_tar_sha256 or '') or got != code_tar_sha256:
                     raise ValueError(f'sha256 code.tar не сошёлся: заявлен {code_tar_sha256 or "—"}, получен {got}')
                 safe_untar(tar, os.path.join(d, 'code'))
                 code_root = os.path.join(d, 'code')
@@ -438,7 +438,7 @@ class StageHandler(KW.KitHandler):
         if path == '/jobs':
             self.send_json(200, {'jobs': [self.pool.view(k) for k in list(self.pool.jobs)], **self.pool.counts()})
             return True
-        m = re.match(r'^/jobs/([A-Za-z0-9._\-]+)(/result)?$', path)
+        m = re.fullmatch(r'^/jobs/([A-Za-z0-9._\-]+)(/result)?$', path)
         if not m:
             return False
         v = self.pool.view(m.group(1))
@@ -462,14 +462,14 @@ class StageHandler(KW.KitHandler):
         if b is None:
             return True
         jid, stage, sku = str(b.get('job_id') or ''), str(b.get('stage') or ''), str(b.get('sku') or '')
-        if not JOB_RE.match(jid):
+        if not JOB_RE.fullmatch(jid):
             self.send_json(400, {'error': 'job_id: буквы, цифры, . _ -, до 150 знаков'})
             return True
         if stage not in COMMANDS or not sku or len(sku) > 150:
             self.send_json(400, {'error': f'stage — одно из {list(COMMANDS)} (whitelist команд), sku — непустой, до 150 знаков'})
             return True
         code_sha = str(b.get('code_sha') or '')
-        if not SHA_RE.match(code_sha):
+        if not SHA_RE.fullmatch(code_sha):
             self.send_json(400, {'error': 'нет code_sha (40 hex): без SHA кода задание не принимается'})
             return True
         if jid in self.pool.jobs:

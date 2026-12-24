@@ -385,7 +385,7 @@ class ImageRefused(RuntimeError):
 
 def split_image(image: str) -> tuple[str, str, str]:
     """`ghcr.io/owner/name@sha256:…` → (реестр, репозиторий, ссылка). Не digest — ImageRefused (ADR-0137: тег может уехать, образ по тегу не воспроизводится)."""
-    if not DIGEST_RE.match(image or ''):
+    if not DIGEST_RE.fullmatch(image or ''):
         raise ImageRefused(f'образ «{image}» не по digest (нужно имя@sha256:<64 hex>; ADR-0137)')
     name, _, digest = image.partition('@')
     first, _, rest = name.partition('/')

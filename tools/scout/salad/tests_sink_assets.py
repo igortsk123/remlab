@@ -125,6 +125,7 @@ def main() -> int:
     c, r = have([{'sha256': sha(a), 'size': len(a)}, {'sha256': sha(b2), 'size': len(b2)}, {'sha256': sha(big), 'size': len(big) + 1}])
     check(c == 200 and r['missing'] == [sha(b2), sha(big)] and r['have'] == 1, 'есть/нет/другой размер → missing')
     check(have([{'sha256': 'zz', 'size': 1}])[0] == 400 and have([{'sha256': sha(a), 'size': -1}])[0] == 400 and have([{'sha256': sha(a), 'size': True}])[0] == 400, 'плохие элементы — 400')
+    check(have([{'sha256': sha(a) + '\n', 'size': len(a)}])[0] == 400, 'sha256 с переводом строки в конце — 400')
     check(have([{'sha256': sha(a), 'size': len(a)}], token='bad')[0] == 401, '/have без верного токена — 401')
     check(have([{'sha256': sha(a), 'size': 1}] * (R.HAVE_MAX + 1))[0] == 400, 'слишком длинный список — 400')
     check(call('POST', '/have/renderjobs', data=b'{}')[0] == 404, '/have только для ассетов')

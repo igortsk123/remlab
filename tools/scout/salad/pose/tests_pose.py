@@ -193,6 +193,7 @@ class HttpTests(unittest.TestCase):
     def test_bad_inputs(self):
         self.state.phase = 'ready'
         self.assertEqual(self.gw.call('POST', '/jobs', self.body('../evil'))[0], 400)
+        self.assertEqual(self.gw.call('POST', '/jobs', self.body('b0\n'))[0], 400)      # перевод строки в конце — отказ (`$` его пропускал)
         self.assertEqual(self.gw.call('POST', '/jobs', self.body('b1', glb=b'not a glb'))[0], 400)
         self.assertEqual(self.gw.call('POST', '/jobs', self.body('b2', photo=b'not png'))[0], 400)
         self.assertEqual(self.gw.call('POST', '/jobs', {'job_id': 'b3'})[0], 400)

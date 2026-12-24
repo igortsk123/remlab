@@ -194,7 +194,7 @@ class OcrHandler(KW.KitHandler):
         if path == '/jobs':
             self.send_json(200, {'jobs': [self.pool.view(k) for k in list(self.pool.jobs)], **self.pool.counts()})
             return True
-        m = re.match(r'^/jobs/([A-Za-z0-9._\-]+)(/result)?$', path)
+        m = re.fullmatch(r'^/jobs/([A-Za-z0-9._\-]+)(/result)?$', path)
         if not m:
             return False
         v = self.pool.view(m.group(1))
@@ -218,7 +218,7 @@ class OcrHandler(KW.KitHandler):
         if b is None:
             return True
         jid = str(b.get('job_id') or '')
-        if not JOB_RE.match(jid):
+        if not JOB_RE.fullmatch(jid):
             self.send_json(400, {'error': 'job_id: буквы, цифры, . _ -, до 150 знаков'})
             return True
         if jid in self.pool.jobs:

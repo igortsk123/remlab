@@ -2151,7 +2151,7 @@ def main() -> int:
         return 0 if KD.stop_ladder(BR, f'trial-{a.model}-{a.suffix}', a.reuse) else 1
     if not a.image and a.model != 'hunyuan21':            # контролю образ берётся у боевой группы-образца
         sys.exit('нужен --image')
-    if a.image and not KD.DIGEST_RE.match(a.image):
+    if a.image and not KD.DIGEST_RE.fullmatch(a.image):
         sys.exit('--image: только по digest — имя@sha256:<64 hex> (тег может уехать; рецепт образа, ADR-0137)')
     return run_auto(a, MG, BR, image_check=KD.check_image)
 

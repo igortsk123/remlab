@@ -342,6 +342,7 @@ class TestWorker(unittest.TestCase):
         self.assertIn('sha256 не сошёлся', json.loads(d)['error'])
         self.assertEqual(self.call('POST', '/jobs', {'job_id': 'j3', 'sheets': [self.sheet('A', b'zzz', 'gif')]})[0], 400)
         self.assertEqual(self.call('POST', '/jobs', {'job_id': 'bad id', 'sheets': []})[0], 400)
+        self.assertEqual(self.call('POST', '/jobs', {'job_id': 'j6\n', 'sheets': [self.sheet('A', b'zzz')]})[0], 400)      # перевод строки в конце
         self.assertEqual(self.call('POST', '/jobs', {'job_id': 'j4', 'sheets': []})[0], 400)
         self.assertEqual(self.call('POST', '/jobs', {'job_id': 'j5', 'sheets': [self.sheet('A', b'x'), self.sheet('B', b'x')]})[0], 400)    # один файл дважды
 
