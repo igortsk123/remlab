@@ -821,6 +821,44 @@ def vhod_chitat_zhivoj(d, now, run=subprocess.run):
     return vhod_redakcii.vhod_chitat(ZZ.svernut(ev), ev[0]['ts'], now, run)
 
 
+RABOCHEE_OKNO = re.compile(r'(рабочий \d+|r\d+)')
+ZAN_V_TABLICE = ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP')
+
+
+def okna_sverka(zst, ved, now):
+    """Таблица задач ↔ рабочие окна, что сейчас в ходе (владелец 24.12, TG 5355: «таблица не совпала с жизнью» — рабочие работают, а в таблице задачи нет).
+    → (строки несовпадений, сколько окон в ходе, сколько совпало). Только чтение; тревог не создаёт (шумно — решает директор по этому списку)."""
+    po_oknu = {}
+    for z, zs in zst['z'].items():
+        if zs['status'] in ZAN_V_TABLICE and zs['okno']:
+            po_oknu.setdefault(zs['okno'], []).append(z)
+    po_z = {z: zs['okno'] for z, zs in zst['z'].items() if zs['status'] in ZAN_V_TABLICE and zs['okno']}
+    strok, vsego, sovpalo = [], 0, 0
+    for v in sorted(ved, key=lambda r: (r['mashina'], r['okno'])):
+        if v['sostoyanie'] != 'zanyat' or not RABOCHEE_OKNO.fullmatch(v['okno'] or ''):
+            continue
+        okno = f"{v['mashina']}/{v['okno']}"
+        if not mashina_svezha(ved, v['mashina'], now):
+            continue
+        vsego += 1
+        zb = v.get('zadacha')
+        zapisano = po_oknu.get(okno, [])
+        if zb and zb in zapisano:
+            sovpalo += 1
+            continue
+        status = (zst['z'].get(zb) or {}).get('status') if zb else None
+        za = ' (за этим окном в таблице ' + ', '.join(zapisano) + ')' if zapisano else ''
+        if zb and zb in po_z:
+            strok.append(f'{okno}: по брифу {zb}, в таблице {zb} за окном {po_z[zb]} — это часть {zb} в другом окне или таблица устарела')
+        elif zb:
+            strok.append(f'{okno}: работает над {zb}, а в таблице {zb} — {status or "нет в журнале"} без окна{za} — zadacha naznacheno {zb} --okno {okno} --brief <файл брифа>')
+        elif zapisano:
+            strok.append(f'{okno}: в таблице {", ".join(zapisano)}, а по брифу окно делает другое (бриф не назван)')
+        else:
+            strok.append(f'{okno}: в ходе, а задачи по брифу нет и в таблице окно не записано')
+    return strok, vsego, sovpalo
+
+
 def komanda(cmd, x, d, now, out, baza=None, vstavka=None, otpravit=None, proverka=None):
     """`zadacha kvit <эпизод> dal <поручение> | zhdat <UTC> | zakryt`, `zadacha otvet <эпизод> «текст»`, `zadacha epizody` (открытые). Нужен --dt директора."""
     import rabochie as R
@@ -831,6 +869,13 @@ def komanda(cmd, x, d, now, out, baza=None, vstavka=None, otpravit=None, proverk
     c = R.otkryt(p)
     try:
         zagruzit(c)
+        if cmd == 'okna_sverka':
+            _, zst_, _, ved_ = _srez(c, d, now)
+            strok, vsego, sovpalo = okna_sverka(zst_, ved_, now)
+            print(f'окон в ходе {vsego}, совпало с таблицей {sovpalo}, не совпало {len(strok)}', file=out)
+            for s in strok:
+                print('  ' + s, file=out)
+            return 0
         if cmd == 'epizody':
             for e in stroki_ep(c, "WHERE sostoyanie='otkryt' ORDER BY start_ts"):
                 print(f'{eid(e["klyuch"])} {e["rezhim"]} {e["vid"]} с {e["start_ts"][:16]} · {e["tekst"]}', file=out)

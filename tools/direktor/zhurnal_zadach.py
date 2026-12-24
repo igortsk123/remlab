@@ -13,6 +13,7 @@
   novaya Z «текст» [--tg М/БОТ/ID/REV]     ochered Z [--mesto N]      naznacheno Z --okno «М/окно» --brief Ф      prinyal Z --poruchenie П --otpechatok Х
   hod Z «что → дальше»      zhdu Z --kogo «…» --do ВРЕМЯ «…»      sdal Z --sha Х «…»      stop Z «…»      zakryt Z --sha Х --proverka «что проверено»
   otmenena Z (--tg … | «не задача: причина»)      vozvrat Z «…»      pauza Z --tg …      osvobodil Z --prover-do ВРЕМЯ «…»      privyazat Z --tg …      ne-zadacha --tg … «причина»
+  pohozhaya «текст» [--tsv Ф] (перед novaya: «уже есть Zn»; novaya --tg без --ne-dubl «чем отличается» при похожей отказывает кодом 4)
   most-hod [--papka ~/remlab-logs] [--dni 2] (hod.txt рабочих → ХОД)      vhod-spisok (закрытые «разобрано» без НЕ-ЗАДАЧИ + кандидаты адреса)      nachat | smena-dt --novyj КЛЮЧ      povtor-brifa Z      sostoyanie [Z]      spisok      proverit      pochinit      import --tsv zadachi.tsv
 Код возврата: 0 — готово, 2 — отказ (переход, права, данные), 3 — «перечитай» (--ver), 5 — коллизия ID, 6 — журнал повреждён."""
 import argparse
@@ -226,6 +227,20 @@ def tekst_ok(a):
     return t
 
 
+def _bez_dublya(st, a, z, d):
+    """Похожая задача уже есть (журнал + реестр zadachi.tsv) — отказ с её номером; директор уверен, что это другая, — `--ne-dubl «чем отличается»` (от 8 знаков)."""
+    if a.get('ne_dubl'):
+        if len(a['ne_dubl'].strip()) < 8:
+            raise Otkaz('--ne-dubl: чем отличается от похожей — не короче 8 знаков')
+        return
+    sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
+    import pohozhie
+    najdeno = pohozhie.iskat(a.get('tekst'), st['z'], pohozhie.reestr_stroki(pohozhie.put_reestra(d)), isklyuchit=(z,))
+    if najdeno:
+        raise Otkaz('; '.join(pohozhie.stroka(r) for r in najdeno) + f""". Привяжи слово к ней: zadacha privyazat {najdeno[0]['Z']} --tg {a['tg']}; """
+                    'другая задача — повтори с --ne-dubl «чем отличается»', 4)
+
+
 def perehod(st, cmd, a, z, now, d):
     """Правила переходов; → поля события. Отказ — Otkaz. Состояние st не меняется (его меняет primenit уже по записанному событию)."""
     zs = st['z'].get(z) or novoe_z()
@@ -248,6 +263,8 @@ def perehod(st, cmd, a, z, now, d):
         if len(a.get('tekst') or '') < 3:
             raise Otkaz('нужна формулировка')
         e['tekst'] = tekst_ok(a)
+        if cmd == 'novaya' and a.get('tg'):                                  # слово владельца → не заводить дубль: «уже есть Zn» вместо новой (владелец 24.12, TG 5355/5356)
+            _bez_dublya(st, a, z, d)
         if a.get('tg'):
             if not RX_TG.fullmatch(a['tg']):
                 raise Otkaz('--tg: машина/бот/номер/редакция')
@@ -593,7 +610,7 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
     ap = argparse.ArgumentParser(prog='zadacha', description='журнал задач')
     ap.add_argument('cmd')
     ap.add_argument('pos', nargs='*')
-    for k in ('id', 'dt', 'nz', 'ver', 'kto', 'tg', 'okno', 'brief', 'poruchenie', 'otpechatok', 'sha', 'proverka', 'kogo', 'do', 'prover_do', 'mesto', 'novyj', 'tsv', 'papka', 'dni'):
+    for k in ('id', 'dt', 'nz', 'ver', 'kto', 'tg', 'okno', 'brief', 'poruchenie', 'otpechatok', 'sha', 'proverka', 'kogo', 'do', 'prover_do', 'mesto', 'novyj', 'tsv', 'papka', 'dni', 'ne_dubl'):
         ap.add_argument('--' + k.replace('_', '-'), dest=k)
     x = ap.parse_args(argv)
     for k in ('dt', 'nz', 'novyj'):                                   # «@путь» — ключ из файла: в командной строке (ps, история) его не видно; «@env:ИМЯ» — из окружения (так приходит по ssh)
@@ -618,13 +635,13 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
                 return 2
     cmd = x.cmd.replace('-', '_')
     try:
-        if cmd in ('sostoyanie', 'spisok', 'proverit', 'pochinit', 'povtor_brifa', 'import', 'vhod_sverka', 'vhod_spisok'):
+        if cmd in ('sostoyanie', 'spisok', 'proverit', 'pochinit', 'povtor_brifa', 'import', 'vhod_sverka', 'vhod_spisok', 'pohozhaya'):
             return _chtenie(cmd, x, d, now, out, vhod_primenit)
         if cmd == 'most_hod':                                              # hod.txt рабочих → ХОД журнала (очередь 2, 8.1); идёт от директора: --dt
             sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
             import most_hod
             return most_hod.komanda(x, d, now, out)
-        if cmd in ('kvit', 'otvet', 'epizody'):                           # эпизоды будильника живут в базе рабочих (epizody.py); команда та же — `zadacha`
+        if cmd in ('kvit', 'otvet', 'epizody', 'okna_sverka'):                           # эпизоды будильника живут в базе рабочих (epizody.py); команда та же — `zadacha`
             sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ad2')]
             import epizody
             return epizody.komanda(cmd, x, d, now, out, **(epizody_kw or {}))
@@ -636,7 +653,7 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
         else:
             z, tekst = (x.pos[0] if x.pos else None), (' '.join(x.pos[1:]) or None)
         a = dict(Z=z, tekst=tekst, id=x.id, dt=x.dt and x.dt.strip(), nz=x.nz, ver=x.ver, kto=x.kto, tg=x.tg, okno=x.okno, brief=x.brief, poruchenie=x.poruchenie, otpechatok=x.otpechatok,
-                 sha=x.sha, proverka=x.proverka, kogo=x.kogo, do=x.do, prover_do=x.prover_do, mesto=x.mesto, novyj=x.novyj)
+                 sha=x.sha, proverka=x.proverka, kogo=x.kogo, do=x.do, prover_do=x.prover_do, mesto=x.mesto, novyj=x.novyj, ne_dubl=x.ne_dubl)
         a = {k: v for k, v in a.items() if v is not None}
         otv = vypolnit(cmd, a, d, now, otkuda=f"{os.uname().nodename}:{os.environ.get('TMUX_PANE', '')}")
         if a.get('tg') and cmd in ('novaya', 'privyazat', 'otmenena', 'ne_zadacha'):          # решение уже в журнале; теперь — закрыть строку владельца (сверка доделает, если не вышло)
@@ -678,6 +695,16 @@ def _chtenie(cmd, x, d, now, out, vhod_primenit=None):
         s_ts = ev[0]['ts'] if ev else iso(utc(now or datetime.now(timezone.utc)))
         r = (vhod_primenit or zhurnal_vhod.primenit)(st, s_ts, utc(now or datetime.now(timezone.utc)))
         print(json.dumps(r, ensure_ascii=False), file=out)
+        return 0
+    if cmd == 'pohozhaya':                                                    # перед заведением задачи из слова владельца: есть ли такая — «уже есть Zn»; ничего не пишет, ключ не нужен
+        tekst = ' '.join(x.pos).strip()
+        if len(tekst) < 3:
+            raise Otkaz('pohozhaya: нужен текст слова/задачи')
+        sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
+        import pohozhie
+        reestr = pohozhie.reestr_stroki(x.tsv or pohozhie.put_reestra(d))
+        r = pohozhie.iskat(tekst, st['z'], reestr)
+        print(json.dumps(dict(uzhe_est=[pohozhie.stroka(i) for i in r], pohozhie=r, reestr_zadach=len(reestr), v_zhurnale=len(st['z'])), ensure_ascii=False), file=out)
         return 0
     if cmd == 'sostoyanie':
         z = x.pos[0] if x.pos else None

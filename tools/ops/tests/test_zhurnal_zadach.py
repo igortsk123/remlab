@@ -459,6 +459,7 @@ def test_tg_novaya_i_privyazat_na_ne_zadachu_otkaz(d):
 def test_klyuch_iz_fajla(d, tmp_path, capsys):
     kf = tmp_path / 'direktor.klyuch'
     kf.write_text(DT + '\n', encoding='utf-8')
+    kf.chmod(0o600)                                                                 # права ключа директора: чужим читать нельзя (Astra, п.5)
     assert ZZ.main(['novaya', 'Z1', 'проба', '--dt', '@' + str(kf), '--id', 'k1', '--ver', '0'], d=d, now=NOW) == 0
     assert ZZ.main(['novaya', 'Z2', 'проба', '--dt', '@' + str(tmp_path / 'нет'), '--id', 'k2', '--ver', '0'], d=d, now=NOW) == 2
     assert 'не прочитан' in capsys.readouterr().err
