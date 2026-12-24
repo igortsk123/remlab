@@ -658,6 +658,8 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/tests/test_plate_strip.py   # срез плиты-подложки у черновиков TRELLIS (T-20261121-170/2): плита и крошка срезаны, товар цел; столешница, балдахин, основание-диск и ковёр — не плита; ось сама; куски без scipy = со scipy; нужны numpy/pillow/trimesh/scipy выше
       - if: matrix.part == 1
+        run: python tools/scout/tests/test_viz_f821.py   # ruff F821 (Z122): viz_final — запрос одного кадра (был NameError `merged`), viz_paste --finish — кайма по ids_full (был NameError `ids`)
+      - if: matrix.part == 1
         run: python tools/scout/tests/test_paint_delight.py   # этап 05 «снять свет» пути покраски (T-20261121-160/3): на синтетике свет снят, стёжка цела, размер и альфа те же, мало света → N/A без красного; пороги в rules/paint-delight.json, ID нет (numpy, pillow, scipy)
       - if: matrix.part == 1
         run: python tools/scout/tests/test_paint_web.py   # этап 10 «сайт» пути покраски (T-20261121-171/1): лёгкая копия ≤5 МБ, пороги в данных, ID товаров нет

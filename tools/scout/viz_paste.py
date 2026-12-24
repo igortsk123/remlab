@@ -599,6 +599,12 @@ def harmonize_gpt(frame: Image.Image, sheet: Image.Image, names: list[str]) -> I
     return edit_gpt_raw([frame, sheet], prompt, size='1536x1024')
 
 
+def finish_band(obj: np.ndarray) -> np.ndarray:
+    """Маска каймы вокруг предметов для `--finish`: шире контура на 26 px, внутрь — на 5 px (сам предмет не трогаем)."""
+    from scipy import ndimage
+    return ndimage.binary_dilation(obj, iterations=26) & ~ndimage.binary_erosion(obj, iterations=5)
+
+
 def main() -> None:
     n = int(sys.argv[1])
     if '--mesh-roles' in sys.argv:
@@ -776,10 +782,10 @@ def main() -> None:
     if '--finish' in sys.argv:
         # Доводка ТОЛЬКО по кайме вокруг предметов: модель получает маску-полоску, поэтому
         # физически не может ни перекрасить товар, ни дорисовать шкаф на пустой стене.
-        from scipy import ndimage
         from viz_objects import edit_gpt_raw
-        obj = ids > 0
-        band = ndimage.binary_dilation(obj, iterations=26) & ~ndimage.binary_erosion(obj, iterations=5)
+        # Z122 (ruff F821): здесь стояло `ids` — массив убрали из main 04.08 (543177af5), ветка падала NameError;
+        # те же пиксели предметов — это `ids_full > 0` (номера предметов из карты экземпляров)
+        band = finish_band(ids_full > 0)
         img = Image.fromarray(pano)
         pr = ('Photo of a living room where furniture was composited in. Blend it into the scene: '
               'add soft contact shadows on the floor under each piece, soften the pasted outlines, '

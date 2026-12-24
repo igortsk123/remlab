@@ -715,8 +715,8 @@ def main() -> None:
         'with a live plant sized to it. Where the list has a TV stand, a TV is ALWAYS present: put it either standing on the stand or wall-mounted right above it — choose by the size and design of that stand.\n\n'
         'ALLOWED GENERATED ELEMENTS (nothing else may be invented): a live plant inside a listed '
         'planter or vase;'
-        + (' a TV on or above a listed TV stand;' if any(m['type'] == 'тв-тумба'
-                                                        for m in merged.values()) else '')
+        # Z122 (ruff F821): здесь был `merged` из pair_prompt — в main его нет, запрос одного кадра падал NameError; список — `legend` этого кадра
+        + (' a TV on or above a listed TV stand;' if any(e['роль'] == 'тв-тумба' for e in legend) else '')
         + ' curtains or blinds on a listed '
         'window; a radiator under a listed window; restrained framed wall art; light, shadows and '
         'reflections. These must not cover or outshine the purchased products.\n\n'
