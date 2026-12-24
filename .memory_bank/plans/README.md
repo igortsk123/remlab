@@ -53,7 +53,7 @@ draft → in_progress → completed → перенос в completed_plans/
 | price-segments-01 | Ценовые ступени по роли (П1.90) | partial | — | 2026-11-24 |
 | paint-variant-a-code-01 | Покраска вариант А — перенос правил в код под выключенными флагами | partial | — | 2026-12-11 |
 | paint-trial-item-01 | Пробный товар по кругу — хронология (совет Fable → опыт → статус) | partial | — | 2026-12-10 |
-| paint-photo-fill-01 | Покраска «фото + заливка» — порядок v3 (ADR-0457) | partial | — | 2026-12-08 |
+| paint-photo-fill-01 | Покраска «фото + заливка» — порядок v3 (ADR-0457) | partial | — | 2026-12-24 |
 | paint-material-01 | Покраска — деталь → материал → вся деталь | partial | — | 2026-12-10 |
 | paint-cycles-1123 | Круги покраски до «в целом хорошо» | partial | — | 2026-12-09 |
 | mesh-models-trial-01 | Проба открытых генераторов мешей против Hunyuan3D 2.1 | partial | — | 2026-12-05 |

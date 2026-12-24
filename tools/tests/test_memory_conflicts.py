@@ -135,9 +135,22 @@ class T(unittest.TestCase):
             'форма, Ш0, части, камера, 06, 07, Ш8 UltraTex, мерки\n'                              # перечисление через запятую — конфликт
             '6. **Ш8 UltraTex** — выключен по умолчанию (ADR-0466)\n'                              # с оговоркой — нет
             'шаги: форма, Ш0, части, камера, 06, 07, 08, мерки (UltraTex выкл)\n'                  # без UltraTex — нет
+            'к6т: форма TRELLIS.2 → CleanMesh → Unwrap → виды → UltraTex → запекание\n'                  # конвейер к6/к6т — действующая цепочка, не конфликт
             'Ш8 UltraTex как этап\n')},                                                            # Ш8 UltraTex без оговорки — конфликт
             self._real_subset(['paint-stages-ultratex-off']))
-        self.assertEqual([c['line'] for c in MC.check(d, MC.load(rp))['conflicts']], [1, 2, 5])
+        self.assertEqual([c['line'] for c in MC.check(d, MC.load(rp))['conflicts']], [1, 2, 6])
+
+    def test_ultratex_k6_fact(self):
+        # ADR-0581: в к5 UltraTex выкл по умолчанию, в к6/к6т — действующий шаг; старое «в к6 UltraTex выключен» — конфликт
+        d, rp = make({'.memory_bank/p.md': (
+            'UltraTex включён по умолчанию\n'                                      # конфликт
+            'в к6т покраска UltraTex — шаг графа владельца\n'                      # норма
+            'в к6 UltraTex выключен\n'                                            # конфликт
+            'конвейер k6t идёт без UltraTex\n'                                    # конфликт
+            'UltraTex в 07 (к5) выключен по умолчанию\n'                          # норма
+            'режим 1024·20\n')},                                                  # конфликт
+            self._real_subset(['ultratex-off']))
+        self.assertEqual([c['line'] for c in MC.check(d, MC.load(rp))['conflicts']], [1, 3, 4, 6])
 
     def test_paint_percent_fact_only_in_plan_and_state(self):
         files = {'.memory_bank/plan-zadach.md': ('**Конвейер покраски — 59 %** · пн\nКонвейер покраски — 59 % (среднее по этапам), прошло 5 из 29\nпокраска 5/29 (17 %)\nфото по кнопке 80 %\n'),
