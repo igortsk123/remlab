@@ -41,7 +41,7 @@
 6. Первая запись действующего релиза: `/var/lib/remlab-vorota-exec/dejstvuyushchij.json`, в ней sha, digest и image того, что
    сейчас на проде. Без неё первый провал откатить не на что: только ❗ владельцу.
 7. Службы — из `systemd/` в `/etc/systemd/system/`, затем `daemon-reload` и `enable --now` для бота и таймеров.
-   Сторож — `remlab-vorota-storozh.timer`; включать после первой записи действующего релиза (п. 6).
+   Сторож — `remlab-vorota-storozh.timer`; включать после первой записи действующего релиза (п. 6) и только при коде 0 у `vorota_storozh.py proba` (что сделал бы сторож сейчас — без выкладки и сообщений).
    Проверка без действий: `vorota_bot.py proba`, `vorota_exec.py proba`, `zhivoy_prinyat.py --proba`.
 8. pakardev: пользователь `remlab-zhivoy`, копия кода в `/opt/remlab-zhivoy`, `/etc/remlab-zhivoy/{allowed_signers,chat_id,prinyat.json}`,
    защищённая история (владелец remlab-zhivoy, 0644), таймер `remlab-zhivoy-prinyat`.
