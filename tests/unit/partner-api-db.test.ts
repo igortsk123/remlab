@@ -194,7 +194,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const [a, b] = await Promise.all([post(key, "x1", png(2048)), post(key, "x2", png(3000))]);
     expect([a.status, b.status].sort()).toEqual([201, 402]);
     const lost = a.status === 402 ? a : b;
-    expect(await lost.json()).toEqual({ error: "limit_exhausted", message: "лимит истёк" });
+    expect(await lost.json()).toEqual({ error: "limit_exhausted", message: "лимит истёк", buyerUrl: expect.stringMatching(/^https?:\/\/[^/]+\/try\/later$/) });   // адрес страницы для покупателя (шаг 7 ЛК)
     expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(1);
     expect(await limit(key)).toMatchObject({ remaining: 0, reserved: 1 });
     const won = a.status === 201 ? "x1" : "x2";

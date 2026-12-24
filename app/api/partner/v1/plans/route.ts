@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import { EXTERNAL_REF_RE, PARTNER_API_ERRORS, partnerStatus, type PartnerApiError } from "@/contracts/partner-api";
+import { publicOrigin } from "@/lib/http/origin";
 import { papiFail, papiJson, partnerOf } from "@/lib/partner-api/http";
 import type { ApiPartner } from "@/lib/partner-api/keys";
 import { acceptPartnerUpload, partnerJob, type Accept } from "@/lib/partner-api/repo";
@@ -15,7 +16,7 @@ export const dynamic = "force-dynamic";
 // Приём планировки от партнёра (план `.memory_bank/plans/partner-api-01.md` v4 § «Ручки v1» п. 1): multipart `file` (JPEG/PNG/WebP/PDF ≤ 15 МБ,
 // тип по содержимому — `lib/trial/upload.ts`), `externalRef` (номер партнёра, без ПДн), необязательно `listing` (текст объявления).
 // Режим очереди (`online`/`queue`) — из карточки партнёра, не из запроса (TG 4813). Повтор того же номера с тем же файлом — тот же заказ (200),
-// даже при полной очереди и кончившемся лимите; другой файл с тем же номером — 422. Лимит кончился — 402 «лимит истёк», задания нет.
+// даже при полной очереди и кончившемся лимите; другой файл с тем же номером — 422. Лимит кончился — 402 «лимит истёк» (+ `buyerUrl`), задания нет.
 // Дальше — конвейер /try как есть; «не план» (решает Gemini на первом шаге) и наш сбой генерацию не списывают (TG 4851).
 // Не больше двух загрузок партнёра разом (`lib/partner-api/uploads.ts`): третья — 429 `too_many_uploads`, файл не читаем.
 // EXIF и метаданные PDF срезаем до записи в базу (`lib/partner-api/strip.ts`, § «Защита»: ПДн не берём); не разобрать устройство —
@@ -66,7 +67,8 @@ async function accept(req: Request, partner: ApiPartner): Promise<Response> {
       return papiJson({ id: a.id, externalRef: ref, status: partnerStatus(j?.status ?? "queued"), remaining: null }, 200);
     }
     case "ref_conflict": return papiFail(422, "ref_conflict");
-    case "limit_exhausted": return papiFail(402, "limit_exhausted");
+    // `buyerUrl` — страница для покупателя («сейчас не получится», /try/later, кадр 4в ЛК): партнёр может отправить покупателя на неё; без слов про пакет и лимит. Поле необязательное.
+    case "limit_exhausted": return papiJson({ error: "limit_exhausted", message: PARTNER_API_ERRORS.limit_exhausted, buyerUrl: `${publicOrigin(req)}/try/later` }, 402);
     case "stopped": return papiFail(401, "unauthorized");
     case "busy": return papiFail(503, "busy", { "Retry-After": "120" });
   }
