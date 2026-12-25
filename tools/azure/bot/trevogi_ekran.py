@@ -254,6 +254,19 @@ def napominanie_klyucha(srok: datetime, seichas: datetime) -> tuple[str, dict]:
             'Без ключа сторож перестанет видеть Azure и выключать лишнее.\nВставьте данные Azure — я сделаю сторожу новый ключ.'), {'inline_keyboard': [KNOPKI_KLYUCH]}
 
 
+KURS_STARYJ_DNEJ = 40   # курс фунта старше — напоминаем (Z113 ❓58/❓60: обновлять раз в месяц)
+
+
+def napominanie_kursa(kurs: float, data, seichas: datetime) -> tuple[str, dict]:
+    """⏰ курс фунта в файле порогов записан давно: суммы в фунтах считаются по нему. Обновляет директор (бот курс не меняет)."""
+    dni = (seichas.date() - data).days
+    k = f'{kurs:g}'.replace('.', ',')
+    return (f'⏰ <b>Курсу фунта {dni_slovom(dni)} — записан {data.strftime("%d.%m.%Y")}</b>\n'
+            f'В файле порогов стоит {k} долл. за фунт. Суммы счёта Azure в фунтах пересчитываются по нему и могут врать, '
+            'а потолки сервисов считаются по этим суммам.\nСкажите директору: пусть возьмёт курс из портала Azure и запишет в файл порогов '
+            '<code>kurs_gbp</code> и <code>kurs_data</code>.'), {'inline_keyboard': [[{'text': KN_MENYU, 'callback_data': 'menu'}]]}
+
+
 def kak_vernut() -> tuple[str, dict]:
     tekst = ('↩️ <b>Как вернуть запуск</b>\n'
              '1. portal.azure.com → Resource groups → RemLab\n'

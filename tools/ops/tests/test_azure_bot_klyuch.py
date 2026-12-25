@@ -4972,3 +4972,46 @@ def test_kurs_data_tolko_vmeste_s_kursom_i_dolzhna_byt_datoj():
         assert PG.kurs_data({'kurs_data': plokho}) is None
     assert PG.proverit(dict(PG.PO_UMOLCHANIYU, kurs_data='2026-12-25'))                                  # дата без курса — ошибка
     assert PG.otpechatok(ok) != PG.otpechatok(dict(ok, kurs_data='2026-11-25'))                            # правка даты видна в отпечатке
+
+
+# ── ⏰ курс фунта старше 40 дней (директор 25.12, ❓60) ──────────────────────────────────────────────────────────────────────────────────
+def test_napominanie_kursa_starshe_40_dnej_raz_v_sutki_i_molchit_bez_dannyh(tmp_path):
+    mir = Mir()
+    pf = tmp_path / 'porogi.json'
+    b, _ = bot(tmp_path, mir, porogi_file=str(pf))
+    seichas = b.sejchas().date()
+
+    def zapisat(**kw):
+        pf.write_text(json.dumps(dict(PG.PO_UMOLCHANIYU, **kw)))
+
+    chislo = len(otvety(mir))
+    st = {}
+    b.napominanie_kursa(st)                                                                             # файла порогов нет — тишина
+    zapisat()
+    b.napominanie_kursa(st)                                                                             # курса нет — тишина
+    zapisat(kurs_gbp=1.27)
+    b.napominanie_kursa(st)                                                                             # курс без даты (прежний файл) — тишина
+    zapisat(kurs_gbp=1.27, kurs_data=(seichas - timedelta(days=40)).isoformat())
+    b.napominanie_kursa(st)                                                                             # ровно 40 дней — ещё не старше
+    assert len(otvety(mir)) == chislo and not st
+    zapisat(kurs_gbp=1.27, kurs_data=(seichas - timedelta(days=41)).isoformat())
+    b.napominanie_kursa(st)
+    tekst = otvety(mir)[-1]
+    assert len(otvety(mir)) == chislo + 1 and tekst.startswith('⏰ <b>Курсу фунта 41 день — записан ') and '1,27 долл. за фунт' in tekst and knopki_dannye(mir) == ['menu']
+    assert 'kurs_gbp' in tekst and 'kurs_data' in tekst and st == {'napomnil_kurs': seichas.strftime('%Y-%m-%d')}
+    b.napominanie_kursa(st)                                                                             # в тот же день — не повторяем
+    assert len(otvety(mir)) == chislo + 1
+    b.napominanie_kursa({'napomnil_kurs': '2000-01-01'})                                                  # на другой день — снова
+    assert len(otvety(mir)) == chislo + 2
+    zapisat(kurs_gbp=1.27, kurs_data=(seichas + timedelta(days=3)).isoformat())                           # дата из будущего — не «старый»
+    b.napominanie_kursa({})
+    assert len(otvety(mir)) == chislo + 2
+
+
+def test_opros_zovet_napominanie_kursa_i_ono_ne_lomaet_priem_klyucha(tmp_path):
+    mir = Mir()
+    b, _ = bot(tmp_path, mir)
+    zvali = []
+    b.napominanie_kursa = lambda state: (zvali.append(state), 1 / 0)[1]                                   # даже упавшее — приём не рушится
+    b.opros({'offset': 0})
+    assert len(zvali) == 1

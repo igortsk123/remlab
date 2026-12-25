@@ -2839,6 +2839,16 @@ class Bot:
             self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
             state['napomnil'] = segodnya
 
+    def napominanie_kursa(self, state: dict) -> None:
+        """Раз в сутки: курс фунта в файле порогов записан больше 40 дней назад (`kurs_data`) → одно сообщение. Нет курса, даты или файла — молчим."""
+        p, _ = self._tekushchie_porogi()
+        kurs, data, seichas = P.kurs_gbp(p), P.kurs_data(p), self.sejchas()
+        segodnya = seichas.strftime('%Y-%m-%d')
+        if kurs and data and (seichas.date() - data).days > TE.KURS_STARYJ_DNEJ and state.get('napomnil_kurs') != segodnya:
+            tekst, markup = TE.napominanie_kursa(kurs, data, seichas)
+            self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
+            state['napomnil_kurs'] = segodnya
+
     def opros(self, state: dict, sohranit=None) -> None:
         st, d = self.tg('getUpdates', offset=state.get('offset', 0), timeout=50, allowed_updates=['message', 'edited_message', 'callback_query'])
         if st != 200 or not d.get('ok'):
@@ -2906,6 +2916,8 @@ class Bot:
         if state.get('v_rabote') and not d.get('result'):  # повтор незакрытого и в тихие минуты
             self.vosstanovit(state, sohranit)
         self.napominanie(state)
+        with contextlib.suppress(Exception):  # напоминание про курс не должно мешать приёму ключа
+            self.napominanie_kursa(state)
 
     def _dolg(self, mid, dobavit: bool, strogo: bool = False) -> None:
         """Список `dolg_udalit` в состоянии: сообщения с секретом, удаление которых Telegram ещё не подтвердил. Номера, не тексты."""
