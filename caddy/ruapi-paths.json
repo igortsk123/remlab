@@ -243,6 +243,14 @@
   "app/api/lk/limit/request": {
    "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
+  "app/api/lk/podpiska": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки",
+   "PATCH": "closed: кабинет партнёра (cookie входа): не для рамки",
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/podpiska/invoice/[id]": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
   "app/api/lk/login": {
    "POST": "closed: вход в кабинет партнёра (по телефону): не для рамки"
   },

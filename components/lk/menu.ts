@@ -2,7 +2,7 @@
 // Пункты ЛК партнёра появятся вместе со своими страницами; владелец видит их в одном меню с «Админ» (владелец TG 5027).
 
 import type { ComponentType, SVGProps } from "react";
-import { BookOpen01, ClockRewind, Eye, File05, Key01, List, Speedometer02, Table, Users01, Building07, UserPlus01 } from "@untitledui/icons";
+import { BookOpen01, Building07, ClockRewind, Eye, File05, Key01, List, Repeat01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
 
 export type MenuIcon = ComponentType<SVGProps<SVGSVGElement>>;
 export type MenuItem = { href: string; label: string; icon: MenuIcon; /** Только администратору компании (бухгалтеру пункта нет). */ adminOnly?: boolean };
@@ -15,6 +15,7 @@ export const LK_ITEMS: MenuItem[] = [
   { href: "/lk/limit", label: "Лимит", icon: Speedometer02 },
   { href: "/lk/istoriya", label: "История", icon: ClockRewind },
   { href: "/lk/otchet", label: "Отчёт", icon: Table },
+  { href: "/lk/podpiska", label: "Подписка", icon: Repeat01 },
   { href: "/lk/dokumentaciya", label: "Документация API", icon: BookOpen01 },
 ];
 

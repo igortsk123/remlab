@@ -265,6 +265,10 @@ export type SubView = {
   invoices: { id: number; no: string; date: string; qty: number; sumKop: number; advanceKop: number; status: "open" | "paid"; creditedQty: number }[];
   code: string;
   advanceKop: number;
+  /** Данные покупателя для счёта (если ещё не введены — форма спросит) и почта партнёра для подсказки, уведомления об остатке. */
+  buyer: { name: string; inn: string; kpp: string };
+  defaultEmail: string;
+  lowMail: boolean;
 };
 
 /** Экран «Подписка» своего партнёра: подписка с ближайшим счётом и запланированными изменениями, счета, код партнёра, аванс. */
@@ -274,11 +278,15 @@ export async function subscriptionView(partnerId: string, now = new Date()): Pro
   const invoices = await rows<{ id: string; invoice_no: string; d: string; qty: number; sum_kop: string; advance_kop: string; status: "open" | "paid"; credited_qty: number }>(sql`
     select id, invoice_no, to_char(invoice_date, 'YYYY-MM-DD') as d, qty, sum_kop::text, advance_kop::text, status, credited_qty from partner_sub_invoices where partner_id = ${partnerId} order by id desc limit 60`);
   const [a] = await rows<{ n: string }>(sql`select coalesce(sum(amount_kop), 0)::text as n from partner_advance where partner_id = ${partnerId}`);
+  const [pt] = await rows<{ legal_name: string | null; inn: string | null; kpp: string | null; email: string | null; low_mail: boolean }>(sql`select legal_name, inn, kpp, email, low_mail from partners where id = ${partnerId}`);
   const base: SubView = {
     subscription: null,
     invoices: invoices.map((x) => ({ id: Number(x.id), no: x.invoice_no, date: x.d, qty: x.qty, sumKop: Number(x.sum_kop), advanceKop: Number(x.advance_kop), status: x.status, creditedQty: x.credited_qty })),
     code: rlCode(partnerId),
     advanceKop: Math.max(0, Number(a!.n)),
+    buyer: { name: pt?.legal_name ?? "", inn: pt?.inn ?? "", kpp: pt?.kpp ?? "" },
+    defaultEmail: pt?.email ?? "",
+    lowMail: pt?.low_mail ?? true,
   };
   if (!s) return base;
   const changes = await rows<Change>(sql`select ${CH_COLS} from partner_subscription_changes where subscription_id = ${s.id} order by from_month, id`);
@@ -299,4 +307,15 @@ export async function subInvoicePdf(partnerId: string, id: number): Promise<{ no
   if (!Number.isSafeInteger(id) || id < 1) return null;
   const [r] = await rows<{ invoice_no: string; invoice_pdf: Buffer }>(sql`select invoice_no, invoice_pdf from partner_sub_invoices where id = ${id} and partner_id = ${partnerId} and invoice_pdf is not null`);
   return r ? { no: r.invoice_no, pdf: Buffer.from(r.invoice_pdf) } : null;
+}
+
+/** Id действующей подписки партнёра (для правки и отмены из кабинета) или null. */
+export async function activeSubscriptionId(partnerId: string): Promise<number | null> {
+  const [r] = await rows<{ id: string }>(sql`select id from partner_subscriptions where partner_id = ${partnerId} and status = 'active' limit 1`);
+  return r ? Number(r.id) : null;
+}
+
+/** «Присылать справочные уведомления об остатке» — переключатель партнёра в кабинете (Приложение № 2, п. 9: Заказчик вправе отключить). */
+export async function setNotifications(partnerId: string, on: boolean): Promise<void> {
+  await db().execute(sql`update partners set low_mail = ${on} where id = ${partnerId}`);
 }
