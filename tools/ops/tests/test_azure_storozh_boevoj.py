@@ -125,7 +125,7 @@ class FakeAzure:
         i = p.split('?')[0]
         if i in self.vms:
             v = self.vms[i]
-            st = [dict(code='PowerState/running', **({} if self.bez_vremeni else dict(time=(T0 - timedelta(minutes=v['minut'])).isoformat())))] if v['run'] else [dict(code='PowerState/deallocated')]
+            st = [dict(code='PowerState/running', **({} if self.bez_vremeni else dict(time=(T0 - timedelta(minutes=v['minut'])).isoformat())))] if v['run'] else [dict(code=v.get('kod') or 'PowerState/deallocated')]
             return 200, dict(properties=dict(hardwareProfile=dict(vmSize=v['sku']), priority='Spot' if v['spot'] else 'Regular', instanceView=dict(statuses=st)))
         if i in self.vmss:
             return 200, dict(sku=dict(capacity=self.vmss[i]['capacity']))

@@ -274,6 +274,8 @@ def _snimok(az, sub, grupa, now, videl):
             r.update(sku=p.get('hardwareProfile', {}).get('vmSize'), spot=p.get('priority') == 'Spot')
             zap = [s for s in st if s.get('code') == 'PowerState/running']
             r['rabotaet'] = bool(zap)
+            # «остановлена», но не освобождена (PowerState/stopped): вычислительные часы Azure продолжает брать как у работающей; платить перестаёт только освобождённая (deallocated) — круг 1 Astra, п. 5
+            r['platit'] = bool(zap) or any(s.get('code') == 'PowerState/stopped' for s in st)
             if zap:
                 novoe[id_] = zap[0].get('time') or videl.get(id_) or now_s
                 r['nachalo'] = novoe[id_]

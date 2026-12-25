@@ -216,7 +216,7 @@ def nakopit(c, now, snimok, ceny):
         return 0.0
     vsego = 0.0
     for r in snimok.get('resursy', []):
-        if r['tip'] in ('vm', 'ca_job') and r.get('rabotaet'):
+        if r['tip'] in ('vm', 'ca_job') and (r.get('rabotaet') or r.get('platit')):      # platit: остановлена, но не освобождена — счёт идёт как у работающей
             p = tsena_dlya_scheta(r, ceny)[0]               # нет цены — самая дорогая цена класса (запас, чтобы не пропустить)
             a = max(t0, utc(r['nachalo'])) if r.get('nachalo') else t0
             while a < now:                                  # пропуск тиков — по часовым кускам, не одной строкой «за последний час»
