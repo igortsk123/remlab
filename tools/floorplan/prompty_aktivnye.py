@@ -38,7 +38,7 @@ def ne_najden(chto: str, katalog=None) -> PromptyNeNajdeny:
     """Ошибка с объяснением, куда смотрели и что сделать (воркер печатает её причиной остановки задания)."""
     kat = _katalog(katalog)
     return PromptyNeNajdeny(
-        'нет промптов /try (%s): искали в %s. Они лежат в закрытой папке проекта, не в публичном репо: задайте REMLAB_PRIVATE_DIR=<папка remlab-private> '
+        'нет промптов /try (%s): искали в %s — ни в закрытой папке, ни в репо. Если промпты держат в закрытой папке: задайте REMLAB_PRIVATE_DIR=<папка> '
         'или положите её как <репо>/private/ (описание — tools/floorplan/PRIVATE-PROMPTY.md). Пустой промпт не подставляем — задание остановлено.' % (chto, kat))
 
 

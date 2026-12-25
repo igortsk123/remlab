@@ -43,7 +43,7 @@ def test_net_prompta_v_snimke_ponyatnaya_oshibka(tmp_path):
     import pytest
     runner = tmp_path / 'snap' / 'run_sb100.agent.py'
     runner.parent.mkdir()
-    with pytest.raises(FileNotFoundError, match='закрытой папки промптов'):
+    with pytest.raises(FileNotFoundError, match='снимок собран без промптов'):
         _prochitat()(None, str(runner))
 
 

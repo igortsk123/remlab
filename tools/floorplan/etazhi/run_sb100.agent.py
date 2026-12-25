@@ -253,7 +253,7 @@ def prochitat_prompt(put, runner_file):
         with open(put, 'rb') as f:
             raw = f.read()
     except FileNotFoundError:                                # Z118: промпты живут в закрытой папке; снимок собран без неё — понятная остановка, не голый traceback
-        raise FileNotFoundError('нет промпта чтения Opus (%s): снимок собран без закрытой папки промптов — пересоберите его с --private-repo и --private-sha '
+        raise FileNotFoundError('нет промпта чтения Opus (%s): снимок собран без промптов (ни из репо, ни из закрытой папки) — пересоберите снимок '
                                 '(описание — tools/floorplan/PRIVATE-PROMPTY.md); пустой промпт не подставляем' % put)
     if not raw.strip():
         raise ValueError('промпт чтения Opus пуст (%s): снимок собран без закрытой папки промптов или файл испорчен — пустой промпт не подставляем' % put)
