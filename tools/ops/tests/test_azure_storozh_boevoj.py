@@ -473,6 +473,8 @@ def test_job_останавливается_кнопкой_stop(s):
     j = f'{OBL}/providers/Microsoft.App/jobs/job1'
     s.fa.jobs[j] = dict(run=True)
     s.tik('boevoj')
+    assert s.fa.zapisi() == [] and s.fa.jobs[j]['run'] is True                       # «нет цены» — не повод гасить (владелец 25.12, TG 5577)
+    s.tik('boevoj', T0 + timedelta(hours=2))                                          # а живёт дольше предела задачи сборки (1,5 ч) — повод
     assert s.fa.zapisi() == [('POST', AZ.ARM + j + '/stop?api-version=2024-03-01')] and s.fa.jobs[j]['run'] is False
 
 
@@ -488,11 +490,15 @@ def test_outbox_азure_не_читается_не_чаще_раза_в_30_ми�
     s.fa.kod = {'/resources?': 500}
     for k in range(4):
         s.tik('chitat', T0 + timedelta(minutes=k))
-    assert len([t for t in s.outbox() if 'Azure не читается' in t]) == 1
+    assert [t for t in s.outbox() if 'Azure не читается' in t] == []                  # сервер Azure ответил 500 всего 3 минуты — владельцу не пишем (TG 5575)
     s.tik('chitat', T0 + timedelta(minutes=31))
+    assert len([t for t in s.outbox() if 'Azure не читается' in t]) == 1              # не читается ≥ 15 минут — пишем
+    s.tik('chitat', T0 + timedelta(minutes=50))
+    assert len([t for t in s.outbox() if 'Azure не читается' in t]) == 1              # и не чаще раза в 30 минут
+    s.tik('chitat', T0 + timedelta(minutes=62))
     assert len([t for t in s.outbox() if 'Azure не читается' in t]) == 2
     s.out.rename(s.t / 'old')
-    s.tik('proba', T0 + timedelta(minutes=40), http=lambda *a, **k: pytest.fail('сеть'))
+    s.tik('proba', T0 + timedelta(minutes=70), http=lambda *a, **k: pytest.fail('сеть'))
     assert not s.out.exists()
 
 
@@ -812,8 +818,14 @@ def test_snova_chitaetsya_odin_raz_i_tolko_posle_sboya(s):
     s.fa.kod = {}
     p = s.tik('chitat', T0 + timedelta(minutes=7))
     assert p['azure_ok'] is True and 'prichina' not in p
-    assert [t.split('] ')[-1] for t in s.outbox() if 'снова читается' in t] == ['Azure снова читается (не читался 7 мин)']
-    s.tik('chitat', T0 + timedelta(minutes=8))
+    assert [t for t in s.outbox() if 'снова читается' in t] == []                     # 7 минут — короткий сбой: ни «не читается», ни «снова» в чат не идут
+    assert any('не читался 7 мин' in z for z in s.zhurnal())                          # но в журнале сторожа он есть
+    s.fa.kod = {'/resources?': 500}
+    s.tik('chitat', T0 + timedelta(minutes=10))
+    s.fa.kod = {}
+    s.tik('chitat', T0 + timedelta(minutes=40))
+    assert [t.split('] ')[-1] for t in s.outbox() if 'снова читается' in t] == ['Azure снова читается (не читался 30 мин)']   # долгий простой — говорим
+    s.tik('chitat', T0 + timedelta(minutes=41))
     assert len([t for t in s.outbox() if 'снова читается' in t]) == 1                 # второй раз не говорим
 
 
@@ -1200,7 +1212,8 @@ def test_servis_v_chtenii_tolko_govorit_chto_sdelal_by(s):
     sv_stend(s, 8)
     s.tik('chitat')
     assert s.fa.zapisi() == []
-    assert any(x.startswith('[чтение: сделал бы] удалить: ') and 'потолок сервиса «Service Bus»: месяц 20.00 долл. ≥ 20' in x for x in s.outbox())
+    assert any(x.startswith('[чтение: сделал бы] удалить: ') and 'потолок сервиса «Service Bus»: месяц 20.00 долл. ≥ 20' in x for x in s.zhurnal())
+    assert s.outbox() == []                                                           # в чтении ничего не сделано — владельцу в чат не пишем (TG 5575/5580)
 
 
 def test_servis_bez_metki_remlab_servis_ne_trogaem_dazhe_nad_potolkom(s):

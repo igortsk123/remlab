@@ -277,7 +277,7 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
         if r.get('teg_job') and zakazy is not None and r['teg_job'] not in teg:
             dob(r, 'нет в заказах контроллера', 'освободить')
         if stoimost_chasa(r, ceny) is None and not vremennyj_sboj_cen(r, ceny, now):
-            dob(r, f"нет цены {r.get('sku') or r['tip']}", 'освободить')
+            dob(r, f"нет цены {r.get('sku') or r['tip']}", 'в журнал', 0)     # владелец 25.12 (TG 5577): «нет цены» — не повод ни гасить, ни писать в чат; только строка в журнал
     for r in vm:
         if r.get('sku') not in RAZMERY:
             dob(r, f"размер {r.get('sku')} не из списка", 'освободить')
@@ -380,18 +380,23 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
             sost_zapisat(c, 'azure_ok_ts', now.isoformat())
             nakopit(c, now, snimok, ceny)
         vozvrat = None                                       # Azure снова читается: сказать владельцу, сколько не читался (в пробе не считаем — там Azure не читают вовсе)
+        ne_min = None                                        # сколько минут подряд Azure не читается (для решения «писать ли в чат»: короткие сбои сети — только в журнал)
         if rezhim != 'proba':
             ne_ok = sost(c, 'azure_ne_ok_s')
             if azure_ok and ne_ok:
                 vozvrat = max(0, int((now - utc(ne_ok)).total_seconds() // 60))
+                ne_min = vozvrat
                 sost_zapisat(c, 'azure_ne_ok_s', None)
             elif not azure_ok and not ne_ok:
                 sost_zapisat(c, 'azure_ne_ok_s', now.isoformat())
+                ne_min = 0
+            elif not azure_ok:
+                ne_min = max(0, int((now - utc(ne_ok)).total_seconds() // 60))
         sroki = None
         r = c.execute("SELECT znachenie FROM vvod WHERE vid='sroki' ORDER BY ts DESC, rowid DESC LIMIT 1").fetchone()
         if r:
             sroki = json.loads(r[0])
-        novye, stroki = [], []
+        novye, stroki, tihie = [], [], []                    # tihie — только в журнал (alerts.log), владельцу в чат не уходят
         rol_snyata = sost(c, 'rol_snyata')
         predel = denezhnyj_predel(c, now, snimok, porogi, sroki)
         if predel and not rol_snyata:
@@ -401,6 +406,13 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
         if azure_ok:
             uchteno = set()                                  # одно действие над ресурсом за проход = одно срабатывание, причины — все
             for kl, res, pr, de, sc in lestnica(c, now, snimok, ceny, porogi, zakazy):
+                if de == 'в журнал':                         # не срабатывание: ни счётчика, ни действия, ни чата; в журнал — раз в 6 часов на ресурс
+                    vidno = sost(c, 'v_zhurnal', {})
+                    if not vidno.get(res) or (now - utc(vidno[res])).total_seconds() >= 6 * 3600:
+                        vidno[res] = now.isoformat()
+                        sost_zapisat(c, 'v_zhurnal', vidno)
+                        tihie.append(f'{pr}: {res.rsplit("/", 1)[-1]} — расход считается по счёту Azure; ничего не выключено')
+                    continue
                 sc = 0 if res in uchteno else sc
                 # Запись «сделал бы» (чтение) и запись «сделал» (боевой) — разные: иначе срабатывание, увиденное в режиме чтения,
                 # молча гасит то же срабатывание в боевом (проверка 24.12: чтение → боевой не снимал). Боевой заменяет запись чтения, счёт не удваивается.
@@ -455,11 +467,11 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
         stroki.append(f'Azure снова читается (не читался {vozvrat} мин)')
     if schetchik == 2 and novye:
         stroki.append('счётчик 2 из 3 — осталась одна попытка')
-    zhurnal_dopisat(zhurnal_put, now, rezhim, stroki)
+    zhurnal_dopisat(zhurnal_put, now, rezhim, stroki + tihie)
     with open(puls_put + '.tmp', 'w', encoding='utf-8') as f:
         json.dump(puls, f, ensure_ascii=False)
     os.replace(puls_put + '.tmp', puls_put)
-    return dict(puls, novye=novye, stroki=stroki, rol=rol_snyata)
+    return dict(puls, novye=novye, stroki=stroki, rol=rol_snyata, ne_chitaetsya_min=ne_min, tihie=tihie)
 
 
 def zhurnal_dopisat(zhurnal_put, now, rezhim, stroki, prefiks=True):
@@ -469,6 +481,32 @@ def zhurnal_dopisat(zhurnal_put, now, rezhim, stroki, prefiks=True):
             for s in stroki:
                 f.write(json.dumps(dict(ts=now.isoformat(), rezhim=rezhim, stroka=(PREFIKS.get(rezhim, '') if prefiks else '') + s),
                                    ensure_ascii=False) + '\n')
+
+
+SBOJ_VREMENNYJ = ('нет связи', 'временно не отвечает')   # слова prichina_ru для сбоев, которые проходят сами
+
+TIHIE_V_CHAT = ('❗ потолок GPT по токенам сейчас не работает', '❗ потолки сервисов по счёту Azure сейчас не работают')   # поломка настройки — чинит директор, владельцу не нужна
+
+
+def dlya_chata(stroki, ne_chitaetsya_min, rezhim='boevoj'):
+    """Что из строк тика уходит владельцу в чат — только критичное (владелец 25.12, TG 5575/5580): сторож что-то СДЕЛАЛ или не смог (выключил, удалил, снял право,
+    потолок превышен и сервис закрыт, не гаснет, не удалось), либо Azure не читается ДОЛГО (≥ AZURE_NE_CHITAETSYA_MIN минут) и снова читается после такого простоя.
+    В режиме чтения «сделал бы» ничего не сделано — в чат не идёт. Остальное (короткий сбой сети, «снова читается» после него, предупреждение «счётчик 2 из 3»,
+    поломка настройки потолков) остаётся в журнале alerts.log — туда пишет tik до этого фильтра."""
+    out = []
+    for s in stroki:
+        if s.startswith(TIHIE_V_CHAT) or s.startswith('счётчик 2 из 3'):
+            continue
+        if rezhim != 'boevoj' and not s.startswith('Azure '):
+            continue
+        if (s.startswith('Azure не читается') and (ne_chitaetsya_min is None or ne_chitaetsya_min < AZURE_NE_CHITAETSYA_MIN)
+                and any(m in s for m in SBOJ_VREMENNYJ)):
+            continue                                         # короткий сбой сети или сервера Azure — в журнал; отозванный ключ и снятые права — сразу
+        m = re.fullmatch(r'Azure снова читается \(не читался ([0-9]+) мин\)', s)
+        if m and int(m.group(1)) < AZURE_NE_CHITAETSYA_MIN:
+            continue
+        out.append(s)
+    return out
 
 
 def outbox_dopisat(papka, now, stroki, maks=200):
@@ -564,7 +602,7 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
                     sost_zapisat(c, 'servisy_snyato', (sost(c, 'servisy_snyato', []) + snyato)[-200:])
                 deistviya = deistviya + st_s
             zhurnal_dopisat(x.zhurnal, now, rezhim, deistviya)
-    vse = list(r['stroki']) + deistviya                 # владельцу — всё, но «Azure не читается» не чаще раза в 30 минут (иначе бот засыпает чат)
+    vse = dlya_chata(list(r['stroki']) + deistviya, r.get('ne_chitaetsya_min'), rezhim)   # владельцу — только проблема (владелец 25.12, TG 5575): остальное — в журнал
     if any(s.startswith('Azure не читается') for s in vse):
         posl = sost(c, 'outbox_azure_ts')
         if posl and (now - utc(posl)).total_seconds() < 1800:

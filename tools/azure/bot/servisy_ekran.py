@@ -556,7 +556,7 @@ def kartochka_gpt(m: dict, ch: dict, sost: dict) -> tuple[str, dict]:
     else:
         telo.append('❗ Счётчик GPT не читается — суточный лимит не проверяю. Чинит директор.')
     if g.get('bez_ceny'):
-        telo.append('⚠️ Для ' + e(', '.join(g['bez_ceny'])) + ' нет цены — считаю по самой дорогой модели')
+        telo.append('⚠️ Для ' + e(', '.join(g['bez_ceny'])) + ' нет цены в прайсе — в сумме верхняя оценка')
     return skleit_kartochku(verh, telo, m, ch), knopki_kartochki(3, False, True)
 
 

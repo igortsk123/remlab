@@ -1,0 +1,58 @@
+"""Z113 (владелец 25.12, TG 5575/5577/5580): бот пишет владельцу только о критичном; «нет цены» — не повод гасить и не повод писать; бот ничего не считает.
+Использует стенд test_azure_storozh_boevoj (поддельный Azure), здесь только новые правила тишины."""
+import os
+import sys
+from datetime import timedelta
+
+sys.path.insert(0, os.path.dirname(__file__))
+from test_azure_storozh_boevoj import G, T0, s, vmid  # noqa: E402,F401  (фикстура s — из стенда)
+
+
+def test_net_ceny_ne_gasit_ne_pishet_vladeltsu_a_v_zhurnal_raz_v_6_chasov(s):
+    s.ceny.write_text('{}')
+    s.fa.vm('vm1', minut=5, cpu=90.0)
+    s.fa.kod['prices.azure.com'] = 500
+    for k in (0, 16, 30, 60):                                   # сайт цен лёг и лежит дольше 15 минут — раньше это гасило машину и слало в чат
+        s.tik('boevoj', now=T0 + timedelta(minutes=k))
+    assert s.fa.zapisi() == [] and s.fa.vms[vmid('vm1')]['run'] is True, [x.split(' — ', 1)[-1] for x in s.zhurnal()]     # ничего не выключено
+    assert s.outbox() == []                                                              # владельцу в чат — ни слова
+    z = [x for x in s.zhurnal() if 'нет цены' in x]
+    assert len(z) == 1 and 'расход считается по счёту Azure' in z[0]                     # в журнал — один раз, а не каждую минуту
+    assert 'считаю дорого' not in s.vse_teksty()                                         # бот не рассуждает и не догадывается
+    s.tik('boevoj', now=T0 + timedelta(hours=7))
+    assert len([x for x in s.zhurnal() if 'нет цены' in x]) == 2                         # через 6 часов — ещё раз
+
+
+def test_net_ceny_ne_rastit_schetchik_srabatyvanij(s):
+    """Раньше три «нет цены» подряд снимали право у контроллера (ночь 25.12, 03:51). Теперь счётчик не растёт."""
+    s.ceny.write_text('{}')
+    s.fa.vm('vm1', minut=5, cpu=90.0)
+    s.fa.kod['prices.azure.com'] = 500
+    for k in range(5):
+        p = s.tik('boevoj', now=T0 + timedelta(minutes=30 * k))
+    assert not p.get('rol') and s.fa.zapisi() == []
+
+
+def test_chtenie_sdelal_by_ne_idet_v_chat_a_v_zhurnale_est(s):
+    s.fa.vm('vm1', minut=60 * 7, cpu=90.0)                                                          # машина живёт дольше 6 часов — в режиме чтения это «сделал бы»
+    s.tik('chitat', now=T0)
+    assert s.outbox() == []
+    assert any(x.startswith('[чтение: сделал бы] освободить') for x in s.zhurnal())
+
+
+def test_boevoj_sdelal_idet_v_chat(s):
+    s.fa.vm('vm1', minut=60 * 7, cpu=90.0)
+    s.tik('boevoj', now=T0)
+    assert any('освободить' in t and 'живёт дольше' in t for t in s.outbox())
+
+
+def test_dlya_chata_otdelno():
+    ok = ['остановлено: vm1', 'удалить: x — потолок', 'снять Contributor у remlab-controller СРАЗУ (предел)', '❗ не удалось: vm1']
+    assert G.dlya_chata(ok, None, 'boevoj') == ok
+    shum = ['❗ потолки сервисов по счёту Azure сейчас не работают: курса нет', '❗ потолок GPT по токенам сейчас не работает: нет цены',
+            'счётчик 2 из 3 — осталась одна попытка', 'Azure не читается: нет связи с Azure (сеть)', 'Azure снова читается (не читался 7 мин)']
+    assert G.dlya_chata(shum, 3, 'boevoj') == []
+    assert G.dlya_chata(['Azure не читается: нет связи с Azure (сеть)'], 20, 'boevoj') == ['Azure не читается: нет связи с Azure (сеть)']
+    assert G.dlya_chata(['Azure снова читается (не читался 20 мин)'], None, 'boevoj') == ['Azure снова читается (не читался 20 мин)']
+    assert G.dlya_chata(['Azure не читается: у ключа сторожа сняли права (чтение 403)'], 0, 'boevoj')    # отозванный ключ — сразу
+    assert G.dlya_chata(['освободить: vm1 — живёт дольше 6 ч (+1)'], None, 'chitat') == []                # чтение — «сделал бы»
