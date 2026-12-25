@@ -279,3 +279,89 @@ def test_nazvanie_iz_kartochki_mcp_i_zapasnoe(tmp_path):
     _kartochki(tmp_path, 77, {})
     D.sobrat(args(tmp_path, iz_skriptov=str(tmp_path / "a-*.sh"), out=str(tmp_path / "o3")), imena=lambda mid: ("", ""))
     assert "Стул — название не найдено, №77" in open(tmp_path / "o3" / "index.html", encoding="utf-8").read()
+
+
+def _varianty_vhod(tmp_path, kolonka8):
+    """Ручная строка: id, glb «-», фото, замечание, название, подпись, размеры, 8–10 (до/после Z99) пустые, 11-й столбец — варианты."""
+    from PIL import Image
+    Image.new("RGBA", (40, 30), (9, 9, 9, 255)).save(tmp_path / "f.png")
+    for n in ("a", "b", "c"):
+        (tmp_path / f"{n}.glb").write_bytes(b"glTF" + n.encode() * 400)
+    v = tmp_path / "v.tsv"
+    v.write_text("\t".join(["9_1", "-", str(tmp_path / "f.png"), "", "Стол Фитч", "", "", "", "", "", kolonka8]) + "\n", encoding="utf-8")
+    return str(v)
+
+
+def test_varianty_odin_tovar_neskolko_modelej_brak_i_vmeste(tmp_path):
+    """Z126: страница пятен собиралась руками и была без «Брак». Теперь — общий шаблон: у товара несколько моделей (было | стало | стало 2) в одной
+    карточке, одна кнопка «Брак» на товар, камеры связаны."""
+    kol8 = f"Было={tmp_path}/a.glb;Стало={tmp_path}/b.glb;Стало 2={tmp_path}/c.glb"
+    D.sobrat(args(tmp_path, vhod=[_varianty_vhod(tmp_path, kol8)]), imena=lambda mid: ("", ""))
+    page = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
+    assert page.count("<model-viewer") == 3 and page.count('data-pair="1"') == 3
+    assert page.count('class="brak"') == 1 and '<button type="button" class="brak" data-item="9_1"' in page   # одна кнопка на товар, не на модель
+    assert 'class="row r4"' in page                                    # фото + три модели в ряд
+    for pod in ("Было", "Стало", "Стало 2"):
+        assert f"{pod} · " in page
+    assert "camera-change" in page and "data-pair" in page and "/api/lab/demo-modeli/marks" in page
+    assert sum(f.endswith(".glb") for f in os.listdir(tmp_path / "out" / "m")) == 3
+    st = json.load(open(tmp_path / "out" / "status.json", encoding="utf-8"))
+    assert (st["total"], st["s_modelyu"], st["otkazy"]) == (1, 1, [])
+
+
+def test_do_posle_chastnyj_sluchaj_variantov(tmp_path):
+    """Z126 ↔ Z99: «до | после» (столбцы 8–10) собирается той же схемой «варианты» — те же две модели в карточке, те же подписи, и теперь они крутятся вместе
+    (data-pair, общий код связи камер). Те же слова, что и через 11-й столбец, дают ту же карточку."""
+    d = tmp_path / "x"
+    d.mkdir()
+    do, posle = d / "do.glb", d / "posle.glb"
+    do.write_bytes(b"glTF-do" * 300)
+    posle.write_bytes(b"glTF-posle" * 300)
+    from PIL import Image
+    Image.new("RGBA", (40, 30), (9, 9, 9, 255)).save(d / "f.png")
+    sp = tmp_path / "v.tsv"
+    sp.write_text("\t".join(["1_1", str(do), str(d / "f.png"), "", "Шкаф", "", "", str(posle), "ΔE 7,1", "ΔE 0,7"]) + "\n", encoding="utf-8")
+    D.sobrat(args(tmp_path, vhod=[str(sp)]), imena=lambda mid: ("", ""))
+    p1 = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
+    assert p1.count('data-pair="1"') == 2 and '<div class="row tri">' in p1
+    assert "<b>До</b> · ΔE 7,1" in p1 and "<b>После</b> · ΔE 0,7" in p1 and 'alt="Шкаф — модель до"' in p1 and 'alt="Шкаф — модель после"' in p1
+    assert p1.count('class="brak"') == 1
+    # общая схема: те же две модели вариантами → тоже две карточных окна подряд и общая связь камер
+    sp2 = tmp_path / "v2.tsv"
+    sp2.write_text("\t".join(["1_1", "-", str(d / "f.png"), "", "Шкаф", "", "", "", "", "", f"До={do};После={posle}"]) + "\n", encoding="utf-8")
+    D.sobrat(args(tmp_path, vhod=[str(sp2)], out=str(tmp_path / "o2")), imena=lambda mid: ("", ""))
+    p2 = open(tmp_path / "o2" / "index.html", encoding="utf-8").read()
+    assert p2.count("<model-viewer") == 2 and '<div class="row tri">' in p2
+
+
+def test_varianty_odna_model_stranica_prezhnyaya(tmp_path):
+    D.sobrat(args(tmp_path, vhod=[_varianty_vhod(tmp_path, f"Одна={tmp_path}/a.glb")]), imena=lambda mid: ("", ""))
+    page = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
+    assert page.count("<model-viewer") == 1 and 'class="row"' in page and "row r" not in page.split("<body")[1]
+
+
+def test_slova_stranicy_ne_pixal3d_kogda_zadany(tmp_path):
+    """Z126: страница k6t-30 (TRELLIS.2 + UltraTex) говорила про Pixal3D. Заданные --podpis/--net-modeli/--shapka/--zagolovok вытесняют слова по умолчанию везде:
+    шапка, подпись и alt модели, заголовок раздела «нет модели»; а без них — прежние слова (страницы Pixal3D не меняются)."""
+    sp = tmp_path / "s.txt"
+    sp.write_text("1:100 1:999", encoding="utf-8")
+    p = str(tmp_path / "papka")
+    os.makedirs(p)
+    pasport(p, "1_100", "proshla")
+    kw = dict(spisok=str(sp), papka=p)
+    D.sobrat(args(tmp_path, **kw, zagolovok="k6t после цвета", shapka="с моделью k6t", podpis="Модель k6t (TRELLIS.2 + UltraTex)",
+                  net_modeli="нет модели k6t"), imena=lambda mid: ("Стул", ""))
+    page = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
+    assert "Pixal" not in page
+    assert "Модель k6t (TRELLIS.2 + UltraTex) · " in page and "— Модель k6t (TRELLIS.2 + UltraTex)\"" in page
+    assert '<h3 class="ndh">нет модели k6t</h3>' in page and "нет модели k6t" in page
+    D.sobrat(args(tmp_path, **kw, out=str(tmp_path / "o2")), imena=lambda mid: ("Стул", ""))
+    page2 = open(tmp_path / "o2" / "index.html", encoding="utf-8").read()
+    assert "Модель Pixal3D, без переноса фото · " in page2 and '<h3 class="ndh">нет модели Pixal3D</h3>' in page2
+
+
+def test_varianty_kriviye_stroki():
+    with pytest.raises(ValueError):
+        D.varianty_iz("без-равно")
+    assert D.varianty_iz("") == [] and D.varianty_iz("-") == []
+    assert D.varianty_iz("А=/x/1.glb; Б = /x/2.glb") == [("А", "/x/1.glb"), ("Б", "/x/2.glb")]

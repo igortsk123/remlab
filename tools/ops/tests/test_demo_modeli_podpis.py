@@ -33,6 +33,6 @@ def test_ruchnaya_stroka_podpis_i_razmer(tmp_path):
     page = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
     assert st["total"] == 2 and st["s_modelyu"] == 2
     assert "Меш Hunyuan, покраски нет" in page and "110×45×51 см" in page and "замечание проверки: пропорции 2,1×" in page
-    assert page.count("Модель Pixal3D, без переноса фото") == 1          # у второй строки подписи нет — прежняя по умолчанию
+    assert page.count("Модель Pixal3D, без переноса фото · ") == 1          # у второй строки подписи нет — прежняя по умолчанию
     assert "— с моделью 2, без модели 0" in page and "с моделью Pixal3D" not in page
     assert "Пуф &lt;Тест&gt;" in page                                      # название экранируется

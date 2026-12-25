@@ -20,7 +20,10 @@
                        • вручную, через табуляцию: id  glb  фото  замечание  [название  [подпись  [размеры  [glb_после  подпись_до  подпись_после]]]]
                          (glb/фото «-», если нет; glb — модель Pixal3D; подпись — под моделью, размеры — в заголовке карточки). С glb_после
                          карточка — три окна «фото | до | после» (сравнение правки, например подгонки цвета, Z99), подписи — под окнами
-                         «до» и «после» (числа мерки).
+                         «до» и «после» (числа мерки). Это частный случай «вариантов» (Z126): 11-й столбец «подпись=путь;подпись=путь» —
+                         любое число моделей одного товара в карточке («фото | было | стало | стало 2»), одна кнопка «Брак», крутятся вместе.
+  СЛОВА СТРАНИЦЫ: по умолчанию про Pixal3D (прежние страницы). Модель другого способа (TRELLIS.2 + UltraTex и т. п.) — ВСЕГДА задавать
+                         --zagolovok, --shapka, --podpis, --net-modeli, иначе страница соврёт про способ (Z126: k6t-30 — TRELLIS + UltraTex).
   --papka ПАПКА      папка конвейера для строк «магазин:id»;
   --spisok ФАЙЛ      список id (через пробел/строки) в --papka — то же, что у драйвера пачки;
   --iz-skriptov МАСКА  скрипты пачки (a-noch-*.sh): берутся пары «--spisok X --papka Y» и файлы «--dop» (карточки MCP: название, тип);
@@ -141,10 +144,28 @@ def bez_braka(t: str) -> str:
     return _BRAK_KODA.sub(lambda m: "" if "прежней" in m.group(0).lower() else "пометка", t or "")
 
 
+def varianty_iz(s: str) -> list[tuple[str, str]]:
+    """11-й столбец ручной строки: «подпись=путь;подпись=путь» — несколько моделей одного товара в одной карточке (было | стало | стало 2 …);
+    они крутятся вместе. Главная схема карточки: «до | после» Z99 (столбцы 8–10) — её частный случай из двух моделей."""
+    out: list[tuple[str, str]] = []
+    for part in (s or "").split(";"):
+        if part.strip() in ("", "-"):
+            continue
+        if "=" not in part:
+            raise ValueError(f"варианты: «подпись=путь;подпись=путь», получено {part!r}")
+        pod, path = part.split("=", 1)
+        out.append((pod.strip(), os.path.expanduser(path.strip())))
+    return out
+
+
 def razobrat_vhod(lines: list[str], papka: str = "") -> list[dict]:
     """Строки списка → записи (см. «ВХОД» в шапке). Папка без паспорта — запись «нет модели Pixal3D + замечание», не молчание.
     Тексты кода (замечание, подписи до/после) — через bez_braka: брак ставит только кнопка человека."""
-    return [{**e, **{k: bez_braka(e[k]) for k in ("zamechanie", "podpis_do", "podpis_posle") if e.get(k)}} for e in _razobrat_vhod(lines, papka)]
+    out = [{**e, **{k: bez_braka(e[k]) for k in ("zamechanie", "podpis_do", "podpis_posle") if e.get(k)}} for e in _razobrat_vhod(lines, papka)]
+    for e in out:
+        if e.get("varianty"):
+            e["varianty"] = [(bez_braka(pod), path) for pod, path in e["varianty"]]
+    return out
 
 
 def _razobrat_vhod(lines: list[str], papka: str = "") -> list[dict]:
@@ -159,8 +180,9 @@ def _razobrat_vhod(lines: list[str], papka: str = "") -> list[dict]:
                 raise ValueError(f"строка вручную: id<TAB>glb<TAB>фото<TAB>замечание[<TAB>название]: {ln!r}")
             # 6-й столбец — подпись под моделью (не Pixal3D: каталожные меши Hunyuan и копии /rt/), 7-й — размеры каталога для заголовка карточки,
             # 8–10-й — сравнение правки «до/после»: glb после, подпись под «до», подпись под «после» (Z99)
-            c += [""] * (10 - len(c))
-            out.append({"id": c[0], "zamechanie": c[3], "glb": None if c[1] in ("", "-") else c[1],
+            c += [""] * (11 - len(c))
+            var = varianty_iz(c[10])
+            out.append({"id": c[0], "zamechanie": c[3], "glb": var[0][1] if var else (None if c[1] in ("", "-") else c[1]), "varianty": var,
                         "foto": None if c[2] in ("", "-") else c[2], "razmer": c[6], "name": c[4], "podpis": c[5],
                         "posle_glb": None if c[7] in ("", "-") else c[7], "podpis_do": c[8], "podpis_posle": c[9]})
             continue
@@ -283,6 +305,17 @@ def foto_kopiya(src: str, mdir: str, mid: str, cpp) -> dict:
     return {"file": f"m/{mid}-{h}.jpg", "size": os.path.getsize(dst)}
 
 
+def okna_modelej(e: dict) -> list[dict]:
+    """Модели карточки: несколько (варианты — главная схема) или пусто (одна модель — прежняя карточка «фото | модель»).
+    «До | после» Z99 (glb_после, подписи до/после) — частный случай: два варианта с жирными «До» и «После» и числами мерки в подписи."""
+    if e.get("varianty"):
+        return [{"glb": path, "zag": "", "podpis": pod, "alt": pod} for pod, path in e["varianty"]]
+    if e.get("posle_glb") and e.get("glb"):
+        return [{"glb": e["glb"], "zag": "До", "podpis": e.get("podpis_do") or "", "alt": "модель до"},
+                {"glb": e["posle_glb"], "zag": "После", "podpis": e.get("podpis_posle") or "", "alt": "модель после"}]
+    return []
+
+
 def sobrat(a, imena=None) -> dict:
     """Записи → копии файлов, названия, index.html, status.json. Отказ по одному товару — в карточку и счёт, не молчание."""
     cpp = _cpp()
@@ -298,7 +331,7 @@ def sobrat(a, imena=None) -> dict:
     items = zapisi(a)
     for e in items:
         e.setdefault("podpis_foto", getattr(a, "podpis_foto", None) or "Фото магазина")
-        if getattr(a, "k6", False) and not e.get("podpis"):      # подпись к6 — карточкам без своей (6-й столбец ручной строки главнее)
+        if getattr(a, "k6", False) and not e.get("podpis") and not getattr(a, "podpis", None):   # подпись к6 — карточкам без своей (6-й столбец и явный --podpis главнее)
             e["podpis"] = PODPIS_K6
     for e in items:
         mid = e["id"]
@@ -315,12 +348,17 @@ def sobrat(a, imena=None) -> dict:
             tip = (e.get("role") or "").strip()
             nomer = mid.split("_")[-1][-6:]
             e["name"] = nm or (f"{tip.capitalize()} — название не найдено, №{nomer}" if tip else f"Название не найдено, №{nomer}")
-        e["model"] = e["fotofile"] = e["posle"] = None
+        e["model"] = e["fotofile"] = None
+        e["models"] = []
         e["otkaz"] = ""
         try:
             if e["glb"]:
                 e["model"] = model_kopiya(e["glb"], mdir, mid, cpp)
-            e["posle"] = model_kopiya(e["posle_glb"], mdir, mid, cpp) if e.get("posle_glb") and e["model"] else None
+            for sp in okna_modelej(e):
+                e["models"].append({**(e["model"] if sp["glb"] == e["glb"] else model_kopiya(sp["glb"], mdir, mid, cpp)),
+                                    **{k: sp[k] for k in ("zag", "podpis", "alt")}})
+            if e["models"]:
+                e["model"] = e["models"][0]
         except Exception as exc:  # noqa: BLE001
             e["otkaz"] = f"модель не собралась: {str(exc)[:120]}"
             print(f"ОТКАЗ модель {mid}: {exc}", file=sys.stderr, flush=True)
@@ -332,7 +370,8 @@ def sobrat(a, imena=None) -> dict:
             print(f"ОТКАЗ фото {mid}: {exc}", file=sys.stderr, flush=True)
     json.dump(cache, open(cpath, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     items.sort(key=lambda e: (e["model"] is None, bool(e["zamechanie"])))   # сперва с моделью (без замечаний выше), потом «нет модели Pixal3D»
-    open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(render(items, a.zagolovok, a.name, getattr(a, "shapka", None) or SHAPKA))
+    open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(render(items, a.zagolovok, a.name, getattr(a, "shapka", None) or SHAPKA,
+                                                                  getattr(a, "podpis", None) or PODPIS, getattr(a, "net_modeli", None) or NET_MODELI))
     s_modelyu = sum(1 for e in items if e["model"])
     stat = {"built": time.strftime("%H:%M:%S", time.gmtime()) + " UTC", "total": len(items), "s_modelyu": s_modelyu,
             "bez_modeli": len(items) - s_modelyu, "s_zamechaniem": sum(1 for e in items if e["zamechanie"]),
@@ -357,7 +396,7 @@ def zam_html(zamechanie: str) -> str:
     return (f'<div class="zam">{x(tekst)}' + (f'<details class="podr"><summary>подробно</summary>{x(podr)}</details>' if podr else '') + '</div>')
 
 
-def karta(e: dict, n: int) -> str:
+def karta(e: dict, n: int, podpis: str = PODPIS, net_modeli: str = NET_MODELI) -> str:
     x = html.escape
     nm = x(e["name"])
     razm = f' <small>{x(e["razmer"])}</small>' if e["razmer"] else ""
@@ -367,33 +406,35 @@ def karta(e: dict, n: int) -> str:
         im = (f'<img src="{e["fotofile"]["file"]}" alt="Фото магазина — {nm}" loading="lazy">' if e["fotofile"] else '<span class="noimg"></span>')
         why = f' ({x(e["otkaz"])})' if e["otkaz"] else ""
         return (f'<div class="nd" id="p{n}" data-item="{x(e["id"])}">{im}<div class="nd-t"><b>{nm}</b>{razm}'
-                f'<div class="nm">{NET_MODELI}{why}</div>{zam}</div>{knopka}</div>')
+                f'<div class="nm">{x(net_modeli)}{why}</div>{zam}</div>{knopka}</div>')
     pf = x(e.get("podpis_foto") or "Фото магазина")
     foto = (f'<figure class="ref"><img src="{e["fotofile"]["file"]}" alt="{pf} — {nm}" loading="lazy"><figcaption>{pf}</figcaption></figure>'
             if e["fotofile"] else '<figure class="ref"><div class="none">Фото магазина не найдено</div></figure>')
-    pod = e.get("podpis") or PODPIS
+    pod = e.get("podpis") or podpis
 
-    def okno(m: dict, alt: str, podpis: str) -> str:
-        return (f'<figure><model-viewer src="{m["file"]}" camera-controls touch-action="pan-y" loading="lazy" reveal="auto" '
+    def okno(m: dict, alt: str, podp: str) -> str:
+        return (f'<figure><model-viewer data-pair="{n}" src="{m["file"]}" camera-controls touch-action="pan-y" loading="lazy" reveal="auto" '
                 f'shadow-intensity="0.8" exposure="1" environment-image="neutral" camera-orbit="30deg 70deg auto" interaction-prompt="none" '
-                f'alt="{nm} — {alt}"></model-viewer><figcaption>{podpis} · {m["size"]/1e6:.1f} МБ · крутите пальцем или мышью</figcaption></figure>')
-    if e.get("posle"):          # сравнение правки: фото | до | после, числа мерки — подписями
-        mv = (okno(e["model"], "модель до", "<b>До</b>" + (f' · {x(e["podpis_do"])}' if e.get("podpis_do") else ""))
-              + okno(e["posle"], "модель после", "<b>После</b>" + (f' · {x(e["podpis_posle"])}' if e.get("podpis_posle") else "")))
-        tri = " tri"
+                f'alt="{nm} — {alt}"></model-viewer><figcaption>{podp} · {m["size"]/1e6:.1f} МБ · крутите пальцем или мышью</figcaption></figure>')
+    ms = e.get("models") or []
+    if len(ms) > 1:             # несколько моделей товара (варианты; «до | после» Z99 — два): фото | модель | модель …, крутятся вместе
+        mv = "".join(okno(m, x(m["alt"]), (f'<b>{x(m["zag"])}</b>' + (f' · {x(m["podpis"])}' if m["podpis"] else "")) if m["zag"] else x(m["podpis"] or pod))
+                     for m in ms)
+        tri = {2: " tri", 3: " r4", 4: " r5"}.get(len(ms), " r5")
     else:
-        mv, tri = okno(e["model"], x(e.get("podpis") or "модель Pixal3D"), x(pod)), ""
+        mv, tri = okno(e["model"], x(e.get("podpis") or (podpis if podpis != PODPIS else "модель Pixal3D")), x(pod)), ""
     return (f'<section class="pair" id="p{n}" data-item="{x(e["id"])}"><h2><span class="n">{n}</span> {nm}{razm}</h2>'
             f'<div class="row{tri}">{foto}{mv}</div><div class="bar">{knopka}{zam}</div></section>')
 
 
-def render(items: list[dict], zagolovok: str, name: str = "demo-modeli", shapka: str = SHAPKA) -> str:
+def render(items: list[dict], zagolovok: str, name: str = "demo-modeli", shapka: str = SHAPKA,
+           podpis: str = PODPIS, net_modeli: str = NET_MODELI) -> str:
     cards, nd = [], []
     for k, e in enumerate(items, 1):
-        (cards if e["model"] else nd).append(karta(e, k))
+        (cards if e["model"] else nd).append(karta(e, k, podpis, net_modeli))
     parts = ["\n".join(cards)]
     if nd:
-        parts.append(f'<h3 class="ndh">{NET_MODELI}</h3><div class="ndl">' + "\n".join(nd) + "</div>")
+        parts.append(f'<h3 class="ndh">{html.escape(net_modeli)}</h3><div class="ndl">' + "\n".join(nd) + "</div>")
     return (PAGE.replace("@@SHAPKA@@", html.escape(shapka)).replace("@@TITLE@@", html.escape(zagolovok)).replace("@@NAME@@", html.escape(name))
             .replace("@@M@@", str(len(cards))).replace("@@N@@", str(len(nd))).replace("@@ALL@@", str(len(items)))
             .replace("@@BUILT@@", time.strftime("%H:%M", time.gmtime()) + " UTC")
@@ -424,7 +465,8 @@ PAGE = """<!doctype html>
   h2 small, .nd small { font-weight: 400; color: #666; margin-left: 6px; }
   .n { display: inline-block; min-width: 24px; text-align: center; background: #222; color: #fff; border-radius: 12px; font-size: 13px; padding: 1px 6px; }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-  .row.tri { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .row.tri { grid-template-columns: repeat(3, minmax(0, 1fr)); } .row.r4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .row.r5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .ref img { width: 100%; aspect-ratio: 1; object-fit: contain; background: transparent; border-radius: 10px; display: block; }
   figure { margin: 0; }
   model-viewer { width: 100%; aspect-ratio: 1; height: auto; background: #f4f4f2; border-radius: 10px; --poster-color: #f4f4f2; }
@@ -450,7 +492,7 @@ PAGE = """<!doctype html>
     header { padding: 5px 12px; } header b { font-size: 14px; } header span { font-size: 12px; }
     main { padding: 0 12px 40px; }
     .pair { scroll-margin-top: 92px; }
-    .row, .row.tri { grid-template-columns: 1fr; }
+    .row, .row.tri, .row.r4, .row.r5 { grid-template-columns: 1fr; }
     .ref img { aspect-ratio: auto; height: 26vh; }
     .none { aspect-ratio: auto; height: 120px; }
     model-viewer { aspect-ratio: auto; height: 38vh; min-height: 230px; }
@@ -465,6 +507,22 @@ PAGE = """<!doctype html>
 @@CARDS@@
 </main>
 <script>
+// Несколько моделей одного товара (data-pair): камера одной двигает камеры остальных (угол и наклон; приближение у каждой своё).
+(function () {
+  var lock = false, by = {};
+  document.querySelectorAll('model-viewer[data-pair]').forEach(function (m) { (by[m.dataset.pair] = by[m.dataset.pair] || []).push(m); });
+  Object.keys(by).forEach(function (k) {
+    var g = by[k]; if (g.length < 2) return;
+    g.forEach(function (a) {
+      a.addEventListener('camera-change', function (ev) {
+        if (lock || !ev.detail || ev.detail.source === 'none') return;
+        var o = a.getCameraOrbit(); lock = true;
+        g.forEach(function (b) { if (b !== a) b.cameraOrbit = o.theta + 'rad ' + o.phi + 'rad auto'; });
+        setTimeout(function () { lock = false; }, 0);
+      });
+    });
+  });
+})();
 // «Брак» — только человек. Состояние живёт на сервере (/api/lab/demo-modeli/marks); не нажата — отметки нет.
 (function () {
   var page = document.body.dataset.page, API = '/api/lab/demo-modeli/marks', msg = document.getElementById('msg'), nbad = document.getElementById('nbad');
@@ -524,6 +582,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dop", action="append", help="файл прогона с карточками MCP (dop-*.json): название и тип, если товара нет в каталоге")
     ap.add_argument("--podpis-foto", default=None, help="подпись колонки фото (по умолчанию «Фото магазина»), напр. «фото divan.ru»")
     ap.add_argument("--k6", action="store_true", help="подпись под моделью — «к6: Pixal3D + Direct3D-V3, покраска UltraTex» вместо «без переноса фото» (карточкам без своей подписи)")
+    ap.add_argument("--podpis", default=None, help="подпись под моделью, если у строки списка нет своей (6-й столбец). Не Pixal3D (TRELLIS, UltraTex, каталожные меши) — задать свою (главнее --k6)")
+    ap.add_argument("--net-modeli", default=None, help="слова для товара без модели («нет модели Pixal3D» по умолчанию)")
     ap.add_argument("--zagolovok", default="Модели Pixal3D: фото слева, модель справа")
     ap.add_argument("--shapka", default=SHAPKA, help="слова шапки перед числом моделей (по умолчанию «с моделью Pixal3D»; для каталожных мешей — «с моделью»)")
     ap.add_argument("--out", help="куда собрать страницу (по умолчанию ~/remlab-logs/demo-modeli/<name>)")
