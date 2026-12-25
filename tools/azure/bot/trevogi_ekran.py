@@ -20,6 +20,7 @@ KN_ZAPUSHCHENO = '🟢 Что запущено'
 KN_VSE = '🔔 Все тревоги'
 KN_KAK = '↩️ Как вернуть запуск'
 KN_KLYUCH = '🔑 Вставить данные Azure'
+KN_POROGI = '💰 Пороги денег'                              # то же слово, что KNOPKA_POROGI в боте
 KN_PROVERIT = '🔄 Проверить'
 KN_MENYU = '🏠 Меню'
 
@@ -148,6 +149,7 @@ SERVIS_KARTOCHKI = {                                         # слово сто
 KNOPKI_ZAPUSHCHENO = [{'text': KN_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}, {'text': KN_VSE, 'callback_data': 'tr_all'}]
 KNOPKI_VOZVRAT = [{'text': KN_KAK, 'callback_data': 'tr_kak'}, {'text': KN_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}]
 KNOPKI_KLYUCH = [{'text': KN_KLYUCH, 'callback_data': 'klyuch'}]
+KNOPKI_POROGI = [{'text': KN_POROGI, 'callback_data': 'porogi'}]
 
 _DEISTVIE = re.compile(r'^(освободить виновника|освободить|остановить|закрыть доступ|выключить|удалить|не трогать, ❗|не удалять: закрыть публичный доступ, ❗): (.+?) — (.+?) \(\+(\d)\)$')
 
@@ -269,6 +271,9 @@ def razobrat(stroka: str, schetchik: int | None = None) -> dict:
     m = re.fullmatch(r'счётчик (\d) из 3 — осталась одна попытка', s)
     if m:
         return otvet('⚠️', f'Срабатываний за сутки: {m.group(1)} из 3', f'срабатываний за сутки {m.group(1)} из 3', 'Ещё одно — и сторож остановит всё и отключит запуск.')
+    m = re.fullmatch(r'Сервис «(.+?)»: израсходовано 90 % месячного лимита\. (.+)', s)
+    if m:                                                    # К5, ❓375: за 90 % лимита — одно сообщение на сервис в месяц, без сумм
+        return otvet('⚠️', f'Сервис «{e(m.group(1))}»: 90 % месячного лимита', f'«{m.group(1)}» — 90 % месячного лимита', e(m.group(2)), knopki=KNOPKI_POROGI)
     return otvet('⚠️', 'Сторож денег Azure', s[:120], e(s[:500]))
 
 

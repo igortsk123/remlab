@@ -263,6 +263,36 @@ def servisy_nad_potolkom(snimok, porogi):
     return out
 
 
+PREDUPR_DOLYA = 0.9                                   # ❓375: за 90 % месячного лимита сервиса — одно предупреждение на сервис в месяц (К5)
+
+
+def predupr_90(c, now, snimok, porogi):
+    """[Stroka К5] — сервисы, чей расход календарного месяца по счёту Azure дошёл до 90 % лимита, но ещё не до лимита (дошёл — сторож уже действует, К1). Одно сообщение на сервис
+    в месяц (состояние `p90`: сервис → «ГГГГ-ММ»); сервис, выключенный владельцем, молчит. Без денег и сумм: сообщение — «что скоро выключится», считает не бот (слово владельца 25.12, TG 5578)."""
+    mes = now.strftime('%Y-%m')
+    sk = sost(c, 'p90', {})
+    out = []
+
+    def proverit(imya, kluch, rashod, potolok):
+        if not (isinstance(potolok, (int, float)) and not isinstance(potolok, bool) and potolok > 0) or sk.get(kluch) == mes:
+            return
+        if PREDUPR_DOLYA * potolok <= rashod < potolok:
+            sk[kluch] = mes
+            out.append(Stroka(f'Сервис «{imya}»: израсходовано 90 % месячного лимита. При 100 % сторож остановит его до начала следующего месяца — поднять лимит можно в разделе «Пороги денег».', 'К5'))
+
+    gs = snimok.get('gpt_schet')
+    if gs and gs.get('ok') and servis_vklyuchen(porogi, 'gpt'):
+        proverit('GPT', 'gpt', float(gs.get('mesyac') or 0), (porogi.get('potolki') or {}).get('gpt'))
+    ss = snimok.get('servisy_schet')
+    if ss and ss.get('ok'):
+        mesyac = {int(k): float(v) for k, v in (ss.get('mesyac') or {}).items() if str(k).lstrip('-').isdigit()}
+        for n, sp in SERVISY_STOROZHA.items():
+            if servis_vklyuchen(porogi, sp['potolok']):
+                proverit(sp['imya'], str(n), mesyac.get(n, 0.0), (porogi.get('potolki') or {}).get(sp['potolok']))
+    sost_zapisat(c, 'p90', sk)
+    return out
+
+
 def servis_vklyuchen(porogi, imya):
     """Сервис включён? Копия `kontroller/porogi.servis_vklyuchen` (сторож в /opt автономен, его файлы не импортируют пакет контроллера); согласие держит тест."""
     v = (porogi or {}).get('servisy_vkl')
@@ -531,6 +561,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
             sost_zapisat(c, kl_rol, rol_snyata)
             stroki.append(Stroka(f"снять Contributor у remlab-controller СРАЗУ ({'; '.join(predel)}); удалить VM с дисками и развёртывания OpenAI, остальное вычислительное остановить; данные не трогать", 'К2'))
         if azure_ok:
+            stroki.extend(predupr_90(c, now, snimok, porogi))
             uchteno = set()                                  # одно действие над ресурсом за проход = одно срабатывание, причины — все
             for kl, res, pr, de, sc in lestnica(c, now, snimok, ceny, porogi, zakazy):
                 if de == 'в журнал':                         # не срабатывание: ни счётчика, ни действия, ни чата; в журнал — раз в 6 часов на ресурс
@@ -703,7 +734,7 @@ def dlya_chata(stroki, ne_chitaetsya_min, rezhim='boevoj'):
         k = getattr(s, 'k', None)
         if not k:
             continue
-        if k != 'К3' and rezhim != 'boevoj':
+        if k not in ('К3', 'К5', 'К6') and rezhim != 'boevoj':
             continue
         if (s.startswith('Azure не читается') and (ne_chitaetsya_min is None or ne_chitaetsya_min < K3_MIN)
                 and any(m in s for m in SBOJ_VREMENNYJ)):
@@ -911,7 +942,7 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
             vse = [s for s in vse if not s.startswith('Azure не читается')]
         else:
             sost_zapisat(c, 'outbox_azure_ts', now.isoformat())
-    outbox_dopisat(x.outbox, now, [Stroka(PREFIKS.get(rezhim, '') + s, s.k) for s in vse])
+    outbox_dopisat(x.outbox, now, [Stroka(('' if s.k == 'К5' else PREFIKS.get(rezhim, '')) + s, s.k) for s in vse])
     puls_dopolnit(x.puls, outbox_zhdet_min=outbox_zhdet_min(x.outbox, os.path.join(os.path.dirname(os.path.abspath(x.baza)), 'bot-state.json'), now))
     return dict(r, deistviya=deistviya, rezhim=rezhim)
 

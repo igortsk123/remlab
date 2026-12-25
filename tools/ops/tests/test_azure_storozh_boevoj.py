@@ -1185,7 +1185,7 @@ def test_servis_nizhe_potolka_nichego_ne_delaet_ni_v_chtenii_ni_v_boyu(s, nomer)
     sv_stend(s, nomer, ras=POTOLKI_SV[SV[nomer][4]] - 0.01)
     for rezhim in ('chitat', 'boevoj'):
         s.tik(rezhim)
-    assert s.fa.zapisi() == [] and s.outbox() == []
+    assert s.fa.zapisi() == [] and all('90 % месячного лимита' in x and not x.startswith('[') for x in s.outbox())     # ничего не делает; при 99,9 % — только предупреждение К5 (❓375), без «сделал бы»
 
 
 @pytest.mark.parametrize('nomer', sorted(SV))
