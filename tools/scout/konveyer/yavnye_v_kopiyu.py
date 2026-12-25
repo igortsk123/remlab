@@ -97,13 +97,15 @@ def main(argv: list) -> int:
     tipy = json.load(open(argv[0], encoding='utf-8'))
     out = argv[1]
     tab = argv[argv.index('--tablica') + 1] if '--tablica' in argv else K.TABLICA
+    if not tab.startswith('products_kopiya_'):      # живая `products` (и любая не-копия) — только директор после pg_dump; даже сухой прогон с таким именем не начинаем
+        raise SystemExit('пишем только в копию products_kopiya_*, а не в «' + tab + '»')
     ids = ','.join(K.q(i) for i in tipy)
     rows = {}
     for ln in K.psql("select shop_mid||'_'||external_id, shop_mid, coalesce(article,''), coalesce(dims_source,''), coalesce(cat_role,''), coalesce(url,''), "
-                     "regexp_replace(name,'[[:space:]]+',' ','g'), regexp_replace(coalesce(description,''),'[[:space:]]+',' ','g'), coalesce(params::text,'{}') "
+                     "regexp_replace(name,'[[:space:]]+',' ','g'), regexp_replace(coalesce(description,''),'[[:space:]]+',' ','g'), coalesce(params::text,'{}'), coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0) "
                      f"from products where shop_mid||'_'||external_id in ({ids})").splitlines():
         c = ln.split('\t')
-        rows[c[0]] = dict(mid=c[1], art=c[2], ds=c[3], rol=c[4], url=c[5], name=c[6], desc=c[7], params=json.loads(c[8] or '{}'))
+        rows[c[0]] = dict(mid=c[1], art=c[2], ds=c[3], rol=c[4], url=c[5], name=c[6], desc=c[7], params=json.loads(c[8] or '{}'), bylo=(float(c[9]), float(c[10]), float(c[11])))
     if set(rows) != set(tipy):
         raise SystemExit(f'в базе нет {len(set(tipy) - set(rows))} товаров из списка')
     itogi, nov, adresa = [], {}, {}
@@ -117,8 +119,8 @@ def main(argv: list) -> int:
         if tro:
             nov[msid], adresa[msid] = tro, r['url']
     st = svodka(itogi)
-    lines = ['msid\tвид\tназвание\tбыло Ш×Г×В?\tстало Ш×Г×В\tрешение'] + [
-        '\t'.join([m, t, rows[m]['name'], rows[m]['ds'], ('%g×%g×%g' % tro) if tro else '—', p]) for t, m, tro, p in itogi]
+    lines = ['msid\tвид\tназвание\tбыло Ш×Г×В\tисточник было\tстало Ш×Г×В\tрешение'] + [
+        '\t'.join([m, t, rows[m]['name'], '%g×%g×%g' % rows[m]['bylo'], rows[m]['ds'], ('%g×%g×%g' % tro) if tro else '—', p]) for t, m, tro, p in itogi]
     open(f'{out}/yavnye-resheniya.tsv', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
     itog = [f'кандидатов {len(tipy)}; можно записать {len(nov)}'] + [f'  {k[0]}: {k[1]} = {v}' for k, v in sorted(st.items())]
     if '--zapisat' in argv and nov:

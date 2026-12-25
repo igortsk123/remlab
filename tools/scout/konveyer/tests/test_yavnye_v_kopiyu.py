@@ -1,6 +1,8 @@
 """25.12, директор ❓68 + ❓67: явные размеры магазина → в копию `products` и в пересчёт отбора Z60 (yavnye_v_kopiyu.py, razmer_yavnyj.yavnye_razmery_konsoli). Без базы и сети."""
 import json
 
+import pytest
+
 from tools.scout import razmer_yavnyj as RY
 from tools.scout.konveyer import kopiya_razmerov as K
 from tools.scout.konveyer import yavnye_v_kopiyu as Y
@@ -87,3 +89,66 @@ def test_zapis_tolko_v_kopiyu_s_osnovaniem():
 
 def test_vidy_bez_torshera():
     assert Y.TIPY == ('камин', 'кашпо', 'консоль')
+
+
+# ── main(): главное обещание шага — без `--zapisat` в базу не пишем, с ним — только в копию (приёмка r7 25.12, мутации 13 и 14) ──────────────────────
+
+class _Baza:
+    """Подмена `K.psql` и `K.dopisat`: читает одну строку товара, запись только считает."""
+
+    def __init__(self, monkeypatch):
+        self.sql, self.pisali = [], []
+        строка = '\t'.join(['99272_1', '99272', 'ART1', 'prior:2', '', 'https://tvoydom.ru/catalog/ART1/', 'Консоль Glasar 120x43x80 см', 'Описание', json.dumps(KONSOL_P), '60', '40', '80'])
+
+        def psql(sql, tuples=True):
+            self.sql.append(sql)
+            return строка if 'from products where shop_mid' in sql else ''
+
+        def dopisat(nov, adresa, osnovaniya, kto, tab=K.TABLICA, kogda=Y.KOGDA):
+            self.pisali.append(dict(nov=nov, tab=tab, osnovaniya=osnovaniya, kto=kto))
+            return len(nov)
+        monkeypatch.setattr(K, 'psql', psql)
+        monkeypatch.setattr(K, 'dopisat', dopisat)
+
+
+def _zapusk(tmp_path, *args):
+    tipy = tmp_path / 'tipy.json'
+    tipy.write_text(json.dumps({'99272_1': 'консоль'}), encoding='utf-8')
+    return Y.main([str(tipy), str(tmp_path), *args])
+
+
+def test_main_bez_zapisat_nichego_ne_pishet(tmp_path, monkeypatch, capsys):
+    b = _Baza(monkeypatch)
+    assert _zapusk(tmp_path) == 0
+    assert b.pisali == [], 'без --zapisat в базу не пишем'
+    assert 'сухой прогон' in capsys.readouterr().out
+    tsv = (tmp_path / 'yavnye-resheniya.tsv').read_text(encoding='utf-8')
+    assert '60×40×80\tprior:2\t120×43×80' in tsv and 'явный' in tsv, 'было → стало и решение для товара посчитано и записано в файл, а не в базу'
+    assert all(not s.lstrip().lower().startswith(('update', 'insert', 'create', 'delete')) for s in b.sql), 'psql из main — только чтение'
+
+
+def test_main_s_zapisat_pishet_tolko_v_kopiyu(tmp_path, monkeypatch, capsys):
+    b = _Baza(monkeypatch)
+    assert _zapusk(tmp_path, '--zapisat') == 0
+    assert len(b.pisali) == 1 and b.pisali[0]['tab'] == 'products_kopiya_1223', 'по умолчанию — копия, не живая products'
+    assert b.pisali[0]['nov'] == {'99272_1': (120.0, 43.0, 80.0)} and b.pisali[0]['kto'] == Y.KTO
+    assert b.pisali[0]['osnovaniya'] == {'99272_1': Y.OSNOVANIE}
+    assert 'записано в копию products_kopiya_1223: 1' in capsys.readouterr().out
+
+
+def test_main_otkazyvaet_zhivuyu_products(tmp_path, monkeypatch):
+    b = _Baza(monkeypatch)
+    for tab in ('products', 'public.products', 'catalog_ready'):
+        with pytest.raises(SystemExit) as e:
+            _zapusk(tmp_path, '--zapisat', '--tablica', tab)
+        assert 'только в копию' in str(e.value)
+    assert b.pisali == [] and b.sql == [], 'отказ до любого обращения к базе'
+    assert _zapusk(tmp_path, '--zapisat', '--tablica', 'products_kopiya_1225') == 0 and b.pisali[-1]['tab'] == 'products_kopiya_1225'
+
+
+def test_main_ne_pishet_nastoyashchie_i_nejavnye(tmp_path, monkeypatch):
+    """Строка с `scrape` (уже настоящий размер) — записывать нечего: `dopisat` не зовётся, даже с --zapisat."""
+    b = _Baza(monkeypatch)
+    monkeypatch.setattr(K, 'psql', lambda sql, tuples=True: '\t'.join(['99272_1', '99272', 'ART1', 'scrape', '', 'u', 'Консоль Glasar 120x43x80 см', 'Описание', json.dumps(KONSOL_P), '60', '40', '80']))
+    assert _zapusk(tmp_path, '--zapisat') == 0
+    assert b.pisali == []
