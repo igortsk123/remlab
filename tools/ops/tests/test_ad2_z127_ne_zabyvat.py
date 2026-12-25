@@ -49,7 +49,7 @@ def test_uzel_vidit_okna_sessii_rabochie(tmp_path, monkeypatch):
     assert [w['okno'] for w in o['okna']] == ['c3']                                      # окно рабочих — одно, бот pakardev не считается
 
 
-def okna_shell(tmp_path, sessii, bez_claude=()):
+def okna_shell(tmp_path, sessii, bez_claude=(), sam=()):
     """Запуск nablyudeniya.OKNA с поддельными tmux и ps. sessii: {имя сессии: [(индекс, имя окна, pid)]}; bez_claude — pid без дочернего claude."""
     tm = tmp_path / 'tmux'
     ветки = ''.join(f' *{ses}) printf "%s\\\\n" {" ".join(repr(f"{i}|{n}|{p}") for i, n, p in ws)};;\n' for ses, ws in sessii.items())
@@ -57,7 +57,9 @@ def okna_shell(tmp_path, sessii, bez_claude=()):
                   % (''.join(f'"={s}") exit 0;; ' for s in sessii), ветки), encoding='utf-8')
     tm.chmod(tm.stat().st_mode | stat.S_IXUSR)
     ps = tmp_path / 'ps'
-    ps.write_text('#!/bin/sh\ncase " %s " in *" $4 "*) ;; *) echo claude;; esac\n' % ' '.join(map(str, bez_claude)), encoding='utf-8')
+    # ps -o comm= -p PID — сам процесс окна (claude, если запущен напрямую: sam); ps -o comm= --ppid PID — дети (claude под shell, кроме bez_claude и sam)
+    ps.write_text('#!/bin/sh\nif [ "$3" = -p ]; then case " %s " in *" $4 "*) echo claude;; *) echo bash;; esac; exit; fi\ncase " %s " in *" $4 "*) ;; *) echo claude;; esac\n'
+                  % (' '.join(map(str, sam)), ' '.join(map(str, list(bez_claude) + list(sam)))), encoding='utf-8')
     ps.chmod(ps.stat().st_mode | stat.S_IXUSR)
     r = subprocess.run(['sh', '-c', N.OKNA], capture_output=True, text=True, env=dict(os.environ, PATH=f'{tmp_path}:{os.environ["PATH"]}'), timeout=30)
     return r.stdout.split('\n')[:-1]
@@ -71,6 +73,8 @@ def test_okna_obe_sessii_i_tolko_s_zhivym_claude(tmp_path):
     assert okna_shell(tmp_path, {'rabochie': [(0, 'c3', 3001), (1, 'sovetnik', 3002), (2, 'rab2', 3003)]}) == ['рабочий c3', 'рабочий rab2']   # pakardev: советник пропущен
     obe = okna_shell(tmp_path, {'рабочие': [(0, 'рабочий 1', 4001), (1, 'r3', 4002), (2, 'рабочий 2', 4005)], 'rabochie': [(0, 'r3', 4003), (1, 'c6', 4004)]}, bez_claude=[4005])
     assert obe == ['рабочий 1', 'рабочий r3', 'рабочий c6'], obe                              # окна обеих сессий; «рабочий 2» без claude не считается; r3 в обеих — один раз
+    napryamuyu = okna_shell(tmp_path, {'rabochie': [(0, 'r3', 5001), (1, 'r4', 5002), (2, 'r5', 5003)]}, sam=[5002], bez_claude=[5003])
+    assert napryamuyu == ['рабочий r3', 'рабочий r4'], napryamuyu                              # замечание r5: claude запущен прямо в окне (exec, как на common/algor) — тоже живой
 
 
 def test_shapka_brifa_c6_rab2_dayot_zadachu():

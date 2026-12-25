@@ -77,7 +77,7 @@ def _fake_tmux(tmp_path, okna, bez_claude=()):
     skript.write_text('#!/bin/sh\ncase "$1" in\n  list-windows) cat "%s/spisok.txt" ;;\n  capture-pane) n=${4#*:}; cat "%s/pane$n.txt" ;;\nesac\n' % (tmp_path, tmp_path), encoding='utf-8')
     skript.chmod(skript.stat().st_mode | stat.S_IXUSR)
     ps = bin_ / 'ps'
-    ps.write_text('#!/bin/sh\ncase " %s " in *" $4 "*) ;; *) echo claude;; esac\n' % ' '.join(str(1000 + i) for i in bez_claude), encoding='utf-8')     # ps -o comm= --ppid PID
+    ps.write_text('#!/bin/sh\n[ "$3" = -p ] && { echo bash; exit; }\ncase " %s " in *" $4 "*) ;; *) echo claude;; esac\n' % ' '.join(str(1000 + i) for i in bez_claude), encoding='utf-8')     # ps -o comm= -p PID (shell) и --ppid PID (дети)
     ps.chmod(ps.stat().st_mode | stat.S_IXUSR)
     return bin_
 

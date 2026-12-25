@@ -48,11 +48,11 @@ MASHINY = tuple((imya, ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', 
 # а на common считались окна давно очищенных сессий. Теперь — по факту окон сессии «рабочие»: любое окно, кроме советника (sovetnik/совет), и не «пустое» (внизу окна Claude Code
 # «контекст 0%» без «esc to interrupt» = сессия очищена, задачи нет). Нет строки «контекст» (другой статусбар) — окно считается. Имя не «рабочий …» → «рабочий <имя>» (ключ в таблице workers).
 # Z127 (25.12, ошибка в сводке «Работников: 8 · router — 8», а рабочие все на pakardev): смотрим ОБЕ сессии — «рабочие» (кириллица, common/router) и «rabochie» (pakardev с 25.12) —
-# и считаем только окна с ЖИВЫМ claude (дочерний процесс shell окна с именем claude): на router осталась старая сессия «рабочие» с 8 окнами без claude.
+# и считаем только окна с ЖИВЫМ claude (сам процесс окна или его дочерний — «claude» по имени процесса): на router осталась старая сессия «рабочие» с 8 окнами без claude.
 OKNA = ("for S in рабочие rabochie; do tmux has-session -t \"=$S\" 2>/dev/null || continue; "
         "tmux list-windows -t \"$S\" -F '#{window_index}|#{window_name}|#{pane_pid}' 2>/dev/null | while IFS='|' read -r i n pp; do "
         "case \"$n\" in *sovetnik*|*совет*) continue;; esac; "
-        "ps -o comm= --ppid \"$pp\" 2>/dev/null | grep -qx claude || continue; "
+        "{ ps -o comm= -p \"$pp\"; ps -o comm= --ppid \"$pp\"; } 2>/dev/null | grep -qx claude || continue; "      # claude — сам процесс окна (exec: common, algor) или дочерний shell-у (pakardev)
         "p=$(tmux capture-pane -p -t \"$S:$i\" 2>/dev/null | tail -12); "
         "if printf '%s\\n' \"$p\" | grep -q 'esc to interrupt'; then :; "
         "elif printf '%s\\n' \"$p\" | grep -q 'контекст 0%'; then continue; fi; "
