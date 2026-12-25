@@ -9,7 +9,7 @@ import { Button } from "@/components/base/buttons/button";
 import { BUYER_TEXT } from "@/contracts/partner-api";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num } from "@/lib/admin/partners-view";
-import { PACK_NAME, barHeights, currentTier, monthName, plan, qtyForTier, resetLabel, shortDate, tiers, total14, barPercent, limitNumbers, type LimitData, type LimitState } from "@/lib/lk/limit-view";
+import { PACK_NAME, barHeights, currentTier, monthName, plan, qtyForTier, resetLabel, shortDate, tiers, total14, barPercent, legendLow, limitNumbers, type LimitData, type LimitState } from "@/lib/lk/limit-view";
 import { InvoiceLink, TopupDialog, type SentRequest } from "@/components/lk/TopupDialog";
 
 const FILL: Record<LimitState, string> = { active: "bg-brand-solid", low: "bg-[var(--color-bg-warning-solid)]", exhausted: "bg-error-solid" };
@@ -29,7 +29,7 @@ export function Summary({ state, remaining, size }: { state: LimitState; remaini
   return (
     <>
       <div className="flex items-baseline gap-2">
-        <span className="text-display-xs font-semibold text-primary">{num(n.big)}</span>
+        <span className="text-display-xs font-semibold text-primary md:text-display-md">{num(n.big)}</span>
         <span className="text-md text-tertiary">осталось из {num(n.of)}</span>
       </div>
       <Bar state={state} remaining={remaining} size={size} />
@@ -60,10 +60,10 @@ function Banner({ d, onTopup }: { d: LimitData; onTopup: () => void }) {
   );
 }
 
-function Legend() {
+function Legend({ lowAt, lowMail }: { lowAt: number; lowMail: boolean }) {
   const rows: { color: string; title: string; text: string }[] = [
     { color: "bg-brand-solid", title: "Норма", text: "пакет расходуется спокойно" },
-    { color: "bg-[var(--color-bg-warning-solid)]", title: "Мало", text: "осталось 15 % и меньше, мы пишем письмо на почту" },
+    { color: "bg-[var(--color-bg-warning-solid)]", title: "Мало", text: legendLow(lowAt, lowMail) },
     { color: "bg-error-solid", title: "Пакет закончился", text: "новые планировки не принимаются" },
   ];
   return (
@@ -254,7 +254,7 @@ export function LimitView() {
       </section>
 
       <div className="grid gap-6 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] md:items-stretch">
-        <Legend />
+        <Legend lowAt={d.lowAt} lowMail={d.lowMail} />
         <Days d={d} />
       </div>
 

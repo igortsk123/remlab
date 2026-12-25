@@ -118,3 +118,6 @@ export const total14 = (days: { n: number }[]): number => days.reduce((s, d) => 
 export function limitNumbers(remaining: number, size: number): { big: number; of: number; spent: number; barPercent: number } {
   return { big: remaining, of: size, spent: spent(remaining, size), barPercent: remainingPercent(remaining, size) };
 }
+
+/** Легенда «Мало»: то же число, что в «Письмо придёт, когда останется N» (`lowAt`); письмо выключено — без слов про письмо. */
+export const legendLow = (lowAt: number, lowMail: boolean): string => `осталось ${num(lowAt)} и меньше${lowMail ? ", пишем письмо" : ""}`;

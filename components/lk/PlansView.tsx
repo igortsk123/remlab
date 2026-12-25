@@ -22,16 +22,19 @@ const COLOR: Record<PlanStatus, Color> = { done: "success", running: "warning", 
 function Tour({ p, wrap = false }: { p: PlanItem; wrap?: boolean }) {
   if (!p.tourUntil) return <span className="text-tertiary">—</span>;
   const left = leftText(p.daysLeft) ?? (p.status === "expired" ? "срок вышел" : null);
-  // ПК: одна строка (whitespace-nowrap). Телефон (wrap): дата и «осталось …» — две несжимаемые части, перенос только между ними.
+  // Телефон (wrap): дата, под ней серым «осталось …», без точки; ПК: одна строка «дата · осталось …» (whitespace-nowrap).
+  if (wrap) {
+    return (
+      <span className="flex flex-col items-end tabular-nums" title={left ?? undefined}>
+        <span className="whitespace-nowrap text-primary">{fmtDate(p.tourUntil)}</span>
+        {left && <span className="whitespace-nowrap font-normal text-tertiary">{left}</span>}
+      </span>
+    );
+  }
   return (
-    <span className={`tabular-nums text-primary ${wrap ? "" : "whitespace-nowrap"}`} title={left ?? undefined}>
-      <span className="whitespace-nowrap">{fmtDate(p.tourUntil)}</span>
-      {left && (
-        <>
-          {" "}
-          <span className="whitespace-nowrap text-tertiary">· {left}</span>
-        </>
-      )}
+    <span className="whitespace-nowrap tabular-nums text-primary" title={left ?? undefined}>
+      {fmtDate(p.tourUntil)}
+      {left && <span className="text-tertiary"> · {left}</span>}
     </span>
   );
 }

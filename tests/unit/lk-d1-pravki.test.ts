@@ -33,7 +33,7 @@ describe("кабинет партнёра: правки d1", () => {
     const t = src("components/lk/PlansView.tsx");
     const tour = t.slice(t.indexOf("function Tour"), t.indexOf("function Banner"));
     expect(tour).toContain("whitespace-nowrap");
-    expect(tour).not.toContain("flex-col");
+    expect(tour).toContain("· {left}");   // ПК — одна строка с точкой; телефон — отдельная ветка wrap (тест круга 3)
     expect(tour).toContain("· {left}");
   });
   it("«Ключи»: описание — один раз (в карточках), подзаголовка страницы нет", () => {
