@@ -1,14 +1,16 @@
-// Письма партнёру о лимите (план partner-api-01 § «Лимит — как считается»; П2): остаток перешёл 15 % последнего пополнения — письмо
-// на почту партнёра, ноль — «лимит истёк». Копия владельцу — `PARTNER_LIMIT_COPY_TO` (ответ 4851 на ❓309 — пока да).
-// Повод — те же строки `partner_webhook_outbox` (`limit.low` / `limit.exhausted`, ставит резерв в своей транзакции, одно на пополнение),
+// Письма партнёру об остатке (план partner-api-01 § «Лимит — как считается»; П2; с Z134 — «по темпу», Приложение № 2 п. 9): когда при среднем расходе за 30 дней
+// остатка хватит менее чем на 14 и менее чем на 3 дня, письмо на почту партнёра; ноль — «лимит исчерпан». Не больше 2 писем в календарный месяц на партнёра.
+// Копия владельцу — `PARTNER_LIMIT_COPY_TO` (ответ 4851 на ❓309 — пока да).
+// Повод — строки `partner_webhook_outbox` (`limit.low` / `limit.exhausted`, ставит резерв в своей транзакции, `lib/partner-api/pace.ts`),
 // у них своя отметка письма `mail_status`: письмо и вебхук идут независимо, сбой одного не держит другое.
-// Почта — `lib/leads/mailer.ts` (SMTP из env службы); повторы 1, 5, 15, 60 мин, потом `failed`. Выключатель выкл — не шлём.
+// Почта — `lib/leads/mailer.ts` (SMTP из env службы); повторы 1, 5, 15, 60 мин, потом `failed`. Переключатель `partners.low_mail` выкл — не шлём (ни «мало», ни «исчерпан»).
 
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { sendLeadEmail } from "@/lib/leads/mailer";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { rows } from "@/lib/trial/sql";
+import { SUB_TERMS } from "@/lib/subscription/terms";
 
 type Env = Record<string, string | undefined>;
 export type Mailer = (to: string, subject: string, text: string) => Promise<boolean>;
@@ -18,12 +20,16 @@ export const MAIL_BACKOFF_MIN = [1, 5, 15, 60] as const;
 const LEASE_MS = 2 * 60_000;
 
 /** Текст письма. Без следов способа и внутренних слов: остаток, сколько было пополнено, что будет дальше. */
-export function limitMail(type: "limit.low" | "limit.exhausted", name: string, remaining: number, lastTopup: number): { subject: string; text: string } {
+export function limitMail(type: "limit.low" | "limit.exhausted", name: string, remaining: number, lastTopup: number, pace?: { thresholdDays?: number; perDay?: number }): { subject: string; text: string } {
   if (type === "limit.low") {
+    // «по темпу» (Приложение № 2, п. 9): при среднем расходе за 30 дней остатка хватит менее чем на 14 (или 3) дней
+    const days = pace?.thresholdDays ?? SUB_TERMS.lowDays;
+    const perDay = pace?.perDay ? ` (около ${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(pace.perDay)} в сутки)` : "";
     return {
-      subject: `remont-lab: осталось ${remaining} из ${lastTopup} планировок`,
-      text: `Здравствуйте!\n\nУ «${name}» осталось ${remaining} из ${lastTopup} планировок в пакете — 15 % или меньше.\n`
-        + `Чтобы планировки принимались без перерыва, пополните лимит: ответьте на это письмо.\n\nremont-lab`,
+      subject: `remont-lab: остаток ${remaining} — хватит менее чем на ${days} дн.`,
+      text: `Здравствуйте!\n\nУ «${name}» осталось планировок: ${remaining}. При вашем среднем расходе за последние ${SUB_TERMS.paceWindowDays} дней${perDay} этого хватит менее чем на ${days} дн.\n`
+        + `Чтобы планировки принимались без перерыва, пополните лимит: ответьте на это письмо или оформите Пакет в кабинете.\n`
+        + `Эти справочные уведомления (не больше ${SUB_TERMS.mailsPerMonth} в месяц) можно отключить в личном кабинете.\n\nremont-lab`,
     };
   }
   return {
@@ -33,8 +39,8 @@ export function limitMail(type: "limit.low" | "limit.exhausted", name: string, r
   };
 }
 
-type Due = { id: number; type: "limit.low" | "limit.exhausted"; payload: { remaining?: number; lastTopup?: number }; mail_attempts: number;
-  email: string | null; name: string; low_mail: boolean };
+type Due = { id: number; type: "limit.low" | "limit.exhausted"; payload: { remaining?: number; lastTopup?: number; thresholdDays?: number; perDay?: number }; mail_attempts: number;
+  email: string | null; name: string; low_mail: boolean; partner_id: string; month_sent: number; month_key: string };
 
 /** Раз в минуту (таймер сигналов): созревшие письма о лимите. Аренда строк (SKIP LOCKED) — два запуска одно письмо не шлют. */
 export async function flushPartnerMails(now = new Date(), send: Mailer = sendLeadEmail, env: Env = process.env, limit = 20): Promise<MailFlush> {
@@ -46,16 +52,26 @@ export async function flushPartnerMails(now = new Date(), send: Mailer = sendLea
     c as (
       update partner_webhook_outbox o set mail_next_at = ${new Date(now.getTime() + LEASE_MS).toISOString()}
       from pick where o.id = pick.id
-      returning o.id, o.type, o.payload, o.mail_attempts, o.partner_id)
-    select c.id, c.type, c.payload, c.mail_attempts, p.email, p.name, p.low_mail from c join partners p on p.id = c.partner_id order by c.id`);
+      returning o.id, o.type, o.payload, o.mail_attempts, o.partner_id, o.created_at)
+    select c.id, c.type, c.payload, c.mail_attempts, p.email, p.name, p.low_mail, c.partner_id,
+      -- уже отправлено в тот же календарный месяц (по Москве): больше SUB_TERMS.mailsPerMonth в месяц не шлём
+      (select count(*)::int from partner_webhook_outbox m where m.partner_id = c.partner_id and m.type in ('limit.low', 'limit.exhausted') and m.mail_status = 'sent'
+        and date_trunc('month', m.created_at at time zone 'Europe/Moscow') = date_trunc('month', c.created_at at time zone 'Europe/Moscow')) as month_sent,
+      to_char(c.created_at at time zone 'Europe/Moscow', 'YYYY-MM') as month_key
+    from c join partners p on p.id = c.partner_id order by c.id`);
   const mark = (id: number, s: SQL) => db().execute(sql`update partner_webhook_outbox set ${s} where id = ${id}`);
   const copyTo = (env.PARTNER_LIMIT_COPY_TO ?? "").trim();
+  const sent = new Map<string, number>();   // уже отправленные в этом запуске: в запросе их ещё нет
   for (const d of due) {
     if ((d.type as string) === "limit.unusual") {   // Z152-n2: письмо про суточный потолок снято (потолка нет); старая строка в очереди — без письма, иначе ушёл бы текст «пакет исчерпан»
       await mark(d.id, sql`mail_status = 'off'`);
       continue;
     }
-    if (d.type === "limit.low" && !d.low_mail) {   // переключатель «Написать партнёру при 15 %» выключен владельцем (кабинет «Админ», окно пакета)
+    if (!d.low_mail) {   // уведомления об остатке выключены (кабинет «Админ», окно пакета; у партнёра — «Подписка» → «Уведомления»): ни «хватит менее чем на…», ни «исчерпан»
+      await mark(d.id, sql`mail_status = 'off'`);
+      continue;
+    }
+    if (d.month_sent + (sent.get(d.partner_id + d.month_key) ?? 0) >= SUB_TERMS.mailsPerMonth) {   // не больше 2 писем в календарный месяц на партнёра (Приложение № 2, п. 9)
       await mark(d.id, sql`mail_status = 'off'`);
       continue;
     }
@@ -64,10 +80,11 @@ export async function flushPartnerMails(now = new Date(), send: Mailer = sendLea
       await mark(d.id, sql`mail_status = 'no_email'`);
       continue;
     }
-    const m = limitMail(d.type, d.name, d.payload.remaining ?? 0, d.payload.lastTopup ?? 0);
+    const m = limitMail(d.type, d.name, d.payload.remaining ?? 0, d.payload.lastTopup ?? 0, d.payload);
     const ok = await send(d.email, m.subject, m.text).catch(() => false);
     if (ok) {
       r.sent++;
+      sent.set(d.partner_id + d.month_key, (sent.get(d.partner_id + d.month_key) ?? 0) + 1);
       await mark(d.id, sql`mail_status = 'sent', mail_attempts = ${d.mail_attempts + 1}`);
       if (copyTo) await send(copyTo, `[копия] ${m.subject}`, `Партнёр: ${d.name} <${d.email}>\n\n${m.text}`).catch(() => false);   // копия — без повторов
       continue;

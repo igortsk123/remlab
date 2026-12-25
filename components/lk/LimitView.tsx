@@ -241,7 +241,7 @@ export function LimitView() {
         <div>
           <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Пакет «{PACK_NAME[d.pack]}»</div>
           <p className="mt-1 text-sm text-tertiary">
-            {d.lowMail ? `Письмо придёт, когда останется ${num(d.lowAt)}` : "Письмо о малом остатке выключено"}
+            {d.lowMail ? "Письмо придёт, когда при вашем темпе остатка хватит менее чем на 14 дней" : "Письма об остатке выключены"}
           </p>
         </div>
         {empty ? (

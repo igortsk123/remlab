@@ -8,6 +8,7 @@ import { burnAll } from "@/lib/partner-api/srok";
 import { flushSrokMails } from "@/lib/partner-api/srok-mail";
 import { flushTourMails } from "@/lib/partner-api/tour-mail";
 import { flushPartnerWebhooks } from "@/lib/partner-api/webhook";
+import { runSubscriptions } from "@/lib/subscription/repo";
 import { flushSignals } from "@/modules/sends/dispatch";
 
 export const runtime = "nodejs";
@@ -32,5 +33,7 @@ export async function POST(req: Request): Promise<Response> {
   const partnerBurned = await burnAll().catch(err);   // срок пакета 12 мес: сгорание и очередь писем за 30 дней (srok.ts)
   const partnerSrokMail = await flushSrokMails().catch(err);
   const partnerTourMail = await flushTourMails().catch(err);   // «тур закончится» за 14 и за 3 суток (usloviya.json)
-  return NextResponse.json({ ok: true, ...signals, partnerSettled, partner, partnerMail, partnerBurned, partnerSrokMail, partnerTourMail });
+  // Подписка (Приложение № 2): ежемесячные счета — раз в 10 минут; повтор безопасен (один счёт на подписку и месяц), письмо со счётом дойдёт со следующего запуска.
+  const subscription = new Date().getMinutes() % 10 === 0 ? await runSubscriptions().catch(err) : undefined;
+  return NextResponse.json({ ok: true, ...signals, partnerSettled, partner, partnerMail, partnerBurned, partnerSrokMail, partnerTourMail, ...(subscription ? { subscription } : {}) });
 }

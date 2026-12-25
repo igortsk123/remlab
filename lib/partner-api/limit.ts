@@ -13,6 +13,7 @@ import { EVENT_ID, planEventsSql, settleSql } from "@/lib/partner-api/settle";
 import { DAY_MS, mskDayStart } from "@/lib/partner-api/daily-cap";
 import { UNUSUAL_PER_DAY } from "@/lib/partner-api/predely";
 import { burnExpired, burnExpiredFor, nextExpiry } from "@/lib/partner-api/srok";
+import { paceEvent, PACE_WINDOW_DAYS, type PaceEvent } from "@/lib/partner-api/pace";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 type Exec = Pick<Tx, "execute">;
@@ -113,18 +114,23 @@ export async function extendTour(partnerId: string, jobId: string, expectedUntil
 /** Сообщения «мало» и «исчерпан» после списания одной планировки (`before` → `before − 1`): общее место для резерва и продления тура. */
 async function lowEvents(tx: Exec, partnerId: string, jobId: string, before: number): Promise<boolean> {
   const last = (await q<{ qty: number }>(tx, LAST_TOPUP(partnerId)))[0]?.qty ?? 0;
-  const low = crossedLow(before, before - 1, last);
-  if (low) await tx.execute(limitEventSql(partnerId, jobId, "limit.low", before - 1, last));
+  // Уведомления «по темпу» (Приложение № 2, п. 9): средний расход за 30 дней; письмо, когда остатка хватит менее чем на 14 дней и менее чем на 3 дня; ноль — «истёк».
+  const used = (await q<{ n: number }>(tx, sql`select count(*)::int as n from partner_limit_ledger where partner_id = ${partnerId} and kind = 'reserve'
+    and created_at > now() - make_interval(days => ${PACE_WINDOW_DAYS})`))[0]!.n;
+  const pace = paceEvent(before, before - 1, used / PACE_WINDOW_DAYS);
+  if (pace) await tx.execute(limitEventSql(partnerId, jobId, "limit.low", before - 1, last, pace));
   if (before - 1 === 0) await tx.execute(limitEventSql(partnerId, jobId, "limit.exhausted", 0, last));
-  return low;
+  return pace !== null;
 }
 
-/** Сообщение о лимите партнёру (вебхук и письмо — `limit-mail.ts`, П2) — в той же транзакции резерва. Одно на пополнение: было такое после последнего пополнения
- *  (возврат поднял остаток и следующий резерв снова перешёл порог) — второе не ставим (§ «Лимит»: «повторно — только после нового пополнения»). */
-const limitEventSql = (partnerId: string, jobId: string, type: "limit.low" | "limit.exhausted", remaining: number, lastTopup: number) => sql`
+/** Сообщение о лимите партнёру (вебхук и письмо — `limit-mail.ts`, П2) — в той же транзакции резерва. `limit.low` — по темпу: порог 14 или 3 дня (`thresholdDays`),
+ *  одно на порог после последнего пополнения; `limit.exhausted` — одно на пополнение. Больше 2 писем в месяц не уходит — это решает отправка (`limit-mail.ts`). */
+const limitEventSql = (partnerId: string, jobId: string, type: "limit.low" | "limit.exhausted", remaining: number, lastTopup: number, pace?: PaceEvent) => sql`
   insert into partner_webhook_outbox (event_id, partner_id, type, job_id, payload, mail_status)
-  select ${EVENT_ID}, ${partnerId}, ${type}, ${jobId}, jsonb_build_object('remaining', ${remaining}::int, 'lastTopup', ${lastTopup}::int), 'pending'
+  select ${EVENT_ID}, ${partnerId}, ${type}, ${jobId},
+    jsonb_build_object('remaining', ${remaining}::int, 'lastTopup', ${lastTopup}::int) || ${pace ? sql`jsonb_build_object('thresholdDays', ${pace.threshold}::int, 'perDay', ${pace.perDay}::numeric)` : sql`'{}'::jsonb`}, 'pending'
   where not exists (select 1 from partner_webhook_outbox o where o.partner_id = ${partnerId} and o.type = ${type}
+    and coalesce(o.payload->>'thresholdDays', '') = ${pace ? String(pace.threshold) : ''}
     and o.created_at >= coalesce((select max(created_at) from partner_limit_ledger t where t.partner_id = ${partnerId} and t.kind in ('test', 'paid')), '-infinity'))
   on conflict do nothing`;
 

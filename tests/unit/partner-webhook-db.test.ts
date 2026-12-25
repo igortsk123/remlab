@@ -259,20 +259,19 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     expect([r.retried, calls.length, (await outbox())[0]!.last_error]).toEqual([1, 0, "no_server_key"]);
   });
 
-  it("лимит: limit.low при переходе 15 % и limit.exhausted на нуле — по одному на пополнение; новое пополнение — снова", async () => {
+  it("лимит: limit.exhausted на нуле — одно на пополнение; новое пополнение — снова (limit.low «по темпу» — tests/unit/limit-pace-db.test.ts)", async () => {
     const key = await partner("p-wh", 2);
     const a = await post(key, "r1");
-    expect((await outbox()).map((r) => r.type)).toEqual([]);                                 // 2 → 1: порог 0,3 не перейдён
-    const b = await post(key, "r2", 2100);                                                    // 1 → 0: и порог, и ноль
-    expect((await outbox()).map((r) => [r.type, r.job_id, r.payload])).toEqual([
-      ["limit.low", b, { remaining: 0, lastTopup: 2 }], ["limit.exhausted", b, { remaining: 0, lastTopup: 2 }]]);
+    expect((await outbox()).map((r) => r.type)).toEqual([]);                                 // 2 → 1: расход 1 за 30 дней, остатка хватит на 30 суток — тихо
+    const b = await post(key, "r2", 2100);                                                    // 1 → 0: ноль
+    expect((await outbox()).map((r) => [r.type, r.job_id, r.payload])).toEqual([["limit.exhausted", b, { remaining: 0, lastTopup: 2 }]]);
     await notPlan(a);                                                                         // возврат: остаток 1
     await post(key, "r3", 2200);                                                              // снова 1 → 0 — без новых сообщений лимита
-    expect((await outbox()).filter((r) => r.type.startsWith("limit.")).length).toBe(2);
+    expect((await outbox()).filter((r) => r.type.startsWith("limit.")).length).toBe(1);
     await L.limit.topup("p-wh", "test", 2);
     await post(key, "r4", 2300);
     await post(key, "r5", 2400);
-    expect((await outbox()).filter((r) => r.type.startsWith("limit.")).map((r) => r.type)).toEqual(["limit.low", "limit.exhausted", "limit.low", "limit.exhausted"]);
+    expect((await outbox()).filter((r) => r.type.startsWith("limit.")).map((r) => r.type)).toEqual(["limit.exhausted", "limit.low", "limit.exhausted"]);   // после пополнения при расходе 4 за 30 дней остаток 1 — менее чем на 14 суток: «мало» снова
   });
 
   type Mail = { to: string; subject: string; text: string };
@@ -282,18 +281,18 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
   };
   const mails = () => pg`select type, mail_status, mail_attempts, mail_next_at from partner_webhook_outbox order by id`;
 
-  it("письма о лимите: 15 % и ноль — на почту партнёра и копия владельцу, по одному; итог задания писем не шлёт", async () => {
+  it("письма о лимите: «хватит менее чем на 14 дней» и ноль — на почту партнёра и копия владельцу, по одному; итог задания писем не шлёт", async () => {
     const key = await partner("p-wh", 10);
     await pg`update partners set name = 'Агентство Дом', email = 'ops@partner.example' where id = 'p-wh'`;
     const ids: string[] = [];
-    for (let i = 0; i < 9; i++) ids.push(await post(key, `m${i}`, 2048 + i * 50));          // 10 → 1: порог 1,5 перейдён на 9-м
+    for (let i = 0; i < 9; i++) ids.push(await post(key, `m${i}`, 2048 + i * 50));          // 10 → 1: при расходе 7 за 30 дней остатка 3 хватает менее чем на 14 суток — на 7-м
     await done(ids[0]!);                                                                     // plan.ready — без письма
     const sent: Mail[] = [];
     const e = { ...env(), PARTNER_LIMIT_COPY_TO: "owner@remlab.example" };
     expect(await L.mail.flushPartnerMails(tick(), fakeMail([], sent), e)).toEqual({ sent: 1, retried: 0, failed: 0, noEmail: 0 });
     expect(sent.map((m) => [m.to, m.subject])).toEqual([
-      ["ops@partner.example", "remont-lab: осталось 1 из 10 планировок"], ["owner@remlab.example", "[копия] remont-lab: осталось 1 из 10 планировок"]]);
-    expect(sent[0]!.text).toContain("У «Агентство Дом» осталось 1 из 10");
+      ["ops@partner.example", "remont-lab: остаток 3 — хватит менее чем на 14 дн."], ["owner@remlab.example", "[копия] remont-lab: остаток 3 — хватит менее чем на 14 дн."]]);
+    expect(sent[0]!.text).toContain("У «Агентство Дом» осталось планировок: 3");
     expect(sent[1]!.text).toContain("Партнёр: Агентство Дом <ops@partner.example>");
     await post(key, "m9", 3000);                                                             // 1 → 0
     expect(await L.mail.flushPartnerMails(tick(), fakeMail([], sent), { ...env() })).toEqual({ sent: 1, retried: 0, failed: 0, noEmail: 0 });
@@ -305,20 +304,20 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
   it("письма о лимите: нет почты — no_email; почта не ушла — повторы 1, 5, 15, 60 мин, потом failed; вебхук тем временем своим ходом", async () => {
     const key = await partner("p-wh", 2);
     await post(key, "r1");
-    await post(key, "r2", 2100);                                                             // limit.low + limit.exhausted
+    await post(key, "r2", 2100);                                                             // limit.exhausted
     const sent: Mail[] = [];
-    expect(await L.mail.flushPartnerMails(tick(), fakeMail([], sent), env())).toEqual({ sent: 0, retried: 0, failed: 0, noEmail: 2 });
+    expect(await L.mail.flushPartnerMails(tick(), fakeMail([], sent), env())).toEqual({ sent: 0, retried: 0, failed: 0, noEmail: 1 });
     expect(sent.length).toBe(0);
     await pg`update partners set email = 'ops@partner.example'`;
     await pg`update partner_webhook_outbox set mail_status = 'pending', mail_next_at = now() - interval '1 minute'`;   // снять аренду прошлого прохода
     const t0 = new Date();
-    expect(await L.mail.flushPartnerMails(t0, fakeMail([false, false], sent), env())).toEqual({ sent: 0, retried: 2, failed: 0, noEmail: 0 });
+    expect(await L.mail.flushPartnerMails(t0, fakeMail([false, false], sent), env())).toEqual({ sent: 0, retried: 1, failed: 0, noEmail: 0 });
     const [r] = await mails();
     expect([r!.mail_attempts, Math.round((r!.mail_next_at.getTime() - t0.getTime()) / 1000)]).toEqual([1, 60]);
     expect(L.mail.MAIL_BACKOFF_MIN).toEqual([1, 5, 15, 60]);
     await pg`update partner_webhook_outbox set mail_attempts = 4, mail_next_at = now() - interval '1 minute'`;
-    expect(await L.mail.flushPartnerMails(tick(), fakeMail([false, false], sent), env())).toEqual({ sent: 0, retried: 0, failed: 2, noEmail: 0 });
-    expect((await outbox()).map((x) => x.status)).toEqual(["pending", "pending"]);           // вебхук этих строк не тронут
+    expect(await L.mail.flushPartnerMails(tick(), fakeMail([false, false], sent), env())).toEqual({ sent: 0, retried: 0, failed: 1, noEmail: 0 });
+    expect((await outbox()).map((x) => x.status)).toEqual(["pending"]);           // вебхук этих строк не тронут
     delete process.env.PARTNER_API;
     try {
       await pg`update partner_webhook_outbox set mail_status = 'pending', mail_attempts = 0, mail_next_at = now() - interval '1 minute'`;

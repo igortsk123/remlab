@@ -91,7 +91,7 @@ describe.skipIf(!URL)("админка: партнёры (real postgres)", () => 
     expect(by.a!.left).toBe("≈ 33 дн.");   // 3 задания за 14 дней: 7 / (3 / 14) ≈ 33
   });
 
-  it("письмо при 15 % при выключенном переключателе не шлём (off), «лимит истёк» — шлём", async () => {
+  it("уведомления об остатке при выключенном переключателе не шлём вовсе (off): ни «хватит менее чем на…», ни «лимит истёк»", async () => {
     await partner("m", { size: 10, lowMail: false, email: "m@example.test" });
     await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload, mail_status) values
       (${P + "ev-low"}, ${P + "m"}, 'limit.low', ${pg.json({ remaining: 1, lastTopup: 10 })}, 'pending'),
@@ -101,10 +101,9 @@ describe.skipIf(!URL)("админка: партнёры (real postgres)", () => 
       if (to === "m@example.test") sent.push(subject);   // чужие письма из общей базы не считаем
       return true;
     }, { PARTNER_API: "1" });
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain("исчерпан");
+    expect(sent).toHaveLength(0);
     const st = await pg`select type, mail_status from partner_webhook_outbox where partner_id = ${P + "m"} order by type`;
-    expect(Object.fromEntries(st.map((x) => [x.type, x.mail_status]))).toEqual({ "limit.exhausted": "sent", "limit.low": "off" });
+    expect(Object.fromEntries(st.map((x) => [x.type, x.mail_status]))).toEqual({ "limit.exhausted": "off", "limit.low": "off" });
   });
 
   it("Z152-n2: старая строка limit.unusual в очереди писем (суточного потолка больше нет) — письма нет, статус off; текст «пакет исчерпан» вместо неё не уходит", async () => {

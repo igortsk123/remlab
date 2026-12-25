@@ -124,5 +124,6 @@ export function limitNumbers(remaining: number, size: number): { big: number; of
   return { big: remaining, of: size, spent: spent(remaining, size), barPercent: remainingPercent(remaining, size) };
 }
 
-/** Легенда «Мало»: то же число, что в «Письмо придёт, когда останется N» (`lowAt`); письмо выключено — без слов про письмо. */
-export const legendLow = (lowAt: number, lowMail: boolean): string => `осталось ${num(lowAt)} и меньше${lowMail ? ", пишем письмо" : ""}`;
+/** Легенда «Мало»: полоса окрашивается, когда осталось не больше 15 % последнего пополнения (`lowAt`). Письмо с ней не связано: оно идёт по темпу расхода (Приложение № 2, п. 9), поэтому слов про письмо нет. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export const legendLow = (lowAt: number, _lowMail?: boolean): string => `осталось ${num(lowAt)} и меньше`;

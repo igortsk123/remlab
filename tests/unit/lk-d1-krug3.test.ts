@@ -63,9 +63,9 @@ describe("круг 3, пожелания d1: «7» крупно на ПК и л�
     const h = renderToStaticMarkup(createElement(Summary, { state: "active", remaining: 7, size: 10 }));
     expect(h).toMatch(/text-display-xs[^"]*md:text-display-md[^>]*>7<\/span>/);
   });
-  it("легенда «Мало»: число — то же lowAt, что в «Письмо придёт, когда останется N»; без «15 %»", () => {
-    expect(legendLow(1, true)).toBe("осталось 1 и меньше, пишем письмо");
-    expect(legendLow(15, true)).toBe("осталось 15 и меньше, пишем письмо");
+  it("легенда «Мало»: число lowAt (полоса), про письмо ни слова — письмо идёт по темпу, а не по полосе; без «15 %»", () => {
+    expect(legendLow(1, true)).toBe("осталось 1 и меньше");
+    expect(legendLow(15, true)).toBe("осталось 15 и меньше");
     expect(legendLow(2, false)).toBe("осталось 2 и меньше");
     const t = src("components/lk/LimitView.tsx");
     expect(t).toContain("<Legend lowAt={d.lowAt} lowMail={d.lowMail} />");

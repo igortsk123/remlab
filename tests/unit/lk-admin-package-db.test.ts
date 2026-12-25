@@ -159,19 +159,19 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     expect((await setPack("lkt-net", { size: 10, vid: "test" })).status).toBe(404);
   });
 
-  it("одно письмо на пополнение: после нового пополнения 15 % и «истёк» снова доходят до исходящих по одному", async () => {
+  it("одно сообщение на порог после пополнения: после нового пополнения «хватит менее чем на 14 дней» и «истёк» снова доходят до исходящих по одному", async () => {
     await partner("lkt-f", { size: 10 });
     const reserve = (job: string) => L.db.db().transaction((tx) => L.limit.reserve(tx, "lkt-f", job));
     await reserve("f1"); await reserve("f2"); await reserve("f3"); await reserve("f4"); await reserve("f5");   // 10 → 5
     await reserve("f6"); await reserve("f7"); await reserve("f8");                                              // 5 → 2
-    await reserve("f9");                                                                                        // 2 → 1: ≤ 1,5 — первое «мало»
-    await reserve("f10");                                                                                       // 1 → 0: «лимит истёк»
+    await reserve("f9");                                                                                        // 2 → 1
+    await reserve("f10");                                                                                       // 1 → 0: «лимит истёк»; «мало» (при расходе 7 за 30 дней остаток 3 — менее чем на 14 суток) ушло на 7-м
     const types = async () => (await pg`select type from partner_webhook_outbox where partner_id = 'lkt-f' order by type`).map((x) => x.type);
     expect(await types()).toEqual(["limit.exhausted", "limit.low"]);
-    await setPack("lkt-f", { size: 100, vid: "paid" });   // +90, остаток 90; порог 15 % от 90 = 13,5
-    await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) select 'lkt-f', 'reserve', -1, 'bulk' || g from generate_series(1, 76) g`;   // 90 → 14
-    await reserve("f11");   // 14 → 13: перешли порог нового пополнения
-    await reserve("f12");   // 13 → 12: уже ниже — второго письма нет
+    await setPack("lkt-f", { size: 200, vid: "paid" });   // +190, остаток 190
+    await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) select 'lkt-f', 'reserve', -1, 'bulk' || g from generate_series(1, 126) g`;   // 190 → 64; расход за 30 дней 136
+    await reserve("f11");   // 64 → 63: при расходе 137 за 30 дней хватит уже менее чем на 14 суток (было 64/4,57 ≥ 14)
+    await reserve("f12");   // 63 → 62: уже ниже — второго сообщения на этот порог нет
     expect(await types()).toEqual(["limit.exhausted", "limit.low", "limit.low"]);
   });
 
