@@ -4,6 +4,8 @@
  "poryadok": ["put", "gen", "forma", "cvet", "upak", "list"],
  "obyazatelnye": ["put", "gen", "forma", "cvet", "upak", "list"],
  "ostanovka_posle_otkaza": false,
+ "pometka_vmesto_braka_s": "cvet",
+ "_pometka_vmesto_braka_s": "Бракует только человек (ADR-0578, кроме размеров; директор Z116 25.12): с шага cvet отказ проверки программы (проверка цвета paint_color_check, мерка ΔE) — пометка «на глаз: замечание» (kontrakt.v_pometku), итог не «не готово», переделки по кругу нет. Модель для глаза — glb (upak пакует glb_cvet). forma и раньше — как были: размеры и постановка остаются отказом.",
  "zamena_vhoda": {"glb_forma": "glb_syroy", "glb_cvet": "glb_forma", "glb": "glb_cvet"},
  "shagi": {
   "put": {"modul": "tools.scout.konveyer.shag_put", "vhod": [], "popytka": ["put", "foto_glavnoe"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},

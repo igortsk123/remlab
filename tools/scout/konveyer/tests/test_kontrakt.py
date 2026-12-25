@@ -152,6 +152,18 @@ def test_pometka_vmesto_braka():
         assert not K.v_pometku(imya, r, cfg) and 'pometka_koda' not in r.chisla, (imya, r)
 
 
+def test_k6t_cvet_pometka_ne_brak():
+    """Z116 (директор 25.12, ADR-0578): в конвейере k6t отказ проверки цвета и всё после неё — пометка для глаза, а форма (размеры, постановка) и раньше — отказ, как был."""
+    cfg = json.load(open(os.path.join(HERE, '..', 'shagi-k6t.json'), encoding='utf-8'))
+    assert [i for i in cfg['poryadok'] if K.pometka_vmesto_braka(i, cfg)] == ['cvet', 'upak', 'list']
+    rez = K.Rezultat('ne_proshla', prichina='paint_color_check: брак — цвет, которого нет на фото: 6.7 % площади', chisla={'ΔE': 9.0})
+    assert K.v_pometku('cvet', rez, cfg) and K.na_proverke({'status': rez.status, 'chisla': rez.chisla})
+    assert K.schitat_itog({'forma': zap('proshla'), 'cvet': {'status': rez.status, 'prichina': rez.prichina, 'chisla': rez.chisla, 'vhod_sha': 'a' * 64}},
+                          ['forma', 'cvet'], 's', 's')['status'] == 'ne_provereno', 'замечание цвета — «на проверке», не «не готово»'
+    forma = K.Rezultat('ne_proshla', prichina='razmer: 83 % от карточки')
+    assert not K.v_pometku('forma', forma, cfg) and 'pometka_koda' not in forma.chisla, 'брак по размерам остаётся отказом'
+
+
 def rez_fayla(papka, imya, tekst, status='proshla', prichina='', dollary=0.0):
     put = zapisat_fayl(os.path.join(papka, K.IMYA_FAYLA[imya]), tekst)
     return K.Rezultat(status, prichina=prichina, vyhod={imya: put}, dollary=dollary, chisla={'t': tekst})

@@ -91,7 +91,9 @@ def test_fajl_shagov_k6t_kak_k6_krome_gen():
     """к6т = к6, кроме gen (форма TRELLIS.2) и шага цвета: cvet сразу после forma, канон цвета в dop (как к3–к5), без рычага переделки (gen не пересчитывается)."""
     k6, k6t = R.zagruzit_konfig(os.path.join(KONV, 'shagi-k6.json')), R.zagruzit_konfig(os.path.join(KONV, 'shagi-k6t.json'))
     assert k6t['shagi']['gen']['modul'] == 'tools.scout.konveyer.shag_gen_k6t'
-    bez_cveta = {k: ([s for s in v if s != 'cvet'] if k in ('poryadok', 'obyazatelnye') else v) for k, v in k6t.items() if k not in ('_about', 'shagi', 'konvejer', 'dop')}
+    assert k6t['pometka_vmesto_braka_s'] == 'cvet' and 'pometka_vmesto_braka_s' not in k6     # Z116 25.12: отказ проверки цвета — пометка глазу (у к6 шага цвета нет)
+    bez_cveta = {k: ([s for s in v if s != 'cvet'] if k in ('poryadok', 'obyazatelnye') else v) for k, v in k6t.items()
+                 if k not in ('_about', 'shagi', 'konvejer', 'dop', 'pometka_vmesto_braka_s', '_pometka_vmesto_braka_s')}
     assert bez_cveta == {k: v for k, v in k6.items() if k not in ('_about', 'shagi', 'konvejer')}
     assert k6t['dop'] == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True} and 'dop' not in k6
     for k in ('poryadok', 'obyazatelnye'):
