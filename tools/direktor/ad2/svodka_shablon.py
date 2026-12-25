@@ -150,12 +150,12 @@ def kak_schitaetsya(g, sost_d, sha):
     """Строки /plan: формула, источник, что считается проверенным."""
     vsego = sum(e['ves'] for n in g['napravleniya'] for e in n['etapy'])
     gotov = sum(e['ves'] for n in g['napravleniya'] for e in n['etapy'] if e['prinyat'])
-    chisl = sum(1 for n in g['napravleniya'] for e in n['etapy'] if e['prinyat'])
+    chisl = sum(1 for n in g['napravleniya'] for e in n['etapy'] if e['tverdo'])
     vseh = sum(len(n['etapy']) for n in g['napravleniya'])
     u = sost_d['utverzhdeno']
     out = ['Как считается готовность:',
            f'• сумма весов принятых этапов из {vsego}: {gotov} из {vsego} → {g["obshchaya"]}% (этапов принято {chisl} из {vseh});',
-           ('• этап считается принятым, если у задачи 100 % в реестре или есть приёмка текущей ревизии (режим состава «по реестру»); частичного % у этапа нет;'
+           ('• в процент идёт этап со 100 % в реестре или с приёмкой текущей ревизии (режим состава «по реестру»), а «принято» — только приёмка или ЗАКРЫТ в журнале; остальное — «готово, ждёт приёмки»; частичного % у этапа нет;'
             if sost_d.get('prinyato_po') == 'reestr' else
             '• этап считается принятым только по приёмке текущей ревизии задачи (событие «принято»), не по % в реестре; частичного % у этапа нет;'),
            f'• состав и веса: файл, утверждён {u["kem"]} {u["kogda"]} (TG {u["tg"]}), отпечаток {sha[:8]}; веса не меняются без нового утверждения.']

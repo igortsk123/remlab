@@ -150,6 +150,30 @@ def test_k1_p4_zanyatoe_okno_toj_zhe_zadachi_podtverzhdaet(mir):
     assert [(x[1], x[2]) for x in obhod(mir, 6)['kontrol']] == [('p6', 'podtverzhdeno')]
 
 
+def test_k1_p5_prinyato_tolko_po_priyomke_ili_zakryt_obshchij_procent_tot_zhe():
+    """Круг 1, п.5 (решение советника, TG 5686): в режиме «по реестру» этап со 100 % без приёмки — «готово, ждёт приёмки»; «принято» — приёмка или ЗАКРЫТ в журнале;
+    вес в общем % остаётся (общий % тот же)."""
+    import json
+    import sostav as sg
+    from test_ad2_napravleniya import md_dlya, sostav_dict, stroki_md, zz as zz_n
+    d = sostav_dict()
+    d['prinyato_po'] = 'reestr'
+    pri = {'Z1': {}, 'Z2': {'po': 'reestr'}}                                     # Z1 — настоящая приёмка; Z2 — 100 % только по реестру
+    rows = zz_n(Z1=100, Z2=100)
+    g0 = sg.gotovnost(d, pri, {'Z1', 'Z2', 'Z4', 'Z5'}, rows)
+    a = g0['napravleniya'][0]
+    assert (a['prinyato_n'], a['gotovo_n'], a['vsego_n']) == (1, 1, 2)
+    assert g0['obshchaya'] == 50 and [e['prinyat'] for e in a['etapy']] == [True, True] and [e['tverdo'] for e in a['etapy']] == [True, False]   # вес Z2 в общем % остаётся: (30+20)/100
+    rows_z = [dict(r, zakryta_zhurnal=r['id'] == 'Z2') for r in rows]               # Z2 закрыта в журнале — принята и по строгому счёту
+    a = sg.gotovnost(d, pri, {'Z1', 'Z2', 'Z4', 'Z5'}, rows_z)['napravleniya'][0]
+    assert (a['prinyato_n'], a['gotovo_n']) == (2, 0)
+    st = stroki_md(md_dlya(d, pri, rows))[0]
+    assert 'принято 1 из 2' in st and 'готово — ждёт приёмки 1' in st
+    st = stroki_md(md_dlya(d, pri, rows_z))[0]
+    assert 'принято 2 из 2' in st and 'ждёт приёмки' not in st
+    json.dumps(g0)                                                                  # результат остаётся сериализуемым
+
+
 def _poruchenija(c):
     import json
     return {json.loads(d)['poruchenie'] for (d,) in c.execute("SELECT details FROM history WHERE kind='ukazanie.ad2'")}

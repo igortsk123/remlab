@@ -186,7 +186,7 @@ def md(sost, gotov, rows, cikly, now):
         gl = glavnaya(n, po_id, set(e['z'] for e in g['etapy'] if e['prinyat']))
         dalshe = (po_id.get(gl, {}).get('chto') or po_id.get(gl, {}).get('kto') or '').strip() if gl else ('все задачи закрыты' if g['vsego_n'] else n.get('net_zadach', 'задач нет'))
         dalshe = re.sub(r'\s+', ' ', dalshe)[:140]
-        pr = f" (принято {g['prinyato_n']} из {g['vsego_n']})" if g['vsego_n'] else ''
+        pr = f" (принято {g['prinyato_n']} из {g['vsego_n']}" + (f", готово — ждёт приёмки {g['gotovo_n']}" if g.get('gotovo_n') else '') + ')' if g['vsego_n'] else '' 
         L.append(' | '.join([str(k), n['nazvanie'], '—' if pct is None else str(pct), stroka_orientira(n, o, now) + (f" · {o['text']}" if o['text'] else ''),
                              (dalshe or 'нет описания') + pr, n.get('cel', '—')]))
     return '\n'.join(L) + '\n'
@@ -244,7 +244,7 @@ def bloki(sost, g, zz, cikly, now, prezhde=None, uroven=0, skryt=()):
             continue
         pct = gn['pct_hod']
         o = ocenka(n, pct, seriya(n, cikly), now)
-        pr = f" · принято {gn['prinyato_n']} из {gn['vsego_n']}" if gn['vsego_n'] else ''
+        pr = f" · принято {gn['prinyato_n']} из {gn['vsego_n']}" + (f" · готово, ждёт приёмки {gn['gotovo_n']}" if gn.get('gotovo_n') else '') if gn['vsego_n'] else '' 
         if pct is None:
             s1 = f"{k}. {n['nazvanie']} — задач пока нет"
         else:

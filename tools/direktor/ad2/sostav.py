@@ -142,8 +142,14 @@ def gotovnost(sostav, prinyatye, sut_v_baze, zz=None):
     vne_bez_napr=[Zn]). Направление с открытой задачей вне состава — не выше 99 %, общая — тоже, если такие задачи есть (честно: работа не кончена)."""
     po_napr, bez_napr = vne_sostava(sostav, zz, prinyatye) if zz is not None else ({}, [])
     out, vse_ves, gotov = [], 0, 0
+    zakr = {z['id'] for z in zz if z.get('zakryta_zhurnal')} if zz else set()
+    def tverdo(z):                                                 # Z76 (Astra к1 п.5, решение советника): «принято» — приёмка или ЗАКРЫТ в журнале; 100 % в реестре без этого — «готово, ждёт приёмки» (вес в общем % тот же)
+        if z not in prinyatye:
+            return False
+        v = prinyatye[z] if isinstance(prinyatye, dict) else None                # значение — как отдала приёмка (dict/число); только пометка режима «reestr» не приёмка
+        return z in zakr or not (isinstance(v, dict) and v.get('po') == 'reestr')
     for n in sostav['napravleniya']:
-        et = [dict(z=e['z'], chto=e['chto'], ves=e['ves'], prinyat=e['z'] in prinyatye, v_baze=e['z'] in sut_v_baze) for e in n['etapy']]
+        et = [dict(z=e['z'], chto=e['chto'], ves=e['ves'], prinyat=e['z'] in prinyatye, tverdo=tverdo(e['z']), v_baze=e['z'] in sut_v_baze) for e in n['etapy']]
         v = sum(e['ves'] for e in et)
         g = sum(e['ves'] for e in et if e['prinyat'])
         vse_ves += v
@@ -156,7 +162,7 @@ def gotovnost(sostav, prinyatye, sut_v_baze, zz=None):
             ph = ng.pct_po_hodu(n['etapy'], {z['id']: z['pr'] for z in zz}, prinyatye)
             ph = min(ph, 99) if (ph is not None and vne) else ph
         out.append(dict(id=n['id'], nazvanie=n['nazvanie'], pct=min(pct, 99) if vne else pct, vesa=v, prinyato=g, vne=vne, etapy=et,
-                        pct_hod=ph, prinyato_n=sum(1 for e in et if e['prinyat']), vsego_n=len(et), cel=n.get('cel'), orientir=n.get('orientir'),
+                        pct_hod=ph, prinyato_n=sum(1 for e in et if e['tverdo']), gotovo_n=sum(1 for e in et if e['prinyat'] and not e['tverdo']), vsego_n=len(et), cel=n.get('cel'), orientir=n.get('orientir'),
                         prochee=bool(n.get('prochee')), glavnaya=n.get('glavnaya'), net_zadach=n.get('net_zadach')))
     obshchaya = round(100 * gotov / vse_ves)                       # общая готовность — по ПРИНЯТЫМ весам, как раньше (% по ходу её не меняет)
     return dict(obshchaya=min(obshchaya, 99) if (po_napr or bez_napr) else obshchaya, napravleniya=out,
