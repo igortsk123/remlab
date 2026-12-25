@@ -174,3 +174,55 @@ def test_pereosnova_bez_kopii_ne_pishet(tmp_path, monkeypatch):
     open(pl["kopiya_do"], "ab").close()
     assert os.path.exists(pl["kopiya_do"])
     po.pereosnova(db, "D05c", fq, da=True)                          # повтор: «уже верно», копия не требуется
+
+
+def _kontrol_common(db, papka):
+    with s.tx(db, True) as c:
+        return [r for r in dz.kontrol(c, papka) if r['istochnik'] == 'D05c'][0]
+
+
+def _prichiny_na_srez(db, papka):
+    """Причины стопа контроля на момент сразу после снятия среза (как обход сразу после дозаписи)."""
+    from datetime import timedelta
+    with s.tx(db, True) as c:
+        t = dz.vremya_snyatiya(papka)
+        return pv.kontrol_prichiny(c, na=(t + timedelta(minutes=1)).isoformat())
+
+
+def test_posle_pereosnovy_kontrol_ne_schitaet_podtverzhdennuyu_pravku_poteryannoj(tmp_path):
+    """25.12: после pereosnova --da и дозаписи контроль писал «журнал tg-remlab@common: потеряно правок — 1» — принятый текст в legacy остался прежним."""
+    db, p, f = _prinyat(tmp_path)
+    q, fq = _pravka(tmp_path, p, _skryt)
+    assert _kontrol_common(db, q)['propuski_redakcij'] == 1, 'до подтверждения правка видна как потерянная — контроль её не прячет'
+    po.pereosnova(db, 'D05c', fq, da=True)
+    assert _kontrol_common(db, q)['propuski_redakcij'] == 0
+    res, status = dz.dozapis(db, q)
+    assert status == 'imported'
+    k = _kontrol_common(db, q)
+    assert k['propuski_redakcij'] == 0 and k['propuski'] == 0 and k['prefiks_ok'] and k['dubli_v_baze'] == 0 and k['lishnie_v_baze'] == 0
+    assert not [x for x in _prichiny_na_srez(db, q) if 'потеряно правок' in x], _prichiny_na_srez(db, q)
+    assert _prichiny_na_srez(db, q) == [], _prichiny_na_srez(db, q)
+
+
+def test_podtverzhdenie_ne_pokryvaet_vtoruyu_pravku_toj_zhe_stroki(tmp_path):
+    db, p, f = _prinyat(tmp_path)
+    q, fq = _pravka(tmp_path, p, _skryt)
+    po.pereosnova(db, 'D05c', fq, da=True)
+    dz.dozapis(db, q)
+    t = fq.read_text(encoding='utf-8')
+    fq.write_text(t.replace('<токен скрыт>', '<ещё раз правили>'), encoding='utf-8')            # та же строка правлена ПОСЛЕ подтверждения
+    k = _kontrol_common(db, q)
+    assert k['propuski_redakcij'] == 1 and not k['prefiks_ok'], k
+
+
+def test_podtverzhdenie_ne_pokryvaet_drugie_stroki(tmp_path):
+    db, p, f = _prinyat(tmp_path)
+    q, fq = _pravka(tmp_path, p, _skryt)
+    po.pereosnova(db, 'D05c', fq, da=True)
+    dz.dozapis(db, q)
+    assert _kontrol_common(db, q)['propuski_redakcij'] == 0
+    stroki = fq.read_text(encoding='utf-8').splitlines()
+    stroki[0] = stroki[0].replace('слово 910', 'слово 910 иначе')                              # ДРУГАЯ принятая строка — не подтверждена
+    fq.write_text(''.join(x + '\n' for x in stroki), encoding='utf-8')
+    k = _kontrol_common(db, q)
+    assert k['propuski_redakcij'] == 2 and not k['prefiks_ok'], k                   # правка и новой строки, и (раз начало файла не то, что подтверждено) старой подтверждённой — обе видны

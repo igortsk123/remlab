@@ -434,6 +434,27 @@ def vremya_snyatiya(vhod):
     return min(ts)
 
 
+def podtverzhdennye(c, zs, raw):
+    """{номер строки: отпечаток}: строки журнала `zs`, правку которых директор подтвердил переосновой (`pereosnova.py`, событие `ad2.poziciya` с пометкой `pereosnova`).
+    Отпечаток — у строки В ФАЙЛЕ, но только пока начало файла до подтверждённой позиции совпадает с SHA события: правили ещё раз — подтверждение не действует.
+    Без этого контроль считал бы подтверждённую правку «потерянной» (принятый текст в `legacy` остаётся прежним: его правка — решение владельца базы)."""
+    out, stroki = {}, None
+    for (d,) in c.execute("""SELECT details FROM history WHERE kind='ad2.poziciya' AND json_extract(details, '$.pereosnova') IS NOT NULL
+                             AND coalesce(json_extract(details, '$.istochnik'), 'D05')=? ORDER BY seq""", (zs,)):
+        p = json.loads(d)
+        if len(raw) < p['bajty'] or s.sha(raw[:p['bajty']]) != p['sha']:
+            continue
+        stroki = stroki if stroki is not None else raw.split(b'\n')
+        for k in p['pereosnova']['stroki']:
+            try:
+                ev = json.loads(stroki[k - 1])
+            except (ValueError, IndexError):
+                continue
+            if isinstance(ev, dict) and ev.get('t') == 'msg':
+                out[k] = otpechatok(ev)
+    return out
+
+
 def kontrol(c, vhod, do=None, ot=None):
     """Состояние каждого журнала владельца в срезе (аудит 17 п. 1 и 3; Astra Б4–Б5, В3), только чтение. do, ot — окно по времени слова (ISO UTC).
     → [dict(istochnik, bot, status, strok, unikalnyh, v_baze, propuski, propuski_redakcij, lishnie_v_baze, dubli_v_baze, prefiks_ok, hvost_oborvan,
@@ -447,10 +468,12 @@ def kontrol(c, vhod, do=None, ot=None):
     stroki_l = {(src, n): r for src, n, r in c.execute(f"SELECT source,line,raw FROM legacy WHERE source IN ({','.join('?' * len(ZHURNALY))}) AND raw LIKE '%\"msg\"%'", tuple(ZHURNALY))}
     for zs, (imya, suf) in ZHURNALY.items():
         f = vhod / imya
-        baza, fp_baza = {}, {}
+        baza, fp_baza, linii = {}, {}, {}
         for b, ch, m, rev, rec, ref in c.execute('SELECT bot,chat,mid,rev,received,body_ref FROM inbox'):
             if istochnik_bota(b) == zs and (not do or rec <= do) and (not ot or rec >= ot):
                 baza.setdefault((b, ch, m), []).append((rev, rec))
+                if ref.split('/')[0] == zs:
+                    linii.setdefault((b, ch, m), set()).add(stroka_ref(ref))
                 r = stroki_l.get((ref.split('/')[0], stroka_ref(ref)))
                 if r:
                     fp_baza.setdefault((b, ch, m), set()).add(soderzhanie(r))
@@ -469,6 +492,11 @@ def kontrol(c, vhod, do=None, ot=None):
             r['prefiks_ok'] = len(raw) >= bajty and s.sha(raw[:bajty]) == sha0
             r['hvost_oborvan'] = bool(raw) and not raw.endswith(b'\n')
             stroki = zh.splitlines() if zh.endswith('\n') or not zh else zh.splitlines()[:-1]
+            podtv = podtverzhdennye(c, zs, raw)                     # подтверждённые переосновой правки принятых строк — не «потерянные»
+            for k, nomera in linii.items():
+                for n in nomera:
+                    if n in podtv:
+                        fp_baza.setdefault(k, set()).add(podtv[n])
             evs = [e for e in map(json.loads, stroki) if e.get('t') == 'msg' and (not do or e['ts'] <= do) and (not ot or e['ts'] >= ot)]
             kl = {}
             for e in evs:
