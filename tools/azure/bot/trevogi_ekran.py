@@ -108,6 +108,11 @@ def prichina(pr: str) -> str:
     m = re.fullmatch(r'GPT по токенам: (.+)', s)
     if m:
         return '; '.join(predel(x) for x in m.group(1).split('; '))
+    m = re.fullmatch(r'потолок сервиса «(.+?)»: месяц ([\d.,]+) долл\. ≥ ([\d.,]+)', s)
+    if m:
+        return f'расход сервиса «{m.group(1)}» за месяц {chislo(m.group(2))} долл. при потолке {chislo(m.group(3))}'
+    if s.startswith('метка remlab-servis='):
+        return 'метка сервиса не сходится с видом ресурса'
     return s[:160]
 
 
@@ -132,11 +137,16 @@ def _bez_prefiksa(stroka: str) -> tuple[str, str]:
     return stroka, 'boevoj'
 
 
+SERVIS_KARTOCHKI = {                                         # слово сторожа → (что сделал, что с данными)
+    'закрыть доступ': ('закрыл доступ к хранилищу', 'Данные целы, они никуда не делись. Доступ можно открыть в портале; пока расход выше потолка, сторож закроет снова.'),
+    'выключить': ('остановил базу', 'Данные целы. Azure сам включит базу через 7 дней — сторож остановит снова, пока расход выше потолка.'),
+    'удалить': ('удалил', 'Данные хранилищ, сейфа и базы не тронуты.'),
+}
 KNOPKI_ZAPUSHCHENO = [{'text': KN_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}, {'text': KN_VSE, 'callback_data': 'tr_all'}]
 KNOPKI_VOZVRAT = [{'text': KN_KAK, 'callback_data': 'tr_kak'}, {'text': KN_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}]
 KNOPKI_KLYUCH = [{'text': KN_KLYUCH, 'callback_data': 'klyuch'}]
 
-_DEISTVIE = re.compile(r'^(освободить виновника|освободить|остановить|не трогать, ❗|не удалять: закрыть публичный доступ, ❗): (.+?) — (.+?) \(\+(\d)\)$')
+_DEISTVIE = re.compile(r'^(освободить виновника|освободить|остановить|закрыть доступ|выключить|удалить|не трогать, ❗|не удалять: закрыть публичный доступ, ❗): (.+?) — (.+?) \(\+(\d)\)$')
 
 
 def razobrat(stroka: str, schetchik: int | None = None) -> dict:
@@ -158,6 +168,14 @@ def razobrat(stroka: str, schetchik: int | None = None) -> dict:
         de, res, pr, sc = m.group(1), m.group(2), m.group(3), int(m.group(4))
         n, v = imya(res), vid(res)
         pr_ru = prichina(pr)
+        sv = re.fullmatch(r'потолок сервиса «(.+?)»: .+', pr)
+        if sv and de in SERVIS_KARTOCHKI:                    # потолок сервиса плана (директор 25.12, ❓57): данные и секреты сторож не стирает
+            glag_s, fakt_s = SERVIS_KARTOCHKI[de]
+            return otvet('⚠️', f'Сторож {glag_s}{by} {kod(n)}', f'{glag_s}{by} {n} — {pr_ru}', f'Почему: {e(pr_ru)}.', fakt(fakt_s),
+                         *([f'Срабатываний за сутки: {schetchik} из 3'] if sc and schetchik is not None else []))
+        if sv and de.startswith('не трогать'):
+            return otvet('❗', f'Расход сервиса «{e(sv.group(1))}» выше потолка', f'расход «{sv.group(1)}» выше потолка — {pr_ru}', f'Почему: {e(pr_ru)}.',
+                         'Сторож секреты и данные не стирает и сам ничего не выключал: это решает человек. Чинит директор.')
         if de.startswith(('не трогать', 'не удалять')):
             return otvet('❗', f'Сторож заметил {v} {kod(n)}', f'заметил {n} — {pr_ru}', f'Почему: {e(pr_ru)}.',
                          'Сам не выключал: это решает человек. Чинит директор.')
@@ -193,9 +211,14 @@ def razobrat(stroka: str, schetchik: int | None = None) -> dict:
     m = re.fullmatch(r'❗ потолок GPT по токенам сейчас не работает: (.+)', s)
     if m:
         return otvet('❗', 'Потолок GPT сейчас не работает', 'потолок GPT не работает', f'Причина: {e(m.group(1)[:160])}.', 'Деньги за GPT не ограничены, пока это не починят. Чинит директор.')
-    m = re.fullmatch(r'(гашу|удаляю): (.+?) — принято (\d+)', s)
+    m = re.fullmatch(r'❗ потолки сервисов по счёту Azure сейчас не работают: (.+)', s)
     if m:
-        return otvet('⚠️', f'Сторож {"удаляет" if m.group(1) == "удаляю" else "выключает"} {kod(m.group(2))}', f'{"удаляет" if m.group(1) == "удаляю" else "выключает"} {m.group(2)}',
+        return otvet('❗', 'Потолки сервисов сейчас не работают', 'потолки сервисов не работают', f'Причина: {e(m.group(1)[:160])}.',
+                     'Деньги по хранилищам, очереди, реестру и базе не ограничены, пока это не починят. Чинит директор.')
+    m = re.fullmatch(r'(гашу|удаляю|закрываю доступ|выключаю): (.+?) — принято (\d+)', s)
+    if m:
+        glag_p = {'удаляю': 'удаляет', 'гашу': 'выключает', 'выключаю': 'выключает', 'закрываю доступ': 'закрывает доступ к'}[m.group(1)]
+        return otvet('⚠️', f'Сторож {glag_p} {kod(m.group(2))}', f'{glag_p} {m.group(2)}',
                      f'Azure принял команду (код {m.group(3)}).', 'Проверьте через пять минут в «Что запущено».')
     m = re.fullmatch(r'остановлено: (.+)', s)
     if m:

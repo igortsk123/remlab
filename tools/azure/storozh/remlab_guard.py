@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 REZHIM = 'proba'
 VYCHISLITELNYE = {'vm', 'vmss', 'ca_job', 'openai'}              # их сторож останавливает; прочее — только ❗
-IZVESTNYE = VYCHISLITELNYE | {'blob', 'acr', 'servicebus', 'monitor', 'keyvault', 'disk', 'sshkey', 'ca_env', 'set'}
+IZVESTNYE = VYCHISLITELNYE | {'blob', 'acr', 'servicebus', 'monitor', 'keyvault', 'disk', 'sshkey', 'ca_env', 'set', 'docint', 'postgres', 'funkcii', 'funkcii_plan', 'law'}
 GPU_KLASS = {'Standard_NC24ads_A100_v4': 'a100', 'Standard_NC48ads_A100_v4': 'a100', 'Standard_NV18ads_A10_v5': 'a10',
              'Standard_NV36ads_A10_v5': 'a10', 'Standard_NC4as_T4_v3': 't4'}
 VCPU = {'Standard_NC24ads_A100_v4': 24, 'Standard_NC48ads_A100_v4': 48, 'Standard_NV18ads_A10_v5': 18, 'Standard_NV36ads_A10_v5': 36,
@@ -35,6 +35,23 @@ HRANILISHCHE = {'blob_hot_gb': 1000, 'blob_cool_gb': 3000, 'acr_gb': 200, 'trafi
 AZURE_NE_CHITAETSYA_MIN = 15
 KONTROLLER_PULS_S = 120
 
+# Сервисы плана с потолком по счёту (директор 25.12, ❓57): метка remlab-servis «<номер>:<имя>»; расход месяца сервиса (Cost Management) ≥ potolki[potolok] →
+# действие над ресурсами с этим номером. Данные и секреты не стираем: Storage — закрыть доступ, PostgreSQL — остановить (Azure включит сам через 7 дней —
+# сторож остановит снова), Key Vault — только ❗; остальные пять — удалить (образы в ghcr, очередь и журналы пересоздаются).
+# Тот же список номеров — azure_storozh.TIPY_NOMERA / DEJSTVIE_NOMERA (тест сверяет), потолки — файл порогов и «Сервисы» бота.
+SERVISY_STOROZHA = {
+    4: dict(imya='Document Intelligence', potolok='docint', glagol='удалить', tipy={'docint'}),
+    5: dict(imya='Blob Hot', potolok='blob', glagol='закрыть доступ', tipy={'blob'}),
+    6: dict(imya='Blob Cool', potolok='kopii', glagol='закрыть доступ', tipy={'blob'}),
+    7: dict(imya='Container Registry', potolok='acr', glagol='удалить', tipy={'acr'}),
+    8: dict(imya='Service Bus', potolok='ochered', glagol='удалить', tipy={'servicebus'}),
+    9: dict(imya='Log Analytics', potolok='monitor', glagol='удалить', tipy={'law'}),
+    10: dict(imya='Key Vault', potolok='sejf', glagol='не трогать, ❗', tipy={'keyvault'}),
+    11: dict(imya='Functions', potolok='funkcii', glagol='удалить', tipy={'funkcii', 'funkcii_plan'}),
+    12: dict(imya='PostgreSQL', potolok='postgres', glagol='выключить', tipy={'postgres'}),
+}
+TIPY_SERVISOV = {t_ for sp in SERVISY_STOROZHA.values() for t_ in sp['tipy']}
+
 # Права ключа сторожа в Azure (Z113, директор 22.12: ОДИН источник) — бот @RemLab_Azure_bot строит по ним роль сторожа на группе RemLab.
 # Действие сторожа → права Azure; роль = чтение + объединение. Новое действие сторожа — строкой сюда; роль обновится при новой вставке ключа.
 PRAVA_CHTENIYA = [
@@ -43,6 +60,9 @@ PRAVA_CHTENIYA = [
     'Microsoft.Compute/virtualMachineScaleSets/read', 'Microsoft.App/jobs/read', 'Microsoft.App/jobs/executions/read',
     'Microsoft.CognitiveServices/accounts/read', 'Microsoft.CognitiveServices/accounts/deployments/read',
     'Microsoft.Insights/metrics/read', 'Microsoft.Insights/eventtypes/values/read',
+    'Microsoft.Storage/storageAccounts/read', 'Microsoft.KeyVault/vaults/read', 'Microsoft.ServiceBus/namespaces/read',     # сервисы плана (директор 25.12, ❓57)
+    'Microsoft.ContainerRegistry/registries/read', 'Microsoft.OperationalInsights/workspaces/read', 'Microsoft.DBforPostgreSQL/flexibleServers/read',
+    'Microsoft.Web/sites/read', 'Microsoft.Web/serverfarms/read',
     'Microsoft.Authorization/roleAssignments/read',   # бот сверяет, что у ключа сторожа нет лишних ролей; сторож находит назначение контроллера
 ]
 PRAVA_DEJSTVIJ = {
@@ -58,6 +78,14 @@ PRAVA_DEJSTVIJ = {
     # снять Contributor у контроллера (третье срабатывание, денежный предел). Только с условием на назначении роли
     # (бот, ABAC): удалить можно лишь назначение роли CONTRIBUTOR у KONTROLLER — чужие роли ключ снять не может.
     'snyat_rol_kontrollera': ['Microsoft.Authorization/roleAssignments/delete'],
+    # потолки сервисов плана (❓57): данные и секреты не стираем — права удалить хранилище, сейф и базу у ключа НЕТ вовсе (тест)
+    'zakryt_dostup_hranilishcha': ['Microsoft.Storage/storageAccounts/write'],           # закрыть публичный и ключевой доступ (PATCH); данные целы
+    'ostanovit_postgres': ['Microsoft.DBforPostgreSQL/flexibleServers/stop/action'],
+    'udalit_acr': ['Microsoft.ContainerRegistry/registries/delete'],
+    'udalit_servicebus': ['Microsoft.ServiceBus/namespaces/delete'],
+    'udalit_log_analytics': ['Microsoft.OperationalInsights/workspaces/delete'],
+    'udalit_funkcii': ['Microsoft.Web/sites/delete', 'Microsoft.Web/serverfarms/delete'],
+    'udalit_docint': ['Microsoft.CognitiveServices/accounts/delete'],
 }
 ROL_DEJSTVIYA = PRAVA_CHTENIYA + sorted({p for v in PRAVA_DEJSTVIJ.values() for p in v})
 CONTRIBUTOR = 'b24988ac-6180-42a0-ab88-20f7382dd24c'   # встроенная роль Contributor — её сторож снимает у контроллера
@@ -153,6 +181,23 @@ def nachalo_mesyaca(start, now):
     return start + timedelta(days=30 * k)
 
 
+def servisy_nad_potolkom(snimok, porogi):
+    """[(ресурс, № сервиса, расход месяца, потолок)] — ресурсы с меткой сервиса плана, чей сервис по СВЕЖЕМУ чтению расхода уже ≥ потолка. Нет чтения — пусто."""
+    ss = snimok.get('servisy_schet')
+    if not (ss and ss.get('ok')):
+        return []
+    mesyac = {int(k): float(v) for k, v in (ss.get('mesyac') or {}).items() if str(k).lstrip('-').isdigit()}    # ключи — числа; после JSON (кэш) — строки
+    out = []
+    for r in snimok.get('resursy', []):
+        sp = SERVISY_STOROZHA.get(r.get('nomer'))
+        if not sp or r['tip'] not in sp['tipy']:
+            continue
+        potolok = (porogi.get('potolki') or {}).get(sp['potolok'])
+        if isinstance(potolok, (int, float)) and not isinstance(potolok, bool) and mesyac.get(r['nomer'], 0.0) >= potolok:
+            out.append((r, r['nomer'], mesyac.get(r['nomer'], 0.0), potolok))
+    return out
+
+
 def lestnica(c, now, snimok, ceny, porogi, zakazy):
     """Все срабатывания тика: [(ключ, ресурс, причина, действие, счёт +1/0)]. Ключ — ресурс+запуск+причина: одно и то же не считается дважды."""
     out = []
@@ -193,6 +238,13 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
         for r in res:
             if r['tip'] == 'openai' and r.get('teg_servis') == 'gpt' and r.get('rabotaet') and pr:
                 dob(r, 'GPT по токенам: ' + '; '.join(pr), 'остановить', 0)   # снять развёртывания учётки; счёт не растёт — это не ошибка контроллера
+    for r, nm, mes, potolok in servisy_nad_potolkom(snimok, porogi):           # потолок сервиса плана по счёту Azure (месяц)
+        sp = SERVISY_STOROZHA[nm]
+        dob(dict(r, nachalo=now.strftime('%Y-%m')), f"потолок сервиса «{sp['imya']}»: месяц {mes:.2f} долл. ≥ {potolok}", sp['glagol'], 0)
+    for r in res:                                                            # метка remlab-servis не сходится с типом ресурса: не трогаем, только ❗ (раз)
+        nm = r.get('nomer')
+        if r['tip'] in TIPY_SERVISOV and nm is not None and r['tip'] not in (SERVISY_STOROZHA.get(nm) or {}).get('tipy', ()):
+            dob(dict(r, nachalo=''), f"метка remlab-servis={str(r.get('teg_servis'))[:40]} не сходится с типом {r['tip']}", 'не трогать, ❗', 0)
     for r in res:                                                            # срок жизни метки вышел, а ресурс жив: удаление не прошло (политика, сбой)
         if r.get('teg_job') and r.get('teg_do'):
             try:
@@ -361,6 +413,12 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                 if not posl or (now - utc(posl)).total_seconds() >= 6 * 3600:
                     sost_zapisat(c, 'gpt_schet_oshibka_ts', now.isoformat())
                     stroki.append(f"❗ потолок GPT по токенам сейчас не работает: {gs_.get('oshibka') or 'причина не названа'}")
+            ss_ = snimok.get('servisy_schet')
+            if ss_ and not ss_.get('ok'):                    # потолки сервисов по счёту не работают: сказать, не чаще раза в 6 ч
+                posl = sost(c, 'servisy_schet_oshibka_ts')
+                if not posl or (now - utc(posl)).total_seconds() >= 6 * 3600:
+                    sost_zapisat(c, 'servisy_schet_oshibka_ts', now.isoformat())
+                    stroki.append(f"❗ потолки сервисов по счёту Azure сейчас не работают: {ss_.get('oshibka') or 'причина не названа'}")
         schetchik = c.execute('SELECT coalesce(sum(schet),0) FROM srabatyvaniya WHERE ts > ? AND ts > ?',
                               ((now - timedelta(days=1)).isoformat(), sost(c, 'schetchik_sbros', ''))).fetchone()[0]
         if schetchik >= 3 and not rol_snyata:
@@ -458,7 +516,13 @@ def azure_tik(c, x, now, http=None):
         kesh = AZ.schet_gpt_zhivoj(az, uch, sost(c, 'gpt_schet_kesh'), now, (ceny or {}).get('gpt_1m'))   # только чтение (метрики Azure Monitor); кэш 2 мин
         sost_zapisat(c, 'gpt_schet_kesh', kesh)
         snimok['gpt_schet'] = kesh['data']
-    r = tik(c, now, snimok, ceny, chitat(x.porogi), chitat(x.zakazy), x.puls, x.zhurnal, rezhim)
+    porogi_ = chitat(x.porogi)
+    if snimok.get('azure_ok') and az and any(r_.get('nomer') in SERVISY_STOROZHA and r_['tip'] in SERVISY_STOROZHA[r_['nomer']]['tipy'] for r_ in snimok.get('resursy', [])):
+        kesh = AZ.schet_servisov_zhivoj(az, f'/subscriptions/{sub}/resourceGroups/{x.grupa}', sost(c, 'servisy_schet_kesh'), now,
+                                        porogi_.get('kurs_gbp') if isinstance(porogi_, dict) else None)       # только чтение (Cost Management); кэш 15 мин
+        sost_zapisat(c, 'servisy_schet_kesh', kesh)
+        snimok['servisy_schet'] = kesh['data']
+    r = tik(c, now, snimok, ceny, porogi_, chitat(x.zakazy), x.puls, x.zhurnal, rezhim)
     deistviya = []
     if rezhim == 'boevoj':
         isp = AZ.Ispolnitel(az, sub, x.grupa, AZ.kontroller_id(x.kontroller_fajl)) if az else None
@@ -466,6 +530,15 @@ def azure_tik(c, x, now, http=None):
             deistviya, gas, sdelano = isp.primenit(snimok, r['novye'], r['rol'], now, sost(c, 'gas', {}), sost(c, 'rol_sdelano', False))
             sost_zapisat(c, 'gas', gas)
             sost_zapisat(c, 'rol_sdelano', sdelano)
+            ss_ = snimok.get('servisy_schet')
+            if (ss_ or {}).get('ok') or (ss_ is None and sost(c, 'gas_servisy', {})):    # потолки сервисов: только по свежему чтению расхода (сбой чтения — очередь стоит как есть);
+                # сервисов с меткой в группе уже нет (всё удалено) — очередь разбираем: «остановлено», запись снимается. Key Vault — лишь ❗ (его пишет лестница)
+                celi = [dict(id=r_['id']) for r_, nm, _, _ in servisy_nad_potolkom(snimok, porogi_) if SERVISY_STOROZHA[nm]['glagol'] != 'не трогать, ❗']
+                st_s, gas_s, snyato = isp.primenit_servisy(snimok, celi, now, sost(c, 'gas_servisy', {}))
+                sost_zapisat(c, 'gas_servisy', gas_s)
+                if snyato:
+                    sost_zapisat(c, 'servisy_snyato', (sost(c, 'servisy_snyato', []) + snyato)[-200:])
+                deistviya = deistviya + st_s
             zhurnal_dopisat(x.zhurnal, now, rezhim, deistviya)
     vse = list(r['stroki']) + deistviya                 # владельцу — всё, но «Azure не читается» не чаще раза в 30 минут (иначе бот засыпает чат)
     if any(s.startswith('Azure не читается') for s in vse):
@@ -499,6 +572,7 @@ def main(argv=None, http=None):
     a.add_argument('vid', choices=['sroki'])
     a.add_argument('json')
     sub.add_parser('vernut-rol', help='владелец вернул роль в портале: обнулить счётчик')
+    sub.add_parser('vernut-servisy', help='после потолка сервиса: печатает, что сторож закрыл, выключил или удалил, и как вернуть; список обнуляет')
     a = sub.add_parser('vernut-gpt', help='после снятия GPT по потолку: печатает, что вернуть, и ставит паузу суточного порога')
     a.add_argument('--do', help='до какого времени не срабатывать по СУТОЧНОМУ порогу (ISO, UTC); по умолчанию — до начала суток через одни после сегодняшних')
     x = ap.parse_args(argv)
@@ -517,6 +591,14 @@ def main(argv=None, http=None):
             sost_zapisat(c, 'rol_snyata', None)
             sost_zapisat(c, 'schetchik_sbros', now.isoformat())
             sost_zapisat(c, 'rol_sdelano', False)
+            return 0
+        if x.cmd == 'vernut-servisy':
+            snyato = sost(c, 'servisy_snyato', [])
+            sost_zapisat(c, 'servisy_snyato', [])
+            print(json.dumps(dict(snyato=snyato, kak_vernut=(
+                'закрытое хранилище: портал → хранилище → «Сеть» (публичный доступ) и «Конфигурация» (ключи доступа) → включить; остановленную базу — «Запустить»; '
+                'удалённое пересоздайте листом vklyuchenie-12.py sozdat <сервис> --da (параметры — в списке «snyato»). Месячный потолок паузой не снимается: пока расход сервиса '
+                'за месяц ≥ потолка, сторож закроет, остановит или удалит снова — сначала поднимите потолок сервиса в файле порогов (бот, экран «Пороги денег»).')), ensure_ascii=False))
             return 0
         if x.cmd == 'vernut-gpt':
             snyato = sost(c, 'gpt_snyato', [])

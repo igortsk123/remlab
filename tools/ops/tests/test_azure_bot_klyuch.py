@@ -375,6 +375,16 @@ def kontroller_fajl(tmp_path, oid=SP_KTL, ten=TEN, rezhim=0o644, klient=CLI):
     return f
 
 
+@pytest.fixture(autouse=True)
+def _bez_nastoyashchih_faylov_storozha(tmp_path, monkeypatch):
+    """Бот по умолчанию читает НАСТОЯЩИЕ файлы сторожа (/var/log/remlab-guard/outbox, пульс, журнал тревог): после установки сторожа они есть,
+    и тесты, не названные им свои папки, перестают быть герметичными (25.12: 7 падений на чистом HEAD). Пути — в пустое место внутри tmp_path (папки не создаются)."""
+    pusto = tmp_path / '_net_storozha'
+    monkeypatch.setattr(B, 'OUTBOX', str(pusto / 'outbox'))
+    monkeypatch.setattr(B, 'PULS_FILE', str(pusto / 'puls.json'))
+    monkeypatch.setattr(B, 'ZHURNAL_TREVOG', [str(pusto / 'alerts.log')])
+
+
 def bot(tmp_path, mir, log=None, kfajl=None, **kw):
     kf = papka(tmp_path) / 'guard.env'
     kt = kfajl or kontroller_fajl(tmp_path)
@@ -1570,7 +1580,8 @@ def test_roli_uzkogo_tolko_nashi(tmp_path):
     rol = [json.loads(bd) for m, u, bd in mir.vyzovy if '/roleDefinitions/' in u and m == 'PUT'][0]
     deistviya = rol['properties']['permissions'][0]['actions']
     assert rol['properties']['assignableScopes'] == [f'/subscriptions/{SUB}/resourceGroups/RemLab']
-    assert not any(a.endswith('/write') or '*' in a for a in deistviya)
+    assert not any('*' in a for a in deistviya)
+    assert [a for a in deistviya if a.endswith('/write')] == ['Microsoft.Storage/storageAccounts/write']   # единственная запись: закрыть доступ хранилища при потолке (❓57, 25.12)
     # раздел прав (Microsoft.Authorization): чтение + снятие роли; снятие — только с условием (test_uslovie_*), выдать роль ключ не может
     assert {a for a in deistviya if a.lower().startswith('microsoft.authorization/')} == {
         'Microsoft.Authorization/roleAssignments/read', 'Microsoft.Authorization/roleAssignments/delete'}
@@ -4878,3 +4889,50 @@ def test_vse_knopki_trevog_nazhimayutsya_bez_oshibok_i_tolko_chtenie(tmp_path):
         b.obrabotat(cb(d))
         assert [m for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == [], d
         assert not any('Не понял' in x for x in otvety(mir)), d
+
+
+# ── тревоги потолков сервисов плана (директор 25.12, ❓57) ────────────────────────────────────────────────────────────────────────────
+_RG = f'/subscriptions/{SUB}/resourceGroups/RemLab/providers'
+HR, PG_, SB_, KV_ = (f'{_RG}/Microsoft.Storage/storageAccounts/remlabblobhot', f'{_RG}/Microsoft.DBforPostgreSQL/flexibleServers/remlab-pg-uk',
+                     f'{_RG}/Microsoft.ServiceBus/namespaces/remlab-sb-uk', f'{_RG}/Microsoft.KeyVault/vaults/remlab-kv-uk')
+
+
+def test_trevoga_potolok_servisa_kartochka_po_dejstviyu_i_dannye_cely(tmp_path):
+    for n, (stroka, nachalo, est) in enumerate([
+            (f'закрыть доступ: {HR} — потолок сервиса «Blob Hot»: месяц 120.50 долл. ≥ 120 (+0)', '⚠️ <b>Сторож закрыл доступ к хранилищу <code>remlabblobhot</code></b>',
+             ['расход сервиса «Blob Hot» за месяц 120,5 долл. при потолке 120', 'Данные целы']),
+            (f'выключить: {PG_} — потолок сервиса «PostgreSQL»: месяц 61.00 долл. ≥ 60 (+0)', '⚠️ <b>Сторож остановил базу <code>remlab-pg-uk</code></b>',
+             ['при потолке 60', 'через 7 дней', 'Данные целы']),
+            (f'удалить: {SB_} — потолок сервиса «Service Bus»: месяц 20.00 долл. ≥ 20 (+0)', '⚠️ <b>Сторож удалил <code>remlab-sb-uk</code></b>',
+             ['при потолке 20', 'Данные хранилищ, сейфа и базы не тронуты']),
+            (f'не трогать, ❗: {KV_} — потолок сервиса «Key Vault»: месяц 5.00 долл. ≥ 5 (+0)', '❗ <b>Расход сервиса «Key Vault» выше потолка</b>',
+             ['при потолке 5', 'секреты и данные не стирает']),
+            (f'не трогать, ❗: {HR} — метка remlab-servis=11:remlabfunc не сходится с типом blob (+0)', '❗ <b>Сторож заметил ресурс <code>remlabblobhot</code></b>',
+             ['не сходится с видом ресурса'])]):
+        tekst, kn = trevoga(pp(tmp_path / f'p{n}'), stroka)
+        assert tekst.startswith(nachalo) and all(x.lower() in tekst.lower() for x in est), (stroka, tekst)
+        assert kn == ['zapushcheno', 'tr_all'] and 'Срабатываний за сутки' not in tekst   # счёт +0 — не растёт
+        assert '🚨' not in tekst and 'Пока сторож только читает' not in tekst
+
+
+def test_trevoga_potolok_servisa_v_rezhime_chteniya_ne_obeshchaet_sdelannogo(tmp_path):
+    tekst, _ = trevoga(pp(tmp_path / 'c'), f'[чтение: сделал бы] удалить: {SB_} — потолок сервиса «Service Bus»: месяц 20.00 долл. ≥ 20 (+0)')
+    assert tekst.startswith('⚠️ <b>Сторож удалил бы <code>remlab-sb-uk</code></b>') and 'Пока сторож только читает: ничего не выключено.' in tekst
+    assert 'не тронуты' not in tekst and 'Данные целы' not in tekst
+
+
+def test_trevoga_stroki_ispolnitelya_servisov_i_raskhod_ne_chitaetsya(tmp_path):
+    for n, (stroka, nachalo, est) in enumerate([
+            ('закрываю доступ: remlabblobhot — принято 200', '⚠️ <b>Сторож закрывает доступ к <code>remlabblobhot</code></b>', ['код 200']),
+            ('выключаю: remlab-pg-uk — принято 202', '⚠️ <b>Сторож выключает <code>remlab-pg-uk</code></b>', ['код 202']),
+            ('удаляю: remlab-sb-uk — принято 200', '⚠️ <b>Сторож удаляет <code>remlab-sb-uk</code></b>', ['код 200']),
+            ('❗ потолки сервисов по счёту Azure сейчас не работают: расход по сервисам не читается: чтение 429 Throttled', '❗ <b>Потолки сервисов сейчас не работают</b>',
+             ['429 Throttled', 'не ограничены'])]):
+        tekst, _ = trevoga(pp(tmp_path / f'i{n}'), stroka)
+        assert tekst.startswith(nachalo) and all(x.lower() in tekst.lower() for x in est), (stroka, tekst)
+
+
+def test_bot_znaet_vse_slova_storozha_dlya_potolkov_servisov():
+    for sp in RG.SERVISY_STOROZHA.values():
+        assert TE._DEISTVIE.match(f"{sp['glagol']}: {HR} — потолок сервиса «{sp['imya']}»: месяц 1.00 долл. ≥ 1 (+0)"), sp['glagol']
+    assert set(TE.SERVIS_KARTOCHKI) == {sp['glagol'] for sp in RG.SERVISY_STOROZHA.values()} - {'не трогать, ❗'}

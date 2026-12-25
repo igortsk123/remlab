@@ -14,8 +14,10 @@ KORNI = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'
 STOROZH = os.path.join(KORNI, 'tools', 'azure', 'storozh')
 sys.path.insert(0, STOROZH)
 sys.path.insert(0, os.path.join(KORNI, 'tools', 'azure', 'kontroller'))
+sys.path.insert(0, os.path.join(KORNI, 'tools', 'azure', 'bot'))
 
 import azure_storozh as AZ  # noqa: E402
+import chto_zapushcheno as CZ  # noqa: E402
 import porogi as P  # noqa: E402
 import remlab_guard as G  # noqa: E402
 
@@ -29,6 +31,10 @@ OBL = f'/subscriptions/{SUB}/resourceGroups/RemLab'
 DRUGAYA = f'/subscriptions/{SUB}/resourceGroups/Drugaya'
 ENV = dict(AZURE_SUBSCRIPTION_ID=SUB, AZURE_TENANT_ID=TEN, AZURE_CLIENT_ID=CLI, AZURE_CLIENT_SECRET=SEKRET)
 CENY = {'Standard_D8as_v5|spot': 0.074, 'Standard_NC24ads_A100_v4|spot': 0.93}
+
+
+UDALYAEMYE = {'Microsoft.CognitiveServices/accounts', 'Microsoft.ContainerRegistry/registries', 'Microsoft.ServiceBus/namespaces',
+              'Microsoft.OperationalInsights/workspaces', 'Microsoft.Web/sites', 'Microsoft.Web/serverfarms'}
 
 
 def vmid(n, obl=OBL):
@@ -46,6 +52,22 @@ class FakeAzure:
         self.kod = {}                       # подстрока пути → код ответа (сбой)
         self.deallocate_ne_gasit = False
         self.strany = None                  # нет → один ответ списка ресурсов
+        self.sv, self.koshty, self.koshty_kod, self.valyuta, self.koshty_stranitsa = {}, [], None, 'USD', False   # сервисы плана и счёт Cost Management
+
+    def servis(self, tip, n, nomer, props=None, kind=None, tegi='auto'):
+        i = f'{OBL}/providers/{tip}/{n}'
+        self.sv[i] = dict(name=n, type=tip, kind=kind, sku=None, tegi={'remlab-servis': f'{nomer}:{n}'} if tegi == 'auto' else tegi, props=dict(props or {}))
+        return i
+
+    def _koshty(self, telo):
+        assert json.loads(telo)['type'] == 'ActualCost'
+        if self.koshty_kod:
+            return self.koshty_kod, {'error': {'code': 'Throttled', 'message': 'секрет ' + SEKRET}}
+        rows = [[k[0], int(k[3] if len(k) > 3 else T0.strftime('%Y%m%d')), k[1], k[2], self.valyuta] for k in self.koshty]
+        d = dict(properties=dict(columns=[dict(name=n) for n in ('Cost', 'UsageDate', 'ServiceName', 'Meter', 'Currency')], rows=rows))
+        if self.koshty_stranitsa:
+            d['properties']['nextLink'] = AZ.ARM + '/page2?x=1'
+        return 200, d
 
     def vm(self, n, tag='z113-1', sku='Standard_D8as_v5', run=True, minut=30, spot=True, tochki=25, cpu=1.0, set_b=1000.0, obl=OBL):
         self.vms[vmid(n, obl)] = dict(n=n, tag=tag, sku=sku, run=run, minut=minut, spot=spot, tochki=tochki, cpu=cpu, set_b=set_b)
@@ -66,9 +88,11 @@ class FakeAzure:
                                    {'currencyCode': 'EUR', 'retailPrice': 0.02, 'skuName': 'D8as v5', 'productName': 'Dasv5 Series'}]}
         assert zagolovki.get('Authorization') == 'Bearer tok-1', url
         p = urllib.parse.unquote(url[len(AZ.ARM):])
-        if method in ('POST', 'DELETE'):
+        if method == 'POST' and '/providers/Microsoft.CostManagement/query' in p:
+            return self._koshty(telo)
+        if method in ('POST', 'DELETE', 'PATCH'):
             assert method == 'DELETE' or telo is not None, 'POST без тела: Azure может ответить 411'
-            return self._zapis(method, p), {}
+            return self._zapis(method, p, telo), {}
         if p.startswith(OBL + '/resources?') or p.startswith('/page2'):
             if self.strany == 'chuzhaya':
                 return 200, {'value': [], 'nextLink': 'https://evil.example/x'}
@@ -107,10 +131,26 @@ class FakeAzure:
             return 200, dict(sku=dict(capacity=self.vmss[i]['capacity']))
         if i in self.jobs:
             return 200, dict(properties=dict(template=dict(containers=[dict(resources=dict(cpu='2.0', memory='4Gi'))])))
+        if i in self.sv:
+            return 200, dict(properties=self.sv[i]['props'])
         return 404, {}
 
-    def _zapis(self, method, p):
+    def _zapis(self, method, p, telo=None):
         i = p.split('?')[0]
+        if i in self.sv:
+            v = self.sv[i]
+            if method == 'PATCH' and v['type'] == 'Microsoft.Storage/storageAccounts':
+                v['props'].update(json.loads(telo)['properties'])
+                return 200
+            if method == 'DELETE' and v['type'] == 'Microsoft.Web/serverfarms' and any(x['type'] == 'Microsoft.Web/sites' for x in self.sv.values()):
+                return 409                                               # план приложений с приложениями не удаляется
+            if method == 'DELETE' and v['type'] in UDALYAEMYE:
+                del self.sv[i]
+                return 200
+            return 405
+        if method == 'POST' and i.endswith('/stop') and i[:-5] in self.sv and self.sv[i[:-5]]['type'] == 'Microsoft.DBforPostgreSQL/flexibleServers':
+            self.sv[i[:-5]]['props']['state'] = 'Stopped'
+            return 202
         if method == 'POST' and i.endswith('/deallocate') and i[:-11] in self.vms:
             if not self.deallocate_ne_gasit:
                 self.vms[i[:-11]]['run'] = False
@@ -138,11 +178,12 @@ class FakeAzure:
         out += [dict(id=i, type='Microsoft.App/jobs', location='westeurope', tags={'job': 'z113-j'}) for i in self.jobs]
         out += [dict(id=i, type='Microsoft.CognitiveServices/accounts', location='westeurope', tags=self.oai_tegi.get(i, {'job': 'z113-o'})) for i in self.oai]
         out += [dict(id=i, type='Microsoft.Compute/virtualMachineScaleSets', location='westeurope', tags={'job': 'z113-1'}) for i in self.vmss]
+        out += [dict(id=i, name=v['name'], type=v['type'], location='uksouth', kind=v['kind'], sku=v['sku'], tags=v['tegi']) for i, v in self.sv.items()]
         out += self.prochee
         return out
 
     def zapisi(self):
-        return [(m, u) for m, u in self.vyzovy if m in ('POST', 'DELETE') and not u.startswith(AZ.LOGIN) and 'CostManagement/query' not in u]
+        return [(m, u) for m, u in self.vyzovy if m in ('POST', 'DELETE', 'PATCH') and not u.startswith(AZ.LOGIN) and 'CostManagement/query' not in u]
 
 
 def rol(naz, rol_id=AZ.CONTRIBUTOR, scope=OBL, principal=KTL, id_scope=None):
@@ -949,3 +990,301 @@ def test_proba_i_chitat_ne_gasyat_boevoe_srabatyvanie_vtoroj_raz(s):
     kl = [k for (k,) in c.execute('SELECT klyuch FROM srabatyvaniya')]
     boev = [k[:-len('|boevoj')] for k in kl if k.endswith('|boevoj')]
     assert len(boev) == 1 and boev[0] not in kl                                                   # запись чтения не повторяет боевую (ключи разные)
+
+
+# ── потолки сервисов плана по счёту Azure (директор 25.12, ❓57): данные и секреты сторож не стирает ──────────────────────────────────────────
+# № → (тип ресурса, имя, kind, ServiceName и Meter строки счёта, ключ потолка, что делает: метод и признак в адресе)
+SV = {
+    4: ('Microsoft.CognitiveServices/accounts', 'remlab-docint-uk', 'FormRecognizer', ('Cognitive Services', 'S0 Read Pages Document'), 'docint', 'DELETE', ''),
+    5: ('Microsoft.Storage/storageAccounts', 'remlabblobhot', 'StorageV2', ('Storage', 'Hot LRS Data Stored'), 'blob', 'PATCH', ''),
+    6: ('Microsoft.Storage/storageAccounts', 'remlabblobcool', 'StorageV2', ('Storage', 'Cool LRS Data Stored'), 'kopii', 'PATCH', ''),
+    7: ('Microsoft.ContainerRegistry/registries', 'remlabacr', None, ('Container Registry', 'Standard Registry Unit'), 'acr', 'DELETE', ''),
+    8: ('Microsoft.ServiceBus/namespaces', 'remlab-sb-uk', None, ('Service Bus', 'Standard Base Unit'), 'ochered', 'DELETE', ''),
+    9: ('Microsoft.OperationalInsights/workspaces', 'remlab-law-uk', None, ('Log Analytics', 'Data Ingestion'), 'monitor', 'DELETE', ''),
+    11: ('Microsoft.Web/sites', 'remlab-func', 'functionapp', ('Functions', 'Execution Time'), 'funkcii', 'DELETE', ''),
+    12: ('Microsoft.DBforPostgreSQL/flexibleServers', 'remlab-pg-uk', None, ('Azure Database for PostgreSQL', 'B2s Compute'), 'postgres', 'POST', '/stop'),
+}
+POTOLKI_SV = P.PO_UMOLCHANIYU['potolki']
+
+
+def sv_stend(s, nomer, ras=None, tegi='auto', props=None):
+    """Один сервис плана в группе и счёт за месяц `ras` (по умолчанию — ровно потолок)."""
+    tip, imya, kind, (sn, meter), kl, _, _ = SV[nomer]
+    i = s.fa.servis(tip, imya, nomer, props=props, kind=kind, tegi=tegi)
+    s.fa.koshty = [(POTOLKI_SV[kl] if ras is None else ras, sn, meter)]
+    return i
+
+
+@pytest.mark.parametrize('nomer', sorted(SV))
+def test_servis_nizhe_potolka_nichego_ne_delaet_ni_v_chtenii_ni_v_boyu(s, nomer):
+    sv_stend(s, nomer, ras=POTOLKI_SV[SV[nomer][4]] - 0.01)
+    for rezhim in ('chitat', 'boevoj'):
+        s.tik(rezhim)
+    assert s.fa.zapisi() == [] and s.outbox() == []
+
+
+@pytest.mark.parametrize('nomer', sorted(SV))
+def test_servis_na_potolke_boevoj_odno_deistvie_i_ne_povtoryaet_poka_sdelano(s, nomer):
+    tip, imya, _, _, kl, metod, priznak = SV[nomer]
+    i = sv_stend(s, nomer)
+    s.tik('boevoj')
+    z = s.fa.zapisi()
+    assert len(z) == 1 and z[0][0] == metod and imya in z[0][1] and priznak in z[0][1], z
+    for k in range(1, 4):
+        s.tik('boevoj', T0 + timedelta(minutes=2 * k))
+    assert len(s.fa.zapisi()) == 1                                           # сделано (закрыто, остановлено, удалено): второй раз не трогаем
+    teksty = ' | '.join(s.vse_teksty().splitlines())
+    assert f'потолок сервиса' in teksty and f'остановлено: {imya}' in teksty
+    sn = G.sost(G.otkryt(str(s.t / 'g.sqlite')), 'servisy_snyato')
+    assert [x['resurs'] for x in sn] == [i] and sn[0]['info']['imya'] == imya
+
+
+def test_hranilishche_zakryvaetsya_a_ne_udalyaetsya_dannye_cely(s):
+    i = sv_stend(s, 5, props={'publicNetworkAccess': 'Enabled', 'allowBlobPublicAccess': True, 'allowSharedKeyAccess': True})
+    s.tik('boevoj')
+    assert s.fa.sv[i]['props'] == AZ.ZAKRYT_DOSTUP and i in s.fa.sv           # данные на месте, доступ закрыт
+    assert [m for m, _ in s.fa.zapisi()] == ['PATCH']
+    sn = G.sost(G.otkryt(str(s.t / 'g.sqlite')), 'servisy_snyato')[0]
+    assert sn['bylo'] == {'publicNetworkAccess': 'Enabled', 'allowBlobPublicAccess': True, 'allowSharedKeyAccess': True}   # что было — чтобы вернуть
+
+
+def test_hranilishche_uzhe_zakryto_ne_trogaem(s):
+    sv_stend(s, 5, props=dict(AZ.ZAKRYT_DOSTUP))
+    s.tik('boevoj')
+    assert s.fa.zapisi() == []
+
+
+def test_postgres_ostanavlivaetsya_a_cherez_7_dnej_azure_vklyuchil_ostanavlivaetsya_snova(s):
+    i = sv_stend(s, 12, props={'state': 'Ready'})
+    s.tik('boevoj')
+    assert s.fa.sv[i]['props']['state'] == 'Stopped' and i in s.fa.sv        # остановлена, не удалена
+    s.tik('boevoj', T0 + timedelta(hours=1))
+    assert len(s.fa.zapisi()) == 1
+    s.fa.sv[i]['props']['state'] = 'Ready'                                   # Azure включил сам
+    s.tik('boevoj', T0 + timedelta(days=7, hours=1))
+    assert [m for m, _ in s.fa.zapisi()] == ['POST', 'POST'] and s.fa.sv[i]['props']['state'] == 'Stopped'
+    assert not any(m == 'DELETE' for m, _ in s.fa.zapisi())
+
+
+def test_funkcii_snachala_prilozhenie_potom_plan(s):
+    s.fa.koshty = [(POTOLKI_SV['funkcii'], 'Functions', 'Execution Time')]
+    sait = s.fa.servis('Microsoft.Web/sites', 'remlab-func', 11, kind='functionapp')
+    plan = s.fa.servis('Microsoft.Web/serverfarms', 'remlab-plan', 11)
+    s.tik('boevoj')
+    assert sait not in s.fa.sv and plan in s.fa.sv                           # приложение удалено, план ждёт (с приложением Azure отказал бы)
+    assert all(not u.startswith(AZ.ARM + plan) for _, u in s.fa.zapisi())
+    s.tik('boevoj', T0 + timedelta(minutes=2))
+    assert plan not in s.fa.sv and not s.fa.sv
+
+
+def test_sejf_klyuchej_tolko_trevoga_nikogda_ne_udalyaetsya_i_ne_zakryvaetsya(s):
+    i = s.fa.servis('Microsoft.KeyVault/vaults', 'remlab-kv-uk', 10)
+    s.fa.koshty = [(POTOLKI_SV['sejf'] + 3, 'Key Vault', 'Operations')]
+    for k in range(3):
+        s.tik('boevoj', T0 + timedelta(minutes=20 * k))
+    assert s.fa.zapisi() == [] and i in s.fa.sv
+    teksty = s.vse_teksty()
+    assert 'не трогать, ❗' in teksty and 'потолок сервиса «Key Vault»' in teksty
+
+
+def test_servis_v_chtenii_tolko_govorit_chto_sdelal_by(s):
+    sv_stend(s, 8)
+    s.tik('chitat')
+    assert s.fa.zapisi() == []
+    assert any(x.startswith('[чтение: сделал бы] удалить: ') and 'потолок сервиса «Service Bus»: месяц 20.00 долл. ≥ 20' in x for x in s.outbox())
+
+
+def test_servis_bez_metki_remlab_servis_ne_trogaem_dazhe_nad_potolkom(s):
+    s.fa.servis('Microsoft.ServiceBus/namespaces', 'chuzhoj-sb', 8, tegi={})
+    s.fa.koshty = [(99.0, 'Service Bus', 'Standard Base Unit')]
+    s.tik('boevoj')
+    assert s.fa.zapisi() == [] and len(s.fa.sv) == 1
+
+
+def test_metka_ne_shoditsya_s_tipom_tolko_trevoga_odin_raz_i_nichego_ne_delaet(s):
+    i = s.fa.servis('Microsoft.Storage/storageAccounts', 'remlabfunc', 11)    # хранилище под номером Functions
+    s.fa.koshty = [(99.0, 'Functions', 'Execution Time')]
+    s.tik('boevoj')
+    s.tik('boevoj', T0 + timedelta(minutes=2))
+    assert s.fa.zapisi() == [] and i in s.fa.sv
+    assert sum('не сходится с видом ресурса' in x or 'не сходится с типом blob' in x for x in s.vse_teksty().splitlines()) >= 1
+    sovpalo = [x for x in s.zhurnal() if 'не сходится с типом blob' in x]
+    assert len(sovpalo) == 1                                                   # раз, не на каждом проходе
+
+
+def test_metka_gpt_i_musor_ne_nomer_servisa():
+    for plokho in ('gpt', '7', 'x:7:y', '777:acr', None, '', '7:a b', '7:' + 'a' * 65, '-1:acr', '7:acr\n'):
+        assert AZ.nomer_metki(plokho) is None, plokho
+    assert AZ.nomer_metki('7:remlabacr') == 7 and AZ.nomer_metki('12:remlab-pg-uk') == 12
+
+
+def test_raskhod_ne_chitaetsya_ne_delaem_nichego_a_tut_trevoga_raz_v_6_chasov_i_bez_sekreta(s):
+    sv_stend(s, 7)
+    s.fa.koshty_kod = 429
+    for k in range(5):
+        s.tik('boevoj', T0 + timedelta(minutes=10 * k))
+    assert s.fa.zapisi() == []
+    tr = [x for x in s.zhurnal() if 'потолки сервисов по счёту Azure сейчас не работают' in x]
+    assert len(tr) == 1 and 'Throttled' in tr[0] and SEKRET not in s.vse_teksty()
+    s.tik('boevoj', T0 + timedelta(hours=7))
+    assert len([x for x in s.zhurnal() if 'потолки сервисов по счёту Azure' in x]) == 2
+
+
+def test_raskhod_ne_chitaetsya_posle_nachala_gashenia_ochered_ne_sbrasyvaetsya(s):
+    sv_stend(s, 8)
+    s.fa.kod['namespaces/remlab-sb-uk'] = 500                                        # удаление не проходит
+    s.tik('boevoj')
+    s.fa.koshty_kod = 429
+    s.tik('boevoj', T0 + timedelta(minutes=20))
+    c = G.otkryt(str(s.t / 'g.sqlite'))
+    assert len(G.sost(c, 'gas_servisy')) == 1 and G.sost(c, 'gas_servisy')[next(iter(G.sost(c, 'gas_servisy')))]['popytok'] == 1
+
+
+def test_gde_schet_v_funtah_bez_kursa_ne_srabatyvaet_a_s_kursom_umnozhaetsya(s):
+    sv_stend(s, 8, ras=17.0)
+    s.fa.valyuta = 'GBP'
+    s.tik('boevoj')
+    assert s.fa.zapisi() == [] and any('курса для неё нет' in x for x in s.zhurnal())
+    p = json.loads(s.porogi.read_text())
+    p['kurs_gbp'] = 1.25                                                           # 17 £ × 1,25 = 21,25 долл. ≥ 20
+    s.porogi.write_text(json.dumps(p))
+    s.tik('boevoj', T0 + timedelta(minutes=20))
+    assert [m for m, _ in s.fa.zapisi()] == ['DELETE']
+    s.fa.valyuta = 'EUR'
+    with pytest.raises(AZ.Oshibka, match='курса'):
+        AZ.schet_servisov(AZ.iz_okruzheniya(ENV, 'chitat', s.fa)[0], OBL, T0, 1.25)
+
+
+def test_nepolnyj_otvet_rashodov_eto_oshibka_a_ne_summa(s):
+    az, _ = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    s.fa.koshty = [(1.0, 'Service Bus', 'x')]
+    s.fa.koshty_stranitsa = True
+    with pytest.raises(AZ.Oshibka, match='не помещается'):
+        AZ.schet_servisov(az, OBL, T0)
+
+
+def test_raskhod_proshlogo_mesyaca_ne_schitaetsya(s):
+    sv_stend(s, 8)
+    s.fa.koshty = [(99.0, 'Service Bus', 'Standard Base Unit', 20261130), (3.0, 'Service Bus', 'Standard Base Unit', 20261203)]
+    s.tik('boevoj')
+    assert s.fa.zapisi() == []                                                     # в декабре только 3 долл. из 20
+    az, _ = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    assert AZ.schet_servisov(az, OBL, T0)['mesyac'] == {8: 3.0}
+
+
+def test_raskhod_chitaetsya_ne_chashche_raza_v_15_minut(s):
+    sv_stend(s, 7, ras=1.0)
+    n = lambda: len([1 for m, u in s.fa.vyzovy if m == 'POST' and 'CostManagement/query' in u])        # noqa: E731
+    s.tik('chitat')
+    s.tik('chitat', T0 + timedelta(minutes=10))
+    assert n() == 1
+    s.tik('chitat', T0 + timedelta(minutes=16))
+    assert n() == 2
+
+
+def test_gpt_i_prochee_bez_tegov_servisov_ne_zovut_raskhod_po_servisam(s):
+    s.fa.vm('vm1')
+    s.tik('chitat')
+    assert not [1 for m, u in s.fa.vyzovy if 'CostManagement' in u]
+
+
+def test_dejstvie_servisa_tolko_po_nomeru_i_tipu_svoej_gruppy(s):
+    isp = AZ.Ispolnitel(AZ.iz_okruzheniya(ENV, 'boevoj', s.fa)[0], SUB, 'RemLab', KTL)
+    i = f'{OBL}/providers/Microsoft.ContainerRegistry/registries/remlabacr'
+    assert isp.dejstvie_servisa(dict(id=i, tip='acr', nomer=7))[1] == 'DELETE'
+    assert isp.dejstvie_servisa(dict(id=i, tip='blob', nomer=7)) is None           # тип не сходится с номером
+    assert isp.dejstvie_servisa(dict(id=i, tip='acr', nomer=5)) is None
+    assert isp.dejstvie_servisa(dict(id=i, tip='acr', nomer=None)) is None
+    assert isp.dejstvie_servisa(dict(id=i.replace('RemLab', 'Drugaya'), tip='acr', nomer=7)) is None      # чужая группа
+    assert isp.dejstvie_servisa(dict(id=f'{OBL}/providers/Microsoft.KeyVault/vaults/kv', tip='keyvault', nomer=10)) is None   # сейф — никогда
+    assert isp.dejstvie_servisa(dict(id=f'{OBL}/providers/Microsoft.Storage/storageAccounts/remlabblobhot', tip='blob', nomer=5))[1] == 'PATCH'
+
+
+def test_azure_patch_tolko_hranilische_i_tolko_v_boyu_a_post_raskhodov_tolko_cost_management(s):
+    az_b, _ = AZ.iz_okruzheniya(ENV, 'boevoj', s.fa)
+    az_c, _ = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    hr = f'{OBL}/providers/Microsoft.Storage/storageAccounts/remlabblobhot?api-version=2023-05-01'
+    with pytest.raises(AZ.Oshibka):
+        az_c.zapis('PATCH', hr, b'{}')                                              # в чтении — отказ до сети
+    assert not [1 for m, _ in s.fa.vyzovy if m == 'PATCH']
+    for chuzhoe in (f'{OBL}/providers/Microsoft.KeyVault/vaults/kv?api-version=2023-07-01', f'{OBL}/providers/Microsoft.Storage/storageAccounts/a/blobServices?api-version=2023-05-01',
+                    f'{OBL}/providers/Microsoft.Compute/virtualMachines/vm?api-version=2024-03-01', f'{OBL}/providers/Microsoft.Storage/storageAccounts/remlabblobhot?x=1'):
+        with pytest.raises(AZ.Oshibka):
+            az_b.zapis('PATCH', chuzhoe, b'{}')
+    az_b.zapis('PATCH', hr, b'{"properties":{}}')
+    assert [m for m, _ in s.fa.vyzovy if m == 'PATCH'] == ['PATCH']
+    posty = len([1 for m, _ in s.fa.vyzovy if m == 'POST'])
+    for ne_raskhody in (f'{OBL}/providers/Microsoft.Compute/virtualMachines/vm/start?api-version=2024-03-01',
+                        f'{DRUGAYA}/providers/Microsoft.CostManagement/query?api-version=2023-03-01x',
+                        f'/subscriptions/{SUB}/providers/Microsoft.CostManagement/query?api-version=2023-03-01'):
+        with pytest.raises(AZ.Oshibka):
+            az_c.zapros_chtenie(ne_raskhody, {})                                    # не расходы своей группы — отказ ДО сети
+    with pytest.raises(AZ.Oshibka):
+        az_c.zapros_chtenie(f'{OBL}/providers/Microsoft.CostManagement/query?api-version=2023-03-01', 'не словарь')
+    assert len([1 for m, _ in s.fa.vyzovy if m == 'POST']) == posty                 # ни один из чужих путей до сети не дошёл
+
+
+def test_prava_roli_dlya_servisov_dannye_i_sekrety_ne_stirayutsya():
+    rol = set(G.ROL_DEJSTVIYA)
+    for p in ('Microsoft.Storage/storageAccounts/read', 'Microsoft.KeyVault/vaults/read', 'Microsoft.ServiceBus/namespaces/read', 'Microsoft.ContainerRegistry/registries/read',
+              'Microsoft.OperationalInsights/workspaces/read', 'Microsoft.DBforPostgreSQL/flexibleServers/read', 'Microsoft.Web/sites/read', 'Microsoft.Web/serverfarms/read',
+              'Microsoft.Storage/storageAccounts/write', 'Microsoft.DBforPostgreSQL/flexibleServers/stop/action', 'Microsoft.ContainerRegistry/registries/delete',
+              'Microsoft.ServiceBus/namespaces/delete', 'Microsoft.OperationalInsights/workspaces/delete', 'Microsoft.Web/sites/delete', 'Microsoft.Web/serverfarms/delete',
+              'Microsoft.CognitiveServices/accounts/delete'):
+        assert p in rol, p
+    for p in ('Microsoft.Storage/storageAccounts/delete', 'Microsoft.KeyVault/vaults/delete', 'Microsoft.KeyVault/vaults/write', 'Microsoft.DBforPostgreSQL/flexibleServers/delete',
+              'Microsoft.DBforPostgreSQL/flexibleServers/write', 'Microsoft.Storage/storageAccounts/listKeys/action', 'Microsoft.KeyVault/vaults/secrets/read'):
+        assert p not in rol, p                                                      # хранилище, сейф и база стираться не могут — прав нет вовсе
+    assert not [a for a in rol if '*' in a or a.lower().startswith('microsoft.keyvault/') and not a.endswith('/read')]
+    assert {a for a in rol if a.endswith('/write')} == {'Microsoft.Storage/storageAccounts/write'}                # единственная запись — закрыть доступ хранилища
+    assert [a for a in rol if a.lower().endswith('/delete') and 'storage' in a.lower()] == []
+
+
+def test_servisy_storozha_sovpadayut_s_ispolnitelem_potolkami_i_botom():
+    assert {n: sp['tipy'] for n, sp in G.SERVISY_STOROZHA.items()} == AZ.TIPY_NOMERA
+    assert {n: sp['glagol'] for n, sp in G.SERVISY_STOROZHA.items()} == AZ.DEJSTVIE_NOMERA
+    assert G.TIPY_SERVISOV == AZ.TIPY_SERVISOV
+    for n, sp in G.SERVISY_STOROZHA.items():
+        assert sp['potolok'] in P.PO_UMOLCHANIYU['potolki'], n                    # потолок сервиса есть в файле порогов
+        assert CZ.PO_NOMERU[n][4] == sp['potolok'], n                             # и тот же ключ, что в «Сервисах» бота
+        assert sp['tipy'] <= G.IZVESTNYE, n                                       # известный тип: без тревоги «неизвестный ресурс»
+    assert AZ.DEJSTVIE_NOMERA[10] == 'не трогать, ❗' and {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'удалить'} == {4, 7, 8, 9, 11}
+    assert {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'закрыть доступ'} == {5, 6} and AZ.DEJSTVIE_NOMERA[12] == 'выключить'
+
+
+@pytest.mark.parametrize('sluzhba, schetchik', [
+    ('Virtual Machines', 'NC24ads A100 v4 Spot'), ('Virtual Machines', 'D8as v5'), ('Virtual Machines', 'B2s'), ('Azure OpenAI', 'gpt'), ('Cognitive Services', 'openai tokens'),
+    ('Cognitive Services', 'S0 Read Pages Document'), ('Form Recognizer', 'x'), ('Storage', 'Hot LRS Data Stored'), ('Storage', 'Cool LRS Data Stored'),
+    ('Storage', 'P10 Disks'), ('Storage', 'Archive LRS'), ('Container Registry', 'Standard'), ('Service Bus', 'Base'), ('Key Vault', 'Operations'),
+    ('Azure Database for PostgreSQL', 'B2s'), ('Container Apps', 'vCPU'), ('Azure Monitor', 'x'), ('Log Analytics', 'Ingestion'), ('Application Insights', 'x'),
+    ('Functions', 'Exec'), ('Bandwidth', 'x'), (None, None), ('', '')])
+def test_nomer_servisa_storozha_tot_zhe_chto_u_bota(sluzhba, schetchik):
+    assert AZ.nomer_servisa(sluzhba, schetchik) == CZ.nomer_servisa(sluzhba, schetchik)
+
+
+def test_vernut_servisy_pechataet_chto_snyato_i_obnulyaet_spisok(s, capsys):
+    sv_stend(s, 7)
+    s.tik('boevoj')
+    argv = ['--baza', str(s.t / 'g.sqlite'), '--porogi', str(s.porogi), '--puls', str(s.puls), '--zhurnal', str(s.zh), 'vernut-servisy']
+    capsys.readouterr()
+    assert G.main(argv) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert d['snyato'][0]['chto'] == 'удаляю' and d['snyato'][0]['info']['imya'] == 'remlabacr' and 'потолок' in d['kak_vernut']
+    assert G.main(argv) == 0 and json.loads(capsys.readouterr().out)['snyato'] == []
+
+
+def test_snimok_document_intelligence_eto_ne_openai_i_razvertyvanij_u_nego_ne_chitaem(s):
+    i = s.fa.servis('Microsoft.CognitiveServices/accounts', 'remlab-docint-uk', 4, kind='FormRecognizer')
+    s.tik('chitat')
+    assert not [1 for _, u in s.fa.vyzovy if 'remlab-docint-uk/deployments' in u]
+    sn, _ = AZ.snimok(AZ.iz_okruzheniya(ENV, 'chitat', s.fa)[0], SUB, 'RemLab', T0, {})
+    r = next(x for x in sn['resursy'] if x['id'] == i)
+    assert r['tip'] == 'docint' and r['nomer'] == 4 and r['info']['kind'] == 'FormRecognizer'
+
+
+def test_novye_tipy_ne_dayut_trevogu_neizvestnyj_resurs(s):
+    for tip, n, nm in (('Microsoft.DBforPostgreSQL/flexibleServers', 'pg', 12), ('Microsoft.Web/sites', 'f', 11), ('Microsoft.Web/serverfarms', 'pl', 11),
+                       ('Microsoft.OperationalInsights/workspaces', 'law', 9), ('Microsoft.CognitiveServices/accounts', 'di', 4)):
+        s.fa.servis(tip, n, nm, kind='FormRecognizer' if nm == 4 else None, props={'state': 'Stopped'})
+    s.tik('chitat')
+    assert 'неизвестный ресурс' not in s.vse_teksty()

@@ -2,9 +2,13 @@
 
 Что делает:
   • читает Azure (ARM, Monitor, цены) ключом сторожа и собирает тот же `snimok`, что раньше читался из файла (`remlab_guard.tik`);
-  • в боевом режиме исполняет решения лестницы: освободить VM, остановить job, удалить развёртывание OpenAI, снять Contributor у контроллера.
+  • в боевом режиме исполняет решения лестницы: освободить VM, остановить job, удалить развёртывание OpenAI, снять Contributor у контроллера;
+  • потолки сервисов плана (12 сервисов, директор 25.12, ❓57): расход месяца по Cost Management против `potolki[…]`; при превышении — Storage:
+    закрыть публичный и ключевой доступ (данные целы, `PATCH`), PostgreSQL: остановить (Azure сам включает через 7 дней — сторож остановит снова),
+    Key Vault: только ❗, Container Registry / Service Bus / Log Analytics / Functions / Document Intelligence: удалить. Данные и секреты
+    сторож не стирает: права на удаление хранилища, сейфа и базы у его ключа нет вовсе (`PRAVA_DEJSTVIJ`).
 Режимы (файл `/etc/remlab-guard.d/rezhim`, пишет только root): `proba` — сюда не заходим (сеть и ключ не нужны), `chitat` — только чтение:
-`Azure.zapis` в нём отказывает, ЕДИНСТВЕННЫЙ POST — токен; `boevoj` — читает и действует.
+`Azure.zapis` в нём отказывает, POST — токен и чтение расходов (`Azure.zapros_chtenie`, только Cost Management); `boevoj` — читает и действует.
 Только стандартная библиотека, ни нейросетей, ни наших пакетов. Секрет ключа нигде не печатается и не попадает в ошибки: наружу идут
 только числовой код ответа и `error.code` Azure (короткая латиница).
 Всё, на что сторож действует, — внутри группы (`/subscriptions/<sub>/resourceGroups/<grupa>/providers/…`) и только из СВЕЖЕГО чтения.
@@ -19,16 +23,27 @@ from datetime import datetime, timedelta, timezone
 ARM = 'https://management.azure.com'
 LOGIN = 'https://login.microsoftonline.com'
 PRICES = 'https://prices.azure.com/api/retail/prices'
-API = dict(res='2021-04-01', vm='2024-03-01', disk='2023-04-02', job='2024-03-01', oai='2023-05-01', metrics='2018-01-01', authz='2022-04-01')
+API = dict(res='2021-04-01', vm='2024-03-01', disk='2023-04-02', job='2024-03-01', oai='2023-05-01', metrics='2018-01-01', authz='2022-04-01',
+           sa='2023-05-01', pg='2022-12-01', sb='2022-10-01-preview', acr='2023-07-01', law='2022-10-01', web='2022-09-01', cs='2024-10-01', cost='2023-03-01')
 GUID = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 CONTRIBUTOR = 'b24988ac-6180-42a0-ab88-20f7382dd24c'
 TIPY = {'microsoft.compute/virtualmachines': 'vm', 'microsoft.app/jobs': 'ca_job', 'microsoft.cognitiveservices/accounts': 'openai',
         'microsoft.compute/virtualmachinescalesets': 'vmss', 'microsoft.storage/storageaccounts': 'blob',
         'microsoft.containerregistry/registries': 'acr', 'microsoft.servicebus/namespaces': 'servicebus',
         'microsoft.keyvault/vaults': 'keyvault', 'microsoft.compute/disks': 'disk', 'microsoft.compute/sshpublickeys': 'sshkey',
-        'microsoft.app/managedenvironments': 'ca_env', 'microsoft.network/publicipaddresses': 'publichnyj_ip'}
+        'microsoft.app/managedenvironments': 'ca_env', 'microsoft.network/publicipaddresses': 'publichnyj_ip',
+        'microsoft.dbforpostgresql/flexibleservers': 'postgres', 'microsoft.web/sites': 'funkcii', 'microsoft.web/serverfarms': 'funkcii_plan',
+        'microsoft.operationalinsights/workspaces': 'law'}
 PREFIKSY_TIPOV = (('microsoft.insights/', 'monitor'), ('microsoft.operationalinsights/', 'monitor'), ('microsoft.network/', 'set'))
 VYCHISLITELNYE = ('vm', 'vmss', 'ca_job', 'openai')
+# Сервисы плана (метка remlab-servis = «<номер>:<имя>», её ставит vklyuchenie-12.py): номер → какие типы ресурсов допустимы под этим номером.
+# Тот же список — remlab_guard.SERVISY_STOROZHA (тест сверяет). Тип не сходится с номером — ничего не трогаем, только ❗.
+TIPY_NOMERA = {4: {'docint'}, 5: {'blob'}, 6: {'blob'}, 7: {'acr'}, 8: {'servicebus'}, 9: {'law'}, 10: {'keyvault'}, 11: {'funkcii', 'funkcii_plan'}, 12: {'postgres'}}
+TIPY_SERVISOV = {t_ for v in TIPY_NOMERA.values() for t_ in v}
+# что делает сторож при потолке (по номеру): закрыть доступ, остановить, удалить; Key Vault — не трогает
+DEJSTVIE_NOMERA = {4: 'удалить', 5: 'закрыть доступ', 6: 'закрыть доступ', 7: 'удалить', 8: 'удалить', 9: 'удалить', 10: 'не трогать, ❗', 11: 'удалить', 12: 'выключить'}
+API_UDALENIYA = {'docint': 'cs', 'acr': 'acr', 'servicebus': 'sb', 'law': 'law', 'funkcii': 'web', 'funkcii_plan': 'web'}
+ZAKRYT_DOSTUP = {'publicNetworkAccess': 'Disabled', 'allowBlobPublicAccess': False, 'allowSharedKeyAccess': False}
 
 
 class Oshibka(Exception):
@@ -93,13 +108,28 @@ class Azure:
                 raise Oshibka('nextLink вне Azure')
         raise Oshibka('слишком много страниц')
 
+    def zapros_chtenie(self, put, telo):
+        """Чтение, которое Azure отдаёт только POST'ом: запрос расходов Cost Management ГРУППЫ. Работает в любом режиме (ничего не меняет); другого пути нет."""
+        if not re.fullmatch(r'/subscriptions/[0-9a-f\-]{36}/resourceGroups/[A-Za-z0-9_.\-]{1,90}/providers/Microsoft\.CostManagement/query\?api-version=[0-9\-]{10}', str(put)) or not isinstance(telo, dict):
+            raise Oshibka('метод')
+        st, d = self.http('POST', self._url(put), dict(self._token(), **{'Content-Type': 'application/json'}), json.dumps(telo).encode())
+        if st != 200 or not isinstance(d, dict):
+            raise Oshibka(f'чтение {st} {_kod(d)}'.strip())
+        return d
+
     def zapis(self, method, put, telo=None):
-        """POST/DELETE ресурса группы. Только в боевом режиме (в `chitat` — отказ ДО сети). Возвращает числовой код."""
+        """POST/DELETE ресурса группы; PATCH — только закрыть доступ хранилища. Только в боевом режиме (в `chitat` — отказ ДО сети). Возвращает числовой код."""
         if self.rezhim != 'boevoj':
             raise Oshibka('запись не в боевом режиме')
-        if method not in ('POST', 'DELETE'):
+        if method not in ('POST', 'DELETE', 'PATCH'):
             raise Oshibka('метод')
-        st, _ = self.http(method, self._url(put), self._token(), b'' if telo is None else telo)   # POST без тела Azure может отклонить (411): шлём пустое
+        if method == 'PATCH' and not re.fullmatch(r'/subscriptions/[0-9a-f\-]{36}/resourceGroups/[A-Za-z0-9_.\-]{1,90}/providers/Microsoft\.Storage/storageAccounts/[a-z0-9]{3,24}\?api-version=[0-9\-]{10}',
+                                                   str(put), re.I):
+            raise Oshibka('метод')
+        zag = self._token()
+        if method == 'PATCH':
+            zag = dict(zag, **{'Content-Type': 'application/json'})
+        st, _ = self.http(method, self._url(put), zag, b'' if telo is None else telo)   # POST без тела Azure может отклонить (411): шлём пустое
         return st
 
 
@@ -148,7 +178,9 @@ def _snimok(az, sub, grupa, now, videl):
         if not id_.lower().startswith(oblast.lower() + '/providers/'):
             continue                                         # чужое из ответа не берём
         tip = _tip(x['type'])
-        r = dict(id=id_, tip=tip, teg_job=(x.get('tags') or {}).get('job'), teg_servis=(x.get('tags') or {}).get('remlab-servis'),
+        if tip == 'openai' and str(x.get('kind') or '').lower() in ('formrecognizer', 'documentintelligence'):
+            tip = 'docint'                                   # Document Intelligence — не OpenAI: развёртываний нет, свой потолок
+        r = dict(id=id_, tip=tip, nomer=nomer_metki((x.get('tags') or {}).get('remlab-servis')), teg_job=(x.get('tags') or {}).get('job'), teg_servis=(x.get('tags') or {}).get('remlab-servis'),
                  teg_do=(x.get('tags') or {}).get('remlab-do'),
                  rabotaet=False, loc=x.get('location'))
         if tip == 'vm':
@@ -186,6 +218,16 @@ def _snimok(az, sub, grupa, now, videl):
             if razv:
                 novoe[id_] = videl.get(id_) or now_s
                 r['nachalo'] = novoe[id_]
+        if tip in TIPY_SERVISOV:                             # сервис плана: что вернуть и «ещё работает ли»; читаем только свои (с номером)
+            r['info'] = dict(imya=str(x.get('name') or id_.rsplit('/', 1)[-1]), kind=x.get('kind'), sku=x.get('sku'), tegi=dict(x.get('tags') or {}))
+            r['aktivno'] = True
+            if tip == 'blob' and r['nomer'] in (5, 6):
+                p = az.get(f"{id_}?api-version={API['sa']}").get('properties') or {}
+                r['dostup'] = {k: p.get(k) for k in ZAKRYT_DOSTUP}
+                r['aktivno'] = r['dostup'] != ZAKRYT_DOSTUP     # не задано = по умолчанию открыто
+            elif tip == 'postgres' and r['nomer'] == 12:
+                r['sostoyanie'] = str((az.get(f"{id_}?api-version={API['pg']}").get('properties') or {}).get('state') or '').lower()
+                r['aktivno'] = r['sostoyanie'] not in ('stopped', 'disabled')    # состояния нет — считаем «работает»
         resursy.append(r)
     diski = sum(float((d.get('properties') or {}).get('diskSizeGB') or 0)
                 for d in az.get_vse(f"{oblast}/providers/Microsoft.Compute/disks?api-version={API['disk']}"))
@@ -306,6 +348,86 @@ def schet_gpt_zhivoj(az, uchetki, kesh, now, ceny_gpt=None):
                     data=dict(ok=False, oshibka=f'расход GPT не читается: {e}', sutki=0.0, mesyac=0.0, valyuta='USD', po_razv={}, bez_ceny=[], na=now.isoformat()))
 
 
+def nomer_metki(teg):
+    """Номер сервиса из метки remlab-servis «<номер>:<имя>» (vklyuchenie-12.py); не такая метка (в т. ч. «gpt») — None."""
+    m = re.fullmatch(r'(\d{1,2}):[A-Za-z0-9._\-]{1,64}', str(teg or ''))
+    return int(m.group(1)) if m else None
+
+
+def nomer_servisa(sluzhba, schetchik):
+    """Какому сервису плана принадлежит строка Cost Management (ServiceName + Meter); не узнали — 0. Копия `chto_zapushcheno.nomer_servisa` бота (тест сверяет)."""
+    s, m = (sluzhba or '').strip().lower(), (schetchik or '').strip().lower()
+    if s == 'virtual machines':
+        return 1 if re.match(r'n[cdv][0-9]', m) else 2 if re.match(r'd[0-9]', m) else 0
+    if 'openai' in s or 'foundry' in s or (s == 'cognitive services' and 'openai' in m):
+        return 3
+    if 'document intelligence' in s or 'form recognizer' in s or (s == 'cognitive services' and ('document' in m or 'form' in m)):
+        return 4
+    if s == 'storage':
+        if 'disk' in m or 'snapshot' in m or re.match(r'[pes][0-9]+\b', m):
+            return 0
+        return 6 if re.search(r'cool|cold|archive', m) else 5
+    for nomer, chast in ((7, 'container registry'), (8, 'service bus'), (10, 'key vault'), (12, 'postgresql'), (13, 'container apps')):
+        if chast in s:
+            return nomer
+    if 'monitor' in s or 'log analytics' in s or 'insight' in s:
+        return 9
+    if 'functions' in s:
+        return 11
+    return 0
+
+
+SERVISY_KESH_S, SERVISY_POVTOR_S = 900, 120      # расход по счёту опаздывает на часы: читаем не чаще раза в 15 минут; сбой — повтор через 2 минуты
+
+
+def schet_servisov(az, oblast, now, kurs_gbp=None):
+    """Расход группы с 1-го числа месяца по сервисам плана, долл. (Cost Management, только чтение; один запрос). Возвращает
+    {'ok','oshibka','mesyac': {№: долл.},'valyuta','na'}. Валюта — из ответа: доллары как есть, фунты × курс из файла порогов, иначе ошибка (суммы с потолком не сравниваем)."""
+    now = now.astimezone(timezone.utc)
+    mes_s = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    d = az.zapros_chtenie(f"{oblast}/providers/Microsoft.CostManagement/query?api-version={API['cost']}",
+                          {'type': 'ActualCost', 'timeframe': 'Custom',
+                           'timePeriod': {'from': mes_s.strftime('%Y-%m-%dT00:00:00Z'), 'to': now.strftime('%Y-%m-%dT23:59:59Z')},
+                           'dataset': {'granularity': 'Daily', 'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}},
+                                       'grouping': [{'type': 'Dimension', 'name': 'ServiceName'}, {'type': 'Dimension', 'name': 'Meter'}]}})
+    sv = d.get('properties') or {}
+    if sv.get('nextLink'):
+        raise Oshibka('расход не помещается в один ответ')     # неполная сумма недосчитала бы потолок — лучше сказать, что не читается
+    cols = [str(c.get('name')) for c in sv.get('columns') or []]
+    stroki, valyuty = [], set()
+    for row in sv.get('rows') or []:
+        z = dict(zip(cols, row))
+        try:
+            cena = float(z.get('Cost') if z.get('Cost') is not None else z.get('PreTaxCost') or 0)
+            den = datetime.strptime(str(int(z.get('UsageDate') or 0)), '%Y%m%d').replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            continue
+        if den >= mes_s:
+            valyuty.add(str(z.get('Currency') or 'USD').strip().upper())
+            stroki.append((nomer_servisa(z.get('ServiceName'), z.get('Meter')), cena))
+    if len(valyuty) > 1:
+        raise Oshibka('в счёте несколько валют')
+    v = next(iter(valyuty), 'USD')
+    k = 1.0 if v == 'USD' else kurs_gbp if v == 'GBP' and isinstance(kurs_gbp, (int, float)) and not isinstance(kurs_gbp, bool) and kurs_gbp > 0 else None
+    if k is None:
+        raise Oshibka(f'счёт Azure в валюте {v[:3]}, а курса для неё нет (kurs_gbp в файле порогов)')
+    mesyac = {}
+    for n, cena in stroki:
+        mesyac[n] = mesyac.get(n, 0.0) + cena * k
+    return dict(ok=True, oshibka='', mesyac=mesyac, valyuta='USD', na=now.isoformat())
+
+
+def schet_servisov_zhivoj(az, oblast, kesh, now, kurs_gbp=None):
+    """Кэш чтения расхода по сервисам: свежий — как есть, иначе читаем; сбой — ok=False и повтор через 2 минуты. Возвращает {'ts', 'data'}."""
+    if kesh and kesh.get('ts') and kesh.get('data') is not None and (now - datetime.fromisoformat(kesh['ts'])).total_seconds() < SERVISY_KESH_S:
+        return kesh
+    try:
+        return dict(ts=now.isoformat(), data=schet_servisov(az, oblast, now, kurs_gbp))
+    except Oshibka as e:
+        return dict(ts=(now - timedelta(seconds=SERVISY_KESH_S - SERVISY_POVTOR_S)).isoformat(),
+                    data=dict(ok=False, oshibka=f'расход по сервисам не читается: {e}', mesyac={}, valyuta='USD', na=now.isoformat()))
+
+
 # ── действия ────────────────────────────────────────────────────────────────────────────────────
 def kontroller_id(put):
     try:
@@ -336,6 +458,62 @@ class Ispolnitel:
             return self.az.zapis('POST', f"{i}/stop?api-version={API['job']}")
         sts = [self.az.zapis('DELETE', f"{d}?api-version={API['oai']}") for d in r.get('razv', []) if d.lower().startswith(i.lower() + '/deployments/') and self.svoj(d)]
         return next((s for s in sts if s not in (200, 202, 204, 404)), sts[0] if sts else 204)
+
+    def dejstvie_servisa(self, r):
+        """Что сделать с ресурсом сервиса: (слово, метод, адрес, тело) или None. Решает номер метки И тип ресурса; не сошлись — None (ничего не делаем)."""
+        nm, i = r.get('nomer'), r['id']
+        if nm not in TIPY_NOMERA or r['tip'] not in TIPY_NOMERA[nm] or not self.svoj(i):
+            return None
+        de = DEJSTVIE_NOMERA[nm]
+        if de == 'закрыть доступ':
+            return ('закрываю доступ', 'PATCH', f"{i}?api-version={API['sa']}", json.dumps({'properties': ZAKRYT_DOSTUP}).encode())
+        if de == 'выключить':
+            return ('выключаю', 'POST', f"{i}/stop?api-version={API['pg']}", None)
+        if de == 'удалить':
+            return ('удаляю', 'DELETE', f"{i}?api-version={API[API_UDALENIYA[r['tip']]]}", None)
+        return None                                          # Key Vault и всё, что не названо: только ❗ (его пишет лестница)
+
+    def primenit_servisy(self, snimok_, celi, now, gas):
+        """Потолки сервисов: celi — [{id, nomer}] ресурсов, чей сервис превысил месячный потолок (из СВЕЖЕГО чтения). Возвращает (строки журнала, gas, снятое для возврата).
+        Повторы по состоянию `gas`: ресурс ещё активен (хранилище открыто, база работает, ресурс есть) — снова, до MAKS_POPYTOK с паузой; сменился месяц/потолок
+        поднят — запись снимается. PostgreSQL, который Azure сам включил через 7 дней, остановится заново (цель по-прежнему в celi)."""
+        stroki, snyato = [], []
+        res = {r['id']: r for r in snimok_.get('resursy', []) if r['tip'] in TIPY_SERVISOV and self.svoj(r['id'])}
+        ids = {c['id'] for c in celi}
+        for i in ids:
+            gas.setdefault(i, dict(popytok=0, ts=None, trevoga=False))
+        for i in (list(gas) if snimok_.get('azure_ok') else []):     # чтение не удалось — ресурсов не знаем: ничего не делаем
+            g, r = gas[i], res.get(i)
+            imya = i.rsplit('/', 1)[-1]
+            if i not in ids or not r or not r.get('aktivno'):
+                if g['popytok'] and (not r or not r.get('aktivno')):
+                    stroki.append(f'остановлено: {imya}')
+                del gas[i]
+                continue
+            plan = r['tip'] == 'funkcii_plan' and any(x['tip'] == 'funkcii' and x.get('nomer') == 11 for x in res.values())
+            if plan:
+                continue                                              # план приложений удаляется после самих приложений
+            if g['popytok'] >= self.MAKS_POPYTOK:
+                if not g['trevoga'] and (now - datetime.fromisoformat(g['ts'])).total_seconds() >= self.PAUZA_S:
+                    g['trevoga'] = True
+                    stroki.append(f'❗ не гаснет после {g["popytok"]} попыток: {imya}')
+            elif not g['ts'] or (now - datetime.fromisoformat(g['ts'])).total_seconds() >= self.PAUZA_S:
+                d = self.dejstvie_servisa(r)
+                if d is None:
+                    continue
+                g['popytok'] += 1
+                g['ts'] = now.isoformat()
+                try:
+                    st = self.az.zapis(d[1], d[2], d[3])
+                except Oshibka as e:
+                    stroki.append(f'❗ не удалось {imya}: {e}')
+                    continue
+                if st in (200, 201, 202, 204, 404):
+                    stroki.append(f'{d[0]}: {imya} — принято {st}')
+                    snyato.append(dict(ts=now.isoformat(), resurs=i, tip=r['tip'], nomer=r['nomer'], chto=d[0], info=r.get('info'), bylo=r.get('dostup')))
+                else:
+                    stroki.append(f'❗ не удалось {imya}: код {st}')
+        return stroki, gas, snyato
 
     def snyat_rol(self):
         """Удалить назначение Contributor контроллера НА ГРУППЕ. Возвращает (снято, вне_группы). Чужие роли и назначения выше группы не трогает."""
