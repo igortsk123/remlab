@@ -13,6 +13,8 @@
 `yavnye_razmery(tekst, params)` → {'osi': {'sh'|'g'|'v'|'d': число в см}, 'istochnik': {ось: откуда}, 'otkaz': {ось: причина}, 'polnyj': bool}.
 `tekst` — только СВОИ поля товара (название, h1, описание); блоки «похожие товары» на странице в него не входят — у них свои «180 см».
 `polnyj` — все три оси Ш, Г, В подтверждены (круглый: «Диаметр» + «Высота» → Ш = Г = Диаметр, диаметр — явная мера, а не догадка).
+`yavnye_razmery_konsoli(tekst, params)` — то же для консоли tvoydom (Z60 ❓67, 25.12): «Длина» и «Ширина» — две горизонтали без роли, большая = ширина, меньшая = глубина (по max/min, не по порядку полей);
+«см» — те же требования, высота — по подписи «Высота».
   razmer_yavnyj.py --selftest
 """
 from __future__ import annotations
@@ -90,6 +92,39 @@ def yavnye_razmery(tekst: str, params: dict) -> dict:
     return {'osi': osi, 'istochnik': ist, 'otkaz': otkaz, 'polnyj': all(a in osi for a in ('sh', 'g', 'v'))}
 
 
+def yavnye_razmery_konsoli(tekst: str, params: dict) -> dict:
+    """КОНСОЛЬ (владелец/директор, Z60 ❓67, 25.12): у tvoydom в карточке «Длина», «Ширина», «Высота» — две горизонтали БЕЗ роли (у «пристенной 81x30x82» Длина = 30, Ширина = 81;
+    у «120x43x80» Длина = 120, Ширина = 43), поэтому по подписи ось не берём. Консоль всегда длиннее, чем глубже: БОЛЬШАЯ из двух = ширина (по стене), МЕНЬШАЯ = глубина.
+    Условия те же, что у `yavnye_razmery`: «см» магазин написал сам (оба числа и высота — в группе «см» текста или в самом параметре), число из группы «мм» не берём.
+    Работает только когда общий разбор не дал полный размер (у divan.ru есть «Глубина» — там общий путь). Возвращает тот же словарь; `istochnik` называет правило."""
+    r = yavnye_razmery(tekst, params)
+    if r['polnyj'] or 'v' not in r['osi']:
+        return r
+    sm = chisla_sm(tekst)
+    mm_teksta = {_f(x) for m in _MM.finditer(str(tekst or '')) for x in re.findall(_CH, m.group(0))}
+    par = {}
+    for k, v in (params or {}).items():
+        kl = re.sub(r'\s*[,(].*$', '', str(k).strip().lower())
+        if kl in ('длина', 'ширина'):
+            par[kl] = (k, v)
+    if set(par) != {'длина', 'ширина'}:
+        return r
+    chisla = []
+    for k, v in par.values():
+        x, ed = _znachenie(v)
+        e_param = ed == 'sm' or bool(re.search(r'(?<![а-яёa-z])(?:см|cm)(?![а-яёa-z])', str(k).lower()))
+        if x is None or x <= 0 or ed == 'mm' or ('мм' in str(k).lower() and ed is None) or not (e_param or (x in sm and x not in mm_teksta)):
+            return r
+        chisla.append(x)
+    osi, ist, otkaz = dict(r['osi']), dict(r['istochnik']), dict(r['otkaz'])
+    osi['sh'], osi['g'] = max(chisla), min(chisla)
+    ist['sh'] = ist['g'] = 'консоль: Длина и Ширина — две горизонтали, большая = ширина, меньшая = глубина; число рядом со словом «см»'
+    otkaz.pop('dlina', None)
+    otkaz.pop('sh', None)
+    otkaz.pop('g', None)
+    return {'osi': osi, 'istochnik': ist, 'otkaz': otkaz, 'polnyj': True}
+
+
 def selftest() -> int:
     fails = []
 
@@ -125,6 +160,26 @@ def selftest() -> int:
     r = yavnye_razmery('Стеллаж 80x30x180 см', {})
     ok('только строка «80x30x180 см», подписей осей нет — не принимается (ось по порядку не берём)', r['osi'] == {} and not r['polnyj'])
     ok('слово «см» внутри слова не считается', chisla_sm('Кашпо 30 смотровой') == set() and chisla_sm('30 см.') == {30.0})
+    # консоль tvoydom (❓67): две горизонтали без роли — большая = ширина, меньшая = глубина, порядок в карточке не важен
+    t = 'Консоль Glasar 120x43x80 см (размер 120×43×80 см)'
+    r = yavnye_razmery_konsoli(t, {'Длина': '120', 'Ширина': '43', 'Высота': '80'})
+    ok('консоль: Длина 120 / Ширина 43 → ширина 120, глубина 43, высота 80', r['polnyj'] and r['osi'] == {'sh': 120.0, 'g': 43.0, 'v': 80.0})
+    r = yavnye_razmery_konsoli('Консоль пристенная Glasar 81x30x82см', {'Длина': '30', 'Ширина': '81', 'Высота': '82'})
+    ok('консоль: Длина 30 / Ширина 81 (наоборот) → ширина 81, глубина 30 — по max/min, не по порядку', r['polnyj'] and r['osi'] == {'sh': 81.0, 'g': 30.0, 'v': 82.0})
+    r = yavnye_razmery_konsoli('Консоль Glasar 120x43x80', {'Длина': '120', 'Ширина': '43', 'Высота': '80'})
+    ok('консоль: нет слова «см» — не принимается (правдоподобие не подтверждение)', not r['polnyj'] and r['osi'] == {})
+    r = yavnye_razmery_konsoli('Консоль 120x43 см', {'Длина': '120', 'Ширина': '43', 'Высота': '80'})
+    ok('консоль: высота не в группе «см» — не принимается', not r['polnyj'] and 'v' in r['otkaz'])
+    r = yavnye_razmery_konsoli('Консоль 100,5х29х97,5 см', {'Длина': '100.5', 'Ширина': '29', 'Высота': '97'})
+    ok('консоль: число параметра (97) не то, что в тексте (97,5) — не принимается', not r['polnyj'])
+    r = yavnye_razmery_konsoli('Консоль 120x43x80 см', {'Длина': '120', 'Высота': '80'})
+    ok('консоль: вторая горизонталь не названа — не принимается', not r['polnyj'])
+    r = yavnye_razmery_konsoli('Консоль 1200x430x800 мм', {'Длина': '1200', 'Ширина': '430', 'Высота': '800'})
+    ok('консоль: числа из группы «мм» — не принимается', not r['polnyj'] and r['osi'] == {})
+    r = yavnye_razmery_konsoli('Консоль divan.ru 118x30 см', {'Ширина': '118', 'Глубина': '30', 'Высота': '80 см'})
+    ok('консоль divan.ru: есть «Глубина» — общий путь, правило max/min не трогает', r['polnyj'] and r['osi'] == {'sh': 118.0, 'g': 30.0, 'v': 80.0})
+    r = yavnye_razmery('Консоль 120x43x80 см', {'Длина': '120', 'Ширина': '43', 'Высота': '80'})
+    ok('общая функция консоль по-прежнему не принимает «Длину» (правило только у yavnye_razmery_konsoli)', not r['polnyj'] and r['osi'].get('sh') == 43.0)
     print(f'ИТОГ: ошибок {len(fails)}')
     return 1 if fails else 0
 
