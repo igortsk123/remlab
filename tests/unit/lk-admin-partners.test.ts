@@ -64,7 +64,7 @@ describe("файлы, что уходят в браузер", () => {
   });
 
   it("серверный макет админки не передаёт каркасу иконки (функции через границу сервер/браузер не идут)", () => {
-    const src = readFileSync("app/admin/layout.tsx", "utf8");
+    const src = readFileSync("app/admin/(kabinet)/layout.tsx", "utf8");
     expect(src).not.toMatch(/components\/lk\/menu/);
     expect(src).not.toMatch(/sections=/);
   });

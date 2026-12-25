@@ -63,8 +63,8 @@ sudo -u remlab-test grep -o -E '(dev|papi)-stend=' /mnt/test-sreda/stend/stend.e
 ```
 sudo -u remlab-test sh -c 'grep -q "^TRIAL_OWN_KEY=." /mnt/test-sreda/stend/stend.env || printf "TRIAL_OWN_KEY=%s\n" "$(openssl rand -hex 24)" >> /mnt/test-sreda/stend/stend.env'
 ```
-Если ключ уже задан, команда его не меняет. Ссылку входа в «Админ» директор собирает сам:
-`https://192.168.0.44:8443/admin/enter?o=<значение>`. Значение он смотрит у себя (`sudo -u remlab-test grep ^TRIAL_OWN_KEY= …/stend.env`),
+Если ключ уже задан, команда его не меняет. Вход в «Админ» — формой `https://192.168.0.44:8443/admin/vhod`: ключ вводится в поле и уходит в теле запроса, не в адресе
+(старая ссылка `/admin/enter?o=` ключ больше не читает). Значение директор смотрит у себя (`sudo -u remlab-test grep ^TRIAL_OWN_KEY= …/stend.env`),
 в Telegram и в журналы его не отправлять. После изменения `stend.env`: `sudo -u remlab-test env TEST_ENV_DIR=/mnt/test-sreda/stend /opt/remlab-test/infra/test-env/stend.sh obnovit app`.
 
 ### 5. Юнит `remlab-stend-papi` — копия первого с другим окружением и папкой

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { requireAdmin } from "@/lib/admin/auth";
 import { LkShell } from "@/components/lk/Shell";
 
-// Раздел «Админ» — только для владельца (вход по ссылке с ключом, `lib/admin/session.ts`); без входа — 404.
+// Раздел «Админ» — только для владельца (вход формой `/admin/vhod`, `lib/admin/session.ts`); без входа — 404.
 // Пункты меню собирает сам каркас по `area` (иконки не передаём с сервера); пункты ЛК партнёра добавятся там же.
 export const metadata = { title: "RemLab ЛК · Админ", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";

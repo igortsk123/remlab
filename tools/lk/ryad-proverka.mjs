@@ -80,8 +80,10 @@ for (const [tag, viewport] of [["pk", { width: 1440, height: 900 }], ["tel", { w
   if (COOKIE) await ctx.addCookies([{ name: "lk_partner", value: COOKIE, url: BASE }]);
   const page = await ctx.newPage();
   if (ADMIN_KEY) {
-    await page.goto(`${BASE}/admin/enter?o=${ADMIN_KEY}`, { waitUntil: "load" });
-    await page.waitForURL("**/admin/partners");
+    // Ключ владельца — формой (POST, в теле), не в адресе (дыра 3, Z130).
+    await page.goto(`${BASE}/admin/vhod`, { waitUntil: "load" });
+    await page.fill("input[name=o]", ADMIN_KEY);
+    await Promise.all([page.waitForURL("**/admin/partners"), page.click("button[type=submit]")]);
   }
   for (const path of paths) {
     await page.goto(`${BASE}${path}`, { waitUntil: "load" });

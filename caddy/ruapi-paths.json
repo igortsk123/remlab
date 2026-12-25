@@ -26,7 +26,8 @@
    "POST": "closed: ручка админа (ключи и IP; T-20261223-admin-klyuchi), не для рамки партнёра"
   },
   "app/admin/enter": {
-   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
   "app/admin/exit": {
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
