@@ -846,7 +846,7 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
         zhivye = {k: v for k, v in kesh['ceny'].items() if f"{k.split('|')[0]}|{k.split('|')[-1]}" not in ceny}   # цена из файла «размер|вид» главнее живой любого региона
         ceny = dict(zhivye, **ceny)
         ceny['sboj'] = kesh.get('sboj') or {}             # не число: только метки провалов запроса цен, читает vremennyj_sboj_cen
-    uch = [r_ for r_ in snimok.get('resursy', []) if r_['tip'] == 'openai' and r_.get('teg_servis') == 'gpt'] if snimok.get('azure_ok') else []
+    uch = [r_ for r_ in snimok.get('resursy', []) if r_['tip'] == 'openai'] if snimok.get('azure_ok') else []     # ВСЕ учётки OpenAI группы, не только с меткой: запрос мимо обёртки на немеченой учётке виден за 5 минут (круг 1 Astra, п. 3)
     if az and uch:
         kesh = AZ.schet_gpt_zhivoj(az, uch, sost(c, 'gpt_schet_kesh'), now, (ceny or {}).get('gpt_1m'))   # только чтение (метрики Azure Monitor); кэш 2 мин
         sost_zapisat(c, 'gpt_schet_kesh', kesh)

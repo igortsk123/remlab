@@ -80,3 +80,13 @@ def test_srabatyvanie_cherez_azure_tik_gpt_snyat_v_chat_bez_deneg(s):
     s.tik('boevoj', T0 + timedelta(minutes=5))
     t = [x for x in s.outbox() if 'предохранитель' in x]
     assert t and any('снимаю развёртывания' in x for x in t) and not any('долл' in x for x in t)             # (две строки К1, как у потолка GPT: «остановить: …» и «❗ GPT: …»)
+
+
+def test_nemechenaya_uchetka_openai_tozhe_chitaetsya_monitorom_a_potolok_gpt_ne_srabatyvaet(s):
+    """Круг 1 Astra, п. 3: токены учётки без метки remlab-servis=gpt (прямой запрос мимо обёртки) входят в расход GPT; развёртывания чужой учётки сторож не снимает — там «не трогать, ❗»."""
+    gpt_stend(s, {ASTRA: (1_000_000, 0)}, mes={ASTRA: (1_000_000, 0)})
+    s.fa.oai_tegi[GPT_ID] = {}
+    s.tik('boevoj')
+    zaprosy = [p for p in s.fa.metriki_zaprosy if 'timespan=2026-12-21' not in p]
+    assert len(zaprosy) == 2                                                                         # сутки + месяц: учётку прочитали, хотя метки нет
+    assert 'GPT по токенам' not in s.vse_teksty()                                                     # потолок GPT не срабатывал (её гасит старое правило «неизвестный ресурс»)
