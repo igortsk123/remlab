@@ -2,7 +2,8 @@
 // `frame-ancestors` разрешает только ПОКАЗ рамкой, а POST из чужого источника — отдельный вопрос. Страница демо, 3D и
 // рамка встраивания живут на нашем источнике, поэтому Origin у их запросов — наш. Нет Origin (сервер, curl) — пропускаем.
 
-export const SITE_ORIGIN = "https://remont-lab.online";
+/** Основное имя сайта (`caddy/Caddyfile.rem-lab`): `rem-lab.online`; `remont-lab.online` — зеркало (301 на основное). Адрес по умолчанию для ссылок наружу. */
+export const SITE_ORIGIN = "https://rem-lab.online";
 const OWN_HOST = /^([a-z0-9-]+\.)*remont-lab\.online$/i;
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1)(:\d+)?$/i;
 
@@ -16,6 +17,15 @@ export function publicOrigin(req: Request, envBase?: string): string {
   const first = (h: string | null) => (h ?? "").split(",")[0]?.trim() ?? "";
   const host = first(req.headers.get("x-forwarded-host")) || first(req.headers.get("host")) || new URL(req.url).host;
   if (OWN_HOST.test(host)) return `https://${host.toLowerCase()}`;
+  if (process.env.NODE_ENV !== "production" && LOCAL_HOST.test(host)) return `http://${host}`;
+  return SITE_ORIGIN;
+}
+
+/** Адрес для ссылок, которые партнёр отдаёт своему покупателю (`tourUrl` в API): всегда основное имя сайта, не зависит от того, через какое имя пришёл запрос
+ *  (`api.rem-lab.online` страниц не отдаёт, зеркало даёт лишний переход 301) и от `APP_URL`. Вне production на localhost — свой адрес (стенд, тесты). */
+export function mainOrigin(req: Request): string {
+  const first = (h: string | null) => (h ?? "").split(",")[0]?.trim() ?? "";
+  const host = first(req.headers.get("x-forwarded-host")) || first(req.headers.get("host")) || new URL(req.url).host;
   if (process.env.NODE_ENV !== "production" && LOCAL_HOST.test(host)) return `http://${host}`;
   return SITE_ORIGIN;
 }

@@ -272,8 +272,12 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(await tour()).toBe("shut");
     await pg`update trial_jobs set status = 'done', finished_at = now(), result_expires_at = now() + interval '365 days' where id = ${id}`;
     const ready = await view();
-    expect(ready).toMatchObject({ status: "ready", tourUrl: `https://remont-lab.online/try/${id}/tour?quiz=1` });
+    expect(ready).toMatchObject({ status: "ready", tourUrl: `https://rem-lab.online/try/${id}/tour?quiz=1` });
     expect(await tour()).toBe("open");
+    for (const host of ["api.rem-lab.online", "remont-lab.online"]) {                          // запрос пришёл через api. или через зеркало — ссылка всё равно на основное имя
+      const via = await L.plan.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}`, "x-forwarded-host": host } }), ctx(id));
+      expect(((await via.json()) as { tourUrl: string }).tourUrl, host).toBe(`https://rem-lab.online/try/${id}/tour?quiz=1`);
+    }
     expect((await L.trialView.GET(new Request("http://app/x"), ctx(id))).status).toBe(404);   // остальной /try партнёра закрыт и у готового
     expect((await L.trialResult.GET(new Request("http://app/x"), ctx(id))).status).toBe(404);
     await pg`update partners set stopped = true where id = 'p-one'`;                         // остановка: тур остаётся до конца срока (директор 25.12)

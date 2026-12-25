@@ -123,7 +123,7 @@ describe.skipIf(!URL)("админка: карточка загрузки и жу
     expect(c.short).toBe(id.slice(0, 6));
     expect(c.partnerName).toBe("Сайт «Квартиры 24»");
     expect(c.partnerRef).toBe("KV-48213");
-    expect(c.buyerUrl).toBe(`https://remont-lab.online/try/${id}`);
+    expect(c.buyerUrl).toBe(`https://rem-lab.online/try/${id}`);
     expect(c.agentLink).toBe("saved");
     expect(c.keysReadable).toBe(true);
     expect(c.status).toBe("done");
@@ -139,7 +139,7 @@ describe.skipIf(!URL)("админка: карточка загрузки и жу
     expect(bad.status).toBe(403);
     const r = await postLink(id);
     expect(r.status).toBe(200);
-    expect(((await r.json()) as { agentUrl: string }).agentUrl).toBe(`https://remont-lab.online/try/${id}?k=${AGENT_KEY}`);
+    expect(((await r.json()) as { agentUrl: string }).agentUrl).toBe(`https://rem-lab.online/try/${id}?k=${AGENT_KEY}`);
     const kv = await pg`select ip, user_agent from trial_access_log where job_id = ${id} and event = 'key_view'`;
     expect(kv.length).toBe(1);
     expect(kv[0]!.ip).toBe("198.51.100.7");
