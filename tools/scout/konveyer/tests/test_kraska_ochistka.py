@@ -44,6 +44,22 @@ def test_chuzhie_i_nevidimye_dalekie_perekrashivayutsya_svoi_i_videmye_net():
     assert tbl[0]['опоры'] == [[60.0, 20.0, 30.0]]
 
 
+def test_vidimoe_dalekoe_krasitsya_tolko_po_klyuchu_i_dalshe_porogom():
+    # видимые мелкие пятна: 6 — далеко (ΔE ~ 30 от опоры), 7 — умеренно (ΔE ~ 12), 8 — рядом; 9 — невидимая, но близко. Ключ выключен — видимое не трогаем, включён — только то, что дальше порога
+    lab = [[60, 20, 30]] * 6 + [[60, 20, 30], [90, 20, 30], [60, 20, 30], [60, 20, 30]]
+    lab = np.array(lab, float)
+    lab[6] = [84, 20, 30]      # ΔL 24 — дальше порога 20
+    lab[7] = [71, 20, 30]      # ΔL 11 — между «пятном» и порогом
+    lab[8] = [62, 20, 30]
+    kos = np.array([0.9] * 9 + [-0.5])
+    area = [1] * 6 + [0.05] * 3 + [1]
+    metki = np.zeros(10, dtype=int)
+    cel0, _t, _k = K.vybrat_celi(_g(lab, area), kos, np.zeros(10, dtype=bool), metki, P)
+    assert not cel0.any()
+    cel1, _t, k1 = K.vybrat_celi(_g(lab, area), kos, np.zeros(10, dtype=bool), metki, {**P, 'vidimoe_de': 20.0})
+    assert cel1.tolist() == [False] * 6 + [True, False, False, False] and k1[6] == 0
+
+
 def test_chuzhie_grani_ne_stanovyatsya_centrom_materiala():
     # видимых «чужих» много (30 % видимой площади) — иначе они сами стали бы вторым материалом и мерка «нет на фото» перестала бы красить их в краску части
     lab = [[60, 20, 30]] * 7 + [[30, -40, -30]] * 3

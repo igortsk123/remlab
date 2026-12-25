@@ -15,7 +15,11 @@
 Мерка (числа до/после, одной строкой в отчёте): доля пятен (по c7, `sh0/dolya_pyaten.py`: площадь дальше ΔE `pyatno_de` от всех центров материалов модели), «нет на фото»
   (та же мерка, что у шага цвета), доля светлее фото (тексели светлее 97-й доли фото + `svetlee_zapas`), доля тёмных выбросов рельефа.
 
-  python kraska_ochistka.py <glb_forma> <фото-rgba.png> <выход.glb> [--g1] [--g3] [--merka] [--otchet файл.json]
+Порядок (проба 25.12, директор, ❓64): Г1 ставим ПОСЛЕ шага цвета — цвет двигает видимое и невидимое по-разному, и перекраска до цвета расходится с ним
+  (Венда: пятна после цвета 13,9 %, Г1 после цвета — 5,6 %, до цвета — 9,3 %). Вход — распакованный `glb_cvet.glb`; упаковка — в шаге, который это вызывает.
+`--vidimoe` (только когда на фото таких пятен нет, решает человек по фото): цель — и ВИДИМАЯ грань дальше ΔE 20 от красок части (`vidimoe_de`).
+
+  python kraska_ochistka.py <glb> <фото-rgba.png> <выход.glb> [--g1] [--g3] [--vidimoe] [--merka] [--otchet файл.json]
 Без ключей — обе правки. `--merka` — только числа, выход не пишется. Не смогли найти ракурс фото — модель не трогаем, говорим «ne_provereno» и почему (копия входа в выход).
 Пороги — `DEFAULTS` ниже; ID товаров в коде нет.
 """
@@ -38,7 +42,8 @@ for _p in (os.path.join(SCOUT, 'salad', 'trellis'), SCOUT, KOREN):
 
 DEFAULTS = {
     'de_chuzhoe': 10.0,        # Г1: невидимая фото грань дальше этого ΔE от всех красок части на видимой стороне — перекрашиваем; радиус центра материала — тот же
-    'vid_cos': 0.15,           # грань «видна фото», если косинус нормали с направлением на камеру фото больше этого
+    'vidimoe_de': 0.0,         # Г1, по слову директора и только когда на фото таких пятен нет: и ВИДИМАЯ грань дальше этого ΔE (обычно 20) от всех красок части — тоже цель; 0 — выключено
+    'vid_cos': 0.15,          # грань «видна фото», если косинус нормали с направлением на камеру фото больше этого
     'opora_min_dolya': 0.03,   # опора части — не меньше этой доли её площади
     'centr_min_dolya': 0.08,   # настоящий материал: центр берём, если в его круге не меньше этой доли площади (как у мерки пятен c7)
     'centr_max': 3,            # центров материалов не больше
@@ -167,6 +172,8 @@ def vybrat_celi(g: dict, kos: np.ndarray | None, chuzhie: np.ndarray, metki: np.
         cel_p = msk & chuzhie
         if kos is not None:
             cel_p |= msk & ~vidna & (de > P['de_chuzhoe'])
+            if P['vidimoe_de'] > 0:
+                cel_p |= msk & vidna & (de > P['vidimoe_de'])
         cel |= cel_p
         celi_k[cel_p] = blizh[cel_p]
         rep.update({'опоры': [[round(float(x), 1) for x in c] for c in centry], 'перекрашено_доля_части': round(float(area[cel_p].sum()) / a_p, 4)})
@@ -383,7 +390,7 @@ def main(argv=None) -> int:
         return 2
     g1 = '--g1' in kl or not ({'--g1', '--g3'} & kl)
     g3 = '--g3' in kl or not ({'--g1', '--g3'} & kl)
-    rep = vypolnit(pos[0], pos[1], None if merka else pos[2], g1=g1, g3=g3)
+    rep = vypolnit(pos[0], pos[1], None if merka else pos[2], g1=g1, g3=g3, P={'vidimoe_de': 20.0} if '--vidimoe' in kl else None)
     txt = json.dumps(rep, ensure_ascii=False, indent=1)
     if otchet:
         with open(otchet, 'w', encoding='utf-8') as f:
