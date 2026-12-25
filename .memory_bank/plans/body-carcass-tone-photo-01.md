@@ -4,7 +4,8 @@ slug: body-carcass-tone-photo-01
 title: Тон корпуса body — сперва «какой это материал» (фото + лента + VLM), потом цвет; воздержание вместо порогов покрытия
 status: draft
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-25
+review_after: 2027-01-08
 completed:
 ---
 
