@@ -30,13 +30,28 @@ OBYAZATELNO = {'opus': ('{W}', '{H}', 'image_px', 'px_from', 'px_to', 'sheet_vie
                'gemini': ('"plan"', '"rooms"')}
 
 
+class PromptyNeNajdeny(FileNotFoundError):
+    """Z118: промптов /try нет ни в закрытой папке, ни в репо. Это понятная остановка задания, а не пустой промпт (подкласс FileNotFoundError — прежние `except` работают)."""
+
+
+def ne_najden(chto: str, katalog=None) -> PromptyNeNajdeny:
+    """Ошибка с объяснением, куда смотрели и что сделать (воркер печатает её причиной остановки задания)."""
+    kat = _katalog(katalog)
+    return PromptyNeNajdeny(
+        'нет промптов /try (%s): искали в %s. Они лежат в закрытой папке проекта, не в публичном репо: задайте REMLAB_PRIVATE_DIR=<папка remlab-private> '
+        'или положите её как <репо>/private/ (описание — tools/floorplan/PRIVATE-PROMPTY.md). Пустой промпт не подставляем — задание остановлено.' % (chto, kat))
+
+
 def _katalog(katalog=None) -> Path:
     return Path(katalog) if katalog else KATALOG
 
 
 def aktivnye(katalog=None) -> dict:
     """→ {'opus': {'versiya', 'sha256'}, 'gemini': {…}}."""
-    d = json.loads((_katalog(katalog) / AKTIVNYE).read_text(encoding='utf-8'))
+    fajl = _katalog(katalog) / AKTIVNYE
+    if not katalog and not fajl.is_file():                   # свой каталог (кандидат prompt_swap, тесты) читается как есть; основной — с объяснением
+        raise ne_najden(AKTIVNYE)
+    d = json.loads(fajl.read_text(encoding='utf-8'))
     for kto in KTO:
         a = d.get(kto)
         if not isinstance(a, dict) or not IMYA_VERSII.fullmatch(str(a.get('versiya'))) or not re.fullmatch(r'[0-9a-f]{64}', str(a.get('sha256'))):
@@ -49,6 +64,8 @@ def put(kto: str, versiya: str, katalog=None) -> Path:
 
 
 def versii(kto: str, katalog=None) -> list:
+    if not katalog and not (_katalog() / kto).is_dir():      # нет каталога — не «версий нет», а «промптов нет»
+        raise ne_najden('каталог %s' % kto)
     return sorted(p.stem for p in (_katalog(katalog) / kto).glob('*.md') if IMYA_VERSII.fullmatch(p.stem))
 
 
@@ -56,7 +73,10 @@ def bajty(kto: str, versiya: str | None = None, katalog=None) -> bytes:
     """Байты версии (по умолчанию активной). Активная сверяется с sha256 из AKTIVNYE.json: файл поправили на месте — задание не собирается."""
     a = aktivnye(katalog)[kto]
     v = versiya or a['versiya']
-    b = put(kto, v, katalog).read_bytes()
+    fajl = put(kto, v, katalog)
+    if not katalog and not fajl.is_file():
+        raise ne_najden('%s/%s.md' % (kto, v))
+    b = fajl.read_bytes()
     if not b.strip():
         raise ValueError('промпт %s %s пуст' % (kto, v))
     if v == a['versiya'] and hashlib.sha256(b).hexdigest() != a['sha256']:

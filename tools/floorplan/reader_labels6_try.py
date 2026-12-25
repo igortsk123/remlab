@@ -142,7 +142,10 @@ def _pravila_put(f: str) -> str:
 def pravila_rf(kod: str) -> str:
     """Текст правил из файла (md5 — как у советника) → ' ' + текст одной строкой: стоит после PROMPT_LABELS5 (тот кончается «}]}» без пробела)."""
     f, md5 = PRAVILA_FAJLY[kod]
-    b = open(_pravila_put(f), 'rb').read()
+    p = _pravila_put(f)
+    if not os.path.isfile(p):                                 # Z118: файла нет ни в закрытой папке, ни в репо — понятная остановка, не голый FileNotFoundError
+        raise PA.ne_najden('правила %s' % f)
+    b = open(p, 'rb').read()
     if hashlib.md5(b).hexdigest() != md5:
         raise ValueError('задание %s: md5 файла %s не %s — текст советника изменён' % (kod, f, md5[:8]))
     return ' ' + b.decode('utf-8').strip()

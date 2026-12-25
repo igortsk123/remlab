@@ -38,6 +38,26 @@ def test_argument_vazhnee_snimka_i_imya_s_sha_ot_prochitannogo_fajla(tmp_path):
     assert info['sha256'] == hashlib.sha256(v12.read_bytes()).hexdigest()
 
 
+def test_net_prompta_v_snimke_ponyatnaya_oshibka(tmp_path):
+    """Z118: снимок собран без закрытой папки — файла PROMPT.md нет: понятная остановка про закрытую папку, не голый traceback."""
+    import pytest
+    runner = tmp_path / 'snap' / 'run_sb100.agent.py'
+    runner.parent.mkdir()
+    with pytest.raises(FileNotFoundError, match='закрытой папки промптов'):
+        _prochitat()(None, str(runner))
+
+
+def test_pustoj_prompt_v_snimke_ne_podstavlyaetsya(tmp_path):
+    import pytest
+    runner = _snimok(tmp_path, '  \n')
+    with pytest.raises(ValueError, match='пуст'):
+        _prochitat()(None, str(runner))
+    v12 = tmp_path / 'pusto.md'
+    v12.write_text('', encoding='utf-8')
+    with pytest.raises(ValueError, match='пуст'):
+        _prochitat()(str(v12), str(runner))
+
+
 def test_v_rannere_net_zashitogo_puti_k_promptu():
     zadaniya = [n for n in ast.walk(ast.parse(SRC)) if isinstance(n, ast.Constant) and isinstance(n.value, str)
                 and n.value.startswith('/') and n.value.endswith('PROMPT.md')]

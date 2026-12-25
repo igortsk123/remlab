@@ -249,8 +249,14 @@ def prochitat_prompt(put, runner_file):
     """Задание чтения: файл `--prompt`, без него — PROMPT.md снимка рядом с раннером. → (текст, {imya, put, sha256}) — имя и sha256 того файла,
     из байт которого взят текст для модели, а не настройки (T-20261213-etazhi-12: зашитый путь на чужой снимок молча читал v10 вместо v12)."""
     put = os.path.abspath(put or os.path.join(os.path.dirname(os.path.abspath(runner_file)), 'planwalk-src', 'repo', 'docs', 'PROMPT.md'))
-    with open(put, 'rb') as f:
-        raw = f.read()
+    try:
+        with open(put, 'rb') as f:
+            raw = f.read()
+    except FileNotFoundError:                                # Z118: промпты живут в закрытой папке; снимок собран без неё — понятная остановка, не голый traceback
+        raise FileNotFoundError('нет промпта чтения Opus (%s): снимок собран без закрытой папки промптов — пересоберите его с --private-repo и --private-sha '
+                                '(описание — tools/floorplan/PRIVATE-PROMPTY.md); пустой промпт не подставляем' % put)
+    if not raw.strip():
+        raise ValueError('промпт чтения Opus пуст (%s): снимок собран без закрытой папки промптов или файл испорчен — пустой промпт не подставляем' % put)
     return raw.decode('utf-8').replace('\r\n', '\n'), {'imya': os.path.basename(put), 'put': put, 'sha256': hashlib.sha256(raw).hexdigest()}
 
 
