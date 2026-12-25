@@ -39,7 +39,7 @@ function Tour({ p, wrap = false }: { p: PlanItem; wrap?: boolean }) {
 function Banner() {
   return (
     <div role="alert" className="flex flex-col gap-3 rounded-xl border border-error_subtle bg-error-primary p-4 text-primary md:flex-row md:items-center md:gap-4">
-      <AlertTriangle aria-hidden className="size-5 shrink-0 text-fg-error-primary" />
+      <AlertTriangle aria-hidden className="size-5 shrink-0 text-error-primary" />
       <div className="min-w-0 flex-1 text-sm">
         <p className="font-semibold">Пакет закончился</p>
         <p className="mt-0.5">Новые планировки не принимаются, принятые обрабатываются. Чтобы продолжить, пополните пакет.</p>

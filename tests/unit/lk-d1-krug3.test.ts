@@ -39,16 +39,17 @@ describe("круг 3: плашки «Мало» и «Пакет закончил
     const t = src("components/lk/LimitView.tsx");
     const banner = t.slice(t.indexOf("function Banner"), t.indexOf("function Legend"));
     expect(banner).not.toContain("text-warning-primary");
-    expect(banner).not.toContain("text-error-primary");
+    expect(banner).not.toMatch(/bg-error-primary text-error-primary/);   // цвет текста плашки — не красный
     expect(banner).toMatch(/bg-error-primary text-primary/);
     expect(banner).toMatch(/bg-\[var\(--color-bg-warning-primary\)\] text-primary/);
-    expect(banner).toContain("text-fg-error-primary");
-    expect(banner).toContain("text-fg-warning-primary");
+    expect(banner).toMatch(/<AlertTriangle[^>]*text-error-primary/);   // значок красный
+    expect(banner).toMatch(/<AlertTriangle[^>]*text-utility-yellow-700/);   // значок жёлтый
   });
   it("«Задания»: плашка «Пакет закончился» — тоже тёмный текст", () => {
     const t = src("components/lk/PlansView.tsx");
     const banner = t.slice(t.indexOf("function Banner"), t.indexOf("export function PlansView"));
     expect(banner).toContain("bg-error-primary p-4 text-primary");
-    expect(banner).not.toContain("text-error-primary");
+    expect(banner).not.toMatch(/p-4 text-error-primary/);
+    expect(banner).toMatch(/<AlertTriangle[^>]*text-error-primary/);
   });
 });
