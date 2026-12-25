@@ -459,7 +459,7 @@ def metka_deistviya(s):
         return Stroka(s, None)                               # итог К1 виден в той же строке-намерении «выключил …» (её бот рисует с причиной); отдельной строкой не дублируем
     if s.startswith('роль Contributor'):
         return Stroka(s, 'К2')
-    if s.startswith(('❗ не удалось', '❗ роль не снята')):
+    if s.startswith(('❗ не удалось', '❗ не гаснет', '❗ роль не снята')):
         return Stroka(s, 'К4')
     return Stroka(s, None)
 
@@ -594,6 +594,72 @@ def zhurnal_dopisat(zhurnal_put, now, rezhim, stroki, prefiks=True):
 K3_GPT_MIN = 10                                       # лимит GPT не работает при работающем GPT — в чат с 10-й минуты (деньги по токенам растут быстро)
 K3_MIN = 30                                           # «защита не работает» (К3) идёт в чат с 30-й минуты; отозванный ключ и снятые права — сразу
 SBOJ_VREMENNYJ = ('нет связи', 'временно не отвечает')   # слова prichina_ru для сбоев, которые проходят сами
+
+K1_PODTV_MIN = 15                                     # «выключил» не подтверждено чтением Azure за столько минут — К4 «не подтвердилось» вместо К1
+K2_PODTV_MIN = 30                                     # «остановил всё» — машин может быть много, удаление дольше
+VSE_VYCHISL = 'все вычислительные'
+VSE_KLYUCH = '__vse__'                                # «остановить всё и снять право» (денежный предел, третье срабатывание): К2 после подтверждения
+_NAMERENIE_K1 = re.compile(r'^(?:освободить виновника|освободить|остановить|закрыть доступ|выключить|удалить): (.+?) — ')
+_GPT_K1 = re.compile(r'^❗ GPT: .* развёртывания учётки (\S+?);')
+
+
+def kluch_podtverzhdeniya(s):
+    """К какому ресурсу относится строка-намерение: имя ресурса (последний отрезок id), VSE_VYCHISL, VSE_KLYUCH; None — не наша строка."""
+    k = getattr(s, 'k', None)
+    if k == 'К2' and str(s).startswith('снять Contributor у remlab-controller'):
+        return VSE_KLYUCH
+    if k != 'К1':
+        return None
+    m = _NAMERENIE_K1.match(s) or _GPT_K1.match(s)
+    return m.group(1).rsplit('/', 1)[-1] if m else None
+
+
+def k1_podtverzhdenie(c, now, namereniya, deistviya, snimok, vychisl, gas_pusto, rol_sdelano):
+    """К1/К2 — только по подтверждённому результату (совет 25.12, шаг 1; разбор Astra: «выключил» нельзя писать до исполнения).
+    Строка-намерение К1/К2 (боевой режим) в чат НЕ идёт: она ждёт в `k1_zhdet` (в журнал alerts.log её уже записал tik). Каждый проход, пока Azure читается:
+      • ресурса нет или он не работает/не активен в СВЕЖЕМ снимке (проход позже того, где решили) — Azure подтвердил: строка уходит в чат с меткой К1;
+      • «все вычислительные» — когда очередь `gas` пуста; К2 «остановил всё и снял право» — когда очередь пуста и роль снята;
+      • не подтвердилось за K1_PODTV_MIN (K2_PODTV_MIN) минут — К4 «не удалось …: Azure не подтвердил», запись снимается (К4 «не удалось» из исполнителя запись не снимает:
+        повтор через минуту может получиться — тогда придёт К1; если за это время К4 уже было — второй раз о том же не пишем).
+    Чтение Azure не удалось — ничего не подтверждаем и не отменяем (пустой снимок не значит «выключено»). Возвращает (строки для чата без намерений, подтверждённые К1/К2, К4)."""
+    zhdet = sost(c, 'k1_zhdet', {})
+    ostalnye, podtv, nepodtv = [], [], []
+    for s in namereniya:
+        key = kluch_podtverzhdeniya(s)
+        if key is None:
+            ostalnye.append(s)
+            continue
+        z = zhdet.setdefault(key, dict(ts=now.isoformat(), k=getattr(s, 'k', 'К1'), stroki=[], neudacha=False))
+        if str(s) not in z['stroki']:
+            z['stroki'].append(str(s))
+    for d in deistviya:                                    # исполнитель сказал «не удалось»/«не гаснет» — К4 уже в чате; ждём дальше, но второй раз не пишем
+        m = re.match(r'❗ не удалось (.+?):', d) or re.match(r'❗ не гаснет после [0-9]+ попыток: (.+)$', d)
+        if m and m.group(1) in zhdet:
+            zhdet[m.group(1)]['neudacha'] = True
+    if snimok.get('azure_ok'):
+        res = {r_['id'].rsplit('/', 1)[-1].lower(): r_ for r_ in snimok.get('resursy', [])}
+        for key in list(zhdet):
+            z = zhdet[key]
+            if utc(z['ts']) >= now:
+                continue                                   # решение принято в этом проходе: снимок был до действия
+            if key == VSE_KLYUCH:
+                gotovo = gas_pusto and rol_sdelano
+            elif key == VSE_VYCHISL:
+                gotovo = gas_pusto
+            else:
+                r_ = res.get(key.lower())
+                gotovo = r_ is None or (not r_.get('rabotaet') if r_['tip'] in vychisl else not r_.get('aktivno'))
+            if gotovo:
+                podtv += [Stroka(t, z['k']) for t in z['stroki']]
+                del zhdet[key]
+            elif (now - utc(z['ts'])).total_seconds() >= 60 * (K2_PODTV_MIN if key == VSE_KLYUCH else K1_PODTV_MIN):
+                if not z['neudacha']:
+                    imya = 'всё вычислительное' if key == VSE_KLYUCH else VSE_VYCHISL if key == VSE_VYCHISL else key
+                    nepodtv.append(Stroka(f"❗ не удалось {imya}: Azure не подтвердил остановку за {K2_PODTV_MIN if key == VSE_KLYUCH else K1_PODTV_MIN} мин", 'К4'))
+                del zhdet[key]
+    sost_zapisat(c, 'k1_zhdet', zhdet)
+    return ostalnye, podtv, nepodtv
+
 
 def dlya_chata(stroki, ne_chitaetsya_min, rezhim='boevoj'):
     """Что из строк тика уходит владельцу в чат — только критичное (владелец 25.12, TG 5575/5580; совет, шаг 2): строка с меткой К1…К4 (сделал / не смог).
@@ -731,12 +797,14 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
                                       oshibka='файл заказов не читается или не обновляется; защита «ресурс не из заказов контроллера» не работает')
     r = tik(c, now, snimok, ceny, porogi_, zakazy_, x.puls, x.zhurnal, rezhim)
     deistviya = []
+    gas_pusto, rol_ok = False, False
     if rezhim == 'boevoj':
         isp = AZ.Ispolnitel(az, sub, x.grupa, AZ.kontroller_id(x.kontroller_fajl)) if az else None
         if isp:
             deistviya, gas, sdelano = isp.primenit(snimok, r['novye'], r['rol'], now, sost(c, 'gas', {}), sost(c, 'rol_sdelano', False))
             sost_zapisat(c, 'gas', gas)
             sost_zapisat(c, 'rol_sdelano', sdelano)
+            gas_pusto, rol_ok = not gas, bool(sdelano)
             ss_ = snimok.get('servisy_schet')
             vykl_ = [dict(id=r_['id']) for r_, nm in servisy_vykl(snimok, porogi_) if SERVISY_STOROZHA[nm]['glagol'] != 'не трогать, ❗']   # выключены владельцем — счёт не нужен
             if (ss_ or {}).get('ok') or (ss_ is None and sost(c, 'gas_servisy', {})) or vykl_:    # потолки сервисов: только по свежему чтению расхода (сбой чтения — очередь стоит как есть);
@@ -751,9 +819,14 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
                 deistviya = deistviya + st_s
             zhurnal_dopisat(x.zhurnal, now, rezhim, deistviya)
     deistviya = [metka_deistviya(d) for d in deistviya]
+    stroki_tika, podtv, nepodtv = r['stroki'], [], []
+    if rezhim == 'boevoj':                                 # К1/К2 — только по подтверждённому чтением Azure результату (совет 25.12, шаг 1)
+        stroki_tika, podtv, nepodtv = k1_podtverzhdenie(c, now, r['stroki'], deistviya, snimok, AZ.VYCHISLITELNYE, gas_pusto, rol_ok)
     neudachi = [d for d in deistviya if d.startswith('❗ не удалось ')]
-    namereniya = [x for x in r['stroki'] if not any(f"{d[len('❗ не удалось '):].split(':', 1)[0]}" in x for d in neudachi)]   # хотел, но не смог (К4) — «выключил» не пишем
-    vse = dlya_chata(namereniya + deistviya, r.get('ne_chitaetsya_min'), rezhim)   # владельцу — только проблема (владелец 25.12, TG 5575): остальное — в журнал
+    namereniya = [x for x in stroki_tika if not any(f"{d[len('❗ не удалось '):].split(':', 1)[0]}" in x for d in neudachi)]   # хотел, но не смог (К4) — «выключил» не пишем
+    if nepodtv:
+        zhurnal_dopisat(x.zhurnal, now, rezhim, nepodtv)
+    vse = dlya_chata(namereniya + deistviya + podtv + nepodtv, r.get('ne_chitaetsya_min'), rezhim)   # владельцу — только проблема (владелец 25.12, TG 5575): остальное — в журнал
     if any(s.startswith('Azure не читается') for s in vse):
         posl = sost(c, 'outbox_azure_ts')
         if posl and (now - utc(posl)).total_seconds() < 1800:

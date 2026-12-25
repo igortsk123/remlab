@@ -45,6 +45,8 @@ def test_chtenie_sdelal_by_ne_idet_v_chat_a_v_zhurnale_est(s):
 def test_boevoj_sdelal_idet_v_chat(s):
     s.fa.vm('vm1', minut=60 * 7, cpu=90.0)
     s.tik('boevoj', now=T0)
+    assert not any('освободить' in t for t in s.outbox())               # в тот же проход, что команда, — ещё не К1
+    s.tik('boevoj', now=T0 + timedelta(minutes=1))                      # Azure перечитан: машина остановлена — теперь К1
     assert any('освободить' in t and 'живёт дольше' in t for t in s.outbox())
 
 

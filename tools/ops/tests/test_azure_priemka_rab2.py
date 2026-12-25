@@ -178,5 +178,6 @@ def test_storozh_pishet_v_puls_vozrast_nedostavlennoj_trevogi(tmp_path):
 
 def test_tik_stornozha_kladet_pole_v_puls_posle_outbox(s):
     s.fa.vm('vm1', minut=60 * 7, cpu=90.0)
-    d = s.tik('boevoj', now=ST0)
-    assert d.get('outbox_zhdet_min') is not None and d['outbox_zhdet_min'] >= 0                           # тревога «освободить» лежит, бота нет — возраст виден стражу
+    s.tik('boevoj', now=ST0)
+    d = s.tik('boevoj', now=ST0 + timedelta(minutes=1))                                                   # К1 уходит в outbox после подтверждения (следующий проход)
+    assert d.get('outbox_zhdet_min') is not None and d['outbox_zhdet_min'] >= 0                          # тревога «освободить» лежит, бота нет — возраст виден стражу

@@ -632,18 +632,25 @@ class Ispolnitel:
         oid = self.oid
         flt = urllib.parse.urlencode({'$filter': f"principalId eq '{oid}'", 'api-version': API['authz']})
         snyato = vne = 0
-        for a in self.az.get_vse(f'{self.oblast}/providers/Microsoft.Authorization/roleAssignments?{flt}'):
-            p = a.get('properties') or {}
-            if str(p.get('principalId', '')).lower() != oid or not str(p.get('roleDefinitionId', '')).lower().endswith('/roledefinitions/' + CONTRIBUTOR):
-                continue
-            if str(p.get('scope', '')).lower() != self.oblast.lower() or not re.fullmatch(
-                    re.escape(self.oblast.lower()) + r'/providers/microsoft\.authorization/roleassignments/' + GUID, str(a.get('id', '')).lower()):
+
+        def nazn():                                          # (назначение, на нашей группе) — только Contributor этого контроллера
+            for a in self.az.get_vse(f'{self.oblast}/providers/Microsoft.Authorization/roleAssignments?{flt}'):
+                p = a.get('properties') or {}
+                if str(p.get('principalId', '')).lower() != oid or not str(p.get('roleDefinitionId', '')).lower().endswith('/roledefinitions/' + CONTRIBUTOR):
+                    continue
+                yield a, not (str(p.get('scope', '')).lower() != self.oblast.lower() or not re.fullmatch(
+                    re.escape(self.oblast.lower()) + r'/providers/microsoft\.authorization/roleassignments/' + GUID, str(a.get('id', '')).lower()))
+        for a, na_gruppe in nazn():
+            if not na_gruppe:
                 vne += 1
                 continue
             st = self.az.zapis('DELETE', f"{a['id']}?api-version={API['authz']}")
             if st not in (200, 204, 404):
                 raise Oshibka(f'снять роль: {st}')
             snyato += 1
+        ostalos = sum(1 for _, na_gruppe in nazn() if na_gruppe)      # К2 — только по подтверждённому: перечитать, что назначений на группе не осталось
+        if ostalos:
+            raise Oshibka(f'Azure всё ещё показывает {ostalos} назначений Contributor у контроллера на группе; проверю на следующем проходе')
         return snyato, vne
 
     def primenit(self, snimok_, novye, rol, now, gas, rol_sdelano):

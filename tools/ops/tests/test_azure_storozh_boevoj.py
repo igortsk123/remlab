@@ -1074,6 +1074,8 @@ def test_gpt_chitat_a_potom_boevoj_na_tom_zhe_prohode_snimaet_razvertyvaniya(s):
     s.tik('boevoj', T0 + timedelta(minutes=6))
     assert [m for m, u in s.fa.zapisi()] == ['DELETE'] and s.fa.oai[GPT_ID] == []
     assert 'снимаю развёртывания учётки remlab-openai-sc' in ' '.join(s.zhurnal())
+    assert not any('снимаю развёртывания' in t for t in s.outbox())          # К1 — только после подтверждения чтением Azure (шаг 1 совета)
+    s.tik('boevoj', T0 + timedelta(minutes=9))
     assert any('снимаю развёртывания' in t for t in s.outbox())
     sn = G.sost(G.otkryt(str(s.t / 'g.sqlite')), 'gpt_snyato')
     assert len(sn) == 1 and sn[0]['razv'][0]['imya'] == ASTRA
@@ -1555,6 +1557,8 @@ def test_servis_vyklyuchen_vladeltsem_sluzhba_udalyaet_bez_chteniya_scheta_i_k1_
     vyklyuchit(s, acr=False)
     s.tik("boevoj", T0 + timedelta(minutes=1))
     assert [m for m, _ in s.fa.zapisi()] == ["DELETE"]
+    assert s.outbox() == []                                                           # К1 — после подтверждения чтением Azure, не вместе с командой
+    s.tik("boevoj", T0 + timedelta(minutes=2))
     t = " ".join(s.outbox())
     assert "выключен владельцем" in t and "remlabacr" in t, t
 
