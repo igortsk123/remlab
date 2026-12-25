@@ -11,6 +11,7 @@ import PAKETY from "@/lib/partner-api/pakety.json";
 import { unitPrice } from "@/lib/admin/partners-view";
 import { EVENT_ID, planEventsSql, settleSql } from "@/lib/partner-api/settle";
 import { DAILY_FLOOR, DAY_MS, defaultDailyCap, mskDayStart } from "@/lib/partner-api/daily-cap";
+import { burnExpired, burnExpiredFor, nextExpiry } from "@/lib/partner-api/srok";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 type Exec = Pick<Tx, "execute">;
@@ -42,10 +43,11 @@ const BALANCE = (partnerId: string) => sql`select coalesce(sum(qty), 0)::int as 
 const LAST_TOPUP = (partnerId: string) => sql`select qty from partner_limit_ledger
   where partner_id = ${partnerId} and kind in ('test', 'paid') order by id desc limit 1`;
 
-export type LimitView = { mode: "test" | "live"; remaining: number; total: number; reserved: number };
+export type LimitView = { mode: "test" | "live"; remaining: number; total: number; reserved: number; nextExpiry: { at: string; qty: number } | null };
 
-/** Остаток, всего пополнено, в резерве (принятые и ещё не рассчитанные). */
+/** Остаток, всего пополнено, в резерве (принятые и ещё не рассчитанные), ближайшее сгорание (срок пакета 12 месяцев, `srok.ts`). */
 export async function limitView(partnerId: string): Promise<LimitView | null> {
+  await burnExpiredFor(partnerId);   // срок пакета 12 мес: сгоревшее в остаток не входит (srok.ts)
   const [r] = await rows<{ mode: "test" | "live"; remaining: number; total: number; reserved: number }>(sql`
     select p.mode,
       coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id), 0)::int as remaining,
@@ -53,7 +55,7 @@ export async function limitView(partnerId: string): Promise<LimitView | null> {
       (select count(*) from partner_limit_ledger r where r.partner_id = p.id and r.kind = 'reserve'
         and not exists (select 1 from partner_limit_ledger s where s.job_id = r.job_id and s.kind in ('charge', 'refund')))::int as reserved
     from partners p where p.id = ${partnerId}`);
-  return r ?? null;
+  return r ? { ...r, nextExpiry: await nextExpiry(partnerId) } : null;
 }
 
 export type Reserve = { ok: true; remaining: number; low: boolean } | { ok: false; error: "limit_exhausted" | "stopped" };
@@ -62,8 +64,10 @@ export type Reserve = { ok: true; remaining: number; low: boolean } | { ok: fals
 export async function reserve(tx: Exec, partnerId: string, jobId: string): Promise<Reserve> {
   const [p] = await q<{ stopped: boolean }>(tx, sql`select stopped from partners where id = ${partnerId} for update`);
   if (!p || p.stopped) return { ok: false, error: "stopped" };
+  await burnExpired(tx, partnerId);   // срок вышел — пакет сгорел новой строкой до проверки остатка
   const before = (await q<{ n: number }>(tx, BALANCE(partnerId)))[0]!.n;
   if (before < 1) return { ok: false, error: "limit_exhausted" };
+  // из какого пакета списано (ближайшее сгорание первым) — ставит триггер журнала `partner_limit_ledger_srok` (082), правило одно на все записи
   await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values (${partnerId}, 'reserve', -1, ${jobId})`);
   const low = await lowEvents(tx, partnerId, jobId, before);
   return { ok: true, remaining: before - 1, low };
@@ -92,6 +96,7 @@ export async function extendTour(partnerId: string, jobId: string, expectedUntil
     if (j.status !== "done" || j.revoked || !j.alive) return { ok: false, error: "not_done" };
     if (!j.same) return { ok: false, error: "changed" };
     if (p.stopped) return { ok: false, error: "stopped" };
+    await burnExpired(tx, partnerId);
     const before = (await q<{ n: number }>(tx, BALANCE(partnerId)))[0]!.n;
     if (before < 1) return { ok: false, error: "limit_exhausted" };
     await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id, note) values (${partnerId}, 'extend', -1, ${jobId}, ${`продление тура на ${days} дн.`})`);

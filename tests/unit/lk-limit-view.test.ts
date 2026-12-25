@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { barHeights, barPercent, remainingPercent, spent, lowAtOf, packagesLeft, plan, plural, qtyForTier, quote, shortDate, uslugaName, stateOf, tiers, total14, usedPercent } from "@/lib/lk/limit-view";
+import { barHeights, barPercent, remainingPercent, spent, lowAtOf, plan, plural, qtyForTier, quote, shortDate, uslugaName, stateOf, tiers, total14, usedPercent } from "@/lib/lk/limit-view";
 
 // Кабинет партнёра → «Лимит» (кадры 4, 4а, 4б, 4г): подписи, цвет полосы, порог письма, ступени цен, столбики.
 
@@ -81,10 +81,10 @@ describe("сетка цен — по объёму покупаемого пак�
     expect(quote(30000)).toMatchObject({ nextRub: null, toNext: null });
   });
 
-  it("в кабинете нет слов «месяц» и «тариф на месяц»", () => {
+  it("в кабинете нет слов «месяц» и «тариф на месяц» (кроме срока пакета «12 месяцев»)", () => {
     for (const f of ["components/lk/LimitView.tsx", "components/lk/TopupDialog.tsx", "lib/lk/limit-view.ts"]) {
       const code = readFileSync(f, "utf8").split("\n").filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*") && !l.trim().startsWith("/**")).join("\n");
-      expect(code, f).not.toMatch(/месяц|monthBought|monthName|resetLabel/i);
+      expect(code.replace(/12 месяцев/g, ""), f).not.toMatch(/месяц|monthBought|monthName|resetLabel/i);   // «12 месяцев» — срок пакета (п. 2.5.1 договора), единственное допустимое
     }
   });
 });
@@ -94,26 +94,6 @@ describe("название услуги — по предмету договор
     expect(uslugaName(100)).toBe("Распознавание планировки по фото в векторный чертёж (Пакет 100 шт.)");
     expect(uslugaName(1000)).toBe("Распознавание планировки по фото в векторный чертёж (Пакет 1 000 шт.)");
     expect(uslugaName(10)).not.toMatch(/3D|генерац|месяц/i);
-  });
-});
-
-describe("остаток по очереди пакетов — старый первым (договор п. 2.5)", () => {
-  const rows = [
-    { id: 7, kind: "paid" as const, qty: 100, price: 130, at: "2026-12-20T10:00:00Z" },
-    { id: 3, kind: "test" as const, qty: 10, price: null, at: "2026-12-01T10:00:00Z" },
-    { id: 9, kind: "paid" as const, qty: 5, price: 249, at: "2026-12-24T10:00:00Z" },
-  ];
-  it("порядок — по номеру журнала; расход 0 — всё цело", () => {
-    const r = packagesLeft(rows, 0);
-    expect(r.map((x) => [x.id, x.left])).toEqual([[3, 10], [7, 100], [9, 5]]);
-  });
-  it("расход 12 — тест (10) выбран, из пакета 100 списано 2, последний цел", () => {
-    expect(packagesLeft(rows, 12).map((x) => x.left)).toEqual([0, 98, 5]);
-  });
-  it("расход 112 — второй выбран, из последнего списано 2; расход больше выданного — везде 0", () => {
-    expect(packagesLeft(rows, 112).map((x) => x.left)).toEqual([0, 0, 3]);
-    expect(packagesLeft(rows, 500).map((x) => x.left)).toEqual([0, 0, 0]);
-    expect(packagesLeft(rows, -4).map((x) => x.left)).toEqual([10, 100, 5]);
   });
 });
 

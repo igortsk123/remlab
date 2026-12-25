@@ -32,6 +32,8 @@ export const partnerLimitView = z.object({
   remaining: z.number().int(),
   total: z.number().int(),
   reserved: z.number().int(),
+  /** Ближайшее сгорание: сколько планировок и когда (срок пакета 12 месяцев с зачисления, п. 2.5.1 договора); null — сгорать нечему. */
+  nextExpiry: z.object({ at: z.string(), qty: z.number().int() }).strict().nullable(),
 }).strict();
 export type PartnerLimitView = z.infer<typeof partnerLimitView>;
 

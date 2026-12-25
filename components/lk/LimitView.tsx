@@ -9,6 +9,7 @@ import { Button } from "@/components/base/buttons/button";
 import { BUYER_TEXT } from "@/contracts/partner-api";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num } from "@/lib/admin/partners-view";
+import { fmtDate } from "@/lib/lk/dates";
 import { PACK_NAME, barHeights, plan, qtyForTier, shortDate, tiers, total14, barPercent, legendLow, limitNumbers, type LimitData, type LimitState, type PackageLeft } from "@/lib/lk/limit-view";
 import { InvoiceLink, TopupDialog, type SentRequest } from "@/components/lk/TopupDialog";
 
@@ -139,20 +140,22 @@ function Prices({ onPick }: { onPick: (qty: number) => void }) {
 
 const KIND_WORD: Record<PackageLeft["kind"], string> = { paid: "оплачен", test: "тестовый", comp: "компенсация по претензии" };
 
-/** Пакеты по очереди пополнения, старый первым: расход идёт со старого (п. 2.5 договора). Одного пакета в списке нет — строка лишняя. */
+/** Пакеты по сроку: расход идёт с пакета, который сгорает раньше (п. 2.5 договора); срок — 12 месяцев с зачисления (п. 2.5.1). Один пакет без сгоревшего — строка лишняя. */
 function Packages({ list }: { list: PackageLeft[] }) {
-  if (list.length < 2) return null;
+  if (list.length < 2 && !list.some((x) => x.burned > 0)) return null;
   return (
     <div className="card flex flex-col gap-3">
       <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Пакеты по очереди</div>
-      <p className="text-sm text-tertiary">Планировки списываются с самого старого пакета, потом со следующего.</p>
+      <p className="text-sm text-tertiary">Планировки списываются с пакета, который сгорает раньше. Пакет действует 12 месяцев с зачисления, потом остаток сгорает.</p>
       <ul className="flex flex-col gap-2 text-sm">
         {list.map((x) => (
           <li key={x.id} className={`flex flex-wrap items-baseline justify-between gap-x-4 ${x.left === 0 ? "text-tertiary" : "text-primary"}`}>
             <span>
               {plan(x.qty)} · {KIND_WORD[x.kind]}{x.price !== null ? ` · ${x.price}\u00a0₽/шт.` : ""} · {shortDate(x.at)}
             </span>
-            <span className="font-semibold tabular-nums">{x.left === 0 ? "использован" : `осталось ${num(x.left)}`}</span>
+            <span className="font-semibold tabular-nums">
+              {x.burned > 0 ? `сгорело ${num(x.burned)}` : x.left === 0 ? "использован" : `осталось ${num(x.left)} · до ${fmtDate(x.expiresAt)}`}
+            </span>
           </li>
         ))}
       </ul>
@@ -246,6 +249,11 @@ export function LimitView() {
         ) : (
           <>
             <Summary state={d.state} remaining={d.remaining} size={d.size} />
+            {d.nearest && (
+              <p className="note" role="status" data-testid="srok-nearest">
+                {plan(d.nearest.qty)} {d.nearest.qty === 1 ? "сгорит" : "сгорят"} {fmtDate(d.nearest.at)}. Пакет действует 12 месяцев с зачисления.
+              </p>
+            )}
             <p className="text-xs text-tertiary">
               {d.issuedAt ? `Пакет выдан ${shortDate(d.issuedAt)} · ` : ""}
               {d.pack === "test" ? "тестовый" : "платный"}, {plan(d.size)}

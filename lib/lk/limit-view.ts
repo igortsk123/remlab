@@ -21,27 +21,19 @@ export type LimitData = {
   days: { day: string; n: number }[];   // 14 дней по Лондону, от старого к сегодняшнему
   /** Выставленный и ещё не оплаченный счёт (заявка на пополнение) или null. */
   request: { id: number; qty: number; unit: number; sum: number; at: string; nomer: string | null } | null;
-  /** Пакеты по очереди пополнения, старый первым (п. 2.5 договора): сколько в каждом осталось. Цена у платного — из журнала. */
+  /** Пакеты по сроку: ближайшее сгорание первым (списываем с него, п. 2.5 договора): сколько в каждом осталось. Цена у платного — из журнала. */
   packages: PackageLeft[];
+  /** Сгорело всего (строки журнала «Сгорело N»): в «потрачено» не входит. */
+  burned: number;
+  /** Ближайшее сгорание: сколько планировок и когда (ISO). null — сгорать нечему. */
+  nearest: { at: string; qty: number } | null;
   buyer: { name: string; inn: string; kpp: string };   // данные для счёта, введённые раньше (пусто — ещё не вводили)
 };
 
 /** Одно пополнение журнала: вид (тест / оплачено / компенсация по претензии), размер, цена за штуку (только у платного). */
 export type PackageRow = { id: number; kind: "test" | "paid" | "comp"; qty: number; price: number | null; at: string };
-export type PackageLeft = PackageRow & { left: number };
-
-/**
- * Остаток по очереди (п. 2.5 договора): израсходованное (`used` — резервы, продления тура, минус возвраты) списывается со старого пакета первым,
- * дальше — со следующего. Журнал не меняется: считаем на лету, цена у каждого пополнения уже записана. Расход больше выданного — хвост теряется (остаток 0).
- */
-export function packagesLeft(rows: PackageRow[], used: number): PackageLeft[] {
-  let rest = Math.max(0, used);
-  return [...rows].sort((a, b) => a.id - b.id).map((r) => {
-    const took = Math.min(rest, r.qty);
-    rest -= took;
-    return { ...r, left: r.qty - took };
-  });
-}
+/** Пакет с остатком (срок 12 месяцев, п. 2.5.1 договора): `expiresAt` — когда сгорает остаток, `burned` — сколько уже сгорело. Считает база: `lib/partner-api/srok.ts`. */
+export type PackageLeft = PackageRow & { left: number; expiresAt: string; burned: number };
 
 /** Слово по числу: 1 планировка, 2 планировки, 5 планировок. */
 export function plural(n: number, one: string, few: string, many: string): string {

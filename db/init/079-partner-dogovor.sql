@@ -17,14 +17,20 @@ alter table partner_topup_requests add column if not exists topup_ledger_id bigi
 -- Любая другая проверка этой таблицы (если появится) остаётся на месте.
 alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_kind_check;
 alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_check;
-alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_kind_ok;
-alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_shape_ok;
-alter table partner_limit_ledger add constraint partner_limit_ledger_kind_ok
-  check (kind in ('test', 'paid', 'comp', 'adjust', 'reserve', 'charge', 'refund', 'extend'));
-alter table partner_limit_ledger add constraint partner_limit_ledger_shape_ok
-  check ((kind in ('test', 'paid', 'comp') and qty > 0 and job_id is null)
-      or (kind = 'reserve' and qty = -1 and job_id is not null)
-      or (kind = 'charge' and qty = 0 and job_id is not null)
-      or (kind = 'refund' and qty = 1 and job_id is not null)
-      or (kind = 'extend' and qty = -1 and job_id is not null)
-      or (kind = 'adjust' and qty <> 0 and job_id is null and length(btrim(coalesce(note, ''))) >= 3));
+-- Свои две проверки ставим, только если их ещё нет: файл применяется на КАЖДОМ деплое, а с 082 (срок пакета) в журнале есть строки `expire`, которых
+-- в этом списке нет, — безусловное «снять и поставить» упало бы на них. Итоговые проверки (с `expire`) ставит 082 после этого файла.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'partner_limit_ledger'::regclass and conname = 'partner_limit_ledger_kind_ok') then
+    alter table partner_limit_ledger add constraint partner_limit_ledger_kind_ok
+      check (kind in ('test', 'paid', 'comp', 'adjust', 'reserve', 'charge', 'refund', 'extend'));
+  end if;
+  if not exists (select 1 from pg_constraint where conrelid = 'partner_limit_ledger'::regclass and conname = 'partner_limit_ledger_shape_ok') then
+    alter table partner_limit_ledger add constraint partner_limit_ledger_shape_ok
+      check ((kind in ('test', 'paid', 'comp') and qty > 0 and job_id is null)
+          or (kind = 'reserve' and qty = -1 and job_id is not null)
+          or (kind = 'charge' and qty = 0 and job_id is not null)
+          or (kind = 'refund' and qty = 1 and job_id is not null)
+          or (kind = 'extend' and qty = -1 and job_id is not null)
+          or (kind = 'adjust' and qty <> 0 and job_id is null and length(btrim(coalesce(note, ''))) >= 3));
+  end if;
+end $$;

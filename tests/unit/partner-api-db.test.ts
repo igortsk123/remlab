@@ -61,7 +61,7 @@ function post(key: string | null, ref: string | null, bytes = png(2048), listing
 }
 const get = (key: string, id: string) => L.plan.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}` } }), { params: Promise.resolve({ id }) });
 const limit = async (key: string) => (await (await L.lim.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}` } }))).json()) as
-  { mode: string; remaining: number; total: number; reserved: number };
+  { mode: string; remaining: number; total: number; reserved: number; nextExpiry: { at: string; qty: number } | null };
 const ledger = (jobId: string) => pg`select kind, qty from partner_limit_ledger where job_id = ${jobId} order by id`;
 
 describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
@@ -159,7 +159,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(j!.edit_key_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(await fs.readdir(DIR)).toEqual([j!.input_path]);
     expect(await ledger(b.id)).toEqual([{ kind: "reserve", qty: -1 }]);
-    expect(await limit(key)).toEqual({ mode: "test", remaining: 9, total: 10, reserved: 1 });
+    expect(await limit(key)).toEqual({ mode: "test", remaining: 9, total: 10, reserved: 1, nextExpiry: { at: expect.stringMatching(/Z$/), qty: 9 } });   // срок пакета 12 мес — ближайшее сгорание
   });
 
   it("приём: ошибки файла — закрытый список с фразой (как прочие ошибки v1), задания и резерва нет", async () => {
@@ -337,7 +337,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const n = await take(npId);
     expect(await L.repo.failJob({ id: n.id, attempt: n.attempt, leaseToken: n.leaseToken, code: "not_plan", retryable: false, detail: "Gemini: plan=no, kind=room_photo" })).toBe("failed");
     expect(await ledger(npId)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
-    expect(await limit(key)).toEqual({ mode: "test", remaining: 4, total: 5, reserved: 0 });   // 5 − 1 списано; «не план» не списан
+    expect(await limit(key)).toEqual({ mode: "test", remaining: 4, total: 5, reserved: 0, nextExpiry: { at: expect.stringMatching(/Z$/), qty: 4 } });   // 5 − 1 списано; «не план» не списан
     expect(await L.limit.settleAll()).toBe(0);                                              // всё уже рассчитано — второй раз ничего
     await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values ('p-one', 'refund', 1, ${okId}) on conflict do nothing`;
     expect((await ledger(okId)).length).toBe(2);                                           // (−) второй расчёт того же задания отброшен индексом

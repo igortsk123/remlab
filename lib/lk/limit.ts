@@ -5,7 +5,8 @@ import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
 import { ADMIN_TG_CHAT, ADMIN_TG_TOKEN, tgSend } from "@/lib/leads/tg";
-import { lowAtOf, packagesLeft, plan, quote, stateOf, uslugaName, MAX_SIZE, type LimitData, type PackageRow } from "@/lib/lk/limit-view";
+import { lowAtOf, plan, quote, stateOf, uslugaName, MAX_SIZE, type LimitData } from "@/lib/lk/limit-view";
+import { burnExpiredFor, nearestExpiry, packsOf } from "@/lib/partner-api/srok";
 import { num } from "@/lib/admin/partners-view";
 import { checkBuyer, type Buyer, type BuyerError } from "@/lib/lk/buyer";
 import { TOPUP_KINDS } from "@/lib/partner-api/limit";
@@ -16,6 +17,7 @@ type Raw = {
 };
 
 export async function lkLimit(partnerId: string): Promise<LimitData | null> {
+  await burnExpiredFor(partnerId);   // срок вышел — сгорело новой строкой журнала, остаток ниже уже без него (срок пакета 12 мес)
   const [p] = await rows<Raw>(sql`
     select p.name, p.low_mail, p.legal_name, p.inn, p.kpp,
       exists (select 1 from partner_limit_ledger x where x.partner_id = p.id and x.kind = 'paid') as paid_ever,
@@ -37,13 +39,11 @@ export async function lkLimit(partnerId: string): Promise<LimitData | null> {
     select id, qty, unit_rub, sum_rub, invoice_no, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at
     from partner_topup_requests where partner_id = ${partnerId} and status = 'open'`);
   const last = p.last_topup ?? 0;
-  const packs = await rows<{ id: string; kind: PackageRow["kind"]; qty: number; price: string | null; at: string }>(sql`
-    select id, kind, qty, price_rub as price, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at
-    from partner_limit_ledger where partner_id = ${partnerId} and kind in ${TOPUP_KINDS} order by id`);
-  const [u] = await rows<{ used: number }>(sql`select coalesce(-sum(qty) filter (where kind in ('reserve', 'refund', 'extend')), 0)::int as used from partner_limit_ledger where partner_id = ${partnerId}`);
+  const packs = await packsOf(partnerId);   // остаток каждого пакета считает база (FIFO по сроку), экран только показывает
+  const burned = packs.reduce((n, x) => n + x.burned, 0);
   return {
     name: p.name,
-    size: p.total,
+    size: p.total - burned,   // сгоревшее не «потрачено»: размер считаем без него
     remaining: p.remaining,
     pack: p.paid_ever ? "paid" : "test",   // платный — как только была хоть одна оплата (раньше считали по размеру: 100 и больше)
     state: stateOf(p.remaining, last),
@@ -54,7 +54,9 @@ export async function lkLimit(partnerId: string): Promise<LimitData | null> {
     mailSent: p.mail_sent,
     days,
     request: rq ? { id: Number(rq.id), qty: rq.qty, unit: rq.unit_rub, sum: rq.sum_rub, at: rq.at, nomer: rq.invoice_no } : null,
-    packages: packagesLeft(packs.map((x) => ({ id: Number(x.id), kind: x.kind, qty: x.qty, price: x.price === null ? null : Number(x.price), at: x.at })), u?.used ?? 0),
+    packages: packs,
+    burned,
+    nearest: nearestExpiry(packs),
     buyer: { name: p.legal_name ?? "", inn: p.inn ?? "", kpp: p.kpp ?? "" },
   };
 }

@@ -4,6 +4,8 @@ import { safeEqual } from "@/lib/safe-equal";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { settleAll } from "@/lib/partner-api/limit";
 import { flushPartnerMails } from "@/lib/partner-api/limit-mail";
+import { burnAll } from "@/lib/partner-api/srok";
+import { flushSrokMails } from "@/lib/partner-api/srok-mail";
 import { flushPartnerWebhooks } from "@/lib/partner-api/webhook";
 import { flushSignals } from "@/modules/sends/dispatch";
 
@@ -14,7 +16,7 @@ export const dynamic = "force-dynamic";
 // `remlab-signals` по сети remlab-net; снаружи Caddy отвечает 404, без INTERNAL_API_TOKEN — 403.
 // Тот же таймер шлёт сообщения партнёрам API (вебхук `lib/partner-api/webhook.ts`, письма о лимите `limit-mail.ts`) — только при включённом API;
 // их сбой не роняет сигналы. Перед отправкой — сверка расчёта (`settleAll`, приёмка a1 У1): повисший резерв партнёра рассчитывается
-// не позже чем через минуту, и его `plan.*` уходит тем же ходом.
+// не позже чем через минуту, и его `plan.*` уходит тем же ходом. Там же — срок пакета 12 месяцев: сгорание и письма «пакет сгорит» за 30 дней (`srok.ts`, `srok-mail.ts`).
 export async function POST(req: Request): Promise<Response> {
   const token = process.env.INTERNAL_API_TOKEN;
   if (!token || !safeEqual(req.headers.get("x-internal-token") ?? "", token)) {
@@ -26,5 +28,7 @@ export async function POST(req: Request): Promise<Response> {
   const partnerSettled = await settleAll().catch(err);
   const partner = await flushPartnerWebhooks().catch(err);
   const partnerMail = await flushPartnerMails().catch(err);
-  return NextResponse.json({ ok: true, ...signals, partnerSettled, partner, partnerMail });
+  const partnerBurned = await burnAll().catch(err);   // срок пакета 12 мес: сгорание и очередь писем за 30 дней (srok.ts)
+  const partnerSrokMail = await flushSrokMails().catch(err);
+  return NextResponse.json({ ok: true, ...signals, partnerSettled, partner, partnerMail, partnerBurned, partnerSrokMail });
 }
