@@ -99,6 +99,33 @@ def _soedinenie(db):
             yield c
 
 
+def raskhozhdeniya(c, istochnik, zh, strok0, predel=5):
+    """Принятые строки журнала (первые strok0), которые в файле теперь другие: [(номер строки с 1, принятый текст или None, строка файла)], не больше predel.
+    Принятый текст — дословно из legacy (его кладёт приём). Файл короче принятого — пустой список (это откат, не правка)."""
+    prinyato = {k: raw for k, raw in c.execute('SELECT line,raw FROM legacy WHERE source=? AND line<=? ORDER BY batch', (istochnik, strok0))}
+    stroki = zh.decode('utf-8', 'replace').split('\n')
+    out = []
+    for k in range(1, min(strok0, len(stroki) - 1) + 1):
+        if prinyato.get(k) != stroki[k - 1]:
+            out.append((k, prinyato.get(k), stroki[k - 1]))
+            if len(out) >= predel:
+                break
+    return out
+
+
+def _gde_raskhozhdenie(c, zs, zh, bajty, strok0):
+    """Подсказка к отказу «переписан или откачен»: что именно разошлось (без текста строк — в них бывают секреты)."""
+    nl = zh.count(b'\n')
+    if len(zh) < bajty:
+        return f'; файл короче принятого: {len(zh)} байт < {bajty}, строк {nl} < {strok0} (откат или обрыв записи)'
+    r = raskhozhdeniya(c, zs, zh, strok0)
+    if not r:
+        return '; принятые строки на месте, расходится только SHA — сверить вручную'
+    nomera = ', '.join(str(k) for k, _, _ in r)
+    return (f'; изменены уже принятые строки {nomera} (в файле строк {nl}, принято {strok0}) — если это осознанная правка (например скрыт токен): '
+            f'python3 tools/direktor/ad2/pereosnova.py БАЗА --istochnik {zs} --fayl <журнал из среза> (без --da — показ)')
+
+
 def dozapis(db, vhod, tolko_zhurnaly=False):
     """tolko_zhurnaly — режим восстановления (Astra 4.1): читаются ТОЛЬКО журналы владельца (сообщения, их правки, закрытия → routing); реестр,
     задачи, наблюдения, блокнот и прочие файлы не трогаются. Свой batch — позже тот же срез полным режимом не считается «уже принятым»."""
@@ -131,8 +158,9 @@ def dozapis(db, vhod, tolko_zhurnaly=False):
         pozicii = {}
         for zs, zh in zhurnaly.items():
             bajty, sha0, strok0 = pozicii[zs] = poziciya(c, zs)
-            s.check(len(zh) >= bajty and s.sha(zh[:bajty]) == sha0,
-                    f'журнал {ZHURNALY[zs][0]} ({zs}) переписан или откачен, а не дописан — сверить вручную')
+            if not (len(zh) >= bajty and s.sha(zh[:bajty]) == sha0):
+                s.check(False, f'журнал {ZHURNALY[zs][0]} ({zs}) переписан или откачен, а не дописан — сверить вручную'
+                        + _gde_raskhozhdenie(c, zs, zh, bajty, strok0))
         prev = c.execute('SELECT stats FROM imports WHERE digest=?', (batch,)).fetchone()
         if prev:
             kontrol_zapisat(c, vhod)                                    # контроль журналов — каждый обход, даже если срез уже принят
