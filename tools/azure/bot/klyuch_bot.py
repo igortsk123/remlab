@@ -126,6 +126,8 @@ except Exception:  # noqa: BLE001 — нет базы часовых поясо�
 REZHIMY = {'proba': 'пробный — только записывает, что сделал бы',
            'chitat': 'чтение — смотрит Azure, ничего не гасит, записывает, что сделал бы',
            'boevoj': 'боевой — гасит машины и снимает право у контроллера'}
+ZASHCHITA_NE_BOEVAYA = ('⚠️ Защита деньгами: сторож пока только смотрит и записывает — ничего не выключает и права не снимает. '
+                        'Если расход вырастет, остановить его некому, пока директор не включит боевой режим.')
 DEJSTVIYA = RG.ROL_DEJSTVIYA  # своя роль сторожа на группах «RemLab» — ровно то, что делает сторож (лестница §3а)
 CONTRIBUTOR = RG.CONTRIBUTOR
 UAA = '18d7d88d-d35e-4fb5-a5c3-7773c20a72d9'  # встроенная User Access Administrator
@@ -1919,6 +1921,8 @@ class Bot:
             rezhim = REZHIMY.get(puls.get('rezhim'), 'НЕ ИЗВЕСТЕН')
             sost = self._svyaz(minut)
             stroki.append(f'• Сторож: {sost} (последний пульс {minut} мин назад), режим {rezhim}')
+            if puls.get('rezhim') != 'boevoj':
+                stroki.append(ZASHCHITA_NE_BOEVAYA)                  # круг 1 Astra, п. 6: в каждой сводке, пока режим не боевой
             stroki.append('• Azure читается' if puls.get('azure_ok') and 0 <= minut <= 10 else '❗ Сторож не читает Azure (или пульс устарел)'
                           + self._prichina_pulsa(puls))
             stroki.append(f'• Сторож насчитал: за час {puls.get("chas", 0)} долл. (предел {por["chas"]}), за сутки {puls.get("sutki", 0)} долл. '
@@ -1970,6 +1974,8 @@ class Bot:
         rezhim = puls.get('rezhim')
         stroki = ['🛡 Сторож', f'• Связь: {self._svyaz(minut)} (последний пульс {minut} мин назад)',
                   f'• Режим: {REZHIMY.get(rezhim, "НЕ ИЗВЕСТЕН")}']
+        if rezhim != 'boevoj':
+            stroki.append(ZASHCHITA_NE_BOEVAYA)                      # круг 1 Astra, п. 6
         if puls.get('azure_ok') and 0 <= minut <= 10:
             stroki.append('• Azure: читается')
         elif rezhim == 'proba':
