@@ -141,6 +141,7 @@ export function VectorDialog({ target, onClose }: { target: VectorTarget | null;
 
 function VectorBody({ target, onClose }: { target: VectorTarget; onClose: () => void }) {
   const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const base = `/api/lk/plans/${encodeURIComponent(target.id)}/vector`;
   return (
     <div className="flex flex-col gap-4 p-5 sm:p-6">
@@ -148,12 +149,15 @@ function VectorBody({ target, onClose }: { target: VectorTarget; onClose: () => 
         <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Чертёж {target.short}{target.yourNumber ? ` · ${target.yourNumber}` : ""}</div>
         <Close onClick={onClose} />
       </div>
-      <div className="flex min-h-48 items-center justify-center overflow-hidden rounded-xl bg-secondary ring-1 ring-inset ring-secondary">
+      <div className="relative flex min-h-48 items-center justify-center overflow-hidden rounded-xl bg-secondary ring-1 ring-inset ring-secondary">
         {broken ? (
           <p role="alert" className="p-6 text-sm text-tertiary">Чертёж не открывается: задание снято или срок вышел. Обновите список.</p>
           ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={`${base}?format=svg`} alt={`Чертёж планировки ${target.short}`} className="max-h-[60vh] w-full object-contain" onError={() => setBroken(true)} />
+          <>
+            {!loaded && <p role="status" className="absolute p-6 text-sm text-tertiary">Загружаем чертёж…</p>}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`${base}?format=svg`} alt={`Чертёж планировки ${target.short}`} className={`max-h-[60vh] w-full object-contain ${loaded ? "" : "opacity-0"}`} onLoad={() => setLoaded(true)} onError={() => setBroken(true)} />
+          </>
         )}
       </div>
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">

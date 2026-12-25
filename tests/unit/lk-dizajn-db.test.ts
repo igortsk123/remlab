@@ -27,6 +27,7 @@ type Lib = {
   papiVec: typeof import("@/app/api/partner/v1/plans/[id]/vector/route");
   keys: typeof import("@/lib/partner-api/keys");
   uploads: typeof import("@/lib/partner-api/uploads");
+  cabUpload: typeof import("@/lib/lk/upload");
 };
 let L: Lib;
 let pg: ReturnType<typeof postgresT>;
@@ -108,6 +109,7 @@ describe.skipIf(!URL)("дизайн кабинета: загрузка, черт
       papiVec: await import("@/app/api/partner/v1/plans/[id]/vector/route"),
       keys: await import("@/lib/partner-api/keys"),
       uploads: await import("@/lib/partner-api/uploads"),
+      cabUpload: await import("@/lib/lk/upload"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
 
@@ -242,6 +244,26 @@ describe.skipIf(!URL)("дизайн кабинета: загрузка, черт
     expect(lines[0]).toContain(";");
     expect(lines.length).toBe(2);
     expect(t).not.toMatch(/77|Кто|Основание/);
+    // r7: число колонок в каждой строке = заголовку (5 у партнёра), значение «Кто» («Владелец», «API», «система») в файл не попадает
+    const cols = (s: string) => s.split(";").length;
+    expect(cols(lines[0]!)).toBe(5);
+    expect(lines.map(cols)).toEqual([5, 5]);
+    expect(t).not.toMatch(/Владелец|Кабинет|API|система/);
+  });
+
+  it("загрузка из кабинета: остановленному партнёру отказ 401 и на втором рубеже (прямой вызов, когда сессия ещё жива), задание и списание не создаются", async () => {
+    const s = await make("С", { size: 5, stopped: true });
+    const fd = new FormData();
+    fd.append("file", new Blob([new Uint8Array(png(2048))]), "plan.png");
+    const res = await L.cabUpload.cabinetUpload(new Request("https://x.test/api/lk/plans", { method: "POST", body: fd, headers: { origin: "https://x.test" } }), s.id);
+    expect([res.status, res.body]).toEqual([401, { error: "unauthorized" }]);
+    // отказ — ДО чтения файла: даже «не картинка» получает 401, а не 415 (иначе остановленный тратил бы наш разбор файла)
+    const bad = new FormData();
+    bad.append("file", new Blob([new Uint8Array(Buffer.from("это не картинка"))]), "x.txt");
+    const res2 = await L.cabUpload.cabinetUpload(new Request("https://x.test/api/lk/plans", { method: "POST", body: bad, headers: { origin: "https://x.test" } }), s.id);
+    expect([res2.status, res2.body]).toEqual([401, { error: "unauthorized" }]);
+    expect((await pg`select id from trial_jobs where partner_id = ${s.id}`).length).toBe(0);
+    expect((await pg`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${s.id}`)[0]!.n).toBe(5);
   });
 
   // ───── 2. «Оплата пришла» ─────
