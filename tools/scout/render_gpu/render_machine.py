@@ -405,6 +405,10 @@ class Salad:
         return {k: denv[k] for k in ('MESH_SINK_URL', 'MESH_SINK_TOKEN')}
 
     def create(self, image: str) -> None:
+        import kit_driver as KD                         # общий вход Salad: 504 → ищем группу по имени, 503 → повтор, счётчики (T-20261123-03/1)
+        ok_img, why_img, _gib = KD.check_image(image, self.MG.ghcr_auth())   # digest, размер и метка рецепта — ДО группы (Z103, владелец TG 3914)
+        if not ok_img:
+            raise RuntimeError(f'образ не прошёл проверку рецепта: {why_img} — группу не создаю')
         denv = self.sink_env()
         body = {
             'name': self.r['group'], 'display_name': self.r['group'],
@@ -421,7 +425,6 @@ class Salad:
             },
             'autostart_policy': False, 'restart_policy': 'never', 'replicas': 1, 'priority': self.r['tier'],
         }
-        import kit_driver as KD                         # общий вход Salad: 504 → ищем группу по имени, 503 → повтор, счётчики (T-20261123-03/1)
         code, d, _n = KD.api_retry(self.MG, '', 'POST', body, self.r['group'], say, time.sleep, None, self.counters)
         if code not in (200, 201):
             raise RuntimeError(f'создание группы HTTP {code} {str(d)[:120]} (счётчики {self.counters})')

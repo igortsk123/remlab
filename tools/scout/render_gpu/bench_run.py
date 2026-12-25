@@ -155,6 +155,9 @@ def main():
     if not a.apply:
         safe_print(body)
         return
+    ok_img, why_img, _gib = KD.check_image(a.image, MG.ghcr_auth())      # digest, размер и метка рецепта — ДО группы и до PATCH образа (Z103, владелец TG 3914)
+    if not ok_img:
+        sys.exit(f'образ не прошёл проверку рецепта: {why_img} — группу не создаю')
     # 0. нет ли живых групп НЕ меш/render — по списку проекта
     code, d = MG.api('')
     live = [g['name'] for g in d.get('items', [])
