@@ -376,44 +376,55 @@ def ceny_zhivye(http, snimok_, kesh, now):
 
 
 SCHET_KESH_S, SCHET_POVTOR_S = 120, 60     # метрики Azure Monitor запаздывают на минуту: читаем не чаще раза в 2 минуты; сбой — повтор через минуту
-# Цены Global Standard, долл. за 1 млн токенов: (вход, выход, вход длинного контекста, выход длинного контекста), публичный прайс (r4, 24.12).
-# Свои — в файле цен сторожа: {"gpt_1m": {"модель": [вход, выход]}} (длинная = короткая) или [вход, выход, вход_длинный, выход_длинный].
-# Метрики Azure Monitor дают сумму токенов за интервал, а не размер каждого запроса: ступень запроса (вход > 200 тыс. — длинная) неизвестна →
-# считаем по длинной (решение директора 24.12, ❓44: недосчёт опаснее для потолка владельца). Модель не из таблицы — цена самой дорогой модели.
-CENY_GPT_1M = {'gpt-6.3-astra': (8.0, 40.0, 16.0, 60.0), 'gpt-6-luna': (0.1, 0.5, 0.2, 0.75)}
-STUPEN_NEIZVESTNA = 2        # индекс цены входа в кортеже: 2 = длинная ступень (выход — следующий)
+# Цены GPT Global Standard, долл. за 1 млн токенов, КОРОТКИЙ контекст: (вход, чтение из кэша, запись в кэш, выход).
+# Откуда: вход и выход — публичный прайс Azure (r4, 24.12); кэш — по счёту Azure за 24.12, где три счётчика: ввод, запись в кэш, чтение из кэша
+# (чтение = 0,05 × вход, запись = 1,25 × вход). Проверка на сутках 24.12: токены Azure Monitor × эти цены = 2,75 долл., счёт Azure = 2,68 долл.
+# Старая формула считала весь вход (в том числе кэш) по цене длинного контекста 16 долл. — 13,21 долл. за те же сутки (❓128, слово владельца 25.12 TG 5660).
+# НЕ УЧТЕНО: цена длинного контекста (запрос с входом > 200 тыс. токенов). В счёте за 24.12 счётчиков длинного контекста нет, хотя запросы по 280–335 тыс.
+# были; метрики дают сумму за интервал, размера запроса не видно. Если длинная цена всё же берётся, наш расчёт окажется ниже счёта — это поймает суточная
+# сверка со счётом Azure (решение директора 25.12, ❓134), а не эта формула. Цены кэша luna — по тем же долям, что у astra (в счёте их ещё не было).
+# Свои цены — файл цен сторожа: {"gpt_1m": {"модель": [вход, выход]}} (кэш — по долям 0,05 и 1,25) или [вход, чтение, запись, выход] (чтение ≤ вход ≤ запись).
+# Метрики Azure Monitor дают суммы по развёртыванию: вход (всего), из него чтение кэша и запись в кэш, выход; новый вход = вход − чтение − запись.
+# Модель не из таблицы — самая дорогая цена класса по каждому столбцу (запас, не «нет цены → не считать»).
+KESH_CHTENIE_DOLYA, KESH_ZAPIS_DOLYA = 0.05, 1.25
+CENY_GPT_1M = {'gpt-6.3-astra': (8.0, 0.4, 10.0, 40.0), 'gpt-6-luna': (0.1, 0.005, 0.125, 0.5)}
+METRIKI_GPT = {'processedprompttokens': 0, 'generatedtokens': 1, 'azureopenaicontexttokenscached': 2, 'azureopenaicontexttokenscachedwrite': 3}
 
 
 def _ceny_gpt(ceny_gpt):
     tab = dict(CENY_GPT_1M)
     for k, v in (ceny_gpt or {}).items():
-        if isinstance(v, (list, tuple)) and len(v) in (2, 4) and all(isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0 for x in v):
-            tab[str(k)] = tuple(float(x) for x in (v if len(v) == 4 else (v[0], v[1], v[0], v[1])))
+        if not (isinstance(v, (list, tuple)) and len(v) in (2, 4) and all(isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0 for x in v)):
+            continue
+        v = [float(x) for x in v]
+        c = (v[0], v[0] * KESH_CHTENIE_DOLYA, v[0] * KESH_ZAPIS_DOLYA, v[1]) if len(v) == 2 else tuple(v)
+        if c[1] <= c[0] <= c[2]:                          # чтение ≤ вход ≤ запись; старый формат «вход, выход, вход_длинный, выход_длинный» сюда не проходит — берём таблицу по умолчанию
+            tab[str(k)] = c
     return tab
 
 
 def _tokeny_po_razv(az, uchetka_id, ot, do, shag):
-    """Метрики токенов учётки по развёртываниям за [ot, do): {имя развёртывания: [вход, выход]}. Только чтение (Azure Monitor)."""
+    """Метрики токенов учётки по развёртываниям за [ot, do): {имя развёртывания: [вход всего, выход, чтение кэша, запись в кэш]}. Только чтение (Azure Monitor)."""
     t = lambda d: d.strftime('%Y-%m-%dT%H:%M:%SZ')  # noqa: E731
-    q = urllib.parse.urlencode({'api-version': API['metrics'], 'metricnames': 'ProcessedPromptTokens,GeneratedTokens', 'aggregation': 'Total',
+    q = urllib.parse.urlencode({'api-version': API['metrics'], 'metricnames': 'ProcessedPromptTokens,GeneratedTokens,AzureOpenAIContextTokensCached,AzureOpenAIContextTokensCachedWrite', 'aggregation': 'Total',
                                 'timespan': f'{t(ot)}/{t(do)}', 'interval': shag, '$filter': "ModelDeploymentName eq '*'"}, quote_via=urllib.parse.quote)
     out = {}
     for m in az.get(f'{uchetka_id}/providers/microsoft.insights/metrics?{q}').get('value') or []:
-        k = {'processedprompttokens': 0, 'generatedtokens': 1}.get(str((m.get('name') or {}).get('value', '')).lower())
+        k = METRIKI_GPT.get(str((m.get('name') or {}).get('value', '')).lower())
         if k is None:
             continue
         for ts in m.get('timeseries') or []:
             imya = next((str(v.get('value')) for v in ts.get('metadatavalues') or [] if str((v.get('name') or {}).get('value', '')).lower() == 'modeldeploymentname'), None)
             if imya is None:
                 raise Oshibka('метрики без имени развёртывания')
-            out.setdefault(imya, [0.0, 0.0])[k] += sum(float(p.get('total') or 0) for p in ts.get('data') or [])
+            out.setdefault(imya, [0.0, 0.0, 0.0, 0.0])[k] += sum(float(p.get('total') or 0) for p in ts.get('data') or [])
     return out
 
 
 def schet_gpt(az, uchetki, now, ceny_gpt=None):
     """Расход GPT по токенам из метрик Azure Monitor × цена модели, долл. (Cost Management опаздывает на часы и отвечает в фунтах — не годится как быстрый предел).
     uchetki — ресурсы-учётки снимка (id, razv_info: имя развёртывания → модель). Возвращает {'ok','oshibka','sutki','mesyac','valyuta','po_razv','bez_ceny','na'}.
-    «Сутки» — скользящие 24 часа; «месяц» — с 1-го числа 00:00 UTC. Ступень запроса неизвестна → длинная цена. Развёртывание, которого нет в снимке (удалено недавно), — по имени, иначе по самой дорогой цене."""
+    «Сутки» — скользящие 24 часа; «месяц» — с 1-го числа 00:00 UTC. Цена короткого контекста (длинный не учтён, см. CENY_GPT_1M). Развёртывание, которого нет в снимке (удалено недавно), — по имени, иначе по самой дорогой цене."""
     now = now.astimezone(timezone.utc)
     start_mes = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     out = dict(ok=False, oshibka='', sutki=0.0, mesyac=0.0, valyuta='USD', po_razv={}, bez_ceny=[], na=now.isoformat())
@@ -428,22 +439,22 @@ def schet_gpt(az, uchetki, now, ceny_gpt=None):
 
 
 def raskhod_gpt_okno(az, uchetki, ot, do, shag, ceny_gpt=None):
-    """Расход GPT в долларах за окно [ot, do) по токенам × цена модели (ступень неизвестна → длинная): (итого, {развёртывание: долл.}, [без цены]).
-    Один источник цен и ступени для потолка сторожа и для экрана «Сервисы» бота. Только чтение."""
+    """Расход GPT в долларах за окно [ot, do) по токенам Azure Monitor × цена модели, как у счёта Azure: новый вход, чтение кэша, запись в кэш, выход (короткий контекст;
+    длинный не учтён — см. комментарий у CENY_GPT_1M): (итого, {развёртывание: долл.}, [без цены]). Один источник цен для потолка сторожа и для экрана «Сервисы» бота. Только чтение."""
     ceny = _ceny_gpt(ceny_gpt)
-    i = STUPEN_NEIZVESTNA
-    dorogo = (0.0, 0.0, max(v[i] for v in ceny.values()), max(v[i + 1] for v in ceny.values()))   # индексы как у таблицы; i == 2
+    dorogo = tuple(max(v[j] for v in ceny.values()) for j in range(4))
     itogo, po_razv, bez_ceny = 0.0, {}, []
     for u in uchetki:
         model = {str(z.get('imya')): z.get('model') for z in u.get('razv_info') or []}
-        for imya, (vh, vy) in _tokeny_po_razv(az, u['id'], ot, do, shag).items():
+        for imya, (vh, vy, kch, kz) in _tokeny_po_razv(az, u['id'], ot, do, shag).items():
             c = (ceny.get(model.get(imya) or '') or ceny.get(imya)
                  or next((v for k, v in ceny.items() if k.split('-')[-1].lower() in imya.lower()), None))      # «test-…-luna» → цена luna
             if c is None:
                 c = dorogo
                 if imya not in bez_ceny:
                     bez_ceny.append(imya)
-            s = (vh * c[i] + vy * c[i + 1]) / 1e6
+            novyj = max(0.0, vh - kch - kz)                      # вход минус то, что Azure считает кэшем
+            s = (novyj * c[0] + kch * c[1] + kz * c[2] + vy * c[3]) / 1e6
             itogo += s
             po_razv[imya] = po_razv.get(imya, 0.0) + s
     return itogo, po_razv, bez_ceny

@@ -234,8 +234,8 @@ class Mir:
                     return self.p['metriki_kod'], {'error': {'code': 'AuthorizationFailed'}}
                 ist = self.p['tokeny_chas'] if 'interval=PT1M' in url else self.p['tokeny_sutki']
                 return 200, {'value': [dict(name=dict(value=nm), timeseries=[
-                    dict(metadatavalues=[dict(name=dict(value='modeldeploymentname'), value=imya)], data=[dict(timeStamp='x', total=v[k])])
-                    for imya, v in ist.items()]) for k, nm in enumerate(('ProcessedPromptTokens', 'GeneratedTokens'))]}
+                    dict(metadatavalues=[dict(name=dict(value='modeldeploymentname'), value=imya)], data=[dict(timeStamp='x', total=(v[k] if k < len(v) else 0))])
+                    for imya, v in ist.items()]) for k, nm in enumerate(('ProcessedPromptTokens', 'GeneratedTokens', 'AzureOpenAIContextTokensCached', 'AzureOpenAIContextTokensCachedWrite'))]}
             if method == 'GET' and '/providers/Microsoft.CognitiveServices/accounts' in put:   # учётки OpenAI и развёртывания (только чтение)
                 uch = self.p['uchetki']
                 if isinstance(uch, int):
@@ -3719,8 +3719,8 @@ def resurs(imya, tip, **kw):
 ARG_TRI = [resurs('remlab-openai-sc', 'Microsoft.CognitiveServices/accounts', vid='openai'),
            resurs('remlabfajly', 'Microsoft.Storage/storageAccounts', dostup='hot'),
            resurs('vm-cpu', 'Microsoft.Compute/virtualMachines', razmer='Standard_D8as_v5', sost='powerstate/running')]
-TOKENY = dict(tokeny_sutki={'gpt-6.3-astra': (300_000, 100_000), 'gpt-6-luna': (1_000_000, 0)},   # длинная цена: 4,80 + 6 = 10,80 и 0,20 долл.
-              tokeny_chas={'gpt-6.3-astra': (50_000, 10_000), 'gpt-6-luna': (0, 0)})              # час: 0,80 + 0,60 = 1,40 долл.
+TOKENY = dict(tokeny_sutki={'gpt-6.3-astra': (600_000, 150_000), 'gpt-6-luna': (2_000_000, 0)},   # цена короткого контекста (8/40 и 0,1): 4,80 + 6 = 10,80 и 0,20 долл.
+              tokeny_chas={'gpt-6.3-astra': (100_000, 15_000), 'gpt-6-luna': (0, 0)})            # час: 0,80 + 0,60 = 1,40 долл.
 
 
 def mir_servisy(**prava):
@@ -3856,11 +3856,11 @@ def test_podrobnee_gpt_zachem_imya_modeli_istochniki_i_nazad_na_kartochku(tmp_pa
 
 
 def test_gpt_blizko_i_lymit_ishcherpan_pervye_stroki_i_udaleno_storozhem(tmp_path):
-    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)})            # 16,00 + 1,00 = 17 из 20 = 85 %
+    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0), 'gpt-6-luna': (10_000_000, 0)})            # 16,00 + 1,00 = 17 из 20 = 85 %
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     assert ekran(mir).split('\n')[0] == '⚠️ <b>GPT за 24 часа: осталось 3 из 20</b>' and '⚠️ GPT — <b>29</b> · за 24 часа осталось 3 из 20' in ekran(mir)
-    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)})                                           # 32 из 20: исчерпан, развёртывания ещё есть
+    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (4_000_000, 0)})                                           # 32 из 20: исчерпан, развёртывания ещё есть
     (tmp_path / 'b').mkdir()
     b, _ = bot_servisy(tmp_path / 'b', mir)
     b.obrabotat(upd('/servisy'))
@@ -3869,7 +3869,7 @@ def test_gpt_blizko_i_lymit_ishcherpan_pervye_stroki_i_udaleno_storozhem(tmp_pat
     k = ekran(mir).split('\n')
     assert k[0] == '🛑 <b>GPT: за 24 часа 32 из 20 — стоп</b>' and k[1] == '<b>потрачено 44 · осталось 406</b>'     # d1: «потрачено · осталось» под тревогой
     assert '🛑 GPT — <b>44</b> · за 24 часа 32 из 20' in ekran(upd_spisok(b, mir))
-    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)}, uchetki=[dict(UCHETKA, razv=[])])         # сторож снял развёртывания
+    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (4_000_000, 0)}, uchetki=[dict(UCHETKA, razv=[])])         # сторож снял развёртывания
     (tmp_path / 'c').mkdir()
     b, _ = bot_servisy(tmp_path / 'c', mir)
     with open(b.alerts_files[0], 'w', encoding='utf-8') as f:
@@ -3887,8 +3887,8 @@ def test_gpt_blizko_i_lymit_ishcherpan_pervye_stroki_i_udaleno_storozhem(tmp_pat
 def test_pri_trevoge_potracheno_i_ostalos_vtoroj_strokoj_vsegda(tmp_path):
     """Владелец (TG 5355, ❓50): тревога занимает первую строку, но «Потрачено · осталось» остаётся второй; нет цифр — строки нет, а не «0»."""
     for i, (imya, mir, pervaya) in enumerate((
-            ('blizko', mir_servisy(tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)}), '⚠️ <b>GPT за 24 часа: осталось 3 из 20</b>'),
-            ('ischerpan', mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)}), '🛑 <b>GPT: за 24 часа 32 из 20 — стоп</b>'))):
+            ('blizko', mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0), 'gpt-6-luna': (10_000_000, 0)}), '⚠️ <b>GPT за 24 часа: осталось 3 из 20</b>'),
+            ('ischerpan', mir_servisy(tokeny_sutki={'gpt-6.3-astra': (4_000_000, 0)}), '🛑 <b>GPT: за 24 часа 32 из 20 — стоп</b>'))):
         d = tmp_path / imya
         d.mkdir()
         b, _ = bot_servisy(d, mir)
@@ -4185,7 +4185,7 @@ def test_karta_neizvestnogo_rashoda_bez_povtorov(tmp_path):
 
 
 def test_gpt_karta_blizko_potracheno_ostalos_pod_trevogoj_i_za_24_chasa_vezde(tmp_path):
-    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)})            # 17 из 20
+    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0), 'gpt-6-luna': (10_000_000, 0)})            # 17 из 20
     b, _ = bot_servisy(tmp_path, mir)
     b.obrabotat(cb('sv:3'))
     o = ekran(mir)
@@ -4367,9 +4367,9 @@ def test_porogi_deneg_zaprosy_sluzhebnye_nazvaniya_bez_slov_koda(tmp_path):
 
 SCENARII_SERVISOV = {
     'obychnoe': dict(),
-    'gpt-blizko': dict(tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)}),
-    'gpt-ischerpan': dict(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)}),
-    'gpt-vykluchen': dict(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)}, uchetki=[dict(UCHETKA, razv=[])]),
+    'gpt-blizko': dict(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0), 'gpt-6-luna': (10_000_000, 0)}),
+    'gpt-ischerpan': dict(tokeny_sutki={'gpt-6.3-astra': (4_000_000, 0)}),
+    'gpt-vykluchen': dict(tokeny_sutki={'gpt-6.3-astra': (4_000_000, 0)}, uchetki=[dict(UCHETKA, razv=[])]),
     'gpt-net-dannyh': dict(metriki_kod=403),
     'neznakomoe': dict(cost_otvet=cost_otvet(*STROKI_COST, (9.0, '20261222', 'Strannyj Servis', 'x'))),
     'bez-kursa': dict(cost_otvet=cost_otvet(*STROKI_COST, valyuta='GBP')),
@@ -4511,7 +4511,7 @@ def test_zhir_beret_pervyj_variant_chto_pomestilsya_i_schitaet_tolko_vidimye_zna
 def test_bolshie_chisla_ne_lomayut_zhirnye_stroki(tmp_path):
     """Большие суммы (тысячи долларов) делают тексты длиннее — жирное всё равно ≤ 36 знаков, а при тревоге — «потрачено» целиком."""
     mir = mir_servisy(cost_otvet=cost_otvet((1234.0, '20261222', 'Virtual Machines', 'NC24ads A100 v4 Spot'), (321.0, '20261222', 'Azure OpenAI', 'gpt Input')),
-                      tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)})
+                      tokeny_sutki={'gpt-6.3-astra': (4_000_000, 0)})
     b, _ = bot_servisy(tmp_path, mir)
     for k, d in (('/servisy', None), ('sv:2', 'cb'), ('sv:3', 'cb'), ('sv:1', 'cb')):
         b.obrabotat(cb(k, n=11) if d else upd(k))
