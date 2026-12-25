@@ -200,7 +200,7 @@ def obhod(db, *, koren=None, okna=None, pane=None, now=None, slot=None, run=subp
         if chitat_zh:
             por.update(porucheniya_zhurnala(set(okna), mashina or mashina_zdes(), zhurnal_dir))
         mtime = lambda h: (hz.get(h[len(HOD_ZHURNALA):]) if h.startswith(HOD_ZHURNALA) else os.stat(h).st_mtime if os.path.exists(h) else None)  # noqa: E731
-        kontrol = uk.kontrol(c, sost, mtime, ts) if rs.rezhimy()['p3'] != 'off' else []
+        kontrol = uk.kontrol(c, sost, mtime, ts, okna_z={rab: p['z'] for rab, p in por.items()}) if rs.rezhimy()['p3'] != 'off' else []
         for klyuch, rab, itog, ten in kontrol:
             rs.zapisat(c, 'p3', f'{rab}: указание {itog}', 'контроль 15 мин', klyuch,
                        'не откатывается' if not ten else 'тень — ничего не отправлялось', ten=ten)

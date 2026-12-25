@@ -125,6 +125,31 @@ def test_k1_p3_svodka_pokazyvaet_okna_v_hode(tmp_path, monkeypatch):
     assert any(x.startswith('Работников: ') and x.endswith('(в ходе 5)') for x in shab), shab
 
 
+def test_k1_p4_zanyatoe_okno_drugoj_zadachej_ne_podtverzhdenie(mir, monkeypatch):
+    """Круг 1, п.4: указание по Z1 не «подтверждено» тем, что окно занято ДРУГОЙ задачей (по поручению окна сейчас Z9); за K минут — «нет ответа»."""
+    r = obhod(mir)
+    assert [(x[0], x[2]) for x in r['resheniya']] == [('p6', 'ten')]
+    mir['tm'].ekrany['рабочие:рабочий p6'] = '● Работаю (12s)\n  esc to interrupt\n❯ '                  # окно занято
+    nast = zv.porucheniya
+
+    def drugaya(rows, koren):
+        out = nast(rows, koren)
+        if 'p6' in out:
+            out['p6'] = dict(out['p6'], z='Z9')
+        return out
+    monkeypatch.setattr(zv, 'porucheniya', drugaya)
+    assert obhod(mir, 6)['kontrol'] == []                                                  # раньше: «подтверждено», хотя ответа на указание нет
+    r = obhod(mir, 16)
+    assert [(x[1], x[2]) for x in r['kontrol']] == [('p6', 'net_otveta')]
+
+
+def test_k1_p4_zanyatoe_okno_toj_zhe_zadachi_podtverzhdaet(mir):
+    """Контроль: окно занято той же Z1 — подтверждено, как раньше."""
+    obhod(mir)
+    mir['tm'].ekrany['рабочие:рабочий p6'] = '● Работаю (12s)\n  esc to interrupt\n❯ '
+    assert [(x[1], x[2]) for x in obhod(mir, 6)['kontrol']] == [('p6', 'podtverzhdeno')]
+
+
 def _poruchenija(c):
     import json
     return {json.loads(d)['poruchenie'] for (d,) in c.execute("SELECT details FROM history WHERE kind='ukazanie.ad2'")}

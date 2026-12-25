@@ -186,9 +186,11 @@ def kvitanciya(c, op, ishod, dokaz):
     c.execute('UPDATE operations SET status=? WHERE id=? AND status IN (?,?)', (ishod, op, 'inflight', 'unknown'))
 
 
-def kontrol(c, okna_sost, mtime_hoda, now_ts, *, k_min=K_MIN):
+def kontrol(c, okna_sost, mtime_hoda, now_ts, *, k_min=K_MIN, okna_z=None):
     """П. 3: по каждому указанию без итога — подтверждено (новая строка хода после отправки или окно занято) / нет ответа за K мин.
-    → [(klyuch, rab, itog, ten)]. Итог — событие ukazanie.itog; для vkl — квитанция операции."""
+    → [(klyuch, rab, itog, ten)]. Итог — событие ukazanie.itog; для vkl — квитанция операции.
+    Z76 (Astra к1 п.4): «окно занято» подтверждает указание, только если окно занято ТОЙ ЖЕ задачей: okna_z = {окно: задача его поручения сейчас};
+    известная ДРУГАЯ задача — не подтверждение (рабочий занят другим, на указание не ответил); окна нет в okna_z — как раньше (по занятости)."""
     out = []
     itogi = {json.loads(d)['klyuch'] for (d,) in c.execute("SELECT details FROM history WHERE kind='ukazanie.itog'")}
     for (d,) in c.execute("SELECT details FROM history WHERE kind='ukazanie.ad2' ORDER BY rowid").fetchall():
@@ -196,7 +198,8 @@ def kontrol(c, okna_sost, mtime_hoda, now_ts, *, k_min=K_MIN):
         if u['klyuch'] in itogi or u.get('itog_srazu'):
             continue
         m = mtime_hoda(u['hod'])
-        if (m and m > u['ts'] + 5) or okna_sost.get(u['rab']) == 'zanyat':
+        tozhe = okna_z is None or okna_z.get(u['rab']) in (None, u.get('z'))                         # занято другой задачей — не ответ на это указание
+        if (m and m > u['ts'] + 5) or (okna_sost.get(u['rab']) == 'zanyat' and tozhe):
             itog = 'podtverzhdeno'
         elif now_ts - u['ts'] >= k_min * 60:
             itog = 'net_otveta'
