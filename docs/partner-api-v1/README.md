@@ -92,8 +92,11 @@ curl "$API/plans/$ID" -H "Authorization: Bearer $KEY"
 
 ```json
 { "id": "…", "externalRef": "flat-1024", "status": "ready", "error": null,
-  "createdAt": "2026-12-24T09:30:00.000Z", "finishedAt": "2026-12-24T09:41:12.000Z", "expiresAt": "2027-01-23T09:41:12.000Z" }
+  "createdAt": "2026-12-24T09:30:00.000Z", "finishedAt": "2026-12-24T09:41:12.000Z", "expiresAt": "2027-01-23T09:41:12.000Z",
+  "tourUrl": "https://remont-lab.online/try/…/tour?quiz=1" }
 ```
+
+`tourUrl` — ссылка на 3D-тур этой планировки для вашего покупателя: открывается в браузере без входа и работает, пока планировка `ready`, не снята и не вышел `expiresAt`; в остальных случаях `null`. Тур хранится столько же, сколько чертёж.
 
 | `status` | Что |
 |---|---|

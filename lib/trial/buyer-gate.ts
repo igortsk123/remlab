@@ -31,8 +31,10 @@ export type GateVerdict = { open: boolean; pass: string | null };
 export const CONFIRMED_SQL = sql`exists (select 1 from trial_rebuilds r where r.job_id = j.id and r.kind = 'edit'
   and r.progress @> '{"confirm": true}'::jsonb)`;
 
+/** Задание партнёра API — без ключа агента: править и подтверждать некому (ключ случайный и никому не выдаётся), поэтому тур открыт всем, у кого есть ссылка;
+ *  «живое ли задание» решает маршрут (`open-id.ts:openTourId`). */
 export async function tourAccess(id: string): Promise<TourAccess | undefined> {
-  const [r] = await rows<{ edit_key_hash: string | null; confirmed: boolean }>(sql`select j.edit_key_hash, ${CONFIRMED_SQL} as confirmed
+  const [r] = await rows<{ edit_key_hash: string | null; confirmed: boolean }>(sql`select case when j.partner_id is not null then null else j.edit_key_hash end as edit_key_hash, ${CONFIRMED_SQL} as confirmed
       from trial_jobs j where j.id = ${id}`);
   return r ? { keyHash: r.edit_key_hash, confirmed: r.confirmed } : undefined;
 }

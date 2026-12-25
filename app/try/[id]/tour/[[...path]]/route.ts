@@ -7,7 +7,7 @@ import { langFromAccept, parseLang } from "@/lib/trial/i18n";
 import { latestBundle } from "@/lib/trial/repo-bundle";
 import { jobView } from "@/lib/trial/repo-public";
 import { fail } from "@/lib/trial/http";
-import { openTrialId } from "@/lib/trial/open-id";
+import { openTourId } from "@/lib/trial/open-id";
 import { sourceRow } from "@/lib/trial/repo-source";
 import { tourResponse } from "@/lib/trial/tour";
 import { vidTura } from "@/lib/trial/tour-novyj";
@@ -18,7 +18,7 @@ export const runtime = "nodejs";
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string; path?: string[] }> }): Promise<Response> {
   const { id, path } = await ctx.params;
-  if (!(await openTrialId(id))) return fail(404, "not_found");   // задание партнёра API тура /try не открывает (план partner-api-01 § «Защита»)
+  if (!(await openTourId(id))) return fail(404, "not_found");   // задание партнёра: тур только живой (готово, не снято, срок не вышел); прочие ручки /try ему закрыты (`open-id.ts`)
   const q = new URL(req.url).searchParams;
   const lang = parseLang(q.get("lang")) ?? langFromAccept(req.headers.get("accept-language"));
   return tourResponse(id, path ?? [], { view: jobView, latest: latestBundle, pin: ensureJobRelease, stub: { lang, k: q.get("k") },

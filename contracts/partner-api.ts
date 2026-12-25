@@ -22,6 +22,8 @@ export const partnerPlanView = z.object({
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
   expiresAt: z.string().nullable(),
+  /** Ссылка на 3D-тур для покупателя (договор п. 1.2): есть, пока планировка готова, не снята и срок не вышел; иначе `null`. Открывается без входа. */
+  tourUrl: z.string().nullable(),
 }).strict();
 export type PartnerPlanView = z.infer<typeof partnerPlanView>;
 

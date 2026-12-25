@@ -261,6 +261,41 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect((await get(key, id)).status).toBe(200);
   });
 
+  it("тур в API (договор п. 1.2): у готового задания в статусе есть tourUrl и тур по нему открыт без ключа; не готово / снято / срок вышел — tourUrl null и тур 404; остановка партнёра тур не закрывает; прочие ручки /try закрыты", async () => {
+    const key = await partner("p-one");
+    const { id } = (await (await post(key, "tour-1")).json()) as { id: string };
+    const ctx = (i: string) => ({ params: Promise.resolve({ id: i }) });
+    // «shut» — отказ ворот маршрута (404 с телом not_found); «open» — страница дошла до выдачи тура (у теста нет опубликованных данных, поэтому её ответ может быть 404 «ещё не готово»)
+    const tour = async (): Promise<"shut" | "open"> => { const r = await L.tour.GET(new Request(`http://app/try/${id}/tour?quiz=1`), { params: Promise.resolve({ id, path: [] }) }); const t = await r.text(); return r.status === 404 && /"error":\s*"not_found"/.test(t) ? "shut" : t.includes("Ссылка не активирована") ? "shut" : "open"; };
+    const view = async () => (await (await get(key, id)).json()) as { status: string; tourUrl: string | null };
+    expect(await view()).toMatchObject({ status: "queued", tourUrl: null });                // принято, но не готово
+    expect(await tour()).toBe("shut");
+    await pg`update trial_jobs set status = 'done', finished_at = now(), result_expires_at = now() + interval '365 days' where id = ${id}`;
+    const ready = await view();
+    expect(ready).toMatchObject({ status: "ready", tourUrl: `https://remont-lab.online/try/${id}/tour?quiz=1` });
+    expect(await tour()).toBe("open");
+    expect((await L.trialView.GET(new Request("http://app/x"), ctx(id))).status).toBe(404);   // остальной /try партнёра закрыт и у готового
+    expect((await L.trialResult.GET(new Request("http://app/x"), ctx(id))).status).toBe(404);
+    await pg`update partners set stopped = true where id = 'p-one'`;                         // остановка: тур остаётся до конца срока (директор 25.12)
+    expect(await tour()).toBe("open");
+    expect((await view()).tourUrl).toContain(`/try/${id}/tour`);                             // стык с Z134-дизайн: остановленный партнёр читает статус (`readStopped`) — и ссылка у него есть
+    await pg`update partners set stopped = false where id = 'p-one'`;
+    await pg`update trial_jobs set partner_revoked_at = now() where id = ${id}`;             // партнёр снял публикацию
+    expect((await view()).tourUrl).toBeNull();
+    expect(await tour()).toBe("shut");
+    await pg`update trial_jobs set partner_revoked_at = null, result_expires_at = now() - interval '1 minute' where id = ${id}`;   // срок вышел
+    expect((await view()).tourUrl).toBeNull();
+    expect(await tour()).toBe("shut");
+    // ворота покупателя (`buyer-gate`): у задания партнёра ключа агента нет — покупателю не «ссылка не активирована»; у задания человека без подтверждения — по-прежнему закрыто
+    const gate = await import("@/lib/trial/buyer-gate");
+    const g = { access: gate.tourAccess, creds: { urlKey: null, cookieKey: null, worker: false } };
+    expect((await gate.tourAccess(id))?.keyHash).toBeNull();
+    expect(await gate.gateCheck(g, id, true)).toEqual({ open: true, pass: null });
+    await pg`update trial_jobs set partner_id = null where id = ${id}`;                    // (+) контроль: то же задание как «человека» — ключ есть, не подтверждено → закрыто
+    expect((await gate.tourAccess(id))?.keyHash).not.toBeNull();
+    expect((await gate.gateCheck(g, id, true)).open).toBe(false);
+  });
+
   it("изоляция: чужое задание и несуществующее — одинаково 404; лимит — только свой", async () => {
     const k1 = await partner("p-one");
     const k2 = await partner("p-two", 3);
@@ -297,7 +332,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values ('p-one', 'refund', 1, ${okId}) on conflict do nothing`;
     expect((await ledger(okId)).length).toBe(2);                                           // (−) второй расчёт того же задания отброшен индексом
     const v = (await (await get(key, npId)).json()) as Record<string, unknown>;
-    expect(v).toEqual({ id: npId, externalRef: "np", status: "failed", error: "not_plan", createdAt: expect.any(String),
+    expect(v).toEqual({ id: npId, externalRef: "np", status: "failed", error: "not_plan", tourUrl: null, createdAt: expect.any(String),
       finishedAt: expect.any(String), expiresAt: expect.any(String) });
     expect(JSON.stringify(v)).not.toContain("Gemini");
     expect(((await (await get(key, okId)).json()) as { status: string }).status).toBe("ready");
