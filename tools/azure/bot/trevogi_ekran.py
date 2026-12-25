@@ -1,0 +1,294 @@
+"""«🔔 Тревоги» бота Azure (схема d1 § 6, 25.12): тревога — новое сообщение со значком по тяжести и кнопками; экран «за 7 дней»; «↩️ Как вернуть запуск».
+
+Чистые функции без сети и без файлов: на входе строки журнала сторожа (`remlab_guard.py`, `azure_storozh.py`), на выходе HTML и кнопки.
+Строки сторожа разбираются по их формам; не узнанное — показывается как есть с значком ⚠️ (тревогу не терять важнее красоты).
+Ни ключей, ни тел ответов Azure тут нет: сторож пишет только имена ресурсов, числа и причины.
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+from datetime import datetime, timedelta, timezone
+
+DNI = ('пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс')
+ZA_DNEJ = 7
+NA_STRANICE = 10
+MAKS_STROK = 100
+PREFIKSY = (('[проба: сделал бы] ', 'proba'), ('[чтение: сделал бы] ', 'chitat'))
+KN_ZAPUSHCHENO = '🟢 Что запущено'
+KN_VSE = '🔔 Все тревоги'
+KN_KAK = '↩️ Как вернуть запуск'
+KN_KLYUCH = '🔑 Вставить данные Azure'
+KN_PROVERIT = '🔄 Проверить'
+KN_MENYU = '🏠 Меню'
+
+
+def e(s) -> str:
+    return html.escape(str(s), quote=False)
+
+
+def kod(s) -> str:
+    return f'<code>{e(s)}</code>'
+
+
+def dni_slovom(n: int) -> str:
+    n = abs(int(n))
+    return f'{n} день' if n % 10 == 1 and n % 100 != 11 else f'{n} дня' if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else f'{n} дней'
+
+
+def chislo(s) -> str:
+    """«112.00» → «112», «0.85» → «0,85», «11.5» → «11,5» — как говорит человек."""
+    try:
+        v = float(str(s).replace(',', '.'))
+    except ValueError:
+        return str(s)
+    if abs(v - round(v)) < 0.005:
+        return str(int(round(v)))
+    return (f'{v:.2f}'.rstrip('0') if v < 10 else f'{v:.1f}'.rstrip('0')).replace('.', ',')
+
+
+def imya(res) -> str:
+    return str(res).rstrip('/').rsplit('/', 1)[-1] or str(res)
+
+
+def vid(res: str) -> str:
+    """Что за ресурс — по пути Azure: «машину», «учётку GPT», «публичный адрес»…"""
+    r = str(res).lower()
+    for chast, slovo in (('/virtualmachines/', 'машину'), ('/virtualmachinescalesets/', 'набор машин'), ('/jobs/', 'задание'),
+                         ('/accounts/', 'учётку GPT'), ('/publicipaddresses/', 'публичный адрес')):
+        if chast in r:
+            return slovo
+    return 'ресурс'
+
+
+def prichina(pr: str) -> str:
+    """Причина срабатывания сторожа — словами (d1 § 6)."""
+    s = str(pr).strip()
+    m = re.fullmatch(r'живёт дольше (\d+) ч', s)
+    if m:
+        return f'работала дольше {m.group(1)} часов'
+    if s == 'нет в заказах контроллера':
+        return 'её никто не заказывал через нашу программу'
+    m = re.fullmatch(r'размер (.+) не из списка', s)
+    if m:
+        return 'такой размер машин мы не заказывали'
+    m = re.fullmatch(r'простой ≥ (\d+) мин', s)
+    if m:
+        return f'{m.group(1)} минут ничего не делала'
+    m = re.fullmatch(r'нет цены (.+)', s)
+    if m:
+        return f'нет цены на {m.group(1)}, считаю дорого'
+    if s == 'контроллер молчит, видеокарта работает':
+        return 'наша программа пропала, а видеокарта работала'
+    m = re.fullmatch(r'расход выше нормы: час ([\d.,]+), сутки ([\d.,]+)', s)
+    if m:
+        return f'расход выше нормы: за час {chislo(m.group(1))} долл., за сутки {chislo(m.group(2))} долл.'
+    m = re.fullmatch(r'(A100|A10) больше (\d+)', s)
+    if m:
+        return f'одновременно больше {m.group(2)} видеокарт {m.group(1)}'
+    m = re.fullmatch(r'видеокарт больше (\d+)', s)
+    if m:
+        return f'одновременно больше {m.group(1)} видеокарт'
+    m = re.fullmatch(r'машин больше (\d+)', s)
+    if m:
+        return f'одновременно больше {m.group(1)} машин'
+    m = re.fullmatch(r'ядер больше (\d+)', s)
+    if m:
+        return f'одновременно больше {m.group(1)} ядер'
+    m = re.fullmatch(r'неизвестный ресурс: (.+?), тег .+', s)
+    if m:
+        return f'неизвестная вещь ({m.group(1)}) — не из нашего списка'
+    if s.startswith('осиротевший публичный IP'):
+        return 'публичный адрес остался без машины и без заказа'
+    if s.startswith('срок жизни remlab-do вышел'):
+        return 'срок жизни вышел, а ресурс не удалился'
+    if s.startswith('метка срока remlab-do не читается'):
+        return 'метка срока не читается'
+    m = re.fullmatch(r'GPT по токенам: (.+)', s)
+    if m:
+        return '; '.join(predel(x) for x in m.group(1).split('; '))
+    return s[:160]
+
+
+def predel(s: str) -> str:
+    """«сутки 112.00 > 110», «месяц 90.00 долл. ≥ 80», «сутки 32.00 долл. ≥ 20» → «за сутки 112 долл. при пределе 110»."""
+    m = re.fullmatch(r'(сутки|месяц) ([\d.,]+)(?: долл\.)? [>≥] ([\d.,]+)', s.strip())
+    if m:
+        return f'за {m.group(1) if m.group(1) == "месяц" else "сутки"} {chislo(m.group(2))} долл. при пределе {chislo(m.group(3))}'
+    m = re.fullmatch(r'до конца кредита меньше (\d+) дней, продления нет', s.strip())
+    if m:
+        return f'кредит кончается меньше чем через {m.group(1)} дня, продления нет'
+    m = re.fullmatch(r'Azure не читается > (\d+) мин при платных ресурсах', s.strip())
+    if m:
+        return f'Azure больше {m.group(1)} минут не отвечает, а платные машины работают'
+    return s.strip()[:160]
+
+
+def _bez_prefiksa(stroka: str) -> tuple[str, str]:
+    for p, rezhim in PREFIKSY:
+        if stroka.startswith(p):
+            return stroka[len(p):], rezhim
+    return stroka, 'boevoj'
+
+
+KNOPKI_ZAPUSHCHENO = [{'text': KN_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}, {'text': KN_VSE, 'callback_data': 'tr_all'}]
+KNOPKI_VOZVRAT = [{'text': KN_KAK, 'callback_data': 'tr_kak'}, {'text': KN_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}]
+KNOPKI_KLYUCH = [{'text': KN_KLYUCH, 'callback_data': 'klyuch'}]
+
+_DEISTVIE = re.compile(r'^(освободить виновника|освободить|остановить|не трогать, ❗|не удалять: закрыть публичный доступ, ❗): (.+?) — (.+?) \(\+(\d)\)$')
+
+
+def razobrat(stroka: str, schetchik: int | None = None) -> dict:
+    """Строка журнала сторожа → {znak, tekst (HTML, до 5 строк), korotko (для экрана «за 7 дней», без HTML), knopki, chtenie}."""
+    s0 = str(stroka).strip()
+    s, rezhim = _bez_prefiksa(s0)
+    cht = rezhim != 'boevoj'
+    by = ' бы' if cht else ''
+    primechanie = ['Пока сторож только читает: ничего не выключено.'] if cht else []
+
+    def fakt(x):                                              # «уже сделано» — только в боевом режиме; в чтении говорит примечание
+        return '' if cht else x
+
+    def otvet(znak, zagolovok, korotko, *stroki, knopki=KNOPKI_ZAPUSHCHENO):
+        return dict(znak=znak, tekst='\n'.join([f'{znak} <b>{zagolovok}</b>', *[x for x in stroki if x], *primechanie]), korotko=korotko, knopki=knopki, chtenie=cht)
+
+    m = _DEISTVIE.match(s)
+    if m:
+        de, res, pr, sc = m.group(1), m.group(2), m.group(3), int(m.group(4))
+        n, v = imya(res), vid(res)
+        pr_ru = prichina(pr)
+        if de.startswith(('не трогать', 'не удалять')):
+            return otvet('❗', f'Сторож заметил {v} {kod(n)}', f'заметил {n} — {pr_ru}', f'Почему: {e(pr_ru)}.',
+                         'Сам не выключал: это решает человек. Чинит директор.')
+        if de == 'остановить' and pr.startswith('GPT по токенам'):
+            return otvet('⚠️', f'Сторож выключил{by} GPT: учётка {kod(n)}', f'выключил{by} GPT {n} — {pr_ru}', f'Почему: {e(pr_ru)}.', fakt('Деньги за GPT больше не растут.'),
+                         *([f'Срабатываний за сутки: {schetchik} из 3'] if sc and schetchik is not None else []))
+        glag = {'освободить виновника': 'выключил виновника расхода', 'остановить': 'остановил'}.get(de, 'выключил')
+        return otvet('⚠️', f'Сторож {glag}{by} {v} {kod(n)}', f'{glag}{by} {n} — {pr_ru}', f'{e(pr_ru[:1].upper() + pr_ru[1:])}.',
+                     fakt('Диск сохранён, данные целы.') if v == 'машину' and de.startswith('освободить') else '',
+                     *([f'Срабатываний за сутки: {schetchik} из 3'] if sc and schetchik is not None else []))
+    if s.startswith('снять Contributor у remlab-controller СРАЗУ'):
+        m2 = re.match(r'снять Contributor у remlab-controller СРАЗУ \((.*?)\); ', s)
+        prs = [predel(x) for x in (m2.group(1).split('; ') if m2 else [])]
+        return otvet('🛑', f'Сторож остановил{by} всё и отключил{by} запуск новых машин', 'остановил всё и отключил запуск — ' + ('; '.join(prs) or 'денежный предел'),
+                     f'Почему: {e("; ".join(prs))}.' if prs else '', fakt('Машины и их диски удалены, GPT выключен. Данные (хранилища, базы) целы.'),
+                     'Вернуть запуск можете только вы.', knopki=KNOPKI_VOZVRAT)
+    if s.startswith('снять Contributor у remlab-controller (третье срабатывание'):
+        return otvet('🛑', f'Сторож остановил{by} всё и отключил{by} запуск новых машин', 'остановил всё — третье срабатывание за сутки',
+                     'Почему: третье срабатывание за сутки.', fakt('Все машины выключены, диски и данные целы.'), 'Вернуть запуск можете только вы.', knopki=KNOPKI_VOZVRAT)
+    m = re.fullmatch(r'роль Contributor у remlab-controller снята \((\d+)\)(?:; ❗ ещё (\d+) вне группы — снять не могу)?', s)
+    if m:
+        return otvet('🛑', 'Право запускать машины у контроллера снято', 'право контроллера снято',
+                     fakt('Новые машины создаваться не будут.'), f'❗ Ещё {m.group(2)} назначений вне группы — снять не могу, это решает владелец.' if m.group(2) else '',
+                     'Вернуть запуск можете только вы.', knopki=KNOPKI_VOZVRAT)
+    m = re.fullmatch(r'❗ роль не снята: (.+)', s)
+    if m:
+        return otvet('❗', 'Не смог снять право запуска у контроллера', 'не смог снять право контроллера', f'Причина: {e(m.group(1)[:160])}.', 'Пробую ещё раз на следующем проходе. Чинит директор.')
+    m = re.fullmatch(r'❗ GPT: (.+?) — (?:снимаю|сняла бы) развёртывания учётки (.+?); вернуть: .*', s)
+    if m:
+        pr_ru = predel(m.group(1))
+        return otvet('⚠️', f'Сторож снял{by} GPT: учётка {kod(m.group(2))}', f'снял{by} GPT {m.group(2)} — {pr_ru}', f'Почему: {e(pr_ru)}.',
+                     'Вернёт директор — по вашему слову.')
+    m = re.fullmatch(r'❗ потолок GPT по токенам сейчас не работает: (.+)', s)
+    if m:
+        return otvet('❗', 'Потолок GPT сейчас не работает', 'потолок GPT не работает', f'Причина: {e(m.group(1)[:160])}.', 'Деньги за GPT не ограничены, пока это не починят. Чинит директор.')
+    m = re.fullmatch(r'(гашу|удаляю): (.+?) — принято (\d+)', s)
+    if m:
+        return otvet('⚠️', f'Сторож {"удаляет" if m.group(1) == "удаляю" else "выключает"} {kod(m.group(2))}', f'{"удаляет" if m.group(1) == "удаляю" else "выключает"} {m.group(2)}',
+                     f'Azure принял команду (код {m.group(3)}).', 'Проверьте через пять минут в «Что запущено».')
+    m = re.fullmatch(r'остановлено: (.+)', s)
+    if m:
+        return otvet('✅', f'{kod(m.group(1))} остановлена', f'{m.group(1)} остановлена', 'Больше денег не берёт.')
+    m = re.fullmatch(r'❗ не гаснет после (\d+) попыток: (.+)', s)
+    if m:
+        return otvet('❗', f'Не смог выключить {kod(m.group(2))}', f'не смог выключить {m.group(2)} — {m.group(1)} попыток', f'Пробовал {m.group(1)} раз — не гаснет.', 'Деньги идут. Чинит директор.')
+    m = re.fullmatch(r'❗ не удалось (.+?): (.+)', s)
+    if m:
+        return otvet('❗', f'Не смог выключить {kod(m.group(1))}', f'не смог выключить {m.group(1)}', f'Причина: {e(m.group(2)[:160])}.', 'Пробую ещё раз через минуту.')
+    m = re.fullmatch(r'Azure не читается(?:: (.+))?', s)
+    if m:
+        return otvet('❗', 'Сторож не видит Azure', 'не видит Azure' + (f' — {m.group(1)}' if m.group(1) else ''), f'Причина: {e(m.group(1)[:160])}.' if m.group(1) else '',
+                     'Пока не вижу — проверить машины не могу. Пробую каждую минуту.')
+    m = re.fullmatch(r'Azure снова читается \(не читался (\d+) мин\)', s)
+    if m:
+        return otvet('✅', 'Сторож снова видит Azure', f'снова видит Azure, не видел {m.group(1)} мин', f'Не видел {m.group(1)} минут.')
+    m = re.fullmatch(r'счётчик (\d) из 3 — осталась одна попытка', s)
+    if m:
+        return otvet('⚠️', f'Срабатываний за сутки: {m.group(1)} из 3', f'срабатываний за сутки {m.group(1)} из 3', 'Ещё одно — и сторож остановит всё и отключит запуск.')
+    return otvet('⚠️', 'Сторож денег Azure', s[:120], e(s[:500]))
+
+
+def soobshchenie(stroka: str, schetchik: int | None = None) -> tuple[str, dict]:
+    z = razobrat(stroka, schetchik)
+    return z['tekst'], {'inline_keyboard': [z['knopki']]}
+
+
+def napominanie_klyucha(srok: datetime, seichas: datetime) -> tuple[str, dict]:
+    dni = (srok - seichas).days
+    zag = (f'Ключ сторожа кончится через {dni_slovom(dni)} — {srok.strftime("%d.%m.%Y")}' if srok > seichas else f'Ключ сторожа кончился {srok.strftime("%d.%m.%Y")}')
+    return (f'⏰ <b>{zag}</b>\n'
+            'Без ключа сторож перестанет видеть Azure и выключать лишнее.\nВставьте данные Azure — я сделаю сторожу новый ключ.'), {'inline_keyboard': [KNOPKI_KLYUCH]}
+
+
+def kak_vernut() -> tuple[str, dict]:
+    tekst = ('↩️ <b>Как вернуть запуск</b>\n'
+             '1. portal.azure.com → Resource groups → RemLab\n'
+             '2. Access control (IAM) → Add → Add role assignment\n'
+             '3. Contributor → Next → Select members → remlab-controller\n'
+             '4. Review + assign\n'
+             f'После этого нажмите «{KN_PROVERIT}» — скажу, вернулось ли.')
+    return tekst, {'inline_keyboard': [[{'text': KN_PROVERIT, 'callback_data': 'tr_prov'}, {'text': KN_MENYU, 'callback_data': 'menu'}]]}
+
+
+def proverka_vozvrata(puls: dict | None, svezho: bool) -> tuple[str, dict]:
+    """«🔄 Проверить»: по пульсу сторожа. Метку «право снято» сбрасывает директор командой сторожа — пока её нет, запуск считается остановленным."""
+    knopki = {'inline_keyboard': [[{'text': KN_PROVERIT, 'callback_data': 'tr_prov'}, {'text': KN_MENYU, 'callback_data': 'menu'}]]}
+    if not puls or not svezho:
+        return ('❔ <b>Сторож не отвечает — проверить не могу</b>\nПульса сторожа нет или он старый. Скажите директору.'), knopki
+    if puls.get('rol_snyata'):
+        return ('🛑 <b>Запуск пока остановлен</b>\nСторож помнит, что право у контроллера снято. Выдали роль в портале — скажите директору «право вернул»: '
+                'он сбросит метку у сторожа, и я напишу, что запуск вернулся.'), knopki
+    return ('✅ <b>Запуск вернулся</b>\nСторож не держит право снятым: контроллер снова может создавать машины.'), {'inline_keyboard': [[{'text': KN_MENYU, 'callback_data': 'menu'}]]}
+
+
+def zapisi_iz_zhurnala(syrye: str, seichas: datetime, usechen: bool) -> list[tuple[datetime, str]]:
+    """Построчный JSON журнала → [(ts, строка)] за 7 дней, новые первыми. Битые строки пропускаются; `usechen` — первая строка среза обрезана."""
+    stroki = syrye.splitlines()
+    if usechen:
+        stroki = stroki[1:]
+    out = []
+    for x in stroki:
+        try:
+            z = json.loads(x)
+            ts, tekst = datetime.fromisoformat(str(z['ts'])), str(z['stroka'])
+        except (ValueError, KeyError, TypeError):
+            continue
+        ts = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+        if seichas - ts <= timedelta(days=ZA_DNEJ):
+            out.append((ts, tekst))
+    out.sort(key=lambda p: p[0], reverse=True)
+    return out
+
+
+def ekran(zapisi: list[tuple[datetime, str]], tz, pokazat: int = NA_STRANICE) -> tuple[str, dict]:
+    """«🔔 Тревоги за 7 дней: N»: новые сверху, одинаковые подряд свёрнуты (×N), по 10 строк, «📋 Ещё» даёт следующие."""
+    pokazat = max(NA_STRANICE, min(MAKS_STROK, int(pokazat)))
+    gruppy: list[list] = []                                    # от новых к старым: [ts новой, ts старой, сколько, значок, коротко]
+    for ts, s in zapisi:
+        z = razobrat(s)
+        if gruppy and gruppy[-1][4] == z['korotko'] and gruppy[-1][3] == z['znak']:
+            gruppy[-1][1], gruppy[-1][2] = ts, gruppy[-1][2] + 1
+        else:
+            gruppy.append([ts, ts, 1, z['znak'], z['korotko']])
+    if not gruppy:
+        return '🔔 <b>За 7 дней тревог не было</b> ✅', {'inline_keyboard': [[{'text': KN_MENYU, 'callback_data': 'menu'}]]}
+    stroki = []
+    for t0, t1, n, znak, kor in gruppy[:pokazat]:
+        t = t0.astimezone(tz)
+        stroki.append(f'{DNI[t.weekday()]} {t.strftime("%d.%m %H:%M")} {znak} {e(kor[:90])}' + (f' (×{n})' if n > 1 else ''))
+    ryad = []
+    if len(gruppy) > pokazat and pokazat < MAKS_STROK:
+        ryad.append({'text': '📋 Ещё', 'callback_data': f'tr:{pokazat + NA_STRANICE}'})
+    ryad.append({'text': KN_MENYU, 'callback_data': 'menu'})
+    return f'🔔 <b>Тревоги за 7 дней: {len(zapisi)}</b>\n' + '\n'.join(stroki), {'inline_keyboard': [ryad]}

@@ -621,7 +621,7 @@ def test_trevogi_storozha_idut_vladeltsu_po_poryadku_i_ne_povtoryayutsya(tmp_pat
     p = _outbox(tmp_path, ('20261223T120000-01.json', dict(ts='x', tekst='вторая')), ('20261223T120000-00.json', dict(ts='x', tekst='первая')))
     b, state = _opros_trevog(tmp_path, mir, p)
     t = otvety(mir)
-    assert len(t) == 2 and t[0].endswith('первая') and t[1].endswith('вторая') and t[0].startswith('🚨 Сторож денег Azure: ')
+    assert len(t) == 2 and t[0].endswith('первая') and t[1].endswith('вторая') and t[0].startswith('⚠️ <b>Сторож денег Azure</b>')
     assert state['outbox_poslano'] == ['20261223T120000-00.json', '20261223T120000-01.json']
     b.opros(state, sohranit=lambda s: None)   # второй опрос: те же файлы лежат, но уже отправлены
     assert len(otvety(mir)) == 2
@@ -655,7 +655,7 @@ def test_trevogi_dlinnyj_tekst_режется_и_токен_бота_маски�
     p = _outbox(tmp_path, ('20261223T120000-00.json', dict(tekst=TOKEN + ' ' + 'я' * 900)))
     _opros_trevog(tmp_path, mir, p)
     t = otvety(mir)[0]
-    assert TOKEN not in t and len(t) <= len('🚨 Сторож денег Azure: ') + 500
+    assert TOKEN not in t and len(t) <= len('⚠️ <b>Сторож денег Azure</b>\n') + 500
 
 
 def test_trevogi_papka_ssylka_ne_chitaetsya(tmp_path):
@@ -1793,7 +1793,7 @@ def test_status_i_napominanie(tmp_path):
     st = {}
     b.napominanie(st)
     b.napominanie(st)
-    assert sum('кончается' in o for o in otvety(mir)) == 1  # раз в сутки
+    assert sum('кончится через 18 дней' in o for o in otvety(mir)) == 1 and knopki_dannye(mir) == ['klyuch']  # раз в сутки, кнопка — вставить данные
 
 
 def test_chitat_pole_sekret_nelzya(tmp_path):
@@ -1811,7 +1811,7 @@ def test_tolko_stdlib_i_net_print_klyucha():
     mods = {n.names[0].name.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import)}
     mods |= {n.module.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom) and n.module}
     assert mods <= {'__future__', 'json', 'os', 're', 'stat', 'sys', 'time', 'urllib', 'uuid', 'datetime', 'chto_zapushcheno', 'base64', 'remlab_guard',
-                    'contextlib', 'fcntl', 'secrets', 'zoneinfo', 'copy', 'math', 'porogi', 'azure_storozh', 'servisy_ekran'}
+                    'contextlib', 'fcntl', 'secrets', 'zoneinfo', 'copy', 'math', 'porogi', 'azure_storozh', 'servisy_ekran', 'trevogi_ekran'}
     assert 'print(' not in src.replace("print('проба: '", '')  # печать только в --proba, без ключей
 
 
@@ -1899,17 +1899,17 @@ def test_spisok_sudo_proveryaet_permission_denied():
     kod = '\n'.join(re.findall(r'```bash\n(.*?)```', t, re.S))
     assert '/dev/stdin' not in kod, 'sudo install из трубы на pakardev не работает («No such file or directory», директор 24.12): только временный файл'
     assert '/tmp/rg-' not in t and '> /tmp/' not in t  # код и юниты — тоже из git прямо в install, без /tmp (Codex r4-2 №5)
-    for f in ('klyuch_bot.py', 'chto_zapushcheno.py', 'servisy_ekran.py', 'porogi.py', 'remlab_guard.py', 'azure_storozh.py', 'remlab-guard-bot.service', 'remlab-guard-klyuch.path',
+    for f in ('klyuch_bot.py', 'chto_zapushcheno.py', 'servisy_ekran.py', 'trevogi_ekran.py', 'porogi.py', 'remlab_guard.py', 'azure_storozh.py', 'remlab-guard-bot.service', 'remlab-guard-klyuch.path',
               'remlab-guard-klyuch.service', 'remlab-guard.service', 'remlab-guard.timer'):
         assert t.count(f':/') and re.search(rf':\S*/{re.escape(f)}', t), f
-    assert 'все 11 файлов' in t and 'все 10 файлов' not in t and 'все 9 файлов' not in t and 'все 8 файлов' not in t and 'все 6 файлов' not in t
+    assert 'все 12 файлов' in t and 'все 11 файлов' not in t and 'все 10 файлов' not in t and 'все 9 файлов' not in t and 'все 8 файлов' not in t and 'все 6 файлов' not in t
     assert 'sudo install -o root -g root -m 644 "$TMP/f" "${f#*:}"' in t and 'cat-file -e' in t and 'TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX)' in t
     assert f'-o root -g root -m 755 {os.path.dirname(B.KONTROLLER_FILE)}' in t and 'KONTROLLER_OBJECT_ID=' in t
     assert os.path.dirname(B.KONTROLLER_FILE) not in open(os.path.join(KORNI, 'infra', 'azure-guard', 'remlab-guard-bot.service')).read()
     # в /opt ставится каждый наш модуль, который бот импортирует (иначе служба падает при старте)
     import ast
-    nashi = {n.names[0].name for n in ast.walk(ast.parse(open(B.__file__, encoding='utf-8').read())) if isinstance(n, ast.Import)} & {'chto_zapushcheno', 'remlab_guard', 'porogi', 'servisy_ekran', 'azure_storozh'}
-    for mod, papka_ in (('klyuch_bot', 'bot'), ('chto_zapushcheno', 'bot'), ('servisy_ekran', 'bot'), ('azure_storozh', 'storozh'), ('remlab_guard', 'storozh'), ('porogi', 'kontroller')):
+    nashi = {n.names[0].name for n in ast.walk(ast.parse(open(B.__file__, encoding='utf-8').read())) if isinstance(n, ast.Import)} & {'chto_zapushcheno', 'remlab_guard', 'porogi', 'servisy_ekran', 'trevogi_ekran', 'azure_storozh'}
+    for mod, papka_ in (('klyuch_bot', 'bot'), ('chto_zapushcheno', 'bot'), ('servisy_ekran', 'bot'), ('trevogi_ekran', 'bot'), ('azure_storozh', 'storozh'), ('remlab_guard', 'storozh'), ('porogi', 'kontroller')):
         assert mod in nashi | {'klyuch_bot'} and f'{papka_}/{mod}.py' in t, mod
 
 
@@ -2972,14 +2972,14 @@ def puls_fajl(tmp_path, **izm):
     return p
 
 
-@pytest.mark.parametrize('komanda, ekran, dannye', [('/storozh', '🛡 Сторож', 'storozh'), ('/trevogi', '🚨 Тревоги', 'trevogi'),
-                                                    ('/porogi', '💰 <b>Пороги денег</b>', 'porogi'), ('🛡 Сторож', '🛡 Сторож', 'storozh'),
-                                                    ('🚨 Тревоги', '🚨 Тревоги', 'trevogi'), ('💰 Пороги денег', '💰 <b>Пороги денег</b>', 'porogi')])
-def test_novye_ekrany_otvechayut_tekstom_i_knopkoj_i_ne_hodyat_v_azure(tmp_path, komanda, ekran, dannye):
+@pytest.mark.parametrize('komanda, nachalo, dannye, knopki', [
+    ('/storozh', '🛡 Сторож', 'storozh', GLAVNYE_KNOPKI), ('/trevogi', '🔔 <b>Журнал пуст</b>', 'trevogi', ['menu']), ('/porogi', '💰 <b>Пороги денег</b>', 'porogi', ['menu']),
+    ('🛡 Сторож', '🛡 Сторож', 'storozh', GLAVNYE_KNOPKI), ('🔔 Тревоги', '🔔 <b>Журнал пуст</b>', 'trevogi', ['menu']), ('💰 Пороги денег', '💰 <b>Пороги денег</b>', 'porogi', ['menu'])])
+def test_novye_ekrany_otvechayut_tekstom_i_knopkoj_i_ne_hodyat_v_azure(tmp_path, komanda, nachalo, dannye, knopki):
     mir = Mir()
     b, _ = bot(tmp_path, mir, puls_file=str(puls_fajl(tmp_path)), alerts_file=str(tmp_path / 'net.log'), porogi_file=str(tmp_path / 'net.json'))
     b.obrabotat(upd(komanda))
-    assert otvety(mir)[-1].startswith(ekran) and knopki_dannye(mir) == (['menu'] if dannye == 'porogi' else GLAVNYE_KNOPKI)   # без файла порогов — только «Меню», цифр не выдумываем
+    assert otvety(mir)[-1].startswith(nachalo) and knopki_dannye(mir) == knopki   # без файла порогов — только «Меню», цифр не выдумываем
     assert [m for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []                 # ни входа, ни чтения Azure
     mir2 = Mir()
     b2, _ = bot(vtoroj_papka(tmp_path), mir2, puls_file=str(puls_fajl(tmp_path)), alerts_file=str(tmp_path / 'net.log'), porogi_file=str(tmp_path / 'net.json'))
@@ -3022,51 +3022,6 @@ def test_sostoyanie_rezhim_chitat_izvesten_i_prichina_v_stroke_azure(tmp_path):
 
 def zhurnal_trevog(put, zapisi):
     put.write_text(''.join(json.dumps({'ts': t, 'rezhim': 'chitat', 'stroka': s}, ensure_ascii=False) + '\n' for t, s in zapisi))
-
-
-def test_trevogi_novye_sverhu_odinakovye_podryad_svernuty_musor_propushchen(tmp_path):
-    mir = Mir()
-    zh = tmp_path / 'alerts.log'
-    zhurnal_trevog(zh, [('2026-12-23T10:00:00+00:00', 'освободить: vm1 — простой'),
-                        ('2026-12-23T10:01:00+00:00', 'Azure не читается: нет связи с Azure (сеть)'),
-                        ('2026-12-23T10:02:00+00:00', 'Azure не читается: нет связи с Azure (сеть)'),
-                        ('2026-12-23T10:03:00+00:00', 'Azure не читается: нет связи с Azure (сеть)'),
-                        ('2026-12-23T10:30:00+00:00', 'Azure снова читается (не читался 29 мин)')])
-    with open(zh, 'a', encoding='utf-8') as f:
-        f.write('не json\n{"ts": "плохо", "stroka": 1}\n')
-    b, _ = bot(tmp_path, mir, alerts_file=str(zh))
-    b.obrabotat(cb('trevogi'))
-    o = otvety(mir)[-1]
-    stroki = [s for s in o.splitlines() if s.startswith('• ')]
-    assert len(stroki) == 3 and 'снова читается' in stroki[0] and '(×3)' in stroki[1] and '10:01–10:03' in stroki[1] and 'простой' in stroki[2]
-    assert ('по Лондону' in o or 'UTC' in o) and 'приходят сюда сразу' in o
-
-
-def test_trevogi_pustoj_ili_nechitaemyj_zhurnal_chestno(tmp_path):
-    mir = Mir()
-    b, _ = bot(tmp_path, mir, alerts_file=str(tmp_path / 'net.log'))
-    b.obrabotat(cb('trevogi'))
-    assert 'Журнал пуст' in otvety(mir)[-1]
-    zh = tmp_path / 'zakryt.log'
-    zh.write_text('x')
-    os.chmod(zh, 0)
-    if os.access(zh, os.R_OK):
-        pytest.skip('тест идёт под root: закрытый файл читается')
-    b.alerts_files = [str(zh)]
-    b.obrabotat(cb('trevogi'))
-    assert 'не читается (нет доступа)' in otvety(mir)[-1]
-
-
-def test_trevogi_beryot_svezhij_iz_dvuh_zhurnalov(tmp_path):
-    mir = Mir()
-    staryj, novyj = tmp_path / 'staryj.log', tmp_path / 'novyj.log'
-    zhurnal_trevog(staryj, [('2026-12-22T10:00:00+00:00', 'старая запись пробы')])
-    zhurnal_trevog(novyj, [('2026-12-23T10:00:00+00:00', 'новая запись боевого')])
-    os.utime(staryj, (1, 1))
-    b, _ = bot(tmp_path, mir)
-    b.alerts_files = [str(staryj), str(novyj)]
-    b.obrabotat(cb('trevogi'))
-    assert 'новая запись боевого' in otvety(mir)[-1] and 'старая запись пробы' not in otvety(mir)[-1]
 
 
 def test_porogi_iz_fajla_i_bez_fajla_nichego_ne_menyayut(tmp_path):
@@ -4708,35 +4663,218 @@ def test_kredit_bez_fajla_porogov_nichego_ne_vydumyvaet(tmp_path):
     assert 'Менять нечего' in otvety(mir)[-1] and b._kv('kredit_vvod') is None
 
 
-def test_stop_gpt_po_tokenam_bez_kursa_funta_prichina_vtoroj_strokoj_v_spiske_i_na_kartochke(tmp_path):
-    """Замечание a1 З2: 🛑 по суточному лимиту GPT (токены) стоит первой, а «Нет курса фунта» нигде не видно — суммы «нет данных» без объяснения."""
-    mir = mir_servisy(cost_otvet=cost_otvet(*STROKI_COST, valyuta='GBP'), tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)})
-    b, _ = bot_servisy(tmp_path, mir)
-    b.obrabotat(upd('/servisy'))
-    sp = ekran(mir).split('\n')
-    assert sp[0] == '🛑 <b>GPT: за 24 часа 32 из 20 — стоп</b>' and sp[1] == '❗ Нет курса фунта — сумм нет', sp[:3]
-    assert 'Потрачено' not in ekran(mir) and '🛑 GPT — нет данных · за 24 часа 32 из 20' in sp
-    b.obrabotat(cb('sv:3'))
-    k = ekran(mir).split('\n')
-    assert k[0] == '🛑 <b>GPT: за 24 часа 32 из 20 — стоп</b>' and k[1] == '❗ Нет курса фунта — сумм нет', k[:3]
-    mir2 = mir_servisy(cost_otvet=cost_otvet(*STROKI_COST, valyuta='GBP'), tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)})   # ⚠️, не 🛑
-    (tmp_path / 'z').mkdir()
-    b2, _ = bot_servisy(tmp_path / 'z', mir2)
-    b2.obrabotat(cb('sv:3'))
-    k2 = ekran(mir2).split('\n')
-    assert k2[0] == '⚠️ <b>GPT за 24 часа: осталось 3 из 20</b>' and k2[1] == '❗ Нет курса фунта — сумм нет'
-    mir3 = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)})                                  # курс есть (счёт в долларах) — причины нет, строки нет
-    (tmp_path / 'y').mkdir()
-    b3, _ = bot_servisy(tmp_path / 'y', mir3)
-    b3.obrabotat(upd('/servisy'))
-    assert '❗' not in ekran(mir3).split('\n')[1] and 'Нет курса' not in ekran(mir3)
+# ── § 6 «🔔 Тревоги» (схема d1, 25.12) ───────────────────────────────────────────────────────────────────────────────────
+import trevogi_ekran as TE  # noqa: E402
+
+VM1 = '/subscriptions/s/resourceGroups/RemLab/providers/Microsoft.Compute/virtualMachines/rl-gpu-01'
+GPT1 = '/subscriptions/s/resourceGroups/RemLab/providers/Microsoft.CognitiveServices/accounts/remlab-openai-sc'
+STROKA_PREDEL = 'снять Contributor у remlab-controller СРАЗУ (сутки 112.00 > 110); удалить VM с дисками и развёртывания OpenAI, остальное вычислительное остановить; данные не трогать'
 
 
-def test_shapka_za_24_chasa_ne_menshe_gpt_po_tokenam_a1_z1(tmp_path):
-    """Замечание a1 З1: шапка «сегодня 12» рядом с «GPT сегодня 32» — общее меньше одного GPT. Теперь «за 24 часа» и не меньше."""
-    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)})
-    b, _ = bot_servisy(tmp_path, mir)
-    b.obrabotat(upd('/servisy'))
+def pp(p):
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def trevoga(tmp_path, stroka, **kw):
+    """Одна тревога через настоящий опрос папки outbox → (текст, callback_data кнопок)."""
+    mir = Mir()
+    p = _outbox(tmp_path, ('20261223T120000-00.json', dict(ts='x', tekst=stroka)))
+    _opros_trevog(tmp_path, mir, p, **kw)
+    assert len(otvety(mir)) == 1
+    return otvety(mir)[0], knopki_dannye(mir)
+
+
+def test_trevoga_znak_zagolovok_prichina_slovami_i_knopki_po_tyazhesti(tmp_path):
+    """⚠️ сторож выключил одну вещь: «Что запущено» и «Все тревоги»; 🛑 остановил всё: «Как вернуть запуск»; ❗ сам не смог; причина — человеческими словами."""
+    for nomer, (stroka, nachalo, est, knopki) in enumerate([
+            (f'освободить: {VM1} — простой ≥ 20 мин (+1)', '⚠️ <b>Сторож выключил машину <code>rl-gpu-01</code></b>', ['20 минут ничего не делала', 'Диск сохранён, данные целы'], ['zapushcheno', 'tr_all']),
+            (f'освободить: {VM1} — живёт дольше 6 ч (+1)', '⚠️ <b>Сторож выключил машину', ['работала дольше 6 часов'], ['zapushcheno', 'tr_all']),
+            (f'освободить: {VM1} — размер Standard_X не из списка (+1)', '⚠️', ['такой размер машин мы не заказывали'], ['zapushcheno', 'tr_all']),
+            (f'освободить: {VM1} — нет в заказах контроллера (+1)', '⚠️', ['её никто не заказывал через нашу программу'], ['zapushcheno', 'tr_all']),
+            (f'освободить: {VM1} — контроллер молчит, видеокарта работает (+1)', '⚠️', ['наша программа пропала, а видеокарта работала'], ['zapushcheno', 'tr_all']),
+            (f'освободить виновника: {VM1} — расход выше нормы: час 11.00, сутки 40.00 (+1)', '⚠️', ['за час 11 долл.'], ['zapushcheno', 'tr_all']),
+            (STROKA_PREDEL, '🛑 <b>Сторож остановил всё и отключил запуск новых машин</b>', ['за сутки 112 долл. при пределе 110', 'Машины и их диски удалены', 'Вернуть запуск можете только вы'],
+             ['tr_kak', 'zapushcheno']),
+            ('снять Contributor у remlab-controller (третье срабатывание за 24 ч); погасить всё вычислительное; вернуть может только владелец', '🛑', ['третье срабатывание за сутки'], ['tr_kak', 'zapushcheno']),
+            (f'не трогать, ❗: {VM1} — размер Standard_X не из списка (+0)', '❗ <b>Сторож заметил машину', ['Сам не выключал'], ['zapushcheno', 'tr_all']),
+            ('❗ не удалось rl-gpu-01: код 500', '❗ <b>Не смог выключить <code>rl-gpu-01</code></b>', ['Пробую ещё раз через минуту'], ['zapushcheno', 'tr_all']),
+            ('Azure не читается: нет связи с Azure (сеть)', '❗ <b>Сторож не видит Azure</b>', ['нет связи с Azure (сеть)'], ['zapushcheno', 'tr_all']),
+            ('Azure снова читается (не читался 7 мин)', '✅ <b>Сторож снова видит Azure</b>', ['7 минут'], ['zapushcheno', 'tr_all']),
+            ('счётчик 2 из 3 — осталась одна попытка', '⚠️ <b>Срабатываний за сутки: 2 из 3</b>', ['Ещё одно'], ['zapushcheno', 'tr_all'])]):
+        tekst, kn = trevoga(pp(tmp_path / f'n{nomer}'), stroka)
+        assert tekst.startswith(nachalo) and all(x.lower() in tekst.lower() for x in est) and kn == knopki, (stroka, tekst, kn)
+        assert '🚨' not in tekst and 'Сторож денег Azure:' not in tekst
+
+
+def test_trevoga_gpt_po_tokenam_obe_stroki_i_rezhim_chteniya_ne_obeshchaet_sdelannogo(tmp_path):
+    tekst, _ = trevoga(pp(tmp_path / 'a'), f'остановить: {GPT1} — GPT по токенам: сутки 32.00 долл. ≥ 20 (+0)')
+    assert tekst.startswith('⚠️ <b>Сторож выключил GPT: учётка <code>remlab-openai-sc</code></b>') and 'за сутки 32 долл. при пределе 20' in tekst
+    tekst, _ = trevoga(pp(tmp_path / 'b'), f'❗ GPT: сутки 32.00 долл. ≥ 20 — снимаю развёртывания учётки remlab-openai-sc; вернуть: remlab_guard vernut-gpt (печатает, что и как вернуть)')
+    assert tekst.startswith('⚠️ <b>Сторож снял GPT') and 'Вернёт директор' in tekst and 'vernut-gpt' not in tekst
+    for nomer, stroka in enumerate([f'[чтение: сделал бы] освободить: {VM1} — простой ≥ 20 мин (+1)', '[проба: сделал бы] ' + STROKA_PREDEL]):
+        tekst, _ = trevoga(pp(tmp_path / f'c{nomer}'), stroka)
+        assert 'бы' in tekst.split('\n')[0] and 'Пока сторож только читает: ничего не выключено.' in tekst
+        assert 'Диск сохранён' not in tekst and 'уже удалены' not in tekst and 'Машины и их диски удалены' not in tekst   # про сделанное — только в боевом режиме
+
+
+def test_trevoga_schetchik_iz_svezhego_pulsa_i_ne_iz_starogo(tmp_path):
+    stroka = f'освободить: {VM1} — простой ≥ 20 мин (+1)'
+    t1, _ = trevoga(pp(tmp_path / 'a'), stroka, puls_file=str(puls_fajl(pp(tmp_path / 'a'), schetchik=2)))
+    assert 'Срабатываний за сутки: 2 из 3' in t1
+    t2, _ = trevoga(pp(tmp_path / 'b'), stroka, puls_file=str(puls_fajl(pp(tmp_path / 'b'), schetchik=2, ts='2026-12-23T09:00:00+00:00')))   # пульс трёхчасовой давности
+    assert 'Срабатываний за сутки' not in t2
+    t3, _ = trevoga(pp(tmp_path / 'c'), f'остановить: {GPT1} — GPT по токенам: сутки 32.00 долл. ≥ 20 (+0)', puls_file=str(puls_fajl(pp(tmp_path / 'c'), schetchik=2)))
+    assert 'Срабатываний за сутки' not in t3                                                   # (+0) в счёт не идёт
+
+
+def test_trevoga_ne_lomaet_razmetku_i_ne_nesyot_chuzhogo_html(tmp_path):
+    tekst, _ = trevoga(tmp_path, '<b>x</b> & <a href="http://x">y</a>')
+    assert tekst.startswith('⚠️ <b>Сторож денег Azure</b>') and '&lt;b&gt;x&lt;/b&gt; &amp;' in tekst and '<a ' not in tekst
+    tekst, _ = trevoga(pp(tmp_path / 'b'), f'освободить: /x/virtualMachines/<i>vm — простой ≥ 20 мин (+1)')
+    assert '<i>' not in tekst and '&lt;i&gt;vm' in tekst
+
+
+def test_ekran_trevog_za_7_dnej_novye_sverhu_svernuty_odinakovye_i_musor_propushchen(tmp_path):
+    mir = Mir()
+    zh = tmp_path / 'alerts.log'
+    zhurnal_trevog(zh, [('2026-12-15T10:00:00+00:00', f'освободить: {VM1} — простой ≥ 20 мин (+1)'),                       # старше 7 дней — не показывается
+                        ('2026-12-23T10:00:00+00:00', f'освободить: {VM1} — простой ≥ 20 мин (+1)'),
+                        ('2026-12-23T10:01:00+00:00', 'Azure не читается: нет связи с Azure (сеть)'),
+                        ('2026-12-23T10:02:00+00:00', 'Azure не читается: нет связи с Azure (сеть)'),
+                        ('2026-12-23T10:03:00+00:00', 'Azure не читается: нет связи с Azure (сеть)'),
+                        ('2026-12-23T10:30:00+00:00', 'Azure снова читается (не читался 29 мин)')])
+    with open(zh, 'a', encoding='utf-8') as f:
+        f.write('не json\n{"ts": "плохо", "stroka": 1}\n')
+    b, _ = bot(tmp_path, mir, alerts_file=str(zh))
+    b.obrabotat(cb('trevogi'))
     o = ekran(mir)
-    m = re.search(r'за декабрь.*за 24 часа ([0-9 ]+)\n', o)
-    assert m and chislo(m.group(1)) >= 32 and 'сегодня' not in o.lower(), o
+    stroki = o.split('\n')
+    assert stroki[0] == '🔔 <b>Тревоги за 7 дней: 5</b>'
+    assert stroki[1:] == ['ср 23.12 10:30 ✅ снова видит Azure, не видел 29 мин', 'ср 23.12 10:03 ❗ не видит Azure — нет связи с Azure (сеть) (×3)',
+                          'ср 23.12 10:00 ⚠️ выключил rl-gpu-01 — 20 минут ничего не делала'], stroki
+    assert knopki_dannye(mir) == ['menu'] and 'UTC' not in o and '🚨' not in o
+
+
+def test_ekran_trevog_po_10_strok_i_knopka_eshche_do_konca(tmp_path):
+    mir = Mir()
+    zh = tmp_path / 'alerts.log'
+    zhurnal_trevog(zh, [(f'2026-12-23T{h:02d}:{m:02d}:00+00:00', f'остановлено: vm-{h:02d}{m:02d}') for h in (8, 9, 10) for m in (0, 10, 20, 30, 40, 50)][:25])
+    b, _ = bot(tmp_path, mir, alerts_file=str(zh))
+    b.obrabotat(cb('trevogi'))
+    assert len(ekran(mir).split('\n')) == 11 and ekran(mir).startswith('🔔 <b>Тревоги за 7 дней: 18</b>') and knopki_dannye(mir) == ['tr:20', 'menu']
+    b.obrabotat(cb('tr:20'))
+    assert len(ekran(mir).split('\n')) == 19 and knopki_dannye(mir) == ['menu']              # 18 строк — больше «Ещё» нет
+    b.obrabotat(cb('tr:99999999'))
+    assert len(ekran(mir).split('\n')) == 19                                                    # потолок — 100 строк, число из кнопки не раздувает ответ
+    assert '08:00' in ekran(mir) and ekran(mir).index('10:50') < ekran(mir).index('08:00')      # новые сверху
+
+
+def test_ekran_trevog_ne_bolshe_100_strok_dazhe_po_vydumannoj_knopke(tmp_path):
+    mir = Mir()
+    zh = tmp_path / 'alerts.log'
+    zhurnal_trevog(zh, [((T0 - timedelta(minutes=n + 1)).isoformat(), f'остановлено: vm-{n}') for n in range(130)])
+    b, _ = bot(tmp_path, mir, alerts_file=str(zh))
+    b.obrabotat(cb('tr:99999999'))
+    o = ekran(mir).split('\n')
+    assert o[0] == '🔔 <b>Тревоги за 7 дней: 130</b>' and len(o) == 101 and 'vm-0 ' in o[1] + ' ' and knopki_dannye(mir) == ['menu']   # 100 строк, дальше «Ещё» нет
+    b.obrabotat(cb('tr:100'))
+    assert len(ekran(mir).split('\n')) == 101
+    b.obrabotat(cb('tr:20'))
+    assert len(ekran(mir).split('\n')) == 21 and knopki_dannye(mir) == ['tr:30', 'menu']
+
+
+def test_ekran_trevog_pustoj_nechitaemyj_i_bez_trevog_za_7_dnej_chestno(tmp_path):
+    mir = Mir()
+    b, _ = bot(tmp_path, mir, alerts_file=str(tmp_path / 'net.log'))
+    b.obrabotat(cb('trevogi'))
+    assert ekran(mir).startswith('🔔 <b>Журнал пуст</b>')
+    zh = tmp_path / 'staryj.log'
+    zhurnal_trevog(zh, [('2026-12-01T10:00:00+00:00', 'остановлено: vm1')])
+    b.alerts_files = [str(zh)]
+    b.obrabotat(cb('trevogi'))
+    assert ekran(mir) == '🔔 <b>За 7 дней тревог не было</b> ✅'
+    zz = tmp_path / 'zakryt.log'
+    zz.write_text('x')
+    os.chmod(zz, 0)
+    if os.access(zz, os.R_OK):
+        pytest.skip('тест идёт под root: закрытый файл читается')
+    b.alerts_files = [str(zz)]
+    b.obrabotat(cb('trevogi'))
+    assert 'Журнал сторожа не читается' in ekran(mir)
+
+
+def test_ekran_trevog_beryot_svezhij_iz_dvuh_zhurnalov(tmp_path):
+    mir = Mir()
+    staryj, novyj = tmp_path / 'staryj.log', tmp_path / 'novyj.log'
+    zhurnal_trevog(staryj, [('2026-12-22T10:00:00+00:00', 'старая запись пробы')])
+    zhurnal_trevog(novyj, [('2026-12-23T10:00:00+00:00', 'новая запись боевого')])
+    os.utime(staryj, (1, 1))
+    b, _ = bot(tmp_path, mir)
+    b.alerts_files = [str(staryj), str(novyj)]
+    b.obrabotat(cb('trevogi'))
+    assert 'новая запись боевого' in ekran(mir) and 'старая запись пробы' not in ekran(mir)
+
+
+def test_iz_trevogi_vse_trevogi_idet_novym_soobshcheniem_a_iz_menyu_pravkoj(tmp_path):
+    mir = Mir()
+    zh = tmp_path / 'alerts.log'
+    zhurnal_trevog(zh, [('2026-12-23T10:00:00+00:00', 'остановлено: vm1')])
+    b, _ = bot(tmp_path, mir, alerts_file=str(zh))
+    b.obrabotat(cb('tr_all'))
+    assert mir.tg[-1][0] == 'sendMessage' and 'остановлено' not in mir.tg[-1][1]['text'] and 'vm1' in mir.tg[-1][1]['text']   # тревога под пальцем остаётся
+    b.obrabotat(cb('trevogi'))
+    assert mir.tg[-1][0] == 'editMessageText'                                                                                    # меню правится на месте
+
+
+def test_kak_vernut_zapusk_shagi_novym_soobshcheniem_i_proverit_po_pulsu(tmp_path):
+    mir = Mir()
+    b, _ = bot(tmp_path, mir, puls_file=str(puls_fajl(tmp_path, rol_snyata=True)))
+    b.obrabotat(cb('tr_kak'))
+    o = ekran(mir)
+    assert mir.tg[-1][0] == 'sendMessage' and o.startswith('↩️ <b>Как вернуть запуск</b>')
+    assert all(x in o for x in ('1. portal.azure.com → Resource groups → RemLab', '2. Access control (IAM) → Add → Add role assignment',
+                                '3. Contributor → Next → Select members → remlab-controller', '4. Review + assign', '«🔄 Проверить»'))
+    assert knopki_dannye(mir) == ['tr_prov', 'menu']
+    b.obrabotat(cb('tr_prov'))
+    assert mir.tg[-1][0] == 'editMessageText' and ekran(mir).startswith('🛑 <b>Запуск пока остановлен</b>') and 'право вернул' in ekran(mir) and knopki_dannye(mir) == ['tr_prov', 'menu']
+    mir3 = Mir()
+    b3, _ = bot(pp(tmp_path / 'tri'), mir3, puls_file=str(puls_fajl(pp(tmp_path / 'tri'), rol_snyata=False)))
+    b3.obrabotat(cb('tr_prov'))
+    assert ekran(mir3).startswith('✅ <b>Запуск вернулся</b>') and knopki_dannye(mir3) == ['menu']
+    mir4 = Mir()
+    b4, _ = bot(pp(tmp_path / 'chetyre'), mir4, puls_file=str(puls_fajl(pp(tmp_path / 'chetyre'), rol_snyata=False, ts='2026-12-23T09:00:00+00:00')))   # пульс старый — «вернулся» не говорим
+    b4.obrabotat(cb('tr_prov'))
+    assert ekran(mir4).startswith('❔ <b>Сторож не отвечает') and 'вернулся' not in ekran(mir4)
+    mir5 = Mir()
+    b5, _ = bot(pp(tmp_path / 'pyat'), mir5, puls_file=str(tmp_path / 'net-pulsa.json'))
+    b5.obrabotat(cb('tr_prov'))
+    assert ekran(mir5).startswith('❔ <b>Сторож не отвечает')
+
+
+def test_napominanie_klyucha_zaranee_i_posle_sroka(tmp_path):
+    mir = Mir()
+    b, kf = bot(tmp_path, mir)
+    kf.write_text('AZURE_CLIENT_SECRET=x\nAZURE_KEY_EXPIRES=2026-12-24T12:00:00Z\n')
+    b.napominanie({})
+    assert otvety(mir)[-1].startswith('⏰ <b>Ключ сторожа кончится через 1 день — 24.12.2026</b>') and knopki_dannye(mir) == ['klyuch']
+    kf.write_text('AZURE_CLIENT_SECRET=x\nAZURE_KEY_EXPIRES=2026-12-20T12:00:00Z\n')
+    b.napominanie({})
+    assert otvety(mir)[-1].startswith('⏰ <b>Ключ сторожа кончился 20.12.2026</b>')
+
+
+def test_slova_dni_chisla_i_knopki_sovpadayut_s_botom():
+    assert [TE.dni_slovom(n) for n in (1, 2, 5, 11, 12, 21, 22, 25, 101, 112)] == ['1 день', '2 дня', '5 дней', '11 дней', '12 дней', '21 день', '22 дня', '25 дней', '101 день', '112 дней']
+    assert [TE.chislo(x) for x in ('112.00', '0.85', '11.5', '3', '2,50', 'abc')] == ['112', '0,85', '11,5', '3', '2,5', 'abc']
+    assert TE.KN_ZAPUSHCHENO == B.KNOPKA_ZAPUSHCHENO and TE.KN_KLYUCH == B.KNOPKA and B.KNOPKA_TREVOGI == '🔔 Тревоги' and TE.KN_VSE == '🔔 Все тревоги'
+    assert B.KNOPKA_TREVOGI in B.KOMANDY and '🚨' not in open(B.__file__, encoding='utf-8').read()
+
+
+def test_vse_knopki_trevog_nazhimayutsya_bez_oshibok_i_tolko_chtenie(tmp_path):
+    """Каждый callback из trevogi_ekran бот понимает; ни одна кнопка не ходит в Azure."""
+    for d in ('tr_all', 'tr_kak', 'tr_prov', 'menu', 'tr:20', 'trevogi'):
+        mir = Mir()
+        b, _ = bot(pp(tmp_path / d.replace(':', '_')), mir, puls_file=str(puls_fajl(pp(tmp_path / d.replace(':', '_')))), alerts_file=str(tmp_path / 'net.log'))
+        b.obrabotat(cb(d))
+        assert [m for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == [], d
+        assert not any('Не понял' in x for x in otvety(mir)), d

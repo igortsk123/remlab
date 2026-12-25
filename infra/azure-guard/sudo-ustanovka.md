@@ -32,8 +32,8 @@ sudo install -d -o root -g root -m 755 /opt/remlab-guard
 ```bash
 # через временный файл в своей папке (24.12: установка из трубы на pakardev не работает — «No such file or directory»);
 # любая ошибка — СТОП всей установки (exit 1 в подоболочке),
-# daemon-reload — только если все 11 файлов поставлены и совпали (Codex r5)
-TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py tools/azure/bot/servisy_ekran.py:/opt/remlab-guard/servisy_ekran.py \
+# daemon-reload — только если все 12 файлов поставлены и совпали (Codex r5)
+TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py tools/azure/bot/servisy_ekran.py:/opt/remlab-guard/servisy_ekran.py tools/azure/bot/trevogi_ekran.py:/opt/remlab-guard/trevogi_ekran.py \
          tools/azure/kontroller/porogi.py:/opt/remlab-guard/porogi.py tools/azure/storozh/remlab_guard.py:/opt/remlab-guard/remlab_guard.py tools/azure/storozh/azure_storozh.py:/opt/remlab-guard/azure_storozh.py \
          infra/azure-guard/remlab-guard-bot.service:/etc/systemd/system/remlab-guard-bot.service \
          infra/azure-guard/remlab-guard-klyuch.path:/etc/systemd/system/remlab-guard-klyuch.path \
@@ -42,9 +42,9 @@ TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f i
     git -C ~/igor/remlab cat-file -e "$C:${f%%:*}" || { echo "нет ${f%%:*} в $C — СТОП"; exit 1; }
     git -C ~/igor/remlab show "$C:${f%%:*}" > "$TMP/f" && sudo install -o root -g root -m 644 "$TMP/f" "${f#*:}" || { echo "не поставил ${f#*:} — СТОП"; exit 1; }
     [ "$(git -C ~/igor/remlab show "$C:${f%%:*}" | sha256sum)" = "$(sudo cat "${f#*:}" | sha256sum)" ] && echo "ok ${f#*:}" || { echo "НЕ СОВПАЛ ${f#*:} — СТОП"; exit 1; }
-  done ) && sudo systemctl daemon-reload && echo "все 11 файлов на месте"
+  done ) && sudo systemctl daemon-reload && echo "все 12 файлов на месте"
 ```
-Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 11 файлов); временный файл — в `~/remlab-scratch`, не в `/tmp` (после шага папку `$TMP` уберите: `mv "$TMP" ~/remlab-logs/_k-ubore/`); `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем); `azure_storozh.py` — чтение и действия в Azure, лежит рядом и в пробе не загружается (сети и ключа в пробе нет; боевой режим — отдельным шагом по слову владельца, drop-in `remlab-guard.service.d/chtenie.conf`). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
+Зачем: код и юниты ровно из коммита (сверка sha256 — строка «ok» на каждый из 12 файлов); временный файл — в `~/remlab-scratch`, не в `/tmp` (после шага папку `$TMP` уберите: `mv "$TMP" ~/remlab-logs/_k-ubore/`); `remlab_guard.py` — права роли сторожа (бот берёт их оттуда, один источник со сторожем); `azure_storozh.py` — чтение и действия в Azure, лежит рядом и в пробе не загружается (сети и ключа в пробе нет; боевой режим — отдельным шагом по слову владельца, drop-in `remlab-guard.service.d/chtenie.conf`). Ждём: `systemd-analyze verify /etc/systemd/system/remlab-guard-*` без ошибок;
 `systemd-analyze security remlab-guard-bot.service` — оценка ниже 2,0 («OK»). Откат: файлы в `~/remlab-logs/_k-ubore/` + daemon-reload.
 
 ```bash

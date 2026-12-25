@@ -57,6 +57,7 @@ import porogi as P  # noqa: E402 — коридор и отпечаток пор
 import remlab_guard as RG  # noqa: E402 — права роли сторожа: один источник со сторожем (директор 22.12, ❓10)
 import azure_storozh as AZ  # noqa: E402 — расчёт GPT по токенам: один источник цен и ступени со сторожем
 import servisy_ekran as SE  # noqa: E402 — тексты и кнопки экрана «Сервисы» (схема d1 § 4а)
+import trevogi_ekran as TE  # noqa: E402 — тревоги и экран «🔔 Тревоги» (схема d1 § 6)
 
 VLADELEC = 95903801
 KNOPKA = '🔑 Вставить данные Azure'
@@ -93,6 +94,7 @@ VERNUT = ('Azure portal → Resource groups → RemLab → Access control (IAM) 
 IMYA_UZKOGO = 'remlab-guard-auto'
 SROK_DNEJ = 365
 NAPOMNIT_ZA = 30
+ZHURNAL_TREVOG_BAJT = 512 * 1024  # сколько хвоста журнала тревог читает экран «за 7 дней»
 
 ARM = 'https://management.azure.com'
 GRAPH = 'https://graph.microsoft.com/v1.0'
@@ -101,7 +103,7 @@ COST_READER = '72fafb9e-0641-4937-9268-a91bfd8191a3'  # встроенная р�
 READER = 'acdd72a7-3385-48ef-bd42-f6fdba7d9c94'  # встроенная роль Reader — только чтение, для «Что запущено» по всей подписке
 KNOPKA_ZAPUSHCHENO = '🟢 Что запущено'
 KNOPKA_STORAZH = '🛡 Сторож'
-KNOPKA_TREVOGI = '🚨 Тревоги'
+KNOPKA_TREVOGI = '🔔 Тревоги'
 KNOPKA_POROGI = '💰 Пороги денег'    # то же слово в меню, на карточке GPT и в схеме d1 § 5
 KNOPKA_PROVERKA = '🔍 Проверить ключ'
 KNOPKA_SERVISY = '🧾 Сервисы'
@@ -1485,7 +1487,7 @@ class Bot:
                 f'• «{KNOPKA_STORAZH}» — жив ли сторож, в каком он режиме, читает ли Azure и если нет — почему.\n'
                 f'• «{KNOPKA_ZAPUSHCHENO}» — что сейчас запущено в Azure и сколько стоит.\n'
                 f'• «{KNOPKA_SERVISY}» — выберите один из сервисов плана (машины GPU и CPU, GPT, хранилище и др.): сколько он стоит сегодня, вчера и за месяц и какой у него потолок. Нет данных от Azure — так и написано, не ноль.\n'
-                f'• «{KNOPKA_TREVOGI}» — последние тревоги сторожа (новые приходят сюда сами).\n'
+                f'• «{KNOPKA_TREVOGI}» — что сторож делал за 7 дней: выключил, остановил, не смог. Новые тревоги приходят сюда сами, со значком по тяжести: ⚠️ выключил одну вещь, 🛑 остановил всё, ⏰ срок, ❗ сам не смог.\n'
                 f'• «{KNOPKA_POROGI}» — на каких числах сторож гасит машины и снимает право. Здесь же меняются: нажмите порог, пришлите число, затем «✅ Подтвердить» (2 минуты, один раз); или /set имя число.\n'
                 f'• «{KNOPKA_PROVERKA}» — прямо сейчас войти ключом сторожа и прочитать группу и расходы; ничего не меняет. Нужна, если права отозвали.\n'
                 f'• «{KNOPKA_STOP}» — снять у контроллера право создавать новое и погасить машины и задачи (данные не удаляются). Просит подтверждение.\n\n'
@@ -1539,8 +1541,10 @@ class Bot:
         if t in ('/servisy', KNOPKA_SERVISY):
             self.pokazat_servisy(None)
             return
-        for komanda, knopka, ekran in (('/storozh', KNOPKA_STORAZH, self.storozh), ('/trevogi', KNOPKA_TREVOGI, self.ekran_trevog),
-                                       ('/proverka', KNOPKA_PROVERKA, self.proverka)):
+        if t in ('/trevogi', KNOPKA_TREVOGI):
+            self.pokazat_trevogi(None)
+            return
+        for komanda, knopka, ekran in (('/storozh', KNOPKA_STORAZH, self.storozh), ('/proverka', KNOPKA_PROVERKA, self.proverka)):
             if t in (komanda, knopka):
                 self.otvet(ekran(), reply_markup=self.knopki())
                 return
@@ -1638,8 +1642,18 @@ class Bot:
             self.porog_otmena(d.partition(':')[2])
         elif d.startswith('pg_stop:'):
             self.porog_otmenit_ozhidayushchuyu(d.partition(':')[2])
-        elif d in ('storozh', 'trevogi', 'proverka'):
-            self.otvet(getattr(self, {'trevogi': 'ekran_trevog'}.get(d, d))(), reply_markup=self.knopki())
+        elif d == 'trevogi':
+            self.pokazat_trevogi(cq)                                  # кнопка меню: сообщение-меню превращается в экран (на месте)
+        elif d.startswith('tr:') and d[3:].isdigit():
+            self.pokazat_trevogi(cq, int(d[3:]))                      # «📋 Ещё»
+        elif d == 'tr_all':
+            self.pokazat_trevogi(None)                                # из самой тревоги — новым сообщением, тревога остаётся
+        elif d == 'tr_kak':
+            self._ekran(*TE.kak_vernut())
+        elif d == 'tr_prov':
+            self.proverit_vozvrat(cq)
+        elif d in ('storozh', 'proverka'):
+            self.otvet(getattr(self, d)(), reply_markup=self.knopki())
         elif d == 'cancel':
             self.otmena_vvoda()
         elif d == 'stop':
@@ -1946,48 +1960,51 @@ class Bot:
         stroki.append(f'Что сторож говорил — «{KNOPKA_TREVOGI}»; его пороги — «{KNOPKA_POROGI}»; работает ли ключ — «{KNOPKA_PROVERKA}».')
         return skryt('\n'.join(stroki), self._sekrety)
 
-    def ekran_trevog(self) -> str:
-        """Кнопка «Тревоги»: последние записи журнала тревог сторожа, одинаковые подряд свёрнуты. Только чтение файла."""
+    def _zapisi_trevog(self) -> tuple[list | None, str]:
+        """Записи журнала тревог за 7 дней (свежее из существующих журналов; в пробе и после боевой установки они в разных папках).
+        (None, 'net') — журнала нет; (None, 'oshibka') — не читается. Только чтение файла."""
         put, vremya = None, -1.0
-        for p in self.alerts_files:                                  # свежее из существующих (в пробе и после боевой установки журналы в разных папках)
+        for p in self.alerts_files:
             with contextlib.suppress(OSError):
                 m = os.stat(p).st_mtime
                 if m > vremya:
                     put, vremya = p, m
         if not put:
-            return '🚨 Тревоги\nЖурнал пуст: сторож ещё ничего не записал (или служба сторожа не запущена).'
+            return None, 'net'
         try:
             with open(put, 'rb') as f:
                 razmer = f.seek(0, 2)
-                f.seek(max(0, razmer - 65536))
+                f.seek(max(0, razmer - ZHURNAL_TREVOG_BAJT))
                 syrye = f.read().decode('utf-8', errors='replace')
         except OSError:
-            return '🚨 Тревоги\n❗ Журнал сторожа не читается (нет доступа). Скажите директору.'
-        stroki = syrye.splitlines()
-        if razmer > 65536:
-            stroki = stroki[1:]                                       # первая строка среза обрезана
-        gruppy: list[list] = []                                       # [ts первой, ts последней, сколько, текст]
-        for s in stroki:
-            try:
-                z = json.loads(s)
-                ts, tekst = datetime.fromisoformat(str(z['ts'])), str(z['stroka'])
-            except (ValueError, KeyError, TypeError):
-                continue
-            if gruppy and gruppy[-1][3] == tekst:
-                gruppy[-1][1], gruppy[-1][2] = ts, gruppy[-1][2] + 1
-            else:
-                gruppy.append([ts, ts, 1, tekst])
-        if not gruppy:
-            return '🚨 Тревоги\nЖурнал пуст: сторож ещё ничего не записал (или служба сторожа не запущена).'
-        tz = _LONDON or timezone.utc
+            return None, 'oshibka'
+        return TE.zapisi_iz_zhurnala(syrye, self.sejchas(), razmer > ZHURNAL_TREVOG_BAJT), ''
 
-        def vr(t: datetime) -> str:
-            return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(tz).strftime('%d.%m %H:%M')
-        out = [f'🚨 Тревоги — последние {min(10, len(gruppy))} записей (время {"по Лондону" if _LONDON else "UTC"}, одинаковые подряд свёрнуты)']
-        for t0, t1, n, tekst in reversed(gruppy[-10:]):
-            out.append(f'• {vr(t0)}' + (f'–{vr(t1)[6:]}' if n > 1 else '') + f' {tekst[:300]}' + (f' (×{n})' if n > 1 else ''))
-        out.append('Новые тревоги приходят сюда сразу сообщением «🚨 Сторож денег Azure: …».')
-        return skryt('\n'.join(out), self._sekrety)
+    def pokazat_trevogi(self, cq: dict | None, pokazat: int = TE.NA_STRANICE) -> None:
+        """«🔔 Тревоги»: за 7 дней, новые сверху, по 10 строк и «📋 Ещё» (схема d1 § 6). Кнопкой меню — правкой на месте, командой — новым сообщением."""
+        zapisi, pr = self._zapisi_trevog()
+        if zapisi is None:
+            tekst = ('🔔 <b>Журнал пуст</b>\nСторож ещё ничего не записал (или служба сторожа не запущена).' if pr == 'net'
+                     else '❗ <b>Журнал сторожа не читается</b>\nНет доступа. Скажите директору.')
+            markup = {'inline_keyboard': [[{'text': TE.KN_MENYU, 'callback_data': 'menu'}]]}
+        else:
+            tekst, markup = TE.ekran(zapisi, _LONDON or timezone.utc, pokazat)
+        self._ekran(tekst, markup, cq=cq)
+
+    def _puls_svezhij(self) -> tuple[dict | None, bool]:
+        """Пульс сторожа и «свежий ли он» (не старше 10 минут). Нет файла или он не читается — (None, False)."""
+        try:
+            with open(self.puls_file, encoding='utf-8') as f:
+                puls = json.load(f)
+            minut = (self.sejchas() - datetime.fromisoformat(str(puls['ts']))).total_seconds() // 60
+        except (OSError, ValueError, KeyError, TypeError):
+            return None, False
+        return (puls if isinstance(puls, dict) else None), 0 <= minut <= 10
+
+    def proverit_vozvrat(self, cq: dict | None) -> None:
+        """«🔄 Проверить» под «Как вернуть запуск»: по пульсу сторожа (право у контроллера снято или нет). Ничего не меняет."""
+        puls, svezho = self._puls_svezhij()
+        self._ekran(*TE.proverka_vozvrata(puls, svezho), cq=cq)
 
     # ── «💰 Пороги денег» (схема d1 § 5, 25.12): экран HTML, правка на месте, число → «Было → станет» → «✅ Подтвердить» (2 мин, один раз) ──
     @staticmethod
@@ -2803,7 +2820,8 @@ class Bot:
         srok = srok_klyucha(self.klyuch_file)
         segodnya = self.sejchas().strftime('%Y-%m-%d')
         if srok and (srok - self.sejchas()).days <= NAPOMNIT_ZA and state.get('napomnil') != segodnya:
-            self.otvet(f'❗ Ключ сторожа кончается {srok.strftime("%d.%m.%Y")}. Нажмите «{KNOPKA}» и вставьте ключ Azure — сделаю новый.')
+            tekst, markup = TE.napominanie_klyucha(srok, self.sejchas())
+            self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
             state['napomnil'] = segodnya
 
     def opros(self, state: dict, sohranit=None) -> None:
@@ -2922,9 +2940,13 @@ class Bot:
                     with open(put, encoding='utf-8') as fh:
                         t = json.loads(fh.read(4096)).get('tekst')
                     tekst = t.strip()[:500] if isinstance(t, str) else ''
-            if tekst and not self.otvet('🚨 Сторож денег Azure: ' + tekst):
-                self._zhurnal('trevoga_ne_ushla', fajl=f)
-                break                                           # Telegram не принимает — остальные позже, по порядку
+            if tekst:
+                puls, svezho = self._puls_svezhij()
+                schetchik = puls.get('schetchik') if puls and svezho and isinstance(puls.get('schetchik'), int) else None
+                html_, markup = TE.soobshchenie(tekst, schetchik)
+                if not self.otvet(html_, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup):
+                    self._zhurnal('trevoga_ne_ushla', fajl=f)
+                    break                                           # Telegram не принимает — остальные позже, по порядку
             poslano.append(f)                                   # пустой или битый файл тоже закрываем, иначе будет читаться вечно
             poslali += 1
             state['outbox_poslano'] = poslano
