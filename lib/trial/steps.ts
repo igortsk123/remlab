@@ -291,6 +291,11 @@ export function failPart(code: TrialErrorCode | null, stage: TrialStage | null |
   if (!code || !stage || !BY_STAGE_CODES.includes(code)) return null;
   return PLAN_STAGES.includes(stage) ? "plan" : CHECK_STAGES.includes(stage) ? "check" : "tour";
 }
+/** Z120: упало ПОСЛЕ готовой планировки (сверка или сборка 3D, в том числе по сроку) — планировку можно показать. Код со своим текстом (не план, лимит…) — нет. */
+export function planBuilt(code: TrialErrorCode | null, stage: TrialStage | null | undefined): boolean {
+  if (!code || !stage || ![...BY_STAGE_CODES, "timeout"].includes(code)) return false;
+  return !PLAN_STAGES.includes(stage);
+}
 // заголовок карточки уже говорит «не получилось построить планировку» (`msg.planFailedTitle`) — текст под ним не повторяет его
 const PLAN_FAIL = { en: "We couldn't finish reading this sheet. Please try again, or upload a sharper plan.", ru: "Не удалось дочитать этот лист до конца. Попробуйте ещё раз или загрузите более чёткий план." };
 const CHECK_FAIL = { en: "The floor plan was drawn, but we couldn't finish checking it against the photo. Please try again.", ru: "Планировку построили, но сверить её с фото не получилось. Попробуйте ещё раз." };

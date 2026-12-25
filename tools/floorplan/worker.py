@@ -1099,6 +1099,7 @@ class Worker:
             self.done.append((jid, 'lost'))
             return
         if why == 'timeout':
+            self.plan_do_otkaza(jid, wd, etazhi)
             return self.fail(lease, wd, 'timeout', False, f'{"etazhi" if etazhi else "pipeline"} > {limit_s:g}s')
         if why == 'stop':                             # воркер останавливают: задание — назад в очередь без траты попытки
             return self.fail(lease, wd, 'waiting_capacity', True, 'worker stopping', 5)
@@ -1127,12 +1128,27 @@ class Worker:
         if err_p.exists():
             e = json.loads(err_p.read_text())
             code = e.get('code') or 'pipeline_error'
+            if code != 'waiting_capacity':                # «вернуть в очередь» — не отказ: плана не шлём
+                self.plan_do_otkaza(jid, wd, etazhi)
             return self.fail(lease, wd, code, bool(e.get('retryable')), str(e.get('detail') or ''),
                              (int(e.get('retryAfterSec') or 0) or 30) if code == 'waiting_capacity' else None)   # etazhi: лимит подписки — позже, не через 30 с
         # убит сигналом (OOM, earlyoom) или упал без отчёта — один повтор (попыток 2); в причине — сигнал и хвост журнала
         why = child_failure('pipeline', rc, wd / 'pipeline.log')
         log(f'{jid}: {why}')
+        self.plan_do_otkaza(jid, wd, etazhi)
         self.fail(lease, wd, 'pipeline_error', True, why)
+
+    def plan_do_otkaza(self, jid: str, wd: Path, etazhi: bool) -> None:
+        """Z120 (план устойчивости /try, слабое место 3): задание падает, а план агента уже построен (сбой в сверке, сборке 3D, по сроку) — шлём его на сервер ДО отказа,
+        страница отказа покажет «Посмотреть планировку» (поле planReady, только у failed). Плана нет (упало на чтении листа) — ничего. Любой сбой отправки — только журнал: отказ
+        задания от него не зависит и не прячется (fail вызывается следом всегда)."""
+        if not etazhi:
+            return
+        try:
+            if self.plan_file(wd, jid).is_file():
+                log(f'{jid}: план агента есть — шлю до отказа ({"ok" if self.send_plan(jid, wd) else "не ушёл"})')
+        except Exception as e:  # noqa: BLE001 — отправка плана не должна скрыть и подменить настоящий отказ
+            log(f'{jid}: план до отказа не ушёл ({type(e).__name__}: {e})')
 
     def send_source(self, jid: str, d: Path) -> bool:
         """Превью чертежа (`<d>/source.webp`, `pipeline.add_preview`; T-20261112-52) → прод `POST …/<id>/source` (Bearer). Сбой — только

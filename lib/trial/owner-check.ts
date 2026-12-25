@@ -26,6 +26,9 @@ export const PLANWALK_PAGE = "/vendor/planwalk/planwalk.html";
 /** `v` — версия данных (С4: после пересборки с правками окон и дверей просмотрщик берёт новый план, не прежний из кэша). */
 export const viewer3dHref = (origin: string, id: string, o: string, lang: TrialLang = "ru", v?: number): string =>
   `${PLANWALK_PAGE}?plan=${encodeURIComponent(origin + ownerPlanHref(id, o, lang, v))}`;
+/** Z120: план задания по ключу правки загрузившего («?k=», как кнопка «Пройтись в 3D» в туре) — для страницы сбоя, где тура нет. Ключ — 22 знака, как в `tourHref`. */
+export const viewerKeyHref = (origin: string, id: string, k: string, lang: TrialLang = "ru"): string =>
+  `${PLANWALK_PAGE}?plan=${encodeURIComponent(`${origin}/api/trial/${encodeURIComponent(id)}/plan?k=${k}&lang=${lang}`)}`;
 /** Правка окон и дверей владельца (С4): GET — что рисовать, POST — «Сохранить». */
 export const ownerOpeningEditHref = (id: string, o: string): string => `/api/trial/${encodeURIComponent(id)}/owner-opening-edit?o=${o}`;
 /** Заголовок плана в просмотрщике вместо `name` агента (у агента — английское описание квартиры; директор 29.11), файл плана не меняется. */

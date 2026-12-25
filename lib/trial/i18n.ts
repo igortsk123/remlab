@@ -77,6 +77,7 @@ const en = {
     expiredTitle: "This tour has expired", expiredText: "We keep tours for 30 days. Upload the plan again to make a new one.",
     failedTitle: "We couldn't build this tour", planFailedTitle: "We couldn't build the floor plan", cancelledText: "This upload was cancelled. Please upload the plan again.",
     noTourText: "We couldn't build a 3D tour from this plan. Please upload the plan again — a sharper image or a different plan usually helps.",
+    planLink: "View the floor plan", planReadyText: "The floor plan is ready — you can open it, but we couldn't build the 3D tour.",
   },
   // адрес тура, пока тур не открывается (T-20261110-07): короткая страница вместо голого «not ready»
   tour: {
@@ -195,6 +196,7 @@ const ru: TrialText = {
     expiredTitle: "Срок тура истёк", expiredText: "Мы храним туры 30 дней. Загрузите план заново, чтобы сделать новый.",
     failedTitle: "Не получилось собрать тур", planFailedTitle: "Не получилось построить планировку", cancelledText: "Эта загрузка отменена. Загрузите план заново.",
     noTourText: "По этому плану не получилось собрать 3D‑тур. Загрузите план ещё раз — обычно помогает более чёткая картинка или другой план.",
+    planLink: "Посмотреть планировку", planReadyText: "Планировка готова — её можно посмотреть, но 3D‑тур собрать не получилось.",
   },
   tour: {
     waitTitle: "Тур ещё готовится", waitText: "Обновите страницу через минуту.", refresh: "Обновить",

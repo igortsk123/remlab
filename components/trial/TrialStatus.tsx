@@ -19,21 +19,22 @@ import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
 import { askOpen } from "@/lib/trial/areas-form";
 import { docOfKvartira, kvartiryOf } from "@/lib/trial/komnaty-kvartiry";
-import { okOwnerKey } from "@/lib/trial/owner-check";
+import { okOwnerKey, viewer3dHref, viewerKeyHref } from "@/lib/trial/owner-check";
 import { sluzhebnyHref, sluzhebnyVisible } from "@/lib/trial/sluzhebny";
 import { textOf, withLang, type TrialLang, type TrialText } from "@/lib/trial/i18n";
 import { zhdiOff } from "@/lib/trial/zhdi-stranica";
-import { clock, errorText, failPart, geometryReady, progressOf, stepsOf, timer, tourMissing, waitingNote, workSec, type JobLike } from "@/lib/trial/steps";
+import { clock, errorText, failPart, geometryReady, planBuilt, progressOf, stepsOf, timer, tourMissing, waitingNote, workSec, type JobLike } from "@/lib/trial/steps";
 
 // `staff` — адрес кнопки «Служебный режим» (TG 2363): у задания Этажей без тура страницы итога нет, а владельцу страница проверки нужна именно тогда
-function Message({ t, lang, title, text, retry, staff }: { t: TrialText["msg"]; lang: TrialLang; title: string; text: string; retry?: () => void; staff?: { href: string; label: string } }) {
+function Message({ t, lang, title, text, retry, staff, plan }: { t: TrialText["msg"]; lang: TrialLang; title: string; text: string; retry?: () => void; staff?: { href: string; label: string }; plan?: string }) {
   return (
     <div className={`${l.card} ${l.wait} ${s.msgCard}`} role="status">
       <h1 className={s.msgTitle}>{title}</h1>
       <p className={s.note}>{text}</p>
       <div className={l.links} style={{ marginTop: 12 }}>
+        {plan ? <a className={`${l.btn} ${l.btnPrimary}`} href={plan} target="_blank" rel="noopener noreferrer" data-testid="trial-plan-kept">{t.planLink}</a> : null}
         {retry ? <button className={`${l.btn} ${l.btnPrimary}`} type="button" onClick={retry}>{t.tryAgain}</button> : null}
-        <Link className={`${l.btn} ${retry ? l.btnSecondary : l.btnPrimary}`} href={withLang("/try", lang)}>{t.upload}</Link>
+        <Link className={`${l.btn} ${retry || plan ? l.btnSecondary : l.btnPrimary}`} href={withLang("/try", lang)}>{t.upload}</Link>
       </div>
       {staff ? <a className={s.staffLink} href={staff.href} data-testid="trial-staff">{staff.label}</a> : null}
     </div>
@@ -92,7 +93,12 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   if (tourMissing(job)) return <Message {...m} title={t.msg.failedTitle} text={t.msg.noTourText} staff={staff} />;
   if (job.status === "failed" || job.status === "cancelled") {
     const plan = job.status === "failed" && failPart(job.errorCode, job.stage) === "plan";   // упало до готовой планировки — про 3D не пишем
-    return <Message {...m} title={plan ? t.msg.planFailedTitle : t.msg.failedTitle} text={job.status === "cancelled" ? t.msg.cancelledText : errorText(job.errorCode, lang, job.stage)} />;
+    // Z120: упало ПОСЛЕ готовой планировки и она лежит на сервере — «Посмотреть планировку» (по ключу правки загрузившего или владельца); 3D не вышло — так и пишем
+    const origin = typeof window === "undefined" ? "" : window.location.origin;
+    const showPlan = job.status === "failed" && job.planReady && planBuilt(job.errorCode, job.stage) && origin;
+    const planHref = !showPlan ? undefined : okOwnerKey(owner) ? viewer3dHref(origin, id, owner as string, lang) : /^[A-Za-z0-9_-]{22}$/.test(kk ?? "") ? viewerKeyHref(origin, id, kk as string, lang) : undefined;
+    const text = job.status === "cancelled" ? t.msg.cancelledText : planHref && failPart(job.errorCode, job.stage) !== "check" ? t.msg.planReadyText : errorText(job.errorCode, lang, job.stage);
+    return <Message {...m} title={plan ? t.msg.planFailedTitle : t.msg.failedTitle} text={text} plan={planHref} />;
   }
   // «Спросить площади» (план try-ploshchadi-01): вопрос читателя подписей — карточкой над ожиданием; ключ правки — из ссылки агента
   const k = editKeyOf(id);

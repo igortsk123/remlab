@@ -6,6 +6,7 @@ import { trialErrorCode, trialJobViewS1, trialKomnatyDoc, type TrialJobView, typ
 import { readAreasState, readAsk } from "@/lib/trial/ask-store";
 import { trialDir, trialReader } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
+import { hasPlan } from "@/lib/trial/repo-plan";
 import { scaleAsks, sizeAsk } from "@/lib/trial/size-ask";
 import { AUTO_GO_REQUEST } from "@/lib/trial/komnaty-auto";
 import { inLine, iso, jsonOf, rows, workerOnline } from "@/lib/trial/sql";
@@ -88,7 +89,8 @@ export async function jobView(id: string, k?: string | null): Promise<TrialJobVi
     elapsedSec: r.elapsed_sec, queueAhead: r.queue_ahead, workerAlive: r.worker_alive,
     reader: etazhi ? "etazhi" : "legacy", queueBusy: etazhi && r.status === "queued" && r.queue_busy,
     queueFreeAt: etazhi && r.status === "queued" && r.queue_busy ? r.queue_free_at : null,
-    errorCode: r.status === "failed" ? (code.success ? code.data : "internal") : null, resultVersion: r.result_version,
+    errorCode: r.status === "failed" ? (code.success ? code.data : "internal") : null, planReady: r.status === "failed" && await hasPlan(r.id),
+    resultVersion: r.result_version,
     bundleVersion: r.bundle_version, ...rebuildOf(r.rebuild, r.status), secondPass: secondPassOf(r.vtoroj_itog),
     // результат готов — его масштаб (данных страницы может и не быть); иначе — последняя опубликованная версия данных
     askSizes: etazhi ? false : scaleAsks(r.scale_status) || await sizeAsk(r.id, r.bundle_version),

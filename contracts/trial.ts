@@ -44,6 +44,8 @@ export const trialJobView = z.object({
   /** Очередь занята суточным потолком прогонов, и воркер знает, когда освободится место (UTC ISO): «стоит: суточный потолок, освободится в ЧЧ:ММ». null — причина другая или время неизвестно. */
   queueFreeAt: z.string().nullable().default(null),
   errorCode: trialErrorCode.nullable(),
+  /** Z120: задание не удалось, но план агента уже лежит на сервере (воркер шлёт его до отказа): страница показывает «Посмотреть планировку» вместо одного «не получилось». Только у `failed`; иначе false. */
+  planReady: z.boolean().default(false),
   resultVersion: z.number().int().nonnegative(),
   /** Опубликованная версия данных страницы (`/api/trial/<id>/bundle`, ETag `"v<N>"`); 0 — ещё нет. */
   bundleVersion: z.number().int().nonnegative(),
