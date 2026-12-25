@@ -434,6 +434,92 @@ def test_partner_api_v1_snippet_only_on_site_and_mirror():
     assert where == ["rem-lab.online", "remont-lab.online"], where
 
 
+# ── КАБИНЕТ ПАРТНЁРА И «АДМИН» (Z120, директор 25.12 ❓1) ─────────────────────────────────────────────────────────────────────
+# Открыто ТОЛЬКО на основном имени: /lk, /admin и их ручки; вебхук бота кабинета /api/lk/tg/* — приёмное, здесь 404; зеркало, api., ruapi. — 404 (не задеты).
+# Отказ без входа даёт приложение (страж — test_kabinet_vhod.py); здесь — что Caddy пускает ровно это, тело ≤ 1 МБ, куки входа и ключ владельца не в журнале.
+KABINET = [  # независимый список (хост, метод, путь, куда)
+    *[("site", m, p, "app") for m, p in (
+        ("GET", "/lk"), ("GET", "/lk/vhod"), ("GET", "/lk/zadaniya"), ("GET", "/lk/klyuchi"), ("GET", "/lk/limit"), ("GET", "/admin"), ("GET", "/admin/enter?o=x"),
+        ("GET", "/admin/partners"), ("POST", "/api/lk/login/verify"), ("POST", "/api/lk/keys"), ("PUT", "/api/lk/webhook"), ("GET", "/api/lk/plans"),
+        ("POST", "/api/admin/partners"), ("POST", "/api/admin/partners/abc/access"), ("GET", "/api/admin/v1/uploads"))],
+    ("site", "POST", "/api/lk/tg/webhook", "404"), ("site", "GET", "/lkx", "404"), ("site", "GET", "/adminka", "404"), ("site", "GET", "/api/lk", "404"),
+    *[(h, m, p, "404") for h in ("mirror", "api", "ru") for m, p in (("GET", "/lk/vhod"), ("GET", "/admin/partners"), ("POST", "/api/lk/login/verify"), ("GET", "/api/admin/partners"))],
+]
+
+
+def test_kabinet_rows_in_matrix():
+    rows = {(c["host"], c["method"], c["path"]): c["x"] for c in CASES if not c.get("headers")}
+    for host, method, path, x in KABINET:
+        assert rows.get((host, method, path)) == x, f"кабинет: в таблице нет {host} {method} {path} → {x} (есть: {rows.get((host, method, path))})"
+    # каждая ручка и страница кабинета из app/ — строкой «открыто» на основном имени (новая ручка без строки — тест покажет)
+    opened = {re.sub(r"\?.*$", "", c["path"]) for c in CASES if c["host"] == "site" and c["x"] == "app"}
+    for f in sorted((ROOT / "app").glob("**/*")):
+        rel = f.relative_to(ROOT / "app").as_posix()
+        if f.name not in ("route.ts", "page.tsx") or not re.match(r"(api/)?(lk|admin)(/|$)", rel) or rel.startswith("api/lk/tg/"):
+            continue
+        url = "/" + re.sub(r"/?(route\.ts|page\.tsx)$", "", re.sub(r"\([^)]*\)/", "", rel))
+        url = re.sub(r"\[[^\]]+\]", "abc", url)
+        assert url in opened, f"кабинет: {rel} → {url} нет в таблице строкой «site … → app»"
+
+
+def test_kabinet_snippet_only_on_main_site():
+    cf = FILE.read_text(encoding="utf-8")
+    blocks = dict(re.findall(r"^([a-z0-9.-]+) \{\n(.*?)^\}\n", cf, re.M | re.S))
+    where = sorted(n for n, b in blocks.items() if re.search(r"^\timport site_kabinet$", b, re.M))
+    assert where == ["rem-lab.online"], where
+    assert "site_kabinet" not in (CADDY / "ruapi.snippet.caddy").read_text(encoding="utf-8")
+
+
+def test_mutation_kabinet_tg_webhook_and_wrong_host_are_caught(need_docker, tmp_path):
+    txt = FILE.read_text(encoding="utf-8")
+    bad = run_matrix(tmp_path, _mut(txt, "\t\tnot path /api/lk/tg /api/lk/tg/*\n", ""))
+    assert any("site POST /api/lk/tg/webhook" in b for b in bad), bad[:5]
+    a = txt.index("remont-lab.online {\n")
+    zerkalo = txt[:a] + txt[a:].replace("\timport site_partner_api\n", "\timport site_partner_api\n\timport site_kabinet\n", 1)
+    bad2 = run_matrix(tmp_path, zerkalo)
+    assert any("mirror GET /lk/vhod" in b for b in bad2), bad2[:5]
+    s = txt.index("rem-lab.online {\n")
+    bez = txt[:s] + txt[s:].replace("\timport site_kabinet\n", "", 1)
+    bad3 = run_matrix(tmp_path, bez)
+    assert any("site GET /lk/zadaniya" in b for b in bad3) and any("site POST /api/admin/partners" in b for b in bad3), bad3[:5]
+
+
+def _kabinet_send(port: int, method: str, path: str, body: bytes | None, cookie: str) -> tuple[int | str, str | None]:
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    try:
+        c.request(method, path, body=body, headers={"Host": HOSTS["site"], "Cookie": cookie, "Content-Type": "application/json"})
+        r = c.getresponse()
+        r.read()
+        return r.status, r.getheader("X-Upstream")
+    except (BrokenPipeError, ConnectionResetError):
+        try:
+            r = c.getresponse()
+            return r.status, r.getheader("X-Upstream")
+        except Exception:                                       # noqa: BLE001 — ответа не дождались
+            return "oborvano", None
+    finally:
+        c.close()
+
+
+def test_kabinet_body_cap_and_no_cookie_or_owner_key_in_log_on_real_caddy(need_docker, tmp_path):
+    own, lk, adm = "OWNKEYsekret0123456789abcdefABCDEF0123", "LKkukaSEKRET.0123456789abcdef", "ADMkukaSEKRET.0123456789abcdef"
+    st = Stand(tmp_path)
+    try:
+        st.start(FILE.read_text(encoding="utf-8"))
+        assert _kabinet_send(st.port, "GET", f"/admin/enter?o={own}", None, f"lk_admin={adm}") == (200, "app")
+        assert _kabinet_send(st.port, "GET", "/lk/zadaniya", None, f"lk_partner={lk}") == (200, "app")
+        assert _kabinet_send(st.port, "POST", "/api/lk/keys", b"{" + b" " * (900 * 1024) + b"}", f"lk_partner={lk}") == (200, "app")
+        big = _kabinet_send(st.port, "POST", "/api/lk/keys", b"x" * (1024 * 1024 + 1), f"lk_partner={lk}")
+        assert big[1] is None and big[0] in (413, "oborvano"), big            # до приложения не дошло
+        logs = subprocess.run(["docker", "logs", st.name], capture_output=True, text=True)
+        text = logs.stdout + logs.stderr
+        assert "/lk/zadaniya" in text and "/admin/enter" in text, "журнал обращений пуст — проверка ничего не доказывает"
+        for s in (own, lk, adm, "OWNKEYsekret", "LKkukaSEKRET", "ADMkukaSEKRET"):
+            assert s not in text, f"в журнал попал секрет входа {s[:6]}…"
+    finally:
+        st.stop()
+
+
 @pytest.mark.parametrize("path", [FILE, CADDY / "Caddyfile"], ids=["новый прод", "боевой"])
 def test_every_log_filter_drops_authorization(path):
     text = path.read_text(encoding="utf-8")

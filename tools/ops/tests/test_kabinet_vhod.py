@@ -1,0 +1,86 @@
+"""Z120 · страж входа кабинета партнёра и «Админ» — к открытию `/lk*`, `/admin*`, `/api/lk/*`, `/api/admin/*` в `caddy/Caddyfile.rem-lab` (директор 25.12 ❓1).
+
+Caddy пускает эти пути на основное имя целиком, поэтому «без входа — отказ, а не страница» держит ТОЛЬКО приложение. Здесь (без сборки и базы) проверяется код:
+  · каждая ручка `app/api/admin/**/route.ts` и `app/api/lk/**/route.ts` в КАЖДОМ своём методе проверяет вход раньше, чем что-либо читает или пишет
+    (`isAdminRequest` / `isAdmin` — «Админ», `partnerOfRequest` / `gate` — кабинет); до проверки допустимы только разбор адреса и тела и частота;
+  · публичны по устройству только: вход по телефону (`/api/lk/login`, `/login/verify`), вебхук бота кабинета (секрет в заголовке), вход владельца
+    ссылкой с ключом (`/admin/enter`), выходы (только стирают cookie) — список ниже; новая публичная ручка — только строкой сюда с причиной;
+  · страницы `/admin/**` — под каркасом с `requireAdmin()` (без входа 404), страницы кабинета — под каркасом с `requirePartner()` (→ /lk/vhod),
+    и сами страницы данных из базы не читают (только оболочка; данные — через ручки выше), так что пропуск каркаса ничего не открывает.
+Отказ ручек «вживую» — тесты `tests/unit/lk-admin-partners-db.test.ts` и др.; на стенде — `infra/test-env/stend-papi-zhivaya.sh`.
+"""
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+APP = ROOT / "app"
+STRAZHI = {"admin": ("isAdminRequest(", "isAdmin("), "lk": ("partnerOfRequest(", "gate(")}
+PUBLICHNYE = {  # путь ручки → почему без входа
+    "api/lk/login/route.ts": "вход по телефону: шлёт код, частота по адресу и номеру",
+    "api/lk/login/verify/route.ts": "проверка кода входа: выдаёт cookie, частота по адресу",
+    "api/lk/tg/webhook/route.ts": "вебхук бота кабинета: секрет Telegram в заголовке; на основном имени Caddy его не пускает",
+    "admin/enter/route.ts": "вход владельца ссылкой с ключом владельца (ownerKeyMatches)",
+    "admin/exit/route.ts": "выход: только стирает cookie",
+    "lk/exit/route.ts": "выход: только стирает cookie",
+}
+DO_STRAZHA = re.compile(r"await (ctx\.params|params|guard\(req|bodyOf\(req\)|readJson\(req\)|req\.json\(\))")
+BAZA = re.compile(r"from \"(drizzle-orm|@/lib/trial/sql|@/lib/db[^\"]*)\"|\bsql`|\brows<")
+
+
+def ruchki() -> list[Path]:
+    return sorted(p for p in APP.glob("**/route.ts") if re.match(r"(api/)?(lk|admin)/", p.relative_to(APP).as_posix()))
+
+
+def metody(text: str) -> list[tuple[str, str]]:
+    """[(метод, тело обработчика)] — от `export async function METHOD` до следующего такого же или конца файла."""
+    m = list(re.finditer(r"^export (?:async )?function (GET|HEAD|POST|PUT|PATCH|DELETE)\b", text, re.M))
+    return [(x.group(1), text[x.end(): m[i + 1].start() if i + 1 < len(m) else len(text)]) for i, x in enumerate(m)]
+
+
+def test_spisok_ruchek_ne_pust():
+    rel = {p.relative_to(APP).as_posix() for p in ruchki()}
+    assert len(rel) >= 25 and "api/admin/partners/route.ts" in rel and "api/lk/keys/route.ts" in rel, sorted(rel)
+    assert set(PUBLICHNYE) <= rel, f"публичная ручка из списка пропала — убрать строку: {set(PUBLICHNYE) - rel}"
+
+
+def test_kazhdyj_metod_proveryaet_vhod_ran_she_dela():
+    plohie = []
+    for p in ruchki():
+        rel = p.relative_to(APP).as_posix()
+        if rel in PUBLICHNYE:
+            continue
+        straz = STRAZHI["admin" if "admin/" in rel else "lk"]
+        ms = metody(p.read_text(encoding="utf-8"))
+        if not ms:
+            plohie.append(f"{rel}: нет обработчиков export async function METHOD")
+        for metod, telo in ms:
+            pos = [telo.find(s) for s in straz if s in telo]
+            if not pos:
+                plohie.append(f"{rel} {metod}: нет проверки входа ({' / '.join(straz)})")
+                continue
+            pered = telo[: min(pos)]
+            lishnee = [a for a in re.findall(r"await [\w.]+\(?[^;\n]*", pered) if not DO_STRAZHA.match(a)]
+            if lishnee:
+                plohie.append(f"{rel} {metod}: до проверки входа — {lishnee[0][:60]}")
+    assert not plohie, "\n".join(plohie)
+
+
+def test_publichnye_ruchki_ne_razroslis():
+    for rel in PUBLICHNYE:
+        t = (APP / rel).read_text(encoding="utf-8")
+        assert not BAZA.search(t), f"{rel}: публичная ручка сама читает базу — проверить, что без входа ничего не отдаёт"
+    enter = (APP / "admin/enter/route.ts").read_text(encoding="utf-8")
+    assert "ownerKeyMatches(" in enter and 'status: 404' in enter, "вход владельца: без верного ключа — 404"
+
+
+def test_karkasy_trebuyut_vhoda_a_stranicy_ne_chitayut_bazu():
+    assert "requireAdmin()" in (APP / "admin/layout.tsx").read_text(encoding="utf-8")
+    assert "requirePartner()" in (APP / "lk/(kabinet)/layout.tsx").read_text(encoding="utf-8")
+    stranicy = sorted(APP.glob("admin/**/page.tsx")) + sorted(APP.glob("lk/**/page.tsx"))
+    assert len(stranicy) >= 9, stranicy
+    for p in stranicy:
+        rel = p.relative_to(APP).as_posix()
+        t = p.read_text(encoding="utf-8")
+        assert not BAZA.search(t), f"{rel}: страница сама читает базу — данные только через ручки с проверкой входа"
+        if rel.startswith("lk/") and rel not in ("lk/page.tsx", "lk/vhod/page.tsx"):
+            assert rel.startswith("lk/(kabinet)/"), f"{rel}: страница кабинета вне каркаса с requirePartner()"

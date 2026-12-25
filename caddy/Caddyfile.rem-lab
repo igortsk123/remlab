@@ -247,6 +247,27 @@
 	}
 }
 
+# КАБИНЕТ ПАРТНЁРА И «АДМИН» (Z120, директор 25.12 ❓1): страницы `/lk`, `/lk/*`, `/admin`, `/admin/*` и их ручки `/api/lk/*`, `/api/admin/*` — ТОЛЬКО на основном имени
+# `rem-lab.online` (на зеркале, `api.` и `ruapi.` — 404). Без этого партнёр не войдёт в кабинет и не возьмёт ключ API, владелец не заведёт партнёра (живая проверка стенда 25.12: 404).
+# Вход проверяет приложение на КАЖДОМ запросе: ручки — `isAdminRequest` / `partnerOfRequest` / `gate` (без входа 404/401), страницы — оболочки за `requireAdmin` (404) и
+# `requirePartner` (→ /lk/vhod), данные только через ручки (страж — `tools/ops/tests/test_kabinet_vhod.py`). «Админ» открывает только ссылка с ключом владельца `/admin/enter?o=…`.
+# Вебхук бота кабинета `/api/lk/tg/*` — приёмное (раздел Е: на основном имени не открываем) — здесь 404. Серверных действий у кабинета нет — `Next-Action` не пускаем. Тело ≤ 1 МБ (JSON).
+(site_kabinet) {
+	@kabinet {
+		path /lk /lk/* /admin /admin/* /api/lk/* /api/admin/*
+		not path /api/lk/tg /api/lk/tg/*
+		not header Next-Action *
+	}
+	handle @kabinet {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy remlab-app:3000 {
+			import retry_restart
+		}
+	}
+}
+
 # ВЕБХУКИ (Е1; владелец ❓217: остаются): боты заявок (`/api/leads/tg-admin`, `/tg-client`, `max` — пустой скелет), бот менеджеров, уведомления ЮKassa (до проверки платежей, раздел Е).
 # Защита — секрет в заголовке и список адресов ЮKassa в самом приложении; на `api.` это основной адрес, на зеркале — прежний (старые вебхуки не теряются); на основном имени `rem-lab.online` их НЕТ (решение директора по разделу Е).
 (site_webhooks) {
@@ -364,6 +385,7 @@ rem-lab.online {
 	}
 	import site_trial_api
 	import site_partner_api
+	import site_kabinet
 	import site_assets
 	# юридические страницы (/try собирает данные — нужны)
 	@legal path /privacy /terms /cookies
