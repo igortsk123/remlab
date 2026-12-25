@@ -86,8 +86,9 @@ def trevogi_popen(tmp_path_factory):
     import types
     import subprocess
     import uchetki
-    was_env = {k: os.environ.get(k) for k in ('TRIAL_TREVOGA_OKNO', 'TRIAL_TREVOGA_FILE')}
+    was_env = {k: os.environ.get(k) for k in ('TRIAL_TREVOGA_OKNO', 'TRIAL_TREVOGA_FILE', 'UCHETKI_LOG')}
     os.environ['TRIAL_TREVOGA_OKNO'] = '0'
+    os.environ['UCHETKI_LOG'] = str(tmp_path_factory.getbasetemp() / 'bez-trevog' / 'uchetki-zhurnal.jsonl')   # журнал выбора, карантин и «вход просрочен» — не боевые (тест вправе задать свой)
     os.environ['TRIAL_TREVOGA_FILE'] = str(tmp_path_factory.getbasetemp() / 'bez-trevog' / 'trevogi-direktora.log')
     popytki: list = []
 
@@ -95,6 +96,15 @@ def trevogi_popen(tmp_path_factory):
         def __init__(self, args, *a, **k):
             popytki.append(list(args))
 
+    # второй путь тревоги — `try_etazhi.trevoga_direktoru` (потолок прогонов, воркер, правка рамкой): без `TRIAL_TREVOGA_OKNO=0` она зовёт `tools/direktor/stroka.py` и вставляет строку в окно директора.
+    # Её `run=subprocess.run` — значение по умолчанию, считанное при определении функции; подменяем его, пока идёт тест (тест с явным `run=` не затронут).
+    te = sys.modules.get('try_etazhi')
+    te_was = te.trevoga_direktoru.__defaults__ if te is not None and hasattr(te, 'trevoga_direktoru') else None
+    if te_was is not None:
+        def _run_okno(cmd, *a, **k):
+            popytki.append(list(cmd))
+            return types.SimpleNamespace(returncode=0, stderr='', stdout='')
+        te.trevoga_direktoru.__defaults__ = (te_was[0], _run_okno)
     was_sp = uchetki.subprocess
     guard = types.SimpleNamespace(**{k: v for k, v in vars(subprocess).items() if not k.startswith('__')})
     guard.Popen = _Popen
@@ -103,6 +113,8 @@ def trevogi_popen(tmp_path_factory):
         yield popytki
     finally:
         uchetki.subprocess = was_sp
+        if te_was is not None:
+            te.trevoga_direktoru.__defaults__ = te_was
         for k, v in was_env.items():
             if v is None:
                 os.environ.pop(k, None)

@@ -910,3 +910,22 @@ def test_killed_before_write_shows_as_estimated_spend_after_deadline_only(env):
 def test_input_estimate_counts_text_and_images_not_base64():
     msg = {'message': {'content': [{'type': 'text', 'text': 'x' * 3000}, {'type': 'image', 'source': {'data': 'A' * 2_000_000}}]}}
     assert A.vhod_tokenov(msg, 'y' * 300) == 100 + 1000 + 1600
+
+
+def test_api_transition_counter_per_utc_day_in_log_line(monkeypatch, tmp_path, capsys):
+    """Расход (р3, 23.12): рядом с причиной «ушло на API» — сколько раз за сутки; вчерашние строки и другие итоги журнала не считаются."""
+    import json
+    jr = tmp_path / 'uchetki.jsonl'
+    monkeypatch.setenv('UCHETKI_LOG', str(jr))
+    t = 1_800_000_000.0                                                                # 2027-01-15 08:00:00 UTC
+    day = __import__('time').strftime('%Y-%m-%d', __import__('time').gmtime(t))
+    rows = [{'итог': U.PEREHOD_ITOG, 't': day + ' 01:00:00 UTC'}, {'итог': U.PEREHOD_ITOG, 't': day + ' 07:00:00 UTC'},
+            {'итог': U.PEREHOD_ITOG, 't': '2020-01-01 07:00:00 UTC'}, {'итог': 'выбрана router', 't': day + ' 07:30:00 UTC'}]
+    jr.write_text('\n'.join(json.dumps(r, ensure_ascii=False) for r in rows) + '\nне json строка\n', encoding='utf-8')
+    assert U.perehodov_za_sutki(t) == 2
+    monkeypatch.setenv('UCHETKI_LOG', str(tmp_path / 'net-takogo.jsonl'))
+    assert U.perehodov_za_sutki(t) == 0
+    monkeypatch.setenv('UCHETKI_LOG', str(jr))
+    import api_opus
+    api_opus._zhurnal_perehoda('все учётки отказали', 'задание X')
+    assert 'ушло на API (задание X): все учётки отказали (вызовов на API за сутки: 1)' in capsys.readouterr().err   # настоящее «сегодня»: старые строки не в счёте

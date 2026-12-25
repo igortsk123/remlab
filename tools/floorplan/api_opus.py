@@ -102,8 +102,8 @@ def mozhno_bez_uchetok(argv: list, env=os.environ) -> bool:
 def _zhurnal_perehoda(why: str, kto: str) -> None:
     try:
         import uchetki
-        uchetki.journal({'режим': 'вызов', 'итог': 'нет учётки — шлюз Vercel', 'кто': kto, 'ошибка': why})
-        sys.stderr.write('api_opus: ушло на API (%s): %s\n' % (kto, why))     # строка в журнал воркера
+        uchetki.journal({'режим': 'вызов', 'итог': uchetki.PEREHOD_ITOG, 'кто': kto, 'ошибка': why})
+        sys.stderr.write('api_opus: ушло на API (%s): %s (вызовов на API за сутки: %d)\n' % (kto, why, uchetki.perehodov_za_sutki()))     # строка в журнал воркера
     except Exception:  # noqa: BLE001
         pass
 

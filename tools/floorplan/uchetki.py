@@ -754,6 +754,24 @@ def vse_otkazali(out: str) -> str | None:
     return None
 
 
+PEREHOD_ITOG = 'нет учётки — шлюз Vercel'                         # итог в журнале выбора: вызов ушёл на API (и по вызову, и на старте задания)
+
+
+def perehodov_za_sutki(now: float | None = None) -> int:
+    """Сколько раз за текущие сутки (UTC) вызов ушёл на API: строки журнала выбора с итогом `PEREHOD_ITOG` и сегодняшней датой. Читаем хвост (до 4 МБ); нет журнала — 0.
+    Расход смотрят по этому числу и по суточной ленте трат API (`TRIAL_API_DIR`); в строке «ушло на API» оно стоит рядом с причиной (р3, приёмка z87, 23.12)."""
+    day = time.strftime('%Y-%m-%d', time.gmtime(time.time() if now is None else now))
+    path = os.path.expanduser(os.environ.get('UCHETKI_LOG') or LOG_DEFAULT)
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 4_000_000))
+            raw = f.read().decode('utf-8', 'replace')
+    except OSError:
+        return 0
+    return sum(1 for ln in raw.splitlines() if PEREHOD_ITOG in ln and ('"t": "%s ' % day) in ln)
+
+
 def perehod_na_api(argv: list[str], data: str, why: str) -> int:
     """Учётки нет — тот же вызов через шлюз Vercel (`api_opus`), строка в журнал выбора, сообщение владельцу в Telegram (не чаще раза в час). На подписку — со следующего вызова,
     как только учётка освободится: решение берётся на каждый вызов, ничего не запоминается."""
@@ -763,8 +781,8 @@ def perehod_na_api(argv: list[str], data: str, why: str) -> int:
         journal({'режим': 'вызов', 'итог': 'отказ: потолок API на задание', 'ошибка': potolok[2]})
         sys.stderr.write('uchetki: %s\n' % potolok[2])
         return api_opus.otdat(*potolok)
-    journal({'режим': 'вызов', 'итог': 'нет учётки — шлюз Vercel', 'ошибка': why})
-    sys.stderr.write('uchetki: ушло на API: %s\n' % why)                    # строка в журнал воркера/раннера: куда ушло и почему (владелец TG 4848)
+    journal({'режим': 'вызов', 'итог': PEREHOD_ITOG, 'ошибка': why})
+    sys.stderr.write('uchetki: ушло на API: %s (вызовов на API за сутки: %d)\n' % (why, perehodov_za_sutki()))                    # строка в журнал воркера/раннера: куда ушло и почему (владелец TG 4848)
     api_opus.soobshchit_perehod(why)
     return api_opus.otdat(*api_opus.vyzov(argv, data, perehod=True))
 
