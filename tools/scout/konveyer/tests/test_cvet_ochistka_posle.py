@@ -18,7 +18,8 @@ from tools.scout.konveyer import shag_cvet_k2 as K2  # noqa: E402
 
 KONVEYER = os.path.dirname(os.path.abspath(SC.__file__))
 BAZA = {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True}
-K6T = {**BAZA, 'cvet_ochistka_posle': True, 'cvet_ochistka_setka': True}                # как в shagi-k6t.json (видимое — выкл)
+DIVAN = {'roli': {'112923:123456': 'диван'}}                                                # роль товара тестов (Г3б — только ткань и обивка)
+K6T = {**BAZA, **DIVAN, 'cvet_ochistka_posle': True, 'cvet_ochistka_setka': True}                # как в shagi-k6t.json (видимое — выкл)
 CVET, OCHISHCHENO = b'glTF-krasheno', b'glTF-ochishcheno'
 
 
@@ -140,7 +141,7 @@ def test_klyuch_tolko_u_k6t(fajl, zhdem):
 
 
 def test_tolko_setka_bez_g1(tmp_path, stend):
-    r = SC.run(_tovar(tmp_path), _kont(tmp_path, **BAZA, cvet_ochistka_setka=True))
+    r = SC.run(_tovar(tmp_path), _kont(tmp_path, **BAZA, **DIVAN, cvet_ochistka_setka=True))
     assert stend['ochistka'][0][1] == {'g1': False, 'g3': True, 'P': {'svet_vkl': 0}} and _prochitat(r) == OCHISHCHENO
 
 
@@ -148,12 +149,12 @@ def test_vidimoe_tolko_po_klyuchu_i_s_g1(tmp_path, stend):
     SC.run(_tovar(tmp_path), _kont(tmp_path, **K6T, cvet_ochistka_vidimoe=True))
     assert stend['ochistka'][0][1]['P'] == {'svet_vkl': 0, 'vidimoe_de': 20.0}
     stend['ochistka'].clear()
-    SC.run(_tovar(tmp_path), _kont(tmp_path, **BAZA, cvet_ochistka_setka=True, cvet_ochistka_vidimoe=True))
+    SC.run(_tovar(tmp_path), _kont(tmp_path, **BAZA, **DIVAN, cvet_ochistka_setka=True, cvet_ochistka_vidimoe=True))
     assert stend['ochistka'][0][1]['P'] == {'svet_vkl': 0}                                         # «видимое» без Г1 смысла не имеет
 
 
 def test_dop_vhod_setka_tozhe_pereschityvaet(tmp_path):
-    s = SC.dop_vhod(_tovar(tmp_path), _kont(tmp_path, **BAZA, cvet_ochistka_setka=True))
+    s = SC.dop_vhod(_tovar(tmp_path), _kont(tmp_path, **BAZA, **DIVAN, cvet_ochistka_setka=True))
     assert s['ochistka_posle'] == K.sha_fayla(os.path.join(KONVEYER, 'kraska_ochistka.py'))
 
 
@@ -182,3 +183,26 @@ def test_kraska_ochistka_svet_vkl_0_ne_zovet_snyat_svet(monkeypatch):
 def test_tolko_g1_bez_setki(tmp_path, stend):
     SC.run(_tovar(tmp_path), _kont(tmp_path, **BAZA, cvet_ochistka_posle=True))
     assert stend['ochistka'][0][1] == {'g1': True, 'g3': False, 'P': {'svet_vkl': 0}}
+
+
+# ── Г3б «решётка» — только ткань и обивка по роли товара (совет Z116 25.12) ─────────────────────────────────────────
+@pytest.mark.parametrize("rol,reshetka", [("диван", True), ("кресло", True), ("пуф", True), ("кровать двуспальная", True), ("Подушка", True),
+                                          ("комод", False), ("тв-тумба", False), ("стеллаж", False), ("стол обеденный", False), ("", False)])
+def test_setka_tolko_na_tkani_po_roli(tmp_path, stend, rol, reshetka):
+    dop = {**BAZA, "cvet_ochistka_posle": True, "cvet_ochistka_setka": True, "roli": {"112923:123456": rol}}
+    r = SC.run(_tovar(tmp_path), _kont(tmp_path, **dop))
+    kw = stend["ochistka"][0][1]
+    assert kw["g1"] is True and kw["g3"] is reshetka, (rol, kw)
+    assert ("решётка_пропущена" in r.chisla["ochistka_posle"]) is (not reshetka)
+
+
+def test_korpus_bez_g1_setka_ne_zvana_i_pometka(tmp_path, stend):
+    """Корпус с рельефом и без Г1: очистка не зовётся совсем, файл цвета как был, в числах — почему."""
+    r = SC.run(_tovar(tmp_path), _kont(tmp_path, **BAZA, roli={"112923:123456": "комод"}, cvet_ochistka_setka=True))
+    assert not stend["ochistka"] and _prochitat(r) == CVET
+    assert r.chisla["ochistka_posle"]["статус"] == SC.NE_PRIMENYAETSYA and "комод" in r.chisla["ochistka_posle"]["решётка_пропущена"]
+
+
+def test_roli_setki_zadayutsya_v_dop(tmp_path, stend):
+    SC.run(_tovar(tmp_path), _kont(tmp_path, **BAZA, roli={"112923:123456": "комод"}, cvet_ochistka_setka=True, cvet_ochistka_setka_roli=["комод"]))
+    assert stend["ochistka"][0][1]["g3"] is True

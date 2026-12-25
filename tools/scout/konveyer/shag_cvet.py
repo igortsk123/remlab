@@ -968,6 +968,9 @@ def po_glavnomu_cvetu(tovar, kontekst, glb: str, foto: str, pometka: str = '', c
     return _posle_vorot(r, chasti, _rol_tovara(tovar, kontekst)).proverit()
 
 
+SETKA_ROLI = ('кресл', 'диван', 'пуф', 'банкет', 'подушк', 'кроват')       # Г3б «решётка» — только ткань и обивка (совет Z116 25.12, паспорт mesh-type-rules-01 п.5б); подстроки роли, `dop.cvet_ochistka_setka_roli` заменяет
+
+
 def ochistka_posle_cveta(tovar, kontekst, out: str, foto: str, chisla: dict) -> bool:
     """Г1 после цвета (Z116, директор 25.12; `kraska_ochistka.py`): места, где генератор выдумал краску (нет на фото, зад/верх/низ далеко от красок видимой стороны), красим в краску своей части.
     Ключ `cvet_ochistka_posle` в `dop` шагов (k6t); без него шаг цвета прежний. Только без меток частей (один главный цвет): по частям Г1 не считали. Файл `out` (glb_cvet, несжатый)
@@ -979,21 +982,30 @@ def ochistka_posle_cveta(tovar, kontekst, out: str, foto: str, chisla: dict) -> 
     g1, g3b = bool(dop.get('cvet_ochistka_posle')), bool(dop.get('cvet_ochistka_setka'))
     if not (g1 or g3b):
         return False
+    propusk = {}
+    if g3b:                                                                     # решётка — тёмные клетки на ткани: у корпуса с рельефом они часть вещи, роль неизвестна — не трогаем
+        rol = _rol_tovara(tovar, kontekst)
+        if not any(x in rol.lower() for x in (dop.get('cvet_ochistka_setka_roli') or SETKA_ROLI)):
+            g3b = False
+            propusk = {'решётка_пропущена': f'роль «{rol or "не найдена"}» — не ткань и не обивка'}
+    if not (g1 or g3b):
+        chisla['ochistka_posle'] = {'статус': NE_PRIMENYAETSYA, **propusk}
+        return False
     tmp = os.path.join(tovar.papka, 'cvet-ochistka.glb')
     try:
         from tools.scout.konveyer import kraska_ochistka as KO
         rep = KO.vypolnit(out, foto, tmp, g1=g1, g3=g3b, P={'svet_vkl': 0, **({'vidimoe_de': 20.0} if g1 and dop.get('cvet_ochistka_vidimoe') else {})})
         if rep.get('статус') != 'ok':
-            chisla['ochistka_posle'] = {'статус': rep.get('статус'), 'причина': rep.get('причина')}
+            chisla['ochistka_posle'] = {'статус': rep.get('статус'), 'причина': rep.get('причина'), **propusk}
             return False
         os.replace(tmp, out)
     except Exception as e:  # noqa: BLE001 — сбой очистки не брак товара: файл цвета остаётся как был
-        chisla['ochistka_posle'] = {'статус': NE_PROVERENO, 'причина': f'{type(e).__name__}: {str(e)[:160]}'}
+        chisla['ochistka_posle'] = {'статус': NE_PROVERENO, 'причина': f'{type(e).__name__}: {str(e)[:160]}', **propusk}
         return False
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-    chisla['ochistka_posle'] = {'статус': 'ok', 'до': rep.get('числа_до'), 'после': rep.get('числа_после'), 'г1': rep.get('г1', {}).get('граней_перекрашено_доля'), 'решётка': (rep.get('г3') or {}).get('решётка')}
+    chisla['ochistka_posle'] = {'статус': 'ok', 'до': rep.get('числа_до'), 'после': rep.get('числа_после'), 'г1': rep.get('г1', {}).get('граней_перекрашено_доля'), 'решётка': (rep.get('г3') or {}).get('решётка'), **propusk}
     return True
 
 
