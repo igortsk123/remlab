@@ -21,12 +21,21 @@ nuzhen_node = pytest.mark.skipif(NODE is None, reason='нет node')
 ZAGLUSHKA = r"""
 const fs = require('node:fs'), path = require('node:path');
 const log = [];
+// каждое действие страницы пишется в журнал по порядку: порядок шагов — предмет теста (проверка → «Всё верно» → canvas → вкладка плана)
+const loc = (what) => { const l = {
+  first() { return l; },
+  async count() { if (what.startsWith('dlg')) return process.env.ZAGLUSHKA_DIALOG ? 1 : 0; return 1; },
+  async click() { if (process.env.ZAGLUSHKA_BEZ_KNOPKI && what.startsWith('role')) throw new Error('нет кнопки'); log.push({ click: what }); },
+  async waitFor() { if (process.env.ZAGLUSHKA_BEZ_KNOPKI && what.startsWith('role')) throw new Error('нет кнопки'); log.push({ waitfor: what }); },
+}; return l; };
 const page = (o) => ({
   on() {}, url: () => 'https://x/try/ID/tour',
   async goto(u) { log.push({ goto: u }); return { status: () => 200 }; },
-  async waitForSelector() {}, async waitForTimeout() {},
-  async screenshot(a) { fs.writeFileSync(a.path, 'png'); },
-  getByText() { return { first() { return { async count() { return 1; }, async click() { log.push({ click: true }); } }; } }; },
+  async waitForSelector(s) { log.push({ wait: s }); }, async waitForTimeout() {},
+  async screenshot(a) { log.push({ shot: path.basename(a.path) }); fs.writeFileSync(a.path, 'png'); },
+  getByRole(role, op) { return loc('role:' + role + ':' + op.name); },
+  getByText(t) { return loc('text:' + t); },
+  locator(s) { return loc('dlg:' + s); },
 });
 exports.chromium = { async launch() { return {
   async newContext(o) { const c = { o, cookies: [] }; log.push({ context: o });
@@ -71,9 +80,70 @@ def test_kadry_zaglushka_razmery_kuka_i_vyvod(tmp_path):
     ck = [x['cookies'][0] for x in log if 'cookies' in x]
     assert len(ck) == 2 and all(c['name'] == 'rt_k' and c['value'] == KUKA and c['domain'] == '192.168.0.44' and c['secure'] for c in ck)
     gotos = [x['goto'] for x in log if 'goto' in x]
-    assert any('/check?' in g for g in gotos) and any('/tour?' in g for g in gotos) and all(f'k={KEY}' in g for g in gotos)
+    assert len(gotos) == 2 and all('/try/ID123/tour?' in g and f'k={KEY}' in g for g in gotos)   # страницы /check нет (404): и проверка, и тур — /tour
     assert KUKA not in r.stdout + r.stderr and KEY not in r.stdout + r.stderr                # кука и ключ — в браузер, не в вывод
     assert 'кадров 6 из 6' in r.stdout
+
+
+CONFIRM = 'role:button:/Всё верно/'
+PORYADOK = ['goto', 'shot:%s-1-proverka.png', CONFIRM + ' click', 'wait:canvas', 'shot:%s-2-tur-3d.png', 'text:План квартиры click', 'shot:%s-3-tur-plan2d.png']
+
+
+def _klyuchevye(log):
+    """Журнал заглушки → по профилям список ключевых шагов: переход, кадры, нажатие «Всё верно», ожидание canvas, вкладка плана."""
+    profili, cur = [], None
+    for x in log:
+        if 'context' in x:
+            cur = []
+            profili.append(cur)
+        elif cur is None:
+            continue
+        elif 'goto' in x:
+            cur.append('goto')
+        elif 'shot' in x:
+            cur.append('shot:' + x['shot'])
+        elif 'click' in x and x['click'] in (CONFIRM, 'text:План квартиры'):
+            cur.append(x['click'] + ' click')
+        elif x.get('wait') == 'canvas':
+            cur.append('wait:canvas')
+    return profili
+
+
+@nuzhen_node
+def test_kadry_poryadok_shagov(tmp_path):
+    """25.12: 3D и вкладка «План квартиры» есть только ПОСЛЕ «Всё верно» — порядок: тур до подтверждения (кадр 1) → «Всё верно» → canvas (кадр 2) → вкладка плана (кадр 3)."""
+    nm = tmp_path / 'nm'
+    (nm / '@playwright' / 'test').mkdir(parents=True)
+    (nm / '@playwright' / 'test' / 'index.js').write_text(ZAGLUSHKA, encoding='utf-8')
+    r = zapusk(tmp_path, nm, tmp_path / 'kadry', {'ZAGLUSHKA_LOG': str(tmp_path / 'log.json')})
+    assert r.returncode == 0, r.stdout + r.stderr
+    profili = _klyuchevye(json.loads((tmp_path / 'log.json').read_text()))
+    assert profili == [[s % 'pk' if '%s' in s else s for s in PORYADOK], [s % '375' if '%s' in s else s for s in PORYADOK]]
+    assert r.stdout.count('нажата «Всё верно»') == 2
+
+
+@nuzhen_node
+def test_kadry_bez_knopki_ne_snimaet_3d_i_plan(tmp_path):
+    """Нет кнопки «Всё верно» — кадры 3D и плана не снимаются «как есть», а честно «НЕ вышло» (код 1)."""
+    nm = tmp_path / 'nm'
+    (nm / '@playwright' / 'test').mkdir(parents=True)
+    (nm / '@playwright' / 'test' / 'index.js').write_text(ZAGLUSHKA, encoding='utf-8')
+    out = tmp_path / 'kadry'
+    r = zapusk(tmp_path, nm, out, {'ZAGLUSHKA_LOG': str(tmp_path / 'log.json'), 'ZAGLUSHKA_BEZ_KNOPKI': '1'})
+    assert r.returncode == 1 and r.stdout.count('НЕ вышло') == 6 and 'кадров 0 из 6' in r.stdout
+    assert not list(out.glob('*.png')) and '«Всё верно» не нажата' in r.stdout
+
+
+@nuzhen_node
+def test_kadry_dialog_peresborki_ne_nazhimaetsya(tmp_path):
+    """Страница просит диалог пересборки (очередь воркера) — скрипт его не нажимает: 3D-кадр «НЕ вышло», в журнале нет клика по диалогу."""
+    nm = tmp_path / 'nm'
+    (nm / '@playwright' / 'test').mkdir(parents=True)
+    (nm / '@playwright' / 'test' / 'index.js').write_text(ZAGLUSHKA, encoding='utf-8')
+    r = zapusk(tmp_path, nm, tmp_path / 'kadry', {'ZAGLUSHKA_LOG': str(tmp_path / 'log.json'), 'ZAGLUSHKA_DIALOG': '1'})
+    log = json.loads((tmp_path / 'log.json').read_text())
+    assert r.returncode == 1 and 'не нажимаю' in r.stdout and 'кадр pk-2-tur-3d.png: НЕ вышло' in r.stdout
+    assert not [x for x in log if str(x.get('click', '')).startswith('dlg')]
 
 
 @nuzhen_node
@@ -104,7 +174,18 @@ def test_kadry_nastoyashchij_brauzer(tmp_path):
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
             seen.append((self.path, self.headers.get('Cookie', '')))
-            b = '<html><body><h1>stend</h1><canvas width=50 height=50></canvas><button>План квартиры</button></body></html>'.encode('utf-8')
+            if '/tour' not in self.path:                                                            # страницы /check нет — 404, как на стенде
+                self.send_response(404)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+            # как на стенде: до «Всё верно» — только лист и план с кнопками; canvas (3D) и вкладка «План квартиры» появляются ПОСЛЕ подтверждения
+            b = ('<html><body><h1>Ваша планировка</h1><button>✎ Исправить</button>'
+                 '<button id=ok>✓ Всё верно<span style="display:none">, подтвердить</span></button><div id=r></div>'
+                 '<script>document.getElementById("ok").onclick=function(){document.getElementById("r").innerHTML='
+                 '"<canvas width=50 height=50></canvas><button id=pl>План квартиры</button>";'
+                 'document.getElementById("pl").onclick=function(){document.body.insertAdjacentHTML("beforeend","<p id=p2>2D</p>")}}</script>'
+                 '</body></html>').encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.send_header('Content-Length', str(len(b)))
@@ -125,4 +206,6 @@ def test_kadry_nastoyashchij_brauzer(tmp_path):
     assert len(list(out.glob('*.png'))) == 6 and all(p.stat().st_size > 500 for p in out.glob('*.png'))
     pages = [(p, c) for p, c in seen if '/try/ID123/' in p]
     assert pages and all(f'k={KEY}' in p and f'rt_k={KUKA}' in c for p, c in pages)
+    assert all('/tour' in p for p, c in pages), 'ходит только на /tour (страницы /check нет)'
+    assert 'нажата «Всё верно»' in r.stdout
     assert KUKA not in r.stdout + r.stderr and KEY not in r.stdout + r.stderr
