@@ -241,6 +241,24 @@ def test_demo_page_requests_are_open_where_the_page_is():
             assert _row(host, method, path) == "404", f"{host}: нет строки «закрыто» для {method} {path}"
 
 
+def test_demo_3d_static_is_open_where_the_page_is():
+    """Z131 (стенд 25.12): 3D в /demo берёт картинки по абсолютному пути — текстуры (`materials.json` baseUrl), растения (`plants.json` base), небо
+    (`PANORAMA` в demo-scene.ts), вид из окна (`public/scene/views`). На закрытом имени Caddy их не было — 3D без текстур, неба и вида из окна, а
+    тест сверял только `/api/` и `/test/share/`. Каждый такой префикс из кода/данных обязан иметь открытую строку GET в таблице на основном имени, зеркале и api."""
+    prefixes = {
+        json.loads((ROOT / "data/flat3d/materials.json").read_text(encoding="utf-8"))["baseUrl"],
+        json.loads((ROOT / "data/flat3d/plants.json").read_text(encoding="utf-8"))["base"],
+        re.search(r'PANORAMA\s*=\s*"(/[^"]*/)[^"/]+"', (ROOT / "lib/viewer3d/demo-scene.ts").read_text(encoding="utf-8")).group(1),
+        "/scene/views/",
+    }
+    assert all(p.startswith("/") and p.endswith("/") for p in prefixes), prefixes
+    assert (ROOT / "public/scene/views").is_dir() and (ROOT / "public/flat3d/materials").is_dir()
+    for host in ("site", "mirror", "api"):
+        for pref in sorted(prefixes):
+            ok = [c for c in CASES if c["host"] == host and c["method"] == "GET" and c["path"].startswith(pref) and _is_open(c["x"])]
+            assert ok, f"{host}: картинки 3D-сцены /demo по {pref} закрыты или не в таблице (Caddyfile.rem-lab, @scene3d + rem-lab-matrix.json)"
+
+
 def test_manager_page_requests_are_open_where_the_page_is():
     """Страница /manager (components/manager/ManagerPage.tsx) и её запросы — на основном имени, зеркале и api.; приёмное (бот менеджеров, вебхуки) — нет."""
     src = (ROOT / "components/manager/ManagerPage.tsx").read_text(encoding="utf-8")

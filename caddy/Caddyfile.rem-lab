@@ -151,6 +151,17 @@
 			import retry_restart
 		}
 	}
+	# Картинки и растения 3D-сцены /demo (public/flat3d/*: текстуры материалов `materials.json` baseUrl, небо `env/outside.webp`, растения `plants.json`; public/scene/views/*: вид из окна):
+	# сцена берёт их по абсолютному пути. Без этой строки на закрытом имени 3D остаётся без текстур пола и стен, неба и вида из окна (Z131, стенд 25.12).
+	@scene3d {
+		method GET HEAD
+		path /flat3d/* /scene/*
+	}
+	handle @scene3d {
+		reverse_proxy remlab-app:3000 {
+			import retry_restart
+		}
+	}
 	@icon {
 		method GET HEAD
 		path /icon.png /apple-icon.png
