@@ -49,14 +49,28 @@ def test_uzel_vidit_okna_sessii_rabochie(tmp_path, monkeypatch):
     assert [w['okno'] for w in o['okna']] == ['c3']                                      # окно рабочих — одно, бот pakardev не считается
 
 
-def test_staryj_shell_okna_vybiraet_sessiyu_kak_est(tmp_path):
-    """nablyudeniya.OKNA: нет сессии «рабочие» — берёт «rabochie» (на pakardev)."""
+def okna_shell(tmp_path, sessii, bez_claude=()):
+    """Запуск nablyudeniya.OKNA с поддельными tmux и ps. sessii: {имя сессии: [(индекс, имя окна, pid)]}; bez_claude — pid без дочернего claude."""
     tm = tmp_path / 'tmux'
-    tm.write_text('#!/bin/sh\ncase "$1" in\n has-session) case "$3" in *rabochie) exit 0;; *) exit 1;; esac;;\n'
-                  ' list-windows) case "$3" in *rabochie) echo "0|c3"; echo "1|sovetnik";; esac;;\n capture-pane) echo "esc to interrupt";;\nesac\n', encoding='utf-8')
+    ветки = ''.join(f' *{ses}) printf "%s\\\\n" {" ".join(repr(f"{i}|{n}|{p}") for i, n, p in ws)};;\n' for ses, ws in sessii.items())
+    tm.write_text('#!/bin/sh\ncase "$1" in\n has-session) case "$3" in %s *) exit 1;; esac;;\n list-windows) case "$3" in\n%s esac;;\n capture-pane) echo "esc to interrupt";;\nesac\n'
+                  % (''.join(f'"={s}") exit 0;; ' for s in sessii), ветки), encoding='utf-8')
     tm.chmod(tm.stat().st_mode | stat.S_IXUSR)
+    ps = tmp_path / 'ps'
+    ps.write_text('#!/bin/sh\ncase " %s " in *" $4 "*) ;; *) echo claude;; esac\n' % ' '.join(map(str, bez_claude)), encoding='utf-8')
+    ps.chmod(ps.stat().st_mode | stat.S_IXUSR)
     r = subprocess.run(['sh', '-c', N.OKNA], capture_output=True, text=True, env=dict(os.environ, PATH=f'{tmp_path}:{os.environ["PATH"]}'), timeout=30)
-    assert r.stdout.split('\n')[:-1] == ['рабочий c3']                                   # советник пропущен, имя окна подставлено как «рабочий c3»
+    return r.stdout.split('\n')[:-1]
+
+
+def test_okna_obe_sessii_i_tolko_s_zhivym_claude(tmp_path):
+    """Ошибка владельца 25.12 («Работников: 8 · router — 8», рабочие все на pakardev): на router старая сессия «рабочие» с 8 окнами БЕЗ claude — не считать;
+    на pakardev сессия «rabochie» — считать; если на машине обе — окна обеих, без повторов."""
+    stara = [(i, f'r{i}', 2000 + i) for i in range(3, 6)]                                   # старая сессия: claude в ней давно нет
+    assert okna_shell(tmp_path, {'рабочие': stara}, bez_claude=[2003, 2004, 2005]) == []           # router: 8 окон без claude → 0
+    assert okna_shell(tmp_path, {'rabochie': [(0, 'c3', 3001), (1, 'sovetnik', 3002), (2, 'rab2', 3003)]}) == ['рабочий c3', 'рабочий rab2']   # pakardev: советник пропущен
+    obe = okna_shell(tmp_path, {'рабочие': [(0, 'рабочий 1', 4001), (1, 'r3', 4002), (2, 'рабочий 2', 4005)], 'rabochie': [(0, 'r3', 4003), (1, 'c6', 4004)]}, bez_claude=[4005])
+    assert obe == ['рабочий 1', 'рабочий r3', 'рабочий c6'], obe                              # окна обеих сессий; «рабочий 2» без claude не считается; r3 в обеих — один раз
 
 
 def test_shapka_brifa_c6_rab2_dayot_zadachu():

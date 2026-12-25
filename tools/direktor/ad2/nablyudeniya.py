@@ -47,13 +47,16 @@ MASHINY = tuple((imya, ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', 
 # Z110 д1 (22.12: «Работников: 5 · common 4 · router 1» при фактических common 2 и router 3): считались окна, чьё ИМЯ начинается с «рабочий», — окна r3/r4 на router не видны,
 # а на common считались окна давно очищенных сессий. Теперь — по факту окон сессии «рабочие»: любое окно, кроме советника (sovetnik/совет), и не «пустое» (внизу окна Claude Code
 # «контекст 0%» без «esc to interrupt» = сессия очищена, задачи нет). Нет строки «контекст» (другой статусбар) — окно считается. Имя не «рабочий …» → «рабочий <имя>» (ключ в таблице workers).
-OKNA = ("S=рабочие; tmux has-session -t \"=$S\" 2>/dev/null || S=rabochie; "                  # Z127: на pakardev сессия рабочих названа латиницей (25.12)
-        "tmux list-windows -t \"$S\" -F '#{window_index}|#{window_name}' 2>/dev/null | while IFS='|' read -r i n; do "
+# Z127 (25.12, ошибка в сводке «Работников: 8 · router — 8», а рабочие все на pakardev): смотрим ОБЕ сессии — «рабочие» (кириллица, common/router) и «rabochie» (pakardev с 25.12) —
+# и считаем только окна с ЖИВЫМ claude (дочерний процесс shell окна с именем claude): на router осталась старая сессия «рабочие» с 8 окнами без claude.
+OKNA = ("for S in рабочие rabochie; do tmux has-session -t \"=$S\" 2>/dev/null || continue; "
+        "tmux list-windows -t \"$S\" -F '#{window_index}|#{window_name}|#{pane_pid}' 2>/dev/null | while IFS='|' read -r i n pp; do "
         "case \"$n\" in *sovetnik*|*совет*) continue;; esac; "
+        "ps -o comm= --ppid \"$pp\" 2>/dev/null | grep -qx claude || continue; "
         "p=$(tmux capture-pane -p -t \"$S:$i\" 2>/dev/null | tail -12); "
         "if printf '%s\\n' \"$p\" | grep -q 'esc to interrupt'; then :; "
         "elif printf '%s\\n' \"$p\" | grep -q 'контекст 0%'; then continue; fi; "
-        "case \"$n\" in рабочий*) echo \"$n\";; *) echo \"рабочий $n\";; esac; done")
+        "case \"$n\" in рабочий*) echo \"$n\";; *) echo \"рабочий $n\";; esac; done; done | awk '!s[$0]++'")
 
 
 def papka(gde):

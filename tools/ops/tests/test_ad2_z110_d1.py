@@ -65,17 +65,20 @@ def test_kosye_v_tekste_ne_udvaivayutsya(tmp_path):
 
 
 # ---------- п. 2: Работников — по факту окон ----------
-def _fake_tmux(tmp_path, okna):
-    """okna: [(индекс, имя, низ окна)] — поддельный tmux в PATH: list-windows и capture-pane."""
+def _fake_tmux(tmp_path, okna, bez_claude=()):
+    """okna: [(индекс, имя, низ окна)] — поддельный tmux в PATH: list-windows и capture-pane; поддельный ps: у окон из bez_claude (индексы) дочернего claude нет (pid = 1000 + индекс)."""
     bin_ = tmp_path / 'bin'
     bin_.mkdir()
     for i, n, nizu in okna:
         (tmp_path / f'pane{i}.txt').write_text(nizu, encoding='utf-8')
-    spisok = ''.join(f'{i}|{n}\n' for i, n, _ in okna)
+    spisok = ''.join(f'{i}|{n}|{1000 + i}\n' for i, n, _ in okna)
     (tmp_path / 'spisok.txt').write_text(spisok, encoding='utf-8')
     skript = bin_ / 'tmux'
-    skript.write_text('#!/bin/sh\ncase "$1" in\n  list-windows) cat "%s/spisok.txt" ;;\n  capture-pane) n=${4#рабочие:}; cat "%s/pane$n.txt" ;;\nesac\n' % (tmp_path, tmp_path), encoding='utf-8')
+    skript.write_text('#!/bin/sh\ncase "$1" in\n  list-windows) cat "%s/spisok.txt" ;;\n  capture-pane) n=${4#*:}; cat "%s/pane$n.txt" ;;\nesac\n' % (tmp_path, tmp_path), encoding='utf-8')
     skript.chmod(skript.stat().st_mode | stat.S_IXUSR)
+    ps = bin_ / 'ps'
+    ps.write_text('#!/bin/sh\ncase " %s " in *" $4 "*) ;; *) echo claude;; esac\n' % ' '.join(str(1000 + i) for i in bez_claude), encoding='utf-8')     # ps -o comm= --ppid PID
+    ps.chmod(ps.stat().st_mode | stat.S_IXUSR)
     return bin_
 
 
