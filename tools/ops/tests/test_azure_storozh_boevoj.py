@@ -1038,11 +1038,12 @@ def test_gpt_metriki_ne_chitayutsya_trevoga_raz_v_6_chasov_i_nichego_ne_snimaets
     assert s.fa.zapisi() == []                                                        # и так ничего не выключено
 
 
-def test_gpt_chtenie_ne_zapuskaetsya_esli_net_uchetki_s_metkoj_gpt(s):
+def test_gpt_chtenie_idet_i_po_uchetke_bez_metki_gpt_no_potolok_gpt_ne_srabatyvaet(s):
+    """Было «чтение не запускается без учётки с меткой» — круг 1 Astra, п. 3: Monitor читает ВСЕ учётки OpenAI группы (запрос мимо обёртки виден), потолок GPT снимает только меченую."""
     s.fa.oai[GPT_ID] = ['x']
     s.fa.oai_tegi[GPT_ID] = {'job': 'z113-o'}                                                    # старая учётка без remlab-servis
     s.tik('boevoj')
-    assert s.fa.metriki_zaprosy == []
+    assert len(s.fa.metriki_zaprosy) >= 2 and 'GPT по токенам' not in s.vse_teksty()
 
 
 def test_gpt_metriki_bez_imeni_razvertyvaniya_oshibka_a_ne_nol():
