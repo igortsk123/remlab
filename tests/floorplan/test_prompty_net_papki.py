@@ -61,6 +61,17 @@ def test_pustoj_fajl_prompta_ne_podstavlyaetsya(tmp_path, monkeypatch):
         pa.bajty('opus', katalog=kat)
 
 
+def test_aktivnye_est_no_fajla_versii_net_ponyatnaya_oshibka(tmp_path, monkeypatch):
+    """Список активных на месте, а файла самой версии нет (закрытая папка скопирована не целиком) — та же понятная ошибка, не голый FileNotFoundError."""
+    pa = _golyj_repo(tmp_path, monkeypatch)
+    kat = tmp_path / 'kat'
+    (kat / 'opus').mkdir(parents=True)
+    (kat / 'AKTIVNYE.json').write_text('{"opus": {"versiya": "v1", "sha256": "%s"}, "gemini": {"versiya": "v1", "sha256": "%s"}}' % ('0' * 64, '0' * 64), encoding='utf-8')
+    monkeypatch.setattr(pa, 'KATALOG', kat)
+    with pytest.raises(pa.PromptyNeNajdeny, match='opus/v1.md'):
+        pa.bajty('opus')
+
+
 def test_svoj_katalog_kandidata_chitaetsya_kak_est(tmp_path, monkeypatch):
     """prompt_swap передаёт каталог кандидата: там своя ошибка чтения, объяснение про закрытую папку — только для основного каталога."""
     pa = _golyj_repo(tmp_path, monkeypatch)
