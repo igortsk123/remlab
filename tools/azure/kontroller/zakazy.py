@@ -34,7 +34,7 @@ def sostavit(c, now):
     """{puls_ts, teg_job, zayavok}: открытые и недавно закрытые разрешённые заявки."""
     ot = (now - timedelta(minutes=ZAKRYTA_LGOTA_MIN)).isoformat()
     rows = c.execute('SELECT zadacha FROM zayavki WHERE razreshil_by=1 AND (zakryta_ts IS NULL OR zakryta_ts >= ?)', (ot,)).fetchall()
-    teg = sorted({str(z).strip() for (z,) in rows if z is not None and str(z).strip()})
+    teg = sorted({str(z) for (z,) in rows if z is not None and str(z).strip()})   # тег ресурса сравнивается буквально — без обрезки пробелов; пустые пропускаем
     return dict(puls_ts=now.isoformat(), teg_job=teg, zayavok=len(rows))
 
 
@@ -71,12 +71,17 @@ def main(argv=None):
             d = sostavit(c, now)
         finally:
             c.close()
+    elif os.path.exists(x.put + '.baza-byla'):                    # база БЫЛА и пропала (путь, сбой диска): свежий пульс с пустым списком гасил бы чужие заказы — файл не трогаем, пульс стареет, сторож скажет
+        print('СТОП: база контроллера была и пропала — файл заказов не обновляю', file=sys.stderr)
+        return 3
     else:
         d = dict(puls_ts=now.isoformat(), teg_job=[], zayavok=0)
     if x.proba:
         print(json.dumps(d, ensure_ascii=False))
         return 0
     zapisat(x.put, d)
+    if os.path.exists(x.baza):
+        open(x.put + '.baza-byla', 'a').close()
     print(f'заказов: {len(d["teg_job"])}, заявок: {d["zayavok"]}')
     return 0
 

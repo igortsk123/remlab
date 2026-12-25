@@ -33,7 +33,10 @@ PROSTOJ_MIN, PROSTOJ_CPU, PROSTOJ_SET_MB = 20, 5, 1
 PROSROCHKA_MIN = 10                                                   # запас после метки remlab-do: таймер удаления может чуть опоздать
 HRANILISHCHE = {'blob_hot_gb': 1000, 'blob_cool_gb': 3000, 'acr_gb': 200, 'trafik_gb_sutki': 50}
 AZURE_NE_CHITAETSYA_MIN = 15
-KONTROLLER_PULS_S = 120
+KONTROLLER_PULS_S = 600                                                      # пульс файла заказов старше — «контроллер молчит» (писатель раз в минуту; запас на задержку таймера, разбор Astra 25.12)
+ZAKAZY_STAR_S = 300                                                          # пульс файла заказов старше — К3 «не обновляется» (гасить видеокарты — только с KONTROLLER_PULS_S)
+ZAKAZ_LGOTA_MIN = 10                                                         # молодой ресурс не «не из заказов»: заказ мог появиться между двумя записями файла (гонка создания)
+ZAKAZ_MASSA = 3                                                              # столько и больше «не из заказов» за тик — похоже на сбой файла, а не на утечку: не гасим, ❗
 
 # Сервисы плана с потолком по счёту (директор 25.12, ❓57): метка remlab-servis «<номер>:<имя>»; расход месяца сервиса (Cost Management) ≥ potolki[potolok] →
 # действие над ресурсами с этим номером. Данные и секреты не стираем: Storage — закрыть доступ, PostgreSQL — остановить (Azure включит сам через 7 дней —
@@ -254,6 +257,15 @@ def servisy_vykl(snimok, porogi):
     return out
 
 
+def zakazy_zhiv(zakazy, now):
+    """Файл заказов обновляется: пульс не старше ZAKAZY_STAR_S (писатель раз в минуту). Не читается дата или пульс из будущего — не живой."""
+    try:
+        vozrast = (now - utc(zakazy['puls_ts'])).total_seconds()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+    return -60 <= vozrast <= ZAKAZY_STAR_S
+
+
 def lestnica(c, now, snimok, ceny, porogi, zakazy):
     """Все срабатывания тика: [(ключ, ресурс, причина, действие, счёт +1/0)]. Ключ — ресурс+запуск+причина: одно и то же не считается дважды."""
     out = []
@@ -316,13 +328,23 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
                 prosrochen, prichina = True, f"метка срока remlab-do не читается ({str(r['teg_do'])[:30]})"
             if prosrochen:
                 dob(r, prichina, 'не трогать, ❗', 0)                          # владельцу; счёт не растёт — это не растрата контроллера
-    for r in vm + [r for r in res if r['tip'] == 'ca_job' and r.get('rabotaet')]:
+    vych = vm + [r for r in res if r['tip'] == 'ca_job' and r.get('rabotaet')]
+
+    def bez_zakaza(r):                                                       # метка job есть, заказа нет, и ресурс не моложе льготы (иначе — гонка записи файла)
+        if not (r.get('teg_job') and zakazy is not None and r['teg_job'] not in teg):
+            return False
+        return not (r.get('nachalo') and (now - utc(r['nachalo'])).total_seconds() < ZAKAZ_LGOTA_MIN * 60)
+    massa = sum(1 for r in vych if bez_zakaza(r)) >= ZAKAZ_MASSA
+    for r in vych:
         nach = utc(r['nachalo']) if r.get('nachalo') else now
         zhizn = porogi['zhizn_ch']['ci_ca' if r['tip'] == 'ca_job' else ('ci_vm' if str(r.get('teg_job', '')).startswith('ci-') else 'vm')]
         if (now - nach).total_seconds() > zhizn * 3600:
             dob(r, f'живёт дольше {zhizn} ч', 'освободить')
-        if r.get('teg_job') and zakazy is not None and r['teg_job'] not in teg:
-            dob(r, 'нет в заказах контроллера', 'освободить')
+        if bez_zakaza(r):
+            if massa:                                                        # сразу несколько — ошибка выгрузки вероятнее утечки; срок жизни и пределы всё равно действуют
+                dob(r, f'нет в заказах контроллера (сразу {ZAKAZ_MASSA} и более — не гашу, проверьте файл заказов)', 'не трогать, ❗', 0)
+            else:
+                dob(r, 'нет в заказах контроллера', 'освободить')
         if stoimost_chasa(r, ceny) is None and not vremennyj_sboj_cen(r, ceny, now):
             dob(r, f"нет цены {r.get('sku') or r['tip']}", 'в журнал', 0)     # владелец 25.12 (TG 5577): «нет цены» — не повод ни гасить, ни писать в чат; только строка в журнал
     for r in vm:
@@ -357,7 +379,7 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
                 dob(r, 'контроллер молчит, видеокарта работает', 'освободить')
     chas, sutki = summa(c, now - timedelta(hours=1)), summa(c, now - timedelta(days=1))
     if chas > porogi['chas'] or sutki > porogi['sutki_myagko']:
-        dorogie = sorted(vm + [r for r in res if r['tip'] == 'ca_job' and r.get('rabotaet')], key=lambda r: -(stoimost_chasa(r, ceny) or 1e9))
+        dorogie = sorted(vm + [r for r in res if r['tip'] == 'ca_job' and r.get('rabotaet')], key=lambda r: -tsena_dlya_scheta(r, ceny)[0])
         for r in dorogie[:1] or [dict(id='все вычислительные', nachalo=now.date().isoformat())]:
             dob(dict(r, nachalo=now.strftime('%Y-%m-%dT%H')), f'расход выше нормы: час {chas:.2f}, сутки {sutki:.2f}', 'освободить виновника')
     return out
@@ -671,7 +693,8 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
         snimok['servisy_schet'] = kesh['data']
     zakazy_ = chitat(x.zakazy)
     if x.zakazy:                                              # файл заказов подключён, а не читается — защита «не из заказов контроллера» не работает: К3 (шаг 10 совета)
-        snimok['zakazy_schet'] = dict(ok=isinstance(zakazy_, dict), oshibka='файл заказов не читается; защита «ресурс не из заказов контроллера» не работает')
+        snimok['zakazy_schet'] = dict(ok=isinstance(zakazy_, dict) and zakazy_zhiv(zakazy_, now),
+                                      oshibka='файл заказов не читается или не обновляется; защита «ресурс не из заказов контроллера» не работает')
     r = tik(c, now, snimok, ceny, porogi_, zakazy_, x.puls, x.zhurnal, rezhim)
     deistviya = []
     if rezhim == 'boevoj':

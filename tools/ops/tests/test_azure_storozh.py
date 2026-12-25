@@ -85,7 +85,7 @@ def test_neizvestnyj_resurs(g):
 def test_tretie_srabatyvanie_snimaet_rol_i_vozvrat(g, tmp_path):
     a = vm('a', nach=T0 - timedelta(hours=7))                                         # старше 6 ч
     b = vm('b', sku='Standard_NC48ads_A100_v4', nach=T0 + timedelta(minutes=1))       # вторая A100
-    r = g.tik(T0 + timedelta(minutes=2), [a, b, vm('c', sku='Standard_NV36ads_A10_v5', teg_job='chuzhoj')], zakazy=zak(T0, 'z113-a', 'z113-b'))
+    r = g.tik(T0 + timedelta(minutes=2), [a, b, vm('c', sku='Standard_NV36ads_A10_v5', teg_job='chuzhoj', nach=T0 - timedelta(minutes=30))], zakazy=zak(T0, 'z113-a', 'z113-b'))
     assert r['schetchik'] >= 3 and r['rol_snyata']
     assert any('снять Contributor' in s for s in g.zhurnal())
     assert json.load(open(g.puls))['rol_snyata'] is True

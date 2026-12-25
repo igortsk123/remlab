@@ -12,7 +12,7 @@ from test_azure_storozh import G, T0, g, vm, zak  # noqa: E402,F401  (фикст
 def _tri_srabatyvaniya(g, rezhim, now):
     a = vm('a', nach=T0 - timedelta(hours=7))                                         # старше 6 ч
     b = vm('b', sku='Standard_NC48ads_A100_v4', nach=T0 + timedelta(minutes=1))       # вторая A100
-    c = vm('c', sku='Standard_NV36ads_A10_v5', teg_job='chuzhoj')
+    c = vm('c', sku='Standard_NV36ads_A10_v5', teg_job='chuzhoj', nach=T0 - timedelta(minutes=30))
     resursy = [a, b, c]
     return G.tik(g.c, now, dict(azure_ok=True, resursy=resursy), TS.CENY, TS.POROGI, zak(T0, 'z113-a', 'z113-b'), g.puls, g.zh, rezhim)
 
