@@ -10,6 +10,7 @@ import { Input } from "@/components/base/input/input";
 import { Toggle } from "@/components/base/toggle/toggle";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import type { PartnerItem } from "@/lib/admin/partners";
+import { defaultDailyCap } from "@/lib/partner-api/daily-cap";
 import { QUICK_SIZES, MAX_SIZE, VIDY, VID_LABEL, chargeOf, num, parseSize, remainingAfter, type Vid } from "@/lib/admin/partners-view";
 
 export type PackageTarget = { kind: "add" } | { kind: "edit"; partner: PartnerItem };
@@ -21,6 +22,7 @@ const ERRORS: Record<string, string> = {
   bad_phone: "Проверьте номер: он должен быть вида +7 900 123-45-67.",
   phone_taken: "Этот номер уже подключён к другому партнёру.",
   bad_size: `Введите размер пакета: целое число от 1 до ${num(MAX_SIZE)}.`,
+  bad_cap: `Потолок в сутки: целое число от 1 до ${num(MAX_SIZE)} или пусто.`,
   name_taken: "Партнёр с таким названием уже есть.",
   bad_vid: "Выберите, что это за пополнение: оплачено, тест или компенсация.",
   bad_contract: "Проверьте договор: номер до 40 знаков, дата — настоящий день.",
@@ -60,6 +62,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
   const [phone, setPhone] = useState("");
   const [sizeText, setSizeText] = useState(edit ? String(edit.size) : "10");
   const [lowMail, setLowMail] = useState(edit ? edit.lowMail : true);
+  const [capText, setCapText] = useState(edit?.dailyCap != null ? String(edit.dailyCap) : "");   // пусто — по умолчанию
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nameProblem, setNameProblem] = useState<string | null>(null);
@@ -73,9 +76,14 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
   useEffect(() => {
     setError(null);
     setNameProblem(null);
-  }, [name, email, phone, sizeText, vid, invoiceId, contractNo, contractDate]);
+  }, [name, email, phone, sizeText, capText, vid, invoiceId, contractNo, contractDate]);
 
   const size = parseSize(sizeText);
+  const capClean = capText.trim();
+  const cap = capClean === "" ? null : parseSize(capClean);
+  const capProblem = capClean !== "" && cap === null ? ERRORS.bad_cap! : null;
+  // По умолчанию — десятая часть пакета, не меньше 20: с новым размером пересчитывается тут же
+  const capDefault = defaultDailyCap(size ?? edit?.size ?? 0);
   const tooSmall = edit !== null && size !== null && size < issued;
   const sizeProblem = sizeText.trim() === "" ? null : size === null ? ERRORS.bad_size : tooSmall ? `Нельзя поставить меньше уже выданного: сейчас ${num(issued)}.` : null;
   const delta = size === null ? 0 : Math.max(0, size - issued);
@@ -83,7 +91,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
   const invoiceMismatch = invoice !== null && delta > 0 && invoice.qty !== delta;
   const vidNeeded = delta > 0 && vid === null;
   // Кнопка «Добавить партнёра» всегда активна: без названия она не молчит, а говорит, чего не хватает (правка дизайнера C6).
-  const canSave = size !== null && !tooSmall && !vidNeeded && !invoiceMismatch && !saving;
+  const canSave = size !== null && !tooSmall && capProblem === null && !vidNeeded && !invoiceMismatch && !saving;
   // Письмо без адреса уйдёт в никуда: у нового партнёра без почты переключатель выключен и недоступен (B5, C7).
   const hasEmail = edit !== null || email.trim() !== "";
   const mailOn = lowMail && hasEmail;
@@ -102,7 +110,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           edit
-            ? { size, lowMail, ...(delta > 0 ? { vid, invoiceId: vid === "paid" ? invoiceId : null } : {}), contractNo, contractDate }
+            ? { size, lowMail, ...(delta > 0 ? { vid, invoiceId: vid === "paid" ? invoiceId : null } : {}), contractNo, contractDate, dailyCap: cap }
             : { name, email, phone, size, lowMail: mailOn, vid },
         ),
       });
@@ -252,6 +260,18 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
           <Input label="Номер договора" placeholder="Например, 12/2026" value={contractNo} onChange={setContractNo} />
           <Input label="Дата договора" type="date" value={contractDate} onChange={setContractDate} isDisabled={contractNo.trim() === ""} />
         </div>
+      )}
+
+      {edit && (
+        <Input
+          label="Потолок в сутки, планировок"
+          inputMode="numeric"
+          placeholder={String(capDefault)}
+          value={capText}
+          onChange={setCapText}
+          isInvalid={capProblem !== null}
+          hint={capProblem ?? `Пусто — ${num(capDefault)} (десятая часть пакета, не меньше 20). Больше за сутки по Москве не примем; на 80 % партнёру уйдёт письмо.`}
+        />
       )}
 
       <Toggle size="sm" isSelected={mailOn} isDisabled={!hasEmail} onChange={setLowMail} label="Написать партнёру, когда останется 15 %" hint={hasEmail ? "Письмо уйдёт один раз на почту партнёра из ЛК" : "Укажите почту, чтобы включить письмо"} />

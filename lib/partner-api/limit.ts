@@ -10,6 +10,7 @@ import { partnerTourDays } from "@/lib/trial/config";
 import PAKETY from "@/lib/partner-api/pakety.json";
 import { unitPrice } from "@/lib/admin/partners-view";
 import { EVENT_ID, planEventsSql, settleSql } from "@/lib/partner-api/settle";
+import { DAILY_FLOOR, DAY_MS, defaultDailyCap, mskDayStart } from "@/lib/partner-api/daily-cap";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 type Exec = Pick<Tx, "execute">;
@@ -122,12 +123,8 @@ const limitEventSql = (partnerId: string, jobId: string, type: "limit.low" | "li
   on conflict do nothing`;
 
 /** Суточный потолок (дыра 6, Z130): сколько генераций партнёр может принять за сутки по Москве. Не задан владельцем — десятая часть пакета, но не меньше 20. */
-export const DAILY_FLOOR = 20;
 export const UNUSUAL_SHARE = 0.8;
-export const defaultDailyCap = (totalTopups: number): number => Math.max(DAILY_FLOOR, Math.ceil(totalTopups / 10));
-const MSK_MS = 3 * 3_600_000;   // Москва — круглый год UTC+3, без перехода часов
-const DAY_MS = 86_400_000;
-export const mskDayStart = (now: Date): Date => new Date(Math.floor((now.getTime() + MSK_MS) / DAY_MS) * DAY_MS - MSK_MS);
+export { DAILY_FLOOR, defaultDailyCap, mskDayStart };
 
 export type DailyCap = { over: boolean; retryAfter: number; cap: number; used: number; dayStart: Date };
 

@@ -122,6 +122,16 @@ describe.skipIf(!URL)("админка: партнёры (real postgres)", () => 
     expect((await pg`select mail_status from partner_webhook_outbox where partner_id = ${P + "u"}`)[0]!.mail_status).toBe("sent");
   });
 
+  it("дыра 6: в списке видно суточный потолок: заданный владельцем и тот, что по умолчанию (десятая часть пакета, не меньше 20)", async () => {
+    await partner("c1", { size: 500 });
+    await partner("c2", { size: 10 });
+    await pg`update partners set daily_cap = 7 where id = ${P + "c1"}`;
+    const j = (await (await ask(owner())).json()) as { partners: { id: string; dailyCap: number | null; dailyDefault: number }[] };
+    const by = Object.fromEntries(j.partners.map((x) => [x.id, x]));
+    expect(by[P + "c1"]).toMatchObject({ dailyCap: 7, dailyDefault: 50 });
+    expect(by[P + "c2"]).toMatchObject({ dailyCap: null, dailyDefault: 20 });
+  });
+
   it("заявка партнёра на пополнение видна в списке, пока открыта; закрытая не показывается", async () => {
     await partner("q", { size: 10 });
     await partner("n", { size: 10 });
