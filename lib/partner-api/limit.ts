@@ -67,7 +67,7 @@ export async function reserve(tx: Exec, partnerId: string, jobId: string): Promi
   await burnExpired(tx, partnerId);   // срок вышел — пакет сгорел новой строкой до проверки остатка
   const before = (await q<{ n: number }>(tx, BALANCE(partnerId)))[0]!.n;
   if (before < 1) return { ok: false, error: "limit_exhausted" };
-  // из какого пакета списано (ближайшее сгорание первым) — ставит триггер журнала `partner_limit_ledger_srok` (082), правило одно на все записи
+  // из какого пакета списано (ближайшее сгорание первым) — ставит триггер журнала `partner_limit_ledger_srok` (084), правило одно на все записи
   await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values (${partnerId}, 'reserve', -1, ${jobId})`);
   const low = await lowEvents(tx, partnerId, jobId, before);
   return { ok: true, remaining: before - 1, low };

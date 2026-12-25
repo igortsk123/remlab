@@ -7,7 +7,7 @@ import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-d
 
 // Срок пакета 12 месяцев (Z134, договор п. 2.5.1) на НАСТОЯЩЕЙ Postgres: списание с пакета, который сгорает раньше (FIFO по сроку), возврат «не план» — в тот же пакет,
 // сгорание новой строкой журнала «Сгорело N (пакет от …)», предупреждение ровно за 30 дней и не больше 2 писем в месяц, переключатель «писать партнёру», ближайшее
-// сгорание в кабинете и в API, миграция 082 (существующие пакеты → зачисление + 12 месяцев). Гоняется только при TEST_DATABASE_URL, иначе пропускается.
+// сгорание в кабинете и в API, миграция 084 (существующие пакеты → зачисление + 12 месяцев). Гоняется только при TEST_DATABASE_URL, иначе пропускается.
 
 const URL = process.env.TEST_DATABASE_URL;
 const DAY = 86_400_000;
@@ -269,7 +269,7 @@ describe.skipIf(!URL)("срок пакета 12 месяцев (real postgres)",
     await L.srok.burnExpiredFor(p);
     const before = await pg`select count(*)::int as n, coalesce(sum(qty), 0)::int as s from partner_limit_ledger where partner_id = ${p}`;
     const initDir = path.join(process.cwd(), "db/init");
-    for (const f of ["079-partner-dogovor.sql", "082-partner-srok.sql"]) await pg.unsafe(await fs.readFile(path.join(initDir, f), "utf8"));
+    for (const f of ["079-partner-dogovor.sql", "084-partner-srok.sql"]) await pg.unsafe(await fs.readFile(path.join(initDir, f), "utf8"));
     const after = await pg`select count(*)::int as n, coalesce(sum(qty), 0)::int as s from partner_limit_ledger where partner_id = ${p}`;
     expect(after).toEqual(before);
     expect(await pg`select 1 from partner_limit_ledger where partner_id = ${p} and kind = 'expire'`).toHaveLength(1);
