@@ -84,7 +84,28 @@ exit 0
     envf.chmod(0o600)
     _x(k / "opt/remlab-test/infra/test-env/stend.sh", f"""#!/bin/sh
 echo "stend.sh $*" >> {log}
-case "$1" in rabotaet) exit 0;; env-app) cat {envf};; esac
+case "$1" in
+  rabotaet) exit 0;;
+  obnovit) if grep -q PARTNER_API {k}/opt/remlab-test/infra/test-env/compose.yml; then cp {envf} {st}/app-env
+           else grep -v -E '^(TRIAL_OWN_KEY|PARTNER_API)=' {envf} > {st}/app-env; fi;;
+  env-app) cat {st}/app-env;;
+esac
+""")
+    # app живёт с env, с которым его создали: до obnovit — исходный stend.env; obnovit берёт из stend.env только имена из compose в /opt
+    (st / "app-env").write_text(envf.read_text())
+    # лист Г1 (копия stend-g1-ustanovka.sh): proba — 0 «/opt = выпуск», 3 «есть что ставить»; ustanovit ставит compose и, как при красном
+    # Г1 по env прода, отвечает 1; {st}/g1-slomano — не ставит
+    compose_new = "services:\n  app:\n    environment:\n      - PARTNER_API=${PARTNER_API:-}\n      - TRIAL_OWN_KEY=${TRIAL_OWN_KEY:-}\n"
+    (k / "opt/remlab-test/infra/test-env/compose.yml").write_text(compose_new)
+    (stend / "release").mkdir()
+    (stend / "release/compose.yml").write_text(compose_new)
+    _x(z101 / "sudo-g1-ustanovka.sh", f"""#!/bin/sh
+echo "USTG1 $*" >> {log}
+o={k}/opt/remlab-test/infra/test-env/compose.yml
+case "$1" in
+  proba) cmp -s {stend}/release/compose.yml $o && exit 0; echo "В /opt отличаются от выпуска: 1 из 17 — infra/test-env/compose.yml"; exit 3;;
+  ustanovit) [ -f {st}/g1-slomano ] || cp {stend}/release/compose.yml $o; exit 1;;
+esac
 """)
     etc = k / "etc/remlab-stend-worker"
     etc.mkdir(parents=True)
@@ -360,6 +381,93 @@ def test_otkat_stop_ne_udalsya_fajly_ne_trogaet(mir):
     assert r.returncode == 1 and "не остановился" in r.stdout
     assert (mir["sd"] / "remlab-stend-papi.service").exists() and (mir["etc"] / "token-papi").exists()
     assert mir["envf"].read_bytes() == se
+
+
+STARYJ_COMPOSE = "services:\n  app:\n    environment:\n      - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-}\n"
+
+
+def app_env(m) -> str:
+    return (m["st"] / "app-env").read_text()
+
+
+def test_vkl_staryj_compose_v_opt_g1_do_app(mir):
+    """25.12: app свежий, а compose в /opt старый — vkl ставит файлы Г1 листом ДО obnovit app; app получает оба имени."""
+    (mir["k"] / "opt/remlab-test/infra/test-env/compose.yml").write_text(STARYJ_COMPOSE)
+    r = run(mir, "vkl")
+    assert r.returncode == 0, r.stdout + r.stderr
+    vyz = mir["log"].read_text().splitlines()
+    assert "USTG1 ustanovit" in vyz and "stend.sh obnovit app" in vyz
+    assert vyz.index("USTG1 ustanovit") < vyz.index("stend.sh obnovit app")
+    assert "PRIMENIT" not in "\n".join(vyz), "выпуск свежий — app не пересобирается"
+    a = app_env(mir)
+    assert re.search(r"^TRIAL_OWN_KEY=.{32,}$", a, re.M) and "PARTNER_API=1" in a.splitlines()
+    assert "лист Г1 rc=1" in r.stdout and "0в. файлы Г1 в /opt = выпуску" in r.stdout, "красный Г1 по env — не помеха, сверены файлы"
+    bez_sekretov(mir, r)
+
+
+@pytest.mark.parametrize("ubrat", [("TRIAL_OWN_KEY=", "PARTNER_API="), ("TRIAL_OWN_KEY=",), ("PARTNER_API=",), ("TRIAL_WORKER_TOKENS=",)])
+def test_vkl_povtor_app_bez_imen_peresozdaet(mir, ubrat):
+    """Повтор после отказа шага 4: stend.env уже готов (izm=0), а app создан со старым compose (или без любого из трёх имён шага 4) —
+    vkl пересоздаёт app и проверяет."""
+    assert run(mir, "vkl").returncode == 0
+    se = mir["envf"].read_text()
+    app = [s for s in se.splitlines() if not s.startswith(ubrat)]
+    if ubrat == ("TRIAL_WORKER_TOKENS=",):
+        app.append(f"TRIAL_WORKER_TOKENS=dev-stend={DEV_HASH}")
+    (mir["st"] / "app-env").write_text("".join(s + "\n" for s in app))
+    mir["log"].write_text("")
+    r = run(mir, "vkl")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "stend.sh obnovit app" in mir["log"].read_text().splitlines()
+    assert "пересоздаю app" in r.stdout
+    assert mir["envf"].read_text() == se, "stend.env и ключи не меняются"
+    assert "PARTNER_API=1" in app_env(mir).splitlines()
+    bez_sekretov(mir, r)
+
+
+def test_vkl_povtor_app_gotov_ne_trogaet(mir):
+    assert run(mir, "vkl").returncode == 0
+    mir["log"].write_text("")
+    r = run(mir, "vkl")
+    assert r.returncode == 0, r.stdout + r.stderr
+    vyz = mir["log"].read_text()
+    assert "stend.sh obnovit app" not in vyz and "USTG1 ustanovit" not in vyz
+    assert "ок: 4. в app PARTNER_API=1" in r.stdout
+
+
+def test_vkl_g1_ne_postavilsya_app_ne_trogaet(mir):
+    (mir["k"] / "opt/remlab-test/infra/test-env/compose.yml").write_text(STARYJ_COMPOSE)
+    (mir["st"] / "g1-slomano").write_text("")
+    r = run(mir, "vkl")
+    assert r.returncode == 1 and "0в." in r.stdout and "дальше не иду" in r.stdout
+    assert "stend.sh obnovit app" not in mir["log"].read_text()
+    assert not (mir["etc"] / "token-papi").exists() and "papi-stend" not in mir["envf"].read_text()
+
+
+def test_vkl_obnovit_bez_imen_krasnyj(mir):
+    """Лист Г1 говорит «совпало», а app всё равно без имён — шаг 4 красный, не «ок»."""
+    _x(mir["k"] / "home/pakar/remlab-logs/T-20261222-z101-stend/sudo-g1-ustanovka.sh", "#!/bin/sh\nexit 0\n")
+    (mir["k"] / "opt/remlab-test/infra/test-env/compose.yml").write_text(STARYJ_COMPOSE)
+    r = run(mir, "vkl")
+    assert r.returncode == 1
+    assert "ОШИБКА: 4. в app нет TRIAL_OWN_KEY" in r.stdout and "ОШИБКА: 4. в app нет PARTNER_API=1" in r.stdout
+    bez_sekretov(mir, r)
+
+
+def test_proverka_staryj_compose_skazhet_i_ne_tronet(mir):
+    (mir["k"] / "opt/remlab-test/infra/test-env/compose.yml").write_text(STARYJ_COMPOSE)
+    do = snimok(mir["k"])
+    r = run(mir, "proverka")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert snimok(mir["k"]) == do
+    assert "файлы Г1 в /opt; " in r.stdout and "USTG1 ustanovit" not in mir["log"].read_text()
+
+
+def test_net_lista_g1_osnova_krasnaya(mir):
+    (mir["k"] / "home/pakar/remlab-logs/T-20261222-z101-stend/sudo-g1-ustanovka.sh").rename(mir["k"] / "g1-ubran.sh")
+    r = run(mir, "vkl")
+    assert r.returncode == 1 and "1б. нет" in r.stdout
+    assert not (mir["etc"] / "token-papi").exists()
 
 
 def test_net_rm_kill_stdin_v_skripte():

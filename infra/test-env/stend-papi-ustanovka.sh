@@ -6,6 +6,8 @@
 #              первый воркер поставлен (юнит, env, drop-in, код), а также что уже сделано из шагов 1–5 и что сделает vkl.
 #   vkl      — 0) если app стенда или код воркера старее ЦЕЛИ — пересборка теми же листами, которыми ставили стенд
 #              (`sudo-stend-primenit-g1.sh vypolnit <ЦЕЛЬ>`, затем `sudo-stend-worker-kod.sh postavit <применённый SHA>`);
+#              0в) файлы Г1 в /opt (compose — из него app берёт TRIAL_OWN_KEY и PARTNER_API) ≠ применённому выпуску → лист Г1
+#              `sudo-g1-ustanovka.sh ustanovit` (копия infra/test-env/stend-g1-ustanovka.sh; 25.12: без этого app остался без обоих имён);
 #              1) токен papi-stend; 2) env-papi; 3) папка; 4) stend.env: TRIAL_WORKER_TOKENS += papi-stend, TRIAL_OWN_KEY, PARTNER_API=1 →
 #              `stend.sh obnovit app`; 5) юнит remlab-stend-papi + копии drop-in первого воркера, daemon-reload. После каждого шага — проверка.
 #              Повторный запуск безопасен: сделанное не переделывает, ключи не меняет. Воркер НЕ запускает.
@@ -32,6 +34,7 @@ STAVKA=$LOGDIR/stavka
 Z101=$K/home/pakar/remlab-logs/T-20261222-z101-stend
 PRIMENIT=$Z101/sudo-stend-primenit-g1.sh
 WKOD=$Z101/sudo-stend-worker-kod.sh
+USTG1=$Z101/sudo-g1-ustanovka.sh                 # лист Г1: proba — код 0 «/opt = выпуск», 3 «есть что ставить»
 STEND=$K/mnt/test-sreda/stend
 ENVF=$STEND/stend.env
 APPLIED=$STEND/state/applied.json
@@ -90,6 +93,10 @@ imena() { cut -d= -f1 "$1" | grep -v '^#' | grep -v '^$' || true; }
 zadanie_idet() { ps -u "$SVC_USER" -o args= 2>/dev/null | grep -E 'try_etazhi\.py|run_sb100|agent-fon' | grep -v grep | wc -l; }
 otpechatok() { printf 'papi-stend=%s' "$(sha256sum < "$PTOK" | cut -d' ' -f1)"; }   # как печатает worker-token-new.sh: sha256 токена без перевода строки
 stend_zapushchen() { as_stend "$STEND_SH" rabotaet >/dev/null 2>&1; }
+opt_g1() { OPT_RC=0; OPT_TXT=$(bash "$USTG1" proba 2>&1) || OPT_RC=$?; }   # лист Г1 сам печатает только имена файлов, секретов в нём нет
+# в env app (значения не печатаем) есть всё, что дал шаг 4: ключ владельца, API включён, токен papi-stend
+app_gotov() { printf '%s\n' "$1" | grep -q '^TRIAL_OWN_KEY=.' && printf '%s\n' "$1" | grep -q '^PARTNER_API=1$' \
+  && printf '%s\n' "$1" | grep -q '^TRIAL_WORKER_TOKENS=.*papi-stend='; }
 
 log "=== воркер партнёров стенда papi-stend, режим $MODE, пользователь $WHO (секреты не печатаются)"
 log "цель: $TSEL ($(as_who git -C "$REPO" log -1 --format='%cd %s' --date=format:'%d.%m %H:%M' "$TSEL" 2>/dev/null | cut -c1-90))"
@@ -101,6 +108,16 @@ proverit_osnovu() {
   if [ -z "$TEK" ]; then APP_OK=0; ploho "не прочитан $APPLIED — какой выпуск на стенде, неизвестно"
   elif predok "$TSEL" "$TEK"; then APP_OK=1; ok "1. app стенда: $TEK — не старее цели"
   else APP_OK=0; log "  1. app стенда: $TEK — СТАРЕЕ цели (нужна пересборка: $PRIMENIT vypolnit $TSEL)"; fi
+  if [ ! -f "$USTG1" ]; then OPT_OK=0; ploho "1б. нет $USTG1 — файлы Г1 в /opt (compose) проверить и поставить нечем"
+  else
+    opt_g1
+    case "$OPT_RC" in
+      0) OPT_OK=1; ok "1б. файлы Г1 в /opt (compose тоже) = применённому выпуску";;
+      3) OPT_OK=0; log "  1б. файлы Г1 в /opt не от применённого выпуска ($(printf '%s\n' "$OPT_TXT" | grep -o 'отличаются от выпуска.*' | cut -c1-220)) — vkl поставит: $USTG1 ustanovit";;
+      *) OPT_OK=0; if [ "$APP_OK" = 1 ]; then ploho "1б. лист Г1 proba rc=$OPT_RC: $(printf '%s\n' "$OPT_TXT" | grep 'ОТКАЗ' | tail -n 1 | cut -c1-220)"
+         else log "  1б. лист Г1 proba rc=$OPT_RC (app старее цели — проверю после пересборки)"; fi;;
+    esac
+  fi
   local f; for f in "$SYSD/$U1.service" "$WENV"; do [ -f "$f" ] && ok "2. есть $f" || ploho "2. нет $f — сперва первый воркер (stend-worker-povtor-sudo.md)"; done
   [ -d "$SYSD/$U1.service.d" ] && ok "2. drop-in первого воркера: $(ls "$SYSD/$U1.service.d" | grep -c '\.conf$') шт." || log "  2. у первого воркера нет drop-in — копировать нечего"
   [ -d "$STEND/zapisi" ] && ok "2. записи v17 на месте" || log "  2. нет $STEND/zapisi (нужны только в режиме повтора записи)"
@@ -131,6 +148,13 @@ shag0() {
     bash "$PRIMENIT" vypolnit "$TSEL" || log "  лист применения rc=$? (красный Г1 по env прода — не помеха; ниже проверяю сам выпуск)"
     TEK=$(primenen)
     predok "$TSEL" "$TEK" && ok "0а. app стенда теперь $TEK" || fail "0а. app стенда всё ещё $TEK — дальше не иду"
+    opt_g1; [ "$OPT_RC" = 0 ] && OPT_OK=1 || OPT_OK=0
+  fi
+  if [ "$OPT_OK" = 0 ]; then
+    log "== 0в. файлы Г1 в /opt не от применённого выпуска $TEK → $USTG1 ustanovit (compose, из которого app берёт имена шага 4)"
+    bash "$USTG1" ustanovit || log "  лист Г1 rc=$? (красный Г1 по другой проверке, например env прода, — не помеха; ниже сверяю сами файлы)"
+    opt_g1
+    [ "$OPT_RC" = 0 ] && { OPT_OK=1; ok "0в. файлы Г1 в /opt = выпуску $TEK"; } || fail "0в. файлы Г1 в /opt всё ещё не от выпуска (proba rc=$OPT_RC) — дальше не иду, app не трогаю"
   fi
   if [ "$KOD_OK" = 0 ]; then
     [ -f "$WKOD" ] || fail "0. нет $WKOD"
@@ -218,16 +242,21 @@ shag4() {
   [ "$(grep '^TRIAL_OWN_KEY=' "$ENVF" | tail -n 1 | cut -d= -f2- | tr -d '\n' | wc -c)" -ge 32 ] && ok "4. TRIAL_OWN_KEY ≥ 32 знаков" || ploho "4. TRIAL_OWN_KEY короче 32 знаков"
   [ "$(stat -c '%a' "$ENVF")" = 600 ] && ok "4. stend.env 600" || ploho "4. stend.env права $(stat -c '%a' "$ENVF")"
   krasno_stop "шаг 4 (stend.env; app не перезапускаю)"
-  if [ "$izm" = 1 ]; then
-    if stend_zapushchen; then
+  if stend_zapushchen; then
+    # app пересоздаю, если stend.env менял ИЛИ app ещё без имён шага 4 (25.12: первый vkl пересоздал app со старым compose —
+    # повтор с готовым stend.env без этой проверки app бы не тронул)
+    local vals nado="$izm"; vals=$(as_stend "$STEND_SH" env-app 2>/dev/null || true)
+    if [ "$nado" = 0 ] && ! app_gotov "$vals"; then nado=1; log "  stend.env уже готов, но в app нет TRIAL_OWN_KEY, PARTNER_API=1 или papi-stend — пересоздаю app"; fi
+    if [ "$nado" = 1 ]; then
       local rc=0; as_stend "$STEND_SH" obnovit app || rc=$?
       [ "$rc" = 0 ] && ok "4. stend.sh obnovit app" || ploho "4. stend.sh obnovit app rc=$rc"
-      local vals; vals=$(as_stend "$STEND_SH" env-app 2>/dev/null || true)
-      for n in TRIAL_OWN_KEY TRIAL_WORKER_TOKENS; do printf '%s\n' "$vals" | grep -q "^$n=." && ok "4. в app есть $n" || ploho "4. в app нет $n (compose в /opt старее цели? $PRIMENIT ставит его)"; done
-      printf '%s\n' "$vals" | grep -q '^PARTNER_API=1$' && ok "4. в app PARTNER_API=1" || ploho "4. в app нет PARTNER_API=1"
-      unset vals
-    else log "  стенд остановлен — app подхватит stend.env при запуске"; fi
-  fi
+      vals=$(as_stend "$STEND_SH" env-app 2>/dev/null || true)
+    fi
+    printf '%s\n' "$vals" | grep -q '^TRIAL_OWN_KEY=.' && ok "4. в app есть TRIAL_OWN_KEY" || ploho "4. в app нет TRIAL_OWN_KEY (compose в /opt без этого имени? ставит $USTG1 ustanovit)"
+    printf '%s\n' "$vals" | grep -q '^TRIAL_WORKER_TOKENS=.*papi-stend=' && ok "4. в app TRIAL_WORKER_TOKENS с papi-stend" || ploho "4. в app TRIAL_WORKER_TOKENS без papi-stend"
+    printf '%s\n' "$vals" | grep -q '^PARTNER_API=1$' && ok "4. в app PARTNER_API=1" || ploho "4. в app нет PARTNER_API=1 (compose в /opt без этого имени? ставит $USTG1 ustanovit)"
+    unset vals
+  else log "  стенд остановлен — app подхватит stend.env при запуске"; fi
 }
 
 # ---------- шаг 5: юнит и drop-in ----------
@@ -256,7 +285,7 @@ shag5() {
 case "$MODE" in
 proverka)
   proverit_osnovu; sostoyanie
-  log "что сделает vkl: $([ "$APP_OK" = 0 ] && echo "пересборка app; ")$([ "$KOD_OK" = 0 ] && echo "код воркеров; ")шаги 1–5 (сделанное не переделывает, ключи не меняет)"
+  log "что сделает vkl: $([ "$APP_OK" = 0 ] && echo "пересборка app; ")$([ "$OPT_OK" = 0 ] && echo "файлы Г1 в /opt; ")$([ "$KOD_OK" = 0 ] && echo "код воркеров; ")шаги 1–5 (сделанное не переделывает, ключи не меняет)"
   log "=== proverka: ничего не менял"
   ;;
 vkl)
