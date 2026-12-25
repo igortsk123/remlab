@@ -15,7 +15,7 @@ type Raw = {
 const FILTER_SQL: Record<LedgerFilter, SQL | null> = {
   all: null,
   buy: sql`(l.kind in ('test', 'paid', 'comp') or (l.kind = 'adjust' and l.qty > 0))`,
-  use: sql`(l.kind in ('reserve', 'extend') or (l.kind = 'adjust' and l.qty < 0))`,
+  use: sql`(l.kind in ('reserve', 'extend', 'expire') or (l.kind = 'adjust' and l.qty < 0))`,
   refund: sql`l.kind = 'refund'`,
 };
 
@@ -42,6 +42,8 @@ export function describe(x: Raw): Pick<LedgerRow, "title" | "label" | "sub" | "w
     case "adjust": return { title: "Корректировка", label: "Корректировка", sub: x.note ?? "", who: "Владелец", basis: x.note ?? "" };
     case "reserve": return { title: `Планировка ${plan}`, label: "Списание", sub: "", who: fromCabinet(x.partner_ref) ? "Кабинет" : "API", basis: plan };
     case "refund": return { title: `Планировка ${short} · не план — возврат`, label: "Возврат", sub: "", who: "система", basis: `${plan} · возврат` };
+    // Сгорание пакета (Z134, п. 2.5.1): строку пишет код `partner-api/srok.ts`, в `note` уже «Сгорело N (пакет от ДД.ММ.ГГГГ)»; задания у строки нет, остаток «после» сходится (минус входит в сумму).
+    case "expire": return { title: x.note || `Сгорело ${Math.abs(x.qty)}`, label: "Сгорание", sub: "срок пакета истёк", who: "система", basis: "срок пакета истёк" };
     case "extend": return { title: `Продление тура ${plan}`, label: "Продление", sub: "на 365 дней", who: "Партнёр", basis: plan };
   }
 }

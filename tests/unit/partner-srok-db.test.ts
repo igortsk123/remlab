@@ -19,6 +19,8 @@ type Lib = {
   mail: typeof import("@/lib/partner-api/srok-mail");
   settle: typeof import("@/lib/partner-api/settle");
   lk: typeof import("@/lib/lk/limit");
+  ledger: typeof import("@/lib/lk/ledger");
+  view: typeof import("@/lib/lk/ledger-view");
   db: typeof import("@/lib/db");
 };
 let L: Lib;
@@ -66,6 +68,8 @@ describe.skipIf(!URL)("срок пакета 12 месяцев (real postgres)",
       mail: await import("@/lib/partner-api/srok-mail"),
       settle: await import("@/lib/partner-api/settle"),
       lk: await import("@/lib/lk/limit"),
+      ledger: await import("@/lib/lk/ledger"),
+      view: await import("@/lib/lk/ledger-view"),
       db: await import("@/lib/db"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
@@ -236,6 +240,27 @@ describe.skipIf(!URL)("срок пакета 12 месяцев (real postgres)",
     const v = await L.limit.limitView(p);
     expect(v!.remaining).toBe(27);
     expect(v!.nextExpiry).toEqual({ at: expect.stringMatching(/Z$/), qty: 7 });
+  });
+
+  it("«История»: строка «Сгорело N (пакет от …)» с подписью, остаток после неё сходится с «Лимитом», фильтр «Списания» её берёт, «Покупки» — нет", async () => {
+    const p = await partner("s-istoriya");
+    const old = await pack(p, 10, -1);       // сгорел целиком к моменту чтения
+    await pack(p, 5, 100);
+    await reserve(p);                        // списание из живого пакета (сгорание пишется само)
+    const q = (filter: "all" | "buy" | "use") => L.ledger.ledgerOf(p, { ...L.view.DEFAULT_LEDGER_QUERY, filter });
+    const all = await q("all");
+    const burn = all.rows.find((r) => r.kind === "expire");
+    expect(burn).toMatchObject({ qty: -10, label: "Сгорание", who: "система", sub: "срок пакета истёк" });
+    expect(burn!.title).toMatch(/^Сгорело 10 \(пакет от \d{2}\.\d{2}\.\d{4}\)$/);
+    expect(all.balance).toBe(4);
+    expect(all.rows[0]!.balance).toBe(4);   // последняя строка — остаток как на «Лимите»
+    expect(burn!.balance).toBe(5);          // 10 + 5 − 10 (после сгорания, до списания)
+    expect((await q("use")).rows.map((r) => r.kind).sort()).toEqual(["expire", "reserve"]);
+    expect((await q("buy")).rows.map((r) => r.kind)).toEqual(["paid", "paid"]);
+    expect(L.view.inFilter({ kind: "expire", qty: -10 }, "use")).toBe(true);
+    expect(L.view.inFilter({ kind: "expire", qty: -10 }, "buy")).toBe(false);
+    expect((await L.lk.lkLimit(p))!.remaining).toBe(4);
+    expect(old).toBeGreaterThan(0);
   });
 
   it("повторный деплой: db/init применяется заново, когда в журнале уже есть строки «сгорело» — не падает, данные те же", async () => {

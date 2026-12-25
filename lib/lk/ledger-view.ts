@@ -1,7 +1,7 @@
 // Журнал начислений для экранов «История» (партнёр) и «Начисления» (админ): чистое — типы, подписи, фильтры, CSV. Запрос — `lib/lk/ledger.ts`.
 // Журнал только дописывается (`partner_limit_ledger`); исправление — новой строкой «Корректировка» с причиной. Остаток после строки — сумма всех строк до неё.
 
-export type LedgerKind = "test" | "paid" | "comp" | "adjust" | "reserve" | "refund" | "extend";
+export type LedgerKind = "test" | "paid" | "comp" | "adjust" | "reserve" | "refund" | "extend" | "expire";
 export type LedgerFilter = "all" | "buy" | "use" | "refund";
 
 export const LEDGER_FILTER_LABEL: Record<LedgerFilter, string> = { all: "Все", buy: "Покупки", use: "Списания", refund: "Возвраты" };
@@ -20,7 +20,7 @@ export type LedgerRow = {
   kind: LedgerKind;
   /** Главная строка: что произошло. */
   title: string;
-  /** Короткое название вида для «Начислений» админа: Оплата, Списание, Возврат, Выдан пакет, Корректировка, Продление, Компенсация. */
+  /** Короткое название вида для «Начислений» админа: Оплата, Списание, Возврат, Выдан пакет, Корректировка, Продление, Компенсация, Сгорание. */
   label: string;
   /** Серая строка под ней (платёжка, причина, «не план»); пусто — нет. */
   sub: string;
@@ -68,12 +68,12 @@ export function ledgerParams(q: LedgerQuery): URLSearchParams {
   return p;
 }
 
-/** Строка попадает в фильтр: покупки — всё, что добавило планировки (в том числе плюсовая корректировка); списания — резерв, продление, минусовая корректировка. */
+/** Строка попадает в фильтр: покупки — всё, что добавило планировки (в том числе плюсовая корректировка); списания — резерв, продление, минусовая корректировка и сгорание пакета (Z134, договор п. 2.5.1). */
 export function inFilter(r: { kind: LedgerKind; qty: number }, f: LedgerFilter): boolean {
   if (f === "all") return true;
   if (f === "refund") return r.kind === "refund";
   if (f === "buy") return r.kind === "test" || r.kind === "paid" || r.kind === "comp" || (r.kind === "adjust" && r.qty > 0);
-  return r.kind === "reserve" || r.kind === "extend" || (r.kind === "adjust" && r.qty < 0);
+  return r.kind === "reserve" || r.kind === "extend" || r.kind === "expire" || (r.kind === "adjust" && r.qty < 0);
 }
 
 const MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
