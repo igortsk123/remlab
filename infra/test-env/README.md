@@ -19,6 +19,7 @@ Docker самого pakardev (`/var/lib/docker`) и общих портов.
 | `g1_proverki.py` + `g1-isklyucheniya.json`, `playwright.stend.config.ts`, `e2e/stend/` | автопроверки Г1 до подписи: env прод↔тест, схема ↔ db/init, браузер (тесты — `tools/ops/tests/test_g1_proverki.py`) |
 | `try_zelenyj.py` | проверка /try на стенде → запись «тест /try зелёный» (Z101, v3.5 п. 2.3/2.6; тесты — `tools/ops/tests/test_try_zelenyj.py`) |
 | `remlab-test-stop.{service,timer}` | остановка стенда в 01:05 Лондон — перед ночными работами 01:10–05:10 (А8) |
+| `remlab-test-start.{service,timer}` | подъём стенда в 05:15 Лондон — сразу после окна 01:10–05:10 (`stend.sh zapusk`; в окне он отказывает сам); без него остановленный в 01:05 стенд не поднимает никто (25.12) |
 | `egress-check.sh` | репетиция закрытого контура: из каждого контейнера наружу не выйти (А4 б, А10) |
 | `tools/ops/tests/test_test_env.py` | проверки А10 тестами (60 штук; настоящий Caddy, compose, юниты, обновление) |
 
@@ -81,7 +82,7 @@ digest (базу назад не откатываем), итог — строк�
 1. Диск `/dev/sdc`: раздел, `mkfs.ext4 -L test-sreda`, `chattr +i /mnt/test-sreda` на пустом каталоге до монтирования, fstab `UUID=… /mnt/test-sreda ext4 defaults,nofail,noatime 0 2`.
 2. Пользователь `remlab-test` (home `/mnt/test-sreda/home`), `loginctl enable-linger remlab-test`, `apt install uidmap slirp4netns`, subuid/subgid.
 3. Каталоги на диске: `home run tmp cache docker stend` (владелец `remlab-test`, `run` — 700). Скопировать `infra/test-env/` в `/opt/remlab-test/infra/test-env/`, `tools/apply-db-init.sh` в `/opt/remlab-test/tools/` и `playwright.stend.config.ts` в `/opt/remlab-test/` (root, не писать другим; Я3).
-4. Юниты из этой папки — в `/etc/systemd/system/`, `remlab-test-slice.conf` — в `/etc/systemd/system/user-1001.slice.d/10-remlab-test.conf` (uid `remlab-test` = 1001; другой uid — поправить и его, и шину в юните), `systemctl enable --now remlab-test-docker.service`, потом `remlab-test-update.timer`, `remlab-test-stop.timer` и `remlab-test-cert.timer`.
+4. Юниты из этой папки — в `/etc/systemd/system/`, `remlab-test-slice.conf` — в `/etc/systemd/system/user-1001.slice.d/10-remlab-test.conf` (uid `remlab-test` = 1001; другой uid — поправить и его, и шину в юните), `systemctl enable --now remlab-test-docker.service`, потом `remlab-test-update.timer`, `remlab-test-stop.timer`, `remlab-test-start.timer` (парный к stop: без него стенд после 01:05 лежит до ручного запуска) и `remlab-test-cert.timer`.
    Сторож срока всех сертификатов (прод, новый прод, тест) — `tools/ops/srok_sertifikatov.py`, пользовательский таймер директора `infra/server/direktor/remlab-srok-sertifikatov.timer` (< 14 дн. → строка директору).
 5. Под `remlab-test`: `dockerd-rootless-setuptool.sh install` не нужен (демон ведёт системный юнит); `gen-cert.sh /mnt/test-sreda/stend/certs` (создаёт УЦ; `certs/ca.pem` — владельцу поставить в доверенные один раз); `stend.env` (600) — `REMLAB_IMAGE`, `APP_VERSION`, `POSTGRES_PASSWORD`, `TEST_ACCESS_TOKEN`, `TEST_ACCESS_EXPIRES`, `TRIAL_WORKER_TOKENS=dev-stend=<sha256 токена воркера>`; `test_env_update.py --novaya-ssylka` выпускает ссылку.
 6. ufw: порт 8443 только с компьютера владельца (LAN 192.168.0.10; адрес стенда — 192.168.0.44, владелец TG 4690). Воркер /try стенда — служба на pakardev с `IPAddressDeny=any` (v3.5 п. 2.3).

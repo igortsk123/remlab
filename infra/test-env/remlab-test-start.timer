@@ -1,0 +1,11 @@
+# Z101 · план А8 (дополнение 25.12): каждый день в 05:15 по Лондону — поднять стенд (ночные работы 01:10–05:10 кончились; stend.sh zapusk в окне отказывает сам).
+# Persistent=true: машина была выключена в 05:15 — стенд поднимется при включении (внутри окна zapusk откажет, юнит станет failed и это будет видно).
+[Unit]
+Description=remlab-test: подъём стенда в 05:15 (Лондон)
+
+[Timer]
+OnCalendar=*-*-* 05:15:00 Europe/London
+Persistent=true
+
+[Install]
+WantedBy=timers.target

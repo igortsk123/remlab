@@ -1,0 +1,17 @@
+# Z101 · план А8 (дополнение 25.12): после ночной остановки (remlab-test-stop.timer 01:05) стенд поднимает remlab-test-start.timer в 05:15 — сразу после окна ночных работ 01:10–05:10 по Лондону.
+# Раньше его не поднимал никто: update «остановленный стенд не поднимает», а stend.sh zapusk сам отказывает в окне. Окружение — как у remlab-test-stop.service.
+[Unit]
+Description=remlab-test: поднять стенд после ночных работ
+RequiresMountsFor=/mnt/test-sreda
+After=remlab-test-docker.service
+ConditionPathIsMountPoint=/mnt/test-sreda
+
+[Service]
+Type=oneshot
+User=remlab-test
+Group=remlab-test
+Environment=HOME=/mnt/test-sreda/home
+Environment=TMPDIR=/mnt/test-sreda/tmp
+Environment=TEST_ENV_DIR=/mnt/test-sreda/stend
+ExecStart=/opt/remlab-test/infra/test-env/stend.sh zapusk
+TimeoutStartSec=900

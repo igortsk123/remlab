@@ -152,6 +152,31 @@ def test_update_and_stop_units():
         assert r.returncode == 0, r.stderr
 
 
+def test_start_unit_and_timer_after_night_window():
+    """25.12: после ночной остановки (stop 01:05) стенд поднимает remlab-test-start.timer — сразу после окна 01:10–05:10 по Лондону.
+    Раньше его не поднимал никто: update остановленный стенд не поднимает, а stend.sh zapusk в окне отказывает сам."""
+    tm = unit("remlab-test-start.timer")
+    m = re.fullmatch(r"\*-\*-\* (\d\d):(\d\d):00 Europe/London", tm["OnCalendar"][0])
+    assert m, tm["OnCalendar"]
+    h, mi = int(m[1]), int(m[2])
+    assert not U.v_okne(lon(h, mi)), "подъём внутри окна ночных работ — zapusk откажет"
+    assert (5, 10) <= (h, mi) <= (7, 0), "подъём — сразу после окна, не позже утра владельца"
+    st = unit("remlab-test-stop.timer")["OnCalendar"][0]
+    assert (h, mi) > (int(st.split()[1].split(":")[0]), int(st.split()[1].split(":")[1])), "подъём позже остановки"
+    assert tm["WantedBy"] == ["timers.target"]
+    sv, sp = unit("remlab-test-start.service"), unit("remlab-test-stop.service")
+    for k in ("Type", "User", "Group", "RequiresMountsFor", "ConditionPathIsMountPoint"):
+        assert sv[k] == sp[k], k
+    assert set(sp["Environment"]) <= set(sv["Environment"]), "окружение — как у remlab-test-stop.service"
+    assert sv["ExecStart"] == [sp["ExecStart"][0].replace("stend.sh stop", "stend.sh zapusk")] and sv["ExecStart"][0].endswith("stend.sh zapusk")
+    assert "remlab-test-docker.service" in sv["After"][0], "демон стенда должен быть поднят"
+    if shutil.which("systemd-analyze"):
+        r = run(["systemd-analyze", "calendar", "--iterations=1", tm["OnCalendar"][0]])
+        assert r.returncode == 0, r.stderr
+    readme = (TE / "README.md").read_text(encoding="utf-8")
+    assert "remlab-test-start.{service,timer}" in readme and "remlab-test-start.timer" in readme.split("## Подготовка", 1)[1], "док установки не знает про подъём"
+
+
 # ── stend.sh: отказы ──────────────────────────────────────────────────────────────────────────────────────────────────────
 def stend(tmp_path, cmd, env_extra=None, line="/dev/sdc1 ext4 rw,noatime test-sreda", sock=True, image=f"ghcr.io/o/remlab-app@{DIG}"):
     sreda = tmp_path / "sreda"
