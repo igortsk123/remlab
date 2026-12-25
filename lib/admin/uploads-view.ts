@@ -70,14 +70,7 @@ export const isFiltered = (q: UploadsQuery): boolean => toParams(q, false).size 
 /** Номер загрузки на экране — первые 6 знаков публичного ключа (кадр 5); полный нужен только в карточке. */
 export const shortId = (id: string): string => id.slice(0, 6);
 
-const MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-
-/** «23 дек, 14:20» — по Лондону (как весь проект). */
-export function fmtDateTime(iso: string): string {
-  const p = Object.fromEntries(parts.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
-  return `${Number(p.day)} ${MONTHS[Number(p.month) - 1]}, ${p.hour}:${p.minute}`;
-}
+export { fmtDateTime } from "@/lib/admin/dates";
 
 /** Из User-Agent — «Chrome 131 · Windows». Не узнали — «Другой браузер»; пусто — null (прочерк). */
 export function browserLabel(ua: string | null | undefined): string | null {

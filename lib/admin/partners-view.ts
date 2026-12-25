@@ -1,5 +1,6 @@
 // Строка таблицы «Партнёры» (макет, кадр 8): статус, «хватит на», письмо при 15 % — чистые функции, без базы (тест `tests/unit/lk-admin-partners.test.ts`).
 
+import { fmtDay } from "@/lib/admin/dates";
 import PAKETY from "@/lib/partner-api/pakety.json";
 
 // Порог — тот же файл, что у письма (`limit.ts`: LOW_SHARE); сам `limit.ts` сюда нельзя — он тянет базу, а этот файл уходит в браузер.
@@ -26,12 +27,10 @@ export function leftLabel(remaining: number, used14: number): string {
   return months > 24 ? "больше 2 лет" : `≈ ${months} мес.`;
 }
 
-const dm = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", timeZone: "Europe/London" });
-
 /** «Письмо»: выключено / отправлено «21 дек» (после последнего пополнения) / включено. Даты — как везде в кабинете: число и месяц словом. */
 export function mailLabel(lowMail: boolean, sentAt: string | null): string {
   if (!lowMail) return "Выключено";
-  return sentAt ? `Отправлено ${dm.format(new Date(sentAt)).replace(".", "")}` : "Включено";
+  return sentAt ? `Отправлено ${fmtDay(sentAt)}` : "Включено";
 }
 
 /** Число с неразрывными пробелами по тысячам: 1 000. */

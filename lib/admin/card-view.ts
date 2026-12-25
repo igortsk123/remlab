@@ -89,9 +89,4 @@ export function journalParams(q: JournalQuery): URLSearchParams {
 /** «осталось 365 дн.» / «срок вышел». */
 export const daysLeftLabel = (d: number | null): string | null => (d === null ? null : d > 0 ? `осталось ${d} дн.` : "срок вышел");
 
-/** Дата без времени: «23 дек 2027» (Лондон). */
-export function fmtDate(iso: string): string {
-  const parts = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/London", day: "numeric", month: "short", year: "numeric" }).formatToParts(new Date(iso));
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${Number(get("day"))} ${get("month").replace(".", "")} ${get("year")}`;
-}
+export { fmtDate } from "@/lib/admin/dates";
