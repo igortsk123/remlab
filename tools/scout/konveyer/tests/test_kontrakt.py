@@ -209,7 +209,9 @@ def test_razmernyj_brak_ostaetsya_brakom():
         por = cfg.get('poryadok') or []
         if 'gen' not in por or 'forma' not in por:
             continue
-        for prichina in (nastoyashchaya, 'ne_po_razmeram: клин', 'kod=ne_po_razmeram глубина'):
+        # код со словом «брак» после него: без признака кода слово переписалось бы в «замечание» (мутант «убрать признак ne_po_razmeram»)
+        for prichina in (nastoyashchaya, 'ne_po_razmeram: клин', 'kod=ne_po_razmeram глубина',
+                         'ne_po_razmeram: брак, глубина 30 см', 'kod=ne_po_razmeram: брак по размерам'):
             rez = K.Rezultat('ne_proshla', prichina=prichina, chisla={'polosa': 'brak'})
             K.v_pometku('forma', rez, cfg)
             assert rez.prichina == prichina and 'замечание' not in rez.prichina, (f, rez.prichina)
