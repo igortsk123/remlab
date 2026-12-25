@@ -48,7 +48,7 @@ def fetch(path: str, _run=subprocess.run, _open=urllib.request.urlopen):
         if '/commits/' in path:
             with open(os.path.join(fx, 'head.json'), encoding='utf-8') as f:
                 return json.load(f)
-        m = re.search(r'/actions/runs/(\d+)/jobs', path)
+        m = re.search(r'/actions/runs/(\d+)/(?:attempts/\d+/)?jobs', path)
         with open(os.path.join(fx, f'jobs-{m.group(1)}.json' if m else 'runs.json'), encoding='utf-8') as f:
             return json.load(f)
     return _set(path, _run, _open)
@@ -87,9 +87,9 @@ def _jobs_zaversheny(o) -> bool:
 
 def _set(path: str, run, opn):
     """25.12: 06:20 «HTTP Error 403: rate limit exceeded» — без токена 60 запросов в час на адрес, а сторож каждые 5 мин тянул /jobs до 8 отменённых прогонов.
-    Теперь: (1) /jobs ЗАВЕРШЁННОГО прогона не меняется — читаем из файла-кэша; (2) в сеть — сперва через `gh api` (ключ gh на чтение, 5000 в час; ключ сам сторож не видит
+    Теперь: (1) /runs/{id}/attempts/{n}/jobs ЗАВЕРШЁННОЙ попытки не меняется — читаем из файла-кэша (Re-run — новый номер попытки, новый ключ); (2) в сеть — сперва через `gh api` (ключ gh на чтение, 5000 в час; ключ сам сторож не видит
     и не печатает), нет gh/ключа/ответа — как прежде, анонимно. CI_STATUS_GH=0 выключает gh."""
-    jobs = re.search(r'/actions/runs/\d+/jobs', path) is not None
+    jobs = re.search(r'/actions/runs/\d+/attempts/\d+/jobs$', path) is not None      # без номера попытки /jobs отдаёт ПОСЛЕДНЮЮ — при Re-run меняется, не кэшируем
     kp = _kesh_put()
     if jobs:
         got = _kesh_chitat(kp).get(path)
@@ -113,6 +113,19 @@ def _set(path: str, run, opn):
         d[path] = body
         _kesh_pisat(kp, d)
     return body
+
+
+def jobs_path(repo: str, run: dict) -> str:
+    """Путь /jobs прогона. Номер попытки (`run_attempt` из списка прогонов) — в пути: Re-run того же прогона — другая попытка, другой ответ (и другой ключ кэша)."""
+    base = f'/repos/{repo}/actions/runs/{run["id"]}'
+    a = run.get('run_attempt')
+    return f'{base}/attempts/{a}/jobs' if isinstance(a, int) and not isinstance(a, bool) and a > 0 else f'{base}/jobs'
+
+
+def jobs_reader(repo: str, runs: list):
+    """jobs_of для verdict: id прогона → ответ /jobs ЕГО текущей попытки (по списку прогонов)."""
+    po_id = {r.get('id'): r for r in runs or []}
+    return lambda i: fetch(jobs_path(repo, po_id.get(i) or {'id': i}))
 
 
 def _ts(s: str) -> datetime:
@@ -216,11 +229,11 @@ def status(repo: str, branch: str, workflow: str, now: datetime, wfile: str = 'c
         runs = fetch(f'/repos/{repo}/actions/workflows/{wfile}/runs?branch={branch}&status=completed&per_page=100').get('workflow_runs') or []
     except Exception as e:  # сеть, лимит API, плохой JSON — честное «неизвестно», не зелёный
         return f'CI на {branch}: неизвестно — API GitHub не ответил ({type(e).__name__}: {str(e)[:80]})', 2
-    v = verdict(runs, workflow, jobs_of=lambda i: fetch(f'/repos/{repo}/actions/runs/{i}/jobs'), head_sha=golova(repo, branch))
+    v = verdict(runs, workflow, jobs_of=jobs_reader(repo, runs), head_sha=golova(repo, branch))
     steps = []
     if v['state'] == 'red':
         try:
-            steps = failed_steps(fetch(f'/repos/{repo}/actions/runs/{v["last"]["id"]}/jobs'))
+            steps = failed_steps(fetch(jobs_path(repo, v['last'])))
         except Exception as e:
             steps = [f'не прочитан ({type(e).__name__})']
     return line(v, steps, now, branch), {'green': 0, 'red': 1}.get(v['state'], 2)
@@ -364,7 +377,7 @@ def _selftest() -> int:
     def anon(req, timeout=0):
         zvano.append(('anon', req.full_url, req.get_header('Authorization')))
         return Seti(json.dumps({'jobs': [{'name': 'gate', 'status': 'in_progress', 'steps': []}]}))
-    p1, p2 = '/repos/o/r/actions/runs/7/jobs', '/repos/o/r/actions/workflows/ci.yml/runs?branch=main'
+    p1, p2 = '/repos/o/r/actions/runs/7/attempts/1/jobs', '/repos/o/r/actions/workflows/ci.yml/runs?branch=main'
     fetch(p1, gh_ok, anon)
     fetch(p1, gh_ok, anon)
     check(zvano == [('gh', p1)], '/jobs завершённого прогона: второй раз из кэша, в сеть не ходим', zvano)
@@ -389,6 +402,76 @@ def _selftest() -> int:
     kesh = {f'/repos/o/r/actions/runs/{i}/jobs': {'jobs': [{'status': 'completed'}]} for i in range(70)}
     _kesh_pisat(os.path.join(kd, 'm.json'), kesh)
     check(len(_kesh_chitat(os.path.join(kd, 'm.json'))) == KESH_MAX, 'кэш держит последние KESH_MAX ответов')
+    # a1 по 04887da57: Re-run того же прогона — другая попытка, ответ job'ов другой; без номера попытки не кэшируем вовсе
+    os.environ['CI_STATUS_CACHE'] = os.path.join(kd, 'sub', 'jobs.json')
+    del zvano[:]
+    fetch(p1, gh_ok, anon)
+    fetch('/repos/o/r/actions/runs/7/attempts/2/jobs', gh_ok, anon)
+    check(zvano == [('gh', '/repos/o/r/actions/runs/7/attempts/2/jobs')], 'повторный прогон того же номера (попытка 2) — не из кэша попытки 1', zvano)
+    del zvano[:]
+    fetch('/repos/o/r/actions/runs/7/jobs', gh_ok, anon)
+    fetch('/repos/o/r/actions/runs/7/jobs', gh_ok, anon)
+    check(len(zvano) == 2, '/jobs без номера попытки (последняя) не кэшируется — при Re-run меняется', zvano)
+    check(jobs_path('o/r', {'id': 7, 'run_attempt': 2}) == '/repos/o/r/actions/runs/7/attempts/2/jobs' and jobs_path('o/r', {'id': 7}) == '/repos/o/r/actions/runs/7/jobs'
+          and jobs_path('o/r', {'id': 7, 'run_attempt': True}) == '/repos/o/r/actions/runs/7/jobs', 'путь job’ов берёт попытку из прогона', jobs_path('o/r', {'id': 7, 'run_attempt': 2}))
+    os.environ['CI_STATUS_FIXTURE'] = kd
+    open(os.path.join(kd, 'jobs-7.json'), 'w').write(json.dumps({'jobs': [{'name': 'gate', 'status': 'completed', 'conclusion': 'success', 'steps': []}]}))
+    check(jobs_reader('o/r', [{'id': 7, 'run_attempt': 3}])(7)['jobs'][0]['conclusion'] == 'success', 'jobs_reader читает job’ы по номеру прогона (фикстура с попыткой в пути)')
+    os.environ.pop('CI_STATUS_FIXTURE')
+    # код возврата gh: при ошибке HTTP gh пишет JSON ошибки в stdout и выходит с 1 — это не ответ
+    del zvano[:]
+
+    def gh_oshibka(cmd, **kw):
+        zvano.append(('gh', cmd[-1]))
+        return Otv(1, json.dumps({'message': 'API rate limit exceeded', 'workflow_runs': []}))
+    got = fetch(p2, gh_oshibka, anon)
+    check([z[0] for z in zvano] == ['gh', 'anon'] and 'workflow_runs' not in got, 'gh вышел с 1 и написал JSON ошибки в stdout — не ответ, идём анонимно', (zvano, got))
+    # кэш не кэширует «смешанный» и пустой ответ
+    for tel in ({'jobs': [{'status': 'completed'}, {'status': 'in_progress'}]}, {'jobs': []}):
+        del zvano[:]
+        pm = '/repos/o/r/actions/runs/55/attempts/1/jobs'
+        fetch(pm, lambda cmd, **kw: Otv(0, json.dumps(tel)), anon)
+        fetch(pm, lambda cmd, **kw: Otv(0, json.dumps(tel)), anon)
+        check(_kesh_chitat(_kesh_put()).get(pm) is None, 'смешанный или пустой ответ job’ов в кэш не попадает', tel)
+    # вытеснение: остаются НОВЫЕ ответы, а не старые
+    kdm = os.path.join(kd, 'v.json')
+    d70 = {f'/repos/o/r/actions/runs/{i}/attempts/1/jobs': {'jobs': [{'status': 'completed'}]} for i in range(70)}
+    _kesh_pisat(kdm, d70)
+    ostalis = set(_kesh_chitat(kdm))
+    check(ostalis == {f'/repos/o/r/actions/runs/{i}/attempts/1/jobs' for i in range(70 - KESH_MAX, 70)}, 'кэш вытесняет старые, оставляет последние записанные', sorted(ostalis)[:2])
+    zap = []
+    glob_fetch = fetch
+    try:
+        globals()['fetch'] = lambda path: zap.append(path) or {'jobs': []}
+        jobs_reader('o/r', [{'id': 7, 'run_attempt': 3}, {'id': 8}])(7)
+        jobs_reader('o/r', [{'id': 7, 'run_attempt': 3}, {'id': 8}])(8)
+        jobs_reader('o/r', [])(9)
+    finally:
+        globals()['fetch'] = glob_fetch
+    check(zap == ['/repos/o/r/actions/runs/7/attempts/3/jobs', '/repos/o/r/actions/runs/8/jobs', '/repos/o/r/actions/runs/9/jobs'], 'jobs_reader: попытка — из списка прогонов', zap)
+    # status() (ci-status.sh, ночной дайджест): job'ы по номеру попытки прогона
+    zap2 = []
+    glob2 = fetch
+
+    def fe(path, *a, **k):
+        zap2.append(path)
+        if '/commits/' in path:
+            return {'sha': 'c' * 40}
+        if '/jobs' in path:
+            return {'jobs': [{'name': 'gate', 'conclusion': 'failure', 'steps': [{'name': 'Run tests', 'conclusion': 'failure'}]}]}
+        return {'workflow_runs': [{**_run(60, 'cccc', 'failure', '2026-11-18T10:00:00Z'), 'head_sha': 'c' * 40, 'run_attempt': 2}]}
+    try:
+        globals()['fetch'] = fe
+        status('o/r', 'main', 'CI gate', datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc))
+    finally:
+        globals()['fetch'] = glob2
+    dz2 = [z for z in zap2 if '/jobs' in z]
+    check(dz2 and all(z == '/repos/o/r/actions/runs/60/attempts/2/jobs' for z in dz2), 'status(): «упавший шаг» читается по номеру попытки прогона', zap2)
+    # пропущенный (skipped) шаг — не отмена: настоящий failure после него остаётся красным
+    pr = {'jobs': [{'name': 'e2e (5)', 'status': 'completed', 'conclusion': 'cancelled', 'steps': [
+        {'name': 'a', 'conclusion': 'success'}, {'name': 'b', 'conclusion': 'skipped'}, {'name': 'Run pnpm e2e', 'conclusion': 'failure'}, {'name': 'Stop containers', 'conclusion': 'cancelled'}]}]}
+    check(failed_steps(pr) == ['e2e (5): Run pnpm e2e'], 'skipped до упавшего шага не прячет настоящий failure в отменённом job', failed_steps(pr))
+    os.environ.pop('CI_STATUS_CACHE', None)
     check(repo_of_remote('git@github.com:igortsk123/remlab.git') == 'igortsk123/remlab'
           and repo_of_remote('https://github.com/a-b/c.d') == 'a-b/c.d' and repo_of_remote('') == REPO_DEFAULT, 'репозиторий из origin')
     # весь путь скрипта: подмена API файлами, коды выхода и --digest

@@ -267,7 +267,7 @@ def tick(actor, plan_text: str, now: datetime, repo: str, st_path: str, tail_fn=
     except Exception as e:  # noqa: BLE001 — сеть, лимит, плохой JSON: не тревога
         print(f'ci_watch: API не ответил ({type(e).__name__}: {str(e)[:80]}) — молчу, состояние прежнее')
         return 2
-    v = CS.verdict(runs, jobs_of=lambda i: CS.fetch(f'/repos/{repo}/actions/runs/{i}/jobs'), head_sha=CS.golova(repo))   # Z117 п. А: отменённый за красный job — красный; 25.12: отменена голова main — не зелёный
+    v = CS.verdict(runs, jobs_of=CS.jobs_reader(repo, runs), head_sha=CS.golova(repo))   # Z117 п. А: отменённый за красный job — красный; 25.12: отменена голова main — не зелёный
     if v['state'] == 'unknown':
         print(f'ci_watch: нет завершённых прогонов — {v.get("why", "")}; молчу')
         return 2
@@ -301,7 +301,7 @@ def tick(actor, plan_text: str, now: datetime, repo: str, st_path: str, tail_fn=
             tail_block()
         steps = []
         try:
-            steps = CS.failed_steps(CS.fetch(f'/repos/{repo}/actions/runs/{v["last"]["id"]}/jobs'))
+            steps = CS.failed_steps(CS.fetch(CS.jobs_path(repo, v['last'])))
         except Exception as e:  # noqa: BLE001
             steps = [f'шаги не прочитаны ({type(e).__name__})']
         what = '; '.join(steps) if steps else ('прогон отменён' if v['last'].get('otmenen_golova') else 'шаг не известен')
@@ -619,6 +619,19 @@ def _selftest() -> int:
     a = Dry()
     tick(a, plan, at(10), 'o/r', sp8)
     check([k for k, _ in a.sent] == ['tg', 'tmux:common'] and 'e2e (5): Run pnpm e2e' in a.sent[0][1], 'шаг упал ДО отмены — настоящий красный, тревога', a.sent)
+    # a1 по 04887da57: Re-run того же прогона — job'ы читаются по номеру попытки (и для решения по отменённому, и для «какой шаг упал»)
+    zapros = []
+    nastoyashchij2 = nastoyashchij
+    put([{**_run(41, 'eeee', 'cancelled', '2026-11-18T15:30:00Z'), 'run_attempt': 2}, _run(40, 'zzzz', 'success', '2026-11-18T15:00:00Z')], nastoyashchij2)
+    sp9 = os.path.join(d, 'state9.json')
+    fetch0 = CS.fetch
+    CS.fetch = lambda path, *a, **k: zapros.append(path) or fetch0(path, *a, **k)
+    try:
+        tick(Dry(), plan, at(30), 'o/r', sp9)
+    finally:
+        CS.fetch = fetch0
+    dzh = [z for z in zapros if '/jobs' in z]
+    check(dzh and all('/runs/41/attempts/2/jobs' in z for z in dzh) and len(dzh) >= 2, 'job’ы прогона с Re-run читаются по номеру попытки и в решении, и в «упавшем шаге»', dzh)
     with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
         json.dump({}, f)
     print(f'ci_watch selftest: ошибок {len(bad)}')
