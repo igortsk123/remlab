@@ -249,35 +249,46 @@ CENY_POVTOR_S = 600      # нет цены нового размера — по�
 
 
 def ceny_zhivye(http, snimok_, kesh, now):
-    """Цены VM из публичных Retail Prices для размеров/регионов из снимка; кэш на сутки (kesh = {'ts','ceny','popytki'}). Нет цены — ключа нет.
-    Новый размер, которого нет в свежем кэше (первая A100 или D8as после тика без машин), дочитывается сразу, а не через сутки: иначе сторож гасил бы свою же
-    первую машину «нет цены» (живой журнал 25.12 03:09 и 03:51: D8as_v5 → 3 срабатывания → «снять роль контроллера»). Размер без цены повторяем раз в 10 минут."""
+    """Цены VM из публичных Retail Prices для размеров/регионов из снимка; кэш на сутки (kesh = {'ts','ceny','popytki','sboj'}). Нет цены — ключа нет.
+    Нужный ВИД цены (spot для spot-машины, обычная для остальных), которого нет в свежем кэше, дочитывается сразу, а не через сутки: иначе сторож гасил бы свою же
+    первую машину «нет цены» (живой журнал 25.12 03:09 и 03:51: D8as_v5 → 3 срабатывания → «снять роль контроллера»). Нет цены — повтор раз в 10 минут.
+    sboj — когда запрос цен ПРОВАЛИЛСЯ (сеть, не 200): первое время провала по ключу «размер|вид»; сторож не считает такую машину «без цены» в течение льготы
+    (Astra, круг 1: временный сбой сайта цен не должен сразу гасить машину). Пустой ответ без сбоя (размера в прайсе нет) — не сбой, льготы нет."""
     svezhij = bool(kesh and kesh.get('ts') and kesh.get('ceny') is not None and (now - datetime.fromisoformat(kesh['ts'])).total_seconds() < 86400)
     ceny = dict((kesh or {}).get('ceny') or {})
     popytki = dict((kesh or {}).get('popytki') or {})
-    nuzhno = sorted({(r.get('sku'), r.get('loc')) for r in snimok_.get('resursy', []) if r['tip'] == 'vm' and r.get('sku') and r.get('loc')})
+    sboj = dict((kesh or {}).get('sboj') or {})
+    nuzhno = sorted({(r['sku'], r['loc'], 'spot' if r.get('spot') else 'obych') for r in snimok_.get('resursy', [])
+                     if r['tip'] == 'vm' and r.get('sku') and r.get('loc')})
     if svezhij:
-        def net_tseny(sku, loc):
-            if any(k.startswith(sku + '|') for k in ceny):
+        def net_tseny(sku, loc, vid):
+            if f'{sku}|{vid}' in ceny:
                 return False
             t = popytki.get(f'{sku}|{loc}')
             return not t or (now - datetime.fromisoformat(t)).total_seconds() >= CENY_POVTOR_S
-        nuzhno = [(sku, loc) for sku, loc in nuzhno if net_tseny(sku, loc)]
+        nuzhno = [x for x in nuzhno if net_tseny(*x)]
         if not nuzhno:
             return kesh
-    for sku, loc in nuzhno:
+    for sku, loc in sorted({(x[0], x[1]) for x in nuzhno}):
         popytki[f'{sku}|{loc}'] = now.isoformat()
+        vidy = sorted({x[2] for x in nuzhno if x[:2] == (sku, loc)})
         flt = f"serviceName eq 'Virtual Machines' and armRegionName eq '{loc}' and armSkuName eq '{sku}' and priceType eq 'Consumption'"
         try:
             st, d = http('GET', PRICES + '?' + urllib.parse.urlencode({'$filter': flt}), {}, None)
         except Oshibka:
+            st, d = 0, None
+        if st != 200 or not isinstance(d, dict):
+            for v in vidy:
+                sboj.setdefault(f'{sku}|{v}', now.isoformat())
             continue
-        for it in (d.get('Items') or []) if st == 200 and isinstance(d, dict) else []:
+        for it in d.get('Items') or []:
             nm, pr = str(it.get('skuName', '')), str(it.get('productName', ''))
             if it.get('currencyCode') != 'USD' or 'Windows' in pr or 'Low Priority' in nm or not isinstance(it.get('retailPrice'), (int, float)):
                 continue
             ceny[f"{sku}|{'spot' if 'Spot' in nm else 'obych'}"] = it['retailPrice']
-    return dict(ts=kesh['ts'] if svezhij else now.isoformat(), ceny=ceny, popytki=popytki)
+        for v in vidy:
+            sboj.pop(f'{sku}|{v}', None)
+    return dict(ts=kesh['ts'] if svezhij else now.isoformat(), ceny=ceny, popytki=popytki, sboj=sboj)
 
 
 SCHET_KESH_S, SCHET_POVTOR_S = 120, 60     # метрики Azure Monitor запаздывают на минуту: читаем не чаще раза в 2 минуты; сбой — повтор через минуту

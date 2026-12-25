@@ -557,6 +557,67 @@ def test_ceny_novyj_razmer_dochityvaetsya_srazu_a_ne_cherez_sutki(s):
     assert len(s.fa.vyzovy) == n2 + 1                                               # через 10 минут — снова
 
 
+def test_ceny_nuzhnyj_vid_a_ne_lyuboj_i_staryj_format_kesha(s):
+    """Astra, круг 1 (б): в кэше только spot, а машина обычная → «обычную» дочитываем (раньше любой ключ «размер|…» отменял запрос, и сторож гасил «нет цены»).
+    Кэш старого формата (без popytki и sboj) читается без падения."""
+    s.fa.vm('vm1', spot=False)
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
+    staryj = dict(ts=T0.isoformat(), ceny={'Standard_D8as_v5|spot': 0.08})
+    k = AZ.ceny_zhivye(s.fa, sn, staryj, T0 + timedelta(minutes=5))
+    assert k['ceny']['Standard_D8as_v5|obych'] == 0.4 and k['ts'] == staryj['ts'] and k['sboj'] == {}
+    s.fa.vm('vm1', spot=True)                                                       # spot-машине хватает spot-цены: в сеть не ходим
+    sn2, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
+    n = len(s.fa.vyzovy)
+    assert AZ.ceny_zhivye(s.fa, sn2, staryj, T0 + timedelta(minutes=5)) is staryj and len(s.fa.vyzovy) == n
+
+
+def test_ceny_sboj_zaprosa_pomechaetsya_i_snimaetsya_posle_vosstanovleniya(s):
+    s.fa.vm('vm1')
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
+    s.fa.kod['prices.azure.com'] = 500
+    k = AZ.ceny_zhivye(s.fa, sn, None, T0)
+    assert k['ceny'] == {} and k['sboj'] == {'Standard_D8as_v5|spot': T0.isoformat()}
+    n = len(s.fa.vyzovy)
+    k2 = AZ.ceny_zhivye(s.fa, sn, k, T0 + timedelta(minutes=9))
+    assert k2 is k and len(s.fa.vyzovy) == n                                        # до 10 минут не повторяем
+    k3 = AZ.ceny_zhivye(s.fa, sn, k, T0 + timedelta(minutes=11))
+    assert len(s.fa.vyzovy) == n + 1 and k3['sboj'] == {'Standard_D8as_v5|spot': T0.isoformat()}     # повтор упал: метка — время ПЕРВОГО провала
+    del s.fa.kod['prices.azure.com']
+    k4 = AZ.ceny_zhivye(s.fa, sn, k3, T0 + timedelta(minutes=22))
+    assert k4['ceny']['Standard_D8as_v5|spot'] == 0.08 and k4['sboj'] == {}
+
+
+def test_tik_sboj_cen_lgota_15_minut_potom_net_ceny_osvobodit(s):
+    """Астра (г): сайт цен лёг на первой же машине — 15 минут «нет цены» не гасит; позже — гасит (защита от неизвестного расхода остаётся)."""
+    s.ceny.write_text('{}')
+    s.fa.vm('vm1', minut=5)
+    s.fa.kod['prices.azure.com'] = 500
+    s.tik('chitat', now=T0)
+    assert 'нет цены' not in s.vse_teksty()
+    s.tik('chitat', now=T0 + timedelta(minutes=14))
+    assert 'нет цены' not in s.vse_teksty()
+    s.tik('chitat', now=T0 + timedelta(minutes=16))
+    assert 'нет цены Standard_D8as_v5' in s.vse_teksty()
+
+
+def test_tik_pustoj_prajs_razmera_bez_sboya_srazu_net_ceny(s):
+    """Сайт ответил 200, но цены размера нет (опечатка, снятый размер) — это не сбой: льготы нет."""
+    s.ceny.write_text('{}')
+    s.fa.vm('vm1', sku='Standard_Nope_v9', minut=5)
+    orig = s.fa.__class__.__call__
+
+    def pustoj(self, method, url, zag, telo, taimaut=15):
+        return (200, {'Items': []}) if url.startswith(AZ.PRICES) else orig(self, method, url, zag, telo, taimaut)
+    s.fa.__class__.__call__ = pustoj
+    try:
+        s.tik('chitat', now=T0)
+    finally:
+        s.fa.__class__.__call__ = orig
+    assert 'нет цены Standard_Nope_v9' in s.vse_teksty()
+
+
 def test_файл_цен_главнее_живых(s):
     s.fa.vm('vm1', cpu=90.0, set_b=5e7)
     s.ceny.write_text(json.dumps({'Standard_D8as_v5|spot': 7.0}))

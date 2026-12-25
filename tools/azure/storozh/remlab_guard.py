@@ -141,6 +141,20 @@ def stoimost_chasa(r, ceny):
     return 0.0
 
 
+SBOJ_CEN_LGOTA_S = 900      # сайт цен не ответил (сеть, не 200): машину без цены не гасим 15 минут; расход за это время считается по «неизвестной» цене (дорого)
+
+
+def vremennyj_sboj_cen(r, ceny, now):
+    """True — запрос цен для размера этой VM провалился меньше SBOJ_CEN_LGOTA_S назад (метка sboj в кэше цен); пустой прайс размера — не сбой."""
+    if r.get('tip') != 'vm':
+        return False
+    t = (ceny.get('sboj') or {}).get(f"{r.get('sku')}|{'spot' if r.get('spot') else 'obych'}")
+    try:
+        return bool(t) and (now - utc(t)).total_seconds() < SBOJ_CEN_LGOTA_S
+    except ValueError:
+        return False
+
+
 def nakopit(c, now, snimok, ceny):
     """Расход «на сейчас» с прошлого тика: минуты аренды × цена, хранилище × цена за ГБ-месяц, трафик, токены GPT."""
     proshlyj = sost(c, 'tik_ts')
@@ -261,7 +275,7 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
             dob(r, f'живёт дольше {zhizn} ч', 'освободить')
         if r.get('teg_job') and zakazy is not None and r['teg_job'] not in teg:
             dob(r, 'нет в заказах контроллера', 'освободить')
-        if stoimost_chasa(r, ceny) is None:
+        if stoimost_chasa(r, ceny) is None and not vremennyj_sboj_cen(r, ceny, now):
             dob(r, f"нет цены {r.get('sku') or r['tip']}", 'освободить')
     for r in vm:
         if r.get('sku') not in RAZMERY:
@@ -511,6 +525,7 @@ def azure_tik(c, x, now, http=None):
         kesh = AZ.ceny_zhivye(http or AZ.http_urllib, snimok, sost(c, 'ceny_kesh'), now)
         sost_zapisat(c, 'ceny_kesh', kesh)
         ceny = dict(kesh['ceny'], **ceny)
+        ceny['sboj'] = kesh.get('sboj') or {}             # не число: только метки провалов запроса цен, читает vremennyj_sboj_cen
     if snimok.get('azure_ok') and az and any(r_['tip'] == 'openai' and r_.get('teg_servis') == 'gpt' for r_ in snimok.get('resursy', [])):
         uch = [r_ for r_ in snimok.get('resursy', []) if r_['tip'] == 'openai' and r_.get('teg_servis') == 'gpt']
         kesh = AZ.schet_gpt_zhivoj(az, uch, sost(c, 'gpt_schet_kesh'), now, (ceny or {}).get('gpt_1m'))   # только чтение (метрики Azure Monitor); кэш 2 мин
