@@ -35,6 +35,7 @@ sys.path[:0] = [os.path.dirname(HERE), os.path.join(HERE, 'db'), HERE]
 import epizody as E  # noqa: E402
 import rabochie as R  # noqa: E402
 import zhurnal_zadach as ZZ  # noqa: E402
+import okna_imena  # noqa: E402
 
 PUSTYE = ('zhdyot', 'pusto')          # окно ждёт ввода (с вопросом или без) / очищено
 MIN_PAUZA = 15                        # метка директора: пауза окна от 15 мин
@@ -233,7 +234,7 @@ def povtor(c_src, den, tmp, ne_vidno_v_hode=True):
         for _, m, panel, okno, sid, st, z, zs in po_ts[ts]:
             rab.execute('INSERT OR REPLACE INTO snimki VALUES(?,?,?,?,?,?,?,?,?)', (ts, m, panel, okno, sid, st, z, None, zs))
             rab.execute('INSERT OR REPLACE INTO mashiny VALUES(?,?,1,NULL)', (m, ts))
-            if re.fullmatch(r'(рабочий \d+|r\d+)', okno or ''):
+            if okna_imena.OKNO_RAB.fullmatch(okno or ''):
                 zh.snimok(now, f'{m}/{okno}', st, z, zs)
         for ep in E.stroki_ep(rab, "WHERE sostoyanie='otkryt' AND vid='vopros'"):           # A8: первое слово директора в сессию окна после вопроса — его ответ
             sl = next((p for p in slova.get((ep['okno'].split('/')[0], ep['sessiya']), []) if t_(ep['start_ts']) < p <= now), None)
@@ -334,7 +335,7 @@ def chitat_trevogi(c, den):
 
 def _okno_iz(obekt, klyuch):
     for s in (obekt or '', klyuch or ''):
-        m = re.search(r'(common|router|algor|pakardev)[/ :·]+((?:рабочий \d+)|(?:r\d+))', s)
+        m = re.search(r'(common|router|algor|pakardev)[/ :·]+(' + okna_imena.RAB + ')', s)
         if m:
             return f'{m[1]}/{m[2]}'
     return ''
@@ -349,7 +350,7 @@ def chitat_porucheniya(c, den):
 # ── метки директора: строки oshibki-direktora.tsv / obhod-direktora.log ─────────────────────────────────────────────────────────────────────
 
 RX_DIAP = re.compile(r'(\d{1,2}):(\d{2})\s*[→\-–>]+\s*(\d{1,2}):(\d{2})')
-RX_OKNO = re.compile(r'(рабочий \d+|\br\d+\b)(?:\s*\((router|algor|common)\))?', re.I)
+RX_OKNO = re.compile('(' + okna_imena.RAB_V_TEKSTE + r')(?:\s*\((router|algor|common|pakardev)\))?', re.I)
 RX_VID = re.compile(r'простой|не увидел|/clear|Z114|ждал|стоял', re.I)
 RX_VID_METKI = re.compile(r'простой|окно|задерж', re.I)       # столбец «вид» таблицы ошибок: про простой окон (не «пуш», «правило», «неточно владельцу»)
 

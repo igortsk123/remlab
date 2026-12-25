@@ -29,10 +29,11 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), os.path.join(HERE, 'db'), HERE]
 import zhurnal_zadach as ZZ  # noqa: E402
+import okna_imena  # noqa: E402
 
 POROG = dict(novaya=15, ne_prinyal=10, bez_hoda=30, vlito=30, vopros=15, priyomka=30, zabyta=24 * 60, okno_ushlo=15, razdaj=15, zhdu_posle=10, oplata=0)
 TEN_STARYJ_CH = 24                    # открытый эпизод тени старше стольких часов при работающем vkl — мёртвый (его уже никто не пересчитывает)
-OKNO_RAB = re.compile(r'(рабочий \d+|r\d+|c\d+|rab\d+)')   # имена окон рабочих: common/router — «рабочий N», «rN»; pakardev с 25.12 — rN, cN, rabN (Z127: c3/c6/c7/rab2 прежний шаблон не знал)
+OKNO_RAB = okna_imena.OKNO_RAB                              # имена окон рабочих — один источник okna_imena (Z127: c3/c6/c7/rab2 прежний шаблон не знал)
 VOSKLIC_MIN = 55                     # bez_hoda: повтор с ❗
 FLIP_MIN = 10                         # окно сменило «в ходе»/«не в ходе» не раньше стольких минут назад — вид эпизода «нет хода»/«журнал молчит» прежний (дребезг окна не плодит строки)
 RAB_STATUSY = ('PRINYAL', 'HOD', 'ZHDU', 'STOP')      # задача «в работе» у рабочего
@@ -267,6 +268,10 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
         mn = minut(now, last['ts'])
         nm = (zs['tekst'] or '')[:50]
         por, okno = zs['por'], zs['okno']
+        for oid, ob in (zs.get('obesh') or {}).items():                           # Z127: обещание директора, срок вышел, не отмечено — «забыто» (zadacha obeshchal / obeshchanie-sdelano)
+            if ob['sdelano'] is None and now >= t_(ob['do_utc']):
+                add('obeshchanie', z, None, ob['n'], ob['do_utc'], f'{z}: обещание директора «{ob["tekst"]}» ({ob["kogo"]}) — срок {ob["do_utc"]} вышел {minut(now, ob["do_utc"])} мин назад; '
+                    f'сделай и отметь: zadacha obeshchanie-sdelano {z} --obeshchanie {oid} «что сделано»', kl=f'obeshchanie|{z}|{oid}')
         if s_ == 'NOVAYA' and mn >= POROG['novaya']:
             add('novaya', z, None, last['n'], last['ts'], f'{z} «{nm}»: НОВАЯ без решения {mn} мин — в очередь или в окно (zadacha ochered / naznacheno)')
         elif s_ == 'NAZNACHENA' and mn >= POROG['ne_prinyal']:
@@ -460,6 +465,11 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
         return 'событие директора по старой Z' if posle(sob, n, ZZ.DIREKTOR) else None
     if vid == 'zabyta':
         return 'есть событие' if posle(sob, n) else None
+    if vid == 'obeshchanie':                                       # Z127: гаснет выполнением (obeshchanie-sdelano) или концом задачи; срок не продлевается — новое обещание = новая команда
+        ob_ = next((o for o in ((zs_ or {}).get('obesh') or {}).values() if o['n'] == n), None)
+        if ob_ and ob_['sdelano']:
+            return 'обещание выполнено'
+        return 'задача закрыта/отменена' if not zs_ or zs_['status'] in ZZ.ZAKRYTYE else None
     if vid == 'okno_ushlo':
         o = okno_sostoyanie(c, ved, ep['okno'], now)
         if posle(sob, n, ('osvobodil',)):

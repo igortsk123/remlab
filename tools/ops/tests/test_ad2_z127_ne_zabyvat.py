@@ -11,7 +11,7 @@ from datetime import timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', 'direktor'), os.path.join(HERE, '..', '..', 'direktor', 'ad2'), os.path.join(HERE, '..', '..', 'direktor', 'db')]
-from test_zhurnal_epizody import H, T0, m, svobodnoe  # noqa: E402,F401  — стенд журнала задач и снимков окон (без боевых файлов)
+from test_zhurnal_epizody import H, T0, DT, m, svobodnoe  # noqa: E402,F401  — стенд журнала задач и снимков окон (без боевых файлов)
 import pytest  # noqa: E402
 import epizody as E  # noqa: E402
 import nablyudeniya as N  # noqa: E402
@@ -142,6 +142,101 @@ def test_ne_prinyal_bez_obeshchaniya_tekst_prezhnij(h):
 
 def test_obeshchanie_v_brife_ne_chitaetsya(h):
     assert E.obeshchanie_v_brife('Z99-n1', h.d) is None and E.obeshchanie_v_brife(None, None) is None
+
+
+# ── 7. автораздача и повтор дня знают окна c-/rab- pakardev ─────────────────────────────────────────────────────────────────────────────
+
+def test_avtorazdacha_okna_cN_rabN():
+    import vkl_ochered as V
+    import povtor_dnya as P
+    for nm in ('c3', 'c6', 'rab2', 'r4', 'рабочий 5'):
+        assert V.OKNO.fullmatch(nm), nm
+    assert not V.OKNO.fullmatch('sovetnik') and not V.OKNO.fullmatch('tg-remlab')
+    assert P._okno_iz('окно pakardev/c6 простой', '') == 'pakardev/c6'
+    assert P._okno_iz('router/рабочий 7', '') == 'router/рабочий 7'
+    assert [x[0] for x in P.RX_OKNO.findall('простой c3 (pakardev) и rab2, потом r4')] == ['c3', 'rab2', 'r4']
+
+
+def test_plan_razdachi_prinimaet_okna_pakardev(tmp_path):
+    import vkl_ochered as V
+    p = tmp_path / 'plan.tsv'
+    p.write_text('Z127\tnaznacheno\tpakardev/c6\t\n', encoding='utf-8')
+    rows = V.chitat_plan(str(p))
+    assert rows[0]['okno'] == 'pakardev/c6'
+    p.write_text('Z127\tnaznacheno\tpakardev/sovetnik\t\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='нужно «машина/окно»'):
+        V.chitat_plan(str(p))
+
+
+# ── 6. обещание директора: zadacha obeshchal / obeshchanie-sdelano и эпизод «обещание» ───────────────────────────────────────────────────
+
+def test_obeshchal_zapisano_i_srok_po_umolchaniyu(h):
+    import zhurnal_zadach as ZZ
+    h.D('novaya', 'Z1', T0, tekst='проба')
+    h.D('obeshchal', 'Z1', T0, tekst='прислать ключ nz', kogo='c6')
+    zs = ZZ.sostoyanie(h.d)[0]['z']['Z1']
+    ob = zs['obesh']['d2']                                                               # ID команды = номер обещания
+    assert ob['kogo'] == 'c6' and ob['sdelano'] is None and ob['do_utc'] == (T0 + timedelta(minutes=60)).strftime('%Y-%m-%dT%H:%MZ')
+    assert zs['status'] == 'NOVAYA'                                                      # статус задачи обещание не меняет
+
+
+def test_obeshchal_otkazy(h):
+    import zhurnal_zadach as ZZ
+    with pytest.raises(ZZ.Otkaz, match='в журнале нет'):
+        h.D('obeshchal', 'Z9', T0, tekst='x', kogo='c6')
+    h.D('novaya', 'Z1', T0, tekst='проба')
+    with pytest.raises(ZZ.Otkaz, match='не дальше 48'):
+        h.D('obeshchal', 'Z1', T0, tekst='x', kogo='c6', do=(T0 + timedelta(hours=49)).strftime('%Y-%m-%dT%H:%MZ'))
+    with pytest.raises(ZZ.Otkaz, match='позже сейчас'):
+        h.D('obeshchal', 'Z1', T0, tekst='x', kogo='c6', do=(T0 - timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%MZ'))
+    with pytest.raises(ZZ.Otkaz, match='нужно: kogo'):
+        h.D('obeshchal', 'Z1', T0, tekst='x')
+    with pytest.raises(ZZ.Otkaz, match='нужен верный --dt'):                             # обещание пишет директор, рабочий — нет
+        ZZ.vypolnit('obeshchal', dict(Z='Z1', id='чужой', tekst='x', kogo='c6', nz='1'), h.d, T0)
+
+
+def test_obeshchanie_sdelano_tolko_svoe_i_odin_raz(h):
+    import zhurnal_zadach as ZZ
+    h.D('novaya', 'Z1', T0, tekst='проба')
+    h.D('obeshchal', 'Z1', T0, tekst='ключ', kogo='c6')
+    with pytest.raises(ZZ.Otkaz, match='нет'):
+        h.D('obeshchanie_sdelano', 'Z1', T0, obeshchanie='нет-такого', tekst='сделал')
+    h.D('obeshchanie_sdelano', 'Z1', T0, obeshchanie='d2', tekst='ключ отправлен')
+    assert ZZ.sostoyanie(h.d)[0]['z']['Z1']['obesh']['d2']['sdelano']
+    with pytest.raises(ZZ.Otkaz, match='уже отмечено'):
+        h.D('obeshchanie_sdelano', 'Z1', T0, obeshchanie='d2', tekst='ещё раз')
+
+
+def test_epizod_obeshchanie_srok_vyshel_i_gasnet_vypolneniem(h):
+    h.D('novaya', 'Z1', T0, tekst='проба')
+    h.D('obeshchal', 'Z1', T0, tekst='прислать ключ nz', kogo='c6', do=(T0 + timedelta(minutes=30)).strftime('%Y-%m-%dT%H:%MZ'))
+    h.shag(m(29))
+    assert h.eps('obeshchanie') == []                                                    # срок не вышел — тихо
+    h.shag(m(40))
+    ep = h.eps('obeshchanie')
+    assert len(ep) == 1 and 'обещание директора «прислать ключ nz» (c6)' in ep[0]['tekst'] and 'obeshchanie-sdelano Z1 --obeshchanie d2' in ep[0]['tekst']
+    assert any('обещание директора' in s for s in h.sent)                                # директору ушла строка
+    h.D('obeshchanie_sdelano', 'Z1', m(41), obeshchanie='d2', tekst='отправил')
+    h.shag(m(42))
+    assert h.eps('obeshchanie')[0]['sostoyanie'] == 'pogashen' and h.eps('obeshchanie')[0]['pogashen_pochemu'] == 'обещание выполнено'
+
+
+def test_epizod_obeshchanie_gasnet_zakrytiem_zadachi(h):
+    h.D('novaya', 'Z1', T0, tekst='проба')
+    h.D('obeshchal', 'Z1', T0, tekst='ключ', kogo='c6', do=(T0 + timedelta(minutes=10)).strftime('%Y-%m-%dT%H:%MZ'))
+    h.shag(m(20))
+    assert h.eps('obeshchanie')[0]['sostoyanie'] == 'otkryt'
+    h.D('otmenena', 'Z1', m(21), tekst='не задача: дубль')
+    h.shag(m(22))
+    assert h.eps('obeshchanie')[0]['pogashen_pochemu'] == 'задача закрыта/отменена'
+
+
+def test_cli_obeshchal(h, tmp_path, capsys):
+    import zhurnal_zadach as ZZ
+    h.D('novaya', 'Z1', T0, tekst='проба')
+    assert ZZ.main(['obeshchal', 'Z1', 'прислать', 'ключ', '--kogo', 'c6', '--dt', DT, '--id', 'cli-1'], d=h.d, now=T0) == 0
+    assert ZZ.main(['obeshchanie-sdelano', 'Z1', 'готово', '--obeshchanie', 'cli-1', '--dt', DT, '--id', 'cli-2'], d=h.d, now=T0) == 0
+    assert ZZ.sostoyanie(h.d)[0]['z']['Z1']['obesh']['cli-1']['sdelano']
 
 
 # ── 5. хвост «❗ стоит N ч» в /plan считается тем же счётом, что и шапка ───────────────────────────────────────────────────────────────────

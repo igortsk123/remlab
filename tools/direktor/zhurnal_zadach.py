@@ -17,6 +17,8 @@
   perenos Z --okno «М/новое окно» (окно задачи сменилось: переезд; статус не меняет)
   priemka Z --okno «М/окно» --sha Х (окно принимает результат Z; статус не меняет)
   pomoshch Z --okno «М/окно» (второе окно по Z — помощь или правка по приёмке, SHA не нужен; статус не меняет)
+  obeshchal Z «что обещал» --kogo «кому» [--do ВРЕМЯ, по умолчанию +60 мин, не дальше 48 ч]   (Z127: обещание директора; срок вышел и не отмечено — эпизод «обещание», директору строка)
+  obeshchanie-sdelano Z --obeshchanie ID-команды-obeshchal «что сделано» (обещание выполнено или снято)
   pohozhaya «текст» [--tsv Ф] (перед novaya: «уже есть Zn»; novaya --tg без --ne-dubl «чем отличается» при похожей отказывает кодом 4)
   most-hod [--papka ~/remlab-logs] [--dni 2] (hod.txt рабочих → ХОД)      vhod-spisok (закрытые «разобрано» без НЕ-ЗАДАЧИ + кандидаты адреса)      nachat | smena-dt --novyj КЛЮЧ      povtor-brifa Z      sostoyanie [Z]      spisok      proverit      pochinit      import --tsv zadachi.tsv
 Код возврата: 0 — готово, 2 — отказ (переход, права, данные), 3 — «перечитай» (--ver), 5 — коллизия ID, 6 — журнал повреждён."""
@@ -35,11 +37,13 @@ ZHDU_MAKS_CH = 4                         # «ЖДУ до» — не дальше
 OSVOBODIL_MAKS_CH = 24
 TEKST_MAKS = 300
 RAB = ('prinyal', 'hod', 'zhdu', 'sdal', 'stop')
-DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'priemka', 'pomoshch', 'perenos', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen')
+DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'priemka', 'pomoshch', 'perenos', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen', 'obeshchal', 'obeshchanie_sdelano')
+OBESHCHANIE_UMOLCH_MIN = 60                  # Z127: срок обещания по умолчанию — через час (--do не задан)
+OBESHCHANIE_MAKS_CH = 48                     # дальше — не обещание, а задача
 STATUS_CMD = ('novaya', 'import_novaya', 'ochered', 'naznacheno', 'prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil')   # события, что меняют статус Z
 IMENA = dict(novaya='НОВАЯ', ochered='ОЧЕРЕДЬ', naznacheno='НАЗНАЧЕНА', prinyal='ПРИНЯЛ', hod='ХОД', zhdu='ЖДУ', sdal='СДАЛ', stop='СТОП', zakryt='ЗАКРЫТ',
              otmenena='ОТМЕНЕНА', vozvrat='ВОЗВРАТ', pauza='ПАУЗА ВЛАДЕЛЬЦА', osvobodil='ОСВОБОДИЛ', privyazat='ПРИВЯЗКА', priemka='ПРИЁМКА', pomoshch='ПОМОЩЬ', perenos='ПЕРЕНОС', ne_zadacha='НЕ-ЗАДАЧА', smena_dt='СМЕНА ДИРЕКТОРА',
-             nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)', otvet='ОТВЕТ ДИРЕКТОРА', otvet_vstavlen='ОТВЕТ ВСТАВЛЕН')
+             nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)', otvet='ОТВЕТ ДИРЕКТОРА', otvet_vstavlen='ОТВЕТ ВСТАВЛЕН', obeshchal='ОБЕЩАНИЕ', obeshchanie_sdelano='ОБЕЩАНИЕ ВЫПОЛНЕНО')
 STATUSY = dict(novaya='NOVAYA', ochered='OCHERED', naznacheno='NAZNACHENA', prinyal='PRINYAL', hod='HOD', zhdu='ZHDU', sdal='SDAL', stop='STOP', zakryt='ZAKRYT', otmenena='OTMENENA')
 ZAKRYTYE = ('ZAKRYT', 'OTMENENA')
 RABOCHIE = ('PRINYAL', 'HOD', 'ZHDU')
@@ -111,7 +115,7 @@ def chitat(d=None):
 
 def novoe_z(e=None):
     return dict(status=None, ver=0, por=None, otp=None, nz_h=None, okno=None, sha=None, do_utc=None, kogo=None, tg=[], ts=None, vozvrat=0, prover_do=None, mesto=None, nazn=0,
-                tekst='', pered_pauzoj=None, pered_do=None, pered_kogo=None, proshlye=[], tg_ne_zadacha=[], priemki={}, okno_bylo=None)
+                tekst='', pered_pauzoj=None, pered_do=None, pered_kogo=None, proshlye=[], tg_ne_zadacha=[], priemki={}, okno_bylo=None, obesh={})
 
 
 def primenit(st, e):
@@ -144,6 +148,11 @@ def primenit(st, e):
             zs['sha'] = e['sha']
         if cmd in ('zakryt', 'otmenena'):
             zs['prover_do'] = None
+    elif cmd == 'obeshchal':                                                     # Z127: директор что-то ОБЕЩАЛ по задаче (кому, что, к какому сроку); статус Z не меняет
+        zs['obesh'][e['id']] = dict(tekst=e.get('tekst', ''), kogo=e.get('kogo', ''), do_utc=e['do_utc'], n=e.get('n'), sdelano=None)
+    elif cmd == 'obeshchanie_sdelano':
+        if e['obeshchanie'] in zs['obesh']:
+            zs['obesh'][e['obeshchanie']]['sdelano'] = e['ts']
     elif cmd == 'perenos':                                                       # окно задачи сменилось (переезд окон на другую машину): статус, поручение и ключ те же
         zs['okno_bylo'] = zs['okno']
         zs['okno'] = e['okno']
@@ -422,6 +431,24 @@ def perehod(st, cmd, a, z, now, d):
         if not zapis or (zapis[1] or {}).get('sobytie') != IMENA['otvet']:
             raise Otkaz(f"отметка «вставлен»: события «отправляю» {a['otvet_id']} в журнале нет")
         e.update(epizod=a['epizod'], otvet_id=a['otvet_id'])
+    elif cmd == 'obeshchal':                                         # Z127: обещание директора — запись, чтобы оно не забылось; срок вышел и не отмечено — эпизод «обещание» (epizody.py)
+        if not s_:
+            raise Otkaz(f'обещание: задачи {z} в журнале нет')
+        if s_ in ZAKRYTYE:
+            raise Otkaz(f'обещание: {z} закрыта ({s_})')
+        nuzhen(a, 'tekst', 'kogo')
+        t = razobrat_utc(a['do'], '--do') if a.get('do') else (now + timedelta(minutes=OBESHCHANIE_UMOLCH_MIN)).replace(second=0, microsecond=0)
+        if not now < t <= now + timedelta(hours=OBESHCHANIE_MAKS_CH):
+            raise Otkaz(f'срок обещания — позже сейчас и не дальше {OBESHCHANIE_MAKS_CH} ч')
+        e.update(tekst=tekst_ok(a), kogo=a['kogo'], do_utc=t.strftime('%Y-%m-%dT%H:%MZ'))
+    elif cmd == 'obeshchanie_sdelano':
+        nuzhen(a, 'obeshchanie', 'tekst')
+        ob = zs['obesh'].get(a['obeshchanie'])
+        if not ob:
+            raise Otkaz(f"обещания {a['obeshchanie']} у {z} нет (смотри zadacha sostoyanie {z})")
+        if ob['sdelano']:
+            raise Otkaz(f"обещание {a['obeshchanie']} уже отмечено выполненным {ob['sdelano']}")
+        e.update(obeshchanie=a['obeshchanie'], tekst=tekst_ok(a))
     elif cmd == 'ochered':
         pass
     else:
@@ -477,7 +504,7 @@ def vypolnit(cmd, a, d=None, now=None, otkuda=None, zapisano=None):
         if cmd not in ('ne_zadacha', 'smena_dt', 'nachat') and a.get('ver') is not None:     # 3. --ver
             if int(a['ver']) != (zs['ver'] if zs else 0):
                 raise Otkaz(f"{z}: версия {zs['ver'] if zs else 0}, а вызывающий видел {a['ver']} — перечитай (zadacha sostoyanie {z})", 3)
-        elif cmd in DIREKTOR and cmd not in ('ne_zadacha', 'smena_dt', 'nachat') and a.get('ver') is None:
+        elif cmd in DIREKTOR and cmd not in ('ne_zadacha', 'smena_dt', 'nachat', 'obeshchal', 'obeshchanie_sdelano') and a.get('ver') is None:   # обещание — дописывание, версия не нужна
             raise Otkaz('команда директора по задаче требует --ver (последняя версия, которую вы видели)')
         if cmd in ('nachat', 'smena_dt'):
             nuzhen(a, 'novyj')
@@ -651,7 +678,7 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
     ap = argparse.ArgumentParser(prog='zadacha', description='журнал задач')
     ap.add_argument('cmd')
     ap.add_argument('pos', nargs='*')
-    for k in ('id', 'dt', 'nz', 'ver', 'kto', 'tg', 'okno', 'brief', 'poruchenie', 'otpechatok', 'sha', 'proverka', 'kogo', 'do', 'prover_do', 'mesto', 'novyj', 'tsv', 'papka', 'dni', 'ne_dubl'):
+    for k in ('id', 'dt', 'nz', 'ver', 'kto', 'tg', 'okno', 'brief', 'poruchenie', 'otpechatok', 'sha', 'proverka', 'kogo', 'do', 'prover_do', 'mesto', 'novyj', 'tsv', 'papka', 'dni', 'ne_dubl', 'obeshchanie'):
         ap.add_argument('--' + k.replace('_', '-'), dest=k)
     x = ap.parse_args(argv)
     for k in ('dt', 'nz', 'novyj'):                                   # «@путь» — ключ из файла: в командной строке (ps, история) его не видно; «@env:ИМЯ» — из окружения (так приходит по ssh)
@@ -694,7 +721,7 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
         else:
             z, tekst = (x.pos[0] if x.pos else None), (' '.join(x.pos[1:]) or None)
         a = dict(Z=z, tekst=tekst, id=x.id, dt=x.dt and x.dt.strip(), nz=x.nz, ver=x.ver, kto=x.kto, tg=x.tg, okno=x.okno, brief=x.brief, poruchenie=x.poruchenie, otpechatok=x.otpechatok,
-                 sha=x.sha, proverka=x.proverka, kogo=x.kogo, do=x.do, prover_do=x.prover_do, mesto=x.mesto, novyj=x.novyj, ne_dubl=x.ne_dubl)
+                 sha=x.sha, proverka=x.proverka, kogo=x.kogo, do=x.do, prover_do=x.prover_do, mesto=x.mesto, novyj=x.novyj, ne_dubl=x.ne_dubl, obeshchanie=x.obeshchanie)
         a = {k: v for k, v in a.items() if v is not None}
         otv = vypolnit(cmd, a, d, now, otkuda=f"{os.uname().nodename}:{os.environ.get('TMUX_PANE', '')}")
         if a.get('tg') and cmd in ('novaya', 'privyazat', 'otmenena', 'ne_zadacha'):          # решение уже в журнале; теперь — закрыть строку владельца (сверка доделает, если не вышло)

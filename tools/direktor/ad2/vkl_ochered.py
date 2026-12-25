@@ -35,6 +35,7 @@ sys.path[:0] = [os.path.dirname(HERE), os.path.join(HERE, 'db'), HERE]
 import epizody as E  # noqa: E402
 import rabochie as R  # noqa: E402
 import zhurnal_zadach as ZZ  # noqa: E402
+import okna_imena  # noqa: E402
 
 PAPKA = os.path.expanduser('~/remlab-logs/T-20261223-zhurnal-budilnik/vkl')
 TSV = os.path.expanduser('~/.local/share/remlab/zadachi.tsv')
@@ -43,7 +44,7 @@ BAZA = os.path.expanduser('~/.local/state/remlab/ad2/rabochie.sqlite')
 NZ_FAJL = os.path.expanduser('~/.local/state/remlab/vkl-nz-okna.tsv')
 SVEZHO_SNIMOK_MIN = 15                # снимок окна старше самого нового больше чем на столько — окно не в счёт
 ZHIVYE = ('zanyat', 'zhdyot', 'dialog', 'limit', 'ne_vidno')        # окно держит задачу; pusto (очищено) и uzel (машина не отвечает) — нет
-OKNO = re.compile(r'рабочий \d+|r\d+')
+OKNO = okna_imena.OKNO_RAB                       # Z127: имена окон — один источник (c3/c6/rab2 pakardev тоже)
 RX_Z = re.compile(r'Z\d+')
 KTO = 'директор: окно уже в работе (импорт)'
 SHAGI_MIN = 65                        # сколько минут вперёд гоним будильник в сухом прогоне (хватает на НОВАЯ 15, ПРИНЯЛ 10, нет хода 30 и их повторы)
@@ -195,7 +196,7 @@ def chitat_plan(p):
         r = dict(zip(HEAD, f))
         if not RX_Z.fullmatch(r['Z']) or r['kak'] not in ('naznacheno', 'ochered'):
             raise ValueError(f'план: строка не читается: {ln.strip()[:80]}')
-        if r['kak'] == 'naznacheno' and not re.fullmatch(r'[\w.-]+/(рабочий \d+|r\d+)', r['okno']):
+        if r['kak'] == 'naznacheno' and not re.fullmatch(r'[\w.-]+/' + okna_imena.RAB, r['okno']):
             raise ValueError(f"план: у {r['Z']} окно «{r['okno']}» — нужно «машина/окно»")
         if r['kak'] == 'ochered' and not re.fullmatch(r'\d+', r['mesto']):
             raise ValueError(f"план: у {r['Z']} нет места в очереди")
@@ -351,7 +352,7 @@ def main(argv=None, out=None, now=None):
         temy, zz = glavnye_ranki(x.glavnye)
         reshenie = {}
         for s in x.okno:
-            m = re.fullmatch(r'(Z\d+)=([\w.-]+/(?:рабочий \d+|r\d+))', s)
+            m = re.fullmatch(r'(Z\d+)=([\w.-]+/' + okna_imena.RAB + ')', s)
             if not m or m[1] not in otk:
                 print(f'ОТКАЗ: --okno «{s}»: нужно Zn=машина/окно, и Z открыта в реестре', file=sys.stderr)
                 return 2
