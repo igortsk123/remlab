@@ -4966,7 +4966,7 @@ function trWallsEdited(rooms,L0){   // толщина новой стены и �
     const held=c=>{const s0=(c.e.a[0]-a[0])*ux+(c.e.a[1]-a[1])*uy, s1=(c.e.b[0]-a[0])*ux+(c.e.b[1]-a[1])*uy, lo=Math.max(0,Math.min(s0,s1)), hi=Math.min(L,Math.max(s0,s1));
       return CUR.some(g=>Math.abs(g.ux*c.e.uy-g.uy*c.e.ux)<0.05&&Math.abs((g.a[0]-c.e.a[0])*c.e.uy-(g.a[1]-c.e.a[1])*c.e.ux)<=0.03
         &&Math.min(hi,Math.max((g.a[0]-a[0])*ux+(g.a[1]-a[1])*uy,(g.b[0]-a[0])*ux+(g.b[1]-a[1])*uy))-Math.max(lo,Math.min((g.a[0]-a[0])*ux+(g.a[1]-a[1])*uy,(g.b[0]-a[0])*ux+(g.b[1]-a[1])*uy))>0.1);};
-    const own=cands.filter(c=>c.own&&(c.d<=0.03||!held(c))), dOwn=Math.min(1e9,...own.map(c=>c.d)), use=cands.filter(c=>c.own?own.includes(c)&&c.d<=dOwn+0.03:c.d<=0.03).sort((p,q)=>(q.own-p.own)||(p.d-q.d));
+    const own=cands.filter(c=>c.own&&(c.d<=0.03||!held(c))), dOwn=Math.min(1e9,...own.map(c=>c.d)), use=cands.filter(c=>c.own?own.includes(c)&&c.d<=dOwn+0.03:c.d<=0.03).sort((p,q)=>((q.d<=0.03)-(p.d<=0.03))||(q.own-p.own)||(p.d-q.d));   // та же линия (≤ 3 см) — первой, чья бы ни была: после «Удалить комнату» санузел забирает место, верх у него новый, а стена — наружная 20 см удалённой комнаты, не своя перегородка 10 см (стенд 25.12)
     // участки нового ребра: где есть исходный образец — его толщина (по проекции, сдвиг куска толщину не меняет), где нет (новая стена, уступ) — как у перегородки
     const got=[], add=(s0,s1,tin,tout)=>{let parts=[[s0,s1]];
       got.forEach(c=>{parts=parts.flatMap(([p,q])=>c.s1<=p||c.s0>=q?[[p,q]]:[...(c.s0>p?[[p,c.s0]]:[]),...(c.s1<q?[[c.s1,q]]:[])]);});
