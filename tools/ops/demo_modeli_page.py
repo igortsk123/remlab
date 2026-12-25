@@ -59,6 +59,7 @@ URL_ROOT = "https://remont-lab.online/test"
 NAME_RE = r"[a-z0-9][a-z0-9-]{0,60}"
 NET_MODELI = "нет модели Pixal3D"
 PODPIS = "Модель Pixal3D, без переноса фото"      # подпись под моделью по умолчанию; у ручной строки списка свой 6-й столбец
+PODPIS_K6 = "к6: Pixal3D + Direct3D-V3, покраска UltraTex"   # флаг --k6: граф владельца put-c-k6.json (TG 4572); «без переноса фото» — старый способ (Z98), к к6 не относится
 SHAPKA = "с моделью Pixal3D"                       # слова в шапке страницы; другой набор — --shapka
 
 # причина шага gen → кратко для человека (первое совпадение). Не нашлось — первые слова самой причины.
@@ -297,6 +298,8 @@ def sobrat(a, imena=None) -> dict:
     items = zapisi(a)
     for e in items:
         e.setdefault("podpis_foto", getattr(a, "podpis_foto", None) or "Фото магазина")
+        if getattr(a, "k6", False) and not e.get("podpis"):      # подпись к6 — карточкам без своей (6-й столбец ручной строки главнее)
+            e["podpis"] = PODPIS_K6
     for e in items:
         mid = e["id"]
         if not e["name"]:
@@ -520,6 +523,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--iz-skriptov", help="маска скриптов пачки (a-noch-*.sh): пары --spisok/--papka и файлы --dop берутся из них")
     ap.add_argument("--dop", action="append", help="файл прогона с карточками MCP (dop-*.json): название и тип, если товара нет в каталоге")
     ap.add_argument("--podpis-foto", default=None, help="подпись колонки фото (по умолчанию «Фото магазина»), напр. «фото divan.ru»")
+    ap.add_argument("--k6", action="store_true", help="подпись под моделью — «к6: Pixal3D + Direct3D-V3, покраска UltraTex» вместо «без переноса фото» (карточкам без своей подписи)")
     ap.add_argument("--zagolovok", default="Модели Pixal3D: фото слева, модель справа")
     ap.add_argument("--shapka", default=SHAPKA, help="слова шапки перед числом моделей (по умолчанию «с моделью Pixal3D»; для каталожных мешей — «с моделью»)")
     ap.add_argument("--out", help="куда собрать страницу (по умолчанию ~/remlab-logs/demo-modeli/<name>)")

@@ -126,7 +126,7 @@ def test_kod_ne_brakuet(tmp_path):
     d = pasport(p, "1_100", "proshla")
     do = os.path.join(d, "glb_syroy.glb")
     sp = tmp_path / "v.txt"
-    sp.write_text(f"1_100\t{do}\t{d}/rgba.png\tбрак: цвет\tШкаф\t{do}\tне берём: часть стала хуже\tЗабракована, модель остаётся прежней\n"
+    sp.write_text(f"1_100\t{do}\t{d}/rgba.png\tбрак: цвет\tШкаф\t\t\t{do}\tне берём: часть стала хуже\tЗабракована, модель остаётся прежней\n"
                   f"1_200\t{do}\t{d}/rgba.png\tОтказ шага forma\tКомод\n", encoding="utf-8")
     a = args(tmp_path, vhod=[str(sp)])
     D.sobrat(a, imena=lambda mid: ("", ""))
@@ -162,6 +162,24 @@ def test_foto_vyrezka_png(tmp_path):
     out = Image.open(tmp_path / "out" / "m" / png[0])
     assert out.mode == "RGBA" and max(out.size) == D.FOTO_MAX and out.size[1] > out.size[0]   # обрезано по силуэту 1400×1800, уменьшено до 1200
     assert ".ref img { width: 100%; aspect-ratio: 1; object-fit: contain; background: transparent;" in page
+
+
+def test_podpis_k6(tmp_path):
+    """Z99: --k6 — подпись под моделью «к6: Pixal3D + Direct3D-V3, покраска UltraTex», а не «без переноса фото» (это Z98); своя подпись строки главнее;
+    без флага — прежняя подпись."""
+    p = str(tmp_path)
+    d = pasport(p, "1_100", "proshla")
+    sp = tmp_path / "v.txt"
+    sp.write_text(f"1_100\t{d}/glb_syroy.glb\t{d}/rgba.png\t\tШкаф\n"
+                  f"1_200\t{d}/glb_syroy.glb\t{d}/rgba.png\t\tКомод\tсвоя подпись\n", encoding="utf-8")
+    D.sobrat(args(tmp_path, vhod=[str(sp)], k6=True), imena=lambda mid: ("", ""))
+    page = open(tmp_path / "out" / "index.html", encoding="utf-8").read()
+    assert page.count(f"<figcaption>{D.PODPIS_K6} ·") == 1 and page.count("<figcaption>своя подпись ·") == 1 and "без переноса фото" not in page
+    t2 = tmp_path / "bez"
+    t2.mkdir()
+    D.sobrat(args(t2, vhod=[str(sp)]), imena=lambda mid: ("", ""))
+    page2 = open(t2 / "out" / "index.html", encoding="utf-8").read()
+    assert D.PODPIS_K6 not in page2 and page2.count("без переноса фото") == 1
 
 
 def test_iz_skriptov(tmp_path):
