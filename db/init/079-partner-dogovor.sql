@@ -7,25 +7,23 @@
 -- Откат (только руками, после pg_dump и только когда нет строк comp/extend):
 --   alter table partners drop column if exists contract_no, drop column if exists contract_date;
 --   alter table partner_topup_requests drop column if exists topup_ledger_id;
---   (проверки журнала вернуть из db/init/067-partner-api.sql)
+--   (проверки журнала вернуть из db/init/067-partner-api.sql: они безымянные, имена по умолчанию — kind_check и check)
 
 alter table partners add column if not exists contract_no text;
 alter table partners add column if not exists contract_date date;
 alter table partner_topup_requests add column if not exists topup_ledger_id bigint;
 
-do $$
-declare c record;
-begin
-  -- прежние проверки журнала (имена в разных базах могли различаться) снимаем и ставим одну пару под новый набор видов
-  for c in select conname from pg_constraint where conrelid = 'partner_limit_ledger'::regclass and contype = 'c' loop
-    execute format('alter table partner_limit_ledger drop constraint %I', c.conname);
-  end loop;
-  alter table partner_limit_ledger add constraint partner_limit_ledger_kind_ok
-    check (kind in ('test', 'paid', 'comp', 'reserve', 'charge', 'refund', 'extend'));
-  alter table partner_limit_ledger add constraint partner_limit_ledger_shape_ok
-    check ((kind in ('test', 'paid', 'comp') and qty > 0 and job_id is null)
-        or (kind = 'reserve' and qty = -1 and job_id is not null)
-        or (kind = 'charge' and qty = 0 and job_id is not null)
-        or (kind = 'refund' and qty = 1 and job_id is not null)
-        or (kind = 'extend' and qty = -1 and job_id is not null));
-end $$;
+-- Проверки журнала снимаем ПО ИМЕНИ (не «все подряд»): в 067 они безымянные, Postgres дал им имена по умолчанию; свои две — для повторного применения.
+-- Любая другая проверка этой таблицы (если появится) остаётся на месте.
+alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_kind_check;
+alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_check;
+alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_kind_ok;
+alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_shape_ok;
+alter table partner_limit_ledger add constraint partner_limit_ledger_kind_ok
+  check (kind in ('test', 'paid', 'comp', 'reserve', 'charge', 'refund', 'extend'));
+alter table partner_limit_ledger add constraint partner_limit_ledger_shape_ok
+  check ((kind in ('test', 'paid', 'comp') and qty > 0 and job_id is null)
+      or (kind = 'reserve' and qty = -1 and job_id is not null)
+      or (kind = 'charge' and qty = 0 and job_id is not null)
+      or (kind = 'refund' and qty = 1 and job_id is not null)
+      or (kind = 'extend' and qty = -1 and job_id is not null));
