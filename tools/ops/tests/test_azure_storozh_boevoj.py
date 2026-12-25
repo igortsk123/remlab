@@ -526,6 +526,37 @@ def test_zhivye_ceny_spot_i_obychnaya_без_windows_и_кэш_на_сутки(s
     assert AZ.ceny_zhivye(s.fa, sn, k, T0 + timedelta(hours=25))['ts'] != k['ts']
 
 
+def test_ceny_novyj_razmer_dochityvaetsya_srazu_a_ne_cherez_sutki(s):
+    """Живой журнал 25.12 03:09/03:51: кэш цен собран тиком БЕЗ машин (ceny пуст), потом пришла первая D8as_v5 → «нет цены» → освободить → 3 срабатывания.
+    Новый размер должен получить цену в тот же тик; размер без цены — повтор раз в 10 минут, не каждую минуту."""
+    az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
+    pusto, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
+    kesh = AZ.ceny_zhivye(s.fa, pusto, None, T0)
+    assert kesh['ceny'] == {}                                                       # тик без машин: кэш свежий, но пустой
+    s.fa.vm('vm1')
+    sn, _ = AZ.snimok(az, sub, 'RemLab', T0 + timedelta(minutes=40), {})
+    k2 = AZ.ceny_zhivye(s.fa, sn, kesh, T0 + timedelta(minutes=40))
+    assert k2['ceny'] == {'Standard_D8as_v5|spot': 0.08, 'Standard_D8as_v5|obych': 0.4}
+    assert k2['ts'] == kesh['ts']                                                   # срок кэша не продлеваем
+    n = len(s.fa.vyzovy)
+    assert AZ.ceny_zhivye(s.fa, sn, k2, T0 + timedelta(minutes=41)) is k2 and len(s.fa.vyzovy) == n     # цена есть — в сеть не ходим
+    sn['resursy'].append(dict(id='x', tip='vm', sku='Standard_Nope_v9', loc='uksouth', rabotaet=True))
+
+    def s_fa(method, url, zag, telo, taimaut=15):                                   # у нового размера цен нет вовсе (в подделке цены общие на любой размер)
+        if 'Nope_v9' in urllib.parse.unquote(url):
+            s.fa.vyzovy.append((method, url))
+            return 200, {'Items': []}
+        return s.fa(method, url, zag, telo, taimaut)
+    k3 = AZ.ceny_zhivye(s_fa, sn, k2, T0 + timedelta(minutes=45))
+    assert 'Standard_Nope_v9|obych' not in k3['ceny'] and len(s.fa.vyzovy) > n       # цены у размера нет: спросили один раз
+    n2 = len(s.fa.vyzovy)
+    assert len([1 for m, u in s.fa.vyzovy[n:] if 'Nope_v9' in u]) == 1
+    AZ.ceny_zhivye(s_fa, sn, k3, T0 + timedelta(minutes=46))
+    assert len(s.fa.vyzovy) == n2                                                   # в течение 10 минут не повторяем
+    AZ.ceny_zhivye(s_fa, sn, k3, T0 + timedelta(minutes=56))
+    assert len(s.fa.vyzovy) == n2 + 1                                               # через 10 минут — снова
+
+
 def test_файл_цен_главнее_живых(s):
     s.fa.vm('vm1', cpu=90.0, set_b=5e7)
     s.ceny.write_text(json.dumps({'Standard_D8as_v5|spot': 7.0}))

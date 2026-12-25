@@ -245,12 +245,28 @@ def snimok(az, sub, grupa, now, videl):
         return dict(azure_ok=False, oshibka='формат ответа'), videl or {}
 
 
+CENY_POVTOR_S = 600      # нет цены нового размера — повторный запрос не чаще раза в 10 минут (Retail Prices — публичный, без ключа)
+
+
 def ceny_zhivye(http, snimok_, kesh, now):
-    """Цены VM из публичных Retail Prices для размеров/регионов из снимка; кэш на сутки (kesh = {'ts','ceny'}). Нет цены — ключа нет."""
-    if kesh and kesh.get('ts') and (now - datetime.fromisoformat(kesh['ts'])).total_seconds() < 86400 and kesh.get('ceny') is not None:
-        return kesh
+    """Цены VM из публичных Retail Prices для размеров/регионов из снимка; кэш на сутки (kesh = {'ts','ceny','popytki'}). Нет цены — ключа нет.
+    Новый размер, которого нет в свежем кэше (первая A100 или D8as после тика без машин), дочитывается сразу, а не через сутки: иначе сторож гасил бы свою же
+    первую машину «нет цены» (живой журнал 25.12 03:09 и 03:51: D8as_v5 → 3 срабатывания → «снять роль контроллера»). Размер без цены повторяем раз в 10 минут."""
+    svezhij = bool(kesh and kesh.get('ts') and kesh.get('ceny') is not None and (now - datetime.fromisoformat(kesh['ts'])).total_seconds() < 86400)
     ceny = dict((kesh or {}).get('ceny') or {})
-    for sku, loc in sorted({(r.get('sku'), r.get('loc')) for r in snimok_.get('resursy', []) if r['tip'] == 'vm' and r.get('sku') and r.get('loc')}):
+    popytki = dict((kesh or {}).get('popytki') or {})
+    nuzhno = sorted({(r.get('sku'), r.get('loc')) for r in snimok_.get('resursy', []) if r['tip'] == 'vm' and r.get('sku') and r.get('loc')})
+    if svezhij:
+        def net_tseny(sku, loc):
+            if any(k.startswith(sku + '|') for k in ceny):
+                return False
+            t = popytki.get(f'{sku}|{loc}')
+            return not t or (now - datetime.fromisoformat(t)).total_seconds() >= CENY_POVTOR_S
+        nuzhno = [(sku, loc) for sku, loc in nuzhno if net_tseny(sku, loc)]
+        if not nuzhno:
+            return kesh
+    for sku, loc in nuzhno:
+        popytki[f'{sku}|{loc}'] = now.isoformat()
         flt = f"serviceName eq 'Virtual Machines' and armRegionName eq '{loc}' and armSkuName eq '{sku}' and priceType eq 'Consumption'"
         try:
             st, d = http('GET', PRICES + '?' + urllib.parse.urlencode({'$filter': flt}), {}, None)
@@ -261,7 +277,7 @@ def ceny_zhivye(http, snimok_, kesh, now):
             if it.get('currencyCode') != 'USD' or 'Windows' in pr or 'Low Priority' in nm or not isinstance(it.get('retailPrice'), (int, float)):
                 continue
             ceny[f"{sku}|{'spot' if 'Spot' in nm else 'obych'}"] = it['retailPrice']
-    return dict(ts=now.isoformat(), ceny=ceny)
+    return dict(ts=kesh['ts'] if svezhij else now.isoformat(), ceny=ceny, popytki=popytki)
 
 
 SCHET_KESH_S, SCHET_POVTOR_S = 120, 60     # метрики Azure Monitor запаздывают на минуту: читаем не чаще раза в 2 минуты; сбой — повтор через минуту
