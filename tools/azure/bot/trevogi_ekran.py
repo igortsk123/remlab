@@ -257,6 +257,31 @@ def napominanie_klyucha(srok: datetime, seichas: datetime) -> tuple[str, dict]:
 KURS_STARYJ_DNEJ = 40   # курс фунта старше — напоминаем (Z113 ❓58/❓60: обновлять раз в месяц)
 
 
+KREDIT_PORYADOK = (30, 14, 7, 3, 1, 0)   # за сколько дней до конца кредита напоминаем; после конца — один раз (порог -1)
+
+
+def porog_kredita(dni: int) -> int | None:
+    """Какой порог напоминания уже наступил: наименьший из (30, 14, 7, 3, 1, 0), не меньший числа оставшихся дней; кончился — -1; ещё далеко — None."""
+    if dni < 0:
+        return -1
+    return min((x for x in KREDIT_PORYADOK if dni <= x), default=None)
+
+
+def napominanie_kredita(konec, seichas: datetime, ostatok=None) -> tuple[str, dict]:
+    """⏰ кредит Azure скоро кончится / кончился. Остаток, если владелец его записывал, — одной строкой. Куда дальше — решает владелец, поэтому только факт и что проверить."""
+    dni = (konec - seichas.date()).days
+    if dni > 0:
+        zag = f'Кредит Azure кончится через {dni_slovom(dni)} — {konec.strftime("%d.%m.%Y")}'
+    elif dni == 0:
+        zag = f'Кредит Azure кончается сегодня — {konec.strftime("%d.%m.%Y")}'
+    else:
+        zag = f'Кредит Azure кончился {konec.strftime("%d.%m.%Y")}'
+    telo = ('После этого расходы Azure пойдут по обычной оплате.' if dni >= 0 else 'Расходы Azure теперь идут по обычной оплате.')
+    return (f'⏰ <b>{zag}</b>\n' + (f'Остаток, который вы записывали: {ostatok}.\n' if ostatok else '') + telo +
+            '\nПроверьте в портале Azure (Cost Management → Credits), чем оплата продолжится, и скажите директору, если дата другая: он поправит '
+            '<code>kredit_konec</code> в файле порогов.'), {'inline_keyboard': [[{'text': KN_MENYU, 'callback_data': 'menu'}]]}
+
+
 def napominanie_kursa(kurs: float, data, seichas: datetime) -> tuple[str, dict]:
     """⏰ курс фунта в файле порогов записан давно: суммы в фунтах считаются по нему. Обновляет директор (бот курс не меняет)."""
     dni = (seichas.date() - data).days

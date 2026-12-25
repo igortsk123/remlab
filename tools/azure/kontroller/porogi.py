@@ -61,7 +61,10 @@ KREDIT_DATA = 'kredit_data'
 # kurs_data — дата (ГГГГ-ММ-ДД), на которую записан kurs_gbp; ставит тот, кто правит курс (раз в месяц, Z113 ❓58, директор 25.12). Только вместе с kurs_gbp;
 # kurs_gbp без даты тоже годен (файлы, записанные до этого ключа).
 KURS_DATA = 'kurs_data'
-DOP_KLYUCHI = frozenset(NEOBYAZATELNYE) | {KREDIT_DATA, KURS_DATA}
+# kredit_konec — дата (ГГГГ-ММ-ДД), когда кончается кредит Azure; ставит директор по слову владельца (Z113 ❓55, 25.12); бот напоминает ⏰ за 30/14/7/3/1 день,
+# в день конца и один раз после. Ключ необязателен и не связан с остатком кредита.
+KREDIT_KONEC = 'kredit_konec'
+DOP_KLYUCHI = frozenset(NEOBYAZATELNYE) | {KREDIT_DATA, KURS_DATA, KREDIT_KONEC}
 
 
 def proverit(p):
@@ -74,6 +77,8 @@ def proverit(p):
         osh.append('kredit_ostatok и kredit_data — только вместе')
     elif KREDIT_DATA in p and kredit(p) is None:
         osh.append(f'{KREDIT_DATA}={p[KREDIT_DATA]!r}: нужна дата ГГГГ-ММ-ДД, 2026–2100')
+    if KREDIT_KONEC in p and kredit_konec(p) is None:
+        osh.append(f'{KREDIT_KONEC}={p[KREDIT_KONEC]!r}: нужна дата ГГГГ-ММ-ДД, 2026–2100')
     if KURS_DATA in p and 'kurs_gbp' not in p:
         osh.append('kurs_data — только вместе с kurs_gbp')
     elif KURS_DATA in p and kurs_data(p) is None:
@@ -125,6 +130,22 @@ def kredit(p):
     except ValueError:
         return None
     return (v, dt) if 2026 <= dt.year <= 2100 else None
+
+
+def _data(p, klyuch):
+    d = (p or {}).get(klyuch)
+    if not isinstance(d, str) or len(d) != 10:
+        return None
+    try:
+        dt = date.fromisoformat(d)
+    except ValueError:
+        return None
+    return dt if 2026 <= dt.year <= 2100 else None
+
+
+def kredit_konec(p):
+    """Дата конца кредита Azure (date) из файла порогов или None (нет ключа или негодна)."""
+    return _data(p, KREDIT_KONEC)
 
 
 def kurs_data(p):

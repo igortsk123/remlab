@@ -5013,5 +5013,85 @@ def test_opros_zovet_napominanie_kursa_i_ono_ne_lomaet_priem_klyucha(tmp_path):
     b, _ = bot(tmp_path, mir)
     zvali = []
     b.napominanie_kursa = lambda state: (zvali.append(state), 1 / 0)[1]                                   # даже упавшее — приём не рушится
+    b.napominanie_kredita = lambda state: (zvali.append(state), 1 / 0)[1]
     b.opros({'offset': 0})
-    assert len(zvali) == 1
+    assert len(zvali) == 2
+
+
+# ── ⏰ конец кредита Azure (директор 25.12, ❓55) ───────────────────────────────────────────────────────────────────────────────────────
+def test_porog_kredita_30_14_7_3_1_0_posle(tmp_path):
+    assert [TE.porog_kredita(n) for n in (45, 31, 30, 29, 15, 14, 8, 7, 4, 3, 2, 1, 0, -1, -20)] == [None, None, 30, 30, 30, 14, 14, 7, 7, 3, 3, 1, 0, -1, -1]
+
+
+def test_napominanie_kredita_kazhdyj_porog_odin_raz_i_novaya_data_nachinaet_zanovo(tmp_path):
+    mir = Mir()
+    pf = tmp_path / 'porogi.json'
+    b, _ = bot(tmp_path, mir, porogi_file=str(pf))
+    nachalo = b.sejchas()
+    konec = nachalo.date() + timedelta(days=40)
+
+    def zapisat(data=None, **kw):
+        d = dict(PG.PO_UMOLCHANIYU, **kw)
+        if data is not None:
+            d['kredit_konec'] = data.isoformat()
+        pf.write_text(json.dumps(d))
+
+    def cherez(dni):
+        b.sejchas = lambda: nachalo + timedelta(days=dni)
+
+    chislo, st = len(otvety(mir)), {}
+    b.napominanie_kredita(st)                                                                           # файла нет — тишина
+    zapisat()
+    b.napominanie_kredita(st)                                                                           # ключа нет — тишина
+    zapisat(konec)
+    cherez(9)                                                                                           # осталось 31 — ещё далеко
+    b.napominanie_kredita(st)
+    assert len(otvety(mir)) == chislo and not st
+    cherez(10)                                                                                          # осталось 30
+    b.napominanie_kredita(st)
+    assert len(otvety(mir)) == chislo + 1 and otvety(mir)[-1].startswith('⏰ <b>Кредит Azure кончится через 30 дней — ') and knopki_dannye(mir) == ['menu']
+    assert 'kredit_konec' in otvety(mir)[-1] and st['napomnil_kredit'] == {'data': konec.isoformat(), 'porog': 30}
+    b.napominanie_kredita(st)                                                                           # тот же порог — не повторяем
+    cherez(25)                                                                                          # осталось 15 — тот же порог 30
+    b.napominanie_kredita(st)
+    assert len(otvety(mir)) == chislo + 1
+    cherez(26)                                                                                          # осталось 14
+    b.napominanie_kredita(st)
+    assert len(otvety(mir)) == chislo + 2 and 'через 14 дней' in otvety(mir)[-1]
+    cherez(40)                                                                                          # день конца
+    b.napominanie_kredita(st)
+    assert otvety(mir)[-1].startswith('⏰ <b>Кредит Azure кончается сегодня — ') and 'После этого расходы Azure пойдут' in otvety(mir)[-1] and len(otvety(mir)) == chislo + 3     # пороги 7, 3, 1 пропущены (опрос не шёл) — приходит только последний
+    cherez(42)                                                                                          # кончился
+    b.napominanie_kredita(st)
+    assert otvety(mir)[-1].startswith('⏰ <b>Кредит Azure кончился ') and 'теперь идут по обычной оплате' in otvety(mir)[-1] and len(otvety(mir)) == chislo + 4
+    cherez(60)
+    b.napominanie_kredita(st)                                                                           # после конца — один раз
+    assert len(otvety(mir)) == chislo + 4
+    zapisat(nachalo.date() + timedelta(days=65))                                                         # дату продлили — счёт заново (осталось 5 → порог 7)
+    b.napominanie_kredita(st)
+    assert len(otvety(mir)) == chislo + 5 and 'через 5 дней' in otvety(mir)[-1] and st['napomnil_kredit']['porog'] == 7
+
+
+def test_napominanie_kredita_pokazyvaet_ostatok_esli_zapisan_i_stroka_poroga_znaet_konec(tmp_path):
+    mir = Mir()
+    pf = tmp_path / 'porogi.json'
+    b, _ = bot(tmp_path, mir, porogi_file=str(pf))
+    seichas = b.sejchas().date()
+    konec = (seichas + timedelta(days=3)).isoformat()
+    pf.write_text(json.dumps(dict(PG.PO_UMOLCHANIYU, kredit_konec=konec)))
+    b.napominanie_kredita({})
+    assert 'Остаток, который вы записывали' not in otvety(mir)[-1]
+    pf.write_text(json.dumps(dict(PG.PO_UMOLCHANIYU, kredit_konec=konec, kredit_ostatok=1234.5, kredit_data=seichas.isoformat())))
+    b.napominanie_kredita({})
+    assert 'Остаток, который вы записывали: 1 234,50 долл. на ' in otvety(mir)[-1]
+    assert f' · кредит до {(seichas + timedelta(days=3)).strftime("%d.%m.%Y")}' in b._stroka_kredita(json.loads(pf.read_text()))
+    assert ' · кредит до ' not in b._stroka_kredita(dict(PG.PO_UMOLCHANIYU))
+
+
+def test_kredit_konec_neobyazatelnyj_kluch_i_dolzhen_byt_datoj():
+    ok = dict(PG.PO_UMOLCHANIYU, kredit_konec='2027-03-01')
+    assert PG.proverit(ok) == [] and PG.kredit_konec(ok).isoformat() == '2027-03-01' and PG.kredit_konec({}) is None
+    for plokho in ('01.03.2027', '2027-13-01', '2025-03-01', 5, None, '2027-3-1'):
+        assert PG.proverit(dict(PG.PO_UMOLCHANIYU, kredit_konec=plokho)), plokho
+        assert PG.kredit_konec({'kredit_konec': plokho}) is None
+    assert PG.otpechatok(ok) != PG.otpechatok(dict(ok, kredit_konec='2027-04-01'))

@@ -2340,7 +2340,8 @@ class Bot:
         k = P.kredit(p)
         if not k:
             return 'Остаток кредита: не записан — нажмите «' + KNOPKA_KREDIT + '»'
-        return f'Остаток кредита: {den_kredita(k[0])} долл. на {data_kredita(k[1], self._segodnya())}'
+        konec = P.kredit_konec(p)
+        return f'Остаток кредита: {den_kredita(k[0])} долл. на {data_kredita(k[1], self._segodnya())}' + (f' · кредит до {konec.strftime("%d.%m.%Y")}' if konec else '')
 
     def vvod_kredita(self, cq: dict | None) -> None:
         """«💳 Остаток кредита»: то же сообщение превращается в «пришлите остаток и дату»; ответ ждём 5 минут."""
@@ -2839,6 +2840,25 @@ class Bot:
             self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
             state['napomnil'] = segodnya
 
+    def napominanie_kredita(self, state: dict) -> None:
+        """Конец кредита Azure (`kredit_konec` в файле порогов): ⏰ за 30/14/7/3/1 день, в день конца и один раз после; каждый порог — один раз для данной даты.
+        Дату поменяли — начинается заново. Нет файла или ключа — молчим."""
+        p, _ = self._tekushchie_porogi()
+        konec = P.kredit_konec(p)
+        if not konec:
+            return
+        seichas = self.sejchas()
+        porog = TE.porog_kredita((konec - seichas.date()).days)
+        if porog is None:
+            return
+        bylo = state.get('napomnil_kredit') or {}
+        if bylo.get('data') == konec.isoformat() and isinstance(bylo.get('porog'), int) and bylo['porog'] <= porog:
+            return
+        k = P.kredit(p)
+        tekst, markup = TE.napominanie_kredita(konec, seichas, f'{den_kredita(k[0])} долл. на {data_kredita(k[1], self._segodnya())}' if k else None)
+        self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
+        state['napomnil_kredit'] = {'data': konec.isoformat(), 'porog': porog}
+
     def napominanie_kursa(self, state: dict) -> None:
         """Раз в сутки: курс фунта в файле порогов записан больше 40 дней назад (`kurs_data`) → одно сообщение. Нет курса, даты или файла — молчим."""
         p, _ = self._tekushchie_porogi()
@@ -2916,8 +2936,10 @@ class Bot:
         if state.get('v_rabote') and not d.get('result'):  # повтор незакрытого и в тихие минуты
             self.vosstanovit(state, sohranit)
         self.napominanie(state)
-        with contextlib.suppress(Exception):  # напоминание про курс не должно мешать приёму ключа
+        with contextlib.suppress(Exception):  # напоминания про курс и про конец кредита не должны мешать приёму ключа
             self.napominanie_kursa(state)
+        with contextlib.suppress(Exception):
+            self.napominanie_kredita(state)
 
     def _dolg(self, mid, dobavit: bool, strogo: bool = False) -> None:
         """Список `dolg_udalit` в состоянии: сообщения с секретом, удаление которых Telegram ещё не подтвердил. Номера, не тексты."""
