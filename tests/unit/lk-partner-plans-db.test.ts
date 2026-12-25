@@ -149,10 +149,13 @@ describe.skipIf(!URL)("кабинет партнёра: задания (real pos
 
   it("поиск: начало номера задания, кусок «Вашего номера» или номера из API без учёта регистра; % и _ — обычные знаки", async () => {
     const a = await make("А");
-    const j1 = await job(a.id, "ORD-7714", { until: 50 });
-    await job(a.id, "ord-9001", { until: 50, label: "Дом_на %холме" });
+    // Номера заданий — свои, а не случайные: «начало номера» из 6 знаков при `lkpl-` + одного случайного знака совпадало у двух заданий
+    // с вероятностью 1/36 и CI краснел («expected 2 to be 1», 25.12). Здесь начала заведомо разные.
+    const j1 = await job(a.id, "ORD-7714", { until: 50, id: "lkpl-poisk-odin-xxxxxx" });
+    await job(a.id, "ord-9001", { until: 50, label: "Дом_на %холме", id: "lkpl-poisk-dva-xxxxxxx" });
     const q = async (s: string) => (await view(a.cookie, `?q=${encodeURIComponent(s)}`)).items.length;
-    expect(await q(j1.slice(0, 6))).toBe(1);
+    expect(await q(j1.slice(0, 12))).toBe(1);   // начало номера задания (12 знаков — только первое)
+    expect(await q("lkpl-poisk-")).toBe(2);   // общее начало — оба
     expect(await q("ord-77")).toBe(1);
     expect(await q("ORD-")).toBe(2);
     expect(await q("ДОМ_НА")).toBe(1);
