@@ -8,6 +8,8 @@
 
 Этот инструмент честно подтверждает такую правку и сдвигает позицию — одним событием `ad2.poziciya` с пометкой `pereosnova`:
   • принятые строки журнала (первые `strok` по позиции) сверяются со строками, дословно сохранёнными в `legacy` при приёме;
+  • текст `nachalo` вправе измениться ТОЛЬКО заменой токена бота (число, двоеточие, от 30 знаков букв/цифр/«_»/«-») на «<токен скрыт>»: старый текст после такой маскировки
+    должен совпасть с новым (пробелы сразу после метки — добивка до прежней длины — не в счёт); обрезка, пустое, другой текст, null, другой токен — отказ;
   • отличаться может только то, что разрешено явно (`--polya`, по умолчанию одно поле `nachalo` — текст сообщения): тот же набор
     ключей, те же значения остальных полей. Иное (другая строка, удалена, добавлена посреди, файл короче) — отказ, ничего не пишется;
   • без `--da` — только показ (что разойдётся и какая будет новая позиция); с `--da` — одна запись в базу.
@@ -18,6 +20,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -26,6 +29,27 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import dozapis as dz  # noqa: E402
 import store as s  # noqa: E402
+
+
+TOKEN = re.compile(r'\d+:[\w-]{30,}')                               # токен Telegram-бота: число, двоеточие, 35 знаков [A-Za-z0-9_-]
+SKRYT = '<токен скрыт>'
+TEKST = 'nachalo'                                                 # текст сообщения: меняться может ТОЛЬКО заменой токена на SKRYT (остальные явно разрешённые поля — по слову директора как есть)
+
+
+def maskirovat(t: str) -> str:
+    return TOKEN.sub(SKRYT, t)
+
+
+def bez_otbivki(t: str) -> str:
+    """Пробелы сразу после метки не считаются: при скрытии 25.12 метку добивали пробелами (D05c, строка 2008: токен 46 знаков → метка и 23 пробела)."""
+    return re.sub(re.escape(SKRYT) + ' +', SKRYT, t)
+
+
+def tolko_zamena_tokena(staroe, novoe) -> bool:
+    """Новый текст — старый, где каждый токен бота заменён на «<токен скрыт>» (после метки допустимы добивочные пробелы), и в старом токен БЫЛ.
+    Обрезка, пустое, другой текст, null, ДРУГОЙ токен вместо прежнего — нет."""
+    return (isinstance(staroe, str) and isinstance(novoe, str) and staroe != novoe and bool(TOKEN.search(staroe))
+            and maskirovat(novoe) == novoe and bez_otbivki(maskirovat(staroe)) == bez_otbivki(novoe))
 
 
 def plan(c, zs: str, zh: bytes, polya=('nachalo',)):
@@ -49,6 +73,8 @@ def plan(c, zs: str, zh: bytes, polya=('nachalo',)):
         raznye = sorted(x for x in a if a[x] != b[x])
         s.check(raznye and all(x in polya for x in raznye),
                 f'строка {k}: разошлись поля {raznye}, разрешено только {list(polya)} — сверить вручную')
+        s.check(TEKST not in raznye or tolko_zamena_tokena(a[TEKST], b[TEKST]),
+                f'строка {k}: поле {TEKST} изменено не только заменой токена на «{SKRYT}» (обрезка, пустое, другой текст) — это порча, а не скрытие токена; сверить вручную')
         izm.append({'strok': k, 'polya': raznye})
     pref = b''.join(x + b'\n' for x in stroki[:strok0])
     return {'bajty': len(pref), 'sha': s.sha(pref), 'strok': strok0, 'bylo': {'bajty': bajty0, 'sha': sha0}, 'izmeneny': izm}, pref

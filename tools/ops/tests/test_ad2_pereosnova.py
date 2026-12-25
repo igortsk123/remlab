@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 
 import pytest
@@ -226,3 +227,63 @@ def test_podtverzhdenie_ne_pokryvaet_drugie_stroki(tmp_path):
     fq.write_text(''.join(x + '\n' for x in stroki), encoding='utf-8')
     k = _kontrol_common(db, q)
     assert k['propuski_redakcij'] == 2 and not k['prefiks_ok'], k                   # правка и новой строки, и (раз начало файла не то, что подтверждено) старой подтверждённой — обе видны
+
+
+def _tekst_911(novoe):
+    """Правка строки слова 911: поле nachalo заменено на novoe (любое значение JSON), остальное то же."""
+    def mut(stroki):
+        out = []
+        for x in stroki:
+            if '"id": 911' in x:
+                e = json.loads(x)
+                e['nachalo'] = novoe
+                x = json.dumps(e, ensure_ascii=False)
+            out.append(x)
+        return out
+    return mut
+
+
+@pytest.mark.parametrize('novoe', ['<то', '', 'совсем другой текст', None, 5, '<токен скрыт>', '<токен скрыт>   '],
+                         ids=['obrezka3', 'pustoe', 'drugoj_tekst', 'null', 'chislo', 'bez_hvosta', 'inye_probely'])
+def test_pereosnova_nachalo_tolko_zamena_tokena_ostalnoe_otkaz(tmp_path, novoe):
+    db, p, f = _prinyat(tmp_path)
+    do = _poziciya(db)
+    q, fq = _pravka(tmp_path, p, _tekst_911(novoe))
+    with pytest.raises(s.Conflict, match='не только заменой токена') as e:
+        po.pereosnova(db, 'D05c', fq, da=True)
+    assert 'строка 2' in str(e.value) and TOKEN not in str(e.value)
+    assert _poziciya(db) == do and not [x for x in os.listdir(tmp_path) if 'do-pereosnovy' in x], 'отказ — ничего не записано, копия не сделана'
+    r = subprocess.run([sys.executable, '-B', os.path.join(os.path.dirname(po.__file__), 'pereosnova.py'), str(db), '--istochnik', 'D05c', '--fayl', str(fq), '--da'],
+                       capture_output=True, text=True)
+    assert r.returncode == 2 and r.stderr.startswith('ОТКАЗ'), (r.returncode, r.stderr[-200:])
+
+
+def test_pereosnova_drugoj_token_vmesto_prezhnego_otkaz(tmp_path):
+    db, p, f = _prinyat(tmp_path)
+    q, fq = _pravka(tmp_path, p, _tekst_911('987654321:BBFAKEFAKEFAKEFAKEFAKEFAKEFAKE_9999   x'))
+    with pytest.raises(s.Conflict, match='не только заменой токена'):
+        po.pereosnova(db, 'D05c', fq)
+
+
+def test_pereosnova_zamena_tokena_s_ostalnym_tekstom_prohodit(tmp_path):
+    db, p, f = _prinyat(tmp_path)
+    q, fq = _pravka(tmp_path, p, _tekst_911('<токен скрыт>   x'))
+    pl, st = po.pereosnova(db, 'D05c', fq)
+    assert st == 'proba' and [x['strok'] for x in pl['izmeneny']] == [2]
+
+
+def test_tolko_zamena_tokena_pravila():
+    t = po.tolko_zamena_tokena
+    assert t(TOKEN + ' @RemLab', '<токен скрыт>' + ' ' * 23 + ' @RemLab') and t(TOKEN + ' @RemLab', '<токен скрыт> @RemLab')      # как 25.12: метка добита пробелами
+    assert not t(TOKEN + ' @RemLab', '<токен скрыт>' + ' ' * 23 + ' @Other') and not t('<токен скрыт> a', '<токен скрыт>   a')       # другой хвост; в старом токена не было
+    assert not t(TOKEN + ' a b', '<токен скрыт> ' + ' ' * 5 + 'a')                                                                  # пробелы ВНУТРИ текста не добивка
+    assert not t(TOKEN + ' a  b', '<токен скрыт> a b')                                                                       # пробелы в остальном тексте менять нельзя
+    assert t(TOKEN + ' и дальше ' + TOKEN, '<токен скрыт> и дальше <токен скрыт>')
+    assert not t(TOKEN, TOKEN) and not t(TOKEN + ' x', '<токен скрыт>') and not t('abc', 'abc')
+    assert not t(TOKEN, None) and not t(None, '<токен скрыт>') and not t('', '')
+
+
+def test_vremya_ne_token():
+    """«10:30» и подобное — не токен: заменить его на «<токен скрыт>» нельзя (иначе любой текст с двоеточием можно стереть)."""
+    assert not po.tolko_zamena_tokena('встреча 10:30 завтра', 'встреча <токен скрыт> завтра')
+    assert not po.tolko_zamena_tokena('счёт 12345:abc', 'счёт <токен скрыт>')
