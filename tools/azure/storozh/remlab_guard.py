@@ -134,6 +134,25 @@ def summa(c, s_ts):
     return c.execute('SELECT coalesce(sum(summa),0) FROM rashod WHERE ts > ?', (s_ts.isoformat(),)).fetchone()[0]
 
 
+CHTO_GPT = 'GPT'                                       # метка строки расхода в таблице rashod: токены GPT (учёт предохранителя)
+
+
+def summa_gpt(c, s_ts):
+    return c.execute('SELECT coalesce(sum(summa),0) FROM rashod WHERE ts > ? AND chto = ?', (s_ts.isoformat(), CHTO_GPT)).fetchone()[0]
+
+
+def gpt_prirashchenie(c, gs):
+    """Сколько долларов GPT прибавилось с прошлого чтения Azure Monitor (месяц нарастающим итогом). Первое чтение — 0 (историю до сторожа не считаем); новый месяц —
+    весь месячный итог; чтение не удалось или то же самое (кэш) — 0."""
+    if not (gs and gs.get('ok')):
+        return 0.0
+    prev = sost(c, 'gpt_pred', None)
+    sost_zapisat(c, 'gpt_pred', dict(mesyac=gs['mesyac']))                  # то же чтение из кэша даёт ту же сумму — прибавка 0, второй раз не считается
+    if not prev:
+        return 0.0
+    return max(0.0, gs['mesyac'] - prev['mesyac']) if gs['mesyac'] >= prev['mesyac'] else gs['mesyac']
+
+
 def stoimost_chasa(r, ceny):
     """Цена часа вычислительного ресурса; None — цены нет (такой ресурс сторож считает неизвестным по цене и гасит)."""
     if r['tip'] == 'vm':
@@ -212,10 +231,13 @@ def nakopit(c, now, snimok, ceny):
     s = (h.get('blob_hot_gb', 0) * ceny.get('blob_hot_gb_mes', 0) + h.get('blob_cool_gb', 0) * ceny.get('blob_cool_gb_mes', 0)
          + h.get('acr_gb', 0) * ceny.get('acr_gb_mes', 0) + h.get('diski_gb', 0) * ceny.get('disk_gb_mes', 0)) * dt_mes
     s += snimok.get('trafik_gb', 0) * ceny.get('trafik_gb', 0)
-    s += snimok.get('gpt_vhod_1k', 0) * ceny.get('gpt_vhod_1k', 0) + snimok.get('gpt_vyhod_1k', 0) * ceny.get('gpt_vyhod_1k', 0)
     if s:
-        c.execute('INSERT INTO rashod VALUES (?,?,?,?)', (now.isoformat(), s, None, 'хранилище, трафик, GPT'))
+        c.execute('INSERT INTO rashod VALUES (?,?,?,?)', (now.isoformat(), s, None, 'хранилище, трафик'))
         vsego += s
+    g = snimok.get('gpt_dollary', 0)                 # GPT: приращение расхода по токенам между двумя чтениями Azure Monitor (круг 1 Astra, п. 2); отдельная строка — по ней ищем виновника
+    if g > 0:
+        c.execute('INSERT INTO rashod VALUES (?,?,?,?)', (now.isoformat(), g, None, CHTO_GPT))
+        vsego += g
     return vsego
 
 
@@ -379,9 +401,16 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
                 dob(r, 'контроллер молчит, видеокарта работает', 'освободить')
     chas, sutki = summa(c, now - timedelta(hours=1)), summa(c, now - timedelta(days=1))
     if chas > porogi['chas'] or sutki > porogi['sutki_myagko']:
-        dorogie = sorted(vm + [r for r in res if r['tip'] == 'ca_job' and r.get('rabotaet')], key=lambda r: -tsena_dlya_scheta(r, ceny)[0])
-        for r in dorogie[:1] or [dict(id='все вычислительные', nachalo=now.date().isoformat())]:
-            dob(dict(r, nachalo=now.strftime('%Y-%m-%dT%H')), f'расход выше нормы: час {chas:.2f}, сутки {sutki:.2f}', 'освободить виновника')
+        gpt_chas, gpt_sutki = summa_gpt(c, now - timedelta(hours=1)), summa_gpt(c, now - timedelta(days=1))
+        gpt_uch = [r for r in res if r['tip'] == 'openai' and r.get('teg_servis') == 'gpt' and r.get('rabotaet')]
+        gpt_vinovat = bool(gpt_uch) and ((chas > porogi['chas'] and gpt_chas * 2 >= chas) or (sutki > porogi['sutki_myagko'] and gpt_sutki * 2 >= sutki))
+        if gpt_vinovat:                                                  # больше половины траты — токены GPT: гасим развёртывания, а не чужую машину (в чат — без денег)
+            for r in gpt_uch:
+                dob(r, 'GPT по токенам: расход выше нормы (предохранитель)', 'остановить', 0)
+        else:
+            dorogie = sorted(vm + [r for r in res if r['tip'] == 'ca_job' and r.get('rabotaet')], key=lambda r: -tsena_dlya_scheta(r, ceny)[0])
+            for r in dorogie[:1] or [dict(id='все вычислительные', nachalo=now.date().isoformat())]:
+                dob(dict(r, nachalo=now.strftime('%Y-%m-%dT%H')), f'расход выше нормы: час {chas:.2f}, сутки {sutki:.2f}', 'освободить виновника')
     return out
 
 
@@ -822,6 +851,7 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
         kesh = AZ.schet_gpt_zhivoj(az, uch, sost(c, 'gpt_schet_kesh'), now, (ceny or {}).get('gpt_1m'))   # только чтение (метрики Azure Monitor); кэш 2 мин
         sost_zapisat(c, 'gpt_schet_kesh', kesh)
         snimok['gpt_schet'] = kesh['data']
+        snimok['gpt_dollary'] = gpt_prirashchenie(c, kesh['data'])           # предохранитель «час/сутки» видит и токены GPT
     porogi_ = chitat(x.porogi)
 
     def kurs_zhivoj():                                    # курс в файле порогов — запасной; живой — ЕЦБ раз в сутки (общий кэш с ботом)
