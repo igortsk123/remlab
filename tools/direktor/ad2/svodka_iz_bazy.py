@@ -227,7 +227,7 @@ def ocenki_otkrytyh(c, now, otkr, okna):
     def ocenka(z, kom):
         h = posl_nabl(c, z['id'], 'hod_last')
         hod_txt = h[1] if h and h[2] == 'measured' else None
-        dop = {'reestr': hz.vremya_reestra(z.get('kto'), now), 'zhurnal': zhur.get(z['id']), 'kommit': kom.get(z['id'])}
+        dop = {'reestr': hz.vremya_reestra(z.get('kto'), now), 'zhurnal': zhur.get(z['id']), 'kommit': kom.get(z['id']), 'zz': z.get('zz_ts')}   # Z76 п. 2: + событие журнала задач
         if okna:
             import rabochie
             return hz.ocenit(hod_txt, okna['hod'].get(z['id']), z['id'] in okna['zanyaty'], dop, now, porog=rabochie.STOIT_CH, okna=True)
@@ -250,6 +250,7 @@ def sobrat(c, now, md=True, schetchiki=True, poluchatel=None):
     bp = posl_batch(c, 'D04p')
     pok = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D04p'", (bp,))}
     zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6], chto=(f[7].strip() if len(f) > 7 else '')) for z, f, _ in rows]
+    zhurnal_vmesto_reestra(zz, now)                                   # Z76 п. 2: тот же счёт, что в короткой сводке (/plan и короткий текст не расходятся)
     pri = None if schetchiki else priyomki(c, now, poluchatel)         # Z110 п. 1: полный /plan показывает приёмку (та же, что в коротком тексте); сверка с ручной — прежняя
     if schetchiki:
         z0, z1 = shapka(plan_dnya(c, now, zz), now)
@@ -511,6 +512,20 @@ def ne_v_rabote_zhurnalom(d=None):
         return set()
 
 
+def zhurnal_vmesto_reestra(zz, now):
+    """Z76 п. 2 (выпуск 25.12 21:31: Z60 «ждёт: отбор r5…» при возврате и SHA в main, Z130 «стоит 3 ч» при ПОМОЩИ r6): у каждой задачи со словарём zz — время последнего события
+    журнала задач (`zz_ts`, считается ходом) и, если оно НОВЕЕ строки реестра, строка «кто» по журналу (hod_zadachi.kto_iz_zhurnala) вместо реестровой. Журнала нет — как раньше."""
+    import hod_zadachi as hz
+    ev = hz.sobytiya_zhurnala()
+    for z in zz:
+        e = ev.get(z['id'])
+        if e:
+            z['zz_ts'] = e['ts']
+        nk = hz.kto_iz_zhurnala(z['kto'], e, now)
+        if nk:
+            z['kto'], z['kto_iz_zhurnala'] = nk, True
+
+
 def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, shablon=False, gotovoe='off', pokaz=None):
     """Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из последней ДОШЕДШЕЙ сводки; застрявшие — ход > SVEZHO_CH.
     voprosy — строки ❓ директора: по формату — в текст (≤ MAKS_VOPROSOV), прочие — в /plan. proch — словарь-приёмник (None — не нужен) для того, что
@@ -523,6 +538,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
     voprosy, _ = vladelec.otfiltrovat_voprosy(c, voprosy, now.isoformat() if getattr(now, 'tzinfo', None) else None)   # закрытые владельцем вопросы не повторяем
     _, rows = zadachi(c)
     zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6], chto=(f[7].strip() if len(f) > 7 else '')) for z, f, _ in rows]
+    zhurnal_vmesto_reestra(zz, now)                                   # Z76 п. 2: событие журнала новее строки реестра — показываем его
     pri = priyomki(c, now, poluchatel)                                # Z110 п. 1: приёмка — по ревизии и событию accepted, не по % реестра
     zakryty = set() if os.environ.get('AD2_BEZ_SETI') else zakrytye_zhurnalom()   # Z104 п. 4: закрыто в журнале с проверкой — не «без проверки»
     for z in zz:

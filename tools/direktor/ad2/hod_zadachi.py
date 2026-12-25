@@ -6,12 +6,14 @@
   sob     — события окна рабочего по задаче (при workers_v2=vkl);
   reestr  — время в начале 5-й колонки реестра («ДД.ММ ЧЧ:ММ», Лондон);
   kommit  — коммит с номером `Zn` в сообщении (`git log --all --since`, только время и номер);
-  zhurnal — закрытие слова владельца, в адресе которого назван `Zn`.
-«Стоит» — только если ВСЕ пять старше порога и окна задачи в ходе нет; в строке — откуда последний ход. Модель не вызывается.
+  zhurnal — закрытие слова владельца, в адресе которого назван `Zn`;
+  zz      — (Z76 п. 2, 25.12) последнее событие журнала задач (ХОД, СДАЛ, ВОЗВРАТ, ПОМОЩЬ…) — «стоит 3 ч» при ПОМОЩИ час назад было ложью.
+«Стоит» — только если ВСЕ места старше порога и окна задачи в ходе нет; в строке — откуда последний ход. Модель не вызывается.
 Задача без прежней основы (нет ни `hod.txt`, ни событий, ни окна) «стоящей» не становится — как и раньше, «нет данных» ≠ «стоит»."""
 import os
 import re
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -19,7 +21,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LONDON = ZoneInfo('Europe/London')
 OKNO_KOMMITOV_CH = 48
 ISTOCHNIKI_ZHURNALA = ('D05', 'D05p', 'D05c')
-IMENA = {'hod': 'hod.txt', 'sob': 'окно рабочего', 'reestr': 'реестр', 'kommit': 'коммит', 'zhurnal': 'журнал владельца'}
+IMENA = {'hod': 'hod.txt', 'sob': 'окно рабочего', 'reestr': 'реестр', 'kommit': 'коммит', 'zhurnal': 'журнал владельца', 'zz': 'журнал задач'}
+ZZ_NE_HOD = ('NOVAYA', 'OCHERED')          # импорт из реестра и очередь — не ход: время такой записи ничего не говорит о работе
 RX_REESTR = re.compile(r'^\s*(\d{1,2})\.(\d{2})\s+(\d{1,2}):(\d{2})(?!\d)')
 RX_Z = re.compile(r'(?<![A-Za-z0-9])Z(\d+)(?!\d)')
 
@@ -72,6 +75,49 @@ def zhurnal_zakrytiya(c):
     except Exception:  # noqa: BLE001  — сводка не падает из-за журнала
         return {}
     return out
+
+
+def sobytiya_zhurnala(d=None):
+    """Z76 п. 2: {Z: dict(status, ts, okno, kogo)} — ПОСЛЕДНЕЕ событие каждой задачи в журнале задач (любое: ХОД, СДАЛ, ВОЗВРАТ, ПОМОЩЬ, ПАУЗА…), кроме импорта и очереди
+    (NOVAYA/OCHERED: время записи — не работа). Журнал не читается / сети нет (тесты) — {}: сводка не падает, всё как раньше."""
+    if os.environ.get('AD2_BEZ_SETI'):
+        return {}
+    try:
+        sys.path[:0] = [os.path.join(HERE, '..')]
+        import zhurnal_zadach as ZZ
+        st, _ = ZZ.sostoyanie(d)
+        return {z: dict(status=zs['status'], ts=zs['ts'], okno=zs.get('okno'), kogo=zs.get('kogo')) for z, zs in st['z'].items()
+                if zs.get('ts') and zs['status'] not in ZZ_NE_HOD}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def kto_iz_zhurnala(kto, ev, now):
+    """Z76 п. 2: строка «кто» реестра (zadachi.tsv) → строка по журналу задач, если событие журнала НОВЕЕ строки реестра (у строки без времени в начале — любое событие:
+    реестр её не датирует). Иначе None — реестр остаётся как есть. Так «ждёт: отбор r5…» не переживает возврат и сдачу, а «стоит N ч» не считается от старой строки.
+    Фраза не содержит « — », «;», «. » (kto_kratko режет по ним) и годится после «ждёт: » / «дальше: »."""
+    if not ev:
+        return None
+    t = _dt(ev['ts'])
+    tr = vremya_reestra(kto, now)
+    if tr is not None and t <= tr:
+        return None
+    hhmm = t.astimezone(LONDON).strftime('%H:%M') if t.astimezone(LONDON).date() == _dt(now).astimezone(LONDON).date() else t.astimezone(LONDON).strftime('%d.%m %H:%M')
+    okno = ev.get('okno') or 'окно не названо'
+    st = ev['status']
+    if st == 'SDAL':
+        return f'ждёт приёмки (сдано {okno}, {hhmm})'
+    if st == 'ZHDU':
+        return f"ждёт {ev.get('kogo') or 'внешнего'} (журнал, {hhmm})"
+    if st == 'PAUZA':
+        return f'пауза владельца (журнал, {hhmm})'
+    if st == 'STOP':
+        return f'остановлена рабочим {okno} (журнал, {hhmm})'
+    if st == 'ZAKRYT':
+        return f'закрыта (журнал, {hhmm})'
+    if st == 'OTMENENA':
+        return f'снята (журнал, {hhmm})'
+    return f'в работе у {okno} (журнал, {hhmm})'                      # PRINYAL / HOD / NAZNACHENA
 
 
 def kommity(now, repo=HERE, run=subprocess.run):
