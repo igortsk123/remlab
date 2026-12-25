@@ -348,6 +348,45 @@ def test_setka_ne_trogaet_tkan_bez_reshyotki_i_maska_ogranichivaet():
     assert np.array_equal(out[:, :230], tex[:, :230]) and not np.array_equal(out[:, 230:400], tex[:, 230:400])
 
 
+PD = {**PS, 'setka_min_dolya': 0.01, 'setka_tolshina_dolya': 0.1}      # как в бою: область от 1 % текстуры, рамка вокруг большой дыры не стирается
+
+
+def _maska_s_dyroj(h):
+    """Решётка 300×340 и посреди неё квадрат ткани h×h (светлая «дыра» внутри решётки); → (маска решётки, строка центра, столбец центра)."""
+    tex = _tkan_s_setkoj()
+    cy, cx = 250, 230
+    tex[cy - h // 2:cy + h // 2, cx - h // 2:cx + h // 2] = np.clip(112 + np.random.default_rng(5).normal(0, 5, (h, h, 1)), 0, 255).astype(np.uint8)
+    return K.setka_maska(K.svetlota(tex), PD), cy, cx
+
+
+def test_setka_maska_svetlaya_dyra_vnutri_reshyotki_tozhe_reshyotka():
+    if not _have_geo():
+        return
+    for h in (40, 80, 110):
+        m, cy, cx = _maska_s_dyroj(h)
+        assert m[cy, cx] and m[cy - h // 2 + 2, cx] and m[cy, cx + h // 2 - 2], h            # дыра внутри решётки — часть решётки, иначе остаётся светлое окно с краем
+    assert not _maska_s_dyroj(80)[0][20, 20] and not _maska_s_dyroj(80)[0][480, 480]         # вне решётки маска пуста
+
+
+def test_setka_maska_krupnaya_dyra_lomaet_reshyotku_a_ne_zalivaetsya():
+    if not _have_geo():
+        return
+    m, cy, cx = _maska_s_dyroj(130)
+    assert not m[cy, cx] and m.sum() > 50000, int(m.sum())            # большое светлое поле среди клеток — не «дыра решётки»: центр не в маске, а рамка решётки вокруг осталась
+
+
+def test_vidimoe_klyuch_cli_peredayot_porog_20(monkeypatch):
+    seen = {}
+
+    def fake(glb, foto, out, g1=True, g3=True, P=None):
+        seen.update(glb=glb, foto=foto, out=out, g1=g1, g3=g3, P=P)
+        return {'статус': 'ok'}
+    monkeypatch.setattr(K, 'vypolnit', fake)
+    assert K.main(['a.glb', 'f.png', 'o.glb']) == 0 and seen['P'] is None, seen
+    assert K.main(['a.glb', 'f.png', 'o.glb', '--vidimoe']) == 0 and seen['P'] == {'vidimoe_de': 20.0} and seen['g1'] and seen['g3'], seen
+    assert K.main(['a.glb', 'f.png', '--merka', '--vidimoe']) == 0 and seen['out'] is None and seen['P'] == {'vidimoe_de': 20.0}, seen
+
+
 if __name__ == '__main__':
     import pytest
     raise SystemExit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))

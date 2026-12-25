@@ -175,6 +175,37 @@ for _rezhim in (W.K6_ENV, W.K6T_ENV):                               # проба
        and {a for a in _g0['355']['inputs'] if _g0['355']['inputs'][a] != _go['355']['inputs'][a]} == {'count'})
     ok(f'{_rezhim}: кривое значение PIXTEX_K6_UT_PAD/ORBIT — ошибка, а не тихий граф', not _plohie, _plohie)
 
+print('[3б] проба запаса и камер (Z116): узел 356 не тот → ошибка; пометка в результате (замечания приёмки r5)')
+_rezhim_p = _rezhim
+os.environ['PIXTEX_K6_UT_PAD'] = '16'
+_g_plohoj = W.k6_graph('k6_t1.png', 't1', _rezhim_p)
+os.environ.pop('PIXTEX_K6_UT_PAD')
+os.environ['PIXTEX_K6_UT_PAD'] = '16'
+_g_plohoj['356']['class_type'] = 'DrugojUzel'
+try:
+    W.k6_ut_zapas(_g_plohoj)
+    _oshibka356 = None
+except RuntimeError as e:
+    _oshibka356 = str(e)
+ok('PIXTEX_K6_UT_PAD: узел 356 не UnwrapMesh → RuntimeError с номером узла, а не тихий граф', _oshibka356 is not None and '356' in _oshibka356, _oshibka356)
+_g_bez_pad = W.k6_graph('k6_t1.png', 't1', _rezhim_p)
+del _g_bez_pad['356']['inputs']['padding']
+try:
+    W.k6_ut_zapas(_g_bez_pad)
+    _oshibka_pad = None
+except RuntimeError as e:
+    _oshibka_pad = str(e)
+ok('PIXTEX_K6_UT_PAD: у узла 356 нет padding → RuntimeError', _oshibka_pad is not None, _oshibka_pad)
+os.environ.pop('PIXTEX_K6_UT_PAD')
+os.environ['PIXTEX_K6_UT_PAD'] = '16'
+os.environ['PIXTEX_K6_UT_ORBIT'] = '6'
+_res_p, _glb_p, _sent_p = run_job()
+os.environ.pop('PIXTEX_K6_UT_PAD')
+os.environ.pop('PIXTEX_K6_UT_ORBIT')
+ok('проба: ut_zapas и ut_orbita идут в результат задания (проба не сходит за бой)', isinstance(_res_p, dict) and _res_p.get('ut_zapas') == '16' and _res_p.get('ut_orbita') == '6', _res_p)
+_res_b, _glb_b, _sent_b = run_job()
+ok('без проб в результате нет ut_zapas / ut_orbita', isinstance(_res_b, dict) and 'ut_zapas' not in _res_b and 'ut_orbita' not in _res_b, _res_b)
+
 print('[4] итог — ровно выход 380 этого задания')
 res, glb, sent = run_job()
 ok('итог взят из истории outputs[380], не новее лежащий чужой GLB', isinstance(res, dict) and glb is not None and glb.startswith('итог 380'), res)
