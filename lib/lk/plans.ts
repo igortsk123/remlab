@@ -23,6 +23,8 @@ export type PlanItem = {
   canRevoke: boolean;
   /** Готовое и не снятое: тур можно продлить ещё на 365 дней за 1 планировку из пакета (`extendTour`). */
   canExtend: boolean;
+  /** Готовое и не снятое: «Чертёж» (SVG и JSON) открывается в кабинете (`/api/lk/plans/<id>/vector`). «Открыть тур» появится вместе с воротами тура для кабинета (Z124). */
+  canVector: boolean;
 };
 
 export type PlansResult = {
@@ -95,6 +97,7 @@ export async function listPlans(partnerId: string, q: PlansQuery): Promise<Plans
     daysLeft: x.days_left,
     canRevoke: x.status === "done",
     canExtend: x.status === "done",
+    canVector: x.status === "done",
   }));
   return {
     items,

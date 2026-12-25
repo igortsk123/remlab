@@ -461,7 +461,10 @@ KABINET = [  # независимый список (хост, метод, пут
     *[("site", m, p, "app") for m, p in (
         ("GET", "/lk"), ("GET", "/lk/vhod"), ("GET", "/lk/zadaniya"), ("GET", "/lk/klyuchi"), ("GET", "/lk/limit"), ("GET", "/lk/dokumentaciya"), ("GET", "/admin"), ("GET", "/admin/enter?o=x"),
         ("GET", "/admin/partners"), ("POST", "/api/lk/login/verify"), ("POST", "/api/lk/keys"), ("PUT", "/api/lk/webhook"), ("GET", "/api/lk/plans"), ("POST", "/api/lk/plans/abc/extend"),
-        ("POST", "/api/admin/partners"), ("POST", "/api/admin/partners/abc/access"), ("GET", "/api/admin/v1/uploads"))],
+        ("POST", "/api/admin/partners"), ("POST", "/api/admin/partners/abc/access"), ("GET", "/api/admin/v1/uploads"),
+        ("GET", "/lk/istoriya"), ("POST", "/api/lk/plans"), ("GET", "/api/lk/istoriya"), ("GET", "/api/lk/plans/abc/vector"),
+        ("GET", "/admin/scheta"), ("GET", "/admin/partners/abc"), ("GET", "/api/admin/scheta"), ("GET", "/api/admin/partners/abc/nachisleniya"),
+        ("POST", "/api/admin/partners/abc/nachisleniya"), ("POST", "/api/admin/partners/abc/dostup"))],
     ("site", "POST", "/api/lk/tg/webhook", "404"), ("site", "GET", "/lkx", "404"), ("site", "GET", "/adminka", "404"), ("site", "GET", "/api/lk", "404"),
     *[(h, m, p, "404") for h in ("mirror", "api", "ru") for m, p in (("GET", "/lk/vhod"), ("GET", "/admin/partners"), ("POST", "/api/lk/login/verify"), ("GET", "/api/admin/partners"))],
 ]

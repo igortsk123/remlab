@@ -42,6 +42,16 @@
   "app/api/admin/partners/[id]/package": {
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
+  "app/api/admin/partners/[id]/nachisleniya": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/partners/[id]/dostup": {
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/scheta": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
   "app/api/admin/uploads": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
@@ -218,6 +228,13 @@
    "POST": "closed: вход в кабинет партнёра (по телефону): не для рамки"
   },
   "app/api/lk/plans": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки",
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/plans/[id]/vector": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/istoriya": {
    "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
   "app/api/lk/plans/[id]/extend": {

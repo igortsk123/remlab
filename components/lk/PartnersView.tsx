@@ -12,6 +12,7 @@ import { Input } from "@/components/base/input/input";
 import { NativeSelect } from "@/components/base/select/select-native";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Table, TableCard } from "@/components/application/table/table";
+import { Dropdown } from "@/components/base/dropdown/dropdown";
 import type { PartnerItem } from "@/lib/admin/partners";
 import { STATUS_LABEL, num, type PartnerStatus } from "@/lib/admin/partners-view";
 
@@ -55,9 +56,28 @@ function Left({ p }: { p: PartnerItem }) {
   );
 }
 
-type Props = { onAdd?: () => void; onEdit?: (p: PartnerItem) => void; onAccess?: (p: PartnerItem) => void; reloadKey?: number; notice?: string | null };
+/** Меню «⋯» у партнёра (макет r7 № 3, вариант А): «Начисления» (журнал, «Оплата пришла») и «Остановить доступ…» / «Вернуть доступ». */
+function RowMenu({ p, onStop }: { p: PartnerItem; onStop?: (p: PartnerItem) => void }) {
+  return (
+    <Dropdown.Root>
+      <Dropdown.DotsButton className="flex size-11 items-center justify-center md:size-8" />
+      <Dropdown.Popover className="w-56">
+        <Dropdown.Menu aria-label={`Действия: ${p.name}`}>
+          <Dropdown.Item href={`/admin/partners/${encodeURIComponent(p.id)}`}>Начисления</Dropdown.Item>
+          {onStop && (
+            <Dropdown.Item onAction={() => onStop(p)}>
+              <span className={p.stopped ? "" : "text-error-primary"}>{p.stopped ? "Вернуть доступ" : "Остановить доступ…"}</span>
+            </Dropdown.Item>
+          )}
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown.Root>
+  );
+}
 
-export function PartnersView({ onAdd, onEdit, onAccess, reloadKey = 0, notice = null }: Props) {
+type Props = { onAdd?: () => void; onEdit?: (p: PartnerItem) => void; onAccess?: (p: PartnerItem) => void; onStop?: (p: PartnerItem) => void; reloadKey?: number; notice?: string | null };
+
+export function PartnersView({ onAdd, onEdit, onAccess, onStop, reloadKey = 0, notice = null }: Props) {
   const [items, setItems] = useState<PartnerItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
@@ -212,6 +232,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, reloadKey = 0, notice = 
                             Изменить
                           </Button>
                         )}
+                        <RowMenu p={p} onStop={onStop} />
                       </div>
                     </Table.Cell>
                   </Table.Row>
@@ -252,6 +273,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, reloadKey = 0, notice = 
                     Вход
                   </Button>
                 )}
+                <RowMenu p={p} onStop={onStop} />
               </div>
             )}
           </section>

@@ -5,13 +5,14 @@
 // Состояния: загрузка, ошибка с «Повторить», заданий нет, ничего не найдено, список; при исчерпанном лимите — красная полоса с кнопкой «Пополнить».
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, SearchLg } from "@untitledui/icons";
+import { AlertTriangle, Plus, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components/application/pagination/pagination";
 import { Table, TableCard } from "@/components/application/table/table";
 import { ExtendDialog, LabelDialog, RevokeDialog } from "@/components/lk/PlanDialogs";
+import { UploadPlanDialog, VectorDialog, type VectorTarget } from "@/components/lk/PlanUploadDialogs";
 import { Pill, type Color } from "@/components/lk/upload-bits";
 import { num } from "@/lib/admin/partners-view";
 import type { PlanItem, PlansResult } from "@/lib/lk/plans";
@@ -62,6 +63,8 @@ export function PlansView() {
   const [revoke, setRevoke] = useState<PlanItem | null>(null);
   const [rename, setRename] = useState<PlanItem | null>(null);
   const [extend, setExtend] = useState<PlanItem | null>(null);
+  const [upload, setUpload] = useState(false);
+  const [vector, setVector] = useState<VectorTarget | null>(null);
   const seq = useRef(0);
 
   const load = useCallback(async (q: PlansQuery) => {
@@ -101,12 +104,21 @@ export function PlansView() {
     setQuery(DEFAULT_QUERY);
   };
 
-  const header = (
+  const title = (
     <div>
       <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Задания</div>
       <p className="mt-1 text-sm text-tertiary">Планировки, которые вы отправили, и срок действия их тура</p>
     </div>
   );
+  const header = title;
+  // «Загрузить планировку» (макет r7 № 1): над списком, на телефоне во всю ширину; пока список не загрузился, кнопки нет
+  const headerUp = (
+    <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+      {title}
+      <Button size="md" color="primary" iconLeading={Plus} className="w-full md:w-auto" onPress={() => setUpload(true)}>Загрузить планировку</Button>
+    </div>
+  );
+  const openVector = (p: PlanItem) => setVector({ id: p.id, short: p.short, yourNumber: p.yourNumber });
 
   if (failed && !data) {
     return (
@@ -165,12 +177,23 @@ export function PlansView() {
   if (never) {
     return (
       <div className="flex flex-col gap-6">
-        {header}
+        {headerUp}
         {data.exhausted && <Banner />}
+        {notice && <p role="status" className="note">{notice}</p>}
         <section aria-label="Заданий пока нет" className="card flex flex-col gap-2">
           <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Заданий пока нет</div>
-          <p className="text-sm text-tertiary">Здесь появятся планировки, которые отправит ваш сайт: номер задания, статус и срок действия тура.</p>
+          <p className="text-sm text-tertiary">Здесь появятся планировки, которые отправит ваш сайт или которые вы загрузите сами кнопкой «Загрузить планировку»: номер задания, статус и срок действия тура.</p>
         </section>
+      <UploadPlanDialog
+        open={upload}
+        remaining={data.remaining}
+        onClose={() => setUpload(false)}
+        onDone={(short) => {
+          setNotice(`Планировка${short ? ` ${short}` : ""} принята: она в списке, готовность обычно через 2–3 минуты.`);
+          setUpload(false);
+          void load(query);
+        }}
+      />
       </div>
     );
   }
@@ -189,7 +212,7 @@ export function PlansView() {
 
   return (
     <div className="flex flex-col gap-6">
-      {header}
+      {headerUp}
       {data.exhausted && <Banner />}
       {notice && <p role="status" className="note">{notice}</p>}
 
@@ -231,6 +254,7 @@ export function PlansView() {
                         <Table.Cell className="px-3"><Tour p={p} /></Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
                           <span className="inline-flex gap-4">
+                            {p.canVector && <Button size="sm" color="primary" onPress={() => openVector(p)} aria-label={`Чертёж ${p.short}`}>Чертёж</Button>}
                             <Button size="sm" color="link-color" onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить номер</Button>
                             {p.canExtend && <Button size="sm" color="link-color" onPress={() => setExtend(p)} aria-label={`Продлить тур ${p.short} на 365 дней`}>Продлить тур</Button>}
                             {p.canRevoke && <Button size="sm" color="link-color" onPress={() => setRevoke(p)} aria-label={`Снять публикацию ${p.short}`}>Снять</Button>}
@@ -267,6 +291,7 @@ export function PlansView() {
                 <span className="min-w-0 text-right font-semibold"><Tour p={p} wrap /></span>
               </div>
               <div className="mt-2 flex flex-col gap-2">
+                {p.canVector && <Button size="md" color="primary" className="w-full" onPress={() => openVector(p)}>Чертёж</Button>}
                 <Button size="md" color="secondary" className="w-full" onPress={() => setRename(p)}>Изменить номер</Button>
                 {p.canExtend && <Button size="md" color="secondary" className="w-full" onPress={() => setExtend(p)}>Продлить тур на 365 дней</Button>}
                 {p.canRevoke && <Button size="md" color="secondary" className="w-full" onPress={() => setRevoke(p)}>Снять публикацию</Button>}
@@ -297,6 +322,17 @@ export function PlansView() {
           done();
         }}
       />
+      <UploadPlanDialog
+        open={upload}
+        remaining={data.remaining}
+        onClose={() => setUpload(false)}
+        onDone={(short) => {
+          setNotice(`Планировка${short ? ` ${short}` : ""} принята: она в списке, готовность обычно через 2–3 минуты.`);
+          setUpload(false);
+          void load(query);
+        }}
+      />
+      <VectorDialog target={vector} onClose={() => setVector(null)} />
       <LabelDialog
         target={rename}
         onClose={() => setRename(null)}

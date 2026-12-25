@@ -1,6 +1,6 @@
 -- Партнёр под договор (Z134, договор с ГК «Этажи», владелец TG 5542–5551, 25.12):
---  1) журнал лимита: два новых вида строк — `comp` (компенсация по претензии: бесплатная переделка, цены нет) и `extend` (продление 3D-тура
---     ещё на 365 дней: −1 планировка из пакета, строка привязана к заданию);
+--  1) журнал лимита: три новых вида строк — `comp` (компенсация по претензии: бесплатная переделка, цены нет), `extend` (продление 3D-тура
+--     ещё на 365 дней: −1 планировка из пакета, строка привязана к заданию) и `adjust` («Корректировка»: ± N, причина обязательна, в `note`);
 --  2) карточка партнёра: «Договор № … от …» — идёт в счёт строкой «Основание» (пусто — строки нет);
 --  3) заявка на пополнение: к какому счёту привязано зачисление (`topup_ledger_id`, чтобы акт и возврат остатка видели цену пакета).
 -- Файл применяется на КАЖДОМ деплое — идемпотентно. Данных не удаляет; старые строки журнала проходят новые проверки (test/paid/reserve/charge/refund).
@@ -20,10 +20,11 @@ alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_
 alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_kind_ok;
 alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_shape_ok;
 alter table partner_limit_ledger add constraint partner_limit_ledger_kind_ok
-  check (kind in ('test', 'paid', 'comp', 'reserve', 'charge', 'refund', 'extend'));
+  check (kind in ('test', 'paid', 'comp', 'adjust', 'reserve', 'charge', 'refund', 'extend'));
 alter table partner_limit_ledger add constraint partner_limit_ledger_shape_ok
   check ((kind in ('test', 'paid', 'comp') and qty > 0 and job_id is null)
       or (kind = 'reserve' and qty = -1 and job_id is not null)
       or (kind = 'charge' and qty = 0 and job_id is not null)
       or (kind = 'refund' and qty = 1 and job_id is not null)
-      or (kind = 'extend' and qty = -1 and job_id is not null));
+      or (kind = 'extend' and qty = -1 and job_id is not null)
+      or (kind = 'adjust' and qty <> 0 and job_id is null and length(btrim(coalesce(note, ''))) >= 3));

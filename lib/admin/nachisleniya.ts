@@ -1,0 +1,138 @@
+// «Начисления» в «Админ» (Z134 «Дизайн», макеты r7 № 2, 3, 5): «Оплата пришла» по счёту, корректировка с причиной, остановить/вернуть доступ, список счетов.
+// Журнал `partner_limit_ledger` только дописывается: оплата — строка `paid` (+N по счёту), исправление — строка `adjust` («Корректировка», причина обязательна).
+// Каждое действие — в `admin_audit_log`. Строка партнёра блокируется на время операции, поэтому двойной клик даёт одно действие.
+
+import { sql, type SQL } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { topup } from "@/lib/partner-api/limit";
+import { rows } from "@/lib/trial/sql";
+import { ADJUST_MAX, REASON_MAX, REASON_MIN, ruDay } from "@/lib/lk/ledger-view";
+
+type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
+const q = async <T>(ex: Pick<Tx, "execute">, s: SQL): Promise<T[]> => (await ex.execute(s)) as unknown as T[];
+const audit = (action: string, partnerId: string, detail: Record<string, unknown>) =>
+  sql`insert into admin_audit_log (action, partner_id, detail) values (${action}, ${partnerId}, ${JSON.stringify(detail)}::jsonb)`;
+
+/** Сегодня по Москве, ГГГГ-ММ-ДД (дата «оплата пришла» не может быть в будущем). */
+export const todayMsk = (now = new Date()): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow" }).format(now);
+
+const realDay = (d: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+const clean = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max + 1) : "");
+
+export type NachFail = { ok: false; error: "not_found" | "invoice_not_found" | "invoice_used" | "bad_date" | "bad_pay_no" | "bad_qty" | "bad_reason" | "below_zero" | "bad_state" };
+
+export type PaidOk = { ok: true; qty: number; balance: number; invoiceNo: string };
+
+/** «Оплата пришла»: зачесть счёт партнёра — +N планировок по цене счёта, дата и № платёжки в журнал. Зачесть можно и счёт, который заменили новым (партнёр оплатил старый). */
+export async function markPaid(partnerId: string, invoiceId: unknown, paidOn: unknown, payNoIn: unknown, today = todayMsk()): Promise<PaidOk | NachFail> {
+  const day = typeof paidOn === "string" ? paidOn.trim() : "";
+  if (!realDay(day) || day > today) return { ok: false, error: "bad_date" };
+  const payNo = clean(payNoIn, 40);
+  if (payNo.length < 1 || payNo.length > 40) return { ok: false, error: "bad_pay_no" };
+  const id = typeof invoiceId === "number" && Number.isSafeInteger(invoiceId) ? invoiceId : -1;
+  return db().transaction(async (tx): Promise<PaidOk | NachFail> => {
+    const [p] = await q<{ id: string }>(tx, sql`select id from partners where id = ${partnerId} for update`);
+    if (!p) return { ok: false, error: "not_found" };
+    const [r] = await q<{ invoice_no: string; qty: number; unit_rub: number; topup_ledger_id: string | null; invoice_date: string | null }>(tx, sql`
+      select invoice_no, qty, unit_rub, topup_ledger_id, to_char(invoice_date, 'YYYY-MM-DD') as invoice_date from partner_topup_requests
+      where id = ${id} and partner_id = ${partnerId} and invoice_no is not null for update`);
+    if (!r) return { ok: false, error: "invoice_not_found" };
+    if (r.topup_ledger_id !== null) return { ok: false, error: "invoice_used" };
+    if (r.invoice_date && day < r.invoice_date) return { ok: false, error: "bad_date" };
+    const note = `по счёту № ${r.invoice_no}, платёжка № ${payNo} от ${ruDay(day)}, +${r.qty}`;
+    const balance = await topup(partnerId, "paid", r.qty, r.unit_rub, note, tx);
+    const [l] = await q<{ id: string }>(tx, sql`select max(id)::text as id from partner_limit_ledger where partner_id = ${partnerId} and kind = 'paid'`);
+    await tx.execute(sql`update partner_topup_requests set status = 'done', closed_at = coalesce(closed_at, now()), topup_ledger_id = ${l!.id}::bigint,
+      paid_on = ${day}::date, pay_no = ${payNo} where id = ${id}`);
+    await tx.execute(sql`update partners set mode = 'live' where id = ${partnerId}`);   // платное — боевой режим (как в окне «Пакет»)
+    await tx.execute(audit("partner.paid", partnerId, { invoiceId: id, invoiceNo: r.invoice_no, qty: r.qty, payNo, paidOn: day }));
+    return { ok: true, qty: r.qty, balance, invoiceNo: r.invoice_no };
+  });
+}
+
+export type AdjustOk = { ok: true; qty: number; balance: number };
+
+/** «Корректировка»: новая строка ± N с причиной; прежние строки не меняются. Остаток не уходит ниже нуля. */
+export async function addAdjust(partnerId: string, qtyIn: unknown, reasonIn: unknown): Promise<AdjustOk | NachFail> {
+  if (typeof qtyIn !== "number" || !Number.isInteger(qtyIn) || qtyIn === 0 || Math.abs(qtyIn) > ADJUST_MAX) return { ok: false, error: "bad_qty" };
+  const reason = clean(reasonIn, REASON_MAX);
+  if (reason.length < REASON_MIN || reason.length > REASON_MAX) return { ok: false, error: "bad_reason" };
+  return db().transaction(async (tx): Promise<AdjustOk | NachFail> => {
+    const [p] = await q<{ id: string }>(tx, sql`select id from partners where id = ${partnerId} for update`);
+    if (!p) return { ok: false, error: "not_found" };
+    const [b] = await q<{ n: number }>(tx, sql`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${partnerId}`);
+    if (b!.n + qtyIn < 0) return { ok: false, error: "below_zero" };
+    await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, note) values (${partnerId}, 'adjust', ${qtyIn}, ${reason})`);
+    await tx.execute(audit("partner.adjust", partnerId, { qty: qtyIn, reason }));
+    return { ok: true, qty: qtyIn, balance: b!.n + qtyIn };
+  });
+}
+
+export type AccessOk = { ok: true; stopped: boolean; changed: boolean };
+
+/** Остановить доступ (причина обязательна) или вернуть. Остановленный не входит в кабинет и не принимает новые планировки; готовое по API читает до конца срока,
+ *  туры покупателей остаются (решение владельца ❓9). Повтор того же состояния — без изменений и без записи. */
+export async function setAccess(partnerId: string, stopped: unknown, reasonIn: unknown): Promise<AccessOk | NachFail> {
+  if (typeof stopped !== "boolean") return { ok: false, error: "bad_state" };
+  const reason = clean(reasonIn, REASON_MAX);
+  if (stopped && (reason.length < REASON_MIN || reason.length > REASON_MAX)) return { ok: false, error: "bad_reason" };
+  return db().transaction(async (tx): Promise<AccessOk | NachFail> => {
+    const [p] = await q<{ stopped: boolean }>(tx, sql`select stopped from partners where id = ${partnerId} for update`);
+    if (!p) return { ok: false, error: "not_found" };
+    if (p.stopped === stopped) return { ok: true, stopped, changed: false };
+    await tx.execute(stopped
+      ? sql`update partners set stopped = true, stop_reason = ${reason}, stopped_at = now() where id = ${partnerId}`
+      : sql`update partners set stopped = false, stop_reason = null, stopped_at = null where id = ${partnerId}`);
+    await tx.execute(audit(stopped ? "partner.stop" : "partner.resume", partnerId, stopped ? { reason } : {}));
+    return { ok: true, stopped, changed: true };
+  });
+}
+
+export type Summary = {
+  name: string; stopped: boolean; stopReason: string; mode: "test" | "live";
+  remaining: number; bought: number; boughtRub: number; waiting: number; waitingQty: number;
+  /** Счета, которые ещё можно зачесть (открытые и заменённые), новые сверху — для окна «Оплата пришла». */
+  invoices: { id: number; nomer: string; qty: number; unit: number; sum: number; status: "open" | "cancelled"; at: string }[];
+};
+
+export async function summaryOf(partnerId: string): Promise<Summary | null> {
+  const [p] = await rows<{ name: string; stopped: boolean; stop_reason: string | null; mode: "test" | "live" }>(sql`select name, stopped, stop_reason, mode from partners where id = ${partnerId}`);
+  if (!p) return null;
+  const [t] = await rows<{ remaining: number; bought: number; rub: number }>(sql`select coalesce(sum(qty), 0)::int as remaining,
+      coalesce(sum(qty) filter (where kind in ('test', 'paid', 'comp')), 0)::int as bought,
+      coalesce(sum(qty * price_rub) filter (where kind = 'paid'), 0)::float8 as rub from partner_limit_ledger where partner_id = ${partnerId}`);
+  const inv = await rows<{ id: string; invoice_no: string; qty: number; unit_rub: number; sum_rub: number; status: "open" | "cancelled"; at: string }>(sql`
+    select id, invoice_no, qty, unit_rub, sum_rub, status, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at
+    from partner_topup_requests where partner_id = ${partnerId} and invoice_no is not null and topup_ledger_id is null and status in ('open', 'cancelled') order by id desc limit 10`);
+  const open = inv.filter((i) => i.status === "open");
+  return {
+    name: p.name, stopped: p.stopped, stopReason: p.stop_reason ?? "", mode: p.mode,
+    remaining: t?.remaining ?? 0, bought: t?.bought ?? 0, boughtRub: Math.round(t?.rub ?? 0),
+    waiting: open.length, waitingQty: open.reduce((s, i) => s + i.qty, 0),
+    invoices: inv.map((i) => ({ id: Number(i.id), nomer: i.invoice_no, qty: i.qty, unit: i.unit_rub, sum: i.sum_rub, status: i.status, at: i.at })),
+  };
+}
+
+export type InvoiceFilter = "open" | "paid" | "all";
+export type InvoiceRow = {
+  id: number; partnerId: string; partnerName: string; nomer: string; qty: number; unit: number; sum: number; at: string;
+  state: "open" | "paid" | "replaced"; replacedBy: string | null; paidOn: string | null; payNo: string | null;
+};
+export type InvoicesResult = { items: InvoiceRow[]; counts: Record<InvoiceFilter, number> };
+
+/** Раздел «Счета»: кто что заказал и что оплачено. «Заменён № N» — партнёр выставил новый счёт, старый закрылся сам (его всё равно можно зачесть из окна партнёра). */
+export async function listInvoices(filter: InvoiceFilter): Promise<InvoicesResult> {
+  const all = await rows<{ id: string; partner_id: string; name: string; invoice_no: string; qty: number; unit_rub: number; sum_rub: number; status: string; ledger: string | null;
+    at: string; paid_on: string | null; pay_no: string | null; replaced_by: string | null }>(sql`
+    select r.id, r.partner_id, p.name, r.invoice_no, r.qty, r.unit_rub, r.sum_rub, r.status, r.topup_ledger_id::text as ledger,
+      to_char(r.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at, to_char(r.paid_on, 'YYYY-MM-DD') as paid_on, r.pay_no,
+      (select n.invoice_no from partner_topup_requests n where n.partner_id = r.partner_id and n.id > r.id and n.invoice_no is not null order by n.id limit 1) as replaced_by
+    from partner_topup_requests r join partners p on p.id = r.partner_id where r.invoice_no is not null order by r.id desc limit 500`);
+  const items = all.map((x): InvoiceRow => ({
+    id: Number(x.id), partnerId: x.partner_id, partnerName: x.name, nomer: x.invoice_no, qty: x.qty, unit: x.unit_rub, sum: x.sum_rub, at: x.at,
+    state: x.ledger !== null ? "paid" : x.status === "open" ? "open" : "replaced",
+    replacedBy: x.ledger === null && x.status !== "open" ? x.replaced_by : null, paidOn: x.paid_on, payNo: x.pay_no,
+  }));
+  const counts: Record<InvoiceFilter, number> = { open: items.filter((i) => i.state === "open").length, paid: items.filter((i) => i.state === "paid").length, all: items.length };
+  return { items: items.filter((i) => (filter === "all" ? true : filter === "paid" ? i.state === "paid" : i.state === "open")), counts };
+}
