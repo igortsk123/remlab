@@ -1279,7 +1279,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.primenit_pometki:
         from . import primenit_pometki as PP  # noqa: PLC0415
-        print(json.dumps(PP.primenit(a.papka, zagruzit_konfig(a.shagi)), ensure_ascii=False))
+        print(json.dumps(PP.primenit(a.papka, zagruzit_konfig(a.shagi), log=lambda s: print(s, file=sys.stderr)), ensure_ascii=False))   # stdout — только JSON
         return 0
     if a.skolko_peresschet:
         print(json.dumps(OT.skolko(a.papka, zagruzit_konfig(a.shagi)), ensure_ascii=False))

@@ -1,6 +1,9 @@
 """`run.py --primenit-pometki` (Z116, директор 25.12): прежние отказы с шага `pometka_vmesto_braka_s` → пометка глазу тем же `K.v_pometku`, итог «на проверке»;
 шаги до него (размеры) — брак, как был; файлы не трогаются; повтор ничего не меняет; без ключа — ничего. Без сети, 0 долл.
     python3 tools/scout/konveyer/tests/test_primenit_pometki.py  (или pytest)"""
+import contextlib
+import fcntl
+import io
 import json
 import os
 import sys
@@ -16,6 +19,7 @@ from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import pasport as P  # noqa: E402
 from tools.scout.konveyer import primenit_pometki as PP  # noqa: E402
 from tools.scout.konveyer import run as R  # noqa: E402
+from tools.scout.konveyer import zamok as ZM  # noqa: E402
 
 POR = ['put', 'forma', 'cvet', 'list']
 CFG = {'poryadok': POR, 'obyazatelnye': POR, K.POMETKA_S: 'cvet'}
@@ -73,11 +77,37 @@ def test_run_cli():
         with open(shagi, 'w', encoding='utf-8') as f:
             json.dump({**json.load(open(os.path.join(HERE, '..', 'shagi-k6t.json'), encoding='utf-8')), 'poryadok': POR, 'obyazatelnye': POR,
                        'shagi': {k: v for k, v in cfg['shagi'].items() if k in POR}}, f, ensure_ascii=False)
-        assert R.main(['--primenit-pometki', '--papka', d, '--shagi', shagi]) == 0
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            assert R.main(['--primenit-pometki', '--papka', d, '--shagi', shagi]) == 0
         assert chitat(pc)['itog']['status'] == 'ne_provereno'
+        assert list(json.loads(out.getvalue())['izmeneno']) == [N_CVET], 'в stdout — только JSON отчёта (приёмка r11)'
+        assert 'пометка вместо брака' in err.getvalue(), 'строки лога — в stderr'
+
+
+def test_zanyatyj_tovar_propuskaetsya_ostalnye_do_konca():
+    """Приёмка r11 25.12: товар держит другой прогон → primenit падал (PasportIzmenyon) и бросал остальные, рядом оставался pasport.json.ne-zapisan-*.
+    Теперь занятый — `propushcheno`, его паспорт байт в байт, рядом ничего; следующий по имени папки — помечен."""
+    with remlab_tmp.tmpdir('konv-pp-zamok-') as d:
+        p1, p2 = tovar(d, N_CVET, 'cvet'), tovar(d, N_FORMA[:-1] + '6', 'cvet')      # p1 раньше по имени папки
+        bylo = open(os.path.join(p1, P.IMYA_FAYLA_PASPORTA), 'rb').read()
+        put = ZM.put_zamka_tovara(p1)
+        os.makedirs(os.path.dirname(put), exist_ok=True)
+        fd = os.open(put, os.O_RDWR | os.O_CREAT, 0o644)                             # отдельное открытие = «другой процесс»
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            o = PP.primenit(d, CFG, log=lambda s: None)
+        finally:
+            os.close(fd)
+        assert o['propushcheno'] == {N_CVET: PP.ZANYAT} and list(o['izmeneno']) == [N_FORMA[:-1] + '6'], o
+        assert open(os.path.join(p1, P.IMYA_FAYLA_PASPORTA), 'rb').read() == bylo
+        assert not [f for p in (p1, p2) for f in os.listdir(p) if 'ne-zapisan' in f], 'рядом с паспортами ничего не осталось'
+        assert not [p for p in ZM._tovary if p.startswith(os.path.realpath(d))], 'замки отпущены'
+        assert list(PP.primenit(d, CFG, log=lambda s: None)['izmeneno']) == [N_CVET], 'замок снят — помечаем'
 
 
 if __name__ == '__main__':
     test_primenit_pometki()
     test_run_cli()
+    test_zanyatyj_tovar_propuskaetsya_ostalnye_do_konca()
     print('ok')
