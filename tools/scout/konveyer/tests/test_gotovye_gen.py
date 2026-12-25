@@ -20,13 +20,13 @@ def _glb(p, bajt=1_200_000):
         f.write(b'glTF' + b'\0' * (bajt - 4))
 
 
-def _sosed(tmp, k=K1, gen=None, popytki=None, out='out-x', pasport=True, bajt=1_200_000):
-    """paket/progon-a: gen-paket/<out>/<k>-1024-42-0-tex.glb и паспорт <k>/pasport.json (gen по умолчанию — к6 с env)."""
+def _sosed(tmp, k=K1, gen=None, popytki=None, out='out-x', pasport=True, bajt=1_200_000, sufiks='-tex', seed=42):
+    """paket/progon-a: gen-paket/<out>/<k>-1024-42-0<sufiks>.glb и паспорт <k>/pasport.json — как у платного захода: без `istochnik`, `gruppa` = …-<id папки> (gen по умолчанию — к6 с env)."""
     prog = tmp / 'paket' / 'progon-a'
-    glb = prog / 'gen-paket' / out / f'{k}-1024-42-0-tex.glb'
+    glb = prog / 'gen-paket' / out / f'{k}-1024-42-0{sufiks}.glb'
     _glb(str(glb), bajt)
     if pasport:
-        g = {'vesa': OBRAZ, 'vetka': 'pixal3d-tex/k6', 'seed': 42, 'istochnik': str(glb), 'env': dict(ENV_K6)}
+        g = {'vesa': OBRAZ, 'vetka': 'pixal3d-tex/k6', 'seed': seed, 'gruppa': 'trial-pixal3d-tex-' + out[len('out-'):], 'env': dict(ENV_K6)}
         g.update(gen or {})
         g = {a: b for a, b in g.items() if b is not None}
         (prog / k).mkdir(parents=True, exist_ok=True)
@@ -103,6 +103,87 @@ def test_pasport_ukazyvaet_na_drugoj_fajl(tmp_path):
     _sosed(tmp_path, gen={'istochnik': str(tmp_path / 'gde-to-eshchyo' / 'x.glb')})
     argv, res, log = _zapusk(tmp_path)
     assert res == argv and any('другой файл' in s for s in log)
+
+
+def _popytka(tmp, k=K1, forma=0, tekstura=0):
+    """Паспорт товара в НОВОМ прогоне: последняя попытка переделки (как после «дыра → зерно +1»)."""
+    p = tmp / 'paket' / 'progon-novyj' / k
+    p.mkdir(parents=True, exist_ok=True)
+    (p / 'pasport.json').write_text(json.dumps({'popytki': [{'nomer': 1, 'prichina': 'odno: fit'},
+                                                            {'nomer': 2, 'parametry': {'seed_formy_plus': forma, 'seed_tekstury_plus': tekstura}}]}), encoding='utf-8')
+
+
+def test_platnyj_pasport_bez_istochnika_privyazan_k_papke_po_gruppe(tmp_path):
+    out = _sosed(tmp_path)                                          # как в пачке 30: у платного паспорта `istochnik` нет
+    argv, res, _ = _zapusk(tmp_path)
+    assert res != argv and _gotovye(res) == [str(out)]
+    _sosed(tmp_path, gen={'gruppa': 'trial-pixal3d-tex-kv999'})     # машина другая — паспорт не про эту папку
+    argv, res, log = _zapusk(tmp_path)
+    assert res == argv and any('gen.gruppa' in s for s in log)
+
+
+def test_vtoroe_zerno_fit_d1_uznayotsya(tmp_path):
+    """24.12: 2-е зерно 6 товаров к6т (…-0-tex-fit-d1.glb, 0,31 долл.) защита не узнала — догон заказал заново."""
+    _popytka(tmp_path, forma=1)
+    out = _sosed(tmp_path, sufiks='-tex-fit-d1', seed='42:fit+d1')
+    argv, res, log = _zapusk(tmp_path)
+    assert res != argv and _gotovye(res) == [str(out)] and any(N1 in s and 'пропуск оплаты gen' in s for s in log)
+    out2 = _sosed(tmp_path, sufiks='-fit-d1', seed='42:fit+d1', out='out-y')            # имя без «-tex»
+    assert out2.exists()
+    _popytka(tmp_path, forma=2)                                                       # нужно зерно d2, лежит d1 — не берём
+    argv, res, _ = _zapusk(tmp_path)
+    assert res == argv
+
+
+def test_zerno_ne_smeshivaetsya(tmp_path):
+    _sosed(tmp_path)                                                # лежит базовое, а товару нужно d1
+    _popytka(tmp_path, forma=1)
+    argv, res, _ = _zapusk(tmp_path)
+    assert res == argv
+    _sosed(tmp_path, k=K1, sufiks='-tex-fit-d1', seed=42, out='out-z')   # файл d1, но паспорт говорит «базовое» — врёт
+    argv, res, log = _zapusk(tmp_path)
+    assert res == argv and any('другое зерно' in s for s in log)
+    (tmp_path / 'paket' / 'progon-novyj' / K1 / 'pasport.json').unlink()                  # товару нужно базовое, у соседа лежит только d1 (паспорт d1)
+    for p in (tmp_path / 'paket' / 'progon-a' / 'gen-paket').glob('out-x/*'):
+        p.unlink()
+    _sosed(tmp_path, sufiks='-tex-fit-d1', seed='42:fit+d1', out='out-w')
+    argv, res, _ = _zapusk(tmp_path)
+    assert res == argv
+
+
+def test_zerno_tekstury_schitaetsya_zanovo(tmp_path):
+    _popytka(tmp_path, tekstura=1)
+    _sosed(tmp_path)
+    argv, res, log = _zapusk(tmp_path)
+    assert res == argv and any('зерно текстуры' in s for s in log)
+
+
+def test_shag_gen_beryot_fit_d1_tolko_dlya_togo_zerna(tmp_path):
+    papka = tmp_path / 'gotovye'
+    papka.mkdir()
+    for imya in (f'{K1}-1024-42-0-tex.glb', f'{K1}-1024-42-0-tex-fit-d1.glb'):
+        _glb(str(papka / imya))
+    dop = {'gen_gotovye': [str(papka)]}
+    assert os.path.basename(G.gotovyj_glb(N1, dop)[0]) == f'{K1}-1024-42-0-tex.glb'
+    assert os.path.basename(G.gotovyj_glb(N1, dop, 1)[0]) == f'{K1}-1024-42-0-tex-fit-d1.glb'
+    assert G.gotovyj_glb(N1, dop, 2) is None
+    os.remove(papka / f'{K1}-1024-42-0-tex.glb')
+    assert G.gotovyj_glb(N1, dop) is None                           # d1 за базовое не сходит
+
+
+def test_gotovyj_tovara_dlya_pereduelki_beryot_yavnyj_d1(tmp_path):
+    from tools.scout.konveyer import kontrakt as K
+    papka = tmp_path / 'gotovye'
+    papka.mkdir()
+    _glb(str(papka / f'{K1}-1024-42-0-tex-fit-d1.glb'))
+    kt = K.Kontekst(papka_progona=str(tmp_path / 'progon'), dop={'gen_gotovye': [str(papka)]})
+    t = K.Tovar(nomer=N1, papka=str(tmp_path / 'progon' / K1))
+    t.popytka = {'seed_formy_plus': 1}
+    assert G.gotovyj_tovara(t, kt) is not None
+    t.popytka = {'seed_formy_plus': 1, 'seed_tekstury_plus': 1}
+    assert G.gotovyj_tovara(t, kt) is None
+    t.popytka = {}
+    assert G.gotovyj_tovara(t, kt) is None
 
 
 def test_proba_nichego_ne_podstavlyaet(tmp_path):

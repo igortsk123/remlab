@@ -341,12 +341,13 @@ def _vetka(dop: dict, put: str) -> str:
     return 'pixal3d-mv' if put == 'mv' else 'pixal3d-tex/' + (dop.get('gen_worker_env') or {}).get('PIXTEX_SHAPE_FROM', 'comfy')
 
 
-def gotovyj_glb(nomer: str, dop: dict) -> tuple[str, str] | None:
-    """Уже посчитанный файл задания из `gen_gotovye` → (нужный файл, сетка до уточнения) | None. Только базовое задание: зерно шаблона, без вариантов d<N> и d3…"""
+def gotovyj_glb(nomer: str, dop: dict, seed_formy: int = 0) -> tuple[str, str] | None:
+    """Уже посчитанный файл задания из `gen_gotovye` → (нужный файл, сетка до уточнения) | None. Базовое задание (зерно шаблона) или, при `seed_formy` = N, то же с зерном формы `fit+dN` (`…-0-tex-fit-dN.glb`; 2-е зерно к6т, 24.12) — без других вариантов d3…"""
     if dop.get('proba') is True:                       # проба — свой заказ: чужие готовые модели не подставляем (Z102, проба Марти-2)
         return None
     hvost = _hvost(dop)
-    imya = re.compile(rf'^{re.escape(nomer.replace(":", "_", 1))}-1024-{SEED}-0(-tex)?(-fit)?{re.escape(hvost)}$')
+    zerno = rf'(-tex)?-fit-d{int(seed_formy)}' if seed_formy else '(-tex)?(-fit)?'
+    imya = re.compile(rf'^{re.escape(nomer.replace(":", "_", 1))}-1024-{SEED}-0{zerno}{re.escape(hvost)}$')
     for shablon in dop.get('gen_gotovye') or []:
         for p in sorted(glob.glob(os.path.join(os.path.expanduser(shablon), '*.glb'))):
             if imya.match(os.path.basename(p)):
@@ -428,10 +429,10 @@ def poschitannyj_glb(tovar: K.Tovar, kontekst: K.Kontekst) -> tuple[str, str] | 
 
 
 def gotovyj_tovara(tovar: K.Tovar, kontekst: K.Kontekst) -> tuple[str, str] | None:
-    """Готовый файл товара без оплаты: заданный вызывающим (`gen_gotovye`, только базовое задание) → найденный защитой по хешу заказа."""
+    """Готовый файл товара без оплаты: заданный вызывающим (`gen_gotovye`: базовое задание или то же зерно формы `-fit-dN`) → найденный защитой по хешу заказа."""
     pop = PUT.popytka_tovara(tovar)
-    if not pop['seed'] and not pop['seed_tex']:
-        yavnyj = gotovyj_glb(tovar.nomer, kontekst.dop or {})
+    if not pop['seed_tex']:                            # другое зерно текстуры — другой файл, готового нет; зерно формы — файл `-fit-dN` (его проверила защита gotovye_gen)
+        yavnyj = gotovyj_glb(tovar.nomer, kontekst.dop or {}, pop['seed'])
         if yavnyj:
             return yavnyj
     return poschitannyj_glb(tovar, kontekst)

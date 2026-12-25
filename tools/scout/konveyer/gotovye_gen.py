@@ -39,8 +39,31 @@ def deistvuyushchij(dop: dict, osnova: dict | None = None) -> dict:
     return {**osnova, **dop}
 
 
-def sosed_podhodit(out_papka: str, k: str, dop_ef: dict) -> str:
-    """'' — файл товара `k` из `out_papka` можно брать; иначе причина отказа (для журнала)."""
+def trebuemoe_zerno(papka: str, k: str) -> tuple[int, int]:
+    """(`seed_formy_plus`, `seed_tekstury_plus`) товара в ЭТОМ прогоне: `parametry` последней записи `popytki` его паспорта (как `run.tekushchaya_popytka`); нет паспорта — первая генерация (0, 0)."""
+    try:
+        with open(os.path.join(papka, k, 'pasport.json'), encoding='utf-8') as f:
+            pop = json.load(f).get('popytki') or []
+    except (OSError, ValueError, AttributeError):
+        return 0, 0
+    for p in reversed(pop):
+        if isinstance(p, dict) and isinstance(p.get('parametry'), dict):
+            par = p['parametry']
+            try:
+                return int(par.get('seed_formy_plus') or 0), int(par.get('seed_tekstury_plus') or 0)
+            except (TypeError, ValueError):
+                return 0, 0
+    return 0, 0
+
+
+def imya_fajla(k: str, seed_formy: int) -> 're.Pattern':
+    """Имя готового файла: базовое `<k>-1024-42-0(-tex).glb`; другое зерно формы (`fit+d<N>`) — `…-0-tex-fit-dN.glb` (на машине `-fit-dN` дописывает вариант текстуры)."""
+    d = f'(-tex)?-fit-d{int(seed_formy)}' if seed_formy else '(-tex)?'
+    return re.compile(rf'^{re.escape(k)}-1024-{G.SEED}-0{d}\.glb$')
+
+
+def sosed_podhodit(out_papka: str, k: str, dop_ef: dict, seed_formy: int = 0, fajl: str = '') -> str:
+    """'' — файл товара `k` из `out_papka` можно брать; иначе причина отказа (для журнала). `seed_formy` — зерно формы, которое нужно новому заказу."""
     progon = os.path.dirname(os.path.dirname(os.path.abspath(out_papka)))        # <progon>/gen-paket/out-*
     try:
         with open(os.path.join(progon, k, 'pasport.json'), encoding='utf-8') as f:
@@ -52,9 +75,17 @@ def sosed_podhodit(out_papka: str, k: str, dop_ef: dict) -> str:
         return 'в паспорте нет gen'
     if any('взято' in str(x) for x in (pas.get('popytki') or [])):
         return 'в соседнем прогоне модель сама взята у другого — паспорт описывает чужой заказ'
+    zhdyom = G.SEED if not seed_formy else f'{G.SEED}:fit+d{int(seed_formy)}'
+    if str(gen.get('seed')) != str(zhdyom):
+        return f'паспорт описывает другое зерно ({gen.get("seed")}), нужно {zhdyom}'
     ist = gen.get('istochnik')
-    if not ist or os.path.dirname(os.path.abspath(str(ist))) != os.path.abspath(out_papka):
-        return 'паспорт указывает на другой файл'
+    if ist:                                                                       # у «взятого» файла паспорт показывает на источник; у платного — нет
+        if os.path.abspath(str(ist)) != os.path.abspath(fajl or str(ist)) and os.path.dirname(os.path.abspath(str(ist))) != os.path.abspath(out_papka):
+            return 'паспорт указывает на другой файл'
+    else:                                                                         # платный заход: машина `gen.gruppa` = `…-<id>`, папка `out-<id>`
+        id_ = os.path.basename(os.path.abspath(out_papka))[len('out-'):]
+        if not id_ or not str(gen.get('gruppa') or '').endswith(id_):
+            return 'паспорт не привязан к этой папке (gen.gruppa)'
     if gen.get('vesa') != (dop_ef.get('gen_image') or G.IMAGE):
         return 'другой образ'
     vetka = G._vetka(dop_ef, 'odno')
@@ -78,12 +109,16 @@ def najti(papka: str, spisok: list, dop: dict, osnova: dict | None = None) -> tu
     papki, nashli, otkazy = [], {}, {}
     for n in spisok:
         k = n.replace(':', '_', 1)
-        imya = re.compile(rf'^{re.escape(k)}-1024-{G.SEED}-0(-tex)?\.glb$')
+        seed_f, seed_t = trebuemoe_zerno(papka, k)
+        if seed_t:                                                                # другое зерно текстуры — другое имя и другая модель, готового не берём
+            otkazy.setdefault(n, []).append('зерно текстуры (seed_tekstury_plus) — считается заново')
+            continue
+        imya = imya_fajla(k, seed_f)
         for d in sorted(glob.glob(os.path.join(paket, '*', 'gen-paket', 'out-*'))):
             for p in sorted(glob.glob(os.path.join(d, '*.glb'))):
                 if not (imya.match(os.path.basename(p)) and _glb_ok(p)):
                     continue
-                pr = sosed_podhodit(d, k, ef)
+                pr = sosed_podhodit(d, k, ef, seed_f, p)
                 if pr:
                     otkazy.setdefault(n, []).append(f'{d}: {pr}')
                     continue
