@@ -267,7 +267,7 @@ def tick(actor, plan_text: str, now: datetime, repo: str, st_path: str, tail_fn=
     except Exception as e:  # noqa: BLE001 — сеть, лимит, плохой JSON: не тревога
         print(f'ci_watch: API не ответил ({type(e).__name__}: {str(e)[:80]}) — молчу, состояние прежнее')
         return 2
-    v = CS.verdict(runs, jobs_of=lambda i: CS.fetch(f'/repos/{repo}/actions/runs/{i}/jobs'))   # Z117 п. А: отменённый за красный job — красный
+    v = CS.verdict(runs, jobs_of=lambda i: CS.fetch(f'/repos/{repo}/actions/runs/{i}/jobs'), head_sha=CS.golova(repo))   # Z117 п. А: отменённый за красный job — красный; 25.12: отменена голова main — не зелёный
     if v['state'] == 'unknown':
         print(f'ci_watch: нет завершённых прогонов — {v.get("why", "")}; молчу')
         return 2
@@ -304,7 +304,7 @@ def tick(actor, plan_text: str, now: datetime, repo: str, st_path: str, tail_fn=
             steps = CS.failed_steps(CS.fetch(f'/repos/{repo}/actions/runs/{v["last"]["id"]}/jobs'))
         except Exception as e:  # noqa: BLE001
             steps = [f'шаги не прочитаны ({type(e).__name__})']
-        what = '; '.join(steps) if steps else 'шаг не известен'
+        what = '; '.join(steps) if steps else ('прогон отменён' if v['last'].get('otmenen_golova') else 'шаг не известен')
         first = v['first']
         since_iso = first['created_at']
         red_sec = (now - CS._ts(since_iso)).total_seconds()
@@ -577,6 +577,32 @@ def _selftest() -> int:
     with contextlib.redirect_stdout(buf):
         tick(a, plan, at(1), 'o/r', os.path.join(d, 'state6.json'), tail_fn=tf, show_log=True)
     check('▸ planner: Run pytest' in buf.getvalue() and a.sent == [], '--status при красном печатает выжимку, сообщений не шлёт', (buf.getvalue(), a.sent))
+    # 25.12: голова main отменена (gate упал, потом отмена), а прежний коммит был зелёный — «CI снова зелёный» ложь; ❗ «прогон отменён»
+    gol_ = 'cafe' * 10
+    with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
+        json.dump({'sha': gol_}, f)
+    cancel_gol = {**_run(31, 'cafe', 'cancelled', '2026-11-18T14:00:00Z'), 'head_sha': gol_}
+    zel = _run(30, 'aaaa', 'success', '2026-11-18T13:00:00Z')
+    chistyj = {'jobs': [{'name': 'gate', 'conclusion': 'cancelled', 'steps': [{'name': 'Run pnpm test', 'conclusion': 'cancelled'}]}]}
+    sp7 = os.path.join(d, 'state7.json')
+    put([zel])
+    a = Dry()
+    tick(a, plan, at(0), 'o/r', sp7)
+    put([cancel_gol, zel], chistyj)
+    a = Dry()
+    tick(a, plan, at(5), 'o/r', sp7)
+    txt = a.sent[0][1] if a.sent else ''
+    check([k for k, _ in a.sent] == ['tg', 'tmux:common'] and 'CI красный: прогон отменён' in txt and 'коммит cafecafe' in txt and 'снова зелёный' not in txt,
+          'голова main отменена — ❗ «прогон отменён», не «снова зелёный»', a.sent)
+    a = Dry()
+    tick(a, plan, at(10), 'o/r', sp7)
+    check(a.sent == [] and load_state(sp7).get('state') == 'red', 'отменённая голова держится — тишина, состояние красное', (a.sent, load_state(sp7)))
+    put([{**_run(32, 'cafe', 'success', '2026-11-18T14:20:00Z'), 'head_sha': gol_}, cancel_gol, zel], chistyj)
+    a = Dry()
+    tick(a, plan, at(25), 'o/r', sp7)
+    check('CI снова зелёный' in (a.sent[0][1] if a.sent else '') and 'коммит cafecafe' in a.sent[0][1], 'голова прошла повторным прогоном — «снова зелёный» по ней', a.sent)
+    with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
+        json.dump({}, f)
     print(f'ci_watch selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 

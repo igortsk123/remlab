@@ -44,6 +44,9 @@ def fetch(path: str):
     """GET API (или файл подмены). Исключение — наверх: «неизвестно»."""
     fx = os.environ.get('CI_STATUS_FIXTURE')
     if fx:
+        if '/commits/' in path:
+            with open(os.path.join(fx, 'head.json'), encoding='utf-8') as f:
+                return json.load(f)
         m = re.search(r'/actions/runs/(\d+)/jobs', path)
         with open(os.path.join(fx, f'jobs-{m.group(1)}.json' if m else 'runs.json'), encoding='utf-8') as f:
             return json.load(f)
@@ -54,6 +57,15 @@ def fetch(path: str):
 
 def _ts(s: str) -> datetime:
     return datetime.fromisoformat(s.replace('Z', '+00:00'))
+
+
+def golova(repo: str, branch: str = 'main', fetch_=None):
+    """SHA головы ветки (полные 40 hex) или None, если GitHub не ответил: тогда вердикт — по прогонам, как прежде."""
+    try:
+        sha = ((fetch_ or fetch)(f'/repos/{repo}/commits/{branch}') or {}).get('sha')
+    except Exception:  # noqa: BLE001 — сеть, лимит, нет файла подмены
+        return None
+    return sha if isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{40}', sha) else None
 
 
 MAX_OTMENENNYH = 8   # сколько новейших отменённых прогонов проверяем на красный job (по запросу на прогон)
@@ -75,10 +87,15 @@ def otmenennyj_krasnyj(runs: list, workflow: str, jobs_of) -> list:
     return novye
 
 
-def verdict(runs: list, workflow: str = 'CI gate', jobs_of=None) -> dict:
+def verdict(runs: list, workflow: str = 'CI gate', jobs_of=None, head_sha: str = None) -> dict:
     """Из списка прогонов (новые первыми, как отдаёт API): последний решающий, начало красной полосы. `jobs_of` — чтение job'ов прогона: отменённый с красным job считается красным."""
     if jobs_of:
         runs = otmenennyj_krasnyj(runs, workflow, jobs_of)
+    if head_sha:                                                    # 25.12: «CI снова зелёный» по СТАРОМУ коммиту, пока «CI gate» головы main отменён (gate упал, потом отмена) — голова не зелёная
+        gol = sorted((r for r in runs if r.get('name') == workflow and r.get('status') == 'completed' and r.get('head_sha') == head_sha),
+                     key=lambda r: r.get('created_at') or '', reverse=True)
+        if gol and gol[0].get('conclusion') == 'cancelled':           # отмена новым пушем сюда не попадает: у новой головы своего завершённого прогона ещё нет
+            runs = [{**r, 'conclusion': 'failure', 'otmenen_golova': True} if r is gol[0] else r for r in runs]
     rs = [r for r in runs if r.get('name') == workflow and r.get('status') == 'completed' and r.get('conclusion') in DECISIVE]
     rs.sort(key=lambda r: r.get('created_at') or '', reverse=True)
     if not rs:
@@ -122,7 +139,7 @@ def line(v: dict, steps: list, now: datetime, branch: str = 'main') -> str:
     first = v['first']
     age = _hours((now - _ts(first['created_at'])).total_seconds() / 3600)
     since = age if v['closed'] else f'≥ {age} (зелёного в выборке нет)'
-    what = '; '.join(steps) if steps else 'шаг не известен'
+    what = '; '.join(steps) if steps else ('прогон отменён' if last.get('otmenen_golova') else 'шаг не известен')
     return (f'CI на {branch}: красный {since}, прогонов подряд {v["n"]} · шаг {what} · коммит {sha}'
             + (f' (первый красный {(first.get("head_sha") or "")[:8]})' if first is not last else ''))
 
@@ -133,7 +150,7 @@ def status(repo: str, branch: str, workflow: str, now: datetime, wfile: str = 'c
         runs = fetch(f'/repos/{repo}/actions/workflows/{wfile}/runs?branch={branch}&status=completed&per_page=100').get('workflow_runs') or []
     except Exception as e:  # сеть, лимит API, плохой JSON — честное «неизвестно», не зелёный
         return f'CI на {branch}: неизвестно — API GitHub не ответил ({type(e).__name__}: {str(e)[:80]})', 2
-    v = verdict(runs, workflow, jobs_of=lambda i: fetch(f'/repos/{repo}/actions/runs/{i}/jobs'))
+    v = verdict(runs, workflow, jobs_of=lambda i: fetch(f'/repos/{repo}/actions/runs/{i}/jobs'), head_sha=golova(repo, branch))
     steps = []
     if v['state'] == 'red':
         try:
@@ -226,6 +243,19 @@ def _selftest() -> int:
     check(verdict(prog, jobs_of=chistyj)['state'] == 'green', 'отменённый новым пушем (job не падал) — не решает', verdict(prog, jobs_of=chistyj))
     check(verdict(prog, jobs_of=net_otveta)['state'] == 'green' and verdict(prog)['state'] == 'green', 'API job’ов не ответил или не просили — отменённый не решает, как прежде')
     check(verdict([_run(5, 'f00d', 'cancelled', '2026-11-07T17:00:00Z', name='memory-audit')], jobs_of=krasnyj)['state'] == 'unknown', 'чужой workflow не трогаем')
+    # 25.12: голова main — «CI gate» отменён после упавшего gate, а прежний зелёный — другой коммит: «зелёный» нельзя (ложное «CI снова зелёный»)
+    gol_ = 'cafe' * 10
+    progg = [{**prog[0], 'head_sha': gol_}, prog[1]]
+    vg = verdict(progg, jobs_of=chistyj, head_sha=gol_)
+    check(vg['state'] == 'red' and vg['last'].get('otmenen_golova') and 'прогон отменён' in line(vg, [], now) and 'коммит cafecafe' in line(vg, [], now),
+          'голова main отменена (job не падал на виду) — не зелёный: «прогон отменён», зелёный прежнего коммита не в счёт', vg)
+    check(verdict(progg, jobs_of=chistyj, head_sha='f00d' * 10)['state'] == 'green', 'голова — новый коммит без завершённого прогона (отмена новым пушем): прежний зелёный остаётся')
+    check(verdict(progg, head_sha=gol_)['state'] == 'red', 'отмена головы видна и без чтения job’ов')
+    check(verdict([{**_run(4, 'cafe', 'success', '2026-11-07T18:00:00Z'), 'head_sha': gol_}, *progg], head_sha=gol_)['state'] == 'green', 'повторный прогон головы успешен — зелёный')
+    sper = {**_run(5, 'cafe', 'success', '2026-11-07T16:30:00Z'), 'head_sha': gol_}
+    check(verdict([progg[0], sper, progg[1]], head_sha=gol_)['state'] == 'red', 'у головы был успех, но новейший её прогон отменён — не зелёный (берём новейший прогон головы)')
+    check(golova('o/r', fetch_=lambda p: {'sha': gol_}) == gol_ and golova('o/r', fetch_=lambda p: {'sha': 'не-хеш'}) is None and golova('o/r', fetch_=net_otveta) is None,
+          'голова main: полный хеш или None (не ответил — вердикт по прогонам)')
     check(repo_of_remote('git@github.com:igortsk123/remlab.git') == 'igortsk123/remlab'
           and repo_of_remote('https://github.com/a-b/c.d') == 'a-b/c.d' and repo_of_remote('') == REPO_DEFAULT, 'репозиторий из origin')
     # весь путь скрипта: подмена API файлами, коды выхода и --digest
@@ -255,6 +285,17 @@ def _selftest() -> int:
     r = subprocess.run(['bash', sh, '--digest'], capture_output=True, text=True, env=env)
     check(r.returncode == 0 and r.stdout.startswith('DIGEST:CI на main: неизвестно') and 'WARN' not in r.stdout,
           '--digest неизвестно: строка DIGEST, без WARN', r.stdout)
+    # весь путь с головой main: прежний зелёный, а «CI gate» головы отменён — ci-status.sh красный (код 1), «прогон отменён»
+    for nm, obj in (('runs.json', {'workflow_runs': progg}), ('jobs-3.json', chistyj(3)), ('head.json', {'sha': gol_})):
+        with open(os.path.join(d, nm), 'w', encoding='utf-8') as f:
+            json.dump(obj, f)
+    r = subprocess.run(['bash', sh], capture_output=True, text=True, env=env)
+    check(r.returncode == 1 and 'красный' in r.stdout and 'прогон отменён' in r.stdout and 'коммит cafecafe' in r.stdout,
+          'ci-status.sh: голова main отменена, прежний коммит зелёный — красный, «прогон отменён» (код 1)', (r.returncode, r.stdout))
+    with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
+        json.dump({'sha': 'f00d' * 10}, f)
+    r = subprocess.run(['bash', sh], capture_output=True, text=True, env=env)
+    check(r.returncode == 0 and 'зелёный · коммит beadbead' in r.stdout,'ci-status.sh: у новой головы прогона ещё нет — по прежнему зелёному (код 0)', (r.returncode, r.stdout))
     print(f'ci_status selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 
