@@ -19,21 +19,27 @@ import { DEFAULT_QUERY, FILTERS, FILTER_LABEL, STATUS_LABEL, fmtCreated, fmtDate
 
 const COLOR: Record<PlanStatus, Color> = { done: "success", running: "warning", queued: "gray", failed: "error", cancelled: "gray", expired: "warning", revoked: "gray" };
 
-function Tour({ p }: { p: PlanItem }) {
+function Tour({ p, wrap = false }: { p: PlanItem; wrap?: boolean }) {
   if (!p.tourUntil) return <span className="text-tertiary">—</span>;
   const left = leftText(p.daysLeft) ?? (p.status === "expired" ? "срок вышел" : null);
+  // ПК: одна строка (whitespace-nowrap). Телефон (wrap): дата и «осталось …» — две несжимаемые части, перенос только между ними.
   return (
-    <span className="whitespace-nowrap tabular-nums text-primary" title={left ?? undefined}>
-      {fmtDate(p.tourUntil)}
-      {left && <span className="text-tertiary"> · {left}</span>}
+    <span className={`tabular-nums text-primary ${wrap ? "" : "whitespace-nowrap"}`} title={left ?? undefined}>
+      <span className="whitespace-nowrap">{fmtDate(p.tourUntil)}</span>
+      {left && (
+        <>
+          {" "}
+          <span className="whitespace-nowrap text-tertiary">· {left}</span>
+        </>
+      )}
     </span>
   );
 }
 
 function Banner() {
   return (
-    <div role="alert" className="flex flex-col gap-3 rounded-xl border border-error_subtle bg-error-primary p-4 text-error-primary md:flex-row md:items-center md:gap-4">
-      <AlertTriangle aria-hidden className="size-5 shrink-0" />
+    <div role="alert" className="flex flex-col gap-3 rounded-xl border border-error_subtle bg-error-primary p-4 text-primary md:flex-row md:items-center md:gap-4">
+      <AlertTriangle aria-hidden className="size-5 shrink-0 text-fg-error-primary" />
       <div className="min-w-0 flex-1 text-sm">
         <p className="font-semibold">Пакет закончился</p>
         <p className="mt-0.5">Новые планировки не принимаются, принятые обрабатываются. Чтобы продолжить, пополните пакет.</p>
@@ -252,8 +258,8 @@ export function PlansView() {
               <Row k="Ваш номер" v={p.yourNumber || "—"} />
               <Row k="Создано" v={fmtCreated(p.createdAt)} />
               <div className="flex items-start justify-between gap-3 text-sm">
-                <span className="text-tertiary">Тур действует до</span>
-                <span className="text-right font-semibold"><Tour p={p} /></span>
+                <span className="shrink-0 text-tertiary">Тур до</span>
+                <span className="min-w-0 text-right font-semibold"><Tour p={p} wrap /></span>
               </div>
               <div className="mt-2 flex flex-col gap-2">
                 <Button size="md" color="secondary" className="w-full" onPress={() => setRename(p)}>Изменить номер</Button>

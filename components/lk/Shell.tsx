@@ -9,6 +9,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu02, XClose } from "@untitledui/icons";
 import { cx } from "@/utils/cx";
+import { BrandMark } from "@/components/lk/BrandMark";
 import { ADMIN_ITEMS, LK_ITEMS, isActive, type MenuSection } from "@/components/lk/menu";
 
 export type ShellAccount = { name: string; hint: string };
@@ -22,7 +23,7 @@ const sectionsOf = (area: Props["area"]): MenuSection[] => (area === "admin" ? [
 function Brand() {
   return (
     <div className="flex items-center gap-3">
-      <span aria-hidden className="flex size-6 items-center justify-center rounded-md bg-brand-solid text-sm font-semibold text-white">R</span>
+      <BrandMark />
       <span className="text-lg font-semibold text-primary">RemLab ЛК</span>
     </div>
   );

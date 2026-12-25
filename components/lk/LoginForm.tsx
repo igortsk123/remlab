@@ -8,6 +8,7 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { BrandMark } from "@/components/lk/BrandMark";
 import { Input } from "@/components/base/input/input";
 import { LK_BOT_LABEL } from "@/lib/lk/bot-name";
 import { formatPhone, normalizePhone } from "@/lib/lk/phone";
@@ -31,7 +32,7 @@ type Kind = "tg" | "perm";
 function Logo() {
   return (
     <div className="flex items-center gap-3">
-      <span aria-hidden className="size-7 rounded-full bg-brand-solid" />
+      <BrandMark className="size-7 text-md" />
       <span className="text-lg font-semibold text-primary">RemLab ЛК</span>
     </div>
   );

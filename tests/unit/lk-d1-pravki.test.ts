@@ -42,8 +42,8 @@ describe("кабинет партнёра: правки d1", () => {
     expect(t.match(/Ключ нужен сайту, чтобы отправлять планировки/g)!.length).toBe(1);
   });
   it("знак RemLab — плитка «R», не пустой кружок", () => {
-    const t = src("components/lk/Shell.tsx");
-    expect(t).toMatch(/rounded-md bg-brand-solid[^>]*>R<\/span>/);
-    expect(t).not.toContain('className="size-6 rounded-full bg-brand-solid"');
+    expect(src("components/lk/BrandMark.tsx")).toMatch(/rounded-md bg-brand-solid[\s\S]*>\s*R\s*<\/span>/);
+    expect(src("components/lk/Shell.tsx")).toContain("<BrandMark />");
+    expect(src("components/lk/Shell.tsx")).not.toContain("rounded-full bg-brand-solid");
   });
 });

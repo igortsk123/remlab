@@ -41,10 +41,10 @@ export function Summary({ state, remaining, size }: { state: LimitState; remaini
 function Banner({ d, onTopup }: { d: LimitData; onTopup: () => void }) {
   if (d.state === "active") return null;
   const out = d.state === "exhausted";
-  const tone = out ? "border-error_subtle bg-error-primary text-error-primary" : "border-[var(--color-yellow-300)] bg-[var(--color-bg-warning-primary)] text-warning-primary";
+  const tone = out ? "border-error_subtle bg-error-primary text-primary" : "border-[var(--color-yellow-300)] bg-[var(--color-bg-warning-primary)] text-primary";
   return (
     <div role={out ? "alert" : "status"} className={`flex flex-col gap-3 rounded-xl border p-4 md:flex-row md:items-center md:gap-4 ${tone}`}>
-      <AlertTriangle aria-hidden className="size-5 shrink-0" />
+      <AlertTriangle aria-hidden className={`size-5 shrink-0 ${out ? "text-fg-error-primary" : "text-fg-warning-primary"}`} />
       <div className="min-w-0 flex-1 text-sm">
         <p className="font-semibold">{out ? "Пакет закончился" : "Пакет почти закончился"}</p>
         <p className="mt-0.5">
