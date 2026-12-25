@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 REZHIM = 'proba'
 VYCHISLITELNYE = {'vm', 'vmss', 'ca_job', 'openai'}              # их сторож останавливает; прочее — только ❗
-IZVESTNYE = VYCHISLITELNYE | {'blob', 'acr', 'servicebus', 'monitor', 'keyvault', 'disk', 'sshkey', 'ca_env', 'set', 'docint', 'postgres', 'funkcii', 'funkcii_plan', 'law'}
+IZVESTNYE = VYCHISLITELNYE | {'blob', 'acr', 'servicebus', 'monitor', 'keyvault', 'disk', 'sshkey', 'ca_env', 'set', 'docint', 'postgres', 'funkcii', 'funkcii_plan', 'law', 'vm_dochernij'}
 GPU_KLASS = {'Standard_NC24ads_A100_v4': 'a100', 'Standard_NC48ads_A100_v4': 'a100', 'Standard_NV18ads_A10_v5': 'a10',
              'Standard_NV36ads_A10_v5': 'a10', 'Standard_NC4as_T4_v3': 't4'}
 VCPU = {'Standard_NC24ads_A100_v4': 24, 'Standard_NC48ads_A100_v4': 48, 'Standard_NV18ads_A10_v5': 18, 'Standard_NV36ads_A10_v5': 36,

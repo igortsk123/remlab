@@ -34,7 +34,8 @@ TIPY = {'microsoft.compute/virtualmachines': 'vm', 'microsoft.app/jobs': 'ca_job
         'microsoft.app/managedenvironments': 'ca_env', 'microsoft.network/publicipaddresses': 'publichnyj_ip',
         'microsoft.dbforpostgresql/flexibleservers': 'postgres', 'microsoft.web/sites': 'funkcii', 'microsoft.web/serverfarms': 'funkcii_plan',
         'microsoft.operationalinsights/workspaces': 'law'}
-PREFIKSY_TIPOV = (('microsoft.insights/', 'monitor'), ('microsoft.operationalinsights/', 'monitor'), ('microsoft.network/', 'set'))
+PREFIKSY_TIPOV = (('microsoft.insights/', 'monitor'), ('microsoft.operationalinsights/', 'monitor'), ('microsoft.network/', 'set'),
+                  ('microsoft.compute/virtualmachines/', 'vm_dochernij'))   # расширения и runCommands самой VM (r4, 25.12: живой журнал сторожа считал их «неизвестным ресурсом» → тревога +1 в счётчик трёх)
 VYCHISLITELNYE = ('vm', 'vmss', 'ca_job', 'openai')
 # Сервисы плана (метка remlab-servis = «<номер>:<имя>», её ставит vklyuchenie-12.py): номер → какие типы ресурсов допустимы под этим номером.
 # Тот же список — remlab_guard.SERVISY_STOROZHA (тест сверяет). Тип не сходится с номером — ничего не трогаем, только ❗.

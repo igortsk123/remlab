@@ -1282,6 +1282,18 @@ def test_snimok_document_intelligence_eto_ne_openai_i_razvertyvanij_u_nego_ne_ch
     assert r['tip'] == 'docint' and r['nomer'] == 4 and r['info']['kind'] == 'FormRecognizer'
 
 
+def test_rasshirenie_i_runcommand_mashiny_ne_neizvestnyj_resurs(s):
+    """Живой журнал сторожа 25.12 03:09: `virtualMachines/runCommands/proba` (проба CPU VM) считался «неизвестным ресурсом» (+1 к трём срабатываниям → снять
+    роль контроллера). Дочерние ресурсы самой VM — не отдельный ресурс: ни тревоги, ни счёта."""
+    s.fa.vm('vm-cpu', tag='z113-1')
+    for tip, n in (('Microsoft.Compute/virtualMachines/runCommands', 'remlab-vm-cpu/proba'), ('Microsoft.Compute/virtualMachines/extensions', 'remlab-vm-cpu/cse')):
+        s.fa.servis(tip, n, 2, tegi={})
+    assert AZ._tip('Microsoft.Compute/virtualMachines/runCommands') == 'vm_dochernij' and AZ._tip('Microsoft.Compute/virtualMachines') == 'vm'
+    assert 'vm_dochernij' in G.IZVESTNYE and 'vm_dochernij' not in G.VYCHISLITELNYE
+    s.tik('chitat')
+    assert 'неизвестный ресурс' not in s.vse_teksty()
+
+
 def test_novye_tipy_ne_dayut_trevogu_neizvestnyj_resurs(s):
     for tip, n, nm in (('Microsoft.DBforPostgreSQL/flexibleServers', 'pg', 12), ('Microsoft.Web/sites', 'f', 11), ('Microsoft.Web/serverfarms', 'pl', 11),
                        ('Microsoft.OperationalInsights/workspaces', 'law', 9), ('Microsoft.CognitiveServices/accounts', 'di', 4)):
