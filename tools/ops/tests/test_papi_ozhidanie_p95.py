@@ -23,8 +23,19 @@ DO = "2026-12-20T00:00Z..2026-12-25T00:00Z"
 POSLE = "2026-12-25T06:00Z..2026-12-26T06:00+00:00"
 
 
+T0 = 1_766_620_800.0     # 25.12.2026 00:00 UTC — секунды эпохи, как отдаёт psql
+
+
 def stroki(okno: str, doroga: str, sekundy: list[float], ne_vzyato: int = 0) -> str:
-    return "".join(f"{okno}\t{doroga}\t{s}\t{0 if i < ne_vzyato else 1}\n" for i, s in enumerate(sekundy))
+    """Строки psql: okno, doroga, created, started, finished, waiting_since, now. Первые ne_vzyato — не взяты (ждут до «сейчас»)."""
+    return "".join(f"{okno}\t{doroga}\t{T0}\t\t\t\t{T0 + s}\n" if i < ne_vzyato else f"{okno}\t{doroga}\t{T0}\t{T0 + s}\t{T0 + s + 60}\t\t{T0 + 9e4}\n"
+                   for i, s in enumerate(sekundy))
+
+
+def vernulis(okno: str, n: int, vzyato_cherez: float, konec_cherez: float, zakryto: bool = True) -> str:
+    """Задания, взятые через vzyato_cherez и вернувшиеся из-за мощности (waiting_since), закрытые или ещё ждущие через konec_cherez."""
+    zak, sej = (f"{T0 + konec_cherez}", f"{T0 + 9e4}") if zakryto else ("", f"{T0 + konec_cherez}")
+    return f"{okno}\tchelovek\t{T0}\t{T0 + vzyato_cherez}\t{zak}\t{T0 + vzyato_cherez + 60}\t{sej}\n" * n
 
 
 def zapusk(tmp_path, vyvod: str, *args: str, rc: int = 0):
@@ -43,12 +54,23 @@ def test_procentil_blizhajshij_rang():
     assert m.procentil(zn, 0.95) == 19 and m.procentil(zn, 0.5) == 10
     assert m.procentil([7.0], 0.95) == 7.0
     assert m.procentil(list(range(1, 101)), 0.95) == 95
+    assert m.procentil([5.0, 1.0, 9.0], 0.0) == 1.0      # ранг 0 → наименьшее, а не s[-1] (наибольшее)
 
 
-def test_svodka_schitaet_ne_vzyatye():
-    s = m.svodka([(10.0, True), (600.0, False), (20.0, True)])
-    assert s == {"n": 3, "ne_vzyato": 1, "p50": 20.0, "p95": 600.0, "max": 600.0}
-    assert m.svodka([])["p95"] is None
+def test_ozhidanie_konec():
+    """Б1 приёмки a1: взято через 5 с, вернулось с waiting_capacity, закрыто через 25 мин — ждал 25 мин, а не 5 с."""
+    assert m.ozhidanie(0.0, 5.0, 1500.0, 65.0, 9e4) == (1500.0, True, True)
+    assert m.ozhidanie(0.0, 5.0, None, 65.0, 700.0) == (700.0, True, True)        # вернулось и ещё ждёт — до сейчас
+    assert m.ozhidanie(0.0, 5.0, 1500.0, None, 9e4) == (5.0, True, False)         # обычное — до первого взятия
+    assert m.ozhidanie(0.0, None, 1800.0, None, 9e4) == (1800.0, False, False)    # не взято, закрыто потолком
+    assert m.ozhidanie(0.0, None, None, None, 300.0) == (300.0, False, False)     # не взято, ждёт до сейчас
+    assert m.ozhidanie(10.0, 4.0, None, None, 9e4) == (0.0, True, False)          # часы разошлись — 0, не минус
+
+
+def test_svodka_schitaet_ne_vzyatye_i_vernuvshiesya():
+    s = m.svodka([(10.0, True, False), (600.0, False, False), (20.0, True, False), (900.0, True, True)])
+    assert s == {"n": 4, "ne_vzyato": 1, "vozvrat": 1, "p50": 20.0, "p95": 900.0, "max": 900.0}
+    assert m.svodka([])["p95"] is None and m.svodka([])["vozvrat"] == 0
 
 
 def test_okno_bez_poyasa_i_obratnoe_otkaz():
@@ -65,13 +87,20 @@ def test_zapros_tolko_chtenie_i_okna_iz_datetime():
     nizh = sql.lower()
     for slovo in ("insert", "update", "delete", "drop", "alter", "truncate", "listing_text", "input_path", "partner_ref"):
         assert slovo not in nizh, slovo
-    assert "'2026-12-20T00:00:00+00:00'::timestamptz" in sql and "'2026-12-26T06:00:00+00:00'::timestamptz" in sql
-    assert "coalesce(started_at, finished_at, now())" in sql and "status <> 'cancelled'" in sql
+    # Б2 приёмки a1: кто человек, какой вид и границы окна — строкой целиком (перевёрнутая дорожка или «любой kind» — красный)
+    assert m.DOROGA_SQL == "case when partner_id is null then 'chelovek' else 'partner' end"
+    assert m.OTBOR_SQL == "kind = 'floorplan' and status <> 'cancelled'"
+    assert sql.count(f"{m.DOROGA_SQL} as doroga") == 2 and sql.count(f"where {m.OTBOR_SQL} and created_at >= '") == 2
+    assert ("created_at >= '2026-12-20T00:00:00+00:00'::timestamptz and created_at < '2026-12-25T00:00:00+00:00'::timestamptz" in sql
+            and "created_at >= '2026-12-25T06:00:00+00:00'::timestamptz and created_at < '2026-12-26T06:00:00+00:00'::timestamptz" in sql)
+    for pole in ("created_at", "started_at", "finished_at", "waiting_since", "now()"):
+        assert f"round(extract(epoch from {pole})::numeric, 1)" in sql, pole
 
 
 def test_razobrat_bityj_vyvod_otkaz():
-    assert m.razobrat("BEGIN\ndo\tchelovek\t1.5\t1\nCOMMIT\n") == {"do": {"chelovek": [(1.5, True)]}}
-    for plohoe in ("do\tchelovek\t1.5\n", "do\tkto-to\t1\t1\n", "do\tchelovek\t1\t2\n", "privet\n"):
+    assert m.razobrat(f"BEGIN\ndo\tchelovek\t{T0}\t{T0 + 1.5}\t\t\t{T0 + 9}\nCOMMIT\n") == {"do": {"chelovek": [(1.5, True, False)]}}
+    for plohoe in ("do\tchelovek\t1.5\t1\t\n", f"do\tkto-to\t{T0}\t\t\t\t{T0}\n", f"do\tchelovek\t\t\t\t\t{T0}\n",
+                   f"do\tchelovek\t{T0}\tx\t\t\t{T0}\n", "privet\n"):
         with pytest.raises(ValueError):
             m.razobrat(plohoe)
 
@@ -102,13 +131,25 @@ def test_skvoznoj_ne_vyroslo(tmp_path):
 
 def test_skvoznoj_vyroslo_iz_za_ne_vzyatyh(tmp_path):
     """Люди, которых воркер так и не взял, тоже в счёте: иначе p95 «после» выглядел бы хорошим."""
-    v = stroki("do", "chelovek", [10, 20, 30] * 10) + stroki("posle", "chelovek", [10, 20] * 10 + [1800] * 3, ne_vzyato=0)
-    v += "".join(f"posle\tchelovek\t1800\t0\n" for _ in range(2)) + stroki("posle", "partner", [100])
+    v = stroki("do", "chelovek", [10, 20, 30] * 10) + stroki("posle", "chelovek", [1800] * 2 + [10, 20] * 10 + [1800] * 3, ne_vzyato=2)
+    v += stroki("posle", "partner", [100])
     r = zapusk(tmp_path, v)
     assert r.returncode == 1 and "ВЫРОСЛО" in r.stdout
     j = zapusk(tmp_path, v, "--json")
     d = json.loads(j.stdout)
     assert j.returncode == 1 and d["kod"] == 1 and d["svodka"]["posle"]["chelovek"]["ne_vzyato"] == 2
+
+
+def test_skvoznoj_zanyatyj_pul_vyroslo(tmp_path):
+    """Б1: пул занят партнёрами — людей берут через 5 с, но возвращают «ждать мощность» и делают через 25 мин. Первое взятие
+    дало бы «не выросло»; замер обязан сказать «выросло» и показать, сколько вернулось."""
+    v = stroki("do", "chelovek", [10, 20, 30] * 10) + stroki("posle", "chelovek", [5] * 20) + vernulis("posle", 3, 5, 1500)
+    v += vernulis("posle", 1, 5, 700, zakryto=False) + stroki("posle", "partner", [5] * 4)
+    r = zapusk(tmp_path, v)
+    assert r.returncode == 1 and "ВЫРОСЛО: p95 людей 1500 с" in r.stdout, r.stdout + r.stderr
+    assert "вернулось 4" in r.stdout
+    d = json.loads(zapusk(tmp_path, v, "--json").stdout)
+    assert d["svodka"]["posle"]["chelovek"]["vozvrat"] == 4 and d["svodka"]["do"]["chelovek"]["vozvrat"] == 0
 
 
 def test_skvoznoj_malo_dannyh_kod_2(tmp_path):

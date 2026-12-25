@@ -4,9 +4,13 @@
 Ожидание задания = от создания (`created_at`) до первого взятия воркером (`started_at`, его ставит claim один раз).
 Задание, которое воркер так и не взял, считается до `finished_at` (закрыто потолком ожидания) или до «сейчас» и помечается
 «не взято» — без него p95 занижался бы ровно тогда, когда очередь стоит.
+Занятый пул (приёмка a1, Б1): воркер берёт задание (`started_at` ставится), ждёт тяжёлый слот и возвращает его в очередь с
+`waiting_capacity` — `started_at` не меняется, ставится `waiting_since` (`lib/trial/repo-worker.ts:failJob`), а человек ждёт дальше.
+Такое задание («вернулось») считается до `finished_at` или до «сейчас»: момент, когда оно правда пошло в работу, база не хранит,
+поэтому это верхняя оценка (в неё входит и сама работа, минуты) — ошибка в сторону «выросло», не «не выросло».
 
 Два окна по времени создания — «до» (без партнёров) и «после» (с партнёрскими заданиями в том же пуле). По каждому окну и
-дорожке (человек: `partner_id is null`; партнёр: задан) — число, «не взято», p50, p95, максимум. Вердикт — только по людям:
+дорожке (человек: `partner_id is null`; партнёр: задан) — число, «не взято», «вернулось», p50, p95, максимум. Вердикт — только по людям:
 p95 «после» ≤ p95 «до» × (1 + допуск) + запас секунд. Мало заданий в окне — вердикта нет.
 
 База — только чтение (одна транзакция `read only`), SQL уходит в psql через stdin, как у `tools/apply-db-init.sh`:
@@ -29,6 +33,8 @@ from datetime import datetime, timezone
 
 DOROZHKI = ("chelovek", "partner")
 NAZVANIE = {"chelovek": "люди /try", "partner": "партнёры API"}
+DOROGA_SQL = "case when partner_id is null then 'chelovek' else 'partner' end"   # человек — без партнёра (тест держит строку целиком)
+OTBOR_SQL = "kind = 'floorplan' and status <> 'cancelled'"                         # /try-планировки; отменённые не ждали
 
 
 @dataclass(frozen=True)
@@ -66,30 +72,52 @@ def okno(s: str) -> Okno:
 
 
 def zapros(okna: dict[str, Okno]) -> str:
-    """Один запрос только на чтение: окно, дорожка, секунды ожидания, взято ли. Время — из разобранных datetime, не из строки."""
+    """Один запрос только на чтение: окно, дорожка и голые отметки времени (секунды эпохи; NULL — пусто). Конец ожидания
+    считает `ozhidanie` — на числах, его держит тест. Время окон — из разобранных datetime, не из строки."""
+    ep = "round(extract(epoch from {})::numeric, 1)".format
     chasti = []
     for imya, o in okna.items():
         chasti.append(
-            f"select '{imya}' as okno, case when partner_id is null then 'chelovek' else 'partner' end as doroga,\n"
-            "       round(extract(epoch from (coalesce(started_at, finished_at, now()) - created_at))::numeric, 1) as sek,\n"
-            "       case when started_at is null then 0 else 1 end as vzyato\n"
-            f"  from trial_jobs where kind = 'floorplan' and status <> 'cancelled' and created_at >= {o.sql()}")
+            f"select '{imya}' as okno, {DOROGA_SQL} as doroga,\n"
+            f"       {ep('created_at')}, {ep('started_at')}, {ep('finished_at')}, {ep('waiting_since')}, {ep('now()')}\n"
+            f"  from trial_jobs where {OTBOR_SQL} and created_at >= {o.sql()}")
     return ("begin transaction read only;\n" + "\nunion all\n".join(chasti) + ";\ncommit;\n")
 
 
-def razobrat(vyvod: str) -> dict[str, dict[str, list[tuple[float, bool]]]]:
-    """Строки psql -tA -F<tab>: okno, doroga, sek, vzyato. Чужие строки (BEGIN/COMMIT) пропускаются, битые — отказ."""
-    d: dict[str, dict[str, list[tuple[float, bool]]]] = {}
+Zad = tuple[float, bool, bool]   # секунды ожидания, взято ли, возвращалось ли из-за мощности
+
+
+def ozhidanie(sozdano: float, vzyato: float | None, zakryto: float | None, vernulos: float | None, seichas: float) -> Zad:
+    """Секунды ожидания одного задания (см. шапку). Обычное — до первого взятия; не взятое — до закрытия или до сейчас;
+    вернувшееся из-за мощности (`waiting_since` задан) — до закрытия или до сейчас, первое взятие тут ничего не значит.
+    Отрицательное (часы разошлись) — 0."""
+    if vernulos is not None:
+        konec = zakryto if zakryto is not None else seichas
+    elif vzyato is not None:
+        konec = vzyato
+    else:
+        konec = zakryto if zakryto is not None else seichas
+    return max(0.0, konec - sozdano), vzyato is not None, vernulos is not None
+
+
+def razobrat(vyvod: str) -> dict[str, dict[str, list[Zad]]]:
+    """Строки psql -tA -F<tab>: okno, doroga, created, started, finished, waiting_since, now (секунды эпохи; NULL — пусто).
+    Чужие строки (BEGIN/COMMIT) пропускаются, битые — отказ."""
+    d: dict[str, dict[str, list[Zad]]] = {}
     for s in vyvod.splitlines():
         p = s.split("\t")
-        if len(p) != 4:
+        if len(p) != 7:
             if s.strip() in ("", "BEGIN", "COMMIT"):
                 continue
             raise ValueError(f"не разобрана строка psql: {s[:80]!r}")
-        o, dor, sek, vz = p
-        if dor not in DOROZHKI or vz not in ("0", "1"):
+        o, dor, sozd, vz, zakr, vern, sej = p
+        if dor not in DOROZHKI or not sozd or not sej:
             raise ValueError(f"не разобрана строка psql: {s[:80]!r}")
-        d.setdefault(o, {}).setdefault(dor, []).append((max(0.0, float(sek)), vz == "1"))
+        try:
+            z = ozhidanie(float(sozd), float(vz) if vz else None, float(zakr) if zakr else None, float(vern) if vern else None, float(sej))
+        except ValueError:
+            raise ValueError(f"не разобрана строка psql: {s[:80]!r}") from None
+        d.setdefault(o, {}).setdefault(dor, []).append(z)
     return d
 
 
@@ -99,12 +127,12 @@ def procentil(zn: list[float], p: float) -> float:
     return s[max(0, math.ceil(p * len(s)) - 1)]
 
 
-def svodka(zad: list[tuple[float, bool]]) -> dict:
+def svodka(zad: list[Zad]) -> dict:
     if not zad:
-        return {"n": 0, "ne_vzyato": 0, "p50": None, "p95": None, "max": None}
-    sek = [z for z, _ in zad]
-    return {"n": len(zad), "ne_vzyato": sum(1 for _, v in zad if not v), "p50": procentil(sek, 0.5),
-            "p95": procentil(sek, 0.95), "max": max(sek)}
+        return {"n": 0, "ne_vzyato": 0, "vozvrat": 0, "p50": None, "p95": None, "max": None}
+    sek = [z for z, _, _ in zad]
+    return {"n": len(zad), "ne_vzyato": sum(1 for _, v, _ in zad if not v), "vozvrat": sum(1 for _, _, w in zad if w),
+            "p50": procentil(sek, 0.5), "p95": procentil(sek, 0.95), "max": max(sek)}
 
 
 def verdikt(do: dict, posle: dict, partner_posle: dict, dopusk: float, zapas: float, min_n: int, min_partner: int) -> tuple[int, str]:
@@ -161,12 +189,13 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"kod": kod, "verdikt": tekst, "okna": {"do": str(r.do), "posle": str(r.posle)}, "svodka": sv},
                          ensure_ascii=False))
         return kod
-    print("Ожидание до взятия воркером (созданные в окне; «не взято» — считается до закрытия или до сейчас)")
+    print("Ожидание до взятия воркером (созданные в окне; «не взято» и «вернулось» из-за мощности — до закрытия или до сейчас)")
     for o, oo in (("do", r.do), ("posle", r.posle)):
         print(f"  {'до   ' if o == 'do' else 'после'} {oo}:")
         for dor in DOROZHKI:
             s = sv[o][dor]
-            print(f"    {NAZVANIE[dor]:<13} n={s['n']:<5} не взято {s['ne_vzyato']:<4} p50 {sek(s['p50']):<9} p95 {sek(s['p95']):<9} макс {sek(s['max'])}")
+            print(f"    {NAZVANIE[dor]:<13} n={s['n']:<5} не взято {s['ne_vzyato']:<4} вернулось {s['vozvrat']:<4} "
+                  f"p50 {sek(s['p50']):<9} p95 {sek(s['p95']):<9} макс {sek(s['max'])}")
     print(tekst)
     return kod
 
