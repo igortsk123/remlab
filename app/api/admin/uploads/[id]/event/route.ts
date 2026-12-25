@@ -11,7 +11,7 @@ import { seenOf } from "@/lib/trial/access-log";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   if (foreignOrigin(req)) return Response.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   const { id } = await ctx.params;
   if (!validJobId(id)) return notFound();

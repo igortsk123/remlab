@@ -10,7 +10,7 @@ import { seenOf } from "@/lib/trial/access-log";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   const { id } = await ctx.params;
   try {
     const c = await getCard(id, publicOrigin(req), seenOf(req.headers));

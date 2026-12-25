@@ -1,10 +1,11 @@
 // «Секрет подписи» кабинета партнёра: адрес для сообщений о готовности, секрет подписи (показывается один раз) и ключи сайта (`partner_keys`, право `api`).
 // Только свой партнёр (id из сессии). Ключ и секрет в базе — хеш и шифр; в ответ список отдаёт название, дату и статус, но не сам ключ.
 
+import type { lookup as dnsLookup } from "node:dns";
 import { sql } from "drizzle-orm";
 import { iso, rows } from "@/lib/trial/sql";
 import { API_SCOPE, hintOf, newApiKey } from "@/lib/partner-api/keys";
-import { setWebhook, urlAllowed } from "@/lib/partner-api/webhook";
+import { nameLeadsInside, setWebhook, urlAllowed } from "@/lib/partner-api/webhook";
 import { KEY_DEFAULT_LABEL, KEY_MAX } from "@/lib/lk/keys-view";
 
 /** `label` — null, если название не вводили (экран назовёт «Ключ от 24.12, 19:32»); `hint` — «rl_test_vh8V…W1BU» (у старых ключей null). */
@@ -56,7 +57,7 @@ export async function revokeKey(partnerId: string, id: string): Promise<boolean>
 export type UrlResult = { ok: true; secret?: string } | { ok: false; error: "bad_url" | "no_server_key" | "not_found" };
 
 /** Сохранить адрес для сообщений. Пусто (null) — убрать адрес. Первый адрес выдаёт и секрет (отдаём один раз); смена адреса секрет не трогает. */
-export async function saveWebhookUrl(partnerId: string, url: string | null, env = process.env): Promise<UrlResult> {
+export async function saveWebhookUrl(partnerId: string, url: string | null, env = process.env, lookup?: typeof dnsLookup): Promise<UrlResult> {
   if (url === null) {
     const r = await rows<{ id: string }>(sql`update partners set webhook_url = null where id = ${partnerId} returning id`);
     return r.length ? { ok: true } : { ok: false, error: "not_found" };
@@ -64,17 +65,20 @@ export async function saveWebhookUrl(partnerId: string, url: string | null, env 
   if (!urlAllowed(url)) return { ok: false, error: "bad_url" };
   const [p] = await rows<{ has_secret: boolean }>(sql`select webhook_secret_enc is not null as has_secret from partners where id = ${partnerId}`);
   if (!p) return { ok: false, error: "not_found" };
-  if (!p.has_secret) return setWebhook(partnerId, url, env);
+  if (!p.has_secret) return setWebhook(partnerId, url, env, lookup);
+  // та же проверка имени по DNS, что у первого адреса (`setWebhook`): подставное имя вроде 127.0.0.1.nip.io не берём и при смене адреса (дыра 8, Z130)
+  if (await nameLeadsInside(new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, ""), lookup)) return { ok: false, error: "bad_url" };
   await rows(sql`update partners set webhook_url = ${url} where id = ${partnerId} returning id`);
   return { ok: true };
 }
 
-/** Сменить секрет: новый отдаём один раз, прежний подписывает ещё 24 часа. Нужен сохранённый адрес. */
-export async function rotateWebhookSecret(partnerId: string, env = process.env): Promise<{ ok: true; secret: string } | { ok: false; error: "no_url" | "no_server_key" | "not_found" }> {
+/** Сменить секрет: новый отдаём один раз, прежний подписывает ещё 24 часа — или, если секрет утёк (`revokeOld`), не подписывает с этой секунды. Нужен сохранённый адрес. */
+export async function rotateWebhookSecret(partnerId: string, env = process.env, opts: { revokeOld?: boolean } = {}): Promise<{ ok: true; secret: string } | { ok: false; error: "no_url" | "no_server_key" | "not_found" }> {
   const [p] = await rows<{ url: string | null }>(sql`select webhook_url as url from partners where id = ${partnerId}`);
   if (!p) return { ok: false, error: "not_found" };
   if (!p.url) return { ok: false, error: "no_url" };
   const r = await setWebhook(partnerId, p.url, env);
+  if (r.ok && opts.revokeOld) await rows(sql`update partners set webhook_secret_prev_until = now(), webhook_secret_prev_enc = null where id = ${partnerId} returning id`);
   if (r.ok) return r;
   return { ok: false, error: r.error === "bad_url" ? "no_url" : r.error };
 }

@@ -10,7 +10,7 @@ import { NO_STORE, failResponse, notFound, readJson, serverError } from "@/lib/a
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   try {
     return Response.json({ partners: await listPartners() }, { headers: NO_STORE });
   } catch {
@@ -19,7 +19,7 @@ export async function GET(req: Request): Promise<Response> {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   if (foreignOrigin(req)) return Response.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   const b = await readJson(req);
   if (!b) return Response.json({ error: "bad_size" }, { status: 400, headers: NO_STORE });

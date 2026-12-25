@@ -3,11 +3,11 @@
 
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
-import { ADMIN_COOKIE, verifyAdminToken } from "@/lib/admin/session";
+import { ADMIN_COOKIE, adminTokenLive } from "@/lib/admin/session";
 
 export async function isAdminSession(): Promise<boolean> {
   const jar = await cookies();
-  return verifyAdminToken(jar.get(ADMIN_COOKIE)?.value, Date.now());
+  return adminTokenLive(jar.get(ADMIN_COOKIE)?.value, Date.now());
 }
 
 /** Для страниц и макетов: нет входа — 404. */

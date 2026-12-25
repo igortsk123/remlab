@@ -17,6 +17,7 @@ export const KEY_ERRORS: Record<string, string> = {
   no_url: "Сначала сохраните адрес для сообщений.",
   rate: "Слишком много действий подряд. Подождите несколько минут.",
   unauthorized: "Сессия закончилась — войдите снова.",
+  forbidden_role: "Ключи и секрет меняет только администратор кабинета.",
   not_found: "Такого ключа уже нет. Обновите страницу.",
   server: "Не получилось. Попробуйте ещё раз.",
 };
@@ -180,7 +181,7 @@ function RevokeForm({ target, onClose, onDone }: { target: { id: string; label: 
 }
 
 /** Подтверждение смены секрета: случайное нажатие запускает отсчёт — через 24 часа сайт перестанет принимать наши сообщения, если не заменить секрет. */
-export function RotateSecretDialog({ until, onClose, onConfirm }: { until: string | null; onClose: () => void; onConfirm: () => void }) {
+export function RotateSecretDialog({ until, onClose, onConfirm }: { until: string | null; onClose: () => void; onConfirm: (revokeOld: boolean) => void }) {
   return (
     <ModalOverlay isOpen={until !== null} isDismissable={false} onOpenChange={(o) => !o && onClose()}>
       <Modal className="max-w-[480px]">
@@ -192,9 +193,11 @@ export function RotateSecretDialog({ until, onClose, onConfirm }: { until: strin
                 <Close onClick={onClose} />
               </div>
               <p className="text-sm text-tertiary">Выдадим новый. Прежний будет работать ещё 24 часа — до {until} (по Москве); за это время поставьте новый на сайт.</p>
-              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-                <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Отмена</Button>
-                <Button type="button" size="md" color="primary" onPress={onConfirm} className="w-full sm:w-auto">Сменить секрет</Button>
+              <p className="text-sm text-tertiary">Секрет утёк? Выберите «Сменить и отозвать старый сейчас»: прежний перестанет подписывать сразу, новый на сайт придётся поставить быстро.</p>
+              <div className="flex flex-col-reverse gap-3">
+                <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full">Отмена</Button>
+                <Button type="button" size="md" color="secondary-destructive" onPress={() => onConfirm(true)} className="w-full">Сменить и отозвать старый сейчас</Button>
+                <Button type="button" size="md" color="primary" onPress={() => onConfirm(false)} className="w-full">Сменить секрет</Button>
               </div>
             </div>
           )}

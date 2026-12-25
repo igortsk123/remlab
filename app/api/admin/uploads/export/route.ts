@@ -8,7 +8,7 @@ import { NO_STORE, notFound, serverError } from "@/lib/admin/http";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   try {
     const { csv } = await exportUploads(parseQuery(new URL(req.url).searchParams));
     const day = new Date().toISOString().slice(0, 10);

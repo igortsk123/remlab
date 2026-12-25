@@ -10,7 +10,7 @@ import { NO_STORE, failResponse, notFound, readJson, serverError } from "@/lib/a
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   if (foreignOrigin(req)) return Response.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   const { id } = await ctx.params;
   const b = await readJson(req);

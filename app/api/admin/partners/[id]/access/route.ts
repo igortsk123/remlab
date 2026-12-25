@@ -15,7 +15,7 @@ const fail = (f: AccessFail): Response => Response.json({ error: f.error }, { st
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(req: Request, { params }: Ctx): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   try {
     const r = await accessInfo((await params).id);
     return r.ok ? Response.json(r, { headers: NO_STORE }) : fail(r);
@@ -25,7 +25,7 @@ export async function GET(req: Request, { params }: Ctx): Promise<Response> {
 }
 
 export async function POST(req: Request, { params }: Ctx): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   if (foreignOrigin(req)) return Response.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   const b = await readJson(req);
   if (!b) return Response.json({ error: "bad_phone" }, { status: 400, headers: NO_STORE });

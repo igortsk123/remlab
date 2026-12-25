@@ -102,11 +102,11 @@ export function KeysView() {
     await load();
   }
 
-  async function rotate() {
+  async function rotate(revokeOld: boolean) {
     setBusy("secret");
     setError(null);
     setNotice(null);
-    const r = await call<{ secret: string }>("/api/lk/webhook", { method: "POST" });
+    const r = await call<{ secret: string }>("/api/lk/webhook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revokeOld }) });
     setBusy(null);
     if (!r.ok) {
       setError(r.error);
@@ -208,9 +208,9 @@ export function KeysView() {
       <RotateSecretDialog
         until={rotateUntil}
         onClose={() => setRotateUntil(null)}
-        onConfirm={() => {
+        onConfirm={(revokeOld) => {
           setRotateUntil(null);
-          void rotate();
+          void rotate(revokeOld);
         }}
       />
       <NewKeyDialog

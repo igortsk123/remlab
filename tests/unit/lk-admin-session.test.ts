@@ -42,14 +42,16 @@ describe("вход владельца в «Админ»", () => {
     expect(signAdminToken(NOW, ENV)).not.toContain(KEY);
   });
 
-  it("cookie берётся из заголовка запроса среди других", () => {
+  it("cookie берётся из заголовка запроса среди других", async () => {
     const t = signAdminToken(NOW, ENV)!;
     expect(adminCookieFromHeader(`a=1; ${ADMIN_COOKIE}=${t}; b=2`)).toBe(t);
     expect(adminCookieFromHeader("a=1")).toBeNull();
     expect(adminCookieFromHeader(null)).toBeNull();
     const req = (cookie: string) => new Request("https://x.test/api/admin/partners", { headers: { cookie } });
-    expect(isAdminRequest(req(`${ADMIN_COOKIE}=${t}`), NOW + 5, ENV)).toBe(true);
-    expect(isAdminRequest(req("a=1"), NOW + 5, ENV)).toBe(false);
+    const live = async () => false;   // отозванных нет (базы в этом тесте нет)
+    expect(await isAdminRequest(req(`${ADMIN_COOKIE}=${t}`), NOW + 5, ENV, live)).toBe(true);
+    expect(await isAdminRequest(req("a=1"), NOW + 5, ENV, live)).toBe(false);
+    expect(await isAdminRequest(req(`${ADMIN_COOKIE}=${t}`), NOW + 5, ENV, async () => true)).toBe(false);   // вход отозван («Выйти»)
   });
 });
 
@@ -87,7 +89,7 @@ describe("вход владельца: ключ в теле запроса, не
     expect(r.status).toBe(303);
     expect(r.headers.get("location")).toBe("/admin/partners");
     const set = r.headers.get("set-cookie") ?? "";
-    expect(set).toMatch(new RegExp(`^${ADMIN_COOKIE}=\\d{10,16}\\.[0-9a-f]{64}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`));
+    expect(set).toMatch(new RegExp(`^${ADMIN_COOKIE}=\\d{10,16}\\.[0-9a-f]{64}; Path=/; HttpOnly; SameSite=Lax; Max-Age=7200`));
     expect(set).not.toContain(KEY);
     expect(r.headers.get("location")).not.toContain(KEY);
     expect(r.headers.get("cache-control")).toBe("no-store");

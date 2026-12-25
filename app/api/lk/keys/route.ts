@@ -18,7 +18,7 @@ export async function GET(req: Request): Promise<Response> {
 export async function POST(req: Request): Promise<Response> {
   const label = cleanKeyLabel((await bodyOf(req)).label);
   if (label === undefined) return json({ error: "bad_label" }, 400);
-  const g = await gate(req, "lk-key-new", 20);
+  const g = await gate(req, "lk-key-new", 20, { role: "admin" });
   if (g instanceof Response) return g;
   const r = await createKey(g.id, label);
   if (!r.ok) return r.error === "too_many" ? json({ error: "too_many" }, 409) : json({ error: "unauthorized" }, 401);

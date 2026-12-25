@@ -8,7 +8,7 @@ import { parseJournal } from "@/lib/admin/card-view";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   try {
     return Response.json(await listJournal(parseJournal(new URL(req.url).searchParams)), { headers: NO_STORE });
   } catch {
