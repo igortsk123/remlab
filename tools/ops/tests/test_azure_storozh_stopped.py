@@ -41,3 +41,21 @@ def test_ostanovlennaya_mashina_ne_schitaetsya_rabotayushchej_dlya_dejstvij(s):
     s.tik('boevoj', now=T0)
     s.tik('boevoj', now=T0 + timedelta(hours=1))
     assert s.fa.zapisi() == []
+
+
+def test_ostanovlennaya_mashina_pishetsya_v_istoriyu_raz_v_6_chasov_i_ne_v_chat(s):
+    """❓136: считаем и пишем в «Историю», не освобождаем и владельцу в чат не шлём."""
+    s.fa.vm('vm1', run=False, minut=0)
+    s.fa.vms[vmid('vm1')]['kod'] = 'PowerState/stopped'
+    for k in (0, 1, 60):
+        s.tik('boevoj', now=T0 + timedelta(minutes=k))
+    z = [x for x in s.zhurnal() if 'не освобождена' in x]
+    assert len(z) == 1 and 'ничего не выключено' in z[0] and s.fa.zapisi() == [] and s.outbox() == []
+    s.tik('boevoj', now=T0 + timedelta(hours=7))
+    assert len([x for x in s.zhurnal() if 'не освобождена' in x]) == 2
+
+
+def test_osvobozhdennaya_mashina_v_istoriyu_ne_popadaet(s):
+    s.fa.vm('vm1', run=False, minut=0)
+    s.tik('boevoj', now=T0)
+    assert [x for x in s.zhurnal() if 'не освобождена' in x] == []

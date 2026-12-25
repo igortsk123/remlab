@@ -394,6 +394,9 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
     for k, gran in HRANILISHCHE.items():
         if h.get(k, 0) > gran:
             dob(dict(id=k, nachalo=now.date().isoformat()), f'{k}: {h[k]} > {gran}', 'не удалять: закрыть публичный доступ, ❗')
+    for r in res:                                                            # круг 1 Astra п. 5 / ❓136: остановлена, но не освобождена — Azure берёт деньги; только в журнал (раз в 6 часов), не освобождаем
+        if r['tip'] == 'vm' and r.get('platit') and not r.get('rabotaet'):
+            dob(dict(r, nachalo=''), 'остановлена, но не освобождена — Azure берёт за неё деньги как за работающую', 'в журнал', 0)
     zak_puls = zakazy and zakazy.get('puls_ts') and (now - utc(zakazy['puls_ts'])).total_seconds() <= KONTROLLER_PULS_S
     if not zak_puls:
         for r in vm:
