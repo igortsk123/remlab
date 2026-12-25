@@ -397,11 +397,12 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
         if r:
             sroki = json.loads(r[0])
         novye, stroki, tihie = [], [], []                    # tihie — только в журнал (alerts.log), владельцу в чат не уходят
-        rol_snyata = sost(c, 'rol_snyata')
+        kl_rol = 'rol_snyata' if rezhim == 'boevoj' else 'rol_snyata_ch'   # запись «снять права», увиденная в чтении/пробе, живёт отдельно и в боевом режиме не действует (25.12, шаг 0 совета)
+        rol_snyata = sost(c, kl_rol)
         predel = denezhnyj_predel(c, now, snimok, porogi, sroki)
         if predel and not rol_snyata:
             rol_snyata = dict(ts=now.isoformat(), prichina='денежный предел: ' + '; '.join(predel))
-            sost_zapisat(c, 'rol_snyata', rol_snyata)
+            sost_zapisat(c, kl_rol, rol_snyata)
             stroki.append(f"снять Contributor у remlab-controller СРАЗУ ({'; '.join(predel)}); удалить VM с дисками и развёртывания OpenAI, остальное вычислительное остановить; данные не трогать")
         if azure_ok:
             uchteno = set()                                  # одно действие над ресурсом за проход = одно срабатывание, причины — все
@@ -446,11 +447,12 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                 if not posl or (now - utc(posl)).total_seconds() >= 6 * 3600:
                     sost_zapisat(c, 'servisy_schet_oshibka_ts', now.isoformat())
                     stroki.append(f"❗ потолки сервисов по счёту Azure сейчас не работают: {ss_.get('oshibka') or 'причина не названа'}")
-        schetchik = c.execute('SELECT coalesce(sum(schet),0) FROM srabatyvaniya WHERE ts > ? AND ts > ?',
-                              ((now - timedelta(days=1)).isoformat(), sost(c, 'schetchik_sbros', ''))).fetchone()[0]
+        schetchik = c.execute('SELECT coalesce(sum(schet),0) FROM srabatyvaniya WHERE ts > ? AND ts > ? AND klyuch LIKE ?',     # в боевом — только сделанное в боевом; записи чтения
+                              ((now - timedelta(days=1)).isoformat(), sost(c, 'schetchik_sbros', ''),         # и пробы права не снимают (шаг 0 совета)
+                               '%' + SUFFIKS_BOEVOJ if rezhim == 'boevoj' else '%')).fetchone()[0]
         if schetchik >= 3 and not rol_snyata:
             rol_snyata = dict(ts=now.isoformat(), prichina=f'третье срабатывание за 24 ч ({schetchik})')
-            sost_zapisat(c, 'rol_snyata', rol_snyata)
+            sost_zapisat(c, kl_rol, rol_snyata)
             stroki.append('снять Contributor у remlab-controller (третье срабатывание за 24 ч); погасить всё вычислительное; вернуть может только владелец')
         c.execute('COMMIT')
     except BaseException:
@@ -652,6 +654,7 @@ def main(argv=None, http=None, kurs_fetch=None):
             return 0
         if x.cmd == 'vernut-rol':
             sost_zapisat(c, 'rol_snyata', None)
+            sost_zapisat(c, 'rol_snyata_ch', None)
             sost_zapisat(c, 'schetchik_sbros', now.isoformat())
             sost_zapisat(c, 'rol_sdelano', False)
             return 0
