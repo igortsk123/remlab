@@ -208,12 +208,12 @@ class Stend:
         self.rez = tmp_path / 'rezhim'
         self.puls, self.zh, self.out = tmp_path / 'heartbeat', tmp_path / 'alerts.log', tmp_path / 'outbox'
 
-    def tik(self, rezhim='boevoj', now=T0, http='fa'):
+    def tik(self, rezhim='boevoj', now=T0, http='fa', zakazy=None):
         if rezhim is not None:
             self.rez.write_text(rezhim)
         argv = ['--baza', str(self.t / 'g.sqlite'), '--porogi', str(self.porogi), '--puls', str(self.puls), '--zhurnal', str(self.zh),
                 '--sejchas', now.isoformat(), 'tik', '--ceny', str(self.ceny), '--azure', '--rezhim-fajl', str(self.rez),
-                '--kontroller-fajl', str(self.kont), '--outbox', str(self.out)]
+                '--kontroller-fajl', str(self.kont), '--outbox', str(self.out)] + (['--zakazy', str(zakazy)] if zakazy else [])
         assert G.main(argv, http=self.fa if http == 'fa' else http) == 0
         return json.loads(self.puls.read_text())
 

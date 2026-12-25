@@ -508,10 +508,10 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                     sn.append(dict(ts=now.isoformat(), resurs=n['resurs'], prichina=n['prichina'], razv=r_.get('razv_info', [])))
                     sost_zapisat(c, 'gpt_snyato', sn)
             bc_ = bez_ceny(snimok, ceny, now)
-            schety_ = dict(gpt_schet=snimok.get('gpt_schet'), servisy_schet=snimok.get('servisy_schet'),
+            schety_ = dict(gpt_schet=snimok.get('gpt_schet'), servisy_schet=snimok.get('servisy_schet'), zakazy_schet=snimok.get('zakazy_schet'),
                            ceny_schet=dict(ok=not bc_, oshibka=f"{', '.join(bc_[:3])} — расход считается по самой дорогой цене такого класса"))
             for kluch_, nazv_, glag_ in (('gpt_schet', 'потолок GPT по токенам', ('работает', 'работал')), ('servisy_schet', 'потолки сервисов по счёту Azure', ('работают', 'работали')),
-                                         ('ceny_schet', 'цены размеров машин', ('известны', 'были известны'))):
+                                         ('ceny_schet', 'цены размеров машин', ('известны', 'были известны')), ('zakazy_schet', 'заказы контроллера', ('читаются', 'читались'))):
                 d_ = schety_.get(kluch_)                     # К3: не работает ≥ 30 мин — сказать (раз в 6 ч); снова работает — одно «снова работает», если об этом говорили
                 if not d_:
                     continue
@@ -669,7 +669,10 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
                                         kurs['kurs'])                                                               # только чтение (Cost Management); кэш 15 мин
         sost_zapisat(c, 'servisy_schet_kesh', kesh)
         snimok['servisy_schet'] = kesh['data']
-    r = tik(c, now, snimok, ceny, porogi_, chitat(x.zakazy), x.puls, x.zhurnal, rezhim)
+    zakazy_ = chitat(x.zakazy)
+    if x.zakazy:                                              # файл заказов подключён, а не читается — защита «не из заказов контроллера» не работает: К3 (шаг 10 совета)
+        snimok['zakazy_schet'] = dict(ok=isinstance(zakazy_, dict), oshibka='файл заказов не читается; защита «ресурс не из заказов контроллера» не работает')
+    r = tik(c, now, snimok, ceny, porogi_, zakazy_, x.puls, x.zhurnal, rezhim)
     deistviya = []
     if rezhim == 'boevoj':
         isp = AZ.Ispolnitel(az, sub, x.grupa, AZ.kontroller_id(x.kontroller_fajl)) if az else None
