@@ -385,7 +385,7 @@ def test_priyomka_30_мин_гаснет_закрытием_или_возвра�
     assert h.sent == []
     h.shag(m(32))
     assert len(h.sent) == 1 and 'приёмки нет' in h.sent[0] and SHA[:12] in h.sent[0]
-    h.D('zakryt', 'Z1', m(33), sha=SHA, proverka='проверил SHA и тесты, всё зелёное')
+    h.D('zakryt', 'Z1', m(33), sha=SHA, proverka='CI: зелёный · живое: SHA и тесты проверил')
     h.shag(m(34))
     assert h.eps(sost='otkryt') == []
 
@@ -433,7 +433,7 @@ def test_пауза_закрытая_отменённая_молчат(h):
     W3 = dict(Z='Z3', nz=ZZ.nz_dlya(DT, 'Z3-n1'), poruchenie='Z3-n1', kto='р3')
     h.rab('prinyal', W3, T0, otpechatok=ZZ.sha(open(h.brief(), 'rb').read())[:12])
     h.rab('sdal', W3, m(1), sha=SHA)
-    h.D('zakryt', 'Z3', m(2), sha=SHA, proverka='проверено: SHA тот же, тесты зелёные')
+    h.D('zakryt', 'Z3', m(2), sha=SHA, proverka='CI: зелёный · живое: SHA тот же')
     h.shag(m(1500))                                                                    # больше суток: «забыта» не про закрытые, отменённые и приостановленные
     assert h.sent == [] and h.eps() == []
 
@@ -541,7 +541,7 @@ def test_для_сводки_ход_не_откатывается_к_старо�
 def test_для_сводки_закрытые_задачи_в_назначения_не_идут(h):
     W = h.v_hod('Z1', T0, 'common/рабочий 1')
     h.rab('sdal', W, T0, sha='a' * 40)
-    h.D('zakryt', 'Z1', T0, sha='a' * 40, proverka='проверено вручную, итог ок')
+    h.D('zakryt', 'Z1', T0, sha='a' * 40, proverka='CI: зелёный · живое: проверено вручную')
     naz, _ = R.iz_zhurnala_naznach({}, {}, h.d)
     assert naz == {}                                                                   # у ЗАКРЫТ окно в записи осталось, а в назначениях её нет
 

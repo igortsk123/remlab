@@ -444,6 +444,8 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
     if vid in ('bez_hoda', 'zhurnal_molchit'):                          # смена окна «в ходе»/«не в ходе» эпизод не гасит — меняет его вид (shag), строка одна на поручение
         if posle(sob, n, ('hod', 'zhdu', 'sdal'), por):
             return 'новое ХОД/ЖДУ/СДАЛ'
+        if posle(sob, n, ('osvobodil',)):
+            return 'ОСВОБОДИЛ'                                          # Z76 (Astra к1 п.9, A13): поручение снято — «нет хода N мин» по нему больше не повторяется
         return None
     if vid == 'zhurnal_otstal':
         if any(zs['okno'] == ep['okno'] and zs['status'] in ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP') for zs in zst['z'].values()):

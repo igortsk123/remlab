@@ -68,7 +68,7 @@ def test_p3v_zakrytaya_zadacha_ne_budit_zhurnal_otstal(h, kak):
     if kak == 'zakryt':
         W = h.v_hod('Z101', T0, 'common/рабочий 1')
         h.rab('sdal', W, m(5), sha=SHA)
-        h.D('zakryt', 'Z101', m(6), sha=SHA, proverka='тесты зелёные, живое проверено')
+        h.D('zakryt', 'Z101', m(6), sha=SHA, proverka='CI: зелёный · живое: проверено')
     elif kak == 'otmenena':
         h.D('novaya', 'Z101', T0, tekst='ошибочная')
         h.D('otmenena', 'Z101', m(5), tekst='не задача: заведена ошибочно')

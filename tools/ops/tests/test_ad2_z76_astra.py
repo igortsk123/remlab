@@ -15,6 +15,9 @@ import resheniya as rs  # noqa: E402
 import store as s  # noqa: E402
 import zavisshie as zv  # noqa: E402
 import rabochie as R  # noqa: E402
+from test_zhurnal_zadach import d  # noqa: E402,F401  (фикстура журнала для п.8)
+from test_zhurnal_epizody import h, m  # noqa: E402,F401  (фикстура и время для п.9)
+import epizody as E  # noqa: E402
 from test_ad2_z76_rabochie import aktivnaya as aktivnaya_r, at, ek, okno, otvet, rezh, zap  # noqa: E402,F401
 
 
@@ -229,6 +232,32 @@ def test_k1_p7_nepravilnoe_znachenie_kak_ten(tmp_path, monkeypatch):
     assert any('тень «готовое один раз»' in x for x in r['direktoru'])
 
 
+@pytest.mark.parametrize('pr, ok', [
+    ('CI: зелёный на SHA · живое: открыл страницу, увидел кнопку', True),
+    ('CI: N/A: служебный код директора · живое: N/A: страницы нет', True),
+    ('ci: зелёный; Живое: проверил руками', True),
+    ('1234567890 любые знаки', False),                                            # 10 произвольных знаков (раньше проходило)
+    ('тесты зелёные, живое проверено', False),                                    # свободный текст без меток
+    ('CI: зелёный · живое:', False),                                              # метка без содержания
+    ('CI: зелёный · живое: N/A', False),                                          # N/A без причины
+    ('CI: · живое: открыл страницу', False),
+    ('только CI: зелёный на этом SHA', False),                                    # нет метки «живое:»
+])
+def test_k1_p8_zakryt_proverka_po_metkam(d, tmp_path, pr, ok):
+    """Круг 1, п.8: --proverka обязана нести метки «CI:» и «живое:» (у каждой — содержание или «N/A: причина»); десять произвольных знаков — отказ."""
+    from test_zhurnal_zadach import D, W_, put_v_hod, sostoyanie
+    import zhurnal_zadach as ZZ
+    o, W = put_v_hod(d, tmp_path)
+    W_(d, 'sdal', W, 's1', sha='a' * 40)
+    v = sostoyanie(d)['ver']
+    if ok:
+        assert D('zakryt', d, 'Z1', 'z1', v, sha='a' * 40, proverka=pr)['status'] == 'ZAKRYT'
+    else:
+        with pytest.raises(ZZ.Otkaz, match='CI:|не короче'):
+            D('zakryt', d, 'Z1', 'z1', v, sha='a' * 40, proverka=pr)
+        assert sostoyanie(d)['status'] == 'SDAL'
+
+
 def _poruchenija(c):
     import json
     return {json.loads(d)['poruchenie'] for (d,) in c.execute("SELECT details FROM history WHERE kind='ukazanie.ad2'")}
@@ -243,3 +272,52 @@ def test_k1_p1_nastoyashchie_ukazaniya_schitayutsya_po_prezhnemu(mir):
     assert r['resheniya'][0][2] == 'ushlo'
     with s.tx(mir['db'], read=True) as c:
         assert zv.chislo_ukazanij(c, next(iter(_poruchenija(c))), False) == 1
+
+
+# ── п.9: проверка пп. 10 и 13 (A13, A17) тестами — подтвердить или снять ────────────────────────────────────────────────────────────
+
+def test_k1_p9_a13_posle_osvobodil_net_hoda_ne_povtoryaetsya(h):
+    """A13: Z освобождена (osvobodil) — «нет хода N мин» по ней больше не идёт ни директору, ни в тень; эпизод закрыт."""
+    W = h.v_hod()
+    h.rab('hod', W, m(1), tekst='шаг')
+    h.shag(m(40), v_teni=())
+    assert len(h.sent) == 1 and 'нет хода' in h.sent[0]                                              # пока поручение живо — строка идёт
+    h.D('osvobodil', 'Z1', m(45), prover_do='2026-12-24T05:00Z')
+    n_do = len(h.sent)
+    for mn in (60, 120, 200):
+        h.shag(m(mn), v_teni=())
+        h.shag(m(mn + 1), v_teni=('bez_hoda',))
+    assert len(h.sent) == n_do                                                                         # после освобождения — тишина
+    assert not [e for e in h.eps('bez_hoda') if e['sostoyanie'] == 'otkryt']
+
+
+@pytest.mark.parametrize('soderzhimoe', ['{не json', '[]', '"vkl"', '{"svodka_gotovoe": 5}', '{"svodka_gotovoe": null}', ''])
+def test_k1_p9_a17_povrezhdennye_rezhimy_kak_ten(tmp_path, monkeypatch, soderzhimoe):
+    """A17: файл режимов повреждён (мусор, не словарь, чужие значения) — все пункты по умолчанию «ten» (тень), без падения; «off»/«vkl» — только явные."""
+    f = tmp_path / 'rezhimy.json'
+    f.write_text(soderzhimoe, encoding='utf-8')
+    monkeypatch.setenv('AD2_REZHIMY', str(f))
+    r = rs.rezhimy()
+    assert set(r) == set(rs.PUNKTY) and set(r.values()) == {'ten'}
+
+
+def test_k1_p9_a17_chistye_znacheniya_ostayutsya(tmp_path, monkeypatch):
+    f = tmp_path / 'rezhimy.json'
+    f.write_text('{"p1": "vkl", "p2": "off", "p3": "predlozhenie", "p4": "ten", "p5": "VKL"}', encoding='utf-8')
+    monkeypatch.setenv('AD2_REZHIMY', str(f))
+    r = rs.rezhimy()
+    assert (r['p1'], r['p2'], r['p3'], r['p4'], r['p5']) == ('vkl', 'off', 'predlozhenie', 'ten', 'ten')       # верное — как записано; регистр не прощаем; незаписанные пункты — ten
+
+
+def test_k1_p9_p10_ten_bez_hoda_obshchaya_a_ne_po_zadache(h):
+    """п.10: «тень молчит по задачам, которые сами ведут журнал» — НЕ подтверждается: зрелость вида «нет хода» общая на весь журнал (самый ранний ХОД любой задачи + мост сутки подряд);
+    когда она есть, свежая задача со своими ХОД-записями получает строку как все."""
+    import most_hod as MH
+    W1 = h.v_hod('Z1', m(0))
+    h.rab('hod', W1, m(5), tekst='шаг 1')
+    teper = m(5 + 60 * 25)
+    for k in range(0, 25 * 60 + 1, 30):
+        MH.progon_zapisat(h.d, m(5 + k))
+    W2 = h.v_hod('Z2', m(5 + 60 * 24 + 30), okno='common/рабочий 2')                                                           # свежая задача (30 мин), сама пишет ХОД
+    h.rab('hod', W2, m(5 + 60 * 24 + 31), tekst='мой ход')
+    assert E.hod_zrelyj(ZZ.chitat(h.d)[0], teper, h.d)                                                 # вид созрел для всего журнала, а не только для старой Z1

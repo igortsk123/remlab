@@ -50,7 +50,9 @@ def rezhimy():
         r = json.load(open(put('rezhimy.json', 'AD2_REZHIMY'), encoding='utf-8'))
     except (OSError, ValueError):
         r = {}
-    return {p: r.get(p, 'ten') for p in PUNKTY}
+    if not isinstance(r, dict):                                                  # Z76 (Astra к1 п.9, A17): файл режимов — не словарь (список, строка, null) → всё «ten»
+        r = {}
+    return {p: (r[p] if r.get(p) in REZHIMY else 'ten') for p in PUNKTY}               # …и чужое значение пункта («5», null, опечатка) — тоже «ten», а не как есть
 
 
 def zapisat(c, punkt, chto, pochemu, osnovanie, otkat, *, ten=None, now=None):

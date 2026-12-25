@@ -22,7 +22,7 @@ def zhurnal_z(h):
     """Z1 — закрыта с проверкой, Z2 — в ходе, Z3 — в очереди, Z4 — освобождена (очередь), Z5 — отменена."""
     W = h.v_hod('Z1', T0, 'pakardev/r7')
     h.rab('sdal', W, T0, sha='a' * 40)
-    h.D('zakryt', 'Z1', T0, sha='a' * 40, proverka='проверено вручную, итог ок')
+    h.D('zakryt', 'Z1', T0, sha='a' * 40, proverka='CI: зелёный · живое: проверено вручную')
     h.v_hod('Z2', T0, 'pakardev/r6')
     h.D('novaya', 'Z3', T0, tekst='в очереди')
     h.D('ochered', 'Z3', m(5))

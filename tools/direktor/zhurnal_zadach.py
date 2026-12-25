@@ -11,7 +11,7 @@
 Сроки — полное время UTC «2026-12-24T03:30Z». Результат СДАЛ — неизменяемый: SHA коммита (40 hex) или sha256 файла (64 hex); ЗАКРЫТ сверяет тот же хеш.
 
   novaya Z «текст» [--tg М/БОТ/ID/REV]     ochered Z [--mesto N]      naznacheno Z --okno «М/окно» --brief Ф      prinyal Z --poruchenie П --otpechatok Х
-  hod Z «что → дальше»      zhdu Z --kogo «…» --do ВРЕМЯ «…»      sdal Z --sha Х «…»      stop Z «…»      zakryt Z --sha Х --proverka «что проверено»
+  hod Z «что → дальше»      zhdu Z --kogo «…» --do ВРЕМЯ «…»      sdal Z --sha Х «…»      stop Z «…»      zakryt Z --sha Х --proverka «CI: … · живое: …» (у каждой метки — что проверено или N/A: причина)
   otmenena Z (--tg … | «не задача: причина»)      vozvrat Z «…»      pauza Z --tg …      osvobodil Z --prover-do ВРЕМЯ «…»      privyazat Z --tg …      ne-zadacha --tg … «причина»
   ekran-limita [E…] (строки экрана, давшие тревогу «лимит»)
   perenos Z --okno «М/новое окно» (окно задачи сменилось: переезд; статус не меняет)
@@ -50,6 +50,25 @@ RABOCHIE = ('PRINYAL', 'HOD', 'ZHDU')
 OKNO_ZANYATO = ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP', 'PAUZA')       # окно держит задача в этих статусах
 OKNO_DERZHIT = ('NAZNACHENA', 'PRINYAL', 'HOD', 'STOP', 'PAUZA')                     # Z76 (Astra к1 п.2, слово владельца: ожидание не блокирует рабочего): ЖДУ и СДАЛ окно не держат — новая НАЗНАЧЕНА/ПЕРЕНОС в него проходит; прежняя Z остаётся за окном
 RX_SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})')
+
+
+PROVERKA_PRIMER = '--proverka "CI: зелёный на SHA · живое: открыл страницу, увидел X" (нечего проверять — «CI: N/A: причина», «живое: N/A: причина»)'
+
+
+def proverka_otkaz(tekst):
+    """Z76 (Astra к1 п.8): ЗАКРЫТ — проверка названа по меткам «CI:» и «живое:», у каждой — содержание или «N/A: причина» (не просто «ок» и не 10 любых знаков).
+    Возвращает текст отказа или None."""
+    esli = []
+    for metka in ('CI', 'живое'):
+        m = re.search(r'(?i)(?<![\w])' + metka + r':\s*(.*?)(?=(?<![\w])(?:CI|живое):|\Z)', tekst, re.S)
+        znach = m.group(1).strip(' \t\n·;,.—-') if m else ''
+        if re.fullmatch(r'(?i)N/A:?', znach) or len(znach) < 2:
+            esli.append(metka)
+    if esli:
+        return f'--proverka: нужны метки «CI:» и «живое:», у каждой — что проверено или «N/A: причина»; нет содержания у: {", ".join(esli)}. Например {PROVERKA_PRIMER}'
+    return None
+
+
 RX_Z = re.compile(r'Z\d+[а-я]?')
 RX_UTC = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\dZ')
 RX_TG = re.compile(r'[\w.-]+/[\w.-]+/\d+/\d+')
@@ -392,6 +411,9 @@ def perehod(st, cmd, a, z, now, d):
                 raise Otkaz(f'ЗАКРЫТ сверяет тот же результат: сдан {zs["sha"]}, назван {a["sha"]}')
             if len(a['proverka']) < 10:
                 raise Otkaz('--proverka: что проверено и итог (не короче 10 знаков)')
+            pochemu_ = proverka_otkaz(a['proverka'])
+            if pochemu_:
+                raise Otkaz(pochemu_)
             e.update(sha=a['sha'], proverka=a['proverka'][:TEKST_MAKS])
         elif cmd == 'otmenena':
             if s_ in ZAKRYTYE:

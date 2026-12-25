@@ -56,7 +56,7 @@ def test_p3_ochered_bez_proverki_hod_ne_trogaem(h):
 def test_p4_zakrytye_zhurnalom(h):
     W = h.v_hod('Z1', T0, 'common/рабочий 1')
     h.rab('sdal', W, T0, sha='a' * 40)
-    h.D('zakryt', 'Z1', T0, sha='a' * 40, proverka='проверено вручную, итог ок')
+    h.D('zakryt', 'Z1', T0, sha='a' * 40, proverka='CI: зелёный · живое: проверено вручную')
     h.v_hod('Z2', T0, 'common/рабочий 2')                                                                   # Z2 в ходе — не закрыта
     assert sv.zakrytye_zhurnalom(h.d) == {'Z1'}
     assert sv.zakrytye_zhurnalom(h.d + '-net-takoj-papki') == set()                                         # журнала нет — пусто, не падаем
@@ -92,7 +92,7 @@ def test_p1_p4_boevaya_provodka_kratkaya_iz_bazy(tmp_path, monkeypatch):
     hh = H(tmp_path / 'zhurnal')
     W = hh.v_hod('Z2', T0, 'common/рабочий 1')
     hh.rab('sdal', W, T0, sha='a' * 40)
-    hh.D('zakryt', 'Z2', T0, sha='a' * 40, proverka='проверено вручную, итог ок')
+    hh.D('zakryt', 'Z2', T0, sha='a' * 40, proverka='CI: зелёный · живое: проверено вручную')
     monkeypatch.setattr(ZZ, 'DIR', hh.d)                                                   # боевая проводка читает журнал по умолчанию — подставляем каталог
     monkeypatch.delenv('AD2_BEZ_SETI', raising=False)                                       # без этого журнал не читается; сеть/git подставные:
     monkeypatch.setattr(hz, 'kommity', lambda now, **kw: {})

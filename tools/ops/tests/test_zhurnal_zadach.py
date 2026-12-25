@@ -67,7 +67,7 @@ def test_polnyj_put_do_zakryt(d, tmp_path):
     assert sostoyanie(d)['status'] == 'ZHDU' and sostoyanie(d)['do_utc'] == '2026-12-24T03:30Z'
     W_(d, 'sdal', W, 's1', sha=SHA1)
     assert sostoyanie(d)['status'] == 'SDAL'
-    r = D('zakryt', d, 'Z1', 'z1', sostoyanie(d)['ver'], sha=SHA1, proverka='тесты зелёные, SHA сверен')
+    r = D('zakryt', d, 'Z1', 'z1', sostoyanie(d)['ver'], sha=SHA1, proverka='CI: зелёный · живое: SHA сверен')
     assert r['status'] == 'ZAKRYT'
     assert ZZ.proverit(d) == []
     assert ZZ.spisok(ZZ.sostoyanie(d)[0]) == {}
@@ -77,9 +77,9 @@ def test_rabotnik_ne_pishet_zakryt_i_chuzhoe_poruchenie(d, tmp_path):
     o, W = put_v_hod(d, tmp_path)
     W_(d, 'sdal', W, 's1', sha=SHA1)
     with pytest.raises(ZZ.Otkaz):                                         # у работника нет --dt
-        ZZ.vypolnit('zakryt', dict(Z='Z1', id='x', sha=SHA1, proverka='сам себя принял', nz=o['nz'], ver=3), d, NOW)
+        ZZ.vypolnit('zakryt', dict(Z='Z1', id='x', sha=SHA1, proverka='CI: зелёный · живое: сам себя принял', nz=o['nz'], ver=3), d, NOW)
     with pytest.raises(ZZ.Otkaz):                                         # неверный ключ директора
-        ZZ.vypolnit('zakryt', dict(Z='Z1', id='x2', dt='чужой', sha=SHA1, proverka='сам себя принял', ver=3), d, NOW)
+        ZZ.vypolnit('zakryt', dict(Z='Z1', id='x2', dt='чужой', sha=SHA1, proverka='CI: зелёный · живое: сам себя принял', ver=3), d, NOW)
     with pytest.raises(ZZ.Otkaz, match='nz'):                             # чужой ключ поручения
         ZZ.vypolnit('hod', dict(Z='Z1', id='x3', nz='0' * 16, tekst='я'), d, NOW)
     with pytest.raises(ZZ.Otkaz, match='не действует'):                   # другое поручение при верном ключе
@@ -92,11 +92,11 @@ def test_zakryt_tolko_iz_sdal_i_tot_zhe_rezultat(d, tmp_path):
     o, W = put_v_hod(d, tmp_path)
     v = sostoyanie(d)['ver']
     with pytest.raises(ZZ.Otkaz, match='только из СДАЛ'):
-        D('zakryt', d, 'Z1', 'z0', v, sha=SHA1, proverka='проверка без сдачи')
+        D('zakryt', d, 'Z1', 'z0', v, sha=SHA1, proverka='CI: зелёный · живое: проверка без сдачи')
     W_(d, 'sdal', W, 's1', sha=SHA1)
     v = sostoyanie(d)['ver']
     with pytest.raises(ZZ.Otkaz, match='сдан'):
-        D('zakryt', d, 'Z1', 'z1', v, sha=SHA2, proverka='другой результат')
+        D('zakryt', d, 'Z1', 'z1', v, sha=SHA2, proverka='CI: зелёный · живое: другой результат')
     with pytest.raises(ZZ.Otkaz, match='proverka'):
         D('zakryt', d, 'Z1', 'z2', v, sha=SHA1)
     with pytest.raises(ZZ.Otkaz, match='не короче'):
