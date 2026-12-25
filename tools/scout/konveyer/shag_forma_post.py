@@ -15,6 +15,7 @@ import numpy as np
 from . import kodom as KD
 from . import kontrakt as K
 from . import postanovka as PS
+from . import forma_razmery as FRZ
 from . import shag_forma as F
 
 
@@ -118,6 +119,55 @@ def s_proverkami(polosa: str, why: str, pf: dict) -> tuple[str, str]:
     return ('glazom' if polosa == 'godna' else polosa), (why + ' · ' if why else '') + 'проверки формы (смотреть глазом): ' + chto
 
 
+RASTYAZHKA_GLAZOM, RASTYAZHKA_BRAK = 0.10, 0.20        # растяжка оси от среднего: 10–20 % — глазом, > 20 % — брак по размерам (круг 1 Astra, директор 25.12; пороги — dop forma.post_rastyazhka_*)
+OSI = ('ширина', 'высота', 'глубина')
+
+
+def prigovor_razmerov(rastyazhka_pct, frz: dict | None, R: dict | None = None) -> tuple[str, str]:
+    """Размеры против карточки ДО покраски → ('brak' | 'glazom' | '', причина). Брак по размерам ставит код (ADR-0578, слово владельца TG 4332), поэтому текст — со словом «брак»:
+    1) форма корпуса против каталога (`forma_razmery`: клин, дыра сзади, крыша; габарит после постановки равен карточке) — отказ → брак;
+    2) растяжка любой оси от среднего: больше `post_rastyazhka_brak` (20 %) — брак, от `post_rastyazhka_glazom` (10 %) — глазом. Ось без числа в карточке (текстиль без высоты) растяжки не имеет (0).
+    Постановка подгоняет каждую ось под карточку молча: неверную форму она не отвергала, а вытягивала."""
+    R = R or {}
+    brak_pct = 100 * float(R.get('post_rastyazhka_brak', RASTYAZHKA_BRAK))
+    glaz_pct = 100 * float(R.get('post_rastyazhka_glazom', RASTYAZHKA_GLAZOM))
+    brak, glaz = [], []
+    if frz and frz.get('primenimo') and not frz.get('ok', True):
+        brak.append(frz.get('prichina') or FRZ.BRAK)
+    pct = [float(x) for x in (rastyazhka_pct or [])]
+    if pct:
+        k = max(range(len(pct)), key=lambda i: abs(pct[i]))
+        po_osyam = ', '.join('%+.0f' % x for x in pct)
+        tekst = f'растяжка оси «{OSI[k]}» {pct[k]:+.0f} % от среднего (по осям Ш·В·Г: {po_osyam} %)'
+        if abs(pct[k]) > brak_pct:
+            brak.append(f'{FRZ.BRAK}: {tekst}, допуск {brak_pct:g} % — форма не той пропорции, карточка её только маскирует')
+        elif abs(pct[k]) > glaz_pct:
+            glaz.append(f'{tekst}, допуск {glaz_pct:g} %')
+    if brak:
+        return 'brak', '; '.join(brak) + ((' · решает глаз: ' + '; '.join(glaz)) if glaz else '')
+    if glaz:
+        return 'glazom', 'решает глаз: ' + '; '.join(glaz)
+    return '', ''
+
+
+def proverka_razmerov(dst: str, card, kar: dict, chisla: dict, polosa: str, why: str, R: dict) -> tuple[str, str]:
+    """Размеры до покраски на поставленной модели: числа в паспорт, приговор вшит в полосу шага (брак/глазом). Сбой самой проверки — не брак: пометка в числах."""
+    try:
+        frz = FRZ.proverit_glb(dst, card, kar.get('role'))
+    except Exception as e:  # noqa: BLE001 — сбой проверки не брак товара
+        frz = None
+        chisla['forma_razmery'] = {'oshibka': f'{type(e).__name__}: {str(e)[:120]}'}
+    if frz is not None:
+        chisla['forma_razmery'] = {k: frz[k] for k in ('primenimo', 'ok', 'chisla')}
+    p, tekst = prigovor_razmerov(chisla.get('rastyazhka_osi_pct'), frz, R)
+    chisla['razmery_polosa'] = p or 'godna'
+    if p == 'brak':
+        return 'brak', tekst + (' · ' + why if why else '')
+    if p == 'glazom':
+        return ('glazom' if polosa == 'godna' else polosa), (why + ' · ' if why else '') + tekst
+    return polosa, why
+
+
 def syroj_sm(glb: str) -> list:
     """Габарит сырой сетки без масштабов узлов, см."""
     _, _, P = PS._libs()
@@ -162,6 +212,8 @@ def run(tovar, kontekst):
         return K.ne_provereno(f'сырой файл не поставлен: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 2))
     chisla['forma_check'] = proverki_formy(dst, rgba, kar, R)
     polosa, why = s_proverkami(polosa, why, chisla['forma_check'])
+    if (getattr(kontekst, 'dop', None) or {}).get('forma_razmery_v_post'):       # круг 1 Astra: размеры и растяжка — до покраски, брак кодом (ключ dop k6/k6t)
+        polosa, why = proverka_razmerov(dst, card, kar, chisla, polosa, why, R)
     chisla['polosa'] = polosa
     if lico is not None:
         chisla['tolshchina_podushki'] = {'sm': card[kar['os_tolshchiny']], 'istochnik': 'доля меньшей стороны лица (карточка толщины не называет)'}
