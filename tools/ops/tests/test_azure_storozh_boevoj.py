@@ -913,11 +913,12 @@ def gpt_stend(s, sutki=None, mes=None, razv=(ASTRA,), porogi=None, modeli=None):
 
 def test_gpt_ne_vyshe_potolkov_nichego_ne_snimaet_a_chtenie_ne_chashche_raza_v_2_minuty(s):
     gpt_stend(s, {ASTRA: (100_000, 10_000)})                                                   # 0,8 + 0,4 = 1,2 долл.
+    zaprosy = lambda: [p for p in s.fa.metriki_zaprosy if 'timespan=2026-12-21' not in p]        # noqa: E731  — без суточной сверки (она читает позавчерашний день)
     s.tik('boevoj')
     s.tik('boevoj', T0 + timedelta(minutes=1))
-    assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == [ASTRA] and len(s.fa.metriki_zaprosy) == 2          # сутки + месяц, второй тик — из кэша
+    assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == [ASTRA] and len(zaprosy()) == 2                    # сутки + месяц, второй тик — из кэша
     s.tik('boevoj', T0 + timedelta(minutes=3))
-    assert len(s.fa.metriki_zaprosy) == 4 and s.fa.zapisi() == [] and '❗ GPT' not in s.vse_teksty()
+    assert len(zaprosy()) == 4 and s.fa.zapisi() == [] and '❗ GPT' not in s.vse_teksty()
 
 
 def test_gpt_zapros_metrik_tolko_chtenie_i_po_razvertyvaniyam(s):

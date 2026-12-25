@@ -753,6 +753,45 @@ def chitat(put, default=None):
         return default
 
 
+SVERKA_CHAS_UTC = 12            # сверка идёт после 12:00 UTC: счёт Azure за день дописывается к утру
+SVERKA_DNEJ_NAZAD = 2           # сверяем день «позавчера» (UTC): вчерашний в счёте ещё неполный, ложная тревога «наш расчёт выше»
+SVERKA_POROG = 0.10             # расхождение больше 10 % — К3 владельцу (слово владельца 25.12, ❓132)
+SVERKA_MIN_USD = 0.10           # и больше этой суммы: на копейках проценты — шум (при суточной сумме около 3 долл. 10 % — это 0,30)
+SVERKA_POVTOR_S = 1800          # Azure не прочитался — повтор не чаще раза в 30 минут
+
+
+def sverka_sutok(c, AZ, az, oblast, uch, now, kurs_fn, ceny_gpt):
+    """Раз в сутки сверяет расход GPT: наш расчёт (метрики Azure Monitor × цены сторожа) со счётом Azure за закрытый день (слово владельца 25.12, TG 5660:
+    «мы должны сами уметь считать расход»). Возвращает (строки в журнал «История» — с цифрами, строки владельцу — К3 БЕЗ денег: бот ничего не считает, TG 5578).
+    Сошлось (разница ≤ 10 % или ≤ 0,10 долл.) — только «История». Не сошлось — К3 «защита не работает»: потолок GPT считается неверно. Азур не прочитался — «История»,
+    повтор через 30 минут. День один раз за сутки: после результата до следующей даты не читаем."""
+    if now.hour < SVERKA_CHAS_UTC or not uch:
+        return [], []
+    den = (now - timedelta(days=SVERKA_DNEJ_NAZAD)).date()
+    sv = sost(c, 'sverka_gpt', {})
+    if sv.get('den') == den.isoformat():
+        return [], []
+    if sv.get('popytka_ts') and (now - utc(sv['popytka_ts'])).total_seconds() < SVERKA_POVTOR_S:
+        return [], []
+    sv['popytka_ts'] = now.isoformat()
+    sost_zapisat(c, 'sverka_gpt', sv)
+    ot = datetime(den.year, den.month, den.day, tzinfo=timezone.utc)
+    try:
+        nash, _, _ = AZ.raskhod_gpt_okno(az, uch, ot, ot + timedelta(days=1), 'PT1H', ceny_gpt)
+        schet = AZ.schet_gpt_za_den(az, oblast, den, kurs_fn())
+    except AZ.Oshibka as e:
+        return [Stroka(f'сверка GPT за {den.isoformat()} не удалась: {e}; повтор через 30 минут')], []
+    razn = abs(nash - schet)
+    otn = razn / max(schet, 1e-9)                       # в долях счёта: счёт Azure — настоящие деньги, наш расчёт сверяем с ним
+    ne_soshlos = razn > SVERKA_MIN_USD and otn > SVERKA_POROG
+    sost_zapisat(c, 'sverka_gpt', dict(den=den.isoformat(), nash=round(nash, 4), schet=round(schet, 4), ne_soshlos=ne_soshlos, ts=now.isoformat()))
+    zh = Stroka(f'сверка GPT за {den.isoformat()}: расчёт сторожа {nash:.2f} долл., счёт Azure {schet:.2f} долл. — '
+                f'{"НЕ СХОДИТСЯ" if ne_soshlos else "сходится"} (разница {otn * 100:.0f} %, предел {SVERKA_POROG * 100:.0f} %)')
+    if not ne_soshlos:
+        return [zh], []
+    return [zh], [Stroka(f'Защита не работает: расчёт расхода GPT не сходится со счётом Azure за {den.strftime("%d.%m")} — потолок GPT может быть неточным', 'К3')]
+
+
 def azure_tik(c, x, now, http=None, kurs_fetch=None):
     """chitat/boevoj: свежее чтение Azure → тик → (боевой) действия. Возвращает (итог тика, строки действий). Ключ — из окружения службы."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -778,19 +817,25 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
         zhivye = {k: v for k, v in kesh['ceny'].items() if f"{k.split('|')[0]}|{k.split('|')[-1]}" not in ceny}   # цена из файла «размер|вид» главнее живой любого региона
         ceny = dict(zhivye, **ceny)
         ceny['sboj'] = kesh.get('sboj') or {}             # не число: только метки провалов запроса цен, читает vremennyj_sboj_cen
-    if snimok.get('azure_ok') and az and any(r_['tip'] == 'openai' and r_.get('teg_servis') == 'gpt' for r_ in snimok.get('resursy', [])):
-        uch = [r_ for r_ in snimok.get('resursy', []) if r_['tip'] == 'openai' and r_.get('teg_servis') == 'gpt']
+    uch = [r_ for r_ in snimok.get('resursy', []) if r_['tip'] == 'openai' and r_.get('teg_servis') == 'gpt'] if snimok.get('azure_ok') else []
+    if az and uch:
         kesh = AZ.schet_gpt_zhivoj(az, uch, sost(c, 'gpt_schet_kesh'), now, (ceny or {}).get('gpt_1m'))   # только чтение (метрики Azure Monitor); кэш 2 мин
         sost_zapisat(c, 'gpt_schet_kesh', kesh)
         snimok['gpt_schet'] = kesh['data']
     porogi_ = chitat(x.porogi)
+
+    def kurs_zhivoj():                                    # курс в файле порогов — запасной; живой — ЕЦБ раз в сутки (общий кэш с ботом)
+        svoj = porogi_.get('kurs_gbp') if isinstance(porogi_, dict) else None
+        return AZ.kurs_gbp_zhivoj(os.path.join(os.path.dirname(os.path.abspath(x.baza)), 'kurs-ecb.json'), now, svoj,
+                                  kurs_fetch or (AZ.tekst_urllib if http is None else _bez_seti(AZ)))['kurs']
     if snimok.get('azure_ok') and az and any(r_.get('nomer') in SERVISY_STOROZHA and r_['tip'] in SERVISY_STOROZHA[r_['nomer']]['tipy'] for r_ in snimok.get('resursy', [])):
-        svoj = porogi_.get('kurs_gbp') if isinstance(porogi_, dict) else None                                # курс в файле порогов — запасной; живой — ЕЦБ раз в сутки
-        kurs = AZ.kurs_gbp_zhivoj(os.path.join(os.path.dirname(os.path.abspath(x.baza)), 'kurs-ecb.json'), now, svoj, kurs_fetch or (AZ.tekst_urllib if http is None else _bez_seti(AZ)))
         kesh = AZ.schet_servisov_zhivoj(az, f'/subscriptions/{sub}/resourceGroups/{x.grupa}', sost(c, 'servisy_schet_kesh'), now,
-                                        kurs['kurs'])                                                               # только чтение (Cost Management); кэш 15 мин
+                                        kurs_zhivoj())                                                              # только чтение (Cost Management); кэш 15 мин
         sost_zapisat(c, 'servisy_schet_kesh', kesh)
         snimok['servisy_schet'] = kesh['data']
+    sv_zhurnal, sv_chat = [], []
+    if az and uch:                                            # суточная сверка расхода GPT со счётом Azure (свой учёт, слово владельца 25.12)
+        sv_zhurnal, sv_chat = sverka_sutok(c, AZ, az, f'/subscriptions/{sub}/resourceGroups/{x.grupa}', uch, now, kurs_zhivoj, (ceny or {}).get('gpt_1m'))
     zakazy_ = chitat(x.zakazy)
     if x.zakazy:                                              # файл заказов подключён, а не читается — защита «не из заказов контроллера» не работает: К3 (шаг 10 совета)
         snimok['zakazy_schet'] = dict(ok=isinstance(zakazy_, dict) and zakazy_zhiv(zakazy_, now),
@@ -824,9 +869,9 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
         stroki_tika, podtv, nepodtv = k1_podtverzhdenie(c, now, r['stroki'], deistviya, snimok, AZ.VYCHISLITELNYE, gas_pusto, rol_ok)
     neudachi = [d for d in deistviya if d.startswith('❗ не удалось ')]
     namereniya = [x for x in stroki_tika if not any(f"{d[len('❗ не удалось '):].split(':', 1)[0]}" in x for d in neudachi)]   # хотел, но не смог (К4) — «выключил» не пишем
-    if nepodtv:
-        zhurnal_dopisat(x.zhurnal, now, rezhim, nepodtv)
-    vse = dlya_chata(namereniya + deistviya + podtv + nepodtv, r.get('ne_chitaetsya_min'), rezhim)   # владельцу — только проблема (владелец 25.12, TG 5575): остальное — в журнал
+    if nepodtv or sv_zhurnal or sv_chat:
+        zhurnal_dopisat(x.zhurnal, now, rezhim, nepodtv + sv_zhurnal + sv_chat)
+    vse = dlya_chata(namereniya + deistviya + podtv + nepodtv + sv_chat, r.get('ne_chitaetsya_min'), rezhim)   # владельцу — только проблема (владелец 25.12, TG 5575): остальное — в журнал
     if any(s.startswith('Azure не читается') for s in vse):
         posl = sost(c, 'outbox_azure_ts')
         if posl and (now - utc(posl)).total_seconds() < 1800:

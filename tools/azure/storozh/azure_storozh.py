@@ -503,6 +503,17 @@ def nomer_servisa(sluzhba, schetchik):
 SERVISY_KESH_S, SERVISY_POVTOR_S = 900, 120      # расход по счёту опаздывает на часы: читаем не чаще раза в 15 минут; сбой — повтор через 2 минуты
 
 
+def _kurs_scheta(valyuty, kurs_gbp):
+    """Во сколько умножить сумму счёта, чтобы получить доллары: доллары — 1, фунты — курс, другая валюта, несколько валют или нет курса — Oshibka."""
+    if len(valyuty) > 1:
+        raise Oshibka('в счёте несколько валют')
+    v = next(iter(valyuty), 'USD')
+    k = 1.0 if v == 'USD' else kurs_gbp if v == 'GBP' and isinstance(kurs_gbp, (int, float)) and not isinstance(kurs_gbp, bool) and kurs_gbp > 0 else None
+    if k is None:
+        raise Oshibka(f'счёт Azure в валюте {v[:3]}, а курса для неё нет (kurs_gbp в файле порогов)')
+    return k
+
+
 def schet_servisov(az, oblast, now, kurs_gbp=None):
     """Расход группы с 1-го числа месяца по сервисам плана, долл. (Cost Management, только чтение; один запрос). Возвращает
     {'ok','oshibka','mesyac': {№: долл.},'valyuta','na'}. Валюта — из ответа: доллары как есть, фунты × курс из файла порогов, иначе ошибка (суммы с потолком не сравниваем)."""
@@ -528,12 +539,7 @@ def schet_servisov(az, oblast, now, kurs_gbp=None):
         if den >= mes_s:
             valyuty.add(str(z.get('Currency') or 'USD').strip().upper())
             stroki.append((nomer_servisa(z.get('ServiceName'), z.get('Meter')), cena))
-    if len(valyuty) > 1:
-        raise Oshibka('в счёте несколько валют')
-    v = next(iter(valyuty), 'USD')
-    k = 1.0 if v == 'USD' else kurs_gbp if v == 'GBP' and isinstance(kurs_gbp, (int, float)) and not isinstance(kurs_gbp, bool) and kurs_gbp > 0 else None
-    if k is None:
-        raise Oshibka(f'счёт Azure в валюте {v[:3]}, а курса для неё нет (kurs_gbp в файле порогов)')
+    k = _kurs_scheta(valyuty, kurs_gbp)
     mesyac = {}
     for n, cena in stroki:
         mesyac[n] = mesyac.get(n, 0.0) + cena * k
@@ -549,6 +555,33 @@ def schet_servisov_zhivoj(az, oblast, kesh, now, kurs_gbp=None):
     except Oshibka as e:
         return dict(ts=(now - timedelta(seconds=SERVISY_KESH_S - SERVISY_POVTOR_S)).isoformat(),
                     data=dict(ok=False, oshibka=f'расход по сервисам не читается: {e}', mesyac={}, valyuta='USD', na=now.isoformat()))
+
+
+def schet_gpt_za_den(az, oblast, den, kurs_gbp=None):
+    """Расход GPT за один день (UTC, дата `den`) по счёту Azure, долл.: строки сервиса 3 (Azure OpenAI / Foundry Models). Cost Management, только чтение, один запрос.
+    Валюта — как у `schet_servisov`. Счёт опаздывает: брать закрытый день, не вчерашний (см. SVERKA_DNEJ_NAZAD в remlab_guard)."""
+    s, e = den.strftime('%Y-%m-%dT00:00:00Z'), den.strftime('%Y-%m-%dT23:59:59Z')
+    d = az.zapros_chtenie(f"{oblast}/providers/Microsoft.CostManagement/query?api-version={API['cost']}",
+                          {'type': 'ActualCost', 'timeframe': 'Custom', 'timePeriod': {'from': s, 'to': e},
+                           'dataset': {'granularity': 'Daily', 'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}},
+                                       'grouping': [{'type': 'Dimension', 'name': 'ServiceName'}, {'type': 'Dimension', 'name': 'Meter'}]}})
+    sv = d.get('properties') or {}
+    if sv.get('nextLink'):
+        raise Oshibka('расход не помещается в один ответ')
+    cols = [str(c.get('name')) for c in sv.get('columns') or []]
+    summa, valyuty = 0.0, set()
+    for row in sv.get('rows') or []:
+        z = dict(zip(cols, row))
+        try:
+            cena = float(z.get('Cost') if z.get('Cost') is not None else z.get('PreTaxCost') or 0)
+            dd = datetime.strptime(str(int(z.get('UsageDate') or 0)), '%Y%m%d').date()
+        except (TypeError, ValueError):
+            continue
+        if dd == den:
+            valyuty.add(str(z.get('Currency') or 'USD').strip().upper())
+            if nomer_servisa(z.get('ServiceName'), z.get('Meter')) == 3:
+                summa += cena
+    return summa * _kurs_scheta(valyuty, kurs_gbp)
 
 
 # ── действия ────────────────────────────────────────────────────────────────────────────────────
