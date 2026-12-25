@@ -46,7 +46,8 @@ FAJLY_BRAUZERA = ("playwright.stend.config.ts", "e2e/stend", "e2e/cookies-seen.j
 # этой версии», а не тихий старый код (24.12: в /opt были файлы r6 при выпуске с другими). Юниты systemd и .md — не здесь (не код проверки).
 FAJLY_USTANOVKI = tuple(f"infra/test-env/{f}" for f in (
     "g1_proverki.py", "g1-isklyucheniya.json", "zelenyj.py", "try_zelenyj.py", "test_env_update.py", "stend.sh", "compose.yml",
-    "render_caddyfile.py", "check-mount.sh", "egress-check.sh", "gen-cert.sh", "stend-snimok.sh", "stend-tur-proba.sh", "stend-kadry.cjs")) + ("playwright.stend.config.ts", "tools/apply-db-init.sh")
+    "render_caddyfile.py", "check-mount.sh", "egress-check.sh", "gen-cert.sh", "stend-snimok.sh", "stend-tur-proba.sh", "stend-kadry.cjs",
+    "stend-papi-ustanovka.sh")) + ("playwright.stend.config.ts", "tools/apply-db-init.sh")
 BRAUZER_OTCHET = "brauzer.txt"     # полный вывод Playwright последнего прогона (ключ ссылки — ***), рядом со снимком прода: state/g1/
 # Я5 (приёмка r5): тип — format_type (vector(1536), enum по имени, а не «USER-DEFINED»); ограничения — pg_get_constraintdef
 # (PK, UNIQUE, CHECK, FK); последовательности; значения enum по порядку

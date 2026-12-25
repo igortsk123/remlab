@@ -1,0 +1,289 @@
+"""Z120 · `infra/test-env/stend-papi-ustanovka.sh` — второй воркер стенда papi-stend (лист `stend-papi-sudo.md`) на подставном дереве:
+корень `PAPI_KOREN` вместо `/`, подставные systemctl/journalctl/git и листы пересборки (`sudo-stend-primenit-g1.sh`, `sudo-stend-worker-kod.sh`).
+Проверяем: proverka ничего не меняет; vkl делает шаги 1–5 и пересборку только при старом выпуске; повтор не переделывает и ключи не меняет;
+pusk запускает; otkat убирает своё и не трогает первый воркер; ни один секрет (токены, ключ шлюза, TRIAL_OWN_KEY) не попадает в вывод и журнал.
+Запуск: python3 -m pytest tools/ops/tests/test_stend_papi_ustanovka.py -q -p no:cacheprovider"""
+import hashlib
+import os
+import re
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+KOREN = Path(__file__).resolve().parents[3]
+SKRIPT = KOREN / "infra" / "test-env" / "stend-papi-ustanovka.sh"
+TSEL = "7032cec40b85e0e952a3f7a9b244947871747612"
+NEW = "a" * 40
+OLD = "b" * 40
+DEV_TOK = "SEKRET-DEV-TOKEN-0123456789abcdef0123456789"
+VERCEL = "SEKRET-VERCEL-KEY-zzzzzzzzzzzzzzzzzzzzzzzz"
+DEV_HASH = hashlib.sha256(DEV_TOK.encode()).hexdigest()
+UNIT = """[Unit]
+Description=remlab-stend-worker: воркер /try стенда
+RequiresMountsFor=/mnt/test-sreda
+
+[Service]
+User=remlab-stend-worker
+EnvironmentFile=/etc/remlab-stend-worker/env
+Environment=HOME=/mnt/test-sreda/stend/worker
+WorkingDirectory=/mnt/test-sreda/stend/worker
+ExecStart=/opt/remlab-stend-worker/venv/bin/python -u /opt/remlab-stend-worker/current/tools/floorplan/worker.py
+IPAddressDeny=any
+IPAddressAllow=192.168.0.44/32 127.0.0.0/8
+"""
+
+
+def _x(p: Path, text: str) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    p.chmod(0o755)
+
+
+@pytest.fixture
+def mir(tmp_path):
+    k = tmp_path / "k"
+    fb = tmp_path / "bin"
+    log = tmp_path / "vyzovy.log"
+    st = tmp_path / "sd"
+    st.mkdir()
+    # подставные команды: только запись вызова
+    _x(fb / "systemctl", f"""#!/bin/sh
+echo "systemctl $*" >> {log}
+case "$1" in
+  is-active) s=$(cat {st}/"$2" 2>/dev/null || echo inactive); echo "$s"; [ "$s" = active ];;
+  start) echo active > {st}/"$2";;
+  stop) echo inactive > {st}/"$2";;
+esac
+""")
+    _x(fb / "journalctl", "#!/bin/sh\necho 'trial-worker/1 старт: https://192.168.0.44:8443'\n")
+    _x(fb / "git", """#!/bin/sh
+[ "$1" = -C ] && shift 2
+case "$1" in
+  merge-base) for s in $PAPI_NOVYE; do [ "$s" = "$4" ] && exit 0; done; exit 1;;
+  log) echo "25.12 01:01 тест";;
+esac
+exit 0
+""")
+    _x(fb / "ps", "#!/bin/sh\nexit 0\n")
+    # дерево
+    repo = k / "home/pakar/igor/remlab"
+    (repo / "tools/ops").mkdir(parents=True)
+    _x(repo / "tools/ops/worker-token-new.sh", (KOREN / "tools/ops/worker-token-new.sh").read_text())
+    z101 = k / "home/pakar/remlab-logs/T-20261222-z101-stend"
+    stend = k / "mnt/test-sreda/stend"
+    _x(z101 / "sudo-stend-primenit-g1.sh", f"#!/bin/sh\necho \"PRIMENIT $*\" >> {log}\nprintf '{{\"sha\": \"{NEW}\"}}' > {stend}/state/applied.json\n")
+    _x(z101 / "sudo-stend-worker-kod.sh", f"#!/bin/sh\necho \"WKOD $*\" >> {log}\nln -sfn {k}/opt/remlab-stend-worker/$2 {k}/opt/remlab-stend-worker/current\n")
+    (stend / "state").mkdir(parents=True)
+    (stend / "worker").mkdir()
+    (stend / "zapisi").mkdir()
+    envf = stend / "stend.env"
+    envf.write_text(f"AI_PROVIDER=gateway\nTRIAL_WORKER_TOKENS=dev-stend={DEV_HASH}\nPARTNER_API=\nTRIAL_DAILY_CAP=50\n")
+    envf.chmod(0o600)
+    _x(k / "opt/remlab-test/infra/test-env/stend.sh", f"""#!/bin/sh
+echo "stend.sh $*" >> {log}
+case "$1" in rabotaet) exit 0;; env-app) cat {envf};; esac
+""")
+    etc = k / "etc/remlab-stend-worker"
+    etc.mkdir(parents=True)
+    (etc / "env").write_text("TRIAL_API_URL=https://192.168.0.44:8443\nTRIAL_WORKER_ID=dev-stend\n"
+                             f"TRIAL_WORKER_TOKEN={DEV_TOK}\nVERCEL_AI_GATEWAY_KEY={VERCEL}\n"
+                             "TRIAL_OPUS_PUT_FILE=/mnt/test-sreda/stend/worker/trial-opus-put\nTRIAL_WORK_DIR=/mnt/test-sreda/stend/worker/trial\n"
+                             "TMPDIR=/mnt/test-sreda/stend/worker/tmp\nTRIAL_READER=etazhi\n")
+    sd = k / "etc/systemd/system"
+    (sd / "remlab-stend-worker.service.d").mkdir(parents=True)
+    (sd / "remlab-stend-worker.service").write_text(UNIT)
+    (sd / "remlab-stend-worker.service.d/z101-snimok.conf").write_text("[Service]\nProtectHome=tmpfs\nBindReadOnlyPaths=/a:/b\n")
+    (sd / "remlab-stend-worker.service.d/z101-nastoyashchee-chtenie.conf").write_text("[Service]\nIPAddressAllow= 64.239.109.0/24\n")
+    wopt = k / "opt/remlab-stend-worker"
+    (wopt / NEW).mkdir(parents=True)
+    (wopt / OLD).mkdir()
+    (wopt / "current").symlink_to(wopt / NEW)
+    (stend / "state/applied.json").write_text(f'{{"sha": "{NEW}"}}')
+    return {"k": k, "fb": fb, "log": log, "st": st, "envf": envf, "etc": etc, "sd": sd, "wopt": wopt, "stend": stend,
+            "zhurnal": k / "home/pakar/remlab-logs/T-20261223-partner-api/stend-papi-ustanovka.log"}
+
+
+def run(m, *args, novye=f"{NEW} {TSEL}"):
+    env = {**os.environ, "PAPI_TEST": "1", "PAPI_KOREN": str(m["k"]), "PATH": f"{m['fb']}:{os.environ['PATH']}",
+           "PAPI_NOVYE": novye, "PAPI_ZHDAT_S": "0"}
+    return subprocess.run(["bash", str(SKRIPT), *args], capture_output=True, text=True, env=env, timeout=120)
+
+
+def snimok(k: Path) -> dict:
+    out = {}
+    for p in sorted(k.rglob("*")):
+        if "T-20261223-partner-api" in str(p):
+            continue
+        r = str(p.relative_to(k))
+        out[r] = os.readlink(p) if p.is_symlink() else (stat.S_IMODE(p.stat().st_mode), p.read_bytes() if p.is_file() else None)
+    return out
+
+
+def sekrety(m) -> list[str]:
+    s = [DEV_TOK, VERCEL]
+    tok = m["etc"] / "token-papi"
+    if tok.exists():
+        s.append(tok.read_text())
+    own = re.search(r"^TRIAL_OWN_KEY=(.+)$", m["envf"].read_text(), re.M)
+    if own:
+        s.append(own.group(1))
+    return s
+
+
+def bez_sekretov(m, r) -> None:
+    tekst = r.stdout + r.stderr + (m["zhurnal"].read_text() if m["zhurnal"].exists() else "")
+    for s in sekrety(m):
+        assert s not in tekst, "секрет попал в вывод или журнал"
+
+
+def test_sintaksis_bash_n():
+    assert subprocess.run(["bash", "-n", str(SKRIPT)], capture_output=True).returncode == 0
+
+
+def test_bez_root_otkaz_pervoj_strokoj():
+    if os.geteuid() == 0:
+        pytest.skip("тест — не от root")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PAPI_")}
+    r = subprocess.run(["bash", str(SKRIPT), "vkl"], capture_output=True, text=True, env=env)
+    assert r.returncode == 1 and r.stdout.splitlines()[0] == "ОТКАЗ: через sudo"
+
+
+def test_proverka_nichego_ne_menyaet(mir):
+    do = snimok(mir["k"])
+    r = run(mir, "proverka")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert snimok(mir["k"]) == do
+    assert "ничего не менял" in r.stdout and "app стенда" in r.stdout
+    assert not mir["log"].exists() or "start" not in mir["log"].read_text()
+    bez_sekretov(mir, r)
+
+
+def test_vkl_shagi_1_5(mir):
+    r = run(mir, "vkl")
+    assert r.returncode == 0, r.stdout + r.stderr
+    vyz = mir["log"].read_text()
+    assert "PRIMENIT" not in vyz and "WKOD" not in vyz, "выпуск свежий — пересборки нет"
+    tok = (mir["etc"] / "token-papi").read_text()
+    assert len(tok) >= 40 and oct(stat.S_IMODE((mir["etc"] / "token-papi").stat().st_mode)) == "0o640"
+    penv = (mir["etc"] / "env-papi").read_text()
+    assert stat.S_IMODE((mir["etc"] / "env-papi").stat().st_mode) == 0o640
+    for s in ("TRIAL_WORKER_ID=papi-stend", "TRIAL_WORKER_LANE=partner", f"TRIAL_WORKER_TOKEN={tok}",
+              f"VERCEL_AI_GATEWAY_KEY={VERCEL}", "TRIAL_OPUS_PUT_FILE=/mnt/test-sreda/stend/worker/trial-opus-put",
+              "TRIAL_WORK_DIR=/mnt/test-sreda/stend/worker/papi/trial", "TRIAL_TREVOGA_FILE=/mnt/test-sreda/stend/worker/papi/trevogi-direktora.log"):
+        assert s in penv.splitlines(), s
+    assert DEV_TOK not in penv and "dev-stend" not in penv, "токен и имя первого воркера не переносятся"
+    imena = [ln.split("=", 1)[0] for ln in penv.splitlines() if ln]
+    assert len(imena) == len(set(imena))
+    se = mir["envf"].read_text()
+    otp = hashlib.sha256(tok.encode()).hexdigest()
+    assert f"TRIAL_WORKER_TOKENS=dev-stend={DEV_HASH},papi-stend={otp}" in se.splitlines()
+    own = re.search(r"^TRIAL_OWN_KEY=([0-9a-f]+)$", se, re.M)
+    assert own and len(own.group(1)) == 48
+    assert "PARTNER_API=1" in se.splitlines() and "PARTNER_API=" not in se.splitlines()
+    assert stat.S_IMODE(mir["envf"].stat().st_mode) == 0o600
+    assert "stend.sh obnovit app" in vyz
+    u1 = (mir["sd"] / "remlab-stend-worker.service").read_text().splitlines()
+    u2 = (mir["sd"] / "remlab-stend-papi.service").read_text().splitlines()
+    assert len(u1) == len(u2) and sum(a != b for a, b in zip(u1, u2)) == 3
+    assert "EnvironmentFile=/etc/remlab-stend-worker/env-papi" in u2 and "WorkingDirectory=/mnt/test-sreda/stend/worker/papi" in u2
+    assert "Environment=HOME=/mnt/test-sreda/stend/worker" in u2, "HOME общий: рубильник и настройки ~/.config — как у первого"
+    for f in ("z101-snimok.conf", "z101-nastoyashchee-chtenie.conf"):
+        assert (mir["sd"] / "remlab-stend-papi.service.d" / f).read_text() == (mir["sd"] / "remlab-stend-worker.service.d" / f).read_text()
+    assert "systemctl daemon-reload" in vyz and "systemctl start" not in vyz, "vkl воркер не запускает"
+    for d in ("papi", "papi/trial", "papi/tmp", "papi/faktura"):
+        assert (mir["stend"] / "worker" / d).is_dir()
+    assert "ОШИБКА" not in r.stdout
+    bez_sekretov(mir, r)
+
+
+def test_vkl_povtor_ne_perodelyvaet(mir):
+    assert run(mir, "vkl").returncode == 0
+    se1 = mir["envf"].read_text()
+    tok1 = (mir["etc"] / "token-papi").read_text()
+    r = run(mir, "vkl")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert mir["envf"].read_text() == se1, "ключ владельца и токены не меняются"
+    assert (mir["etc"] / "token-papi").read_text() == tok1
+    assert mir["envf"].read_text().count("papi-stend=") == 1
+    bez_sekretov(mir, r)
+
+
+def test_vkl_staryj_vypusk_peresborka_temi_zhe_listami(mir):
+    (mir["stend"] / "state/applied.json").write_text(f'{{"sha": "{OLD}"}}')
+    (mir["wopt"] / "current").unlink()
+    (mir["wopt"] / "current").symlink_to(mir["wopt"] / OLD)
+    r = run(mir, "vkl")
+    assert r.returncode == 0, r.stdout + r.stderr
+    vyz = mir["log"].read_text().splitlines()
+    assert f"PRIMENIT vypolnit {TSEL}" in vyz
+    assert f"WKOD postavit {NEW}" in vyz
+    assert vyz.index(f"PRIMENIT vypolnit {TSEL}") < vyz.index(f"WKOD postavit {NEW}")
+    assert os.readlink(mir["wopt"] / "current").endswith(NEW)
+
+
+def test_vkl_peresborka_ne_udalas_dalshe_ne_idet(mir):
+    (mir["stend"] / "state/applied.json").write_text(f'{{"sha": "{OLD}"}}')
+    _x(mir["k"] / "home/pakar/remlab-logs/T-20261222-z101-stend/sudo-stend-primenit-g1.sh", "#!/bin/sh\nexit 1\n")
+    r = run(mir, "vkl")
+    assert r.returncode == 1 and "дальше не иду" in r.stdout
+    assert not (mir["etc"] / "token-papi").exists() and "papi-stend" not in mir["envf"].read_text()
+
+
+def test_pusk(mir):
+    assert run(mir, "vkl").returncode == 0
+    r = run(mir, "pusk")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "systemctl start remlab-stend-papi" in mir["log"].read_text()
+    bez_sekretov(mir, r)
+
+
+def test_otkat_ubiraet_svoe_pervyj_vorker_ne_trogaet(mir):
+    u1 = (mir["sd"] / "remlab-stend-worker.service").read_text()
+    wenv = (mir["etc"] / "env").read_text()
+    assert run(mir, "vkl").returncode == 0
+    assert run(mir, "pusk").returncode == 0
+    r = run(mir, "otkat")
+    assert r.returncode == 0, r.stdout + r.stderr
+    se = mir["envf"].read_text().splitlines()
+    assert f"TRIAL_WORKER_TOKENS=dev-stend={DEV_HASH}" in se
+    assert not any(s.startswith(("TRIAL_OWN_KEY=", "PARTNER_API=")) for s in se), "строки, добавленные vkl, убраны"
+    assert "AI_PROVIDER=gateway" in se and "TRIAL_DAILY_CAP=50" in se
+    for p in (mir["sd"] / "remlab-stend-papi.service", mir["sd"] / "remlab-stend-papi.service.d", mir["etc"] / "env-papi",
+              mir["etc"] / "token-papi", mir["stend"] / "worker/papi"):
+        assert not p.exists(), p
+    bak = list((mir["k"] / "opt/remlab-test").glob("bak-papi-*/token-papi"))
+    assert bak, "убранное — в бэкапе, не удалено"
+    assert (mir["sd"] / "remlab-stend-worker.service").read_text() == u1 and (mir["etc"] / "env").read_text() == wenv
+    assert (mir["sd"] / "remlab-stend-worker.service.d/z101-snimok.conf").exists()
+    assert "systemctl stop remlab-stend-papi" in mir["log"].read_text()
+    bez_sekretov(mir, r)
+
+
+def test_otkat_ne_trogaet_klyuch_kotoryj_byl_do_vkl(mir):
+    prezhnij = "c" * 48
+    mir["envf"].write_text(mir["envf"].read_text().replace("PARTNER_API=\n", f"PARTNER_API=1\nTRIAL_OWN_KEY={prezhnij}\n"))
+    assert run(mir, "vkl").returncode == 0
+    assert f"TRIAL_OWN_KEY={prezhnij}" in mir["envf"].read_text().splitlines()
+    assert run(mir, "otkat").returncode == 0
+    se = mir["envf"].read_text().splitlines()
+    assert f"TRIAL_OWN_KEY={prezhnij}" in se and "PARTNER_API=1" in se, "чужое (заданное до vkl) откат не трогает"
+    assert "papi-stend" not in mir["envf"].read_text()
+
+
+def test_yunit_s_install_ne_propuskaet(mir):
+    """Первый юнит с [Install] — копия включилась бы сама после перезагрузки: vkl краснеет."""
+    u1 = mir["sd"] / "remlab-stend-worker.service"
+    u1.write_text(u1.read_text() + "\n[Install]\nWantedBy=multi-user.target\n")
+    r = run(mir, "vkl")
+    assert r.returncode == 1 and "[Install]" in r.stdout
+
+
+def test_list_i_skript_menyayut_odni_stroki():
+    """Лист руками (`stend-papi-sudo.md` § 5) и скрипт правят в юните одни и те же строки, HOME — ни тот ни другой."""
+    lst = (KOREN / "infra/test-env/stend-papi-sudo.md").read_text(encoding="utf-8")
+    sk = SKRIPT.read_text(encoding="utf-8")
+    for t in (lst, sk):
+        assert re.findall(r"s\|\^(\w+)=", t) == ["Description", "EnvironmentFile", "WorkingDirectory"]
+    assert "ровно 3 строки" in lst and "stend-papi-ustanovka.sh" in lst

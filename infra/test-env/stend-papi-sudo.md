@@ -5,7 +5,14 @@
 
 Зачем. При `PARTNER_API=1` сервер отдаёт воркеру /try (`dev-stend`) только задания людей. Задания партнёров получает только воркер
 `TRIAL_WORKER_LANE=partner` с именем `papi-…` (`lib/partner-api/lane.ts`). Без него задание партнёра на стенде навсегда остаётся «В очереди».
-Режим тот же — повтор записи: ответы сотни v17, денег 0, сеть только к стенду.
+Чтение — как у первого воркера: окружение, drop-in и снимок кода второй берёт у первого. С 24.12 первый читает настоящей нейросетью через шлюз
+(`TRIAL_OPUS_PUT_FILE` → `api`, drop-in `z101-nastoyashchee-chtenie.conf`), значит, и второй тратит деньги шлюза на каждое задание партнёра.
+Счётчик заданий за день (`TRIAL_DAILY_CAP`) у второго свой — в его `TRIAL_WORK_DIR`.
+
+**Одной командой** — `infra/test-env/stend-papi-ustanovka.sh` (копия: `~/remlab-logs/T-20261223-partner-api/stend-papi-ustanovka.sh`):
+`sudo bash <скрипт>` — проверка «Без sudo», ничего не меняет; `… vkl` — пересборка стенда теми же листами Z101, если он старее цели,
+и шаги 1–5 с проверкой после каждого; `… pusk` — шаг 6 и проверка журнала; `… otkat` — откат. Секретов не печатает (только имена, длины и
+отпечаток токена). Журнал — `~/remlab-logs/T-20261223-partner-api/stend-papi-ustanovka.log`. Ниже — те же шаги руками.
 
 Ничего не удаляется и не останавливается: работающий `remlab-stend-worker` лист не трогает.
 
@@ -14,7 +21,7 @@
    потолку будет `internal`, а потолок 30 мин будет закрывать и задания «за сутки».
 2. Первый воркер (`stend-worker-povtor-sudo.md`) уже поставлен: есть `/opt/remlab-stend-worker/current`, venv, `/etc/remlab-stend-worker/env`,
    `/etc/systemd/system/remlab-stend-worker.service`, `/mnt/test-sreda/stend/zapisi`. Проверка: `systemctl cat remlab-stend-worker >/dev/null && echo есть`.
-3. Код воркера (`/opt/remlab-stend-worker/current`) — не старее `8c16bb10e`: иначе потолок ожидания закроет задание, но тревоги директору не будет.
+3. Код воркера (`/opt/remlab-stend-worker/current`) — не старее `ad81f5b99` (потолок ожидания в main): иначе потолок ожидания закроет задание, но тревоги директору не будет.
 
 ## С sudo (запускает директор)
 
@@ -62,12 +69,15 @@ sudo -u remlab-test sh -c 'grep -q "^TRIAL_OWN_KEY=." /mnt/test-sreda/stend/sten
 
 ### 5. Юнит `remlab-stend-papi` — копия первого с другим окружением и папкой
 ```
-sudo sh -c 'sed -e "s|^Description=.*|Description=remlab-stend-papi: воркер партнёров API стенда (повтор записи, сеть только к стенду)|" -e "s|^EnvironmentFile=.*|EnvironmentFile=/etc/remlab-stend-worker/env-papi|" -e "s|^Environment=HOME=.*|Environment=HOME=/mnt/test-sreda/stend/worker/papi|" -e "s|^WorkingDirectory=.*|WorkingDirectory=/mnt/test-sreda/stend/worker/papi|" /etc/systemd/system/remlab-stend-worker.service > /etc/systemd/system/remlab-stend-papi.service'
+sudo sh -c 'sed -e "s|^Description=.*|Description=remlab-stend-papi: воркер партнёров API стенда (копия remlab-stend-worker)|" -e "s|^EnvironmentFile=.*|EnvironmentFile=/etc/remlab-stend-worker/env-papi|" -e "s|^WorkingDirectory=.*|WorkingDirectory=/mnt/test-sreda/stend/worker/papi|" /etc/systemd/system/remlab-stend-worker.service > /etc/systemd/system/remlab-stend-papi.service'
 sudo chmod 644 /etc/systemd/system/remlab-stend-papi.service
 diff /etc/systemd/system/remlab-stend-worker.service /etc/systemd/system/remlab-stend-papi.service
+sudo cp -a /etc/systemd/system/remlab-stend-worker.service.d /etc/systemd/system/remlab-stend-papi.service.d
 sudo systemctl daemon-reload
 ```
-`diff` должен показать ровно 4 строки: Description, EnvironmentFile, HOME, WorkingDirectory. Сеть (`IPAddressDeny=any`, `IPAddressAllow=192.168.0.44/32 127.0.0.0/8`),
+`diff` должен показать ровно 3 строки: Description, EnvironmentFile, WorkingDirectory. HOME общий с первым воркером (там его настройки чтения).
+Drop-in первого (снимок кода, сеть к шлюзу) копируются как есть. Новый `stend-snimok.sh ustanovit` правит drop-in только первого — после него
+повторить `stend-papi-ustanovka.sh vkl`: скопирует заново. Сеть (`IPAddressDeny=any`, `IPAddressAllow=192.168.0.44/32 127.0.0.0/8`),
 `ProtectHome`, `ReadOnlyPaths` с записями, `MemoryMax=4G` остаются как у первого. В юните нет `[Install]`, поэтому сам он после перезагрузки не стартует.
 Пока юнит не включать: запуск — по слову директора «пуск».
 
@@ -78,16 +88,17 @@ sudo systemctl daemon-reload
 - `journalctl -u remlab-stend-papi -n 30` — воркер `papi-stend` опрашивает сервер, нет `401/403` (токен не принят) и `409 worker_instance_conflict`.
 - Задание партнёра (`POST /plans` с листом из v17, лист проверки п. 2.1) идёт «В очереди» → «Читается» → «Готово». Задание человека на /try
   этот воркер не берёт (берёт `dev-stend`).
-- В журнале задания строка «повтор записи стенда: лист …; нейросеть не зовётся, денег 0».
-- `systemctl show remlab-stend-papi -p IPEgressBytes` — байты идут только к стенду.
+- Чтение идёт тем же путём, что у первого воркера (с 24.12 — нейросеть через шлюз, деньги идут).
+- `systemctl show remlab-stend-papi -p IPEgressBytes` — байты идут только к стенду и шлюзу (как у первого).
 - Потолок ожидания (лист проверки п. 4): при перезапуске этого юнита во время чтения (`sudo systemctl restart remlab-stend-papi`) задание вернётся «в очередь»
   (`waiting_capacity`, «worker stopping»).
 
 ## Откат (без rm и без kill)
 - `sudo systemctl stop remlab-stend-papi`. Юнит без `[Install]`, выключать автозапуск не нужно.
 - Директор убирает `,papi-stend=…` из `TRIAL_WORKER_TOKENS` в `stend.env` и делает `stend.sh obnovit app`. После этого токен не действует (401).
-- Файлы директор переносит в `~/remlab-logs/_k-ubore/`, не удаляя:
-  - `/etc/systemd/system/remlab-stend-papi.service`
+  Скрипт `otkat` убирает ещё `TRIAL_OWN_KEY` и `PARTNER_API`, если их добавил он сам (заданные до него не трогает).
+- Файлы директор переносит, не удаляя, в папку только для root `/opt/remlab-test/bak-papi-<время>` (700): в них токен и ключи, в `~/remlab-logs` им нельзя:
+  - `/etc/systemd/system/remlab-stend-papi.service` и `remlab-stend-papi.service.d`
   - `/etc/remlab-stend-worker/env-papi`
   - `/etc/remlab-stend-worker/token-papi`
   - `/mnt/test-sreda/stend/worker/papi`
