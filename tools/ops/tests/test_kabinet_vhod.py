@@ -81,7 +81,7 @@ def test_publichnye_ruchki_ne_razroslis():
 
 
 def test_karkasy_trebuyut_vhoda_a_stranicy_ne_chitayut_bazu():
-    assert "requireAdmin()" in (APP / "admin/layout.tsx").read_text(encoding="utf-8")
+    assert "requireAdmin()" in (APP / "admin/(kabinet)/layout.tsx").read_text(encoding="utf-8")
     assert "requirePartner()" in (APP / "lk/(kabinet)/layout.tsx").read_text(encoding="utf-8")
     stranicy = sorted(APP.glob("admin/**/page.tsx")) + sorted(APP.glob("lk/**/page.tsx"))
     assert len(stranicy) >= 9, stranicy
