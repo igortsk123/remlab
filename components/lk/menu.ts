@@ -25,6 +25,7 @@ export const LK_ITEMS_READONLY: MenuItem[] = LK_ITEMS.filter((i) => i.href === "
 export const ADMIN_ITEMS: MenuItem[] = [
   { href: "/admin/partners", label: "Партнёры", icon: Users01 },
   { href: "/admin/scheta", label: "Счета", icon: File05 },
+  { href: "/admin/podpiski", label: "Подписки", icon: Repeat01 },
   { href: "/admin/uploads", label: "Все загрузки", icon: Table },
   { href: "/admin/journal", label: "Журнал просмотров", icon: Eye },
   { href: "/admin/dokumentaciya", label: "Документация API", icon: BookOpen01 },
