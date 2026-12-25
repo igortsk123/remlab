@@ -90,7 +90,7 @@ export function internalAllowList(env: Env = process.env): Set<string> {
   for (const part of (env.PARTNER_WEBHOOK_INTERNAL_ALLOW ?? "").split(",")) {
     const m = /^([a-z][a-z0-9.-]*):(\d{1,5})$/.exec(part.trim().toLowerCase());
     const port = m ? Number(m[2]) : 0;
-    if (m && port >= 1 && port <= 65535 && !net.isIP(m[1]!)) out.add(`${m[1]!.replace(/\.+$/, "")}:${port}`);
+    if (m && port >= 1 && port <= 65535) out.add(`${m[1]!.replace(/\.+$/, "")}:${port}`);
   }
   return out;
 }

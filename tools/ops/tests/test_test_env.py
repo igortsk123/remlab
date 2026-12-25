@@ -370,11 +370,18 @@ def test_compose_limits_logging_and_dependencies():
 def test_compose_no_keys_no_payments_public_urls_with_port():
     c = compose_config()
     env = c["services"]["app"]["environment"]
-    bad = [k for k in env if SECRET_ENV.search(k) and k not in ("TRIAL_WORKER_TOKENS", "TRIAL_OWN_KEY")]
+    bad = [k for k in env if SECRET_ENV.search(k) and k not in ("TRIAL_WORKER_TOKENS", "TRIAL_OWN_KEY", "INTERNAL_API_TOKEN")]
     assert not bad, f"в окружении стенда не должно быть ключей/платного: {bad}"
     # TRIAL_OWN_KEY (Z120, директор 24.12) — СВОЙ ключ владельца стенда для входа в «Админ» и кабинет: только из stend.env, по умолчанию пусто
     assert compose_config({**ENV, "TRIAL_OWN_KEY": ""})["services"]["app"]["environment"]["TRIAL_OWN_KEY"] == ""
     assert compose_config({**ENV, "TRIAL_OWN_KEY": "s" * 48})["services"]["app"]["environment"]["TRIAL_OWN_KEY"] == "s" * 48
+    # INTERNAL_API_TOKEN (Z130) — зовёт доставку сообщений партнёрам на стенде, где нет таймера сигналов: по умолчанию ПУСТО (закрыто, как было), токен кладёт в stend.env лист
+    # sudo-z130-vebhuk-stenda.sh на время проверки и убирает откатом
+    assert compose_config({**ENV})["services"]["app"]["environment"]["INTERNAL_API_TOKEN"] == ""
+    assert compose_config({**ENV, "INTERNAL_API_TOKEN": "t" * 40})["services"]["app"]["environment"]["INTERNAL_API_TOKEN"] == "t" * 40
+    # PARTNER_WEBHOOK_INTERNAL_ALLOW и NODE_EXTRA_CA_CERTS (Z130) — по умолчанию пусто: на стенде без листа поведение как на проде
+    e = compose_config({**ENV})["services"]["app"]["environment"]
+    assert e["PARTNER_WEBHOOK_INTERNAL_ALLOW"] == "" and e["NODE_EXTRA_CA_CERTS"] == ""
     assert env["APP_URL"] == env["TRACE_PUBLIC_BASE_URL"] == "https://192.168.0.44:8443", "А6: публичные адреса — стенд с портом"
     assert env["PAID_DAILY_CAP_PARSE"] == "1" and env["PAID_DAILY_CAP_GEN"] == "1"
     assert env["TRIAL_WORKER_SINGLE"] == "1" and env["TRIAL_READER"] == "etazhi"

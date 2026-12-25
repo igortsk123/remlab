@@ -105,6 +105,11 @@ services:
       - PARTNER_LIMIT_COPY_TO=${PARTNER_LIMIT_COPY_TO:-}
       - PARTNER_QUEUE_MAX=${PARTNER_QUEUE_MAX:-}
       - PARTNER_QUEUE_PER_PARTNER=${PARTNER_QUEUE_PER_PARTNER:-}
+      # Z130: приёмник сообщений партнёрам ВНУТРИ закрытой сети стенда (`tools/ops/stend-webhook-sink.mjs`, лист `sudo-z130-vebhuk-stenda.sh`): PARTNER_WEBHOOK_INTERNAL_ALLOW — точная пара имя:порт (пусто = как на проде);
+      # NODE_EXTRA_CA_CERTS — самоподписанный сертификат приёмника; INTERNAL_API_TOKEN — только на время проверки (зовёт доставку сообщений; пусто = закрыто, как было), лист убирает его откатом.
+      - PARTNER_WEBHOOK_INTERNAL_ALLOW=${PARTNER_WEBHOOK_INTERNAL_ALLOW:-}
+      - NODE_EXTRA_CA_CERTS=${NODE_EXTRA_CA_CERTS:-}
+      - INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN:-}
       - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-50}
       - TRIAL_QUEUE_MAX=${TRIAL_QUEUE_MAX:-5}
       # Г1 (снимок прода 23.12): несекретные настройки — как на проде; значения кладёт директор в stend.env (пусто = как пусто на проде).
@@ -132,7 +137,7 @@ services:
       # LK_CODE_KEY — отдельный ключ подписи кодов входа партнёров стенда (Z130, дыра 4; `lib/secret-derive.ts:codeKey`): на стенде СВОЙ, не прода. Пусто — коды подписаны
       # ключом владельца стенда, как было.
       - LK_CODE_KEY=${LK_CODE_KEY:-}
-      # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_IPS (адреса владельца для обхода лимита), MESH_REVIEW_*, INTERNAL_API_TOKEN, PARSE_PROXY_URLS
+      # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_IPS (адреса владельца для обхода лимита), MESH_REVIEW_*, INTERNAL_API_TOKEN (по умолчанию пусто; Z130 — только на время проверки, см. выше), PARSE_PROXY_URLS
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial

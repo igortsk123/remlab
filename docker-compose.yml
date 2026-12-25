@@ -158,6 +158,7 @@ services:
       - PARTNER_LIMIT_COPY_TO=${PARTNER_LIMIT_COPY_TO:-}
       - PARTNER_QUEUE_MAX=${PARTNER_QUEUE_MAX:-}
       - PARTNER_QUEUE_PER_PARTNER=${PARTNER_QUEUE_PER_PARTNER:-}
+      - PARTNER_WEBHOOK_INTERNAL_ALLOW=${PARTNER_WEBHOOK_INTERNAL_ALLOW:-}
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial
