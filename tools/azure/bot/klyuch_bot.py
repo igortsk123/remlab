@@ -2887,6 +2887,20 @@ class Bot:
         self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
         state['napomnil_kredit'] = {'data': konec.isoformat(), 'porog': porog, 'den': segodnya}
 
+    def napominanie_ostatka(self, state: dict) -> None:
+        """К5: остаток кредита, который записал владелец (`kredit_ostatok` + дата), не больше резерва (TE.KREDIT_REZERV, 120 долл.) — раз в сутки, пока не обновят запись
+        или не пополнят. Бот сам ничего не считает (владелец 25.12, TG 5578): сравнивает записанное число с резервом. Нет записи или файла — молчим."""
+        p, _ = self._tekushchie_porogi()
+        k = P.kredit(p)
+        if not k or k[0] > TE.KREDIT_REZERV:
+            return
+        segodnya = self.sejchas().strftime('%Y-%m-%d')
+        if (state.get('napomnil_ostatok') or {}).get('den') == segodnya and (state.get('napomnil_ostatok') or {}).get('data') == k[1].isoformat():
+            return
+        tekst, markup = TE.napominanie_ostatka(f'{den_kredita(k[0])} долл. на {data_kredita(k[1], self._segodnya())}', den_kredita(TE.KREDIT_REZERV), self.sejchas())
+        self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
+        state['napomnil_ostatok'] = {'data': k[1].isoformat(), 'den': segodnya}
+
     def napominanie_kursa(self, state: dict) -> None:
         """Раз в сутки: курс фунта в файле порогов записан больше 40 дней назад (`kurs_data`) → одно сообщение. Нет курса, даты или файла — молчим."""
         p, _ = self._tekushchie_porogi()
@@ -2966,6 +2980,8 @@ class Bot:
         self.napominanie(state)
         with contextlib.suppress(Exception):  # напоминание про конец кредита не должно мешать приёму ключа (курс фунта теперь из ЕЦБ — напоминание о нём не шлём)
             self.napominanie_kredita(state)
+        with contextlib.suppress(Exception):
+            self.napominanie_ostatka(state)
 
     def _dolg(self, mid, dobavit: bool, strogo: bool = False) -> None:
         """Список `dolg_udalit` в состоянии: сообщения с секретом, удаление которых Telegram ещё не подтвердил. Номера, не тексты."""
@@ -3057,7 +3073,7 @@ class Bot:
         state['outbox_poslano'] = poslano
 
     # К3 «защита не работает»: ключ состояния, начало, конец. Одно сообщение на случай: повтор правит его на месте, «снова работает» правит то же (без звука).
-    K3_VIDY = (('k3', r'(?:\[[^\]]*\] )?Azure не читается', r'Azure снова читается \(не читался [0-9]+ мин\)'),
+    K3_VIDY = (('k3', r'(?:\[[^\]]*\] )?Azure не читается', r'(?:\[[^\]]*\] )?Azure снова читается \(не читался [0-9]+ мин\)'),
                ('k3_gpt', r'(?:\[[^\]]*\] )?❗ потолок GPT по токенам не работает', r'(?:\[[^\]]*\] )?потолок GPT по токенам снова работает'),
                ('k3_servisy', r'(?:\[[^\]]*\] )?❗ потолки сервисов по счёту Azure не работают', r'(?:\[[^\]]*\] )?потолки сервисов по счёту Azure снова работают'),
                ('k3_ceny', r'(?:\[[^\]]*\] )?❗ цены размеров машин не известны', r'(?:\[[^\]]*\] )?цены размеров машин снова известны'),

@@ -8,6 +8,7 @@
 Что пишет (всё остальное — тишина):
   • нет пульса дольше 10 минут (файла нет или `ts` старше) — одно сообщение, повтор не чаще раза в 6 часов, пока не починится;
   • служба бота `remlab-guard-bot` не active дольше 10 минут — то же;
+  • тревога К1–К5 лежит недоставленной дольше 10 минут (сторож пишет в пульс `outbox_zhdet_min` — возраст самой старой тревоги, которую бот ещё не отправил) — то же;
   • починилось после такого сообщения — «✅ снова работает» (одно).
 Ни ключей, ни тел ответов Azure в нём нет: читаются два поля (`ts`, `rezhim`), токен бота читается из `.env` канала и нигде не печатается.
 
@@ -46,6 +47,16 @@ def chitat_puls(put=PULS, sejchas=None):
         return None, None
 
 
+def chitat_dostavku(put=PULS):
+    """Сколько минут самая старая тревога сторожа лежит недоставленной (поле пульса `outbox_zhdet_min`); нет поля, нечего ждать или пульс не читается — None."""
+    try:
+        with open(put, encoding='utf-8') as f:
+            v = json.loads(f.read(8192)).get('outbox_zhdet_min')
+    except (OSError, ValueError, AttributeError):
+        return None
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+
 def bot_aktiven(unit=BOT_UNIT):
     try:
         return subprocess.run(['systemctl', 'is-active', '--quiet', unit], timeout=15).returncode == 0
@@ -53,11 +64,11 @@ def bot_aktiven(unit=BOT_UNIT):
         return False
 
 
-def reshit(sost, sejchas, vozrast, bot_ok):
+def reshit(sost, sejchas, vozrast, bot_ok, zhdet=None):
     """Чистая логика: (новое состояние, [тексты]). sost: {'bad': {'puls': ts_nachala, 'bot': ts_nachala}, 'govorili': {'puls': ts, 'bot': ts}}."""
     bad, govorili = dict(sost.get('bad') or {}), dict(sost.get('govorili') or {})
-    problemy = {'puls': vozrast is None or vozrast > STAROST_S, 'bot': not bot_ok}
-    nadpis = {'puls': 'Сторож денег Azure не даёт пульс', 'bot': 'Бот @RemLab_Azure_bot не работает'}
+    problemy = {'puls': vozrast is None or vozrast > STAROST_S, 'bot': not bot_ok, 'dostavka': zhdet is not None and zhdet * 60 >= STAROST_S}
+    nadpis = {'puls': 'Сторож денег Azure не даёт пульс', 'bot': 'Бот @RemLab_Azure_bot не работает', 'dostavka': 'Тревога сторожа не дошла до вас'}
     out = []
     for k, plokho in problemy.items():
         if plokho:
@@ -65,13 +76,17 @@ def reshit(sost, sejchas, vozrast, bot_ok):
             kak_dolgo = sejchas - nachalo
             if k == 'puls' and vozrast is not None:
                 kak_dolgo = max(kak_dolgo, vozrast)              # пульс уже был старым к моменту первого взгляда
+            if k == 'dostavka' and zhdet is not None:
+                kak_dolgo = max(kak_dolgo, zhdet * 60)           # тревога уже лежала к моменту первого взгляда
             if kak_dolgo >= STAROST_S and sejchas - govorili.get(k, 0) >= POVTOR_S:
                 minut = max(1, int(kak_dolgo // 60))
-                out.append(f'❗ {nadpis[k]} уже {minut} мин. Пока этого нет, деньги Azure никто не стережёт. Чинит директор.')
+                out.append(f'❗ {nadpis[k]} уже {minut} мин: бот её не отправил. Откройте @RemLab_Azure_bot — там кнопка «Состояние». Чинит директор.' if k == 'dostavka'
+                           else f'❗ {nadpis[k]} уже {minut} мин. Пока этого нет, деньги Azure никто не стережёт. Чинит директор.')
                 govorili[k] = sejchas
         else:
             if bad.pop(k, None) is not None and k in govorili:
-                out.append(f'✅ {nadpis[k].replace("не даёт", "снова даёт").replace("не работает", "снова работает")}.')
+                out.append('✅ Тревоги сторожа снова доходят.' if k == 'dostavka'
+                           else f'✅ {nadpis[k].replace("не даёт", "снова даёт").replace("не работает", "снова работает")}.')
                 govorili.pop(k, None)
             bad.pop(k, None)
     return {'bad': bad, 'govorili': govorili}, out
@@ -111,16 +126,17 @@ def main(argv=None, sejchas=None, bot_ok=None, otpr=None):
         sost = {}
     vozrast, rezhim = chitat_puls(x.puls, sejchas)
     bot_ok = bot_aktiven() if bot_ok is None else bot_ok
-    novoe, texty = reshit(sost, sejchas, vozrast, bot_ok)
+    novoe, texty = reshit(sost, sejchas, vozrast, bot_ok, chitat_dostavku(x.puls))
     for t in texty:
         if x.proba:
             print('ПРОБА: владельцу написал бы:', t)
         elif not (otpr or (lambda s: otpravit(s, token())))(t):
             # не ушло — не запоминаем, что говорили (повтор в следующий раз)
-            for k in ('puls', 'bot'):
+            for k in ('puls', 'bot', 'dostavka'):
                 if novoe['govorili'].get(k) == sejchas:
                     novoe['govorili'].pop(k)
-    print(f'пульс: {"нет" if vozrast is None else str(vozrast) + " с"}, режим {rezhim}; бот: {"да" if bot_ok else "нет"}; сообщений: {len(texty)}')
+    print(f'пульс: {"нет" if vozrast is None else str(vozrast) + " с"}, режим {rezhim}; бот: {"да" if bot_ok else "нет"}; '
+          f'тревога ждёт: {chitat_dostavku(x.puls) if chitat_dostavku(x.puls) is not None else "нет"}; сообщений: {len(texty)}')
     if not x.proba:
         os.makedirs(os.path.dirname(x.sost), exist_ok=True)
         tmp = x.sost + '.tmp'

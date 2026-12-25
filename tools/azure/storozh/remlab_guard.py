@@ -544,7 +544,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                         nach_ = now.isoformat()
                         sost_zapisat(c, kluch_ + '_ne_ok_s', nach_)
                     minut_ = int((now - utc(nach_)).total_seconds() // 60)
-                    if minut_ >= K3_MIN and (not skazano_ or (now - utc(skazano_)).total_seconds() >= 6 * 3600):
+                    if minut_ >= (K3_GPT_MIN if kluch_ == 'gpt_schet' else K3_MIN) and (not skazano_ or (now - utc(skazano_)).total_seconds() >= 6 * 3600):
                         sost_zapisat(c, kluch_ + '_oshibka_ts', now.isoformat())
                         stroki.append(Stroka(f"❗ {nazv_} не {glag_[0]} уже {minut_} мин: {d_.get('oshibka') or 'причина не названа'}", 'К3'))
                 elif nach_:
@@ -591,6 +591,7 @@ def zhurnal_dopisat(zhurnal_put, now, rezhim, stroki, prefiks=True):
                                    ensure_ascii=False) + '\n')
 
 
+K3_GPT_MIN = 10                                       # лимит GPT не работает при работающем GPT — в чат с 10-й минуты (деньги по токенам растут быстро)
 K3_MIN = 30                                           # «защита не работает» (К3) идёт в чат с 30-й минуты; отозванный ключ и снятые права — сразу
 SBOJ_VREMENNYJ = ('нет связи', 'временно не отвечает')   # слова prichina_ru для сбоев, которые проходят сами
 
@@ -631,6 +632,39 @@ def outbox_dopisat(papka, now, stroki, maks=200):
         with open(put + '.tmp', 'w', encoding='utf-8') as f:
             json.dump(dict(ts=now.isoformat(), tekst=s), f, ensure_ascii=False)
         os.replace(put + '.tmp', put)
+
+
+def outbox_zhdet_min(papka, fajl_sostoyaniya, now):
+    """Сколько минут самая старая тревога из outbox лежит недоставленной (бот помнит доставленные в bot-state.json; сторож — тот же пользователь и читает его).
+    Нет папки или тревог — None (нечего проверять); состояние нечитаемо — недоставленными считаются все (страж К6 скажет, если затянется)."""
+    try:
+        imena = sorted(f for f in os.listdir(papka or '') if re.fullmatch(r'[0-9]{8}T[0-9]{6}-[0-9]{2}\.json', f))
+    except OSError:
+        return None
+    if not imena:
+        return None
+    try:
+        with open(fajl_sostoyaniya, encoding='utf-8') as f:
+            poslano = set(json.load(f).get('outbox_poslano') or [])
+    except (OSError, ValueError, AttributeError):
+        poslano = set()
+    for f in imena:
+        if f not in poslano:
+            return max(0, int((now - datetime.strptime(f[:15], '%Y%m%dT%H%M%S').replace(tzinfo=timezone.utc)).total_seconds() // 60))
+    return None
+
+
+def puls_dopolnit(puls_put, **polya):
+    """Добавить поля в уже записанный пульс (читается всем; страж К6 берёт отсюда «тревога не дошла»). Не вышло — молча: пульс важнее."""
+    try:
+        with open(puls_put, encoding='utf-8') as f:
+            d = json.load(f)
+        d.update(polya)
+        with open(puls_put + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(puls_put + '.tmp', puls_put)
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def chitat_rezhim(put):
@@ -727,6 +761,7 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
         else:
             sost_zapisat(c, 'outbox_azure_ts', now.isoformat())
     outbox_dopisat(x.outbox, now, [Stroka(PREFIKS.get(rezhim, '') + s, s.k) for s in vse])
+    puls_dopolnit(x.puls, outbox_zhdet_min=outbox_zhdet_min(x.outbox, os.path.join(os.path.dirname(os.path.abspath(x.baza)), 'bot-state.json'), now))
     return dict(r, deistviya=deistviya, rezhim=rezhim)
 
 

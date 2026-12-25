@@ -297,6 +297,16 @@ def porog_kredita(dni: int) -> int | None:
     return min((x for x in KREDIT_PORYADOK if dni <= x), default=None)
 
 
+KREDIT_REZERV = 120   # К5: остаток кредита (записанный владельцем) не больше — напоминаем раз в сутки, пока не пополнят или не обновят запись
+
+
+def napominanie_ostatka(ostatok: str, rezerv: str, seichas: datetime) -> tuple[str, dict]:
+    """⏰ остаток кредита Azure — по записи владельца, не по расчёту бота — уже не больше резерва. Только факт и что проверить."""
+    return (f'⏰ <b>Кредит Azure почти кончился: {ostatok}</b>\nЭто остаток по вашей записи; резерв, ниже которого я напоминаю, — {rezerv} долл.\n'
+            'Проверьте в портале Azure (Cost Management → Credits), сколько осталось на самом деле, и скажите директору новую цифру: он поправит '
+            '<code>kredit_ostatok</code> в файле порогов.'), {'inline_keyboard': [[{'text': KN_MENYU, 'callback_data': 'menu'}]]}
+
+
 def napominanie_kredita(konec, seichas: datetime, ostatok=None) -> tuple[str, dict]:
     """⏰ кредит Azure скоро кончится / кончился. Остаток, если владелец его записывал, — одной строкой. Куда дальше — решает владелец, поэтому только факт и что проверить."""
     dni = (konec - seichas.date()).days
