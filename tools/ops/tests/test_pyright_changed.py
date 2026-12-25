@@ -16,6 +16,22 @@ def test_selftest_skripta():
     assert pc.selftest() == 0
 
 
+def test_nahodit_pyright_v_venv_bez_path(tmp_path, monkeypatch):
+    """Крюк prepush идёт с урезанным PATH (Z122, 25.12: «НЕ ЗАПУЩЕНА, код 75» на pakardev) — pyright ищется и по готовым путям venv."""
+    fake = tmp_path / 'venvs' / 'pyright' / 'bin' / 'pyright'
+    fake.parent.mkdir(parents=True)
+    fake.write_text('#!/bin/sh\nexit 0\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(pc, 'VENV_PYRIGHT', (str(fake),))
+    assert pc.find_pyright({'PATH': str(tmp_path / 'пусто')}) == str(fake)
+    monkeypatch.setattr(pc, 'VENV_PYRIGHT', (str(tmp_path / 'нет-такого'),))
+    assert pc.find_pyright({'PATH': str(tmp_path / 'пусто')}) is None
+    spec2 = importlib.util.spec_from_file_location('pc2', os.path.join(HERE, '..', 'pyright_changed.py'))
+    pc2 = importlib.util.module_from_spec(spec2)
+    spec2.loader.exec_module(pc2)
+    assert '~/venvs/pyright/bin/pyright' in pc2.VENV_PYRIGHT
+
+
 def test_oblast():
     assert pc.v_oblasti('tools/floorplan/worker.py')
     assert pc.v_oblasti('tools/scout/konveyer/forma.py')

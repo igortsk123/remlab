@@ -12,7 +12,8 @@
   python3 tools/ops/pyright_changed.py             проверка (CI, job pyright; локально — по желанию)
   python3 tools/ops/pyright_changed.py --selftest  самопроверка на подставном pyright (его ставить не нужно)
 
-pyright: PYRIGHT (путь) → pyright в PATH → ~/venvs/scout/bin/pyright. Версия — как в job pyright (.github/workflows/ci.yml): pip install pyright==1.1.414.
+pyright: PYRIGHT (путь) → pyright в PATH → ~/venvs/pyright/bin/pyright → ~/venvs/scout/bin/pyright. Версия — как в job pyright (.github/workflows/ci.yml): pip install pyright==1.1.414.
+На pakardev (крюк prepush, PATH урезан) — отдельный venv: python3 -m venv ~/venvs/pyright && ~/venvs/pyright/bin/pip install pyright==1.1.414 (один раз, без sudo).
 Переменные: PYRIGHT_BASE — база; PYRIGHT_BLOCK — через запятую правила, находка которых даёт код 1 (по умолчанию пусто = мягко; 07.01: reportUndefinedVariable,reportCallIssue);
 PYRIGHT_TIMEOUT — потолок pyright, с (по умолчанию 420).
 КОДЫ: 0 — проверено (находки — предупреждения) или нет файлов; 1 — найдена находка правила из PYRIGHT_BLOCK; 2 — pyright сломался/не уложился;
@@ -30,6 +31,8 @@ import tempfile
 SCOPE = ('tools/floorplan/', 'tools/scout/konveyer/', 'tools/scout/salad/', 'tools/scout/clore/', 'tools/ops/')
 HARD = ('reportUndefinedVariable', 'reportAttributeAccessIssue', 'reportCallIssue', 'reportIndexIssue', 'reportRedeclaration', 'reportPossiblyUnbound')
 NE_ZAPUSHCHEN = 75
+# где лежит pyright, если его нет в PATH (pakardev: отдельный venv, ставится один раз без sudo: python3 -m venv ~/venvs/pyright && ~/venvs/pyright/bin/pip install pyright==1.1.414)
+VENV_PYRIGHT = ('~/venvs/pyright/bin/pyright', '~/venvs/scout/bin/pyright')
 TEST = re.compile(r'(^|/)(tests?|__tests__)/|(^|/)tests?_[^/]*\.py$|_tests?\.py$|(^|/)conftest\.py$')
 HUNK = re.compile(r'^@@ -\S+ \+(\d+)(?:,(\d+))? @@', re.M)
 
@@ -55,8 +58,11 @@ def find_pyright(env):
     p = shutil.which('pyright', path=env.get('PATH'))
     if p:
         return p
-    p = os.path.expanduser('~/venvs/scout/bin/pyright')
-    return p if os.path.isfile(p) and os.access(p, os.X_OK) else None
+    for v in VENV_PYRIGHT:    # крюк prepush идёт с урезанным PATH — ищем по готовым путям (Z122)
+        p = os.path.expanduser(v)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
 
 
 def git(root, *a):
