@@ -3,7 +3,7 @@
 виновник — учётка GPT (снять развёртывания), а не чужая машина; в чат — без денег."""
 import os
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_azure_storozh import G, POROGI, T0, g, vm  # noqa: E402,F401
@@ -53,14 +53,29 @@ def test_gpt_большая_часть_траты_но_учётки_с_метк�
 
 def test_gpt_prirashchenie_первое_чтение_ноль_потом_разница_кэш_не_считается_дважды(tmp_path):
     c = G.otkryt(str(tmp_path / 'g.sqlite'))
-    gs = lambda na, mes, ok=True: dict(ok=ok, na=na, mesyac=mes)       # noqa: E731
-    assert G.gpt_prirashchenie(c, gs('1', 40.0)) == 0                                              # история до сторожа — не расход «за сейчас»
-    assert G.gpt_prirashchenie(c, gs('1', 40.0)) == 0                                              # то же чтение из кэша
-    assert G.gpt_prirashchenie(c, gs('2', 51.0)) == 11.0
-    assert G.gpt_prirashchenie(c, gs('3', 0.0, ok=False)) == 0                                     # чтение не удалось
-    assert G.gpt_prirashchenie(c, gs('4', 53.0)) == 2.0                                            # от последнего удавшегося (51)
-    assert G.gpt_prirashchenie(c, gs('5', 3.0)) == 3.0                                             # новый месяц: итог упал — берём весь
-    assert G.gpt_prirashchenie(c, None) == 0
+    gs = lambda mes, ok=True: dict(ok=ok, mesyac=mes)                                              # noqa: E731
+    t = T0
+    assert G.gpt_prirashchenie(c, gs(40.0), t) == 0                                                # история до сторожа — не расход «за сейчас»
+    assert G.gpt_prirashchenie(c, gs(40.0), t) == 0                                                # то же чтение из кэша
+    assert G.gpt_prirashchenie(c, gs(51.0), t) == 11.0
+    assert G.gpt_prirashchenie(c, gs(0.0, ok=False), t) == 0                                       # чтение не удалось
+    assert G.gpt_prirashchenie(c, gs(53.0), t) == 2.0                                              # от последнего удавшегося (51)
+    assert G.gpt_prirashchenie(c, None, t) == 0
+
+
+def test_gpt_prirashchenie_summa_upala_a_mesyac_tot_zhe_nol_a_ne_ves_itog_zanovo(tmp_path):
+    """rab2, 25.12: «новый месяц» — только при смене номера месяца. Azure Monitor поправил итог вниз (60 → 12) в тот же месяц — это не расход."""
+    c = G.otkryt(str(tmp_path / 'g.sqlite'))
+    G.gpt_prirashchenie(c, dict(ok=True, mesyac=60.0), T0)
+    assert G.gpt_prirashchenie(c, dict(ok=True, mesyac=12.0), T0 + timedelta(hours=1)) == 0
+    assert G.gpt_prirashchenie(c, dict(ok=True, mesyac=15.0), T0 + timedelta(hours=2)) == 3.0       # дальше растёт от нового значения
+
+
+def test_gpt_prirashchenie_novyj_mesyac_tolko_pri_smene_nomera_mesyaca(tmp_path):
+    c = G.otkryt(str(tmp_path / 'g.sqlite'))
+    G.gpt_prirashchenie(c, dict(ok=True, mesyac=900.0), T0)                                          # 23.12.2026
+    assert G.gpt_prirashchenie(c, dict(ok=True, mesyac=3.0), datetime(2027, 1, 1, 0, 5, tzinfo=timezone.utc)) == 3.0     # 1 января: счёт обнулился, 3 долл. — новый расход
+    assert G.gpt_prirashchenie(c, dict(ok=True, mesyac=3.0), datetime(2027, 1, 1, 0, 7, tzinfo=timezone.utc)) == 0
 
 
 def test_nakopit_pishet_gpt_otdelnoj_strokoj(g):

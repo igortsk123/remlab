@@ -141,16 +141,20 @@ def summa_gpt(c, s_ts):
     return c.execute('SELECT coalesce(sum(summa),0) FROM rashod WHERE ts > ? AND chto = ?', (s_ts.isoformat(), CHTO_GPT)).fetchone()[0]
 
 
-def gpt_prirashchenie(c, gs):
-    """Сколько долларов GPT прибавилось с прошлого чтения Azure Monitor (месяц нарастающим итогом). Первое чтение — 0 (историю до сторожа не считаем); новый месяц —
-    весь месячный итог; чтение не удалось или то же самое (кэш) — 0."""
+def gpt_prirashchenie(c, gs, now):
+    """Сколько долларов GPT прибавилось с прошлого чтения Azure Monitor (месяц нарастающим итогом). Первое чтение — 0 (историю до сторожа не считаем); чтение не удалось — 0.
+    Новый месяц — только когда СМЕНИЛСЯ номер месяца (UTC, как у месячного итога Azure Monitor): тогда прибавка — весь новый итог. Итог упал, а месяц тот же (Azure поправил
+    данные назад) — 0, а не «весь итог заново»: иначе предохранитель принял бы поправку за расход (rab2, 25.12)."""
     if not (gs and gs.get('ok')):
         return 0.0
+    mes = now.astimezone(timezone.utc).strftime('%Y-%m')
     prev = sost(c, 'gpt_pred', None)
-    sost_zapisat(c, 'gpt_pred', dict(mesyac=gs['mesyac']))                  # то же чтение из кэша даёт ту же сумму — прибавка 0, второй раз не считается
+    sost_zapisat(c, 'gpt_pred', dict(mesyac=gs['mesyac'], mes=mes))         # то же чтение из кэша даёт ту же сумму — прибавка 0, второй раз не считается
     if not prev:
         return 0.0
-    return max(0.0, gs['mesyac'] - prev['mesyac']) if gs['mesyac'] >= prev['mesyac'] else gs['mesyac']
+    if prev.get('mes') != mes:
+        return float(gs['mesyac'])
+    return max(0.0, gs['mesyac'] - prev['mesyac'])
 
 
 def stoimost_chasa(r, ceny):
@@ -885,7 +889,7 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
         kesh = AZ.schet_gpt_zhivoj(az, uch, sost(c, 'gpt_schet_kesh'), now, (ceny or {}).get('gpt_1m'))   # только чтение (метрики Azure Monitor); кэш 2 мин
         sost_zapisat(c, 'gpt_schet_kesh', kesh)
         snimok['gpt_schet'] = kesh['data']
-        snimok['gpt_dollary'] = gpt_prirashchenie(c, kesh['data'])           # предохранитель «час/сутки» видит и токены GPT
+        snimok['gpt_dollary'] = gpt_prirashchenie(c, kesh['data'], now)           # предохранитель «час/сутки» видит и токены GPT
     porogi_ = chitat(x.porogi)
 
     def kurs_zhivoj():                                    # курс в файле порогов — запасной; живой — ЕЦБ раз в сутки (общий кэш с ботом)

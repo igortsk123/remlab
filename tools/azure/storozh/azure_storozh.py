@@ -533,12 +533,46 @@ def _kurs_scheta(valyuty, kurs_gbp):
     return k
 
 
+def _chislo(x):
+    """Число из ответа Azure или None (нет колонки, пусто, не число)."""
+    try:
+        return None if x is None or isinstance(x, bool) else float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _zapros_stoimosti(az, put, telo):
+    """Запрос Cost Management с колонкой CostUSD (доллары по курсу дня самого Azure; на нашей подписке 24.12 — 1,311 против 1,2775 у ЕЦБ). Azure отказал (кроме «слишком часто», 429) —
+    тот же запрос без неё: тогда доллары считаются по курсу из файла порогов, как раньше."""
+    telo_usd = json.loads(json.dumps(telo))
+    telo_usd['dataset']['aggregation']['totalCostUSD'] = {'name': 'CostUSD', 'function': 'Sum'}
+    try:
+        return az.zapros_chtenie(put, telo_usd)
+    except Oshibka as e:
+        if ' 429' in f' {e}':
+            raise
+        return az.zapros_chtenie(put, telo)
+
+
+def _dollary_ryadov(ryady, valyuty, kurs_gbp):
+    """[(ключ, сумма в валюте счёта, доллары от Azure или None)] → [(ключ, доллары)]. Доллары от Azure (CostUSD) берём как есть; нет их — по курсу из файла порогов (`_kurs_scheta`)."""
+    k = None
+    out = []
+    for kl, cena, usd in ryady:
+        if usd is None:
+            if k is None:
+                k = _kurs_scheta(valyuty, kurs_gbp)
+            usd = cena * k
+        out.append((kl, usd))
+    return out
+
+
 def schet_servisov(az, oblast, now, kurs_gbp=None):
     """Расход группы с 1-го числа месяца по сервисам плана, долл. (Cost Management, только чтение; один запрос). Возвращает
     {'ok','oshibka','mesyac': {№: долл.},'valyuta','na'}. Валюта — из ответа: доллары как есть, фунты × курс из файла порогов, иначе ошибка (суммы с потолком не сравниваем)."""
     now = now.astimezone(timezone.utc)
     mes_s = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    d = az.zapros_chtenie(f"{oblast}/providers/Microsoft.CostManagement/query?api-version={API['cost']}",
+    d = _zapros_stoimosti(az, f"{oblast}/providers/Microsoft.CostManagement/query?api-version={API['cost']}",
                           {'type': 'ActualCost', 'timeframe': 'Custom',
                            'timePeriod': {'from': mes_s.strftime('%Y-%m-%dT00:00:00Z'), 'to': now.strftime('%Y-%m-%dT23:59:59Z')},
                            'dataset': {'granularity': 'Daily', 'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}},
@@ -557,11 +591,10 @@ def schet_servisov(az, oblast, now, kurs_gbp=None):
             continue
         if den >= mes_s:
             valyuty.add(str(z.get('Currency') or 'USD').strip().upper())
-            stroki.append((nomer_servisa(z.get('ServiceName'), z.get('Meter')), cena))
-    k = _kurs_scheta(valyuty, kurs_gbp)
+            stroki.append((nomer_servisa(z.get('ServiceName'), z.get('Meter')), cena, _chislo(z.get('CostUSD'))))
     mesyac = {}
-    for n, cena in stroki:
-        mesyac[n] = mesyac.get(n, 0.0) + cena * k
+    for n, usd in _dollary_ryadov(stroki, valyuty, kurs_gbp):
+        mesyac[n] = mesyac.get(n, 0.0) + usd
     return dict(ok=True, oshibka='', mesyac=mesyac, valyuta='USD', na=now.isoformat())
 
 
@@ -580,7 +613,7 @@ def schet_gpt_za_den(az, oblast, den, kurs_gbp=None):
     """Расход GPT за один день (UTC, дата `den`) по счёту Azure, долл.: строки сервиса 3 (Azure OpenAI / Foundry Models). Cost Management, только чтение, один запрос.
     Валюта — как у `schet_servisov`. Счёт опаздывает: брать закрытый день, не вчерашний (см. SVERKA_DNEJ_NAZAD в remlab_guard)."""
     s, e = den.strftime('%Y-%m-%dT00:00:00Z'), den.strftime('%Y-%m-%dT23:59:59Z')
-    d = az.zapros_chtenie(f"{oblast}/providers/Microsoft.CostManagement/query?api-version={API['cost']}",
+    d = _zapros_stoimosti(az, f"{oblast}/providers/Microsoft.CostManagement/query?api-version={API['cost']}",
                           {'type': 'ActualCost', 'timeframe': 'Custom', 'timePeriod': {'from': s, 'to': e},
                            'dataset': {'granularity': 'Daily', 'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}},
                                        'grouping': [{'type': 'Dimension', 'name': 'ServiceName'}, {'type': 'Dimension', 'name': 'Meter'}]}})
@@ -588,7 +621,7 @@ def schet_gpt_za_den(az, oblast, den, kurs_gbp=None):
     if sv.get('nextLink'):
         raise Oshibka('расход не помещается в один ответ')
     cols = [str(c.get('name')) for c in sv.get('columns') or []]
-    summa, valyuty = 0.0, set()
+    ryady, valyuty = [], set()
     for row in sv.get('rows') or []:
         z = dict(zip(cols, row))
         try:
@@ -599,8 +632,10 @@ def schet_gpt_za_den(az, oblast, den, kurs_gbp=None):
         if dd == den:
             valyuty.add(str(z.get('Currency') or 'USD').strip().upper())
             if nomer_servisa(z.get('ServiceName'), z.get('Meter')) == 3:
-                summa += cena
-    return summa * _kurs_scheta(valyuty, kurs_gbp)
+                ryady.append((3, cena, _chislo(z.get('CostUSD'))))
+    if len(valyuty) > 1 and any(u is None for _, _, u in ryady):
+        raise Oshibka('в счёте несколько валют')
+    return sum(usd for _, usd in _dollary_ryadov(ryady, valyuty, kurs_gbp)) if ryady else _kurs_scheta(valyuty, kurs_gbp) * 0.0
 
 
 # ── действия ────────────────────────────────────────────────────────────────────────────────────
