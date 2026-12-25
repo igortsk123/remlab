@@ -83,4 +83,10 @@ describe("оболочка пишет отказ в строку хода", () =
     expect(SLOY.skript).toContain("function fotoBedaPrinyat(");
     expect(SLOY.vid).toContain("function fotoBedaSled()");
   });
+
+  it("телефон 375: строка отказа переносится на несколько строк, а не обрезается «…» (замечание r11); слой пересобран", () => {
+    const pravilo = /\.view \.snimok\[data-st="oshibka"\]\{([^}]*)\}/;
+    expect(c.css.match(pravilo)?.[1]).toContain("white-space:normal");
+    expect(SLOY.css.match(pravilo)?.[1]).toContain("white-space:normal");
+  });
 });

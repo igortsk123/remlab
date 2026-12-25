@@ -255,6 +255,7 @@ h3 a.tovar:hover{text-decoration:underline}
 /* Фото по кнопке (TG 3365/3418/3419): ход над кадром и подсказка со стрелкой на 📷 — показывается один раз */
 .view .snimok{position:absolute;left:50%;top:68px;transform:translateX(-50%);z-index:4;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;border:0;padding:9px 16px;font:inherit;font-weight:600;font-size:13px}
 .view .snimok[data-st="gotovo"]{background:var(--t);cursor:pointer}
+.view .snimok[data-st="oshibka"]{white-space:normal;width:max-content;text-align:center;border-radius:18px}   /* Z87: отказ заказа фото — до нескольких строк: на телефоне 375 «Обновите страницу.» не обрезается */
 .view .ustarel{display:flex;align-items:center;gap:10px;padding:4px 4px 4px 16px;overflow:visible}
 .view .ustarel span{overflow:hidden;text-overflow:ellipsis}
 .view .ustarel button{border:0;border-radius:999px;background:var(--t);color:#fff;font:inherit;font-weight:600;font-size:13px;padding:6px 14px;cursor:pointer;flex:none}
