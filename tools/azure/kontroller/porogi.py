@@ -6,6 +6,7 @@
 import copy
 import hashlib
 import json
+from datetime import date
 
 # Размеры, что разрешены Policy (§1 п. 7, §2а). H100 нет без отдельного «да».
 SKU = {
@@ -53,15 +54,23 @@ KORIDOR = {'mesyac': 2000, 'blok_novyh': 2000, 'avariya': 2000, 'rezerv': 2000, 
 KORIDOR_VLOZH = {'potolki': 2000, 'parallel': 100, 'zhizn_ch': 24, 'ci_ca_maks': 16, 'spot_maks': 10}
 # Необязательные ключи (файл годен и без них; есть — проверяются по коридору). kurs_gbp — доллары за фунт для экрана «Сервисы» бота (счёт Azure приходит в
 # фунтах); пишет директор/владелец, из бота не меняется; нет ключа — суммы в фунтах не показываются (Z113 ❓46, директор 24.12).
-NEOBYAZATELNYE = {'kurs_gbp': (0.5, 3)}
+# kredit_ostatok + kredit_data — остаток кредита Azure в долларах «как в портале» и дата (ГГГГ-ММ-ДД), на которую он записан: владелец присылает боту
+# («💳 Остаток кредита»), бот пишет сюда с подтверждением и записью в историю правок (Z113 ❓53, директор 25.12). Оба ключа — вместе или ни одного.
+NEOBYAZATELNYE = {'kurs_gbp': (0.5, 3), 'kredit_ostatok': (0, 1_000_000)}
+KREDIT_DATA = 'kredit_data'
+DOP_KLYUCHI = frozenset(NEOBYAZATELNYE) | {KREDIT_DATA}
 
 
 def proverit(p):
     """Список ошибок файла порогов (пусто — годен). Лишний или пропущенный ключ — ошибка: молча по умолчанию не считаем."""
     osh = []
-    if set(p) - set(NEOBYAZATELNYE) != set(PO_UMOLCHANIYU):
-        osh.append(f'ключи: лишние {sorted(set(p) - set(PO_UMOLCHANIYU) - set(NEOBYAZATELNYE))}, нет {sorted(set(PO_UMOLCHANIYU) - set(p))}')
+    if set(p) - DOP_KLYUCHI != set(PO_UMOLCHANIYU):
+        osh.append(f'ключи: лишние {sorted(set(p) - set(PO_UMOLCHANIYU) - DOP_KLYUCHI)}, нет {sorted(set(PO_UMOLCHANIYU) - set(p))}')
         return osh
+    if ('kredit_ostatok' in p) != (KREDIT_DATA in p):
+        osh.append('kredit_ostatok и kredit_data — только вместе')
+    elif KREDIT_DATA in p and kredit(p) is None:
+        osh.append(f'{KREDIT_DATA}={p[KREDIT_DATA]!r}: нужна дата ГГГГ-ММ-ДД, 2026–2100')
     for k, (nizhe, vyshe) in NEOBYAZATELNYE.items():
         if k in p and (isinstance(p[k], bool) or not isinstance(p[k], (int, float)) or not nizhe <= p[k] <= vyshe):
             osh.append(f'{k}={p[k]!r} вне [{nizhe}, {vyshe}]')
@@ -96,6 +105,19 @@ def zagruzit(put=None):
     if osh:
         raise ValueError('пороги негодны: ' + '; '.join(osh))
     return p
+
+
+def kredit(p):
+    """(остаток в долларах, дата) из файла порогов или None (нет ключей или негодны — остатка нет)."""
+    p = p or {}
+    v, d = p.get('kredit_ostatok'), p.get(KREDIT_DATA)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not isinstance(d, str) or len(d) != 10:
+        return None
+    try:
+        dt = date.fromisoformat(d)
+    except ValueError:
+        return None
+    return (v, dt) if 2026 <= dt.year <= 2100 else None
 
 
 def kurs_gbp(p):

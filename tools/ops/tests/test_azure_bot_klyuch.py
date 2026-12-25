@@ -420,7 +420,7 @@ def cb(data, ot=B.VLADELEC, chat=None, tip='private', n=1):
 
 
 GLAVNYE_KNOPKI = ['klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'servisy', 'porogi', 'proverka', 'stop', 'help']   # главное меню под сообщением
-KNOPKI_POROGOV_DANNYE = ['pg:' + k for k in B.KNOPKI_POROGOV] + ['pg_ist', 'menu']   # экран порогов: кнопки порогов, «История правок», «Меню»
+KNOPKI_POROGOV_DANNYE = ['pg:' + k for k in B.KNOPKI_POROGOV] + ['pg_kr', 'pg_ist', 'menu']   # экран порогов: кнопки порогов, «Остаток кредита», «История правок», «Меню»
 
 
 def vsplyvashka(mir):
@@ -3081,10 +3081,11 @@ def test_porogi_iz_fajla_i_bez_fajla_nichego_ne_menyayut(tmp_path):
         '💰 <b>Пороги денег</b> · правок сегодня 0 из 5', 'Месяц: потолок 2000 долл.',
         '  предупрежу на 1400, 1600, 1800 · на 1900 сторож останавливает всё',
         'Сутки: больше 75 — выключу виновника · больше 110 — останавливаю всё', 'Час: больше 10 — выключу виновника',
-        'GPT за 24 часа: больше 20 — снимаю развёртывания', 'Видеокарты: не больше 2 машин сразу (A100 — 1)']
+        'GPT за 24 часа: больше 20 — снимаю развёртывания', 'Видеокарты: не больше 2 машин сразу (A100 — 1)',
+        'Остаток кредита: не записан — нажмите «💳 Остаток кредита»']
     nadpisi = [[k['text'] for k in r] for r in ekran_knopki(mir)]
     assert nadpisi == [['✏️ Месяц · 2000', '✏️ Сутки · 75'], ['✏️ Сутки, всё стоп · 110', '✏️ Час · 10'], ['✏️ GPT за сутки · 20', '✏️ Видеокарты · 2'],
-                       ['📜 История правок', '🏠 Меню']]
+                       ['💳 Остаток кредита'], ['📜 История правок', '🏠 Меню']]
     assert knopki_dannye(mir) == KNOPKI_POROGOV_DANNYE
     mir2 = Mir()
     b2, _ = bot(vtoroj_papka(tmp_path), mir2, porogi_file=str(tmp_path / 'net.json'))
@@ -4546,3 +4547,162 @@ def test_bolshie_chisla_ne_lomayut_zhirnye_stroki(tmp_path):
         b.obrabotat(cb(k, n=11) if d else upd(k))
         for z in zhirnye(ekran(mir)):
             assert len(z.replace('\ufe0f', '')) <= 36, (k, z)
+
+
+# ── 💳 Остаток кредита (Z113 ❓53, директор 25.12): kredit_ostatok + kredit_data в файле порогов, с подтверждением и историей ────────────────────
+
+def test_kredit_razbor_teksta_data_i_summa():
+    from datetime import date
+    seg = date(2026, 12, 23)
+    razbor = B.razobrat_kredit
+    assert razbor('1234,50 22.12', seg) == (1234.5, date(2026, 12, 22))
+    assert razbor('1 234,50 22.12.2026', seg) == (1234.5, date(2026, 12, 22))                   # пробел в тысячах, как пишет портал
+    assert razbor('1682 22.12.26', seg) == (1682.0, date(2026, 12, 22))
+    assert razbor('1682.5 2026-12-22', seg) == (1682.5, date(2026, 12, 22))
+    assert razbor('100 25.12', seg) == (100.0, date(2025, 12, 25))                               # без года и в будущем — значит прошлый год
+    assert razbor('0 23.12', seg) == (0.0, seg)
+    for plokho, chast in (('1234', 'два числа'), ('abc 22.12', 'Остаток — число'), ('-5 22.12', 'Остаток — число'), ('1e3 22.12', 'Остаток — число'),
+                          ('12,345 22.12', 'Остаток — число'), ('9999999 22.12', 'слишком большой'), ('100 31.02', 'Такой даты нет'),
+                          ('100 22.12.2027', 'в будущем'), ('100 01.01.2024', 'старше года'), ('100 вчера', 'как в портале'), ('100 22/12', 'как в портале')):
+        r = razbor(plokho, seg)
+        assert isinstance(r, str) and chast in r, (plokho, r)
+
+
+def test_kredit_porogi_py_klyuchi_vmeste_data_i_koridor():
+    import copy as kopiya
+    p = kopiya.deepcopy(PG.PO_UMOLCHANIYU)
+    assert PG.proverit(p) == [] and PG.kredit(p) is None                                          # старый файл без ключей годен
+    p['kredit_ostatok'], p['kredit_data'] = 1682, '2026-12-22'
+    assert PG.proverit(p) == [] and PG.kredit(p) == (1682, __import__('datetime').date(2026, 12, 22))
+    p2 = {k: v for k, v in p.items() if k != 'kredit_data'}
+    assert any('только вместе' in x for x in PG.proverit(p2))
+    p3 = {k: v for k, v in p.items() if k != 'kredit_ostatok'}
+    assert any('только вместе' in x for x in PG.proverit(p3))
+    for data in ('22.12.2026', '2026-13-01', '2026-12-2', '', None, 20261222, '2025-12-22', '2101-01-01'):
+        q = dict(p, kredit_data=data)
+        assert PG.proverit(q) and PG.kredit(q) is None, data
+    for summa in (-1, True, '1682', None, 1_000_001):
+        assert PG.proverit(dict(p, kredit_ostatok=summa)), summa
+    assert PG.proverit(dict(p, kredit_ostatok=0)) == [] and PG.proverit(dict(p, kredit_ostatok=1234.5)) == []
+    assert PG.otpechatok(p) != PG.otpechatok(PG.PO_UMOLCHANIYU)                                    # отпечаток учитывает ключи: контроллер и сторож видят одно и то же
+
+
+def test_kredit_polnyj_put_vvod_podtverzhdenie_zapis_istoriya_ekran(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    b.obrabotat(cb('pg_kr'))
+    assert mir.tg[-1][0] == 'editMessageText' and ekran(mir) == ('💳 <b>Остаток кредита</b>\nСейчас остаток не записан.\n'
+                                                                  'Пришлите остаток и дату, как в портале: 1234,50 22.12')
+    assert knopki_dannye(mir) == ['pg_otm']
+    b.obrabotat(upd('1234,50 22.12', mid=9))
+    assert mir.tg[-1][0] == 'editMessageText' and mir.tg[-1][1]['message_id'] == 100                  # правка на месте: сообщение то же
+    assert ekran(mir) == ('💳 <b>Остаток кредита</b>\nБыло: не записан\nСтанет: <b>1 234,50 долл. на 22.12</b>\n'
+                          'Запишу в файл порогов — сторож и контроллер увидят в течение минуты.')
+    assert 'kredit_ostatok' not in json.load(open(pf)) and not zh.exists()                           # до подтверждения файл не тронут
+    tok = b._kv('kredit_do')['id']
+    assert knopki_dannye(mir) == ['pg_kda:' + tok, 'pg_knet:' + tok]
+    b.obrabotat(cb('pg_kda:' + tok, n=2))
+    p = json.load(open(pf))
+    assert p['kredit_ostatok'] == 1234.5 and p['kredit_data'] == '2026-12-22' and PG.proverit(p) == []
+    assert all(p[k] == PG.PO_UMOLCHANIYU[k] for k in PG.PO_UMOLCHANIYU)                                # остальное не изменилось
+    assert ekran(mir) == '✅ Записал: 1 234,50 долл. на 22.12 (было: не записан)\nСторож и контроллер увидят в течение минуты.'
+    z = [json.loads(s) for s in zh.read_text().splitlines()]
+    assert len(z) == 1 and z[0]['imya'] == 'kredit' and z[0]['bylo'] == 'не записан' and z[0]['stalo'] == '1 234,50 долл. на 22.12' and z[0]['sha_bylo'] != z[0]['sha_stalo']
+    assert b._kv('kredit_do') is None and b._kv('kredit_vvod') is None
+    b.obrabotat(cb('porogi', n=3))
+    assert ekran(mir).split('\n')[-1] == 'Остаток кредита: 1 234,50 долл. на 22.12' and ekran(mir).split('\n')[0].endswith('правок сегодня 0 из 5')
+    b.obrabotat(cb('pg_ist', n=4))
+    assert ekran(mir).split('\n')[1] == 'ср 23.12 12:00 · остаток кредита 1 234,50 долл. на 22.12 (было не записан) ✅'
+    b.obrabotat(cb('pg_kr', n=5))                                                                    # второй раз: видно, что записано сейчас
+    assert 'Сейчас записано: 1 234,50 долл. на 22.12.' in ekran(mir)
+    b.obrabotat(upd('1682 23.12', mid=10))
+    assert 'Было: 1 234,50 долл. на 22.12\nСтанет: <b>1 682 долл. на 23.12</b>' in ekran(mir)
+    b.obrabotat(cb('pg_kda:' + b._kv('kredit_do')['id'], n=6))
+    assert json.load(open(pf))['kredit_ostatok'] == 1682 and 'Записал: 1 682 долл. на 23.12 (было: 1 234,50 долл. на 22.12)' in ekran(mir)
+    assert not vne_telegram(mir)                                                                      # Azure не трогали
+
+
+def test_kredit_podtverzhdenie_odin_raz_srok_2_minuty_i_fajl_ne_menyalsya(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    b.obrabotat(cb('pg_kr'))
+    b.obrabotat(upd('500 22.12', mid=9))
+    tok = b._kv('kredit_do')['id']
+    b.obrabotat(cb('pg_kda:' + tok, n=2))
+    assert json.load(open(pf))['kredit_ostatok'] == 500
+    b.obrabotat(cb('pg_kda:' + tok, n=3))                                                           # та же кнопка второй раз — не действует
+    assert vsplyvashka(mir).startswith('Подтверждение устарело') and len(zh.read_text().splitlines()) == 1
+    b.obrabotat(cb('pg_kr', n=4))
+    b.obrabotat(upd('600 22.12', mid=10))
+    tok2 = b._kv('kredit_do')['id']
+    b.sejchas = lambda: T0 + timedelta(seconds=B.POROG_ZHIVET_S + 5)
+    b.obrabotat(cb('pg_kda:' + tok2, n=5))                                                          # старше 2 минут
+    assert vsplyvashka(mir).startswith('Подтверждение устарело') and json.load(open(pf))['kredit_ostatok'] == 500
+    b.sejchas = lambda: T0
+    b.obrabotat(cb('pg_kr', n=6))
+    b.obrabotat(upd('700 22.12', mid=11))
+    tok3 = b._kv('kredit_do')['id']
+    p = json.load(open(pf))
+    p['chas'] = 9                                                                                   # пока думали, файл поменял кто-то другой
+    pf.write_text(json.dumps(p))
+    b.obrabotat(cb('pg_kda:' + tok3, n=7))
+    assert vsplyvashka(mir).startswith('Пока вы думали') and json.load(open(pf))['kredit_ostatok'] == 500 and len(zh.read_text().splitlines()) == 1
+
+
+def test_kredit_otmena_i_plokhoj_vvod_ostayutsya_v_ozhidanii(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    b.obrabotat(cb('pg_kr'))
+    b.obrabotat(upd('привет', mid=9))
+    assert 'Нужны два числа' in otvety(mir)[-1] and b._kv('kredit_vvod')                              # ждём дальше
+    b.obrabotat(upd('100 31.02', mid=10))
+    assert 'Такой даты нет' in otvety(mir)[-1] and b._kv('kredit_vvod')
+    b.obrabotat(upd('100 22.12', mid=11))
+    tok = b._kv('kredit_do')['id']
+    b.obrabotat(cb('pg_knet:' + tok, n=2))
+    assert vsplyvashka(mir) == 'Отменил — остаток не менялся' and ekran(mir).startswith('💰 <b>Пороги денег</b>') and b._kv('kredit_do') is None
+    assert 'kredit_ostatok' not in json.load(open(pf)) and not zh.exists()
+    b.obrabotat(cb('pg_knet:' + tok, n=3))
+    assert vsplyvashka(mir) == 'Эта кнопка уже не действует'
+    b.obrabotat(cb('pg_kr', n=4))
+    b.obrabotat(cb('pg_otm', n=5))                                                                    # «Отмена» под вопросом сбрасывает ввод
+    assert b._kv('kredit_vvod') is None and ekran(mir).startswith('💰 <b>Пороги денег</b>')
+    b.obrabotat(upd('100 22.12', mid=12))                                                             # число без вопроса — не остаток
+    assert b._kv('kredit_do') is None and 'kredit_ostatok' not in json.load(open(pf))
+    b.obrabotat(cb('pg_kr', n=6))
+    b.sejchas = lambda: T0 + timedelta(seconds=B.POROG_VVOD_S + 5)
+    b.obrabotat(upd('100 22.12', mid=13))                                                             # ответ через 5+ минут — не принимаем
+    assert b._kv('kredit_do') is None
+    b.sejchas = lambda: T0
+    b.obrabotat(cb('pg_kr', n=7))
+    b.obrabotat(cb('pg:chas', n=8))                                                                   # выбрал порог — вопрос про кредит снят
+    assert b._kv('kredit_vvod') is None and b._kv('porog_vvod')
+
+
+def test_kredit_ne_schitaetsya_v_predel_5_pravok_i_ne_meshaet_im(tmp_path):
+    mir = Mir()
+    b, pf, zh = bot_porogi(tmp_path, mir)
+    zh.write_text(''.join(json.dumps({'ts': (T0 - timedelta(hours=i + 1)).isoformat(), 'imya': 'chas', 'podpis': 'Час', 'bylo': 9, 'stalo': 10}) + '\n' for i in range(5)))
+    b.obrabotat(cb('porogi'))
+    assert ekran(mir).split('\n')[0].endswith('правок сегодня 5 из 5')
+    b.obrabotat(cb('pg_kr', n=2))                                                                     # пять правок порогов уже есть — остаток обновить можно
+    b.obrabotat(upd('300 22.12', mid=9))
+    b.obrabotat(cb('pg_kda:' + b._kv('kredit_do')['id'], n=3))
+    assert json.load(open(pf))['kredit_ostatok'] == 300
+    b.obrabotat(cb('porogi', n=4))
+    assert ekran(mir).split('\n')[0].endswith('правок сегодня 5 из 5')                                # правка кредита в «правок сегодня» не входит
+    b.obrabotat(upd('/set chas 8', mid=10))
+    assert 'Сегодня уже 5 правок' in otvety(mir)[-1]
+    zh2 = tmp_path / 'z2.log'
+    b.porogi_log = str(zh2)
+    zh2.write_text(''.join(json.dumps({'ts': (T0 - timedelta(hours=i + 1)).isoformat(), 'imya': 'kredit', 'podpis': 'остаток кредита', 'bylo': 'a', 'stalo': 'b'}) + '\n'
+                           for i in range(8)))
+    b.obrabotat(upd('/set chas 8', mid=11))                                                           # восемь правок кредита порогам не мешают
+    assert 'Было 10 → станет' in ekran(mir) or 'Порог ниже' in ekran(mir)
+
+
+def test_kredit_bez_fajla_porogov_nichego_ne_vydumyvaet(tmp_path):
+    mir = Mir()
+    b, _ = bot(tmp_path, mir, porogi_file=str(tmp_path / 'net.json'))
+    b.obrabotat(cb('pg_kr'))
+    assert 'Менять нечего' in otvety(mir)[-1] and b._kv('kredit_vvod') is None

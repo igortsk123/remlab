@@ -44,7 +44,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 _ZDES = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _ZDES)
@@ -1048,6 +1048,9 @@ IMENA_V_TEKSTE = {'mesyac': 'месяц', 'sutki_myagko': 'сутки', 'sutki_z
 # «90 долл. в сутки»: к какому промежутку относится число (нет в словаре — без добавки)
 SUFFIKS_POROGOV = {'mesyac': ' в месяц', 'avariya': ' в месяц', 'sutki_myagko': ' в сутки', 'sutki_zhestko': ' в сутки', 'chas': ' в час', 'gpt_sutki': ' за 24 часа'}
 POROG_ISTORIYA_STROK = 20  # «📜 История правок» — последние 20, новые сверху
+KNOPKA_KREDIT = '💳 Остаток кредита'
+KREDIT_STARSHE_DNEJ = 366   # дата остатка старше года — скорее опечатка
+IMYA_KREDITA = 'kredit'     # в журнале правок: не порог, поэтому в предел «5 правок в сутки» не входит
 
 
 # пороги, которые считаются штуками, секундами, минутами и часами цены — только целые (2,5 машины или 90,5 секунды бессмысленны и сторож/контроллер их не ждут);
@@ -1095,6 +1098,51 @@ def chislo_iz_teksta(t: str):
     if not math.isfinite(x):
         return None
     return int(x) if x == int(x) else x
+
+
+def den_kredita(x) -> str:
+    """1682 → «1 682», 1234.5 → «1 234,50» (копейки — только если они есть)."""
+    s = f'{float(x):,.2f}'.replace(',', ' ').replace('.', ',')
+    return s[:-3] if s.endswith(',00') else s
+
+
+def data_kredita(d, segodnya=None) -> str:
+    """22.12 (год — только если не нынешний)."""
+    return d.strftime('%d.%m') if segodnya is None or d.year == segodnya.year else d.strftime('%d.%m.%Y')
+
+
+def razobrat_kredit(tekst: str, segodnya):
+    """«1234,50 22.12» → (1234.5, date(…)) или текст ошибки. Дата: 22.12, 22.12.26, 22.12.2026, 2026-12-22; без года — нынешний (или прошлый, если вышло в будущее)."""
+    chasti = tekst.strip().replace('\u00a0', ' ').split()
+    if len(chasti) < 2:
+        return 'Нужны два числа: остаток и дата, например 1234,50 22.12'
+    suma = ''.join(chasti[:-1]).replace(',', '.')
+    if not re.fullmatch(r'[0-9]+(\.[0-9]{1,2})?', suma):
+        return 'Остаток — число, например 1234,50 (копейки через запятую)'
+    x = float(suma)
+    if x > P.NEOBYAZATELNYE['kredit_ostatok'][1]:
+        return 'Остаток слишком большой — проверьте число'
+    sd = chasti[-1]
+    try:
+        if m := re.fullmatch(r'([0-9]{1,2})\.([0-9]{1,2})(?:\.([0-9]{2}|[0-9]{4}))?', sd):
+            dd, mm, gg = int(m.group(1)), int(m.group(2)), m.group(3)
+            if gg:
+                d = date(int(gg) + (2000 if len(gg) == 2 else 0), mm, dd)
+            else:
+                d = date(segodnya.year, mm, dd)
+                if d > segodnya:
+                    d = date(segodnya.year - 1, mm, dd)
+        elif re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', sd):
+            d = date.fromisoformat(sd)
+        else:
+            return 'Дата — как в портале: 22.12 или 22.12.2026'
+    except ValueError:
+        return 'Такой даты нет — пришлите, например, 22.12'
+    if d > segodnya:
+        return 'Дата в будущем — пришлите дату, на которую остаток показан в портале'
+    if (segodnya - d).days > KREDIT_STARSHE_DNEJ:
+        return 'Дата старше года — проверьте'
+    return x, d
 
 
 def pokazat_chislo(x) -> str:
@@ -1533,7 +1581,7 @@ class Bot:
             return
         d = str(cq.get('data') or '')
         self._cq, self._cq_otvechen = cq, False
-        if not d.startswith(('pg_da:', 'pg_net:', 'pg_stop:')):
+        if not d.startswith(('pg_da:', 'pg_net:', 'pg_stop:', 'pg_kda:', 'pg_knet:')):
             self._snyat_chasiki()  # убрать «часики» на кнопке сразу; у подтверждений порогов ответ — со всплывашкой, его даёт сам обработчик
         try:
             self._nazhatie_razbor(cq, d)
@@ -1562,6 +1610,12 @@ class Bot:
             self.pokazat_istoriyu(cq)
         elif d == 'pg_otm':
             self.porog_otmena_vvoda(cq)
+        elif d == 'pg_kr':
+            self.vvod_kredita(cq)
+        elif d.startswith('pg_kda:'):
+            self.kredit_podtverzhden(d.partition(':')[2])
+        elif d.startswith('pg_knet:'):
+            self.kredit_otmena(d.partition(':')[2])
         elif d == 'servisy':
             self.pokazat_servisy(cq)
         elif d == 'sv_obn':
@@ -1608,7 +1662,9 @@ class Bot:
         """/cancel и кнопка «✖ Отмена»: мастер ввода сброшен, висящий запрос остановки тоже."""
         self._kv_set('master', None)
         self._kv_set('porog_vvod', None)
+        self._kv_set('kredit_vvod', None)
         with contextlib.suppress(Exception):
+            self._kv_set('kredit_do', None)
             self._kv_set('porog_do', None)
             self._kv_set('porog_zhdet', None, strogo=True)  # /cancel снимает и ждущую 15-минутную смену (отмена — сторона безопасности)
         if self._otmenit_stop():
@@ -1965,14 +2021,15 @@ class Bot:
         mes, sut = self._rashod_iz_kesha(p)
         gpu, a100 = p['parallel'].get('gpu', '?'), p['parallel'].get('a100', '?')
         mashin = 'машины' if isinstance(gpu, int) and gpu % 10 == 1 and gpu % 100 != 11 else 'машин'
-        stroki = [f'💰 <b>Пороги денег</b> · правок сегодня {len(self._pravki(za_sutki=True))} из {POROG_PRAVOK_V_SUTKI}',
+        stroki = [f'💰 <b>Пороги денег</b> · правок сегодня {len(self._pravki_porogov(za_sutki=True))} из {POROG_PRAVOK_V_SUTKI}',
                   f'Месяц: {SE.kr(mes)} из {ch(p["mesyac"])} долл.' if mes is not None else f'Месяц: потолок {ch(p["mesyac"])} долл.',
                   f'  предупрежу на {", ".join(ch(x) for x in p["preduprezhdeniya"])} · на {ch(p["avariya"])} сторож останавливает всё',
                   (f'Сутки: {SE.kr(sut)} из {ch(p["sutki_myagko"])} — выключу виновника · {ch(p["sutki_zhestko"])} — останавливаю всё' if sut is not None else
                    f'Сутки: больше {ch(p["sutki_myagko"])} — выключу виновника · больше {ch(p["sutki_zhestko"])} — останавливаю всё'),
                   f'Час: больше {ch(p["chas"])} — выключу виновника',
                   f'GPT за 24 часа: больше {ch(p["gpt_sutki"])} — снимаю развёртывания',
-                  f'Видеокарты: не больше {gpu} {mashin} сразу (A100 — {a100})']
+                  f'Видеокарты: не больше {gpu} {mashin} сразу (A100 — {a100})',
+                  self._stroka_kredita(p)]
         z = self._ozhidayushchaya()
         if z:
             ed = PODPISI_POROGOV[z['imya']][1]
@@ -1985,6 +2042,7 @@ class Bot:
                 ryad = []
         if ryad:
             ryady.append(ryad)
+        ryady.append([{'text': KNOPKA_KREDIT, 'callback_data': 'pg_kr'}])
         if z:
             ryady.append([{'text': '✖️ Отменить правку', 'callback_data': 'pg_stop:' + z['id']}])
         ryady.append([{'text': '📜 История правок', 'callback_data': 'pg_ist'}, menyu])
@@ -2006,6 +2064,9 @@ class Bot:
                 t = datetime.fromisoformat(str(z['ts']))
                 t = (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(_LONDON or timezone.utc)
                 imya = z.get('imya')
+                if imya == IMYA_KREDITA:
+                    stroki.append(f'{SE.DNI[t.weekday()]} {t.strftime("%d.%m %H:%M")} · остаток кредита {SE.e(str(z["stalo"]))} (было {SE.e(str(z["bylo"]))}) ✅')
+                    continue
                 nazv = self._nazvanie(imya) if imya in PODPISI_POROGOV else str(z.get('podpis', '?'))
                 stroki.append(f'{SE.DNI[t.weekday()]} {t.strftime("%d.%m %H:%M")} · {SE.e(nazv)} {pokazat_chislo(z["bylo"])} → {pokazat_chislo(z["stalo"])} ✅')
         tekst = '📜 <b>История правок</b>\n' + ('\n'.join(stroki) if stroki else 'Правок ещё не было')
@@ -2195,6 +2256,7 @@ class Bot:
     def porog_otmena_vvoda(self, cq: dict | None) -> None:
         """«✖️ Отмена» под вопросом про число: ввод сброшен, обратно на экран порогов (на месте)."""
         self._kv_set('porog_vvod', None)
+        self._kv_set('kredit_vvod', None)
         self.pokazat_porogi(cq)
 
     def _tekushchie_porogi(self) -> tuple[dict | None, str]:
@@ -2235,6 +2297,145 @@ class Bot:
             out = [z for z in out if (sejchas - datetime.fromisoformat(z['ts'])).total_seconds() < 86400]
         return out[-skolko:]
 
+    def _pravki_porogov(self, za_sutki: bool = False) -> list[dict]:
+        """Правки порогов без записей про остаток кредита: «5 правок в сутки» — предел для порогов, остаток кредита обновлять можно всегда."""
+        return [z for z in self._pravki(za_sutki=za_sutki) if z.get('imya') != IMYA_KREDITA]
+
+    def _segodnya(self):
+        return self.sejchas().astimezone(_LONDON or timezone.utc).date()
+
+    def _stroka_kredita(self, p: dict) -> str:
+        k = P.kredit(p)
+        if not k:
+            return 'Остаток кредита: не записан — нажмите «' + KNOPKA_KREDIT + '»'
+        return f'Остаток кредита: {den_kredita(k[0])} долл. на {data_kredita(k[1], self._segodnya())}'
+
+    def vvod_kredita(self, cq: dict | None) -> None:
+        """«💳 Остаток кредита»: то же сообщение превращается в «пришлите остаток и дату»; ответ ждём 5 минут."""
+        p, prichina = self._tekushchie_porogi()
+        if not p:
+            self.otvet(f'Менять нечего: {prichina}. Скажите директору.', reply_markup=self.knopki())
+            return
+        mid = ((cq or {}).get('message') or {}).get('message_id')
+        self._kv_set('master', None)
+        self._kv_set('porog_vvod', None)
+        self._kv_set('kredit_vvod', {'do': self.sejchas().timestamp() + POROG_VVOD_S, 'mid': mid})
+        k = P.kredit(p)
+        seichas = f'Сейчас записано: {den_kredita(k[0])} долл. на {data_kredita(k[1], self._segodnya())}.\n' if k else 'Сейчас остаток не записан.\n'
+        self._ekran(f'💳 <b>Остаток кредита</b>\n{seichas}Пришлите остаток и дату, как в портале: 1234,50 22.12',
+                    {'inline_keyboard': [[{'text': '✖️ Отмена', 'callback_data': 'pg_otm'}]]}, cq=cq)
+
+    def prinyat_kredit(self, tekst: str) -> bool:
+        """Ответ на «💳 Остаток кредита»: True — сообщение было ответом (даже если не разобрали — спросим снова)."""
+        vvod = self._kv('kredit_vvod')
+        if not (isinstance(vvod, dict) and self.sejchas().timestamp() <= vvod.get('do', 0)):
+            return False
+        r = razobrat_kredit(tekst, self._segodnya())
+        if isinstance(r, str):
+            self.otvet(r + '. Или нажмите «Отмена».', reply_markup=self.knopka_otmeny())
+            return True
+        self._kv_set('kredit_vvod', None)
+        self.predlozhit_kredit(r[0], r[1], mid=vvod.get('mid'))
+        return True
+
+    def predlozhit_kredit(self, summa: float, data, mid=None) -> None:
+        """«Было → станет» и «✅ Подтвердить»: файл не трогаем до подтверждения."""
+        p, prichina = self._tekushchie_porogi()
+        if not p:
+            self.otvet(f'❗ Менять нечего: {prichina}. Скажите директору.', reply_markup=self.knopki())
+            return
+        bylo = P.kredit(p)
+        if bylo and abs(bylo[0] - summa) < 0.005 and bylo[1] == data:
+            self.otvet('Так и записано. Ничего не меняю.', reply_markup=self.knopki())
+            return
+        nov = copy.deepcopy(p)
+        nov['kredit_ostatok'], nov[P.KREDIT_DATA] = round(summa, 2), data.isoformat()
+        osh = P.proverit(nov)
+        if osh:
+            self.otvet(f'❌ Так нельзя: {"; ".join(osh)[:300]}. Ничего не изменено.', reply_markup=self.knopki())
+            return
+        zapros = {'id': secrets.token_hex(6), 'do': self.sejchas().timestamp() + POROG_ZHIVET_S, 'summa': round(summa, 2), 'data': data.isoformat(),
+                  'sha': P.otpechatok(p)}
+        try:
+            self._kv_set('kredit_do', zapros, strogo=True)
+        except Exception:  # noqa: BLE001
+            self._zhurnal('sboj', kod='sostoyanie', shag='kredit')
+            self.otvet('❗ Не смог записать состояние бота — запись не предлагаю, ничего не изменено. Попробуйте через минуту.', reply_markup=self.knopki())
+            return
+        seg = self._segodnya()
+        bylo_t = f'{den_kredita(bylo[0])} долл. на {data_kredita(bylo[1], seg)}' if bylo else 'не записан'
+        dostavleno = self._ekran(
+            f'💳 <b>Остаток кредита</b>\nБыло: {SE.e(bylo_t)}\nСтанет: <b>{den_kredita(summa)} долл. на {data_kredita(data, seg)}</b>\n'
+            'Запишу в файл порогов — сторож и контроллер увидят в течение минуты.',
+            {'inline_keyboard': [[{'text': '✅ Подтвердить', 'callback_data': 'pg_kda:' + zapros['id']},
+                                  {'text': '✖️ Отмена', 'callback_data': 'pg_knet:' + zapros['id']}]]}, mid=mid)
+        if not dostavleno:
+            self._kv_set('kredit_do', None)
+
+    def kredit_podtverzhden(self, tok: str) -> None:
+        """«✅ Подтвердить»: тот же запрос, не истёк (2 минуты), не нажат раньше, файл не менялся → записать атомарно, перечитать, занести в журнал."""
+        cq = getattr(self, '_cq', None)
+        zapros = self._kv('kredit_do')
+        if not (isinstance(zapros, dict) and tok and zapros.get('id') == tok):
+            self._ustarelo(cq)
+            return
+        if self.sejchas().timestamp() > zapros.get('do', 0):
+            self._kv_set('kredit_do', None)
+            self._ustarelo(cq)
+            return
+        p, prichina = self._tekushchie_porogi()
+        if not p or P.otpechatok(p) != zapros.get('sha'):
+            self._kv_set('kredit_do', None)
+            self._ustarelo(cq, 'Пока вы думали, пороги изменились — начните заново')
+            return
+        try:
+            self._kv_set('kredit_do', None, strogo=True)  # подтверждение расходуется ТОЛЬКО записанным на диск
+        except Exception:  # noqa: BLE001
+            self._zhurnal('sboj', kod='sostoyanie', shag='kredit')
+            self._snyat_chasiki('Не смог записать состояние бота — ничего не менял. Попробуйте через минуту')
+            return
+        nov = copy.deepcopy(p)
+        nov['kredit_ostatok'], nov[P.KREDIT_DATA] = zapros['summa'], zapros['data']
+        if P.proverit(nov):
+            self._snyat_chasiki('Не проходит проверку — ничего не менял')
+            self.pokazat_porogi(cq)
+            return
+        try:
+            zapisat_porogi(self.porogi_file, nov)
+            proverka, _ = self._tekushchie_porogi()
+        except OSError as e:
+            self._zhurnal('sboj', kod='porogi_zapis', oshibka=str(e.strerror or e)[:80])
+            self._snyat_chasiki()
+            self.otvet('❗ Не смог записать файл порогов (нет прав на папку или диск) — остаток не записан. Скажите директору.', reply_markup=self.knopki())
+            return
+        if proverka != nov:
+            self._snyat_chasiki()
+            self.otvet('❗ Файл порогов записан, но при перечитывании отличается от задуманного. Не трогайте — скажите директору.', reply_markup=self.knopki())
+            return
+        seg = self._segodnya()
+        bylo, stalo = P.kredit(p), P.kredit(nov)
+        bylo_t = f'{den_kredita(bylo[0])} долл. на {data_kredita(bylo[1], seg)}' if bylo else 'не записан'
+        stalo_t = f'{den_kredita(stalo[0])} долл. на {data_kredita(stalo[1], seg)}'
+        with contextlib.suppress(OSError), open(self.porogi_log, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'ts': self.sejchas().isoformat(), 'imya': IMYA_KREDITA, 'podpis': 'остаток кредита', 'bylo': bylo_t, 'stalo': stalo_t,
+                                'sha_bylo': P.otpechatok(p)[:8], 'sha_stalo': P.otpechatok(nov)[:8], 'zaderzhka': False}, ensure_ascii=False) + '\n')
+        self._zhurnal('kredit', bylo=bylo_t, stalo=stalo_t)
+        self._snyat_chasiki()
+        self._ekran(f'✅ Записал: {SE.e(stalo_t)} (было: {SE.e(bylo_t)})\nСторож и контроллер увидят в течение минуты.',
+                    {'inline_keyboard': [[{'text': KNOPKA_POROGI, 'callback_data': 'porogi'}, {'text': '🏠 Меню', 'callback_data': 'menu'}]]}, cq=cq)
+
+    def kredit_otmena(self, tok: str) -> None:
+        """«✖️ Отмена» под «Было → станет» про остаток кредита: файл не менялся, обратно на экран порогов."""
+        cq = getattr(self, '_cq', None)
+        zapros = self._kv('kredit_do')
+        if isinstance(zapros, dict) and tok and zapros.get('id') == tok:
+            with contextlib.suppress(Exception):
+                self._kv_set('kredit_do', None, strogo=True)
+            self._snyat_chasiki('Отменил — остаток не менялся')
+        else:
+            self._snyat_chasiki('Эта кнопка уже не действует')
+        self.pokazat_porogi(cq)
+
     def vybrat_porog(self, imya: str) -> None:
         """Кнопка порога: то же сообщение превращается в «сейчас … пришлите число»; число ждём 5 минут."""
         p, prichina = self._tekushchie_porogi()
@@ -2245,6 +2446,7 @@ class Bot:
         cq = getattr(self, '_cq', None)
         mid = ((cq or {}).get('message') or {}).get('message_id')
         self._kv_set('master', None)
+        self._kv_set('kredit_vvod', None)
         self._kv_set('porog_vvod', {'imya': imya, 'do': self.sejchas().timestamp() + POROG_VVOD_S, 'mid': mid})
         sejchas = f'{pokazat_chislo(poluchit_porog(p, imya))} {ed}'.strip()
         self._ekran(f'✏️ <b>{SE.e(self._zagolovok(imya))} — сейчас {sejchas}</b>\n'
@@ -2253,6 +2455,8 @@ class Bot:
 
     def prinyat_chislo_porogu(self, tekst: str) -> bool:
         """Число после кнопки порога: True — сообщение было ответом на неё (даже если число плохое)."""
+        if self.prinyat_kredit(tekst):
+            return True
         vvod = self._kv('porog_vvod')
         if not (isinstance(vvod, dict) and self.sejchas().timestamp() <= vvod.get('do', 0)):
             return False
@@ -2304,7 +2508,7 @@ class Bot:
             self.otvet(f'❌ Так нельзя: {"; ".join(osh)[:300]}. Ничего не изменено. Коридор зашит в код; выше — только правкой кода по слову владельца.',
                        reply_markup=self.knopki())
             return
-        if len(self._pravki(za_sutki=True)) >= POROG_PRAVOK_V_SUTKI:
+        if len(self._pravki_porogov(za_sutki=True)) >= POROG_PRAVOK_V_SUTKI:
             self.otvet(f'Сегодня уже {POROG_PRAVOK_V_SUTKI} правок — следующая завтра. Ничего не изменено.', reply_markup=self.knopki())
             return
         zapros = {'id': secrets.token_hex(6), 'do': self.sejchas().timestamp() + POROG_ZHIVET_S, 'imya': imya, 'bylo': staroe, 'stalo': novoe,
@@ -2424,7 +2628,7 @@ class Bot:
         elif poluchit_porog(p, z['imya']) != z['bylo']:
             self.otvet(f'Смена «{podpis}» {pokazat_chislo(z["bylo"])} → {pokazat_chislo(z["stalo"])} не применена: за 15 минут порог уже изменился '
                        f'(сейчас {pokazat_chislo(poluchit_porog(p, z["imya"]))} {ed}). Выберите его заново, если нужно.'.replace('  ', ' '), reply_markup=self.knopki())
-        elif len(self._pravki(za_sutki=True)) >= POROG_PRAVOK_V_SUTKI:
+        elif len(self._pravki_porogov(za_sutki=True)) >= POROG_PRAVOK_V_SUTKI:
             self.otvet(f'Смена «{podpis}» не применена: сегодня уже {POROG_PRAVOK_V_SUTKI} правок порогов (предел за сутки).', reply_markup=self.knopki())
         else:
             self._primenit_porog(p, z['imya'], z['bylo'], z['stalo'], posle_ozhidaniya=True)
