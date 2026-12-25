@@ -152,8 +152,10 @@ def svobodnaya_zadacha(rows, koren):
 
 def chislo_ukazanij(c, poruchenie, ten):
     """Указаний по поручению — отдельно в тени и вживую (теневые не съедают лимит после включения)."""
-    return c.execute("SELECT count(*) FROM history WHERE kind='ukazanie.ad2' AND json_extract(details,'$.poruchenie')=?"
-                     " AND json_extract(details,'$.ten')=?", (poruchenie, int(ten))).fetchone()[0]
+    return c.execute("SELECT count(*) FROM history h WHERE h.kind='ukazanie.ad2' AND json_extract(h.details,'$.poruchenie')=?"
+                     " AND json_extract(h.details,'$.ten')=?"
+                     " AND NOT EXISTS (SELECT 1 FROM history o WHERE o.kind='ad2.stroka' AND o.subject='otkaz:' || h.subject)",   # Z76 (Astra круг 1, п.1): отказ комплекта — ничего не отправлено, это не указание
+                     (poruchenie, int(ten))).fetchone()[0]
 
 
 def bylo(c, kind, klyuch):
@@ -240,7 +242,8 @@ def obhod(db, *, koren=None, okna=None, pane=None, now=None, slot=None, run=subp
                                         (now + timedelta(minutes=uk.K_MIN)).isoformat(timespec='seconds'), platnoe='net')       # напоминание зависшему — без платного (проверка текста в vypustit)
                 if otkaz:
                     itog = 'otkaz'
-                    stroka_direktoru(c, 'otkaz:' + klyuch, f'{rab}: указание не отправлено — {otkaz}', rezhim, rab)
+                    if not stroka_direktoru(c, 'otkaz:' + klyuch, f'{rab}: указание не отправлено — {otkaz}', rezhim, rab):
+                        continue                                                       # тот же отказ уже сказан директору: не плодим запись «указание» и решение каждый обход
                     stroki.append(f'{rab}: указание не отправлено — {otkaz}')
                 else:
                     itog, _ = uk.otpravit(rab, okna[rab], shablon, run=run, pauza=pauza, hhmm=hhmm, hod=hod_rel)
