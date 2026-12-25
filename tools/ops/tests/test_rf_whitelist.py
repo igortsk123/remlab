@@ -164,6 +164,8 @@ def test_module_has_no_dns_or_taucloud_writes():
 
 
 def _spisok(tmp_path, cidr, ips="", now=NOW):
+    """Список скачан в момент `now`. Тесты через `W.main` берут НАСТОЯЩИЕ часы: им передавать now=datetime.now(timezone.utc),
+    иначе через 36 ч от NOW список «протухнет» и тест упадёт (так лёг test_wide_networks… 25.12)."""
     W.obnovit(tmp_path, fake_get(cidr=cidr, ips=ips or IPS), now)
     return tmp_path
 
@@ -191,7 +193,7 @@ def test_lock_wide_network_boundary_is_slash_8_and_slash_16(tmp_path):
 
 
 def test_wide_networks_do_not_leak_through_proverit_and_status(tmp_path, capsys):
-    papka = _spisok(tmp_path, "0.0.0.0/0\n77.88.0.0/18\n")
+    papka = _spisok(tmp_path, "0.0.0.0/0\n77.88.0.0/18\n", now=datetime.now(timezone.utc))  # main берёт настоящие часы
     assert W.main(["--papka", str(papka), "proverit", "8.8.8.8"]) == 2
     out = capsys.readouterr().out
     assert "8.8.8.8\t8.8.8.8\tнет" in out and "слишком широких" in out and "0.0.0.0/0" in out
