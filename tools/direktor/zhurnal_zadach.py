@@ -52,6 +52,7 @@ RX_SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})')
 RX_Z = re.compile(r'Z\d+[а-я]?')
 RX_UTC = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\dZ')
 RX_TG = re.compile(r'[\w.-]+/[\w.-]+/\d+/\d+')
+TG_FORMAT = '--tg: машина/бот/номер/редакция, например common/tg-remlab/5667/0'   # Z76 п. 3а: отказ по --tg показывает формат с примером (раньше — только слова)
 
 
 class Otkaz(Exception):
@@ -160,6 +161,8 @@ def primenit(st, e):
         zs['priemki'][e['okno']] = e.get('sha')
     elif cmd == 'vozvrat':
         zs['status'] = zs['pered_pauzoj'] if zs['status'] == 'PAUZA' and zs['pered_pauzoj'] else 'HOD'
+        if zs['status'] in ('SDAL', 'STOP'):                                         # Z76 п.3б: СДАЛ/СТОП → ПАУЗА → ВОЗВРАТ возвращал СДАЛ/СТОП, а из них рабочий не может ни СДАЛ, ни ХОД; возврат = снова в ходе
+            zs['status'] = 'HOD'
         zs['vozvrat'] += 1
         zs['pered_pauzoj'] = None
         if zs['status'] == 'ZHDU':                                                   # ЖДУ → ПАУЗА → ВОЗВРАТ: срок и адресат ожидания возвращаются (24.12, советник A8: раньше обнулялись и роняли проход будильника)
@@ -237,7 +240,7 @@ def proverit_prava(st, cmd, a, z):
 def nuzhen(a, *imena):
     for i in imena:
         if not a.get(i):
-            raise Otkaz(f'нужно: {i}')
+            raise Otkaz(f'нужно: {i}' + (f' ({TG_FORMAT})' if i == 'tg' else ''))
 
 
 def tekst_ok(a):
@@ -269,7 +272,7 @@ def perehod(st, cmd, a, z, now, d):
     if cmd == 'ne_zadacha':
         nuzhen(a, 'tg')
         if not RX_TG.fullmatch(a['tg']):
-            raise Otkaz('--tg: машина/бот/номер/редакция')
+            raise Otkaz(TG_FORMAT)
         if len(a.get('tekst') or '') < 10:
             raise Otkaz('не-задача: причина не короче 10 знаков')
         if st['tg'].get(a['tg']):
@@ -287,7 +290,7 @@ def perehod(st, cmd, a, z, now, d):
             _bez_dublya(st, a, z, d)
         if a.get('tg'):
             if not RX_TG.fullmatch(a['tg']):
-                raise Otkaz('--tg: машина/бот/номер/редакция')
+                raise Otkaz(TG_FORMAT)
             chuzhoj = st['tg'].get(a['tg'])
             if chuzhoj and chuzhoj != z:
                 raise Otkaz(f"{a['tg']} уже привязано к {chuzhoj}")
@@ -347,7 +350,7 @@ def perehod(st, cmd, a, z, now, d):
     elif cmd == 'privyazat':
         nuzhen(a, 'tg')
         if not RX_TG.fullmatch(a['tg']):
-            raise Otkaz('--tg: машина/бот/номер/редакция')
+            raise Otkaz(TG_FORMAT)
         chuzhoj = st['tg'].get(a['tg'])
         if chuzhoj and chuzhoj != z:
             raise Otkaz(f"{a['tg']} уже привязано к {chuzhoj}")
@@ -393,10 +396,10 @@ def perehod(st, cmd, a, z, now, d):
             if s_ in ZAKRYTYE:
                 raise Otkaz(f'{z} уже {s_}')
             if not a.get('tg') and not (a.get('tekst') or '').startswith('не задача: '):
-                raise Otkaz('ОТМЕНЕНА — только с TG владельца (--tg) или «не задача: причина»')
+                raise Otkaz(f'ОТМЕНЕНА — только с TG владельца или «не задача: причина». {TG_FORMAT}; либо текст «не задача: причина»')
             if a.get('tg'):
                 if not RX_TG.fullmatch(a['tg']):
-                    raise Otkaz('--tg: машина/бот/номер/редакция')
+                    raise Otkaz(TG_FORMAT)
                 e['tg'] = a['tg']
         elif cmd == 'vozvrat':
             if s_ not in ('SDAL', 'STOP', 'ZAKRYT', 'PAUZA'):
@@ -408,7 +411,7 @@ def perehod(st, cmd, a, z, now, d):
                 raise Otkaz(f'ПАУЗА ВЛАДЕЛЬЦА: {z} — {s_}')
             nuzhen(a, 'tg')
             if not RX_TG.fullmatch(a['tg']):
-                raise Otkaz('--tg: машина/бот/номер/редакция')
+                raise Otkaz(TG_FORMAT)
             e['tg'] = a['tg']
         elif cmd == 'osvobodil':
             if s_ not in ('NAZNACHENA', *RABOCHIE, 'STOP', 'SDAL'):

@@ -334,6 +334,8 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
             import rabochie as R_
             zad_ = v.get('zadacha')
             zsz = zst['z'].get(zad_) or {}
+            if zad_ and zsz.get('status') in ZZ.ZAKRYTYE:                       # Z76 п.3в: бриф окна — про закрытую/снятую задачу (E712ee 25.12 21:20): «журнал не знает» — ложь, окно свободно → дальше «раздай»
+                zad_, zsz = None, {}
             derzhit = zsz.get('okno') if zsz.get('status') in ZZ.OKNO_ZANYATO else None            # окно, за которым Z числится в журнале (если не это)
             uchastnik = bool(zad_ and derzhit and derzhit != okno and R_.rol_okna(c, v['mashina'], v.get('sessiya'), zad_))
             if uchastnik:
