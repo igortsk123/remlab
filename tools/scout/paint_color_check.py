@@ -454,6 +454,24 @@ def _excluded(name: str, rules: dict) -> bool:
     return any(w.lower() in low for w in rules['exclude_parts']['words'])
 
 
+def chuzhie_grani(final: dict, lab: np.ndarray, area: np.ndarray, photo_px: np.ndarray, rules: dict, excl: np.ndarray, rol: str = '', kamery=(),
+                  predmet_px: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """«Цвет, которого нет на фото» по граням — ОДНО место для проверки (`measure`) и для правки краски (`konveyer/kraska_ochistka.py`, Г1 Z116): что мерка считает чужим,
+    то правка и перекрашивает. → (доля площади ВСЕЙ модели на грань, «чужая» грань, тёмное невидимое не сверяли, сверяемые грани). `excl` — стекло/зеркало (не считаем)."""
+    tot = float(area.sum()) or 1.0
+    skryto = ne_vidno_na_foto(final, rules, rol, kamery) & (lab[:, 0] < rules['dark']['l_below']) & ~excl
+    sub = ~excl & ~skryto
+    ex = np.zeros(len(lab))
+    alien = np.zeros(len(lab), dtype=bool)
+    if sub.any():
+        vid = vidimaya_ploshchad(final, area, kamery)
+        ex_s, alien_s = color_excess(lab[sub], area[sub], photo_px if predmet_px is None or not len(predmet_px) else predmet_px, rules,
+                                     None if vid is None else vid[sub])
+        ex[sub] = ex_s * (area[sub].sum() / tot)               # доля площади ВСЕЙ модели (стекло/зеркало не считаем)
+        alien[sub] = alien_s
+    return ex, alien, skryto, sub
+
+
 def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo_px: np.ndarray, rules: dict, labels_ok: bool = True, rol: str = '', kamery=(),
             predmet_px: np.ndarray | None = None) -> dict:
     """Числа по товару (без вердикта): части (цвет в модели / на фото / ΔE), пары частей, чужой цвет, цвет фото, которого нет в модели, покрытие проверок."""
@@ -499,16 +517,7 @@ def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo
     ce = {'доля_площади': 0.0, 'na': True}
     miss = {'доля_фото': 0.0, 'na': True}
     if len(photo_px):
-        skryto = ne_vidno_na_foto(final, rules, rol, kamery) & (lab[:, 0] < rules['dark']['l_below']) & ~excl
-        sub = ~excl & ~skryto
-        ex = np.zeros(len(lab))
-        alien = np.zeros(len(lab), dtype=bool)
-        if sub.any():
-            vid = vidimaya_ploshchad(final, area, kamery)
-            ex_s, alien_s = color_excess(lab[sub], area[sub], photo_px if predmet_px is None or not len(predmet_px) else predmet_px, rules,
-                                         None if vid is None else vid[sub])
-            ex[sub] = ex_s * (area[sub].sum() / tot)               # доля площади ВСЕЙ модели (стекло/зеркало не считаем)
-            alien[sub] = alien_s
+        ex, alien, skryto, sub = chuzhie_grani(final, lab, area, photo_px, rules, excl, rol, kamery, predmet_px)
         ce = {'доля_площади': round(float(ex.sum()), 4), 'na': False}
         if skryto.any():
             ce['тёмное_невидимое_не_сверяли'] = round(float(area[skryto].sum()) / tot, 3)

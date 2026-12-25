@@ -1,0 +1,267 @@
+"""`tools/scout/konveyer/kraska_ochistka.py` — Г1 «нет на фото → краска своей части» и Г3 «снять блеск и рельеф» (Z116, совет 25.12): чистые функции на массивах
+и сквозной проход на синтетической коробке (нужны numpy, scipy, pillow, trimesh, opencv-python-headless):  python -m pytest tools/scout/konveyer/tests/test_kraska_ochistka.py"""
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+sys.path.append(os.path.join(HERE, '..', '..'))
+sys.path.append(os.path.join(HERE, '..', '..', '..', '..'))
+sys.path.append(os.path.join(HERE, '..', '..', 'salad', 'trellis'))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_kraska_ochistka')
+import kraska_ochistka as K  # noqa: E402
+
+P = dict(K.DEFAULTS)
+
+
+def _have_geo():
+    try:
+        import cv2  # noqa: F401
+        import trimesh  # noqa: F401
+        from scipy import ndimage  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def _g(lab, area=None):
+    lab = np.asarray(lab, float)
+    return {'lab': lab, 'area': np.ones(len(lab)) if area is None else np.asarray(area, float)}
+
+
+# ───────────── Г1: какие грани красить ─────────────
+def test_chuzhie_i_nevidimye_dalekie_perekrashivayutsya_svoi_i_videmye_net():
+    # грани 0–5 видны фото и одного цвета (опора); 6 — видна, но «чужая» (мерка); 7 — не видна, далеко от опоры; 8 — не видна, близко к опоре
+    # 9 — видна, не «чужая», цвет далёко, но мелкий (< доли материала): это пятно на видимой стороне, его красить нельзя — там судит мерка, а не «не видна фото»
+    lab = [[60, 20, 30]] * 6 + [[60, 20, 30], [40, -30, 10], [62, 21, 29], [20, -40, -40]]
+    kos = np.array([0.9] * 7 + [-0.5, -0.5, 0.9])
+    chuzhie = np.array([False] * 6 + [True, False, False, False])
+    cel, tbl, _k = K.vybrat_celi(_g(lab, [1] * 9 + [0.05]), kos, chuzhie, np.zeros(10, dtype=int), P)
+    assert cel.tolist() == [False] * 6 + [True, True, False, False]
+    assert tbl[0]['опоры'] == [[60.0, 20.0, 30.0]]
+
+
+def test_chuzhie_grani_ne_stanovyatsya_centrom_materiala():
+    # видимых «чужих» много (30 % видимой площади) — иначе они сами стали бы вторым материалом и мерка «нет на фото» перестала бы красить их в краску части
+    lab = [[60, 20, 30]] * 7 + [[30, -40, -30]] * 3
+    kos = np.array([0.9] * 10)
+    chuzhie = np.array([False] * 7 + [True] * 3)
+    cel, tbl, _k = K.vybrat_celi(_g(lab), kos, chuzhie, np.zeros(10, dtype=int), P)
+    assert len(tbl[0]['опоры']) == 1 and cel.tolist() == [False] * 7 + [True] * 3
+
+
+def test_nevidimoe_s_nastoyashchim_vtorym_cvetom_ne_trogaem_a_vydumannoe_krasim_v_blizhnij_centr():
+    # на видимой стороне два цвета поровну — оба центры материалов; сзади: грань второго цвета — настоящая, грань третьего — выдумана
+    lab = [[60, 20, 30]] * 3 + [[30, -10, -20]] * 3 + [[30, -10, -20], [45, 0, 0]]
+    kos = np.array([0.9] * 6 + [-0.5, -0.5])
+    cel, tbl, k = K.vybrat_celi(_g(lab), kos, np.zeros(8, dtype=bool), np.zeros(8, dtype=int), P)
+    assert len(tbl[0]['опоры']) == 2
+    assert cel.tolist() == [False] * 7 + [True] and k[7] in (0, 1) and (k[:7] == -1).all()
+
+
+def test_net_oporu_chast_ne_trogaem_i_govorim_pochemu():
+    lab = [[60, 20, 30]] * 2 + [[10, 0, 0]] * 98
+    kos = np.array([0.9] * 2 + [-0.5] * 98)
+    cel, tbl, _k = K.vybrat_celi(_g(lab), kos, np.zeros(100, dtype=bool), np.zeros(100, dtype=int), P)
+    assert not cel.any() and tbl[0]['опоры'] is None and 'опоры нет' in tbl[0]['почему']
+
+
+def test_kazhdaya_chast_so_svoimi_centrami():
+    lab = [[60, 20, 30]] * 4 + [[30, 0, 0]] * 4 + [[60, 20, 30]] + [[30, 0, 0]]
+    kos = np.array([0.9] * 8 + [-0.5, -0.5])
+    metki = np.array([0] * 4 + [1] * 4 + [0, 1])
+    chuzhie = np.zeros(10, dtype=bool)
+    chuzhie[8] = chuzhie[9] = True                     # оба «чужие», но каждый совпадает со своей частью
+    cel, tbl, _k = K.vybrat_celi(_g(lab), kos, chuzhie, metki, P)
+    assert tbl[0]['опоры'] == [[60.0, 20.0, 30.0]] and tbl[1]['опоры'] == [[30.0, 0.0, 0.0]]
+    assert cel[8] and cel[9]
+
+
+# ───────────── развёртка → маска текселей ─────────────
+def test_rastr_granej_zakryvaet_tolko_vybrannyj_treugolnik():
+    uv = np.array([[0.0, 0.0], [0.5, 0.0], [0.0, 0.5], [0.6, 0.6], [1.0, 0.6], [0.6, 1.0]])
+    F = np.array([[0, 1, 2], [3, 4, 5]])
+    m = K.rastr_granej(uv, F, np.array([True, False]), 64, 64)
+    assert m[8, 8] and not m[56, 56] and 0.1 < m.mean() < 0.2
+
+
+def test_maska_obshchij_shov_ostayotsya_za_ostayushchimisya_granyami():
+    uv = np.array([[0.0, 0.0], [0.5, 0.0], [0.0, 0.5], [0.5, 0.5]])
+    F = np.array([[0, 1, 2], [1, 3, 2]])               # два треугольника, общее ребро 1–2
+    sovm = K.rastr_granej(uv, F, np.array([False, True]), 64, 64)
+    for kraj in (0, 1):                                  # без расширения и с ним: общий шов остаётся за оставшейся гранью
+        m = K.maska_tekselej(uv, F, np.array([True, False]), 64, 64, {**P, 'kraj_px': kraj})
+        assert m[8, 8] and not (m & sovm).any(), kraj
+
+
+# ───────────── Г1: перекраска ─────────────
+def _tex(rgb, n=64):
+    return np.tile(np.array(rgb, np.uint8), (n, n, 1))
+
+
+def test_perekrasit_krasit_tolko_masku_v_krasku_opory():
+    import color_fidelity as CF
+    tex = _tex((90, 60, 40))
+    m = np.zeros((64, 64), bool)
+    m[20:40, 20:40] = True
+    ref = CF.rgb_to_lab(np.array([[200, 180, 160]], np.uint8))[0]
+    out = K.perekrasit(tex, m, ref, P)
+    assert (out[0:10, 0:10] == tex[0:10, 0:10]).all() and (out[50:, 50:] == tex[50:, 50:]).all()    # вне маски — байт в байт
+    centr = CF.rgb_to_lab(out[28:32, 28:32].reshape(-1, 3)).mean(0)
+    assert np.linalg.norm(centr - ref) < 4.0, centr
+
+
+def test_perekrasit_sohranyaet_melkuyu_faktury_svetloty_i_ne_bolshe_kapa():
+    import color_fidelity as CF
+    tex = _tex((90, 60, 40))
+    tex[::2, ::2] = (130, 100, 80)                    # мелкая светлотная «ткань» внутри маски
+    m = np.ones((64, 64), bool)
+    ref = CF.rgb_to_lab(np.array([[200, 180, 160]], np.uint8))[0]
+    L = CF.rgb_to_lab(K.perekrasit(tex, m, ref, P).reshape(-1, 3))[:, 0]
+    assert L.std() > 0.5                              # фактура осталась
+    assert np.abs(L - ref[0]).max() <= P['faktura_cap'] + 3.0
+
+
+# ───────────── Г3 ───────────────
+def test_blesk_szhimaetsya_k_fotografii_a_ottenok_i_vne_maski_ne_menyayutsya():
+    import color_fidelity as CF
+    tex = _tex((120, 100, 90))
+    tex[10:14, 10:14] = (250, 245, 240)               # блик
+    m = np.ones((64, 64), bool)
+    m[:, 50:] = False
+    m[10:14, 10:14] = True
+    foto_L = np.full(1000, CF.rgb_to_lab(np.array([[130, 110, 100]], np.uint8))[0, 0])
+    out, ch = K.snyat_svet(tex, m, foto_L, P, relef=False)
+    L0, L1 = K.svetlota(tex), K.svetlota(out)
+    assert L1[11, 11] < L0[11, 11] - 20 and abs(L1[11, 11] - (foto_L[0] + P['blesk_zapas'])) < 12
+    assert (out[:, 50:] == tex[:, 50:]).all()                                             # вне маски — как было
+    a0, a1 = CF.rgb_to_lab(tex[5:8, 5:8].reshape(-1, 3)), CF.rgb_to_lab(out[5:8, 5:8].reshape(-1, 3))
+    assert np.abs(a0[:, 1:] - a1[:, 1:]).max() < 1.0 and ch['сжато_светлых_доля'] > 0   # у нетронутого места a*, b* те же
+
+
+def test_temnee_fotografii_tyanetsya_vverh_a_vne_maski_net():
+    import color_fidelity as CF
+    tex = _tex((120, 100, 90))
+    tex[10:14, 10:14] = (5, 5, 5)                     # чёрная «дыра» глубже нижнего предела фото
+    m = np.ones((64, 64), bool)
+    m[:, 50:] = False
+    foto_L = np.full(1000, CF.rgb_to_lab(np.array([[130, 110, 100]], np.uint8))[0, 0])
+    out, ch = K.snyat_svet(tex, m, foto_L, P, relef=False)
+    assert K.svetlota(out)[11, 11] > K.svetlota(tex)[11, 11] + 15 and ch['подтянуто_тёмных_доля'] > 0
+
+
+def test_relef_temnye_pyatna_tyanutsya_k_mediane():
+    import color_fidelity as CF
+    tex = _tex((150, 150, 150))
+    tex[30:34, 20:44] = (20, 20, 20)                  # тёмная полоса рельефа
+    m = np.ones((64, 64), bool)
+    foto_L = np.full(1000, CF.rgb_to_lab(np.array([[150, 150, 150]], np.uint8))[0, 0])
+    P2 = {**P, 'temn_zapas': 100.0}                   # нижний предел фото сюда не мешает: проверяем именно рельеф
+    out, ch = K.snyat_svet(tex, m, foto_L, P2, relef=True)
+    assert K.svetlota(out)[31, 30] > K.svetlota(tex)[31, 30] + 25 and ch['рельеф_тёмных_доля'] > 0
+    out2, _ = K.snyat_svet(tex, m, foto_L, P2, relef=False)
+    assert K.svetlota(out2)[31, 30] <= K.svetlota(tex)[31, 30] + 1                       # без рельефа полоса на месте — это именно правка рельефа
+
+
+# ───────────── мерка (как у c7: центры материалов) ─────────────
+def _lab_n(*chasti):
+    """[(Lab, доля)] → (lab, area) на 1000 граней."""
+    lab = np.vstack([np.tile(np.array(c, float), (int(round(d * 1000)), 1)) for c, d in chasti])
+    return lab, np.ones(len(lab))
+
+
+def test_tsentry_odin_cvet_odin_centr_i_net_pyaten():
+    lab, ar = _lab_n(([60, 20, 30], 1.0))
+    assert len(K.tsentry_materialov(lab, ar)) == 1 and K.dolya_pyaten(lab, ar) == 0.0
+
+
+def test_tsentry_nastoyashchij_vtoroj_cvet_ne_pyatno_a_melkoe_pyatno_pyatno():
+    lab, ar = _lab_n(([60, 20, 30], 0.6), ([30, -10, -20], 0.4))
+    assert len(K.tsentry_materialov(lab, ar)) == 2 and K.dolya_pyaten(lab, ar) == 0.0     # второй цвет 40 % — материал
+    lab, ar = _lab_n(([60, 20, 30], 0.95), ([30, -10, -20], 0.05))
+    assert len(K.tsentry_materialov(lab, ar)) == 1 and abs(K.dolya_pyaten(lab, ar) - 0.05) < 1e-9   # 5 % — меньше порога материала: пятно
+
+
+def test_tsentry_dva_melkih_ostatka_po_otdelnosti_ne_materialy():
+    # остаток 12 % — два разных цвета по 6 %: ни у одного круга нет 8 % — материалов нет, всё остаётся пятнами
+    lab, ar = _lab_n(([60, 20, 30], 0.88), ([30, -10, -20], 0.06), ([80, 0, 0], 0.06))
+    assert len(K.tsentry_materialov(lab, ar)) == 1 and abs(K.dolya_pyaten(lab, ar) - 0.12) < 1e-9
+
+
+def test_pyatna_ne_bolshe_trekh_centrov_i_radius_desyat():
+    lab, ar = _lab_n(([60, 20, 30], 0.5), ([30, -10, -20], 0.2), ([80, 0, 0], 0.2), ([20, 40, 40], 0.1))      # главный цвет > половины: его медиана — он сам
+    assert len(K.tsentry_materialov(lab, ar)) == 3 and abs(K.dolya_pyaten(lab, ar) - 0.1) < 1e-9
+    lab, ar = _lab_n(([60, 20, 30], 0.5), ([66, 20, 30], 0.5))                                  # разница ΔE 6 внутри радиуса
+    assert K.dolya_pyaten(lab, ar) == 0.0
+
+
+# ───────────── сквозной ход на синтетической коробке ─────────────
+def _korobka_glb(path, tyl_rgb, perednyaya_rgb=(190, 150, 110)):
+    """Коробка: перёд и бока — левая половина текстуры (цвет `perednyaya_rgb`), зад (−z) — правая (цвет `tyl_rgb`)."""
+    import trimesh
+    from PIL import Image
+    b = trimesh.creation.box(extents=(1.0, 0.6, 0.5))
+    V = b.vertices[b.faces].reshape(-1, 3)
+    F = np.arange(len(V)).reshape(-1, 3)
+    tyl = np.repeat(b.face_normals[:, 2] < -0.5, 3)
+    # развёртка с площадью у всех шести сторон (u и v независимы внутри каждой стороны); зад — правая половина, остальное — левая
+    u = np.where(tyl, 0.55, 0.05) + 0.15 * (V[:, 0] + 0.5) + 0.1 * (V[:, 2] + 0.25)
+    v = 0.3 + 0.4 * (0.5 * (V[:, 1] + 0.3) / 0.6 + 0.5 * (V[:, 2] + 0.25) / 0.5)
+    img = np.zeros((64, 64, 3), np.uint8)
+    img[:, :32], img[:, 32:] = perednyaya_rgb, tyl_rgb
+    trimesh.Trimesh(V, F, visual=trimesh.visual.TextureVisuals(uv=np.column_stack([u, v]), image=Image.fromarray(img)), process=False).export(path)
+
+
+def _foto_pravdy(d, rgb):
+    import color_fidelity as CF
+    from PIL import Image
+    p = os.path.join(d, 'istina.glb')
+    _korobka_glb(p, rgb, rgb)
+    _j, _b, _ii, tex, V, F, uvc = CF.load_glb(p)
+    img, msk = CF.render_flat(V, F, CF.face_colors(tex, uvc), 30.0, 8.0, 384)
+    out = os.path.join(d, 'foto.rgba.png')
+    Image.fromarray(np.dstack([img, (msk * 255).astype(np.uint8)]), 'RGBA').save(out)
+    return out
+
+
+def test_skvoznoj_zelyonyj_zad_na_ryzhej_korobke_perekrashivaetsya_v_krasku_pered():
+    if not _have_geo():
+        return
+    import color_fidelity as CF
+    with remlab_tmp.tmpdir('kraska-') as d:
+        foto = _foto_pravdy(d, (190, 150, 110))
+        glb = os.path.join(d, 'forma.glb')
+        _korobka_glb(glb, (40, 160, 70))                                               # генератор выдумал зелёный зад
+        out = os.path.join(d, 'out.glb')
+        rep = K.vypolnit(glb, foto, out, g3=False)
+        assert rep['статус'] == 'ok', rep
+        assert rep['числа_до']['нет_на_фото'] > 0.05, rep['числа_до']
+        assert rep['числа_после']['нет_на_фото'] <= 0.02, rep['числа_после']
+        _j, _b, _ii, tex, V, F, uvc = CF.load_glb(out)
+        lab = CF.rgb_to_lab(CF.face_colors(tex, uvc))
+        import trimesh
+        nz = trimesh.Trimesh(V, F, process=False).face_normals[:, 2]
+        zad, pered = lab[nz < -0.5].mean(0), lab[nz > 0.5].mean(0)
+        assert np.linalg.norm(zad - pered) < 8.0, (zad, pered)
+        assert np.array_equal(tex[:, :32], CF.load_glb(glb)[3][:, :32])                  # левая половина (перёд, бока) — байт в байт
+
+
+def test_skvoznoj_glb_ishodnyj_ne_pravitsya_i_merka_bez_vyhoda():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('kraska-') as d:
+        foto = _foto_pravdy(d, (190, 150, 110))
+        glb = os.path.join(d, 'forma.glb')
+        _korobka_glb(glb, (40, 160, 70))
+        do = open(glb, 'rb').read()
+        rep = K.vypolnit(glb, foto, None)
+        assert rep['статус'] == 'ok' and open(glb, 'rb').read() == do
+        assert 'числа_до' in rep and 'г1' in rep
+
+
+if __name__ == '__main__':
+    import pytest
+    raise SystemExit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))
