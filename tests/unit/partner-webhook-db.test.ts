@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type postgresT from "postgres";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
 import { validPng as png } from "./_trial-helpers";          // приём партнёра берёт только целый файл (срез свойств, П5а)
@@ -472,6 +472,98 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
       await pg.unsafe("drop trigger if exists papi_kd_boom on partner_webhook_outbox");
       await pg.unsafe("drop function if exists papi_kd_boom()");
       if (prev === undefined) delete process.env.INTERNAL_API_TOKEN; else process.env.INTERNAL_API_TOKEN = prev;
+    }
+  });
+
+  // ── дыра 2 (Z130): время подписи, дубли, один медленный партнёр ──
+  /** Партнёр с адресом и `n` ждущими сообщениями (тип `ping` — без привязки к заданию). */
+  async function withHook(id: string, n: number, host = `hooks-${id}.partner.example`): Promise<{ host: string; secret: string }> {
+    await pg`insert into partners (id, name) values (${id}, ${id})`;
+    const set = await L.wh.setWebhook(id, `https://${host}/remlab`, env());
+    if (!set.ok) throw new Error(set.error);
+    for (let i = 0; i < n; i++) {
+      await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload) values (${`msg_${id}_${i}`}, ${id}, 'ping', ${pg.json({ ping: true })})`;
+    }
+    return { host, secret: set.secret };
+  }
+  const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
+
+  it("дыра 2: партнёры шлются параллельно — медленный адрес первого не держит второго (и не больше пяти разом)", async () => {
+    const { host: h1 } = await withHook("p-d2a", 1);
+    const { host: h2 } = await withHook("p-d2b", 1);
+    let secondSeen = false;
+    let release!: () => void;
+    const secondCalled = new Promise<void>((ok) => { release = ok; });
+    let firstSawSecond: boolean | null = null;
+    const post = async (url: string) => {
+      if (url.includes(h1)) {
+        firstSawSecond = await Promise.race([secondCalled.then(() => true), sleep(3000).then(() => false)]);   // первый «ждёт ответа», пока второй не ушёл
+      } else if (url.includes(h2)) {
+        secondSeen = true;
+        release();
+      }
+      return { status: 200 } as const;
+    };
+    const r = await L.wh.flushPartnerWebhooks(tick(), post, env());
+    expect(r).toMatchObject({ sent: 2, failed: 0 });
+    expect(secondSeen).toBe(true);
+    expect(firstSawSecond).toBe(true);                                                      // шли по одному — первый ждал бы все 3 с и увидел «нет»
+    // потолок параллели: семь партнёров, одновременно — ровно пять
+    for (let i = 0; i < 7; i++) await withHook(`p-d2c${i}`, 1);
+    let now = 0, peak = 0;
+    const slow = async () => { now++; peak = Math.max(peak, now); await sleep(150); now--; return { status: 200 } as const; };
+    expect((await L.wh.flushPartnerWebhooks(tick(), slow, env())).sent).toBe(7);
+    expect(peak).toBe(L.wh.PARTNERS_AT_ONCE);
+  });
+
+  it("дыра 2: внутри партнёра — по очереди и в порядке номеров; время подписи — этой отправки, не начала прохода (+40 с между отправками → +80 с у третьего)", async () => {
+    const { secret } = await withHook("p-d2t", 3);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const calls: Call[] = [];
+      const post = async (url: string, body: string, headers: Record<string, string>) => {
+        calls.push({ url, body, headers });
+        vi.setSystemTime(Date.now() + 40_000);                                              // отправка шла 40 секунд
+        return { status: 200 } as const;
+      };
+      const start = Date.now();
+      expect((await L.wh.flushPartnerWebhooks(new Date(start + 1000), post, env())).sent).toBe(3);
+      expect(calls.map((c) => c.headers["webhook-id"])).toEqual(["msg_p-d2t_0", "msg_p-d2t_1", "msg_p-d2t_2"]);
+      const ts = calls.map((c) => Number(c.headers["webhook-timestamp"]));
+      expect(ts[1]! - ts[0]!).toBe(40);
+      expect(ts[2]! - ts[0]!).toBe(80);
+      for (const c of calls) expect(c.headers["webhook-signature"]).toBe(L.wh.signOne(secret, c.headers["webhook-id"]!, Number(c.headers["webhook-timestamp"]), c.body));   // подпись — на её собственное время
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("дыра 2: второй проход через 3 минуты, пока первый ещё шлёт, чужие строки не берёт — ни одно сообщение не уходит дважды", async () => {
+    await withHook("p-d2d", 3);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const start = Date.now();
+      const first: Call[] = [];
+      const second: Call[] = [];
+      let secondResult: { sent: number } | null = null;
+      const post = async (url: string, body: string, headers: Record<string, string>) => {
+        first.push({ url, body, headers });
+        vi.setSystemTime(Date.now() + 70_000);                                              // каждая отправка — 70 с (проход длиннее аренды в 2 мин)
+        if (first.length === 2) {                                                           // минутный таймер зовёт второй проход, когда с начала прошло 3 минуты
+          vi.setSystemTime(start + 180_000 - 1);
+          secondResult = await L.wh.flushPartnerWebhooks(new Date(start + 180_000), async (u, b, h) => { second.push({ url: u, body: b, headers: h }); return { status: 200 }; }, env());
+          vi.setSystemTime(start + 140_000);
+        }
+        return { status: 200 } as const;
+      };
+      expect((await L.wh.flushPartnerWebhooks(new Date(start + 1000), post, env())).sent).toBe(3);
+      expect(secondResult).toMatchObject({ sent: 0 });
+      expect(second).toHaveLength(0);
+      const all = [...first, ...second].map((c) => c.headers["webhook-id"]);
+      expect(new Set(all).size).toBe(all.length);                                           // каждый номер события — ровно один раз
+      expect(all).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

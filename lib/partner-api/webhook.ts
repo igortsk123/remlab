@@ -23,6 +23,8 @@ type Env = Record<string, string | undefined>;
 export const BACKOFF_MIN = [1, 5, 15, 60, 180, 480, 1440, 1440] as const;
 export const TIMEOUT_MS = 15_000;
 const LEASE_MS = 2 * 60_000;
+/** Сколько партнёров получают сообщения разом за один проход (внутри партнёра — по очереди). */
+export const PARTNERS_AT_ONCE = 5;
 const READ_MAX = 64 * 1024;
 
 // ── подпись ──
@@ -205,7 +207,20 @@ export async function flushPartnerWebhooks(now = new Date(), post: WebhookPost =
       p.webhook_url as url, p.webhook_secret_enc as enc, p.webhook_secret_prev_enc as prev_enc,
       coalesce(p.webhook_secret_prev_until > now(), false) as prev_live
     from c join partners p on p.id = c.partner_id order by c.id`);
+  // «Сейчас» внутри прохода = `now` начала + сколько прошло на самом деле: проход идёт минуты, а время подписи, аренда и повтор считаются
+  // от момента отправки, не от начала прохода (дыра 2, Z130). Тесты подменяют `now` и сами двигают часы (`Date`).
+  const t0 = Date.now();
+  const tick = (): Date => new Date(now.getTime() + (Date.now() - t0));
   const mark = (id: number, s: SQL) => db().execute(sql`update partner_webhook_outbox set ${s} where id = ${id}`);
+  // Аренда ещё не законченных строк прохода (ждущих и идущих): продлеваем перед каждой отправкой, пока проход жив. Следующий минутный проход
+  // не берёт чужие строки (дублей нет); оборвался проход — аренда кончается через `LEASE_MS`, и строки уходят снова.
+  const unfinished = new Set<number>(due.map((d) => d.id));
+  const extendLease = async () => {
+    if (!unfinished.size) return;
+    const ids = sql.join([...unfinished].map((i) => sql`${i}`), sql`, `);
+    await db().execute(sql`update partner_webhook_outbox set next_at = ${new Date(tick().getTime() + LEASE_MS).toISOString()}
+      where status = 'pending' and id in (${ids})`);
+  };
   const retry = async (d: Due, err: string, waitSec?: number | null) => {
     const n = d.attempts + 1;
     if (n > BACKOFF_MIN.length) {
@@ -214,26 +229,27 @@ export async function flushPartnerWebhooks(now = new Date(), post: WebhookPost =
     }
     r.retried++;
     const sec = waitSec ?? BACKOFF_MIN[n - 1]! * 60;
-    return mark(d.id, sql`attempts = ${n}, last_error = ${err}, next_at = ${new Date(now.getTime() + sec * 1000).toISOString()}`);
+    return mark(d.id, sql`attempts = ${n}, last_error = ${err}, next_at = ${new Date(tick().getTime() + sec * 1000).toISOString()}`);
   };
-  for (const d of due) {
+  const one = async (d: Due): Promise<void> => {
     if (!d.url || !d.enc) {
       r.noUrl++;
       await mark(d.id, sql`status = 'no_url'`);
-      continue;
+      return;
     }
     if (!urlAllowed(d.url)) {
       r.failed++;
       await mark(d.id, sql`status = 'failed', last_error = 'bad_url'`);
-      continue;
+      return;
     }
     const secrets = [open(d.enc, d.partner_id, env), d.prev_live && d.prev_enc ? open(d.prev_enc, d.partner_id, env) : null].filter((s): s is string => !!s);
     if (!secrets.length) {
       await retry(d, "no_server_key");                                   // ключ сервера не задан или сменён без PREV — ждём, не теряем
-      continue;
+      return;
     }
+    await extendLease();
     const body = JSON.stringify({ type: d.type, timestamp: d.created_at, data: d.payload });
-    const ts = Math.floor(now.getTime() / 1000);
+    const ts = Math.floor(tick().getTime() / 1000);                      // время подписи — этой отправки: получатель отклоняет старше 5 минут
     const headers = { "content-type": "application/json", "user-agent": "remont-lab-webhooks/1", "webhook-id": d.event_id,
       "webhook-timestamp": String(ts), "webhook-signature": signatureHeader(secrets, d.event_id, ts, body) };
     let reply: WebhookReply;
@@ -241,14 +257,31 @@ export async function flushPartnerWebhooks(now = new Date(), post: WebhookPost =
       reply = await post(d.url, body, headers);
     } catch (e) {
       await retry(d, e instanceof Error ? e.message.slice(0, 200) : "error");
-      continue;
+      return;
     }
     if (reply.status >= 200 && reply.status < 300) {
       r.sent++;
-      await mark(d.id, sql`status = 'sent', attempts = ${d.attempts + 1}, sent_at = ${now.toISOString()}, last_error = null`);
+      await mark(d.id, sql`status = 'sent', attempts = ${d.attempts + 1}, sent_at = ${tick().toISOString()}, last_error = null`);
     } else {
-      await retry(d, `http_${reply.status}`, reply.status === 429 ? retryAfterSec(reply.retryAfter, now) : null);
+      await retry(d, `http_${reply.status}`, reply.status === 429 ? retryAfterSec(reply.retryAfter, tick()) : null);
     }
-  }
+  };
+  // Партнёры — параллельно (не больше PARTNERS_AT_ONCE), сообщения одного партнёра — по очереди, в порядке номеров: медленный адрес
+  // одного не держит остальных, порядок событий у каждого сохраняется.
+  const byPartner = new Map<string, Due[]>();
+  for (const d of due) byPartner.set(d.partner_id, [...(byPartner.get(d.partner_id) ?? []), d]);
+  const groups = [...byPartner.values()];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(PARTNERS_AT_ONCE, groups.length) }, async () => {
+    while (next < groups.length) {
+      for (const d of groups[next++]!) {
+        try {
+          await one(d);
+        } finally {
+          unfinished.delete(d.id);
+        }
+      }
+    }
+  }));
   return r;
 }
