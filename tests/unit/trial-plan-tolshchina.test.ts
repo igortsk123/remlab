@@ -147,6 +147,21 @@ describe("Z112 · после правки плана толщина каждой
     expect(diffs(W, [1.9, 2.1, 3.0, 10.3])).toEqual([]);
   });
 
+  // стенд 25.12 (r6): перегородка поперёк комнаты, чьи ПАРАЛЛЕЛЬНЫЕ стены далеко (наружная 20 см): новая стена брала толщину самой близкой параллельной стены ЭТОЙ ЖЕ комнаты — 20 вместо 12
+  it("«+ Стена» поперёк гостиной (ось y=6 м): толщина split_wall_cm, а не как у дальней наружной стены (в любой из двух половин оставлен id «living»)", () => {
+    const top: PRoom = { id: "top", poly: [[0, 3.09], [3.97, 3.09], [3.97, 6.0], [0, 6.0]] };
+    const bot: PRoom = { id: "bot", poly: [[0, 6.0], [3.97, 6.0], [3.97, 10.23], [0, 10.23]] };
+    const outer = thick(FX.trWalls, [2.0, 3.09], [0, 1]);   // стена за дальним краем — заведомо не 12 см
+    expect(Math.abs(outer - SPLIT_CM / 100)).toBeGreaterThan(0.03);
+    for (const keep of ["top", "bot"]) {
+      const rooms = [{ ...top, id: keep === "top" ? "living" : "top" }, { ...bot, id: keep === "bot" ? "living" : "bot" }];
+      const W = trWallsEdited(FX.rooms.filter((r) => r.id !== "living").concat(rooms), L0);
+      const part = thick(W, [2.0, 6.0], [0, 1]);
+      expect({ keep, ok: Math.abs(part - SPLIT_CM / 100) <= 0.015, part }).toEqual({ keep, ok: true, part });
+      expect(diffs(W, [0, 3.97, 5.9, 6.1])).toEqual([]);   // остальные стены — как были
+    }
+  });
+
   it("удалили комнату (санузел 2): стены остальных комнат прежней толщины", () => {
     const rooms = FX.rooms.filter((r) => r.id !== "bathroom-2");
     const W = trWallsEdited(rooms, L0);

@@ -4945,6 +4945,8 @@ function trWallsEdited(rooms,L0){   // толщина новой стены и �
     tot.sort((x,y)=>x-y); const dt=tot.length?tot[tot.length>>1]:0.09;
     TR_H0={L0,o,dt};}
   const DT=(typeof TRED!=='undefined'&&TRED.split_wall_cm>0?TRED.split_wall_cm/100:TR_H0.dt)/2, E=[];
+  // все рёбра комнат ПОСЛЕ правки: по ним видно, освободилась ли исходная линия (стену сдвинули) или стоит где стояла (перегородка «+ Стена» — образец оттуда брать нельзя)
+  const CUR=[]; rooms.forEach(r=>edgesOf(polyOf(r)).forEach(([a,b])=>{const L=Math.hypot(b[0]-a[0],b[1]-a[1]); CUR.push({a,b,ux:(b[0]-a[0])/L,uy:(b[1]-a[1])/L});}));
   rooms.forEach(r=>edgesOf(polyOf(r)).forEach(([a,b])=>{
     const L=Math.hypot(b[0]-a[0],b[1]-a[1]), ux=(b[0]-a[0])/L, uy=(b[1]-a[1])/L, cands=[];
     // образцы толщины: рёбра ЭТОЙ комнаты в исходном плане (ближайшая линия и все на ней — ребро могло слиться из двух) и рёбра других комнат на той же линии (≤ 3 см):
@@ -4954,7 +4956,12 @@ function trWallsEdited(rooms,L0){   // толщина новой стены и �
       const t0=(e.a[0]-a[0])*ux+(e.a[1]-a[1])*uy, t1=(e.b[0]-a[0])*ux+(e.b[1]-a[1])*uy;
       if(Math.min(L,Math.max(t0,t1))-Math.max(0,Math.min(t0,t1))<0.1)return;
       cands.push({e, own:id===r.id, d:Math.abs((e.a[0]-a[0])*uy-(e.a[1]-a[1])*ux), to:t0, sg:ux*e.ux+uy*e.uy>0?1:-1});}));
-    const dOwn=Math.min(1e9,...cands.filter(c=>c.own).map(c=>c.d)), use=cands.filter(c=>c.own?c.d<=dOwn+0.03:c.d<=0.03).sort((p,q)=>(q.own-p.own)||(p.d-q.d));
+    // свой образец — не с дальней стены: если исходная линия образца на этом участке всё ещё занята ребром комнаты после правки (стена стоит где стояла), то это не сдвиг, а новая стена —
+    // она берёт `DT`, а не толщину ближайшей параллельной стены той же комнаты (стенд 25.12: перегородка поперёк гостиной брала 20–24 см наружной вместо 12)
+    const held=c=>{const s0=(c.e.a[0]-a[0])*ux+(c.e.a[1]-a[1])*uy, s1=(c.e.b[0]-a[0])*ux+(c.e.b[1]-a[1])*uy, lo=Math.max(0,Math.min(s0,s1)), hi=Math.min(L,Math.max(s0,s1));
+      return CUR.some(g=>Math.abs(g.ux*c.e.uy-g.uy*c.e.ux)<0.05&&Math.abs((g.a[0]-c.e.a[0])*c.e.uy-(g.a[1]-c.e.a[1])*c.e.ux)<=0.03
+        &&Math.min(hi,Math.max((g.a[0]-a[0])*ux+(g.a[1]-a[1])*uy,(g.b[0]-a[0])*ux+(g.b[1]-a[1])*uy))-Math.max(lo,Math.min((g.a[0]-a[0])*ux+(g.a[1]-a[1])*uy,(g.b[0]-a[0])*ux+(g.b[1]-a[1])*uy))>0.1);};
+    const own=cands.filter(c=>c.own&&(c.d<=0.03||!held(c))), dOwn=Math.min(1e9,...own.map(c=>c.d)), use=cands.filter(c=>c.own?own.includes(c)&&c.d<=dOwn+0.03:c.d<=0.03).sort((p,q)=>(q.own-p.own)||(p.d-q.d));
     // участки нового ребра: где есть исходный образец — его толщина (по проекции, сдвиг куска толщину не меняет), где нет (новая стена, уступ) — как у перегородки
     const got=[], add=(s0,s1,tin,tout)=>{let parts=[[s0,s1]];
       got.forEach(c=>{parts=parts.flatMap(([p,q])=>c.s1<=p||c.s0>=q?[[p,q]]:[...(c.s0>p?[[p,c.s0]]:[]),...(c.s1<q?[[c.s1,q]]:[])]);});
