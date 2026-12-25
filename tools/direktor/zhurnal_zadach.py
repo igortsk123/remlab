@@ -48,6 +48,7 @@ STATUSY = dict(novaya='NOVAYA', ochered='OCHERED', naznacheno='NAZNACHENA', prin
 ZAKRYTYE = ('ZAKRYT', 'OTMENENA')
 RABOCHIE = ('PRINYAL', 'HOD', 'ZHDU')
 OKNO_ZANYATO = ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP', 'PAUZA')       # окно держит задача в этих статусах
+OKNO_DERZHIT = ('NAZNACHENA', 'PRINYAL', 'HOD', 'STOP', 'PAUZA')                     # Z76 (Astra к1 п.2, слово владельца: ожидание не блокирует рабочего): ЖДУ и СДАЛ окно не держат — новая НАЗНАЧЕНА/ПЕРЕНОС в него проходит; прежняя Z остаётся за окном
 RX_SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})')
 RX_Z = re.compile(r'Z\d+[а-я]?')
 RX_UTC = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\dZ')
@@ -307,7 +308,7 @@ def perehod(st, cmd, a, z, now, d):
             raise Otkaz(f'НАЗНАЧЕНА только из НОВАЯ/ОЧЕРЕДЬ, а {z} — {s_}')
         nuzhen(a, 'okno', 'brief')
         for z2, zs2 in st['z'].items():                                                   # окно освобождается только событием ОСВОБОДИЛ (план § 3)
-            if zs2['okno'] == a['okno'] and zs2['status'] in OKNO_ZANYATO:
+            if zs2['okno'] == a['okno'] and zs2['status'] in OKNO_DERZHIT:
                 raise Otkaz(f"окно {a['okno']} занято {z2} ({zs2['status']}): сперва ОСВОБОДИЛ/СДАЛ→ЗАКРЫТ той задачи")
         try:
             b = open(a['brief'], 'rb').read()
@@ -326,7 +327,7 @@ def perehod(st, cmd, a, z, now, d):
         if a['okno'] == zs['okno']:
             raise Otkaz(f"{z} уже в окне {a['okno']}")
         for z2, zs2 in st['z'].items():
-            if z2 != z and zs2['okno'] == a['okno'] and zs2['status'] in OKNO_ZANYATO:
+            if z2 != z and zs2['okno'] == a['okno'] and zs2['status'] in OKNO_DERZHIT:
                 raise Otkaz(f"окно {a['okno']} занято {z2} ({zs2['status']}): сперва ОСВОБОДИЛ/СДАЛ→ЗАКРЫТ той задачи")
         e['okno'] = a['okno']
     elif cmd == 'priemka':                                                            # приёмщик (r6 принимает SHA исполнителя): записать окно приёмки, чтобы будильник не звал «запиши назначение»

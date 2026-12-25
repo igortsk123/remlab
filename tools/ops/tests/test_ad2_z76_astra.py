@@ -1,8 +1,15 @@
 """Z76 · круг 1 Astra по AD2 (25.12): правки по одной — тест + мутант. Файл растёт по пунктам (п.1 zavisshie, п.2 окно, п.3 «в ходе», …)."""
 import os
 import sys
+from datetime import datetime, timezone
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'direktor'))     # в конец: каталог direktor не должен затенять модули ad2 (store, resheniya…)
+import zhurnal_zadach as ZZ  # noqa: E402
+DT = 'KLYUCH-DIREKTORA'
+T = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
 from test_ad2_zavisshie import mir, obhod, aktivnaya, zhurnal, SVOBODEN  # noqa: E402,F401
 import resheniya as rs  # noqa: E402
 import store as s  # noqa: E402
@@ -22,6 +29,63 @@ def test_k1_p1_otkaz_ne_ukazanie_eskalacii_net(mir):
     with s.tx(mir['db'], read=True) as c:
         assert zv.chislo_ukazanij(c, next(iter(_poruchenija(c))), False) == 0
     assert mir['tm'].vyzovy == []
+
+
+@pytest.mark.parametrize('kuda', ['naznacheno', 'perenos'])
+@pytest.mark.parametrize('kak', ['zhdu', 'sdal'])
+def test_k1_p2_zhdu_i_sdal_okno_ne_derzhat(tmp_path, kak, kuda):
+    """Круг 1, п.2 (слово владельца «ожидание не блокирует рабочего»): окно с ЖДУ/СДАЛ принимает новую НАЗНАЧЕНА и ПЕРЕНОС; старая Z остаётся за рабочим."""
+    d = str(tmp_path / 'zz')
+    ZZ.vypolnit('nachat', dict(dt=DT, novyj=DT, id='nachalo'), d, T)
+    br = tmp_path / 'b.md'
+    br.write_text('[рабочий 1 common] бриф', encoding='utf-8')
+
+    def D(cmd, z, id_, **kw):
+        zs = ZZ.sostoyanie(d)[0]['z'].get(z)
+        return ZZ.vypolnit(cmd, dict(Z=z, id=id_, dt=DT, ver=zs['ver'] if zs else 0, **kw), d, T)
+    D('novaya', 'Z1', 'n1', tekst='первая')
+    o = D('naznacheno', 'Z1', 'a1', okno='common/рабочий 1', brief=str(br))
+    W = dict(Z='Z1', nz=o['nz'], poruchenie=o['poruchenie'], kto='р1')
+    ZZ.vypolnit('prinyal', dict(W, id='p1', otpechatok=o['otpechatok'][:12]), d, T)
+    if kak == 'zhdu':
+        ZZ.vypolnit('zhdu', dict(W, id='z1', kogo='Salad', do='2026-12-25T13:30Z'), d, T)
+    else:
+        ZZ.vypolnit('sdal', dict(W, id='s1', sha='a' * 40), d, T)
+    D('novaya', 'Z2', 'n2', tekst='вторая')
+    if kuda == 'naznacheno':
+        D('naznacheno', 'Z2', 'a2', okno='common/рабочий 1', brief=str(br))              # раньше: «окно занято Z1 (ЖДУ/СДАЛ)»
+    else:
+        D('naznacheno', 'Z2', 'a2', okno='common/рабочий 3', brief=str(br))
+        D('perenos', 'Z2', 'pe2', okno='common/рабочий 1')
+    st = ZZ.sostoyanie(d)[0]['z']
+    assert st['Z2']['status'] == 'NAZNACHENA' and st['Z2']['okno'] == 'common/рабочий 1'
+    assert st['Z1']['okno'] == 'common/рабочий 1' and st['Z1']['status'] == ('ZHDU' if kak == 'zhdu' else 'SDAL')   # старую Z рабочий не потерял
+    if kak == 'zhdu':
+        ZZ.vypolnit('hod', dict(W, id='h1', tekst='дождался, работаю'), d, T)              # ЖДУ → ХОД тем же окном
+        assert ZZ.sostoyanie(d)[0]['z']['Z1']['status'] == 'HOD'
+
+
+@pytest.mark.parametrize('kak', ['prinyal', 'hod', 'stop'])
+def test_k1_p2_hod_i_stop_okno_po_prezhnemu_derzhat(tmp_path, kak):
+    d = str(tmp_path / 'zz')
+    ZZ.vypolnit('nachat', dict(dt=DT, novyj=DT, id='nachalo'), d, T)
+    br = tmp_path / 'b.md'
+    br.write_text('[рабочий 1 common] бриф', encoding='utf-8')
+
+    def D(cmd, z, id_, **kw):
+        zs = ZZ.sostoyanie(d)[0]['z'].get(z)
+        return ZZ.vypolnit(cmd, dict(Z=z, id=id_, dt=DT, ver=zs['ver'] if zs else 0, **kw), d, T)
+    D('novaya', 'Z1', 'n1', tekst='первая')
+    o = D('naznacheno', 'Z1', 'a1', okno='common/рабочий 1', brief=str(br))
+    W = dict(Z='Z1', nz=o['nz'], poruchenie=o['poruchenie'], kto='р1')
+    ZZ.vypolnit('prinyal', dict(W, id='p1', otpechatok=o['otpechatok'][:12]), d, T)
+    if kak == 'hod':
+        ZZ.vypolnit('hod', dict(W, id='h1', tekst='шаг'), d, T)
+    elif kak == 'stop':
+        ZZ.vypolnit('stop', dict(W, id='st1', tekst='стоп по причине проба'), d, T)
+    D('novaya', 'Z2', 'n2', tekst='вторая')
+    with pytest.raises(ZZ.Otkaz, match='занято Z1'):
+        D('naznacheno', 'Z2', 'a2', okno='common/рабочий 1', brief=str(br))
 
 
 def _poruchenija(c):
