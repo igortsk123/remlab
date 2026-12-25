@@ -12,7 +12,7 @@ const NO_STORE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosni
 const err = (status: number, error: string): Response => Response.json({ error }, { status, headers: NO_STORE });
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
-  const p = await partnerOfRequest(req);
+  const p = await partnerOfRequest(req, Date.now(), true);   // остановленному партнёру чертёж готового открыт до конца срока (Z134, ❓2)
   if (!p) return err(401, "unauthorized");
   const sp = new URL(req.url).searchParams;
   const format = sp.get("format") ?? "svg";

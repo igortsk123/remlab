@@ -34,16 +34,16 @@ export function codeHash(staffId: number, code: string, env: NodeJS.ProcessEnv =
 
 /**
  * Сотрудник по телефону: строка `partner_staff`; нет её, но это телефон партнёра, внесённый владельцем в «Партнёры», — заводим администратора.
- * Выключенный сотрудник и остановленный партнёр — как «нет такого».
+ * Выключенный сотрудник — как «нет такого». Остановленный партнёр входит (только чтение готового, `lib/lk/auth.ts`).
  */
 export async function staffByPhone(phone: string): Promise<{ id: number; partnerId: string } | null> {
   const [s] = await rows<{ id: string; partner_id: string }>(sql`
     select s.id, s.partner_id from partner_staff s join partners p on p.id = s.partner_id
-    where s.phone = ${phone} and s.active and not p.stopped limit 1`);
+    where s.phone = ${phone} and s.active limit 1`);   // остановленный партнёр входит: в кабинете ему открыто только чтение готового (Z134)
   if (s) return { id: Number(s.id), partnerId: s.partner_id };
   const [taken] = await rows<{ id: string }>(sql`select id from partner_staff where phone = ${phone} limit 1`);
-  if (taken) return null;   // строка есть, но выключена или партнёр остановлен — не входит
-  const [p] = await rows<{ id: string }>(sql`select id from partners where phone = ${phone} and not stopped order by created_at limit 1`);
+  if (taken) return null;   // строка есть, но сотрудник выключен — не входит
+  const [p] = await rows<{ id: string }>(sql`select id from partners where phone = ${phone} order by created_at limit 1`);
   if (!p) return null;
   const [made] = await rows<{ id: string }>(sql`
     insert into partner_staff (partner_id, phone, role) values (${p.id}, ${phone}, 'admin')

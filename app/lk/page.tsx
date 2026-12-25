@@ -4,5 +4,5 @@ import { partnerSession } from "@/lib/lk/auth";
 export const dynamic = "force-dynamic";
 
 export default async function LkIndex(): Promise<never> {
-  redirect((await partnerSession()) ? "/lk/limit" : "/lk/vhod");
+  redirect((await partnerSession(true)) ? "/lk/limit" : "/lk/vhod");
 }

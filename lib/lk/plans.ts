@@ -38,6 +38,8 @@ export type PlansResult = {
   exhausted: boolean;
   /** Сколько планировок осталось в пакете: окно «Продлить тур» говорит, что спишется 1 и сколько останется. */
   remaining: number;
+  /** Партнёр остановлен: список только для чтения — без «Снять», «Продлить», «Ваш номер» и «Пополнить»; готовое смотрят и скачивают до конца срока. */
+  readOnly: boolean;
 };
 
 /** Статус для экрана: «снято» партнёром и «срок вышел» (готовое, но результат уже просрочен — уборка ещё не пришла) — отдельные от статуса задания. */
@@ -67,7 +69,7 @@ function where(partnerId: string, q: PlansQuery, withFilter: boolean): SQL {
   return sql`where ${sql.join(c, sql` and `)}`;
 }
 
-export async function listPlans(partnerId: string, q: PlansQuery): Promise<PlansResult> {
+export async function listPlans(partnerId: string, q: PlansQuery, readOnly = false): Promise<PlansResult> {
   const w = where(partnerId, q, true);
   const [{ n } = { n: 0 }] = await rows<{ n: number }>(sql`select count(*)::int as n from trial_jobs j ${w}`);
   const pages = Math.max(1, Math.ceil(n / PER_PAGE));
@@ -95,8 +97,8 @@ export async function listPlans(partnerId: string, q: PlansQuery): Promise<Plans
     status: x.status,
     tourUntil: x.until,
     daysLeft: x.days_left,
-    canRevoke: x.status === "done",
-    canExtend: x.status === "done",
+    canRevoke: !readOnly && x.status === "done",
+    canExtend: !readOnly && x.status === "done",
     canVector: x.status === "done",
   }));
   return {
@@ -105,8 +107,9 @@ export async function listPlans(partnerId: string, q: PlansQuery): Promise<Plans
     page,
     pages,
     counts: cnt[0] ?? { all: 0, done: 0, busy: 0, failed: 0, expired: 0 },
-    exhausted: (lim[0]?.total ?? 0) > 0 && (lim[0]?.remaining ?? 0) <= 0,
+    exhausted: !readOnly && (lim[0]?.total ?? 0) > 0 && (lim[0]?.remaining ?? 0) <= 0,
     remaining: Math.max(0, lim[0]?.remaining ?? 0),
+    readOnly,
   };
 }
 

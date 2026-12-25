@@ -18,6 +18,9 @@ export const LK_ITEMS: MenuItem[] = [
   { href: "/lk/dokumentaciya", label: "Документация API", icon: BookOpen01 },
 ];
 
+/** Остановленному партнёру открыто только чтение готового: задания (смотреть и скачивать чертёж) и отчёт для акта. */
+export const LK_ITEMS_READONLY: MenuItem[] = LK_ITEMS.filter((i) => i.href === "/lk/zadaniya" || i.href === "/lk/otchet");
+
 export const ADMIN_ITEMS: MenuItem[] = [
   { href: "/admin/partners", label: "Партнёры", icon: Users01 },
   { href: "/admin/scheta", label: "Счета", icon: File05 },

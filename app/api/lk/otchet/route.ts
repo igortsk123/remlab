@@ -8,7 +8,7 @@ import { csvOf, defaultPeriod, validPeriod } from "@/lib/lk/otchet-view";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
-  const g = await gate(req, "lk-otchet", 60);
+  const g = await gate(req, "lk-otchet", 60, { readStopped: true });   // отчёт — чтение: остановленному он тоже нужен для акта
   if (g instanceof Response) return g;
   const sp = new URL(req.url).searchParams;
   const dflt = defaultPeriod();

@@ -355,15 +355,15 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect((await pg`select last_login_at from partner_staff where phone = ${phone}`)[0]!.last_login_at).not.toBeNull();
   });
 
-  it("остановленный партнёр и выключенный сотрудник не входят; вошедший вылетает сразу", async () => {
+  it("остановленный партнёр входит только читать (ручки действий — 401), выключенный сотрудник не входит; вошедший вылетает сразу", async () => {
     const phone = newPhone();
     await partner(P + "g", "Стоп", phone);
     const code = ((await L.access.issueAccessCode(P + "g")) as { code: string }).code;
     const cookie = cookieOf(await enter(phone, code, "perm"))!;
     expect((await whoami(cookie)).status).toBe(200);
     await pg`update partners set stopped = true where id = ${P + "g"}`;
-    expect((await whoami(cookie)).status).toBe(401);
-    expect((await enter(phone, code, "perm")).status).toBe(401);
+    expect((await whoami(cookie)).status).toBe(401);                     // «кто вошёл» — ручка действий: остановленному закрыта
+    expect((await enter(phone, code, "perm")).status).toBe(200);        // но войти и смотреть готовое он может (Z134, ❓2)
     await pg`update partners set stopped = false where id = ${P + "g"}`;
     await pg`update partner_staff set active = false where phone = ${phone}`;
     expect((await whoami(cookie)).status).toBe(401);

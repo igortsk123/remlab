@@ -2,7 +2,7 @@
 
 // «Задания» кабинета партнёра (макет T-20261223-lk-dizajn, кадры 2, 2а, 2б, 2в, 2г; правки владельца 2 и 3, TG 5225): таблица на ПК и карточки на телефоне,
 // «Номер задания» (наш), «Ваш номер» (свой, правится здесь), «Тур действует до ДД.ММ.ГГГГ · осталось N дней», «Снять публикацию».
-// Состояния: загрузка, ошибка с «Повторить», заданий нет, ничего не найдено, список; при исчерпанном лимите — красная полоса с кнопкой «Пополнить».
+// Остановленный партнёр видит только «Смотреть/SVG/JSON» (без правок и продления). Состояния: загрузка, ошибка с «Повторить», заданий нет, ничего не найдено, список; при исчерпанном лимите — красная полоса с кнопкой «Пополнить».
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Plus, SearchLg } from "@untitledui/icons";
@@ -255,7 +255,7 @@ export function PlansView() {
                         <Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
                           <span className="inline-flex gap-4">
                             {p.canVector && <Button size="sm" color="primary" onPress={() => openVector(p)} aria-label={`Чертёж ${p.short}`}>Чертёж</Button>}
-                            <Button size="sm" color="link-color" onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить</Button>
+                            {!data.readOnly && <Button size="sm" color="link-color" onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить</Button>}
                             {p.canExtend && <Button size="sm" color="link-color" onPress={() => setExtend(p)} aria-label={`Продлить тур ${p.short} на 365 дней`}>Продлить тур</Button>}
                             {p.canRevoke && <Button size="sm" color="link-color" onPress={() => setRevoke(p)} aria-label={`Снять публикацию ${p.short}`}>Снять</Button>}
                           </span>
@@ -292,7 +292,7 @@ export function PlansView() {
               </div>
               <div className="mt-2 flex flex-col gap-2">
                 {p.canVector && <Button size="md" color="primary" className="w-full" onPress={() => openVector(p)}>Чертёж</Button>}
-                <Button size="md" color="secondary" className="w-full" onPress={() => setRename(p)}>Изменить номер</Button>
+                {!data.readOnly && <Button size="md" color="secondary" className="w-full" onPress={() => setRename(p)}>Изменить номер</Button>}
                 {p.canExtend && <Button size="md" color="secondary" className="w-full" onPress={() => setExtend(p)}>Продлить тур на 365 дней</Button>}
                 {p.canRevoke && <Button size="md" color="secondary" className="w-full" onPress={() => setRevoke(p)}>Снять публикацию</Button>}
               </div>

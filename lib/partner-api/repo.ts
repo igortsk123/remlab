@@ -91,9 +91,9 @@ export type PartnerJobRow = {
 };
 
 /** Результат задания для чертежа (П3) — только своего партнёра; чужое — null. */
-export async function partnerJobResult(partnerId: string, id: string): Promise<{ id: string; partner_ref: string; status: string; result_version: number; result: unknown } | null> {
-  const [r] = await rows<{ id: string; partner_ref: string; status: string; result_version: number; result: unknown }>(sql`select id, partner_ref, status,
-      result_version, result from trial_jobs where id = ${id} and partner_id = ${partnerId}`);
+export async function partnerJobResult(partnerId: string, id: string): Promise<{ id: string; partner_ref: string; status: string; result_version: number; result: unknown; expired: boolean } | null> {
+  const [r] = await rows<{ id: string; partner_ref: string; status: string; result_version: number; result: unknown; expired: boolean }>(sql`select id, partner_ref, status,
+      result_version, result, coalesce(result_expires_at < now(), false) as expired from trial_jobs where id = ${id} and partner_id = ${partnerId}`);
   return r ?? null;
 }
 

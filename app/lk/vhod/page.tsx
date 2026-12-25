@@ -12,6 +12,6 @@ const contact = (): string | null => {
 };
 
 export default async function LkLogin() {
-  if (await partnerSession()) redirect("/lk/limit");
+  if (await partnerSession(true)) redirect("/lk/limit");
   return <LoginForm contact={contact()} botLink={lkTgLink()} />;
 }

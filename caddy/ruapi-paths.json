@@ -262,6 +262,9 @@
   "app/api/lk/plans/[id]/extend": {
    "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
+  "app/api/lk/plans/[id]/vector": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
   "app/api/lk/plans/[id]": {
    "DELETE": "closed: кабинет партнёра (cookie входа): не для рамки",
    "PATCH": "closed: кабинет партнёра (cookie входа): не для рамки"

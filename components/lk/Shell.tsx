@@ -10,16 +10,16 @@ import { usePathname } from "next/navigation";
 import { Menu02, XClose } from "@untitledui/icons";
 import { cx } from "@/utils/cx";
 import { BrandMark } from "@/components/lk/BrandMark";
-import { ADMIN_ITEMS, isActive, lkItemsFor, type MenuSection } from "@/components/lk/menu";
+import { ADMIN_ITEMS, LK_ITEMS_READONLY, isActive, lkItemsFor, type MenuSection } from "@/components/lk/menu";
 
 export type ShellAccount = { name: string; hint: string; /** Роль вошедшего: бухгалтеру пункты «только администратору» не показываются. */ role?: "admin" | "accountant" };
 
 // Из серверного макета в каркас идут только строки: иконки — функции, через границу сервер/браузер они не проходят (тест `lk-admin-partners`).
 // Пункты ЛК партнёра (`LK_ITEMS`) — для области "lk": партнёр видит только свои разделы, раздела «Админ» у него нет.
-type Props = { area: "admin" | "lk"; account: ShellAccount; exitAction: string; children: ReactNode };
+type Props = { area: "admin" | "lk"; account: ShellAccount; exitAction: string; children: ReactNode; /** Партнёр остановлен: в меню только «Задания» и «Отчёт». */ readOnly?: boolean };
 
-const sectionsOf = (area: Props["area"], role?: ShellAccount["role"]): MenuSection[] =>
-  area === "admin" ? [{ title: "Админ", items: ADMIN_ITEMS }] : [{ items: lkItemsFor(role) }];
+const sectionsOf = (area: Props["area"], role: ShellAccount["role"] | undefined, readOnly: boolean): MenuSection[] =>
+  area === "admin" ? [{ title: "Админ", items: ADMIN_ITEMS }] : [{ items: readOnly ? LK_ITEMS_READONLY : lkItemsFor(role) }];
 
 function Brand() {
   return (
@@ -87,8 +87,8 @@ function Account({ account, exitAction }: { account: ShellAccount; exitAction: s
   );
 }
 
-export function LkShell({ area, account, exitAction, children }: Props) {
-  const sections = sectionsOf(area, account.role);
+export function LkShell({ area, account, exitAction, children, readOnly = false }: Props) {
+  const sections = sectionsOf(area, account.role, readOnly);
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const flat = sections.flatMap((s) => s.items);

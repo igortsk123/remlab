@@ -26,8 +26,8 @@ export async function POST(req: Request): Promise<Response> {
 }
 
 export async function GET(req: Request): Promise<Response> {
-  const p = await partnerOfRequest(req);
+  const p = await partnerOfRequest(req, Date.now(), true);   // остановленный читает список готового
   if (!p) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: NO_STORE });
   const q = parseQuery(new URL(req.url).searchParams);
-  return NextResponse.json(await listPlans(p.id, q), { headers: NO_STORE });
+  return NextResponse.json(await listPlans(p.id, q, p.stopped), { headers: NO_STORE });
 }
