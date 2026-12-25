@@ -2,7 +2,7 @@
 """AD2 · СВОДКА ВЛАДЕЛЬЦУ ПО ОБРАЗЦУ (Z110 п. 4–5; образец владельца TG 5846/5847, дополнения 3959/3960/4001/4037).
 
     📊 RemLab | Статус на 14:38, понедельник
-    Общая готовность проекта: 68%                    ← из состава с фиксированными весами и принятых этапов (sostav.py), иначе «пока не рассчитана»
+    Готовность направлений: 68% (вне состава открыто N задач)                   ← из состава с фиксированными весами и принятых этапов (sostav.py), иначе «пока не рассчитана»
     Работников: 6 / 👷 по серверам                   ← только свежие данные (последний цикл ≤ SVEZHO_CH); нет — «нет свежих данных»
     ⛔️ Что мешает работе                             ← деньги/стоят/выкладка; Salad и Clore без данных — «нет свежих данных»
     ❓ вопросы владельцу (в конце блока, постоянный номер)
@@ -194,6 +194,15 @@ def po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=(), bez_
     return bl
 
 
+def zagolovok_gotovnosti(g):
+    """Решение директора 25.12 (владелец TG 5570: «86 % странно»): число — только по направлениям состава, и рядом честно, сколько открытых задач в него НЕ входит.
+    «Готовность направлений: 86% (вне состава открыто 10 задач)»; вне состава ничего нет — скобки не пишем."""
+    n = sum(len(x['vne']) for x in g['napravleniya']) + len(g['vne_bez_napr'])
+    k = n % 100
+    slovo = 'задача' if n % 10 == 1 and k != 11 else 'задачи' if 2 <= n % 10 <= 4 and not 12 <= k <= 14 else 'задач'
+    return f'*Готовность направлений: {g["obshchaya"]}%' + (f' (вне состава открыто {n} {slovo})' if n else '') + '*'
+
+
 def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
              c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=(), v_hode=None):
     """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования).
@@ -206,7 +215,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
     if sost:
         prinyatye = sg.prinyatye_po_rezhimu(sost, prinyatye, zz)                  # режим состава «reestr» (Z104): 100 % в реестре тоже принято
     g = sg.gotovnost(sost, prinyatye, sut_v_baze, zz) if sost else None          # zz — открытые задачи вне состава видны (Z76 этап 0)
-    out.append(f'*Общая готовность проекта: {g["obshchaya"]}%*' if g else 'Готовность проекта: пока не рассчитана')
+    out.append(zagolovok_gotovnosti(g) if g else 'Готовность проекта: пока не рассчитана')
     gp = None                                                                    # решение «показано один раз» (None — прежний вид)
     chast = sv.kratkaya(zz, prezhde, stoit, now, (), maks=10 ** 6, soobshch=soobshch)[1:]
     gotovye = [x for x in chast if x.startswith('✅')]

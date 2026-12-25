@@ -95,12 +95,12 @@ def test_s_sostavom_tolko_prinyatye_etapy(tmp_path, monkeypatch):
     polozhit(tmp_path, monkeypatch)
     akt, dom = aktivnaya(tmp_path, pokazano='')
     r0 = vyd(akt, dom, tmp_path, '08:47')
-    assert '*Общая готовность проекта: 0%*' in tekst(r0).replace('\\', '') or 'Общая готовность проекта: 0%' in tekst(r0)
+    assert '*Готовность направлений: 0%' in tekst(r0).replace('\\', '') or 'Готовность направлений: 0%' in tekst(r0)
     kvit(akt, r0['vypusk'], '9001')
     prinyat(akt)
     r = vyd(akt, dom, tmp_path, '09:02')
     t = tekst(r)
-    assert 'Общая готовность проекта: 50%' in t, t
+    assert 'Готовность направлений: 50%' in t, t
     assert re.search(r'(?m)^1\. Покраска \| 62%$', t) and re.search(r'(?m)^2\. Диапазоны \| 0%$', t), t
 
 
@@ -108,7 +108,7 @@ def test_sto_procentov_bez_priemki_ne_gotovnost(tmp_path, monkeypatch):
     polozhit(tmp_path, monkeypatch)
     akt, dom = aktivnaya(tmp_path, pokazano='')
     r = vyd(akt, dom, tmp_path, '09:02')                     # Z2 — 100 % в реестре, вердикта нет
-    assert 'Общая готовность проекта: 0%' in tekst(r)
+    assert 'Готовность направлений: 0%' in tekst(r)
     with s.tx(akt, True) as c:
         assert c.execute('SELECT count(*) FROM verdicts').fetchone()[0] == 0
 
@@ -159,7 +159,7 @@ def test_rezhim_reestr_v_svodke_i_plane(tmp_path, monkeypatch):
     prinyat(akt)
     r = vyd(akt, dom, tmp_path, '09:02')
     p = plan_tekst(r)
-    assert 'Общая готовность проекта: 80%' in tekst(r) and '• принят — Z2 · вторая сотня (вес 30)' in p, tekst(r)
+    assert 'Готовность направлений: 80%' in tekst(r) and '• принят — Z2 · вторая сотня (вес 30)' in p, tekst(r)
     assert 'режим состава «по реестру»' in p and 'только по приёмке текущей ревизии' not in p
     with s.tx(akt, True) as c:
         assert c.execute('SELECT count(*) FROM verdicts').fetchone()[0] == 1                         # одна настоящая (prinyat) — задним числом ничего не пишем
@@ -200,7 +200,7 @@ def test_zadachi_net_v_baze_ne_schitayutsya(tmp_path, monkeypatch):
     akt, dom = aktivnaya(tmp_path, pokazano='')
     prinyat(akt)
     r = vyd(akt, dom, tmp_path, '09:02')
-    assert 'не проверяется (задачи нет в базе): Z99' in plan_tekst(r) and 'Общая готовность проекта: 50%' in tekst(r)
+    assert 'не проверяется (задачи нет в базе): Z99' in plan_tekst(r) and 'Готовность направлений: 50%' in tekst(r)
 
 
 def test_sobytie_sostava_odin_raz_na_fajl(tmp_path, monkeypatch):
@@ -281,7 +281,7 @@ def test_povtor_posle_sboya_transporta(tmp_path, monkeypatch):
     assert vyd(akt, dom, tmp_path, '09:17', zapisi=[])['vypusk'] is None
     dv.ne_doshlo(akt, r1['vypusk'], 'проверка')
     r2 = vyd(akt, dom, tmp_path, '09:32')
-    assert 'Общая готовность проекта: 50%' in tekst(r1) and 'Общая готовность проекта: 50%' in tekst(r2)
+    assert 'Готовность направлений: 50%' in tekst(r1) and 'Готовность направлений: 50%' in tekst(r2)
     assert plan_tekst(r2).count('Как считается готовность:') == 1
 
 
@@ -350,7 +350,7 @@ def test_vne_sostava_v_svodke_i_plane(tmp_path, monkeypatch):
     akt, dom = aktivnaya(tmp_path, pokazano='')
     r = vyd(akt, dom, tmp_path, '09:02')
     t, p = tekst(r), plan_tekst(r)
-    assert 'Общая готовность проекта: 99%' in t and re.search(r'(?m)^1\. Покраска \| 99% · состав неполон: Z1, Z4$', t), t
+    assert 'Готовность направлений: 99%' in t and re.search(r'(?m)^1\. Покраска \| 99% · состав неполон: Z1, Z4$', t), t
     assert 'Все этапы состава приняты, но в работе задачи вне состава.' in t and 'Все этапы направления приняты.' not in t
     assert 'Вне состава, направление не назначено' not in t
     assert 'открытые задачи вне состава в % не входят' in p and 'Как считается' not in t
@@ -361,4 +361,4 @@ def test_vne_sostava_v_svodke_i_plane(tmp_path, monkeypatch):
     t, p = tekst(r), plan_tekst(r)
     assert 'Вне состава, направление не назначено: Z90, Z91, Z92, Z93, Z94, Z95 … ещё 2 — в /plan' in t, t
     assert 'Вне состава, направление не назначено: Z90, Z91, Z92, Z93, Z94, Z95, Z96, Z97' in p
-    assert re.search(r'(?m)^1\. Покраска \| 100%$', t) and 'Общая готовность проекта: 99%' in t, t        # направление без своих — 100, общая — нет
+    assert re.search(r'(?m)^1\. Покраска \| 100%$', t) and 'Готовность направлений: 99%' in t, t        # направление без своих — 100, общая — нет

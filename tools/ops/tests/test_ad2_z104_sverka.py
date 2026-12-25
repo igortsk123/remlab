@@ -12,7 +12,7 @@ import transport as tr  # noqa: E402
 def test_shapka_obrazca_uznaetsya_v_sverke_transporta():
     for pervaya in ('*Обход 09:02 пт*', '*📊 RemLab \\| Статус на 09:02, пятница*', '📊 RemLab | Статус на 09:02, пятница'):
         assert tr.otpechatok(pervaya + '\nещё строка')['shapka'] is True, pervaya
-    for ne_shapka in ('привет', 'Статус на 09:02', '*Общая готовность проекта: 50%*'):
+    for ne_shapka in ('привет', 'Статус на 09:02', '*Готовность направлений: 50%*'):
         assert tr.otpechatok(ne_shapka + '\nещё')['shapka'] is False, ne_shapka
 
 

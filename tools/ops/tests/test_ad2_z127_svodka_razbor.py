@@ -91,3 +91,14 @@ def test_vne_sostava_ne_derzhit_zakrytuyu_zhurnalom():
           dict(id="Z3", pr=5, razdel="", kto=""), dict(id="Z4", pr=5, razdel="", kto="", zakryta_zhurnal=True), dict(id="Z5", pr=5, razdel="", kto="")]
     po_napr, bez_napr = sg.vne_sostava(sost, zz, {})
     assert po_napr == {"d1": ["Z3"]} and bez_napr == ["Z5"], (po_napr, bez_napr)
+
+
+def test_zagolovok_gotovnosti_s_chislom_otkrytyh_vne_sostava():
+    """Решение директора 25.12 (TG 5570): «Готовность направлений: 86% (вне состава открыто N задач)»; склонение; ничего вне состава — без скобок. Убери счёт vne/vne_bez_napr или склонение — красный."""
+    import svodka_shablon as shb
+    g = lambda vne, bez: dict(obshchaya=86, napravleniya=[dict(vne=vne)], vne_bez_napr=bez)
+    assert shb.zagolovok_gotovnosti(g(["Z1", "Z2"], ["Z3", "Z4", "Z5", "Z6", "Z7"])) == "*Готовность направлений: 86% (вне состава открыто 7 задач)*"
+    assert shb.zagolovok_gotovnosti(g(["Z1"], [])) == "*Готовность направлений: 86% (вне состава открыто 1 задача)*"
+    assert shb.zagolovok_gotovnosti(g([], ["Z3", "Z4", "Z5"])) == "*Готовность направлений: 86% (вне состава открыто 3 задачи)*"
+    assert "открыто 11 задач)" in shb.zagolovok_gotovnosti(g(["Z%d" % i for i in range(11)], [])) and "открыто 21 задача)" in shb.zagolovok_gotovnosti(g(["Z%d" % i for i in range(21)], []))
+    assert shb.zagolovok_gotovnosti(g([], [])) == "*Готовность направлений: 86%*"

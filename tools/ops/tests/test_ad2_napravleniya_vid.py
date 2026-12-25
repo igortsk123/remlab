@@ -230,7 +230,7 @@ def test_9_blokov_polnyj_uroven_kogda_mesta_hvataet(tmp_path, monkeypatch):
     t = tekst(db, md=False)
     assert sum(1 for x in t if x.startswith('Делаем:')) == 9 and any('Цель: тур не падает.' in x for x in t)
     assert 'Делаем: план пишет рабочий. Цель: вы видите IP.' in t and '2. Админ /try — задач пока нет' in t
-    assert 'Общая готовность проекта' in ' '.join(t)                                                         # общая готовность осталась
+    assert 'Готовность направлений' in ' '.join(t)                                                         # общая готовность осталась
 
 
 def test_plan_novye_bloki_i_po_zadacham(tmp_path, monkeypatch):
