@@ -26,6 +26,7 @@ import pokazano as pk  # noqa: E402  — «готовое показать од�
 
 DNI_POLNYE = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье']
 NET_DANNYH = 'нет свежих данных'
+NIKTO = 'сейчас никто не работает'             # данные свежие, живых назначений на задачи направления нет (Z127, разбор сводки 16:32: «Показ /try 100 %» + «нет свежих данных» сбивало)
 ZHIVYE = ('issued', 'acked', 'running', 'review')                  # назначения, по которым рабочий занят задачей
 MAKS_CHTO = 90
 
@@ -254,7 +255,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
             ids = [e['z'] for e in n['etapy']] + list(n.get('vne') or [])   # задачи вне состава этого направления — тоже его рабочие (круг 2 Astra А6)
             out.append(f"{i}. {n['nazvanie']} | {n['pct']}%" + (f" · состав неполон: {spisok_z(n['vne'])}" if n['vne'] else ''))
             rn = rabotniki_napravleniya(c, now, ids) if c is not None else None
-            out.append('👷 ' + (' · '.join(f'{m} — {k}' for m, k in rn.items()) if rn else NET_DANNYH))
+            out.append('👷 ' + (' · '.join(f'{m} — {k}' for m, k in rn.items()) if rn else (NIKTO if c is not None and tsikl(c, now)[1] else NET_DANNYH)))   # Z127: цикл свежий, назначений нет — «никто», а не «нет данных»
             pr = predlozheniya(n, po_id, stoit, rn is not None, gotovo=not gp)
             if pr:
                 out.append(' '.join(pr))

@@ -237,6 +237,9 @@ def ocenki_otkrytyh(c, now, otkr, okna):
     kom = hz.kommity(now) if any(o['stoit'] is not None for o in ocenki.values()) and not os.environ.get('AD2_BEZ_SETI') else {}   # git — только когда есть кому «стоять»; тесты AD2 его не зовут
     if kom:
         ocenki = {z['id']: (ocenka(z, kom) if ocenki[z['id']]['stoit'] is not None else ocenki[z['id']]) for z in otkr}
+    for z in ne_v_rabote_zhurnalom():                                # закрытая/в очереди/на паузе по журналу — не «стоит» (ни в шапке, ни в хвосте /plan)
+        if z in ocenki and ocenki[z]['stoit'] is not None:
+            ocenki[z] = dict(ocenki[z], stoit=None, ist=None)
     return ocenki
 
 
@@ -491,6 +494,23 @@ def zakrytye_zhurnalom(d=None):
         return set()
 
 
+NE_V_RABOTE_ZHURNAL = ('ZAKRYT', 'OTMENENA', 'OCHERED', 'NOVAYA', 'PAUZA')   # по журналу задача НЕ в работе: закрыта, снята, в очереди, на паузе — «стоять» ей не за кем
+
+
+def ne_v_rabote_zhurnalom(d=None):
+    """Z127 (разбор сводки 16:32, TG 5570): {Z} задач, которые в журнале задач не в работе. «Стоит N ч» про такую — ложь: закрытую (Z129) показывали «стоит 2 ч» по
+    СТАРОМУ проценту реестра, освобождённую/в очереди (Z90, Z102) — по последнему окну рабочего. Журнал не читается / сети нет (тесты) — пусто: как раньше."""
+    if os.environ.get('AD2_BEZ_SETI'):
+        return set()
+    try:
+        sys.path[:0] = [os.path.join(HERE, '..')]
+        import zhurnal_zadach as ZZ
+        st, _ = ZZ.sostoyanie(d)
+        return {z for z, zs in st['z'].items() if zs['status'] in NE_V_RABOTE_ZHURNAL}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, shablon=False, gotovoe='off', pokaz=None):
     """Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из последней ДОШЕДШЕЙ сводки; застрявшие — ход > SVEZHO_CH.
     voprosy — строки ❓ директора: по формату — в текст (≤ MAKS_VOPROSOV), прочие — в /plan. proch — словарь-приёмник (None — не нужен) для того, что
@@ -508,7 +528,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
     for z in zz:
         z['prinyata'] = z['id'] in pri['prinyatye']
         z['zakryta_zhurnal'] = z['id'] in zakryty
-        z['prin'] ='novoe' if z['id'] in pri['k_vypusku'] else None
+        z['prin'] = 'novoe' if z['id'] in pri['k_vypusku'] else None
     cikly = c.execute('SELECT snapshot,slot_utc FROM cycles ORDER BY slot_utc DESC LIMIT 2').fetchall()
     prezhde = None
     for (rid,) in c.execute("""SELECT d.report FROM deliveries d JOIN history h ON h.subject=d.report AND h.kind='delivered'
