@@ -135,11 +135,38 @@ def stoimost_chasa(r, ceny):
     """Цена часа вычислительного ресурса; None — цены нет (такой ресурс сторож считает неизвестным по цене и гасит)."""
     if r['tip'] == 'vm':
         vid = 'spot' if r.get('spot') else 'obych'
-        return ceny.get(f"{r.get('sku')}|{r.get('loc')}|{vid}", ceny.get(f"{r.get('sku')}|{vid}"))      # живая цена региона; затем цена из файла «размер|вид»
+        p = ceny.get(f"{r.get('sku')}|{r.get('loc')}|{vid}", ceny.get(f"{r.get('sku')}|{vid}"))      # живая цена региона; затем цена из файла «размер|вид»
+        return p if isinstance(p, (int, float)) and not isinstance(p, bool) and p > 0 else None    # ноль/не число — цены нет (платная машина не бывает бесплатной)
     if r['tip'] == 'ca_job':
         pv, pg = ceny.get('ca_vcpu_s'), ceny.get('ca_gib_s')
         return None if pv is None or pg is None else (r.get('vcpu', 0) * pv + r.get('gib', 0) * pg) * 3600
     return 0.0
+
+
+def tsena_dlya_scheta(r, ceny):
+    """(цена часа, откуда) для расчёта предохранителя. Известная — «est». Неизвестной не бывает: нет живой цены и нет в файле → САМАЯ ДОРОГАЯ из известных цен
+    того же класса (видеокарты / обычные машины, тот же вид spot/обычная), «maks»; в этом классе нет вообще ни одной — запасное `neizvestnaya_chas` (10 долл./ч).
+    Решение владельца 25.12 (TG 5577/5578, совет шаг 4): отсутствие цены не повод ни гасить, ни молчать — расход считается с запасом, а владелец узнаёт К3."""
+    p = stoimost_chasa(r, ceny)
+    if p is not None:
+        return p, 'est'
+    if r.get('tip') == 'vm':
+        vid = 'spot' if r.get('spot') else 'obych'
+        gpu = r.get('sku') in GPU_KLASS
+        izv = [v for k, v in ceny.items() if isinstance(k, str) and k.endswith('|' + vid) and k.count('|') >= 1 and isinstance(v, (int, float)) and not isinstance(v, bool)
+               and v > 0 and ((k.split('|')[0] in GPU_KLASS) == gpu)]
+        if izv:
+            return float(max(izv)), 'maks'
+    return float(ceny.get('neizvestnaya_chas', 10.0)), 'maks'
+
+
+def bez_ceny(snimok, ceny, now):
+    """Работающие машины и задачи сборки без цены (кроме льготы при временном сбое сайта цен) — подписи для К3, без денег."""
+    out = []
+    for r in snimok.get('resursy', []):
+        if r.get('tip') in ('vm', 'ca_job') and r.get('rabotaet') and stoimost_chasa(r, ceny) is None and not vremennyj_sboj_cen(r, ceny, now):
+            out.append(str(r.get('sku') or r['tip']))
+    return sorted(set(out))
 
 
 SBOJ_CEN_LGOTA_S = 900      # сайт цен не ответил (сеть, не 200): машину без цены не гасим 15 минут; расход за это время считается по «неизвестной» цене (дорого)
@@ -168,9 +195,7 @@ def nakopit(c, now, snimok, ceny):
     vsego = 0.0
     for r in snimok.get('resursy', []):
         if r['tip'] in ('vm', 'ca_job') and r.get('rabotaet'):
-            p = stoimost_chasa(r, ceny)
-            if p is None:
-                p = ceny.get('neizvestnaya_chas', 10.0)     # нет цены — считаем дорого, чтобы не пропустить
+            p = tsena_dlya_scheta(r, ceny)[0]               # нет цены — самая дорогая цена класса (запас, чтобы не пропустить)
             a = max(t0, utc(r['nachalo'])) if r.get('nachalo') else t0
             while a < now:                                  # пропуск тиков — по часовым кускам, не одной строкой «за последний час»
                 b = min(now, a + timedelta(hours=1))
@@ -482,8 +507,12 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                     sn = sost(c, 'gpt_snyato', [])
                     sn.append(dict(ts=now.isoformat(), resurs=n['resurs'], prichina=n['prichina'], razv=r_.get('razv_info', [])))
                     sost_zapisat(c, 'gpt_snyato', sn)
-            for kluch_, nazv_, glag_ in (('gpt_schet', 'потолок GPT по токенам', ('работает', 'работал')), ('servisy_schet', 'потолки сервисов по счёту Azure', ('работают', 'работали'))):
-                d_ = snimok.get(kluch_)                      # К3: не работает ≥ 30 мин — сказать (раз в 6 ч); снова работает — одно «снова работает», если об этом говорили
+            bc_ = bez_ceny(snimok, ceny, now)
+            schety_ = dict(gpt_schet=snimok.get('gpt_schet'), servisy_schet=snimok.get('servisy_schet'),
+                           ceny_schet=dict(ok=not bc_, oshibka=f"{', '.join(bc_[:3])} — расход считается по самой дорогой цене такого класса"))
+            for kluch_, nazv_, glag_ in (('gpt_schet', 'потолок GPT по токенам', ('работает', 'работал')), ('servisy_schet', 'потолки сервисов по счёту Azure', ('работают', 'работали')),
+                                         ('ceny_schet', 'цены размеров машин', ('известны', 'были известны'))):
+                d_ = schety_.get(kluch_)                     # К3: не работает ≥ 30 мин — сказать (раз в 6 ч); снова работает — одно «снова работает», если об этом говорили
                 if not d_:
                     continue
                 nach_ = sost(c, kluch_ + '_ne_ok_s')

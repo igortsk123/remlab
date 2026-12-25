@@ -15,7 +15,9 @@ def test_net_ceny_ne_gasit_ne_pishet_vladeltsu_a_v_zhurnal_raz_v_6_chasov(s):
     for k in (0, 16, 30, 60):                                   # сайт цен лёг и лежит дольше 15 минут — раньше это гасило машину и слало в чат
         s.tik('boevoj', now=T0 + timedelta(minutes=k))
     assert s.fa.zapisi() == [] and s.fa.vms[vmid('vm1')]['run'] is True, [x.split(' — ', 1)[-1] for x in s.zhurnal()]     # ничего не выключено
-    assert s.outbox() == []                                                              # владельцу в чат — ни слова
+    ob = s.outbox()                                                                      # владельцу — ОДНО К3 с 30-й минуты («цены не известны»), без денег и без догадок
+    assert len(ob) == 1 and 'цены размеров машин не известны' in ob[0] and 'Standard_D8as_v5' in ob[0], ob
+    assert 'долл' not in ob[0] and not any(ch.isdigit() for ch in ob[0].split(': ', 1)[-1].replace('Standard_D8as_v5', '').replace('2026', '')), ob
     z = [x for x in s.zhurnal() if 'нет цены' in x]
     assert len(z) == 1 and 'расход считается по счёту Azure' in z[0]                     # в журнал — один раз, а не каждую минуту
     assert 'считаю дорого' not in s.vse_teksty()                                         # бот не рассуждает и не догадывается
