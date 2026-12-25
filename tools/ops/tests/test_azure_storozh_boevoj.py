@@ -520,7 +520,7 @@ def test_zhivye_ceny_spot_i_obychnaya_без_windows_и_кэш_на_сутки(s
     az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
     sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
     k = AZ.ceny_zhivye(s.fa, sn, None, T0)
-    assert k['ceny'] == {'Standard_D8as_v5|spot': 0.08, 'Standard_D8as_v5|obych': 0.4}
+    assert k['ceny'] == {'Standard_D8as_v5|westeurope|spot': 0.08, 'Standard_D8as_v5|westeurope|obych': 0.4}
     n = len(s.fa.vyzovy)
     assert AZ.ceny_zhivye(s.fa, sn, k, T0 + timedelta(hours=23)) is k and len(s.fa.vyzovy) == n
     assert AZ.ceny_zhivye(s.fa, sn, k, T0 + timedelta(hours=25))['ts'] != k['ts']
@@ -536,7 +536,7 @@ def test_ceny_novyj_razmer_dochityvaetsya_srazu_a_ne_cherez_sutki(s):
     s.fa.vm('vm1')
     sn, _ = AZ.snimok(az, sub, 'RemLab', T0 + timedelta(minutes=40), {})
     k2 = AZ.ceny_zhivye(s.fa, sn, kesh, T0 + timedelta(minutes=40))
-    assert k2['ceny'] == {'Standard_D8as_v5|spot': 0.08, 'Standard_D8as_v5|obych': 0.4}
+    assert k2['ceny'] == {'Standard_D8as_v5|westeurope|spot': 0.08, 'Standard_D8as_v5|westeurope|obych': 0.4}
     assert k2['ts'] == kesh['ts']                                                   # срок кэша не продлеваем
     n = len(s.fa.vyzovy)
     assert AZ.ceny_zhivye(s.fa, sn, k2, T0 + timedelta(minutes=41)) is k2 and len(s.fa.vyzovy) == n     # цена есть — в сеть не ходим
@@ -563,9 +563,9 @@ def test_ceny_nuzhnyj_vid_a_ne_lyuboj_i_staryj_format_kesha(s):
     s.fa.vm('vm1', spot=False)
     az, sub = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
     sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
-    staryj = dict(ts=T0.isoformat(), ceny={'Standard_D8as_v5|spot': 0.08})
+    staryj = dict(ts=T0.isoformat(), ceny={'Standard_D8as_v5|westeurope|spot': 0.08})
     k = AZ.ceny_zhivye(s.fa, sn, staryj, T0 + timedelta(minutes=5))
-    assert k['ceny']['Standard_D8as_v5|obych'] == 0.4 and k['ts'] == staryj['ts'] and k['sboj'] == {}
+    assert k['ceny']['Standard_D8as_v5|westeurope|obych'] == 0.4 and k['ts'] == staryj['ts'] and k['sboj'] == {}
     s.fa.vm('vm1', spot=True)                                                       # spot-машине хватает spot-цены: в сеть не ходим
     sn2, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
     n = len(s.fa.vyzovy)
@@ -578,15 +578,15 @@ def test_ceny_sboj_zaprosa_pomechaetsya_i_snimaetsya_posle_vosstanovleniya(s):
     sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
     s.fa.kod['prices.azure.com'] = 500
     k = AZ.ceny_zhivye(s.fa, sn, None, T0)
-    assert k['ceny'] == {} and k['sboj'] == {'Standard_D8as_v5|spot': T0.isoformat()}
+    assert k['ceny'] == {} and k['sboj'] == {'Standard_D8as_v5|westeurope|spot': T0.isoformat()}
     n = len(s.fa.vyzovy)
     k2 = AZ.ceny_zhivye(s.fa, sn, k, T0 + timedelta(minutes=9))
     assert k2 is k and len(s.fa.vyzovy) == n                                        # до 10 минут не повторяем
     k3 = AZ.ceny_zhivye(s.fa, sn, k, T0 + timedelta(minutes=11))
-    assert len(s.fa.vyzovy) == n + 1 and k3['sboj'] == {'Standard_D8as_v5|spot': T0.isoformat()}     # повтор упал: метка — время ПЕРВОГО провала
+    assert len(s.fa.vyzovy) == n + 1 and k3['sboj'] == {'Standard_D8as_v5|westeurope|spot': T0.isoformat()}     # повтор упал: метка — время ПЕРВОГО провала
     del s.fa.kod['prices.azure.com']
     k4 = AZ.ceny_zhivye(s.fa, sn, k3, T0 + timedelta(minutes=22))
-    assert k4['ceny']['Standard_D8as_v5|spot'] == 0.08 and k4['sboj'] == {}
+    assert k4['ceny']['Standard_D8as_v5|westeurope|spot'] == 0.08 and k4['sboj'] == {}
 
 
 def test_tik_sboj_cen_lgota_15_minut_potom_net_ceny_osvobodit(s):
@@ -618,12 +618,29 @@ def test_tik_pustoj_prajs_razmera_bez_sboya_srazu_net_ceny(s):
     assert 'нет цены Standard_Nope_v9' in s.vse_teksty()
 
 
+def test_ceny_odin_razmer_v_dvuh_regionah_kazhdyj_po_svoej_cene_a_fajl_glavnee(s):
+    """Astra, круг 1 (в): ключ цены был «размер|вид» без региона — цена одного региона подменяла другую. Теперь «размер|регион|вид»; цена из файла «размер|вид» главнее."""
+    def prajs(method, url, zag, telo, taimaut=15):
+        reg = re.search(r'armRegionName eq .([a-z]+)', urllib.parse.unquote_plus(url)).group(1)
+        return 200, {'Items': [dict(currencyCode='USD', retailPrice={'swedencentral': 4.0, 'germanywestcentral': 5.0}[reg], skuName='NC24ads A100 v4', productName='NCads')]}
+    vm_a = dict(tip='vm', sku='Standard_NC24ads_A100_v4', loc='swedencentral', spot=False)
+    vm_b = dict(vm_a, loc='germanywestcentral')
+    k = AZ.ceny_zhivye(prajs, dict(resursy=[vm_a, vm_b]), None, T0)
+    assert k['ceny'] == {'Standard_NC24ads_A100_v4|swedencentral|obych': 4.0, 'Standard_NC24ads_A100_v4|germanywestcentral|obych': 5.0}
+    assert G.stoimost_chasa(vm_a, k['ceny']) == 4.0 and G.stoimost_chasa(vm_b, k['ceny']) == 5.0
+    assert G.stoimost_chasa(dict(vm_a, loc='uksouth'), k['ceny']) is None                       # региона нет в кэше — цены нет, чужую не подставляем
+    assert G.stoimost_chasa(dict(vm_a, loc='uksouth'), {'Standard_NC24ads_A100_v4|obych': 7.0}) == 7.0     # цена из файла — на любой регион
+    staryj = dict(ts=T0.isoformat(), ceny={'Standard_NC24ads_A100_v4|obych': 4.0})                # кэш прежнего формата: цену без региона отбрасываем и спрашиваем заново
+    k2 = AZ.ceny_zhivye(prajs, dict(resursy=[vm_b]), staryj, T0 + timedelta(minutes=1))
+    assert k2['ceny'] == {'Standard_NC24ads_A100_v4|germanywestcentral|obych': 5.0}
+
+
 def test_файл_цен_главнее_живых(s):
     s.fa.vm('vm1', cpu=90.0, set_b=5e7)
     s.ceny.write_text(json.dumps({'Standard_D8as_v5|spot': 7.0}))
     s.tik('chitat')
     c = G.otkryt(str(s.t / 'g.sqlite'))
-    assert G.sost(c, 'ceny_kesh')['ceny']['Standard_D8as_v5|spot'] == 0.08   # живая цена в кэше, а расчёт идёт по файлу (проверено ниже)
+    assert G.sost(c, 'ceny_kesh')['ceny']['Standard_D8as_v5|westeurope|spot'] == 0.08   # живая цена в кэше, а расчёт идёт по файлу (проверено ниже)
     s.tik('chitat', T0 + timedelta(minutes=60))
     assert round(c.execute('SELECT sum(summa) FROM rashod').fetchone()[0], 2) == 7.0
 
@@ -637,7 +654,7 @@ def test_azure_storozh_только_стандартная_библиотека_
     moduli |= {u.module.split('.')[0] for u in ast.walk(ast.parse(t)) if isinstance(u, ast.ImportFrom)}
     assert moduli <= set(sys.stdlib_module_names), moduli
     hosty = set(re.findall(r'https://[a-z.]+', t))
-    assert hosty == {'https://management.azure.com', 'https://login.microsoftonline.com', 'https://prices.azure.com'}, hosty
+    assert hosty == {'https://management.azure.com', 'https://login.microsoftonline.com', 'https://prices.azure.com', 'https://www.ecb.europa.eu'}, hosty   # ЕЦБ — курс фунта, без ключей
 
 
 def test_sekret_не_попадает_в_исключения_и_repr():
@@ -1232,12 +1249,15 @@ def test_raskhod_ne_chitaetsya_posle_nachala_gashenia_ochered_ne_sbrasyvaetsya(s
     assert len(G.sost(c, 'gas_servisy')) == 1 and G.sost(c, 'gas_servisy')[next(iter(G.sost(c, 'gas_servisy')))]['popytok'] == 1
 
 
-def test_gde_schet_v_funtah_bez_kursa_ne_srabatyvaet_a_s_kursom_umnozhaetsya(s):
+def test_gde_schet_v_funtah_kurs_zapasnoj_iz_faila_i_1_34_a_ne_molchanie(s):
+    """Счёт в фунтах; ЕЦБ в тесте недоступен → запасной курс: свой из файла порогов, а без него 1,34 (директор 25.12, ❓101). Раньше без курса потолки молча не работали."""
     sv_stend(s, 8, ras=17.0)
     s.fa.valyuta = 'GBP'
-    s.tik('boevoj')
-    assert s.fa.zapisi() == [] and any('курса для неё нет' in x for x in s.zhurnal())
     p = json.loads(s.porogi.read_text())
+    p['kurs_gbp'] = 1.1                                                            # 17 £ × 1,1 = 18,7 долл. < 20: потолок не достигнут
+    s.porogi.write_text(json.dumps(p))
+    s.tik('boevoj')
+    assert s.fa.zapisi() == [] and not any('курса для неё нет' in x for x in s.zhurnal())
     p['kurs_gbp'] = 1.25                                                           # 17 £ × 1,25 = 21,25 долл. ≥ 20
     s.porogi.write_text(json.dumps(p))
     s.tik('boevoj', T0 + timedelta(minutes=20))
@@ -1245,6 +1265,57 @@ def test_gde_schet_v_funtah_bez_kursa_ne_srabatyvaet_a_s_kursom_umnozhaetsya(s):
     s.fa.valyuta = 'EUR'
     with pytest.raises(AZ.Oshibka, match='курса'):
         AZ.schet_servisov(AZ.iz_okruzheniya(ENV, 'chitat', s.fa)[0], OBL, T0, 1.25)
+
+
+def test_gde_schet_v_funtah_bez_kursa_v_faile_beryotsya_1_34(s):
+    sv_stend(s, 8, ras=17.0)                                                       # 17 £ × 1,34 = 22,78 долл. ≥ 20
+    s.fa.valyuta = 'GBP'
+    s.tik('boevoj')
+    assert [m for m, _ in s.fa.zapisi()] == ['DELETE']
+
+
+def test_kurs_ecb_razbor_i_krug_zapasnyh(tmp_path):
+    xml = "<Cube time='2026-12-24'><Cube currency='USD' rate='1.1700'/><Cube currency='GBP' rate='0.8700'/></Cube>"
+    assert AZ.kurs_iz_ecb(xml) == (1.3448, '2026-12-24')
+    for plohoj in ('', xml.replace('GBP', 'JPY'), xml.replace('0.8700', '0.0100'), xml.replace("time='2026-12-24'", '')):
+        with pytest.raises(AZ.Oshibka):
+            AZ.kurs_iz_ecb(plohoj)
+    f, chisl = str(tmp_path / 'kurs.json'), []
+
+    def horosho(url):
+        assert url == AZ.KURS_ECB_URL
+        chisl.append(1)
+        return xml
+
+    def plohoj_set(url):
+        chisl.append(1)
+        raise AZ.Oshibka('сеть')
+    assert AZ.kurs_gbp_zhivoj(f, T0, None, plohoj_set) == dict(kurs=1.34, istochnik='zapas', data=None)       # ничего нет → 1,34
+    assert AZ.kurs_gbp_zhivoj(f, T0 + timedelta(minutes=30), 1.2, plohoj_set)['kurs'] == 1.2 and len(chisl) == 1     # сбой: не чаще раза в час; свой курс — запасной
+    assert AZ.kurs_gbp_zhivoj(f, T0 + timedelta(minutes=61), 9.0, plohoj_set)['kurs'] == 1.34 and len(chisl) == 2   # негодный свой курс (вне 0,5–3) не берём
+    assert AZ.kurs_gbp_zhivoj(f, T0 + timedelta(hours=3), None, horosho) == dict(kurs=1.3448, istochnik='ecb', data='2026-12-24')
+    n = len(chisl)
+    assert AZ.kurs_gbp_zhivoj(f, T0 + timedelta(hours=22), None, plohoj_set)['istochnik'] == 'ecb' and len(chisl) == n    # свежий кэш — в сеть не ходим
+    r = AZ.kurs_gbp_zhivoj(f, T0 + timedelta(days=2), 1.2, plohoj_set)                                           # сутки прошли, ЕЦБ молчит → прошлый курс
+    assert r == dict(kurs=1.3448, istochnik='kesh', data='2026-12-24')
+    r = AZ.kurs_gbp_zhivoj(f, T0 + timedelta(days=9), 1.2, plohoj_set)                                           # старше 7 суток → запасной
+    assert r['kurs'] == 1.2 and r['istochnik'] == 'zapas'
+    assert AZ.kurs_gbp_zhivoj(None, T0, 1.25)['kurs'] == 1.25 and AZ.kurs_gbp_zhivoj(None, T0)['kurs'] == 1.34   # без файла кэша — без сети
+
+
+def test_tik_beryot_zhivoj_kurs_ecb_pered_zapasnym(s):
+    sv_stend(s, 8, ras=17.0)
+    s.fa.valyuta = 'GBP'
+    p = json.loads(s.porogi.read_text())
+    p['kurs_gbp'] = 1.1                                                            # свой курс дал бы 18,7 < 20, а ЕЦБ — 1,3448 → 22,86 ≥ 20
+    s.porogi.write_text(json.dumps(p))
+    xml = "<Cube time='2026-12-23'><Cube currency='USD' rate='1.1700'/><Cube currency='GBP' rate='0.8700'/></Cube>"
+    argv = ['--baza', str(s.t / 'g.sqlite'), '--porogi', str(s.porogi), '--puls', str(s.puls), '--zhurnal', str(s.zh), '--sejchas', T0.isoformat(),
+            'tik', '--ceny', str(s.ceny), '--azure', '--rezhim-fajl', str(s.rez), '--kontroller-fajl', str(s.kont), '--outbox', str(s.out)]
+    s.rez.write_text('boevoj')
+    assert G.main(argv, http=s.fa, kurs_fetch=lambda url: xml) == 0
+    assert [m for m, _ in s.fa.zapisi()] == ['DELETE']
+    assert json.load(open(s.t / 'kurs-ecb.json'))['kurs'] == 1.3448
 
 
 def test_nepolnyj_otvet_rashodov_eto_oshibka_a_ne_summa(s):

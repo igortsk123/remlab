@@ -1221,8 +1221,9 @@ class Bot:
 
     def __init__(self, token: str, net=http, spat=time.sleep, zhurnal=None, klyuch_file=KLYUCH_FILE, gruppy=None, sejchas=None,
                  kontroller_file=None, kontroller_uid=None, puls_file=None, porogi_file=None, outbox=None, alerts_file=None, porogi_log=None,
-                 ceny_file=None):
+                 ceny_file=None, kurs_fajl=None, kurs_fetch=None):
         self._token = token
+        self.kurs_fajl, self.kurs_fetch = kurs_fajl, kurs_fetch      # kurs_fajl=None — живого курса нет, берём kurs_gbp из файла порогов (как раньше)
         self.ceny_file = ceny_file or CENY_FAJL
         self.outbox = outbox or OUTBOX
         self.alerts_files = [alerts_file] if alerts_file else list(ZHURNAL_TREVOG)
@@ -2034,13 +2035,19 @@ class Bot:
     def _hhmm(self, ts: float) -> str:
         return datetime.fromtimestamp(ts, _LONDON or timezone.utc).strftime('%H:%M')
 
+    def _kurs(self, p: dict | None) -> float | None:
+        """Доллары за фунт: ЕЦБ раз в сутки (общий кэш со сторожем), при сбое — прошлый курс, затем kurs_gbp из файла порогов, затем 1,34. Без kurs_fajl — только файл порогов."""
+        if not self.kurs_fajl:
+            return P.kurs_gbp(p)
+        return AZ.kurs_gbp_zhivoj(self.kurs_fajl, self.sejchas(), P.kurs_gbp(p), self.kurs_fetch)['kurs']
+
     def _rashod_iz_kesha(self, p: dict) -> tuple[float | None, float | None]:
         """(за месяц, за сегодня) в долларах из счёта Azure, который уже прочитан для «Сервисов» (не старше часа). Новых запросов к Azure не делаем:
         нет свежих данных или курса — (None, None), и экран показывает только пороги."""
         kesh, t = getattr(self, '_sv_kesh', None), self.sejchas().timestamp()
         if not kesh or not 0 <= t - kesh[0] < 3600:
             return None, None
-        ch = SE.chisla({'rashod': kesh[1], 'kurs': P.kurs_gbp(p)})
+        ch = SE.chisla({'rashod': kesh[1], 'kurs': self._kurs(p)})
         return (None, None) if ch['prichina'] else (ch['itogo'], ch['segodnya'])
 
     def ekran_porogov(self) -> tuple[str, dict]:
@@ -2245,7 +2252,7 @@ class Bot:
         london = _LONDON or timezone.utc
         m = dict(vremya=self.sejchas().astimezone(london))
         p, _ = self._tekushchie_porogi()
-        m.update(potolki=(p or {}).get('potolki') or {}, gpt_sutki=(p or {}).get('gpt_sutki'), mesyac_potolok=(p or {}).get('mesyac'), kurs=P.kurs_gbp(p))
+        m.update(potolki=(p or {}).get('potolki') or {}, gpt_sutki=(p or {}).get('gpt_sutki'), mesyac_potolok=(p or {}).get('mesyac'), kurs=self._kurs(p))
         kesh, t = getattr(self, '_sv_kesh', None), self.sejchas().timestamp()
         if obnovit and kesh and 0 <= t - kesh[0] < SERVISY_KESH_S:   # счёт Azure не чаще раза в 15 минут: показываем сохранённый и говорим, когда обновим
             m['obnovlenie_scheta'] = datetime.fromtimestamp(kesh[0] + SERVISY_KESH_S, london).strftime('%H:%M')
@@ -3136,7 +3143,7 @@ def main(argv=None) -> int:
     token = open(TOKEN_FILE, encoding='utf-8').read().strip()
     statef = os.path.join(STATE_DIR, 'bot-state.json')
     state = json.load(open(statef)) if os.path.exists(statef) else {}
-    bot = Bot(token, zhurnal=Zhurnal(os.path.join(STATE_DIR, 'bot.log')))
+    bot = Bot(token, zhurnal=Zhurnal(os.path.join(STATE_DIR, 'bot.log')), kurs_fajl=os.path.join(STATE_DIR, 'kurs-ecb.json'))
     with contextlib.suppress(Exception):
         bot.menyu()
 

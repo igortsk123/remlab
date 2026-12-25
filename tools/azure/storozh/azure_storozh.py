@@ -13,7 +13,9 @@
 только числовой код ответа и `error.code` Azure (короткая латиница).
 Всё, на что сторож действует, — внутри группы (`/subscriptions/<sub>/resourceGroups/<grupa>/providers/…`) и только из СВЕЖЕГО чтения.
 """
+import contextlib
 import json
+import os
 import re
 import urllib.error
 import urllib.parse
@@ -71,6 +73,88 @@ def http_urllib(method, url, zagolovki, telo, taimaut=15):
         return st, json.loads(b or b'{}')
     except ValueError:
         return st, {}
+
+
+# ── курс фунта (счёт Azure приходит в фунтах): ЕЦБ раз в сутки, запасное значение при сбое ──────────────────────────────────────────────
+KURS_ECB_URL = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml'
+KURS_ZAPAS = 1.34              # доллары за фунт, если ЕЦБ недоступен и своего курса нет (директор 25.12, ❓101)
+KURS_KESH_S, KURS_STARYJ_S, KURS_POVTOR_S = 86400, 7 * 86400, 3600     # свежий кэш — сутки; при сбое годен 7 суток; повтор запроса при сбое — раз в час
+KURS_MIN, KURS_MAX = 0.5, 3.0   # коридор, как у kurs_gbp в файле порогов
+
+
+def tekst_urllib(url, taimaut=10):
+    """Текст страницы ЕЦБ (только этот адрес, до 200 КБ, без ключей); сбой — Oshibka."""
+    if url != KURS_ECB_URL:
+        raise Oshibka('адрес вне списка')
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'remlab-guard'}), timeout=taimaut) as o:
+            if o.status != 200:
+                raise Oshibka(f'ЕЦБ: HTTP {o.status}')
+            return o.read(200_000).decode('utf-8', 'replace')
+    except (urllib.error.URLError, OSError, TimeoutError):
+        raise Oshibka('сеть') from None
+
+
+def kurs_iz_ecb(tekst):
+    """(доллары за фунт, дата ГГГГ-ММ-ДД) из eurofxref-daily.xml: USD за евро ÷ GBP за евро. Негодное — Oshibka."""
+    def stavka(valyuta):
+        m = re.search(r"currency=['\"]" + valyuta + r"['\"]\s+rate=['\"]([0-9.]+)['\"]", tekst)
+        return float(m.group(1)) if m else None
+    usd, gbp = stavka('USD'), stavka('GBP')
+    d = re.search(r"time=['\"](\d{4}-\d{2}-\d{2})['\"]", tekst)
+    if not usd or not gbp or not d or not KURS_MIN <= usd / gbp <= KURS_MAX:
+        raise Oshibka('ЕЦБ: курс не разобран')
+    return round(usd / gbp, 4), d.group(1)
+
+
+def _kurs_kesh(fajl):
+    """(годный кэш курса или None, время последней неудачной попытки или None)."""
+    try:
+        k = json.load(open(fajl, encoding='utf-8'))
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(k, dict):
+        return None, None
+    pop = k.get('popytka') if isinstance(k.get('popytka'), str) else None
+    try:
+        datetime.fromisoformat(k['ts'])
+        godnyj = isinstance(k.get('kurs'), (int, float)) and not isinstance(k.get('kurs'), bool) and KURS_MIN <= k['kurs'] <= KURS_MAX
+    except (KeyError, ValueError, TypeError):
+        godnyj = False
+    return (k if godnyj else None), pop
+
+
+def _kurs_zapisat(fajl, zapis):
+    with contextlib.suppress(OSError):
+        tmp = fajl + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(zapis))
+        os.replace(tmp, fajl)
+
+
+def kurs_gbp_zhivoj(fajl, now, zapas=None, fetch=None):
+    """Курс «доллары за фунт» → dict(kurs, istochnik, data): 'ecb' (свежий, не старше суток), 'kesh' (ЕЦБ не ответил, прошлый курс не старше 7 суток),
+    'zapas' (ничего нет: свой курс из файла порогов — параметр zapas, иначе KURS_ZAPAS). Кэш — файл fajl рядом с базой сторожа (общий у сторожа и бота, одна учётка);
+    после сбоя ЕЦБ не спрашиваем чаще раза в час. Ошибка записи кэша ничего не ломает. fajl=None — без сети, только запасное значение."""
+    k, pop = _kurs_kesh(fajl) if fajl else (None, None)
+    vozrast = (now - datetime.fromisoformat(k['ts'])).total_seconds() if k else None
+    if k and 0 <= vozrast < KURS_KESH_S:
+        return dict(kurs=k['kurs'], istochnik='ecb', data=k.get('data'))
+    try:
+        pora = not pop or (now - datetime.fromisoformat(pop)).total_seconds() >= KURS_POVTOR_S
+    except ValueError:
+        pora = True
+    if fajl and pora:
+        try:
+            kurs, data = kurs_iz_ecb((fetch or tekst_urllib)(KURS_ECB_URL))
+            _kurs_zapisat(fajl, dict(ts=now.isoformat(), kurs=kurs, data=data))
+            return dict(kurs=kurs, istochnik='ecb', data=data)
+        except Oshibka:
+            _kurs_zapisat(fajl, dict(k or {}, ts=(k or {}).get('ts', now.isoformat()), popytka=now.isoformat()))
+    if k and 0 <= vozrast < KURS_STARYJ_S:
+        return dict(kurs=k['kurs'], istochnik='kesh', data=k.get('data'))
+    ok = isinstance(zapas, (int, float)) and not isinstance(zapas, bool) and KURS_MIN <= zapas <= KURS_MAX
+    return dict(kurs=float(zapas) if ok else KURS_ZAPAS, istochnik='zapas', data=None)
 
 
 class Azure:
@@ -255,14 +339,14 @@ def ceny_zhivye(http, snimok_, kesh, now):
     sboj — когда запрос цен ПРОВАЛИЛСЯ (сеть, не 200): первое время провала по ключу «размер|вид»; сторож не считает такую машину «без цены» в течение льготы
     (Astra, круг 1: временный сбой сайта цен не должен сразу гасить машину). Пустой ответ без сбоя (размера в прайсе нет) — не сбой, льготы нет."""
     svezhij = bool(kesh and kesh.get('ts') and kesh.get('ceny') is not None and (now - datetime.fromisoformat(kesh['ts'])).total_seconds() < 86400)
-    ceny = dict((kesh or {}).get('ceny') or {})
+    ceny = {k: v for k, v in ((kesh or {}).get('ceny') or {}).items() if k.count('|') == 2}      # ключ «размер|регион|вид»; старые «размер|вид» (без региона, цена могла быть чужой) отбрасываем
     popytki = dict((kesh or {}).get('popytki') or {})
     sboj = dict((kesh or {}).get('sboj') or {})
     nuzhno = sorted({(r['sku'], r['loc'], 'spot' if r.get('spot') else 'obych') for r in snimok_.get('resursy', [])
                      if r['tip'] == 'vm' and r.get('sku') and r.get('loc')})
     if svezhij:
         def net_tseny(sku, loc, vid):
-            if f'{sku}|{vid}' in ceny:
+            if f'{sku}|{loc}|{vid}' in ceny:
                 return False
             t = popytki.get(f'{sku}|{loc}')
             return not t or (now - datetime.fromisoformat(t)).total_seconds() >= CENY_POVTOR_S
@@ -279,15 +363,15 @@ def ceny_zhivye(http, snimok_, kesh, now):
             st, d = 0, None
         if st != 200 or not isinstance(d, dict):
             for v in vidy:
-                sboj.setdefault(f'{sku}|{v}', now.isoformat())
+                sboj.setdefault(f'{sku}|{loc}|{v}', now.isoformat())
             continue
         for it in d.get('Items') or []:
             nm, pr = str(it.get('skuName', '')), str(it.get('productName', ''))
             if it.get('currencyCode') != 'USD' or 'Windows' in pr or 'Low Priority' in nm or not isinstance(it.get('retailPrice'), (int, float)):
                 continue
-            ceny[f"{sku}|{'spot' if 'Spot' in nm else 'obych'}"] = it['retailPrice']
+            ceny[f"{sku}|{loc}|{'spot' if 'Spot' in nm else 'obych'}"] = it['retailPrice']
         for v in vidy:
-            sboj.pop(f'{sku}|{v}', None)
+            sboj.pop(f'{sku}|{loc}|{v}', None)
     return dict(ts=kesh['ts'] if svezhij else now.isoformat(), ceny=ceny, popytki=popytki, sboj=sboj)
 
 

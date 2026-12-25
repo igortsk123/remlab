@@ -47,6 +47,25 @@ def tekst(mir):
     return re.sub(r'<[^>]+>', '', '\n'.join(T.otvety(mir)))
 
 
+def test_servisy_berut_zhivoj_kurs_ecb_a_pri_sboe_zapasnoj(tmp_path):
+    """Курс фунта — ЕЦБ раз в сутки (директор 25.12): без kurs_gbp в файле порогов экран всё равно показывает суммы; ЕЦБ молчит — запасные 1,34."""
+    xml = "<Cube time='2026-12-25'><Cube currency='USD' rate='1.1700'/><Cube currency='GBP' rate='0.8700'/></Cube>"
+    mir = mir_s_schetom()
+    b, _ = bot_s_kursom(tmp_path, mir, kurs=None)
+    b.kurs_fajl, b.kurs_fetch = str(tmp_path / 'kurs-ecb.json'), lambda url: xml
+    b.obrabotat(T.upd('/servisy'))
+    assert 'Потрачено ' + ('%.2f' % (VSEGO_GBP * 1.3448)).replace('.', ',') in tekst(mir)
+
+    def net(url):
+        raise B.AZ.Oshibka('сеть')
+    mir2 = mir_s_schetom()
+    (tmp_path / 'b').mkdir()
+    b2, _ = bot_s_kursom(tmp_path / 'b', mir2, kurs=None)
+    b2.kurs_fajl, b2.kurs_fetch = str(tmp_path / 'b' / 'kurs-ecb.json'), net
+    b2.obrabotat(T.upd('/servisy'))
+    assert 'Потрачено ' + ('%.2f' % (VSEGO_GBP * 1.34)).replace('.', ',') in tekst(mir2)
+
+
 def test_menyu_bota_rovno_dvenadcat_komand(tmp_path):
     """В меню Telegram (setMyCommands) — ровно эти 12 команд и все они в списке команд, на которые бот отвечает."""
     mir = T.Mir()

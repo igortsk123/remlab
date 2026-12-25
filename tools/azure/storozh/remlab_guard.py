@@ -134,7 +134,8 @@ def summa(c, s_ts):
 def stoimost_chasa(r, ceny):
     """Цена часа вычислительного ресурса; None — цены нет (такой ресурс сторож считает неизвестным по цене и гасит)."""
     if r['tip'] == 'vm':
-        return ceny.get(f"{r.get('sku')}|{'spot' if r.get('spot') else 'obych'}")
+        vid = 'spot' if r.get('spot') else 'obych'
+        return ceny.get(f"{r.get('sku')}|{r.get('loc')}|{vid}", ceny.get(f"{r.get('sku')}|{vid}"))      # живая цена региона; затем цена из файла «размер|вид»
     if r['tip'] == 'ca_job':
         pv, pg = ceny.get('ca_vcpu_s'), ceny.get('ca_gib_s')
         return None if pv is None or pg is None else (r.get('vcpu', 0) * pv + r.get('gib', 0) * pg) * 3600
@@ -148,7 +149,7 @@ def vremennyj_sboj_cen(r, ceny, now):
     """True — запрос цен для размера этой VM провалился меньше SBOJ_CEN_LGOTA_S назад (метка sboj в кэше цен); пустой прайс размера — не сбой."""
     if r.get('tip') != 'vm':
         return False
-    t = (ceny.get('sboj') or {}).get(f"{r.get('sku')}|{'spot' if r.get('spot') else 'obych'}")
+    t = (ceny.get('sboj') or {}).get(f"{r.get('sku')}|{r.get('loc')}|{'spot' if r.get('spot') else 'obych'}")
     try:
         return bool(t) and (now - utc(t)).total_seconds() < SBOJ_CEN_LGOTA_S
     except ValueError:
@@ -507,10 +508,15 @@ def chitat(put, default=None):
         return default
 
 
-def azure_tik(c, x, now, http=None):
+def azure_tik(c, x, now, http=None, kurs_fetch=None):
     """chitat/boevoj: свежее чтение Azure → тик → (боевой) действия. Возвращает (итог тика, строки действий). Ключ — из окружения службы."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import azure_storozh as AZ          # рядом, root: под `python3 -I` каталога скрипта в sys.path нет
+
+    def _bez_seti(az_mod):              # поддельный Azure в тестах: курс ЕЦБ без сети, значит — запасной
+        def f(url):
+            raise az_mod.Oshibka('нет сети (тест)')
+        return f
     rezhim = chitat_rezhim(x.rezhim_fajl)
     az, sub = None, None
     try:
@@ -524,7 +530,8 @@ def azure_tik(c, x, now, http=None):
     if snimok.get('azure_ok'):                        # цены: файл — основа, живые Retail Prices дополняют (кэш на сутки)
         kesh = AZ.ceny_zhivye(http or AZ.http_urllib, snimok, sost(c, 'ceny_kesh'), now)
         sost_zapisat(c, 'ceny_kesh', kesh)
-        ceny = dict(kesh['ceny'], **ceny)
+        zhivye = {k: v for k, v in kesh['ceny'].items() if f"{k.split('|')[0]}|{k.split('|')[-1]}" not in ceny}   # цена из файла «размер|вид» главнее живой любого региона
+        ceny = dict(zhivye, **ceny)
         ceny['sboj'] = kesh.get('sboj') or {}             # не число: только метки провалов запроса цен, читает vremennyj_sboj_cen
     if snimok.get('azure_ok') and az and any(r_['tip'] == 'openai' and r_.get('teg_servis') == 'gpt' for r_ in snimok.get('resursy', [])):
         uch = [r_ for r_ in snimok.get('resursy', []) if r_['tip'] == 'openai' and r_.get('teg_servis') == 'gpt']
@@ -533,8 +540,10 @@ def azure_tik(c, x, now, http=None):
         snimok['gpt_schet'] = kesh['data']
     porogi_ = chitat(x.porogi)
     if snimok.get('azure_ok') and az and any(r_.get('nomer') in SERVISY_STOROZHA and r_['tip'] in SERVISY_STOROZHA[r_['nomer']]['tipy'] for r_ in snimok.get('resursy', [])):
+        svoj = porogi_.get('kurs_gbp') if isinstance(porogi_, dict) else None                                # курс в файле порогов — запасной; живой — ЕЦБ раз в сутки
+        kurs = AZ.kurs_gbp_zhivoj(os.path.join(os.path.dirname(os.path.abspath(x.baza)), 'kurs-ecb.json'), now, svoj, kurs_fetch or (AZ.tekst_urllib if http is None else _bez_seti(AZ)))
         kesh = AZ.schet_servisov_zhivoj(az, f'/subscriptions/{sub}/resourceGroups/{x.grupa}', sost(c, 'servisy_schet_kesh'), now,
-                                        porogi_.get('kurs_gbp') if isinstance(porogi_, dict) else None)       # только чтение (Cost Management); кэш 15 мин
+                                        kurs['kurs'])                                                               # только чтение (Cost Management); кэш 15 мин
         sost_zapisat(c, 'servisy_schet_kesh', kesh)
         snimok['servisy_schet'] = kesh['data']
     r = tik(c, now, snimok, ceny, porogi_, chitat(x.zakazy), x.puls, x.zhurnal, rezhim)
@@ -566,7 +575,7 @@ def azure_tik(c, x, now, http=None):
     return dict(r, deistviya=deistviya, rezhim=rezhim)
 
 
-def main(argv=None, http=None):
+def main(argv=None, http=None, kurs_fetch=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--baza', required=True)
     ap.add_argument('--porogi', required=True, help='тот же файл порогов, что у контроллера')
@@ -627,7 +636,7 @@ def main(argv=None, http=None):
                 'в файле порогов (бот, экран «Пороги»).')), ensure_ascii=False))
             return 0
         if x.azure and chitat_rezhim(x.rezhim_fajl) != 'proba':
-            r = azure_tik(c, x, now, http)
+            r = azure_tik(c, x, now, http, kurs_fetch)
         else:
             snimok = chitat(x.snimok, dict(azure_ok=False))
             r = tik(c, now, snimok, chitat(x.ceny, {}), porogi, chitat(x.zakazy), x.puls, x.zhurnal)
