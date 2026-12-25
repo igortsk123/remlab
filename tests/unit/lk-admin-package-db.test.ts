@@ -221,4 +221,20 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     }
     expect(Number((await pg`select count(*)::int as n from partners`)[0]!.n)).toBe(before);
   });
+
+  it("дыра 6: суточный потолок приёма меняется в окне пакета — число, null (по умолчанию), без поля (не трогаем); плохое число — 400 bad_cap; в журнале действий", async () => {
+    await partner("lkt-cap", { size: 10 });
+    const cap = async () => (await pg`select daily_cap from partners where id = 'lkt-cap'`)[0]!.daily_cap;
+    expect(await cap()).toBeNull();
+    expect((await setPack("lkt-cap", { size: 10, dailyCap: 7 })).status).toBe(200);
+    expect(await cap()).toBe(7);
+    expect((await setPack("lkt-cap", { size: 10 })).status).toBe(200);
+    expect(await cap()).toBe(7);
+    for (const bad of [0, -1, 2.5, "7", 1e9]) expect((await setPack("lkt-cap", { size: 10, dailyCap: bad })).status, String(bad)).toBe(400);
+    expect(await cap()).toBe(7);
+    expect((await setPack("lkt-cap", { size: 10, dailyCap: null })).status).toBe(200);
+    expect(await cap()).toBeNull();
+    const log = await pg`select detail from admin_audit_log where partner_id = 'lkt-cap' and action = 'partner.package' order by id`;
+    expect(log.map((r) => (r.detail as { dailyCap?: number | null }).dailyCap)).toEqual([7, undefined, null]);
+  });
 });

@@ -71,5 +71,7 @@ async function accept(req: Request, partner: ApiPartner): Promise<Response> {
     case "limit_exhausted": return papiJson({ error: "limit_exhausted", message: PARTNER_API_ERRORS.limit_exhausted, buyerUrl: `${publicOrigin(req)}/try/later?p=${partner.partnerId}` }, 402);
     case "stopped": return papiFail(401, "unauthorized");
     case "busy": return papiFail(503, "busy", { "Retry-After": "120" });
+    case "queue_full": return papiFail(429, "queue_full", { "Retry-After": "60" });
+    case "daily_cap": return papiFail(429, "daily_cap", { "Retry-After": String(a.retryAfter) });
   }
 }

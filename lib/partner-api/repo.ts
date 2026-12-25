@@ -7,7 +7,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { reserve } from "@/lib/partner-api/limit";
+import { dailyCapState, reserve, unusualSpend } from "@/lib/partner-api/limit";
 import type { ApiPartner } from "@/lib/partner-api/keys";
 import { iso, rows } from "@/lib/trial/sql";
 import { inputName } from "@/lib/trial/storage";
@@ -20,6 +20,15 @@ export const partnerQueueMax = (env = process.env): number => {
   return Number.isInteger(n) && n > 0 ? n : 50;
 };
 
+/** Сколько заданий ОДНОГО партнёра разом ждут воркера (дыра 6, Z130): больше — 429 `queue_full`, чтобы один партнёр или украденный ключ не занял общую очередь. */
+export const partnerQueuePerPartner = (env = process.env): number => {
+  const n = Number(env.PARTNER_QUEUE_PER_PARTNER);
+  return Number.isInteger(n) && n > 0 ? n : 10;
+};
+
+/** Доля общей очереди, с которой принимаем только партнёров с пустой своей очередью (честная доля, дыра 6). */
+export const FAIR_SHARE_FROM = 0.8;
+
 /** Ключ блокировки допуска: счёт «ждут воркера» и вставка — по одному, иначе гонка пропустит больше предела (приёмка a1 З5).
  *  Порядок блокировок у всех приёмов один (номер заказа → очередь → строка партнёра) — взаимной блокировки нет. */
 export const PARTNER_QUEUE_LOCK = "partner-queue";
@@ -27,13 +36,15 @@ export const PARTNER_QUEUE_LOCK = "partner-queue";
 export type Accept =
   | { kind: "new"; id: string; remaining: number; low: boolean }
   | { kind: "same"; id: string }
+  | { kind: "queue_full" }
+  | { kind: "daily_cap"; retryAfter: number }
   | { kind: "ref_conflict" | "limit_exhausted" | "stopped" | "busy" };
 
 type Q = <T>(s: ReturnType<typeof sql>) => Promise<T[]>;
 
 /** `staged` — файл, принятый `receiveUpload`; `.part` на успехе переезжает, на любом отказе удаляется. */
 export async function acceptPartnerUpload(
-  staged: Staged, id: string, dir: string, partner: ApiPartner, externalRef: string, env = process.env,
+  staged: Staged, id: string, dir: string, partner: ApiPartner, externalRef: string, env = process.env, now = new Date(),
 ): Promise<Accept> {
   const finalPath = path.join(dir, inputName(id, staged.mime));
   let renamed = false;
@@ -45,10 +56,16 @@ export async function acceptPartnerUpload(
         where partner_id = ${partner.partnerId} and partner_ref = ${externalRef}`);
       if (was) return was.input_hash === staged.inputHash ? { kind: "same", id: was.id } : { kind: "ref_conflict" };
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${PARTNER_QUEUE_LOCK}))`);
-      const [c] = await q<{ n: number }>(sql`select count(*)::int as n from trial_jobs where partner_id is not null and status = 'queued'`);
-      if ((c?.n ?? 0) >= partnerQueueMax(env)) return { kind: "busy" };
+      const [c] = await q<{ n: number; mine: number }>(sql`select count(*)::int as n, (count(*) filter (where partner_id = ${partner.partnerId}))::int as mine
+        from trial_jobs where partner_id is not null and status = 'queued'`);
+      const all = c?.n ?? 0, mine = c?.mine ?? 0, max = partnerQueueMax(env);
+      if (mine >= partnerQueuePerPartner(env)) return { kind: "queue_full" };                // свой потолок — раньше общего: чужим «занято» не видно
+      if (all >= max || (all >= Math.ceil(max * FAIR_SHARE_FROM) && mine > 0)) return { kind: "busy" };   // общая очередь ≥ 80 % — только тем, у кого своей очереди нет
+      const cap = await dailyCapState(tx, partner.partnerId, now);
+      if (cap.over) return { kind: "daily_cap", retryAfter: cap.retryAfter };
       const r = await reserve(tx, partner.partnerId, id);
       if (!r.ok) return { kind: r.error };
+      await unusualSpend(tx, partner.partnerId, id, cap);
       // ключ правки — случайный и нигде не отдаётся: страница /try этого задания закрыта для всех (окна партнёра — ступень 2, К7/К8)
       await tx.execute(sql`insert into trial_jobs (id, input_hash, input_path, input_mime, input_bytes, listing_text, edit_key_hash, by_machine,
           partner_id, partner_ref, partner_speed)

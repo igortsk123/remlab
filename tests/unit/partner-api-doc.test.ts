@@ -52,7 +52,7 @@ describe("инструкция партнёру ↔ код", () => {
     const lists = readdirSync(initDir).filter((n) => /^\d{3}-partner-.*\.sql$/.test(n)).sort()
       .flatMap((n) => [...readFileSync(path.join(initDir, n), "utf8").replace(/^--.*$/gm, "").matchAll(/check \(type in \(([^)]+)\)\)/g)].map((m) => m[1]!));
     const sqlTypes = lists.at(-1)!.match(/'([a-z.]+)'/g)!.map((s) => s.slice(1, -1));
-    expect(sqlTypes).toEqual(["plan.ready", "plan.failed", "limit.low", "limit.exhausted", "ping"]);
+    expect(sqlTypes).toEqual(["plan.ready", "plan.failed", "limit.low", "limit.exhausted", "limit.unusual", "ping"]);
     for (const t of sqlTypes) expect(DOC, t).toContain(`\`${t}\``);
     const words = BACKOFF_MIN.map((m) => (m < 60 ? `${m}` : `${m / 60}`));
     expect(DOC).toContain(`повторяем через ${words.slice(0, 3).join(", ")} минут, ${words.slice(3).join(", ")} часа`);

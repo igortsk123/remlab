@@ -19,7 +19,7 @@ const TOTAL = (id: string) => sql`select coalesce(sum(qty) filter (where kind in
 export type PackageOk = { ok: true; size: number; remaining: number; kind: Vid; delta: number };
 export type CreateOk = PackageOk & { id: string };
 export type PackageError = "not_found" | "bad_size" | "below_issued" | "bad_name" | "bad_email" | "name_taken" | "bad_phone" | "phone_taken"
-  | "bad_vid" | "bad_contract" | "invoice_not_found" | "invoice_used" | "invoice_qty";
+  | "bad_vid" | "bad_contract" | "invoice_not_found" | "invoice_used" | "invoice_qty" | "bad_cap";
 export type Fail = { ok: false; error: PackageError; issued?: number; expected?: number };
 
 /** Что админ выбрал в окне «Пакет»: вид пополнения (обязателен, когда размер растёт), счёт из кабинета партнёра, договор партнёра («Основание» в счёте). */
@@ -39,10 +39,12 @@ const audit = (action: string, partnerId: string, detail: Record<string, unknown
   sql`insert into admin_audit_log (action, partner_id, detail) values (${action}, ${partnerId}, ${JSON.stringify(detail)}::jsonb)`;
 
 /** Поставить размер пакета существующему партнёру. */
-export async function setPackage(partnerId: string, size: number, lowMail: boolean, choice: PackageChoice = {}): Promise<PackageOk | Fail> {
+/** `dailyCap`: число — суточный потолок приёма (дыра 6), `null` — по умолчанию (десятая часть пакета, не меньше 20), не задано — без изменений. */
+export async function setPackage(partnerId: string, size: number, lowMail: boolean, choice: PackageChoice = {}, dailyCap?: number | null): Promise<PackageOk | Fail> {
   if (!Number.isInteger(size) || size < 1 || size > MAX_SIZE) return { ok: false, error: "bad_size" };
   const contract = contractOf(choice);
   if (contract === "bad") return { ok: false, error: "bad_contract" };
+  if (dailyCap != null && (!Number.isInteger(dailyCap) || dailyCap < 1 || dailyCap > MAX_SIZE)) return { ok: false, error: "bad_cap" };
   return db().transaction(async (tx): Promise<PackageOk | Fail> => {
     const [p] = await q<{ mode: string }>(tx, sql`select mode from partners where id = ${partnerId} for update`);
     if (!p) return { ok: false, error: "not_found" };
@@ -75,9 +77,9 @@ export async function setPackage(partnerId: string, size: number, lowMail: boole
       }
     }
     // тест → боевой — только вверх, и только когда добавили платное; назад окно режим не возвращает
-    await tx.execute(sql`update partners set low_mail = ${lowMail}, mode = case when ${vid === "paid" && delta > 0} then 'live' else mode end where id = ${partnerId}`);
+    await tx.execute(sql`update partners set low_mail = ${lowMail}, daily_cap = case when ${dailyCap === undefined} then daily_cap else ${dailyCap ?? null}::int end, mode = case when ${vid === "paid" && delta > 0} then 'live' else mode end where id = ${partnerId}`);
     if (contract) await tx.execute(sql`update partners set contract_no = ${contract.no}, contract_date = ${contract.date}::date where id = ${partnerId}`);
-    await tx.execute(audit("partner.package", partnerId, { size, issued, delta, kind: vid, lowMail, ...(invoice ? { invoiceId: invoice.id } : {}), ...(contract ? { contractNo: contract.no, contractDate: contract.date } : {}) }));
+    await tx.execute(audit("partner.package", partnerId, { size, issued, delta, kind: vid, lowMail, ...(invoice ? { invoiceId: invoice.id } : {}), ...(contract ? { contractNo: contract.no, contractDate: contract.date } : {}), ...(dailyCap !== undefined ? { dailyCap } : {}) }));
     const [b] = await q<{ remaining: number }>(tx, TOTAL(partnerId));
     return { ok: true, size, remaining: b!.remaining, kind: vid, delta };
   });

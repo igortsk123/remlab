@@ -112,6 +112,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await fs.rm(DIR, { recursive: true, force: true });
     await fs.mkdir(DIR, { recursive: true });
     delete process.env.PARTNER_QUEUE_MAX;
+    delete process.env.PARTNER_QUEUE_PER_PARTNER;
   });
 
   afterAll(async () => {
@@ -909,6 +910,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const key = await partner("p-b4", 20);
     const prevQ = process.env.PARTNER_QUEUE_MAX;
     process.env.PARTNER_QUEUE_MAX = "50";
+    process.env.PARTNER_QUEUE_PER_PARTNER = "50";                                          // здесь важен порог 15 %, не потолок на партнёра
     try {
       for (let i = 0; i < 17; i++) expect((await post(key, `c${i}`, png(2048 + i))).status).toBe(201);
     } finally {
@@ -963,5 +965,74 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     process.env.TRIAL_QUEUE_MAX = "1";
     expect(await L.create.admissionPrecheck(process.env)).toBe("ok");                      // два задания партнёра в очереди — люди проходят
     if (prevQ === undefined) delete process.env.TRIAL_QUEUE_MAX; else process.env.TRIAL_QUEUE_MAX = prevQ;
+  });
+
+  it("дыра 6: у партнёра свой потолок очереди — 11-е при ждущих десяти → 429 queue_full с Retry-After, другой партнёр принят; резерв отказ не берёт", async () => {
+    const [a, b] = [await partner("p-qa6", 30), await partner("p-qb6", 30)];
+    process.env.PARTNER_QUEUE_MAX = "50";
+    for (let i = 0; i < 10; i++) expect((await post(a, `a${i}`, png(3000 + i))).status, `a${i}`).toBe(201);
+    const over = await post(a, "a10", png(3100));
+    expect(over.status).toBe(429);
+    expect(over.headers.get("retry-after")).toBe("60");
+    expect(await over.json()).toMatchObject({ error: "queue_full" });
+    expect((await limit(a)).remaining).toBe(20);
+    expect((await post(b, "b0", png(3200))).status).toBe(201);
+    process.env.PARTNER_QUEUE_PER_PARTNER = "2";                                          // потолок настраивается
+    expect((await post(b, "b1", png(3201))).status).toBe(201);
+    expect((await post(b, "b2", png(3202))).status).toBe(429);
+  });
+
+  it("дыра 6: повтор того же externalRef при полной очереди партнёра и при исчерпанном суточном потолке — 200 и тот же заказ, места не занимает", async () => {
+    const key = await partner("p-rep6", 30);
+    process.env.PARTNER_QUEUE_MAX = "50";
+    process.env.PARTNER_QUEUE_PER_PARTNER = "2";
+    const first = (await (await post(key, "r0", png(3300))).json()) as { id: string };
+    expect((await post(key, "r1", png(3301))).status).toBe(201);
+    expect((await post(key, "r2", png(3302))).status).toBe(429);                          // очередь партнёра полна
+    const again = await post(key, "r0", png(3300));
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { id: string }).id).toBe(first.id);
+    await pg`update partners set daily_cap = 2 where id = 'p-rep6'`;
+    process.env.PARTNER_QUEUE_PER_PARTNER = "50";
+    expect((await post(key, "r3", png(3303))).status).toBe(429);                          // суточный потолок исчерпан
+    expect((await post(key, "r1", png(3301))).status).toBe(200);
+    expect((await pg`select count(*)::int as n from trial_jobs where partner_id = 'p-rep6'`)[0]!.n).toBe(2);
+  });
+
+  it("дыра 6: общая очередь ≥ 80 % — принимаем только партнёров с пустой своей; полная — всем 503", async () => {
+    const [a, b, c] = [await partner("p-fa", 30), await partner("p-fb", 30), await partner("p-fc", 30)];
+    process.env.PARTNER_QUEUE_MAX = "5";                                                   // 80 % — четыре задания
+    for (let i = 0; i < 4; i++) expect((await post(a, `a${i}`, png(3400 + i))).status).toBe(201);
+    expect((await post(a, "a4", png(3410))).status).toBe(503);                             // у A уже есть свои — после 80 % отказ
+    expect((await post(b, "b0", png(3411))).status).toBe(201);                             // у B своей очереди нет — принят
+    expect((await post(c, "c0", png(3412))).status).toBe(503);                             // очередь полна (5 из 5) — всем
+  });
+
+  it("дыра 6: суточный потолок — после N заданий 429 daily_cap, limit.unusual на 80 % ровно одно, на следующие сутки снова принимает", async () => {
+    const key = await partner("p-day", 30);
+    process.env.PARTNER_QUEUE_MAX = "50";
+    process.env.PARTNER_QUEUE_PER_PARTNER = "50";
+    await pg`update partners set daily_cap = 5 where id = 'p-day'`;
+    const unusual = () => pg`select payload from partner_webhook_outbox where partner_id = 'p-day' and type = 'limit.unusual'`;
+    for (let i = 0; i < 3; i++) expect((await post(key, `d${i}`, png(3500 + i))).status).toBe(201);
+    expect(await unusual()).toHaveLength(0);                                               // 3 из 5 — меньше 80 %
+    expect((await post(key, "d3", png(3503))).status).toBe(201);                           // 4 из 5 = 80 %
+    expect(await unusual()).toEqual([{ payload: { usedToday: 4, dailyCap: 5 } }]);
+    expect((await post(key, "d4", png(3504))).status).toBe(201);
+    expect(await unusual()).toHaveLength(1);                                               // в сутки одно
+    const over = await post(key, "d5", png(3505));
+    expect(over.status).toBe(429);
+    expect(await over.json()).toMatchObject({ error: "daily_cap" });
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThanOrEqual(60);
+    expect(Number(over.headers.get("retry-after"))).toBeLessThanOrEqual(86400);
+    expect((await limit(key)).remaining).toBe(25);                                         // отказ резерва не берёт
+    await pg`update partner_limit_ledger set created_at = created_at - interval '1 day' where partner_id = 'p-day'`;   // «наступили следующие сутки»
+    expect((await post(key, "d5", png(3505))).status).toBe(201);
+  });
+
+  it("дыра 6: суточный потолок по умолчанию — десятая часть пакета, не меньше 20; сутки — по Москве", () => {
+    expect([L.limit.defaultDailyCap(10), L.limit.defaultDailyCap(100), L.limit.defaultDailyCap(1000), L.limit.defaultDailyCap(2001)]).toEqual([20, 20, 100, 201]);
+    expect(L.limit.mskDayStart(new Date("2026-12-25T20:59:59Z")).toISOString()).toBe("2026-12-24T21:00:00.000Z");   // 23:59 по Москве — ещё 25-е
+    expect(L.limit.mskDayStart(new Date("2026-12-25T21:00:00Z")).toISOString()).toBe("2026-12-25T21:00:00.000Z");   // полночь по Москве — уже 26-е
   });
 });

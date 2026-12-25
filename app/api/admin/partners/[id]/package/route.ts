@@ -16,7 +16,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const b = await readJson(req);
   if (!b) return Response.json({ error: "bad_size" }, { status: 400, headers: NO_STORE });
   try {
-    const r = await setPackage(id, typeof b.size === "number" ? b.size : NaN, b.lowMail !== false, { vid: b.vid, invoiceId: b.invoiceId, contractNo: b.contractNo, contractDate: b.contractDate });
+    const r = await setPackage(id, typeof b.size === "number" ? b.size : NaN, b.lowMail !== false, { vid: b.vid, invoiceId: b.invoiceId, contractNo: b.contractNo, contractDate: b.contractDate }, b.dailyCap === undefined ? undefined : b.dailyCap === null ? null : typeof b.dailyCap === "number" ? b.dailyCap : NaN);
     return r.ok ? Response.json(r, { headers: NO_STORE }) : failResponse(r);
   } catch {
     return serverError();

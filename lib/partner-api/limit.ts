@@ -121,6 +121,42 @@ const limitEventSql = (partnerId: string, jobId: string, type: "limit.low" | "li
     and o.created_at >= coalesce((select max(created_at) from partner_limit_ledger t where t.partner_id = ${partnerId} and t.kind in ('test', 'paid')), '-infinity'))
   on conflict do nothing`;
 
+/** Суточный потолок (дыра 6, Z130): сколько генераций партнёр может принять за сутки по Москве. Не задан владельцем — десятая часть пакета, но не меньше 20. */
+export const DAILY_FLOOR = 20;
+export const UNUSUAL_SHARE = 0.8;
+export const defaultDailyCap = (totalTopups: number): number => Math.max(DAILY_FLOOR, Math.ceil(totalTopups / 10));
+const MSK_MS = 3 * 3_600_000;   // Москва — круглый год UTC+3, без перехода часов
+const DAY_MS = 86_400_000;
+export const mskDayStart = (now: Date): Date => new Date(Math.floor((now.getTime() + MSK_MS) / DAY_MS) * DAY_MS - MSK_MS);
+
+export type DailyCap = { over: boolean; retryAfter: number; cap: number; used: number; dayStart: Date };
+
+/** Принято сегодня (резервы без возврата — не получившееся не съедает потолок) против потолка. Зовёт приём под блокировкой очереди, до резерва. */
+export async function dailyCapState(tx: Exec, partnerId: string, now: Date): Promise<DailyCap> {
+  const start = mskDayStart(now);
+  const end = new Date(start.getTime() + DAY_MS);
+  const [r] = await q<{ stopped: boolean; daily_cap: number | null; total: number; used: number }>(tx, sql`select p.stopped, p.daily_cap,
+      (select coalesce(sum(qty), 0)::int from partner_limit_ledger t where t.partner_id = p.id and t.kind in ('test', 'paid')) as total,
+      (select count(*)::int from partner_limit_ledger r where r.partner_id = p.id and r.kind = 'reserve'
+        and r.created_at >= ${start.toISOString()} and r.created_at < ${end.toISOString()}
+        and not exists (select 1 from partner_limit_ledger f where f.job_id = r.job_id and f.kind = 'refund')) as used
+    from partners p where p.id = ${partnerId}`);
+  const cap = r?.daily_cap ?? defaultDailyCap(r?.total ?? 0);
+  const used = r?.used ?? 0;
+  // остановленного партнёра отсекает резерв (401), не потолок
+  const over = !!r && !r.stopped && used >= cap;
+  return { over, retryAfter: Math.max(60, Math.ceil((end.getTime() - now.getTime()) / 1000)), cap, used, dayStart: start };
+}
+
+/** Сегодня израсходовано 80 % потолка (с этим заданием) — одно сообщение `limit.unusual` в сутки партнёру: вебхук и письмо. Зовёт приём сразу после резерва. */
+export async function unusualSpend(tx: Exec, partnerId: string, jobId: string, c: DailyCap): Promise<void> {
+  if (c.used + 1 < Math.ceil(c.cap * UNUSUAL_SHARE)) return;
+  await tx.execute(sql`insert into partner_webhook_outbox (event_id, partner_id, type, job_id, payload, mail_status)
+    select ${EVENT_ID}, ${partnerId}, 'limit.unusual', ${jobId}, jsonb_build_object('usedToday', ${c.used + 1}::int, 'dailyCap', ${c.cap}::int), 'pending'
+    where not exists (select 1 from partner_webhook_outbox o where o.partner_id = ${partnerId} and o.type = 'limit.unusual' and o.created_at >= ${c.dayStart.toISOString()})
+    on conflict do nothing`);
+}
+
 /** Цена за штуку годна для `price_rub numeric(10, 2)`: больше нуля, в копейках, меньше 10⁸ (приёмка a1 З3). */
 export const validPrice = (p: number): boolean => Number.isFinite(p) && p > 0 && p < 1e8 && Math.abs(p * 100 - Math.round(p * 100)) < 1e-6;
 

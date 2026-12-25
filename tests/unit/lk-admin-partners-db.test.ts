@@ -107,6 +107,21 @@ describe.skipIf(!URL)("админка: партнёры (real postgres)", () => 
     expect(Object.fromEntries(st.map((x) => [x.type, x.mail_status]))).toEqual({ "limit.exhausted": "sent", "limit.low": "off" });
   });
 
+  it("дыра 6: письмо «необычный расход» (80 % суточного потолка) шлём и при выключенном переключателе 15 %; в тексте — сколько принято и потолок", async () => {
+    await partner("u", { size: 10, lowMail: false, email: "u@example.test" });
+    await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload, mail_status) values
+      (${P + "ev-un"}, ${P + "u"}, 'limit.unusual', ${pg.json({ usedToday: 16, dailyCap: 20 })}, 'pending')`;
+    const sent: string[] = [];
+    await L.mail.flushPartnerMails(new Date(Date.now() + 1000), async (to, subject, text) => {
+      if (to === "u@example.test") sent.push(`${subject}|${text}`);
+      return true;
+    }, { PARTNER_API: "1" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("16 из 20");
+    expect(sent[0]).toContain("daily_cap");
+    expect((await pg`select mail_status from partner_webhook_outbox where partner_id = ${P + "u"}`)[0]!.mail_status).toBe("sent");
+  });
+
   it("заявка партнёра на пополнение видна в списке, пока открыта; закрытая не показывается", async () => {
     await partner("q", { size: 10 });
     await partner("n", { size: 10 });

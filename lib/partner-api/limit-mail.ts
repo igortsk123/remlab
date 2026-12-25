@@ -18,7 +18,14 @@ export const MAIL_BACKOFF_MIN = [1, 5, 15, 60] as const;
 const LEASE_MS = 2 * 60_000;
 
 /** Текст письма. Без следов способа и внутренних слов: остаток, сколько было пополнено, что будет дальше. */
-export function limitMail(type: "limit.low" | "limit.exhausted", name: string, remaining: number, lastTopup: number): { subject: string; text: string } {
+export function limitMail(type: "limit.low" | "limit.exhausted" | "limit.unusual", name: string, remaining: number, lastTopup: number): { subject: string; text: string } {
+  if (type === "limit.unusual") {   // для этого сообщения `remaining` — принято сегодня, `lastTopup` — суточный потолок
+    return {
+      subject: `remont-lab: сегодня принято ${remaining} из ${lastTopup} планировок`,
+      text: `Здравствуйте!\n\nУ «${name}» сегодня принято ${remaining} планировок из ${lastTopup} — суточного потолка. Когда он кончится, новые планировки до полуночи по Москве не принимаются (ответ 429 «daily_cap»).\n`
+        + `Если это не вы — отзовите ключ в кабинете. Если нужен потолок выше — ответьте на это письмо.\n\nremont-lab`,
+    };
+  }
   if (type === "limit.low") {
     return {
       subject: `remont-lab: осталось ${remaining} из ${lastTopup} планировок`,
@@ -33,7 +40,7 @@ export function limitMail(type: "limit.low" | "limit.exhausted", name: string, r
   };
 }
 
-type Due = { id: number; type: "limit.low" | "limit.exhausted"; payload: { remaining?: number; lastTopup?: number }; mail_attempts: number;
+type Due = { id: number; type: "limit.low" | "limit.exhausted" | "limit.unusual"; payload: { remaining?: number; lastTopup?: number; usedToday?: number; dailyCap?: number }; mail_attempts: number;
   email: string | null; name: string; low_mail: boolean };
 
 /** Раз в минуту (таймер сигналов): созревшие письма о лимите. Аренда строк (SKIP LOCKED) — два запуска одно письмо не шлют. */
@@ -60,7 +67,7 @@ export async function flushPartnerMails(now = new Date(), send: Mailer = sendLea
       await mark(d.id, sql`mail_status = 'no_email'`);
       continue;
     }
-    const m = limitMail(d.type, d.name, d.payload.remaining ?? 0, d.payload.lastTopup ?? 0);
+    const m = d.type === "limit.unusual" ? limitMail(d.type, d.name, d.payload.usedToday ?? 0, d.payload.dailyCap ?? 0) : limitMail(d.type, d.name, d.payload.remaining ?? 0, d.payload.lastTopup ?? 0);
     const ok = await send(d.email, m.subject, m.text).catch(() => false);
     if (ok) {
       r.sent++;
