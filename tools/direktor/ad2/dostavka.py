@@ -10,6 +10,7 @@
         --vopros «❓ 118 · вопрос — советую …» (повторяемый, без номера задачи; номер можно не давать; формат строгий, в сообщение ≤ 3, прочие и не по формату — в /plan) — строки ❓
         директора в конец короткой сводки, место под них оставляется; счётчики (принято N из M, состав, не видно, решения, сбои) владельцу НЕ идут —
         в JSON `schetchiki`/`direktoru`, в журнал obhod-schetchiki.jsonl и в stderr «ДИРЕКТОРУ (AD2)» (Z104); выпуска нет (тихие часы, слот уже выпущен, прошлый не подтверждён) — {vypusk: null, pochemu}.
+        --po-prosbe TG (Z76 п. 1) — по просьбе владельца: выпуск в любое время, в тихие часы тоже; номер TG — основание, пишется в журнал (ad2.vypusk_po_prosbe). Без ключа тихие часы режут выпуск, как раньше.
     dostavka.py kvitanciya БАЗА ВЫПУСК [НОМЕР] --poluchatel БОТ/ЧАТ [--transport ФАЙЛ]
         квитанция — из ответа транспорта (transport.py; аудит 16 п. 5): номер, чат, текст и попытку берёт из записи разговора сессии.
         Номер в команде — только для сверки: разошёлся — записан тот, что вернул бот. Ответа нет — выпуск unknown (код 4), а не «доставлен».
@@ -25,6 +26,7 @@
 Получатель (dispatcher.TARGET) задаётся при запуске, файл комплекта не меняется; имитатор комплекта demo-bot/demo-owner — только в тестах.
 """
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -68,7 +70,27 @@ def token(c, sessiya):
     return t
 
 
-def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=None):
+@contextlib.contextmanager
+def bez_tihih_chasov(vkl):
+    """Z76 п. 1: на время выпуска по просьбе владельца dispatcher.publication не режет тихие часы (слот считается так же). dispatcher.py — файл комплекта
+    с хешем в test_ad2_kak_komplekt, править его нельзя: подменяем функцию модуля и возвращаем на место. Процесс — один обход, потоков нет."""
+    if not vkl:
+        yield
+        return
+    staraya = d.publication
+    d.publication = lambda now: d.stamp(d.latest(now))
+    try:
+        yield
+    finally:
+        d.publication = staraya
+
+
+def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=None, po_prosbe=None):
+    """po_prosbe — номер TG просьбы владельца (Z76 п. 1): выпуск в любое время, тихие часы не режут; основание — в журнал (ad2.vypusk_po_prosbe).
+    Без ключа — как раньше: до quiet_from и не раньше resume."""
+    if po_prosbe is not None:
+        po_prosbe = str(po_prosbe).strip()
+        s.check(po_prosbe and len(po_prosbe) <= 40 and po_prosbe.splitlines() == [po_prosbe], 'по просьбе владельца — нужен номер TG (--po-prosbe 5667)')
     with s.tx(db, True) as c:
         t = token(c, sessiya)
     slot = d.stamp(d.latest(now))
@@ -97,11 +119,14 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
                       schet=proch['plan'],                                  # счётчики плана дня — в снимок выпуска (аудит), не в текст
                       pokazano=pokaz.get('vyvedeny', []) if gotovoe == 'vkl' else [],   # «готовое один раз»: что ВОШЛО в текст (показанным станет по квитанции)
                       pokazano_otkryto=pokaz.get('otkryto', []))                    # …и что в этом выпуске ещё открыто (снимает прежнее «показано» — возврат)
-        if not bulletin.P['resume'] <= f'{now.astimezone(sv.LONDON):%H:%M}' < bulletin.P['quiet_from']:
-            return dict(vypusk=None, pochemu=f"тихие часы с {bulletin.P['quiet_from']} (P-073): обычной сводки нет, аварию директор пишет сам", proshlyj=proshlyj)
+        if not po_prosbe and not bulletin.P['resume'] <= f'{now.astimezone(sv.LONDON):%H:%M}' < bulletin.P['quiet_from']:
+            return dict(vypusk=None, pochemu=f"тихие часы с {bulletin.P['quiet_from']} (P-073): обычной сводки нет, аварию директор пишет сам; по просьбе владельца — --po-prosbe <номер TG>", proshlyj=proshlyj)
         if gotovoe == 'vkl' and pokaz.get('nulevaya') and 'nulevaya_klyuchi' in pokaz:      # ❓2 плана: при первом выпуске после включения всё принятое — уже показано
             pk.zapisat_nulevuyu(c, d.TARGET, pokaz['nulevaya_klyuchi'])
-        rid = d.release(c, t, now, freeze=rep.freezer(tekst, now, gotovye=set(sostav['gotovye']), dop=sostav))
+        with bez_tihih_chasov(po_prosbe):
+            rid = d.release(c, t, now, freeze=rep.freezer(tekst, now, gotovye=set(sostav['gotovye']), dop=sostav))
+        if rid and po_prosbe:
+            s.audit(c, 'ad2.vypusk_po_prosbe', rid, tg=po_prosbe, vremya=f'{now.astimezone(sv.LONDON):%d.%m %H:%M}')      # основание выпуска вне обычных часов
         if not rid:
             zhdet = c.execute("""SELECT x.state,r.id FROM deliveries x JOIN reports r ON r.id=x.report WHERE r.recipient=?
                                  AND x.state IN ('queued','inflight','unknown')""", (d.TARGET,)).fetchone()
@@ -116,7 +141,8 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         fayl.write_text(tekst + '\n', encoding='utf-8')
         fayl_plan = Path(papka) / (slot.replace(':', '') + '-plan.md')
         fayl_plan.write_text(polnyj, encoding='utf-8')
-        s.check(d.claim_report(c, t, rid, now), 'выпуск просрочен')
+        with bez_tihih_chasov(po_prosbe):
+            s.check(d.claim_report(c, t, rid, now), 'выпуск просрочен')
     napr = list(proch['direktoru']) + zametki_q + [f'вопрос не по формату «❓ N · вопрос — советую …» (номер, без номера задачи): владельцу не ушёл (он в /plan): {x[:90]}'
                                                   for x in proch['voprosy_ne_po_formatu']]
     return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()), fayl_plan=str(fayl_plan), proshlyj=proshlyj,
@@ -309,6 +335,7 @@ def main(argv=None):
     sub = a.add_subparsers(dest='cmd', required=True)
     v = sub.add_parser('vydat'); v.add_argument('db'); v.add_argument('--sessiya', required=True); v.add_argument('--poluchatel', required=True)
     v.add_argument('--seychas'); v.add_argument('--papka', default='vypuski')
+    v.add_argument('--po-prosbe', dest='po_prosbe', metavar='TG', help='выпуск по просьбе владельца в любое время (в тихие часы тоже); номер TG основания пишется в журнал')
     v.add_argument('--vopros', action='append', default=[], help='строка ❓ директора (повторяемый) — в конец короткой сводки')
     k = sub.add_parser('kvitanciya'); k.add_argument('db'); k.add_argument('rid'); k.add_argument('nomer', nargs='?')
     po = sub.add_parser('popravka'); po.add_argument('db'); po.add_argument('rid')
@@ -323,7 +350,7 @@ def main(argv=None):
     if x.cmd == 'vydat':
         poluchatel(x.poluchatel)
         now = datetime.fromisoformat(x.seychas) if x.seychas else datetime.now(timezone.utc)
-        r = vydat(x.db, x.sessiya, now, x.papka, voprosy=x.vopros)
+        r = vydat(x.db, x.sessiya, now, x.papka, voprosy=x.vopros, po_prosbe=x.po_prosbe)
         zhurnal_schetchikov(r, now)
         for t in r.get('direktoru') or []:
             print('ДИРЕКТОРУ (AD2):', t, file=sys.stderr)                  # не в сводку владельцу

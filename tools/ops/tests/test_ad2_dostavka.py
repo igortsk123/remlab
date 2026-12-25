@@ -83,3 +83,31 @@ def test_tishina_i_imitator(tmp_path, monkeypatch):
         dv.poluchatel('demo-bot/demo-owner')
     with pytest.raises(s.Conflict):
         dv.poluchatel('bez-chata')
+
+
+def test_po_prosbe_vladeltsa_vypusk_v_tihie_chasy(tmp_path):
+    """Z76 п. 1: без ключа тихие часы режут выпуск (и вечером, и до 07:04); с ключом --po-prosbe — выпуск в любое время, основание TG — в журнале."""
+    akt, dom = aktivnaya(tmp_path)
+    for chas in ('21:34', '03:10'):
+        r0 = dv.vydat(akt, 'dir-A', at(chas), tmp_path / 'vyp', okna=OKNA, koren=dom)
+        assert r0['vypusk'] is None and 'тихие часы' in r0['pochemu'] and '--po-prosbe' in r0['pochemu']
+    r = dv.vydat(akt, 'dir-A', at('23:10'), tmp_path / 'vyp', okna=OKNA, koren=dom, po_prosbe='5667')
+    assert r['vypusk'] and open(r['fayl'], encoding='utf-8').read().strip()
+    with s.tx(akt, True) as c:
+        z = c.execute("SELECT subject,details FROM history WHERE kind='ad2.vypusk_po_prosbe'").fetchall()
+    assert len(z) == 1 and z[0][0] == r['vypusk'] and '5667' in z[0][1], z                  # основание — в журнале базы, при выпуске
+    assert dv.d.publication(at('23:10')) is None                                         # подмена publication снята: следующий обычный обход ночью снова режется
+    assert dv.plan(akt) is None                                                          # до квитанции /plan не меняется; дальше — обычная квитанция
+    kvit(akt, r['vypusk'], '7810')
+    assert dv.plan(akt)[0] == r['vypusk']
+    with pytest.raises(s.Conflict, match='номер TG'):
+        dv.vydat(akt, 'dir-A', at('23:30'), tmp_path / 'vyp', okna=OKNA, koren=dom, po_prosbe='  ')     # ключ без номера — отказ, а не молчаливый выпуск
+
+
+def test_po_prosbe_klyuch_dohodit_iz_komandnoj_stroki(tmp_path, monkeypatch):
+    """`dostavka.py vydat … --po-prosbe 5667` передаёт номер в vydat; без ключа — None (обычные тихие часы)."""
+    vyzovy = []
+    monkeypatch.setattr(dv, 'vydat', lambda *a, **kw: vyzovy.append(kw) or dict(vypusk=None))
+    baza = ['vydat', str(tmp_path / 'b.sqlite'), '--sessiya', 'dir-A', '--poluchatel', 'tg-test/1']
+    assert dv.main(baza + ['--po-prosbe', '5667']) == 0 and dv.main(baza) == 0
+    assert vyzovy[0]['po_prosbe'] == '5667' and vyzovy[1]['po_prosbe'] is None
