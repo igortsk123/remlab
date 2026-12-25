@@ -127,7 +127,7 @@ def vne_sostava(sostav, zz, prinyatye):
     from peresmotr import SNYATA                                   # снятая/отменённая (в начале «кто») — не открытая: то же правило, что у пересмотра (директор 22.12: Z104)
     po_napr, bez_napr = {}, []
     for z in zz:
-        if z['id'] in etapy or z['pr'] >= 100 or z['id'] in prinyatye or SNYATA.search(z.get('kto') or ''):
+        if z['id'] in etapy or z['pr'] >= 100 or z['id'] in prinyatye or z.get('zakryta_zhurnal') or SNYATA.search(z.get('kto') or ''):
             continue
         d = bez_vesa.get(z['id'])
         if d is None and (z.get('razdel') or '').strip() and len(razdel.get(z.get('razdel'), ())) == 1:

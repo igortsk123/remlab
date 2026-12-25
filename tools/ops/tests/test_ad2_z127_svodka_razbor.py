@@ -67,7 +67,7 @@ def test_stoit_ne_pishetsya_pro_zakrytuyu_osvobozhdennuyu_i_ochered(h, tmp_path,
 
 
 def test_napravlenie_bez_naznachenij_pri_svezhem_cikle_nikto_ne_rabotaet(tmp_path, monkeypatch):
-    """Свежий цикл, на направление никого не назначено → «сейчас никто не работает»; цикл старый → «нет свежих данных» (как было). Откати подмену — красный."""
+    """Свежий цикл, на направление никого не назначено → «сейчас никто не назначен»; цикл старый → «нет свежих данных» (как было). Откати подмену — красный."""
     import store as s
     from test_ad2_dostavka import aktivnaya, at
     from test_ad2_z110_svodka import polozhit, vyd, tekst
@@ -75,9 +75,19 @@ def test_napravlenie_bez_naznachenij_pri_svezhem_cikle_nikto_ne_rabotaet(tmp_pat
     akt, dom = aktivnaya(tmp_path, pokazano='')
     t = tekst(vyd(akt, dom, tmp_path, '09:02')).splitlines()
     line = [x for x in t if x.startswith('👷 ')]
-    assert 'Работников: 1' in t and any('сейчас никто не работает' in x for x in line), t
+    assert 'Работников: 1' in t and any('сейчас никто не назначен' in x for x in line), t
     assert not any(x == '👷 нет свежих данных' for x in line), t
     with s.tx(akt) as c:
         st = [x.replace('\\', '') for x in sv.kratkaya_iz_bazy(c, at('20:00'), shablon=True)]
-    assert any(x == '👷 нет свежих данных' for x in st) and not any('сейчас никто не работает' in x for x in st), st
+    assert any(x == '👷 нет свежих данных' for x in st) and not any('сейчас никто не назначен' in x for x in st), st
 
+
+
+def test_vne_sostava_ne_derzhit_zakrytuyu_zhurnalom():
+    """Astra (разбор 16:32, п. 6): Z129 закрыта в журнале, а в реестре осталось 5 % — в «Вне состава» и в «состав неполон» её быть не должно. Убери `z.get(zakryta_zhurnal)` в sostav.vne_sostava — красный."""
+    import sostav as sg
+    sost = dict(napravleniya=[dict(id="d1", nazvanie="н", etapy=[dict(z="Z1", chto="э", ves=100)], bez_vesa=["Z2", "Z3"])])
+    zz = [dict(id="Z1", pr=100, razdel="", kto=""), dict(id="Z2", pr=5, razdel="", kto="", zakryta_zhurnal=True),
+          dict(id="Z3", pr=5, razdel="", kto=""), dict(id="Z4", pr=5, razdel="", kto="", zakryta_zhurnal=True), dict(id="Z5", pr=5, razdel="", kto="")]
+    po_napr, bez_napr = sg.vne_sostava(sost, zz, {})
+    assert po_napr == {"d1": ["Z3"]} and bez_napr == ["Z5"], (po_napr, bez_napr)
