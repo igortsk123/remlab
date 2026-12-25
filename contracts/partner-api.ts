@@ -87,6 +87,9 @@ export const partnerAcceptView = z.object({
   remaining: z.number().int().nullable(),
 }).strict();
 
+/** Ключ отозван партнёром: код тот же, `unauthorized` (программы партнёров разбирают код), фраза — своя: «ключ отозван» вместо подсказки про заголовок (Z130 r8). */
+export const PARTNER_API_KEY_REVOKED_MESSAGE = "ключ отозван: создайте новый — кабинет партнёра → «Ключи и секрет»";
+
 /** Ошибки ручек — закрытый список (код и человеческая фраза; фраза — по-русски, как в документе v1). */
 export const PARTNER_API_ERRORS = {
   unauthorized: "нужен ключ API: заголовок Authorization: Bearer <ключ>",

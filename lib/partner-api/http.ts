@@ -1,8 +1,8 @@
 // Обвязка ручек API партнёров v1: ключ из `Authorization: Bearer`, ответы без кэша, ошибки — закрытым списком (`contracts/partner-api.ts`).
 
 import { NextResponse } from "next/server";
-import { PARTNER_API_ERRORS, type PartnerApiError } from "@/contracts/partner-api";
-import { apiKeyHash, bearerKey, partnerByApiKey, type ApiPartner } from "@/lib/partner-api/keys";
+import { PARTNER_API_ERRORS, PARTNER_API_KEY_REVOKED_MESSAGE, type PartnerApiError } from "@/contracts/partner-api";
+import { apiKeyHash, apiKeyRevoked, bearerKey, partnerByApiKey, type ApiPartner } from "@/lib/partner-api/keys";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { checkLimits, PRESETS, type Rule } from "@/lib/ratelimit";
 import { isRuEntry, limitResponse, rulesFor } from "@/lib/ratelimit/http";
@@ -28,12 +28,17 @@ export function partnerRules(h: Headers, key: string | null, env = process.env):
 }
 
 /** Партнёр запроса или готовый отказ: API выключен (`switch.ts`) → 404, как будто ручки нет (без записи в лимит частоты);
- *  лимит частоты (`partnerRules`) → 429/503, ключа нет/не тот/отозван/партнёр остановлен → 401 (без подсказки, что именно). */
+ *  лимит частоты (`partnerRules`) → 429/503, ключа нет/не тот/партнёр остановлен → 401 (без подсказки, что именно); отозванный ключ → 401 с фразой «ключ отозван»
+ *  (код тот же `unauthorized`; Z130 r8: партнёр с отозванным ключом не должен искать ошибку в заголовке). */
 export async function partnerOf(req: Request, opts: { readStopped?: boolean } = {}): Promise<{ partner: ApiPartner } | { res: Response }> {
   if (!partnerApiOn()) return { res: papiFail(404, "not_found") };
   const key = bearerKey(req.headers);
   const lim = await checkLimits({ paid: false, rules: partnerRules(req.headers, key) });
   if (!lim.ok) return { res: limitResponse(lim) };
   const partner = key ? await partnerByApiKey(key, opts.readStopped === true) : null;
-  return partner ? { partner } : { res: papiFail(401, "unauthorized", { "WWW-Authenticate": "Bearer" }) };
+  if (partner) return { partner };
+  if (key && await apiKeyRevoked(key)) {                                          // отозван — своя фраза, код тот же (Z130 r8)
+    return { res: papiJson({ error: "unauthorized", message: PARTNER_API_KEY_REVOKED_MESSAGE }, 401, { "WWW-Authenticate": "Bearer" }) };
+  }
+  return { res: papiFail(401, "unauthorized", { "WWW-Authenticate": "Bearer" }) };
 }

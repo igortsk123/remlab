@@ -2,11 +2,15 @@
 // на российском входе (выдуманные «ключи» не плодят счётчики). Ответ всё равно 401, поэтому без этого теста ослабленная проверка вида не видна.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const seen = vi.hoisted(() => ({ lookups: [] as string[], rules: [] as string[][] }));
+const seen = vi.hoisted(() => ({ lookups: [] as string[], revoked: [] as string[], rules: [] as string[][] }));
 
 vi.mock("@/lib/partner-api/keys", async (orig) => {
   const real = await orig<typeof import("@/lib/partner-api/keys")>();
-  return { ...real, partnerByApiKey: async (key: string) => (seen.lookups.push(key), null) };
+  return {
+    ...real,
+    partnerByApiKey: async (key: string) => (seen.lookups.push(key), null),
+    apiKeyRevoked: async (key: string) => (seen.revoked.push(key), false),       // Z130 r8: после отказа — «не отозван ли» (тоже база); неверный вид сюда не доходит
+  };
 });
 vi.mock("@/lib/ratelimit", async (orig) => {
   const real = await orig<typeof import("@/lib/ratelimit")>();
@@ -23,6 +27,7 @@ describe("ключ не того вида — без запроса к базе 
   beforeEach(() => {
     process.env.PARTNER_API = "1";
     seen.lookups.length = 0;
+    seen.revoked.length = 0;
     seen.rules.length = 0;
   });
   afterEach(() => {
@@ -34,6 +39,7 @@ describe("ключ не того вида — без запроса к базе 
     const r = await partnerOf(req(`Bearer ${key}`));
     expect("res" in r && r.res.status).toBe(401);                                          // в базе его нет (подмена) — 401
     expect(seen.lookups).toEqual([key]);
+    expect(seen.revoked).toEqual([key]);                                                   // не нашли — один вопрос «не отозван ли», больше базу не трогаем
     expect(seen.rules[0]!.some((k) => k.startsWith("partner-api:key:"))).toBe(true);
   });
 
@@ -52,6 +58,7 @@ describe("ключ не того вида — без запроса к базе 
     const r = await partnerOf(req(`Bearer ${key}`));
     expect("res" in r && r.res.status).toBe(401);
     expect(seen.lookups).toEqual([]);
+    expect(seen.revoked).toEqual([]);
     expect(seen.rules[0]!.length).toBeGreaterThan(0);
     expect(seen.rules[0]!.every((k) => k.startsWith("ru-agg:"))).toBe(true);
   });

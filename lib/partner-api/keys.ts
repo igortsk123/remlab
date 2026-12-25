@@ -28,6 +28,12 @@ export function bearerKey(headers: Headers): string | null {
   return m && KEY_RE.test(m[1]!) ? m[1]! : null;
 }
 
+/** Ключ был, но партнёр его отозвал? (Вызывать только после отказа `partnerByApiKey`: чужой выдуманный ключ в базе не найдётся — тот же 401, что и раньше.) */
+export async function apiKeyRevoked(key: string): Promise<boolean> {
+  const [r] = await rows<{ n: number }>(sql`select 1 as n from partner_keys where key_hash = ${apiKeyHash(key)} and not active limit 1`);
+  return Boolean(r);
+}
+
 /** Партнёр по ключу: ключ активен, есть право `api`, партнёр не остановлен. Иначе null (ответ — 401 без подробностей).
  *  `readStopped` (Z134, договор: готовое хранится 365 дней): ключ остановленного партнёра ещё читает готовые планировки и чертежи; принимать новые,
  *  продлевать и смотреть лимит он не может — они зовут без этого признака. */

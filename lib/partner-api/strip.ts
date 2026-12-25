@@ -80,20 +80,34 @@ function jpegMetaSegment(m: number, p: Buffer): boolean {
   return m >= 0xe1 && m <= 0xef;                                                   // APP1 EXIF/XMP, APP13 IPTC, прочие APPn
 }
 
+/** SOF0…SOF15, кроме DHT (c4), JPG (c8) и DAC (cc) — заголовок кадра: размеры картинки. */
+const isJpegFrame = (m: number): boolean => m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
+
 function stripJpeg(b: Buffer): Buffer {
   if (b[0] !== 0xff || b[1] !== 0xd8) fail("jpeg: нет начала");
   const out: Buffer[] = [b.subarray(0, 2)];
   let i = 2;
+  let frame = false, scan = false;                                                 // был ли заголовок кадра (размеры) и хоть один скан
   for (;;) {
     while (i < b.length && b[i] === 0xff && b[i + 1] === 0xff) i++;               // заполнитель перед меткой
-    if (i + 2 > b.length) return Buffer.concat(out);                              // оборвался после данных — как есть, без хвоста
+    // обрыв (нет конца картинки) — отказ: файл урезан при отправке, партнёр узнает сразу (Z130 r8, находка 1), а не из `failed` через минуты
+    if (i + 2 > b.length) fail("jpeg: нет конца картинки");
     if (b[i] !== 0xff) fail("jpeg: ждали метку");
     const m = b[i + 1]!;
-    if (m === 0xd9) { out.push(b.subarray(i, i + 2)); return Buffer.concat(out); } // конец картинки; хвост (MPF и пр.) — не берём
+    if (m === 0xd9) {                                                              // конец картинки; хвост (MPF и пр.) — не берём
+      if (!frame || !scan) fail("jpeg: конец картинки без кадра или скана");
+      out.push(b.subarray(i, i + 2));
+      return Buffer.concat(out);
+    }
     if ((m >= 0xd0 && m <= 0xd7) || m === 0x01) { out.push(b.subarray(i, i + 2)); i += 2; continue; }
     if (i + 4 > b.length) fail("jpeg: обрыв метки");
     const end = i + 2 + b.readUInt16BE(i + 2);
     if (end > b.length || end < i + 4) fail("jpeg: длина сегмента");
+    if (isJpegFrame(m)) {                                                          // SOFn: точность 1 байт, высота и ширина по 2 — нули недопустимы
+      if (end < i + 10 || b.readUInt16BE(i + 5) === 0 || b.readUInt16BE(i + 7) === 0) fail("jpeg: заголовок кадра");
+      frame = true;
+    }
+    if (m === 0xda) scan = true;                                                   // скан без кадра ловит проверка на конце картинки (0xd9)
     if (!jpegMetaSegment(m, b.subarray(i + 4, end))) out.push(b.subarray(i, end));
     i = end;
     if (m === 0xda) {                                                              // данные скана — до следующей метки

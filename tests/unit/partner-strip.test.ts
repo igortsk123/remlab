@@ -194,6 +194,26 @@ describe("срез метаданных — картинки", () => {
     expect(changed).toBeLessThan(src.length / 2);
   });
 
+  it("Z130: JPEG — обрыв и порча заголовка отвергаются при приёме; целый файл и «хвост» после конца принимаются", () => {
+    const j = FX("meta.jpg");
+    const sos = j.indexOf(Buffer.from([0xff, 0xda]));
+    const sof = j.indexOf(Buffer.from([0xff, 0xc0]));
+    expect(sof).toBeGreaterThan(0);
+    expect(() => stripMeta(j, "image/jpeg")).not.toThrow();
+    expect(() => stripMeta(Buffer.concat([j, Buffer.from("хвост")]), "image/jpeg")).not.toThrow();           // после конца — не берём, не отказ
+    expect(stripMeta(Buffer.concat([j, Buffer.from("хвост")]), "image/jpeg").equals(stripMeta(j, "image/jpeg"))).toBe(true);
+    for (const cut of [j.length - 2, j.length - 1, Math.floor(j.length / 2), sos + 30, sos + 3]) {
+      expect(() => stripMeta(j.subarray(0, cut), "image/jpeg"), `обрезан до ${cut} из ${j.length}`).toThrow(StripFailed);
+    }
+    const noSize = Buffer.from(j);
+    noSize.writeUInt16BE(0, sof + 7);                                                                          // ширина 0
+    expect(() => stripMeta(noSize, "image/jpeg")).toThrow(StripFailed);
+    const noSof = Buffer.from(j);
+    noSof[sof + 1] = 0xfe;                                                                                     // SOF превращён в комментарий: кадра нет
+    expect(() => stripMeta(noSof, "image/jpeg")).toThrow(StripFailed);
+    expect(() => stripMeta(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), "image/jpeg")).toThrow(StripFailed);        // начало и конец, картинки нет
+  });
+
   it("сломанное устройство — отказ, а не «как есть» (обещание «ПДн не берём»)", () => {
     const j = FX("meta.jpg");
     expect(() => stripMeta(Buffer.concat([j.subarray(0, 4), Buffer.from([0xff, 0xff])]), "image/jpeg")).toThrow(StripFailed);

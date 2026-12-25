@@ -6,7 +6,7 @@ import type { TransactionSql } from "postgres";
 import type { SQL } from "drizzle-orm";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
 import { validPng as png } from "./_trial-helpers";          // приём партнёра берёт только целый файл (срез свойств, П5а)
-import { partnerStatus } from "@/contracts/partner-api";
+import { PARTNER_API_KEY_REVOKED_MESSAGE, partnerStatus } from "@/contracts/partner-api";
 import { SLED, vectorFixture } from "./_partner-vector-fixture";
 
 // API партнёров v1, ступень 1 на НАСТОЯЩЕЙ Postgres (план `.memory_bank/plans/partner-api-01.md` v4): ключ и право, приём через ручку,
@@ -125,18 +125,24 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
 
   it("ключ: нет / чужого вида / отозван / без права api / партнёр остановлен → 401; задание не создаётся, файл не остаётся", async () => {
     const key = await partner("p-one");
+    const msg = async (r: Response) => ((await r.json()) as { error: string; message: string });
+    const NEED = "нужен ключ API: заголовок Authorization: Bearer <ключ>";
     expect((await post(null, "r1")).status).toBe(401);
-    expect((await post("rl_test_" + "x".repeat(43), "r1")).status).toBe(401);
+    expect(await msg(await post("rl_test_" + "x".repeat(43), "r1"))).toEqual({ error: "unauthorized", message: NEED });   // выдуманный ключ — как прежде
     const report = L.keys.newApiKey("live");
     await pg`insert into partner_keys (key_hash, partner_id) values (${report.hash}, 'p-one')`;    // старый ключ отчёта: scopes = {report}
     expect((await post(report.key, "r1")).status).toBe(401);
     await pg`update partners set stopped = true where id = 'p-one'`;
-    expect((await post(key, "r1")).status).toBe(401);
+    expect(await msg(await post(key, "r1"))).toEqual({ error: "unauthorized", message: NEED });    // остановленный — без подробностей
     await pg`update partners set stopped = false where id = 'p-one'`;
     await pg`update partner_keys set active = false where partner_id = 'p-one'`;
     const r = await post(key, "r1");
     expect(r.status).toBe(401);
     expect(r.headers.get("www-authenticate")).toBe("Bearer");
+    expect(await msg(r)).toEqual({ error: "unauthorized", message: PARTNER_API_KEY_REVOKED_MESSAGE });   // Z130 r8: отозван — свой текст, код тот же
+    expect(PARTNER_API_KEY_REVOKED_MESSAGE).toMatch(/^ключ отозван/);                                     // слова владельца — сама фраза, не только константа
+    expect((await L.lim.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}` } }))).status).toBe(401);   // и на /limit
+    expect(await msg(await post("rl_live_" + "z".repeat(43), "r1"))).toEqual({ error: "unauthorized", message: NEED });          // чужого ключа в базе нет — не «отозван»
     expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(0);
     expect(await fs.readdir(DIR)).toEqual([]);
   });
@@ -677,6 +683,37 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       expect([r.status, ((await r.json()) as { error: string }).error, Number(r.headers.get("retry-after")) > 0]).toEqual([429, "rate_limited", true]);
     }
     expect((await L.lim.GET(new Request("http://app/x", { headers: { ...h(key), "x-forwarded-for": "10.1.253.10" } }))).status).toBe(200);   // другой адрес — свой счёт
+  });
+
+  it("Z130: битый JPEG — 415 file_damaged при приёме: обрыв (нет конца картинки), нет кадра/размеров; задания, файла и резерва нет; целый и с «хвостом» после конца — принят", async () => {
+    const jpg = readFileSync(path.join(process.cwd(), "tests/fixtures/partner-strip/meta.jpg"));
+    const key = await partner("p-z130-jpg", 5);
+    const files = (await fs.readdir(DIR)).sort();
+    const sos = jpg.indexOf(Buffer.from([0xff, 0xda]));
+    const sof = jpg.indexOf(Buffer.from([0xff, 0xc0]));
+    const noEnd = jpg.subarray(0, jpg.length - 2);                                     // всё, кроме конца картинки (FF D9)
+    const zero = Buffer.from(jpg);                                                     // размеры кадра обнулены
+    zero.writeUInt16BE(0, sof + 5);
+    const bad: Array<[string, Buffer]> = [
+      ["обрезан на трети", jpg.subarray(0, Math.floor(jpg.length / 3))],
+      ["обрезан сразу после заголовка скана", jpg.subarray(0, sos + 20)],
+      ["нет конца картинки", noEnd],
+      ["высота кадра — 0", zero],
+    ];
+    expect(sof).toBeGreaterThan(0);
+    expect(sos).toBeGreaterThan(sof);
+    let n = 0;
+    for (const [what, buf] of bad) {
+      const r = await post(key, `z130-bad-${n++}`, buf);
+      expect([what, r.status, ((await r.json()) as { error: string }).error]).toEqual([what, 415, "file_damaged"]);
+    }
+    expect((await fs.readdir(DIR)).sort()).toEqual(files);                              // ни .part, ни .strip не осталось
+    expect((await pg`select count(*)::int as n from trial_jobs where partner_ref like 'z130-bad-%'`)[0]!.n).toBe(0);
+    expect(await limit(key)).toMatchObject({ remaining: 5, reserved: 0 });              // резерва нет: лимит не тронут
+    const ok = await post(key, "z130-ok-1", jpg);
+    expect(ok.status).toBe(201);
+    const tail = await post(key, "z130-ok-2", Buffer.concat([jpg, Buffer.from("хвост после конца картинки")]));   // MPF и пр. — не повод для отказа
+    expect(tail.status).toBe(201);
   });
 
   it("П5а: EXIF и XMP срезаны до хранения (на томе и в базе — очищенный файл); повтор — тот же заказ; не разобрать — 415 file_damaged; у людей /try — как было", async () => {
