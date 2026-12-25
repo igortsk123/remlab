@@ -377,9 +377,25 @@ _SLOVO_BRAK = re.compile(r'(?<![А-Яа-яЁё])(?<!не )([Зз]а)?([Бб])р�
 _PADEZH = {None: 'замечание', '': 'замечание', 'а': 'замечания', 'ом': 'замечанием', 'у': 'замечанию', 'е': 'замечании', 'и': 'замечания', 'ов': 'замечаний'}
 
 
+def razmernyj_brak(prichina) -> bool:
+    """Размерный брак формы (`forma_razmery.BRAK` или код `ne_po_razmeram`): исключение владельца TG 4332 (ADR-0578) — код бракует САМ, слово «брак»
+    в такой причине остаётся (его читают povtor и итог товара). Слово берётся из forma_razmery — один источник."""
+    t = str(prichina or '').strip()
+    try:
+        try:
+            from tools.scout.konveyer import forma_razmery as FRZ
+        except ImportError:
+            import forma_razmery as FRZ  # type: ignore
+    except ImportError:                                # pragma: no cover — нет numpy: лучше оставить причину как есть, чем стереть
+        return 'размерами каталога' in t or bool(re.match(r'(?i)(?:kod\s*[=:]\s*)?ne_po_razmeram\b', t))
+    return t.startswith(FRZ.BRAK) or bool(re.match(r'(?i)(?:kod\s*[=:]\s*)?ne_po_razmeram\b', t))
+
+
 def bez_slova_brak(tekst: str) -> str:
     """Причина отказа программы без слова «брак» (бракует только человек): «брак: dyra: …» → «замечание: dyra: …» (так же пишет постановка формы, `ZAMECHANIE`),
-    «забракована» → «отмечена». Коды причины (латиница) и числа не трогаются; «не брак» остаётся как есть."""
+    «забракована» → «отмечена». Коды причины (латиница) и числа не трогаются; «не брак» остаётся как есть. Размерный брак формы (`razmernyj_brak`) не переписывается."""
+    if razmernyj_brak(tekst):
+        return str(tekst or '')
     def zam(m):
         if m.group(1):
             return ('О' if m.group(1)[0] == 'З' else 'о') + 'тмечена'

@@ -193,6 +193,33 @@ def test_shagi_konvejera_ne_brakuyut():
     assert K.bez_slova_brak('брак: dyra; не брак; Забракована; без брака') == 'замечание: dyra; не брак; Отмечена; без замечания'
 
 
+def test_razmernyj_brak_ostaetsya_brakom():
+    """r9 по Z99: размерный брак формы — исключение владельца TG 4332 (ADR-0578), «брак: форма не сходится с размерами каталога: …» код пишет сам.
+    Настоящая причина forma_razmery через v_pometku остаётся «брак:» на каждом порядке шагов с gen и forma; остальные причины шага forma — «замечание»."""
+    import glob
+    import numpy as np
+    from tools.scout.konveyer import forma_razmery as FRZ
+    V = np.array([[0, 0, 0.3], [1.77, 0, 0.3], [1.77, 2.1, 0.3], [0, 2.1, 0.3], [0, 0, 0.6], [1.77, 0, 0.6], [1.77, 2.1, 0.6], [0, 2.1, 0.6]], float)
+    F = np.array([[4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [3, 7, 6], [3, 6, 2], [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5], [0, 2, 1], [0, 3, 2]])
+    nastoyashchaya = FRZ.proverit(V, F, [177, 210, 60], 'шкаф')['prichina']            # габарит: глубина 30 см против 60 — настоящий текст кода
+    assert nastoyashchaya.startswith(FRZ.BRAK), nastoyashchaya
+    chislo = 0
+    for f in sorted(glob.glob(os.path.join(os.path.dirname(K.__file__), 'shagi*.json'))):
+        cfg = json.load(open(f, encoding='utf-8'))
+        por = cfg.get('poryadok') or []
+        if 'gen' not in por or 'forma' not in por:
+            continue
+        for prichina in (nastoyashchaya, 'ne_po_razmeram: клин', 'kod=ne_po_razmeram глубина'):
+            rez = K.Rezultat('ne_proshla', prichina=prichina, chisla={'polosa': 'brak'})
+            K.v_pometku('forma', rez, cfg)
+            assert rez.prichina == prichina and 'замечание' not in rez.prichina, (f, rez.prichina)
+        drugaya = K.Rezultat('ne_proshla', prichina='брак: dyra: дыра в стенке', chisla={'polosa': 'brak'})
+        K.v_pometku('forma', drugaya, cfg)
+        assert drugaya.prichina == 'замечание: dyra: дыра в стенке', (f, drugaya.prichina)
+        chislo += 1
+    assert chislo >= 2, chislo
+
+
 def rez_fayla(papka, imya, tekst, status='proshla', prichina='', dollary=0.0):
     put = zapisat_fayl(os.path.join(papka, K.IMYA_FAYLA[imya]), tekst)
     return K.Rezultat(status, prichina=prichina, vyhod={imya: put}, dollary=dollary, chisla={'t': tekst})
