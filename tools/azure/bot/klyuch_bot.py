@@ -1091,6 +1091,13 @@ def predel_porog(imya: str):
     return P.KORIDOR[imya] if imya in P.KORIDOR else P.KORIDOR_VLOZH[imya.split('.')[0]]
 
 
+def diapazon_porog(imya: str) -> str:
+    """Что можно прислать: целое — «от 1 до N», дробное — «больше 0, не больше N» (ноль и ниже порогом быть не могут — `porogi.KORIDOR`)."""
+    if imya in CELYE_POROGI:
+        return f'от 1 до {pokazat_chislo(predel_porog(imya))}'
+    return f'больше 0, не больше {pokazat_chislo(predel_porog(imya))}'
+
+
 def chislo_iz_teksta(t: str):
     """«8», «7,5», «0.1» → число (целое, если целое). Не число, бесконечность, NaN, булево — None."""
     s = t.strip().replace(',', '.')
@@ -1991,6 +1998,14 @@ class Bot:
             tekst, markup = TE.ekran(zapisi, _LONDON or timezone.utc, pokazat)
         self._ekran(tekst, markup, cq=cq)
 
+    def _stroka_chasa(self, p: dict) -> str:
+        """«Час: 0,8 из 10 — выключу виновника»: что сторож насчитал за последний час (пульс не старше 10 минут); нет свежего пульса — только порог."""
+        puls, svezho = self._puls_svezhij()
+        chas = (puls or {}).get('chas')
+        if svezho and isinstance(chas, (int, float)) and not isinstance(chas, bool) and chas >= 0:
+            return f'Час: {format(round(chas, 2), "g").replace(".", ",")} из {pokazat_chislo(p["chas"])} — выключу виновника'
+        return f'Час: больше {pokazat_chislo(p["chas"])} — выключу виновника'
+
     def _puls_svezhij(self) -> tuple[dict | None, bool]:
         """Пульс сторожа и «свежий ли он» (не старше 10 минут). Нет файла или он не читается — (None, False)."""
         try:
@@ -2043,7 +2058,7 @@ class Bot:
                   f'  предупрежу на {", ".join(ch(x) for x in p["preduprezhdeniya"])} · на {ch(p["avariya"])} сторож останавливает всё',
                   (f'Сутки: {SE.kr(sut)} из {ch(p["sutki_myagko"])} — выключу виновника · {ch(p["sutki_zhestko"])} — останавливаю всё' if sut is not None else
                    f'Сутки: больше {ch(p["sutki_myagko"])} — выключу виновника · больше {ch(p["sutki_zhestko"])} — останавливаю всё'),
-                  f'Час: больше {ch(p["chas"])} — выключу виновника',
+                  self._stroka_chasa(p),
                   f'GPT за 24 часа: больше {ch(p["gpt_sutki"])} — снимаю развёртывания',
                   f'Видеокарты: не больше {gpu} {mashin} сразу (A100 — {a100})',
                   self._stroka_kredita(p)]
@@ -2467,7 +2482,7 @@ class Bot:
         self._kv_set('porog_vvod', {'imya': imya, 'do': self.sejchas().timestamp() + POROG_VVOD_S, 'mid': mid})
         sejchas = f'{pokazat_chislo(poluchit_porog(p, imya))} {ed}'.strip()
         self._ekran(f'✏️ <b>{SE.e(self._zagolovok(imya))} — сейчас {sejchas}</b>\n'
-                    f'Пришлите новое число, не больше {pokazat_chislo(predel_porog(imya))}.',
+                    f'Пришлите новое число: {diapazon_porog(imya)}.',
                     {'inline_keyboard': [[{'text': '✖️ Отмена', 'callback_data': 'pg_otm'}]]}, cq=cq)
 
     def prinyat_chislo_porogu(self, tekst: str) -> bool:

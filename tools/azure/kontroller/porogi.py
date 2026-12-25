@@ -58,7 +58,10 @@ KORIDOR_VLOZH = {'potolki': 2000, 'parallel': 100, 'zhizn_ch': 24, 'ci_ca_maks':
 # («💳 Остаток кредита»), бот пишет сюда с подтверждением и записью в историю правок (Z113 ❓53, директор 25.12). Оба ключа — вместе или ни одного.
 NEOBYAZATELNYE = {'kurs_gbp': (0.5, 3), 'kredit_ostatok': (0, 1_000_000)}
 KREDIT_DATA = 'kredit_data'
-DOP_KLYUCHI = frozenset(NEOBYAZATELNYE) | {KREDIT_DATA}
+# kurs_data — дата (ГГГГ-ММ-ДД), на которую записан kurs_gbp; ставит тот, кто правит курс (раз в месяц, Z113 ❓58, директор 25.12). Только вместе с kurs_gbp;
+# kurs_gbp без даты тоже годен (файлы, записанные до этого ключа).
+KURS_DATA = 'kurs_data'
+DOP_KLYUCHI = frozenset(NEOBYAZATELNYE) | {KREDIT_DATA, KURS_DATA}
 
 
 def proverit(p):
@@ -71,6 +74,10 @@ def proverit(p):
         osh.append('kredit_ostatok и kredit_data — только вместе')
     elif KREDIT_DATA in p and kredit(p) is None:
         osh.append(f'{KREDIT_DATA}={p[KREDIT_DATA]!r}: нужна дата ГГГГ-ММ-ДД, 2026–2100')
+    if KURS_DATA in p and 'kurs_gbp' not in p:
+        osh.append('kurs_data — только вместе с kurs_gbp')
+    elif KURS_DATA in p and kurs_data(p) is None:
+        osh.append(f'{KURS_DATA}={p[KURS_DATA]!r}: нужна дата ГГГГ-ММ-ДД, 2026–2100')
     for k, (nizhe, vyshe) in NEOBYAZATELNYE.items():
         if k in p and (isinstance(p[k], bool) or not isinstance(p[k], (int, float)) or not nizhe <= p[k] <= vyshe):
             osh.append(f'{k}={p[k]!r} вне [{nizhe}, {vyshe}]')
@@ -118,6 +125,18 @@ def kredit(p):
     except ValueError:
         return None
     return (v, dt) if 2026 <= dt.year <= 2100 else None
+
+
+def kurs_data(p):
+    """Дата курса фунта (date) из файла порогов или None (нет ключа или негодна)."""
+    d = (p or {}).get(KURS_DATA)
+    if not isinstance(d, str) or len(d) != 10:
+        return None
+    try:
+        dt = date.fromisoformat(d)
+    except ValueError:
+        return None
+    return dt if 2026 <= dt.year <= 2100 else None
 
 
 def kurs_gbp(p):

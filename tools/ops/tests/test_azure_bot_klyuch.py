@@ -3172,7 +3172,7 @@ def test_smena_porogov_knopka_chislo_podtverdit_pishet_fajl_i_otpechatok(tmp_pat
     sha0 = PG.otpechatok(PG.zagruzit(str(pf)))
     b.obrabotat(cb('pg:chas'))
     assert mir.tg[-1][0] == 'editMessageText' and mir.tg[-1][1]['message_id'] == 100                                       # то же сообщение, не новое
-    assert ekran(mir) == '✏️ <b>Час — сейчас 10 долл.</b>\nПришлите новое число, не больше 50.' and knopki_dannye(mir) == ['pg_otm']
+    assert ekran(mir) == '✏️ <b>Час — сейчас 10 долл.</b>\nПришлите новое число: больше 0, не больше 50.' and knopki_dannye(mir) == ['pg_otm']
     assert [k['text'] for r in ekran_knopki(mir) for k in r] == ['✖️ Отмена']
     b.obrabotat(upd('8', mid=20))
     assert mir.tg[-1][0] == 'editMessageText' and mir.tg[-1][1]['message_id'] == 100                                       # вопрос превращается в «было → станет»
@@ -4250,7 +4250,7 @@ def test_porogi_deneg_otmena_vvoda_vozvrashchaet_ekran_na_meste_i_sbrasyvaet_ozh
     mir = Mir()
     b, pf, zh = bot_porogi(tmp_path, mir)
     b.obrabotat(cb('pg:sutki_myagko'))
-    assert ekran(mir) == '✏️ <b>Сутки — сейчас 75 долл.</b>\nПришлите новое число, не больше 150.' and b._kv('porog_vvod')
+    assert ekran(mir) == '✏️ <b>Сутки — сейчас 75 долл.</b>\nПришлите новое число: больше 0, не больше 150.' and b._kv('porog_vvod')
     b.obrabotat(cb('pg_otm', n=2))
     assert mir.tg[-1][0] == 'editMessageText' and ekran(mir).startswith('💰 <b>Пороги денег</b>') and b._kv('porog_vvod') is None
     b.obrabotat(upd('90', mid=9))                                                            # число без вопроса — просто число
@@ -4936,3 +4936,39 @@ def test_bot_znaet_vse_slova_storozha_dlya_potolkov_servisov():
     for sp in RG.SERVISY_STOROZHA.values():
         assert TE._DEISTVIE.match(f"{sp['glagol']}: {HR} — потолок сервиса «{sp['imya']}»: месяц 1.00 долл. ≥ 1 (+0)"), sp['glagol']
     assert set(TE.SERVIS_KARTOCHKI) == {sp['glagol'] for sp in RG.SERVISY_STOROZHA.values()} - {'не трогать, ❗'}
+
+
+# ── § 5 «Пороги денег»: граница числа и «Час: X из N» (директор 25.12) ───────────────────────────────────────────────────────────────────
+def test_zapros_chisla_nazyvaet_granicy_celye_ot_edinicy_drobnye_bolshe_nulya():
+    assert B.diapazon_porog('parallel.gpu').startswith('от 1 до ') and B.diapazon_porog('chas') == 'больше 0, не больше 50'
+    for imya in B.CELYE_POROGI:
+        assert B.diapazon_porog(imya).startswith('от 1 до '), imya
+
+
+def test_ekran_porogov_chas_iz_pulsa_svezhij_pokazyvaet_chislo_ustarevshij_net(tmp_path):
+    mir = Mir()
+    pf, pu = tmp_path / 'porogi.json', tmp_path / 'puls.json'
+    pf.write_text(json.dumps(PG.PO_UMOLCHANIYU))
+    b, _ = bot(tmp_path, mir, porogi_file=str(pf), puls_file=str(pu))
+    now = b.sejchas()
+    pu.write_text(json.dumps({'ts': now.isoformat(), 'chas': 0.8, 'sutki': 3.2}))
+    b.obrabotat(cb('porogi'))
+    assert 'Час: 0,8 из 10 — выключу виновника' in ekran(mir).split('\n')
+    pu.write_text(json.dumps({'ts': (now - timedelta(minutes=11)).isoformat(), 'chas': 0.8}))       # пульс устарел — цифры не показываем
+    b.obrabotat(cb('porogi'))
+    assert 'Час: больше 10 — выключу виновника' in ekran(mir).split('\n') and '0,8' not in ekran(mir)
+    for plokho in ({'ts': now.isoformat(), 'chas': True}, {'ts': now.isoformat(), 'chas': -1}, {'ts': now.isoformat(), 'chas': 'x'}, {'ts': now.isoformat()}):
+        pu.write_text(json.dumps(plokho))
+        b.obrabotat(cb('porogi'))
+        assert 'Час: больше 10 — выключу виновника' in ekran(mir).split('\n'), plokho
+
+
+def test_kurs_data_tolko_vmeste_s_kursom_i_dolzhna_byt_datoj():
+    ok = dict(PG.PO_UMOLCHANIYU, kurs_gbp=1.27, kurs_data='2026-12-25')
+    assert PG.proverit(ok) == [] and PG.kurs_data(ok).isoformat() == '2026-12-25' and PG.kurs_data({}) is None
+    assert PG.proverit(dict(PG.PO_UMOLCHANIYU, kurs_gbp=1.27)) == []                                    # прежний файл (курс без даты) годен
+    for plokho in ('25.12.2026', '2026-13-40', '2025-12-25', 1, None, '2026-12-2'):
+        assert PG.proverit(dict(PG.PO_UMOLCHANIYU, kurs_gbp=1.27, kurs_data=plokho)), plokho
+        assert PG.kurs_data({'kurs_data': plokho}) is None
+    assert PG.proverit(dict(PG.PO_UMOLCHANIYU, kurs_data='2026-12-25'))                                  # дата без курса — ошибка
+    assert PG.otpechatok(ok) != PG.otpechatok(dict(ok, kurs_data='2026-11-25'))                            # правка даты видна в отпечатке
