@@ -60,7 +60,19 @@ DEFAULTS = {
     'relef_okno': 31,          # окно локальной медианы светлоты, текселей (нечётное)
     'relef_porog': 15.0,       # тёмное пятно рельефа: темнее медианы окна больше этого L
     'relef_k': 0.25,           # что остаётся от глубины пятна
-    'pyatno_de': 10.0,         # мерка: «пятно» — грань дальше этого ΔE от всех центров материалов модели
+    'setka_vkl': 1,            # Г3б: снимать найденную решётку (1) или нет (0)
+    'setka_sigma': 8.0,        # …размытие по ней, текселей (больше шага клеток), и зерно ткани сверху (шум σ0,9 текселя, размах как у ткани рядом — std L 6)
+    'setka_zerno': 6.0,
+    'setka_kolco': 40,         # ткань вокруг решётки (текселей) — по ней берём уровень, оттенок и зерно
+    'setka_pero': 6.0,        # смягчение края решётки, текселей
+    'setka_ds': 4,             # поиск решётки на уменьшенной в столько раз светлоте
+    'setka_okno': 17,          # окно светлого уровня (уменьшенных текселей, нужно захватывать несколько клеток)
+    'setka_percentil': 80.0,   # светлый уровень — эта доля окна
+    'setka_porog': 8.0,        # «тёмный» (на уменьшенной светлоте) — темнее светлого уровня больше чем на столько L
+    'setka_plotn_okno': 25,    # плотность тёмных — окно…
+    'setka_plotnost': 0.2,     # …и решётка там, где их больше этой доли
+    'setka_min_dolya': 0.01,   # решётка — область не меньше этой доли текстуры (швы и точки меньше)
+    'pyatno_de': 10.0,        # мерка: «пятно» — грань дальше этого ΔE от всех центров материалов модели
     'svetlee_zapas': 5.0,      # мерка: «светлее фото» — выше 97-й доли фото больше чем на столько L
     'vybros_porog': 15.0,      # мерка: «тёмный выброс» — темнее локальной медианы больше чем на столько L (на `relef_porog` — по умолчанию то же число)
 }
@@ -267,6 +279,70 @@ def snyat_svet(tex: np.ndarray, maska: np.ndarray, foto_L: np.ndarray, P: dict, 
     return out, chisla
 
 
+def setka_maska(L: np.ndarray, P: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Решётка на текстуре (Риббл-7: на сиденье видна сетка тёмных клеток): большая плотная область, где много текселей темнее «светлого уровня» окна (80-я доля);
+    одиночные тёмные точки (винты, ножки) и узкие швы — не решётка. Считаем на уменьшенной в `setka_ds` раз L. → (маска решётки HxW bool, светлый уровень HxW float32)."""
+    import cv2
+    from scipy import ndimage
+    H, W = L.shape
+    D = int(P['setka_ds'])
+    Ld = cv2.resize(L, (max(W // D, 1), max(H // D, 1)), interpolation=cv2.INTER_AREA)
+    ref = ndimage.percentile_filter(Ld, P['setka_percentil'], size=int(P['setka_okno']))
+    tem = ((ref - Ld) > P['setka_porog']).astype(np.float32)
+    gust = ndimage.uniform_filter(tem, int(P['setka_plotn_okno'])) > P['setka_plotnost']
+    lab, n = ndimage.label(gust)
+    if n:
+        razm = ndimage.sum(gust, lab, np.arange(1, n + 1))
+        gust = np.isin(lab, np.nonzero(razm >= P['setka_min_dolya'] * Ld.size)[0] + 1)
+    gust = ndimage.binary_fill_holes(ndimage.binary_closing(gust, iterations=3))        # клетки внутри решётки светлее порога — тоже решётка
+    gust = ndimage.binary_dilation(gust, iterations=3)
+    return cv2.resize(gust.astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR) > 0.5
+
+
+def snyat_setku(tex: np.ndarray, maska: np.ndarray, P: dict) -> tuple[np.ndarray, dict]:
+    """Г3б: найденную решётку (см. `setka_maska`) размываем по L*, a*, b* на `setka_sigma` (больше шага клеток) и возвращаем зерно ткани (шум со std `setka_zerno` L, как у ткани рядом);
+    край смягчён `setka_pero`. Вне решётки текстура не меняется."""
+    import cv2
+    import color_fidelity as CF
+    L = svetlota(tex)
+    m = setka_maska(L, P) & maska
+    chisla = {'решётка_доля_текстуры': round(float(m.sum()) / max(L.size, 1), 4)}
+    if not m.any():
+        return tex, chisla
+    ys, xs = np.where(m)
+    pad = int(4 * P['setka_sigma'])
+    y0, y1 = max(ys.min() - pad, 0), min(ys.max() + 1 + pad, tex.shape[0])
+    x0, x1 = max(xs.min() - pad, 0), min(xs.max() + 1 + pad, tex.shape[1])
+    lab = CF.rgb_to_lab(tex[y0:y1, x0:x1]).astype(np.float32)
+    mm = m[y0:y1, x0:x1].astype(np.float32)
+    sg = float(P['setka_sigma'])
+    gl = cv2.GaussianBlur(lab, (0, 0), sg)
+    zerno = cv2.GaussianBlur(np.random.default_rng(0).standard_normal(lab.shape[:2]).astype(np.float32), (0, 0), 0.9)
+    kolco = cv2.dilate(mm, np.ones((2 * int(P['setka_kolco']) + 1,) * 2, np.uint8)) > 0
+    kolco &= (mm == 0) & maska[y0:y1, x0:x1]
+    nov = gl.copy()
+    if kolco.sum() > 100:                                    # ткань вокруг решётки: её уровень и зерно (по MAD) — решётку подгоняем под соседей, а не под среднее с тёмными клетками
+        Lk = lab[..., 0][kolco]
+        sred = float(np.median(Lk))
+        zerno *= min(1.4826 * float(np.median(np.abs(Lk - sred))), float(P['setka_zerno'])) / max(float(zerno.std()), 1e-6)
+        nov[..., 0] = sred + zerno
+        nov[..., 1] = float(np.median(lab[..., 1][kolco]))
+        nov[..., 2] = float(np.median(lab[..., 2][kolco]))
+    else:
+        zerno *= float(P['setka_zerno']) / max(float(zerno.std()), 1e-6)
+        nov[..., 0] = gl[..., 0] + zerno
+    alfa = cv2.GaussianBlur(mm, (0, 0), float(P['setka_pero'])) if P['setka_pero'] > 0 else mm
+    alfa = np.clip(alfa, 0.0, 1.0) * (mm > 0)             # перо — только внутри решётки: снаружи ничего не меняем
+    res = lab + alfa[..., None] * (nov - lab)
+    rgb, _ = CF.lab_to_rgb(res)
+    out = tex.copy()
+    izm = alfa > 0.01
+    blok = out[y0:y1, x0:x1]
+    blok[izm] = np.round(rgb[izm]).astype(np.uint8)
+    chisla['изменено_текселей_доля'] = round(float(izm.sum()) / max(L.size, 1), 4)
+    return out, chisla
+
+
 # ─────────────────────────── мерка ───────────────────────────
 def tsentry_materialov(lab: np.ndarray, area: np.ndarray, de: float = 10.0, min_dolya: float = 0.08, maks: int = 3) -> np.ndarray:
     """Центры материалов (как у `sh0/dolya_pyaten.py` c7): 1-й — медиана Lab по площади; следующие — центр самого плотного круга ΔE `de` среди не вошедших,
@@ -366,6 +442,8 @@ def vypolnit(glb: str, foto: str, out_glb: str | None, g1: bool = True, g3: bool
     if g3:
         vse = rastr_granej(g['uv'], g['F'], np.ones(len(g['F']), dtype=bool), H, W)
         tex, ch = snyat_svet(tex, vse, foto_px[:, 0], P)
+        if P['setka_vkl'] > 0:
+            tex, ch['решётка'] = snyat_setku(tex, vse, P)
         rep['г3'] = ch
     rep['числа_после'] = izmerit(g, foto_px, kamery, rules, metki, P, tex)
     rep['статус'] = 'ok'

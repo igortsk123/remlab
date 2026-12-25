@@ -278,6 +278,57 @@ def test_skvoznoj_glb_ishodnyj_ne_pravitsya_i_merka_bez_vyhoda():
         assert 'числа_до' in rep and 'г1' in rep
 
 
+# ───────────── Г3б: решётка на ткани ─────────────
+PS = {**P, 'setka_min_dolya': 0.15}          # текстура теста 512² — маленькая: порог «области» растим пропорционально (на 4096² хватает 0,01)
+
+
+def _tkan_s_setkoj():
+    """Ткань с шумом 512×512; большая решётка тёмных клеток (шаг 17); маленький кусочек решётки; одиночные тёмные точки (винты)."""
+    rng = np.random.default_rng(1)
+    base = 112 + rng.normal(0, 5, (512, 512))
+    tex = np.repeat(base[..., None], 3, axis=2)
+    for y in range(100, 400, 17):
+        for x in range(60, 400, 17):
+            tex[y:y + 10, x:x + 10] = 60 + rng.normal(0, 3, (10, 10, 1))
+    for y in range(450, 490, 17):                    # маленькая решётка 40×40 — не область, швы и мелкие рисунки
+        for x in range(440, 480, 17):
+            tex[y:y + 10, x:x + 10] = 60
+    tex[460:510, 150:210] = 60                       # сплошное тёмное пятно (кнопка, шов): плотное, но маленькое — не решётка
+    tex[30:36, 450:456] = 20                         # винты
+    tex[30:36, 30:36] = 20
+    return np.clip(tex, 0, 255).astype(np.uint8)
+
+
+def test_setka_bolshaya_reshyotka_snimaetsya_a_tochki_i_malenkoe_net():
+    if not _have_geo():
+        return
+    tex = _tkan_s_setkoj()
+    out, ch = K.snyat_setku(tex, np.ones(tex.shape[:2], dtype=bool), PS)
+    L0, L1 = K.svetlota(tex), K.svetlota(out)
+    ser = (slice(140, 360), slice(100, 360))
+    assert (L0[ser] < 35).mean() > 0.2 and (L1[ser] < 35).mean() < 0.02, ((L0[ser] < 35).mean(), (L1[ser] < 35).mean())
+    assert abs(float(np.median(L1[ser])) - float(np.median(L0[:60, 100:400]))) < 4          # уровень — как у ткани рядом
+    zerno = float(L0[:60].std())
+    assert 0.5 * zerno < float(L1[ser].std()) < 1.6 * zerno, (zerno, float(L1[ser].std()))     # зерно как у ткани рядом: не серая плита и не шум громче ткани
+    for sl in ((slice(30, 36), slice(450, 456)), (slice(30, 36), slice(30, 36)), (slice(440, 500), slice(430, 500)), (slice(455, 512), slice(140, 220)), (slice(0, 60), slice(0, 512))):
+        assert np.array_equal(out[sl], tex[sl])                                              # точки, малая решётка, ткань вдали — байт в байт
+    assert ch['решётка_доля_текстуры'] > 0.2
+
+
+def test_setka_ne_trogaet_tkan_bez_reshyotki_i_maska_ogranichivaet():
+    if not _have_geo():
+        return
+    tex = _tkan_s_setkoj()
+    tex[90:410, 50:410] = np.clip(112 + np.random.default_rng(2).normal(0, 5, (320, 360, 1)), 0, 255).astype(np.uint8)   # решётку заменили тканью
+    out, ch = K.snyat_setku(tex, np.ones(tex.shape[:2], dtype=bool), PS)
+    assert np.array_equal(out, tex) and ch['решётка_доля_текстуры'] == 0.0
+    tex = _tkan_s_setkoj()
+    maska = np.ones(tex.shape[:2], dtype=bool)
+    maska[:, :230] = False                                          # левее 230 — не наши тексели
+    out, _ch = K.snyat_setku(tex, maska, PS)
+    assert np.array_equal(out[:, :230], tex[:, :230]) and not np.array_equal(out[:, 230:400], tex[:, 230:400])
+
+
 if __name__ == '__main__':
     import pytest
     raise SystemExit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))
