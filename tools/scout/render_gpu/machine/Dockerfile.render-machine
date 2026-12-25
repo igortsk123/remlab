@@ -1,0 +1,49 @@
+# ОБРАЗ МАШИНЫ РЕНДЕРА SALAD (render_machine.py, цель `worker` прежнего Dockerfile.render; Z103, владелец TG 3914 «сделай чтоб больше никогда не нарушал»).
+# Собирается ТОЛЬКО на GitHub (build-render-machine-trial.yml): рецепт образа (tools/ops/image_recipe_check.py) до сборки, метка remlab.recipe, проверка без сети.
+# Прежний путь — локальный build_render.sh на pakardev — рецепта не знал: образ вышел без метки, а платный запуск без метки kit_driver отказывает.
+#
+# То же, что делал `worker` + `thin`: Blender 5.3.0 (тот же, что render_cycles.py на DEV), закреплён по sha256 архива; лишнее для Cycles вырезано (переводы,
+# python-привязки USD, Cython/pip/setuptools, денойзер-ядра HIP/SYCL — устройств AMD/Intel на Salad нет; libcycles_kernel_oneapi_aot остаётся: на неё слинкован blender).
+# Что трогать нельзя (проверено ldd): libusd_ms, OSL, OpenVDB; io_scene_gltf2 нужен для glb; cycles-аддон — сам Cycles.
+# Основы — по digest (рецепт 4.5). Нейросетей в образе нет: сеть на ноде нужна только воркеру, чтобы говорить с приёмником заданий.
+# Код едет списком из render_machine_files.txt (stage_machine_code.py кладёт его в ctx/code/ с теми же путями) — копий «на глаз» нет.
+ARG CUDA_BASE=nvidia/cuda@sha256:0f6bfcbf267e65123bcc2287e2153dedfc0f24772fb5ce84afe16ac4b2fada95
+ARG UBUNTU_BASE=ubuntu@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+
+FROM ${UBUNTU_BASE} AS blender-cut
+RUN apt-get update && apt-get install -y --no-install-recommends curl xz-utils ca-certificates && rm -rf /var/lib/apt/lists/*
+# download.blender.org отдаёт 403 адресам GitHub Actions → официальные зеркала по очереди; подлинность — sha256 (чужой файл не пройдёт).
+ARG BLENDER_PATH=release/Blender5.3/blender-5.3.0-linux-x64.tar.xz
+ARG BLENDER_SHA256=dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
+RUN set -e; ok=0; \
+    for base in https://mirrors.ocf.berkeley.edu/blender https://ftp.nluug.nl/pub/graphics/blender https://mirror.freedif.org/blender https://download.blender.org; do \
+      if curl -fsSL -A "Mozilla/5.0" --retry 2 --max-time 900 -o /tmp/blender.tar.xz "$base/$BLENDER_PATH" && echo "$BLENDER_SHA256  /tmp/blender.tar.xz" | sha256sum -c -; then ok=1; break; fi; \
+    done; [ "$ok" = 1 ] \
+    && mkdir -p /opt/blender && tar -xJf /tmp/blender.tar.xz -C /opt/blender --strip-components=1 && rm -f /tmp/blender.tar.xz \
+    && cd /opt/blender && rm -rf 5.3/datafiles/locale 5.3/datafiles/assets 5.3/datafiles/studiolights \
+         5.3/python/lib/python3.13/site-packages/pxr 5.3/python/lib/python3.13/site-packages/Cython \
+         5.3/python/lib/python3.13/site-packages/pip 5.3/python/lib/python3.13/site-packages/setuptools \
+         lib/libOpenImageDenoise_device_hip.so* lib/libOpenImageDenoise_device_sycl*.so* \
+         blender.desktop blender-launcher blender-thumbnailer blender.svg blender-symbolic.svg readme.html
+
+FROM ${CUDA_BASE} AS worker
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HF_HUB_OFFLINE=1 \
+    NVIDIA_DRIVER_CAPABILITIES=all \
+    BLENDER_DIR=/opt/blender \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3-minimal ca-certificates \
+      libgl1 libegl1 libxi6 libxrender1 libxxf86vm1 libxfixes3 libxkbcommon0 libsm6 libx11-6 libxext6 libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=blender-cut /opt/blender /opt/blender
+RUN ${BLENDER_DIR}/blender -b --version | head -2 \
+    && ldd ${BLENDER_DIR}/blender | grep 'not found' && exit 1 || true
+WORKDIR /app
+# сторож картин в render_cycles.py читает `<корень>/data/flat3d/wall-art.json` (путь от файла скрипта: /app → /data); без него кадр не строится
+COPY code/data/flat3d/wall-art.json /data/flat3d/wall-art.json
+COPY code/tools/scout/cycles_probe/render_cycles.py code/tools/scout/render_gpu/ready_probe.py code/tools/scout/render_gpu/bench.py code/tools/scout/render_gpu/machine_agent.py code/tools/scout/render_gpu/render_worker.py code/tools/scout/render_gpu/jobs_proto.py /app/
+# БОЕВАЯ машина: агент готовности + воркер заданий (программа рендера и данные приходят пакетом сцены с каждым заданием)
+CMD ["/opt/blender/5.3/python/bin/python3.13", "-u", "/app/render_worker.py"]

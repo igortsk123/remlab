@@ -6,6 +6,9 @@
 #   build_render.sh code    # боевой образ: Blender + код, без сцен (сцену воркер берёт по манифесту)
 # Контекст сборки собирается в ~/remlab-logs/t22-1117/ctx (вне репо): Blender-архив (тот же 5.3.0, что на DEV), код, сцены lv-set10/lv-bed1.
 # Лимит Salad — 35 ГБ сжатого; наш порог для рендера — 3 ГБ (если больше, что-то лишнее попало в образ). Секретов в контексте нет.
+# БОЕВОЙ образ машины рендера для Salad (цель worker, тонкий) собирает НЕ этот скрипт, а GitHub: .github/workflows/build-render-machine-trial.yml
+# (tools/scout/render_gpu/machine/Dockerfile.render-machine — по рецепту образа: линтер, основы по digest, метка remlab.recipe, проверка без сети; Z103).
+# Локальная сборка не знает рецепта: образ выходит без метки, и платный запуск на Salad отказывает. Здесь остались замер (bench) и отладка.
 set -euo pipefail
 TARGET="${1:-bench}"
 BASE="${RENDER_BASE:-base}"            # thin — тонкий образ (T-24/3): тег получает суффикс -thin

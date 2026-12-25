@@ -1,0 +1,102 @@
+# СБОРКА ОБРАЗА МАШИНЫ РЕНДЕРА SALAD (render_machine.py; Z103, владелец TG 3914 «сделай чтоб больше никогда не нарушал») НА GITHUB ACTIONS — по рецепту образа.
+# Раньше этот образ собирал локальный build_render.sh worker на pakardev: без линтера рецепта и без метки remlab.recipe, а платный запуск без метки kit_driver отказывает.
+# Запускается ТОЛЬКО пушем в ветки `trial/rmachine*` (не `trial/render*` — там build-render-trial.yml «кадры форм») при правке файлов образа или этого файла, либо вручную из такой ветки. Пуш делает директор.
+# Что делает: контекст (код по render_machine_files.txt) → рецепт образа до сборки → сборка Dockerfile.render-machine (Blender 5.3.0 по sha256, основы по digest) → проверки БЕЗ сети и БЕЗ видеокарты →
+# слои по рецепту → push в GHCR: ghcr.io/<владелец>/mesh-render-machine:cycles-5.3.0-worker-thin и порог размера. Деплоя нет, боевое не трогает; новый digest в salad-groups.json (render_machine.image) вписывает директор.
+name: build-render-machine-trial
+
+on:
+  push:
+    branches: ['trial/rmachine*']
+    # paths = КАЖДЫЙ файл образа (список файлов, Dockerfile, скрипт контекста, его сосед stage_pose_code.py, файлы из списка); сверка — tools/ops/trial_build_paths_check.py (CI)
+    paths:
+      - 'tools/scout/render_gpu/machine/**'
+      - 'tools/scout/salad/pose/stage_pose_code.py'
+      - 'tools/scout/cycles_probe/render_cycles.py'
+      - 'tools/scout/render_gpu/ready_probe.py'
+      - 'tools/scout/render_gpu/bench.py'
+      - 'tools/scout/render_gpu/machine_agent.py'
+      - 'tools/scout/render_gpu/render_worker.py'
+      - 'tools/scout/render_gpu/jobs_proto.py'
+      - 'data/flat3d/wall-art.json'
+      - '.github/workflows/build-render-machine-trial.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: build-render-machine-trial
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mesh-render-machine:cycles-5.3.0-worker-thin
+  CTX: tools/scout/render_gpu/machine
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/heads/trial/rmachine')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Контекст сборки — код по списку
+        run: |
+          python3 "$CTX/stage_machine_code.py" . "$RUNNER_TEMP/ctx/code"
+          cp "$CTX/Dockerfile.render-machine" "$RUNNER_TEMP/ctx/Dockerfile.render-machine"
+
+      - name: Вход в GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # рецепт образа Salad (T-20261212-14, владелец TG 5157): нарушение — образ не собирается и не публикуется; правит рецепт только советник.
+      # Линтер — по Dockerfile в собранном контексте: код из COPY лежит рядом, и проверяется настоящий код образа.
+      - name: Рецепт образа Salad — до сборки
+        run: |
+          python3 tools/ops/image_recipe_check.py --dockerfile "$RUNNER_TEMP/ctx/Dockerfile.render-machine" --workflow .github/workflows/build-render-machine-trial.yml
+          echo "RECIPE_SEAL=$(python3 tools/ops/image_recipe_check.py --print-seal)" >> "$GITHUB_ENV"
+
+      - name: Сборка
+        run: |
+          set +e
+          docker build --label "remlab.recipe=$RECIPE_SEAL" --progress=plain --build-arg GIT_SHA="${GITHUB_SHA}" -f "$RUNNER_TEMP/ctx/Dockerfile.render-machine" -t "$IMAGE" "$RUNNER_TEMP/ctx" > build.log 2>&1
+          rc=$?
+          tail -40 build.log
+          if [ "$rc" -ne 0 ]; then
+            grep -nE "ERROR|error:|Error" build.log | tail -12 | sed 's/^/::error::/'
+            exit "$rc"
+          fi
+          SIZE=$(docker image inspect "$IMAGE" --format '{{.Size}}')
+          echo "размер образа (распакованный): $(python3 -c "print(round($SIZE/2**30,2))") ГБ"
+
+      - name: Проверки без сети и без видеокарты — Blender запускается, воркер и агент импортируются, код и данные на месте
+        run: |
+          set -e
+          docker run --rm --network none --entrypoint /opt/blender/blender "$IMAGE" -b --version
+          docker run --rm --network none --entrypoint /opt/blender/5.3/python/bin/python3.13 -e PYTHONDONTWRITEBYTECODE=1 "$IMAGE" -c "import sys; sys.path.insert(0, '/app'); import jobs_proto, machine_agent, render_worker; print('воркер и агент импортируются без сети')"
+          docker run --rm --network none --entrypoint bash "$IMAGE" -c 'test -f /app/render_cycles.py && test -f /app/render_worker.py && test -f /data/flat3d/wall-art.json && ! ldd /opt/blender/blender | grep "not found" && echo "код, данные и библиотеки Blender на месте"'
+
+      - name: Слои — по рецепту
+        run: |
+          docker history --no-trunc --human=false --format '{{.Size}}\t{{.CreatedBy}}' "$IMAGE" > history.tsv
+          python3 tools/ops/image_recipe_check.py --history history.tsv
+
+      - name: Публикация в GHCR и порог размера
+        run: |
+          set -e
+          docker push "$IMAGE"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          COMPRESSED=$(docker manifest inspect "$DIGEST" 2>/dev/null | python3 -c 'import json,sys; m=json.load(sys.stdin); print(sum(l["size"] for l in m.get("layers",[])))' || echo 0)
+          GB=$(python3 -c "print(round($COMPRESSED/2**30,2))")
+          LIM=$(python3 -c "import json; print(json.load(open('tools/scout/rules/salad-image-recipe.json'))['predely']['max_compressed_gib'])")   # предел — из рецепта (4.6, otvet-308)
+          {
+            echo "### Образ машины рендера (render_machine, цель worker, тонкий)"
+            echo "- адрес: \`$IMAGE\`"
+            echo "- digest: \`$DIGEST\`"
+            echo "- сжатый размер в реестре: **${GB} ГиБ** (предел рецепта ${LIM} ГиБ; прежний образ около 0,6 ГиБ)"
+            echo "- метка рецепта: \`$RECIPE_SEAL\`"
+            echo "- коммит: \`${GITHUB_SHA}\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice::образ $IMAGE digest $DIGEST сжатый ${GB} ГиБ"
+          python3 -c "import sys; sys.exit(1 if $COMPRESSED <= 0 or $COMPRESSED/2**30 > $LIM else 0)" || { echo "::error::размер сжатого образа ${GB} ГиБ: больше ${LIM} (рецепт) или не измерен"; exit 1; }

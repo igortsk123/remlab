@@ -1,0 +1,9 @@
+# Файлы кода в образе машины рендера (Dockerfile.render-machine): ЕДИНЫЙ список для сборки (stage_machine_code.py) и теста. Путь от корня репозитория.
+# Совпадает с COPY прежней цели worker (Dockerfile.render): render_cycles.py, ready_probe.py, bench.py, machine_agent.py, render_worker.py, jobs_proto.py и wall-art.json.
+tools/scout/cycles_probe/render_cycles.py
+tools/scout/render_gpu/ready_probe.py
+tools/scout/render_gpu/bench.py
+tools/scout/render_gpu/machine_agent.py
+tools/scout/render_gpu/render_worker.py
+tools/scout/render_gpu/jobs_proto.py
+data/flat3d/wall-art.json
