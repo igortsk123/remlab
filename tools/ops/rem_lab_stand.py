@@ -33,7 +33,7 @@ MATRIX = json.loads((ROOT / "caddy" / "rem-lab-matrix.json").read_text(encoding=
 HOSTS: dict[str, str] = MATRIX["hosts"]
 IMAGE = "caddy:2.8-alpine"
 # метка файла → где лежит в /srv (тело файла = метка; по ней таблица узнаёт, что ответил Caddy, а не «сервис»)
-MARKERS = {"DEMO-IMG": "demo/img/a.jpg", "DEMO-SPRITE": "demo/topsprites/t.png", "DEMO-INDEX": "demo/index.html", "RT-GLB": "test/rt/x.glb",
+MARKERS = {"DEMO-IMG": "demo/img/a.jpg", "DEMO-SPRITE": "demo/topsprites/t.png", "DEMO-INDEX": "demo/index.html", "RT-GLB": "test/rt/x.glb", "PILOT-GLB": "test/mesh-pilot10/x/model.glb",
            "SHARE": "test/share/abc/index.html", "FRAMES": "test/share/frames/a.jpg", "SHOTS": "test/share/shots.json", "SHSRC": "test/share/src/x.jpg"}
 # файлы, которые Caddy отдавать НЕ должен (проверяют, что закрытое закрыто, а не просто нечем отвечать)
 TRAPS = {"test/share/_queue/x.json": "TRAP-QUEUE", "test/try-pokaz/index.html": "TRAP-POKAZ", "test/buildup/index.html": "TRAP-BUILDUP", "test/index.html": "TRAP-TEST", "demo.html": "TRAP-DEMO"}

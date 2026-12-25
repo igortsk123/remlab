@@ -155,12 +155,25 @@
 	# сцена берёт их по абсолютному пути. Без этой строки на закрытом имени 3D остаётся без текстур пола и стен, неба и вида из окна (Z131, стенд 25.12).
 	@scene3d {
 		method GET HEAD
-		path /flat3d/* /scene/*
+		path /flat3d/* /scene/* /vendor/basis/*
 	}
 	handle @scene3d {
 		reverse_proxy remlab-app:3000 {
 			import retry_restart
 		}
+	}
+	# Пробные модели 3D /demo (`MESH_BASE` в lib/configurator/mesh-url.ts = /test/mesh-pilot10/: подушка гостиной и др.): файлы неизменяемы по имени товара, как `/rt/`; список папки не показываем
+	# (на старом Caddyfile было `file_server browse` — здесь нет). Нет файла — 404, и 3D рисует вместо подушки пустую коробку (Z131, стенд 25.12).
+	@pilotmesh {
+		method GET HEAD
+		path /test/mesh-pilot10/*
+	}
+	handle @pilotmesh {
+		uri strip_prefix /test/mesh-pilot10
+		root * /srv/test/mesh-pilot10
+		file_server
+		header X-Robots-Tag "noindex, nofollow"
+		header Cache-Control "public, no-cache"
 	}
 	@icon {
 		method GET HEAD

@@ -250,6 +250,8 @@ def test_demo_3d_static_is_open_where_the_page_is():
         json.loads((ROOT / "data/flat3d/plants.json").read_text(encoding="utf-8"))["base"],
         re.search(r'PANORAMA\s*=\s*"(/[^"]*/)[^"/]+"', (ROOT / "lib/viewer3d/demo-scene.ts").read_text(encoding="utf-8")).group(1),
         "/scene/views/",
+        re.search(r'MESH_BASE\s*=[^"]*"(/[^"]*/)"', (ROOT / "lib/configurator/mesh-url.ts").read_text(encoding="utf-8")).group(1),
+        re.search(r'ktx2Path:\s*"(/[^"]*/)"', (ROOT / "lib/viewer3d/viewer.ts").read_text(encoding="utf-8")).group(1),
     }
     assert all(p.startswith("/") and p.endswith("/") for p in prefixes), prefixes
     assert (ROOT / "public/scene/views").is_dir() and (ROOT / "public/flat3d/materials").is_dir()
