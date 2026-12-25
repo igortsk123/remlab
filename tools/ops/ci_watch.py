@@ -603,6 +603,24 @@ def _selftest() -> int:
     check('CI снова зелёный' in (a.sent[0][1] if a.sent else '') and 'коммит cafecafe' in a.sent[0][1], 'голова прошла повторным прогоном — «снова зелёный» по ней', a.sent)
     with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
         json.dump({}, f)
+    # 25.12 (ef2a772d): прогон отменён следующим пушем, «Stop containers» упал уже при отмене — не тревога; ждём прогон головы; настоящий failure — тревога
+    uborka = {'jobs': [{'name': 'e2e (5)', 'conclusion': 'cancelled', 'steps': [{'name': 'Run pnpm e2e', 'conclusion': 'cancelled'}, {'name': 'Stop containers', 'conclusion': 'failure'}]}]}
+    with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
+        json.dump({'sha': 'f00d' * 10}, f)                                                   # голова — новый коммит, у него ещё нет завершённого прогона
+    sp8 = os.path.join(d, 'state8.json')
+    put([_run(40, 'zzzz', 'success', '2026-11-18T15:00:00Z')])
+    tick(Dry(), plan, at(0), 'o/r', sp8)
+    put([_run(41, 'eeee', 'cancelled', '2026-11-18T15:30:00Z'), _run(40, 'zzzz', 'success', '2026-11-18T15:00:00Z')], uborka)
+    a = Dry()
+    tick(a, plan, at(5), 'o/r', sp8)
+    check(a.sent == [] and load_state(sp8).get('state') == 'green', 'отменён новым пушем, «Stop containers» упал при отмене — тишина, ждём прогон головы', (a.sent, load_state(sp8)))
+    nastoyashchij = {'jobs': [{'name': 'e2e (5)', 'conclusion': 'cancelled', 'steps': [{'name': 'Run pnpm e2e', 'conclusion': 'failure'}, {'name': 'Stop containers', 'conclusion': 'cancelled'}]}]}
+    put([_run(41, 'eeee', 'cancelled', '2026-11-18T15:30:00Z'), _run(40, 'zzzz', 'success', '2026-11-18T15:00:00Z')], nastoyashchij)
+    a = Dry()
+    tick(a, plan, at(10), 'o/r', sp8)
+    check([k for k, _ in a.sent] == ['tg', 'tmux:common'] and 'e2e (5): Run pnpm e2e' in a.sent[0][1], 'шаг упал ДО отмены — настоящий красный, тревога', a.sent)
+    with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
+        json.dump({}, f)
     print(f'ci_watch selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 

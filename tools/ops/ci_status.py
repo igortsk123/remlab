@@ -1,4 +1,4 @@
-"""СОСТОЯНИЕ «CI gate» НА MAIN — по публичному API GitHub, без токена (T-20261107-41).
+"""СОСТОЯНИЕ «CI gate» НА MAIN — по API GitHub (T-20261107-41; с 25.12 — через `gh api`, если у gh есть ключ на чтение, иначе анонимно; /jobs завершённых прогонов — из файла-кэша).
 
 07.11 гейт был красным с 15:38 почти три часа и ~25 пушей подряд: падал один шаг, а следующие за ним шаги того же
 job не исполнялись вовсе — никто не смотрел. Скрипт отвечает одной строкой «зелёный / красный: шаг X, коммит Y».
@@ -11,6 +11,7 @@ job не исполнялись вовсе — никто не смотрел. �
 следующий). Красный — с какого прогона подряд (первый красный после последнего зелёного) и сколько часов; упавшие шаги —
 из `/runs/{id}/jobs` (job: шаг). Репозиторий — из `git remote get-url origin`, иначе igortsk123/remlab.
 Подмена для проверок: CI_STATUS_FIXTURE=<папка> с runs.json и jobs-<id>.json вместо сети; CI_STATUS_NOW=<ISO> — «сейчас»."""
+import io
 import json
 import os
 import re
@@ -40,7 +41,7 @@ def repo_here() -> str:
     return repo_of_remote(url)
 
 
-def fetch(path: str):
+def fetch(path: str, _run=subprocess.run, _open=urllib.request.urlopen):
     """GET API (или файл подмены). Исключение — наверх: «неизвестно»."""
     fx = os.environ.get('CI_STATUS_FIXTURE')
     if fx:
@@ -50,9 +51,68 @@ def fetch(path: str):
         m = re.search(r'/actions/runs/(\d+)/jobs', path)
         with open(os.path.join(fx, f'jobs-{m.group(1)}.json' if m else 'runs.json'), encoding='utf-8') as f:
             return json.load(f)
-    req = urllib.request.Request(API + path, headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'remlab-ci-status'})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.load(r)
+    return _set(path, _run, _open)
+
+
+KESH_MAX = 60                                          # сколько ответов /jobs помним (старые вытесняются)
+
+
+def _kesh_put():
+    return os.environ.get('CI_STATUS_CACHE') or os.path.expanduser('~/.cache/ci-status/jobs.json')
+
+
+def _kesh_chitat(p: str) -> dict:
+    try:
+        with open(p, encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _kesh_pisat(p: str, d: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(dict(list(d.items())[-KESH_MAX:]), f)
+        os.replace(tmp, p)
+    except OSError:
+        pass                                           # кэш — только экономия запросов: не записался — идём в сеть как прежде
+
+
+def _jobs_zaversheny(o) -> bool:
+    return isinstance(o, dict) and bool(o.get('jobs')) and all(j.get('status') == 'completed' for j in o['jobs'])
+
+
+def _set(path: str, run, opn):
+    """25.12: 06:20 «HTTP Error 403: rate limit exceeded» — без токена 60 запросов в час на адрес, а сторож каждые 5 мин тянул /jobs до 8 отменённых прогонов.
+    Теперь: (1) /jobs ЗАВЕРШЁННОГО прогона не меняется — читаем из файла-кэша; (2) в сеть — сперва через `gh api` (ключ gh на чтение, 5000 в час; ключ сам сторож не видит
+    и не печатает), нет gh/ключа/ответа — как прежде, анонимно. CI_STATUS_GH=0 выключает gh."""
+    jobs = re.search(r'/actions/runs/\d+/jobs', path) is not None
+    kp = _kesh_put()
+    if jobs:
+        got = _kesh_chitat(kp).get(path)
+        if _jobs_zaversheny(got):
+            return got
+    body = None
+    if os.environ.get('CI_STATUS_GH') != '0':
+        try:
+            r = run(['gh', 'api', '-H', 'Accept: application/vnd.github+json', path], capture_output=True, text=True, timeout=25)
+            if r.returncode == 0:
+                body = json.loads(r.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            body = None
+    if body is None:
+        req = urllib.request.Request(API + path, headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'remlab-ci-status'})
+        with opn(req, timeout=20) as r:
+            body = json.load(r)
+    if jobs and _jobs_zaversheny(body):
+        d = _kesh_chitat(kp)
+        d.pop(path, None)
+        d[path] = body
+        _kesh_pisat(kp, d)
+    return body
 
 
 def _ts(s: str) -> datetime:
@@ -117,7 +177,13 @@ def failed_steps(jobs: dict) -> list:
     for j in (jobs or {}).get('jobs') or []:
         if j.get('name') in MYAGKIE_JOB:
             continue
-        bad = [s.get('name', '?') for s in j.get('steps') or [] if s.get('conclusion') in ('failure', 'timed_out')]
+        bad, otmena = [], False
+        for s in j.get('steps') or []:
+            sc = s.get('conclusion')
+            if sc == 'cancelled':
+                otmena = True
+            elif sc in ('failure', 'timed_out') and not (otmena and j.get('conclusion') == 'cancelled'):
+                bad.append(s.get('name', '?'))        # 25.12 (ef2a772d): шаг упал ПОСЛЕ отмены в отменённом job («Stop containers» при уборке) — это следствие отмены новым пушем, не красный
         # Z117 п. А: job, чей шаг остановки погасил запуск, сам получает итог «cancelled», а упавший шаг в нём остаётся — такой job тоже красный
         if j.get('conclusion') not in ('failure', 'timed_out') and not bad:
             continue
@@ -240,6 +306,16 @@ def _selftest() -> int:
     myagkij = lambda i: {'jobs': [{'name': 'pyright', 'conclusion': 'failure', 'steps': [{'name': 'Run python3 tools/ops/pyright_changed.py', 'conclusion': 'failure'}]},
                                   {'name': 'gate', 'conclusion': 'cancelled', 'steps': [{'name': 'Run pnpm test', 'conclusion': 'cancelled'}]}]}
     check(verdict(prog, jobs_of=myagkij)['state'] == 'green' and failed_steps(myagkij(3)) == [], 'мягкий job (pyright) упал, прогон отменён новым пушем — не красный (Z122)')
+    uborka = lambda i: {'jobs': [{'name': 'e2e (5)', 'conclusion': 'cancelled', 'steps': [{'name': 'Run pnpm e2e', 'conclusion': 'cancelled'}, {'name': 'Stop containers', 'conclusion': 'failure'}]},
+                                 {'name': 'gate', 'conclusion': 'cancelled', 'steps': [{'name': 'Run pnpm test', 'conclusion': 'cancelled'}]}]}
+    check(failed_steps(uborka(3)) == [] and verdict(prog, jobs_of=uborka)['state'] == 'green',
+          'отменён новым пушем, а «Stop containers» упал уже при отмене (ef2a772d, 25.12) — не красный', (failed_steps(uborka(3)), verdict(prog, jobs_of=uborka)))
+    nastoyashchij = lambda i: {'jobs': [{'name': 'e2e (5)', 'conclusion': 'cancelled', 'steps': [{'name': 'Run pnpm e2e', 'conclusion': 'failure'}, {'name': 'Stop containers', 'conclusion': 'failure'},
+                                                                                        {'name': 'Post', 'conclusion': 'cancelled'}]}]}
+    check(failed_steps(nastoyashchij(3)) == ['e2e (5): Run pnpm e2e (+1)'] and verdict(prog, jobs_of=nastoyashchij)['state'] == 'red',
+          'упал шаг до отмены (настоящий failure) — красный, виден первый упавший шаг', failed_steps(nastoyashchij(3)))
+    check(failed_steps({'jobs': [{'name': 'e2e (5)', 'conclusion': 'failure', 'steps': [{'name': 'Run pnpm e2e', 'conclusion': 'cancelled'}, {'name': 'Stop containers', 'conclusion': 'failure'}]}]}) == ['e2e (5): Stop containers'],
+          'job закончился как failure — упавший шаг считается как прежде')
     check(verdict(prog, jobs_of=chistyj)['state'] == 'green', 'отменённый новым пушем (job не падал) — не решает', verdict(prog, jobs_of=chistyj))
     check(verdict(prog, jobs_of=net_otveta)['state'] == 'green' and verdict(prog)['state'] == 'green', 'API job’ов не ответил или не просили — отменённый не решает, как прежде')
     check(verdict([_run(5, 'f00d', 'cancelled', '2026-11-07T17:00:00Z', name='memory-audit')], jobs_of=krasnyj)['state'] == 'unknown', 'чужой workflow не трогаем')
@@ -256,6 +332,63 @@ def _selftest() -> int:
     check(verdict([progg[0], sper, progg[1]], head_sha=gol_)['state'] == 'red', 'у головы был успех, но новейший её прогон отменён — не зелёный (берём новейший прогон головы)')
     check(golova('o/r', fetch_=lambda p: {'sha': gol_}) == gol_ and golova('o/r', fetch_=lambda p: {'sha': 'не-хеш'}) is None and golova('o/r', fetch_=net_otveta) is None,
           'голова main: полный хеш или None (не ответил — вердикт по прогонам)')
+    # 25.12: лимит GitHub (403) — /jobs завершённых прогонов из кэша, в сеть сперва через gh api, потом анонимно
+    kd = tempfile.mkdtemp(prefix='ci-status-kesh-')
+    os.environ['CI_STATUS_CACHE'] = os.path.join(kd, 'sub', 'jobs.json')
+    os.environ.pop('CI_STATUS_GH', None)
+    os.environ.pop('CI_STATUS_FIXTURE', None)
+    zvano = []
+
+    class Otv:
+        def __init__(self, rc, out):
+            self.returncode, self.stdout = rc, out
+
+    def gh_ok(cmd, **kw):
+        zvano.append(('gh', cmd[-1]))
+        return Otv(0, json.dumps({'jobs': [{'name': 'gate', 'status': 'completed', 'conclusion': 'success', 'steps': []}]}) if '/jobs' in cmd[-1] else json.dumps({'workflow_runs': []}))
+
+    def gh_net(cmd, **kw):
+        zvano.append(('gh', cmd[-1]))
+        return Otv(1, '')
+
+    class Seti:
+        def __init__(self, tekst):
+            self.t = tekst
+
+        def __enter__(self):
+            return io.StringIO(self.t)
+
+        def __exit__(self, *a):
+            return False
+
+    def anon(req, timeout=0):
+        zvano.append(('anon', req.full_url, req.get_header('Authorization')))
+        return Seti(json.dumps({'jobs': [{'name': 'gate', 'status': 'in_progress', 'steps': []}]}))
+    p1, p2 = '/repos/o/r/actions/runs/7/jobs', '/repos/o/r/actions/workflows/ci.yml/runs?branch=main'
+    fetch(p1, gh_ok, anon)
+    fetch(p1, gh_ok, anon)
+    check(zvano == [('gh', p1)], '/jobs завершённого прогона: второй раз из кэша, в сеть не ходим', zvano)
+    fetch(p2, gh_ok, anon)
+    fetch(p2, gh_ok, anon)
+    check(zvano.count(('gh', p2)) == 2, 'список прогонов не кэшируется — он меняется', zvano)
+    del zvano[:]
+    check(fetch(p1.replace('7', '8'), gh_net, anon)['jobs'][0]['status'] == 'in_progress' and zvano[-1][0] == 'anon' and zvano[-1][2] is None,
+          'нет gh/ключа (код 1) — анонимно, как прежде, без заголовка Authorization', zvano)
+    del zvano[:]
+    fetch(p1.replace('7', '8'), gh_net, anon)
+    check([z[0] for z in zvano] == ['gh', 'anon'], '/jobs незавершённого прогона не кэшируется (job ещё идёт)', zvano)
+    os.environ['CI_STATUS_GH'] = '0'
+    del zvano[:]
+    fetch(p2, gh_ok, anon)
+    check([z[0] for z in zvano] == ['anon'], 'CI_STATUS_GH=0 — gh не зовём', zvano)
+    os.environ.pop('CI_STATUS_GH')
+    os.environ['CI_STATUS_CACHE'] = '/proc/нет/такого/jobs.json'
+    del zvano[:]
+    check(fetch(p1.replace('7', '9'), gh_ok, anon)['jobs'][0]['status'] == 'completed', 'кэш не записался (нет каталога) — ответ всё равно получен')
+    os.environ.pop('CI_STATUS_CACHE')
+    kesh = {f'/repos/o/r/actions/runs/{i}/jobs': {'jobs': [{'status': 'completed'}]} for i in range(70)}
+    _kesh_pisat(os.path.join(kd, 'm.json'), kesh)
+    check(len(_kesh_chitat(os.path.join(kd, 'm.json'))) == KESH_MAX, 'кэш держит последние KESH_MAX ответов')
     check(repo_of_remote('git@github.com:igortsk123/remlab.git') == 'igortsk123/remlab'
           and repo_of_remote('https://github.com/a-b/c.d') == 'a-b/c.d' and repo_of_remote('') == REPO_DEFAULT, 'репозиторий из origin')
     # весь путь скрипта: подмена API файлами, коды выхода и --digest
