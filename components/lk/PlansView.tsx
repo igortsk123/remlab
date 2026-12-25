@@ -255,7 +255,7 @@ export function PlansView() {
                         <Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
                           <span className="inline-flex gap-4">
                             {p.canVector && <Button size="sm" color="primary" onPress={() => openVector(p)} aria-label={`Чертёж ${p.short}`}>Чертёж</Button>}
-                            <Button size="sm" color="link-color" onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить номер</Button>
+                            <Button size="sm" color="link-color" onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить</Button>
                             {p.canExtend && <Button size="sm" color="link-color" onPress={() => setExtend(p)} aria-label={`Продлить тур ${p.short} на 365 дней`}>Продлить тур</Button>}
                             {p.canRevoke && <Button size="sm" color="link-color" onPress={() => setRevoke(p)} aria-label={`Снять публикацию ${p.short}`}>Снять</Button>}
                           </span>

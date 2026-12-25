@@ -57,13 +57,16 @@ function Left({ p }: { p: PartnerItem }) {
 }
 
 /** Меню «⋯» у партнёра (макет r7 № 3, вариант А): «Начисления» (журнал, «Оплата пришла») и «Остановить доступ…» / «Вернуть доступ». */
-function RowMenu({ p, onStop }: { p: PartnerItem; onStop?: (p: PartnerItem) => void }) {
+function RowMenu({ p, up = false, onAccess, onEdit, onStop }: { p: PartnerItem; up?: boolean; onAccess?: (p: PartnerItem) => void; onEdit?: (p: PartnerItem) => void; onStop?: (p: PartnerItem) => void }) {
   return (
     <Dropdown.Root>
       <Dropdown.DotsButton className="flex size-11 items-center justify-center md:size-8" />
-      <Dropdown.Popover className="w-56">
+      <Dropdown.Popover className="w-56" placement={up ? "top end" : "bottom end"}>
         <Dropdown.Menu aria-label={`Действия: ${p.name}`}>
+          {onAccess && <Dropdown.Item onAction={() => onAccess(p)}>Вход в кабинет</Dropdown.Item>}
+          {onEdit && <Dropdown.Item onAction={() => onEdit(p)}>Изменить пакет</Dropdown.Item>}
           <Dropdown.Item href={`/admin/partners/${encodeURIComponent(p.id)}`}>Начисления</Dropdown.Item>
+          <Dropdown.Item href="/admin/scheta">Выставленные счета</Dropdown.Item>
           {onStop && (
             <Dropdown.Item onAction={() => onStop(p)}>
               <span className={p.stopped ? "" : "text-error-primary"}>{p.stopped ? "Вернуть доступ" : "Остановить доступ…"}</span>
@@ -221,18 +224,8 @@ export function PartnersView({ onAdd, onEdit, onAccess, onStop, reloadKey = 0, n
                     <Table.Cell className="px-3"><StatusBadge status={p.status} /></Table.Cell>
                     <Table.Cell className="whitespace-nowrap px-3 text-tertiary">{p.mail}</Table.Cell>
                     <Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
-                      <div className="flex items-center justify-end gap-3">
-                        {onAccess && (
-                          <Button size="sm" color="link-gray" onPress={() => onAccess(p)} aria-label={`Вход в кабинет: ${p.name}`}>
-                            Вход
-                          </Button>
-                        )}
-                        {onEdit && (
-                          <Button size="sm" color="link-color" onPress={() => onEdit(p)} aria-label={`Изменить пакет: ${p.name}`}>
-                            Изменить
-                          </Button>
-                        )}
-                        <RowMenu p={p} onStop={onStop} />
+                      <div className="flex items-center justify-end">
+                        <RowMenu p={p} onAccess={onAccess} onEdit={onEdit} onStop={onStop} />
                       </div>
                     </Table.Cell>
                   </Table.Row>
@@ -273,7 +266,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onStop, reloadKey = 0, n
                     Вход
                   </Button>
                 )}
-                <RowMenu p={p} onStop={onStop} />
+                <RowMenu p={p} up onStop={onStop} />
               </div>
             )}
           </section>
