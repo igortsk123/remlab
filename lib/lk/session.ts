@@ -1,20 +1,18 @@
 // Вход в кабинет партнёра по телефону (код из бота или постоянный код, `lib/lk/login-code.ts`) → cookie `lk_partner`.
-// В cookie — подписанная запись «сотрудник + до когда» (`<id сотрудника>.<до когда, мс>.<hmac>`), подпись на том же серверном ключе, что у «Админ»
-// (`TRIAL_OWN_KEY`, другой префикс подписи: cookie владельца партнёру не подойдёт и наоборот). Кто это и что может — каждый раз из базы (`auth.ts`).
+// В cookie — подписанная запись «сотрудник + до когда» (`<id сотрудника>.<до когда, мс>.<hmac>`), подпись на СВОЁМ ключе (производный от
+// `TRIAL_OWN_KEY` с меткой `lk-session`, `lib/secret-derive.ts`; у «Админ» ключ другой и префикс другой: cookie владельца партнёру не подойдёт и наоборот). Кто это и что может — каждый раз из базы (`auth.ts`).
 // Нет ключа на сервере (< 32 знаков) — пропуска нет ни у кого.
 
 import { createHmac } from "node:crypto";
+import { derive } from "@/lib/secret-derive";
 import { safeEqual } from "@/lib/safe-equal";
 
 export const LK_COOKIE = "lk_partner";
 /** Сколько живёт вход: 12 часов, дальше — снова по коду. */
 export const LK_TTL_MS = 12 * 60 * 60 * 1000;
-const MIN_KEY = 32;
 
-const secret = (env: NodeJS.ProcessEnv): string | null => {
-  const k = env.TRIAL_OWN_KEY ?? "";
-  return k.length >= MIN_KEY ? k : null;
-};
+/** Ключ подписи cookie кабинета: производный от ключа владельца с меткой `lk-session` (`lib/secret-derive.ts`); нет ключа на сервере — null. */
+const secret = (env: NodeJS.ProcessEnv): string | null => derive("lk-session", env);
 
 const mac = (staffId: string, until: string, key: string): string => createHmac("sha256", key).update(`lk-staff|${staffId}|${until}`).digest("hex");
 

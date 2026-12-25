@@ -1,5 +1,5 @@
 // Вход в кабинет партнёра по телефону (владелец, TG 5225/5226): код из Телеграм-бота (10 минут, один раз) или постоянный код из 6 цифр.
-// В базе — только подпись кода (HMAC на серверном ключе `TRIAL_OWN_KEY` с номером сотрудника): утечка базы кода не открывает без ключа.
+// В базе — только подпись кода (HMAC на ключе кодов `LK_CODE_KEY` — нет его, то на `TRIAL_OWN_KEY` как есть, — с номером сотрудника; `lib/secret-derive.ts`): утечка базы кода не открывает без ключа.
 // Перебор: неверные попытки по сотруднику (оба способа — один счётчик) — 5 подряд закрывают вход на 15 минут, верный ввод счётчик обнуляет.
 // Ответы наружу одинаковые для «нет такого телефона» и «неверный код»: по ним нельзя узнать, кто подключён (кроме «закрыто на 15 минут» у реального сотрудника).
 
@@ -7,6 +7,7 @@ import { createHmac, randomInt } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { normalizePhone } from "@/lib/lk/phone";
+import { codeKey } from "@/lib/secret-derive";
 import { safeEqual } from "@/lib/safe-equal";
 import { rows } from "@/lib/trial/sql";
 
@@ -15,15 +16,9 @@ export const TG_CODE_MINUTES = 10;
 export const MAX_FAILS = 5;
 export const LOCK_MINUTES = 15;
 
-const MIN_KEY = 32;
-const key = (env: NodeJS.ProcessEnv = process.env): string | null => {
-  const k = env.TRIAL_OWN_KEY ?? "";
-  return k.length >= MIN_KEY ? k : null;
-};
-
 /** Подпись кода сотрудника; null — на сервере нет ключа (пропуска нет ни у кого). */
 export function codeHash(staffId: number, code: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  const k = key(env);
+  const k = codeKey(env);
   return k ? createHmac("sha256", k).update(`lk-code|${staffId}|${code}`).digest("hex") : null;
 }
 

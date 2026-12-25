@@ -6,17 +6,15 @@
 // Нет ключа на сервере (< 32 знаков) — пропуска нет ни у кого.
 
 import { createHmac } from "node:crypto";
+import { derive } from "@/lib/secret-derive";
 import { safeEqual } from "@/lib/safe-equal";
 
 export const ADMIN_COOKIE = "lk_admin";
 /** Сколько живёт вход: 12 часов, дальше — снова по ссылке владельца. */
 export const ADMIN_TTL_MS = 12 * 60 * 60 * 1000;
-const MIN_KEY = 32;
 
-const secret = (env: NodeJS.ProcessEnv): string | null => {
-  const k = env.TRIAL_OWN_KEY ?? "";
-  return k.length >= MIN_KEY ? k : null;
-};
+/** Ключ подписи cookie «Админ»: производный от ключа владельца с меткой `admin-session` (`lib/secret-derive.ts`); нет ключа на сервере — null. */
+const secret = (env: NodeJS.ProcessEnv): string | null => derive("admin-session", env);
 
 const mac = (until: string, key: string): string => createHmac("sha256", key).update(`lk-admin|${until}`).digest("hex");
 

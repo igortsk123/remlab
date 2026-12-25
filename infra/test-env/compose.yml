@@ -128,6 +128,9 @@ services:
       # На стенде — СВОЙ ключ (не прода, ≥ 32 знаков), кладётся в stend.env шагом листа `stend-papi-sudo.md` § 4, значение нигде не печатается;
       # нет в stend.env — пусто: входа в «Админ» и кабинет нет, как было (Z120, директор 24.12). Адресный лимит /try он тоже снимает — только для владельца стенда.
       - TRIAL_OWN_KEY=${TRIAL_OWN_KEY:-}
+      # LK_CODE_KEY — отдельный ключ подписи кодов входа партнёров стенда (Z130, дыра 4; `lib/secret-derive.ts:codeKey`): на стенде СВОЙ, не прода. Пусто — коды подписаны
+      # ключом владельца стенда, как было.
+      - LK_CODE_KEY=${LK_CODE_KEY:-}
       # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_IPS (адреса владельца для обхода лимита), MESH_REVIEW_*, INTERNAL_API_TOKEN, PARSE_PROXY_URLS
     volumes:
       - remlab-traces:/app/data/traces
