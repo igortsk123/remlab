@@ -5,7 +5,8 @@
 
 ПРАВИЛА ВЛАДЕЛЬЦА, на которых стоит страница:
   • БРАКУЕТ ТОЛЬКО ЧЕЛОВЕК (P-064): на странице нет «годен» и нет «брак: причина» от кода. Не нажата «Брак» — товар годен.
-    Замечания проверок кода — нейтральной строкой «замечание проверки: …».
+    Замечания проверок кода — нейтральной строкой «замечание проверки: …». Замечание ручной строки вида «текст для человека ‖ числа» (Z116, директор 25.12) —
+    одной строкой текста без «замечание проверки:», числа — в свёрнутой строке «подробно» (`ZAM_PODROBNO`).
   • Кнопка «Брак» — одна на товар: нажал — в браке, нажал ещё раз — снял. Запись на сервере (`/api/lab/demo-modeli/marks`, кука владельца,
     как у /lab/mesh-audit; таблица `demo_modeli_marks`), после перезагрузки отметки видны. Не принял сервер — кнопка откатывается и говорит почему.
   • Справа ТОЛЬКО Pixal3D до переноса фото: выход шага gen паспорта (`glb_syroy.glb`), «где пиксели переносишь — плохо выходит» (TG 3786/3788).
@@ -300,11 +301,25 @@ def sobrat(a, imena=None) -> dict:
     return stat
 
 
+ZAM_PODROBNO = "‖"      # «текст для человека ‖ числа проверки»: текст — строкой, числа — свёрнуто «подробно» (Z116, директор 25.12)
+
+
+def zam_html(zamechanie: str) -> str:
+    """Замечание под моделью. С `ZAM_PODROBNO` — текст для человека и свёрнутое «подробно»; без него — прежняя строка «замечание проверки: …»."""
+    x = html.escape
+    if not zamechanie:
+        return ""
+    if ZAM_PODROBNO not in zamechanie:
+        return f'<div class="zam">замечание проверки: {x(zamechanie)}</div>'
+    tekst, podr = (s.strip() for s in zamechanie.split(ZAM_PODROBNO, 1))
+    return (f'<div class="zam">{x(tekst)}' + (f'<details class="podr"><summary>подробно</summary>{x(podr)}</details>' if podr else '') + '</div>')
+
+
 def karta(e: dict, n: int) -> str:
     x = html.escape
     nm = x(e["name"])
     razm = f' <small>{x(e["razmer"])}</small>' if e["razmer"] else ""
-    zam = f'<div class="zam">замечание проверки: {x(e["zamechanie"])}</div>' if e["zamechanie"] else ""
+    zam = zam_html(e["zamechanie"])
     knopka = f'<button type="button" class="brak" data-item="{x(e["id"])}" aria-pressed="false">Брак</button>'
     if not e["model"]:
         im = (f'<img src="{e["fotofile"]["file"]}" alt="Фото магазина — {nm}" loading="lazy">' if e["fotofile"] else '<span class="noimg"></span>')
@@ -364,6 +379,7 @@ PAGE = """<!doctype html>
   figcaption { font-size: 13px; color: #555; padding: 4px 2px; }
   .bar { display: flex; gap: 12px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
   .zam { font-size: 14px; color: #666; }
+  .zam .podr summary { cursor: pointer; color: #888; font-size: 13px; }
   button.brak { font: inherit; font-size: 15px; font-weight: 600; padding: 8px 18px; border-radius: 8px; border: 2px solid #b94a4a; background: #fff; color: #8c1d1d; cursor: pointer; flex: none; }
   button.brak[aria-pressed="true"] { background: #b94a4a; color: #fff; }
   button.brak[aria-pressed="true"]::after { content: " — в браке (нажмите, чтобы снять)"; font-weight: 400; font-size: 13px; }

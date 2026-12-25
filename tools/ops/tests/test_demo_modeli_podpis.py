@@ -8,6 +8,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import demo_modeli_page as D  # noqa: E402
 
 
+def test_zamechanie_dlya_cheloveka_i_podrobno():
+    """Z116 (директор 25.12): «текст для человека ‖ числа» — строка без «замечание проверки:», числа свёрнуты «подробно»; без ‖ — как было."""
+    h = D.zam_html("Цвет может не совпадать с фото — проверьте глазом: модель темнее ‖ ΔE 9.0; ΔL −6 <x>")
+    assert h.startswith('<div class="zam">Цвет может не совпадать с фото — проверьте глазом: модель темнее<details class="podr"><summary>подробно</summary>')
+    assert "ΔE 9.0; ΔL −6 &lt;x&gt;</details>" in h and "замечание проверки" not in h
+    assert D.zam_html("пропорции 2,1×") == '<div class="zam">замечание проверки: пропорции 2,1×</div>'
+    assert D.zam_html("Цвет не подгонялся под фото ‖ ") == '<div class="zam">Цвет не подгонялся под фото</div>', 'пустое «подробно» не рисуем'
+    assert D.zam_html("") == ""
+
+
 def test_ruchnaya_stroka_podpis_i_razmer(tmp_path):
     from PIL import Image
     foto = tmp_path / "f.png"
