@@ -386,6 +386,8 @@ def spisok(m: dict) -> tuple[str, dict]:
     nomera = [n for n in poryadok(m) if v_spiske(m, n, ch)]
     sost = {n: sostoyanie(m, n, ch) for n in nomera}
     verh = [pervaya_stroka(m, sost, ch)]
+    if ch['prichina'] and not verh[0].startswith('❗') and not net_klyucha(m):
+        verh.append(f'❗ {e(ch["prichina"])}')       # 🛑/⚠️ по токенам стоит первой, а почему нет сумм — не видно (замечание a1 З2): причина второй строкой
     itog = itog_stroka(m, ch)
     if itog and not verh[0].startswith('🧾'):
         verh.append(itog)
@@ -489,12 +491,13 @@ def pervaya_kartochki(m: dict, n: int, znak: str, mes, lim, sost: dict, ch: dict
     itog = None
     if mes is not None:
         itog = zhir('', f'потрачено {kr(mes)} · осталось {kr(ost)}', f'потрачено {kr(mes)}') if ost is not None else zhir('', f'потрачено {kr(mes)} долл.')
+    prichina = [f'❗ {e(ch["prichina"])}'] if ch['prichina'] else []                 # нет курса/валюты: суммы не показаны — сказать почему (замечание a1 З2)
     if znak == '🛑':
-        return [zhir('🛑', *stop_varianty(m, n, sost))] + ([itog] if itog else [])
+        return [zhir('🛑', *stop_varianty(m, n, sost))] + ([itog] if itog else []) + prichina
     if n == 3 and znak == '⚠️' and sost.get('hudshij') == 'суточного' and g.get('ok') and m.get('gpt_sutki'):
         sl = m['gpt_sutki']
         o = kr(ostalos(sl, g['sutki']))
-        return [zhir('⚠️', f'GPT за 24 часа: осталось {o} из {predel(sl)}', f'GPT за 24 часа: осталось {o}')] + ([itog] if itog else [])
+        return [zhir('⚠️', f'GPT за 24 часа: осталось {o} из {predel(sl)}', f'GPT за 24 часа: осталось {o}')] + ([itog] if itog else []) + prichina
     if mes is None:
         if m.get('rashod') and not ch['prichina']:
             return [zhir('❔', f'{imya} — расход не пришёл')]

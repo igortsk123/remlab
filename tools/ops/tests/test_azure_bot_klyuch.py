@@ -4706,3 +4706,37 @@ def test_kredit_bez_fajla_porogov_nichego_ne_vydumyvaet(tmp_path):
     b, _ = bot(tmp_path, mir, porogi_file=str(tmp_path / 'net.json'))
     b.obrabotat(cb('pg_kr'))
     assert 'Менять нечего' in otvety(mir)[-1] and b._kv('kredit_vvod') is None
+
+
+def test_stop_gpt_po_tokenam_bez_kursa_funta_prichina_vtoroj_strokoj_v_spiske_i_na_kartochke(tmp_path):
+    """Замечание a1 З2: 🛑 по суточному лимиту GPT (токены) стоит первой, а «Нет курса фунта» нигде не видно — суммы «нет данных» без объяснения."""
+    mir = mir_servisy(cost_otvet=cost_otvet(*STROKI_COST, valyuta='GBP'), tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)})
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    sp = ekran(mir).split('\n')
+    assert sp[0] == '🛑 <b>GPT: за 24 часа 32 из 20 — стоп</b>' and sp[1] == '❗ Нет курса фунта — сумм нет', sp[:3]
+    assert 'Потрачено' not in ekran(mir) and '🛑 GPT — нет данных · за 24 часа 32 из 20' in sp
+    b.obrabotat(cb('sv:3'))
+    k = ekran(mir).split('\n')
+    assert k[0] == '🛑 <b>GPT: за 24 часа 32 из 20 — стоп</b>' and k[1] == '❗ Нет курса фунта — сумм нет', k[:3]
+    mir2 = mir_servisy(cost_otvet=cost_otvet(*STROKI_COST, valyuta='GBP'), tokeny_sutki={'gpt-6.3-astra': (1_000_000, 0), 'gpt-6-luna': (5_000_000, 0)})   # ⚠️, не 🛑
+    (tmp_path / 'z').mkdir()
+    b2, _ = bot_servisy(tmp_path / 'z', mir2)
+    b2.obrabotat(cb('sv:3'))
+    k2 = ekran(mir2).split('\n')
+    assert k2[0] == '⚠️ <b>GPT за 24 часа: осталось 3 из 20</b>' and k2[1] == '❗ Нет курса фунта — сумм нет'
+    mir3 = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)})                                  # курс есть (счёт в долларах) — причины нет, строки нет
+    (tmp_path / 'y').mkdir()
+    b3, _ = bot_servisy(tmp_path / 'y', mir3)
+    b3.obrabotat(upd('/servisy'))
+    assert '❗' not in ekran(mir3).split('\n')[1] and 'Нет курса' not in ekran(mir3)
+
+
+def test_shapka_za_24_chasa_ne_menshe_gpt_po_tokenam_a1_z1(tmp_path):
+    """Замечание a1 З1: шапка «сегодня 12» рядом с «GPT сегодня 32» — общее меньше одного GPT. Теперь «за 24 часа» и не меньше."""
+    mir = mir_servisy(tokeny_sutki={'gpt-6.3-astra': (2_000_000, 0)})
+    b, _ = bot_servisy(tmp_path, mir)
+    b.obrabotat(upd('/servisy'))
+    o = ekran(mir)
+    m = re.search(r'за декабрь.*за 24 часа ([0-9 ]+)\n', o)
+    assert m and chislo(m.group(1)) >= 32 and 'сегодня' not in o.lower(), o
