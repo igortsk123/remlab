@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { MAX_SIZE, QUICK_SIZES, packKind, parseSize, remainingAfter, unitPrice } from "@/lib/admin/partners-view";
+import { MAX_SIZE, QUICK_SIZES, VIDY, VID_LABEL, isVid, parseSize, remainingAfter, unitPrice } from "@/lib/admin/partners-view";
 import { slugify } from "@/lib/admin/package";
 import { packPrice } from "@/lib/partner-api/limit";
 
 // Окна «Пакет партнёра» / «Добавить партнёра» (T-20261223-lk-dizajn, кадры 8б, 8в): чистые правила, без базы.
 
 describe("пакет партнёра: правила окна", () => {
-  it("до 100 — тестовый, от 100 — платный (граница как в подсказке окна)", () => {
-    expect(packKind(1)).toBe("test");
-    expect(packKind(99)).toBe("test");
-    expect(packKind(100)).toBe("paid");
-    expect(packKind(5000)).toBe("paid");
+  it("вид пополнения — только выбор админа: оплачено / тест / компенсация; размер вид не определяет", () => {
+    expect([...VIDY]).toEqual(["paid", "test", "comp"]);
+    expect(VID_LABEL).toEqual({ paid: "Оплачено по счёту", test: "Тест", comp: "Компенсация по претензии" });
+    expect(isVid("paid") && isVid("test") && isVid("comp")).toBe(true);
+    for (const bad of [undefined, null, "", "PAID", "платно", 1, {}]) expect(isVid(bad), String(bad)).toBe(false);
   });
 
   it("остаток после = размер − использовано (кадр: 250 при 3 использованных → 247)", () => {

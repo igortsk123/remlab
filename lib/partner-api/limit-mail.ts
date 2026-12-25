@@ -21,14 +21,14 @@ const LEASE_MS = 2 * 60_000;
 export function limitMail(type: "limit.low" | "limit.exhausted", name: string, remaining: number, lastTopup: number): { subject: string; text: string } {
   if (type === "limit.low") {
     return {
-      subject: `remont-lab: осталось ${remaining} из ${lastTopup} генераций`,
-      text: `Здравствуйте!\n\nУ «${name}» осталось ${remaining} из ${lastTopup} генераций планировок — 15 % или меньше.\n`
+      subject: `remont-lab: осталось ${remaining} из ${lastTopup} планировок`,
+      text: `Здравствуйте!\n\nУ «${name}» осталось ${remaining} из ${lastTopup} планировок в пакете — 15 % или меньше.\n`
         + `Чтобы планировки принимались без перерыва, пополните лимит: ответьте на это письмо.\n\nremont-lab`,
     };
   }
   return {
-    subject: "remont-lab: лимит генераций исчерпан",
-    text: `Здравствуйте!\n\nУ «${name}» закончились генерации планировок: новые планировки не принимаются (ответ 402 «limit_exhausted»).\n`
+    subject: "remont-lab: пакет планировок исчерпан",
+    text: `Здравствуйте!\n\nУ «${name}» закончился пакет планировок: новые планировки не принимаются (ответ 402 «limit_exhausted»).\n`
       + `Уже принятые доделаем. Пополнить лимит — ответьте на это письмо.\n\nremont-lab`,
   };
 }

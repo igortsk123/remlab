@@ -607,6 +607,9 @@ export const partners = pgTable("partners", {
   webhookSecretEnc: text("webhook_secret_enc"),
   webhookSecretPrevEnc: text("webhook_secret_prev_enc"),
   webhookSecretPrevUntil: timestamp("webhook_secret_prev_until", { withTimezone: true }),
+  // договор партнёра (`db/init/079-partner-dogovor.sql`): «Основание: Договор № … от …» в счёте; пусто — строки нет
+  contractNo: text("contract_no"),
+  contractDate: date("contract_date", { mode: "string" }),
 });
 
 // Очередь сообщений партнёрам (вебхук, П2): ставится вместе с расчётом лимита, шлёт таймер сигналов (`lib/partner-api/webhook.ts`).

@@ -1,7 +1,7 @@
 "use client";
 
-// Окно «Пополнить» (правки 5 и 6 владельца): любое число планировок → расчёт по месячной сетке → данные для счёта → «Получить счёт» → «Скачать счёт (PDF)».
-// Цена за штуку — по ступени «куплено с 1-го числа + эта покупка»; расчёт на экране и на сервере один и тот же (`quote`). Ничего не списывается и не добавляется:
+// Окно «Пополнить» (правки 5 и 6 владельца): любое число планировок → расчёт по сетке → данные для счёта → «Получить счёт» → «Скачать счёт (PDF)».
+// Цена за штуку — по ступени объёма этого пакета (п. 2.1–2.2 договора); расчёт на экране и на сервере один и тот же (`quote`). Ничего не списывается и не добавляется:
 // планировки зачисляются, когда придёт оплата (администратор подтверждает).
 
 import { useEffect, useState } from "react";
@@ -42,7 +42,7 @@ export function InvoiceLink({ id, nomer, primary = false }: { id: number; nomer?
   );
 }
 
-type Props = { open: boolean; initialQty: number; monthBought: number; buyer: Buyer; onClose: () => void; onSent: (r: SentRequest) => void };
+type Props = { open: boolean; initialQty: number; buyer: Buyer; onClose: () => void; onSent: (r: SentRequest) => void };
 
 export function TopupDialog({ open, ...rest }: Props) {
   return (
@@ -54,7 +54,7 @@ export function TopupDialog({ open, ...rest }: Props) {
   );
 }
 
-function Form({ initialQty, monthBought, buyer, onClose, onSent }: Omit<Props, "open">) {
+function Form({ initialQty, buyer, onClose, onSent }: Omit<Props, "open">) {
   const [text, setText] = useState(String(initialQty));
   const [name, setName] = useState(buyer.name);
   const [inn, setInn] = useState(buyer.inn);
@@ -66,7 +66,7 @@ function Form({ initialQty, monthBought, buyer, onClose, onSent }: Omit<Props, "
   useEffect(() => setError(null), [text, name, inn, kpp]);
 
   const qty = parseSize(text);
-  const q = qty ? quote(qty, monthBought) : null;
+  const q = qty ? quote(qty) : null;
   const qtyProblem = text.trim() === "" ? null : qty === null ? ERRORS.bad_qty! : null;
   const b = checkBuyer({ name, inn, kpp });
   // Подсказку по полю показываем, когда человек с ним поработал: ИНН — как только введены все цифры, остальное — после попытки отправить.
@@ -122,7 +122,7 @@ function Form({ initialQty, monthBought, buyer, onClose, onSent }: Omit<Props, "
           {plan(sent.qty)} × {sent.unit}&nbsp;₽ = {num(sent.sum)}&nbsp;₽
         </p>
         <p className="text-sm text-tertiary">
-          Оплатите по реквизитам из счёта. В назначении платежа укажите номер счёта. Планировки появятся в лимите, как только оплата придёт.
+          Оплатите по реквизитам из счёта в течение 5 рабочих дней. В назначении платежа укажите номер счёта. Планировки появятся в лимите, как только оплата придёт.
         </p>
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Button size="md" color="secondary" onPress={() => onSent(sent)} className="w-full sm:w-auto">
@@ -176,8 +176,7 @@ function Form({ initialQty, monthBought, buyer, onClose, onSent }: Omit<Props, "
             {num(q.qty)} × {q.unit}&nbsp;₽ = {num(q.sum)}&nbsp;₽
           </p>
           <p className="mt-0.5 text-tertiary">
-            {q.bought > 0 ? `В этом месяце вы уже купили ${num(q.bought)}, с этой покупкой — ${num(q.total)}. ` : ""}
-            Цена за планировку — по ступени «от {num(q.from)}».
+            Цена за планировку — по ступени «от {num(q.from)}» и остаётся такой на весь этот пакет.
           </p>
           {q.toNext !== null && q.nextRub !== null && (
             <p className="mt-0.5 text-tertiary">

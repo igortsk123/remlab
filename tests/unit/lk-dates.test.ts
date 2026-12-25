@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { MONTHS, fmtCreated, fmtDate, fmtDay, fmtIsoDay, fmtStamp } from "@/lib/lk/dates";
-import { resetLabel, shortDate } from "@/lib/lk/limit-view";
+import { shortDate } from "@/lib/lk/limit-view";
 import * as plans from "@/lib/lk/plans-view";
 
 // Правка 1 вердикта d1 (a1 25.12): даты кабинета — один вид на всех экранах. Один файл `lib/lk/dates.ts`, остальные его берут.
@@ -28,7 +28,6 @@ describe("даты кабинета — один вид", () => {
     expect(plans.fmtCreated(iso)).toBe(fmtCreated(iso));
     expect(plans.fmtDate(iso)).toBe(fmtDate(iso));
     expect(plans.fmtStamp(iso)).toBe(fmtStamp(iso));
-    expect(resetLabel("2027-01-01")).toBe(fmtIsoDay("2027-01-01"));
     expect(shortDate(iso)).toBe("5 сен");
   });
   it("в экранах кабинета нет своих форматов даты (Intl/toLocale…) — только `lib/lk/dates.ts`", () => {

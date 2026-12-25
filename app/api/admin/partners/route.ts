@@ -30,6 +30,7 @@ export async function POST(req: Request): Promise<Response> {
       phone: typeof b.phone === "string" ? b.phone : "",
       size: typeof b.size === "number" ? b.size : NaN,
       lowMail: b.lowMail !== false,
+      vid: b.vid,
     });
     return r.ok ? Response.json(r, { status: 201, headers: NO_STORE }) : failResponse(r);
   } catch {

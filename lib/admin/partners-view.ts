@@ -38,19 +38,26 @@ export const num = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d)
 
 // ── Пакет партнёра (окно «Пакет партнёра» 8б и «Добавить партнёра» 8в) ──
 
-/** От стольки планировок пакет считается платным (кадр: «От 100 планировок пакет считается платным, до 100 — тестовым»). */
-export const PAID_FROM = 100;
 export const MAX_SIZE = 100000;
 /** Быстрые размеры в окне. */
 export const QUICK_SIZES = [10, 100, 250, 500, 1000, 2000, 5000] as const;
 
+/** Пакет партнёра в целом: тестовый, пока не было ни одной оплаты, потом платный (экран «Лимит»). */
 export type PackKind = "test" | "paid";
-export const packKind = (size: number): PackKind => (size >= PAID_FROM ? "paid" : "test");
 export const KIND_LABEL: Record<PackKind, string> = { test: "тестовый", paid: "платный" };
 
-/** Цена за штуку по лестнице КП (тот же файл, что у `packPrice` в limit.ts; тест следит, чтобы совпадали). */
-export function unitPrice(size: number): number {
-  const step = [...PAKETY.ot].sort((a, b) => a.ot - b.ot).filter((s) => s.ot <= size).at(-1);
+/**
+ * Вид пополнения — выбирает администратор ЯВНО, по размеру не угадываем (Z134, договор: тестов и бесплатных пакетов нет, кроме этих двух):
+ * `paid` — оплачено (по счёту № … из кабинета или вне его), `test` — пробные до первой оплаты, `comp` — компенсация по претензии (бесплатная переделка).
+ */
+export type Vid = "paid" | "test" | "comp";
+export const VIDY: readonly Vid[] = ["paid", "test", "comp"];
+export const VID_LABEL: Record<Vid, string> = { paid: "Оплачено по счёту", test: "Тест", comp: "Компенсация по претензии" };
+export const isVid = (v: unknown): v is Vid => typeof v === "string" && (VIDY as readonly string[]).includes(v);
+
+/** Цена за штуку по лестнице КП для пакета в `qty` штук. ЕДИНСТВЕННОЕ правило цены: им пользуются кабинет (`quote`), окно «Админ» и журнал (`packPrice`). */
+export function unitPrice(qty: number): number {
+  const step = [...PAKETY.ot].sort((a, b) => a.ot - b.ot).filter((s) => s.ot <= qty).at(-1);
   return step ? step.rub : PAKETY.ot[0]!.rub;
 }
 
@@ -58,16 +65,14 @@ export function unitPrice(size: number): number {
 export const remainingAfter = (size: number, used: number): number => size - used;
 
 /**
- * Что сделает сохранение пакета — то же, что считает сервер (`setPackage` в package.ts): в журнал идёт РАЗНИЦА «новый размер − выдано»,
- * цена за штуку — ступень КП для нового размера целиком. Окно показывает именно это: «добавится N × цена = сумма».
+ * Что сделает сохранение пакета — то же, что считает сервер (`setPackage` в package.ts): в журнал идёт РАЗНИЦА «новый размер − выдано» одной строкой.
+ * Цена платного — по объёму ЭТОГО добавляемого пакета (`delta`), а не по итогу и не по месяцу; тест и компенсация в объём не входят и цены не имеют.
+ * Выбран счёт — цена из счёта. Окно показывает: «добавится N × цена = сумма».
  */
-export function chargeOf(size: number, issued: number, invoiceUnit?: number): { delta: number; kind: PackKind; unit: number; sum: number } {
+export function chargeOf(size: number, issued: number, vid: Vid, invoice?: { qty: number; unit: number }): { delta: number; vid: Vid; unit: number; sum: number } {
   const delta = Math.max(0, size - issued);
-  // Выставлен счёт партнёру (месячная сетка): прибавка — платная по цене счёта, даже если пакет меньше 100
-  const billed = invoiceUnit !== undefined && delta > 0;
-  const kind = billed ? "paid" : packKind(size);
-  const unit = billed ? invoiceUnit : unitPrice(size);
-  return { delta, kind, unit, sum: kind === "paid" ? delta * unit : 0 };
+  const unit = vid !== "paid" || delta === 0 ? 0 : (invoice?.unit ?? unitPrice(delta));
+  return { delta, vid, unit, sum: delta * unit };
 }
 
 /** Целое из поля ввода: только цифры (пробелы в тысячах можно), иначе null. */

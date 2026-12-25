@@ -82,7 +82,7 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     await partner("lkt-a", { size: 10 });
     expect((await setPack("lkt-a", { size: 250 }, "")).status).toBe(404);
     expect((await setPack("lkt-a", { size: 250 }, "lk_admin=1800000000000." + "0".repeat(64))).status).toBe(404);
-    expect((await add({ name: N + "новый", size: 10 }, "")).status).toBe(404);
+    expect((await add({ name: N + "новый", size: 10, vid: "test" }, "")).status).toBe(404);
     expect(await sum("lkt-a")).toBe(10);
     expect(await pg`select 1 from partners where name = ${N + "новый"}`).toHaveLength(0);
   });
@@ -93,20 +93,20 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     const withOrigin = (url: string, body: unknown, h: Record<string, string>) =>
       new Request(`https://x.test${url}`, { method: "POST", headers: { "content-type": "application/json", cookie: owner(), ...h }, body: JSON.stringify(body) });
     const id = "lkt-o";
-    expect((await L.pack.POST(withOrigin(`/api/admin/partners/${id}/package`, { size: 250 }, evil), { params: Promise.resolve({ id }) })).status).toBe(403);
-    expect((await L.list.POST(withOrigin("/api/admin/partners", { name: N + "чужой", size: 10 }, evil))).status).toBe(403);
+    expect((await L.pack.POST(withOrigin(`/api/admin/partners/${id}/package`, { size: 250, vid: "test" }, evil), { params: Promise.resolve({ id }) })).status).toBe(403);
+    expect((await L.list.POST(withOrigin("/api/admin/partners", { name: N + "чужой", size: 10, vid: "test" }, evil))).status).toBe(403);
     expect(await sum(id)).toBe(10);
     expect(await pg`select 1 from partners where name = ${N + "чужой"}`).toHaveLength(0);
-    expect((await L.pack.POST(withOrigin(`/api/admin/partners/${id}/package`, { size: 250 }, { origin: "https://x.test" }), { params: Promise.resolve({ id }) })).status).toBe(200);
+    expect((await L.pack.POST(withOrigin(`/api/admin/partners/${id}/package`, { size: 250, vid: "test" }, { origin: "https://x.test" }), { params: Promise.resolve({ id }) })).status).toBe(200);
   });
 
-  it("8б: тест 10, использовано 3 → размер 250: в журнал одна запись на разницу (240, платная, цена по КП), остаток 247, партнёр — боевой, запись в журнале действий", async () => {
+  it("8б: тест 10, использовано 3 → размер 250: в журнал одна запись на разницу (240, платная, цена по объёму добавки — 130), остаток 247, партнёр — боевой, запись в журнале действий", async () => {
     await partner("lkt-b", { size: 10, used: 3 });
-    const r = await setPack("lkt-b", { size: 250, lowMail: true });
+    const r = await setPack("lkt-b", { size: 250, lowMail: true, vid: "paid" });
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ ok: true, size: 250, remaining: 247, kind: "paid", delta: 240 });
     const rowsL = await ledger("lkt-b");
-    expect(rowsL.filter((x) => x.kind === "paid")).toEqual([{ kind: "paid", qty: 240, price: 120, note: "пакет до 250" }]);
+    expect(rowsL.filter((x) => x.kind === "paid")).toEqual([{ kind: "paid", qty: 240, price: 130, note: "оплачено, +240" }]);
     expect(await sum("lkt-b")).toBe(247);
     expect((await pg`select mode from partners where id = 'lkt-b'`)[0]!.mode).toBe("live");
     const a = await pg`select action, detail from admin_audit_log where partner_id = 'lkt-b'`;
@@ -114,9 +114,22 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     expect(a[0]).toMatchObject({ action: "partner.package", detail: { size: 250, issued: 10, delta: 240, kind: "paid", lowMail: true } });
   });
 
+  it("без выбора вида пополнения размер не растёт: 400 bad_vid, в журнал ничего; размер без изменения вид не требует", async () => {
+    await partner("lkt-v", { size: 10 });
+    for (const vid of [undefined, "", "PAID", "платно", 5]) {
+      const r = await setPack("lkt-v", { size: 250, vid });
+      expect(r.status, String(vid)).toBe(400);
+      expect(await r.json()).toEqual({ error: "bad_vid" });
+    }
+    expect(await sum("lkt-v")).toBe(10);
+    expect((await add({ name: N + "без вида", size: 10 })).status).toBe(400);
+    expect(await pg`select 1 from partners where name = ${N + "без вида"}`).toHaveLength(0);
+    expect((await setPack("lkt-v", { size: 10, lowMail: false })).status).toBe(200);
+  });
+
   it("двойной клик: два запроса одновременно на тот же размер — одно пополнение", async () => {
     await partner("lkt-c", { size: 10, used: 2 });
-    const [r1, r2] = await Promise.all([setPack("lkt-c", { size: 100 }), setPack("lkt-c", { size: 100 })]);
+    const [r1, r2] = await Promise.all([setPack("lkt-c", { size: 100, vid: "paid" }), setPack("lkt-c", { size: 100, vid: "paid" })]);
     expect([r1.status, r2.status]).toEqual([200, 200]);
     expect((await ledger("lkt-c")).filter((x) => x.kind === "paid")).toHaveLength(1);
     expect(await sum("lkt-c")).toBe(98);   // 100 − 2 использовано
@@ -130,7 +143,7 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: "below_issued", issued: 250 });
     expect(await ledger("lkt-d")).toHaveLength(1 + 4);
-    const same = await setPack("lkt-d", { size: 250, lowMail: false });
+    const same = await setPack("lkt-d", { size: 250, lowMail: false, vid: "paid" });
     expect(await same.json()).toMatchObject({ ok: true, delta: 0, remaining: 246 });
     expect(await ledger("lkt-d")).toHaveLength(1 + 4);
     expect((await pg`select low_mail from partners where id = 'lkt-d'`)[0]!.low_mail).toBe(false);
@@ -138,12 +151,12 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
 
   it("до 100 — тестовое пополнение без цены и режим остаётся «тест»; плохой размер и нет партнёра — отказы", async () => {
     await partner("lkt-e", { size: 10 });
-    const r = await setPack("lkt-e", { size: 50 });
+    const r = await setPack("lkt-e", { size: 50, vid: "test" });
     expect(await r.json()).toMatchObject({ kind: "test", delta: 40, remaining: 50 });
-    expect((await ledger("lkt-e")).at(-1)).toEqual({ kind: "test", qty: 40, price: null, note: "пакет до 50" });
+    expect((await ledger("lkt-e")).at(-1)).toEqual({ kind: "test", qty: 40, price: null, note: "тест, +40" });
     expect((await pg`select mode from partners where id = 'lkt-e'`)[0]!.mode).toBe("test");
-    for (const bad of [0, -3, 2.5, "10", null, 100001]) expect((await setPack("lkt-e", { size: bad })).status, String(bad)).toBe(400);
-    expect((await setPack("lkt-net", { size: 10 })).status).toBe(404);
+    for (const bad of [0, -3, 2.5, "10", null, 100001]) expect((await setPack("lkt-e", { size: bad, vid: "test" })).status, String(bad)).toBe(400);
+    expect((await setPack("lkt-net", { size: 10, vid: "test" })).status).toBe(404);
   });
 
   it("одно письмо на пополнение: после нового пополнения 15 % и «истёк» снова доходят до исходящих по одному", async () => {
@@ -155,7 +168,7 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     await reserve("f10");                                                                                       // 1 → 0: «лимит истёк»
     const types = async () => (await pg`select type from partner_webhook_outbox where partner_id = 'lkt-f' order by type`).map((x) => x.type);
     expect(await types()).toEqual(["limit.exhausted", "limit.low"]);
-    await setPack("lkt-f", { size: 100 });   // +90, остаток 90; порог 15 % от 90 = 13,5
+    await setPack("lkt-f", { size: 100, vid: "paid" });   // +90, остаток 90; порог 15 % от 90 = 13,5
     await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) select 'lkt-f', 'reserve', -1, 'bulk' || g from generate_series(1, 76) g`;   // 90 → 14
     await reserve("f11");   // 14 → 13: перешли порог нового пополнения
     await reserve("f12");   // 13 → 12: уже ниже — второго письма нет
@@ -163,14 +176,14 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
   });
 
   it("8в: новый партнёр — строка, первое пополнение, код из названия; тест 10 и платный 250; почта не обязательна и не попадает в журнал действий", async () => {
-    const a = await add({ name: N + "Студия «Лофт»", email: " loft@example.ru ", size: 10, lowMail: true });
+    const a = await add({ name: N + "Студия «Лофт»", email: " loft@example.ru ", size: 10, lowMail: true, vid: "test" });
     expect(a.status).toBe(201);
     const ja = await a.json();
     expect(ja).toMatchObject({ ok: true, size: 10, remaining: 10, kind: "test", delta: 10 });
     expect(ja.id).toMatch(/^lkt-studiya-loft$/);
     const rowA = (await pg`select mode, email, low_mail from partners where id = ${ja.id}`)[0]!;
     expect(rowA).toEqual({ mode: "test", email: "loft@example.ru", low_mail: true });
-    const b = await add({ name: N + "Платный", size: 250, lowMail: false });
+    const b = await add({ name: N + "Платный", size: 250, lowMail: false, vid: "paid" });
     const jb = await b.json();
     expect(jb).toMatchObject({ kind: "paid", remaining: 250 });
     expect((await pg`select mode, email, low_mail from partners where id = ${jb.id}`)[0]).toEqual({ mode: "live", email: null, low_mail: false });
@@ -181,14 +194,14 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
   });
 
   it("8в: то же название — 409 name_taken (в любом регистре); одинаковые коды у разных названий получают «-2»; два одновременных — один партнёр", async () => {
-    expect((await add({ name: N + "Лофт", size: 10 })).status).toBe(201);
-    const dup = await add({ name: (N + "лофт").toUpperCase(), size: 10 });
+    expect((await add({ name: N + "Лофт", size: 10, vid: "test" })).status).toBe(201);
+    const dup = await add({ name: (N + "лофт").toUpperCase(), size: 10, vid: "test" });
     expect(dup.status).toBe(409);
     expect(await dup.json()).toEqual({ error: "name_taken" });
     const ids = new Set<string>();
-    for (const name of ["Дом+", "Дом-", "Дом"]) ids.add((await (await add({ name: N + name, size: 10 })).json()).id);
+    for (const name of ["Дом+", "Дом-", "Дом"]) ids.add((await (await add({ name: N + name, size: 10, vid: "test" })).json()).id);
     expect([...ids].sort()).toEqual(["lkt-dom", "lkt-dom-2", "lkt-dom-3"]);
-    const [x, y] = await Promise.all([add({ name: N + "Гонка", size: 10 }), add({ name: N + "Гонка", size: 10 })]);
+    const [x, y] = await Promise.all([add({ name: N + "Гонка", size: 10, vid: "test" }), add({ name: N + "Гонка", size: 10, vid: "test" })]);
     expect([x.status, y.status].sort()).toEqual([201, 409]);
     expect(await pg`select 1 from partners where name = ${N + "Гонка"}`).toHaveLength(1);
   });

@@ -9,7 +9,7 @@ import { Button } from "@/components/base/buttons/button";
 import { BUYER_TEXT } from "@/contracts/partner-api";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num } from "@/lib/admin/partners-view";
-import { PACK_NAME, barHeights, currentTier, monthName, plan, qtyForTier, resetLabel, shortDate, tiers, total14, barPercent, legendLow, limitNumbers, type LimitData, type LimitState } from "@/lib/lk/limit-view";
+import { PACK_NAME, barHeights, plan, qtyForTier, shortDate, tiers, total14, barPercent, legendLow, limitNumbers, type LimitData, type LimitState, type PackageLeft } from "@/lib/lk/limit-view";
 import { InvoiceLink, TopupDialog, type SentRequest } from "@/components/lk/TopupDialog";
 
 const FILL: Record<LimitState, string> = { active: "bg-brand-solid", low: "bg-[var(--color-bg-warning-solid)]", exhausted: "bg-error-solid" };
@@ -110,42 +110,52 @@ function Days({ d }: { d: LimitData }) {
   );
 }
 
-/** Тарифная сетка на месяц: показывает ступени, ту, по которой партнёр купит сейчас, и сколько осталось до следующей. Прошедшие ступени — серые, не нажимаются. */
-function Prices({ d, onPick }: { d: LimitData; onPick: (qty: number) => void }) {
+/** Тарифная сетка: цена за планировку зависит от объёма пакета и фиксируется на весь пакет (п. 2.1–2.2 договора). Плитка — быстрый выбор объёма для счёта. */
+function Prices({ onPick }: { onPick: (qty: number) => void }) {
   const all = tiers();
-  const cur = currentTier(d.monthBought);
-  const next = all[cur + 1] ?? null;
   return (
     <div className="card flex flex-col gap-4">
-      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Тарифная сетка на {monthName()}</div>
+      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Тарифная сетка</div>
       <p className="text-sm text-tertiary">
-        Цена за планировку зависит от того, сколько вы купили с 1-го числа месяца (по Москве), вместе с новой покупкой. Чем больше — тем дешевле каждая.
-        Счёт месяца начнётся заново {resetLabel(d.monthResetsOn)}.
-      </p>
-      <p className="text-sm font-semibold text-primary">
-        В этом месяце куплено: {num(d.monthBought)}. Ваша цена сейчас — {all[cur]!.rub}&nbsp;₽ за планировку.
-        {next ? <span className="font-normal text-tertiary"> До цены {next.rub}&nbsp;₽ осталось купить {num(next.from - d.monthBought)}.</span> : null}
+        Цена за планировку зависит от объёма пакета, который вы покупаете: чем больше пакет — тем дешевле каждая планировка. Цена фиксируется на весь пакет.
+        Выберите объём — выставим счёт.
       </p>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-        {all.map((t, i) => {
-          const passed = i < cur;
-          return (
-            <button
-              key={t.from}
-              type="button"
-              disabled={passed}
-              aria-pressed={i === cur}
-              onClick={() => onPick(qtyForTier(i, d.monthBought))}
-              className={`flex min-h-16 flex-col items-start justify-center rounded-lg border px-3 py-2 text-left outline-focus-ring focus-visible:outline-2 ${
-                i === cur ? "cursor-pointer border-brand bg-primary ring-1 ring-brand" : passed ? "cursor-default border-secondary bg-secondary opacity-50" : "cursor-pointer border-secondary bg-secondary hover:bg-primary_hover"
-              }`}
-            >
-              <span className="text-xs text-tertiary">{t.label} шт.{passed ? " · пройдена" : i === cur ? " · сейчас" : ""}</span>
-              <span className="whitespace-nowrap text-md font-semibold text-primary">{t.rub}&nbsp;₽<span className="text-xs font-normal text-tertiary">/шт.</span></span>
-            </button>
-          );
-        })}
+        {all.map((t, i) => (
+          <button
+            key={t.from}
+            type="button"
+            onClick={() => onPick(qtyForTier(i))}
+            className="flex min-h-16 cursor-pointer flex-col items-start justify-center rounded-lg border border-secondary bg-secondary px-3 py-2 text-left outline-focus-ring hover:bg-primary_hover focus-visible:outline-2"
+          >
+            <span className="text-xs text-tertiary">{t.label} шт.</span>
+            <span className="whitespace-nowrap text-md font-semibold text-primary">{t.rub}&nbsp;₽<span className="text-xs font-normal text-tertiary">/шт.</span></span>
+          </button>
+        ))}
       </div>
+    </div>
+  );
+}
+
+const KIND_WORD: Record<PackageLeft["kind"], string> = { paid: "оплачен", test: "тестовый", comp: "компенсация по претензии" };
+
+/** Пакеты по очереди пополнения, старый первым: расход идёт со старого (п. 2.5 договора). Одного пакета в списке нет — строка лишняя. */
+function Packages({ list }: { list: PackageLeft[] }) {
+  if (list.length < 2) return null;
+  return (
+    <div className="card flex flex-col gap-3">
+      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Пакеты по очереди</div>
+      <p className="text-sm text-tertiary">Планировки списываются с самого старого пакета, потом со следующего.</p>
+      <ul className="flex flex-col gap-2 text-sm">
+        {list.map((x) => (
+          <li key={x.id} className={`flex flex-wrap items-baseline justify-between gap-x-4 ${x.left === 0 ? "text-tertiary" : "text-primary"}`}>
+            <span>
+              {plan(x.qty)} · {KIND_WORD[x.kind]}{x.price !== null ? ` · ${x.price}\u00a0₽/шт.` : ""} · {shortDate(x.at)}
+            </span>
+            <span className="font-semibold tabular-nums">{x.left === 0 ? "использован" : `осталось ${num(x.left)}`}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -211,7 +221,7 @@ export function LimitView() {
     );
   }
 
-  const open = () => setDialog(qtyForTier(Math.min(currentTier(d.monthBought) + 1, tiers().length - 1), d.monthBought));
+  const open = () => setDialog(100);
   const sent = (r: SentRequest) => {
     setDialog(null);
     setD({ ...d, request: { id: r.id, qty: r.qty, unit: r.unit, sum: r.sum, at: new Date().toISOString(), nomer: r.nomer } });
@@ -258,13 +268,15 @@ export function LimitView() {
         <Days d={d} />
       </div>
 
-      <Prices d={d} onPick={setDialog} />
+      <Packages list={d.packages} />
+
+      <Prices onPick={setDialog} />
 
       <Button size="md" color="primary" onPress={open} className="w-full md:hidden">
         Пополнить
       </Button>
 
-      <TopupDialog open={dialog !== null} initialQty={dialog ?? 10} monthBought={d.monthBought} buyer={d.buyer} onClose={() => setDialog(null)} onSent={sent} />
+      <TopupDialog open={dialog !== null} initialQty={dialog ?? 10} buyer={d.buyer} onClose={() => setDialog(null)} onSent={sent} />
     </div>
   );
 }

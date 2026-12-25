@@ -17,6 +17,13 @@ vi.mock("@/lib/leads/tg", () => ({
   },
 }));
 
+// Что ушло в сборку счёта (позиция, основание, условия): PDF сжат, текст из него не достать — перехватываем вход `schetPartneru`.
+const invoices: { pozicii: { nazvanie: string; kolvo: number; cena: number }[]; osnovanie?: string; usloviya?: string[] }[] = [];
+vi.mock("@/lib/partner/schet", async (orig) => {
+  const m = await orig<typeof import("@/lib/partner/schet")>();
+  return { ...m, schetPartneru: async (v: Parameters<typeof m.schetPartneru>[0]) => { invoices.push(v); return m.schetPartneru(v); } };
+});
+
 const URL = process.env.TEST_DATABASE_URL;
 const OWN = "o".repeat(40);
 const P = "lklm-";
@@ -212,17 +219,30 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
     expect(rows.filter((x) => x.status === "cancelled")).toHaveLength(2);
   });
 
-  it("месячная сетка: 100 уже куплено в этом месяце → покупка 5 стоит по 130, а не 249; прошлого месяца не касается", async () => {
-    const a = await make("Месячный", 0);
+  it("цена — по объёму ПОКУПАЕМОГО пакета: уже куплено 100 (и 5000 давно) — покупка 5 всё равно по 249, покупка 100 — по 130", async () => {
+    const a = await make("Пакетный", 0);
     await pg`insert into partner_limit_ledger (partner_id, kind, qty, price_rub) values (${a.id}, 'paid', 100, 130)`;
     await pg`insert into partner_limit_ledger (partner_id, kind, qty, price_rub, created_at) values (${a.id}, 'paid', 5000, 80, now() - interval '70 days')`;
-    const lim = (await (await get(a.cookie)).json()) as { monthBought: number; monthResetsOn: string };
-    expect(lim.monthBought).toBe(100);   // 70-дневной давности покупка в месяц не входит
-    expect(lim.monthResetsOn).toMatch(/^\d{4}-\d{2}-01$/);
-    const r = await ask(a.cookie, { qty: 5, ...BUYER });
-    expect(await r.json()).toMatchObject({ qty: 5, unit: 130, sum: 650 });
+    const lim = (await (await get(a.cookie)).json()) as Record<string, unknown>;
+    expect(lim).not.toHaveProperty("monthBought");   // месячного счёта больше нет
+    expect(lim).not.toHaveProperty("monthResetsOn");
+    expect(await (await ask(a.cookie, { qty: 5, ...BUYER })).json()).toMatchObject({ qty: 5, unit: 249, sum: 1245 });
+    expect(await (await ask(a.cookie, { qty: 100, ...BUYER })).json()).toMatchObject({ qty: 100, unit: 130, sum: 13000 });
     const fresh = await make("Новичок", 0);
     expect(await (await ask(fresh.cookie, { qty: 5, ...BUYER })).json()).toMatchObject({ qty: 5, unit: 249, sum: 1245 });
+  });
+
+  it("счёт: услуга по предмету договора, основание из карточки партнёра, срок оплаты 5 рабочих дней; нет договора — строки «Основание» нет", async () => {
+    const a = await make("Договорный", 10);
+    invoices.length = 0;
+    await ask(a.cookie, { qty: 100, ...BUYER });   // договор не указан
+    expect(invoices.at(-1)).toMatchObject({ pozicii: [{ nazvanie: "Распознавание планировки по фото в векторный чертёж (Пакет 100 шт.)", kolvo: 100, cena: 130 }] });
+    expect(invoices.at(-1)).not.toHaveProperty("osnovanie");
+    expect(invoices.at(-1)!.usloviya).toContain("Оплатить в течение 5 рабочих дней с даты счёта.");
+    expect(JSON.stringify(invoices.at(-1))).not.toMatch(/3D|генерац|месяц/i);
+    await pg`update partners set contract_no = '12/2026', contract_date = '2026-12-25' where id = ${a.id}`;
+    await ask(a.cookie, { qty: 1000, ...BUYER });
+    expect(invoices.at(-1)).toMatchObject({ osnovanie: "Договор № 12/2026 от 25 декабря 2026 г.", pozicii: [{ nazvanie: "Распознавание планировки по фото в векторный чертёж (Пакет 1 000 шт.)", cena: 100 }] });
   });
 
   it("данные покупателя запоминаются и подставляются в окно при следующем заходе", async () => {
@@ -232,27 +252,93 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
     expect(((await (await get(a.cookie)).json()) as { buyer: unknown }).buyer).toEqual({ name: "ООО «Ромашка»", inn: "7707083893", kpp: "770701001" });
   });
 
-  it("платный — как только была оплата: даже малая (меньше 100) покупка по счёту делает пакет «paid»", async () => {
+  const reqId = async (id: string, status: string) => Number((await pg`select id from partner_topup_requests where partner_id = ${id} and status = ${status} order by id desc limit 1`)[0]!.id);
+
+  it("платный по счёту: малая (меньше 100) покупка — вид «оплачено» выбирает админ, а не размер; цена из счёта", async () => {
     const a = await make("Малая", 10);
     await ask(a.cookie, { qty: 5, ...BUYER });
-    expect(await L.pkg.setPackage(a.id, 15, true)).toMatchObject({ ok: true, delta: 5 });
+    expect(await L.pkg.setPackage(a.id, 15, true)).toEqual({ ok: false, error: "bad_vid" });   // без выбора вида размер не растёт
+    expect(await L.pkg.setPackage(a.id, 15, true, { vid: "paid", invoiceId: await reqId(a.id, "open") })).toMatchObject({ ok: true, delta: 5, kind: "paid" });
     const [e] = await pg`select kind, price_rub from partner_limit_ledger where partner_id = ${a.id} order by id desc limit 1`;
     expect(e).toMatchObject({ kind: "paid" });
-    expect(Number(e!.price_rub)).toBe(249);   // цена — из счёта, не из «размер пакета 15»
+    expect(Number(e!.price_rub)).toBe(249);
     expect(((await (await get(a.cookie)).json()) as { pack: string }).pack).toBe("paid");
   });
 
-  it("админ пополнил пакет — счёт закрыт и с экрана пропал; без пополнения (размер не вырос) — остаётся", async () => {
+  it("большой размер без выбора вида не становится платным по догадке: «тест» на 250 — тест (без цены), режим не меняется", async () => {
+    const a = await make("Большой тест", 10);
+    expect(await L.pkg.setPackage(a.id, 260, true, { vid: "test" })).toMatchObject({ ok: true, delta: 250, kind: "test" });
+    const [e] = await pg`select kind, price_rub from partner_limit_ledger where partner_id = ${a.id} order by id desc limit 1`;
+    expect(e).toMatchObject({ kind: "test", price_rub: null });
+    expect((await pg`select mode from partners where id = ${a.id}`)[0]).toMatchObject({ mode: "test" });
+  });
+
+  it("компенсация по претензии: добавляет планировки без цены, в «куплено» и порог 15 % не входит, режим не меняется", async () => {
+    const a = await make("Претензия", 100);
+    expect(await L.pkg.setPackage(a.id, 120, true, { vid: "comp" })).toMatchObject({ ok: true, delta: 20, kind: "comp" });
+    const j = (await (await get(a.cookie)).json()) as { remaining: number; size: number; lastTopup: number };
+    expect(j).toMatchObject({ remaining: 120, size: 120, lastTopup: 100 });
+    expect((await pg`select kind, price_rub from partner_limit_ledger where partner_id = ${a.id} order by id desc limit 1`)[0]).toMatchObject({ kind: "comp", price_rub: null });
+  });
+
+  it("админ зачёл счёт — он закрыт и привязан к строке журнала; без пополнения (размер не вырос) — остаётся открытым", async () => {
     const a = await make("Закрытие", 10);
     await ask(a.cookie, { qty: 250, ...BUYER });
     expect((await L.pkg.setPackage(a.id, 10, true)).ok).toBe(true);   // размер тот же — ничего не добавилось
     expect(((await (await get(a.cookie)).json()) as { request: unknown }).request).not.toBeNull();
-    const r = await L.pkg.setPackage(a.id, 260, true);
+    const id = await reqId(a.id, "open");
+    const r = await L.pkg.setPackage(a.id, 260, true, { vid: "paid", invoiceId: id });
     expect(r).toMatchObject({ ok: true, delta: 250 });
     const j = (await (await get(a.cookie)).json()) as { request: unknown; remaining: number; size: number; pack: string; lastTopup: number };
     expect(j).toMatchObject({ request: null, remaining: 260, size: 260, pack: "paid", lastTopup: 250 });
-    expect((await pg`select status, closed_at from partner_topup_requests where partner_id = ${a.id}`)[0]).toMatchObject({ status: "done" });
+    const [row] = await pg`select status, closed_at, topup_ledger_id from partner_topup_requests where id = ${id}`;
+    expect(row).toMatchObject({ status: "done" });
+    expect(row!.topup_ledger_id).not.toBeNull();
+    expect(Number((await pg`select price_rub from partner_limit_ledger where id = ${row!.topup_ledger_id}`)[0]!.price_rub)).toBe(120);
     expect((await ask(a.cookie, { qty: 100, ...BUYER })).status).toBe(200);   // новый счёт после закрытого — можно
+  });
+
+  it("зачесть можно и ОТМЕНЁННЫЙ счёт (партнёр оплатил, а новый счёт его «снял»); дважды один счёт и не тот объём — отказ", async () => {
+    const a = await make("Отменённый", 10);
+    await ask(a.cookie, { qty: 100, ...BUYER });
+    const old = await reqId(a.id, "open");
+    await ask(a.cookie, { qty: 500, ...BUYER });   // старый стал cancelled
+    expect((await pg`select status from partner_topup_requests where id = ${old}`)[0]).toMatchObject({ status: "cancelled" });
+    expect(await L.pkg.setPackage(a.id, 60, true, { vid: "paid", invoiceId: old })).toEqual({ ok: false, error: "invoice_qty", expected: 100 });
+    expect(await L.pkg.setPackage(a.id, 110, true, { vid: "paid", invoiceId: old })).toMatchObject({ ok: true, delta: 100, kind: "paid" });
+    expect(Number((await pg`select price_rub from partner_limit_ledger where partner_id = ${a.id} order by id desc limit 1`)[0]!.price_rub)).toBe(130);
+    expect((await pg`select status from partner_topup_requests where id = ${old}`)[0]).toMatchObject({ status: "done" });
+    expect(((await (await get(a.cookie)).json()) as { request: { qty: number } }).request.qty).toBe(500);   // открытый счёт на 500 остался
+    expect(await L.pkg.setPackage(a.id, 210, true, { vid: "paid", invoiceId: old })).toEqual({ ok: false, error: "invoice_used" });
+    const b = await make("Чужой счёт", 10);
+    expect(await L.pkg.setPackage(b.id, 110, true, { vid: "paid", invoiceId: old })).toEqual({ ok: false, error: "invoice_not_found" });
+  });
+
+  it("оплата вне кабинета (без счёта): цена по сетке для этой добавки; открытый счёт остаётся", async () => {
+    const a = await make("Вне счетов", 10);
+    await ask(a.cookie, { qty: 250, ...BUYER });
+    expect(await L.pkg.setPackage(a.id, 60, true, { vid: "paid" })).toMatchObject({ ok: true, delta: 50, kind: "paid" });
+    expect(Number((await pg`select price_rub from partner_limit_ledger where partner_id = ${a.id} order by id desc limit 1`)[0]!.price_rub)).toBe(149);
+    expect(((await (await get(a.cookie)).json()) as { request: unknown }).request).not.toBeNull();
+  });
+
+  it("договор партнёра сохраняется вместе с пакетом; плохая дата и длинный номер — отказ", async () => {
+    const a = await make("Договор в окне", 10);
+    expect(await L.pkg.setPackage(a.id, 10, true, { contractNo: "7/2026", contractDate: "2026-12-25" })).toMatchObject({ ok: true, delta: 0 });
+    expect((await pg`select contract_no, to_char(contract_date, 'YYYY-MM-DD') as d from partners where id = ${a.id}`)[0]).toMatchObject({ contract_no: "7/2026", d: "2026-12-25" });
+    expect(await L.pkg.setPackage(a.id, 10, true, { contractNo: "7", contractDate: "2026-02-30" })).toEqual({ ok: false, error: "bad_contract" });
+    expect(await L.pkg.setPackage(a.id, 10, true, { contractNo: "x".repeat(41), contractDate: "" })).toEqual({ ok: false, error: "bad_contract" });
+    expect(await L.pkg.setPackage(a.id, 10, true, { contractNo: "", contractDate: "" })).toMatchObject({ ok: true });
+    expect((await pg`select contract_no, contract_date from partners where id = ${a.id}`)[0]).toMatchObject({ contract_no: null, contract_date: null });
+  });
+
+  it("очередь пакетов: расход списывается со старого пакета первым", async () => {
+    const a = await make("Очередь", 10);   // тест 10
+    await pg`insert into partner_limit_ledger (partner_id, kind, qty, price_rub) values (${a.id}, 'paid', 100, 130)`;
+    await spend(a.id, 12);
+    const j = (await (await get(a.cookie)).json()) as { packages: { kind: string; qty: number; price: number | null; left: number }[]; remaining: number };
+    expect(j.remaining).toBe(98);
+    expect(j.packages.map((p) => [p.kind, p.qty, p.price, p.left])).toEqual([["test", 10, null, 0], ["paid", 100, 130, 98]]);
   });
 
   it("счёт чужого партнёра не мешает и не виден; нет сессии — 401, чужой Origin — 403, счёт не создаётся", async () => {

@@ -113,6 +113,22 @@ curl "$API/plans/$ID" -H "Authorization: Bearer $KEY"
 | `timeout`, `read_timeout` | не успели прочитать (в том числе слишком долго ждали очереди) | отправить снова с новым `externalRef` |
 | `internal` | наш сбой | отправить снова с новым `externalRef`; повторяется — напишите нам |
 
+### Продлить тур — `POST /plans/{id}/extend`
+
+3D-тур и чертёж хранятся 365 дней с момента готовности (`expiresAt`). Ещё на 365 дней срок продлевается за **одну планировку из вашего пакета**.
+
+```
+curl -X POST "$API/plans/$ID/extend" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"expiresAt":"2027-12-24T09:41:12.000Z"}'
+```
+
+Тело необязательно. `expiresAt` — срок, который вы видели в `GET /plans/{id}`: продлим, только если он всё ещё такой, поэтому повтор запроса (обрыв связи, двойной вызов) второй раз планировку не спишет, а вернёт `409 expires_changed`. Срок считается от текущего конца, а не от сегодняшнего дня.
+
+```json
+{ "id": "…", "expiresAt": "2028-12-24T09:41:12.000Z", "remaining": 41, "extendedDays": 365 }
+```
+
+Продлить можно готовую планировку, которую вы не снимали и срок которой ещё не вышел. Пакет закончился — `402 limit_exhausted`, ничего не списано: пополните пакет и повторите.
+
 ## 3. Чертёж — `GET /plans/{id}/vector`
 
 `?format=json` (по умолчанию) или `?format=svg`. Только у `ready`; иначе `409 not_ready`.
@@ -255,10 +271,13 @@ curl -X POST "$API/proba" -H "Authorization: Bearer $KEY" -H "Content-Type: appl
 | 400 | `no_file`, `one_file_only`, `listing_too_long`, `upload_aborted` | нет файла, больше одного файла, длинный `listing`, загрузка оборвалась |
 | 400 | `bad_format` | `format` — не `json` и не `svg` |
 | 400 | `bad_size` | проба: `mb` — не 1 и не 15, или пустое тело |
+| 400 | `bad_body` | `POST /plans/{id}/extend`: тело не пусто и не `{"expiresAt": "<срок>"}` |
 | 401 | `unauthorized` | нет ключа, ключ неверен или отозван |
 | 402 | `limit_exhausted` | лимит кончился (в ответе есть необязательный `buyerUrl`) |
 | 404 | `not_found` | нет такой планировки (или она не ваша) |
 | 409 | `not_ready` | чертежа ещё нет |
+| 409 | `not_done` | `POST /plans/{id}/extend`: планировка не готова, снята или срок тура уже вышел |
+| 409 | `expires_changed` | `POST /plans/{id}/extend`: срок тура уже другой (его уже продлили) — спросите `GET /plans/{id}` |
 | 409 | `no_webhook` | `POST /ping`: адрес для сообщений не задан |
 | 413 | `too_large` | файл (или тело пробы) больше 15 МБ |
 | 415 | `multipart_required`, `unsupported_type`, `heic_unreadable` | не `multipart/form-data`; файл не JPEG/PNG/WebP/PDF; HEIC не читается |

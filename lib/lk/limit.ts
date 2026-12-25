@@ -5,27 +5,22 @@ import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
 import { ADMIN_TG_CHAT, ADMIN_TG_TOKEN, tgSend } from "@/lib/leads/tg";
-import { lowAtOf, monthName, plan, quote, stateOf, MAX_SIZE, type LimitData } from "@/lib/lk/limit-view";
+import { lowAtOf, packagesLeft, plan, quote, stateOf, uslugaName, MAX_SIZE, type LimitData, type PackageRow } from "@/lib/lk/limit-view";
 import { num } from "@/lib/admin/partners-view";
 import { checkBuyer, type Buyer, type BuyerError } from "@/lib/lk/buyer";
+import { TOPUP_KINDS } from "@/lib/partner-api/limit";
 
 type Raw = {
   name: string; low_mail: boolean; remaining: number; total: number; last_topup: number | null; issued_at: string | null; mail_sent: boolean;
-  paid_ever: boolean; month_bought: number; resets_on: string; legal_name: string | null; inn: string | null; kpp: string | null;
+  paid_ever: boolean; legal_name: string | null; inn: string | null; kpp: string | null;
 };
-
-/** Начало месяца по Москве — от него считается «куплено с 1-го числа» (правка 5 владельца). */
-const MONTH_START = sql`(date_trunc('month', now() at time zone 'Europe/Moscow') at time zone 'Europe/Moscow')`;
-const BOUGHT = (partnerId: string) => sql`coalesce((select sum(qty) from partner_limit_ledger b where b.partner_id = ${partnerId} and b.kind = 'paid' and b.created_at >= ${MONTH_START}), 0)::int`;
 
 export async function lkLimit(partnerId: string): Promise<LimitData | null> {
   const [p] = await rows<Raw>(sql`
     select p.name, p.low_mail, p.legal_name, p.inn, p.kpp,
-      ${BOUGHT(partnerId)} as month_bought,
-      to_char(date_trunc('month', now() at time zone 'Europe/Moscow') + interval '1 month', 'YYYY-MM-DD') as resets_on,
       exists (select 1 from partner_limit_ledger x where x.partner_id = p.id and x.kind = 'paid') as paid_ever,
       coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id), 0)::int as remaining,
-      coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id and kind in ('test', 'paid')), 0)::int as total,
+      coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id and kind in ${TOPUP_KINDS}), 0)::int as total,
       (select t.qty from partner_limit_ledger t where t.partner_id = p.id and t.kind in ('test', 'paid') order by t.id desc limit 1) as last_topup,
       (select to_char(t.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from partner_limit_ledger t where t.partner_id = p.id and t.kind in ('test', 'paid') order by t.id desc limit 1) as issued_at,
       exists (select 1 from partner_webhook_outbox o where o.partner_id = p.id and o.type in ('limit.low', 'limit.exhausted') and o.mail_status = 'sent'
@@ -42,6 +37,10 @@ export async function lkLimit(partnerId: string): Promise<LimitData | null> {
     select id, qty, unit_rub, sum_rub, invoice_no, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at
     from partner_topup_requests where partner_id = ${partnerId} and status = 'open'`);
   const last = p.last_topup ?? 0;
+  const packs = await rows<{ id: string; kind: PackageRow["kind"]; qty: number; price: string | null; at: string }>(sql`
+    select id, kind, qty, price_rub as price, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at
+    from partner_limit_ledger where partner_id = ${partnerId} and kind in ${TOPUP_KINDS} order by id`);
+  const [u] = await rows<{ used: number }>(sql`select coalesce(-sum(qty) filter (where kind in ('reserve', 'refund', 'extend')), 0)::int as used from partner_limit_ledger where partner_id = ${partnerId}`);
   return {
     name: p.name,
     size: p.total,
@@ -55,8 +54,7 @@ export async function lkLimit(partnerId: string): Promise<LimitData | null> {
     mailSent: p.mail_sent,
     days,
     request: rq ? { id: Number(rq.id), qty: rq.qty, unit: rq.unit_rub, sum: rq.sum_rub, at: rq.at, nomer: rq.invoice_no } : null,
-    monthBought: p.month_bought,
-    monthResetsOn: p.resets_on,
+    packages: packagesLeft(packs.map((x) => ({ id: Number(x.id), kind: x.kind, qty: x.qty, price: x.price === null ? null : Number(x.price), at: x.at })), u?.used ?? 0),
     buyer: { name: p.legal_name ?? "", inn: p.inn ?? "", kpp: p.kpp ?? "" },
   };
 }
@@ -68,10 +66,19 @@ export type RequestResult =
 /** Число планировок в заявке: целое, от 1 до предела. */
 export const isQty = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_SIZE;
 
-const CONDITIONS = ["В назначении платежа укажите номер счёта.", "Планировки зачисляются после поступления оплаты."];
+/** Условия счёта (п. 2.4 договора): срок оплаты — 5 рабочих дней, предоплата 100 %. */
+export const CONDITIONS = ["Оплатить в течение 5 рабочих дней с даты счёта.", "В назначении платежа укажите номер счёта.", "Планировки зачисляются после поступления оплаты."];
+
+/** «Основание» счёта из карточки партнёра: «Договор № 12 от 25 декабря 2026 г.»; номера нет — null (строки в счёте не будет). */
+export function osnovanieDogovora(no: string | null, dateIso: string | null): string | null {
+  const n = (no ?? "").trim();
+  if (!n) return null;
+  return dateIso ? `Договор № ${n} от ${DATA_DOGOVORA.format(new Date(`${dateIso}T00:00:00Z`))}` : `Договор № ${n}`;
+}
+const DATA_DOGOVORA = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 /**
- * «Пополнить» = сразу счёт на оплату (правки 5 и 6 владельца). Цена одна на всю покупку — по ступени суммы «куплено с 1-го числа (Москва) + эта покупка»;
+ * «Пополнить» = сразу счёт на оплату (правки 5 и 6 владельца). Цена одна на всю покупку — по ступени ОБЪЁМА этого пакета (п. 2.1–2.2 договора);
  * считает сервер, штуки — единственное, что берётся с экрана. Счёт (PDF) собирается тут же и хранится готовым вместе с заявкой.
  * Заявка одна открытая: новый счёт снимает прежний неоплаченный (он остаётся в базе со статусом «cancelled»). Данные покупателя запоминаются.
  */
@@ -84,20 +91,20 @@ export async function requestTopup(partnerId: string, staffId: number, qtyRaw: u
   // Модуль счёта (pdf-lib, шрифты) тяжёлый: подключаем только когда счёт и правда выставляется
   const { nastrojkiScheta, nomerScheta, schetPartneru } = await import("@/lib/partner/schet");
   const done = await db().transaction(async (tx) => {
-    const own = (await tx.execute(sql`select name from partners where id = ${partnerId} for update`)) as unknown as { name: string }[];
+    const own = (await tx.execute(sql`select name, contract_no, to_char(contract_date, 'YYYY-MM-DD') as contract_date from partners where id = ${partnerId} for update`)) as unknown as { name: string; contract_no: string | null; contract_date: string | null }[];
     if (!own[0]) return null;
-    const [bought] = (await tx.execute(sql`select ${BOUGHT(partnerId)} as n, to_char(now() at time zone 'Europe/Moscow', 'YYYY-MM-DD') as day`)) as unknown as { n: number; day: string }[];
-    const { unit, sum } = quote(qty, bought!.n);
+    const [today] = (await tx.execute(sql`select to_char(now() at time zone 'Europe/Moscow', 'YYYY-MM-DD') as day`)) as unknown as { day: string }[];
+    const { unit, sum } = quote(qty);
     const [seq] = (await tx.execute(sql`select nextval('partner_invoice_seq')::int as n`)) as unknown as { n: number }[];
     const poryadkovyj = nastrojkiScheta().nomer.nachalo - 1 + seq!.n;
-    const day = bought!.day;
-    const [y, m] = day.split("-");
-    const monthWord = monthName(new Date(`${y}-${m}-15T12:00:00Z`));
+    const day = today!.day;
+    const osnovanie = osnovanieDogovora(own[0].contract_no, own[0].contract_date);
     const pdf = await schetPartneru({
       poryadkovyj,
       data: day,
       pokupatel: { nazvanie: buyer.name, inn: buyer.inn, ...(buyer.kpp ? { kpp: buyer.kpp } : {}) },
-      pozicii: [{ nazvanie: `Генерация 3D-тура по планировке (тариф на ${monthWord} ${y} г.)`, kolvo: qty, ed: "шт", cena: unit }],
+      pozicii: [{ nazvanie: uslugaName(qty), kolvo: qty, ed: "шт", cena: unit }],
+      ...(osnovanie ? { osnovanie } : {}),
       usloviya: CONDITIONS,
     });
     const nomer = nomerScheta(poryadkovyj, day);
@@ -120,6 +127,3 @@ export async function invoiceOf(partnerId: string, requestId: number): Promise<{
     where id = ${requestId} and partner_id = ${partnerId} and invoice_pdf is not null`);
   return r ? { nomer: r.invoice_no, pdf: Buffer.from(r.invoice_pdf) } : null;
 }
-
-/** Админ пополнил пакет — открытая заявка закрывается (вызывается из транзакции `setPackage`). */
-export const closeRequestSql = (partnerId: string) => sql`update partner_topup_requests set status = 'done', closed_at = now() where partner_id = ${partnerId} and status = 'open'`;

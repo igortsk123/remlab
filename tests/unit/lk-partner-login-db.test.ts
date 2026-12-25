@@ -302,12 +302,12 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
 
   it("админ: телефон при создании (плохой — bad_phone, занятый — phone_taken), смена и снятие телефона; без телефона код не выдаётся", async () => {
     const phone = newPhone();
-    const made = await L.pkg.createPartner({ name: "Лофт lklg", email: "", size: 10, lowMail: false, phone: pretty(phone) });
+    const made = await L.pkg.createPartner({ name: "Лофт lklg", email: "", size: 10, lowMail: false, vid: "test", phone: pretty(phone) });
     expect(made.ok).toBe(true);
     const id = (made as { id: string }).id;
     expect((await pg`select phone from partners where id = ${id}`)[0]!.phone).toBe(phone);
-    expect(await L.pkg.createPartner({ name: "Другой lklg", email: "", size: 10, lowMail: false, phone: "12" })).toMatchObject({ ok: false, error: "bad_phone" });
-    expect(await L.pkg.createPartner({ name: "Третий lklg", email: "", size: 10, lowMail: false, phone })).toMatchObject({ ok: false, error: "phone_taken" });
+    expect(await L.pkg.createPartner({ name: "Другой lklg", email: "", size: 10, lowMail: false, vid: "test", phone: "12" })).toMatchObject({ ok: false, error: "bad_phone" });
+    expect(await L.pkg.createPartner({ name: "Третий lklg", email: "", size: 10, lowMail: false, vid: "test", phone })).toMatchObject({ ok: false, error: "phone_taken" });
     expect(await L.access.accessInfo(id)).toMatchObject({ ok: true, phone: pretty(phone), tgBound: false, hasCode: false });
     const code = (await L.access.issueAccessCode(id)) as { ok: true; code: string };
     const next = newPhone();

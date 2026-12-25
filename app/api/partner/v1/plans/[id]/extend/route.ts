@@ -1,0 +1,40 @@
+import { papiFail, papiJson, partnerOf } from "@/lib/partner-api/http";
+import { extendTour } from "@/lib/partner-api/limit";
+import { validId } from "@/lib/trial/http";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+// Продлить тур на 365 дней (договор п. 3.4; владелец 25.12, TG 5551): тур хранится 365 дней с готовности, ещё 365 — за ОДНУ планировку из пакета.
+// Тело необязательно: `{ "expiresAt": "<срок из GET /plans/{id}>" }` — продлить, только если срок всё ещё этот (повтор запроса второй раз не спишет).
+// Чужая и несуществующая планировка — 404; не готова, снята или срок уже вышел — 409 `not_done`; нет планировок в пакете — 402 `limit_exhausted`, ничего не списано.
+export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
+  const who = await partnerOf(req);
+  if ("res" in who) return who.res;
+  const { id } = await ctx.params;
+  let expectedUntil: string | undefined;
+  const text = await req.text();
+  if (text.trim() !== "") {
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return papiFail(400, "bad_body");
+    }
+    const v = (body as { expiresAt?: unknown } | null)?.expiresAt;
+    if (v !== undefined) {
+      if (typeof v !== "string" || !Number.isFinite(Date.parse(v))) return papiFail(400, "bad_body");
+      expectedUntil = new Date(Date.parse(v)).toISOString();
+    }
+  }
+  if (!validId(id)) return papiFail(404, "not_found");
+  const r = await extendTour(who.partner.partnerId, id, expectedUntil);
+  if (r.ok) return papiJson({ id, expiresAt: r.expiresAt, remaining: r.remaining, extendedDays: r.days });
+  switch (r.error) {
+    case "not_found": return papiFail(404, "not_found");
+    case "not_done": return papiFail(409, "not_done");
+    case "changed": return papiFail(409, "expires_changed");
+    case "limit_exhausted": return papiFail(402, "limit_exhausted");
+    default: return papiFail(401, "unauthorized", { "WWW-Authenticate": "Bearer" });   // stopped: ключ остановленного партнёра и так не проходит `partnerOf`
+  }
+}

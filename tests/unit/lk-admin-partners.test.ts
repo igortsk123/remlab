@@ -77,16 +77,19 @@ describe("файлы, что уходят в браузер", () => {
 });
 
 describe("окно пакета: сколько добавится и сколько к оплате", () => {
-  it("10 → 250: добавится 240 по цене ступени 250 (120 ₽) = 28 800 ₽, не 250 × 120", () => {
-    expect(chargeOf(250, 10)).toEqual({ delta: 240, kind: "paid", unit: 120, sum: 28800 });
+  it("10 → 250, оплачено: добавка 240 — цена ступени ДОБАВКИ (130 ₽, «100–249») = 31 200 ₽, не по итогу 250", () => {
+    expect(chargeOf(250, 10, "paid")).toEqual({ delta: 240, vid: "paid", unit: 130, sum: 31200 });
   });
-  it("новый партнёр: выдано 0 — вся сумма пакета; тест — бесплатно; без изменения размера — ноль", () => {
-    expect(chargeOf(250, 0)).toMatchObject({ delta: 250, sum: 30000 });
-    expect(chargeOf(10, 0)).toMatchObject({ delta: 10, kind: "test", sum: 0 });
-    expect(chargeOf(250, 250)).toMatchObject({ delta: 0, sum: 0 });
+  it("тест и компенсация бесплатны и в объём не входят; без изменения размера — ноль", () => {
+    expect(chargeOf(250, 0, "test")).toMatchObject({ delta: 250, unit: 0, sum: 0 });
+    expect(chargeOf(40, 0, "comp")).toMatchObject({ delta: 40, unit: 0, sum: 0 });
+    expect(chargeOf(250, 250, "paid")).toMatchObject({ delta: 0, sum: 0 });
   });
-  it("то же число, что кладёт в журнал сервер: количество — разница, цена — packPrice(новый размер)", async () => {
+  it("цена из выбранного счёта главнее сетки", () => {
+    expect(chargeOf(110, 10, "paid", { qty: 100, unit: 175 })).toMatchObject({ delta: 100, unit: 175, sum: 17500 });
+  });
+  it("то же число, что кладёт в журнал сервер: количество — разница, цена — packPrice(разница)", async () => {
     const { packPrice } = await import("@/lib/partner-api/limit");
-    for (const [size, issued] of [[250, 10], [100, 50], [1000, 250]] as const) expect(chargeOf(size, issued).unit).toBe(packPrice(size));
+    for (const [size, issued] of [[250, 10], [100, 50], [1000, 250]] as const) expect(chargeOf(size, issued, "paid").unit).toBe(packPrice(size - issued));
   });
 });

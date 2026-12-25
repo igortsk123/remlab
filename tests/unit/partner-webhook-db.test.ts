@@ -271,12 +271,12 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     const e = { ...env(), PARTNER_LIMIT_COPY_TO: "owner@remlab.example" };
     expect(await L.mail.flushPartnerMails(tick(), fakeMail([], sent), e)).toEqual({ sent: 1, retried: 0, failed: 0, noEmail: 0 });
     expect(sent.map((m) => [m.to, m.subject])).toEqual([
-      ["ops@partner.example", "remont-lab: осталось 1 из 10 генераций"], ["owner@remlab.example", "[копия] remont-lab: осталось 1 из 10 генераций"]]);
+      ["ops@partner.example", "remont-lab: осталось 1 из 10 планировок"], ["owner@remlab.example", "[копия] remont-lab: осталось 1 из 10 планировок"]]);
     expect(sent[0]!.text).toContain("У «Агентство Дом» осталось 1 из 10");
     expect(sent[1]!.text).toContain("Партнёр: Агентство Дом <ops@partner.example>");
     await post(key, "m9", 3000);                                                             // 1 → 0
     expect(await L.mail.flushPartnerMails(tick(), fakeMail([], sent), { ...env() })).toEqual({ sent: 1, retried: 0, failed: 0, noEmail: 0 });
-    expect(sent.slice(2).map((m) => [m.to, m.subject])).toEqual([["ops@partner.example", "remont-lab: лимит генераций исчерпан"]]);   // без COPY_TO — без копии
+    expect(sent.slice(2).map((m) => [m.to, m.subject])).toEqual([["ops@partner.example", "remont-lab: пакет планировок исчерпан"]]);   // без COPY_TO — без копии
     expect(await L.mail.flushPartnerMails(tick(), fakeMail([], sent), e)).toEqual({ sent: 0, retried: 0, failed: 0, noEmail: 0 });   // отправленное — не повторяется
     expect((await mails()).map((r) => [r.type, r.mail_status])).toEqual([["limit.low", "sent"], ["plan.ready", null], ["limit.exhausted", "sent"]]);
   });

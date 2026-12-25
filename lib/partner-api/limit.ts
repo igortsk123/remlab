@@ -6,7 +6,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
+import { partnerTourDays } from "@/lib/trial/config";
 import PAKETY from "@/lib/partner-api/pakety.json";
+import { unitPrice } from "@/lib/admin/partners-view";
 import { EVENT_ID, planEventsSql, settleSql } from "@/lib/partner-api/settle";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
@@ -15,11 +17,16 @@ type Exec = Pick<Tx, "execute">;
 export const TEST_DEFAULT: number = PAKETY.test_default;
 export const LOW_SHARE: number = PAKETY.low_share;
 
-/** Цена за штуку по лестнице пакетов (руб.): ступень с наибольшим «от», не больше числа. */
+/** Цена за штуку по лестнице пакетов (руб.) для пакета в `qty` штук: ступень с наибольшим «от», не больше числа. Правило одно на кабинет, окно «Админ» и журнал — `unitPrice` (п. 2.1 договора). */
 export function packPrice(qty: number): number {
   if (!Number.isInteger(qty) || qty < 1) throw new Error("bad_qty");
-  return [...PAKETY.ot].sort((a, b) => a.ot - b.ot).filter((s) => s.ot <= qty).at(-1)!.rub;
+  return unitPrice(qty);
 }
+
+/** Виды пополнения журнала в SQL: тест, оплачено по счёту, компенсация по претензии — всё это входит в размер пакета и остаток. */
+export const TOPUP_KINDS = sql.raw("('test', 'paid', 'comp')");
+/** Пополнения, от последнего из которых считается порог письма «15 %»: компенсация (малая добавка по претензии) порога не двигает. */
+export const PACKAGE_KINDS = sql.raw("('test', 'paid')");
 
 /** Переход остатка через порог 15 % последнего пополнения (было больше порога — стало не больше). Ровно одно письмо на пополнение. */
 export function crossedLow(before: number, after: number, lastTopup: number, share = LOW_SHARE): boolean {
@@ -41,7 +48,7 @@ export async function limitView(partnerId: string): Promise<LimitView | null> {
   const [r] = await rows<{ mode: "test" | "live"; remaining: number; total: number; reserved: number }>(sql`
     select p.mode,
       coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id), 0)::int as remaining,
-      coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id and kind in ('test', 'paid')), 0)::int as total,
+      coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id and kind in ${TOPUP_KINDS}), 0)::int as total,
       (select count(*) from partner_limit_ledger r where r.partner_id = p.id and r.kind = 'reserve'
         and not exists (select 1 from partner_limit_ledger s where s.job_id = r.job_id and s.kind in ('charge', 'refund')))::int as reserved
     from partners p where p.id = ${partnerId}`);
@@ -57,11 +64,52 @@ export async function reserve(tx: Exec, partnerId: string, jobId: string): Promi
   const before = (await q<{ n: number }>(tx, BALANCE(partnerId)))[0]!.n;
   if (before < 1) return { ok: false, error: "limit_exhausted" };
   await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values (${partnerId}, 'reserve', -1, ${jobId})`);
+  const low = await lowEvents(tx, partnerId, jobId, before);
+  return { ok: true, remaining: before - 1, low };
+}
+
+export type ExtendResult =
+  | { ok: true; expiresAt: string; remaining: number; days: number }
+  | { ok: false; error: "not_found" | "not_done" | "limit_exhausted" | "stopped" | "changed" };
+
+/**
+ * Продление тура на 365 дней (п. 3.4 договора; владелец 25.12, TG 5551): тур хранится 365 дней с готовности, ещё 365 — за 1 планировку из пакета.
+ * Одна транзакция: блокировка партнёра и задания → остаток ≥ 1 → строка журнала `extend` (−1, на это задание) → срок задания + 365 дней от ТЕКУЩЕГО конца
+ * (не от «сейчас»: продление заранее ничего не теряет). Только готовое, не снятое и ещё не просроченное задание; нет планировок — отказ без изменений.
+ * `expectedUntil` — защита от двойного нажатия и повтора запроса: срок задания уже не тот, что человек видел, — `changed`, ничего не списано.
+ */
+export async function extendTour(partnerId: string, jobId: string, expectedUntil?: string): Promise<ExtendResult> {
+  const days = partnerTourDays();
+  return db().transaction(async (tx): Promise<ExtendResult> => {
+    const [p] = await q<{ stopped: boolean }>(tx, sql`select stopped from partners where id = ${partnerId} for update`);
+    if (!p) return { ok: false, error: "not_found" };
+    const [j] = await q<{ status: string; revoked: boolean; alive: boolean; same: boolean }>(tx, sql`
+      select status, partner_revoked_at is not null as revoked, coalesce(result_expires_at > now(), false) as alive,
+        ${expectedUntil === undefined ? sql`true` : sql`coalesce(date_trunc('second', result_expires_at) = date_trunc('second', ${expectedUntil}::timestamptz), false)`} as same
+      from trial_jobs where id = ${jobId} and partner_id = ${partnerId} for update`);
+    if (!j) return { ok: false, error: "not_found" };
+    if (j.status !== "done" || j.revoked || !j.alive) return { ok: false, error: "not_done" };
+    if (!j.same) return { ok: false, error: "changed" };
+    if (p.stopped) return { ok: false, error: "stopped" };
+    const before = (await q<{ n: number }>(tx, BALANCE(partnerId)))[0]!.n;
+    if (before < 1) return { ok: false, error: "limit_exhausted" };
+    await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id, note) values (${partnerId}, 'extend', -1, ${jobId}, ${`продление тура на ${days} дн.`})`);
+    const [u] = await q<{ until: string }>(tx, sql`update trial_jobs set result_expires_at = result_expires_at + make_interval(days => ${days}::int),
+        expires_at = coalesce(expires_at, result_expires_at) + make_interval(days => ${days}::int)
+      where id = ${jobId} and partner_id = ${partnerId}
+      returning to_char(result_expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as until`);
+    await lowEvents(tx, partnerId, jobId, before);
+    return { ok: true, expiresAt: u!.until, remaining: before - 1, days };
+  });
+}
+
+/** Сообщения «мало» и «исчерпан» после списания одной планировки (`before` → `before − 1`): общее место для резерва и продления тура. */
+async function lowEvents(tx: Exec, partnerId: string, jobId: string, before: number): Promise<boolean> {
   const last = (await q<{ qty: number }>(tx, LAST_TOPUP(partnerId)))[0]?.qty ?? 0;
   const low = crossedLow(before, before - 1, last);
   if (low) await tx.execute(limitEventSql(partnerId, jobId, "limit.low", before - 1, last));
   if (before - 1 === 0) await tx.execute(limitEventSql(partnerId, jobId, "limit.exhausted", 0, last));
-  return { ok: true, remaining: before - 1, low };
+  return low;
 }
 
 /** Сообщение о лимите партнёру (вебхук и письмо — `limit-mail.ts`, П2) — в той же транзакции резерва. Одно на пополнение: было такое после последнего пополнения
@@ -77,7 +125,7 @@ const limitEventSql = (partnerId: string, jobId: string, type: "limit.low" | "li
 export const validPrice = (p: number): boolean => Number.isFinite(p) && p > 0 && p < 1e8 && Math.abs(p * 100 - Math.round(p * 100)) < 1e-6;
 
 /** Пополнение (кабинет админа / консоль владельца): тест (без цены) или оплаченное, цена за штуку — по пакету, если не задана. `ex` — транзакция вызывающего (окно «Пакет партнёра» держит блокировку партнёра). */
-export async function topup(partnerId: string, kind: "test" | "paid", qty: number, priceRub?: number, note?: string, ex: Exec = db()): Promise<number> {
+export async function topup(partnerId: string, kind: "test" | "paid" | "comp", qty: number, priceRub?: number, note?: string, ex: Exec = db()): Promise<number> {
   if (!Number.isInteger(qty) || qty < 1) throw new Error("bad_qty");
   if (kind === "paid" && priceRub !== undefined && !validPrice(priceRub)) throw new Error("bad_price");
   const price = kind === "paid" ? (priceRub ?? packPrice(qty)) : null;

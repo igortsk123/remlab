@@ -220,6 +220,9 @@
   "app/api/lk/plans": {
    "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
+  "app/api/lk/plans/[id]/extend": {
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
   "app/api/lk/plans/[id]": {
    "DELETE": "closed: кабинет партнёра (cookie входа): не для рамки",
    "PATCH": "closed: кабинет партнёра (cookie входа): не для рамки"
@@ -266,6 +269,9 @@
   },
   "app/api/partner/v1/plans/[id]": {
    "GET": "closed: API партнёров v1 (план partner-api-01) — партнёр зовёт основной адрес; вход из РФ — отдельное решение (TG 4858–4863)"
+  },
+  "app/api/partner/v1/plans/[id]/extend": {
+   "POST": "closed: API партнёров v1 (план partner-api-01) — партнёр зовёт основной адрес; вход из РФ — отдельное решение (TG 4858–4863)"
   },
   "app/api/partner/v1/plans/[id]/vector": {
    "GET": "closed: API партнёров v1 (план partner-api-01) — партнёр зовёт основной адрес; вход из РФ — отдельное решение (TG 4858–4863)"

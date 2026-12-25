@@ -4,6 +4,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { iso, rows } from "@/lib/trial/sql";
+import { TOPUP_KINDS } from "@/lib/partner-api/limit";
 import { PER_PAGE, shortId, type PlanFilter, type PlanStatus, type PlansQuery } from "@/lib/lk/plans-view";
 
 export type PlanItem = {
@@ -20,6 +21,8 @@ export type PlanItem = {
   /** Целых дней до конца (округление вверх), для «Готово»; иначе null. */
   daysLeft: number | null;
   canRevoke: boolean;
+  /** Готовое и не снятое: тур можно продлить ещё на 365 дней за 1 планировку из пакета (`extendTour`). */
+  canExtend: boolean;
 };
 
 export type PlansResult = {
@@ -31,6 +34,8 @@ export type PlansResult = {
   counts: Record<PlanFilter, number>;
   /** Лимит исчерпан — на экране красная полоса с кнопкой «Пополнить». */
   exhausted: boolean;
+  /** Сколько планировок осталось в пакете: окно «Продлить тур» говорит, что спишется 1 и сколько останется. */
+  remaining: number;
 };
 
 /** Статус для экрана: «снято» партнёром и «срок вышел» (готовое, но результат уже просрочен — уборка ещё не пришла) — отдельные от статуса задания. */
@@ -77,7 +82,7 @@ export async function listPlans(partnerId: string, q: PlansQuery): Promise<Plans
         count(*) filter (where ${STATUS} = 'expired')::int as "expired"
       from trial_jobs j where j.partner_id = ${partnerId}`),
     rows<{ remaining: number; total: number }>(sql`select coalesce(sum(qty), 0)::int as remaining,
-        coalesce(sum(qty) filter (where kind in ('test', 'paid')), 0)::int as total from partner_limit_ledger where partner_id = ${partnerId}`),
+        coalesce(sum(qty) filter (where kind in ${TOPUP_KINDS}), 0)::int as total from partner_limit_ledger where partner_id = ${partnerId}`),
   ]);
   const items = list.map((x): PlanItem => ({
     id: x.id,
@@ -89,6 +94,7 @@ export async function listPlans(partnerId: string, q: PlansQuery): Promise<Plans
     tourUntil: x.until,
     daysLeft: x.days_left,
     canRevoke: x.status === "done",
+    canExtend: x.status === "done",
   }));
   return {
     items,
@@ -97,6 +103,7 @@ export async function listPlans(partnerId: string, q: PlansQuery): Promise<Plans
     pages,
     counts: cnt[0] ?? { all: 0, done: 0, busy: 0, failed: 0, expired: 0 },
     exhausted: (lim[0]?.total ?? 0) > 0 && (lim[0]?.remaining ?? 0) <= 0,
+    remaining: Math.max(0, lim[0]?.remaining ?? 0),
   };
 }
 

@@ -1,9 +1,9 @@
 // Экран «Лимит» (кабинет партнёра, кадры 4, 4а, 4б): подписи, цвет полосы, порог письма, столбики 14 дней — чистые функции без базы
 // (файл уходит в браузер; тест `tests/unit/lk-limit-view.test.ts`). Цифры и пороги — из тех же файлов, что у письма и у «Админ → Партнёры».
 
-import { fmtDay, fmtIsoDay } from "@/lib/lk/dates";
+import { fmtDay } from "@/lib/lk/dates";
 import PAKETY from "@/lib/partner-api/pakety.json";
-import { PAID_FROM, MAX_SIZE, num, packKind, statusOf, unitPrice, type PackKind } from "@/lib/admin/partners-view";
+import { MAX_SIZE, num, statusOf, unitPrice, type PackKind } from "@/lib/admin/partners-view";
 
 export type LimitState = "active" | "low" | "exhausted";
 
@@ -21,10 +21,27 @@ export type LimitData = {
   days: { day: string; n: number }[];   // 14 дней по Лондону, от старого к сегодняшнему
   /** Выставленный и ещё не оплаченный счёт (заявка на пополнение) или null. */
   request: { id: number; qty: number; unit: number; sum: number; at: string; nomer: string | null } | null;
-  monthBought: number;     // куплено (оплаченное) с 1-го числа месяца по Москве
-  monthResetsOn: string;   // «2027-01-01»: когда счёт месяца начнётся заново
+  /** Пакеты по очереди пополнения, старый первым (п. 2.5 договора): сколько в каждом осталось. Цена у платного — из журнала. */
+  packages: PackageLeft[];
   buyer: { name: string; inn: string; kpp: string };   // данные для счёта, введённые раньше (пусто — ещё не вводили)
 };
+
+/** Одно пополнение журнала: вид (тест / оплачено / компенсация по претензии), размер, цена за штуку (только у платного). */
+export type PackageRow = { id: number; kind: "test" | "paid" | "comp"; qty: number; price: number | null; at: string };
+export type PackageLeft = PackageRow & { left: number };
+
+/**
+ * Остаток по очереди (п. 2.5 договора): израсходованное (`used` — резервы, продления тура, минус возвраты) списывается со старого пакета первым,
+ * дальше — со следующего. Журнал не меняется: считаем на лету, цена у каждого пополнения уже записана. Расход больше выданного — хвост теряется (остаток 0).
+ */
+export function packagesLeft(rows: PackageRow[], used: number): PackageLeft[] {
+  let rest = Math.max(0, used);
+  return [...rows].sort((a, b) => a.id - b.id).map((r) => {
+    const took = Math.min(rest, r.qty);
+    rest -= took;
+    return { ...r, left: r.qty - took };
+  });
+}
 
 /** Слово по числу: 1 планировка, 2 планировки, 5 планировок. */
 export function plural(n: number, one: string, few: string, many: string): string {
@@ -60,7 +77,7 @@ export const spent = (remaining: number, size: number): number => Math.max(0, si
 /** Высота столбика за день, % от места под ним: самый высокий — 80 (сверху остаётся число), день с планировками — не ниже 12, пустой день — 0 (рисуем тонкую серую черту). */
 export const barPercent = (share: number, n: number): number => (n > 0 ? Math.max(12, Math.round(share * 80)) : 0);
 
-/** Ступень сетки: «от `from` до `to` штук за месяц — `rub` ₽ за штуку». Последняя — без верхней границы (`to` = null). */
+/** Ступень сетки: «от `from` до `to` штук в пакете — `rub` ₽ за штуку». Последняя — без верхней границы (`to` = null). */
 export type Tier = { from: number; to: number | null; rub: number; label: string };
 export function tiers(): Tier[] {
   const ot = [...PAKETY.ot].sort((a, b) => a.ot - b.ot);
@@ -69,40 +86,34 @@ export function tiers(): Tier[] {
     return { from: s.ot, to, rub: s.rub, label: to === null ? `от\u00a0${num(s.ot)}` : s.ot === to ? String(s.ot) : `${num(s.ot)}–${num(to)}` };
   });
 }
-/** Номер ступени, в которую попадает сумма «куплено за месяц + эта покупка». */
-export function tierIndex(total: number): number {
+/** Номер ступени, в которую попадает объём пакета. */
+export function tierIndex(qty: number): number {
   let k = 0;
   tiers().forEach((x, i) => {
-    if (x.from <= Math.max(1, total)) k = i;
+    if (x.from <= Math.max(1, qty)) k = i;
   });
   return k;
 }
-/** Ступень, по которой партнёр купит ближайшую планировку (подсветка плитки): учитывается всё, что он уже купил в этом месяце. */
-export const currentTier = (monthBought: number): number => tierIndex(monthBought + 1);
-/** Сколько купить, чтобы попасть в ступень `i`: не меньше 1 (нижние ступени уже пройдены). */
-export const qtyForTier = (i: number, monthBought: number): number => Math.max(1, tiers()[i]!.from - monthBought);
+/** Сколько взять, чтобы попасть в ступень `i`: её нижняя граница. */
+export const qtyForTier = (i: number): number => tiers()[i]!.from;
 
 /**
- * Расчёт покупки — ровно то, что попадёт в счёт: цена за штуку одна на всю покупку, по ступени суммы «куплено с 1-го числа + эта покупка»
- * (пример владельца: уже купил много → докупает 100 по 130). `toNext` — сколько ещё купить в этой покупке, чтобы цена за штуку упала.
+ * Расчёт покупки — ровно то, что попадёт в счёт (п. 2.1–2.2 договора): цена за штуку — по ступени ОБЪЁМА ЭТОГО пакета и фиксируется на весь пакет;
+ * прежние покупки и месяц в расчёт не входят (владелец 25.12, TG 5547). Цена — `unitPrice`, одна на кабинет, окно «Админ» и журнал.
+ * `toNext` — сколько ещё взять в этом пакете, чтобы цена за штуку упала.
  */
-export type Quote = { qty: number; bought: number; total: number; unit: number; sum: number; from: number; nextFrom: number | null; nextRub: number | null; toNext: number | null };
-export function quote(qty: number, bought = 0): Quote {
-  const total = bought + qty;
+export type Quote = { qty: number; unit: number; sum: number; from: number; nextFrom: number | null; nextRub: number | null; toNext: number | null };
+export function quote(qty: number): Quote {
   const t = tiers();
-  const i = tierIndex(total);
-  const unit = unitPrice(total);
+  const i = tierIndex(qty);
   const next = t[i + 1] ?? null;
-  return { qty, bought, total, unit, sum: qty * unit, from: t[i]!.from, nextFrom: next?.from ?? null, nextRub: next?.rub ?? null, toNext: next ? next.from - total : null };
+  return { qty, unit: unitPrice(qty), sum: qty * unitPrice(qty), from: t[i]!.from, nextFrom: next?.from ?? null, nextRub: next?.rub ?? null, toNext: next ? next.from - qty : null };
 }
 export const QUICK = [10, 50, 100, 250, 500, 1000] as const;
 
-const MONTH = new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "Europe/Moscow" });
-/** «декабрь» — месяц тарифа по Москве (нужен и в тексте счёта). */
-export const monthName = (d: Date = new Date()): string => MONTH.format(d);
-/** «1 янв» — день, когда счёт «куплено за месяц» начинается заново (`2027-01-01`). */
-export const resetLabel = (isoDay: string): string => fmtIsoDay(isoDay);
-export { MAX_SIZE, PAID_FROM, packKind };
+/** Название услуги в счёте, письмах и кабинете — по предмету договора (п. 1.1): без «генерации 3D» и без месяца. */
+export const uslugaName = (qty: number): string => `Распознавание планировки по фото в векторный чертёж (Пакет ${num(qty).replace(/\u00a0/g, " ")} шт.)`;
+export { MAX_SIZE };
 
 /** «23 дек» — как везде в кабинете (`lib/lk/dates.ts`). */
 export const shortDate = fmtDay;

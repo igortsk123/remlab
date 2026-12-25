@@ -435,7 +435,7 @@ def test_mutation_old_demo_page_alias_is_caught(need_docker, tmp_path):
 PARTNER_V1 = [  # независимый список (хост, метод, путь, куда): пропала строка таблицы — тест покажет
     *[(h, m, p, "app") for h in ("site", "mirror") for m, p in (
         ("GET", "/api/partner/v1/limit"), ("POST", "/api/partner/v1/plans"), ("GET", "/api/partner/v1/plans/abc"), ("GET", "/api/partner/v1/plans/abc/vector?format=svg"),
-        ("GET", "/api/partner/v1/proba?mb=1"), ("POST", "/api/partner/v1/proba"), ("POST", "/api/partner/v1/ping"))],
+        ("GET", "/api/partner/v1/proba?mb=1"), ("POST", "/api/partner/v1/proba"), ("POST", "/api/partner/v1/ping"), ("POST", "/api/partner/v1/plans/abc/extend"))],
     *[(h, "DELETE", "/api/partner/v1/plans/abc", "404") for h in ("site", "mirror")],
     *[(h, m, p, "404") for h in ("api", "ru") for m, p in (("POST", "/api/partner/v1/plans"), ("GET", "/api/partner/v1/limit"))],
 ]
@@ -460,7 +460,7 @@ def test_partner_api_v1_snippet_only_on_site_and_mirror():
 KABINET = [  # независимый список (хост, метод, путь, куда)
     *[("site", m, p, "app") for m, p in (
         ("GET", "/lk"), ("GET", "/lk/vhod"), ("GET", "/lk/zadaniya"), ("GET", "/lk/klyuchi"), ("GET", "/lk/limit"), ("GET", "/lk/dokumentaciya"), ("GET", "/admin"), ("GET", "/admin/enter?o=x"),
-        ("GET", "/admin/partners"), ("POST", "/api/lk/login/verify"), ("POST", "/api/lk/keys"), ("PUT", "/api/lk/webhook"), ("GET", "/api/lk/plans"),
+        ("GET", "/admin/partners"), ("POST", "/api/lk/login/verify"), ("POST", "/api/lk/keys"), ("PUT", "/api/lk/webhook"), ("GET", "/api/lk/plans"), ("POST", "/api/lk/plans/abc/extend"),
         ("POST", "/api/admin/partners"), ("POST", "/api/admin/partners/abc/access"), ("GET", "/api/admin/v1/uploads"))],
     ("site", "POST", "/api/lk/tg/webhook", "404"), ("site", "GET", "/lkx", "404"), ("site", "GET", "/adminka", "404"), ("site", "GET", "/api/lk", "404"),
     *[(h, m, p, "404") for h in ("mirror", "api", "ru") for m, p in (("GET", "/lk/vhod"), ("GET", "/admin/partners"), ("POST", "/api/lk/login/verify"), ("GET", "/api/admin/partners"))],

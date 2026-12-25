@@ -11,7 +11,7 @@ import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components/application/pagination/pagination";
 import { Table, TableCard } from "@/components/application/table/table";
-import { LabelDialog, RevokeDialog } from "@/components/lk/PlanDialogs";
+import { ExtendDialog, LabelDialog, RevokeDialog } from "@/components/lk/PlanDialogs";
 import { Pill, type Color } from "@/components/lk/upload-bits";
 import { num } from "@/lib/admin/partners-view";
 import type { PlanItem, PlansResult } from "@/lib/lk/plans";
@@ -61,6 +61,7 @@ export function PlansView() {
   const [notice, setNotice] = useState<string | null>(null);
   const [revoke, setRevoke] = useState<PlanItem | null>(null);
   const [rename, setRename] = useState<PlanItem | null>(null);
+  const [extend, setExtend] = useState<PlanItem | null>(null);
   const seq = useRef(0);
 
   const load = useCallback(async (q: PlansQuery) => {
@@ -231,6 +232,7 @@ export function PlansView() {
                         <Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
                           <span className="inline-flex gap-4">
                             <Button size="sm" color="link-color" onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить номер</Button>
+                            {p.canExtend && <Button size="sm" color="link-color" onPress={() => setExtend(p)} aria-label={`Продлить тур ${p.short} на 365 дней`}>Продлить тур</Button>}
                             {p.canRevoke && <Button size="sm" color="link-color" onPress={() => setRevoke(p)} aria-label={`Снять публикацию ${p.short}`}>Снять</Button>}
                           </span>
                         </Table.Cell>
@@ -266,6 +268,7 @@ export function PlansView() {
               </div>
               <div className="mt-2 flex flex-col gap-2">
                 <Button size="md" color="secondary" className="w-full" onPress={() => setRename(p)}>Изменить номер</Button>
+                {p.canExtend && <Button size="md" color="secondary" className="w-full" onPress={() => setExtend(p)}>Продлить тур на 365 дней</Button>}
                 {p.canRevoke && <Button size="md" color="secondary" className="w-full" onPress={() => setRevoke(p)}>Снять публикацию</Button>}
               </div>
             </section>
@@ -281,6 +284,16 @@ export function PlansView() {
         onDone={() => {
           setNotice(`Публикация ${revoke?.short ?? ""} снята.`);
           setRevoke(null);
+          done();
+        }}
+      />
+      <ExtendDialog
+        target={extend}
+        remaining={data.remaining}
+        onClose={() => setExtend(null)}
+        onDone={() => {
+          setNotice(`Тур ${extend?.short ?? ""} продлён на 365 дней, списана 1 планировка.`);
+          setExtend(null);
           done();
         }}
       />
