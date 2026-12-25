@@ -144,6 +144,26 @@ def test_obeshchanie_v_brife_ne_chitaetsya(h):
     assert E.obeshchanie_v_brife('Z99-n1', h.d) is None and E.obeshchanie_v_brife(None, None) is None
 
 
+# ── 5. хвост «❗ стоит N ч» в /plan считается тем же счётом, что и шапка ───────────────────────────────────────────────────────────────────
+
+def test_hvost_stoit_v_plane_po_tomu_zhe_schetu_chto_shapka(tmp_path, monkeypatch):
+    """Было: хвост — только возраст hod.txt («Z99 стоит 71 ч»), а свежий ход в реестре/коммите/журнале его не гасил. Стало: общий счёт hod_zadachi.ocenit."""
+    from datetime import datetime, timezone
+    import hod_zadachi as hz
+    import store as s
+    import svodka_iz_bazy as sv
+    import test_ad2_svodka as tsv
+    db, dom = tsv.mir(tmp_path)
+    tsv.nab.sobrat(db, tsv.NOW, koren=dom, okna={'algor': ['рабочий 1'], 'pakardev': ['рабочий p1']})
+    with s.tx(db, True) as c:
+        t = sv.sobrat(c, tsv.NOW, md=False)
+    assert '⏳ 1. покрасить сотню — 5 % · ❗ стоит 5 ч' in t                                # свежего хода нигде нет — стоит, как и было
+    monkeypatch.setattr(hz, 'vremya_reestra', lambda kto, now: datetime(2026, 12, 17, 21, 0, tzinfo=timezone.utc))    # в реестре ход 44 мин назад
+    with s.tx(db, True) as c:
+        t = sv.sobrat(c, tsv.NOW, md=False)
+    assert '⏳ 1. покрасить сотню — 5 %' in t and not any('стоит' in x for x in t if x.startswith('⏳ 1.'))
+
+
 # ── 4. эпизоды не висят вечно ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_razdaj_gasnet_kogda_okna_bolshe_net(h):

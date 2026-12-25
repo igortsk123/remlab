@@ -217,6 +217,29 @@ def zagolovok(now):
     return f'Обход {loc:%H:%M} {DNI[loc.weekday()]}'
 
 
+def ocenki_otkrytyh(c, now, otkr, okna):
+    """Z113: ход задачи — новейшее из пяти мест (hod.txt, окно рабочего, время в реестре, коммит с Zn, закрытие слова владельца с Zn), «стоит» — только если все
+    старше порога. {Z: оценка hod_zadachi.ocenit}. Z127: ОДИН счёт и для шапки/короткой сводки, и для хвоста «❗ стоит N ч» в /plan — раньше хвост считался только
+    по hod.txt и писал «Z99 стоит 71 ч», когда шапка и журнал показывали свежий ход."""
+    import hod_zadachi as hz
+    zhur = hz.zhurnal_zakrytiya(c)
+
+    def ocenka(z, kom):
+        h = posl_nabl(c, z['id'], 'hod_last')
+        hod_txt = h[1] if h and h[2] == 'measured' else None
+        dop = {'reestr': hz.vremya_reestra(z.get('kto'), now), 'zhurnal': zhur.get(z['id']), 'kommit': kom.get(z['id'])}
+        if okna:
+            import rabochie
+            return hz.ocenit(hod_txt, okna['hod'].get(z['id']), z['id'] in okna['zanyaty'], dop, now, porog=rabochie.STOIT_CH, okna=True)
+        return hz.ocenit(hod_txt, None, False, dop, now, porog=SVEZHO_CH, okna=False)
+
+    ocenki = {z['id']: ocenka(z, {}) for z in otkr}
+    kom = hz.kommity(now) if any(o['stoit'] is not None for o in ocenki.values()) and not os.environ.get('AD2_BEZ_SETI') else {}   # git — только когда есть кому «стоять»; тесты AD2 его не зовут
+    if kom:
+        ocenki = {z['id']: (ocenka(z, kom) if ocenki[z['id']]['stoit'] is not None else ocenki[z['id']]) for z in otkr}
+    return ocenki
+
+
 def sobrat(c, now, md=True, schetchiki=True, poluchatel=None):
     """Полная сводка. schetchiki=False — для /plan владельцу (Z104): только заголовок, без «принято N из M», «состав», «не видно», Salad/Clore;
     True — прежний вид для сверки с svodka-obhoda.md (sravnit)."""
@@ -266,6 +289,7 @@ def sobrat(c, now, md=True, schetchiki=True, poluchatel=None):
     if d:
         out.append(esc(d, md))
     razdely = {}
+    ocenki = ocenki_otkrytyh(c, now, [z for z in zz if z['pr'] < 100], shablon_okna(c, now))        # Z127: хвост «стоит» — по тому же счёту, что и шапка
     for z in zz:
         if z['pr'] >= 100 and z['id'] in pok:
             continue
@@ -279,11 +303,9 @@ def sobrat(c, now, md=True, schetchiki=True, poluchatel=None):
         for z in spis:
             znak = '✅' if z['pr'] >= 100 else ('🕓' if z['kto'].startswith('очередь') else '⏳')
             stroka = f"{znak} {z['id'].lstrip('Zz')}. {z['sut']} — " + ('принято' if z.get('prin') else f"{z['pr']} %")
-            h = posl_nabl(c, z['id'], 'hod_last') if z['pr'] < 100 else None
-            if h and h[2] == 'measured':
-                vozrast = (now - datetime.fromisoformat(h[1])).total_seconds() / 3600
-                if vozrast > SVEZHO_CH:
-                    stroka += f' · ❗ стоит {round(vozrast)} ч'
+            vozrast = (ocenki.get(z['id']) or {}).get('stoit') if z['pr'] < 100 else None
+            if vozrast:
+                stroka += f' · ❗ стоит {round(vozrast)} ч'
             out.append(esc(stroka, md))
     return out
 
@@ -495,24 +517,8 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         if h and h[0]:
             z['hod'] = h[0]                                        # запасной «дальше», когда «кто» пусто
     okna = shablon_okna(c, now)                                    # Z76 (круг 2 Astra А6): при workers_v2=vkl ход — и по событиям рабочих, окно в ходе — не стоит
-    # Z113: ход задачи — новейшее из пяти мест (hod.txt, окно рабочего, время в реестре, коммит с Zn, закрытие слова владельца с Zn), «стоит» — только если все старше порога
-    import hod_zadachi as hz
-    zhur = hz.zhurnal_zakrytiya(c)
-
-    def ocenka(z, kom):
-        h = posl_nabl(c, z['id'], 'hod_last')
-        hod_txt = h[1] if h and h[2] == 'measured' else None
-        dop = {'reestr': hz.vremya_reestra(z.get('kto'), now), 'zhurnal': zhur.get(z['id']), 'kommit': kom.get(z['id'])}
-        if okna:
-            import rabochie
-            return hz.ocenit(hod_txt, okna['hod'].get(z['id']), z['id'] in okna['zanyaty'], dop, now, porog=rabochie.STOIT_CH, okna=True)
-        return hz.ocenit(hod_txt, None, False, dop, now, porog=SVEZHO_CH, okna=False)
-
     otkr = [z for z in zz if z['pr'] < 100]
-    ocenki = {z['id']: ocenka(z, {}) for z in otkr}
-    kom = hz.kommity(now) if any(o['stoit'] is not None for o in ocenki.values()) and not os.environ.get('AD2_BEZ_SETI') else {}   # git — только когда есть кому «стоять»; тесты AD2 его не зовут
-    if kom:
-        ocenki = {z['id']: (ocenka(z, kom) if ocenki[z['id']]['stoit'] is not None else ocenki[z['id']]) for z in otkr}
+    ocenki = ocenki_otkrytyh(c, now, otkr, okna)
     for z in otkr:
         o = ocenki[z['id']]
         if o['svezho'] is not None:
