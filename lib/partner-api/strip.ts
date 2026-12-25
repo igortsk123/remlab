@@ -15,6 +15,12 @@ import { deflateRawSync, deflateSync, constants as Z, inflateSync } from "node:z
 import type { TrialMime } from "@/lib/trial/storage";
 
 export class StripFailed extends Error {}
+
+/** Предел распаковки одного сжатого потока PDF (Z130, r11 25.12): без него PDF в 300 КБ раздувался до сотен МБ (`inflateSync` синхронный и без
+ *  предела: 15 МБ файла → до ~15 ГБ, mem_limit приложения 1 ГБ — падало бы всё приложение, не только ручка партнёра). Настоящие потоки малы:
+ *  поток объектов — килобайты, JPEG под Flate — размером с сам файл (≤ 15 МБ). Больше предела — файл не принимаем (`StripFailed`, 415). */
+export const INFLATE_MAX = 32 * 1024 * 1024;
+const inflateCapped = (b: Buffer): Buffer => inflateSync(b, { maxOutputLength: INFLATE_MAX });
 const fail = (why: string): never => { throw new StripFailed(why); };
 
 /** Сколько файлов срезается разом на всё приложение (все партнёры вместе): файл читается в память целиком (до 15 МБ × 2–3 копии),
@@ -419,8 +425,8 @@ function stripPdf(src: Buffer): Buffer {
       let plain: Buffer;
       try {
         if (!raw && (filters.length !== 1 || filters[0] !== "FlateDecode" || parms)) throw new Error("filter");
-        plain = raw ? b.subarray(o.data[0], o.data[1]) : inflateSync(b.subarray(o.data[0], o.data[1]));
-      } catch { continue; }                                                         // не разобрали — не нашли /Info → отказ ниже
+        plain = raw ? b.subarray(o.data[0], o.data[1]) : inflateCapped(b.subarray(o.data[0], o.data[1]));
+      } catch { continue; }                                                         // не разобрали (или раздувается сверх предела) — не нашли /Info → отказ ниже
       const ps = plain.toString("latin1");
       const head = ps.slice(0, first!).trim().split(/\s+/).map(Number);
       let hit = false;
@@ -454,7 +460,7 @@ function stripPdf(src: Buffer): Buffer {
       if (filters.length === 1) blankJpegInPlace(b, a, e);
       else if (filters.length === 2 && filters[0] === "FlateDecode" && !parms) {      // JPEG, сжатый ещё раз (приёмка a1 З1)
         let jpg: Buffer;
-        try { jpg = inflateSync(b.subarray(a, e)); } catch { return fail("pdf: сжатый JPEG не распаковать"); }
+        try { jpg = inflateCapped(b.subarray(a, e)); } catch { return fail("pdf: сжатый JPEG не распаковать (или он больше предела распаковки)"); }
         if (blankJpegInPlace(jpg, 0, jpg.length)) {
           const z = zlibOfLength(jpg, e - a);
           if (!z) fail("pdf: сжатый JPEG не уложить в прежнюю длину");

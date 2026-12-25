@@ -2,7 +2,7 @@ import { promises, readFileSync } from "node:fs";
 import path from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { STRIP_MAX, StripFailed, stripFile, stripMeta, zlibOfLength } from "@/lib/partner-api/strip";
+import { INFLATE_MAX, STRIP_MAX, StripFailed, stripFile, stripMeta, zlibOfLength } from "@/lib/partner-api/strip";
 
 // Срез EXIF и метаданных PDF при приёме файла партнёра (план partner-api-01 § «Защита», П5а). Образцы — настоящие картинки PIL
 // с EXIF (автор, камера, GPS, поворот), XMP, комментарием и ICC (`tests/fixtures/partner-strip/`); PDF собираем здесь: обычный,
@@ -269,6 +269,27 @@ describe("срез метаданных — PDF", () => {
     expect(jpg.includes(Buffer.from("ICC_PROFILE\0", "latin1"))).toBe(true);
     expect(stripMeta(out, "application/pdf").equals(out)).toBe(true);                 // второй срез ничего не меняет
     expect(() => stripMeta(photo("[/ASCIIHexDecode /DCTDecode]", Buffer.from(FX("meta.jpg").toString("hex") + ">", "latin1")), "application/pdf")).toThrow(StripFailed);
+  });
+
+  it("PDF: «бомба» — сжатый поток, раздувающийся сверх предела, — отказ, а не сотни МБ в памяти приложения (Z130, r11 25.12)", () => {
+    const razdut = (n: number) => deflateSync(Buffer.alloc(n, 0x20), { level: 9 });                  // n пробелов → десятки КБ сжатых
+    // JPEG под [/FlateDecode /DCTDecode]: раздувается сверх предела; раньше — распаковывался целиком и файл принимался
+    const photo = (data: Buffer) => pdf14({
+      1: "<< /Type /Catalog /Pages 2 0 R >>",
+      2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      3: "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 48 32] /Resources << /XObject << /Im0 6 0 R >> >> /Contents 8 0 R >>",
+      6: stream("/Type /XObject /Subtype /Image /Width 48 /Height 32 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/FlateDecode /DCTDecode]", data),
+      8: stream("", "q 48 0 0 32 0 0 cm /Im0 Do Q"),
+    }, "");
+    const bomba = photo(razdut(INFLATE_MAX + 1));
+    expect(bomba.length).toBeLessThan(200_000);
+    expect(() => stripMeta(bomba, "application/pdf")).toThrow(StripFailed);
+    // поток объектов (там /Info): раздут хвостом пробелов; раньше — /Info находился и файл принимался
+    const objstm = pdf15(INFO.replace("/Producer 7 0 R ", ""), (d) => ["/Filter /FlateDecode", deflateSync(Buffer.concat([d, Buffer.alloc(INFLATE_MAX, 0x20)]), { level: 9 })]);
+    expect(() => stripMeta(objstm, "application/pdf")).toThrow(StripFailed);
+    // обычные файлы предел не задевает: потоки в пределе проходят (JPEG под Flate — в тесте выше, поток объектов — здесь)
+    const norm = pdf15(INFO.replace("/Producer 7 0 R ", ""), (d) => ["/Filter /FlateDecode", deflateSync(Buffer.concat([d, Buffer.alloc(1_000_000, 0x20)]))]);
+    expect(() => stripMeta(norm, "application/pdf")).not.toThrow();
   });
 
   it("PDF: «N G obj» внутри данных потока — не объект: данные перескакиваем по /Length (и по ссылке N G R) (приёмка a1 З1)", () => {
