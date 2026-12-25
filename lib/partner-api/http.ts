@@ -29,11 +29,11 @@ export function partnerRules(h: Headers, key: string | null, env = process.env):
 
 /** Партнёр запроса или готовый отказ: API выключен (`switch.ts`) → 404, как будто ручки нет (без записи в лимит частоты);
  *  лимит частоты (`partnerRules`) → 429/503, ключа нет/не тот/отозван/партнёр остановлен → 401 (без подсказки, что именно). */
-export async function partnerOf(req: Request): Promise<{ partner: ApiPartner } | { res: Response }> {
+export async function partnerOf(req: Request, opts: { readStopped?: boolean } = {}): Promise<{ partner: ApiPartner } | { res: Response }> {
   if (!partnerApiOn()) return { res: papiFail(404, "not_found") };
   const key = bearerKey(req.headers);
   const lim = await checkLimits({ paid: false, rules: partnerRules(req.headers, key) });
   if (!lim.ok) return { res: limitResponse(lim) };
-  const partner = key ? await partnerByApiKey(key) : null;
+  const partner = key ? await partnerByApiKey(key, opts.readStopped === true) : null;
   return partner ? { partner } : { res: papiFail(401, "unauthorized", { "WWW-Authenticate": "Bearer" }) };
 }

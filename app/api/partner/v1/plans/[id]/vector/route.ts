@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 // Только своё задание (чужое — 404). Ступень 1: чертёж — когда планировка готова (`ready`); «Утвердить» и `409 not_approved` — ступень 2 (К3).
 // Наружу — закрытый список полей (`contracts/partner-api.ts:partnerVector`), без следов способа.
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
-  const who = await partnerOf(req);
+  const who = await partnerOf(req, { readStopped: true });
   if ("res" in who) return who.res;
   const format = new URL(req.url).searchParams.get("format") ?? "json";
   if (format !== "json" && format !== "svg") return papiFail(400, "bad_format");

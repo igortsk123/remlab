@@ -28,11 +28,13 @@ export function bearerKey(headers: Headers): string | null {
   return m && KEY_RE.test(m[1]!) ? m[1]! : null;
 }
 
-/** Партнёр по ключу: ключ активен, есть право `api`, партнёр не остановлен. Иначе null (ответ — 401 без подробностей). */
-export async function partnerByApiKey(key: string): Promise<ApiPartner | null> {
+/** Партнёр по ключу: ключ активен, есть право `api`, партнёр не остановлен. Иначе null (ответ — 401 без подробностей).
+ *  `readStopped` (Z134, договор: готовое хранится 365 дней): ключ остановленного партнёра ещё читает готовые планировки и чертежи; принимать новые,
+ *  продлевать и смотреть лимит он не может — они зовут без этого признака. */
+export async function partnerByApiKey(key: string, readStopped = false): Promise<ApiPartner | null> {
   const [r] = await rows<{ partner_id: string; mode: "test" | "live"; speed: "online" | "queue" }>(sql`
     select p.id as partner_id, p.mode, p.speed from partner_keys k join partners p on p.id = k.partner_id
-    where k.key_hash = ${apiKeyHash(key)} and k.active and ${API_SCOPE} = any(k.scopes) and not p.stopped limit 1`);
+    where k.key_hash = ${apiKeyHash(key)} and k.active and ${API_SCOPE} = any(k.scopes) and (${readStopped} or not p.stopped) limit 1`);
   if (!r) return null;
   return { partnerId: r.partner_id, mode: r.mode, speed: r.speed, keyKind: key.startsWith("rl_live_") ? "live" : "test" };
 }

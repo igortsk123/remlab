@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 // Статус планировки партнёра (план partner-api-01 v4 § «Ручки v1» п. 2): только свои задания — чужое и несуществующее одинаково 404.
 // Наружу — закрытый список полей (`partnerPlanView`): ни стадий конвейера, ни времени шагов, ни подробностей ошибки.
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
-  const who = await partnerOf(req);
+  const who = await partnerOf(req, { readStopped: true });
   if ("res" in who) return who.res;
   const { id } = await ctx.params;
   const j = validId(id) ? await partnerJob(who.partner.partnerId, id) : null;

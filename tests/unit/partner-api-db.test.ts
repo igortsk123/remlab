@@ -863,14 +863,22 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     }
   });
 
-  it("остановленный партнёр: статус, чертёж, лимит, приём — 401 (проба B1 приёмки r8)", async () => {
+  it("остановленный партнёр (Z134, договор: готовое хранится 365 дней): статус и чертёж ГОТОВОЙ планировки читаются; лимит и новый приём — 401; отозванный ключ — 401", async () => {
     const key = await partner("p-b1", 5);
     const id = ((await (await post(key, "b1")).json()) as { id: string }).id;
+    const c = await L.repo.claim("papi-b1", "partner");
+    expect(c?.id).toBe(id);
+    expect(await L.repo.acceptResult({ id: c!.id, attempt: c!.attempt, leaseToken: c!.leaseToken }, JSON.stringify(vectorFixture()), "f".repeat(64))).toBe("ok");
     await pg`update partners set stopped = true where id = 'p-b1'`;
-    expect((await get(key, id)).status).toBe(401);
-    expect((await L.vec.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}` } }), { params: Promise.resolve({ id }) })).status).toBe(401);
-    expect((await L.lim.GET(new Request("http://app/x", { headers: { authorization: `Bearer ${key}` } }))).status).toBe(401);
+    const authed = { headers: { authorization: `Bearer ${key}` } };
+    const st = await get(key, id);
+    expect([st.status, ((await st.json()) as { status: string }).status]).toEqual([200, "ready"]);     // готовое видно до срока
+    expect((await L.vec.GET(new Request("http://app/x", authed), { params: Promise.resolve({ id }) })).status).toBe(200);
+    expect((await L.vec.GET(new Request("http://app/x?format=svg", authed), { params: Promise.resolve({ id }) })).status).toBe(200);
+    expect((await L.lim.GET(new Request("http://app/x", authed))).status).toBe(401);                  // закрыто: лимит и новый приём
     expect((await post(key, "b2")).status).toBe(401);
+    await pg`update partner_keys set active = false where partner_id = 'p-b1'`;                         // отозванный ключ не читает и у остановленного
+    expect((await get(key, id)).status).toBe(401);
   });
 
   it("зависшее задание партнёра (срок вышел) — failed, резерв вернулся, ровно одно plan.failed (проба B2 приёмки r8)", async () => {
