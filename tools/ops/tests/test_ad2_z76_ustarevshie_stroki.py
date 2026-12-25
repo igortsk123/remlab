@@ -62,6 +62,20 @@ def test_hvost_zadachi_pokazyvaet_zhurnal_a_ne_staroe_zhdyot():
     assert h.startswith('дальше: в работе у pakardev/r5') and 'отбор r5' not in h, h                       # журнал: в работе — не «ждёт»
 
 
+@pytest.mark.parametrize('z, staroe, sobytie, nachalo, ne_nachalo', [
+    ('Z60', 'отбор r5: годных 864, владельцу с дефектами', ev('HOD', 1, 'pakardev/r5'), 'дальше: в работе у pakardev/r5', 'ждёт: отбор'),           # ВОЗВРАТ → снова в ходу у r5
+    ('Z87', 'ждёт ответа владельца по дефектам', ev('PAUZA', 2), 'ждёт: пауза владельца (журнал', 'ждёт: ответа'),                                                  # пауза по журналу вместо старого «ответа владельца»
+    ('Z76', 'ждёт владельца: решение по сводке', ev('HOD', 0.5, 'pakardev/c6'), 'дальше: в работе у pakardev/c6', 'ждёт: владельца'),             # сама эта задача: журнал — «в ходу у c6»
+])
+def test_hvost_zhdyot_po_zhurnalu_z60_z87_z76(z, staroe, sobytie, nachalo, ne_nachalo):
+    """Z76 п.2 (Astra к1 п.8 брифа): в реестре «ждёт …» старше журнала → хвост задачи берётся из журнала; на реальных номерах 25.12: Z60, Z87, Z76."""
+    zz_ = dict(id=z, kto=staroe)
+    assert sv.hvost_zadachi(zz_, None).startswith('ждёт'), sv.hvost_zadachi(zz_, None)                       # без журнала — как раньше
+    zz_['kto'] = hz.kto_iz_zhurnala(staroe, sobytie, NOW)
+    h = sv.hvost_zadachi(zz_, None)
+    assert h.startswith(nachalo) and not h.startswith(ne_nachalo), h
+
+
 # ── sobytiya_zhurnala: чтение журнала ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_sobytiya_zhurnala_poslednee_i_bez_importa(tmp_path, monkeypatch):
