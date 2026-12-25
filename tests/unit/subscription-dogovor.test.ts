@@ -40,6 +40,9 @@ describe("договор ↔ код: сроки и пороги Приложен
     expect(TEXT).toContain(`менее чем на ${SUB_TERMS.criticalDays} дня`);
     expect(TEXT).toContain(`не более ${SUB_TERMS.mailsPerMonth} (${w(SUB_TERMS.mailsPerMonth, "gen")}) уведомлений в календарный месяц`);
   });
+  it("счёт оплачивается в течение N рабочих дней с даты выставления", () => {
+    expect(TEXT).toContain(`в течение ${SUB_TERMS.payBusinessDays} (${w(SUB_TERMS.payBusinessDays, "gen")}) рабочих дней с даты выставления счёта`);
+  });
   it("число выставления — с 1-го по 28-е", () => {
     expect(TEXT).toContain(`(с ${SUB_TERMS.dayMin}-го по ${SUB_TERMS.dayMax}-е)`);
   });

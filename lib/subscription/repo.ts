@@ -205,7 +205,7 @@ async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<I
       ? [{ nazvanie: `${usluga}: ${p.qty} шт. по ${unit} ₽, за вычетом аванса ${num(advanceKop / 100)} ₽`, kolvo: 1, ed: "усл", cena: sumKop / 100 }]
       : [{ nazvanie: usluga, kolvo: p.qty, ed: "шт", cena: unit }],
     ...(pt.contract_no ? { osnovanie: `Договор № ${pt.contract_no}${pt.contract_date ? ` от ${ruDate(pt.contract_date)}` : ""}` } : {}),
-    usloviya: [`Подписка ${subNumber(s.id)}. Оплатить в течение ${SUB_TERMS.changeBusinessDays} рабочих дней.`, `Назначение платежа: ${purpose}`, `Код партнёра: ${rlCode(s.partner_id)}`],
+    usloviya: [`Подписка ${subNumber(s.id)}. Оплатить в течение ${SUB_TERMS.payBusinessDays} рабочих дней.`, `Назначение платежа: ${purpose}`, `Код партнёра: ${rlCode(s.partner_id)}`],
   });
   const [row] = await q<{ id: string }>(tx, sql`insert into partner_sub_invoices (subscription_id, partner_id, month, qty, unit_rub, gross_kop, advance_kop, sum_kop, invoice_no, invoice_date, purpose, invoice_pdf)
     values (${s.id}, ${s.partner_id}, ${month}::date, ${p.qty}, ${unit}, ${grossKop}, ${advanceKop}, ${sumKop}, ${nomer}, ${today}::date, ${purpose}, ${pdf}) returning id`);
