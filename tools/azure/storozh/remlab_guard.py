@@ -596,6 +596,7 @@ def main(argv=None, http=None, kurs_fetch=None):
     a.add_argument('vid', choices=['sroki'])
     a.add_argument('json')
     sub.add_parser('vernut-rol', help='владелец вернул роль в портале: обнулить счётчик')
+    sub.add_parser('ochistit-ochered', help='перед боевым режимом: сбросить очередь «гасить» (gas, gas_servisy) от прежних срабатываний; печатает, что в ней было')
     sub.add_parser('vernut-servisy', help='после потолка сервиса: печатает, что сторож закрыл, выключил или удалил, и как вернуть; список обнуляет')
     a = sub.add_parser('vernut-gpt', help='после снятия GPT по потолку: печатает, что вернуть, и ставит паузу суточного порога')
     a.add_argument('--do', help='до какого времени не срабатывать по СУТОЧНОМУ порогу (ISO, UTC); по умолчанию — до начала суток через одни после сегодняшних')
@@ -615,6 +616,14 @@ def main(argv=None, http=None, kurs_fetch=None):
             sost_zapisat(c, 'rol_snyata', None)
             sost_zapisat(c, 'schetchik_sbros', now.isoformat())
             sost_zapisat(c, 'rol_sdelano', False)
+            return 0
+        if x.cmd == 'ochistit-ochered':
+            # Очередь гашения живёт, пока ресурс активен, и повторяет действие, даже когда причины уже нет (25.12: хвост ночной пробы по GPT — после возврата развёртываний
+            # боевой режим снял бы их снова). Чистим явно, перед включением боевого режима.
+            bylo = dict(gas=sost(c, 'gas', {}), gas_servisy=sost(c, 'gas_servisy', {}))
+            sost_zapisat(c, 'gas', {})
+            sost_zapisat(c, 'gas_servisy', {})
+            print(json.dumps(dict(bylo=sorted(bylo['gas'].keys()) + sorted(bylo['gas_servisy'].keys())), ensure_ascii=False))
             return 0
         if x.cmd == 'vernut-servisy':
             snyato = sost(c, 'servisy_snyato', [])

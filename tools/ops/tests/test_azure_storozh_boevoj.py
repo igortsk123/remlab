@@ -1436,6 +1436,27 @@ def test_vernut_servisy_pechataet_chto_snyato_i_obnulyaet_spisok(s, capsys):
     assert G.main(argv) == 0 and json.loads(capsys.readouterr().out)['snyato'] == []
 
 
+def test_ochistit_ochered_sbrasyvaet_gas_ostavshijsya_ot_proby_i_ne_trogaet_ostalnoe(s, capsys):
+    """Живое состояние 25.12 (лист storozh-1225): после ночной пробы боевого режима в `gas` остался ключ учётки GPT; сброс счётчика его не трогал."""
+    s.tik('chitat')
+    baza = str(s.t / 'g.sqlite')
+    c = G.otkryt(baza)
+    G.sost_zapisat(c, 'gas', {'/subscriptions/x/providers/Microsoft.CognitiveServices/accounts/remlab-openai-sc': dict(popytok=1, ts=None, trevoga=False, udalit=False)})
+    G.sost_zapisat(c, 'gas_servisy', {'/subscriptions/x/providers/Microsoft.ContainerRegistry/registries/remlabacr': dict(popytok=1, ts=None, trevoga=False)})
+    G.sost_zapisat(c, 'schetchik_sbros', 'sohranit')
+    c.commit()
+    c.close()
+    capsys.readouterr()
+    argv = ['--baza', baza, '--porogi', str(s.porogi), '--puls', str(s.puls), '--zhurnal', str(s.zh), 'ochistit-ochered']
+    assert G.main(argv) == 0
+    assert json.loads(capsys.readouterr().out)['bylo'] == ['/subscriptions/x/providers/Microsoft.CognitiveServices/accounts/remlab-openai-sc',
+                                                           '/subscriptions/x/providers/Microsoft.ContainerRegistry/registries/remlabacr']
+    c = G.otkryt(baza)
+    assert G.sost(c, 'gas', None) == {} and G.sost(c, 'gas_servisy', None) == {} and G.sost(c, 'schetchik_sbros') == 'sohranit'
+    c.close()
+    assert G.main(argv) == 0 and json.loads(capsys.readouterr().out)['bylo'] == []
+
+
 def test_snimok_document_intelligence_eto_ne_openai_i_razvertyvanij_u_nego_ne_chitaem(s):
     i = s.fa.servis('Microsoft.CognitiveServices/accounts', 'remlab-docint-uk', 4, kind='FormRecognizer')
     s.tik('chitat')
