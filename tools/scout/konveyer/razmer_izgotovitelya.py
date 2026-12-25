@@ -1,0 +1,206 @@
+"""Размер торшера с САЙТА ПРОИЗВОДИТЕЛЯ по артикулу — в копию `products` (владелец/директор ❓73, 25.12; Z60).
+
+ЗАЧЕМ. У торшеров tvoydom (чужие марки: Citilux, Arte Lamp…) в базе стоят размеры «по приору» — отбор их не берёт, на странице tvoydom числа без единицы. Но у производителя на странице
+товара по артикулу размер записан с единицей («Высота, мм 1640 мм», «Диаметр, мм 420 мм»). Это настоящий явный размер, как «см» на странице магазина (`razmer_yavnyj.py`), только в мм: пересчёт ÷10 точный.
+Пока подключён один производитель — Citilux (`citilux.ru/store/<артикул>/`). Новый — одна запись в `ISTOCHNIKI` и тесты; нет записи — «нет источника для бренда».
+
+ПРАВИЛА (без номеров товаров).
+  • Страница — только свой товар: адрес `<сайт>/<артикул>/`, после переходов путь тот же, артикул есть в тексте страницы; иначе отказ.
+  • Только свой блок характеристик (у Citilux — от «Характеристики» до «Артикул: <артикул>»): блоки «похожие», описание и вкладки ниже не читаются, нет блока — отказ.
+  • Берём строки характеристик вида «Высота, мм 1640 мм» (подпись оси, единица, число, та же единица). «Высота упаковки», «Высота светильника 1,64м» в тексте — не берём. Первая запись на оси,
+    нули («Ширина — 0 мм» = нет) не считаются. Единицы мм и см; разные единицы в одной строке — отказ.
+  • Торшер: высота обязательна. Горизонталь: только «Диаметр» → Ш = Г = диаметр; нет диаметра, но есть две из «Ширина/Длина/Глубина» → большая = ширина, меньшая = глубина (как консоль, ❓67);
+    диаметр вместе с шириной/длиной — неоднозначно, отказ; одна горизонталь без диаметра — отказ.
+  • Не пишем: уже настоящие размеры (`scrape`/`manual`), вне правдоподобия роли (`kopiya_razmerov.pravdopodobno`). Пишем ТОЛЬКО в копию `products_kopiya_*`
+    (`kopiya_razmerov.dopisat`: `bylo` один раз, md5 живой `products` до/после); адрес страницы производителя — в `dims_evidence.url`, число из страницы — в `basis`.
+Чистые функции не знают ни базы, ни сети — их проверяет `tests/test_razmer_izgotovitelya.py`.
+Запуск (pakardev): python -m tools.scout.konveyer.razmer_izgotovitelya <msid.json: ["магазин_id", …]> <папка вывода> [--tablica products_kopiya_1223] [--zapisat]
+Без --zapisat — сухой прогон: читает базу и страницы производителя (не чаще 1 запроса в секунду), ничего не пишет."""
+from __future__ import annotations
+
+import collections
+import html
+import json
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+from tools.scout.konveyer import kopiya_razmerov as K
+
+TIP = 'торшер'
+NASTOYASHCHIE = ('scrape', 'manual')
+KTO = 'Z60 ❓73'
+KOGDA = '2026-12-25'
+MM = {'мм': 0.1, 'см': 1.0}
+OSI_RU = ('Высота', 'Диаметр', 'Ширина', 'Длина', 'Глубина')
+# «Высота, мм 1 640 мм»: подпись оси, запятая, единица, число (пробелы тысяч, запятая-десятичная), та же единица
+_STROKA = re.compile(r'(' + '|'.join(OSI_RU) + r')\s*,\s*(мм|см)\s*([0-9][0-9\s.,]*?)\s*(мм|см)(?![а-яa-z])')
+
+
+def artikul_citilux(nazvanie: str) -> str:
+    """Артикул Citilux из названия (CL402933, cl804011, CL402923T) в нижнем регистре; нет — ''."""
+    m = re.search(r'(?<![A-Za-z0-9])CL\d{3,}[A-Za-z0-9]*', nazvanie or '', re.I)
+    return m.group(0).lower() if m else ''
+
+
+def blok_citilux(tekst: str, artikul: str) -> str:
+    """Свой блок характеристик страницы Citilux: от последнего «Характеристики» до первой строки «Артикул: <артикул>» (дальше — описание, вкладки, чужие товары). Нет границ — ''."""
+    i = tekst.lower().find('артикул: ' + artikul)
+    seg = tekst[:i] if i >= 0 else ''
+    j = seg.rfind('Характеристики')
+    return seg[j:] if j >= 0 else ''
+
+
+ISTOCHNIKI = {'citilux': dict(imya='Citilux', artikul=artikul_citilux, adres=lambda a: f'https://citilux.ru/store/{a}/', blok=blok_citilux)}
+
+
+def istochnik(nazvanie: str):
+    """→ (ключ, описание) источника по бренду в названии; бренда нет в `ISTOCHNIKI` — (None, None)."""
+    n = (nazvanie or '').lower()
+    for k, v in ISTOCHNIKI.items():
+        if v['imya'].lower() in n:
+            return k, v
+    return None, None
+
+
+def tekst_stranicy(razmetka: str) -> str:
+    """Видимый текст страницы: без скриптов и стилей, теги вырезаны, пробелы свёрнуты (неразрывный тоже)."""
+    t = re.sub(r'<(script|style)[^>]*>.*?</\1>', ' ', razmetka or '', flags=re.S | re.I)
+    t = html.unescape(re.sub(r'<[^>]+>', ' ', t))
+    return re.sub(r'\s+', ' ', t.replace('\xa0', ' ')).strip()
+
+
+def razmery_stranicy(tekst: str) -> dict:
+    """→ {ось: (см, строка как на странице)} по первой записи оси; нули и разные единицы в строке не берём. Строка — для основания записи."""
+    out: dict = {}
+    for m in _STROKA.finditer(tekst or ''):
+        os_, e1, chislo, e2 = m.group(1), m.group(2), m.group(3), m.group(4)
+        if os_ in out or e1 != e2:
+            continue
+        try:
+            x = float(chislo.replace(' ', '').replace(',', '.'))
+        except ValueError:
+            continue
+        if x > 0:
+            out[os_] = (round(x * MM[e1], 1), f'{os_}, {e1} {chislo.strip()} {e2}')
+    return out
+
+
+def tri_osi(r: dict) -> tuple:
+    """→ ((Ш, Г, В) | None, причина) для торшера по `razmery_stranicy`."""
+    if 'Высота' not in r:
+        return None, 'нет высоты на странице производителя'
+    v = r['Высота'][0]
+    gor = {k: r[k][0] for k in ('Ширина', 'Длина', 'Глубина') if k in r}
+    if 'Диаметр' in r and gor:
+        return None, 'неоднозначно: диаметр вместе с шириной/длиной/глубиной'
+    if 'Диаметр' in r:
+        d = r['Диаметр'][0]
+        return (d, d, v), 'явный'
+    if len(gor) >= 2:
+        a = sorted(gor.values(), reverse=True)
+        return (a[0], a[1], v), 'явный'
+    return None, 'одна горизонталь без диаметра' if gor else 'нет диаметра и ширины/длины'
+
+
+def stranica_svoya(final_url: str, razmetka: str, artikul: str) -> bool:
+    """Страница именно этого товара: путь после переходов оканчивается артикулом и артикул есть в тексте (иначе поиск/каталог/чужой товар)."""
+    put = urllib.parse.urlparse(final_url or '').path.rstrip('/').lower()
+    return bool(artikul) and put.endswith('/' + artikul) and artikul in tekst_stranicy(razmetka).lower()
+
+
+def osnovanie(r: dict, adres: str) -> str:
+    """Основание записи (`basis` в `dims_evidence`): откуда и какие строки; адрес страницы уходит в `url`."""
+    return 'размер с сайта производителя по артикулу (мм÷10): ' + '; '.join(r[k][1] for k in OSI_RU if k in r)
+
+
+def reshenie(nazvanie: str, rol: str, ds: str, final_url: str, razmetka: str) -> tuple:
+    """→ ((Ш, Г, В) | None, причина, строки-основание|''). Не пишем: не торшер, уже настоящие размеры, бренда нет, страница чужая, размер не явный, вне правдоподобия."""
+    if (rol or '') != TIP:
+        return None, f'роль «{rol}», не {TIP}', ''
+    if any(s in (ds or '') for s in NASTOYASHCHIE):
+        return None, 'уже настоящие размеры (' + ds + ')', ''
+    k, ist = istochnik(nazvanie)
+    if not ist:
+        return None, 'нет источника для бренда', ''
+    art = ist['artikul'](nazvanie)
+    if not art:
+        return None, 'нет артикула в названии', ''
+    if not stranica_svoya(final_url, razmetka, art):
+        return None, 'страница не этого товара (нет страницы или ушла в каталог)', ''
+    blok = ist['blok'](tekst_stranicy(razmetka), art)
+    if not blok:
+        return None, 'нет блока характеристик товара на странице', ''
+    r = razmery_stranicy(blok)
+    tro, prichina = tri_osi(r)
+    if not tro:
+        return None, prichina, ''
+    if not K.pravdopodobno(rol, *tro):
+        return None, 'вне правдоподобия роли ' + rol, ''
+    return tro, 'явный', osnovanie(r, final_url)
+
+
+def svodka(itogi: list) -> collections.Counter:
+    c: collections.Counter = collections.Counter()
+    for _m, tro, prichina, _o in itogi:
+        c['всего'] += 1
+        c['записать' if tro else prichina.split(':')[0].split(' (')[0]] += 1
+    return c
+
+
+def _fetch(url: str) -> tuple:
+    """→ (адрес после переходов, разметка); сбой — ('', '')."""
+    time.sleep(1.0)
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'remlab-catalog/1.0 (size-check)'}), timeout=40)
+        return r.geturl(), r.read(900000).decode('utf-8', 'replace')
+    except Exception:  # noqa: BLE001 — сеть: товар остаётся без размера, причина «страница не этого товара»
+        return '', ''
+
+
+def main(argv: list) -> int:
+    msids = json.load(open(argv[0], encoding='utf-8'))
+    out = argv[1]
+    tab = argv[argv.index('--tablica') + 1] if '--tablica' in argv else K.TABLICA
+    if not tab.startswith('products_kopiya_'):      # живая `products` — только директор после pg_dump; даже сухой прогон с таким именем не начинаем
+        raise SystemExit('пишем только в копию products_kopiya_*, а не в «' + tab + '»')
+    ids = ','.join(K.q(i) for i in msids)
+    rows = {}
+    for ln in K.psql("select shop_mid||'_'||external_id, coalesce(dims_source,''), coalesce(cat_role,''), regexp_replace(name,'[[:space:]]+',' ','g'), coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0) "
+                     f"from products where shop_mid||'_'||external_id in ({ids})").splitlines():
+        c = ln.split('\t')
+        rows[c[0]] = dict(ds=c[1], rol=c[2], name=c[3], bylo=(float(c[4]), float(c[5]), float(c[6])))
+    if set(rows) != set(msids):
+        raise SystemExit(f'в базе нет {len(set(msids) - set(rows))} товаров из списка')
+    itogi, nov, adresa, osn = [], {}, {}, {}
+    for msid in msids:
+        r = rows[msid]
+        k, ist = istochnik(r['name'])
+        adres, art = '', ''
+        if ist and ist['artikul'](r['name']) and r['rol'] == TIP and not any(s in r['ds'] for s in NASTOYASHCHIE):
+            art = ist['artikul'](r['name'])
+            adres = ist['adres'](art)
+        final, razmetka = _fetch(adres) if adres else ('', '')
+        tro, prichina, o = reshenie(r['name'], r['rol'], r['ds'], final, razmetka)
+        itogi.append((msid, tro, prichina, o))
+        if tro:
+            nov[msid], adresa[msid], osn[msid] = tro, final, o
+    st = svodka(itogi)
+    lines = ['msid\tназвание\tбыло Ш×Г×В\tисточник было\tстало Ш×Г×В\tрешение\tоснование'] + [
+        '\t'.join([m, rows[m]['name'], '%g×%g×%g' % rows[m]['bylo'], rows[m]['ds'], ('%g×%g×%g' % tro) if tro else '—', p, o]) for m, tro, p, o in itogi]
+    open(f'{out}/izgotovitel-resheniya.tsv', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+    itog = [f'кандидатов {len(msids)}; можно записать {len(nov)}'] + [f'  {k} = {v}' for k, v in sorted(st.items())]
+    if '--zapisat' in argv and nov:
+        n = K.dopisat(nov, adresa, osn, KTO, tab, KOGDA)
+        itog.append(f'записано в копию {tab}: {n}; живая products не менялась (md5 до/после совпал)')
+    else:
+        itog.append('сухой прогон: в базу ничего не писали')
+    open(f'{out}/izgotovitel-itogi.txt', 'w', encoding='utf-8').write('\n'.join(itog) + '\n')
+    print('\n'.join(itog))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
