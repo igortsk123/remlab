@@ -47,12 +47,18 @@ def test_boevoj_sdelal_idet_v_chat(s):
 
 
 def test_dlya_chata_otdelno():
-    ok = ['остановлено: vm1', 'удалить: x — потолок', 'снять Contributor у remlab-controller СРАЗУ (предел)', '❗ не удалось: vm1']
+    K = G.Stroka
+    ok = [K('остановить: x — потолок', 'К1'), K('снять Contributor у remlab-controller СРАЗУ (предел)', 'К2'), K('❗ не удалось vm1: код 500', 'К4')]
     assert G.dlya_chata(ok, None, 'boevoj') == ok
-    shum = ['❗ потолки сервисов по счёту Azure сейчас не работают: курса нет', '❗ потолок GPT по токенам сейчас не работает: нет цены',
-            'счётчик 2 из 3 — осталась одна попытка', 'Azure не читается: нет связи с Azure (сеть)', 'Azure снова читается (не читался 7 мин)']
-    assert G.dlya_chata(shum, 3, 'boevoj') == []
-    assert G.dlya_chata(['Azure не читается: нет связи с Azure (сеть)'], 35, 'boevoj') == ['Azure не читается: нет связи с Azure (сеть)']
-    assert G.dlya_chata(['Azure снова читается (не читался 35 мин)'], None, 'boevoj') == ['Azure снова читается (не читался 35 мин)']
-    assert G.dlya_chata(['Azure не читается: у ключа сторожа сняли права (чтение 403)'], 0, 'boevoj')    # отозванный ключ — сразу
-    assert G.dlya_chata(['освободить: vm1 — живёт дольше 6 ч (+1)'], None, 'chitat') == []                # чтение — «сделал бы»
+    k3 = [K('❗ потолок GPT по токенам не работает уже 40 мин: нет цены', 'К3')]                    # К3 теперь идёт в чат (после 30 мин решает tik)
+    assert G.dlya_chata(k3, 3, 'boevoj') == k3
+    bez_metki = ['остановлено: vm1', 'счётчик 2 из 3 — осталась одна попытка', K('счётчик 2 из 3 — осталась одна попытка'), 'просто строка']
+    assert G.dlya_chata(bez_metki, None, 'boevoj') == []                                              # без метки — только в Историю
+    azure = K('Azure не читается: нет связи с Azure (сеть)', 'К3')
+    assert G.dlya_chata([azure], 3, 'boevoj') == []
+    assert G.dlya_chata([azure], 35, 'boevoj') == [azure]
+    assert G.dlya_chata([K('Azure снова читается (не читался 7 мин)', 'К3')], None, 'boevoj') == []
+    assert G.dlya_chata([K('Azure снова читается (не читался 35 мин)', 'К3')], None, 'boevoj')
+    assert G.dlya_chata([K('Azure не читается: у ключа сторожа сняли права (чтение 403)', 'К3')], 0, 'boevoj')    # отозванный ключ — сразу
+    assert G.dlya_chata([K('освободить: vm1 — живёт дольше 6 ч (+1)', 'К1')], None, 'chitat') == []              # чтение: «сделал бы» не идёт
+    assert G.dlya_chata([azure], 40, 'chitat') == [azure]                                                       # а К3 в чтении идёт: тишина при мёртвой защите — не «всё хорошо»

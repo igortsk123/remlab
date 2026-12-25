@@ -3001,7 +3001,7 @@ class Bot:
             return
         imena = sorted(f for f in os.listdir(papka) if re.fullmatch(r'[0-9]{8}T[0-9]{6}-[0-9]{2}\.json', f))
         poslano = [f for f in (state.get('outbox_poslano') or []) if f in imena]   # забываем то, чего в папке уже нет
-        poslali = 0
+        poslali, partii = 0, []
         for f in imena:
             if f in poslano:
                 continue
@@ -3014,36 +3014,59 @@ class Bot:
                     with open(put, encoding='utf-8') as fh:
                         t = json.loads(fh.read(4096)).get('tekst')
                     tekst = t.strip()[:500] if isinstance(t, str) else ''
-            if tekst:
+            vid = self._k3_vid(tekst)
+            if partii and tekst and vid is None and partii[-1]['vid'] is None and partii[-1]['tik'] == f[:15] and partii[-1]['teksty']:
+                partii[-1]['fajly'].append(f)                   # тот же тик, не К3 — в то же сообщение
+                partii[-1]['teksty'].append(tekst)
+            else:
+                partii.append(dict(tik=f[:15], vid=vid, fajly=[f], teksty=[tekst] if tekst else []))
+            poslali += 1
+        poslali = 0
+        for pt in partii:
+            if pt['teksty']:
                 puls, svezho = self._puls_svezhij()
                 schetchik = puls.get('schetchik') if puls and svezho and isinstance(puls.get('schetchik'), int) else None
-                html_, markup = TE.soobshchenie(tekst, schetchik)
-                # К3 «защита не работает» — одно сообщение на случай: «не читается» правится на месте при повторе, «снова читается» правит то же сообщение (без звука)
-                k3 = state.get('k3') if isinstance(state.get('k3'), dict) else {}
-                otkr = bool(re.match(r'(?:\[[^\]]*\] )?Azure не читается', tekst))
-                zakr = bool(re.search(r'Azure снова читается \(не читался [0-9]+ мин\)', tekst))
+                chasti = [TE.soobshchenie(t, schetchik) for t in pt['teksty']]
+                html_, markup = chasti[0][0], chasti[0][1]
+                if len(chasti) > 1:                             # одно сообщение на тик (совет 25.12, шаг 5): блоки через пустую строку, кнопки первого
+                    html_ = '\n\n'.join(h for h, _ in chasti)[:4000]
+                kl, otkr, zakr = pt['vid'] or (None, False, False)
+                k3 = state.get(kl) if kl and isinstance(state.get(kl), dict) else {}
                 pravleno = False
                 if (otkr or zakr) and isinstance(k3.get('mid'), int) and not isinstance(k3.get('mid'), bool):
                     pravleno = self.pravit_po_nomeru(k3['mid'], html_, markup)
                     if pravleno and zakr:
-                        state['k3'] = None
+                        state[kl] = None
                 if not pravleno:
                     self.posl_mid = None
                     if not self.otvet(html_, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup):
-                        self._zhurnal('trevoga_ne_ushla', fajl=f)
+                        self._zhurnal('trevoga_ne_ushla', fajl=pt['fajly'][0])
                         break                                       # Telegram не принимает — остальные позже, по порядку
                     if otkr and self.posl_mid:
-                        state['k3'] = {'mid': self.posl_mid}
+                        state[kl] = {'mid': self.posl_mid}
                     elif zakr:
-                        state['k3'] = None
-            poslano.append(f)                                   # пустой или битый файл тоже закрываем, иначе будет читаться вечно
-            poslali += 1
+                        state[kl] = None
+            for f in pt['fajly']:
+                poslano.append(f)                               # пустой или битый файл тоже закрываем, иначе будет читаться вечно
+                self._zhurnal('trevoga_ushla', fajl=f)
             state['outbox_poslano'] = poslano
             if sohranit:
                 with contextlib.suppress(Exception):
                     sohranit(state)
-            self._zhurnal('trevoga_ushla', fajl=f)
         state['outbox_poslano'] = poslano
+
+    # К3 «защита не работает»: ключ состояния, начало, конец. Одно сообщение на случай: повтор правит его на месте, «снова работает» правит то же (без звука).
+    K3_VIDY = (('k3', r'(?:\[[^\]]*\] )?Azure не читается', r'Azure снова читается \(не читался [0-9]+ мин\)'),
+               ('k3_gpt', r'(?:\[[^\]]*\] )?❗ потолок GPT по токенам не работает', r'(?:\[[^\]]*\] )?потолок GPT по токенам снова работает'),
+               ('k3_servisy', r'(?:\[[^\]]*\] )?❗ потолки сервисов по счёту Azure не работают', r'(?:\[[^\]]*\] )?потолки сервисов по счёту Azure снова работают'))
+
+    def _k3_vid(self, tekst: str):
+        for kl, nach, kon in self.K3_VIDY:
+            if re.match(nach, tekst):
+                return kl, True, False
+            if re.match(kon, tekst):
+                return kl, False, True
+        return None
 
     def dolgi(self, state: dict, sohranit=None) -> None:
         """Повтор удаления по каждому долгу; «not found» на повторе — удалено. Владельцу — раз в 30 минут, пока что-то не удаляется."""

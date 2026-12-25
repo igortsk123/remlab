@@ -1024,13 +1024,17 @@ def test_gpt_metriki_ne_chitayutsya_trevoga_raz_v_6_chasov_i_nichego_ne_snimaets
     gpt_stend(s, {ASTRA: (99_000_000, 0)})
     s.fa.metriki_kod = 403
     s.tik('boevoj')
-    z = ' '.join(s.zhurnal())
-    assert '❗ потолок GPT по токенам сейчас не работает: расход GPT не читается: чтение 403 AuthorizationFailed' in z and SEKRET not in s.vse_teksty()
+    assert [x for x in s.zhurnal() if 'не работает' in x] == []                       # первые 30 минут — тишина (К3 идёт с 30-й)
     assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == [ASTRA]
     s.tik('boevoj', T0 + timedelta(minutes=30))
+    z = ' '.join(s.zhurnal())
+    assert '❗ потолок GPT по токенам не работает уже 30 мин: расход GPT не читается: чтение 403 AuthorizationFailed' in z and SEKRET not in s.vse_teksty()
     assert len([x for x in s.zhurnal() if 'не работает' in x]) == 1
+    s.tik('boevoj', T0 + timedelta(hours=1))
+    assert len([x for x in s.zhurnal() if 'не работает' in x]) == 1                   # не чаще раза в 6 часов
     s.tik('boevoj', T0 + timedelta(hours=7))
     assert len([x for x in s.zhurnal() if 'не работает' in x]) == 2
+    assert s.fa.zapisi() == []                                                        # и так ничего не выключено
 
 
 def test_gpt_chtenie_ne_zapuskaetsya_esli_net_uchetki_s_metkoj_gpt(s):
@@ -1246,10 +1250,27 @@ def test_raskhod_ne_chitaetsya_ne_delaem_nichego_a_tut_trevoga_raz_v_6_chasov_i_
     for k in range(5):
         s.tik('boevoj', T0 + timedelta(minutes=10 * k))
     assert s.fa.zapisi() == []
-    tr = [x for x in s.zhurnal() if 'потолки сервисов по счёту Azure сейчас не работают' in x]
+    tr = [x for x in s.zhurnal() if 'потолки сервисов по счёту Azure не работают уже 30 мин' in x]    # К3: с 30-й минуты, а тики шли с 0 по 40-ю
     assert len(tr) == 1 and 'Throttled' in tr[0] and SEKRET not in s.vse_teksty()
     s.tik('boevoj', T0 + timedelta(hours=7))
-    assert len([x for x in s.zhurnal() if 'потолки сервисов по счёту Azure' in x]) == 2
+    assert len([x for x in s.zhurnal() if 'потолки сервисов по счёту Azure не работают' in x]) == 2
+
+
+def test_k3_potolki_snova_rabotayut_odno_soobshchenie_tolko_esli_govorili(s):
+    """К3: «потолки снова работают» — только после того, как о поломке уже сказали; короткая поломка (до 30 мин) молчит и в обе стороны."""
+    sv_stend(s, 7, ras=1.0)
+    s.fa.koshty_kod = 429
+    s.tik('boevoj')
+    s.fa.koshty_kod = None
+    s.tik('boevoj', T0 + timedelta(minutes=10))
+    assert [x for x in s.zhurnal() if 'потолки сервисов' in x and 'работа' in x] == []         # 10 минут — тишина, и «починилось» тоже
+    s.fa.koshty_kod = 429
+    for k in range(2, 8):
+        s.tik('boevoj', T0 + timedelta(minutes=10 * k))
+    s.fa.koshty_kod = None
+    s.tik('boevoj', T0 + timedelta(minutes=80))
+    z = [x for x in s.zhurnal() if 'потолки сервисов по счёту Azure' in x and 'работа' in x]
+    assert len(z) == 2 and 'не работают уже' in z[0] and 'снова работают (не работали' in z[1]
 
 
 def test_raskhod_ne_chitaetsya_posle_nachala_gashenia_ochered_ne_sbrasyvaetsya(s):
@@ -1497,3 +1518,23 @@ def test_novye_tipy_ne_dayut_trevogu_neizvestnyj_resurs(s):
         s.fa.servis(tip, n, nm, kind='FormRecognizer' if nm == 4 else None, props={'state': 'Stopped'})
     s.tik('chitat')
     assert 'неизвестный ресурс' not in s.vse_teksty()
+
+
+def test_ni_odnoj_stroki_bez_metki_i_neudacha_ne_pishetsya_kak_vykluchil(s, monkeypatch):
+    """Шаг 2 совета: каждая строка, дошедшая до фильтра чата, — `Stroka` (метка К1…К4 или явное «только в Историю»). Хотел, но не смог (К4) — в чат одна строка «не удалось», без «выключил»."""
+    videl = []
+    nastoyashchaya = G.dlya_chata
+
+    def zapomnit(stroki, *a, **kw):
+        videl.extend(stroki)
+        return nastoyashchaya(stroki, *a, **kw)
+    monkeypatch.setattr(G, "dlya_chata", zapomnit)
+    sv_stend(s, 8)
+    s.fa.kod['namespaces/remlab-sb-uk'] = 500                                        # удаление не проходит
+    s.tik('boevoj')
+    s.fa.koshty_kod = 429
+    for k in range(1, 5):
+        s.tik('boevoj', T0 + timedelta(minutes=10 * k))
+    assert videl and all(isinstance(x, G.Stroka) for x in videl), [x for x in videl if not isinstance(x, G.Stroka)]
+    teksty = s.outbox()
+    assert any('не удалось' in t for t in teksty) and not any(t.startswith(('удалить:', 'освободить', 'остановить')) for t in teksty), teksty

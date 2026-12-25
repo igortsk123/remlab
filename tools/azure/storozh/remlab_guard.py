@@ -370,6 +370,31 @@ def prichina_ru(oshibka):
     return s[:120]
 
 
+class Stroka(str):
+    """Строка тика с меткой важности (совет 25.12, шаг 2). k — какое из критичных К1…К6 это: К1 выключил/удалил, К2 снял права у контроллера,
+    К3 защита не работает, К4 хотел, но не смог; None — только в «Историю» (alerts.log), владельцу в чат не идёт. Голая строка — не строка тика:
+    её нельзя выдать, не решив, критично ли она (тест `test_ni_odnoj_stroki_bez_metki`)."""
+    k = None
+
+    def __new__(cls, text, k=None):
+        o = super().__new__(cls, text)
+        o.k = k
+        return o
+
+
+def metka_deistviya(s):
+    """Итог действия исполнителя (azure_storozh.Ispolnitel) → строка с меткой: остановлено/гашу/удаляю — К1, роль снята — К2, не удалось/роль не снята — К4."""
+    if isinstance(s, Stroka):
+        return s
+    if s.startswith(('остановлено:', 'гашу:', 'удаляю:')):
+        return Stroka(s, None)                               # итог К1 виден в той же строке-намерении «выключил …» (её бот рисует с причиной); отдельной строкой не дублируем
+    if s.startswith('роль Contributor'):
+        return Stroka(s, 'К2')
+    if s.startswith(('❗ не удалось', '❗ роль не снята')):
+        return Stroka(s, 'К4')
+    return Stroka(s, None)
+
+
 def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None):
     """Один проход. Возвращает итог; пишет пульс и журнал тревог. Не в боевом режиме действия только записываются («сделал бы»)."""
     rezhim = rezhim or REZHIM
@@ -403,7 +428,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
         if predel and not rol_snyata:
             rol_snyata = dict(ts=now.isoformat(), prichina='денежный предел: ' + '; '.join(predel))
             sost_zapisat(c, kl_rol, rol_snyata)
-            stroki.append(f"снять Contributor у remlab-controller СРАЗУ ({'; '.join(predel)}); удалить VM с дисками и развёртывания OpenAI, остальное вычислительное остановить; данные не трогать")
+            stroki.append(Stroka(f"снять Contributor у remlab-controller СРАЗУ ({'; '.join(predel)}); удалить VM с дисками и развёртывания OpenAI, остальное вычислительное остановить; данные не трогать", 'К2'))
         if azure_ok:
             uchteno = set()                                  # одно действие над ресурсом за проход = одно срабатывание, причины — все
             for kl, res, pr, de, sc in lestnica(c, now, snimok, ceny, porogi, zakazy):
@@ -412,7 +437,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                     if not vidno.get(res) or (now - utc(vidno[res])).total_seconds() >= 6 * 3600:
                         vidno[res] = now.isoformat()
                         sost_zapisat(c, 'v_zhurnal', vidno)
-                        tihie.append(f'{pr}: {res.rsplit("/", 1)[-1]} — расход считается по счёту Azure; ничего не выключено')
+                        tihie.append(Stroka(f'{pr}: {res.rsplit("/", 1)[-1]} — расход считается по счёту Azure; ничего не выключено'))
                     continue
                 sc = 0 if res in uchteno else sc
                 # Запись «сделал бы» (чтение) и запись «сделал» (боевой) — разные: иначе срабатывание, увиденное в режиме чтения,
@@ -425,35 +450,43 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                 if c.execute('INSERT OR IGNORE INTO srabatyvaniya VALUES (?,?,?,?,?,?)', (now.isoformat(), kl, res, pr, de, sc)).rowcount:
                     uchteno.add(res)
                     novye.append(dict(resurs=res, prichina=pr, deistvie=de))
-                    stroki.append(f'{de}: {res} — {pr} (+{sc})')
+                    stroki.append(Stroka(f'{de}: {res} — {pr} (+{sc})', 'К1'))
             for n in [n for n in novye if n['prichina'].startswith('GPT по токенам')]:
                 imya = n['resurs'].rsplit('/', 1)[-1]
-                stroki.append(f"❗ GPT: {n['prichina'].split(': ', 1)[1]} — {'снимаю' if rezhim == 'boevoj' else 'сняла бы'} развёртывания учётки {imya}; "
-                              f"вернуть: remlab_guard vernut-gpt (печатает, что и как вернуть)")
+                stroki.append(Stroka(f"❗ GPT: {n['prichina'].split(': ', 1)[1]} — {'снимаю' if rezhim == 'boevoj' else 'сняла бы'} развёртывания учётки {imya}; "
+                                     f"вернуть: remlab_guard vernut-gpt (печатает, что и как вернуть)", 'К1'))
                 if rezhim == 'boevoj':                       # что именно сняли — для возврата (имя, модель, версия, размещение, ёмкость)
                     r_ = next((x for x in snimok.get('resursy', []) if x.get('id') == n['resurs']), {})
                     sn = sost(c, 'gpt_snyato', [])
                     sn.append(dict(ts=now.isoformat(), resurs=n['resurs'], prichina=n['prichina'], razv=r_.get('razv_info', [])))
                     sost_zapisat(c, 'gpt_snyato', sn)
-            gs_ = snimok.get('gpt_schet')
-            if gs_ and not gs_.get('ok'):                    # потолок по токенам не работает: сказать, не чаще раза в 6 ч
-                posl = sost(c, 'gpt_schet_oshibka_ts')
-                if not posl or (now - utc(posl)).total_seconds() >= 6 * 3600:
-                    sost_zapisat(c, 'gpt_schet_oshibka_ts', now.isoformat())
-                    stroki.append(f"❗ потолок GPT по токенам сейчас не работает: {gs_.get('oshibka') or 'причина не названа'}")
-            ss_ = snimok.get('servisy_schet')
-            if ss_ and not ss_.get('ok'):                    # потолки сервисов по счёту не работают: сказать, не чаще раза в 6 ч
-                posl = sost(c, 'servisy_schet_oshibka_ts')
-                if not posl or (now - utc(posl)).total_seconds() >= 6 * 3600:
-                    sost_zapisat(c, 'servisy_schet_oshibka_ts', now.isoformat())
-                    stroki.append(f"❗ потолки сервисов по счёту Azure сейчас не работают: {ss_.get('oshibka') or 'причина не названа'}")
+            for kluch_, nazv_, glag_ in (('gpt_schet', 'потолок GPT по токенам', ('работает', 'работал')), ('servisy_schet', 'потолки сервисов по счёту Azure', ('работают', 'работали'))):
+                d_ = snimok.get(kluch_)                      # К3: не работает ≥ 30 мин — сказать (раз в 6 ч); снова работает — одно «снова работает», если об этом говорили
+                if not d_:
+                    continue
+                nach_ = sost(c, kluch_ + '_ne_ok_s')
+                skazano_ = sost(c, kluch_ + '_oshibka_ts')
+                if not d_.get('ok'):
+                    if not nach_:
+                        nach_ = now.isoformat()
+                        sost_zapisat(c, kluch_ + '_ne_ok_s', nach_)
+                    minut_ = int((now - utc(nach_)).total_seconds() // 60)
+                    if minut_ >= K3_MIN and (not skazano_ or (now - utc(skazano_)).total_seconds() >= 6 * 3600):
+                        sost_zapisat(c, kluch_ + '_oshibka_ts', now.isoformat())
+                        stroki.append(Stroka(f"❗ {nazv_} не {glag_[0]} уже {minut_} мин: {d_.get('oshibka') or 'причина не названа'}", 'К3'))
+                elif nach_:
+                    minut_ = int((now - utc(nach_)).total_seconds() // 60)
+                    sost_zapisat(c, kluch_ + '_ne_ok_s', None)
+                    if skazano_:
+                        sost_zapisat(c, kluch_ + '_oshibka_ts', None)
+                        stroki.append(Stroka(f'{nazv_} снова {glag_[0]} (не {glag_[1]} {minut_} мин)', 'К3'))
         schetchik = c.execute('SELECT coalesce(sum(schet),0) FROM srabatyvaniya WHERE ts > ? AND ts > ? AND klyuch LIKE ?',     # в боевом — только сделанное в боевом; записи чтения
                               ((now - timedelta(days=1)).isoformat(), sost(c, 'schetchik_sbros', ''),         # и пробы права не снимают (шаг 0 совета)
                                '%' + SUFFIKS_BOEVOJ if rezhim == 'boevoj' else '%')).fetchone()[0]
         if schetchik >= 3 and not rol_snyata:
             rol_snyata = dict(ts=now.isoformat(), prichina=f'третье срабатывание за 24 ч ({schetchik})')
             sost_zapisat(c, kl_rol, rol_snyata)
-            stroki.append('снять Contributor у remlab-controller (третье срабатывание за 24 ч); погасить всё вычислительное; вернуть может только владелец')
+            stroki.append(Stroka('снять Contributor у remlab-controller (третье срабатывание за 24 ч); погасить всё вычислительное; вернуть может только владелец', 'К2'))
         c.execute('COMMIT')
     except BaseException:
         c.execute('ROLLBACK')
@@ -462,13 +495,13 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                 rol_snyata=bool(rol_snyata), chas=round(summa(c, now - timedelta(hours=1)), 4), sutki=round(summa(c, now - timedelta(days=1)), 4))
     if not azure_ok:
         prichina = prichina_ru(snimok.get('oshibka')) if snimok.get('oshibka') else ''
-        stroki.append('Azure не читается' + (f': {prichina}' if prichina else ''))
+        stroki.append(Stroka('Azure не читается' + (f': {prichina}' if prichina else ''), 'К3'))
         if prichina:
             puls['prichina'] = prichina                      # бот показывает её в «Сторож» и «Состояние»
     elif vozvrat is not None:
-        stroki.append(f'Azure снова читается (не читался {vozvrat} мин)')
+        stroki.append(Stroka(f'Azure снова читается (не читался {vozvrat} мин)', 'К3'))
     if schetchik == 2 and novye:
-        stroki.append('счётчик 2 из 3 — осталась одна попытка')
+        stroki.append(Stroka('счётчик 2 из 3 — осталась одна попытка'))
     zhurnal_dopisat(zhurnal_put, now, rezhim, stroki + tihie)
     with open(puls_put + '.tmp', 'w', encoding='utf-8') as f:
         json.dump(puls, f, ensure_ascii=False)
@@ -488,19 +521,17 @@ def zhurnal_dopisat(zhurnal_put, now, rezhim, stroki, prefiks=True):
 K3_MIN = 30                                           # «защита не работает» (К3) идёт в чат с 30-й минуты; отозванный ключ и снятые права — сразу
 SBOJ_VREMENNYJ = ('нет связи', 'временно не отвечает')   # слова prichina_ru для сбоев, которые проходят сами
 
-TIHIE_V_CHAT = ('❗ потолок GPT по токенам сейчас не работает', '❗ потолки сервисов по счёту Azure сейчас не работают')   # поломка настройки — чинит директор, владельцу не нужна
-
-
 def dlya_chata(stroki, ne_chitaetsya_min, rezhim='boevoj'):
-    """Что из строк тика уходит владельцу в чат — только критичное (владелец 25.12, TG 5575/5580): сторож что-то СДЕЛАЛ или не смог (выключил, удалил, снял право,
-    потолок превышен и сервис закрыт, не гаснет, не удалось), либо Azure не читается ДОЛГО (≥ AZURE_NE_CHITAETSYA_MIN минут) и снова читается после такого простоя.
-    В режиме чтения «сделал бы» ничего не сделано — в чат не идёт. Остальное (короткий сбой сети, «снова читается» после него, предупреждение «счётчик 2 из 3»,
-    поломка настройки потолков) остаётся в журнале alerts.log — туда пишет tik до этого фильтра."""
+    """Что из строк тика уходит владельцу в чат — только критичное (владелец 25.12, TG 5575/5580; совет, шаг 2): строка с меткой К1…К4 (сделал / не смог).
+    В режиме чтения «сделал бы» ничего не сделано — идёт только К3 (защита не работает: Azure не читается, потолки не считаются) — иначе тишина
+    при мёртвой защите выглядела бы как «всё хорошо». К3 «Azure не читается» из-за сбоя, который проходит сам, — с 30-й минуты; отозванный ключ — сразу.
+    Остальное (без метки, «счётчик 2 из 3», короткий сбой, «снова читается» после него) — в журнал alerts.log: туда пишет tik до этого фильтра."""
     out = []
     for s in stroki:
-        if s.startswith(TIHIE_V_CHAT) or s.startswith('счётчик 2 из 3'):
+        k = getattr(s, 'k', None)
+        if not k:
             continue
-        if rezhim != 'boevoj' and not s.startswith('Azure '):
+        if k != 'К3' and rezhim != 'boevoj':
             continue
         if (s.startswith('Azure не читается') and (ne_chitaetsya_min is None or ne_chitaetsya_min < K3_MIN)
                 and any(m in s for m in SBOJ_VREMENNYJ)):
@@ -605,14 +636,17 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
                     sost_zapisat(c, 'servisy_snyato', (sost(c, 'servisy_snyato', []) + snyato)[-200:])
                 deistviya = deistviya + st_s
             zhurnal_dopisat(x.zhurnal, now, rezhim, deistviya)
-    vse = dlya_chata(list(r['stroki']) + deistviya, r.get('ne_chitaetsya_min'), rezhim)   # владельцу — только проблема (владелец 25.12, TG 5575): остальное — в журнал
+    deistviya = [metka_deistviya(d) for d in deistviya]
+    neudachi = [d for d in deistviya if d.startswith('❗ не удалось ')]
+    namereniya = [x for x in r['stroki'] if not any(f"{d[len('❗ не удалось '):].split(':', 1)[0]}" in x for d in neudachi)]   # хотел, но не смог (К4) — «выключил» не пишем
+    vse = dlya_chata(namereniya + deistviya, r.get('ne_chitaetsya_min'), rezhim)   # владельцу — только проблема (владелец 25.12, TG 5575): остальное — в журнал
     if any(s.startswith('Azure не читается') for s in vse):
         posl = sost(c, 'outbox_azure_ts')
         if posl and (now - utc(posl)).total_seconds() < 1800:
             vse = [s for s in vse if not s.startswith('Azure не читается')]
         else:
             sost_zapisat(c, 'outbox_azure_ts', now.isoformat())
-    outbox_dopisat(x.outbox, now, [PREFIKS.get(rezhim, '') + s for s in vse])
+    outbox_dopisat(x.outbox, now, [Stroka(PREFIKS.get(rezhim, '') + s, s.k) for s in vse])
     return dict(r, deistviya=deistviya, rezhim=rezhim)
 
 

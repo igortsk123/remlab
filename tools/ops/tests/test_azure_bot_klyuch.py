@@ -632,11 +632,11 @@ def _opros_trevog(tmp_path, mir, papka_, state=None, **kw):
 
 def test_trevogi_storozha_idut_vladeltsu_po_poryadku_i_ne_povtoryayutsya(tmp_path):
     mir = Mir()
-    p = _outbox(tmp_path, ('20261223T120000-01.json', dict(ts='x', tekst='вторая')), ('20261223T120000-00.json', dict(ts='x', tekst='первая')))
+    p = _outbox(tmp_path, ('20261223T120100-00.json', dict(ts='x', tekst='вторая')), ('20261223T120000-00.json', dict(ts='x', tekst='первая')))     # разные тики — разные сообщения
     b, state = _opros_trevog(tmp_path, mir, p)
     t = otvety(mir)
     assert len(t) == 2 and t[0].endswith('первая') and t[1].endswith('вторая') and t[0].startswith('⚠️ <b>Сторож денег Azure</b>')
-    assert state['outbox_poslano'] == ['20261223T120000-00.json', '20261223T120000-01.json']
+    assert state['outbox_poslano'] == ['20261223T120000-00.json', '20261223T120100-00.json']
     b.opros(state, sohranit=lambda s: None)   # второй опрос: те же файлы лежат, но уже отправлены
     assert len(otvety(mir)) == 2
 
@@ -692,7 +692,7 @@ def test_trevogi_fajl_bolshe_4_kb_ne_chitaetsya_celikom(tmp_path):
 
 def test_trevogi_sostoyanie_sohranyaetsya_posle_kazhdoj_otpravki(tmp_path):
     mir = Mir()
-    p = _outbox(tmp_path, ('20261223T120000-00.json', dict(tekst='а')), ('20261223T120000-01.json', dict(tekst='б')))
+    p = _outbox(tmp_path, ('20261223T120000-00.json', dict(tekst='а')), ('20261223T120100-00.json', dict(tekst='б')))
     snimki = []
     b, _ = bot(tmp_path, mir, outbox=str(p))
     b.opros({}, sohranit=lambda s: snimki.append(list(s.get('outbox_poslano') or [])))
@@ -701,7 +701,7 @@ def test_trevogi_sostoyanie_sohranyaetsya_posle_kazhdoj_otpravki(tmp_path):
 
 def test_trevogi_ne_bolshe_20_za_opros_ostalnye_potom(tmp_path):
     mir = Mir()
-    p = _outbox(tmp_path, *[(f'20261223T120000-{k:02d}.json', dict(tekst=f'т{k}')) for k in range(25)])
+    p = _outbox(tmp_path, *[(f'20261223T1200{k:02d}-00.json', dict(tekst=f'т{k}')) for k in range(25)])
     b, state = _opros_trevog(tmp_path, mir, p)
     assert len(otvety(mir)) == 20
     b.opros(state, sohranit=lambda s: None)
@@ -4930,8 +4930,11 @@ def test_trevoga_stroki_ispolnitelya_servisov_i_raskhod_ne_chitaetsya(tmp_path):
             ('закрываю доступ: remlabblobhot — принято 200', '⚠️ <b>Сторож закрывает доступ к <code>remlabblobhot</code></b>', ['код 200']),
             ('выключаю: remlab-pg-uk — принято 202', '⚠️ <b>Сторож выключает <code>remlab-pg-uk</code></b>', ['код 202']),
             ('удаляю: remlab-sb-uk — принято 200', '⚠️ <b>Сторож удаляет <code>remlab-sb-uk</code></b>', ['код 200']),
-            ('❗ потолки сервисов по счёту Azure сейчас не работают: расход по сервисам не читается: чтение 429 Throttled', '❗ <b>Потолки сервисов сейчас не работают</b>',
-             ['429 Throttled', 'не ограничены'])]):
+            ('❗ потолки сервисов по счёту Azure не работают уже 30 мин: расход по сервисам не читается: чтение 429 Throttled', '❗ <b>Потолки сервисов не работают уже 30 мин</b>',
+             ['429 Throttled', 'не ограничены']),
+            ('❗ потолок GPT по токенам не работает уже 45 мин: нет цены', '❗ <b>Потолок GPT не работает уже 45 мин</b>', ['нет цены', 'не ограничены']),
+            ('потолок GPT по токенам снова работает (не работал 47 мин)', '✅ <b>Потолок GPT снова работает</b>', ['47']),
+            ('потолки сервисов по счёту Azure снова работают (не работали 52 мин)', '✅ <b>Потолки сервисов снова работают</b>', ['52'])]):
         tekst, _ = trevoga(pp(tmp_path / f'i{n}'), stroka)
         assert tekst.startswith(nachalo) and all(x.lower() in tekst.lower() for x in est), (stroka, tekst)
 
@@ -5102,3 +5105,16 @@ def test_kredit_konec_neobyazatelnyj_kluch_i_dolzhen_byt_datoj():
         assert PG.proverit(dict(PG.PO_UMOLCHANIYU, kredit_konec=plokho)), plokho
         assert PG.kredit_konec({'kredit_konec': plokho}) is None
     assert PG.otpechatok(ok) != PG.otpechatok(dict(ok, kredit_konec='2027-04-01'))
+
+
+def test_trevogi_odnogo_tika_idut_odnim_soobshcheniem_a_drugogo_tika_otdelnym(tmp_path):
+    """Шаг 5 совета: «одно сообщение на тик» — три строки одной минуты сторожа приходят одним сообщением по порядку, следующая минута — отдельным."""
+    mir = Mir()
+    p = _outbox(tmp_path, ('20261223T120000-00.json', dict(tekst='первая')), ('20261223T120000-01.json', dict(tekst='вторая')),
+                ('20261223T120000-02.json', dict(tekst='третья')), ('20261223T120100-00.json', dict(tekst='следующая')))
+    b, state = _opros_trevog(tmp_path, mir, p)
+    t = otvety(mir)
+    assert len(t) == 2 and t[0].index('первая') < t[0].index('вторая') < t[0].index('третья') and t[1].endswith('следующая')
+    assert state['outbox_poslano'] == ['20261223T120000-00.json', '20261223T120000-01.json', '20261223T120000-02.json', '20261223T120100-00.json']
+    b.opros(state, sohranit=lambda s: None)
+    assert len(otvety(mir)) == 2                                                  # повторно не шлём

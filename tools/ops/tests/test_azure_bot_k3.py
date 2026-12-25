@@ -46,3 +46,15 @@ def test_k3_drugie_trevogi_ne_trogayut_k3(tmp_path):
     b, _ = bot(tmp_path, mir, outbox=str(tmp_path / 'outbox'))
     _opros(tmp_path, b, state, *_faily((12, 'остановлено: vm1')))
     assert [m for m, _ in mir.tg].count('editMessageText') == 0 and len(otvety(mir)) == 1 and state['k3'] == {'mid': 501}
+
+
+def test_k3_potolki_gpt_i_servisov_kazhdyj_svoj_sluchaj_svoe_soobshchenie(tmp_path):
+    """К3 трёх видов (Azure не читается, потолок GPT, потолки сервисов) — у каждого своё сообщение, повтор и «снова работает» правят именно его."""
+    mir, state = Mir(), {}
+    b, _ = bot(tmp_path, mir, outbox=str(tmp_path / 'outbox'))
+    _opros(tmp_path, b, state, *_faily((10, NE_CHITAETSYA), (11, '❗ потолок GPT по токенам не работает уже 30 мин: нет цены'),
+                                       (12, '❗ потолки сервисов по счёту Azure не работают уже 31 мин: 429')))
+    assert len(otvety(mir)) == 3 and state['k3']['mid'] == 501 and state['k3_gpt']['mid'] == 502 and state['k3_servisy']['mid'] == 503
+    _opros(tmp_path, b, state, *_faily((13, '❗ потолок GPT по токенам не работает уже 30 мин: нет цены'), (14, 'потолок GPT по токенам снова работает (не работал 47 мин)')))
+    prav = [d for m, d in mir.tg if m == 'editMessageText']
+    assert len(otvety(mir)) == 3 and [d['message_id'] for d in prav] == [502, 502] and state['k3_gpt'] is None and state['k3_servisy']['mid'] == 503
