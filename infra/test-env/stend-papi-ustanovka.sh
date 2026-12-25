@@ -19,7 +19,7 @@ set -euo pipefail
 cd /
 
 MODE="${1:-proverka}"
-TS=$(date +%Y%m%d-%H%M%S)
+TS=$(date +%Y%m%d-%H%M%S)-$$   # с номером процесса: vkl и otkat в одну секунду не пишут в одну папку бэкапа
 TSEL=7032cec40b85e0e952a3f7a9b244947871747612   # main: TRIAL_OWN_KEY в compose стенда (c13370b5c), отказ партнёру timeout, «за сутки» 24 ч
 POTOLOK=ad81f5b996af2b6649077dbe1bdf5ada8d97441c # main: потолок ожидания в воркере (тревога директору)
 
@@ -49,6 +49,7 @@ PS=/mnt/test-sreda/stend/worker/papi             # папка второго в�
 P=$K$PS
 TOKEN_NEW=$REPO/tools/ops/worker-token-new.sh
 BAK=$K/opt/remlab-test/bak-papi-$TS
+BAK_P=$K/mnt/test-sreda/bak-papi-$TS             # otkat: папка papi (может быть большой) — на тот же диск /mnt/test-sreda, не на корень
 DOBAVLENO=$K/opt/remlab-test/papi-dobavleno.txt   # какие строки stend.env добавил vkl (для otkat); root, 600
 SVC_USER=remlab-stend-worker
 ST_USER=remlab-test
@@ -70,6 +71,7 @@ fail() { log "ОТКАЗ: $*"; exit 1; }
 ok() { log "  ок: $*"; }
 plokho=0
 ploho() { log "  ОШИБКА: $*"; plokho=1; }
+krasno_stop() { [ "$plokho" = 0 ] || fail "$1 красный — дальше не иду (сделанное до него: sudo bash $0 otkat; бэкап stend.env — $BAK)"; }
 
 # в тесте владельцев не меняем и чужим пользователем не ходим (заглушки systemctl/journalctl/git — в PATH теста)
 own()  { [ "${PAPI_TEST:-0}" = 1 ] || chown "$@"; }
@@ -211,10 +213,11 @@ shag4() {
   else
     as_stend sed -i '/^PARTNER_API=/d' "$ENVF"; as_stend sh -c 'printf "PARTNER_API=1\n" >> "$1"' sh "$ENVF"; izm=1; dobavleno PARTNER_API; log "  PARTNER_API=1 добавлен"
   fi
-  [ "$(grep -c '^TRIAL_WORKER_TOKENS=.*dev-stend=' "$ENVF")" = 1 ] && ok "4. dev-stend остался в TRIAL_WORKER_TOKENS" || ploho "4. dev-stend пропал из TRIAL_WORKER_TOKENS"
+  [ "$(grep -c '^TRIAL_WORKER_TOKENS=.*dev-stend=' "$ENVF" || true)" = 1 ] && ok "4. dev-stend в TRIAL_WORKER_TOKENS на месте" || ploho "4. dev-stend нет в TRIAL_WORKER_TOKENS (первый воркер получит 401)"
   [ "$(grep -c '^TRIAL_WORKER_TOKENS=.*papi-stend=' "$ENVF")" = 1 ] && ok "4. papi-stend в TRIAL_WORKER_TOKENS" || ploho "4. papi-stend нет в TRIAL_WORKER_TOKENS"
   [ "$(grep '^TRIAL_OWN_KEY=' "$ENVF" | tail -n 1 | cut -d= -f2- | tr -d '\n' | wc -c)" -ge 32 ] && ok "4. TRIAL_OWN_KEY ≥ 32 знаков" || ploho "4. TRIAL_OWN_KEY короче 32 знаков"
   [ "$(stat -c '%a' "$ENVF")" = 600 ] && ok "4. stend.env 600" || ploho "4. stend.env права $(stat -c '%a' "$ENVF")"
+  krasno_stop "шаг 4 (stend.env; app не перезапускаю)"
   if [ "$izm" = 1 ]; then
     if stend_zapushchen; then
       local rc=0; as_stend "$STEND_SH" obnovit app || rc=$?
@@ -261,7 +264,13 @@ vkl)
   [ -f "$SYSD/$U1.service" ] && [ -f "$WENV" ] || fail "нет первого воркера — дальше не иду"
   [ "$(systemctl is-active "$U2" 2>/dev/null || true)" = active ] && fail "$U2 уже работает — сперва otkat или stop"
   inst -d -m 700 -o root -g root "$BAK"
-  shag0; shag1; shag2; shag3; shag4; shag5
+  krasno_stop "основа"
+  shag0; krasno_stop "шаг 0"
+  shag1; krasno_stop "шаг 1"
+  shag2; krasno_stop "шаг 2"
+  shag3; krasno_stop "шаг 3"
+  shag4; krasno_stop "шаг 4"
+  shag5; krasno_stop "шаг 5"
   sostoyanie
   [ "$plokho" = 0 ] && log "=== vkl: шаги 1–5 зелёные. Запуск: sudo bash $0 pusk" || { log "=== vkl: есть ОШИБКИ выше — не запускать, разобрать"; exit 1; }
   ;;
@@ -270,7 +279,8 @@ pusk)
   systemctl start "$U2" || fail "$U2 не стартовал"
   sleep "${PAPI_ZHDAT_S:-20}"
   [ "$(systemctl is-active "$U2" 2>/dev/null || true)" = active ] && ok "$U2 active" || ploho "$U2 не active"
-  zh=$(journalctl -u "$U2" -n 40 --no-pager -o cat 2>/dev/null | grep -v -i -E 'token|key=' || true)
+  # строки, где может стоять секрет, в вывод не берём (токен, ключ, Bearer, пароль, секрет)
+  zh=$(journalctl -u "$U2" -n 40 --no-pager -o cat 2>/dev/null | grep -v -i -E 'token|key|bearer|authorization|passw|secret|sekret' || true)
   printf '%s\n' "$zh" | grep -q -E '\b(401|403)\b' && ploho "в журнале 401/403 — токен не принят (TRIAL_WORKER_TOKENS в app?)" || ok "нет 401/403"
   printf '%s\n' "$zh" | grep -q 'worker_instance_conflict' && ploho "409 worker_instance_conflict — второй экземпляр papi-stend?" || ok "нет 409"
   log "последние строки журнала: $(printf '%s\n' "$zh" | tail -n 4 | cut -c1-200 | tr '\n' '|')"
@@ -278,7 +288,11 @@ pusk)
   ;;
 otkat)
   inst -d -m 700 -o root -g root "$BAK"
-  if [ "$(systemctl is-active "$U2" 2>/dev/null || true)" = active ]; then systemctl stop "$U2" && ok "$U2 остановлен"; fi
+  if [ "$(systemctl is-active "$U2" 2>/dev/null || true)" = active ]; then
+    systemctl stop "$U2" || fail "$U2 не остановился — файлы под работающей службой не трогаю"
+    [ "$(systemctl is-active "$U2" 2>/dev/null || true)" = active ] && fail "$U2 всё ещё active — файлы не трогаю"
+    ok "$U2 остановлен"
+  fi
   if [ -f "$ENVF" ]; then
     inst -m 600 -o root -g root "$ENVF" "$BAK/stend.env"
     log "  бэкап stend.env: $BAK/stend.env"
@@ -294,12 +308,13 @@ otkat)
     [ "$(grep -c '^TRIAL_WORKER_TOKENS=.*dev-stend=' "$ENVF" || true)" = 1 ] && ok "dev-stend на месте" || ploho "dev-stend пропал"
     if [ "$izm" = 1 ] && stend_zapushchen; then rc=0; as_stend "$STEND_SH" obnovit app || rc=$?; [ "$rc" = 0 ] && ok "stend.sh obnovit app" || ploho "obnovit app rc=$rc"; fi
   fi
-  for f in "$SYSD/$U2.service" "$SYSD/$U2.service.d" "$PENV" "$PTOK" "$P"; do
+  for f in "$SYSD/$U2.service" "$SYSD/$U2.service.d" "$PENV" "$PTOK"; do
     [ -e "$f" ] && { mv "$f" "$BAK/" && log "  $f → $BAK/"; }
   done
+  if [ -e "$P" ]; then inst -d -m 700 -o root -g root "$BAK_P"; mv "$P" "$BAK_P/" && log "  $P → $BAK_P/ (тот же диск)"; fi
   systemctl daemon-reload || true
   [ ! -e "$SYSD/$U2.service" ] && [ ! -e "$PTOK" ] && ok "юнит и токен убраны (в $BAK)" || ploho "юнит или токен остались"
   [ -f "$SYSD/$U1.service" ] && [ -f "$WENV" ] && ok "первый воркер не тронут" || ploho "первого воркера нет!"
-  [ "$plokho" = 0 ] && log "=== otkat готов; файлы — в $BAK (root, 700)" || { log "=== otkat: есть ОШИБКИ выше"; exit 1; }
+  [ "$plokho" = 0 ] && log "=== otkat готов; файлы — в $BAK и $BAK_P (root, 700)" || { log "=== otkat: есть ОШИБКИ выше"; exit 1; }
   ;;
 esac

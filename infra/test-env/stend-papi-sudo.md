@@ -101,7 +101,7 @@ Drop-in первого (снимок кода, сеть к шлюзу) копи�
   - `/etc/systemd/system/remlab-stend-papi.service` и `remlab-stend-papi.service.d`
   - `/etc/remlab-stend-worker/env-papi`
   - `/etc/remlab-stend-worker/token-papi`
-  - `/mnt/test-sreda/stend/worker/papi`
+  - `/mnt/test-sreda/stend/worker/papi` — в `/mnt/test-sreda/bak-papi-<время>` (700, тот же диск: на корне места мало, папка может быть большой)
 
   Затем `sudo systemctl daemon-reload`.
 - Первый воркер `remlab-stend-worker`, записи и код откат не затрагивает.

@@ -54,10 +54,11 @@ echo "systemctl $*" >> {log}
 case "$1" in
   is-active) s=$(cat {st}/"$2" 2>/dev/null || echo inactive); echo "$s"; [ "$s" = active ];;
   start) echo active > {st}/"$2";;
-  stop) echo inactive > {st}/"$2";;
+  stop) [ -f {st}/stop-ne-idet ] && exit 1; echo inactive > {st}/"$2";;
 esac
 """)
-    _x(fb / "journalctl", "#!/bin/sh\necho 'trial-worker/1 старт: https://192.168.0.44:8443'\n")
+    # журнал: обычная строка + то, что тест положит в {st}/zhurnal (401, 409, строки с секретами)
+    _x(fb / "journalctl", f"#!/bin/sh\necho 'trial-worker/1 старт: https://192.168.0.44:8443'\ncat {st}/zhurnal 2>/dev/null\nexit 0\n")
     _x(fb / "git", """#!/bin/sh
 [ "$1" = -C ] && shift 2
 case "$1" in
@@ -121,8 +122,23 @@ def snimok(k: Path) -> dict:
     return out
 
 
+ZH_SEKRET = "SEKRET-IZ-ZHURNALA-0123456789"
+
+
+def systemctl_tolko_papi(m) -> None:
+    """Скрипт трогает только второй воркер: каждый вызов systemctl — про remlab-stend-papi или daemon-reload (r6 п. 1)."""
+    vyz = [s for s in m["log"].read_text().splitlines() if s.startswith("systemctl ")]
+    assert vyz
+    for s in vyz:
+        assert "remlab-stend-worker" not in s and (s == "systemctl daemon-reload" or s.endswith(" remlab-stend-papi")), s
+
+
+def bak_stend_env(m) -> list[Path]:
+    return sorted((m["k"] / "opt/remlab-test").glob("bak-papi-*/stend.env"))
+
+
 def sekrety(m) -> list[str]:
-    s = [DEV_TOK, VERCEL]
+    s = [DEV_TOK, VERCEL, ZH_SEKRET]
     tok = m["etc"] / "token-papi"
     if tok.exists():
         s.append(tok.read_text())
@@ -161,8 +177,12 @@ def test_proverka_nichego_ne_menyaet(mir):
 
 
 def test_vkl_shagi_1_5(mir):
+    do = mir["envf"].read_bytes()
     r = run(mir, "vkl")
     assert r.returncode == 0, r.stdout + r.stderr
+    systemctl_tolko_papi(mir)
+    bak = bak_stend_env(mir)
+    assert len(bak) == 1 and bak[0].read_bytes() == do, "бэкап stend.env — до правки (r6 п. 4)"
     vyz = mir["log"].read_text()
     assert "PRIMENIT" not in vyz and "WKOD" not in vyz, "выпуск свежий — пересборки нет"
     tok = (mir["etc"] / "token-papi").read_text()
@@ -233,10 +253,62 @@ def test_vkl_peresborka_ne_udalas_dalshe_ne_idet(mir):
 
 def test_pusk(mir):
     assert run(mir, "vkl").returncode == 0
+    # в журнале службы — строки с секретами: в вывод и журнал скрипта они не попадают (r6 п. 3)
+    (mir["st"] / "zhurnal").write_text(f"TRIAL_WORKER_TOKEN={ZH_SEKRET}\nzapros key={ZH_SEKRET}\nAuthorization: Bearer {ZH_SEKRET}\n"
+                                      f"gateway api_key {ZH_SEKRET}\nopros: zadaniya net\n")
     r = run(mir, "pusk")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "systemctl start remlab-stend-papi" in mir["log"].read_text()
+    assert "opros: zadaniya net" in r.stdout, "обычные строки журнала показываются"
+    systemctl_tolko_papi(mir)
     bez_sekretov(mir, r)
+
+
+@pytest.mark.parametrize("stroka,znak", [("POST /claim -> 401 unauthorized", "401/403"), ("POST /claim -> 403", "401/403"),
+                                          ("409 worker_instance_conflict", "409")])
+def test_pusk_krasnyj_zhurnal(mir, stroka, znak):
+    """Журнал с отказом сервера — pusk красный (r6 п. 2)."""
+    assert run(mir, "vkl").returncode == 0
+    (mir["st"] / "zhurnal").write_text(stroka + "\n")
+    r = run(mir, "pusk")
+    assert r.returncode == 1 and "ОШИБКА" in r.stdout and znak in r.stdout
+
+
+def test_pusk_ne_active_krasnyj(mir):
+    assert run(mir, "vkl").returncode == 0
+    _x(mir["fb"] / "systemctl", f"#!/bin/sh\necho \"systemctl $*\" >> {mir['log']}\n[ \"$1\" = is-active ] && {{ echo failed; exit 3; }}\nexit 0\n")
+    r = run(mir, "pusk")
+    assert r.returncode == 1 and "не active" in r.stdout
+
+
+def test_vkl_korotkij_token_stop_srazu(mir):
+    """Красный шаг 1 — дальше не идёт: stend.env не тронут, app не перезапущен, env-papi нет (r6 п. 2, 6)."""
+    do = mir["envf"].read_bytes()
+    (mir["etc"] / "token-papi").write_text("korotkij")
+    r = run(mir, "vkl")
+    assert r.returncode == 1 and "короче 40" in r.stdout and "шаг 1 красный" in r.stdout
+    assert mir["envf"].read_bytes() == do
+    assert "obnovit" not in mir["log"].read_text() and not (mir["etc"] / "env-papi").exists()
+    assert not (mir["sd"] / "remlab-stend-papi.service").exists()
+
+
+def test_vkl_net_dev_stend_stop_do_perezapuska_app(mir):
+    """dev-stend нет в TRIAL_WORKER_TOKENS — шаг 4 красный: app не перезапускается, юнит не ставится (r6 п. 2, 6)."""
+    mir["envf"].write_text(mir["envf"].read_text().replace("dev-stend=", "drugoj="))
+    r = run(mir, "vkl")
+    assert r.returncode == 1 and "dev-stend нет" in r.stdout and "шаг 4" in r.stdout
+    assert "obnovit" not in mir["log"].read_text()
+    assert not (mir["sd"] / "remlab-stend-papi.service").exists()
+    assert len(bak_stend_env(mir)) == 1, "бэкап stend.env сделан до правки"
+
+
+def test_vkl_pri_zhivom_papi_otkaz(mir):
+    """Второй воркер уже работает — vkl ничего не меняет (r6 п. 5)."""
+    (mir["st"] / "remlab-stend-papi").write_text("active\n")
+    do = snimok(mir["k"])
+    r = run(mir, "vkl")
+    assert r.returncode == 1 and "уже работает" in r.stdout
+    assert snimok(mir["k"]) == do
 
 
 def test_otkat_ubiraet_svoe_pervyj_vorker_ne_trogaet(mir):
@@ -244,8 +316,15 @@ def test_otkat_ubiraet_svoe_pervyj_vorker_ne_trogaet(mir):
     wenv = (mir["etc"] / "env").read_text()
     assert run(mir, "vkl").returncode == 0
     assert run(mir, "pusk").returncode == 0
+    (mir["stend"] / "worker/papi/trial/zadanie.txt").write_text("x")
+    posle_vkl = mir["envf"].read_bytes()
     r = run(mir, "otkat")
     assert r.returncode == 0, r.stdout + r.stderr
+    systemctl_tolko_papi(mir)
+    bak = bak_stend_env(mir)
+    assert len(bak) == 2 and posle_vkl in [b.read_bytes() for b in bak], "otkat делает свой бэкап stend.env до правки (r6 п. 4)"
+    pp = list((mir["k"] / "mnt/test-sreda").glob("bak-papi-*/papi/trial/zadanie.txt"))
+    assert pp, "папка papi — в бэкап на том же диске /mnt/test-sreda"
     se = mir["envf"].read_text().splitlines()
     assert f"TRIAL_WORKER_TOKENS=dev-stend={DEV_HASH}" in se
     assert not any(s.startswith(("TRIAL_OWN_KEY=", "PARTNER_API=")) for s in se), "строки, добавленные vkl, убраны"
@@ -270,6 +349,25 @@ def test_otkat_ne_trogaet_klyuch_kotoryj_byl_do_vkl(mir):
     se = mir["envf"].read_text().splitlines()
     assert f"TRIAL_OWN_KEY={prezhnij}" in se and "PARTNER_API=1" in se, "чужое (заданное до vkl) откат не трогает"
     assert "papi-stend" not in mir["envf"].read_text()
+
+
+def test_otkat_stop_ne_udalsya_fajly_ne_trogaet(mir):
+    assert run(mir, "vkl").returncode == 0
+    assert run(mir, "pusk").returncode == 0
+    (mir["st"] / "stop-ne-idet").write_text("")
+    se = mir["envf"].read_bytes()
+    r = run(mir, "otkat")
+    assert r.returncode == 1 and "не остановился" in r.stdout
+    assert (mir["sd"] / "remlab-stend-papi.service").exists() and (mir["etc"] / "token-papi").exists()
+    assert mir["envf"].read_bytes() == se
+
+
+def test_net_rm_kill_stdin_v_skripte():
+    """Сторож границ (r6 п. 7): вне комментариев нет rm, kill, /dev/stdin и install из трубы."""
+    kod = [s for s in SKRIPT.read_text(encoding="utf-8").splitlines() if not s.lstrip().startswith("#")]
+    tekst = "\n".join(s.split(" # ")[0] for s in kod)
+    for zapret in (r"(^|[\s;&|(])rm\s", r"\bkill\b", r"\bpkill\b", r"/dev/stdin", r"\|\s*(sudo\s+)?install\b", r"<<"):
+        assert not re.search(zapret, tekst), zapret
 
 
 def test_yunit_s_install_ne_propuskaet(mir):
