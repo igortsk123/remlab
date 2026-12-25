@@ -50,10 +50,14 @@ export const PACK_NAME: Record<PackKind, string> = { test: "Тестовый", p
 /** Доля израсходованного, целые %: 7 из 10 → 30. Пакета нет — 0. */
 export const usedPercent = (remaining: number, size: number): number => (size > 0 ? Math.min(100, Math.max(0, Math.round(((size - remaining) / size) * 100))) : 0);
 
-/** Подпись справа над полосой: «30 % израсходовано», «90 % израсходовано · мало». */
-export function usedLabel(remaining: number, size: number, state: LimitState): string {
-  return `${usedPercent(remaining, size)}\u00a0% израсходовано${state === "low" ? " · мало" : ""}`;
-}
+/** Доля остатка, целые %: 7 из 10 → 70. Пакета нет — 0. Полоса показывает именно её. */
+export const remainingPercent = (remaining: number, size: number): number => (size > 0 ? 100 - usedPercent(remaining, size) : 0);
+
+/** Сколько потрачено: 10 − 7 → 3 (не меньше 0). */
+export const spent = (remaining: number, size: number): number => Math.max(0, size - remaining);
+
+/** Высота столбика за день, % от места под ним: самый высокий — 80 (сверху остаётся число), день с планировками — не ниже 12, пустой день — 0 (рисуем тонкую серую черту). */
+export const barPercent = (share: number, n: number): number => (n > 0 ? Math.max(12, Math.round(share * 80)) : 0);
 
 /** Ступень сетки: «от `from` до `to` штук за месяц — `rub` ₽ за штуку». Последняя — без верхней границы (`to` = null). */
 export type Tier = { from: number; to: number | null; rub: number; label: string };

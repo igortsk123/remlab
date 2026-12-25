@@ -23,9 +23,9 @@ function Tour({ p }: { p: PlanItem }) {
   if (!p.tourUntil) return <span className="text-tertiary">—</span>;
   const left = leftText(p.daysLeft) ?? (p.status === "expired" ? "срок вышел" : null);
   return (
-    <span className="flex flex-col">
-      <span className="whitespace-nowrap tabular-nums text-primary">{fmtDate(p.tourUntil)}</span>
-      {left && <span className="whitespace-nowrap text-xs text-tertiary">{left}</span>}
+    <span className="whitespace-nowrap tabular-nums text-primary" title={left ?? undefined}>
+      {fmtDate(p.tourUntil)}
+      {left && <span className="text-tertiary"> · {left}</span>}
     </span>
   );
 }
@@ -35,7 +35,7 @@ function Banner() {
     <div role="alert" className="flex flex-col gap-3 rounded-xl border border-error_subtle bg-error-primary p-4 text-error-primary md:flex-row md:items-center md:gap-4">
       <AlertTriangle aria-hidden className="size-5 shrink-0" />
       <div className="min-w-0 flex-1 text-sm">
-        <p className="font-semibold">Лимит истёк</p>
+        <p className="font-semibold">Пакет закончился</p>
         <p className="mt-0.5">Новые планировки не принимаются, принятые обрабатываются. Чтобы продолжить, пополните пакет.</p>
       </div>
       <Button size="sm" color="primary" href="/lk/limit" className="w-full md:w-auto">Пополнить пакет</Button>

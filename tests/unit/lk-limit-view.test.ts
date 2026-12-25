@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barHeights, currentTier, lowAtOf, monthName, plan, plural, qtyForTier, quote, resetLabel, shortDate, stateOf, tiers, total14, usedLabel, usedPercent } from "@/lib/lk/limit-view";
+import { barHeights, barPercent, remainingPercent, spent, currentTier, lowAtOf, monthName, plan, plural, qtyForTier, quote, resetLabel, shortDate, stateOf, tiers, total14, usedPercent } from "@/lib/lk/limit-view";
 
 // Кабинет партнёра → «Лимит» (кадры 4, 4а, 4б, 4г): подписи, цвет полосы, порог письма, ступени цен, столбики.
 
@@ -42,9 +42,6 @@ describe("цвет полосы и порог письма", () => {
 describe("полоса и подписи", () => {
   it("7 из 10 — 30 % израсходовано; 1 из 10 — 90 % и «мало»; 0 из 10 — 100 %; пакета нет — 0 %", () => {
     expect(usedPercent(7, 10)).toBe(30);
-    expect(usedLabel(7, 10, "active")).toBe("30\u00a0% израсходовано");
-    expect(usedLabel(1, 10, "low")).toBe("90\u00a0% израсходовано · мало");
-    expect(usedLabel(0, 10, "exhausted")).toBe("100\u00a0% израсходовано");
     expect(usedPercent(0, 0)).toBe(0);
     expect(usedPercent(-3, 10)).toBe(100);
     expect(usedPercent(20, 10)).toBe(0);
@@ -106,5 +103,24 @@ describe("14 дней", () => {
   it("дата — «23 дек», по Лондону, без точки", () => {
     expect(shortDate("2026-12-23T14:20:00Z")).toBe("23 дек");
     expect(shortDate("2026-12-01T00:30:00Z")).toBe("1 дек");
+  });
+});
+
+describe("правки d1: полоса — остаток, столбики с числами", () => {
+  it("полоса показывает остаток: 7 из 10 — 70 %, 1 из 10 — 10 %, 0 из 10 — 0 %, пакета нет — 0 %", () => {
+    expect(remainingPercent(7, 10)).toBe(70);
+    expect(remainingPercent(1, 10)).toBe(10);
+    expect(remainingPercent(0, 10)).toBe(0);
+    expect(remainingPercent(0, 0)).toBe(0);
+  });
+  it("«потрачено»: 10 − 7 = 3; не уходит в минус", () => {
+    expect(spent(7, 10)).toBe(3);
+    expect(spent(0, 10)).toBe(10);
+    expect(spent(12, 10)).toBe(0);
+  });
+  it("столбик дня: самый высокий — 80 %, день с планировкой — не ниже 12 %, пустой — 0", () => {
+    expect(barPercent(1, 5)).toBe(80);
+    expect(barPercent(0.05, 1)).toBe(12);
+    expect(barPercent(0, 0)).toBe(0);
   });
 });

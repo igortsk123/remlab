@@ -22,7 +22,7 @@ const sectionsOf = (area: Props["area"]): MenuSection[] => (area === "admin" ? [
 function Brand() {
   return (
     <div className="flex items-center gap-3">
-      <span aria-hidden className="size-6 rounded-full bg-brand-solid" />
+      <span aria-hidden className="flex size-6 items-center justify-center rounded-md bg-brand-solid text-sm font-semibold text-white">R</span>
       <span className="text-lg font-semibold text-primary">RemLab ЛК</span>
     </div>
   );

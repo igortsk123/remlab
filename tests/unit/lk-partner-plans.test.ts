@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_QUERY, LABEL_MAX, STATUS_LABEL, cleanLabel, daysWord, fmtCreated, fmtDate, isFiltered, leftText, parseQuery, shortId, toParams } from "@/lib/lk/plans-view";
+import { DEFAULT_QUERY, LABEL_MAX, STATUS_LABEL, cleanLabel, daysWord, fmtCreated, fmtDate, fmtStamp, isFiltered, leftText, parseQuery, shortId, toParams } from "@/lib/lk/plans-view";
 
 // Экран «Задания» кабинета партнёра — чистые функции (T-20261223-lk-dizajn, правки 2 и 3 владельца, TG 5225): подписи, фильтры, «Ваш номер», срок тура словами.
 
@@ -45,10 +45,12 @@ describe("срок тура словами", () => {
     expect(leftText(-3)).toBe("срок вышел");
     expect(leftText(null)).toBeNull();
   });
-  it("даты — по Москве: ДД.ММ.ГГГГ и «ДД.ММ, ЧЧ:ММ»; в 23:30 UTC уже следующий день", () => {
-    expect(fmtDate("2027-01-22T10:00:00Z")).toBe("22.01.2027");
-    expect(fmtDate("2026-12-31T22:30:00Z")).toBe("01.01.2027");
-    expect(fmtCreated("2026-12-23T11:20:00Z")).toBe("23.12, 14:20");
+  it("даты — один вид, как в «Админе», по Москве: «22 янв 2027», «23 дек, 14:20»; в 22:30 UTC уже следующий день", () => {
+    expect(fmtDate("2027-01-22T10:00:00Z")).toBe("22 янв 2027");
+    expect(fmtDate("2026-12-31T22:30:00Z")).toBe("1 янв 2027");
+    expect(fmtCreated("2026-12-23T11:20:00Z")).toBe("23 дек, 14:20");
+    expect(fmtStamp("2026-12-24T16:32:00Z")).toBe("24 дек 2026, 19:32");
+    expect(fmtCreated("2026-05-09T09:05:00Z")).toBe("9 мая, 12:05");
   });
 });
 

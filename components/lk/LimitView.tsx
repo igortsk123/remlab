@@ -9,16 +9,16 @@ import { Button } from "@/components/base/buttons/button";
 import { BUYER_TEXT } from "@/contracts/partner-api";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num } from "@/lib/admin/partners-view";
-import { PACK_NAME, barHeights, currentTier, monthName, plan, qtyForTier, resetLabel, shortDate, tiers, total14, usedLabel, usedPercent, type LimitData, type LimitState } from "@/lib/lk/limit-view";
+import { PACK_NAME, barHeights, currentTier, monthName, plan, qtyForTier, resetLabel, shortDate, tiers, total14, remainingPercent, spent, barPercent, type LimitData, type LimitState } from "@/lib/lk/limit-view";
 import { InvoiceLink, TopupDialog, type SentRequest } from "@/components/lk/TopupDialog";
 
 const FILL: Record<LimitState, string> = { active: "bg-brand-solid", low: "bg-[var(--color-bg-warning-solid)]", exhausted: "bg-error-solid" };
 
 function Bar({ state, remaining, size }: { state: LimitState; remaining: number; size: number }) {
-  const used = usedPercent(remaining, size);
+  const left = remainingPercent(remaining, size);
   return (
-    <div role="progressbar" aria-label="Израсходовано из пакета" aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} className="h-2.5 w-full overflow-hidden rounded-full bg-quaternary">
-      <div className={`h-full rounded-full ${FILL[state]}`} style={{ width: `${used}%` }} />
+    <div role="progressbar" aria-label="Осталось в пакете" aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} className="h-2.5 w-full overflow-hidden rounded-full bg-quaternary">
+      <div className={`h-full rounded-full ${FILL[state]}`} style={{ width: `${left}%` }} />
     </div>
   );
 }
@@ -31,7 +31,7 @@ function Banner({ d, onTopup }: { d: LimitData; onTopup: () => void }) {
     <div role={out ? "alert" : "status"} className={`flex flex-col gap-3 rounded-xl border p-4 md:flex-row md:items-center md:gap-4 ${tone}`}>
       <AlertTriangle aria-hidden className="size-5 shrink-0" />
       <div className="min-w-0 flex-1 text-sm">
-        <p className="font-semibold">{out ? "Лимит истёк" : "Пакет почти закончился"}</p>
+        <p className="font-semibold">{out ? "Пакет закончился" : "Пакет почти закончился"}</p>
         <p className="mt-0.5">
           {out
             ? `Пакет «${PACK_NAME[d.pack]}» (${plan(d.size)}) закончился: новые планировки не принимаются, принятые обрабатываются. Чтобы продолжить, пополните лимит.`
@@ -49,12 +49,11 @@ function Legend() {
   const rows: { color: string; title: string; text: string }[] = [
     { color: "bg-brand-solid", title: "Норма", text: "пакет расходуется спокойно" },
     { color: "bg-[var(--color-bg-warning-solid)]", title: "Мало", text: "осталось 15 % и меньше, мы пишем письмо на почту" },
-    { color: "bg-error-solid", title: "Пакет кончился", text: "новые планировки не принимаются" },
+    { color: "bg-error-solid", title: "Пакет закончился", text: "новые планировки не принимаются" },
   ];
   return (
     <div className="card flex flex-col gap-4">
-      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Когда пакет заканчивается</div>
-      <p className="text-sm text-tertiary">Цвет полосы выше подскажет, сколько осталось.</p>
+      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Цвет полосы</div>
       <ul className="flex flex-col gap-3">
         {rows.map((r) => (
           <li key={r.title} className="flex items-start gap-3 text-sm text-secondary">
@@ -80,10 +79,11 @@ function Days({ d }: { d: LimitData }) {
     <div className="card flex flex-col gap-4">
       <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Последние 14 дней · всего {num(total14(d.days))}</div>
       <p className="text-sm text-tertiary">Сколько планировок вы отправляли в день.</p>
-      <div className="mt-auto flex h-24 items-end gap-1.5 md:gap-2" role="img" aria-label={`Планировок по дням за 14 дней: ${d.days.map((x) => x.n).join(", ")}`}>
+      <div className="mt-auto flex h-28 items-end gap-1.5 md:gap-2" role="img" aria-label={`Планировок по дням за 14 дней: ${d.days.map((x) => x.n).join(", ")}`}>
         {d.days.map((x, i) => (
-          <div key={x.day} className="flex h-full min-w-0 flex-1 items-end">
-            <div className={`w-full rounded-full ${i === last ? "bg-brand-solid" : "bg-quaternary"}`} style={{ height: x.n > 0 ? `${Math.max(14, Math.round(h[i]! * 100))}%` : "4px" }} />
+          <div key={x.day} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
+            {x.n > 0 && <span className="text-xs tabular-nums text-secondary">{x.n}</span>}
+            <div className={`w-full rounded-full ${x.n > 0 ? "bg-brand-solid" : "bg-quaternary"}`} style={{ height: x.n > 0 ? `${barPercent(h[i]!, x.n)}%` : "2px" }} />
           </div>
         ))}
       </div>
@@ -213,19 +213,19 @@ export function LimitView() {
         <div>
           <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Пакет «{PACK_NAME[d.pack]}»</div>
           <p className="mt-1 text-sm text-tertiary">
-            Каждая отправленная планировка уменьшает остаток.{" "}
-            {d.lowMail ? `Письмо придёт, когда останется ${plan(d.lowAt)} (порог 15 %).` : "Письмо о малом остатке выключено."}
+            {d.lowMail ? `Письмо придёт, когда останется ${num(d.lowAt)}` : "Письмо о малом остатке выключено"}
           </p>
         </div>
         {empty ? (
           <p className="note">Планировки ещё не выданы. Нажмите «Пополнить» — выставим счёт на оплату.</p>
         ) : (
           <>
-            <div className="flex flex-col gap-1 text-sm sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
-              <span className="whitespace-nowrap text-md font-semibold text-primary">Осталось {num(d.remaining)} из {num(d.size)}</span>
-              <span className="text-tertiary">{usedLabel(d.remaining, d.size, d.state)}</span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-display-xs font-semibold text-primary">{num(d.remaining)}</span>
+              <span className="text-md text-tertiary">осталось из {num(d.size)}</span>
             </div>
             <Bar state={d.state} remaining={d.remaining} size={d.size} />
+            <p className="text-xs text-tertiary">потрачено {num(spent(d.remaining, d.size))}</p>
             <p className="text-xs text-tertiary">
               {d.issuedAt ? `Пакет выдан ${shortDate(d.issuedAt)} · ` : ""}
               {d.pack === "test" ? "тестовый" : "платный"}, {plan(d.size)}

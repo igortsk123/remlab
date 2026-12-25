@@ -79,13 +79,25 @@ export function leftText(daysLeft: number | null): string | null {
 
 // Для партнёров из России — по Москве (как и «месяц» тарифной сетки); на экране «Лимит» даты пока по Лондону, как у всего проекта.
 const MSK = "Europe/Moscow";
-const dm = new Intl.DateTimeFormat("ru-RU", { timeZone: MSK, day: "2-digit", month: "2-digit" });
-const full = new Intl.DateTimeFormat("ru-RU", { timeZone: MSK, day: "2-digit", month: "2-digit", year: "numeric" });
-const hm = new Intl.DateTimeFormat("ru-RU", { timeZone: MSK, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const stamp = new Intl.DateTimeFormat("ru-RU", { timeZone: MSK, day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+function pick(iso: string) {
+  const p = Object.fromEntries(stamp.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return { day: `${Number(p.day)} ${MONTHS[Number(p.month) - 1]}`, year: p.year, time: `${p.hour}:${p.minute}` };
+}
 
-/** «23.12, 14:20» — по Москве. */
-export const fmtCreated = (iso: string): string => `${dm.format(new Date(iso))}, ${hm.format(new Date(iso))}`;
-/** «24.12.2026, 19:32» — по Москве. */
-export const fmtStamp = (iso: string): string => `${full.format(new Date(iso))}, ${hm.format(new Date(iso))}`;
-/** «22.01.2027» — по Москве. */
-export const fmtDate = (iso: string): string => full.format(new Date(iso));
+/** «23 дек, 14:20» — по Москве, как в «Админе». */
+export const fmtCreated = (iso: string): string => {
+  const t = pick(iso);
+  return `${t.day}, ${t.time}`;
+};
+/** «24 дек 2026, 19:32» — по Москве. */
+export const fmtStamp = (iso: string): string => {
+  const t = pick(iso);
+  return `${t.day} ${t.year}, ${t.time}`;
+};
+/** «22 янв 2027» — по Москве. */
+export const fmtDate = (iso: string): string => {
+  const t = pick(iso);
+  return `${t.day} ${t.year}`;
+};

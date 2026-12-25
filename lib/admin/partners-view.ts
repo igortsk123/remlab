@@ -7,9 +7,9 @@ const LOW_SHARE: number = PAKETY.low_share;
 
 export type PartnerStatus = "active" | "low" | "exhausted" | "stopped";
 
-export const STATUS_LABEL: Record<PartnerStatus, string> = { active: "Активен", low: "Мало осталось", exhausted: "Лимит истёк", stopped: "Остановлен" };
+export const STATUS_LABEL: Record<PartnerStatus, string> = { active: "Активен", low: "Мало осталось", exhausted: "Пакет закончился", stopped: "Остановлен" };
 
-/** Остановлен — всегда «Остановлен»; ноль — «Лимит истёк»; не больше 15 % последнего пополнения — «Мало осталось» (та же граница, что у письма: `crossedLow`). */
+/** Остановлен — всегда «Остановлен»; ноль — «Пакет закончился»; не больше 15 % последнего пополнения — «Мало осталось» (та же граница, что у письма: `crossedLow`). */
 export function statusOf(stopped: boolean, remaining: number, lastTopup: number, share = LOW_SHARE): PartnerStatus {
   if (stopped) return "stopped";
   if (remaining <= 0) return "exhausted";

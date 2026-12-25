@@ -52,7 +52,6 @@ export function KeysView() {
   const header = (
     <div>
       <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Ключи и секрет подписи</div>
-      <p className="mt-1 max-w-[65ch] text-sm text-tertiary">Ключ нужен вашему сайту, чтобы отправлять планировки. Секрет — чтобы ваш сайт проверял наши сообщения.</p>
     </div>
   );
 
