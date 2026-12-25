@@ -3,7 +3,7 @@ tier: 1
 topic: stock-and-dims
 scope: Размеры: наличие, честность, парсер, footprint
 tier2: "../domain/stock-and-dims.md"
-updated: 2026-12-12
+updated: 2026-12-25
 importance: high
 source: manual
 status: working

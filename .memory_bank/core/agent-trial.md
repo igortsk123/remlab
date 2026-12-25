@@ -3,13 +3,13 @@ tier: 1
 topic: agent-trial
 scope: Проба агента (UK) — воркер, стадии, тур /try
 tier2: "../plans/MASTER-agent-trial.md"
-updated: 2026-12-11
+updated: 2026-12-25
 importance: high
 source: _intake/session-scratch.md
 status: working
 source_of_truth: canonical
 last_verified: 2026-12-11
-review_after: 2026-12-24
+review_after: 2027-01-08
 ---
 
 # Проба агента — Tier 1
@@ -18,7 +18,8 @@ review_after: 2026-12-24
 
 ## По коду (подробно — Tier 2, § «Справка по коду»)
 - **Задание:** `app/try/page.tsx` → `POST /api/trial` → `trial_jobs` (`db/init/022-trial-jobs.sql` … 056; 056 — стадии verify/redraw второго прохода); лимиты ADR-0371.
-- **Воркер DEV:** `tools/floorplan/worker.py`, юнит `remlab-trial-worker`; не берёт при < 3 ГБ, ≥ 2 ждущих в heavy-slot, прод не 200, сбоях подряд; стоп чтения — в коде main 97 % (TG 6251), но живая читалка — из снимка v10 (60 % + `OPUS_AGENT_WEEK_HARD/ALLOW` службы); выбор учёток — внешний `UCHETKI_RULES`.
+- **Воркер DEV:** `tools/floorplan/worker.py`, юнит `remlab-trial-worker`; не берёт при < 3 ГБ, ≥ 2 ждущих в heavy-slot, прод не 200, сбоях подряд; стоп чтения — в коде main 97 % (TG 6251); выбор учёток — внешний `UCHETKI_RULES`.
+  Снимок `voronka/ZHIVOY` — только чтение листа; стенд — тот же (`infra/test-env/stend-snimok.sh`).
   **Пул** (с 02.12): N заданий сразу, N = min((своб. ОЗУ − `TRIAL_MEM_MIN_GB`)/`TRIAL_POOL_MB_NA_LIST`,
   запас учёток по `TRIAL_POOL_PCT_NA_CHTENIE`); `TRIAL_POOL_MAX=1` — аварийно по одному.
 - **Стены:** `TRIAL_READER` (ADR-0498): `legacy` (умолч. в коде) — `pipeline.py`; `etazhi` — `try_etazhi.py`; **живой воркер — `etazhi`**.

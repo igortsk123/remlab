@@ -3,7 +3,7 @@ tier: 1
 topic: lessons
 scope: Уроки перед планированием — что НЕ сработало
 tier2: "../lessons/README.md"
-updated: 2026-12-22
+updated: 2026-12-25
 importance: high
 source: manual
 review_after: 2027-01-09
@@ -121,3 +121,4 @@ last_verified: 2026-12-09
 - 21–22.12 (common): перевыпуск туров стёр подкраску (carried_yaw), потолок prewarm, i18n-scan и heic-convert без node_modules, «кошелёк пуст» без слов владельца, деньги в тексте не ловятся, цена обхода → `lessons/dev-ops.md` 1382; к6 E2BIG (переменная >128 КБ → Exited 255), крюк поймал мимо сторожей, forma после платного gen, исключение из рецепта образа, слежение до конца → `lessons/mesh-salad-pool.md` 1383
 - 22–23.12 (common): тест запустил настоящий перевыпуск туров (сторож `test_tury_tolko_glavnaya.py`), SIGPIPE на раннере GitHub, очередь пушей при красном CI и по нагрузке, `tools/ops` — полный набор, `os.environ` → rules-label, `pgrep -f` находит себя, копия git рабочего, стенд (RequiresMountsFor, health по HTTP) → `lessons/dev-ops.md` 1384; числа без источника, глаз на каждый товар, экранирование ❓, состав AD2, поиск машин без порога, PLAN-STUCK → `lessons/memory-process.md` 1385
 - 23–24.12 (common): pgrep нашёл себя, ghcr-вход только чтения затрёт запись, «в main ли» по SHA после rebase, timeout пуша меньше крюка, CI по часам, стенд Г1 без пути к браузерам, простои за сжатием окна / «done» с фоновым shell, пауза сняла Clore, ΔE «в норме» при сером, свод без коммита → `lessons/dev-ops.md` 1386
+- 24–25.12 (common): pgrep по имени очереди (повтор), очередь пуша по HEAD вместо SHA, `*-db.test.ts` без Postgres в приёмке, `sudo install /dev/stdin`, «payment past due» как простой, контекст ≠ лимит, обновление стенда при задании, токены в журнале → `lessons/dev-ops.md` 1387; «защиты» на свою путаницу, «расшифровок нет» без `tasks/*.output`, цена Astra API → `lessons/memory-process.md` 1388; gotovo кодом ≠ годно, `gotovye_gen` подставил соседа → `lessons/mesh-salad-pool.md` 1389

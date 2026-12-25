@@ -3,7 +3,7 @@ tier: 1
 topic: ux-baza
 scope: UI/UX — приёмка экранов
 tier2: "../domain/ux-baza.md"
-updated: 2026-12-24
+updated: 2026-12-25
 importance: med
 source: external:web
 provenance: external

@@ -3,13 +3,13 @@ tier: 2
 topic: ads-autopilot
 scope: Автопилот рекламы на сервере — джобы, пороги, режимы (dry-run/боевой), как выключить
 tier1: ../core/marketing-acquisition.md
-updated: 2026-11-24
+updated: 2026-12-25
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
 last_verified: 2026-11-24
-review_after: "2026-12-24"
+review_after: "2027-01-08"
 ---
 
 # Автопилот рекламы (задеплоен 2026-07-11, режим DRY-RUN)
