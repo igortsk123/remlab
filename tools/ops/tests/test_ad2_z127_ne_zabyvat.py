@@ -59,6 +59,14 @@ def test_staryj_shell_okna_vybiraet_sessiyu_kak_est(tmp_path):
     assert r.stdout.split('\n')[:-1] == ['рабочий c3']                                   # советник пропущен, имя окна подставлено как «рабочий c3»
 
 
+def test_shapka_brifa_c6_rab2_dayot_zadachu():
+    """В снимке у окон c3/c6/c7/rab2 pakardev «задача» была пустой: шапку `[c6 pakardev] Z127 · …` узел не узнавал."""
+    for shapka in ('[c6 pakardev] Z127 · задача', '[rab2 pakardev] Z127 · задача', '[r4 pakardev] Z127 · задача', '[рабочий 4 router] Z127 · задача', '[р3 common] Z127 · задача'):
+        assert U.poruchenie(shapka) == ['brif', 'Z127', []], shapka
+    assert U.poruchenie('[директор] Z127 слово') == ['slovo', 'Z127', []]
+    assert U.poruchenie('[tg-remlab] просто текст') is None
+
+
 def test_imena_okon_pakardev_schitayutsya_rabochimi():
     for nm in ('рабочий 4', 'r3', 'c6', 'rab2'):
         assert E.OKNO_RAB.fullmatch(nm), nm
