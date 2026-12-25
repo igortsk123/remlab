@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { open, seal } from "@/lib/partner-api/secret-box";
-import { addressAllowed, guardedLookup, nameLeadsInside, signatureHeader, signOne, urlAllowed } from "@/lib/partner-api/webhook";
+import { addressAllowed, guardedLookup, internalAllowList, internalAllowed, nameLeadsInside, signatureHeader, signOne, urlAllowed } from "@/lib/partner-api/webhook";
 
 // Вебхук партнёрам (план partner-api-01 § «Ручки v1» п. 8, § «Защита»; П2) без базы и сети: подпись по эталону Standard Webhooks,
 // внутренние адреса — отказ (и по имени после DNS), секрет — шифром ключа сервера с номером ключа.
@@ -123,5 +123,42 @@ describe("секрет — шифром ключа сервера", () => {
     expect(open(a, "p-a ", env)).toBeNull();
     expect(open(a, "", env)).toBeNull();
     expect(open(a.replace(/^v2\./, "v1."), "p-a", env)).toBeNull();
+  });
+});
+
+describe("Z130: приёмник внутри сети стенда — PARTNER_WEBHOOK_INTERNAL_ALLOW", () => {
+  const ON = { PARTNER_WEBHOOK_INTERNAL_ALLOW: "sink.stend:8443" };
+  const fake = (list: { address: string; family: number }[]) =>
+    ((_h: string, _o: unknown, cb: (e: null, a: { address: string; family: number }[]) => void) => cb(null, list)) as never;
+  it("не задано, пусто или мусор (так на проде) — внутренние адреса закрыты как раньше", () => {
+    for (const env of [{}, { PARTNER_WEBHOOK_INTERNAL_ALLOW: "" }, { PARTNER_WEBHOOK_INTERNAL_ALLOW: "10.0.0.5:443,*:443,sink.stend,sink.stend:0,sink.stend:70000,:443" }]) {
+      expect(internalAllowList(env).size).toBe(0);
+      expect(urlAllowed("https://sink.stend:8443/h", env)).toBe(true);   // имя с точкой и так наружное (проверку по DNS делает сохранение)
+      expect(urlAllowed("https://sink:8443/h", env)).toBe(false);
+      expect(urlAllowed("https://10.0.0.5/h", env)).toBe(false);
+    }
+  });
+  it("только точная пара имя:порт и только https без логина; прочее внутреннее закрыто", () => {
+    const env = { PARTNER_WEBHOOK_INTERNAL_ALLOW: " Webhook-Sink:9443 , sink.stend:8443 " };
+    expect([...internalAllowList(env)].sort()).toEqual(["sink.stend:8443", "webhook-sink:9443"]);
+    expect(urlAllowed("https://webhook-sink:9443/hook", env)).toBe(true);
+    expect(urlAllowed("https://WEBHOOK-SINK.:9443/hook", env)).toBe(true);
+    for (const u of ["https://webhook-sink:9444/hook", "https://webhook-sink/hook", "https://webhook-sink:443/hook", "https://other:9443/hook",
+      "http://webhook-sink:9443/hook", "https://user:pw@webhook-sink:9443/hook", "https://10.0.0.5:9443/h", "https://localhost:9443/h", "https://db.internal:9443/h"]) {
+      expect(urlAllowed(u, env), u).toBe(false);
+      expect(internalAllowed(u, env), u).toBe(false);
+    }
+    expect(internalAllowed("https://webhook-sink:9443/hook", env)).toBe(true);
+    expect(internalAllowed("https://webhook-sink:9443/hook", {})).toBe(false);
+    expect(internalAllowed("https://webhook-sink.other:9443/h", env)).toBe(false);                          // чужое имя в список не входит (наружным именем оно годно и без списка)
+  });
+  it("DNS: имя приёмника из списка может вести на внутренний адрес; другие имена и адреса — по-прежнему отказ", async () => {
+    const inner = [{ address: "172.20.0.9", family: 4 }];
+    const ask = (host: string, env: Record<string, string | undefined>) => new Promise<{ err: string | null; addr: unknown }>((res) =>
+      guardedLookup(fake(inner), env)(host, { all: false }, (err, addr) => res({ err: err?.message ?? null, addr })));
+    expect(await ask("sink.stend", ON)).toEqual({ err: null, addr: "172.20.0.9" });
+    expect(await ask("sink.stend", {})).toEqual({ err: "blocked_address", addr: "" });
+    expect(await ask("evil.example", ON)).toEqual({ err: "blocked_address", addr: "" });
+    expect(await ask("sink.stend.evil", ON)).toEqual({ err: "blocked_address", addr: "" });
   });
 });

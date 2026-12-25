@@ -82,8 +82,36 @@ export function addressAllowed(ip: string): boolean {
   return true;
 }
 
-/** Адрес вебхука из карточки партнёра годен: https, без логина, не `localhost`/`.local`/`.internal`, IP-адрес — только наружный. */
-export function urlAllowed(raw: string): boolean {
+/** Только стенд (Z130): `PARTNER_WEBHOOK_INTERNAL_ALLOW="имя:порт[, имя:порт]"` — приёмник сообщений ВНУТРИ закрытой сети стенда (контейнер, у которого нет
+ *  ни точки в имени, ни наружного адреса). Пусто или не задано (на проде всегда) — как было. Только точные пары «имя:порт» (имя — буквы, цифры, точка, дефис;
+ *  IP-адреса, звёздочки и порт «по умолчанию» не принимаются): прочие внутренние адреса остаются закрытыми. */
+export function internalAllowList(env: Env = process.env): Set<string> {
+  const out = new Set<string>();
+  for (const part of (env.PARTNER_WEBHOOK_INTERNAL_ALLOW ?? "").split(",")) {
+    const m = /^([a-z][a-z0-9.-]*):(\d{1,5})$/.exec(part.trim().toLowerCase());
+    const port = m ? Number(m[2]) : 0;
+    if (m && port >= 1 && port <= 65535 && !net.isIP(m[1]!)) out.add(`${m[1]!.replace(/\.+$/, "")}:${port}`);
+  }
+  return out;
+}
+
+/** Адрес из списка `internalAllowList`: https, без логина, имя и порт — точно как в списке. */
+export function internalAllowed(raw: string, env: Env = process.env): boolean {
+  const list = internalAllowList(env);
+  if (!list.size || raw.length > 2048) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" || u.username || u.password) return false;
+    return list.has(`${u.hostname.toLowerCase().replace(/\.+$/, "")}:${u.port || 443}`);
+  } catch {
+    return false;
+  }
+}
+
+/** Адрес вебхука из карточки партнёра годен: https, без логина, не `localhost`/`.local`/`.internal`, IP-адрес — только наружный
+ *  (кроме точной пары из `PARTNER_WEBHOOK_INTERNAL_ALLOW` — только стенд). */
+export function urlAllowed(raw: string, env: Env = process.env): boolean {
+  if (internalAllowed(raw, env)) return true;
   if (raw.length > 2048) return false;
   let u: URL;
   try {
@@ -116,12 +144,14 @@ export function nameLeadsInside(host: string, lookup: typeof dnsLookup = dnsLook
 }
 
 /** DNS для соединения: все адреса имени должны быть наружными, иначе отказ `blocked_address` (проверка на КАЖДОМ соединении). */
-export function guardedLookup(lookup: typeof dnsLookup = dnsLookup) {
+export function guardedLookup(lookup: typeof dnsLookup = dnsLookup, env: Env = process.env) {
+  const hosts = new Set([...internalAllowList(env)].map((e) => e.slice(0, e.lastIndexOf(":"))));   // имена приёмников стенда (порт сверен при сохранении адреса)
   return (host: string, opts: { all?: boolean } | number | undefined, cb: LookupCb): void => {
     lookup(host, { all: true }, (err, list) => {
       if (err) return cb(err, "");
       const all = list as unknown as { address: string; family: number }[];
-      if (!all.length || all.some((a) => !addressAllowed(a.address))) {
+      const own = hosts.has(host.toLowerCase().replace(/\.+$/, ""));
+      if (!all.length || (!own && all.some((a) => !addressAllowed(a.address)))) {
         const e = new Error("blocked_address") as NodeJS.ErrnoException;
         e.code = "EBLOCKED";
         return cb(e, "");
@@ -162,8 +192,8 @@ export async function setWebhook(
   env: Env = process.env,
   lookup: typeof dnsLookup = dnsLookup,
 ): Promise<{ ok: true; secret: string } | { ok: false; error: "bad_url" | "no_server_key" | "not_found" }> {
-  if (!urlAllowed(url)) return { ok: false, error: "bad_url" };
-  if (await nameLeadsInside(new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, ""), lookup)) return { ok: false, error: "bad_url" };
+  if (!urlAllowed(url, env)) return { ok: false, error: "bad_url" };
+  if (!internalAllowed(url, env) && await nameLeadsInside(new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, ""), lookup)) return { ok: false, error: "bad_url" };
   if (!partnerId) return { ok: false, error: "not_found" };
   const secret = newWebhookSecret();
   let enc: string;
@@ -237,7 +267,7 @@ export async function flushPartnerWebhooks(now = new Date(), post: WebhookPost =
       await mark(d.id, sql`status = 'no_url'`);
       return;
     }
-    if (!urlAllowed(d.url)) {
+    if (!urlAllowed(d.url, env)) {
       r.failed++;
       await mark(d.id, sql`status = 'failed', last_error = 'bad_url'`);
       return;

@@ -229,6 +229,27 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     expect(sig(calls[1]!)).toEqual([one(s2.secret, calls[1]!)]);
   });
 
+  it("Z130: приёмник внутри сети стенда (PARTNER_WEBHOOK_INTERNAL_ALLOW) — адрес сохраняется, сообщение уходит; без строки или при другом порте — bad_url, запроса нет", async () => {
+    const key = await partner("p-wh", 10);
+    const ON = { ...env(), PARTNER_WEBHOOK_INTERNAL_ALLOW: "sink:8443" };
+    const inside = ((_h: string, _o: unknown, cb: (e: Error | null, l: unknown) => void) => cb(null, [{ address: "172.20.0.9", family: 4 }])) as never;
+    expect(await L.wh.setWebhook("p-wh", "https://sink2:8443/h", ON, inside)).toEqual({ ok: false, error: "bad_url" });         // имя не из строки
+    expect(await L.wh.setWebhook("p-wh", "https://sink:9443/h", ON, inside)).toEqual({ ok: false, error: "bad_url" });    // порт не тот: имя ведёт внутрь
+    expect(await L.wh.setWebhook("p-wh", "https://sink:8443/h", env(), inside)).toEqual({ ok: false, error: "bad_url" }); // строки нет (как на проде)
+    const set = await L.wh.setWebhook("p-wh", "https://sink:8443/h", ON, inside);
+    if (!set.ok) throw new Error(set.error);
+    await done(await post(key, "ref-sink"));
+    const calls: Call[] = [];
+    expect(await L.wh.flushPartnerWebhooks(tick(), fakePost([{ status: 204 }], calls), ON)).toEqual({ sent: 1, retried: 0, failed: 0, noUrl: 0 });
+    expect(calls[0]!.url).toBe("https://sink:8443/h");
+    const [ev] = await outbox();
+    expect(calls[0]!.headers["webhook-signature"]).toBe(L.wh.signOne(set.secret, ev!.event_id, Number(calls[0]!.headers["webhook-timestamp"]), calls[0]!.body));
+    await pg`update partner_webhook_outbox set status = 'pending', attempts = 0, next_at = now() where id = ${ev!.id}`;          // строку убрали: адрес в карточке остался, но звать нельзя
+    const n = calls.length;
+    expect(await L.wh.flushPartnerWebhooks(tick(), fakePost([{ status: 204 }], calls), env())).toEqual({ sent: 0, retried: 0, failed: 1, noUrl: 0 });
+    expect(calls.length).toBe(n);
+  });
+
   it("ключ сервера сменили без PREV — сообщение не теряется: повтор позже, а не отправка без подписи", async () => {
     const key = await partner("p-wh", 10);
     await L.wh.setWebhook("p-wh", "https://hooks.partner.example/remlab", env());
