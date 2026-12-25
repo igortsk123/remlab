@@ -382,3 +382,53 @@ def test_zamok_i_storozh_ne_povtoryaet(tmp_path, rezh):
     assert R.obhod(str(akt), at('12:01'), otvety=otv, povtor_min=60)['stroki'] == []    # та же строка за час — не дописывается
     assert R.obhod(str(akt), at('13:05'), otvety=otv, povtor_min=60)['stroki'] == []    # бриф без Z — раз на конкретный бриф, не раз в час (круг 4 Д; п. 4 плана: было раз в сутки)
     assert R.obhod(str(akt), at('12:02') + timedelta(days=1), otvety=otv, povtor_min=60)['stroki'] == []   # и через сутки тот же бриф молчит (п. 4: раз на сессию и бриф)
+
+
+# ── метка роли в шапке брифа и квитанция вместо упоминания (24.12 вечер: 12 ложных тревог из 20) ──
+
+@pytest.mark.parametrize('tekst, ozhid', [
+    ('[рабочий 2 router] Z116 · приёмка 5d3fb31d8', ['rol', 'Z116', []]),
+    ('[р3 common] Z76 · помощь по e2e /try/later', ['rol', 'Z76', []]),
+    ('[р3 common] Z120 · правка по приёмке a1, шаг 4', ['rol', 'Z120', []]),
+    ('[р3 common] Z76 · пакет правок Astra', ['brif', 'Z76', []]),                                 # «правок» без приёмки — обычный бриф
+    ('[рабочий 4 common] Z117 · фаза 2\nпринимает приёмка r9', ['brif', 'Z117', []]),           # слово во второй строке — не метка
+    ('[директор] рабочий 2, Z76 — приёмка принята', ['slovo', 'Z76', []]),                          # слово директора — не бриф
+])
+def test_poruchenie_метка_роли(tekst, ozhid):
+    assert U.poruchenie(tekst) == ozhid
+
+
+def test_lenta_квитанция_главнее_чужих_упоминаний_но_новый_бриф_с_номером_главнее_квитанции():
+    pz = [('t1', 'brif', 'Z122', []), ('t3', 'slovo', 'Z101', []), ('t4', 'papka', None, ['T-1-a']), ('t6', 'brif', 'Z5', []), ('t7', 'slovo', 'Z9', [])]
+    papki = {'T-1-a': 'Z77'}
+    assert R.lenta(pz, papki) == [('t1', 'Z122', 'nomer'), ('t3', 'Z101', 'nomer'), ('t4', 'Z77', 'papka'), ('t6', 'Z5', 'nomer'), ('t7', 'Z9', 'nomer')]     # без квитанции — как раньше
+    assert R.lenta(pz, papki, [('t2', 'Z122')]) == [('t1', 'Z122', 'nomer'), ('t2', 'Z122', 'kvitanciya'), ('t3', 'Z122', 'kvitanciya'), ('t4', 'Z122', 'kvitanciya'),
+                                                    ('t6', 'Z5', 'nomer'), ('t7', 'Z9', 'nomer')]
+
+
+def test_okno_берёт_задачу_из_квитанции_а_не_из_упоминания_Z101(tmp_path):
+    c = R.otkryt(str(tmp_path / 'r.sqlite'))
+    z1 = zap(poruch=[('2026-12-22T09:00:00Z', 'brif', 'Z122', []), ('2026-12-22T10:30:00Z', 'slovo', 'Z101', [])],
+             sob=[('2026-12-22T09:05:00Z', 'prinyal', 'Z122-r1-1 abcdef123456', 'h1')])
+    R.zapisat(c, '2026-12-22T12:00:00+00:00', {'router': otvet([okno(zapis=z1)])})
+    assert R.vedomost(c)[0]['zadacha'] == 'Z122'
+    c2 = R.otkryt(str(tmp_path / 'r2.sqlite'))
+    R.zapisat(c2, '2026-12-22T12:00:00+00:00', {'router': otvet([okno(zapis=zap(poruch=z1['poruch']))])})
+    assert R.vedomost(c2)[0]['zadacha'] == 'Z101'                                           # без квитанции — как было
+
+
+def test_kvit_okna_и_rol_okna(tmp_path):
+    c = R.otkryt(str(tmp_path / 'r.sqlite'))
+    z1 = zap(poruch=[('2026-12-22T09:00:00Z', 'rol', 'Z116', [])],
+             sob=[('2026-12-22T09:05:00Z', 'prinyal', 'Z122-r1-1 abcdef123456', 'h1'), ('2026-12-22T09:30:00Z', 'prinyal', 'просто слово', 'h2'),
+                  ('2026-12-22T09:40:00Z', 'prinyal', 'Z101-r2-3 0011223344', 'h3')])
+    R.zapisat(c, '2026-12-22T12:00:00+00:00', {'router': otvet([okno(imya='r6', zapis=z1)])})
+    assert R.kvit_okna(c, 'router', 'r6') == ('2026-12-22T09:40:00Z', 'Z101') and R.kvit_okna(c, 'router', 'r7') is None
+    assert R.rol_okna(c, 'router', 's1', 'Z116') is True and R.rol_okna(c, 'router', 's1', 'Z1') is False
+
+
+def test_okno_квитанция_из_прошлого_снимка_тоже_держит_задачу(tmp_path):
+    c = R.otkryt(str(tmp_path / "r.sqlite"))
+    R.zapisat(c, "2026-12-22T09:10:00+00:00", {"router": otvet([okno(zapis=zap(poruch=[("2026-12-22T09:00:00Z", "brif", "Z122", [])], sob=[("2026-12-22T09:05:00Z", "prinyal", "Z122-r1-1 abcdef123456", "h1")]))])})
+    R.zapisat(c, "2026-12-22T12:00:00+00:00", {"router": otvet([okno(zapis=zap(poruch=[("2026-12-22T10:30:00Z", "slovo", "Z101", [])]))])})
+    assert R.vedomost(c)[0]["zadacha"] == "Z122"          # квитанция записана прошлым снимком, свежее слово с чужим Z её не перебивает

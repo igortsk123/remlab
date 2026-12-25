@@ -160,11 +160,22 @@ def papki_reestra(zz):
     return {p: z for p, z in out.items() if p not in dvoe}
 
 
-def lenta(poruch, papki):
-    """Поручения сессии по времени → [(ts, задача|None, основание)]: задача, действующая С этого времени."""
-    out, cur = [], None
-    for ts, vid, z, pp in sorted(poruch, key=lambda x: x[0] or ''):
+def lenta(poruch, papki, kvit=()):
+    """Поручения сессии по времени → [(ts, задача|None, основание)]: задача, действующая С этого времени.
+    kvit — [(ts, Z)] квитанции ПРИНЯЛ этой сессии: после квитанции чужие упоминания (слово директора, папка) задачу окна не меняют — только новый бриф с номером."""
+    out, cur, po_kvit = [], None, False
+    eh = [(ts, vid, z, pp) for ts, vid, z, pp in poruch] + [(ts, 'kvit', z, []) for ts, z in kvit]
+    for ts, vid, z, pp in sorted(eh, key=lambda x: ((x[0] or ''), x[1] == 'kvit')):
         pz = next((papki[p] for p in pp if p in papki), None)
+        if vid == 'kvit':
+            cur, osn, po_kvit = z, 'kvitanciya', True
+            out.append((ts or '', cur, osn))
+            continue
+        if po_kvit and vid in ('slovo', 'papka'):
+            out.append((ts or '', cur, 'kvitanciya'))                     # «спасибо за пуш Z101» после квитанции по Z122 — окно по-прежнему на Z122 (24.12, r6)
+            continue
+        if vid in ('brif', 'rol') and (z or vid == 'brif'):
+            po_kvit = False
         if z:
             cur, osn = z, 'nomer'
         elif pz:
@@ -277,7 +288,10 @@ def zapisat(c, ts, otvety, papki=None):
                            z.get('fon_konec_ts'), z.get('stop_ts'), json.dumps(ozh) if 'ozhid' in z else None))
                 c.execute('INSERT OR REPLACE INTO pozicii VALUES(?,?,?,?)', (m, sid, z['poz'],
                           0 if z.get('golova') else int(z['propusk']) or (c.execute('SELECT propusk FROM pozicii WHERE mashina=? AND klyuch=?', (m, sid)).fetchone() or (0,))[0]))
-            len_ = lenta([(t, v, n, json.loads(pp)) for t, v, n, pp in c.execute('SELECT ts, vid, zadacha, papki FROM porucheniya WHERE mashina=? AND sessiya=?', (m, sid))], papki)
+            kv = [(t_, mk[1]) for t_, zn in c.execute("SELECT uvideno, znach FROM sobytiya WHERE mashina=? AND sessiya=? AND vid='prinyal'", (m, sid)) if (mk := KVITANCIYA.match(zn or ''))]
+            if z is not None:
+                kv += [(e_ts or ts, mk[1]) for e_ts, vid, zn, hh in z['sob'] if vid == 'prinyal' and (mk := KVITANCIYA.match(zn or ''))]
+            len_ = lenta([(t, v, n, json.loads(pp)) for t, v, n, pp in c.execute('SELECT ts, vid, zadacha, papki FROM porucheniya WHERE mashina=? AND sessiya=?', (m, sid))], papki, kv)
             if z is not None:
                 for e_ts, vid, zn, hh in z['sob']:
                     zad, _ = zadacha_v(len_, e_ts)
@@ -336,6 +350,21 @@ def vedomost(c, now=None, svezho_min=None):
 
 ZHIVYE = ('zanyat', 'zhdyot', 'dialog', 'limit', 'kontekst', 'oplata', 'ne_vidno')
 KVITANCIYA = re.compile(r'(Z\d+)-r\d+-\d+\b')       # номер поручения poruchenie.vydat: Z задачи, редакция, порядок выдачи
+
+
+def rol_okna(c, mashina, sessiya, zadacha):
+    """Последнее поручение этой сессии по этой задаче было с меткой роли «приёмка/помощь» (шапка брифа)? — окно участвует в задаче, исполнителем не назначено."""
+    r = c.execute('SELECT vid FROM porucheniya WHERE mashina=? AND sessiya=? AND zadacha=? ORDER BY ts DESC LIMIT 1', (mashina, sessiya, zadacha)).fetchone()
+    return bool(r and r[0] == 'rol')
+
+
+def kvit_okna(c, mashina, okno):
+    """Последняя квитанция ПРИНЯЛ в этом окне (по любой сессии) → (ts, Z) | None: чем окно занималось в последний раз."""
+    for ts, zn in c.execute("SELECT uvideno, znach FROM sobytiya WHERE mashina=? AND okno=? AND vid='prinyal' ORDER BY uvideno DESC LIMIT 20", (mashina, okno)):
+        mk = KVITANCIYA.match(zn or '')
+        if mk:
+            return ts, mk[1]
+    return None
 
 
 def naznacheniya(ved):

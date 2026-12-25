@@ -545,3 +545,35 @@ def test_perenos_в_занятое_другой_задачей_окно_отка
     D('naznacheno', d, 'Z2', 'n2', 1, okno='router/r7', brief=str(tmp_path / 'brief2.md'))
     with pytest.raises(ZZ.Otkaz, match='занято Z2'):
         D('perenos', d, 'Z1', 'pn1', sostoyanie(d)['ver'], okno='router/r7')
+
+
+# ── ПОМОЩЬ: второе окно по Z (помощь, правка по приёмке) — как приёмка, но без SHA ──────────────────────────────────────────
+
+def test_pomoshch_записывает_окно_без_sha_статус_не_трогает(d, tmp_path):
+    put_v_hod(d, tmp_path)
+    s0 = sostoyanie(d)
+    D('pomoshch', d, 'Z1', 'pm1', s0['ver'], okno='common/рабочий 9')
+    s = sostoyanie(d)
+    assert s['status'] == s0['status'] and s['priemki'] == {'common/рабочий 9': None} and s['ver'] == s0['ver'] + 1 and s['okno'] == s0['okno']
+
+
+def test_pomoshch_отказы_окно_исполнителя_плохое_окно_Z_не_в_работе_и_только_директор(d, tmp_path):
+    put_v_hod(d, tmp_path)
+    ver = sostoyanie(d)['ver']
+    with pytest.raises(ZZ.Otkaz, match='исполнитель'):
+        D('pomoshch', d, 'Z1', 'pm1', ver, okno='common/rabochiy-1')
+    with pytest.raises(ZZ.Otkaz, match='машина/окно'):
+        D('pomoshch', d, 'Z1', 'pm2', ver, okno='рабочий 9')
+    D('novaya', d, 'Z2', 'e2', 0, tekst='ещё в очереди')
+    with pytest.raises(ZZ.Otkaz, match='ПОМОЩЬ только'):
+        D('pomoshch', d, 'Z2', 'pm4', 1, okno='common/рабочий 9')
+    with pytest.raises(ZZ.Otkaz, match='ключ'):
+        ZZ.vypolnit('pomoshch', dict(Z='Z1', id='pm5', ver=ver, dt='чужой', okno='common/рабочий 9'), d, NOW)
+
+
+def test_pomoshch_забывается_при_возврате(d, tmp_path):
+    o, W = put_v_hod(d, tmp_path)
+    D('pomoshch', d, 'Z1', 'pm1', sostoyanie(d)['ver'], okno='common/рабочий 9')
+    W_(d, 'sdal', W, 'sd1', sha=SHA1, tekst='сдал')
+    D('vozvrat', d, 'Z1', 'vz1', sostoyanie(d)['ver'], tekst='на доработку')
+    assert sostoyanie(d)['priemki'] == {}

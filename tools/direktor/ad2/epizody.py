@@ -135,6 +135,17 @@ def okno_sessiya(ved, okno):
     return v['sessiya'] if v else None
 
 
+def kvit_drugoj(c, okno, z, ot_ts):
+    """Окно очищено, но после `ot_ts` получило квитанцию ПРИНЯЛ по ДРУГОЙ задаче (его освободили и перенаправили) → True: «окно ушло» про z — не потеря работы (24.12, Z99 и окно рабочий 2)."""
+    import rabochie as R_
+    m, nm = razbor_okna(okno)
+    kv = R_.kvit_okna(c, m, nm) if m else None
+    try:
+        return bool(kv and kv[1] != z and t_(kv[0]) > t_(ot_ts))
+    except (ValueError, TypeError):
+        return False
+
+
 def okno_sostoyanie(c, ved, okno, now):
     """→ (состояние, с какого времени, сессия) | None, если машина не прочиталась или снимок не свежий (состояние неизвестно)."""
     m, nm = razbor_okna(okno)
@@ -225,7 +236,7 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
             add('zabyta', z, por, last_any['n'], last_any['ts'], f'{z}: забыта — {ma // 60} ч без событий')
         if s_ in ('PRINYAL', 'HOD', 'ZHDU') and okno:
             o = okno_sostoyanie(c, ved, okno, now)
-            if o and o[0] in PLOHIE_OKNA and minut(now, o[1]) >= POROG['okno_ushlo']:
+            if o and o[0] in PLOHIE_OKNA and minut(now, o[1]) >= POROG['okno_ushlo'] and not (o[0] == 'pusto' and kvit_drugoj(c, okno, z, last['ts'])):
                 add('okno_ushlo', z, por, last['n'], o[1], f'{z}: журнал говорит «{ZZ.IMENA[last["cmd"]]}», а окно {okno} {"очищено" if o[0] == "pusto" else "пропало"} {minut(now, o[1])} мин', okno, o[2],
                     kl=kl_obekta(f'okno_ushlo|{z}|{por}|{okno}'))          # без времени в ключе: ушло, вернулось, ушло снова — следующий номер
     ochered = sorted((z for z, zs in zst['z'].items() if zs['status'] in ('NOVAYA', 'OCHERED')), key=lambda z: (zst['z'][z]['mesto'] if zst['z'][z]['mesto'] is not None else 10 ** 6, int(re.search(r'\d+', z)[0])))
@@ -240,9 +251,20 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
             o = okno_sostoyanie(c, ved, okno, now)
             if v.get('zadacha') and okno in ((zst['z'].get(v['zadacha']) or {}).get('priemki') or {}):
                 continue                                                           # приёмщик: окно принимает результат этой Z (zadacha priemka) — ни «раздай», ни «запиши назначение»
-            if v.get('zadacha') and o and minut(now, o[1]) >= POROG['razdaj']:     # у окна по брифу есть задача, а журнал о ней не знает: не «раздай», а «запиши назначение» (24.12, советник п. 7)
-                add('zhurnal_otstal', v['zadacha'], None, 0, o[1], f'окно {okno} работает над {v["zadacha"]} (по брифу), а журнал о назначении не знает — запиши: zadacha naznacheno {v["zadacha"]} --okno {okno} --brief <файл брифа>', okno, o[2],
-                    kl=kl_obekta(f'zhurnal_otstal|{okno}|{v["zadacha"]}'))
+            import rabochie as R_
+            zad_ = v.get('zadacha')
+            zsz = zst['z'].get(zad_) or {}
+            derzhit = zsz.get('okno') if zsz.get('status') in ZZ.OKNO_ZANYATO else None            # окно, за которым Z числится в журнале (если не это)
+            uchastnik = bool(zad_ and derzhit and derzhit != okno and R_.rol_okna(c, v['mashina'], v.get('sessiya'), zad_))
+            if uchastnik:
+                pass                                                              # шапка брифа «приёмка/помощь»: окно участвует в чужой Z — «журнал о назначении не знает» не про него (свободным станет — «раздай»)
+            elif zad_ and o and minut(now, o[1]) >= POROG['razdaj']:             # у окна по брифу есть задача, а журнал о ней не знает: не «раздай», а «запиши назначение» (24.12, советник п. 7)
+                if derzhit and derzhit != okno:
+                    chto = (f'окно {okno} работает над {zad_} (по брифу), а в журнале {zad_} за окном {derzhit}: переезд — zadacha perenos {zad_} --okno {okno}; '
+                            f'приёмка — zadacha priemka {zad_} --okno {okno} --sha <хеш>; помощь/правка — zadacha pomoshch {zad_} --okno {okno}')
+                else:
+                    chto = f'окно {okno} работает над {zad_} (по брифу), а журнал о назначении не знает — запиши: zadacha naznacheno {zad_} --okno {okno} --brief <файл брифа>'
+                add('zhurnal_otstal', zad_, None, 0, o[1], chto, okno, o[2], kl=kl_obekta(f'zhurnal_otstal|{okno}|{zad_}'))
                 continue
             if o and minut(now, o[1]) >= POROG['razdaj']:
                 add('razdaj', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, в очереди {len(ochered)}: первая {ochered[0]} — раздай', okno, o[2], kl=kl_obekta(f'razdaj|{okno}'))
@@ -304,6 +326,8 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
     zs_ = zst['z'].get(z) if z else None
     if vid in ('okno_ushlo', 'bez_hoda', 'zhurnal_molchit') and zs_ and ep['okno'] and zs_['okno'] and zs_['okno'] != ep['okno'] and posle(sob, n, ('perenos',)):
         return 'задача перенесена в другое окно (zadacha perenos)'              # переезд окна: тревога про старое окно ложная
+    if vid == 'okno_ushlo' and ep['okno'] and z and ep['start_ts'] and kvit_drugoj(c, ep['okno'], z, ep['start_ts']):
+        return 'окно получило новое поручение по другой задаче (квитанция ПРИНЯЛ)'
     if vid == 'bez_hoda':
         if posle(sob, n, ('hod', 'zhdu', 'sdal'), por):
             return 'новое ХОД/ЖДУ/СДАЛ'

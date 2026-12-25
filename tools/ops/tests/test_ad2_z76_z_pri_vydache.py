@@ -83,4 +83,4 @@ def test_kvitanciya_prinyal_vozvrashchaet_sobytie_k_toj_zhe_zadache(tmp_path):
     sob = [('2026-12-23T01:02:00+00:00', 'prinyal', 'Z76-r2-3 1a2b3c4d5e6f', 'h1'), ('2026-12-23T01:30:00+00:00', 'passed', '12', 'h2')]
     R.zapisat(c, '2026-12-23T01:35:00+00:00', {'router': otvet([okno('%1', 'r1', sessiya='s1', zapis=zap(poruch=brif_bez_z, sob=sob))])})
     z = dict(c.execute('SELECT vid, zadacha FROM sobytiya'))
-    assert z == {'prinyal': 'Z76', 'passed': None}
+    assert z == {'prinyal': 'Z76', 'passed': 'Z76'}          # и следующие события окна — на ту же Z: квитанция ПРИНЯЛ задаёт задачу окна (24.12 вечер, пункт 4), а не «без задачи»

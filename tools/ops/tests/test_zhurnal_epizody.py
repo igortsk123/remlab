@@ -2157,3 +2157,148 @@ def test_мост_в_будильнике_пустой_ключ_не_запус�
     kf = tmp_path / "direktor.klyuch"
     kf.write_text("  \n", encoding="utf-8")
     assert B.most_hoda(m(30), klyuch=str(kf), korni=[str(tmp_path)], d=h.d) == "" and MH.poslednij_progon(h.d) is None
+
+
+# ── участники окон (24.12 вечер: 12 ложных из 20): метка роли в шапке, «помощь», квитанция вместо упоминания, «очищено» после нового поручения; связка «отметка моста → тревога» ──
+
+def _poruchenie_okna(h, vid, z, sid='s2', ts=None, mashina='common'):
+    with h.c:
+        h.c.execute('INSERT INTO porucheniya VALUES(?,?,?,?,?,?)', (mashina, sid, ts or m(1).isoformat(timespec='seconds'), vid, z, '[]'))
+
+
+def _okno_s_zadachej(h, z='Z101'):
+    _zadacha_u_ispolnitelya(h)
+    svobodnoe(h, m(30))
+    with h.c:
+        h.c.execute("UPDATE snimki SET zadacha=? WHERE okno='рабочий 2'", (z,))
+
+
+def test_метка_роли_в_брифе_участнику_не_зовут_запиши_назначение_а_свободному_раздай(h):
+    _okno_s_zadachej(h)
+    _poruchenie_okna(h, 'rol', 'Z101')
+    h.shag(m(30))
+    assert not h.eps('zhurnal_otstal') and len(h.eps('razdaj')) == 1                    # приёмка/помощь — окно участвует в чужой Z; простаивает — «раздай»
+
+
+def test_без_метки_роли_тревога_и_подсказка_про_перенос_приёмку_помощь(h):
+    _okno_s_zadachej(h)
+    _poruchenie_okna(h, 'brif', 'Z101')
+    h.shag(m(30))
+    t = h.eps('zhurnal_otstal')[0]['tekst']
+    assert 'в журнале Z101 за окном common/рабочий 5' in t and 'zadacha perenos Z101 --okno common/рабочий 2' in t and 'zadacha pomoshch Z101 --okno common/рабочий 2' in t and 'zadacha priemka Z101' in t
+
+
+def test_метка_роли_а_Z_журналу_неизвестна_тревога_остаётся(h):
+    _zadacha_u_ispolnitelya(h)
+    svobodnoe(h, m(30))
+    with h.c:
+        h.c.execute("UPDATE snimki SET zadacha='Z55' WHERE okno='рабочий 2'")
+    _poruchenie_okna(h, 'rol', 'Z55')
+    h.shag(m(30))
+    assert len(h.eps('zhurnal_otstal')) == 1 and 'журнал о назначении не знает' in h.eps('zhurnal_otstal')[0]['tekst']      # роль гасит только когда Z у другого окна журнала
+
+
+def test_метка_роли_у_исполнителя_не_мешает_роль_про_другую_Z_тоже(h):
+    _okno_s_zadachej(h)
+    _poruchenie_okna(h, 'rol', 'Z999', ts=m(0).isoformat(timespec='seconds'))                       # роль была про другую задачу, текущая Z101 — по обычному брифу
+    _poruchenie_okna(h, 'brif', 'Z101', ts=m(1).isoformat(timespec='seconds'))
+    h.shag(m(30))
+    assert len(h.eps('zhurnal_otstal')) == 1
+
+
+def test_помощь_zadacha_pomoshch_гасит_запиши_назначение(h):
+    _okno_s_zadachej(h)
+    _poruchenie_okna(h, 'brif', 'Z101')
+    h.shag(m(30))
+    assert len(h.eps('zhurnal_otstal')) == 1
+    h.D('pomoshch', 'Z101', m(31), okno='common/рабочий 2')
+    h.shag(m(32))
+    assert h.eps('zhurnal_otstal')[0]['pogashen_pochemu'] == 'приёмка записана в журнал' and not h.eps('zhurnal_otstal', 'otkryt')
+
+
+def _kvit(h, ts, okno_nm, z, sid='s9', mashina='common'):
+    with h.c:
+        h.c.execute('INSERT INTO sobytiya VALUES(?,?,?,?,?,?,?,?)', (f'k-{ts}-{z}', ts.isoformat(timespec='seconds'), mashina, sid, okno_nm, z, 'prinyal', f'{z}-r1-1 abcdef123456'))
+
+
+def _ochishcheno(h, do):
+    h.v_hod()
+    h.rab('hod', dict(Z='Z1', nz=ZZ.nz_dlya(DT, 'Z1-n1'), poruchenie='Z1-n1', kto='р1'), m(1), tekst='ход')
+    h.snim(m(2), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.snim(m(10), [('рабочий 1', '%5', 'pusto', 's1')])
+    h.snim(m(26), [('рабочий 1', '%5', 'pusto', 's1')])
+
+
+def test_очищено_но_окно_получило_квитанцию_по_другой_Z_не_тревога(h):
+    _ochishcheno(h, m(26))
+    _kvit(h, m(12), 'рабочий 1', 'Z9')
+    h.shag(m(27))
+    assert not h.eps('okno_ushlo')                                                      # окно освободили и дали Z9 — это не потеря работы Z1 (Z99/Z101 24.12)
+
+
+@pytest.mark.parametrize('z, kogda', [('Z1', 12), ('Z9', -5)])
+def test_очищено_квитанция_той_же_Z_или_старше_события_журнала_тревогу_не_гасит(h, z, kogda):
+    _ochishcheno(h, m(26))
+    _kvit(h, T0 + timedelta(minutes=kogda), 'рабочий 1', z)
+    h.shag(m(27))
+    assert len(h.eps('okno_ushlo')) == 1
+
+
+def test_очищено_квитанция_пришла_после_тревоги_гасит_эпизод(h):
+    _ochishcheno(h, m(26))
+    h.shag(m(27))
+    assert len(h.eps('okno_ushlo', 'otkryt')) == 1
+    _kvit(h, m(30), 'рабочий 1', 'Z9')
+    h.shag(m(31))
+    ep = h.eps('okno_ushlo')[0]
+    assert ep['sostoyanie'] == 'pogashen' and 'новое поручение по другой задаче' in ep['pogashen_pochemu']
+
+
+def test_связка_отметка_моста_тревога_через_живой_шаг(h, tmp_path):
+    """Мост записал отметку прохода (budilnik.most_hoda → most_hod.projti) → живой шаг (shag_zhivoj) сам читает её и решает про «не принял»: смотрел после срока — тревога, до срока — ждём."""
+    _naznacheno(h)
+    kf = tmp_path / 'direktor.klyuch'
+    kf.write_text(DT, encoding='utf-8')
+    kf.chmod(0o600)
+    pusto = str(tmp_path / 'logs-pusto')
+    os.makedirs(pusto)
+    kw = dict(d=h.d, baza=str(tmp_path / 'rabochie.sqlite'), otpravit=h.otp, storozh=str(tmp_path / 'нет.jsonl'), v_teni=(), rezh='vkl', vladelcu_vkl=False, ten_log=h.ten)
+    assert B.most_hoda(m(5), klyuch=str(kf), korni=[pusto], d=h.d)                       # проход моста в m(5): до срока «не принял» (10 мин)
+    E.shag_zhivoj(m(12), **kw)
+    assert h.sent == [] and h.eps('ne_prinyal') == []                                    # мост смотрел до срока — ждём его следующего прохода
+    assert B.most_hoda(m(13), klyuch=str(kf), korni=[pusto], d=h.d) == '' and MH.poslednij_progon(h.d) == m(5)       # 8 мин с прошлого прохода — рано, отметка прежняя
+    E.shag_zhivoj(m(13), **kw)
+    assert h.sent == []
+    assert B.most_hoda(m(16), klyuch=str(kf), korni=[pusto], d=h.d)                      # проход после срока, hod.txt пуст
+    E.shag_zhivoj(m(16), **kw)
+    assert len(h.sent) == 1 and 'в hod.txt по Z1 пусто' in h.sent[0]
+
+
+def test_связка_мост_после_срока_и_hod_txt_пуст_тревога_с_текстом(h, tmp_path):
+    _naznacheno(h)
+    kf = tmp_path / 'direktor.klyuch'
+    kf.write_text(DT, encoding='utf-8')
+    kf.chmod(0o600)
+    pusto = str(tmp_path / 'logs-pusto')
+    os.makedirs(pusto)
+    kw = dict(d=h.d, baza=str(tmp_path / 'rabochie.sqlite'), otpravit=h.otp, storozh=str(tmp_path / 'нет.jsonl'), v_teni=(), rezh='vkl', vladelcu_vkl=False, ten_log=h.ten)
+    assert B.most_hoda(m(12), klyuch=str(kf), korni=[pusto], d=h.d)
+    E.shag_zhivoj(m(13), **kw)
+    assert len(h.sent) == 1 and 'в hod.txt по Z1 пусто' in h.sent[0] and 'не проверено' not in h.sent[0]
+
+
+def test_связка_без_отметки_моста_тревога_с_пометкой_не_проверено(h, tmp_path):
+    _naznacheno(h)
+    kw = dict(d=h.d, baza=str(tmp_path / 'rabochie.sqlite'), otpravit=h.otp, storozh=str(tmp_path / 'нет.jsonl'), v_teni=(), rezh='vkl', vladelcu_vkl=False, ten_log=h.ten)
+    E.shag_zhivoj(m(13), **kw)
+    assert len(h.sent) == 1 and 'мост hod.txt ещё не ходил — не проверено' in h.sent[0]
+
+
+def test_окно_пропало_квитанция_по_другой_Z_тревогу_не_гасит(h):
+    h.v_hod()
+    h.snim(m(2), [("рабочий 1", "%5", "zanyat", "s1"), ("рабочий 3", "%7", "zanyat", "s3")])
+    h.snim(m(10), [("рабочий 3", "%7", "zanyat", "s3")])
+    h.snim(m(26), [("рабочий 3", "%7", "zanyat", "s3")])
+    _kvit(h, m(12), "рабочий 1", "Z9")
+    h.shag(m(27))
+    assert len(h.eps("okno_ushlo")) == 1 and "пропало" in h.eps("okno_ushlo")[0]["tekst"]          # перенацеливание знает только «очищено»; исчезнувшая панель — по-прежнему тревога

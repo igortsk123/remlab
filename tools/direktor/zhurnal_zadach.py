@@ -16,6 +16,7 @@
   ekran-limita [E…] (строки экрана, давшие тревогу «лимит»)
   perenos Z --okno «М/новое окно» (окно задачи сменилось: переезд; статус не меняет)
   priemka Z --okno «М/окно» --sha Х (окно принимает результат Z; статус не меняет)
+  pomoshch Z --okno «М/окно» (второе окно по Z — помощь или правка по приёмке, SHA не нужен; статус не меняет)
   pohozhaya «текст» [--tsv Ф] (перед novaya: «уже есть Zn»; novaya --tg без --ne-dubl «чем отличается» при похожей отказывает кодом 4)
   most-hod [--papka ~/remlab-logs] [--dni 2] (hod.txt рабочих → ХОД)      vhod-spisok (закрытые «разобрано» без НЕ-ЗАДАЧИ + кандидаты адреса)      nachat | smena-dt --novyj КЛЮЧ      povtor-brifa Z      sostoyanie [Z]      spisok      proverit      pochinit      import --tsv zadachi.tsv
 Код возврата: 0 — готово, 2 — отказ (переход, права, данные), 3 — «перечитай» (--ver), 5 — коллизия ID, 6 — журнал повреждён."""
@@ -34,10 +35,10 @@ ZHDU_MAKS_CH = 4                         # «ЖДУ до» — не дальше
 OSVOBODIL_MAKS_CH = 24
 TEKST_MAKS = 300
 RAB = ('prinyal', 'hod', 'zhdu', 'sdal', 'stop')
-DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'priemka', 'perenos', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen')
+DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'priemka', 'pomoshch', 'perenos', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen')
 STATUS_CMD = ('novaya', 'import_novaya', 'ochered', 'naznacheno', 'prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil')   # события, что меняют статус Z
 IMENA = dict(novaya='НОВАЯ', ochered='ОЧЕРЕДЬ', naznacheno='НАЗНАЧЕНА', prinyal='ПРИНЯЛ', hod='ХОД', zhdu='ЖДУ', sdal='СДАЛ', stop='СТОП', zakryt='ЗАКРЫТ',
-             otmenena='ОТМЕНЕНА', vozvrat='ВОЗВРАТ', pauza='ПАУЗА ВЛАДЕЛЬЦА', osvobodil='ОСВОБОДИЛ', privyazat='ПРИВЯЗКА', priemka='ПРИЁМКА', perenos='ПЕРЕНОС', ne_zadacha='НЕ-ЗАДАЧА', smena_dt='СМЕНА ДИРЕКТОРА',
+             otmenena='ОТМЕНЕНА', vozvrat='ВОЗВРАТ', pauza='ПАУЗА ВЛАДЕЛЬЦА', osvobodil='ОСВОБОДИЛ', privyazat='ПРИВЯЗКА', priemka='ПРИЁМКА', pomoshch='ПОМОЩЬ', perenos='ПЕРЕНОС', ne_zadacha='НЕ-ЗАДАЧА', smena_dt='СМЕНА ДИРЕКТОРА',
              nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)', otvet='ОТВЕТ ДИРЕКТОРА', otvet_vstavlen='ОТВЕТ ВСТАВЛЕН')
 STATUSY = dict(novaya='NOVAYA', ochered='OCHERED', naznacheno='NAZNACHENA', prinyal='PRINYAL', hod='HOD', zhdu='ZHDU', sdal='SDAL', stop='STOP', zakryt='ZAKRYT', otmenena='OTMENENA')
 ZAKRYTYE = ('ZAKRYT', 'OTMENENA')
@@ -146,7 +147,7 @@ def primenit(st, e):
     elif cmd == 'perenos':                                                       # окно задачи сменилось (переезд окон на другую машину): статус, поручение и ключ те же
         zs['okno_bylo'] = zs['okno']
         zs['okno'] = e['okno']
-    elif cmd == 'priemka':                                                       # окно принимает чужой результат этой Z: статус задачи не меняется (приёмщик — не исполнитель)
+    elif cmd in ('priemka', 'pomoshch'):                                         # окно принимает чужой результат этой Z или помогает/правит по приёмке: статус задачи не меняется (участник — не исполнитель)
         zs['priemki'][e['okno']] = e.get('sha')
     elif cmd == 'vozvrat':
         zs['status'] = zs['pered_pauzoj'] if zs['status'] == 'PAUZA' and zs['pered_pauzoj'] else 'HOD'
@@ -325,6 +326,15 @@ def perehod(st, cmd, a, z, now, d):
         if a['okno'] == zs['okno']:
             raise Otkaz(f"окно {a['okno']} — исполнитель {z}, а не приёмщик: принимает другое окно")
         e.update(okno=a['okno'], sha=a['sha'])
+    elif cmd == 'pomoshch':                                                           # второе окно по этой Z (помощь, правка по приёмке): тот же список окон, что у приёмки, только SHA нет
+        if s_ not in OKNO_ZANYATO:
+            raise Otkaz(f'ПОМОЩЬ только по задаче в работе или сданной (НАЗНАЧЕНА…СТОП), а {z} — {s_}')
+        nuzhen(a, 'okno')
+        if '/' not in a['okno']:
+            raise Otkaz('--okno: машина/окно, например router/r7')
+        if a['okno'] == zs['okno']:
+            raise Otkaz(f"окно {a['okno']} — исполнитель {z}: помогает другое окно")
+        e['okno'] = a['okno']
     elif cmd == 'privyazat':
         nuzhen(a, 'tg')
         if not RX_TG.fullmatch(a['tg']):
