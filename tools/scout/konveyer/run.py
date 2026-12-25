@@ -11,6 +11,8 @@
   только без машины: платный шаг после брака не запускается, даже если назван. Нужного файла нет — берётся запасной по `zamena_vhoda`.
 • Бракует только человек (владелец TG 3780–3788): ключ `pometka_vmesto_braka_s` (shagi-k5.json) — с этого шага отказ проверки программы
   пишется пометкой (`K.v_pometku`: polosa glazom): товар не останавливается, итог не «не готово», новой платной попытки нет — переделку решает человек.
+  Ключ добавлен после расчёта — прежние отказы шаг не пересчитает (вход тот же): `--primenit-pometki` (`primenit_pometki.py`) проводит их через тот же
+  `K.v_pometku` и пишет итог, бесплатно, шаги не зовёт (Z116, 25.12).
 • МОДЕЛЬ КОДОМ (`zapas.py`): отказ put, два сбоя gen, потолок денег — в конце прогона коробка по размеру с фото и пометка «не дошёл: шаг — почему» (не «готово»).
 • ВОРОТА `--vorota` (`vorota.py`): первая модель нейросети — на глаз; без ответа «годна» остальные не запускаются (код выхода 4).
 • ПАРТИЯ — товары конвейера, а не одна команда (`partiya.py`, внутри `vypolnit` — мелкие прогоны, поток и прямой вызов тоже): набралось ≥ vorota_ot_tovarov без «годна» — ворота;
@@ -1273,7 +1275,12 @@ def main(argv=None) -> int:
     ap.add_argument('--dop', help='файл JSON с настройками шагов → kontekst.dop (папки вырезок/входов mv, обход ворот, образ, скрипт mv)')
     ap.add_argument('--vorota', action='store_true', help='ворота «первая модель»: после первой модели ждать <папка>/vorota-otvet.txt («годна» / «брак: …»)')
     ap.add_argument('--skolko-peresschet', action='store_true', help='только посчитать по паспортам --papka, что пересчитается по отпечатку зависимостей: ничего не зовёт и не пишет')
+    ap.add_argument('--primenit-pometki', action='store_true', help='бесплатно: прежние отказы с шага pometka_vmesto_braka_s → пометка глазу (K.v_pometku) и итог; шаги не зовёт (primenit_pometki.py)')
     a = ap.parse_args(argv)
+    if a.primenit_pometki:
+        from . import primenit_pometki as PP  # noqa: PLC0415
+        print(json.dumps(PP.primenit(a.papka, zagruzit_konfig(a.shagi)), ensure_ascii=False))
+        return 0
     if a.skolko_peresschet:
         print(json.dumps(OT.skolko(a.papka, zagruzit_konfig(a.shagi)), ensure_ascii=False))
         return 0
