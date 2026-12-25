@@ -147,6 +147,33 @@ for _rezhim in (W.K6_ENV, W.K6T_ENV):                               # проба
     ok(f'{_rezhim}: PIXTEX_K6_UT_ATT=off — узла 368 нет, 367 берёт модель прямо из 363, остальное как есть', '368' not in _goff and _goff['367']['inputs']['model'] == ['363', 0]
        and sorted(k for k in set(_g0) | set(_goff) if _g0.get(k) != _goff.get(k)) == ['367', '368'])
     ok(f'{_rezhim}: кривое значение PIXTEX_K6_UT_ATT — ошибка, а не тихий граф', not _plohie, _plohie)
+    os.environ['PIXTEX_K6_UT_PAD'] = '16'                           # проба запаса развёртки (Z116, круг 1 Astra п.1): меняет только padding узла 356
+    _gp = W.k6_graph('k6_t1.png', 't1', _rezhim)
+    os.environ['PIXTEX_K6_UT_ORBIT'] = '6'                          # проба камер (п.2): count узла 355 и batch_size узла 360 = count + 2
+    os.environ.pop('PIXTEX_K6_UT_PAD')
+    _go = W.k6_graph('k6_t1.png', 't1', _rezhim)
+    _plohie = []
+    for _env, _vv in (('PIXTEX_K6_UT_PAD', '0'), ('PIXTEX_K6_UT_PAD', '65'), ('PIXTEX_K6_UT_PAD', '1.5'), ('PIXTEX_K6_UT_PAD', 'много'),
+                      ('PIXTEX_K6_UT_ORBIT', '3'), ('PIXTEX_K6_UT_ORBIT', '13'), ('PIXTEX_K6_UT_ORBIT', '4.5'), ('PIXTEX_K6_UT_ORBIT', 'все')):
+        os.environ.pop('PIXTEX_K6_UT_PAD', None)
+        os.environ['PIXTEX_K6_UT_ORBIT'] = '6' if _env == 'PIXTEX_K6_UT_PAD' else _vv
+        if _env == 'PIXTEX_K6_UT_PAD':
+            os.environ[_env] = _vv
+        try:
+            W.k6_graph('k6_t1.png', 't1', _rezhim)
+            _plohie.append(f'{_env}={_vv}')
+        except ValueError:
+            pass
+    os.environ.pop('PIXTEX_K6_UT_ORBIT')
+    os.environ.pop('PIXTEX_K6_UT_PAD', None)
+    ok(f'{_rezhim}: без PIXTEX_K6_UT_PAD/ORBIT запас 1, камеры 4+полюса, батч 6 (как в графе)', _g0['356']['inputs']['padding'] == P['356']['inputs']['padding'] == 1
+       and _g0['355']['inputs']['count'] == 4 and _g0['360']['inputs']['batch_size'] == 6 and _g0['355']['inputs']['poles'] == 'top and bottom')
+    ok(f'{_rezhim}: PIXTEX_K6_UT_PAD=16 — меняется лишь padding узла 356', sorted(k for k in _g0 if _g0[k] != _gp.get(k)) == ['356']
+       and {a for a in _g0['356']['inputs'] if _g0['356']['inputs'][a] != _gp['356']['inputs'][a]} == {'padding'} and _gp['356']['inputs']['padding'] == 16)
+    ok(f'{_rezhim}: PIXTEX_K6_UT_ORBIT=6 — меняются лишь count узла 355 и batch_size узла 360 (= 8)', sorted(k for k in _g0 if _g0[k] != _go.get(k)) == ['355', '360']
+       and _go['355']['inputs']['count'] == 6 and _go['360']['inputs']['batch_size'] == 8
+       and {a for a in _g0['355']['inputs'] if _g0['355']['inputs'][a] != _go['355']['inputs'][a]} == {'count'})
+    ok(f'{_rezhim}: кривое значение PIXTEX_K6_UT_PAD/ORBIT — ошибка, а не тихий граф', not _plohie, _plohie)
 
 print('[4] итог — ровно выход 380 этого задания')
 res, glb, sent = run_job()

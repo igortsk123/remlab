@@ -3914,7 +3914,44 @@ def k6_graph(name: str, jid: str, rezhim: str = K6_ENV) -> dict:
     if os.environ.get('PIXTEX_K6_VIDY') == '1':                              # ПРОБА (Z116, пятна на тёмных товарах): шесть видов UltraTex (выход VAEDecode 370 → в Bake 374) — в файлы; в бою выключено
         api[K6_VIDY] = {'class_type': 'SaveImage', 'inputs': {'images': ['370', 0], 'filename_prefix': f'3d/k6_{jid}_vidy'}, '_meta': {'title': 'к6 проба: шесть видов UltraTex до запекания'}}
     k6_ut_vnimanie(api)
+    k6_ut_zapas(api)
+    k6_ut_orbita(api)
     return api
+
+
+K6_UT_UNWRAP, K6_UT_ORBIT, K6_UT_BATCH = '356', '355', '360'
+
+
+def k6_ut_zapas(api: dict) -> int | None:
+    """ПРОБА (Z116, круг 1 Astra п.1 — швы и заплатки на краях островов): `PIXTEX_K6_UT_PAD` = целое 1..64 — `padding` узла 356 UnwrapMesh (запас вокруг острова развёртки, точек;
+    в графе владельца 1). Не задан — граф как есть, None. Иное — ошибка, а не тихий граф владельца. В бою выключено; значение идёт в результат (`ut_zapas`), чтобы проба не сошла за бой."""
+    v = (os.environ.get('PIXTEX_K6_UT_PAD') or '').strip()
+    if not v:
+        return None
+    if api.get(K6_UT_UNWRAP, {}).get('class_type') != 'UnwrapMesh' or 'padding' not in api[K6_UT_UNWRAP]['inputs']:
+        raise RuntimeError(f'PIXTEX_K6_UT_PAD: узел {K6_UT_UNWRAP} — не UnwrapMesh с padding — граф к6 сменился, пробу пересмотреть')
+    if not (v.isdigit() and 1 <= int(v) <= 64):
+        raise ValueError(f'PIXTEX_K6_UT_PAD={v!r}: нужно целое 1..64')
+    api[K6_UT_UNWRAP]['inputs']['padding'] = int(v)
+    return int(v)
+
+
+def k6_ut_orbita(api: dict) -> int | None:
+    """ПРОБА (Z116, круг 1 Astra п.2 — камеры): `PIXTEX_K6_UT_ORBIT` = целое 4..12 — `count` узла 355 CreateCameraOrbit (в графе владельца 4 по кругу + «top and bottom» = 6 видов, верх и низ
+    УЖЕ есть) и `batch_size` узла 360 = count + 2 (на каждый вид один кадр; запекание 374 берёт те же камеры). Не задан — граф как есть, None. Иное — ошибка. В бою выключено;
+    значение идёт в результат (`ut_orbita`)."""
+    v = (os.environ.get('PIXTEX_K6_UT_ORBIT') or '').strip()
+    if not v:
+        return None
+    o, b = api.get(K6_UT_ORBIT, {}), api.get(K6_UT_BATCH, {})
+    if o.get('class_type') != 'CreateCameraOrbit' or o['inputs'].get('poles') != 'top and bottom' or 'batch_size' not in b.get('inputs', {}) \
+            or b['inputs']['batch_size'] != o['inputs']['count'] + 2:
+        raise RuntimeError(f'PIXTEX_K6_UT_ORBIT: узлы {K6_UT_ORBIT}/{K6_UT_BATCH} — не орбита с полюсами и батч = виды — граф к6 сменился, пробу пересмотреть')
+    if not (v.isdigit() and 4 <= int(v) <= 12):
+        raise ValueError(f'PIXTEX_K6_UT_ORBIT={v!r}: нужно целое 4..12')
+    api[K6_UT_ORBIT]['inputs']['count'] = int(v)
+    api[K6_UT_BATCH]['inputs']['batch_size'] = int(v) + 2
+    return int(v)
 
 
 def k6_ut_vnimanie(api: dict) -> str | None:
@@ -4101,6 +4138,9 @@ class ComfyK6Backend(ComfyD3DBackend):
             res['vnimanie'] = zapas
         if os.environ.get('PIXTEX_K6_UT_ATT'):                              # проба внимания UltraTex (Z116): пометка в результат
             res['ut_vnimanie'] = os.environ['PIXTEX_K6_UT_ATT'].strip()
+        for _env, _kl in (('PIXTEX_K6_UT_PAD', 'ut_zapas'), ('PIXTEX_K6_UT_ORBIT', 'ut_orbita')):      # пробы круга 1 Astra: пометка в результат
+            if os.environ.get(_env):
+                res[_kl] = os.environ[_env].strip()
         if K6_VIDY in api:                                                  # проба видов (PIXTEX_K6_VIDY=1): zip шести видов рядом с итогом, драйвер скачивает по variant_files
             zb = k6_vidy_zip(self.base, jid, hist)
             if zb:
