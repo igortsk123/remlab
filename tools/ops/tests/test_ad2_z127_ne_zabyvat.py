@@ -1,0 +1,174 @@
+"""Z127 · AD2 помогает директору ничего не забыть (владелец TG 5465). Разбор 22–25.12 показал четыре дыры; тест на каждую:
+1. окна pakardev не видны: сессия рабочих там названа латиницей `rabochie` (с 25.12 13:16), код искал только «рабочие» — 12 рабочих невидимы;
+2. рабочий ждёт ответа директора ≥15 мин (диалог/«❓»), а эпизода нет: `vopros` бывает только по ЖДУ в журнале (за всё время — 0), строки сторожа «— порог N мин» отфильтрованы;
+3. обещание директора в брифе («ключ nz пришлёт директор») — ПРИНЯЛ без ключа не записать, а тревога говорила «бриф не дошёл»;
+4. эпизоды висят вечно: «раздай» про окна, которых уже нет, и 38 эпизодов тени с 24.12."""
+import os
+import stat
+import subprocess
+import sys
+from datetime import timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', 'direktor'), os.path.join(HERE, '..', '..', 'direktor', 'ad2'), os.path.join(HERE, '..', '..', 'direktor', 'db')]
+from test_zhurnal_epizody import H, T0, m, svobodnoe  # noqa: E402,F401  — стенд журнала задач и снимков окон (без боевых файлов)
+import pytest  # noqa: E402
+import epizody as E  # noqa: E402
+import nablyudeniya as N  # noqa: E402
+import rabochie_uzel as U  # noqa: E402
+
+
+@pytest.fixture
+def h(tmp_path, monkeypatch):
+    monkeypatch.setitem(E.POROG, 'vopros', 15)
+    return H(tmp_path)
+
+
+# ── 1. видимость окон pakardev ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_sessiya_rabochih_pod_obeimi_imenami():
+    paneli = {'%1': ('rabochie', 'c3'), '%2': ('рабочие', 'рабочий 4'), '%3': ('pakardev', 'tg-work')}
+    assert U.v_sessii_rabochih('rabochie:@30.%1', '%1', paneli)                        # pakardev: латиница
+    assert U.v_sessii_rabochih('рабочие:@3.%2', '%2', paneli)                          # common/router: кириллица, как было
+    assert not U.v_sessii_rabochih('pakardev:@3.%3', '%3', paneli)                     # бот/директор — не рабочий
+    assert not U.v_sessii_rabochih('rabochie:@30.%1', '%9', paneli)                    # панели нет в tmux
+    assert not U.v_sessii_rabochih('rabochie:@30.%2', '%2', paneli)                    # реестр говорит одно имя сессии, tmux — другое: не наша панель
+    assert not U.v_sessii_rabochih('', '%1', paneli)
+
+
+def test_uzel_vidit_okna_sessii_rabochie(tmp_path, monkeypatch):
+    sess = tmp_path / '.claude' / 'sessions'
+    sess.mkdir(parents=True)
+    for i, (tm, pane) in enumerate((('rabochie:@30.%30', '%30'), ('pakardev:@0.%0', '%0'))):
+        (sess / f'{i}.json').write_text(f'{{"tmux": "{tm}", "pid": {os.getpid()}, "sessionId": "s{i}", "cwd": "/x", "status": "busy", "statusUpdatedAt": 1}}', encoding='utf-8')
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setattr(U, 'tmux', lambda *a, **k: '%30\trabochie\tc3\n%0\tpakardev\ttg-remlab')
+    monkeypatch.setattr(U, 'zapis', lambda *a, **k: None)
+    monkeypatch.setattr(U, 'priznaki', lambda p: {})
+    o = U.glavnaya({})
+    assert [w['okno'] for w in o['okna']] == ['c3']                                      # окно рабочих — одно, бот pakardev не считается
+
+
+def test_staryj_shell_okna_vybiraet_sessiyu_kak_est(tmp_path):
+    """nablyudeniya.OKNA: нет сессии «рабочие» — берёт «rabochie» (на pakardev)."""
+    tm = tmp_path / 'tmux'
+    tm.write_text('#!/bin/sh\ncase "$1" in\n has-session) case "$3" in *rabochie) exit 0;; *) exit 1;; esac;;\n'
+                  ' list-windows) case "$3" in *rabochie) echo "0|c3"; echo "1|sovetnik";; esac;;\n capture-pane) echo "esc to interrupt";;\nesac\n', encoding='utf-8')
+    tm.chmod(tm.stat().st_mode | stat.S_IXUSR)
+    r = subprocess.run(['sh', '-c', N.OKNA], capture_output=True, text=True, env=dict(os.environ, PATH=f'{tmp_path}:{os.environ["PATH"]}'), timeout=30)
+    assert r.stdout.split('\n')[:-1] == ['рабочий c3']                                   # советник пропущен, имя окна подставлено как «рабочий c3»
+
+
+def test_imena_okon_pakardev_schitayutsya_rabochimi():
+    for nm in ('рабочий 4', 'r3', 'c6', 'rab2'):
+        assert E.OKNO_RAB.fullmatch(nm), nm
+    for nm in ('sovetnik', 'tg-work', '_', 'cc', 'r'):
+        assert not E.OKNO_RAB.fullmatch(nm), nm
+
+
+# ── 2. окно ждёт ответа директора ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def ozhidanie(h, now, s, okno='r3', zhdyot_s=None):
+    h.snim(now, [(okno, '%6', s, 's3', zhdyot_s)], mashina='pakardev')
+
+
+def test_vopros_okna_posle_porogа_i_gasnet_otvetom(h):
+    ozhidanie(h, m(14), 'zhdyot', zhdyot_s=m(0).isoformat())
+    h.shag(m(14))
+    assert h.eps('vopros_okna') == []                                                    # 14 мин — тихо
+    ozhidanie(h, m(16), 'zhdyot', zhdyot_s=m(0).isoformat())
+    h.shag(m(16))
+    ep = h.eps('vopros_okna')
+    assert len(ep) == 1 and 'pakardev/r3' in ep[0]['tekst'] and 'ждёт ответа директора 16 мин' in ep[0]['tekst']
+    assert h.sent and 'ждёт ответа директора' in h.sent[-1]                              # директору ушла строка
+    ozhidanie(h, m(18), 'zanyat')                                                        # директор ответил, окно снова в ходе
+    h.shag(m(18))
+    assert h.eps('vopros_okna')[0]['sostoyanie'] == 'pogashen' and 'директор ответил' in h.eps('vopros_okna')[0]['pogashen_pochemu']
+
+
+def test_vopros_okna_novoe_ozhidanie_novyj_epizod(h):
+    ozhidanie(h, m(20), 'zhdyot', zhdyot_s=m(0).isoformat())
+    h.shag(m(20))
+    ozhidanie(h, m(21), 'zanyat')
+    h.shag(m(21))
+    ozhidanie(h, m(60), 'zhdyot', zhdyot_s=m(40).isoformat())
+    h.shag(m(60))
+    assert [e['sostoyanie'] for e in h.eps('vopros_okna')] == ['pogashen', 'otkryt']
+
+
+def test_vopros_okna_mashina_ne_prochitana_ne_gasit(h):
+    ozhidanie(h, m(20), 'zhdyot', zhdyot_s=m(0).isoformat())
+    h.shag(m(20))
+    h.shag(m(30))                                                                        # снимка новее нет (машина молчит 10 мин): состояние неизвестно — открыт
+    assert h.eps('vopros_okna')[0]['sostoyanie'] == 'otkryt'
+
+
+def test_vopros_okna_ne_dlya_sovetnika_i_ne_dubliruet_zhdu(h):
+    ozhidanie(h, m(20), 'zhdyot', okno='sovetnik', zhdyot_s=m(0).isoformat())
+    h.shag(m(20))
+    assert h.eps('vopros_okna') == []
+    W = h.v_hod('Z1', T0, 'pakardev/r3')
+    h.rab('zhdu', W, m(1), kogo='директора: выбор', do='2026-12-24T03:00Z')
+    ved = [dict(mashina='pakardev', okno='r3', panel='%6', sostoyanie='zhdyot', zadacha='Z1', zhdyot_s=m(0).isoformat(), ts=m(20).isoformat(), sessiya='s3', osnovanie=None)]
+    ev, _ = E.ZZ.chitat(h.d)
+    ob = E.obnaruzhit(h.c, E.ZZ.svernut(ev), ev, ved, m(20), 'vkl')
+    assert [o['vid'] for o in ob if o['vid'] == 'vopros_okna'] == []                      # то же ожидание уже ведёт `vopros` по журналу
+    assert any(o['vid'] == 'vopros' for o in ob)
+
+
+# ── 3. обещание директора в брифе ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def brief_s(h, tekst):
+    p = h.tmp / 'br.md'
+    p.write_text(tekst, encoding='utf-8')
+    return str(p)
+
+
+def test_ne_prinyal_s_obeshchaniem_v_brife(h):
+    h.D('novaya', 'Z1', T0, tekst='проба')
+    h.D('naznacheno', 'Z1', T0, okno='common/рабочий 1', brief=brief_s(h, '[рабочий 1 common] Z1 · задача\nХОД раз в 30 мин, ключ nz пришлёт директор.\n'))
+    h.shag(m(11))
+    t = h.eps('ne_prinyal')[0]['tekst']
+    assert 'директор обещал' in t and 'ключ nz пришлёт директор' in t and 'бриф не дошёл' not in t
+
+
+def test_ne_prinyal_bez_obeshchaniya_tekst_prezhnij(h):
+    h.D('novaya', 'Z1', T0, tekst='проба')
+    h.D('naznacheno', 'Z1', T0, okno='common/рабочий 1', brief=brief_s(h, '[рабочий 1 common] Z1 · задача\nЖурнал: ПРИНЯЛ, ХОД, СДАЛ.\n'))
+    h.shag(m(11))
+    t = h.eps('ne_prinyal')[0]['tekst']
+    assert 'бриф не дошёл' in t and 'обещал' not in t
+
+
+def test_obeshchanie_v_brife_ne_chitaetsya(h):
+    assert E.obeshchanie_v_brife('Z99-n1', h.d) is None and E.obeshchanie_v_brife(None, None) is None
+
+
+# ── 4. эпизоды не висят вечно ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_razdaj_gasnet_kogda_okna_bolshe_net(h):
+    svobodnoe(h, m(30))
+    h.shag(m(30))
+    assert h.eps('razdaj')[0]['sostoyanie'] == 'otkryt'
+    h.snim(m(31), [('рабочий 5', '%7', 'zanyat', 's5')])                                   # окна «рабочий 2» в свежем снимке машины больше нет (рабочих перевели)
+    h.shag(m(31))
+    e = h.eps('razdaj')[0]
+    assert e['sostoyanie'] == 'pogashen' and e['pogashen_pochemu'] == 'окна больше нет'
+
+
+def test_razdaj_gasnet_kogda_okno_v_hode(h):
+    svobodnoe(h, m(30))
+    h.shag(m(30))
+    h.snim(m(31), [('рабочий 2', '%6', 'zanyat', 's2')])
+    h.shag(m(31))
+    assert h.eps('razdaj')[0]['pogashen_pochemu'] == 'окно уже в ходе'
+
+
+def test_stary_epizod_teni_gasnet_pri_vkl_a_svezhij_net(h):
+    for kl, start in (('staryj', T0 - timedelta(hours=30)), ('svezhij', T0 - timedelta(minutes=5))):
+        h.c.execute("INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst) VALUES(?,'razdaj',NULL,NULL,0,?,'ten','x')", (kl, start.isoformat()))
+    h.c.commit()
+    h.shag(m(1), rezh='vkl')
+    sost = dict(h.c.execute("SELECT klyuch, sostoyanie FROM epizody WHERE rezhim='ten'").fetchall())
+    assert sost == {'staryj': 'pogashen', 'svezhij': 'otkryt'}                                # тень рядом с боевым (минуты) не трогаем
+    assert 'тень закончилась' in h.c.execute("SELECT pogashen_pochemu FROM epizody WHERE klyuch='staryj'").fetchone()[0]

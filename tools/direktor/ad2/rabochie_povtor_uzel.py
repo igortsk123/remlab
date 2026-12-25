@@ -87,7 +87,7 @@ def glavnaya(ot, do):
             continue
         tm = str(s.get('tmux') or '')
         p = tm.split('.')[-1]
-        if not tm.startswith(U.SESSIYA + ':') or p not in paneli or paneli[p][0] != U.SESSIYA or not U.zhiv(int(s.get('pid') or 0)):
+        if not U.v_sessii_rabochih(tm, p, paneli) or not U.zhiv(int(s.get('pid') or 0)):
             continue
         imya = paneli[p][1]
         if 'sovetnik' in imya or 'совет' in imya:

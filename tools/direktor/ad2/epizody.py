@@ -31,7 +31,9 @@ sys.path[:0] = [os.path.dirname(HERE), os.path.join(HERE, 'db'), HERE]
 import zhurnal_zadach as ZZ  # noqa: E402
 
 POROG = dict(novaya=15, ne_prinyal=10, bez_hoda=30, vlito=30, vopros=15, priyomka=30, zabyta=24 * 60, okno_ushlo=15, razdaj=15, zhdu_posle=10, oplata=0)
-VOSKLIC_MIN = 55                      # bez_hoda: повтор с ❗
+TEN_STARYJ_CH = 24                    # открытый эпизод тени старше стольких часов при работающем vkl — мёртвый (его уже никто не пересчитывает)
+OKNO_RAB = re.compile(r'(рабочий \d+|r\d+|c\d+|rab\d+)')   # имена окон рабочих: common/router — «рабочий N», «rN»; pakardev с 25.12 — rN, cN, rabN (Z127: c3/c6/c7/rab2 прежний шаблон не знал)
+VOSKLIC_MIN = 55                     # bez_hoda: повтор с ❗
 FLIP_MIN = 10                         # окно сменило «в ходе»/«не в ходе» не раньше стольких минут назад — вид эпизода «нет хода»/«журнал молчит» прежний (дребезг окна не плодит строки)
 RAB_STATUSY = ('PRINYAL', 'HOD', 'ZHDU', 'STOP')      # задача «в работе» у рабочего
 STATUS_IMYA = dict(PRINYAL='ПРИНЯЛ', HOD='ХОД', ZHDU='ЖДУ', STOP='СТОП')
@@ -228,7 +230,20 @@ def most_prover(most_posl, ts, now):
     return '' if most_posl >= t_(ts) + timedelta(minutes=POROG['ne_prinyal']) else 'zhdem'
 
 
-def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=False, vlito_ep=None):
+RX_OBESHCHANIE = re.compile(r'[^\n.]*\b(?:пришл(?:ю|ёт|ет)|вышл(?:ю|ет))\b[^\n.]*')
+
+
+def obeshchanie_v_brife(por, d=None):
+    """Z127: что директор ОБЕЩАЛ рабочему в брифе поручения (`brify/<поручение>.md`: «ключ nz пришлёт директор», «(пришлю)») → фраза | None. Бриф не прочитался — None."""
+    try:
+        with open(os.path.join(ZZ.puti(d)['brify'], f'{por}.md'), encoding='utf-8') as f:
+            m = RX_OBESHCHANIE.search(f.read())
+        return re.sub(r'\s+', ' ', m[0]).strip(' `*-')[:120] if m else None
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=False, vlito_ep=None, d=None):
     """→ [dict(vid, z, por, start_n, start_ts, tekst, okno, sessiya, porog)] — условия, которые сейчас выполняются."""
     out = []
     po_z = po_zadacham(ev)
@@ -258,7 +273,11 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
             prover = most_prover(most_posl, last['ts'], now)
             if prover == 'zhdem':
                 continue                                  # мост hod.txt ещё не заглядывал после срока — молчим до его прохода (24.12: «r8 не принял Z101» было ложным, r8 писал в hod.txt)
-            add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин и в hod.txt по {z} пусто{prover} — бриф не дошёл: вставь его в окно заново (текст — zadacha povtor-brifa {z})', okno)
+            obesh = obeshchanie_v_brife(por, d)
+            if obesh:                                            # Z127: ПРИНЯЛ без обещанного ключа не записать — это не «бриф не дошёл», а директор не выполнил своё обещание
+                add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин — в брифе директор обещал: «{obesh}». Отправь рабочему обещанное (ключ nz поручения) — без него ПРИНЯЛ не записать{prover}', okno)
+            else:
+                add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин и в hod.txt по {z} пусто{prover} — бриф не дошёл: вставь его в окно заново (текст — zadacha povtor-brifa {z})', okno)
         elif s_ in ('PRINYAL', 'HOD') and mn >= POROG['bez_hoda']:
             o_ = okno_sostoyanie(c, ved, okno, now) if okno else None
             vid_n = 'zhurnal_molchit' if o_ and o_[0] == 'zanyat' else 'bez_hoda'          # окно по ведомости в ходе, а журнал молчит: «нет хода» — ложь (24.12, 7 из 7); строка «журнал не ведётся»
@@ -300,7 +319,7 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
         derzhat = {zs['okno'] for zs in zst['z'].values() if zs['okno'] and zs['status'] in ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP')}
         for v in ved:
             okno = f"{v['mashina']}/{v['okno']}"
-            if okno in derzhat or not re.fullmatch(r'(рабочий \d+|r\d+)', v['okno'] or '') or v['sostoyanie'] not in ('zhdyot', 'pusto') or v.get('zhdyot_s') or not v.get('sessiya'):
+            if okno in derzhat or not OKNO_RAB.fullmatch(v['okno'] or '') or v['sostoyanie'] not in ('zhdyot', 'pusto') or v.get('zhdyot_s') or not v.get('sessiya'):
                 continue
             if not mashina_svezha(ved, v['mashina'], now, SVEZHO_SNIMOK_MIN) or _fon(c, v, now):
                 continue
@@ -324,6 +343,17 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
                 continue
             if o and minut(now, o[1]) >= POROG['razdaj']:
                 add('razdaj', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, в очереди {len(ochered)}: первая {ochered[0]} — раздай', okno, o[2], kl=kl_obekta(f'razdaj|{okno}'))
+    for v in ved:                                                           # Z127: окно рабочего ждёт ответа директора (диалог/«❓ …») дольше порога — по СНИМКУ окна, не по журналу
+        if not v.get('zhdyot_s') or not OKNO_RAB.fullmatch(v['okno'] or '') or not mashina_svezha(ved, v['mashina'], now, SVEZHO_SNIMOK_MIN):
+            continue
+        mn = minut(now, v['zhdyot_s'])
+        okno = f"{v['mashina']}/{v['okno']}"
+        zad_ = v.get('zadacha')
+        zj = zst['z'].get(zad_) if zad_ else None
+        if mn < POROG['vopros'] or (zj and zj['status'] == 'ZHDU' and 'директор' in (zj['kogo'] or '').lower()):
+            continue                                                        # меньше порога; или то же ожидание уже ведёт `vopros` по журналу (ЖДУ «директор …») — второй строки не нужно
+        add('vopros_okna', None, None, 0, v['zhdyot_s'], f'окно {okno}{f" ({zad_})" if zad_ else ""} ждёт ответа директора {mn} мин — ответь в окне', okno, v.get('sessiya'),
+            kl=f'vopros_okna|{okno}|{v["zhdyot_s"]}')                       # одно ожидание — один эпизод; новое ожидание (другое «с») — новый
     pervyj_main = {}                                                        # Z → когда впервые увидели её коммит в main
     for (z, sha), (okno_v, ts_main) in (vlito_ep or {}).items():
         if z not in pervyj_main or t_(ts_main) < t_(pervyj_main[z]):
@@ -435,6 +465,16 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
         if posle(sob, n, ('osvobodil',)):
             return 'ОСВОБОДИЛ'
         return 'окно снова в ходе той же сессией' if o and o[0] == 'zanyat' and o[2] and o[2] == ep['sessiya'] else None
+    if vid == 'vopros_okna':                                       # окно перестало ждать (ответили/сессия сменилась) или ушло; машина не прочиталась — открыт
+        m_, nm_ = razbor_okna(ep['okno'])
+        if not mashina_svezha(ved, m_, now, SVEZHO_SNIMOK_MIN):
+            return None
+        v_ = next((x for x in ved if x['mashina'] == m_ and x['okno'] == nm_), None)
+        if v_ is None:
+            return 'окно ушло'
+        if v_.get('zhdyot_s') != ep['start_ts']:
+            return 'окно больше не ждёт ответа (директор ответил)'
+        return None
     if vid == 'razdaj':
         ochered = [zz for zz, zs in zst['z'].items() if zs['status'] in ('NOVAYA', 'OCHERED')]
         if not ochered:
@@ -442,6 +482,9 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
         for zz, zs in zst['z'].items():
             if zs['okno'] == ep['okno'] and zs['status'] in ('PRINYAL', 'HOD', 'ZHDU', 'SDAL'):
                 return 'окно получило НАЗНАЧЕНА+ПРИНЯЛ'
+        o_ = okno_sostoyanie(c, ved, ep['okno'], now)                # Z127: окно уже в ходе или его больше нет (рабочих перевели на другую машину) — «раздай» про него не висит вечно
+        if o_ and o_[0] in ('zanyat', 'propalo'):
+            return 'окно уже в ходе' if o_[0] == 'zanyat' else 'окна больше нет'
         return None
     if vid == 'vhod':
         if vhod is None or ep['okno'].split('/')[0] in vhod['nedostupno']:
@@ -601,7 +644,7 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
     bad_zhurnal = narusheniya_zhurnala(d, ev, plohoj)
     nov, uhod = [], []
     vlito_ep = vlito_otmetki(c, zst, vlito, now)
-    for ob in obnaruzhit(c, zst, ev, ved, now, rezh, vhod, bad_zhurnal, most_posl, vlito_ep):
+    for ob in obnaruzhit(c, zst, ev, ved, now, rezh, vhod, bad_zhurnal, most_posl, vlito_ep, d):
         k = f"{ob['kl']}|{rezh}"
         if not c.execute('SELECT 1 FROM epizody WHERE klyuch=?', (k,)).fetchone():
             c.execute('INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst, okno, sessiya, porog) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -637,6 +680,9 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
         if p:
             c.execute("UPDATE epizody SET sostoyanie='pogashen', pogashen_ts=?, pogashen_pochemu=? WHERE klyuch=?", (iso(now), p, ep['klyuch']))
             uhod.append(ep['klyuch'])
+    if rezh == 'vkl':                                               # Z127: эпизоды тени (ten) после включения боевого режима никто не пересчитывает — 38 штук висели с 24.12, как открытые (старше суток: тень рядом с боевым идёт минуты, не сутки)
+        for (k_,) in c.execute("SELECT klyuch FROM epizody WHERE sostoyanie='otkryt' AND rezhim='ten' AND start_ts<?", (iso(now - timedelta(hours=TEN_STARYJ_CH)),)).fetchall():
+            c.execute("UPDATE epizody SET sostoyanie='pogashen', pogashen_ts=?, pogashen_pochemu='тень закончилась: идёт боевой режим vkl' WHERE klyuch=?", (iso(now), k_))
     for ep in stroki_ep(c, "WHERE sostoyanie='otkryt' AND rezhim=? AND utro=0", (rezh,)):
         if minut(now, ep['start_ts']) >= BEZ_KVITANCII_MIN and not ep['kvit_vid']:
             c.execute('UPDATE epizody SET utro=1 WHERE klyuch=?', (ep['klyuch'],))
@@ -952,7 +998,7 @@ def vhod_chitat_zhivoj(d, now, run=subprocess.run):
     return vhod_redakcii.vhod_chitat(ZZ.svernut(ev), ev[0]['ts'], now, run)
 
 
-RABOCHEE_OKNO = re.compile(r'(рабочий \d+|r\d+)')
+RABOCHEE_OKNO = OKNO_RAB
 ZAN_V_TABLICE = ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP')
 
 

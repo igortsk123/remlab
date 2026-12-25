@@ -15,6 +15,7 @@ import re
 import subprocess
 
 SESSIYA = 'рабочие'
+SESSII = ('рабочие', 'rabochie')       # Z127: на pakardev с 25.12 13:16 сессия рабочих названа латиницей — под одним кириллическим именем AD2 не видел НИ ОДНОГО из её окон (12 рабочих)
 HVOST_B = 16_000_000                   # первое чтение записи без позиции — хвост; поручение старше — propusk (видно директору), не молча
 MAKS_B = 32_000_000                    # за один опрос — не больше; остальное — со следующей позиции
 ZHURNAL = '~/.local/state/remlab/owner-journal/journal.jsonl'
@@ -337,6 +338,12 @@ def priznaki_teksta(t):
     return r
 
 
+def v_sessii_rabochih(tm, p, paneli):
+    """Запись реестра Claude Code (`tmux` = «сессия:@окно.%панель») → это панель сессии рабочих (любое из имён SESSII), и tmux её видит под тем же именем."""
+    sess = tm.split(':', 1)[0] if ':' in tm else ''
+    return sess in SESSII and p in paneli and paneli[p][0] == sess
+
+
 def zhiv(pid):
     try:
         os.kill(pid, 0)
@@ -374,7 +381,7 @@ def glavnaya(POZ):
             continue
         tm = str(s.get('tmux') or '')
         p = tm.split('.')[-1]
-        if not tm.startswith(SESSIYA + ':') or p not in paneli or paneli[p][0] != SESSIYA or not zhiv(int(s.get('pid') or 0)):
+        if not v_sessii_rabochih(tm, p, paneli) or not zhiv(int(s.get('pid') or 0)):
             continue
         imya = paneli[p][1]
         if 'sovetnik' in imya or 'совет' in imya:
