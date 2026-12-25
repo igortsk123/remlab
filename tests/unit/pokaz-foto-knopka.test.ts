@@ -43,9 +43,9 @@ describe("страница тура отдаёт оболочке foto_mozhno п
     const a = c.vid.indexOf("  function dannye()"), b = c.vid.indexOf("\n  }\n", a) + 5;
     if (a < 0 || b < a) throw new Error("в слое нет dannye");
     const D = { apartment_rooms: rooms.map((id) => ({ id, kind: "living", titleRu: id, areaM2: 10 })), feeds: {} };
-    const f = new Function("allVariants", "D", "variantOf", "cur", "items", "pomnim", "predmetyIz", "varPending", "roomOutcome", "FZ", "MASK", "roomIdOf", "trPhotoOk",
+    const f = new Function("allVariants", "D", "variantOf", "cur", "items", "pomnim", "predmetyIz", "varPending", "roomOutcome", "FZ", "MASK", "roomIdOf", "trPhotoOk", "fotoKomnat",
       `${c.vid.slice(a, b)}\nreturn dannye;`)(
-      () => [], D, () => -1, 0, [], {}, () => [], () => false, () => "", { n: 0 }, () => false, (v: { id: string }) => v.id, (id: string) => photoOk[id] === true,
+      () => [], D, () => -1, 0, [], {}, () => [], () => false, () => "", { n: 0 }, () => false, (v: { id: string }) => v.id, (id: string) => photoOk[id] === true, () => [],
     ) as () => { komnaty: { id: string; foto_mozhno: boolean }[] };
     return f().komnaty.map((k) => [k.id, k.foto_mozhno]);
   }

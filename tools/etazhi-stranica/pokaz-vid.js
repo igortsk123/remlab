@@ -1075,6 +1075,23 @@
     });
     return res;
   }
+  // Z87 (25.12, живая проба): готовые кадры комнаты — и автозаказ после расстановки (страница нашла их в кэше рендера: `check`, `cached`), и снятые кнопкой — во вкладку «Фото» оболочки.
+  // Раньше оболочка брала во «Фото» только кадры своей кнопки, и готовые кадры гостиной тура не показывала («Фото этой комнаты ещё нет»), а значит и «Обновить» не появлялась.
+  // Берём последнюю съёмку варианта комнаты (оба кадра одной пачки); устаревшую (комнату правили) тоже — «Фотографии устарели» и «Обновить» нужны именно ей.
+  function fotoKomnat(vs, komnaty) {
+    var res = [], vse = typeof shots !== 'undefined' && Array.isArray(shots) ? shots : [];
+    if (!vse.length || typeof isPhotoShot !== 'function') return res;
+    komnaty.forEach(function (k) {
+      var i = variantOf(k.id), v = i >= 0 ? vs[i] : null;
+      if (!v) return;
+      var l = vse.filter(function (x) { return x && x.vid === v.id && x.url && !x.svc && !x.orphan && isPhotoShot(x); });
+      if (!l.length) return;
+      var t = Math.max.apply(null, l.map(function (x) { return +x.ts || 0; }));
+      var kadry = l.filter(function (x) { return (+x.ts || 0) === t; }).sort(function (a, b) { return String(a.camera || 'C1') < String(b.camera || 'C1') ? -1 : 1; }), vid = {};
+      kadry.forEach(function (x) { var u = new URL(x.url, document.baseURI).href; if (!vid[u]) { vid[u] = 1; res.push({komnata: k.id, src: u}); } });
+    });
+    return res;
+  }
   function dannye() {
     var vs = allVariants(), komnaty = (D.apartment_rooms || []).map(function (r) {
       var i = variantOf(r.id);
@@ -1088,7 +1105,7 @@
         foto_mozhno: typeof trPhotoOk === 'function' && trPhotoOk(r.id)};   // то же правило, что у страницы 3D (`photo_ok`): размерам не верим — кнопки «Сделать фото» нет
     });
     if (!komnaty.length) komnaty = vs.map(function (v) { var id = roomIdOf(v); return {id: id, title_ru: v.title || id, title_en: v.title || id, area_m2: 0, predmety: predmetyIz(v, false)}; });
-    return {komnaty: komnaty, foto_zhdem: typeof FZ === 'object' && FZ.n > 0, bez_magazinov_en: !!(typeof MASK === 'function' && MASK()), vidy: {foto: []}, rieltor: null, kvartira: {
+    return {komnaty: komnaty, foto_zhdem: typeof FZ === 'object' && FZ.n > 0, bez_magazinov_en: !!(typeof MASK === 'function' && MASK()), vidy: {foto: fotoKomnat(vs, komnaty)}, rieltor: null, kvartira: {
       komnat: komnaty.filter(function (k) { return k.kind === 'living' || k.kind === 'bedroom'; }).length,
       area_m2: komnaty.reduce(function (a, k) { return a + k.area_m2; }, 0)}};
   }
