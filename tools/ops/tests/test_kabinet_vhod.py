@@ -5,7 +5,8 @@ Caddy пускает эти пути на основное имя целиком
     (`isAdminRequest` / `isAdmin` — «Админ», `partnerOfRequest` / `gate` — кабинет); до проверки допустимы только разбор адреса и тела и частота;
   · публичны по устройству только: вход по телефону (`/api/lk/login`, `/login/verify`), вебхук бота кабинета (секрет в заголовке), вход владельца
     ссылкой с ключом (`/admin/enter`), выходы (только стирают cookie) — список ниже; новая публичная ручка — только строкой сюда с причиной;
-  · страницы `/admin/**` — под каркасом с `requireAdmin()` (без входа 404), страницы кабинета — под каркасом с `requirePartner()` (→ /lk/vhod),
+  · страницы `/admin/**` — под каркасом с `requireAdmin()` (без входа 404), страницы кабинета — под каркасом с `requirePartner()` (→ /lk/vhod;
+    вне каркаса — только списком VNE_KARKASA с причиной и обязательной проверкой: корень, вход, «Документация API» → /partner/api),
     и сами страницы данных из базы не читают (только оболочка; данные — через ручки выше), так что пропуск каркаса ничего не открывает.
 Отказ ручек «вживую» — тесты `tests/unit/lk-admin-partners-db.test.ts` и др.; на стенде — `infra/test-env/stend-papi-zhivaya.sh`.
 """
@@ -22,6 +23,12 @@ PUBLICHNYE = {  # путь ручки → почему без входа
     "admin/enter/route.ts": "вход владельца ссылкой с ключом владельца (ownerKeyMatches)",
     "admin/exit/route.ts": "выход: только стирает cookie",
     "lk/exit/route.ts": "выход: только стирает cookie",
+}
+VNE_KARKASA = {  # страница кабинета вне `(kabinet)` → (почему, что обязано стоять в ней до показа)
+    "lk/page.tsx": ("корень кабинета: только переадресация — вошёл → /lk/limit, нет → /lk/vhod", "redirect((await partnerSession())"),
+    "lk/vhod/page.tsx": ("страница входа: её смотрят как раз без входа", "export default"),
+    "lk/dokumentaciya/page.tsx": ("«Документация API» (Z119, 76daa8409): не вошёл — переадресация на открытую /partner/api с тем же текстом; "
+                                  "каркас отправил бы программиста партнёра на вход", "if (!partner) redirect(PUBLIC_DOCS_HREF)"),
 }
 DO_STRAZHA = re.compile(r"await (ctx\.params|params|guard\(req|bodyOf\(req\)|readJson\(req\)|req\.json\(\))")
 BAZA = re.compile(r"from \"(drizzle-orm|@/lib/trial/sql|@/lib/db[^\"]*)\"|\bsql`|\brows<")
@@ -82,5 +89,13 @@ def test_karkasy_trebuyut_vhoda_a_stranicy_ne_chitayut_bazu():
         rel = p.relative_to(APP).as_posix()
         t = p.read_text(encoding="utf-8")
         assert not BAZA.search(t), f"{rel}: страница сама читает базу — данные только через ручки с проверкой входа"
-        if rel.startswith("lk/") and rel not in ("lk/page.tsx", "lk/vhod/page.tsx"):
-            assert rel.startswith("lk/(kabinet)/"), f"{rel}: страница кабинета вне каркаса с requirePartner()"
+        if rel in VNE_KARKASA:
+            nado = VNE_KARKASA[rel][1]
+            assert nado in t, f"{rel}: вне каркаса ({VNE_KARKASA[rel][0]}), но нет «{nado}»"
+            pokaz = t.find("return (")
+            assert pokaz == -1 or t.find(nado) < pokaz, f"{rel}: страница показывается раньше «{nado}»"
+        elif rel.startswith("lk/"):
+            assert rel.startswith("lk/(kabinet)/"), f"{rel}: страница кабинета вне каркаса с requirePartner() — или строкой в VNE_KARKASA с причиной"
+    assert {r for r in VNE_KARKASA if (APP / r).exists()} == set(VNE_KARKASA), "страница из VNE_KARKASA пропала — убрать строку"
+    docs = (ROOT / "components/partner-docs/ApiDocs.tsx").read_text(encoding="utf-8")
+    assert not BAZA.search(docs) and 'PUBLIC_DOCS_HREF = "/partner/api"' in docs, "документация API: без входа — открытый текст без базы"

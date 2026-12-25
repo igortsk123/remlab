@@ -439,7 +439,7 @@ def test_partner_api_v1_snippet_only_on_site_and_mirror():
 # Отказ без входа даёт приложение (страж — test_kabinet_vhod.py); здесь — что Caddy пускает ровно это, тело ≤ 1 МБ, куки входа и ключ владельца не в журнале.
 KABINET = [  # независимый список (хост, метод, путь, куда)
     *[("site", m, p, "app") for m, p in (
-        ("GET", "/lk"), ("GET", "/lk/vhod"), ("GET", "/lk/zadaniya"), ("GET", "/lk/klyuchi"), ("GET", "/lk/limit"), ("GET", "/admin"), ("GET", "/admin/enter?o=x"),
+        ("GET", "/lk"), ("GET", "/lk/vhod"), ("GET", "/lk/zadaniya"), ("GET", "/lk/klyuchi"), ("GET", "/lk/limit"), ("GET", "/lk/dokumentaciya"), ("GET", "/admin"), ("GET", "/admin/enter?o=x"),
         ("GET", "/admin/partners"), ("POST", "/api/lk/login/verify"), ("POST", "/api/lk/keys"), ("PUT", "/api/lk/webhook"), ("GET", "/api/lk/plans"),
         ("POST", "/api/admin/partners"), ("POST", "/api/admin/partners/abc/access"), ("GET", "/api/admin/v1/uploads"))],
     ("site", "POST", "/api/lk/tg/webhook", "404"), ("site", "GET", "/lkx", "404"), ("site", "GET", "/adminka", "404"), ("site", "GET", "/api/lk", "404"),

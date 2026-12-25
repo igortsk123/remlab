@@ -1042,6 +1042,11 @@ jobs:
       # Z102 (22.12): перенос логов на HDD — `*.hddmove-old` не кандидат (остаток не растёт суффиксами) и серия сбоев бэкапа (первая осечка — директору, вторая подряд — владельцу).
       # Нужны rsync и ionice (есть на ubuntu-latest): их нет — шаг красный, а не «пропущен» (SKIPPED не зелёный, п. 8 приёмки); -rs показывает причины пропусков.
       - run: command -v rsync && command -v ionice && python -m pytest tools/ops/tests/test_bekap_hdd_logi.py tools/ops/tests/test_backup_pull.py -q -p no:cacheprovider -rs
+      # Z120 (25.12, приёмка a1 к 8ceaf5859): настоящий Caddy (образ caddy:2.8-alpine, как на проде) — без образа эти тесты SKIPPED, и общий прогон выше
+      # был зелёным с 14 пропусками. Образ качаем сами; отдельный шаг красный при ЛЮБОМ пропуске или пустом прогоне (SKIPPED не зелёный, п. 8 приёмки):
+      # счёт — по junit-отчёту pytest, -rs показывает причины.
+      - run: docker pull -q caddy:2.8-alpine
+      - run: python -m pytest tools/ops/tests/test_caddy_rem_lab.py tools/ops/tests/test_caddy_prod_names.py tools/ops/tests/test_caddy_taucloud.py -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/caddy-nastoyashchij.xml" && python -c "import sys, xml.etree.ElementTree as E; r = E.parse(sys.argv[1]).getroot(); s = r if r.tag == 'testsuite' else r.find('testsuite'); n, t = int(s.get('skipped')), int(s.get('tests')); print(f'настоящий Caddy — тестов {t}, пропущено {n}'); sys.exit(1 if n or not t else 0)" "$RUNNER_TEMP/caddy-nastoyashchij.xml"
       - run: python tools/ops/plan_lint.py .memory_bank/plan-zadach.md --block PLAN-DIRECTOR,PLAN-DUP,PLAN-CHECK   # план: «Директор:» ровно одна, один T-ID у одного исполнителя, ✅ только у 100 %; остальное — предупреждения (на 23.11: 0 находок этих трёх категорий)
       - run: python tools/ops/brief_lint.py --root . --since 2026-11-25 --block BRIEF-PIPELINE,BRIEF-SALAD,BRIEF-CLEAN   # блок для брифов с 25.11: 4 строки конвейера, Salad/ядра, что чистит шаг (P-071/P-072; ревью Fable 24.11 Б9/Б10); старые брифы (23–24.11) не трогаем
       - run: python tools/ops/brief_lint.py --root . --since 2026-12-25 --block BRIEF-Z   # с 25.12 бриф без номера Z (или «Z-нет: причина») не проходит (очередь 2, план Astra-2)
