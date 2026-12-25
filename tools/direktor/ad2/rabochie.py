@@ -42,6 +42,7 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import rabochie_uzel as U  # noqa: E402  (разбор — тот же код, что на узле)
+import okna_imena  # noqa: E402
 
 PUT = '~/.local/state/remlab/ad2/rabochie.sqlite'
 UZEL = os.path.join(HERE, 'rabochie_uzel.py')
@@ -424,6 +425,7 @@ def dlya_svodki(ad2, now, env=None):
             if budilnik_vkl():                                           # при vkl истина — журнал задач; окна дополняют только Z, которых журнал не знает
                 naznach, hod = iz_zhurnala_naznach(naznach, hod)
             return dict(naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'},
+                        okna_zanyato=sum(1 for v in ved if v['sostoyanie'] == 'zanyat' and okna_imena.OKNO_RAB.fullmatch(v['okno'] or '')),     # Z76 (Astra к1 п.3): «в ходе N» — окна рабочих, а не номера Z (пять окон на Z101 были «1», окно без распознанной Z выпадало)
                         zhdut=rab_zhdut(ved, now, RAB_ZHDYOT_MIN[1]))
         finally:
             c.close()

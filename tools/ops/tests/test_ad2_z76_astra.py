@@ -14,6 +14,8 @@ from test_ad2_zavisshie import mir, obhod, aktivnaya, zhurnal, SVOBODEN  # noqa:
 import resheniya as rs  # noqa: E402
 import store as s  # noqa: E402
 import zavisshie as zv  # noqa: E402
+import rabochie as R  # noqa: E402
+from test_ad2_z76_rabochie import aktivnaya as aktivnaya_r, at, ek, okno, otvet, rezh, zap  # noqa: E402,F401
 
 
 def test_k1_p1_otkaz_ne_ukazanie_eskalacii_net(mir):
@@ -86,6 +88,41 @@ def test_k1_p2_hod_i_stop_okno_po_prezhnemu_derzhat(tmp_path, kak):
     D('novaya', 'Z2', 'n2', tekst='вторая')
     with pytest.raises(ZZ.Otkaz, match='занято Z1'):
         D('naznacheno', 'Z2', 'a2', okno='common/рабочий 1', brief=str(br))
+
+
+def test_k1_p3_v_hode_okna_a_ne_nomera_z(tmp_path, rezh):
+    """Круг 1, п.3: пять окон на одной Z101 — «в ходе 5», а не 1; окно в ходе без распознанной Z тоже считается; свободное и чужое имя — нет."""
+    akt, _ = aktivnaya_r(tmp_path, pokazano='')
+    now = at('12:00')
+    z101 = zap(poruch=[('t', 'brif', 'Z101', [])])
+    okna = [okno(f'%{i}', f'рабочий {i}', sessiya=f's{i}', zapis=z101) for i in range(1, 6)]
+    okna.append(okno('%6', 'c7', sessiya='s6', zapis=None))                                                         # в ходе, а Z не распознана
+    okna.append(okno('%7', 'рабочий 8', status='idle', sessiya='s7', ekran=ek(pusto=True), zapis=z101))              # свободное — не в ходе
+    okna.append(okno('%8', 'sovetnik-remlab', sessiya='s8', zapis=None))                                             # не рабочий — не считаем
+    R.obhod(str(akt), now, otvety={'router': otvet(okna)})
+    rezh('vkl')
+    d = R.dlya_svodki(str(akt), now)
+    assert d['zanyaty'] == {'Z101'} and d['okna_zanyato'] == 6
+
+
+def test_k1_p3_svodka_pokazyvaet_okna_v_hode(tmp_path, monkeypatch):
+    """Боевая проводка: kratkaya_iz_bazy берёт «в ходе» из okna_zanyato (окна), а не из числа номеров Z: одна Z101 в пяти окнах — «в ходе 5»."""
+    import hod_zadachi as hz
+    import nablyudeniya as nab
+    import dostavka as dv
+    import svodka_iz_bazy as sv
+    from test_ad2_dostavka import OKNA, aktivnaya, at
+    akt, dom = aktivnaya(tmp_path, pokazano='')
+    with s.tx(akt, True) as c:
+        tok = dv.token(c, 'dir-A')
+    nab.sobrat(akt, at('09:02'), okna=OKNA, koren=dom, token=tok)
+    monkeypatch.setenv('AD2_BEZ_SETI', '1')
+    monkeypatch.setattr(hz, 'kommity', lambda now, **kw: {})
+    monkeypatch.setattr(sv, 'stroka_vykladki', lambda now: None)
+    monkeypatch.setattr(sv, 'shablon_okna', lambda c, now: dict(hod={}, zanyaty={'Z101'}, okna_zanyato=5))
+    with s.tx(akt, True) as c:
+        shab = [x.replace('\\', '') for x in sv.kratkaya_iz_bazy(c, at('09:02'), md=False, shablon=True)]
+    assert any(x.startswith('Работников: ') and x.endswith('(в ходе 5)') for x in shab), shab
 
 
 def _poruchenija(c):
