@@ -1,0 +1,6 @@
+[Unit]
+Description=Z113: файл заказов контроллера Azure для сторожа денег (пульс и теги job; без него боевой сторож выключает любую видеокарту)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B %h/.local/lib/remlab-azure-zakazy/zakazy.py

@@ -1,0 +1,10 @@
+[Unit]
+Description=Z113: раз в минуту обновить файл заказов контроллера для сторожа (пульс не старше 2 минут)
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

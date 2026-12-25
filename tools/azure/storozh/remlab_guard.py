@@ -733,6 +733,8 @@ def main(argv=None, http=None, kurs_fetch=None):
     a = sub.add_parser('vernut-gpt', help='после снятия GPT по потолку: печатает, что вернуть, и ставит паузу суточного порога')
     a.add_argument('--do', help='до какого времени не срабатывать по СУТОЧНОМУ порогу (ISO, UTC); по умолчанию — до начала суток через одни после сегодняшних')
     x = ap.parse_args(argv)
+    if getattr(x, 'cmd', None) == 'tik' and not x.zakazy:                      # путь к файлу заказов можно дать и переменной юнита (drop-in `Environment=`), не трогая ExecStart
+        x.zakazy = os.environ.get('REMLAB_ZAKAZY') or None
     now = utc(x.sejchas) if x.sejchas else datetime.now(timezone.utc).replace(microsecond=0)
     porogi = chitat(x.porogi)
     if not isinstance(porogi, dict):
