@@ -1,6 +1,7 @@
 // Экран `/try` целиком (упрощён по макету «просто», владелец TG 5804, 16.12.2026): заголовок, одна фраза, загрузка плана,
 // кнопка «Построить 3D», ссылка на пример и свёрнутое «Как это работает». Всё остальное с лендинга убрано.
-// Тексты на двух языках — `landing-text.ts`; пример — страница показа `/test/try-pokaz/` (та же, что видит агент по ссылке).
+// Тексты на двух языках — `landing-text.ts`; пример — готовый тур `/demo/` (без опроса стиля, `quiz=0`).
+// Не `/test/…`: на новом проде `/test/*` закрыт (`caddy/Caddyfile.rem-lab`, Д2), страница показа там даёт 404; путь сверяет `tests/unit/try-primer-ssylka.test.ts`.
 
 import { landingText } from "@/components/trial/landing-text";
 import { UploadForm } from "@/components/trial/UploadForm";
@@ -15,7 +16,7 @@ export function LandingHero({ lang }: { lang: TrialLang }) {
         <h1>{t.h1}</h1>
         <p className={l.lead}>{t.lead}</p>
         <UploadForm lang={lang} />
-        <a className={l.exLink} href={`/test/try-pokaz/?lang=${lang}`} data-testid="try-example">{t.example}</a>
+        <a className={l.exLink} href={`/demo/?lang=${lang}&quiz=0`} data-testid="try-example">{t.example}</a>
         <details className={l.how1} data-testid="try-how">
           <summary><b>{t.howTitle}</b> <span>{t.howLine}</span></summary>
           <ol>{t.howSteps.map(([b, s]) => <li key={b}><b>{b}</b> <span>{s}</span></li>)}</ol>

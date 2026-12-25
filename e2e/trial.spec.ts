@@ -358,7 +358,7 @@ for (const lang of ["en", "ru"] as const) {
     }
     await page.getByTestId("try-how").getByText(lang === "en" ? "How it works" : "Как это работает").click(); // «Как это работает» раскрывается
     await expect(page.getByTestId("try-how").getByRole("listitem")).toHaveCount(4);
-    await expect(page.getByTestId("try-example")).toHaveAttribute("href", `/test/try-pokaz/?lang=${lang}`);
+    await expect(page.getByTestId("try-example")).toHaveAttribute("href", `/demo/?lang=${lang}&quiz=0`);
     await page.locator("form").getByRole("button", { name: UP[lang].button }).click();         // без файла — подсказка, не запрос
     await expect(page.locator("form").getByRole("alert")).toHaveText(lang === "en" ? "Please choose a floor plan file first." : "Сначала выберите файл с планом.");
   });
