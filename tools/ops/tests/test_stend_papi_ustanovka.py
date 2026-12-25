@@ -493,3 +493,18 @@ def test_list_i_skript_menyayut_odni_stroki():
     for t in (lst, sk):
         assert re.findall(r"s\|\^(\w+)=", t) == ["Description", "EnvironmentFile", "WorkingDirectory"]
     assert "ровно 3 строки" in lst and "stend-papi-ustanovka.sh" in lst
+
+
+def test_vkl_povtor_bolshoj_env_app_ne_ronyaet_proverku(mir):
+    """Z130 (prepush 25.12, test_vkl_povtor_app_gotov_ne_trogaet краснел случайно): лист идёт под `set -o pipefail`, а проверки имён в env app были
+    `printf … | grep -q` — grep -q выходит на первом совпадении, printf ловит SIGPIPE, конвейер «не нашёл». На маленьком env это гонка (под нагрузкой),
+    на большом (> 64 КБ, имена в начале) — всегда. Большой env app с именами в начале: повтор vkl app готовым признаёт и не пересоздаёт."""
+    assert run(mir, "vkl").returncode == 0
+    app = mir["st"] / "app-env"
+    app.write_text(app.read_text() + "".join(f"FILLER_{i:05d}={'x' * 60}\n" for i in range(4000)))   # ≈ 270 КБ после нужных имён
+    assert len(app.read_text()) > 200_000
+    mir["log"].write_text("")
+    r = run(mir, "vkl")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr
+    assert "stend.sh obnovit app" not in mir["log"].read_text()
+    assert "ок: 4. в app PARTNER_API=1" in r.stdout and "ок: 4. в app есть TRIAL_OWN_KEY" in r.stdout

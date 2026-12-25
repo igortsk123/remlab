@@ -95,8 +95,11 @@ otpechatok() { printf 'papi-stend=%s' "$(sha256sum < "$PTOK" | cut -d' ' -f1)"; 
 stend_zapushchen() { as_stend "$STEND_SH" rabotaet >/dev/null 2>&1; }
 opt_g1() { OPT_RC=0; OPT_TXT=$(bash "$USTG1" proba 2>&1) || OPT_RC=$?; }   # лист Г1 сам печатает только имена файлов, секретов в нём нет
 # в env app (значения не печатаем) есть всё, что дал шаг 4: ключ владельца, API включён, токен papi-stend
-app_gotov() { printf '%s\n' "$1" | grep -q '^TRIAL_OWN_KEY=.' && printf '%s\n' "$1" | grep -q '^PARTNER_API=1$' \
-  && printf '%s\n' "$1" | grep -q '^TRIAL_WORKER_TOKENS=.*papi-stend='; }
+# есть_в ТЕКСТ РЕГУЛЯРКА — строки текста окружены переводами строки, регулярка начинается с \n (вместо `printf | grep -q`: при `set -o pipefail` ранний выход grep -q
+# давал printf SIGPIPE и «нет» — гонка под нагрузкой, на большом тексте всегда; here-string запрещён сторожем границ)
+est_v() { [[ $'\n'"$1"$'\n' =~ $2 ]]; }
+RE_KEY=$'\nTRIAL_OWN_KEY=[^\n]'; RE_API=$'\nPARTNER_API=1\n'; RE_TOK=$'\nTRIAL_WORKER_TOKENS=[^\n]*papi-stend='
+app_gotov() { est_v "$1" "$RE_KEY" && est_v "$1" "$RE_API" && est_v "$1" "$RE_TOK"; }
 
 log "=== воркер партнёров стенда papi-stend, режим $MODE, пользователь $WHO (секреты не печатаются)"
 log "цель: $TSEL ($(as_who git -C "$REPO" log -1 --format='%cd %s' --date=format:'%d.%m %H:%M' "$TSEL" 2>/dev/null | cut -c1-90))"
@@ -252,9 +255,9 @@ shag4() {
       [ "$rc" = 0 ] && ok "4. stend.sh obnovit app" || ploho "4. stend.sh obnovit app rc=$rc"
       vals=$(as_stend "$STEND_SH" env-app 2>/dev/null || true)
     fi
-    printf '%s\n' "$vals" | grep -q '^TRIAL_OWN_KEY=.' && ok "4. в app есть TRIAL_OWN_KEY" || ploho "4. в app нет TRIAL_OWN_KEY (compose в /opt без этого имени? ставит $USTG1 ustanovit)"
-    printf '%s\n' "$vals" | grep -q '^TRIAL_WORKER_TOKENS=.*papi-stend=' && ok "4. в app TRIAL_WORKER_TOKENS с papi-stend" || ploho "4. в app TRIAL_WORKER_TOKENS без papi-stend"
-    printf '%s\n' "$vals" | grep -q '^PARTNER_API=1$' && ok "4. в app PARTNER_API=1" || ploho "4. в app нет PARTNER_API=1 (compose в /opt без этого имени? ставит $USTG1 ustanovit)"
+    est_v "$vals" "$RE_KEY" && ok "4. в app есть TRIAL_OWN_KEY" || ploho "4. в app нет TRIAL_OWN_KEY (compose в /opt без этого имени? ставит $USTG1 ustanovit)"
+    est_v "$vals" "$RE_TOK" && ok "4. в app TRIAL_WORKER_TOKENS с papi-stend" || ploho "4. в app TRIAL_WORKER_TOKENS без papi-stend"
+    est_v "$vals" "$RE_API" && ok "4. в app PARTNER_API=1" || ploho "4. в app нет PARTNER_API=1 (compose в /opt без этого имени? ставит $USTG1 ustanovit)"
     unset vals
   else log "  стенд остановлен — app подхватит stend.env при запуске"; fi
 }
@@ -310,8 +313,8 @@ pusk)
   [ "$(systemctl is-active "$U2" 2>/dev/null || true)" = active ] && ok "$U2 active" || ploho "$U2 не active"
   # строки, где может стоять секрет, в вывод не берём (токен, ключ, Bearer, пароль, секрет)
   zh=$(journalctl -u "$U2" -n 40 --no-pager -o cat 2>/dev/null | grep -v -i -E 'token|key|bearer|authorization|passw|secret|sekret' || true)
-  printf '%s\n' "$zh" | grep -q -E '\b(401|403)\b' && ploho "в журнале 401/403 — токен не принят (TRIAL_WORKER_TOKENS в app?)" || ok "нет 401/403"
-  printf '%s\n' "$zh" | grep -q 'worker_instance_conflict' && ploho "409 worker_instance_conflict — второй экземпляр papi-stend?" || ok "нет 409"
+  est_v "$zh" $'[^0-9A-Za-z_](401|403)[^0-9A-Za-z_]' && ploho "в журнале 401/403 — токен не принят (TRIAL_WORKER_TOKENS в app?)" || ok "нет 401/403"
+  est_v "$zh" 'worker_instance_conflict' && ploho "409 worker_instance_conflict — второй экземпляр papi-stend?" || ok "нет 409"
   log "последние строки журнала: $(printf '%s\n' "$zh" | tail -n 4 | cut -c1-200 | tr '\n' '|')"
   [ "$plokho" = 0 ] && log "=== pusk: $U2 работает" || { log "=== pusk: есть ОШИБКИ — откат: sudo bash $0 otkat"; exit 1; }
   ;;
