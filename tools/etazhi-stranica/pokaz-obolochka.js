@@ -167,6 +167,11 @@ function podskazkaSnimka() {                               // подсказка
 // оболочка пишет это словами вместо пустоты и «предметов нет»; пропадает само, когда данные пришли (страница тура шлёт состав заново)
 const mebelStavitsya = r => !!r && !!r.mebel_zhdem && !items(r).length;
 const zhdemChto = () => (!D ? '' : mebelStavitsya(room()) ? 'mebelstavim' : K && K.foto_zhdem ? 'fotogotovitsya' : '');
+// Z87 (25.12, живая проба): заказ фото ведёт страница 3D, а в оболочке на «Интерьере» её окно скрыто — отказ («Расстановка не принята», «Снимок сейчас сделать не получается») человек не видел,
+// кнопка просто пропадала. Страница шлёт `foto-beda` с текстом отказа (пусто — новый заказ, отказ снят); пишем его в строку хода на «Интерьере» этой комнаты, 📷 рядом — повторить.
+let fotoBeda = null;
+const fotoBedaTekst = () => (PROD && S.tab === 'interyer' && fotoBeda && D && fotoBeda.komnata === room().id ? fotoBeda.text : '');
+function fotoBedaPrinyat(d) { fotoBeda = d && d.text ? {komnata: String(d.komnata || ''), text: String(d.text).slice(0, 220)} : null; if (D) snimokUi(); }
 // Z87 (23.12, владелец TG 4748): ПРАВИЛИ КОМНАТУ — ФОТО УСТАРЕЛИ. Заменили товар, отделку или расстановку (`menyali`) — вкладка «Фото» всё ещё показывает снимок до правки, а цена
 // сверху уже новая. Над снимком подсказка «Фотографии устарели» + кнопка «Обновить». ПЛАТНОЕ — ТОЛЬКО ПО НАЖАТИЮ «Обновить» (`obnovitFoto`: тот же заказ, что у 📷, но и при готовом кадре).
 // Уходит, когда фото сделано (`fotoGotovo` снимает «меняли»). Статус заказа (`#snimok`) занимает то же место — пока он виден, подсказки нет.
@@ -199,8 +204,10 @@ function snimokUi1() {
     if (byla === $('snap').hidden) Sh.layout();
     podskazkaSnimka();
     const zhdem = zhdemChto();
-    $('snimok').hidden = !zhdem || S.tab === 'plan';
+    const beda = zhdem ? '' : fotoBedaTekst();
+    $('snimok').hidden = (!zhdem && !beda) || S.tab === 'plan';
     if (zhdem) { $('snimok').textContent = t(zhdem); $('snimok').dataset.st = 'hod'; }
+    else if (beda) { $('snimok').textContent = beda; $('snimok').dataset.st = 'oshibka'; }
     return;
   }
   if (S.tab === 'foto' && !$('empty').hidden) $('empty').textContent = t(fotoTekst());   // фото по заказу делается — вкладка «Фото» не обещает «ещё нет»
@@ -702,6 +709,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (e.data.type === 'gruz' || e.data.type === 'dannye') slyshno = Date.now();
   if (PROD && e.data.type === 'dannye') { prishli(e.data.d); return zhdiOff(); }   // первые данные — оболочка уже нарисована под заглушкой; снимаем в том же ходе (Z45)
   if (PROD && e.data.type === 'foto-gotovo') return fotoGotovo(e.data.komnata);
+  if (PROD && e.data.type === 'foto-beda') return fotoBedaPrinyat(e.data);
   if (PROD && e.data.type === 'staryj') return staryj(e.data.plan);
   if (e.data.type === 'opros') {
     $('app').classList.toggle('opros', !!e.data.open);

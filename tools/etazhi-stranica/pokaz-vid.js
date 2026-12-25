@@ -1144,12 +1144,22 @@
     if (b) { podbor = null; b.click(); }
   }
 
+  // Z87: отказ заказа фото (текст страницы 3D, `VJ.err`) — оболочке: её рамка на «Интерьере» скрывает окно фото, человек отказа не видел. Пусто — отказ снят (новый заказ).
+  var bedaPosl = '';
+  function fotoBedaSled() {
+    if (typeof VJ !== 'object' || !VJ) return;
+    var t = VJ.err ? String(VJ.err) : '', v = allVariants()[cur], k = v ? roomIdOf(v) : '', s = t ? k + '|' + t : '';
+    if (s === bedaPosl) return;
+    bedaPosl = s;
+    window.parent.postMessage({type: 'foto-beda', komnata: k, text: t}, location.origin);
+  }
   var skazano = false;
   setInterval(function () {
     gruz();
     if (!ready()) return;
     if (window.__preOnly && !preStart) { preStart = true; if (typeof mcSoon === 'function') mcSoon(); }   // сцены не будет — очередь моделей запускаем сами
     poslat();
+    fotoBedaSled();
     if (!skazano) { skazano = true; window.parent.postMessage({type: 'gotovo'}, location.origin); }
     if (!spisok) {
       var gg = gruppy();
