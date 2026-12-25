@@ -13,11 +13,11 @@ describe("тур /try в новом дизайне", () => {
     const vid = readFileSync("tools/etazhi-stranica/pokaz-vid.js", "utf8");
     const posts = vid.split("\n").filter((s) => s.includes("type: 'staryj'") && !s.trimStart().startsWith("//"));
     expect(posts).toHaveLength(2);                                                         // клик «Перейти к планировке / Подтвердить» и вход агента до подтверждения
-    const auto = posts.find((s) => s.includes("trAwaitConfirm"))!;
+    const auto = posts.find((s) => s.includes("trAwaitCheck()"))!;
     expect(auto).toContain("q.get('k')");                                                 // покупатель (без ключа) — оболочка, не мастер
     expect(auto).toContain("!ushli");                                                     // раз за открытие: без петли
     expect(auto).toContain("plan: true");                                                 // сразу к плану
-    expect(SLOY.vid).toContain("trAwaitConfirm()) { ushli = true;");                      // и в собранном слое тура
+    expect(SLOY.vid).toContain("trAwaitCheck()) { ushli = true;");                        // и в собранном слое тура (Z124: только неподтверждённого)
   });
   it("собранный слой совпадает с исходниками (пересобрать: inject-pokaz --sloy)", () => {
     expect(SLOY).toEqual(chitat());

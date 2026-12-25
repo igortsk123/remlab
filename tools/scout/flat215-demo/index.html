@@ -2110,6 +2110,11 @@ function trPhotoErr(code){ const EN=TR_EN(), T={
 // (`trRebuilding`) — комната честно «подбирается». Старый путь пробы и /demo флага не имеют — как было.
 // …или по самим данным: сборщик пометил комнаты `awaiting_confirm` (версия «стены» без мебели) — страница не ждёт флага
 const trAwaitConfirm=()=>TRIAL()&&(D.apartment_rooms||[]).some(r=>r&&(TR_OUT[r.furniture_outcome]||TR_OUT[r.furniture_state])==='await_confirm');
+// Z124 (владелец TG 5458/5462–5465): «Смотреть в 3D →» после «Всё верно» не открывала 3D — страница тура гнала агента с ключом обратно на проверку планировки, пока у комнаты
+// «после подтверждения» нет мебели (мебель идёт отдельным пересчётом, а на стенде воркер ставил `TRIAL_ETAZHI_FURNISH=0` — её не было вовсе). На проверку отправляем только НЕподтверждённого:
+// `trpOk()` — сервер (`confirmedAt`) или метка этого браузера. `trAwaitCheckWait` — правки с сервера ещё не пришли (`tcfInit`): решаем позже, иначе подтверждённого успевало вернуть на проверку
+const trAwaitCheck=()=>trAwaitConfirm()&&!trpOk();
+const trAwaitCheckWait=()=>trAwaitConfirm()&&trEditable()&&!TCF.ld;
 const trNoFurnPath=()=>TRIAL()&&(((D.trial||{}).flags)||[]).concat(trAwaitConfirm()?['neural_plan_v1']:[]).includes('neural_plan_v1')&&!(D.variants||[]).some(v=>v&&(v.items||[]).length);
 // ПРЕДЕЛ ОЖИДАНИЯ (T-20261130-tur-mebel): «подбирается» без хода дольше `TR_PEND_MAX_MS` — честное «не получилось», а не вечная крутилка. Ход есть, пока идёт
 // пересборка («Обустроить», правка комнаты, «Подтвердить планировку») — тогда отсчёт заново. Исчерпание помним в хранилище вкладки по версии данных: после
@@ -4800,7 +4805,7 @@ function tcfModel(j,ver,was){
   return {st:'run', queued:b.status==='queued', done:+b.done||0, total:+b.total||0, eta:typeof b.etaS==='number'?b.etaS:null, el:+b.elapsedS||0, rooms};
 }
 // TCF PURE END
-const TCF={ed:null, rooms:{}, hit:{}, st:'idle', m:null, at:0, sig:'', poll:0, tick:0, doneAt:0, rid:'', busy:false, mk:null};
+const TCF={ed:null, rooms:{}, hit:{}, st:'idle', m:null, at:0, sig:'', poll:0, tick:0, doneAt:0, rid:'', busy:false, mk:null, ld:false};   // ld — правки с сервера при загрузке получены (или не получены совсем): Z124
 const TCF_KEY='tr-confirm';
 function tcfMine(v){ try{ if(v===undefined)return !!sessionStorage.getItem(TCF_KEY); if(v)sessionStorage.setItem(TCF_KEY,'1'); else sessionStorage.removeItem(TCF_KEY); }catch(e){} return false; }
 const tcfSleep=ms=>new Promise(ok=>setTimeout(ok,ms));
@@ -5031,7 +5036,7 @@ async function tcfRefresh(){ const ed=await tcfGet('edits'); if(ed){tcfApply(ed)
 // при загрузке (агент с ключом): черновики, затем ход последней пересборки
 async function tcfInit(){
   if(!trEditable())return;
-  const ed=await tcfGet('edits'); if(ed)tcfApply(ed);
+  let ed=null; try{ ed=await tcfGet('edits'); if(ed)tcfApply(ed); }finally{ TCF.ld=true; }   // Z124: ответ (или отказ после повторов) получен — «подтверждено?» теперь известно
   const j=await tcfGet('rebuild-status');
   if(j&&j.ok)tcfSeen(j,true);
   if(TCF.st==='run')tcfWatch(3000);

@@ -14,7 +14,7 @@ const count = (re: RegExp): number => (code.match(re) ?? []).length;
 const MODE_CHECKS: Record<string, [RegExp, number]> = {
   "адрес: staryj": [/staryj/g, 7],
   "вид «check» по адресу: trpBack": [/trpBack/g, 2],
-  "вид «ok»: trpOk": [/trpOk/g, 3],
+  "вид «ok»: trpOk": [/trpOk/g, 4],   // Z124: +1 — `trAwaitCheck` (подтверждённого агента тур не возвращает на проверку); решают данные (`confirmedAt`/метка), набор кнопок не меняется
   "метка в браузере: tr-pd-ok": [/tr-pd-ok/g, 1],
   "покупатель: trBuyer": [/trBuyer/g, 2],
   "встроено: __EMBED": [/__EMBED/g, 31],

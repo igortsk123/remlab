@@ -1097,7 +1097,10 @@
     // Агент с ключом ДО «Подтвердить планировку» («Посмотреть планировку» у задания с мебелью «после подтверждения») — на страницу мастера: там шаг проверки
     // («Ваша планировка», лист слева, «Подтвердить»), правка руками «✎ Отредактировать планировку». Слово владельца TG 6039/6041 (16.12, поздней TG 5949/5951):
     // «в мастере у агента до „Подтвердить планировку“, НЕ в дизайне покупателя». После подтверждения и покупателю — оболочка. Раз за открытие, сразу к плану (`plan: true`).
-    if (!ushli && q.get('k') && typeof trAwaitConfirm === 'function' && trAwaitConfirm()) { ushli = true; window.parent.postMessage({type: 'staryj', plan: true}, location.origin); return; }
+    // Z124: подтверждённого агента (`trpOk`: сервер или метка браузера) на проверку не возвращаем — иначе «Смотреть в 3D →» после «Всё верно» гнала по кругу, пока у комнаты «после подтверждения» нет мебели.
+    // Пока правки с сервера не пришли (`trAwaitCheckWait`), решение откладываем: без данных оболочке не шлём
+    if (!ushli && q.get('k') && typeof trAwaitCheckWait === 'function' && trAwaitCheckWait()) return;
+    if (!ushli && q.get('k') && typeof trAwaitCheck === 'function' && trAwaitCheck()) { ushli = true; window.parent.postMessage({type: 'staryj', plan: true}, location.origin); return; }
     // Z45 (владелец TG 6410): сначала «уходим в мастер», потом данные — иначе оболочка успевала нарисовать себя между двумя сообщениями (мелькание перед проверкой планировки)
     var d = dannye(), s = JSON.stringify(d);
     if (s !== poslano) { poslano = s; window.parent.postMessage({type: 'dannye', d: d}, location.origin); }
