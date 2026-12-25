@@ -405,6 +405,24 @@ def _ceny_gpt(ceny_gpt):
     return tab
 
 
+def dollary_tokenov(c, vhod_vsego, vyhod, kesh_chtenie=0, kesh_zapis=0):
+    """Доллары за токены по четырём ценам Azure c = (вход, чтение кэша, запись в кэш, выход) за 1 млн: новый вход = весь вход − чтение − запись (не меньше 0).
+    Единственное место формулы: сторож (метрики Azure Monitor) и учёт запросов советника (astra_rashod.py) считают одним кодом."""
+    novyj = max(0.0, vhod_vsego - kesh_chtenie - kesh_zapis)
+    return (novyj * c[0] + kesh_chtenie * c[1] + kesh_zapis * c[2] + vyhod * c[3]) / 1e6
+
+
+def cena_zaprosa(model, vhod_vsego, kesh_chtenie, vyhod, kesh_zapis=None, ceny_gpt=None):
+    """Доллары за один запрос по счёту Azure (учёт советника и скриптов: Codex CLI даёт только вход всего / из кэша / выход, а записи кэша не видно).
+    kesh_zapis не дан — всё, что не прочитано из кэша, считаем записью в кэш (по счёту 24.12 так и вышло: 226 тыс. записи, нового ввода 0): верхняя оценка, не нижняя.
+    Длинный контекст не учитывается (❓134, ❓44). Модель не из таблицы — самая дорогая цена по столбцам."""
+    tab = _ceny_gpt(ceny_gpt)
+    c = tab.get(model) or next((v for k, v in tab.items() if k.split('-')[-1].lower() in str(model).lower()), None) or tuple(max(v[i] for v in tab.values()) for i in range(4))
+    if kesh_zapis is None:
+        kesh_zapis = max(0, vhod_vsego - kesh_chtenie)
+    return dollary_tokenov(c, vhod_vsego, vyhod, kesh_chtenie, kesh_zapis)
+
+
 def _tokeny_po_razv(az, uchetka_id, ot, do, shag):
     """Метрики токенов учётки по развёртываниям за [ot, do): {имя развёртывания: [вход всего, выход, чтение кэша, запись в кэш]}. Только чтение (Azure Monitor)."""
     t = lambda d: d.strftime('%Y-%m-%dT%H:%M:%SZ')  # noqa: E731
@@ -455,8 +473,7 @@ def raskhod_gpt_okno(az, uchetki, ot, do, shag, ceny_gpt=None):
                 c = dorogo
                 if imya not in bez_ceny:
                     bez_ceny.append(imya)
-            novyj = max(0.0, vh - kch - kz)                      # вход минус то, что Azure считает кэшем
-            s = (novyj * c[0] + kch * c[1] + kz * c[2] + vy * c[3]) / 1e6
+            s = dollary_tokenov(c, vh, vy, kch, kz)
             itogo += s
             po_razv[imya] = po_razv.get(imya, 0.0) + s
     return itogo, po_razv, bez_ceny
