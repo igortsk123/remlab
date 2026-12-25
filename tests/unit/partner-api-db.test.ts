@@ -50,10 +50,11 @@ async function partner(id: string, test = 10, extra: { stopped?: boolean; speed?
   return k.key;
 }
 
-function post(key: string | null, ref: string | null, bytes = png(2048), listing?: string): Promise<Response> {
+function post(key: string | null, ref: string | null, bytes = png(2048), listing?: string, office?: string): Promise<Response> {
   const fd = new FormData();
   if (ref !== null) fd.append("externalRef", ref);
   if (listing) fd.append("listing", listing);
+  if (office !== undefined) fd.append("office", office);
   fd.append("file", new Blob([new Uint8Array(bytes)]), "plan.png");
   const headers: Record<string, string> = { "x-forwarded-for": `10.1.${Math.floor(++ip / 200)}.${ip % 200}` };
   if (key) headers.authorization = `Bearer ${key}`;
@@ -1029,6 +1030,27 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     } finally {
       if (prevKey === undefined) delete process.env.PARTNER_SECRET_KEY; else process.env.PARTNER_SECRET_KEY = prevKey;
     }
+  });
+
+  it("код офиса (Z134): поле office необязательно, запоминается в задании вместе с ключом приёма; не того вида — 400 bad_office, задания и файла нет; без поля — пусто", async () => {
+    const key = await partner("p-off", 10);
+    const keyHash = L.keys.apiKeyHash(key);
+    const a = await post(key, "o1", png(2048), undefined, "tyumen-1");
+    expect(a.status).toBe(201);
+    const ida = ((await a.json()) as { id: string }).id;
+    const b = await post(key, "o2");
+    const idb = ((await b.json()) as { id: string }).id;
+    const rows = await pg`select id, partner_office as office, partner_key_hash as kh from trial_jobs where id in (${ida}, ${idb})`;
+    const by = new Map(rows.map((r) => [r.id as string, r]));
+    expect([by.get(ida)!.office, by.get(ida)!.kh]).toEqual(["tyumen-1", keyHash]);
+    expect([by.get(idb)!.office, by.get(idb)!.kh]).toEqual([null, keyHash]);
+    const before = (await pg`select count(*)::int as n from trial_jobs`)[0]!.n;
+    for (const bad of ["Тюмень", "a b", "x".repeat(41), "a/b", "<b>"]) {
+      const r = await post(key, `o-${bad.length}`, png(2048), undefined, bad);
+      expect([bad, r.status, ((await r.json()) as { error: string }).error]).toEqual([bad, 400, "bad_office"]);
+    }
+    expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(before);              // отказ — задания нет
+    expect((await limit(key)).remaining).toBe(8);                                                    // и планировка не зарезервирована
   });
 
   it("остановленный партнёр (Z134, договор: готовое хранится 365 дней): статус и чертёж ГОТОВОЙ планировки читаются; лимит и новый приём — 401; отозванный ключ — 401", async () => {

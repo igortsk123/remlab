@@ -67,9 +67,9 @@ export async function acceptPartnerUpload(
       await bigDaySignal(tx, partner.partnerId, day.used + 1, day.dayStart);   // Z152-n2: только сигнал директору, приём не ограничивает
       // ключ правки — случайный и нигде не отдаётся: страница /try этого задания закрыта для всех (окна партнёра — ступень 2, К7/К8)
       await tx.execute(sql`insert into trial_jobs (id, input_hash, input_path, input_mime, input_bytes, listing_text, edit_key_hash, by_machine,
-          partner_id, partner_ref, partner_speed)
+          partner_id, partner_ref, partner_speed, partner_office, partner_key_hash)
         values (${id}, ${staged.inputHash}, ${path.basename(finalPath)}, ${staged.mime}, ${staged.bytes}, ${staged.listing}, ${newEditKey().hash}, false,
-          ${partner.partnerId}, ${externalRef}, ${partner.speed})`);
+          ${partner.partnerId}, ${externalRef}, ${partner.speed}, ${staged.office || null}, ${partner.keyHash})`);
       await fs.rename(staged.partPath, finalPath);
       renamed = true;
       return { kind: "new", id, remaining: r.remaining, low: r.low };

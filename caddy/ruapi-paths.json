@@ -231,6 +231,9 @@
   "app/api/lk/keys/[id]": {
    "DELETE": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
+  "app/api/lk/otchet": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
   "app/api/lk/limit": {
    "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
   },

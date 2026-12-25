@@ -1,5 +1,5 @@
 import { promises as fs } from "node:fs";
-import { EXTERNAL_REF_RE, PARTNER_API_ERRORS, partnerStatus, type PartnerApiError } from "@/contracts/partner-api";
+import { EXTERNAL_REF_RE, OFFICE_RE, PARTNER_API_ERRORS, partnerStatus, type PartnerApiError } from "@/contracts/partner-api";
 import { publicOrigin } from "@/lib/http/origin";
 import { papiFail, papiJson, partnerOf } from "@/lib/partner-api/http";
 import type { ApiPartner } from "@/lib/partner-api/keys";
@@ -45,6 +45,10 @@ async function accept(req: Request, partner: ApiPartner): Promise<Response> {
   if (!EXTERNAL_REF_RE.test(ref)) {
     await fs.rm(up.partPath, { force: true }).catch(() => undefined);
     return papiFail(400, "bad_ref");
+  }
+  if (up.office && !OFFICE_RE.test(up.office)) {                      // код офиса необязателен; есть, но не того вида — отказ, файл не храним
+    await fs.rm(up.partPath, { force: true }).catch(() => undefined);
+    return papiFail(400, "bad_office");
   }
   try {
     up.bytes = await stripFile(up.partPath, up.mime);

@@ -6,6 +6,8 @@ import { z } from "zod";
 
 /** externalRef партнёра — непрозрачный номер, без ПДн (план § «Ручки v1» п. 1). */
 export const EXTERNAL_REF_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** Код офиса партнёра (необязательное поле `office`): тот же набор знаков плюс точка, до 40 знаков; без ПДн. */
+export const OFFICE_RE = /^[A-Za-z0-9_.-]{1,40}$/;
 
 export const partnerPlanStatus = z.enum(["queued", "running", "ready", "failed", "expired"]);
 export type PartnerPlanStatus = z.infer<typeof partnerPlanStatus>;
@@ -99,6 +101,7 @@ export const PARTNER_API_ERRORS = {
   unauthorized: "нужен ключ API: заголовок Authorization: Bearer <ключ>",
   not_found: "нет такой планировки",
   bad_ref: "externalRef: латиница, цифры, _ и -, до 64 знаков",
+  bad_office: "office: латиница, цифры, _, - и точка, до 40 знаков",
   ref_conflict: "этот externalRef уже занят другой планировкой",
   limit_exhausted: "лимит истёк",
   busy: "очередь партнёров полна, повторите позже",

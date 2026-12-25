@@ -749,6 +749,9 @@ export const trialJobs = pgTable(
     partnerId: text("partner_id"),
     partnerRef: text("partner_ref"),
     partnerSpeed: text("partner_speed"),
+    // Z134: код офиса из запроса и ключ, по которому принято задание (отчёт «планировки по офисам и ключам»)
+    partnerOffice: text("partner_office"),
+    partnerKeyHash: text("partner_key_hash"),
   },
   (t) => [
     uniqueIndex("trial_jobs_partner_ref_uq").on(t.partnerId, t.partnerRef).where(sql`partner_id is not null`),

@@ -14,6 +14,7 @@ export const LK_ITEMS: MenuItem[] = [
   { href: "/lk/kompaniya", label: "Компания", icon: Building07, adminOnly: true },
   { href: "/lk/limit", label: "Лимит", icon: Speedometer02 },
   { href: "/lk/istoriya", label: "История", icon: ClockRewind },
+  { href: "/lk/otchet", label: "Отчёт", icon: Table },
   { href: "/lk/dokumentaciya", label: "Документация API", icon: BookOpen01 },
 ];
 
