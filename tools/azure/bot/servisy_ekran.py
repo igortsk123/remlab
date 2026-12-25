@@ -5,6 +5,9 @@
 Здесь только сборка текста (HTML) и кнопок из уже прочитанных данных; в Azure модуль не ходит. Данные собирает бот (только чтение):
 счёт Azure (Cost Management, по сервисам, опаздывает до суток, приходит в фунтах), список ресурсов группы (создан ли сервис), метрики токенов GPT
 (та же цена и та же ступень, что у потолка сторожа), лимиты — из файла порогов сторожа, курс фунта — из того же файла (`kurs_gbp`).
+Круг 3 (`z113-servisy-3.md`): «за 24 часа» везде, итог за 24 часа не меньше любого сервиса; жирный текст не длиннее 36 знаков (на телефоне 375 — одна строка);
+порядок строк и кнопок один во всех состояниях; «Не созданы» — всегда во всю ширину; удалённым сервисам «за 24 часа» не пишем (время удаления неизвестно).
+Оговорка: «за 24 часа» у сервисов — расход за сегодняшний день по счёту Azure (счёт отдаёт по календарным суткам); у GPT — скользящие 24 часа по счётчику токенов.
 Правила: нигде нет «0» вместо отсутствия данных; фунты под видом долларов не показываются; сумма строк списка равна «Потрачено» в первой строке (при тревоге — во второй);
 значок ✅/⚠️/🛑 ставится только по цифре, нет цифры — ❔; суммы от 10 — целым, меньше 10 — с копейками, если они есть (жирная строка помещается в одну на телефоне 375);
 у GPT сутки — скользящие 24 часа («за 24 часа»), как считает сторож; месяц у GPT не меньше суток.
@@ -29,6 +32,9 @@ V_PORTALE = {1: 'Virtual Machines · A100, A10', 2: 'Virtual Machines · D8as_v5
 PROVAJDER_BUKVY = {7: 'Microsoft.ContainerRegistry', 8: 'Microsoft.ServiceBus', 9: 'Microsoft.OperationalInsights', 10: 'Microsoft.KeyVault',
                    11: 'Microsoft.Web', 12: 'Microsoft.DBforPostgreSQL', 4: 'Microsoft.CognitiveServices', 5: 'Microsoft.Storage', 6: 'Microsoft.Storage',
                    13: 'Microsoft.App', 2: 'Microsoft.Compute'}
+# Один порядок строк и кнопок во всех состояниях (d1, круг 3 п. 5): Процессор → GPT → Файлы → Видеокарты → Копии → остальные по плану → Прочее.
+PORYADOK = (2, 3, 5, 1, 6, 4, 7, 8, 9, 10, 11, 12, 13)
+ZHIRNYJ_MAKS = 36                    # знаков жирного текста: на телефоне 375 такая строка (с значком перед ней) остаётся одной
 PO_PILOTA = (4, 10, 11, 12)          # по плану — после пилота и только по замеру
 RANNERY = (2, 13)
 VYCHISLITELNYE = (1, 2, 13)          # у остальных «сейчас» не меряется (платят за объём) — строки «Сейчас» нет
@@ -38,11 +44,26 @@ VYSHE, BLIZKO = 100.0, 70.0           # проценты лимита: 🛑 и �
 KNOPKA_KLYUCH = '🔑 Вставить данные Azure'   # то же слово, что в меню бота (тест сверяет)
 # «Зачем» простыми словами для «Подробнее» (d1, круг 1, пожелание): без «эмбеддингов» и «пакетов, что душат pakardev»; остальное — как в «Что запущено».
 ZACHEM = {2: 'тяжёлые проверки и сжатие моделей, чтобы не грузить наш сервер',
-          3: 'обогащение товаров, сверка листов этажей, поиск похожих товаров'}
+          3: 'описание товаров, сверка листов этажей, поиск похожих товаров'}
 
 
 def e(x) -> str:
     return html.escape(str(x), quote=False)
+
+
+def vidno(s: str) -> int:
+    """Сколько знаков видно владельцу: без тегов и без селектора начертания эмодзи (U+FE0F)."""
+    return len(re.sub(r'<[^>]+>', '', html.unescape(s)).replace('\ufe0f', ''))
+
+
+def zhir(znak: str, *varianty: str) -> str:
+    """«значок <b>текст</b>»: первый вариант текста не длиннее 36 знаков; ни один не поместился — самый короткий. Текст — уже с экранированием."""
+    for v in varianty:
+        if vidno(v) <= ZHIRNYJ_MAKS:
+            break
+    else:
+        v = min(varianty, key=vidno)
+    return f'{znak} <b>{v}</b>' if znak else f'<b>{v}</b>'
 
 
 def den(x: float | None, kopeyki: bool = True) -> str:
@@ -110,7 +131,7 @@ def kogda(vremya: datetime) -> str:
 
 def krasivo(imya: str, model: str = '') -> str:
     s = (imya + ' ' + model).lower()
-    return 'Astra' if 'astra' in s else 'luna' if 'luna' in s else imya
+    return 'Astra' if 'astra' in s else 'Luna' if 'luna' in s else imya
 
 
 def net_klyucha(m: dict) -> bool:
@@ -144,20 +165,25 @@ def chisla(m: dict) -> dict:
     val = (r.get('valyuta') or '').upper()
     prichina = ''
     if val == 'GBP' and not kurs:
-        prichina = 'Нет курса фунта — суммы не показываю'
+        prichina = 'Нет курса фунта — сумм нет'
     elif val not in ('USD', 'GBP'):
-        prichina = f'Валюта счёта Azure — {val or "не определена"}: суммы не показываю'
+        prichina = f'Валюта счёта: {val} — сумм нет' if val else 'Валюта счёта не ясна — сумм нет'
     po = {n: {k: v_dollary(a.get(k), val, kurs) for k in ('mesyac', 'segodnya', 'vchera')} for n, a in (r.get('servisy') or {}).items()}
     itogo = v_dollary(r.get('itogo'), val, kurs)
     g = m.get('gpt') or {}
     gp = po.get(3)
-    if gp and gp.get('mesyac') is not None and g.get('ok') and g.get('sutki') is not None:
+    schetchik = bool(g.get('ok')) and g.get('sutki') is not None
+    if gp and gp.get('mesyac') is not None and schetchik:
         do_vchera = gp['mesyac'] - (gp.get('segodnya') or 0.0) - (gp.get('vchera') or 0.0)   # что счёт уже знает до вчерашнего дня
         dobavka = max(0.0, do_vchera + g['sutki'] - gp['mesyac'])
         gp['mesyac'] += dobavka
         if itogo is not None:
             itogo += dobavka
+    if gp is not None and schetchik and not prichina:
+        gp['segodnya'] = max(gp.get('segodnya') or 0.0, g['sutki'])   # за 24 часа у GPT счётчик токенов точнее счёта (счёт опаздывает): итог не меньше него
     segodnya = [x['segodnya'] for x in po.values() if x['segodnya'] is not None]
+    if gp is None and schetchik and not prichina and (segodnya or itogo is not None):
+        segodnya.append(g['sutki'])                                    # в счёте GPT ещё нет, а счётчик уже есть
     return dict(po=po, itogo=itogo, segodnya=sum(segodnya) if segodnya else None, prichina=prichina)
 
 
@@ -210,10 +236,8 @@ def hvost(m: dict, n: int) -> str:
 
 
 def poryadok(m: dict) -> list[int]:
-    """Созданные — сверху в порядке таблицы, ниже не созданные; «Прочее» последним."""
-    nomera = [s[0] for s in CZ.SERVISY if s[0]]
-    sz = [n for n in nomera if sozdan(m, n) is not False]
-    return sz + [n for n in nomera if sozdan(m, n) is False] + [0]
+    """Один порядок во всех состояниях (d1, круг 3 п. 5): владелец ищет строку там, где видел её вчера; «Прочее» последним."""
+    return [n for n in PORYADOK if n in NAZVANIYA] + [0]
 
 
 # ── общие куски ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -251,35 +275,54 @@ def ne_sozdany(m: dict, ch: dict) -> list[int]:
     return [n for n in poryadok(m) if n and sozdan(m, n) is False and not v_spiske(m, n, ch)]
 
 
+def vykluchen(m: dict) -> bool:
+    """GPT выключен сторожем: счётчик читается, развёртываний нет."""
+    g = m.get('gpt') or {}
+    if not g.get('ok'):
+        return False
+    return g['razvernuto'] == 0 if g.get('razvernuto') is not None else not g.get('razv')
+
+
+def stop_varianty(m: dict, n: int, s: dict) -> list[str]:
+    """Тексты жирной строки 🛑 (список и карточка одинаковы): от самого понятного к самому короткому."""
+    g = m.get('gpt') or {}
+    if n == 3 and vykluchen(m):
+        return ['GPT выключен сторожем']
+    if n == 3 and s.get('hudshij') == 'суточного' and g.get('ok') and m.get('gpt_sutki'):
+        return [f'GPT: за 24 часа {kr(g["sutki"])} из {predel(m["gpt_sutki"])} — стоп']
+    imya = e(NAZVANIYA[n])
+    return [f'{imya} — лимит месяца исчерпан', f'{imya}: лимит исчерпан']
+
+
 # ── первая строка и список ───────────────────────────────────────────────────────────────────────────────────────────
 def pervaya_stroka(m: dict, sost: dict, ch: dict) -> str:
     """Первая подходящая сверху (схема d1): нет ключа → не читается → 🛑 → суточный счётчик GPT слеп → нет курса → ⚠️ → «потрачено · осталось»."""
     if net_klyucha(m):
-        return '❗ <b>У сторожа нет ключа Azure — цифр нет</b>'
+        return zhir('❗', 'Нет ключа Azure — цифр нет')
     if not m.get('rashod'):
-        return '❗ <b>Счёт Azure не читается — цифр нет</b>'
+        return zhir('❗', 'Счёт Azure не читается — цифр нет')
     if m.get('sozdan') is None:
-        return '❗ <b>Не вижу, что включено в Azure — цифры из счёта</b>'
+        return zhir('❗', 'Не вижу, что включено в Azure') + '\nцифры — из счёта'
     ish = [n for n in sost if sost[n]['znak'] == '🛑']
     blizko = [n for n in sost if sost[n]['znak'] == '⚠️']
     if ish:
         if len(ish) > 1:
-            return f'🛑 <b>{sklon(len(ish), ("сервис исчерпал", "сервиса исчерпали", "сервисов исчерпали"))} лимит</b>'
-        n = ish[0]
-        return ('🛑 <b>GPT — лимит исчерпан, развёртывания удалены</b>' if n == 3 and (m.get('gpt') or {}).get('razvernuto') == 0
-                else f'🛑 <b>{e(NAZVANIYA[n])} — лимит исчерпан, новые запуски не разрешаю</b>')
+            return zhir('🛑', f'{sklon(len(ish), ("сервис исчерпал", "сервиса исчерпали", "сервисов исчерпали"))} лимит')
+        return zhir('🛑', *stop_varianty(m, ish[0], sost[ish[0]]))
     if (sost.get(3) or {}).get('schetchik_net'):
-        return '❗ <b>GPT: суточный лимит сейчас не проверяю</b>'
+        return zhir('❗', 'GPT: суточный лимит не проверяю')
     if ch['prichina']:
-        return f'❗ <b>{e(ch["prichina"])}</b>'
+        return zhir('❗', e(ch['prichina']))
     if blizko:
         if len(blizko) > 1:
-            return f'⚠️ <b>{sklon(len(blizko), ("сервис близко", "сервиса близко", "сервисов близко"))} к лимиту</b>'
+            return zhir('⚠️', f'{sklon(len(blizko), ("сервис близко", "сервиса близко", "сервисов близко"))} к лимиту')
         n = blizko[0]
         s = sost[n]
         if s['hudshij'] == 'суточного':
-            return f'⚠️ <b>GPT за 24 часа: осталось {kr(ostalos(m["gpt_sutki"], (m.get("gpt") or {}).get("sutki")))} из {predel(m["gpt_sutki"])}</b>'
-        return f'⚠️ <b>{e(NAZVANIYA[n])}: осталось {kr(ostalos(limit(m, n), (ch["po"].get(n) or {}).get("mesyac")))} из {predel(limit(m, n))}</b>'
+            ost, sl = kr(ostalos(m['gpt_sutki'], (m.get('gpt') or {}).get('sutki'))), predel(m['gpt_sutki'])
+            return zhir('⚠️', f'GPT за 24 часа: осталось {ost} из {sl}', f'GPT за 24 часа: осталось {ost}')
+        ost, lm = kr(ostalos(limit(m, n), (ch['po'].get(n) or {}).get('mesyac'))), predel(limit(m, n))
+        return zhir('⚠️', f'{e(NAZVANIYA[n])}: осталось {ost} из {lm}', f'{e(NAZVANIYA[n])}: осталось {ost}')
     return itog_stroka(m, ch) or '🧾 <b>Потрачено: нет данных</b>'
 
 
@@ -289,7 +332,9 @@ def itog_stroka(m: dict, ch: dict) -> str | None:
     if mes is None or not m.get('rashod') or ch['prichina']:
         return None
     ost = ostalos(lim, mes)
-    return f'🧾 <b>Потрачено {kr(mes)}' + (f' · осталось {kr(ost)}' if ost is not None else '') + ' долл.</b>'
+    if ost is None:
+        return zhir('🧾', f'Потрачено {kr(mes)} долл.')
+    return zhir('🧾', f'Потрачено {kr(mes)} · осталось {kr(ost)} долл.', f'Потрачено {kr(mes)} · осталось {kr(ost)}')
 
 
 def prichina_znaka(m: dict, n: int, s: dict, mes, lim) -> str:
@@ -332,7 +377,7 @@ def podval(m: dict, ch: dict) -> list[str]:
         out.append('⚠️ Счёт Azure отдал не всё — суммы могут быть занижены')
     if m.get('obnovlenie_scheta'):
         out.append(f'Счёт Azure обновлю в {e(m["obnovlenie_scheta"])}')
-    out.append(f'{kogda(m["vremya"])}' + (' · счёт Azure опаздывает до суток' if r else ''))
+    out.append(f'{kogda(m["vremya"])}' + (' · счёт отстаёт до суток' if r else ''))
     return out
 
 
@@ -349,7 +394,7 @@ def spisok(m: dict) -> tuple[str, dict]:
         pass                                      # причина названа первой строкой; вторую строку не повторяем (d1, круг 2 п. 11)
     elif m.get('rashod'):
         if ch['itogo'] is not None and not ch['prichina']:
-            seg = f' · сегодня {kr(ch["segodnya"])}' if ch['segodnya'] is not None else ''
+            seg = f' · за 24 часа {kr(ch["segodnya"])}' if ch['segodnya'] is not None else ''
             verh.append(f'за {mesyac_nazvanie(m)}' + (f', из {predel(lim)}' if lim else '') + seg)
         elif lim:
             verh.append(f'Лимит на {mesyac_nazvanie(m)} — {predel(lim)} долл.')   # итога нет — без «из 2000» без опоры (d1, круг 2, пожелание)
@@ -366,8 +411,6 @@ def spisok(m: dict) -> tuple[str, dict]:
     if net_klyucha(m):
         ryady.append([{'text': KNOPKA_KLYUCH, 'callback_data': 'klyuch'}])
     knopki = [{'text': f'{sost[n]["znak"] if not (n == 0 and neznakomoe(m, ch)) else "❗"} {NAZVANIYA[n]}', 'callback_data': f'sv:{n}'} for n in nomera]
-    if ne:
-        knopki.append({'text': f'⚪ Не созданы · {len(ne)}', 'callback_data': 'sv_ne'})
     for k in knopki:
         ryad.append(k)
         if len(ryad) == 2:
@@ -375,6 +418,8 @@ def spisok(m: dict) -> tuple[str, dict]:
             ryad = []
     if ryad:
         ryady.append(ryad)
+    if ne:                                            # «Не созданы» — всегда отдельной строкой во всю ширину (d1, круг 3 п. 4)
+        ryady.append([{'text': f'⚪ Не созданы · {len(ne)}', 'callback_data': 'sv_ne'}])
     ryady.append([{'text': '🔄 Обновить', 'callback_data': 'sv_obn'}, {'text': '🏠 Меню', 'callback_data': 'menu'}])
     return '\n'.join(stroki), {'inline_keyboard': ryady}
 
@@ -424,8 +469,8 @@ def kartochka_ne_sozdan(m: dict, n: int) -> tuple[str, dict]:
         s.append('Microsoft пока не даёт видеокарты: квота 0. Заявку подаёт директор — нужно ваше «да».')
     elif hvost(m, n):
         prov = PROVAJDER_BUKVY.get(n, CZ.PROVAJDERY.get(n, ''))
-        s += [f'Чтобы включить: в портале Azure включить «{e(prov)}»', '(Subscriptions → наша подписка → Resource providers → Register).',
-              'Это бесплатно. После этого создадим по вашему «да».']
+        s += [f'Включить в портале Azure (бесплатно): Subscriptions → наша подписка → Resource providers → «{e(prov)}» → Register.',
+              'Потом создадим по вашему «да».']
     else:
         s.append('Можно создать сразу — нужно ваше «да».')
         if n in RANNERY:
@@ -436,27 +481,27 @@ def kartochka_ne_sozdan(m: dict, n: int) -> tuple[str, dict]:
 
 
 def pervaya_kartochki(m: dict, n: int, znak: str, mes, lim, sost: dict, ch: dict) -> list[str]:
-    """Первые строки карточки: тревога (если есть) отдельной жирной строкой и под ней всегда «потрачено · осталось» (d1, круг 1 п. 1)."""
+    """Первые строки карточки (d1, круг 3 п. 2): заголовок — как строка списка («✅ Процессор — 3 · осталось 77»); при тревоге — она жирной строкой,
+    а под ней «потрачено · осталось». Жирное — не длиннее 36 знаков."""
     imya = e(NAZVANIYA[n])
     g = m.get('gpt') or {}
     ost = ostalos(lim, mes)
-    itog = (f'<b>потрачено {kr(mes)}' + (f' · осталось {kr(ost)}' if ost is not None else ' долл.') + '</b>') if mes is not None else None
-    udaleny = n == 3 and g.get('ok') and not g.get('razv')
-    if n == 3 and znak in ('🛑', '⚠️') and sost.get('hudshij') == 'суточного' and g.get('ok') and m.get('gpt_sutki'):
-        sl = m['gpt_sutki']
-        if znak == '🛑':
-            head = '🛑 <b>GPT — лимит исчерпан, развёртывания удалены</b>' if udaleny else f'🛑 <b>GPT за 24 часа: {kr(g["sutki"])} из {predel(sl)} — стоп</b>'
-        else:
-            head = f'⚠️ <b>GPT за 24 часа: осталось {kr(ostalos(sl, g["sutki"]))} из {predel(sl)}</b>'
-        return [head] + ([itog] if itog else [])
+    itog = None
+    if mes is not None:
+        itog = zhir('', f'потрачено {kr(mes)} · осталось {kr(ost)}', f'потрачено {kr(mes)}') if ost is not None else zhir('', f'потрачено {kr(mes)} долл.')
     if znak == '🛑':
-        head = '🛑 <b>GPT — лимит исчерпан, развёртывания удалены</b>' if udaleny else f'🛑 <b>{imya} — лимит исчерпан</b>'
-        return [head] + ([itog] if itog else [])
+        return [zhir('🛑', *stop_varianty(m, n, sost))] + ([itog] if itog else [])
+    if n == 3 and znak == '⚠️' and sost.get('hudshij') == 'суточного' and g.get('ok') and m.get('gpt_sutki'):
+        sl = m['gpt_sutki']
+        o = kr(ostalos(sl, g['sutki']))
+        return [zhir('⚠️', f'GPT за 24 часа: осталось {o} из {predel(sl)}', f'GPT за 24 часа: осталось {o}')] + ([itog] if itog else [])
     if mes is None:
         if m.get('rashod') and not ch['prichina']:
-            return [f'❔ <b>{imya}: расход ещё не пришёл</b>']
-        return [f'{znak} <b>{imya}: нет данных</b>']
-    return [f'{znak} <b>{imya}: потрачено {kr(mes)}' + (f' · осталось {kr(ost)}' if ost is not None else ' долл.') + '</b>']
+            return [zhir('❔', f'{imya} — расход не пришёл')]
+        return [zhir(znak, f'{imya} — нет данных')]
+    if ost is None:
+        return [zhir(znak, f'{imya} — {kr(mes)} долл.')]
+    return [zhir(znak, f'{imya} — {kr(mes)} · осталось {kr(ost)}', f'{imya} — {kr(mes)}')]
 
 
 def vtoraya_i_shkala(m: dict, n: int, mes, lim, ch: dict) -> list[str]:
@@ -464,7 +509,7 @@ def vtoraya_i_shkala(m: dict, n: int, mes, lim, ch: dict) -> list[str]:
     if mes is None:
         if not lim:
             return []
-        return [f'лимит {predel(lim)} долл. за {mesyac_nazvanie(m)}' + (' · счёт Azure опаздывает до суток' if m.get('rashod') and not ch['prichina'] else '')]
+        return [f'лимит {predel(lim)} долл. за {mesyac_nazvanie(m)}' + (' · счёт отстаёт до суток' if m.get('rashod') and not ch['prichina'] else '')]
     return ([f'из {predel(lim)} долл. за {mesyac_nazvanie(m)}', shkala(mes / lim * 100)] if lim else [f'за {mesyac_nazvanie(m)}'])
 
 
@@ -485,7 +530,7 @@ def kartochka_gpt(m: dict, ch: dict, sost: dict) -> tuple[str, dict]:
     verh = pervaya_kartochki(m, 3, sost['znak'], mes, lim, sost, ch) + vtoraya_i_shkala(m, 3, mes, lim, ch)
     telo = []
     if g.get('ok'):
-        tr_sut = sost['znak'] in ('🛑', '⚠️') and sost['hudshij'] == 'суточного'
+        tr_sut = sost['znak'] in ('🛑', '⚠️') and sost['hudshij'] == 'суточного' and not vykluchen(m)   # выключен — цифры «32 из 20» строкой ниже
         if sut_lim and sut_lim and g['sutki'] >= sut_lim:
             if not tr_sut:
                 telo.append(f'За 24 часа: {kr(g["sutki"])} из {predel(sut_lim)} — лимит исчерпан')
@@ -502,7 +547,7 @@ def kartochka_gpt(m: dict, ch: dict, sost: dict) -> tuple[str, dict]:
                 mesyachnyj = (sost['pct_m'] or 0) >= VYSHE
                 kto = 'вернёт владелец' if mesyachnyj else 'вернёт директор, когда расход за 24 часа упадёт'
                 prichina = f'месяц {kr(mes)} из {predel(lim)}' if mesyachnyj else f'за 24 часа {kr(g["sutki"])} из {predel(sut_lim)}'
-                telo.append('⛔ Astra и luna — удалено сторожем' + (f' в {e(g["snyato_v"])}' if g.get('snyato_v') else '') + f': {prichina}. {kto[0].upper() + kto[1:]}')
+                telo.append('⛔ Astra и Luna выключены сторожем' + (f' в {e(g["snyato_v"])}' if g.get('snyato_v') else '') + f': {prichina}. {kto[0].upper() + kto[1:]}')
             else:
                 telo.append('Развёрнуто: ничего — GPT сейчас денег не тратит')
     else:
@@ -525,8 +570,9 @@ def kartochka(m: dict, n: int) -> tuple[str, dict]:
     znak = '❗' if n == 0 and neznakomoe(m, ch) else sost['znak']
     verh = pervaya_kartochki(m, n, znak, mes, lim, sost, ch) + vtoraya_i_shkala(m, n, mes, lim, ch)
     telo = []
-    if sozdan(m, n) is False:
-        telo.append('Удалены — больше не тратят')
+    udalen = sozdan(m, n) is False
+    if udalen:
+        telo.append('Удалены — больше не тратят')            # когда удалили — неизвестно, поэтому «за 24 часа» ниже не пишем (d1, круг 3 п. 3)
     if n == 0:
         r = (m.get('rashod') or {}).get('drugie') or {}
         kurs, val = m.get('kurs'), ((m.get('rashod') or {}).get('valyuta') or '')
@@ -539,7 +585,7 @@ def kartochka(m: dict, n: int) -> tuple[str, dict]:
             telo.append(' · '.join(f'{k} {kr(v)}' for k, v in znakomye.items()))
         nz = neznakomoe(m, ch)
         if nz:
-            telo.append('❗ незнакомое: ' + e(', '.join(f'{i} — {dollary(v)}' for i, v in nz[:5])) + ' — директор разберёт, что это')
+            telo.append('❗ незнакомое: ' + e('; '.join(f'{i} — {dollary(v)}' for i, v in nz[:5])) + ', разберёт директор')
         elif r:
             telo.append('незнакомого нет')
     rabotayut = (m.get('rabotaet') or {}).get(n)
@@ -547,8 +593,8 @@ def kartochka(m: dict, n: int) -> tuple[str, dict]:
         telo.append('Сейчас работает ' + sklon(rabotayut, EDINICY.get(n, ('ресурс', 'ресурса', 'ресурсов'))))
     elif n in VYCHISLITELNYE and m.get('rabotaet') is None and sozdan(m, n) is not False:
         telo.append('Сейчас: нет данных')
-    if st.get('segodnya') is not None:
-        telo.append(f'Сегодня: {kr(st["segodnya"])} долл.')
+    if st.get('segodnya') is not None and not udalen:
+        telo.append(f'За 24 часа: {kr(st["segodnya"])} долл.')
     return skleit_kartochku(verh, telo, m, ch), knopki_kartochki(n, bool(rabotayut), False)
 
 
@@ -566,7 +612,7 @@ def podrobnee(m: dict, n: int) -> tuple[str, dict]:
     elif n != 3:
         rabotayut = (m.get('rabotaet') or {}).get(n)
         if rabotayut is not None:
-            s.append('Сейчас: ' + ('ничего не работает' if not rabotayut else f'работает {rabotayut} (цена в час отдельно не видна)'))
+            s.append('Сейчас: ' + ('ничего не работает' if not rabotayut else f'работает {sklon(rabotayut, EDINICY.get(n, ("ресурс", "ресурса", "ресурсов")))} (цена в час отдельно не видна)'))
     if n == 3:
         s.append('Цифры: за 24 часа — счётчик Azure, месяц — счёт Azure (до суток)')
     else:
