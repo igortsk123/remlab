@@ -218,3 +218,47 @@ def test_osnova_zadayotsya_i_dop_glavnee(tmp_path):
 
 def test_platnyj_pasport_gen_pishet_env():
     assert "'env': dict(dop.get('gen_worker_env') or {})" in inspect.getsource(G)       # без env в паспорте сосед не отличит окружение
+
+
+def test_tex_align_fit_d1_zakaza_ne_beryot_bazovuyu_model(tmp_path):
+    """r9 25.12: заказ с gen_tex_align='fit+d1' (другое зерно формы) не берёт БАЗОВЫЙ файл соседа (seed 42)."""
+    _sosed(tmp_path)
+    argv, res, log = _zapusk(tmp_path, {'gen_tex_align': 'fit+d1'})
+    assert res == argv                                                # файл базовый — по имени не подходит
+    _sosed(tmp_path, sufiks='-tex-fit-d1', seed=42, out='out-lzhivyj')   # имя d1, а паспорт говорит «базовое» — врёт
+    argv, res, log = _zapusk(tmp_path, {'gen_tex_align': 'fit+d1'})
+    assert res == argv and any('другое зерно' in s for s in log), log
+
+
+def test_tex_align_fit_d1_zakaza_beryot_tolko_model_d1(tmp_path):
+    out = _sosed(tmp_path, sufiks='-tex-fit-d1', seed='42:fit+d1')
+    argv, res, _ = _zapusk(tmp_path, {'gen_tex_align': 'fit+d1'})
+    assert res != argv and _gotovye(res) == [str(out)]
+    argv, res, _ = _zapusk(tmp_path)                                  # обычный заказ (fit) файл d1 не берёт
+    assert res == argv
+
+
+def test_tex_align_i_perederlka_skladyvayutsya(tmp_path):
+    """gen_tex_align='fit+d1' и переделка «зерно +1» = вариант 'fit+d1+d1'; файл d1 с паспортом d1 — не он."""
+    _popytka(tmp_path, forma=1)
+    _sosed(tmp_path, sufiks='-tex-fit-d1', seed='42:fit+d1')
+    argv, res, _ = _zapusk(tmp_path, {'gen_tex_align': 'fit+d1'})
+    assert res == argv
+    assert G.variant_zakaza({'gen_tex_align': 'fit+d1'}, 1) == 'fit+d1+d1' and G.variant_zakaza({}, 0) == 'fit' and G.variant_zakaza(None, 2) == 'fit+d2'
+
+
+def test_gruppa_sufiks_ne_prefiks(tmp_path):
+    """out-x и gruppa …-yx: endswith('x') истинно, хотя папка другая."""
+    _sosed(tmp_path, gen={'gruppa': 'trial-pixal3d-tex-yx'})
+    argv, res, log = _zapusk(tmp_path)
+    assert res == argv and any('gen.gruppa' in s for s in log), log
+
+
+def test_shag_gen_gotovyj_glb_uchityvaet_tex_align(tmp_path):
+    papka = tmp_path / 'gotovye'
+    papka.mkdir()
+    for imya in (f'{K1}-1024-42-0-tex.glb', f'{K1}-1024-42-0-tex-fit-d1.glb'):
+        _glb(str(papka / imya))
+    dop = {'gen_gotovye': [str(papka)], 'gen_tex_align': 'fit+d1'}
+    assert os.path.basename(G.gotovyj_glb(N1, dop)[0]) == f'{K1}-1024-42-0-tex-fit-d1.glb'      # не базовый
+    assert G.gotovyj_glb(N1, dop, 1) is None                                                      # fit+d1+d1 — такого файла нет

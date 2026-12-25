@@ -123,3 +123,13 @@ def test_klyuch_zapisan_do_zapuska_mashiny(tmp_path):
 
 def test_zapisat_zaprosy_ne_ronyaet_progon(tmp_path):
     G._zapisat_zaprosy(str(tmp_path / 'net-takoj-papki'), [_zakaz(_tovar(tmp_path / 'x' / KOD))], DOP)      # нет папки — молча, прогон идёт
+
+
+def test_gen_tex_align_zakaza_ne_beryot_oplachennyj_bazovyj(tmp_path):
+    """Z102 (r9, 25.12): gen_tex_align='fit+d1' — другое зерно формы, ключ платного заказа другой: оплаченное базовое не берём (и наоборот — тот же ключ берётся)."""
+    t, progon, out = _paket_s_gotovym(tmp_path)
+    k = K.Kontekst(papka_progona=progon, suho=True, potolok=0.0, dop={**DOP, 'zapusk': _ne_zvat, 'gen_tex_align': 'fit+d1'})
+    assert not G.gotovo_bez_mashiny(t, k)
+    k2 = K.Kontekst(papka_progona=progon, suho=True, potolok=0.0, dop={**DOP, 'zapusk': _ne_zvat})
+    assert G.gotovo_bez_mashiny(t, k2)
+

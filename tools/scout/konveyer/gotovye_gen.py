@@ -5,7 +5,7 @@
 
 Дефект 24.12 (рабочий 7, проба Марти-2): файл искался ТОЛЬКО по имени — проба с другим окружением воркера (`gen_worker_env`, варианты 50 и off) получила модель
 варианта 20 без машины. Теперь файл соседа годится, только если ПАСПОРТ товара в том соседнем прогоне говорит то же, что новый заказ:
-• образ (`gen.vesa`), ветка (`gen.vetka`), зерно и окружение воркера (`gen.env`) — совпадают с действующими настройками (настройки шага к6 + `--dop`, `--dop` главнее);
+• образ (`gen.vesa`), ветка (`gen.vetka`), зерно формы (вариант заказа: `gen_tex_align` + зерно переделки) и окружение воркера (`gen.env`) — совпадают с действующими настройками (настройки шага к6 + `--dop`, `--dop` главнее);
 • модель посчитана в этом прогоне (не «взято уже посчитанное» — такой паспорт описывает чужой заказ), и `gen.istochnik` лежит в этой же папке `out-*`;
 • паспорт старого прогона без `gen.env`: годится только если окружение стандартное (`PIXTEX_SHAPE_FROM` из ветки + `PIXTEX_COMFY_QUANT=int8`, ничего больше) — иначе не знаем;
 • нет паспорта, нет `gen` — не берём.
@@ -56,14 +56,14 @@ def trebuemoe_zerno(papka: str, k: str) -> tuple[int, int]:
     return 0, 0
 
 
-def imya_fajla(k: str, seed_formy: int) -> 're.Pattern':
-    """Имя готового файла: базовое `<k>-1024-42-0(-tex).glb`; другое зерно формы (`fit+d<N>`) — `…-0-tex-fit-dN.glb` (на машине `-fit-dN` дописывает вариант текстуры)."""
-    d = f'(-tex)?-fit-d{int(seed_formy)}' if seed_formy else '(-tex)?'
+def imya_fajla(k: str, variant: str = 'fit') -> 're.Pattern':
+    """Имя готового файла: базовое `<k>-1024-42-0(-tex).glb`; другой вариант зерна формы (`fit+d<N>`: `gen_tex_align` заказа и/или переделка) — `…-0-tex-fit-dN.glb` (на машине `-fit-dN` дописывает вариант текстуры)."""
+    d = '(-tex)?' + re.escape(G.sufiks_varianta(variant))
     return re.compile(rf'^{re.escape(k)}-1024-{G.SEED}-0{d}\.glb$')
 
 
-def sosed_podhodit(out_papka: str, k: str, dop_ef: dict, seed_formy: int = 0, fajl: str = '') -> str:
-    """'' — файл товара `k` из `out_papka` можно брать; иначе причина отказа (для журнала). `seed_formy` — зерно формы, которое нужно новому заказу."""
+def sosed_podhodit(out_papka: str, k: str, dop_ef: dict, variant: str = 'fit', fajl: str = '') -> str:
+    """'' — файл товара `k` из `out_papka` можно брать; иначе причина отказа (для журнала). `variant` — вариант зерна формы нового заказа (`shag_gen.variant_zakaza`)."""
     progon = os.path.dirname(os.path.dirname(os.path.abspath(out_papka)))        # <progon>/gen-paket/out-*
     try:
         with open(os.path.join(progon, k, 'pasport.json'), encoding='utf-8') as f:
@@ -75,7 +75,7 @@ def sosed_podhodit(out_papka: str, k: str, dop_ef: dict, seed_formy: int = 0, fa
         return 'в паспорте нет gen'
     if any('взято' in str(x) for x in (pas.get('popytki') or [])):
         return 'в соседнем прогоне модель сама взята у другого — паспорт описывает чужой заказ'
-    zhdyom = G.SEED if not seed_formy else f'{G.SEED}:fit+d{int(seed_formy)}'
+    zhdyom = G.SEED if variant == 'fit' else f'{G.SEED}:{variant}'                 # как пишет шаг: `seed` или `seed:вариант`
     if str(gen.get('seed')) != str(zhdyom):
         return f'паспорт описывает другое зерно ({gen.get("seed")}), нужно {zhdyom}'
     ist = gen.get('istochnik')
@@ -84,7 +84,8 @@ def sosed_podhodit(out_papka: str, k: str, dop_ef: dict, seed_formy: int = 0, fa
             return 'паспорт указывает на другой файл'
     else:                                                                         # платный заход: машина `gen.gruppa` = `…-<id>`, папка `out-<id>`
         id_ = os.path.basename(os.path.abspath(out_papka))[len('out-'):]
-        if not id_ or not str(gen.get('gruppa') or '').endswith(id_):
+        gruppa = str(gen.get('gruppa') or '')
+        if not id_ or not (gruppa == id_ or gruppa.endswith('-' + id_)):                # `…-x`, а не `…-yx` для out-x
             return 'паспорт не привязан к этой папке (gen.gruppa)'
     if gen.get('vesa') != (dop_ef.get('gen_image') or G.IMAGE):
         return 'другой образ'
@@ -113,12 +114,13 @@ def najti(papka: str, spisok: list, dop: dict, osnova: dict | None = None) -> tu
         if seed_t:                                                                # другое зерно текстуры — другое имя и другая модель, готового не берём
             otkazy.setdefault(n, []).append('зерно текстуры (seed_tekstury_plus) — считается заново')
             continue
-        imya = imya_fajla(k, seed_f)
+        variant = G.variant_zakaza(ef, seed_f)                                   # gen_tex_align заказа + зерно переделки
+        imya = imya_fajla(k, variant)
         for d in sorted(glob.glob(os.path.join(paket, '*', 'gen-paket', 'out-*'))):
             for p in sorted(glob.glob(os.path.join(d, '*.glb'))):
                 if not (imya.match(os.path.basename(p)) and _glb_ok(p)):
                     continue
-                pr = sosed_podhodit(d, k, ef, seed_f, p)
+                pr = sosed_podhodit(d, k, ef, variant, p)
                 if pr:
                     otkazy.setdefault(n, []).append(f'{d}: {pr}')
                     continue

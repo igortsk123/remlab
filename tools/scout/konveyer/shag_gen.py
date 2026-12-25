@@ -341,12 +341,24 @@ def _vetka(dop: dict, put: str) -> str:
     return 'pixal3d-mv' if put == 'mv' else 'pixal3d-tex/' + (dop.get('gen_worker_env') or {}).get('PIXTEX_SHAPE_FROM', 'comfy')
 
 
+def variant_zakaza(dop: dict | None, seed_formy: int = 0) -> str:
+    """Вариант зерна формы заказа: `gen_tex_align` шага ('fit' по умолчанию) и, при переделке «зерно формы +N», `<база>+dN`. Один источник для шага и защиты gen (Z102)."""
+    base = (dop or {}).get('gen_tex_align', 'fit')
+    return base if not seed_formy else f'{base}+d{int(seed_formy)}'
+
+
+def sufiks_varianta(variant: str) -> str:
+    """Что вариант дописывает к имени файла задания: 'fit' — ничего, 'fit+d1' → '-fit-d1' (`…-0-tex-fit-d1.glb`)."""
+    return '' if variant == 'fit' else '-' + variant.replace('+', '-')
+
+
 def gotovyj_glb(nomer: str, dop: dict, seed_formy: int = 0) -> tuple[str, str] | None:
-    """Уже посчитанный файл задания из `gen_gotovye` → (нужный файл, сетка до уточнения) | None. Базовое задание (зерно шаблона) или, при `seed_formy` = N, то же с зерном формы `fit+dN` (`…-0-tex-fit-dN.glb`; 2-е зерно к6т, 24.12) — без других вариантов d3…"""
+    """Уже посчитанный файл задания из `gen_gotovye` → (нужный файл, сетка до уточнения) | None. Файл — по ВАРИАНТУ заказа (`variant_zakaza`: `gen_tex_align` и зерно переделки `seed_formy` = N → `<база>+dN`, `…-0-tex-fit-dN.glb`; 2-е зерно к6т, 24.12) — без других вариантов d3…"""
     if dop.get('proba') is True:                       # проба — свой заказ: чужие готовые модели не подставляем (Z102, проба Марти-2)
         return None
     hvost = _hvost(dop)
-    zerno = rf'(-tex)?-fit-d{int(seed_formy)}' if seed_formy else '(-tex)?(-fit)?'
+    variant = variant_zakaza(dop, seed_formy)              # заказ с gen_tex_align='fit+d1' ищет файл d1, а не базовый (r9, 25.12)
+    zerno = '(-tex)?(-fit)?' if variant == 'fit' else rf'(-tex)?{re.escape(sufiks_varianta(variant))}'
     imya = re.compile(rf'^{re.escape(nomer.replace(":", "_", 1))}-1024-{SEED}-0{zerno}{re.escape(hvost)}$')
     for shablon in dop.get('gen_gotovye') or []:
         for p in sorted(glob.glob(os.path.join(os.path.expanduser(shablon), '*.glb'))):
@@ -406,8 +418,7 @@ def poschitannyj_glb(tovar: K.Tovar, kontekst: K.Kontekst) -> tuple[str, str] | 
         pop = PUT.popytka_tovara(tovar)
     except K.NetFayla:
         return None
-    base = dop.get('gen_tex_align', 'fit')
-    variant = base if not pop['seed'] else f'{base}+d{pop["seed"]}'
+    variant = variant_zakaza(dop, pop['seed'])
     seed = SEED + int(pop['seed_tex'])
     k = tovar.nomer.replace(':', '_', 1)
     nuzhen = klyuch_oplaty(dop, 'odno', variant, rgba, seed)
@@ -529,8 +540,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
             return K.ne_provereno('путь «несколько фото»: у входа mv нет строки с меткой происхождения (inputs.json папки mv_vhody)')
         row = row_mv
     pop = PUT.popytka_tovara(tovar)
-    base = dop.get('gen_tex_align', 'fit')
-    variant = base if not pop['seed'] else f'{base}+d{pop["seed"]}'
+    variant = variant_zakaza(dop, pop['seed'])
     return {'tovar': tovar, 'nomer': nomer, 'k': k, 'rgba': rgba, 'row': row, 'put': put, 'n_foto': n_foto, 'variant': variant, 'obhod': obhod_iz_pasporta(tovar),
             'seed': SEED + int(pop['seed_tex']), 'popytka': pop}
 
