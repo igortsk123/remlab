@@ -115,6 +115,11 @@ def po_zadacham(ev):
     return out
 
 
+def hod_posle_vlitiya(sob, ts_main):
+    """Есть ли по задаче ХОД/ЖДУ позже, чем коммит увидели в main (sob — события задачи из po_zadacham)."""
+    return any(e['cmd'] in ('hod', 'zhdu') and t_(e['ts']) >= t_(ts_main) for e in sob if e.get('ts'))
+
+
 def posle(sob, n, cmds=None, por=None):
     return [e for e in sob if e['n'] > n and (cmds is None or e['cmd'] in cmds) and (por is None or e['_por'] == por)]
 
@@ -319,10 +324,16 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
                 continue
             if o and minut(now, o[1]) >= POROG['razdaj']:
                 add('razdaj', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, в очереди {len(ochered)}: первая {ochered[0]} — раздай', okno, o[2], kl=kl_obekta(f'razdaj|{okno}'))
+    pervyj_main = {}                                                        # Z → когда впервые увидели её коммит в main
+    for (z, sha), (okno_v, ts_main) in (vlito_ep or {}).items():
+        if z not in pervyj_main or t_(ts_main) < t_(pervyj_main[z]):
+            pervyj_main[z] = ts_main
     for (z, sha), (okno_v, ts_main) in sorted((vlito_ep or {}).items()):                  # SHA окна влит в main, а задача в журнале «в работе»: сдача/закрытие забыты (24.12: Z121, Z122, «нет хода» сутками)
         zs = zst['z'].get(z)
         if not zs or zs['status'] not in RAB_STATUSY:
             continue
+        if hod_posle_vlitiya(po_z.get(z, []), pervyj_main[z]):
+            continue                                                        # после влития по задаче есть ХОД/ЖДУ — работа идёт дальше, второй влитый коммит — тоже шаг, не забытая сдача (r7 25.12)
         mn = minut(now, ts_main)
         if mn >= POROG['vlito']:
             add('vlito', z, zs['por'], 0, ts_main, f'{z}: коммит {sha[:9]} окна {okno_v} уже в main {mn} мин, а в журнале {z} «{STATUS_IMYA[zs["status"]]}» — рабочему закрыть: zadacha sdal {z} --sha <полный хеш>, '
@@ -388,7 +399,11 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
     if vid == 'okno_ushlo' and ep['okno'] and z and ep['start_ts'] and kvit_drugoj(c, ep['okno'], z, ep['start_ts']):
         return 'окно получило новое поручение по другой задаче (квитанция ПРИНЯЛ)'
     if vid == 'vlito':
-        return None if zs_ and zs_['status'] in RAB_STATUSY else 'в журнале задача уже не «в работе» (сдана/закрыта)'
+        if not (zs_ and zs_['status'] in RAB_STATUSY):
+            return 'в журнале задача уже не «в работе» (сдана/закрыта)'
+        if ep['start_ts'] and hod_posle_vlitiya(sob, ep['start_ts']):
+            return 'после влития пришло ХОД/ЖДУ — работа идёт дальше'
+        return None
     if vid in ('bez_hoda', 'zhurnal_molchit'):                          # смена окна «в ходе»/«не в ходе» эпизод не гасит — меняет его вид (shag), строка одна на поручение
         if posle(sob, n, ('hod', 'zhdu', 'sdal'), por):
             return 'новое ХОД/ЖДУ/СДАЛ'

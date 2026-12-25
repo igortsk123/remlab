@@ -245,3 +245,13 @@ def test_zakryt_vhod_prishla_pravka_komanda_otkazyvaet():
         r.returncode, r.stdout, r.stderr = 3, '', 'пришла правка (ред. 2): перечитай'
         return r
     assert 'код 3' in V.zakryt_vhod('common/tg-remlab/5086/1', 'задача Z1', novaya, MASH) and 'перечитай' in V.zakryt_vhod('common/tg-remlab/5086/1', 'задача Z1', novaya, MASH)
+
+
+def test_sverka_privyazano_k_zadache_zakryto_zadacha_Zn_trevogi_net_a_razobrano_est(tmp_path):
+    """25.12, тревога E613db (5410 к Z113): строку, привязанную к задаче, закрывали «разобрано …» — адреса «задача Zn» не было. С адресом — тревоги нет."""
+    st = sost(tmp_path, ('novaya', dict(Z='Z113', id='a', ver=0, tekst='задача', tg='common/tg-remlab/5410/1')),
+              ('novaya', dict(Z='Z114', id='b', ver=0, tekst='вторая', tg='common/tg-remlab/5411/1')))
+    s = Set(common=[msg('tg-remlab', 5410, '2026-12-23T21:00:00Z'), zk('tg-remlab', 5410, '2026-12-23T21:01:00Z', 'задача Z113'),
+                    msg('tg-remlab', 5411, '2026-12-23T21:00:00Z'), zk('tg-remlab', 5411, '2026-12-23T21:01:00Z', 'разобрано привязано к задаче, закрыто словом')])
+    r = V.primenit(st, S_TS, NOW, nuzhno_zakryt=False, run=s, mashiny=MASH)
+    assert [(x['vid'], x['klyuch']) for x in r['sverka']['rashozhdeniya']] == [('razobrano_bez_ne_zadachi', 'common/tg-remlab/5411')]

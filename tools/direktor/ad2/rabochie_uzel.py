@@ -20,7 +20,7 @@ MAKS_B = 32_000_000                    # за один опрос — не бо�
 ZHURNAL = '~/.local/state/remlab/owner-journal/journal.jsonl'
 
 SHAPKA = re.compile(r'\[(директор|рабочий[^\]]*|[рr]\d+[^\]]*)\]')   # [директор] — слово директора; [рабочий 2 router] · [р3 common] — бриф (P-071)
-ROL = re.compile(r'приёмк|приемк|помощ|помога', re.I)                       # метка роли в строке шапки: окно принимает/помогает, исполнителем не назначено
+ROL = re.compile(SHAPKA.pattern + r'(?:[^\n]{0,160}?(?:приёмк|приемк)|[\s·—–:,-]*(?:Z\d+)?[\s·—–:,-]*(?:помощ|помога))', re.I)   # метка роли: «приёмк…» в строке шапки; «помощь» — только сразу за шапкой/номером («[рабочий N] Zn · помощь …»); «помощи» где-то в теме брифа исполнителя — не роль (r7 25.12)
 SHAPKA_Z = re.compile(SHAPKA.pattern + r'[^\n.:;]{0,30}?\bZ(\d+)\b')   # номер сразу за шапкой (до «:.;») — этой задачи, не упомянутой дальше
 PAPKA = re.compile(r'(?<![\w-])(T-\d{8}-[\w.-]*[\w])(?=[/\s`\'",):;]|$)')
 SLUZHEBNOE = re.compile(r'^\s*(?:<(?:task-notification|system-reminder|command-|local-command)|This session is being continued|Caveat:)')
@@ -123,7 +123,7 @@ def poruchenie(t):
         return None
     mz = SHAPKA_Z.search(t)
     vid = 'slovo' if m and m[1] == 'директор' else ('brif' if m else 'papka')
-    if vid == 'brif' and ROL.search(t[m.start():].split('\n', 1)[0][:160]):
+    if vid == 'brif' and ROL.match(t[m.start():]):
         vid = 'rol'                                                   # «[рабочий N] Zn · приёмка …» — участник, не исполнитель: «назначение не подтверждено» и «журнал о назначении не знает» ему не про него
     return [vid, ('Z' + mz[2]) if mz else None, papki]
 

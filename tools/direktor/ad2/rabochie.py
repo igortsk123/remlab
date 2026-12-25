@@ -174,14 +174,14 @@ def lenta(poruch, papki, kvit=()):
         if po_kvit and vid in ('slovo', 'papka'):
             out.append((ts or '', cur, 'kvitanciya'))                     # «спасибо за пуш Z101» после квитанции по Z122 — окно по-прежнему на Z122 (24.12, r6)
             continue
-        if vid in ('brif', 'rol') and (z or vid == 'brif'):
+        if vid in ('brif', 'rol'):
             po_kvit = False
         if z:
             cur, osn = z, 'nomer'
         elif pz:
             cur, osn = pz, 'papka'
-        elif vid == 'brif':
-            cur, osn = None, 'net_nomera'          # новый бриф без номера — задачу не угадываем
+        elif vid in ('brif', 'rol'):
+            cur, osn = None, 'net_nomera'          # новый бриф (в том числе «приёмка»/«помощь») без номера — задачу не угадываем (r7 25.12)
         else:
             osn = 'prezhnee' if cur else 'net_nomera'   # слово директора без номера — продолжение прежней
         out.append((ts or '', cur, osn))

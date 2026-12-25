@@ -2449,3 +2449,36 @@ def test_нет_хода_окно_встало_до_55_й_минуты_стро�
     h.snim(m(46), [('рабочий 1', '%5', 'zhdyot', 's1')])
     h.shag(m(46))                                                                               # 46 мин от ПРИНЯЛ — повтора «❗ с 55» ещё нет: строка уходит из-за смены вида
     assert h.eps()[0]['vid'] == 'bez_hoda' and len(h.sent) == 2 and 'нет хода 46 мин' in h.sent[1]
+
+
+def test_vlito_ХОД_после_влития_гасит_а_второй_влитый_коммит_при_ХОДе_не_тревожит(h):
+    W = h.v_hod()
+    _sha_sobytie(h, 'Z1', 'abc1234def56')
+    _vlito(h, 'abc1234def56', [(10, False), (20, True), (51, True)])
+    assert len(h.eps('vlito', 'otkryt')) == 1                                                   # забытая сдача: 31 мин в main, ХОДа нет
+    h.rab('hod', W, m(52), tekst='ХОД: дальше второй шаг')
+    h.shag(m(53), vlito=lambda s: True)
+    es = h.eps('vlito')
+    assert len(es) == 1 and es[0]['sostoyanie'] != 'otkryt' and es[0]['pogashen_pochemu'] == 'после влития пришло ХОД/ЖДУ — работа идёт дальше'
+    _sha_sobytie(h, 'Z1', 'fff1234aaaa9', ts=m(60))                                             # второй коммит той же Z, влит уже при ХОДе
+    _vlito(h, 'fff1234aaaa9', [(61, False), (70, True)])
+    h.shag(m(110), vlito=lambda s: True)
+    assert len(h.eps('vlito')) == 1 and h.eps('vlito', 'otkryt') == []                          # новой строки нет
+
+
+def test_vlito_ЖДУ_после_влития_тоже_гасит_до_рождения(h):
+    W = h.v_hod()
+    _sha_sobytie(h, 'Z1', 'abc1234def56')
+    _vlito(h, 'abc1234def56', [(10, False), (20, True)])
+    h.rab('zhdu', W, m(25), kogo='директора: выбор А или Б', do='2026-12-24T03:00Z')
+    h.shag(m(60), vlito=lambda s: True)
+    assert h.eps('vlito') == []
+
+
+def test_vlito_ХОД_до_влития_не_гасит(h):
+    W = h.v_hod()
+    h.rab('hod', W, m(8), tekst='ХОД: делаю')
+    _sha_sobytie(h, 'Z1', 'abc1234def56')
+    _vlito(h, 'abc1234def56', [(10, False), (20, True)])
+    h.shag(m(51), vlito=lambda s: True)
+    assert len(h.eps('vlito', 'otkryt')) == 1                                                   # ХОД был раньше влития — сдача всё равно забыта
