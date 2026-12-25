@@ -697,7 +697,8 @@ def iz_zhurnala_naznach(naznach_okon, hod_sob, d=None):
                 naz[z] = v
         hod = dict(hod_sob)
         for z, zs in st['z'].items():
-            if z in naz and zs['ts']:
+            osvobozhdena = zs['status'] == 'OCHERED' and zs['prover_do']          # Z104 п. 3: ОСВОБОДИЛ (проверка до …) — тоже ход, иначе «стоит N ч» по окну рабочего
+            if (z in naz or osvobozhdena) and zs['ts']:
                 try:
                     if z not in hod or dt(zs['ts']) > dt(hod[z]):                  # форматы времени разные — сравниваем моментами, не строками
                         hod[z] = zs['ts']

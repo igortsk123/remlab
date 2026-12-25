@@ -410,7 +410,7 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, dop=(), soobs
     nov = lambda z: z.get('prin') == 'novoe'                                      # noqa: E731 — принята по ревизии (приёмка), владельцу ещё не названа
     gotovy = [z for z in zz if nov(z) or (z['pr'] == 100 and not z.get('prinyata') and (z['id'] in stali or (soobshch is not None and z['id'] not in soobshch)))]
     gotovy.sort(key=lambda z: not (nov(z) or z['id'] in stali))                   # свежие — с сутью, прежние несообщённые — номерами
-    gst = [f"✅ {nom(z)} · {kratko(z['sut'])} · " + ('принято' if nov(z) else '100 % без проверки' if z.get('prinyata') is False else '100 %')
+    gst = [f"✅ {nom(z)} · {kratko(z['sut'])} · " + ('принято' if nov(z) else 'принято (журнал задач)' if z.get('zakryta_zhurnal') and not z.get('prinyata') else '100 % без проверки' if z.get('prinyata') is False else '100 %')
            for z in gotovy[:GOTOVYH_STROK]]
     if len(gotovy) > GOTOVYH_STROK:
         gst.append(ESHCHE_GOTOVY + ', '.join(nom(z) for z in gotovy[GOTOVYH_STROK:]))
@@ -479,6 +479,18 @@ def shablon_okna(c, now):
         return None
 
 
+def zakrytye_zhurnalom(d=None):
+    """Z104 п. 4: задачи, ЗАКРЫТЫЕ в журнале задач (`zadacha zakryt … --proverka`, проверка обязательна) — приёмка идёт не через базу AD2 (verdicts/accepted),
+    а через журнал; без этого «100 % без проверки» писалось и по закрытым с проверкой. Журнал не читается — пустое множество (сводка не падает)."""
+    try:
+        sys.path[:0] = [os.path.join(HERE, '..')]
+        import zhurnal_zadach as ZZ
+        st, _ = ZZ.sostoyanie(d)
+        return {z for z, zs in st['z'].items() if zs['status'] == 'ZAKRYT'}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, shablon=False, gotovoe='off', pokaz=None):
     """Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из последней ДОШЕДШЕЙ сводки; застрявшие — ход > SVEZHO_CH.
     voprosy — строки ❓ директора: по формату — в текст (≤ MAKS_VOPROSOV), прочие — в /plan. proch — словарь-приёмник (None — не нужен) для того, что
@@ -492,9 +504,11 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
     _, rows = zadachi(c)
     zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6], chto=(f[7].strip() if len(f) > 7 else '')) for z, f, _ in rows]
     pri = priyomki(c, now, poluchatel)                                # Z110 п. 1: приёмка — по ревизии и событию accepted, не по % реестра
+    zakryty = set() if os.environ.get('AD2_BEZ_SETI') else zakrytye_zhurnalom()   # Z104 п. 4: закрыто в журнале с проверкой — не «без проверки»
     for z in zz:
         z['prinyata'] = z['id'] in pri['prinyatye']
-        z['prin'] = 'novoe' if z['id'] in pri['k_vypusku'] else None
+        z['zakryta_zhurnal'] = z['id'] in zakryty
+        z['prin'] ='novoe' if z['id'] in pri['k_vypusku'] else None
     cikly = c.execute('SELECT snapshot,slot_utc FROM cycles ORDER BY slot_utc DESC LIMIT 2').fetchall()
     prezhde = None
     for (rid,) in c.execute("""SELECT d.report FROM deliveries d JOIN history h ON h.subject=d.report AND h.kind='delivered'
@@ -556,7 +570,8 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         kw = dict(voprosy=v_text, dengi=d, vykladka=vykladka_vladeltsu, rab=shb.rabotniki(c, now), prinyatye=pri['prinyatye'],
                   sut_v_baze={z['id'] for z in zz}, sost=sost, sha=sha, prichina=prichina, prior=shb.prioritet(c, sost),
                   ne_vidno=[x for x in p['ne_vidno'] if not x.startswith('рабочие ')], soobshch=soobshcheny(c), c=c, podrobno=shablon == 'plan',
-                  nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')], po_napr=rezhim_po_napravleniyam())
+                  nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')], po_napr=rezhim_po_napravleniyam(),
+                  v_hode=len(okna['zanyaty']) if okna else None)
         rzb = rezhim_razbora()
         if rzb in ('ten', 'vkl'):                                         # разбор 4 прошлых выпусков и простоев (razbor.py): считает код, сбой — None, выпуск не срывается
             import razbor_obhodov as razbor

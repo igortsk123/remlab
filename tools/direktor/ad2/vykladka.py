@@ -9,7 +9,7 @@
 Итог — файл `~/.local/state/remlab/ad2/vykladka.json` (AD2_VYKLADKA): {vremya, main, znak, tekst}. Сводка (`svodka_iz_bazy`) только читает его.
 
 БЕЗ ЛОЖНЫХ ❗: ❗ — только по ЗАВЕРШЁННОМУ факту: CI или Deploy этого SHA закончились красным; CI зелёный, а Deploy не начат дольше
-POROG_MIN мин; Deploy зелёный, а прод позади дольше POROG_MIN мин. «Идёт» — ⏳, никогда не ❗. deploy-need или GitHub не ответили, версия
+POROG_MIN мин (пока AVTODEPLOJ_VYKLYUCHEN — не ❗, а «ждёт кнопки владельца»); Deploy зелёный, а прод позади дольше POROG_MIN мин. «Идёт» — ⏳, никогда не ❗. deploy-need или GitHub не ответили, версия
 прода не читается, прогон отменён — «?» без ❗. Файлу больше SVEZHO_CH ч — «нет данных с ЧЧ:ММ» (старое не выдаём за текущее).
 Прод впереди main — текст `--status` как есть, без ❗. Режим p6 (`resheniya.rezhimy`): off — строки в сводке нет. AD2_BEZ_SETI=1 — шаг ничего не пишет.
 
@@ -32,6 +32,7 @@ import ci_status  # noqa: E402
 LONDON = ZoneInfo('Europe/London')
 POROG_MIN = 15          # Deploy стартует через 0–0,2 мин после CI и идёт около 2 мин (замер Z85 18.12) — 15 мин тишины уже факт
 SVEZHO_CH = 3
+AVTODEPLOJ_VYKLYUCHEN = True   # с 21.12 (ADR-0571, `.memory_bank/deployment.md`): deploy.yml выключен, прод ТОЛЬКО кнопкой владельца; включат обратно — False
 CI, DEPLOY = 'CI gate', 'Deploy prod'
 KRASNYE = {'failure', 'timed_out', 'startup_failure'}
 NEIZVESTNO = re.compile(r'не читается|не нашёлся|не найден|не удалось|нет origin/main')
@@ -95,6 +96,8 @@ def etap(rc, tekst, main, runs, now):
     d = posl(runs, DEPLOY, main)
     if not d:
         m = _min(_ts(ci['updated_at']), now)
+        if AVTODEPLOJ_VYKLYUCHEN:                                    # Z104 п. 5: прод — только кнопкой владельца, «Deploy не начат» — норма, не тревога
+            return 'idyot', f'CI зелёный, прод позади main {k} — ждёт кнопки владельца'
         if m > POROG_MIN:
             return 'krasn', f'CI зелёный {m} мин назад, а Deploy не начат · main {k}'
         return 'idyot', f'CI зелёный, ждёт Deploy · main {k}'

@@ -43,7 +43,12 @@ def test_idyot_nikogda_ne_krasnoe():
 
 def test_krasnoe_tolko_po_zavershennomu():
     assert e(1, POZADI, [run('CI gate', concl='failure')]) == ('krasn', f'CI красный на {M[:9]} — выкладка стоит')
-    assert e(1, POZADI, [run('CI gate', konec=40)]) == ('krasn', f'CI зелёный 40 мин назад, а Deploy не начат · main {M[:9]}')
+    assert e(1, POZADI, [run('CI gate', konec=40)]) == ('idyot', f'CI зелёный, прод позади main {M[:9]} — ждёт кнопки владельца')   # Z104: автодеплой выключен (ADR-0571) — не тревога
+    vk.AVTODEPLOJ_VYKLYUCHEN, prezhnee = False, vk.AVTODEPLOJ_VYKLYUCHEN
+    try:
+        assert e(1, POZADI, [run('CI gate', konec=40)]) == ('krasn', f'CI зелёный 40 мин назад, а Deploy не начат · main {M[:9]}')   # включат обратно — прежняя тревога
+    finally:
+        vk.AVTODEPLOJ_VYKLYUCHEN = prezhnee
     assert e(1, POZADI, [run('CI gate', konec=20), run('Deploy prod', concl='failure', konec=12)]) == ('krasn', f'Deploy упал на {M[:9]}')
     z, t = e(1, POZADI, [run('CI gate', konec=50), run('Deploy prod', konec=30)])
     assert z == 'krasn' and 'прод позади' in t and 'изменён код' in t
