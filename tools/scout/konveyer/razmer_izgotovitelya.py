@@ -2,7 +2,9 @@
 
 ЗАЧЕМ. У торшеров tvoydom (чужие марки: Citilux, Arte Lamp…) в базе стоят размеры «по приору» — отбор их не берёт, на странице tvoydom числа без единицы. Но у производителя на странице
 товара по артикулу размер записан с единицей («Высота, мм 1640 мм», «Диаметр, мм 420 мм»). Это настоящий явный размер, как «см» на странице магазина (`razmer_yavnyj.py`), только в мм: пересчёт ÷10 точный.
-Пока подключён один производитель — Citilux (`citilux.ru/store/<артикул>/`). Новый — одна запись в `ISTOCHNIKI` и тесты; нет записи — «нет источника для бренда».
+Подключены: Citilux (`citilux.ru/store/<артикул>/`, «Высота, мм 1640 мм»), Arte Lamp (адрес из карты сайта `sitemap-shop-1.xml`, блок «Размеры и вес», «Высота 1700 мм») и Divinare
+(`divinare.ru/catalog/torsheryi/napolnyie/<артикул без «/»>`, блок «Габариты светильника», «Диаметр 23 см»). Vitaluce и De Markt — страниц с карточками нет. Новый бренд — одна запись в `ISTOCHNIKI` и тесты;
+нет записи — «нет источника для бренда». Блок размеров обрезается до «… коробки»/«Вес»: упаковка не читается.
 
 ПРАВИЛА (без номеров товаров).
   • Страница — только свой товар: адрес `<сайт>/<артикул>/`, после переходов путь тот же, артикул есть в тексте страницы; иначе отказ.
@@ -31,7 +33,7 @@ from tools.scout.konveyer import kopiya_razmerov as K
 
 TIP = 'торшер'
 NASTOYASHCHIE = ('scrape', 'manual')
-KTO = 'Z60 ❓73'
+KTO = 'Z60 ❓73/❓74'
 KOGDA = '2026-12-25'
 MM = {'мм': 0.1, 'см': 1.0}
 OSI_RU = ('Высота', 'Диаметр', 'Ширина', 'Длина', 'Глубина')
@@ -53,7 +55,62 @@ def blok_citilux(tekst: str, artikul: str) -> str:
     return seg[j:] if j >= 0 else ''
 
 
-ISTOCHNIKI = {'citilux': dict(imya='Citilux', artikul=artikul_citilux, adres=lambda a: f'https://citilux.ru/store/{a}/', blok=blok_citilux)}
+# Формы строк размера: «zap» — «Высота, мм 1640 мм» (Citilux); «bez» — «Высота 1700 мм», «Диаметр 23 см» (Arte Lamp, Divinare). Упаковка («Высота коробки …») ни в одну форму не попадает.
+_STROKA_BEZ = re.compile(r'(' + '|'.join(OSI_RU) + r')\s+([0-9][0-9.,]*)\s*(мм|см)(?![а-яa-z])')
+_KONEC_BLOKA = re.compile(r'(?:Длина|Ширина|Высота|Глубина)\s+коробки|Вес\b')
+_KARTA_ARTE: dict = {}                    # {артикул нижним регистром: адрес товара}; наполняет `karta_artelamp()` из sitemap-shop-1.xml (категория в пути разная)
+
+
+def artikul_arte(nazvanie: str) -> str:
+    """Артикул Arte Lamp (A5822PN-1SS, a2589pn-1ss) из названия в нижнем регистре; нет — ''."""
+    m = re.search(r'(?<![A-Za-z0-9])A\d{3,4}[A-Z]{1,3}-[A-Z0-9]+(?:-[A-Z0-9]+)*', nazvanie or '', re.I)
+    return m.group(0).lower() if m else ''
+
+
+def artikul_divinare(nazvanie: str) -> str:
+    """Артикул Divinare («1243/06 pn-45», «2622/06 PN-8») из названия в нижнем регистре, пробел один; нет — ''."""
+    m = re.search(r'(?<![0-9/])\d{4}/\d{2}\s+[A-Za-z]{1,3}-\d+', nazvanie or '')
+    return re.sub(r'\s+', ' ', m.group(0)).lower() if m else ''
+
+
+def slug_divinare(artikul: str) -> str:
+    """Конец адреса Divinare: «1243/06 pn-45» → «124306-pn-45»."""
+    return re.sub(r'\s+', '-', (artikul or '').replace('/', '')).lower()
+
+
+def blok_po_zagolovku(tekst: str, zagolovok: str) -> str:
+    """Свой блок размеров: от заголовка (первого, за которым сразу строка оси с числом) до «… коробки» или «Вес»; упаковка и вес не читаются. Нет такого заголовка — ''."""
+    for m in re.finditer(re.escape(zagolovok), tekst or ''):
+        konec = m.end()
+        if re.match(r'\s*(?:' + '|'.join(OSI_RU) + r')\s+[0-9]', tekst[konec:konec + 30]):
+            k = _KONEC_BLOKA.search(tekst, konec)
+            return tekst[m.start():k.start() if k else len(tekst)]
+    return ''
+
+
+def blok_arte(tekst: str, artikul: str) -> str:
+    return blok_po_zagolovku(tekst, 'Размеры и вес') if artikul in (tekst or '').lower() else ''
+
+
+def blok_divinare(tekst: str, artikul: str) -> str:
+    return blok_po_zagolovku(tekst, 'Габариты светильника') if artikul in (tekst or '').lower() else ''
+
+
+def karta_artelamp() -> dict:
+    """{артикул: адрес} торшеров из карты сайта arte-lamp.ru (читается один раз за запуск)."""
+    if not _KARTA_ARTE:
+        _f, x = _fetch('https://arte-lamp.ru/sitemap-shop-1.xml', 6000000)
+        for u in re.findall(r'<loc>([^<]+)</loc>', x):
+            if '/torshery/' in u:
+                _KARTA_ARTE[u.rstrip('/').rsplit('/', 1)[-1].lower()] = u
+    return _KARTA_ARTE
+
+
+ISTOCHNIKI = {
+    'citilux': dict(imya='Citilux', artikul=artikul_citilux, adres=lambda a: f'https://citilux.ru/store/{a}/', blok=blok_citilux, forma='zap', slug=lambda a: a),
+    'arte lamp': dict(imya='Arte Lamp', artikul=artikul_arte, adres=lambda a: karta_artelamp().get(a, ''), blok=blok_arte, forma='bez', slug=lambda a: a),
+    'divinare': dict(imya='Divinare', artikul=artikul_divinare, adres=lambda a: 'https://divinare.ru/catalog/torsheryi/napolnyie/' + slug_divinare(a), blok=blok_divinare, forma='bez', slug=slug_divinare),
+}
 
 
 def istochnik(nazvanie: str):
@@ -72,11 +129,14 @@ def tekst_stranicy(razmetka: str) -> str:
     return re.sub(r'\s+', ' ', t.replace('\xa0', ' ')).strip()
 
 
-def razmery_stranicy(tekst: str) -> dict:
+def razmery_stranicy(tekst: str, forma: str = 'zap') -> dict:
     """→ {ось: (см, строка как на странице)} по первой записи оси; нули и разные единицы в строке не берём. Строка — для основания записи."""
     out: dict = {}
-    for m in _STROKA.finditer(tekst or ''):
-        os_, e1, chislo, e2 = m.group(1), m.group(2), m.group(3), m.group(4)
+    if forma == 'bez':
+        zapisi = [(m.group(1), m.group(3), m.group(2), m.group(3), f'{m.group(1)} {m.group(2)} {m.group(3)}') for m in _STROKA_BEZ.finditer(tekst or '')]
+    else:
+        zapisi = [(m.group(1), m.group(2), m.group(3), m.group(4), f'{m.group(1)}, {m.group(2)} {m.group(3).strip()} {m.group(4)}') for m in _STROKA.finditer(tekst or '')]
+    for os_, e1, chislo, e2, stroka in zapisi:
         if os_ in out or e1 != e2:
             continue
         try:
@@ -84,7 +144,7 @@ def razmery_stranicy(tekst: str) -> dict:
         except ValueError:
             continue
         if x > 0:
-            out[os_] = (round(x * MM[e1], 1), f'{os_}, {e1} {chislo.strip()} {e2}')
+            out[os_] = (round(x * MM[e1], 1), stroka)
     return out
 
 
@@ -105,15 +165,15 @@ def tri_osi(r: dict) -> tuple:
     return None, 'одна горизонталь без диаметра' if gor else 'нет диаметра и ширины/длины'
 
 
-def stranica_svoya(final_url: str, razmetka: str, artikul: str) -> bool:
-    """Страница именно этого товара: путь после переходов оканчивается артикулом и артикул есть в тексте (иначе поиск/каталог/чужой товар)."""
+def stranica_svoya(final_url: str, razmetka: str, artikul: str, slug: str = '') -> bool:
+    """Страница именно этого товара: путь после переходов оканчивается артикулом (`slug` — как он записан в адресе, по умолчанию сам артикул) и артикул есть в тексте (иначе поиск/каталог/чужой товар)."""
     put = urllib.parse.urlparse(final_url or '').path.rstrip('/').lower()
-    return bool(artikul) and put.endswith('/' + artikul) and artikul in tekst_stranicy(razmetka).lower()
+    return bool(artikul) and put.endswith('/' + (slug or artikul)) and artikul in tekst_stranicy(razmetka).lower()
 
 
 def osnovanie(r: dict, adres: str) -> str:
     """Основание записи (`basis` в `dims_evidence`): откуда и какие строки; адрес страницы уходит в `url`."""
-    return 'размер с сайта производителя по артикулу (мм÷10): ' + '; '.join(r[k][1] for k in OSI_RU if k in r)
+    return 'размер с сайта производителя по артикулу (мм÷10, см как есть): ' + '; '.join(r[k][1] for k in OSI_RU if k in r)
 
 
 def reshenie(nazvanie: str, rol: str, ds: str, final_url: str, razmetka: str) -> tuple:
@@ -128,12 +188,12 @@ def reshenie(nazvanie: str, rol: str, ds: str, final_url: str, razmetka: str) ->
     art = ist['artikul'](nazvanie)
     if not art:
         return None, 'нет артикула в названии', ''
-    if not stranica_svoya(final_url, razmetka, art):
+    if not stranica_svoya(final_url, razmetka, art, ist['slug'](art)):
         return None, 'страница не этого товара (нет страницы или ушла в каталог)', ''
     blok = ist['blok'](tekst_stranicy(razmetka), art)
     if not blok:
         return None, 'нет блока характеристик товара на странице', ''
-    r = razmery_stranicy(blok)
+    r = razmery_stranicy(blok, ist['forma'])
     tro, prichina = tri_osi(r)
     if not tro:
         return None, prichina, ''
@@ -150,12 +210,12 @@ def svodka(itogi: list) -> collections.Counter:
     return c
 
 
-def _fetch(url: str) -> tuple:
+def _fetch(url: str, predel: int = 900000) -> tuple:
     """→ (адрес после переходов, разметка); сбой — ('', '')."""
     time.sleep(1.0)
     try:
         r = urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'remlab-catalog/1.0 (size-check)'}), timeout=40)
-        return r.geturl(), r.read(900000).decode('utf-8', 'replace')
+        return r.geturl(), r.read(predel).decode('utf-8', 'replace')
     except Exception:  # noqa: BLE001 — сеть: товар остаётся без размера, причина «страница не этого товара»
         return '', ''
 

@@ -73,6 +73,73 @@ def test_stranica_svoya():
     assert not R.stranica_svoya('', '', 'cl402933') and not R.stranica_svoya(URL, HTML, '')
 
 
+URL_A = 'https://arte-lamp.ru/torshery/dlya-chteniya/A5822PN-1SS/'
+NAZ_A = 'Торшер Arte Lamp Goliath A5822PN-1SS'
+HTML_A = ('<html><body><p>Артикул: A5822PN-1SS Торшер для чтения. Высота 1700 мм, диаметр 300 мм.</p><p>Размеры и вес Высота 1700 мм Диаметр 300 мм Длина коробки см 33 см Ширина коробки см 69 см '
+          'Высота коробки см 26 см Вес светильника в кг 8.797 кг</p><div>Похожие Размеры и вес Высота 900 мм Диаметр 100 мм</div></body></html>')
+URL_D = 'https://divinare.ru/catalog/torsheryi/napolnyie/124306-pn-45'
+NAZ_D = 'Светильник напольный Divinare 1243/06 pn-45'
+HTML_D = ('<html><body><p>Характеристики Основные Артикул 1243/06 PN-45 Бренд Divinare Габариты светильника Диаметр 23 см Высота 150 см Вес с упаковкой 14.404 кг '
+          'Ширина коробки 38.6 см Длина коробки 37.6 см Высота коробки 66.2 см</p></body></html>')
+
+
+def test_artikuly_i_adresa_novyh_brendov():
+    assert R.artikul_arte('Светильник напольный ARTE LAMP A5068PN-2BK') == 'a5068pn-2bk' and R.artikul_arte('Торшер Arte Lamp a2589pn-1ss') == 'a2589pn-1ss' and R.artikul_arte('Торшер Arte Lamp Вена') == ''
+    assert R.artikul_divinare(NAZ_D) == '1243/06 pn-45' and R.artikul_divinare('Divinare 2622/06  PN-8') == '2622/06 pn-8' and R.artikul_divinare('Торшер Divinare') == ''
+    assert R.artikul_divinare('Divinare 31243/06 pn-45') == ''                  # число длиннее — другой код
+    assert R.slug_divinare('1243/06 pn-45') == '124306-pn-45'
+    assert R.ISTOCHNIKI['divinare']['adres']('1243/06 pn-45') == URL_D
+    R._KARTA_ARTE.clear()
+    R._KARTA_ARTE['a5822pn-1ss'] = URL_A
+    assert R.ISTOCHNIKI['arte lamp']['adres']('a5822pn-1ss') == URL_A and R.ISTOCHNIKI['arte lamp']['adres']('a0000pn-1ss') == ''      # нет в карте сайта — адреса нет
+    R._KARTA_ARTE.clear()
+
+
+def test_karta_artelamp_tolko_torshery_odin_zapros_i_bolshoj_predel(monkeypatch):
+    zapros = []
+    karta = ('<urlset><url><loc>https://arte-lamp.ru/torshery/dlya-chteniya/A5822PN-1SS/</loc></url><url><loc>https://arte-lamp.ru/lyustry/potolochnye/A1111PL-1BK/</loc></url>'
+             '<url><loc>https://arte-lamp.ru/torshery/</loc></url></urlset>')
+    monkeypatch.setattr(R, '_fetch', lambda u, predel=900000: (zapros.append((u, predel)), (u, karta))[1])
+    R._KARTA_ARTE.clear()
+    try:
+        assert R.karta_artelamp()['a5822pn-1ss'] == URL_A and 'a1111pl-1bk' not in R.karta_artelamp()      # люстры в карту торшеров не попадают
+        assert len(zapros) == 1 and zapros[0][1] >= 3000000                                                  # карта читается один раз и целиком (в ней десятки тысяч строк)
+    finally:
+        R._KARTA_ARTE.clear()
+
+
+def test_arte_lamp_blok_i_razmery_bez_zapyatoj():
+    t = R.tekst_stranicy(HTML_A)
+    b = R.blok_arte(t, 'a5822pn-1ss')
+    assert b.startswith('Размеры и вес') and 'Диаметр 300 мм' in b and 'Длина коробки' not in b and '33 см' not in b
+    assert R.blok_arte(t, 'a0000pn-1ss') == ''                                    # артикула нет на странице
+    assert R.blok_arte(R.tekst_stranicy('<p>Размеры и вес подробнее</p> Артикул a5822pn-1ss'), 'a5822pn-1ss') == ''      # за заголовком нет строки оси
+    r = R.razmery_stranicy(b, 'bez')
+    assert r['Высота'][0] == 170.0 and r['Диаметр'][0] == 30.0 and r['Высота'][1] == 'Высота 1700 мм'
+    assert 'Длина' not in r                                                       # «Длина коробки …» — упаковка, не размер
+
+
+def test_divinare_blok_sm_i_upakovka_ne_chitaetsya():
+    b = R.blok_divinare(R.tekst_stranicy(HTML_D), '1243/06 pn-45')
+    assert b.startswith('Габариты светильника') and 'Вес' not in b and 'коробки' not in b
+    assert R.blok_divinare(R.tekst_stranicy(HTML_D), '9999/99 pn-1') == ''        # артикула этого товара на странице нет — блок чужой
+    r = R.razmery_stranicy(b, 'bez')
+    assert r['Высота'][0] == 150.0 and r['Диаметр'][0] == 23.0                    # см берутся как есть, без ÷10
+
+
+def test_reshenie_arte_i_divinare():
+    tro, prichina, o = R.reshenie(NAZ_A, 'торшер', 'prior:3', URL_A, HTML_A)
+    assert tro == (30.0, 30.0, 170.0) and 'Высота 1700 мм' in o and 'Диаметр 300 мм' in o
+    tro, prichina, o = R.reshenie(NAZ_D, 'торшер', 'prior:3', URL_D, HTML_D)
+    assert tro == (23.0, 23.0, 150.0) and 'Диаметр 23 см' in o
+    assert R.reshenie(NAZ_D, 'торшер', 'prior:3', URL_D.replace('124306-pn-45', '124317-pn-45'), HTML_D)[0] is None      # путь не артикула этого товара (слаг Divinare)
+    assert R.reshenie(NAZ_D, 'торшер', 'prior:3', '', '')[0] is None                                                      # 404 — страницы нет
+    dl = HTML_A.replace('Диаметр 300 мм Длина коробки', 'Диаметр 300 мм Длина 1000 мм Длина коробки')
+    assert R.reshenie(NAZ_A, 'торшер', 'prior:3', URL_A, dl)[1].startswith('неоднозначно')                                # диаметр вместе с длиной — отказ
+    d2 = HTML_A.replace('Диаметр 300 мм Длина коробки', 'Длина 1000 мм Ширина 300 мм Длина коробки')
+    assert R.reshenie(NAZ_A, 'торшер', 'prior:3', URL_A, d2)[0] == (100.0, 30.0, 170.0)                                   # две горизонтали: max — ширина, min — глубина
+
+
 def test_reshenie_zapisyvaet_i_osnovanie_so_strokami():
     tro, prichina, o = R.reshenie(NAZ, 'торшер', 'prior:3', URL, HTML)
     assert tro == (42.0, 42.0, 164.0) and prichina == 'явный'
@@ -82,7 +149,7 @@ def test_reshenie_zapisyvaet_i_osnovanie_so_strokami():
 @pytest.mark.parametrize('naz,rol,ds,url,razmetka,chast', [
     (NAZ, 'комод', 'prior:3', URL, HTML, 'не торшер'),                                  # роль не торшер
     (NAZ, 'торшер', 'scrape', URL, HTML, 'уже настоящие'),                              # настоящие размеры не трогаем
-    ('Торшер Arte Lamp A1039PN-1AB', 'торшер', 'prior:3', URL, HTML, 'нет источника'),  # бренда нет в списке
+    ('Торшер Vitaluce V2957-0/1P 1Xe27 40 Вт', 'торшер', 'prior:3', URL, HTML, 'нет источника'),  # бренда нет в списке (у Vitaluce/De Markt страниц с карточками нет)
     ('Торшер Citilux Вена', 'торшер', 'prior:3', URL, HTML, 'нет артикула'),
     (NAZ, 'торшер', 'prior:3', 'https://citilux.ru/catalog/', HTML, 'не этого товара'),
     (NAZ, 'торшер', 'prior:3', URL, HTML.replace('Высота, мм 1&nbsp;640 мм', ''), 'нет высоты'),
