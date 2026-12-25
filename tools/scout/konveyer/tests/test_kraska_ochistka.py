@@ -315,6 +315,25 @@ def test_setka_bolshaya_reshyotka_snimaetsya_a_tochki_i_malenkoe_net():
     assert ch['решётка_доля_текстуры'] > 0.2
 
 
+def test_setka_oblast_menshe_poroga_doli_ne_reshyotka():
+    if not _have_geo():
+        return
+    tex = _tkan_s_setkoj()
+    out, ch = K.snyat_setku(tex, np.ones(tex.shape[:2], dtype=bool), {**PS, 'setka_min_dolya': 0.6})       # решётка занимает ~0,4 текстуры — меньше порога
+    assert np.array_equal(out, tex) and ch['решётка_доля_текстуры'] == 0.0, ch
+
+
+def test_setka_splosnaya_temnaya_plita_ne_reshyotka():
+    if not _have_geo():
+        return
+    rng = np.random.default_rng(3)
+    tex = np.clip(112 + rng.normal(0, 5, (512, 512, 1)), 0, 255).astype(np.uint8).repeat(3, axis=2)
+    tex[150:350, 150:350] = 40                                                    # низ дивана: сплошная тёмная плита, у границы плотная «рамка» тёмных
+    tex[170:178, 170:178] = 15
+    out, ch = K.snyat_setku(tex, np.ones(tex.shape[:2], dtype=bool), PS)
+    assert np.array_equal(out, tex) and ch['решётка_доля_текстуры'] == 0.0, ch
+
+
 def test_setka_ne_trogaet_tkan_bez_reshyotki_i_maska_ogranichivaet():
     if not _have_geo():
         return

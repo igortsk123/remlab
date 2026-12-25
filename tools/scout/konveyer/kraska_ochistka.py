@@ -71,6 +71,8 @@ DEFAULTS = {
     'setka_porog': 8.0,        # «тёмный» (на уменьшенной светлоте) — темнее светлого уровня больше чем на столько L
     'setka_plotn_okno': 25,    # плотность тёмных — окно…
     'setka_plotnost': 0.2,     # …и решётка там, где их больше этой доли
+    'setka_tolshina': 12,      # …и не рамка: после стирания этого числа уменьшенных текселей по краю остаётся не меньше setka_tolshina_dolya площади области
+    'setka_tolshina_dolya': 0.3,
     'setka_min_dolya': 0.01,   # решётка — область не меньше этой доли текстуры (швы и точки меньше)
     'pyatno_de': 10.0,        # мерка: «пятно» — грань дальше этого ΔE от всех центров материалов модели
     'svetlee_zapas': 5.0,      # мерка: «светлее фото» — выше 97-й доли фото больше чем на столько L
@@ -279,9 +281,9 @@ def snyat_svet(tex: np.ndarray, maska: np.ndarray, foto_L: np.ndarray, P: dict, 
     return out, chisla
 
 
-def setka_maska(L: np.ndarray, P: dict) -> tuple[np.ndarray, np.ndarray]:
+def setka_maska(L: np.ndarray, P: dict) -> np.ndarray:
     """Решётка на текстуре (Риббл-7: на сиденье видна сетка тёмных клеток): большая плотная область, где много текселей темнее «светлого уровня» окна (80-я доля);
-    одиночные тёмные точки (винты, ножки) и узкие швы — не решётка. Считаем на уменьшенной в `setka_ds` раз L. → (маска решётки HxW bool, светлый уровень HxW float32)."""
+    одиночные тёмные точки (винты, ножки) и узкие швы — не решётка. Считаем на уменьшенной в `setka_ds` раз L. → маска решётки HxW bool."""
     import cv2
     from scipy import ndimage
     H, W = L.shape
@@ -292,9 +294,15 @@ def setka_maska(L: np.ndarray, P: dict) -> tuple[np.ndarray, np.ndarray]:
     gust = ndimage.uniform_filter(tem, int(P['setka_plotn_okno'])) > P['setka_plotnost']
     lab, n = ndimage.label(gust)
     if n:
-        razm = ndimage.sum(gust, lab, np.arange(1, n + 1))
-        gust = np.isin(lab, np.nonzero(razm >= P['setka_min_dolya'] * Ld.size)[0] + 1)
-    gust = ndimage.binary_fill_holes(ndimage.binary_closing(gust, iterations=3))        # клетки внутри решётки светлее порога — тоже решётка
+        idx = np.arange(1, n + 1)
+        razm = ndimage.sum(gust, lab, idx)
+        tonk = ndimage.sum(ndimage.binary_erosion(gust, iterations=int(P['setka_tolshina'])), lab, idx)       # решётка — сплошная область; рамка из швов вокруг плиты после «стирания краёв» исчезает
+        gust = np.isin(lab, np.nonzero((razm >= P['setka_min_dolya'] * Ld.size) & (tonk >= P['setka_tolshina_dolya'] * razm))[0] + 1)
+    gust = ndimage.binary_closing(gust, iterations=3)
+    dyry, nd = ndimage.label(ndimage.binary_fill_holes(gust) & ~gust)                      # дыры внутри решётки (клетки светлее порога) — тоже решётка…
+    if nd:
+        razm_d = ndimage.sum(np.ones_like(dyry), dyry, np.arange(1, nd + 1))
+        gust |= np.isin(dyry, np.nonzero(razm_d <= int(P['setka_plotn_okno']) ** 2)[0] + 1)  # …но не большая «дыра» — сплошная тёмная плита в рамке из швов решёткой не считается
     gust = ndimage.binary_dilation(gust, iterations=3)
     return cv2.resize(gust.astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR) > 0.5
 
