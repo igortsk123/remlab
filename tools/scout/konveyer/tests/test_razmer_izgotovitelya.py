@@ -108,6 +108,15 @@ def test_karta_artelamp_tolko_torshery_odin_zapros_i_bolshoj_predel(monkeypatch)
         R._KARTA_ARTE.clear()
 
 
+def test_stroka_bez_zapyatoj_ne_beret_slovo_za_edinicej():
+    assert R.razmery_stranicy('Высота 100 смотри Диаметр 20 см', 'bez') == {'Диаметр': (20.0, 'Диаметр 20 см')}       # «см» внутри слова — не единица
+    assert R.razmery_stranicy('Высота 1700 мм', 'bez')['Высота'][0] == 170.0
+
+
+def test_kogda_zapisi_den_zapuska():
+    assert R.KOGDA == __import__('datetime').date.today().isoformat()
+
+
 def test_arte_lamp_blok_i_razmery_bez_zapyatoj():
     t = R.tekst_stranicy(HTML_A)
     b = R.blok_arte(t, 'a5822pn-1ss')
@@ -149,7 +158,7 @@ def test_reshenie_zapisyvaet_i_osnovanie_so_strokami():
 @pytest.mark.parametrize('naz,rol,ds,url,razmetka,chast', [
     (NAZ, 'комод', 'prior:3', URL, HTML, 'не торшер'),                                  # роль не торшер
     (NAZ, 'торшер', 'scrape', URL, HTML, 'уже настоящие'),                              # настоящие размеры не трогаем
-    ('Торшер Vitaluce V2957-0/1P 1Xe27 40 Вт', 'торшер', 'prior:3', URL, HTML, 'нет источника'),  # бренда нет в списке (у Vitaluce/De Markt страниц с карточками нет)
+    ('Торшер Vitaluce V2957-0/1P 1Xe27 40 Вт', 'торшер', 'prior:3', URL, HTML, 'нет источника'),  # бренда нет в списке (у Vitaluce на карточках размеров нет, у De Markt сайт не открывается; страниц с карточками нет)
     ('Торшер Citilux Вена', 'торшер', 'prior:3', URL, HTML, 'нет артикула'),
     (NAZ, 'торшер', 'prior:3', 'https://citilux.ru/catalog/', HTML, 'не этого товара'),
     (NAZ, 'торшер', 'prior:3', URL, HTML.replace('Высота, мм 1&nbsp;640 мм', ''), 'нет высоты'),

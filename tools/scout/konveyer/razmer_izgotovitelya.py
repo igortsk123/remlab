@@ -3,7 +3,7 @@
 ЗАЧЕМ. У торшеров tvoydom (чужие марки: Citilux, Arte Lamp…) в базе стоят размеры «по приору» — отбор их не берёт, на странице tvoydom числа без единицы. Но у производителя на странице
 товара по артикулу размер записан с единицей («Высота, мм 1640 мм», «Диаметр, мм 420 мм»). Это настоящий явный размер, как «см» на странице магазина (`razmer_yavnyj.py`), только в мм: пересчёт ÷10 точный.
 Подключены: Citilux (`citilux.ru/store/<артикул>/`, «Высота, мм 1640 мм»), Arte Lamp (адрес из карты сайта `sitemap-shop-1.xml`, блок «Размеры и вес», «Высота 1700 мм») и Divinare
-(`divinare.ru/catalog/torsheryi/napolnyie/<артикул без «/»>`, блок «Габариты светильника», «Диаметр 23 см»). Vitaluce и De Markt — страниц с карточками нет. Новый бренд — одна запись в `ISTOCHNIKI` и тесты;
+(`divinare.ru/catalog/torsheryi/napolnyie/<артикул без «/»>`, блок «Габариты светильника», «Диаметр 23 см»). Vitaluce: карточки есть (vitaluce.ru/__torsheri/), но размеров на них нет ни у одной (проверка r11) — источника нет; De Markt: официальный сайт не открывается (demarkt.ru не находится, demarkt.com 403), честного источника нет — оба бренда не подключены. Новый бренд — одна запись в `ISTOCHNIKI` и тесты;
 нет записи — «нет источника для бренда». Блок размеров обрезается до «… коробки»/«Вес»: упаковка не читается.
 
 ПРАВИЛА (без номеров товаров).
@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import collections
+import datetime
 import html
 import json
 import re
@@ -34,7 +35,7 @@ from tools.scout.konveyer import kopiya_razmerov as K
 TIP = 'торшер'
 NASTOYASHCHIE = ('scrape', 'manual')
 KTO = 'Z60 ❓73/❓74'
-KOGDA = '2026-12-25'
+KOGDA = datetime.date.today().isoformat()      # день записи, не зашитая дата
 MM = {'мм': 0.1, 'см': 1.0}
 OSI_RU = ('Высота', 'Диаметр', 'Ширина', 'Длина', 'Глубина')
 # «Высота, мм 1 640 мм»: подпись оси, запятая, единица, число (пробелы тысяч, запятая-десятичная), та же единица
@@ -173,7 +174,7 @@ def stranica_svoya(final_url: str, razmetka: str, artikul: str, slug: str = '') 
 
 def osnovanie(r: dict, adres: str) -> str:
     """Основание записи (`basis` в `dims_evidence`): откуда и какие строки; адрес страницы уходит в `url`."""
-    return 'размер с сайта производителя по артикулу (мм÷10, см как есть): ' + '; '.join(r[k][1] for k in OSI_RU if k in r)
+    return 'габарит по карточке производителя, оси как указано на странице (мм÷10, см как есть): ' + '; '.join(r[k][1] for k in OSI_RU if k in r)
 
 
 def reshenie(nazvanie: str, rol: str, ds: str, final_url: str, razmetka: str) -> tuple:
