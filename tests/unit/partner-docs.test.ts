@@ -3,8 +3,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { hrefOf, PRIMER_HREF, PUBLIC_DOCS_HREF, sections, tocLabel } from "@/components/partner-docs/ApiDocs";
+import { hrefOf, LK_DOCS_HREF, PRIMER_HREF, PUBLIC_DOCS_HREF, sections, tocLabel } from "@/components/partner-docs/ApiDocs";
 import { hasOwnHeader } from "@/components/SiteHeader";
+import { LK_ITEMS } from "@/components/lk/menu";
 import { PARTNER_API_ERRORS } from "@/contracts/partner-api";
 import { newWebhookSecret, signatureHeader } from "@/lib/partner-api/webhook";
 import { inline, parse, slug, toc } from "@/lib/partner-api/doc-md";
@@ -75,8 +76,16 @@ describe("тексты страницы = docs/partner-api-v1", () => {
     // Тест сам переключится: когда страница ключей появится в кабинете, он потребует текст «создаёте сами» и упадёт на старом.
     const estStranica = ["app/lk/(kabinet)/klyuchi/page.tsx", "app/lk/klyuchi/page.tsx"].some((f) => existsSync(path.join(ROOT, f)));
     if (estStranica) {
-      expect(PARTNER_API_DOC_MD).toContain("«Ключи API» → «Создать ключ»");
+      // путь в тексте — настоящие надписи кабинета: пункт меню страницы ключей и кнопки на ней (r7, 25.12: на main пункт — «Ключи и секрет»)
+      const punkt = LK_ITEMS.find((i) => i.href === "/lk/klyuchi")?.label;
+      expect(punkt).toBeTruthy();
+      expect(PARTNER_API_DOC_MD).toContain(`кабинет партнёра → «${punkt}» → «Создать ключ»`);
+      expect(PARTNER_API_DOC_MD).toContain("(«Отозвать»)");
+      const ekran = read("components/lk/KeysView.tsx");
+      expect(ekran).toContain(">Создать ключ<");
+      expect(ekran).toContain(">Отозвать<");
       expect(PARTNER_API_DOC_MD).not.toContain("выдаёт менеджер RemLab");
+      expect(PARTNER_API_DOC_MD).not.toContain("напишите нам: отзовём");
     } else {
       expect(PARTNER_API_DOC_MD).toContain("выдаёт менеджер RemLab в админке");
       expect(PARTNER_API_DOC_MD).toContain("напишите нам: отзовём старый и выдадим новый");
@@ -158,6 +167,13 @@ describe("короткая проверка подписи из инструкц
 });
 
 describe("страница и новый прод", () => {
+  it("кабинет: пункт «Документация API» ведёт на /lk/dokumentaciya; не вошёл — на открытую страницу; в кабинете — ссылка без входа (share)", () => {
+    expect(LK_ITEMS.find((i) => i.label === "Документация API")?.href).toBe(LK_DOCS_HREF);
+    expect(LK_DOCS_HREF).toBe("/lk/dokumentaciya");
+    const lk = read("app/lk/dokumentaciya/page.tsx");
+    expect(lk).toContain("redirect(PUBLIC_DOCS_HREF)");
+    expect(lk).toContain("<ApiDocs share />");
+  });
   it("открытая — /partner/api без входа и без базы (force-static), своя шапка вместо шапки сайта, без ссылок в несуществующий кабинет", () => {
     expect(PUBLIC_DOCS_HREF).toBe("/partner/api");
     const pub = read("app/partner/api/page.tsx");

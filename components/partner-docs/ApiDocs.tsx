@@ -1,8 +1,8 @@
 // «Документация API» для партнёров (Z119, владелец TG 5188): инструкция `docs/partner-api-v1/README.md` страницей в стиле Untitled UI (как ЛК).
 // Один источник: текст — сама инструкция (тест `partner-api-doc` сверяет её с кодом API), здесь только вид. Разделы «## …» — карточки,
 // оглавление — справа на ПК и раскрывающимся списком на телефоне; таблицы на телефоне — карточками, у кода — «Копировать».
-// Вход — `/partner/api`, открыто без входа (тот же адрес пропускает Caddyfile.rem-lab, `@partnerdocs`); пункт «Документация API» в кабинете
-// (`share`) подключается вместе с ЛК (ветка lk-admin).
+// Два входа: `/partner/api` — открыто без входа (тот же адрес пропускает Caddyfile.rem-lab, `@partnerdocs`); `/lk/dokumentaciya` — пункт
+// «Документация API» в кабинете партнёра (`share`: ссылка без входа для программиста).
 
 import type { ReactNode } from "react";
 import { Download01 } from "@untitledui/icons";
@@ -14,6 +14,8 @@ import { PARTNER_API_DOC_MD } from "@/lib/partner-api/doc-files";
 /** Открытая страница (без входа) и скачивание примера — адреса, которые новый прод пропускает (`@partnerdocs`, черновик рабочего 1 280bc4314). */
 export const PUBLIC_DOCS_HREF = "/partner/api";
 export const PRIMER_HREF = "/partner/api/primer.mjs";
+/** Страница в кабинете (пункт меню «Документация API»). */
+export const LK_DOCS_HREF = "/lk/dokumentaciya";
 
 /** Ссылка из инструкции → адрес на сайте: пример программы — скачивание, внешние — как есть, якоря — как есть. */
 export const hrefOf = (href: string): string => (href === "primer.mjs" ? PRIMER_HREF : href);
