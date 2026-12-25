@@ -44,7 +44,7 @@ sverka_istochnika() {
 
 klyuch_v_kopiyu() {   # строка ключа из env службы → tools/scout/.env копии (значение не печатается)
   grep -q '^VERCEL_AI_GATEWAY_KEY=' "$ENVF" || { echo "ОТКАЗ: в $ENVF нет VERCEL_AI_GATEWAY_KEY"; exit 1; }
-  grep -m1 '^VERCEL_AI_GATEWAY_KEY=' "$ENVF" > "$KOPIJA/tools/scout/.env.novyj"
+  ( umask 077; grep -m1 '^VERCEL_AI_GATEWAY_KEY=' "$ENVF" > "$KOPIJA/tools/scout/.env.novyj" )   # файл с ключом ни на миг не читается чужими
   chown root:remlab-stend-worker "$KOPIJA/tools/scout/.env.novyj"; chmod 640 "$KOPIJA/tools/scout/.env.novyj"
   mv -f "$KOPIJA/tools/scout/.env.novyj" "$KOPIJA/tools/scout/.env"
   echo "-- ключ шлюза положен в копию снимка (tools/scout/.env, 0640)"
@@ -127,6 +127,9 @@ otkat() {
   [ -e "$BAK" ] || { echo "ОТКАЗ: нет бэкапа указателя $BAK"; exit 1; }
   cp -a "$BAK" "$V/ZHIVOY"
   rm -f "$DROP"
+  for f in "$V"/versii-kandidat/*/tools/scout/.env; do   # ключ шлюза из копий снимков снять (файл опустошается, не удаляется)
+    [ -f "$f" ] && install -o root -g root -m 600 /dev/null "$f" && echo "-- ключ снят: $f"
+  done
   systemctl daemon-reload
   systemctl restart "$SERVICE"
   sleep 5

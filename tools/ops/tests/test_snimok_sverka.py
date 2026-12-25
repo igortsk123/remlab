@@ -175,3 +175,66 @@ def test_list_obnovleniya_snimka_stenda():
     if os.geteuid() != 0:
         r = subprocess.run(['bash', str(sh), 'proba'], capture_output=True, text=True)
         assert r.returncode == 1 and 'через sudo' in r.stdout
+
+
+def test_stend_snimok_pesochnitsa(tmp_path):
+    """Лист `stend-snimok.sh` в песочнице (без root и системы: подставные systemctl/systemd-run/chown/install, ключ ПОДСТАВНОЙ):
+    dopolnit кладёт ключ в копию снимка файлом 0640 (в момент chown он уже 0600 — umask 077), ключ нигде не печатается, drop-in имеет обе привязки;
+    otkat снимает ключ из копии (файл пустой, 0600)."""
+    import os
+    import re
+    import stat
+    key = 'SUPERSEKRET-test-abc123XYZ'
+    sb = tmp_path / 'sb'
+    bin_ = sb / 'bin'
+    bin_.mkdir(parents=True)
+    log = sb / 'shim.log'
+    for c in ('systemctl', 'journalctl', 'sleep'):
+        (bin_ / c).write_text('#!/bin/sh\necho "[shim %s $*]" >> %s\nexit 0\n' % (c, log))
+    (bin_ / 'systemd-run').write_text('#!/bin/sh\necho "ok-суммы (shim)"; echo "llm_gateway: импорт ok; ключ шлюза: найден (shim)"\nexit 0\n')
+    (bin_ / 'chown').write_text('#!/bin/sh\nfor a in "$@"; do last="$a"; done\necho "chown-момент режим=$(stat -c %%a "$last" 2>/dev/null)" >> %s\nexit 0\n' % log)
+    (bin_ / 'ps').write_text('#!/bin/sh\nexit 0\n')
+    (bin_ / 'df').write_text('#!/bin/sh\necho Avail; echo 10G\n')
+    (bin_ / 'install').write_text('#!/bin/bash\na=(); while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done\nexec /usr/bin/install "${a[@]}"\n')
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    prod, st = sb / 'prod', sb / 'stend'
+    for base in (prod / 'versii-kandidat' / 'S1', st / 'voronka' / 'versii-kandidat' / 'S1'):
+        (base / 'tools' / 'scout').mkdir(parents=True)
+        (base / 'tools' / 'scout' / 'llm_gateway.py').write_text('print(1)\n')
+        (base / 'SHA256SUMS').write_text('%s  tools/scout/llm_gateway.py\n' % sha(b'print(1)\n'))
+    (prod / 'ZHIVOY').write_text('versii-kandidat/S1\n%s\n' % sha((prod / 'versii-kandidat' / 'S1' / 'SHA256SUMS').read_bytes()))
+    (sb / 'etc').mkdir()
+    (sb / 'etc' / 'env').write_text('OTHER=1\nVERCEL_AI_GATEWAY_KEY=%s\nZ=2\n' % key)
+    (st / 'voronka' / 'ZHIVOY').write_text('/old/path\n%s\n' % ('0' * 64))
+    (st / 'voronka' / 'ZHIVOY.do-S1').write_text('/old/path\n%s\n' % ('0' * 64))
+    (sb / 'dropd').mkdir()
+    t = (OPS.parent.parent / 'infra' / 'test-env' / 'stend-snimok.sh').read_text(encoding='utf-8')
+    t = re.sub(r'(?m)^\[ "\$\(id -u\)" -eq 0 \].*$', 'true', t)
+    t = re.sub(r'(?m)^ENVF=.*$', 'ENVF=%s' % (sb / 'etc' / 'env'), t)
+    t = re.sub(r'(?m)^D=/etc/systemd/system.*$', 'D=%s' % (sb / 'dropd'), t)
+    lek = sb / 'lek.sh'
+    lek.write_text(t, encoding='utf-8')
+    env = {**os.environ, 'PATH': '%s:%s' % (bin_, os.environ['PATH']), 'PROD_VORONKA': str(prod), 'STEND_ROOT': str(st)}
+    old = os.umask(0o022)       # обычный umask: без umask 077 в листе ключ на миг был бы читаем всеми
+    try:
+        def go(mode):
+            return subprocess.run(['bash', str(lek), mode], capture_output=True, text=True, env=env)
+        envf = st / 'voronka' / 'versii-kandidat' / 'S1' / 'tools' / 'scout' / '.env'
+        r = go('dopolnit')
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert key not in r.stdout + r.stderr and 'llm_gateway: импорт ok' in r.stdout
+        assert 'chown-момент режим=600' in log.read_text()          # до chown/chmod файл уже закрыт от чужих
+        assert stat.S_IMODE(envf.stat().st_mode) == 0o640 and ('VERCEL_AI_GATEWAY_KEY=%s' % key) in envf.read_text() and 'OTHER' not in envf.read_text()
+        conf = next((sb / 'dropd').glob('*.conf')).read_text()
+        assert conf.count('BindReadOnlyPaths=') == 2 and 'tools/scout:/home/pakar/igor/remlab/tools/scout' in conf
+        assert key not in log.read_text()
+        p = go('proba')
+        assert p.returncode == 0 and key not in p.stdout + p.stderr
+        o = go('otkat')
+        assert o.returncode == 0, o.stdout + o.stderr
+        assert key not in o.stdout + o.stderr and 'ключ снят' in o.stdout
+        assert envf.read_text() == '' and stat.S_IMODE(envf.stat().st_mode) == 0o600 and not list((sb / 'dropd').glob('*.conf'))
+        assert not any(key in f.read_text(errors='ignore') for f in sb.rglob('*') if f.is_file() and f.name not in ('env',))
+    finally:
+        os.umask(old)
