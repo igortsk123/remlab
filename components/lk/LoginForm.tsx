@@ -23,7 +23,7 @@ const TEXT = {
   server: "Не получилось. Попробуйте ещё раз.",
   blocked: (at: string) => `Слишком много попыток. Вход откроется в ${at}.`,
 };
-const RESEND_SEC = 45;
+const RESEND_SEC = 60;   // как на сервере: код в бота — не чаще раза в минуту (`TG_RESEND_SEC`)
 const LOCK_FALLBACK_SEC = 15 * 60;
 
 type Step = "phone" | "code" | "bot" | "perm";
@@ -254,7 +254,7 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
   if (step === "code") {
     return shell(
       <>
-        {head("Введите код из Телеграма", <>Мы отправили код в Телеграм (бот {LK_BOT_LABEL}) на номер <span className="font-semibold text-secondary">{phone ? formatPhone(phone) : phoneText}</span>. Он действует 10 минут и сработает один раз.</>)}
+        {head("Введите код из Телеграма", <>Мы отправили код в Телеграм (бот {LK_BOT_LABEL}) на номер <span className="font-semibold text-secondary">{phone ? formatPhone(phone) : phoneText}</span>. Он действует 10 минут и сработает один раз. Не пришёл? Откройте бота, нажмите «Start» и «Поделиться номером» — или войдите постоянным кодом.</>)}
         {openBot("Открыть бота в Телеграме")}
         {codeField("Код из 6 цифр", "tg")}
         {errorLine}

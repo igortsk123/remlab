@@ -1,5 +1,6 @@
 // Вход по коду: телефон + код из бота (`kind: "tg"`) или постоянный код (`kind: "perm"`) → cookie `lk_partner`.
-// Ошибка одна для «нет такого телефона» и «неверный код» (401 `bad`); пять неверных подряд закрывают вход у сотрудника на 15 минут (429 `locked`).
+// Ошибка одна для «нет такого телефона» и «неверный код» (401 `bad`); пять неверных подряд с ОДНОГО адреса закрывают вход этому адресу на 15 минут (429 `locked`) —
+// и для настоящего, и для несуществующего телефона одинаково; чужой адрес партнёра не закрывает (`lib/lk/login-code.ts`, дыра 5 Z130).
 // Частота с одного адреса: 30 попыток за 10 минут. Чужой Origin — 403.
 
 import { NextResponse } from "next/server";
@@ -20,7 +21,7 @@ export async function POST(req: Request): Promise<Response> {
   const b = (await req.json().catch(() => null)) as { phone?: unknown; code?: unknown; kind?: unknown } | null;
   const kind = b?.kind === "perm" ? "perm" : b?.kind === "tg" ? "tg" : null;
   if (!kind) return NextResponse.json({ error: "bad" }, { status: 400, headers: H });
-  const r = await verifyCode(b?.phone, b?.code, kind);
+  const r = await verifyCode(b?.phone, b?.code, kind, clientIp(req.headers));
   if (!r.ok) return NextResponse.json({ error: r.reason }, { status: r.reason === "locked" ? 429 : 401, headers: H });
   const cookie = signLkToken(r.staffId, Date.now());
   if (!cookie) return NextResponse.json({ error: "server" }, { status: 500, headers: H });

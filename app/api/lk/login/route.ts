@@ -1,6 +1,8 @@
 // Запрос кода входа: телефон → код в Телеграм-бот. Ответ — состояние для экрана: `sent` (код ушёл — или такого телефона нет: по ответу не видно),
-// `need_bot` (телефон подключён, но бот ещё не открыт), `no_bot` (бот не настроен — только постоянный код). Не телефон — 400. Чужой Origin — 403.
-// Частота: с одного адреса 10 запросов за 10 минут и 100 за сутки; на один телефон — 5 за 15 минут (код в чужой Телеграм — не оружие).
+// `no_bot` (бот на сервере не настроен — только постоянный код). `need_bot` сервер больше не отдаёт: он выдавал настоящий телефон без бота (дыра 5, Z130).
+// Не телефон — 400. Чужой Origin — 403.
+// Частота: с одного адреса 10 запросов за 10 минут и 100 за сутки; с одного адреса на один телефон — 5 за 15 минут (чужой не может исчерпать запросы человека);
+// код в бота на одного сотрудника — не чаще раза в минуту (`requestTgCode`), поэтому чужие запросы с многих адресов Телеграм-чат тоже не заваливают.
 
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -28,11 +30,11 @@ export async function POST(req: Request): Promise<Response> {
     rules: [
       { key: `lk-login:ip:${ip}`, limit: 10, windowSec: 600 },
       { key: `lk-login:ip-day:${ip}`, limit: 100, windowSec: 86_400 },
-      { key: `lk-login:tel:${who}`, limit: 5, windowSec: 900 },
+      { key: `lk-login:tel:${who}:${ip}`, limit: 5, windowSec: 900 },
     ],
   });
   if (!lim.ok) return NextResponse.json({ error: "rate", retryAfterSec: lim.retryAfterSec }, { status: 429, headers: { ...H, "Retry-After": String(lim.retryAfterSec) } });
 
-  const state = await requestTgCode(phone, lkTgSender());
+  const state = await requestTgCode(phone, lkTgSender(), ip);
   return NextResponse.json({ state }, { headers: H });
 }

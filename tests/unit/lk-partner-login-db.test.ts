@@ -105,6 +105,9 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
   }, TRIAL_DB_LOCK_WAIT_MS);
 
   const clean = async () => {
+    // счётчики ошибок входа: свои (по сотрудникам этого теста) и по несуществующим телефонам («p:…»); телефоны и адреса в тестах повторяются между прогонами
+    await pg`delete from rate_limits where key like 'lk-login:%' or key like 'lk-verify:%'`;   // телефоны тестов повторяются между быстрыми прогонами — старые счётчики частоты мешают
+    await pg`delete from lk_login_fails where who like 'p:%' or who in (select 's:' || id from partner_staff where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg'))`;
     await pg`delete from lk_login_codes where staff_id in (select id from partner_staff where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg'))`;
     await pg`delete from partner_staff where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg')`;
     await pg`delete from partner_limit_ledger where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg')`;
@@ -167,15 +170,34 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     await share(phone, chat);
     await ask(phone);
     const first = codeSentTo(chat);
+    await ask(phone);   // меньше минуты: новый код не шлём (чужой запрос не мешает человеку набрать первый)
+    expect(sent.filter((x) => /Код для входа/.test(x.text))).toHaveLength(1);
+    await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
     await ask(phone);
     const second = codeSentTo(chat);
     expect(second).not.toBe(first);
-    expect((await enter(phone, first, "tg")).status).toBe(401);
+    expect((await enter(phone, first, "tg")).status).toBe(200);   // прежний живой код не погашен новым запросом
     await pg`update lk_login_codes set expires_at = now() - interval '1 second'`;
     expect((await enter(phone, second, "tg")).status).toBe(401);
   });
 
-  it("ответ одинаков для неизвестного телефона и подключённого; неподключённому — «открыть бота»; без бота на сервере — «только постоянный код»", async () => {
+  it("живых кодов из бота не больше трёх: четвёртый гасит самый старый", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    await partner(P + "b3", "Три кода", phone);
+    await share(phone, chat);
+    const codes: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
+      await ask(phone);
+      codes.push(codeSentTo(chat));
+    }
+    expect((await enter(phone, codes[0]!, "tg")).status).toBe(401);
+    expect((await enter(phone, codes[3]!, "tg")).status).toBe(200);
+    expect((await enter(phone, codes[1]!, "tg")).status).toBe(200);
+  });
+
+  it("ответ одинаков для неизвестного телефона, подключённого и неподключённого к боту (по нему телефон не угадать); без бота на сервере — «только постоянный код»", async () => {
     const known = newPhone();
     const unbound = newPhone();
     const chat = newChat();
@@ -187,7 +209,10 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect(a).toEqual({ state: "sent" });
     expect(b).toEqual(a);
     expect(sent.filter((x) => /Код для входа/.test(x.text))).toHaveLength(1);   // чужому — ничего не ушло
-    expect(await (await ask(unbound)).json()).toEqual({ state: "need_bot" });
+    const c = await ask(unbound);   // настоящий телефон, бот не открыт: раньше «need_bot» выдавал, что телефон есть
+    expect(c.status).toBe(200);
+    expect(await c.json()).toEqual(a);
+    expect(Object.keys(await (await ask(newPhone())).json())).toEqual(Object.keys(a));
     bot(false);
     expect(await (await ask(newPhone())).json()).toEqual({ state: "no_bot" });
   });
@@ -221,17 +246,99 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     await partner(P + "f", "Перебор", phone);
     const code = ((await L.access.issueAccessCode(P + "f")) as { code: string }).code;
     const wrong = code === "000000" ? "111111" : "000000";
-    for (let i = 0; i < 4; i++) expect((await enter(phone, wrong, "perm")).status).toBe(401);
-    const fifth = await enter(phone, wrong, "perm");
+    const A = "198.51.100.7";
+    for (let i = 0; i < 4; i++) expect((await enter(phone, wrong, "perm", {}, A)).status).toBe(401);
+    const fifth = await enter(phone, wrong, "perm", {}, A);
     expect(fifth.status).toBe(429);
     expect(await fifth.json()).toEqual({ error: "locked" });
-    expect((await enter(phone, code, "perm")).status).toBe(429);
-    await pg`update partner_staff set locked_until = now() - interval '1 second' where phone = ${phone}`;
-    expect((await enter(phone, code, "perm")).status).toBe(200);
-    expect((await staffOf(phone))!.login_fails).toBe(0);   // верный вход обнуляет счётчик
+    expect((await enter(phone, code, "perm", {}, A)).status).toBe(429);
+    await pg`update lk_login_fails set locked_until = now() - interval '1 second' where who = ${"s:" + (await staffOf(phone))!.id}`;
+    expect((await enter(phone, code, "perm", {}, A)).status).toBe(200);
+    const left = await pg`select 1 from lk_login_fails where who = ${"s:" + (await staffOf(phone))!.id} and kind = 'perm'`;
+    expect(left).toHaveLength(0);   // верный вход обнуляет счётчик пары
     const none = await enter(newPhone(), wrong, "perm");
     expect(none.status).toBe(401);
     expect(await none.json()).toEqual({ error: "bad" });
+  });
+
+  // Дыра 5 (Z130): счёт по паре «сотрудник + адрес», а не по человеку.
+  it("с адреса A пять неверных закрывают вход адресу A, а с адреса B верный код входит (раньше закрывалось всем)", async () => {
+    const phone = newPhone();
+    await partner(P + "j", "Чужой перебор", phone);
+    const code = ((await L.access.issueAccessCode(P + "j")) as { code: string }).code;
+    const wrong = code === "000000" ? "111111" : "000000";
+    const A = "198.51.100.11";
+    const B = "198.51.100.12";
+    for (let i = 0; i < 4; i++) expect((await enter(phone, wrong, "perm", {}, A)).status).toBe(401);
+    expect((await enter(phone, wrong, "perm", {}, A)).status).toBe(429);
+    expect((await enter(phone, code, "perm", {}, A)).status).toBe(429);   // A закрыт, даже верный код
+    const fromB = await enter(phone, code, "perm", {}, B);
+    expect(fromB.status).toBe(200);   // партнёр с другого адреса входит
+    expect(cookieOf(fromB)).toContain(L.lk.LK_COOKIE);
+    expect(JSON.stringify(await pg`select who, ip_hash from lk_login_fails`)).not.toContain(A);   // адрес открытым текстом не хранится
+  });
+
+  it("неверные ответы одинаковы для телефона, которого нет, и настоящего: один вид, тот же счёт, то же закрытие", async () => {
+    const real = newPhone();
+    const ghost = newPhone();
+    await partner(P + "k", "Настоящий", real);
+    const code = ((await L.access.issueAccessCode(P + "k")) as { code: string }).code;
+    const wrong = code === "000000" ? "111111" : "000000";
+    const trace = async (phone: string, addr: string) => {
+      const out: Array<{ status: number; body: unknown }> = [];
+      for (let i = 0; i < 6; i++) {
+        const r = await enter(phone, wrong, "perm", {}, addr);
+        out.push({ status: r.status, body: await r.json() });
+      }
+      return out;
+    };
+    const a = await trace(real, "198.51.100.21");
+    const b = await trace(ghost, "198.51.100.22");
+    expect(b).toEqual(a);
+    expect(a.map((x) => x.status)).toEqual([401, 401, 401, 401, 429, 429]);
+    // запрос кода: настоящий (бот не открыт), настоящий с ботом и несуществующий отвечают одинаково
+    const bound = newPhone();
+    const chat = newChat();
+    await partner(P + "l", "С ботом", bound);
+    await share(bound, chat);
+    const r1 = await ask(real, {}, "198.51.100.31");
+    const r2 = await ask(bound, {}, "198.51.100.32");
+    const r3 = await ask(ghost, {}, "198.51.100.33");
+    expect([r1.status, r2.status, r3.status]).toEqual([200, 200, 200]);
+    const j1 = await r1.json();
+    expect(await r2.json()).toEqual(j1);
+    expect(await r3.json()).toEqual(j1);
+  });
+
+  it("верный код из бота входит, когда постоянный код этому адресу закрыт (счётчики раздельные)", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    await partner(P + "m", "Два способа", phone);
+    await share(phone, chat);
+    const perm = ((await L.access.issueAccessCode(P + "m")) as { code: string }).code;
+    const wrong = perm === "000000" ? "111111" : "000000";
+    const A = "198.51.100.41";
+    for (let i = 0; i < 5; i++) await enter(phone, wrong, "perm", {}, A);
+    expect((await enter(phone, perm, "perm", {}, A)).status).toBe(429);
+    await ask(phone, {}, A);
+    const tg = codeSentTo(chat);
+    expect((await enter(phone, tg, "tg", {}, A)).status).toBe(200);
+  });
+
+  it("суточный потолок сотрудника: 50 неверных с разных адресов закрывают вход всем на час, запись login.flood; новый код от владельца снимает", async () => {
+    const phone = newPhone();
+    await partner(P + "n", "Распределённый перебор", phone);
+    const code = ((await L.access.issueAccessCode(P + "n")) as { code: string }).code;
+    const wrong = code === "000000" ? "111111" : "000000";
+    for (let i = 0; i < 49; i++) expect((await enter(phone, wrong, "perm", {}, `203.0.113.${i + 1}`)).status).toBe(401);
+    expect((await enter(phone, code, "perm", {}, "203.0.113.200")).status).toBe(200);   // 49 — потолок ещё не достигнут
+    const last = await enter(phone, wrong, "perm", {}, "203.0.113.150");
+    expect(last.status).toBe(429);
+    expect((await enter(phone, code, "perm", {}, "203.0.113.201")).status).toBe(429);   // закрыто всем адресам
+    const log = await pg`select detail from admin_audit_log where partner_id = ${P + "n"} and action = 'login.flood'`;
+    expect(log).toHaveLength(1);
+    const fresh = ((await L.access.issueAccessCode(P + "n")) as { code: string }).code;
+    expect((await enter(phone, fresh, "perm", {}, "203.0.113.202")).status).toBe(200);
   });
 
   it("остановленный партнёр и выключенный сотрудник не входят; вошедший вылетает сразу", async () => {
@@ -286,15 +393,18 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect((await enter(newPhone(), "abcdef", "tg")).status).toBe(401);
   });
 
-  it("частота: на один телефон 5 запросов кода за 15 минут, шестой — 429 с Retry-After; с одного адреса — 10 за 10 минут", async () => {
+  it("частота: с одного адреса на один телефон 5 запросов кода за 15 минут, шестой — 429 с Retry-After (с другого адреса — по-прежнему 200); с одного адреса — 10 за 10 минут", async () => {
     const phone = newPhone();
     const chat = newChat();
     await partner(P + "i", "Частота", phone);
     await share(phone, chat);
-    for (let i = 0; i < 5; i++) expect((await ask(phone)).status).toBe(200);
-    const sixth = await ask(phone);
+    const same1 = ip();
+    for (let i = 0; i < 5; i++) expect((await ask(phone, {}, same1)).status).toBe(200);
+    const sixth = await ask(phone, {}, same1);
     expect(sixth.status).toBe(429);
     expect(Number(sixth.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await ask(phone, {}, ip())).status).toBe(200);   // чужой адрес исчерпанных запросов человека не отнимает
+    expect(sent.filter((x) => /Код для входа/.test(x.text))).toHaveLength(1);   // и код в бота за эти минуты ушёл один раз
     const same = ip();
     for (let i = 0; i < 10; i++) expect((await ask(newPhone(), {}, same)).status).toBe(200);
     expect((await ask(newPhone(), {}, same)).status).toBe(429);
