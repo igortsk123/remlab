@@ -1575,14 +1575,10 @@ def test_нет_хода_ложь_если_окно_в_ходе_одна_стр�
     assert len(h.sent) == 1                                                                    # одна строка на поручение, не повторяется
     h.snim(m(70), [('рабочий 1', '%5', 'zhdyot', 's1')])
     h.shag(m(70))
-    assert h.eps('zhurnal_molchit')[0]['pogashen_pochemu'] == 'окно уже не в ходе'
-    assert len(h.eps('bez_hoda')) == 1 and h.eps('bez_hoda')[0]['sostoyanie'] == 'otkryt' and len(h.sent) == 2 and 'нет хода' in h.sent[1]     # окно встало без ХОДа — вот теперь тревога
-    h.snim(m(75), [('рабочий 1', '%5', 'zanyat', 's1')])
-    h.shag(m(75))
-    assert h.eps('bez_hoda')[0]['pogashen_pochemu'].startswith('окно в ходе')
-    h.snim(m(90), [('рабочий 1', '%5', 'zhdyot', 's1')])
-    h.shag(m(90))
-    assert h.eps('bez_hoda')[0]['sostoyanie'] == 'otkryt' and len(h.sent) == 3                 # снова встало — тревога вернулась одной строкой
+    assert [e['vid'] for e in h.eps()] == ['zhurnal_molchit'] and len(h.sent) == 1                  # окно встало только что — вид прежний (выдержка 10 мин, 25.12)
+    h.snim(m(81), [('рабочий 1', '%5', 'zhdyot', 's1')])
+    h.shag(m(81))
+    assert [(e['vid'], e['sostoyanie']) for e in h.eps()] == [('bez_hoda', 'otkryt')] and len(h.sent) == 2 and 'нет хода' in h.sent[1]     # тот же эпизод: окно встало без ХОДа — вот теперь тревога
     h.rab('hod', W, m(91), tekst='шаг')
     h.shag(m(92))
     assert h.eps('bez_hoda')[0]['pogashen_pochemu'] == 'новое ХОД/ЖДУ/СДАЛ'
@@ -2302,3 +2298,154 @@ def test_окно_пропало_квитанция_по_другой_Z_трев
     _kvit(h, m(12), "рабочий 1", "Z9")
     h.shag(m(27))
     assert len(h.eps("okno_ushlo")) == 1 and "пропало" in h.eps("okno_ushlo")[0]["tekst"]          # перенацеливание знает только «очищено»; исчезнувшая панель — по-прежнему тревога
+
+
+# ── ❓22/❓23 (25.12): «нет хода»/«журнал молчит» — один эпизод на поручение; «влито в main, а в журнале в работе» ──
+
+def _vid_eps(h):
+    return [(e['vid'], e['sostoyanie']) for e in h.eps()]
+
+
+def test_нет_хода_и_журнал_молчит_один_эпизод_вид_меняется_вслед_за_окном_с_выдержкой_10_мин(h):
+    W = h.v_hod()
+    h.snim(m(31), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(31))
+    k0 = h.eps()[0]['klyuch']
+    assert _vid_eps(h) == [('zhurnal_molchit', 'otkryt')] and len(h.sent) == 1
+    h.snim(m(70), [('рабочий 1', '%5', 'zhdyot', 's1')])
+    h.shag(m(70))
+    assert _vid_eps(h) == [('zhurnal_molchit', 'otkryt')] and len(h.sent) == 1                   # окно встало только что (< 10 мин) — вид прежний
+    h.snim(m(81), [('рабочий 1', '%5', 'zhdyot', 's1')])
+    h.shag(m(81))
+    assert _vid_eps(h) == [('bez_hoda', 'otkryt')] and h.eps()[0]['klyuch'] == k0               # тот же эпизод, тот же номер
+    assert len(h.sent) == 2 and 'нет хода' in h.sent[1]                                         # «встало без ХОДа» — строка заново
+    h.snim(m(86), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(86))
+    assert _vid_eps(h) == [('bez_hoda', 'otkryt')] and len(h.sent) == 2                         # окно вернулось только что — дребезг не плодит строки
+    h.snim(m(97), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(97))
+    e = h.eps()[0]
+    assert (e['vid'], e['sostoyanie']) == ('zhurnal_molchit', 'otkryt') and 'работает, а журнал' in e['tekst'] and len(h.sent) == 2      # опять «работает» — вид и текст по окну, строк нет
+    h.rab('hod', W, m(98), tekst='шаг')
+    h.shag(m(99))
+    assert h.eps()[0]['pogashen_pochemu'] == 'новое ХОД/ЖДУ/СДАЛ' and len(h.eps()) == 1
+
+
+def test_нет_хода_прежняя_открытая_строка_из_пары_подхватывается_без_дубля(h):
+    h.v_hod()
+    h.snim(m(31), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(31))
+    with h.c:                                                                                   # как в боевой базе до 25.12: молчит — закрыт «окно уже не в ходе», рядом открыт bez_hoda
+        h.c.execute("UPDATE epizody SET sostoyanie='pogashen', pogashen_pochemu='окно уже не в ходе'")
+        h.c.execute("INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst, okno) SELECT replace(klyuch, 'zhurnal_molchit', 'bez_hoda'), 'bez_hoda', z, por, start_n, start_ts, rezhim, 'x', okno FROM epizody")
+    n0 = len(h.eps())
+    for t in (60, 71):
+        h.snim(m(t), [('рабочий 1', '%5', 'zhdyot', 's1')])
+        h.shag(m(t))
+    assert len(h.eps()) == n0 == 2 and [e['vid'] for e in h.eps('bez_hoda', 'otkryt')] == ['bez_hoda'] and h.eps('bez_hoda', 'otkryt')[0]['tekst'].startswith('Z1: нет хода')      # новой строки нет, открытую подхватили (текст обновлён)
+
+
+def _sha_sobytie(h, z, sha, okno='рабочий 1', mashina='common', ts=None):
+    with h.c:
+        h.c.execute('INSERT OR IGNORE INTO sobytiya VALUES(?,?,?,?,?,?,?,?)', (f'sha-{z}-{sha}', E.iso(ts or m(5)), mashina, 's1', okno, z, 'sha', sha))
+
+
+def _vlito(h, sha, otvety):
+    """otvety — [(минута, ответ vlito)]: на каждой минуте шаг с этим ответом."""
+    for t, r in otvety:
+        h.shag(m(t), vlito=lambda s, r=r: r)
+
+
+def test_vlito_был_вне_main_потом_в_main_задача_в_работе_строка_после_30_мин_от_момента_увидели(h):
+    h.v_hod()
+    _sha_sobytie(h, 'Z1', 'abc1234def56')
+    _vlito(h, 'abc1234def56', [(10, False), (20, True), (40, True)])
+    assert h.eps('vlito') == []                                                                 # в main увидели в 20-й минуте: до 30 мин (на 40-й — 20) тихо
+    h.shag(m(51), vlito=lambda s: True)
+    es = h.eps('vlito')
+    assert len(es) == 1 and es[0]['sostoyanie'] == 'otkryt' and 'коммит abc1234de' in es[0]['tekst'] and 'уже в main 31 мин' in es[0]['tekst'] and 'zadacha sdal Z1' in es[0]['tekst']
+    assert any('уже в main' in s for s in h.sent) and 'ПРИНЯЛ' in es[0]['tekst']
+    h.shag(m(60), vlito=lambda s: True)
+    assert len(h.eps('vlito')) == 1                                                             # одна строка на (Z, SHA)
+
+
+def test_vlito_коммит_всегда_был_в_main_упоминание_старого_коммита_не_тревога(h):
+    h.v_hod()
+    _sha_sobytie(h, 'Z1', 'abc1234def56')
+    _vlito(h, 'abc1234def56', [(10, True), (50, True), (90, True)])
+    assert h.eps('vlito') == []
+
+
+def test_vlito_неизвестно_или_проверка_не_включена_ничего_не_пишет(h):
+    h.v_hod()
+    _sha_sobytie(h, 'Z1', 'abc1234def56')
+    _vlito(h, 'abc1234def56', [(10, None), (50, None)])
+    h.shag(m(60))                                                                               # vlito не передан (проверка не включена)
+    assert h.eps('vlito') == [] and h.c.execute("SELECT count(*) FROM kursor WHERE imya LIKE 'sha_%'").fetchone()[0] == 0
+
+
+def test_vlito_гаснет_когда_задача_сдана_и_не_рождается_у_сданной(h):
+    W = h.v_hod()
+    _sha_sobytie(h, 'Z1', 'abc1234def56')
+    _vlito(h, 'abc1234def56', [(10, False), (20, True), (51, True)])
+    assert len(h.eps('vlito', 'otkryt')) == 1
+    h.rab('sdal', W, m(52), sha=SHA, tekst='сдал')
+    h.shag(m(53), vlito=lambda s: True)
+    assert h.eps('vlito')[0]['pogashen_pochemu'] == 'в журнале задача уже не «в работе» (сдана/закрыта)' and len(h.eps('vlito')) == 1
+
+
+def test_vlito_чужая_задача_и_не_hex_не_считаются(h):
+    h.v_hod()
+    _sha_sobytie(h, 'Z7', 'abc1234def56')
+    _sha_sobytie(h, 'Z1', 'не-хеш-совсем')
+    _vlito(h, 'abc1234def56', [(10, False), (20, True), (60, True)])
+    assert h.eps('vlito') == []
+
+
+@pytest.mark.parametrize('cat_rc, anc_rc, ozhid', [(0, 0, True), (0, 1, False), (0, 128, None), (1, 0, None)])
+def test_vlito_main_коды_git(cat_rc, anc_rc, ozhid):
+    vyz = []
+
+    def run(argv, **kw):
+        vyz.append(argv)
+        return subprocess.CompletedProcess(argv, cat_rc if 'cat-file' in argv else anc_rc, b'', b'')
+    assert E.vlito_main('abc1234def56', repo='/r', run=run) is ozhid
+    assert all(a[:3] == ['git', '-C', '/r'] for a in vyz) and not any(x in ('push', 'fetch', 'checkout', 'reset', 'commit') for a in vyz for x in a)       # только чтение
+
+
+def test_vlito_main_git_не_ответил_неизвестно():
+    def run(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 15)
+    assert E.vlito_main('abc1234def56', repo='/r', run=run) is None
+
+
+def test_vlito_git_спрашивают_только_про_настоящие_хеши(h):
+    h.v_hod()
+    _sha_sobytie(h, 'Z1', '--upload-pack=x')
+    _sha_sobytie(h, 'Z1', 'не-хеш-совсем')
+    _sha_sobytie(h, 'Z1', 'abc1234def56')
+    asked = []
+    h.shag(m(10), vlito=lambda s: asked.append(s))
+    assert asked == ['abc1234def56']
+
+
+def test_vlito_по_сданной_задаче_git_не_спрашивают_и_строки_нет(h):
+    W = h.v_hod()
+    _sha_sobytie(h, 'Z1', 'abc1234def56')
+    _vlito(h, 'abc1234def56', [(10, False)])
+    h.rab('sdal', W, m(12), sha=SHA, tekst='сдал')
+    asked = []
+    h.shag(m(20), vlito=lambda s: asked.append(s) or True)
+    h.shag(m(60), vlito=lambda s: True)
+    assert asked == [] and h.eps('vlito') == []
+
+
+def test_нет_хода_окно_встало_до_55_й_минуты_строка_заново_а_повтор_с_воскл_не_причина(h):
+    h.v_hod()
+    h.snim(m(31), [('рабочий 1', '%5', 'zanyat', 's1')])
+    h.shag(m(31))
+    assert len(h.sent) == 1
+    h.snim(m(35), [('рабочий 1', '%5', 'zhdyot', 's1')])
+    h.snim(m(46), [('рабочий 1', '%5', 'zhdyot', 's1')])
+    h.shag(m(46))                                                                               # 46 мин от ПРИНЯЛ — повтора «❗ с 55» ещё нет: строка уходит из-за смены вида
+    assert h.eps()[0]['vid'] == 'bez_hoda' and len(h.sent) == 2 and 'нет хода 46 мин' in h.sent[1]

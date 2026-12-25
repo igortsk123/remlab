@@ -5,7 +5,7 @@
 той же базы (запись эпизода и отметка порога — одна транзакция), гаснет СВОИМ условием для каждого вида (§ 9.7), а не «любым событием». Состояние неизвестно (снимок не свежий,
 машина не прочиталась) — эпизод остаётся открытым.
 
-Виды и пороги (постоянные первую неделю; пересчёт p75 — «потом»): novaya 15 мин · ne_prinyal 10 · bez_hoda 30 (повтор с ❗ с 55; только если окно не в ходе — иначе zhurnal_molchit, одна строка на поручение) · zhurnal_otstal (окно с задачей по брифу, которой нет в журнале — вместо «раздай») · vopros 15 (было 5; повтор дня 23.12, решение директора 24.12) · priyomka 30 · stop сразу · zabyta 24 ч ·
+Виды и пороги (постоянные первую неделю; пересчёт p75 — «потом»): novaya 15 мин · ne_prinyal 10 · bez_hoda 30 (повтор с ❗ с 55; только если окно не в ходе — иначе zhurnal_molchit, одна строка на поручение) · zhurnal_otstal (окно с задачей по брифу, которой нет в журнале — вместо «раздай») · vlito 30 (SHA окна был вне main, а теперь в main, и задача в журнале всё ещё «в работе» — закрой журнал) · «нет хода»/«журнал молчит» — ОДИН эпизод на поручение: вид меняется вслед за окном (смена держится ≥ 10 мин) · vopros 15 (было 5; повтор дня 23.12, решение директора 24.12) · priyomka 30 · stop сразу · zabyta 24 ч ·
 okno_ushlo 15 · razdaj 15 · oplata (сразу, на машину, владельцу кодом) · prover_srok (срок ОСВОБОДИЛ) · vhod (5/10/20 мин, дальше раз в час) · zhurnal (повреждён / запись мимо команды / закрыто без приёмки) · storozh (перенос строк
 таймера-сторожа). ЖДУ до срока молчит до `до`+10 мин. Закрытая и отменённая Z молчит, пока её не вернули (ВОЗВРАТ / НОВАЯ). ПАУЗА ВЛАДЕЛЬЦА молчит.
 
@@ -30,8 +30,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), os.path.join(HERE, 'db'), HERE]
 import zhurnal_zadach as ZZ  # noqa: E402
 
-POROG = dict(novaya=15, ne_prinyal=10, bez_hoda=30, vopros=15, priyomka=30, zabyta=24 * 60, okno_ushlo=15, razdaj=15, zhdu_posle=10, oplata=0)
+POROG = dict(novaya=15, ne_prinyal=10, bez_hoda=30, vlito=30, vopros=15, priyomka=30, zabyta=24 * 60, okno_ushlo=15, razdaj=15, zhdu_posle=10, oplata=0)
 VOSKLIC_MIN = 55                      # bez_hoda: повтор с ❗
+FLIP_MIN = 10                         # окно сменило «в ходе»/«не в ходе» не раньше стольких минут назад — вид эпизода «нет хода»/«журнал молчит» прежний (дребезг окна не плодит строки)
+RAB_STATUSY = ('PRINYAL', 'HOD', 'ZHDU', 'STOP')      # задача «в работе» у рабочего
+STATUS_IMYA = dict(PRINYAL='ПРИНЯЛ', HOD='ХОД', ZHDU='ЖДУ', STOP='СТОП')
 POVTOR_MIN = 15
 POVTOR_NEDOSTAVLENO_MIN = 2
 KVIT_DAL_MIN = 10
@@ -146,6 +149,46 @@ def kvit_drugoj(c, okno, z, ot_ts):
         return False
 
 
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
+
+
+def vlito_main(sha, repo=None, run=subprocess.run):
+    """SHA в origin/main боевой копии? True/False; коммита в копии нет, git не ответил — None (неизвестно ≠ «нет»). Только чтение."""
+    repo = repo or REPO
+    try:
+        if run(['git', '-C', repo, 'cat-file', '-e', f'{sha}^{{commit}}'], capture_output=True, timeout=15).returncode != 0:
+            return None
+        rc = run(['git', '-C', repo, 'merge-base', '--is-ancestor', sha, 'origin/main'], capture_output=True, timeout=15).returncode
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return True if rc == 0 else False if rc == 1 else None
+
+
+def vlito_otmetki(c, zst, vlito, now):
+    """SHA из событий окон (rabochie.sobytiya, вид sha) по задачам «в работе»: ЗАМЕЧЕН вне main (kursor sha_vne|…), потом оказался в main (sha_v_main|… — когда впервые увидели).
+    Старые коммиты main, что рабочий просто упомянул, не считаются: сперва должны были быть вне main. → {(Z, sha): («машина/окно», время, когда увидели в main)}. Пишет только метки в kursor."""
+    if vlito is None:
+        return {}
+    out = {}
+    for z, zs in zst['z'].items():
+        if zs['status'] not in RAB_STATUSY:
+            continue
+        for mash, okno, sha in c.execute("SELECT DISTINCT mashina, okno, lower(znach) FROM sobytiya WHERE zadacha=? AND vid='sha' AND znach IS NOT NULL ORDER BY uvideno", (z,)).fetchall():
+            if not re.fullmatch(r'[0-9a-f]{9,40}', sha or ''):
+                continue
+            kv = c.execute('SELECT poz FROM kursor WHERE imya=?', ('sha_v_main|' + sha,)).fetchone()
+            if kv:
+                out[(z, sha)] = (f'{mash}/{okno}', iso(datetime.fromtimestamp(kv[0], timezone.utc)))
+                continue
+            r = vlito(sha)
+            if r is False:
+                c.execute('INSERT OR IGNORE INTO kursor VALUES(?,?)', ('sha_vne|' + sha, int(now.timestamp())))
+            elif r is True and c.execute('SELECT 1 FROM kursor WHERE imya=?', ('sha_vne|' + sha,)).fetchone():
+                c.execute('INSERT OR IGNORE INTO kursor VALUES(?,?)', ('sha_v_main|' + sha, int(now.timestamp())))
+                out[(z, sha)] = (f'{mash}/{okno}', iso(now))
+    return out
+
+
 def okno_sostoyanie(c, ved, okno, now):
     """→ (состояние, с какого времени, сессия) | None, если машина не прочиталась или снимок не свежий (состояние неизвестно)."""
     m, nm = razbor_okna(okno)
@@ -180,7 +223,7 @@ def most_prover(most_posl, ts, now):
     return '' if most_posl >= t_(ts) + timedelta(minutes=POROG['ne_prinyal']) else 'zhdem'
 
 
-def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=False):
+def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=False, vlito_ep=None):
     """→ [dict(vid, z, por, start_n, start_ts, tekst, okno, sessiya, porog)] — условия, которые сейчас выполняются."""
     out = []
     po_z = po_zadacham(ev)
@@ -213,10 +256,18 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
             add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин и в hod.txt по {z} пусто{prover} — бриф не дошёл: вставь его в окно заново (текст — zadacha povtor-brifa {z})', okno)
         elif s_ in ('PRINYAL', 'HOD') and mn >= POROG['bez_hoda']:
             o_ = okno_sostoyanie(c, ved, okno, now) if okno else None
-            if o_ and o_[0] == 'zanyat':                  # окно по ведомости в ходе, а журнал молчит: «нет хода» — ложь (24.12, 7 из 7); один раз на поручение — строка «журнал не ведётся»
-                add('zhurnal_molchit', z, por, last['n'], last['ts'], f'{z}: окно {okno} работает, а журнал {mn} мин молчит ({por}) — строку «ХОД …» в бриф рабочему', okno, o_[2])
+            vid_n = 'zhurnal_molchit' if o_ and o_[0] == 'zanyat' else 'bez_hoda'          # окно по ведомости в ходе, а журнал молчит: «нет хода» — ложь (24.12, 7 из 7); строка «журнал не ведётся»
+            sib = c.execute("SELECT klyuch, vid FROM epizody WHERE vid IN ('bez_hoda', 'zhurnal_molchit') AND z=? AND por=? AND start_n=? AND rezhim=? "
+                            "ORDER BY (sostoyanie='otkryt') DESC, start_ts DESC LIMIT 1", (z, por, last['n'], rezh)).fetchone()
+            kl_n = None
+            if sib:                                                                        # один факт — один эпизод (25.12, ❓22): тот же ключ, вид меняется вслед за окном
+                kl_n = sib[0].rsplit('|', 1)[0]
+                if sib[1] != vid_n and o_ and minut(now, o_[1]) < FLIP_MIN:
+                    vid_n = sib[1]                                                         # окно сменило состояние только что — дребезг не плодит строки
+            if vid_n == 'zhurnal_molchit':
+                add('zhurnal_molchit', z, por, last['n'], last['ts'], f'{z}: окно {okno} работает, а журнал {mn} мин молчит ({por}) — строку «ХОД …» в бриф рабочему', okno, o_[2] if o_ else None, kl=kl_n)
             else:
-                add('bez_hoda', z, por, last['n'], last['ts'], f'{z}: нет хода {mn} мин ({okno}, {por})', okno)
+                add('bez_hoda', z, por, last['n'], last['ts'], f'{z}: нет хода {mn} мин ({okno}, {por})', okno, kl=kl_n)
         elif s_ == 'ZHDU':
             do = t_(zs['do_utc']) if zs['do_utc'] else None                      # ЖДУ без срока (старые записи после ВОЗВРАТа) — не падаем: отсчёт от самого события
             if do is None:
@@ -268,6 +319,14 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
                 continue
             if o and minut(now, o[1]) >= POROG['razdaj']:
                 add('razdaj', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, в очереди {len(ochered)}: первая {ochered[0]} — раздай', okno, o[2], kl=kl_obekta(f'razdaj|{okno}'))
+    for (z, sha), (okno_v, ts_main) in sorted((vlito_ep or {}).items()):                  # SHA окна влит в main, а задача в журнале «в работе»: сдача/закрытие забыты (24.12: Z121, Z122, «нет хода» сутками)
+        zs = zst['z'].get(z)
+        if not zs or zs['status'] not in RAB_STATUSY:
+            continue
+        mn = minut(now, ts_main)
+        if mn >= POROG['vlito']:
+            add('vlito', z, zs['por'], 0, ts_main, f'{z}: коммит {sha[:9]} окна {okno_v} уже в main {mn} мин, а в журнале {z} «{STATUS_IMYA[zs["status"]]}» — рабочему закрыть: zadacha sdal {z} --sha <полный хеш>, '
+                'потом директору zadacha zakryt; работа идёт дальше — строка «ХОД …»', okno_v, kl=f'vlito|{z}|{sha[:10]}')
     for b in bad_zhurnal:
         pref = 'zhurnal|' + hashlib.sha256(re.sub(r'\d+', '#', b['chto']).encode()).hexdigest()[:10]
         n_ = c.execute("SELECT count(*) FROM epizody WHERE vid='zhurnal' AND klyuch LIKE ? AND rezhim=? AND sostoyanie!='otkryt'", (pref + '|%', rezh)).fetchone()[0]       # сколько таких уже погасло
@@ -328,16 +387,12 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
         return 'задача перенесена в другое окно (zadacha perenos)'              # переезд окна: тревога про старое окно ложная
     if vid == 'okno_ushlo' and ep['okno'] and z and ep['start_ts'] and kvit_drugoj(c, ep['okno'], z, ep['start_ts']):
         return 'окно получило новое поручение по другой задаче (квитанция ПРИНЯЛ)'
-    if vid == 'bez_hoda':
+    if vid == 'vlito':
+        return None if zs_ and zs_['status'] in RAB_STATUSY else 'в журнале задача уже не «в работе» (сдана/закрыта)'
+    if vid in ('bez_hoda', 'zhurnal_molchit'):                          # смена окна «в ходе»/«не в ходе» эпизод не гасит — меняет его вид (shag), строка одна на поручение
         if posle(sob, n, ('hod', 'zhdu', 'sdal'), por):
             return 'новое ХОД/ЖДУ/СДАЛ'
-        o_ = okno_sostoyanie(c, ved, ep['okno'], now) if ep['okno'] else None
-        return 'окно в ходе (журнал молчит — отдельная строка)' if o_ and o_[0] == 'zanyat' else None
-    if vid == 'zhurnal_molchit':
-        if posle(sob, n, ('hod', 'zhdu', 'sdal'), por):
-            return 'новое ХОД/ЖДУ/СДАЛ'
-        o_ = okno_sostoyanie(c, ved, ep['okno'], now) if ep['okno'] else None
-        return 'окно уже не в ходе' if o_ and o_[0] != 'zanyat' else None
+        return None
     if vid == 'zhurnal_otstal':
         if any(zs['okno'] == ep['okno'] and zs['status'] in ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP') for zs in zst['z'].values()):
             return 'назначение записано в журнал'
@@ -522,7 +577,7 @@ def perepro_zhivoj(eps, ved, run=subprocess.run):
     return snyat
 
 
-def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None, vladelcu=None, perepro=None, v_teni=(), vladelcu_vkl=False, most_posl=False):
+def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=None, vladelcu=None, perepro=None, v_teni=(), vladelcu_vkl=False, most_posl=False, vlito=None):
     """Один проход. c — открытая база рабочих (транзакцию ведёт вызывающий). → dict(novyh, ushlo, otpravleno, nedostavleno, strok_directoru, sluzhebnoe)."""
     zagruzit(c)
     ev, plohoj = ZZ.chitat(d)
@@ -530,7 +585,8 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
     po_z = po_zadacham(ev)
     bad_zhurnal = narusheniya_zhurnala(d, ev, plohoj)
     nov, uhod = [], []
-    for ob in obnaruzhit(c, zst, ev, ved, now, rezh, vhod, bad_zhurnal, most_posl):
+    vlito_ep = vlito_otmetki(c, zst, vlito, now)
+    for ob in obnaruzhit(c, zst, ev, ved, now, rezh, vhod, bad_zhurnal, most_posl, vlito_ep):
         k = f"{ob['kl']}|{rezh}"
         if not c.execute('SELECT 1 FROM epizody WHERE klyuch=?', (k,)).fetchone():
             c.execute('INSERT INTO epizody(klyuch, vid, z, por, start_n, start_ts, rezhim, tekst, okno, sessiya, porog) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -544,6 +600,12 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
                     c.execute('INSERT INTO kursor VALUES(?,1) ON CONFLICT(imya) DO UPDATE SET poz=poz+1', ('skleeno_' + iso(now)[:10],))
             suffix = ' · квитанция без выдачи' if staryj.endswith(' · квитанция без выдачи') else ''
             c.execute("UPDATE epizody SET tekst=?, porog=coalesce(?, porog) WHERE klyuch=? AND sostoyanie='otkryt'", (ob['tekst'] + suffix, ob['porog'], k))
+            if ob['vid'] in ('bez_hoda', 'zhurnal_molchit'):                                   # окно сменило состояние: тот же эпизод меняет вид; «встало без ХОДа» — строка владельцу заново (одна на смену)
+                staryj_vid = c.execute("SELECT vid FROM epizody WHERE klyuch=? AND sostoyanie='otkryt'", (k,)).fetchone()
+                if staryj_vid and staryj_vid[0] != ob['vid']:
+                    c.execute("UPDATE epizody SET vid=?, okno=? WHERE klyuch=?", (ob['vid'], ob['okno'], k))
+                    if ob['vid'] == 'bez_hoda':
+                        c.execute("UPDATE epizody SET otpravok=0, nedostavleno=0, posl_otpravka=NULL, posl_popytka=NULL WHERE klyuch=?", (k,))
             c.execute("UPDATE epizody SET sostoyanie='otkryt', pogashen_ts=NULL, pogashen_pochemu=NULL, otpravok=0, nedostavleno=0, posl_otpravka=NULL, posl_popytka=NULL, tekst=? "
                       "WHERE klyuch=? AND sostoyanie='pogashen' AND pogashen_pochemu LIKE 'окно в ходе%'", (ob['tekst'], k))          # окно снова не в ходе, а ХОДа нет — тревога возвращается (одна новая строка)
     for ep in stroki_ep(c, "WHERE sostoyanie='otkryt' AND rezhim=?", (rezh,)):
@@ -820,7 +882,7 @@ def dozakryt_vhod(vhod, ev, now, rezh, zakryt=None):
     return dict(vhod, neprikryto=ostalos)
 
 
-def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None, vladelcu=None, perepro=None, v_teni=None, vladelcu_vkl=None, most_posl=None):
+def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=None, vhod_chitat=None, ten_log=None, storozh=None, vhod_zakryt=None, vladelcu=None, perepro=None, v_teni=None, vladelcu_vkl=None, most_posl=None, vlito=None):
     """Один проход будильника на боевых данных. Режим off — ничего. Журнала задач ещё нет (команда `nachat` не вызвана) — ничего. Ошибка шага не роняет сторожа будильника: её видит вызывающий.
     vhod_chitat() → dict(sverka=…, nedostupno=[…]) | None — чтение журналов владельца по ssh (не чаще VHOD_OPROS_MIN: время последнего чтения — в kursor)."""
     import rabochie as R
@@ -855,10 +917,12 @@ def shag_zhivoj(now, d=None, baza=None, otpravit=None, run=subprocess.run, rezh=
             if vladelcu_vkl is None:                                              # отправка беды владельцу кодом: по умолчанию выключена (вне плана), включается словом — resheniya.py vklyuchit budilnik_vladelcu vkl
                 import resheniya
                 vladelcu_vkl = resheniya.rezhimy().get('budilnik_vladelcu', 'off') == 'vkl'
+            if vlito is None and os.environ.get('AD2_BEZ_SETI') != '1':           # git боевой копии: SHA в origin/main или нет (только чтение)
+                vlito = vlito_main
             if most_posl is None:                                                 # когда мост hod.txt смотрел в последний раз: None — отметок нет (тревога «не принял» идёт с пометкой «не проверено»)
                 import most_hod
                 most_posl = most_hod.poslednij_progon(d or ZZ.DIR)
-            r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log, vladelcu=vladelcu, perepro=perepro, v_teni=v_teni, vladelcu_vkl=vladelcu_vkl, most_posl=most_posl)
+            r = shag(c, d, ved, now, rezh, otpravit=otpravit, vhod=vhod, ten_log=ten_log, vladelcu=vladelcu, perepro=perepro, v_teni=v_teni, vladelcu_vkl=vladelcu_vkl, most_posl=most_posl, vlito=vlito)
         return dict(r, rezhim=rezh)
     finally:
         c.close()
