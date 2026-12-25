@@ -105,7 +105,8 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         sost_, sha_, prichina_ = sg.zagruzit()
         sg.zapomnit(c, sha_, sost_, prichina_)                          # смена файла состава (весов) — событие ad2.sostav
         voprosy, k_zapisi, zametki_q = vp.rasschitat(c, list(voprosy), now)        # Z110 п. 6: открытые вопросы идут в каждый выпуск, пока не отвечены; запись — когда выпуск создан
-        gotovoe = 'vkl' if rs.rezhimy()['svodka_gotovoe'] == 'vkl' else 'ten'      # пункт svodka_gotovoe (pokazano.py): ten — текст прежний, считается и пишется в журнал; vkl — готовое один раз
+        gotovoe = rs.rezhimy()['svodka_gotovoe']
+        gotovoe = gotovoe if gotovoe in ('off', 'vkl') else 'ten'                   # Z76 (Astra к1 п.7, A23): off — выпуск без тени (раньше off превращался в ten и писал строку тени); всё прочее — ten, как раньше. Пункт svodka_gotovoe (pokazano.py): ten — текст прежний, считается и пишется в журнал; vkl — готовое один раз
         pokaz = {}
         tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, voprosy, proch=proch, poluchatel=d.TARGET, shablon=True, gotovoe=gotovoe, pokaz=pokaz))   # владельцу: строка на задачу, ≤ MAKS_STROK (Z104); счётчики — в proch
         # полное — в /plan: тот же снимок, свой состав и своё подтверждение (plan-zapisan); чтение /plan — не уведомление

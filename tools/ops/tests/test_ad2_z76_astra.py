@@ -203,6 +203,32 @@ def test_k1_p6_etapy_sostava_po_prezhnemu_bez_zakrytyh(tmp_path, monkeypatch):
     assert '✅ Z2' not in blok.split('1. Покраска', 1)[1], blok
 
 
+@pytest.mark.parametrize('rezh_, ten_stroka, nulevaya', [('off', False, False), ('ten', True, False), ('vkl', False, True)])
+def test_k1_p7_off_ne_ten(tmp_path, monkeypatch, rezh_, ten_stroka, nulevaya):
+    """Круг 1, п.7 (A23): режим пункта svodka_gotovoe — три значения: off — выпуск без тени (строка тени не пишется, директору «тень…» нет); ten — тень пишется;
+    vkl — готовое показывается один раз (нулевая точка записана)."""
+    from test_ad2_svodka_gotovoe import nachalo, nulevykh
+    from test_ad2_z110_priemka import prinyat, tekst, vyd
+    akt, dom = nachalo(tmp_path, monkeypatch, rezh_)
+    prinyat(akt, 'Z4')
+    r = vyd(akt, dom, tmp_path, '09:02')
+    teni = tmp_path / 'teni.jsonl'
+    assert (teni.exists() and bool(teni.read_text(encoding='utf-8').strip())) is ten_stroka
+    assert any('тень «готовое один раз»' in x for x in r['direktoru']) is ten_stroka
+    assert (nulevykh(akt) > 0) is nulevaya
+    if rezh_ != 'vkl':
+        assert 'Все этапы направления приняты' in tekst(r)                            # владельцу — прежний текст и в off, и в ten
+
+
+def test_k1_p7_nepravilnoe_znachenie_kak_ten(tmp_path, monkeypatch):
+    from test_ad2_svodka_gotovoe import nachalo
+    from test_ad2_z110_priemka import prinyat, vyd
+    akt, dom = nachalo(tmp_path, monkeypatch, 'predlozhenie')
+    prinyat(akt, 'Z4')
+    r = vyd(akt, dom, tmp_path, '09:02')
+    assert any('тень «готовое один раз»' in x for x in r['direktoru'])
+
+
 def _poruchenija(c):
     import json
     return {json.loads(d)['poruchenie'] for (d,) in c.execute("SELECT details FROM history WHERE kind='ukazanie.ad2'")}
