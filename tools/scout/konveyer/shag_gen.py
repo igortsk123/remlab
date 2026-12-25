@@ -343,6 +343,8 @@ def _vetka(dop: dict, put: str) -> str:
 
 def gotovyj_glb(nomer: str, dop: dict) -> tuple[str, str] | None:
     """Уже посчитанный файл задания из `gen_gotovye` → (нужный файл, сетка до уточнения) | None. Только базовое задание: зерно шаблона, без вариантов d<N> и d3…"""
+    if dop.get('proba') is True:                       # проба — свой заказ: чужие готовые модели не подставляем (Z102, проба Марти-2)
+        return None
     hvost = _hvost(dop)
     imya = re.compile(rf'^{re.escape(nomer.replace(":", "_", 1))}-1024-{SEED}-0(-tex)?(-fit)?{re.escape(hvost)}$')
     for shablon in dop.get('gen_gotovye') or []:
@@ -601,7 +603,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
     for x in spisok:
         nomer, k, tovar = x['nomer'], x['k'], x['tovar']
         zapros = K.sha_dannyh({'put': put, 'variant': variant if put == 'odno' else 'mv', 'image': dop.get('gen_image') or IMAGE, 'rgba': K.sha_fayla(x['rgba']), 'seed': x['seed']})
-        gen = {'graf_sha': graf, 'vesa': dop.get('gen_image') or IMAGE, 'vetka': _vetka(dop, put),
+        gen = {'graf_sha': graf, 'vesa': dop.get('gen_image') or IMAGE, 'vetka': _vetka(dop, put), 'env': dict(dop.get('gen_worker_env') or {}),
                'seed': x['seed'] if variant == 'fit' or put == 'mv' else f'{x["seed"]}:{variant}', 'kamera': 'fit' if put == 'odno' else 'mv-pozy',
                'gpu': gpu, 'zapros_sha': zapros, 'gruppa': gruppa, 'pogashena': pogashena, 'paket': len(spisok), 'popytka': x['popytka']}
         if put == 'odno' and obraz_k1(dop) != (dop.get('gen_image') or IMAGE):
