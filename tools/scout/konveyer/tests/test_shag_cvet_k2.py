@@ -168,3 +168,56 @@ def test_predel_svetloty_vyshe_tolko_u_rovnoj_kraski(tmp_path):
     assert np.allclose(K2.ogranichit(np.array([-50.0, 0.0, 0.0]), vverh), [-P['sdvig_l'], 0, 0])
     r = proverit('risunok', 14.0)
     assert not r['числа']['выровнено'] and r['статус'] == K2.C.NE_PROSHLA and r['числа']['сдвиг'][0] <= P['sdvig_l'], r
+
+
+def test_myagkij_kraj_ves_sdviga():
+    """Z116 (директор 25.12): полный сдвиг внутри ab_in, плавно до 0 к ab_kraj; другая светлота (щели, ножки) — 0, как раньше."""
+    c = np.array([70.0, -17.0, 45.0])
+    lab = np.array([[70, -17, 45], [70, -13, 38], [70, -13, 36], [70, -17, 29], [70, -17, 25], [40, -17, 45], [70, -17, 40]], float)
+    w = K2.ves_sdviga(lab, c, P)
+    assert w[0] == 1.0 and w[6] == 1.0 and w[3] == 0.0 and w[4] == 0.0 and w[5] == 0.0, w
+    assert 0.7 < w[2] < 0.8 and w[1] > w[2], w                 # остров дивана 947901: цветность дальше на 9,8 при той же светлоте — сдвиг около 0,77 (в тесте ниже остров 9,5 после округления в RGB)
+
+
+def test_myagkij_kraj_net_ostrovov_posle_sdviga(tmp_path):
+    """Z116, диван 947901: острова той же светлоты чуть дальше ab_in по цветности жёсткая граница не сдвигала — материал затемнили, острова стали светлыми пятнами.
+    Через весь шаг: доля «того же оттенка, получил меньше половины сдвига» ≈ 0; тёмная щель — не тронута."""
+    import color_fidelity as CF
+    import trimesh
+    from PIL import Image
+    from trimesh.visual import TextureVisuals
+    from trimesh.visual.material import PBRMaterial
+
+    def rgb(lab):
+        return tuple(int(x) for x in np.round(CF.lab_to_rgb(np.array([lab], float))[0][0]))
+
+    glavnyj, ostrov, shchel, cel = rgb([70, -17, 45]), rgb([70, -13, 37]), rgb([20, 0, 0]), rgb([55, -9, 33])
+    tex = np.zeros((64, 64, 3), np.uint8)
+    tex[:] = glavnyj
+    tex[8:24, 40:56] = ostrov                                  # острова — 6 % картинки, вне точки, по которой меряется материал
+    tex[40:44, 40:60] = shchel
+    box = trimesh.creation.box(extents=(0.8, 0.5, 0.4)).subdivide().subdivide()
+    box.unmerge_vertices()
+    box.visual = TextureVisuals(uv=np.tile([0.2, 0.5], (len(box.vertices), 1)), material=PBRMaterial(baseColorTexture=Image.fromarray(tex), metallicFactor=0.0))
+    glb, foto = str(tmp_path / 'm.glb'), str(tmp_path / 'f.png')
+    box.export(glb)
+    alfa = np.zeros((400, 400), np.uint8)
+    alfa[100:300, 40:360] = 255
+    Image.fromarray(np.dstack([np.full((400, 400, 3), cel, np.uint8), alfa]), 'RGBA').save(foto)
+
+    def tur(glb_, foto_, yaw, el, px):                        # «свет тура» отдаёт цвет главного материала записанной текстуры
+        t = np.asarray(CF.load_glb(glb_)[3])
+        return np.full((px, px, 3), t[32, 12, :3], np.uint8)
+
+    r = K2.vypolnit(glb, foto, str(tmp_path / 'a.glb'), tur=tur, pcc=lambda *a, **k: {})
+    sdvig = np.array(r['числа']['сдвиг'], float)
+    assert sdvig[0] < -8, r                                    # материал заметно затемнён — иначе тест ничего не проверяет
+    do = CF.rgb_to_lab(tex).astype(float)
+    posle_rgb = np.asarray(CF.load_glb(str(tmp_path / 'a.glb'))[3])[..., :3]
+    posle = CF.rgb_to_lab(posle_rgb).astype(float)
+    c = do[32, 12]
+    assert K2.netronutye_ostrova(do, posle, c, sdvig, P) < 0.01, K2.netronutye_ostrova(do, posle, c, sdvig, P)
+    assert np.abs(posle[41, 50] - do[41, 50]).max() < 2.0, (do[41, 50], posle[41, 50])      # тёмная щель — как была
+    zhestko = do.copy()                                        # контроль мерки: жёсткая граница оставила бы острова целиком
+    zhestko[K2.v_materiale(do, c, P)] += sdvig
+    assert K2.netronutye_ostrova(do, zhestko, c, sdvig, P) > 0.05          # острова — 6 % «того же оттенка»

@@ -2,7 +2,8 @@
 ΔL ≥ −5 и ΔE ≤ 5 при свете 0,9»).
 
 Что делает, без машины и денег:
-  1. Главный материал — самый большой по площади цвет модели (не меньше `dolya_min` площади). Тёмные щели ящиков, металл и прочие цвета в него не входят и не меняются.
+  1. Главный материал — самый большой по площади цвет модели (не меньше `dolya_min` площади). Тёмные щели ящиков, металл и прочие цвета в него не входят и не меняются;
+     цвета той же светлоты чуть дальше по цветности сдвигаются частично (мягкий край `ab_kraj`, Z116) — иначе после сдвига они остаются светлыми островами.
   2. Если на фото этот материал РОВНЫЙ (краска, без рисунка дерева и ткани), разброс тона внутри него на модели убирается — это полосы генератора. Рисунок на фото есть — не трогаем.
   3. Сдвиг цвета материала по кадру при свете тура (тот же рисовальщик, что у листа) к светлым местам того же материала на фото; сняли кадр — поправили — проверили.
      Кадр тура — перёд постановки (+z после forma): так покупатель открывает тур, а свет тура привязан к модели. Фото повёрнуто от переда дальше 60° — `ne_provereno`.
@@ -26,6 +27,9 @@ DEFAULTS = {
     'dolya_min': 0.45,      # главный материал — не меньше этой доли площади, иначе не правим
     'dl_in': 14.0,          # принадлежность материалу: светлота не дальше этого от центра
     'ab_in': 8.0,           # и цветность (a*b*) не дальше этого
+    # Мягкий край сдвига (Z116, директор 25.12): цвета той же светлоты чуть дальше ab_in — блики и проплешины той же ткани — сдвигаются вместе с материалом,
+    # полностью внутри ab_in и плавно до нуля к ab_kraj. Жёсткая граница оставляла их как были: материал затемнили — остров стал светлым пятном (диван, ΔE 10 → 16).
+    'ab_kraj': 16.0,
     'rovno_mad': 1.6,       # «ровная краска»: мелкий разброс светлоты материала на фото (1,48·MAD после вычитания размытия) меньше этого
     'ostatok': 0.15,        # сколько разброса тона оставить при выравнивании
     'dl_ok': -5.0,          # мерка владельца: не темнее фото больше чем на 5 L
@@ -82,6 +86,28 @@ def rovnost_foto(foto_lab: np.ndarray, maska: np.ndarray, P: dict) -> float:
     L = foto_lab[..., 0].astype(np.float64)
     vch = (L - ndi.uniform_filter(L, 7))[m]
     return float(1.4826 * np.median(np.abs(vch - np.median(vch))))
+
+
+def ves_sdviga(lab: np.ndarray, c: np.ndarray, P: dict) -> np.ndarray:
+    """Доля общего сдвига материала для каждого цвета: 1 внутри материала (`v_materiale`), от ab_in до ab_kraj по цветности — плавно до 0, светлота — та же граница dl_in
+    (тёмные щели, ножки и металл другой светлоты не трогаются, как и раньше)."""
+    d_ab = np.hypot(lab[..., 1] - c[1], lab[..., 2] - c[2])
+    shir = max(float(P['ab_kraj']) - float(P['ab_in']), 1e-6)
+    w = np.clip((float(P['ab_kraj']) - d_ab) / shir, 0.0, 1.0)
+    w[d_ab < P['ab_in']] = 1.0
+    w[np.abs(lab[..., 0] - c[0]) >= P['dl_in']] = 0.0
+    return w
+
+
+def netronutye_ostrova(do_lab: np.ndarray, posle_lab: np.ndarray, c: np.ndarray, sdvig: np.ndarray, P: dict, blizko: float = 1.25) -> float:
+    """Мерка для теста мягкого края: доля точек того же оттенка (светлота в dl_in, цветность ближе blizko·ab_in к материалу ДО шага), которым досталось
+    меньше половины общего сдвига. Жёсткая граница — у дивана 947901 таких было около 8 % картинки; после мягкого края — около 0."""
+    blizkie = (np.abs(do_lab[..., 0] - c[0]) < P['dl_in']) & (np.hypot(do_lab[..., 1] - c[1], do_lab[..., 2] - c[2]) < blizko * P['ab_in'])
+    if not blizkie.any() or float(np.linalg.norm(sdvig)) < 1e-6:
+        return 0.0
+    s = np.asarray(sdvig, float)
+    dolya = ((posle_lab - do_lab) @ s) / float(s @ s)            # какая доля сдвига досталась точке
+    return float((blizkie & (dolya < 0.5)).sum() / blizkie.sum())
 
 
 def vyrovnyat(tex_lab: np.ndarray, maska: np.ndarray, c: np.ndarray, P: dict) -> np.ndarray:
@@ -223,7 +249,8 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
     cveta, nomer = tablica_cvetov(tex)
     cveta_lab = CF.rgb_to_lab(cveta).astype(np.float64)
     tm_c = v_materiale(cveta_lab, c, P)
-    baza = vyrovnyat(cveta_lab, tm_c, c, P) if mad < P['rovno_mad'] else cveta_lab
+    ves = ves_sdviga(cveta_lab, c, P)[:, None]                    # мягкий край: 1 в материале, плавно к 0 у ab_kraj
+    baza =vyrovnyat(cveta_lab, tm_c, c, P) if mad < P['rovno_mad'] else cveta_lab
     chisla.update(разброс_фото=round(mad, 2), выровнено=bool(mad < P['rovno_mad']), фото_Lab=[round(float(x), 1) for x in cel])
     jb, bb = j, binc
     if chisla['выровнено']:                                     # карта блеска от сдвига не зависит — один раз на товар
@@ -237,7 +264,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
 
     def zapisat(sdvig, png=None):
         t = baza.copy()
-        t[tm_c] += sdvig
+        t += ves * sdvig
         rgb = np.round(CF.lab_to_rgb(t)[0]).astype(np.uint8)[nomer]
         if cel_detali is not None:
             rgb[cel_detali] = tex[cel_detali][:, :3]
