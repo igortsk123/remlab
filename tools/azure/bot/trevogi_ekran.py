@@ -257,7 +257,7 @@ def napominanie_klyucha(srok: datetime, seichas: datetime) -> tuple[str, dict]:
 KURS_STARYJ_DNEJ = 40   # курс фунта старше — напоминаем (Z113 ❓58/❓60: обновлять раз в месяц)
 
 
-KREDIT_PORYADOK = (30, 14, 7, 3, 1, 0)   # за сколько дней до конца кредита напоминаем; после конца — один раз (порог -1)
+KREDIT_PORYADOK = (7,)   # К5: кредит — напоминаем за 7 дней и раньше, КАЖДЫЙ день, пока дату не продлили; после конца — один раз (порог -1)
 
 
 def porog_kredita(dni: int) -> int | None:

@@ -93,7 +93,7 @@ VERNUT = ('Azure portal → Resource groups → RemLab → Access control (IAM) 
           '{rol} → Members: remlab-guard → Review + assign')
 IMYA_UZKOGO = 'remlab-guard-auto'
 SROK_DNEJ = 365
-NAPOMNIT_ZA = 30
+NAPOMNIT_ZA = 14                       # К5: ключ сторожа — напоминание за 14 дней и раньше, раз в сутки (совет 25.12; прежние 30 — шум)
 ZHURNAL_TREVOG_BAJT = 512 * 1024  # сколько хвоста журнала тревог читает экран «за 7 дней»
 
 ARM = 'https://management.azure.com'
@@ -1223,6 +1223,7 @@ class Bot:
                  kontroller_file=None, kontroller_uid=None, puls_file=None, porogi_file=None, outbox=None, alerts_file=None, porogi_log=None,
                  ceny_file=None, kurs_fajl=None, kurs_fetch=None):
         self._token = token
+        self.posl_mid = None
         self.kurs_fajl, self.kurs_fetch = kurs_fajl, kurs_fetch      # kurs_fajl=None — живого курса нет, берём kurs_gbp из файла порогов (как раньше)
         self.ceny_file = ceny_file or CENY_FAJL
         self.outbox = outbox or OUTBOX
@@ -1271,12 +1272,30 @@ class Bot:
             try:
                 st, d = self.tg('sendMessage', chat_id=VLADELEC, text=skryt(tekst, self._sekrety), **kw)
                 if st == 200 and d.get('ok') is True:  # без явного ok=true — не доставлено (Codex r5 №5)
+                    mid = (d.get('result') or {}).get('message_id') if isinstance(d.get('result'), dict) else None
+                    self.posl_mid = mid if isinstance(mid, int) and not isinstance(mid, bool) else None   # номер отправленного — для правки на месте (К3)
                     return True
                 self._zhurnal('tg_ne_otpravil', kod=str(st))
             except Exception as e:  # noqa: BLE001
                 self._zhurnal('tg_ne_otpravil', kod=type(e).__name__)
             if i == 0:
                 self.spat(5)
+        return False
+
+    def pravit_po_nomeru(self, mid: int, tekst: str, markup: dict | None = None) -> bool:
+        """Правка уже отправленного сообщения по номеру (editMessageText, HTML), без звука и без нового сообщения. Не вышло — False (вызывающий решает)."""
+        try:
+            kw = dict(chat_id=VLADELEC, message_id=mid, text=skryt(tekst, self._sekrety), parse_mode='HTML', disable_web_page_preview=True)
+            if markup:
+                kw['reply_markup'] = markup
+            st, d = self.tg('editMessageText', **kw)
+            if st == 200 and d.get('ok') is True:
+                return True
+            if st == 400 and 'message is not modified' in str(d.get('description', '')).lower():
+                return True
+            self._zhurnal('tg_ne_pravil', kod=str(st))
+        except Exception as e:  # noqa: BLE001
+            self._zhurnal('tg_ne_pravil', kod=type(e).__name__)
         return False
 
     def pravit(self, cq: dict, tekst: str, markup: dict | None = None) -> bool:
@@ -2848,7 +2867,7 @@ class Bot:
             state['napomnil'] = segodnya
 
     def napominanie_kredita(self, state: dict) -> None:
-        """Конец кредита Azure (`kredit_konec` в файле порогов): ⏰ за 30/14/7/3/1 день, в день конца и один раз после; каждый порог — один раз для данной даты.
+        """Конец кредита Azure (`kredit_konec` в файле порогов): ⏰ за 7 дней и раньше КАЖДЫЙ день, пока дату не продлили; после конца — один раз.
         Дату поменяли — начинается заново. Нет файла или ключа — молчим."""
         p, _ = self._tekushchie_porogi()
         konec = P.kredit_konec(p)
@@ -2859,12 +2878,13 @@ class Bot:
         if porog is None:
             return
         bylo = state.get('napomnil_kredit') or {}
-        if bylo.get('data') == konec.isoformat() and isinstance(bylo.get('porog'), int) and bylo['porog'] <= porog:
-            return
+        segodnya = seichas.strftime('%Y-%m-%d')
+        if bylo.get('data') == konec.isoformat() and (bylo.get('den') == segodnya or (porog == -1 and bylo.get('porog') == -1)):
+            return                                                  # раз в сутки, пока не продлили; после конца — один раз
         k = P.kredit(p)
         tekst, markup = TE.napominanie_kredita(konec, seichas, f'{den_kredita(k[0])} долл. на {data_kredita(k[1], self._segodnya())}' if k else None)
         self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
-        state['napomnil_kredit'] = {'data': konec.isoformat(), 'porog': porog}
+        state['napomnil_kredit'] = {'data': konec.isoformat(), 'porog': porog, 'den': segodnya}
 
     def napominanie_kursa(self, state: dict) -> None:
         """Раз в сутки: курс фунта в файле порогов записан больше 40 дней назад (`kurs_data`) → одно сообщение. Нет курса, даты или файла — молчим."""
@@ -2943,9 +2963,7 @@ class Bot:
         if state.get('v_rabote') and not d.get('result'):  # повтор незакрытого и в тихие минуты
             self.vosstanovit(state, sohranit)
         self.napominanie(state)
-        with contextlib.suppress(Exception):  # напоминания про курс и про конец кредита не должны мешать приёму ключа
-            self.napominanie_kursa(state)
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):  # напоминание про конец кредита не должно мешать приёму ключа (курс фунта теперь из ЕЦБ — напоминание о нём не шлём)
             self.napominanie_kredita(state)
 
     def _dolg(self, mid, dobavit: bool, strogo: bool = False) -> None:
@@ -3000,9 +3018,24 @@ class Bot:
                 puls, svezho = self._puls_svezhij()
                 schetchik = puls.get('schetchik') if puls and svezho and isinstance(puls.get('schetchik'), int) else None
                 html_, markup = TE.soobshchenie(tekst, schetchik)
-                if not self.otvet(html_, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup):
-                    self._zhurnal('trevoga_ne_ushla', fajl=f)
-                    break                                           # Telegram не принимает — остальные позже, по порядку
+                # К3 «защита не работает» — одно сообщение на случай: «не читается» правится на месте при повторе, «снова читается» правит то же сообщение (без звука)
+                k3 = state.get('k3') if isinstance(state.get('k3'), dict) else {}
+                otkr = bool(re.match(r'(?:\[[^\]]*\] )?Azure не читается', tekst))
+                zakr = bool(re.search(r'Azure снова читается \(не читался [0-9]+ мин\)', tekst))
+                pravleno = False
+                if (otkr or zakr) and isinstance(k3.get('mid'), int) and not isinstance(k3.get('mid'), bool):
+                    pravleno = self.pravit_po_nomeru(k3['mid'], html_, markup)
+                    if pravleno and zakr:
+                        state['k3'] = None
+                if not pravleno:
+                    self.posl_mid = None
+                    if not self.otvet(html_, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup):
+                        self._zhurnal('trevoga_ne_ushla', fajl=f)
+                        break                                       # Telegram не принимает — остальные позже, по порядку
+                    if otkr and self.posl_mid:
+                        state['k3'] = {'mid': self.posl_mid}
+                    elif zakr:
+                        state['k3'] = None
             poslano.append(f)                                   # пустой или битый файл тоже закрываем, иначе будет читаться вечно
             poslali += 1
             state['outbox_poslano'] = poslano

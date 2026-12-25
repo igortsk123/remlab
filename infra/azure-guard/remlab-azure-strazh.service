@@ -1,0 +1,6 @@
+[Unit]
+Description=Z113 К6: внешний страж пульса сторожа денег Azure и его бота (пишет владельцу, только если пульса нет дольше 10 минут)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B %h/.local/bin/azure-strazh-puls

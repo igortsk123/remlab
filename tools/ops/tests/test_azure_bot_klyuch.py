@@ -72,7 +72,7 @@ class Mir:
                       bez_usloviya=False, eshche_sp_contributor=False, ktl_contributor=True,
                       graph_roli=[], wids=[], cherez_gruppu=False, uzhe_bez_usloviya=False, konflikt409=False,
                       rol_isporchena=False, rol_zaderzhka=0, kesh_udalennyh=0, uaa_obryv=False, delete_isklyuchenie=False,
-                      tg_send_ok=True, tg_send_fail_pref=(), tg_bez_ok=False, delete_otvet=None, arg=[], deistvie_kod=202,
+                      tg_send_ok=True, tg_pravka_ok=True, tg_send_fail_pref=(), tg_bez_ok=False, delete_otvet=None, arg=[], deistvie_kod=202,
                       # Codex r4: группы подписки, роль через группу Entra на любой области, сбои чтения (401/403/429/5xx)
                       gruppy_podpiski=['RemLab', 'Drugaya'], cherez_gruppu_na=G, cherez_gruppu_rol=B.UAA,
                       sboj_spiska_posle_snyatiya=0, sboj_kod=429, sboj_s='snyatie', sboj_opredeleniya=0, padenie_na=None,
@@ -172,11 +172,15 @@ class Mir:
                 if self.p['delete_otvet']:
                     return self.p['delete_otvet']
                 return 200, {'ok': self.p['delete_ok']}
+            if metod == 'editMessageText' and not self.p['tg_pravka_ok']:
+                return 400, {'ok': False, 'description': 'Bad Request: message to edit not found'}
             if metod == 'sendMessage':
                 if not self.p['tg_send_ok'] or any(d.get('text', '').startswith(p) for p in self.p['tg_send_fail_pref']):
                     return 502, {'ok': False}
                 if self.p['tg_bez_ok']:
                     return 200, {}  # HTTP 200 без поля ok — не доставлено (Codex r5 №5)
+                self.nomer = getattr(self, 'nomer', 500) + 1
+                return 200, {'ok': True, 'result': {'message_id': self.nomer}}   # настоящий Telegram отдаёт номер отправленного сообщения (правка на месте, К3)
             if metod == 'getUpdates':
                 r, self.obnovleniya = self.obnovleniya, []
                 return 200, {'ok': True, 'result': r}
@@ -1799,12 +1803,12 @@ def test_status_i_napominanie(tmp_path):
     mir = Mir()
     b, kf = bot(tmp_path, mir)
     assert 'Ключа у сторожа нет' in b.status()
-    kf.write_text('AZURE_CLIENT_SECRET=x\nAZURE_KEY_EXPIRES=2027-01-10T12:00:00Z\n')
-    assert '10.01.2027' in b.status() and '18 дн' in b.status()
+    kf.write_text('AZURE_CLIENT_SECRET=x\nAZURE_KEY_EXPIRES=2027-01-03T12:00:00Z\n')
+    assert '03.01.2027' in b.status() and '11 дн' in b.status()
     st = {}
     b.napominanie(st)
     b.napominanie(st)
-    assert sum('кончится через 18 дней' in o for o in otvety(mir)) == 1 and knopki_dannye(mir) == ['klyuch']  # раз в сутки, кнопка — вставить данные
+    assert sum('кончится через 11 дней' in o for o in otvety(mir)) == 1 and knopki_dannye(mir) == ['klyuch']  # раз в сутки, кнопка — вставить данные
 
 
 def test_chitat_pole_sekret_nelzya(tmp_path):
@@ -5008,22 +5012,23 @@ def test_napominanie_kursa_starshe_40_dnej_raz_v_sutki_i_molchit_bez_dannyh(tmp_
     assert len(otvety(mir)) == chislo + 2
 
 
-def test_opros_zovet_napominanie_kursa_i_ono_ne_lomaet_priem_klyucha(tmp_path):
+def test_opros_zovet_napominanie_kredita_a_kursa_net_i_ono_ne_lomaet_priem_klyucha(tmp_path):
     mir = Mir()
     b, _ = bot(tmp_path, mir)
     zvali = []
     b.napominanie_kursa = lambda state: (zvali.append(state), 1 / 0)[1]                                   # даже упавшее — приём не рушится
     b.napominanie_kredita = lambda state: (zvali.append(state), 1 / 0)[1]
     b.opros({'offset': 0})
-    assert len(zvali) == 2
+    assert len(zvali) == 1                                                                                # курс фунта идёт из ЕЦБ — напоминание о нём больше не зовётся (К5, совет 25.12)
 
 
 # ── ⏰ конец кредита Azure (директор 25.12, ❓55) ───────────────────────────────────────────────────────────────────────────────────────
-def test_porog_kredita_30_14_7_3_1_0_posle(tmp_path):
-    assert [TE.porog_kredita(n) for n in (45, 31, 30, 29, 15, 14, 8, 7, 4, 3, 2, 1, 0, -1, -20)] == [None, None, 30, 30, 30, 14, 14, 7, 7, 3, 3, 1, 0, -1, -1]
+def test_porog_kredita_7_dnej_i_posle(tmp_path):
+    assert [TE.porog_kredita(n) for n in (45, 31, 30, 29, 15, 14, 8, 7, 4, 3, 2, 1, 0, -1, -20)] == [None, None, None, None, None, None, None, 7, 7, 7, 7, 7, 7, -1, -1]
 
 
-def test_napominanie_kredita_kazhdyj_porog_odin_raz_i_novaya_data_nachinaet_zanovo(tmp_path):
+def test_napominanie_kredita_za_7_dnej_kazhdyj_den_posle_konca_odin_raz_novaya_data_zanovo(tmp_path):
+    """К5 (совет 25.12): кредит — напоминаем за 7 дней и раньше КАЖДЫЙ день, пока дату не продлили; после конца один раз; раньше за 7 дней — тишина."""
     mir = Mir()
     pf = tmp_path / 'porogi.json'
     b, _ = bot(tmp_path, mir, porogi_file=str(pf))
@@ -5044,30 +5049,32 @@ def test_napominanie_kredita_kazhdyj_porog_odin_raz_i_novaya_data_nachinaet_zano
     zapisat()
     b.napominanie_kredita(st)                                                                           # ключа нет — тишина
     zapisat(konec)
-    cherez(9)                                                                                           # осталось 31 — ещё далеко
+    cherez(10)                                                                                          # осталось 30 — раньше слали, теперь тишина
+    b.napominanie_kredita(st)
+    cherez(32)                                                                                          # осталось 8 — ещё тишина
     b.napominanie_kredita(st)
     assert len(otvety(mir)) == chislo and not st
-    cherez(10)                                                                                          # осталось 30
+    cherez(33)                                                                                          # осталось 7
     b.napominanie_kredita(st)
-    assert len(otvety(mir)) == chislo + 1 and otvety(mir)[-1].startswith('⏰ <b>Кредит Azure кончится через 30 дней — ') and knopki_dannye(mir) == ['menu']
-    assert 'kredit_konec' in otvety(mir)[-1] and st['napomnil_kredit'] == {'data': konec.isoformat(), 'porog': 30}
-    b.napominanie_kredita(st)                                                                           # тот же порог — не повторяем
-    cherez(25)                                                                                          # осталось 15 — тот же порог 30
-    b.napominanie_kredita(st)
+    assert len(otvety(mir)) == chislo + 1 and otvety(mir)[-1].startswith('⏰ <b>Кредит Azure кончится через 7 дней — ') and knopki_dannye(mir) == ['menu']
+    assert 'kredit_konec' in otvety(mir)[-1] and st['napomnil_kredit']['data'] == konec.isoformat() and st['napomnil_kredit']['porog'] == 7
+    b.napominanie_kredita(st)                                                                           # в тот же день — не повторяем
     assert len(otvety(mir)) == chislo + 1
-    cherez(26)                                                                                          # осталось 14
+    cherez(34)                                                                                          # на следующий день — снова
     b.napominanie_kredita(st)
-    assert len(otvety(mir)) == chislo + 2 and 'через 14 дней' in otvety(mir)[-1]
+    assert len(otvety(mir)) == chislo + 2 and 'через 6 дней' in otvety(mir)[-1]
     cherez(40)                                                                                          # день конца
     b.napominanie_kredita(st)
-    assert otvety(mir)[-1].startswith('⏰ <b>Кредит Azure кончается сегодня — ') and 'После этого расходы Azure пойдут' in otvety(mir)[-1] and len(otvety(mir)) == chislo + 3     # пороги 7, 3, 1 пропущены (опрос не шёл) — приходит только последний
+    assert otvety(mir)[-1].startswith('⏰ <b>Кредит Azure кончается сегодня — ') and 'После этого расходы Azure пойдут' in otvety(mir)[-1] and len(otvety(mir)) == chislo + 3
     cherez(42)                                                                                          # кончился
     b.napominanie_kredita(st)
     assert otvety(mir)[-1].startswith('⏰ <b>Кредит Azure кончился ') and 'теперь идут по обычной оплате' in otvety(mir)[-1] and len(otvety(mir)) == chislo + 4
-    cherez(60)
+    cherez(43)
     b.napominanie_kredita(st)                                                                           # после конца — один раз
+    cherez(60)
+    b.napominanie_kredita(st)
     assert len(otvety(mir)) == chislo + 4
-    zapisat(nachalo.date() + timedelta(days=65))                                                         # дату продлили — счёт заново (осталось 5 → порог 7)
+    zapisat(nachalo.date() + timedelta(days=65))                                                         # дату продлили — счёт заново (осталось 5)
     b.napominanie_kredita(st)
     assert len(otvety(mir)) == chislo + 5 and 'через 5 дней' in otvety(mir)[-1] and st['napomnil_kredit']['porog'] == 7
 

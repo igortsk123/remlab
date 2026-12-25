@@ -52,7 +52,7 @@ def test_dlya_chata_otdelno():
     shum = ['❗ потолки сервисов по счёту Azure сейчас не работают: курса нет', '❗ потолок GPT по токенам сейчас не работает: нет цены',
             'счётчик 2 из 3 — осталась одна попытка', 'Azure не читается: нет связи с Azure (сеть)', 'Azure снова читается (не читался 7 мин)']
     assert G.dlya_chata(shum, 3, 'boevoj') == []
-    assert G.dlya_chata(['Azure не читается: нет связи с Azure (сеть)'], 20, 'boevoj') == ['Azure не читается: нет связи с Azure (сеть)']
-    assert G.dlya_chata(['Azure снова читается (не читался 20 мин)'], None, 'boevoj') == ['Azure снова читается (не читался 20 мин)']
+    assert G.dlya_chata(['Azure не читается: нет связи с Azure (сеть)'], 35, 'boevoj') == ['Azure не читается: нет связи с Azure (сеть)']
+    assert G.dlya_chata(['Azure снова читается (не читался 35 мин)'], None, 'boevoj') == ['Azure снова читается (не читался 35 мин)']
     assert G.dlya_chata(['Azure не читается: у ключа сторожа сняли права (чтение 403)'], 0, 'boevoj')    # отозванный ключ — сразу
     assert G.dlya_chata(['освободить: vm1 — живёт дольше 6 ч (+1)'], None, 'chitat') == []                # чтение — «сделал бы»

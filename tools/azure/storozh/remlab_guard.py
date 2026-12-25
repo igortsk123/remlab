@@ -485,6 +485,7 @@ def zhurnal_dopisat(zhurnal_put, now, rezhim, stroki, prefiks=True):
                                    ensure_ascii=False) + '\n')
 
 
+K3_MIN = 30                                           # «защита не работает» (К3) идёт в чат с 30-й минуты; отозванный ключ и снятые права — сразу
 SBOJ_VREMENNYJ = ('нет связи', 'временно не отвечает')   # слова prichina_ru для сбоев, которые проходят сами
 
 TIHIE_V_CHAT = ('❗ потолок GPT по токенам сейчас не работает', '❗ потолки сервисов по счёту Azure сейчас не работают')   # поломка настройки — чинит директор, владельцу не нужна
@@ -501,11 +502,11 @@ def dlya_chata(stroki, ne_chitaetsya_min, rezhim='boevoj'):
             continue
         if rezhim != 'boevoj' and not s.startswith('Azure '):
             continue
-        if (s.startswith('Azure не читается') and (ne_chitaetsya_min is None or ne_chitaetsya_min < AZURE_NE_CHITAETSYA_MIN)
+        if (s.startswith('Azure не читается') and (ne_chitaetsya_min is None or ne_chitaetsya_min < K3_MIN)
                 and any(m in s for m in SBOJ_VREMENNYJ)):
             continue                                         # короткий сбой сети или сервера Azure — в журнал; отозванный ключ и снятые права — сразу
         m = re.fullmatch(r'Azure снова читается \(не читался ([0-9]+) мин\)', s)
-        if m and int(m.group(1)) < AZURE_NE_CHITAETSYA_MIN:
+        if m and int(m.group(1)) < K3_MIN:
             continue
         out.append(s)
     return out

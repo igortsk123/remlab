@@ -1,0 +1,10 @@
+[Unit]
+Description=Z113 К6: раз в 5 минут проверить пульс сторожа денег Azure
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
