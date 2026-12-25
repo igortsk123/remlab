@@ -972,13 +972,17 @@ def ochistka_posle_cveta(tovar, kontekst, out: str, foto: str, chisla: dict) -> 
     """Г1 после цвета (Z116, директор 25.12; `kraska_ochistka.py`): места, где генератор выдумал краску (нет на фото, зад/верх/низ далеко от красок видимой стороны), красим в краску своей части.
     Ключ `cvet_ochistka_posle` в `dop` шагов (k6t); без него шаг цвета прежний. Только без меток частей (один главный цвет): по частям Г1 не считали. Файл `out` (glb_cvet, несжатый)
     правится на месте — дальше его, как и прежде, берёт `upak` (упаковка ≤ 5 МБ) без изменений; сбой или «ракурс фото не найден» — файл как был, причина в числах, не брак.
-    Ворота налезания идут ДО очистки: иначе перекраска чужих граней в центр читалась бы как «краска налезла». Числа до/после (доля пятен и др.) — в `chisla['ochistka_posle']`."""
-    if not (getattr(kontekst, 'dop', None) or {}).get('cvet_ochistka_posle'):
+    Ворота налезания идут ДО очистки: иначе перекраска чужих граней в центр читалась бы как «краска налезла». Числа до/после (доля пятен и др.) — в `chisla['ochistka_posle']`.
+    Ключи `dop`: `cvet_ochistka_posle` — Г1; `cvet_ochistka_setka` — Г3б «решётка» (сетка тёмных клеток на ткани, Риббл-7), блеск и рельеф Г3 НЕ трогаем;
+    `cvet_ochistka_vidimoe` — Г1 красит и ВИДИМЫЕ грани дальше ΔE 20 от красок части (только когда на фото таких пятен нет, решает человек по фото; по умолчанию выкл)."""
+    dop = getattr(kontekst, 'dop', None) or {}
+    g1, g3b = bool(dop.get('cvet_ochistka_posle')), bool(dop.get('cvet_ochistka_setka'))
+    if not (g1 or g3b):
         return False
     tmp = os.path.join(tovar.papka, 'cvet-ochistka.glb')
     try:
         from tools.scout.konveyer import kraska_ochistka as KO
-        rep = KO.vypolnit(out, foto, tmp, g1=True, g3=False)
+        rep = KO.vypolnit(out, foto, tmp, g1=g1, g3=g3b, P={'svet_vkl': 0, **({'vidimoe_de': 20.0} if g1 and dop.get('cvet_ochistka_vidimoe') else {})})
         if rep.get('статус') != 'ok':
             chisla['ochistka_posle'] = {'статус': rep.get('статус'), 'причина': rep.get('причина')}
             return False
@@ -989,7 +993,7 @@ def ochistka_posle_cveta(tovar, kontekst, out: str, foto: str, chisla: dict) -> 
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-    chisla['ochistka_posle'] = {'статус': 'ok', 'до': rep.get('числа_до'), 'после': rep.get('числа_после'), 'г1': rep.get('г1', {}).get('граней_перекрашено_доля')}
+    chisla['ochistka_posle'] = {'статус': 'ok', 'до': rep.get('числа_до'), 'после': rep.get('числа_после'), 'г1': rep.get('г1', {}).get('граней_перекрашено_доля'), 'решётка': (rep.get('г3') or {}).get('решётка')}
     return True
 
 
@@ -1097,7 +1101,7 @@ def dop_vhod(tovar, kontekst):
         v = {'tolko_po_chastyam': True}
         if dop.get('cvet_odin_cvet_bez_chastej'):                                # считает код к2: его правка тоже меняет результат
             v['po_glavnomu'] = _kontrakt().sha_fayla(os.path.join(HERE, 'shag_cvet_k2.py'))
-        if dop.get('cvet_ochistka_posle'):                                       # Г1 после цвета считает kraska_ochistka: её правка тоже меняет результат
+        if dop.get('cvet_ochistka_posle') or dop.get('cvet_ochistka_setka'):     # Г1 после цвета считает kraska_ochistka: её правка тоже меняет результат
             v['ochistka_posle'] = _kontrakt().sha_fayla(os.path.join(HERE, 'kraska_ochistka.py'))
         return v
     _K = _kontrakt()

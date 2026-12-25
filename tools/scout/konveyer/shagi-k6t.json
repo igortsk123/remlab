@@ -1,6 +1,6 @@
 {
  "_about": "Конвейер 6т (Z116; владелец TG 5155/5158 24.12): как shagi-k6.json, но форму в графе владельца делает TRELLIS.2 вместо Pixal3D (шаг gen — shag_gen_k6t, PIXTEX_SHAPE_FROM=k6t), покраска UltraTex графа как есть, цвет к фото — шагом cvet после формы (shag_cvet, только по частям; частей у к6т нет — при одном главном цвете на фото правится главный материал, иначе краска графа и «не проверено» с причиной; бесплатно, на наших ядрах); пиксели фото не переносим. Остальные шаги — те же, что у к6. Прежнее описание к6: Конвейер 6 (Z99, T-20261221-k6-3dprint; владелец TG 3792/3798): граф владельца ComfyUI-3DPrintNodes «Pixal3D + Direct3D-V3 + UltraTex» на машине (форма и краска одним заходом) + наше вокруг: вырезка (put) на вход, постановка и размер по карточке (forma, только пометки — бракует человек), упаковка ≤ 5 МБ (upak), лист. Своей покраски, частей, проекции, доливки нет — краска графа. Брак не останавливает товар: модель есть всегда, приговор в паспорте. Образ и ключи машины — shag_gen_k6.NASTROJKI.",
- "dop": {"cvet_tolko_po_chastyam": true, "cvet_odin_cvet_bez_chastej": true, "cvet_ochistka_posle": true},
+ "dop": {"cvet_tolko_po_chastyam": true, "cvet_odin_cvet_bez_chastej": true, "cvet_ochistka_posle": true, "cvet_ochistka_setka": true, "cvet_ochistka_vidimoe": false},
  "poryadok": ["put", "gen", "forma", "cvet", "upak", "list"],
  "obyazatelnye": ["put", "gen", "forma", "cvet", "upak", "list"],
  "ostanovka_posle_otkaza": false,

@@ -17,7 +17,8 @@ from tools.scout.konveyer import shag_cvet as SC  # noqa: E402
 from tools.scout.konveyer import shag_cvet_k2 as K2  # noqa: E402
 
 KONVEYER = os.path.dirname(os.path.abspath(SC.__file__))
-K6T = {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'cvet_ochistka_posle': True}
+BAZA = {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True}
+K6T = {**BAZA, 'cvet_ochistka_posle': True, 'cvet_ochistka_setka': True}                # как в shagi-k6t.json (видимое — выкл)
 CVET, OCHISHCHENO = b'glTF-krasheno', b'glTF-ochishcheno'
 
 
@@ -86,7 +87,7 @@ def test_s_klyuchom_glb_cvet_ochishchen_na_meste_a_vorota_videli_do(tmp_path, st
     r = SC.run(t, _kont(tmp_path, **K6T))
     assert r.status == SC.PROSHLA, r.prichina
     assert len(stend['ochistka']) == 1 and stend['ochistka'][0][0] == r.vyhod['glb_cvet']          # чистим именно файл цвета, правка на месте
-    assert stend['ochistka'][0][1] == {'g1': True, 'g3': False}                                   # Г1 без Г3 (как мерил r10: пятна 13,9 → 5,6 %)
+    assert stend['ochistka'][0][1] == {'g1': True, 'g3': True, 'P': {'svet_vkl': 0}}               # Г1 + только решётка Г3б (блеск и рельеф Г3 выкл), видимое выкл
     assert _prochitat(r) == OCHISHCHENO                                                            # дальше upak берёт этот файл
     assert stend['vorota_videli'] == [CVET]                                                        # ворота налезания смотрели работу цвета ДО очистки
     assert not os.path.exists(os.path.join(t.papka, 'cvet-ochistka.glb'))                          # временный файл убран
@@ -133,4 +134,51 @@ def test_dop_vhod_klyuch_ochistki_pereschityvaet_pri_pravke_kraska_ochistka(tmp_
 @pytest.mark.parametrize('fajl,zhdem', [('shagi-k6t.json', True), ('shagi.json', None), ('shagi-k2.json', None), ('shagi-k3.json', None), ('shagi-k4.json', None), ('shagi-k5.json', None)])
 def test_klyuch_tolko_u_k6t(fajl, zhdem):
     with open(os.path.join(KONVEYER, fajl), encoding='utf-8') as f:
-        assert (json.load(f).get('dop') or {}).get('cvet_ochistka_posle') is zhdem
+        dop = json.load(f).get('dop') or {}
+    assert dop.get('cvet_ochistka_posle') is zhdem and dop.get('cvet_ochistka_setka') is zhdem
+    assert dop.get('cvet_ochistka_vidimoe') is (False if zhdem else None)                           # видимое — ключ есть, по умолчанию выкл
+
+
+def test_tolko_setka_bez_g1(tmp_path, stend):
+    r = SC.run(_tovar(tmp_path), _kont(tmp_path, **BAZA, cvet_ochistka_setka=True))
+    assert stend['ochistka'][0][1] == {'g1': False, 'g3': True, 'P': {'svet_vkl': 0}} and _prochitat(r) == OCHISHCHENO
+
+
+def test_vidimoe_tolko_po_klyuchu_i_s_g1(tmp_path, stend):
+    SC.run(_tovar(tmp_path), _kont(tmp_path, **K6T, cvet_ochistka_vidimoe=True))
+    assert stend['ochistka'][0][1]['P'] == {'svet_vkl': 0, 'vidimoe_de': 20.0}
+    stend['ochistka'].clear()
+    SC.run(_tovar(tmp_path), _kont(tmp_path, **BAZA, cvet_ochistka_setka=True, cvet_ochistka_vidimoe=True))
+    assert stend['ochistka'][0][1]['P'] == {'svet_vkl': 0}                                         # «видимое» без Г1 смысла не имеет
+
+
+def test_dop_vhod_setka_tozhe_pereschityvaet(tmp_path):
+    s = SC.dop_vhod(_tovar(tmp_path), _kont(tmp_path, **BAZA, cvet_ochistka_setka=True))
+    assert s['ochistka_posle'] == K.sha_fayla(os.path.join(KONVEYER, 'kraska_ochistka.py'))
+
+
+def test_kraska_ochistka_svet_vkl_0_ne_zovet_snyat_svet(monkeypatch):
+    """Переключатель в самой очистке: svet_vkl=0 — блеск и рельеф не трогаются, решётка работает."""
+    assert KO.DEFAULTS['svet_vkl'] == 1 and KO.DEFAULTS['setka_vkl'] == 1 and KO.DEFAULTS['vidimoe_de'] == 0.0
+    chisla = []
+    monkeypatch.setattr(KO, 'snyat_svet', lambda *a, **k: chisla.append('svet') or (a[0], {}))
+    monkeypatch.setattr(KO, 'snyat_setku', lambda tex, m, P: chisla.append('setka') or (tex, {}))
+    tex = np.zeros((8, 8, 3), np.uint8)
+    g = {'tex': tex, 'F': np.zeros((1, 3), int), 'uv': None, 'V': None, 'lab': None, 'area': None, 'j': None, 'binc': None}
+    monkeypatch.setattr(KO, 'zagruzit', lambda p: g)
+    monkeypatch.setattr(KO, 'kamera_foto', lambda g_, f: ((0, 0, 0), ''))
+    monkeypatch.setattr(KO, 'tsveta_foto', lambda f, r, d: np.zeros((3, 3)))
+    monkeypatch.setattr(KO, 'izmerit', lambda *a, **k: {})
+    monkeypatch.setattr(KO, 'rastr_granej', lambda *a, **k: np.ones((8, 8), bool))
+    import paint_color_check as PCC
+    monkeypatch.setattr(PCC, 'load_rules', lambda: {})
+    KO.vypolnit('x.glb', 'f.png', None, g1=False, g3=True, P={'svet_vkl': 0})
+    assert chisla == ['setka']
+    chisla.clear()
+    KO.vypolnit('x.glb', 'f.png', None, g1=False, g3=True)
+    assert chisla == ['svet', 'setka']
+
+
+def test_tolko_g1_bez_setki(tmp_path, stend):
+    SC.run(_tovar(tmp_path), _kont(tmp_path, **BAZA, cvet_ochistka_posle=True))
+    assert stend['ochistka'][0][1] == {'g1': True, 'g3': False, 'P': {'svet_vkl': 0}}

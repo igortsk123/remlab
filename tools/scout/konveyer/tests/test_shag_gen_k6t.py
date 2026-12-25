@@ -95,7 +95,7 @@ def test_fajl_shagov_k6t_kak_k6_krome_gen():
     bez_cveta = {k: ([s for s in v if s != 'cvet'] if k in ('poryadok', 'obyazatelnye') else v) for k, v in k6t.items()
                  if k not in ('_about', 'shagi', 'konvejer', 'dop', 'pometka_vmesto_braka_s', '_pometka_vmesto_braka_s')}
     assert bez_cveta == {k: v for k, v in k6.items() if k not in ('_about', 'shagi', 'konvejer')}
-    assert k6t['dop'] == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'cvet_ochistka_posle': True} and 'dop' not in k6
+    assert k6t['dop'] == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'cvet_ochistka_posle': True, 'cvet_ochistka_setka': True, 'cvet_ochistka_vidimoe': False} and 'dop' not in k6
     for k in ('poryadok', 'obyazatelnye'):
         assert k6t[k][k6t[k].index('forma') + 1] == 'cvet'
     cv = k6t['shagi']['cvet']

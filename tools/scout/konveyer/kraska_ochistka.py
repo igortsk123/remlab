@@ -60,6 +60,7 @@ DEFAULTS = {
     'relef_okno': 31,          # окно локальной медианы светлоты, текселей (нечётное)
     'relef_porog': 15.0,       # тёмное пятно рельефа: темнее медианы окна больше этого L
     'relef_k': 0.25,           # что остаётся от глубины пятна
+    'svet_vkl': 1,             # Г3: снимать блеск и рельеф (1) или нет (0): шаг цвета k6t берёт из Г3 только решётку (Z116, директор 25.12)
     'setka_vkl': 1,            # Г3б: снимать найденную решётку (1) или нет (0)
     'setka_sigma': 8.0,        # …размытие по ней, текселей (больше шага клеток), и зерно ткани сверху (шум σ0,9 текселя, размах как у ткани рядом — std L 6)
     'setka_zerno': 6.0,
@@ -449,7 +450,7 @@ def vypolnit(glb: str, foto: str, out_glb: str | None, g1: bool = True, g3: bool
                     tex = perekrasit(tex, maska_tekselej(g['uv'], g['F'], cp, H, W, P), np.array(ref), P)
     if g3:
         vse = rastr_granej(g['uv'], g['F'], np.ones(len(g['F']), dtype=bool), H, W)
-        tex, ch = snyat_svet(tex, vse, foto_px[:, 0], P)
+        tex, ch = snyat_svet(tex, vse, foto_px[:, 0], P) if P['svet_vkl'] > 0 else (tex, {})
         if P['setka_vkl'] > 0:
             tex, ch['решётка'] = snyat_setku(tex, vse, P)
         rep['г3'] = ch
