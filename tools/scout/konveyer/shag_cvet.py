@@ -960,11 +960,37 @@ def po_glavnomu_cvetu(tovar, kontekst, glb: str, foto: str, pometka: str = '', c
     os.replace(tmp, out)
     prichina = '; '.join(x for x in (rep['причина'], pometka) if x)
     status, prichina = proverit_nalezanie(glb, out, rep['статус'], prichina, rep['числа'])
+    ochistka_posle_cveta(tovar, kontekst, out, foto, rep['числа'])             # Г1 после цвета (Z116): ворота налезания смотрели работу самого цвета — до очистки
     n, chasti = rep['числа'], []
     if 'ΔL' in n and 'фото_Lab' in n and ' | ' not in rep['причина']:        # второй брак мерки (пятно другого цвета, цвета нет на фото) глазу не отдаём
         chasti = [{'имя': 'главный материал', 'доля': 1.0, 'статус': 'ne_ok' if rep['причина'] else 'ok', 'ΔL': n['ΔL'], 'ΔE': n['ΔE'], 'фото_Lab': n['фото_Lab']}]
     r = K.Rezultat(status=status, prichina=prichina, chisla=n, vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))
     return _posle_vorot(r, chasti, _rol_tovara(tovar, kontekst)).proverit()
+
+
+def ochistka_posle_cveta(tovar, kontekst, out: str, foto: str, chisla: dict) -> bool:
+    """Г1 после цвета (Z116, директор 25.12; `kraska_ochistka.py`): места, где генератор выдумал краску (нет на фото, зад/верх/низ далеко от красок видимой стороны), красим в краску своей части.
+    Ключ `cvet_ochistka_posle` в `dop` шагов (k6t); без него шаг цвета прежний. Только без меток частей (один главный цвет): по частям Г1 не считали. Файл `out` (glb_cvet, несжатый)
+    правится на месте — дальше его, как и прежде, берёт `upak` (упаковка ≤ 5 МБ) без изменений; сбой или «ракурс фото не найден» — файл как был, причина в числах, не брак.
+    Ворота налезания идут ДО очистки: иначе перекраска чужих граней в центр читалась бы как «краска налезла». Числа до/после (доля пятен и др.) — в `chisla['ochistka_posle']`."""
+    if not (getattr(kontekst, 'dop', None) or {}).get('cvet_ochistka_posle'):
+        return False
+    tmp = os.path.join(tovar.papka, 'cvet-ochistka.glb')
+    try:
+        from tools.scout.konveyer import kraska_ochistka as KO
+        rep = KO.vypolnit(out, foto, tmp, g1=True, g3=False)
+        if rep.get('статус') != 'ok':
+            chisla['ochistka_posle'] = {'статус': rep.get('статус'), 'причина': rep.get('причина')}
+            return False
+        os.replace(tmp, out)
+    except Exception as e:  # noqa: BLE001 — сбой очистки не брак товара: файл цвета остаётся как был
+        chisla['ochistka_posle'] = {'статус': NE_PROVERENO, 'причина': f'{type(e).__name__}: {str(e)[:160]}'}
+        return False
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    chisla['ochistka_posle'] = {'статус': 'ok', 'до': rep.get('числа_до'), 'после': rep.get('числа_после'), 'г1': rep.get('г1', {}).get('граней_перекрашено_доля')}
+    return True
 
 
 def proverit_nalezanie(glb_do: str, glb_posle: str, status: str, prichina: str, chisla: dict, chasti: dict | None = None) -> tuple[str, str]:
@@ -1071,6 +1097,8 @@ def dop_vhod(tovar, kontekst):
         v = {'tolko_po_chastyam': True}
         if dop.get('cvet_odin_cvet_bez_chastej'):                                # считает код к2: его правка тоже меняет результат
             v['po_glavnomu'] = _kontrakt().sha_fayla(os.path.join(HERE, 'shag_cvet_k2.py'))
+        if dop.get('cvet_ochistka_posle'):                                       # Г1 после цвета считает kraska_ochistka: её правка тоже меняет результат
+            v['ochistka_posle'] = _kontrakt().sha_fayla(os.path.join(HERE, 'kraska_ochistka.py'))
         return v
     _K = _kontrakt()
     vhod = {k: _K.sha_fayla(c[k]) for k in ('mesh', 'faces', 'names') if os.path.isfile(c[k])}
