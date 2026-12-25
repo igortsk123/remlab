@@ -103,14 +103,16 @@ def main() -> int:
     time.sleep(0.5)
     c2, r2 = post(port, '/run', {'job_id': 'j2', 'items': [{'sid': 's2', 'glb_b64': base64.b64encode(glb).decode()}]})
     check(c2 == 429, f'второе задание на занятой ноде → 429, не провал ({c2})')
-    for _ in range(100):                                       # первый import torch в reset_peak может занять секунды
+    t_end = time.time() + 120                                  # первый import torch в reset_peak — секунды, а под нагрузкой prepush (-n 6 + тяжёлые тесты) десятки
+    while time.time() < t_end:
         c, b = get(port, '/health')
         j = json.loads(b)['job']
         if j and j['step'] == 'predict_aabb':
             break
         time.sleep(0.05)
     check(j and j['id'] == 'j1/s1' and j['step'] == 'predict_aabb' and 'Timer' in (j['line'] or ''), f'/health.job отдаёт шаг и строку: {j and (j["step"], j["line"])}')
-    for _ in range(60):
+    t_end = time.time() + 120
+    while time.time() < t_end:
         c, b = get(port, '/job/j1')
         if json.loads(b)['state'] == 'done':
             break
