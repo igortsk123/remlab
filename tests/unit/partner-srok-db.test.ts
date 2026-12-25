@@ -189,21 +189,23 @@ describe.skipIf(!URL)("срок пакета 12 месяцев (real postgres)",
     expect(sent).toHaveLength(1);
   });
 
-  it("не больше 2 писем «пакет сгорит» в месяц: третье — capped, в кабинете строка остаётся", async () => {
-    const p = await partner("s-cap");
-    for (const d of [5, 6, 7]) await pack(p, 3, d);
+  it("юридическое уведомление: письмо уходит ВСЕГДА — и четвёртый пакет за месяц (потолка «2 в месяц» нет), и при выключенном переключателе low_mail; раз на пакет", async () => {
+    const p = await partner("s-always");
+    for (const d of [5, 6, 7, 8]) await pack(p, 3, d);
+    const off = await partner("s-always-off", { lowMail: false });
+    await pack(off, 2, 9);
     await L.srok.burnAll();
     const sent: string[] = [];
-    const send = async (_t: string, s: string) => (sent.push(s), true);
-    expect(await L.mail.flushSrokMails(new Date(), send)).toMatchObject({ sent: 2, capped: 1 });
-    expect(sent).toHaveLength(2);
-    const lim = await L.lk.lkLimit(p);
-    expect(lim!.nearest).not.toBeNull();   // «N планировок сгорят ДД.ММ» остаётся
+    const send = async (to: string, s: string) => (sent.push(`${to}|${s}`), true);
+    expect(await L.mail.flushSrokMails(new Date(), send)).toMatchObject({ sent: 5, off: 0, noEmail: 0 });
+    expect(sent.filter((x) => x.startsWith("s-always@"))).toHaveLength(4);
+    expect(sent.filter((x) => x.startsWith("s-always-off@"))).toHaveLength(1);   // переключатель не гасит
+    expect(await L.mail.flushSrokMails(new Date(), send)).toMatchObject({ sent: 0 });   // раз на пакет — повтор ничего не шлёт
+    expect(sent).toHaveLength(5);
+    expect((await L.lk.lkLimit(p))!.nearest).not.toBeNull();   // и строка в кабинете
   });
 
-  it("письма выключены в кабинете (low_mail = false) — не шлём; пакет уже израсходован к моменту отправки — не шлём; нет почты — no_email", async () => {
-    const off = await partner("s-off", { lowMail: false });
-    await pack(off, 3, 10);
+  it("не уходит только когда бессмысленно: пакет израсходован к отправке — off; нет почты — no_email (строка в кабинете остаётся)", async () => {
     const used = await partner("s-used");
     const u = await pack(used, 1, 10);
     const noMail = await partner("s-nomail", { email: null });
@@ -214,7 +216,8 @@ describe.skipIf(!URL)("срок пакета 12 месяцев (real postgres)",
     const sent: string[] = [];
     const r = await L.mail.flushSrokMails(new Date(), async (to) => (sent.push(to), true));
     expect(sent).toEqual([]);
-    expect(r).toMatchObject({ sent: 0, off: 2, noEmail: 1 });
+    expect(r).toMatchObject({ sent: 0, off: 1, noEmail: 1 });
+    expect((await L.lk.lkLimit(noMail))!.nearest).not.toBeNull();
   });
 
   it("кабинет: ближайшее сгорание, сгоревшее не «потрачено», пакеты по сроку; API лимита отдаёт nextExpiry", async () => {

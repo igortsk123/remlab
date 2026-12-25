@@ -76,15 +76,15 @@ alter table partner_limit_ledger add constraint partner_limit_ledger_shape_ok
       or (kind = 'expire' and qty < 0 and job_id is null and pack_id is not null));
 
 -- Письма «пакет сгорит»: одна строка на пакет (уникальный `pack_id`), повторы 1, 5, 15, 60 мин — как у писем о лимите (`limit-mail.ts`).
--- mail_status: pending — ждёт; sent; failed — повторы кончились; no_email — у партнёра нет почты; off — письма выключены в кабинете или в пакете уже ничего нет;
--- capped — в этом месяце уже ушло 2 таких письма (в кабинете строка «сгорят ДД.ММ» остаётся).
+-- Это юридическое уведомление (п. 2.5.1): шлём всегда, раз на пакет, переключатель «писать партнёру» и потолок «2 в месяц» к нему не применяются.
+-- mail_status: pending — ждёт; sent; failed — повторы кончились; no_email — у партнёра нет почты; off — к отправке в пакете уже ничего нет.
 create table if not exists partner_limit_notice (
   id bigserial primary key,
   partner_id text not null references partners (id) on delete cascade,   -- строка очереди без партнёра не нужна (и тесты, чистящие партнёров, не падают)
   pack_id bigint not null unique,
   qty integer not null,
   expires_at timestamptz not null,
-  mail_status text not null default 'pending' check (mail_status in ('pending', 'sent', 'failed', 'no_email', 'off', 'capped')),
+  mail_status text not null default 'pending' check (mail_status in ('pending', 'sent', 'failed', 'no_email', 'off')),
   mail_attempts integer not null default 0,
   mail_next_at timestamptz not null default now(),
   sent_at timestamptz,
