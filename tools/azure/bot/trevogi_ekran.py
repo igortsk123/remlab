@@ -79,6 +79,9 @@ def prichina(pr: str) -> str:
     m = re.fullmatch(r'нет цены (.+)', s)
     if m:
         return f'нет цены на {m.group(1)} в прайсе Azure'
+    m = re.fullmatch(r'сервис «(.+?)» выключен владельцем', s)
+    if m:
+        return f'сервис «{m.group(1)}» выключен вами'
     if s == 'контроллер молчит, видеокарта работает':
         return 'наша программа пропала, а видеокарта работала'
     m = re.fullmatch(r'расход выше нормы: час ([\d.,]+), сутки ([\d.,]+)', s)
@@ -173,6 +176,12 @@ def razobrat(stroka: str, schetchik: int | None = None) -> dict:
             glag_s, fakt_s = SERVIS_KARTOCHKI[de]
             return otvet('⚠️', f'Сторож {glag_s}{by} {kod(n)}', f'{glag_s}{by} {n} — {pr_ru}', f'Почему: {e(pr_ru)}.', fakt(fakt_s),
                          *([f'Срабатываний за сутки: {schetchik} из 3'] if sc and schetchik is not None else []))
+        vk = re.fullmatch(r'сервис «(.+?)» выключен владельцем', pr)
+        if vk and de in SERVIS_KARTOCHKI:                    # владелец выключил сервис, а ресурс есть (переключатель): тот же ответ сторожа
+            glag_s, fakt_s = SERVIS_KARTOCHKI[de]
+            return otvet('⚠️', f'Сторож {glag_s}{by} {kod(n)}', f'{glag_s}{by} {n} — {pr_ru}', f'Почему: {e(pr_ru)}.', fakt(fakt_s))
+        if vk and de.startswith('не трогать'):
+            return otvet('❗', f'Сервис «{e(vk.group(1))}» выключен вами, но ресурс есть', f'«{vk.group(1)}» выключен вами, ресурс есть', 'Сторож секреты и данные не стирает и сам ничего не выключал: это решает человек.')
         if sv and de.startswith('не трогать'):
             return otvet('❗', f'Расход сервиса «{e(sv.group(1))}» выше потолка', f'расход «{sv.group(1)}» выше потолка — {pr_ru}', f'Почему: {e(pr_ru)}.',
                          'Сторож секреты и данные не стирает и сам ничего не выключал: это решает человек. Чинит директор.')

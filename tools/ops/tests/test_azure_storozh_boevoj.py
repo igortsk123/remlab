@@ -1538,3 +1538,59 @@ def test_ni_odnoj_stroki_bez_metki_i_neudacha_ne_pishetsya_kak_vykluchil(s, monk
     assert videl and all(isinstance(x, G.Stroka) for x in videl), [x for x in videl if not isinstance(x, G.Stroka)]
     teksty = s.outbox()
     assert any('не удалось' in t for t in teksty) and not any(t.startswith(('удалить:', 'освободить', 'остановить')) for t in teksty), teksty
+
+
+# ── переключатели сервисов (совет 25.12, шаг 5) ───────────────────────────────────────────────────────────────────────────────────────────
+def vyklyuchit(s, **servisy):
+    p = json.loads(s.porogi.read_text())
+    p["servisy_vkl"] = servisy
+    s.porogi.write_text(json.dumps(p))
+
+
+def test_servis_vyklyuchen_vladeltsem_sluzhba_udalyaet_bez_chteniya_scheta_i_k1_idet_v_chat(s):
+    sv_stend(s, 7, ras=1.0)                                                           # Container Registry, расход далеко ниже потолка
+    s.fa.koshty_kod = 429                                                             # и счёт вообще не читается: переключателю он не нужен
+    s.tik("boevoj")
+    assert s.fa.zapisi() == []                                                        # включён — ничего
+    vyklyuchit(s, acr=False)
+    s.tik("boevoj", T0 + timedelta(minutes=1))
+    assert [m for m, _ in s.fa.zapisi()] == ["DELETE"]
+    t = " ".join(s.outbox())
+    assert "выключен владельцем" in t and "remlabacr" in t, t
+
+
+def test_servis_vyklyuchen_v_chtenii_nichego_ne_delaet_i_v_chat_ne_pishet(s):
+    sv_stend(s, 7, ras=1.0)
+    vyklyuchit(s, acr=False)
+    s.tik("chitat")
+    assert s.fa.zapisi() == [] and s.outbox() == [] and any("выключен владельцем" in x for x in s.zhurnal())
+
+
+def test_sejf_vyklyuchen_vladeltsem_tolko_trevoga_ne_udalyaetsya(s):
+    i = s.fa.servis('Microsoft.KeyVault/vaults', 'remlab-kv-uk', 10)
+    vyklyuchit(s, sejf=False)
+    s.tik("boevoj")
+    assert s.fa.zapisi() == [] and i in s.fa.sv and any("выключен владельцем" in x for x in s.zhurnal())
+
+
+def test_vyklyuchen_drugoj_servis_reestr_ne_trogaem(s):
+    sv_stend(s, 7, ras=1.0)
+    vyklyuchit(s, blob=False)                                                         # выключен другой сервис — реестр не трогаем
+    s.tik("boevoj")
+    assert s.fa.zapisi() == []
+
+
+def test_servis_vklyuchen_storozha_i_kontrollera_soglasny(tmp_path):
+    """Сторож в /opt не импортирует пакет контроллера и держит свою копию проверки — на любом входе они обязаны давать одно и то же."""
+    for p in (None, {}, {"servisy_vkl": {}}, {"servisy_vkl": {"acr": False}}, {"servisy_vkl": {"acr": True}}, {"servisy_vkl": "x"}, {"servisy_vkl": {"acr": 0}}, {"servisy_vkl": {"gpt": False}}):
+        for imya in ("acr", "gpt", "blob", "net"):
+            assert G.servis_vklyuchen(p, imya) == P.servis_vklyuchen(p, imya), (p, imya)
+
+
+def test_gpt_vyklyuchen_vladeltsem_razvertyvaniya_snimayutsya(s):
+    gpt_stend(s, {ASTRA: (1, 0)})                                                     # расход пустячный, потолок далеко
+    s.tik("boevoj")
+    assert s.fa.zapisi() == [] and s.fa.oai[GPT_ID] == [ASTRA]
+    vyklyuchit(s, gpt=False)
+    s.tik("boevoj", T0 + timedelta(minutes=1))
+    assert s.fa.oai[GPT_ID] == [] and any("сервис «GPT» выключен владельцем" in x for x in s.zhurnal())

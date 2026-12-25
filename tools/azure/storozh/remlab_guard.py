@@ -213,6 +213,22 @@ def servisy_nad_potolkom(snimok, porogi):
     return out
 
 
+def servis_vklyuchen(porogi, imya):
+    """Сервис включён? Копия `kontroller/porogi.servis_vklyuchen` (сторож в /opt автономен, его файлы не импортируют пакет контроллера); согласие держит тест."""
+    v = (porogi or {}).get('servisy_vkl')
+    return not (isinstance(v, dict) and v.get(imya) is False)
+
+
+def servisy_vykl(snimok, porogi):
+    """[(ресурс, № сервиса)] — ресурсы с меткой сервиса плана, который владелец ВЫКЛЮЧИЛ (`servisy_vkl`). Чтение счёта не нужно: ресурса быть не должно вообще."""
+    out = []
+    for r in snimok.get('resursy', []):
+        sp = SERVISY_STOROZHA.get(r.get('nomer'))
+        if sp and r['tip'] in sp['tipy'] and not servis_vklyuchen(porogi, sp['potolok']):
+            out.append((r, r['nomer']))
+    return out
+
+
 def lestnica(c, now, snimok, ceny, porogi, zakazy):
     """Все срабатывания тика: [(ключ, ресурс, причина, действие, счёт +1/0)]. Ключ — ресурс+запуск+причина: одно и то же не считается дважды."""
     out = []
@@ -256,6 +272,12 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
     for r, nm, mes, potolok in servisy_nad_potolkom(snimok, porogi):           # потолок сервиса плана по счёту Azure (месяц)
         sp = SERVISY_STOROZHA[nm]
         dob(dict(r, nachalo=now.strftime('%Y-%m')), f"потолок сервиса «{sp['imya']}»: месяц {mes:.2f} долл. ≥ {potolok}", sp['glagol'], 0)
+    for r, nm in servisy_vykl(snimok, porogi):                                # сервис выключен владельцем, а ресурс есть (шаг 5 совета): то же действие, что при потолке
+        dob(dict(r, nachalo=''), f"сервис «{SERVISY_STOROZHA[nm]['imya']}» выключен владельцем", SERVISY_STOROZHA[nm]['glagol'], 0)
+    if not servis_vklyuchen(porogi, 'gpt'):
+        for r in res:
+            if r['tip'] == 'openai' and r.get('teg_servis') == 'gpt' and r.get('rabotaet'):
+                dob(r, 'GPT по токенам: сервис «GPT» выключен владельцем', 'остановить', 0)
     for r in res:                                                            # метка remlab-servis не сходится с типом ресурса: не трогаем, только ❗ (раз)
         nm = r.get('nomer')
         if r['tip'] in TIPY_SERVISOV and nm is not None and r['tip'] not in (SERVISY_STOROZHA.get(nm) or {}).get('tipy', ()):
@@ -450,7 +472,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                 if c.execute('INSERT OR IGNORE INTO srabatyvaniya VALUES (?,?,?,?,?,?)', (now.isoformat(), kl, res, pr, de, sc)).rowcount:
                     uchteno.add(res)
                     novye.append(dict(resurs=res, prichina=pr, deistvie=de))
-                    stroki.append(Stroka(f'{de}: {res} — {pr} (+{sc})', 'К1'))
+                    stroki.append(Stroka(f'{de}: {res} — {pr} (+{sc})', 'К4' if de.startswith(('не трогать', 'не удалять')) else 'К1'))
             for n in [n for n in novye if n['prichina'].startswith('GPT по токенам')]:
                 imya = n['resurs'].rsplit('/', 1)[-1]
                 stroki.append(Stroka(f"❗ GPT: {n['prichina'].split(': ', 1)[1]} — {'снимаю' if rezhim == 'boevoj' else 'сняла бы'} развёртывания учётки {imya}; "
@@ -627,9 +649,12 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
             sost_zapisat(c, 'gas', gas)
             sost_zapisat(c, 'rol_sdelano', sdelano)
             ss_ = snimok.get('servisy_schet')
-            if (ss_ or {}).get('ok') or (ss_ is None and sost(c, 'gas_servisy', {})):    # потолки сервисов: только по свежему чтению расхода (сбой чтения — очередь стоит как есть);
+            vykl_ = [dict(id=r_['id']) for r_, nm in servisy_vykl(snimok, porogi_) if SERVISY_STOROZHA[nm]['glagol'] != 'не трогать, ❗']   # выключены владельцем — счёт не нужен
+            if (ss_ or {}).get('ok') or (ss_ is None and sost(c, 'gas_servisy', {})) or vykl_:    # потолки сервисов: только по свежему чтению расхода (сбой чтения — очередь стоит как есть);
                 # сервисов с меткой в группе уже нет (всё удалено) — очередь разбираем: «остановлено», запись снимается. Key Vault — лишь ❗ (его пишет лестница)
-                celi = [dict(id=r_['id']) for r_, nm, _, _ in servisy_nad_potolkom(snimok, porogi_) if SERVISY_STOROZHA[nm]['glagol'] != 'не трогать, ❗']
+                celi = [dict(id=r_['id']) for r_, nm, _, _ in servisy_nad_potolkom(snimok, porogi_) if SERVISY_STOROZHA[nm]['glagol'] != 'не трогать, ❗'] + vykl_
+                if not (ss_ or {}).get('ok'):                                  # счёт не читается: очередь по потолкам стоит как есть — её цели не теряем
+                    celi += [dict(id=i_) for i_ in sost(c, 'gas_servisy', {}) if i_ not in {x_['id'] for x_ in celi}]
                 st_s, gas_s, snyato = isp.primenit_servisy(snimok, celi, now, sost(c, 'gas_servisy', {}))
                 sost_zapisat(c, 'gas_servisy', gas_s)
                 if snyato:

@@ -159,6 +159,8 @@ def reshit(z, s, porogi, c):
     if vid not in P.VIDY:
         return 0, pr + [f'неизвестный вид {vid!r}'], sv
     sv['servis'] = P.VIDY[vid]['servis']
+    if not P.servis_vklyuchen(porogi, sv['servis']):
+        pr.append(f"сервис «{sv['servis']}» выключен владельцем")
     chasy = z.get('chasy')
     if not isinstance(chasy, (int, float)) or isinstance(chasy, bool) or chasy <= 0:
         return 0, pr + ['часы не заданы'], sv

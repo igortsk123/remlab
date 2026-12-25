@@ -1068,6 +1068,8 @@ def ne_celoe(imya: str, x) -> bool:
 
 def oslablyaet(imya: str, bylo, stalo) -> bool:
     """Смена делает сторожа мягче (разрешает больше трат / дольше молчать)? Тогда она ждёт 15 минут; ужесточение применяется сразу."""
+    if isinstance(bylo, bool) or isinstance(stalo, bool):               # переключатель сервиса (servisy_vkl.<имя>): включить = ослабить, выключить = ужесточить
+        return bool(stalo) and not bool(bylo)
     return (stalo > bylo) != (imya in STROGIE_KOGDA_BOLSHE)
 
 

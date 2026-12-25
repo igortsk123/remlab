@@ -64,7 +64,12 @@ KURS_DATA = 'kurs_data'
 # kredit_konec — дата (ГГГГ-ММ-ДД), когда кончается кредит Azure; ставит директор по слову владельца (Z113 ❓55, 25.12); бот напоминает ⏰ за 30/14/7/3/1 день,
 # в день конца и один раз после. Ключ необязателен и не связан с остатком кредита.
 KREDIT_KONEC = 'kredit_konec'
-DOP_KLYUCHI = frozenset(NEOBYAZATELNYE) | {KREDIT_DATA, KURS_DATA, KREDIT_KONEC}
+# servisy_vkl — переключатели сервисов (совет 25.12, шаг 5): {имя сервиса: true/false}. Нет ключа или сервиса в нём — сервис ВКЛЮЧЁН. Выключенный: контроллер
+# его не заказывает (отказ «сервис выключен владельцем»), сторож выключает то, что всё же появилось (то же действие, что при потолке). Имена — ключи `potolki`
+# (gpu, cpu, gpt, ci, docint, blob, kopii, acr, ochered, monitor, sejf, funkcii, postgres). Включить обратно бот применяет через 15 минут (как ослабление порога).
+SERVISY_VKL = 'servisy_vkl'
+SERVISY_IMENA = frozenset(k for k in PO_UMOLCHANIYU['potolki'] if k not in ('gpu_a100', 'gpu_a10', 'diski'))
+DOP_KLYUCHI = frozenset(NEOBYAZATELNYE) | {KREDIT_DATA, KURS_DATA, KREDIT_KONEC, SERVISY_VKL}
 
 
 def proverit(p):
@@ -79,6 +84,10 @@ def proverit(p):
         osh.append(f'{KREDIT_DATA}={p[KREDIT_DATA]!r}: нужна дата ГГГГ-ММ-ДД, 2026–2100')
     if KREDIT_KONEC in p and kredit_konec(p) is None:
         osh.append(f'{KREDIT_KONEC}={p[KREDIT_KONEC]!r}: нужна дата ГГГГ-ММ-ДД, 2026–2100')
+    if SERVISY_VKL in p:
+        v = p[SERVISY_VKL]
+        if not isinstance(v, dict) or set(v) - SERVISY_IMENA or not all(isinstance(x, bool) for x in v.values()):
+            osh.append(f'{SERVISY_VKL}: нужен словарь {{имя сервиса: true/false}}, имена из {sorted(SERVISY_IMENA)}')
     if KURS_DATA in p and 'kurs_gbp' not in p:
         osh.append('kurs_data — только вместе с kurs_gbp')
     elif KURS_DATA in p and kurs_data(p) is None:
@@ -117,6 +126,12 @@ def zagruzit(put=None):
     if osh:
         raise ValueError('пороги негодны: ' + '; '.join(osh))
     return p
+
+
+def servis_vklyuchen(p, imya):
+    """Сервис включён? Нет ключа `servisy_vkl`, нет сервиса в нём или значение не true/false — включён: выключает только явное false владельца."""
+    v = (p or {}).get(SERVISY_VKL)
+    return not (isinstance(v, dict) and v.get(imya) is False)
 
 
 def kredit(p):

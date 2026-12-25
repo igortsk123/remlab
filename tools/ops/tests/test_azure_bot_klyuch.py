@@ -5118,3 +5118,16 @@ def test_trevogi_odnogo_tika_idut_odnim_soobshcheniem_a_drugogo_tika_otdelnym(tm
     assert state['outbox_poslano'] == ['20261223T120000-00.json', '20261223T120000-01.json', '20261223T120000-02.json', '20261223T120100-00.json']
     b.opros(state, sohranit=lambda s: None)
     assert len(otvety(mir)) == 2                                                  # повторно не шлём
+
+
+def test_oslablyaet_pereklyuchatel_servisa_vklyuchit_zhdet_15_minut_vyklyuchit_srazu():
+    assert B.oslablyaet("servisy_vkl.acr", False, True) is True
+    assert B.oslablyaet("servisy_vkl.acr", True, False) is False
+    assert B.oslablyaet("servisy_vkl.acr", True, True) is False and B.oslablyaet("servisy_vkl.acr", False, False) is False
+
+
+def test_trevoga_servis_vyklyuchen_vladeltsem_ekran_slovami(tmp_path):
+    tekst, _ = trevoga(pp(tmp_path / "v1"), "[чтение: сделал бы] удалить: /subscriptions/s/resourceGroups/RemLab/providers/Microsoft.ContainerRegistry/registries/remlabacr — сервис «Container Registry» выключен владельцем (+0)")
+    assert "remlabacr" in tekst and "выключен вами" in tekst and "удалил" in tekst, tekst
+    tekst, _ = trevoga(pp(tmp_path / "v2"), "не трогать, ❗: /subscriptions/s/resourceGroups/RemLab/providers/Microsoft.KeyVault/vaults/kv — сервис «Key Vault» выключен владельцем (+0)")
+    assert "Key Vault" in tekst and "выключен вами" in tekst and "это решает человек" in tekst, tekst

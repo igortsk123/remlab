@@ -256,3 +256,25 @@ def test_bez_azure_i_bez_klyuchej():
             for zapret in ('management.azure.com', 'login.microsoftonline', 'azure.env', 'AZURE_CLIENT_SECRET', 'remlab-azure-bot', 'subprocess'):
                 assert zapret not in t, (f, zapret)
             assert not re.search(r'^\s*(import|from)\s+azure', t, re.M), f
+
+
+# ── переключатели сервисов (совет 25.12, шаг 5) ───────────────────────────────────────────────────────────────────────────────────────────
+def test_servisy_vkl_v_porogah_dopustimye_i_nedopustimye_znacheniya():
+    ok = dict(P.PO_UMOLCHANIYU, servisy_vkl={"acr": False, "gpu": True, "postgres": False})
+    assert P.proverit(ok) == [] and P.servis_vklyuchen(ok, "acr") is False and P.servis_vklyuchen(ok, "gpu") is True and P.servis_vklyuchen(ok, "blob") is True
+    assert P.servis_vklyuchen(P.PO_UMOLCHANIYU, "acr") is True and P.servis_vklyuchen({}, "acr") is True and P.servis_vklyuchen(None, "acr") is True
+    for plokho in ({"net_takogo": False}, {"acr": 0}, {"acr": "false"}, {"diski": False}, {"gpu_a100": False}, [], "acr", None):
+        assert P.proverit(dict(P.PO_UMOLCHANIYU, servisy_vkl=plokho)), plokho
+    assert P.servis_vklyuchen(dict(P.PO_UMOLCHANIYU, servisy_vkl="net"), "acr") is True                  # негодное значение не выключает молча — файл всё равно отвергнет proverit
+
+
+def test_zayavka_na_vyklyuchennyj_servis_otkaz_a_na_vklyuchennyj_net(gotov, tmp_path):
+    c, _ = gotov
+    pv = dict(P.PO_UMOLCHANIYU, servisy_vkl={"gpu": False})
+    r = K.zayavka(c, z(), NOW, pv, puls(tmp_path, porogi=pv))
+    assert r["reshenie"] == "отказал бы" and any("сервис «gpu» выключен владельцем" in x for x in r["prichiny"]), r
+    r2 = K.zayavka(c, dict(vid="cpu_vm", sku="Standard_D8as_v5", chasy=1, zadacha="Z113"), NOW, pv, puls(tmp_path, porogi=pv))
+    assert not any("выключен владельцем" in x for x in r2["prichiny"])                                  # cpu не выключен — отказа из-за переключателя нет
+    pn = dict(P.PO_UMOLCHANIYU, servisy_vkl={"gpu": True})                                              # включили обратно
+    r3 = K.zayavka(c, z(), NOW, pn, puls(tmp_path, porogi=pn))
+    assert r3["reshenie"] == "разрешил бы" and r3["prichiny"] == []
