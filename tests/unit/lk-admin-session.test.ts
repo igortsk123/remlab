@@ -117,7 +117,7 @@ describe("вход владельца: ключ в теле запроса, не
 
   it("GET с верным `?o=` не входит: переход на форму без ключа, cookie нет", async () => {
     const { GET } = await import("@/app/admin/enter/route");
-    const r = await GET();
+    const r = await GET(new Request(`https://x.test/admin/enter?o=${KEY}`, { headers: { "x-forwarded-for": ip() } }));
     expect(r.status).toBe(303);
     expect(r.headers.get("location")).toBe("/admin/vhod");
     expect(r.headers.get("location")).not.toContain("o=");

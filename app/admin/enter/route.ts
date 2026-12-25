@@ -53,6 +53,7 @@ export async function POST(req: Request): Promise<Response> {
 }
 
 /** Старая ссылка с ключом в адресе: ключ не читаем, ведём на форму без него. */
-export async function GET(): Promise<Response> {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- запрос не читаем намеренно: ключ из адреса не принимается
+export async function GET(_req: Request): Promise<Response> {
   return new Response(null, { status: 303, headers: { ...HEADERS, Location: "/admin/vhod" } });
 }
