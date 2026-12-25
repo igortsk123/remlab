@@ -75,6 +75,37 @@ def test_p4_zakryta_v_zhurnale_ne_bez_proverki():
     assert z93.endswith('100 % без проверки')                                                                # без закрытия в журнале и без приёмки — по-прежнему честно «без проверки»
 
 
+def test_p1_p4_boevaya_provodka_kratkaya_iz_bazy(tmp_path, monkeypatch):
+    """Приёмка r9 (CHANGES): `kratkaya_iz_bazy` должна САМА прочитать журнал и ведомость окон и передать дальше — а не только `kratkaya`/`stroki_rabotnikov` по отдельности.
+    Подставной журнал: Z2 закрыта с --proverka → «принято (журнал задач)»; окна Z1+Z2 заняты → «Работников: N (в ходе 2)». Убери `z['zakryta_zhurnal'] = …` или `v_hode=…` — красный."""
+    import hod_zadachi as hz
+    from test_ad2_dostavka import OKNA, aktivnaya, at
+    import nablyudeniya as nab
+    import store as s
+    import zhurnal_zadach as ZZ
+    akt, dom = aktivnaya(tmp_path, pokazano='')
+    import dostavka as dv
+    with s.tx(akt, True) as c:
+        tok = dv.token(c, 'dir-A')
+    nab.sobrat(akt, at('09:02'), okna=OKNA, koren=dom, token=tok)                           # свежий цикл наблюдений, как перед выпуском (dostavka.vydat)
+    (tmp_path / 'zhurnal').mkdir()
+    hh = H(tmp_path / 'zhurnal')
+    W = hh.v_hod('Z2', T0, 'common/рабочий 1')
+    hh.rab('sdal', W, T0, sha='a' * 40)
+    hh.D('zakryt', 'Z2', T0, sha='a' * 40, proverka='проверено вручную, итог ок')
+    monkeypatch.setattr(ZZ, 'DIR', hh.d)                                                   # боевая проводка читает журнал по умолчанию — подставляем каталог
+    monkeypatch.delenv('AD2_BEZ_SETI', raising=False)                                       # без этого журнал не читается; сеть/git подставные:
+    monkeypatch.setattr(hz, 'kommity', lambda now, **kw: {})
+    monkeypatch.setattr(sv, 'stroka_vykladki', lambda now: None)
+    monkeypatch.setattr(sv, 'shablon_okna', lambda c, now: dict(hod={}, zanyaty={'Z1', 'Z2'}))
+    with s.tx(akt, True) as c:
+        kor = [x.replace('\\', '') for x in sv.kratkaya_iz_bazy(c, at('09:02'), md=False)]
+        shab = [x.replace('\\', '') for x in sv.kratkaya_iz_bazy(c, at('09:02'), md=False, shablon=True)]
+    z2 = next((x for x in kor if x.startswith('✅ Z2')), None)
+    assert z2 and z2.endswith('принято (журнал задач)') and 'без проверки' not in z2, kor
+    assert any(x.startswith('Работников: ') and x.endswith('(в ходе 2)') for x in shab), shab
+
+
 # ── п. 5: выкладка при выключенном автодеплое ──────────────────────────────────────────────────────────────────────────────────────────────
 
 def run(imya, konec, status='completed', concl='success'):
