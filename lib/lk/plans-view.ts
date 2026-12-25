@@ -77,27 +77,4 @@ export function leftText(daysLeft: number | null): string | null {
   return `${left} ${daysLeft} ${w}`;
 }
 
-// Для партнёров из России — по Москве (как и «месяц» тарифной сетки); на экране «Лимит» даты пока по Лондону, как у всего проекта.
-const MSK = "Europe/Moscow";
-const MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-const stamp = new Intl.DateTimeFormat("ru-RU", { timeZone: MSK, day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-function pick(iso: string) {
-  const p = Object.fromEntries(stamp.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
-  return { day: `${Number(p.day)} ${MONTHS[Number(p.month) - 1]}`, year: p.year, time: `${p.hour}:${p.minute}` };
-}
-
-/** «23 дек, 14:20» — по Москве, как в «Админе». */
-export const fmtCreated = (iso: string): string => {
-  const t = pick(iso);
-  return `${t.day}, ${t.time}`;
-};
-/** «24 дек 2026, 19:32» — по Москве. */
-export const fmtStamp = (iso: string): string => {
-  const t = pick(iso);
-  return `${t.day} ${t.year}, ${t.time}`;
-};
-/** «22 янв 2027» — по Москве. */
-export const fmtDate = (iso: string): string => {
-  const t = pick(iso);
-  return `${t.day} ${t.year}`;
-};
+export { fmtCreated, fmtDate, fmtStamp } from "@/lib/lk/dates";

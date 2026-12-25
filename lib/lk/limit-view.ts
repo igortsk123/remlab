@@ -1,6 +1,7 @@
 // Экран «Лимит» (кабинет партнёра, кадры 4, 4а, 4б): подписи, цвет полосы, порог письма, столбики 14 дней — чистые функции без базы
 // (файл уходит в браузер; тест `tests/unit/lk-limit-view.test.ts`). Цифры и пороги — из тех же файлов, что у письма и у «Админ → Партнёры».
 
+import { fmtDay, fmtIsoDay } from "@/lib/lk/dates";
 import PAKETY from "@/lib/partner-api/pakety.json";
 import { PAID_FROM, MAX_SIZE, num, packKind, statusOf, unitPrice, type PackKind } from "@/lib/admin/partners-view";
 
@@ -97,16 +98,14 @@ export function quote(qty: number, bought = 0): Quote {
 export const QUICK = [10, 50, 100, 250, 500, 1000] as const;
 
 const MONTH = new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "Europe/Moscow" });
-const DAY_MONTH = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
 /** «декабрь» — месяц тарифа по Москве (нужен и в тексте счёта). */
 export const monthName = (d: Date = new Date()): string => MONTH.format(d);
-/** «1 января» — день, когда счёт «куплено за месяц» начинается заново (`2027-01-01`). */
-export const resetLabel = (isoDay: string): string => DAY_MONTH.format(new Date(`${isoDay}T00:00:00Z`));
+/** «1 янв» — день, когда счёт «куплено за месяц» начинается заново (`2027-01-01`). */
+export const resetLabel = (isoDay: string): string => fmtIsoDay(isoDay);
 export { MAX_SIZE, PAID_FROM, packKind };
 
-const dm = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", timeZone: "Europe/London" });
-/** «23 дек» — как везде в кабинете. */
-export const shortDate = (iso: string): string => dm.format(new Date(iso)).replace(".", "");
+/** «23 дек» — как везде в кабинете (`lib/lk/dates.ts`). */
+export const shortDate = fmtDay;
 
 /** Высоты столбиков 14 дней, доли 0..1 от самого высокого; нули — 0. */
 export function barHeights(days: { n: number }[]): number[] {
@@ -114,3 +113,8 @@ export function barHeights(days: { n: number }[]): number[] {
   return days.map((d) => (max > 0 ? d.n / max : 0));
 }
 export const total14 = (days: { n: number }[]): number => days.reduce((s, d) => s + d.n, 0);
+
+/** Две главные цифры экрана «Лимит»: крупно — сколько ОСТАЛОСЬ, полоса залита на долю ОСТАТКА, под ней — «потрачено». */
+export function limitNumbers(remaining: number, size: number): { big: number; of: number; spent: number; barPercent: number } {
+  return { big: remaining, of: size, spent: spent(remaining, size), barPercent: remainingPercent(remaining, size) };
+}

@@ -21,7 +21,7 @@ describe("кабинет партнёра: правки d1", () => {
   });
   it("«Лимит»: полоса берёт остаток, не потраченное", () => {
     const t = src("components/lk/LimitView.tsx");
-    expect(t).toContain("remainingPercent(remaining, size)");
+    expect(t).toContain("limitNumbers(remaining, size).barPercent");
     expect(t).not.toContain("usedPercent");
   });
   it("«Лимит»: столбики с числом над ними; пустой день — без цветной черты", () => {

@@ -9,17 +9,32 @@ import { Button } from "@/components/base/buttons/button";
 import { BUYER_TEXT } from "@/contracts/partner-api";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num } from "@/lib/admin/partners-view";
-import { PACK_NAME, barHeights, currentTier, monthName, plan, qtyForTier, resetLabel, shortDate, tiers, total14, remainingPercent, spent, barPercent, type LimitData, type LimitState } from "@/lib/lk/limit-view";
+import { PACK_NAME, barHeights, currentTier, monthName, plan, qtyForTier, resetLabel, shortDate, tiers, total14, barPercent, limitNumbers, type LimitData, type LimitState } from "@/lib/lk/limit-view";
 import { InvoiceLink, TopupDialog, type SentRequest } from "@/components/lk/TopupDialog";
 
 const FILL: Record<LimitState, string> = { active: "bg-brand-solid", low: "bg-[var(--color-bg-warning-solid)]", exhausted: "bg-error-solid" };
 
-function Bar({ state, remaining, size }: { state: LimitState; remaining: number; size: number }) {
-  const left = remainingPercent(remaining, size);
+export function Bar({ state, remaining, size }: { state: LimitState; remaining: number; size: number }) {
+  const left = limitNumbers(remaining, size).barPercent;
   return (
     <div role="progressbar" aria-label="Осталось в пакете" aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} className="h-2.5 w-full overflow-hidden rounded-full bg-quaternary">
       <div className={`h-full rounded-full ${FILL[state]}`} style={{ width: `${left}%` }} />
     </div>
+  );
+}
+
+/** Две главные цифры: крупно «7 осталось из 10», полоса — доля остатка, под ней «потрачено 3». */
+export function Summary({ state, remaining, size }: { state: LimitState; remaining: number; size: number }) {
+  const n = limitNumbers(remaining, size);
+  return (
+    <>
+      <div className="flex items-baseline gap-2">
+        <span className="text-display-xs font-semibold text-primary">{num(n.big)}</span>
+        <span className="text-md text-tertiary">осталось из {num(n.of)}</span>
+      </div>
+      <Bar state={state} remaining={remaining} size={size} />
+      <p className="text-xs text-tertiary">потрачено {num(n.spent)}</p>
+    </>
   );
 }
 
@@ -220,12 +235,7 @@ export function LimitView() {
           <p className="note">Планировки ещё не выданы. Нажмите «Пополнить» — выставим счёт на оплату.</p>
         ) : (
           <>
-            <div className="flex items-baseline gap-2">
-              <span className="text-display-xs font-semibold text-primary">{num(d.remaining)}</span>
-              <span className="text-md text-tertiary">осталось из {num(d.size)}</span>
-            </div>
-            <Bar state={d.state} remaining={d.remaining} size={d.size} />
-            <p className="text-xs text-tertiary">потрачено {num(spent(d.remaining, d.size))}</p>
+            <Summary state={d.state} remaining={d.remaining} size={d.size} />
             <p className="text-xs text-tertiary">
               {d.issuedAt ? `Пакет выдан ${shortDate(d.issuedAt)} · ` : ""}
               {d.pack === "test" ? "тестовый" : "платный"}, {plan(d.size)}
