@@ -33,7 +33,7 @@ export function derive(label: DeriveLabel, env: NodeJS.ProcessEnv = process.env)
  * Ключ подписи кодов входа партнёров (`lib/lk/login-code.ts`; подпись лежит в `partner_staff.code_hash` и `lk_login_codes.code_hash`).
  * `LK_CODE_KEY` задан (≥ 32 знаков) — берётся он: ключ владельца можно менять, коды партнёров остаются. `LK_CODE_KEY` задан, но короткий —
  * null (закрыто: лучше без входа, чем тихо на другом ключе). Не задан — ключ владельца как есть, ровно как до этой правки (значение подписи
- * не меняется, прежние коды работают при первой выкладке). Как сменить ключ владельца без потери кодов — `.memory_bank/domain/smena-klyucha-vladelca.md`.
+ * не меняется, прежние коды работают при первой выкладке). Как сменить ключ владельца без потери кодов — `.memory_bank/domain/deployment-details.md` § «Ключ владельца».
  */
 export function codeKey(env: NodeJS.ProcessEnv = process.env): string | null {
   const set = (env.LK_CODE_KEY ?? "") !== "";

@@ -128,7 +128,7 @@ services:
       - TRIAL_ADMIN_KEY_HASH=${TRIAL_ADMIN_KEY_HASH:-}
       - TRIAL_OWN_KEY=${TRIAL_OWN_KEY:-}
       # LK_CODE_KEY — отдельный ключ подписи кодов входа партнёров (`lib/secret-derive.ts:codeKey`; Z130, дыра 4): с ним ключ владельца можно менять,
-      # не теряя коды партнёров. Пусто → коды подписаны ключом владельца, как было (прежние коды работают). Смена ключа владельца — `.memory_bank/domain/smena-klyucha-vladelca.md`.
+      # не теряя коды партнёров. Пусто → коды подписаны ключом владельца, как было (прежние коды работают). Смена ключа владельца — `.memory_bank/domain/deployment-details.md` § «Ключ владельца».
       - LK_CODE_KEY=${LK_CODE_KEY:-}
       - TRIAL_OWN_IPS=${TRIAL_OWN_IPS:-}
       - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-300}
