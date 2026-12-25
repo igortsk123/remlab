@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(req: Request, { params }: Ctx): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   if (foreignOrigin(req)) return Response.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   const b = await readJson(req);
   if (!b) return Response.json({ error: "bad_state" }, { status: 400, headers: NO_STORE });

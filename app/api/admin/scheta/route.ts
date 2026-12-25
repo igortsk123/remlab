@@ -8,7 +8,7 @@ import { listInvoices, type InvoiceFilter } from "@/lib/admin/nachisleniya";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   const f = new URL(req.url).searchParams.get("filter");
   const filter: InvoiceFilter = f === "paid" || f === "all" ? f : "open";
   try {

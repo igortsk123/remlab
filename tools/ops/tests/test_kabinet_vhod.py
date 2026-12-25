@@ -99,3 +99,16 @@ def test_karkasy_trebuyut_vhoda_a_stranicy_ne_chitayut_bazu():
     assert {r for r in VNE_KARKASA if (APP / r).exists()} == set(VNE_KARKASA), "страница из VNE_KARKASA пропала — убрать строку"
     docs = (ROOT / "components/partner-docs/ApiDocs.tsx").read_text(encoding="utf-8")
     assert not BAZA.search(docs) and 'PUBLIC_DOCS_HREF = "/partner/api"' in docs, "документация API: без входа — открытый текст без базы"
+
+
+def test_isadminrequest_vsegda_s_await():
+    """Z130 (CI 25.12, c9aeea63f): isAdminRequest стала async (отозванные сессии, дыра 9), а ручки Z134 звали её без await — `!Promise` всегда ложь, ручка пускала всех без входа (200 вместо 404)." 
+    Любой вызов — только `await isAdminRequest(`; сам `export const isAdminRequest` и упоминания в комментариях не считаются."""
+    plohie = []
+    for base in (ROOT / "app", ROOT / "lib", ROOT / "components"):
+        for p in sorted(base.glob("**/*.ts*")):
+            for n, s in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                kod = s.split("//")[0]
+                if re.search(r"(?<!await )(?<![\w.])isAdminRequest\(", kod) and "export const isAdminRequest" not in kod:
+                    plohie.append(f"{p.relative_to(ROOT)}:{n}")
+    assert not plohie, f"isAdminRequest без await (Promise всегда истинен — вход не проверяется): {plohie}"
