@@ -127,3 +127,43 @@ def test_роль_остаётся_в_azure_после_delete_это_не_сня
     assert not sdelano and any(x.startswith('❗ роль не снята: Azure всё ещё показывает 1') for x in stroki)
     stroki, _, sdelano = AZ.Ispolnitel(az, sub, 'RemLab', KTL).primenit(dict(azure_ok=True, resursy=[]), [], dict(prichina='x'), T0, {}, False)
     assert sdelano and s.fa.roli == [] and any(x.startswith('роль Contributor у remlab-controller снята (1)') for x in stroki)
+
+
+# ── по приёмке rab2 (CHANGES REQUIRED, только тесты): E2, E4, E10 ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_e2_подтверждение_не_в_том_же_проходе_где_принято_решение(tmp_path):
+    """Решение и «ресурс уже не работает» — в одном проходе: снимок был до действия, К1 в чат не идёт; следующим проходом — идёт."""
+    c = _baza(tmp_path)
+    ost, podtv, nepodtv = G.k1_podtverzhdenie(c, T0, [G.Stroka(NAMER, 'К1')], [], _snimok(False), AZ.VYCHISLITELNYE, True, True)
+    assert ost == [] and podtv == [] and nepodtv == []
+    assert 'vm1' in G.sost(c, 'k1_zhdet', {})                                      # запись цела, ждёт свежего снимка
+    _, podtv, _ = G.k1_podtverzhdenie(c, T0 + timedelta(minutes=1), [], [], _snimok(False), AZ.VYCHISLITELNYE, True, True)
+    assert len(podtv) == 1 and podtv[0].k == 'К1'
+
+
+def test_e4_к2_ждёт_30_минут_а_не_15(tmp_path):
+    """Таймаут К2 — K2_PODTV_MIN (30), не K1_PODTV_MIN (15): на 16-й минуте ещё ждёт, на 30-й — К4 с «30 мин»."""
+    assert G.K2_PODTV_MIN == 30 and G.K1_PODTV_MIN == 15
+    c = _baza(tmp_path)
+    K2 = G.Stroka('снять Contributor у remlab-controller СРАЗУ (предел); удалить VM с дисками', 'К2')
+    G.k1_podtverzhdenie(c, T0, [K2], [], _snimok(True), AZ.VYCHISLITELNYE, False, False)
+    _, podtv, nepodtv = G.k1_podtverzhdenie(c, T0 + timedelta(minutes=16), [], [], _snimok(True), AZ.VYCHISLITELNYE, False, False)
+    assert podtv == [] and nepodtv == [] and G.VSE_KLYUCH in G.sost(c, 'k1_zhdet', {})     # 16-я минута: К1-таймаут прошёл, К2-таймаут нет
+    _, podtv, nepodtv = G.k1_podtverzhdenie(c, T0 + timedelta(minutes=29), [], [], _snimok(True), AZ.VYCHISLITELNYE, False, False)
+    assert podtv == [] and nepodtv == []
+    _, podtv, nepodtv = G.k1_podtverzhdenie(c, T0 + timedelta(minutes=30), [], [], _snimok(True), AZ.VYCHISLITELNYE, False, False)
+    assert podtv == [] and len(nepodtv) == 1 and nepodtv[0].k == 'К4' and nepodtv[0].startswith('❗ не удалось всё вычислительное') and '30 мин' in nepodtv[0]
+    assert G.VSE_KLYUCH not in G.sost(c, 'k1_zhdet', {})
+
+
+def test_e10_все_вычислительные_не_подтверждаются_пока_очередь_не_пуста(tmp_path):
+    """«Остановить все вычислительные»: очередь gas не пуста (gas_pusto=False) — не подтверждаем, даже если в снимке такого ресурса нет; пуста — подтверждаем."""
+    c = _baza(tmp_path)
+    nam = G.Stroka('остановить: ' + G.VSE_VYCHISL + ' — предел суток', 'К1')
+    G.k1_podtverzhdenie(c, T0, [nam], [], dict(azure_ok=True, resursy=[]), AZ.VYCHISLITELNYE, False, True)
+    assert G.VSE_VYCHISL in G.sost(c, 'k1_zhdet', {})
+    _, podtv, nepodtv = G.k1_podtverzhdenie(c, T0 + timedelta(minutes=1), [], [], dict(azure_ok=True, resursy=[]), AZ.VYCHISLITELNYE, False, True)
+    assert podtv == [] and nepodtv == [] and G.VSE_VYCHISL in G.sost(c, 'k1_zhdet', {})   # очередь не пуста — ждём
+    _, podtv, _ = G.k1_podtverzhdenie(c, T0 + timedelta(minutes=2), [], [], dict(azure_ok=True, resursy=[]), AZ.VYCHISLITELNYE, True, False)
+    assert len(podtv) == 1 and podtv[0].k == 'К1' and G.VSE_VYCHISL not in G.sost(c, 'k1_zhdet', {})
