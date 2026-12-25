@@ -268,7 +268,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
             pr = predlozheniya(n, po_id, stoit, rn is not None, gotovo=not gp)
             if pr:
                 out.append(' '.join(pr))
-            otkr = [po_zadache[e['z']] for e in n['etapy'] if not e['prinyat'] and e['z'] in po_zadache and not po_zadache[e['z']].startswith('✅')]
+            otkr = [po_zadache[z] for z in [e['z'] for e in n['etapy'] if not e['prinyat']] + list(n.get('vne') or []) if z in po_zadache and not po_zadache[z].startswith('✅')]   # Z76 (Astra к1 п.6): задача вне состава («состав неполон: Z116») показывает свою строку — ход/сдано/ждёт, а не выпадает
             lim = len(otkr) if podrobno else MAKS_ZADACH_V_NAPRAVLENII
             out += otkr[:lim] + ([f'… ещё {len(otkr) - lim} — в /plan'] if len(otkr) > lim else [])
             if podrobno:

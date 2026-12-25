@@ -174,6 +174,35 @@ def test_k1_p5_prinyato_tolko_po_priyomke_ili_zakryt_obshchij_procent_tot_zhe():
     json.dumps(g0)                                                                  # результат остаётся сериализуемым
 
 
+def test_k1_p6_zadacha_vne_sostava_pokazyvaet_svoyu_stroku(tmp_path, monkeypatch):
+    """Круг 1, п.6: «состав неполон: Z1, Z4» — и под направлением строки самих задач (что, %, ход/стоит), а не только номера. Общая готовность та же (99 %)."""
+    import re
+    from test_ad2_z110_svodka import UTV, aktivnaya as akt_s, polozhit, tekst, vyd
+    d = dict(utverzhdeno=dict(UTV), prinyato_po='reestr',
+             napravleniya=[dict(id='d1', nazvanie='Покраска', etapy=[dict(z='Z2', chto='вторая сотня', ves=100)], bez_vesa=['Z1'])])
+    polozhit(tmp_path, monkeypatch, d)
+    akt, dom = akt_s(tmp_path, pokazano='')
+    r = vyd(akt, dom, tmp_path, '09:02')
+    t = tekst(r)
+    assert 'Готовность направлений: 99%' in t
+    blok = t.split('1. Покраска | 99% · состав неполон: Z1, Z4', 1)[1]
+    assert re.search(r'(?m)^.{0,3}Z1 · покрасить сотню · 5 % · стоит', blok), blok          # раньше под направлением этих строк не было вовсе
+    assert re.search(r'(?m)^.{0,3}Z4 · диапазон без журнала · 0 %', blok), blok
+
+
+def test_k1_p6_etapy_sostava_po_prezhnemu_bez_zakrytyh(tmp_path, monkeypatch):
+    """Контроль к п.6: открытый этап состава — по-прежнему строкой под направлением; этап «✅ 100 % без проверки» — не дублируется под направлением."""
+    from test_ad2_z110_svodka import UTV, aktivnaya as akt_s, polozhit, tekst, vyd
+    d = dict(utverzhdeno=dict(UTV), prinyato_po='priyomka',
+             napravleniya=[dict(id='d1', nazvanie='Покраска', etapy=[dict(z='Z1', chto='первая', ves=50), dict(z='Z2', chto='вторая сотня', ves=50)])])
+    polozhit(tmp_path, monkeypatch, d)
+    akt, dom = akt_s(tmp_path, pokazano='')
+    t = tekst(vyd(akt, dom, tmp_path, '09:02'))
+    blok = t.split('Детально:', 1)[1]
+    assert 'Z1 · покрасить сотню' in blok and '1. Покраска' in blok
+    assert '✅ Z2' not in blok.split('1. Покраска', 1)[1], blok
+
+
 def _poruchenija(c):
     import json
     return {json.loads(d)['poruchenie'] for (d,) in c.execute("SELECT details FROM history WHERE kind='ukazanie.ad2'")}
