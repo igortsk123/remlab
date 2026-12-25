@@ -92,6 +92,24 @@ describe("тексты страницы = docs/partner-api-v1", () => {
       expect(PARTNER_API_DOC_MD).not.toMatch(/«Ключи API» → «(Создать ключ|Отозвать)»/);
     }
   });
+
+  it("адрес для сообщений и секрет подписи — сам партнёр в кабинете: путь и кнопки — настоящие надписи экрана (директор 25.12, Z119)", () => {
+    expect(existsSync(path.join(ROOT, "app/lk/(kabinet)/klyuchi/page.tsx"))).toBe(true);
+    const punkt = LK_ITEMS.find((i) => i.href === "/lk/klyuchi")?.label;
+    const ekran = read("components/lk/KeysView.tsx");
+    expect(ekran).toContain('label="Адрес для сообщений"');
+    expect(ekran).toContain('"Сохранить и выдать секрет"');
+    expect(ekran).toContain(">Сменить секрет<");
+    expect(PARTNER_API_DOC_MD).toContain(`кабинет партнёра → «${punkt}» → «Адрес для сообщений»`);
+    expect(PARTNER_API_DOC_MD).toContain("«Сохранить и выдать секрет»");
+    expect(PARTNER_API_DOC_MD).toContain("«Сменить секрет»");
+    // смена адреса секрет не меняет — так делает кабинет (lib/lk/keys.ts saveWebhookUrl)
+    expect(read("lib/lk/keys.ts")).toContain("смена адреса секрет не трогает");
+    expect(PARTNER_API_DOC_MD).toContain("смена адреса секрет не меняет");
+    for (const staroe of ["вы сообщаете нам", "выдаём, когда задаём адрес", "мы задаём новый адрес", "вы просите новый секрет"]) {
+      expect(PARTNER_API_DOC_MD).not.toContain(staroe);
+    }
+  });
 });
 
 describe("коды ошибок инструкции = коды API (r6, Z119)", () => {
