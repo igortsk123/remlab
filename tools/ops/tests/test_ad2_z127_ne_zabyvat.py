@@ -7,7 +7,7 @@ import os
 import stat
 import subprocess
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', 'direktor'), os.path.join(HERE, '..', '..', 'direktor', 'ad2'), os.path.join(HERE, '..', '..', 'direktor', 'db')]
@@ -295,6 +295,66 @@ def test_stary_epizod_teni_gasnet_pri_vkl_a_svezhij_net(h):
     sost = dict(h.c.execute("SELECT klyuch, sostoyanie FROM epizody WHERE rezhim='ten'").fetchall())
     assert sost == {'staryj': 'pogashen', 'svezhij': 'otkryt'}                                # тень рядом с боевым (минуты) не трогаем
     assert 'тень закончилась' in h.c.execute("SELECT pogashen_pochemu FROM epizody WHERE klyuch='staryj'").fetchone()[0]
+
+
+SVOBODEN = '● готово\n\n───\n❯ \n───\n  ? for shortcuts'
+POLDEN = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)                                   # днём по Лондону — порог 30 мин
+
+
+def obhod_zh(tmp_path, monkeypatch, *, okno='pakardev/r9', hod_minut_nazad=40, konec=None, mashina='pakardev', okna=None, minut=0):
+    """Обход указаний с поручением ТОЛЬКО из журнала задач (hod.txt и реестра нет). → (h, db, результат обхода)."""
+    import resheniya  # noqa: F401
+    import store as s
+    import import_tekushchee as imp
+    from test_ad2_import import srez
+    import zavisshie as zv
+    for k, f in (('AD2_RESHENIYA', 'resheniya.jsonl'), ('AD2_REZHIMY', 'rezhimy.json'), ('AD2_STROKI', 'stroki.jsonl')):
+        monkeypatch.setenv(k, str(tmp_path / f))
+    (tmp_path / 'zh').mkdir(exist_ok=True)
+    h = H(tmp_path / 'zh')
+    W = h.v_hod('Z9', POLDEN - timedelta(minutes=hod_minut_nazad), okno=okno)
+    if konec:
+        konec(h, W)
+    vhod = srez(tmp_path / 'vhod')
+    (vhod / 'zadachi.tsv').write_text('Z9\tРаздел\tсуть\t10\t—\t1\t~/remlab-logs/net/brif.md\n', encoding='utf-8')
+    db = tmp_path / 'ad2.sqlite'
+    imp.import_folder(db, vhod)
+    return h, W, db, lambda mn=0: zv.obhod(db, koren=str(tmp_path / 'dom'), now=POLDEN + timedelta(minutes=mn), pauza=0, zhurnal_dir=h.d, mashina=mashina,
+                                           okna=okna or {'r9': 'rabochie:r9'}, pane=lambda o: SVOBODEN)
+
+
+def test_ukazanie_po_porucheniyu_iz_zhurnala_zadach_bez_hod_txt(tmp_path, monkeypatch):
+    h, W, db, run = obhod_zh(tmp_path, monkeypatch)
+    r = run()
+    assert [(x[0], x[2]) for x in r['resheniya']] == [('r9', 'ten')], r
+    t = r['resheniya'][0][1]
+    assert t.startswith('[AD2 → r9] напомни отчёт') and 'журнал задач (zadacha hod)' in t and 'hod.txt' not in t, t
+    assert run(5)['resheniya'] == []                                                           # ждёт подтверждения — не дублирует
+    h.rab('hod', W, POLDEN + timedelta(minutes=6), tekst='сделал шаг')                         # ход рабочего в журнале = подтверждение указания
+    assert run(7)['kontrol'][0][1:3] == ('r9', 'podtverzhdeno')
+
+
+def test_ukazanie_iz_zhurnala_staroe_okno_rabochij_N_daet_klyuch_pN(tmp_path, monkeypatch):
+    h, W, db, run = obhod_zh(tmp_path, monkeypatch, okno='pakardev/рабочий 6', okna={'p6': 'рабочие:рабочий p6'})
+    assert [x[0] for x in run()['resheniya']] == ['p6']
+
+
+@pytest.mark.parametrize('kw', [
+    dict(okno='common/r9'),                                                                    # окно на другой машине — не наше
+    dict(hod_minut_nazad=5),                                                                   # ход свежий
+    dict(konec=lambda h, W: h.rab('sdal', W, POLDEN - timedelta(minutes=30), sha='a' * 40)),     # СДАЛ — ждёт директора
+    dict(konec=lambda h, W: h.rab('zhdu', W, POLDEN - timedelta(minutes=30), kogo='директора', do='2026-12-18T13:00Z')),   # ЖДУ — рабочий ждёт другого
+    dict(okna={'r3': 'rabochie:r3'}),                                                          # окна r9 на машине нет
+], ids=['drugaya-mashina', 'svezhij-hod', 'sdal', 'zhdu', 'net-okna'])
+def test_ukazanie_iz_zhurnala_ne_shlyotsya_kogda_ne_nado(tmp_path, monkeypatch, kw):
+    h, W, db, run = obhod_zh(tmp_path, monkeypatch, **kw)
+    assert run()['resheniya'] == []
+
+
+def test_obeshchal_direktora_ne_dvigaet_hod_rabochego(tmp_path, monkeypatch):
+    """Команда директора по задаче (obeshchal) — не ход рабочего: иначе зависшего напоминание бы не коснулось."""
+    h, W, db, run = obhod_zh(tmp_path, monkeypatch, konec=lambda h, W: h.D('obeshchal', 'Z9', POLDEN - timedelta(minutes=2), tekst='пришлю кадры', kogo='r9'))
+    assert [x[0] for x in run()['resheniya']] == ['r9']
 
 
 def test_ukazaniya_vidyat_okna_r_c_rab_sessii_rabochie_i_staroe_ne_slomano():

@@ -3,7 +3,8 @@
 
 Факты: открытое поручение — последняя строка «директор → pN» в hod.txt задачи реестра (< 100 %), после неё нет строки pN об итоге
 («сдал», «готово», «SHA», «жду слова»…); у рабочего — задача с самым свежим hod.txt. Время — mtime файла (форматы строк разные).
-Окно «рабочие:рабочий pN» — ukazaniya.sostoyanie (занят / диалог / фокус / чужой текст / свободен).
+Z127: поручение берётся ещё и из ЖУРНАЛА ЗАДАЧ — задача в ПРИНЯЛ/ХОД на окне этой машины (rN, cN, rabN, «рабочий N»); ход = последнее событие рабочего.
+Окно «рабочие:рабочий pN» / «rabochie:rN» — ukazaniya.sostoyanie (занят / диалог / фокус / чужой текст / свободен).
 Решения:
   • зависла = открыто, хода нет N мин (днём 30, ночью 23–07 по Лондону 60), окно свободно → указание: 1-е (а), 2-е (б);
     после 2 — эскалация директору один раз и тишина до нового поручения (п. 3: ≤ 2 на поручение);
@@ -83,6 +84,61 @@ def porucheniya(rows, koren):
     return out
 
 
+HOD_ZHURNALA = 'zhurnal:'                                                    # «путь хода» поручения из журнала задач: zhurnal:Z127 (файла hod.txt у него нет)
+HOD_ZHURNALA_REL = 'журнал задач (zadacha hod)'                              # куда рабочему писать ход — слова в тексте указания
+KOMANDY_RABOCHEGO = ('naznacheno', 'prinyal', 'hod', 'zhdu', 'vozvrat')      # ход = событие рабочего (или начало поручения); команды директора по Z (obeshchal и др.) ход не двигают
+
+
+def _epoch(ts):
+    return datetime.fromisoformat(ts.replace('Z', '+00:00')).timestamp()
+
+
+def hody_zhurnala(d=None):
+    """Z127 → {Z: время последнего хода рабочего (epoch)} по событиям журнала задач. Нет журнала / не читается — {}."""
+    import zhurnal_zadach as ZZ
+    try:
+        sob, _ = ZZ.chitat(d)
+        out = {}
+        for e in sob:
+            if e.get('cmd') in KOMANDY_RABOCHEGO and e.get('Z') and e.get('ts'):
+                out[e['Z']] = _epoch(e['ts'])
+        return out
+    except Exception:  # noqa: BLE001 — журнал не мешает обходу по hod.txt
+        return {}
+
+
+def porucheniya_zhurnala(klyuchi_okon, mashina, d=None):
+    """Z127 → {ключ окна: dict(как porucheniya)} — поручение берётся из ЖУРНАЛА ЗАДАЧ (окно → задача), а не из строки «директор → pN» в hod.txt.
+    Открыто — статус ПРИНЯЛ/ХОД на окне ЭТОЙ машины (ЖДУ рабочий ждёт других, СДАЛ/СТОП/ПАУЗА ждут директора — не напоминаем). Ключ окна — как в ukazaniya.okna:
+    «mashina/r3» → 'r3', «mashina/рабочий 6» → 'p6' или 'р6' (какое из имён окна есть). Окно не найдено на машине — задачи нет."""
+    import zhurnal_zadach as ZZ
+    try:
+        st, _ = ZZ.sostoyanie(d)
+    except Exception:  # noqa: BLE001
+        return {}
+    hody = hody_zhurnala(d)
+    out = {}
+    for z, zs in st['z'].items():
+        okno = zs.get('okno') or ''
+        if zs['status'] not in ('PRINYAL', 'HOD') or '/' not in okno or z not in hody:
+            continue
+        m, imya = okno.split('/', 1)
+        if m != mashina:
+            continue
+        num = re.fullmatch(r'рабочий (\d+)', imya)
+        klyuch = next((k for k in ([imya] if not num else ['p' + num[1], 'р' + num[1]]) if k in klyuchi_okon), None)
+        if not klyuch or (klyuch in out and out[klyuch]['mtime'] >= hody[z]):
+            continue
+        out[klyuch] = dict(z=z, hod=HOD_ZHURNALA + z, mtime=hody[z], dir_stroka=f"поручение {zs['por']} (журнал задач)", dir_hash=hsh(zs['por'] or z),
+                           posl='', otkryto=True, vopros=False)
+    return out
+
+
+def mashina_zdes():
+    import socket
+    return socket.gethostname().split('.')[0]
+
+
 def svobodnaya_zadacha(rows, koren):
     """Первая задача реестра < 100 % без исполнителя в «кто», с брифом в «где» (P-069: только из реестра, не придумывать)."""
     for z, f, _ in rows:
@@ -118,8 +174,10 @@ def stroka_direktoru(c, klyuch, tekst, deystvie, rab):
     return True
 
 
-def obhod(db, *, koren=None, okna=None, pane=None, now=None, slot=None, run=subprocess.run, pauza=2.0):
-    """Один обход пп. 2–3. → dict(rezhim, deystvie, resheniya=[(rab, что, почему)], stroki=[…], kontrol=[…])."""
+def obhod(db, *, koren=None, okna=None, pane=None, now=None, slot=None, run=subprocess.run, pauza=2.0, zhurnal_dir=None, mashina=None):
+    """Один обход пп. 2–3. → dict(rezhim, deystvie, resheniya=[(rab, что, почему)], stroki=[…], kontrol=[…]).
+    Z127: поручения — и из hod.txt задач реестра («директор → pN»), и из журнала задач (окно → задача на этой машине; он главнее). Тесты и CI (AD2_BEZ_SETI=1)
+    журнал не читают, пока не дан zhurnal_dir."""
     rezhim = rs.rezhimy()['p2']
     if rezhim == 'off':
         return dict(rezhim=rezhim, resheniya=[], stroki=[], kontrol=[])
@@ -135,7 +193,11 @@ def obhod(db, *, koren=None, okna=None, pane=None, now=None, slot=None, run=subp
     with s.tx(db) as c:
         _, rows = zadachi(c)
         por = porucheniya(rows, koren)
-        mtime = lambda h: os.stat(h).st_mtime if os.path.exists(h) else None  # noqa: E731
+        chitat_zh = zhurnal_dir is not None or os.environ.get('AD2_BEZ_SETI') != '1'
+        hz = hody_zhurnala(zhurnal_dir) if chitat_zh else {}
+        if chitat_zh:
+            por.update(porucheniya_zhurnala(set(okna), mashina or mashina_zdes(), zhurnal_dir))
+        mtime = lambda h: (hz.get(h[len(HOD_ZHURNALA):]) if h.startswith(HOD_ZHURNALA) else os.stat(h).st_mtime if os.path.exists(h) else None)  # noqa: E731
         kontrol = uk.kontrol(c, sost, mtime, ts) if rs.rezhimy()['p3'] != 'off' else []
         for klyuch, rab, itog, ten in kontrol:
             rs.zapisat(c, 'p3', f'{rab}: указание {itog}', 'контроль 15 мин', klyuch,
@@ -145,7 +207,7 @@ def obhod(db, *, koren=None, okna=None, pane=None, now=None, slot=None, run=subp
         for rab, p in sorted(por.items()):
             vozrast = (ts - p['mtime']) / 60
             hhmm = datetime.fromtimestamp(p['mtime'], timezone.utc).astimezone(LONDON).strftime('%H:%M')
-            hod_rel = '~/' + os.path.relpath(p['hod'], koren)
+            hod_rel = HOD_ZHURNALA_REL if p['hod'].startswith(HOD_ZHURNALA) else '~/' + os.path.relpath(p['hod'], koren)
             poruchenie = f"{rab}:{p['z']}:{p['dir_hash']}"
             if p['vopros'] and vozrast >= VOPROS_MIN:
                 t = f"{rab} ({p['z']}) ждёт ответа {int(vozrast)} мин: «{p['posl'][:120]}»"
