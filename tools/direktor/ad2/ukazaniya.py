@@ -28,6 +28,8 @@ SHABLONY = {
 }
 PREFIKS = '[AD2 → {rab}] '
 SESSIYA = 'рабочие'
+SESSII = (SESSIYA, 'rabochie')                                       # common/router — «рабочие»; pakardev с 25.12 — «rabochie» (латиницей)
+IMYA_OKNA = r'рабочий [pр]\d+|r\d+|c\d+|rab\d+'                      # имя окна рабочего целиком
 DEJSTVIE, CEL = 'ukazanie', 'rabochie'                               # разрешение комплекта (grants.action, grants.target)
 K_MIN = 15                                                           # ждать подтверждения, мин
 LIMIT = 2                                                            # указаний на одно поручение
@@ -47,9 +49,15 @@ def tmux(*a, run=subprocess.run):
 
 
 def okna(run=subprocess.run):
-    """Окна «рабочий pN» сессии «рабочие» на этой машине → {'p7': 'рабочие:рабочий p7'}."""
-    out = tmux('list-windows', '-t', SESSIYA, '-F', '#W', run=run) or ''
-    return {w.split()[-1]: f'{SESSIYA}:{w}' for w in out.splitlines() if re.fullmatch(r'рабочий [pр]\d+', w)}
+    """Окна рабочих на этой машине → {ключ: цель tmux}: «рабочий pN» сессии «рабочие» (common/router; ключ 'p7') и rN, cN, rabN сессии «rabochie»
+    (pakardev с 25.12; ключ — имя окна, 'r3', 'c6'). Z127: раньше смотрели одну сессию «рабочие» и только «рабочий pN» — на pakardev окон не было видно."""
+    res = {}
+    for ses in SESSII:
+        out = tmux('list-windows', '-t', ses, '-F', '#W', run=run) or ''
+        for w in out.splitlines():
+            if re.fullmatch(IMYA_OKNA, w):
+                res.setdefault(w.split()[-1], f'{ses}:{w}')
+    return res
 
 
 def panel(okno, run=subprocess.run):

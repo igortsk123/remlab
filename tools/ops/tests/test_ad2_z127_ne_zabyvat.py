@@ -295,3 +295,20 @@ def test_stary_epizod_teni_gasnet_pri_vkl_a_svezhij_net(h):
     sost = dict(h.c.execute("SELECT klyuch, sostoyanie FROM epizody WHERE rezhim='ten'").fetchall())
     assert sost == {'staryj': 'pogashen', 'svezhij': 'otkryt'}                                # тень рядом с боевым (минуты) не трогаем
     assert 'тень закончилась' in h.c.execute("SELECT pogashen_pochemu FROM epizody WHERE klyuch='staryj'").fetchone()[0]
+
+
+def test_ukazaniya_vidyat_okna_r_c_rab_sessii_rabochie_i_staroe_ne_slomano():
+    """ukazaniya.okna: pakardev — сессия «rabochie», окна rN/cN/rabN (ключ — имя окна); common/router — «рабочие», «рабочий pN» (ключ 'pN'); чужие окна — нет."""
+    import ukazaniya as uk
+    okna = {'rabochie': ['r3', 'c6', 'rab2', 'bot', 'shell', 'r10'], 'рабочие': ['рабочий p7', 'рабочий р1', 'sovetnik', 'r2x']}
+
+    def run(argv, **kw):
+        ses = argv[argv.index('-t') + 1]
+        if ses not in okna:
+            return type('R', (), dict(returncode=1, stdout='', stderr='no session'))()
+        return type('R', (), dict(returncode=0, stdout='\n'.join(okna[ses]), stderr=''))()
+    r = uk.okna(run=run)
+    assert r == {'r3': 'rabochie:r3', 'c6': 'rabochie:c6', 'rab2': 'rabochie:rab2', 'r10': 'rabochie:r10',
+                 'p7': 'рабочие:рабочий p7', 'р1': 'рабочие:рабочий р1'}, r
+    okna.pop('рабочие')                                                                       # на pakardev сессии «рабочие» нет — tmux вернул ошибку, не падаем
+    assert sorted(uk.okna(run=run)) == ['c6', 'r10', 'r3', 'rab2']
