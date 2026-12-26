@@ -722,10 +722,12 @@ class Ispolnitel:
         i = str(id_).lower()
         return i.startswith(self.oblast.lower() + '/providers/') and '..' not in i and '?' not in i
 
-    def _gasit(self, r, udalit):
+    def _gasit(self, r, udalit=False):
+        """Остановить вычислительный ресурс. Машины и наборы машин — только `deallocate`, НИКОГДА не удаление (владелец 26.12, TG 5924, 402):
+        диск и сама машина остаются. Параметр `udalit` оставлен ради состояния `gas` в БД сторожа и на машины не действует."""
         i, tip = r['id'], r['tip']
         if tip in ('vm', 'vmss'):
-            return self.az.zapis('DELETE', f"{i}?api-version={API['vm']}") if udalit and tip == 'vm' else self.az.zapis('POST', f"{i}/deallocate?api-version={API['vm']}")
+            return self.az.zapis('POST', f"{i}/deallocate?api-version={API['vm']}")
         if tip == 'ca_job':
             return self.az.zapis('POST', f"{i}/stop?api-version={API['job']}")
         sts = [self.az.zapis('DELETE', f"{d}?api-version={API['oai']}") for d in r.get('razv', []) if d.lower().startswith(i.lower() + '/deployments/') and self.svoj(d)]
@@ -818,7 +820,7 @@ class Ispolnitel:
         stroki = []
         res = {r['id']: r for r in snimok_.get('resursy', []) if r['tip'] in VYCHISLITELNYE and self.svoj(r['id'])}
         rabotayut = {i for i, r in res.items() if r.get('rabotaet')}
-        udalit_vse = bool(rol) and str(rol.get('prichina', '')).startswith('денежный предел')
+        udalit_vse = False                                   # машины не удаляем даже при денежном пределе (владелец 26.12, TG 5924, 402): только deallocate
         cel = {}
         for n in novye:
             if str(n['deistvie']).startswith(('освободить', 'остановить')):
@@ -844,8 +846,8 @@ class Ispolnitel:
                 g['popytok'] += 1
                 g['ts'] = now.isoformat()
                 try:
-                    st = self._gasit(r, g['udalit'])
-                    stroki.append(f"{'удаляю' if g['udalit'] else 'гашу'}: {imya} — принято {st}" if st in (200, 202, 204, 404) else f'❗ не удалось {imya}: код {st}')
+                    st = self._gasit(r)
+                    stroki.append(f"гашу: {imya} — принято {st}" if st in (200, 202, 204, 404) else f'❗ не удалось {imya}: код {st}')
                 except Oshibka as e:
                     stroki.append(f'❗ не удалось {imya}: {e}')
         if rol and not rol_sdelano:

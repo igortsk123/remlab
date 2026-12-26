@@ -455,7 +455,7 @@ def test_нет_id_контроллера_роль_не_снята_и_трево
     assert not sdelano and any('роль не снята' in x for x in stroki) and s.fa.zapisi() == []
 
 
-def test_денежный_предел_удаляет_vm_и_развёртывания_openai_данные_не_трогает(s):
+def test_денежный_предел_выключает_vm_а_не_удаляет_и_снимает_развёртывания_openai_данные_не_трогает(s):
     s.fa.vm('vm1', cpu=90.0, set_b=5e7)
     oai = f'{OBL}/providers/Microsoft.CognitiveServices/accounts/oai1'
     s.fa.oai[oai] = ['gpt-a', 'gpt-b']
@@ -464,9 +464,13 @@ def test_денежный_предел_удаляет_vm_и_развёртыва
     az, sub = AZ.iz_okruzheniya(ENV, 'boevoj', s.fa)
     sn, _ = AZ.snimok(az, sub, 'RemLab', T0, {})
     stroki, gas, _ = AZ.Ispolnitel(az, sub, 'RemLab', KTL).primenit(sn, [], dict(prichina='денежный предел: сутки 200 > 110'), T0, {}, False)
-    assert vmid('vm1') not in s.fa.vms and s.fa.oai[oai] == []
+    # владелец 26.12 (TG 5924, 402): при денежной аварии машины ВЫКЛЮЧАТЬ (deallocate), не удалять — диск и сама машина остаются
+    assert vmid('vm1') in s.fa.vms and s.fa.vms[vmid('vm1')]['run'] is False and s.fa.oai[oai] == []
+    assert any(m == 'POST' and u.split('?')[0].endswith('/deallocate') and vmid('vm1') in u for m, u in s.fa.zapisi())
+    assert not [u for m, u in s.fa.zapisi() if m == 'DELETE' and 'virtualmachines' in u.lower()]   # ни машину, ни диск не удаляем
+    assert not any(x.startswith('удаляю') for x in stroki) and any(x.startswith('гашу: vm1') for x in stroki)
     assert not [u for m, u in s.fa.zapisi() if 'storage' in u.lower()]          # хранилище и его данные не трогаем никогда
-    assert [m for m, u in s.fa.zapisi()].count('DELETE') == 4                    # VM + 2 развёртывания + роль контроллера
+    assert [m for m, u in s.fa.zapisi()].count('DELETE') == 3                    # 2 развёртывания + роль контроллера (машина — не удаляется)
 
 
 def test_job_останавливается_кнопкой_stop(s):
