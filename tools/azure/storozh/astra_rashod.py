@@ -11,8 +11,10 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import azure_storozh as AZ  # noqa: E402  — рядом, как у сторожа
+import gpt_vorota as V  # noqa: E402  — Z113 2.4: общий замок и резерв до запроса
 
 ZHURNAL = '/home/pakar/remlab-logs/T-20261222-azure/rashod-azure.tsv'
+REZERVY = '/home/pakar/remlab-logs/T-20261222-azure/gpt-rezervy.json'   # резервы ворот (режим — рядом, файл `.rezhim`; нет файла — «schitaet»: только считает)
 SUTKI = 30.0          # долл. в сутки на службу gpt (владелец TG 5321/5322, 24.12) — как gpt_sutki в порогах
 MESYAC = 1000.0       # долл. в месяц на службу gpt — как potolki.gpt в порогах
 NA_ZAPROS = 1.0       # запас на один запрос: не начинать, если до потолка меньше
@@ -43,7 +45,23 @@ def za_mesyac():
     return _za(seichas().strftime('%Y-%m'))
 
 
-def pered():
+def otsenka_sverhu(vhod_tokenov, vyhod_tokenov):
+    """Верхняя оценка цены запроса: весь вход как запись в кэш (самая дорогая цена), без чтения из кэша — по формуле и таблице сторожа."""
+    return AZ.cena_zaprosa(MODEL, int(vhod_tokenov), 0, int(vyhod_tokenov))
+
+
+def vorota(id_, summa):
+    """Резерв в воротах ДО запроса. Возвращает (код, строка): в «schitaet»/«proverka» запрос идёт всегда (строка — «отказал бы»), в «otkazy» отказ даёт код 1."""
+    try:
+        r = V.zarezervirovat(REZERVY, ZHURNAL, id_, summa, datetime.now(V.timezone.utc), REZERVY + '.rezhim')
+    except V.Otkaz as e:
+        return 1, f'ворота GPT: СТОП — {e}'
+    if r['reshenie'] == 'otkazano':
+        return 0, f'ворота GPT ({r["rezhim"]}): отказал бы — {"; ".join(r["prichiny"])}; запрос идёт, резерв {summa:.2f} долл. держится до закрытия'
+    return 0, f'ворота GPT ({r["rezhim"]}): резерв {summa:.2f} долл. под номером {id_}'
+
+
+def pered(id_=None, summa=None):
     s = za_segodnya()
     m = za_mesyac()
     print(f'расход gpt за сегодня (по Лондону): {s:.2f} из {SUTKI:.0f} долл.; за месяц {m:.2f} из {MESYAC:.0f}')
@@ -53,6 +71,10 @@ def pered():
     if m + NA_ZAPROS > MESYAC:
         print(f'СТОП: до месячного потолка {MESYAC:.0f} осталось меньше {NA_ZAPROS:.0f} долл. — запрос не делаю')
         return 1
+    if id_:                                                                 # с номером запроса — ещё и резерв в воротах (старые проверки выше остаются как были)
+        rc, stroka = vorota(id_, NA_ZAPROS if summa is None else summa)
+        print(stroka)
+        return rc
     return 0
 
 
@@ -75,7 +97,7 @@ def tokeny_papki(papka):
     return vh, ch, vy
 
 
-def posle(papka, vopros):
+def posle(papka, vopros, id_=None):
     vh, ch, vy = tokeny_papki(papka)
     doll = AZ.cena_zaprosa(MODEL, vh, ch, vy)
     ok = os.path.isfile(os.path.join(papka, 'otvet.md')) and os.path.getsize(os.path.join(papka, 'otvet.md')) > 0
@@ -83,12 +105,20 @@ def posle(papka, vopros):
     with open(ZHURNAL, 'a', encoding='utf-8') as f:
         f.write(st + '\n')
     print(f'расход: вход {vh} (из кэша {ch}), выход {vy}, около {doll:.3f} долл.; за сегодня {za_segodnya():.2f} из {SUTKI:.0f}')
+    if id_:                                                                 # строка расхода уже в журнале — закрываем резерв фактом, ровно раз
+        try:
+            print(f'ворота GPT: резерв {id_} — {V.zakryt(REZERVY, id_, doll, datetime.now(V.timezone.utc))}')
+        except V.Otkaz as e:
+            print(f'ворота GPT: резерв {id_} не закрыт — {e}')
     return 0
 
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['pered']:
-        sys.exit(pered())
+        # pered [<номер запроса> [<вход токенов> <выход токенов>]]
+        a = sys.argv[2:]
+        sm = otsenka_sverhu(a[1], a[2]) if len(a) >= 3 else None
+        sys.exit(pered(a[0] if a else None, sm))
     if sys.argv[1:2] == ['posle'] and len(sys.argv) >= 4:
-        sys.exit(posle(sys.argv[2], sys.argv[3]))
-    sys.exit('режимы: pered | posle <папка> <файл-вопроса>')
+        sys.exit(posle(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) >= 5 else None))
+    sys.exit('режимы: pered [<номер> [<вход> <выход>]] | posle <папка> <файл-вопроса> [<номер>]')

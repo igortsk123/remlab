@@ -168,3 +168,64 @@ def test_komandnaya_stroka(st, capsys):
     assert V.main(['zarezervirovat', st.rez, st.zh, 'cli3']) == 1 and 'СТОП' in capsys.readouterr().out
     # Ворота не трогают чужие дни: старые закрытые резервы не считаются открытыми
     assert V.sostoyanie(st.rez)[:2] == (0, 0.0) and (NOW + timedelta(days=1)) > NOW
+
+
+# ——— 2.4б: подключение astra_rashod (pered / posle) к воротам ———
+import astra_rashod as R  # noqa: E402
+
+
+@pytest.fixture
+def rr(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, 'ZHURNAL', zhurnal(tmp_path, ('2026-12-26 09:00', 2.0)))
+    monkeypatch.setattr(R, 'REZERVY', str(tmp_path / 'gpt-rezervy.json'))
+    monkeypatch.setattr(R, 'seichas', lambda: NOW.astimezone(V.LONDON))
+    monkeypatch.setattr(R, 'datetime', type('D', (), {'now': staticmethod(lambda tz=None: NOW if tz else NOW.astimezone(V.LONDON))}))   # время не настоящее — тест не зависит от дня
+    return R
+
+
+def test_pered_bez_nomera_kak_ran_she_nichego_ne_rezerviruet(rr, capsys):
+    assert rr.pered() == 0
+    assert not os.path.exists(rr.REZERVY)
+
+
+def test_pered_s_nomerom_rezerviruet_i_posle_zakryvaet_faktom_odin_raz(rr, tmp_path, capsys):
+    assert rr.pered('q-1', 3.0) == 0
+    assert 'резерв 3.00 долл. под номером q-1' in capsys.readouterr().out
+    assert V.sostoyanie(rr.REZERVY)[:2] == (1, 3.0)
+    papka = tmp_path / 'otvet'
+    papka.mkdir()
+    (papka / 'sobytiya.jsonl').write_text(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 100000, 'cached_input_tokens': 0, 'output_tokens': 1000}}) + chr(10))
+    (papka / 'otvet.md').write_text('ok')
+    assert rr.posle(str(papka), 'vopros.md', 'q-1') == 0
+    assert 'резерв q-1 — zakryt' in capsys.readouterr().out
+    assert V.sostoyanie(rr.REZERVY)[:2] == (0, 0.0)
+    fakt = json.load(open(rr.REZERVY, encoding='utf-8'))['q-1']['fakt']
+    assert fakt > 0.5 and fakt == pytest.approx(R.AZ.cena_zaprosa(R.MODEL, 100000, 0, 1000), abs=1e-6)   # закрыто фактом, не нулём и не оценкой
+    assert rr.posle(str(papka), 'vopros.md', 'q-1') == 0
+    assert 'резерв q-1 — uzhe' in capsys.readouterr().out                                  # второй раз — ничего не закрывает
+
+
+def test_posle_bez_nomera_ne_trogaet_vorota(rr, tmp_path):
+    papka = tmp_path / 'o2'
+    papka.mkdir()
+    assert rr.posle(str(papka), 'v.md') == 0
+    assert not os.path.exists(rr.REZERVY)
+
+
+def test_vorota_v_rezhime_schitaet_ne_ostanavlivayut_a_v_otkazy_ostanavlivayut(rr, capsys):
+    assert rr.pered('big-1', 29.0) == 0                                                    # старые проверки пройдены, ворота «отказал бы» — запрос идёт
+    assert 'отказал бы' in capsys.readouterr().out
+    open(rr.REZERVY + '.rezhim', 'w').write('otkazy')
+    assert rr.pered('big-2', 29.0) == 1
+    assert 'ворота GPT: СТОП' in capsys.readouterr().out
+
+
+def test_staryj_potolok_ostayotsya_i_do_vorot(rr, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(R, 'ZHURNAL', zhurnal(tmp_path, ('2026-12-26 09:00', 29.5)))
+    assert rr.pered('x-1', 1.0) == 1 and 'СТОП: до суточного потолка' in capsys.readouterr().out
+    assert not os.path.exists(rr.REZERVY)                                                  # отказ старой проверкой — резерва нет
+
+
+def test_otsenka_sverhu_idet_po_samoj_dorogoj_cene_bez_kesha():
+    assert R.otsenka_sverhu(100_000, 0) == pytest.approx(1.0)
+    assert R.otsenka_sverhu(100_000, 1_000) > R.otsenka_sverhu(100_000, 0)
