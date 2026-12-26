@@ -95,9 +95,26 @@ SUFFIKS_BOEVOJ = '|boevoj'                             # ключ срабаты
 SHEMA = '''
 CREATE TABLE IF NOT EXISTS rashod(ts TEXT NOT NULL, summa REAL NOT NULL, resurs TEXT, chto TEXT);
 CREATE TABLE IF NOT EXISTS srabatyvaniya(ts TEXT NOT NULL, klyuch TEXT NOT NULL UNIQUE, resurs TEXT, prichina TEXT, deistvie TEXT, schet INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS incidenty(ik TEXT NOT NULL, vid TEXT NOT NULL, otkryt TEXT NOT NULL, posl TEXT NOT NULL, PRIMARY KEY(ik, vid));
 CREATE TABLE IF NOT EXISTS sostoyanie(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vvod(ts TEXT NOT NULL, vid TEXT NOT NULL, znachenie TEXT NOT NULL);
 '''
+
+
+OKNO_INCIDENTA_MIN = 30       # инцидент (ресурс + причина) открыт, пока причина видна; закрывается, когда её не видно больше этого окна (тики идут раз в 1–2 мин; сбой чтения Azure дольше окна закрывает инцидент — вернувшись, он считается заново) (Z113 2.2, P0-1)
+
+
+def incident_prodolzhaetsya(c, now, res, prichina, rezhim):
+    """Один инцидент = один ресурс + одна причина, пока она видна без перерыва больше окна; повтор внутри окна — тот же инцидент (счёт не растёт, в чат не пишем),
+    а смена часа/дня на границе периода его не режет. Боевой и пробный инциденты раздельны. Возвращает True, если инцидент уже открыт и продолжается."""
+    ik = f"{res}|{str(prichina).split(':')[0]}"
+    vid = 'boevoj' if rezhim == 'boevoj' else 'proba'
+    r = c.execute('SELECT posl FROM incidenty WHERE ik=? AND vid=?', (ik, vid)).fetchone()
+    if r and 0 <= (now - utc(r[0])).total_seconds() <= OKNO_INCIDENTA_MIN * 60:
+        c.execute('UPDATE incidenty SET posl=? WHERE ik=? AND vid=?', (now.isoformat(), ik, vid))
+        return True
+    c.execute('INSERT OR REPLACE INTO incidenty VALUES (?,?,?,?)', (ik, vid, now.isoformat(), now.isoformat()))
+    return False
 
 
 def utc(s):
@@ -571,6 +588,8 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                         sost_zapisat(c, 'v_zhurnal', vidno)
                         tihie.append(Stroka(f'{pr}: {res.rsplit("/", 1)[-1]} — расход считается по счёту Azure; ничего не выключено'))
                     continue
+                if incident_prodolzhaetsya(c, now, res, pr, rezhim):
+                    continue                                 # тот же инцидент: не новое срабатывание (Z113 2.2)
                 sc = 0 if res in uchteno else sc
                 # Запись «сделал бы» (чтение) и запись «сделал» (боевой) — разные: иначе срабатывание, увиденное в режиме чтения,
                 # молча гасит то же срабатывание в боевом (проверка 24.12: чтение → боевой не снимал). Боевой заменяет запись чтения, счёт не удваивается.

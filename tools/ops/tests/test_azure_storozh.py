@@ -142,6 +142,36 @@ def test_rashod_vyshe_normy_gasit_vinovnika(g):
     assert [(n['resurs'], n['deistvie']) for n in r['novye']] == [('a', 'освободить виновника')]
 
 
+# ── Z113 2.2 (P0-1): счёт срабатываний — по инцидентам, а не по часам ──────────────────────────────────────────────────────────────────────
+def test_incident_odin_cherez_granitsu_chasa_ne_schitaetsya_tri_raza(g):
+    """Расход выше нормы, гасить нечего (машин нет): раньше ключ содержал час → каждый час «новое» срабатывание, на третьем у контроллера снимали право. Теперь это один инцидент."""
+    g.c.execute('INSERT INTO rashod VALUES (?,?,?,?)', ((T0 - timedelta(minutes=30)).isoformat(), 80, None, 'x'))
+    novye = []
+    for k in range(0, 31):                                                         # 5 часов, тик раз в 10 минут, через несколько границ часа
+        r = g.tik(T0 + timedelta(minutes=10 * k), [])
+        novye += r['novye']
+    assert len(novye) == 1 and novye[0]['deistvie'] == 'освободить виновника', novye
+    assert r['schetchik'] == 1 and not r['rol']                                    # права не сняты
+
+
+def test_dva_raznyh_resursa_dva_incidenta(g):
+    g.c.execute('INSERT INTO rashod VALUES (?,?,?,?)', ((T0 - timedelta(minutes=30)).isoformat(), 11, None, 'x'))
+    r1 = g.tik(T0, [vm('a'), vm('d', sku='Standard_D8as_v5')])
+    r2 = g.tik(T0 + timedelta(minutes=1), [vm('d', sku='Standard_D8as_v5')])        # «a» освобождена, виновник теперь другой ресурс — отдельный инцидент
+    assert [n['resurs'] for n in r1['novye']] == ['a'] and [n['resurs'] for n in r2['novye']] == ['d'] and r2['schetchik'] == 2
+
+
+def test_incident_zakryvaetsya_posle_okna_i_probnyj_s_boevym_razdeleny(g):
+    c = g.c
+    assert G.incident_prodolzhaetsya(c, T0, 'r', 'расход выше нормы: час 1', 'chitat') is False                  # открыт
+    assert G.incident_prodolzhaetsya(c, T0 + timedelta(minutes=10), 'r', 'расход выше нормы: час 2', 'chitat') is True      # причина та же, цифры другие
+    assert G.incident_prodolzhaetsya(c, T0 + timedelta(minutes=10), 'r', 'расход выше нормы: час 2', 'boevoj') is False    # боевой — отдельный
+    assert G.incident_prodolzhaetsya(c, T0 + timedelta(minutes=10), 'r2', 'расход выше нормы: час 2', 'chitat') is False    # другой ресурс — другой
+    assert G.incident_prodolzhaetsya(c, T0 + timedelta(minutes=10), 'r', 'нет в заказах контроллера', 'chitat') is False   # другая причина — другой
+    assert G.incident_prodolzhaetsya(c, T0 + timedelta(minutes=10 + G.OKNO_INCIDENTA_MIN), 'r', 'расход выше нормы: час 3', 'chitat') is True    # ровно окно — ещё тот же
+    assert G.incident_prodolzhaetsya(c, T0 + timedelta(minutes=10 + 2 * G.OKNO_INCIDENTA_MIN + 1), 'r', 'расход выше нормы: час 4', 'chitat') is False   # перерыв больше окна — закрыт, снова открыт
+
+
 def test_puls_storozha_prinimaet_kontroller(g, tmp_path):
     """Связка: пульс сторожа — контроллер больше не пишет «сторож молчит»; другие пороги у сторожа — отказ.
     Пробный сторож (`proba`) гасить не умеет — контроллер ему не верит; боевой (тот же пульс с `rezhim=boevoj`) — верит (Z113, k6)."""
