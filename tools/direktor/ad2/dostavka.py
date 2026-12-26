@@ -198,6 +198,24 @@ def sverit(db, rid, zapisi=None):
     return tr.reshit(rid, r[0], d.TARGET.split('/')[1], tr.sobrat(ot, do) if zapisi is None else zapisi, ot, do)
 
 
+def klyuch_kvitancii(c, rid, n, mashina):
+    """Ключ квитанции выпуска. Номер сообщения у каждого бота свой (бот машины — свой чат с владельцем), поэтому один и тот же номер у выпусков РАЗНЫХ машин — не повтор
+    (разбор 26.12: «номер 5799 уже у другого выпуска» — 5799 держал выпуск 20.12 бота другой машины, обход встал). Обычный ключ — [получатель, номер]. Он занят выпуском той же
+    машины — Conflict, как прежде (тот же бот не выдаёт номер дважды). Занят выпуском другой машины или старой записью без машины (событие транспорта её не называет) —
+    ключ [получатель, номер, машина]: читатели берут [1], прежние ключи не правятся. Машины нет — прежняя строгость."""
+    prostoj = s.encode([d.TARGET, n])
+    zan = c.execute('SELECT report FROM deliveries WHERE receipt=? AND report<>?', (prostoj, rid)).fetchone()
+    if not zan:
+        return prostoj
+    s.check(mashina, f'номер {n} уже у другого выпуска')
+    ev = c.execute("SELECT details FROM history WHERE subject=? AND kind='ad2.transport' ORDER BY seq DESC LIMIT 1", (zan[0],)).fetchone()
+    ta = json.loads(ev[0]).get('mashina') if ev else None
+    s.check(ta != mashina, f'номер {n} уже у другого выпуска')
+    klyuch = s.encode([d.TARGET, n, mashina])
+    s.check(not c.execute('SELECT 1 FROM deliveries WHERE receipt=? AND report<>?', (klyuch, rid)).fetchone(), f'номер {n} уже у другого выпуска')
+    return klyuch
+
+
 def zapisat(c, rid, v, *, peredan=None, pozdno=False):
     """Перенести решение транспорта в состояние доставки. pozdno — выпуск прошлого слота: не отправлялся или отклонён → failed."""
     sost = c.execute('SELECT state FROM deliveries WHERE report=?', (rid,)).fetchone()[0]
@@ -206,10 +224,13 @@ def zapisat(c, rid, v, *, peredan=None, pozdno=False):
     sobytie.update(otpravleno=kontrolnaya_summa(c, rid, z))                # Z110 п. 2: сумма и размеры ИМЕННО отправленного текста — в историю, рядом с суммой выпуска
     if v['ishod'] == 'confirmed':
         n = z['nomera'][0]
-        zanyat = c.execute("SELECT report FROM deliveries WHERE receipt=? AND report<>?", (s.encode([d.TARGET, n]), rid)).fetchone()
-        s.check(not zanyat, f'номер {n} уже у другого выпуска')
+        klyuch = klyuch_kvitancii(c, rid, n, z.get('mashina'))
         bylo = sost
-        d.receipt(c, rid, d.TARGET, n)
+        if klyuch == s.encode([d.TARGET, n]):
+            d.receipt(c, rid, d.TARGET, n)
+        else:                                                                # тот же номер у выпуска другой машины: те же проверки, что в d.receipt, ключ с машиной
+            s.check(c.execute('SELECT recipient FROM reports WHERE id=?', (rid,)).fetchone() == (d.TARGET,))
+            s.ack(c, rid, klyuch)
         if bylo != 'confirmed':
             s.audit(c, 'ad2.transport', rid, **sobytie)
             if v['povtory']:

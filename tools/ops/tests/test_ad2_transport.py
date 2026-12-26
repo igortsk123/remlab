@@ -176,3 +176,63 @@ def test_komanda_i_bolshoj_fajl(mir, tmp_path):
     r = vydat('09:17')
     p = subprocess.run(sh[:3] + [r['vypusk'], '-', 'tg-test/1'], capture_output=True, text=True, env=dict(os.environ, AD2_PY=sys.executable))
     assert p.returncode == 4 and 'НЕ подтверждено' in p.stderr
+
+
+def _dva_vypuska(mir):
+    akt, raz, vydat = mir
+    r1 = vydat('09:02')
+    raz.otpravka(r1['tekst'])
+    return akt, raz, vydat, r1
+
+
+def test_tot_zhe_nomer_u_vypuska_drugoj_mashiny_ne_konflikt(mir, monkeypatch):
+    """26.12: номер 5799 держал выпуск 20.12 бота другой машины — у каждого бота свои номера в одном чате; обход вставал «уже у другого выпуска»."""
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: 'mashina-A')
+    akt, raz, vydat, r1 = _dva_vypuska(mir)
+    assert dv.kvitanciya(akt, r1['vypusk'])['state'] == 'confirmed'
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: 'mashina-B')
+    r2 = vydat('09:17')
+    raz.otpravka(r2['tekst'])                                                                   # тот же «sent (id: 8083)» другого бота
+    assert dv.kvitanciya(akt, r2['vypusk'])['state'] == 'confirmed'
+    (st1, rc1), _ = sost(akt, r1['vypusk'])
+    (st2, rc2), sob = sost(akt, r2['vypusk'])
+    assert json.loads(rc1) == ['tg-test/1', '8083'] and json.loads(rc2) == ['tg-test/1', '8083', 'mashina-B']   # прежний ключ цел; читатели берут [1]
+    assert [e for e in sob if e[0] == 'ad2.transport'][0][1]['mashina'] == 'mashina-B'
+
+
+def test_tot_zhe_nomer_u_toj_zhe_mashiny_po_prezhnemu_konflikt(mir, monkeypatch):
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: 'mashina-A')
+    akt, raz, vydat, r1 = _dva_vypuska(mir)
+    dv.kvitanciya(akt, r1['vypusk'])
+    r2 = vydat('09:17')
+    raz.otpravka(r2['tekst'])
+    with pytest.raises(s.Conflict, match='уже у другого выпуска'):
+        dv.kvitanciya(akt, r2['vypusk'])
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: 'mashina-B')                       # новый выпуск сверяет незакрытый r2 уже как выпуск машины B: ключ B свободен
+    r3 = vydat('09:32')
+    assert json.loads(sost(akt, r2['vypusk'])[0][1]) == ['tg-test/1', '8083', 'mashina-B']
+    raz.otpravka(r3['tekst'])                                                                   # тот же номер у B второй раз — конфликт, как прежде
+    with pytest.raises(s.Conflict, match='уже у другого выпуска'):
+        dv.kvitanciya(akt, r3['vypusk'])
+
+
+def test_staraya_zapis_bez_mashiny_ne_blokiruet_novuyu_mashinu(mir, monkeypatch):
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: '')                                   # прежняя запись: машина в событии не названа
+    akt, raz, vydat, r1 = _dva_vypuska(mir)
+    dv.kvitanciya(akt, r1['vypusk'])
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: 'mashina-B')
+    r2 = vydat('09:17')
+    raz.otpravka(r2['tekst'])
+    assert dv.kvitanciya(akt, r2['vypusk'])['state'] == 'confirmed'
+    assert json.loads(sost(akt, r2['vypusk'])[0][1]) == ['tg-test/1', '8083', 'mashina-B']
+
+
+def test_bez_mashiny_u_novogo_zanyatyj_nomer_konflikt(mir, monkeypatch):
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: 'mashina-A')
+    akt, raz, vydat, r1 = _dva_vypuska(mir)
+    dv.kvitanciya(akt, r1['vypusk'])
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: '')
+    r2 = vydat('09:17')
+    raz.otpravka(r2['tekst'])
+    with pytest.raises(s.Conflict, match='уже у другого выпуска'):
+        dv.kvitanciya(akt, r2['vypusk'])
