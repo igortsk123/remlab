@@ -148,6 +148,9 @@ class FakeAzure:
                 del self.sv[i]
                 return 200
             return 405
+        if method == 'POST' and i.endswith('/stop') and i[:-5] in self.sv and self.sv[i[:-5]]['type'] == 'Microsoft.Web/sites':
+            self.sv[i[:-5]]['props']['state'] = 'Stopped'
+            return 200
         if method == 'POST' and i.endswith('/stop') and i[:-5] in self.sv and self.sv[i[:-5]]['type'] == 'Microsoft.DBforPostgreSQL/flexibleServers':
             self.sv[i[:-5]]['props']['state'] = 'Stopped'
             return 202
@@ -1164,13 +1167,13 @@ def test_proba_i_chitat_ne_gasyat_boevoe_srabatyvanie_vtoroj_raz(s):
 # ── потолки сервисов плана по счёту Azure (директор 25.12, ❓57): данные и секреты сторож не стирает ──────────────────────────────────────────
 # № → (тип ресурса, имя, kind, ServiceName и Meter строки счёта, ключ потолка, что делает: метод и признак в адресе)
 SV = {
-    4: ('Microsoft.CognitiveServices/accounts', 'remlab-docint-uk', 'FormRecognizer', ('Cognitive Services', 'S0 Read Pages Document'), 'docint', 'DELETE', ''),
+    4: ('Microsoft.CognitiveServices/accounts', 'remlab-docint-uk', 'FormRecognizer', ('Cognitive Services', 'S0 Read Pages Document'), 'docint', None, ''),
     5: ('Microsoft.Storage/storageAccounts', 'remlabblobhot', 'StorageV2', ('Storage', 'Hot LRS Data Stored'), 'blob', 'PATCH', ''),
     6: ('Microsoft.Storage/storageAccounts', 'remlabblobcool', 'StorageV2', ('Storage', 'Cool LRS Data Stored'), 'kopii', 'PATCH', ''),
     7: ('Microsoft.ContainerRegistry/registries', 'remlabacr', None, ('Container Registry', 'Standard Registry Unit'), 'acr', None, ''),
     8: ('Microsoft.ServiceBus/namespaces', 'remlab-sb-uk', None, ('Service Bus', 'Standard Base Unit'), 'ochered', None, ''),
-    9: ('Microsoft.OperationalInsights/workspaces', 'remlab-law-uk', None, ('Log Analytics', 'Data Ingestion'), 'monitor', 'DELETE', ''),
-    11: ('Microsoft.Web/sites', 'remlab-func', 'functionapp', ('Functions', 'Execution Time'), 'funkcii', 'DELETE', ''),
+    9: ('Microsoft.OperationalInsights/workspaces', 'remlab-law-uk', None, ('Log Analytics', 'Data Ingestion'), 'monitor', None, ''),
+    11: ('Microsoft.Web/sites', 'remlab-func', 'functionapp', ('Functions', 'Execution Time'), 'funkcii', 'POST', '/stop'),
     12: ('Microsoft.DBforPostgreSQL/flexibleServers', 'remlab-pg-uk', None, ('Azure Database for PostgreSQL', 'B2s Compute'), 'postgres', 'POST', '/stop'),
 }
 POTOLKI_SV = P.PO_UMOLCHANIYU['potolki']
@@ -1248,10 +1251,11 @@ def test_funkcii_snachala_prilozhenie_potom_plan(s):
     sait = s.fa.servis('Microsoft.Web/sites', 'remlab-func', 11, kind='functionapp')
     plan = s.fa.servis('Microsoft.Web/serverfarms', 'remlab-plan', 11)
     s.tik('boevoj')
-    assert sait not in s.fa.sv and plan in s.fa.sv                           # приложение удалено, план ждёт (с приложением Azure отказал бы)
-    assert all(not u.startswith(AZ.ARM + plan) for _, u in s.fa.zapisi())
-    s.tik('boevoj', T0 + timedelta(minutes=2))
-    assert plan not in s.fa.sv and not s.fa.sv
+    assert sait in s.fa.sv and plan in s.fa.sv and s.fa.sv[sait]['props']['state'] == 'Stopped'     # приложение остановлено, не удалено; план не трогаем
+    assert [m for m, _ in s.fa.zapisi()] == ['POST'] and all(not u.startswith(AZ.ARM + plan) for _, u in s.fa.zapisi())
+    for k in range(1, 4):
+        s.tik('boevoj', T0 + timedelta(minutes=2 * k))
+    assert [m for m, _ in s.fa.zapisi()] == ['POST'] and sait in s.fa.sv and plan in s.fa.sv       # второй раз не трогаем
 
 
 def test_sejf_klyuchej_tolko_trevoga_nikogda_ne_udalyaetsya_i_ne_zakryvaetsya(s):
@@ -1449,7 +1453,9 @@ def test_dejstvie_servisa_tolko_po_nomeru_i_tipu_svoej_gruppy(s):
     assert isp.dejstvie_servisa(dict(id=i, tip='postgres', nomer=5)) is None
     assert isp.dejstvie_servisa(dict(id=i, tip='postgres', nomer=None)) is None
     assert isp.dejstvie_servisa(dict(id=i.replace('RemLab', 'Drugaya'), tip='postgres', nomer=12)) is None   # чужая группа
-    for tip_, nomer_ in (('acr', 7), ('servicebus', 8)):                           # реестр образов и очередь — только тревога (владелец 26.12, TG 5924, 402)
+    assert isp.dejstvie_servisa(dict(id=f'{OBL}/providers/Microsoft.Web/sites/remlab-func', tip='funkcii', nomer=11))[1:3] == ('POST', f'{OBL}/providers/Microsoft.Web/sites/remlab-func/stop?api-version=2022-09-01')
+    assert isp.dejstvie_servisa(dict(id=f'{OBL}/providers/Microsoft.Web/serverfarms/remlab-plan', tip='funkcii_plan', nomer=11)) is None      # план остановить нельзя
+    for tip_, nomer_ in (('acr', 7), ('servicebus', 8), ('docint', 4), ('law', 9)):                           # реестр образов и очередь — только тревога (владелец 26.12, TG 5924, 402)
         assert isp.dejstvie_servisa(dict(id=f'{OBL}/providers/' + ('Microsoft.ContainerRegistry/registries/remlabacr' if nomer_ == 7 else 'Microsoft.ServiceBus/namespaces/remlab-sb-uk'), tip=tip_, nomer=nomer_)) is None
     assert isp.dejstvie_servisa(dict(id=f'{OBL}/providers/Microsoft.KeyVault/vaults/kv', tip='keyvault', nomer=10)) is None   # сейф — никогда
     assert isp.dejstvie_servisa(dict(id=f'{OBL}/providers/Microsoft.Storage/storageAccounts/remlabblobhot', tip='blob', nomer=5))[1] == 'PATCH'
@@ -1483,17 +1489,17 @@ def test_prava_roli_dlya_servisov_dannye_i_sekrety_ne_stirayutsya():
     rol = set(G.ROL_DEJSTVIYA)
     for p in ('Microsoft.Storage/storageAccounts/read', 'Microsoft.KeyVault/vaults/read', 'Microsoft.ServiceBus/namespaces/read', 'Microsoft.ContainerRegistry/registries/read',
               'Microsoft.OperationalInsights/workspaces/read', 'Microsoft.DBforPostgreSQL/flexibleServers/read', 'Microsoft.Web/sites/read', 'Microsoft.Web/serverfarms/read',
-              'Microsoft.Storage/storageAccounts/write', 'Microsoft.DBforPostgreSQL/flexibleServers/stop/action',
-              'Microsoft.OperationalInsights/workspaces/delete', 'Microsoft.Web/sites/delete', 'Microsoft.Web/serverfarms/delete',
-              'Microsoft.CognitiveServices/accounts/delete'):
+              'Microsoft.Storage/storageAccounts/write', 'Microsoft.DBforPostgreSQL/flexibleServers/stop/action', 'Microsoft.Web/sites/stop/action'):
         assert p in rol, p
-    for p in ('Microsoft.ContainerRegistry/registries/delete', 'Microsoft.ServiceBus/namespaces/delete',                       # реестр образов и очередь — только тревога (26.12, TG 5924, 402)
+    for p in ('Microsoft.ContainerRegistry/registries/delete', 'Microsoft.ServiceBus/namespaces/delete',                       # сторож ничего не удаляет (26.12, TG 5924, 402)
+              'Microsoft.OperationalInsights/workspaces/delete', 'Microsoft.Web/sites/delete', 'Microsoft.Web/serverfarms/delete', 'Microsoft.CognitiveServices/accounts/delete',
               'Microsoft.Storage/storageAccounts/delete', 'Microsoft.KeyVault/vaults/delete', 'Microsoft.KeyVault/vaults/write', 'Microsoft.DBforPostgreSQL/flexibleServers/delete',
               'Microsoft.DBforPostgreSQL/flexibleServers/write', 'Microsoft.Storage/storageAccounts/listKeys/action', 'Microsoft.KeyVault/vaults/secrets/read'):
         assert p not in rol, p                                                      # хранилище, сейф и база стираться не могут — прав нет вовсе
     assert not [a for a in rol if '*' in a or a.lower().startswith('microsoft.keyvault/') and not a.endswith('/read')]
     assert {a for a in rol if a.endswith('/write')} == {'Microsoft.Storage/storageAccounts/write'}                # единственная запись — закрыть доступ хранилища
     assert [a for a in rol if a.lower().endswith('/delete') and 'storage' in a.lower()] == []
+    assert [a for a in rol if a.lower().endswith('/delete') and not a.startswith(('Microsoft.Authorization/roleAssignments', 'Microsoft.CognitiveServices/accounts/deployments'))] == []      # кроме снятия роли контроллера и развёртываний GPT (их «снимают», данных там нет) — прав удаления нет
 
 
 def test_servisy_storozha_sovpadayut_s_ispolnitelem_potolkami_i_botom():
@@ -1504,7 +1510,8 @@ def test_servisy_storozha_sovpadayut_s_ispolnitelem_potolkami_i_botom():
         assert sp['potolok'] in P.PO_UMOLCHANIYU['potolki'], n                    # потолок сервиса есть в файле порогов
         assert CZ.PO_NOMERU[n][4] == sp['potolok'], n                             # и тот же ключ, что в «Сервисах» бота
         assert sp['tipy'] <= G.IZVESTNYE, n                                       # известный тип: без тревоги «неизвестный ресурс»
-    assert {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'не трогать, ❗'} == {7, 8, 10} and {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'удалить'} == {4, 9, 11}
+    assert {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'не трогать, ❗'} == {4, 7, 8, 9, 10} and {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'остановить приложение'} == {11}
+    assert 'удалить' not in AZ.DEJSTVIE_NOMERA.values() and not hasattr(AZ, 'API_UDALENIYA')                          # удаление сервисов у сторожа убрано совсем
     assert {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'закрыть доступ'} == {5, 6} and AZ.DEJSTVIE_NOMERA[12] == 'выключить'
 
 

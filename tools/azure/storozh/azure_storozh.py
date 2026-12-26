@@ -43,9 +43,8 @@ VYCHISLITELNYE = ('vm', 'vmss', 'ca_job', 'openai')
 # Тот же список — remlab_guard.SERVISY_STOROZHA (тест сверяет). Тип не сходится с номером — ничего не трогаем, только ❗.
 TIPY_NOMERA = {4: {'docint'}, 5: {'blob'}, 6: {'blob'}, 7: {'acr'}, 8: {'servicebus'}, 9: {'law'}, 10: {'keyvault'}, 11: {'funkcii', 'funkcii_plan'}, 12: {'postgres'}}
 TIPY_SERVISOV = {t_ for v in TIPY_NOMERA.values() for t_ in v}
-# что делает сторож при потолке (по номеру): закрыть доступ, остановить, удалить; Key Vault, реестр образов (7) и очередь (8) — не трогает, только ❗
-DEJSTVIE_NOMERA = {4: 'удалить', 5: 'закрыть доступ', 6: 'закрыть доступ', 7: 'не трогать, ❗', 8: 'не трогать, ❗', 9: 'удалить', 10: 'не трогать, ❗', 11: 'удалить', 12: 'выключить'}
-API_UDALENIYA = {'docint': 'cs', 'acr': 'acr', 'servicebus': 'sb', 'law': 'law', 'funkcii': 'web', 'funkcii_plan': 'web'}
+# что делает сторож при потолке (по номеру): закрыть доступ, остановить; удалять не умеет ничего (владелец 26.12, TG 5924, 402); остальные — только ❗
+DEJSTVIE_NOMERA = {4: 'не трогать, ❗', 5: 'закрыть доступ', 6: 'закрыть доступ', 7: 'не трогать, ❗', 8: 'не трогать, ❗', 9: 'не трогать, ❗', 10: 'не трогать, ❗', 11: 'остановить приложение', 12: 'выключить'}
 ZAKRYT_DOSTUP = {'publicNetworkAccess': 'Disabled', 'allowBlobPublicAccess': False, 'allowSharedKeyAccess': False}
 
 
@@ -345,6 +344,9 @@ def _snimok(az, sub, grupa, now, videl):
             elif tip == 'postgres' and r['nomer'] == 12:
                 r['sostoyanie'] = str((az.get(f"{id_}?api-version={API['pg']}").get('properties') or {}).get('state') or '').lower()
                 r['aktivno'] = r['sostoyanie'] not in ('stopped', 'disabled')    # состояния нет — считаем «работает»
+            elif tip == 'funkcii' and r['nomer'] == 11:
+                r['sostoyanie'] = str((az.get(f"{id_}?api-version={API['web']}").get('properties') or {}).get('state') or '').lower()
+                r['aktivno'] = r['sostoyanie'] != 'stopped'
         resursy.append(r)
     diski = sum(float((d.get('properties') or {}).get('diskSizeGB') or 0)
                 for d in az.get_vse(f"{oblast}/providers/Microsoft.Compute/disks?api-version={API['disk']}"))
@@ -743,9 +745,11 @@ class Ispolnitel:
             return ('закрываю доступ', 'PATCH', f"{i}?api-version={API['sa']}", json.dumps({'properties': ZAKRYT_DOSTUP}).encode())
         if de == 'выключить':
             return ('выключаю', 'POST', f"{i}/stop?api-version={API['pg']}", None)
-        if de == 'удалить':
-            return ('удаляю', 'DELETE', f"{i}?api-version={API[API_UDALENIYA[r['tip']]]}", None)
-        return None                                          # Key Vault и всё, что не названо: только ❗ (его пишет лестница)
+        if de == 'остановить приложение':
+            if r['tip'] != 'funkcii':
+                return None                                  # план приложений остановить нельзя: останавливаем приложения
+            return ('выключаю', 'POST', f"{i}/stop?api-version={API['web']}", None)
+        return None                                          # Key Vault, реестр образов, очередь, Document Intelligence, Log Analytics: только ❗ (его пишет лестница)
 
     def primenit_servisy(self, snimok_, celi, now, gas):
         """Потолки сервисов: celi — [{id, nomer}] ресурсов, чей сервис превысил месячный потолок (из СВЕЖЕГО чтения). Возвращает (строки журнала, gas, снятое для возврата).

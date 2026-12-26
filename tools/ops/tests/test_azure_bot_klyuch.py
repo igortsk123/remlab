@@ -4944,7 +4944,8 @@ def test_trevoga_stroki_ispolnitelya_servisov_i_raskhod_ne_chitaetsya(tmp_path):
 def test_bot_znaet_vse_slova_storozha_dlya_potolkov_servisov():
     for sp in RG.SERVISY_STOROZHA.values():
         assert TE._DEISTVIE.match(f"{sp['glagol']}: {HR} — потолок сервиса «{sp['imya']}»: месяц 1.00 долл. ≥ 1 (+0)"), sp['glagol']
-    assert set(TE.SERVIS_KARTOCHKI) == {sp['glagol'] for sp in RG.SERVISY_STOROZHA.values()} - {'не трогать, ❗'}
+    assert set(TE.SERVIS_KARTOCHKI) - {'удалить'} == {sp['glagol'] for sp in RG.SERVISY_STOROZHA.values()} - {'не трогать, ❗'}      # «удалить» — карточка только для старых строк журнала
+    assert 'удалить' not in {sp['glagol'] for sp in RG.SERVISY_STOROZHA.values()}                                               # сторож ничего не удаляет (26.12, TG 5924, 402)
 
 
 # ── § 5 «Пороги денег»: граница числа и «Час: X из N» (директор 25.12) ───────────────────────────────────────────────────────────────────

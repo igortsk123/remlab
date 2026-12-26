@@ -43,14 +43,14 @@ ZAKAZ_MASSA = 3                                                              # �
 # сторож остановит снова), Key Vault, реестр образов и очередь — только ❗ (владелец 26.12, TG 5924, 402); остальные три — удалить (журналы пересоздаются; решение по ним — шаг 2.9б).
 # Тот же список номеров — azure_storozh.TIPY_NOMERA / DEJSTVIE_NOMERA (тест сверяет), потолки — файл порогов и «Сервисы» бота.
 SERVISY_STOROZHA = {
-    4: dict(imya='Document Intelligence', potolok='docint', glagol='удалить', tipy={'docint'}),
+    4: dict(imya='Document Intelligence', potolok='docint', glagol='не трогать, ❗', tipy={'docint'}),
     5: dict(imya='Blob Hot', potolok='blob', glagol='закрыть доступ', tipy={'blob'}),
     6: dict(imya='Blob Cool', potolok='kopii', glagol='закрыть доступ', tipy={'blob'}),
     7: dict(imya='Container Registry', potolok='acr', glagol='не трогать, ❗', tipy={'acr'}),
     8: dict(imya='Service Bus', potolok='ochered', glagol='не трогать, ❗', tipy={'servicebus'}),
-    9: dict(imya='Log Analytics', potolok='monitor', glagol='удалить', tipy={'law'}),
+    9: dict(imya='Log Analytics', potolok='monitor', glagol='не трогать, ❗', tipy={'law'}),
     10: dict(imya='Key Vault', potolok='sejf', glagol='не трогать, ❗', tipy={'keyvault'}),
-    11: dict(imya='Functions', potolok='funkcii', glagol='удалить', tipy={'funkcii', 'funkcii_plan'}),
+    11: dict(imya='Functions', potolok='funkcii', glagol='остановить приложение', tipy={'funkcii', 'funkcii_plan'}),
     12: dict(imya='PostgreSQL', potolok='postgres', glagol='выключить', tipy={'postgres'}),
 }
 TIPY_SERVISOV = {t_ for sp in SERVISY_STOROZHA.values() for t_ in sp['tipy']}
@@ -84,9 +84,7 @@ PRAVA_DEJSTVIJ = {
     # потолки сервисов плана (❓57): данные и секреты не стираем — права удалить хранилище, сейф и базу у ключа НЕТ вовсе (тест)
     'zakryt_dostup_hranilishcha': ['Microsoft.Storage/storageAccounts/write'],           # закрыть публичный и ключевой доступ (PATCH); данные целы
     'ostanovit_postgres': ['Microsoft.DBforPostgreSQL/flexibleServers/stop/action'],
-    'udalit_log_analytics': ['Microsoft.OperationalInsights/workspaces/delete'],
-    'udalit_funkcii': ['Microsoft.Web/sites/delete', 'Microsoft.Web/serverfarms/delete'],
-    'udalit_docint': ['Microsoft.CognitiveServices/accounts/delete'],
+    'ostanovit_funkcii': ['Microsoft.Web/sites/stop/action'],               # Functions — остановить, не удалять (владелец 26.12, TG 5924, 402); удалять сторож не может ничего
 }
 ROL_DEJSTVIYA = PRAVA_CHTENIYA + sorted({p for v in PRAVA_DEJSTVIJ.values() for p in v})
 CONTRIBUTOR = 'b24988ac-6180-42a0-ab88-20f7382dd24c'   # встроенная роль Contributor — её сторож снимает у контроллера
@@ -667,7 +665,7 @@ K1_PODTV_MIN = 15                                     # «выключил» н�
 K2_PODTV_MIN = 30                                     # «остановил всё» — машин может быть много, удаление дольше
 VSE_VYCHISL = 'все вычислительные'
 VSE_KLYUCH = '__vse__'                                # «остановить всё и снять право» (денежный предел, третье срабатывание): К2 после подтверждения
-_NAMERENIE_K1 = re.compile(r'^(?:освободить виновника|освободить|остановить|закрыть доступ|выключить|удалить): (.+?) — ')
+_NAMERENIE_K1 = re.compile(r'^(?:освободить виновника|освободить|остановить приложение|остановить|закрыть доступ|выключить|удалить): (.+?) — ')
 _GPT_K1 = re.compile(r'^❗ GPT: .* развёртывания учётки (\S+?);')
 
 
