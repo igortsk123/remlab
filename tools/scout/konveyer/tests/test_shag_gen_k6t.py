@@ -92,14 +92,17 @@ def test_fajl_shagov_k6t_kak_k6_krome_gen():
     k6, k6t = R.zagruzit_konfig(os.path.join(KONV, 'shagi-k6.json')), R.zagruzit_konfig(os.path.join(KONV, 'shagi-k6t.json'))
     assert k6t['shagi']['gen']['modul'] == 'tools.scout.konveyer.shag_gen_k6t'
     assert k6t['pometka_vmesto_braka_s'] == 'cvet' and 'pometka_vmesto_braka_s' not in k6     # Z116 25.12: отказ проверки цвета — пометка глазу (у к6 шага цвета нет)
-    bez_cveta = {k: ([s for s in v if s != 'cvet'] if k in ('poryadok', 'obyazatelnye') else v) for k, v in k6t.items()
+    assert k6t['poryadok'].index('chasti') == k6t['poryadok'].index('forma') + 1 and 'chasti' not in k6t['obyazatelnye']     # Z116 v2 шаг 5: части на форме до цвета, шаг не обязательный
+    bez_cveta = {k: ([s for s in v if s not in ('cvet', 'chasti')] if k in ('poryadok', 'obyazatelnye') else v) for k, v in k6t.items()
                  if k not in ('_about', 'shagi', 'konvejer', 'dop', 'pometka_vmesto_braka_s', '_pometka_vmesto_braka_s')}
     assert bez_cveta == {k: v for k, v in k6.items() if k not in ('_about', 'shagi', 'konvejer')}
     assert k6t['dop'] == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'cvet_ochistka_posle': True, 'cvet_ochistka_setka': True, 'cvet_ochistka_vidimoe': False, 'forma_razmery_v_post': True} and 'dop' not in k6
-    for k in ('poryadok', 'obyazatelnye'):
-        assert k6t[k][k6t[k].index('forma') + 1] == 'cvet'
+    assert k6t['poryadok'][k6t['poryadok'].index('chasti') + 1] == 'cvet' and k6t['obyazatelnye'][k6t['obyazatelnye'].index('forma') + 1] == 'cvet'
     cv = k6t['shagi']['cvet']
     assert cv['modul'] == 'tools.scout.konveyer.shag_cvet' and not cv['mashina'] and cv['ocenka_dollary'] == 0.0 and not cv.get('popytka')
-    assert {s: v for s, v in k6t['shagi'].items() if s not in ('gen', 'cvet')} == {s: v for s, v in k6['shagi'].items() if s != 'gen'}
+    ch = k6t['shagi']['chasti']
+    assert ch['modul'] == 'tools.scout.konveyer.shag_chasti' and ch['vhod'] == ['glb_forma'] and ch['mashina'] and ch['ocenka_dollary'] == 0.02
+    assert 'chasti_gruppa' not in k6t['dop'], 'новую группу Salad без слова директора не заводим: берётся группа по умолчанию rules/chasti.json'
+    assert {s: v for s, v in k6t['shagi'].items() if s not in ('gen', 'cvet', 'chasti')} == {s: v for s, v in k6['shagi'].items() if s != 'gen'}
     assert {k: v for k, v in k6t['shagi']['gen'].items() if k != 'modul'} == {k: v for k, v in k6['shagi']['gen'].items() if k != 'modul'}
-    assert not {'chasti', 'proekciya', 'dozalivka', 'shvy'} & set(k6t['shagi'])                                # краска — UltraTex графа; переноса пикселей фото нет (cvet лишь сдвигает цвет материала)
+    assert not {'proekciya', 'dozalivka', 'shvy'} & set(k6t['shagi'])                            # краска — UltraTex графа; переноса пикселей фото нет (cvet лишь сдвигает цвет материала)
