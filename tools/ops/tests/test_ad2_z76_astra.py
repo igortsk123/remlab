@@ -298,7 +298,9 @@ def test_k1_p9_a17_povrezhdennye_rezhimy_kak_ten(tmp_path, monkeypatch, soderzhi
     f.write_text(soderzhimoe, encoding='utf-8')
     monkeypatch.setenv('AD2_REZHIMY', str(f))
     r = rs.rezhimy()
-    assert set(r) == set(rs.PUNKTY) and set(r.values()) == {'ten'}
+    assert set(r) == set(rs.PUNKTY)
+    ozhid = {p: ('vkl' if p in rs.PO_UMOLCHANIYU and soderzhimoe.startswith('{"svodka') else 'ten') for p in rs.PUNKTY}      # битый файл — всё ten; словарь без этих ключей — умолчание (vkl, 26.12)
+    assert r == ozhid
 
 
 def test_k1_p9_a17_chistye_znacheniya_ostayutsya(tmp_path, monkeypatch):

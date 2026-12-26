@@ -209,7 +209,8 @@ def baza6(tmp_path, monkeypatch, rezhim='vkl', shapka=SHAPKA, napr=None, dop_rez
     monkeypatch.setenv('AD2_SOSTAV', str(tmp_path / 'sostav.json'))
     (tmp_path / 'sostav.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
     monkeypatch.setenv('AD2_REZHIMY', str(tmp_path / 'rezhimy.json'))
-    (tmp_path / 'rezhimy.json').write_text(json.dumps(dict(({'napravleniya6': rezhim} if rezhim else {}), **(dop_rezhimy or {}))), encoding='utf-8')
+    if rezhim != "net":                                                                  # "net" — файла режимов нет вовсе: умолчания кода
+        (tmp_path / 'rezhimy.json').write_text(json.dumps(dict(({'napravleniya6': rezhim} if rezhim else {}), **(dop_rezhimy or {}))), encoding='utf-8')
     vhod = srez(tmp_path / 'vhod')
     (vhod / 'zadachi-pokazano.txt').write_text('', encoding='utf-8')
     (vhod / 'glavnye-zadachi.txt').write_text((shapka + '\n' if shapka else '') + '# Формат: x\n1 · ПРАВКА ПЛАНА /try\n', encoding='utf-8')
@@ -244,8 +245,9 @@ def test_vkl_выпуск_по_шести_вместо_d1_d6(tmp_path, monkeypat
     assert t[i + 1:].count('Потери: нет свежих данных') == 1
 
 
-def test_ten_по_умолчанию_выпуск_прежний(tmp_path, monkeypatch):
-    t = tekst(baza6(tmp_path, monkeypatch, rezhim=None))
+def test_ten_явно_выпуск_прежний(tmp_path, monkeypatch):
+    """Откат: vklyuchit napravleniya6 ten — текст владельцу как до 26.12."""
+    t = tekst(baza6(tmp_path, monkeypatch, rezhim='ten'))
     assert not any(x.startswith('Без направления') or 'Простои' in x for x in t) and any(x.startswith('1. /try надёжность | ') for x in t)
 
 
@@ -293,3 +295,24 @@ def test_prostoi_tolko_po_svezhemu_snimku_10_min(tmp_path, monkeypatch):
     prohod(tmp_path, NOW - timedelta(minutes=15), [idle('%1', 'c6', 's1')], f=f)
     t = tekst(db)
     assert any(x.startswith('Потери: нет свежих данных') for x in t) and not any('⏸ Потери' in x for x in t)
+
+
+@pytest.mark.parametrize('okna_idle', [False, True])
+def test_по_умолчанию_без_файла_режимов_потери_не_пустые_при_свежих_окнах(tmp_path, monkeypatch, okna_idle):
+    """Директор Z118: workers_v2 и napravleniya6 — vkl с коммитом, без записи в rezhimy.json. Свежий снимок окон (10 мин) → строка «Потери» есть, не «нет свежих данных»:
+    все в ходе — «Заметных простоев не было», свободное окно 14 мин — «⏸ Потери:» с ним. Порча: PO_UMOLCHANIYU пуст — красный (выпуск прежний, строки нет)."""
+    from test_ad2_svobodnye import busy, idle, prohod
+    db = baza6(tmp_path, monkeypatch, rezhim='net')
+    assert not os.path.exists(tmp_path / 'rezhimy.json')
+    f = str(tmp_path / 'rabochie.sqlite')
+    monkeypatch.setenv('AD2_RABOCHIE', f)
+    monkeypatch.setattr(R, 'chitat_reestr', lambda ad2: [dict(id='Z5', gde='', pr=40)])
+    okna = [busy('%1', 'c6', 's1'), idle('%2', 'r4', 's2') if okna_idle else busy('%2', 'r4', 's2')]
+    prohod(tmp_path, NOW - timedelta(minutes=14), okna, f=f)
+    prohod(tmp_path, NOW - timedelta(minutes=1), okna, f=f)
+    t = tekst(db)
+    assert not any('Потери: нет свежих данных' in x for x in t)
+    if okna_idle:
+        assert '• r4 (router) — свободен без задачи 14 мин' in t[t.index('⏸ Потери:'):]
+    else:
+        assert 'Заметных простоев не было' in t

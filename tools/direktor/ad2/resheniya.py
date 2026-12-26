@@ -4,7 +4,7 @@
 Журнал — `~/.local/state/remlab/ad2/resheniya.jsonl` (AD2_RESHENIYA) + событие history `reshenie.ad2`: строка на решение —
 время, пункт, что решил, почему (правило), на основании чего (SHA, строка хода, статус выкладки), откат (как вернуть / «не откатывается»),
 тень или действие. В сводку — одна строка «🤖 решений за обход: N (…)».
-Режимы — `~/.local/state/remlab/ad2/rezhimy.json` (AD2_REZHIMY): пункт → off | ten | predlozhenie | vkl. По умолчанию всё «ten»
+Режимы — `~/.local/state/remlab/ad2/rezhimy.json` (AD2_REZHIMY): пункт → off | ten | predlozhenie | vkl. По умолчанию всё «ten», кроме PO_UMOLCHANIYU (workers_v2, napravleniya6 — vkl с 26.12)
 (ночь 18→19.12 — только тень). Включает директор: `resheniya.py vklyuchit p1 predlozhenie --osnovanie "TG …"` — время включения
 пишется в журнал решений и строкой в журнал испытания (hod.txt задачи): советник §149 — итоги суток делятся на «до» и «после».
 
@@ -30,8 +30,11 @@ PUNKTY = {'p1': 'прогресс', 'p2': 'зависшие и указания'
           'budilnik_vladelcu': 'будильник: беда «оплата» владельцу ботом машины, мимо директора (вне плана Astra-2; по умолчанию выключено)'}   # круг 2 Astra А7: режим зарегистрирован — vklyuchit его не стирает, off не становится ten
 REZHIMY = ('off', 'ten', 'predlozhenie', 'vkl')
 PUNKTY['svodka_napravleniya'] = 'сводка владельцу по направлениям (план советника 23.12, шаг 3)'     # по умолчанию тень: текст владельцу прежний
-PUNKTY['napravleniya6'] = 'сводка владельцу строго по 6 направлениям из шапки glavnye-zadachi.txt + 9-е поле реестра (TG 5841; план r6-ad2-napravleniya-plan.md)'   # по умолчанию тень: текст прежний
+PUNKTY['napravleniya6'] = 'сводка владельцу строго по 6 направлениям из шапки glavnye-zadachi.txt + 9-е поле реестра (TG 5841; план r6-ad2-napravleniya-plan.md)'   # по умолчанию vkl (PO_UMOLCHANIYU); тень — vklyuchit … ten
 PUNKTY['svodka_razbor'] = 'строка «Разбор 4 обходов» в сводке владельцу (план советника 23.12, шаг 4)'   # по умолчанию тень: владельцу ничего, строка — директору
+# Режим пункта, которого НЕТ в файле rezhimy.json (директор Z118, 26.12: «включай vkl вместе с napravleniya6»): рабочие кодом и выпуск по 6 направлениям включены с этим коммитом.
+# Записанное в файле — выше (vklyuchit … off|ten возвращает тень); битый файл и чужое значение — по-прежнему «ten» (безопасно).
+PO_UMOLCHANIYU = {'workers_v2': 'vkl', 'napravleniya6': 'vkl'}
 HOD = os.path.expanduser('~/remlab-logs/T-20261217-ai-director-2/hod.txt')
 
 
@@ -49,11 +52,13 @@ def put(imya, env):
 def rezhimy():
     try:
         r = json.load(open(put('rezhimy.json', 'AD2_REZHIMY'), encoding='utf-8'))
+    except FileNotFoundError:
+        return {p: PO_UMOLCHANIYU.get(p, 'ten') for p in PUNKTY}                  # файла режимов ещё нет — умолчания
     except (OSError, ValueError):
-        r = {}
+        return {p: 'ten' for p in PUNKTY}                                          # не читается / битый — всё «ten», как раньше (безопасно)
     if not isinstance(r, dict):                                                  # Z76 (Astra к1 п.9, A17): файл режимов — не словарь (список, строка, null) → всё «ten»
-        r = {}
-    return {p: (r[p] if r.get(p) in REZHIMY else 'ten') for p in PUNKTY}               # …и чужое значение пункта («5», null, опечатка) — тоже «ten», а не как есть
+        return {p: 'ten' for p in PUNKTY}
+    return {p: (r[p] if r.get(p) in REZHIMY else (PO_UMOLCHANIYU.get(p, 'ten') if p not in r else 'ten')) for p in PUNKTY}      # нет ключа — умолчание; чужое значение пункта («5», null, опечатка) — «ten», а не как есть
 
 
 def zapisat(c, punkt, chto, pochemu, osnovanie, otkat, *, ten=None, now=None):

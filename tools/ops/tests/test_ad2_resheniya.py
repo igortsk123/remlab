@@ -26,7 +26,8 @@ def mir(tmp_path, monkeypatch):
 
 def test_ten_po_umolchaniyu_i_zapis(mir):
     db, tmp = mir
-    assert set(rs.rezhimy().values()) == {'ten'}
+    assert {p: v for p, v in rs.rezhimy().items() if p not in rs.PO_UMOLCHANIYU} == {p: 'ten' for p in rs.PUNKTY if p not in rs.PO_UMOLCHANIYU}      # без файла: тень, кроме умолчаний 26.12
+    assert {rs.rezhimy()[p] for p in rs.PO_UMOLCHANIYU} == {'vkl'}
     with s.tx(db) as c:
         z = rs.zapisat(c, 'p1', 'Z1 5 → 80 %', 'сдан SHA', 'hod.txt: «SHA abc123»', 'вернуть 5 % в zadachi.tsv')
         assert z['ten'] is True
