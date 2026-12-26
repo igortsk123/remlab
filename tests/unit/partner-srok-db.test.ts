@@ -300,6 +300,51 @@ describe.skipIf(!URL)("срок пакета 12 месяцев (real postgres)",
     expect(v!.nextExpiry).toEqual({ at: expect.stringMatching(/Z$/), qty: 7 });
   });
 
+  it("nextExpiry: ближайший срок среди живых пакетов — израсходованный и сгоревший не в счёт, частично израсходованный даёт остаток, один срок у двух пакетов складывается, вышедший срок до записи сгорания не «ближайший»", async () => {
+    const p = await partner("s-next");
+    expect(await L.srok.nextExpiry(p)).toBeNull();                 // пакетов нет
+    await pack(p, 7, -2);
+    expect(await L.srok.nextExpiry(p)).toBeNull();                 // срок вышел, сгорание ещё не записано (nextExpiry само не жжёт) — это не «ближайшее»
+    const empty = await pack(p, 1, 5);                            // самый ранний живой — его израсходуем целиком
+    await reserve(p);                                              // перед списанием пишется сгорание пакета на 7; списание — из пакета на 5 дней
+    expect(await left(empty)).toBe(0);
+    await pack(p, 9, 60);
+    expect(await L.srok.nextExpiry(p)).toEqual({ at: expect.stringMatching(/Z$/), qty: 9 });   // пустой (5 дн.) пропущен, берётся 60
+    const at = iso(20);                                            // два пакета с одним сроком: 5 и 3
+    const first = Number((await pg`insert into partner_limit_ledger (partner_id, kind, qty, price_rub, expires_at, created_at) values (${p}, 'paid', 5, 130, ${at}, ${iso(-345)}) returning id`)[0]!.id);
+    await pg`insert into partner_limit_ledger (partner_id, kind, qty, price_rub, expires_at, created_at) values (${p}, 'paid', 3, 130, ${at}, ${iso(-345)})`;
+    await reserve(p);                                              // FIFO: из первого пакета на 20 дней — в нём остаётся 4
+    expect(await left(first)).toBe(4);
+    const next = await L.srok.nextExpiry(p);
+    expect(next).toEqual({ at: expect.stringMatching(/Z$/), qty: 7 });   // 4 (частично израсходованный) + 3, не 8 и не 4
+    expect(new Date(next!.at).getTime()).toBe(Math.floor(new Date(at).getTime() / 1000) * 1000);
+    await pack(p, 2, -1);                                          // свежий вышедший срок, сгорание не записано — ближайшим не становится
+    expect(await L.srok.nextExpiry(p)).toEqual(next);
+    expect(await L.srok.nextExpiry(await partner("s-next-other"))).toBeNull();   // чужие пакеты не видны
+  });
+
+  it("таймер сигналов зовёт burnAll: один вызов маршрута сжигает вышедший срок и ставит письмо «пакет сгорит» (сгорание по расписанию, без чтения кабинета)", async () => {
+    const burn = await partner("s-tick-burn");
+    const gone = await pack(burn, 6, -1);                          // срок вышел — должно сгореть само
+    const warn = await partner("s-tick-warn", { email: null });  // письмо не уйдёт по почте (нет адреса), но строка очереди появится
+    const soon = await pack(warn, 4, 10);
+    const far = await partner("s-tick-far");
+    await pack(far, 3, 200);                                       // далеко — не трогается
+    const flush = await import("@/app/api/internal/signals/flush/route");
+    const prev = process.env.INTERNAL_API_TOKEN;
+    process.env.INTERNAL_API_TOKEN = "t-srok";
+    try {
+      const body = (await (await flush.POST(new Request("http://app/x", { method: "POST", headers: { "x-internal-token": "t-srok" } }))).json()) as Record<string, unknown>;
+      expect(body.partnerBurned).toBe(2);                          // тронуты оба партнёра со сроком ≤ 30 дней, дальний — нет
+    } finally {
+      if (prev === undefined) delete process.env.INTERNAL_API_TOKEN; else process.env.INTERNAL_API_TOKEN = prev;
+    }
+    expect(await left(gone)).toBe(0);                              // сгорание записано без чтения кабинета
+    expect(await pg`select 1 from partner_limit_ledger where partner_id = ${burn} and kind = 'expire' and pack_id = ${gone} and qty = -6`).toHaveLength(1);
+    expect((await pg`select pack_id, qty from partner_limit_notice where partner_id = ${warn}`).map((x) => [Number(x.pack_id), x.qty])).toEqual([[soon, 4]]);
+    expect(await pg`select 1 from partner_limit_notice where partner_id = ${far}`).toHaveLength(0);
+  });
+
   it("«История»: строка «Сгорело N (пакет от …)» с подписью, остаток после неё сходится с «Лимитом», фильтр «Списания» её берёт, «Покупки» — нет", async () => {
     const p = await partner("s-istoriya");
     const old = await pack(p, 10, -1);       // сгорел целиком к моменту чтения
