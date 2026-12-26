@@ -117,21 +117,24 @@ export type InvoiceFilter = "open" | "paid" | "all";
 export type InvoiceRow = {
   id: number; partnerId: string; partnerName: string; nomer: string; qty: number; unit: number; sum: number; at: string;
   state: "open" | "paid" | "replaced"; replacedBy: string | null; paidOn: string | null; payNo: string | null;
+  /** Когда последний раз скачали УПД по этому счёту (Z139); null — ни разу. */
+  updAt: string | null;
 };
 export type InvoicesResult = { items: InvoiceRow[]; counts: Record<InvoiceFilter, number> };
 
 /** Раздел «Счета»: кто что заказал и что оплачено. «Заменён № N» — партнёр выставил новый счёт, старый закрылся сам (его всё равно можно зачесть из окна партнёра). */
 export async function listInvoices(filter: InvoiceFilter): Promise<InvoicesResult> {
   const all = await rows<{ id: string; partner_id: string; name: string; invoice_no: string; qty: number; unit_rub: number; sum_rub: number; status: string; ledger: string | null;
-    at: string; paid_on: string | null; pay_no: string | null; replaced_by: string | null }>(sql`
+    at: string; paid_on: string | null; pay_no: string | null; replaced_by: string | null; upd_at: string | null }>(sql`
     select r.id, r.partner_id, p.name, r.invoice_no, r.qty, r.unit_rub, r.sum_rub, r.status, r.topup_ledger_id::text as ledger,
       to_char(r.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at, to_char(r.paid_on, 'YYYY-MM-DD') as paid_on, r.pay_no,
-      (select n.invoice_no from partner_topup_requests n where n.partner_id = r.partner_id and n.id > r.id and n.invoice_no is not null order by n.id limit 1) as replaced_by
+      (select n.invoice_no from partner_topup_requests n where n.partner_id = r.partner_id and n.id > r.id and n.invoice_no is not null order by n.id limit 1) as replaced_by,
+      (select to_char(max(e.exported_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from partner_upd_exports e where e.topup_id = r.id) as upd_at
     from partner_topup_requests r join partners p on p.id = r.partner_id where r.invoice_no is not null order by r.id desc limit 500`);
   const items = all.map((x): InvoiceRow => ({
     id: Number(x.id), partnerId: x.partner_id, partnerName: x.name, nomer: x.invoice_no, qty: x.qty, unit: x.unit_rub, sum: x.sum_rub, at: x.at,
     state: x.ledger !== null ? "paid" : x.status === "open" ? "open" : "replaced",
-    replacedBy: x.ledger === null && x.status !== "open" ? x.replaced_by : null, paidOn: x.paid_on, payNo: x.pay_no,
+    replacedBy: x.ledger === null && x.status !== "open" ? x.replaced_by : null, paidOn: x.paid_on, payNo: x.pay_no, updAt: x.upd_at,
   }));
   const counts: Record<InvoiceFilter, number> = { open: items.filter((i) => i.state === "open").length, paid: items.filter((i) => i.state === "paid").length, all: items.length };
   return { items: items.filter((i) => (filter === "all" ? true : filter === "paid" ? i.state === "paid" : i.state === "open")), counts };

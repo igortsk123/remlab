@@ -167,6 +167,9 @@ jobs:
         run: pip install -r requirements-ci-gate.txt   # один набор на job вместо отдельных pip install по шагам (T-20261212-testy-vse)
       - if: ${{ needs.changes.outputs.ts != 'false' }}
         run: python tools/assets/opening_golden.py --check
+      # Z139: образцы УПД (формат ФНС 5.03) проходят официальную схему; контроль — файл без обязательного поля обязан не пройти (иначе проверка слепа).
+      - if: ${{ needs.changes.outputs.ts != 'false' }}
+        run: python tools/ops/upd_xsd_check.py --net-prochih
       # Z117 п. А: первый красный job гасит запуск — остальные доли красному запуску не нужны (красные запуски тратили 17 % минут; первым падает чаще всего тяжёлый job).
       # Итог запуска остаётся красным для людей и стражей (ci_status.py читает job'ы «отменённого» запуска). Выключатель — переменная репозитория CI_STOP=off (без правки файла).
       - name: Остановить запуск — этот job красный

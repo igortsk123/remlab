@@ -9,6 +9,7 @@ import { Badge } from "@/components/base/badges/badges";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Table, TableCard } from "@/components/application/table/table";
 import { PayDialog } from "@/components/lk/NachisleniyaDialogs";
+import { UpdDialog } from "@/components/lk/UpdDialog";
 import { num } from "@/lib/admin/partners-view";
 import type { InvoiceFilter, InvoiceRow, InvoicesResult } from "@/lib/admin/nachisleniya";
 import { rubles, ruDay } from "@/lib/lk/ledger-view";
@@ -16,6 +17,13 @@ import { rubles, ruDay } from "@/lib/lk/ledger-view";
 const TABS: { id: InvoiceFilter; label: string }[] = [{ id: "open", label: "Ждут оплаты" }, { id: "paid", label: "Оплачены" }, { id: "all", label: "Все" }];
 
 const day = (iso: string): string => new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "short" }).format(new Date(iso)).replace(/\./g, "");
+
+/** Метка выгрузки УПД: «не выгружен» или «выгружен 21 дек» (последняя выгрузка; в ЭДО мы ничего не отправляем — «скачан»). */
+function UpdState({ i }: { i: InvoiceRow }) {
+  return i.updAt
+    ? <Badge type="pill-color" size="sm" color="success">УПД выгружен {day(i.updAt)}</Badge>
+    : <Badge type="pill-color" size="sm" color="warning">УПД не выгружен</Badge>;
+}
 
 function State({ i }: { i: InvoiceRow }) {
   if (i.state === "paid") return <Badge type="pill-color" size="sm" color="success">оплачен{i.paidOn ? ` ${ruDay(i.paidOn).slice(0, 5)}` : ""}</Badge>;
@@ -29,6 +37,7 @@ export function SchetaView() {
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pay, setPay] = useState<InvoiceRow | null>(null);
+  const [upd, setUpd] = useState<InvoiceRow | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const seq = useRef(0);
 
@@ -86,6 +95,9 @@ export function SchetaView() {
   );
   const paidBtn = (i: InvoiceRow, wide = false) =>
     i.state === "open" ? <Button size={wide ? "md" : "sm"} color="primary" className={wide ? "w-full" : ""} onPress={() => setPay(i)} aria-label={`Счёт № ${i.nomer}: оплачен`}>Оплачен</Button> : null;
+  const updBtn = (i: InvoiceRow, wide = false) =>
+    i.state === "paid" ? <Button size={wide ? "md" : "sm"} color={i.updAt ? "secondary" : "primary"} className={wide ? "w-full" : ""} onPress={() => setUpd(i)} aria-label={`УПД к счёту № ${i.nomer}`}>УПД</Button> : null;
+  const paidTab = filter === "paid";
 
   return (
     <div className="flex flex-col gap-6">
@@ -105,8 +117,8 @@ export function SchetaView() {
                     <Table.Head id="no" isRowHeader label="№" />
                     <Table.Head id="p" label="Партнёр" className="px-3" />
                     <Table.Head id="sum" label="Сумма" className="px-3 text-right" />
-                    <Table.Head id="at" label="Выставлен" className="px-3" />
-                    <Table.Head id="st" label="" className="px-3 pr-5 text-right" />
+                    <Table.Head id="at" label={paidTab ? "Оплачен" : "Выставлен"} className="px-3" />
+                    <Table.Head id="st" label={paidTab ? "УПД" : ""} className="px-3 pr-5 text-right" />
                   </Table.Header>
                   <Table.Body items={items}>
                     {(i: InvoiceRow) => (
@@ -117,8 +129,12 @@ export function SchetaView() {
                           <span className="block text-sm text-tertiary">{num(i.qty)} планировок</span>
                         </Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 text-right font-semibold tabular-nums text-primary">{rubles(i.sum)}</Table.Cell>
-                        <Table.Cell className="whitespace-nowrap px-3 text-secondary">{day(i.at)}{i.state === "paid" && i.payNo ? <span className="block text-sm text-tertiary">платёжка № {i.payNo}</span> : null}</Table.Cell>
-                        <Table.Cell className="whitespace-nowrap px-3 pr-5 text-right">{paidBtn(i) ?? <State i={i} />}</Table.Cell>
+                        <Table.Cell className="whitespace-nowrap px-3 text-secondary">{paidTab && i.paidOn ? ruDay(i.paidOn).slice(0, 5) : day(i.at)}{i.state === "paid" && i.payNo ? <span className="block text-sm text-tertiary">платёжка № {i.payNo}</span> : null}</Table.Cell>
+                        <Table.Cell className="whitespace-nowrap px-3 pr-5 text-right">
+                          {i.state === "paid"
+                            ? <span className="flex items-center justify-end gap-3">{paidTab ? <UpdState i={i} /> : <State i={i} />}{updBtn(i)}</span>
+                            : (paidBtn(i) ?? <State i={i} />)}
+                        </Table.Cell>
                       </Table.Row>
                     )}
                   </Table.Body>
@@ -134,7 +150,9 @@ export function SchetaView() {
                   </div>
                   <a href={`/admin/partners/${encodeURIComponent(i.partnerId)}`} className="text-sm font-semibold text-primary">{i.partnerName}</a>
                   <p className="text-sm text-tertiary">{num(i.qty)} планировок · {rubles(i.sum)} · выставлен {day(i.at)}{i.state === "paid" && i.payNo ? ` · платёжка № ${i.payNo}` : ""}</p>
+                  {i.state === "paid" ? <div className="flex flex-wrap items-center gap-2"><UpdState i={i} /></div> : null}
                   {paidBtn(i, true)}
+                  {updBtn(i, true)}
                 </section>
               ))}
             </div>
@@ -142,6 +160,7 @@ export function SchetaView() {
         )}
         <p className="text-sm text-tertiary">«Оплачен» — планировки сразу в пакет партнёра, дата и № платёжки в журнале.</p>
       </div>
+      <UpdDialog invoice={upd} onClose={() => setUpd(null)} onDone={() => void load(filter)} />
       {pay && (
         <PayDialog
           open
