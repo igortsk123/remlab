@@ -345,6 +345,16 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect((await enter(phone, fresh, "perm", {}, "203.0.113.202")).status).toBe(200);
   });
 
+  it("Z139: успешный вход ставит «последний вход» сотрудника; неверный код — нет", async () => {
+    const phone = newPhone();
+    await partner(P + "ll", "Последний вход", phone);
+    const code = ((await L.access.issueAccessCode(P + "ll")) as { code: string }).code;
+    expect((await enter(phone, "000000" === code ? "111111" : "000000", "perm")).status).toBe(401);
+    expect((await pg`select last_login_at from partner_staff where phone = ${phone}`)[0]!.last_login_at).toBeNull();
+    expect((await enter(phone, code, "perm")).status).toBe(200);
+    expect((await pg`select last_login_at from partner_staff where phone = ${phone}`)[0]!.last_login_at).not.toBeNull();
+  });
+
   it("остановленный партнёр и выключенный сотрудник не входят; вошедший вылетает сразу", async () => {
     const phone = newPhone();
     await partner(P + "g", "Стоп", phone);

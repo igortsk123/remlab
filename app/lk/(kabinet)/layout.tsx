@@ -6,7 +6,7 @@ import { requirePartner } from "@/lib/lk/auth";
 export default async function KabinetLayout({ children }: { children: ReactNode }) {
   const partner = await requirePartner();
   return (
-    <LkShell area="lk" account={{ name: partner.name, hint: "кабинет партнёра" }} exitAction="/lk/exit">
+    <LkShell area="lk" account={{ name: partner.name, hint: "кабинет партнёра", role: partner.role }} exitAction="/lk/exit">
       {children}
     </LkShell>
   );

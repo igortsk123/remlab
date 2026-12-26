@@ -2,15 +2,16 @@
 // Пункты ЛК партнёра появятся вместе со своими страницами; владелец видит их в одном меню с «Админ» (владелец TG 5027).
 
 import type { ComponentType, SVGProps } from "react";
-import { BookOpen01, ClockRewind, Eye, File05, Key01, List, Speedometer02, Table, Users01 } from "@untitledui/icons";
+import { BookOpen01, ClockRewind, Eye, File05, Key01, List, Speedometer02, Table, Users01, Building07 } from "@untitledui/icons";
 
 export type MenuIcon = ComponentType<SVGProps<SVGSVGElement>>;
-export type MenuItem = { href: string; label: string; icon: MenuIcon };
+export type MenuItem = { href: string; label: string; icon: MenuIcon; /** Только администратору компании (бухгалтеру пункта нет). */ adminOnly?: boolean };
 export type MenuSection = { title?: string; items: MenuItem[] };
 
 export const LK_ITEMS: MenuItem[] = [
   { href: "/lk/zadaniya", label: "Задания", icon: List },
   { href: "/lk/klyuchi", label: "Ключи и секрет", icon: Key01 },
+  { href: "/lk/kompaniya", label: "Компания", icon: Building07, adminOnly: true },
   { href: "/lk/limit", label: "Лимит", icon: Speedometer02 },
   { href: "/lk/istoriya", label: "История", icon: ClockRewind },
   { href: "/lk/dokumentaciya", label: "Документация API", icon: BookOpen01 },
@@ -22,6 +23,9 @@ export const ADMIN_ITEMS: MenuItem[] = [
   { href: "/admin/uploads", label: "Все загрузки", icon: Table },
   { href: "/admin/journal", label: "Журнал просмотров", icon: Eye },
 ];
+
+/** Пункты ЛК партнёра для роли: бухгалтеру «только администратору» не показываем (Компания). */
+export const lkItemsFor = (role: "admin" | "accountant" | undefined): MenuItem[] => LK_ITEMS.filter((i) => !i.adminOnly || role !== "accountant");
 
 /** Верно ли, что пункт `href` — текущий раздел (сам адрес или вложенный). */
 export const isActive = (pathname: string, href: string): boolean => pathname === href || pathname.startsWith(`${href}/`);

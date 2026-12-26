@@ -10,6 +10,7 @@ import { adminSetCookie, signAdminToken } from "@/lib/admin/session";
 import { verifyCode } from "@/lib/lk/login-code";
 import { normalizePhone } from "@/lib/lk/phone";
 import { lkSetCookie, signLkToken } from "@/lib/lk/session";
+import { markLogin } from "@/lib/lk/company";
 import { checkLimits } from "@/lib/ratelimit";
 import { clientIp } from "@/lib/ratelimit/http";
 
@@ -41,5 +42,6 @@ export async function POST(req: Request): Promise<Response> {
   if (!r.ok) return NextResponse.json({ error: r.reason }, { status: r.reason === "locked" ? 429 : 401, headers: H });
   const cookie = signLkToken(r.staffId, Date.now());
   if (!cookie) return NextResponse.json({ error: "server" }, { status: 500, headers: H });
+  await markLogin(r.staffId);   // «последний вход» в списке сотрудников компании (Z139)
   return NextResponse.json({ ok: true, next: "/lk/limit" }, { headers: { ...H, "Set-Cookie": lkSetCookie(cookie) } });
 }
