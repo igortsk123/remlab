@@ -1934,7 +1934,9 @@ def test_prava_roli_iz_storozha():
     for deistvie, prava in RG.PRAVA_DEJSTVIJ.items():  # каждое действие сторожа — в роли
         assert set(prava) <= set(B.DEJSTVIYA), deistvie
     assert set(B.DEJSTVIYA) == set(RG.PRAVA_CHTENIYA) | {p for v in RG.PRAVA_DEJSTVIJ.values() for p in v}  # и ничего сверх
-    assert 'Microsoft.Compute/disks/delete' in B.DEJSTVIYA  # «удалить VM с дисками» (remlab_guard: денежный предел)
+    # владелец 26.12 (TG 5924, 402): при денежной аварии машины только выключаем — прав удалять машины, наборы и диски у сторожа нет
+    assert [a for a in B.DEJSTVIYA if a.lower().startswith('microsoft.compute/') and a.lower().endswith('/delete')] == []
+    assert 'Microsoft.Compute/virtualMachines/deallocate/action' in B.DEJSTVIYA
     assert len(B.DEJSTVIYA) == len(set(B.DEJSTVIYA))
     # публичный IP — только видеть (директор 22.12): в разделе сети ни удаления, ни записи
     assert 'Microsoft.Network/publicIPAddresses/read' in B.DEJSTVIYA

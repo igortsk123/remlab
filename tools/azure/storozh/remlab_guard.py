@@ -71,8 +71,8 @@ PRAVA_CHTENIYA = [
 PRAVA_DEJSTVIJ = {
     'osvobodit_vm': ['Microsoft.Compute/virtualMachines/deallocate/action', 'Microsoft.Compute/virtualMachines/powerOff/action',
                      'Microsoft.Compute/virtualMachineScaleSets/deallocate/action'],
-    'udalit_vm_s_diskami': ['Microsoft.Compute/virtualMachines/delete', 'Microsoft.Compute/disks/delete',
-                            'Microsoft.Compute/virtualMachineScaleSets/delete'],          # денежный предел: «удалить VM с дисками»
+    # прав УДАЛЯТЬ машины, наборы машин и диски у сторожа нет вовсе (владелец 26.12, TG 5924, 402: при денежной аварии машины только выключать;
+    # раньше здесь было `udalit_vm_s_diskami`) — тест: ни одного `.../delete` у компьютерных ресурсов
     'ostanovit_ca_job': ['Microsoft.App/jobs/stop/action'],
     'udalit_openai': ['Microsoft.CognitiveServices/accounts/deployments/delete'],       # денежный предел: «удалить развёртывания OpenAI»
     # машины контроллер создаёт без публичных IP, диск и сетевая карта — deleteOption: Delete (k6, azure-01; директор 22.12):
@@ -563,7 +563,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
         if predel and not rol_snyata:
             rol_snyata = dict(ts=now.isoformat(), prichina='денежный предел: ' + '; '.join(predel))
             sost_zapisat(c, kl_rol, rol_snyata)
-            stroki.append(Stroka(f"снять Contributor у remlab-controller СРАЗУ ({'; '.join(predel)}); удалить VM с дисками и развёртывания OpenAI, остальное вычислительное остановить; данные не трогать", 'К2'))
+            stroki.append(Stroka(f"снять Contributor у remlab-controller СРАЗУ ({'; '.join(predel)}); выключить VM (машины и диски остаются) и снять развёртывания OpenAI, остальное вычислительное остановить; данные не трогать", 'К2'))
         if azure_ok:
             stroki.extend(predupr_90(c, now, snimok, porogi))
             uchteno = set()                                  # одно действие над ресурсом за проход = одно срабатывание, причины — все
