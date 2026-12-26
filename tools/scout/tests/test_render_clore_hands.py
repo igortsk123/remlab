@@ -26,7 +26,7 @@ class Fake:
     """API Clore в памяти. Ответ create_order без номера — как настоящий."""
 
     def __init__(self):
-        self.orders, self.calls, self.cancel_fails, self.before_create = [], [], 0, None
+        self.orders, self.calls, self.cancel_fails, self.before_create, self.extend_fails = [], [], 0, None, 0
 
     def wallets(self):
         return {'USD-Blockchain': 15.0}
@@ -39,6 +39,13 @@ class Fake:
         if self.before_create:
             self.before_create()
         self.orders.append({'id': 900 + len(self.calls), 'si': body['renting_server'], 'ct': NOW, 'pub_cluster': ['h'], 'tcp_ports': ['22:4022']})
+        return {'code': 0}
+
+    def set_order_hours(self, oid, hours):
+        self.calls.append(f'extend {oid} {hours}')
+        if self.extend_fails:
+            self.extend_fails -= 1
+            raise CR.CA.CloreError('rental_hours_exceeds_mrl')
         return {'code': 0}
 
     def cancel_order(self, oid):
@@ -250,6 +257,121 @@ def test_controller_step_enabled_runs_tick():
         assert seen['env']['READY_NAME'] == CR.ready_name('t1') and seen['env']['JOB_FILE'] == 'job-clore.json' and seen['env']['MESH_SINK_URL'] == 'u'
     finally:
         CR.tick, CR.Hands, RM.Salad = keep
+
+
+def _live(name):
+    """Заказ Clore в готовом виде: заказан NOW, воркер ответил на NOW+180."""
+    fake, hands, got, io = setup(name)
+    s = CR.tick(hands, box(), CL, NOW, io)
+    s = CR.tick(hands, box(s), CL, NOW + 60, io)
+    got['marks'][s['orders'][0]['tag']] = {'ready': True, 'ts': NOW + 170, 'caps': {}}
+    s = CR.tick(hands, box(s), CL, NOW + 180, io)
+    assert s['orders'][0]['ready_at'] == NOW + 180
+    return fake, hands, got, io, s
+
+
+def _fresh(got, s, t):
+    """Воркер Clore жив: отметка готовности свежая на момент t."""
+    for o in s['orders']:
+        got['marks'][o['tag']] = {'ready': True, 'ts': t - 10, 'caps': {}}
+
+
+def _bx(s, order_at, busy_until=0, waiting=False):
+    return {'clore': s, 'order_at': order_at, 'order_busy_until': order_at + 300 if waiting else 0, 'busy_until': busy_until}
+
+
+def test_new_order_extends_the_same_clore_order_without_restart():
+    fake, hands, got, io, s = _live('extend')
+    oid = s['orders'][0]['order_id']
+    assert s['orders'][0]['paid_h'] == CL['rental_hours'] == 2
+    late = NOW + 100 * 60                                            # новый заказ человека в 1:40: конец = 2:40, оплачено 2 ч → нужно 3
+    _fresh(got, s, late)
+    s = CR.tick(hands, _bx(s, late, waiting=True), CL, late, io)
+    assert f'extend {oid} 3' in fake.calls and s['orders'][0]['paid_h'] == 3 and s['orders'][0]['order_id'] == oid
+    assert s['orders'][0]['lease_until'] == late + 60 * 60
+    assert fake.calls.count('create') == 1 and not any(c.startswith('cancel') for c in fake.calls), 'машина та же: без нового заказа и без снятия'
+    assert len(SSH.log) and [c for c, _ in SSH.log].count('nvidia-smi -L > /dev/null && mkdir -p /app /data/flat3d && if test -e /app/started; then echo UZHE; fi') == 1, 'воркер не запускали заново'
+
+
+def test_extend_refused_by_clore_keeps_the_paid_end():
+    fake, hands, got, io, s = _live('extend-no')
+    fake.extend_fails = 1
+    late = NOW + 100 * 60
+    _fresh(got, s, late)
+    s = CR.tick(hands, _bx(s, late, waiting=True), CL, late, io)
+    o = s['orders'][0]
+    assert o['paid_h'] == 2 and o['lease_until'] == o['ordered_at'] + 2 * 3600, 'не продлилось — конец не уходит за оплаченное'
+
+
+def test_idle_hour_after_last_order_releases_the_machine():
+    fake, hands, got, io, s = _live('idle')
+    last = NOW + 40 * 60
+    _fresh(got, s, last + 59 * 60)
+    s = CR.tick(hands, _bx(s, last), CL, last + 59 * 60, io)         # 59 мин после последнего заказа — ещё держим
+    assert len(s['orders']) == 1
+    _fresh(got, s, last + 61 * 60)
+    s = CR.tick(hands, _bx(s, last), CL, last + 61 * 60, io)
+    assert s['orders'] == [] and fake.orders == [] and CR.ledger_rows(hands.state_dir)[-1]['why'] == 'idle'
+
+
+def test_nobody_waits_cancels_the_booting_machine_at_once():
+    fake, hands, got, io = setup('nowaiter')
+    s = CR.tick(hands, box(), CL, NOW, io)
+    assert fake.orders
+    s = CR.tick(hands, box(s, waiting=False), CL, NOW + 60, io)
+    assert s['orders'] == [] and fake.orders == [] and CR.ledger_rows(hands.state_dir)[-1]['why'] == 'no_waiter'
+
+
+def test_stuck_order_blocks_a_new_one_and_costs_money():
+    fake, hands, got, io = setup('stuck2')
+    s = CR.tick(hands, box(), CL, NOW, io)
+    io['salad_ready'], fake.cancel_fails = True, 5
+    s = CR.tick(hands, box(s), CL, NOW + 60, io)
+    assert s['stuck'] and s['stuck'][0]['stuck_at'] == NOW + 60
+    io['salad_ready'] = False
+    creates = fake.calls.count('create')
+    s = CR.tick(hands, box(s, now=NOW + 180), CL, NOW + 180, io)
+    assert fake.calls.count('create') == creates, 'пока заказ не снят, новый не берём'
+    hour, day = CR.spent(hands.state_dir, [], CL, NOW + 180 + 3600, RM.london_date, s['stuck'])
+    assert hour >= 0.4 * 59 / 60, 'неснятый заказ платный: его минуты считаются в потолки'
+
+
+def test_race_winner_is_by_time_not_by_check_order():
+    fake, hands, got, io = setup('byts')
+    s = CR.tick(hands, box(), CL, NOW, io)
+    tag = s['orders'][0]['tag']
+    s = CR.tick(hands, box(s), CL, NOW + 60, io)                     # воркер на заказе запущен, отметки ещё нет
+    io.update(salad_ready=True, salad_seen=NOW + 100, salad_mark=NOW + 95)
+    got['marks'][tag] = {'ready': True, 'ts': NOW + 55, 'caps': {}}
+    s = CR.tick(hands, box(s), CL, NOW + 120, io)                    # в одну отметку готовы оба; у Clore отметка раньше
+    assert s['race']['winner'] == tag and got['salad_stopped'] == 1 and len(fake.orders) == 1, 'отметка Clore раньше: Salad гасим, Clore остаётся'
+    assert s['orders'][0]['ready_at']
+
+
+def test_strict_white_list_has_no_quarantine_fallback():
+    import clore_driver as D
+    papka = os.path.join(tmp.name, 'spiski')
+    os.makedirs(papka, exist_ok=True)
+    for name, body in (('belyj-spisok.txt', '9\t1\tok\t1\n'), ('karantin-spisok.txt', '9\t1\tплохо\t1\n'), ('chernyj-spisok.txt', '')):
+        open(os.path.join(papka, name), 'w', encoding='utf-8').write(body)
+    servers = [{'id': 9}, {'id': 4}]
+    keep = D.CA.podhodyat, D.CA.cena_v_sutki
+    D.CA.podhodyat, D.CA.cena_v_sutki = (lambda sv, **kw: list(sv)), (lambda s: 9.6)
+    try:
+        assert D.vybrat_server(servers, papka=papka, tolko_belye=True) is None, 'белый, но в карантине: не берём, чистых белых нет'
+        assert D.vybrat_server(servers, papka=papka, tolko_belye=False)['id'] in (9, 4), 'без строгости прежнее поведение (карантин — запасной вход)'
+        open(os.path.join(papka, 'karantin-spisok.txt'), 'w', encoding='utf-8').write('')
+        assert D.vybrat_server(servers, papka=papka, tolko_belye=True)['id'] == 9, 'чистый белый — берём, небелый 4 — нет'
+    finally:
+        D.CA.podhodyat, D.CA.cena_v_sutki = keep
+
+
+def test_clore_api_extend_posts_total_hours():
+    seen = []
+    c = CR.CA.Clore.__new__(CR.CA.Clore)
+    c.call = lambda method, path, body=None, **kw: seen.append((method, path, body)) or {'code': 0}
+    c.set_order_hours(77, 3)
+    assert seen == [('POST', 'set_order_auto_renew', {'order_id': 77, 'rental_hours': 3})]
 
 
 if __name__ == '__main__':

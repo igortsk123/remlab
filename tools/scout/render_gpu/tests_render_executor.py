@@ -2121,6 +2121,34 @@ out, sink, ex = two(m, 'job.json')
 ok('выключатель выкл, Salad годен: как раньше — job.json, отметки без вида', isinstance(out, dict) and [n for _, n in job_puts(sink)] == ['job.json']
    and set(m.kinds) == {None} and 'platform' not in out['timing'])
 
+# ——— запасной путь Clore (владелец TG 5721/5726): ждём до 45 мин безусловно; обе площадки отказали окончательно — закрываем сразу; на процессор не уходим
+B45 = dict(CLORE_ON, boot_max_min=45)
+exw = Exec(FakeSink(), Two([], clore=B45), PUBLIC)
+ok('потолок ожидания машины: Clore включён — 45 мин от заказа (не от «booting», его может не быть), выключен — прежние 6 мин',
+   exw.wait_ceiling(exw.machine().rules(), 360) == 2700 and Exec(FakeSink(), Two([], clore=OFF14), PUBLIC).wait_ceiling({'clore': OFF14}, 360) == 360)
+now14 = time.time()
+mfresh = Two([], clore=B45, desired='on', gen=2, warm_gen=0)      # включена, не прогрелась: «warming»
+mfresh.st.update(salad_refused={'at': now14, 'why': 'no_credits'})
+mfresh.st['clore']['refused'] = {'at': now14, 'why': 'no_server'}
+ex14 = Exec(FakeSink(), mfresh, PUBLIC)
+ok('обе отказали окончательно и только что → both_refused; заказ не человека, устаревший или одиночный отказ — нет',
+   ex14.both_refused(mfresh.rules_, mfresh.st) and not ex14.both_refused(mfresh.rules_, mfresh.st, human=False)
+   and not ex14.both_refused(mfresh.rules_, dict(mfresh.st, salad_refused={'at': now14 - 1000}))
+   and not ex14.both_refused(mfresh.rules_, {**mfresh.st, 'clore': {'orders': []}}) and not ex14.both_refused(dict(mfresh.rules_, clore=OFF14), mfresh.st))
+out, sink, ex = two(mfresh, 'job-clore.json')
+ok('обе отказали → заказ закрыт сразу честным gpu_no_machine, на процессор не ушёл, заданий нет',
+   isinstance(out, RE.ExecutorUnavailable) and out.code == 'gpu_no_machine' and job_puts(sink) == [] and out.ru.startswith('Снимок сейчас'))
+mstale = Two([], clore=dict(B45, boot_max_min=0.03), desired='on', gen=2, warm_gen=0)
+mstale.rules_['executor']['wake_max_s'] = 1
+mstale.st.update(salad_refused={'at': now14 - 1000, 'why': 'no_credits'})
+mstale.st['clore']['refused'] = {'at': now14 - 1000, 'why': 'no_server'}
+out, sink, ex = two(mstale, 'job-clore.json')
+ok('отказы давние — ждём по потолку и закрываем по сроку (warm_timeout), не no_machine', isinstance(out, RE.ExecutorUnavailable) and out.code == 'gpu_warm_timeout' and job_puts(sink) == [])
+info = Exec(FakeSink(), Two([], clore=B45, desired='off'), PUBLIC).machine_info()
+ok('пока машина не готова и Clore включён: честный текст про срок до 45 мин, без отсчёта', info['state'] == 'warming' and '45' in info['text'] and info['eta_s'] == 0 and 'Готовим машину' in info['text'])
+info = Exec(FakeSink(), Two([], clore=OFF14, desired='off'), PUBLIC).machine_info()
+ok('Clore выключен: прежний текст запуска', info['state'] == 'warming' and 'Готовим машину' not in info['text'])
+
 # уборка приёмника знает оба имени задания
 s15 = FakeSink()
 s15.put(f'{JP.PREFIX}/cl1/job-clore.json', json.dumps({'v': JP.PROTO2, 'assets': [{'sha256': 'a' * 64}]}).encode())

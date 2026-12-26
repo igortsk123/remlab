@@ -47,7 +47,7 @@ class Hands:
             return None
 
     def choose(self, cr: dict) -> dict | None:
-        return D.vybrat_server(self.client.marketplace(), cena_max_h=cr['price_max_h'], gpu=cr['gpu'])
+        return D.vybrat_server(self.client.marketplace(), cena_max_h=cr['price_max_h'], gpu=cr['gpu'], tolko_belye=cr.get('tolko_belye'))   # tolko_belye: true — только белый список (TG 5721)
 
     def order_ids(self) -> list:
         return [o.get('id') for o in self.client.my_orders()]
@@ -65,6 +65,16 @@ class Hands:
         orders, was = self.client.my_orders(), set(rec.get('was') or ())      # `was` — заказы до нашего: на учётке заказывают и конвейеры
         oid = rec.get('order_id') or D.moy_zakaz([o for o in orders if o.get('id') not in was], rec.get('server'), rec.get('t0') or 0.0)
         return next((o for o in orders if o.get('id') == oid), None)
+
+    def extend(self, rec: dict, hours: int) -> str:
+        """'' — заказ продлён до `hours` часов всего (машина не перезапускается); иначе причина. Без номера не трогаем."""
+        if not rec.get('order_id'):
+            return 'номер заказа неизвестен'
+        try:
+            self.client.set_order_hours(rec['order_id'], hours)
+        except (CA.CloreError, OSError) as e:
+            return str(e)[:160]
+        return ''
 
     def cancel(self, rec: dict) -> str:
         """'' — снят (или такого заказа нет); иначе причина, по которой снять не удалось. Без номера не снимаем (otvet-51): «новый заказ на том же
@@ -123,13 +133,17 @@ def write_row(state_dir: str, row: dict) -> None:
         f.write(json.dumps(row, ensure_ascii=False) + '\n')
 
 
-def spent(state_dir: str, orders: list, cr: dict, now: float, day_of) -> tuple[float, float]:
-    """(за последний час, за сутки по Лондону): снятые — из журнала, живые — по прожитым минутам."""
-    live = sum(R.cost_usd(cr, (now - o['ordered_at']) / 60, o.get('price_h') or cr['price_max_h']) for o in orders)
+def spent(state_dir: str, orders: list, cr: dict, now: float, day_of, stuck: list | None = None) -> tuple[float, float]:
+    """(за последний час, за сутки по Лондону): снятые — из журнала, живые — по прожитым минутам, неснятые (`stuck`) — по минутам после неудачного снятия."""
+    live_day = sum(R.cost_usd(cr, (now - o['ordered_at']) / 60, o.get('price_h') or cr['price_max_h']) for o in orders)
+    # в «час» идёт только последний час жизни заказа (иначе час держания машины съедал бы потолок в час целиком): минуты за час + разовая плата, если взята внутри часа
+    live_hour = sum(R.cost_usd(cr, min((now - o['ordered_at']) / 60, 60), o.get('price_h') or cr['price_max_h']) if (now - o['ordered_at']) / 60 <= 60 else
+                    min((now - o['ordered_at']) / 60, 60) * (o.get('price_h') or cr['price_max_h']) / 60 for o in orders)
+    stuck_cost = sum(max(0.0, now - o.get('stuck_at', now)) / 3600 * (o.get('price_h') or cr['price_max_h']) for o in stuck or ())      # неснятый: платим, пока не снят
     rows = ledger_rows(state_dir)
     hour = sum(r.get('usd', 0) for r in rows if now - r.get('t', 0) <= 3600)
     day = sum(r.get('usd', 0) for r in rows if day_of(r.get('t', 0)) == day_of(now))
-    return round(hour + live, 4), round(day + live, 4)
+    return round(hour + live_hour + stuck_cost, 4), round(day + live_day + stuck_cost, 4)
 
 
 def needed(cr: dict, box: dict, now: float) -> bool:
@@ -142,6 +156,7 @@ def _drop(hands: Hands, s: dict, rec: dict, io: dict) -> None:
     """Снять заказ; не вышло — в `stuck`, повторяем каждую отметку и зовём человека."""
     why = hands.cancel(rec)
     if why:
+        rec.setdefault('stuck_at', io.get('now') or time.time())              # с этого момента заказ платный и не учтён в журнале
         s.setdefault('stuck', []).append(rec)
         if not rec.get('alerted'):                            # проверяем каждую минуту, человека зовём один раз
             rec['alerted'] = True
@@ -152,10 +167,11 @@ def tick(hands: Hands, box: dict, cr: dict, now: float, io: dict) -> dict:
     """Одна отметка. `box` — состояние контроллера (читаем), возвращаем новое значение `box['clore']`.
     io: salad_ready bool, image, ready(tag) → dict|None, ready_stale_s, silent_s, env(tag) → dict, stop_salad(), save(s), say(*a), alert(text), day_of(t)."""
     s = json.loads(json.dumps(box.get('clore') or {}))
+    io = {**io, 'now': now}
     for rec in s.pop('stuck', []):
         _drop(hands, s, rec, io)
 
-    ready_tags, keep = [], []
+    ready_tags, marks, keep = [], {}, []
     for o in s.get('orders', []):
         if not o.get('order_id'):                             # упали между create_order и записью номера: гадать, чья машина, нельзя
             _drop(hands, s, o, io)
@@ -175,6 +191,7 @@ def tick(hands: Hands, box: dict, cr: dict, now: float, io: dict) -> dict:
             o['seen_at'] = now
             o['caps'] = mark.get('caps')                      # что умеет воркер (jpg, маски) — исполнителю для задания на эту машину
             ready_tags.append(o['tag'])
+            marks[o['tag']] = float(mark.get('ts', 0))
         elif o.get('ready_at') and now - o.get('seen_at', o['ready_at']) >= io['silent_s']:   # была готова и замолчала — платить не за что
             write_row(hands.state_dir, {'t': now, 'platform': 'clore', 'tag': o['tag'], 'why': 'silent', 'minutes': round((now - o['ordered_at']) / 60, 1),
                                         'ready_s': None, 'usd': R.cost_usd(cr, (now - o['ordered_at']) / 60, o.get('price_h') or cr['price_max_h'])})
@@ -183,11 +200,13 @@ def tick(hands: Hands, box: dict, cr: dict, now: float, io: dict) -> dict:
         keep.append(o)
 
     waiting = box.get('order_busy_until', 0) > now
-    hour, day = spent(hands.state_dir, keep, cr, now, io['day_of'])
+    hour, day = spent(hands.state_dir, keep, cr, now, io['day_of'], s.get('stuck'))
     obs = {'waiting': waiting, 'busy': box.get('busy_until', 0) > now, 'last_order_at': box.get('order_at', 0), 'salad_ready': io['salad_ready'],
-           'ready': ready_tags, 'wallet_usd': hands.wallet() if waiting or keep else None, 'spent_hour_usd': hour, 'spent_day_usd': day}
+           'salad_seen': io.get('salad_seen'), 'salad_mark': io.get('salad_mark'), 'marks': marks, 'stuck': len(s.get('stuck') or ()), 'ready': ready_tags, 'wallet_usd': hands.wallet() if waiting or keep else None, 'spent_hour_usd': hour, 'spent_day_usd': day}
     old = {o['tag']: o for o in keep}
-    new, acts = R.lease({'seq': s.get('seq', 0), 'orders': keep}, obs, cr, now)
+    new, acts = R.lease({k: v for k, v in s.items() if k in ('seq', 'race', 'fails', 'refused')} | {'orders': keep}, obs, cr, now)
+    for k in ('race', 'refused'):
+        s.pop(k, None)
     s.update(new)
 
     for act in acts:
@@ -196,6 +215,15 @@ def tick(hands: Hands, box: dict, cr: dict, now: float, io: dict) -> dict:
             _drop(hands, s, old[act[1]], io)
         elif act[0] == 'stop_salad':
             io['stop_salad']()
+        elif act[0] == 'extend':
+            rec = next(o for o in s['orders'] if o['tag'] == act[1])
+            why = hands.extend(rec, act[2])
+            if why:                                        # не продлилось — оплаченный срок прежний, конец аренды не уходит за него
+                rec['paid_h'] = act[3]
+                rec['lease_until'] = min(rec['lease_until'], rec['ordered_at'] + act[3] * 3600)
+                io['say'](f"Clore {rec['tag']}: продлить не вышло: {why}")
+            else:
+                io['say'](f"Clore {rec['tag']}: заказ продлён до {act[2]} ч")
         elif act[0] == 'say':
             io['say'](act[1])
         elif act[0] == 'order':
@@ -204,6 +232,7 @@ def tick(hands: Hands, box: dict, cr: dict, now: float, io: dict) -> dict:
                 server = hands.choose(cr)
                 if server is None:
                     s['orders'].remove(rec)
+                    s['refused'] = {'at': now, 'why': 'no_server'}
                     io['say'](f"Clore: {D.net_mashiny()}")
                     continue
                 rec.update(server=server['id'], price_h=round(CA.cena_v_sutki(server) / 24, 4), t0=now, was=hands.order_ids())

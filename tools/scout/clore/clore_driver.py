@@ -351,7 +351,7 @@ def opisanie(server: dict, belye: dict) -> str:
 
 
 def vybrat_servery(servers: list, n: int, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA, *, obraz_gib: float | None = None,
-                   za_min: float | None = None, vhod_min_mbit: float | None = None) -> list:
+                   za_min: float | None = None, vhod_min_mbit: float | None = None, tolko_belye: bool | None = None) -> list:
     """До `n` лучших свободных серверов (владелец TG 6782: «по 3 одновременно»): отсев `clore_api.podhodyat`; карта, диск, память, срок аренды, рейтинг и вход — из настроек;
     цена ≤ `cena_max_h`, не в чёрном списке; машины из карантина — только когда чистых не осталось ни одной (`clore_api.bez_karantina`, после всех фильтров). Порядок: белый список первым, дальше самый дешёвый (при равной цене — быстрее вход). Скорость по расчёту образа не отсеивает (TG 6086).
     `tolko_belye` в настройках — берём только белые. `vhod_min_mbit` — свой порог входа сверх общего (образ k6-clore: веса качает установка за 15 мин; берётся большее из двух)."""
@@ -361,16 +361,19 @@ def vybrat_servery(servers: list, n: int, cena_max_h: float | None = None, gpu: 
     if os.environ.get('CLORE_VHOD_MIN'):                          # CLORE_VHOD_MIN=<Мбит/с> — свой порог входа вместо порога образа (k6-clore 330 отсёк машину с 329); не задана — порог образа как раньше
         vhod_min_mbit = float(os.environ['CLORE_VHOD_MIN'])
     ok = [s for s in CA.podhodyat(servers, gpu=gpu or nast['karta'], disk_min=nast['disk_min_gb'], ram_min=nast['ram_min_gb'], mrl_min=int(nast['mrl_min_ch']), down_min=max(nast['vhod_min_mbit'], vhod_min_mbit or 0.0), ocenok=int(nast['otzyvov_min']), reyting_min=nast['reyting_min'], cuda_min=nast['cuda_min'], papka=papka, belye_lyubaya_karta=gpu is None)
-          if CA.cena_v_sutki(s) / 24.0 <= cena_max_h and (not nast['tolko_belye'] or s.get('id') in belye) and uspeet_skachat(s, obraz_gib, za_min)]
+          if CA.cena_v_sutki(s) / 24.0 <= cena_max_h and (not (nast['tolko_belye'] if tolko_belye is None else tolko_belye) or s.get('id') in belye) and uspeet_skachat(s, obraz_gib, za_min)]
+    if (nast['tolko_belye'] if tolko_belye is None else tolko_belye):      # только белые: карантин — исключение без запасного входа (Codex 26.12)
+        ok = [s for s in ok if s.get('id') not in CA.karantin_spisok(papka)]
+        return sorted(ok, key=lambda s: (CA.cena_v_sutki(s), -vhod_mbit(s)['vhod']))[:max(1, n)]
     otobrany = sorted(CA.bez_karantina(ok, papka), key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod']))
     tolko_belye_svobodnye = [s for s in otobrany if s.get('id') in belye]      # директор 26.12 (TG 5781): свободная белая есть — заказ только на неё, чужих рядом не берём
     return (tolko_belye_svobodnye or otobrany)[:max(1, n)]
 
 
 def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA, *, obraz_gib: float | None = None,
-                  za_min: float | None = None, vhod_min_mbit: float | None = None) -> dict | None:
-    """Лучший один сервер — первый из `vybrat_servery`."""
-    return next(iter(vybrat_servery(servers, 1, cena_max_h, gpu, papka, obraz_gib=obraz_gib, za_min=za_min, vhod_min_mbit=vhod_min_mbit)), None)
+                  za_min: float | None = None, vhod_min_mbit: float | None = None, tolko_belye: bool | None = None) -> dict | None:
+    """Лучший один сервер — первый из `vybrat_servery`. `tolko_belye` — своё значение вместо общей настройки (фото-машина: только белый список)."""
+    return next(iter(vybrat_servery(servers, 1, cena_max_h, gpu, papka, obraz_gib=obraz_gib, za_min=za_min, vhod_min_mbit=vhod_min_mbit, tolko_belye=tolko_belye)), None)
 
 
 def uspeet_skachat(server: dict, obraz_gib: float | None, za_min: float | None) -> bool:

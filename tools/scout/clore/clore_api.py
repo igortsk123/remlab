@@ -95,6 +95,11 @@ class Clore:
     def create_order(self, body: dict) -> dict:
         return self.call('POST', 'create_order', body)
 
+    def set_order_hours(self, order_id, rental_hours: int) -> dict:
+        """Продлить (или сократить) идущий заказ БЕЗ перезапуска машины: `rental_hours` — сколько часов всего с начала заказа; не дальше `mrl` сервера
+        (дальше — только с `auto_renew`, мы его не включаем). Отказы Clore: `rental_hours_exceeds_mrl`, `renewal_in_progress` (за минуту до конца срока)."""
+        return self.call('POST', 'set_order_auto_renew', {'order_id': order_id, 'rental_hours': int(rental_hours)})
+
     def cancel_order(self, order_id) -> dict:
         return self.call('POST', 'cancel_order', {'id': order_id})
 

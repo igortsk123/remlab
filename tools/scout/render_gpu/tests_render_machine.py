@@ -636,5 +636,29 @@ finally:
     _KD.api_retry = _old_retry
 
 RM.time.time, RM.time.sleep = _real_time, _real_sleep
+
+# ——— отказ Salad «нет кредитов» → отметка в состоянии (запасной путь Clore, TG 5721/5726)
+_nc = {'code': 400, 'body': '{"type": "no_credits_available", "title": "Entitlement check failed."}'}
+_st = {}
+RM.note_salad_refusal(_st, _nc, 1000.0)
+ok('400 «нет кредитов» → salad_refused {at, why}', _st.get('salad_refused') == {'at': 1000.0, 'why': 'no_credits'})
+RM.note_salad_refusal(_st, {'code': 400, 'body': 'пока создаётся'}, 1100.0)
+ok('400 «группа создаётся» — отметка снята (это не деньги, ждём как раньше)', 'salad_refused' not in _st)
+_st = {'salad_refused': {'at': 5.0, 'why': 'no_credits'}}
+RM.note_salad_refusal(_st, {'code': 202, 'body': ''}, 1200.0)
+ok('старт прошёл — отметка снята', 'salad_refused' not in _st)
+_st = {'salad_refused': {'at': 5.0, 'why': 'no_credits'}}
+RM.note_salad_refusal(_st, {}, 1300.0)
+ok('попытки старта в этой отметке не было — отметка прежняя', _st['salad_refused']['at'] == 5.0)
+
+import render_jobs as _RJ  # noqa: E402
+_ru, _en = _RJ.clore_text(45)
+ok('текст ожидания Clore: «не дольше 45 мин», без отсчёта и без «обычно N мин», RU и EN', '45' in _ru and '45' in _en and 'обычно' not in _ru and 'usually' not in _en
+   and not any(ch.isdigit() for ch in _ru.replace('45', '')) and _ru.startswith('Готовим машину'))
+
+# ——— боевая служба рендера держит исполнитель Salad (процессорного нет); Clore включается только правилами, не службой
+_unit = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'systemd', 'remlab-render.service'), encoding='utf-8').read()
+ok('служба remlab-render: RENDER_EXECUTOR=salad-gpu (и ни одного cpu)', 'RENDER_EXECUTOR=salad-gpu' in _unit and 'RENDER_EXECUTOR=cpu' not in _unit)
+
 print('итог:', 'чисто' if not BAD else f'ПРОВАЛЕНО {len(BAD)}: {BAD}')
 sys.exit(1 if BAD else 0)

@@ -560,6 +560,10 @@ def image_of(rules: dict) -> str:
     return img
 
 
+SALAD_REFUSED: dict = {}                               # ответ Salad на /start В ЭТОЙ отметке (процесс живёт одну минуту): {'code', 'body'}; «нет кредитов» — окончательный отказ (страница не ждёт зря)
+SALAD_INFO: dict = {}                                  # Salad готов в этой отметке: {'seen': когда впервые увидели готовым, 'mark': отметка готовности} — для победителя гонки
+
+
 def otvet_tekst(body, n: int = 300) -> str:
     """Тело отказа Salad одной строкой для журнала (до n знаков): сказано, что не так (группа создаётся, нет места, квота…), а не только код."""
     if body in (None, '', {}, []):
@@ -583,9 +587,19 @@ def start_or_create(sal: Salad, rules: dict, obs: dict) -> str:
     if obs['status'] in ('stopped', 'failed', None):
         code = sal.start()
         say('start HTTP', code, *(['—', otvet_tekst(getattr(sal, 'last_start_body', None))] if code >= 400 else []))
+        SALAD_REFUSED.update(code=code, body=otvet_tekst(getattr(sal, 'last_start_body', None)) if code >= 400 else '')
         if code >= 400:
             return ''                                     # создаётся — повтор на ближайшей отметке
     return ''
+
+
+def note_salad_refusal(state: dict, refused: dict, now: float) -> None:
+    """Ответ Salad на старт → отметка в состоянии: «нет кредитов» — окончательный отказ (деньги), не «группа создаётся»; исполнитель читает её вместе с отказом Clore.
+    Старт прошёл или отказ не про деньги — отметку снимаем; не было попытки старта в этой отметке — не трогаем."""
+    if refused.get('code', 0) >= 400 and 'no_credits' in str(refused.get('body')):
+        state['salad_refused'] = {'at': now, 'why': 'no_credits'}
+    elif refused:
+        state.pop('salad_refused', None)
 
 
 def execute(sal: Salad, rules: dict, acts: list, lang: str, spent: float) -> list:
@@ -804,7 +818,7 @@ def clore_step(rules: dict, salad_ready: bool = False, off: bool = False) -> str
             return {**sal.sink_env(), 'AGENT_PREFIX': rules['sink_prefix'], 'NVIDIA_DRIVER_CAPABILITIES': 'all',
                     'SSL_CERT_FILE': '/etc/ssl/certs/ca-certificates.crt', 'JOB_FILE': CR.R.JOB_FILES['clore'], 'READY_NAME': CR.ready_name(tag)}
 
-        io = {'salad_ready': salad_ready, 'image': cr['image'], 'env': env, 'ready': lambda tag: read_ready(rules, CR.ready_name(tag)),
+        io = {'salad_ready': salad_ready, 'salad_seen': SALAD_INFO.get('seen'), 'salad_mark': SALAD_INFO.get('mark'), 'image': cr['image'], 'env': env, 'ready': lambda tag: read_ready(rules, CR.ready_name(tag)),
               'ready_stale_s': rules['ready_stale_s'], 'silent_s': rules['silent_min'] * 60, 'stop_salad': stop_salad, 'save': save,
               'say': say, 'alert': lambda text: alert(rules, text), 'day_of': london_date}
         try:
@@ -843,10 +857,13 @@ def _salad_tick(rules: dict) -> tuple[str, bool]:
             _, st, _ = sal.group()
             if st in ('stopped', None):                   # подтверждённый стоп закрывает расход
                 _acc(b.state, time.time(), False, obs['price'])
+        note_salad_refusal(b.state, SALAD_REFUSED, now)
         b.save()
         ready = obs.get('ready') or {}
         salad_ready = (s['desired'] == 'on' and obs['status'] == 'running' and bool(ready.get('ready'))
                        and now - float(ready.get('ts', 0)) <= rules['ready_stale_s'])
+        if salad_ready:
+            SALAD_INFO.update(seen=s.get('ready_since') or now, mark=float(ready.get('ts', 0)))
         return f"tick: желаемое={s['desired']} статус={obs['status']} действия={[x[0] for x in acts]} потрачено=${s['spent_usd']:.3f}", salad_ready
 
 

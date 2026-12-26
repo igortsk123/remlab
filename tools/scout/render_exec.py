@@ -764,7 +764,12 @@ class SceneExecutor:
             # прогрева (`wake_wait`) не опускается ниже 20 с — отсчёт был выдуман. Срок и проценты страница получает только когда состояние `ready` (рендер пошёл):
             # из ответа сервера (`eta`, `percent`). `eta_s` у прогрева 0 — страница не рисует ни полосу, ни убывающий срок.
             import render_jobs as RJ
-            ru, en = RJ.starting_text(self.wake_cfg()[2])
+            m = self.machine()
+            cr = self.clore_cfg(m.rules())
+            if cr:                                                   # вторая площадка включена: честно про срок (до boot_max_min), а не «запускается рендер» на 3 мин
+                ru, en = RJ.clore_text(cr.get('boot_max_min', 45))
+            else:
+                ru, en = RJ.starting_text(self.wake_cfg()[2])
             return {'state': 'warming', 'text': ru, 'text_en': en, 'eta_s': 0}
         # запасной путь: текст и срок («Снимок будет готов через ≈N мин…») подставляет очередь по замерам запасного исполнителя (`RenderQueue._fill`); причина — в журнале и коде
         return {'state': 'fallback', 'text': '', 'text_en': '', 'eta_s': 0}
@@ -788,6 +793,21 @@ class SceneExecutor:
                 raise ExecutorUnavailable(*WAKE_TEXT['cap']) from None
             raise
 
+    def wait_ceiling(self, rules: dict, ceil_s: float) -> float:
+        """Потолок ожидания машины от заказа человека: обычный (`wake_max_s`, 6 мин) — но пока поднимается Clore (Salad отказал), заказ не закрываем по 6 мин, а ждём срок подъёма Clore
+        (`clore.boot_max_min`, как у c7 — 45 мин; TG 5721). Контроллер сам снимет заказ Clore по этому сроку — тогда заказ закроется честным отказом."""
+        return max(ceil_s, float(self.clore_cfg(rules).get('boot_max_min', 0)) * 60.0)      # безусловно, пока Clore включён: не от «booting» (его может ещё/уже не быть)
+
+    def both_refused(self, rules: dict, st: dict, human: bool = True) -> bool:
+        """Обе площадки отказали ОКОНЧАТЕЛЬНО и только что: Salad без кредитов, Clore без сервера/денег/попыток. Тогда заказ закрываем сразу, а не через 45 минут."""
+        if not human or not self.clore_cfg(rules):
+            return False
+        fresh = float(rules.get('refusal_fresh_s', 180))
+        now = self.now()
+        sal = (st or {}).get('salad_refused') or {}
+        clo = ((st or {}).get('clore') or {}).get('refused') or {}
+        return bool(sal.get('at') and clo.get('at') and now - float(sal['at']) <= fresh and now - float(clo['at']) <= fresh)
+
     def _await_ready(self, rules: dict, t_order: float, progress, busy_s: float, human: bool = True) -> dict:
         """Ждать, пока машина прогреется, не дольше потолка от начала заказа (`wake_max_s`). Погасили/сбой/потолок — `ExecutorUnavailable` с честным текстом (запасной). → правила."""
         _, ceil_s, _ = self.wake_cfg(rules)
@@ -805,7 +825,9 @@ class SceneExecutor:
                     continue
                 if phase != 'warming' and not self.now() - t_wait < grace:
                     raise ExecutorUnavailable(*GATE_TEXT['off' if phase in ('off_wakeable', 'disabled') else 'degraded']) from None
-            if self.now() - t_order >= ceil_s:
+            if self.both_refused(rules, self.machine().state() or {}, human):
+                raise ExecutorUnavailable(*WAKE_TEXT['no_machine'])
+            if self.now() - t_order >= self.wait_ceiling(rules, ceil_s):
                 raise ExecutorUnavailable(*WAKE_TEXT['warm_timeout'])
             if not announced:
                 progress('machine')                          # стадия «ждём машину»: процента у неё нет (очередь отдаёт `machine.state = warming`)
@@ -1367,6 +1389,7 @@ WAKE_TEXT = {
     'cap': ('gpu_day_cap',) + NO_PHOTO,
     'wake_failed': ('gpu_wake_failed',) + NO_PHOTO,
     'warm_timeout': ('gpu_warm_timeout',) + NO_PHOTO,
+    'no_machine': ('gpu_no_machine',) + NO_PHOTO,      # обе площадки отказали окончательно (Salad без кредитов, у Clore нет сервера/денег): ждать 45 мин незачем
 }
 PHOTO_NEXT_S = 25.0                              # запас, если в правилах нет `photo_next_s` (источник — правила)
 WAKE_MAX_S, WAKE_TYPICAL_S = 360.0, 180.0      # потолок ожидания прогрева заказом и типичный прогрев (замеры 18.11: 2,1 и 6,4 мин); настройка — `render_machine.executor.wake_max_s/wake_typical_s`
@@ -1935,7 +1958,7 @@ class SaladGpuExecutor(SceneExecutor):
             return ''
         import clore_rules as CL
         live = [p for p, up in (('salad', ok), ('clore', self.clore_live(rules, st or {}))) if up]
-        move = CL.assign({jid: {'machine': plat, 'since': since}}, live, now, self.wake_cfg(rules)[1])
+        move = CL.assign({jid: {'machine': plat, 'since': since}}, live, now)
         if jid not in move:
             return ''
         if move[jid] in ('salad', 'clore') or (move[jid] is None and (reason == 'warming' or self.clore_booting(rules, st or {}))):

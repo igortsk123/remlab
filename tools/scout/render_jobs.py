@@ -63,6 +63,14 @@ def starting_text(typical_s: float) -> tuple:
             f'Starting the renderer… the first launch usually takes {n} min, sometimes longer. Please wait.')
 
 
+def clore_text(max_min: float) -> tuple:
+    """(RU, EN) пока машина фото поднимается и вторая площадка (Clore) включена: честно — машину готовим, это может занять несколько минут, не дольше M мин; без отсчёта
+    (владелец 10.12, TG 4596) и без «обычно N мин»: время подъёма Clore до готового воркера ещё не замерено (совет Codex 26.12). M — `clore.boot_max_min`."""
+    m = max(1, int(round(float(max_min))))
+    return (f'Готовим машину для фото: это может занять несколько минут, но не дольше {m} мин. Фото появится само, страницу можно не закрывать.',
+            f'We are preparing a machine for the photo: it may take a few minutes, but no longer than {m} min. The photo will appear by itself, you can keep this page open.')
+
+
 def first_text(first_s: float, next_s: float) -> tuple:
     """(RU, EN) первый снимок после включения: «Первое создание снимка займёт ≈N мин, далее ≈S сек. Подождите, пожалуйста.» (образец владельца)."""
     n = max(1, int(-(-float(first_s) // 60)))
