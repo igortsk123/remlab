@@ -12,6 +12,10 @@ approved: "директор 12.12 (вопрос 314 + дополнения 20:20
 created: 2026-12-12
 updated: 2026-12-12
 owner_source: TG 5625 (голос 20:15), 5627, 5631/5632, 5646–5650 · канон ~/remlab-logs/T-20261212-25/konveyer-75-polnyj-vladelec.md (v2 11.12)
+archived: 2026-12-26
+archived_by: r6 (Z116, ❓30 директора router)
+archive_reason: заменён к6т — к2/к3/к4 «по канону» больше не делаем: к1–к4 закрыты 16.12 (ADR-0568, TG 6256), основной конвейер — к6т (ADR-0581, 24.12)
+superseded_by: plans/k6-trellis-01.md
 ---
 
 # Цель и мерка

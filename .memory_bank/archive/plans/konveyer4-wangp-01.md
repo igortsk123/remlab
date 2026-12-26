@@ -12,6 +12,10 @@ approved: "директор 12.12: сразу 75; без нового образ
 created: 2026-12-12
 updated: 2026-12-12
 owner_source: TG 5498 · 5538 · 5631/5632 · 5646; канон логики ~/remlab-logs/T-20261212-25/konveyer-75-polnyj-vladelec.md; общий план konveyer-75-vse-01
+archived: 2026-12-26
+archived_by: r6 (Z116, ❓30 директора router)
+archive_reason: заменён к6т — к4 (форма Hunyuan 2.1 + покраска Pixal3D в WanGP) закрыт 16.12 (ADR-0568, TG 6256); основной конвейер — к6т (ADR-0581, 24.12)
+superseded_by: plans/k6-trellis-01.md
 ---
 
 # 1. Цель

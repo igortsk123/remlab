@@ -6,6 +6,10 @@ status: draft
 created: 2026-12-12
 updated: 2026-12-12
 completed:
+archived: 2026-12-26
+archived_by: r6 (Z116, ❓30 директора router)
+archive_reason: поглощён — образ к6 с весами pixal3d-tex уже на Salad (группы trial-pixal3d-tex-*, пакеты 24.12), план был только черновиком (draft); конвейер к6т — ADR-0581
+superseded_by: plans/k6-trellis-01.md
 ---
 
 # Веса pixal3d-tex в образ Salad — план по образцу Hunyuan 2.1 (r2, T-20261211-konveyer)
