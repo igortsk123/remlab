@@ -260,3 +260,13 @@ def test_otkat_bez_vypolnit_nichego_ne_lomaet(mir):
     r = run(mir, "otkat")
     assert r.returncode == 0 and "добавленных строк нет" in r.stdout
     assert mir["envf"].read_bytes() == do
+
+
+def test_compose_stenda_peredayot_v_app_kazhdoe_imya_skripta():
+    """Причина провала vypolnit 26.12: имя было в stend.env, а compose его в app не передавал (LK_TG_OUTBOX). Каждое имя IMYA скрипта должно быть в environment app compose стенда."""
+    import yaml
+    imena = re.search(r"^IMYA=\(([^)]*)\)", SKRIPT.read_text(encoding="utf-8"), re.M).group(1).split()
+    assert "LK_TG_OUTBOX" in imena and len(imena) >= 3
+    env = yaml.safe_load((KOREN / "infra" / "test-env" / "compose.yml").read_text(encoding="utf-8"))["services"]["app"]["environment"]
+    zadano = {(s.split("=", 1)[0] if isinstance(s, str) else s) for s in (env if isinstance(env, list) else [f"{k}=" for k in env])}
+    assert not [n for n in imena if n not in zadano], f"compose стенда не передаёт в app: {[n for n in imena if n not in zadano]}"
