@@ -117,6 +117,43 @@ def schitat(env=os.environ, now: float | None = None) -> dict:
     return res
 
 
+def stroka_direktoru(env=os.environ, now: float | None = None) -> str:
+    """Суточная строка директору (Z120, слабое место 6): «за 24 ч: заданий N, вызовов по подписке M, по API K (переходов на API P), долл.». Тот же подсчёт, что у сводки владельцу
+    (`schitat`); нет файла запросов — «заданий: нет данных», а не 0. Переходы на API — журнал выбора учёток (`uchetki.perehodov_za_sutki`, сутки UTC)."""
+    now = time.time() if now is None else now
+    d = schitat(env, now)
+    a = d['api']
+    if d['zaprosy'] is None:
+        zad, podp = 'заданий: %s' % NET, 'по подписке: %s' % NET
+    else:
+        zad = 'заданий %d' % d['okna'][86400]['zaprosov']
+        podp = 'вызовов по подписке %d' % sum(s['vyzovov'] for s in d['uchetki'].values())
+    try:
+        import uchetki
+        per = ', переходов на API %d' % uchetki.perehodov_za_sutki(now)
+    except Exception:  # noqa: BLE001 — журнал выбора учёток необязателен для строки
+        per = ''
+    return '/try за 24 ч (%s по Лондону): %s, %s, по API %d%s, %s' % (_lon(now), zad, podp, a['vyzovov'], per, _usd(a['usd']).replace('$', '') + ' долл.')
+
+
+def main(argv: list | None = None) -> int:
+    """`svodka_try.py --stroka [--direktoru]`: строка в stdout; с `--direktoru` — ещё в окно директора (`tools/direktor/stroka.py`, шапка «[/try за сутки] »).
+    По расписанию её запускает тот, кому нужна суточная строка (таймер — не здесь)."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if '--stroka' not in argv:
+        print(tekst())
+        return 0
+    line = stroka_direktoru()
+    print(line)
+    if '--direktoru' in argv:
+        import try_etazhi
+        why = try_etazhi.trevoga_direktoru(line, shapka='[/try за сутки] ')
+        if why:
+            print('в окно директора не вставлена: %s' % why, file=sys.stderr)
+            return 1
+    return 0
+
+
 def tekst(env=os.environ, now: float | None = None, bal: dict | None = None) -> str:
     now = time.time() if now is None else now
     d = schitat(env, now)
@@ -153,3 +190,7 @@ def tekst(env=os.environ, now: float | None = None, bal: dict | None = None) -> 
             lines.append('Последний запрос: %s (запросов в файле нет)' % NET)
     lines.append(('Vercel: остаток $%.2f, всего потрачено по шлюзу $%.2f' % (bal['balance'], bal['total_used'])) if bal else 'Vercel: баланс — %s' % NET)
     return '\n'.join(lines)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

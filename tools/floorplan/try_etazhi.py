@@ -332,14 +332,14 @@ def potolok_trevoga(st: dict, armed: bool, env=os.environ, now: float | None = N
     return False, line
 
 
-def trevoga_direktoru(line: str, env=os.environ, run=subprocess.run) -> str:
+def trevoga_direktoru(line: str, env=os.environ, run=subprocess.run, *, shapka: str = '[потолок /try] ') -> str:
     """Строка тревоги — в окно директора (`tools/direktor/stroka.py`: адресат по строке «Директор:» плана, как у сторожей `limity-plan-chas` и `sbor-storozh`):
     журнал `trevoga_file` никто не читает, а тревога нужна до упора. → '' — вставлена, иначе причина (окно занято/не найдено, `TRIAL_TREVOGA_OKNO=0` — выключено)."""
     if env.get('TRIAL_TREVOGA_OKNO') == '0':
         return 'выключено (TRIAL_TREVOGA_OKNO=0)'
     stroka = Path(__file__).resolve().parents[1] / 'direktor' / 'stroka.py'
     try:
-        r = run([sys.executable, str(stroka), '--shapka', '[потолок /try] ', line], capture_output=True, encoding='utf-8', errors='replace', timeout=150)
+        r = run([sys.executable, str(stroka), '--shapka', shapka, line], capture_output=True, encoding='utf-8', errors='replace', timeout=150)
     except (OSError, subprocess.SubprocessError) as e:
         return f'{type(e).__name__}: {e}'[:200]
     return '' if r.returncode == 0 else ((r.stderr or '').strip()[-200:] or f'код {r.returncode}')
@@ -2125,6 +2125,44 @@ def _agent_ne_gotov(ctx: Ctx) -> str:
     return s[i + len('отказ: '):].strip() if i >= 0 else ''
 
 
+DENGI_RX = re.compile(r'нет денег|HTTP 402|insufficient|out of credit', re.I)   # слова api_opus.vyzov: 402 → «нет денег на счёте (quota)»
+DENGI_TREVOGA_S = 6 * 3600                                                      # повтор тревоги про деньги не чаще раза в 6 часов
+
+
+def prichina_ozhidaniya(why: str) -> str:
+    """Почему задание ждёт: dengi — на счёте API нет денег (ждать бесполезно, пока владелец не пополнит), podpiska — лимит или неделя подписки (пройдёт сам).
+    Слово «quota» стоит в обоих текстах (по нему opus_agent откладывает задание), поэтому деньги проверяются первыми (Z120, слабое место 3)."""
+    return 'dengi' if DENGI_RX.search(why or '') else 'podpiska'
+
+
+def trevoga_dengi(why: str, env=os.environ, now: float | None = None, run=None) -> str:
+    """Нет денег на API: ОДНА строка в окно директора за 6 часов (метка-файл рядом с журналом тревог), чтобы не заливать окно, пока задания возвращаются в очередь.
+    → '' — не слали (рано / выключено), иначе итог trevoga_direktoru ('ok' — вставлена, или причина сбоя)."""
+    now = time.time() if now is None else now
+    metka = trevoga_file(env).with_name('trevoga-dengi.metka')
+    try:
+        if now - float(metka.read_text(encoding='utf-8').strip()) < DENGI_TREVOGA_S:
+            return ''
+    except (OSError, ValueError):
+        pass
+    line = ('ТРЕВОГА /try: на счёте API Vercel нет денег (402) — задания ждут в очереди, подписка тут ни при чём; пополнить счёт может только владелец. Причина: '
+            + uchetki_hvost(why))
+    try:
+        metka.parent.mkdir(parents=True, exist_ok=True)
+        metka.write_text('%d' % now, encoding='utf-8')
+        with open(trevoga_file(env), 'a', encoding='utf-8') as fh:
+            fh.write('[%s UTC] %s\n' % (time.strftime('%Y-%m-%d %H:%M', time.gmtime(now)), line))
+    except OSError:
+        pass
+    # run не задан — умолчание самой trevoga_direktoru (в тестах conftest подменяет его заглушкой: окно директора из теста не трогаем)
+    return (trevoga_direktoru(line, env, shapka='[деньги API] ') if run is None else trevoga_direktoru(line, env, run, shapka='[деньги API] ')) or 'ok'
+
+
+def uchetki_hvost(x: str) -> str:
+    import uchetki
+    return uchetki.hvost(x)
+
+
 def _reason_of_refusal(ctx: Ctx) -> tuple[bool, str]:
     """Агент отказал / не отработал: (ждать ли — лимит подписки и неделя, причина). Читает STOP-файл и журнал вызовов `opus_agent`, а без вызова — вывод раннера.
     Длинная причина — началом и концом (`uchetki.hvost`): тип исключения стоит в конце. Ждать ли — по журналу вызовов, по тексту ДО traceback."""
@@ -2153,7 +2191,10 @@ def collect(ctx: Ctx) -> dict:
     if not otvet_gotov(d):
         wait, why = _reason_of_refusal(ctx)
         if wait:
-            raise EtazhiError('waiting_capacity', True, f'etazhi: {why}', 1800)
+            if prichina_ozhidaniya(why) == 'dengi':
+                trevoga_dengi(why)
+                raise EtazhiError('waiting_capacity', True, f'etazhi: нет денег на API — {why}', 1800)
+            raise EtazhiError('waiting_capacity', True, f'etazhi: лимит подписки — {why}', 1800)
         raise EtazhiError('pipeline_error', False, f'etazhi: ответ агента не разобран ({why})')
     g = json.loads(gj.read_text(encoding='utf-8'))
     plan = json.loads(pc.read_text(encoding='utf-8'))
