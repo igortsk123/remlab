@@ -28,6 +28,11 @@ KOREN_VYPUSKOV = os.path.expanduser('~/.local/share/remlab/ad2-vypuski')
 ISTOCHNIK = os.path.expanduser('~/igor/remlab')
 VETKA = 'origin/main'
 PAPKA_KODA = 'tools/direktor'
+# Код ВНЕ tools/direktor, который AD2 грузит по пути от своего каталога (nablyudeniya: clore_api, salad_live → holder_registry, salad_ceiling → kit_driver → …; vykladka: ci_status → remlab_tmp; scenarii2: zhivoy).
+# Без него выпуск «слепой»: сводка навсегда писала бы «нет данных Salad/Clore» (приёмка c6, Z140). Берём файлы верхнего уровня этих папок (kit_driver грузит соседей и по import, и по пути); список — в манифесте.
+VNESHNIE_PAPKI = ('tools/ops', 'tools/scout/salad', 'tools/scout/clore')
+VNESHNIE_FAJLY = ('tools/scout/remlab_tmp.py',)
+VNESHNIE_RASSHIRENIYA = ('.py', '.sh')
 KONFIG = ('tools/direktor/ad2/profile.json', 'tools/direktor/ad2/db/001.sql')       # «общая конфигурация» выпуска: профиль и схема базы
 OSTAVLYAT = 5                                                                          # столько последних выпусков держим; лишние только называем — удаляет директор
 RX_SHA = re.compile(r'^[0-9a-f]{40}$')
@@ -91,7 +96,8 @@ def id_vypuska(kommit, fajly):
 def sostavit_manifest(koren, kommit, iz_vetki=None, sobran=None):
     fajly = skanirovat(koren)
     return dict(format=1, id=id_vypuska(kommit, fajly), kommit=kommit, konfig=dict(versiya=versiya_konfiga(fajly), fajly=list(KONFIG)),
-                iz_vetki=iz_vetki, sobran=sobran or datetime.now(timezone.utc).isoformat(timespec='seconds'), fajly=fajly)
+                iz_vetki=iz_vetki, sobran=sobran or datetime.now(timezone.utc).isoformat(timespec='seconds'), fajly=fajly,
+                vneshnie=sorted(k for k in fajly if not k.startswith(PAPKA_KODA + '/')))
 
 
 def chitat_manifest(koren):
@@ -144,6 +150,19 @@ def polnyj_sha(istochnik, sha):
     return out
 
 
+def vneshnie_fajly(istochnik, polnyj):
+    """Файлы кода вне tools/direktor, которые AD2 берёт по пути (см. VNESHNIE_*), из коммита polnyj: верхний уровень папок, только .py/.sh, без tests."""
+    r = git(istochnik, 'ls-tree', '-r', '--name-only', polnyj, '--', *VNESHNIE_PAPKI, *VNESHNIE_FAJLY)
+    if r.returncode != 0:
+        raise ValueError(f'git ls-tree: {r.stderr.strip()[:200]}')
+    out = []
+    for f in r.stdout.splitlines():
+        papka, imya = f.rsplit('/', 1) if '/' in f else ('', f)
+        if f in VNESHNIE_FAJLY or (papka in VNESHNIE_PAPKI and imya.endswith(VNESHNIE_RASSHIRENIYA)):
+            out.append(f)
+    return sorted(out)
+
+
 def sobrat(sha, istochnik=None, koren=None, vetka=VETKA, now=None):
     """Собрать выпуск из sha. → (каталог, новый ли). Каталог выпуска не перезаписывается: он уже есть — только проверка целости (повреждён — ошибка, чинит директор)."""
     istochnik, koren = istochnik or os.environ.get('AD2_ISTOCHNIK') or ISTOCHNIK, koren or koren_vypuskov()
@@ -159,7 +178,8 @@ def sobrat(sha, istochnik=None, koren=None, vetka=VETKA, now=None):
         return itog, False
     vremya = os.path.join(koren, f'.sborka-{polnyj[:12]}-{os.getpid()}')
     os.mkdir(vremya)
-    p = subprocess.Popen(['git', '-C', istochnik, 'archive', '--format=tar', polnyj, PAPKA_KODA], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    vneshnie = vneshnie_fajly(istochnik, polnyj)
+    p = subprocess.Popen(['git', '-C', istochnik, 'archive', '--format=tar', polnyj, PAPKA_KODA, *vneshnie], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         with tarfile.open(fileobj=p.stdout, mode='r|') as t:
             t.extractall(vremya, filter='data')

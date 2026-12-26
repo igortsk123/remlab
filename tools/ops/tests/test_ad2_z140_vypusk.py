@@ -504,3 +504,75 @@ def test_krasnaya_stroka_popadaet_v_svodku_cherez_vosstanovlenie(s, tmp_path, mo
     C.vypolnit(datetime.now(timezone.utc), perekl=None)
     with store.tx(akt, True) as c:
         assert not [x for x in vs.stroki_svodki(c, ot) if "кодом" in x]
+
+
+# ───────────────────────── выпуск из настоящего репо (приёмка c6, Z140) ─────────────────────────
+
+PROBA_VYPUSKA = r"""
+import importlib, json, os, sys
+ad2 = sys.argv[1]
+sys.path[:0] = [os.path.join(ad2, "db"), ad2]
+itog = dict(import_oshibki={}, chtenie={})
+for f in sorted(os.listdir(ad2)):
+    if f.endswith(".py") and f not in ("rabochie_povtor_uzel.py",):                     # часть для узла: код идёт по ssh через stdin с OT/DO/UZEL, отдельно не импортируется
+        try:
+            importlib.import_module(f[:-3])
+        except BaseException as e:
+            itog["import_oshibki"][f] = type(e).__name__ + ": " + str(e)[:160]
+import nablyudeniya as nab, vykladka as vk
+from datetime import datetime, timezone
+os.environ.pop("AD2_BEZ_SETI", None)
+listing = {"items": [{"name": "g-a", "current_state": {"status": "running", "instance_status_counts": {"running_count": 2}}}]}
+r = nab.salad_gruppy(klyuch="k", fetch=lambda k: listing)
+itog["chtenie"]["salad"] = {k: v for k, v in (r or {}).items() if k != "sek"}
+os.environ["HOME"] = os.path.join(ad2, "net-doma")                      # ключа Clore нет: сеть не нужна, но код clore_api должен загрузиться
+nab.clore_zakazy()
+itog["chtenie"]["clore_kod"] = "clore_api" in sys.modules
+os.environ["AD2_VYKLADKA"] = os.path.join(ad2, "net-takoj-vykladki.json")
+itog["chtenie"]["vykladka"] = vk.stroka_svodki(datetime.now(timezone.utc))
+itog["chtenie"]["moduli"] = sorted(m for m in ("ci_status", "salad_live", "holder_registry", "salad_ceiling", "kit_driver", "clore_api", "remlab_tmp") if m in sys.modules)
+import scenarii2
+itog["chtenie"]["zhivoy"] = scenarii2.zhivoy_iz_repo.__name__ and bool(importlib.import_module("zhivoy"))
+print("ITOG" + json.dumps(itog, ensure_ascii=False))
+"""
+
+
+def proba_vypuska(s, sha, uberi=None):
+    """Собрать выпуск из настоящего репо (vetka="") и в отдельном процессе импортировать все модули AD2 и вызвать три чтения без сети."""
+    put, _ = V.sobrat(sha, str(ROOT), str(s.vyp), vetka="", now=T0)
+    if uberi:
+        for rel in uberi:
+            f = Path(put) / rel
+            os.chmod(f.parent, 0o755)
+            os.chmod(f, 0o644)
+            f.unlink()
+    env = dict(os.environ, AD2_SOSTOYANIE=str(s.sost), PYTHONDONTWRITEBYTECODE="1", AD2_TRANSPORT="/net-takoj-papki/*.jsonl")
+    for k in ("AD2_SBOI", "AD2_RESHENIYA", "AD2_SCHETCHIKI", "AD2_SOSTAV", "AD2_BEZ_SETI", "SALAD_API_KEY"):
+        env.pop(k, None)
+    r = subprocess.run([sys.executable, "-c", PROBA_VYPUSKA, os.path.join(put, "tools", "direktor", "ad2")], capture_output=True, text=True, env=env, cwd=str(s.tmp), timeout=240)
+    assert "ITOG" in r.stdout, (r.stdout[-600:], r.stderr[-600:])
+    return V.chitat_manifest(put), json.loads(r.stdout.split("ITOG", 1)[1])
+
+
+def test_vypusk_iz_nastoyashchego_repo_vidit_clore_salad_vykladku_i_zhivoy(s):
+    """Выпуск несёт не только tools/direktor, но и код, который AD2 берёт по пути (ops, scout/salad, scout/clore): всё импортируется, три чтения идут без сети."""
+    sha = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    m, itog = proba_vypuska(s, sha)
+    assert itog["import_oshibki"] == {}, itog["import_oshibki"]
+    assert itog["chtenie"]["salad"] == dict(mashin=2, grupp=1, gruppy=["g-a"]), itog["chtenie"]            # не «код чтения Salad не загрузился»
+    assert itog["chtenie"]["clore_kod"] is True
+    assert not (itog["chtenie"]["vykladka"] or "").startswith("🚀 Выкладка: ? строка не собрана") and itog["chtenie"]["zhivoy"] is True
+    assert {"ci_status", "salad_live", "holder_registry", "salad_ceiling", "clore_api"} <= set(itog["chtenie"]["moduli"])
+    for rel in ("tools/ops/ci_status.py", "tools/ops/salad_live.py", "tools/ops/zhivoy.py", "tools/scout/clore/clore_api.py", "tools/scout/salad/salad_ceiling.py", "tools/scout/remlab_tmp.py"):
+        assert rel in m["vneshnie"] and rel in m["fajly"], rel                                                  # список внешнего кода — в манифесте
+    assert not [x for x in m["vneshnie"] if "/tests/" in x or x.count("/") > 3 and not x.startswith("tools/scout/")]
+
+
+def test_porcha_v_vypuske_net_papki_ops_krasnyj_test(s):
+    """Выпуск без нужного файла «слепой»: тест это ловит (то, что c6 увидел в сборке слитого дерева)."""
+    sha = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    try:
+        _, itog = proba_vypuska(s, sha, uberi=["tools/ops/salad_live.py", "tools/ops/ci_status.py"])
+    except AssertionError:
+        return                                                                                                  # модуль vykladka не импортируется совсем — тоже красное
+    assert itog["import_oshibki"] or itog["chtenie"]["salad"].get("prichina") == "код чтения Salad не загрузился"
