@@ -164,6 +164,7 @@ describe.skipIf(!URL)("кабинет и «Админ»: хвост провер
     expect(await L.keysLib.saveWebhookUrl(a.id, "https://app:8443/hook", env, inside)).toEqual({ ok: true });
     expect((await pg`select webhook_url from partners where id = ${a.id}`)[0]!.webhook_url).toBe("https://app:8443/hook");
     expect(await L.keysLib.saveWebhookUrl(a.id, "https://app:9999/hook", env, inside)).toEqual({ ok: false, error: "bad_url" });   // чужой порт — нет
+    expect(await L.keysLib.saveWebhookUrl(a.id, "https://127.0.0.1.nip.io/h", env, inside)).toEqual({ ok: false, error: "bad_url" });   // список не пуст, но имя не из него и ведёт внутрь — проверка по DNS остаётся
     expect(await L.keysLib.saveWebhookUrl(a.id, "https://app:8443/hook", { ...process.env, PARTNER_WEBHOOK_INTERNAL_ALLOW: "" }, inside)).toEqual({ ok: false, error: "bad_url" });   // прод: список пуст — нет
   });
 
