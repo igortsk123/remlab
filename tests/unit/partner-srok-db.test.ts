@@ -22,6 +22,7 @@ type Lib = {
   ledger: typeof import("@/lib/lk/ledger");
   view: typeof import("@/lib/lk/ledger-view");
   db: typeof import("@/lib/db");
+  flush: typeof import("@/app/api/internal/signals/flush/route");
 };
 let L: Lib;
 let pg: ReturnType<typeof postgresT>;
@@ -71,6 +72,7 @@ describe.skipIf(!URL)("срок пакета 12 месяцев (real postgres)",
       ledger: await import("@/lib/lk/ledger"),
       view: await import("@/lib/lk/ledger-view"),
       db: await import("@/lib/db"),
+      flush: await import("@/app/api/internal/signals/flush/route"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
 
@@ -190,6 +192,36 @@ describe.skipIf(!URL)("срок пакета 12 месяцев (real postgres)",
     expect(r).toEqual({ ok: false, error: "limit_exhausted" });
     expect(await pg`select 1 from partner_limit_ledger where partner_id = ${p} and kind = 'extend'`).toHaveLength(0);
     expect(await balance(p)).toBe(0);      // сгорание записано
+  });
+
+  it("ближайшее сгорание (nextExpiry): пакет с вышедшим сроком, но ещё не «сгоревший» строкой, не берётся — только живой (приёмка r11)", async () => {
+    const p = await partner("s-next");
+    await pack(p, 5, -1);                  // срок вышел вчера, сгорание ещё не записано
+    const live = await pack(p, 7, 100);
+    expect(await L.srok.nextExpiry(p)).toEqual({ at: expect.any(String), qty: 7 });
+    expect((await L.srok.nextExpiry(p))!.at).toBe((await pg`select to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at from partner_limit_ledger where id = ${live}`)[0]!.at);
+    const q = await partner("s-next0");
+    await pack(q, 3, -2);
+    expect(await L.srok.nextExpiry(q)).toBeNull();   // живых нет — сгорать нечему
+  });
+
+  it("таймер сигналов (POST /api/internal/signals/flush) сам записывает сгорание и отдаёт partnerBurned — без чтения остатка (приёмка r11)", async () => {
+    const prev = process.env.INTERNAL_API_TOKEN;
+    process.env.INTERNAL_API_TOKEN = "t-srok";
+    try {
+      const p = await partner("s-timer", { email: null });
+      await pack(p, 4, -3);                // срок вышел, ни резерва, ни чтения остатка не было
+      expect(await pg`select 1 from partner_limit_ledger where partner_id = ${p} and kind = 'expire'`).toHaveLength(0);
+      const res = await L.flush.POST(new Request("http://app/x", { method: "POST", headers: { "x-internal-token": "t-srok" } }));
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.ok).toBe(true);
+      expect(body.partnerBurned).toBeGreaterThanOrEqual(1);
+      const [r] = await pg`select qty, note from partner_limit_ledger where partner_id = ${p} and kind = 'expire'`;
+      expect(r!.qty).toBe(-4);
+      expect(String(r!.note)).toMatch(/^Сгорело 4 /);
+    } finally {
+      if (prev === undefined) delete process.env.INTERNAL_API_TOKEN; else process.env.INTERNAL_API_TOKEN = prev;
+    }
   });
 
   it("предупреждение — ровно за 30 дней: за 31 нет, за 30 есть, одно на пакет", async () => {
