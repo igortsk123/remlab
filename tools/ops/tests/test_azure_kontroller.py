@@ -241,9 +241,11 @@ def test_status_i_cli(gotov, tmp_path, capsys):
     c, pu = gotov
     c.close()
     b = str(tmp_path / 'k.sqlite')
-    rc = K.main(['--baza', b, '--puls', pu, '--sejchas', NOW.isoformat(), 'zayavka', '--vid', 'ci_vm', '--sku', 'Standard_D8as_v5', '--chasy', '1', '--zadacha', 'Z117'])
+    pf = str(tmp_path / 'porogi.json')
+    open(pf, 'w', encoding='utf-8').write(json.dumps(P.PO_UMOLCHANIYU))
+    rc = K.main(['--baza', b, '--porogi', pf, '--puls', pu, '--sejchas', NOW.isoformat(), 'zayavka', '--vid', 'ci_vm', '--sku', 'Standard_D8as_v5', '--chasy', '1', '--zadacha', 'Z117'])
     assert rc == 0 and json.loads(capsys.readouterr().out)['reshenie'] == 'разрешил бы'
-    assert K.main(['--baza', b, '--puls', pu, '--sejchas', NOW.isoformat(), 'status']) == 0
+    assert K.main(['--baza', b, '--porogi', pf, '--puls', pu, '--sejchas', NOW.isoformat(), 'status']) == 0
     st = json.load(open(tmp_path / 'status.json', encoding='utf-8'))
     assert st['rezhim'] == 'proba' and st['novye_zayavki'] == 'можно' and st['poslednie'][0]['reshenie'] == 'разрешил бы'
 
@@ -278,3 +280,43 @@ def test_zayavka_na_vyklyuchennyj_servis_otkaz_a_na_vklyuchennyj_net(gotov, tmp_
     pn = dict(P.PO_UMOLCHANIYU, servisy_vkl={"gpu": True})                                              # включили обратно
     r3 = K.zayavka(c, z(), NOW, pn, puls(tmp_path, porogi=pn))
     assert r3["reshenie"] == "разрешил бы" and r3["prichiny"] == []
+
+
+# ── Z113 2.1 (P0-3): нет файла порогов / порча / подмена — зашитые числа не отдаём, заказов нет ─────────────────────────────────────────────
+def test_zagruzit_bez_puti_i_bez_fajla_ne_otdayot_zashitye_chisla(tmp_path):
+    for plokho in (None, ''):
+        with pytest.raises(ValueError, match='обязателен'):
+            P.zagruzit(plokho)
+    with pytest.raises(FileNotFoundError):
+        P.zagruzit(str(tmp_path / 'net-takogo.json'))
+
+
+def test_zagruzit_isporchennyj_i_podmenyonnyj_fajl_otkazyvaet(tmp_path):
+    f = tmp_path / 'p.json'
+    f.write_text('{"mesyac": 2000, ', encoding='utf-8')                               # порча: JSON оборван
+    with pytest.raises(ValueError):
+        P.zagruzit(str(f))
+    for podmena in (dict(P.PO_UMOLCHANIYU, mesyac=99999), {k: v for k, v in P.PO_UMOLCHANIYU.items() if k != 'avariya'}, dict(P.PO_UMOLCHANIYU, lishnij=1), []):
+        f.write_text(json.dumps(podmena), encoding='utf-8')                            # подмена: число вне коридора, нет ключа, лишний ключ, не словарь
+        with pytest.raises((ValueError, TypeError)):
+            P.zagruzit(str(f))
+    f.write_text(json.dumps(P.PO_UMOLCHANIYU), encoding='utf-8')
+    assert P.zagruzit(str(f)) == P.PO_UMOLCHANIYU                                      # годный файл читается
+
+
+def test_kontroller_bez_porogov_zayavki_ne_beryot_i_nichego_ne_pishet(gotov, tmp_path, capsys, monkeypatch):
+    c, pu = gotov
+    c.close()
+    monkeypatch.delenv('GUARD_POROGI', raising=False)
+    b = str(tmp_path / 'novaya-baza.sqlite')
+    argv = ['--baza', b, '--puls', pu, '--sejchas', NOW.isoformat(), 'zayavka', '--vid', 'ci_vm', '--sku', 'Standard_D8as_v5', '--chasy', '1', '--zadacha', 'Z117']
+    assert K.main(argv) == 2                                                           # пути нет вовсе
+    assert K.main(['--porogi', str(tmp_path / 'net.json')] + argv) == 2                # файла нет
+    isporchen = tmp_path / 'p.json'
+    isporchen.write_text('не json', encoding='utf-8')
+    assert K.main(['--porogi', str(isporchen)] + argv) == 2                            # файл испорчен
+    oshibki = capsys.readouterr().err
+    assert oshibki.count('пороги не прочитаны') == 3 and '"reshenie": "отказ"' in oshibki
+    assert not os.path.exists(b)                                                       # заявка не записана: базы заявок даже не появилось
+    monkeypatch.setenv('GUARD_POROGI', str(isporchen))
+    assert K.main(argv) == 2                                                           # путь из окружения тоже проверяется

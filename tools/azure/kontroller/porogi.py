@@ -122,10 +122,11 @@ def proverit(p):
     return osh
 
 
-def zagruzit(put=None):
-    """Пороги из файла (JSON) или по умолчанию. Негодный файл — исключение: работать по «каким-то» порогам нельзя."""
-    if put is None:
-        return copy.deepcopy(PO_UMOLCHANIYU)
+def zagruzit(put):
+    """Пороги из файла (JSON). Пути нет, файла нет, файл негоден — исключение: зашитые числа никому не отдаём, работать по «каким-то» порогам нельзя
+    (Z113 2.1, P0-3, ТЗ владельца TG 5910). Общая для бота, сторожа и контроллера: пустой путь — ValueError, нет файла — FileNotFoundError."""
+    if not put:
+        raise ValueError('путь к файлу порогов обязателен')
     with open(put, encoding='utf-8') as f:
         p = json.load(f)
     osh = proverit(p)

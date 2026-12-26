@@ -314,7 +314,11 @@ def main(argv=None):
     sub.add_parser('status')
     x = ap.parse_args(argv)
     now = utc(x.sejchas) if x.sejchas else datetime.now(timezone.utc).replace(microsecond=0)
-    porogi = P.zagruzit(x.porogi)
+    try:
+        porogi = P.zagruzit(x.porogi or os.environ.get('GUARD_POROGI'))
+    except (OSError, ValueError, KeyError, TypeError) as e:           # нет файла порогов — заказов нет (Z113 2.1): зашитых чисел у контроллера нет
+        print(json.dumps(dict(oshibka='пороги не прочитаны: ' + str(e)[:200], reshenie='отказ'), ensure_ascii=False), file=sys.stderr)
+        return 2
     with closing(otkryt(x.baza)) as c:
         if x.cmd == 'ceny':
             if x.iz_fajla:
