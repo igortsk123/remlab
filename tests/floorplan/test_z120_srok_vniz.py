@@ -172,4 +172,4 @@ def test_runner_stavit_chas_agentu_nachalo_plyus_srok_raskhoda(tmp_path, sheet, 
     t0 = time.time()
     assert te.agent_step(ctx) == 0
     do = float(got['env'][SV.ENV])
-    assert t0 + 420 <= do <= time.time() + 420                                                      # час = старт агента + срок раннера (wait_agent убьёт в тот же миг)
+    assert t0 + 420 - 0.1 <= do <= time.time() + 420 + 0.1                                          # час пишется с одним знаком после запятой: допуск на округление                                                     # час = старт агента + срок раннера (wait_agent убьёт в тот же миг)
