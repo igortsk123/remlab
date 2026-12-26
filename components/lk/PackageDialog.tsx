@@ -3,6 +3,7 @@
 // Окна «Пакет партнёра» (макет, кадр 8б) и «Добавить партнёра» (8в). Размер — новый ИТОГ; остаток = размер − использовано.
 // Меньше уже выданного поставить нельзя (❓28). Сохранение — один запрос; пока идёт, кнопки закрыты (двойной клик не нужен, сервер тоже защищён).
 
+import { RadioButton, RadioGroup } from "@/components/base/radio-buttons/radio-buttons";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
@@ -163,23 +164,21 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
         <fieldset className="flex flex-col gap-2 rounded-lg border border-brand bg-brand-primary px-4 py-3 text-sm">
           <legend className="px-1 font-semibold text-primary">Счета партнёра, ещё не зачтённые</legend>
           <p className="text-tertiary">Зачесть можно любой, в том числе отменённый: партнёр мог оплатить счёт, который потом заменили новым.</p>
-          {edit.invoices.map((i) => (
-            <label key={i.id} className="flex min-h-11 cursor-pointer items-center gap-3 md:min-h-8">
-              <input
-                type="radio"
-                name="invoice"
-                checked={vid === "paid" && invoiceId === i.id}
-                onChange={() => {
-                  setVid("paid");
-                  setInvoiceId(i.id);
-                  setSizeText(String(issued + i.qty));
-                }}
-              />
-              <span className="text-primary">
-                Счёт № {i.nomer}: {num(i.qty)} × {i.unit}&nbsp;₽ = {num(i.sum)}&nbsp;₽ · {i.status === "open" ? "открыт" : "отменён"}
-              </span>
-            </label>
-          ))}
+          <RadioGroup
+            aria-label="Счёт к зачёту"
+            value={vid === "paid" && invoiceId !== null ? String(invoiceId) : ""}
+            onChange={(id) => {
+              const i = edit.invoices.find((x) => String(x.id) === id);
+              if (!i) return;
+              setVid("paid");
+              setInvoiceId(i.id);
+              setSizeText(String(issued + i.qty));
+            }}
+          >
+            {edit.invoices.map((i) => (
+              <RadioButton key={i.id} value={String(i.id)} label={`Счёт № ${i.nomer}: ${num(i.qty)} × ${i.unit}\u00a0₽ = ${num(i.sum)}\u00a0₽ · ${i.status === "open" ? "открыт" : "отменён"}`} />
+            ))}
+          </RadioGroup>
         </fieldset>
       )}
 
@@ -195,40 +194,26 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
 
       <div className="flex flex-wrap gap-2" role="group" aria-label="Быстрый выбор размера">
         {QUICK_SIZES.map((s) => (
-          <button
-            key={s}
-            type="button"
-            aria-pressed={size === s}
-            disabled={edit !== null && s < issued}
-            onClick={() => setSizeText(String(s))}
-            className={`min-h-11 cursor-pointer rounded-full border px-3.5 text-sm font-medium outline-focus-ring focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-40 md:min-h-8 ${
-              size === s ? "border-transparent bg-brand-solid text-white" : "border-primary bg-primary text-secondary hover:bg-primary_hover"
-            }`}
-          >
-            {num(s)}
-          </button>
+          <Button key={s} size="sm" color={size === s ? "primary" : "secondary"} aria-pressed={size === s} isDisabled={edit !== null && s < issued} onPress={() => setSizeText(String(s))}>{num(s)}</Button>
         ))}
       </div>
 
       <fieldset className="flex flex-col gap-2 text-sm" disabled={saving}>
         <legend className="mb-1 font-semibold text-primary">Что это за пополнение</legend>
-        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Вид пополнения">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Вид пополнения">
           {vidList.map((v) => (
-            <button
+            <Button
               key={v}
-              type="button"
-              role="radio"
-              aria-checked={vid === v}
-              onClick={() => {
+              size="sm"
+              color={vid === v ? "primary" : "secondary"}
+              aria-pressed={vid === v}
+              onPress={() => {
                 setVid(v);
                 if (v !== "paid") setInvoiceId(null);
               }}
-              className={`min-h-11 cursor-pointer rounded-full border px-3.5 text-sm font-medium outline-focus-ring focus-visible:outline-2 md:min-h-8 ${
-                vid === v ? "border-transparent bg-brand-solid text-white" : "border-primary bg-primary text-secondary hover:bg-primary_hover"
-              }`}
             >
               {VID_LABEL[v]}
-            </button>
+            </Button>
           ))}
         </div>
         {paidNoInvoice && <p className="font-medium text-error-primary">{ERRORS.invoice_required}</p>}

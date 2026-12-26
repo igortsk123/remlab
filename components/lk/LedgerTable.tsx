@@ -3,6 +3,7 @@
 // Общая часть экранов «История» (партнёр) и «Начисления» (админ), макеты r7 № 4 и № 5: фильтры, месяц, таблица на ПК и карточки на телефоне,
 // «остаток после каждой строки», «Показать ещё». Данные тянет `useLedger` из ручки своего экрана; строка журнала сама не правится (только новая «Корректировка»).
 
+import { FilterGroup } from "@/components/lk/FilterGroup";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { NativeSelect } from "@/components/base/select/select-native";
@@ -56,20 +57,12 @@ export function useLedger<T extends { ledger: LedgerResult } | LedgerResult>(url
   };
 }
 
-const chip = (on: boolean) =>
-  `flex min-h-11 shrink-0 cursor-pointer items-center rounded-full px-4 text-sm font-semibold ring-1 ring-inset outline-focus-ring focus-visible:outline-2 md:min-h-10 ${
-    on ? "bg-brand-solid text-white ring-transparent" : "bg-primary text-secondary ring-primary hover:bg-primary_hover"
-  }`;
 
 export function LedgerFilters({ ledger, query, set }: { ledger: LedgerResult; query: LedgerQuery; set: (p: Partial<LedgerQuery>) => void }) {
   const options = [{ label: "Все месяцы", value: "" }, ...ledger.months.map((m) => ({ label: monthLabel(m), value: m }))];
   return (
     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-      <div role="group" aria-label="Что показать" className="flex gap-2 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible md:pb-0">
-        {LEDGER_FILTERS.map((f) => (
-          <button key={f} type="button" aria-pressed={query.filter === f} onClick={() => set({ filter: f })} className={chip(query.filter === f)}>{LEDGER_FILTER_LABEL[f]}</button>
-        ))}
-      </div>
+      <FilterGroup label="Что показать" items={LEDGER_FILTERS.map((f) => ({ id: f, label: LEDGER_FILTER_LABEL[f] }))} value={query.filter} onChange={(f) => set({ filter: f })} />
       <div className="md:w-52"><NativeSelect selectClassName="pr-9" aria-label="Месяц" size="md" value={query.month} onChange={(e) => set({ month: e.target.value })} options={options} /></div>
     </div>
   );

@@ -3,6 +3,7 @@
 // Окна «Админа» по макетам r7 № 2, 3 и 5: «Оплата пришла» (счёт, дата, № платёжки — планировки считает система по цене счёта),
 // «Корректировка» (± N с причиной — новая строка журнала) и «Остановить доступ» / «Вернуть». Всё — на ручки `/api/admin/partners/<id>/…`.
 
+import { RadioButton, RadioGroup } from "@/components/base/radio-buttons/radio-buttons";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { useState } from "react";
 import { Button } from "@/components/base/buttons/button";
@@ -114,17 +115,16 @@ function PayForm({ partnerId, partnerName, invoices, preselect, onClose, onDone 
         <p className="text-sm text-tertiary">Нет выставленных счетов к зачёту. Партнёр выставляет счёт на экране «Лимит» → «Пополнить».</p>
       ) : (
         <>
-          <div role="radiogroup" aria-label="Счёт" className="flex flex-col gap-2">
+          <RadioGroup aria-label="Счёт" value={pick === null ? "" : String(pick)} onChange={(v) => setPick(Number(v))} className="gap-2">
             {invoices.map((i) => (
-              <label key={i.id} className={`flex cursor-pointer items-start gap-3 rounded-xl p-3 ring-1 ring-inset ${pick === i.id ? "bg-brand-primary ring-brand" : "bg-primary ring-primary"}`}>
-                <input type="radio" name="invoice" className="mt-1 size-4" checked={pick === i.id} onChange={() => setPick(i.id)} />
-                <span className="min-w-0 text-sm">
-                  <span className="block font-semibold text-primary">Счёт № {i.nomer} · {rubles(i.sum)}</span>
-                  <span className="block text-tertiary">{num(i.qty)} × {num(i.unit)} ₽ · {i.status === "open" ? "ждёт оплаты" : "заменён новым счётом"}</span>
-                </span>
-              </label>
+              <RadioButton
+                key={i.id}
+                value={String(i.id)}
+                label={`Счёт № ${i.nomer} · ${rubles(i.sum)}`}
+                hint={`${num(i.qty)} × ${num(i.unit)} ₽ · ${i.status === "open" ? "ждёт оплаты" : "заменён новым счётом"}`}
+              />
             ))}
-          </div>
+          </RadioGroup>
           <div className="grid gap-4 sm:grid-cols-2">
             <Input label="Дата оплаты" type="date" value={date} onChange={setDate} />
             <Input label="№ платёжки" placeholder="Например, 481" value={payNo} onChange={setPayNo} isInvalid={error !== null && payNo.trim() === ""} />

@@ -153,17 +153,7 @@ function Form({ initialQty, buyer, onClose, onSent }: Omit<Props, "open">) {
         <div className="text-sm font-semibold text-primary">Быстрый выбор</div>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Быстрый выбор количества">
           {QUICK.map((s) => (
-            <button
-              key={s}
-              type="button"
-              aria-pressed={qty === s}
-              onClick={() => setText(String(s))}
-              className={`min-h-11 cursor-pointer rounded-full border px-3.5 text-sm font-medium outline-focus-ring focus-visible:outline-2 md:min-h-8 ${
-                qty === s ? "border-transparent bg-brand-solid text-white" : "border-primary bg-primary text-secondary hover:bg-primary_hover"
-              }`}
-            >
-              {num(s)}
-            </button>
+            <Button key={s} size="sm" color={qty === s ? "primary" : "secondary"} aria-pressed={qty === s} onPress={() => setText(String(s))}>{num(s)}</Button>
           ))}
         </div>
       </div>

@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { SearchLg } from "@untitledui/icons";
+import { Copy01, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
 import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
@@ -214,9 +214,9 @@ export function UploadsView({ cardBase }: Props) {
           tone={st.failed30 > 0 ? "error" : undefined}
           hint={
             st.failed30 > 0 ? (
-              <button type="button" className="font-medium text-brand-secondary underline-offset-2 hover:underline" onClick={() => set({ status: "failed", period: "30d" })}>
+              <Button size="sm" color="link-color" className="p-0" onPress={() => set({ status: "failed", period: "30d" })}>
                 {share(st.failed30, st.n30)} · показать ошибки →
-              </button>
+              </Button>
             ) : (
               "за 30 дней"
             )
@@ -271,8 +271,8 @@ export function UploadsView({ cardBase }: Props) {
                         <Table.Cell className="whitespace-nowrap px-3 tabular-nums text-secondary">{dash(u.uploadIp)}</Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 text-secondary">{dash(u.browser)}</Table.Cell>
                         {hrefFor ? (<Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
-                          <Button size="sm" color="link-color" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
-                            Ссылка
+                          <Button size="sm" color="secondary" iconLeading={Copy01} onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
+                            Скопировать ссылку агента
                           </Button>
                         </Table.Cell>) : null}
                       </Table.Row>
@@ -305,8 +305,8 @@ export function UploadsView({ cardBase }: Props) {
               <Row k="IP загрузки" v={dash(u.uploadIp)} />
               <Row k="Браузер" v={dash(u.browser)} />
               <div className="mt-2 flex gap-2" onClick={(e) => e.stopPropagation()}>
-                <Button size="md" color="secondary" className="flex-1" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
-                  Ссылка
+                <Button size="md" color="secondary" iconLeading={Copy01} className="flex-[2]" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
+                  Скопировать ссылку агента
                 </Button>
                 {hrefFor && (
                   <Button size="md" color="secondary" className="flex-1" href={hrefFor(u)}>

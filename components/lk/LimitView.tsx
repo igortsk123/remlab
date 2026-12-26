@@ -123,15 +123,10 @@ function Prices({ onPick }: { onPick: (qty: number) => void }) {
       </p>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
         {all.map((t, i) => (
-          <button
-            key={t.from}
-            type="button"
-            onClick={() => onPick(qtyForTier(i))}
-            className="flex min-h-16 cursor-pointer flex-col items-start justify-center rounded-lg border border-secondary bg-secondary px-3 py-2 text-left outline-focus-ring hover:bg-primary_hover focus-visible:outline-2"
-          >
-            <span className="text-xs text-tertiary">{t.label} шт.</span>
+          <Button key={t.from} size="md" color="secondary" className="min-h-16 flex-col items-start justify-center gap-0 px-3 py-2 text-left" onPress={() => onPick(qtyForTier(i))}>
+            <span className="text-xs font-normal text-tertiary">{t.label} шт.</span>
             <span className="whitespace-nowrap text-md font-semibold text-primary">{t.rub}&nbsp;₽<span className="text-xs font-normal text-tertiary">/шт.</span></span>
-          </button>
+          </Button>
         ))}
       </div>
     </div>

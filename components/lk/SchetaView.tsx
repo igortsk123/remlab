@@ -3,6 +3,7 @@
 // «Админ → Счета» (макет r7 № 2, вариант Б): кто что заказал и что оплачено. «Оплачен» открывает окно «Оплата пришла» (дата и № платёжки);
 // планировки уходят в пакет партнёра сразу, строка — в его «Историю» и «Начисления». Счёт, заменённый новым, — серой меткой «заменён № N».
 
+import { FilterGroup } from "@/components/lk/FilterGroup";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
@@ -81,17 +82,7 @@ export function SchetaView() {
 
   const items = data.items;
   const tabs = (
-    <div role="group" aria-label="Какие счета" className="flex gap-2 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible md:pb-0">
-      {TABS.map((t) => {
-        const on = filter === t.id;
-        return (
-          <button key={t.id} type="button" aria-pressed={on} onClick={() => setFilter(t.id)}
-            className={`flex min-h-11 shrink-0 cursor-pointer items-center rounded-full px-4 text-sm font-semibold ring-1 ring-inset outline-focus-ring focus-visible:outline-2 md:min-h-10 ${on ? "bg-brand-solid text-white ring-transparent" : "bg-primary text-secondary ring-primary hover:bg-primary_hover"}`}>
-            {t.label}{t.id === "open" ? ` · ${num(data.counts.open)}` : ""}
-          </button>
-        );
-      })}
-    </div>
+    <FilterGroup label="Какие счета" items={TABS.map((t) => ({ id: t.id, label: `${t.label}${t.id === "open" ? ` · ${num(data.counts.open)}` : ""}` }))} value={filter} onChange={setFilter} />
   );
   const paidBtn = (i: InvoiceRow, wide = false) =>
     i.state === "open" ? <Button size={wide ? "md" : "sm"} color="primary" className={wide ? "w-full" : ""} onPress={() => setPay(i)} aria-label={`Счёт № ${i.nomer}: оплачен`}>Оплачен</Button> : null;

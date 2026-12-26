@@ -7,7 +7,9 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu02, XClose } from "@untitledui/icons";
+import { Menu02 } from "@untitledui/icons";
+import { Button } from "@/components/base/buttons/button";
+import { CloseButton } from "@/components/base/buttons/close-button";
 import { cx } from "@/utils/cx";
 import { BrandMark } from "@/components/lk/BrandMark";
 import { ADMIN_ITEMS, LK_ITEMS_READONLY, isActive, lkItemsFor, type MenuSection } from "@/components/lk/menu";
@@ -33,9 +35,9 @@ function Brand() {
 function ExitForm({ action, className }: { action: string; className?: string }) {
   return (
     <form method="post" action={action}>
-      <button type="submit" className={cx("min-h-11 cursor-pointer text-sm font-semibold text-tertiary hover:text-primary", className)}>
+      <Button type="submit" size="md" color="link-gray" className={cx("min-h-11", className)}>
         Выйти
-      </button>
+      </Button>
     </form>
   );
 }
@@ -110,9 +112,7 @@ export function LkShell({ area, account, exitAction, children, readOnly = false 
       <header className="sticky top-0 z-20 md:hidden">
         <div className="flex items-center justify-between border-b border-secondary bg-primary px-4 py-2">
           <div className="flex items-center gap-2">
-            <button type="button" aria-label="Открыть меню" onClick={() => setOpen(true)} className="flex size-11 cursor-pointer items-center justify-center text-fg-secondary">
-              <Menu02 aria-hidden className="size-5" />
-            </button>
+            <Button size="md" color="tertiary" iconLeading={Menu02} aria-label="Открыть меню" className="size-11" onPress={() => setOpen(true)} />
             <Brand />
           </div>
           <ExitForm action={exitAction} className="text-fg-brand-secondary" />
@@ -139,13 +139,11 @@ export function LkShell({ area, account, exitAction, children, readOnly = false 
 
       {open && (
         <div className="fixed inset-0 z-30 md:hidden">
-          <button type="button" aria-label="Закрыть меню" onClick={() => setOpen(false)} className="absolute inset-0 cursor-pointer bg-black/40" />
+          <div aria-hidden="true" onClick={() => setOpen(false)} className="absolute inset-0 cursor-pointer bg-black/40" />
           <div className="absolute inset-y-0 left-0 flex w-75 flex-col gap-6 bg-primary px-4 py-6 shadow-xl">
             <div className="flex items-center justify-between">
               <Brand />
-              <button type="button" aria-label="Закрыть меню" onClick={() => setOpen(false)} className="flex size-11 cursor-pointer items-center justify-center text-fg-quaternary">
-                <XClose aria-hidden className="size-5" />
-              </button>
+              <CloseButton size="md" label="Закрыть меню" slot={null} onPress={() => setOpen(false)} />
             </div>
             <Menu sections={sections} pathname={pathname} onNavigate={() => setOpen(false)} />
             <Account account={account} exitAction={exitAction} />

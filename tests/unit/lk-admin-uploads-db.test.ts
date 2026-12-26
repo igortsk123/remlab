@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { inflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type postgresT from "postgres";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
@@ -197,23 +198,35 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
     expect(await ids("203.0.113.%")).toEqual([]);   // % — не символ IP: шаблон не пускаем
   });
 
-  it("выгрузка: файл CSV с меткой UTF-8, те же фильтры, строки совпадают со списком, факт выгрузки — в журнале", async () => {
+  it("выгрузка: настоящий .xlsx, те же фильтры, строки совпадают со списком, метка «тест», факт выгрузки — в журнале", async () => {
     const pa = await partner("a", "Сайт; «Квартиры»");
+    await pg`update partners set mode = 'test' where id = ${pa}`;
     await job("1", { partner: pa, status: "done", confirmed: true });
     await job("2", { partner: pa, status: "failed" });
     const r = await csv(`partner=${pa}&status=done`);
     expect(r.status).toBe(200);
-    expect(r.headers.get("content-type")).toContain("text/csv");
-    expect(r.headers.get("content-disposition")).toMatch(/^attachment; filename="zagruzki-\d{4}-\d{2}-\d{2}\.csv"$/);
-    const buf = new Uint8Array(await r.clone().arrayBuffer());
-    expect([...buf.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);   // метка UTF-8 в самом файле (text() её снимает)
-    const text = "\ufeff" + (await r.text());
-    const lines = text.trimEnd().split("\r\n");
-    expect(lines[0]).toBe("\ufeffДата;Партнёр;Номер;Статус;Активация;Когда активирована;IP загрузки;Браузер загрузки;IP подтверждения;Браузер подтверждения");
-    expect(lines).toHaveLength(2);
-    expect(lines[1]).toContain("\"Сайт; «Квартиры»\"");
-    expect(lines[1]).toContain(";Готово;Активирована;");
-    expect(text).not.toContain("hhhhhhhh");
+    expect(r.headers.get("content-type")).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    expect(r.headers.get("content-disposition")).toMatch(/^attachment; filename="zagruzki-\d{4}-\d{2}-\d{2}\.xlsx"$/);
+    const buf = Buffer.from(await r.arrayBuffer());
+    expect([...buf.subarray(0, 2)]).toEqual([0x50, 0x4b]);   // «PK» — zip, как у настоящего xlsx
+    const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    let p = buf.readUInt32LE(end + 16), sheet = "";
+    for (let i = 0; i < buf.readUInt16LE(end + 10); i++) {
+      const nl = buf.readUInt16LE(p + 28), off = buf.readUInt32LE(p + 42), cs = buf.readUInt32LE(p + 20);
+      if (buf.subarray(p + 46, p + 46 + nl).toString() === "xl/worksheets/sheet1.xml") {
+        const start = off + 30 + buf.readUInt16LE(off + 26) + buf.readUInt16LE(off + 28);
+        sheet = inflateRawSync(buf.subarray(start, start + cs)).toString("utf8");
+      }
+      p += 46 + nl + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
+    }
+    expect(sheet).toContain("<t xml:space=\"preserve\">Партнёр</t>");
+    expect(sheet).toContain("Сайт; «Квартиры»");
+    expect((sheet.match(/<row /g) ?? []).length).toBe(2);   // шапка + одна строка (status=done)
+    expect(sheet).toContain(">тест</t>");
+    expect(sheet).toContain(">Готово</t>");
+    expect(sheet).toContain(">Активирована</t>");
+    expect(sheet).toContain('<autoFilter ref="A1:K2"/>');
+    expect(sheet).not.toContain("hhhhhhhh");
     const [a] = await pg`select detail from admin_audit_log where action = 'uploads.export'`;
     expect(a!.detail).toMatchObject({ rows: 1, filters: { partner: pa, status: "done" } });
   });

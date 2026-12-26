@@ -4,6 +4,7 @@
 // «Номер задания» (наш), «Ваш номер» (свой, правится здесь), «Тур действует до ДД.ММ.ГГГГ · осталось N дней», «Снять публикацию».
 // Остановленный партнёр видит только «Смотреть/SVG/JSON» (без правок и продления). Состояния: загрузка, ошибка с «Повторить», заданий нет, ничего не найдено, список; при исчерпанном лимите — красная полоса с кнопкой «Пополнить».
 
+import { FilterGroup } from "@/components/lk/FilterGroup";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Plus, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
@@ -149,24 +150,7 @@ export function PlansView() {
   const from = (data.page - 1) * 20 + 1;
 
   const chips = (
-    <div role="group" aria-label="Статус" className="flex gap-2 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible md:pb-0">
-      {FILTERS.map((f) => {
-        const on = query.filter === f;
-        return (
-          <button
-            key={f}
-            type="button"
-            aria-pressed={on}
-            onClick={() => set({ filter: f })}
-            className={`flex min-h-11 shrink-0 cursor-pointer items-center rounded-full px-4 text-sm font-semibold ring-1 ring-inset outline-focus-ring focus-visible:outline-2 md:min-h-10 ${
-              on ? "bg-brand-solid text-white ring-transparent" : "bg-primary text-secondary ring-primary hover:bg-primary_hover"
-            }`}
-          >
-            {on && f === "all" ? `${FILTER_LABEL[f]} · ${num(data.counts.all)}` : on ? `${FILTER_LABEL[f]} · ${num(data.counts[f])}` : FILTER_LABEL[f]}
-          </button>
-        );
-      })}
-    </div>
+    <FilterGroup label="Статус" items={FILTERS.map((f) => ({ id: f, label: query.filter === f ? `${FILTER_LABEL[f]} · ${num(data.counts[f])}` : FILTER_LABEL[f] }))} value={query.filter} onChange={(f) => set({ filter: f })} />
   );
   const search = (
     <div className="md:w-[320px]">

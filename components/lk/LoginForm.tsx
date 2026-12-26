@@ -39,7 +39,6 @@ function Logo({ admin }: { admin: boolean }) {
   );
 }
 
-const linkBtn = "min-h-11 cursor-pointer self-center text-sm font-semibold text-brand-secondary outline-focus-ring hover:underline focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline";
 
 async function post(url: string, body: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -264,11 +263,11 @@ export function LoginForm({ contact, botLink, admin = false }: { contact: string
         {blockedPlate}
         {submit("Войти")}
         <div className="flex flex-col">
-          <button type="button" className={linkBtn} disabled={wait > 0 || busy || blocked} onClick={() => void requestCode()}>
+          <Button size="md" color="link-color" className="self-center" isDisabled={wait > 0 || busy || blocked} onPress={() => void requestCode()}>
             {wait > 0 ? `Отправить код ещё раз через ${wait} с` : "Отправить код ещё раз"}
-          </button>
-          <button type="button" className={linkBtn} onClick={() => go("phone")}>Изменить номер</button>
-          <button type="button" className={linkBtn} onClick={() => go("perm")}>Войти постоянным кодом</button>
+          </Button>
+          <Button size="md" color="link-color" className="self-center" onPress={() => go("phone")}>Изменить номер</Button>
+          <Button size="md" color="link-color" className="self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
         </div>
       </>,
       () => void enter("tg"),
@@ -289,8 +288,8 @@ export function LoginForm({ contact, botLink, admin = false }: { contact: string
         {blockedPlate}
         {submit("Готово — получить код")}
         <div className="flex flex-col">
-          <button type="button" className={linkBtn} onClick={() => go("phone")}>Изменить номер</button>
-          <button type="button" className={linkBtn} onClick={() => go("perm")}>Войти постоянным кодом</button>
+          <Button size="md" color="link-color" className="self-center" onPress={() => go("phone")}>Изменить номер</Button>
+          <Button size="md" color="link-color" className="self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
         </div>
       </>,
       () => void requestCode(),
@@ -308,16 +307,17 @@ export function LoginForm({ contact, botLink, admin = false }: { contact: string
         {blockedPlate}
         {submit("Войти")}
         {!botOff && (
-          <button
-            type="button"
-            className={linkBtn}
-            onClick={() => {
+          <Button
+            size="md"
+            color="link-color"
+            className="self-center"
+            onPress={() => {
               setNotice(null);
               go("phone");
             }}
           >
             Получить код в Телеграме
-          </button>
+          </Button>
         )}
         {noAccess}
       </>,
@@ -332,7 +332,7 @@ export function LoginForm({ contact, botLink, admin = false }: { contact: string
       {errorLine}
       {blockedPlate}
       {submit("Получить код в Телеграме")}
-      <button type="button" className={linkBtn} onClick={() => go("perm")}>Войти постоянным кодом</button>
+      <Button size="md" color="link-color" className="self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
       {noAccess}
       <a href={admin ? "/lk/vhod" : "/admin/vhod"} className={`${linkBtn} flex items-center`} data-testid="vhod-other">{admin ? "Вход для партнёров" : "Вход для администратора"}</a>
     </>,

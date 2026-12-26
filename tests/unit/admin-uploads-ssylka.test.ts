@@ -60,9 +60,9 @@ describe("копирование ссылки агента по клику", () 
 describe("страница «Все загрузки»", () => {
   const view = read("components/lk/UploadsView.tsx");
 
-  it("кнопка «Открыть» заменена на «Ссылка»; клик по строке ведёт в подробности", () => {
+  it("кнопка «Открыть» заменена на «Скопировать ссылку агента» в каждой строке; клик по строке ведёт в подробности", () => {
     expect(view).not.toMatch(/>\s*Открыть\s*</);
-    expect(view).toMatch(/>\s*Ссылка\s*</);
+    expect((view.match(/>\s*Скопировать ссылку агента\s*</g) ?? []).length).toBe(2); // ПК-таблица и карточка на телефоне
     expect(view).toContain("onAction={hrefFor ?");
     expect(view).toContain("router.push(hrefFor(u))");
   });

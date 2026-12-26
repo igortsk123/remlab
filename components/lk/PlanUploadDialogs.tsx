@@ -4,7 +4,8 @@
 // Окно с выбранным файлом не закрывается кликом мимо — чтобы не потерять выбор; кнопки внизу всегда на виду.
 
 import { CloseButton } from "@/components/base/buttons/close-button";
-import { useRef, useState } from "react";
+import { useState } from "react";
+import { FileTrigger } from "react-aria-components";
 import { UploadCloud02 } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
@@ -54,7 +55,6 @@ export function UploadPlanDialog({ open, remaining, onClose, onDone }: { open: b
 }
 
 function UploadForm({ remaining, onClose, onDone }: { remaining: number; onClose: () => void; onDone: (short: string) => void }) {
-  const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,26 +92,22 @@ function UploadForm({ remaining, onClose, onDone }: { remaining: number; onClose
         <Close onClick={onClose} />
       </div>
       <p className="text-sm text-tertiary">Фото или скан плана квартиры — через минуту-две вы получите чертёж и 3D-тур.</p>
-      <input ref={input} type="file" accept={ACCEPT} className="sr-only" aria-label="Файл планировки" tabIndex={-1} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(null); }} />
-      <button
-        type="button"
-        onClick={() => input.current?.click()}
-        disabled={saving || none}
-        className="flex min-h-28 w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-secondary bg-secondary px-4 py-5 text-center outline-focus-ring hover:bg-primary_hover focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        <UploadCloud02 aria-hidden className="size-6 text-tertiary" />
-        {file ? (
-          <>
-            <span className="max-w-full break-all text-sm font-semibold text-primary">{file.name}</span>
-            <span className="text-sm text-tertiary">{mb(file.size)} · нажмите, чтобы выбрать другой</span>
-          </>
-        ) : (
-          <>
-            <span className="text-sm font-semibold text-primary">Выбрать файл</span>
-            <span className="text-sm text-tertiary">{FORMATS_TEXT} до {MAX_MB} МБ</span>
-          </>
-        )}
-      </button>
+      <FileTrigger acceptedFileTypes={ACCEPT.split(",")} onSelect={(list) => { setFile(list?.[0] ?? null); setError(null); }}>
+        <Button size="xl" color="secondary" isDisabled={saving || none} aria-label="Файл планировки" className="min-h-28 w-full flex-col gap-2 px-4 py-5 text-center">
+          <UploadCloud02 aria-hidden className="size-6 text-tertiary" />
+          {file ? (
+            <>
+              <span className="max-w-full break-all text-sm font-semibold text-primary">{file.name}</span>
+              <span className="text-sm font-normal text-tertiary">{mb(file.size)} · нажмите, чтобы выбрать другой</span>
+            </>
+          ) : (
+            <>
+              <span className="text-sm font-semibold text-primary">Выбрать файл</span>
+              <span className="text-sm font-normal text-tertiary">{FORMATS_TEXT} до {MAX_MB} МБ</span>
+            </>
+          )}
+        </Button>
+      </FileTrigger>
       {tooBig && <p role="alert" className="text-sm font-medium text-error-primary">{uploadError("too_large")}</p>}
       <p className="text-sm text-tertiary">
         {none ? "В пакете не осталось планировок — пополните пакет." : `Планировка спишется из пакета, как и при отправке с сайта. Осталось ${num(remaining)}.`}
