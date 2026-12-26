@@ -6,7 +6,7 @@ import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-d
 
 // Вход в «Админ» по телефону на НАСТОЯЩЕЙ Postgres (Z144, владелец TG 5762: «как в sup2, по номеру телефона, никаких ключей»):
 // телефон из `ADMIN_PHONES` → код в Телеграм-бот (10 минут, один раз) или постоянный код из `ADMIN_CODES` → cookie «Админ». Ключа владельца в форме нет.
-// По ответам нельзя узнать, настоящий ли телефон; пять неверных подряд закрывают вход паре «человек + адрес» на 15 минут, 50 за сутки — человеку на час;
+// По ответам нельзя узнать, настоящий ли телефон; пять неверных подряд закрывают вход паре «человек + адрес» на 15 минут, 50 за сутки — человеку на час (и настоящему, и чужому телефону одинаково);
 // счёт и закрытие — общее ядро с кабинетом партнёра (`lib/login/engine.ts`), метки счётчиков свои (`a:`/`q:`). Телеграм подменён. Гоняется только при TEST_DATABASE_URL.
 
 const URL = process.env.TEST_DATABASE_URL;
@@ -191,7 +191,7 @@ describe.skipIf(!URL)("«Админ»: вход по телефону (real post
     expect(rows.sort()).toEqual([`a:${tegi[0]}`, `q:${tegi[1]}`].sort());
   });
 
-  it("50 неверных за сутки с разных адресов закрывают вход администратору на час (всем адресам), запись admin.login.flood; чужой телефон суточный потолок не получает", async () => {
+  it("50 неверных за сутки с разных адресов закрывают вход администратору на час (всем адресам), запись admin.login.flood", async () => {
     const phone = newPhone();
     admins([phone], { [phone]: "123456" });
     for (let i = 0; i < L.engine.DAY_FAILS_MAX; i++) await enter(phone, "000000", "perm", ip());
@@ -203,9 +203,70 @@ describe.skipIf(!URL)("«Админ»: вход по телефону (real post
     expect(JSON.stringify(row!.detail)).not.toContain(phone);
     await pg`update lk_login_fails set locked_until = now() - interval '1 minute' where kind = 'day'`;
     expect((await enter(phone, "123456", "perm", ip())).status).toBe(200);   // час прошёл — вход открыт
+  });
+
+  // Числа из слов владельца — литералами, а не константами кода: правка константы без слова владельца должна краснеть.
+  const minutesLeft = async (who: string, kind: string): Promise<number> =>
+    Number((await pg`select extract(epoch from locked_until - now()) / 60 as m from lk_login_fails where who = ${who} and kind = ${kind} and locked_until is not null limit 1`)[0]?.m);
+
+  it("числа входа закреплены: пятая неверная закрывает пару ровно на 15 минут (четвёртая — ещё нет)", async () => {
+    const phone = newPhone();
+    admins([phone], { [phone]: "123456" });
+    const mine = ip();
+    for (let i = 1; i <= 4; i++) expect((await enter(phone, "000000", "perm", mine)).status).toBe(401);
+    expect(await pg`select 1 from lk_login_fails where who = ${"a:" + L.engine.tag("admin-phone", phone)} and locked_until is not null`).toHaveLength(0);
+    expect((await enter(phone, "000000", "perm", mine)).status).toBe(429);
+    const m = await minutesLeft("a:" + L.engine.tag("admin-phone", phone), "perm");
+    expect(m).toBeGreaterThan(14);
+    expect(m).toBeLessThanOrEqual(15);
+  });
+
+  it("числа входа закреплены: 49 неверных за сутки — ещё 401, пятидесятая закрывает вход человеку ровно на час; запись в журнал с этими числами", async () => {
+    const phone = newPhone();
+    admins([phone], { [phone]: "123456" });
+    for (let i = 1; i <= 49; i++) expect((await enter(phone, "000000", "perm", ip())).status).toBe(401);
+    expect((await enter(phone, "000000", "perm", ip())).status).toBe(429);
+    const m = await minutesLeft("a:" + L.engine.tag("admin-phone", phone), "day");
+    expect(m).toBeGreaterThan(59);
+    expect(m).toBeLessThanOrEqual(60);
+    const [row] = await pg`select detail from admin_audit_log where action = 'admin.login.flood' limit 1`;
+    expect(row!.detail).toMatchObject({ fails: 50, lockMinutes: 60 });
+  });
+
+  it("числа входа закреплены: проверка кода — 30 за 10 минут с адреса, 31-я → 429 rate с Retry-After; другой адрес не задет", async () => {
+    const me = ip();
+    for (let i = 1; i <= 30; i++) expect((await enter(newPhone(), "000000", "perm", me)).status).toBe(401);
+    const r = await enter(newPhone(), "000000", "perm", me);
+    expect(r.status).toBe(429);
+    expect(((await r.json()) as { error: string }).error).toBe("rate");
+    expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await enter(newPhone(), "000000", "perm", ip())).status).toBe(401);
+  });
+
+  it("суточный потолок одинаков для любого номера: после 50 неверных настоящий и чужой телефон отвечают одинаково (429), по ответу админа не отличить; в журнал — только настоящий", async () => {
+    const real = newPhone();
     const stranger = newPhone();
-    for (let i = 0; i < L.engine.DAY_FAILS_MAX + 2; i++) await enter(stranger, "000000", "perm", ip());
-    expect((await pg`select count(*)::int as n from lk_login_fails where kind = 'day' and who like 'q:%'`)[0]!.n).toBe(0);
+    admins([real], { [real]: "123456" });
+    const answers = async (phone: string) => {
+      const out: string[] = [];
+      for (let i = 0; i < 52; i++) {
+        const r = await enter(phone, "000000", "perm", ip());
+        out.push(`${r.status} ${JSON.stringify(await r.json())}`);
+      }
+      return out;
+    };
+    const a = await answers(real);
+    const b = await answers(stranger);
+    expect(b).toEqual(a);
+    expect(a[48]).toMatch(/^401 /);
+    expect(a[49]).toMatch(/^429 /);
+    expect(a[51]).toMatch(/^429 /);
+    expect((await enter(stranger, "000000", "perm", ip())).status).toBe(429);   // и верный код у чужого, и у настоящего — тот же отказ
+    expect((await enter(real, "123456", "perm", ip())).status).toBe(429);
+    expect(await pg`select 1 from lk_login_fails where kind = 'day' and who = ${"q:" + L.engine.tag("admin-phone", stranger)} and locked_until > now()`).toHaveLength(1);
+    const floods = await pg`select detail from admin_audit_log where action = 'admin.login.flood'`;
+    expect(floods).toHaveLength(1);
+    expect(JSON.stringify(floods[0]!.detail)).not.toContain(stranger);
   });
 
   it("без ADMIN_PHONES входить некому; без ключа на сервере — тоже; без бота запрос кода отвечает no_bot", async () => {

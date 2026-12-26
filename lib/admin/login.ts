@@ -98,9 +98,8 @@ export async function verifyAdminCode(
     return { ok: true, phone };
   }
   const pairLocked = await recordFail(who, ipk, kind);
-  const dayLocked = isAdmin
-    ? await recordDay(who, () => audit("admin.login.flood", { phone: maskPhone(phone), fails: DAY_FAILS_MAX, lockMinutes: DAY_LOCK_MINUTES }, maskPhone(phone)))
-    : false;
+  // Суточный потолок — для любого телефона (иначе после 50 ошибок настоящий номер отвечает 429, чужой 401, и номер админа различим); в журнал — только для настоящего админа.
+  const dayLocked = await recordDay(who, isAdmin ? () => audit("admin.login.flood", { phone: maskPhone(phone), fails: DAY_FAILS_MAX, lockMinutes: DAY_LOCK_MINUTES }, maskPhone(phone)) : async () => undefined);
   return { ok: false, reason: pairLocked || dayLocked ? "locked" : "bad" };
 }
 
