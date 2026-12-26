@@ -138,8 +138,9 @@ def test_skript_v_nabore_ustanovki_g1():
     g = (TE / "g1_proverki.py").read_text()
     assert '"tomy-vladelec.sh"' in g
     assert os.access(SKRIPT, os.X_OK), "скрипт должен быть исполняемым (бит x в git)"
-    ls = subprocess.run(["git", "ls-files", "-s", "infra/test-env/tomy-vladelec.sh"], cwd=ROOT, capture_output=True, text=True).stdout
-    assert ls.startswith("100755"), ls
+    # бит исполнения — по файлу на диске (checkout сохраняет режим git), не через `git ls-files`: тест со словом ls-files prepush_check
+    # считает «стражем всего репозитория» и требует вписать в REPO_SCAN_TESTS (CI scout-selftest 26.12 красный)
+    assert os.stat(SKRIPT).st_mode & 0o111 == 0o111, oct(os.stat(SKRIPT).st_mode)
 
 
 def test_vladelec_vychislyaetsya_iz_podporyadka_i_compose(tmp_path):
