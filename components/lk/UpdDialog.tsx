@@ -162,7 +162,7 @@ function Form({ invoice, onClose, onDone }: { invoice: InvoiceRow; onClose: () =
           )}
           {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
           {done && <p role="status" className="text-sm font-medium text-success-primary">{done}</p>}
-          <div className="flex flex-col-reverse gap-3 sm:flex-row">
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:flex-wrap">
             <Button type="button" size="md" color="primary" isLoading={busy === "xml"} isDisabled={!ready || busy !== null} onPress={() => void download("xml")} className="w-full sm:w-auto">
               {ready ? "Скачать XML (ФНС 5.03)" : "Скачать XML (недоступно)"}
             </Button>

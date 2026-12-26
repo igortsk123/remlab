@@ -44,6 +44,10 @@ describe("реквизиты компании", () => {
     expect(companyMissing({ name: "x", inn: ORG.inn })).toEqual(["КПП", "ОГРН", "юридический адрес"]);
     expect(companyMissing({ name: "x", inn: IP.inn, ogrn: IP.ogrn, address: IP.address })).toEqual([]);
     expect(companyMissing(ORG)).toEqual([]);
+    // адрес для УПД: индекс и регион нужны (тот же разбор, что в окне «УПД» в «Админ») — иначе экран «Компания» говорил бы «всё заполнено», а выгрузка отказывала
+    expect(companyMissing({ ...ORG, address: "г. Кемерово, пр. Советский, 10" })).toEqual(["индекс в начале адреса (6 цифр)"]);
+    expect(companyMissing({ ...ORG, address: "650000, г. Кемерово, пр. Советский, 10" })).toEqual(["регион в адресе (например «Кемеровская область»)"]);
+    expect(companyMissing({ ...ORG, address: "650000, Кемеровская область - Кузбасс, г. Кемерово, пр. Советский, 10" })).toEqual([]);
   });
 });
 

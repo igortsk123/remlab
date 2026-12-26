@@ -2,6 +2,7 @@
 // сервер проверяет заново, экрану не верит. ИНН и название — как у счёта (`lib/lk/buyer.ts`), здесь добавлены ОГРН и адрес.
 
 import { cleanBuyerName, digits, innValid } from "@/lib/lk/buyer";
+import { indeksPoAdresu, regionPoAdresu } from "@/lib/partner/upd/regiony";
 
 export type Company = { name: string; inn: string; kpp: string; ogrn: string; address: string };
 export type CompanyError = "bad_name" | "bad_inn" | "bad_kpp" | "bad_ogrn" | "bad_address";
@@ -61,5 +62,8 @@ export function companyMissing(c: Partial<Company>): string[] {
   if (c.inn && c.inn.length === 10 && !c.kpp) out.push("КПП");
   if (!c.ogrn) out.push("ОГРН");
   if (!c.address) out.push("юридический адрес");
+  // Для УПД адрес идёт в файл по полям: индекс (6 цифр в начале) и регион (код ищется по названию) — иначе окно «УПД» в «Админ» откажет, а здесь было бы «всё заполнено».
+  else if (!indeksPoAdresu(c.address)) out.push("индекс в начале адреса (6 цифр)");
+  else if (!regionPoAdresu(c.address)) out.push("регион в адресе (например «Кемеровская область»)");
   return out;
 }
