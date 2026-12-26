@@ -12,7 +12,7 @@
 # command="/bin/false": сессии (оболочка, команды) закрыты, -N проброс не затрагивает.
 restrict,port-forwarding,permitlisten="172.18.0.1:8601",command="/bin/false" <PUBKEY-TUNNEL> remlab-render-tunnel
 
-# ─── 2. Бэкап-pull: пользователь `backup`, файл /home/backup/.ssh/authorized_keys (порт 22222) ─────────────────────────────
+# ─── 2. Бэкап-pull: пользователь `remlab-backup`, файл /home/remlab-backup/.ssh/authorized_keys (порт 22222) ─────────────────────────────
 # Ходит `tools/ops/backup-pull.sh` (rsync --list-only и rsync). rrsync -ro = один rsync только на чтение /opt/remlab/backups: ни оболочки, ни записи.
 # Путь rrsync на сервере сверить: `command -v rrsync` (Debian: /usr/bin/rrsync; в новых rsync — `rrsync` в PATH).
 # from="<IP-pakardev>" добавлять ТОЛЬКО если у pakardev постоянный внешний адрес (иначе после смены адреса бэкап встанет молча).

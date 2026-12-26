@@ -1044,7 +1044,7 @@ jobs:
       # Z102 (22.12): перенос логов на HDD — `*.hddmove-old` не кандидат (остаток не растёт суффиксами) и серия сбоев бэкапа (первая осечка — директору, вторая подряд — владельцу).
       # Нужны rsync и ionice (есть на ubuntu-latest): их нет — шаг красный, а не «пропущен» (SKIPPED не зелёный, п. 8 приёмки); -rs показывает причины пропусков.
       - run: command -v rsync && command -v ionice && python -m pytest tools/ops/tests/test_bekap_hdd_logi.py tools/ops/tests/test_backup_pull.py -q -p no:cacheprovider -rs
-      # Z138 (26.12): пользователь `backup` на проде (infra/server/backup-user/ustanovit.sh, запускает директор): тест в общем прогоне выше (подмена системных команд, песочница); здесь —
+      # Z138 (26.12): пользователь `remlab-backup` на проде (infra/server/backup-user/ustanovit.sh, запускает директор): тест в общем прогоне выше (подмена системных команд, песочница); здесь —
       # shellcheck скрипта. Нет shellcheck на раннере — шаг красный, а не «пропущен» (SKIPPED не зелёный, п. 8 приёмки).
       - run: command -v shellcheck && shellcheck infra/server/backup-user/ustanovit.sh && python -m pytest tools/ops/tests/test_backup_user_ustanovit.py -q -p no:cacheprovider -rs
       # Z120 (25.12, приёмка a1 к 8ceaf5859): настоящий Caddy (образ caddy:2.8-alpine, как на проде) — без образа эти тесты SKIPPED, и общий прогон выше

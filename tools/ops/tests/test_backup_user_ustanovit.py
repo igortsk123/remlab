@@ -1,6 +1,6 @@
-"""Z138: `infra/server/backup-user/ustanovit.sh` — пользователь `backup` на проде для ночных копий базы (запускает директор на проде, режимы proverit / vypolnit / otkat).
+"""Z138: `infra/server/backup-user/ustanovit.sh` — пользователь `remlab-backup` на проде для ночных копий базы (запускает директор на проде, режимы proverit / vypolnit / otkat).
 Проверено без прода, в песочнице: системные команды (useradd, groupadd, usermod, userdel, groupdel, chgrp, chown, getent, runuser, sshd) подменены в PATH
-и пишут журнал вызовов; `chmod`, `stat`, `mv`, `mkdir` — настоящие, на каталоге песочницы вместо /opt/remlab/backups, /home/backup, /var/lib.
+и пишут журнал вызовов; `chmod`, `stat`, `mv`, `mkdir` — настоящие, на каталоге песочницы вместо /opt/remlab/backups, /home/remlab-backup, /var/lib.
 Что доказываем: proverit ничего не меняет; vypolnit ставит ровно одну строку `restrict,command="rrsync -ro <каталог>"`, оболочка /bin/sh (не nologin: иначе sshd
 не запустит команду), пароль `*`, группа читает дампы, «остальным» права не прибавляются, 777 нет; повтор не ломает и не затирает снимок «как было»;
 откат возвращает права и убирает завёденное; чужого пользователя/группу не трогает; плохой ключ (приватный, с опциями, две строки) отклоняется, ключ нигде не печатается.
@@ -21,15 +21,15 @@ KEY_BODY = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
 PUB = f"ssh-ed25519 {KEY_BODY} pakar@pakardev"
 
 FAKES = {
-    "getent": 'case "$1" in passwd) grep -q "^$2:" "$FAKE_SB/passwd" 2>/dev/null;; group) grep -q "^$2:" "$FAKE_SB/group" 2>/dev/null;; *) exit 2;; esac',
+    "getent": 'case "$1" in passwd) grep "^$2:" "$FAKE_SB/passwd" 2>/dev/null;; group) grep "^$2:" "$FAKE_SB/group" 2>/dev/null;; *) exit 2;; esac',
     "useradd": (
         'echo "useradd $*" >> "$FAKE_LOG"; home=""; shell=""; while [ $# -gt 1 ]; do case "$1" in --home-dir) home=$2;; --shell) shell=$2;; esac; shift; done;'
-        ' echo "$1:x:$home:$shell" >> "$FAKE_SB/passwd"; mkdir -p "$home"'
+        ' echo "$1:x:999:999::$home:$shell" >> "$FAKE_SB/passwd"; mkdir -p "$home"'
     ),
     "groupadd": 'echo "groupadd $*" >> "$FAKE_LOG"; echo "${@: -1}:x" >> "$FAKE_SB/group"',
     "usermod": 'echo "usermod $*" >> "$FAKE_LOG"',
     "userdel": (
-        'echo "userdel $*" >> "$FAKE_LOG"; name="${@: -1}"; home=$(grep "^$name:" "$FAKE_SB/passwd" | cut -d: -f3);'
+        'echo "userdel $*" >> "$FAKE_LOG"; name="${@: -1}"; home=$(grep "^$name:" "$FAKE_SB/passwd" | cut -d: -f6);'
         ' grep -v "^$name:" "$FAKE_SB/passwd" > "$FAKE_SB/passwd.n" || true; mv "$FAKE_SB/passwd.n" "$FAKE_SB/passwd"; [ -d "$home" ] && mv "$home" "$home.udalen" || true'
     ),
     "groupdel": 'echo "groupdel $*" >> "$FAKE_LOG"; grep -v "^${@: -1}:" "$FAKE_SB/group" > "$FAKE_SB/group.n" || true; mv "$FAKE_SB/group.n" "$FAKE_SB/group"',
@@ -44,7 +44,7 @@ class Box:
     def __init__(self, tmp: Path):
         self.root = tmp / "pesochnica"
         self.bk = self.root / "opt" / "remlab" / "backups"
-        self.home = self.root / "home" / "backup"
+        self.home = self.root / "home" / "remlab-backup"
         self.state = self.root / "var" / "lib" / "remlab-backup-user"
         self.sb = self.root / "sistema"
         self.fakes = tmp / "fakes"
@@ -128,14 +128,14 @@ def test_vypolnit_stavit_ogranichennyj_klyuch_i_prava(box):
     calls = " | ".join(box.calls())
     assert "useradd --system --create-home" in calls and "--shell /bin/sh" in calls and "--groups remlab-backups" in calls
     assert "nologin" not in calls, "с nologin sshd не запустит command= (rrsync не сработает)"
-    assert "usermod --password * backup" in calls, "пароль должен быть `*` (не пустой и не `!`)"
+    assert "usermod --password * remlab-backup" in calls, "пароль должен быть `*` (не пустой и не `!`)"
     assert f"chgrp remlab-backups {box.bk}" in calls and f"chgrp remlab-backups {box.dump_new}" in calls
     assert stat.S_IMODE(box.dump_new.stat().st_mode) == 0o640, "группа должна читать дамп; остальным не прибавляем"
     assert stat.S_IMODE(box.bk.stat().st_mode) == 0o2750, oct(box.bk.stat().st_mode)
     assert all(not (m & 0o007) or True for m in box.modes().values())
     assert all(m & 0o002 == 0 for m in box.modes().values()), "ничего не должно стать доступным на запись всем"
-    assert "runuser -u backup -- test -r" in calls, "нет проверки чтения от имени backup"
-    assert f"runuser -u backup -- test -x {box.bk} -a -r {box.bk}" in calls, "нет проверки, что backup открывает каталог дампов"
+    assert "runuser -u remlab-backup -- test -r" in calls, "нет проверки чтения от имени backup"
+    assert f"runuser -u remlab-backup -- test -x {box.bk} -a -r {box.bk}" in calls, "нет проверки, что backup открывает каталог дампов"
 
 
 def test_vypolnit_idempotenten_i_snimok_kak_bylo_ne_perezapisyvaetsya(box):
@@ -162,8 +162,8 @@ def test_otkat_vozvrashchaet_kak_bylo(box):
     assert after == before, f"права не вернулись: {after} != {before}"
     assert stat.S_IMODE(new_dump.stat().st_mode) == 0o640 & ~0o040, "новый дамп должен потерять чтение группы"
     calls = box.calls()
-    assert any(c.startswith("userdel --remove backup") for c in calls) and any(c.startswith("groupdel remlab-backups") for c in calls)
-    assert "backup:" not in (box.sb / "passwd").read_text() and "remlab-backups:" not in (box.sb / "group").read_text()
+    assert any(c.startswith("userdel --remove remlab-backup") for c in calls) and any(c.startswith("groupdel remlab-backups") for c in calls)
+    assert "remlab-backup:" not in (box.sb / "passwd").read_text() and "remlab-backups:" not in (box.sb / "group").read_text()
     assert not box.state.exists() and list(box.state.parent.glob("remlab-backup-user.otkat-*")), "состояние должно быть сохранено рядом, не стёрто"
     assert any(c.startswith(f"chgrp ") and str(box.dump_old) in c for c in calls[-6:]), "группа дампа не возвращена"
     r2 = box.run("otkat")
@@ -171,15 +171,44 @@ def test_otkat_vozvrashchaet_kak_bylo(box):
 
 
 def test_chuzhogo_polzovatelya_i_gruppu_ne_trogaem(box):
-    (box.sb / "passwd").write_text("backup:x:/home/chuzhoj:/bin/bash\n")
+    (box.sb / "passwd").write_text("remlab-backup:x:1500:1500::/home/chuzhoj:/bin/bash\n")
     r = box.run("proverit")
-    assert r.returncode == 1 and "НЕЛЬЗЯ" in r.stdout and "создан не этим скриптом" in r.stdout
+    assert r.returncode == 1 and "НЕЛЬЗЯ" in r.stdout and "создан не этим скриптом" in r.stdout and "системном диапазоне" not in r.stdout
     before = box.tree()
     r = box.run("vypolnit")
     assert r.returncode == 1 and box.calls() == [] and box.tree() == before, "чужой пользователь: скрипт ничего не должен менять"
     (box.sb / "passwd").write_text("")
     (box.sb / "group").write_text("remlab-backups:x\n")
     assert box.run("proverit").returncode == 1
+
+
+def test_imya_iz_sistemnogo_diapazona_nelzya(box):
+    """uid < 1000 и заведён не этим скриптом (в Debian системный `backup`, uid 34) — НЕЛЬЗЯ, ни одного изменения (директор 26.12: proverit на проде)."""
+    (box.sb / "passwd").write_text("remlab-backup:x:34:34::/var/backups:/usr/sbin/nologin\n")
+    before = box.tree()
+    r = box.run("proverit")
+    assert r.returncode == 1 and "НЕЛЬЗЯ" in r.stdout and "системном диапазоне (uid 34)" in r.stdout, r.stdout
+    r = box.run("vypolnit")
+    assert r.returncode == 1 and box.calls() == [] and box.tree() == before
+    assert (box.sb / "passwd").read_text().startswith("remlab-backup:x:34:34"), "системная запись тронута"
+    # границы: 999 — ещё системный, 1000 — обычный (другой текст, тоже НЕЛЬЗЯ)
+    (box.sb / "passwd").write_text("remlab-backup:x:999:999::/x:/bin/sh\n")
+    assert "системном диапазоне (uid 999)" in box.run("proverit").stdout
+    (box.sb / "passwd").write_text("remlab-backup:x:1000:1000::/x:/bin/sh\n")
+    r = box.run("proverit")
+    assert r.returncode == 1 and "системном диапазоне" not in r.stdout and "создан не этим скриптом" in r.stdout
+
+
+def test_sistemnyj_backup_debian_ne_zatragivaetsya(box):
+    """Системный `backup` (uid 34) в системе есть — наш пользователь называется иначе и с ним не пересекается: ни проверка, ни установка, ни откат его не трогают."""
+    sistemnyj = "backup:x:34:34:backup:/var/backups:/usr/sbin/nologin\n"
+    (box.sb / "passwd").write_text(sistemnyj)
+    assert box.run("proverit").returncode == 0
+    assert box.run("vypolnit").returncode == 0
+    assert box.run("otkat").returncode == 0
+    assert (box.sb / "passwd").read_text() == sistemnyj, "системный backup изменён"
+    for c in box.calls():
+        assert not re.search(r"(^|\s)backup(\s|$)", c), f"вызов затрагивает системного backup: {c}"
 
 
 def test_net_rrsync_i_zakrytyj_roditel_blokiruyut(box):
@@ -196,7 +225,7 @@ def test_net_rrsync_i_zakrytyj_roditel_blokiruyut(box):
 def test_allowusers_bez_backup_preduprezhdenie(box):
     r = box.run("proverit", FAKE_ALLOWUSERS="root pakar")
     assert r.returncode == 0 and "ПРЕДУПРЕЖДЕНИЕ" in r.stdout and "AllowUsers" in r.stdout
-    assert "ПРЕДУПРЕЖДЕНИЕ" not in box.run("proverit", FAKE_ALLOWUSERS="root backup").stdout
+    assert "ПРЕДУПРЕЖДЕНИЕ" not in box.run("proverit", FAKE_ALLOWUSERS="root remlab-backup").stdout
 
 
 @pytest.mark.parametrize(
@@ -228,7 +257,7 @@ def test_bez_klyucha_ili_bez_faila(box):
 def test_provalennoe_chtenie_daet_oshibku_s_otkatom(box):
     r = box.run("vypolnit", FAKE_RUNUSER_FAIL="1")
     assert r.returncode == 1 and "otkat" in r.stderr
-    assert box.run("otkat").returncode == 0 and "backup:" not in (box.sb / "passwd").read_text()
+    assert box.run("otkat").returncode == 0 and "remlab-backup:" not in (box.sb / "passwd").read_text()
 
 
 def test_skript_ne_trogaet_lishnego_i_ispolnyaemyj():
@@ -240,4 +269,7 @@ def test_skript_ne_trogaet_lishnego_i_ispolnyaemyj():
     assert os.access(SCRIPT, os.X_OK), "у ustanovit.sh нет бита исполнения"
     assert text.startswith("#!/usr/bin/env bash") and "set -euo pipefail" in text
     assert "restrict,command=" in code
+    assert re.search(r"^USR=remlab-backup$", code, re.M), "имя пользователя — remlab-backup (системный backup Debian не наш)"
+    pull = (SCRIPT.parents[3] / "tools" / "ops" / "backup-pull.sh").read_text()
+    assert re.search(r"^SRV=\$\{SRV:-remlab-backup@[0-9.]+\}$", pull, re.M), "backup-pull.sh должен ходить под тем же пользователем, что ставит ustanovit.sh"
     assert subprocess.run(["bash", "-n", str(SCRIPT)]).returncode == 0

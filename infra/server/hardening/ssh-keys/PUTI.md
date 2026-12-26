@@ -21,7 +21,7 @@
 
 ### Б. Бэкап-pull (pakardev → прод, порт 22222)
 
-Только `rsync` (`--list-only` и забор) под пользователем `backup`; на сервере ключ с `rrsync -ro /opt/remlab/backups`. Удалённых команд нет.
+Только `rsync` (`--list-only` и забор) под пользователем `remlab-backup` (не системный `backup` Debian — его не трогаем); на сервере ключ с `rrsync -ro /opt/remlab/backups`. Удалённых команд нет.
 
 Ключ: сегодня в кроне (`15 4 * * *`) `SSH_KEY` НЕ задан — берётся ключ по умолчанию pakardev; после Б3 — `SSH_KEY=~/.ssh/remlab-backup-pull` (файл уже лежит на pakardev) + `IdentitiesOnly`.
 

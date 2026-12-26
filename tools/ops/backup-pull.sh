@@ -8,14 +8,14 @@
 #   restrict,command="rrsync -ro /opt/remlab/backups" ssh-ed25519 AAAA… backup-pull
 # `rrsync -ro` пускает один rsync на чтение каталога бэкапов — ни ls, ни stat, ни date, ни scp, ни root-оболочки.
 # Поэтому список и свежесть — `rsync --list-only` (имя и время из ответа), забор — `rsync` того же ключа. Удалённых команд нет.
-#   SRV       пользователь@сервер (по умолчанию backup@89.167.127.0 — свой пользователь для ключа, НЕ root)
+#   SRV       пользователь@сервер (по умолчанию remlab-backup@89.167.127.0 — свой пользователь для ключа, НЕ root и НЕ системный backup Debian)
 #   SSH_PORT  порт ssh (22222)         SSH_KEY  файл ключа (если нужен)
 #   RSYNC_RSH полная команда транспорта вместо ssh (тесты: подмена на локальный rrsync)
 #   ALERT     скрипт тревоги (по умолчанию tools/scout/alert.sh)
 #   FRESH=1   приёмка Б3: DST должен быть без дампов, иначе отказ; после забора в pull.log стоит «скачан» (не «сверен»). Восстановление — из этого файла.
 # Файл уже в DST не пропускается: сверяется с серверным (`rsync --checksum`) — «сверен»; нет — «скачан».
 set -uo pipefail
-SRV=${SRV:-backup@89.167.127.0}
+SRV=${SRV:-remlab-backup@89.167.127.0}
 DST=${DST:-$HOME/remlab-backups}
 SSH_PORT=${SSH_PORT:-22222}
 ALERT=${ALERT:-"$(dirname "$0")/../scout/alert.sh"}

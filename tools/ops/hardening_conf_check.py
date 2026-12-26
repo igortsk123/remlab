@@ -351,13 +351,13 @@ def check_sshd_users(path: Path = KEYS / "sshd-users.conf.example", unit: Path =
         for k in ("clientaliveinterval", "clientalivecountmax"):
             if k not in t:
                 bad.append(f"sshd-users: tunnel — нет {k} (иначе мёртвая сессия держит порт 8601)")
-    o = blocks.get("user backup,publish")
+    o = blocks.get("user remlab-backup,publish")
     if o is None:
-        bad.append("sshd-users: нет блока «Match User backup,publish»")
+        bad.append("sshd-users: нет блока «Match User remlab-backup,publish»")
     else:
         for k, v in {"allowtcpforwarding": "no", "allowstreamlocalforwarding": "no", "permittty": "no", "x11forwarding": "no", "allowagentforwarding": "no"}.items():
             if o.get(k) != v:
-                bad.append(f"sshd-users: backup,publish — «{k}» должен быть «{v}», а есть «{o.get(k)}»")
+                bad.append(f"sshd-users: remlab-backup,publish — «{k}» должен быть «{v}», а есть «{o.get(k)}»")
     return bad
 
 

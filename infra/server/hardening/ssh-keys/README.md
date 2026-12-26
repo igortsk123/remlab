@@ -7,7 +7,7 @@
 |---|---|
 | `PUTI.md` | опись всех путей ssh на прод из кода: файл, порт, каким ключом, как проверяет ключ хоста (57 файлов, 6 групп) |
 | `authorized_keys.template` | шаблон строк `authorized_keys` по путям, с опциями; **вместо ключей — метки `<PUBKEY-…>`** |
-| `sshd-users.conf.example` | образец `Match`-блоков sshd для `tunnel` / `backup` / `publish` (без оболочки, без лишнего проброса) |
+| `sshd-users.conf.example` | образец `Match`-блоков sshd для `tunnel` / `remlab-backup` / `publish` (без оболочки, без лишнего проброса) |
 | `known_hosts` | закреплённые публичные ключи хоста `89.167.127.0` (порты 22 и 22222) — для скриптов pakardev |
 
 Проверка: `python3 tools/ops/hardening_conf_check.py` (шаблон, пример, `known_hosts`, туннель ↔ юнит) и `pytest tools/ops/tests/test_ssh_keys.py`.
@@ -17,7 +17,7 @@
 | путь | порт | пользователь на проде | ключ (имя файла на pakardev) | строка `authorized_keys` |
 |---|---|---|---|---|
 | туннель рендера 8601 | 22 | `tunnel` (nologin) | `remlab-tunnel` | `restrict,port-forwarding,permitlisten="172.18.0.1:8601",command="/bin/false"` |
-| бэкап-pull | 22222 | `backup` (nologin) | `remlab-backup-pull` | `restrict,command="rrsync -ro /opt/remlab/backups"` |
+| бэкап-pull | 22222 | `remlab-backup` (оболочка /bin/sh — для command=; Z138) | `remlab-backup-pull` | `restrict,command="rrsync -ro /opt/remlab/backups"` |
 | публикация /test, /demo | 22222 | `publish` (nologin) | `remlab-publish` | `restrict,command="rrsync /opt/remlab/publish-incoming"` — **после** перевода скриптов (PUTI.md, группа Г) |
 | CI выкладки | 22 | `root` | секрет `DEPLOY_SSH_KEY` → новый `remlab-ci-deploy-2` | `restrict` (без `command=`, пока выкладка гоняет `ssh/scp/rsync`; сперва копия) |
 | директор | 22/22222 | `root` | `remlab-director` | `restrict,pty` |
@@ -35,7 +35,7 @@
 3. **Новая строка — рядом, ниже старой**, из шаблона (с опциями). Права: каталог `700`, файл `600`, владелец — пользователь пути.
 4. **Проверка нового ключа ТОЛЬКО им** (`-i ~/.ssh/<имя> -o IdentitiesOnly=yes`), по пути, который он обслуживает:
    - туннель — `plan-b3-tunnel.md`: сперва репетиция на порту 8602 (`-R 172.18.0.1:8602:…`), потом боевой 8601; проверить, что `-L`, `-D`, `ssh tunnel@… id` **отказывают**;
-   - бэкап — `FRESH=1 DST=<пустая папка> SSH_KEY=~/.ssh/remlab-backup-pull tools/ops/backup-pull.sh` (скачан свежий дамп, в `pull.log` — «скачан»); `ssh backup@…  ls` должен отказать;
+   - бэкап — `FRESH=1 DST=<пустая папка> SSH_KEY=~/.ssh/remlab-backup-pull tools/ops/backup-pull.sh` (скачан свежий дамп, в `pull.log` — «скачан»); `ssh remlab-backup@…  ls` должен отказать;
    - CI — на копии (стенд, не прод): выкладка целиком с новым ключом в секрете копии; `restrict` не должен ломать `scp`/`rsync`/`ssh «команда»`;
    - директор — вход с оболочкой, `id`, `docker ps`;
    - автоматика — по одному скрипту из группы `PUTI.md`, `SSH_KEY`/`-i` явно.

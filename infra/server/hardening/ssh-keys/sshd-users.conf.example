@@ -1,4 +1,4 @@
-# Z101 · Б3 — ОБРАЗЕЦ drop-in sshd для отдельных пользователей без оболочки (`tunnel`, `backup`, `publish`). НЕ СТАВИТСЯ САМ: здесь нет скрипта установки.
+# Z101 · Б3 — ОБРАЗЕЦ drop-in sshd для отдельных пользователей без оболочки (`tunnel`, `remlab-backup`, `publish`). НЕ СТАВИТСЯ САМ: здесь нет скрипта установки.
 # Ставить директору по тому же порядку, что Б5 (`sshd/sshd-hardening.sh`): файл рядом → `sshd -t` → `sshd -T -C user=<имя>` для каждого пользователя → reload
 # (не restart), авто-откат на таймере, запасной вход на 22222 открыт. Имя файла — `90-remlab-users.conf` (после общих `00-…` и `remlab-keepalive.conf`).
 # Пользователей заводит директор на сервере (`useradd -m -s /usr/sbin/nologin`, пароль не ставится — Б5 запрещает пароли); ключи — по authorized_keys.template.
@@ -19,7 +19,7 @@ Match User tunnel
     ClientAliveCountMax 3
 
 # Бэкап-pull и публикация: команда задана в authorized_keys (`rrsync`), проброса нет совсем.
-Match User backup,publish
+Match User remlab-backup,publish
     PermitTTY no
     X11Forwarding no
     AllowAgentForwarding no
