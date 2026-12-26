@@ -1298,7 +1298,8 @@ def metki_konflikta(root: str, protokol: list) -> list:
     """Метки конфликта в ДОБАВЛЕННЫХ строках того, что пушим → ['путь:строка']. 14.12 в main уехала строка «|||||||» из разрешённого слияния (otvet-33 п.3).
     Ищет сам git (`git diff --check`); из вывода берём только метки — пробелы в конце строк не наше дело. Диапазон не прочитан (удалённого sha у нас нет) —
     `git grep` меток по всему дереву пушимого. protokol — строки pre-push из stdin; пусто — ручной запуск."""
-    git = lambda *a: subprocess.run(['git', '-C', root, *a], capture_output=True, text=True, env=dict(os.environ, LC_ALL='C'))
+    # вывод git содержит строки файлов как есть (`diff --check` печатает «+строка», `grep` — текст): файл не в UTF-8 (cp1251, двоичный) ронял text=True с UnicodeDecodeError (Z139, 26.12) → errors='replace'
+    git = lambda *a: subprocess.run(['git', '-C', root, *a], capture_output=True, text=True, encoding='utf-8', errors='replace', env=dict(os.environ, LC_ALL='C'))
     diapazony, pushi = [], [p for p in (ln.split() for ln in protokol) if len(p) == 4]
     for p in pushi:
         if p[1] == ZERO:      # удаление ветки
@@ -2169,6 +2170,23 @@ jobs:
         net = '1' * 40      # удалённого sha у нас нет — диапазон не прочитать
         r = huk(f'refs/heads/x {c2} refs/heads/main {net}\n')
         check(r.returncode == 1 and 'a.md:4' in r.stdout, '(+) метки: неизвестный удалённый sha + метка в дереве — отказ', (r.returncode, r.stdout, r.stderr))
+        g('checkout', '-q', c1)      # Z139: в диапазоне файл НЕ в UTF-8 (cp1251, 0xd4) с пробелом в конце — `git diff --check` печатает его строку; раньше UnicodeDecodeError
+        with open(os.path.join(mr, 'b.txt'), 'wb') as fh:
+            fh.write(b'\xd4\xd0\xc4 \n')
+        g('add', '-A')
+        g('commit', '-qm', 'cp1251')
+        c3 = g('rev-parse', 'HEAD')
+        try:
+            got = metki_konflikta(mr, [f'refs/heads/x {c3} refs/heads/main {c1}'])
+        except UnicodeDecodeError as e:
+            got = f'UnicodeDecodeError: {e}'
+        check(got == [], '(−) метки: файл не в UTF-8 в диапазоне — проход, не падение (Z139)', got)
+        with open(os.path.join(mr, 'b.txt'), 'ab') as fh:
+            fh.write(b'||||||| base\n')
+        g('add', '-A')
+        g('commit', '-qm', 'cp1251+marker')
+        c4 = g('rev-parse', 'HEAD')
+        check(metki_konflikta(mr, [f'refs/heads/x {c4} refs/heads/main {c1}']) == ['b.txt:2'], '(+) метки: метка после строки не в UTF-8 найдена (Z139)')
         g('checkout', '-q', c2)      # копия с меткой: проход возможен только если читан протокол
         r = huk(f'refs/heads/x {c1} refs/heads/main {net}\n')
         check(r.returncode == 0 and '⚠' not in r.stdout, '(−) метки: неизвестный удалённый sha, дерево чистое — проход без ⚠', (r.returncode, r.stdout, r.stderr))
