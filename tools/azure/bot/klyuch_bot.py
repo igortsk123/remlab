@@ -1924,7 +1924,7 @@ class Bot:
             stroki.append(f'• Сторож насчитал: за час {puls.get("chas", 0)} долл. (предел {por["chas"]}), за сутки {puls.get("sutki", 0)} долл. '
                           f'(мягкий {por["sutki_myagko"]}, жёсткий {por["sutki_zhestko"]})' if por else
                           f'• Сторож насчитал: за час {puls.get("chas", 0)} долл., за сутки {puls.get("sutki", 0)} долл. (пределов нет — пороги не прочитаны)')
-            stroki.append(f'• Срабатываний за сутки: {puls.get("schetchik", 0)} из 3' + ('; ❗ право у контроллера уже снято' if puls.get('rol_snyata') else ''))
+            stroki.append('• ' + TE.podpis_schetchika(puls.get('rezhim') != 'boevoj', puls.get('schetchik', 0)) + ('; ❗ право у контроллера уже снято' if puls.get('rol_snyata') else ''))
         except (OSError, ValueError, KeyError, TypeError):
             stroki.append('• Сторож расходов: пульса нет — служба сторожа не запущена (или ещё не записала пульс)')
         uz = uzkij_iz_fajla(self.klyuch_file)
@@ -1986,7 +1986,8 @@ class Bot:
         if sha and isinstance(sha_puls, str) and sha_puls:
             stroki.append('• Пороги: сторож считает по тем же числам, что в файле' if sha == sha_puls else
                           '• Пороги: сторож ещё считает по прежним числам (подхватит новые за минуту; пока контроллер отказывает новым заявкам)')
-        stroki.append(f'• Срабатываний за сутки: {puls.get("schetchik", 0)} из 3 (на третьем у контроллера снимается право создавать машины)')
+        stroki.append('• ' + TE.podpis_schetchika(puls.get('rezhim') != 'boevoj', puls.get('schetchik', 0))
+                      + ('' if puls.get('rezhim') != 'boevoj' else ' (на третьем у контроллера снимается право создавать машины)'))
         if puls.get('rol_snyata'):
             stroki.append('❗ Право у контроллера уже снято. Вернуть может только владелец: портал Azure → группа RemLab → Access control (IAM) → '
                           'Add role assignment → Contributor → remlab-controller.')

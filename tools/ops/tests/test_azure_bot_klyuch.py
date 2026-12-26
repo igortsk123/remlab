@@ -3044,8 +3044,24 @@ def test_storozh_azure_ne_chitaetsya_prichina_slovami_i_rol_snyata(tmp_path):
     b.obrabotat(cb('storozh'))
     o = otvety(mir)[-1]
     assert 'на связи' in o and 'Режим: чтение' in o
-    assert '❗ Azure: не читается' in o and 'сняли права' in o and 'Срабатываний за сутки: 3 из 3' in o and 'уже снято' in o and 'remlab-controller' in o
+    assert '❗ Azure: не читается' in o and 'сняли права' in o and 'Пробных срабатываний за сутки: 3' in o and 'из 3' not in o.split('Пробных срабатываний')[1].split(chr(10))[0] and 'уже снято' in o and 'remlab-controller' in o
     assert 'НЕ ИЗВЕСТЕН' not in o
+
+def test_schetchik_podpisan_probnyj_v_chtenii_i_nastoyashchij_v_boevom(tmp_path):
+    """Z113 2.2: «N из 3» (после которого снимается право) — только в боевом режиме; в чтении/пробе — «Пробных срабатываний», права не снимаются."""
+    for rezhim, est, net in (('chitat', 'Пробных срабатываний за сутки: 2', 'Срабатываний за сутки: 2 из 3'), ('proba', 'Пробных срабатываний за сутки: 2', 'Срабатываний за сутки: 2 из 3'),
+                             ('boevoj', 'Срабатываний за сутки: 2 из 3', 'Пробных срабатываний')):
+        mir = Mir()
+        d = pp(tmp_path / rezhim)
+        b, _ = bot(d, mir, puls_file=str(puls_fajl(d, rezhim=rezhim, schetchik=2)))
+        b.obrabotat(cb('storozh'))
+        o = otvety(mir)[-1]
+        assert est in o and net not in o, (rezhim, o)
+        o2 = b.sostoyanie()                                                                    # экран «Состояние» — отдельное место с тем же счётчиком
+        assert est in o2 and net not in o2, (rezhim, o2)
+        t1, _ = trevoga(pp(tmp_path / ('t' + rezhim)), {'chitat': '[чтение: сделал бы] ', 'proba': '[проба: сделал бы] ', 'boevoj': ''}[rezhim] + f'освободить: {VM1} — простой ≥ 20 мин (+1)', puls_file=str(puls_fajl(pp(tmp_path / ('t' + rezhim)), rezhim=rezhim, schetchik=2)))
+        assert est in t1 and net not in t1, (rezhim, t1)
+
 
 
 def test_storozh_proba_ne_chitaet_azure_eto_norma_i_net_pulsa_ne_norma(tmp_path):

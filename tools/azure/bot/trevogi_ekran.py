@@ -155,6 +155,11 @@ KNOPKI_POROGI = [{'text': KN_POROGI, 'callback_data': 'porogi'}]
 _DEISTVIE = re.compile(r'^(освободить виновника|освободить|остановить|закрыть доступ|выключить|остановить приложение|удалить|не трогать, ❗|не удалять: закрыть публичный доступ, ❗): (.+?) — (.+?) \(\+(\d)\)$')
 
 
+def podpis_schetchika(chtenie: bool, n) -> str:
+    """Z113 2.2: в чтении/пробе считаются пробные срабатывания — они права не снимают; настоящие («из 3») — только в боевом режиме."""
+    return f'Пробных срабатываний за сутки: {n} (права не снимаются, пока сторож не боевой)' if chtenie else f'Срабатываний за сутки: {n} из 3'
+
+
 def razobrat(stroka: str, schetchik: int | None = None) -> dict:
     """Строка журнала сторожа → {znak, tekst (HTML, до 5 строк), korotko (для экрана «за 7 дней», без HTML), knopki, chtenie}."""
     s0 = str(stroka).strip()
@@ -178,7 +183,7 @@ def razobrat(stroka: str, schetchik: int | None = None) -> dict:
         if sv and de in SERVIS_KARTOCHKI:                    # потолок сервиса плана (директор 25.12, ❓57): данные и секреты сторож не стирает
             glag_s, fakt_s = SERVIS_KARTOCHKI[de]
             return otvet('⚠️', f'Сторож {glag_s}{by} {kod(n)}', f'{glag_s}{by} {n} — {pr_ru}', f'Почему: {e(pr_ru)}.', fakt(fakt_s),
-                         *([f'Срабатываний за сутки: {schetchik} из 3'] if sc and schetchik is not None else []))
+                         *([podpis_schetchika(cht, schetchik)] if sc and schetchik is not None else []))
         vk = re.fullmatch(r'сервис «(.+?)» выключен владельцем', pr)
         if vk and de in SERVIS_KARTOCHKI:                    # владелец выключил сервис, а ресурс есть (переключатель): тот же ответ сторожа
             glag_s, fakt_s = SERVIS_KARTOCHKI[de]
@@ -193,11 +198,11 @@ def razobrat(stroka: str, schetchik: int | None = None) -> dict:
                          'Сам не выключал: это решает человек. Чинит директор.')
         if de == 'остановить' and pr.startswith('GPT по токенам'):
             return otvet('⚠️', f'Сторож выключил{by} GPT: учётка {kod(n)}', f'выключил{by} GPT {n} — {pr_ru}', f'Почему: {e(pr_ru)}.', fakt('Деньги за GPT больше не растут.'),
-                         *([f'Срабатываний за сутки: {schetchik} из 3'] if sc and schetchik is not None else []))
+                         *([podpis_schetchika(cht, schetchik)] if sc and schetchik is not None else []))
         glag = {'освободить виновника': 'выключил виновника расхода', 'остановить': 'остановил'}.get(de, 'выключил')
         return otvet('⚠️', f'Сторож {glag}{by} {v} {kod(n)}', f'{glag}{by} {n} — {pr_ru}', f'{e(pr_ru[:1].upper() + pr_ru[1:])}.',
                      fakt('Диск сохранён, данные целы.') if v == 'машину' and de.startswith('освободить') else '',
-                     *([f'Срабатываний за сутки: {schetchik} из 3'] if sc and schetchik is not None else []))
+                     *([podpis_schetchika(cht, schetchik)] if sc and schetchik is not None else []))
     if s.startswith('снять Contributor у remlab-controller СРАЗУ'):
         m2 = re.match(r'снять Contributor у remlab-controller СРАЗУ \((.*?)\); ', s)
         prs = [predel(x) for x in (m2.group(1).split('; ') if m2 else [])]
