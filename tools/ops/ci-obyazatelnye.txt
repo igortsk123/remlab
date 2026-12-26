@@ -184,6 +184,7 @@ shag python tools/scout/catalog_items.py --selftest
 shag python tools/scout/catalog_items_shadow.py --selftest
 shag python tools/scout/clore/tests_clore.py
 shag python tools/scout/clore/tests_belye_pervymi.py
+shag python tools/scout/clore/tests_clore_n_srazu.py
 shag python tools/scout/clore/tests_clore_driver.py
 shag python tools/scout/cycles_probe/read_guard.py
 shag python tools/scout/cycles_probe/test_frame_qa.py

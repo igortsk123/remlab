@@ -350,6 +350,31 @@ def opisanie(server: dict, belye: dict) -> str:
             f'вход {v["vhod"]:.0f} Мбит/с (медиана {v["mediana"]:.0f}, свежий {v["svezhiy"]:.0f})' + (', из белого списка' if server.get('id') in belye else ''))
 
 
+SREDA_KARTA, SREDA_TOLKO_IDS, SREDA_ZAGRUZKA_MIN = 'CLORE_KARTA', 'CLORE_TOLKO_IDS', 'CLORE_ZAGRUZKA_MAX_MIN'    # среда запуска; не заданы — всё как раньше
+
+
+def tolko_id_sredy() -> set | None:
+    """`CLORE_TOLKO_IDS` — целые через запятую; не задана — None (без ограничения). Кривое значение — ошибка: это деньги."""
+    s = os.environ.get(SREDA_TOLKO_IDS, '').strip()
+    if not s:
+        return None
+    try:
+        return {int(x) for x in s.split(',') if x.strip()}
+    except ValueError:
+        raise ValueError(f'{SREDA_TOLKO_IDS}={s!r}: нужны номера серверов через запятую') from None
+
+
+def zagruzka_max_min_sredy() -> float | None:
+    """`CLORE_ZAGRUZKA_MAX_MIN` — свой предел развёртывания, мин (короче общего); не задана — None."""
+    s = os.environ.get(SREDA_ZAGRUZKA_MIN, '').strip()
+    if not s:
+        return None
+    v = float(s)
+    if not 5 <= v <= 60:
+        raise ValueError(f'{SREDA_ZAGRUZKA_MIN}={s!r}: от 5 до 60 минут')
+    return v
+
+
 def vybrat_servery(servers: list, n: int, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA, *, obraz_gib: float | None = None,
                    za_min: float | None = None, vhod_min_mbit: float | None = None, tolko_belye: bool | None = None) -> list:
     """До `n` лучших свободных серверов (владелец TG 6782: «по 3 одновременно»): отсев `clore_api.podhodyat`; карта, диск, память, срок аренды, рейтинг и вход — из настроек;
@@ -358,6 +383,10 @@ def vybrat_servery(servers: list, n: int, cena_max_h: float | None = None, gpu: 
     nast, papka = nastrojki(), os.path.expanduser(papka)
     cena_max_h = nast['cena_max_h'] if cena_max_h is None else cena_max_h
     belye = CA.belyj_spisok(papka)
+    gpu = gpu or os.environ.get(SREDA_KARTA) or None            # CLORE_KARTA='1x NVIDIA GeForce RTX 4090' — карта ЭТОГО прогона вместо `karta` настроек (слово владельца TG 6399: пробуем и 4090; настройки не правим)
+    ids = tolko_id_sredy()
+    if ids is not None:                                         # CLORE_TOLKO_IDS='118275,90937' — в ЭТОМ прогоне только эти серверы: «по машине на драйвер», N драйверов сразу (владелец TG 6399)
+        servers = [s for s in servers if s.get('id') in ids]
     if os.environ.get('CLORE_VHOD_MIN'):                          # CLORE_VHOD_MIN=<Мбит/с> — свой порог входа вместо порога образа (k6-clore 330 отсёк машину с 329); не задана — порог образа как раньше
         vhod_min_mbit = float(os.environ['CLORE_VHOD_MIN'])
     ok = [s for s in CA.podhodyat(servers, gpu=gpu or nast['karta'], disk_min=nast['disk_min_gb'], ram_min=nast['ram_min_gb'], mrl_min=int(nast['mrl_min_ch']), down_min=max(nast['vhod_min_mbit'], vhod_min_mbit or 0.0), ocenok=int(nast['otzyvov_min']), reyting_min=nast['reyting_min'], cuda_min=nast['cuda_min'], papka=papka, belye_lyubaya_karta=gpu is None)
@@ -1597,6 +1626,7 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
     задан явно (`potolok_serii_zadan`) — сумма по заказам серии ≥ потолка: новых не заказываем, живую машину снимаем (TG 2671, перерасход пробы 14.12).
     Замена — только пока ничего не сделано и прошлый заказ ПОДТВЕРЖДЁННО снят."""
     potolok = potolok_serii_zadan(potolok_serii)
+    zagruzka_max_min = zagruzka_max_min or zagruzka_max_min_sredy()
     papka = os.path.expanduser((mashina_kw or {}).get('papka') or PAPKA)
     probovali: set = set()
     popytki: list = []
