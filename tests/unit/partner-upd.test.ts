@@ -155,10 +155,41 @@ describe("УПД: PDF с теми же полями", () => {
   it("на листе все сведения XML: статус 2, номер и дата, стороны, строка услуги, «без НДС», основание, подписант", async () => {
     const { razmetkaUpd } = await import("@/lib/partner/upd/razmetka");
     const t = razmetkaUpd(VHOD_OOO, await izmeritel(), SCHET).flatMap((o) => (o.t === "text" ? [o.s] : [])).join(" | ");
-    for (const s of ["Универсальный передаточный документ", "Статус 2", "№ 12 от 26.12.2026", "ИП ШУБИНА ЮЛИЯ АЛЕКСАНДРОВНА", "ООО \"Этажи-Партнёр\"", "ИНН/КПП: 7707083893 / 770701001",
-      "ОГРНИП: 325420500121439", "Оплата по счёту № 12 от 20.12.2026", "Основание: договор № РЛ-17 от 10.12.2026", "векторный чертёж (Пакет", "50 шт.)", "7 450,00", "без НДС", "Шубина Ю. А.", "не передан"]) {
+    for (const s of ["Универсальный | передаточный | документ", "Статус: | 2", "Счет-фактура № | 12 | от | 26 декабря 2026 г. | (1)", "ИП ШУБИНА ЮЛИЯ АЛЕКСАНДРОВНА | (2)", "ООО \"Этажи-Партнёр\" | (6)",
+      "7707083893/770701001 | (6б)", "ОГРНИП 325420500121439", "Оплата по счёту № 12 от 20.12.2026", "Договор № РЛ-17 от 10.12.2026 | (8)", "Договор № РЛ-17 от 10.12.2026 | [9]",
+      "векторный чертёж (Пакет", "50 шт.)", "7 450,00", "без НДС", "Шубина Ю. А.", "не передан"]) {
       expect(t, s).toContain(s);
     }
+  });
+
+  it("форма по постановлению 1137: все номера строк, граф и передачи/приёмки на месте (образец владельца TG 5798)", async () => {
+    const { razmetkaUpd } = await import("@/lib/partner/upd/razmetka");
+    const ts = razmetkaUpd(VHOD_OOO, await izmeritel(), SCHET).flatMap((o) => (o.t === "text" ? [o.s] : []));
+    for (const m of ["(1)", "(1а)", "(2)", "(2а)", "(2б)", "(3)", "(4)", "(5)", "(6)", "(6а)", "(6б)", "(7)", "(8)"]) expect(ts, m).toContain(m);
+    for (let n = 9; n <= 20; n++) expect(ts, "[" + n + "]").toContain("[" + n + "]");
+    for (const g of ["А", "Б", "1", "2", "2а", "3", "4", "5", "6", "7", "8", "9", "10", "10а", "11"]) expect(ts, "графа " + g).toContain(g);
+    expect(ts.filter((t) => t === "7 450,00").length, "сумма: строка услуги (графы 5 и 9) и «Всего к оплате» (5 и 9)").toBe(4);
+    expect(ts.filter((t) => t === "Шубина Ю. А.").length, "ФИО ИП: подпись под таблицей, [11] и [14]").toBe(3);
+    for (const s of ["Всего к оплате", "M.П.".replace("M", "М"), "Приложение № 1", "от 26 декабря 2011 г. № 1137", "Документ составлен на", "Главный бухгалтер", "Руководитель организации"]) expect(ts, s).toContain(s);
+  });
+
+  it("строка (8) и основание [9] — из договора партнёра; договора нет — прочерк; пустые строки — прочерк", async () => {
+    const { razmetkaUpd } = await import("@/lib/partner/upd/razmetka");
+    const izm = await izmeritel();
+    const chast = (v: typeof VHOD_OOO, nach: string, konec: string) => {
+      const ts = razmetkaUpd(v, izm, SCHET).flatMap((o) => (o.t === "text" ? [o.s] : []));
+      const i = ts.indexOf(konec);
+      expect(i, konec).toBeGreaterThan(0);
+      return ts[i - 1]!;
+    };
+    expect(chast(VHOD_OOO, "", "(8)")).toBe("Договор № РЛ-17 от 10.12.2026");
+    expect(chast(VHOD_OOO, "", "[9]")).toBe("Договор № РЛ-17 от 10.12.2026");
+    const bez = { ...VHOD_OOO, dogovor: null };
+    expect(chast(bez, "", "(8)")).toBe("—");
+    expect(chast(bez, "", "[9]")).toBe("—");
+    expect(chast({ ...VHOD_OOO, dogovor: { nomer: "  ", data: "2026-12-10" } }, "", "(8)")).toBe("—");
+    expect(chast({ ...VHOD_OOO, dogovor: { nomer: "А-5", data: "" } }, "", "(8)")).toBe("Договор № А-5");
+    for (const m of ["(1а)", "(4)", "(5)", "[10]"]) expect(chast(VHOD_OOO, "", m), m).toBe("—");
   });
 
   it("ничего не вылезает за поля листа, у длинного названия — перенос строк", async () => {
