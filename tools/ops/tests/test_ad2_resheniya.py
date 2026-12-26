@@ -39,6 +39,19 @@ def test_ten_po_umolchaniyu_i_zapis(mir):
             rs.zapisat(c, 'p9', 'x', 'y', 'z', 'w')
 
 
+@pytest.mark.parametrize('znachenie', ['5', None, 'VKL', 'on', '', ['vkl']])
+def test_chuzhoe_znachenie_punkta_s_umolchaniem_vkl_eto_ten(mir, znachenie):
+    """Пункт с умолчанием vkl (workers_v2, napravleniya6): записано в файле чужое значение (опечатка, null, регистр) — «ten» (безопасно), а не умолчание vkl; пункт, которого в файле нет, — vkl.
+    Порча «чужое значение → умолчание» (rab2, 26.12) — красный."""
+    db, tmp = mir
+    (tmp / 'rezhimy.json').write_text(json.dumps({'workers_v2': znachenie, 'napravleniya6': znachenie, 'svodka_gotovoe': znachenie}), encoding='utf-8')
+    r = rs.rezhimy()
+    assert r['workers_v2'] == r['napravleniya6'] == r['svodka_gotovoe'] == 'ten'
+    (tmp / 'rezhimy.json').write_text(json.dumps({'workers_v2': znachenie}), encoding='utf-8')
+    r = rs.rezhimy()
+    assert r['workers_v2'] == 'ten' and r['napravleniya6'] == 'vkl'                                   # не записан — умолчание; записан чужим — ten
+
+
 def test_vklyuchenie_v_zhurnal_ispytaniya(mir):
     db, tmp = mir
     hod = tmp / 'hod.txt'
