@@ -43,8 +43,8 @@ VYCHISLITELNYE = ('vm', 'vmss', 'ca_job', 'openai')
 # Тот же список — remlab_guard.SERVISY_STOROZHA (тест сверяет). Тип не сходится с номером — ничего не трогаем, только ❗.
 TIPY_NOMERA = {4: {'docint'}, 5: {'blob'}, 6: {'blob'}, 7: {'acr'}, 8: {'servicebus'}, 9: {'law'}, 10: {'keyvault'}, 11: {'funkcii', 'funkcii_plan'}, 12: {'postgres'}}
 TIPY_SERVISOV = {t_ for v in TIPY_NOMERA.values() for t_ in v}
-# что делает сторож при потолке (по номеру): закрыть доступ, остановить, удалить; Key Vault — не трогает
-DEJSTVIE_NOMERA = {4: 'удалить', 5: 'закрыть доступ', 6: 'закрыть доступ', 7: 'удалить', 8: 'удалить', 9: 'удалить', 10: 'не трогать, ❗', 11: 'удалить', 12: 'выключить'}
+# что делает сторож при потолке (по номеру): закрыть доступ, остановить, удалить; Key Vault, реестр образов (7) и очередь (8) — не трогает, только ❗
+DEJSTVIE_NOMERA = {4: 'удалить', 5: 'закрыть доступ', 6: 'закрыть доступ', 7: 'не трогать, ❗', 8: 'не трогать, ❗', 9: 'удалить', 10: 'не трогать, ❗', 11: 'удалить', 12: 'выключить'}
 API_UDALENIYA = {'docint': 'cs', 'acr': 'acr', 'servicebus': 'sb', 'law': 'law', 'funkcii': 'web', 'funkcii_plan': 'web'}
 ZAKRYT_DOSTUP = {'publicNetworkAccess': 'Disabled', 'allowBlobPublicAccess': False, 'allowSharedKeyAccess': False}
 

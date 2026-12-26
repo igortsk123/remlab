@@ -4711,7 +4711,7 @@ def test_trevoga_znak_zagolovok_prichina_slovami_i_knopki_po_tyazhesti(tmp_path)
             (f'освободить: {VM1} — нет в заказах контроллера (+1)', '⚠️', ['её никто не заказывал через нашу программу'], ['zapushcheno', 'tr_all']),
             (f'освободить: {VM1} — контроллер молчит, видеокарта работает (+1)', '⚠️', ['наша программа пропала, а видеокарта работала'], ['zapushcheno', 'tr_all']),
             (f'освободить виновника: {VM1} — расход выше нормы: час 11.00, сутки 40.00 (+1)', '⚠️', ['за час 11 долл.'], ['zapushcheno', 'tr_all']),
-            (STROKA_PREDEL, '🛑 <b>Сторож остановил всё и отключил запуск новых машин</b>', ['за сутки 112 долл. при пределе 110', 'Машины и их диски удалены', 'Вернуть запуск можете только вы'],
+            (STROKA_PREDEL, '🛑 <b>Сторож остановил всё и отключил запуск новых машин</b>', ['за сутки 112 долл. при пределе 110', 'Машины выключены (сами машины и диски остаются', 'Вернуть запуск можете только вы'],
              ['tr_kak', 'zapushcheno']),
             ('снять Contributor у remlab-controller (третье срабатывание за 24 ч); погасить всё вычислительное; вернуть может только владелец', '🛑', ['третье срабатывание за сутки'], ['tr_kak', 'zapushcheno']),
             (f'не трогать, ❗: {VM1} — размер Standard_X не из списка (+0)', '❗ <b>Сторож заметил машину', ['Сам не выключал'], ['zapushcheno', 'tr_all']),
@@ -4732,7 +4732,7 @@ def test_trevoga_gpt_po_tokenam_obe_stroki_i_rezhim_chteniya_ne_obeshchaet_sdela
     for nomer, stroka in enumerate([f'[чтение: сделал бы] освободить: {VM1} — простой ≥ 20 мин (+1)', '[проба: сделал бы] ' + STROKA_PREDEL]):
         tekst, _ = trevoga(pp(tmp_path / f'c{nomer}'), stroka)
         assert 'бы' in tekst.split('\n')[0] and 'Пока сторож только читает: ничего не выключено.' in tekst
-        assert 'Диск сохранён' not in tekst and 'уже удалены' not in tekst and 'Машины и их диски удалены' not in tekst   # про сделанное — только в боевом режиме
+        assert 'Диск сохранён' not in tekst and 'уже удалены' not in tekst and 'Машины выключены' not in tekst   # про сделанное — только в боевом режиме
 
 
 def test_trevoga_schetchik_iz_svezhego_pulsa_i_ne_iz_starogo(tmp_path):

@@ -201,7 +201,7 @@ def razobrat(stroka: str, schetchik: int | None = None) -> dict:
         m2 = re.match(r'снять Contributor у remlab-controller СРАЗУ \((.*?)\); ', s)
         prs = [predel(x) for x in (m2.group(1).split('; ') if m2 else [])]
         return otvet('🛑', f'Сторож остановил{by} всё и отключил{by} запуск новых машин', 'остановил всё и отключил запуск — ' + ('; '.join(prs) or 'денежный предел'),
-                     f'Почему: {e("; ".join(prs))}.' if prs else '', fakt('Машины и их диски удалены, GPT выключен. Данные (хранилища, базы) целы.'),
+                     f'Почему: {e("; ".join(prs))}.' if prs else '', fakt('Машины выключены (сами машины и диски остаются, платить придётся только за диск), развёртывания GPT сняты. Данные (хранилища, базы) целы.'),
                      'Вернуть запуск можете только вы.', knopki=KNOPKI_VOZVRAT)
     if s.startswith('снять Contributor у remlab-controller (третье срабатывание'):
         return otvet('🛑', f'Сторож остановил{by} всё и отключил{by} запуск новых машин', 'остановил всё — третье срабатывание за сутки',

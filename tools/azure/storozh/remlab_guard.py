@@ -40,14 +40,14 @@ ZAKAZ_MASSA = 3                                                              # �
 
 # Сервисы плана с потолком по счёту (директор 25.12, ❓57): метка remlab-servis «<номер>:<имя>»; расход месяца сервиса (Cost Management) ≥ potolki[potolok] →
 # действие над ресурсами с этим номером. Данные и секреты не стираем: Storage — закрыть доступ, PostgreSQL — остановить (Azure включит сам через 7 дней —
-# сторож остановит снова), Key Vault — только ❗; остальные пять — удалить (образы в ghcr, очередь и журналы пересоздаются).
+# сторож остановит снова), Key Vault, реестр образов и очередь — только ❗ (владелец 26.12, TG 5924, 402); остальные три — удалить (журналы пересоздаются; решение по ним — шаг 2.9б).
 # Тот же список номеров — azure_storozh.TIPY_NOMERA / DEJSTVIE_NOMERA (тест сверяет), потолки — файл порогов и «Сервисы» бота.
 SERVISY_STOROZHA = {
     4: dict(imya='Document Intelligence', potolok='docint', glagol='удалить', tipy={'docint'}),
     5: dict(imya='Blob Hot', potolok='blob', glagol='закрыть доступ', tipy={'blob'}),
     6: dict(imya='Blob Cool', potolok='kopii', glagol='закрыть доступ', tipy={'blob'}),
-    7: dict(imya='Container Registry', potolok='acr', glagol='удалить', tipy={'acr'}),
-    8: dict(imya='Service Bus', potolok='ochered', glagol='удалить', tipy={'servicebus'}),
+    7: dict(imya='Container Registry', potolok='acr', glagol='не трогать, ❗', tipy={'acr'}),
+    8: dict(imya='Service Bus', potolok='ochered', glagol='не трогать, ❗', tipy={'servicebus'}),
     9: dict(imya='Log Analytics', potolok='monitor', glagol='удалить', tipy={'law'}),
     10: dict(imya='Key Vault', potolok='sejf', glagol='не трогать, ❗', tipy={'keyvault'}),
     11: dict(imya='Functions', potolok='funkcii', glagol='удалить', tipy={'funkcii', 'funkcii_plan'}),
@@ -84,8 +84,6 @@ PRAVA_DEJSTVIJ = {
     # потолки сервисов плана (❓57): данные и секреты не стираем — права удалить хранилище, сейф и базу у ключа НЕТ вовсе (тест)
     'zakryt_dostup_hranilishcha': ['Microsoft.Storage/storageAccounts/write'],           # закрыть публичный и ключевой доступ (PATCH); данные целы
     'ostanovit_postgres': ['Microsoft.DBforPostgreSQL/flexibleServers/stop/action'],
-    'udalit_acr': ['Microsoft.ContainerRegistry/registries/delete'],
-    'udalit_servicebus': ['Microsoft.ServiceBus/namespaces/delete'],
     'udalit_log_analytics': ['Microsoft.OperationalInsights/workspaces/delete'],
     'udalit_funkcii': ['Microsoft.Web/sites/delete', 'Microsoft.Web/serverfarms/delete'],
     'udalit_docint': ['Microsoft.CognitiveServices/accounts/delete'],

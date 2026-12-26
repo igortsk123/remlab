@@ -1167,8 +1167,8 @@ SV = {
     4: ('Microsoft.CognitiveServices/accounts', 'remlab-docint-uk', 'FormRecognizer', ('Cognitive Services', 'S0 Read Pages Document'), 'docint', 'DELETE', ''),
     5: ('Microsoft.Storage/storageAccounts', 'remlabblobhot', 'StorageV2', ('Storage', 'Hot LRS Data Stored'), 'blob', 'PATCH', ''),
     6: ('Microsoft.Storage/storageAccounts', 'remlabblobcool', 'StorageV2', ('Storage', 'Cool LRS Data Stored'), 'kopii', 'PATCH', ''),
-    7: ('Microsoft.ContainerRegistry/registries', 'remlabacr', None, ('Container Registry', 'Standard Registry Unit'), 'acr', 'DELETE', ''),
-    8: ('Microsoft.ServiceBus/namespaces', 'remlab-sb-uk', None, ('Service Bus', 'Standard Base Unit'), 'ochered', 'DELETE', ''),
+    7: ('Microsoft.ContainerRegistry/registries', 'remlabacr', None, ('Container Registry', 'Standard Registry Unit'), 'acr', None, ''),
+    8: ('Microsoft.ServiceBus/namespaces', 'remlab-sb-uk', None, ('Service Bus', 'Standard Base Unit'), 'ochered', None, ''),
     9: ('Microsoft.OperationalInsights/workspaces', 'remlab-law-uk', None, ('Log Analytics', 'Data Ingestion'), 'monitor', 'DELETE', ''),
     11: ('Microsoft.Web/sites', 'remlab-func', 'functionapp', ('Functions', 'Execution Time'), 'funkcii', 'DELETE', ''),
     12: ('Microsoft.DBforPostgreSQL/flexibleServers', 'remlab-pg-uk', None, ('Azure Database for PostgreSQL', 'B2s Compute'), 'postgres', 'POST', '/stop'),
@@ -1198,6 +1198,14 @@ def test_servis_na_potolke_boevoj_odno_deistvie_i_ne_povtoryaet_poka_sdelano(s, 
     i = sv_stend(s, nomer)
     s.tik('boevoj')
     z = s.fa.zapisi()
+    if metod is None:                                                        # реестр образов и очередь (владелец 26.12, TG 5924, 402): в Azure не пишем ничего, только тревога ❗, один раз
+        for k in range(1, 4):
+            s.tik('boevoj', T0 + timedelta(minutes=2 * k))
+        assert s.fa.zapisi() == [] and i in s.fa.sv
+        tr = [x for x in s.zhurnal() if x.startswith('не трогать, ❗') and imya in x]
+        assert len(tr) == 1 and 'потолок сервиса' in tr[0], s.zhurnal()
+        assert G.sost(G.otkryt(str(s.t / 'g.sqlite')), 'servisy_snyato') in (None, [])
+        return
     assert len(z) == 1 and z[0][0] == metod and imya in z[0][1] and priznak in z[0][1], z
     for k in range(1, 4):
         s.tik('boevoj', T0 + timedelta(minutes=2 * k))
@@ -1257,10 +1265,10 @@ def test_sejf_klyuchej_tolko_trevoga_nikogda_ne_udalyaetsya_i_ne_zakryvaetsya(s)
 
 
 def test_servis_v_chtenii_tolko_govorit_chto_sdelal_by(s):
-    sv_stend(s, 8)
+    sv_stend(s, 12)
     s.tik('chitat')
     assert s.fa.zapisi() == []
-    assert any(x.startswith('[чтение: сделал бы] удалить: ') and 'потолок сервиса «Service Bus»: месяц 20.00 долл. ≥ 20' in x for x in s.zhurnal())
+    assert any(x.startswith('[чтение: сделал бы] выключить: ') and 'потолок сервиса «PostgreSQL»: месяц 60.00 долл. ≥ 60' in x for x in s.zhurnal())
     assert s.outbox() == []                                                           # в чтении ничего не сделано — владельцу в чат не пишем (TG 5575/5580)
 
 
@@ -1289,7 +1297,7 @@ def test_metka_gpt_i_musor_ne_nomer_servisa():
 
 
 def test_raskhod_ne_chitaetsya_ne_delaem_nichego_a_tut_trevoga_odna_bez_povtorov_i_bez_sekreta(s):
-    sv_stend(s, 7)
+    sv_stend(s, 12)
     s.fa.koshty_kod = 429
     for k in range(5):
         s.tik('boevoj', T0 + timedelta(minutes=10 * k))
@@ -1303,7 +1311,7 @@ def test_raskhod_ne_chitaetsya_ne_delaem_nichego_a_tut_trevoga_odna_bez_povtorov
 
 def test_k3_potolki_snova_rabotayut_odno_soobshchenie_tolko_esli_govorili(s):
     """К3: «потолки снова работают» — только после того, как о поломке уже сказали; короткая поломка (до 30 мин) молчит и в обе стороны."""
-    sv_stend(s, 7, ras=1.0)
+    sv_stend(s, 12, ras=1.0)
     s.fa.koshty_kod = 429
     s.tik('boevoj')
     s.fa.koshty_kod = None
@@ -1320,8 +1328,8 @@ def test_k3_potolki_snova_rabotayut_odno_soobshchenie_tolko_esli_govorili(s):
 
 
 def test_raskhod_ne_chitaetsya_posle_nachala_gashenia_ochered_ne_sbrasyvaetsya(s):
-    sv_stend(s, 8)
-    s.fa.kod['namespaces/remlab-sb-uk'] = 500                                        # удаление не проходит
+    sv_stend(s, 12)
+    s.fa.kod['remlab-pg-uk/stop'] = 500                                   # остановка не проходит
     s.tik('boevoj')
     s.fa.koshty_kod = 429
     s.tik('boevoj', T0 + timedelta(hours=6, minutes=1))    # последнему удачному чтению больше 6 часов — расход «не читается», очередь стоит как есть
@@ -1331,27 +1339,27 @@ def test_raskhod_ne_chitaetsya_posle_nachala_gashenia_ochered_ne_sbrasyvaetsya(s
 
 def test_gde_schet_v_funtah_kurs_zapasnoj_iz_faila_i_1_34_a_ne_molchanie(s):
     """Счёт в фунтах; ЕЦБ в тесте недоступен → запасной курс: свой из файла порогов, а без него 1,34 (директор 25.12, ❓101). Раньше без курса потолки молча не работали."""
-    sv_stend(s, 8, ras=17.0)
+    sv_stend(s, 12, ras=51.0)
     s.fa.valyuta = 'GBP'
     p = json.loads(s.porogi.read_text())
-    p['kurs_gbp'] = 1.1                                                            # 17 £ × 1,1 = 18,7 долл. < 20: потолок не достигнут
+    p['kurs_gbp'] = 1.1                                                            # 51 £ × 1,1 = 56,1 долл. < 60: потолок не достигнут
     s.porogi.write_text(json.dumps(p))
     s.tik('boevoj')
     assert s.fa.zapisi() == [] and not any('курса для неё нет' in x for x in s.zhurnal())
-    p['kurs_gbp'] = 1.25                                                           # 17 £ × 1,25 = 21,25 долл. ≥ 20
+    p['kurs_gbp'] = 1.25                                                           # 51 £ × 1,25 = 63,75 долл. ≥ 60
     s.porogi.write_text(json.dumps(p))
     s.tik('boevoj', T0 + timedelta(minutes=31))             # кэш расхода — 30 минут
-    assert [m for m, _ in s.fa.zapisi()] == ['DELETE']
+    assert [m for m, _ in s.fa.zapisi()] == ['POST']
     s.fa.valyuta = 'EUR'
     with pytest.raises(AZ.Oshibka, match='курса'):
         AZ.schet_servisov(AZ.iz_okruzheniya(ENV, 'chitat', s.fa)[0], OBL, T0, 1.25)
 
 
 def test_gde_schet_v_funtah_bez_kursa_v_faile_beryotsya_1_34(s):
-    sv_stend(s, 8, ras=17.0)                                                       # 17 £ × 1,34 = 22,78 долл. ≥ 20
+    sv_stend(s, 12, ras=51.0)                                                       # 51 £ × 1,34 = 68,34 долл. ≥ 60
     s.fa.valyuta = 'GBP'
     s.tik('boevoj')
-    assert [m for m, _ in s.fa.zapisi()] == ['DELETE']
+    assert [m for m, _ in s.fa.zapisi()] == ['POST']
 
 
 def test_kurs_ecb_razbor_i_krug_zapasnyh(tmp_path):
@@ -1384,17 +1392,17 @@ def test_kurs_ecb_razbor_i_krug_zapasnyh(tmp_path):
 
 
 def test_tik_beryot_zhivoj_kurs_ecb_pered_zapasnym(s):
-    sv_stend(s, 8, ras=17.0)
+    sv_stend(s, 12, ras=51.0)
     s.fa.valyuta = 'GBP'
     p = json.loads(s.porogi.read_text())
-    p['kurs_gbp'] = 1.1                                                            # свой курс дал бы 18,7 < 20, а ЕЦБ — 1,3448 → 22,86 ≥ 20
+    p['kurs_gbp'] = 1.1                                                            # свой курс дал бы 56,1 < 60, а ЕЦБ — 1,3448 → 68,6 ≥ 60
     s.porogi.write_text(json.dumps(p))
     xml = "<Cube time='2026-12-23'><Cube currency='USD' rate='1.1700'/><Cube currency='GBP' rate='0.8700'/></Cube>"
     argv = ['--baza', str(s.t / 'g.sqlite'), '--porogi', str(s.porogi), '--puls', str(s.puls), '--zhurnal', str(s.zh), '--sejchas', T0.isoformat(),
             'tik', '--ceny', str(s.ceny), '--azure', '--rezhim-fajl', str(s.rez), '--kontroller-fajl', str(s.kont), '--outbox', str(s.out)]
     s.rez.write_text('boevoj')
     assert G.main(argv, http=s.fa, kurs_fetch=lambda url: xml) == 0
-    assert [m for m, _ in s.fa.zapisi()] == ['DELETE']
+    assert [m for m, _ in s.fa.zapisi()] == ['POST']
     assert json.load(open(s.t / 'kurs-ecb.json'))['kurs'] == 1.3448
 
 
@@ -1407,7 +1415,7 @@ def test_nepolnyj_otvet_rashodov_eto_oshibka_a_ne_summa(s):
 
 
 def test_raskhod_proshlogo_mesyaca_ne_schitaetsya(s):
-    sv_stend(s, 8)
+    sv_stend(s, 12)
     s.fa.koshty = [(99.0, 'Service Bus', 'Standard Base Unit', 20261130), (3.0, 'Service Bus', 'Standard Base Unit', 20261203)]
     s.tik('boevoj')
     assert s.fa.zapisi() == []                                                     # в декабре только 3 долл. из 20
@@ -1416,7 +1424,7 @@ def test_raskhod_proshlogo_mesyaca_ne_schitaetsya(s):
 
 
 def test_raskhod_chitaetsya_ne_chashche_raza_v_30_minut(s):
-    sv_stend(s, 7, ras=1.0)
+    sv_stend(s, 12, ras=1.0)
     n = lambda: len([1 for m, u in s.fa.vyzovy if m == 'POST' and 'CostManagement/query' in u])        # noqa: E731
     s.tik('chitat')
     s.tik('chitat', T0 + timedelta(minutes=10))
@@ -1435,12 +1443,14 @@ def test_gpt_i_prochee_bez_tegov_servisov_ne_zovut_raskhod_po_servisam(s):
 
 def test_dejstvie_servisa_tolko_po_nomeru_i_tipu_svoej_gruppy(s):
     isp = AZ.Ispolnitel(AZ.iz_okruzheniya(ENV, 'boevoj', s.fa)[0], SUB, 'RemLab', KTL)
-    i = f'{OBL}/providers/Microsoft.ContainerRegistry/registries/remlabacr'
-    assert isp.dejstvie_servisa(dict(id=i, tip='acr', nomer=7))[1] == 'DELETE'
-    assert isp.dejstvie_servisa(dict(id=i, tip='blob', nomer=7)) is None           # тип не сходится с номером
-    assert isp.dejstvie_servisa(dict(id=i, tip='acr', nomer=5)) is None
-    assert isp.dejstvie_servisa(dict(id=i, tip='acr', nomer=None)) is None
-    assert isp.dejstvie_servisa(dict(id=i.replace('RemLab', 'Drugaya'), tip='acr', nomer=7)) is None      # чужая группа
+    i = f'{OBL}/providers/Microsoft.DBforPostgreSQL/flexibleServers/remlab-pg-uk'
+    assert isp.dejstvie_servisa(dict(id=i, tip='postgres', nomer=12))[1] == 'POST'
+    assert isp.dejstvie_servisa(dict(id=i, tip='blob', nomer=12)) is None          # тип не сходится с номером
+    assert isp.dejstvie_servisa(dict(id=i, tip='postgres', nomer=5)) is None
+    assert isp.dejstvie_servisa(dict(id=i, tip='postgres', nomer=None)) is None
+    assert isp.dejstvie_servisa(dict(id=i.replace('RemLab', 'Drugaya'), tip='postgres', nomer=12)) is None   # чужая группа
+    for tip_, nomer_ in (('acr', 7), ('servicebus', 8)):                           # реестр образов и очередь — только тревога (владелец 26.12, TG 5924, 402)
+        assert isp.dejstvie_servisa(dict(id=f'{OBL}/providers/' + ('Microsoft.ContainerRegistry/registries/remlabacr' if nomer_ == 7 else 'Microsoft.ServiceBus/namespaces/remlab-sb-uk'), tip=tip_, nomer=nomer_)) is None
     assert isp.dejstvie_servisa(dict(id=f'{OBL}/providers/Microsoft.KeyVault/vaults/kv', tip='keyvault', nomer=10)) is None   # сейф — никогда
     assert isp.dejstvie_servisa(dict(id=f'{OBL}/providers/Microsoft.Storage/storageAccounts/remlabblobhot', tip='blob', nomer=5))[1] == 'PATCH'
 
@@ -1473,11 +1483,12 @@ def test_prava_roli_dlya_servisov_dannye_i_sekrety_ne_stirayutsya():
     rol = set(G.ROL_DEJSTVIYA)
     for p in ('Microsoft.Storage/storageAccounts/read', 'Microsoft.KeyVault/vaults/read', 'Microsoft.ServiceBus/namespaces/read', 'Microsoft.ContainerRegistry/registries/read',
               'Microsoft.OperationalInsights/workspaces/read', 'Microsoft.DBforPostgreSQL/flexibleServers/read', 'Microsoft.Web/sites/read', 'Microsoft.Web/serverfarms/read',
-              'Microsoft.Storage/storageAccounts/write', 'Microsoft.DBforPostgreSQL/flexibleServers/stop/action', 'Microsoft.ContainerRegistry/registries/delete',
-              'Microsoft.ServiceBus/namespaces/delete', 'Microsoft.OperationalInsights/workspaces/delete', 'Microsoft.Web/sites/delete', 'Microsoft.Web/serverfarms/delete',
+              'Microsoft.Storage/storageAccounts/write', 'Microsoft.DBforPostgreSQL/flexibleServers/stop/action',
+              'Microsoft.OperationalInsights/workspaces/delete', 'Microsoft.Web/sites/delete', 'Microsoft.Web/serverfarms/delete',
               'Microsoft.CognitiveServices/accounts/delete'):
         assert p in rol, p
-    for p in ('Microsoft.Storage/storageAccounts/delete', 'Microsoft.KeyVault/vaults/delete', 'Microsoft.KeyVault/vaults/write', 'Microsoft.DBforPostgreSQL/flexibleServers/delete',
+    for p in ('Microsoft.ContainerRegistry/registries/delete', 'Microsoft.ServiceBus/namespaces/delete',                       # реестр образов и очередь — только тревога (26.12, TG 5924, 402)
+              'Microsoft.Storage/storageAccounts/delete', 'Microsoft.KeyVault/vaults/delete', 'Microsoft.KeyVault/vaults/write', 'Microsoft.DBforPostgreSQL/flexibleServers/delete',
               'Microsoft.DBforPostgreSQL/flexibleServers/write', 'Microsoft.Storage/storageAccounts/listKeys/action', 'Microsoft.KeyVault/vaults/secrets/read'):
         assert p not in rol, p                                                      # хранилище, сейф и база стираться не могут — прав нет вовсе
     assert not [a for a in rol if '*' in a or a.lower().startswith('microsoft.keyvault/') and not a.endswith('/read')]
@@ -1493,7 +1504,7 @@ def test_servisy_storozha_sovpadayut_s_ispolnitelem_potolkami_i_botom():
         assert sp['potolok'] in P.PO_UMOLCHANIYU['potolki'], n                    # потолок сервиса есть в файле порогов
         assert CZ.PO_NOMERU[n][4] == sp['potolok'], n                             # и тот же ключ, что в «Сервисах» бота
         assert sp['tipy'] <= G.IZVESTNYE, n                                       # известный тип: без тревоги «неизвестный ресурс»
-    assert AZ.DEJSTVIE_NOMERA[10] == 'не трогать, ❗' and {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'удалить'} == {4, 7, 8, 9, 11}
+    assert {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'не трогать, ❗'} == {7, 8, 10} and {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'удалить'} == {4, 9, 11}
     assert {n for n, d in AZ.DEJSTVIE_NOMERA.items() if d == 'закрыть доступ'} == {5, 6} and AZ.DEJSTVIE_NOMERA[12] == 'выключить'
 
 
@@ -1508,13 +1519,13 @@ def test_nomer_servisa_storozha_tot_zhe_chto_u_bota(sluzhba, schetchik):
 
 
 def test_vernut_servisy_pechataet_chto_snyato_i_obnulyaet_spisok(s, capsys):
-    sv_stend(s, 7)
+    sv_stend(s, 12)
     s.tik('boevoj')
     argv = ['--baza', str(s.t / 'g.sqlite'), '--porogi', str(s.porogi), '--puls', str(s.puls), '--zhurnal', str(s.zh), 'vernut-servisy']
     capsys.readouterr()
     assert G.main(argv) == 0
     d = json.loads(capsys.readouterr().out)
-    assert d['snyato'][0]['chto'] == 'удаляю' and d['snyato'][0]['info']['imya'] == 'remlabacr' and 'потолок' in d['kak_vernut']
+    assert d['snyato'][0]['chto'] == 'выключаю' and d['snyato'][0]['info']['imya'] == 'remlab-pg-uk' and 'потолок' in d['kak_vernut']
     assert G.main(argv) == 0 and json.loads(capsys.readouterr().out)['snyato'] == []
 
 
@@ -1577,15 +1588,15 @@ def test_ni_odnoj_stroki_bez_metki_i_neudacha_ne_pishetsya_kak_vykluchil(s, monk
         videl.extend(stroki)
         return nastoyashchaya(stroki, *a, **kw)
     monkeypatch.setattr(G, "dlya_chata", zapomnit)
-    sv_stend(s, 8)
-    s.fa.kod['namespaces/remlab-sb-uk'] = 500                                        # удаление не проходит
+    sv_stend(s, 12)
+    s.fa.kod['remlab-pg-uk/stop'] = 500                                   # остановка не проходит
     s.tik('boevoj')
     s.fa.koshty_kod = 429
     for k in range(1, 5):
         s.tik('boevoj', T0 + timedelta(minutes=10 * k))
     assert videl and all(isinstance(x, G.Stroka) for x in videl), [x for x in videl if not isinstance(x, G.Stroka)]
     teksty = s.outbox()
-    assert any('не удалось' in t for t in teksty) and not any(t.startswith(('удалить:', 'освободить', 'остановить')) for t in teksty), teksty
+    assert any('не удалось' in t for t in teksty) and not any(t.startswith(('удалить:', 'выключить:', 'освободить', 'остановить')) for t in teksty), teksty
 
 
 # ── переключатели сервисов (совет 25.12, шаг 5) ───────────────────────────────────────────────────────────────────────────────────────────
@@ -1595,23 +1606,23 @@ def vyklyuchit(s, **servisy):
     s.porogi.write_text(json.dumps(p))
 
 
-def test_servis_vyklyuchen_vladeltsem_sluzhba_udalyaet_bez_chteniya_scheta_i_k1_idet_v_chat(s):
-    sv_stend(s, 7, ras=1.0)                                                           # Container Registry, расход далеко ниже потолка
+def test_servis_vyklyuchen_vladeltsem_sluzhba_ostanavlivaet_bez_chteniya_scheta_i_k1_idet_v_chat(s):
+    sv_stend(s, 12, ras=1.0)                                                           # PostgreSQL, расход далеко ниже потолка
     s.fa.koshty_kod = 429                                                             # и счёт вообще не читается: переключателю он не нужен
     s.tik("boevoj")
     assert s.fa.zapisi() == []                                                        # включён — ничего
-    vyklyuchit(s, acr=False)
+    vyklyuchit(s, postgres=False)
     s.tik("boevoj", T0 + timedelta(minutes=1))
-    assert [m for m, _ in s.fa.zapisi()] == ["DELETE"]
+    assert [m for m, _ in s.fa.zapisi()] == ["POST"]
     assert s.outbox() == []                                                           # К1 — после подтверждения чтением Azure, не вместе с командой
     s.tik("boevoj", T0 + timedelta(minutes=2))
     t = " ".join(s.outbox())
-    assert "выключен владельцем" in t and "remlabacr" in t, t
+    assert "выключен владельцем" in t and "remlab-pg-uk" in t, t
 
 
 def test_servis_vyklyuchen_v_chtenii_nichego_ne_delaet_i_v_chat_ne_pishet(s):
-    sv_stend(s, 7, ras=1.0)
-    vyklyuchit(s, acr=False)
+    sv_stend(s, 12, ras=1.0)
+    vyklyuchit(s, postgres=False)
     s.tik("chitat")
     assert s.fa.zapisi() == [] and s.outbox() == [] and any("выключен владельцем" in x for x in s.zhurnal())
 
@@ -1623,9 +1634,9 @@ def test_sejf_vyklyuchen_vladeltsem_tolko_trevoga_ne_udalyaetsya(s):
     assert s.fa.zapisi() == [] and i in s.fa.sv and any("выключен владельцем" in x for x in s.zhurnal())
 
 
-def test_vyklyuchen_drugoj_servis_reestr_ne_trogaem(s):
-    sv_stend(s, 7, ras=1.0)
-    vyklyuchit(s, blob=False)                                                         # выключен другой сервис — реестр не трогаем
+def test_vyklyuchen_drugoj_servis_postgres_ne_trogaem(s):
+    sv_stend(s, 12, ras=1.0)
+    vyklyuchit(s, blob=False)                                                         # выключен другой сервис — базу не трогаем
     s.tik("boevoj")
     assert s.fa.zapisi() == []
 
