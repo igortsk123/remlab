@@ -23,6 +23,7 @@
   most-hod [--papka ~/remlab-logs] [--dni 2] (hod.txt рабочих → ХОД)      vhod-spisok (закрытые «разобрано» без НЕ-ЗАДАЧИ + кандидаты адреса)      nachat | smena-dt --novyj КЛЮЧ      povtor-brifa Z      sostoyanie [Z]      spisok      proverit      pochinit      import --tsv zadachi.tsv
 Код возврата: 0 — готово, 2 — отказ (переход, права, данные), 3 — «перечитай» (--ver), 5 — коллизия ID, 6 — журнал повреждён."""
 import argparse
+import difflib
 import fcntl
 import hashlib
 import json
@@ -249,6 +250,9 @@ def proverit_prava(st, cmd, a, z):
         if not dt or not st['dt_h'] or sha(dt) != st['dt_h']:
             raise Otkaz('команда директора: нужен верный --dt (ключ из direktor.klyuch)')
     else:
+        if cmd not in RAB:                                                                # Z76 (26.12, директор набрал `otmenit` вместо `otmenena`): неизвестная команда не «команда работника», а отказ с подсказкой
+            pohozhie = difflib.get_close_matches(cmd, [c for c in RAB + DIREKTOR if c != 'import_novaya'], n=2, cutoff=0.6)
+            raise Otkaz(f'нет команды «{cmd.replace("_", "-")}»' + (f'; похожие: {", ".join(p.replace("_", "-") for p in pohozhie)}' if pohozhie else '') + ' (список — в шапке zhurnal_zadach.py)')
         zs = st['z'].get(z)
         nz = a.get('nz')
         if not zs or not zs['por'] or not nz or sha(nz) != zs['nz_h']:
