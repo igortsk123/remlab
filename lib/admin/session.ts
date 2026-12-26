@@ -20,6 +20,10 @@ const secret = (env: NodeJS.ProcessEnv): string | null => derive("admin-session"
 
 const mac = (until: string, key: string): string => createHmac("sha256", key).update(`lk-admin|${until}`).digest("hex");
 
+/** Строка `Set-Cookie` входа в «Админ» (одна для /admin/enter и для входа администратора со страницы партнёра). */
+export const adminSetCookie = (token: string): string =>
+  `${ADMIN_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(ADMIN_TTL_MS / 1000)}${process.env.NODE_ENV === "production" ? "; Secure" : ""}`;
+
 /** Значение cookie для входа, действующего до `now + ADMIN_TTL_MS`; null — на сервере нет ключа владельца. */
 export function signAdminToken(now: number, env: NodeJS.ProcessEnv = process.env): string | null {
   const key = secret(env);

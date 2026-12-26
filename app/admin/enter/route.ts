@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/http/origin";
 import { requestAdminCode, verifyAdminCode } from "@/lib/admin/login";
-import { ADMIN_COOKIE, ADMIN_TTL_MS, signAdminToken } from "@/lib/admin/session";
+import { adminSetCookie, signAdminToken } from "@/lib/admin/session";
 import { normalizePhone } from "@/lib/lk/phone";
 import { lkTgSender } from "@/lib/lk/tg-bot";
 import { checkLimits } from "@/lib/ratelimit";
@@ -65,9 +65,7 @@ export async function POST(req: Request): Promise<Response> {
     if (!r.ok) return NextResponse.json({ error: r.reason }, { status: r.reason === "locked" ? 429 : 401, headers: H });
     const token = signAdminToken(Date.now());
     if (!token) return NextResponse.json({ error: "server" }, { status: 500, headers: H });
-    const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-    const cookie = `${ADMIN_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(ADMIN_TTL_MS / 1000)}${secure}`;
-    return NextResponse.json({ ok: true, next: NEXT }, { headers: { ...H, "Set-Cookie": cookie } });
+    return NextResponse.json({ ok: true, next: NEXT }, { headers: { ...H, "Set-Cookie": adminSetCookie(token) } });
   }
 
   return NextResponse.json({ error: "bad" }, { status: 400, headers: H });

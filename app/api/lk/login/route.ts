@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/http/origin";
+import { adminPhones, requestAdminCode } from "@/lib/admin/login";
 import { requestTgCode } from "@/lib/lk/login-code";
 import { normalizePhone } from "@/lib/lk/phone";
 import { lkTgSender } from "@/lib/lk/tg-bot";
@@ -36,5 +37,7 @@ export async function POST(req: Request): Promise<Response> {
   if (!lim.ok) return NextResponse.json({ error: "rate", retryAfterSec: lim.retryAfterSec }, { status: 429, headers: { ...H, "Retry-After": String(lim.retryAfterSec) } });
 
   const state = await requestTgCode(phone, lkTgSender(), ip);
+  // Номер администратора: код в бот приходит и для входа в «Админ» (владелец TG 5995); ответ экрану тот же — «sent» или «no_bot» зависит только от бота на сервере.
+  if (adminPhones().has(phone)) await requestAdminCode(phone, lkTgSender(), ip);
   return NextResponse.json({ state }, { headers: H });
 }
