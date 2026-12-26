@@ -106,6 +106,7 @@ KURS_ECB_URL = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml'
 KURS_ZAPAS = 1.34              # доллары за фунт, если ЕЦБ недоступен и своего курса нет (директор 25.12, ❓101)
 KURS_KESH_S, KURS_STARYJ_S, KURS_POVTOR_S = 86400, 7 * 86400, 3600     # свежий кэш — сутки; при сбое годен 7 суток; повтор запроса при сбое — раз в час
 KURS_MIN, KURS_MAX = 0.5, 3.0   # коридор, как у kurs_gbp в файле порогов
+KURS_NADBAVKA = 1.05           # прошлый курс старше 7 суток берём с запасом +5 % и зовём «оценка»: лучше чуть переоценить расход, чем недооценить (владелец 26.12, TG 5924, п. 404)
 
 
 def tekst_urllib(url, taimaut=10):
@@ -160,7 +161,7 @@ def _kurs_zapisat(fajl, zapis):
 
 def kurs_gbp_zhivoj(fajl, now, zapas=None, fetch=None):
     """Курс «доллары за фунт» → dict(kurs, istochnik, data): 'ecb' (свежий, не старше суток), 'kesh' (ЕЦБ не ответил, прошлый курс не старше 7 суток),
-    'zapas' (ничего нет: свой курс из файла порогов — параметр zapas, иначе KURS_ZAPAS). Кэш — файл fajl рядом с базой сторожа (общий у сторожа и бота, одна учётка);
+    'ocenka' (ЕЦБ молчит больше 7 суток: последний известный курс +5 %, всегда «оценка»), 'zapas' (курса не было вообще: свой курс из файла порогов — параметр zapas, иначе KURS_ZAPAS). Кэш — файл fajl рядом с базой сторожа (общий у сторожа и бота, одна учётка);
     после сбоя ЕЦБ не спрашиваем чаще раза в час. Ошибка записи кэша ничего не ломает. fajl=None — без сети, только запасное значение."""
     k, pop = _kurs_kesh(fajl) if fajl else (None, None)
     vozrast = (now - datetime.fromisoformat(k['ts'])).total_seconds() if k else None
@@ -179,6 +180,8 @@ def kurs_gbp_zhivoj(fajl, now, zapas=None, fetch=None):
             _kurs_zapisat(fajl, dict(k or {}, ts=(k or {}).get('ts', now.isoformat()), popytka=now.isoformat()))
     if k and 0 <= vozrast < KURS_STARYJ_S:
         return dict(kurs=k['kurs'], istochnik='kesh', data=k.get('data'))
+    if k:                                                                    # курс когда-то был, но старый: не 1,34 с потолка, а последний известный с запасом
+        return dict(kurs=min(round(k['kurs'] * KURS_NADBAVKA, 4), KURS_MAX), istochnik='ocenka', data=k.get('data'))
     ok = isinstance(zapas, (int, float)) and not isinstance(zapas, bool) and KURS_MIN <= zapas <= KURS_MAX
     return dict(kurs=float(zapas) if ok else KURS_ZAPAS, istochnik='zapas', data=None)
 

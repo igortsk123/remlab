@@ -1390,9 +1390,19 @@ def test_kurs_ecb_razbor_i_krug_zapasnyh(tmp_path):
     assert AZ.kurs_gbp_zhivoj(f, T0 + timedelta(hours=22), None, plohoj_set)['istochnik'] == 'ecb' and len(chisl) == n    # свежий кэш — в сеть не ходим
     r = AZ.kurs_gbp_zhivoj(f, T0 + timedelta(days=2), 1.2, plohoj_set)                                           # сутки прошли, ЕЦБ молчит → прошлый курс
     assert r == dict(kurs=1.3448, istochnik='kesh', data='2026-12-24')
-    r = AZ.kurs_gbp_zhivoj(f, T0 + timedelta(days=9), 1.2, plohoj_set)                                           # старше 7 суток → запасной
-    assert r['kurs'] == 1.2 and r['istochnik'] == 'zapas'
+    r = AZ.kurs_gbp_zhivoj(f, T0 + timedelta(days=9), 1.2, plohoj_set)                                           # старше 7 суток → последний известный +5 %, «оценка» (Z113 2.3)
+    assert r == dict(kurs=round(1.3448 * 1.05, 4), istochnik='ocenka', data='2026-12-24')
+    assert AZ.kurs_gbp_zhivoj(f, T0 + timedelta(days=9, hours=2), 1.2, plohoj_set)['kurs'] == r['kurs']          # наценка от последнего ЕЦБ, а не от оценки: не растёт на каждом шаге
     assert AZ.kurs_gbp_zhivoj(None, T0, 1.25)['kurs'] == 1.25 and AZ.kurs_gbp_zhivoj(None, T0)['kurs'] == 1.34   # без файла кэша — без сети
+
+
+def test_kurs_ocenka_ne_vyshe_koridora_i_zapas_tolko_kogda_kursa_ne_bylo(tmp_path):
+    f = str(tmp_path / 'kurs.json')
+    _plohoj = lambda url: (_ for _ in ()).throw(AZ.Oshibka('сеть'))              # noqa: E731
+    AZ._kurs_zapisat(f, dict(ts=T0.isoformat(), kurs=2.9, data='2026-12-01'))
+    r = AZ.kurs_gbp_zhivoj(f, T0 + timedelta(days=30), 1.2, _plohoj)
+    assert r['istochnik'] == 'ocenka' and r['kurs'] == AZ.KURS_MAX                  # 2,9 × 1,05 = 3,045 — выше коридора, обрезано
+    assert AZ.kurs_gbp_zhivoj(str(tmp_path / 'novyj.json'), T0, 1.2, _plohoj) == dict(kurs=1.2, istochnik='zapas', data=None)   # курса не было — только тогда запасной
 
 
 def test_tik_beryot_zhivoj_kurs_ecb_pered_zapasnym(s):
