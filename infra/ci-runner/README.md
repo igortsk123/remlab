@@ -6,13 +6,14 @@
 
 **Файлы**
 
-- `ustanovka.sh` — ставит на Ubuntu 24.04 x64: Docker, клиент postgres, git, python3-venv, системные пакеты Chromium для e2e (список
+- `ustanovka.sh` — ставит на Ubuntu 24.04 x64: Docker, клиент postgres, `gh` (CLI GitHub: его зовут job `changes` и отмена лишних прогонов), git, python3-venv, системные пакеты Chromium для e2e (список
   `playwright install-deps` версии из `package.json`), гасит автообновления apt (их замок ронял бы install-deps), раннер GitHub (версия и sha256 закреплены),
   пользователя `runner` (в группе docker, **без sudo** — решение 26.12; Chromium-пакеты уже стоят, `install-deps` в job не нужен), кэш
   инструментов `/opt/hostedtoolcache` с Python 3.12 и Node 20 (`kesh_instrumentov.py`), образ `mirror.gcr.io/pgvector/pgvector:pg17` для
   `services: postgres` (предзагружен), допустимые метки в `/etc/ci-runner/metki`, две службы.
 - `kesh_instrumentov.py` — кладёт в кэш инструментов те же сборки, что `actions/setup-python` и `actions/setup-node` (манифесты
-  `actions/python-versions`, `actions/node-versions`; версия — самая свежая стабильная с началом «3.12» / «20»). Сбой — образ не собирается.
+  `actions/python-versions`, `actions/node-versions`; версия — самая свежая стабильная с началом «3.12» / «20»). Каждый архив сверяется с sha256, которую GitHub
+  опубликовал у файла релиза (API `releases/tags/<тег>` → `assets[].digest`; адрес — только релизы этих двух репозиториев); не совпала или не опубликована — образ не собирается.
 - `obraz-inventar.txt` — снимок «что нужно job'ам» из `ci.yml` (22.12); тест сверяет с ним и с текущим `ci.yml` список пакетов `ustanovka.sh`.
 - `ci-runner.sh` + `ci-runner.service` — одноразовый раннер: JIT-настройка из userData машины → `run.sh --jitconfig` → одна задача →
   раннер выходит → машина выключается. После перезагрузки второе задание не берёт (метка `/var/lib/ci-runner/vzyato`).

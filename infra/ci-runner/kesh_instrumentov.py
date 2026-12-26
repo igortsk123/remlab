@@ -3,13 +3,15 @@
 Берёт те же сборки, что и actions/setup-python и actions/setup-node: манифесты actions/python-versions и actions/node-versions.
   python3 kesh_instrumentov.py --kesh /opt/hostedtoolcache --python 3.12 --node 20
 Версия — «3.12» / «20»: берётся самая свежая стабильная с этим началом. Сбой скачивания или распаковки — код 1 (образ без кэша не собираем:
-на пробе job молча пошла бы качать сама). Запуск — root при сборке образа (ustanovka.sh); права на кэш отдаёт потом сам ustanovka.sh.
+на пробе job молча пошла бы качать сама). Архив сверяется с sha256, опубликованной GitHub у файла релиза (opublikovannaya_summa); не совпала или не опубликована — тоже код 1. Запуск — root при сборке образа (ustanovka.sh); права на кэш отдаёт потом сам ustanovka.sh.
 Кэш в setup-*: <кэш>/<Инструмент>/<версия>/<arch>/ + пустой файл <arch>.complete рядом с каталогом версии — по нему action признаёт версию готовой."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -62,21 +64,58 @@ def _manifest(istochnik: str) -> list[dict]:
     return json.loads(_poluchit(istochnik if "://" in istochnik else Path(istochnik).resolve().as_uri()).decode("utf-8"))
 
 
-def _rasputat(url: str, kuda: Path) -> None:
+RX_RELIZ = re.compile(r"^https://github\.com/(?P<repo>actions/(?:python|node)-versions)/releases/download/(?P<tag>[^/]+)/(?P<imya>[^/]+)$")
+
+
+def opublikovannaya_summa(url: str) -> str:
+    """sha256 архива, ОПУБЛИКОВАННАЯ GitHub у файла релиза (API releases/tags/<тег> → assets[].digest), а не из того же манифеста.
+    Адрес — только релиз actions/python-versions или actions/node-versions (манифест из ветки main не уведёт нас на чужой сервер).
+    Суммы нет или она не sha256 — ошибка: образ с непроверенным архивом не собираем."""
+    m = RX_RELIZ.match(url)
+    if not m:
+        raise ValueError(f"адрес архива не из релиза actions/python-versions|node-versions: {url}")
+    api = f"https://api.github.com/repos/{m['repo']}/releases/tags/{m['tag']}"
+    zapros = urllib.request.Request(api, headers={"Accept": "application/vnd.github+json", "User-Agent": "remlab-ci-image"})
+    pos = None
+    for i in range(4):
+        try:
+            with urllib.request.urlopen(zapros, timeout=60) as r:
+                reliz = json.loads(r.read().decode("utf-8"))
+            break
+        except Exception as e:  # noqa: BLE001 — сеть или лимит API: повтор, потом громко
+            pos = e
+            time.sleep(min(2 ** i, 10))
+    else:
+        raise RuntimeError(f"не прочитан релиз {api}: {pos}")
+    for a in reliz.get("assets", []):
+        if a.get("name") == m["imya"]:
+            d = str(a.get("digest") or "")
+            if re.fullmatch(r"sha256:[0-9a-f]{64}", d):
+                return d.split(":", 1)[1]
+            raise RuntimeError(f"у {m['imya']} в релизе {m['tag']} нет опубликованной суммы sha256 (digest={d!r})")
+    raise RuntimeError(f"в релизе {m['tag']} нет файла {m['imya']}")
+
+
+def _rasputat(url: str, kuda: Path, summa_iz=opublikovannaya_summa) -> None:
+    """Скачать, сверить sha256 с опубликованной (summa_iz(url) → 64 hex), только потом писать и распаковывать."""
+    dannye = _poluchit(url)
+    ozhid, fakt = summa_iz(url).lower(), hashlib.sha256(dannye).hexdigest()
+    if fakt != ozhid:
+        raise RuntimeError(f"sha256 архива не совпал с опубликованным: {url}: получили {fakt}, опубликовано {ozhid}")
     arh = kuda.with_suffix(".tgz")
-    arh.write_bytes(_poluchit(url))
+    arh.write_bytes(dannye)
     with tarfile.open(arh) as t:
         t.extractall(kuda, filter="data")
     arh.unlink()
 
 
-def postavit_python(kesh: Path, nachalo: str, manifest: list[dict], platform_version: str = "24.04") -> str:
+def postavit_python(kesh: Path, nachalo: str, manifest: list[dict], platform_version: str = "24.04", summa_iz=opublikovannaya_summa) -> str:
     versiya, url = vybrat(manifest, nachalo, "linux", platform_version)
     if (kesh / "Python" / versiya / "x64.complete").exists():
         return versiya
     with tempfile.TemporaryDirectory(dir=kesh) as tmp:
         papka = Path(tmp) / "py"
-        _rasputat(url, papka)
+        _rasputat(url, papka, summa_iz)
         # в архиве actions/python-versions — setup.sh: кладёт Python в $AGENT_TOOLSDIRECTORY/Python/<версия>/x64 и ставит метку x64.complete
         env = {**os.environ, "AGENT_TOOLSDIRECTORY": str(kesh)}
         r = subprocess.run(["bash", "setup.sh"], cwd=papka, env=env, capture_output=True, text=True)
@@ -87,14 +126,14 @@ def postavit_python(kesh: Path, nachalo: str, manifest: list[dict], platform_ver
     return versiya
 
 
-def postavit_node(kesh: Path, nachalo: str, manifest: list[dict]) -> str:
+def postavit_node(kesh: Path, nachalo: str, manifest: list[dict], summa_iz=opublikovannaya_summa) -> str:
     versiya, url = vybrat(manifest, nachalo, "linux", None)
     cel = kesh / "node" / versiya / "x64"
     if (kesh / "node" / versiya / "x64.complete").exists():
         return versiya
     with tempfile.TemporaryDirectory(dir=kesh) as tmp:
         papka = Path(tmp) / "nd"
-        _rasputat(url, papka)
+        _rasputat(url, papka, summa_iz)
         vnutri = [p for p in papka.iterdir()]
         koren = vnutri[0] if len(vnutri) == 1 and vnutri[0].is_dir() else papka   # архив node-<версия>-linux-x64/…
         cel.parent.mkdir(parents=True, exist_ok=True)
@@ -105,7 +144,7 @@ def postavit_node(kesh: Path, nachalo: str, manifest: list[dict]) -> str:
     return versiya
 
 
-def glavnaya(argv: list[str]) -> int:
+def glavnaya(argv: list[str], summa_iz=opublikovannaya_summa) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--kesh", required=True)
     p.add_argument("--python", action="append", default=[], help="начало версии, напр. 3.12")
@@ -119,11 +158,11 @@ def glavnaya(argv: list[str]) -> int:
         if a.python:
             mp = _manifest(a.manifest_python)
             for v in a.python:
-                print(f"kesh: Python {postavit_python(kesh, v, mp)}")
+                print(f"kesh: Python {postavit_python(kesh, v, mp, summa_iz=summa_iz)}")
         if a.node:
             mn = _manifest(a.manifest_node)
             for v in a.node:
-                print(f"kesh: Node {postavit_node(kesh, v, mn)}")
+                print(f"kesh: Node {postavit_node(kesh, v, mn, summa_iz=summa_iz)}")
     except (ValueError, RuntimeError, OSError) as e:
         print(f"kesh_instrumentov: {e}", file=sys.stderr)
         return 1

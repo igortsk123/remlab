@@ -40,17 +40,32 @@ def _sobytiya(d: dict) -> dict:
     return dict(on or {})
 
 
+RX_GITHUB = re.compile(r"^(?:ubuntu|windows|macos)-[A-Za-z0-9._-]+$")     # метки раннеров GitHub: ubuntu-latest, ubuntu-24.04, ubuntu-24.04-arm …
+
+
+def _raner_github(runs_on) -> bool:
+    """Литерал раннера GitHub — строка или список только из таких меток. БЕЛЫЙ список (приёмка r6): раннер выбирается по меткам, слово
+    «self-hosted» не обязательно — `azure-spot`, `[linux, x64]`, выражение с matrix/inputs/vars, словарь group/labels тоже уйдут на нашу машину."""
+    if isinstance(runs_on, str):
+        return bool(RX_GITHUB.match(runs_on.strip()))
+    return isinstance(runs_on, list) and bool(runs_on) and all(isinstance(x, str) and RX_GITHUB.match(x.strip()) for x in runs_on)
+
+
 def _mozhet_byt_svoim(runs_on) -> bool:
-    s = json.dumps(runs_on, ensure_ascii=False)
-    return "self-hosted" in s or "vars." in s
+    """Всё, что не литерал раннера GitHub, считаем возможным своим раннером."""
+    return not _raner_github(runs_on)
 
 
 # ───────────────────────── (а) свои раннеры — не для pull_request ─────────────────────────
 
-def _proverit_runs_on(runs_on, sobytiya: set) -> str | None:
-    """None — можно; иначе причина. runs_on — значение из yaml (строка или список)."""
+def _proverit_runs_on(runs_on, sobytiya: set, push_vetki=None) -> str | None:
+    """None — можно; иначе причина. runs_on — значение из yaml; push_vetki — `on.push.branches` этого workflow (None — не задано)."""
     if not _mozhet_byt_svoim(runs_on):
         return None
+    if "push" in sobytiya and push_vetki != ["main"]:
+        return f"свой раннер возможен на push вне main (`push.branches` = {push_vetki!r}, нужно [main])"
+    if not (sobytiya - BEZOPASNYE_SOBYTIYA):
+        return None                              # только push в main и/или workflow_dispatch — условие по событию не нужно
     if not isinstance(runs_on, str):
         return "свой раннер списком меток — без условия по событию"
     m = RX_STRAZH.match(runs_on.strip())
@@ -65,21 +80,63 @@ def _proverit_runs_on(runs_on, sobytiya: set) -> str | None:
     return None
 
 
+def _narusheniya(imya: str, d: dict) -> list[str]:
+    """Причины, по которым job этого workflow (разобранного из yaml) может уйти на свой раннер вне push в main / workflow_dispatch."""
+    sob = _sobytiya(d)
+    vetki = (sob.get("push") or {}).get("branches") if isinstance(sob.get("push"), dict) else None
+    out = []
+    for jn, j in (d.get("jobs") or {}).items():
+        prichina = _proverit_runs_on(j.get("runs-on"), set(sob), vetki)
+        if prichina:
+            out.append(f"{imya}: job {jn}: {prichina}")
+    return out
+
+
 def test_a_svoi_ranery_tolko_push_i_dispatch():
     nashli = 0
     for p in sorted(WF.glob("*.yml")):
         d = _yaml(p)
-        sob = set(_sobytiya(d))
-        for imya, j in (d.get("jobs") or {}).items():
-            ro = j.get("runs-on")
-            if not _mozhet_byt_svoim(ro):
-                continue
-            nashli += 1
-            if not (sob - BEZOPASNYE_SOBYTIYA):
-                continue                         # workflow без pull_request и прочего — условие не нужно
-            prichina = _proverit_runs_on(ro, sob)
-            assert prichina is None, f"{p.name}: job {imya} может уйти на свой раннер при событии {sorted(sob - BEZOPASNYE_SOBYTIYA)}: {prichina}"
+        nashli += sum(1 for j in (d.get("jobs") or {}).values() if _mozhet_byt_svoim(j.get("runs-on")))
+        assert not _narusheniya(p.name, d), _narusheniya(p.name, d)
     assert nashli >= 10, f"сторож ничего не нашёл ({nashli}) — поменялся вид runs-on? ci.yml: RUNNER_* в группах job"
+
+
+GUARD = "${{ contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name) && fromJSON(vars.RUNNER_OPS || '\"ubuntu-latest\"') || 'ubuntu-latest' }}"
+ON_PR = {"pull_request": None}
+ON_PR_PUSH = {"pull_request": None, "push": {"branches": ["main"]}}
+
+
+@pytest.mark.parametrize("on, runs_on", [
+    (ON_PR, "azure-spot"),                                              # метка своего раннера БЕЗ слова self-hosted
+    (ON_PR, ["linux", "x64"]),
+    (ON_PR, ["self-hosted", "azure-spot"]),
+    (ON_PR, "${{ matrix.os }}"),
+    (ON_PR, "${{ github.event.inputs.runner }}"),
+    (ON_PR, "${{ fromJSON(vars.RUNNER_OPS || '\"ubuntu-latest\"') }}"),
+    (ON_PR, {"group": "azure"}),
+    (ON_PR, ["ubuntu-latest", "azure-spot"]),                           # смесь: хоть одна метка не GitHub
+    (ON_PR_PUSH, "azure-spot"),
+    ({"push": None}, "azure-spot"),                                      # push на любые ветки
+    ({"push": {"branches": ["main", "**"]}}, GUARD),
+    ({"push": {"branches-ignore": ["x"]}}, "azure-spot"),
+    ({"workflow_run": {"workflows": ["CI gate"]}}, "azure-spot"),
+    ({"schedule": [{"cron": "0 3 * * *"}]}, GUARD.replace("RUNNER_OPS", "RUNNER_X").replace('"push",', '"schedule",')),
+])
+def test_a_novyj_ili_chuzhoj_workflow_so_svoim_ranerom_krasnyj(on, runs_on):
+    assert _narusheniya("zz-novyj.yml", {"on": on, "jobs": {"x": {"runs-on": runs_on}}}), (on, runs_on)
+
+
+@pytest.mark.parametrize("on, runs_on", [
+    (ON_PR, "ubuntu-latest"),
+    (ON_PR, ["ubuntu-24.04"]),
+    (ON_PR, "ubuntu-24.04-arm"),
+    (ON_PR_PUSH, GUARD),
+    (ON_PR_PUSH, "windows-latest"),
+    ({"push": {"branches": ["main"]}, "workflow_dispatch": None}, "azure-spot"),     # только main и ручной запуск — свой раннер можно
+    ({"workflow_dispatch": None}, ["self-hosted", "azure-spot"]),
+])
+def test_a_dopustimye_formy_ne_krasnye(on, runs_on):
+    assert not _narusheniya("zz-novyj.yml", {"on": on, "jobs": {"x": {"runs-on": runs_on}}}), (on, runs_on)
 
 
 def test_a_pull_request_target_i_forki_svoih_ranerov_ne_imeyut():
@@ -105,7 +162,7 @@ def test_a_ci_yml_push_tolko_main():
     ("ubuntu-latest", None),
 ])
 def test_a_razbor_vyrazheniya(vyrazhenie, ozhid):
-    r = _proverit_runs_on(vyrazhenie, {"pull_request", "push"})
+    r = _proverit_runs_on(vyrazhenie, {"pull_request", "push"}, ["main"])
     assert (r is None) if ozhid is None else (r is not None and ozhid in r), r
 
 
@@ -160,6 +217,7 @@ def test_b_razbor_ne_lovit_lishnego(horoshaya):
 
 def _apt_pakety(t: str) -> set:
     blok = t.split("install --no-install-recommends", 1)[1].split("\n\n", 1)[0]
+    blok = "\n".join(re.sub(r"\s#.*$", "", st) for st in blok.splitlines())      # слова после «#» — комментарий, не пакеты
     return {x for x in re.sub(r"\\\n", " ", blok).split() if not x.startswith("$")}
 
 
@@ -177,7 +235,7 @@ def _inventar() -> list[dict]:
     return [dict(zip(kol, [c.strip() for c in s.split(" | ")])) for s in st[1:] if s.strip()]
 
 
-KOMANDY_PAKET = {"psql": "postgresql-client", "rsync": "rsync", "ionice": "util-linux", "git": "git", "curl": "curl", "jq": "jq"}
+KOMANDY_PAKET = {"psql": "postgresql-client", "rsync": "rsync", "ionice": "util-linux", "git": "git", "curl": "curl", "jq": "jq", "gh": "gh"}
 
 
 def test_v_inventar_razobran_i_ne_pust():
@@ -238,6 +296,45 @@ def test_v_komandy_iz_run_ci_yml_est_v_obraze():
     assert nashli, "ни psql, ни rsync, ни ionice в run: не нашли — разбор устарел?"
     for k in nashli:
         assert KOMANDY_PAKET[k] in pak, f"ci.yml вызывает `{k}`, а пакета {KOMANDY_PAKET[k]} в образе нет"
+
+
+# gh — CLI GitHub: на раннерах GitHub стоит заранее, на своём без него `changes` (tools/ops/ci_changes.py → `gh api`) молча даёт полный прогон,
+# а `gh run cancel … || true` не отменяет ничего (приёмка r6). Ищем в `run:` и в скриптах tools/…, которые run: вызывает (на один уровень).
+RX_GH = re.compile(r"(?<![\w./-])gh\s+(?:run|api|pr|workflow|release|issue|auth)\b|\[\s*['\"]gh['\"]")
+RX_SKRIPT_V_RUN = re.compile(r"(?<![\w./-])(tools/[A-Za-z0-9_./-]+\.(?:py|sh))\b")
+
+
+def _bez_kommentariev(tekst: str) -> str:
+    return "\n".join(st for st in tekst.splitlines() if not st.lstrip().startswith("#"))
+
+
+def _vyzovy_gh() -> list[str]:
+    """Где CI зовёт `gh`: ['run: …', 'tools/ops/ci_changes.py', …]."""
+    kod = _bez_kommentariev("\n".join(str(s.get("run", "")) for j in _ci_zadachi().values() for s in (j.get("steps") or [])))
+    gde = ["run: ci.yml"] if RX_GH.search(kod) else []
+    for rel in sorted(set(RX_SKRIPT_V_RUN.findall(kod))):
+        f = ROOT / rel
+        if f.is_file() and RX_GH.search(_bez_kommentariev(f.read_text(encoding="utf-8", errors="replace"))):
+            gde.append(rel)
+    return gde
+
+
+def test_v_gh_est_v_obraze_raz_ci_ego_zovet():
+    gde = _vyzovy_gh()
+    assert "tools/ops/ci_changes.py" in gde and "run: ci.yml" in gde, f"разбор устарел: gh не найден там, где его зовут (ci_changes.py, gh run cancel): {gde}"
+    assert KOMANDY_PAKET["gh"] in _apt_pakety(_tekst("ustanovka.sh")), f"CI зовёт gh ({gde}), а пакета gh в образе нет"
+
+
+@pytest.mark.parametrize("tekst, ozhid", [
+    ('gh run cancel "$GITHUB_RUN_ID" --repo "$R" || true', True),
+    ("subprocess.run(['gh', 'api', url])", True),
+    ('subprocess.run(["gh", "run", "list"])', True),
+    ("# gh run cancel — только комментарий", False),
+    ("echo high api; ./sigh run", False),
+    ("pip install ghapi", False),
+])
+def test_v_razbor_gh(tekst, ozhid):
+    assert bool(RX_GH.search(_bez_kommentariev(tekst))) is ozhid, tekst
 
 
 def test_v_metki_i_polzovatel_bez_sudo():

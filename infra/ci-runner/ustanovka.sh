@@ -37,7 +37,7 @@ APT=(apt-get -o DPkg::Lock::Timeout=600 -y -q)   # успевший начать
 "${APT[@]}" update
 # shellcheck disable=SC2086
 "${APT[@]}" install --no-install-recommends \
-  ca-certificates curl git jq unzip zstd xz-utils rsync util-linux build-essential pkg-config \
+  ca-certificates curl git jq gh unzip zstd xz-utils rsync util-linux build-essential pkg-config \
   python3 python3-venv python3-pip postgresql-client docker.io docker-buildx docker-compose-v2 $PW_PAKETY
 
 id runner >/dev/null 2>&1 || useradd -m -s /bin/bash runner
