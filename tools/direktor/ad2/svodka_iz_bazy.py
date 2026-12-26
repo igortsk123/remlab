@@ -544,6 +544,8 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
     for z in zz:
         z['prinyata'] = z['id'] in pri['prinyatye']
         z['zakryta_zhurnal'] = z['id'] in zakryty
+        if z['zakryta_zhurnal'] and z['pr'] < 100:                    # Z76 (живой обход 26.12, Z60): закрыта в журнале, а % реестра отстал — не открытая, не ⏳
+            z['pr'] = 100
         z['prin'] = 'novoe' if z['id'] in pri['k_vypusku'] else None
     cikly = c.execute('SELECT snapshot,slot_utc FROM cycles ORDER BY slot_utc DESC LIMIT 2').fetchall()
     prezhde = None
