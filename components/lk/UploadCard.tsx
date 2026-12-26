@@ -9,7 +9,7 @@ import { ChevronLeft } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
-import { ACTIVATION_LABEL, STATUS_LABEL, fmtDateTime } from "@/lib/admin/uploads-view";
+import { ACTIVATION_LABEL, BUYER_NOT_ACTIVE, STATUS_LABEL, fmtDateTime } from "@/lib/admin/uploads-view";
 import { VIEW_LABEL, daysLeftLabel, fmtDate, type CardData, type ClientEvent } from "@/lib/admin/card-view";
 
 const MASK = "••••••••••••";
@@ -223,6 +223,9 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
                 <Button size="sm" color="secondary" href={c.buyerUrl} target="_blank" rel="noopener noreferrer" onPress={() => note("open_buyer")}>Открыть</Button>
                 <Button size="sm" color="secondary" onPress={() => void copyBuyer()}>{copied === "buyer" ? "Скопировано" : "Копировать"}</Button>
               </LinkBox>
+            )}
+            {c.buyerUrl && c.activation === "no" && (
+              <p role="status" className="note">{BUYER_NOT_ACTIVE}</p>
             )}
           </Section>
 

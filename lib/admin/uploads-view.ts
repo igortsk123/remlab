@@ -18,6 +18,8 @@ export const STATUS_LABEL: Record<UploadStatus, string> = {
   expired: "Истёк срок",
 };
 export const ACTIVATION_LABEL: Record<Activation, string> = { yes: "Активирована", no: "Не активирована", open: "Открыта" };
+/** Что значит «Не активирована» простыми словами (карточка загрузки, владелец TG 6004): ссылка покупателя ещё не работает. */
+export const BUYER_NOT_ACTIVE = "Ссылка покупателя не активирована — агент ещё не нажал «Подтвердить планировку».";
 export const PERIOD_LABEL: Record<Period, string> = { today: "Сегодня", "7d": "7 дней", "30d": "30 дней", all: "Всё время" };
 
 const STATUSES = Object.keys(STATUS_LABEL) as UploadStatus[];
@@ -33,7 +35,7 @@ export type UploadsQuery = {
   page: number;
 };
 
-export const DEFAULT_QUERY: UploadsQuery = { q: "", status: "all", partner: "all", act: "all", period: "30d", page: 1 };
+export const DEFAULT_QUERY: UploadsQuery = { q: "", status: "all", partner: "all", act: "all", period: "all", page: 1 };
 
 /** Адрес запроса → фильтры; незнакомое значение — по умолчанию (в базу ничего чужого не уходит). */
 export function parseQuery(sp: URLSearchParams): UploadsQuery {

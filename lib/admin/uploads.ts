@@ -16,6 +16,8 @@ export type UploadItem = {
   createdAt: string;
   partnerId: string | null;
   partnerName: string | null;
+  /** Режим партнёра: "test" — тестовый партнёр (в списке с меткой «тест», но виден так же, как остальные); null — свободная проба /try. */
+  partnerMode: "test" | "live" | null;
   status: UploadStatus;
   activation: Activation;
   activatedAt: string | null;
@@ -64,12 +66,12 @@ async function where(q: UploadsQuery): Promise<SQL> {
   return c.length ? sql`where ${sql.join(c, sql` and `)}` : sql``;
 }
 
-const SELECT = sql`select j.id, ${iso(sql`j.created_at`)} as created_at, j.partner_id, p.name as partner_name, j.status,
+const SELECT = sql`select j.id, ${iso(sql`j.created_at`)} as created_at, j.partner_id, p.name as partner_name, p.mode as partner_mode, j.status,
     case when j.edit_key_hash is null then 'open' when ${CONFIRMED_SQL} then 'yes' else 'no' end as activation,
     ${iso(ACTIVATED_AT)} as activated_at
   from trial_jobs j left join partners p on p.id = j.partner_id`;
 
-type Raw = { id: string; created_at: string; partner_id: string | null; partner_name: string | null; status: UploadStatus; activation: Activation; activated_at: string | null };
+type Raw = { id: string; created_at: string; partner_id: string | null; partner_name: string | null; partner_mode: "test" | "live" | null; status: UploadStatus; activation: Activation; activated_at: string | null };
 
 async function fetchRows(w: SQL, tail: SQL): Promise<UploadItem[]> {
   const r = await rows<Raw>(sql`${SELECT} ${w} order by j.created_at desc, j.id ${tail}`);
@@ -82,6 +84,7 @@ async function fetchRows(w: SQL, tail: SQL): Promise<UploadItem[]> {
       createdAt: x.created_at,
       partnerId: x.partner_id,
       partnerName: x.partner_name,
+      partnerMode: x.partner_mode,
       status: x.status,
       activation: x.activation,
       activatedAt: x.activated_at,

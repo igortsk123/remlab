@@ -4,15 +4,15 @@ import { PER_PAGE, DEFAULT_QUERY, browserLabel, csvCell, fmtDateTime, isFiltered
 // «Админ → Все загрузки» (кадры 5, 5б): разбор фильтров, подпись браузера, дата, выгрузка для Excel.
 
 describe("фильтры из адреса", () => {
-  it("пустой адрес — значения по умолчанию: 30 дней, всё остальное «все», первая страница", () => {
+  it("пустой адрес — значения по умолчанию: всё время (админ видит ВСЁ, Z144 TG 6004), всё остальное «все», первая страница", () => {
     expect(parseQuery(new URLSearchParams())).toEqual(DEFAULT_QUERY);
-    expect(DEFAULT_QUERY.period).toBe("30d");
+    expect(DEFAULT_QUERY.period).toBe("all");
     expect(PER_PAGE).toBe(20);
   });
 
   it("незнакомые значения не доходят до базы: статус, период, активация, страница", () => {
     const q = parseQuery(new URLSearchParams("status=drop table&period=forever&act=maybe&page=-3"));
-    expect(q).toMatchObject({ status: "all", period: "30d", act: "all", page: 1 });
+    expect(q).toMatchObject({ status: "all", period: "all", act: "all", page: 1 });
     expect(parseQuery(new URLSearchParams("page=2.5")).page).toBe(1);
     expect(parseQuery(new URLSearchParams("page=7")).page).toBe(7);
   });
@@ -32,7 +32,7 @@ describe("фильтры из адреса", () => {
   it("isFiltered: страница и умолчания — не фильтр, поиск и статус — фильтр", () => {
     expect(isFiltered({ ...DEFAULT_QUERY, page: 4 })).toBe(false);
     expect(isFiltered({ ...DEFAULT_QUERY, q: "a" })).toBe(true);
-    expect(isFiltered({ ...DEFAULT_QUERY, period: "all" })).toBe(true);
+    expect(isFiltered({ ...DEFAULT_QUERY, period: "30d" })).toBe(true);
   });
 });
 

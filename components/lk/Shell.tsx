@@ -106,9 +106,9 @@ export function LkShell({ area, account, exitAction, children, readOnly = false 
         </div>
       </aside>
 
-      {/* Телефон: шапка и ряд разделов */}
-      <header className="contents md:hidden">
-        <div className="sticky top-0 z-20 flex items-center justify-between border-b border-secondary bg-primary px-4 py-2">
+      {/* Телефон: шапка и ряд разделов — ОДНИМ закреплённым блоком (меню видно при любой прокрутке, правило «Админ»: меню всегда закреплено) */}
+      <header className="sticky top-0 z-20 md:hidden">
+        <div className="flex items-center justify-between border-b border-secondary bg-primary px-4 py-2">
           <div className="flex items-center gap-2">
             <button type="button" aria-label="Открыть меню" onClick={() => setOpen(true)} className="flex size-11 cursor-pointer items-center justify-center text-fg-secondary">
               <Menu02 aria-hidden className="size-5" />

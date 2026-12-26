@@ -2,9 +2,11 @@
 
 // «Админ → Все загрузки» (макет T-20261223-lk-dizajn, кадры 5 и 5б): счётчики, поиск по номеру или IP, фильтры, таблица на ПК и карточки на телефоне,
 // страницы по 20, «Выгрузить в Excel». Состояния: первая загрузка, ошибка с «Повторить», «Загрузок пока нет», «Ничего не найдено» со сбросом, список.
-// «Открыть» (карточка загрузки) — страница передаёт `cardBase` (адрес карточки без номера; функции в клиентский компонент передавать нельзя).
+// Клик по строке (по карточке на телефоне) — подробности загрузки: страница передаёт `cardBase` (адрес карточки без номера; функции в клиентский компонент передавать нельзя).
+// «Ссылка» копирует в буфер ссылку агента с ключом (запросом по клику, ключа в списке нет); у тестового партнёра в строке метка «тест». Админ видит все прогоны всех партнёров (Z144, TG 6004).
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
@@ -17,12 +19,22 @@ import { Table, TableCard } from "@/components/application/table/table";
 import type { UploadItem, UploadsResult } from "@/lib/admin/uploads";
 import { num } from "@/lib/admin/partners-view";
 import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
+import { copyAgentLink } from "@/components/lk/agent-link";
 import { ACTIVATION_LABEL, DEFAULT_QUERY, PERIOD_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
 
 const STATUS_OPTIONS = [{ label: "Все статусы", value: "all" }, ...(Object.keys(STATUS_LABEL) as UploadStatus[]).map((v) => ({ label: STATUS_LABEL[v], value: v }))];
 const PERIOD_OPTIONS = (Object.keys(PERIOD_LABEL) as (keyof typeof PERIOD_LABEL)[]).map((v) => ({ label: PERIOD_LABEL[v], value: v }));
 
 const partnerOf = (u: UploadItem): string => u.partnerName ?? "Свободная проба";
+
+function PartnerCell({ u }: { u: UploadItem }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {partnerOf(u)}
+      {u.partnerMode === "test" && <Badge type="modern" color="gray" size="sm">тест</Badge>}
+    </span>
+  );
+}
 
 function Activated({ u }: { u: UploadItem }) {
   return (
@@ -54,7 +66,18 @@ export function UploadsView({ cardBase }: Props) {
   const [data, setData] = useState<UploadsResult | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null);
+  const router = useRouter();
   const seq = useRef(0);
+
+  const copyLink = async (u: UploadItem) => {
+    setNotice(null);
+    const res = await copyAgentLink(u.id);
+    setNotice(res.ok ? { text: `Ссылка агента ${u.short} скопирована — вставьте её в адресную строку.`, bad: false } : { text: res.message, bad: true });
+  };
+  const openRow = (u: UploadItem) => {
+    if (hrefFor) router.push(hrefFor(u));
+  };
 
   const load = useCallback(async (q: UploadsQuery) => {
     const my = ++seq.current;
@@ -202,6 +225,9 @@ export function UploadsView({ cardBase }: Props) {
       </div>
 
       <div className={busy ? "opacity-70 transition-opacity" : "transition-opacity"} aria-busy={busy}>
+        {notice && (
+          <p role={notice.bad ? "alert" : "status"} className="note mb-4">{notice.text}</p>
+        )}
         {failed && (
           <p role="alert" className="note mb-4">
             Не удалось обновить список. <button type="button" className="font-semibold underline" onClick={() => void load(query)}>Повторить</button>
@@ -236,20 +262,18 @@ export function UploadsView({ cardBase }: Props) {
                   </Table.Header>
                   <Table.Body items={data.items}>
                     {(u) => (
-                      <Table.Row id={u.id}>
+                      <Table.Row id={u.id} onAction={hrefFor ? () => openRow(u) : undefined} className={hrefFor ? "cursor-pointer" : undefined}>
                         <Table.Cell className="whitespace-nowrap text-tertiary">{fmtDateTime(u.createdAt)}</Table.Cell>
-                        <Table.Cell className="px-3 text-secondary">{partnerOf(u)}</Table.Cell>
+                        <Table.Cell className="px-3 text-secondary"><PartnerCell u={u} /></Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 font-semibold text-primary">{u.short}</Table.Cell>
                         <Table.Cell className="px-3"><Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill></Table.Cell>
                         <Table.Cell className="px-3"><Activated u={u} /></Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 tabular-nums text-secondary">{dash(u.uploadIp)}</Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 text-secondary">{dash(u.browser)}</Table.Cell>
                         {hrefFor ? (<Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
-                          {hrefFor && (
-                            <Button size="sm" color="link-color" href={hrefFor(u)} aria-label={`Открыть загрузку ${u.short}`}>
-                              Открыть
-                            </Button>
-                          )}
+                          <Button size="sm" color="link-color" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
+                            Ссылка
+                          </Button>
                         </Table.Cell>) : null}
                       </Table.Row>
                     )}
@@ -266,7 +290,7 @@ export function UploadsView({ cardBase }: Props) {
           {filters}
           {none && <div className="card">{empty}</div>}
           {data.items.map((u) => (
-            <section key={u.id} aria-label={`Загрузка ${u.short}`} className="card flex flex-col gap-2">
+            <section key={u.id} aria-label={`Загрузка ${u.short}`} className={`card flex flex-col gap-2 ${hrefFor ? "cursor-pointer" : ""}`} onClick={() => openRow(u)}>
               <div className="flex items-center justify-between gap-3">
                 <div role="heading" aria-level={2} className="text-md font-semibold text-primary">{u.short}</div>
                 <Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill>
@@ -277,14 +301,19 @@ export function UploadsView({ cardBase }: Props) {
               </div>
               {u.activatedAt && <Row k="Активирована" v={fmtDateTime(u.activatedAt)} />}
               <Row k="Дата" v={fmtDateTime(u.createdAt)} />
-              <Row k="Партнёр" v={partnerOf(u)} />
+              <Row k="Партнёр" v={partnerOf(u) + (u.partnerMode === "test" ? " · тест" : "")} />
               <Row k="IP загрузки" v={dash(u.uploadIp)} />
               <Row k="Браузер" v={dash(u.browser)} />
-              {hrefFor && (
-                <Button size="md" color="secondary" className="mt-2 w-full" href={hrefFor(u)}>
-                  Открыть карточку
+              <div className="mt-2 flex gap-2" onClick={(e) => e.stopPropagation()}>
+                <Button size="md" color="secondary" className="flex-1" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
+                  Ссылка
                 </Button>
-              )}
+                {hrefFor && (
+                  <Button size="md" color="secondary" className="flex-1" href={hrefFor(u)}>
+                    Подробнее
+                  </Button>
+                )}
+              </div>
             </section>
           ))}
           {data.pages > 1 && <PaginationPageMinimalCenter page={data.page} total={data.pages} onPageChange={(p) => setQuery((q) => ({ ...q, page: p }))} />}
