@@ -6,12 +6,15 @@ import { sql } from "drizzle-orm";
 import { iso, rows } from "@/lib/trial/sql";
 import { API_SCOPE, hintOf, newApiKey } from "@/lib/partner-api/keys";
 import { internalAllowed, nameLeadsInside, setWebhook, urlAllowed } from "@/lib/partner-api/webhook";
-import { KEY_DEFAULT_LABEL, KEY_MAX } from "@/lib/lk/keys-view";
+import { KEY_DEFAULT_LABEL } from "@/lib/lk/keys-view";
+import { predelyOf, type PredelyRow } from "@/lib/partner-api/predely";
 
 /** `label` — null, если название не вводили (экран назовёт «Ключ от 24.12, 19:32»); `hint` — «rl_test_vh8V…W1BU» (у старых ключей null). */
 export type KeyItem = { id: string; label: string | null; hint: string | null; createdAt: string; active: boolean };
 export type KeysData = {
   keys: KeyItem[];
+  /** Сколько действующих ключей можно держать (предел партнёра, по умолчанию 10; меняет админ). */
+  keysMax: number;
   webhook: { url: string | null; hasSecret: boolean; /** Начало и конец секрета («whsec_U3uq…2WFm»), когда выдан (ISO); у секретов, выданных раньше, null. */ secretHint: string | null; secretAt: string | null; /** До какого часа ещё подписывает прежний секрет после смены (ISO), иначе null. */ prevUntil: string | null };
 };
 
@@ -20,8 +23,8 @@ export const keyId = (hash: string): string => hash.slice(0, 16);
 export const validKeyId = (id: string): boolean => /^[0-9a-f]{16}$/.test(id);
 
 export async function lkKeys(partnerId: string): Promise<KeysData | null> {
-  const [p] = await rows<{ url: string | null; has_secret: boolean; hint: string | null; at: string | null; prev_until: string | null }>(sql`
-    select webhook_url as url, webhook_secret_enc is not null as has_secret, webhook_secret_hint as hint, ${iso(sql`webhook_secret_at`)} as at,
+  const [p] = await rows<{ url: string | null; has_secret: boolean; hint: string | null; at: string | null; prev_until: string | null } & PredelyRow>(sql`
+    select api_concurrent, api_keys_max, api_rate10, webhook_url as url, webhook_secret_enc is not null as has_secret, webhook_secret_hint as hint, ${iso(sql`webhook_secret_at`)} as at,
       case when webhook_secret_prev_until > now() then ${iso(sql`webhook_secret_prev_until`)} end as prev_until
     from partners where id = ${partnerId}`);
   if (!p) return null;
@@ -29,18 +32,19 @@ export async function lkKeys(partnerId: string): Promise<KeysData | null> {
     select key_hash, label, hint, active, ${iso(sql`created_at`)} as created_at from partner_keys
     where partner_id = ${partnerId} and ${API_SCOPE} = any(scopes) order by active desc, created_at desc, key_hash limit 50`);
   return {
+    keysMax: predelyOf(p).keys,
     keys: ks.map((k) => ({ id: keyId(k.key_hash), label: k.label && k.label !== KEY_DEFAULT_LABEL ? k.label : null, hint: k.hint, createdAt: k.created_at, active: k.active })),
     webhook: { url: p.url, hasSecret: p.has_secret, secretHint: p.has_secret ? p.hint : null, secretAt: p.has_secret ? p.at : null, prevUntil: p.prev_until },
   };
 }
 
-/** Новый ключ сайта: вид (`live`/`test`) — по режиму партнёра. Сам ключ отдаём один раз; больше десяти действующих не выдаём. */
+/** Новый ключ сайта: вид (`live`/`test`) — по режиму партнёра. Сам ключ отдаём один раз; больше предела партнёра (по умолчанию 10, меняет админ) действующих не выдаём. */
 export async function createKey(partnerId: string, label: string): Promise<{ ok: true; key: string } | { ok: false; error: "too_many" | "not_found" }> {
-  const [p] = await rows<{ mode: string; n: number }>(sql`
-    select p.mode, (select count(*)::int from partner_keys k where k.partner_id = p.id and k.active and ${API_SCOPE} = any(k.scopes)) as n
+  const [p] = await rows<{ mode: string; n: number } & PredelyRow>(sql`
+    select p.mode, p.api_concurrent, p.api_keys_max, p.api_rate10, (select count(*)::int from partner_keys k where k.partner_id = p.id and k.active and ${API_SCOPE} = any(k.scopes)) as n
     from partners p where p.id = ${partnerId}`);
   if (!p) return { ok: false, error: "not_found" };
-  if (p.n >= KEY_MAX) return { ok: false, error: "too_many" };
+  if (p.n >= predelyOf(p).keys) return { ok: false, error: "too_many" };
   const { key, hash } = newApiKey(p.mode === "live" ? "live" : "test");
   await rows(sql`insert into partner_keys (key_hash, partner_id, label, hint, scopes) values (${hash}, ${partnerId}, ${label}, ${hintOf(key, 12)}, array[${API_SCOPE}]::text[]) returning 1`);
   return { ok: true, key };

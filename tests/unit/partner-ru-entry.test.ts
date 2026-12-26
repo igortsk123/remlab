@@ -63,20 +63,28 @@ describe("частота партнёра: прямой адрес и росси
   });
 });
 
-describe("не больше двух загрузок партнёра разом", () => {
-  it("третья — нет места; освобождение — один раз; у другого партнёра свои места", () => {
-    expect(MAX_UPLOADS).toBe(2);
-    const a1 = takeUploadSlot("p-a")!, a2 = takeUploadSlot("p-a")!;
+describe("не больше N загрузок партнёра разом (N — предел партнёра; по умолчанию 40)", () => {
+  it("по умолчанию 40; лишняя — нет места; освобождение — один раз; у другого партнёра свои места", () => {
+    expect(MAX_UPLOADS).toBe(40);
+    const dflt = Array.from({ length: 40 }, () => takeUploadSlot("p-d")!);
+    expect(dflt.every((r) => typeof r === "function")).toBe(true);
+    expect(takeUploadSlot("p-d")).toBeNull();                     // сорок первая
+    for (const r of dflt) r();
+    expect(uploadsInFlight("p-d")).toBe(0);
+  });
+
+  it("свой предел партнёра (2): третья — нет места; освобождение — один раз; у другого партнёра свои места", () => {
+    const a1 = takeUploadSlot("p-a", 2)!, a2 = takeUploadSlot("p-a", 2)!;
     expect(a1).toBeTypeOf("function");
     expect(a2).toBeTypeOf("function");
-    expect(takeUploadSlot("p-a")).toBeNull();
-    const b1 = takeUploadSlot("p-b");
+    expect(takeUploadSlot("p-a", 2)).toBeNull();
+    const b1 = takeUploadSlot("p-b", 2);
     expect(b1).not.toBeNull();
     a1();
     a1();                                                          // повтор «освободить» не даёт лишнего места
     expect(uploadsInFlight("p-a")).toBe(1);
-    const a3 = takeUploadSlot("p-a")!;
-    expect(takeUploadSlot("p-a")).toBeNull();
+    const a3 = takeUploadSlot("p-a", 2)!;
+    expect(takeUploadSlot("p-a", 2)).toBeNull();
     a2(); a3(); b1!();
     expect(uploadsInFlight("p-a")).toBe(0);
     expect(uploadsInFlight("p-b")).toBe(0);

@@ -18,13 +18,14 @@ export const dynamic = "force-dynamic";
 // Режим очереди (`online`/`queue`) — из карточки партнёра, не из запроса (TG 4813). Повтор того же номера с тем же файлом — тот же заказ (200),
 // даже при полной очереди и кончившемся лимите; другой файл с тем же номером — 422. Лимит кончился — 402 «лимит истёк» (+ `buyerUrl`), задания нет.
 // Дальше — конвейер /try как есть; «не план» (решает Gemini на первом шаге) и наш сбой генерацию не списывают (TG 4851).
-// Не больше двух загрузок партнёра разом (`lib/partner-api/uploads.ts`): третья — 429 `too_many_uploads`, файл не читаем.
+// Не больше N загрузок партнёра разом (N — его предел «одновременных запросов», по умолчанию 40, меняет админ; `lib/partner-api/uploads.ts`):
+// лишняя — 429 `too_many_uploads`, файл не читаем.
 // EXIF и метаданные PDF срезаем до записи в базу (`lib/partner-api/strip.ts`, § «Защита»: ПДн не берём); не разобрать устройство —
 // 415 `file_damaged`, файл не храним. Повтор номера сверяется по исходному файлу (отпечаток — до среза).
 export async function POST(req: Request): Promise<Response> {
   const who = await partnerOf(req);
   if ("res" in who) return who.res;
-  const release = takeUploadSlot(who.partner.partnerId);
+  const release = takeUploadSlot(who.partner.partnerId, who.partner.concurrent);
   if (!release) return papiFail(429, "too_many_uploads", { "Retry-After": String(UPLOAD_RETRY_SEC) });
   try {
     return await accept(req, who.partner);

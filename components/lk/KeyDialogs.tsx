@@ -8,12 +8,12 @@ import { AlertTriangle, XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
-import { KEY_LABEL_MAX, KEY_MAX, cleanKeyLabel } from "@/lib/lk/keys-view";
+import { KEY_LABEL_MAX, cleanKeyLabel } from "@/lib/lk/keys-view";
 
 export const KEY_ERRORS: Record<string, string> = {
   bad_label: `Название — любой текст до ${KEY_LABEL_MAX} знаков, без переносов и знаков < >.`,
   bad_url: "До этого адреса не достучаться из интернета — это внутренняя сеть. Нужен открытый адрес вашего сервера.",
-  too_many: `Действующих ключей уже ${KEY_MAX}. Отзовите ненужный и создайте новый.`,
+  too_many: "Достигнут предел действующих ключей. Отзовите ненужный ключ или напишите нам — мы увеличим.",
   no_url: "Сначала сохраните адрес для сообщений.",
   rate: "Слишком много действий подряд. Подождите несколько минут.",
   unauthorized: "Сессия закончилась — войдите снова.",

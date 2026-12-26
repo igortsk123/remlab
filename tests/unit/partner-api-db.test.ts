@@ -728,16 +728,35 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect([...new Set(seen)].sort()).toEqual(["GET /limit", "GET /plans/{id}", "GET /plans/{id}/vector", "POST /plans"]);
   });
 
-  it("частота на прямом адресе: 600 запросов за 10 минут с адреса, дальше 429 rate_limited с Retry-After — и без ключа (мутант H2 приёмки r8)", async () => {
+  it("частота на прямом адресе (Z139): рабочий ключ не считается и не упирается в 600 за 10 минут; неверный ключ и запрос без ключа — 600 за 10 минут с адреса, дальше 429 rate_limited с Retry-After", async () => {
     const key = await partner("p-rate", 1);
-    const h = (k: string | null) => ({ "x-forwarded-for": "10.1.253.9", ...(k ? { authorization: `Bearer ${k}` } : {}) });
-    expect((await L.lim.GET(new Request("http://app/x", { headers: h(key) }))).status).toBe(200);
-    await pg`update rate_limits set count = 600 where key = 'partner-api:ip:10.1.253.9'`;          // окно уже набрано
-    for (const k of [key, null]) {
-      const r = await L.lim.GET(new Request("http://app/x", { headers: h(k) }));
+    const h = (k: string | null, ipx = "10.1.253.9") => ({ "x-forwarded-for": ipx, ...(k ? { authorization: `Bearer ${k}` } : {}) });
+    const get = (k: string | null, ipx?: string) => L.lim.GET(new Request("http://app/x", { headers: h(k, ipx) }));
+    const bad = `rl_test_${"z".repeat(43)}`;
+    expect((await get(key)).status).toBe(200);
+    expect((await pg`select count(*)::int as n from rate_limits where key = 'partner-api:ip:10.1.253.9'`)[0]!.n).toBe(0);   // рабочий ключ в счёт адреса не идёт
+    await pg`insert into rate_limits (key, window_start, count) values ('partner-api:ip:10.1.253.9', to_timestamp(floor(extract(epoch from now()) / 600) * 600), 600) on conflict (key, window_start) do update set count = 600`;   // окно адреса уже набрано
+    expect((await get(key)).status).toBe(200);                                                  // рабочему ключу всё равно проходит
+    for (const k of [bad, null]) {
+      const r = await get(k);
       expect([r.status, ((await r.json()) as { error: string }).error, Number(r.headers.get("retry-after")) > 0]).toEqual([429, "rate_limited", true]);
     }
-    expect((await L.lim.GET(new Request("http://app/x", { headers: { ...h(key), "x-forwarded-for": "10.1.253.10" } }))).status).toBe(200);   // другой адрес — свой счёт
+    expect((await get(bad, "10.1.253.10")).status).toBe(401);                                  // другой адрес — свой счёт, неверный ключ — 401
+  });
+
+  it("порог «за 10 минут» у партнёра (Z139): выключен по умолчанию; админ включил (3) — четвёртый запрос 429, у другого партнёра счёт свой; снял — снова без порога", async () => {
+    const key = await partner("p-r10a", 1);
+    const other = await partner("p-r10b", 1);
+    const get = (k: string) => L.lim.GET(new Request("http://app/x", { headers: { "x-forwarded-for": "10.1.253.20", authorization: `Bearer ${k}` } }));
+    for (let i = 0; i < 5; i++) expect((await get(key)).status).toBe(200);                   // порога нет
+    await pg`update partners set api_rate10 = 3 where id = 'p-r10a'`;
+    await pg`delete from rate_limits where key like 'partner-api:rate10:%'`;
+    const codes: number[] = [];
+    for (let i = 0; i < 5; i++) codes.push((await get(key)).status);
+    expect(codes).toEqual([200, 200, 200, 429, 429]);
+    expect((await get(other)).status).toBe(200);                                             // другой партнёр — свой счёт
+    await pg`update partners set api_rate10 = null where id = 'p-r10a'`;
+    expect((await get(key)).status).toBe(200);
   });
 
   it("Z130: битый JPEG — 415 file_damaged при приёме: обрыв (нет конца картинки), нет кадра/размеров; задания, файла и резерва нет; целый и с «хвостом» после конца — принят", async () => {
@@ -805,14 +824,15 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect((await fs.readFile(path.join(DIR, h!.input_path as string))).equals(jpg)).toBe(true);
   });
 
-  it("П5: не больше двух загрузок партнёра разом — третья 429 too_many_uploads без задания и резерва; место освобождается и после отказа приёма", async () => {
+  it("П5: не больше N загрузок партнёра разом (предел партнёра, здесь 2) — лишняя 429 too_many_uploads без задания и резерва; место освобождается и после отказа приёма", async () => {
     const key = await partner("p-two", 5);
+    await pg`update partners set api_concurrent = 2 where id = 'p-two'`;
     const other = await partner("p-other", 5);
-    const r1 = L.uploads.takeUploadSlot("p-two")!, r2 = L.uploads.takeUploadSlot("p-two")!;   // две загрузки «идут»
+    const r1 = L.uploads.takeUploadSlot("p-two", 2)!, r2 = L.uploads.takeUploadSlot("p-two", 2)!;   // две загрузки «идут»
     const third = await post(key, "two-3");
     expect(third.status).toBe(429);
     expect(third.headers.get("retry-after")).toBe(String(L.uploads.UPLOAD_RETRY_SEC));
-    expect(await third.json()).toEqual({ error: "too_many_uploads", message: "уже идут две загрузки этого партнёра — дождитесь их конца (Retry-After)" });
+    expect(await third.json()).toEqual({ error: "too_many_uploads", message: "слишком много загрузок этого партнёра разом — дождитесь окончания части из них (Retry-After)" });
     expect((await post(other, "oth-1")).status).toBe(201);                                       // у другого партнёра свои места
     expect((await pg`select count(*)::int as n from trial_jobs where partner_id = 'p-two'`)[0]!.n).toBe(0);
     expect(await limit(key)).toMatchObject({ remaining: 5, reserved: 0 });
@@ -831,11 +851,15 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await pg`delete from rate_limits where key like 'ru%'`;
     const viaRu = (k: string) => L.lim.GET(new Request("http://app/x", { headers: { host: "ruapi.rem-lab.online", "x-forwarded-for": "193.187.96.6", authorization: `Bearer ${k}` } }));
     expect((await viaRu(key)).status).toBe(200);
+    expect((await pg`select key from rate_limits where key like 'partner-api%' or key like 'ru%'`).length).toBe(0);   // рабочий ключ в счётчики не идёт (Z139)
+    const wrong = `rl_test_${"q".repeat(43)}`;
+    expect((await viaRu(wrong)).status).toBe(401);                                              // неверный ключ — считаем по ключу, не по корзине посетителей
     const hits = (await pg`select key from rate_limits where key like 'partner-api%' or key like 'ru%'`).map((r) => r.key as string);
     expect(hits.some((k) => k.startsWith("partner-api:key:"))).toBe(true);
     expect(hits.some((k) => k.startsWith("ru-agg:partner-api:"))).toBe(true);
     expect(hits.some((k) => k.includes("ru:none") || k.includes("193.187.96.6"))).toBe(false);
     expect(hits.join(" ")).not.toContain(key.slice(8, 30));
+    expect(hits.join(" ")).not.toContain(wrong.slice(8, 30));
     await pg`delete from rate_limits where key like 'ru%'`;
   });
 

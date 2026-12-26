@@ -3,7 +3,6 @@
 /** Название по умолчанию: ключ без названия экран называет по дате создания, а не этим словом. */
 export const KEY_DEFAULT_LABEL = "Ключ сайта";
 export const KEY_LABEL_MAX = 60;
-export const KEY_MAX = 10;
 export const URL_MAX = 500;
 
 /** Название ключа: пусто → «Ключ сайта»; слишком длинное, с переносом или знаками < > — undefined (отказ). */

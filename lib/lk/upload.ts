@@ -8,6 +8,7 @@ import { PARTNER_API_ERRORS } from "@/contracts/partner-api";
 import type { ApiPartner } from "@/lib/partner-api/keys";
 import { acceptPartnerUpload } from "@/lib/partner-api/repo";
 import { StripFailed, stripFile } from "@/lib/partner-api/strip";
+import { predelyOf, type PredelyRow } from "@/lib/partner-api/predely";
 import { takeUploadSlot, UPLOAD_RETRY_SEC } from "@/lib/partner-api/uploads";
 import { shortId } from "@/lib/lk/plans-view";
 import { randomJobId } from "@/lib/token";
@@ -20,10 +21,11 @@ export type CabinetUpload = { status: number; body: Record<string, unknown>; ret
 const fail = (status: number, error: string, retryAfter?: number): CabinetUpload => ({ status, body: { error }, retryAfter });
 
 export async function cabinetUpload(req: Request, partnerId: string): Promise<CabinetUpload> {
-  const [p] = await rows<{ mode: "test" | "live"; speed: "online" | "queue" }>(sql`select mode, speed from partners where id = ${partnerId} and not stopped`);
+  const [p] = await rows<{ mode: "test" | "live"; speed: "online" | "queue" } & PredelyRow>(sql`select mode, speed, api_concurrent, api_keys_max, api_rate10 from partners where id = ${partnerId} and not stopped`);
   if (!p) return fail(401, "unauthorized");
-  const partner: ApiPartner = { partnerId, mode: p.mode, speed: p.speed, keyKind: p.mode };
-  const release = takeUploadSlot(partnerId);
+  const lim = predelyOf(p);
+  const partner: ApiPartner = { partnerId, mode: p.mode, speed: p.speed, keyKind: p.mode, concurrent: lim.concurrent, rate10: lim.rate10 };
+  const release = takeUploadSlot(partnerId, lim.concurrent);
   if (!release) return fail(429, "too_many_uploads", UPLOAD_RETRY_SEC);
   try {
     const id = randomJobId();

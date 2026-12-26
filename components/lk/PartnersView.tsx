@@ -57,7 +57,7 @@ function Left({ p }: { p: PartnerItem }) {
 }
 
 /** Меню «⋯» у партнёра (макет r7 № 3, вариант А): «Начисления» (журнал, «Оплата пришла») и «Остановить доступ…» / «Вернуть доступ». */
-function RowMenu({ p, up = false, onAccess, onEdit, onStop }: { p: PartnerItem; up?: boolean; onAccess?: (p: PartnerItem) => void; onEdit?: (p: PartnerItem) => void; onStop?: (p: PartnerItem) => void }) {
+function RowMenu({ p, up = false, onAccess, onEdit, onPredely, onStop }: { p: PartnerItem; up?: boolean; onAccess?: (p: PartnerItem) => void; onEdit?: (p: PartnerItem) => void; onPredely?: (p: PartnerItem) => void; onStop?: (p: PartnerItem) => void }) {
   return (
     <Dropdown.Root>
       <Dropdown.DotsButton className="flex size-11 items-center justify-center md:size-8" />
@@ -65,6 +65,7 @@ function RowMenu({ p, up = false, onAccess, onEdit, onStop }: { p: PartnerItem; 
         <Dropdown.Menu aria-label={`Действия: ${p.name}`}>
           {onAccess && <Dropdown.Item onAction={() => onAccess(p)}>Вход в кабинет</Dropdown.Item>}
           {onEdit && <Dropdown.Item onAction={() => onEdit(p)}>Изменить пакет</Dropdown.Item>}
+          {onPredely && <Dropdown.Item onAction={() => onPredely(p)}>Пределы API</Dropdown.Item>}
           <Dropdown.Item href={`/admin/partners/${encodeURIComponent(p.id)}`}>Начисления</Dropdown.Item>
           <Dropdown.Item href="/admin/scheta">Выставленные счета</Dropdown.Item>
           {onStop && (
@@ -78,9 +79,9 @@ function RowMenu({ p, up = false, onAccess, onEdit, onStop }: { p: PartnerItem; 
   );
 }
 
-type Props = { onAdd?: () => void; onEdit?: (p: PartnerItem) => void; onAccess?: (p: PartnerItem) => void; onStop?: (p: PartnerItem) => void; reloadKey?: number; notice?: string | null };
+type Props = { onAdd?: () => void; onEdit?: (p: PartnerItem) => void; onAccess?: (p: PartnerItem) => void; onPredely?: (p: PartnerItem) => void; onStop?: (p: PartnerItem) => void; reloadKey?: number; notice?: string | null };
 
-export function PartnersView({ onAdd, onEdit, onAccess, onStop, reloadKey = 0, notice = null }: Props) {
+export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloadKey = 0, notice = null }: Props) {
   const [items, setItems] = useState<PartnerItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
@@ -225,7 +226,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onStop, reloadKey = 0, n
                     <Table.Cell className="whitespace-nowrap px-3 text-tertiary">{p.mail}</Table.Cell>
                     <Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
                       <div className="flex items-center justify-end">
-                        <RowMenu p={p} onAccess={onAccess} onEdit={onEdit} onStop={onStop} />
+                        <RowMenu p={p} onAccess={onAccess} onEdit={onEdit} onPredely={onPredely} onStop={onStop} />
                       </div>
                     </Table.Cell>
                   </Table.Row>
@@ -266,7 +267,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onStop, reloadKey = 0, n
                     Вход
                   </Button>
                 )}
-                <RowMenu p={p} up onStop={onStop} />
+                <RowMenu p={p} up onPredely={onPredely} onStop={onStop} />
               </div>
             )}
           </section>

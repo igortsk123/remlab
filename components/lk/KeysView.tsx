@@ -127,9 +127,16 @@ export function KeysView() {
           <div>
             <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Ключи сайта</div>
             <p className="mt-1 max-w-[65ch] text-sm text-tertiary">Ключ нужен сайту, чтобы отправлять планировки. Виден один раз — при создании: потерянный не вернуть, создайте новый.</p>
+            <p className="mt-1 text-sm text-tertiary">Действующих ключей: {active} из {data.keysMax}</p>
           </div>
-          <Button size="md" color="primary" onPress={() => setCreating(true)} className="w-full sm:w-auto">Создать ключ</Button>
+          <Button size="md" color="primary" onPress={() => setCreating(true)} isDisabled={active >= data.keysMax} className="w-full sm:w-auto">Создать ключ</Button>
         </div>
+        {active >= data.keysMax && (
+          <div role="status" className="rounded-lg border border-[var(--color-yellow-300)] bg-[var(--color-bg-warning-primary)] p-4">
+            <p className="text-sm font-semibold text-primary">Новый ключ создать нельзя</p>
+            <p className="mt-0.5 text-sm text-tertiary">Достигнут предел. Отзовите ненужный ключ или напишите нам — мы увеличим.</p>
+          </div>
+        )}
         {data.keys.length === 0 ? (
           <div className="rounded-lg bg-secondary p-4">
             <p className="text-sm font-semibold text-primary">Ключей пока нет</p>
