@@ -176,7 +176,7 @@ def stroki_trat(env=os.environ, now: float | None = None) -> list:
     except Exception:  # noqa: BLE001
         zhdem = 660.0
     for r in syrye:
-        if r.get('vid') == 'nachalo' and r.get('id') not in zakryto and now - float(r.get('t') or 0) > zhdem:
+        if r.get('vid') == 'nachalo' and r.get('id') not in zakryto and now - float(r.get('t') or 0) > min(zhdem, float(r.get('srok_s') or zhdem) + 90):   # срок вниз: у вызова свой срок, он записан в «начат»
             rows.append({'vid': 'vyzov', 'zadanie': r.get('zadanie') or '', 'id': r.get('id'), 'nachalo_id': r.get('id'), 'model': r.get('model'), 'input': int(r.get('vhod_tokenov') or 0),
                          'output': 0, 'cache_read': 0, 'cache_write': 0, 'usd': float(r.get('ocenka_usd') or 0.0), 'ok': False, 'ocenka': True, 'perehod': bool(r.get('perehod')),
                          'oshibka': 'оборван до записи расхода (процесс убит по сроку); расход — оценка по входу', 't': r.get('t')})
@@ -319,12 +319,22 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
     key = key_get()
     if not key:
         return _otkaz(model, 'API Vercel: нет ключа %s' % KEY_NAME)
+    srok_fakt = float(r['srok_s'])
+    try:
+        import srok_vniz
+        ost = srok_vniz.ostalos(env)
+    except ImportError:
+        ost = None
+    if ost is not None:                                                                  # срок вниз (Z120): поток не должен жить дольше, чем раннер агента; до крайнего часа мало — не платим
+        srok_fakt = min(srok_fakt, ost - float(r.get('srok_zapas_s') or 0))
+        if srok_fakt < float(r.get('srok_min_api_s') or 0):
+            return _otkaz(model, 'API Vercel: не успеваем — до срока вызова осталось %d с' % ost)
     body = telo(msg, _arg(argv, '--system-prompt'), _arg(argv, '--effort'), r, env)
     out = {'id': None, 'text': [], 'usage': {}, 'stop_reason': None, 'konec': False}
     why = None
     cid = uuid.uuid4().hex
     vt = vhod_tokenov(msg, _arg(argv, '--system-prompt'))
-    zapisat({'vid': 'nachalo', 'zadanie': env.get('TRIAL_OPUS_ZADANIE') or '', 'id': cid, 'model': body['model'], 'perehod': perehod, 'vhod_tokenov': vt,
+    zapisat({'vid': 'nachalo', 'zadanie': env.get('TRIAL_OPUS_ZADANIE') or '', 'id': cid, 'model': body['model'], 'perehod': perehod, 'vhod_tokenov': vt, 'srok_s': round(srok_fakt),
              'ocenka_usd': round(vt * r['ceny_za_1m_usd']['input'] / 1e6, 6)}, env)      # до запроса: убьют процесс — расход всё равно виден (stroki_trat)
     box: list = []
     srok = [False]
@@ -336,7 +346,7 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
                 x.close()
             except Exception:  # noqa: BLE001
                 pass
-    taimer = threading.Timer(float(r['srok_s']), _srok_vyshel)
+    taimer = threading.Timer(srok_fakt, _srok_vyshel)
     taimer.daemon = True
     taimer.start()
     try:
@@ -344,7 +354,7 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
                                      headers={'Authorization': 'Bearer %s' % key, 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01'})
         with opener(req, timeout=300) as resp:
             box.append(resp)
-            chitat_potok(resp, out, time.time() + float(r['srok_s']))
+            chitat_potok(resp, out, time.time() + srok_fakt)
     except urllib.error.HTTPError as e:
         # слова «quota» / «rate limit» — по ним `opus_agent` откладывает задание («очередь занята»), а не проваливает
         slovo = {402: ': нет денег на счёте (quota)', 429: ': rate limit'}.get(e.code)

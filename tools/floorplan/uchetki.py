@@ -610,6 +610,15 @@ def ne_zapustilas(tries: list[dict]) -> str:
     return 'программа claude не запустилась: ' + '; '.join('%s — %s (запусков %d)' % (t['uchetka'], t['oshibka'], t['zapuskov']) for t in tries if t['itog'] == 'net_programmy')
 
 
+def _ostalos(env, now: float | None = None) -> float | None:
+    """Секунд до крайнего часа вызова (srok_vniz) | None — часа нет или модуль не лёг рядом (старый снимок): срок не ограничиваем, как до Z120."""
+    try:
+        import srok_vniz
+    except ImportError:
+        return None
+    return srok_vniz.ostalos(env, now)
+
+
 def run_claude(args: list[str], data: str | None, rules: dict | None = None, env=None, run=subprocess.run, now: float | None = None) -> tuple[int, str, str]:
     """Один вызов claude с перебором. → (rc, stdout, stderr). Лимит/ssh-обрыв/нет программы (после повторов) — следующая учётка; прочий сбой и успех — сразу потребителю.
     Запрос вызова в журнал не пишется."""
@@ -635,6 +644,11 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
     tries, p, vzyata = [], None, None
     for name in order:
         a = by[name]
+        if tries:                                      # срок вниз (Z120): прежняя учётка упала, а до крайнего часа вызова мало — следующую не начинаем, потребитель уходит на API
+            left, need = _ostalos(env, now), float(rules.get('srok_min_uchetke_s') or 0)
+            if left is not None and need and left < need:
+                tries.append({'uchetka': name, 'itog': 'net_vremeni', 'prichina': 'осталось %d с до срока вызова, на чтение нужно не меньше %d с' % (left, need)})
+                break
         q, mimo, why = zapustit(a, args, rules, env, run, input=data, capture_output=True, text=True, timeout=None, preexec_fn=_die_with_parent)
         if q is None:
             tries.append({'uchetka': name, 'itog': 'net_programmy', 'rc': None, 'zapuskov': mimo, 'oshibka': why, 'prichina': 'программа claude не запустилась'})

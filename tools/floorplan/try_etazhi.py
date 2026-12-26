@@ -43,6 +43,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'ops'))
 sys.path.insert(0, str(HERE))
 import povtor_zapisi as PZ  # noqa: E402 — повтор записи стенда (Z101): без TRIAL_POVTOR_ZAPISI ничего не меняет
+import srok_vniz as SV  # noqa: E402 — срок вниз (Z120): крайний час агента для учёток и API
 
 ZHIVOY_DEFAULT = '~/remlab-logs/etazhi-walls/voronka/ZHIVOY'   # строка 1 — папка снимка (от папки указателя), строка 2 — sha256 его SHA256SUMS
 RUNNER = 'run_sb100.agent.py'
@@ -1668,7 +1669,7 @@ def agent_step(ctx: Ctx) -> int:
             with open(ctx.root / 'runner.log', 'ab') as out:     # своя группа процессов: при обрыве останавливаем агента вместе с его `claude`, и только его
                 # `_env(…)` — прямо здесь: договор снимка (`snimok_dogovor.py`) читает переменные из вызова `_env` в agent_step.
                 # Повтор записи стенда (Z101): `PZ.env_agenta()` — заглушка вместо `claude` и счётчика лимита; режим выкл — пусто, как было.
-                p = subprocess.Popen(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **PZ.env_agenta()), stdout=out, stderr=subprocess.STDOUT,
+                p = subprocess.Popen(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **SV.env_agenta(agent_srok_s(), t_a), **PZ.env_agenta()), stdout=out, stderr=subprocess.STDOUT,
                                      start_new_session=True)
                 zapisat_runner(ctx, p)                          # pid раннера на диск: следующая попытка задания (аренда потеряна, воркер убит) остановит осиротевший
                 _AGENTS_LIVE.append(p)                          # агент фоном: его SIGTERM-обработчик гасит и эту (отдельную) группу — иначе `claude` остался бы

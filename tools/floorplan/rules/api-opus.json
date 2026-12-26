@@ -13,6 +13,9 @@
   "_max_tokens_why": "потолок выхода вместе с рассуждениями — как у high в rules/opus_agent.json",
   "srok_s": 570,
   "_srok_why": "обёртку убивают через 600 с (opus_agent.TIMEOUT): обрываем сами раньше, чтобы успеть записать расход",
+  "srok_zapas_s": 20,
+  "srok_min_api_s": 60,
+  "_srok_vniz_why": "Срок вниз (Z120, tools/floorplan/srok_vniz.py): раннер ставит TRIAL_OPUS_DO — час, когда убьют агента. Поток API живёт min(srok_s, осталось - srok_zapas_s), чтобы успеть записать расход до убийства; осталось-запас меньше srok_min_api_s — вызова нет, деньги не тратим (честный отказ: не успеваем). Нет TRIAL_OPUS_DO — как было, srok_s.",
   "ceny_za_1m_usd": {"input": 4.0, "output": 20.0, "cache_read": 0.2, "cache_write": 5.0},
   "_ceny_why": "единственное место цен Opus 5.5 по API: GET https://ai-gateway.vercel.sh/v1/models, прочитано 14.12.2026 (anthropic/claude-opus-5.5)"
 }
