@@ -390,3 +390,106 @@ def test_vidimoe_klyuch_cli_peredayot_porog_20(monkeypatch):
 if __name__ == '__main__':
     import pytest
     raise SystemExit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))
+
+
+# ───────────── мерка: окно по ткани (Z116, шаг 1: крапинка букле и сетка — не пятно) ─────────────
+def _plita(n=60, shag=1.0):
+    """Плоскость n×n граней (центры на сетке) → xyz (n*n, 3)."""
+    ix, iy = np.meshgrid(np.arange(n) * shag, np.arange(n) * shag)
+    return np.stack([ix.ravel(), iy.ravel(), np.zeros(n * n)], 1)
+
+
+def test_okno_srednee_k1_kak_est_i_okno_usrednyaet_krapinku():
+    xyz = _plita(20)
+    lab = np.tile(np.array([80.0, 0.0, 0.0]), (len(xyz), 1))
+    lab[::7, 0] = 20.0                                                   # крапинка: каждая 7-я грань тёмная
+    assert K.okno_srednee(lab, np.ones(len(lab)), xyz, 1) is lab         # k ≤ 1 — те же краски
+    sm = K.okno_srednee(lab, np.ones(len(lab)), xyz, 16)
+    assert sm[:, 0].std() < lab[:, 0].std() / 3 and 60 < sm[:, 0].min() and sm[:, 0].max() <= 80    # окно сгладило: между светлым и тёмным
+
+
+def test_rasstoyanie_do_smesi_tochka_otrezok_treugolnik():
+    c1 = np.array([[50.0, 0, 0]])
+    assert abs(K.rasstoyanie_do_smesi(np.array([[50.0, 30, 40]]), c1)[0] - 50) < 1e-9                       # один центр — расстояние до точки
+    c2 = np.array([[90.0, 0, 0], [10.0, 0, 0]])
+    d = K.rasstoyanie_do_smesi(np.array([[50.0, 0, 0], [50.0, 12, 0], [120.0, 0, 0]]), c2)
+    assert d[0] < 1e-9 and abs(d[1] - 12) < 1e-9 and abs(d[2] - 30) < 1e-9                                  # середина отрезка — смесь; сбоку 12; за концом — до конца
+    c3 = np.array([[90.0, 0, 0], [10.0, 0, 0], [50.0, 60, 0]])
+    d = K.rasstoyanie_do_smesi(np.array([[50.0, 20, 0], [50.0, 20, 15], [50.0, -20, 0]]), c3)
+    assert d[0] < 1e-9 and abs(d[1] - 15) < 1e-9 and abs(d[2] - 20) < 1e-9                                  # внутри треугольника — смесь; над плоскостью 15; вне — до ребра
+
+
+def _model_s_krapinkoj(dolya, kusok):
+    """Плита 60×60 граней цвета L=80; `dolya` граней — L=30: либо россыпью (kusok=False), либо одним куском (kusok=True)."""
+    n = 60
+    xyz = _plita(n)
+    lab = np.tile(np.array([80.0, 0.0, 0.0]), (n * n, 1))
+    m = int(round(dolya * n * n))
+    if kusok:
+        lab[:m, 0] = 30.0
+    else:
+        lab[np.linspace(0, n * n - 1, m).astype(int), 0] = 30.0
+    return xyz, lab, np.ones(n * n)
+
+
+def test_pyatna_okno_krapinka_ne_pyatno_a_krupnoe_pyatno_pyatno():
+    xyz, lab, ar = _model_s_krapinkoj(0.06, kusok=False)
+    assert len(K.tsentry_materialov(lab, ar)) == 1                       # 6 % — меньше доли материала
+    assert abs(K.dolya_pyaten(lab, ar) - 0.06) < 0.002                   # по одной грани — крапинка считается пятном (как было)
+    assert K.dolya_pyaten_okno(lab, ar, xyz, 32) < 0.005                 # по окну ткани — нет
+    xyz, lab, ar = _model_s_krapinkoj(0.06, kusok=True)                  # то же 6 %, но ОДНИМ куском 216 граней — это пятно
+    assert K.dolya_pyaten_okno(lab, ar, xyz, 32) > 0.03
+    assert abs(K.dolya_pyaten_okno(lab, ar, xyz, 1) - K.dolya_pyaten(lab, ar)) < 1e-12     # k ≤ 1 — прежняя мерка
+
+
+def test_pyatna_okno_cherno_beloe_bukle_mezhdu_materialami_ne_pyatno_a_chuzhoj_cvet_da():
+    n = 60
+    xyz = _plita(n)
+    rng = np.random.default_rng(7)
+    lab = np.tile(np.array([90.0, 0.0, 0.0]), (n * n, 1))
+    lab[rng.random(n * n) < 0.45, 0] = 12.0                              # два материала вперемешку (45 % тёмных) — оба больше 8 %
+    ar = np.ones(n * n)
+    assert len(K.tsentry_materialov(lab, ar)) == 2
+    assert K.dolya_pyaten_okno(lab, ar, xyz, 32) < 0.01                  # окно — смесь на отрезке между центрами
+    lab[:300, :] = [55.0, 60.0, 40.0]                                    # красное пятно сплошным куском 300 граней (8 %)
+    assert K.dolya_pyaten_okno(lab, ar, xyz, 32, min_dolya=0.2) > 0.03   # красное — вне отрезка между чёрным и белым (порог материала 20 %: само пятно материалом не стало) — пятно
+
+
+def test_merka_pyaten_beryot_okno_iz_parametrov_shaga():
+    xyz, lab, ar = _model_s_krapinkoj(0.06, kusok=False)
+    F = np.arange(len(xyz) * 3).reshape(-1, 3)
+    V = np.repeat(xyz, 3, 0)                                             # у каждой грани три совпавшие вершины: центр грани = её точка
+    g = {'V': V, 'F': F, 'area': ar}
+    assert K.merka_pyaten(g, lab, {**P, 'okno_granej': 32}) < 0.005
+    assert abs(K.merka_pyaten(g, lab, {**P, 'okno_granej': 0}) - 0.06) < 0.002      # 0 — по одной грани, как раньше
+    assert K.DEFAULTS['okno_granej'] >= 16
+
+
+def test_okno_srednee_vzveshivaet_po_ploshchadi():
+    xyz = np.array([[0.0, 0, 0], [1.0, 0, 0], [2.0, 0, 0]])
+    lab = np.array([[0.0, 0, 0], [0.0, 0, 0], [100.0, 0, 0]])
+    sm = K.okno_srednee(lab, np.array([1.0, 1.0, 8.0]), xyz, 3)
+    assert abs(sm[0, 0] - 80.0) < 1e-9                                   # большая грань весит 8 из 10 — не 1 из 3
+
+
+def test_pyatna_okno_ne_vyshe_prezhnej_melkoe_pyatno_ne_razdutoe_oknom():
+    xyz, lab, ar = _model_s_krapinkoj(0.006, kusok=True)                 # пятно 21 грань: окно в 32 грани размазало бы его на соседей
+    staroe = K.dolya_pyaten(lab, ar)
+    novoe = K.dolya_pyaten_okno(lab, ar, xyz, 32)
+    assert novoe <= staroe + 1e-12 and abs(staroe - 0.006) < 0.001
+    for dolya, kusok in ((0.02, True), (0.06, False), (0.2, True)):
+        xyz, lab, ar = _model_s_krapinkoj(dolya, kusok)
+        assert K.dolya_pyaten_okno(lab, ar, xyz, 32) <= K.dolya_pyaten(lab, ar) + 1e-12
+
+
+def test_pyatna_okno_seraya_krapinka_mezhdu_chernym_i_belym_smes_a_ne_pyatno():
+    n = 60
+    xyz = _plita(n)
+    rng = np.random.default_rng(11)
+    u = rng.random(n * n)
+    lab = np.tile(np.array([90.0, 0.0, 0.0]), (n * n, 1))
+    lab[u < 0.36, 0] = 12.0                                              # белое 60 % (медиана — оно), чёрное 36 % — два материала
+    lab[u > 0.96, 0] = 50.0                                              # 4 % серой крапинки: не материал (< 8 %), от обоих центров дальше ΔE 10
+    ar = np.ones(n * n)
+    assert len(K.tsentry_materialov(lab, ar)) == 2 and K.dolya_pyaten(lab, ar) > 0.03
+    assert K.dolya_pyaten_okno(lab, ar, xyz, 32) < 0.005                 # окно серой с чёрным и белым — на отрезке между центрами

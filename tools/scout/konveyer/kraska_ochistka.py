@@ -76,6 +76,7 @@ DEFAULTS = {
     'setka_tolshina_dolya': 0.3,
     'setka_min_dolya': 0.01,   # решётка — область не меньше этой доли текстуры (швы и точки меньше)
     'pyatno_de': 10.0,        # мерка: «пятно» — грань дальше этого ΔE от всех центров материалов модели
+    'okno_granej': 32,        # мерка: цвет грани — среднее по этому числу ближайших граней (окно по ткани: крапинка букле, сетка, зерно — не пятно); 0/1 — по одной грани, как раньше
     'svetlee_zapas': 5.0,      # мерка: «светлее фото» — выше 97-й доли фото больше чем на столько L
     'vybros_porog': 15.0,      # мерка: «тёмный выброс» — темнее локальной медианы больше чем на столько L (на `relef_porog` — по умолчанию то же число)
 }
@@ -387,6 +388,75 @@ def dolya_pyaten(lab: np.ndarray, area: np.ndarray, de: float = 10.0, min_dolya:
     return float(area[d > de].sum() / max(float(area.sum()), 1e-12))
 
 
+def okno_srednee(lab: np.ndarray, area: np.ndarray, xyz: np.ndarray, k: int, kusok: int = 100000) -> np.ndarray:
+    """Цвет грани, усреднённый по окну ткани: площадь-взвешенное среднее Lab по k ближайшим граням (центры граней xyz). Крапинка букле, сетка и зерно ткани —
+    это рисунок мельче окна: в среднем по окну он даёт смесь красок материала, а не «пятно» (Z116, шаг 1: мерка метила фактуру). Пятно крупнее окна остаётся. k ≤ 1 — как есть."""
+    if k <= 1 or len(lab) <= 1:
+        return lab
+    from scipy.spatial import cKDTree
+    tr = cKDTree(xyz)
+    k = min(int(k), len(lab))
+    out = np.empty_like(lab, dtype=float)
+    for i in range(0, len(lab), kusok):                                  # кусками: 700 тыс. граней × k × 3 — иначе гигабайты
+        _d, nb = tr.query(xyz[i:i + kusok], k=k, workers=-1)
+        w = area[nb]
+        sw = np.maximum(w.sum(1), 1e-12)
+        for q in range(3):
+            out[i:i + kusok, q] = (lab[nb, q] * w).sum(1) / sw
+    return out
+
+
+def rasstoyanie_do_smesi(lab: np.ndarray, centry: np.ndarray) -> np.ndarray:
+    """ΔE от цвета до ближайшей точки выпуклой оболочки центров материалов (1 центр — точка, 2 — отрезок, 3 — треугольник): окно, где перемешаны два материала
+    ткани (чёрно-белое букле), лежит между их центрами и не пятно."""
+    c = np.asarray(centry, float)
+    d = np.linalg.norm(lab - c[0], axis=1)
+    def otrezok(a, b):
+        ab = b - a
+        t = np.clip(((lab - a) @ ab) / max(float(ab @ ab), 1e-12), 0.0, 1.0)
+        return np.linalg.norm(lab - (a + t[:, None] * ab), axis=1)
+    for i in range(len(c)):
+        for j in range(i + 1, len(c)):
+            d = np.minimum(d, otrezok(c[i], c[j]))
+    if len(c) >= 3:
+        a, b, cc = c[0], c[1], c[2]
+        n = np.cross(b - a, cc - a)
+        nn = float(np.linalg.norm(n))
+        if nn > 1e-9:
+            n = n / nn
+            h = (lab - a) @ n
+            pr = lab - h[:, None] * n
+            v0, v1 = b - a, cc - a
+            d00, d01, d11 = float(v0 @ v0), float(v0 @ v1), float(v1 @ v1)
+            v2 = pr - a
+            d20, d21 = v2 @ v0, v2 @ v1
+            den = d00 * d11 - d01 * d01
+            if abs(den) > 1e-12:
+                bv = (d11 * d20 - d01 * d21) / den
+                bw = (d00 * d21 - d01 * d20) / den
+                vnutri = (bv >= 0) & (bw >= 0) & (bv + bw <= 1)
+                d = np.where(vnutri, np.minimum(d, np.abs(h)), d)
+    return d
+
+
+def dolya_pyaten_okno(lab: np.ndarray, area: np.ndarray, xyz: np.ndarray, k: int = 32, de: float = 10.0, min_dolya: float = 0.08, maks: int = 3) -> float:
+    """Доля пятен без фактуры ткани: центры материалов — по краскам граней как есть (tsentry_materialov), а каждая грань сравнивается СВОИМ ОКНОМ из k ближайших граней
+    (среднее Lab), и расстояние — до смеси центров (отрезок/треугольник), не до одного центра. Пятно = грань дальше ΔE от всех центров И её окно дальше от смеси: окно только снимает пятна, мерка не бывает выше прежней. Пятно крупнее окна остаётся. k ≤ 1 — прежняя мерка."""
+    if k <= 1:
+        return dolya_pyaten(lab, area, de, min_dolya, maks)
+    c = tsentry_materialov(lab, area, de, min_dolya, maks)
+    sm = okno_srednee(lab, area, xyz, k)
+    d_okno = rasstoyanie_do_smesi(sm, c)
+    d_gran = np.linalg.norm(lab[:, None, :] - c[None, :, :], axis=2).min(1)
+    pyatno = (d_gran > de) & (d_okno > de)           # окно только СНИМАЕТ пятна (крапинку, сетку), не добавляет: грань у центра материала не станет пятном из-за соседей
+    return float(area[pyatno].sum() / max(float(area.sum()), 1e-12))
+
+
+def merka_pyaten(g: dict, lab: np.ndarray, P: dict) -> float:
+    """Доля пятен для мерки шага: окно по ткани (P okno_granej граней) вокруг центра каждой грани g, пороги — из P."""
+    return dolya_pyaten_okno(lab, g['area'], g['V'][g['F']].mean(1), int(P['okno_granej']), P['pyatno_de'], P['centr_min_dolya'], int(P['centr_max']))
+
+
 def izmerit(g: dict, foto_px: np.ndarray, kamery, rules: dict, metki: np.ndarray, P: dict, tex: np.ndarray | None = None) -> dict:
     """Числа мерки на текстуре `tex` (по умолчанию — исходной): пятна, «нет на фото», светлее фото, тёмные выбросы рельефа."""
     import color_fidelity as CF
@@ -402,7 +472,7 @@ def izmerit(g: dict, foto_px: np.ndarray, kamery, rules: dict, metki: np.ndarray
     cap = float(np.percentile(foto_px[:, 0], P['blesk_percentil'])) + P['svetlee_zapas']
     dev, _med = relef_otklonenie(L, P['relef_okno'])
     nv = max(int(vse.sum()), 1)
-    return {'доля_пятен': round(dolya_pyaten(lab, g['area'], P['pyatno_de'], P['centr_min_dolya'], int(P['centr_max'])), 4), 'нет_на_фото': round(float(ex.sum()), 4),
+    return {'доля_пятен': round(merka_pyaten(g, lab, P), 4), 'нет_на_фото': round(float(ex.sum()), 4),
             'светлее_фото': round(float((vse & (L > cap)).sum()) / nv, 4), 'тёмных_выбросов': round(float((vse & (dev > P['vybros_porog'])).sum()) / nv, 4)}
 
 
