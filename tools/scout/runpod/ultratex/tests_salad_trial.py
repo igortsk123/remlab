@@ -166,6 +166,7 @@ def args(tmp, sh, inp, jobs, **kw):
 
 
 LEDGER = []
+SEEN_MIN = []                                                         # min_vram_gb, с которым проба просила класс карты (Z116)
 
 
 def drive(tmp, jobs, price=0.6, ready_after=120.0, job_s=200.0, fail=False, head=lambda u, t='': 200, running_after=60.0, stuck=False, silent=False, started_delay=0.0,
@@ -174,7 +175,10 @@ def drive(tmp, jobs, price=0.6, ready_after=120.0, job_s=200.0, fail=False, head
     clock = Clock()
     mg, br = MG(), BR(clock, running_after, started_delay)
     globals()['CLK'] = clock                                         # часы последнего прогона: тест затвора подменяет S.time.time
-    KD.gpu_class = lambda MG_, name, tier, fetch=None, min_vram_gb=None: ('cls-5090', price)      # профиль ultratex несёт порог видеопамяти (Z116) — подставной его принимает
+    def _gpu_class(MG_, name, tier, fetch=None, min_vram_gb=None):
+        SEEN_MIN.append(min_vram_gb)                                  # профиль ultratex несёт порог видеопамяти (Z116): подставной его принимает и запоминает — тест ниже сверяет, что проба его передала
+        return 'cls-5090', price
+    KD.gpu_class = _gpu_class
     LEDGER.clear()
     orig_api = mg.api
 
@@ -235,6 +239,7 @@ with tempfile.TemporaryDirectory() as tmp:
         rc, summ, out, mg, br = drive(tmp, 'a,b')
     finally:
         GW.post_fail = 0
+    check(SEEN_MIN and all(m == 32 for m in SEEN_MIN), f'проба ultratex просит класс карты с порогом видеопамяти 32 ГБ из профиля (Z116): {SEEN_MIN}')
     st = {k: v.get('status') for k, v in summ.get('jobs', {}).items()}
     check(st == {'a': 'done', 'b': 'done'} and summ.get('post_timeouts') and summ['post_timeouts'][0]['key'] == 'a' and 'один повтор в конец очереди' in out,
           'POST без ответа, воркер задание не видит → не провал: один повтор в конец очереди, оба готовы')

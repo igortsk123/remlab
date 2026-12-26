@@ -280,6 +280,7 @@ shag python tools/scout/salad/tests_studio_bg.py
 shag python tools/scout/salad/tests_tier_ladder.py
 shag python tools/scout/salad/tests_topview_step.py
 shag python tools/scout/salad/tests_view_guard.py
+shag python tools/scout/salad/tests_vram32.py
 shag python tools/scout/salad/trellis/graf_k6.py --check
 shag python tools/scout/salad/trellis/tests_a1_tone.py
 shag python tools/scout/salad/trellis/tests_ab_tint.py

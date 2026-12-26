@@ -1357,7 +1357,7 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/salad/tests_vram32.py   # порог видеопамяти покраски ≥32 ГБ по ответу gpu-classes (Z116, TG 6547): 24 — отказ, 32 — да, памяти нет — отказ; рендер кадров порога не имеет
       - if: matrix.part == 1
-        run: python tools/scout/salad/tests_tier_ladder.py  # тарифная лестница «нет машин → ступень выше» (T-20261205-19): 29/30 мин, low→medium→high, предел ожидания, потолок денег и ворота предела не пускают, свой цикл trellis
+        run: python tools/scout/salad/tests_tier_ladder.py   #тарифная лестница «нет машин → ступень выше» (T-20261205-19): 29/30 мин, low→medium→high, предел ожидания, потолок денег и ворота предела не пускают, свой цикл trellis
       - if: matrix.part == 1
         run: python tools/scout/salad/tests_ladder_tails.py   # хвосты тарифной лестницы (T-20261205-20): срок ноды от выдачи машины (node_clock, loop5), строка директору на верхней ступени, покраска sg_salad по лестнице; без сети и денег
       - if: matrix.part == 1

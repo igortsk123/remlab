@@ -77,5 +77,20 @@ check('min_vram_gb' not in json.dumps(render), 'salad-render.json (кадры) �
 bad = dict(prof['ultratex'], card='RTX 4090 (24 GB)', card_fallbacks=[])
 check(any('min_vram_gb' in p for p in KD.profile_problems(bad)) if hasattr(KD, 'profile_problems') else True, 'профиль с порогом 32 и картой 24 ГБ — замечание')
 
+# 6. лестница тарифов (tier_climb_check) и передача порога (_vram_kw): профиль с порогом 32 — класс 24 ГБ «цены нет», класс 32 ГБ — цена есть; без порога в профиле — как прежде
+check(KD._vram_kw({'min_vram_gb': 32}) == {'min_vram_gb': 32} and KD._vram_kw({}) == {} and KD._vram_kw(None) == {}, '_vram_kw: порог из профиля передаётся, нет порога — пусто')
+_get_json_bak = KD._get_json
+KD._get_json = lambda url, headers=None, timeout=60: {'items': ITEMS}          # ответ gpu-classes без сети
+try:
+    p32 = {'card': 'RTX 4090 (24 GB)', 'min_vram_gb': 32, 'expect': {'job_s': 100}}
+    pr24, why24 = KD.tier_climb_check(MGfake, 'RTX 4090 (24 GB)', p32, 'old', lambda t: 'new', [])('low')
+    check(pr24 is None and 'цены карты' in why24, f'лестница: профиль с порогом 32 и класс 24 ГБ — цены нет, подъём отказан ({why24[:60]})')
+    pr32, _why32 = KD.tier_climb_check(MGfake, 'RTX 5090 (32 GB)', dict(p32, card='RTX 5090 (32 GB)'), 'old', lambda t: 'new', [])('low')
+    check(pr32 == 0.4, f'лестница: класс 32 ГБ — цена есть ({pr32})')
+    pr_no, _w = KD.tier_climb_check(MGfake, 'RTX 4090 (24 GB)', {'card': 'RTX 4090 (24 GB)', 'expect': {'job_s': 100}}, 'old', lambda t: 'new', [])('low')
+    check(pr_no == 0.4, 'лестница: профиль без порога (рендер кадров) — класс 24 ГБ берётся, как прежде')
+finally:
+    KD._get_json = _get_json_bak
+
 print('\nИТОГ:', 'ВСЁ ЗЕЛЁНОЕ' if not FAILS else f'ПРОВАЛЕНО {len(FAILS)}')
 sys.exit(1 if FAILS else 0)
