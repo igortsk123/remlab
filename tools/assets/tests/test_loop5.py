@@ -429,9 +429,20 @@ class T(unittest.TestCase):
             L._salad_items = lambda: calls.append('счёт') or []
             L.sweep_warm = lambda: calls.append('sweep') or True
             L.run_round = lambda *a, **k: calls.append('заход') or ([], [])
+            # Z147 (main красный на fa5a27cc5, scout-render (2)): папка запуска называется по минуте (`--run-id` по умолчанию «ЧЧММ»), а тест зовёт main() дважды и читает
+            # отчёт первого запуска. Медленный раннер перешагнул минуту между вызовами → второй запуск писал в другую папку, `allow_old` в первом остался None.
+            # Минуту здесь ТИКАЕТ на каждый вызов (худший случай всегда), а `--run-id` задан явно — тест от часов не зависит.
+            real_strftime, tik = L.time.strftime, [0]
+
+            def strftime_tik(fmt, *a):
+                if fmt == '%H%M':
+                    tik[0] += 1
+                    return f'10{tik[0]:02d}'
+                return real_strftime(fmt, *a)
+            L.time.strftime = strftime_tik
             try:
                 with self.assertRaises(SystemExit) as e:
-                    L.main(['--code-ref', 'HEAD', '--from', '08', '--rules', rp])
+                    L.main(['--code-ref', 'HEAD', '--from', '08', '--rules', rp, '--run-id', 'origin-gate'])
                 self.assertEqual(e.exception.code, 3)
                 self.assertEqual(calls, [])                                                 # ни чистки тёплых нод, ни живого счёта Salad, ни захода
                 checks = glob.glob(os.path.join(tmp, '**', 'origin-check.json'), recursive=True)
@@ -442,13 +453,15 @@ class T(unittest.TestCase):
                 self.assertTrue(rep['refused'])
                 with self.assertRaises(SystemExit):                                         # обход ключом: ворота открыты, дальше — свои остановки этого теста (счёт не прочитан/нет захода)
                     L._salad_items = lambda: (_ for _ in ()).throw(RuntimeError('нет сети'))
-                    L.main(['--code-ref', 'HEAD', '--from', '08', '--rules', rp, '--allow-old-origin', ALLOW_OLD])
+                    L.main(['--code-ref', 'HEAD', '--from', '08', '--rules', rp, '--allow-old-origin', ALLOW_OLD, '--run-id', 'origin-gate'])
                 self.assertEqual(calls, ['sweep'])                                          # ворота пропустили: дошли до чистки нод и чтения живого счёта
+                self.assertEqual(glob.glob(os.path.join(tmp, '**', 'origin-check.json'), recursive=True), checks, 'один run-id — одна папка, отчёт перезаписан')
                 rep = json.load(open(checks[0], encoding='utf-8'))
                 self.assertEqual(rep['allow_old'], ALLOW_OLD)
                 self.assertTrue(rep['bypass'])
             finally:
                 L._salad_items, L.sweep_warm, L.run_round = orig
+                L.time.strftime = real_strftime
 
     def test_queue_cmd_nodes_and_variant(self):
         r = L.load_rules()
