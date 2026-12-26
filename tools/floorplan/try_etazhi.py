@@ -1531,6 +1531,7 @@ def prepare_plans(ctx: Ctx, force: bool = False) -> None:
 def _env(ctx: Ctx, **kv) -> dict:
     env = {**os.environ, 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'PYTHONUNBUFFERED': '1',
            'LLM_GATEWAY_PODPISKA': 'sonnet'}                       # шлюз ответил ошибкой/«денег нет» — подписи листа читает Claude Sonnet по подписке (TG 7313)
+    env.update({k: str(v) for k, v in (getattr(ctx, 'popytka_env', None) or {}).items()})   # метка попытки (`popytka_postavit`): раннер снимка может сверить токен перед записью в run/
     env.update({k: str(v) for k, v in kv.items()})
     return env
 
@@ -1629,6 +1630,42 @@ def povtor_polozhit(ctx: Ctx) -> dict:
         raise EtazhiError('pipeline_error', False, f'etazhi: {e}') from None
 
 
+POPYTKA = '.popytka'                                            # `run/.popytka`: {job, nomer, token, pid, t0} — чья эта `run/` (Z120, совет советника § 4 «Папки»)
+
+
+def popytka_postavit(ctx) -> dict | None:
+    """Метка попытки ДО запуска агента: номер (1 + сколько раз `run/` уже уносили в сторону) и случайный токен. Токен и путь к метке уходят агенту в окружении
+    (`TRIAL_POPYTKA_TOKEN`, `TRIAL_POPYTKA_FILE`) — раннер снимка может сверять их перед записью в `run/`; сама проверка здесь, после агента (`popytka_proverit`).
+    Сбой записи — только журнал: метки нет — проверки нет, как было."""
+    import uuid
+    ctx.popytka, ctx.popytka_env = None, {}
+    try:
+        root = Path(ctx.root)
+        n = 1 + (sum(1 for e in root.iterdir() if e.name.startswith(RUN_BROSHENO)) if root.is_dir() else 0)
+        rec = {'job': ctx.job_id, 'nomer': n, 'token': uuid.uuid4().hex, 'pid': os.getpid(), 't0': round(time.time(), 1)}
+        Path(ctx.run).mkdir(parents=True, exist_ok=True)
+        _atomic(Path(ctx.run) / POPYTKA, json.dumps(rec, ensure_ascii=False))
+    except OSError as e:
+        log(f'агент: метка попытки не записана — {e}')
+        return None
+    ctx.popytka = rec
+    ctx.popytka_env = {'TRIAL_POPYTKA_FILE': str(Path(ctx.run) / POPYTKA), 'TRIAL_POPYTKA_TOKEN': rec['token'], 'TRIAL_POPYTKA_N': rec['nomer']}
+    return rec
+
+
+def popytka_proverit(ctx) -> None:
+    """После агента: `run/.popytka` всё ещё наша (тот же токен)? Нет (нет файла, другой токен) — `run/` унесли в сторону или её занял другой писатель: ответ этой попытки не берём
+    (иначе чужой `table.tsv` попал бы в результат этого задания) — повтор. Метки не ставили (`ctx.popytka` нет) — не проверяем."""
+    rec = getattr(ctx, 'popytka', None)
+    if not rec:
+        return
+    cur = _json(Path(ctx.run) / POPYTKA)
+    if not isinstance(cur, dict) or cur.get('token') != rec['token']:
+        who = cur.get('nomer') if isinstance(cur, dict) else None
+        log(f'агент: run/ принадлежит другой попытке (наша {rec["nomer"]}, в метке {who if who is not None else "нет метки"}) — ответ не берём')
+        raise EtazhiError('pipeline_error', True, f'etazhi: папка чтения занята другой попыткой задания (наша {rec["nomer"]}) — повтор')
+
+
 def agent_step(ctx: Ctx) -> int:
     """Агент по подписке → чистка → сверка → наложение → сторож: `run_sb100.agent.py` снимка на одном листе (вход — папка листа, выход — `<run>/<id>/opus/*`).
     Под общей очередью тяжёлых (1 ядро), потоки библиотек = 1. Пока агент читает — стадия «labels» (читается), как только ответ лёг — «walls» (проверяется)."""
@@ -1642,6 +1679,7 @@ def agent_step(ctx: Ctx) -> int:
     import try_effort                                           # T-20261130-effort-po-kachestvu: уровень размышления — по вердикту OpenCV листа, кодом (правило try-effort-po-kachestvu.json)
     ctx.effort = try_effort.resolve(ctx)
     gemini_dlya_opus(ctx)
+    popytka_postavit(ctx)                                       # метка «эта run/ — моя попытка» до раннера; после агента сверяем (popytka_proverit)
     cmd = [ctx.py, '-I', str(ctx.vdir / RUNNER), '--sheets-dir', str(ctx.plans), '--sheets', ctx.sid, '--reader', 'agent',
            '--agent-dir', str(ctx.vdir / 'tools' / 'floorplan'), '--agent-effort', ctx.effort['effort'], '--labels5', '--cap', '1', '--labels5-cap', f'{LABELS5_CAP_USD:.2f}',
            '--par', '1', '--snap', str(ctx.vdir), '--out', str(ctx.run)]
@@ -1682,6 +1720,7 @@ def agent_step(ctx: Ctx) -> int:
     finally:
         stop.set()
     ctx.t['agent'] = round(time.time() - t0 - ctx.t.get('slot_wait', 0.0), 1)
+    popytka_proverit(ctx)
     return rc
 
 
