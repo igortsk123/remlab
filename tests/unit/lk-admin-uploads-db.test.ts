@@ -117,16 +117,17 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
     await job("3", { partner: null, status: "queued", ago: "40 days" });
     await job("4", { partner: null, status: "done", ago: "1 second", key: false });
     const ids = async (qs: string) => (await body(`q=lkup-&${qs}`)).items.map((i) => i.id.slice(P.length)).sort();
-    expect(await ids("")).toEqual(["1", "2", "4"]);                  // по умолчанию — 30 дней
+    expect(await ids("")).toEqual(["1", "2", "3", "4"]);                  // по умолчанию — всё время: админ видит ВСЁ (Z144, TG 6004)
     expect(await ids("period=all")).toEqual(["1", "2", "3", "4"]);
+    expect(await ids("period=30d")).toEqual(["1", "2", "4"]);
     expect(await ids("period=7d")).toEqual(["1", "2", "4"]);
     expect(await ids("period=today")).toEqual(["1", "4"]);
     expect(await ids("status=failed")).toEqual(["1"]);
     expect(await ids(`partner=${pa}`)).toEqual(["1", "2"]);
-    expect(await ids("partner=none")).toEqual(["4"]);
+    expect(await ids("partner=none")).toEqual(["3", "4"]);
     expect(await ids("act=yes")).toEqual(["2"]);
-    expect(await ids("act=no")).toEqual(["1"]);                      // без ключа («открыта») ни в «активированы», ни в «не активированы»
-    expect(await ids("status=nonsense")).toEqual(["1", "2", "4"]);   // чужое значение = «все»
+    expect(await ids("act=no")).toEqual(["1", "3"]);                    // без ключа («открыта») ни в «активированы», ни в «не активированы»
+    expect(await ids("status=nonsense")).toEqual(["1", "2", "3", "4"]);   // чужое значение = «все»
     expect((await body("q=lkup-3&period=all")).items).toHaveLength(1);
     expect((await body("q=nothing-like-this")).items).toHaveLength(0);
     expect((await body("q=%25&period=all")).items).toHaveLength(0);  // «%» в поиске — просто символ, не маска
