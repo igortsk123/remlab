@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import katalog_psql as KP  # noqa: E402
 import mesh_photo as MP  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -115,8 +116,9 @@ def is_child(purpose: str | None) -> bool:
 
 # ---------------------------------------------------------------- база
 def _psql() -> list:
-    return ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', os.environ.get('REMLAB_DEVDB_NAME', 'remlab'),
-            '-q', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-F', FS, '-R', RS, '-P', 'null=' + NUL]
+    """Команда чтения каталога: `docker exec` в `remlab-devdb` (pakardev) или `REMLAB_CATALOG_PSQL_CMD` (воркер стенда без docker, Z142) — `katalog_psql`."""
+    return KP.psql_cmd(['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', os.environ.get('REMLAB_DEVDB_NAME', 'remlab')],
+                       ['-q', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-F', FS, '-R', RS, '-P', 'null=' + NUL])
 
 
 def parse(out: str) -> list:

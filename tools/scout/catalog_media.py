@@ -24,8 +24,10 @@ import os
 from reflink import direct as _direct     # ссылка в магазин строится ТЕМ ЖЕ кодом, что при
                                          # загрузке (раскрытие goto= + починка разделителя erid)
 
-PSQL = ["docker", "exec", "-i", "remlab-devdb", "psql", "-U", "remlab", "-d", os.environ.get("REMLAB_DEVDB_NAME", "remlab"),
-        "-q", "-v", "ON_ERROR_STOP=1", "-tAc"]
+import katalog_psql as _KP     # noqa: E402 — REMLAB_CATALOG_PSQL_CMD: воркер стенда без docker читает каталог по сети (Z142)
+
+PSQL = _KP.psql_cmd(["docker", "exec", "-i", "remlab-devdb", "psql", "-U", "remlab", "-d", os.environ.get("REMLAB_DEVDB_NAME", "remlab")],
+                    ["-q", "-v", "ON_ERROR_STOP=1", "-tAc"])
 _CACHE = None
 
 

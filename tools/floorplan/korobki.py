@@ -17,8 +17,17 @@ RULES = Path(__file__).resolve().parents[1] / 'scout' / 'rules' / 'try-korobki.j
 UNIT = {'cm': 1.0, 'm': 100.0, 'mm': 0.1}          # = plan_to_result.UNIT
 SQL = "select 'products:' || cat_role from products where in_stock and cat_role is not null"
 ROOMS = ('bedroom', 'hall')                        # = `opus_mebel_tur.load_catalog`: кровать, тумба прикроватная, обувница… лежат в room_catalog, не в products
-PSQL = ('docker', 'exec', '-e', 'PGOPTIONS=-c default_transaction_read_only=on', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab',
-        '-At', '-v', 'ON_ERROR_STOP=1')            # без `-c <запрос>`: запрос — `sql_rolej()`
+def _katalog_psql():
+    """`tools/scout/katalog_psql.py` по пути файла, БЕЗ вставки scout в sys.path (см. `sql_rolej`: модули комнат вставляют его в начало, и `import pipeline` берёт не тот файл)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('katalog_psql_korobki', Path(__file__).resolve().parents[1] / 'scout' / 'katalog_psql.py')
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+PSQL = tuple(_katalog_psql().psql_cmd(('docker', 'exec', '-e', 'PGOPTIONS=-c default_transaction_read_only=on', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab'),
+                                      ('-At', '-v', 'ON_ERROR_STOP=1')))   # без `-c <запрос>`: запрос — `sql_rolej()`; Z142: воркер стенда без docker — `REMLAB_CATALOG_PSQL_CMD`
 
 
 TUR = Path(__file__).resolve().parents[1] / 'scout' / 'rules' / 'opus-mebel-tur.json'   # `roli` — ОДИН список «тип → где искать товар», общий с турами
