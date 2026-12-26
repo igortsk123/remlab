@@ -86,7 +86,7 @@ describe("секрет — шифром ключа сервера", () => {
     const env = { PARTNER_SECRET_KEY: K1 };
     const a = seal("whsec_abc", "p-a", env);
     expect(a).toMatch(/^v2\.[0-9a-f]{8}\./);
-    expect(a).not.toContain("abc");
+    expect(a).not.toContain("whsec_");   // не «abc»: короткая подстрока случайно встречается в hex-ключе и base64 (пуш падал 26.12)
     expect(a).not.toContain("p-a");
     expect(seal("whsec_abc", "p-a", env)).not.toBe(a);
     expect(open(a, "p-a", env)).toBe("whsec_abc");
