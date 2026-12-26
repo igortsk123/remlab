@@ -55,6 +55,43 @@ SERVISY_STOROZHA = {
 }
 TIPY_SERVISOV = {t_ for sp in SERVISY_STOROZHA.values() for t_ in sp['tipy']}
 
+# CPU-машина Azure (Z154, владелец TG 6418/6420/6422): метка remlab-servis «2:…», размер не видеокарта — работает ПОСТОЯННО, платится кредитами; срок жизни «≤ N ч», «нет в заказах контроллера»
+# и «простой» к ней не применяются. Её сдерживает суточный потолок (10 долл./день) — при превышении только ❗, гасить её сторож не вправе (решение владельца).
+POSTOYANNYJ_NOMER = 2
+# Суточный потолок сервиса, долл.: свой для CPU и базы (слово владельца TG 6442: 1,5/день), у остальных — месячный потолок из файла порогов ÷ 30 × SUTKI_ZAPAS (запас на неровный расход).
+SUTKI_FIKS = {2: 10.0, 12: 1.5}
+SUTKI_ZAPAS = 3
+
+
+def postoyannaya(r):
+    return r.get('tip') == 'vm' and r.get('nomer') == POSTOYANNYJ_NOMER and r.get('sku') not in GPU_KLASS
+
+
+def potolok_sutok(n, porogi):
+    if n in SUTKI_FIKS:
+        return SUTKI_FIKS[n]
+    sp = SERVISY_STOROZHA.get(n)
+    m = (porogi.get('potolki') or {}).get(sp['potolok']) if sp else None
+    return m / 30 * SUTKI_ZAPAS if isinstance(m, (int, float)) and not isinstance(m, bool) and m > 0 else None
+
+
+def sutki_nad_potolkom(snimok, porogi):
+    """[(ресурс, № сервиса, расход за сегодня, суточный потолок)] — ресурсы сервиса плана (и постоянной CPU-машины), чей расход за сутки по СВЕЖЕМУ чтению уже ≥ потолка. Нет чтения или нет данных за сутки — пусто."""
+    ss = snimok.get('servisy_schet')
+    if not (ss and ss.get('ok')):
+        return []
+    sutki = {int(k): float(v) for k, v in (ss.get('sutki') or {}).items() if str(k).lstrip('-').isdigit()}
+    out = []
+    for r in snimok.get('resursy', []):
+        n = r.get('nomer')
+        sp = SERVISY_STOROZHA.get(n)
+        if not (postoyannaya(r) or (sp and r['tip'] in sp['tipy'])):
+            continue
+        potolok = potolok_sutok(n, porogi)
+        if potolok is not None and sutki.get(n, 0.0) >= potolok:
+            out.append((r, n, sutki[n], potolok))
+    return out
+
 # Права ключа сторожа в Azure (Z113, директор 22.12: ОДИН источник) — бот @RemLab_Azure_bot строит по ним роль сторожа на группе RemLab.
 # Действие сторожа → права Azure; роль = чтение + объединение. Новое действие сторожа — строкой сюда; роль обновится при новой вставке ключа.
 PRAVA_CHTENIYA = [
@@ -388,6 +425,9 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
     for r, nm, mes, potolok in servisy_nad_potolkom(snimok, porogi):           # потолок сервиса плана по счёту Azure (месяц)
         sp = SERVISY_STOROZHA[nm]
         dob(dict(r, nachalo=now.strftime('%Y-%m')), f"потолок сервиса «{sp['imya']}»: месяц {mes:.2f} долл. ≥ {potolok}", sp['glagol'], 0)
+    for r, nm, sut, potolok_s in sutki_nad_potolkom(snimok, porogi):          # суточный потолок сервиса (Z154); CPU-машина — только ❗
+        imya_, glagol_ = (SERVISY_STOROZHA[nm]['imya'], SERVISY_STOROZHA[nm]['glagol']) if nm in SERVISY_STOROZHA else ('CPU-машина', 'не трогать, ❗')
+        dob(dict(r, nachalo=now.strftime('%Y-%m-%d')), f"суточный потолок сервиса «{imya_}»: сутки {sut:.2f} долл. ≥ {potolok_s:g}", glagol_, 0)
     for r, nm in servisy_vykl(snimok, porogi):                                # сервис выключен владельцем, а ресурс есть (шаг 5 совета): то же действие, что при потолке
         dob(dict(r, nachalo=''), f"сервис «{SERVISY_STOROZHA[nm]['imya']}» выключен владельцем", SERVISY_STOROZHA[nm]['glagol'], 0)
     if not servis_vklyuchen(porogi, 'gpt'):
@@ -407,7 +447,7 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
                 prosrochen, prichina = True, f"метка срока remlab-do не читается ({str(r['teg_do'])[:30]})"
             if prosrochen:
                 dob(r, prichina, 'не трогать, ❗', 0)                          # владельцу; счёт не растёт — это не растрата контроллера
-    vych = vm + [r for r in res if r['tip'] == 'ca_job' and r.get('rabotaet')]
+    vych = [r for r in vm if not postoyannaya(r)] + [r for r in res if r['tip'] == 'ca_job' and r.get('rabotaet')]
 
     def bez_zakaza(r):                                                       # метка job есть, заказа нет, и ресурс не моложе льготы (иначе — гонка записи файла)
         if not (r.get('teg_job') and zakazy is not None and r['teg_job'] not in teg):
@@ -430,7 +470,7 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
         if r.get('sku') not in RAZMERY:
             dob(r, f"размер {r.get('sku')} не из списка", 'освободить')
         nach = utc(r['nachalo']) if r.get('nachalo') else now
-        if ((now - nach).total_seconds() >= PROSTOJ_MIN * 60 and r.get('cpu_pct', 100) < PROSTOJ_CPU
+        if (not postoyannaya(r) and (now - nach).total_seconds() >= PROSTOJ_MIN * 60 and r.get('cpu_pct', 100) < PROSTOJ_CPU
                 and r.get('set_mb_min', 100) < PROSTOJ_SET_MB):
             dob(r, f'простой ≥ {PROSTOJ_MIN} мин', 'освободить')
     lim = porogi['parallel']                                                 # лишние машины — новейшие

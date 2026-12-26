@@ -1184,7 +1184,7 @@ def sv_stend(s, nomer, ras=None, tegi='auto', props=None):
     """Один сервис плана в группе и счёт за месяц `ras` (по умолчанию — ровно потолок)."""
     tip, imya, kind, (sn, meter), kl, _, _ = SV[nomer]
     i = s.fa.servis(tip, imya, nomer, props=props, kind=kind, tegi=tegi)
-    s.fa.koshty = [(POTOLKI_SV[kl] if ras is None else ras, sn, meter)]
+    s.fa.koshty = [(POTOLKI_SV[kl] if ras is None else ras, sn, meter, 20261201)]   # месяц набран 1-го числа: сегодняшних трат нет — суточный потолок (Z154) не мешает проверке месячного
     return i
 
 

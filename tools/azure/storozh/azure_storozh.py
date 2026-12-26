@@ -619,7 +619,7 @@ def schet_servisov(az, oblast, now, kurs_gbp=None):
     if sv.get('nextLink'):
         raise Oshibka('расход не помещается в один ответ')     # неполная сумма недосчитала бы потолок — лучше сказать, что не читается
     cols = [str(c.get('name')) for c in sv.get('columns') or []]
-    stroki, valyuty = [], set()
+    stroki, dni, valyuty = [], [], set()
     for row in sv.get('rows') or []:
         z = dict(zip(cols, row))
         try:
@@ -630,10 +630,13 @@ def schet_servisov(az, oblast, now, kurs_gbp=None):
         if den >= mes_s:
             valyuty.add(str(z.get('Currency') or 'USD').strip().upper())
             stroki.append((nomer_servisa(z.get('ServiceName'), z.get('Meter')), cena, _chislo(z.get('CostUSD'))))
-    mesyac = {}
-    for n, usd in _dollary_ryadov(stroki, valyuty, kurs_gbp):
+            dni.append(den.date())
+    mesyac, sutki = {}, {}
+    for (n, usd), den in zip(_dollary_ryadov(stroki, valyuty, kurs_gbp), dni):
         mesyac[n] = mesyac.get(n, 0.0) + usd
-    return dict(ok=True, oshibka='', mesyac=mesyac, valyuta='USD', na=now.isoformat())
+        if den == now.date():                                  # «сутки» — сегодняшняя дата UTC; счёт опаздывает на часы, поэтому число занижено, а не завышено (Z154)
+            sutki[n] = sutki.get(n, 0.0) + usd
+    return dict(ok=True, oshibka='', mesyac=mesyac, sutki=sutki, valyuta='USD', na=now.isoformat())
 
 
 def _servisy_dannye(kesh, now):

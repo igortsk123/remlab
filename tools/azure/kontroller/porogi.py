@@ -36,7 +36,7 @@ PO_UMOLCHANIYU = {
     'zapazdyvanie_dolya': 0.10,           # +10 % на запаздывание счёта
     'sutki_myagko': 75, 'sutki_zhestko': 110, 'chas': 10,
     'gpt_sutki': 20,
-    'potolki': {'gpu': 750, 'gpu_a100': 600, 'gpu_a10': 150, 'cpu': 80, 'gpt': 450, 'docint': 30, 'blob': 120, 'kopii': 40,
+    'potolki': {'gpu': 750, 'gpu_a100': 600, 'gpu_a10': 150, 'cpu': 300, 'gpt': 450, 'docint': 30, 'blob': 120, 'kopii': 40,
                 'acr': 30, 'ochered': 20, 'monitor': 80, 'sejf': 5, 'funkcii': 10, 'postgres': 60, 'ci': 80, 'diski': 125},
     'parallel': {'gpu': 2, 'a100': 1, 'a10': 1, 'vm': 4, 'vcpu': 80, 'ci_ca': 4, 'ci_vm': 1},
     'zhizn_ch': {'vm': 6, 'ci_vm': 3, 'ci_ca': 1.5},
