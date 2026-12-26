@@ -208,7 +208,7 @@ def test_izmerit5_sobiraet_pyat_pokazatelej_i_spisok_ne_proshlo(monkeypatch):
     V, F = _setka(20)
     lab = np.tile([60.0, 30.0, 30.0], (len(F), 1))
     g = _g(V, F, lab)
-    g.update({'uv': np.zeros((len(V), 2)), 'tex': np.full((8, 8, 3), 128, dtype=np.uint8), 'uvc': np.zeros((len(F), 2))})
+    g.update({'uv': np.column_stack([np.linspace(0, 1, len(V))] * 2), 'tex': np.full((8, 8, 3), 128, dtype=np.uint8), 'uvc': np.zeros((len(F), 2))})
     monkeypatch.setattr(K, 'zagruzit', lambda glb: g)
     monkeypatch.setattr(K, 'kamera_foto', lambda gg, foto: ((0.0, 0.0, 0.0), ''))
     monkeypatch.setattr(K, 'tsveta_foto', lambda foto, rules, td: _foto(60, 30, 30))
@@ -258,7 +258,7 @@ def test_izmerit5_krupnoe_pyatno_i_shov_valyat_obshchij_itog(monkeypatch):
     V, F = _setka(20)
     lab = np.tile([60.0, 30.0, 30.0], (len(F), 1))
     g = _g(V, F, lab)
-    g.update({'uv': np.zeros((len(V), 2)), 'tex': np.full((8, 8, 3), 128, dtype=np.uint8), 'uvc': np.zeros((len(F), 2))})
+    g.update({'uv': np.column_stack([np.linspace(0, 1, len(V))] * 2), 'tex': np.full((8, 8, 3), 128, dtype=np.uint8), 'uvc': np.zeros((len(F), 2))})
     monkeypatch.setattr(K, 'zagruzit', lambda glb: g)
     monkeypatch.setattr(K, 'kamera_foto', lambda gg, foto: ((0.0, 0.0, 0.0), ''))
     monkeypatch.setattr(K, 'tsveta_foto', lambda foto, rules, td: _foto(60, 30, 30))
@@ -291,3 +291,14 @@ def test_razmer_glb_delit_na_tekstury_i_formu(tmp_path):
     f2 = tmp_path / 'big.glb'
     f2.write_bytes(glb + b'\x00' * (6 * 1048576))
     assert M.razmer_glb(str(f2))['до_5_МБ'] is False
+
+
+def test_izmerit5_uv_v_uglu_ili_vne_0_1_ne_provereno(monkeypatch):
+    V, F = _setka(4)
+    for uv, chto in ((np.random.default_rng(1).random((len(V), 2)) * 0.0625, 'в углу'), (np.random.default_rng(2).random((len(V), 2)) * 3.0, 'вне 0…1')):
+        g = _g(V, F, np.tile([60.0, 30.0, 30.0], (len(F), 1)))
+        g.update({'uv': uv, 'tex': np.full((8, 8, 3), 128, dtype=np.uint8), 'uvc': np.zeros((len(F), 2))})
+        monkeypatch.setattr(K, 'zagruzit', lambda glb, g=g: g)
+        rep = M.izmerit5('x.glb', 'f.png')
+        assert rep['статус'] == 'ne_provereno' and chto in rep['причина'] and 'пятна' not in rep
+

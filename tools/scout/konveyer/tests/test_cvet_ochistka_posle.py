@@ -165,7 +165,7 @@ def test_kraska_ochistka_svet_vkl_0_ne_zovet_snyat_svet(monkeypatch):
     monkeypatch.setattr(KO, 'snyat_svet', lambda *a, **k: chisla.append('svet') or (a[0], {}))
     monkeypatch.setattr(KO, 'snyat_setku', lambda tex, m, P: chisla.append('setka') or (tex, {}))
     tex = np.zeros((8, 8, 3), np.uint8)
-    g = {'tex': tex, 'F': np.zeros((1, 3), int), 'uv': None, 'V': None, 'lab': None, 'area': None, 'j': None, 'binc': None}
+    g = {'tex': tex, 'F': np.zeros((1, 3), int), 'uv': np.array([[0.0, 0.0], [1.0, 1.0]]), 'V': None, 'lab': None, 'area': None, 'j': None, 'binc': None}
     monkeypatch.setattr(KO, 'zagruzit', lambda p: g)
     monkeypatch.setattr(KO, 'kamera_foto', lambda g_, f: ((0, 0, 0), ''))
     monkeypatch.setattr(KO, 'tsveta_foto', lambda f, r, d: np.zeros((3, 3)))

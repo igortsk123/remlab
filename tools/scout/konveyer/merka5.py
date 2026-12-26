@@ -32,7 +32,7 @@ import kraska_ochistka as K  # noqa: E402
 DEFAULTS = {
     'pyatna_max': 0.01, 'pyatno_max': 0.001, 'net_na_foto_max': 0.02,
     'cvet_de_max': 5.0, 'cvet_dl_min': -5.0, 'foto_percentil': 3.0, 'foto_percentil_verh': 97.0, 'osnovnoj_min': 0.08,
-    'shov_de': 8.0, 'shov_cos': 0.9, 'shov_max': 0.20,   # shov_max — по контролю Брера (хороший, избыток 0,16 и 0,09), уточнить по глазу владельца
+    'shov_de': 8.0, 'shov_cos': 0.9, 'shov_max': 0.05,   # по 6 опытным (A, UV применён): хорошие Брера 0,03 / Маунт 0,01 / букле 0,01, плохие Венда 0,32 / Тайрон 0,08–0,11; уточнить по глазу
     'risunok_min': 0.7, 'setka_prirost': 0.01, 'risunok_sigma': 6.0,
 }
 
@@ -221,6 +221,10 @@ def izmerit5(glb: str, foto: str, ref_glb: str | None = None, kadr: str | None =
     M = {**DEFAULTS, **(M or {})}
     g = K.zagruzit(glb)
     rep: dict = {'glb': glb}
+    plokho = K.proverka_uv(g['uv'])
+    if plokho:
+        rep.update({'статус': 'ne_provereno', 'причина': plokho})
+        return rep
     kam, otkaz = K.kamera_foto(g, foto)
     if kam is None:
         rep.update({'статус': 'ne_provereno', 'причина': 'ракурс фото не найден: ' + otkaz})

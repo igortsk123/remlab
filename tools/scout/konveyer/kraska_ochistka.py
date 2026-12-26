@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import sys
@@ -83,14 +84,50 @@ DEFAULTS = {
 
 
 # ─────────────────────────── вход ───────────────────────────
+def preobrazovanie_uv(j: dict) -> tuple[float, float, float, float, float, float] | None:
+    """`KHR_texture_transform` базовой текстуры первого материала (его пишет упаковщик: UV модели лежат в 0…0,0625, масштаб ×16 возвращает их в 0…1) →
+    (a, b, c, d, ox, oy): u' = a·u + b·v + ox, v' = c·u + d·v + oy — как в glTF: сдвиг · поворот · масштаб. Нет расширения или оно единичное — None."""
+    try:
+        e = j['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['extensions']['KHR_texture_transform']
+    except (KeyError, IndexError, TypeError):
+        return None
+    sx, sy = (e.get('scale') or [1.0, 1.0])[:2]
+    ox, oy = (e.get('offset') or [0.0, 0.0])[:2]
+    r = float(e.get('rotation') or 0.0)
+    m = (math.cos(r) * sx, math.sin(r) * sy, -math.sin(r) * sx, math.cos(r) * sy, float(ox), float(oy))
+    return None if all(abs(x - y) < 1e-12 for x, y in zip(m, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0))) else m
+
+
+def primenit_uv(uv: np.ndarray, m: tuple | None) -> np.ndarray:
+    """UV (n,2) через `preobrazovanie_uv`; m=None — как есть."""
+    if m is None:
+        return uv
+    a, b, c, d, ox, oy = m
+    return np.stack([a * uv[:, 0] + b * uv[:, 1] + ox, c * uv[:, 0] + d * uv[:, 1] + oy], axis=1)
+
+
+def proverka_uv(uv: np.ndarray, dopusk: float = 0.01) -> str:
+    """Защита мерки: после загрузки UV обязаны лежать в 0…1 и занимать текстуру, а не угол. Вне 0…1 — «UV вне 0…1» (не применён сдвиг или файл с повтором текстуры);
+    весь размах < 0,5 по обеим осям — «UV сидят в углу» (не применено `KHR_texture_transform`). Всё в порядке — пустая строка (иначе мерка и правка модель не трогают)."""
+    lo, hi = uv.min(axis=0), uv.max(axis=0)
+    if (lo < -dopusk).any() or (hi > 1.0 + dopusk).any():
+        return 'UV вне 0…1: x %.3f…%.3f, y %.3f…%.3f' % (lo[0], hi[0], lo[1], hi[1])
+    if hi[0] - lo[0] < 0.5 and hi[1] - lo[1] < 0.5:
+        return 'UV сидят в углу текстуры (размах x %.3f, y %.3f): преобразование текстуры не применено' % (hi[0] - lo[0], hi[1] - lo[1])
+    return ''
+
+
 def zagruzit(glb: str) -> dict:
-    """GLB (один примитив с UV, как у формы Comfy) → всё нужное: текстура, вершины, грани, UV вершин (glTF, v вниз), центры UV, площади, цвет граней."""
+    """GLB (один примитив с UV, как у формы Comfy) → всё нужное: текстура, вершины, грани, UV вершин (glTF, v вниз), центры UV, площади, цвет граней.
+    `KHR_texture_transform` применяем: без него UV упакованного файла сидят в углу текстуры, и цвет граней, пятна и «нет на фото» считаются по чужим текселям."""
     import a1_tone as A
     import color_fidelity as CF
     import paint_color_check as PCC
     j, binc, ii, tex, V, F, uvc = CF.load_glb(glb)
     prim = j['meshes'][0]['primitives'][0]
     uv = A.accessor_array(j, binc, prim['attributes']['TEXCOORD_0']).astype(np.float64)
+    m = preobrazovanie_uv(j)
+    uv, uvc = primenit_uv(uv, m), primenit_uv(uvc, m)
     p = V[F]
     area = 0.5 * np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
     return {'j': j, 'binc': binc, 'tex': tex, 'V': V, 'F': F, 'uv': uv, 'uvc': uvc, 'area': area, 'lab': PCC.srgb_to_lab(CF.face_colors(tex, uvc))}
@@ -486,6 +523,12 @@ def vypolnit(glb: str, foto: str, out_glb: str | None, g1: bool = True, g3: bool
     rules = PCC.load_rules()
     g = zagruzit(glb)
     rep: dict = {'glb': os.path.basename(os.path.dirname(os.path.abspath(glb))) + '/' + os.path.basename(glb)}
+    plokho = proverka_uv(g['uv'])
+    if plokho:
+        rep.update({'статус': 'ne_provereno', 'причина': plokho})
+        if out_glb:
+            shutil.copyfile(glb, out_glb)
+        return rep
     kam, otkaz = kamera_foto(g, foto)
     if kam is None:
         rep.update({'статус': 'ne_provereno', 'причина': 'ракурс фото не найден: ' + otkaz})

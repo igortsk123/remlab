@@ -493,3 +493,81 @@ def test_pyatna_okno_seraya_krapinka_mezhdu_chernym_i_belym_smes_a_ne_pyatno():
     ar = np.ones(n * n)
     assert len(K.tsentry_materialov(lab, ar)) == 2 and K.dolya_pyaten(lab, ar) > 0.03
     assert K.dolya_pyaten_okno(lab, ar, xyz, 32) < 0.005                 # окно серой с чёрным и белым — на отрезке между центрами
+
+
+# ───────────── KHR_texture_transform: UV упакованного файла лежат в углу, масштаб возвращает их в 0…1 ─────────────
+def _j_transform(**e):
+    return {'materials': [{'pbrMetallicRoughness': {'baseColorTexture': {'index': 0, 'extensions': {'KHR_texture_transform': e}}}}]}
+
+
+def test_preobrazovanie_uv_masshtab_sdvig_povorot_i_net_rasshireniya():
+    assert K.preobrazovanie_uv({'materials': [{}]}) is None and K.preobrazovanie_uv({}) is None
+    assert K.preobrazovanie_uv(_j_transform(scale=[1.0, 1.0], offset=[0.0, 0.0])) is None
+    uv = np.array([[0.0625, 0.03125], [0.0, 0.0]])
+    r = K.primenit_uv(uv, K.preobrazovanie_uv(_j_transform(scale=[16.0, 16.0], offset=[0.0, 0.0078125])))
+    assert np.allclose(r, [[1.0, 0.5 + 0.0078125], [0.0, 0.0078125]])
+    q = K.primenit_uv(np.array([[1.0, 0.0]]), K.preobrazovanie_uv(_j_transform(rotation=np.pi / 2)))     # по glTF: u' = cos·u + sin·v, v' = −sin·u + cos·v
+    assert np.allclose(q, [[0.0, -1.0]], atol=1e-9)
+    assert K.primenit_uv(uv, None) is uv
+    assert np.allclose(K.primenit_uv(np.array([[0.5, 0.5]]), K.preobrazovanie_uv(_j_transform(scale=[7.5, 16.0]))), [[3.75, 8.0]])     # масштабы по осям разные
+
+
+def _s_transformom(src, dst, k):
+    """Копия glb: UV вершин уменьшены в k раз, в материале `KHR_texture_transform` с масштабом k (так пишет упаковщик)."""
+    import json
+    import struct
+    raw = open(src, 'rb').read()
+    n = struct.unpack('<I', raw[12:16])[0]
+    j = json.loads(raw[20:20 + n].decode('utf-8'))
+    binc = bytearray(raw[20 + n + 8:])
+    prim = j['meshes'][0]['primitives'][0]
+    acc = j['accessors'][prim['attributes']['TEXCOORD_0']]
+    bv = j['bufferViews'][acc['bufferView']]
+    o = bv.get('byteOffset', 0) + acc.get('byteOffset', 0)
+    uv = np.frombuffer(bytes(binc[o:o + acc['count'] * 8]), dtype='<f4').reshape(-1, 2) / k
+    binc[o:o + acc['count'] * 8] = uv.astype('<f4').tobytes()
+    j['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['extensions'] = {'KHR_texture_transform': {'scale': [k, k], 'offset': [0.0, 0.0]}}
+    j['extensionsUsed'] = ['KHR_texture_transform']
+    jb = json.dumps(j).encode()
+    jb += b' ' * (-len(jb) % 4)
+    tot = 12 + 8 + len(jb) + 8 + len(binc)
+    open(dst, 'wb').write(struct.pack('<4sII', b'glTF', 2, tot) + struct.pack('<I4s', len(jb), b'JSON') + jb + struct.pack('<I4s', len(binc), b'BIN\x00') + bytes(binc))
+
+
+def test_zagruzit_primenyaet_khr_texture_transform_cveta_granej_te_zhe_chto_bez_nego():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('uvt-') as d:
+        a = os.path.join(d, 'a.glb')
+        b = os.path.join(d, 'b.glb')
+        _korobka_glb(a, (40, 120, 200))
+        g0 = K.zagruzit(a)
+        _s_transformom(a, b, 16.0)
+        g1 = K.zagruzit(b)
+        assert g1['uv'].max() <= 1.0 + 1e-3 and np.allclose(g1['uv'], g0['uv'], atol=1e-4)
+        assert np.abs(g1['lab'] - g0['lab']).max() < 1e-6 and len(np.unique(g0['lab'].round(1), axis=0)) > 1
+
+
+def test_proverka_uv_vne_0_1_i_v_uglu_otkaz_a_normalnye_i_blizkie_k_krayu_net():
+    assert K.proverka_uv(np.array([[0.0, 0.0], [1.0, 1.0]])) == ''
+    assert K.proverka_uv(np.array([[0.0, 0.0], [1.0002, 0.9]])) == ''                       # масштаб ×16,0037 от 0,0625 даёт чуть больше 1 — допуск
+    assert 'вне 0…1' in K.proverka_uv(np.array([[0.0, 0.0], [1.5, 1.0]]))
+    assert 'вне 0…1' in K.proverka_uv(np.array([[-0.2, 0.0], [1.0, 1.0]]))
+    assert 'в углу' in K.proverka_uv(np.array([[0.0, 0.0], [0.0625, 0.0625]]))
+
+
+def test_vypolnit_i_merka_ne_trogayut_model_esli_uv_ne_prishli_v_0_1(monkeypatch):
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('uvg-') as d:
+        a = os.path.join(d, 'a.glb')
+        b = os.path.join(d, 'b.glb')
+        out = os.path.join(d, 'o.glb')
+        _korobka_glb(a, (40, 120, 200))
+        _s_transformom(a, b, 16.0)
+        monkeypatch.setattr(K, 'preobrazovanie_uv', lambda j: None)                           # преобразование «забыли» — UV остались в углу
+        rep = K.vypolnit(b, os.path.join(d, 'нет.png'), out)
+        assert rep['статус'] == 'ne_provereno' and 'в углу' in rep['причина'] and os.path.getsize(out) == os.path.getsize(b)
+        monkeypatch.undo()
+        assert K.proverka_uv(K.zagruzit(b)['uv']) == ''                                       # с применением — в порядке
+
