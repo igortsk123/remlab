@@ -22,9 +22,10 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.realpath(__file__))     # Z140: настоящий каталог выпуска, не указатель current
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
-REPO = os.environ.get('REMLAB_REPO') or os.path.expanduser('~/igor/remlab')
+REPO = os.environ.get('REMLAB_REPO') or os.path.expanduser('~/igor/remlab')           # данные (план, память), не код
+KOD = os.path.dirname(HERE)                                                           # Z140: код tools/direktor (puls, most_hod, vladelcu…) — из того же выпуска, что этот файл, а не из REPO
 PORYADOK_MIN = 5                      # не ходил / не пишет дольше — тревога (директор 23.12)
 REPEAT_MIN = 30                       # пока не починено — напоминание раз в 30 мин
 TAYMER, SLUZHBA = 'ad2-storozh.timer', 'ad2-storozh.service'
@@ -123,7 +124,7 @@ def reshit(bad, st, now):
 
 def otpravit(msg, plan=None, run=subprocess.run):
     """Строка в окно директора по kto.py (как у sbor-storozh). → '' — вставлена, иначе причина."""
-    sys.path.insert(0, os.path.join(REPO, 'tools', 'direktor'))
+    sys.path.insert(0, KOD)
     import puls
     return puls.stroka_direktoru(msg, plan or puls.KTO.PLAN, run=run, shapka='')
 
@@ -136,7 +137,7 @@ HOD_KORNI = os.path.expanduser('~/remlab-logs')
 def most_hoda(now, klyuch=None, korni=None, d=None):
     """Проход моста hod.txt → ХОД/ПРИНЯЛ (tools/direktor/most_hod.py), когда с прошлого прохода прошло MOST_MIN мин. Ключ директора — из файла (не из аргументов).
     → строка итога | '' (рано/нет ключа) ; ошибка наружу не идёт — её видит вызывающий как текст «❗ …»."""
-    sys.path.insert(0, os.path.join(REPO, 'tools', 'direktor'))
+    sys.path.insert(0, KOD)
     import most_hod
     import zhurnal_zadach as ZZ
     d = d or ZZ.DIR
@@ -167,7 +168,7 @@ def shag_zhurnala(now, run=subprocess.run, otpr=None, shag=None, most=False):
         import epizody
         dop = {}
         if shag is None:                                       # «оплата» — владельцу ботом машины, мимо директора (24.12); подменные шаги тестов этого параметра не знают
-            sys.path.insert(0, os.path.join(REPO, 'tools', 'direktor'))                   # отправка вне ad2/ (как puls.py): AD2 по живому пути сам не действует — это проверяет test_ad2_g_otkat
+            sys.path.insert(0, KOD)                   # отправка вне ad2/ (как puls.py): AD2 по живому пути сам не действует — это проверяет test_ad2_g_otkat
             import vladelcu
             dop['vladelcu'] = lambda mashina, tekst: vladelcu.soobshchit(mashina, tekst, run=run)
         r = (shag or epizody.shag_zhivoj)(now, otpravit=otpr or (lambda m: otpravit(m, run=run)), run=run,
@@ -212,4 +213,9 @@ def main(argv=None, now=None, run=subprocess.run, otpr=None, state=STATE, zhurna
 
 
 if __name__ == '__main__':
+    try:                                                    # Z140: отпечаток выпуска, на котором идёт будильник (сверка ad2-version-check); не записался — будильник работает, пропажу увидит сверка
+        import otpechatok
+        otpechatok.zapisat('budilnik')
+    except Exception as e:  # noqa: BLE001
+        print(f'otpechatok: {type(e).__name__}: {e}'[:200], file=sys.stderr)
     sys.exit(main(zhurnal_shag=True))

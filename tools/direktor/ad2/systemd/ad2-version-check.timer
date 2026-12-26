@@ -1,0 +1,10 @@
+[Unit]
+Description=AD2 Z140 сверка выпуска раз в минуту
+
+[Timer]
+OnCalendar=*-*-* *:*:50
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

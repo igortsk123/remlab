@@ -39,7 +39,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.realpath(__file__))     # Z140: настоящий каталог выпуска, не указатель current
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import rabochie_uzel as U  # noqa: E402  (разбор — тот же код, что на узле)
 import okna_imena  # noqa: E402
@@ -845,6 +845,11 @@ if __name__ == '__main__':
         now = dt(x.slot) if x.slot else datetime.now(timezone.utc)
         print(json.dumps(obhod(x.db, now, esli_staree=x.esli_staree, dostavit=True), ensure_ascii=False))
     elif x.cmd == 'storozh':
+        try:                                                # Z140: отпечаток выпуска, на котором идёт сторож (сверка ad2-version-check); не записался — сторож работает
+            import otpechatok
+            otpechatok.zapisat('storozh')
+        except Exception as e:  # noqa: BLE001
+            print(f'otpechatok: {type(e).__name__}: {e}'[:200], file=sys.stderr)
         storozh(x.db, datetime.now(timezone.utc))
     else:
         cc = otkryt(x.rabochie or put())

@@ -70,6 +70,13 @@ def stroki_svodki(c, ot):
     v = otmetka.stroka()                                          # внешний сторож сам замолчал (аудит 16 п. 4)
     if v:
         out.append(v)
+    try:                                                          # Z140: сводка, сторож и будильник — не одним кодом (ad2-version-check) или сверка молчит → красная строка
+        import version_check
+        v = version_check.stroka_svodki()
+    except Exception:  # noqa: BLE001 — сверка не готова/не заведена: сводка выходит как раньше
+        v = ''
+    if v:
+        out.append(v)
     r = rs.stroka_svodki(c, ot)
     if r:
         import ukazaniya as uk

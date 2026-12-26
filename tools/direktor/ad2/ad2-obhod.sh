@@ -6,7 +6,7 @@
 # Использование: ad2-obhod.sh <база> <папка> <сессия> <бот/чат> [--vopros «❓ …»]… [--po-prosbe <номер TG>]   (выпуск: fayl — владельцу, fayl_plan — в /plan)
 #   --po-prosbe — сводка по просьбе владельца в любое время, в тихие часы тоже (Z76); номер TG пишется в журнал основанием. Обычный обход ночью — по-прежнему без выпуска.
 set -uo pipefail   # AD2-5 п. 4: шаги — по отдельности (ниже), срез и дозапись по-прежнему останавливают выпуск
-AD2="$(cd "$(dirname "$0")" && pwd)"
+AD2="$(cd "$(dirname "$0")" && pwd -P)"   # Z140: настоящий каталог выпуска, не указатель current — переключение посреди обхода не смешает код двух выпусков
 PY="${AD2_PY:-$HOME/venvs/ci-ops/bin/python}"
 if [ "${1:-}" = kvitanciya ]; then
   exec "$PY" -B "$AD2/dostavka.py" kvitanciya "$2" "$3" "$4" --poluchatel "$5" ${6:+--transport "$6"}
@@ -24,6 +24,8 @@ sboj() {  # AD2-5 п. 4: строка о сбое шага → ❗ в сводк
 # но срез, дозапись и выпуск одного обхода не должны перемешиваться с другим
 exec 9> "$BAZA.obhod.lock"
 flock -n 9 || { echo "ОБХОД НЕ НАЧАТ: идёт другой обход этой базы ($BAZA.obhod.lock)" >&2; exit 75; }
+# Z140: отпечаток кода, которым идёт этот обход (выпуск, путь, PID этого скрипта) — сверка ad2-version-check сравнит его с эталоном; не записался — обход идёт, пропажу увидит сверка
+[ -f "$AD2/otpechatok.py" ] && { "$PY" -B "$AD2/otpechatok.py" zapisat svodka --pid $$ 2>> "$E/otpechatok.err" || true; }
 # один исполнитель (аудит 16 п. 1): не та сессия, машина не по плану, нет места или база не пишется — обход не начинается, база не тронута
 rc=0; "$PY" -B "$AD2/pereklyuchenie.py" sverka "$BAZA" --sessiya "$SESSIYA" --poluchatel "$POLUCHATEL" --papka "$PAPKA" > "$E/sverka.json" 2> "$E/sverka.err" || rc=$?
 cat "$E/sverka.err" >&2
@@ -55,4 +57,11 @@ for x in d.get("stroki", []): print(sys.argv[2], x, file=sys.stderr)' "$E/zaviss
 try: d = json.load(open(sys.argv[1]))
 except Exception: d = {}
 for x in d.get("stroki", []): print(sys.argv[2], x, file=sys.stderr)' "$E/rabochie.json" "ДИРЕКТОРУ (Z76 рабочие):" || true   # тень: только строки директору, владельцу ничего
-"$PY" -B "$AD2/dostavka.py" vydat "$BAZA" --sessiya "$SESSIYA" --poluchatel "$POLUCHATEL" --papka "$PAPKA/vypuski" "$@"
+OUT=$("$PY" -B "$AD2/dostavka.py" vydat "$BAZA" --sessiya "$SESSIYA" --poluchatel "$POLUCHATEL" --papka "$PAPKA/vypuski" "$@"); rc=$?
+printf '%s\n' "$OUT"
+# Z140: отпечаток кода — строкой в файл рядом с выпуском сводки (<fayl>.otpechatok); владельцу уходит только сам fayl, эту строку не показывать
+FAYL=$(printf '%s\n' "$OUT" | tail -n 1 | "$PY" -B -c 'import json,sys
+try: print(json.loads(sys.stdin.read()).get("fayl", ""))
+except Exception: print("")' 2>/dev/null)
+[ -n "$FAYL" ] && [ -f "$AD2/otpechatok.py" ] && { "$PY" -B "$AD2/otpechatok.py" k-vypusku "$FAYL" 2>> "$E/otpechatok.err" || true; }
+exit "$rc"

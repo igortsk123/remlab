@@ -1,0 +1,11 @@
+# Z140 (план Astra 26.12 (е)): сверка «эталон выпуска = сводка = сторож = будильник» по отпечаткам работающих процессов, раз в минуту.
+# Ничего не перезапускает и не правит: пишет version-check.json рядом с базой AD2 и при расхождении — строку в storozh.jsonl (директору — эпизодом сторожа) и красную строку в сводку.
+# Сама идёт из current — так же, как проверяемые. Ставит директор по листу Z140: cp в ~/.config/systemd/user/, daemon-reload, enable --now ad2-version-check.timer.
+[Unit]
+Description=AD2 Z140 сверка выпуска: сводка = сторож = будильник = эталон
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=50
+ExecStart=%h/venvs/ci-ops/bin/python -B %h/.local/share/remlab/ad2-vypuski/current/tools/direktor/ad2/version_check.py
