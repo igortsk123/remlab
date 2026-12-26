@@ -268,6 +268,7 @@ class FakeSalad:
         return 202
 
 
+_RealSalad = RM.Salad
 RM.Salad = FakeSalad
 RM.read_ready = lambda rules: None
 RM.beat_server = lambda rules, now: True
@@ -591,6 +592,48 @@ ok('резерв места: rules.render_machine.sink_min_free_gb = receiver.MI
    _rules_json['sink_min_free_gb'] == _rc.MIN_FREE_RENDER_GB == RM.DEFAULT_RULES['sink_min_free_gb'])
 if _env_old is not None:
     os.environ['MESH_MIN_FREE_RENDER_GB'] = _env_old
+
+# ── Z87 26.12: отказ Salad на /start — в журнале ПРИЧИНА (тело ответа), а не только «HTTP 400» ──
+import contextlib
+import io
+import kit_driver as _KD
+
+
+class Refuses400:
+    last_start_body = {'title': 'Bad Request', 'detail': 'Container group cannot be started: quota exceeded'}
+
+    def start(self):
+        return 400
+
+
+class Refuses400NoBody:
+    def start(self):
+        return 400
+
+
+def _start_log(sal):
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):
+        why = RM.start_or_create(sal, R11, {'exists': True, 'status': 'stopped', 'group': {'container': {'image': RM.image_of(R11)}}})
+    return why, buf.getvalue()
+
+
+_why, _log = _start_log(Refuses400())
+ok('отказ /start: в журнале код И причина из тела ответа', 'start HTTP 400' in _log and 'quota exceeded' in _log and _why == '')
+_why, _log = _start_log(Refuses400NoBody())
+ok('отказ /start без тела: честно «тело ответа пустое»', 'start HTTP 400' in _log and 'тело ответа пустое' in _log)
+_ok_sal = types.SimpleNamespace(start=lambda: 202, last_start_body={'x': 'не пишем при успехе'})
+ok('успешный /start: тело в журнал не идёт', ' — ' not in _start_log(_ok_sal)[1])
+ok('otvet_tekst: длинное тело режется до 300 знаков, переводы строк в пробелы',
+   len(RM.otvet_tekst({'d': 'a\n' * 500})) == 300 and '\n' not in RM.otvet_tekst('a\nb'))
+_old_retry = _KD.api_retry
+_KD.api_retry = lambda *a, **k: (400, {'detail': 'пока создаётся'}, 0)
+try:
+    _rs = _RealSalad.__new__(_RealSalad)
+    _rs.MG, _rs.r, _rs.counters = None, {'group': 'g'}, {}
+    ok('Salad.start запоминает тело ответа и отдаёт код', _rs.start() == 400 and _rs.last_start_body == {'detail': 'пока создаётся'})
+finally:
+    _KD.api_retry = _old_retry
 
 RM.time.time, RM.time.sleep = _real_time, _real_sleep
 print('итог:', 'чисто' if not BAD else f'ПРОВАЛЕНО {len(BAD)}: {BAD}')

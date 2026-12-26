@@ -431,7 +431,9 @@ class Salad:
 
     def start(self) -> int:
         import kit_driver as KD
-        return KD.api_retry(self.MG, f"/{self.r['group']}/start", 'POST', None, self.r['group'], say, time.sleep, None, self.counters)[0]
+        code, resp, _n = KD.api_retry(self.MG, f"/{self.r['group']}/start", 'POST', None, self.r['group'], say, time.sleep, None, self.counters)
+        self.last_start_body = resp                    # тело ответа — для журнала при отказе (Z87: «start HTTP 400» без причины сутками)
+        return code
 
     def stop(self) -> int:
         return self.MG.api(f"/{self.r['group']}/stop", 'POST')[0]
@@ -558,6 +560,17 @@ def image_of(rules: dict) -> str:
     return img
 
 
+def otvet_tekst(body, n: int = 300) -> str:
+    """Тело отказа Salad одной строкой для журнала (до n знаков): сказано, что не так (группа создаётся, нет места, квота…), а не только код."""
+    if body in (None, '', {}, []):
+        return 'тело ответа пустое'
+    try:
+        t = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+    except (TypeError, ValueError):
+        t = repr(body)
+    return ' '.join(t.split())[:n]
+
+
 def start_or_create(sal: Salad, rules: dict, obs: dict) -> str:
     """Возвращает пустую строку при успехе или причину отказа. Образ существующей группы должен совпадать с правилами."""
     img = image_of(rules)
@@ -569,7 +582,7 @@ def start_or_create(sal: Salad, rules: dict, obs: dict) -> str:
         return 'image'
     if obs['status'] in ('stopped', 'failed', None):
         code = sal.start()
-        say('start HTTP', code)
+        say('start HTTP', code, *(['—', otvet_tekst(getattr(sal, 'last_start_body', None))] if code >= 400 else []))
         if code >= 400:
             return ''                                     # создаётся — повтор на ближайшей отметке
     return ''
