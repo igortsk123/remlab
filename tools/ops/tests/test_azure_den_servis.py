@@ -1,0 +1,168 @@
+"""Z113: таблица «день × сервис» и серия ступени 25 000 (tools/azure/stupen/den_servis.py) — без сети и без ключей."""
+import json
+import os
+import sys
+from datetime import date
+
+KORNI = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+sys.path.insert(0, os.path.join(KORNI, 'tools', 'azure', 'stupen'))
+import den_servis as D  # noqa: E402
+
+SUB = 'sub-test'
+SEG = date(2026, 12, 27)
+VCH = date(2026, 12, 26)
+
+
+def otvet(rows, nextlink=None, cols=('CostUSD', 'UsageDate', 'ServiceName', 'Currency')):
+    return {'properties': {'columns': [{'name': c} for c in cols], 'rows': rows, **({'nextLink': nextlink} if nextlink else {})}}
+
+
+class Post:
+    def __init__(self, *otvety):
+        self.otvety, self.vyzovy = list(otvety), []
+
+    def __call__(self, put, api, telo):
+        self.vyzovy.append((put, api, telo))
+        return self.otvety.pop(0)
+
+
+def tabl(**dni):
+    """tabl(d22={'GPT': 2}, …) → {'2026-12-22': {...}}"""
+    return {f'2026-12-{k[1:]}': v for k, v in dni.items()}
+
+
+def test_razbor_otveta_summiruet_po_dnyu_i_sluzhbe():
+    d = otvet([[1.5, 20261224, 'Foundry Models', 'GBP'], [0.5, 20261224, 'Foundry Models', 'GBP'], [0.2, 20261224, 'Storage', 'GBP']])
+    assert D._dni_iz_otveta(d) == {'2026-12-24': {'Foundry Models': 2.0, 'Storage': 0.2}}
+
+
+def test_net_costusd_oshibka_a_ne_nol():
+    d = otvet([[1.5, 20261224, 'Storage']], cols=('Cost', 'UsageDate', 'ServiceName'))
+    try:
+        D._dni_iz_otveta(d)
+    except D.AzureNeProchitalsya:
+        return
+    raise AssertionError('без CostUSD должно быть исключение')
+
+
+def test_stroka_ne_razobralas_oshibka():
+    for ryad in ([['x', 20261224, 'S']], [[1, 'ne-data', 'S']]):
+        try:
+            D._dni_iz_otveta(otvet(ryad))
+        except D.AzureNeProchitalsya:
+            continue
+        raise AssertionError('кривая строка должна давать исключение')
+
+
+def test_schitat_idet_po_nextlink_i_summiruet():
+    p = Post((200, otvet([[1, 20261225, 'GPT', 'GBP']], nextlink='https://management.azure.com/next?x=1')), (200, otvet([[2, 20261225, 'GPT', 'GBP'], [3, 20261226, 'VM', 'GBP']])))
+    r = D.schitat(p, SUB, date(2026, 12, 21), VCH)
+    assert r == {'2026-12-25': {'GPT': 3.0}, '2026-12-26': {'VM': 3.0}} and len(p.vyzovy) == 2
+    assert p.vyzovy[0][1] == D.COST_API and p.vyzovy[1][0] == 'https://management.azure.com/next?x=1' and p.vyzovy[1][1] is None
+
+
+def test_schitat_zapros_po_podpiske_i_dnyam_actualcost():
+    p = Post((200, otvet([])))
+    D.schitat(p, SUB, date(2026, 12, 21), VCH)
+    put, _, telo = p.vyzovy[0]
+    assert put == f'/subscriptions/{SUB}/providers/Microsoft.CostManagement/query'
+    assert telo['type'] == 'ActualCost' and telo['dataset']['granularity'] == 'Daily'
+    assert telo['timePeriod'] == {'from': '2026-12-21T00:00:00Z', 'to': '2026-12-26T23:59:59Z'}
+    assert telo['dataset']['grouping'] == [{'type': 'Dimension', 'name': 'ServiceName'}]
+
+
+def test_schitat_ne_200_i_beskonechnye_stranicy_oshibka():
+    for p in (Post((429, {})), Post((0, {})), Post(*[(200, otvet([], nextlink='https://management.azure.com/n')) for _ in range(25)])):
+        try:
+            D.schitat(p, SUB, date(2026, 12, 21), VCH)
+        except D.AzureNeProchitalsya:
+            continue
+        raise AssertionError('сбой чтения должен давать исключение')
+
+
+def test_obnovit_zamenyaet_okno_i_den_bez_strok_pustoj_ostalnye_ne_trogaet():
+    staroe = tabl(d20={'GPT': 9}, d24={'GPT': 5}, d25={'GPT': 5})
+    novoe = {'2026-12-25': {'GPT': 7.0}}
+    t = D.obnovit(staroe, novoe, date(2026, 12, 24), VCH)
+    assert t['2026-12-20'] == {'GPT': 9} and t['2026-12-24'] == {} and t['2026-12-25'] == {'GPT': 7.0} and t['2026-12-26'] == {}
+    assert staroe['2026-12-24'] == {'GPT': 5}                      # исходная таблица не испорчена
+
+
+def test_serii_dni_podryad_do_vchera_porog_vklyuchaetsya():
+    t = tabl(d22={'GPT': 1.0}, d23={'GPT': 0.99}, d24={'GPT': 1.0, 'VM': 1.0}, d25={'GPT': 2.5, 'VM': 1.0}, d26={'GPT': 1.0, 'VM': 0.4})
+    assert D.serii(t, VCH) == {'GPT': 3, 'VM': 0}                  # ровно 1,00 считается; VM вчера ниже порога → серия 0
+
+
+def test_serii_propushchennyj_den_rvet_i_den_do_nachala_ne_schitaetsya():
+    t = tabl(d20={'GPT': 5}, d21={'GPT': 5}, d22={'GPT': 5}, d24={'GPT': 5}, d25={'GPT': 5}, d26={'GPT': 5})
+    assert D.serii(t, VCH)['GPT'] == 3                             # 23.12 нет записи → серия с 24.12
+    t2 = tabl(d20={'GPT': 5}, d21={'GPT': 5}, d22={'GPT': 5}, d23={'GPT': 5}, d24={'GPT': 5}, d25={'GPT': 5}, d26={'GPT': 5})
+    assert D.serii(t2, VCH)['GPT'] == 6                            # 20.12 раньше старта кредита (21.12) не берём
+
+
+def test_stupen_pyataya_po_velichine_seriya():
+    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7, 'e': 6, 'f': 1}) == 6
+    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7}) == 0        # меньше пяти сервисов
+    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7, 'e': 0}) == 0  # пятый сервис не дотянул
+
+
+def test_tekst_pokazyvaet_seriyu_rabotayushchie_i_chego_ne_hvataet():
+    t = tabl(d24={'Foundry Models': 2.75, 'Storage': 0.01}, d25={'Foundry Models': 5.01, 'Storage': 0.01}, d26={'Foundry Models': 3.0, 'Storage': 0.5, 'Virtual Machines': 0.3})
+    s = D.tekst(t, VCH)
+    assert 'серия 0 из 60' in s and 'Foundry Models — 3 дн.' in s and 'Не хватает сервисов: 4 (работает 1 из 5).' in s
+    assert 'Вчера ниже порога:' in s and 'Storage 0.5' in s and 'Virtual Machines 0.3' in s
+    assert 'долл. каждый день подряд), до 26.12 включительно' in s
+
+
+def test_tekst_net_ni_odnogo():
+    assert 'нет ни одного сервиса' in D.tekst({}, VCH)
+
+
+def test_zapisat_json_i_csv_atomarno_bez_tmp(tmp_path):
+    t = tabl(d25={'GPT': 5.0, 'VM': 0.1}, d26={'GPT': 1.0})
+    D.zapisat(str(tmp_path / 'p'), t)
+    assert json.load(open(tmp_path / 'p' / 'den_servis.json', encoding='utf-8')) == t
+    assert open(tmp_path / 'p' / 'den_servis.csv', encoding='utf-8').read().splitlines() == ['den,GPT,VM', '2026-12-25,5.0,0.1', '2026-12-26,1.0,0']
+    assert sorted(os.listdir(tmp_path / 'p')) == ['den_servis.csv', 'den_servis.json']
+
+
+def test_main_pervyj_zapusk_chitaet_s_nachala_potom_tolko_okno(tmp_path):
+    out = []
+    p1 = Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP']])))
+    assert D.main(['--state', str(tmp_path)], p1, SUB, SEG, out.append) == 0
+    assert p1.vyzovy[0][2]['timePeriod']['from'] == '2026-12-21T00:00:00Z' and 'GPT' in json.load(open(tmp_path / 'den_servis.json'))['2026-12-24']
+    p2 = Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP'], [3.0, 20261226, 'GPT', 'GBP']])))
+    assert D.main(['--state', str(tmp_path)], p2, SUB, date(2026, 12, 27), out.append) == 0
+    assert p2.vyzovy[0][2]['timePeriod']['from'] == '2026-12-21T00:00:00Z'      # окно 10 дней упирается в старт кредита
+    p3 = Post((200, otvet([])))
+    assert D.main(['--state', str(tmp_path)], p3, SUB, date(2027, 1, 20), out.append) == 0
+    assert p3.vyzovy[0][2]['timePeriod']['from'] == '2027-01-10T00:00:00Z'      # потом — только последние 10 дней
+    t = json.load(open(tmp_path / 'den_servis.json'))
+    assert t['2026-12-24'] == {'GPT': 2.0} and t['2026-12-26'] == {'GPT': 3.0}  # старые дни целы
+
+
+def test_main_azure_ne_prochitalsya_kod_3_tablica_ne_menyaetsya(tmp_path):
+    D.zapisat(str(tmp_path), tabl(d25={'GPT': 5}))
+    before = (tmp_path / 'den_servis.json').read_text(encoding='utf-8')
+    out = []
+    assert D.main(['--state', str(tmp_path)], Post((429, {})), SUB, SEG, out.append) == 3
+    assert (tmp_path / 'den_servis.json').read_text(encoding='utf-8') == before and 'Azure не прочитался: Azure ответил HTTP 429' in out[0]
+
+
+def test_main_proba_ne_pishet(tmp_path):
+    out = []
+    assert D.main(['--state', str(tmp_path), '--proba'], Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP']]))), SUB, SEG, out.append) == 0
+    assert os.listdir(tmp_path) == [] and 'серия' in out[0]
+
+
+def test_segodnya_ne_schitaetsya(tmp_path):
+    out = []
+    p = Post((200, otvet([[9.0, 20261227, 'GPT', 'GBP']])))                    # сегодняшний день (ответ Azure) — в серию не входит
+    D.main(['--state', str(tmp_path)], p, SUB, SEG, out.append)
+    assert p.vyzovy[0][2]['timePeriod']['to'] == '2026-12-26T23:59:59Z'
+
+
+def test_isklyuchenij_s_klyuchom_net_v_tekste():
+    s = D.tekst(tabl(d26={'GPT': 5.0}), VCH)
+    for zapret in ('secret', 'token', 'Bearer', '@'):
+        assert zapret not in s
