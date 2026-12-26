@@ -334,7 +334,7 @@ export function LoginForm({ contact, botLink, admin = false }: { contact: string
       {submit("Получить код в Телеграме")}
       <Button size="md" color="link-color" className="self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
       {noAccess}
-      <a href={admin ? "/lk/vhod" : "/admin/vhod"} className={`${linkBtn} flex items-center`} data-testid="vhod-other">{admin ? "Вход для партнёров" : "Вход для администратора"}</a>
+      <Button size="md" color="link-color" href={admin ? "/lk/vhod" : "/admin/vhod"} className="self-center" data-testid="vhod-other">{admin ? "Вход для партнёров" : "Вход для администратора"}</Button>
     </>,
     () => void requestCode(),
   );

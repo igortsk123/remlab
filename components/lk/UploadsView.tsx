@@ -115,7 +115,7 @@ export function UploadsView({ cardBase }: Props) {
 
   const header = (
     <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-      <div>
+      <div className="min-w-0">
         <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Все загрузки</div>
         <p className="mt-1 text-sm text-tertiary">Планировки, загруженные на /try: ссылки, адрес и браузер загрузки, подтверждение</p>
       </div>
@@ -157,7 +157,7 @@ export function UploadsView({ cardBase }: Props) {
   const none = data.items.length === 0;
 
   const filters = (
-    <div className={`flex flex-col gap-3 md:flex-row md:items-center md:px-5 md:py-4 ${filtered ? "md:flex-wrap" : "md:flex-nowrap"}`}>
+    <div className={`flex flex-col gap-3 md:flex-row md:items-center md:px-5 md:py-4 ${filtered ? "md:flex-wrap" : "md:flex-wrap xl:flex-nowrap"}`}>
       <div className="md:w-[190px] md:shrink-0"><Input size="md" inputClassName="min-h-11 md:min-h-0" placeholder="IP или №" icon={SearchLg} value={text} onChange={setText} aria-label="IP или номер загрузки" /></div>
       <div className="min-w-0 md:w-[156px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Статус" size="md" className="w-full" value={query.status} onChange={(e) => set({ status: e.target.value as UploadsQuery["status"] })} options={STATUS_OPTIONS} /></div>
       <div className="min-w-0 md:w-[160px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Партнёр" size="md" className="w-full" value={query.partner} onChange={(e) => set({ partner: e.target.value })} options={partnerOptions} /></div>
@@ -214,7 +214,7 @@ export function UploadsView({ cardBase }: Props) {
           tone={st.failed30 > 0 ? "error" : undefined}
           hint={
             st.failed30 > 0 ? (
-              <Button size="sm" color="link-color" className="p-0" onPress={() => set({ status: "failed", period: "30d" })}>
+              <Button size="sm" color="link-color" className="p-0" style={{ whiteSpace: "normal", textAlign: "left", maxWidth: "100%" }} onPress={() => set({ status: "failed", period: "30d" })}>
                 {share(st.failed30, st.n30)} · показать ошибки →
               </Button>
             ) : (
@@ -235,8 +235,8 @@ export function UploadsView({ cardBase }: Props) {
         )}
 
         {/* ПК: таблица */}
-        <div className="hidden md:block">
-          <TableCard.Root size="sm">
+        <div className="hidden min-w-0 max-w-full xl:block">
+          <TableCard.Root size="sm" className="max-w-full">
             <div className="flex flex-col gap-1 border-b border-secondary px-5 py-4">
               <div className="flex items-center gap-2">
                 <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Загрузки</div>
@@ -272,7 +272,7 @@ export function UploadsView({ cardBase }: Props) {
                         <Table.Cell className="whitespace-nowrap px-3 text-secondary">{dash(u.browser)}</Table.Cell>
                         {hrefFor ? (<Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
                           <Button size="sm" color="secondary" iconLeading={Copy01} onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
-                            Скопировать ссылку агента
+                            <span className="hidden min-[1440px]:inline">Скопировать ссылку агента</span>
                           </Button>
                         </Table.Cell>) : null}
                       </Table.Row>
@@ -286,7 +286,7 @@ export function UploadsView({ cardBase }: Props) {
         </div>
 
         {/* Телефон: карточки */}
-        <div className="flex flex-col gap-4 md:hidden">
+        <div className="flex flex-col gap-4 xl:hidden">
           {filters}
           {none && <div className="card">{empty}</div>}
           {data.items.map((u) => (
@@ -304,12 +304,12 @@ export function UploadsView({ cardBase }: Props) {
               <Row k="Партнёр" v={partnerOf(u) + (u.isTest ? " · тест" : "")} />
               <Row k="IP загрузки" v={dash(u.uploadIp)} />
               <Row k="Браузер" v={dash(u.browser)} />
-              <div className="mt-2 flex gap-2" onClick={(e) => e.stopPropagation()}>
-                <Button size="md" color="secondary" iconLeading={Copy01} className="flex-[2]" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
+              <div className="mt-2 flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>
+                <Button size="md" color="secondary" iconLeading={Copy01} className="w-full" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
                   Скопировать ссылку агента
                 </Button>
                 {hrefFor && (
-                  <Button size="md" color="secondary" className="flex-1" href={hrefFor(u)}>
+                  <Button size="md" color="secondary" className="w-full" href={hrefFor(u)}>
                     Подробнее
                   </Button>
                 )}
