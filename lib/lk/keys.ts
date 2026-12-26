@@ -5,7 +5,7 @@ import type { lookup as dnsLookup } from "node:dns";
 import { sql } from "drizzle-orm";
 import { iso, rows } from "@/lib/trial/sql";
 import { API_SCOPE, hintOf, newApiKey } from "@/lib/partner-api/keys";
-import { nameLeadsInside, setWebhook, urlAllowed } from "@/lib/partner-api/webhook";
+import { internalAllowed, nameLeadsInside, setWebhook, urlAllowed } from "@/lib/partner-api/webhook";
 import { KEY_DEFAULT_LABEL, KEY_MAX } from "@/lib/lk/keys-view";
 
 /** `label` — null, если название не вводили (экран назовёт «Ключ от 24.12, 19:32»); `hint` — «rl_test_vh8V…W1BU» (у старых ключей null). */
@@ -62,12 +62,12 @@ export async function saveWebhookUrl(partnerId: string, url: string | null, env 
     const r = await rows<{ id: string }>(sql`update partners set webhook_url = null where id = ${partnerId} returning id`);
     return r.length ? { ok: true } : { ok: false, error: "not_found" };
   }
-  if (!urlAllowed(url)) return { ok: false, error: "bad_url" };
+  if (!urlAllowed(url, env)) return { ok: false, error: "bad_url" };
   const [p] = await rows<{ has_secret: boolean }>(sql`select webhook_secret_enc is not null as has_secret from partners where id = ${partnerId}`);
   if (!p) return { ok: false, error: "not_found" };
   if (!p.has_secret) return setWebhook(partnerId, url, env, lookup);
   // та же проверка имени по DNS, что у первого адреса (`setWebhook`): подставное имя вроде 127.0.0.1.nip.io не берём и при смене адреса (дыра 8, Z130)
-  if (await nameLeadsInside(new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, ""), lookup)) return { ok: false, error: "bad_url" };
+  if (!internalAllowed(url, env) && await nameLeadsInside(new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, ""), lookup)) return { ok: false, error: "bad_url" };
   await rows(sql`update partners set webhook_url = ${url} where id = ${partnerId} returning id`);
   return { ok: true };
 }

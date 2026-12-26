@@ -156,6 +156,17 @@ describe.skipIf(!URL)("кабинет и «Админ»: хвост провер
     expect((await pg`select webhook_url from partners where id = ${a.id}`)[0]!.webhook_url).toBe("https://hooks.partner.example/h");
   });
 
+  it("стенд: адрес приёмника из PARTNER_WEBHOOK_INTERNAL_ALLOW принимается и при смене адреса (секрет уже выдан), хотя имя ведёт внутрь; такое же имя вне списка — нет", async () => {
+    const a = await make("admin");
+    await putUrl(a.cookie, "https://example.com/hook");   // секрет выдан → путь «смена адреса» (проверка имени по DNS)
+    const inside = ((_h: string, _o: unknown, cb: (e: null, list: { address: string; family: number }[]) => void) => cb(null, [{ address: "172.20.0.5", family: 4 }])) as never;
+    const env = { ...process.env, PARTNER_WEBHOOK_INTERNAL_ALLOW: "app:8443" };
+    expect(await L.keysLib.saveWebhookUrl(a.id, "https://app:8443/hook", env, inside)).toEqual({ ok: true });
+    expect((await pg`select webhook_url from partners where id = ${a.id}`)[0]!.webhook_url).toBe("https://app:8443/hook");
+    expect(await L.keysLib.saveWebhookUrl(a.id, "https://app:9999/hook", env, inside)).toEqual({ ok: false, error: "bad_url" });   // чужой порт — нет
+    expect(await L.keysLib.saveWebhookUrl(a.id, "https://app:8443/hook", { ...process.env, PARTNER_WEBHOOK_INTERNAL_ALLOW: "" }, inside)).toEqual({ ok: false, error: "bad_url" });   // прод: список пуст — нет
+  });
+
   // ── дыра 9 ──
   const owner = (key = OWN) => new Request("https://x.test/admin/enter", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": ip() }, body: new URLSearchParams({ o: key }) });
   const login = async (): Promise<string> => {
