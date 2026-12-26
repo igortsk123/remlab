@@ -185,8 +185,10 @@ describe.skipIf(!URL)("«Админ»: вход по телефону (real post
     const other = ip();
     for (let i = 1; i <= 4; i++) expect((await enter(stranger, "000000", "perm", other)).status).toBe(401);
     expect((await enter(stranger, "000000", "perm", other)).status).toBe(429);   // у чужого телефона то же закрытие: по ответам не отличить
-    const who = (await pg`select distinct who from lk_login_fails where who like 'a:%' or who like 'q:%' or who like 's:%' or who like 'p:%'`).map((x) => String(x.who).slice(0, 2));
-    expect(new Set(who)).toEqual(new Set(["a:", "q:"]));   // метки «Админ»: счётчики кабинета партнёра (`s:`/`p:`) не затронуты
+    // метки «Админ» — `a:` (настоящий администратор) и `q:` (другого такого нет); у наших двух телефонов нет счёта под метками кабинета партнёра (`s:`/`p:`) — база общая, чужие строки не смотрим
+    const tegi = [L.engine.tag("admin-phone", phone), L.engine.tag("admin-phone", stranger)];
+    const rows = (await pg`select distinct who from lk_login_fails where substr(who, 3) in ${pg(tegi)}`).map((x) => String(x.who));
+    expect(rows.sort()).toEqual([`a:${tegi[0]}`, `q:${tegi[1]}`].sort());
   });
 
   it("50 неверных за сутки с разных адресов закрывают вход администратору на час (всем адресам), запись admin.login.flood; чужой телефон суточный потолок не получает", async () => {
