@@ -138,16 +138,19 @@ for _rezhim in (W.K6_ENV, W.K6T_ENV):                               # проба
     ok(f'без PIXTEX_K6_PROMEZH промежуточных узлов нет ({_rezhim})', not ({W.K6_PRO357, W.K6_PRO356, W.K6_PRO350} & set(_g0)))
 import tempfile as _tf                                              # zip: виды + промежуточное из истории ComfyUI; нет узла в истории — пропуск, без ошибки
 with _tf.TemporaryDirectory() as _d:
-    for _p, _b in (('output/v0.png', b'a'), ('output/n0.png', b'b'), ('output/3d/uv.glb', b'c')):
+    for _p, _b in (('output/v0.png', b'a'), ('output/n0.png', b'b'), ('output/3d/uv.glb', b'c'), ('output/3d/f.glb', b'd')):
         os.makedirs(os.path.dirname(os.path.join(_d, _p)), exist_ok=True)
         open(os.path.join(_d, _p), 'wb').write(_b)
     _h = {'outputs': {W.K6_VIDY: {'images': [{'filename': 'v0.png', 'subfolder': '', 'type': 'output'}]},
                       W.K6_PRO357: {'images': [{'filename': 'n0.png', 'subfolder': '', 'type': 'output'}]},
-                      W.K6_PRO356: {'3d': [{'filename': 'uv.glb', 'subfolder': '3d', 'type': 'output'}]}}}
+                      W.K6_PRO356: {'3d': [{'filename': 'uv.glb', 'subfolder': '3d', 'type': 'output'}]},
+                      W.K6_PRO350: {'3d': [{'filename': 'f.glb', 'subfolder': '3d', 'type': 'output'}]}}}
     import io as _io
     import zipfile as _zf
     _z = _zf.ZipFile(_io.BytesIO(W.k6_vidy_zip(_d, 'j', _h)))
-    ok('zip видов: vid0 + нормали n357_0 + сетка uv356; формы 350 нет в истории — пропущена', sorted(_z.namelist()) == ['n357_0.png', 'uv356.glb', 'vid0.png'] and _z.read('uv356.glb') == b'c')
+    ok('zip видов: vid0 + нормали n357_0 + сетка uv356 + форма forma350', sorted(_z.namelist()) == ['forma350.glb', 'n357_0.png', 'uv356.glb', 'vid0.png'] and _z.read('uv356.glb') == b'c' and _z.read('forma350.glb') == b'd')
+    _h2 = {'outputs': {W.K6_VIDY: _h['outputs'][W.K6_VIDY]}}                  # нет промежуточных узлов в истории — только виды, без ошибки
+    ok('zip видов без промежуточных узлов в истории: только vid0', sorted(_zf.ZipFile(_io.BytesIO(W.k6_vidy_zip(_d, 'j', _h2))).namelist()) == ['vid0.png'])
 for _rezhim in (W.K6_ENV, W.K6T_ENV):                               # проба внимания UltraTex (Z116, совет Astra №1): меняет только 368/367, без переменной — граф как есть
     _g0 = W.k6_graph('k6_t1.png', 't1', _rezhim)
     os.environ['PIXTEX_K6_UT_ATT'] = '50'
