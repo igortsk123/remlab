@@ -40,7 +40,9 @@ def _jobs():
 
 
 def _vyrazhenie(var, znachenie):
-    return "${{ fromJSON(vars.%s || '\"%s\"') }}" % (var, znachenie)
+    # Z117 (26.12): переменная раннера действует только на push в main и ручной запуск; pull_request (репозиторий открытый) — всегда раннер GitHub
+    return ("${{ contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name) && fromJSON(vars.%s || '\"%s\"') || '%s' }}"
+            % (var, znachenie, znachenie))
 
 
 def test_kazhdyj_job_v_gruppe_ili_zakreplen():

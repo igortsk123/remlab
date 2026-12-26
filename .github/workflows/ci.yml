@@ -8,6 +8,8 @@ on:
 
 # Z117 (экономия минут, директор 22.12): новый пуш в ту же ветку/PR отменяет идущий прогон (по журналу за 14 суток было 1 отмена на 430 пушей — перекрытые прогоны шли до конца).
 # Выкладка по отменённому не идёт (deploy.yml ждёт success); коммит отменённого прогона войдёт в проверку следующего. Выключатель — переменная репозитория CI_CANCEL=off (без правки файла).
+# Z117 (26.12, репозиторий открытый): переменные RUNNER_* (свои раннеры) действуют ТОЛЬКО на push в main и workflow_dispatch; pull_request/чужие форки — всегда раннеры GitHub,
+# иначе чужой запрос на слияние запустил бы чужой код на нашей машине. Условие в каждом `runs-on` с RUNNER_*; сторож — tools/ops/tests/test_ci_runner_obraz.py.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ vars.CI_CANCEL != 'off' }}
@@ -16,7 +18,7 @@ jobs:
   changes:
     # Z117: решает, нужны ли тяжёлые job (e2e, floorplan, solver, scout-*, db-init, draft-image — 78 % минут). Нет — только заметки памяти от последнего УСПЕШНОГО прогона-предка:
     # тогда они пропускаются; gate (аудит памяти), ops, plan-evidence и образы идут всегда. Любое сомнение — полная проверка. Правила и сторож — tools/ops/ci_changes.py.
-    runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') || 'ubuntu-24.04' }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
     permissions:
       contents: read
       actions: read
@@ -37,7 +39,7 @@ jobs:
     # `playwright install --with-deps` падал, выкладка стояла с 28.10
     needs: changes   # Z117 п. Б: читает решение ts; сам не пропускается никогда
     if: ${{ !cancelled() }}   # changes упала — gate всё равно идёт (ts пуст → TS-шаги тоже идут)
-    runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') || 'ubuntu-24.04' }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
     permissions:
       contents: read
       actions: write
@@ -179,7 +181,7 @@ jobs:
     # Playwright и лист/кадры браузером — отдельным job параллельно gate (T-20261217-ci-uskorenie, владелец TG 7092/7239): раньше шли в gate после vitest и сборки, ≈ 8 мин одним куском.
     # Части 1–4 — `pnpm e2e <файлы части>`: файлы делит tools/ops/e2e_shards.py по ВРЕМЕНИ (веса — tools/ops/e2e-shards.json; новая спека без веса попадает в какую-то часть сама; раньше `--shard=N/4` делил по числу тестов: 8,4 против 3,6 мин, Z85), у каждой своя postgres и свои три сервера пробы;
     # часть 5 — лист «со всех сторон» и кадры этапа (≈ 30 с, сборка сайта им не нужна). Шаги — те же, что были в gate; сторож деления — tools/ops/tests/test_ci_chasti.py.
-    runs-on: ${{ fromJSON(vars.RUNNER_E2E || '"ubuntu-24.04"') }}   # Z117: Playwright, 5 частей; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_E2E || '"ubuntu-24.04"') || 'ubuntu-24.04' }}   # Z117: Playwright, 5 частей; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
     permissions:
       contents: read
       actions: write
@@ -277,7 +279,7 @@ jobs:
     # (continue-on-error + exit 0). Отдельный маленький job без needs — параллельно gate, основной путь не замедляет; только python3, без зависимостей.
     # sha пунктов — предки origin/main: checkout неглубокий, доливаем историю main за 45 дней (≈ 4 тыс. коммитов, ≈ 90 МБ, замер 14 с; полная — 100 МБ, 18 с).
     # Прод по /api/health; нет сети — «версия прода не прочитана», это не ошибка.
-    runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') || 'ubuntu-24.04' }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
     continue-on-error: true
     timeout-minutes: 10
     steps:
@@ -295,7 +297,7 @@ jobs:
     # ruff по изменённым .py (T-20261223-sup2-analiz, шаг 3 разбора sup2): только поломки — E9, F63, F7, F82 (ruff.toml), красный блокирует.
     # Без формата и --fix. Файлы — от base.sha PR или github.event.before; нет базы в истории — от прошлого коммита (tools/ops/ruff_changed.sh).
     # Маленький job без needs — параллельно gate, ответ за полминуты. Откат — удалить job и 'ruff' из VSEGDA в tools/ops/tests/test_ci_changes.py.
-    runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') || 'ubuntu-24.04' }}   # Z117: легкие job без needs: решение «что гонять», аудит памяти, процент плана; нет переменной — ubuntu-24.04, как было; удалить переменную = откат
     timeout-minutes: 10
     permissions:
       contents: read
@@ -327,7 +329,7 @@ jobs:
     # Только изменённые строки и жёсткие правила (неизвестное имя, атрибут, вызов, индекс, повтор, possibly unbound); тесты и Optional* — нет (шум: замер 300 коммитов, pyright-plan.md).
     # Файлы — tools/ops/pyright_changed.py (область, база как у ruff: base.sha PR или github.event.before). Красным — отдельным коммитом по журналу 07.01.2027 (PYRIGHT_BLOCK, не раньше).
     # Маленький job без needs — параллельно gate. Откат — удалить job и 'pyright' из VSEGDA (tools/ops/tests/test_ci_changes.py) и из GRUPPY (test_ci_runs_on_var.py).
-    runs-on: ${{ fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') }}   # Z117: легкие job без needs; нет переменной — ubuntu-24.04, как было
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_GATE || '"ubuntu-24.04"') || 'ubuntu-24.04' }}   # Z117: легкие job без needs; нет переменной — ubuntu-24.04, как было
     continue-on-error: true
     timeout-minutes: 10
     permissions:
@@ -359,7 +361,7 @@ jobs:
     # smoke-тест с авто-откатом. Красный CI дешевле красного деплоя.
     # Прогон тем же скриптом, что и оба деплоя (`tools/apply-db-init.sh`) — иначе проверяли бы
     # похожий, но не тот путь, которым катится прод.
-    runs-on: ${{ fromJSON(vars.RUNNER_DBINIT || '"ubuntu-latest"') }}   # Z117: схема БД на Postgres (нужен docker/сервис); нет переменной — ubuntu-latest, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_DBINIT || '"ubuntu-latest"') || 'ubuntu-latest' }}   # Z117: схема БД на Postgres (нужен docker/сервис); нет переменной — ubuntu-latest, как было; удалить переменную = откат
     permissions:
       contents: read
       actions: write
@@ -409,7 +411,7 @@ jobs:
     # перечень запущенных проверок до и после совпадает (−контроль: comm -23 = 0 строк, урок 853). Зависимости — явно, свой файл у каждого job.
     # Грабли: урок «chk: job planner целиком» (cv2 5.0/5.1, чужой импорт) — приёмка гоняет ВСЕ ЧЕТЫРЕ.
     # solver: Constraint-contract CI солвера (T6 truth-first, ADR-0080): совместная выполнимость правил, satisfiability посадочных групп, детерминизм — ловится ДО мерджа
-    runs-on: ${{ fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') || 'ubuntu-latest' }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
     permissions:
       contents: read
       actions: write
@@ -441,7 +443,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # floorplan: планы этажей и проба /try (tests/floorplan, tools/floorplan/etazhi)
-    runs-on: ${{ fromJSON(vars.RUNNER_FLOORPLAN || '"ubuntu-latest"') }}   # Z117: планы этажей и /try, 6 долей; нет переменной — ubuntu-latest, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_FLOORPLAN || '"ubuntu-latest"') || 'ubuntu-latest' }}   # Z117: планы этажей и /try, 6 долей; нет переменной — ubuntu-latest, как было; удалить переменную = откат
     permissions:
       contents: read
       actions: write
@@ -618,7 +620,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # scout-render: scout, ассеты, покраска, рендер, правила конвейера
-    runs-on: ${{ fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') || 'ubuntu-latest' }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
     permissions:
       contents: read
       actions: write
@@ -1009,7 +1011,7 @@ jobs:
   ops:
     # ops: инструменты обвязки (tools/ops, tokeny, линты плана и брифов)
     # Z117: раннер выбирается переменной репозитория RUNNER_OPS (нет — ubuntu-latest, как было; значение — JSON: "ubuntu-24.04" или ["self-hosted","метка"]); удалить переменную = откат
-    runs-on: ${{ fromJSON(vars.RUNNER_OPS || '"ubuntu-latest"') }}
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_OPS || '"ubuntu-latest"') || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -1260,7 +1262,7 @@ jobs:
     if: ${{ needs.changes.outputs.heavy == 'true' }}   # Z117: только заметки памяти от успешного прогона — не гоняем (tools/ops/ci_changes.py)
     # Контракт ориентаций мешей (ADR-0129/0131): процедурная фикстура, знаки замером —
     # регресс конвенции ловится до мерджа, а не на кривой сцене.
-    runs-on: ${{ fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') || 'ubuntu-latest' }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
     permissions:
       contents: read
       actions: write
@@ -1522,7 +1524,7 @@ jobs:
     # размеров, реф-ссылок, наличия и свежести закреплены таблицами случаев; данные вне git
     # подменяются мини-фикстурами из tools/scout/tests/fixtures. Плюс сверка двух копий модуля
     # стратегий ассетов — их расхождение уже глушило предикат готовности мешей (03.09).
-    runs-on: ${{ fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
+    runs-on: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && fromJSON(vars.RUNNER_TESTS || '"ubuntu-latest"') || 'ubuntu-latest' }}   # Z117: остальные тесты python (солвер, scout); нет переменной — ubuntu-latest, как было; удалить переменную = откат
     permissions:
       contents: read
       actions: write

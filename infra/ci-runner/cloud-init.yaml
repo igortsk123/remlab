@@ -276,6 +276,143 @@ write_files:
 
       if __name__ == "__main__":
           sys.exit(glavnaya())
+  - path: /usr/local/lib/ci-runner/kesh_instrumentov.py
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env python3
+      """Кэш инструментов раннера (RUNNER_TOOL_CACHE) при сборке образа — Python и Node нужных версий уже лежат, job их не качает (Z117).
+      Берёт те же сборки, что и actions/setup-python и actions/setup-node: манифесты actions/python-versions и actions/node-versions.
+        python3 kesh_instrumentov.py --kesh /opt/hostedtoolcache --python 3.12 --node 20
+      Версия — «3.12» / «20»: берётся самая свежая стабильная с этим началом. Сбой скачивания или распаковки — код 1 (образ без кэша не собираем:
+      на пробе job молча пошла бы качать сама). Запуск — root при сборке образа (ustanovka.sh); права на кэш отдаёт потом сам ustanovka.sh.
+      Кэш в setup-*: <кэш>/<Инструмент>/<версия>/<arch>/ + пустой файл <arch>.complete рядом с каталогом версии — по нему action признаёт версию готовой."""
+      from __future__ import annotations
+
+      import argparse
+      import json
+      import os
+      import subprocess
+      import sys
+      import tarfile
+      import tempfile
+      import time
+      import urllib.request
+      from pathlib import Path
+
+      MANIFEST_PYTHON = "https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json"
+      MANIFEST_NODE = "https://raw.githubusercontent.com/actions/node-versions/main/versions-manifest.json"
+
+
+      def _kluch(versiya: str) -> tuple:
+          return tuple(int(x) if x.isdigit() else 0 for x in versiya.replace("-", ".").split("."))
+
+
+      def vybrat(manifest: list[dict], nachalo: str, platforma: str = "linux", platform_version: str | None = None, arch: str = "x64") -> tuple[str, str]:
+          """(версия, download_url) самой свежей стабильной версии, начинающейся с `nachalo` + ".", с файлом под платформу. Нет — ValueError."""
+          luchshij = None
+          for zapis in manifest:
+              v = str(zapis.get("version", ""))
+              if not zapis.get("stable") or not (v == nachalo or v.startswith(nachalo + ".")):
+                  continue
+              for f in zapis.get("files", []):
+                  if f.get("platform") != platforma or f.get("arch") != arch:
+                      continue
+                  if platform_version and f.get("platform_version") != platform_version:
+                      continue
+                  if luchshij is None or _kluch(v) > _kluch(luchshij[0]):
+                      luchshij = (v, f["download_url"])
+                  break
+          if luchshij is None:
+              raise ValueError(f"в манифесте нет стабильной версии {nachalo}.* для {platforma} {platform_version or ''} {arch}".replace("  ", " "))
+          return luchshij
+
+
+      def _poluchit(url: str, popytok: int = 4) -> bytes:
+          pos = None
+          for i in range(popytok):
+              try:
+                  with urllib.request.urlopen(url, timeout=120) as r:
+                      return r.read()
+              except Exception as e:  # noqa: BLE001 — любая сетевая причина: повтор, потом громко
+                  pos = e
+                  time.sleep(min(2 ** i, 10) if not url.startswith("file:") else 0)
+          raise RuntimeError(f"не скачалось {url}: {pos}")
+
+
+      def _manifest(istochnik: str) -> list[dict]:
+          return json.loads(_poluchit(istochnik if "://" in istochnik else Path(istochnik).resolve().as_uri()).decode("utf-8"))
+
+
+      def _rasputat(url: str, kuda: Path) -> None:
+          arh = kuda.with_suffix(".tgz")
+          arh.write_bytes(_poluchit(url))
+          with tarfile.open(arh) as t:
+              t.extractall(kuda, filter="data")
+          arh.unlink()
+
+
+      def postavit_python(kesh: Path, nachalo: str, manifest: list[dict], platform_version: str = "24.04") -> str:
+          versiya, url = vybrat(manifest, nachalo, "linux", platform_version)
+          if (kesh / "Python" / versiya / "x64.complete").exists():
+              return versiya
+          with tempfile.TemporaryDirectory(dir=kesh) as tmp:
+              papka = Path(tmp) / "py"
+              _rasputat(url, papka)
+              # в архиве actions/python-versions — setup.sh: кладёт Python в $AGENT_TOOLSDIRECTORY/Python/<версия>/x64 и ставит метку x64.complete
+              env = {**os.environ, "AGENT_TOOLSDIRECTORY": str(kesh)}
+              r = subprocess.run(["bash", "setup.sh"], cwd=papka, env=env, capture_output=True, text=True)
+              if r.returncode != 0:
+                  raise RuntimeError(f"setup.sh Python {versiya}: {(r.stdout + r.stderr)[-600:]}")
+          if not (kesh / "Python" / versiya / "x64.complete").exists():
+              raise RuntimeError(f"после setup.sh нет {kesh}/Python/{versiya}/x64.complete")
+          return versiya
+
+
+      def postavit_node(kesh: Path, nachalo: str, manifest: list[dict]) -> str:
+          versiya, url = vybrat(manifest, nachalo, "linux", None)
+          cel = kesh / "node" / versiya / "x64"
+          if (kesh / "node" / versiya / "x64.complete").exists():
+              return versiya
+          with tempfile.TemporaryDirectory(dir=kesh) as tmp:
+              papka = Path(tmp) / "nd"
+              _rasputat(url, papka)
+              vnutri = [p for p in papka.iterdir()]
+              koren = vnutri[0] if len(vnutri) == 1 and vnutri[0].is_dir() else papka   # архив node-<версия>-linux-x64/…
+              cel.parent.mkdir(parents=True, exist_ok=True)
+              koren.rename(cel)
+          (kesh / "node" / versiya / "x64.complete").touch()
+          if not (cel / "bin" / "node").exists():
+              raise RuntimeError(f"в {cel} нет bin/node")
+          return versiya
+
+
+      def glavnaya(argv: list[str]) -> int:
+          p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+          p.add_argument("--kesh", required=True)
+          p.add_argument("--python", action="append", default=[], help="начало версии, напр. 3.12")
+          p.add_argument("--node", action="append", default=[], help="начало версии, напр. 20")
+          p.add_argument("--manifest-python", default=MANIFEST_PYTHON)
+          p.add_argument("--manifest-node", default=MANIFEST_NODE)
+          a = p.parse_args(argv)
+          kesh = Path(a.kesh)
+          kesh.mkdir(parents=True, exist_ok=True)
+          try:
+              if a.python:
+                  mp = _manifest(a.manifest_python)
+                  for v in a.python:
+                      print(f"kesh: Python {postavit_python(kesh, v, mp)}")
+              if a.node:
+                  mn = _manifest(a.manifest_node)
+                  for v in a.node:
+                      print(f"kesh: Node {postavit_node(kesh, v, mn)}")
+          except (ValueError, RuntimeError, OSError) as e:
+              print(f"kesh_instrumentov: {e}", file=sys.stderr)
+              return 1
+          return 0
+
+
+      if __name__ == "__main__":
+          sys.exit(glavnaya(sys.argv[1:]))
   - path: /usr/local/lib/ci-runner/ci-runner.service
     permissions: '0644'
     content: |
@@ -329,10 +466,16 @@ write_files:
       # Установка одноразового раннера GitHub на Ubuntu 24.04 x64 (Azure spot, Z117). Запуск — root, один раз:
       # cloud-init (cloud-init.yaml кладёт файлы в /usr/local/lib/ci-runner/ и зовёт этот скрипт) или при сборке образа для галереи Azure.
       # Ставит: Docker (job с services: postgres и docker build), клиент postgres, git, python3-venv, сборочные пакеты, раннер GitHub
-      # (версия и sha256 закреплены), его системные зависимости; пользователь runner; две службы — раннер и сторож вытеснения.
-      # Python и Node нужных версий job ставят сами (setup-python / setup-node) в /opt/hostedtoolcache.
+      # (версия и sha256 закреплены), его системные зависимости; пользователь runner БЕЗ sudo; две службы — раннер и сторож вытеснения;
+      # кэш инструментов (Python 3.12 и Node 20 — как в ci.yml) в /opt/hostedtoolcache и образ pgvector для `services: postgres` — заранее.
+      # Токенов и JIT-настройки здесь нет: JIT кладёт контроллер в userData машины при её создании (ci-runner.sh podgotovka), токен GitHub — только у контроллера.
       set -euo pipefail
       VERSIYA=2.339.1
+      KESH=/opt/hostedtoolcache
+      PYTHON_V="3.12"                                  # = python-version в ci.yml (тест test_ci_runner_obraz.py сверяет)
+      NODE_V="20"                                      # = node-version в ci.yml
+      PGVECTOR=mirror.gcr.io/pgvector/pgvector:pg17    # = image сервиса postgres в ci.yml: зеркало, Docker Hub отказывает облачным адресам (16.12)
+      METKI="self-hosted linux x64 azure-spot azure-regular"   # допустимые метки; в JIT их задаёт контроллер: spot-машине — azure-spot, обычной — azure-regular
       SHA256=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f   # с релиза actions/runner v2.339.1, linux-x64
       D=/usr/local/lib/ci-runner
       R=/opt/actions-runner
@@ -358,16 +501,16 @@ write_files:
       "${APT[@]}" update
       # shellcheck disable=SC2086
       "${APT[@]}" install --no-install-recommends \
-        ca-certificates curl git jq unzip zstd xz-utils rsync util-linux sudo build-essential pkg-config \
+        ca-certificates curl git jq unzip zstd xz-utils rsync util-linux build-essential pkg-config \
         python3 python3-venv python3-pip postgresql-client docker.io docker-buildx docker-compose-v2 $PW_PAKETY
 
       id runner >/dev/null 2>&1 || useradd -m -s /bin/bash runner
       usermod -aG docker runner
-      # sudo без пароля, как у раннеров GitHub: job ставят системные пакеты (playwright install-deps). Машина одноразовая и без ключей,
-      # группа docker и так даёт root — отдельной границы sudo здесь не держит.
-      printf 'runner ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/90-ci-runner
-      chmod 440 /etc/sudoers.d/90-ci-runner
-      visudo -cf /etc/sudoers.d/90-ci-runner
+      # Без sudo (решение Z117 по плану § 5): системные пакеты Chromium уже стоят выше, поэтому `playwright install-deps` в job не нужен — он упадёт
+      # («не прошёл — ставлю браузер без системных пакетов», ci.yml это терпит). Группа docker нужна job с services/сборкой; машина одноразовая и без ключей.
+      # Следов прежней настройки (машина из старого образа) не оставляем:
+      rm -f /etc/sudoers.d/90-ci-runner
+      gpasswd -d runner sudo 2>/dev/null || true
 
       mkdir -p "$R" /opt/hostedtoolcache /var/lib/ci-runner
       curl -fsSL --retry 3 -o "$TGZ" "https://github.com/actions/runner/releases/download/v$VERSIYA/actions-runner-linux-x64-$VERSIYA.tar.gz"
@@ -376,8 +519,17 @@ write_files:
       rm -f "$TGZ"
       "$R/bin/installdependencies.sh"
       # setup-python / setup-node на своих раннерах ищут и кладут версии сюда (как /opt/hostedtoolcache у GitHub)
-      printf 'AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache\nRUNNER_TOOL_CACHE=/opt/hostedtoolcache\n' > "$R/.env"
-      chown -R runner:runner "$R" /opt/hostedtoolcache
+      printf 'AGENT_TOOLSDIRECTORY=%s\nRUNNER_TOOL_CACHE=%s\n' "$KESH" "$KESH" > "$R/.env"
+      # Python и Node заранее: job не качает их на каждом запуске (машины одноразовые — иначе каждая качала бы заново)
+      python3 "$D/kesh_instrumentov.py" --kesh "$KESH" --python "$PYTHON_V" --node "$NODE_V"
+      chown -R runner:runner "$R" "$KESH"
+
+      # Образ postgres для `services:` — в образ машины: на старте job не тянем с зеркала (лимиты, 10–20 с); docker поднимаем сами
+      systemctl enable --now docker.service
+      for i in 1 2 3; do docker pull "$PGVECTOR" && break; [ "$i" = 3 ] && { echo "ci-runner: не скачался $PGVECTOR" >&2; exit 1; }; sleep 15; done
+
+      mkdir -p /etc/ci-runner
+      printf '%s\n' "$METKI" > /etc/ci-runner/metki
 
       chmod 755 "$D/ci-runner.sh" "$D/storozh_vytesneniya.py"
       install -m 644 "$D/ci-runner.service" "$D/ci-runner-storozh.service" /etc/systemd/system/

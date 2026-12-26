@@ -10,7 +10,7 @@ from pathlib import Path
 
 PAPKA = Path(__file__).resolve().parent
 CEL = "/usr/local/lib/ci-runner"
-FAJLY = [("ci-runner.sh", "0755"), ("storozh_vytesneniya.py", "0755"), ("ci-runner.service", "0644"),
+FAJLY = [("ci-runner.sh", "0755"), ("storozh_vytesneniya.py", "0755"), ("kesh_instrumentov.py", "0755"), ("ci-runner.service", "0644"),
          ("ci-runner-storozh.service", "0644"), ("ustanovka.sh", "0755")]
 
 

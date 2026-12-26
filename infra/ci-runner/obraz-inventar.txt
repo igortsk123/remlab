@@ -1,0 +1,15 @@
+job | runs-on | python | node | requirements | docker | services | playwright | системные команды в run | timeout
+gate | ubuntu-24.04 | 3.12 | 20 | requirements-ci-gate.txt | Docker | postgres | - | - | -
+e2e | ubuntu-24.04 | 3.12 | 20 | requirements-ci-gate.txt | Docker | postgres | Playwright | - | -
+plan-evidence | ubuntu-24.04 | - | - | - | - | - | - | - | 10
+db-init | ubuntu-latest | - | - | - | Docker | postgres | - | psql | -
+solver | ubuntu-latest | 3.12 | - | requirements-ci-solver.txt,requirements.txt | - | - | - | - | -
+floorplan | ubuntu-latest | 3.12 | - | requirements-ci-floorplan.txt,requirements.txt | - | - | - | - | 30
+scout-render | ubuntu-latest | 3.12 | - | requirements-ci-scout-render.txt,requirements.txt | - | - | - | - | -
+ops | ${{ fromJSON(vars.RUNNER_OPS || '"ubuntu-latest"') }} | 3.12 | - | requirements-ci-ops.txt,requirements.txt | - | - | - | ionice,rsync | -
+draft-image | ubuntu-latest | - | - | - | Docker | - | - | - | -
+image | ubuntu-24.04-arm | - | - | - | Docker | - | - | - | -
+image-amd64 | ubuntu-latest | - | - | - | Docker | - | - | - | -
+image-manifest | ubuntu-latest | - | - | - | Docker | - | - | - | -
+scout-orient | ubuntu-latest | 3.12 | - | requirements-ci-scout-orient.txt | - | - | - | - | -
+scout-selftest | ubuntu-latest | 3.12 | - | requirements-ci-scout-selftest.txt | - | - | - | - | -
