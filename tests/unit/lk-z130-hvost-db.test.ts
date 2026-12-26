@@ -76,7 +76,9 @@ describe.skipIf(!URL)("кабинет и «Админ»: хвост провер
   }, TRIAL_DB_LOCK_WAIT_MS);
 
   const clean = async () => {
-    await pg`delete from partner_webhook_outbox where partner_id like ${P + "%"}`;
+    // Вся очередь, не только наши строки: база общая, под замком (`lockTrialDb`) нас никто не ждёт, а чужие «ждущие» остатки других файлов
+    // съедают 50 строк прохода `flushPartnerWebhooks` — наше сообщение не берётся, `calls` пуст (красный CI 1bfb4169, Z130). Так же чистит `partner-webhook-db`.
+    await pg`delete from partner_webhook_outbox`;
     await pg`delete from partner_staff where partner_id like ${P + "%"}`;
     await pg`delete from partner_keys where partner_id like ${P + "%"}`;
     await pg`delete from partners where id like ${P + "%"}`;
@@ -122,8 +124,13 @@ describe.skipIf(!URL)("кабинет и «Админ»: хвост провер
     const send = async (ev: string) => {
       await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload) values (${ev}, ${a.id}, 'limit.low', '{}')`;
       const calls: { headers: Record<string, string>; body: string }[] = [];
-      await L.wh.flushPartnerWebhooks(new Date(), async (_u, body, headers) => { calls.push({ headers, body }); return { status: 200 }; }, env);
-      return calls.find((c) => c.headers["webhook-id"] === ev) ?? calls[0]!;
+      // ждём ИМЕННО свою отправку: проход берёт не больше 50 строк, лишние строки в очереди не должны ронять тест; не ушло за 5 проходов — ясная ошибка
+      for (let i = 0; i < 5 && !calls.some((c) => c.headers["webhook-id"] === ev); i++) {
+        await L.wh.flushPartnerWebhooks(new Date(), async (_u, body, headers) => { calls.push({ headers, body }); return { status: 200 }; }, env);
+      }
+      const mine = calls.find((c) => c.headers["webhook-id"] === ev);
+      if (!mine) throw new Error(`сообщение ${ev} не отправлено за 5 проходов (отправлено: ${calls.length})`);
+      return mine;
     };
     const s2 = ((await (await rotate(a.cookie)).json()) as { secret: string }).secret;   // обычная смена
     const c1 = await send("msg_two");
