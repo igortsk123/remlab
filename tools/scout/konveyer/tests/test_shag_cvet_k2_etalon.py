@@ -143,3 +143,19 @@ def test_kadr_tura_idet_cherez_tot_zhe_etalon_chto_foto(tmp_path):
     mk = r_yadro['числа']['merki']['тур_0.9']
     assert abs(mk['ΔL']) < 3.0, mk
     assert abs(r_svetlye['числа']['merki']['тур_0.9']['ΔL']) > abs(mk['ΔL']) + 2.0, r_svetlye['числа']['merki']
+
+
+def test_yadro_otsekaet_svetlyj_nalet_toj_zhe_cvetnosti_po_svetlote():
+    """Блик, чья цветность близка к краске (цветность его не отсекает), но светлее на 6–7 L: в ядро входить не должен (отсечение по MAD светлоты)."""
+    import color_fidelity as CF
+    rng = np.random.default_rng(5)
+    n = 4000
+    kraska = np.array([150.0, 100.0, 60.0])
+    rgb = kraska + rng.normal(0, 3, (n, 3))
+    nalet = rng.random(n) < 0.48
+    rgb[nalet] = rgb[nalet] * 1.18
+    rgb = np.clip(rgb, 0, 249).astype(np.uint8)
+    R = CF.rules()
+    osnovnoj = CF.rgb_to_lab(kraska.astype(np.uint8)[None, :])[0]
+    yadro = K2.yadro_cveta(rgb, R, P)[0]
+    assert abs(yadro[0] - osnovnoj[0]) < 0.8, (yadro, osnovnoj)
