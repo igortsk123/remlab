@@ -5,7 +5,8 @@
 #   stend.sh status       что запущено и какая версия
 #   stend.sh ssylka       личная ссылка владельцу на 30 дней (новая; прежняя перестаёт действовать после перезапуска Caddy)
 #   stend.sh env-app      имена и значения env app из конфигурации контейнера (docker inspect .Config.Env — как снимок прода для Г1)
-#   stend.sh sertifikat   сертификат по сроку: проба без замены, при < 20 дн. — замена и перезапуск caddy (таймер remlab-test-cert.timer, А11)
+#   stend.sh tomy         проверка томов стенда на файлы не того владельца (то же делает zapusk перед подъёмом; tomy-vladelec.sh)
+#   stend.sh sertifikat  сертификат по сроку: проба без замены, при < 20 дн. — замена и перезапуск caddy (таймер remlab-test-cert.timer, А11)
 # Окружение стенда — файл `$TEST_ENV_DIR/stend.env` (600, на диске стенда, не в репозитории): REMLAB_IMAGE (…@sha256:…), APP_VERSION, POSTGRES_PASSWORD, TEST_ACCESS_TOKEN, TEST_ACCESS_EXPIRES …
 set -euo pipefail
 
@@ -52,8 +53,15 @@ case "$cmd" in
     # окно ночных работ (А8): с 01:10 до 05:10 по Лондону стенд не запускаем
     if [ "${TEST_ENV_IGNORE_WINDOW:-}" != 1 ] && python3 "$here/test_env_update.py" --v-okne; then fail "сейчас окно ночных работ 01:10–05:10 по Лондону — стенд не запускаю"; fi
     dc config -q
+    # Z130: тома стенда — нет ли файлов не того владельца (root хоста): иначе traces-init падает на chown -R и стенд не встаёт (26.12 05:15)
+    "$here/tomy-vladelec.sh" || fail "в томах стенда файлы не того владельца (список и команды chown выше) — стенд не запускаю"
     dc up -d --remove-orphans
     echo "стенд запущен: ${TEST_PUBLIC_URL:-https://192.168.0.44:8443} (версия $APP_VERSION)"
+    ;;
+  tomy)       # только проверка томов, стенд не трогаем
+    [ -r "$TEST_ENV_DIR/stend.env" ] || fail "нет $TEST_ENV_DIR/stend.env"
+    set -a; . "$TEST_ENV_DIR/stend.env"; set +a
+    "$here/tomy-vladelec.sh" && echo "тома стенда: файлов не того владельца нет"
     ;;
   stop)
     [ -r "$TEST_ENV_DIR/stend.env" ] || fail "нет $TEST_ENV_DIR/stend.env"
@@ -106,5 +114,5 @@ case "$cmd" in
     [ "$exp" -gt "$(date +%s)" ] || fail "срок ссылки вышел — выпустить новую (test_env_update.py --novaya-ssylka)"
     echo "${TEST_PUBLIC_URL:-https://192.168.0.44:8443}/?k=$TEST_ACCESS_TOKEN  (до $(date -d "@$exp" '+%Y-%m-%d %H:%M %Z'))"
     ;;
-  *) fail "команды: zapusk | stop | status | rabotaet | obnovit | zdorove | psql | exec | env-app | ssylka | sertifikat";;
+  *) fail "команды: zapusk | tomy | stop | status | rabotaet | obnovit | zdorove | psql | exec | env-app | ssylka | sertifikat";;
 esac
