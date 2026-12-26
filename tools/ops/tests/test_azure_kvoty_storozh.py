@@ -238,6 +238,29 @@ def test_tekst_bez_sekretov_i_dostavka_cherez_otpravitel(tmp_path, monkeypatch):
     assert 'TOKEN-SEKRET-123' not in json.dumps(vyzovy[0][1]) and 'TOKEN-SEKRET-123' not in open(tmp_path / 'snimok.json', encoding='utf-8').read()
 
 
+def test_ochered_dva_processa_kvota_to_otpravka_odin_raz(tmp_path):
+    """Ключ Azure и токен бота у разных учёток: первый процесс кладёт текст в очередь, второй (с токеном) шлёт; повтор — не шлёт, новое — шлёт."""
+    mir = pervyj_snimok(tmp_path)
+    ochered, metka = tmp_path / 'ochered' / 'soobshchenie.txt', tmp_path / 'metka.txt'
+    mir.usages['swedencentral'][A100] = 24
+    rc = K.rabota(mir.get, SUB, str(tmp_path), NOW, None, False, pechat=lambda s: pytest_fail(), ochered=str(ochered))
+    assert rc == 0 and 'swedencentral' in ochered.read_text(encoding='utf-8')
+    otpr = []
+    assert K.otpravit_ochered(str(ochered), str(metka), lambda t: otpr.append(t) or True) == 0 and len(otpr) == 1
+    assert K.otpravit_ochered(str(ochered), str(metka), lambda t: otpr.append(t) or True) == 0 and len(otpr) == 1     # то же сообщение — не шлём
+    mir.usages['francecentral'][A100] = 24
+    K.rabota(mir.get, SUB, str(tmp_path), datetime(2026, 12, 28, 8, 0, tzinfo=timezone.utc), None, False, ochered=str(ochered))
+    assert K.otpravit_ochered(str(ochered), str(metka), lambda t: otpr.append(t) or True) == 0 and len(otpr) == 2 and 'francecentral' in otpr[1]
+
+
+def test_ochered_ne_dostavleno_metka_ne_menyaetsya_i_net_ocheredi_tishina(tmp_path):
+    ochered, metka = tmp_path / 'o.txt', tmp_path / 'm.txt'
+    assert K.otpravit_ochered(str(ochered), str(metka), lambda t: pytest_fail()) == 0          # очереди нет
+    ochered.write_text('сообщение', encoding='utf-8')
+    assert K.otpravit_ochered(str(ochered), str(metka), lambda t: False) == 2 and not metka.exists()
+    assert K.otpravit_ochered(str(ochered), str(metka), lambda t: True) == 0 and metka.exists()
+
+
 def test_ochistka_ubiraet_id_i_pochtu():
     t = K.ochistit('<p>a1b2c3d4-0000-1111-2222-333344445555 write to name@example.com now</p>')
     assert '<id>' in t and '<email>' in t and 'example.com' not in t and '<p>' not in t

@@ -174,7 +174,7 @@ def uchest_sboi(staryj: dict, novyj: dict) -> list[str]:
             for k, n in sorted(novyj['sboi'].items()) if n == SBOEV_PODRYAD]
 
 
-def rabota(get, sub: str, papka: str, sejchas: datetime, otpravit_fn=None, proba: bool = False, pechat=print) -> int:
+def rabota(get, sub: str, papka: str, sejchas: datetime, otpravit_fn=None, proba: bool = False, pechat=print, ochered: str | None = None) -> int:
     fajl = os.path.join(papka, 'snimok.json')
     staryj = None
     if os.path.exists(fajl):
@@ -198,6 +198,10 @@ def rabota(get, sub: str, papka: str, sejchas: datetime, otpravit_fn=None, proba
             _zapisat(fajl, novyj)
         return 0
     tekst = 'Azure — видеокарты и заявки\n' + '\n'.join('• ' + s for s in soobshcheniya)
+    if ochered and not proba and otpravit_fn is None:
+        _zapisat_tekst(ochered, tekst + '\n' + sejchas.astimezone(timezone.utc).strftime('%d.%m %H:%M UTC'))      # шлёт отдельный процесс (токен бота у него)
+        _zapisat(fajl, novyj)
+        return 0
     if proba or otpravit_fn is None:
         pechat(tekst)
         if not proba:
@@ -215,6 +219,35 @@ def _zapisat(fajl: str, snimok: dict) -> None:
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(snimok, f, ensure_ascii=False, sort_keys=True, indent=1)
     os.replace(tmp, fajl)
+
+
+def _zapisat_tekst(fajl: str, tekst: str) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(fajl)), exist_ok=True)
+    tmp = fajl + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(tekst)
+    os.replace(tmp, fajl)
+
+
+def otpravit_ochered(ochered: str, metka: str, otpravit_fn) -> int:
+    """Второй процесс (под учёткой с токеном бота; Azure не трогает): шлёт текст из файла очереди, если он новее последней отправки (по хешу в файле metka)."""
+    import hashlib
+    try:
+        tekst = open(ochered, encoding='utf-8').read()
+    except OSError:
+        return 0                                          # очереди нет — писать нечего
+    h = hashlib.sha256(tekst.encode('utf-8')).hexdigest()
+    try:
+        if open(metka, encoding='utf-8').read().strip() == h:
+            return 0                                      # это сообщение уже ушло
+    except OSError:
+        pass
+    if not tekst.strip():
+        return 0
+    if not otpravit_fn(tekst):
+        return 2
+    _zapisat_tekst(metka, h)
+    return 0
 
 
 def get_azure(env=os.environ):
@@ -242,9 +275,15 @@ def main(argv=None, get=None, sub=None, otpravit_fn=None, sejchas=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--state', default=os.path.expanduser('~/.local/state/remlab-kvoty'))
     ap.add_argument('--tg-token-file', default=None, help='файл токена бота; без него текст — в stdout, код 10')
+    ap.add_argument('--ochered', default=None, help='файл очереди: сообщение кладётся сюда, отправляет другой процесс (--otpravit-ochered)')
+    ap.add_argument('--otpravit-ochered', default=None, help='только отправить файл очереди (Azure не читается); нужен --tg-token-file и --metka')
+    ap.add_argument('--metka', default=None, help='файл с хешем последнего отправленного (для --otpravit-ochered)')
     ap.add_argument('--proba', action='store_true', help='прочитать и показать, ничего не записывать и не отправлять')
     a = ap.parse_args(argv)
-    if get is None:
+    if a.otpravit_ochered and not (a.tg_token_file and a.metka):
+        print('--otpravit-ochered требует --tg-token-file и --metka')
+        return 2
+    if get is None and not a.otpravit_ochered:
         get, sub = get_azure()
     if otpravit_fn is None and a.tg_token_file and not a.proba:
         import svodka_otpravit as O
@@ -257,7 +296,9 @@ def main(argv=None, get=None, sub=None, otpravit_fn=None, sejchas=None) -> int:
 
         def otpravit_fn(t):
             return O.otpravit(O.net_urllib, token, S._ekr(t), t)
-    return rabota(get, sub, a.state, sejchas or datetime.now(timezone.utc), otpravit_fn, a.proba)
+    if a.otpravit_ochered:
+        return otpravit_ochered(a.otpravit_ochered, a.metka, otpravit_fn)
+    return rabota(get, sub, a.state, sejchas or datetime.now(timezone.utc), None if a.ochered else otpravit_fn, a.proba, ochered=a.ochered)
 
 
 if __name__ == '__main__':
