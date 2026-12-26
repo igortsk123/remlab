@@ -227,6 +227,61 @@ def test_staraya_zapis_bez_mashiny_ne_blokiruet_novuyu_mashinu(mir, monkeypatch)
     assert json.loads(sost(akt, r2['vypusk'])[0][1]) == ['tg-test/1', '8083', 'mashina-B']
 
 
+def _staraya_kvitanciya(akt, rid, nomer, sobytie=None):
+    """Выпуск, подтверждённый ДО появления машины в записи: квитанция есть, события транспорта нет (так у 5799 от 20.12) или оно без поля `mashina`."""
+    with s.tx(akt) as c:
+        dv.d.receipt(c, rid, dv.d.TARGET, nomer)
+        if sobytie is not None:
+            s.audit(c, 'ad2.transport', rid, **sobytie)
+
+
+def test_staryj_vypusk_bez_sobytiya_transporta_ne_blokiruet_novuyu_mashinu(mir, monkeypatch):
+    """r5 K3: настоящие старые выпуски не несут события `ad2.transport` вообще (как 5799 от 20.12) — их ключ [получатель, номер] новую машину не блокирует."""
+    akt, raz, vydat = mir
+    raz.otpravka('старое', 'sent (id: 8001)')
+    r1 = vydat('09:02')
+    _staraya_kvitanciya(akt, r1['vypusk'], '8083')
+    assert sost(akt, r1['vypusk'])[1] == []                                                     # события транспорта нет
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: 'mashina-B')
+    r2 = vydat('09:17')
+    raz.otpravka(r2['tekst'])
+    assert dv.kvitanciya(akt, r2['vypusk'])['state'] == 'confirmed'
+    assert json.loads(sost(akt, r2['vypusk'])[0][1]) == ['tg-test/1', '8083', 'mashina-B']
+    assert json.loads(sost(akt, r1['vypusk'])[0][1]) == ['tg-test/1', '8083']                  # старый ключ не тронут
+
+
+def test_staroe_sobytie_transporta_bez_polya_mashina_ne_blokiruet_novuyu_mashinu(mir, monkeypatch):
+    """r5 K3, второй вид: событие есть, но ключа `mashina` в нём нет (раньше писали только номера)."""
+    akt, raz, vydat = mir
+    r1 = vydat('09:02')
+    _staraya_kvitanciya(akt, r1['vypusk'], '8083', sobytie=dict(ishod='confirmed', nomera=['8083']))
+    ev = [e for e in sost(akt, r1['vypusk'])[1] if e[0] == 'ad2.transport']
+    assert len(ev) == 1 and 'mashina' not in ev[0][1]
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: 'mashina-B')
+    r2 = vydat('09:17')
+    raz.otpravka(r2['tekst'])
+    assert dv.kvitanciya(akt, r2['vypusk'])['state'] == 'confirmed'
+    assert json.loads(sost(akt, r2['vypusk'])[0][1]) == ['tg-test/1', '8083', 'mashina-B']
+
+
+def test_vtoraya_vetka_klyucha_s_mashinoj_proveryaet_poluchatelya(mir, monkeypatch):
+    """r5 K7: ключ [получатель, номер, машина] ставится теми же проверками, что d.receipt: выпуск ДРУГОГО получателя с занятым номером — отказ, ключ не пишется."""
+    akt, raz, vydat = mir
+    r1 = vydat('09:02')
+    with s.tx(akt) as c:                                                                        # номер у другого выпуска уже занят — ключ получателя «tg-test/2»
+        s.ack(c, r1['vypusk'], s.encode(['tg-test/2', '8083']))
+    monkeypatch.setattr(tr.socket, 'gethostname', lambda: 'mashina-B')
+    r2 = vydat('09:17')                                                                         # выпуск получателя tg-test/1
+    monkeypatch.setattr(dv.d, 'TARGET', 'tg-test/2')                                            # а квитанцию пытаются записать как для tg-test/2
+    zapis = dict(nomera=['8083'], mashina='mashina-B', popytka='t', sessiya='s')
+    v = dict(ishod='confirmed', sovpalo=True, povtory=None, zapis=zapis)
+    with pytest.raises(s.Conflict):
+        with s.tx(akt) as c:
+            dv.zapisat(c, r2['vypusk'], v)
+    monkeypatch.setattr(dv.d, 'TARGET', 'tg-test/1')
+    assert sost(akt, r2['vypusk'])[0][1] is None                                                # квитанция не записана
+
+
 def test_bez_mashiny_u_novogo_zanyatyj_nomer_konflikt(mir, monkeypatch):
     monkeypatch.setattr(tr.socket, 'gethostname', lambda: 'mashina-A')
     akt, raz, vydat, r1 = _dva_vypuska(mir)
