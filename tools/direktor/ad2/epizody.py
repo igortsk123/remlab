@@ -84,6 +84,14 @@ def minut(now, ts):
     return int((now - t_(ts)).total_seconds() // 60)
 
 
+def oshibka_sqlite(e):
+    """Z76 (26.12, prepush красный на origin/main 05e1a84f0: test_утро_нет_таблицы_пусто → «no such table: epizody» наружу): это ошибка SQLite — и стандартного `sqlite3`, и `sqlean`.
+    `except sqlite3.OperationalError` ловил только тот класс, что импортирован раньше подмены sqlite_vybor (sys.modules['sqlite3'] = sqlean при SQLite < 3.51.3, venv scout/CI):
+    при другом порядке импортов (pytest -n 6 раскладывает файлы по процессам по-разному) соединение — sqlean, а класс — стандартный, и «нет таблицы» не ловилось."""
+    t = type(e)
+    return t.__name__ == 'OperationalError' and t.__module__.split('.')[0] in ('sqlite3', 'sqlean')
+
+
 def rezhim():
     """budilnik_v1 из rezhimy.json: off | ten | vkl (predlozhenie и прочее — ten)."""
     import resheniya
@@ -783,7 +791,9 @@ def dolya_lozhnyh(c, now, rezh=None, chasov=24):
     ot = iso(now - timedelta(hours=chasov))
     try:
         rows = c.execute("SELECT vid, kvit_vid FROM epizody WHERE rezhim=? AND otpravok>0 AND start_ts>=?", (rezh, ot)).fetchall()
-    except sqlite3.OperationalError:
+    except Exception as e:
+        if not oshibka_sqlite(e):
+            raise
         rows = []
     po = {}
     for vid, kv in rows:
@@ -810,7 +820,9 @@ def utro_stroki(c, rezh=None):
     rezh = rezh or rezhim()
     try:
         ep = stroki_ep(c, "WHERE sostoyanie='otkryt' AND utro=1 AND rezhim=? ORDER BY start_ts", (rezh,))
-    except sqlite3.OperationalError:
+    except Exception as e:
+        if not oshibka_sqlite(e):
+            raise
         return []
     return [('тень: ' if rezh == 'ten' else '') + f'{e["tekst"]} (с {e["start_ts"][11:16]} UTC, без квитанции)' for e in ep]
 
