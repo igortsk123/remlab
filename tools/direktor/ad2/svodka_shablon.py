@@ -207,7 +207,7 @@ def zagolovok_gotovnosti(g):
 
 
 def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
-             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=(), v_hode=None, svobodno=None, svobodnye_stroka=None, napr6=None, napr6_oshibka=None, prostoi=None):
+             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=(), v_hode=None, svobodno=None, svobodnye_stroka=None, napr6=None, napr6_oshibka=None, prostoi=None, rab_voprosy=None):
     """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования).
     pokaz (pokazano.py, пункт svodka_gotovoe) — словарь-приёмник: на входе `rezhim` ('vkl' — готовое показывается один раз и убирается; иначе текст прежний, только запись),
     `uzhe` (ключи, показанные по квитанциям), `nulevaya` (True — нулевая точка ещё не записана: всё принятое сейчас считается показанным); на выходе `vyvedeny`, `otkryto`, `vse`,
@@ -215,7 +215,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
     po_napr (шаг 3 плана советника, пункт svodka_napravleniya=vkl) — «Детально» по направлениям (napravleniya.bloki), «по задачам» — в /plan.
     razbor (шаг 4, пункт svodka_razbor=vkl; razbor.stroki) — строка «Разбор 4 обходов: …» в конце сводки (в /plan — по строке на находку).
     napr6 (пункт napravleniya6=vkl; napravleniya6.spisok_iz_shapki) — шесть направлений владельца: «Детально» по ним вместо прежних d1–d6, общий % готовности — как был;
-    napr6_oshibka — список не прочитался: вид прежний и одна строка «❗ …»; prostoi (rabochie.prostoi_okon) — «Простои с причиной» (None — нет свежих данных)."""
+    napr6_oshibka — список не прочитался: вид прежний и одна строка «❗ …»; prostoi (rabochie.prostoi_okon) — «Простои с причиной» (None — нет свежих данных); rab_voprosy (rabochie.rab_zhdut, ≥10 мин, свежий снимок) — «❓ без ответа директора» первой строкой потерь (владелец TG 5914)."""
     out = [f'*{zagolovok(now)}*']
     if sost:
         prinyatye = sg.prinyatye_po_rezhimu(sost, prinyatye, zz)                  # режим состава «reestr» (Z104): 100 % в реестре тоже принято
@@ -260,7 +260,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         novoe = (gp['sdelano'] + gp['vozvrat']) if gp else []                            # «✅ Сделано», «↩ Снова открыта» — один раз (pokazano.py)
         out += gotovye + novoe + ([''] if gotovye or novoe else []) + ['Детально:']
         if napr6:                                                                     # «по 6» владельца (TG 5841): блоки по шапке и 9-му полю реестра, вместо d1–d6
-            out += n6.stroki(zz, napr6, rab_napravleniya(c, now), podrobno) + [''] + (n6.prostoi(prostoi) if prostoi is not None else [f'Простои: {NET_DANNYH}'])
+            out += n6.stroki(zz, napr6, rab_napravleniya(c, now), podrobno) + [''] + (n6.prostoi(prostoi, rab_voprosy) if prostoi is not None else [f'Потери: {NET_DANNYH}'])
             if not podrobno:
                 return out + ([''] + list(razbor) if razbor else [])
             out += ['', 'По задачам (состав готовности, как считается):']

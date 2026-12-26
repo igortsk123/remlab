@@ -624,7 +624,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
                   nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')], po_napr=rezhim_po_napravleniyam(),
                   v_hode=okna.get('okna_zanyato', len(okna['zanyaty'])) if okna else None, svobodno=okna.get('okna_svobodno') if okna else None,
                   svobodnye_stroka=okna.get('svobodnye_svodka') if okna else None,
-                  napr6=napr6, napr6_oshibka=napr6_prichina, prostoi=okna.get('prostoi') if okna else None)
+                  napr6=napr6, napr6_oshibka=napr6_prichina, prostoi=okna.get('prostoi') if okna else None, rab_voprosy=okna.get('rab_voprosy') if okna else None)
         rzb = rezhim_razbora()
         if rzb in ('ten', 'vkl'):                                         # разбор 4 прошлых выпусков и простоев (razbor.py): считает код, сбой — None, выпуск не срывается
             import razbor_obhodov as razbor

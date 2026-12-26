@@ -130,20 +130,27 @@ def stroki(zz, spisok, rabotniki, podrobno=False, maks=MAKS_STROK_BLOKOV):
 PORYOG = {'свободен без задачи': 10, 'был свободен без задачи, уже занят': 10, 'ждёт ответа директора': 15}
 NE_POKAZYVAT = ('ждёт ввода', 'свободен без задачи (меньше')           # не доказанный простой: только в счёт «мелких»
 MAKS_PROSTOEV = 3
+VOPROS_MIN = 10                                  # порог строки «вопрос окна без ответа директора» — тот же, что rabochie.VOPROS_BEZ_OTVETA_MIN (тест сверяет)
 
 
-def prostoi(prostoi_spisok):
-    """Простои для владельца (Astra 26.12): до трёх самых долгих «• c6 (router) — свободен без задачи 12 мин», остальное — «и ещё N мелких»;
-    нет заметных — «Заметных простоев не было». Данных нет (None) решает вызывающий."""
+def prostoi(prostoi_spisok, voprosy=None):
+    """«⏸ Потери» для владельца (Astra 26.12, владелец TG 5914): первой строкой — «❓ вопрос окна без ответа директора > 10 мин: c6 (router) 14 мин, …»
+    (voprosy — rabochie.rab_zhdut на свежем снимке; None — не считали); дальше до трёх самых долгих простоев «• c6 (router) — свободен без задачи 12 мин»,
+    остальное — «и ещё N мелких»; нет заметных — «Заметных простоев не было». «Ждёт ответа директора» из простоев убрано: его считает строка вопросов (не дважды)."""
     pokaz, melk = [], 0
     for m, o, p, mn in prostoi_spisok:
+        if voprosy is not None and p == 'ждёт ответа директора':
+            continue
         if mn is not None and mn >= PORYOG.get(p, 10) or mn is None and not p.startswith(NE_POKAZYVAT):
             pokaz.append((m, o, p, mn))
         else:
             melk += 1
-    if not pokaz:
-        return ['Заметных простоев не было' + (f' (мелких: {melk})' if melk else '')]
     pokaz.sort(key=lambda x: -(x[3] or 0))
-    out = ['⏸ Простои с причиной:'] + [f'• {o} ({m}) — {p}' + (f' {mn} мин' if mn is not None else '') for m, o, p, mn in pokaz[:MAKS_PROSTOEV]]
+    out = []
+    if voprosy:
+        out.append(f'❓ Вопрос окна без ответа директора > {VOPROS_MIN} мин: ' + ', '.join(f'{x[1]} ({x[0]}) {x[2]} мин' for x in voprosy[:MAKS_PROSTOEV]) + (f' и ещё {len(voprosy) - MAKS_PROSTOEV}' if len(voprosy) > MAKS_PROSTOEV else ''))
+    out += [f'• {o} ({m}) — {p}' + (f' {mn} мин' if mn is not None else '') for m, o, p, mn in pokaz[:MAKS_PROSTOEV]]
     ostalo = len(pokaz) - MAKS_PROSTOEV + melk
-    return out + ([f'и ещё {ostalo} мелких'] if ostalo > 0 else [])
+    if not out:
+        return ['Заметных простоев не было' + (f' (мелких: {melk})' if melk else '')]
+    return ['⏸ Потери:'] + out + ([f'и ещё {ostalo} мелких'] if ostalo > 0 else [])

@@ -61,6 +61,7 @@ BEZ_OKNA_MIN = (60, 240, 1440)           # открытая Z без живог�
 BEZ_OKNA_SHAG = 1440
 FON_MAKS_MIN = 180                      # фоновая команда без уведомления дольше этого — уже не «ждёт фон»
 ZHDYOT_OKNO_CH = 12                 # слово владельца старше — не «ждёт сейчас»
+VOPROS_BEZ_OTVETA_MIN = 10            # «❓ в хвосте окна без ответа директора» дольше — строка потерь владельцу (TG 5914); источник — тот же свежий снимок окон
 SVEZHO_PROSTOI_MIN = 10              # для «простоев» снимок старше 10 мин — не свежий: простой не придумываем (Astra 26.12: 60 мин для получасового выпуска много)
 SVEZHO_MIN = 60                      # снимок машины старше — для сводки его нет
 UZEL_SROK_S = 60
@@ -485,7 +486,7 @@ def dlya_svodki(ad2, now, env=None):
                 sv_stroka = svobodnye.svodka_stroka(sv_sp, now)
             except Exception:  # noqa: BLE001
                 sv_sp, sv_stroka = (), None
-            return dict(svobodnye_svodka=sv_stroka, prostoi=prostoi_okon(ved_p, now, sv_sp) if ved_p else None, naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'}, okna_svobodno=svobodno,
+            return dict(svobodnye_svodka=sv_stroka, prostoi=prostoi_okon(ved_p, now, sv_sp) if ved_p else None, rab_voprosy=rab_zhdut(ved_p, now, VOPROS_BEZ_OTVETA_MIN) if ved_p else None, naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'}, okna_svobodno=svobodno,
                         okna_zanyato=sum(1 for v in ved if v['sostoyanie'] == 'zanyat' and okna_imena.OKNO_RAB.fullmatch(v['okno'] or '')),     # Z76 (Astra к1 п.3): «в ходе N» — окна рабочих, а не номера Z (пять окон на Z101 были «1», окно без распознанной Z выпадало)
                         zhdut=rab_zhdut(ved, now, RAB_ZHDYOT_MIN[1]))
         finally:
