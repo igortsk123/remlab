@@ -398,6 +398,21 @@ def rab_zhdut(ved, now, porog=RAB_ZHDYOT_MIN[0]):
     return sorted([x for x in out if x[2] >= porog], key=lambda x: -x[2])
 
 
+def okna_svobodno(ved, now, d=None):
+    """Z135: сколько окон рабочих сейчас без задачи — по тому же счёту, что сторож «свободное окно простаивает» (epizody.okna_zanyatye: журнал задач — поручение, ЖДУ с неистёкшим сроком,
+    приёмка держат окно) и по снимку (не в ходе, не ждёт ответа директора, сессия жива). Журнал или счёт не прочитались — None (в сводке не пишем, а не «0»)."""
+    try:
+        sys.path[:0] = [os.path.dirname(HERE)]
+        import epizody as E_
+        import zhurnal_zadach as ZZ
+        st, _ = ZZ.sostoyanie(d)
+        zan = E_.okna_zanyatye(st, now)
+        return sum(1 for v in ved if okna_imena.OKNO_RAB.fullmatch(v['okno'] or '') and v['sostoyanie'] in ('zhdyot', 'pusto') and not v.get('zhdyot_s') and v.get('sessiya')
+                   and f"{v['mashina']}/{v['okno']}" not in zan)
+    except Exception:  # noqa: BLE001 — сводка не падает из-за счёта свободных
+        return None
+
+
 def dlya_svodki(ad2, now, env=None):
     """Для сводки — только при vkl: dict(naznach, hod, zanyaty, zhdut) по машинам со свежим снимком; иначе и при любой ошибке файла — None
     (сводка как была; круг 2 Astra А5: испорченный файл рабочих не срывает выпуск)."""
@@ -424,7 +439,8 @@ def dlya_svodki(ad2, now, env=None):
             naznach = naznacheniya(ved)
             if budilnik_vkl():                                           # при vkl истина — журнал задач; окна дополняют только Z, которых журнал не знает
                 naznach, hod = iz_zhurnala_naznach(naznach, hod)
-            return dict(naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'},
+            svobodno = okna_svobodno(ved, now)
+            return dict(naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'}, okna_svobodno=svobodno,
                         okna_zanyato=sum(1 for v in ved if v['sostoyanie'] == 'zanyat' and okna_imena.OKNO_RAB.fullmatch(v['okno'] or '')),     # Z76 (Astra к1 п.3): «в ходе N» — окна рабочих, а не номера Z (пять окон на Z101 были «1», окно без распознанной Z выпадало)
                         zhdut=rab_zhdut(ved, now, RAB_ZHDYOT_MIN[1]))
         finally:

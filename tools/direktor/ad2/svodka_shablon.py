@@ -62,15 +62,17 @@ def rabotniki(c, now):
     return out
 
 
-def stroki_rabotnikov(rab, v_hode=None):
+def stroki_rabotnikov(rab, v_hode=None, svobodno=None):
     """Образец: «Работников: N» и по строке на машину. Нет данных ни по одной — «Работников: нет свежих данных».
     v_hode (Z104 п. 1) — сколько из них реально в ходе (окно занято задачей, по ведомости рабочих); None — не знаем, в строке не пишем:
-    N — окна с живой сессией, а не «работают» (остальные ждут ввода)."""
+    N — окна с живой сессией, а не «работают» (остальные ждут ввода).
+    svobodno (Z135, слово владельца TG 5696) — сколько окон без задачи (считает rabochie.okna_svobodno); None — не знаем, не пишем: «(в ходе M, свободно K)»."""
     izvestno = {m: n for m, n in rab.items() if n is not None}
     if not izvestno:
         return [f'Работников: {NET_DANNYH}'] + [f'👷 {m} — {NET_DANNYH}' for m in rab]
     vsego = sum(izvestno.values())
-    return [f'Работников: {vsego}' + (f' (в ходе {v_hode})' if v_hode is not None else '') + (f' (по {", ".join(m for m, n in rab.items() if n is None)} — {NET_DANNYH})' if len(izvestno) < len(rab) else '')] \
+    chasti = ([f'в ходе {v_hode}'] if v_hode is not None else []) + ([f'свободно {svobodno}'] if svobodno is not None else [])
+    return [f'Работников: {vsego}' + (f' ({", ".join(chasti)})' if chasti else '') + (f' (по {", ".join(m for m, n in rab.items() if n is None)} — {NET_DANNYH})' if len(izvestno) < len(rab) else '')] \
         + [f'👷 {m} — ' + (str(n) if n is not None else NET_DANNYH) for m, n in rab.items() if n is None or n]
 
 
@@ -204,7 +206,7 @@ def zagolovok_gotovnosti(g):
 
 
 def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
-             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=(), v_hode=None):
+             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=(), v_hode=None, svobodno=None):
     """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования).
     pokaz (pokazano.py, пункт svodka_gotovoe) — словарь-приёмник: на входе `rezhim` ('vkl' — готовое показывается один раз и убирается; иначе текст прежний, только запись),
     `uzhe` (ключи, показанные по квитанциям), `nulevaya` (True — нулевая точка ещё не записана: всё принятое сейчас считается показанным); на выходе `vyvedeny`, `otkryto`, `vse`,
@@ -230,7 +232,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
             gp = None
     if gp and gp['zakryto']:
         out.append(f"Закрыто направлений: {gp['zakryto']} из {len(g['napravleniya'])} — в /plan")
-    out += [''] + stroki_rabotnikov(rab, v_hode) + ['']
+    out += [''] + stroki_rabotnikov(rab, v_hode, svobodno) + ['']
     mesh = ['⛔️ Что мешает работе']
     mesh += [f"• {kratko_z(z)} — стоит {round(stoit[z['id']])} ч" + (f" (последнее: {z['stoit_ist']})" if z.get('stoit_ist') else '') for z in zz
              if z['id'] in stoit and z['pr'] < 100 and not z.get('prinyata') and not sv.ZHDYOT.search(z.get('kto', ''))][:3]

@@ -205,6 +205,20 @@ def vlito_otmetki(c, zst, vlito, now):
     return out
 
 
+def okna_zanyatye(zst, now):
+    """Z135: окна, за которыми числится живое дело — «свободное окно простаивает» про них не пишется (ни при очереди, ни при пустой): поручение НАЗНАЧЕНА/ПРИНЯЛ/ХОД/СДАЛ/СТОП
+    (СДАЛ — ждёт приёмки), ЖДУ с НЕИСТЁКШИМ сроком (ждёт ответа/машину — не шуметь; срок вышел — окно снова свободно и сторож зовёт директора), и окно-приёмщик открытой Z (zadacha priemka)."""
+    out = set()
+    for zs in zst['z'].values():
+        s_ = zs['status']
+        if s_ in ZZ.ZAKRYTYE:
+            continue
+        if zs['okno'] and (s_ in ('NAZNACHENA', 'PRINYAL', 'HOD', 'SDAL', 'STOP') or (s_ == 'ZHDU' and not (zs.get('do_utc') and now >= t_(zs['do_utc'])))):
+            out.add(zs['okno'])
+        out.update((zs.get('priemki') or {}).keys())
+    return out
+
+
 def okno_sostoyanie(c, ved, okno, now):
     """→ (состояние, с какого времени, сессия) | None, если машина не прочиталась или снимок не свежий (состояние неизвестно)."""
     m, nm = razbor_okna(okno)
@@ -328,36 +342,41 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
                 add('okno_ushlo', z, por, last['n'], o[1], f'{z}: журнал говорит «{ZZ.IMENA[last["cmd"]]}», а окно {okno} {"очищено" if o[0] == "pusto" else "пропало"} {minut(now, o[1])} мин', okno, o[2],
                     kl=kl_obekta(f'okno_ushlo|{z}|{por}|{okno}'))          # без времени в ключе: ушло, вернулось, ушло снова — следующий номер
     ochered = sorted((z for z, zs in zst['z'].items() if zs['status'] in ('NOVAYA', 'OCHERED')), key=lambda z: (zst['z'][z]['mesto'] if zst['z'][z]['mesto'] is not None else 10 ** 6, int(re.search(r'\d+', z)[0])))
-    if ochered:
-        derzhat = {zs['okno'] for zs in zst['z'].values() if zs['okno'] and zs['status'] in ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP')}
-        for v in ved:
-            okno = f"{v['mashina']}/{v['okno']}"
-            if okno in derzhat or not OKNO_RAB.fullmatch(v['okno'] or '') or v['sostoyanie'] not in ('zhdyot', 'pusto') or v.get('zhdyot_s') or not v.get('sessiya'):
-                continue
-            if not mashina_svezha(ved, v['mashina'], now, SVEZHO_SNIMOK_MIN) or _fon(c, v, now):
-                continue
-            o = okno_sostoyanie(c, ved, okno, now)
-            if v.get('zadacha') and okno in ((zst['z'].get(v['zadacha']) or {}).get('priemki') or {}):
-                continue                                                           # приёмщик: окно принимает результат этой Z (zadacha priemka) — ни «раздай», ни «запиши назначение»
-            import rabochie as R_
-            zad_ = v.get('zadacha')
-            zsz = zst['z'].get(zad_) or {}
-            if zad_ and zsz.get('status') in ZZ.ZAKRYTYE:                       # Z76 п.3в: бриф окна — про закрытую/снятую задачу (E712ee 25.12 21:20): «журнал не знает» — ложь, окно свободно → дальше «раздай»
-                zad_, zsz = None, {}
-            derzhit = zsz.get('okno') if zsz.get('status') in ZZ.OKNO_ZANYATO else None            # окно, за которым Z числится в журнале (если не это)
-            uchastnik = bool(zad_ and derzhit and derzhit != okno and R_.rol_okna(c, v['mashina'], v.get('sessiya'), zad_))
-            if uchastnik:
-                pass                                                              # шапка брифа «приёмка/помощь»: окно участвует в чужой Z — «журнал о назначении не знает» не про него (свободным станет — «раздай»)
-            elif zad_ and o and minut(now, o[1]) >= POROG['razdaj']:             # у окна по брифу есть задача, а журнал о ней не знает: не «раздай», а «запиши назначение» (24.12, советник п. 7)
-                if derzhit and derzhit != okno:
-                    chto = (f'окно {okno} работает над {zad_} (по брифу), а в журнале {zad_} за окном {derzhit}: переезд — zadacha perenos {zad_} --okno {okno}; '
-                            f'приёмка — zadacha priemka {zad_} --okno {okno} --sha <хеш>; помощь/правка — zadacha pomoshch {zad_} --okno {okno}')
-                else:
-                    chto = f'окно {okno} работает над {zad_} (по брифу), а журнал о назначении не знает — запиши: zadacha naznacheno {zad_} --okno {okno} --brief <файл брифа>'
-                add('zhurnal_otstal', zad_, None, 0, o[1], chto, okno, o[2], kl=kl_obekta(f'zhurnal_otstal|{okno}|{zad_}'))
-                continue
-            if o and minut(now, o[1]) >= POROG['razdaj']:
-                add('razdaj', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, в очереди {len(ochered)}: первая {ochered[0]} — раздай', okno, o[2], kl=kl_obekta(f'razdaj|{okno}'))
+    # Z135: и при ПУСТОЙ очереди свободное окно — тревога (razdaj_pusto), а не молчание; «свободно» — okna_zanyatye (ЖДУ с неистёкшим сроком окно держит)
+    derzhat = okna_zanyatye(zst, now)
+    for v in ved:
+        okno = f"{v['mashina']}/{v['okno']}"
+        if okno in derzhat or not OKNO_RAB.fullmatch(v['okno'] or '') or v['sostoyanie'] not in ('zhdyot', 'pusto') or v.get('zhdyot_s') or not v.get('sessiya'):
+            continue
+        if not mashina_svezha(ved, v['mashina'], now, SVEZHO_SNIMOK_MIN) or _fon(c, v, now):
+            continue
+        o = okno_sostoyanie(c, ved, okno, now)
+        if v.get('zadacha') and okno in ((zst['z'].get(v['zadacha']) or {}).get('priemki') or {}):
+            continue                                                           # приёмщик: окно принимает результат этой Z (zadacha priemka) — ни «раздай», ни «запиши назначение»
+        import rabochie as R_
+        zad_ = v.get('zadacha')
+        zsz = zst['z'].get(zad_) or {}
+        if zad_ and zsz.get('status') in ZZ.ZAKRYTYE:                       # Z76 п.3в: бриф окна — про закрытую/снятую задачу (E712ee 25.12 21:20): «журнал не знает» — ложь, окно свободно → дальше «раздай»
+            zad_, zsz = None, {}
+        derzhit = zsz.get('okno') if zsz.get('status') in ZZ.OKNO_ZANYATO else None            # окно, за которым Z числится в журнале (если не это)
+        uchastnik = bool(zad_ and derzhit and derzhit != okno and R_.rol_okna(c, v['mashina'], v.get('sessiya'), zad_))
+        if uchastnik:
+            pass                                                              # шапка брифа «приёмка/помощь»: окно участвует в чужой Z — «журнал о назначении не знает» не про него (свободным станет — «раздай»)
+        elif zad_ and not ochered:
+            continue                                                           # Z135: очередь пуста, а у окна по брифу есть своя задача — оно не свободно (zhurnal_otstal при пустой очереди не заводим, как и раньше)
+        elif zad_ and o and minut(now, o[1]) >= POROG['razdaj']:             # у окна по брифу есть задача, а журнал о ней не знает: не «раздай», а «запиши назначение» (24.12, советник п. 7)
+            if derzhit and derzhit != okno:
+                chto = (f'окно {okno} работает над {zad_} (по брифу), а в журнале {zad_} за окном {derzhit}: переезд — zadacha perenos {zad_} --okno {okno}; '
+                        f'приёмка — zadacha priemka {zad_} --okno {okno} --sha <хеш>; помощь/правка — zadacha pomoshch {zad_} --okno {okno}')
+            else:
+                chto = f'окно {okno} работает над {zad_} (по брифу), а журнал о назначении не знает — запиши: zadacha naznacheno {zad_} --okno {okno} --brief <файл брифа>'
+            add('zhurnal_otstal', zad_, None, 0, o[1], chto, okno, o[2], kl=kl_obekta(f'zhurnal_otstal|{okno}|{zad_}'))
+            continue
+        if o and minut(now, o[1]) >= POROG['razdaj'] and not ochered:
+            add('razdaj_pusto', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, очередь пуста — возьми следующую из плана (plan-zadach.md / реестр) или погаси окно',
+                okno, o[2], kl=kl_obekta(f'razdaj_pusto|{okno}'))
+        elif o and minut(now, o[1]) >= POROG['razdaj']:
+            add('razdaj', None, None, 0, o[1], f'свободное окно {okno} простаивает {minut(now, o[1])} мин, в очереди {len(ochered)}: первая {ochered[0]} — раздай', okno, o[2], kl=kl_obekta(f'razdaj|{okno}'))
     for v in ved:                                                           # Z127: окно рабочего ждёт ответа директора (диалог/«❓ …») дольше порога — по СНИМКУ окна, не по журналу
         if not v.get('zhdyot_s') or not OKNO_RAB.fullmatch(v['okno'] or '') or not mashina_svezha(ved, v['mashina'], now, SVEZHO_SNIMOK_MIN):
             continue
@@ -430,7 +449,7 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
         if rows and not any(v['sostoyanie'] == 'oplata' for v in rows):
             return 'оплата прошла: окна машины снова работают'
         return None
-    if vid in ('vhod', 'zhurnal', 'razdaj', 'storozh', 'zhurnal_otstal'):
+    if vid in ('vhod', 'zhurnal', 'razdaj', 'razdaj_pusto', 'storozh', 'zhurnal_otstal'):
         pass
     elif z:
         zs = zst['z'].get(z)
@@ -505,6 +524,15 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
             if zs['okno'] == ep['okno'] and zs['status'] in ('PRINYAL', 'HOD', 'ZHDU', 'SDAL'):
                 return 'окно получило НАЗНАЧЕНА+ПРИНЯЛ'
         o_ = okno_sostoyanie(c, ved, ep['okno'], now)                # Z127: окно уже в ходе или его больше нет (рабочих перевели на другую машину) — «раздай» про него не висит вечно
+        if o_ and o_[0] in ('zanyat', 'propalo'):
+            return 'окно уже в ходе' if o_[0] == 'zanyat' else 'окна больше нет'
+        return None
+    if vid == 'razdaj_pusto':                                       # Z135: окно простаивает, очередь пуста — гаснет, когда дело нашлось (задача окну, ЖДУ с неистёкшим сроком, окно в ходе/ушло) или очередь перестала быть пустой (дальше — «раздай»)
+        if any(zs['status'] in ('NOVAYA', 'OCHERED') for zs in zst['z'].values()):
+            return 'в очереди появилась задача (дальше — «раздай»)'
+        if ep['okno'] in okna_zanyatye(zst, now):
+            return 'окно получило задачу'
+        o_ = okno_sostoyanie(c, ved, ep['okno'], now)
         if o_ and o_[0] in ('zanyat', 'propalo'):
             return 'окно уже в ходе' if o_[0] == 'zanyat' else 'окна больше нет'
         return None
@@ -615,7 +643,7 @@ def stroki_gruppy(eps, now):
     return out
 
 
-PEREPRO_VIDY = ('razdaj', 'bez_hoda', 'zhurnal_molchit', 'zhurnal_otstal')          # тревоги про окно, которые ложны, если окно уже в ходе
+PEREPRO_VIDY = ('razdaj', 'razdaj_pusto', 'bez_hoda', 'zhurnal_molchit', 'zhurnal_otstal')          # тревоги про окно, которые ложны, если окно уже в ходе
 
 
 def hod_zrelyj(ev, now, d=None):
@@ -674,7 +702,7 @@ def shag(c, d, ved, now, rezh, otpravit=None, vhod=None, ten_log=None, vstavit=N
             nov.append(k)
         else:                                                     # тот же эпизод: текст обновляем (растёт «мин»), порог ввода — отдельно
             staryj, st_ts = c.execute('SELECT tekst, start_ts FROM epizody WHERE klyuch=?', (k,)).fetchone()
-            if st_ts != ob['start_ts'] and ob['vid'] in ('razdaj', 'okno_ushlo', 'zhurnal_otstal'):              # то же окно, но начало состояния другое: раньше был бы НОВЫЙ эпизод и новая строка — счётчик «склеено» за сутки (страховка: сверить с прежним счётом)
+            if st_ts != ob['start_ts'] and ob['vid'] in ('razdaj', 'razdaj_pusto', 'okno_ushlo', 'zhurnal_otstal'):              # то же окно, но начало состояния другое: раньше был бы НОВЫЙ эпизод и новая строка — счётчик «склеено» за сутки (страховка: сверить с прежним счётом)
                 sobytie = f'skleeno_sob|{k}|{ob["start_ts"]}'                  # считаем СОБЫТИЯ, а не проходы: одно и то же склеенное начало на каждом проходе (раз в 2 мин) — одно событие
                 if c.execute('INSERT OR IGNORE INTO kursor VALUES(?,1)', (sobytie,)).rowcount:
                     c.execute('INSERT INTO kursor VALUES(?,1) ON CONFLICT(imya) DO UPDATE SET poz=poz+1', ('skleeno_' + iso(now)[:10],))
