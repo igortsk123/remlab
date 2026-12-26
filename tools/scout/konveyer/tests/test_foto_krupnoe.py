@@ -75,3 +75,30 @@ def test_razobrat_s_diska(tmp_path):
     assert k[1]['klass'] == 'interyer'
     v = FK.vybrat(k, R)
     assert v['i'] == 0
+
+
+def test_dopusk_10_procentov_ravnye_kadry_pervyj_po_nomeru():
+    """Z136 (директор ❓79): тумба — закрытый кадр 2148 px, кадр с открытыми дверцами 2262 px (+5 %): считаются равными → главный кадр, а не «побольше»."""
+    v = FK.vybrat([kadr(0, 2148, 1432, "gotovo"), kadr(1, 2100, 1400, "interyer"), kadr(5, 2262, 1508, "gotovo")], dict(R, ravnye_dolya=0.1))
+    assert v["i"] == 0 and v["prichina"] == ""
+
+
+def test_dopusk_granica_rovno_10_procentov_ravny_a_dalshe_net():
+    r = dict(R, ravnye_dolya=0.1)
+    assert FK.vybrat([kadr(0, 1800, 1200, "gotovo"), kadr(1, 2000, 1333, "gotovo")], r)["i"] == 0        # ровно −10 % — равны
+    assert FK.vybrat([kadr(0, 1799, 1200, "gotovo"), kadr(1, 2000, 1333, "gotovo")], r)["i"] == 1        # чуть дальше границы — крупный выигрывает
+    assert FK.vybrat([kadr(0, 1800, 1200, "gotovo"), kadr(1, 2000, 1333, "interyer"), kadr(2, 1850, 1233, "studiya")], r)["i"] == 0   # граница — от самого крупного ГОДНОГО, интерьер её не двигает
+
+
+def test_dopusk_ravnye_ne_beret_negodnyj_pervyj():
+    v = FK.vybrat([kadr(0, 2100, 1400, "interyer"), kadr(1, 2000, 1333, "gotovo"), kadr(2, 2200, 1467, "studiya")], dict(R, ravnye_dolya=0.1))
+    assert v["i"] == 1                                                                               # 2000 и 2200 равны, первый по номеру из годных — 1; интерьер 0 не берётся
+
+
+def test_dopusk_nol_prezhnee_pravilo_i_znachenie_iz_pravila():
+    """Допуск 0 — как до Z136: побеждает самый крупный; а число 10 % лежит в rules/foto-krupnoe.json (и в умолчании на случай пустого правила)."""
+    assert FK.vybrat([kadr(0, 2148, 1432, "gotovo"), kadr(1, 2262, 1508, "gotovo")], dict(R, ravnye_dolya=0))["i"] == 1
+    assert FK.pravila()["ravnye_dolya"] == 0.1 and FK.UMOLCHANIYA["ravnye_dolya"] == 0.1
+    with open(FK.PRAVILA, encoding="utf-8") as f:
+        assert json.load(f)["ravnye_dolya"] == 0.1                                                   # само правило, а не умолчание кода
+    assert FK.vybrat([kadr(0, 2148, 1432, "gotovo"), kadr(1, 2262, 1508, "gotovo")], R)["i"] == 0        # в R допуска нет — берётся умолчание 10 %

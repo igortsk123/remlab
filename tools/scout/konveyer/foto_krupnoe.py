@@ -1,7 +1,8 @@
 """ФОТО НА ВХОД — самое крупное годное (Z99 к6-10, владелец TG 4431, 22.12): любой товар, любой магазин с несколькими кадрами.
 
 Правило (`rules/foto-krupnoe.json`, чисел в коде нет):
-  • кадры по длинной стороне — от крупного к мелкому (поровну — первый по номеру, то есть главный кадр MCP);
+  • кадры по длинной стороне; «поровну» — в пределах `ravnye_dolya` (10 %) от самого крупного годного: из равных берётся первый по номеру, то есть главный кадр MCP
+    (Z136: у тумбы кадр с открытыми дверцами обогнал закрытый на 5 % — другое состояние товара не должно выигрывать у главного кадра из-за пикселей);
   • берём первый, у которого длинная сторона ≥ `min_dlinnaya` и класс кадра (`klass_foto.klass`) из `klassy_godnye` — родная прозрачность (`gotovo`)
     или чистый однотонный фон (`studiya`); интерьер (фон не чистый, 2+ куска, касание рамки) не берём;
   • кадр не уменьшаем и не обрезаем: на вход идёт он же, на страницу — он же целиком;
@@ -21,7 +22,7 @@ if SCOUT not in sys.path:
     sys.path.insert(0, SCOUT)
 
 PRAVILA = os.path.join(SCOUT, 'rules', 'foto-krupnoe.json')
-UMOLCHANIYA = {'enabled': True, 'min_dlinnaya': 1500, 'klassy_godnye': ['gotovo', 'studiya']}
+UMOLCHANIYA = {'enabled': True, 'min_dlinnaya': 1500, 'klassy_godnye': ['gotovo', 'studiya'], 'ravnye_dolya': 0.1}
 
 
 def pravila(path: str | None = None) -> dict:
@@ -46,9 +47,12 @@ def vybrat(kadry: list, r: dict | None = None) -> dict:
     krupnye = [k for k in poryadok if k['dlinnaya'] >= r['min_dlinnaya']]
     if not krupnye:
         return {'i': None, 'prichina': 'foto_melkoe', 'tekst': f'фото мелкое: самое крупное {poryadok[0]["dlinnaya"]} px по длинной стороне, нужно не меньше {r["min_dlinnaya"]}', 'razbor': razbor}
-    for k in krupnye:
-        if k['klass'] in r['klassy_godnye']:
-            return {'i': k['i'], 'prichina': '', 'tekst': f'кадр {k["i"]}: {k["dlinnaya"]} px, {k["klass"]}', 'razbor': razbor}
+    godnye = [k for k in krupnye if k['klass'] in r['klassy_godnye']]
+    if godnye:
+        dolya = float(r.get('ravnye_dolya', UMOLCHANIYA['ravnye_dolya']))
+        porog = godnye[0]['dlinnaya'] * (1 - dolya) - 1e-9          # godnye — от крупного к мелкому: первый самый крупный
+        k = min((x for x in godnye if x['dlinnaya'] >= porog), key=lambda x: x['i'])
+        return {'i': k['i'], 'prichina': '', 'tekst': f'кадр {k["i"]}: {k["dlinnaya"]} px, {k["klass"]}', 'razbor': razbor}
     return {'i': None, 'prichina': 'net_chistogo_kadra', 'tekst': 'крупные кадры есть, но ни одного с прозрачным или чистым фоном: ' + '; '.join(f'{k["i"]}: {k["klass"]} ({k["pochemu"]})' for k in krupnye), 'razbor': razbor}
 
 

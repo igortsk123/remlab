@@ -3,5 +3,6 @@
   "enabled": true,
   "min_dlinnaya": 1500,
   "klassy_godnye": ["gotovo", "studiya"],
+  "ravnye_dolya": 0.1,
   "pri_ravenstve": "pervyj_po_nomeru"
 }
