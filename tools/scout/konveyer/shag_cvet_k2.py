@@ -36,20 +36,34 @@ DEFAULTS = {
     'de_ok': 5.0,           # и ΔE не больше 5
     'sdvig_l': 18.0,        # предел общего сдвига светлоты
     'sdvig_l_rovnaya': 40.0,  # ровную краску можно ОСВЕТЛИТЬ сильнее (рисунка нет): генератор красил серое почти чёрным, нужно было 27–36 (13.12); вниз предел прежний
-    'sdvig_ab': 12.0,       # предел сдвига цветности
+    'sdvig_ab': 24.0,       # предел сдвига цветности (было 12: модель оставалась бледнее/жёлтее фото, 892446 ΔE 15 → 2,6; 30 уже давал «цвета нет на фото» 19 %)
     'kadrov': 3,            # не больше стольких кадров тура на товар
     # На фото под гранями главного материала бывает ВТОРОЙ цвет (модель покрасила серые ящики и тёмную нишу в один чёрный): мерка по срединному цвету фото берёт нишу
     # и сравнивает чёрное с чёрным (стеллаж 11342897777296896875, ночь 13.12). Крупное сплошное пятно другого цвета меряется отдельно.
     'pyatno_r': 6,          # пятно считается сплошным после открытия на столько точек кадра 384: блики и полоски фактуры уже этого отсеиваются
     'pyatno_dolya': 0.15,   # пятно меряется, если занимает не меньше этой доли видимого главного материала
-    'pyatno_de': 15.0,      # и это брак, если модель на нём расходится с фото сильнее (ΔE); мягче de_ok — свет на больших гранях неровный
+    'sdvig_ab_uzkij': 12.0,  # прежний предел: к нему возврат, если на широком общая проверка «цвета нет на фото» браковала
+    'ten_dl': 24.0,        # тень фото того же оттенка темнее материала не больше чем на столько L — вторым цветом не считается
+    'pyatno_de': 15.0,     # и это брак, если модель на нём расходится с фото сильнее (ΔE); мягче de_ok — свет на больших гранях неровный
 }
 
 
-def pyatno_drugogo_cveta(obl: np.ndarray, mf: np.ndarray, r: int) -> np.ndarray:
-    """Сплошные области внутри `obl`, где на фото НЕ тот цвет, что взят меркой (`mf`)."""
+def ten_foto(pr_lab: np.ndarray, c: np.ndarray, P: dict) -> np.ndarray:
+    """Тень на фото: тот же оттенок (цветность в ab_in), но темнее материала на dl_in…ten_dl. Чёрное на сером (ниша, ящики) далеко глубже — тенью не считается."""
+    d_l = c[0] - pr_lab[..., 0]
+    cab = np.asarray(c[1:], float)
+    n2 = float(cab @ cab)
+    ab = pr_lab[..., 1:]
+    t = np.clip((ab @ cab) / n2, 0.4, 1.1) if n2 > 25.0 else 1.0       # в тени цветность падает вместе со светлотой: допустимо 0,4…1,1 от цветности материала на той же линии оттенка
+    blizko = np.linalg.norm(ab - (t[..., None] * cab if n2 > 25.0 else cab), axis=-1) < P['ab_in']
+    return (d_l >= P['dl_in']) & (d_l < P['ten_dl']) & blizko
+
+
+def pyatno_drugogo_cveta(obl: np.ndarray, mf: np.ndarray, r: int, ten: np.ndarray | None = None) -> np.ndarray:
+    """Сплошные области внутри `obl`, где на фото НЕ тот цвет, что взят меркой (`mf`); тени того же цвета (`ten`) вторым цветом не считаются."""
     from scipy import ndimage
-    return ndimage.binary_opening(obl & ~mf, structure=np.ones((2 * r + 1, 2 * r + 1), bool))
+    drugoj = obl & ~mf if ten is None else obl & ~mf & ~ten
+    return ndimage.binary_opening(drugoj, structure=np.ones((2 * r + 1, 2 * r + 1), bool))
 
 
 def centr_materiala(lab: np.ndarray, ves: np.ndarray) -> np.ndarray:
@@ -294,8 +308,30 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
         sdvig = sleduyushchij
     m, sdvig, kadr = luchshij
     zapisat(sdvig, CF.texture_png)
+
+    def proverka_cveta():
+        return (pcc or C._pcc_na_foto)(out_glb, foto, None, rol=rol, kamery=[(yaw, el, 0.0)])      # «цвета нет на фото» по всей модели, как в общем cvet: мерка одного материала полку-короб не видит
+
+    pc = proverka_cveta()
+    if pc.get('итог') == 'брак' and float(np.abs(sdvig[1:]).max()) > P['sdvig_ab_uzkij']:
+        # Широкий предел цветности подгоняет главный цвет, но сдвиг один на всю краску: части другого оттенка уходят мимо фото (619522: ΔE 4,0 → 0,9, зато «цвета нет на фото» 15 %).
+        # Раз общая проверка браковала — пробуем прежний узкий предел и берём его, если она на нём не браковала.
+        uzkij = sdvig.copy()
+        uzkij[1:] = np.clip(uzkij[1:], -P['sdvig_ab_uzkij'], P['sdvig_ab_uzkij'])
+        zapisat(uzkij, CF.texture_png)
+        try:
+            kadr_u = (tur or kadr_tura)(out_glb, foto, 0.0, el, PX)
+            svet_u = C._svetlye(kadr_u[obl_p], R, C.DEFAULTS['win'])
+        except Exception:  # noqa: BLE001 — сбой съёмки: остаётся широкий
+            svet_u = None
+        pc_u = proverka_cveta() if svet_u is not None else {}
+        if svet_u is not None and pc_u.get('итог') != 'брак':
+            m, sdvig, kadr, pc = merka(cel, np.asarray(svet_u[0], float), P), uzkij, kadr_u, pc_u
+            ist.append({'сдвиг': [round(float(x), 1) for x in sdvig], 'ΔL': m['ΔL'], 'ΔE': m['ΔE'], 'причина': 'узкий предел: на широком paint_color_check — брак'})
+        else:
+            zapisat(sdvig, CF.texture_png)
     chisla.update(ΔL=m['ΔL'], ΔE=m['ΔE'], сдвиг=[round(float(x), 1) for x in sdvig], кадры=ist)
-    pyatno, brak_pyatna = pyatno_drugogo_cveta(obl, mf, int(P['pyatno_r'])), ''
+    pyatno, brak_pyatna = pyatno_drugogo_cveta(obl, mf, int(P['pyatno_r']), ten_foto(pr_lab, c_foto, P)), ''
     dolya_p = float(pyatno.sum() / obl.sum())
     if dolya_p >= P['pyatno_dolya']:
         # пятно сверяется по точкам камеры фото: краска готового файла без света плюс поправка света тура, снятая с переда
@@ -307,7 +343,6 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
         chisla['второй_цвет_фото'] = {'доля': round(dolya_p, 2), 'ΔL': mp['ΔL'], 'ΔE': mp['ΔE']}
         if mp['ΔE'] > P['pyatno_de']:
             brak_pyatna = f'брак: на фото {dolya_p:.0%} видимого материала другого цвета, на модели его нет — ΔL {mp["ΔL"]}, ΔE {mp["ΔE"]}'
-    pc = (pcc or C._pcc_na_foto)(out_glb, foto, None, rol=rol, kamery=[(yaw, el, 0.0)])      # «цвета нет на фото» по всей модели, как в общем cvet: мерка одного материала полку-короб не видит
     chisla['paint_color_check'] = {k: pc[k] for k in ('итог', 'причины', 'ошибка') if pc and k in pc}      # причины и ошибка — для сверки с глазом
     if chisla['paint_color_check'].get('итог') not in C.PCC_IZMERENO:
         chisla['ne_izmereno'] = [f'цвет, которого нет на фото (paint_color_check): {chisla["paint_color_check"].get("ошибка") or chisla["paint_color_check"].get("итог") or "не запускалась"}']

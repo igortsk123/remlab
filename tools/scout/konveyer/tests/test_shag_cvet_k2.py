@@ -69,7 +69,8 @@ def test_merka_vladelca_i_predel_sdviga():
     assert K2.merka(foto, foto + [-4, 1, 1], P)['ok']
     assert not K2.merka(foto, foto + [-6, 0, 0], P)['ok']     # темнее чем на 5
     assert not K2.merka(foto, foto + [4, 3, 3], P)['ok']      # ΔE больше 5
-    assert np.allclose(K2.ogranichit(np.array([40.0, -40.0, 3.0]), P), [18, -12, 3])
+    assert np.allclose(K2.ogranichit(np.array([40.0, -40.0, 3.0]), P), [18, -24, 3])
+    assert np.allclose(K2.ogranichit(np.array([0.0, -20.0, 26.0]), P), [0, -20, 24])     # Z116 Г5: сдвиг цветности до 24, не 12
 
 
 def test_cveta_net_na_foto_eto_brak_i_pri_vernom_glavnom_cvete(tmp_path):
@@ -133,6 +134,76 @@ def test_vtoroj_cvet_foto_na_odnotonnoj_modeli_eto_brak(tmp_path):
     assert r['числа']['второй_цвет_фото']['доля'] >= P['pyatno_dolya'] and r['числа']['ΔE'] <= P['de_ok'], r      # главная мерка при этом «сошлась»
     r = proverit('polosy', [(y, y + 3) for y in range(110, 290, 16)])      # блики и жилки: то же количество тонкими полосками
     assert r['статус'] == K2.C.PROSHLA and 'второй_цвет_фото' not in r['числа'], r
+
+
+def test_ten_foto_ne_vtoroj_cvet(tmp_path):
+    """Z116 Г5: широкая тень того же цвета на фото (40 % материала) — не второй цвет и не брак; чёрная ниша на сером (ящики) — по-прежнему второй цвет."""
+    import color_fidelity as CF
+    import trimesh
+    from PIL import Image, ImageDraw
+    from trimesh.visual import TextureVisuals
+    from trimesh.visual.material import PBRMaterial
+    cvet, ten = (150, 100, 60), (96, 64, 38)
+    c = CF.rgb_to_lab(np.array([[cvet]], np.uint8))[0, 0]
+    t = CF.rgb_to_lab(np.array([[ten]], np.uint8))[0, 0]
+    assert P['dl_in'] <= c[0] - t[0] < P['ten_dl'], (c, t)                 # условие теста: тень темнее материала, но неглубокая
+    assert K2.ten_foto(t[None, None, :], c, P)[0, 0]
+    glubokij = CF.rgb_to_lab(np.array([[(60, 40, 24)]], np.uint8))                              # тот же оттенок, но темнее на 24 L и больше — это уже другой цвет
+    assert c[0] - glubokij[0, 0, 0] >= P['ten_dl'] and not K2.ten_foto(glubokij, c, P)[0, 0]
+    sinij = CF.rgb_to_lab(np.array([[(48, 72, 120)]], np.uint8))                                # той же светлоты, что тень, но другой оттенок
+    assert P['dl_in'] <= c[0] - sinij[0, 0, 0] < P['ten_dl'] and not K2.ten_foto(sinij, c, P)[0, 0]
+    box = trimesh.creation.box(extents=(0.8, 0.5, 0.4)).subdivide().subdivide()
+    box.unmerge_vertices()
+    box.visual = TextureVisuals(uv=np.full((len(box.vertices), 2), 0.5), material=PBRMaterial(baseColorTexture=Image.new('RGB', (64, 64), cvet), metallicFactor=0.0))
+    glb, foto = str(tmp_path / 'm.glb'), str(tmp_path / 'f.png')
+    box.export(glb)
+    im = Image.new('RGBA', (400, 400), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rectangle([40, 100, 360, 300], fill=cvet + (255,))
+    d.rectangle([40, 220, 360, 300], fill=ten + (255,))                      # 40 % кадра — тень
+
+    def tur(glb_, foto_, yaw, el, px):
+        return np.full((px, px, 3), cvet, np.uint8)
+
+    im.save(foto)
+    r = K2.vypolnit(glb, foto, str(tmp_path / 'a.glb'), tur=tur, pcc=lambda *a, **k: {})
+    assert 'второй_цвет_фото' not in r['числа'] and 'другого цвета' not in r['причина'], r
+
+
+def test_shirokij_predel_cvetnosti_otkat_na_uzkij_esli_cveta_net_na_foto(tmp_path):
+    """Z116 Г5 (619522): сдвиг цветности дальше 12 подгоняет главный цвет, но общая проверка «цвета нет на фото» браковала. Брак на широком, не брак на узком — берём узкий; иначе остаётся широкий."""
+    import color_fidelity as CF
+    import trimesh
+    from PIL import Image, ImageDraw
+    from trimesh.visual import TextureVisuals
+    from trimesh.visual.material import PBRMaterial
+    model, fotoc = (150, 100, 60), (150, 115, 102)
+    b0 = CF.rgb_to_lab(np.array([[model]], np.uint8))[0, 0, 2]
+    assert b0 - CF.rgb_to_lab(np.array([[fotoc]], np.uint8))[0, 0, 2] > P['sdvig_ab_uzkij'] + 2       # условие теста: нужен сдвиг по b дальше узкого предела
+    box = trimesh.creation.box(extents=(0.8, 0.5, 0.4)).subdivide().subdivide()
+    box.unmerge_vertices()
+    box.visual = TextureVisuals(uv=np.full((len(box.vertices), 2), 0.5), material=PBRMaterial(baseColorTexture=Image.new('RGB', (64, 64), model), metallicFactor=0.0))
+    glb, foto = str(tmp_path / 'm.glb'), str(tmp_path / 'f.png')
+    box.export(glb)
+    im = Image.new('RGBA', (400, 400), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rectangle([40, 100, 360, 300], fill=fotoc + (255,))
+    im.save(foto)
+
+    def tur(glb_, foto_, yaw, el, px):
+        return np.full((px, px, 3), np.asarray(CF.load_glb(glb_)[3])[0, 0, :3], np.uint8)
+
+    def pcc_shirokij_brak(glb_, *a, **k):                         # браковать, если краска ушла по b от модели дальше узкого предела
+        b = CF.rgb_to_lab(np.asarray(CF.load_glb(glb_)[3])[:1, :1, :3])[0, 0, 2]
+        return {'итог': 'брак' if b0 - b > P['sdvig_ab_uzkij'] + 0.5 else 'проверено', 'причины': []}
+
+    r = K2.vypolnit(glb, foto, str(tmp_path / 'a.glb'), tur=tur, pcc=lambda *a, **k: {'итог': 'проверено'})
+    assert abs(r['числа']['сдвиг'][2]) > P['sdvig_ab_uzkij'] and r['статус'] == K2.C.PROSHLA, r        # проверка не браковала — широкий остаётся
+    r = K2.vypolnit(glb, foto, str(tmp_path / 'b.glb'), tur=tur, pcc=pcc_shirokij_brak)
+    assert abs(r['числа']['сдвиг'][2]) <= P['sdvig_ab_uzkij'] + 1e-6 and r['числа']['paint_color_check']['итог'] == 'проверено', r
+    r = K2.vypolnit(glb, foto, str(tmp_path / 'c.glb'), tur=tur, pcc=lambda *a, **k: {'итог': 'брак', 'причины': [{'причина': 'везде'}]})
+    assert abs(r['числа']['сдвиг'][2]) > P['sdvig_ab_uzkij'] and r['числа']['paint_color_check']['итог'] == 'брак', r      # узкий тоже брак — смысла нет, широкий остаётся
+    b_fajla = CF.rgb_to_lab(np.asarray(CF.load_glb(str(tmp_path / 'c.glb'))[3])[:1, :1, :3])[0, 0, 2]
+    assert abs((b_fajla - b0) - r['числа']['сдвиг'][2]) < 1.5, (b_fajla, b0, r)                    # и записан в файл именно он, а не узкий пробный
 
 
 def test_predel_svetloty_vyshe_tolko_u_rovnoj_kraski(tmp_path):
