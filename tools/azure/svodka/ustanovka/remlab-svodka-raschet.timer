@@ -1,0 +1,10 @@
+[Unit]
+Description=remlab: расчёт расхода Azure за вчера — каждое утро 07:50 по Лондону
+
+[Timer]
+OnCalendar=*-*-* 07:50:00 Europe/London
+Persistent=yes
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

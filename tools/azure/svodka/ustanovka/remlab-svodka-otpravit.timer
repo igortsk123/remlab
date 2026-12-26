@@ -1,0 +1,10 @@
+[Unit]
+Description=remlab: утренняя сводка расхода Azure владельцу — каждое утро 08:00 по Лондону
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 Europe/London
+Persistent=yes
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

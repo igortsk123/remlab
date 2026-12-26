@@ -1,0 +1,15 @@
+[Unit]
+Description=remlab: расчёт расхода Azure за вчера по нашим записям (Z141, часть 1 из 2)
+
+[Service]
+Type=oneshot
+User=pakar
+Group=remlab-guard
+ExecStart=/usr/bin/python3 -I -B /opt/remlab-guard/svodka_sutki.py --out /var/lib/remlab-svodka
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/remlab-svodka
+PrivateTmp=yes
+PrivateDevices=yes

@@ -1,0 +1,21 @@
+[Unit]
+Description=remlab: утренняя сводка расхода Azure владельцу в @RemLab_Azure_bot (Z141, часть 2 из 2)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=remlab-guard
+Group=remlab-guard
+ExecStart=/usr/bin/python3 -I -B /opt/remlab-guard/svodka_otpravit.py
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/remlab-guard
+ReadOnlyPaths=/var/lib/remlab-svodka /etc/remlab-guard /etc/remlab-guard.d
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
