@@ -174,7 +174,7 @@ def drive(tmp, jobs, price=0.6, ready_after=120.0, job_s=200.0, fail=False, head
     clock = Clock()
     mg, br = MG(), BR(clock, running_after, started_delay)
     globals()['CLK'] = clock                                         # часы последнего прогона: тест затвора подменяет S.time.time
-    KD.gpu_class = lambda MG_, name, tier, fetch=None: ('cls-5090', price)
+    KD.gpu_class = lambda MG_, name, tier, fetch=None, min_vram_gb=None: ('cls-5090', price)      # профиль ultratex несёт порог видеопамяти (Z116) — подставной его принимает
     LEDGER.clear()
     orig_api = mg.api
 

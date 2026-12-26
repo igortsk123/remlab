@@ -726,9 +726,7 @@ def price_usd_h(tier: str) -> float | None:
 
 def gpu_memory_gb(name: str) -> int | None:
     """Видеопамять из имени класса Salad: «RTX 4090 (24 GB)» → 24; не разобрать — None."""
-    import re
-    m = re.search(r'\((\d+)\s*GB\)', name or '')
-    return int(m.group(1)) if m else None
+    return KD.gpu_vram_gb(name)                           # одно место разбора памяти — kit_driver.gpu_vram_gb (Z116)
 
 
 def fetch_gpu_items(MG, fetch=None) -> list[dict] | None:
@@ -1423,6 +1421,11 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         net = [n for n in zapas if not po_imeni.get(n.strip().lower())]
         if net:
             say('запасные карты профиля без класса в ответе gpu-classes — группа без них:', ', '.join(net))
+    if prof_name:                                          # порог видеопамяти профиля (покраска ≥32 ГБ, Z116): основная карта и ВСЕ запасные — по памяти из ответа gpu-classes; не разобрана/меньше — отказ
+        bad = KD.vram_refusal(items, [CARD['class_name'], *[n for n, _ in CARD['extra']]], prof.get('min_vram_gb'))
+        if bad:
+            say('ОТКАЗ по видеопамяти:', bad)
+            return 3
     price = live_price_usd_h(MG, CARD['class_name'], a.tier, items=items)     # живая цена Salad (единая точка); снимок — только запасной
     price_src = 'живая (Salad gpu-classes)'
     if price is None:

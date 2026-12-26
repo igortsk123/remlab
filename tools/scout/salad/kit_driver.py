@@ -343,8 +343,53 @@ def _get_json(url: str, headers: dict | None = None, timeout: int = 60) -> dict:
         return json.loads(r.read() or b'{}')
 
 
-def gpu_class(MG, name: str, tier: str, fetch: Callable[[str, dict], dict] | None = None) -> tuple[str | None, float | None]:
-    """Класс карты по имени → (id, ЖИВАЯ цена $/ч на тарифе). Снимок цен в rules/ устаревает (19.11: 4090 high $0,44 против $0,33). Нет класса/ответа — (None, None)."""
+_VRAM_NAME_RE = re.compile(r'\((\d+)\s*GB\)')
+_VRAM_FIELDS = ('vram_gb', 'memory_gb', 'gpu_memory_gb')         # числовое поле памяти, если Salad его когда-нибудь добавит; сегодня в gpu-classes его НЕТ (id, name, prices, is_high_demand, gpu_class_type)
+
+
+def gpu_vram_gb(item) -> int | None:
+    """ЕДИНСТВЕННОЕ место, где узнаём видеопамять класса Salad из ОТВЕТА API `gpu-classes` (Z116, владелец TG 6547: «не по именам из профиля»).
+    Числовое поле памяти (если API его отдаст) — приоритет; сегодня память только в скобках имени класса из того же ответа: «RTX 5090 (32 GB)» → 32.
+    Строку-имя тоже принимаем (старые вызовы). Не разобрать — None: вызывающий ОТКАЗЫВАЕТ, а не «берёт»."""
+    if isinstance(item, dict):
+        for k in _VRAM_FIELDS:
+            v = item.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+                return int(v)
+        name = item.get('name')
+    else:
+        name = item
+    m = _VRAM_NAME_RE.search(name or '') if isinstance(name, str) else None
+    return int(m.group(1)) if m else None
+
+
+def vram_refusal(items, names, min_vram_gb) -> str:
+    """'' — можно; иначе причина отказа ДО создания группы: каждый из `names` обязан быть в ответе API `items`, иметь разобранную память и не меньше порога `min_vram_gb`
+    (профиль: `rules/salad-resources.json` → `min_vram_gb`). Порога нет (None) — проверки нет (рендер кадров и прочее, как прежде). Нет ответа API — отказ: памяти не знаем."""
+    if min_vram_gb is None:
+        return ''
+    by_name = {str(c.get('name')): c for c in (items or []) if isinstance(c, dict)}
+    for n in [x for x in names if x]:
+        c = by_name.get(n)
+        if c is None:
+            return f'класс «{n}» не найден в ответе gpu-classes — память карты неизвестна, группу не создаю'
+        gb = gpu_vram_gb(c)
+        if gb is None:
+            return f'у класса «{n}» в ответе gpu-classes нет памяти карты — группу не создаю'
+        if gb < min_vram_gb:
+            return f'класс «{n}» — {gb} ГБ видеопамяти, профилю нужно от {min_vram_gb} ГБ — группу не создаю'
+    return ''
+
+
+def _vram_kw(prof: dict | None) -> dict:
+    """{'min_vram_gb': N} из профиля, если порог задан; нет порога — пусто (вызов `gpu_class` как прежде)."""
+    mv = (prof or {}).get('min_vram_gb')
+    return {} if mv is None else {'min_vram_gb': mv}
+
+
+def gpu_class(MG, name: str, tier: str, fetch: Callable[[str, dict], dict] | None = None, min_vram_gb: int | None = None) -> tuple[str | None, float | None]:
+    """Класс карты по имени → (id, ЖИВАЯ цена $/ч на тарифе). Снимок цен в rules/ устаревает (19.11: 4090 high $0,44 против $0,33). Нет класса/ответа — (None, None).
+    `min_vram_gb` (из профиля): память класса в ответе API меньше порога или не разобрана — тоже (None, None): отказ, не «взять» (Z116)."""
     try:
         svoi = getattr(MG, 'gpu_items', None)          # площадка со своими ценами (Clore): за классами Salad не ходим и ключ Salad ей не шлём
         if svoi:
@@ -354,6 +399,8 @@ def gpu_class(MG, name: str, tier: str, fetch: Callable[[str, dict], dict] | Non
             d = (fetch or (lambda u, h: _get_json(u, h)))(url, {'Salad-Api-Key': os.environ['SALAD_API_KEY']})
         for c in d.get('items') or []:
             if c.get('name') == name and c.get('id'):
+                if min_vram_gb is not None and not (gpu_vram_gb(c) or 0) >= min_vram_gb:
+                    return None, None
                 price = None
                 for x in c.get('prices') or []:
                     if str(x.get('priority')).lower() == tier:
@@ -1194,6 +1241,14 @@ def profile_problems(prof: dict) -> list[str]:
             out.append('basis=measured без measured.date и measured.log (откуда числа)')
     elif not prof.get('basis_note'):
         out.append('basis=estimate без basis_note (что именно не мерили)')
+    mv = prof.get('min_vram_gb')                           # порог видеопамяти (покраска ≥32, Z116): число > 0, а карты профиля по именам уже не меньше — иначе правила спорят сами с собой
+    if mv is not None:
+        if isinstance(mv, bool) or not isinstance(mv, (int, float)) or mv <= 0:
+            out.append('min_vram_gb: положительное число ГБ')
+        else:
+            for c in filter(None, [prof.get('card'), *(prof.get('card_fallbacks') or [])]):
+                if (gpu_vram_gb(c) or 0) < mv:
+                    out.append(f'min_vram_gb {mv}: карта «{c}» профиля — {gpu_vram_gb(c)} ГБ (нет «(N GB)» в имени или меньше порога)')
     only = prof.get('cards_only')                          # образ собран не под все карты: запасные — только из этого списка
     if only is not None and not set(filter(None, [prof.get('card'), *(prof.get('card_fallbacks') or [])])) <= set(only):
         out.append(f'cards_only {only}: card и card_fallbacks — только из этого списка (под остальные образ не собран)')
@@ -1325,7 +1380,7 @@ def tier_climb_check(MG, card: str, prof: dict, old_name: str, new_name: Callabl
         bad = tier_forbidden(tier)
         if bad:
             return None, bad
-        _cls, price = gpu_class(MG, card, tier)
+        _cls, price = gpu_class(MG, card, tier, **_vram_kw(prof))
         if price is None:
             return None, f'цены карты «{card}» на {tier} нет'
         limits = [float(c) for c in caps if c]
@@ -2740,9 +2795,9 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
         say('группу НЕ создаю, денег не потрачено')
         return 3
     MG.env_from_file()
-    class_id, price = gpu_class(MG, spec.card, a.tier)
+    class_id, price = gpu_class(MG, spec.card, a.tier, **_vram_kw(prof))
     if class_id is None:
-        say(f'класс карты «{spec.card}» не найден у Salad — стоп, денег не потрачено')
+        say(f'класс карты «{spec.card}» не найден у Salad (или памяти карты меньше {prof.get("min_vram_gb")} ГБ / она неизвестна) — стоп, денег не потрачено')
         return 3
     try:
         body = spec.build_body(name, class_id, MG.ghcr_auth())

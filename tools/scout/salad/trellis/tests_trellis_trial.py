@@ -229,7 +229,8 @@ class FakeGW:
 
 
 _REAL_PROF = T.KD.resource_profile      # сценарии драйвера идут на карте 4090 (снимок цен в rules/salad-groups.json); ресурсы и тариф — по-прежнему из профиля
-T.KD.resource_profile = lambda wt, path=None: {**_REAL_PROF(wt, path), 'card': T.CARD['class_name']}
+_bez_poroga = lambda p: {k: v for k, v in p.items() if k != 'min_vram_gb'}        # сценарии идут на подставной 4090 (24 ГБ); порог видеопамяти покраски (Z116) проверяет отдельный блок на настоящем профиле
+T.KD.resource_profile = lambda wt, path=None: _bez_poroga({**_REAL_PROF(wt, path), 'card': T.CARD['class_name']})
 
 
 def args(tmp, **kw):
@@ -1161,6 +1162,34 @@ buf6 = io.StringIO()
 with __import__('contextlib').redirect_stdout(buf6):
     rc, *_ = go(d, model='pixal3d-tex', skus=['a:1', 'b:2'], shape_dir=cat, texture_mesh=None, tex_align='fit,official', apply=False, suffix='dry3')
 ok('pixal3d-tex: два товара × два варианта кадрирования = четыре задания в одной группе', rc == 0 and buf6.getvalue().count('  задание ') == 4, buf6.getvalue()[-300:])
+# Z116 (владелец TG 6547): покраска просит видеопамять от 32 ГБ ПО ОТВЕТУ gpu-classes. Блок идёт на НАСТОЯЩЕМ профиле mesh_pixal3d_tex (с порогом) и карте 5090; сценарии выше — на подставной 4090 без порога
+_prof_bak, _card_bak = T.KD.resource_profile, dict(T.CARD)
+T.KD.resource_profile = _REAL_PROF
+T.CARD.update(class_name='RTX 5090 (32 GB)', class_id='id0')
+_names32 = ('RTX 5090 (32 GB)', 'RTX 5090 D (32 GB)', 'RTX PRO 5000 (48 GB)')
+_itemsf = lambda names: (lambda: [{'id': f'id{i}', 'name': n, 'prices': [{'priority': 'low', 'price': '0.4'}]} for i, n in enumerate(names)])
+
+
+def _vram_run(suffix, **kw):
+    buf = io.StringIO()
+    with __import__('contextlib').redirect_stdout(buf):
+        rc_, *_ = go(d, model='pixal3d-tex', skus=['a:1'], shape_dir=cat, texture_mesh=None, tex_align='fit', apply=False, suffix=suffix, **kw)
+    return rc_, buf.getvalue()
+
+
+_rc_ok, _out_ok = _vram_run('vr1', gpu_fetch=_itemsf(_names32))
+ok('покраска: ответ gpu-classes с картами 32 ГБ и больше — группа собирается (код 0)', _rc_ok == 0 and 'ОТКАЗ по видеопамяти' not in _out_ok, _out_ok[-300:])
+_rc_no, _out_no = _vram_run('vr2')
+ok('покраска: нет ответа gpu-classes (память неизвестна) — отказ по видеопамяти, код 3, не «взять»', _rc_no == 3 and 'ОТКАЗ по видеопамяти' in _out_no, _out_no[-300:])
+_rc_nm, _out_nm = _vram_run('vr3', gpu_fetch=_itemsf(('RTX 5090', 'RTX 5090 D', 'RTX PRO 5000')))
+ok('покраска: в ответе у классов нет памяти в имени — отказ, код 3', _rc_nm == 3 and 'ОТКАЗ по видеопамяти' in _out_nm, _out_nm[-300:])
+_mal = lambda: [{'id': 'id0', 'name': 'RTX 5090 (32 GB)', 'prices': [{'priority': 'low', 'price': '0.4'}]}, {'id': 'id1', 'name': 'RTX 5090 D (32 GB)', 'vram_gb': 16, 'prices': [{'priority': 'low', 'price': '0.4'}]},
+                {'id': 'id2', 'name': 'RTX PRO 5000 (48 GB)', 'prices': [{'priority': 'low', 'price': '0.4'}]}]       # запасной класс группы с памятью 16 ГБ по полю API (поле важнее имени)
+_rc_zp, _out_zp = _vram_run('vr4', gpu_fetch=_mal)
+ok('покраска: ЗАПАСНОЙ класс группы с памятью меньше порога — отказ, код 3 (проверяются все классы группы)', _rc_zp == 3 and 'ОТКАЗ по видеопамяти' in _out_zp and '5090 D' in _out_zp, _out_zp[-300:])
+T.KD.resource_profile = _prof_bak
+T.CARD.clear()
+T.CARD.update(_card_bak)
 
 RecGW.bodies = []
 rc, mg2, br2, _ = go(d, model='supratex', skus=['a:1', 'b:2'], shape_dir=cat, texture_mesh=None, gw=RecGW, suffix='m1')
@@ -1321,8 +1350,8 @@ import recreate_group as _RG  # noqa: E402
 _SAVE_PROF, _SAVE_CARD, _SAVE_PRICE = T.KD.resource_profile, dict(T.CARD), T.live_price_usd_h
 _SAVE_PICK, _SAVE_GPUC = _RG.pick_gpu_exact, _RG.gpu_classes
 _BIG = 'RTX 5090 (32 GB)'
-T.KD.resource_profile = lambda wt, path=None: {**_REAL_PROF(wt, path), 'card': _SAVE_CARD['class_name'], 'card_fallbacks': [_BIG],
-                                               'card_rule': {'small': _SAVE_CARD['class_name'], 'large': [_BIG], 'small_max_gb': 10}}
+T.KD.resource_profile = lambda wt, path=None: _bez_poroga({**_REAL_PROF(wt, path), 'card': _SAVE_CARD['class_name'], 'card_fallbacks': [_BIG],
+                                               'card_rule': {'small': _SAVE_CARD['class_name'], 'large': [_BIG], 'small_max_gb': 10}})
 T.live_price_usd_h = lambda MG, name, tier, items=None: 0.4
 _RG.gpu_classes = lambda: []
 _RG.pick_gpu_exact = lambda classes, names: ['big-class-id']
