@@ -166,6 +166,32 @@ describe.skipIf(!URL)("срок пакета 12 месяцев (real postgres)",
     expect(await left(a)).toBe(0);
   });
 
+  it("пакет частично израсходован, потом срок вышел — сгорает ОСТАТОК пакета, а не его размер (приёмка r11)", async () => {
+    const p = await partner("s-part");
+    const a = await pack(p, 10, 1);
+    await reserve(p); await reserve(p); await reserve(p);     // из пакета «а» взято 3
+    await pg`update partner_limit_ledger set expires_at = ${iso(-1)} where id = ${a}`;
+    await L.srok.burnExpiredFor(p);
+    const [r] = await pg`select qty, note from partner_limit_ledger where partner_id = ${p} and kind = 'expire'`;
+    expect(r!.qty).toBe(-7);
+    expect(String(r!.note)).toMatch(/^Сгорело 7 \(пакет от /);
+    expect(await balance(p)).toBe(0);
+    expect(await left(a)).toBe(0);
+  });
+
+  it("продление тура: остаток сгоревшего пакета не списывается (сгорание пишется до проверки остатка) — limit_exhausted, ничего не списано (приёмка r11)", async () => {
+    const p = await partner("s-extburn");
+    await pack(p, 1, -1);                  // единственный пакет, срок вышел вчера, но ещё не «сгорел» строкой (таймер не успел)
+    const id = `srokext${++n}`.padEnd(22, "x");
+    await pg`insert into trial_jobs (id, status, input_mime, input_bytes, partner_id, partner_ref, created_at, result_expires_at, expires_at)
+      values (${id}, 'done', 'image/png', 10, ${p}, 'ref-ext', now() - interval '65 days', now() + interval '300 days', now() + interval '300 days')`;
+    expect(await balance(p)).toBe(1);      // по журналу остаток ещё 1 — это и есть ловушка
+    const r = await L.limit.extendTour(p, id);
+    expect(r).toEqual({ ok: false, error: "limit_exhausted" });
+    expect(await pg`select 1 from partner_limit_ledger where partner_id = ${p} and kind = 'extend'`).toHaveLength(0);
+    expect(await balance(p)).toBe(0);      // сгорание записано
+  });
+
   it("предупреждение — ровно за 30 дней: за 31 нет, за 30 есть, одно на пакет", async () => {
     const p = await partner("s-warn");
     const far = await pack(p, 5, 31);
