@@ -545,6 +545,18 @@ def iso_otvet(t):
     return dt(t).isoformat(timespec='seconds')
 
 
+def fon_sost(c, v, now):
+    """Фоновая команда окна (одно место для «простаивает» и «свободен без задачи», Z137): → (ждёт фон, фон слишком стар, возраст фона в минутах).
+    Узел ведёт открытые фоновые команды по id вызова (ozhid не пусто в базе): fon_ts — самая давняя ещё не закончившаяся; иначе (старые данные) — «последний старт новее конца»."""
+    fon_ts, fon_k, ozh = c.execute('SELECT fon_ts, fon_konec_ts, ozhid FROM metki WHERE mashina=? AND sessiya=?', (v['mashina'], v.get('sessiya'))).fetchone() or (None,) * 3
+    try:
+        otkr = bool(fon_ts and (ozh is not None or not fon_k or fon_ts > fon_k))
+        vozr = (now - dt(fon_ts)).total_seconds() / 60 if otkr else 0
+        return otkr and vozr < FON_MAKS_MIN, otkr and vozr >= FON_MAKS_MIN, vozr
+    except (TypeError, ValueError):
+        return False, False, 0
+
+
 def prostoi_stroki(c, ved, now, rezh, ten):
     """Строки директору о простое (круг 4 Astra А, В, Г; владелец TG 4717–4722: «простой рабочих должен решать ИИ-директор»):
     • окно ждёт ввода БЕЗ открытого вопроса (отчёт сдан / остановлен директором) дольше 30/60/120/240 мин, дальше раз в 4 ч. «До утра/стоп» от директора — метка
@@ -555,14 +567,9 @@ def prostoi_stroki(c, ved, now, rezh, ten):
         if v['sostoyanie'] not in ('zhdyot', 'zanyat') or not v.get('sessiya'):
             continue
         m, sid, zad = v['mashina'], v['sessiya'], v['zadacha']
-        kom, fon_ts, fon_k, stop, ozh = c.execute('SELECT kommit_ts, fon_ts, fon_konec_ts, stop_ts, ozhid FROM metki WHERE mashina=? AND sessiya=?', (m, sid)).fetchone() or (None,) * 5
+        kom, stop = c.execute('SELECT kommit_ts, stop_ts FROM metki WHERE mashina=? AND sessiya=?', (m, sid)).fetchone() or (None,) * 2
         vvod = (c.execute('SELECT vvod_ts FROM sessii WHERE mashina=? AND sessiya=?', (m, sid)).fetchone() or (None,))[0]
-        try:        # узел ведёт открытые фоновые команды по id вызова (ozhid не пусто в базе): fon_ts — самая давняя ещё не закончившаяся; иначе (старые данные) — «последний старт новее конца»
-            otkr = bool(fon_ts and (ozh is not None or not fon_k or fon_ts > fon_k))
-            vozr = (now - dt(fon_ts)).total_seconds() / 60 if otkr else 0
-            fon, fon_staryj = otkr and vozr < FON_MAKS_MIN, otkr and vozr >= FON_MAKS_MIN
-        except (TypeError, ValueError):
-            fon = fon_staryj = False
+        fon, fon_staryj, vozr = fon_sost(c, v, now)
         if v['sostoyanie'] == 'zhdyot' and not v['zhdyot_s'] and not fon:
             s_ = prostoj_s(c, v)
             if s_:
@@ -786,6 +793,11 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
             if oprosheno:
                 zb = (zz_iz_zhurnala() if budilnik_vkl() else None)      # при budilnik_v1=vkl «открыта ли задача» — по журналу (план v2.2 § 1), иначе по реестру
                 stroki += zadachi_bez_okna(c, zz if zb is None else zb, ved, now, rezh, ten)
+                otkrytye = {z['id'] for z in (zz if zb is None else zb) if z.get('pr') is not None and z['pr'] < 100}
+            else:
+                otkrytye = None
+            import svobodnye                                           # Z137 (б)+(в): свободные без задачи с 5-й минуты, постоянное начало, повтор и советник с 10-й, сверка тревог
+            stroki += svobodnye.stroki(c, ved, now, rezh, ten, otkrytye=otkrytye or None, sovetniku=svobodnye.dostavit_sovetniku if rezh == 'vkl' else None)
             teni = schet_teni(c, (now - timedelta(hours=24)).isoformat(timespec='seconds'))
             sost = {}
             for v in ved:
@@ -811,8 +823,10 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
             if dostavit and not budilnik_vkl():                # обход директора: что таймер записал в storozh.jsonl и директору ещё не отдано (круг 4 Astra ВАЖНО);
                 # при budilnik_v1=vkl эти строки идут эпизодами будильника (epizody.perenos_storozha) — обход их не дублирует
                 stroki += dostavka_storozha(c, os.path.join(os.path.dirname(p), 'storozh.jsonl'), now, set(stroki))
+        sv_sp = svobodnye.spisok(c, now)
         return dict(rezhim=rezh, oprosheno=oprosheno, okon=len(ved), sostoyaniya=sost, novyh_sobytij=novyh, vladelec_zhdut=len(zhdut),
-                    vladelec_starejshee_min=(zhdut[0][2] if zhdut else 0), rabochie_zhdut=len(rz), ten_sutki=teni, stroki=stroki)
+                    vladelec_starejshee_min=(zhdut[0][2] if zhdut else 0), rabochie_zhdut=len(rz), ten_sutki=teni, stroki=stroki,
+                    svobodnye=sv_sp, svobodnye_svodka=svobodnye.svodka_stroka(sv_sp))
     finally:
         c.close()
         z.close()
