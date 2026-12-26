@@ -6,31 +6,23 @@
 // «Кто» — сотрудник (`s:<id>`) или, если такого телефона нет, хеш телефона (`p:…`): счёт и ответы одинаковые, по ним не видно, какой телефон настоящий.
 // Запрос кода в бота отвечает «sent» всем (и без бота у человека, и без такого телефона); новый запрос не гасит прежние живые коды (до трёх) и чаще раза в минуту код не шлёт.
 
-import { createHmac, randomInt } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { normalizePhone } from "@/lib/lk/phone";
 import { codeKey } from "@/lib/secret-derive";
+import { DAY_FAILS_MAX, DAY_LOCK_MINUTES, LOCK_MINUTES, MAX_FAILS, clearPair, ipKey, isLocked, newCode, recordDay as recordDayFor, recordFail, tag, type LoginKind } from "@/lib/login/engine";
 import { safeEqual } from "@/lib/safe-equal";
 import { rows } from "@/lib/trial/sql";
 
 export const CODE_RE = /^\d{6}$/;
 export const TG_CODE_MINUTES = 10;
-export const MAX_FAILS = 5;
-export const LOCK_MINUTES = 15;
-/** Общий потолок неверных попыток на сотрудника за сутки (со всех адресов) и на сколько минут он закрывает вход. */
-export const DAY_FAILS_MAX = 50;
-export const DAY_LOCK_MINUTES = 60;
 /** Код в бота: не чаще раза в `TG_RESEND_SEC` секунд на сотрудника; живых кодов одновременно не больше `TG_LIVE_CODES`. */
 export const TG_RESEND_SEC = 60;
 export const TG_LIVE_CODES = 3;
 
-export type LoginKind = "perm" | "tg";
+export { DAY_FAILS_MAX, DAY_LOCK_MINUTES, LOCK_MINUTES, MAX_FAILS, type LoginKind };
 
-/** Хеш с ключом кодов (или без него, если ключа нет): телефоны и адреса в счётчиках открытым текстом не лежат. */
-const tag = (label: string, v: string, env: NodeJS.ProcessEnv = process.env): string =>
-  createHmac("sha256", codeKey(env) ?? "no-key").update(`${label}|${v}`).digest("hex").slice(0, 24);
-const ipKey = (ip: string): string => tag("lk-ip", ip);
 /** Кто считается: настоящий сотрудник — `s:<id>`; такого телефона нет — `p:<хеш телефона>` (счёт и ответы те же). */
 const whoOf = (staff: { id: number } | null, phone: string): string => (staff ? `s:${staff.id}` : `p:${tag("lk-phone", phone)}`);
 
@@ -39,8 +31,6 @@ export function codeHash(staffId: number, code: string, env: NodeJS.ProcessEnv =
   const k = codeKey(env);
   return k ? createHmac("sha256", k).update(`lk-code|${staffId}|${code}`).digest("hex") : null;
 }
-
-const newCode = (): string => String(randomInt(0, 1_000_000)).padStart(6, "0");
 
 /**
  * Сотрудник по телефону: строка `partner_staff`; нет её, но это телефон партнёра, внесённый владельцем в «Партнёры», — заводим администратора.
@@ -73,47 +63,12 @@ export async function issuePermanentCode(staffId: number): Promise<string | null
 
 export type CheckResult = { ok: true; staffId: number } | { ok: false; reason: "bad" | "locked" };
 
-/** Учесть неверную попытку пары «кто + адрес + способ». Возвращает true, если эта попытка закрыла вход этой паре. */
-async function recordFail(who: string, ipk: string, kind: LoginKind): Promise<boolean> {
-  const [r] = await rows<{ locked: boolean }>(sql`
-    insert into lk_login_fails (who, ip_hash, kind, fails) values (${who}, ${ipk}, ${kind}, 1)
-    on conflict (who, ip_hash, kind) do update set
-      fails = case when lk_login_fails.locked_until is not null and lk_login_fails.locked_until <= now() then 1 else lk_login_fails.fails + 1 end,
-      locked_until = case when (case when lk_login_fails.locked_until is not null and lk_login_fails.locked_until <= now() then 1 else lk_login_fails.fails + 1 end) >= ${MAX_FAILS}
-                          then now() + make_interval(mins => ${LOCK_MINUTES}) else null end,
-      updated_at = now()
-    returning (locked_until is not null) as locked`);
-  if (Math.random() < 0.02) await rows(sql`delete from lk_login_fails where updated_at < now() - interval '2 days'`);   // старые счётчики не копятся
-  return !!r?.locked;
-}
-
-/** Общий потолок настоящего сотрудника: неверных за сутки со всех адресов. Дошёл до `DAY_FAILS_MAX` — вход закрыт всем на час, счёт с нуля, запись в журнал. */
-async function recordDay(staffId: number): Promise<boolean> {
-  const who = "s:" + staffId;
-  const [r] = await rows<{ n: number }>(sql`
-    insert into lk_login_fails (who, ip_hash, kind, fails) values (${who}, '*', 'day', 1)
-    on conflict (who, ip_hash, kind) do update set
-      fails = case when lk_login_fails.window_start <= now() - interval '1 day' then 1 else lk_login_fails.fails + 1 end,
-      window_start = case when lk_login_fails.window_start <= now() - interval '1 day' then now() else lk_login_fails.window_start end,
-      updated_at = now()
-    returning fails as n`);
-  if ((r?.n ?? 0) < DAY_FAILS_MAX) return false;
-  await rows(sql`update lk_login_fails set fails = 0, window_start = now(), locked_until = now() + make_interval(mins => ${DAY_LOCK_MINUTES})
-    where who = ${who} and ip_hash = '*' and kind = 'day'`);
-  await rows(sql`insert into admin_audit_log (action, partner_id, detail)
+/** Общий потолок сотрудника за сутки (ядро — `lib/login/engine.ts`); закрыли — запись в журнал «Админ» по партнёру. */
+const recordDay = (staffId: number): Promise<boolean> =>
+  recordDayFor("s:" + staffId, async () => {
+    await rows(sql`insert into admin_audit_log (action, partner_id, detail)
     select 'login.flood', partner_id, ${JSON.stringify({ staff: staffId, fails: DAY_FAILS_MAX, lockMinutes: DAY_LOCK_MINUTES })}::jsonb from partner_staff where id = ${staffId}`);
-  return true;
-}
-
-const clearPair = (who: string, ipk: string, kind: LoginKind) => rows(sql`delete from lk_login_fails where who = ${who} and ip_hash = ${ipk} and kind = ${kind}`);
-
-/** Вход закрыт этой паре (или сотруднику целиком — суточный потолок). */
-async function isLocked(who: string, ipk: string, kind: LoginKind): Promise<boolean> {
-  const [r] = await rows<{ locked: boolean }>(sql`
-    select exists (select 1 from lk_login_fails where locked_until > now() and who = ${who}
-      and ((ip_hash = ${ipk} and kind = ${kind}) or (ip_hash = '*' and kind = 'day'))) as locked`);
-  return !!r?.locked;
-}
+  });
 
 /** Проверка кода: `kind` — постоянный (`perm`) или из бота (`tg`); `ip` — адрес клиента (счёт ошибок по паре с ним). Верный код из бота гасится сразу. */
 export async function verifyCode(phoneRaw: unknown, codeRaw: unknown, kind: LoginKind, ip: string = "local"): Promise<CheckResult> {

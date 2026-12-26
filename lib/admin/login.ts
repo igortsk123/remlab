@@ -1,0 +1,137 @@
+// Вход в «Админ» по телефону (Z144, владелец TG 5762: «вход как в sup2, по номеру телефона, никаких ключей»): телефон → код из Телеграм-бота (10 минут, один раз)
+// или постоянный код из 6 цифр. Правила счёта ошибок и закрытия входа — те же и в том же коде, что у кабинета партнёра (`lib/login/engine.ts`): 5 неверных подряд
+// закрывают вход паре «человек + адрес» на 15 минут, 50 за сутки закрывают его человеку на час; чужой адрес администратора не закрывает.
+// Кто может войти — телефоны из переменной службы `ADMIN_PHONES` (через запятую; в коде, логах и базе телефонов нет: счёт ведётся по хешу).
+// Постоянные коды — переменная службы `ADMIN_CODES`: «телефон:код» через запятую (код — 6 цифр); нет пары для телефона — этим способом он не входит.
+// Бот и привязка номера к чату — те же, что у кабинета (`lk_tg_contacts`): администратор один раз открывает бота и делится своим номером.
+// Ответы не выдают, какой телефон настоящий: чужой телефон и неверный код отвечают и считаются одинаково (метки `q:` против `a:`).
+
+import { createHmac } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { CODE_RE, TG_CODE_MINUTES, TG_LIVE_CODES, TG_RESEND_SEC, tgChatOf, type CodeRequest, type Sender } from "@/lib/lk/login-code";
+import { maskPhone, normalizePhone } from "@/lib/lk/phone";
+import { DAY_FAILS_MAX, DAY_LOCK_MINUTES, clearPair, ipKey, isLocked, newCode, recordDay, recordFail, tag, type LoginKind } from "@/lib/login/engine";
+import { safeEqual } from "@/lib/safe-equal";
+import { codeKey } from "@/lib/secret-derive";
+import { rows } from "@/lib/trial/sql";
+
+const LIST = /[,;\n]+/;   // телефон может быть с пробелами и скобками, поэтому делим только запятой, точкой с запятой и переводом строки
+
+/** Телефоны администраторов из `ADMIN_PHONES` (нормализованные, без повторов); пусто — входить некому. */
+export function adminPhones(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  const out = new Set<string>();
+  for (const part of (env.ADMIN_PHONES ?? "").split(LIST)) {
+    const p = normalizePhone(part);
+    if (p) out.add(p);
+  }
+  return out;
+}
+
+/** Постоянные коды из `ADMIN_CODES` («телефон:код,телефон:код»): телефон → код из 6 цифр. Битые пары пропускаются. */
+function permanentCodes(env: NodeJS.ProcessEnv): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const part of (env.ADMIN_CODES ?? "").split(LIST)) {
+    const i = part.lastIndexOf(":");
+    if (i <= 0) continue;
+    const phone = normalizePhone(part.slice(0, i));
+    const code = part.slice(i + 1);
+    if (phone && CODE_RE.test(code)) out.set(phone, code);
+  }
+  return out;
+}
+
+/** Подпись кода (HMAC на ключе кодов, `lib/secret-derive.ts`): с видом (`perm`/`tg`) и телефоном; null — на сервере нет ключа (пропуска нет ни у кого). */
+function sign(kind: LoginKind, phone: string, code: string, env: NodeJS.ProcessEnv): string | null {
+  const k = codeKey(env);
+  return k ? createHmac("sha256", k).update(`admin-${kind}|${phone}|${code}`).digest("hex") : null;
+}
+
+/** Кто считается: настоящий администратор — `a:<хеш>`; другого телефона нет — `q:<хеш>` (счёт и ответы те же). */
+const whoOf = (isAdmin: boolean, phone: string): string => `${isAdmin ? "a" : "q"}:${tag("admin-phone", phone)}`;
+
+export type AdminCheck = { ok: true; phone: string } | { ok: false; reason: "bad" | "locked" };
+
+/** Запись в журнал «Админ»: кто вошёл (номер без середины) и как; сбой записи входу не мешает. */
+async function audit(action: string, detail: Record<string, unknown>): Promise<void> {
+  try {
+    await rows(sql`insert into admin_audit_log (action, partner_id, detail) values (${action}, null, ${JSON.stringify(detail)}::jsonb)`);
+  } catch {
+    /* журнал не должен ронять вход */
+  }
+}
+
+/** Проверка кода: `kind` — постоянный (`perm`) или из бота (`tg`); `ip` — адрес клиента (счёт ошибок по паре с ним). Верный код из бота гасится сразу. */
+export async function verifyAdminCode(
+  phoneRaw: unknown,
+  codeRaw: unknown,
+  kind: LoginKind,
+  ip: string = "local",
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<AdminCheck> {
+  const phone = normalizePhone(phoneRaw);
+  const code = typeof codeRaw === "string" ? codeRaw.trim() : "";
+  if (!phone || !CODE_RE.test(code)) return { ok: false, reason: "bad" };
+  const isAdmin = adminPhones(env).has(phone);
+  const who = whoOf(isAdmin, phone);
+  const ipk = ipKey(ip);
+  if (await isLocked(who, ipk, kind)) return { ok: false, reason: "locked" };
+  const given = sign(kind, phone, code, env);
+  let ok = false;
+  if (isAdmin && given) {
+    if (kind === "perm") {
+      const set = permanentCodes(env).get(phone);
+      const want = set ? sign("perm", phone, set, env) : null;
+      ok = !!want && safeEqual(want, given);
+    } else {
+      const [r] = await rows<{ id: string }>(sql`
+        update admin_login_codes set used_at = now()
+        where id = (select id from admin_login_codes where who = ${who} and used_at is null and expires_at > now() and code_hash = ${given} order by id desc limit 1)
+          and used_at is null returning id`);
+      ok = !!r;
+    }
+  }
+  if (ok) {
+    await clearPair(who, ipk, kind);
+    await audit("admin.login", { phone: maskPhone(phone), kind });
+    return { ok: true, phone };
+  }
+  const pairLocked = await recordFail(who, ipk, kind);
+  const dayLocked = isAdmin
+    ? await recordDay(who, () => audit("admin.login.flood", { phone: maskPhone(phone), fails: DAY_FAILS_MAX, lockMinutes: DAY_LOCK_MINUTES }))
+    : false;
+  return { ok: false, reason: pairLocked || dayLocked ? "locked" : "bad" };
+}
+
+/**
+ * Запрос кода в Телеграм. «sent» — всегда, когда бот на сервере настроен (код ушёл, телефон не администратора, бот не открыт, вход закрыт, код только что слали —
+ * по ответу не видно); «no_bot» — бота на сервере нет (остаётся постоянный код). Живых кодов до `TG_LIVE_CODES`, чаще раза в `TG_RESEND_SEC` секунд код не шлём.
+ */
+export async function requestAdminCode(
+  phoneRaw: unknown,
+  send: Sender | null,
+  ip: string = "local",
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<CodeRequest> {
+  if (!send) return "no_bot";
+  const phone = normalizePhone(phoneRaw);
+  if (!phone || !adminPhones(env).has(phone)) return "sent";
+  const who = whoOf(true, phone);
+  if (await isLocked(who, ipKey(ip), "tg")) return "sent";
+  const chat = await tgChatOf(phone);
+  if (chat === null) return "sent";
+  const [recent] = await rows<{ n: number }>(sql`
+    select count(*)::int as n from admin_login_codes where who = ${who} and created_at > now() - make_interval(secs => ${TG_RESEND_SEC})`);
+  if ((recent?.n ?? 0) > 0) return "sent";
+  const code = newCode();
+  const h = sign("tg", phone, code, env);
+  if (!h) return "sent";
+  const expires = new Date(Date.now() + TG_CODE_MINUTES * 60_000).toISOString();
+  await db().transaction(async (tx) => {
+    await tx.execute(sql`update admin_login_codes set used_at = now() where who = ${who} and used_at is null
+      and id not in (select id from admin_login_codes where who = ${who} and used_at is null order by id desc limit ${TG_LIVE_CODES - 1})`);
+    await tx.execute(sql`insert into admin_login_codes (who, code_hash, expires_at) values (${who}, ${h}, ${expires})`);
+  });
+  await send(chat, `Код для входа в «Админ» RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`).catch(() => false);
+  return "sent";
+}

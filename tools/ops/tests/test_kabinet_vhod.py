@@ -4,7 +4,7 @@ Caddy пускает эти пути на основное имя целиком
   · каждая ручка `app/api/admin/**/route.ts` и `app/api/lk/**/route.ts` в КАЖДОМ своём методе проверяет вход раньше, чем что-либо читает или пишет
     (`isAdminRequest` / `isAdmin` — «Админ», `partnerOfRequest` / `gate` — кабинет); до проверки допустимы только разбор адреса и тела и частота;
   · публичны по устройству только: вход по телефону (`/api/lk/login`, `/login/verify`), вебхук бота кабинета (секрет в заголовке), вход владельца
-    ссылкой с ключом (`/admin/enter`), выходы (только стирают cookie) — список ниже; новая публичная ручка — только строкой сюда с причиной;
+    по телефону (`/admin/enter`: код в бот или постоянный код, без ключа), выходы (только стирают cookie) — список ниже; новая публичная ручка — только строкой сюда с причиной;
   · страницы `/admin/**` — под каркасом с `requireAdmin()` (без входа 404), страницы кабинета — под каркасом с `requirePartner()` (→ /lk/vhod;
     вне каркаса — только списком VNE_KARKASA с причиной и обязательной проверкой: корень, вход, «Документация API» → /partner/api),
     и сами страницы данных из базы не читают (только оболочка; данные — через ручки выше), так что пропуск каркаса ничего не открывает.
@@ -20,7 +20,7 @@ PUBLICHNYE = {  # путь ручки → почему без входа
     "api/lk/login/route.ts": "вход по телефону: шлёт код, частота по адресу и номеру",
     "api/lk/login/verify/route.ts": "проверка кода входа: выдаёт cookie, частота по адресу",
     "api/lk/tg/webhook/route.ts": "вебхук бота кабинета: секрет Telegram в заголовке; на основном имени Caddy его не пускает",
-    "admin/enter/route.ts": "вход владельца ссылкой с ключом владельца (ownerKeyMatches)",
+    "admin/enter/route.ts": "вход «Админ» по телефону: шлёт код администратору и проверяет его (ADMIN_PHONES), частота по адресу и номеру",
     "admin/exit/route.ts": "выход: только стирает cookie",
     "lk/exit/route.ts": "выход: только стирает cookie",
 }
@@ -77,7 +77,8 @@ def test_publichnye_ruchki_ne_razroslis():
         t = (APP / rel).read_text(encoding="utf-8")
         assert not BAZA.search(t), f"{rel}: публичная ручка сама читает базу — проверить, что без входа ничего не отдаёт"
     enter = (APP / "admin/enter/route.ts").read_text(encoding="utf-8")
-    assert "ownerKeyMatches(" in enter and 'status: 404' in enter, "вход владельца: без верного ключа — 404"
+    assert "verifyAdminCode(" in enter and "requestAdminCode(" in enter and "ownerKeyMatches(" not in enter, "вход «Админ»: только по телефону и коду, ключа владельца нет"
+    assert "checkLimits(" in enter and "foreignOrigin(" in enter, "вход «Админ»: частота и проверка Origin"
 
 
 def test_karkasy_trebuyut_vhoda_a_stranicy_ne_chitayut_bazu():

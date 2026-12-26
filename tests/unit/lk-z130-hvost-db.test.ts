@@ -82,12 +82,15 @@ describe.skipIf(!URL)("кабинет и «Админ»: хвост провер
     await pg`delete from partner_staff where partner_id like ${P + "%"}`;
     await pg`delete from partner_keys where partner_id like ${P + "%"}`;
     await pg`delete from partners where id like ${P + "%"}`;
-    await pg`delete from rate_limits where key like 'admin-enter:%'`;
+    await pg`delete from rate_limits where key like 'admin-enter:%' or key like 'admin-verify:%'`;
+    await pg`delete from lk_login_fails where who like 'a:%' or who like 'q:%'`;
     await pg`delete from admin_revoked_sessions`;
   };
   beforeEach(clean);
   afterAll(async () => {
     delete process.env.PARTNER_SECRET_KEY;
+    delete process.env.ADMIN_PHONES;
+    delete process.env.ADMIN_CODES;
     if (dbLock) await clean();
     await pg?.end();
     await dbLock?.release();
@@ -169,10 +172,19 @@ describe.skipIf(!URL)("кабинет и «Админ»: хвост провер
   });
 
   // ── дыра 9 ──
-  const owner = (key = OWN) => new Request("https://x.test/admin/enter", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": ip() }, body: new URLSearchParams({ o: key }) });
+  // Вход в «Админ» по телефону (Z144): постоянный код администратора из ADMIN_CODES; ключа владельца ручка не принимает.
+  const ADMIN_PHONE = "79990000144";
+  const ADMIN_CODE = "246810";
+  const owner = (code = ADMIN_CODE) => new Request("https://x.test/admin/enter", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": ip() },
+    body: JSON.stringify({ action: "verify", phone: ADMIN_PHONE, code, kind: "perm" }),
+  });
   const login = async (): Promise<string> => {
+    process.env.ADMIN_PHONES = ADMIN_PHONE;
+    process.env.ADMIN_CODES = `${ADMIN_PHONE}:${ADMIN_CODE}`;
     const r = await L.enter.POST(owner());
-    expect(r.status).toBe(303);
+    expect(r.status).toBe(200);
     return (r.headers.get("set-cookie") ?? "").split(";")[0]!.split("=").slice(1).join("=");
   };
   const asAdmin = (token: string) => new Request("https://x.test/api/admin/partners", { headers: { cookie: `${L.adm.ADMIN_COOKIE}=${token}` } });

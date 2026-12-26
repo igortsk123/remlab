@@ -1,6 +1,7 @@
 "use client";
 
 // Вход партнёра по телефону (владелец, TG 5225/5226): телефон → код из Телеграм-бота; второй способ — постоянный код из 6 цифр.
+// Та же форма служит входом в «Админ» (`admin`, Z144, TG 5762): другие адреса запросов и два текста; ничего больше не отличается.
 // Состояния: «телефон», «код из Телеграма», «подключите бота» (человек ещё не открывал бота), «постоянный код».
 // Экран не выдаёт, подключён ли телефон: «неверный телефон или код» — одна фраза. Кнопка всегда активна: пустое поле — подсказка у поля.
 // Дизайнер d1, круг 1 (24.12): на шаге кода — «Неверный код»; закрытый вход — не ошибка поля, а плашка со временем и неактивной кнопкой;
@@ -29,11 +30,11 @@ const LOCK_FALLBACK_SEC = 15 * 60;
 type Step = "phone" | "code" | "bot" | "perm";
 type Kind = "tg" | "perm";
 
-function Logo() {
+function Logo({ admin }: { admin: boolean }) {
   return (
     <div className="flex items-center gap-3">
       <BrandMark className="size-7 text-md" />
-      <span className="text-lg font-semibold text-primary">RemLab ЛК</span>
+      <span className="text-lg font-semibold text-primary">{admin ? "RemLab Админ" : "RemLab ЛК"}</span>
     </div>
   );
 }
@@ -55,7 +56,7 @@ function StepNo({ n }: { n: number }) {
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
-export function LoginForm({ contact, botLink }: { contact: string | null; botLink: string | null }) {
+export function LoginForm({ contact, botLink, admin = false }: { contact: string | null; botLink: string | null; admin?: boolean }) {
   const [step, setStep] = useState<Step>("phone");
   const [phoneText, setPhoneText] = useState("");
   const [code, setCode] = useState("");
@@ -114,7 +115,7 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
     setError(null);
     setNotice(null);
     try {
-      const { status, json } = await post("/api/lk/login", { phone: phoneText });
+      const { status, json } = admin ? await post("/admin/enter", { action: "request", phone: phoneText }) : await post("/api/lk/login", { phone: phoneText });
       if (status === 200) {
         const state = json.state;
         if (state === "sent") {
@@ -145,7 +146,9 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
     setBusy(true);
     setError(null);
     try {
-      const { status, json } = await post("/api/lk/login/verify", { phone: phoneText, code: c, kind });
+      const { status, json } = admin
+        ? await post("/admin/enter", { action: "verify", phone: phoneText, code: c, kind })
+        : await post("/api/lk/login/verify", { phone: phoneText, code: c, kind });
       if (status === 200 && typeof json.next === "string") {
         window.location.assign(json.next);
         return;
@@ -160,7 +163,7 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
   const card = "flex w-full max-w-[420px] flex-col gap-5 rounded-2xl border border-secondary bg-white p-6 shadow-xs sm:p-8";
   const shell = (children: React.ReactNode, onSubmit: () => void) => (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-primary px-4 py-10">
-      <Logo />
+      <Logo admin={admin} />
       <form
         className={card}
         noValidate
@@ -324,7 +327,7 @@ export function LoginForm({ contact, botLink }: { contact: string | null; botLin
 
   return shell(
     <>
-      {head("Вход в кабинет партнёра", "Введите номер телефона, который вы дали нам при подключении, — пришлём код в Телеграм. Пароль не нужен.")}
+      {head(admin ? "Вход в «Админ»" : "Вход в кабинет партнёра", admin ? "Введите номер телефона администратора — пришлём код в Телеграм. Ключ и пароль не нужны." : "Введите номер телефона, который вы дали нам при подключении, — пришлём код в Телеграм. Пароль не нужен.")}
       {phoneField}
       {errorLine}
       {blockedPlate}
