@@ -90,4 +90,11 @@ describe("страница входа в «Админ»: телефон, без 
     expect(route).not.toMatch(/\.get\("o"\)/);
     expect(route).toMatch(/verifyAdminCode\(/);
   });
+
+  it("с входа партнёра есть ход на вход администратора и обратно (Z148: владельцу — один путь от кнопки на /try)", () => {
+    const form = readFileSync("components/lk/LoginForm.tsx", "utf8");
+    expect(form).toMatch(/href=\{admin \? "\/lk\/vhod" : "\/admin\/vhod"\}/);
+    expect(form).toMatch(/admin \? "Вход для партнёров" : "Вход для администратора"/);
+    expect(readFileSync("components/trial/TryShell.tsx", "utf8")).toMatch(/href="\/lk\/vhod" data-testid="trial-cabinet"/);
+  });
 });
