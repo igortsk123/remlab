@@ -20,12 +20,12 @@ import type { UploadItem, UploadsResult } from "@/lib/admin/uploads";
 import { num } from "@/lib/admin/partners-view";
 import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
 import { copyAgentLink } from "@/components/lk/agent-link";
-import { ACTIVATION_LABEL, DEFAULT_QUERY, PERIOD_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
+import { ACTIVATION_LABEL, DEFAULT_QUERY, FREE_PROBE, PERIOD_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
 
 const STATUS_OPTIONS = [{ label: "Все статусы", value: "all" }, ...(Object.keys(STATUS_LABEL) as UploadStatus[]).map((v) => ({ label: STATUS_LABEL[v], value: v }))];
 const PERIOD_OPTIONS = (Object.keys(PERIOD_LABEL) as (keyof typeof PERIOD_LABEL)[]).map((v) => ({ label: PERIOD_LABEL[v], value: v }));
 
-const partnerOf = (u: UploadItem): string => u.partnerName ?? "Свободная проба";
+const partnerOf = (u: UploadItem): string => u.partnerName ?? FREE_PROBE;
 
 function PartnerCell({ u }: { u: UploadItem }) {
   return (
@@ -151,7 +151,7 @@ export function UploadsView({ cardBase }: Props) {
   }
 
   const st = data.stats;
-  const partnerOptions = [{ label: "Все партнёры", value: "all" }, { label: "Свободная проба", value: "none" }, ...data.partners.map((p) => ({ label: p.name, value: p.id }))];
+  const partnerOptions = [{ label: "Все партнёры", value: "all" }, { label: FREE_PROBE, value: "none" }, ...data.partners.map((p) => ({ label: p.name, value: p.id }))];
   const filtered = isFiltered(query);
   const from = (data.page - 1) * 20 + 1;
   const none = data.items.length === 0;

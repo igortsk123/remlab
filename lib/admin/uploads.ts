@@ -8,7 +8,8 @@ import { rows } from "@/lib/trial/sql";
 import { CONFIRMED_SQL } from "@/lib/trial/buyer-gate";
 import { accessFor, accessLogOn, jobsByIp } from "@/lib/admin/uploads-access";
 import { auditInsert } from "@/lib/admin/audit";
-import { EXPORT_MAX, PER_PAGE, ACTIVATION_LABEL, STATUS_LABEL, browserLabel, fmtDateTime, shortId, toCsv, toParams, type Activation, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
+import { buildXlsx } from "@/lib/admin/xlsx";
+import { EXPORT_MAX, PER_PAGE, ACTIVATION_LABEL, FREE_PROBE, STATUS_LABEL, browserLabel, shortId, toParams, type Activation, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
 
 export type UploadItem = {
   id: string;
@@ -122,24 +123,26 @@ export async function listUploads(q: UploadsQuery): Promise<UploadsResult> {
 }
 
 /** Выгрузка для Excel: те же фильтры, без страниц, не больше EXPORT_MAX строк; факт выгрузки (с фильтрами и числом строк) — в журнал. */
-export async function exportUploads(q: UploadsQuery, actor: string): Promise<{ csv: string; count: number }> {
+export async function exportUploads(q: UploadsQuery, actor: string): Promise<{ xlsx: Buffer; count: number }> {
   const w = await where(q);
   const items = await fetchRows(w, sql`limit ${EXPORT_MAX}`);
-  const csv = toCsv(
-    ["Дата", "Партнёр", "Номер", "Статус", "Активация", "Когда активирована", "IP загрузки", "Браузер загрузки", "IP подтверждения", "Браузер подтверждения"],
-    items.map((i) => [
-      fmtDateTime(i.createdAt),
-      i.partnerName ?? "Свободная проба /try",
+  const xlsx = buildXlsx({
+    sheet: "Загрузки",
+    head: ["Дата", "Партнёр", "Тест", "Номер", "Статус", "Ссылка покупателя", "Когда активирована", "IP загрузки", "Браузер загрузки", "IP подтверждения", "Браузер подтверждения"],
+    rows: items.map((i) => [
+      new Date(i.createdAt),
+      i.partnerName ?? FREE_PROBE,
+      i.partnerMode === "test" ? "тест" : "",
       i.short,
       STATUS_LABEL[i.status],
       ACTIVATION_LABEL[i.activation],
-      i.activatedAt ? fmtDateTime(i.activatedAt) : "",
+      i.activatedAt ? new Date(i.activatedAt) : null,
       i.uploadIp,
       i.browser,
       i.confirmIp,
       i.confirmBrowser,
     ]),
-  );
+  });
   await db().execute(auditInsert("uploads.export", null, { filters: Object.fromEntries(toParams(q, false)), rows: items.length }, actor));
-  return { csv, count: items.length };
+  return { xlsx, count: items.length };
 }

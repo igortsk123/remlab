@@ -13,7 +13,7 @@ import { LoadingIndicator } from "@/components/application/loading-indicator/loa
 import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components/application/pagination/pagination";
 import { Table, TableCard } from "@/components/application/table/table";
 import { num } from "@/lib/admin/partners-view";
-import { fmtDateTime } from "@/lib/admin/uploads-view";
+import { FREE_PROBE, fmtDateTime } from "@/lib/admin/uploads-view";
 import { DEFAULT_JOURNAL, JOURNAL_PER_PAGE, VIEW_LABEL, journalParams, type JournalItem, type JournalQuery, type JournalResult, type ViewAction } from "@/lib/admin/card-view";
 
 const ACTION_OPTIONS = [{ label: "Все действия", value: "all" }, ...(Object.keys(VIEW_LABEL) as ViewAction[]).map((v) => ({ label: VIEW_LABEL[v], value: v }))];
@@ -157,7 +157,7 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
                         <Table.Cell>Владелец</Table.Cell>
                         <Table.Cell>{what(i)}</Table.Cell>
                         <Table.Cell className="whitespace-nowrap font-mono">{jobCell(i)}</Table.Cell>
-                        <Table.Cell>{i.partnerName ?? (i.jobId ? "Свободная проба" : "—")}</Table.Cell>
+                        <Table.Cell>{i.partnerName ?? (i.jobId ? FREE_PROBE : "—")}</Table.Cell>
                       </Table.Row>
                     )}
                   </Table.Body>
@@ -177,7 +177,7 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
               <div className="text-sm font-semibold text-primary">{what(i)}</div>
               <p className="text-xs text-tertiary">{fmtDateTime(i.at)} · Владелец</p>
               <p className="text-xs text-tertiary">
-                {i.jobId ? <>Загрузка <span className="font-mono">{jobCell(i)}</span> · {i.partnerName ?? "Свободная проба"}</> : "Весь список"}
+                {i.jobId ? <>Загрузка <span className="font-mono">{jobCell(i)}</span> · {i.partnerName ?? FREE_PROBE}</> : "Весь список"}
               </p>
             </section>
           ))}

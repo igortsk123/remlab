@@ -19,6 +19,8 @@ export const STATUS_LABEL: Record<UploadStatus, string> = {
 };
 export const ACTIVATION_LABEL: Record<Activation, string> = { yes: "Активирована", no: "Не активирована", open: "Открыта" };
 /** Что значит «Не активирована» простыми словами (карточка загрузки, владелец TG 6004): ссылка покупателя ещё не работает. */
+/** Как называется в админке задание, которое человек сам загрузил на странице /try (без партнёра и без ключа API). Одно место: список, карточка, журнал, выгрузка. */
+export const FREE_PROBE = "Сайт /try (без партнёра)";
 export const BUYER_NOT_ACTIVE = "Ссылка покупателя не активирована — агент ещё не нажал «Подтвердить планировку».";
 export const PERIOD_LABEL: Record<Period, string> = { today: "Сегодня", "7d": "7 дней", "30d": "30 дней", all: "Всё время" };
 

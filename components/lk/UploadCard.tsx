@@ -9,7 +9,7 @@ import { ChevronLeft } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
-import { ACTIVATION_LABEL, BUYER_NOT_ACTIVE, STATUS_LABEL, fmtDateTime } from "@/lib/admin/uploads-view";
+import { ACTIVATION_LABEL, BUYER_NOT_ACTIVE, FREE_PROBE, STATUS_LABEL, fmtDateTime } from "@/lib/admin/uploads-view";
 import { VIEW_LABEL, daysLeftLabel, fmtDate, type CardData, type ClientEvent } from "@/lib/admin/card-view";
 
 const MASK = "••••••••••••";
@@ -232,7 +232,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
           <Section title="Загрузка" place="lg:col-start-1 lg:row-start-2">
             <dl className="divide-y divide-secondary">
               <Row label="Дата и время">{fmtDateTime(c.createdAt)}</Row>
-              <Row label="Партнёр">{c.partnerName ?? "Свободная проба"}</Row>
+              <Row label="Партнёр">{c.partnerName ?? FREE_PROBE}</Row>
               {c.partnerRef && <Row label="Объявление">{c.partnerRef}</Row>}
               <Row label="IP загрузки">{dash(c.uploadIp)}</Row>
               <Row label="Браузер">{dash(c.browser)}</Row>
