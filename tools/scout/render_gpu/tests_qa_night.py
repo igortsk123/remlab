@@ -290,6 +290,7 @@ for k in ('HEAVY_SLOT_HELD', 'HEAVY_SLOT_NOSLOT', 'HEAVY_SLOT_PRIO'):
 MEM = os.path.join(TMP, 'meminfo')
 open(MEM, 'w').write(f'MemTotal: {20 * 1048576} kB\nMemAvailable: {5 * 1048576} kB\n')
 os.environ.update(HEAVY_SLOT_DIR=os.path.join(TMP, 'hs'), HEAVY_SLOT_LOG=os.path.join(TMP, 'hs.log'), HEAVY_SLOT_MEMINFO=MEM, HEAVY_SLOT_POLL='0.2')
+os.environ['DISK_GUARD'] = '0'     # Z87 (26.12): сторож места слота (disk_guard: на / меньше 15 ГБ — слот не даёт, ❗ в Telegram) к очереди отношения не имеет; без этого тест краснел на заполненном диске
 holder = subprocess.Popen([sys.executable, HS.__file__, 'chuzhoy-progon', '--min-gb', '3', '--', 'sleep', '12'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 for _ in range(100):
     if (HS._read_kv(HS._holder_file(HS.slot_dir(), 1)) or {}).get("label") == "chuzhoy-progon":
@@ -306,6 +307,7 @@ last9 = json.load(open(os.path.join(out9, 'last.json'), encoding='utf-8'))
 ok(f'настоящая очередь занята: прогон кончается сам у потолка 3 с (занял {took:.1f} с), пока держатель ещё работает', took < 9 and holder.poll() is None)
 ok(f'ничего не проверено — код 75, last.json написан и называет держателя (rc={rc}, {last9["counts"]})', rc == 75 and last9['counts'] == {'не дошли': 2} and 'chuzhoy-progon' in (last9['queue_blocked'] or ''))
 holder.wait(timeout=60)
+os.environ.pop('DISK_GUARD', None)
 
 shutil.rmtree(TMP, ignore_errors=True)
 print('\nВСЕГО провалов:', len(BAD))
