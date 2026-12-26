@@ -311,3 +311,43 @@ def test_gpt_lestnica_bez_azure_unit(g):
     assert not [x for x in r3['novye'] if x['resurs'] == 'oai2']
     r4 = g.tik(T0, [oai(id_='oai3', job='z113-o', servis=None)], zakazy=zak(T0), gpt_schet=ok)                   # не наша (без remlab-servis=gpt) — не трогаем
     assert not [x for x in r4['novye'] if x['resurs'] == 'oai3']
+
+
+def _rez(tmp_path, monkeypatch, d):
+    p = tmp_path / 'gpt-rezervy.json'
+    p.write_text(d if isinstance(d, str) else json.dumps(d))
+    monkeypatch.setattr(G, 'GPT_REZERVY', str(p))
+    return p
+
+
+def _otkr(now, minut, summa=3.0, status='otkryt'):
+    return dict(status=status, summa=summa, ts=(now - timedelta(minutes=minut)).isoformat())
+
+
+def test_rezerv_gpt_starshe_30_min_trevoga_odin_raz_i_gasnet_posle_zakrytiya(g, tmp_path, monkeypatch):
+    monkeypatch.setattr(G, 'GPT_REZERVY', str(tmp_path / 'net-takogo.json'))
+    g.tik(T0, [])
+    assert [x for x in g.zhurnal() if 'резерв GPT' in x] == [] and json.load(open(g.puls))['gpt_rezerv_zastryal'] == 0      # файла нет — тихо
+    p = _rez(tmp_path, monkeypatch, {'a': _otkr(T0, 29), 'b': _otkr(T0, 90, 2.0, 'zakryt'), 'c': _otkr(T0, 99, 2.0, 'otpushchen')})
+    g.tik(T0, [])
+    assert [x for x in g.zhurnal() if 'резерв GPT' in x] == []                                      # 29 мин — рано; закрытые и отпущенные не считаются
+    t1 = T0 + timedelta(minutes=2)
+    g.tik(t1, [])
+    z = [x for x in g.zhurnal() if 'резерв GPT открыт больше 30 мин' in x]
+    assert len(z) == 1 and '1 запр. на 3.00 долл.' in z[0] and 'otpustit' in z[0] and json.load(open(g.puls))['gpt_rezerv_zastryal'] == 1
+    g.tik(t1 + timedelta(minutes=5), [])
+    assert len([x for x in g.zhurnal() if 'резерв GPT открыт' in x]) == 1                           # тот же резерв — не повторять
+    p.write_text(json.dumps({'a': dict(_otkr(T0, 29), status='zakryt')}))
+    g.tik(t1 + timedelta(minutes=10), [])
+    assert json.load(open(g.puls))['gpt_rezerv_zastryal'] == 0
+    p.write_text(json.dumps({'a': _otkr(t1, 40, 4.0)}))                                             # тот же номер снова завис — след стёрт, тревога заново
+    g.tik(t1 + timedelta(minutes=11), [])
+    assert len([x for x in g.zhurnal() if 'резерв GPT открыт' in x]) == 2
+
+
+def test_rezerv_gpt_ispochennyj_fajl_trevoga_odin_raz(g, tmp_path, monkeypatch):
+    _rez(tmp_path, monkeypatch, '{plohoj')
+    g.tik(T0, [])
+    g.tik(T0 + timedelta(minutes=5), [])
+    z = [x for x in g.zhurnal() if 'файл резервов GPT не читается' in x]
+    assert len(z) == 1 and 'закрыты по умолчанию' in z[0]

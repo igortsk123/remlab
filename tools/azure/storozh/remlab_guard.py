@@ -652,6 +652,17 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                         stroki.append(Stroka(f'{nazv_} снова {glag_[0]} (не {glag_[1]} {minut_} мин)', 'К3'))
                 elif skazano_:                               # след старого сообщения без начала поломки (26.12: «сказано в 07:01», а поломки нет): тихо стереть, иначе новая поломка молчала бы вечно
                     sost_zapisat(c, kluch_ + '_oshibka_ts', None)
+        zast_ = zastryavshie_rezervy(GPT_REZERVY, now)
+        skaz_ = {x for x in str(sost(c, 'gpt_rezerv_skazano', '') or '').split(',') if x}
+        nov_ = [x for x in zast_ if x[0] not in skaz_]
+        if nov_:
+            if nov_[0][0] == '!файл':
+                stroki.append(Stroka('❗ файл резервов GPT не читается — ворота закрыты по умолчанию, проверить gpt-rezervy.json', 'К3'))
+            else:
+                stroki.append(Stroka(f"❗ резерв GPT открыт больше {GPT_REZERV_MIN} мин: {len(nov_)} запр. на {sum(x[2] for x in nov_):.2f} долл. (самый старый {max(x[1] for x in nov_)} мин) — "
+                                     f"запрос завис или не закрыт; деньги держатся, пока резерв не закрыт; если запрос не уходил — освободить командой otpustit", 'К3'))
+        if {x[0] for x in zast_} != skaz_:
+            sost_zapisat(c, 'gpt_rezerv_skazano', ','.join(sorted(x[0] for x in zast_)))
         schetchik = c.execute('SELECT coalesce(sum(schet),0) FROM srabatyvaniya WHERE ts > ? AND ts > ? AND klyuch LIKE ?',     # в боевом — только сделанное в боевом; записи чтения
                               ((now - timedelta(days=1)).isoformat(), sost(c, 'schetchik_sbros', ''),         # и пробы права не снимают (шаг 0 совета)
                                '%' + SUFFIKS_BOEVOJ if rezhim == 'boevoj' else '%')).fetchone()[0]
@@ -663,7 +674,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
     except BaseException:
         c.execute('ROLLBACK')
         raise
-    puls = dict(ogranichen=ogranichen, ts=now.isoformat(), rezhim=rezhim, azure_ok=azure_ok, porogi_sha=otpechatok(porogi), schetchik=schetchik,
+    puls = dict(gpt_rezerv_zastryal=len(zast_), ogranichen=ogranichen, ts=now.isoformat(), rezhim=rezhim, azure_ok=azure_ok, porogi_sha=otpechatok(porogi), schetchik=schetchik,
                 rol_snyata=bool(rol_snyata), chas=round(summa(c, now - timedelta(hours=1)), 4), sutki=round(summa(c, now - timedelta(days=1)), 4))
     if not azure_ok:
         prichina = prichina_ru(snimok.get('oshibka')) if snimok.get('oshibka') else ''
@@ -688,6 +699,29 @@ def zhurnal_dopisat(zhurnal_put, now, rezhim, stroki, prefiks=True):
             for s in stroki:
                 f.write(json.dumps(dict(ts=now.isoformat(), rezhim=rezhim, stroka=(PREFIKS.get(rezhim, '') if prefiks else '') + s),
                                    ensure_ascii=False) + '\n')
+
+
+GPT_REZERVY = os.environ.get('GUARD_GPT_REZERVY') or '/home/pakar/remlab-logs/T-20261222-azure/gpt-rezervy.json'   # резервы ворот GPT (пишет gpt_vorota.py)
+GPT_REZERV_MIN = 30                                   # открытый резерв ворот старше — запрос завис или не закрыт: ❗ (r5, ❓85, 26.12; деньги держатся, пока резерв не закрыт)
+
+
+def zastryavshie_rezervy(put, now, minut=GPT_REZERV_MIN):
+    """Открытые резервы ворот GPT старше `minut` минут: [(номер, возраст мин, сумма)]. Нет файла — пусто; испорченный файл — одна запись «!файл» (молчать нельзя)."""
+    try:
+        d = json.load(open(put, encoding='utf-8'))
+        if not isinstance(d, dict) or any(not isinstance(v, dict) for v in d.values()):
+            raise ValueError
+        out = []
+        for k, v in d.items():
+            if v.get('status') == 'otkryt':
+                v_min = int((now - utc(v['ts'])).total_seconds() // 60)
+                if v_min >= minut:
+                    out.append((str(k), v_min, float(v.get('summa', 0))))
+        return sorted(out)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, KeyError, TypeError):
+        return [('!файл', 0, 0.0)]
 
 
 K3_GPT_MIN = 10                                       # лимит GPT не работает при работающем GPT — в чат с 10-й минуты (деньги по токенам растут быстро)
