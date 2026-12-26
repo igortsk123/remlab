@@ -303,7 +303,6 @@ def porog_kredita(dni: int) -> int | None:
     return min((x for x in KREDIT_PORYADOK if dni <= x), default=None)
 
 
-KREDIT_REZERV = 120   # К5: остаток кредита (записанный владельцем) не больше — напоминаем раз в сутки, пока не пополнят или не обновят запись
 
 
 def napominanie_ostatka(ostatok: str, rezerv: str, seichas: datetime) -> tuple[str, dict]:

@@ -62,7 +62,10 @@ KORIDOR_VLOZH = {'potolki': 2000, 'parallel': 100, 'zhizn_ch': 24, 'ci_ca_maks':
 # фунтах); пишет директор/владелец, из бота не меняется; нет ключа — суммы в фунтах не показываются (Z113 ❓46, директор 24.12).
 # kredit_ostatok + kredit_data — остаток кредита Azure в долларах «как в портале» и дата (ГГГГ-ММ-ДД), на которую он записан: владелец присылает боту
 # («💳 Остаток кредита»), бот пишет сюда с подтверждением и записью в историю правок (Z113 ❓53, директор 25.12). Оба ключа — вместе или ни одного.
-NEOBYAZATELNYE = {'kurs_gbp': (0.5, 3), 'kredit_ostatok': (0, 1_000_000)}
+# kredit_rezerv — резерв кредита, ниже которого бот напоминает (К5), долларов. Нет ключа — KREDIT_REZERV_PO_UMOLCHANIYU (120, как было); по слову владельца
+# 26.12 (TG 5924, 405) резерв будет 500 от остатка (остаток = 5000 − расход с 21.12), поставит директор после включения счёта остатка. Число — только из файла порогов.
+NEOBYAZATELNYE = {'kurs_gbp': (0.5, 3), 'kredit_ostatok': (0, 1_000_000), 'kredit_rezerv': (1, 100_000)}
+KREDIT_REZERV_PO_UMOLCHANIYU = 120
 KREDIT_DATA = 'kredit_data'
 # kurs_data — дата (ГГГГ-ММ-ДД), на которую записан kurs_gbp; ставит тот, кто правит курс (раз в месяц, Z113 ❓58, директор 25.12). Только вместе с kurs_gbp;
 # kurs_gbp без даты тоже годен (файлы, записанные до этого ключа).
@@ -163,6 +166,13 @@ def _data(p, klyuch):
     except ValueError:
         return None
     return dt if 2026 <= dt.year <= 2100 else None
+
+
+def kredit_rezerv(p):
+    """Резерв кредита для напоминания К5 (долларов): из файла порогов (`kredit_rezerv`), нет ключа или он негоден — 120, как было до этого ключа."""
+    v = (p or {}).get('kredit_rezerv')
+    lo, hi = NEOBYAZATELNYE['kredit_rezerv']
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else KREDIT_REZERV_PO_UMOLCHANIYU
 
 
 def kredit_konec(p):

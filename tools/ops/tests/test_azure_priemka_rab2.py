@@ -133,6 +133,26 @@ def test_k5_ostatok_kredita_ne_bolshe_rezerva_raz_v_sutki(tmp_path):
     assert len(otvety(mir)) == chislo + 2
 
 
+def test_k5_rezerv_iz_fajla_porogov_a_bez_klyucha_120(tmp_path):
+    """Z113 2.1: резерв К5 берётся из файла порогов (kredit_rezerv); нет ключа или он негоден — 120, как было. Числа в боте/экране нет."""
+    assert PG.kredit_rezerv({}) == 120 and PG.kredit_rezerv(None) == 120
+    for plokho in (0, -5, 10 ** 9, True, '500', None):
+        assert PG.kredit_rezerv({'kredit_rezerv': plokho}) == 120, plokho
+    assert PG.kredit_rezerv({'kredit_rezerv': 500}) == 500 and PG.proverit(dict(PG.PO_UMOLCHANIYU, kredit_rezerv=500)) == []
+    assert PG.proverit(dict(PG.PO_UMOLCHANIYU, kredit_rezerv=0))                                      # вне коридора — файл негоден
+    mir = Mir()
+    pf = tmp_path / 'porogi.json'
+    b, _ = bot(tmp_path, mir, porogi_file=str(pf))
+    nach = b.sejchas()
+    chislo = len(otvety(mir))
+    pf.write_text(json.dumps(dict(PG.PO_UMOLCHANIYU, kredit_ostatok=300, kredit_data=nach.date().isoformat())))
+    b.napominanie_ostatka({})                                                                         # 300 > 120 и ключа нет — тишина
+    assert len(otvety(mir)) == chislo
+    pf.write_text(json.dumps(dict(PG.PO_UMOLCHANIYU, kredit_ostatok=300, kredit_data=nach.date().isoformat(), kredit_rezerv=500)))
+    b.napominanie_ostatka({})                                                                         # резерв 500 из файла: 300 ≤ 500 — напоминание, и в тексте 500
+    assert len(otvety(mir)) == chislo + 1 and '500' in otvety(mir)[-1]
+
+
 # ── К6: тревога не дошла за 10 минут ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_k6_trevoga_lezhit_nedostavlennoj_10_minut_odno_soobshchenie_potom_zakryto():

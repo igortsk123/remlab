@@ -2894,16 +2894,17 @@ class Bot:
         state['napomnil_kredit'] = {'data': konec.isoformat(), 'porog': porog, 'den': segodnya}
 
     def napominanie_ostatka(self, state: dict) -> None:
-        """К5: остаток кредита, который записал владелец (`kredit_ostatok` + дата), не больше резерва (TE.KREDIT_REZERV, 120 долл.) — раз в сутки, пока не обновят запись
+        """К5: остаток кредита, который записал владелец (`kredit_ostatok` + дата), не больше резерва (`kredit_rezerv` из файла порогов, нет ключа — 120 долл.) — раз в сутки, пока не обновят запись
         или не пополнят. Бот сам ничего не считает (владелец 25.12, TG 5578): сравнивает записанное число с резервом. Нет записи или файла — молчим."""
         p, _ = self._tekushchie_porogi()
         k = P.kredit(p)
-        if not k or k[0] > TE.KREDIT_REZERV:
+        rezerv = P.kredit_rezerv(p)
+        if not k or k[0] > rezerv:
             return
         segodnya = self.sejchas().strftime('%Y-%m-%d')
         if (state.get('napomnil_ostatok') or {}).get('den') == segodnya and (state.get('napomnil_ostatok') or {}).get('data') == k[1].isoformat():
             return
-        tekst, markup = TE.napominanie_ostatka(f'{den_kredita(k[0])} долл. на {data_kredita(k[1], self._segodnya())}', den_kredita(TE.KREDIT_REZERV), self.sejchas())
+        tekst, markup = TE.napominanie_ostatka(f'{den_kredita(k[0])} долл. на {data_kredita(k[1], self._segodnya())}', den_kredita(rezerv), self.sejchas())
         self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
         state['napomnil_ostatok'] = {'data': k[1].isoformat(), 'den': segodnya}
 
