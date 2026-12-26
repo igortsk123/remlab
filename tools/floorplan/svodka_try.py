@@ -146,8 +146,8 @@ def main(argv: list | None = None) -> int:
     line = stroka_direktoru()
     print(line)
     if '--direktoru' in argv:
-        import try_etazhi
-        why = try_etazhi.trevoga_direktoru(line, shapka='[/try за сутки] ')
+        import trevoga_okno                                    # не try_etazhi: он тянет конвейер мебели в отпечаток кода разбора листа (test_regress_cache)
+        why = trevoga_okno.trevoga_direktoru(line, shapka='[/try за сутки] ')
         if why:
             print('в окно директора не вставлена: %s' % why, file=sys.stderr)
             return 1

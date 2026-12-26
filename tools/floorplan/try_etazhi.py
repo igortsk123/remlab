@@ -333,17 +333,7 @@ def potolok_trevoga(st: dict, armed: bool, env=os.environ, now: float | None = N
     return False, line
 
 
-def trevoga_direktoru(line: str, env=os.environ, run=subprocess.run, *, shapka: str = '[потолок /try] ') -> str:
-    """Строка тревоги — в окно директора (`tools/direktor/stroka.py`: адресат по строке «Директор:» плана, как у сторожей `limity-plan-chas` и `sbor-storozh`):
-    журнал `trevoga_file` никто не читает, а тревога нужна до упора. → '' — вставлена, иначе причина (окно занято/не найдено, `TRIAL_TREVOGA_OKNO=0` — выключено)."""
-    if env.get('TRIAL_TREVOGA_OKNO') == '0':
-        return 'выключено (TRIAL_TREVOGA_OKNO=0)'
-    stroka = Path(__file__).resolve().parents[1] / 'direktor' / 'stroka.py'
-    try:
-        r = run([sys.executable, str(stroka), '--shapka', shapka, line], capture_output=True, encoding='utf-8', errors='replace', timeout=150)
-    except (OSError, subprocess.SubprocessError) as e:
-        return f'{type(e).__name__}: {e}'[:200]
-    return '' if r.returncode == 0 else ((r.stderr or '').strip()[-200:] or f'код {r.returncode}')
+from trevoga_okno import trevoga_direktoru  # noqa: E402,F401 — строка в окно директора: тело в малом модуле (его берёт и svodka_try, не втаскивая сюда путь Этажей); это тот же объект
 
 
 def limit_numbers(cmd: str | None = None) -> tuple[int, int, int, int]:
