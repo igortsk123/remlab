@@ -12,6 +12,7 @@ import re
 
 SHAPKA = re.compile(r'^\s*#\s*НАПРАВЛЕНИЯ')
 CHAST = re.compile(r'^(\d{1,2})\s+(\S.*?)\s*$')
+MAKS_STROK_BLOKOV = 18                # «Детально» владельцу: 6 направлений × (название, делаем, работники); больше — «Делаем» по одной задаче
 MAKS_OTKRYTYH = 2                     # «Делаем:» — до двух открытых задач направления
 MAKS_CHTO = 70
 
@@ -85,35 +86,64 @@ def _chto(z):
     return _obr(z.get('chto') or z.get('sut') or z['id'], MAKS_CHTO).rstrip('.')
 
 
-def blok(n, nazv, zadachi, podrobno=False):
-    """Строки одного направления: «N. Название — X% · принято A из B» + «Делаем: …» (без работников — их добавляет вызывающий)."""
+def blok(n, nazv, zadachi, podrobno=False, lim=None):
+    """Строки одного направления (без работников — их добавляет вызывающий).
+    podrobno (/plan, директору): «N. Название — X% · принято A из B» + «Делаем: Zx что; …».
+    Коротко (владельцу, ответ Astra 26.12): «N. Название» + «Делаем: что; что …» — без процентов, без номеров задач; пусто — «задач пока нет»."""
     if not zadachi:
         return [f'{n}. {nazv} — задач пока нет'], []
-    pct = round(sum(z['pr'] for z in zadachi) / len(zadachi))
-    prinyato = sum(1 for z in zadachi if z['pr'] >= 100)
     otkr = sorted((z for z in zadachi if z['pr'] < 100), key=lambda z: (-z['pr'], z['id']))
-    s1 = f'{n}. {nazv} — {pct}% · принято {prinyato} из {len(zadachi)}'
-    lim = len(otkr) if podrobno else MAKS_OTKRYTYH
-    s2 = ('Делаем: ' + '; '.join(f"{z['id']} {_chto(z)}" for z in otkr[:lim]) + (f' … ещё {len(otkr) - lim}' if len(otkr) > lim else '') + '.') if otkr else 'Всё принято.'
-    return [s1, s2], otkr
+    if podrobno:
+        pct = round(sum(z['pr'] for z in zadachi) / len(zadachi))
+        prinyato = sum(1 for z in zadachi if z['pr'] >= 100)
+        s1 = f'{n}. {nazv} — {pct}% · принято {prinyato} из {len(zadachi)}'
+        s2 = ('Делаем: ' + '; '.join(f"{z['id']} {_chto(z)}" for z in otkr) + '.') if otkr else 'Всё принято.'
+        return [s1, s2], otkr
+    lim = lim or MAKS_OTKRYTYH
+    s2 = ('Делаем: ' + '; '.join(_chto(z) for z in otkr[:lim]) + (f' … ещё {len(otkr) - lim}' if len(otkr) > lim else '') + '.') if otkr else 'Всё принято.'
+    return [f'{n}. {nazv}', s2], otkr
 
 
-def stroki(zz, spisok, rabotniki, podrobno=False):
-    """Блоки «Детально» по 6: всегда все направления по номерам. rabotniki(ids) → строка «👷 …» для направления (её даёт вызывающий: базу и время знает он)."""
-    po, bez = raskladka(zz, spisok)
+def _stroki_odin(po, bez, spisok, rabotniki, podrobno, lim):
     out = []
     for n, nazv in spisok:
         zs = po[n]
-        b, _ = blok(n, nazv, zs, podrobno)
-        out += b + ([rabotniki([z['id'] for z in zs])] if zs else []) + ['']
+        b, _ = blok(n, nazv, zs, podrobno, lim)
+        out += b + ([rabotniki([z['id'] for z in zs])] if zs else []) + ([''] if podrobno else [])
     if bez:
         sp = ', '.join(z['id'] for z in sorted(bez, key=lambda z: z['id'])[: (None if podrobno else 8)])
-        out += [f'Без направления: {sp}' + (f' … ещё {len(bez) - 8}' if (len(bez) > 8 and not podrobno) else '') + f' ({len(bez)} шт.) — раскладка в реестре, 9-е поле', '']
+        out += [f'❗ Без направления (раскладка в реестре, 9-е поле): {sp}' + (f' … ещё {len(bez) - 8}' if (len(bez) > 8 and not podrobno) else '') + f' — {len(bez)} шт.', '']
     return out[:-1] if out and out[-1] == '' else out
 
 
+def stroki(zz, spisok, rabotniki, podrobno=False, maks=MAKS_STROK_BLOKOV):
+    """Блоки «Детально» по 6: всегда все направления по номерам. rabotniki(ids) → строка «👷 …» для направления (её даёт вызывающий: базу и время знает он).
+    Коротко — не больше maks строк: «Делаем» сперва до MAKS_OTKRYTYH задач, не умещается — по одной."""
+    po, bez = raskladka(zz, spisok)
+    out = _stroki_odin(po, bez, spisok, rabotniki, podrobno, None)
+    if not podrobno and len(out) > maks:
+        out = _stroki_odin(po, bez, spisok, rabotniki, podrobno, 1)
+    return out
+
+
+# порог показа владельцу, мин: меньше — мелочь, в строку «и ещё N мелких»; причины без минут (лимит, оплата, окно пропало) показываются всегда
+PORYOG = {'свободен без задачи': 10, 'был свободен без задачи, уже занят': 10, 'ждёт ответа директора': 15}
+NE_POKAZYVAT = ('ждёт ввода', 'свободен без задачи (меньше')           # не доказанный простой: только в счёт «мелких»
+MAKS_PROSTOEV = 3
+
+
 def prostoi(prostoi_spisok):
-    """«Простои с причиной» — по строке на окно, не бывающее в ходе; пусто — одна строка «Простоев нет»."""
-    if not prostoi_spisok:
-        return ['Простоев нет']
-    return ['Простои с причиной:'] + [f'• {m} · {o} — {p}' + (f' {mn} мин' if mn is not None else '') for m, o, p, mn in prostoi_spisok]
+    """Простои для владельца (Astra 26.12): до трёх самых долгих «• c6 (router) — свободен без задачи 12 мин», остальное — «и ещё N мелких»;
+    нет заметных — «Заметных простоев не было». Данных нет (None) решает вызывающий."""
+    pokaz, melk = [], 0
+    for m, o, p, mn in prostoi_spisok:
+        if mn is not None and mn >= PORYOG.get(p, 10) or mn is None and not p.startswith(NE_POKAZYVAT):
+            pokaz.append((m, o, p, mn))
+        else:
+            melk += 1
+    if not pokaz:
+        return ['Заметных простоев не было' + (f' (мелких: {melk})' if melk else '')]
+    pokaz.sort(key=lambda x: -(x[3] or 0))
+    out = ['⏸ Простои с причиной:'] + [f'• {o} ({m}) — {p}' + (f' {mn} мин' if mn is not None else '') for m, o, p, mn in pokaz[:MAKS_PROSTOEV]]
+    ostalo = len(pokaz) - MAKS_PROSTOEV + melk
+    return out + ([f'и ещё {ostalo} мелких'] if ostalo > 0 else [])

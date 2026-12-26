@@ -61,6 +61,7 @@ BEZ_OKNA_MIN = (60, 240, 1440)           # открытая Z без живог�
 BEZ_OKNA_SHAG = 1440
 FON_MAKS_MIN = 180                      # фоновая команда без уведомления дольше этого — уже не «ждёт фон»
 ZHDYOT_OKNO_CH = 12                 # слово владельца старше — не «ждёт сейчас»
+SVEZHO_PROSTOI_MIN = 10              # для «простоев» снимок старше 10 мин — не свежий: простой не придумываем (Astra 26.12: 60 мин для получасового выпуска много)
 SVEZHO_MIN = 60                      # снимок машины старше — для сводки его нет
 UZEL_SROK_S = 60
 ZHURNAL_MASHINY = ('algor', 'common', 'pakardev')   # боты, чьи журналы — слова владельца (import_tekushchee.ZHURNALY: D05 algor, D05c common, D05p pakardev)
@@ -398,7 +399,7 @@ def rab_zhdut(ved, now, porog=RAB_ZHDYOT_MIN[0]):
     return sorted([x for x in out if x[2] >= porog], key=lambda x: -x[2])
 
 
-def prostoi_okon(ved, now, svobodnye_sp=()):
+def prostoi_okon(ved, now, svobodnye_sp=(), period_min=35):
     """«Простои с причиной» для выпуска (план «по 6 направлениям», шаг 4): [(машина, окно, причина, минут | None)] по окнам рабочих, которые не в ходе.
     Причина — из состояния окна: ждёт ответа директора (с минутами), свободен без задачи (минуты — из открытого эпизода svobodnye), ждёт ввода по задаче Zn,
     лимит / диалог / контекст / оплата / окно пропало; ничего не подошло — «причина не определена» (видно, а не спрятано). Окна в ходе и чужие окна — не в списке."""
@@ -420,6 +421,18 @@ def prostoi_okon(ved, now, svobodnye_sp=()):
         else:
             p = IMENA.get(st) or 'причина не определена'
         out.append((v['mashina'], v['okno'], p, mn))
+    seichas = {(m, o) for m, o, _, _ in out}
+    for x in svobodnye_sp:                                           # простой, закончившийся между выпусками (Astra п.3): эпизод закрыт за последние period_min минут — в выпуск, пока не показан давно
+        zk = x.get('zakryto')
+        if x.get('otkryt') or not zk:
+            continue
+        m, _, o = x['rabochij'].partition(' · ')
+        try:
+            davno = (now - dt(zk)).total_seconds() > period_min * 60
+        except (TypeError, ValueError):
+            continue
+        if not davno and (m, o) not in seichas:
+            out.append((m, o, 'был свободен без задачи, уже занят', x['minut']))
     return sorted(out)
 
 
@@ -465,13 +478,14 @@ def dlya_svodki(ad2, now, env=None):
             if budilnik_vkl():                                           # при vkl истина — журнал задач; окна дополняют только Z, которых журнал не знает
                 naznach, hod = iz_zhurnala_naznach(naznach, hod)
             svobodno = okna_svobodno(ved, now)
+            ved_p = [v for v in vedomost(c, now, SVEZHO_PROSTOI_MIN) if v['sostoyanie'] != 'uzel']          # простои — только по свежим (10 мин) снимкам; нет свежих — «нет свежих данных»
             try:                                                         # Z137 (в): имена и минуты свободных — для сводки директору/владельцу; таблицы нет/не читается — без строки, выпуск не срывается
                 import svobodnye
                 sv_sp = svobodnye.spisok(c, now, tolko_chtenie=True)
                 sv_stroka = svobodnye.svodka_stroka(sv_sp, now)
             except Exception:  # noqa: BLE001
                 sv_sp, sv_stroka = (), None
-            return dict(svobodnye_svodka=sv_stroka, prostoi=prostoi_okon(ved, now, sv_sp), naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'}, okna_svobodno=svobodno,
+            return dict(svobodnye_svodka=sv_stroka, prostoi=prostoi_okon(ved_p, now, sv_sp) if ved_p else None, naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'}, okna_svobodno=svobodno,
                         okna_zanyato=sum(1 for v in ved if v['sostoyanie'] == 'zanyat' and okna_imena.OKNO_RAB.fullmatch(v['okno'] or '')),     # Z76 (Astra к1 п.3): «в ходе N» — окна рабочих, а не номера Z (пять окон на Z101 были «1», окно без распознанной Z выпадало)
                         zhdut=rab_zhdut(ved, now, RAB_ZHDYOT_MIN[1]))
         finally:

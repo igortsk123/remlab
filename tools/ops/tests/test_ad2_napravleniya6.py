@@ -97,25 +97,54 @@ def test_раскладка_по_9_му_полю_и_без_направлени�
 
 
 def test_блоки_всегда_шесть_по_номерам_пустое_честно():
+    """Коротко (владельцу, Astra 26.12): «N. Название» + «Делаем: …» + работники; без процентов, без «принято A из B», без номеров задач. Порча: проценты вернулись — красный."""
     zz = [zad(1, 40, '1', 'делаем раз'), zad(2, 100, '1'), zad(3, 10, '5', 'делаем три'), zad(4, 20, ''), zad(8, 70, '1', 'делаем восемь'), zad(9, 90, '1', 'делаем девять')]
     t = n6.stroki(zz, ШЕСТЬ, lambda ids: '👷 ' + ','.join(ids))
     zagl = [x for x in t if x[:1].isdigit()]
     assert [x.split('.')[0] for x in zagl] == ['1', '2', '3', '4', '5', '6']
-    assert zagl[0] == '1. ИИ директор — 75% · принято 1 из 4'                                           # (40+100+70+90)/4 = 75
+    assert zagl[0] == '1. ИИ директор' and not any('%' in x or 'принято' in x for x in t)
     assert zagl[1] == '2. покраска моделей — задач пока нет' and zagl[5] == '6. Azure контроль расходов — задач пока нет'
-    assert 'Делаем: Z9 делаем девять; Z8 делаем восемь … ещё 1.' in t                                    # две открытые, ближайшая к концу первой
-    assert '👷 Z1,Z2,Z8,Z9' in t and t[-1].startswith('Без направления: Z4 (1 шт.)')
+    assert 'Делаем: делаем девять; делаем восемь … ещё 1.' in t                                          # две открытые, ближайшая к концу первой; номеров задач нет
+    assert '👷 Z1,Z2,Z8,Z9' in t and t[-1].startswith('❗ Без направления') and 'Z4' in t[-1] and '1 шт.' in t[-1]
+
+
+def test_подробно_для_директора_с_процентами_и_номерами():
+    zz = [zad(1, 40, '1', 'делаем раз'), zad(2, 100, '1'), zad(8, 70, '1', 'делаем восемь'), zad(9, 90, '1', 'делаем девять')]
+    t = n6.stroki(zz, ШЕСТЬ, lambda ids: '👷', podrobno=True)
+    assert '1. ИИ директор — 75% · принято 1 из 4' in t                                                  # (40+100+70+90)/4 = 75
+    assert 'Делаем: Z9 делаем девять; Z8 делаем восемь; Z1 делаем раз.' in t                             # /plan — все открытые, с номерами
 
 
 def test_все_принято():
     t = n6.stroki([zad(1, 100, '3')], ШЕСТЬ, lambda ids: '👷')
-    assert '3. ЛК — 100% · принято 1 из 1' in t and 'Всё принято.' in t
+    assert '3. ЛК' in t and 'Всё принято.' in t
+
+
+def test_короткий_вид_не_длиннее_предела_иначе_по_одной_задаче():
+    """6 направлений × (название, делаем, 👷) = 18 строк — укладывается с двумя задачами; лишняя строка («Без направления») выталкивает за предел — «Делаем» по одной (порча: сжатие не работает — красный)."""
+    zz = [zad(i, 10 + i, str(1 + i % 6), f'дело {i}') for i in range(12)]
+    t = n6.stroki(zz, ШЕСТЬ, lambda ids: '👷 x')
+    assert len(t) == 18 and all(x.count(';') == 1 for x in t if x.startswith('Делаем'))
+    t = n6.stroki(zz + [zad(40, 5, '', 'без номера')], ШЕСТЬ, lambda ids: '👷 x')
+    assert all(';' not in x and '… ещё 1.' in x for x in t if x.startswith('Делаем')) and t[-1].startswith('❗ Без направления') and len(t) == 19
 
 
 def test_простои_строки():
-    assert n6.prostoi([]) == ['Простоев нет']
+    assert n6.prostoi([]) == ['Заметных простоев не было']
     assert n6.prostoi([('router', 'c6', 'свободен без задачи', 12), ('pakardev', 'r4', 'лимит', None)]) == [
-        'Простои с причиной:', '• router · c6 — свободен без задачи 12 мин', '• pakardev · r4 — лимит']
+        '⏸ Простои с причиной:', '• c6 (router) — свободен без задачи 12 мин', '• r4 (pakardev) — лимит']
+
+
+def test_простои_владельцу_порог_три_строки_мелочь_суммой():
+    sp = [('router', 'c6', 'свободен без задачи', 9), ('router', 'c7', 'свободен без задачи', 30), ('router', 'c8', 'ждёт ответа директора', 14),
+          ('router', 'r3', 'ждёт ответа директора', 20), ('router', 'r4', 'свободен без задачи', 11), ('router', 'r5', 'свободен без задачи', 25),
+          ('router', 'r6', 'ждёт ввода, задача Z5', None), ('router', 'r7', 'свободен без задачи (меньше 5 мин)', None)]
+    t = n6.prostoi(sp)
+    assert t[:4] == ['⏸ Простои с причиной:', '• c7 (router) — свободен без задачи 30 мин', '• r5 (router) — свободен без задачи 25 мин', '• r3 (router) — ждёт ответа директора 20 мин']
+    assert t[4] == 'и ещё 5 мелких' and len(t) == 5                                                      # r4 (11 мин, четвёртый над порогом) + c6, c8 (ниже порога) + r6, r7 (простой не доказан)
+    assert n6.prostoi([('router', 'c6', 'свободен без задачи', 9)]) == ['Заметных простоев не было (мелких: 1)']
+    assert n6.prostoi([('router', 'c6', 'причина не определена', None)]) == ['⏸ Простои с причиной:', '• c6 (router) — причина не определена']        # честно: не спрятано
+
 
 
 # ── 4. «простои с причиной» из окон рабочих ──────────────────────────────────────────────────────────────────────────────────────
@@ -132,6 +161,17 @@ def test_prostoi_okon_prichiny():
     assert out['c6'] == ('свободен без задачи', 12) and out['rab2'] == ('ждёт ввода, задача Z77', None) and out['r3'] == ('ждёт ответа директора', 8)
     assert out['r4'] == ('лимит', None) and out['r7'][0] == 'свободен без задачи (меньше 5 мин)'
     assert 'r5' not in out and 'sovetnik-remlab' not in out and 'c8' not in out                          # в ходе, чужое окно, машина не видна — не простой
+
+
+def test_prostoi_okon_zakrytyj_epizod_mezhdu_vypuskami():
+    """Простой, закончившийся между выпусками (Astra п.3): закрытый эпизод за последние 35 мин попадает с минутами; старый, или окно сейчас уже в списке — нет. Порча: закрытые игнорируются — красный."""
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+    ved = [v('c6', 'zanyat', 'Z1')]
+    sp = [dict(rabochij='router · c6', minut=18, otkryt=False, zakryto=(now - timedelta(minutes=10)).isoformat()),
+          dict(rabochij='router · c7', minut=40, otkryt=False, zakryto=(now - timedelta(minutes=50)).isoformat())]
+    assert R.prostoi_okon(ved, now, sp) == [('router', 'c6', 'был свободен без задачи, уже занят', 18)]
+    ved2 = [v('c6', 'zhdyot')]
+    assert [x[2] for x in R.prostoi_okon(ved2, now, sp)] == ['свободен без задачи (меньше 5 мин)']       # окно свободно сейчас — один раз, не дважды
 
 
 # ── 5. сквозь базу: режим, шапка, общий % ────────────────────────────────────────────────────────────────────────────────────────
@@ -170,8 +210,8 @@ def test_vkl_выпуск_по_шести_вместо_d1_d6(tmp_path, monkeypat
     zagl = [x for x in t[i:] if x[:1].isdigit() and '. ' in x[:3]]
     assert [x.split('. ')[1].split(' — ')[0] for x in zagl] == [nz for _, nz in ШЕСТЬ]                  # ровно эти шесть, по номерам
     assert not any('/try надёжность' in x or 'Правка плана' in x or (x[:1].isdigit() and ' | ' in x) for x in t)      # старые направления состава («N. Название | P%») не показываются
-    assert any(x.startswith('Без направления: ') for x in t) and any('Готовность направлений' in x for x in t)   # общая готовность — как была
-    assert '1. ИИ директор — 24% · принято 0 из 2' in t and '3. ЛК — задач пока нет' in t and '5. новый try — 24% · принято 0 из 2' in t    # раскладка по 9-му полю реестра дошла до выпуска
+    assert any(x.startswith('❗ Без направления') for x in t) and any('Готовность направлений' in x for x in t)   # общая готовность — как была
+    assert '1. ИИ директор' in t and '3. ЛК — задач пока нет' in t and '5. новый try' in t and not any('%' in x and x[:1].isdigit() for x in t)    # раскладка по 9-му полю реестра дошла до выпуска, процентов по направлениям нет
     assert t[i + 1:].count('Простои: нет свежих данных') == 1
 
 
@@ -198,7 +238,7 @@ def test_пределы_короткого_текста(tmp_path, monkeypatch):
 
 
 def test_prostoi_s_prichinoj_v_vypuske_iz_okon_rabochih(tmp_path, monkeypatch):
-    """Сквозь обход рабочих: c6 свободен 7 минут, r4 на лимите — в выпуске «Простои с причиной» с минутами (workers_v2=vkl); без окон — «нет свежих данных».
+    """Сквозь обход рабочих: c6 свободен 14 минут, r4 на лимите — в выпуске «Простои с причиной» с минутами (workers_v2=vkl); без окон — «нет свежих данных».
     Порча: простои не передаются из dlya_svodki или из svodka_iz_bazy — красный."""
     from test_ad2_svobodnye import idle, prohod
     db = baza6(tmp_path, monkeypatch, dop_rezhimy={'workers_v2': 'vkl'})
@@ -206,9 +246,21 @@ def test_prostoi_s_prichinoj_v_vypuske_iz_okon_rabochih(tmp_path, monkeypatch):
     monkeypatch.setenv('AD2_RABOCHIE', f)
     monkeypatch.setattr(R, 'chitat_reestr', lambda ad2: [dict(id='Z5', gde='', pr=40)])
     okna = [idle('%1', 'c6', 's1'), idle('%2', 'r4', 's2', ekran=dict(dialog=False, limit=True, pusto=False, esc=False))]
-    prohod(tmp_path, NOW - timedelta(minutes=7), okna, f=f)
+    prohod(tmp_path, NOW - timedelta(minutes=14), okna, f=f)
     prohod(tmp_path, NOW - timedelta(minutes=1), okna, f=f)
     t = tekst(db)
-    i = t.index('Простои с причиной:')
-    assert '• router · c6 — свободен без задачи 7 мин' in t[i:] and '• router · r4 — лимит' in t[i:]
+    i = t.index('⏸ Простои с причиной:')
+    assert '• c6 (router) — свободен без задачи 14 мин' in t[i:] and '• r4 (router) — лимит' in t[i:]
     assert not any(x.startswith('Простои: нет свежих данных') for x in t)
+
+
+def test_prostoi_tolko_po_svezhemu_snimku_10_min(tmp_path, monkeypatch):
+    """Снимок рабочих 15 минут назад: работники (до 60 мин) в выпуске есть, простоев по нему не придумываем — «нет свежих данных». Порча: SVEZHO_PROSTOI_MIN = 60 — красный."""
+    from test_ad2_svobodnye import idle, prohod
+    db = baza6(tmp_path, monkeypatch, dop_rezhimy={'workers_v2': 'vkl'})
+    f = str(tmp_path / 'rabochie.sqlite')
+    monkeypatch.setenv('AD2_RABOCHIE', f)
+    monkeypatch.setattr(R, 'chitat_reestr', lambda ad2: [dict(id='Z5', gde='', pr=40)])
+    prohod(tmp_path, NOW - timedelta(minutes=15), [idle('%1', 'c6', 's1')], f=f)
+    t = tekst(db)
+    assert any(x.startswith('Простои: нет свежих данных') for x in t) and not any('Простои с причиной' in x for x in t)

@@ -174,7 +174,7 @@ def spisok(c, now, tolko_chtenie=False):
         konec = R.dt(zk) if zk else now
         out.append(dict(rabochij=f'{m} · {okno}', svoboden_s=nach, minut=int((konec - R.dt(nach)).total_seconds() // 60), predlozheno=pred or '—',
                         reakciya=('советнику передано' if sov else 'повтор директору' if pov else 'директору сказано' if tr else '—'),
-                        naznacheno=(pr if zk else 'нет'), do=do_ts, otkryt=not zk))
+                        naznacheno=(pr if zk else 'нет'), do=do_ts, otkryt=not zk, zakryto=zk))
     return out
 
 
