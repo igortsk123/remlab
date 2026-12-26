@@ -141,9 +141,47 @@ def test_vtoraya_noch_podryad_vladeltsu_prostymi_slovami(st):
     (st.dst / "fail-streak").write_text("2020-01-01 1\n")             # вчера (любые другие сутки) — сбой был
     r = run(st)
     a = alerts(st)
-    assert r.returncode == 1 and len(a) == 1 and a[0].startswith("owner|"), a
+    # владельцу простыми словами + (Z102 26.12) та же ночь строкой директору: раньше он узнавал о второй ночи только от владельца
+    assert r.returncode == 1 and len(a) == 2 and a[0].startswith("owner|") and a[1].startswith("director|"), a
     assert "2 дн. подряд" in a[0] and "Копия базы сайта вне сервера" in a[0] and "rsync" not in a[0].split("причина")[0]
+    assert "2 дн. подряд" in a[1] and "владельцу в Telegram ушло" in a[1]
     assert (st.dst / "fail-streak").read_text().split()[1] == "2"
+
+
+def _plog_write(st, *lines):
+    st.dst.mkdir(exist_ok=True)
+    (st.dst / "pull.log").write_text("".join(x + "\n" for x in lines))
+
+
+def test_schet_po_zhurnalu_a_ne_tolko_po_faylu(st):
+    """Z102 (26.12): 22.12 сбой был при прежнем скрипте (файла fail-streak ещё не было) — файл начал счёт с 23.12 и показал «4» при пяти ночах."""
+    _plog_write(st,
+                "2026-12-21T04:15:08Z ok db-20261221-033002.sql.gz 49M",
+                "2026-12-22T04:15:01Z FAIL сервер не ответил (rsync --list-only)",
+                "2026-12-23T04:15:02Z FAIL сервер не ответил (rsync --list-only)",
+                "2026-12-24T04:15:02Z FAIL сервер не ответил (rsync --list-only)",
+                "2026-12-25T04:15:02Z FAIL сервер не ответил (rsync --list-only)")
+    (st.dst / "fail-streak").write_text("2026-12-25 3\n")            # файл отстаёт на ночь, как на проде
+    run(st)                                                           # сегодняшний сбой — пятая ночь
+    a = alerts(st)
+    assert "5 дн. подряд" in a[0], a
+    assert (st.dst / "fail-streak").read_text().split()[1] == "5"
+
+
+def test_schet_po_zhurnalu_bez_fajla_i_posle_uspekha(st):
+    _plog_write(st,
+                "2026-12-10T04:15:02Z FAIL давняя осечка",
+                "2026-12-11T04:15:08Z ok db-20261211-033002.sql.gz 41M",       # успех — серия с нуля, давняя осечка не считается
+                "2026-12-24T04:15:02Z FAIL сервер не ответил (rsync --list-only)",
+                "2026-12-25T04:15:02Z FAIL сервер не ответил (rsync --list-only)")
+    run(st)
+    assert "3 дн. подряд" in alerts(st)[0], alerts(st)
+
+
+def test_schet_zhurnala_ne_zavyshaet_tot_zhe_den(st):
+    _plog_write(st, "2026-12-25T04:15:02Z FAIL x", "2026-12-25T05:00:02Z FAIL x (ручной повтор)")
+    run(st)
+    assert "2 дн. подряд" in alerts(st)[0], alerts(st)                # 25-е (дважды) и сегодня — две ночи, не три
 
 
 def test_tot_zhe_den_serii_ne_pribavlyaet(st):
