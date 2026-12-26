@@ -36,6 +36,14 @@
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
+  "app/api/admin/partners/[id]/predely": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/scheta/[id]/upd": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
   "app/api/admin/partners/[id]/access": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
@@ -205,6 +213,16 @@
   },
   "app/api/leads/tg-client": {
    "POST": "closed: вебхук: только api.* (Д4)"
+  },
+  "app/api/lk/company": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки",
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/staff": {
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/staff/[id]": {
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
   "app/api/lk/keys": {
    "GET": "closed: кабинет партнёра (cookie входа): не для рамки",
