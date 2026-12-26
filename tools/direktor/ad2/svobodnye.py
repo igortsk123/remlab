@@ -160,10 +160,12 @@ def sverka(c, ved, now, rezh, ten, otkrytye=None):
     return out
 
 
-def spisok(c, now):
-    """[{rabochij, svoboden_s, minut, predlozheno, reakciya, naznacheno}] — открытые эпизоды и закрытые за сутки; для сводки и «как увидим»."""
+def spisok(c, now, tolko_chtenie=False):
+    """[{rabochij, svoboden_s, minut, predlozheno, reakciya, naznacheno}] — открытые эпизоды и закрытые за сутки; для сводки и «как увидим».
+    tolko_chtenie — база открыта только на чтение (сводка): таблицу не создаём, нет её — ошибка вызывающему."""
     R = _R()
-    gotovo(c)
+    if not tolko_chtenie:
+        gotovo(c)
     out = []
     gran = _iso(now - timedelta(days=1))
     for ep, m, okno, nach, tr, pov, sov, pred, zk, pr, do_ts in c.execute(
@@ -176,9 +178,11 @@ def spisok(c, now):
     return out
 
 
-def svodka_stroka(sp):
-    """«🔴 Свободно 2 без задачи — c6 12 мин, rab2 8 мин. Директор уведомлён 08:05 UTC, назначения нет.» | None — свободных нет."""
-    otkr = [x for x in sp if x['otkryt'] and not (x.get('do') and x['do'] > _iso(datetime.now(timezone.utc)))]
+def svodka_stroka(sp, now=None):
+    """«🔴 Свободно 2 без задачи — c6 12 мин, rab2 8 мин. Директору сказано, назначения нет.» | None — свободных нет.
+    now — время обхода (срок освобождения сверяется с ним, не с часами; приёмка r7 п. 5); без него — часы (командная строка)."""
+    now = now or datetime.now(timezone.utc)
+    otkr = [x for x in sp if x['otkryt'] and not (x.get('do') and x['do'] > _iso(now))]
     if not otkr:
         return None
     imena = ', '.join(f"{x['rabochij'].split(' · ')[-1]} {x['minut']} мин" for x in otkr)

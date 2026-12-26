@@ -440,7 +440,12 @@ def dlya_svodki(ad2, now, env=None):
             if budilnik_vkl():                                           # при vkl истина — журнал задач; окна дополняют только Z, которых журнал не знает
                 naznach, hod = iz_zhurnala_naznach(naznach, hod)
             svobodno = okna_svobodno(ved, now)
-            return dict(naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'}, okna_svobodno=svobodno,
+            try:                                                         # Z137 (в): имена и минуты свободных — для сводки директору/владельцу; таблицы нет/не читается — без строки, выпуск не срывается
+                import svobodnye
+                sv_stroka = svobodnye.svodka_stroka(svobodnye.spisok(c, now, tolko_chtenie=True), now)
+            except Exception:  # noqa: BLE001
+                sv_stroka = None
+            return dict(svobodnye_svodka=sv_stroka, naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'}, okna_svobodno=svobodno,
                         okna_zanyato=sum(1 for v in ved if v['sostoyanie'] == 'zanyat' and okna_imena.OKNO_RAB.fullmatch(v['okno'] or '')),     # Z76 (Astra к1 п.3): «в ходе N» — окна рабочих, а не номера Z (пять окон на Z101 были «1», окно без распознанной Z выпадало)
                         zhdut=rab_zhdut(ved, now, RAB_ZHDYOT_MIN[1]))
         finally:
@@ -793,11 +798,14 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
             if oprosheno:
                 zb = (zz_iz_zhurnala() if budilnik_vkl() else None)      # при budilnik_v1=vkl «открыта ли задача» — по журналу (план v2.2 § 1), иначе по реестру
                 stroki += zadachi_bez_okna(c, zz if zb is None else zb, ved, now, rezh, ten)
-                otkrytye = {z['id'] for z in (zz if zb is None else zb) if z.get('pr') is not None and z['pr'] < 100}
+                # прочиталось (журнал, пусть и пустой, либо непустой реестр) — множество открытых, в том числе ПУСТОЕ («открытых нет вовсе» ≠ «не знаем»);
+                # реестр при сбое отдаёт [] — это «не прочиталось»: None, свободных по нему не определяем (приёмка r7 п. 1)
+                prochitano = zb is not None or bool(zz)
+                otkrytye = {z['id'] for z in (zz if zb is None else zb) if z.get('pr') is not None and z['pr'] < 100} if prochitano else None
             else:
                 otkrytye = None
             import svobodnye                                           # Z137 (б)+(в): свободные без задачи с 5-й минуты, постоянное начало, повтор и советник с 10-й, сверка тревог
-            stroki += svobodnye.stroki(c, ved, now, rezh, ten, otkrytye=otkrytye or None, sovetniku=svobodnye.dostavit_sovetniku if rezh == 'vkl' else None)
+            stroki += svobodnye.stroki(c, ved, now, rezh, ten, otkrytye=otkrytye, sovetniku=svobodnye.dostavit_sovetniku if rezh == 'vkl' else None)
             teni = schet_teni(c, (now - timedelta(hours=24)).isoformat(timespec='seconds'))
             sost = {}
             for v in ved:
@@ -823,10 +831,10 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
             if dostavit and not budilnik_vkl():                # обход директора: что таймер записал в storozh.jsonl и директору ещё не отдано (круг 4 Astra ВАЖНО);
                 # при budilnik_v1=vkl эти строки идут эпизодами будильника (epizody.perenos_storozha) — обход их не дублирует
                 stroki += dostavka_storozha(c, os.path.join(os.path.dirname(p), 'storozh.jsonl'), now, set(stroki))
-        sv_sp = svobodnye.spisok(c, now)
+        sv_sp = svobodnye.spisok(c, now)                                      # в этом же обходе: now обхода, не часы
         return dict(rezhim=rezh, oprosheno=oprosheno, okon=len(ved), sostoyaniya=sost, novyh_sobytij=novyh, vladelec_zhdut=len(zhdut),
                     vladelec_starejshee_min=(zhdut[0][2] if zhdut else 0), rabochie_zhdut=len(rz), ten_sutki=teni, stroki=stroki,
-                    svobodnye=sv_sp, svobodnye_svodka=svobodnye.svodka_stroka(sv_sp))
+                    svobodnye=sv_sp, svobodnye_svodka=svobodnye.svodka_stroka(sv_sp, now))
     finally:
         c.close()
         z.close()

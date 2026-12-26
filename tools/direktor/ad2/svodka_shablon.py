@@ -206,7 +206,7 @@ def zagolovok_gotovnosti(g):
 
 
 def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
-             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=(), v_hode=None, svobodno=None):
+             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=(), v_hode=None, svobodno=None, svobodnye_stroka=None):
     """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования).
     pokaz (pokazano.py, пункт svodka_gotovoe) — словарь-приёмник: на входе `rezhim` ('vkl' — готовое показывается один раз и убирается; иначе текст прежний, только запись),
     `uzhe` (ключи, показанные по квитанциям), `nulevaya` (True — нулевая точка ещё не записана: всё принятое сейчас считается показанным); на выходе `vyvedeny`, `otkryto`, `vse`,
@@ -232,7 +232,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
             gp = None
     if gp and gp['zakryto']:
         out.append(f"Закрыто направлений: {gp['zakryto']} из {len(g['napravleniya'])} — в /plan")
-    out += [''] + stroki_rabotnikov(rab, v_hode, svobodno) + ['']
+    out += [''] + stroki_rabotnikov(rab, v_hode, svobodno) + ([svobodnye_stroka] if svobodnye_stroka else []) + ['']      # Z137 (в): кто именно свободен и сколько минут
     mesh = ['⛔️ Что мешает работе']
     mesh += [f"• {kratko_z(z)} — стоит {round(stoit[z['id']])} ч" + (f" (последнее: {z['stoit_ist']})" if z.get('stoit_ist') else '') for z in zz
              if z['id'] in stoit and z['pr'] < 100 and not z.get('prinyata') and not sv.ZHDYOT.search(z.get('kto', ''))][:3]

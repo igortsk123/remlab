@@ -270,3 +270,102 @@ def test_результат_обхода_несёт_список_и_строку
     r, _ = prohod(tmp_path, now + timedelta(minutes=6), [w], f=f)
     assert [(e["rabochij"], e["minut"]) for e in r["svobodnye"]] == [("router · c6", 6)]
     assert r["svobodnye_svodka"] == "🔴 Свободно 1 без задачи — c6 6 мин. Директору сказано, назначения нет."
+
+
+# ── правки по приёмке r7 (CHANGES REQUIRED, цикл 1): п. 1 пустой список, п. 2 сводка, п. 5 now обхода ──
+
+def _zad_z77(now, minut=30):
+    return idle('%1', 'c6', 's1', zapis=zap(poruch=[((now - timedelta(minutes=minut)).isoformat(), 'brif', 'Z77', [])], vvod_ts=(now - timedelta(minutes=minut)).isoformat()))
+
+
+def test_все_задачи_закрыты_а_окно_ещё_держит_номер_тревога_есть(tmp_path, rezh, monkeypatch):
+    """r7 п. 1: реестр прочитан, открытых нет вовсе (Z77 = 100 %) — это «очередь пуста», а не «не знаем»: c6 свободен, строка с 5-й минуты (порча: `or None` вернуть — красный)."""
+    monkeypatch.setattr(R, 'chitat_reestr', lambda ad2: [dict(id='Z77', gde='', pr=100)])
+    now = at('12:00')
+    w = _zad_z77(now)
+    r, f = prohod(tmp_path, now, [w])
+    r, _ = prohod(tmp_path, now + timedelta(minutes=5), [w], f=f)
+    assert any('router · c6' in x and 'свободен без задачи 5 мин' in x for x in svobodnye_stroki(r)), r['stroki']
+
+
+def test_реестр_не_прочитался_свободных_не_объявляем(tmp_path, rezh, monkeypatch):
+    """r7 п. 1, обратная сторона: реестр не прочитался ([]) — открытость неизвестна, номер у окна = занято (не гадаем и не поднимаем ложную тревогу)."""
+    monkeypatch.setattr(R, 'chitat_reestr', lambda ad2: [])
+    now = at('12:00')
+    w = _zad_z77(now)
+    r, f = prohod(tmp_path, now, [w])
+    r, _ = prohod(tmp_path, now + timedelta(minutes=7), [w], f=f)
+    assert svobodnye_stroki(r) == []
+
+
+def test_срок_освобождения_сверяется_с_now_обхода_а_не_с_часами():
+    """r7 п. 5: строка сводки считает срок освобождения от переданного `now` (в тесте — 2026 год, часы машины другие)."""
+    now = at('12:00')
+    sp = [dict(rabochij='router · c6', minut=9, otkryt=True, reakciya='директору сказано', do=(now + timedelta(minutes=30)).isoformat())]
+    assert SV.svodka_stroka(sp, now) is None                                   # освобождён до 12:30 — в сводку не идёт
+    assert SV.svodka_stroka(sp, now + timedelta(minutes=31)) is not None       # срок прошёл по времени обхода — идёт
+
+
+def test_сводка_владельцу_и_директору_несёт_имена_и_минуты(tmp_path, rezh, monkeypatch):
+    """r7 п. 2: при workers_v2=vkl полный выпуск (kratkaya_iz_bazy) содержит строку «🔴 Свободно N без задачи — c6 6 мин…» из окон рабочих.
+    Порча: убрать `svobodnye_stroka=…` в вызове шаблона или `svobodnye_svodka` из `dlya_svodki` — красный."""
+    import dostavka as dv
+    import nablyudeniya as nab
+    import store as s
+    import svodka_iz_bazy as sv
+    from test_ad2_dostavka import OKNA, aktivnaya
+    rezh('vkl')
+    monkeypatch.setattr(R, 'chitat_reestr', lambda ad2: [dict(id='Z5', gde='', pr=40)])
+    now = at('09:02')
+    w = idle('%1', 'c6', 's1')
+    r, f = prohod(tmp_path, now - timedelta(minutes=7), [w])
+    r, _ = prohod(tmp_path, now - timedelta(minutes=1), [w], f=f)                # эпизод идёт 6 минут
+    akt, dom = aktivnaya(tmp_path, pokazano='')
+    with s.tx(akt, True) as c:
+        tok = dv.token(c, 'dir-A')
+    nab.sobrat(akt, now, okna=OKNA, koren=dom, token=tok)
+    monkeypatch.setenv('AD2_BEZ_SETI', '1')
+    monkeypatch.setattr(sv, 'stroka_vykladki', lambda n: None)
+    monkeypatch.setenv('AD2_RABOCHIE', f)                                         # файл рабочих — тот, что писал обход выше
+    d = R.dlya_svodki(str(tmp_path / 'a.sqlite'), now)
+    assert d and d['svobodnye_svodka'] and 'c6 7 мин' in d['svobodnye_svodka'], d
+    with s.tx(akt, True) as c:
+        shab = [x.replace('\\', '') for x in sv.kratkaya_iz_bazy(c, now, md=False, shablon=True)]
+    assert any(x.startswith('🔴 Свободно 1 без задачи — c6') for x in shab), shab
+    assert any('c6 7 мин' in x for x in shab)
+
+
+def test_в_тени_сводка_владельцу_прежняя(tmp_path, rezh, monkeypatch):
+    """workers_v2=ten: окна рабочих в выпуск не идут — строки «Свободно N» владельцу нет (текст прежний до решения директора)."""
+    now = at('09:02')
+    w = idle('%1', 'c6', 's1')
+    r, f = prohod(tmp_path, now - timedelta(minutes=7), [w])
+    r, _ = prohod(tmp_path, now - timedelta(minutes=1), [w], f=f)
+    assert R.dlya_svodki(str(tmp_path / 'a.sqlite'), now, env={'AD2_RABOCHIE': f}) is None
+
+
+def test_журнал_прочитан_и_пуст_это_открытых_нет_а_не_неизвестно(tmp_path, rezh, monkeypatch):
+    """r7 п. 1, путь через журнал задач (budilnik_v1=vkl): журнал вернул [] — «открытых нет», c6 с закрытой Z77 свободен."""
+    monkeypatch.setattr(R, 'budilnik_vkl', lambda: True)
+    monkeypatch.setattr(R, 'zz_iz_zhurnala', lambda d=None: [])
+    monkeypatch.setattr(R, 'chitat_reestr', lambda ad2: [])
+    now = at('12:00')
+    w = _zad_z77(now)
+    r, f = prohod(tmp_path, now, [w])
+    r, _ = prohod(tmp_path, now + timedelta(minutes=5), [w], f=f)
+    assert any('router · c6' in x and 'свободен без задачи 5 мин' in x for x in svobodnye_stroki(r)), r['stroki']
+
+
+def test_обход_кладёт_в_сводку_срок_освобождения_по_своему_now(tmp_path, rezh):
+    """r7 п. 5 через `obhod`: now обхода — 2020 год, срок освобождения 12:30 того же дня; по часам машины (2026) он «прошёл» бы и строка вернулась бы."""
+    from datetime import datetime, timezone
+    t0 = datetime(2020, 1, 1, 12, 0, tzinfo=timezone.utc)
+    w = idle('%1', 'c6', 's1')
+    r, f = prohod(tmp_path, t0, [w])
+    c = R.otkryt(f)
+    with c:
+        assert SV.osvobodit(c, 'router', 'c6', (t0 + timedelta(minutes=30)).isoformat(timespec='seconds'), 'ждёт ответа владельца по плану') == 1
+    r, _ = prohod(tmp_path, t0 + timedelta(minutes=8), [w], f=f)
+    assert r['svobodnye_svodka'] is None
+    r, _ = prohod(tmp_path, t0 + timedelta(minutes=31), [w], f=f)
+    assert r['svobodnye_svodka'] and 'c6' in r['svobodnye_svodka']
