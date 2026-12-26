@@ -18,7 +18,7 @@ export async function generateMetadata({ searchParams }: { searchParams: Search 
 export default async function TryPage({ searchParams }: { searchParams: Search }) {
   const { lang, explicit } = await pageLang(await searchParams);
   return (
-    <TryShell lang={lang} explicit={explicit} path="/try" fill>
+    <TryShell lang={lang} explicit={explicit} path="/try" fill cabinet>
       <LandingHero lang={lang} />
     </TryShell>
   );

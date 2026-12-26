@@ -50,6 +50,23 @@
 .root .navLink { display: none; color: var(--color-text-tertiary); text-decoration: none; font-size: 15px; padding: 8px 10px; }
 @media (min-width: 768px) { .root .navLink { display: inline-block; } }
 .header .btn { min-height: 40px; padding: 8px 14px; font-size: 14px; white-space: nowrap; }
+/* Справа в шапке: «Войти в кабинет» (только на /try) и «Русский · English». На телефоне компактнее — всё в одну строку при 375. */
+.headRight { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.root .header .cabinet { min-height: 44px; padding: 8px 12px; font-size: 13px; }
+@media (min-width: 768px) { .headRight { gap: 18px; } .root .header .cabinet { padding: 8px 18px; font-size: 14px; } }
+.header .lang { white-space: nowrap; flex: none; }
+.header .cabinet { flex: none; }
+@media (max-width: 420px) {
+  .header .wrap { gap: 6px; }
+  .root .header .logo { gap: 6px; font-size: 16px; }
+  .logo i { width: 28px; height: 28px; }
+  .headRight { gap: 2px; }
+  .root .header .cabinet { padding: 6px 8px; font-size: 13px; }
+  .header .lang { font-size: 12px; }
+  .header .lang i { padding: 0 2px; }
+  .header .lang a, .header .lang b { padding: 12px 1px; }
+}
+@media (max-width: 350px) { .root .header .logo { font-size: 0; gap: 0; } .logo i { font-size: 15px; } }
 
 /* hero */
 .root .hero { padding: 28px 0 40px; }

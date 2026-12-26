@@ -15,6 +15,7 @@ vi.mock("@/components/LabBadge", () => ({ LabBadge: () => null }));
 
 import { SiteChrome, hasOwnChrome } from "@/components/SiteChrome";
 import { SiteHeader } from "@/components/SiteHeader";
+import { TryShell } from "@/components/trial/TryShell";
 
 const render = (path: string): string => {
   pathname = path;
@@ -50,6 +51,38 @@ describe("кнопка «Войти в кабинет» в шапке сайта
 
   it("кабинет — единственное исключение: /try и сайт не считаются «своим каркасом»", () => {
     for (const p of ["/try", "/try/later", "/", "/lab", "/lkx", "/administrator"]) expect(hasOwnChrome(p), p).toBe(false);
+  });
+
+  // На самой /try шапку сайта прячет TryShell (.site-header{display:none}) — поэтому кнопка там своя, в шапке пробы (Z143, находка 26.12).
+  describe("шапка пробы /try (TryShell)", () => {
+    const shell = (lang: "ru" | "en", cabinet?: boolean) =>
+      renderToStaticMarkup(createElement(TryShell as unknown as React.ComponentType<Record<string, unknown>>, { lang, explicit: true, path: "/try", fill: true, cabinet }, createElement("p", null, "x")));
+    const cab = (html: string) => [...html.matchAll(/<a [^>]*href="\/lk\/vhod"[^>]*>(.*?)<\/a>/g)].map((m) => (m[1] ?? "").replace(/<[^>]*>/g, "").trim());
+
+    it("на /try (cabinet) — одна кнопка на /lk/vhod внутри <header> пробы, по-русски и по-английски", () => {
+      for (const [lang, text] of [["ru", "Войти в кабинет"], ["en", "Partner sign in"]] as const) {
+        const html = shell(lang, true);
+        expect(cab(html), lang).toEqual([text]);
+        const head = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+        expect(head, `${lang}: кнопка не в шапке пробы`).toContain('href="/lk/vhod"');
+        expect(head).toContain('data-testid="trial-cabinet"');
+        expect(head.indexOf("trial-cabinet"), "кнопка раньше переключателя языка").toBeLessThan(head.indexOf('data-testid="trial-lang"'));
+      }
+    });
+
+    it("страницы покупателя (/try/<id>, /try/later) без cabinet — кнопки партнёра там нет", () => {
+      expect(cab(shell("ru"))).toEqual([]);
+    });
+
+    it("/try передаёт cabinet, остальные страницы пробы — нет", () => {
+      expect(readFileSync("app/try/page.tsx", "utf8")).toMatch(/<TryShell[^>]*\bcabinet\b/);
+      for (const f of ["app/try/[id]/page.tsx", "app/try/later/page.tsx", "app/try/[id]/check/page.tsx"]) expect(readFileSync(f, "utf8"), f).not.toMatch(/<TryShell[^>]*\bcabinet\b/);
+    });
+
+    it("слова кнопки есть в обоих словарях (ru и en)", () => {
+      expect(shell("ru", true)).toContain("Войти в кабинет");
+      expect(shell("en", true)).toContain("Partner sign in");
+    });
   });
 
   it("корневой layout рисует шапку (иначе кнопки нет нигде), а layout /try её не прячет", () => {

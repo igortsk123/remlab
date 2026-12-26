@@ -58,7 +58,7 @@ const en = {
   },
   shell: {
     beta: "© 2026 RemLab · Beta", privacy: "Privacy", contact: "Contact",
-    langLabel: "Language",
+    langLabel: "Language", cabinet: "Partner sign in",
   },
   form: {
     drop: "Drop your floor plan here", kinds: "PDF or photo", choose: "choose a file", chooseOther: "choose another file",
@@ -177,7 +177,7 @@ const ru: TrialText = {
   },
   shell: {
     beta: "© 2026 RemLab · Бета", privacy: "Конфиденциальность", contact: "Контакты",
-    langLabel: "Язык",
+    langLabel: "Язык", cabinet: "Войти в кабинет",
   },
   form: {
     drop: "Перетащите план сюда", kinds: "PDF или фото", choose: "выбрать файл", chooseOther: "выбрать другой файл",
