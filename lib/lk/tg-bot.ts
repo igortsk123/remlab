@@ -3,6 +3,8 @@
 // Нет токена — бот выключен, вход работает по постоянному коду. Telegram не даёт боту писать первым: человек открывает бота, жмёт Start
 // и делится СВОИМ номером кнопкой — так бот узнаёт чат для этого номера (чужой контакт не принимаем).
 
+import { appendFile, mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import { bindTgContact, type Sender } from "@/lib/lk/login-code";
 import { LK_BOT_NAME } from "@/lib/lk/bot-name";
 import { normalizePhone } from "@/lib/lk/phone";
@@ -13,11 +15,27 @@ export const lkTgToken = (): string => process.env.LK_TG_TOKEN ?? "";
 export const lkTgBotName = (): string => (process.env.LK_TG_BOT ?? "").trim().replace(/^@/, "") || LK_BOT_NAME;
 export const lkTgSecret = (): string => process.env.LK_TG_WEBHOOK_SECRET ?? "";
 
+/** Закрытый стенд (контейнер без выхода наружу, Z148): `LK_TG_OUTBOX` — файл, куда сервер кладёт исходящие сообщения боту строками JSON; наружу их отправляет мост на машине
+ *  (`infra/test-env/lk-tg-most.py`), токена бота в контейнере нет. Задан — главнее токена. На проде переменной нет. */
+export const lkTgOutbox = (): string => (process.env.LK_TG_OUTBOX ?? "").trim();
+
 /** Ссылка «открыть бота» для экрана входа; null — бот не настроен. */
-export const lkTgLink = (): string | null => (lkTgToken() ? `https://t.me/${lkTgBotName()}?start=lk` : null);
+export const lkTgLink = (): string | null => (lkTgToken() || lkTgOutbox() ? `https://t.me/${lkTgBotName()}?start=lk` : null);
 
 /** Отправка сообщения ботом; null — бот не настроен. */
 export function lkTgSender(): Sender | null {
+  const outbox = lkTgOutbox();
+  if (outbox) {
+    return async (chatId, text, markup) => {
+      try {
+        await mkdir(dirname(outbox), { recursive: true });
+        await appendFile(outbox, `${JSON.stringify({ chat_id: chatId, text, ...(markup ? { reply_markup: markup } : {}) })}\n`, { mode: 0o600 });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+  }
   const token = lkTgToken();
   if (!token) return null;
   return async (chatId, text, markup) => {
