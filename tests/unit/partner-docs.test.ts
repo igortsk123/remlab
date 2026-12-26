@@ -226,7 +226,8 @@ describe("страница и новый прод", () => {
     expect(read("app/partner/api/primer.mjs/route.ts")).toContain("attachment");
     expect(hrefOf("primer.mjs")).toBe(PRIMER_HREF);
     expect(hrefOf("https://www.standardwebhooks.com/")).toBe("https://www.standardwebhooks.com/");
-    expect(tocLabel("2. Статус — `GET /plans/{id}`")).toBe("2. Статус");
+    expect(tocLabel("Статус планировки (`GET /plans/{id}`)")).toBe("Статус планировки");
+    expect(tocLabel("Проверка связи (`GET /proba`, `POST /proba`, `POST /ping`)")).toBe("Проверка связи");
     expect(tocLabel("Ошибки")).toBe("Ошибки");
   });
 });

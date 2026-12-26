@@ -65,6 +65,23 @@ describe("инструкция партнёру ↔ код", () => {
     expect("timingSafeEqual").not.toMatch(word("timings"));
     expect("есть Диван тут").toMatch(word("диван"));
   });
+  it("текст написан по-человечески: длинных тире почти нет, жаргона и номеров разделов нет (Z145, владелец TG 5762)", () => {
+    expect(DOC.split("—").length - 1, "длинных тире в инструкции").toBeLessThanOrEqual(8);
+    expect(PRIMER_SRC.split("—").length - 1, "длинных тире в примере").toBeLessThanOrEqual(2);
+    for (const w of ["ручка", "ручки", "ручек", "непрозрачн", "тонкое сообщение", "боевой", "боевую", "генераци"]) expect(DOC.toLowerCase(), w).not.toContain(w);
+    expect(DOC).not.toMatch(/^##+ \d+\./m);            // номера из заголовков убраны: разделы называются словами
+    expect(DOC).not.toMatch(/раздел \d/i);
+  });
+  it("«Быстрый старт», «Версии» и «Частые вопросы» на месте; вопросов ровно 5", () => {
+    for (const h of ["Быстрый старт", "Версии", "Частые вопросы"]) expect(DOC).toMatch(new RegExp(`^## ${h}$`, "m"));
+    const faq = DOC.slice(DOC.indexOf("## Частые вопросы"));
+    expect([...faq.matchAll(/^\*\*[^*\n]+\?\*\*$/gm)]).toHaveLength(5);
+  });
+  it("про ключ — как по коду: режим у партнёра, префикс только метка; тестовый ключ продолжает работать ", () => {
+    expect(DOC).toContain("Тестовый ключ продолжит работать и в рабочем режиме");
+    expect(DOC).not.toContain("ключ не меняется");
+    expect(readFileSync(path.join(process.cwd(), "lib/lk/keys.ts"), "utf8")).toContain('newApiKey(p.mode === "live" ? "live" : "test")');
+  });
 });
 
 describe("код отказа партнёру", () => {

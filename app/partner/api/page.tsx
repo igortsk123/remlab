@@ -6,7 +6,7 @@ import { ApiDocs } from "@/components/partner-docs/ApiDocs";
 // `@partnerdocs`). Текст собран в сборке: от входа и базы страница не зависит. Ссылку «Войти в кабинет» добавить вместе с ЛК (lk-admin).
 export const dynamic = "force-static";
 export const metadata: Metadata = {
-  title: "Документация API — RemLab",
+  title: "Документация API | RemLab",
   description: "Как подключить сайт к RemLab: ключ, отправка планировки, статусы, сообщения и подпись, лимиты, ошибки, примеры curl.",
   robots: { index: false, follow: false },
 };

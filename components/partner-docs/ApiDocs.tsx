@@ -168,8 +168,8 @@ const Heading = ({ children }: { children: ReactNode }) => (
   </div>
 );
 
-/** В оглавлении — название раздела без адреса ручки: «2. Статус — `GET /plans/{id}`» → «2. Статус». */
-export const tocLabel = (text: string): string => text.split(" — ")[0]!.replace(/`/g, "");
+/** В оглавлении: название раздела без адреса запроса, «Статус планировки (`GET /plans/{id}`)» → «Статус планировки». */
+export const tocLabel = (text: string): string => text.split(/ \(`/)[0]!.replace(/`/g, "");
 
 /** `share` — в кабинете: показать открытую ссылку, чтобы партнёр отдал её своему программисту. */
 export function ApiDocs({ md = PARTNER_API_DOC_MD, share = false }: { md?: string; share?: boolean }) {
@@ -185,7 +185,7 @@ export function ApiDocs({ md = PARTNER_API_DOC_MD, share = false }: { md?: strin
           <div className="mt-1 text-sm text-tertiary">Как подключить ваш сайт: ключ, отправка планировки, статусы, сообщения, лимит, ошибки</div>
           {share && (
             <div className="mt-2 text-sm text-tertiary">
-              Ссылка без входа — для вашего программиста:{" "}
+              Ссылка без входа, для вашего программиста:{" "}
               <a href={PUBLIC_DOCS_HREF} className="font-semibold text-brand-secondary underline-offset-2 hover:underline">
                 remont-lab.online{PUBLIC_DOCS_HREF}
               </a>

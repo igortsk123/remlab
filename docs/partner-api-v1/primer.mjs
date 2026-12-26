@@ -1,16 +1,16 @@
 #!/usr/bin/env node
-// Пример программы для API планировок remont-lab v1 (инструкция — README.md рядом). Node.js 18+, без пакетов.
+// Пример программы для API планировок remont-lab v1 (инструкция в README.md рядом). Node.js 18+, без пакетов.
 //
 //   export REMONTLAB_API_BASE=https://remont-lab.online/api/partner/v1
 //   export REMONTLAB_API_KEY=rl_test_…
-//   node primer.mjs send plan.pdf flat-1024 ["текст объявления"]   — отправить, ответ: номер планировки
-//   node primer.mjs wait <id>                                       — ждать готовности (опрос раз в 30 с)
-//   node primer.mjs status <id>                                     — статус
-//   node primer.mjs vector <id> [json|svg] [файл]                   — чертёж (в файл или на экран)
-//   node primer.mjs limit                                           — остаток генераций
-//   REMONTLAB_WEBHOOK_SECRET=whsec_… node primer.mjs webhooks 8080  — принимать сообщения (за вашим https-прокси)
-//   node primer.mjs proba [кругов] [минут]                         — проба связи: 1 и 15 МБ туда и обратно (сутки: proba 144 10)
-//   node primer.mjs ping                                            — попросить пробное сообщение на ваш адрес
+//   node primer.mjs send plan.pdf flat-1024 ["текст объявления"]   : отправить, ответ: номер планировки
+//   node primer.mjs wait <id>                                       : ждать готовности (опрос раз в 30 с)
+//   node primer.mjs status <id>                                     : статус
+//   node primer.mjs vector <id> [json|svg] [файл]                   : чертёж (в файл или на экран)
+//   node primer.mjs limit                                           : остаток планировок в лимите
+//   REMONTLAB_WEBHOOK_SECRET=whsec_… node primer.mjs webhooks 8080  : принимать сообщения (за вашим https-прокси)
+//   node primer.mjs proba [кругов] [минут]                         : проба связи: 1 и 15 МБ туда и обратно (сутки: proba 144 10)
+//   node primer.mjs ping                                            : попросить пробное сообщение на ваш адрес
 //
 // Функции можно взять в свою программу: client(), verifyWebhook(), webhookServer().
 
@@ -20,7 +20,7 @@ import { createServer } from "node:http";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** Ошибка API: `status` — код ответа, `code` — поле `error`, `retryAfterSec` — из `Retry-After`. */
+/** Ошибка API: `status` это код ответа, `code` это поле `error`, `retryAfterSec` берётся из `Retry-After`. */
 export class ApiError extends Error {
   constructor(status, code, message, retryAfterSec = null) {
     super(`${status} ${code}: ${message}`);
@@ -35,7 +35,7 @@ const FINAL = new Set(["ready", "failed", "expired"]);
 const MB = 1024 * 1024;
 
 /**
- * Клиент API. `base` — адрес API, `key` — ключ; `fetch` и `sleep` можно подменить (тесты).
+ * Клиент API. `base` это адрес API, `key` это ключ; `fetch` и `sleep` можно подменить (тесты).
  * `429`/`503` повторяет сам (до 3 раз, ждёт `Retry-After`, не больше 5 мин).
  */
 export function client({ base = process.env.REMONTLAB_API_BASE, key = process.env.REMONTLAB_API_KEY, fetch: doFetch = globalThis.fetch, sleep = pause } = {}) {
@@ -57,7 +57,7 @@ export function client({ base = process.env.REMONTLAB_API_BASE, key = process.en
   }
 
   const api = {
-    /** Отправить файл. Повтор с тем же `externalRef` и файлом — та же планировка (`repeated: true`), генерация не тратится. */
+    /** Отправить файл. Повтор с тем же `externalRef` и файлом: та же планировка (`repeated: true`), планировка из лимита не тратится. */
     async sendPlan({ file, fileName = "plan", externalRef, listing }) {
       const fd = new FormData();
       fd.append("externalRef", externalRef);
@@ -69,7 +69,7 @@ export function client({ base = process.env.REMONTLAB_API_BASE, key = process.en
     async getPlan(id) {
       return (await call(`/plans/${encodeURIComponent(id)}`)).json();
     },
-    /** Ждать `ready` / `failed` / `expired`: опрос раз в `everySec` секунд, не дольше `maxMin` минут. Основной путь — сообщения (вебхук). */
+    /** Ждать `ready` / `failed` / `expired`: опрос раз в `everySec` секунд, не дольше `maxMin` минут. Основной путь это сообщения (вебхук). */
     async waitPlan(id, { everySec = 30, maxMin = 60, onStatus = () => undefined } = {}) {
       const until = Date.now() + maxMin * 60_000;
       for (;;) {
@@ -80,7 +80,7 @@ export function client({ base = process.env.REMONTLAB_API_BASE, key = process.en
         await sleep(everySec * 1000);
       }
     },
-    /** Чертёж: `json` — объект, `svg` — текст картинки. */
+    /** Чертёж: `json` это объект, `svg` это текст картинки. */
     async getVector(id, format = "json") {
       const res = await call(`/plans/${encodeURIComponent(id)}/vector?format=${format}`);
       return format === "svg" ? res.text() : res.json();
@@ -88,7 +88,7 @@ export function client({ base = process.env.REMONTLAB_API_BASE, key = process.en
     async getLimit() {
       return (await call("/limit")).json();
     },
-    /** Проба связи: скачать `mb` МБ (1 или 15) и сверить SHA-256. Данные не идут `stallSec` секунд — ошибка с числом полученных КБ. */
+    /** Проба связи: скачать `mb` МБ (1 или 15) и сверить SHA-256. Если данные не идут `stallSec` секунд, будет ошибка с числом полученных КБ. */
     async probaDown(mb, { stallSec = 30 } = {}) {
       const t0 = Date.now();
       const ctl = new AbortController();
@@ -116,7 +116,7 @@ export function client({ base = process.env.REMONTLAB_API_BASE, key = process.en
         clearTimeout(timer);
       }
     },
-    /** Проба связи: отправить `mb` МБ случайных байт и сверить SHA-256 в ответе. Не ушло за `timeoutSec` секунд — ошибка. */
+    /** Проба связи: отправить `mb` МБ случайных байт и сверить SHA-256 в ответе. Не ушло за `timeoutSec` секунд: ошибка. */
     async probaUp(mb, { timeoutSec = 600 } = {}) {
       const body = randomBytes(mb * MB);
       const want = createHash("sha256").update(body).digest("hex");
@@ -131,7 +131,7 @@ export function client({ base = process.env.REMONTLAB_API_BASE, key = process.en
         throw new Error(`↑${mb} МБ: не ушло за ${timeoutSec} с`);
       }
     },
-    /** Попросить пробное сообщение `ping` на ваш адрес: `{ eventId }` — его `webhook-id`. */
+    /** Попросить пробное сообщение `ping` на ваш адрес: `{ eventId }` совпадает с `webhook-id`. */
     async ping() {
       return (await call("/ping", { method: "POST" })).json();
     },
@@ -146,8 +146,8 @@ function header(headers, name) {
 }
 
 /**
- * Проверка сообщения (Standard Webhooks). `body` — СЫРОЕ тело строкой, как пришло. `secret` — `whsec_…` (или список при смене секрета).
- * Возвращает разобранное сообщение `{ type, timestamp, data }` и его номер `id`; подпись не сошлась или время старше `toleranceSec` — ошибка.
+ * Проверка сообщения (Standard Webhooks). `body` это СЫРОЕ тело строкой, как пришло. `secret` это `whsec_…` (или список при смене секрета).
+ * Возвращает разобранное сообщение `{ type, timestamp, data }` и его номер `id`. Если подпись не сошлась или время старше `toleranceSec`, будет ошибка.
  */
 export function verifyWebhook({ secret, headers, body, toleranceSec = 300, now = Date.now() }) {
   const id = header(headers, "webhook-id");
@@ -166,7 +166,7 @@ export function verifyWebhook({ secret, headers, body, toleranceSec = 300, now =
 
 /**
  * Приём сообщений: проверяет подпись, отвечает `204` сразу, дубли (тот же `webhook-id`) отбрасывает, потом зовёт `onEvent(сообщение)`.
- * Номера принятых — в памяти; в боевой программе храните их в своей базе. Подпись не сошлась — `401`.
+ * Номера принятых лежат в памяти, в рабочей программе храните их в своей базе. Если подпись не сошлась, ответ `401`.
  */
 export function webhookServer({ secret, onEvent, seen = new Set() }) {
   return createServer((req, res) => {
@@ -249,7 +249,7 @@ async function main([cmd, ...args]) {
   } else if (cmd === "ping") {
     console.log(JSON.stringify(await api.ping()));
   } else {
-    console.log("команды: send, wait, status, vector, limit, webhooks, proba, ping — см. начало файла");
+    console.log("команды: send, wait, status, vector, limit, webhooks, proba, ping (описание в начале файла)");
   }
 }
 
