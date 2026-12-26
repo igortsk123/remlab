@@ -302,3 +302,40 @@ def test_izmerit5_uv_v_uglu_ili_vne_0_1_ne_provereno(monkeypatch):
         rep = M.izmerit5('x.glb', 'f.png')
         assert rep['статус'] == 'ne_provereno' and chto in rep['причина'] and 'пятна' not in rep
 
+
+def test_net_na_foto_zapas_1_5_lozhnyj_nol_pri_zapase_2_tajron(monkeypatch):
+    """Цвет, занявший всю модель, а на фото — 60 %: при запасе шага цвета (2) «нет на фото» 0, у мерки (1,5) — 10 %. Мерка передаёт свой запас в izmerit и по нему же судит."""
+    import copy
+    import paint_color_check as PCC
+    rng = np.random.default_rng(0)
+    lab = np.tile([70.0, 5.0, 40.0], (400, 1)) + rng.normal(0, 0.5, (400, 3))
+    ph = np.vstack([np.tile([70.0, 5.0, 40.0], (600, 1)), np.tile([40.0, 9.0, 19.0], (400, 1))]) + rng.normal(0, 0.5, (1000, 3))
+    area = np.ones(400)
+    ex = {}
+    for r in (2.0, M.DEFAULTS['net_na_foto_ratio']):
+        q = copy.deepcopy(PCC.load_rules())
+        q['color_excess']['ratio'] = r
+        ex[r] = float(PCC.color_excess(lab, area, ph, q)[0].sum())
+    assert ex[2.0] == 0.0 and ex[M.DEFAULTS['net_na_foto_ratio']] > M.DEFAULTS['net_na_foto_max'], ex
+    ph7 = np.vstack([np.tile([70.0, 5.0, 40.0], (700, 1)), np.tile([40.0, 9.0, 19.0], (300, 1))]) + rng.normal(0, 0.5, (1000, 3))   # на фото 70 % — тыл, которого фото не видит, это норма
+    q = copy.deepcopy(PCC.load_rules())
+    q['color_excess']['ratio'] = M.DEFAULTS['net_na_foto_ratio']
+    assert float(PCC.color_excess(lab, area, ph7, q)[0].sum()) == 0.0
+    q['color_excess']['ratio'] = 1.0
+    assert float(PCC.color_excess(lab, area, ph7, q)[0].sum()) > M.DEFAULTS['net_na_foto_max']                                          # запас 1 судил бы норму как брак
+    V, F = _setka(4)
+    g = _g(V, F, np.tile([60.0, 30.0, 30.0], (len(F), 1)))
+    g.update({'uv': np.column_stack([np.linspace(0, 1, len(V))] * 2), 'tex': np.full((8, 8, 3), 128, dtype=np.uint8), 'uvc': np.zeros((len(F), 2))})
+    seen = {}
+    monkeypatch.setattr(K, 'zagruzit', lambda glb: g)
+    monkeypatch.setattr(K, 'kamera_foto', lambda g_, f: ((0, 0, 0), ''))
+    monkeypatch.setattr(K, 'tsveta_foto', lambda f, r, d: np.zeros((3, 3)))
+    monkeypatch.setattr(K, 'izmerit', lambda g_, fp, kam, rules, metki, P, tex=None: seen.update(ratio=rules['color_excess']['ratio']) or {'доля_пятен': 0.0, 'нет_на_фото': 0.1, 'светлее_фото': 0, 'тёмных_выбросов': 0})
+    monkeypatch.setattr(M, 'cvet_materialov', lambda *a, **k: {'проходит': True})
+    monkeypatch.setattr(M, 'shvy', lambda *a, **k: {'проходит': True})
+    monkeypatch.setattr(M, 'risunok', lambda *a, **k: {'проходит': True})
+    monkeypatch.setattr(M, 'razmer_glb', lambda glb: {})
+    monkeypatch.setattr(M, 'pyatna', lambda g_, lab_, P: (0.0, 0.0))
+    rep = M.izmerit5('x.glb', 'f.png')
+    assert seen['ratio'] == M.DEFAULTS['net_na_foto_ratio'] and rep['нет_на_фото']['ratio'] == seen['ratio'] and rep['нет_на_фото']['проходит'] is False
+

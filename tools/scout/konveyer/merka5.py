@@ -3,7 +3,7 @@
 Прежняя `доля_пятен` и «нет на фото» остаются (`kraska_ochistka.izmerit`); эта мерка считает их ВМЕСТЕ с тремя новыми и пишет проходит/нет по каждому:
   1. пятна        — доля площади (`kraska_ochistka.dolya_pyaten_okno`: окно по поверхности, фактура ткани не пятно) ≤ `pyatna_max` (1 %) и крупнейшее
                     СВЯЗНОЕ пятно (грани с общим ребром) ≤ `pyatno_max` (0,1 % площади модели; калибровка по глазу владельца — позже);
-  2. нет на фото  — как у шага цвета (`paint_color_check.chuzhie_grani`) ≤ `net_na_foto_max` (2 %);
+  2. нет на фото  — как у шага цвета (`paint_color_check.chuzhie_grani`), но с запасом `net_na_foto_ratio` 1,5 вместо 2 (при 2 цвет, занявший всю модель, а на фото половину, давал 0), ≤ `net_na_foto_max` (2 %);
   3. цвет без света — устойчивый цвет предмета на фото (без бликов и глубокой тени) против центров материалов модели: у каждого основного материала
                     ΔE до ближайшего цвета фото ≤ `cvet_de_max` (5) и ΔL = L_фото − L_модели ≥ `cvet_dl_min` (−5; отрицательное — модель СВЕТЛЕЕ фото, как Венда +14 L);
                     «тур 0,9» — тем же счётом по кадру тура (`kadr_cvet`), рендер на процессоре нельзя — кадр приносят готовый;
@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import sys
@@ -31,6 +32,8 @@ import kraska_ochistka as K  # noqa: E402
 
 DEFAULTS = {
     'pyatna_max': 0.01, 'pyatno_max': 0.001, 'net_na_foto_max': 0.02,
+    'net_na_foto_ratio': 1.5,   # запас «цвет на модели не больше ratio × доли на фото — норма»: у шага цвета 2 (Тайрон 204907 при 2 даёт ложный ноль, при 1,5 — 14 %, при 1 — 25 %);
+                                # 1 не берём: тыл, которого фото не видит, даёт 6–12 % у хороших (Маунт, букле)
     'cvet_de_max': 5.0, 'cvet_dl_min': -5.0, 'foto_percentil': 3.0, 'foto_percentil_verh': 97.0, 'osnovnoj_min': 0.08,
     'shov_de': 8.0, 'shov_cos': 0.9, 'shov_max': 0.05,   # по 6 опытным (A, UV применён): хорошие Брера 0,03 / Маунт 0,01 / букле 0,01, плохие Венда 0,32 / Тайрон 0,08–0,11; уточнить по глазу
     'risunok_min': 0.7, 'setka_prirost': 0.01, 'risunok_sigma': 6.0,
@@ -235,10 +238,12 @@ def izmerit5(glb: str, foto: str, ref_glb: str | None = None, kadr: str | None =
     if not len(foto_px):
         rep.update({'статус': 'ne_provereno', 'причина': 'предмет на фото не выделился'})
         return rep
-    ch = K.izmerit(g, foto_px, [kam], rules, np.zeros(len(g['F']), dtype=np.int64), P)
+    rules_m = copy.deepcopy(rules)
+    rules_m.setdefault('color_excess', {})['ratio'] = float(M['net_na_foto_ratio'])
+    ch = K.izmerit(g, foto_px, [kam], rules_m, np.zeros(len(g['F']), dtype=np.int64), P)
     dola, krup = pyatna(g, g['lab'], P)
     rep['пятна'] = {'доля': round(dola, 4), 'крупнейшее': round(krup, 5), 'прежняя_доля': ch['доля_пятен'], 'проходит': bool(dola <= M['pyatna_max'] and krup <= M['pyatno_max'])}
-    rep['нет_на_фото'] = {'доля': ch['нет_на_фото'], 'проходит': bool(ch['нет_на_фото'] <= M['net_na_foto_max'])}
+    rep['нет_на_фото'] = {'доля': ch['нет_на_фото'], 'ratio': float(M['net_na_foto_ratio']), 'проходит': bool(ch['нет_на_фото'] <= M['net_na_foto_max'])}
     rep['цвет'] = cvet_materialov(g['lab'], g['area'], foto_px, M, P)
     if kadr:
         rep['цвет_тур'] = kadr_cvet(kadr, foto_px, M, P)
