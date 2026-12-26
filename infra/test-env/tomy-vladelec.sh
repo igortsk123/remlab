@@ -6,7 +6,7 @@
 #
 # Как смотрим: одноразовый контейнер того же образа (ALPINE_IMAGE), тома только на чтение, без сети. Файл, чей владелец или группа не
 # отображаются в пользовательское пространство контейнера (root хоста и любой чужой), виден там как 65534 — их и ищем.
-# Правильный владелец на хосте — 166536:231068 (uid 1001 / gid 65533 контейнера при подпорядке remlab-test 165536).
+# Правильный владелец на хосте — вычисляется ниже (uid и gid контейнера из compose + подпорядок remlab-test).
 #   tomy-vladelec.sh        код 0 — всё в порядке (или том ещё не создан, или проверить не вышло — тогда строка «ПРЕДУПРЕЖДЕНИЕ»); код 1 — есть чужие файлы
 # Окружение: DOCKER_HOST (сокет стенда, задаёт stend.sh), ALPINE_IMAGE, TEST_SREDA; для проб: DOCKER_BIN, TEST_TOMA_DIR.
 set -uo pipefail
@@ -17,6 +17,21 @@ IMG="${ALPINE_IMAGE:-alpine:3.20}"
 TOMA="${TEST_TOMA_DIR:-$TEST_SREDA/docker/volumes}"
 PROJ=remlab-test
 MAX=20
+
+# Правильный владелец на хосте — ВЫЧИСЛЯЕМ, а не пишем числами (prepush conveyor_ids 26.12: ID в коде): uid:gid контейнера берём из compose
+# (`chown -R <uid>:<gid>` у traces-init — одно определение), подпорядок — из /etc/subuid и /etc/subgid пользователя стенда.
+# Хост = начало подпорядка + id контейнера − 1 (контейнерный 0 — сам пользователь, 1… — его подпорядок).
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STEND_USER="${TEST_USER:-remlab-test}"
+read -r CUID CGID < <(sed -n 's/.*chown -R \([0-9][0-9]*\):\([0-9][0-9]*\) .*/\1 \2/p' "${TEST_COMPOSE:-$HERE/compose.yml}" 2>/dev/null | head -n 1)
+SUBU=$(awk -F: -v u="$STEND_USER" '$1 == u {print $2; exit}' "${TEST_SUBUID:-/etc/subuid}" 2>/dev/null)
+SUBG=$(awk -F: -v u="$STEND_USER" '$1 == u {print $2; exit}' "${TEST_SUBGID:-/etc/subgid}" 2>/dev/null)
+if [ -n "${CUID:-}" ] && [ -n "${CGID:-}" ] && [ -n "$SUBU" ] && [ -n "$SUBG" ]; then
+  VLADELEC="$((SUBU + CUID - 1)):$((SUBG + CGID - 1))"
+else
+  VLADELEC="<uid>:<gid>"
+  echo "ПРЕДУПРЕЖДЕНИЕ: не вычислил правильного владельца (compose traces-init, /etc/subuid, /etc/subgid пользователя $STEND_USER) — в команде chown числа подставить по подпорядку: начало + id контейнера − 1" >&2
+fi
 
 plokho=0
 # без сокета стенда docker — это Docker pakardev, где томов стенда нет: проверка была бы пустой (stend.sh сокет задаёт всегда)
@@ -46,9 +61,9 @@ for vol in remlab-traces remlab-trial; do
   while IFS= read -r p; do
     i=$((i + 1)); [ "$i" -le "$MAX" ] || { echo "  … и ещё $((n - MAX)) (весь список: тот же find внутри тома)" >&2; break; }
     rel="${p#/t}"; host="$TOMA/$name/_data$rel"
-    echo "  файл $host владельца root: chown -h 166536:231068 '$host'" >&2
+    echo "  файл $host владельца root: chown -h $VLADELEC '$host'" >&2
   done <<<"$out"
   plokho=1
 done
-[ "$plokho" = 0 ] || { echo "Правило: в тома стенда ничего не копировать от root; копию делать вне тома (/mnt/test-sreda/bak) или потом chown -h 166536:231068." >&2; exit 1; }
+[ "$plokho" = 0 ] || { echo "Правило: в тома стенда ничего не копировать от root; копию делать вне тома (/mnt/test-sreda/bak) или потом chown -h $VLADELEC." >&2; exit 1; }
 exit 0

@@ -36,6 +36,13 @@ exit 2
 TRACES, TRIAL = "remlab-test_remlab-traces", "remlab-test_remlab-trial"
 
 
+def _podporyadok(tmp_path, imya, nachalo, polzovatel="remlab-test"):
+    """Подставной /etc/subuid или /etc/subgid: пользователь стенда и чужой."""
+    f = tmp_path / imya
+    f.write_text(f"pakar:100000:65536\n{polzovatel}:{nachalo}:65536\n")
+    return str(f)
+
+
 def _stend(tmp_path, tomy=(TRACES, TRIAL), vyvod=None, rc=0):
     d = tmp_path / "fake"
     d.mkdir()
@@ -45,7 +52,8 @@ def _stend(tmp_path, tomy=(TRACES, TRIAL), vyvod=None, rc=0):
     for name, text in (vyvod or {}).items():
         (d / f"out-{name}").write_text(text)
     env = dict(os.environ, DOCKER_BIN=str(dk), FAKE_DIR=str(d), FAKE_LOG=str(d / "log"), FAKE_TOMA=" ".join(tomy), FAKE_RC=str(rc),
-               TEST_TOMA_DIR="/mnt/test-sreda/docker/volumes", ALPINE_IMAGE="alpine:3.20")
+               TEST_TOMA_DIR="/mnt/test-sreda/docker/volumes", ALPINE_IMAGE="alpine:3.20",
+               TEST_SUBUID=_podporyadok(tmp_path, "subuid", 165536), TEST_SUBGID=_podporyadok(tmp_path, "subgid", 165536))
     return env, d / "log"
 
 
@@ -112,8 +120,9 @@ def test_find_vyrazhenie_i_sokhranennyj_obraz():
     # владелец ИЛИ группа 65534 (root хоста и чужие в rootless-контейнере), только тот же том (-xdev), без сети
     assert re.search(r"find /t -xdev \\\( -user 65534 -o -group 65534 \\\) -print", t)
     assert "ALPINE_IMAGE" in t and "--pull never" in t and ":/t:ro" in t
-    # правильный владелец в сообщении — как у stend: uid 1001 → 166536, gid 65533 → 231068 (подпорядок 165536)
-    assert "166536:231068" in t and 165535 + 1001 == 166536 and 165535 + 65533 == 231068
+    # правильный владелец вычисляется, а не записан числами (prepush conveyor_ids: ID в коде): из compose и /etc/subuid, /etc/subgid
+    assert "166536" not in t and "231068" not in t
+    assert "/etc/subuid" in t and "/etc/subgid" in t and "chown -R" in t and "$((SUBU + CUID - 1))" in t
 
 
 def test_stend_sh_zapusk_zovet_proverku_do_podema():
@@ -131,6 +140,30 @@ def test_skript_v_nabore_ustanovki_g1():
     assert os.access(SKRIPT, os.X_OK), "скрипт должен быть исполняемым (бит x в git)"
     ls = subprocess.run(["git", "ls-files", "-s", "infra/test-env/tomy-vladelec.sh"], cwd=ROOT, capture_output=True, text=True).stdout
     assert ls.startswith("100755"), ls
+
+
+def test_vladelec_vychislyaetsya_iz_podporyadka_i_compose(tmp_path):
+    """Правильный владелец — не число в коде: контейнерные uid:gid из compose (traces-init) + начало подпорядка remlab-test."""
+    env, _ = _stend(tmp_path, vyvod={TRIAL: "/t/a\n"})
+    env["TEST_SUBUID"] = _podporyadok(tmp_path, "su2", 300000)
+    env["TEST_SUBGID"] = _podporyadok(tmp_path, "sg2", 400000)
+    r = _run(env)
+    assert "chown -h 301000:465532 " in r.stderr, r.stderr          # 300000+1001−1 и 400000+65533−1 (compose: chown -R 1001:65533)
+    assert "166536" not in r.stderr
+    # и контейнерные id берутся из compose, а не из памяти скрипта
+    c = tmp_path / "compose.yml"
+    c.write_text('command: ["sh", "-c", "chown -R 7:9 /data /trial"]\n')
+    env["TEST_COMPOSE"] = str(c)
+    assert "chown -h 300006:400008 " in _run(env).stderr           # 300000+7−1, 400000+9−1 (строка remlab-test, а не первая — pakar:100000)
+
+
+def test_net_zapisi_v_podporyadke_preduprezhdenie_i_zapolnitel(tmp_path):
+    env, _ = _stend(tmp_path, vyvod={TRIAL: "/t/a\n"})
+    env["TEST_USER"] = "netakogo"
+    r = _run(env)
+    assert r.returncode == 1                                           # чужой файл всё равно отказ
+    assert "не вычислил правильного владельца" in r.stderr and "chown -h <uid>:<gid> " in r.stderr
+    assert not re.search(r"chown -h \d+:\d+", r.stderr)               # выдуманных чисел нет
 
 
 def test_umolchaniya_kak_v_boyu(tmp_path):
