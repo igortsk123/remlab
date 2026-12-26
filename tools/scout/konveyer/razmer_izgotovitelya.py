@@ -128,8 +128,8 @@ def artikul_divanru(url: str) -> str:
 
 def svoya_divanru(final_url: str, razmetka: str, artikul: str, slug: str = '') -> bool:
     """Страница именно этого дивана: после переходов путь `/product/<slug>`; в тексте есть «Размеры:» (иначе каталог, поиск, 404-заглушка)."""
-    put = urllib.parse.urlparse(final_url or '').path.rstrip('/').lower()
-    return bool(artikul) and put == '/product/' + artikul and bool(_BLOK_DIVAN.search(tekst_stranicy(razmetka)))
+    u = urllib.parse.urlparse(final_url or '')
+    return bool(artikul) and u.netloc in ('divan.ru', 'www.divan.ru') and u.path.rstrip('/').lower() == '/product/' + artikul and bool(_BLOK_DIVAN.search(tekst_stranicy(razmetka)))
 
 
 def blok_divanru(tekst: str, artikul: str) -> str:

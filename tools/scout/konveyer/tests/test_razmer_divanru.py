@@ -75,6 +75,21 @@ def test_svoya_stranica():
     assert R.svoya_divanru('https://www.divan.ru/product/drugoj', HTML, SLUG) is False                    # чужой товар
     assert R.svoya_divanru(KARTA, '<html>Страница не найдена</html>', SLUG) is False                      # нет «Размеры:»
     assert R.svoya_divanru(KARTA, HTML, '') is False
+    assert R.svoya_divanru('https://drugoj.example/product/' + SLUG, HTML, SLUG) is False                # переход на другой хост с тем же путём (замечание r10)
+
+
+def test_granica_20_procentov_ot_bolshego():
+    """Расхождение — доля от большего (r10, мутант M2): 100 против 125 ровно 20 % — не конфликт; 100 против 126 — конфликт; в обе стороны."""
+    assert R.raskhozhdenie((100.0, 87.0, 78.0), (125.0, 87.0, 78.0)) == pytest.approx(0.2)
+    assert R.raskhozhdenie((125.0, 87.0, 78.0), (100.0, 87.0, 78.0)) == pytest.approx(0.2)
+    assert R.reshenie(NAZ, 'диван', 'param:3', KARTA, HTML.replace('Длина 162', 'Длина 125'), PARTNERKA, (100.0, 87.0, 78.0))[0] == (125.0, 87.0, 78.0)
+    assert R.reshenie(NAZ, 'диван', 'param:3', KARTA, HTML.replace('Длина 162', 'Длина 126'), PARTNERKA, (100.0, 87.0, 78.0))[1].startswith('конфликт')
+
+
+def test_net_dliny_prichina_a_ne_oshibka():
+    """Строка без «Длина» (r10, мутант M11): отказ с причиной, не KeyError."""
+    tro, prichina = R.tri_osi_divan({'Ширина': (87.0, ''), 'Высота': (78.0, '')})
+    assert tro is None and 'нет длины или высоты' in prichina
 
 
 # ---------- решение со сверкой ----------
