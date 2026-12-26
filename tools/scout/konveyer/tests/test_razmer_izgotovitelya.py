@@ -286,13 +286,13 @@ def test_main_sam_tozhe_ne_pishet_v_zhivuyu(tmp_path, monkeypatch):
 
 
 def test_novyj_tip_odna_zapis_v_reestre(monkeypatch):
-    """Диван (пример): без записи в TIPY — отказ; с записью и `tipy` у бренда — тот же шаг, та же проверка страницы."""
-    nazv = 'Диван Citilux CL402933 Вена'
-    assert R.reshenie(nazv, 'диван', 'prior:3', URL, HTML)[0] is None
-    monkeypatch.setitem(R.TIPY, 'диван', lambda r: ((r['Диаметр'][0], r['Диаметр'][0] + 1, r['Высота'][0]), 'явный'))    # сборка осей именно этого типа (не как у торшера)
-    assert R.reshenie(nazv, 'диван', 'prior:3', URL, HTML)[1].startswith('бренд Citilux не подключён')      # роль подключена, но бренд её не обслуживает
-    monkeypatch.setitem(R.ISTOCHNIKI['citilux'], 'tipy', ('торшер', 'диван'))
-    tro, prichina, osn = R.reshenie(nazv, 'диван', 'prior:3', URL, HTML)
+    """Кресло (пример): без записи в TIPY — отказ; с записью и `tipy` у бренда — тот же шаг, та же проверка страницы."""
+    nazv = 'Кресло Citilux CL402933 Вена'
+    assert R.reshenie(nazv, 'кресло', 'prior:3', URL, HTML)[0] is None
+    monkeypatch.setitem(R.TIPY, 'кресло', lambda r: ((r['Диаметр'][0], r['Диаметр'][0] + 1, r['Высота'][0]), 'явный'))    # сборка осей именно этого типа (не как у торшера)
+    assert R.reshenie(nazv, 'кресло', 'prior:3', URL, HTML)[1].startswith('бренд Citilux не подключён')      # роль подключена, но бренд её не обслуживает
+    monkeypatch.setitem(R.ISTOCHNIKI['citilux'], 'tipy', ('торшер', 'кресло'))
+    tro, prichina, osn = R.reshenie(nazv, 'кресло', 'prior:3', URL, HTML)
     assert tro == (42.0, 43.0, 164.0) and prichina == 'явный' and 'Высота, мм 1 640 мм' in osn
-    assert R.reshenie(nazv, 'диван', 'scrape', URL, HTML)[0] is None       # настоящий размер не трогаем у любого типа
-    assert R.reshenie(nazv, 'диван', 'prior:3', URL, HTML.replace('Артикул: CL402933', ''))[0] is None   # проверка своей страницы та же
+    assert R.reshenie(nazv, 'кресло', 'scrape', URL, HTML)[0] is None       # настоящий размер не трогаем у любого типа
+    assert R.reshenie(nazv, 'кресло', 'prior:3', URL, HTML.replace('Артикул: CL402933', ''))[0] is None   # проверка своей страницы та же

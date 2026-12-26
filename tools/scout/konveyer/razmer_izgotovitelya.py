@@ -18,6 +18,9 @@
 Чистые функции не знают ни базы, ни сети — их проверяет `tests/test_razmer_izgotovitelya.py`.
 Z142 (26.12, владелец ❓392 «автоматом»): типы — реестр `TIPY` (роль → сборка Ш×Г×В; сейчас торшер) и `tipy` у бренда; вместо списка — `--sam` (кандидатов находит шаг: в наличии, роль подключена, размер не настоящий);
 каждая записанная ось получает `istochnik: 'izgotovitel'` в dims_evidence (+ `basis`, `url`, `checked`). Перенос копии в рабочий каталог — `perenos_razmerov.py`.
+Z142 (26.12, директор «подключи тип»): ДИВАНЫ divan.ru — производитель и магазин в одном. Карточка находится по ссылке товара каталога (`url`: партнёрская `…goto=` → `https://www.divan.ru/product/<slug>`; другой сайт — отказ),
+читается только строка «Размеры: Длина A см х Ширина|Глубина B см х Высота C см» (не «Спальное место», не «Посадочное место», не «В разложенном виде»); Ш = Длина, Г = Ширина или Глубина, В = Высота (оси каталога). Сверка с каталогом (`sverka`):
+по любой оси расхождение больше 20 % — «конфликт» в отчёт, каталог не трогаем; в пределах — пишем с основанием «карточка производителя», ссылкой и датой (проба 30 карточек: 28 из 28 размеров равны каталогу, то есть запись добавляет источник, а не меняет число).
 Запуск (pakardev): python -m tools.scout.konveyer.razmer_izgotovitelya <msid.json: ["магазин_id", …] | --sam> <папка вывода> [--tablica products_kopiya_1223] [--zapisat]
 Без --zapisat — сухой прогон: читает базу и страницы производителя (не чаще 1 запроса в секунду), ничего не пишет."""
 from __future__ import annotations
@@ -99,6 +102,42 @@ def blok_divinare(tekst: str, artikul: str) -> str:
     return blok_po_zagolovku(tekst, 'Габариты светильника') if artikul in (tekst or '').lower() else ''
 
 
+TIP_DIVAN = 'диван'
+_OSI_DIVAN = re.compile(r'(Длина|Ширина|Глубина|Высота)\s+([0-9][0-9.,]*)\s*см(?![а-яa-z])')
+_BLOK_DIVAN = re.compile(r'Размеры:\s*((?:Длина|Ширина|Глубина|Высота)\s+[0-9][0-9.,]*\s*см(?:\s*[хxX×]\s*(?:Длина|Ширина|Глубина|Высота)\s+[0-9][0-9.,]*\s*см){1,2})')
+PORIG_SVERKI = 0.20                    # каталог (фид) и карточка расходятся по любой оси больше 20 % — конфликт, не пишем (бриф Z142 п.4)
+
+
+def adres_divanru(url: str) -> str:
+    """Карточка divan.ru по ссылке товара каталога: прямая `divan.ru/product/<slug>` или партнёрская (`…goto=<карточка>`); чужой сайт, не товар, не https — ''."""
+    u = urllib.parse.urlparse(url or '')
+    if u.netloc.endswith('gdeslon.ru'):
+        g = urllib.parse.parse_qs(u.query).get('goto', [''])[0]
+        u = urllib.parse.urlparse(g)
+    if u.scheme != 'https' or not (u.netloc == 'divan.ru' or u.netloc == 'www.divan.ru'):
+        return ''
+    p = u.path.rstrip('/').split('/')
+    if len(p) != 3 or p[1] != 'product' or not re.fullmatch(r'[a-z0-9-]{3,120}', p[2]):
+        return ''
+    return 'https://www.divan.ru/product/' + p[2]
+
+
+def artikul_divanru(url: str) -> str:
+    return adres_divanru(url).rsplit('/', 1)[-1]
+
+
+def svoya_divanru(final_url: str, razmetka: str, artikul: str, slug: str = '') -> bool:
+    """Страница именно этого дивана: после переходов путь `/product/<slug>`; в тексте есть «Размеры:» (иначе каталог, поиск, 404-заглушка)."""
+    put = urllib.parse.urlparse(final_url or '').path.rstrip('/').lower()
+    return bool(artikul) and put == '/product/' + artikul and bool(_BLOK_DIVAN.search(tekst_stranicy(razmetka)))
+
+
+def blok_divanru(tekst: str, artikul: str) -> str:
+    """Строка «Размеры: Длина A см х Ширина|Глубина B см х Высота C см» — только она (не «Спальное место», «Посадочное место», «В разложенном виде»)."""
+    m = _BLOK_DIVAN.search(tekst or '')
+    return m.group(1) if m else ''
+
+
 def karta_artelamp() -> dict:
     """{артикул: адрес} торшеров из карты сайта arte-lamp.ru (читается один раз за запуск)."""
     if not _KARTA_ARTE:
@@ -113,6 +152,10 @@ ISTOCHNIKI = {
     'citilux': dict(imya='Citilux', artikul=artikul_citilux, adres=lambda a: f'https://citilux.ru/store/{a}/', blok=blok_citilux, forma='zap', slug=lambda a: a),
     'arte lamp': dict(imya='Arte Lamp', artikul=artikul_arte, adres=lambda a: karta_artelamp().get(a, ''), blok=blok_arte, forma='bez', slug=lambda a: a),
     'divinare': dict(imya='Divinare', artikul=artikul_divinare, adres=lambda a: 'https://divinare.ru/catalog/torsheryi/napolnyie/' + slug_divinare(a), blok=blok_divinare, forma='bez', slug=slug_divinare),
+    # divan.ru — производитель и магазин в одном: карточка на его сайте; товар находим по ссылке каталога (`url`), а не по артикулу в названии (Z142, 26.12, директор: «подключи тип»).
+    # `sverka`: размер фида (`param:3`) и карточка расходятся > 20 % по оси — конфликт, не пишем; совпали — пишем с основанием «карточка производителя» и ссылкой.
+    'divan.ru': dict(imya='divan.ru', artikul=lambda n: '', adres=lambda a: '', adres_iz_url=adres_divanru, artikul_iz_url=artikul_divanru, svoya=svoya_divanru,
+                     blok=blok_divanru, forma='divan', slug=lambda a: a, tipy=(TIP_DIVAN,), sverka=True),
 }
 
 
@@ -141,7 +184,9 @@ def tekst_stranicy(razmetka: str) -> str:
 def razmery_stranicy(tekst: str, forma: str = 'zap') -> dict:
     """→ {ось: (см, строка как на странице)} по первой записи оси; нули и разные единицы в строке не берём. Строка — для основания записи."""
     out: dict = {}
-    if forma == 'bez':
+    if forma == 'divan':
+        zapisi = [(m.group(1), 'см', m.group(2), 'см', f'{m.group(1)} {m.group(2)} см') for m in _OSI_DIVAN.finditer(tekst or '')]
+    elif forma == 'bez':
         zapisi = [(m.group(1), m.group(3), m.group(2), m.group(3), f'{m.group(1)} {m.group(2)} {m.group(3)}') for m in _STROKA_BEZ.finditer(tekst or '')]
     else:
         zapisi = [(m.group(1), m.group(2), m.group(3), m.group(4), f'{m.group(1)}, {m.group(2)} {m.group(3).strip()} {m.group(4)}') for m in _STROKA.finditer(tekst or '')]
@@ -174,7 +219,19 @@ def tri_osi(r: dict) -> tuple:
     return None, 'одна горизонталь без диаметра' if gor else 'нет диаметра и ширины/длины'
 
 
-TIPY = {TIP: tri_osi}                  # роль → как из строк страницы собрать (Ш, Г, В); одно место, куда добавляют новый тип (Z142)
+def tri_osi_divan(r: dict) -> tuple:
+    """→ ((Ш, Г, В) | None, причина) для дивана: Длина → ширина (как в каталоге), «Ширина» или «Глубина» → глубина, Высота; нужны все три, обе «Ширина» и «Глубина» вместе — неоднозначно."""
+    if 'Длина' not in r or 'Высота' not in r:
+        return None, 'нет длины или высоты в строке «Размеры»'
+    if 'Ширина' in r and 'Глубина' in r:
+        return None, 'неоднозначно: и ширина, и глубина в строке «Размеры»'
+    g = r.get('Ширина') or r.get('Глубина')
+    if not g:
+        return None, 'нет ширины/глубины в строке «Размеры»'
+    return (r['Длина'][0], g[0], r['Высота'][0]), 'явный'
+
+
+TIPY = {TIP: tri_osi, TIP_DIVAN: tri_osi_divan}                # роль → как из строк страницы собрать (Ш, Г, В); одно место, куда добавляют новый тип (Z142)
 
 
 def stranica_svoya(final_url: str, razmetka: str, artikul: str, slug: str = '') -> bool:
@@ -188,8 +245,17 @@ def osnovanie(r: dict, adres: str) -> str:
     return 'габарит по карточке производителя, оси как указано на странице (мм÷10, см как есть): ' + '; '.join(r[k][1] for k in OSI_RU if k in r)
 
 
-def reshenie(nazvanie: str, rol: str, ds: str, final_url: str, razmetka: str) -> tuple:
-    """→ ((Ш, Г, В) | None, причина, строки-основание|''). Не пишем: не торшер, уже настоящие размеры, бренда нет, страница чужая, размер не явный, вне правдоподобия."""
+def raskhozhdenie(bylo, tro) -> float:
+    """Наибольшее относительное расхождение по осям каталога `bylo` и карточки `tro` (доля от большего); нуль в каталоге — осей для сверки нет, 0."""
+    if not bylo or not all(x and x > 0 for x in bylo):
+        return 0.0
+    return max(abs(a - b) / max(a, b) for a, b in zip(bylo, tro))
+
+
+def reshenie(nazvanie: str, rol: str, ds: str, final_url: str, razmetka: str, url: str = '', bylo=None) -> tuple:
+    """→ ((Ш, Г, В) | None, причина, строки-основание|''). Не пишем: роль не подключена, уже настоящие размеры, бренда нет, страница чужая, размер не явный, вне правдоподобия,
+    у источника со сверкой (`sverka`, divan.ru) — расхождение с размером каталога `bylo` больше 20 % по любой оси («конфликт»: отчёт, каталог не трогаем). `url` — ссылка товара каталога
+    (источники, которые находят карточку по ней, а не по артикулу в названии)."""
     if (rol or '') not in TIPY:
         return None, f'роль «{rol}» не подключена (' + ', '.join(TIPY) + ')', ''
     if any(s in (ds or '') for s in NASTOYASHCHIE):
@@ -199,10 +265,15 @@ def reshenie(nazvanie: str, rol: str, ds: str, final_url: str, razmetka: str) ->
         return None, 'нет источника для бренда', ''
     if rol not in ist['tipy']:
         return None, f'бренд {ist["imya"]} не подключён для роли «{rol}»', ''
-    art = ist['artikul'](nazvanie)
-    if not art:
-        return None, 'нет артикула в названии', ''
-    if not stranica_svoya(final_url, razmetka, art, ist['slug'](art)):
+    if 'artikul_iz_url' in ist:
+        art = ist['artikul_iz_url'](url)
+        if not art:
+            return None, 'нет карточки производителя по ссылке товара', ''
+    else:
+        art = ist['artikul'](nazvanie)
+        if not art:
+            return None, 'нет артикула в названии', ''
+    if not ist.get('svoya', stranica_svoya)(final_url, razmetka, art, ist['slug'](art)):
         return None, 'страница не этого товара (нет страницы или ушла в каталог)', ''
     blok = ist['blok'](tekst_stranicy(razmetka), art)
     if not blok:
@@ -213,6 +284,10 @@ def reshenie(nazvanie: str, rol: str, ds: str, final_url: str, razmetka: str) ->
         return None, prichina, ''
     if not K.pravdopodobno(rol, *tro):
         return None, 'вне правдоподобия роли ' + rol, ''
+    if ist.get('sverka'):
+        d = raskhozhdenie(bylo, tro)
+        if d > PORIG_SVERKI:
+            return None, 'конфликт: карточка %g×%g×%g, каталог %g×%g×%g, расхождение %.0f %%' % (*tro, *bylo, d * 100), ''
     return tro, 'явный', osnovanie(r, final_url)
 
 
@@ -261,22 +336,24 @@ def main(argv: list) -> int:
     msids = kandidaty(K.psql(sql_kandidatov(tab))) if argv[0] == '--sam' else json.load(open(argv[0], encoding='utf-8'))
     ids = ','.join(K.q(i) for i in msids)
     rows = {}
-    for ln in K.psql("select shop_mid||'_'||external_id, coalesce(dims_source,''), coalesce(cat_role,''), regexp_replace(name,'[[:space:]]+',' ','g'), coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0) "
+    for ln in K.psql("select shop_mid||'_'||external_id, coalesce(dims_source,''), coalesce(cat_role,''), regexp_replace(name,'[[:space:]]+',' ','g'), coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0), coalesce(url,'') "
                      f"from products where shop_mid||'_'||external_id in ({ids})").splitlines():
         c = ln.split('\t')
-        rows[c[0]] = dict(ds=c[1], rol=c[2], name=c[3], bylo=(float(c[4]), float(c[5]), float(c[6])))
+        rows[c[0]] = dict(ds=c[1], rol=c[2], name=c[3], bylo=(float(c[4]), float(c[5]), float(c[6])), url=c[7] if len(c) > 7 else '')
     if set(rows) != set(msids):
         raise SystemExit(f'в базе нет {len(set(msids) - set(rows))} товаров из списка')
     itogi, nov, adresa, osn = [], {}, {}, {}
     for msid in msids:
         r = rows[msid]
         k, ist = istochnik(r['name'])
-        adres, art = '', ''
-        if ist and ist['artikul'](r['name']) and r['rol'] in ist['tipy'] and r['rol'] in TIPY and not any(s in r['ds'] for s in NASTOYASHCHIE):
-            art = ist['artikul'](r['name'])
-            adres = ist['adres'](art)
+        adres = ''
+        if ist and r['rol'] in ist['tipy'] and r['rol'] in TIPY and not any(s in r['ds'] for s in NASTOYASHCHIE):
+            if 'adres_iz_url' in ist:                       # divan.ru: карточка — по ссылке товара каталога
+                adres = ist['adres_iz_url'](r['url'])
+            elif ist['artikul'](r['name']):
+                adres = ist['adres'](ist['artikul'](r['name']))
         final, razmetka = _fetch(adres) if adres else ('', '')
-        tro, prichina, o = reshenie(r['name'], r['rol'], r['ds'], final, razmetka)
+        tro, prichina, o = reshenie(r['name'], r['rol'], r['ds'], final, razmetka, r['url'], r['bylo'])
         itogi.append((msid, tro, prichina, o))
         if tro:
             nov[msid], adresa[msid], osn[msid] = tro, final, o
