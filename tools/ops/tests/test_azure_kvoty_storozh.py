@@ -35,7 +35,7 @@ class Mir:
                 return 200, {'value': [{'name': 'x', 'properties': dict(requestSubmitTime=z[0], provisioningState=z[1], message=z[2],
                                                                         value=[{'resourceName': z[3]}])} for z in self.zayavki.get(r, [])]}
         if put.endswith('supportTickets'):
-            return 200, {'value': [{'name': i, 'properties': dict(createdDate=o['createdDate'], status=o['status'], title=o['title'])} for i, o in self.obrasheniya.items()]}
+            return 200, {'value': [{'name': i, 'properties': dict(createdDate=o['createdDate'], status=o['status'], title=o['title'], supportTicketId=o.get('nomer', ''))} for i, o in self.obrasheniya.items()]}
         for i, o in self.obrasheniya.items():
             if put.endswith(f'supportTickets/{i}/communications'):
                 return 200, {'value': [{'properties': dict(createdDate=f'2026-12-2{n}T10:00:00Z', communicationDirection=d, body=t)} for n, (d, t) in enumerate(o['otvety'])]}
@@ -174,6 +174,40 @@ def test_ne_dostavleno_snimok_ne_obnovlyaetsya_i_soobshchenie_povtoritsya(tmp_pa
     otpr = []
     rc, _ = zapusk(mir, tmp_path, otpravit_fn=lambda t: otpr.append(t) or True)
     assert rc == 0 and len(otpr) == 1 and 'francecentral' in otpr[0]
+
+
+def test_novoe_obrashchenie_pokazyvaet_nomer(tmp_path):
+    mir = pervyj_snimok(tmp_path)
+    mir.obrasheniya['g1'] = dict(createdDate='2026-12-26T16:29:29Z', status='Open', title='Quota request', nomer='2612260050000515', otvety=[])
+    otpr = []
+    rc, _ = zapusk(mir, tmp_path, otpravit_fn=lambda t: otpr.append(t) or True)
+    assert rc == 0 and len(otpr) == 1 and '№2612260050000515' in otpr[0] and 'Open' in otpr[0]
+    mir.obrasheniya['g1']['status'] = 'Closed'
+    rc, _ = zapusk(mir, tmp_path, otpravit_fn=lambda t: otpr.append(t) or True)
+    assert rc == 0 and len(otpr) == 2 and '№2612260050000515' in otpr[1] and 'Open → Closed' in otpr[1]
+
+
+def test_odobrenie_odnoj_strokoj_direktoru_tolko_pri_dostavke_i_ne_v_probe(tmp_path):
+    zhurnal = tmp_path / 'trevogi.log'
+    mir = pervyj_snimok(tmp_path)
+    mir.usages['swedencentral'][A100] = 24
+    K.rabota(mir.get, SUB, str(tmp_path), NOW, None, True, pechat=lambda t: None, direktoru=str(zhurnal))               # проба: ничего
+    assert not zhurnal.exists()
+    K.rabota(mir.get, SUB, str(tmp_path), NOW, lambda t: False, False, pechat=lambda t: None, direktoru=str(zhurnal))   # не доставлено: ничего
+    assert not zhurnal.exists()
+    assert K.rabota(mir.get, SUB, str(tmp_path), NOW, lambda t: True, False, pechat=lambda t: None, direktoru=str(zhurnal)) == 0
+    stroki = zhurnal.read_text(encoding='utf-8').splitlines()
+    assert len(stroki) == 1 and 'Azure:' in stroki[0] and 'swedencentral' in stroki[0] and '0 → 24' in stroki[0] and stroki[0].startswith('[2026-12-27 08:00 UTC]')
+    K.rabota(mir.get, SUB, str(tmp_path), NOW, lambda t: True, False, pechat=lambda t: None, direktoru=str(zhurnal))     # без изменений: строки не прибавляется
+    assert len(zhurnal.read_text(encoding='utf-8').splitlines()) == 1
+
+
+def test_obrashchenie_direktoru_ne_pishetsya_tolko_odobrenie(tmp_path):
+    zhurnal = tmp_path / 'trevogi.log'
+    mir = pervyj_snimok(tmp_path)
+    mir.obrasheniya['g1'] = dict(createdDate='2026-12-26T16:29:29Z', status='Open', title='Quota', nomer='1', otvety=[])
+    K.rabota(mir.get, SUB, str(tmp_path), NOW, lambda t: True, False, pechat=lambda t: None, direktoru=str(zhurnal))
+    assert not zhurnal.exists()
 
 
 def test_bez_otpravki_pechataet_i_kod_10(tmp_path):

@@ -97,7 +97,7 @@ def sobrat(get, sub: str, regiony=REGIONY, staryj: dict | None = None) -> dict:
         for z in t.get('value') or []:
             p = z.get('properties') or {}
             zid = str(z.get('name') or '')
-            o = dict(id=zid, sozdano=str(p.get('createdDate') or ''), status=str(p.get('status') or ''), tema=ochistit(str(p.get('title') or ''), 80), otvet='')
+            o = dict(id=zid, nomer=str(p.get('supportTicketId') or ''), sozdano=str(p.get('createdDate') or ''), status=str(p.get('status') or ''), tema=ochistit(str(p.get('title') or ''), 80), otvet='')
             prev = starye.get(zid)
             if prev and prev.get('status') == o['status'] and prev.get('otvet'):
                 o['otvet'] = prev['otvet']                      # статус не менялся и ответ уже читали — лишний запрос не нужен
@@ -158,7 +158,7 @@ def sravnit(staryj: dict, novyj: dict) -> list[str]:
     prev_o = {o['id']: o for o in staryj.get('obrasheniya') or []}
     for o in novyj.get('obrasheniya') or []:
         p = prev_o.get(o['id'])
-        data = f"{o['sozdano'][8:10]}.{o['sozdano'][5:7]}"
+        data = f"{o['sozdano'][8:10]}.{o['sozdano'][5:7]}" + (f" (№{o['nomer']})" if o.get('nomer') else '')
         if p is None:
             m.append(f'ℹ️ Новое обращение в поддержку от {data} ({o["status"]}): {o["tema"]}' + (f'. Ответ: {o["otvet"]}' if o['otvet'] else ''))
         elif p['status'] != o['status'] or (o['otvet'] and p.get('otvet') != o['otvet']):
@@ -174,7 +174,18 @@ def uchest_sboi(staryj: dict, novyj: dict) -> list[str]:
             for k, n in sorted(novyj['sboi'].items()) if n == SBOEV_PODRYAD]
 
 
-def rabota(get, sub: str, papka: str, sejchas: datetime, otpravit_fn=None, proba: bool = False, pechat=print, ochered: str | None = None) -> int:
+def _direktoru(fajl: str | None, soobshcheniya: list[str], sejchas: datetime) -> None:
+    """Одобрение (строка с ✅: квота стала больше нуля) — одной строкой в журнал директора (`--direktoru`), отдельно от сообщения владельцу (Z158)."""
+    if not fajl:
+        return
+    for s in soobshcheniya:
+        if s.startswith('✅'):
+            os.makedirs(os.path.dirname(os.path.abspath(fajl)), exist_ok=True)
+            with open(fajl, 'a', encoding='utf-8') as f:
+                f.write(f'[{sejchas.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")} UTC] Azure: {s[1:].strip()}\n')
+
+
+def rabota(get, sub: str, papka: str, sejchas: datetime, otpravit_fn=None, proba: bool = False, pechat=print, ochered: str | None = None, direktoru: str | None = None) -> int:
     fajl = os.path.join(papka, 'snimok.json')
     staryj = None
     if os.path.exists(fajl):
@@ -201,14 +212,17 @@ def rabota(get, sub: str, papka: str, sejchas: datetime, otpravit_fn=None, proba
     if ochered and not proba and otpravit_fn is None:
         _zapisat_tekst(ochered, tekst + '\n' + sejchas.astimezone(timezone.utc).strftime('%d.%m %H:%M UTC'))      # шлёт отдельный процесс (токен бота у него)
         _zapisat(fajl, novyj)
+        _direktoru(direktoru, soobshcheniya, sejchas)
         return 0
     if proba or otpravit_fn is None:
         pechat(tekst)
         if not proba:
+            _direktoru(direktoru, soobshcheniya, sejchas)
             _zapisat(fajl, novyj)              # печать = «доставлено» для ручного режима; в боевом режиме идёт ветка отправки
         return 10
     if otpravit_fn(tekst):
         _zapisat(fajl, novyj)
+        _direktoru(direktoru, soobshcheniya, sejchas)
         return 0
     return 2                                    # не доставлено: снимок прежний — завтра то же сообщение
 
@@ -278,6 +292,7 @@ def main(argv=None, get=None, sub=None, otpravit_fn=None, sejchas=None) -> int:
     ap.add_argument('--ochered', default=None, help='файл очереди: сообщение кладётся сюда, отправляет другой процесс (--otpravit-ochered)')
     ap.add_argument('--otpravit-ochered', default=None, help='только отправить файл очереди (Azure не читается); нужен --tg-token-file и --metka')
     ap.add_argument('--metka', default=None, help='файл с хешем последнего отправленного (для --otpravit-ochered)')
+    ap.add_argument('--direktoru', default=None, help='журнал директора: при одобрении (квота стала больше нуля) туда добавляется строка (Z158)')
     ap.add_argument('--proba', action='store_true', help='прочитать и показать, ничего не записывать и не отправлять')
     a = ap.parse_args(argv)
     if a.otpravit_ochered and not (a.tg_token_file and a.metka):
@@ -298,7 +313,7 @@ def main(argv=None, get=None, sub=None, otpravit_fn=None, sejchas=None) -> int:
             return O.otpravit(O.net_urllib, token, S._ekr(t), t)
     if a.otpravit_ochered:
         return otpravit_ochered(a.otpravit_ochered, a.metka, otpravit_fn)
-    return rabota(get, sub, a.state, sejchas or datetime.now(timezone.utc), None if a.ochered else otpravit_fn, a.proba, ochered=a.ochered)
+    return rabota(get, sub, a.state, sejchas or datetime.now(timezone.utc), None if a.ochered else otpravit_fn, a.proba, ochered=a.ochered, direktoru=a.direktoru)
 
 
 if __name__ == '__main__':
