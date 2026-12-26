@@ -152,7 +152,7 @@ def gpt_prirashchenie(c, gs, now):
     sost_zapisat(c, 'gpt_pred', dict(mesyac=gs['mesyac'], mes=mes))         # то же чтение из кэша даёт ту же сумму — прибавка 0, второй раз не считается
     if not prev:
         return 0.0
-    if prev.get('mes') != mes:
+    if prev.get('mes', mes) != mes:                                         # записи прежнего формата (без номера месяца) — тот же месяц: иначе один раз прирост «весь итог» (rab2 А2)
         return float(gs['mesyac'])
     return max(0.0, gs['mesyac'] - prev['mesyac'])
 

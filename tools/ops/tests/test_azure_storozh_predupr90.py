@@ -56,6 +56,12 @@ def test_servis_plana_90_procentov_po_schetu_azure(g):
     assert k5(g.tik(T0 + timedelta(minutes=1), [], servisy_schet=dict(ok=True, mesyac={4: POTOLOK_DOCINT * 0.95}))) == []
 
 
+def test_vyklyuchennyj_vladeltsem_servis_plana_molchit(g, monkeypatch):
+    """rab2 Q11: для сервиса плана (Document Intelligence) выключатель владельца работает так же, как для GPT."""
+    monkeypatch.setitem(POROGI, 'servisy_vkl', {'docint': False})
+    assert k5(g.tik(T0, [], servisy_schet=dict(ok=True, mesyac={4: POTOLOK_DOCINT * 0.95}))) == []
+
+
 def test_kartochka_v_bote_bez_deneg_s_knopkoj_porogov(g):
     r = g.tik(T0, [], **gpt(POTOLOK_GPT * 0.9))
     k = TE.razobrat(str(k5(r)[0]))

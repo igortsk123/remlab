@@ -71,6 +71,13 @@ def test_gpt_prirashchenie_summa_upala_a_mesyac_tot_zhe_nol_a_ne_ves_itog_zanovo
     assert G.gpt_prirashchenie(c, dict(ok=True, mesyac=15.0), T0 + timedelta(hours=2)) == 3.0       # дальше растёт от нового значения
 
 
+def test_gpt_prirashchenie_staraya_zapis_bez_nomera_mesyaca_ne_daet_skachka(tmp_path):
+    """rab2 А2: запись прежнего формата {mesyac} (до правки) — тот же месяц, а не «новый»: прирост 1,0, не весь итог 21,0."""
+    c = G.otkryt(str(tmp_path / 'g.sqlite'))
+    G.sost_zapisat(c, 'gpt_pred', dict(mesyac=20.0))
+    assert G.gpt_prirashchenie(c, dict(ok=True, mesyac=21.0), T0) == 1.0
+
+
 def test_gpt_prirashchenie_novyj_mesyac_tolko_pri_smene_nomera_mesyaca(tmp_path):
     c = G.otkryt(str(tmp_path / 'g.sqlite'))
     G.gpt_prirashchenie(c, dict(ok=True, mesyac=900.0), T0)                                          # 23.12.2026
