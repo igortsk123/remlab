@@ -13,6 +13,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -524,6 +525,37 @@ def _kabinet_send(port: int, method: str, path: str, body: bytes | None, cookie:
         c.close()
 
 
+def _logs_wait(name: str, need: list[str], timeout: float = 10.0, pause: float = 0.25) -> str:
+    """Журнал контейнера, дождавшись строк доступа. Caddy пишет строку ПОСЛЕ ответа, а после запроса на 16 МБ (отказ с разрывом) — с задержкой:
+    одно чтение `docker logs` сразу за запросом бывало пустым (CI main e8b1cbac5, 26.12, «журнал обращений пуст»). Опрос до `timeout`;
+    не дождались — отдаём что есть, и проверка в тесте падает, как раньше (пустой журнал ничего не доказывает)."""
+    end = time.monotonic() + timeout
+    while True:
+        r = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
+        text = r.stdout + r.stderr
+        if all(n in text for n in need) or time.monotonic() >= end:
+            return text
+        time.sleep(pause)
+
+
+def test_logs_wait_zhdet_stroku_i_ne_vydumyvaet(monkeypatch):
+    """Сам опрос (без docker): строка появилась на 4-м чтении — дождались; не появилась — вернули без неё (проверка теста останется красной)."""
+    vyvody = ["", "", "x /api/a", "x /api/a /api/b"]
+    chteniya = []
+
+    def fake_run(cmd, **kw):
+        chteniya.append(cmd)
+        out = vyvody[min(len(chteniya) - 1, len(vyvody) - 1)]
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert "/api/b" in _logs_wait("c", ["/api/a", "/api/b"], timeout=5, pause=0) and len(chteniya) == 4
+    chteniya.clear()
+    t0 = time.monotonic()
+    text = _logs_wait("c", ["/net/takoj"], timeout=0.4, pause=0.05)
+    assert "/net/takoj" not in text and len(chteniya) >= 2 and time.monotonic() - t0 < 5      # ждали, но не вечно
+
+
 def test_kabinet_body_cap_and_no_cookie_or_owner_key_in_log_on_real_caddy(need_docker, tmp_path):
     own, lk, adm = "OWNKEYsekret0123456789abcdefABCDEF0123", "LKkukaSEKRET.0123456789abcdef", "ADMkukaSEKRET.0123456789abcdef"
     st = Stand(tmp_path)
@@ -534,8 +566,7 @@ def test_kabinet_body_cap_and_no_cookie_or_owner_key_in_log_on_real_caddy(need_d
         assert _kabinet_send(st.port, "POST", "/api/lk/keys", b"{" + b" " * (900 * 1024) + b"}", f"lk_partner={lk}") == (200, "app")
         big = _kabinet_send(st.port, "POST", "/api/lk/keys", b"x" * (1024 * 1024 + 1), f"lk_partner={lk}")
         assert big[1] is None and big[0] in (413, "oborvano"), big            # до приложения не дошло
-        logs = subprocess.run(["docker", "logs", st.name], capture_output=True, text=True)
-        text = logs.stdout + logs.stderr
+        text = _logs_wait(st.name, ["/lk/zadaniya", "/admin/enter"])
         assert "/lk/zadaniya" in text and "/admin/enter" in text, "журнал обращений пуст — проверка ничего не доказывает"
         for s in (own, lk, adm, "OWNKEYsekret", "LKkukaSEKRET", "ADMkukaSEKRET"):
             assert s not in text, f"в журнал попал секрет входа {s[:6]}…"
@@ -581,8 +612,7 @@ def test_partner_api_v1_body_cap_and_no_key_in_log_on_real_caddy(need_docker, tm
         big = _send(st.port, "POST", "/api/partner/v1/plans", b"x" * (16 * 1024 * 1024 + 1), key)
         assert big[1] is None and big[0] in (413, "оборвано"), big          # до приложения не дошло
         assert _send(st.port, "GET", f"/api/partner/v1/plans/{plan}/vector", None, key) == (200, "app")
-        logs = subprocess.run(["docker", "logs", st.name], capture_output=True, text=True)
-        text = logs.stdout + logs.stderr
+        text = _logs_wait(st.name, ["/api/partner/v1/plans", "/api/partner/v1/plans/…/vector"])
         assert "/api/partner/v1/plans" in text, "журнал обращений пуст — проверка ничего не доказывает"
         assert "SEKRETKEY" not in text, "ключ партнёра попал в журнал"
         assert plan not in text and "/api/partner/v1/plans/…/vector" in text, "номер заказа партнёра попал в журнал"
