@@ -200,6 +200,7 @@ def test_shirokij_predel_cvetnosti_otkat_na_uzkij_esli_cveta_net_na_foto(tmp_pat
     assert abs(r['числа']['сдвиг'][2]) > P['sdvig_ab_uzkij'] and r['статус'] == K2.C.PROSHLA, r        # проверка не браковала — широкий остаётся
     r = K2.vypolnit(glb, foto, str(tmp_path / 'b.glb'), tur=tur, pcc=pcc_shirokij_brak)
     assert abs(r['числа']['сдвиг'][2]) <= P['sdvig_ab_uzkij'] + 1e-6 and r['числа']['paint_color_check']['итог'] == 'проверено', r
+    assert 'sdvig_ab_uzkij' in r['числа']['merki']['сдвиг']['сработавший_предел'] and r['числа']['merki']['сдвиг']['применённый'][2] == r['числа']['сдвиг'][2], r      # Z116 шаг 6а: в отчёте — узкий предел
     r = K2.vypolnit(glb, foto, str(tmp_path / 'c.glb'), tur=tur, pcc=lambda *a, **k: {'итог': 'брак', 'причины': [{'причина': 'везде'}]})
     assert abs(r['числа']['сдвиг'][2]) > P['sdvig_ab_uzkij'] and r['числа']['paint_color_check']['итог'] == 'брак', r      # узкий тоже брак — смысла нет, широкий остаётся
     b_fajla = CF.rgb_to_lab(np.asarray(CF.load_glb(str(tmp_path / 'c.glb'))[3])[:1, :1, :3])[0, 0, 2]

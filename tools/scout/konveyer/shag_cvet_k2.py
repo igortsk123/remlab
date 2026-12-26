@@ -5,7 +5,9 @@
   1. Главный материал — самый большой по площади цвет модели (не меньше `dolya_min` площади). Тёмные щели ящиков, металл и прочие цвета в него не входят и не меняются;
      цвета той же светлоты чуть дальше по цветности сдвигаются частично (мягкий край `ab_kraj`, Z116) — иначе после сдвига они остаются светлыми островами.
   2. Если на фото этот материал РОВНЫЙ (краска, без рисунка дерева и ткани), разброс тона внутри него на модели убирается — это полосы генератора. Рисунок на фото есть — не трогаем.
-  3. Сдвиг цвета материала по кадру при свете тура (тот же рисовальщик, что у листа) к светлым местам того же материала на фото; сняли кадр — поправили — проверили.
+  3. Сдвиг цвета материала по кадру при свете тура (тот же рисовальщик, что у листа) к основному цвету того же материала на фото (`etalon`='yadro': устойчивая медиана без бликов,
+     пересветов и глубоких теней; прежний способ «светлые места» — 'svetlye'); сняли кадр — поправили — проверили. В отчёт — `merki`: «без света» (цвет краски файла) и «тур 0,9»,
+     нужный сдвиг / применённый / сработавший предел (Z116 шаг 6).
      Кадр тура — перёд постановки (+z после forma): так покупатель открывает тур, а свет тура привязан к модели. Фото повёрнуто от переда дальше 60° — `ne_provereno`.
   4. Если под гранями главного материала на фото есть крупное сплошное пятно ДРУГОГО цвета, модель сверяется с фото и на нём (`pyatno_*`): не сошлось — брак.
 Меток частей у конвейера 2 нет, поэтому меряется и правится только главный материал, и это записано в паспорт. Мерка не прошла → `ne_proshla` «брак: цвет», файл идёт дальше;
@@ -45,6 +47,13 @@ DEFAULTS = {
     'sdvig_ab_uzkij': 12.0,  # прежний предел: к нему возврат, если на широком общая проверка «цвета нет на фото» браковала
     'ten_dl': 24.0,        # тень фото того же оттенка темнее материала не больше чем на столько L — вторым цветом не считается
     'pyatno_de': 15.0,     # и это брак, если модель на нём расходится с фото сильнее (ΔE); мягче de_ok — свет на больших гранях неровный
+    # Эталон цвета (Z116 шаг 6б, Астра § 2.1–2.4): «светлые места» (перцентили 60–90) на глянцевом фасаде и дереве — это блики и подсветка: светлее и бледнее самой краски
+    # (Маунт: L 68,3 / b 19,4 против основного цвета 62,9 / 25,4; шаг цвета осветлял модель на +9,2 L). 'yadro' — устойчивый основной цвет (медиана без пересветов, бликов и глубоких теней);
+    # 'svetlye' — прежний способ (возврат одним ключом, `dop` не нужен: P передаётся в vypolnit).
+    'etalon': 'yadro',
+    'yadro_mad': 1.5,      # ядро: светлота не дальше стольких MAD от медианы (блики и глубокие тени вне ядра)
+    'yadro_ab': 8.0,       # и цветность не дальше этого от медианы (блик бледнее краски)
+    'svetlee_foto': 5.0,   # запись «модель светлее фото» (без света): ΔL больше этого — отмечается в отчёте, статус не меняет
 }
 
 
@@ -189,6 +198,55 @@ def png_bystro(rgb: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
+def yadro_cveta(rgb: np.ndarray, R: dict, P: dict):
+    """Устойчивый основной цвет точек: Lab-медиана точек без пересвета, светлота не дальше `yadro_mad` MAD от медианы и цветность не дальше `yadro_ab` (блики, подсветка
+    и глубокие тени остаются вне ядра). → (Lab ядра, число точек без пересвета) или None — как `shag_cvet._svetlye`."""
+    import color_fidelity as CF
+    if len(rgb) < 30:
+        return None
+    ok = ~(rgb >= R['clip_max']).any(1)
+    if ok.sum() < 30:
+        return None
+    lab = CF.rgb_to_lab(rgb[ok])
+    med = np.median(lab, axis=0)
+    mad = max(1.4826 * float(np.median(np.abs(lab[:, 0] - med[0]))), 1.0)
+    yadro = (np.abs(lab[:, 0] - med[0]) < P['yadro_mad'] * mad) & (np.hypot(lab[:, 1] - med[1], lab[:, 2] - med[2]) < P['yadro_ab'])
+    if yadro.sum() < 30:
+        yadro = np.ones(len(lab), bool)
+    return np.median(lab[yadro], axis=0), int(ok.sum())
+
+
+def tochka_cveta(rgb: np.ndarray, R: dict, P: dict):
+    """Цвет, по которому сравниваются фото и модель: способ задаёт `P['etalon']`, у фото и у кадра тура — один и тот же."""
+    if P['etalon'] == 'svetlye':
+        return C._svetlye(rgb, R, C.DEFAULTS['win'])
+    return yadro_cveta(rgb, R, P)
+
+
+def mediana_po_ves(lab: np.ndarray, ves: np.ndarray) -> np.ndarray:
+    """Взвешенная по площади медиана каждой координаты Lab."""
+    out = []
+    for k in range(lab.shape[1]):
+        o = np.argsort(lab[:, k])
+        cum = np.cumsum(ves[o])
+        out.append(lab[o[min(int(np.searchsorted(cum, cum[-1] / 2)), len(o) - 1)], k])
+    return np.array(out, float)
+
+
+def predely_sdviga(nuzhnyj: np.ndarray, primenennyj: np.ndarray, P: dict) -> list:
+    """Какие пределы сдвига сработали: компонента, которую нужно было сдвинуть дальше, чем применено, названа ключом предела."""
+    nz, pr = np.asarray(nuzhnyj, float), np.asarray(primenennyj, float)
+    out = []
+    for i, (n, p) in enumerate(zip(nz, pr)):
+        if abs(n - p) <= 0.05:
+            continue
+        if i == 0:
+            out.append('sdvig_l_rovnaya' if n > 0 and P.get('sdvig_l_vverh', 0.0) > P['sdvig_l'] else 'sdvig_l')
+        else:
+            out.append('sdvig_ab')
+    return sorted(set(out))
+
+
 def merka(foto: np.ndarray, model: np.ndarray, P: dict) -> dict:
     d = model - foto
     dl, de = float(d[0]), float(np.sqrt((d ** 2).sum()))
@@ -211,6 +269,23 @@ def kadr_tura(glb: str, foto: str, yaw: float, el: float, px: int) -> np.ndarray
         if not st.get('ok'):
             raise RuntimeError('кадр тура не снят: ' + '; '.join(str(x) for x in st.get('notes', []))[:200])
         return np.array(Image.open(os.path.join(tmp, '_work', 'm', '0.png')).convert('RGB').resize((px, px)))
+
+
+def dve_merki(out_glb: str, V, F, ids: np.ndarray, plosh: np.ndarray, cel: np.ndarray, m_tur: dict, nuzhnyj: np.ndarray, sdvig: np.ndarray, predel: list, uzkij: bool, P: dict) -> dict:
+    """Две независимые мерки в отчёт (Z116 шаг 6а, Астра § 2.2): «без света» — цвет краски готового файла (медиана по площади граней главного материала, рендера нет)
+    против цвета фото; «тур» — кадр при свете тура 0,9 против цвета фото (мерка владельца, она и решает статус). И строка «нужный сдвиг / применённый / сработавший предел»."""
+    import color_fidelity as CF
+    _j, _b, _ii, tex2, _V, _F, uvc2 = CF.load_glb(out_glb)
+    fa2_lab = CF.rgb_to_lab(np.asarray(CF.face_colors(tex2, uvc2), np.uint8))
+    g = np.asarray(ids).astype(bool)
+    model = mediana_po_ves(fa2_lab[g], plosh[g])
+    bez = merka(cel, model, P)
+    bez['svetlee_foto'] = bool(bez['ΔL'] > P['svetlee_foto'])
+    predel = sorted(set(predel) | ({'sdvig_ab_uzkij'} if uzkij else set()))
+    return {'способ_эталона': P['etalon'], 'эталон_фото_Lab': [round(float(x), 1) for x in cel],
+            'без_света': {**bez, 'модель_Lab': [round(float(x), 1) for x in model]},
+            'тур_0.9': {k: m_tur[k] for k in ('ΔL', 'ΔE', 'ok')},
+            'сдвиг': {'нужный': [round(float(x), 1) for x in nuzhnyj], 'применённый': [round(float(x), 1) for x in sdvig], 'сработавший_предел': predel}}
 
 
 def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None, pcc=None, rol: str = '') -> dict:
@@ -248,7 +323,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
     pr_lab = CF.rgb_to_lab(pr)
     c_foto = np.median(pr_lab[obl], axis=0)
     mf = obl & v_materiale(pr_lab, c_foto, P)
-    svet_foto = C._svetlye(pr[mf], R, C.DEFAULTS['win'])
+    svet_foto = tochka_cveta(pr[mf], R, P)
     if svet_foto is None:
         return {'статус': C.NE_PROVERENO, 'причина': 'на фото мало светлых точек главного материала', 'числа': chisla}
     cel = np.asarray(svet_foto[0], float)
@@ -292,27 +367,30 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
             kadr = (tur or kadr_tura)(out_glb, foto, 0.0, el, PX)
         except Exception as e:  # noqa: BLE001 — сбой съёмки ≠ брак товара
             return {'статус': C.NE_PROVERENO, 'причина': f'кадр при свете тура не снят: {type(e).__name__}: {str(e)[:160]}', 'числа': chisla}
-        svet = C._svetlye(kadr[obl_p], R, C.DEFAULTS['win'])
+        svet = tochka_cveta(kadr[obl_p], R, P)
         if svet is None:
             return {'статус': C.NE_PROVERENO, 'причина': 'на кадре тура мало светлых точек материала', 'числа': chisla}
         mdl = np.asarray(svet[0], float)
         m = merka(cel, mdl, P)
-        ist.append({'сдвиг': [round(float(x), 1) for x in sdvig], 'ΔL': m['ΔL'], 'ΔE': m['ΔE']})
+        nuzhnyj = sdvig + (cel - mdl)                                  # сдвиг, который свёл бы этот кадр с фото, без пределов
+        sleduyushchij = ogranichit(nuzhnyj, P)
+        ist.append({'сдвиг': [round(float(x), 1) for x in sdvig], 'ΔL': m['ΔL'], 'ΔE': m['ΔE'], 'нужный': [round(float(x), 1) for x in nuzhnyj],
+                    'предел': predely_sdviga(nuzhnyj, sleduyushchij, P)})
         if luchshij is None or m['ΔE'] < luchshij[0]['ΔE']:
-            luchshij = (m, sdvig.copy(), kadr)
+            luchshij = (m, sdvig.copy(), kadr, nuzhnyj.copy(), ist[-1]['предел'])
         if m['ΔE'] <= P['de_ok'] * 0.6:
             break
-        sleduyushchij = ogranichit(sdvig + (cel - mdl), P)
         if np.allclose(sleduyushchij, sdvig, atol=0.5):
             break
         sdvig = sleduyushchij
-    m, sdvig, kadr = luchshij
+    m, sdvig, kadr, nuzhnyj, predel = luchshij
     zapisat(sdvig, CF.texture_png)
 
     def proverka_cveta():
         return (pcc or C._pcc_na_foto)(out_glb, foto, None, rol=rol, kamery=[(yaw, el, 0.0)])      # «цвета нет на фото» по всей модели, как в общем cvet: мерка одного материала полку-короб не видит
 
     pc = proverka_cveta()
+    uzkij_vzyat = False
     if pc.get('итог') == 'брак' and float(np.abs(sdvig[1:]).max()) > P['sdvig_ab_uzkij']:
         # Широкий предел цветности подгоняет главный цвет, но сдвиг один на всю краску: части другого оттенка уходят мимо фото (619522: ΔE 4,0 → 0,9, зато «цвета нет на фото» 15 %).
         # Раз общая проверка браковала — пробуем прежний узкий предел и берём его, если она на нём не браковала.
@@ -321,16 +399,18 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
         zapisat(uzkij, CF.texture_png)
         try:
             kadr_u = (tur or kadr_tura)(out_glb, foto, 0.0, el, PX)
-            svet_u = C._svetlye(kadr_u[obl_p], R, C.DEFAULTS['win'])
+            svet_u = tochka_cveta(kadr_u[obl_p], R, P)
         except Exception:  # noqa: BLE001 — сбой съёмки: остаётся широкий
             svet_u = None
         pc_u = proverka_cveta() if svet_u is not None else {}
         if svet_u is not None and pc_u.get('итог') != 'брак':
             m, sdvig, kadr, pc = merka(cel, np.asarray(svet_u[0], float), P), uzkij, kadr_u, pc_u
+            uzkij_vzyat = True
             ist.append({'сдвиг': [round(float(x), 1) for x in sdvig], 'ΔL': m['ΔL'], 'ΔE': m['ΔE'], 'причина': 'узкий предел: на широком paint_color_check — брак'})
         else:
             zapisat(sdvig, CF.texture_png)
     chisla.update(ΔL=m['ΔL'], ΔE=m['ΔE'], сдвиг=[round(float(x), 1) for x in sdvig], кадры=ist)
+    chisla['merki'] = dve_merki(out_glb, V, F, ids, plosh, cel, m, nuzhnyj, sdvig, predel, uzkij_vzyat, P)
     pyatno, brak_pyatna = pyatno_drugogo_cveta(obl, mf, int(P['pyatno_r']), ten_foto(pr_lab, c_foto, P)), ''
     dolya_p = float(pyatno.sum() / obl.sum())
     if dolya_p >= P['pyatno_dolya']:
