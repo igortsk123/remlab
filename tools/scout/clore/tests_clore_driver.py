@@ -1027,5 +1027,16 @@ D.NASTROJKI = nastrojki_s(chernyj_prichiny={'za_predel': [''], 'po_slovu': ['п�
 ok('пустая фраза причины (совпала бы со всем) не принимается — действуют прежние', D.nastrojki()['chernyj_prichiny'] == boevye['chernyj_prichiny'])
 D.NASTROJKI = BOEVYE_NASTROJKI
 
+# Z87 (26.12, приёмка r5, мутант «ослабить фильтр karantin_spisok»): «только белые» — белая машина из КАРАНТИНА не берётся; без флага карантин — как раньше, лишь когда чистых нет
+pb = tempfile.mkdtemp(prefix='cd-')
+open(os.path.join(pb, 'belyj-spisok.txt'), 'w', encoding='utf-8').write('# id\tдата\tчем проверен\n3\t13.12 10:00\tпроверена\n4\t13.12 10:00\tпроверена\n')
+open(os.path.join(pb, 'karantin-spisok.txt'), 'w', encoding='utf-8').write('# id\tдата\tпричина\n3\t13.12 10:00\tмашина замолчала\t11\n')
+s3, s4 = server(3, cena=3), server(4, cena=4)
+ids = lambda r: [s['id'] for s in r]  # noqa: E731
+ok('только белые: белая из карантина не берётся, чистая белая — да', ids(D.vybrat_servery([s3, s4], 3, papka=pb, tolko_belye=True)) == [4])
+ok('только белые: в наличии одна белая, и та в карантине, — машины нет (запасного входа нет)', D.vybrat_servery([s3], 3, papka=pb, tolko_belye=True) == [] and D.vybrat_server([s3], papka=pb, tolko_belye=True) is None)
+ok('без флага: чистая есть — карантин не берём; чистых нет — карантин как прежде', ids(D.vybrat_servery([s3, s4], 3, papka=pb, tolko_belye=False)) == [4] and ids(D.vybrat_servery([s3], 3, papka=pb, tolko_belye=False)) == [3])
+ok('не белая (id 9) при «только белые» отсеяна, даже дешёвая', D.vybrat_servery([server(9, cena=1)], 3, papka=pb, tolko_belye=True) == [])
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

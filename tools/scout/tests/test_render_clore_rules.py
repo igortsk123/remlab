@@ -146,6 +146,21 @@ assert not any(a[0] == 'extend' for a in acts), 'выше max_rental_h не пр
 nocash, acts = stepS(s1, 100, last_order_at=T + 100 * MIN, spent_hour_usd=0.9)
 assert [a[0] for a in acts] == ['say'] and nocash['orders'][0]['paid_h'] == 2 and nocash['orders'][0]['lease_until'] == T + 120 * MIN, 'потолок в час: не продлили — конец не уходит за оплаченное'
 
+# Z87 (приёмка r5, мутанты): оплаченный срок — ПРОДЛЁННЫЙ (paid_h), не начальный rental_hours
+assert CR.paid_s({'paid_h': 3}, R) == 3 * 3600 and CR.paid_s({}, R) == R['rental_hours'] * 3600
+ext = {'seq': 1, 'orders': [{'tag': 'p', 'ordered_at': T, 'ready_at': T + 6 * MIN, 'seen_at': T + 149 * MIN, 'lease_until': T + 160 * MIN, 'paid_h': 3}]}
+assert CR.live(ext, R, T + 150 * MIN, 600) is not None, 'продлён до 3 ч: на 150-й минуте заказ живой (по начальным 2 ч он бы уже кончился)'
+assert CR.live({'orders': [{**ext['orders'][0], 'paid_h': 2}]}, R, T + 150 * MIN, 600) is None, 'не продлён: на 150-й минуте 2 ч прошли'
+fresh, acts = stepS(ext, 150, last_order_at=T + 150 * MIN)
+assert not any(a[0] in ('order', 'cancel') for a in acts) and len(fresh['orders']) == 1, 'продлённая машина считается годной: второй заказ Clore не нужен, её не снимают'
+
+# победитель гонки: прямой тест — в одну минуту решает отметка готовности, в разных минутах — кто раньше увиден
+assert CR.winner_of([]) is None
+assert CR.winner_of([{'who': 'salad', 'seen': T, 'mark': T + 50}, {'who': 'c1', 'seen': T + 20, 'mark': T + 10}]) == 'c1', 'увидели в одну минуту: раньше отметка'
+assert CR.winner_of([{'who': 'c1', 'seen': T + 20, 'mark': T + 10}, {'who': 'salad', 'seen': T, 'mark': T + 50}]) == 'c1', 'порядок проверки площадок ничего не значит'
+assert CR.winner_of([{'who': 'salad', 'seen': T, 'mark': T + 50}, {'who': 'c1', 'seen': T + 70, 'mark': T + 5}]) == 'salad', 'в разных минутах — кто раньше увиден, отметка не спасает'
+assert CR.winner_of([{'who': 'a', 'seen': T}, {'who': 'b', 'seen': T + 30}]) == 'a', 'отметок нет — раньше увиденный'
+
 # CPU нет нигде: задание без живой площадки ждёт (None), на процессор не уходит
 assert CR.assign({'j': {'machine': None, 'done': False, 'since': T}}, [], T + 10 ** 6) == {}
 print('passed: гонка, аренда, потолки, захват')
