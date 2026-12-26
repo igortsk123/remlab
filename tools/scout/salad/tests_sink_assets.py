@@ -174,7 +174,11 @@ def main() -> int:
     check(call('DELETE', f'/prefix/renderassets/{sha(a)[:2]}/{sha(a)}')[0] == 204 and not os.path.exists(p) and R._ASSETS['bytes'] == before - len(a), 'DELETE файла ассета освобождает счётчик')
     check(call('DELETE', f'/prefix/renderassets/{sha(a)[:2]}/{sha(a)}')[0] == 404, 'повторный DELETE — 404')
     check(call('DELETE', f'/prefix/renderassets/{sha(big)[:2]}')[0] == 400 and call('DELETE', '/prefix/renderassets')[0] == 400, 'шард и весь префикс — 400')
-    check(call('DELETE', f'/prefix/renderassets/{sha(big)[:2]}/{"0" * 64}')[0] == 400, 'имя не из этого шарда — 400')
+    # чужой шард берём так, чтобы он НЕ был «00»: имя из одних нулей начинается на «00» — для шарда «00» оно СВОЁ (404, не 400). Раньше шард брали по случайному `big`: хеш на «00»
+    # (1 из 256 прогонов) — и проверка падала сама по себе, без ошибки в коде (CI main 26.12, Z113)
+    chuzhoj = 'ff' if sha(big)[:2] != 'ff' else 'fe'
+    check(call('DELETE', f'/prefix/renderassets/{chuzhoj}/{"0" * 64}')[0] == 400, 'имя не из этого шарда — 400')
+    check(call('DELETE', f'/prefix/renderassets/00/{"0" * 64}')[0] == 404, 'имя из этого шарда, но файла нет — 404 (одно и то же при любом случайном содержимом)')
     check(os.path.isfile(pb), 'остальные ассеты целы')
     check(R._ASSETS['bytes'] == R._prefix_walk([R.ASSET_PREFIX]), 'счётчик сходится с диском после уборки')
 
