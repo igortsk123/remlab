@@ -74,6 +74,48 @@ def adres_originala(tovar: dict, foto_kataloga: str | None) -> str | None:
     return f'{kadry[0].group(1)}{kadry[0].group(2)}.png' if kadry else None
 
 
+def adresa_kadrov(tovar: dict, predel: int = 8) -> list:
+    """Адреса оригиналов всех кадров MCP по порядку, без повторов (одна метка — один кадр)."""
+    out, vidno = [], set()
+    for u in tovar.get('images') or []:
+        m = KARTINKA.match(u or '')
+        if m and m.group(2) not in vidno:
+            vidno.add(m.group(2))
+            out.append(f'{m.group(1)}{m.group(2)}.png')
+    return out[:predel]
+
+
+def vybrat_kadr(tovar: dict, foto_kataloga: str | None, kachat=skachat, pravila: dict | None = None) -> tuple:
+    """Правило владельца Z99 к6-10 (`rules/foto-krupnoe.json`): самый крупный кадр MCP с родной прозрачностью или чистым фоном, длинная сторона не меньше порога.
+    → (адрес, байты или None, пояснение). Правило выключено — прежний выбор (`adres_originala`), байты не качаются. Годного кадра нет — прежний выбор + причина
+    (`foto_melkoe` / `net_chistogo_kadra` / `net_foto`) в пояснении: дальше решает ворота товара, а не тихая подмена."""
+    from PIL import Image
+
+    from . import foto_krupnoe as FK
+    from . import klass_foto as KF
+    r = pravila or FK.pravila()
+    staryj = adres_originala(tovar, foto_kataloga)
+    if not r['enabled']:
+        return staryj, None, {'pravilo': 'выключено'}
+    adresa = adresa_kadrov(tovar)
+    skachano, kadry = {}, []
+    for i, u in enumerate(adresa):
+        try:
+            b = kachat(u)
+            with Image.open(io.BytesIO(b)) as im:
+                im.load()
+                kl, pochemu, _ = KF.klass(im, im)
+                kadry.append({'i': i, 'size': im.size, 'klass': kl, 'pochemu': pochemu})
+            skachano[u] = b
+        except Exception as e:  # noqa: BLE001  один кадр не открылся — остальные идут дальше
+            print('кадр не прочитан:', u[-40:], repr(e)[:100], flush=True)
+    v = FK.vybrat(kadry, r)
+    info = {'pravilo': 'крупное фото', 'prichina': v['prichina'], 'tekst': v['tekst'], 'staryj': staryj}
+    if v['i'] is None:
+        return staryj, skachano.get(staryj), info
+    return adresa[v['i']], skachano[adresa[v['i']]], info
+
+
 def iz_kataloga(nomera: list) -> dict:
     """{номер: (ссылка на товар в магазине, главное фото каталога)} — только чтение базы DEV."""
     import catalog_items as CI
@@ -127,10 +169,14 @@ def dokachat(nomera: list, kesh: str, katalog=iz_kataloga, mcp=mcp_tovar, kachat
                 raise LookupError('нет в каталоге')
             ssylka, foto = stroki[n]
             iz_mcp = n.split(':', 1)[0] in mcp_shops
-            url = adres_originala(mcp(slug_iz(ssylka)), foto) if iz_mcp else foto
+            pravilo, b = {}, None
+            if iz_mcp:
+                url, b, pravilo = vybrat_kadr(mcp(slug_iz(ssylka)), foto, kachat)
+            else:
+                url = foto
             if not url:
                 raise LookupError('нет адреса фото')
-            b = kachat(url)
+            b = b or kachat(url)
             im = Image.open(io.BytesIO(b))
             im.verify()
             ext = {'PNG': 'png', 'JPEG': 'jpg', 'WEBP': 'webp'}[im.format]
@@ -138,7 +184,7 @@ def dokachat(nomera: list, kesh: str, katalog=iz_kataloga, mcp=mcp_tovar, kachat
             with open(dst + '.tmp', 'wb') as f:
                 f.write(b)
             os.replace(dst + '.tmp', dst)
-            otkuda[n] = {'url': url, 'istochnik': 'MCP' if iz_mcp else 'фид магазина', 'razmer': list(Image.open(dst).size), 'bajt': len(b)}
+            otkuda[n] = {'url': url, 'istochnik': 'MCP' if iz_mcp else 'фид магазина', 'razmer': list(Image.open(dst).size), 'bajt': len(b), **({'foto_pravilo': pravilo} if pravilo else {})}
             skolko += 1
         except Exception as e:  # noqa: BLE001  один товар не должен ронять страницу
             print('оригинал фото не скачан:', n, repr(e)[:150], flush=True)
