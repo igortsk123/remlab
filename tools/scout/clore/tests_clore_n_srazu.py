@@ -68,13 +68,14 @@ sreda()
 ok('предел развёртывания: не задан — None', D.zagruzka_max_min_sredy() is None)
 sreda(CLORE_ZAGRUZKA_MAX_MIN='30')
 ok('предел развёртывания 30', D.zagruzka_max_min_sredy() == 30.0)
-for plohoe in ('2', '120', 'много'):
+ok('предел развёртывания 90 допустим (холодные машины качают образ 10 ГиБ при 2–13 МБ/с)', (sreda(CLORE_ZAGRUZKA_MAX_MIN='90'), D.zagruzka_max_min_sredy())[1] == 90.0)
+for plohoe in ('2', '300', 'много'):
     sreda(CLORE_ZAGRUZKA_MAX_MIN=plohoe)
     try:
         D.zagruzka_max_min_sredy()
         ok(f'предел {plohoe!r} — ошибка', False)
     except ValueError:
-        ok(f'предел {plohoe!r} — ошибка (5…60 мин)', True)
+        ok(f'предел {plohoe!r} — ошибка (5…120 мин)', True)
 sreda()
 ok('предел среды подключён в замер с заменой (zapusk_seriya)', 'zagruzka_max_min_sredy()' in inspect.getsource(D.zapusk_seriya))
 print(f'проверок {bylo}, ошибок {oshibok}')

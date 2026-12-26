@@ -370,8 +370,8 @@ def zagruzka_max_min_sredy() -> float | None:
     if not s:
         return None
     v = float(s)
-    if not 5 <= v <= 60:
-        raise ValueError(f'{SREDA_ZAGRUZKA_MIN}={s!r}: от 5 до 60 минут')
+    if not 5 <= v <= 120:
+        raise ValueError(f'{SREDA_ZAGRUZKA_MIN}={s!r}: от 5 до 120 минут')
     return v
 
 
