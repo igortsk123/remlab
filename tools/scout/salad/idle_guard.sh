@@ -41,7 +41,7 @@ if [ -n "${SALAD_API_KEY:-}" ]; then
   ORPHANS=$("$PY" "$HERE/../../ops/salad_live.py" --stop-orphans 2>&1); ORPHANS_RC=$?
   [ -n "$ORPHANS" ] && log "$ORPHANS"
   case $ORPHANS_RC in
-    3) bash "$ALERT" "Пересчёты на Salad: программа умерла, а машины остались — погасил. $ORPHANS" || true ;;
+    3) bash "$ALERT" "Остановил забытую платную машину Salad: программа, которая её запускала, умерла, а машина осталась. Платить за неё перестали — от вас ничего не нужно." || true ;;   # подробности (группа, причина) — только в журнал выше ($ORPHANS, строка log), не в Telegram (Z102, spisok.md)
     5) bash "$ALERT" "🔴 Пересчёты на Salad: брошенная группа не принимает «стоп», идёт оплата — проверьте портал Salad. $ORPHANS" || true ;;
   esac
 fi

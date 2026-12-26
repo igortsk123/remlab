@@ -35,7 +35,16 @@ INTERNAL = [
     'remlab каталог 2026-12-18: прогон С ОШИБКАМИ, 18:28 UTC\nWARN:disk_grow: внутри дайджеста — не маршрут\nFAIL: stock_check',
     'remlab каталог 2026-12-21: прогон ок, 10:55 UTC',
     'remlab каталог 2026-12-21: прогон с предупреждениями, 17:58 UTC',
+    # Z102 (26.12, живая проверка rab2): тексты ДОСЛОВНО из alert-sent.log за 02–26.12
+    '❗ CI всё ещё красный 2,3 ч: scout-render: Run python tools/scout/tests/test_rule_switch_guard.py · коммит e881f6b3 · с 02.12 12:08 по Лондону.',
+    'Машина рендера выключена: 20 мин без заказов (автостоп). Сегодня потрачено $0.19.',
+    'Render machine stopped: 20 min idle (auto-stop). Spent today $0.19.',
+    '❗ Машина рендера пропала (статус Salad: stopped). Пробую включить заново (1 из 2).',
+    '❗ Машина рендера пропала (статус Salad: stopped). Пробую включить заново (2 из 2).',
+    '❗ Render machine disappeared (Salad status: stopped). Restarting (1 of 2).',
+    'remlab: долгие тесты этажей упали (rc=3), лог — tools/scout/nightly.log',
 ]
+OWNER_SALAD = 'Остановил забытую платную машину Salad: программа, которая её запускала, умерла, а машина осталась. Платить за неё перестали — от вас ничего не нужно.'
 OWNER = [
     # владельцу: каталог — ОДНО сообщение от прод-сторожа (без имён шагов); фид и ссылка — одно сообщение раз в сутки; stock_check — без номеров
     'Каталог не обновился полностью за 2026-12-21: часть обновления не прошла. Разбирает директор — от вас ничего не нужно.\nWARN:disk_grow внутри — не маршрут',
@@ -45,7 +54,15 @@ OWNER = [
     'Диск сервера сайта занят на 82% (порог 80%), свободно 7 ГБ. С прошлого напоминания не растёт: свободно по-прежнему 7 ГБ.',
     'Меши: приёмник результатов не в порядке с 21.12 11:00 — приёмник недоступен',
     '❗ Сторож рендер-машины: контроллер не отмечался больше 10 мин — погасил render-4090',
-    'Пересчёты на Salad: программа умерла, а машины остались — погасил.',
+    OWNER_SALAD,
+    # ± контроль (Z102, 26.12): рядом по смыслу, но владельцу ДОЛЖНО идти — итог серии, «не прогрелась», потолок, предел работы, «готова»
+    '❗ Машина рендера пропала и не поднялась за 2 попытки — выключаю, рендер идёт на запасном CPU.',
+    '❗ Машина рендера не прогрелась за 25 мин — выключаю, чтобы не платить зря. Рендер идёт на CPU. Причина: машина не дошла до готовности (статус Salad: stopped).',
+    '❗ Машина рендера выключена: дневной потолок $2.00 (потрачено $2.01).',
+    'Машина рендера выключена: проработала подряд 240 мин (предел). Включить снова — /render_on.',
+    'Машина рендера выключена (остановка подтверждена). Сегодня потрачено $0.19.',
+    'CI красный у соседнего проекта: не наш маршрут',
+    'remlab: ночные тесты прошли',
     '✅ Машина рендера готова, фото считается ~15–30 с',
     'Заявка #5: клиент подключил Телеграм ✓',
 ]
@@ -112,6 +129,22 @@ rc, calls, dlog, sent, d = run('nolog', '✅ CI снова зелёный · ж�
 check('журнал директора не пишется — сообщение идёт в Telegram, не теряется',
       rc == 0 and calls != '' and 'TG ok' in sent and 'журнал директора не пишется' in read(os.path.join(d, 'refresh-alert.log')), (rc, calls))
 
+# Z102 (26.12): маршрут привязан к НАСТОЯЩИМ текстам кода, а не только к образцам из журнала — поменяют слова в render_machine / idle_guard, а маршрут не узнает
+sys.path.insert(0, os.path.join(SCOUT, 'render_gpu'))
+import render_machine as RM  # noqa: E402
+for lang in ('ru', 'en'):
+    fmt = dict(min=20, spent=0.19, cap=2.0, st='stopped', n=1, max=2, why='машина не дошла до готовности')
+    for k, to_dir in (('stop_idle', True), ('lost', True), ('gave_up', False), ('stop_warmup', False), ('stop_cap', False), ('stop_maxrun', False), ('warm', False)):
+        t = RM.tr(k, lang, **fmt)
+        rc, calls, dlog, sent, _ = run(f'rm-{k}-{lang}', t)
+        check(f'render_machine «{k}» ({lang}): ' + ('директору' if to_dir else 'владельцу'),
+              rc == 0 and ((calls == '' and t in dlog) if to_dir else (calls != '' and dlog == '')), (rc, calls, dlog))
+guard = open(os.path.join(SCOUT, 'salad', 'idle_guard.sh'), encoding='utf-8').read()
+salad_ln = [ln for ln in guard.splitlines() if 'Остановил забытую платную машину Salad' in ln]
+check('idle_guard: владельцу — слова образца про забытую машину Salad, без группы и кодов (подробности $ORPHANS — только в журнале)',
+      len(salad_ln) == 1 and OWNER_SALAD in salad_ln[0] and '$ORPHANS' not in salad_ln[0].split('#')[0], salad_ln)
+rc, calls, dlog, sent, _ = run('salad-new', OWNER_SALAD)
+check('текст idle_guard — владельцу (не маршрут директору)', rc == 0 and calls != '' and dlog == '')
 print('ИТОГ:', 'зелёно' if not fails else f'{fails} FAIL')
 if not fails:
     shutil.rmtree(BASE, ignore_errors=True)

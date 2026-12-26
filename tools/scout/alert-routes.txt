@@ -1,10 +1,14 @@
 # Z102 (владелец TG 3856/3857): кому идёт сообщение alert.sh. Колонки через TAB: адресат · регулярное выражение (ERE bash, по НАЧАЛУ текста) · откуда.
 # `director` — не в Telegram, а строкой в ~/.local/state/remlab/trevogi-direktora.log (читает обход директора). Нет подходящей строки — владельцу, как раньше.
 # Новое внутреннее сообщение — строка сюда (владельцу — только то, что он может решить сам: сайт, деньги Salad, каталог, диск сервера сайта, заявки).
-director	^❗ CI красный|^✅ CI снова зелёный	tools/ops/ci_watch.py
+director	^❗ CI (всё ещё )?красный|^✅ CI снова зелёный	tools/ops/ci_watch.py
 director	^(❗ )?(WARN:disk_|диск pakardev|перенос логов на HDD)	tools/ops/logs_archive.py, disk_guard.py
 director	^Туры после выкладки демо	tools/ops/tour-reissue.sh
 director	^⚠️ правила: просрочено	tools/ops/rules_guard.py
 director	^(Меши: окно дешёвого тарифа|Пульс мешей)	tools/scout/salad/batch_window.sh, money_guard.py
 # 22.12 (директор, Z102 ❓1): каталог — ОДНО сообщение владельцу от прод-сторожа (infra/server/scripts/catalog-watchdog.sh, без имён шагов); сводка DEV о том же прогоне — директору
 director	^remlab каталог [0-9]{4}-[0-9]{2}-[0-9]{2}: прогон	tools/scout/refresh_digest.py
+# 26.12 (Z102, живая проверка rab2): рутина машины рендера — директору; владельцу остаётся «готова», «лимит», «не прогрелась» и ОДНО итоговое «пропала и не поднялась» (попытки 1 из N — промежуточные); ночные тесты — директору
+director	^(Машина рендера выключена: [0-9]+ мин без заказов|Render machine stopped: [0-9]+ min idle)	tools/scout/render_gpu/render_machine.py (stop_idle)
+director	^(❗ Машина рендера пропала \(статус|❗ Render machine disappeared \()	render_machine.py (lost: попытка N из M)
+director	^remlab: долгие тесты этажей упали	tools/ops/dolgie-testy.sh
