@@ -3,8 +3,8 @@
 # Контейнеры стенда без выхода наружу, поэтому токен бота в контейнер НЕ кладём: сервер пишет исходящие в файл (LK_TG_OUTBOX), а мост
 # `lk-tg-most.py` (служба remlab-stend-lk-most на машине; токен — только в /etc/remlab-lk-most/token) шлёт их в Telegram и приносит /start и контакты (getUpdates).
 # Режимы:
-#   proba    — по умолчанию; ничего не меняет: что уже есть (имена в stend.env, токен, юнит), есть ли в выпуске стенда код ящика (коммит $OUTBOX_SHA).
-#   vypolnit — 0) выпуск стенда содержит коммит ящика, иначе ОТКАЗ (без него переменные бесполезны); 1) бэкап stend.env; 2) дописать только отсутствующие
+#   proba    — по умолчанию; ничего не меняет: что уже есть (имена в stend.env, токен, юнит), есть ли в выпуске стенда код ящика (LK_TG_OUTBOX в $OUTBOX_FILE применённого выпуска).
+#   vypolnit — 0) выпуск стенда содержит код ящика (LK_TG_OUTBOX в $OUTBOX_FILE), иначе ОТКАЗ (без него переменные бесполезны); 1) бэкап stend.env; 2) дописать только отсутствующие
 #              LK_TG_OUTBOX, LK_TG_BOT, LK_TG_WEBHOOK_SECRET (случайный; LK_TG_TOKEN в stend.env не кладём); 3) токен в /etc/remlab-lk-most/token (640 root:remlab-test);
 #              4) мост в /opt/remlab-test/infra/test-env/ и юнит remlab-stend-lk-most (на 240 мин, сам выходит); 5) `stend.sh obnovit app`, ждёт здоровья;
 #              6) проверка: имена переменных в app есть (значения не печатаем), LK_TG_TOKEN в app нет, мост в журнале назвал бота. Повтор безопасен.
@@ -15,7 +15,7 @@ cd /
 
 MODE="${1:-proba}"
 TS=$(date +%Y%m%d-%H%M%S)-$$
-OUTBOX_SHA=9ac1f306b                      # коммит «ящик исходящих» (lib/lk/tg-bot.ts): без него в app LK_TG_OUTBOX не читается
+OUTBOX_FILE=lib/lk/tg-bot.ts              # код «ящика исходящих»: без LK_TG_OUTBOX в этом файле выпуска app переменную не читает (проверка по содержимому, не по хешу коммита)
 OUTBOX_PUT=/app/data/trial/lk-tg-outbox.jsonl
 BOT_NAME=Remlabenter_bot
 IMYA=(LK_TG_OUTBOX LK_TG_BOT LK_TG_WEBHOOK_SECRET)
@@ -64,7 +64,7 @@ as_stend() {
 }
 est() { local n=0; [ -f "$ENVF" ] && n=$(grep -c "^$1=." "$ENVF" || true); echo "${n:-0}"; }   # 1 — имя задано непустым (значение не читаем)
 primenen() { python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["sha"])' "$APPLIED" 2>/dev/null || true; }
-vypusk_s_yashchikom() { local t; t=$(primenen); [ -n "$t" ] && as_who git -C "$REPO" merge-base --is-ancestor "$OUTBOX_SHA" "$t" 2>/dev/null; }
+vypusk_s_yashchikom() { local t src; t=$(primenen); [ -n "$t" ] || return 1; src=$(as_who git -C "$REPO" show "$t:$OUTBOX_FILE" 2>/dev/null) || return 1; [[ "$src" == *LK_TG_OUTBOX* ]]; }
 app_zdorov() { as_stend "$STEND_SH" zdorove </dev/null >/dev/null 2>&1; }
 zhdat_zdorovya() { local i; for i in $(seq 1 24); do app_zdorov && return 0; sleep "${LKBOT_PAUZA_S:-5}"; done; return 1; }
 v_app() { as_stend "$STEND_SH" exec app sh -c "$1" </dev/null 2>/dev/null; }   # печатает только то, что просит команда (имена, «есть/нет»)
@@ -78,8 +78,8 @@ proverit() {
   log "  токен-источник $TOKSRC: $([ -s "$TOKSRC" ] && echo "есть, $(wc -c < "$TOKSRC") знаков" || echo нет)"
   log "  токен моста $TOKF: $([ -s "$TOKF" ] && echo есть || echo нет)"
   log "  мост в /opt: $([ -f "$OPT/lk-tg-most.py" ] && echo есть || echo нет); юнит: $([ -f "$SYSD/$UNIT.service" ] && echo есть || echo нет); активен: $(systemctl is-active "$UNIT" 2>/dev/null || true)"
-  if vypusk_s_yashchikom; then log "  выпуск стенда $(primenen | cut -c1-9): код ящика ($OUTBOX_SHA) внутри"
-  else log "  выпуск стенда ($(primenen | cut -c1-9)): кода ящика ($OUTBOX_SHA) НЕТ — сперва влить в main и выпустить стенд, иначе vypolnit откажет"; fi
+  if vypusk_s_yashchikom; then log "  выпуск стенда $(primenen | cut -c1-9): код ящика (LK_TG_OUTBOX в $OUTBOX_FILE) внутри"
+  else log "  выпуск стенда ($(primenen | cut -c1-9)): кода ящика (LK_TG_OUTBOX в $OUTBOX_FILE) НЕТ — сперва влить в main и выпустить стенд, иначе vypolnit откажет"; fi
   app_zdorov && log "  app стенда здоров" || log "  app стенда НЕ здоров"
 }
 
@@ -185,7 +185,7 @@ case "$MODE" in
   proba) proverit;;
   vypolnit)
     proverit
-    vypusk_s_yashchikom || fail "выпуск стенда без кода ящика ($OUTBOX_SHA) — влить в main и выпустить стенд, потом повторить"
+    vypusk_s_yashchikom || fail "выпуск стенда без кода ящика (LK_TG_OUTBOX в $OUTBOX_FILE) — влить в main и выпустить стенд, потом повторить"
     app_zdorov || fail "app стенда не здоров"
     [ -s "$TOKSRC" ] || fail "нет токена бота ($TOKSRC) — stend.env не менял"
     shag_env; shag_most; shag_app; shag_proverka;;

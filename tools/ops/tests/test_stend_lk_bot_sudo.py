@@ -56,7 +56,15 @@ esac
     _x(fb / "journalctl", f"#!/bin/sh\n[ -f {st}/net-bota ] || echo '[lk-most] бот: @Remlabenter_bot; живу 240 мин'\nexit 0\n")
     _x(fb / "git", """#!/bin/sh
 [ "$1" = -C ] && shift 2
-case "$1" in merge-base) [ "$LKBOT_S_YASHCHIKOM" = 1 ] && exit 0; exit 1;; esac
+case "$1" in
+  show)
+    [ "$2" = "$LKBOT_SHA:lib/lk/tg-bot.ts" ] || exit 128
+    case "$LKBOT_S_YASHCHIKOM" in
+      1) echo 'export const lkTgOutbox = () => process.env.LK_TG_OUTBOX;';;
+      0) echo 'export const lkTgToken = () => process.env.LK_TG_TOKEN;';;
+      *) exit 128;;
+    esac;;
+esac
 exit 0
 """)
     (k / "etc/systemd/system").mkdir(parents=True)
@@ -68,8 +76,8 @@ exit 0
             "zhurnal": k / "home/pakar/remlab-logs/T-20261225-proverka/z148/stend-lk-bot-sudo.log"}
 
 
-def run(m, *args, yashchik="1"):
-    env = {**os.environ, "LKBOT_TEST": "1", "LKBOT_KOREN": str(m["k"]), "PATH": f"{m['fb']}:{os.environ['PATH']}", "LKBOT_S_YASHCHIKOM": yashchik, "LKBOT_ZHDAT_S": "0", "LKBOT_PAUZA_S": "0"}
+def run(m, *args, yashchik="1", sha=NEW):
+    env = {**os.environ, "LKBOT_TEST": "1", "LKBOT_KOREN": str(m["k"]), "PATH": f"{m['fb']}:{os.environ['PATH']}", "LKBOT_S_YASHCHIKOM": yashchik, "LKBOT_SHA": sha, "LKBOT_ZHDAT_S": "0", "LKBOT_PAUZA_S": "0"}
     return subprocess.run(["bash", str(SKRIPT), *args], capture_output=True, text=True, env=env, timeout=120)
 
 
@@ -134,6 +142,21 @@ def test_vypolnit_bez_koda_yashchika_v_vypuske_otkaz_i_nichego_ne_menyaet(mir):
     r = run(mir, "vypolnit", yashchik="0")
     assert r.returncode == 1 and "без кода ящика" in r.stdout
     assert snimok(mir) == do
+
+
+def test_vypolnit_vypusk_bez_fajla_tg_bot_otkaz_i_nichego_ne_menyaet(mir):
+    do = snimok(mir)
+    r = run(mir, "vypolnit", yashchik="net-fajla")
+    assert r.returncode == 1 and "без кода ящика" in r.stdout
+    assert snimok(mir) == do
+
+
+def test_vypolnit_proverka_po_soderzhimomu_hesh_vypuska_lyuboj(mir):
+    novyj = "b" * 40
+    (mir["k"] / "mnt/test-sreda/stend/state/applied.json").write_text(f'{{"sha": "{novyj}"}}')
+    r = run(mir, "vypolnit", sha=novyj)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert znach(mir, "LK_TG_OUTBOX") == "/app/data/trial/lk-tg-outbox.jsonl"
 
 
 def test_vypolnit_bez_tokena_otkaz_do_pravki_env(mir):
