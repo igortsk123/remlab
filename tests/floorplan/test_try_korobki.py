@@ -178,17 +178,18 @@ def test_tovar_v_nalichii_s_mertvym_foto_korobka_seraya():
     sql = K.sql_rolej(log=lambda m: None)
     assert PROD in sql and 'photo_alive' in sql                                   # одно условие, не копия: запрос ролей берёт его из catalog_rules
     db = sqlite3.connect(':memory:')
-    db.execute('create table products (cat_role text, in_stock int, image_url_hd text, image_url text, photo_alive int)')
-    db.executemany('insert into products values (?,?,?,?,?)', [
-        ('диван', 1, 'http://x/1.jpg', None, None),               # фото не проверяли — показываем (NULL не блокирует)
-        ('шкаф', 1, 'http://x/2.jpg', None, 0),                   # в наличии, фото МЕРТВО — не показываем
-        ('стол обеденный', 1, '', '', 1),                          # адреса фото нет
-        ('стул', 0, 'http://x/4.jpg', None, 1),                   # не в наличии
-        ('пуф', 1, '', 'http://x/5.jpg', 1)])                     # только превью, живое — показываем
+    db.execute('create table products (cat_role text, in_stock int, image_url_hd text, image_url text, photo_alive int, status text)')
+    db.executemany('insert into products values (?,?,?,?,?,?)', [
+        ('диван', 1, 'http://x/1.jpg', None, None, 'active'),     # фото не проверяли — показываем (NULL не блокирует)
+        ('шкаф', 1, 'http://x/2.jpg', None, 0, 'active'),         # в наличии, фото МЕРТВО — не показываем
+        ('стол обеденный', 1, '', '', 1, 'active'),                # адреса фото нет
+        ('стул', 0, 'http://x/4.jpg', None, 1, 'active'),         # не в наличии
+        ('пуф', 1, '', 'http://x/5.jpg', 1, 'active'),            # только превью, живое — показываем
+        ('кресло', 1, 'http://x/6.jpg', None, 1, 'archived')])    # выпал из фида, по странице ещё в наличии: карточки товара нет (Z87) — не показываем
     have = {r[0] for r in db.execute(PROD)}
     assert have == {'products:диван', 'products:пуф'}
-    got = {t: K.predmet({'type': t, 'center': [1, 1], 'size': [1, 1]}, 100, have, cfg())['goods'] for t in ('диван', 'шкаф', 'стол обеденный', 'стул', 'пуф')}
-    assert got == {'диван': True, 'шкаф': False, 'стол обеденный': False, 'стул': False, 'пуф': True}      # шкаф в наличии с мёртвым фото — коробка серая
+    got = {t: K.predmet({'type': t, 'center': [1, 1], 'size': [1, 1]}, 100, have, cfg())['goods'] for t in ('диван', 'шкаф', 'стол обеденный', 'стул', 'пуф', 'кресло')}
+    assert got == {'диван': True, 'шкаф': False, 'стол обеденный': False, 'стул': False, 'пуф': True, 'кресло': False}      # шкаф с мёртвым фото и кресло из фида — коробка серая
 
 
 def test_catalog_rules_ne_zagruzilsya_stroka_v_zhurnal(monkeypatch):

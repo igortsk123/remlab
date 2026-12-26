@@ -19,8 +19,13 @@ PHOTO_OK_SQL = "coalesce(p.photo_alive, true)"
 
 def products_shown_sql() -> str:
     """Условие «товар `products p` можно показать» ОДНОЙ формулировкой для потребителей роли (коробки /try, `korobki.py`; как у комнат `room_catalog.shown_where`):
-    в наличии, роль есть, есть адрес фото (HD, иначе превью) и оно не мертво (`PHOTO_OK_SQL`: NULL = не проверяли — не блокирует). Псевдоним таблицы — `p`."""
-    return ("p.in_stock and p.cat_role is not null and coalesce(nullif(p.image_url_hd, ''), nullif(p.image_url, '')) is not null "
+    в наличии, роль есть, есть адрес фото (HD, иначе превью) и оно не мертво (`PHOTO_OK_SQL`: NULL = не проверяли — не блокирует). Псевдоним таблицы — `p`.
+
+    И `status = 'active'` (Z87, 26.12, диван тура №4 без названия, фото и магазина): карточку товара для страницы строит `catalog_media.media()`, а он называет «ушёл»
+    (`state = gone`) всё, что не `active` — товар, выпавший из фида (`archived`), но ещё `in_stock` по странице магазина. Отбор без этого условия ставил в комнату модель такого
+    товара, а карточка к ней не прикреплялась: в списке строка «Диван · 220×90 см» без цены и «В магазин», не в сумме, «Заменить» отказывает (422 bad_item).
+    Условие показа и условие карточки — ОДНО: что отбор может взять, то карточка и покажет (`availability()` ниже читает ту же запись)."""
+    return ("p.in_stock and p.status = 'active' and p.cat_role is not null and coalesce(nullif(p.image_url_hd, ''), nullif(p.image_url, '')) is not null "
             f"and {PHOTO_OK_SQL}")
 
 

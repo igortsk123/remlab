@@ -182,13 +182,25 @@ def test_tovar_s_mertvym_foto_v_tur_ne_popadaet():
     import sqlite3
     c = sqlite3.connect(':memory:')
     c.execute('create table products (cat_role text, shop_mid int, external_id text, name text, w_cm real, d_cm real, h_cm real, image_url_hd text, image_url text,'
-              ' len_cm real, dia_cm real, in_stock int, photo_alive int)')
-    row = lambda eid, alive, hd='u', stock=1: ('стул', 1, eid, 'Стул мягкий', 45, 50, 90, hd, None, None, None, stock, alive)  # noqa: E731
-    c.executemany('insert into products values (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                  [row('live', 1), row('unknown', None), row('dead', 0), row('nophoto', 1, hd=''), row('out', 1, stock=0)])
+              ' len_cm real, dia_cm real, in_stock int, photo_alive int, status text)')
+    row = lambda eid, alive, hd='u', stock=1, status='active': ('стул', 1, eid, 'Стул мягкий', 45, 50, 90, hd, None, None, None, stock, alive, status)  # noqa: E731
+    c.executemany('insert into products values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                  [row('live', 1), row('unknown', None), row('dead', 0), row('nophoto', 1, hd=''), row('out', 1, stock=0),
+                   row('archived', 1, status='archived'), row('missing', 1, status='missing')])
     fetch = lambda sql: [list(r) for r in c.execute(sql)] if 'from products' in sql else []  # noqa: E731
     got = O.load_catalog(CFG, fetch=fetch, has_mesh=lambda *a: None)
-    assert sorted(p['sid'] for p in got['стул']) == ['1_live', '1_unknown']          # NULL «не проверяли» не блокирует; мёртвое фото, нет фото, нет в наличии — нет
+    # NULL «не проверяли» не блокирует; мёртвое фото, нет фото, нет в наличии, выпал из фида (archived/missing) — нет: у такого товара нет карточки (Z87, диван тура №4)
+    assert sorted(p['sid'] for p in got['стул']) == ['1_live', '1_unknown']
+
+
+def test_otbor_i_kartochka_tovara_odno_uslovie_nalichiya():
+    """Z87 (P-034): отбор берёт только то, что `catalog_media` назовёт `available` (`status = active` и `in_stock`) — иначе в туре модель без карточки товара.
+    Правило по тексту условия показа и по записи каталога: состояния сверены с `catalog_media._load` (active и in_stock → available, остальное → gone/unknown)."""
+    import catalog_rules as CR
+    sql = CR.products_shown_sql()
+    assert "p.status = 'active'" in sql and 'p.in_stock' in sql
+    src = open(os.path.join(os.path.dirname(__file__), '..', 'catalog_media.py'), encoding='utf-8').read()
+    assert "active = (p[6] == 'active' and p[7] == '1')" in src, 'карточка товара считает «в наличии» иначе — условие показа надо сверить заново'
 
 
 PLAN = {'units': 'm', 'levels': [{'furniture': [
