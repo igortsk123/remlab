@@ -294,12 +294,16 @@ with tempfile.TemporaryDirectory() as d:
     for code in ('0', '3', '5', '1', '2'):
         put('rc', code)
         subprocess.run(['bash', os.path.join(HERE, 'idle_guard.sh')], env=env, capture_output=True, text=True, timeout=60)
-        n = len(open(os.path.join(d, 'alerts'), encoding='utf-8').read().split('Пересчёты')) - 1 if os.path.exists(os.path.join(d, 'alerts')) else 0
+        n = len([x for x in open(os.path.join(d, 'alerts'), encoding='utf-8').read().split('\n') if x.strip() and 'Clore' not in x]) if os.path.exists(os.path.join(d, 'alerts')) else 0   # событий-тревог, а не слов: текст сообщения менять можно (Z102, 26.12)
         got.append(n)
     calls = open(os.path.join(d, 'calls'), encoding='utf-8').read().split('\n')
     ok(sum('salad_live.py --stop-orphans' in c for c in calls) == 5, 'idle_guard.sh зовёт salad_live --stop-orphans каждый заход, даже без SALAD_GROUP')
     ok(got == [0, 1, 2, 2, 2], f'тревога владельцу — только «погасил» (3) и «не принимает стоп» (5); падение python (1) и «не проверил» (2) молчат: {got}')
     ok('брошенная группа X' in open(os.path.join(d, 'log'), encoding='utf-8').read(), 'строки сторожа — в журнале idle-guard')
+    texts = open(os.path.join(d, 'alerts'), encoding='utf-8').read().split('\n')
+    texts = [x for x in texts if x.strip() and 'Clore' not in x]
+    ok(len(texts) >= 2 and 'Остановил забытую платную машину Salad' in texts[0] and 'брошенная группа' not in texts[0], 'код 3: владельцу — простыми словами, без имён групп (подробности — в журнале)')
+    ok(len(texts) >= 2 and texts[1].startswith('🔴 Пересчёты на Salad') and 'идёт оплата' in texts[1], 'код 5: «не принимает стоп, идёт оплата» — отдельное громкое сообщение')
 
 print()
 print(f'ПРОВАЛЕНО: {len(FAILS)}' if FAILS else 'ВСЁ ЗЕЛЁНОЕ')
