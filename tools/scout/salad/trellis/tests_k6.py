@@ -125,6 +125,29 @@ os.environ.pop('PIXTEX_K6_VIDY')
 ok('проба видов: лишь один новый узел K6vidy (SaveImage ← 370), остальное = обычный граф задания', sorted(set(gv) - set(g)) == [W.K6_VIDY] and all(gv[k] == g[k] for k in g)
    and gv[W.K6_VIDY]['class_type'] == 'SaveImage' and gv[W.K6_VIDY]['inputs']['images'] == ['370', 0])
 ok('без PIXTEX_K6_VIDY узла видов нет', W.K6_VIDY not in W.k6_graph('k6_t2.png', 't2'))
+for _rezhim in (W.K6_ENV, W.K6T_ENV):                               # проба промежуточного (Z116, план пятен v2, шаги 2–4): три новых узла + виды 370, остальное граф задания; без переменной ничего нового
+    _g0 = W.k6_graph('k6_t1.png', 't1', _rezhim)
+    os.environ['PIXTEX_K6_PROMEZH'] = '1'
+    _gp = W.k6_graph('k6_t1.png', 't1', _rezhim)
+    os.environ.pop('PIXTEX_K6_PROMEZH')
+    _novye = sorted(set(_gp) - set(_g0))
+    ok(f'промежуточное ({_rezhim}): новых узлов ровно четыре — 357, 356, 350 и виды 370; остальной граф без изменений', _novye == sorted([W.K6_PRO357, W.K6_PRO356, W.K6_PRO350, W.K6_VIDY]) and all(_gp[k] == _g0[k] for k in _g0))
+    ok(f'промежуточное ({_rezhim}): узлы читают 357/356/350/370 и пишут в 3d/k6_<job>_*, не в итоговый файл',
+       _gp[W.K6_PRO357]['inputs']['images'] == ['357', 0] and _gp[W.K6_PRO356]['inputs']['mesh'] == ['356', 0] and _gp[W.K6_PRO350]['inputs']['mesh'] == ['350', 0] and _gp[W.K6_VIDY]['inputs']['images'] == ['370', 0]
+       and all(_gp[k]['inputs']['filename_prefix'].startswith('3d/k6_t1_') for k in (W.K6_PRO357, W.K6_PRO356, W.K6_PRO350)) and _gp[W.K6_SAVE] == _g0[W.K6_SAVE])
+    ok(f'без PIXTEX_K6_PROMEZH промежуточных узлов нет ({_rezhim})', not ({W.K6_PRO357, W.K6_PRO356, W.K6_PRO350} & set(_g0)))
+import tempfile as _tf                                              # zip: виды + промежуточное из истории ComfyUI; нет узла в истории — пропуск, без ошибки
+with _tf.TemporaryDirectory() as _d:
+    for _p, _b in (('output/v0.png', b'a'), ('output/n0.png', b'b'), ('output/3d/uv.glb', b'c')):
+        os.makedirs(os.path.dirname(os.path.join(_d, _p)), exist_ok=True)
+        open(os.path.join(_d, _p), 'wb').write(_b)
+    _h = {'outputs': {W.K6_VIDY: {'images': [{'filename': 'v0.png', 'subfolder': '', 'type': 'output'}]},
+                      W.K6_PRO357: {'images': [{'filename': 'n0.png', 'subfolder': '', 'type': 'output'}]},
+                      W.K6_PRO356: {'3d': [{'filename': 'uv.glb', 'subfolder': '3d', 'type': 'output'}]}}}
+    import io as _io
+    import zipfile as _zf
+    _z = _zf.ZipFile(_io.BytesIO(W.k6_vidy_zip(_d, 'j', _h)))
+    ok('zip видов: vid0 + нормали n357_0 + сетка uv356; формы 350 нет в истории — пропущена', sorted(_z.namelist()) == ['n357_0.png', 'uv356.glb', 'vid0.png'] and _z.read('uv356.glb') == b'c')
 for _rezhim in (W.K6_ENV, W.K6T_ENV):                               # проба внимания UltraTex (Z116, совет Astra №1): меняет только 368/367, без переменной — граф как есть
     _g0 = W.k6_graph('k6_t1.png', 't1', _rezhim)
     os.environ['PIXTEX_K6_UT_ATT'] = '50'
