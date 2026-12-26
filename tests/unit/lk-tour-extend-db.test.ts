@@ -24,7 +24,9 @@ let pg: ReturnType<typeof postgresT>;
 let dbLock: TrialDbLock | undefined;
 let n = 0;
 
-const ip = () => `198.51.100.${1 + Math.floor(Math.random() * 250)}`;
+// адреса по порядку, не случайные: случайные иногда совпадают и делят счётчик частоты (как в lk-partner-login-db)
+let ipSeq = 0;
+const ip = () => `198.51.${1 + Math.floor(ipSeq / 250) % 250}.${1 + (ipSeq++ % 250)}`;
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const lkExtend = (cookie: string | null, id: string, body?: unknown, extra: Record<string, string> = {}) =>
   L.ext.POST(new Request(`https://x.test/api/lk/plans/${id}/extend`, {
