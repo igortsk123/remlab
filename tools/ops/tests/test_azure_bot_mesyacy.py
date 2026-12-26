@@ -1,16 +1,19 @@
 """Z113, круг 1 Astra, п. 10 (25.12): два «месяца» не смешиваются. Счёт Azure считает календарный месяц; пределы сторожа (потолок месяца, аварийный стоп) — период кредита в 30 дней
 с его начала (как у контроллера). Раньше «Состояние» ставило рядом «с начала месяца 14.7» и «потолок месяца 2000» одной строкой, будто это одно и то же."""
+import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_azure_bot_klyuch import Mir, bot, cb, kluch_u_storozha, otvety, puls_fajl  # noqa: E402,F401
+from test_azure_bot_klyuch import Mir, bot, cb, kluch_u_storozha, otvety, porogi_modul, puls_fajl  # noqa: E402,F401
 from klyuch_bot import PODPISI_POROGOV  # noqa: E402
 
 
 def sostoyanie(tmp_path):
     mir = Mir()
-    b, kf = bot(tmp_path, mir, puls_file=str(puls_fajl(tmp_path)), porogi_file=str(tmp_path / 'net.json'))
+    por = tmp_path / 'porogi.json'
+    por.write_text(json.dumps(porogi_modul().PO_UMOLCHANIYU))                          # пороги — из файла, зашитых чисел у бота нет (Z113 2.1)
+    b, kf = bot(tmp_path, mir, puls_file=str(puls_fajl(tmp_path)), porogi_file=str(por))
     kluch_u_storozha(kf)
     b.obrabotat(cb('status'))
     return otvety(mir)[-1]

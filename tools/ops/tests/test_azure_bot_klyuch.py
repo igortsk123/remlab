@@ -930,13 +930,29 @@ def test_sostoyanie_puls_dengi_potolok(tmp_path):
     puls = tmp_path / 'puls.json'
     puls.write_text(json.dumps({'ts': '2026-12-23T11:55:00+00:00', 'rezhim': 'proba', 'azure_ok': True, 'schetchik': 1, 'rol_snyata': False,
                                 'chas': 1.5, 'sutki': 12.25}))
-    b, kf = bot(tmp_path, mir, puls_file=str(puls), porogi_file=str(tmp_path / 'net.json'))
+    por = tmp_path / 'porogi.json'
+    por.write_text(json.dumps(porogi_modul().PO_UMOLCHANIYU))
+    b, kf = bot(tmp_path, mir, puls_file=str(puls), porogi_file=str(por))
     kluch_u_storozha(kf)
     b.obrabotat(cb('status'))
     o = otvety(mir)[-1]
     assert 'на связи' in o and '5 мин' in o and 'пробный' in o and 'за сутки 12.25 долл.' in o and 'жёсткий 110' in o
-    assert 'потолок месяца 2000' in o and 'аварийный стоп 1900' in o and 'сегодня' in o
+    assert 'потолок месяца 2000' in o and 'аварийный стоп 1900' in o and 'сегодня' in o and 'Пороги не прочитаны' not in o
     assert NOVYJ not in o and knopki_dannye(mir)
+
+
+def test_sostoyanie_bez_fajla_porogov_pishet_chto_ne_prochitano_i_ne_vydumyvaet_predely(tmp_path):
+    """Нет файла порогов: «❗ Пороги не прочитаны», чисел пределов (10, 75, 110, 2000, 1900) на экране нет; пульс и деньги по-прежнему видны."""
+    mir = Mir()
+    puls = tmp_path / 'puls.json'
+    puls.write_text(json.dumps({'ts': '2026-12-23T11:55:00+00:00', 'rezhim': 'proba', 'azure_ok': True, 'schetchik': 1, 'rol_snyata': False, 'chas': 1.5, 'sutki': 12.25}))
+    b, kf = bot(tmp_path, mir, puls_file=str(puls), porogi_file=str(tmp_path / 'net.json'))
+    kluch_u_storozha(kf)
+    b.obrabotat(cb('status'))
+    o = otvety(mir)[-1]
+    assert '❗ Пороги не прочитаны' in o and 'файла порогов нет' in o
+    assert 'за сутки 12.25 долл.' in o and 'на связи' in o and 'сегодня' in o and 'не смог прочитать' not in o      # деньги по счёту видны, сбоя нет
+    assert not any(x in o for x in ('предел 10', 'мягкий 75', 'жёсткий 110', 'потолок месяца', 'аварийный стоп 1900'))
 
 
 @pytest.mark.parametrize('izm, chto', [
@@ -982,22 +998,38 @@ def test_sostoyanie_bez_pulsa_i_bez_klyucha(tmp_path):
     assert 'Ключа у сторожа нет' in o and 'пульса нет' in o and not [u for m, u, _ in mir.vyzovy if u.startswith(B.ARM)]
 
 
-def test_potolki_zashity_sovpadayut_s_porogami_kontrollera():
+def porogi_modul():
     sys.path.insert(0, os.path.join(KORNI, 'tools', 'azure', 'kontroller'))
     try:
         import porogi
     finally:
         sys.path.pop(0)
-    for k, v in B.POTOLKI.items():
-        assert porogi.PO_UMOLCHANIYU[k] == v, k
+    return porogi
+
+
+def test_u_bota_net_zashityh_porogov():
+    """Z113 2.1 (P0-3): числа пределов бот берёт только из файла порогов; зашитой копии в модуле нет."""
+    assert not hasattr(B, 'POTOLKI')
 
 
 def test_potolki_iz_fajla_porogov(tmp_path):
     mir = Mir()
     por = tmp_path / 'porogi.json'
-    por.write_text(json.dumps({'mesyac': 1500, 'avariya': 1400, 'chas': 5}))
+    por.write_text(json.dumps(dict(porogi_modul().PO_UMOLCHANIYU, chas=5, sutki_myagko=60)))
     b, _ = bot(tmp_path, mir, porogi_file=str(por))
-    assert b._potolki()['mesyac'] == 1500 and b._potolki()['sutki_zhestko'] == 110
+    p, prichina = b._potolki()
+    assert prichina == '' and p['mesyac'] == 2000 and p['sutki_zhestko'] == 110 and p['chas'] == 5 and p['sutki_myagko'] == 60
+
+
+@pytest.mark.parametrize('soderzhimoe', [None, 'не json', json.dumps({'mesyac': 1500, 'avariya': 1400, 'chas': 5}), '{"mesyac": 99999}'])
+def test_potolki_net_ili_negodny_chisel_ne_vydumyvaem(tmp_path, soderzhimoe):
+    mir = Mir()
+    por = tmp_path / 'porogi.json'
+    if soderzhimoe is not None:
+        por.write_text(soderzhimoe)
+    b, _ = bot(tmp_path, mir, porogi_file=str(por))
+    p, prichina = b._potolki()
+    assert p is None and prichina                                                      # ни файл не прочитан, ни куска чисел из негодного
 
 
 def test_pomoshch_govorit_gde_vzyat_i_chego_bot_ne_vidit(tmp_path):

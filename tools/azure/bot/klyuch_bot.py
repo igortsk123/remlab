@@ -71,7 +71,6 @@ PULS_FILE = os.environ.get('GUARD_PULS', '/var/lib/remlab-guard/puls.json')     
 POROGI_FILE = os.environ.get('GUARD_POROGI', '/etc/remlab-guard-porogi/porogi.json')
 POROGI_ZHURNAL = os.environ.get('GUARD_POROGI_LOG', '/var/lib/remlab-guard/porogi-pravki.log')  # кто что менял: «было → стало» (JSON по строке)
 OUTBOX = os.environ.get('GUARD_OUTBOX', '/var/log/remlab-guard/outbox')               # тревоги сторожа владельцу: по файлу JSON {ts, tekst}
-POTOLKI = {'mesyac': 2000, 'avariya': 1900, 'sutki_myagko': 75, 'sutki_zhestko': 110, 'chas': 10}  # как tools/azure/kontroller/porogi.py; тест сверяет
 MASTER_ZHIVET_S = 900     # мастер ввода данных: 15 минут молчания — начать заново
 STOP_ZHIVET_S = 300       # подтверждение «Остановить всё» действует 5 минут и один раз
 POROG_ZHIVET_S = 120      # подтверждение смены порога — 2 минуты и один раз (владелец, d1 ❓1)
@@ -1900,20 +1899,17 @@ class Bot:
         dni = (srok - self.sejchas()).days
         return f'Ключ сторожа есть, действует до {srok.strftime("%d.%m.%Y")} (осталось {dni} дн.).'
 
-    def _potolki(self) -> dict:
-        """Пороги: файл порогов сторожа, если он есть и читается (те же числа, что у сторожа), иначе — зашитые по умолчанию."""
-        p = dict(POTOLKI)
-        with contextlib.suppress(Exception):
-            d = json.load(open(self.porogi_file, encoding='utf-8'))
-            for k in p:
-                if isinstance(d.get(k), (int, float)) and not isinstance(d.get(k), bool):
-                    p[k] = d[k]
-        return p
+    def _potolki(self) -> tuple[dict | None, str]:
+        """Пороги из файла сторожа — те же числа, что у сторожа, после той же проверки. Нет файла или он негоден — (None, причина): зашитых чисел у бота нет,
+        показывать «предел 10 долл.» по догадке нельзя (Z113 2.1, P0-3)."""
+        return self._tekushchie_porogi()
 
     def sostoyanie(self) -> str:
         """Кнопка «Состояние»: ключ сторожа, что считает сторож (пульс), деньги за сегодня и месяц с потолками. Только чтение."""
         stroki = ['📊 Состояние', '• Ключ: ' + self.status()]
-        por = self._potolki()
+        por, prichina_porogov = self._potolki()
+        if por is None:
+            stroki.append(f'❗ Пороги не прочитаны: {prichina_porogov}. Чисел пределов не показываю — зашитых у бота нет; пока так, сторож и контроллер новых заказов не берут.')
         try:
             puls = json.load(open(self.puls_file, encoding='utf-8'))
             ts = datetime.fromisoformat(str(puls['ts']))
@@ -1926,7 +1922,8 @@ class Bot:
             stroki.append('• Azure читается' if puls.get('azure_ok') and 0 <= minut <= 10 else '❗ Сторож не читает Azure (или пульс устарел)'
                           + self._prichina_pulsa(puls))
             stroki.append(f'• Сторож насчитал: за час {puls.get("chas", 0)} долл. (предел {por["chas"]}), за сутки {puls.get("sutki", 0)} долл. '
-                          f'(мягкий {por["sutki_myagko"]}, жёсткий {por["sutki_zhestko"]})')
+                          f'(мягкий {por["sutki_myagko"]}, жёсткий {por["sutki_zhestko"]})' if por else
+                          f'• Сторож насчитал: за час {puls.get("chas", 0)} долл., за сутки {puls.get("sutki", 0)} долл. (пределов нет — пороги не прочитаны)')
             stroki.append(f'• Срабатываний за сутки: {puls.get("schetchik", 0)} из 3' + ('; ❗ право у контроллера уже снято' if puls.get('rol_snyata') else ''))
         except (OSError, ValueError, KeyError, TypeError):
             stroki.append('• Сторож расходов: пульса нет — служба сторожа не запущена (или ещё не записала пульс)')
@@ -1943,8 +1940,9 @@ class Bot:
                     segodnya = sum(r['segodnya'].values())
                     stroki.append(f'• Деньги по счёту Azure (данные опаздывают до суток): сегодня {segodnya:.2f}, с начала календарного месяца {r["mesyac"]:.2f} '
                                   f'{r.get("valyuta", "USD")}')
-                    stroki.append(f'• Пределы сторожа считаются за период кредита (30 дней с его начала, не календарный месяц): '
-                                  f'потолок месяца {por["mesyac"]}, аварийный стоп {por["avariya"]} долл.')   # круг 1 Astra, п. 10: два «месяца» не смешиваем
+                    if por:
+                        stroki.append(f'• Пределы сторожа считаются за период кредита (30 дней с его начала, не календарный месяц): '
+                                      f'потолок месяца {por["mesyac"]}, аварийный стоп {por["avariya"]} долл.')   # круг 1 Astra, п. 10: два «месяца» не смешиваем
             except Exception as e:  # noqa: BLE001
                 self._zhurnal('sboj', kod=type(e).__name__, shag='sostoyanie')
                 stroki.append('• Деньги: не смог прочитать (сбой связи с Azure)')
