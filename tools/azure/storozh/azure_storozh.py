@@ -53,6 +53,27 @@ class Oshibka(Exception):
     """Сообщение — только безопасное: этап, числовой код, error.code. Ни тела ответа, ни ключа."""
 
 
+class Oshibka429(Oshibka):
+    """Azure ответил «слишком часто» (429). pauza_s — сколько он просит подождать (Retry-After и заголовки x-ms-ratelimit-…-retry-after), секунды, или None."""
+    def __init__(self, soobshchenie, pauza_s=None):
+        super().__init__(soobshchenie)
+        self.pauza_s = pauza_s
+
+
+def _pauza_iz_zagolovkov(zagolovki):
+    """Наибольшая пауза в секундах из Retry-After и x-ms-ratelimit-…-retry-after (Cost Management отдаёт их отдельно по сущности/клиенту/арендатору); нет числа — None."""
+    luchshaya = None
+    for imya, znach in (zagolovki.items() if hasattr(zagolovki, 'items') else []):
+        if str(imya).lower().endswith('retry-after'):
+            try:
+                n = int(float(str(znach).strip()))
+            except ValueError:
+                continue                                  # Retry-After может быть датой — её не разбираем, живём по своей лесенке пауз
+            if 0 <= n <= 7 * 86400 and (luchshaya is None or n > luchshaya):
+                luchshaya = n
+    return luchshaya
+
+
 def _kod(d):
     e = d.get('error') if isinstance(d, dict) else None
     k = e.get('code') if isinstance(e, dict) else e
@@ -67,12 +88,18 @@ def http_urllib(method, url, zagolovki, telo, taimaut=15):
             st, b = o.status, o.read(4_000_000)
     except urllib.error.HTTPError as e:
         st, b = e.code, e.read(200_000)
+        pauza = _pauza_iz_zagolovkov(e.headers) if st == 429 else None
     except (urllib.error.URLError, OSError, TimeoutError):
         raise Oshibka('сеть') from None
+    else:
+        pauza = None
     try:
-        return st, json.loads(b or b'{}')
+        d = json.loads(b or b'{}')
     except ValueError:
-        return st, {}
+        d = {}
+    if pauza is not None:                                 # просьба подождать едет к вызывающему внутри ответа; тело Azure дальше не показывается
+        d = dict(d if isinstance(d, dict) else {}, _retry_after=pauza)
+    return st, d
 
 
 # ── курс фунта (счёт Azure приходит в фунтах): ЕЦБ раз в сутки, запасное значение при сбое ──────────────────────────────────────────────
@@ -198,6 +225,9 @@ class Azure:
         if not re.fullmatch(r'/subscriptions/[0-9a-f\-]{36}/resourceGroups/[A-Za-z0-9_.\-]{1,90}/providers/Microsoft\.CostManagement/query\?api-version=[0-9\-]{10}', str(put)) or not isinstance(telo, dict):
             raise Oshibka('метод')
         st, d = self.http('POST', self._url(put), dict(self._token(), **{'Content-Type': 'application/json'}), json.dumps(telo).encode())
+        if st == 429:
+            p = d.get('_retry_after') if isinstance(d, dict) else None
+            raise Oshibka429(f'чтение {st} {_kod(d)}'.strip(), p if isinstance(p, int) and not isinstance(p, bool) else None)
         if st != 200 or not isinstance(d, dict):
             raise Oshibka(f'чтение {st} {_kod(d)}'.strip())
         return d
@@ -519,7 +549,10 @@ def nomer_servisa(sluzhba, schetchik):
     return 0
 
 
-SERVISY_KESH_S, SERVISY_POVTOR_S = 900, 120      # расход по счёту опаздывает на часы: читаем не чаще раза в 15 минут; сбой — повтор через 2 минуты
+SERVISY_KESH_S, SERVISY_POVTOR_S = 1800, 120     # расход по счёту опаздывает на часы: читаем не чаще раза в 30 минут; после сбоя первая пауза 2 минуты, дальше вдвое дольше (см. schet_servisov_zhivoj)
+SERVISY_POVTOR_429_S = 300                        # «слишком часто» (429): первая пауза 5 минут, дальше вдвое дольше — или сколько просит Azure (Retry-After), если дольше
+SERVISY_PAUZA_MAX_S = 3600                        # лесенка пауз не длиннее часа; просьба Azure подождать дольше — по ней, но не больше SERVISY_STARYJ_S
+SERVISY_STARYJ_S = 6 * 3600                       # последнее удачное чтение моложе 6 часов — потолки считаются по нему и «не работают» никому не говорим; старше — тогда уже скажем
 
 
 def _kurs_scheta(valyuty, kurs_gbp):
@@ -598,15 +631,44 @@ def schet_servisov(az, oblast, now, kurs_gbp=None):
     return dict(ok=True, oshibka='', mesyac=mesyac, valyuta='USD', na=now.isoformat())
 
 
-def schet_servisov_zhivoj(az, oblast, kesh, now, kurs_gbp=None):
-    """Кэш чтения расхода по сервисам: свежий — как есть, иначе читаем; сбой — ok=False и повтор через 2 минуты. Возвращает {'ts', 'data'}."""
-    if kesh and kesh.get('ts') and kesh.get('data') is not None and (now - datetime.fromisoformat(kesh['ts'])).total_seconds() < SERVISY_KESH_S:
-        return kesh
+def _servisy_dannye(kesh, now):
+    """Что отдать сторожу из кэша прямо сейчас: последнее удачное чтение, пока оно моложе SERVISY_STARYJ_S (ok=True, vozrast_s — сколько ему), иначе ok=False с последней причиной."""
+    ok_data, ok_ts = kesh.get('ok_data'), kesh.get('ok_ts')
     try:
-        return dict(ts=now.isoformat(), data=schet_servisov(az, oblast, now, kurs_gbp))
+        vozrast = (now - datetime.fromisoformat(ok_ts)).total_seconds() if ok_ts else None
+    except ValueError:
+        vozrast = None
+    if ok_data and vozrast is not None and 0 <= vozrast < SERVISY_STARYJ_S:
+        return dict(ok_data, vozrast_s=int(vozrast))
+    return dict(ok=False, oshibka=kesh.get('oshibka') or 'расход по сервисам не читается', mesyac={}, valyuta='USD', na=now.isoformat())
+
+
+def schet_servisov_zhivoj(az, oblast, kesh, now, kurs_gbp=None):
+    """Кэш чтения расхода по сервисам (Cost Management ограничивает частоту — «слишком часто» 429). Читаем не чаще раза в SERVISY_KESH_S; до срока `sled` в Azure не ходим вовсе.
+    Сбой: пауза до следующей попытки растёт вдвое (429 — от 5 минут, прочее — от 2; не дольше часа; 429 с Retry-After — не раньше, чем просит Azure); между попытками отдаём последнее
+    удачное чтение, пока оно моложе 6 часов (ok=True, vozrast_s) — «потолки не работают» тогда не бывает; старше — ok=False с причиной. Возвращает {'ts','sled','data', …}; хранится целиком."""
+    kesh = kesh if isinstance(kesh, dict) else {}
+    if kesh.get('ts') and kesh.get('data') is not None and 'ok_data' not in kesh and (kesh['data'] or {}).get('ok'):    # кэш прежнего вида: удачное чтение лежало в data
+        kesh = dict(kesh, ok_data=kesh['data'], ok_ts=kesh['ts'], sled=(datetime.fromisoformat(kesh['ts']) + timedelta(seconds=SERVISY_KESH_S)).isoformat())
+    try:
+        pora = not kesh.get('sled') or now >= datetime.fromisoformat(kesh['sled'])
+    except ValueError:
+        pora = True
+    if not pora and kesh.get('data') is not None:
+        return dict(kesh, data=_servisy_dannye(kesh, now))
+    try:
+        d = schet_servisov(az, oblast, now, kurs_gbp)
+        return dict(ts=now.isoformat(), sled=(now + timedelta(seconds=SERVISY_KESH_S)).isoformat(), podryad=0, oshibka='', ok_data=d, ok_ts=now.isoformat(), data=d)
     except Oshibka as e:
-        return dict(ts=(now - timedelta(seconds=SERVISY_KESH_S - SERVISY_POVTOR_S)).isoformat(),
-                    data=dict(ok=False, oshibka=f'расход по сервисам не читается: {e}', mesyac={}, valyuta='USD', na=now.isoformat()))
+        podryad = int(kesh.get('podryad') or 0) + 1
+        osnova = SERVISY_POVTOR_429_S if isinstance(e, Oshibka429) else SERVISY_POVTOR_S
+        pauza = min(osnova * 2 ** (podryad - 1), SERVISY_PAUZA_MAX_S)
+        if isinstance(e, Oshibka429) and e.pauza_s:
+            pauza = max(pauza, min(e.pauza_s, SERVISY_STARYJ_S))
+        novyj = dict(ts=now.isoformat(), sled=(now + timedelta(seconds=pauza)).isoformat(), podryad=podryad,
+                     oshibka=f'расход по сервисам не читается: {e}', ok_data=kesh.get('ok_data'), ok_ts=kesh.get('ok_ts'))
+        novyj['data'] = _servisy_dannye(novyj, now)
+        return novyj
 
 
 def schet_gpt_za_den(az, oblast, den, kurs_gbp=None):

@@ -1284,16 +1284,17 @@ def test_metka_gpt_i_musor_ne_nomer_servisa():
     assert AZ.nomer_metki('7:remlabacr') == 7 and AZ.nomer_metki('12:remlab-pg-uk') == 12
 
 
-def test_raskhod_ne_chitaetsya_ne_delaem_nichego_a_tut_trevoga_raz_v_6_chasov_i_bez_sekreta(s):
+def test_raskhod_ne_chitaetsya_ne_delaem_nichego_a_tut_trevoga_odna_bez_povtorov_i_bez_sekreta(s):
     sv_stend(s, 7)
     s.fa.koshty_kod = 429
     for k in range(5):
         s.tik('boevoj', T0 + timedelta(minutes=10 * k))
     assert s.fa.zapisi() == []
-    tr = [x for x in s.zhurnal() if 'потолки сервисов по счёту Azure не работают уже 30 мин' in x]    # К3: с 30-й минуты, а тики шли с 0 по 40-ю
+    tr = [x for x in s.zhurnal() if 'потолки сервисов по счёту Azure не работают уже 30 мин' in x]    # К3: с 30-й минуты, а тики шли с 0 по 40-ю (удачного чтения не было вовсе)
     assert len(tr) == 1 and 'Throttled' in tr[0] and SEKRET not in s.vse_teksty()
     s.tik('boevoj', T0 + timedelta(hours=7))
-    assert len([x for x in s.zhurnal() if 'потолки сервисов по счёту Azure не работают' in x]) == 2
+    s.tik('boevoj', T0 + timedelta(hours=30))
+    assert len([x for x in s.zhurnal() if 'потолки сервисов по счёту Azure не работают' in x]) == 1       # расход по сервисам — без повторов (владелец 26.12, TG 5738)
 
 
 def test_k3_potolki_snova_rabotayut_odno_soobshchenie_tolko_esli_govorili(s):
@@ -1304,11 +1305,12 @@ def test_k3_potolki_snova_rabotayut_odno_soobshchenie_tolko_esli_govorili(s):
     s.fa.koshty_kod = None
     s.tik('boevoj', T0 + timedelta(minutes=10))
     assert [x for x in s.zhurnal() if 'потолки сервисов' in x and 'работа' in x] == []         # 10 минут — тишина, и «починилось» тоже
-    s.fa.koshty_kod = 429
-    for k in range(2, 8):
+    s.fa.koshty_kod = 429                                  # последнее удачное чтение — на 10-й минуте: ещё 6 часов потолки считаются по нему и «не работают» никто не говорит
+    for k in range(2, 42):
         s.tik('boevoj', T0 + timedelta(minutes=10 * k))
+    assert [x for x in s.zhurnal() if 'потолки сервисов' in x and 'не работают' in x and 'уже 30 мин' not in x] == []
     s.fa.koshty_kod = None
-    s.tik('boevoj', T0 + timedelta(minutes=80))
+    s.tik('boevoj', T0 + timedelta(minutes=500))
     z = [x for x in s.zhurnal() if 'потолки сервисов по счёту Azure' in x and 'работа' in x]
     assert len(z) == 2 and 'не работают уже' in z[0] and 'снова работают (не работали' in z[1]
 
@@ -1318,7 +1320,7 @@ def test_raskhod_ne_chitaetsya_posle_nachala_gashenia_ochered_ne_sbrasyvaetsya(s
     s.fa.kod['namespaces/remlab-sb-uk'] = 500                                        # удаление не проходит
     s.tik('boevoj')
     s.fa.koshty_kod = 429
-    s.tik('boevoj', T0 + timedelta(minutes=20))
+    s.tik('boevoj', T0 + timedelta(hours=6, minutes=1))    # последнему удачному чтению больше 6 часов — расход «не читается», очередь стоит как есть
     c = G.otkryt(str(s.t / 'g.sqlite'))
     assert len(G.sost(c, 'gas_servisy')) == 1 and G.sost(c, 'gas_servisy')[next(iter(G.sost(c, 'gas_servisy')))]['popytok'] == 1
 
@@ -1334,7 +1336,7 @@ def test_gde_schet_v_funtah_kurs_zapasnoj_iz_faila_i_1_34_a_ne_molchanie(s):
     assert s.fa.zapisi() == [] and not any('курса для неё нет' in x for x in s.zhurnal())
     p['kurs_gbp'] = 1.25                                                           # 17 £ × 1,25 = 21,25 долл. ≥ 20
     s.porogi.write_text(json.dumps(p))
-    s.tik('boevoj', T0 + timedelta(minutes=20))
+    s.tik('boevoj', T0 + timedelta(minutes=31))             # кэш расхода — 30 минут
     assert [m for m, _ in s.fa.zapisi()] == ['DELETE']
     s.fa.valyuta = 'EUR'
     with pytest.raises(AZ.Oshibka, match='курса'):
@@ -1409,13 +1411,15 @@ def test_raskhod_proshlogo_mesyaca_ne_schitaetsya(s):
     assert AZ.schet_servisov(az, OBL, T0)['mesyac'] == {8: 3.0}
 
 
-def test_raskhod_chitaetsya_ne_chashche_raza_v_15_minut(s):
+def test_raskhod_chitaetsya_ne_chashche_raza_v_30_minut(s):
     sv_stend(s, 7, ras=1.0)
     n = lambda: len([1 for m, u in s.fa.vyzovy if m == 'POST' and 'CostManagement/query' in u])        # noqa: E731
     s.tik('chitat')
     s.tik('chitat', T0 + timedelta(minutes=10))
-    assert n() == 1
     s.tik('chitat', T0 + timedelta(minutes=16))
+    s.tik('chitat', T0 + timedelta(minutes=29))
+    assert n() == 1
+    s.tik('chitat', T0 + timedelta(minutes=31))
     assert n() == 2
 
 

@@ -611,7 +611,8 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                         nach_ = now.isoformat()
                         sost_zapisat(c, kluch_ + '_ne_ok_s', nach_)
                     minut_ = int((now - utc(nach_)).total_seconds() // 60)
-                    if minut_ >= (K3_GPT_MIN if kluch_ == 'gpt_schet' else K3_MIN) and (not skazano_ or (now - utc(skazano_)).total_seconds() >= 6 * 3600):
+                    povtor_ = kluch_ != 'servisy_schet' and skazano_ and (now - utc(skazano_)).total_seconds() >= 6 * 3600   # расход по сервисам — одно сообщение, без повторов, пока не вернётся (владелец 26.12, TG 5738)
+                    if minut_ >= (K3_GPT_MIN if kluch_ == 'gpt_schet' else K3_MIN) and (not skazano_ or povtor_):
                         sost_zapisat(c, kluch_ + '_oshibka_ts', now.isoformat())
                         stroki.append(Stroka(f"❗ {nazv_} не {glag_[0]} уже {minut_} мин: {d_.get('oshibka') or 'причина не названа'}", 'К3'))
                 elif nach_:
