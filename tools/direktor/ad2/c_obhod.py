@@ -86,7 +86,7 @@ def sverka(zadachi, svodka_text, reestr_text, pokazano):
     reestr = {}
     import reestr as rst
     for z, x in rst.zadachi(reestr_text).items():                     # ошибочные строки сюда не попадают (отмечены в базе, Z110 п. 3)
-        reestr[z] = [z, x['razdel'], x['sut'], x['pct'], x['kto'], x['tg'], x['gde']] + ([x['dop']] if x['dop'] is not None else [])
+        reestr[z] = rst.polya(x)
     otkr = [t['d03'][0] for t in zadachi.values() if t['d03'] and t['d03'][0] < 100]
     for n, line in enumerate(svodka_text.splitlines(), 1):
         t = line.replace('\\', '')

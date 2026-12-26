@@ -45,7 +45,7 @@ if hashlib.sha256(b).hexdigest() != d["sha"]:
 out = []; zapisano = set(); propusk = []
 for line in b.decode().split("\n"):
     f = line.split("\t")
-    if len(f) in (7, 8) and f[0] in d["pct"] and f[3] == str(d["bylo"][f[0]]):
+    if len(f) in (7, 8, 9) and f[0] in d["pct"] and f[3] == str(d["bylo"][f[0]]):
         if TG.fullmatch(f[5].replace(" ", "")):
             f[3] = str(d["pct"][f[0]]); zapisano.add(f[0])
         else:
@@ -53,7 +53,7 @@ for line in b.decode().split("\n"):
     out.append("\t".join(f))
 open(p + ".ad2tmp", "w").write("\n".join(out)); os.replace(p + ".ad2tmp", p)
 ne = sorted(set(d["pct"]) - zapisano)
-print("ЗАПИСАНО" + (" · не записаны (строка не 7/8 полей или TG не разбирается): " + ", ".join(ne) + (" · TG: " + ", ".join(propusk) if propusk else "") if ne else ""))
+print("ЗАПИСАНО" + (" · не записаны (строка не 7–9 полей или TG не разбирается): " + ", ".join(ne) + (" · TG: " + ", ".join(propusk) if propusk else "") if ne else ""))
 ''' % REESTR
 
 

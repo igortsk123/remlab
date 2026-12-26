@@ -249,7 +249,7 @@ def sobrat(c, now, md=True, schetchiki=True, poluchatel=None):
     batch, rows = zadachi(c)
     bp = posl_batch(c, 'D04p')
     pok = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D04p'", (bp,))}
-    zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6], chto=(f[7].strip() if len(f) > 7 else '')) for z, f, _ in rows]
+    zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6], chto=(f[7].strip() if len(f) > 7 else ''), napr=(f[8].strip() if len(f) > 8 else '')) for z, f, _ in rows]
     zhurnal_vmesto_reestra(zz, now)                                   # Z76 п. 2: тот же счёт, что в короткой сводке (/plan и короткий текст не расходятся)
     pri = None if schetchiki else priyomki(c, now, poluchatel)         # Z110 п. 1: полный /plan показывает приёмку (та же, что в коротком тексте); сверка с ручной — прежняя
     if schetchiki:
@@ -464,6 +464,18 @@ def rezhim_po_napravleniyam():
         return False
 
 
+def napravleniya6_dlya_vypuska(c):
+    """Пункт napravleniya6=vkl → (список [(№, название)], None) | (None, причина: не прочитан) | (None, None) — режим не vkl, выпуск прежний."""
+    try:
+        import resheniya
+        if resheniya.rezhimy().get('napravleniya6', 'ten') != 'vkl':
+            return None, None
+    except Exception:  # noqa: BLE001 — режим не прочитался: прежний выпуск
+        return None, None
+    import napravleniya6 as n6
+    return n6.iz_bazy(c)
+
+
 def rezhim_razbora():
     """Шаг 4 плана советника: строка «Разбор 4 обходов» (razbor.py). off — нет; ten (по умолчанию) — владельцу ничего, строка идёт директору; vkl — строка в сводке владельцу."""
     try:
@@ -537,7 +549,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
     import vladelec
     voprosy, _ = vladelec.otfiltrovat_voprosy(c, voprosy, now.isoformat() if getattr(now, 'tzinfo', None) else None)   # закрытые владельцем вопросы не повторяем
     _, rows = zadachi(c)
-    zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6], chto=(f[7].strip() if len(f) > 7 else '')) for z, f, _ in rows]
+    zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6], chto=(f[7].strip() if len(f) > 7 else ''), napr=(f[8].strip() if len(f) > 8 else '')) for z, f, _ in rows]
     zhurnal_vmesto_reestra(zz, now)                                   # Z76 п. 2: событие журнала новее строки реестра — показываем его
     pri = priyomki(c, now, poluchatel)                                # Z110 п. 1: приёмка — по ревизии и событию accepted, не по % реестра
     zakryty = set() if os.environ.get('AD2_BEZ_SETI') else zakrytye_zhurnalom()   # Z104 п. 4: закрыто в журнале с проверкой — не «без проверки»
@@ -605,12 +617,14 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         import sostav as sg
         import svodka_shablon as shb
         sost, sha, prichina = sg.zagruzit()
+        napr6, napr6_prichina = napravleniya6_dlya_vypuska(c)
         kw = dict(voprosy=v_text, dengi=d, vykladka=vykladka_vladeltsu, rab=shb.rabotniki(c, now), prinyatye=pri['prinyatye'],
                   sut_v_baze={z['id'] for z in zz}, sost=sost, sha=sha, prichina=prichina, prior=shb.prioritet(c, sost),
                   ne_vidno=[x for x in p['ne_vidno'] if not x.startswith('рабочие ')], soobshch=soobshcheny(c), c=c, podrobno=shablon == 'plan',
                   nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')], po_napr=rezhim_po_napravleniyam(),
                   v_hode=okna.get('okna_zanyato', len(okna['zanyaty'])) if okna else None, svobodno=okna.get('okna_svobodno') if okna else None,
-                  svobodnye_stroka=okna.get('svobodnye_svodka') if okna else None)
+                  svobodnye_stroka=okna.get('svobodnye_svodka') if okna else None,
+                  napr6=napr6, napr6_oshibka=napr6_prichina, prostoi=okna.get('prostoi') if okna else None)
         rzb = rezhim_razbora()
         if rzb in ('ten', 'vkl'):                                         # разбор 4 прошлых выпусков и простоев (razbor.py): считает код, сбой — None, выпуск не срывается
             import razbor_obhodov as razbor

@@ -51,7 +51,7 @@ def test_7_i_8_poley_oba_chitayutsya_vos_moe_hranitsya():
 @pytest.mark.parametrize('line, chast', [
     ('Z1\tраздел\tсуть\t5\tкто\t1', 'полей 6'),                          # 6 полей
     ('Z1\tраздел\tсуть\t5\tкто', 'полей 5'),                             # образец сбоя 20.12: 5 полей
-    ('Z1\ta\tb\t5\tc\t1\tg\th\ti', 'полей 9'),
+    ('Z1\ta\tb\t5\tc\t1\tg\th\t2\tj', 'полей 10'),                    # 9 полей теперь допустимо (9-е — направление, TG 5841): ошибка с 10
     ('1\ta\tb\t5\tc\t1\tg', 'не вида Zn'),
     ('Z1\ta\tb\tсто\tc\t1\tg', 'процент'),
     ('Z1\ta\tb\t101\tc\t1\tg', 'процент'),

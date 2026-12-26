@@ -398,6 +398,31 @@ def rab_zhdut(ved, now, porog=RAB_ZHDYOT_MIN[0]):
     return sorted([x for x in out if x[2] >= porog], key=lambda x: -x[2])
 
 
+def prostoi_okon(ved, now, svobodnye_sp=()):
+    """«Простои с причиной» для выпуска (план «по 6 направлениям», шаг 4): [(машина, окно, причина, минут | None)] по окнам рабочих, которые не в ходе.
+    Причина — из состояния окна: ждёт ответа директора (с минутами), свободен без задачи (минуты — из открытого эпизода svobodnye), ждёт ввода по задаче Zn,
+    лимит / диалог / контекст / оплата / окно пропало; ничего не подошло — «причина не определена» (видно, а не спрятано). Окна в ходе и чужие окна — не в списке."""
+    ep = {x['rabochij']: x['minut'] for x in svobodnye_sp if x.get('otkryt')}
+    out = []
+    for v in ved:
+        if not okna_imena.OKNO_RAB.fullmatch(v['okno'] or '') or v['sostoyanie'] in ('zanyat', 'uzel'):
+            continue
+        st = v['sostoyanie']
+        mn = None
+        if v.get('zhdyot_s'):
+            mn, p = int((now - dt(v['zhdyot_s'])).total_seconds() // 60), 'ждёт ответа директора'
+        elif f"{v['mashina']} · {v['okno']}" in ep:
+            mn, p = ep[f"{v['mashina']} · {v['okno']}"], 'свободен без задачи'
+        elif st in ('zhdyot', 'pusto') and v.get('zadacha'):
+            p = f"ждёт ввода, задача {v['zadacha']}"
+        elif st in ('zhdyot', 'pusto'):
+            p = 'свободен без задачи (меньше 5 мин)'
+        else:
+            p = IMENA.get(st) or 'причина не определена'
+        out.append((v['mashina'], v['okno'], p, mn))
+    return sorted(out)
+
+
 def okna_svobodno(ved, now, d=None):
     """Z135: сколько окон рабочих сейчас без задачи — по тому же счёту, что сторож «свободное окно простаивает» (epizody.okna_zanyatye: журнал задач — поручение, ЖДУ с неистёкшим сроком,
     приёмка держат окно) и по снимку (не в ходе, не ждёт ответа директора, сессия жива). Журнал или счёт не прочитались — None (в сводке не пишем, а не «0»)."""
@@ -442,10 +467,11 @@ def dlya_svodki(ad2, now, env=None):
             svobodno = okna_svobodno(ved, now)
             try:                                                         # Z137 (в): имена и минуты свободных — для сводки директору/владельцу; таблицы нет/не читается — без строки, выпуск не срывается
                 import svobodnye
-                sv_stroka = svobodnye.svodka_stroka(svobodnye.spisok(c, now, tolko_chtenie=True), now)
+                sv_sp = svobodnye.spisok(c, now, tolko_chtenie=True)
+                sv_stroka = svobodnye.svodka_stroka(sv_sp, now)
             except Exception:  # noqa: BLE001
-                sv_stroka = None
-            return dict(svobodnye_svodka=sv_stroka, naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'}, okna_svobodno=svobodno,
+                sv_sp, sv_stroka = (), None
+            return dict(svobodnye_svodka=sv_stroka, prostoi=prostoi_okon(ved, now, sv_sp), naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'}, okna_svobodno=svobodno,
                         okna_zanyato=sum(1 for v in ved if v['sostoyanie'] == 'zanyat' and okna_imena.OKNO_RAB.fullmatch(v['okno'] or '')),     # Z76 (Astra к1 п.3): «в ходе N» — окна рабочих, а не номера Z (пять окон на Z101 были «1», окно без распознанной Z выпадало)
                         zhdut=rab_zhdut(ved, now, RAB_ZHDYOT_MIN[1]))
         finally:

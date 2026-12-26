@@ -22,6 +22,7 @@ sys.path[:0] = [HERE]
 import svodka_iz_bazy as sv  # noqa: E402  — импортируется лениво из sv.kratkaya_iz_bazy, когда sv уже загружен
 import sostav as sg  # noqa: E402
 import napravleniya as ng  # noqa: E402
+import napravleniya6 as n6  # noqa: E402
 import pokazano as pk  # noqa: E402  — «готовое показать один раз» (пункт svodka_gotovoe)
 
 DNI_POLNYE = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье']
@@ -206,18 +207,22 @@ def zagolovok_gotovnosti(g):
 
 
 def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
-             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=(), v_hode=None, svobodno=None, svobodnye_stroka=None):
+             c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=(), v_hode=None, svobodno=None, svobodnye_stroka=None, napr6=None, napr6_oshibka=None, prostoi=None):
     """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования).
     pokaz (pokazano.py, пункт svodka_gotovoe) — словарь-приёмник: на входе `rezhim` ('vkl' — готовое показывается один раз и убирается; иначе текст прежний, только запись),
     `uzhe` (ключи, показанные по квитанциям), `nulevaya` (True — нулевая точка ещё не записана: всё принятое сейчас считается показанным); на выходе `vyvedeny`, `otkryto`, `vse`,
     `zakryto`, `nulevaya_klyuchi`. /plan (podrobno) и состава нет — pokaz не действует.
     po_napr (шаг 3 плана советника, пункт svodka_napravleniya=vkl) — «Детально» по направлениям (napravleniya.bloki), «по задачам» — в /plan.
-    razbor (шаг 4, пункт svodka_razbor=vkl; razbor.stroki) — строка «Разбор 4 обходов: …» в конце сводки (в /plan — по строке на находку)."""
+    razbor (шаг 4, пункт svodka_razbor=vkl; razbor.stroki) — строка «Разбор 4 обходов: …» в конце сводки (в /plan — по строке на находку).
+    napr6 (пункт napravleniya6=vkl; napravleniya6.spisok_iz_shapki) — шесть направлений владельца: «Детально» по ним вместо прежних d1–d6, общий % готовности — как был;
+    napr6_oshibka — список не прочитался: вид прежний и одна строка «❗ …»; prostoi (rabochie.prostoi_okon) — «Простои с причиной» (None — нет свежих данных)."""
     out = [f'*{zagolovok(now)}*']
     if sost:
         prinyatye = sg.prinyatye_po_rezhimu(sost, prinyatye, zz)                  # режим состава «reestr» (Z104): 100 % в реестре тоже принято
     g = sg.gotovnost(sost, prinyatye, sut_v_baze, zz) if sost else None          # zz — открытые задачи вне состава видны (Z76 этап 0)
     out.append(zagolovok_gotovnosti(g) if g else 'Готовность проекта: пока не рассчитана')
+    if napr6_oshibka:
+        out.append(f'❗ список направлений не прочитан: {napr6_oshibka}')
     gp = None                                                                    # решение «показано один раз» (None — прежний вид)
     chast = sv.kratkaya(zz, prezhde, stoit, now, (), maks=10 ** 6, soobshch=soobshch)[1:]
     gotovye = [x for x in chast if x.startswith('✅')]
@@ -254,6 +259,13 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         po_zadache = {m[1]: x for x in chast for m in [ZNAK_ZADACHI.match(x)] if m}      # готовые строки задач: что · % · дальше/ждёт/стоит
         novoe = (gp['sdelano'] + gp['vozvrat']) if gp else []                            # «✅ Сделано», «↩ Снова открыта» — один раз (pokazano.py)
         out += gotovye + novoe + ([''] if gotovye or novoe else []) + ['Детально:']
+        if napr6:                                                                     # «по 6» владельца (TG 5841): блоки по шапке и 9-му полю реестра, вместо d1–d6
+            out += n6.stroki(zz, napr6, rab_napravleniya(c, now), podrobno) + [''] + (n6.prostoi(prostoi) if prostoi is not None else [f'Простои: {NET_DANNYH}'])
+            if not podrobno:
+                return out + ([''] + list(razbor) if razbor else [])
+            out += ['', 'По задачам (состав готовности, как считается):']
+            out += kak_schitaetsya(g, sost, sha)
+            return out
         if po_napr:                                                                   # шаг 3 плана советника: вид по направлениям, «по задачам» — в /plan
             out += po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=gp['skryt'] if gp else (), bez_novogo=bool(gp),   # «Сделано» уже есть — «Новое» не дублируем
                                     hvost=() if podrobno else razbor)
@@ -290,6 +302,14 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
             out += [f'Готовность пока не рассчитана: {prichina}.']
         out += ['Детально:'] + chast
     return out
+
+
+def rab_napravleniya(c, now):
+    """Строка «👷 …» по направлению для napravleniya6.stroki: по назначениям базы (как в прежнем виде по направлениям)."""
+    def f(ids):
+        rn = rabotniki_napravleniya(c, now, ids) if c is not None else None
+        return '👷 ' + (' · '.join(f'{m} — {k}' for m, k in rn.items()) if rn else (NIKTO if c is not None and tsikl(c, now)[1] else NET_DANNYH))
+    return f
 
 
 def kratkaya_z(z):
