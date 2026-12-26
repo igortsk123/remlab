@@ -90,6 +90,11 @@ ROL_DEJSTVIYA = PRAVA_CHTENIYA + sorted({p for v in PRAVA_DEJSTVIJ.values() for 
 CONTRIBUTOR = 'b24988ac-6180-42a0-ab88-20f7382dd24c'   # встроенная роль Contributor — её сторож снимает у контроллера
 KONTROLLER = 'remlab-controller'                       # имя приложения контроллера в Entra ID
 
+def SHUM(now, podryad):
+    """Разброс пауз после сбоя чтения счёта, 0…1: из времени попытки и номера сбоя подряд — одинаков при том же входе (тесты), а у разных сторожей и ботов, пробующих в разные секунды, разный (Z113 2.3)."""
+    return int(hashlib.sha256(f'{now.isoformat()}|{podryad}'.encode()).hexdigest()[:6], 16) / 0xFFFFFF
+
+
 SUFFIKS_BOEVOJ = '|boevoj'                             # ключ срабатывания, сделанного в боевом режиме (запись чтения/пробы — без суффикса)
 
 SHEMA = '''
@@ -916,7 +921,7 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
                                   kurs_fetch or (AZ.tekst_urllib if http is None else _bez_seti(AZ)))['kurs']
     if snimok.get('azure_ok') and az and any(r_.get('nomer') in SERVISY_STOROZHA and r_['tip'] in SERVISY_STOROZHA[r_['nomer']]['tipy'] for r_ in snimok.get('resursy', [])):
         kesh = AZ.schet_servisov_zhivoj(az, f'/subscriptions/{sub}/resourceGroups/{x.grupa}', sost(c, 'servisy_schet_kesh'), now,
-                                        kurs_zhivoj())                                                              # только чтение (Cost Management); кэш 15 мин
+                                        kurs_zhivoj(), shum=SHUM)                                                   # только чтение (Cost Management); кэш 15 мин; пауза после сбоя — с разбросом
         sost_zapisat(c, 'servisy_schet_kesh', kesh)
         snimok['servisy_schet'] = kesh['data']
     sv_zhurnal, sv_chat = [], []

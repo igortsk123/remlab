@@ -648,7 +648,10 @@ def _servisy_dannye(kesh, now):
     return dict(ok=False, oshibka=kesh.get('oshibka') or 'расход по сервисам не читается', mesyac={}, valyuta='USD', na=now.isoformat())
 
 
-def schet_servisov_zhivoj(az, oblast, kesh, now, kurs_gbp=None):
+SERVISY_SHUM = 0.2                               # разброс пауз после сбоя: до +20 % сверху, чтобы несколько сторожей/ботов не ломились в Azure в одну секунду (Z113 2.3); вниз не уменьшаем — «Retry-After» соблюдён
+
+
+def schet_servisov_zhivoj(az, oblast, kesh, now, kurs_gbp=None, shum=None):
     """Кэш чтения расхода по сервисам (Cost Management ограничивает частоту — «слишком часто» 429). Читаем не чаще раза в SERVISY_KESH_S; до срока `sled` в Azure не ходим вовсе.
     Сбой: пауза до следующей попытки растёт вдвое (429 — от 5 минут, прочее — от 2; не дольше часа; 429 с Retry-After — не раньше, чем просит Azure); между попытками отдаём последнее
     удачное чтение, пока оно моложе 6 часов (ok=True, vozrast_s) — «потолки не работают» тогда не бывает; старше — ok=False с причиной. Возвращает {'ts','sled','data', …}; хранится целиком."""
@@ -670,6 +673,8 @@ def schet_servisov_zhivoj(az, oblast, kesh, now, kurs_gbp=None):
         pauza = min(osnova * 2 ** (podryad - 1), SERVISY_PAUZA_MAX_S)
         if isinstance(e, Oshibka429) and e.pauza_s:
             pauza = max(pauza, min(e.pauza_s, SERVISY_STARYJ_S))
+        if shum is not None:                                                 # shum(now, podryad) — число 0…1; без него (тесты, ручной запуск) пауза точная
+            pauza = pauza * (1 + SERVISY_SHUM * min(max(float(shum(now, podryad)), 0.0), 1.0))
         novyj = dict(ts=now.isoformat(), sled=(now + timedelta(seconds=pauza)).isoformat(), podryad=podryad,
                      oshibka=f'расход по сервисам не читается: {e}', ok_data=kesh.get('ok_data'), ok_ts=kesh.get('ok_ts'))
         novyj['data'] = _servisy_dannye(novyj, now)

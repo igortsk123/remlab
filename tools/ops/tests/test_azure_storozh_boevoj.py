@@ -1672,3 +1672,13 @@ def test_gpt_vyklyuchen_vladeltsem_razvertyvaniya_snimayutsya(s):
     vyklyuchit(s, gpt=False)
     s.tik("boevoj", T0 + timedelta(minutes=1))
     assert s.fa.oai[GPT_ID] == [] and any("сервис «GPT» выключен владельцем" in x for x in s.zhurnal())
+
+
+def test_pauza_posle_429_v_storozhe_s_razbrosom_shum_podklyuchen(s):
+    """Z113 2.3: сторож зовёт лесенку пауз с источником разброса (G.SHUM): пауза после первого 429 — 5 мин × (1 + 0,2 × G.SHUM(now, 1)), а не ровно 5 минут."""
+    sv_stend(s, 12)
+    s.fa.koshty_kod = 429
+    s.tik("boevoj")
+    k = G.sost(G.otkryt(str(s.t / "g.sqlite")), "servisy_schet_kesh")
+    pauza = (datetime.fromisoformat(k["sled"]) - datetime.fromisoformat(k["ts"])).total_seconds()
+    assert pauza == pytest.approx(300 * (1 + 0.2 * G.SHUM(datetime.fromisoformat(k["ts"]), 1)), abs=1e-3) and 300 < pauza <= 360

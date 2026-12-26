@@ -249,3 +249,31 @@ def test_udachnoe_chtenie_s_vozrastom_ne_davit_soobshchenie(g):
     ok_starshee = dict(ok=True, mesyac={}, vozrast_s=5 * 3600)
     for k in (0, 31, 120, 300):
         assert k3_servisy(g.tik(T0 + timedelta(minutes=k), [], servisy_schet=ok_starshee)) == []
+
+
+# ── Z113 2.3: разброс пауз после сбоя (чтобы несколько читателей не ломились в одну секунду); Retry-After соблюдён всегда ──────────────────────
+
+def _pauza(k):
+    return (datetime.fromisoformat(k["sled"]) - datetime.fromisoformat(k["ts"])).total_seconds()
+
+
+def test_shum_pauzy_tolko_vverh_i_ne_bolshe_20_procentov_a_bez_nego_tochno():
+    t = AZ.SERVISY_POVTOR_429_S
+    assert _pauza(AZ.schet_servisov_zhivoj(Az(e429()), OBL, None, m(0))) == t                                          # без источника разброса — точно
+    assert _pauza(AZ.schet_servisov_zhivoj(Az(e429()), OBL, None, m(0), shum=lambda n, p: 0.0)) == t
+    assert _pauza(AZ.schet_servisov_zhivoj(Az(e429()), OBL, None, m(0), shum=lambda n, p: 1.0)) == pytest.approx(t * 1.2)
+    assert _pauza(AZ.schet_servisov_zhivoj(Az(e429()), OBL, None, m(0), shum=lambda n, p: 5.0)) == pytest.approx(t * 1.2)    # лишнее обрезано
+    assert _pauza(AZ.schet_servisov_zhivoj(Az(e429()), OBL, None, m(0), shum=lambda n, p: -3.0)) == t                       # вниз — никогда
+
+
+def test_retry_after_azure_ne_narushaetsya_shumom():
+    k = AZ.schet_servisov_zhivoj(Az(e429(1500)), OBL, None, m(0), shum=lambda n, p: 0.0)
+    assert _pauza(k) == 1500                                                                                          # просит 25 минут — не меньше
+    k = AZ.schet_servisov_zhivoj(Az(e429(1500)), OBL, None, m(0), shum=lambda n, p: 1.0)
+    assert _pauza(k) >= 1500
+
+
+def test_shum_storozha_ravnyj_na_odnom_vhode_i_raznyj_na_raznyh_sekundah():
+    a, b = G.SHUM(m(0), 1), G.SHUM(m(0), 1)
+    assert a == b and 0.0 <= a <= 1.0
+    assert len({G.SHUM(m(0) + timedelta(seconds=s), 1) for s in range(20)}) > 10                                       # у разных читателей — разный
