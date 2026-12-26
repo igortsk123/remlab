@@ -188,6 +188,59 @@ def test_karantin_tolko_bez_chistyh():
     assert [x['id'] for x in CA.bez_karantina(ok[:1], papka)] == [301]
 
 
+class _Okruzhenie:
+    """Ставит/снимает переменные окружения отбора на время проверки; по выходу возвращает как было."""
+    KLYUCHI = ('CLORE_NE_BRAT', 'CLORE_BEZ_KARANTINA', 'CLORE_VHOD_MIN')
+
+    def __init__(self, **kw):
+        self.kw = kw
+
+    def __enter__(self):
+        self.bylo = {k: os.environ.pop(k, None) for k in self.KLYUCHI}
+        os.environ.update(self.kw)
+
+    def __exit__(self, *a):
+        for k in self.KLYUCHI:
+            os.environ.pop(k, None)
+        os.environ.update({k: v for k, v in self.bylo.items() if v is not None})
+
+
+def _karantinnaya_papka():
+    papka = tempfile.mkdtemp(prefix='cl-')
+    with open(os.path.join(papka, 'karantin-spisok.txt'), 'w', encoding='utf-8') as f:
+        f.write('# id\tдата\tпричина\tзаказ\n301\t20.12 10:00\tмашина замолчала\t1\n')
+    return papka
+
+
+def test_peremennye_vykl_otbor_kak_ranshe():
+    """Переменные не заданы (или пустые, или не «1») — отбор как до них: карантин запасной, чужих нет."""
+    papka = _karantinnaya_papka()
+    ok = CA.podhodyat([server(301, price=5), server(302, price=9), server(303, price=7)], papka=papka)
+    for kw in ({}, {'CLORE_NE_BRAT': ''}, {'CLORE_BEZ_KARANTINA': '0'}, {'CLORE_BEZ_KARANTINA': ''}):
+        with _Okruzhenie(**kw):
+            assert sorted(x['id'] for x in CA.bez_karantina(ok, papka)) == [302, 303], kw
+            assert [x['id'] for x in CA.bez_karantina(ok[:1], papka)] == [301], kw          # одна карантинная — запасная, как раньше
+
+
+def test_bez_karantina_klyuch_ne_beryot_karantin_zapasnym():
+    papka = _karantinnaya_papka()
+    ok = CA.podhodyat([server(301, price=5), server(302, price=9)], papka=papka)
+    with _Okruzhenie(CLORE_BEZ_KARANTINA='1'):
+        assert [x['id'] for x in CA.bez_karantina(ok, papka)] == [302]
+        assert CA.bez_karantina(ok[:1], papka) == []                                         # чистых нет — машины нет, не карантин
+
+
+def test_ne_brat_ischezaet_tolko_nazvannoe_i_zapasnoj_karantin_ostayotsya():
+    papka = _karantinnaya_papka()
+    ok = CA.podhodyat([server(301, price=5), server(302, price=9), server(303, price=7)], papka=papka)
+    with _Okruzhenie(CLORE_NE_BRAT='302,999'):
+        assert [x['id'] for x in CA.bez_karantina(ok, papka)] == [303]
+    with _Okruzhenie(CLORE_NE_BRAT='302 303'):
+        assert [x['id'] for x in CA.bez_karantina(ok, papka)] == [301]                      # чистых не осталось — запасной карантин, как без ключа
+    with _Okruzhenie(CLORE_NE_BRAT='302 303', CLORE_BEZ_KARANTINA='1'):
+        assert CA.bez_karantina(ok, papka) == []
+
+
 def test_zhdem_predel_ot_zakaza():
     """Одно число на все пути: проба ждёт вход столько же, сколько боевой драйвер, и считает от заказа, а не от running."""
     pr = CP.predel_min()

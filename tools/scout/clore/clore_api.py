@@ -158,9 +158,16 @@ def karantin_spisok(papka: str = PAPKA_SPISKOV) -> dict:
 
 
 def bez_karantina(otobrannye: list, papka: str = PAPKA_SPISKOV) -> list:
-    """Из отобранных — только чистые; нет ни одной чистой — все (они из карантина). Зовётся ПОСЛЕ всех фильтров отбора (владелец TG 5717)."""
+    """Из отобранных — только чистые; нет ни одной чистой — все (они из карантина). Зовётся ПОСЛЕ всех фильтров отбора (владелец TG 5717).
+    Две переменные окружения, по умолчанию не заданы (тогда поведение прежнее): CLORE_NE_BRAT="id id …" — эти машины не берём вообще (заняты другой работой);
+    CLORE_BEZ_KARANTINA=1 — карантин запасным не берём (нет чистых — нет машины)."""
     karantin = karantin_spisok(papka)
-    return [s for s in otobrannye if s.get('id') not in karantin] or list(otobrannye)
+    chuzhie = {x for x in (os.environ.get('CLORE_NE_BRAT') or '').replace(',', ' ').split() if x}
+    svobodnye = [s for s in otobrannye if str(s.get('id')) not in chuzhie]
+    chistye = [s for s in svobodnye if s.get('id') not in karantin]
+    if os.environ.get('CLORE_BEZ_KARANTINA') == '1':
+        return chistye
+    return chistye or list(svobodnye)
 
 
 def _versiya(v) -> tuple:

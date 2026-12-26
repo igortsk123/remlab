@@ -884,6 +884,30 @@ ok('чистая берётся, хоть карантинная дешевле 
 ok('чистых нет — из карантина; чёрная не берётся никогда', [s['id'] for s in D.vybrat_servery([troe[0], troe[2]], 3, papka=p)] == [1] and D.vybrat_server([troe[2]], papka=p) is None)
 ok('чистая не прошла фильтр (цена выше потолка) — считается, что чистых нет', D.vybrat_server(troe, 0.5, papka=p)['id'] == 1)
 
+print('[6в] переменные отбора (CLORE_VHOD_MIN, CLORE_NE_BRAT, CLORE_BEZ_KARANTINA): не заданы — как раньше; заданы — свой порог входа, чужие машины, без карантина')
+_pe = {k: os.environ.pop(k, None) for k in ('CLORE_VHOD_MIN', 'CLORE_NE_BRAT', 'CLORE_BEZ_KARANTINA')}
+try:
+    p6 = tempfile.mkdtemp(prefix='cd-')
+    pisat(p6, 'karantin-spisok.txt', '1\t13.12 10:00\tмашина замолчала\t11')
+    sp6 = [server(1, cena=5, down=600), server(2, cena=12, down=329), server(3, cena=15, down=900)]
+    bez = lambda **kw: [s['id'] for s in D.vybrat_servery(sp6, 3, papka=p6, **kw)]      # noqa: E731
+    ok('без переменных порог образа 330 режет машину со входом 329, карантин (1) — запасной после чистых', bez(vhod_min_mbit=330) == [3] and bez() == [2, 3],
+       f'{bez(vhod_min_mbit=330)} {bez()}')
+    os.environ['CLORE_VHOD_MIN'] = '100'
+    ok('CLORE_VHOD_MIN=100 заменяет порог образа 330: машина со входом 329 проходит', bez(vhod_min_mbit=330) == [2, 3], str(bez(vhod_min_mbit=330)))
+    os.environ['CLORE_VHOD_MIN'] = '700'
+    ok('CLORE_VHOD_MIN=700 строже общего: остаётся машина со входом 900', bez() == [3], str(bez()))
+    del os.environ['CLORE_VHOD_MIN']
+    os.environ['CLORE_NE_BRAT'] = '3'
+    ok('CLORE_NE_BRAT=3 — машины 3 нет, остальные как раньше', bez() == [2], str(bez()))
+    os.environ['CLORE_BEZ_KARANTINA'] = '1'
+    ok('CLORE_BEZ_KARANTINA=1 при единственной чистой 2 и чужой 3 — берётся 2, карантинная 1 не берётся', bez() == [2] and
+       [s['id'] for s in D.vybrat_servery([sp6[0]], 3, papka=p6)] == [], f'{bez()}')
+finally:
+    for _k in ('CLORE_VHOD_MIN', 'CLORE_NE_BRAT', 'CLORE_BEZ_KARANTINA'):
+        os.environ.pop(_k, None)
+    os.environ.update({_k: _v for _k, _v in _pe.items() if _v is not None})
+
 r_kar = tempfile.mkdtemp(prefix='cd-')
 kk = Chasy()
 odin = FakeClore(kk)                 # один на все серии: номера заказов у настоящего Clore не повторяются

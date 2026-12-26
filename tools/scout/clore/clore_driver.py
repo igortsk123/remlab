@@ -358,6 +358,8 @@ def vybrat_servery(servers: list, n: int, cena_max_h: float | None = None, gpu: 
     nast, papka = nastrojki(), os.path.expanduser(papka)
     cena_max_h = nast['cena_max_h'] if cena_max_h is None else cena_max_h
     belye = CA.belyj_spisok(papka)
+    if os.environ.get('CLORE_VHOD_MIN'):                          # CLORE_VHOD_MIN=<Мбит/с> — свой порог входа вместо порога образа (k6-clore 330 отсёк машину с 329); не задана — порог образа как раньше
+        vhod_min_mbit = float(os.environ['CLORE_VHOD_MIN'])
     ok = [s for s in CA.podhodyat(servers, gpu=gpu or nast['karta'], disk_min=nast['disk_min_gb'], ram_min=nast['ram_min_gb'], mrl_min=int(nast['mrl_min_ch']), down_min=max(nast['vhod_min_mbit'], vhod_min_mbit or 0.0), ocenok=int(nast['otzyvov_min']), reyting_min=nast['reyting_min'], cuda_min=nast['cuda_min'], papka=papka)
           if CA.cena_v_sutki(s) / 24.0 <= cena_max_h and (not nast['tolko_belye'] or s.get('id') in belye) and uspeet_skachat(s, obraz_gib, za_min)]
     return sorted(CA.bez_karantina(ok, papka), key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod']))[:max(1, n)]
