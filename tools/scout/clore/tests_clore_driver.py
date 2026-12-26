@@ -826,6 +826,28 @@ r = go(otkaz='not_enough_money')
 ok('площадка отказала в заказе — ни в один список', not kar(r.m.papka) and not cherny(r.m.papka), str(kar(r.m.papka)))
 r = seriya(po_serveru={7: 10 ** 9}, potolok=0.15)
 ok('снята по потолку денег — ни в один список', r.a.popytki[0]['prichina'] == 'potolok_deneg' and not kar(r.papka) and not cherny(r.papka), f'{r.a.popytki} {kar(r.papka)}')
+r = seriya(po_serveru={7: 10 ** 9})
+pervaya_polnaya = r.a.popytki[0]['usd']
+r = seriya(po_serveru={7: 10 ** 9}, potolok=pervaya_polnaya * 0.8)
+ok('потолок денег на позднем сроке скачивания (образ не скачан, ≥ половины предела) — в карантин с причиной и заказом, не в чёрный',
+   r.a.popytki[0]['prichina'] == 'potolok_deneg' and list(kar(r.papka)) == [7] and not cherny(r.papka) and 'потолку денег' in kar(r.papka)[7][-2] + kar(r.papka)[7][-1], f'{r.a.popytki} {kar(r.papka)}')
+r = seriya(po_serveru={7: 10 ** 9}, potolok=pervaya_polnaya * 0.2)
+ok('потолок денег в самом начале скачивания — ни в один список (машина ещё ничего не показала)', not kar(r.papka) and not cherny(r.papka), f'{r.a.popytki} {kar(r.papka)}')
+def _zaglushka_potolka(**kw):
+    """Минимум полей CloreMashina для `_uchest_potolok`: снята по потолку на 40-й мин из 45; `kw` меняет поля."""
+    papka = tempfile.mkdtemp(prefix='cd-pot-')
+    st = dict(prichina='potolok_deneg', sboy_uchten=False, gotov=False, prikreplen=False, t0=0.0, t1=2400.0, predel_s=2700.0, papka=papka,
+              server={'id': 7}, oid=501, diagnoz_tekst=lambda: 'контейнер ни разу не стартовал')
+    st.update(kw)
+    return types.SimpleNamespace(**st)
+
+
+for nazvanie, kw in (('образ скачан (gotov)', dict(gotov=True)), ('образ скачан (prikreplen)', dict(prikreplen=True)), ('причина — не потолок', dict(prichina='')), ('сбой уже учтён', dict(sboy_uchten=True))):
+    z = _zaglushka_potolka(**kw)
+    D.CloreMashina._uchest_potolok(z)
+    ok(f'потолок на позднем сроке: {nazvanie} — в списки не пишем', not kar(z.papka) and not cherny(z.papka), f'{kar(z.papka)} {cherny(z.papka)}')
+r = seriya(po_serveru={7: 100}, potolok=50.0)
+ok('образ скачан, потолок не достигнут — ни в один список', not kar(r.papka) and not cherny(r.papka), f'{kar(r.papka)} {cherny(r.papka)}')
 r = po3(po_serveru={7: 100, 8: 10 ** 9, 9: 10 ** 9})
 ok('уступившие в группе «по 3» — ни в один список', not kar(r.papka) and not cherny(r.papka), f'{kar(r.papka)} {cherny(r.papka)}')
 

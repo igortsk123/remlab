@@ -81,6 +81,7 @@ ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_p
 SBOI_MASHINY = {'obraz_ne_zagruzilsya': '', 'mashina_mertva': 'машина замолчала', 'zakaza_net': 'заказ пропал из my_orders (Clore снял или не исполнил)',
                 'zakaz_ne_poyavilsya': 'заказ отправлен, но не появился', 'net_hoda_30_min': 'нет хода 30 мин',
                 'vesa_ne_skachany': 'веса к6 не скачаны за предел или sha256/проверка на машине не сошлись (k6-clore)'}      # карантин, не чёрный список (ответ советника 310 п. 5)
+POTOLOK_UCHET_DOLYA = 0.5      # снята по потолку денег, образ не скачан, а прошло ≥ этой доли предела развёртывания — в карантин (иначе её возьмёт следующий заказ и снова потратит срок)
 KARTA_SMI = 'nvidia-smi --query-gpu=name,driver_version --format=csv,noheader'
 RASHOD_KAZHDYE_S = 3600                                # расход строкой раз в час (владелец TG 6165: потолка нет — видно, куда идут деньги)
 RASHOD = 'rashod.tsv'
@@ -1120,6 +1121,17 @@ class CloreMashina:
         else:
             uchest_sboy(self.papka, self.server['id'], f'{SBOI_MASHINY[self.prichina]}; {self.diagnoz_tekst()}', self.oid)
 
+    def _uchest_potolok(self) -> None:
+        """Сняли по потолку денег, когда образ так и не скачался, а срок почти вышел: машина уже показала себя (g2a 26.12: 122040 снята на 34-й минуте и не записана,
+        g2b заказал её снова и потерял ещё 45 мин). Потолок — не вина машины, поэтому в карантин (запасной вариант), не в чёрный; новый сбой оттуда — в чёрный."""
+        if self.prichina != PRICHINA_POTOLOK or self.sboy_uchten or self.gotov or self.prikreplen or self.t0 is None or not self.predel_s:
+            return
+        minut = (self.t1 - self.t0) / 60
+        if minut * 60 < POTOLOK_UCHET_DOLYA * self.predel_s:
+            return
+        self.sboy_uchten = True
+        uchest_sboy(self.papka, self.server['id'], f'снята по потолку денег на {minut:.0f}-й мин из {self.predel_s / 60:.0f}, образ не скачан (вход {vhod_mbit(self.server)["vhod"]:.0f} Мбит/с); {self.diagnoz_tekst()}', self.oid)
+
     # — создать / найти / снять —
     def najti(self, proby: int = 1):
         for i in range(proby):
@@ -1202,6 +1214,7 @@ class CloreMashina:
             return False
         self.snyat_ok, self.t1 = True, self.clock()
         self._puls_stop.set()
+        self._uchest_potolok()
         self.zapisat()
         self.say(f'заказ {self.oid} снят, траты ≈{self.trata():.3f} долл')
         self.stroka_rashoda('снят' + (f': {self.prichina}' if self.prichina else '') + ('' if self.gotov or self.prikreplen else f'; диагностика: {self.diagnoz_tekst()}'))
