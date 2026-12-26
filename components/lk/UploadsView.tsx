@@ -230,7 +230,7 @@ export function UploadsView({ cardBase }: Props) {
         )}
         {failed && (
           <p role="alert" className="note mb-4">
-            Не удалось обновить список. <button type="button" className="font-semibold underline" onClick={() => void load(query)}>Повторить</button>
+            Не удалось обновить список. <Button size="sm" color="link-color" onPress={() => void load(query)}>Повторить</Button>
           </p>
         )}
 

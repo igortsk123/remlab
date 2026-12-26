@@ -3,8 +3,8 @@
 // Окна экрана «Задания»: «Снять публикацию» (кадр 2а) и «Ваш номер» (правка своего номера). Оба — на ручки `/api/lk/plans/[id]`.
 // Окно с полем ввода не закрывается кликом мимо (чтобы не потерять набранное); кнопки внизу всегда на виду.
 
+import { CloseButton } from "@/components/base/buttons/close-button";
 import { useEffect, useState } from "react";
-import { XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
@@ -37,9 +37,7 @@ async function call(url: string, init: RequestInit): Promise<string | null> {
 
 function Close({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" aria-label="Закрыть" onClick={onClick} className="-mr-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-tertiary outline-focus-ring hover:bg-primary_hover focus-visible:outline-2">
-      <XClose className="size-5" />
-    </button>
+    <CloseButton size="md" label="Закрыть" slot={null} onPress={onClick} className="-mr-2 -mt-2 shrink-0" />
   );
 }
 

@@ -187,7 +187,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
 
       {state === "error" && (
         <p role="alert" className="note">
-          Не удалось обновить карточку. <button type="button" className="font-semibold underline" onClick={() => void load()}>Повторить</button>
+          Не удалось обновить карточку. <Button size="sm" color="link-color" onPress={() => void load()}>Повторить</Button>
         </p>
       )}
       {msg && <p role="status" className="note">{msg}</p>}

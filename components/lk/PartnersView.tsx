@@ -176,7 +176,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
       {header}
       {failed && (
         <p role="alert" className="note">
-          Не удалось обновить список. <button type="button" className="font-semibold underline" onClick={() => void load()}>Повторить</button>
+          Не удалось обновить список. <Button size="sm" color="link-color" onPress={() => void load()}>Повторить</Button>
         </p>
       )}
       {notice && (

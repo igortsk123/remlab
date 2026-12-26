@@ -69,7 +69,7 @@ export function NachisleniyaView({ partnerId }: { partnerId: string }) {
       <LedgerStates load={load}>
         {load.data && s && (
           <div className={load.busy ? "flex flex-col gap-4 opacity-70 transition-opacity" : "flex flex-col gap-4 transition-opacity"} aria-busy={load.busy}>
-            {load.failed && <p role="alert" className="note">Не удалось обновить. <button type="button" className="font-semibold underline" onClick={load.reload}>Повторить</button></p>}
+            {load.failed && <p role="alert" className="note">Не удалось обновить. <Button size="sm" color="link-color" onPress={load.reload}>Повторить</Button></p>}
             <div className="grid gap-3 md:grid-cols-3">
               <Tile label="Остаток" value={`${num(s.remaining)} из ${num(s.bought)}`} />
               <Tile label="Куплено" value={num(s.bought)} sub={s.boughtRub > 0 ? `на ${rubles(s.boughtRub)}` : "оплаченных нет"} />

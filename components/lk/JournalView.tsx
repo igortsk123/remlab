@@ -117,13 +117,13 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
       {header}
       {failed && (
         <p role="alert" className="note">
-          Не удалось обновить журнал. <button type="button" className="font-semibold underline" onClick={() => void load(query)}>Повторить</button>
+          Не удалось обновить журнал. <Button size="sm" color="link-color" onPress={() => void load(query)}>Повторить</Button>
         </p>
       )}
       <div className={busy ? "opacity-70 transition-opacity" : "transition-opacity"} aria-busy={busy}>
         {failed && (
           <p role="alert" className="note mb-4">
-            Не удалось обновить журнал. <button type="button" className="font-semibold underline" onClick={() => void load(query)}>Повторить</button>
+            Не удалось обновить журнал. <Button size="sm" color="link-color" onPress={() => void load(query)}>Повторить</Button>
           </p>
         )}
 

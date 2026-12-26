@@ -4,8 +4,8 @@
 // Цена за штуку — по ступени объёма этого пакета (п. 2.1–2.2 договора); расчёт на экране и на сервере один и тот же (`quote`). Ничего не списывается и не добавляется:
 // планировки зачисляются, когда придёт оплата (администратор подтверждает).
 
+import { CloseButton } from "@/components/base/buttons/close-button";
 import { useEffect, useState } from "react";
-import { XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
@@ -108,9 +108,7 @@ function Form({ initialQty, buyer, onClose, onSent }: Omit<Props, "open">) {
   }
 
   const close = (
-    <button type="button" aria-label="Закрыть" onClick={() => (sent ? onSent(sent) : onClose())} className="-mr-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg-quaternary outline-focus-ring hover:text-fg-quaternary_hover focus-visible:outline-2">
-      <XClose className="size-5" />
-    </button>
+    <CloseButton size="md" label="Закрыть" slot={null} onPress={() => (sent ? onSent(sent) : onClose())} className="-mr-2 -mt-2 shrink-0" />
   );
 
   if (sent) {

@@ -23,7 +23,7 @@ export function IstoriyaView() {
         {load.data && (
           <div className={load.busy ? "flex flex-col gap-4 opacity-70 transition-opacity" : "flex flex-col gap-4 transition-opacity"} aria-busy={load.busy}>
             {load.failed && (
-              <p role="alert" className="note">Не удалось обновить. <button type="button" className="font-semibold underline" onClick={load.reload}>Повторить</button></p>
+              <p role="alert" className="note">Не удалось обновить. <Button size="sm" color="link-color" onPress={load.reload}>Повторить</Button></p>
             )}
             <LedgerFilters ledger={load.data} query={load.query} set={load.set} />
             <LedgerList ledger={load.data} admin={false} onMore={load.more} />

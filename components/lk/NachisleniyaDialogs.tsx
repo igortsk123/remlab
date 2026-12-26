@@ -3,8 +3,8 @@
 // Окна «Админа» по макетам r7 № 2, 3 и 5: «Оплата пришла» (счёт, дата, № платёжки — планировки считает система по цене счёта),
 // «Корректировка» (± N с причиной — новая строка журнала) и «Остановить доступ» / «Вернуть». Всё — на ручки `/api/admin/partners/<id>/…`.
 
+import { CloseButton } from "@/components/base/buttons/close-button";
 import { useState } from "react";
-import { XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
@@ -44,9 +44,7 @@ async function post(url: string, body: unknown): Promise<string | null> {
 
 function Close({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" aria-label="Закрыть" onClick={onClick} className="-mr-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-tertiary outline-focus-ring hover:bg-primary_hover focus-visible:outline-2">
-      <XClose className="size-5" />
-    </button>
+    <CloseButton size="md" label="Закрыть" slot={null} onPress={onClick} className="-mr-2 -mt-2 shrink-0" />
   );
 }
 

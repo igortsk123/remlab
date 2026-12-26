@@ -103,7 +103,7 @@ export function SchetaView() {
     <div className="flex flex-col gap-6">
       {header}
       {notice && <p role="status" className="note">{notice}</p>}
-      {failed && <p role="alert" className="note">Не удалось обновить. <button type="button" className="font-semibold underline" onClick={() => void load(filter)}>Повторить</button></p>}
+      {failed && <p role="alert" className="note">Не удалось обновить. <Button size="sm" color="link-color" onPress={() => void load(filter)}>Повторить</Button></p>}
       <div className={busy ? "flex flex-col gap-4 opacity-70 transition-opacity" : "flex flex-col gap-4 transition-opacity"} aria-busy={busy}>
         {tabs}
         {items.length === 0 ? (

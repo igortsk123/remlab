@@ -3,8 +3,8 @@
 // Окна «Пакет партнёра» (макет, кадр 8б) и «Добавить партнёра» (8в). Размер — новый ИТОГ; остаток = размер − использовано.
 // Меньше уже выданного поставить нельзя (❓28). Сохранение — один запрос; пока идёт, кнопки закрыты (двойной клик не нужен, сервер тоже защищён).
 
+import { CloseButton } from "@/components/base/buttons/close-button";
 import { useEffect, useState } from "react";
-import { XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Toggle } from "@/components/base/toggle/toggle";
@@ -150,9 +150,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
           <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">{edit ? "Пакет партнёра" : "Добавить партнёра"}</div>
           <p className="mt-0.5 text-sm text-tertiary">{edit ? edit.name : "Название, телефон для входа, почта для писем и размер пакета"}</p>
         </div>
-        <button type="button" aria-label="Закрыть" onClick={onClose} className="-mr-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg-quaternary outline-focus-ring hover:text-fg-quaternary_hover focus-visible:outline-2">
-          <XClose className="size-5" />
-        </button>
+        <CloseButton size="md" label="Закрыть" slot={null} onPress={onClose} className="-mr-2 -mt-2 shrink-0" />
       </div>
 
       {edit && (

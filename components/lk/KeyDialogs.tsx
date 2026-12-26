@@ -3,8 +3,9 @@
 // Окна экрана «Секрет подписи» (макет, кадры 3, 3б): «Новый ключ» (название), «Показ один раз» (ключ или секрет) и «Отозвать ключ».
 // Окна с полем и окно с показом секрета не закрываются кликом мимо; показ ключа и секрета не закрывается и клавишей Esc — закрывает только «Готово» (иначе ключ потерян навсегда).
 
+import { CloseButton } from "@/components/base/buttons/close-button";
 import { useEffect, useState } from "react";
-import { AlertTriangle, XClose } from "@untitledui/icons";
+import { AlertTriangle } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
@@ -37,9 +38,7 @@ export async function call<T = Record<string, never>>(url: string, init: Request
 
 function Close({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" aria-label="Закрыть" onClick={onClick} className="-mr-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-tertiary outline-focus-ring hover:bg-primary_hover focus-visible:outline-2">
-      <XClose className="size-5" />
-    </button>
+    <CloseButton size="md" label="Закрыть" slot={null} onPress={onClick} className="-mr-2 -mt-2 shrink-0" />
   );
 }
 

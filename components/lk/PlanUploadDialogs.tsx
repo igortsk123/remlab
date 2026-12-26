@@ -3,8 +3,9 @@
 // Окна «Заданий» по макету r7 № 1: «Загрузить планировку» (файл → `POST /api/lk/plans`) и «Чертёж» (SVG готового задания, скачать SVG или JSON).
 // Окно с выбранным файлом не закрывается кликом мимо — чтобы не потерять выбор; кнопки внизу всегда на виду.
 
+import { CloseButton } from "@/components/base/buttons/close-button";
 import { useRef, useState } from "react";
-import { UploadCloud02, XClose } from "@untitledui/icons";
+import { UploadCloud02 } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { num } from "@/lib/admin/partners-view";
@@ -38,9 +39,7 @@ const mb = (n: number): string => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n
 
 function Close({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" aria-label="Закрыть" onClick={onClick} className="-mr-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-tertiary outline-focus-ring hover:bg-primary_hover focus-visible:outline-2">
-      <XClose className="size-5" />
-    </button>
+    <CloseButton size="md" label="Закрыть" slot={null} onPress={onClick} className="-mr-2 -mt-2 shrink-0" />
   );
 }
 
