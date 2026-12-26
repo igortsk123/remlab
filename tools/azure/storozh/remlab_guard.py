@@ -621,6 +621,8 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                     if skazano_:
                         sost_zapisat(c, kluch_ + '_oshibka_ts', None)
                         stroki.append(Stroka(f'{nazv_} снова {glag_[0]} (не {glag_[1]} {minut_} мин)', 'К3'))
+                elif skazano_:                               # след старого сообщения без начала поломки (26.12: «сказано в 07:01», а поломки нет): тихо стереть, иначе новая поломка молчала бы вечно
+                    sost_zapisat(c, kluch_ + '_oshibka_ts', None)
         schetchik = c.execute('SELECT coalesce(sum(schet),0) FROM srabatyvaniya WHERE ts > ? AND ts > ? AND klyuch LIKE ?',     # в боевом — только сделанное в боевом; записи чтения
                               ((now - timedelta(days=1)).isoformat(), sost(c, 'schetchik_sbros', ''),         # и пробы права не снимают (шаг 0 совета)
                                '%' + SUFFIKS_BOEVOJ if rezhim == 'boevoj' else '%')).fetchone()[0]

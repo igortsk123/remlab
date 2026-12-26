@@ -222,6 +222,20 @@ def test_potolki_servisov_ne_rabotayut_odno_soobshchenie_bez_povtorov(g):
     assert [x for x in r['stroki'] if 'потолки сервисов по счёту Azure снова работают' in x]    # вернулось — «снова работают»
 
 
+def test_staraya_zapis_o_skazannom_bez_nachala_ne_glushit_novuyu_polomku(g):
+    """В живом состоянии сторожа (26.12) после старой поломки осталась запись «сказано в 07:01» без начала поломки: при прежнем повторе раз в 6 ч это было безвредно, а при «без повторов»
+    новая долгая поломка молчала бы вечно. Первое тихое чтение «работает» чистит такой след; новая поломка потом говорит ровно один раз."""
+    G.sost_zapisat(g.c, 'servisy_schet_oshibka_ts', (T0 - timedelta(hours=5)).isoformat())      # след старого сообщения; начала поломки (servisy_schet_ne_ok_s) нет
+    r = g.tik(T0, [], servisy_schet=dict(ok=True, mesyac={}))
+    assert k3_servisy(r) == [] and not [x for x in r['stroki'] if 'снова' in x]                 # о старом — тишина (прежняя поломка давно закрыта)
+    assert G.sost(g.c, 'servisy_schet_oshibka_ts') is None
+    ne_ok = dict(ok=False, oshibka='расход по сервисам не читается: чтение 429 429')
+    skazano = []
+    for k in (1, 20, 31, 32, 12 * 60):
+        skazano += [k for _ in k3_servisy(g.tik(T0 + timedelta(minutes=k), [], servisy_schet=ne_ok))]
+    assert skazano == [31], skazano                                                             # начало на 1-й минуте, сказано на 31-й, один раз
+
+
 def test_gpt_povtor_po_prezhnemu_raz_v_6_chasov(g):
     ne_ok = dict(ok=False, oshibka='счёт токенов не читается')
     chasy = []
