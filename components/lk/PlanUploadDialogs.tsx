@@ -10,12 +10,15 @@ import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/mod
 import { num } from "@/lib/admin/partners-view";
 
 export const MAX_MB = 15;
-const ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf";
+// Фото с iPhone (HEIC/HEIF) сервер принимает и сам переводит в JPEG (Z106, Z134): без них в `accept` окно выбора файла серит такие снимки.
+export const ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf";
+/** Какие файлы принимаем — одна фраза для подсказки в окне и для ответа «тип не подходит». */
+export const FORMATS_TEXT = "JPEG, PNG, WebP, PDF или фото с iPhone (HEIC)";
 
 const UPLOAD_ERRORS: Record<string, string> = {
   limit_exhausted: "В пакете не осталось планировок — пополните пакет, и можно будет загрузить.",
   too_large: `Файл больше ${MAX_MB} МБ. Сожмите его или пришлите другой.`,
-  unsupported_type: "Подойдёт JPEG, PNG, WebP или PDF.",
+  unsupported_type: `Подойдёт ${FORMATS_TEXT}.`,
   heic_unreadable: "Файл HEIC не читается: сохраните его как JPEG или PNG.",
   file_damaged: "Файл повреждён или устроен непривычно — пересохраните его и загрузите снова.",
   no_file: "Выберите файл.",
@@ -106,7 +109,7 @@ function UploadForm({ remaining, onClose, onDone }: { remaining: number; onClose
         ) : (
           <>
             <span className="text-sm font-semibold text-primary">Выбрать файл</span>
-            <span className="text-sm text-tertiary">JPEG, PNG, WebP или PDF до {MAX_MB} МБ</span>
+            <span className="text-sm text-tertiary">{FORMATS_TEXT} до {MAX_MB} МБ</span>
           </>
         )}
       </button>
