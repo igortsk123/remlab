@@ -2,12 +2,14 @@
 которую повтор уже унёс в сторону → «уже есть table.tsv», «агент не дал ответа». Защита: SIGTERM гасит раннер; повтор останавливает живой раннер прошлой попытки до переноса."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -21,8 +23,21 @@ def _ctx(tmp_path):
 
 
 def _child(ctx, ime=te.RUNNER):
-    """Настоящий короткий процесс, у которого в командной строке имя раннера и папка выхода, как у боевого (сам кончится за 4 с — гасить не нужно)."""
-    return subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)', ime, '--out', str(ctx.run)], start_new_session=True)
+    """Настоящий процесс, у которого в командной строке имя раннера и папка выхода, как у боевого. Живёт, пока тест его не погасит (`_konec`): раньше он «сам кончался за 4 с», и на
+    медленном раннере CI (пауза теста дольше 4 с) процесс умирал до проверки — у кончившегося, но не прочитанного процесса cmdline пуст, раннер «не жив», `stopped == []` (26.12, прогон 4315)."""
+    p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)', ime, '--out', str(ctx.run)], start_new_session=True)
+    konec = time.monotonic() + 10.0                                          # сразу после Popen /proc/<pid>/cmdline бывает ПУСТОЙ (ядро ещё не записало аргументы) → ждём, как боевой раннер к моменту повтора
+    while ime.encode() not in Path(f'/proc/{p.pid}/cmdline').read_bytes():
+        assert time.monotonic() < konec, 'у подставного раннера так и не появилась командная строка'
+        time.sleep(0.005)
+    return p
+
+
+def _konec(p):
+    """Погасить подставной раннер: своя сессия (`start_new_session`) → группа = его pid, чужих не заденем; дальше wait — без зомби."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
 
 
 def test_alive_runner_of_previous_attempt_is_stopped_before_move(tmp_path, monkeypatch):
@@ -38,7 +53,7 @@ def test_alive_runner_of_previous_attempt_is_stopped_before_move(tmp_path, monke
         assert stopped == [(p.pid, True)]                                    # остановлен ДО переноса: run/ ещё на месте
         assert (ctx.root / te.RUN_BROSHENO).is_dir()
     finally:
-        p.wait()
+        _konec(p)
 
 
 def test_dead_foreign_or_other_run_pid_is_left_alone(tmp_path, monkeypatch):
@@ -58,7 +73,7 @@ def test_dead_foreign_or_other_run_pid_is_left_alone(tmp_path, monkeypatch):
         monkeypatch.setattr(ctx, 'run', other, raising=False)
         assert te.staryj_runner_stop(ctx) is None
     finally:
-        p.wait()
+        _konec(p)
 
 
 def test_answer_ready_means_nothing_moved_and_runner_not_touched(tmp_path, monkeypatch):
