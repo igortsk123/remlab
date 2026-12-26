@@ -370,16 +370,18 @@ def agent_five_env(env=os.environ) -> dict:
     return {'OPUS_AGENT_FIVE_PAUSE': v if 1 <= v <= 100 else FIVE_PAUSE_DEFAULT}
 
 
-def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_numbers, pending=()) -> str | None:
+def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_numbers, pending=(), bez_potolka: bool = False) -> str | None:
     """Причина «очередь занята, результат позже» или None (можно брать задание): потолок прогонов за сутки на всю /try и пятичасовое окно
     ≥ FIVE_PAUSE % (как у обёртки экзамена `opus_agent`). Стопа недели у /try нет (С1, TG 1963/1966). Счётчик не читается — занято (без него не гоним).
     `pending` — номера заданий, которые воркер (пул, T-20261202-9) ведёт СЕЙЧАС: прогон агента пишется в `etazhi-runs.jsonl` уже внутри задания, поэтому k заданий, взятых подряд,
     при голой проверке «записано < потолка» все прошли бы мимо потолка (проверка-потом-запись). Ещё не записанные из них считаются как уже сделанные. Сама запись — одна строка
-    в режиме добавления (`record_run`): параллельные записи строк не теряют."""
+    в режиме добавления (`record_run`): параллельные записи строк не теряют.
+    `bez_potolka` — воркер партнёров API (Z152, владелец TG 6329: «дневного потолка денег нет»): суточное число прогонов его не держит и в 100 прогонов /try не входит; остаётся
+    только пятичасовое окно подписки (защита учёток), как у /try."""
     now = time.time() if now is None else now
     st = cap_status(base, env, now, pending)
     n, cap, wait = st['used'], st['cap'], st['in_flight']
-    if n >= cap:
+    if n >= cap and not bez_potolka:
         return f'потолок прогонов за сутки: {n} из {cap}' + (f' (в пути, ещё не записаны: {wait})' if wait else '') + free_at_text(st['free_at'])
     import api_opus
     if api_opus.put(env) == 'api':        # чтение по API (рубильник): окна подписки ни при чём, остаётся суточный потолок прогонов

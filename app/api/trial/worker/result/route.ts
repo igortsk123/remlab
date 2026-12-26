@@ -22,7 +22,7 @@ export async function POST(req: Request): Promise<Response> {
   const { result, zad } = splitResult(body.result);               // задания Gemini/Opus — владельцу отдельно, в сохранённый результат не попадают
   const json = JSON.stringify(result ?? null);
   const hash = createHash("sha256").update(json).digest("hex");
-  const r = await acceptResult(body, json, hash);
+  const r = await acceptResult(body, json, hash);   // body.furniture === false (воркер партнёров, Z152): тур без мебели — задание done, планировка возвращается
   if (r === "lease_lost") return fail(409, "lease_lost");
   await saveZadaniya(body.id, zad);
   return trialJson({ ok: true, repeated: r === "again" });

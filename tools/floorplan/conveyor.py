@@ -113,6 +113,7 @@ class Conveyor:
         self.journal = wd.parent / 'published.json'
         self.n = 0                                   # номер сборки в этой попытке (имена файлов)
         self.last = None                             # последняя ПРИНЯТАЯ сервером версия (dict) — по ней решается `done`
+        self.mebel_prinyata: bool | None = None      # Z152: None — мебель сразу не пробовали; True — принята версия, где есть предметы; False — пробовали и не вышло (нет версии / нет предметов)
         self.cur = None                              # последняя СОБРАННАЯ версия — по ней решается, какие стадии нужны
         self.prev_bundle: Path | None = None         # файл последней СОБРАННОЙ версии: следующая сборка берёт из него пары ракурсов (`trial_bundle --old`, R1 tour-speed-01)
         self.cur_bytes: bytes | None = None          # её точные байты (итоговая публикация «только последней» — `final_only`)
@@ -149,6 +150,15 @@ class Conveyor:
         except (OSError, ValueError) as e:
             self.log(f'journal_unreadable {type(e).__name__}: {e}')
             return []
+
+    @staticmethod
+    def est_mebel(bundle: dict | None) -> bool:
+        """Есть ли в версии хоть одна комната с расставленной мебелью: `furniture_outcome == 'furnished'` (нет поля — по `furniture_state == 'ready'`; то же правило, что `etazhi_edit.mebel_komnat`)."""
+        for r in (bundle or {}).get('apartment_rooms') or []:
+            out = r.get('furniture_outcome')
+            if out == 'furnished' or (out is None and r.get('furniture_state') == 'ready'):
+                return True
+        return False
 
     def build(self, tag: str, scene: Path | None = None, parts: Path | None = None, cams: bool = True) -> tuple[bytes | None, str | None]:
         """→ (байты версии, None) или (None, код отказа сборщика / сбоя). `cams=False` — версия не уйдёт на страницу (проверка,
@@ -415,6 +425,7 @@ class Conveyor:
         версия «стены», задание не падает; фон не должен ухудшить прежний путь. Тип и имя комнат код не назначает — только из ответа нейросети (владелец 17.12, TG 7391)."""
         t0 = time.time()
         before = (self.cur, self.cur_bytes, self.last, self.result_path, self.result)
+        self.mebel_prinyata = False
         try:
             self.log('etazhi: фон — мебель по ответу нейросети сразу после стен (план ' + plan.name + ')')
             self.opus_plan, self.walls = plan, True
@@ -428,7 +439,8 @@ class Conveyor:
             self.cur, self.cur_bytes = before[0], before[1]
             self.log(f'etazhi: фон — версия с мебелью не принята, на странице стены ({self.timings["fon_s"]} с)')
         else:
-            self.log(f'etazhi: фон — версия с мебелью принята за {self.timings["fon_s"]} с')
+            self.mebel_prinyata = self.est_mebel(self.last)   # версия принята, а комнат с мебелью в ней нет — для партнёра это «без мебели» (Z152, ❓42)
+            self.log(f'etazhi: фон — версия с мебелью принята за {self.timings["fon_s"]} с' + ('' if self.mebel_prinyata else ', но предметов в ней нет'))
             self._foto_posle_fona()
         self.result_path, self.result = before[3], before[4]
 

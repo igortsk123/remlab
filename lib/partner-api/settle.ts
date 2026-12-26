@@ -10,9 +10,14 @@ import { sql, type SQL } from "drizzle-orm";
 import type { db } from "@/lib/db";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 
+/** Z152 (владелец TG 6329, ❓42): воркер партнёров сдал тур БЕЗ мебели — задание `done` (тур и `plan.ready` партнёр получает), но планировка не списывается: в журнале refund.
+ *  Метка — `error_code` у done-задания (его пишет `acceptResult`); сверка в SQL, поэтому догоняющий `settleAll` решает так же, как первый расчёт. */
+export const NO_FURNITURE = "no_furniture";
+const CHARGED = sql`(j.status = 'done' and j.error_code is distinct from ${NO_FURNITURE})`;
+
 /** `ids` — список номеров (`sql.join`) или подзапрос, дающий номера заданий. */
 export const settleSql = (ids: SQL): SQL => sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id)
-  select j.partner_id, case when j.status = 'done' then 'charge' else 'refund' end, case when j.status = 'done' then 0 else 1 end, j.id
+  select j.partner_id, case when ${CHARGED} then 'charge' else 'refund' end, case when ${CHARGED} then 0 else 1 end, j.id
   from trial_jobs j
   where j.id in (${ids}) and j.partner_id is not null and j.status in ('done', 'failed', 'expired', 'cancelled')
     and exists (select 1 from partner_limit_ledger r where r.job_id = j.id and r.kind = 'reserve')
@@ -29,11 +34,11 @@ const FAIL_REASON = sql`case when j.error_code in ('not_plan', 'no_plan') then '
  *  остальное → failed. Иначе партнёр видит в вебхуке и в ручке два разных слова про одно задание (найдено при написании инструкции, П4). */
 const PARTNER_STATUS = sql`case when j.status = 'done' then 'ready' when j.status = 'expired' then 'expired' else 'failed' end`;
 
-/** Сообщения итога по записанному расчёту: charge → `plan.ready`, refund → `plan.failed`. Тело тонкое — номер и `externalRef`;
+/** Сообщения итога по записанному расчёту: charge → `plan.ready`, refund → `plan.failed`; исключение — done без мебели (Z152): refund, но сообщение `plan.ready` (тур есть). Тело тонкое — номер и `externalRef`;
  *  подробности партнёр берёт ручкой `GET /plans/{id}` (закрытый список полей). */
 export const planEventsSql = (ids: SQL): SQL => sql`insert into partner_webhook_outbox (event_id, partner_id, type, job_id, payload)
-  select ${EVENT_ID}, l.partner_id, case when l.kind = 'charge' then 'plan.ready' else 'plan.failed' end, l.job_id,
-    case when l.kind = 'charge' then jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', ${PARTNER_STATUS})
+  select ${EVENT_ID}, l.partner_id, case when j.status = 'done' then 'plan.ready' else 'plan.failed' end, l.job_id,
+    case when j.status = 'done' then jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', ${PARTNER_STATUS})
       else jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', ${PARTNER_STATUS}, 'reason', ${FAIL_REASON}) end
   from partner_limit_ledger l join trial_jobs j on j.id = l.job_id
   where l.job_id in (${ids}) and l.kind in ('charge', 'refund')

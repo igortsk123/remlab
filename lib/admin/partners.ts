@@ -5,7 +5,6 @@ import { sql } from "drizzle-orm";
 import { rows } from "@/lib/trial/sql";
 import { formatPhone } from "@/lib/lk/phone";
 import { TOPUP_KINDS } from "@/lib/partner-api/limit";
-import { defaultDailyCap } from "@/lib/partner-api/daily-cap";
 import { leftLabel, mailLabel, statusOf, type PartnerStatus } from "@/lib/admin/partners-view";
 
 export type PartnerItem = {
@@ -19,9 +18,8 @@ export type PartnerItem = {
   left: string;
   mail: string;
   lowMail: boolean;
-  /** Суточный потолок приёма, заданный владельцем; null — по умолчанию (`dailyDefault` — сколько это сейчас). */
+  /** Суточный потолок приёма, заданный владельцем руками; null — потолка нет (владелец 26.12, TG 6329). */
   dailyCap: number | null;
-  dailyDefault: number;
   /** Телефон для входа («+7 999 123-45-67») или null; постоянный код — выдан ли; бот — подключил ли человек Телеграм. */
   phone: string | null;
   hasCode: boolean;
@@ -83,7 +81,6 @@ export async function listPartners(): Promise<PartnerItem[]> {
     mail: mailLabel(x.low_mail, x.mail_sent_at),
     lowMail: x.low_mail,
     dailyCap: x.daily_cap,
-    dailyDefault: defaultDailyCap(x.total),
     phone: x.phone ? formatPhone(x.phone) : null,
     hasCode: x.has_code,
     tgBound: x.tg_bound,

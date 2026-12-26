@@ -648,7 +648,12 @@ export type TrialRebuildClaimed = {
   fon?: boolean;
 };
 export const trialHeartbeatIn = z.object({ ...lease, stage: trialStage, spentUsd: spent });
-export const trialResultIn = z.object({ ...lease, result: z.unknown(), spentUsd: spent });
+export const trialResultIn = z.object({
+  ...lease, result: z.unknown(), spentUsd: spent,
+  /** Z152: только воркер партнёров с мебелью в туре. `false` — тур собран без мебели: задание `done`, но планировка партнёру ВОЗВРАЩАЕТСЯ (в журнале refund, не charge;
+   *  владелец TG 6329 ❓42). Нет поля — как раньше (charge). Хранится как `error_code = 'no_furniture'` у done-задания (миграции нет; публичный вид кода у done не показывает). */
+  furniture: z.boolean().optional(),
+});
 export const trialFailIn = z.object({
   ...lease, code: trialFailCode, retryable: z.boolean(), detail: z.string().max(2000).optional(), spentUsd: spent,
   /** Через сколько секунд снова отдавать задание (для `retryable`); по умолчанию 30. */

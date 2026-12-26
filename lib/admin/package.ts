@@ -39,7 +39,7 @@ const audit = (action: string, partnerId: string, detail: Record<string, unknown
   sql`insert into admin_audit_log (action, partner_id, detail) values (${action}, ${partnerId}, ${JSON.stringify(detail)}::jsonb)`;
 
 /** Поставить размер пакета существующему партнёру. */
-/** `dailyCap`: число — суточный потолок приёма (дыра 6), `null` — по умолчанию (десятая часть пакета, не меньше 20), не задано — без изменений. */
+/** `dailyCap`: число — суточный потолок приёма (дыра 6), `null` — потолка нет (26.12, TG 6329), не задано — без изменений. */
 export async function setPackage(partnerId: string, size: number, lowMail: boolean, choice: PackageChoice = {}, dailyCap?: number | null): Promise<PackageOk | Fail> {
   if (!Number.isInteger(size) || size < 1 || size > MAX_SIZE) return { ok: false, error: "bad_size" };
   const contract = contractOf(choice);

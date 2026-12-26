@@ -182,6 +182,9 @@ class Cfg:
     # Z30 «фоновая сборка 3D» (`etazhi/rules/fon-try.json → mebel_srazu`, план советника plan-fon-try-07, Ф1): после версии «стены» сразу вторая — с мебелью
     # по ответу нейросети (нужен режим 2 и план агента); ворота клиента не трогает (их открывает только «Подтвердить»). По умолчанию выкл.
     fon_mebel: bool = False
+    # Z152 (владелец TG 6329): задание партнёра API = планировка → 3D-тур с расставленной мебелью. `TRIAL_PARTNER_MEBEL=1` включает `fon_mebel` и для воркера партнёров (нужен режим
+    # `TRIAL_ETAZHI_FURNISH=2`); по умолчанию выкл — прод не меняется до кнопки владельца. Включено — мебель не вышла: тур отдаём без неё, а планировка партнёру возвращается (сервер, `furniture: false`).
+    partner_mebel: bool = False
     # Z30 Ф2б (`fon-try.json → kamery_iz_proshloj`): «Подтвердить» с правками считает ракурсы только правленых комнат — у прочих берёт из версии, от которой идёт
     # пересборка (с сервера: `rebuild/<id>/base`). По умолчанию выкл. Сбой скачивания — считаем всё, как раньше.
     fon_kamery: bool = False
@@ -209,6 +212,9 @@ class Cfg:
             raise ValueError(f'TRIAL_WORKER_LANE={lane!r}: ждали try или partner')       # опечатка не должна молча дать воркер /try
         if lane == 'partner' and not wid.startswith('papi-'):
             raise ValueError(f'TRIAL_WORKER_LANE=partner, а TRIAL_WORKER_ID={wid!r}: имя воркера партнёров — только papi-… (по нему /try не считает его своим)')
+        partner_mebel = lane == 'partner' and (env.get('TRIAL_PARTNER_MEBEL') or '').strip() == '1' and not (env.get(POVTOR) or '').strip()
+        if partner_mebel and (reader != 'etazhi' or env.get('TRIAL_ETAZHI_FURNISH', '1') != '2'):
+            raise ValueError('TRIAL_PARTNER_MEBEL=1 нужен TRIAL_READER=etazhi и TRIAL_ETAZHI_FURNISH=2: иначе мебель не соберётся и каждое задание партнёра вернёт планировку')
         povtor = bool((env.get(POVTOR) or '').strip())          # повтор записи стенда (Z101): только путь Этажей, без мебели и фото тура — денег 0
         if povtor and reader != 'etazhi':
             raise ValueError(f'{POVTOR} задана, а TRIAL_READER={reader!r}: повтор записи — только на пути Этажей (прежний путь зовёт нейросеть)')
@@ -223,7 +229,7 @@ class Cfg:
                    reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
                    etazhi_furnish=env.get('TRIAL_ETAZHI_FURNISH', '1') != '0' and not povtor,   # повтор записи: мебели в записи нет — подтверждение без мебели
                    etazhi_nejroset=env.get('TRIAL_ETAZHI_FURNISH', '1') == '2' and not povtor,
-                   fon_mebel=fon_rule('mebel_srazu') and lane != 'partner', fon_kamery=fon_rule('kamery_iz_proshloj'),
+                   fon_mebel=fon_rule('mebel_srazu') and (lane != 'partner' or partner_mebel), partner_mebel=partner_mebel, fon_kamery=fon_rule('kamery_iz_proshloj'),
                    scenes_root=Path(env.get('TRIAL_SCENES_ROOT') or '~/scout-scenes/trial').expanduser(),
                    living_timeout_s=f('TRIAL_LIVING_TIMEOUT_S', 1800.0), bedroom_timeout_s=f('TRIAL_BEDROOM_TIMEOUT_S', 1800.0),
                    cards=env.get('TRIAL_CARDS', '1') != '0')
@@ -573,6 +579,15 @@ class Worker:
         """Программа чтения листа: прежний `pipeline.py` или (TRIAL_READER=etazhi) `try_etazhi.py` — оба принимают `job --input … --workdir …`."""
         return [sys.executable, str(HERE / 'try_etazhi.py')] if self.cfg.reader == 'etazhi' else list(self.cfg.pipeline)
 
+    def runs_base(self) -> Path:
+        """Папка счёта прогонов агента (`etazhi-runs.jsonl`, фон-реестр). У воркера партнёров — своя подпапка: его прогоны не входят в 100 в сутки на /try (Z152, владелец TG 6329),
+        даже если у двух воркеров одна `TRIAL_WORK_DIR`."""
+        return self.cfg.base / 'partner-runs' if self.cfg.lane == 'partner' else self.cfg.base
+
+    def bez_potolka(self) -> dict:
+        """Доп. аргумент ворот `queue_busy`: только у воркера партнёров (Z152) — суточного потолка нет; у воркера /try аргументов нет, вызов как был."""
+        return {'bez_potolka': True} if self.cfg.lane == 'partner' else {}
+
     def etazhi_busy(self, now: float | None = None) -> str | None:
         """Потолок прогонов агента за сутки на ВСЮ /try и страж недели (`try_etazhi.queue_busy`). Счётчик лимита — не чаще раза в минуту."""
         now = time.time() if now is None else now
@@ -582,18 +597,18 @@ class Worker:
         if flight:
             # пул: задания уже идут — счёт суток СЧИТАЕМ заново на каждом взятии, вместе с теми из них, что ещё не записали прогон в `etazhi-runs.jsonl`
             # (иначе k заданий, взятых подряд за минуту, все прошли бы мимо потолка: проверка-потом-запись). Дорогой счётчик лимита учёток — раз в минуту (`pool_numbers`)
-            return try_etazhi.queue_busy(self.cfg.base, now=now, numbers=self.pool_numbers, pending=flight)
+            return try_etazhi.queue_busy(self.runs_base(), now=now, numbers=self.pool_numbers, pending=flight, **self.bez_potolka())
         at, why = self.etazhi_seen
         if now - at < 60:
             return why
-        why = try_etazhi.queue_busy(self.cfg.base, now=now)
+        why = try_etazhi.queue_busy(self.runs_base(), now=now, **self.bez_potolka())
         self.etazhi_seen = (now, why)
         return why
 
     def potolok_tick(self, now: float | None = None) -> None:
         """Статус суточного потолка → `<base>/etazhi-potolok.json` (его читает `progon_sotnya` ДО подачи пачки) и сторож 90 % ДЕЙСТВУЮЩЕГО потолка (`TRIAL_ETAZHI_DAY_CAP`
         этого процесса) → строка в журнал директора (`try_etazhi.trevoga_file`) и в журнал воркера. Только путь Этажей; не чаще раза в POTOLOK_EVERY_S; сбой записи не роняет цикл."""
-        if self.cfg.reader != 'etazhi':
+        if self.cfg.reader != 'etazhi' or getattr(self.cfg, 'lane', 'try') == 'partner':      # у воркера партнёров суточного потолка нет (Z152) — статуса и тревоги 90 % тоже
             return
         now = time.time() if now is None else now
         if now - self.potolok_at < POTOLOK_EVERY_S:
@@ -1083,7 +1098,7 @@ class Worker:
         if etazhi and job.get('partner') is True:         # задание партнёра API: «не план» — одним голосом Gemini, без экрана (TG 4851 ❓306)
             cmd += ['--partner']
         if etazhi:
-            cmd += ['--runs-dir', str(self.cfg.base)] + (['--snap', self.cfg.etazhi_snap] if self.cfg.etazhi_snap else [])
+            cmd += ['--runs-dir', str(self.runs_base())] + (['--snap', self.cfg.etazhi_snap] if self.cfg.etazhi_snap else [])
             if phase != 'all':
                 cmd += ['--phase', phase]
             if phase == 'build':                     # журнал правок руками с экрана Э2 (можно пусто — «Далее» без правок)
@@ -1109,6 +1124,7 @@ class Worker:
         if rc == 0 and res_p.exists():
             res = json.loads(res_p.read_text())
             last = None
+            mebel = None
             if (res.get('source') or {}).get('preview'):   # картинка чертежа — до версий страницы, которые на неё ссылаются
                 self.send_source(jid, wd)
             if etazhi:                                # план агента — для «Посмотреть в 3D» (planwalk) на странице итога
@@ -1117,12 +1133,15 @@ class Worker:
                 cv = conveyor.Conveyor(self, lease, wd, hb, res_p)
                 end = cv.run() if self.cfg.furnish else cv.walls_only(self.fon_plan(jid, wd) if etazhi else None)
                 last = cv.last
+                if self.cfg.partner_mebel and etazhi:         # Z152: партнёру — тур с мебелью; не вышла — серверу `furniture: false` (тур без мебели отдаём, планировку возвращаем)
+                    mebel = bool(cv.mebel_prinyata)
+                    log(f'{jid}: партнёр — мебель в туре: {"есть" if mebel else "НЕТ, планировка вернётся"}')
                 if end == 'lost':
                     self.done.append((jid, 'lost'))
                     return
                 if end == 'stop':
                     return self.fail(lease, wd, 'waiting_capacity', True, 'worker stopping', 5)
-            if self.result(lease, wd, res):
+            if self.result(lease, wd, res, mebel):
                 conveyor.after_done(self, lease, wd, last)
             return
         if err_p.exists():
@@ -1577,9 +1596,9 @@ class Worker:
         log(f'{lease["id"]}: пересборка fail {code} retryable={retryable} → {st}')
         self.done.append((lease['id'], f'fail:{code}:{st}'))
 
-    def result(self, lease: dict, wd: Path, res: dict) -> bool:
+    def result(self, lease: dict, wd: Path, res: dict, mebel: bool | None = None) -> bool:
         self.flush_trace(lease, True)
-        body = {**lease, 'result': res, 'spentUsd': self.spent(wd)}
+        body = {**lease, 'result': res, 'spentUsd': self.spent(wd), **({'furniture': mebel} if mebel is not None else {})}   # furniture — только воркер партнёров с мебелью (Z152)
         st = self._post('/api/trial/worker/result', body)
         if st == 200:
             self.streak = 0

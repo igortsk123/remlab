@@ -368,6 +368,43 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(((await (await get(key, npId)).json()) as { error: string }).error).toBe("internal");
   });
 
+  it("Z152: тур без мебели (воркер сдал furniture:false) — задание done, партнёр получает plan.ready и tourUrl, а планировка ВОЗВРАЩАЕТСЯ (refund); догоняющий расчёт решает так же", async () => {
+    const key = await partner("p-nofurn", 5);
+    const mk = async (ref: string) => {
+      const { id } = (await (await post(key, ref)).json()) as { id: string };
+      for (;;) {
+        const c = await L.repo.claim("papi-w", "partner");
+        if (!c) throw new Error("нет задания");
+        if (c.id === id) return c;
+        await L.repo.failJob({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, code: "waiting_capacity", retryable: true, retryAfterSec: 600 });
+      }
+    };
+    const a = await mk("nofurn");
+    const lease = { id: a.id, attempt: a.attempt, leaseToken: a.leaseToken };
+    expect(await L.repo.acceptResult({ ...lease, furniture: false }, JSON.stringify({ version: 1 }), "a".repeat(64))).toBe("ok");
+    expect(await ledger(a.id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);        // не charge: мебель не вышла — планировка не списана
+    expect((await limit(key)).remaining).toBe(5);
+    const v = (await (await get(key, a.id)).json()) as { status: string; error: unknown };
+    expect(v.status).toBe("ready");                                                                       // тур есть: для партнёра это «готово», не «ошибка»
+    expect(v.error).toBeNull();
+    const ev = await pg`select type, payload from partner_webhook_outbox where job_id = ${a.id}`;
+    expect(ev.map((r) => r.type)).toEqual(["plan.ready"]);
+    expect(ev[0]!.payload).toEqual({ planId: a.id, externalRef: "nofurn", status: "ready" });             // без `reason`: ошибки нет
+    expect(await L.repo.acceptResult({ ...lease, furniture: false }, JSON.stringify({ version: 1 }), "a".repeat(64))).toBe("again");   // повтор — без второго расчёта
+    expect((await ledger(a.id)).length).toBe(2);
+    // догоняющий расчёт (первый не дошёл) читает метку из базы и возвращает так же, а не списывает
+    await pg`delete from partner_limit_ledger where job_id = ${a.id} and kind = 'refund'`;
+    await pg`delete from partner_webhook_outbox where job_id = ${a.id}`;
+    expect(await L.limit.settleAll()).toBe(1);
+    expect(await ledger(a.id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
+    // мебель вышла (furniture:true) или воркер /try (поля нет) — списание как раньше
+    const b = await mk("withfurn");
+    expect(await L.repo.acceptResult({ id: b.id, attempt: b.attempt, leaseToken: b.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "b".repeat(64))).toBe("ok");
+    expect(await ledger(b.id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }]);
+    expect((await limit(key)).remaining).toBe(4);
+    expect((await pg`select error_code from trial_jobs where id = ${b.id}`)[0]!.error_code).toBeNull();
+  });
+
   it("воркер: claim несёт `partner`; таблицу комнат партнёра система проводит сама — и когда квартиру выбрал бы человек", async () => {
     const key = await partner("p-one");
     const { id } = (await (await post(key, "k1")).json()) as { id: string };
@@ -1124,8 +1161,21 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect((await post(key, "d5", png(3505))).status).toBe(201);
   });
 
-  it("дыра 6: суточный потолок по умолчанию — десятая часть пакета, не меньше 20; сутки — по Москве", () => {
-    expect([L.limit.defaultDailyCap(10), L.limit.defaultDailyCap(100), L.limit.defaultDailyCap(1000), L.limit.defaultDailyCap(2001)]).toEqual([20, 20, 100, 201]);
+  it("Z152: потолок не задан — потолка нет: 25 заданий подряд (больше прежних 20) приняты, ни одного daily_cap и ни одного limit.unusual; пределом остаётся остаток пакета", async () => {
+    const key = await partner("p-nocap", 26);
+    process.env.PARTNER_QUEUE_MAX = "100";
+    process.env.PARTNER_QUEUE_PER_PARTNER = "100";
+    expect((await pg`select daily_cap from partners where id = 'p-nocap'`)[0]!.daily_cap).toBeNull();
+    for (let i = 0; i < 25; i++) expect((await post(key, `n${i}`, png(3700 + i))).status, `задание ${i}`).toBe(201);
+    expect((await limit(key)).remaining).toBe(1);                                          // списано ровно по одному на задание
+    expect(await pg`select 1 from partner_webhook_outbox where partner_id = 'p-nocap' and type = 'limit.unusual'`).toHaveLength(0);
+    expect((await post(key, "n25", png(3725))).status).toBe(201);                         // последняя планировка пакета
+    const out = await post(key, "n26", png(3726));
+    expect(out.status).toBe(402);                                                          // остаток 0 — единственный предел
+    expect(await out.json()).toMatchObject({ error: "limit_exhausted" });
+  });
+
+  it("дыра 6: сутки потолка — по Москве", () => {
     expect(L.limit.mskDayStart(new Date("2026-12-25T20:59:59Z")).toISOString()).toBe("2026-12-24T21:00:00.000Z");   // 23:59 по Москве — ещё 25-е
     expect(L.limit.mskDayStart(new Date("2026-12-25T21:00:00Z")).toISOString()).toBe("2026-12-25T21:00:00.000Z");   // полночь по Москве — уже 26-е
   });

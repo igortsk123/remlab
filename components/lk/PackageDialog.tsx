@@ -10,7 +10,6 @@ import { Input } from "@/components/base/input/input";
 import { Toggle } from "@/components/base/toggle/toggle";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import type { PartnerItem } from "@/lib/admin/partners";
-import { defaultDailyCap } from "@/lib/partner-api/daily-cap";
 import { QUICK_SIZES, MAX_SIZE, VIDY, VID_LABEL, chargeOf, num, parseSize, remainingAfter, type Vid } from "@/lib/admin/partners-view";
 
 export type PackageTarget = { kind: "add" } | { kind: "edit"; partner: PartnerItem };
@@ -82,8 +81,6 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
   const capClean = capText.trim();
   const cap = capClean === "" ? null : parseSize(capClean);
   const capProblem = capClean !== "" && cap === null ? ERRORS.bad_cap! : null;
-  // По умолчанию — десятая часть пакета, не меньше 20: с новым размером пересчитывается тут же
-  const capDefault = defaultDailyCap(size ?? edit?.size ?? 0);
   const tooSmall = edit !== null && size !== null && size < issued;
   const sizeProblem = sizeText.trim() === "" ? null : size === null ? ERRORS.bad_size : tooSmall ? `Нельзя поставить меньше уже выданного: сейчас ${num(issued)}.` : null;
   const delta = size === null ? 0 : Math.max(0, size - issued);
@@ -266,11 +263,11 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
         <Input
           label="Потолок в сутки, планировок"
           inputMode="numeric"
-          placeholder={String(capDefault)}
+          placeholder="без потолка"
           value={capText}
           onChange={setCapText}
           isInvalid={capProblem !== null}
-          hint={capProblem ?? `Пусто — ${num(capDefault)} (десятая часть пакета, не меньше 20). Больше за сутки по Москве не примем; на 80 % партнёру уйдёт письмо.`}
+          hint={capProblem ?? "Пусто — без потолка: партнёр принимает, пока есть остаток пакета. Если задать число, больше за сутки по Москве не примем, а на 80 % партнёру уйдёт письмо."}
         />
       )}
 
