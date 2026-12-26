@@ -247,7 +247,7 @@ def test_rollback_trial_reader_legacy(prod, mk, monkeypatch):
 def test_failed_job_trace_sent_before_fail(prod, mk, monkeypatch):
     prod.add_job()
     w = mk()
-    monkeypatch.setattr(w, 'result', lambda lease, wd, res: w.fail(lease, wd, 'pipeline_error', False, 'проверка') or False)
+    monkeypatch.setattr(w, 'result', lambda lease, wd, res, mebel=None: w.fail(lease, wd, 'pipeline_error', False, 'проверка') or False)
     w.loop(max_iter=2)
     order = _paths(prod)
     assert order.index('/api/trial/worker/trace') < order.index('/api/trial/worker/fail')
