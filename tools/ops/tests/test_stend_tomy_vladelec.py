@@ -131,3 +131,41 @@ def test_skript_v_nabore_ustanovki_g1():
     assert os.access(SKRIPT, os.X_OK), "скрипт должен быть исполняемым (бит x в git)"
     ls = subprocess.run(["git", "ls-files", "-s", "infra/test-env/tomy-vladelec.sh"], cwd=ROOT, capture_output=True, text=True).stdout
     assert ls.startswith("100755"), ls
+
+
+def test_umolchaniya_kak_v_boyu(tmp_path):
+    # приёмка r4 (мутанты M3, M4): в бою stend.sh не задаёт TEST_TOMA_DIR и ALPINE_IMAGE — работают умолчания скрипта
+    env, log = _stend(tmp_path, vyvod={TRIAL: "/t/release.bak-z112\n"})
+    for k in ("TEST_TOMA_DIR", "ALPINE_IMAGE", "TEST_SREDA"):
+        env.pop(k, None)
+    r = _run(env)
+    assert r.returncode == 1
+    # путь на хосте — data-root демона стенда (remlab-test-docker.service: --data-root /mnt/test-sreda/docker)
+    assert f"'/mnt/test-sreda/docker/volumes/{TRIAL}/_data/release.bak-z112'" in r.stderr
+    assert "--data-root /mnt/test-sreda/docker " in (TE / "remlab-test-docker.service").read_text()
+    # образ по умолчанию — тот же, что у traces-init в compose (иначе --pull never тихо отключит проверку)
+    m = re.search(r"\$\{ALPINE_IMAGE:-([^}]+)\}", (TE / "compose.yml").read_text())
+    assert m and f" {m.group(1)}" in log.read_text()
+
+
+def test_tom_na_diske_est_a_docker_ne_vidit_preduprezhdenie(tmp_path):
+    """Запуск мимо сокета стенда: `volume inspect` молча пропускал оба тома и давал rc=0. Каталог тома на диске стенда есть → слово, не тишина."""
+    toma = tmp_path / "volumes"
+    (toma / TRACES / "_data").mkdir(parents=True)
+    env, log = _stend(tmp_path, tomy=())              # docker тома не знает
+    env["TEST_TOMA_DIR"] = str(toma)
+    r = _run(env)
+    assert r.returncode == 0                          # не блокирует (проверить нечем), но говорит
+    assert r.stderr.count("ПРЕДУПРЕЖДЕНИЕ") == 1 and TRACES in r.stderr and "НЕ проверен" in r.stderr and "сокетом стенда" in r.stderr
+    assert TRIAL not in r.stderr                      # у trial каталога нет — это «первый запуск», тишина
+    assert "run " not in log.read_text()
+
+
+def test_bez_docker_host_preduprezhdenie():
+    """Без DOCKER_HOST и без подмены — это Docker pakardev, где томов стенда нет: проверка пустая, об этом говорим."""
+    t = SKRIPT.read_text()
+    assert re.search(r'\[ -z "\$\{DOCKER_BIN:-\}" \] && \[ -z "\$\{DOCKER_HOST:-\}" \]', t) and "запускать через stend.sh tomy" in t
+    env = {k: v for k, v in os.environ.items() if k not in ("DOCKER_BIN", "DOCKER_HOST")}
+    env.update(TEST_TOMA_DIR="/nonexistent", PATH="/nonexistent-bin:/usr/bin:/bin")   # docker нет в PATH: тома «не видны»
+    r = subprocess.run(["bash", str(SKRIPT)], capture_output=True, text=True, env=env, timeout=30)
+    assert r.returncode == 0 and "DOCKER_HOST не задан" in r.stderr

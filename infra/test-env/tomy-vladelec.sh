@@ -19,10 +19,21 @@ PROJ=remlab-test
 MAX=20
 
 plokho=0
+# без сокета стенда docker — это Docker pakardev, где томов стенда нет: проверка была бы пустой (stend.sh сокет задаёт всегда)
+if [ -z "${DOCKER_BIN:-}" ] && [ -z "${DOCKER_HOST:-}" ]; then
+  echo "ПРЕДУПРЕЖДЕНИЕ: DOCKER_HOST не задан — это не демон стенда, проверка томов бессмысленна; запускать через stend.sh tomy" >&2
+fi
 for vol in remlab-traces remlab-trial; do
   name="${PROJ}_${vol}"
-  # тома ещё нет (первый запуск) — проверять нечего; не создаём его сами: compose пометит свой том иначе
-  "$DOCKER" volume inspect "$name" >/dev/null 2>&1 || continue
+  # тома ещё нет (первый запуск) — проверять нечего; не создаём его сами: compose пометит свой том иначе.
+  # Но если каталог тома на диске стенда ЕСТЬ, а docker его не видит — это не «первый запуск», а не тот демон (не сокет стенда): молчать нельзя
+  # (приёмка r4, 26.12: запуск мимо stend.sh давал rc=0 без слова).
+  if ! "$DOCKER" volume inspect "$name" >/dev/null 2>&1; then
+    if [ -d "$TOMA/$name" ]; then
+      echo "ПРЕДУПРЕЖДЕНИЕ: том $name есть на диске стенда ($TOMA/$name), но docker его не видит — запущено не с сокетом стенда? (DOCKER_HOST=${DOCKER_HOST:-не задан}) — том НЕ проверен" >&2
+    fi
+    continue
+  fi
   if ! out=$("$DOCKER" run --rm --network none --pull never -v "$name:/t:ro" "$IMG" \
         find /t -xdev \( -user 65534 -o -group 65534 \) -print 2>/dev/null); then
     # find вернул ошибку (например, каталог без доступа) — выведенное всё равно читаем; пустой вывод при ошибке docker — не знаем

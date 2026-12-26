@@ -6,7 +6,7 @@
 #   stend.sh ssylka       личная ссылка владельцу на 30 дней (новая; прежняя перестаёт действовать после перезапуска Caddy)
 #   stend.sh env-app      имена и значения env app из конфигурации контейнера (docker inspect .Config.Env — как снимок прода для Г1)
 #   stend.sh tomy         проверка томов стенда на файлы не того владельца (то же делает zapusk перед подъёмом; tomy-vladelec.sh)
-#   stend.sh sertifikat  сертификат по сроку: проба без замены, при < 20 дн. — замена и перезапуск caddy (таймер remlab-test-cert.timer, А11)
+#   stend.sh sertifikat   сертификат по сроку: проба без замены, при < 20 дн. — замена и перезапуск caddy (таймер remlab-test-cert.timer, А11)
 # Окружение стенда — файл `$TEST_ENV_DIR/stend.env` (600, на диске стенда, не в репозитории): REMLAB_IMAGE (…@sha256:…), APP_VERSION, POSTGRES_PASSWORD, TEST_ACCESS_TOKEN, TEST_ACCESS_EXPIRES …
 set -euo pipefail
 
