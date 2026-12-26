@@ -55,6 +55,8 @@ def test_servisy_berut_zhivoj_kurs_ecb_a_pri_sboe_zapasnoj(tmp_path):
     b.kurs_fajl, b.kurs_fetch = str(tmp_path / 'kurs-ecb.json'), lambda url: xml
     b.obrabotat(T.upd('/servisy'))
     assert 'Потрачено ' + ('%.2f' % (VSEGO_GBP * 1.3448)).replace('.', ',') in tekst(mir)
+    b.obrabotat(T.cb('sv_inf:3', n=2))
+    assert 'пересчитал по 1,3448 долл. за фунт' in T.ekran(mir) and 'оценка' not in T.ekran(mir)       # свежий курс ЕЦБ — не «оценка» (Z113 2.3)
 
     def net(url):
         raise B.AZ.Oshibka('сеть')
@@ -64,6 +66,8 @@ def test_servisy_berut_zhivoj_kurs_ecb_a_pri_sboe_zapasnoj(tmp_path):
     b2.kurs_fajl, b2.kurs_fetch = str(tmp_path / 'b' / 'kurs-ecb.json'), net
     b2.obrabotat(T.upd('/servisy'))
     assert 'Потрачено ' + ('%.2f' % (VSEGO_GBP * 1.34)).replace('.', ',') in tekst(mir2)
+    b2.obrabotat(T.cb('sv_inf:3', n=2))
+    assert 'пересчитал по 1,34 долл. за фунт — оценка' in T.ekran(mir2)                              # курса не было вообще — подписано «оценка»
 
 
 def test_menyu_bota_rovno_dvenadcat_komand(tmp_path):

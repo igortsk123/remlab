@@ -3959,7 +3959,8 @@ def test_pri_trevoge_potracheno_i_ostalos_vtoroj_strokoj_vsegda(tmp_path):
     mir = mir_servisy(cost_otvet=cost_otvet(*STROKI_COST, valyuta='GBP'))
     b, _ = bot_servisy(d, mir)
     b.obrabotat(upd('/servisy'))
-    assert 'Потрачено' not in ekran(mir)                                                          # фунты под видом долларов не показываем
+    o = ekran(mir)
+    assert 'Потрачено' in o and 'фунтах' not in o.split(chr(10))[0]                               # курса нет совсем: сумма по запасному 1,34 — это «оценка» (Z113 2.3), а не «сумм нет»
 
 
 def test_gpt_probnaya_zapis_saget_bi_ne_schitaetsya_snyatiem(tmp_path):
@@ -4025,9 +4026,10 @@ def test_funty_bez_kursa_net_dannyh_s_kursom_peresschet_i_podpis(tmp_path):
     b, pf = bot_servisy(tmp_path, mir)
     b.obrabotat(upd('/servisy'))
     o = ekran(mir)
-    assert o.split('\n')[0] == '❗ <b>Нет курса фунта — сумм нет</b>' and 'Потрачено' not in o
-    assert '❔ GPT — нет данных' in o.split('\n') and 'фунтах' not in o                              # фунты под видом долларов не показываем; нет цифры — ❔, не ✅
-    assert 'Лимит на декабрь — 2000 долл.' in o.split('\n') and 'из 2000' not in o
+    assert o.split('\n')[0].startswith('🧾 <b>Потрачено ') and 'Нет курса фунта' not in o and 'сумм нет' not in o     # курса нет — запасной 1,34 вместо «сумм нет» (Z113 2.3)
+    b.obrabotat(cb('sv_inf:3', n=2))
+    assert 'пересчитал по 1,34 долл. за фунт — оценка' in ekran(mir)                                # и честно подписано «оценка»
+    b.obrabotat(upd('/servisy'))
     p = json.loads(pf.read_text())
     p['kurs_gbp'] = 1.25
     pf.write_text(json.dumps(p))

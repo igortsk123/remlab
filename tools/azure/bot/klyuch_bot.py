@@ -2062,11 +2062,13 @@ class Bot:
     def _hhmm(self, ts: float) -> str:
         return datetime.fromtimestamp(ts, _LONDON or timezone.utc).strftime('%H:%M')
 
-    def _kurs(self, p: dict | None) -> float | None:
-        """Доллары за фунт: ЕЦБ раз в сутки (общий кэш со сторожем), при сбое — прошлый курс, затем kurs_gbp из файла порогов, затем 1,34. Без kurs_fajl — только файл порогов."""
-        if not self.kurs_fajl:
-            return P.kurs_gbp(p)
-        return AZ.kurs_gbp_zhivoj(self.kurs_fajl, self.sejchas(), P.kurs_gbp(p), self.kurs_fetch)['kurs']
+    def _kurs_svedeniya(self, p: dict | None) -> dict:
+        """Курс фунта и откуда он: ЕЦБ раз в сутки (общий кэш со сторожем) → прошлый курс до 7 суток → последний известный +5 % → kurs_gbp из файла порогов / 1,34, если курса не было вообще.
+        Курс есть всегда: «Счёт в фунтах, а курса нет — сумм нет» больше не бывает (Z113 2.3). Без kurs_fajl — без сети, только запасной."""
+        return AZ.kurs_gbp_zhivoj(self.kurs_fajl or None, self.sejchas(), P.kurs_gbp(p), self.kurs_fetch if self.kurs_fajl else None)
+
+    def _kurs(self, p: dict | None) -> float:
+        return self._kurs_svedeniya(p)['kurs']
 
     def _rashod_iz_kesha(self, p: dict) -> tuple[float | None, float | None]:
         """(за месяц, за сегодня) в долларах из счёта Azure, который уже прочитан для «Сервисов» (не старше часа). Новых запросов к Azure не делаем:
@@ -2279,7 +2281,9 @@ class Bot:
         london = _LONDON or timezone.utc
         m = dict(vremya=self.sejchas().astimezone(london))
         p, _ = self._tekushchie_porogi()
-        m.update(potolki=(p or {}).get('potolki') or {}, gpt_sutki=(p or {}).get('gpt_sutki'), mesyac_potolok=(p or {}).get('mesyac'), kurs=self._kurs(p))
+        ks = self._kurs_svedeniya(p)
+        m.update(potolki=(p or {}).get('potolki') or {}, gpt_sutki=(p or {}).get('gpt_sutki'), mesyac_potolok=(p or {}).get('mesyac'), kurs=ks['kurs'],
+                 kurs_ocenka=ks['istochnik'] in ('ocenka', 'zapas'))
         kesh, t = getattr(self, '_sv_kesh', None), self.sejchas().timestamp()
         if obnovit and kesh and 0 <= t - kesh[0] < SERVISY_KESH_S:   # счёт Azure не чаще раза в 15 минут: показываем сохранённый и говорим, когда обновим
             m['obnovlenie_scheta'] = datetime.fromtimestamp(kesh[0] + SERVISY_KESH_S, london).strftime('%H:%M')

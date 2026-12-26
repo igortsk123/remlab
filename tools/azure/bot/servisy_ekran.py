@@ -624,6 +624,7 @@ def podrobnee(m: dict, n: int) -> tuple[str, dict]:
     if not r and m.get('rashod_osh') and not net_klyucha(m):
         s.append(f'Счёт Azure не прочитан: {e(m["rashod_osh"])}')
     if (r.get('valyuta') or '').upper() == 'GBP':
-        s.append(f'Счёт Azure в фунтах, пересчитал по {str(m["kurs"]).replace(".", ",")} долл. за фунт' if m.get('kurs') else 'Счёт в фунтах, а курса нет — суммы не показываю')
+        s.append(f'Счёт Azure в фунтах, пересчитал по {str(m["kurs"]).replace(".", ",")} долл. за фунт' + (' — оценка: свежего курса ЕЦБ нет' if m.get('kurs_ocenka') else '')
+                 if m.get('kurs') else 'Счёт в фунтах, а курса нет — суммы не показываю')
     s.append(f'Проверено: {kogda(m["vremya"])}')
     return '\n'.join(s), {'inline_keyboard': [[{'text': '◀️ Назад', 'callback_data': f'sv:{n}'}, {'text': '🏠 Меню', 'callback_data': 'menu'}]]}
