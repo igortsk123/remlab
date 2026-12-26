@@ -54,6 +54,16 @@
       "prichina": "Z130: строка приёмника сообщений партнёрам внутри стенда; в docker-compose.yml прода имя добавлено (пусто), в env прода появится после выкладки; снять после нового снимка прода",
       "s": "2026-12-25",
       "do": "2027-01-01"
+    },
+    {
+      "spisok": "tolko_test",
+      "imena": [
+        "PARTNER_API", "PARTNER_LIMIT_COPY_TO", "PARTNER_QUEUE_MAX", "PARTNER_QUEUE_PER_PARTNER", "PARTNER_SECRET_KEY", "PARTNER_SECRET_KEY_PREV",
+        "TRIAL_ACCESS_LOG", "TRIAL_ACCESS_LOG_DAYS", "TRIAL_ADMIN_KEY_HASH", "TRIAL_KEY_SECRET", "TRIAL_KEY_SECRET_PREV", "TRIAL_WORKER_LEGACY"
+      ],
+      "prichina": "ждёт выкладки на прод по кнопке владельца — Z134/Z130/Z120: имена уже в docker-compose.yml прода (пустые, функции выключены), в запущенном app прода их ещё нет (снимок до выкладки); снять после выкладки и нового снимка прода",
+      "s": "2026-12-26",
+      "do": "2027-01-02"
     }
   ],
   "prichiny": {

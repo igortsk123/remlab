@@ -32,6 +32,10 @@ nginx :80. Секреты — `/opt/remlab/.env`.
 **С 21.12:** `deploy.yml` выключен; правка → тест → прод ТОЛЬКО кнопкой владельца в ботах (@remlabpush_bot); домены `rem-lab.online`, `api.`, `ruapi.`;
 шаги на сервере — директор по одному с откатом (ADR-0571, урок 1382). Прежний путь (до замка): сервер — `infra/server/deploy-remote.sh` под
 `.deploy.lock`; `tools/ops/deploy-need.sh --status` (ADR-0360); образ — `tools/ops/ci-status.sh` (урок 713).
+**Выкладка с новыми именами env (26.12, Z134/Z130/Z120):** `PARTNER_API`, `PARTNER_LIMIT_COPY_TO`, `PARTNER_QUEUE_MAX`, `PARTNER_QUEUE_PER_PARTNER`, `PARTNER_SECRET_KEY`, `PARTNER_SECRET_KEY_PREV`,
+`TRIAL_ACCESS_LOG`, `TRIAL_ACCESS_LOG_DAYS`, `TRIAL_ADMIN_KEY_HASH`, `TRIAL_KEY_SECRET`, `TRIAL_KEY_SECRET_PREV`, `TRIAL_WORKER_LEGACY` — в `docker-compose.yml` прода уже есть (`${ИМЯ:-}`, пусто = выключено), в app прода
+появятся при выкладке сами; значения в `/opt/remlab/.env` — только для включаемого и по слову владельца (`PARTNER_API=1`, ключи). До выкладки Г1 допускает их строкой `vremennye` в `infra/test-env/g1-isklyucheniya.json` (до 02.01.2027);
+после кнопки: снять свежий снимок env прода (README стенда), убрать строку из `vremennye`, переустановить файл Г1 в `/opt/remlab-test` (лист `stend-g1-ustanovka.sh`).
 
 ## Откат / smoke
 - smoke = `ok=true` И `version == TARGET_SHA`; не 200 → откат на `prev`. Вручную: `/`=200, `/api/health` ok, remnanode Up.

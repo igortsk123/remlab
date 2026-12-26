@@ -627,6 +627,44 @@ def test_vremennye_v_faile_s_prichinoj_i_oknom_do_nedeli():
         assert 0 <= (do - s).days <= G.VREMENNOE_MAKS_DNEJ, e
 
 
+def test_vremennoe_zhdet_vykladki_partner_trial_imena_v_oboih_compose_i_dopuskayutsya_po_srok():
+    """26.12 (Z134/Z130/Z120): имена API партнёров и журнала загрузок уже в compose прода и стенда, в запущенном app прода их ещё нет — Г1 красный
+    «только на стенде». Временная строка: имена точные, в ОБОИХ compose (иначе строка не про них), только в tolko_test, окно ≤ 7 дней, зелёный до срока и красный после."""
+    import datetime
+
+    e = next(x for x in ISKL["vremennye"] if "PARTNER_API" in x["imena"])
+    ZHDUT = {"PARTNER_API", "PARTNER_LIMIT_COPY_TO", "PARTNER_QUEUE_MAX", "PARTNER_QUEUE_PER_PARTNER", "PARTNER_SECRET_KEY", "PARTNER_SECRET_KEY_PREV",
+             "TRIAL_ACCESS_LOG", "TRIAL_ACCESS_LOG_DAYS", "TRIAL_ADMIN_KEY_HASH", "TRIAL_KEY_SECRET", "TRIAL_KEY_SECRET_PREV", "TRIAL_WORKER_LEGACY"}   # снимок Г1 26.12
+    assert set(e["imena"]) == ZHDUT and len(e["imena"]) == len(ZHDUT), sorted(set(e["imena"]) ^ ZHDUT)
+    assert e["spisok"] == "tolko_test" and "ждёт выкладки на прод" in e["prichina"] and e["s"] == "2026-12-26" and e["do"] == "2027-01-02"
+    assert (datetime.date.fromisoformat(e["do"]) - datetime.date.fromisoformat(e["s"])).days <= G.VREMENNOE_MAKS_DNEJ
+    for compose in (TE.parents[1] / "docker-compose.yml", TE / "compose.yml"):
+        c = compose.read_text(encoding="utf-8")
+        for x in e["imena"]:
+            assert re.search(rf"^\s*- {x}=", c, re.M), f"{compose.name}: {x} нет — временная строка про имя, которого не отдают"
+    import yaml
+
+    def imena_app(p):
+        env = yaml.safe_load(p.read_text(encoding="utf-8"))["services"]["app"].get("environment", [])
+        return sorted({str(x).split("=", 1)[0] for x in (env if isinstance(env, list) else list(env))})
+
+    # снимок прода «до выкладки» = имена боевого compose без этих; стенд = compose стенда: красный без строки, зелёный со строкой (ни одно имя не лишнее и не пропущено)
+    prod_do = {"imena": [x for x in imena_app(TE.parents[1] / "docker-compose.yml") if x not in ZHDUT], "flagi": {}}
+    stend_compose = {"imena": imena_app(TE / "compose.yml"), "flagi": {}}
+    ok, t = G.sverit_env(prod_do, stend_compose, ISKL, now=_utc("2026-12-30"))
+    assert ok and "ВРЕМЕННО допущено до" in t, t
+    bez = dict(ISKL, vremennye=[x for x in ISKL["vremennye"] if x is not e])
+    ok, t = G.sverit_env(prod_do, stend_compose, bez, now=_utc("2026-12-30"))
+    assert not ok and all(x in t or "и ещё" in t for x in e["imena"][:6]), t
+    stend = ENV_TEST + "".join(f"{x}=\n" for x in e["imena"])
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(stend), ISKL, now=_utc("2026-12-30"))
+    assert ok and "ВРЕМЕННО допущено до 2027-01-02" in t, t
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(stend), ISKL, now=_utc("2027-01-03"))
+    assert not ok and "PARTNER_API" in t and "срок временного исключения вышел" in t, t
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(stend + "PARTNER_NOVOE=\n"), ISKL, now=_utc("2026-12-30"))
+    assert not ok and "PARTNER_NOVOE" in t, "чужое новое имя временная строка не прячет"
+
+
 def test_vremennoe_taucloud_cherez_sverku_stenda(mir):
     """полный путь Proverki.sverka_env: исключение читается из УСТАНОВЛЕННОГО файла, дата — из now() проверки"""
     p = mir["env_dir"] / "state" / "g1" / "prod-env.json"
