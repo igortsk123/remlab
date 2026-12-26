@@ -346,3 +346,48 @@ def test_kontroller_bez_porogov_zayavki_ne_beryot_i_nichego_ne_pishet(gotov, tmp
     assert not os.path.exists(b)                                                       # заявка не записана: базы заявок даже не появилось
     monkeypatch.setenv('GUARD_POROGI', str(isporchen))
     assert K.main(argv) == 2                                                           # путь из окружения тоже проверяется
+
+
+def _gpt_rezervy(monkeypatch, tmp_path, rezhim=None, soderzhimoe=None):
+    put = tmp_path / 'gpt-rezervy.json'
+    if soderzhimoe is not None:
+        put.write_text(soderzhimoe if isinstance(soderzhimoe, str) else json.dumps(soderzhimoe))
+    if rezhim:
+        (tmp_path / 'gpt-rezervy.json.rezhim').write_text(rezhim)
+    monkeypatch.setattr(K, 'GPT_REZERVY', str(put))
+
+
+OTKRYTYE = {'a': dict(status='otkryt', summa=14.0), 'b': dict(status='otkryt', summa=11.0), 'c': dict(status='zakryt', summa=9.0, fakt=1.0), 'd': dict(status='otpushchen', summa=7.0)}
+
+
+def test_gpt_rezervy_chitayutsya_tolko_otkrytye_i_rezhim_po_umolchaniyu_schitaet(monkeypatch, tmp_path):
+    _gpt_rezervy(monkeypatch, tmp_path, None, OTKRYTYE)
+    assert K.gpt_rezervy() == dict(otkryto=2, summa=25.0, rezhim='schitaet', oshibka=None)
+    _gpt_rezervy(monkeypatch, tmp_path, 'мусор', OTKRYTYE)
+    assert K.gpt_rezervy()['rezhim'] == 'schitaet'
+    assert K.gpt_rezervy(str(tmp_path / 'net-takogo.json')) == dict(otkryto=0, summa=0.0, rezhim='schitaet', oshibka=None)
+    _gpt_rezervy(monkeypatch, tmp_path, 'otkazy', '{plohoj')
+    assert K.gpt_rezervy()['oshibka'] == 'файл резервов GPT не читается'
+    _gpt_rezervy(monkeypatch, tmp_path, 'otkazy', json.dumps({'a': 5}))
+    assert K.gpt_rezervy()['oshibka']
+
+
+def test_gpt_otkrytye_rezervy_v_rezhime_schitaet_tolko_na_ekrane(gotov, monkeypatch, tmp_path):
+    c, pu = gotov
+    _gpt_rezervy(monkeypatch, tmp_path, 'schitaet', OTKRYTYE)
+    r = K.zayavka(c, dict(vid='gpt', chasy=1, zadacha='Z1', maks_doll=10), NOW, P.PO_UMOLCHANIYU, pu)
+    assert r['reshenie'] == 'разрешил бы', r
+    st = K.status(c, NOW, P.PO_UMOLCHANIYU, pu)
+    assert st['gpt_rezerv'] == dict(otkryto=2, summa=25.0, rezhim='schitaet', oshibka=None)
+
+
+def test_gpt_otkrytye_rezervy_v_rezhime_otkazy_derzhat_dengi_i_ispochennyj_fajl_otkaz(gotov, monkeypatch, tmp_path):
+    c, pu = gotov
+    _gpt_rezervy(monkeypatch, tmp_path, 'otkazy', OTKRYTYE)
+    r = K.zayavka(c, dict(vid='gpt', chasy=1, zadacha='Z1', maks_doll=10), NOW, P.PO_UMOLCHANIYU, pu)
+    assert r['reshenie'] == 'отказал бы' and any('с открытыми запросами (2 на 25.00) станет 35.00' in x for x in r['prichiny']), r
+    _gpt_rezervy(monkeypatch, tmp_path, 'otkazy', '{plohoj')
+    r = K.zayavka(c, dict(vid='gpt', chasy=1, zadacha='Z1', maks_doll=1), NOW, P.PO_UMOLCHANIYU, pu)
+    assert r['reshenie'] == 'отказал бы' and any('резервов GPT не читается — закрыто по умолчанию' in x for x in r['prichiny']), r
+    _gpt_rezervy(monkeypatch, tmp_path, 'otkazy', {})
+    assert K.zayavka(c, dict(vid='gpt', chasy=1, zadacha='Z1', maks_doll=10), NOW, P.PO_UMOLCHANIYU, pu)['reshenie'] == 'разрешил бы'

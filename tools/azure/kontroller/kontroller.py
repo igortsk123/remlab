@@ -26,6 +26,7 @@ import porogi as P  # noqa: E402
 
 BAZA = os.path.expanduser('~/.local/state/remlab/azure/kontroller-proba.sqlite')
 PULS = '/run/remlab-guard/heartbeat'
+GPT_REZERVY = '/home/pakar/remlab-logs/T-20261222-azure/gpt-rezervy.json'   # резервы ворот GPT (пишет gpt_vorota.py); режим — рядом, файл `.rezhim`
 REZHIM = 'proba'
 
 SHEMA = '''
@@ -35,6 +36,28 @@ CREATE TABLE IF NOT EXISTS zayavki(id INTEGER PRIMARY KEY, ts TEXT NOT NULL, vid
 CREATE TABLE IF NOT EXISTS vvod(ts TEXT NOT NULL, vid TEXT NOT NULL, znachenie TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS schet(ts TEXT NOT NULL, summa REAL NOT NULL, rashozhdenie INTEGER NOT NULL DEFAULT 0);
 ''' + C.SHEMA + ';'
+
+
+def gpt_rezervy(put=None):
+    """Открытые резервы ворот GPT: dict(otkryto=число, summa=долл., rezhim='schitaet'|'proverka'|'otkazy', oshibka=текст|None). Файла нет — резервов нет; испорченный — ошибка (в режиме «otkazy» это отказ).
+    Режим читается тем же правилом, что в воротах: нет файла или мусор — «schitaet» (только считает)."""
+    put = put or GPT_REZERVY
+    try:
+        rz = open(put + '.rezhim', encoding='utf-8').read().strip()
+    except OSError:
+        rz = 'schitaet'
+    if rz not in ('schitaet', 'proverka', 'otkazy'):
+        rz = 'schitaet'
+    try:
+        d = json.load(open(put, encoding='utf-8'))
+        if not isinstance(d, dict) or any(not isinstance(v, dict) for v in d.values()):
+            raise ValueError
+        otk = [v for v in d.values() if v.get('status') == 'otkryt']
+        return dict(otkryto=len(otk), summa=round(sum(float(v.get('summa', 0)) for v in otk), 4), rezhim=rz, oshibka=None)
+    except FileNotFoundError:
+        return dict(otkryto=0, summa=0.0, rezhim=rz, oshibka=None)
+    except (OSError, ValueError, TypeError):
+        return dict(otkryto=0, summa=0.0, rezhim=rz, oshibka='файл резервов GPT не читается')
 
 
 def utc(s):
@@ -150,6 +173,7 @@ def sostoyanie(c, now, porogi, puls_put):
     s['sutki'] = potracheno(c, now - timedelta(days=1))
     s['chas'] = potracheno(c, now - timedelta(hours=1))
     s['gpt_sutki'] = potracheno(c, now - timedelta(days=1), servis='gpt')
+    s['gpt_rezerv'] = gpt_rezervy()
     if s['mesyac_s']:
         s['mesyac'] = potracheno(c, s['mesyac_s'])
         s['servisy'] = {k: potracheno(c, s['mesyac_s'], servis=k) for k in ('gpu', 'cpu', 'gpt', 'ci')}
@@ -233,6 +257,12 @@ def reshit(z, s, porogi, c):
             return 0, pr + ['для GPT нужна максимальная цена пачки (maks_doll)'], sv
         if s['gpt_sutki'] + rezerv > porogi['gpt_sutki']:
             pr.append(f'GPT за сутки станет {s["gpt_sutki"] + rezerv:.2f} (предел {porogi["gpt_sutki"]})')
+        gr = s['gpt_rezerv']
+        if gr['rezhim'] == 'otkazy':          # открытые резервы ворот держат деньги; пока режим «только считает» — они лишь на экране (владелец 403)
+            if gr['oshibka']:
+                pr.append(gr['oshibka'] + ' — закрыто по умолчанию')
+            elif s['gpt_sutki'] + gr['summa'] + rezerv > porogi['gpt_sutki']:
+                pr.append(f'GPT за сутки с открытыми запросами ({gr["otkryto"]} на {gr["summa"]:.2f}) станет {s["gpt_sutki"] + gr["summa"] + rezerv:.2f} (предел {porogi["gpt_sutki"]})')
     rezerv = round(rezerv, 4)
     if 'mesyac' in s:
         s_mes = (s['mesyac'] + rezerv) * (1 + porogi['zapazdyvanie_dolya'])
@@ -297,7 +327,7 @@ def status(c, now, porogi, puls_put=PULS):
     posl = c.execute('SELECT id, ts, vid, sku, razreshil_by, prichiny FROM zayavki ORDER BY id DESC LIMIT 10').fetchall()
     return dict(rezhim=REZHIM, ts=now.isoformat(), porogi_sha=P.otpechatok(porogi), novye_zayavki='стоп' if s['prichiny_obshchie'] else 'можно',
                 prichiny=s['prichiny_obshchie'], preduprezhdeniya=s['preduprezhdeniya'], ogranichen=s['ogranichen'],
-                potracheno=dict(mesyac=s.get('mesyac'), sutki=s['sutki'], chas=s['chas'], servisy=s.get('servisy')),
+                potracheno=dict(mesyac=s.get('mesyac'), sutki=s['sutki'], chas=s['chas'], servisy=s.get('servisy')), gpt_rezerv=s['gpt_rezerv'],
                 balans=s.get('balans'), dnej_do_konca=s.get('dnej_do_konca'), aktivnye=s['aktivnye'],
                 poslednie=[dict(id=i, ts=t, vid=v, sku=k, reshenie='разрешил бы' if ok else 'отказал бы', prichiny=json.loads(p))
                            for i, t, v, k, ok, p in posl])
