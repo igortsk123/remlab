@@ -9,7 +9,7 @@ import { CONFIRMED_SQL } from "@/lib/trial/buyer-gate";
 import { accessFor, accessLogOn, jobsByIp } from "@/lib/admin/uploads-access";
 import { auditInsert } from "@/lib/admin/audit";
 import { buildXlsx } from "@/lib/admin/xlsx";
-import { EXPORT_MAX, PER_PAGE, ACTIVATION_LABEL, FREE_PROBE, STATUS_LABEL, browserLabel, shortId, toParams, type Activation, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
+import { EXPORT_MAX, PER_PAGE, ACTIVATION_LABEL, FREE_PROBE, STATUS_LABEL, TEST_REF_RE, browserLabel, shortId, toParams, type Activation, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
 
 export type UploadItem = {
   id: string;
@@ -17,8 +17,8 @@ export type UploadItem = {
   createdAt: string;
   partnerId: string | null;
   partnerName: string | null;
-  /** Режим партнёра: "test" — тестовый партнёр (в списке с меткой «тест», но виден так же, как остальные); null — свободная проба /try. */
-  partnerMode: "test" | "live" | null;
+  /** «Тест»: наше задание, не человека (тестовый партнёр, номер объявления z…/test…/proba…, или метка админа). В списке с меткой, виден так же, как остальные. */
+  isTest: boolean;
   status: UploadStatus;
   activation: Activation;
   activatedAt: string | null;
@@ -67,12 +67,12 @@ async function where(q: UploadsQuery): Promise<SQL> {
   return c.length ? sql`where ${sql.join(c, sql` and `)}` : sql``;
 }
 
-const SELECT = sql`select j.id, ${iso(sql`j.created_at`)} as created_at, j.partner_id, p.name as partner_name, p.mode as partner_mode, j.status,
+const SELECT = sql`select j.id, ${iso(sql`j.created_at`)} as created_at, j.partner_id, p.name as partner_name, (coalesce(p.mode, '') = 'test' or j.is_test or coalesce(j.partner_ref, '') ~* ${TEST_REF_RE}) as is_test, j.status,
     case when j.edit_key_hash is null then 'open' when ${CONFIRMED_SQL} then 'yes' else 'no' end as activation,
     ${iso(ACTIVATED_AT)} as activated_at
   from trial_jobs j left join partners p on p.id = j.partner_id`;
 
-type Raw = { id: string; created_at: string; partner_id: string | null; partner_name: string | null; partner_mode: "test" | "live" | null; status: UploadStatus; activation: Activation; activated_at: string | null };
+type Raw = { id: string; created_at: string; partner_id: string | null; partner_name: string | null; is_test: boolean; status: UploadStatus; activation: Activation; activated_at: string | null };
 
 async function fetchRows(w: SQL, tail: SQL): Promise<UploadItem[]> {
   const r = await rows<Raw>(sql`${SELECT} ${w} order by j.created_at desc, j.id ${tail}`);
@@ -85,7 +85,7 @@ async function fetchRows(w: SQL, tail: SQL): Promise<UploadItem[]> {
       createdAt: x.created_at,
       partnerId: x.partner_id,
       partnerName: x.partner_name,
-      partnerMode: x.partner_mode,
+      isTest: x.is_test,
       status: x.status,
       activation: x.activation,
       activatedAt: x.activated_at,
@@ -132,7 +132,7 @@ export async function exportUploads(q: UploadsQuery, actor: string): Promise<{ x
     rows: items.map((i) => [
       new Date(i.createdAt),
       i.partnerName ?? FREE_PROBE,
-      i.partnerMode === "test" ? "тест" : "",
+      i.isTest ? "тест" : "",
       i.short,
       STATUS_LABEL[i.status],
       ACTIVATION_LABEL[i.activation],

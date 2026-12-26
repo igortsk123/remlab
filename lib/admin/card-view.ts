@@ -39,6 +39,10 @@ export type CardData = {
   partnerName: string | null;
   /** Номер объявления у партнёра (`partner_ref`); у свободной пробы нет. */
   partnerRef: string | null;
+  /** «Тест» — наше задание (метка админа, тестовый партнёр или номер объявления z…/test…/proba…). */
+  isTest: boolean;
+  /** Метка стоит сама (тестовый партнёр, номер объявления) — кнопкой её не снять. */
+  testAuto: boolean;
   status: UploadStatus;
   activation: Activation;
   activatedAt: string | null;

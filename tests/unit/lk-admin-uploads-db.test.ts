@@ -16,6 +16,7 @@ const P = "lkup-";
 type Lib = {
   list: typeof import("@/app/api/admin/uploads/route");
   exp: typeof import("@/app/api/admin/uploads/export/route");
+  mark: typeof import("@/app/api/admin/uploads/[id]/test/route");
   session: typeof import("@/lib/admin/session");
 };
 let L: Lib;
@@ -27,10 +28,10 @@ const get = (qs = "", cookie: string | null = owner()) => L.list.GET(new Request
 const body = async (qs = "") => (await get(qs)).json() as Promise<{ items: { id: string; short: string; partnerName: string | null; status: string; activation: string; activatedAt: string | null; createdAt: string }[]; total: number; page: number; pages: number; stats: Record<string, number>; partners: { id: string; name: string }[]; access: boolean }>;
 const csv = (qs = "") => L.exp.GET(new Request(`https://x.test/api/admin/uploads/export?${qs}`, { headers: { cookie: owner() } }));
 
-type J = { status?: string; partner?: string | null; key?: boolean; confirmed?: boolean; ago?: string; listing?: string };
+type J = { status?: string; partner?: string | null; key?: boolean; confirmed?: boolean; ago?: string; listing?: string; ref?: string | null; isTest?: boolean };
 async function job(id: string, o: J = {}) {
-  await pg`insert into trial_jobs (id, status, partner_id, edit_key_hash, input_mime, input_bytes, listing_text, created_at)
-    values (${P + id}, ${o.status ?? "done"}, ${o.partner ?? null}, ${o.key === false ? null : "h".repeat(64)}, 'image/png', 10, ${o.listing ?? null}, now() - ${o.ago ?? "1 second"}::interval)`;
+  await pg`insert into trial_jobs (id, status, partner_id, edit_key_hash, input_mime, input_bytes, listing_text, created_at, partner_ref, is_test)
+    values (${P + id}, ${o.status ?? "done"}, ${o.partner ?? null}, ${o.key === false ? null : "h".repeat(64)}, 'image/png', 10, ${o.listing ?? null}, now() - ${o.ago ?? "1 second"}::interval, ${o.ref ?? null}, ${o.isTest ?? false})`;
   if (o.confirmed) {
     await pg`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, status, kind, progress, created_at)
       values (${P + id + "-r"}, ${P + id}, ${"req-" + id + "-12345"}, '["*"]'::jsonb, 1, 'done', 'edit', '{"confirm": true}'::jsonb, now() - ${o.ago ?? "1 second"}::interval + interval '2 minutes')`;
@@ -55,6 +56,7 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
     L = {
       list: await import("@/app/api/admin/uploads/route"),
       exp: await import("@/app/api/admin/uploads/export/route"),
+      mark: await import("@/app/api/admin/uploads/[id]/test/route"),
       session: await import("@/lib/admin/session"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
@@ -196,6 +198,34 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
     expect(await ids("203.0.113.7")).toEqual([P + "1"]);
     expect(await ids("10.0.0.5")).toEqual([P + "2"]);
     expect(await ids("203.0.113.%")).toEqual([]);   // % — не символ IP: шаблон не пускаем
+  });
+
+  it("метка «тест»: тестовый партнёр, номер объявления z…/test…/proba…, метка админа; у человека её нет; кнопкой снимается только своя", async () => {
+    const pt = await partner("t", "Тестовый");
+    await pg`update partners set mode = 'test' where id = ${pt}`;
+    const pl = await partner("l", "Живой");
+    await job("1", { partner: pt });                       // тестовый партнёр
+    await job("2", { partner: pl, ref: "z130-r11-ready-3" }); // подпись наших проверок
+    await job("3", { partner: pl, ref: "Квартира на Ленина" });  // настоящий партнёр, настоящее объявление
+    await job("4", { partner: null, isTest: true });       // метка админа
+    await job("5", { partner: null });                     // человек на /try
+    await job("6", { partner: pl, ref: "Test-кухня" });    // «Test-…» без учёта регистра
+    await job("7", { partner: pl, ref: "zoloto-17" });     // начинается с «z», но не наш номер
+    const items = (await body("period=all&q=lkup-")).items as unknown as { id: string; isTest: boolean }[];
+    const t = Object.fromEntries(items.map((i) => [i.id.slice(P.length), i.isTest]));
+    expect(t).toEqual({ "1": true, "2": true, "3": false, "4": true, "5": false, "6": true, "7": false });
+    // кнопка: ставит и снимает метку админа
+    const post = (id: string, b: unknown, cookie = owner()) => L.mark.POST(new Request(`https://x.test/api/admin/uploads/${P + id}/test`, { method: "POST", headers: { cookie, "Content-Type": "application/json", origin: "https://x.test" }, body: JSON.stringify(b) }), { params: Promise.resolve({ id: P + id }) });
+    expect((await post("5", { test: true })).status).toBe(200);
+    expect((await pg`select is_test from trial_jobs where id = ${P + "5"}`)[0]!.is_test).toBe(true);
+    expect((await post("5", { test: false })).status).toBe(200);
+    expect((await pg`select is_test from trial_jobs where id = ${P + "5"}`)[0]!.is_test).toBe(false);
+    expect((await post("5", { test: "да" })).status).toBe(400);
+    expect((await post("5", { test: true }, "")).status).toBe(404);   // не владелец — как будто ручки нет
+    // у «автоматического» теста снять нечем: флаг админа снят, а метка осталась
+    await post("1", { test: false });
+    const [c] = (await body("period=all&q=" + encodeURIComponent(P + "1"))).items as unknown as { isTest: boolean }[];
+    expect(c!.isTest).toBe(true);
   });
 
   it("выгрузка: настоящий .xlsx, те же фильтры, строки совпадают со списком, метка «тест», факт выгрузки — в журнале", async () => {

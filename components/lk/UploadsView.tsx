@@ -31,7 +31,7 @@ function PartnerCell({ u }: { u: UploadItem }) {
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       {partnerOf(u)}
-      {u.partnerMode === "test" && <Badge type="modern" color="gray" size="sm">тест</Badge>}
+      {u.isTest && <Badge type="modern" color="gray" size="sm">тест</Badge>}
     </span>
   );
 }
@@ -301,7 +301,7 @@ export function UploadsView({ cardBase }: Props) {
               </div>
               {u.activatedAt && <Row k="Активирована" v={fmtDateTime(u.activatedAt)} />}
               <Row k="Дата" v={fmtDateTime(u.createdAt)} />
-              <Row k="Партнёр" v={partnerOf(u) + (u.partnerMode === "test" ? " · тест" : "")} />
+              <Row k="Партнёр" v={partnerOf(u) + (u.isTest ? " · тест" : "")} />
               <Row k="IP загрузки" v={dash(u.uploadIp)} />
               <Row k="Браузер" v={dash(u.browser)} />
               <div className="mt-2 flex gap-2" onClick={(e) => e.stopPropagation()}>

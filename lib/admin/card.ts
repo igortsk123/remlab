@@ -11,7 +11,7 @@ import { adminFlags, revealAgentLink, type Reveal } from "@/lib/trial/admin";
 import { ACTIVATED_AT, iso } from "@/lib/admin/uploads";
 import { accessFor } from "@/lib/admin/uploads-access";
 import { auditInsert } from "@/lib/admin/audit";
-import { browserLabel, shortId, type Activation, type UploadStatus } from "@/lib/admin/uploads-view";
+import { TEST_REF_RE, browserLabel, shortId, type Activation, type UploadStatus } from "@/lib/admin/uploads-view";
 import {
   JOURNAL_PER_PAGE, dbAction, viewAction,
   type AgentLink, type CardData, type JournalItem, type JournalQuery, type JournalResult, type Step, type ViewAction, type ViewRow,
@@ -25,7 +25,7 @@ const DAY = 86_400_000;
 type Raw = {
   id: string; status: UploadStatus; partner_id: string | null; partner_name: string | null; partner_ref: string | null;
   created_at: string; started_at: string | null; komnaty_at: string | null; finished_at: string | null; expires_at: string | null;
-  days_left: number | null; no_key: boolean; saved: boolean; past_term: boolean; activation: Activation; activated_at: string | null;
+  is_test: boolean; test_auto: boolean; days_left: number | null; no_key: boolean; saved: boolean; past_term: boolean; activation: Activation; activated_at: string | null;
 };
 
 /** Запись в журнал просмотров. `dedupeSec` — не писать то же действие по той же загрузке чаще, чем раз в N секунд (обновление страницы). */
@@ -66,6 +66,8 @@ export async function getCard(id: string, origin: string, seen: Seen, actor: str
   const [r] = await rows<Raw>(sql`select j.id, j.status, j.partner_id, p.name as partner_name, j.partner_ref,
       ${iso(sql`j.created_at`)} as created_at, ${iso(sql`j.started_at`)} as started_at, ${iso(sql`j.komnaty_at`)} as komnaty_at,
       ${iso(sql`j.finished_at`)} as finished_at, ${iso(sql`j.result_expires_at`)} as expires_at,
+      (coalesce(p.mode, '') = 'test' or j.is_test or coalesce(j.partner_ref, '') ~* ${TEST_REF_RE}) as is_test,
+      (coalesce(p.mode, '') = 'test' or coalesce(j.partner_ref, '') ~* ${TEST_REF_RE}) as test_auto,
       floor(extract(epoch from (j.result_expires_at - now())) / 86400)::int as days_left,
       j.edit_key_hash is null as no_key, j.edit_key_enc is not null as saved, coalesce(j.result_expires_at < now(), false) as past_term,
       case when j.edit_key_hash is null then 'open' when ${CONFIRMED_SQL} then 'yes' else 'no' end as activation,
@@ -89,6 +91,8 @@ export async function getCard(id: string, origin: string, seen: Seen, actor: str
     partnerId: r.partner_id,
     partnerName: r.partner_name,
     partnerRef: r.partner_ref,
+    isTest: r.is_test,
+    testAuto: r.test_auto,
     status: r.status,
     activation: r.activation,
     activatedAt: r.activated_at,
@@ -122,6 +126,15 @@ export async function revealAgent(id: string, origin: string, seen: Seen, actor:
 }
 
 /** Действие, о котором сообщил браузер (скопировал, открыл ссылку покупателя). Нет такого задания — false. */
+/** Метка «тест» от админа: ставит или снимает признак у задания; кто и когда — в журнал действий. false — такого задания нет. */
+export async function setTestMark(id: string, test: boolean, actor: string): Promise<boolean> {
+  if (!validJobId(id)) return false;
+  const r = await rows<{ id: string; partner_id: string | null }>(sql`update trial_jobs set is_test = ${test} where id = ${id} returning id, partner_id`);
+  if (r.length === 0) return false;
+  await db().execute(auditInsert("uploads.test_mark", r[0]!.partner_id, { job: shortId(id), test }, actor));
+  return true;
+}
+
 export async function noteEvent(id: string, action: ViewAction, seen: Seen, actor: string): Promise<boolean> {
   const [j] = await rows<{ partner_id: string | null }>(sql`select partner_id from trial_jobs where id = ${id}`);
   if (!j) return false;

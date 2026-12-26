@@ -84,7 +84,7 @@ describe("страница «Все загрузки»", () => {
   });
 
   it("у тестового партнёра в строке метка «тест» (и на телефоне)", () => {
-    expect(view).toMatch(/partnerMode === "test"[\s\S]{0,120}>тест</);
+    expect(view).toMatch(/u\.isTest && <Badge[\s\S]{0,120}>тест</);
     expect(view).toContain('" · тест"');
   });
 });

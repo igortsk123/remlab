@@ -84,6 +84,20 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
       .catch(() => undefined);
   };
 
+  const mark = async (test: boolean) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await fetch(`/api/admin/uploads/${encodeURIComponent(id)}/test`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ test }), cache: "no-store" });
+      if (r.ok) await load();
+      else setMsg("Не получилось поменять метку. Попробуйте ещё раз.");
+    } catch {
+      setMsg("Не получилось поменять метку. Попробуйте ещё раз.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const show = async () => {
     setBusy(true);
     setMsg(null);
@@ -183,6 +197,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
       <div className="flex flex-wrap gap-2">
         <Pill color={STATUS_COLOR[c.status]}>{STATUS_LABEL[c.status]}</Pill>
         <Pill color={ACT_COLOR[c.activation]}>{ACTIVATION_LABEL[c.activation]}</Pill>
+        {c.isTest && <Pill color="gray">тест</Pill>}
       </div>
 
       {state === "error" && (
@@ -233,6 +248,14 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
             <dl className="divide-y divide-secondary">
               <Row label="Дата и время">{fmtDateTime(c.createdAt)}</Row>
               <Row label="Партнёр">{c.partnerName ?? FREE_PROBE}</Row>
+              <Row label="Метка «тест»">
+                {c.isTest ? "Есть" : "Нет"}
+                {c.testAuto ? " · стоит сама (тестовый партнёр или номер объявления)" : (
+                  <Button size="sm" color="link-color" className="ml-2" isDisabled={busy} onPress={() => void mark(!c.isTest)}>
+                    {c.isTest ? "Снять метку" : "Это наша проверка — пометить «тест»"}
+                  </Button>
+                )}
+              </Row>
               {c.partnerRef && <Row label="Объявление">{c.partnerRef}</Row>}
               <Row label="IP загрузки">{dash(c.uploadIp)}</Row>
               <Row label="Браузер">{dash(c.browser)}</Row>
