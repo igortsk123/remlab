@@ -6,8 +6,10 @@
 Докой не закрыто (проверяет только платная проба, см. `clore_proba.py`): вход в ЧАСТНЫЙ реестр (ghcr) — поля логина в `create_order` не описаны; смысл `command` и `required_price`."""
 import json
 import os
+import datetime
 import re
 import statistics
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -20,9 +22,51 @@ CHERNYE_FAYLY = ('chernyj-spisok.txt', 'chernyj-spisok.tsv')    # .txt — об�
 BELYE_FAYLY = ('belyj-spisok.txt', 'belyj-spisok.tsv')
 KARANTIN_FAYL = 'karantin-spisok.txt'                           # тот же формат, что chernyj-spisok.txt
 
+# ——— отмена заказа — только по правилам драйвера или с разрешением директора (владелец TG 6471, Z156) ———
+OTMENA_RAZRESHENA = '~/.local/state/remlab/clore-otmena-razreshena'     # строки «номер_заказа срок»; срок — секунды unix или ISO (UTC), не дальше 15 мин вперёд
+OTMENA_ZHURNAL = '~/.local/state/remlab/clore-otmena.log'
+OTMENA_SROK_MAX_S = 900
+OTMENA_OTKAZ = 'отмена без слова директора запрещена'
+# правила драйвера: не поднялась за предел (30 мин), простой без задания > prostoj_max_min (10), срок держания (12 ч) и служебные пути самого драйвера
+PRICHINY_DRAJVERA = frozenset({'ne_podnyalas', 'prostoj', 'srok_derzhaniya', 'drayver_molchit', 'mashina_mertva', 'potolok_deneg', 'konec_progona',
+                               'sosed_gruppy', 'gashenie_progona', 'render_svoj_zakaz', 'proba_svoj_zakaz'})
+SVOI_VYZOV = ('clore_driver.py', 'clore_driver.py')                     # (файл, вызвавший cancel_order; файл, вызвавший его) — для причин драйвера
+VYZOV_ISKLYUCHENIYA = {'proba_svoj_zakaz': ('clore_proba.py', None), 'render_svoj_zakaz': ('clore_driver.py', 'clore_render.py')}
+_OTMENA = object()
+
 
 class CloreError(RuntimeError):
     pass
+
+
+def _vyzov(glubina: int) -> tuple:
+    """Имена файлов двух вызывающих кадров: кто вызвал метод и кто вызвал вызвавшего."""
+    out = []
+    for k in (glubina, glubina + 1):
+        try:
+            out.append(os.path.basename(sys._getframe(k).f_code.co_filename))
+        except ValueError:
+            out.append(None)
+    return tuple(out)
+
+
+def _po_pravilu(prichina: str, vyzov: tuple) -> bool:
+    """Причина из правил драйвера И вызов оттуда, откуда её вправе звать (None в шаблоне — любой файл)."""
+    if prichina not in PRICHINY_DRAJVERA:
+        return False
+    return all(w is None or w == f for w, f in zip(VYZOV_ISKLYUCHENIYA.get(prichina, SVOI_VYZOV), vyzov))
+
+
+def _srok(t: str):
+    try:
+        return float(t)
+    except ValueError:
+        pass
+    try:
+        d = datetime.datetime.fromisoformat(t.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)).timestamp()
 
 
 def chitat_klyuch(env=None, path=KEY_FILE) -> str:
@@ -55,12 +99,17 @@ class Clore:
     def __init__(self, key: str, transport=None, sleep=time.sleep, clock=time.time, min_gap_s: float = 1.1, order_gap_s: float = 5.2):
         self._key, self.transport, self.sleep, self.clock = key, transport or _http, sleep, clock
         self.min_gap_s, self.order_gap_s, self._last, self._last_order = min_gap_s, order_gap_s, 0.0, 0.0
+        self.otmena_fayl, self.otmena_zhurnal = OTMENA_RAZRESHENA, OTMENA_ZHURNAL
 
     def __repr__(self):
         return 'Clore(key=<скрыт>)'
 
-    def call(self, method: str, path: str, body=None, timeout: int = 60, retries: int = 4) -> dict:
-        """Один вызов с паузой между запросами и повтором при коде 5 / HTTP 429. Ответ с code != 0 → CloreError (без ключа в тексте)."""
+    def call(self, method: str, path: str, body=None, timeout: int = 60, retries: int = 4, _otmena=None) -> dict:
+        """Один вызов с паузой между запросами и повтором при коде 5 / HTTP 429. Ответ с code != 0 → CloreError (без ключа в тексте).
+        `cancel_order` — только через `Clore.cancel_order` (правила отмены там)."""
+        if path == 'cancel_order' and _otmena is not _OTMENA:
+            self._zhurnal_otmeny('ОТКАЗ', (body or {}).get('id'), 'прямой call', '<-'.join(str(x) for x in _vyzov(2)))
+            raise CloreError(f'cancel_order: {OTMENA_OTKAZ} (прямой вызов call)')
         for n in range(retries + 1):
             gap = self.order_gap_s if path == 'create_order' else self.min_gap_s
             last = self._last_order if path == 'create_order' else self._last
@@ -100,8 +149,44 @@ class Clore:
         (дальше — только с `auto_renew`, мы его не включаем). Отказы Clore: `rental_hours_exceeds_mrl`, `renewal_in_progress` (за минуту до конца срока)."""
         return self.call('POST', 'set_order_auto_renew', {'order_id': order_id, 'rental_hours': int(rental_hours)})
 
-    def cancel_order(self, order_id) -> dict:
-        return self.call('POST', 'cancel_order', {'id': order_id})
+    def cancel_order(self, order_id, prichina: str = '') -> dict:
+        """Отмена заказа. Проходит, только если (а) её зовёт драйвер по своему правилу (`prichina` из `PRICHINY_DRAJVERA`, вызов из clore_driver.py) или
+        (б) директор записал номер заказа в `OTMENA_RAZRESHENA` со сроком ≤ 15 мин. Иначе — отказ и строка в `OTMENA_ZHURNAL`."""
+        vyzov = _vyzov(2)
+        kto = '<-'.join(str(x) for x in vyzov)
+        if self._razresheno_direktorom(order_id):
+            self._zhurnal_otmeny('РАЗРЕШЕНО-ДИРЕКТОРОМ', order_id, prichina, kto)
+        elif _po_pravilu(prichina, vyzov):
+            self._zhurnal_otmeny('ПРАВИЛО-ДРАЙВЕРА', order_id, prichina, kto)
+        else:
+            self._zhurnal_otmeny('ОТКАЗ', order_id, prichina, kto)
+            raise CloreError(f'cancel_order: {OTMENA_OTKAZ}')
+        return self.call('POST', 'cancel_order', {'id': order_id}, _otmena=_OTMENA)
+
+    def _razresheno_direktorom(self, order_id) -> bool:
+        try:
+            with open(os.path.expanduser(self.otmena_fayl), encoding='utf-8') as f:
+                stroki = f.read().splitlines()
+        except OSError:
+            return False
+        now = self.clock()
+        for st in stroki:
+            m = re.match(r'\s*(\d+)\s+(\S+)', st)
+            if not m or m[1] != str(order_id).strip():
+                continue
+            srok = _srok(m[2])
+            if srok is not None and now < srok <= now + OTMENA_SROK_MAX_S:
+                return True
+        return False
+
+    def _zhurnal_otmeny(self, itog: str, order_id, prichina, kto) -> None:
+        try:
+            p = os.path.expanduser(self.otmena_zhurnal)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, 'a', encoding='utf-8') as f:
+                f.write(f'{time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))}\t{itog}\t{order_id}\t{prichina or "-"}\t{kto}\n')
+        except OSError:
+            pass
 
 
 def disk_gb(s: dict) -> float:

@@ -138,7 +138,7 @@ def proba(c: CA.Clore, server: dict, body: dict, potolok: float, zhdu_running_mi
                 say('❗ номер заказа не найден в my_orders — проверить список и снять вручную: --otmena <order_id>')
         if oid is not None:
             try:
-                c.cancel_order(oid)
+                c.cancel_order(oid, prichina='proba_svoj_zakaz')
                 itog['otmenen'] = True
                 left = najti_zakaz(c.my_orders(), oid)
                 itog['posle_otmeny_status'] = (left or {}).get('status', 'нет в активных')
@@ -165,7 +165,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     c = CA.Clore(CA.chitat_klyuch())
     if a.otmena:
-        print(c.cancel_order(a.otmena))
+        try:
+            print(c.cancel_order(a.otmena))
+        except CA.CloreError as e:
+            print(f'❗ {e}')
+            return 2
         return 0
     servers = c.marketplace()
     n = D.nastrojki()

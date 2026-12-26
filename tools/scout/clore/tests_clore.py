@@ -18,6 +18,8 @@ import clore_api as CA  # noqa: E402
 import clore_proba as CP  # noqa: E402
 
 remlab_tmp.use('tests_clore')
+CA.OTMENA_RAZRESHENA = os.path.join(tempfile.mkdtemp(), 'razresheno')          # настоящие файлы директора и журнал отмен тесты не трогают
+CA.OTMENA_ZHURNAL = os.path.join(tempfile.mkdtemp(), 'otmena.log')
 
 KEY = 'SEKRET-KEY-123'
 

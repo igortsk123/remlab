@@ -70,7 +70,7 @@ class FakeClore:
             out.append(o)
         return out
 
-    def cancel_order(self, oid):
+    def cancel_order(self, oid, prichina=None):
         self.cancels.append(oid)
         self.orders = [o for o in self.orders if o['id'] != oid]
         if self.cancel_error:

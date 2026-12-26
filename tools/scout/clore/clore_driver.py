@@ -608,10 +608,13 @@ def moy_zakaz(orders: list, server_id, t0: float):
     return next((o.get('id') for o in orders if o.get('si') == server_id and (o.get('ct') or 0) >= t0 - 60), None)
 
 
-def snyat_zakaz(c, oid) -> str:
-    """'' — заказ снят (или уже был снят: order_not_active); иначе текст ошибки."""
+PRICHINA_STOROZHA = {'net_raboty': 'prostoj', 'obraz_ne_zagruzilsya': 'ne_podnyalas'}      # решение сторожа → причина отмены из правил (CA.PRICHINY_DRAJVERA)
+
+
+def snyat_zakaz(c, oid, prichina) -> str:
+    """'' — заказ снят (или уже был снят: order_not_active); иначе текст ошибки. `prichina` — из CA.PRICHINY_DRAJVERA (Z156), иначе клиент откажет."""
     try:
-        c.cancel_order(oid)
+        c.cancel_order(oid, prichina=prichina)
     except CA.CloreError as e:
         if 'order_not_active' not in str(e):
             return str(e)[:200]
@@ -713,7 +716,7 @@ def snyat_bez_raboty(path: str, c, clock=time.time) -> bool | None:
                     return None
                 zapisat_json(path, {**st, 'snyat': True})
                 return True
-            err = snyat_zakaz(c, oid)
+            err = snyat_zakaz(c, oid, PRICHINA_STOROZHA.get(why, why))
             if err or any(o.get('id') == oid for o in c.my_orders()):
                 say(f'❗ {why}: заказ {oid} не снят: {err or "всё ещё в my_orders"}')
                 return False
@@ -785,7 +788,7 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
             sleep(PULS_S)
             continue
         if why and oid:
-            err = snyat_zakaz(c, oid)
+            err = snyat_zakaz(c, oid, PRICHINA_STOROZHA.get(why, why))
             say(f'сторож: {why} → заказ {oid} ' + (f'❗ НЕ снят: {err}' if err else 'снят'))
             if not err:
                 zapisat_json(path, {**st, 'order_id': oid, 'snyat': True})
@@ -1051,7 +1054,7 @@ class CloreMashina:
                         vse = False
                         continue
                 else:
-                    err = snyat_zakaz(self.c, s['oid'])
+                    err = snyat_zakaz(self.c, s['oid'], 'sosed_gruppy')
                     if err or any(o.get('id') == s['oid'] for o in self.c.my_orders()):
                         self.say(f'❗ сосед {s["server"]["id"]}: cancel_order {s["oid"]} не прошёл: {err or "всё ещё в my_orders"}')
                         vse = False
@@ -1222,6 +1225,14 @@ class CloreMashina:
             self.tunnel.terminate()
         self.tunnel = None
 
+    def _prichina_otmeny(self) -> str:
+        """Правило драйвера, по которому снимается основной заказ (CA.PRICHINY_DRAJVERA)."""
+        if self.prichina in (PRICHINA_POTOLOK, 'mashina_mertva'):
+            return self.prichina
+        if not (self.gotov or self.prikreplen) or self.prichina in ZAMENYAEM:
+            return 'ne_podnyalas'
+        return 'srok_derzhaniya' if self.derzhat else 'konec_progona'
+
     def snyat(self) -> bool:
         """True — подтверждено: заказа в my_orders нет (или машину держим: `ostavit`)."""
         if not self.otpravlen or self.snyat_ok:
@@ -1237,7 +1248,7 @@ class CloreMashina:
                 if self.clock() - self.t0 < 120:                          # список мог отстать — вызывающий повторит
                     return False
             else:
-                err = snyat_zakaz(self.c, self.oid)
+                err = snyat_zakaz(self.c, self.oid, self._prichina_otmeny())
                 if err:
                     self.say(f'❗ cancel_order {self.oid} не прошёл: {err}')
                     return False
@@ -1739,7 +1750,7 @@ def snyat_derzhimye(osnova: str, papka: str, klient, clock=time.time) -> int:
         try:
             c = c or klient()
             oid = st.get('order_id') or moy_zakaz(c.my_orders(), st.get('server'), st.get('t0') or 0.0)
-            err = snyat_zakaz(c, oid) if oid is not None else 'номера заказа нет'
+            err = snyat_zakaz(c, oid, 'komanda_direktora') if oid is not None else 'номера заказа нет'
             if err or any(o.get('id') == oid for o in c.my_orders()):
                 say(f'❗ заказ {oid} не снят: {err or "всё ещё в my_orders"}')
                 rc = 1
@@ -1789,7 +1800,7 @@ def snyat_po_imeni(name: str, papka: str, klient, clock=time.time) -> int:
                     rc = 1
                     continue
             else:
-                err = snyat_zakaz(c, oid)
+                err = snyat_zakaz(c, oid, 'gashenie_progona')
                 if err or any(o.get('id') == oid for o in c.my_orders()):
                     say(f'❗ заказ {oid} не снят: {err or "всё ещё в my_orders"}')
                     rc = 1

@@ -48,7 +48,7 @@ class Fake:
             raise CR.CA.CloreError('rental_hours_exceeds_mrl')
         return {'code': 0}
 
-    def cancel_order(self, oid):
+    def cancel_order(self, oid, prichina=None):
         self.calls.append(f'cancel {oid}')
         if self.cancel_fails:
             self.cancel_fails -= 1

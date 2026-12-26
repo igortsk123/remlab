@@ -215,7 +215,7 @@ ok('туннель упал — поднят снова на той же маш�
    f'{r.rc} {len(r.ssh.tunnels)} {r.s.get("stopped_by")}')
 k = Chasy()
 c = FakeClore(k)
-def cancel_zanyat(oid):
+def cancel_zanyat(oid, prichina=None):
     c.cancels.append(oid)
     raise CA.CloreError('cancel_order: HTTP 200 code 3 server_busy')
 c.cancel_order = cancel_zanyat
@@ -287,7 +287,7 @@ def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_
         c = FakeClore(k, zagruzka_s=zagruzka_s)
         c.po_serveru, c.zanyatye = po_serveru or {}, set(zanyatye)
     if cancel_ne_prohodit:
-        def ne(oid):
+        def ne(oid, prichina=None):
             c.cancels.append(oid)
             raise CA.CloreError('cancel_order: HTTP 200 code 3 server_busy')
         c.cancel_order = ne

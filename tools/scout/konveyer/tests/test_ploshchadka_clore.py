@@ -234,7 +234,7 @@ def test_stop_only_snimaet_tolko_svoj_progon(tmp_path):
     assert c.cancels == [501] and [o['si'] for o in c.orders] == [999, 8]
     assert D.snyat_po_imeni('trial-wangp-s1', papka, lambda: pytest.fail('снимать нечего — клиент не нужен')) == 0
 
-    def ne(oid):
+    def ne(oid, prichina=None):
         raise CA.CloreError('cancel_order: HTTP 200 code 3 server_busy')
     c.cancel_order = ne
     assert D.snyat_po_imeni('trial-wangp-s2', papka, lambda: c) == 1

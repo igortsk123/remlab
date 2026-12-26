@@ -87,7 +87,7 @@ class Hands:
             return ''
         if not rec.get('order_id'):
             return f"номер неизвестен, а на сервере {rec.get('server')} есть новый заказ {o.get('id')} — вслепую не снимаю, проверь на clore.ai"
-        return D.snyat_zakaz(self.client, o['id'])
+        return D.snyat_zakaz(self.client, o['id'], 'render_svoj_zakaz')
 
     def start_worker(self, rec: dict, env: dict) -> str:
         """'' — установка и воркер запущены (или уже были); иначе причина (машина ещё грузится — повторим на следующей отметке)."""

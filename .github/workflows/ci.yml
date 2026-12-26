@@ -1623,7 +1623,9 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/clore/tests_clore.py   # клиент api.clore.ai и платная проба: отбор машин (рейтинг, вход), тело заказа, отмена при отказе, ключ не в журналах — без сети (T-20261213-clore)
       - if: matrix.part == 1
-        run: python tools/scout/clore/tests_belye_pervymi.py   # белая свободная — заказ только на неё, белая другой карты (4090) не отсекается по карте (Z116, директор 26.12 TG 5781)
+        run: python tools/scout/clore/tests_clore_otmena.py   # отмена заказа Clore — только по правилам драйвера или с разрешением директора (≤15 мин), иначе отказ и строка в журнал (Z156, владелец TG 6471)
+      - if: matrix.part == 1
+        run: python tools/scout/clore/tests_belye_pervymi.py  # белая свободная — заказ только на неё, белая другой карты (4090) не отсекается по карте (Z116, директор 26.12 TG 5781)
       - if: matrix.part == 1
         run: python tools/scout/clore/tests_clore_n_srazu.py   # N машин сразу без правки настроек: CLORE_KARTA, CLORE_TOLKO_IDS, CLORE_ZAGRUZKA_MAX_MIN, по умолчанию выкл (Z116, владелец TG 6399)
       - if: matrix.part == 1
