@@ -38,9 +38,9 @@ ITEMS = [dict(vm('Standard_NC24ads_A100_v4', 0.93), productName='NCads A100 v4 S
               retailPrice=4e-06, unitOfMeasure='1 GiB Second')]
 
 
-def puls(tmp_path, ts=NOW, ok=True, porogi=None, rezhim='boevoj'):
+def puls(tmp_path, ts=NOW, ok=True, porogi=None, rezhim='boevoj', **dop):
     p = tmp_path / 'heartbeat'
-    pulse = dict(ts=ts.isoformat(), rezhim=rezhim, azure_ok=ok, porogi_sha=P.otpechatok(porogi or P.PO_UMOLCHANIYU))
+    pulse = dict(ts=ts.isoformat(), rezhim=rezhim, azure_ok=ok, porogi_sha=P.otpechatok(porogi or P.PO_UMOLCHANIYU), **dop)
     if rezhim is None:                                   # старый пульс пробного сторожа — поля нет
         del pulse['rezhim']
     p.write_text(json.dumps(pulse))
@@ -112,6 +112,32 @@ def test_puls_boevogo_storozha_zayavka_prohodit(gotov, tmp_path):
     r = K.zayavka(c, z(), NOW, P.PO_UMOLCHANIYU, puls(tmp_path, rezhim='boevoj'))
     assert not any('сторож' in x for x in r['prichiny'])
     assert K.puls_storozha(puls(tmp_path, rezhim='boevoj'), NOW, P.PO_UMOLCHANIYU) is None
+
+
+def _prichiny_ogr(r):
+    return [x for x in r['prichiny'] if 'ограниченный контроль' in x]
+
+
+def test_ogranichennyj_kontrol_otkazyvaet_tolko_gruppe_kotoruyu_ne_vidno(gotov, tmp_path):
+    """Z113 2.3 (P0-2): сторож не читает счёт GPU-группы ≥ 30 мин → новые дорогие операции этой группы — отказ с причиной; соседние группы живут."""
+    c, _ = gotov
+    pl = puls(tmp_path, ogranichen={'gpu': 'потолки сервисов по счёту Azure не работают уже 31 мин'})
+    r = K.zayavka(c, z(), NOW, P.PO_UMOLCHANIYU, pl)
+    assert r['reshenie'] == 'отказал бы' and len(_prichiny_ogr(r)) == 1 and 'группы «gpu»' in _prichiny_ogr(r)[0] and 'не работают уже 31 мин' in _prichiny_ogr(r)[0]
+    r2 = K.zayavka(c, z(vid='cpu_vm', sku='Standard_D8as_v5'), NOW, P.PO_UMOLCHANIYU, pl)
+    assert _prichiny_ogr(r2) == []                                                       # cpu не ограничена
+    assert K.status(c, NOW, P.PO_UMOLCHANIYU, pl)['ogranichen'] == {'gpu': 'потолки сервисов по счёту Azure не работают уже 31 мин'}
+
+
+def test_ogranichennyj_kontrol_net_polya_ili_pusto_ne_meshaet_a_negodnoe_ogranichivaet_vse(gotov, tmp_path):
+    c, _ = gotov
+    for dop in ({}, dict(ogranichen={})):
+        r = K.zayavka(c, z(), NOW, P.PO_UMOLCHANIYU, puls(tmp_path, **dop))
+        assert _prichiny_ogr(r) == [], dop
+    for plokho in ('gpu', ['gpu'], {'gpu': 5}, {'gpu': None}, None):
+        for vid, sku in (('gpu_vm', 'Standard_NC24ads_A100_v4'), ('cpu_vm', 'Standard_D8as_v5'), ('gpt', None)):
+            r = K.zayavka(c, z(vid=vid, sku=sku, chasy=1), NOW, P.PO_UMOLCHANIYU, puls(tmp_path, ogranichen=plokho))
+            assert len(_prichiny_ogr(r)) == 1 and 'не читается' in _prichiny_ogr(r)[0], (plokho, vid, r['prichiny'])
 
 
 def test_puls_rezhim_ne_boevoj_ostanavlivaet_novye_zayavki_v_status(gotov, tmp_path):

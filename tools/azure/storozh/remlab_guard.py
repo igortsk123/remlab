@@ -90,6 +90,11 @@ ROL_DEJSTVIYA = PRAVA_CHTENIYA + sorted({p for v in PRAVA_DEJSTVIJ.values() for 
 CONTRIBUTOR = 'b24988ac-6180-42a0-ab88-20f7382dd24c'   # встроенная роль Contributor — её сторож снимает у контроллера
 KONTROLLER = 'remlab-controller'                       # имя приложения контроллера в Entra ID
 
+# «Ограниченный контроль» (Z113 2.3, P0-2): какой счёт не читается ≥ 30 мин → какие группы заказов контроллер временно не пускает (новые дорогие операции этой группы — отказ).
+# Токены GPT не читаются → только GPT; расход сервисов, цены машин или заказы контроллера не читаются → машины и CI (gpu, cpu, ci), GPT они не касаются.
+GRUPPY_OGRANICHENIYA = {'gpt_schet': ('gpt',), 'servisy_schet': ('gpu', 'cpu', 'ci'), 'ceny_schet': ('gpu', 'cpu', 'ci'), 'zakazy_schet': ('gpu', 'cpu', 'ci')}
+
+
 def SHUM(now, podryad):
     """Разброс пауз после сбоя чтения счёта, 0…1: из времени попытки и номера сбоя подряд — одинаков при том же входе (тесты), а у разных сторожей и ботов, пробующих в разные секунды, разный (Z113 2.3)."""
     return int(hashlib.sha256(f'{now.isoformat()}|{podryad}'.encode()).hexdigest()[:6], 16) / 0xFFFFFF
@@ -574,6 +579,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
         r = c.execute("SELECT znachenie FROM vvod WHERE vid='sroki' ORDER BY ts DESC, rowid DESC LIMIT 1").fetchone()
         if r:
             sroki = json.loads(r[0])
+        ogranichen = {}                                      # группа заказов → почему контроль ограничен (в пульс; контроллер на этом отказывает новым дорогим операциям группы)
         novye, stroki, tihie = [], [], []                    # tihie — только в журнал (alerts.log), владельцу в чат не уходят
         kl_rol = 'rol_snyata' if rezhim == 'boevoj' else 'rol_snyata_ch'   # запись «снять права», увиденная в чтении/пробе, живёт отдельно и в боевом режиме не действует (25.12, шаг 0 совета)
         rol_snyata = sost(c, kl_rol)
@@ -631,6 +637,9 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
                         nach_ = now.isoformat()
                         sost_zapisat(c, kluch_ + '_ne_ok_s', nach_)
                     minut_ = int((now - utc(nach_)).total_seconds() // 60)
+                    if minut_ >= (K3_GPT_MIN if kluch_ == 'gpt_schet' else K3_MIN):
+                        for gr_ in GRUPPY_OGRANICHENIYA[kluch_]:
+                            ogranichen.setdefault(gr_, f"{nazv_} не {glag_[0]} уже {minut_} мин")
                     povtor_ = kluch_ != 'servisy_schet' and skazano_ and (now - utc(skazano_)).total_seconds() >= 6 * 3600   # расход по сервисам — одно сообщение, без повторов, пока не вернётся (владелец 26.12, TG 5738)
                     if minut_ >= (K3_GPT_MIN if kluch_ == 'gpt_schet' else K3_MIN) and (not skazano_ or povtor_):
                         sost_zapisat(c, kluch_ + '_oshibka_ts', now.isoformat())
@@ -654,7 +663,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
     except BaseException:
         c.execute('ROLLBACK')
         raise
-    puls = dict(ts=now.isoformat(), rezhim=rezhim, azure_ok=azure_ok, porogi_sha=otpechatok(porogi), schetchik=schetchik,
+    puls = dict(ogranichen=ogranichen, ts=now.isoformat(), rezhim=rezhim, azure_ok=azure_ok, porogi_sha=otpechatok(porogi), schetchik=schetchik,
                 rol_snyata=bool(rol_snyata), chas=round(summa(c, now - timedelta(hours=1)), 4), sutki=round(summa(c, now - timedelta(days=1)), 4))
     if not azure_ok:
         prichina = prichina_ru(snimok.get('oshibka')) if snimok.get('oshibka') else ''

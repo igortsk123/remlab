@@ -1038,6 +1038,7 @@ def test_gpt_metriki_ne_chitayutsya_trevoga_raz_v_6_chasov_i_nichego_ne_snimaets
     z = ' '.join(s.zhurnal())
     assert '❗ потолок GPT по токенам не работает уже 30 мин: расход GPT не читается: чтение 403 AuthorizationFailed' in z and SEKRET not in s.vse_teksty()
     assert len([x for x in s.zhurnal() if 'не работает' in x]) == 1
+    assert list(_ogranichen(s)) == ['gpt'] and 'не работает уже 30 мин' in _ogranichen(s)['gpt']    # Z113 2.3: токены не читаются — ограничен только GPT, машины живут
     s.tik('boevoj', T0 + timedelta(hours=1))
     assert len([x for x in s.zhurnal() if 'не работает' in x]) == 1                   # не чаще раза в 6 часов
     s.tik('boevoj', T0 + timedelta(hours=7))
@@ -1682,3 +1683,22 @@ def test_pauza_posle_429_v_storozhe_s_razbrosom_shum_podklyuchen(s):
     k = G.sost(G.otkryt(str(s.t / "g.sqlite")), "servisy_schet_kesh")
     pauza = (datetime.fromisoformat(k["sled"]) - datetime.fromisoformat(k["ts"])).total_seconds()
     assert pauza == pytest.approx(300 * (1 + 0.2 * G.SHUM(datetime.fromisoformat(k["ts"]), 1)), abs=1e-3) and 300 < pauza <= 360
+
+
+def _ogranichen(s):
+    return json.loads(s.puls.read_text())["ogranichen"]
+
+
+def test_ogranichennyj_kontrol_v_puls_servisy_ne_chitayutsya_30_min_gpu_cpu_ci_a_gpt_net(s):
+    """Z113 2.3 (P0-2): счёт сервисов не читается 30+ минут → в пульсе «ограничен» gpu/cpu/ci с причиной (контроллер на этом отказывает новым дорогим операциям); GPT и до 30 минут — нет."""
+    sv_stend(s, 12)
+    s.fa.koshty_kod = 429
+    s.tik("boevoj")
+    s.tik("boevoj", T0 + timedelta(minutes=20))
+    assert _ogranichen(s) == {}                                                                  # меньше 30 минут — контроль полный
+    s.tik("boevoj", T0 + timedelta(minutes=31))
+    o = _ogranichen(s)
+    assert sorted(o) == ["ci", "cpu", "gpu"] and all("потолки сервисов по счёту Azure не работают уже 31 мин" in v for v in o.values()), o
+    s.fa.koshty_kod = None
+    s.tik("boevoj", T0 + timedelta(minutes=70))
+    assert _ogranichen(s) == {}                                                                  # снова читается — ограничение снято

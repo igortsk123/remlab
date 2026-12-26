@@ -75,6 +75,20 @@ def puls_storozha(put, now, porogi):
     return None
 
 
+def ogranichen_storozha(put):
+    """«Ограниченный контроль» из пульса сторожа (Z113 2.3, P0-2): {группа заказов → почему}. Группа, чей счёт сторож не читает ≥ 30 мин, новых дорогих операций не получает.
+    Поля нет — {} (всё читается). Поле есть, но негодное (не словарь, не строки) — ограничено всё: что именно не читается, неизвестно, значит и контролировать нечем."""
+    try:
+        with open(put, encoding='utf-8') as f:
+            p = json.load(f)
+        o = p['ogranichen']
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    if not isinstance(o, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in o.items()):
+        return {g: 'ограничение контроля в пульсе сторожа не читается' for g in sorted({v['servis'] for v in P.VIDY.values()})}
+    return o
+
+
 def nachalo_mesyaca(start, now):
     k = max(0, math.floor((now - start).total_seconds() / (30 * 86400)))
     return start + timedelta(days=30 * k)
@@ -100,6 +114,7 @@ def sostoyanie(c, now, porogi, puls_put):
     x = puls_storozha(puls_put, now, porogi)
     if x:
         pr.append(x)
+    s['ogranichen'] = ogranichen_storozha(puls_put)
     sroki = posledniy_vvod(c, 'sroki')
     if not sroki:
         pr.append('нет дат кредита (старт и конец, ❓248)')
@@ -161,6 +176,8 @@ def reshit(z, s, porogi, c):
     sv['servis'] = P.VIDY[vid]['servis']
     if not P.servis_vklyuchen(porogi, sv['servis']):
         pr.append(f"сервис «{sv['servis']}» выключен владельцем")
+    if sv['servis'] in s.get('ogranichen', {}):
+        pr.append(f"ограниченный контроль: {s['ogranichen'][sv['servis']]} — новые дорогие операции группы «{sv['servis']}» не разрешаю")
     chasy = z.get('chasy')
     if not isinstance(chasy, (int, float)) or isinstance(chasy, bool) or chasy <= 0:
         return 0, pr + ['часы не заданы'], sv
@@ -279,7 +296,7 @@ def status(c, now, porogi, puls_put=PULS):
     s = sostoyanie(c, now, porogi, puls_put)
     posl = c.execute('SELECT id, ts, vid, sku, razreshil_by, prichiny FROM zayavki ORDER BY id DESC LIMIT 10').fetchall()
     return dict(rezhim=REZHIM, ts=now.isoformat(), porogi_sha=P.otpechatok(porogi), novye_zayavki='стоп' if s['prichiny_obshchie'] else 'можно',
-                prichiny=s['prichiny_obshchie'], preduprezhdeniya=s['preduprezhdeniya'],
+                prichiny=s['prichiny_obshchie'], preduprezhdeniya=s['preduprezhdeniya'], ogranichen=s['ogranichen'],
                 potracheno=dict(mesyac=s.get('mesyac'), sutki=s['sutki'], chas=s['chas'], servisy=s.get('servisy')),
                 balans=s.get('balans'), dnej_do_konca=s.get('dnej_do_konca'), aktivnye=s['aktivnye'],
                 poslednie=[dict(id=i, ts=t, vid=v, sku=k, reshenie='разрешил бы' if ok else 'отказал бы', prichiny=json.loads(p))
