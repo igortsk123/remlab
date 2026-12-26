@@ -156,7 +156,7 @@ def test_reshenie_zapisyvaet_i_osnovanie_so_strokami():
 
 
 @pytest.mark.parametrize('naz,rol,ds,url,razmetka,chast', [
-    (NAZ, 'комод', 'prior:3', URL, HTML, 'не торшер'),                                  # роль не торшер
+    (NAZ, 'комод', 'prior:3', URL, HTML, 'не подключена'),                                # роль не подключена
     (NAZ, 'торшер', 'scrape', URL, HTML, 'уже настоящие'),                              # настоящие размеры не трогаем
     ('Торшер Vitaluce V2957-0/1P 1Xe27 40 Вт', 'торшер', 'prior:3', URL, HTML, 'нет источника'),  # бренда нет в списке (у Vitaluce на карточках размеров нет, у De Markt сайт не открывается; страниц с карточками нет)
     ('Торшер Citilux Вена', 'торшер', 'prior:3', URL, HTML, 'нет артикула'),
@@ -181,8 +181,8 @@ class _Baza:
             self.sql.append(sql)
             return stroka if 'from products where shop_mid' in sql else ''
 
-        def dopisat(nov, adresa, osnovaniya, kto, tab=K.TABLICA, kogda=R.KOGDA):
-            self.pisali.append(dict(nov=nov, adresa=adresa, osnovaniya=osnovaniya, kto=kto, tab=tab))
+        def dopisat(nov, adresa, osnovaniya, kto, tab=K.TABLICA, kogda=R.KOGDA, istochnik=None):
+            self.pisali.append(dict(nov=nov, adresa=adresa, osnovaniya=osnovaniya, kto=kto, tab=tab, istochnik=istochnik))
             return len(nov)
 
         def fetch(url):
@@ -214,6 +214,7 @@ def test_main_s_zapisat_tolko_v_kopiyu_so_ssylkoj(tmp_path, monkeypatch):
     assert len(b.pisali) == 1
     p = b.pisali[0]
     assert p['tab'] == 'products_kopiya_1223' and p['nov'] == {'99272_1': (42.0, 42.0, 164.0)} and p['kto'] == R.KTO
+    assert p['istochnik'] == 'izgotovitel'                                  # Z142: метка источника уходит в запись
     assert p['adresa'] == {'99272_1': URL}                                  # ссылка на страницу производителя уйдёт в dims_evidence.url
     assert 'Высота, мм 1 640 мм' in p['osnovaniya']['99272_1']
     ev = K.evidence(42.0, 42.0, 164.0, p['adresa']['99272_1'], R.KOGDA, p['osnovaniya']['99272_1'])
@@ -243,3 +244,55 @@ def test_main_chuzhaya_stranica_ne_pishet(tmp_path, monkeypatch):
     _zapusk(tmp_path, '--zapisat')
     assert b.pisali == []
     assert 'не этого товара' in (tmp_path / 'izgotovitel-resheniya.tsv').read_text(encoding='utf-8')
+
+
+# ---- Z142: «автоматом» и другие типы ----
+
+def test_evidence_istochnik_tolko_po_slovu_i_ne_lomaet_prochee():
+    bez = K.evidence(42.0, 42.0, 164.0, URL, '2026-12-26', 'основание')
+    assert all('istochnik' not in o for o in bez.values())                  # остальные шаги копии метку не получают
+    s = K.evidence(42.0, 42.0, 164.0, URL, '2026-12-26', 'основание', R.METKA)
+    assert R.METKA == 'izgotovitel' and set(s) == {'w', 'd', 'h'} and all(o['istochnik'] == 'izgotovitel' and o['source'] == 'page' and o['url'] == URL for o in s.values())
+    sql = ' '.join(K.sql_zapisi({'99272_1': (42.0, 42.0, 164.0)}, {'99272_1': URL}, 'products_kopiya_1223', '2026-12-26', None, 'Z142', R.METKA))
+    assert '"istochnik": "izgotovitel"' in sql and 'bylo is null' in sql
+
+
+def test_kandidaty_tolko_podklyuchennye_brendy_i_roli():
+    v = '\n'.join(['a_1\tТоршер Citilux CL402933 Вена\tторшер', 'a_2\tСветильник Maytoni MOD123\tторшер', 'a_3\tТоршер Citilux CL402933 Вена\tкомод'])
+    assert R.kandidaty(v) == ['a_1']                                       # чужой бренд и чужая роль по сети не гоняются
+
+
+def test_sql_kandidatov_ne_beret_nastoyashchie_i_vne_nalichiya():
+    s = R.sql_kandidatov('products_kopiya_1223')
+    assert 'from products_kopiya_1223' in s and 'in_stock' in s and "'торшер'" in s and 'scrape|manual' in s
+
+
+def test_main_sam_nahodit_kandidatov_sam_i_pishet_s_metkoj(tmp_path, monkeypatch):
+    b = _Baza(monkeypatch)
+    prezhnij = K.psql
+
+    def psql(sql, tuples=True):
+        return '99272_1\t' + NAZ + '\tторшер' if 'in_stock' in sql else prezhnij(sql, tuples)
+    monkeypatch.setattr(K, 'psql', psql)
+    assert R.main(['--sam', str(tmp_path), '--zapisat']) == 0
+    assert len(b.pisali) == 1 and b.pisali[0]['istochnik'] == 'izgotovitel' and b.pisali[0]['tab'] == 'products_kopiya_1223'
+
+
+def test_main_sam_tozhe_ne_pishet_v_zhivuyu(tmp_path, monkeypatch):
+    b = _Baza(monkeypatch)
+    with pytest.raises(SystemExit, match='только в копию'):
+        R.main(['--sam', str(tmp_path), '--tablica', 'products', '--zapisat'])
+    assert b.sql == [] and b.pisali == []
+
+
+def test_novyj_tip_odna_zapis_v_reestre(monkeypatch):
+    """Диван (пример): без записи в TIPY — отказ; с записью и `tipy` у бренда — тот же шаг, та же проверка страницы."""
+    nazv = 'Диван Citilux CL402933 Вена'
+    assert R.reshenie(nazv, 'диван', 'prior:3', URL, HTML)[0] is None
+    monkeypatch.setitem(R.TIPY, 'диван', lambda r: ((r['Диаметр'][0], r['Диаметр'][0] + 1, r['Высота'][0]), 'явный'))    # сборка осей именно этого типа (не как у торшера)
+    assert R.reshenie(nazv, 'диван', 'prior:3', URL, HTML)[1].startswith('бренд Citilux не подключён')      # роль подключена, но бренд её не обслуживает
+    monkeypatch.setitem(R.ISTOCHNIKI['citilux'], 'tipy', ('торшер', 'диван'))
+    tro, prichina, osn = R.reshenie(nazv, 'диван', 'prior:3', URL, HTML)
+    assert tro == (42.0, 43.0, 164.0) and prichina == 'явный' and 'Высота, мм 1 640 мм' in osn
+    assert R.reshenie(nazv, 'диван', 'scrape', URL, HTML)[0] is None       # настоящий размер не трогаем у любого типа
+    assert R.reshenie(nazv, 'диван', 'prior:3', URL, HTML.replace('Артикул: CL402933', ''))[0] is None   # проверка своей страницы та же

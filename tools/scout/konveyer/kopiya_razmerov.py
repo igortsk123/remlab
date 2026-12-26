@@ -39,18 +39,22 @@ def adres_kartochki(url: str) -> str:
 SOSEDNIJ_CVET = 'по соседнему цвету'   # основание: своя карточка снята (404), размер взят у живых карточек той же модели другого цвета; адрес в `url` — карточка-образец
 
 
-def evidence(sh: float, g: float, v: float, adres: str, kogda: str = KOGDA, osnovanie: str = 'card-gabarity') -> dict:
+def evidence(sh: float, g: float, v: float, adres: str, kogda: str = KOGDA, osnovanie: str = 'card-gabarity', istochnik: str | None = None) -> dict:
     """dims_evidence по осям: что записано и откуда (карточка, «Габариты Ш×Г×В»); `osnovanie` — `card-gabarity` (своя карточка) или «по соседнему цвету»."""
-    return {ax: {'raw': val, 'unit': 'cm', 'source': SOURCE, 'basis': osnovanie, 'url': adres[:300], 'checked': kogda, 'semantic': 'ШхГхВ карточки'}
-            for ax, val in (('w', sh), ('d', g), ('h', v))}
+    ev = {ax: {'raw': val, 'unit': 'cm', 'source': SOURCE, 'basis': osnovanie, 'url': adres[:300], 'checked': kogda, 'semantic': 'ШхГхВ карточки'}
+          for ax, val in (('w', sh), ('d', g), ('h', v))}
+    if istochnik:       # Z142: метка источника по осям (`izgotovitel` — сайт производителя); читающие `source`/`basis` её не замечают
+        for o in ev.values():
+            o['istochnik'] = istochnik
+    return ev
 
 
-def sql_zapisi(nov: dict, adresa: dict, tablica: str = TABLICA, kogda: str = KOGDA, osnovaniya: dict | None = None, kto: str = 'директор ❓71') -> list[str]:
+def sql_zapisi(nov: dict, adresa: dict, tablica: str = TABLICA, kogda: str = KOGDA, osnovaniya: dict | None = None, kto: str = 'директор ❓71', istochnik: str | None = None) -> list[str]:
     """UPDATE по строке на товар — только в таблицу-копию. `nov` — msid → (Ш, Г, В); msid = «магазин_внешнийid». Прежние значения — в `bylo`
     (пишется один раз: `and bylo is null` — повторная запись не затирает исходное). `osnovaniya` — msid → основание, если не своя карточка."""
     out = []
     for msid, (sh, g, v) in nov.items():
-        ev = json.dumps(evidence(sh, g, v, adres_kartochki(adresa.get(msid, '')), kogda, (osnovaniya or {}).get(msid, 'card-gabarity')), ensure_ascii=False)
+        ev = json.dumps(evidence(sh, g, v, adres_kartochki(adresa.get(msid, '')), kogda, (osnovaniya or {}).get(msid, 'card-gabarity'), istochnik), ensure_ascii=False)
         out.append(f"update public.{tablica} set bylo = jsonb_build_object('w_cm', w_cm, 'h_cm', h_cm, 'd_cm', d_cm, 'dims_source', dims_source, 'dims_evidence', dims_evidence), "
                    f"w_cm = {sh:g}, d_cm = {g:g}, h_cm = {v:g}, dims_source = {q(DIMS_SOURCE)}, "
                    f"dims_evidence = coalesce(dims_evidence, '{{}}'::jsonb) || {q(ev)}::jsonb, stalo_kogda = {q(kogda + ' ' + kto)} "
@@ -127,7 +131,7 @@ def psql(sql: str, tuples: bool = True) -> str:
     return p.stdout
 
 
-def dopisat(nov: dict, adresa: dict, osnovaniya: dict, kto: str, tab: str = TABLICA, kogda: str = KOGDA) -> int:
+def dopisat(nov: dict, adresa: dict, osnovaniya: dict, kto: str, tab: str = TABLICA, kogda: str = KOGDA, istochnik: str | None = None) -> int:
     """Дописать ещё размеры в УЖЕ СДЕЛАННУЮ копию (директор ❓76): копия есть, у этих строк `bylo` пуст (ещё не писали), живая `products` по этим строкам не меняется. → число записанных строк."""
     if not psql(f"select to_regclass('public.{tab}')").strip():
         raise SystemExit('копии нет: ' + tab)
@@ -137,7 +141,7 @@ def dopisat(nov: dict, adresa: dict, osnovaniya: dict, kto: str, tab: str = TABL
     if int(psql(f"select count(*) from {tab} where shop_mid||'_'||external_id in ({ids}) and bylo is null").strip()) != len(nov):
         raise SystemExit('не у всех строк bylo пуст или строк нет в копии')
     do = psql(sql_ch).strip()
-    psql('begin;\n' + '\n'.join(sql_zapisi(nov, adresa, tab, kogda, osnovaniya, kto)) + '\ncommit;', tuples=False)
+    psql('begin;\n' + '\n'.join(sql_zapisi(nov, adresa, tab, kogda, osnovaniya, kto, istochnik)) + '\ncommit;', tuples=False)
     if psql(sql_ch).strip() != do:
         raise SystemExit('ЖИВАЯ products изменилась!')
     return int(psql(f"select count(*) from {tab} where shop_mid||'_'||external_id in ({ids}) and bylo is not null and stalo_kogda like {q('%' + kto)}").strip())

@@ -16,7 +16,9 @@
   • Не пишем: уже настоящие размеры (`scrape`/`manual`), вне правдоподобия роли (`kopiya_razmerov.pravdopodobno`). Пишем ТОЛЬКО в копию `products_kopiya_*`
     (`kopiya_razmerov.dopisat`: `bylo` один раз, md5 живой `products` до/после); адрес страницы производителя — в `dims_evidence.url`, число из страницы — в `basis`.
 Чистые функции не знают ни базы, ни сети — их проверяет `tests/test_razmer_izgotovitelya.py`.
-Запуск (pakardev): python -m tools.scout.konveyer.razmer_izgotovitelya <msid.json: ["магазин_id", …]> <папка вывода> [--tablica products_kopiya_1223] [--zapisat]
+Z142 (26.12, владелец ❓392 «автоматом»): типы — реестр `TIPY` (роль → сборка Ш×Г×В; сейчас торшер) и `tipy` у бренда; вместо списка — `--sam` (кандидатов находит шаг: в наличии, роль подключена, размер не настоящий);
+каждая записанная ось получает `istochnik: 'izgotovitel'` в dims_evidence (+ `basis`, `url`, `checked`). Перенос копии в рабочий каталог — `perenos_razmerov.py`.
+Запуск (pakardev): python -m tools.scout.konveyer.razmer_izgotovitelya <msid.json: ["магазин_id", …] | --sam> <папка вывода> [--tablica products_kopiya_1223] [--zapisat]
 Без --zapisat — сухой прогон: читает базу и страницы производителя (не чаще 1 запроса в секунду), ничего не пишет."""
 from __future__ import annotations
 
@@ -114,6 +116,12 @@ ISTOCHNIKI = {
 }
 
 
+for _v in ISTOCHNIKI.values():
+    _v.setdefault('tipy', (TIP,))      # какие роли обслуживает источник; новый тип — своя запись в `TIPY` и `tipy` у бренда (Z142)
+
+METKA = 'izgotovitel'                  # `istochnik` в dims_evidence по каждой оси: размер с сайта производителя (Z142, «автоматом»)
+
+
 def istochnik(nazvanie: str):
     """→ (ключ, описание) источника по бренду в названии; бренда нет в `ISTOCHNIKI` — (None, None)."""
     n = (nazvanie or '').lower()
@@ -166,6 +174,9 @@ def tri_osi(r: dict) -> tuple:
     return None, 'одна горизонталь без диаметра' if gor else 'нет диаметра и ширины/длины'
 
 
+TIPY = {TIP: tri_osi}                  # роль → как из строк страницы собрать (Ш, Г, В); одно место, куда добавляют новый тип (Z142)
+
+
 def stranica_svoya(final_url: str, razmetka: str, artikul: str, slug: str = '') -> bool:
     """Страница именно этого товара: путь после переходов оканчивается артикулом (`slug` — как он записан в адресе, по умолчанию сам артикул) и артикул есть в тексте (иначе поиск/каталог/чужой товар)."""
     put = urllib.parse.urlparse(final_url or '').path.rstrip('/').lower()
@@ -179,13 +190,15 @@ def osnovanie(r: dict, adres: str) -> str:
 
 def reshenie(nazvanie: str, rol: str, ds: str, final_url: str, razmetka: str) -> tuple:
     """→ ((Ш, Г, В) | None, причина, строки-основание|''). Не пишем: не торшер, уже настоящие размеры, бренда нет, страница чужая, размер не явный, вне правдоподобия."""
-    if (rol or '') != TIP:
-        return None, f'роль «{rol}», не {TIP}', ''
+    if (rol or '') not in TIPY:
+        return None, f'роль «{rol}» не подключена (' + ', '.join(TIPY) + ')', ''
     if any(s in (ds or '') for s in NASTOYASHCHIE):
         return None, 'уже настоящие размеры (' + ds + ')', ''
     k, ist = istochnik(nazvanie)
     if not ist:
         return None, 'нет источника для бренда', ''
+    if rol not in ist['tipy']:
+        return None, f'бренд {ist["imya"]} не подключён для роли «{rol}»', ''
     art = ist['artikul'](nazvanie)
     if not art:
         return None, 'нет артикула в названии', ''
@@ -195,7 +208,7 @@ def reshenie(nazvanie: str, rol: str, ds: str, final_url: str, razmetka: str) ->
     if not blok:
         return None, 'нет блока характеристик товара на странице', ''
     r = razmery_stranicy(blok, ist['forma'])
-    tro, prichina = tri_osi(r)
+    tro, prichina = TIPY[rol](r)
     if not tro:
         return None, prichina, ''
     if not K.pravdopodobno(rol, *tro):
@@ -221,12 +234,31 @@ def _fetch(url: str, predel: int = 900000) -> tuple:
         return '', ''
 
 
+def sql_kandidatov(tab: str) -> str:
+    """Кандидаты «автоматом»: в наличии, роль подключена, размер не настоящий (не scrape/manual) — по таблице-копии `tab`."""
+    roli = ','.join(K.q(r) for r in TIPY)
+    return (f"select shop_mid||'_'||external_id, regexp_replace(name,'[[:space:]]+',' ','g'), coalesce(cat_role,'') from {tab} "
+            f"where in_stock and cat_role in ({roli}) and coalesce(dims_source,'') !~ '({'|'.join(NASTOYASHCHIE)})' order by 1")
+
+
+def kandidaty(vyvod: str) -> list:
+    """→ msid кандидатов: бренд есть в `ISTOCHNIKI` и роль в его `tipy` (остальные не гоняем по сети впустую)."""
+    out = []
+    for ln in vyvod.splitlines():
+        m, name, rol = ln.split('\t')
+        _k, ist = istochnik(name)
+        if ist and rol in ist['tipy']:
+            out.append(m)
+    return out
+
+
 def main(argv: list) -> int:
-    msids = json.load(open(argv[0], encoding='utf-8'))
     out = argv[1]
     tab = argv[argv.index('--tablica') + 1] if '--tablica' in argv else K.TABLICA
     if not tab.startswith('products_kopiya_'):      # живая `products` — только директор после pg_dump; даже сухой прогон с таким именем не начинаем
         raise SystemExit('пишем только в копию products_kopiya_*, а не в «' + tab + '»')
+    # вход: список msid или `--sam` — кандидатов находит сам шаг (Z142: «автоматом»; повторный запуск не берёт уже записанных — у них scrape)
+    msids = kandidaty(K.psql(sql_kandidatov(tab))) if argv[0] == '--sam' else json.load(open(argv[0], encoding='utf-8'))
     ids = ','.join(K.q(i) for i in msids)
     rows = {}
     for ln in K.psql("select shop_mid||'_'||external_id, coalesce(dims_source,''), coalesce(cat_role,''), regexp_replace(name,'[[:space:]]+',' ','g'), coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0) "
@@ -240,7 +272,7 @@ def main(argv: list) -> int:
         r = rows[msid]
         k, ist = istochnik(r['name'])
         adres, art = '', ''
-        if ist and ist['artikul'](r['name']) and r['rol'] == TIP and not any(s in r['ds'] for s in NASTOYASHCHIE):
+        if ist and ist['artikul'](r['name']) and r['rol'] in ist['tipy'] and r['rol'] in TIPY and not any(s in r['ds'] for s in NASTOYASHCHIE):
             art = ist['artikul'](r['name'])
             adres = ist['adres'](art)
         final, razmetka = _fetch(adres) if adres else ('', '')
@@ -254,7 +286,7 @@ def main(argv: list) -> int:
     open(f'{out}/izgotovitel-resheniya.tsv', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
     itog = [f'кандидатов {len(msids)}; можно записать {len(nov)}'] + [f'  {k} = {v}' for k, v in sorted(st.items())]
     if '--zapisat' in argv and nov:
-        n = K.dopisat(nov, adresa, osn, KTO, tab, KOGDA)
+        n = K.dopisat(nov, adresa, osn, KTO, tab, KOGDA, METKA)
         itog.append(f'записано в копию {tab}: {n}; живая products не менялась (md5 до/после совпал)')
     else:
         itog.append('сухой прогон: в базу ничего не писали')
