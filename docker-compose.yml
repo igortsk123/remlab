@@ -130,6 +130,14 @@ services:
       # LK_CODE_KEY — отдельный ключ подписи кодов входа партнёров (`lib/secret-derive.ts:codeKey`; Z130, дыра 4): с ним ключ владельца можно менять,
       # не теряя коды партнёров. Пусто → коды подписаны ключом владельца, как было (прежние коды работают). Смена ключа владельца — `.memory_bank/domain/deployment-details.md` § «Ключ владельца».
       - LK_CODE_KEY=${LK_CODE_KEY:-}
+      # Вход в «Админ» по телефону (Z144, `lib/admin/login.ts`): ADMIN_PHONES — телефоны администраторов через запятую (7XXXXXXXXXX или +7…); пусто — войти некому.
+      # ADMIN_CODES — необязательные постоянные коды «телефон:шесть цифр» через запятую. LK_TG_TOKEN / LK_TG_BOT / LK_TG_WEBHOOK_SECRET — бот кабинета, которым приходят коды
+      # (без токена бота код из бота не уходит, остаётся постоянный). Значения — только в env службы, в коде и логах их нет.
+      - ADMIN_PHONES=${ADMIN_PHONES:-}
+      - ADMIN_CODES=${ADMIN_CODES:-}
+      - LK_TG_TOKEN=${LK_TG_TOKEN:-}
+      - LK_TG_BOT=${LK_TG_BOT:-}
+      - LK_TG_WEBHOOK_SECRET=${LK_TG_WEBHOOK_SECRET:-}
       - TRIAL_OWN_IPS=${TRIAL_OWN_IPS:-}
       - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-300}
       - TRIAL_QUEUE_MAX=${TRIAL_QUEUE_MAX:-5}

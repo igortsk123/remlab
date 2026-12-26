@@ -137,6 +137,14 @@ services:
       # LK_CODE_KEY — отдельный ключ подписи кодов входа партнёров стенда (Z130, дыра 4; `lib/secret-derive.ts:codeKey`): на стенде СВОЙ, не прода. Пусто — коды подписаны
       # ключом владельца стенда, как было.
       - LK_CODE_KEY=${LK_CODE_KEY:-}
+      # Вход в «Админ» по телефону (Z144, `lib/admin/login.ts`): ADMIN_PHONES — телефоны администраторов через запятую (7XXXXXXXXXX или +7…); пусто — войти некому.
+      # ADMIN_CODES — необязательные постоянные коды «телефон:шесть цифр» через запятую. LK_TG_TOKEN / LK_TG_BOT / LK_TG_WEBHOOK_SECRET — бот кабинета, которым приходят коды
+      # (без токена бота код из бота не уходит, остаётся постоянный). Значения — только в env службы, в коде и логах их нет.
+      - ADMIN_PHONES=${ADMIN_PHONES:-}
+      - ADMIN_CODES=${ADMIN_CODES:-}
+      - LK_TG_TOKEN=${LK_TG_TOKEN:-}
+      - LK_TG_BOT=${LK_TG_BOT:-}
+      - LK_TG_WEBHOOK_SECRET=${LK_TG_WEBHOOK_SECRET:-}
       # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_IPS (адреса владельца для обхода лимита), MESH_REVIEW_*, INTERNAL_API_TOKEN (по умолчанию пусто; Z130 — только на время проверки, см. выше), PARSE_PROXY_URLS
     volumes:
       - remlab-traces:/app/data/traces
