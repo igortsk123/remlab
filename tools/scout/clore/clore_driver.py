@@ -662,7 +662,9 @@ def proverit_vorota(papka: str, osnova: str, orders: list, now: float, mashin: i
 
 
 def predel_storozha(st: dict) -> float:
-    """Предел развёртывания, с, — по нынешним настройкам; не читаются — по записи драйвера."""
+    """Предел развёртывания, с, — по нынешним настройкам; не читаются — по записи драйвера. Свой предел заказа (`zagruzka_svoj` в записи, Z116 CLORE_ZAGRUZKA_MAX_MIN) главнее общего."""
+    if st.get('zagruzka_svoj'):
+        return float(st['zagruzka_max_s'])
     try:
         return nastrojki()['zagruzka_max_min'] * 60.0
     except CloreOtkaz as e:
@@ -875,7 +877,7 @@ class CloreMashina:
         self.c, self.server, self.obraz, self.name, self.say = c, server, obraz, name, say_fn
         self.karta = karta                                                  # пусто — `karta` из настроек
         self.predel_usd = predel_usd                                        # остаток явного потолка серии, долл.; None — потолка нет (TG 6165)
-        self.zagruzka_max_min = zagruzka_max_min                            # свой предел развёртывания (короче общего); None — общий
+        self.zagruzka_max_min = zagruzka_max_min                            # свой предел развёртывания (главнее общего, длиннее или короче); None — общий
         self.osnova, self.mashin = osnova or obraz, max(1, int(mashin))      # ворота: конвейер (без него — образ) и сколько машин ему можно
         if not prezhniy and not CA.cena_v_sutki(server):
             raise CloreOtkaz(f'сервер {server.get("id")}: нет цены в долларах')
@@ -948,7 +950,7 @@ class CloreMashina:
         n = nastrojki()
         obshchiy = n['zagruzka_max_min']
         po_vhodu = srok_po_vhodu_s(self.server, self.obraz_gib, n)
-        return min(min(obshchiy, self.zagruzka_max_min or obshchiy) * 60.0, po_vhodu if po_vhodu is not None else 1e12)
+        return min((self.zagruzka_max_min or obshchiy) * 60.0, po_vhodu if po_vhodu is not None else 1e12)      # свой предел (если задан) главнее общего — в обе стороны (Z116: холодные машины, 75 мин)
 
     # — деньги и состояние —
     def vremya_usd(self) -> float:
@@ -981,7 +983,7 @@ class CloreMashina:
 
     def zapisat(self) -> None:
         zapisat_json(self.path, {'name': self.name, 'osnova': self.osnova, 'order_id': self.oid, 'server': self.server['id'], 'cena_h': self.cena_h, 't0': self.t0,
-                                 'zagruzka_max_s': self.predel_s, 'zagruzhen': self.gotov or self.prikreplen, 'snyat': self.snyat_ok,
+                                 'zagruzka_max_s': self.predel_s, 'zagruzka_svoj': bool(self.zagruzka_max_min), 'zagruzhen': self.gotov or self.prikreplen, 'snyat': self.snyat_ok,
                                  'derzhat': self.derzhat, 'svobodna': self.ostavlena, 'svobodna_s': self.t1 if self.ostavlena else None, 'obraz': self.obraz, 'server_karta': self.server, 'chasy': self.chasy,
                                  'known_hosts': self.known_hosts, 'uchteno_usd': self.trata() if self.ostavlena else self.uchteno,
                                  'diagnoz': '' if self.gotov or self.prikreplen or self.t0 is None else self.diagnoz_tekst()})
@@ -999,7 +1001,7 @@ class CloreMashina:
     # — «по 3 одновременно» (владелец TG 6782): соседние заказы; поднялась первая — остальные снимаем сразу —
     def _zapis_json(self, s: dict) -> None:
         zapisat_json(s['path'], {'name': self.name, 'osnova': self.osnova, 'order_id': s['oid'], 'server': s['server']['id'], 'cena_h': s['cena_h'], 't0': s['t0'],
-                                 'zagruzka_max_s': self.predel_s, 'zagruzhen': False, 'snyat': s['snyat'], 'derzhat': False, 'svobodna': False, 'svobodna_s': None,
+                                 'zagruzka_max_s': self.predel_s, 'zagruzka_svoj': bool(self.zagruzka_max_min), 'zagruzhen': False, 'snyat': s['snyat'], 'derzhat': False, 'svobodna': False, 'svobodna_s': None,
                                  'obraz': self.obraz, 'server_karta': s['server'], 'chasy': s['chasy'], 'known_hosts': s['known_hosts'], 'uchteno_usd': 0.0,
                                  'sosed': True, 'diagnoz': s.get('diagnoz', '')})
 

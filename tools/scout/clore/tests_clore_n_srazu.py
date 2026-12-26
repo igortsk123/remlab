@@ -78,5 +78,15 @@ for plohoe in ('2', '300', 'много'):
         ok(f'предел {plohoe!r} — ошибка (5…120 мин)', True)
 sreda()
 ok('предел среды подключён в замер с заменой (zapusk_seriya)', 'zagruzka_max_min_sredy()' in inspect.getsource(D.zapusk_seriya))
+# свой предел главнее общего (r3 21:2x: общий 45 мин не должен резать заказ с 75; сторож тоже)
+_n = D.nastrojki()['zagruzka_max_min']
+def _mashina(svoj):
+    return D.CloreMashina(None, server(), 'img', 3.0, 'trial-x', papka=tempfile.mkdtemp(prefix='ns75-'), storozh_start=lambda p: None, say_fn=lambda *x: None, puls=False, zagruzka_max_min=svoj)
+ok('predel_s со своим пределом 75 = 75·60 (общий короче — не режет)', _n < 75 and _mashina(75.0).predel_s == 75 * 60.0, f'общий {_n}, получили {_mashina(75.0).predel_s}')
+ok('predel_s со своим пределом короче общего = свой', _mashina(10.0).predel_s == 10 * 60.0)
+ok('predel_s без своего предела = общий', _mashina(None).predel_s == _n * 60.0)
+ok('сторож: запись со своим пределом (zagruzka_svoj) держит 75 мин, а не общий', D.predel_storozha({'zagruzka_svoj': True, 'zagruzka_max_s': 4500.0}) == 4500.0)
+ok('сторож: запись без своего предела — общий', D.predel_storozha({'zagruzka_max_s': 4500.0}) == _n * 60.0)
+ok('запись заказа помнит свой предел (zagruzka_svoj)', inspect.getsource(D.CloreMashina).count("'zagruzka_svoj': bool(self.zagruzka_max_min)") >= 2)
 print(f'проверок {bylo}, ошибок {oshibok}')
 sys.exit(1 if oshibok else 0)
