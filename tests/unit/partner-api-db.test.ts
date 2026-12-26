@@ -166,7 +166,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const key = await partner("p-up", 5);
     const fail = async (r: Response) => [r.status, (await r.json()) as { error: string; message?: string }] as const;
     const txt = await fail(await post(key, "up-1", Buffer.from("это не картинка, а текст ".repeat(20))));
-    expect(txt).toEqual([415, { error: "unsupported_type", message: "файл — JPEG, PNG, WebP или PDF" }]);
+    expect(txt).toEqual([415, { error: "unsupported_type", message: "файл — JPEG, PNG, WebP, PDF или HEIC/HEIF (фото с iPhone)" }]);
     const raw = await fail(await L.plans.POST(new Request("http://app/api/partner/v1/plans", {
       method: "POST", body: "{}", headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "x-forwarded-for": "10.1.250.1" } })));
     expect(raw).toEqual([415, { error: "multipart_required", message: "нужен multipart/form-data: поля file и externalRef" }]);
@@ -178,6 +178,24 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(nofile[1].message).toBeTruthy();
     expect((await pg`select count(*)::int as n from trial_jobs`)[0]!.n).toBe(0);
     expect(await limit(key)).toMatchObject({ remaining: 5, reserved: 0 });
+  });
+
+  it("Z134: фото с iPhone (HEIC/HEIF) принимается по содержимому и хранится как JPEG; обрезанный HEIC — 415 heic_unreadable без задания и без резерва", async () => {
+    const heic = readFileSync(path.join(process.cwd(), "tests/fixtures/heic-zpug-3.heic"));
+    const key = await partner("p-heic", 5);
+    const fd = new FormData();                                                         // имя и тип от клиента — как у снимка из почты: .JPG и image/jpeg
+    fd.append("externalRef", "heic-1");
+    fd.append("file", new Blob([new Uint8Array(heic)], { type: "image/jpeg" }), "IMG_0001.JPG");
+    const r = await L.plans.POST(new Request("http://app/api/partner/v1/plans", { method: "POST", body: fd, headers: { authorization: `Bearer ${key}`, "x-forwarded-for": "10.1.251.1" } }));
+    expect(r.status).toBe(201);
+    const { id } = (await r.json()) as { id: string };
+    const [j] = await pg`select input_path, input_bytes, input_mime from trial_jobs where id = ${id}`;
+    const stored = await fs.readFile(path.join(DIR, j!.input_path as string));
+    expect([j!.input_mime, stored[0], stored[1], stored[2], Number(j!.input_bytes) === stored.length, stored.length < heic.length]).toEqual(["image/jpeg", 0xff, 0xd8, 0xff, true, true]);
+    const bad = await post(key, "heic-2", heic.subarray(0, 600));
+    expect([bad.status, ((await bad.json()) as { error: string }).error]).toEqual([415, "heic_unreadable"]);
+    expect((await pg`select count(*)::int as n from trial_jobs where partner_ref = 'heic-2'`)[0]!.n).toBe(0);
+    expect(await limit(key)).toMatchObject({ remaining: 4, reserved: 1 });
   });
 
   it("повтор того же номера с тем же файлом — тот же заказ (200), второго резерва нет; другой файл с тем же номером — 422", async () => {

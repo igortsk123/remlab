@@ -108,7 +108,7 @@ export const PARTNER_API_ERRORS = {
   multipart_required: "нужен multipart/form-data: поля file и externalRef",
   no_file: "нет файла: поле file",
   one_file_only: "один файл на планировку",
-  unsupported_type: "файл — JPEG, PNG, WebP или PDF",
+  unsupported_type: "файл — JPEG, PNG, WebP, PDF или HEIC/HEIF (фото с iPhone)",
   heic_unreadable: "HEIC не читается: пришлите JPEG или PNG",
   file_damaged: "файл повреждён или устроен непривычно — свойства файла (EXIF, метаданные PDF) не срезать; пересохраните его и пришлите снова",
   too_large: "файл больше 15 МБ",

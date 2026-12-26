@@ -63,7 +63,7 @@ curl "$API/limit" -H "Authorization: Bearer $KEY"
 
 | Поле | Обязательно | Что |
 |---|---|---|
-| `file` | да | один файл: JPEG, PNG, WebP, PDF или HEIC (фото с iPhone; при приёме переводим в JPEG), до 15 МБ (тип определяем по содержимому, не по имени) |
+| `file` | да | один файл: JPEG, PNG, WebP, PDF (читаем первые 2 страницы) или фото с iPhone в HEIC/HEIF (сами переведём в JPEG), до 15 МБ; картинка не больше 40 мегапикселей. Тип определяем по содержимому, не по имени |
 | `externalRef` | да | ваш номер этой планировки: латиница, цифры, `_` и `-`, до 64 знаков. **Без личных данных** (не телефон, не почта, не адрес) |
 | `listing` | нет | текст объявления, до 5000 знаков: помогает с площадями и названиями комнат |
 
@@ -284,7 +284,7 @@ curl -X POST "$API/proba" -H "Authorization: Bearer $KEY" -H "Content-Type: appl
 | 409 | `expires_changed` | `POST /plans/{id}/extend`: срок тура уже другой (его уже продлили) — спросите `GET /plans/{id}` |
 | 409 | `no_webhook` | `POST /ping`: адрес для сообщений не задан |
 | 413 | `too_large` | файл (или тело пробы) больше 15 МБ |
-| 415 | `multipart_required`, `unsupported_type`, `heic_unreadable` | не `multipart/form-data`; файл не JPEG/PNG/WebP/PDF/HEIC; HEIC не читается |
+| 415 | `multipart_required`, `unsupported_type`, `heic_unreadable` | не `multipart/form-data`; файл не JPEG/PNG/WebP/PDF/HEIC/HEIF; HEIC не читается |
 | 415 | `file_damaged` | файл повреждён — у JPEG оборван (нет конца картинки) или нет размеров кадра; или свойства файла не срезать: пересохранить и прислать снова |
 | 422 | `ref_conflict` | этот `externalRef` уже занят другим файлом |
 | 429 | `rate_limited` | много запросов: повторить через `Retry-After` секунд |
