@@ -35,10 +35,10 @@ def test_vidyokarta_s_metkoj_2_ne_poluchaet_postoyannoj_zhizni(g):
     assert 'живёт дольше 6 ч' in [p for p, _ in prichiny(r)]
 
 
-def test_sutochnyj_potolok_cpu_10_tolko_trevoga(g):
+def test_sutochnyj_potolok_cpu_20_tolko_trevoga(g):
     a = vm('cpu1', **CPU)
-    assert g.tik(T0, [a], servisy_schet=dict(ok=True, mesyac={2: 90.0}, sutki={2: 9.99}))['novye'] == []
-    r = g.tik(T0 + timedelta(minutes=1), [a], servisy_schet=dict(ok=True, mesyac={2: 90.0}, sutki={2: 10.0}))
+    assert g.tik(T0, [a], servisy_schet=dict(ok=True, mesyac={2: 90.0}, sutki={2: 19.99}))['novye'] == []
+    r = g.tik(T0 + timedelta(minutes=1), [a], servisy_schet=dict(ok=True, mesyac={2: 90.0}, sutki={2: 20.0}))
     assert prichiny(r) == [('суточный потолок сервиса «CPU-машина»', 'не трогать, ❗')]
 
 
