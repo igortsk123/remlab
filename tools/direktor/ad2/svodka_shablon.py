@@ -268,7 +268,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
                 return out + ([''] + list(razbor) if razbor else [])
             out += ['', 'По задачам (состав готовности, как считается):']
             out += kak_schitaetsya(g, sost, sha)
-            return out
+            return out + ([''] + list(razbor) if razbor else [])                        # Z76-n31: в /plan по 6 направлениям разбор был потерян (строки по находкам — как в прежних видах)
         if po_napr:                                                                   # шаг 3 плана советника: вид по направлениям, «по задачам» — в /plan
             out += po_napravleniyam(out, g, sost, zz, prezhde, now, c, podrobno, skryt=gp['skryt'] if gp else (), bez_novogo=bool(gp),   # «Сделано» уже есть — «Новое» не дублируем
                                     hvost=() if podrobno else razbor)

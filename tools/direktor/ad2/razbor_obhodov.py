@@ -36,6 +36,7 @@ from zoneinfo import ZoneInfo
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import napravleniya as ng  # noqa: E402
+import napravleniya6 as n6  # noqa: E402
 
 LONDON = ZoneInfo('Europe/London')
 N_VYPUSKOV = 4
@@ -93,6 +94,27 @@ def nahodka(vid, klyuch, kratko, podrobno=None):
     return dict(vid=vid, klyuch=klyuch, kratko=kratko, podrobno=podrobno or kratko)
 
 
+# ── направления: прежние (состав проекта) или 6 владельца (napravleniya6=vkl) ──────────────────────────────────────────────────────────────
+
+def sost_po_6(spisok, zz):
+    """Z76-n31: «состав» разбора по 6 направлениям владельца — те же названия (шапка glavnye-zadachi.txt, napravleniya6.iz_bazy) и те же задачи (9-е поле реестра, n6.raskladka),
+    что в блоке «по 6» выпуска; % направления — n6.pct (та же формула, что в «N. Название — X%»). → {'napravleniya': [{id, nazvanie, etapy:[{z}], pct(reestr)}]} той же формы, что sostav.zagruzit()."""
+    po, _ = n6.raskladka(zz, spisok)
+    out = []
+    for n, nazv in spisok:
+        ids = [z['id'] for z in po[n]]
+        out.append(dict(id=f'n{n}', nazvanie=nazv, prochee=False, etapy=[dict(z=z) for z in ids], pct=_pct_po_6(ids)))
+    return dict(napravleniya=out)
+
+
+def _pct_po_6(ids):
+    return lambda reestr: n6.pct([dict(pr=min(100, max(0, reestr.get(z, 0)))) for z in ids])     # нет в реестре того выпуска — 0, как в прежнем счёте
+
+
+def _pct(nap, reestr):
+    return nap['pct'](reestr) if 'pct' in nap else ng.pct_po_hodu(nap['etapy'], reestr, {})
+
+
 # ── выпуски ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def vypuski_iz_bazy(c, n=N_VYPUSKOV, poluchatel=None):
@@ -148,8 +170,10 @@ def nayti_upal(vyp):
     return out
 
 
-def nayti_dvizhenie(vyp, sost, rab, now, n=N_VYPUSKOV):
-    """Направление, чей % не менялся все n выпусков: окно его задач в ходе — «идёт, но не двигается»; не было — «никто не делает». Нужны все n выпусков с реестром."""
+def nayti_dvizhenie(vyp, sost, rab, now, n=N_VYPUSKOV, naznach=None):
+    """Направление, чей % не менялся все n выпусков: окно его задач в ходе — «идёт, но не двигается»; не было — «никто не делает». Нужны все n выпусков с реестром.
+    naznach (Z76-n31, только по 6 направлениям; rabochie.dlya_svodki()['naznach'] = {Z: {машина: окон}}) — кто назначен на задачу СЕЙЧАС (в т. ч. по журналу задач, окно algor, которое
+    снимки не опознали по Z): назначен — «идёт», а не «никто не делает». Минуты хода по-прежнему из снимков (назначения — только на сейчас, истории хода у них нет)."""
     if sost is None or rab is None or len(vyp) < n or any(v['reestr'] is None for v in vyp):
         return []
     s0 = _fmt(vyp[0]['at'])
@@ -157,16 +181,18 @@ def nayti_dvizhenie(vyp, sost, rab, now, n=N_VYPUSKOV):
     for nap in sost['napravleniya']:
         if nap.get('prochee') or not nap['etapy']:
             continue
-        ser = [ng.pct_po_hodu(nap['etapy'], v['reestr'], {}) for v in vyp]
+        ser = [_pct(nap, v['reestr']) for v in vyp]
         if None in ser or len(set(ser)) != 1 or ser[0] >= 100:
             continue
         zs = [e['z'] for e in nap['etapy']]
         k = rab.execute(f"SELECT count(DISTINCT ts) FROM snimki WHERE sostoyanie='zanyat' AND zadacha IN ({','.join('?' * len(zs))}) AND substr(ts,1,19)>=?",
                         (*zs, s0)).fetchone()[0]
+        seychas = sorted({m for z in zs for m in ((naznach or {}).get(z) or {})})
         nazv = _obr(nap['nazvanie'], 30)
-        if k >= DVIZHENIE_SNIMKOV:
+        if k >= DVIZHENIE_SNIMKOV or seychas:
             out.append(nahodka('ne_dvizhetsya', nap['id'], f"«{nazv}» {ser[0]}% с {hhmm(vyp[0]['at'])}: идёт, но не двигается",
-                               f"«{nap['nazvanie']}» {ser[0]}% во всех {n} выпусках с {hhmm(vyp[0]['at'])}; окна по её задачам в ходе {k} мин"))
+                               f"«{nap['nazvanie']}» {ser[0]}% во всех {n} выпусках с {hhmm(vyp[0]['at'])}; окна по её задачам в ходе {k} мин"
+                               + (f"; сейчас назначены: {', '.join(seychas)}" if seychas else '')))
         else:
             out.append(nahodka('nikto_ne_delaet', nap['id'], f"«{nazv}» {ser[0]}% с {hhmm(vyp[0]['at'])}: никто не делает",
                                f"«{nap['nazvanie']}» {ser[0]}% во всех {n} выпусках с {hhmm(vyp[0]['at'])}; окна по её задачам в ходе только {k} мин"))
@@ -221,7 +247,7 @@ def nayti_obeshchaniya(vyp, sost, reestr, now):
                 for nap in sost['napravleniya']:
                     if nap.get('prochee') or not nap['etapy'] or not tela.startswith(nap['nazvanie']):
                         continue
-                    p = ng.pct_po_hodu(nap['etapy'], reestr, {})
+                    p = _pct(nap, reestr)
                     if p is not None and p < 100:
                         obj = (nap['id'], f"«{_obr(nap['nazvanie'], 30)}»", p)
                     break
@@ -349,15 +375,25 @@ def oshibki_direktora(put, s, do):
 
 # ── всё вместе ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def razbor(c, rab, now, *, sost=None, reestr=None, gotovoe_vkl=False, put_oshibok=None, poluchatel=None, n=N_VYPUSKOV):
-    """→ dict(vypuskov, oshibki=[находки], prostoi=[…], direktor=[строки файла], rabochie_est, ne_vidno=[что не прочиталось]). Любая часть при сбое — в ne_vidno, остальные работают."""
+def razbor(c, rab, now, *, sost=None, reestr=None, gotovoe_vkl=False, put_oshibok=None, poluchatel=None, n=N_VYPUSKOV, napr6=None, zz=None, naznach=None):
+    """→ dict(vypuskov, oshibki=[находки], prostoi=[…], direktor=[строки файла], rabochie_est, ne_vidno=[что не прочиталось]). Любая часть при сбое — в ne_vidno, остальные работают.
+    napr6 + zz (Z76-n31; пункт napravleniya6=vkl: список [(№, название)] из шапки и задачи реестра с полем napr) — направления выпуска те же 6, что в блоке «по 6»; sost тогда не нужен.
+    Без napr6 — прежнее поведение (направления состава проекта d1–d6). naznach — rabochie.dlya_svodki()['naznach'] (только по 6)."""
     now = _utc(now)
     ne_vidno = []
+    if napr6 and zz is not None:
+        try:
+            sost = sost_po_6(napr6, zz)
+        except Exception as e:  # noqa: BLE001 — не разложилось: прежние направления, остальное работает
+            ne_vidno.append(f'napravleniya6: {type(e).__name__}')
+            napr6 = None
+    else:
+        napr6 = None
     vyp = vypuski_iz_bazy(c, n, poluchatel)
     reestr = reestr if reestr is not None else reestr_poslednij(c)
     oshibki, pr, dr = [], [], []
     if len(vyp) >= 2:
-        for imya, f in (('upal', lambda: nayti_upal(vyp)), ('dvizhenie', lambda: nayti_dvizhenie(vyp, sost, rab, now, n)),
+        for imya, f in (('upal', lambda: nayti_upal(vyp)), ('dvizhenie', lambda: nayti_dvizhenie(vyp, sost, rab, now, n, naznach if napr6 else None)),
                         ('obeshchaniya', lambda: nayti_obeshchaniya(vyp, sost, reestr, now)), ('lozhnoe_stoit', lambda: nayti_lozhnoe_stoit(vyp, rab)),
                         ('povtor', lambda: nayti_povtor(vyp, gotovoe_vkl)), ('slova', lambda: nayti_slova(vyp, rab))):
             try:
@@ -417,8 +453,25 @@ def stroki(r, podrobno=False):
     return [s]
 
 
-def dlya_svodki(c, now, sost, *, reestr=None, gotovoe_vkl=False, put_oshibok=None, poluchatel=None):
-    """Для сводки: razbor по базе c (файл рабочих — рядом, только чтение); любая ошибка — None, выпуск не срывается."""
+def napr6_iz_bazy(c):
+    """Для CLI: (список 6 направлений, задачи реестра) при napravleniya6=vkl и читаемой шапке, иначе (None, None) — прежнее поведение. Раскладка — как в svodka_iz_bazy (поле napr)."""
+    try:
+        import resheniya
+        import nablyudeniya as nab
+        if resheniya.rezhimy().get('napravleniya6', 'ten') != 'vkl':
+            return None, None
+        spisok, _ = n6.iz_bazy(c)
+        if not spisok:
+            return None, None
+        zz = [dict(id=z, pr=int(f[3]), napr=(f[8].strip() if len(f) > 8 else '')) for z, f, _ in nab.zadachi(c)[1]]
+        return spisok, zz
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def dlya_svodki(c, now, sost, *, reestr=None, gotovoe_vkl=False, put_oshibok=None, poluchatel=None, napr6=None, zz=None, naznach=None):
+    """Для сводки: razbor по базе c (файл рабочих — рядом, только чтение); любая ошибка — None, выпуск не срывается.
+    napr6/zz/naznach — см. razbor (Z76-n31): при napravleniya6=vkl сводка передаёт 6 направлений владельца; без них — прежние направления состава."""
     rab = None
     try:
         import rabochie
@@ -430,7 +483,7 @@ def dlya_svodki(c, now, sost, *, reestr=None, gotovoe_vkl=False, put_oshibok=Non
                 rab.close()
                 rab = None
         try:
-            return razbor(c, rab, now, sost=sost, reestr=reestr, gotovoe_vkl=gotovoe_vkl, put_oshibok=put_oshibok, poluchatel=poluchatel)
+            return razbor(c, rab, now, sost=sost, reestr=reestr, gotovoe_vkl=gotovoe_vkl, put_oshibok=put_oshibok, poluchatel=poluchatel, napr6=napr6, zz=zz, naznach=naznach)
         finally:
             if rab is not None:
                 rab.close()
@@ -451,7 +504,8 @@ def main(argv=None):
         import rabochie
         p = x.rabochie or rabochie.put(x.db)
         rab = sqlite3.connect(f'file:{p}?mode=ro', uri=True) if os.path.isfile(p) else None
-        r = razbor(c, rab, now, sost=sost, put_oshibok=x.oshibki)
+        napr6, zz = napr6_iz_bazy(c)                                       # Z76-n31: napravleniya6=vkl — те же 6 направлений, что в выпуске
+        r = razbor(c, rab, now, sost=sost, put_oshibok=x.oshibki, napr6=napr6, zz=zz)
     if x.json:
         print(json.dumps(r, ensure_ascii=False, default=str, indent=1))
     else:

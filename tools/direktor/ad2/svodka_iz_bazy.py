@@ -628,7 +628,8 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         rzb = rezhim_razbora()
         if rzb in ('ten', 'vkl'):                                         # разбор 4 прошлых выпусков и простоев (razbor.py): считает код, сбой — None, выпуск не срывается
             import razbor_obhodov as razbor
-            rr = razbor.dlya_svodki(c, now, sost, reestr={z['id']: z['pr'] for z in zz}, gotovoe_vkl=gotovoe == 'vkl', poluchatel=poluchatel)
+            rr = razbor.dlya_svodki(c, now, sost, reestr={z['id']: z['pr'] for z in zz}, gotovoe_vkl=gotovoe == 'vkl', poluchatel=poluchatel,
+                                    napr6=napr6, zz=zz, naznach=(okna or {}).get('naznach'))      # Z76-n31: направления разбора — те же 6, что в блоке «по 6» (napr6=None — прежние)
             if rr is not None:
                 if rzb == 'vkl':
                     kw['razbor'] = razbor.stroki(rr, podrobno=shablon == 'plan')

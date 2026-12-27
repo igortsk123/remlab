@@ -94,6 +94,11 @@ def _chto(z):
     return _obr(z.get('chto') or z.get('sut') or z['id'], MAKS_CHTO).rstrip('.')
 
 
+def pct(zadachi):
+    """% направления «по 6» — среднее % его задач (одна формула и для «N. Название — X%» в выпуске, и для разбора обходов razbor_obhodov); нет задач — None."""
+    return round(sum(z['pr'] for z in zadachi) / len(zadachi)) if zadachi else None
+
+
 def blok(n, nazv, zadachi, podrobno=False, lim=None, srochnye=()):
     """Строки одного направления (без работников — их добавляет вызывающий).
     podrobno (/plan, директору): «N. Название — X% · принято A из B» + «Делаем: Zx что; …».
@@ -102,9 +107,8 @@ def blok(n, nazv, zadachi, podrobno=False, lim=None, srochnye=()):
         return [f'{n}. {nazv} — задач пока нет'], []
     otkr = sorted((z for z in zadachi if z['pr'] < 100), key=lambda z: (not srochnaya(z, srochnye), -z['pr'], z['id']))
     if podrobno:
-        pct = round(sum(z['pr'] for z in zadachi) / len(zadachi))
         prinyato = sum(1 for z in zadachi if z['pr'] >= 100)
-        s1 = f'{n}. {nazv} — {pct}% · принято {prinyato} из {len(zadachi)}'
+        s1 = f'{n}. {nazv} — {pct(zadachi)}% · принято {prinyato} из {len(zadachi)}'
         s2 = ('Делаем: ' + '; '.join(f"{z['id']} {_chto(z)}" for z in otkr) + '.') if otkr else 'Всё принято.'
         return [s1, s2], otkr
     lim = lim or MAKS_OTKRYTYH
