@@ -239,6 +239,18 @@ def check_normali(B):
     assert not any(x['gde'] == 'normali' for x in otv4['nahodki']), ('мелкая сетка без NORMAL — не жалоба', otv4['priznaki'].get('normali'))
 
 
+def check_normali_posle_krasok(B):
+    """Нет NORMAL у ВСЕХ моделей Trellis: при грязном альбедо главное — краска (вид), нормали — позже; при чистом — нормали главные."""
+    V, F = sfera()
+    rgb = np.tile(np.array(BEZH, np.uint8), (len(F), 1))
+    N, _A, C = B.geometriya(V, F)
+    m = (C[:, 1] > 0.15) & (np.abs(C[:, 0]) < 0.12) & (C[:, 2] > 0)                 # пятно на «северной» стороне, видно виду top и front
+    rgb[m] = SINIJ
+    otv = B.diagnoz(modeli(rgb, V, F, est_normal=False), vidy_iz(V, F, rgb), fov=FOV, poryadok='lr', P=PP)
+    k = [g for g, _ in kategorii(otv)]
+    assert 'normali' in k and k[0] != 'normali', ('краска грязная — нормали не главное', k, otv['priznaki'].get('plohie_dolya'))
+
+
 def check_png_melkoe(B):
     """Одиночные пиксели чужого цвета в поле — мелочь рисунка, не пятно (окно их усредняет); крупный квадрат — пятно."""
     lab_bezh = B.srgb_v_lab(np.array([BEZH], float))
@@ -309,7 +321,7 @@ def check_json(B):
 
 
 PROVERKI = [check_chistyj, check_forma_volna, check_forma_dyra, check_vid, check_zapekanie, check_malaya_kategoriya, check_upak, check_upak_krat,
-            check_normali, check_png_melkoe, check_poryadok, check_kamery, check_net_vidy, check_podbor_fov, check_vidimost, check_json]
+            check_normali, check_normali_posle_krasok, check_png_melkoe, check_poryadok, check_kamery, check_net_vidy, check_podbor_fov, check_vidimost, check_json]
 
 # ── мутанты: (старый текст, новый) → хотя бы одна проверка обязана покраснеть ────────────────────────────────────
 MUTANTY = [
@@ -331,7 +343,8 @@ MUTANTY = [
     ("np.percentile(ugol[gladkie], 90)", "np.percentile(ugol[gladkie], 10)"),
     ("norm_izlom=35.0", "norm_izlom=0.0"),
     ("nahodka('ne_opredeleno', 0.3,", "nahodka('kamery', 0.3,"),
-    ("otvet['nahodki'].sort(key=lambda x: (PRIORITET.index(x['gde']), -x['ocenka']))", "otvet['nahodki'].sort(key=lambda x: -x['ocenka'])"),
+    ("PRIORITET.index('zapekanie') + 0.5 if x['gde'] == 'normali' and not x['chisla'].get('albedo_chistoe') else PRIORITET.index(x['gde'])", "PRIORITET.index(x['gde'])"),
+    ("PRIORITET.index('zapekanie') + 0.5 if x['gde'] == 'normali' and not x['chisla'].get('albedo_chistoe') else PRIORITET.index(x['gde']),\n                                         -x['ocenka'])", "PRIORITET.index(x['gde']),\n                                         0)"),
     ("(d_pix > P['pyatno_de']) & (d_okno > P['pyatno_de']) & maska_predmeta", "(d_pix > P['pyatno_de']) | (d_okno > P['pyatno_de'])"),
 ]
 

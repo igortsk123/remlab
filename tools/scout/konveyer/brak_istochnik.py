@@ -473,7 +473,9 @@ def diagnoz(M, vidy=None, fov=None, poryadok=None, posle=None, P=None):
                         otvet['nahodki'].append(nahodka('vid', min(1.0, sh), {'dolya_plohih': sh, 'plohie_dolya_modeli': round(dol, 4)}, vid=int(kk[3:])))
                     else:
                         otvet['nahodki'].append(nahodka('zapekanie', min(1.0, sh), {'dolya_plohih': sh, 'kategoriya': kk, 'plohie_dolya_modeli': round(dol, 4)}))
-    otvet['nahodki'].sort(key=lambda x: (PRIORITET.index(x['gde']), -x['ocenka']))
+    # «нормали» — главное лишь при чистом альбедо (свет, а не краска); при грязном альбедо стоят после видов/запекания (у сетки Trellis NORMAL нет всегда)
+    otvet['nahodki'].sort(key=lambda x: (PRIORITET.index('zapekanie') + 0.5 if x['gde'] == 'normali' and not x['chisla'].get('albedo_chistoe') else PRIORITET.index(x['gde']),
+                                         -x['ocenka']))
     otvet['glavnoe'] = otvet['nahodki'][0] if otvet['nahodki'] else None
     if not otvet['nahodki']:
         otvet['zametki'].append('дефекта по этим признакам нет: источник не определён (или дефект вне признаков — смотрит человек)')
