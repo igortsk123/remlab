@@ -24,6 +24,11 @@ import numpy as np
 import trimesh
 from PIL import Image
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import glb_teksturi as GT  # noqa: E402     # AVIF/WebP-текстуры → совместимая копия для trimesh (Z167-n21)
+
 
 # СЖАТЫЕ МОДЕЛИ (директор 14.12): конвейер отдаёт GLB с EXT_meshopt_compression + KHR_mesh_quantization + KHR_texture_transform. Браузер их читает, trimesh — нет:
 # модель выходила ПУСТОЙ, фото с ней не собиралось. Распаковывает декодер meshoptimizer (`gltfpack -noq`, ставит `tools/ops/ustanovit_gltfpack.py`); сдвиг и масштаб
@@ -82,13 +87,23 @@ def _sdvig_tekstur_v_razvertku(path: str) -> None:
 def chitaemyj(path):
     """→ путь к той же модели, который читает trimesh: сжатую распаковываем во временный файл, обычную отдаём как есть."""
     j = glb_json(path) if str(path).lower().endswith('.glb') and os.path.isfile(path) else {}
-    if not set(j.get('extensionsUsed') or []) & set(NUZHEN_DEKODER):
+    used = set(j.get('extensionsUsed') or []) | set(j.get('extensionsRequired') or [])
+    nuzhna_sovm = bool(used & set(GT.NASHI))                 # AVIF/WebP: trimesh их не читает, браузер читает — службе фото отдаём СОВМЕСТНУЮ копию (текстуры → PNG), файл не трогаем
+    if not nuzhna_sovm and not set(j.get('extensionsUsed') or []) & set(NUZHEN_DEKODER):
         yield path
         return
-    exe = gltfpack_put()
-    if not exe:
-        raise RuntimeError('модель сжата meshopt, а декодера gltfpack нет (GLTFPACK или ~/.local/bin/gltfpack)')
     with tempfile.TemporaryDirectory(prefix='glb-') as td:
+        if nuzhna_sovm:
+            sovm = os.path.join(td, 'sovmestnaya.glb')
+            with open(path, 'rb') as f, open(sovm, 'wb') as g:
+                g.write(GT.sovmestnaya_kopiya(f.read()))
+            path = sovm
+            if not set(glb_json(path).get('extensionsUsed') or []) & set(NUZHEN_DEKODER):
+                yield path
+                return
+        exe = gltfpack_put()
+        if not exe:
+            raise RuntimeError('модель сжата meshopt, а декодера gltfpack нет (GLTFPACK или ~/.local/bin/gltfpack)')
         out = os.path.join(td, 'flat.glb')
         r = subprocess.run([exe, '-i', str(path), '-o', out, '-noq', '-km'], capture_output=True, text=True, timeout=300)
         if r.returncode or not os.path.isfile(out):
@@ -338,7 +353,7 @@ def pochemu_ne_otkroetsya(path: str) -> str:
         j = glb_json(path)
         if not j:
             return 'не GLB'
-        chuzhoe = {'KHR_texture_basisu', 'KHR_draco_mesh_compression', 'EXT_texture_webp'} & set(j.get('extensionsRequired') or [])
+        chuzhoe = {'KHR_texture_basisu', 'KHR_draco_mesh_compression'} & set(j.get('extensionsRequired') or [])      # AVIF/WebP читаем через совместимую копию (`chitaemyj`)
         if chuzhoe:
             return f'загрузчик службы не читает {", ".join(sorted(chuzhoe))}'
         parts = load_parts(path)

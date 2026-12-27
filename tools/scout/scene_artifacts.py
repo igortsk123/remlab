@@ -42,6 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import scene_checks as SC  # noqa: E402
+import glb_teksturi as GT  # noqa: E402     # какая картинка стоит под текстурой (basisu / AVIF / WebP / обычная) — одно место, Z167-n21
 
 DATA = os.path.expanduser('~/scout-scenes/flat215-demo/demo-data.json')
 RT = os.path.expanduser('~/scout-scenes/flat3d-rt')          # то, что `publish_rt.sh` выкладывает на /rt/
@@ -146,6 +147,15 @@ def check_image(b: bytes, mime: str) -> str:
         return f'не открывается: {str(e)[:50]}'
 
 
+def _ne_to_chto_zayavleno(t: dict, raw: bytes) -> str:
+    """Текстура объявлена AVIF/WebP (расширение), а байты другие — браузер такую не откроет (Z167-n21)."""
+    name = GT.rasshirenie_tekstury(t)
+    if not name:
+        return ''
+    est, nado = GT.format_po_bajtam(raw), GT.MIME[name].split('/')[1]
+    return '' if est == nado else f'расширение {name}, а байты — {est or "неизвестно что"}'
+
+
 def parse_glb(b: bytes) -> tuple[dict, bytes]:
     magic, _ver, _ln = struct.unpack_from('<III', b, 0)
     if magic != 0x46546C67:
@@ -168,7 +178,7 @@ def glb_textures(b: bytes) -> tuple[int, list[str]]:
     probs, good = [], 0
     for ti in sorted(used):
         t = texs[ti] if ti < len(texs) else {}
-        src = (t.get('extensions') or {}).get('KHR_texture_basisu', {}).get('source', t.get('source'))
+        src = GT.istochnik(t)
         if src is None or src >= len(imgs):
             probs.append(f'текстура {ti} без картинки')
             continue
@@ -191,7 +201,7 @@ def glb_textures(b: bytes) -> tuple[int, list[str]]:
         else:
             probs.append(f'картинка {src} снаружи файла ({uri[:30]})')
             continue
-        why = check_image(raw, mime)
+        why = check_image(raw, mime) or _ne_to_chto_zayavleno(t, raw)
         if why:
             probs.append(f'картинка {src}: {why}')
         else:

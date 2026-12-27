@@ -700,6 +700,8 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/tests/test_paint_color_check.py   # автопроверка цвета готовых моделей (T-20261211-cvet-check): чужой цвет, пары частей, цвет части против фото; синтетика, пороги в rules/paint-color-check.json, ID нет (numpy, pillow, scipy)
       - if: matrix.part == 1
+        run: python tools/scout/tests/test_glb_teksturi.py   # Z167-n21 AVIF/WebP-текстуры GLB (рецепт Astra): общий glb_teksturi (источник картинки, совместимая копия PNG для trimesh, замена картинки в упакованном GLB со смещениями meshopt), ночной сторож scene_artifacts, служба фото mesh_render; 17 мутантов красные; нужны numpy/pillow(AVIF, WebP)/trimesh
+      - if: matrix.part == 1
         run: python tools/scout/tests/test_paint_check.py && python tools/scout/tests_plan09.py   # сбор входа 09 plan09 (T-20261123-30): источник этапа по происхождению пакета, запасной поиск — с пометкой «по поиску»; этап 9 «проверка» пути покраски (T-20261121-169/4): пропущенный этап → не готов; мягкий провал → готов с пометкой; охват reject → не готов; таблица прогона; ID и дубли порогов в правилах нет (Pillow; охват подменён)
       - if: matrix.part == 1
         run: python tools/scout/tests/test_paint_palette.py   # сторож палитры итоговой текстуры (T-20261121-174/1): малиновая заглушка по ПЛОЩАДИ, допуск = порог + цвет на фото, нет текстуры → не измерено; без id товаров
@@ -763,6 +765,8 @@ jobs:
         run: python tools/assets/tests/test_rt_material.py   # лёгкая копия сайта сохраняет материал источника: карты metallicRoughness/sheen/transmission и расширения на месте, индексы целы, сторона и вес по rules/rt-weight.json:material, лестница «сперва карты, потом цвет», отпечаток с меткой карт только у моделей с картами (T-20261123-10)
       - if: matrix.part == 2
         run: python tools/assets/tests/test_rt_weight.py   # П-4: порог веса лёгкой копии ТОЛЬКО в rules/rt-weight.json, лестница 1024 → 512 → упрощение → отказ с причиной, рабочие файлы убраны, publish_rt.sh читает порог из правила (T-20261120-150/1, план painted-to-rt-01)
+      - if: matrix.part == 2
+        run: python tools/assets/tests/test_rt_avif.py   # Z167-n21 /rt/: texture_luma читает AVIF/WebP, optimise их не перекодирует и не теряет молча, build_light кладёт «как есть» (≤ порога rt-weight.json) или отказ по весу, gltfpack не зовётся (numpy, pillow с AVIF/WebP)
       - if: matrix.part == 2
         run: python tools/assets/tests/test_rt_dark.py   # Z60: текстура темнее порога (rules/rt-dark.json, 1 %) — модель выкладывается заглушкой с пометкой «нужна перекраска», публикация идёт дальше; не «брак»
       - if: matrix.part == 2

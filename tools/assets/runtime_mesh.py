@@ -204,7 +204,11 @@ def optimise(data: bytes, size: int, quality: int, drop_mr: bool | None = None, 
     textures = js.get("textures", [])
 
     def images_of(tex_idx: set[int]) -> set[int]:
-        return {textures[t]["source"] for t in tex_idx if t < len(textures) and textures[t].get("source") is not None}
+        return {texture_source(textures[t]) for t in tex_idx if t < len(textures) and texture_source(textures[t]) is not None}
+
+    if any(_gt().rasshirenie_tekstury(textures[t]) for t in base_tex | map_tex if t < len(textures)):
+        # Z167-n21 (рецепт Astra §4): AVIF/WebP уже сжаты лучше нашего JPEG q82 — перекодирование съест выигрыш рецепта, а без него картинка пропала бы молча
+        raise ValueError("текстура AVIF/WebP: optimise её не перекодирует (копия для сайта из такого GLB — как есть, `build_light`)")
 
     base_img = images_of(base_tex)
     map_img = images_of(map_tex) - base_img
@@ -257,10 +261,10 @@ def optimise(data: bytes, size: int, quality: int, drop_mr: bool | None = None, 
     # ссылки на выброшенные (в том числе в расширениях) убираем — висячая ссылка ломает разбор GLB
     if images:
         img_remap = {old: new for new, old in enumerate(sorted(keep_images))}
-        old_tex = [i for i, t in enumerate(textures) if t.get("source") in img_remap]
+        old_tex = [i for i, t in enumerate(textures) if texture_source(t) in img_remap]
         tex_remap = {old: new for new, old in enumerate(old_tex)}
         js["images"] = [im for i, im in enumerate(images) if i in keep_images]
-        js["textures"] = [{**textures[i], "source": img_remap[textures[i]["source"]]} for i in old_tex]
+        js["textures"] = [_gt().perenumerovat(textures[i], img_remap) for i in old_tex]
         for mat in materials:
             for parent, key in material_refs(mat):
                 if parent[key]["index"] in tex_remap:
@@ -526,6 +530,8 @@ def build_light(src: bytes, dst: str, size: int, quality: int, simplify: float, 
     prev: tuple[int, int | None] | None = None
     nn_cache: dict[tuple[int, int | None], str] = {}       # исходник без NORMAL по ключу (сторона цвета, сторона карт) — для густых копий
     try:
+        if _gt().est_avif_webp(parse_glb(src)[0]):
+            return _kak_est(src, dst, rule, res)
         src_normals = bool(rule.get("normals")) and has_normals(parse_glb(src)[0])
         for label, sz, simp, mat in ladder_steps(rule, size, simplify):
             if prev is not None and mat is not None and prev[1] is not None and mat < prev[1] and sz == prev[0]:
@@ -576,6 +582,32 @@ def build_light(src: bytes, dst: str, size: int, quality: int, simplify: float, 
                 os.remove(p)
 
 
+def _kak_est(src: bytes, dst: str, rule: dict, res: dict) -> dict:
+    """Исходник с AVIF/WebP-текстурой (Z167-n21): НЕ перекодируем (JPEG q82 / KTX2 съели бы выигрыш рецепта; gltfpack 0.24 AVIF не читает и молча выкидывает) —
+    копия для сайта = сам файл, если не тяжелее порога (`max_bytes`); тяжелее — отказ по весу, как у любой копии. Картинка и сетка уже упакованы рецептом (`upak_kak_nesz`)."""
+    from PIL import Image  # noqa: PLC0415
+    js, bin_chunk = parse_glb(src)
+    GT = _gt()
+    texs = js.get("textures") or []
+    px = 0
+    for t in texs:
+        i = GT.istochnik(t)
+        raw = image_bytes(js["images"][i], js, bin_chunk) if i is not None and i < len(js.get("images") or []) else None
+        if raw:
+            px = max(px, Image.open(io.BytesIO(raw)).size[0])
+    n = len(src)
+    res["tried"].append({"step": "как есть (AVIF/WebP)", "size": px, "simplify": 0, "bytes": n})
+    res.update(bytes=n, stats={"images_in": len(js.get("images") or []), "images_out": 1, "px": px, "maps_out": 0, "map_px": 0,
+                               "triangles": count_triangles(js), "avif_webp": 1}, how="AVIF/WebP: как есть")
+    if n <= rule["max_bytes"]:
+        cand = dst[:-4] + ".cand.glb"
+        with open(cand, "wb") as fh:
+            fh.write(src)
+        os.replace(cand, dst)
+        res.update(ok=True, kind="")
+    return res
+
+
 def weight_entry(res: dict, rule: dict, sha: str, src: bytes = b"") -> dict:
     """Запись `rt_weight` манифеста: только то, что полезно человеку и сторожу (какие шаги, сколько весило, чем кончилось)."""
     steps = [[t["step"], t.get("bytes"), t.get("skip") or t.get("problems")] for t in res["tried"]]
@@ -609,6 +641,20 @@ def dark_rule(path: str | None = None) -> dict:
     return r
 
 
+def _gt():
+    """Общий модуль текстур GLB (`tools/scout/glb_teksturi.py`, Z167-n21): ОДНО место на весь конвейер — какая картинка стоит под текстурой."""
+    scout = os.path.abspath(os.path.dirname(RULES))
+    if scout not in sys.path:
+        sys.path.insert(0, scout)
+    import glb_teksturi as GT  # noqa: PLC0415
+    return GT
+
+
+def texture_source(tex: dict) -> int | None:
+    """Индекс картинки текстуры: basisu / AVIF / WebP первыми, иначе `source`."""
+    return _gt().istochnik(tex)
+
+
 def texture_luma(data: bytes) -> float | None:
     """Средняя светлота (L, 0…1) картинок под картой цвета GLB, по числу пикселей. None — измерять нечего (карты цвета нет или картинки не
     читаются PIL: KTX2, битая) — такая модель правилом не затрагивается, её ловят другие сторожа (`copy_problems`)."""
@@ -619,7 +665,7 @@ def texture_luma(data: bytes) -> float | None:
     total = weight = 0.0
     for ti in used:
         t = texs[ti] if isinstance(ti, int) and ti < len(texs) else {}
-        si = (t.get("extensions") or {}).get("KHR_texture_basisu", {}).get("source", t.get("source"))
+        si = texture_source(t)
         if not isinstance(si, int) or si >= len(imgs):
             continue
         try:
@@ -918,7 +964,7 @@ def main() -> int:
                 print(f"[{i}/{len(ids)}] {mid}: ОТКАЗ — битая текстура, копия не записана ({'; '.join(probs)[:160]})",
                       file=sys.stderr)
                 continue
-            if not a.no_ktx2 and how != "KTX2":
+            if not a.no_ktx2 and how != "KTX2" and not stats.get("avif_webp"):     # AVIF/WebP как есть — не «KTX2 не вышел»
                 fallback.append(mid)
             size = os.path.getsize(dst)
             entry = manifest.get(mid, {})

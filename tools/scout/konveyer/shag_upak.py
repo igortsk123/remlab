@@ -114,11 +114,11 @@ def color_images(glb_path: str) -> list:
         if not t:
             continue
         tex = js['textures'][t['index']]
-        src = tex.get('source')
+        src = RM.texture_source(tex)                         # basisu / AVIF / WebP / обычная — одно место (glb_teksturi, Z167-n21)
         if src is None:
             raise ValueError('текстура без source (расширение сжатия) — декодера нет')
         im = js['images'][src]
-        if im.get('mimeType') not in ('image/png', 'image/jpeg'):
+        if im.get('mimeType') not in ('image/png', 'image/jpeg', 'image/webp', 'image/avif'):    # PIL открывает все четыре; KTX2 — нет
             raise ValueError(f"формат текстуры {im.get('mimeType')} — декодера нет")
         bv = js['bufferViews'][im['bufferView']]
         raw = bin_chunk[bv.get('byteOffset', 0): bv.get('byteOffset', 0) + bv['byteLength']]
