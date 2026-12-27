@@ -412,7 +412,7 @@ def test_load_final_labels_and_check_sku_on_synthetic_glb():
 WOOD, BOTTOM, GREY = (120, 100, 80), (27, 28, 31), (150, 150, 150)
 
 
-def _komod(niz_y=0.21, zad=WOOD, vyvernut=False, pered=WOOD):
+def _komod(niz_y=0.21, zad=WOOD, vyvernut=False, pered=WOOD, dno=BOTTOM, verh=WOOD):
     """Корпус 2,0×0,75×0,5 м на 4 ножках (высота низа niz_y): дерево, дно почти чёрное, задняя стенка — цвет zad; ножки чёрные. Размеры — как у комода с ложным браком."""
     import trimesh
     body = trimesh.creation.box(extents=[2.0, 0.75, 0.5])
@@ -432,12 +432,13 @@ def _komod(niz_y=0.21, zad=WOOD, vyvernut=False, pered=WOOD):
     col[:nb][ny[:nb] < -0.9] = 1
     col[:nb][nz[:nb] < -0.9] = 2
     col[:nb][nz[:nb] > 0.9] = 4                                             # перёд
+    col[:nb][ny[:nb] > 0.9] = 5                                             # верх
     col[nb:] = 3
     f = np.arange(len(tri) * 3).reshape(-1, 3)
     if vyvernut:
         f = f[:, ::-1]
-    uv = np.repeat(np.stack([(col + 0.5) / 5, np.full(len(col), 0.5)], axis=1), 3, axis=0)
-    return {'verts': tri.reshape(-1, 3), 'faces': f, 'uv': uv, 'tex': _tex([WOOD, BOTTOM, zad, (12, 12, 12), pered])}
+    uv = np.repeat(np.stack([(col + 0.5) / 6, np.full(len(col), 0.5)], axis=1), 3, axis=0)
+    return {'verts': tri.reshape(-1, 3), 'faces': f, 'uv': uv, 'tex': _tex([WOOD, dno, zad, (12, 12, 12), pered, verh])}
 
 
 def _komod_meas(fin, rol='комод', rules=RULES, kamery=()):
@@ -503,10 +504,40 @@ def test_z167n5_tyl_i_dno_lyubogo_cveta_ne_meryaem_kogda_kamera_izvestna():
     assert _excess(_komod_meas(_komod(zad=GREY), kamery=[(200.0, 15.0, 0.0)]))      # камера сзади — тыл виден
 
 
+def test_z167n5_dno_lyubogo_cveta_bez_kamery_sveryaem_s_kameroj_net():
+    """Дно (грань вниз, над опорой) — как тыл: камеры нет — красное и серое дно сверяем (брак), как на main; камера известна — дно не видно, не сверяем."""
+    cam = [(20.0, 15.0, 0.0)]
+    for dno in (RED, GREY):
+        assert _excess(_komod_meas(_komod(dno=dno))), dno
+        m = _komod_meas(_komod(dno=dno), kamery=cam)
+        assert not _excess(m) and m['чужой_цвет']['тёмное_невидимое_не_сверяли'] > 0.1, (dno, m['чужой_цвет'])
+
+
+def test_z167n5_kos_min_gran_edva_vidnaya_s_rebra_ne_meryaem():
+    """Верх красный, камера почти вровень (el 3° → косинус верха 0,05 — между 0 и kos_min 0,1): грань видна лишь с ребра — не сверяем; камера повыше (el 15°) — верх виден, красное сверяем."""
+    assert 0.0 < RULES['color_excess']['nevidimoe']['kos_min'] <= 0.15
+    assert not _excess(_komod_meas(_komod(verh=RED), kamery=[(0.0, 3.0, 0.0)]))
+    assert _excess(_komod_meas(_komod(verh=RED), kamery=[(0.0, 15.0, 0.0)]))
+
+
 def test_z167n5_mutant_tyl_snova_schitaetsya():
-    """Мутант: правило vse_cveta выключено (мерка снова считает тыл) — серый и красный тыл дают ложный брак; тест выше на нём красный."""
+    """Мутант: `tyl_ne_meryaem=False` (так зовёт правка краски) — серый и красный тыл при известной камере остаются «чужими»; по умолчанию (мерка) — не считаются."""
+    cam = [(20.0, 15.0, 0.0)]
+    for zad in (GREY, RED):
+        fin = _komod(zad=zad)
+        lab, area, _c = C.face_colors(fin)
+        px = np.vstack([lab_cloud(C.srgb_to_lab(np.array([WOOD], dtype=np.uint8))[0], 9700, 1.0), lab_cloud(C.srgb_to_lab(np.array([(12, 12, 12)], dtype=np.uint8))[0], 300, 0.5)])
+        excl = np.zeros(len(lab), dtype=bool)
+        ex_m, alien_m, _sk, _sub = C.chuzhie_grani(fin, lab, area, px, RULES, excl, 'комод', cam)
+        ex_r, alien_r, _sk, _sub = C.chuzhie_grani(fin, lab, area, px, RULES, excl, 'комод', cam, tyl_ne_meryaem=False)
+        assert ex_m.sum() < 0.02 and ex_r.sum() >= RULES['color_excess']['min_area_frac'] and alien_r.any() and not alien_m.any(), (zad, ex_m.sum(), ex_r.sum())
+
+
+def test_z167n5_vyklyuchatel_vse_cveta_vozvrashchaet_staroe():
+    """`nevidimoe.vse_cveta = false` — как раньше (камера известна, прячется только почти чёрное): серый и красный тыл дают брак; включён — нет."""
     cam = [(20.0, 15.0, 0.0)]
     off = dict(RULES, color_excess=dict(RULES['color_excess'], nevidimoe=dict(RULES['color_excess']['nevidimoe'], vse_cveta=False)))
+    assert RULES['color_excess']['nevidimoe']['vse_cveta'] is True
     for zad in (GREY, RED):
         assert _excess(_komod_meas(_komod(zad=zad), kamery=cam, rules=off)), zad
         assert not _excess(_komod_meas(_komod(zad=zad), kamery=cam)), zad

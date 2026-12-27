@@ -265,6 +265,32 @@ def test_skvoznoj_zelyonyj_zad_na_ryzhej_korobke_perekrashivaetsya_v_krasku_pere
         assert np.array_equal(tex[:, :32], CF.load_glb(glb)[3][:, :32])                  # левая половина (перёд, бока) — байт в байт
 
 
+def test_pravka_kraski_zovet_chuzhie_grani_bez_tyl_ne_meryaem():
+    """Z167-n5: мерка цвета (`measure`) тыл при известной камере не сверяет, а правка краски обязана по-прежнему красить выдуманный сзади цвет (тур крутит модель): и Г1,
+    и мерка до/после зовут `chuzhie_grani(..., tyl_ne_meryaem=False)`. Мутант «Г1 или izmerit зовёт с True» — красный."""
+    if not _have_geo():
+        return
+    zvali = []
+    import paint_color_check as PC
+    nastoyashchaya = PC.chuzhie_grani
+
+    def sled(*a, **kw):
+        zvali.append(kw.get('tyl_ne_meryaem', True))
+        return nastoyashchaya(*a, **kw)
+
+    PC.chuzhie_grani = sled
+    try:
+        with remlab_tmp.tmpdir('kraska-') as d:
+            foto = _foto_pravdy(d, (190, 150, 110))
+            glb = os.path.join(d, 'forma.glb')
+            _korobka_glb(glb, (40, 160, 70))
+            rep = K.vypolnit(glb, foto, os.path.join(d, 'out.glb'), g3=False)
+            assert rep['статус'] == 'ok', rep
+    finally:
+        PC.chuzhie_grani = nastoyashchaya
+    assert len(zvali) >= 3 and not any(zvali), zvali           # до, Г1, после — все с False
+
+
 def test_skvoznoj_glb_ishodnyj_ne_pravitsya_i_merka_bez_vyhoda():
     if not _have_geo():
         return
