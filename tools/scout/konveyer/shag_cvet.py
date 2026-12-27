@@ -1136,6 +1136,12 @@ def bez_mashiny(tovar) -> bool:
     return KD.est(tovar)
 
 
+def _rezhim_tolko_merka(tovar, dop) -> bool:
+    """Z167-n8: цвет только меряем, файл — байт в байт. Два повода: настоящий `glb_proekciya` (К5.2 P3) ИЛИ ключ `cvet_ne_menyat` (ветка VecShape/1.1: краска генератора одобрена владельцем,
+    её правит не шаг цвета; пятна на сжатом кресле 287916 дал именно `vyrovnyat` — совет Astra otvet-szhatie §1). Диагностика (мерка частей, паспорт) остаётся."""
+    return bool(dop.get('cvet_ne_menyat')) or _proekciya_zapisana(tovar, dop)
+
+
 def _proekciya_zapisana(tovar, dop) -> bool:
     """К5.2 P3: шаг проекции записал `glb_proekciya` и стоит ключ `cvet_tolko_merka_posle_proekcii` — цвет только меряем. Проекция выключена: `run.py` подставляет вместо
     `glb_proekciya` запасной вход (`zamena_vhoda`: `glb_forma`) — это не её файл, цвет правится как раньше (иначе «только мерка» без проекции = краска без согласования с фото)."""
@@ -1177,7 +1183,7 @@ def run(tovar, kontekst):
         return K.ne_provereno(str(e))
     dop = getattr(kontekst, 'dop', None) or {}
     # К5.2 P3: есть настоящий `glb_proekciya` (цвет уже согласован с фото на 360°) и стоит ключ `cvet_tolko_merka_posle_proekcii` — цвет только меряем, второго сдвига нет.
-    tolko_merka = _proekciya_zapisana(tovar, dop)                               # вход — `_forma_vhod`: glb_shvy (дозаливка поверх проекции) или glb_proekciya, иначе glb_forma
+    tolko_merka = _rezhim_tolko_merka(tovar, dop)                               # вход — `_forma_vhod`: glb_shvy (дозаливка поверх проекции) или glb_proekciya, иначе glb_forma
     # Канон (директор 11.12, владелец TG 5646): цвет правится ТОЛЬКО по частям, один сдвиг на всю модель запрещён. С ключом `cvet_tolko_po_chastyam` товар без меток частей
     # не трогаем: краска остаётся от генератора, в паспорте «не проверено» с причиной. Без ключа поведение прежнее.
     # Исключение (владелец 13.12, TG 2598, ключ `cvet_odin_cvet_bez_chastej`): на фото один главный цвет — правим только главный материал способом к2.
