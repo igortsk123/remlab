@@ -287,11 +287,14 @@ def tonkaya_ne_sovmeshchena(v: dict, part: int, R: dict, P: dict) -> bool:
 
 
 def merka_chasti(photo_lab, model_lab, P: dict | None = None) -> dict:
-    """Одна видимая часть: ΔL (модель − фото; отрицательное — темнее) и ΔE76; «ok» при ΔL ≥ dl_min и ΔE ≤ de_max."""
+    """Одна видимая часть: ΔL (модель − фото; отрицательное — темнее) и ΔE76; «ok» при ΔL ≥ dl_min и ΔE ≤ de_max.
+    Справочно (Z167-n6, совет Astra): Δab = √(Δa²+Δb²) — расхождение ЦВЕТНОСТИ без яркости; на «ok» не влияет. Решение по Δab — отдельная мерка `merka_cveta_chastej.py`
+    (медианы без бликов/теней, устойчивость по половинам, тонкие части по оси): серые ножки вместо зелёных проходят ΔE 1,2, но Δab ≈ 8 (788573)."""
     P = {**DEFAULTS, **(P or {})}
     d = np.asarray(model_lab, float) - np.asarray(photo_lab, float)
     dl, de = float(d[0]), float(np.sqrt((d ** 2).sum()))
-    return {'ΔL': round(dl, 1), 'ΔE': round(de, 1), 'ok': bool(dl >= P['dl_min'] and de <= P['de_max'])}
+    dab = float(np.hypot(d[1], d[2]))
+    return {'ΔL': round(dl, 1), 'ΔE': round(de, 1), 'Δab': round(dab, 1), 'ok': bool(dl >= P['dl_min'] and de <= P['de_max'])}
 
 
 from tools.scout.konveyer import nalezanie as NZ  # noqa: E402
