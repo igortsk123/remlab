@@ -247,6 +247,26 @@ def test_tyomnaya_zaglushka_avif_modeli_idyot_po_lestnice_a_ne_kak_est():
     assert res['how'] != 'AVIF/WebP: как есть', res['how']
 
 
+def test_sovmestnaya_kopiya_snimaet_zayavlennoe_rasshirenie_bez_tekstur():
+    """a4 (приёмка n21): GLB с заявленным EXT_texture_avif в extensionsUsed/Required и ПУСТЫМИ textures → копия без расширения (не «те же байты»)."""
+    js, binb = GT.razobrat(F.glb_avif(96))
+    js.pop('textures', None)
+    js.pop('images', None)
+    for m in js.get('materials') or []:
+        (m.get('pbrMetallicRoughness') or {}).pop('baseColorTexture', None)
+    js['extensionsUsed'], js['extensionsRequired'] = [GT.AVIF], [GT.AVIF]
+    data = GT.sobrat(js, binb)
+    assert GT.zayavleno_avif_webp(GT.razobrat(data)[0]) and not GT.est_avif_webp(GT.razobrat(data)[0])
+    out = GT.sovmestnaya_kopiya(data)
+    assert out is not data and out != data, 'заявленное расширение без текстур — копия обязана измениться'
+    js2 = GT.razobrat(out)[0]
+    assert GT.AVIF not in (js2.get('extensionsUsed') or []) and GT.AVIF not in (js2.get('extensionsRequired') or [])
+    assert not GT.zayavleno_avif_webp(js2)
+    # обычный GLB без расширений — те же байты (ничего не трогаем)
+    plain = F.glb_png(96)
+    assert GT.sovmestnaya_kopiya(plain) is plain
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
 
 if __name__ == '__main__':
