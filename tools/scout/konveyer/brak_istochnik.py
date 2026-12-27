@@ -55,6 +55,7 @@ DEFAULTS = dict(
 DEJSTVIE = {'forma': 'правка формы', 'vid': 'частичная перекраска вида {k}', 'zapekanie': 'перезапекание (visualbruno two_band + hole_fill=mesh, без новой генерации)',
             'upak': 'правка упаковки (текстура/упрощение в upak)', 'normali': 'нормали (normali.py, излом 35°)',
             'kamery': 'вид или запекание — камеры не подобраны, решает человек по кадру', 'ne_opredeleno': 'источник не определён — нет vidy.zip'}
+FORMA_NE_PROVERENO = 'форма: не проверено (порог по синтетике) — «не сработала» не значит «формы дефекта нет», смотрит человек'
 PRIORITET = ['upak', 'normali', 'forma', 'vid', 'zapekanie', 'kamery', 'ne_opredeleno']
 
 
@@ -437,7 +438,12 @@ def diagnoz(M, vidy=None, fov=None, poryadok=None, posle=None, P=None):
     fm = forma_na_golom(M['V'], M['F'], P)
     pr['forma'] = fm
     if fm['volna'] > P['volna'] or fm['dyry'] > P['dyry']:
+        fm['proverka'] = 'srabotala'
         otvet['nahodki'].append(nahodka('forma', fm['ocenka'], {'volna': fm['volna'], 'volna_porog': P['volna'], 'dyry': fm['dyry'], 'dyry_porog': P['dyry'], 'kuskov': fm['kuskov']}))
+    else:                                                            # «не сработала» ≠ «формы нет»: порог подобран по синтетике, на реальной форме с дефектом не проверен
+        fm['proverka'] = 'ne_provereno'
+        fm['prichina'] = FORMA_NE_PROVERENO
+        otvet['zametki'].append(FORMA_NE_PROVERENO)
     # 5. нормали
     gn = gran_normali(M['V'], M['F'], P)
     pr['normali'] = dict(gn, est_normal=bool(M['est_normal']))
@@ -504,6 +510,15 @@ def kadr_dokazatelstvo(M, ims, rz, kam, put, P=None):
     return put
 
 
+def stroka_main(imya, otv):
+    """Итоговая строка в консоль: главное + честная пометка, если форма не проверена."""
+    g = otv['glavnoe']
+    s = f"{imya} → " + ((g['gde'] + ('' if 'vid' not in g else f" {g['vid']}") + f" · {g['dejstvie']} · {g['ocenka']}") if g else 'источник не найден')
+    if otv['priznaki']['forma'].get('proverka') == 'ne_provereno':
+        s += ' · форма: не проверено (порог по синтетике)'
+    return s
+
+
 # ── командная строка ───────────────────────────────────────────────────────────────────────────────────────
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
@@ -532,8 +547,7 @@ def main(argv=None):
     otv['id'] = imya
     with open(os.path.join(a.out, f'brak-{imya}.json'), 'w', encoding='utf-8') as f:
         json.dump(otv, f, ensure_ascii=False, indent=1, default=lambda o: o.item() if hasattr(o, 'item') else str(o))
-    g = otv['glavnoe']
-    print(imya, '→', (g['gde'] + ('' if 'vid' not in g else f" {g['vid']}") + f" · {g['dejstvie']} · {g['ocenka']}") if g else 'источник не найден')
+    print(stroka_main(imya, otv))
     return 0
 
 

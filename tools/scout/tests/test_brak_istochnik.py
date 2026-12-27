@@ -147,6 +147,11 @@ def check_chistyj(B):
     otv = B.diagnoz(modeli(rgb, V, F, est_normal=True), vidy_iz(V, F, rgb), fov=FOV, poryadok='lr', P=PP)
     assert otv['nahodki'] == [] and otv['glavnoe'] is None, ('чистая модель: находок нет', kategorii(otv))
     assert otv['zametki'], 'пустой результат объясняет, что источник не определён'
+    fm = otv['priznaki']['forma']
+    assert fm.get('proverka') == 'ne_provereno' and 'порог по синтетике' in fm.get('prichina', ''), ('форма «не сработала» = не проверено, с причиной', fm)
+    assert any('форма: не проверено' in z for z in otv['zametki']), otv['zametki']
+    assert 'форма: не проверено (порог по синтетике)' in B.stroka_main('x', otv), B.stroka_main('x', otv)
+    assert otv['glavnoe'] is None
 
 
 def check_forma_volna(B):
@@ -154,6 +159,8 @@ def check_forma_volna(B):
     otv = B.diagnoz(modeli(rgb, V, F, est_normal=True), vidy_iz(V, F, rgb), fov=FOV, poryadok='lr', P=PP)
     assert otv['glavnoe'] and otv['glavnoe']['gde'] == 'forma', ('волна → форма', kategorii(otv), otv['priznaki'].get('forma'))
     assert otv['glavnoe']['dejstvie'] == 'правка формы'
+    assert otv['priznaki']['forma'].get('proverka') == 'srabotala' and not any('форма: не проверено' in z for z in otv['zametki'])
+    assert 'не проверено' not in B.stroka_main('x', otv)
     V0, F0, N0, C0, rgb0 = ctx('chistyj')
     assert B.forma_na_golom(V0, F0, dict(B.DEFAULTS))['volna'] < B.DEFAULTS['volna'], 'ровный куб — не волна'
 
@@ -325,6 +332,11 @@ PROVERKI = [check_chistyj, check_forma_volna, check_forma_dyra, check_vid, check
 
 # ── мутанты: (старый текст, новый) → хотя бы одна проверка обязана покраснеть ────────────────────────────────────
 MUTANTY = [
+    ("fm['proverka'] = 'ne_provereno'", "fm['proverka'] = 'srabotala'"),
+    ("        otvet['zametki'].append(FORMA_NE_PROVERENO)", "        pass"),
+    ("        fm['prichina'] = FORMA_NE_PROVERENO", "        fm['prichina'] = ''"),
+    ("if otv['priznaki']['forma'].get('proverka') == 'ne_provereno':", "if False:"),
+    ("fm['proverka'] = 'srabotala'\n", "fm['proverka'] = 'ne_provereno'\n"),
     ("volna=0.004,", "volna=1.0,"),
     ("fm['volna'] > P['volna'] or fm['dyry'] > P['dyry']", "fm['volna'] > P['volna'] and fm['dyry'] > P['dyry']"),
     ("np.percentile(np.abs(r), 95)", "np.percentile(np.abs(r), 5)"),
