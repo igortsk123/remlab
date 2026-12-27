@@ -58,7 +58,7 @@ def test_net_chteniya_ili_net_sutok_potolok_molchit(g):
 
 def test_sutki_posle_json_klyuchi_strokami(g):
     a = vm('cpu1', **CPU)
-    r = g.tik(T0, [a], servisy_schet=dict(ok=True, mesyac={}, sutki={'2': 12.0}))                                    # так лежит кэш после записи/чтения JSON
+    r = g.tik(T0, [a], servisy_schet=dict(ok=True, mesyac={}, sutki={'2': 22.0}))                                    # так лежит кэш после записи/чтения JSON
     assert len(r['novye']) == 1
 
 
