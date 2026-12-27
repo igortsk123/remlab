@@ -223,6 +223,17 @@ ok('в чёрном другая машина, наша чистая — спи�
 r = go(zagruzka_s=10 ** 9, spiski_do={'karantin-spisok.txt': KA_TXT})
 ok('НЕ поднялась (образ не скачан) — ни снятия, ни журнала «снята» (новый сбой: из карантина в чёрный, как раньше)', r.rc == 1 and 7 in CA.chernyj_spisok(r.m.papka)
    and not os.path.exists(os.path.join(r.m.papka, D.SNYATO)) and not glob.glob(os.path.join(r.m.papka, '*.bak-snyato-*')), f'{r.rc}')
+for smi_, chto_ in (('NVIDIA GeForce RTX 5090, 550.120', 'драйвер старый'), ('NVIDIA GeForce RTX 3060, 580.95.05', 'карта не та'), (None, 'nvidia-smi молчит')):
+    r = go(smi=smi_, spiski_do={'chernyj-spisok.txt': CH_TXT, 'chernyj-spisok.tsv': CH_TSV, 'karantin-spisok.txt': KA_TXT})
+    pp = r.m.papka
+    ok(f'ssh ответил, но {chto_} — «поднялась» не засчитана: остаётся в чёрном, записей «снята» и .bak нет, строки списков те же',
+       r.s.get('stopped_by') == 'drayver_karty' and 7 in CA.chernyj_spisok(pp) and not os.path.exists(os.path.join(pp, D.SNYATO)) and not glob.glob(os.path.join(pp, '*.bak-snyato-*'))
+       and open(os.path.join(pp, 'chernyj-spisok.txt'), encoding='utf-8').read() == CH_TXT and open(os.path.join(pp, 'chernyj-spisok.tsv'), encoding='utf-8').read() == CH_TSV
+       and open(os.path.join(pp, 'karantin-spisok.txt'), encoding='utf-8').read() == KA_TXT and CA.Clore('k', papka_spiskov=pp).ne_belyj({'renting_server': 7}) is not None, f'{r.s.get("stopped_by")} {os.listdir(pp)}')
+r = go(smi='NVIDIA GeForce RTX 5090, 550.120', spiski_do={'karantin-spisok.txt': KA_TXT})
+ok('то же, но только в карантине: плохая карта — не снята, уходит в чёрный как повтор (не «вышла из списков»), записи «снята» нет',
+   r.s.get('stopped_by') == 'drayver_karty' and 7 in CA.chernyj_spisok(r.m.papka) and not os.path.exists(os.path.join(r.m.papka, D.SNYATO)) and not glob.glob(os.path.join(r.m.papka, '*.bak-snyato-*')),
+   f'{r.s.get("stopped_by")} {os.listdir(r.m.papka)}')
 r = go(zagruzka_s=10 ** 9, status_s=300)
 ok('Clore уже пишет «запущен», а контейнер молчит — всё равно ждём весь предел (живость по отклику)', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and PREDEL - 0.5 < r.min < PREDEL + 2,
    f'{r.s.get("stopped_by")} {r.min:.1f}')
