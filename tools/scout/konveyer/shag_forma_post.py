@@ -223,6 +223,7 @@ def run(tovar, kontekst):
         return K.ne_primenyaetsya(f'{kar["role"]}: плоскость с фото, не меш — делается кодом', vremya_s=round(time.time() - t0, 2))
     src, rgba = tovar.fayl('glb_syroy'), tovar.fayl('rgba')
     card = kar.get('card_cm')
+    params_fake = not kar.get('params')
     kar['params'] = kar.get('params') or (F._fake_params(card) if card and all(card) else {})
     lico = None
     if card and card[1] is None:                                    # подушка: два числа карточки — лицо, толщина — доля меньшей стороны (как в shag_forma)
@@ -244,6 +245,8 @@ def run(tovar, kontekst):
               'zametki': h.get('zametki') or [], 'shagi_postanovki': h.get('shagi') or {}}
     try:
         card = h.get('karta_sm') or card                              # числа карточки, расставленные постановкой по осям модели (3а), — их и ставим; Z167-n9
+        if card != kar.get('card_cm'):                                # и проверки формы (пропорции против карточки) читают те же числа, не исходные
+            kar = dict(kar, card_cm=card, params=F._fake_params(card) if params_fake else kar['params'])
         chisla['karta_sm'] = card
         chisla.update(postavit(src, dst, h, card, R))
     except Exception as e:  # noqa: BLE001

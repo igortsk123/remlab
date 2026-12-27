@@ -127,7 +127,10 @@ def test_run_beret_kartu_ot_postanovki(tmp_path, stend, monkeypatch):
     """Постановка расставила числа карточки по осям модели (шкаф 177×60 лежал в каталоге как 60×177): `postavit` ставит ИХ, а не исходные — растяжки нет."""
     stend('шкаф', [60, 220, 177])
     monkeypatch.setattr(FP.PS, 'postanovka', lambda *a, **k: {'status': 'godna', 'prichiny': [], 'ne_provereno': [], 'M': np.eye(3), 'karta_sm': [177.0, 220.0, 60.0]})
+    videli = []
+    monkeypatch.setattr(FP, 'proverki_formy', lambda dst, rgba, kar, R: videli.append((kar['card_cm'], kar['params'])) or {'itog': 'ok', 'prichiny': [], 'ne_provereno': []})
     rez = _run(_tovar(tmp_path, (1.742, 1.968, 0.535)), tmp_path)
+    assert videli and videli[0][0] == [177.0, 220.0, 60.0], videli                 # проверки формы видят расставленную карточку, а не 60×177
     assert rez.chisla['karta_sm'] == [177.0, 220.0, 60.0] and 'rastyazhka_otkazana' not in rez.chisla, rez.chisla
     assert max(abs(x) for x in rez.chisla['rastyazhka_osi_pct']) < 15 and rez.status == 'proshla', rez.prichina
 
