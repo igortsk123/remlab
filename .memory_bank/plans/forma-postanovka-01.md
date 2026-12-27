@@ -2,9 +2,11 @@
 workstream: mesh
 slug: forma-postanovka-01
 title: Одна постановка формы для всех конвейеров — против ложного брака
-status: in_progress
+status: partial
+pause_reason: "покраска перешла на к6т (plans/k6-trellis-01.md, TG 5479/5681, 25.12); без движения с 12.12"
+resume_trigger: "слово владельца или директора вернуть этот конвейер"
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-27
 completed:
 source: владелец TG 5290/5294/5296/5298 (ложный брак, «записать везде»); советник Opus 307 (`~/remlab-logs/sovet-router/otvet-307-opus.md` на router); данные c6 `~/remlab-logs/T-20261212-10/lozhnyj-brak.tsv`, проба a1 `…/na-glaz-2/proba/`
 ---

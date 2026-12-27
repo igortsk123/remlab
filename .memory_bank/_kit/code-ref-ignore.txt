@@ -56,3 +56,5 @@ tools/ops/quiz-colour-audit.mjs
 tools/scout/rules/try-ramka.json
 # Убран в Z26 п.39 (р3, b39e613c3, 17.12) — ссылка историческая:
 tools/floorplan/try_uluchshatel.py
+# Z120 r11 (ddc0ebf0c, 25.12): файл в ветке живой проверки API, в main придёт с вливанием Z120 papi — снять строку после влития:
+infra/test-env/stend-papi-zhivaya.sh

@@ -3,7 +3,7 @@ tier: 1
 topic: access-and-integrations
 scope: Интеграции, доступы
 tier2: "../domain/integrations.md"
-updated: 2026-12-25
+updated: 2026-12-27
 importance: high
 source: manual
 status: working
@@ -24,7 +24,7 @@ review_after: 2027-01-09
 - **OpenAI:** прямой ключ не пополняем (ADR-0325); дочитка — через шлюз (`lib/providers/index.ts:getExtractProvider`); `gpt-4o-mini` под картинки НЕ брать (ADR-0067).
 - **Яндекс:** Метрика `110599064`; кампанию `708745261` не трогать. [[marketing-acquisition]].
 
-**Tier 2:** `../domain/integrations.md` — эндпоинты, форматы, env, фиды, § Codex (`vercel*` — только `vercel-sol`, ADR-0327). Решения — ADR-0007/0011/0012/0013/0045.
+**Tier 2:** `../domain/integrations.md` — эндпоинты, форматы, env, фиды, § Codex (Астра = `gpt-6.3-astra` medium), § Azure (заявки — владелец). Решения — ADR-0007/0011/0012/0013/0045.
 
 - **Vercel AI Gateway:** основной путь к LLM; «нет денег» — `tools/scout/llm_gateway.py:NoCredits`; баланс — `GET /v1/credits`
   ключом `VERCEL_AI_GATEWAY_KEY` (0 → 402 у фото и у Codex `vercel-sol`), тревога `gateway_no_credits` (`tools/ops/dev-checks.sh`).
@@ -37,5 +37,5 @@ review_after: 2027-01-09
 - **Гдеслон (03.09):** фиды первичны, API — комиссия; связь по `article` (id округлён) — ADR-0171.
 - **Telegram `@remlabservice_bot`:** токен в `tools/scout/.env.alert` (+ сторож каталога на сервере); клиентский бот, UptimeRobot — Tier 2.
 - **Hetzner API, бот выкладки, DNS (21.12, ADR-0571)** — ключи на common → Tier 2 § Прод. DNS с 23.12 — Taucloud; запись русского имени — только через замок `tools/ops/rf_whitelist.py zapis` → Tier 2 § Taucloud.
-- **Azure, стенд Z101, GitHub (22.12, ADR-0575…0577)** — Tier 2.
+- **Azure (и ACR), стенд Z101, GitHub (ADR-0575…0577)** — Tier 2.
 - **Tectly** — не покупать; **etagi.com** — Tier 2.

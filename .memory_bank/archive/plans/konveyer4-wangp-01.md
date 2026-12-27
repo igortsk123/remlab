@@ -5,12 +5,12 @@ workstream: konveyer
 slug: konveyer4-wangp-01
 title: "Конвейер 4: форма Hunyuan 2.1 → покраска Pixal3D в программе WanGP, сразу все 75 (владелец TG 5498, 5538, 5631/5632, 5646)"
 scope: WanGP на образе к1 с докачкой, шаг gen для run.py, прогон 75 товаров, первая модель — директору; пороги формы, цвета и чужие шаги не меняются
-status: in_progress
-pause_reason: ""
-resume_trigger: ""
+status: partial
+pause_reason: "покраска перешла на к6т (plans/k6-trellis-01.md, TG 5479/5681, 25.12); без движения с 12.12"
+resume_trigger: "слово владельца или директора вернуть этот конвейер"
 approved: "директор 12.12: сразу 75; без нового образа (20:52); таблица канвы сдана 21:00; TG 5697 — потолок 3 долл."
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-27
 owner_source: TG 5498 · 5538 · 5631/5632 · 5646; канон логики ~/remlab-logs/T-20261212-25/konveyer-75-polnyj-vladelec.md; общий план konveyer-75-vse-01
 archived: 2026-12-26
 archived_by: r6 (Z116, ❓30 директора router)

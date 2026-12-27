@@ -3,7 +3,7 @@ tier: 1
 topic: stablegen-paint
 scope: Покраска мешей v3 — этапы, код, статус
 tier2: "../plans/paint-photo-fill-01.md"
-updated: 2026-12-24
+updated: 2026-12-27
 importance: high
 source: manual
 status: working
@@ -32,13 +32,12 @@ review_after: 2027-01-09
 
 ## Конвейеры к6 / к6т
 к6/к6т — граф владельца: форма (Pixal3D / TRELLIS.2) → UltraTex → запекание; цвет к фото, пиксели не переносим. Канон — `plans/k6-trellis-01.md`.
+Опыты 27.12: пятна — от шага цвета, главный дефект — цвет; дальше Ц7 (там же § «Опыты пятен»).
 
 ## Деньги и узкие места
 06+07 — Salad CPU ≈$0,0003/товар; форма ≈$0,007; UltraTex ≈$0,01. Узкое место — наши ядра → P-072: каждая задача сперва
 «Salad или ядра?»; срез кода на Salad = локально (ленивые импорты — в срез, ImportError = отказ).
 
-## Открытое (пауза с 08.12 — фокус владельца на /try, TG 5337)
-m4 (`t187/pipeline-1122`): полоса стула, пятна шкафа/комода, ровный тон вазы, UltraTex при `ut_align` uncertain, торшеры; уроки 868–869.
-StableGen (`tools/scout/stablegen/`) — архив до ADR-0455.
+StableGen (`tools/scout/stablegen/`) — архив до ADR-0455; хвост m4 (`t187/pipeline-1122`) снят переходом на к6/к6т.
 
 **Tier 2:** `../plans/paint-photo-fill-01.md` · `../domain/viz-fidelity-playbook.md` · [[mesh-pipeline]].

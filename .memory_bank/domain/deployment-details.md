@@ -3,7 +3,7 @@ tier: 2
 topic: deployment-details
 scope: Деплой exit-fi — подробности конвейера, сторожа, история правок сервера
 tier1: "../deployment.md"
-updated: 2026-12-17
+updated: 2026-12-27
 importance: med
 source: manual
 last_verified: 2026-12-01
@@ -218,6 +218,10 @@ earlyoom (`/etc/default/earlyoom`, сверено 10.11): `-r 3600 -m 10,5 -s 10
   `pgvector/pgvector:pg17` (1 ГБ), считает таблицы и строки, удаляет контейнер; журнал `~/remlab-backups/drill.log`.
   Первая репетиция 13.10: 17 таблиц, 3 с, 0 ошибок. Шаг `dev_checks` в `refresh_daily.sh` (`tools/ops/dev-checks.sh`)
   кладёт в дайджест: диск DEV ≥85 %, копии нет >48 ч, репетиция не прошла.
+- **Сбой 22–26.12 (Z101 Б3, 72aa1ba9b):** `backup-pull.sh` ходит на прод пользователем `backup`, а его там нет (имя занято системным Debian uid 34) —
+  5 ночей Permission denied, тревога fail-streak владельцу не дошла (разбор r8: `~/remlab-logs/T-20261221-servis-bot/bekap-razbor-r8.md`).
+  26.12 директор разово докачал 6 дампов (20, 22–26.12) root-ключом только на чтение (gzip -t ok). Постоянно: вариант А — пользователь
+  `remlab-backup` + rrsync на проде, `SSH_KEY` в крон (Z138, ждёт владельца); до того — ручная докачка или откат скрипта (вариант Б).
 
 ## DEV: диск (13.10; 20.10 — 292 ГБ; к 10.11 — 391 ГБ)
 20.10 диск растянут до 292 ГБ (по слову владельца, делал ведущий tamara), свободно ~62. До этого 94 % — `wave_guard`
@@ -403,3 +407,13 @@ DEV `GET /credits` через туннель (снаружи `/api/draft/credits
 - **Сменить ключ владельца, не потеряв коды партнёров:** 1) сначала `LK_CODE_KEY` = СТАРОЕ значение `TRIAL_OWN_KEY` (в `.env` прода и `stend.env`; переменная уже в `docker-compose.yml` и `infra/test-env/compose.yml`), перезапуск app; 2) проверить вход партнёра постоянным кодом; 3) только потом менять `TRIAL_OWN_KEY` и перезапускать. Если в обратном порядке — у всех партнёров перестанут подходить постоянные коды, пока владелец не выдаст новые.
 - Смена `TRIAL_OWN_KEY` всегда разлогинивает «Админ» и кабинет (cookie 12 ч подписаны ключом дела) — так и задумано: утёкший ключ должен обрывать входы. При первой выкладке с этой правкой все текущие cookie тоже слетают один раз (подписаны по-старому).
 - `LK_CODE_KEY` — секрет: ≥ 32 знаков, случайный (`openssl rand -hex 24`), в Telegram и журналы не печатать.
+
+## Выкладка с новыми именами env (26.12, Z134/Z130/Z120; перенесено из Tier 1 deployment.md 27.12)
+**Выкладка с новыми именами env (26.12, Z134/Z130/Z120):** `PARTNER_API`, `PARTNER_LIMIT_COPY_TO`, `PARTNER_QUEUE_MAX`, `PARTNER_QUEUE_PER_PARTNER`, `PARTNER_SECRET_KEY`, `PARTNER_SECRET_KEY_PREV`,
+`TRIAL_ACCESS_LOG`, `TRIAL_ACCESS_LOG_DAYS`, `TRIAL_ADMIN_KEY_HASH`, `TRIAL_KEY_SECRET`, `TRIAL_KEY_SECRET_PREV`, `TRIAL_WORKER_LEGACY` — в `docker-compose.yml` прода уже есть (`${ИМЯ:-}`, пусто = выключено), в app прода
+появятся при выкладке сами; значения в `/opt/remlab/.env` — только для включаемого и по слову владельца (`PARTNER_API=1`, ключи). До выкладки Г1 допускает их строкой `vremennye` в `infra/test-env/g1-isklyucheniya.json` (до 02.01.2027);
+после кнопки: снять свежий снимок env прода (README стенда), убрать строку из `vremennye`, переустановить файл Г1 в `/opt/remlab-test` (лист `stend-g1-ustanovka.sh`).
+
+## Перенесено из Tier 1 deployment.md (27.12)
+- Демо: `tools/scout/publish_demo.sh --rollback <метка>` (копии `demo.prev-*`); вне ночи всегда перевыпускает туры (придержать — Tier 2).
+- Правило для web-образа — исключением в `.dockerignore`, сторож `tools/ops/docker_context.py` (урок 674).

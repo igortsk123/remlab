@@ -8,7 +8,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-11-24
+last_verified: 2026-12-25
 review_after: "2027-01-08"
 ---
 

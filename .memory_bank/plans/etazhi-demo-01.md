@@ -2,7 +2,9 @@
 workstream: etazhi
 slug: etazhi-demo-01
 title: "Туры этажей до уровня демо — правки владельца 09.12 (TG 3908–3946)"
-status: in_progress
+status: partial
+pause_reason: "правки 09.12 частью сделаны; дальше /try этажей ведут задачи Z (устойчивость Z120, рамка Z44) — шапка plan-zadach.md"
+resume_trigger: "слово владельца по демо этажей или закрытие Z120"
 created: 2026-12-09
 updated: 2026-12-11
 importance: high

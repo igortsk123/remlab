@@ -8,7 +8,7 @@ importance: high
 source: _intake/session-scratch.md
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-11
+last_verified: 2026-12-25
 review_after: 2027-01-08
 ---
 
@@ -17,7 +17,7 @@ review_after: 2027-01-08
 План → стены → комнаты → мебель → фото; итог — `/demo` под план (ADR-0372). С 29.11 — `plans/try-skvoznoy-02.md`; ADR-0503…0526.
 
 ## По коду (подробно — Tier 2, § «Справка по коду»)
-- **Задание:** `app/try/page.tsx` → `POST /api/trial` → `trial_jobs` (`db/init/022-trial-jobs.sql` … 056; 056 — стадии verify/redraw второго прохода); лимиты ADR-0371.
+- **Задание:** `app/try/page.tsx` → `POST /api/trial` → `trial_jobs` (`db/init/0NN-trial-*.sql`, 022…078; 056 — verify/redraw); лимиты ADR-0371.
 - **Воркер DEV:** `tools/floorplan/worker.py`, юнит `remlab-trial-worker`; не берёт при < 3 ГБ, ≥ 2 ждущих в heavy-slot, прод не 200, сбоях подряд; стоп чтения — в коде main 97 % (TG 6251); выбор учёток — внешний `UCHETKI_RULES`.
   Снимок `voronka/ZHIVOY` — только чтение листа; стенд — тот же (`infra/test-env/stend-snimok.sh`).
   **Пул** (с 02.12): N заданий сразу, N = min((своб. ОЗУ − `TRIAL_MEM_MIN_GB`)/`TRIAL_POOL_MB_NA_LIST`,
