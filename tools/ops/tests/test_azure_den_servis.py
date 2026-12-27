@@ -1,4 +1,4 @@
-"""Z113: таблица «день × сервис» и серия ступени 25 000 (tools/azure/stupen/den_servis.py) — без сети и без ключей."""
+"""Z113: таблица «день × сервис» и серия ступени Microsoft for Startups (tools/azure/stupen/den_servis.py) — без сети и без ключей."""
 import json
 import os
 import sys
@@ -249,3 +249,18 @@ def test_main_pechataet_stroki_trevogi_v_vyvod():
     out = []
     assert D.main(['--state', '/nonexistent-z171', '--proba'], Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP'], [2.0, 20261226, 'GPT', 'GBP']]))), SUB, SEG, out.append) == 4
     assert any(x.startswith('❗ ') and 'только 1 из 10' in x for x in out)   # сторож в systemd берёт из вывода строки с ❗
+
+
+def test_stupen_rovno_nuzhno_vidov_eto_samaya_malaya_seriya():
+    ryad = {f's{i}': 20 - i for i in range(D.NUZHNO_SERVISOV)}       # ровно N видов, серии 20…11
+    assert D.stupen(ryad) == 20 - (D.NUZHNO_SERVISOV - 1)             # успех «ровно N» — не 0
+
+
+def test_tekst_ne_hvataet_rovno_odnogo_vida_stroka_est():
+    vidy = {f'S{i}': 2.0 for i in range(D.NUZHNO_SERVISOV - 1)}
+    t = tabl(d24=dict(vidy), d25=dict(vidy), d26=dict(vidy))
+    assert 'Не хватает сервисов: 1 (работает 9 из 10).' in D.tekst(t, VCH)
+
+
+def test_tekst_zagolovok_stupeni_ot_konstanty():
+    assert D.tekst({}, VCH).startswith(f'Ступень ({D.NUZHNO_SERVISOV} видов): серия 0 из 60')
