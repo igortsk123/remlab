@@ -52,7 +52,7 @@ def sessiya(put, ot, do):
                         por.append([ts] + p)
                 if ot <= ts <= do:
                     sh = U.SHAPKA.search(v)
-                    dir_ = bool(sh and sh[1] == 'директор')
+                    dir_ = bool(sh and sh[1].startswith('директор') and U.poruchenie(v)[0] == 'slovo')   # Z76-n31: «[директор → окно] …» без номера — тоже слово директора; с «Zn» за шапкой — бриф
                     # [служебное, стоп (только слово директора, в начале текста — не цитата), директор, уведомление фоновой команды]
                     ev.append([ts, 'v', int(sl), int(dir_ and not sl and bool(U.STOP.search(v[:300]))), int(dir_), int(sl and v.lstrip().startswith('<task-notification'))])
             elif t == 'assistant' and ot <= ts <= do:

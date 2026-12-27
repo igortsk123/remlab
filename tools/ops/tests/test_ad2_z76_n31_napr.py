@@ -71,6 +71,19 @@ def test_a_proverit_poruchenie_shapka_direktora_s_nomerom_brif():
         P.proverit_poruchenie('[директор → a1] без номера', novoe=True)
 
 
+def test_a_povtor_stop_pod_shapkoj_direktora_s_strelkoj(tmp_path):
+    """rabochie_povtor_uzel: «[директор → окно] стоп» — слово директора (событие «стоп»), а «[директор → окно] Zn · …» — бриф, не стоп."""
+    import json
+    src = os.path.join(os.path.dirname(R.__file__), 'rabochie_povtor_uzel.py')
+    ns = {'UZEL': open(os.path.join(os.path.dirname(R.__file__), 'rabochie_uzel.py'), encoding='utf-8').read(), '__name__': 'povtor_test'}
+    exec(compile(open(src, encoding='utf-8').read(), src, 'exec'), ns)      # noqa: S102 — код узла, как его запускает rabochie_povtor
+    f = tmp_path / 's.jsonl'
+    teksty = ['[директор → a3] стоп, до утра', '[директор → a3] Z167 · стоп-кадр задачи', '[директор] стоп', 'обычный ответ']
+    f.write_text('\n'.join(json.dumps({'type': 'user', 'timestamp': f'2026-12-27T10:0{k}:00Z', 'message': {'content': t}}) for k, t in enumerate(teksty)), encoding='utf-8')
+    v = [e for e in ns['sessiya'](str(f), '2026-12-27T00:00:00Z', '2026-12-27T23:00:00Z')['sob'] if e[1] == 'v']
+    assert [(e[3], e[4]) for e in v] == [(1, 1), (0, 0), (1, 1), (0, 0)]       # (стоп, директор)
+
+
 # ── lenta ──
 
 def test_b_lenta_brif_direktora_posle_papki_menyaet_zadachu_okna():
