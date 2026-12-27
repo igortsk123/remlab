@@ -75,6 +75,15 @@ def test_kontrakt_razmetka_a2_chistaya():
     assert err == [] and warn == [], (err, warn)
 
 
+def test_kontrakt_prinimaet_klyuch_part_id_kak_u_a2():
+    part, klass = razmetka()
+    a2 = [{'material_id': g['material_id'], 'part_id': g['part_ids']} for g in GRUPPY]             # gruppy.json a2: part_id (список)
+    err, warn = M.proverit_kontrakt(a2, part, n_granej_setki=1000, klass=klass)
+    assert err == [] and warn == [], (err, warn)
+    err, _ = M.proverit_kontrakt([{'material_id': 'tkan'}] + a2[1:], part)
+    assert any('part_ids' in e for e in err), err
+
+
 def test_kontrakt_drugaya_setka():
     part, _ = razmetka()
     err, _ = M.proverit_kontrakt(GRUPPY, part, n_granej_setki=999)

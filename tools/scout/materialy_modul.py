@@ -66,7 +66,7 @@ def proverit_kontrakt(gruppy: list[dict], part, n_granej_setki: int | None = Non
     material_po_chasti: dict[int, str] = {}
     vidennye = set()
     for g in gruppy or []:
-        mid, pids = g.get('material_id'), g.get('part_ids')
+        mid, pids = g.get('material_id'), g.get('part_ids', g.get('part_id'))          # a2 пишет part_id, задание владельца — part_ids
         if not isinstance(mid, str) or not mid:
             err.append(f'группа без material_id: {g!r:.80}')
             continue
