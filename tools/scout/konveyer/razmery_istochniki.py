@@ -40,7 +40,7 @@ def krovat(rol, *zapas) -> bool:
 _DLINNOE = re.compile(r'(?<!\w)(?:банкетк\w*|скамь\w*|скамейк\w*|диван\w*|тахт\w*|кушетк\w*|софа)(?!\w)')
 _ROLI_DLINNOGO = ('', 'диван', 'пуф', 'прихожая', 'обувница', 'кровать', 'кровать детская')
 OSI_PREDEL = 0.75       # расхождение пропорций модели и карточки: больше в ЛЮБОМ порядке — размер не сходится (то же число, что брак пропорций постановки)
-OSI_VYIGRYSH = 0.30     # высоту карточки меняем, только если другой порядок лучше на столько: шум формы порядок не переворачивает
+OSI_VYIGRYSH = 0.30     # высоту карточки меняем, только если другой порядок лучше на столько: шум формы порядок не переворачивает; то же — для порядка пары по полу (Z167-n9)
 
 
 def dlinnoe_sidenie(rol, name='') -> bool:
@@ -84,6 +84,12 @@ def osi_po_modeli(modeli: list, karta, rol='', name='') -> tuple[list | None, di
             return None, info
     elif dlinnoe:
         a, b = max(a, b), min(a, b)
+    else:                                                                      # прочие: порядок пары — по модели, а не «как в карточке» (Z167-n9: шкаф-купе 177×60 лежал в каталоге как 60×177)
+        pryamo = min(otkl(m, (a, k[vys], b)) for m in modeli)
+        obratno = min(otkl(m, (b, k[vys], a)) for m in modeli)
+        if pryamo - obratno >= OSI_VYIGRYSH:                                   # другой порядок лучше на порог — меняем; в пределах шума верим карточке
+            a, b = b, a
+            info['para_pomenyana'] = {'bylo': [b, a], 'otklonenie_bylo': round(pryamo, 3), 'otklonenie_stalo': round(obratno, 3)}
     return [a, k[vys], b], info
 
 

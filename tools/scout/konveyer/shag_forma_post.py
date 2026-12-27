@@ -50,15 +50,38 @@ def prigovor(h: dict) -> tuple[str, str]:
     return 'godna', ''
 
 
-def postavit(glb_syroy: str, dst: str, h: dict, card_sm) -> dict:
-    """Впечатать поворот постановки (нет его — сетка как есть) и размер карточки в покрашенную сетку; низ на y = 0, центр по x и z. → числа."""
+def ostanovka_po_razmeru(h: dict) -> bool:
+    """Постановка остановилась по размеру («размер не сходится ни в каком порядке»): поворота нет, карточка к модели не ложится."""
+    return any(str(x).startswith('размер:') for x in (h or {}).get('ne_provereno') or [])
+
+
+def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None) -> dict:
+    """Впечатать поворот постановки (нет его — сетка как есть) и размер карточки в покрашенную сетку; низ на y = 0, центр по x и z. → числа.
+    R задан (так зовёт шаг) — карточка форму НЕ маскирует (Z167-n9, владелец TG 6897): растяжка любой оси больше `post_rastyazhka_brak` ИЛИ постановка остановилась по размеру —
+    поосевую растяжку не делаем, ставим единым масштабом по высоте карточки (нет высоты — по среднему геометрическому мер); причина — в `rastyazhka_otkazana`.
+    Без R — как раньше (поосевая всегда): на этом стоят старые тесты постановки."""
     _, _, P = PS._libs()
     import mesh_rovno_razmer as RR
     M = np.asarray(h['M'], float) if h.get('M') is not None else np.eye(3)
     with tempfile.TemporaryDirectory(prefix='forma-post-') as td:
         flat, _cut = RR.flatten(glb_syroy, td)
         V = np.asarray(P.load(flat)[0], float) @ M.T
-        s = masshtaby(V.max(0) - V.min(0), card_sm)
+        gab = V.max(0) - V.min(0)
+        s = masshtaby(gab, card_sm)
+        otkaz = None
+        if R is not None:
+            sr0 = float(np.exp(np.log(s).mean()))
+            zhel = [round(100 * (x / sr0 - 1), 1) for x in s]
+            brak_pct = 100 * float(R.get('post_rastyazhka_brak', RASTYAZHKA_BRAK))
+            prich = None
+            if ostanovka_po_razmeru(h):
+                prich = 'постановка остановилась по размеру: карточка к модели не ложится'
+            elif max(abs(x) for x in zhel) > brak_pct:
+                prich = f'растяжка оси {max(zhel, key=abs):+.0f} % больше допуска {brak_pct:g} %'
+            if prich:
+                kv = (float(card_sm[1]) / 100.0 / max(float(gab[1]), 1e-9)) if card_sm and card_sm[1] else sr0
+                s = [kv, kv, kv]
+                otkaz = {'prichina': prich, 'zhelaemaya_pct': zhel, 'masshtab': 'единый по высоте карточки' if card_sm and card_sm[1] else 'единый по среднему мер'}
         M2 = np.diag(s) @ M
         V2 = V * s
         sdvig = -np.array([(V2[:, 0].min() + V2[:, 0].max()) / 2, V2[:, 1].min(), (V2[:, 2].min() + V2[:, 2].max()) / 2])
@@ -66,8 +89,11 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm) -> dict:
         P.bake(flat, tmp, M2, sdvig)
         shutil.copyfile(tmp, dst)
     sr = float(np.exp(np.log(s).mean()))
-    return {'povernuto_postanovkoj': h.get('M') is not None, 'gabarit_sm': [round(float(x) * 100, 1) for x in V2.max(0) - V2.min(0)],
-            'rastyazhka_osi_pct': [round(100 * (x / sr - 1), 1) for x in s]}
+    out = {'povernuto_postanovkoj': h.get('M') is not None, 'gabarit_sm': [round(float(x) * 100, 1) for x in V2.max(0) - V2.min(0)],
+           'rastyazhka_osi_pct': [round(100 * (x / sr - 1), 1) for x in s]}
+    if otkaz:
+        out['rastyazhka_otkazana'] = otkaz
+    return out
 
 
 def affinnoe(syroj: str, postavlen: str, dopusk_m: float = 1e-4):
@@ -94,6 +120,15 @@ def postavit_affinno(glb: str, dst: str, M2, sdvig) -> None:
         tmp = os.path.join(td, 'glb_postavlen.glb')
         P.bake(flat, tmp, np.asarray(M2, float), np.asarray(sdvig, float))
         shutil.copyfile(tmp, dst)
+
+
+def otkaz_v_polosu(polosa: str, why: str, ot: dict | None) -> tuple[str, str]:
+    """Растяжку по карточке не сделали (`postavit`: форма не той пропорции) — форма поставлена как есть единым масштабом: полоса «не проверено» с причиной, слово за человеком.
+    Брак твёрдого кода остаётся браком; «годна» и «глазом» здесь невозможны."""
+    if not ot or polosa == 'brak':
+        return polosa, why
+    chislo = ', '.join('%+.0f' % x for x in ot['zhelaemaya_pct'])
+    return 'ne_provereno', ((why + ' · ') if why else '') + f"не проверено: размер карточки не натянут на форму ({ot['prichina']}; по осям Ш·В·Г нужна растяжка {chislo} % — форма не той пропорции), модель поставлена {ot['masshtab']}"
 
 
 def proverki_formy(glb: str, rgba: str, kar: dict, R: dict) -> dict:
@@ -159,7 +194,8 @@ def proverka_razmerov(dst: str, card, kar: dict, chisla: dict, polosa: str, why:
         chisla['forma_razmery'] = {'oshibka': f'{type(e).__name__}: {str(e)[:120]}'}
     if frz is not None:
         chisla['forma_razmery'] = {k: frz[k] for k in ('primenimo', 'ok', 'chisla')}
-    p, tekst = prigovor_razmerov(chisla.get('rastyazhka_osi_pct'), frz, R)
+    zhel = (chisla.get('rastyazhka_otkazana') or {}).get('zhelaemaya_pct')           # растяжку не сделали (Z167-n9) — приговор судит ту, что понадобилась бы: форма не той пропорции
+    p, tekst = prigovor_razmerov(zhel or chisla.get('rastyazhka_osi_pct'), frz, R)
     chisla['razmery_polosa'] = p or 'godna'
     if p == 'brak':
         return 'brak', tekst + (' · ' + why if why else '')
@@ -207,9 +243,12 @@ def run(tovar, kontekst):
     chisla = {'polosa': polosa, 'karta_sm': card, 'rol': kar['role'], 'prichiny_kody': sorted({p['kod'] for p in h.get('prichiny') or []}),
               'zametki': h.get('zametki') or [], 'shagi_postanovki': h.get('shagi') or {}}
     try:
-        chisla.update(postavit(src, dst, h, card))
+        card = h.get('karta_sm') or card                              # числа карточки, расставленные постановкой по осям модели (3а), — их и ставим; Z167-n9
+        chisla['karta_sm'] = card
+        chisla.update(postavit(src, dst, h, card, R))
     except Exception as e:  # noqa: BLE001
         return K.ne_provereno(f'сырой файл не поставлен: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 2))
+    polosa, why = otkaz_v_polosu(polosa, why, chisla.get('rastyazhka_otkazana'))
     chisla['forma_check'] = proverki_formy(dst, rgba, kar, R)
     polosa, why = s_proverkami(polosa, why, chisla['forma_check'])
     if (getattr(kontekst, 'dop', None) or {}).get('forma_razmery_v_post'):       # круг 1 Astra: размеры и растяжка — до покраски, брак кодом (ключ dop k6/k6t)

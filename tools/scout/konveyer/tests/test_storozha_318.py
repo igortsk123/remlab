@@ -81,7 +81,7 @@ def test_k2_reshaet_glaz_na_proverke_a_ne_brak(tmp_path, monkeypatch, postanovka
     monkeypatch.setattr(FP.KD, 'est', lambda t: False)
     monkeypatch.setattr(FP.F, 'kartochka', lambda t, k: {'role': 'sofa', 'name': 'x', 'card_cm': [200, 80, 90], 'params': {}})
     monkeypatch.setattr(FP.PS, 'postanovka', lambda *a, **kw: dict(postanovka))
-    monkeypatch.setattr(FP, 'postavit', lambda src, dst, h, card: _glb(dst) and {})
+    monkeypatch.setattr(FP, 'postavit', lambda src, dst, h, card, R=None: _glb(dst) and {})
     monkeypatch.setattr(FP, 'proverki_formy', lambda *a: {'itog': 'ok', 'prichiny': [], 'ne_provereno': []})
     d, gen = _konvejer(tmp_path / 'progon', 'shagi-k2.json', {'forma': FP.run})
     assert (d['itog']['status'] == 'ne_gotovo') is brak, d['itog']

@@ -76,9 +76,13 @@ def test_glubina_055_ot_kartochki_brak_do_kraski(tmp_path, stend):
 
 
 def test_bez_klyucha_prezhnee_povedenie(tmp_path, stend):
+    """Без ключа приговора размеров (`forma_razmery_v_post`) браком по размерам не ставим — прежнее; но форму не маскируем (Z167-n9): глубина 0,55 от нужной растяжку не получает,
+    модель — единым масштабом по высоте, полоса «не проверено» с причиной (раньше выходила «годной», вытянутой в глубину)."""
     stend('тумба', [200, 100, 50])
     rez = _run(_tovar(tmp_path, (1.0, 0.5, 0.1375)), tmp_path)
-    assert rez.status == 'proshla' and 'razmery_polosa' not in rez.chisla and 'forma_razmery' not in rez.chisla
+    assert 'razmery_polosa' not in rez.chisla and 'forma_razmery' not in rez.chisla
+    assert rez.status == 'ne_proshla' and rez.prichina.startswith('не проверено') and 'rastyazhka_otkazana' in rez.chisla and rez.chisla['polosa'] == 'ne_provereno', rez.prichina
+    assert rez.chisla['rastyazhka_osi_pct'] == pytest.approx([0.0, 0.0, 0.0], abs=0.2)
 
 
 def test_godnaya_korobka_prohodit(tmp_path, stend):
@@ -116,3 +120,25 @@ def test_k6t_klyuch_vklyuchen_k2_k6_net():
             return json.load(fh).get('dop') or {}
     assert dop('shagi-k6t.json').get('forma_razmery_v_post') is True
     assert all('forma_razmery_v_post' not in dop(f) for f in ('shagi-k6.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json', 'shagi-k5.json'))
+
+
+# ── Z167-n9 сквозь шаг: карточка, расставленная постановкой, и стоп по размеру ────────────────────────────────
+def test_run_beret_kartu_ot_postanovki(tmp_path, stend, monkeypatch):
+    """Постановка расставила числа карточки по осям модели (шкаф 177×60 лежал в каталоге как 60×177): `postavit` ставит ИХ, а не исходные — растяжки нет."""
+    stend('шкаф', [60, 220, 177])
+    monkeypatch.setattr(FP.PS, 'postanovka', lambda *a, **k: {'status': 'godna', 'prichiny': [], 'ne_provereno': [], 'M': np.eye(3), 'karta_sm': [177.0, 220.0, 60.0]})
+    rez = _run(_tovar(tmp_path, (1.742, 1.968, 0.535)), tmp_path)
+    assert rez.chisla['karta_sm'] == [177.0, 220.0, 60.0] and 'rastyazhka_otkazana' not in rez.chisla, rez.chisla
+    assert max(abs(x) for x in rez.chisla['rastyazhka_osi_pct']) < 15 and rez.status == 'proshla', rez.prichina
+
+
+def test_run_postanovka_stop_po_razmeru_ne_maskiruet(tmp_path, stend, monkeypatch):
+    """Постановка остановилась «размер не сходится»: форма — единым масштабом, полоса «не проверено» с причиной в паспорте."""
+    stend('кровать', [213, 87, 107])
+    monkeypatch.setattr(FP.PS, 'postanovka', lambda *a, **k: {'status': 'ne_provereno', 'prichiny': [], 'M': None,
+                                                              'ne_provereno': ['размер: размер не сходится: карточка 213×87×107 см не ложится на модель (расхождение пропорций 76 %)']})
+    rez = _run(_tovar(tmp_path, (1.64, 0.752, 1.971)), tmp_path)
+    assert rez.chisla['polosa'] == 'ne_provereno' and 'остановилась по размеру' in rez.chisla['rastyazhka_otkazana']['prichina'], rez.chisla
+    assert rez.chisla['rastyazhka_osi_pct'] == pytest.approx([0.0, 0.0, 0.0], abs=0.2) and rez.status == 'ne_proshla'
+    assert 'не проверено' in rez.prichina and os.path.isfile(rez.vyhod['glb_forma'])
+
