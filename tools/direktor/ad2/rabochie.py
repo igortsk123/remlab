@@ -170,13 +170,15 @@ def papki_reestra(zz):
 
 def lenta(poruch, papki, kvit=()):
     """Поручения сессии по времени → [(ts, задача|None, основание)]: задача, действующая С этого времени.
-    kvit — [(ts, Z)] квитанции ПРИНЯЛ этой сессии: после квитанции чужие упоминания (слово директора, папка) задачу окна не меняют — только новый бриф с номером."""
-    out, cur, po_kvit = [], None, False
+    kvit — [(ts, Z)] квитанции ПРИНЯЛ этой сессии: после квитанции чужие упоминания (слово директора, папка) задачу окна не меняют — только новый бриф с номером.
+    Z176 (8 ложных тревог 27.12: окна a2/a3/a5/a7, r12 «работают над Z163/Z165» по папке): последний ЯВНЫЙ номер — «[директор → aN] Zn …» или квитанция — главнее папки; слово/упоминание
+    с папкой реестра, но без номера задачу окна не меняет (меняет только новый бриф — с номером, либо бриф без номера с папкой, это новая задача по папке)."""
+    out, cur, po_kvit, yavno = [], None, False, False
     eh = [(ts, vid, z, pp) for ts, vid, z, pp in poruch] + [(ts, 'kvit', z, []) for ts, z in kvit]
     for ts, vid, z, pp in sorted(eh, key=lambda x: ((x[0] or ''), x[1] == 'kvit')):
         pz = next((papki[p] for p in pp if p in papki), None)
         if vid == 'kvit':
-            cur, osn, po_kvit = z, 'kvitanciya', True
+            cur, osn, po_kvit, yavno = z, 'kvitanciya', True, True
             out.append((ts or '', cur, osn))
             continue
         if po_kvit and vid in ('slovo', 'papka'):
@@ -185,11 +187,13 @@ def lenta(poruch, papki, kvit=()):
         if vid in ('brif', 'rol'):
             po_kvit = False
         if z:
-            cur, osn = z, 'nomer'
+            cur, osn, yavno = z, 'nomer', True
+        elif pz and yavno and cur and vid in ('slovo', 'papka'):
+            osn = 'prezhnee'                        # Z176: явный номер главнее папки — упоминание папки в слове директора/чужом сообщении задачу окна не переносит
         elif pz:
-            cur, osn = pz, 'papka'
+            cur, osn, yavno = pz, 'papka', False
         elif vid in ('brif', 'rol'):
-            cur, osn = None, 'net_nomera'          # новый бриф (в том числе «приёмка»/«помощь») без номера — задачу не угадываем (r7 25.12)
+            cur, osn, yavno = None, 'net_nomera', False          # новый бриф (в том числе «приёмка»/«помощь») без номера — задачу не угадываем (r7 25.12)
         else:
             osn = 'prezhnee' if cur else 'net_nomera'   # слово директора без номера — продолжение прежней
         out.append((ts or '', cur, osn))

@@ -408,7 +408,7 @@ def test_poruchenie_метка_роли(tekst, ozhid):
 def test_lenta_квитанция_главнее_чужих_упоминаний_но_новый_бриф_с_номером_главнее_квитанции():
     pz = [('t1', 'brif', 'Z122', []), ('t3', 'slovo', 'Z101', []), ('t4', 'papka', None, ['T-1-a']), ('t6', 'brif', 'Z5', []), ('t7', 'slovo', 'Z9', [])]
     papki = {'T-1-a': 'Z77'}
-    assert R.lenta(pz, papki) == [('t1', 'Z122', 'nomer'), ('t3', 'Z101', 'nomer'), ('t4', 'Z77', 'papka'), ('t6', 'Z5', 'nomer'), ('t7', 'Z9', 'nomer')]     # без квитанции — как раньше
+    assert R.lenta(pz, papki) == [('t1', 'Z122', 'nomer'), ('t3', 'Z101', 'nomer'), ('t4', 'Z101', 'prezhnee'), ('t6', 'Z5', 'nomer'), ('t7', 'Z9', 'nomer')]     # без квитанции: явный номер Z101 главнее папки (Z176); раньше t4 → Z77 по папке
     assert R.lenta(pz, papki, [('t2', 'Z122')]) == [('t1', 'Z122', 'nomer'), ('t2', 'Z122', 'kvitanciya'), ('t3', 'Z122', 'kvitanciya'), ('t4', 'Z122', 'kvitanciya'),
                                                     ('t6', 'Z5', 'nomer'), ('t7', 'Z9', 'nomer')]
 
