@@ -180,6 +180,73 @@ def test_sluzhba_foto_otkroet_avif_i_webp_cherez_sovmestnuyu_kopiyu():
         assert 'KHR_texture_basisu' in MR.pochemu_ne_otkroetsya(p)
 
 
+# ── добавка приёмки a4 (дыры, найденные его мутантами и пробой) ────────────────────────────────────────
+def test_perepakovka_dvigaet_obychnye_bufferview_posle_kartinki():
+    import io  # noqa: F401
+    g = F.glb_png(192)
+    js, binb = GT.razobrat(g)
+    hvost = bytes(range(100))
+    js['bufferViews'].append({'buffer': 0, 'byteOffset': len(binb), 'byteLength': len(hvost)})   # обычный bufferView ПОСЛЕ картинки
+    g2 = GT.sobrat(js, binb + hvost)
+    out = GT.s_kartinkoj(g2, F.kodirovat(F.kartinka(192), 'AVIF'), GT.AVIF)
+    js3, bin3 = GT.razobrat(out)
+    bv = js3['bufferViews'][-1]
+    assert bin3[bv['byteOffset']: bv['byteOffset'] + bv['byteLength']] == hvost, 'хвост уехал вместе с новой длиной картинки'
+    im = js3['images'][GT.istochnik(js3['textures'][0])]
+    assert GT.format_po_bajtam(GT.bajty_kartinki(im, js3, bin3)) == 'avif'
+
+
+def test_sovmestnaya_kopiya_sohranyaet_alfu():
+    import io
+    from PIL import Image
+    im = F.kartinka(96).convert('RGBA')
+    im.putalpha(Image.linear_gradient('L').resize((96, 96)))
+    b = io.BytesIO()
+    im.save(b, 'AVIF', quality=90, speed=8)
+    out = GT.sovmestnaya_kopiya(GT.s_kartinkoj(F.glb_png(96), b.getvalue(), GT.AVIF))
+    js, binb = GT.razobrat(out)
+    pic = Image.open(io.BytesIO(GT.bajty_kartinki(js['images'][GT.istochnik(js['textures'][0])], js, binb)))
+    assert pic.mode == 'RGBA', 'прозрачность не потеряна'
+
+
+def test_sluzhba_foto_avif_v_upakovannom_meshopt_glb():
+    """Боевой случай: GLB после gltfpack (EXT_meshopt_compression) + AVIF-картинка → `chitaemyj` отдаёт то, что читает trimesh."""
+    import subprocess
+    import trimesh
+    import mesh_render as MR
+    exe = MR.gltfpack_put()
+    assert exe, 'gltfpack нужен (CI ставит ustanovit_gltfpack.py)'
+    with remlab_tmp.tmpdir('n21-meshopt-') as td:
+        a, pk = os.path.join(td, 'a.glb'), os.path.join(td, 'p.glb')
+        open(a, 'wb').write(F.glb_png(192))
+        r = subprocess.run([exe, '-i', a, '-o', pk, '-cc'], capture_output=True, text=True)
+        assert r.returncode == 0 and os.path.isfile(pk), r.stderr[-200:]
+        pack = open(pk, 'rb').read()
+        assert 'EXT_meshopt_compression' in (GT.razobrat(pack)[0].get('extensionsUsed') or [])
+        q = os.path.join(td, 'q.glb')
+        open(q, 'wb').write(GT.s_kartinkoj(pack, F.kodirovat(F.kartinka(192), 'AVIF'), GT.AVIF))
+        with MR.chitaemyj(q) as path:
+            sc = trimesh.load(path, force='scene')
+            assert sum(len(g.faces) for g in sc.geometry.values()) == 2
+
+
+def test_tyomnaya_zaglushka_avif_modeli_idyot_po_lestnice_a_ne_kak_est():
+    """ДЕФЕКТ (a4): stub_source убирал текстуры, а extensionsUsed/Required с EXT_texture_avif оставались → build_light клал заглушку «как есть», без лестницы."""
+    sys.path.insert(0, os.path.join(HERE, '..', '..', 'assets'))
+    import runtime_mesh as RM
+    stub = RM.stub_source(F.glb_avif(192), [0.1, 0.1, 0.1])
+    js, _ = GT.razobrat(stub)
+    assert not js.get('textures')
+    assert GT.AVIF not in (js.get('extensionsUsed') or []) and GT.AVIF not in (js.get('extensionsRequired') or []), 'расширение без текстур не остаётся'
+    assert not GT.est_avif_webp(js)
+    # и сама проверка живых текстур: старое объявление без текстур (чужой файл) — тоже не «AVIF-модель»
+    js['extensionsUsed'], js['extensionsRequired'] = [GT.AVIF], [GT.AVIF]
+    stale = GT.sobrat(js, GT.razobrat(stub)[1])
+    with remlab_tmp.tmpdir('n21-stub-') as td:
+        res = RM.build_light(stale, os.path.join(td, 'x.glb'), 1024, 82, 0.0, False, RM.weight_rule())
+    assert res['how'] != 'AVIF/WebP: как есть', res['how']
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
 
 if __name__ == '__main__':

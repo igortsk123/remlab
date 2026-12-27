@@ -176,7 +176,18 @@ def _snyat_rasshirenie(js: dict, names: tuple) -> None:
 
 
 def est_avif_webp(js: dict) -> bool:
+    """Есть ли ЖИВАЯ текстура в AVIF/WebP (по самим текстурам, не по спискам расширений: заглушка без текстур со старым extensionsRequired — не AVIF-модель)."""
+    return any(set(t.get('extensions') or ()) & set(NASHI) for t in js.get('textures') or [])
+
+
+def zayavleno_avif_webp(js: dict) -> bool:
+    """AVIF/WebP заявлено в extensionsUsed/Required (даже если текстур уже нет) — совместимая копия такие объявления чистит."""
     return bool(set(js.get('extensionsUsed') or []) & set(NASHI)) or bool(set(js.get('extensionsRequired') or []) & set(NASHI))
+
+
+def snyat_rasshireniya_bez_tekstur(js: dict) -> None:
+    """После правки текстур: AVIF/WebP/basisu, которых не использует ни одна текстура, — из extensionsUsed/Required."""
+    _snyat_rasshirenie(js, (BASISU, *NASHI))
 
 
 def sovmestnaya_kopiya(data: bytes) -> bytes:
@@ -185,7 +196,7 @@ def sovmestnaya_kopiya(data: bytes) -> bytes:
     js, binb0 = razobrat(data)
     texs = js.get('textures') or []
     todo = [t for t in texs if rasshirenie_tekstury(t)]
-    if not todo and not est_avif_webp(js):
+    if not todo and not zayavleno_avif_webp(js):
         return data
     from PIL import Image
     binb, sdelano = bytearray(binb0), {}

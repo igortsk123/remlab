@@ -706,6 +706,7 @@ def stub_source(src: bytes, rgb: list) -> bytes:
         pbr = m.setdefault("pbrMetallicRoughness", {})
         pbr["baseColorFactor"] = [float(rgb[0]), float(rgb[1]), float(rgb[2]), 1.0]
     js["textures"], js["images"] = [], []
+    _gt().snyat_rasshireniya_bez_tekstur(js)        # текстур нет — расширений AVIF/WebP/basisu в extensionsUsed/Required быть не должно
     return write_glb(js, bin_chunk)
 
 
