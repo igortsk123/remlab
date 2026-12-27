@@ -54,6 +54,9 @@ def ploshchadka(monkeypatch, tmp_path):
     ssh = PD.FakeSSHMulti(c)
     PD.FakeGW.stoit, PD.FakeGW.bases = False, []
     papka = str(tmp_path / 'clore')
+    os.makedirs(papka, exist_ok=True)
+    with open(os.path.join(papka, 'belyj-spisok.txt'), 'w', encoding='utf-8') as f:     # Clore — только белый список (владелец TG 6732): серверы подмены 7–10 — «белые»
+        f.write(''.join(f'{s["id"]}\t27.12\tподмена\n' for s in c.servers))
     komandy, kody = [], []
 
     def zapusk(cmd, log, env, cwd):

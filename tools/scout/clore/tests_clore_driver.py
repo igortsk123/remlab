@@ -24,6 +24,14 @@ import remlab_tmp  # noqa: E402
 remlab_tmp.use('tests_clore_driver')
 import clore_api as CA  # noqa: E402
 import clore_driver as D  # noqa: E402
+
+# Старые сценарии отбора проверяют сортировку и фильтры на небелых серверах: им нужна настройка tolko_belye=false. Боевое значение — true (владелец TG 6732),
+# его и замок `create_order` держит tests_clore_tolko_belye.py.
+import json as _json  # noqa: E402
+_nast = _json.load(open(D.NASTROJKI, encoding='utf-8'))
+D.NASTROJKI = os.path.join(tempfile.mkdtemp(prefix='nast-'), 'clore.json')
+with open(D.NASTROJKI, 'w', encoding='utf-8') as _f:
+    _json.dump({**_nast, 'tolko_belye': False}, _f)
 from podmena import BaseMG, Chasy, FakeClore, FakeGW, FakeSSH, FakeSSHMulti, server  # noqa: E402
 import trellis_trial as T  # noqa: E402
 
@@ -118,9 +126,9 @@ ok('общий белый список (.txt, пишут руками) тоже 
 ok('белый не отсеивается по рейтингу и входу, а предел цены — как у всех', D.vybrat_server([dict(server(2, cena=10, down=50), rating={'cnt': 0, 'avg': 1.0})], papka=obshchiy)['id'] == 2
    and D.vybrat_server([server(2, cena=99)], 1.0, papka=obshchiy) is None and D.vybrat_server([server(9, cena=10, down=50)], papka=obshchiy) is None)
 bylo_tolko = D.NASTROJKI
-with open(bylo_tolko, encoding='utf-8') as f:
+with open(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'clore.json')), encoding='utf-8') as f:     # настоящий файл, не копия для старых сценариев
     boevye = json.load(f)
-ok('боевое значение tolko_belye — false (включает только владелец)', boevye['tolko_belye'] is False)
+ok('боевое значение tolko_belye — true (владелец TG 6732: Clore только из белого списка)', boevye['tolko_belye'] is True)
 D.NASTROJKI = os.path.join(tempfile.mkdtemp(prefix='cd-'), 'clore.json')
 with open(D.NASTROJKI, 'w', encoding='utf-8') as f:
     json.dump(dict(boevye, tolko_belye=True), f)
@@ -132,7 +140,7 @@ with open(D.NASTROJKI, 'w', encoding='utf-8') as f:
 ok('значение строкой — не принимаем: действуют прежние настройки (только белые)', D.nastrojki()['tolko_belye'] is True)
 D.NASTROJKI = bylo_tolko
 os.environ[D.SREDA_TOLKO_BELYE] = '1'
-ok('среда CLORE_TOLKO_BELYE=1: в этом прогоне только белые, хотя в файле false', D.nastrojki()['tolko_belye'] is True and boevye['tolko_belye'] is False)
+ok('среда CLORE_TOLKO_BELYE=1: в этом прогоне только белые, хотя в файле false', D.nastrojki()['tolko_belye'] is True and json.load(open(bylo_tolko, encoding='utf-8'))['tolko_belye'] is False)
 os.environ[D.SREDA_TOLKO_BELYE] = '0'
 D.NASTROJKI = os.path.join(tempfile.mkdtemp(prefix='cd-'), 'clore.json')
 with open(D.NASTROJKI, 'w', encoding='utf-8') as f:

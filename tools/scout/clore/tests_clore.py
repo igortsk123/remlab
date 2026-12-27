@@ -67,9 +67,14 @@ class Clk:
         self.t += s
 
 
+BELYE_PAPKA = tempfile.mkdtemp(prefix='cl-belye-')
+with open(os.path.join(BELYE_PAPKA, 'belyj-spisok.txt'), 'w', encoding='utf-8') as _f:
+    _f.write('5\t27.12\tтест\n')      # сервер из _proba; остальные для create_order — чужие (замок: tests_clore_tolko_belye.py)
+
+
 def klient(fake, clk=None):
     clk = clk or Clk()
-    return CA.Clore(KEY, transport=fake, sleep=clk.sleep, clock=clk), clk
+    return CA.Clore(KEY, transport=fake, sleep=clk.sleep, clock=clk, papka_spiskov=BELYE_PAPKA), clk
 
 
 def test_klyuch_ne_svetitsya():
@@ -93,9 +98,9 @@ def test_kod5_povtor_i_pauzy():
 
 def test_pauza_create_order_5s():
     fake, clk = Fake(), Clk()
-    c = CA.Clore(KEY, transport=fake, sleep=clk.sleep, clock=clk)
-    c.create_order({}); t = clk.t
-    c.create_order({})
+    c = CA.Clore(KEY, transport=fake, sleep=clk.sleep, clock=clk, papka_spiskov=BELYE_PAPKA)
+    c.create_order({'renting_server': 5}); t = clk.t
+    c.create_order({'renting_server': 5})
     assert clk.t - t >= 5.0
 
 

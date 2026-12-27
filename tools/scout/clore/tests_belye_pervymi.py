@@ -36,9 +36,9 @@ ok('белая 4090 свободна — берётся, хотя чужая 509
 ok('несколько мест (n=3): есть свободная белая — только она, чужих рядом нет',
    [s['id'] for s in D.vybrat_servery([chuzhaya_5090, server(2, price=6), belaya_4090], 3, papka=spiski)] == [7])
 ok('две свободные белые — обе, чужих нет', sorted(s['id'] for s in D.vybrat_servery([chuzhaya_5090, belaya_4090, server(8, price=11)], 3, papka=spiski)) == [7, 8])
-ok('белая занята — берутся чужие как раньше', [s['id'] for s in D.vybrat_servery([chuzhaya_5090, dict(belaya_4090, rented=True)], 3, papka=spiski)] == [1])
+ok('белая занята — чужие НЕ берутся (владелец TG 6732: «нет белой — значит нет»)', D.vybrat_servery([chuzhaya_5090, dict(belaya_4090, rented=True)], 3, papka=spiski) == [])
 ok('карту просили явно — белая другой карты не берётся', D.vybrat_server([belaya_4090], gpu='1x NVIDIA GeForce RTX 5090', papka=spiski) is None)
 ok('не белая 4090 по-прежнему отсекается по карте', D.vybrat_server([server(5, gpu=KARTA_4090)], papka=pusto) is None)
-ok('белой нет в списке — отбор как раньше: берётся любая подходящая', D.vybrat_server([chuzhaya_5090], papka=pusto)['id'] == 1)
+ok('белых в списке нет — не берём никого (по умолчанию только белые)', D.vybrat_server([chuzhaya_5090], papka=pusto) is None)
 print(f'проверок {bylo}, ошибок {oshibok}')
 sys.exit(1 if oshibok else 0)

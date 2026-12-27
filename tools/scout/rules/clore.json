@@ -19,7 +19,7 @@
  "otzyvov_min": 0,
  "vhod_min_mbit": 100,
  "belyj_do_min": 10,
- "tolko_belye": false,
+ "tolko_belye": true,
  "arenda_max_ch": 12,
  "cuda_min": 12.8,
  "karta": "1x NVIDIA GeForce RTX 5090",

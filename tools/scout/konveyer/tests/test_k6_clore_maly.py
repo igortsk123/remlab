@@ -408,8 +408,16 @@ def test_porog_vhoda_k6_clore_otbiraet_medlennye_mashiny(tmp_path):
     assert 22.6 * 2 ** 30 * 8 / (330 * 1e6) / 60 < 10.0 and 22.6 * 2 ** 30 * 8 / (134 * 1e6) / 60 > 15.0
     sp = [_server(1, 134), _server(2, 331), _server(3, 560), _server(4, 120)]
     papka = str(tmp_path)
-    obshchij = sorted(s['id'] for s in D.vybrat_servery(sp, 9, papka=papka))
-    strogij = sorted(s['id'] for s in D.vybrat_servery(sp, 9, papka=papka, vhod_min_mbit=n['k6_clore']['vhod_min_mbit']))
+    # порог входа отсеивает НЕбелые (белый проверен работой и не отсеивается); боевое tolko_belye=true (владелец TG 6732) его скрыло бы — отбор по порогу смотрим на копии настроек с false
+    boevye_nast = D.NASTROJKI
+    D.NASTROJKI = os.path.join(papka, 'clore-nast.json')
+    with open(D.NASTROJKI, 'w', encoding='utf-8') as f:
+        json.dump(dict(json.load(open(boevye_nast, encoding='utf-8')), tolko_belye=False), f)
+    try:
+        obshchij = sorted(s['id'] for s in D.vybrat_servery(sp, 9, papka=papka))
+        strogij = sorted(s['id'] for s in D.vybrat_servery(sp, 9, papka=papka, vhod_min_mbit=n['k6_clore']['vhod_min_mbit']))
+    finally:
+        D.NASTROJKI = boevye_nast
     assert strogij == [2, 3] and set(strogij) < set(obshchij), (obshchij, strogij)
     try:
         D._k6_clore({**n['k6_clore'], 'vhod_min_mbit': 0})

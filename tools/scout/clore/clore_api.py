@@ -96,8 +96,9 @@ def _http(method: str, url: str, headers: dict, body, timeout: int):
 
 
 class Clore:
-    def __init__(self, key: str, transport=None, sleep=time.sleep, clock=time.time, min_gap_s: float = 1.1, order_gap_s: float = 5.2):
+    def __init__(self, key: str, transport=None, sleep=time.sleep, clock=time.time, min_gap_s: float = 1.1, order_gap_s: float = 5.2, papka_spiskov: str = PAPKA_SPISKOV):
         self._key, self.transport, self.sleep, self.clock = key, transport or _http, sleep, clock
+        self.papka_spiskov = papka_spiskov                                    # где белый/чёрный списки и карантин: замок `create_order` читает их КАЖДЫЙ раз
         self.min_gap_s, self.order_gap_s, self._last, self._last_order = min_gap_s, order_gap_s, 0.0, 0.0
         self.otmena_fayl, self.otmena_zhurnal = OTMENA_RAZRESHENA, OTMENA_ZHURNAL
 
@@ -107,6 +108,10 @@ class Clore:
     def call(self, method: str, path: str, body=None, timeout: int = 60, retries: int = 4, _otmena=None) -> dict:
         """Один вызов с паузой между запросами и повтором при коде 5 / HTTP 429. Ответ с code != 0 → CloreError (без ключа в тексте).
         `cancel_order` — только через `Clore.cancel_order` (правила отмены там)."""
+        if path == 'create_order':                                            # Z163 (владелец TG 6732): заказ ТОЛЬКО на белый сервер; чужой, чёрный, карантин, без номера — отказ ДО сети
+            otkaz = self.ne_belyj(body)
+            if otkaz:
+                raise CloreError(f'create_order: {otkaz}')
         if path == 'cancel_order' and _otmena is not _OTMENA:
             self._zhurnal_otmeny('ОТКАЗ', (body or {}).get('id'), 'прямой call', '<-'.join(str(x) for x in _vyzov(2)))
             raise CloreError(f'cancel_order: {OTMENA_OTKAZ} (прямой вызов call)')
@@ -131,6 +136,22 @@ class Clore:
                 raise CloreError(f'{path}: HTTP {code} code {d.get("code")} {d.get("error", "")}'[:300])
             return d
         raise CloreError(f'{path}: лимит запросов, {retries} повторов')
+
+    def ne_belyj(self, body) -> str | None:
+        """Причина отказа в заказе или None, если сервер белый и не в чёрном/карантине. «Нет белой» = не заказываем (владелец 27.12 TG 6732: «бери только из белого списка, если там нет — значит нет»).
+        Единый замок для драйвера, проб (`clore_proba`), `belye-30min` и ручных скриптов: идут через `Clore.call`. Обойти — только правкой самого белого списка."""
+        sid = (body or {}).get('renting_server') if isinstance(body, dict) else None
+        try:
+            sid = int(sid)
+        except (TypeError, ValueError):
+            return 'нет белой: в заказе нет номера сервера — не заказываю'
+        if sid in chernyj_spisok(self.papka_spiskov):
+            return f'нет белой: сервер {sid} в чёрном списке — не заказываю'
+        if sid in karantin_spisok(self.papka_spiskov):
+            return f'нет белой: сервер {sid} в карантине — не заказываю'
+        if sid not in belyj_spisok(self.papka_spiskov):
+            return f'нет белой: сервер {sid} не в белом списке — чужих не заказываю (владелец TG 6732)'
+        return None
 
     def wallets(self) -> dict:
         return {w['name']: w.get('balance') for w in self.call('GET', 'wallets').get('wallets', [])}

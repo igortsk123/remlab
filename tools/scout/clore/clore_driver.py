@@ -147,7 +147,7 @@ def nastrojki() -> dict:
     try:
         with open(NASTROJKI, encoding='utf-8') as f:
             d = json.load(f)
-        tolko = d.get('tolko_belye', False)
+        tolko = d.get('tolko_belye', True)                                   # по умолчанию ТОЛЬКО белые (владелец TG 6732); снять можно лишь явным false в rules/clore.json — а create_order всё равно пустит только белый (clore_api.ne_belyj)
         if not isinstance(tolko, bool):                                      # "true" строкой не должно молча снять ограничение
             raise ValueError('tolko_belye — только true или false')
         tolko = tolko or os.environ.get(SREDA_TOLKO_BELYE) == '1'            # среда только ужесточает: снять «только белые» она не может
@@ -401,7 +401,7 @@ def vybrat_servery(servers: list, n: int, cena_max_h: float | None = None, gpu: 
 
 def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA, *, obraz_gib: float | None = None,
                   za_min: float | None = None, vhod_min_mbit: float | None = None, tolko_belye: bool | None = None) -> dict | None:
-    """Лучший один сервер — первый из `vybrat_servery`. `tolko_belye` — своё значение вместо общей настройки (фото-машина: только белый список)."""
+    """Лучший один сервер — первый из `vybrat_servery` (по умолчанию только белые — настройка `tolko_belye`, владелец TG 6732). `tolko_belye` — своё значение вместо общей настройки (фото-машина: только белый список)."""
     return next(iter(vybrat_servery(servers, 1, cena_max_h, gpu, papka, obraz_gib=obraz_gib, za_min=za_min, vhod_min_mbit=vhod_min_mbit, tolko_belye=tolko_belye)), None)
 
 
@@ -414,7 +414,7 @@ def uspeet_skachat(server: dict, obraz_gib: float | None, za_min: float | None) 
 
 
 def net_mashiny() -> str:
-    return 'подходящей машины нет' + (' (настройка tolko_belye: берём только белый список)' if nastrojki()['tolko_belye'] else '')
+    return 'подходящей машины нет' + (' — нет белой (настройка tolko_belye: берём только белый список, чужих не заказываем; владелец TG 6732)' if nastrojki()['tolko_belye'] else '')
 
 
 def proverit_env(env: dict) -> None:

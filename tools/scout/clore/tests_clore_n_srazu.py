@@ -14,6 +14,14 @@ import remlab_tmp  # noqa: E402
 
 remlab_tmp.use('tests_clore_n_srazu')
 from tools.scout.clore import clore_driver as D  # noqa: E402
+
+# Старые сценарии отбора проверяют сортировку и фильтры на небелых серверах: им нужна настройка tolko_belye=false. Боевое значение — true (владелец TG 6732),
+# его и замок `create_order` держит tests_clore_tolko_belye.py.
+import json as _json  # noqa: E402
+_nast = _json.load(open(D.NASTROJKI, encoding='utf-8'))
+D.NASTROJKI = os.path.join(tempfile.mkdtemp(prefix='nast-'), 'clore.json')
+with open(D.NASTROJKI, 'w', encoding='utf-8') as _f:
+    _json.dump({**_nast, 'tolko_belye': False}, _f)
 from tools.scout.clore.tests_clore import server  # noqa: E402
 
 KARTA_4090 = '1x NVIDIA GeForce RTX 4090'
