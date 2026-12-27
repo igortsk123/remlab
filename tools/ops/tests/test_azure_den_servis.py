@@ -100,16 +100,17 @@ def test_serii_propushchennyj_den_rvet_i_den_do_nachala_ne_schitaetsya():
     assert D.serii(t2, VCH)['GPT'] == 6                            # 20.12 раньше старта кредита (21.12) не берём
 
 
-def test_stupen_sedmaya_po_velichine_seriya():
-    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7, 'e': 6, 'f': 5, 'g': 4, 'h': 1}) == 4
-    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7, 'e': 6, 'f': 5}) == 0        # меньше семи сервисов
-    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7, 'e': 6, 'f': 5, 'g': 0}) == 0  # седьмой сервис не дотянул
+def test_stupen_desyataya_po_velichine_seriya():
+    ryad = {f's{i}': 20 - i for i in range(10)}                       # серии 20, 19, … 11
+    assert D.stupen(dict(ryad, extra=1)) == 11                       # десятая по величине серия
+    assert D.stupen({k: v for k, v in ryad.items() if k != 's0'}) == 0     # девять сервисов — мало
+    assert D.stupen(dict(ryad, s9=0)) == 0                           # десятый сервис не дотянул
 
 
 def test_tekst_pokazyvaet_seriyu_rabotayushchie_i_chego_ne_hvataet():
     t = tabl(d24={'Foundry Models': 2.75, 'Storage': 0.01}, d25={'Foundry Models': 5.01, 'Storage': 0.01}, d26={'Foundry Models': 3.0, 'Storage': 0.5, 'Virtual Machines': 0.3})
     s = D.tekst(t, VCH)
-    assert 'серия 0 из 60' in s and 'Foundry Models — 3 дн.' in s and 'Не хватает сервисов: 6 (работает 1 из 7).' in s
+    assert 'серия 0 из 60' in s and 'Foundry Models — 3 дн.' in s and 'Не хватает сервисов: 9 (работает 1 из 10).' in s
     assert 'Вчера ниже порога:' in s and 'Storage 0.5' in s and 'Virtual Machines 0.3' in s
     assert 'долл. каждый день подряд), до 26.12 включительно' in s
 
@@ -129,7 +130,7 @@ def test_zapisat_json_i_csv_atomarno_bez_tmp(tmp_path):
 def test_main_pervyj_zapusk_chitaet_s_nachala_potom_tolko_okno(tmp_path):
     out = []
     p1 = Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP']])))
-    assert D.main(['--state', str(tmp_path)], p1, SUB, SEG, out.append) == 4     # видов ≥ порога меньше 7 → тревога
+    assert D.main(['--state', str(tmp_path)], p1, SUB, SEG, out.append) == 4     # видов ≥ порога меньше 10 → тревога
     assert p1.vyzovy[0][2]['timePeriod']['from'] == '2026-12-21T00:00:00Z' and 'GPT' in json.load(open(tmp_path / 'den_servis.json'))['2026-12-24']
     p2 = Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP'], [3.0, 20261226, 'GPT', 'GBP']])))
     assert D.main(['--state', str(tmp_path)], p2, SUB, date(2026, 12, 27), out.append) == 4
@@ -170,7 +171,7 @@ def test_isklyuchenij_s_klyuchom_net_v_tekste():
 
 def sem_dnej(**izm):
     """Семь видов по 2 долл. во все дни 22–26.12; `izm` — {'d26': {...}} подменяет день."""
-    vidy = {f'S{i}': 2.0 for i in range(7)}
+    vidy = {f'S{i}': 2.0 for i in range(D.NUZHNO_SERVISOV)}
     t = tabl(d22=dict(vidy), d23=dict(vidy), d24=dict(vidy), d25=dict(vidy), d26=dict(vidy))
     for k, v in izm.items():
         t[f'2026-12-{k[1:]}'] = v
@@ -182,49 +183,49 @@ def test_trevoga_net_kogda_sem_vidov_vyshe_poroga():
 
 
 def test_trevoga_vid_upal_nizhe_poroga_vchera():
-    vidy = {f'S{i}': 2.0 for i in range(7)}
+    vidy = {f'S{i}': 2.0 for i in range(D.NUZHNO_SERVISOV)}
     vidy['S3'] = 1.29
     r = D.trevoga(sem_dnej(d26=vidy), VCH)
-    assert len(r) == 2 and r[0].startswith('❗ «S3» за 26.12: 1.29') and 'только 6 из 7' in r[1]
+    assert len(r) == 2 and r[0].startswith('❗ «S3» за 26.12: 1.29') and 'только 9 из 10' in r[1]
 
 
 def test_trevoga_ne_hvataet_vidov_dazhe_esli_nikto_ne_upal():
     t = tabl(d25={'GPT': 5.0}, d26={'GPT': 5.0})
     r = D.trevoga(t, VCH)
-    assert r == ['❗ за 26.12 видов ≥ 1.3 долл. только 1 из 7']
+    assert r == ['❗ за 26.12 видов ≥ 1.3 долл. только 1 из 10']
 
 
 def test_trevoga_vid_vypal_iz_tablicy_schitaetsya_nulem():
-    vidy = {f'S{i}': 2.0 for i in range(7)}
+    vidy = {f'S{i}': 2.0 for i in range(D.NUZHNO_SERVISOV)}
     del vidy['S0']
     r = D.trevoga(sem_dnej(d26=vidy), VCH)
     assert r[0].startswith('❗ «S0» за 26.12: 0.00')
 
 
 def test_trevoga_staryj_nizkij_vid_ne_trevozhit():
-    vidy = {f'S{i}': 2.0 for i in range(7)}
+    vidy = {f'S{i}': 2.0 for i in range(D.NUZHNO_SERVISOV)}
     t = sem_dnej(d26=dict(vidy, Mal=0.2), d25=dict(vidy, Mal=0.2))
     assert D.trevoga(t, VCH) == []                                   # Mal и раньше был ниже порога — он не из «семи»
 
 
 def test_porog_i_chislo_vidov_po_resheniyu_z171():
-    assert D.PORYADOK == 1.3 and D.NUZHNO_SERVISOV == 7 and D.NUZHNO_DNEJ == 60
+    assert D.PORYADOK == 1.3 and D.NUZHNO_SERVISOV == 10 and D.NUZHNO_DNEJ == 60
 
 
 def test_trevoga_rovno_na_poroge_ne_trevozhit_i_schitaetsya_vidom():
-    vidy = {f'S{i}': 2.0 for i in range(7)}
+    vidy = {f'S{i}': 2.0 for i in range(D.NUZHNO_SERVISOV)}
     vidy['S3'] = 1.3                                                # ровно порог = «хватает» (как в серии)
     assert D.trevoga(sem_dnej(d26=vidy), VCH) == []
 
 
 def test_trevoga_vid_byl_rovno_na_poroge_a_vchera_upal():
-    vidy = {f'S{i}': 2.0 for i in range(7)}
+    vidy = {f'S{i}': 2.0 for i in range(D.NUZHNO_SERVISOV)}
     t = sem_dnej(d26=dict(vidy, S3=0.5), d25=dict(vidy, S3=1.3), d24=dict(vidy, S3=0.5), d23=dict(vidy, S3=0.5), d22=dict(vidy, S3=0.5))
     assert any(x.startswith('❗ «S3»') for x in D.trevoga(t, VCH))   # «было ≥ порога» включает ровно порог
 
 
 def test_trevoga_okno_semi_dnej_vklyuchaet_sedmoj_i_ne_vosmoj():
-    vidy = {f'S{i}': 2.0 for i in range(7)}
+    vidy = {f'S{i}': 2.0 for i in range(D.NUZHNO_SERVISOV)}
     nizko = dict(vidy, S3=0.5)
 
     def t(den_vysokij):
@@ -237,7 +238,7 @@ def test_trevoga_okno_semi_dnej_vklyuchaet_sedmoj_i_ne_vosmoj():
 
 
 def test_trevoga_beryot_maksimum_za_okno_a_ne_poslednee_znachenie():
-    vidy = {f'S{i}': 2.0 for i in range(7)}
+    vidy = {f'S{i}': 2.0 for i in range(D.NUZHNO_SERVISOV)}
     t = sem_dnej(d26=dict(vidy, S3=0.5), d25=dict(vidy, S3=2.0), d24=dict(vidy, S3=0.5), d23=dict(vidy, S3=0.5), d22=dict(vidy, S3=0.5))
     d = {k: dict(v) for k, v in t.items()}
     d['2026-12-20'] = dict(vidy, S3=0.5)
@@ -247,4 +248,4 @@ def test_trevoga_beryot_maksimum_za_okno_a_ne_poslednee_znachenie():
 def test_main_pechataet_stroki_trevogi_v_vyvod():
     out = []
     assert D.main(['--state', '/nonexistent-z171', '--proba'], Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP'], [2.0, 20261226, 'GPT', 'GBP']]))), SUB, SEG, out.append) == 4
-    assert any(x.startswith('❗ ') and 'только 1 из 7' in x for x in out)   # сторож в systemd берёт из вывода строки с ❗
+    assert any(x.startswith('❗ ') and 'только 1 из 10' in x for x in out)   # сторож в systemd берёт из вывода строки с ❗
