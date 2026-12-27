@@ -278,21 +278,26 @@ def _upakovat(src: str, dst: str, limit, stupeni, optimise, shrink, ssim, phone,
         if res['chisla']['bytes'] > limit:                  # сторож предела на слово не берём
             res['status'], res['prichina'] = NE_PROSHLA, P_RAZMER
     if have and res['status'] != NE_PROSHLA:
-        p = phone(dst)
-        res['chisla']['telefon'] = p.get('used')
-        if p.get('used') == 'phone' and p.get('path') and os.path.exists(p['path']):
-            res['vyhod']['glb_tel'] = [p['path'], sha256_file(p['path'])]
-            res['chisla'].update(bytes_tel=os.path.getsize(p['path']), granej_tel=p.get('phone_tris'))
-            k = kadr(dst, p['path']) if kadr else {'status': NE_PROVERENO, 'ssim': None, 'prichina': 'кадр не снимался'}
-            res['chisla']['ssim_tel'] = k['ssim'] if k['ssim'] is not None else f"ne_provereno: {k['prichina']}"
-            if k.get('ssim_vnutri') is not None:
-                res['chisla']['ssim_tel_vnutri'] = k['ssim_vnutri']
-            if k['status'] == NE_PROSHLA:
-                res['chisla']['tel_pometka'] = P_SSIM_TEL          # пометка, не стоп: статус шага и копия остаются
-        else:
-            res['chisla']['telefon_prichina'] = p.get('reason') or ''
+        _telefon(res, dst, phone, kadr)
     res['chisla']['vremya_s'] = round(time.time() - t0, 1)
     return res
+
+
+def _telefon(res: dict, dst: str, phone, kadr) -> None:
+    """Телефонная копия основной (`dst`) + SSIM кадра; дописывает `res` (общая для прежней упаковки и `upak_kak_nesz.upakovat`)."""
+    p = phone(dst)
+    res['chisla']['telefon'] = p.get('used')
+    if p.get('used') == 'phone' and p.get('path') and os.path.exists(p['path']):
+        res['vyhod']['glb_tel'] = [p['path'], sha256_file(p['path'])]
+        res['chisla'].update(bytes_tel=os.path.getsize(p['path']), granej_tel=p.get('phone_tris'))
+        k = kadr(dst, p['path']) if kadr else {'status': NE_PROVERENO, 'ssim': None, 'prichina': 'кадр не снимался'}
+        res['chisla']['ssim_tel'] = k['ssim'] if k['ssim'] is not None else f"ne_provereno: {k['prichina']}"
+        if k.get('ssim_vnutri') is not None:
+            res['chisla']['ssim_tel_vnutri'] = k['ssim_vnutri']
+        if k['status'] == NE_PROSHLA:
+            res['chisla']['tel_pometka'] = P_SSIM_TEL          # пометка, не стоп: статус шага и копия остаются
+    else:
+        res['chisla']['telefon_prichina'] = p.get('reason') or ''
 
 
 def _postavlennyj(tovar) -> str:
@@ -305,11 +310,22 @@ def dop_vhod(tovar, kontekst):
     """Вход сверх файлов (run.py `vhod_shaga`): поставленный файл — от него зависит размер упакованной модели; нет его, а вход — сырая сетка не в размере MCP — меры MCP.
     Иначе None: хеш прежний, готовое не пересчитывается."""
     from . import kontrakt as K  # noqa: PLC0415
+    d = None
     post = _postavlennyj(tovar)
     if post:
-        return {'postavlen': K.sha_fayla(post)}
-    syraya = _syraya_ne_v_razmer(tovar, tovar.fayly.get('glb_cvet'))
-    return {'syraya_po_razmeru_mcp': syraya[0]} if syraya else None
+        d = {'postavlen': K.sha_fayla(post)}
+    else:
+        syraya = _syraya_ne_v_razmer(tovar, tovar.fayly.get('glb_cvet'))
+        d = {'syraya_po_razmeru_mcp': syraya[0]} if syraya else None
+    if kak_nesz(kontekst):                                  # другой способ упаковки — другой результат: готовое прежним способом не берётся
+        from . import upak_kak_nesz as UN  # noqa: PLC0415
+        d = {**(d or {}), 'upak_kak_nesz': UN.VERSIYA}
+    return d
+
+
+def kak_nesz(kontekst) -> bool:
+    """Настройка конвейера `upak_kak_nesz` (dop графа или --dop; Z167-n13): упаковка «как несжатый» (`upak_kak_nesz.upakovat`) вместо лестницы `upakovat`. Включается настройкой, не кодом по товару."""
+    return bool((getattr(kontekst, 'dop', None) or {}).get('upak_kak_nesz'))
 
 
 def _syraya_ne_v_razmer(tovar, src: str | None) -> tuple[list, float] | None:
@@ -421,7 +437,11 @@ def run(tovar, kontekst=None):
             return K.ne_provereno(f'не вышло поставить по размеру карточки: {type(e).__name__}: {str(e)[:160]}')
         if not vhod:
             return K.ne_provereno(pochemu)
-        r = upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
+        if kak_nesz(kontekst):
+            from . import upak_kak_nesz as UN  # noqa: PLC0415
+            r = UN.upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI)
+        else:
+            r = upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
         if vhod != src:
             r['chisla']['поставлена_по_карточке'] = True
             if razmer := razmer_v_fajle(vhod):

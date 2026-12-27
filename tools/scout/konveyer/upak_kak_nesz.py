@@ -111,6 +111,89 @@ def szhat(syroj: str, papka: str, celi=CELI, lestnica=LESTNICA, predel: int = PR
     return rez
 
 
+VERSIYA = '1'                                  # в хеш входа шага upak (shag_upak.dop_vhod): сменился способ — готовое пересчитается
+PROSHLA, NE_PROSHLA, NE_PROVERENO = 'proshla', 'ne_proshla', 'ne_provereno'
+P_RAZMER, P_DETAL, P_VHOD = 'bolshe_predela', 'detal_poteryana_pri_szhatii', 'net_vhoda'
+
+
+def _brat(imya: str):
+    """Соседний модуль: из пакета конвейера (шаг) или как отдельный файл (скрипт, тесты)."""
+    import importlib
+    if __package__:
+        try:
+            return importlib.import_module(f'{__package__}.{imya}')
+        except ImportError:
+            pass
+    return importlib.import_module(imya)
+
+
+def upakovat(src: str, dst: str, limit: int = PREDEL, phone=None, kadr=None, szhat_f=None, priemka_f=None, rab=None) -> dict:
+    """ШАГ УПАКОВКИ конвейера (dop `upak_kak_nesz`, Z167-n13; вместо `shag_upak.upakovat`): src (форма + краска как есть, БЕЗ правки цвета) → три цели по граням
+    (`szhat`) → автоприёмка против src (`upak_priemka.priemka`: 9 кадров + 2 крупных) → самый лёгкий прошедший → dst. Возврат — как у `shag_upak.upakovat`:
+    {status, prichina, chisla{}, vyhod{glb[, glb_tel]}, popytki[], detali[]}. Нет ни одного прошедшего — `ne_proshla` (файлов нет); приёмку не снять (нет рендера) — `ne_provereno`
+    с причиной (договор: непроверенное не выглядит готовым). Подмены `szhat_f`, `priemka_f`, `phone`, `kadr` — для тестов. Телефонная копия — как у прежней упаковки."""
+    import shutil
+    import tempfile
+    import time
+    SU = _brat('shag_upak')
+    t0 = time.time()
+    res = {'status': NE_PROVERENO, 'prichina': '', 'chisla': {}, 'vyhod': {}, 'popytki': [], 'detali': []}
+    if not os.path.exists(src):
+        res['prichina'] = P_VHOD
+        return res
+    szhat_f = szhat_f or szhat
+    with tempfile.TemporaryDirectory(prefix='upak-nesz-', dir=os.environ.get('SLIM_TMP') or None) as td:
+        papka = os.path.join(td, 'n')
+        z = szhat_f(src, papka, predel=limit)
+        res['chisla'].update(bytes_vhod=os.path.getsize(src), granej_vhod=z.get('granej_vhod'), predel_bajt=limit, rezhim='kak_nesz')
+        varianty = z.get('varianty') or {}
+        for i, (cel, v) in enumerate(sorted(varianty.items(), key=lambda kv: -int(kv[0])), 1):
+            row = {'stupen': i, 'cel_granej': int(cel), 'storona': 4096, 'kachestvo': v.get('q'), 'dolya_granej': round(min(1.0, int(cel) / max(1, z.get('granej_vhod') or 1)), 3), 'ok': v.get('status') == PROSHLA, 'bayt': v.get('bajt')}
+            if not row['ok']:
+                row['prichina'] = v.get('prichina') or P_RAZMER
+            res['popytki'].append(row)
+        if not any(x['ok'] for x in res['popytki']):
+            res['status'] = NE_PROSHLA
+            res['prichina'] = res['popytki'][0].get('prichina', P_RAZMER) if res['popytki'] else P_RAZMER
+            res['chisla']['vremya_s'] = round(time.time() - t0, 1)
+            return res
+        try:
+            priemka_f = priemka_f or _brat('upak_priemka').priemka
+            m = priemka_f(src, papka, rab=rab or os.path.join(td, 'rab'))
+        except Exception as e:  # noqa: BLE001 — нет рендера/браузера: приёмку не снять, готовым не называем
+            res['prichina'] = f'приёмка кадров не снята: {type(e).__name__}: {str(e)[:160]}'
+            res['chisla']['vremya_s'] = round(time.time() - t0, 1)
+            return res
+        vyb = (m.get('vybor') or {}).get('vybran')
+        for x in res['popytki']:
+            k = f"{x['cel_granej'] // 1000}k"
+            if x['ok'] and k in m.get('varianty', {}):
+                x['kadry_prochli'] = bool(m['varianty'][k]['vse_kadry_prochli'])
+                x['plohie_kadry'] = m['varianty'][k]['plohie_kadry'][:4]
+        if not vyb:
+            res['status'] = NE_PROSHLA
+            res['prichina'] = P_DETAL
+            res['detali'] = sorted({p for x in res['popytki'] for p in x.get('plohie_kadry', [])})[:6]
+            res['chisla']['vremya_s'] = round(time.time() - t0, 1)
+            return res
+        shutil.copyfile(m['varianty'][vyb]['put'], dst)
+        kad = m['varianty'][vyb]['kadry']
+        vz = varianty[str(int(vyb[:-1]) * 1000)]
+        res['chisla'].update(bytes=os.path.getsize(dst), cel_granej=int(vyb[:-1]) * 1000, granej=vz.get('granej'), kachestvo_jpeg=vz.get('q'), jpeg_bez_perekodirovki=vz.get('jpeg_bez_perekodirovki'),
+                             ssim_min=min(c['ssim'] for c in kad.values() if c.get('ssim') is not None), de_med_max=max(c['de_med'] for c in kad.values()),
+                             de_p95_max=max(c['de_p95'] for c in kad.values()), iou_min=min(c['iou'] for c in kad.values()),
+                             pyatno_max=max(max(c.get('svetloe_pyatno') or 0, c.get('temnoe_pyatno') or 0) for c in kad.values()), kadrov=len(kad), vybran=vyb)
+    res['status'], res['prichina'] = PROSHLA, ''
+    res['vyhod']['glb'] = [dst, SU.sha256_file(dst)]
+    kadr = kadr or (SU.kadr_tel if phone is None else None)
+    if phone is None:
+        import phone_copy as PC
+        phone = PC.make
+    SU._telefon(res, dst, phone, kadr)
+    res['chisla']['vremya_s'] = round(time.time() - t0, 1)
+    return res
+
+
 def _zapusk(cmd: list):
     p = subprocess.run(cmd + ['-v'], capture_output=True, text=True)
     return p.returncode, (p.stdout or '') + (p.stderr or '')

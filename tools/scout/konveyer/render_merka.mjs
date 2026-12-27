@@ -8,8 +8,9 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 
-const require = createRequire('/home/remlab/r10/node/modules/x.js');
-const { chromium } = require('/home/remlab/repo/node_modules/.pnpm/playwright@1.51.1/node_modules/playwright');
+// пути рендера — настройки среды (cpu1 по умолчанию): MERKA_REQUIRE_BASE — любой файл в папке с node_modules, MERKA_PLAYWRIGHT — пакет playwright
+const require = createRequire(process.env.MERKA_REQUIRE_BASE || '/home/remlab/r10/node/modules/x.js');
+const { chromium } = require(process.env.MERKA_PLAYWRIGHT || '/home/remlab/repo/node_modules/.pnpm/playwright@1.51.1/node_modules/playwright');
 const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 fs.mkdirSync(spec.out, { recursive: true });
 const dir = path.resolve(spec.dir);
