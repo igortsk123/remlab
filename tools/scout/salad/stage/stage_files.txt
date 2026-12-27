@@ -7,6 +7,7 @@ tools/scout/remlab_tmp.py
 tools/scout/rules_label.py
 tools/scout/mesh_color_check.py
 tools/scout/mesh_render.py
+tools/scout/glb_teksturi.py
 tools/scout/edge_sharpen.py
 tools/scout/plate_strip.py
 tools/scout/rule_record.py
