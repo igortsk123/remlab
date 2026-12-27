@@ -413,7 +413,7 @@ def test_18_kontrol_pishetsya_i_pri_povtore_sreza(tmp_path):
     assert res == 'already_imported'
     with s.tx(db, True) as c:
         k = [json.loads(x[0]) for x in c.execute("SELECT details FROM history WHERE kind='ad2.kontrol' ORDER BY seq")]
-        assert k and k[-1]['zaversheno'] is True and {z['istochnik'] for z in k[-1]['zhurnaly']} == {'D05', 'D05p', 'D05c'}
+        assert k and k[-1]['zaversheno'] is True and {z['istochnik'] for z in k[-1]['zhurnaly']} == {'D05', 'D05p', 'D05c', 'D05r'}
 
 
 def test_19_sverka_do_fiksacii_otkatyvaet(tmp_path, monkeypatch):

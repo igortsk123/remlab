@@ -38,8 +38,9 @@ rc=0; "$PY" -B "$AD2/dozapis.py" "$BAZA" "$V" > "$V/dozapis.json" 2> "$E/dozapis
 if [ "$rc" -ne 0 ]; then sboj dozapis "$rc"; cat "$E/dozapis.err" >&2; exit "$rc"; fi
 # AD2-5 пп. 1–4 — каждый шаг отдельно (режимы rezhimy.json, по умолчанию тень): упал — строка о сбое, обход идёт дальше
 SLOT=$(date -u +%Y-%m-%dT%H:%MZ)
-for shag in progress zavisshie vosstanovlenie vykladka rabochie; do   # vykladka — Z85: этап выкладки → строка сводки (vykladka.py); rabochie — Z76 этап 1: окна рабочих и «владелец ждёт» (свой файл, тень)
+for shag in progress zavisshie vosstanovlenie vykladka rabochie sverka_ucheta; do   # vykladka — Z85: этап выкладки → строка сводки (vykladka.py); rabochie — Z76 этап 1: окна рабочих и «владелец ждёт» (свой файл, тень)
   case $shag in
+    sverka_ucheta) cmd=("$PY" -B "$AD2/sverka_ucheta.py" obhod "$BAZA" --srez "$V" --esli-staree 60) ;;   # Z166 п. 4 и 6: реестр ↔ журнал задач раз в час, только чтение
     vykladka) cmd=("$PY" -B "$AD2/vykladka.py" obhod --slot "$SLOT") ;;
     rabochie) cmd=("$PY" -B "$AD2/rabochie.py" obhod "$BAZA" --slot "$SLOT" --esli-staree 3) ;;   # сторож раз в минуту уже опросил — второй раз не опрашивать
     progress) cmd=("$PY" -B "$AD2/progress.py" "$BAZA" --slot "$SLOT") ;;
@@ -57,6 +58,10 @@ for x in d.get("stroki", []): print(sys.argv[2], x, file=sys.stderr)' "$E/zaviss
 try: d = json.load(open(sys.argv[1]))
 except Exception: d = {}
 for x in d.get("stroki", []): print(sys.argv[2], x, file=sys.stderr)' "$E/rabochie.json" "ДИРЕКТОРУ (Z76 рабочие):" || true   # тень: только строки директору, владельцу ничего
+"$PY" -B -c 'import json,sys
+try: d = json.load(open(sys.argv[1]))
+except Exception: d = {}
+for x in d.get("stroki", []): print(sys.argv[2], x, file=sys.stderr)' "$E/sverka_ucheta.json" "ДИРЕКТОРУ (сверка учёта):" || true   # Z166: раз в час, свежая сверка строк не повторяет
 OUT=$("$PY" -B "$AD2/dostavka.py" vydat "$BAZA" --sessiya "$SESSIYA" --poluchatel "$POLUCHATEL" --papka "$PAPKA/vypuski" "$@"); rc=$?
 printf '%s\n' "$OUT"
 # Z140: отпечаток кода — строкой в файл рядом с выпуском сводки (<fayl>.otpechatok); владельцу уходит только сам fayl, эту строку не показывать

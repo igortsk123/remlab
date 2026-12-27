@@ -44,7 +44,14 @@ def okno(panel='%1', imya='рабочий 2', status='busy', ekran=None, zapis=N
     return dict(panel=panel, okno=imya, sessiya=sessiya, status=status, status_ms=status_ms, ekran=ek() if ekran is None else ekran, zapis=zapis)
 
 
-def otvet(okna, zhurnal=None, oshibki=()):
+PUSTOJ_ZHURNAL = object()
+
+
+def otvet(okna, zhurnal=PUSTOJ_ZHURNAL, oshibki=()):
+    """Ответ узла. По умолчанию журнал владельца прочитан и пуст (Z166 п. 3: журнал читается на всех четырёх машинах, router тоже);
+    «не прочитан» — zhurnal=None явно (test_zhurnal_ne_prochitan_ne_molchit)."""
+    if zhurnal is PUSTOJ_ZHURNAL:
+        zhurnal = dict(est=True, sob=[], poz=0, propusk=False)
     return dict(okna=okna, zhurnal=zhurnal, oshibki=list(oshibki))
 
 
@@ -224,8 +231,8 @@ def test_vladelec_zhdyot_po_zhurnalu_ten_i_boevoj(tmp_path, rezh):
     zhur = zh(('msg', 'tg-remlab', '501', iso(6), 10), ('msg', 'tg-remlab', '502', iso(25), 20), ('msg', 'tg-remlab', '503', iso(30), 30),
               ('zakryt', 'tg-remlab', '503', iso(29), 40), ('msg', 'tg-remlab', '504', iso(13 * 60), 50))      # 503 закрыто, 504 старше 12 ч
     do = rep.dump(akt)
-    r = R.obhod(str(akt), now, otvety={'common': otvet([], zhurnal=zhur), 'router': otvet([], zhurnal=zh(('msg', 'tg-remlab', '9', iso(30), 1)))})
-    assert r['vladelec_zhdut'] == 2 and r['vladelec_starejshee_min'] == 25 and r['ten_sutki'] == {'vladelec': {5: 2, 10: 1, 20: 1}}, r   # router — не журнал владельца
+    r = R.obhod(str(akt), now, otvety={'common': otvet([], zhurnal=zhur), 'algor': otvet([], zhurnal=None)})
+    assert r['vladelec_zhdut'] == 2 and r['vladelec_starejshee_min'] == 25 and r['ten_sutki'] == {'vladelec': {5: 2, 10: 1, 20: 1}}, r   # журнал algor не прочитан — его слов нет
     assert sum('владелец ждёт ответа' in x and '[тень: не отправлено]' in x for x in r['stroki']) == 4
     assert R.obhod(str(akt), now + timedelta(minutes=1), otvety={})['stroki'] == []   # повтор — без новых тревог
     rezh('vkl')
@@ -342,7 +349,7 @@ def test_stoit_svoj_porog_i_okno_v_hode():
 
 def test_shag_v_obhode_i_tajmer():
     t = open(os.path.join(AD2, 'ad2-obhod.sh'), encoding='utf-8').read()
-    assert 'vykladka rabochie; do' in t and '"$AD2/rabochie.py" obhod "$BAZA" --slot "$SLOT" --esli-staree 3' in t and '"ДИРЕКТОРУ (Z76 рабочие):"' in t
+    assert 'vykladka rabochie sverka_ucheta; do' in t and '"$AD2/rabochie.py" obhod "$BAZA" --slot "$SLOT" --esli-staree 3' in t and '"ДИРЕКТОРУ (Z76 рабочие):"' in t
     sv = open(os.path.join(AD2, 'systemd', 'ad2-storozh.service'), encoding='utf-8').read()
     tm = open(os.path.join(AD2, 'systemd', 'ad2-storozh.timer'), encoding='utf-8').read()
     assert 'rabochie.py storozh' in sv and 'TimeoutStartSec=58' in sv and 'OnCalendar=*-*-* *:*:20' in tm

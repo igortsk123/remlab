@@ -61,6 +61,15 @@ if ! vzyat "$ZHURNAL" "$COMMON" journal-common.jsonl 2> "$D/journal-common.jsonl
 else
   rm -f "$D/journal-common.jsonl.nedostupen"
 fi
+# журнал бота router (Z166 п. 3, Astra 27.12 ошибка №4: директор с 26.12 говорит с владельцем через router) — так же, как common: не достали — .nedostupen с причиной.
+# Пока бот router журнал ни разу не писал, это статус net_u_bota (dozapis.kontrol): виден, но платное и передачу не останавливает.
+ROUTER=$(python3 "$KTO" --ssh-mashiny router)
+if ! vzyat "$ZHURNAL" "$ROUTER" journal-router.jsonl 2> "$D/journal-router.jsonl.nedostupen"; then
+  rm -f "$D/journal-router.jsonl"
+  [ -s "$D/journal-router.jsonl.nedostupen" ] || echo "журнал router не взят: копирование не удалось" > "$D/journal-router.jsonl.nedostupen"
+else
+  rm -f "$D/journal-router.jsonl.nedostupen"
+fi
 cp -p "$REPO/.memory_bank/plan-zadach.md" "$D/"
 tail -300 "$HOME/.local/state/remlab/obhod-direktora.log" > "$D/obhod-direktora-posl-300.log"
 cp -p "$REPO/.memory_bank/_intake/session-scratch.md" "$D/"

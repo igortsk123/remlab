@@ -65,7 +65,8 @@ VOPROS_BEZ_OTVETA_MIN = 10            # «❓ в хвосте окна без о
 SVEZHO_PROSTOI_MIN = 10              # для «простоев» снимок старше 10 мин — не свежий: простой не придумываем (Astra 26.12: 60 мин для получасового выпуска много)
 SVEZHO_MIN = 60                      # снимок машины старше — для сводки его нет
 UZEL_SROK_S = 60
-ZHURNAL_MASHINY = ('algor', 'common', 'pakardev')   # боты, чьи журналы — слова владельца (import_tekushchee.ZHURNALY: D05 algor, D05c common, D05p pakardev)
+ZHURNAL_MASHINY = ('algor', 'common', 'pakardev', 'router')   # боты, чьи журналы — слова владельца (import_tekushchee.ZHURNALY: D05 algor, D05c common, D05p pakardev, D05r router —
+# Z166 п. 3, Astra ошибка №4: директор с 26.12 говорит с владельцем через бота router, а его журнала в сборе не было; нет файла — строка директору, не тишина)
 SHEMA = """
 CREATE TABLE IF NOT EXISTS shema(versiya INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS snimki(ts TEXT NOT NULL, mashina TEXT NOT NULL, panel TEXT NOT NULL, okno TEXT NOT NULL, sessiya TEXT,
@@ -89,8 +90,12 @@ CREATE TABLE IF NOT EXISTS slova(mashina TEXT NOT NULL, bot TEXT NOT NULL, id TE
     PRIMARY KEY(mashina, bot, id));
 CREATE TABLE IF NOT EXISTS trevogi(klyuch TEXT PRIMARY KEY, ts TEXT NOT NULL, vid TEXT NOT NULL, porog INTEGER NOT NULL, obekt TEXT NOT NULL,
     rezhim TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS uchetki(mashina TEXT PRIMARY KEY, ts TEXT NOT NULL, p7 INTEGER, sbros7 INTEGER, p5 INTEGER, sbros5 INTEGER);
 """
-IMENA = dict(zanyat='в ходе', dialog='ждёт разрешения', limit='лимит', kontekst='контекст полон — нужен /compact', oplata='подписка не работает (оплата)', pusto='очищено', zhdyot='ждёт ввода', ne_vidno='не видно (экран/статус)',
+# Z166 п. 2: учётка машины на 100 % недели (до сброса) — окна этой машины «стоят: лимит учётки», не «в ходе»; их задачи — без исполнителя (limit_ned нет в ZHIVYE).
+# Таблица uchetki — новая (CREATE IF NOT EXISTS), версия схемы прежняя: старый файл рабочих читается как был.
+LIMIT_NED_P = 100
+IMENA = dict(limit_ned='стоит: лимит учётки (неделя 100 %)', zanyat='в ходе', dialog='ждёт разрешения', limit='лимит', kontekst='контекст полон — нужен /compact', oplata='подписка не работает (оплата)', pusto='очищено', zhdyot='ждёт ввода', ne_vidno='не видно (экран/статус)',
              propalo='окно пропало', uzel='машина не видна')
 
 
@@ -251,10 +256,16 @@ def zapisat(c, ts, otvety, papki=None):
         c.execute('INSERT OR REPLACE INTO mashiny VALUES(?,?,?,?)', (m, ts, int(okna is not None), json.dumps(osh, ensure_ascii=False)))
         c.execute('DELETE FROM snimki WHERE ts=? AND mashina=?', (ts, m))   # снимок той же секунды (сторож и обход) — заменяется целиком
         oshibki += [f'{m}: {x}' for x in osh]
+        uch = (d or {}).get('uchetka')
+        if isinstance(uch, dict):
+            c.execute('INSERT OR REPLACE INTO uchetki VALUES(?,?,?,?,?,?)', (m, ts, uch.get('p7'), uch.get('sbros7'), uch.get('p5'), uch.get('sbros5')))
+        stoit_ned = limit_ned(uch, ts)
         if d and m in ZHURNAL_MASHINY:
             zh = d.get('zhurnal')
             if zh is None:
                 oshibki.append(f'{m}: журнал владельца не прочитан — «владелец ждёт» по нему не видно')
+            elif not zh.get('est'):
+                oshibki.append(f'{m}: журнала владельца нет ({U.ZHURNAL}) — бот этой машины слова владельца не пишет, «владелец ждёт» по нему не видно')
             elif zh.get('est'):
                 for vid, bot, i, mts, off in zh['sob']:
                     if vid == 'msg':                                     # правка после закрытия снова открывает; открытое — время первой редакции
@@ -308,7 +319,7 @@ def zapisat(c, ts, otvety, papki=None):
                 osn = 'propusk'
             elif z is None:
                 osn = 'net_zapisi'
-            st = sostoyanie(w)
+            st = 'limit_ned' if stoit_ned else sostoyanie(w)        # учётка на 100 % недели: окно стоит, «busy» в реестре сессий — со старого хода (Z166 п. 2)
             ls_ = (w.get('ekran') or {}).get('limit_stroka')
             if ls_:                                                 # строка экрана, по которой узел увидел «лимит»: сохраняем и когда итог не «лимит» (в ходе) — ради разбора ложных; хранится 7 суток
                 c.execute('INSERT OR REPLACE INTO ekran_limita VALUES(?,?,?,?,?,?)', (ts, m, w['panel'], w['okno'], st, str(ls_)[:160]))
@@ -320,6 +331,38 @@ def zapisat(c, ts, otvety, papki=None):
             o, sid, zad = bylo[p][:3]
             c.execute("INSERT OR REPLACE INTO snimki VALUES(?,?,?,?,?,'propalo',?,NULL,NULL)", (ts, m, p, o, sid, zad))
     return novyh, oshibki
+
+
+def limit_ned(uch, ts):
+    """Ответ узла о лимите учётки (uchetka) → учётка на 100 % недели и сброс ещё не наступил (на момент снимка ts)? Нет данных — False (не выдумываем «стоит»)."""
+    if not isinstance(uch, dict):
+        return False
+    try:
+        return int(uch.get('p7') or 0) >= LIMIT_NED_P and int(uch.get('sbros7') or 0) > dt(ts).timestamp()
+    except (TypeError, ValueError):
+        return False
+
+
+def limit_uchetok(c, now, svezho_min=SVEZHO_MIN):
+    """Машины, чья учётка сейчас на 100 % недели (свежий замер, сброс впереди) → [(машина, %, сброс ISO, [задачи окон этой машины])]."""
+    out = []
+    for m, ts, p7, s7 in c.execute('SELECT mashina, ts, p7, sbros7 FROM uchetki ORDER BY mashina').fetchall():
+        try:
+            if (now - dt(ts)).total_seconds() > svezho_min * 60 or not limit_ned(dict(p7=p7, sbros7=s7), now.isoformat()):
+                continue
+        except (TypeError, ValueError):
+            continue
+        zad = sorted({v['zadacha'] for v in vedomost(c) if v['mashina'] == m and v['sostoyanie'] == 'limit_ned' and v['zadacha']}, key=lambda z: int(re.sub(r'\D', '', z) or 0))
+        out.append((m, int(p7), datetime.fromtimestamp(int(s7), timezone.utc).isoformat(timespec='minutes'), zad))
+    return out
+
+
+def stroka_limita_uchetki(m, p7, sbros_iso, zad):
+    """Строка «Что мешает работе»: «pakardev: рабочие стоят — лимит учётки 100 % недели, сброс чт 31.12 11:00 (Лондон); без исполнителя: Z1, Z2»."""
+    from zoneinfo import ZoneInfo
+    t = dt(sbros_iso).astimezone(ZoneInfo('Europe/London'))
+    dni = ('пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс')
+    return f'• {m}: рабочие стоят — лимит учётки {p7} % недели, сброс {dni[t.weekday()]} {t:%d.%m %H:%M} (Лондон)' + (f'; без исполнителя: {", ".join(zad)}' if zad else '')
 
 
 def zhdyot_s(c, m, sid, st, ts, prezhde):
@@ -478,6 +521,9 @@ def dlya_svodki(ad2, now, env=None):
             naznach = naznacheniya(ved)
             if budilnik_vkl():                                           # при vkl истина — журнал задач; окна дополняют только Z, которых журнал не знает
                 naznach, hod = iz_zhurnala_naznach(naznach, hod)
+            lim = limit_uchetok(c, now)
+            stoyat = {x[0] for x in lim}                                 # Z166 п. 2: машина на 100 % недели — не исполнитель, даже если журнал задач пишет её окно
+            naznach = {z: mm for z, mm in ((z, {m: n for m, n in mm.items() if m not in stoyat}) for z, mm in naznach.items()) if mm}
             svobodno = okna_svobodno(ved, now)
             ved_p = [v for v in vedomost(c, now, SVEZHO_PROSTOI_MIN) if v['sostoyanie'] != 'uzel']          # простои — только по свежим (10 мин) снимкам; нет свежих — «нет свежих данных»
             try:                                                         # Z137 (в): имена и минуты свободных — для сводки директору/владельцу; таблицы нет/не читается — без строки, выпуск не срывается
@@ -488,6 +534,7 @@ def dlya_svodki(ad2, now, env=None):
                 sv_sp, sv_stroka = (), None
             return dict(svobodnye_svodka=sv_stroka, prostoi=prostoi_okon(ved_p, now, sv_sp) if ved_p else None, rab_voprosy=rab_zhdut(ved_p, now, VOPROS_BEZ_OTVETA_MIN) if ved_p else None, naznach=naznach, hod=hod, zanyaty={v['zadacha'] for v in ved if v['zadacha'] and v['sostoyanie'] == 'zanyat'}, okna_svobodno=svobodno,
                         okna_zanyato=sum(1 for v in ved if v['sostoyanie'] == 'zanyat' and okna_imena.OKNO_RAB.fullmatch(v['okno'] or '')),     # Z76 (Astra к1 п.3): «в ходе N» — окна рабочих, а не номера Z (пять окон на Z101 были «1», окно без распознанной Z выпадало)
+                        limit_uchetki=lim,                                   # Z166 п. 2: машины на 100 % недели — строкой «стоят: лимит учётки» в «Что мешает»
                         zhdut=rab_zhdut(ved, now, RAB_ZHDYOT_MIN[1]))
         finally:
             c.close()
@@ -668,6 +715,7 @@ def zadachi_bez_okna(c, zz, ved, now, rezh, ten):
             continue
         tek = next((v for v in ved if v['mashina'] == m and v['sessiya'] == sid), None)
         gde = ('машина не видна' if m in nevidno else 'окно с этой сессией не найдено' if not tek else 'окно очищено' if tek['sostoyanie'] == 'pusto' else
+               'окно стоит: лимит учётки (неделя 100 %) — задача без исполнителя' if tek['sostoyanie'] == 'limit_ned' else
                f"окно занято другой задачей ({tek['zadacha']})" if tek['zadacha'] else 'окно без номера задачи')
         out.append(f'{zad} (в реестре {otkryt[zad]} %) без окна {mn} мин: последний брал {m} — {gde}; назначение не подтверждено — порог {por} мин{ten}')
     return out
@@ -853,7 +901,7 @@ def obhod(ad2, now, *, otvety=None, rabochie=None, rezh=None, esli_staree=None, 
                 sost[v['sostoyanie']] = sost.get(v['sostoyanie'], 0) + 1
                 if not oprosheno:
                     continue
-                if v['sostoyanie'] in ('dialog', 'limit', 'kontekst', 'oplata', 'propalo', 'uzel', 'ne_vidno'):
+                if v['sostoyanie'] in ('dialog', 'limit', 'limit_ned', 'kontekst', 'oplata', 'propalo', 'uzel', 'ne_vidno'):
                     sost_l.append((f"{v['mashina']} · {v['okno']} — {IMENA[v['sostoyanie']]}" + (f" ({v['zadacha']})" if v['zadacha'] else ''), povtor_min))
                 elif v['sostoyanie'] in ('zanyat', 'zhdyot') and not v['zadacha']:
                     x = net_zadachi(c, v, now, rezh)           # три РАЗНЫЕ тревоги, каждая — раз на сессию (бриф без Z — раз на конкретный бриф); п. 4 плана «простой и проблемы суток»

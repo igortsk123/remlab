@@ -71,7 +71,7 @@ def _fake_tmux(tmp_path, okna, bez_claude=()):
     bin_.mkdir()
     for i, n, nizu in okna:
         (tmp_path / f'pane{i}.txt').write_text(nizu, encoding='utf-8')
-    spisok = ''.join(f'{i}|{n}|{1000 + i}\n' for i, n, _ in okna)
+    spisok = ''.join(f'рабочие|{i}|{n}|{1000 + i}\n' for i, n, _ in okna)          # Z166: OKNA спрашивает `list-windows -a` — сессия первым полем
     (tmp_path / 'spisok.txt').write_text(spisok, encoding='utf-8')
     skript = bin_ / 'tmux'
     skript.write_text('#!/bin/sh\ncase "$1" in\n  list-windows) cat "%s/spisok.txt" ;;\n  capture-pane) n=${4#*:}; cat "%s/pane$n.txt" ;;\nesac\n' % (tmp_path, tmp_path), encoding='utf-8')

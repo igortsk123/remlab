@@ -52,9 +52,8 @@ def test_uzel_vidit_okna_sessii_rabochie(tmp_path, monkeypatch):
 def okna_shell(tmp_path, sessii, bez_claude=(), sam=()):
     """Запуск nablyudeniya.OKNA с поддельными tmux и ps. sessii: {имя сессии: [(индекс, имя окна, pid)]}; bez_claude — pid без дочернего claude."""
     tm = tmp_path / 'tmux'
-    ветки = ''.join(f' *{ses}) printf "%s\\\\n" {" ".join(repr(f"{i}|{n}|{p}") for i, n, p in ws)};;\n' for ses, ws in sessii.items())
-    tm.write_text('#!/bin/sh\ncase "$1" in\n has-session) case "$3" in %s *) exit 1;; esac;;\n list-windows) case "$3" in\n%s esac;;\n capture-pane) echo "esc to interrupt";;\nesac\n'
-                  % (''.join(f'"={s}") exit 0;; ' for s in sessii), ветки), encoding='utf-8')
+    vse = ' '.join(repr(f'{ses}|{i}|{n}|{p}') for ses, ws in sessii.items() for i, n, p in ws)          # Z166: OKNA спрашивает `list-windows -a` — все сессии сразу
+    tm.write_text('#!/bin/sh\ncase "$1" in\n list-windows) [ "$2" = -a ] && printf "%%s\\n" %s;;\n capture-pane) echo "esc to interrupt";;\nesac\n' % vse, encoding='utf-8')
     tm.chmod(tm.stat().st_mode | stat.S_IXUSR)
     ps = tmp_path / 'ps'
     # ps -o comm= -p PID — сам процесс окна (claude, если запущен напрямую: sam); ps -o comm= --ppid PID — дети (claude под shell, кроме bez_claude и sam)

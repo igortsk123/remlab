@@ -244,6 +244,9 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
     mesh += [x for x in (dengi or '').split('\n') if x.strip()] + ([vykladka] if vykladka else [])
     d = okna_rabochih(c, now)                                       # TG 4533: рабочий ждёт директора ≥ 15 мин — владельцу (только vkl)
     mesh += [f'• {o} ({m}) ждёт директора {mn} мин' + (f' · {z}' if z else '') for m, o, mn, z, *_ in (d or {}).get('zhdut', [])][:3]
+    if (d or {}).get('limit_uchetki'):                              # Z166 п. 2: учётка на 100 % недели — рабочие машины стоят, их задачи без исполнителя
+        import rabochie
+        mesh += [rabochie.stroka_limita_uchetki(*x) for x in d['limit_uchetki']]
     mesh += list(nepolnye)                                          # «❗ Не видно рабочих на …: «стоит N ч» может быть неполным» — честная строка, а не спокойный вид
     mesh += [f'❗ {x}' for x in ne_vidno if x.startswith('Salad не прочитался')]   # «Salad не прочитался: причина» — своей строкой (Z111, 22.12)
     ne_vidno = [x for x in ne_vidno if not x.startswith('Salad не прочитался')]
@@ -260,7 +263,7 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         novoe = (gp['sdelano'] + gp['vozvrat']) if gp else []                            # «✅ Сделано», «↩ Снова открыта» — один раз (pokazano.py)
         out += gotovye + novoe + ([''] if gotovye or novoe else []) + ['Детально:']
         if napr6:                                                                     # «по 6» владельца (TG 5841): блоки по шапке и 9-му полю реестра, вместо d1–d6
-            out += n6.stroki(zz, napr6, rab_napravleniya(c, now), podrobno) + [''] + (n6.prostoi(prostoi, rab_voprosy) if prostoi is not None else [f'Потери: {NET_DANNYH}'])
+            out += n6.stroki(zz, napr6, rab_napravleniya(c, now), podrobno, srochnye=v_rabote(c, now)) + [''] + (n6.prostoi(prostoi, rab_voprosy) if prostoi is not None else [f'Потери: {NET_DANNYH}'])
             if not podrobno:
                 return out + ([''] + list(razbor) if razbor else [])
             out += ['', 'По задачам (состав готовности, как считается):']
@@ -302,6 +305,12 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
             out += [f'Готовность пока не рассчитана: {prichina}.']
         out += ['Детально:'] + chast
     return out
+
+
+def v_rabote(c, now):
+    """Z166 п. 5: задачи, у которых сейчас есть исполнитель (живое окно; при vkl — и журнал задач) — в «Делаем» идут раньше почти законченных."""
+    d = okna_rabochih(c, now)
+    return set((d or {}).get('naznach') or ())
 
 
 def rab_napravleniya(c, now):

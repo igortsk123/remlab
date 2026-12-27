@@ -366,7 +366,7 @@ def test_peredacha_trebuet_dostupnye_dopisannye_zhurnaly(tmp_path):
     assert pk.peredat(db, 'dir-A', 'dir-B', 'проба', srez=b)[2] == 'dir-B'
     with s.tx(db, True) as c:
         k = json.loads(c.execute("SELECT details FROM history WHERE kind='ad2.peredacha_kontrol'").fetchone()[0])        # результат записан вместе с передачей
-        assert k['srez'] == 'b' and {z['istochnik'] for z in k['zhurnaly']} == {'D05', 'D05p', 'D05c'}
+        assert k['srez'] == 'b' and {z['istochnik'] for z in k['zhurnaly']} == {'D05', 'D05p', 'D05c', 'D05r'}
 
 
 def test_stroka_deneg_v_svodke(c):

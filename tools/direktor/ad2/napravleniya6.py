@@ -15,6 +15,14 @@ CHAST = re.compile(r'^(\d{1,2})\s+(\S.*?)\s*$')
 MAKS_STROK_BLOKOV = 18                # «Детально» владельцу: 6 направлений × (название, делаем, работники); больше — «Делаем» по одной задаче
 MAKS_OTKRYTYH = 2                     # «Делаем:» — до двух открытых задач направления
 MAKS_CHTO = 70
+# Z166 п. 5 (Astra 27.12, ошибка №5): «Делаем» шло по убыванию % — почти законченные вытесняли срочные (Z163 в работе на 10 % скрыта за двумя по 90 %).
+# Срочная — метка в реестре (🔥, ❗, «срочно», «приоритет» в разделе или сути) ИЛИ задача, которую сейчас держит живое окно рабочего (srochnye от сводки);
+# порядок: срочные → прочие, внутри — по убыванию %, потом по номеру.
+METKA_SROCHNO = re.compile(r'🔥|❗|срочн|приоритет', re.I)
+
+
+def srochnaya(z, srochnye=()):
+    return z['id'] in srochnye or any(METKA_SROCHNO.search(z.get(k) or '') for k in ('razdel', 'sut', 'chto'))
 
 
 class Oshibka(ValueError):
@@ -86,13 +94,13 @@ def _chto(z):
     return _obr(z.get('chto') or z.get('sut') or z['id'], MAKS_CHTO).rstrip('.')
 
 
-def blok(n, nazv, zadachi, podrobno=False, lim=None):
+def blok(n, nazv, zadachi, podrobno=False, lim=None, srochnye=()):
     """Строки одного направления (без работников — их добавляет вызывающий).
     podrobno (/plan, директору): «N. Название — X% · принято A из B» + «Делаем: Zx что; …».
     Коротко (владельцу, ответ Astra 26.12): «N. Название» + «Делаем: что; что …» — без процентов, без номеров задач; пусто — «задач пока нет»."""
     if not zadachi:
         return [f'{n}. {nazv} — задач пока нет'], []
-    otkr = sorted((z for z in zadachi if z['pr'] < 100), key=lambda z: (-z['pr'], z['id']))
+    otkr = sorted((z for z in zadachi if z['pr'] < 100), key=lambda z: (not srochnaya(z, srochnye), -z['pr'], z['id']))
     if podrobno:
         pct = round(sum(z['pr'] for z in zadachi) / len(zadachi))
         prinyato = sum(1 for z in zadachi if z['pr'] >= 100)
@@ -104,11 +112,11 @@ def blok(n, nazv, zadachi, podrobno=False, lim=None):
     return [f'{n}. {nazv}', s2], otkr
 
 
-def _stroki_odin(po, bez, spisok, rabotniki, podrobno, lim):
+def _stroki_odin(po, bez, spisok, rabotniki, podrobno, lim, srochnye=()):
     out = []
     for n, nazv in spisok:
         zs = po[n]
-        b, _ = blok(n, nazv, zs, podrobno, lim)
+        b, _ = blok(n, nazv, zs, podrobno, lim, srochnye)
         out += b + ([rabotniki([z['id'] for z in zs])] if zs else []) + ([''] if podrobno else [])
     if bez:
         sp = ', '.join(z['id'] for z in sorted(bez, key=lambda z: z['id'])[: (None if podrobno else 8)])
@@ -116,13 +124,13 @@ def _stroki_odin(po, bez, spisok, rabotniki, podrobno, lim):
     return out[:-1] if out and out[-1] == '' else out
 
 
-def stroki(zz, spisok, rabotniki, podrobno=False, maks=MAKS_STROK_BLOKOV):
+def stroki(zz, spisok, rabotniki, podrobno=False, maks=MAKS_STROK_BLOKOV, srochnye=()):
     """Блоки «Детально» по 6: всегда все направления по номерам. rabotniki(ids) → строка «👷 …» для направления (её даёт вызывающий: базу и время знает он).
     Коротко — не больше maks строк: «Делаем» сперва до MAKS_OTKRYTYH задач, не умещается — по одной."""
     po, bez = raskladka(zz, spisok)
-    out = _stroki_odin(po, bez, spisok, rabotniki, podrobno, None)
+    out = _stroki_odin(po, bez, spisok, rabotniki, podrobno, None, srochnye)
     if not podrobno and len(out) > maks:
-        out = _stroki_odin(po, bez, spisok, rabotniki, podrobno, 1)
+        out = _stroki_odin(po, bez, spisok, rabotniki, podrobno, 1, srochnye)
     return out
 
 

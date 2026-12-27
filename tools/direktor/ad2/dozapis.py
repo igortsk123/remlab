@@ -36,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
-from import_tekushchee import (BLOKNOT, FAYLY, POKAZANO, ZHURNALY, bot_zhurnala, expand, istochnik_bota, otpechatok, redakciya,  # noqa: E402
+from import_tekushchee import (BLOKNOT, DO_PERVOGO_PRIYOMA, FAYLY, POKAZANO, ZHURNALY, bot_zhurnala, expand, istochnik_bota, otpechatok, redakciya,  # noqa: E402
                                stroka_ref, zapomnit)
 from nablyudeniya import posl_batch  # noqa: E402
 import razbor as rz  # noqa: E402
@@ -482,7 +482,9 @@ def kontrol(c, vhod, do=None, ot=None):
         last_b = max(((x[1], int(k[2])) for k, xs in baza.items() for x in xs), default=None)   # (время слова, номер) последнего по времени
         r = dict(istochnik=zs, bot='tg-remlab' + suf, strok=0, unikalnyh=0, v_baze=len(baza), propuski=0, propuski_redakcij=0, lishnie_v_baze=0,
                  dubli_v_baze=0, prefiks_ok=True, hvost_oborvan=False, poslednij_istochnik=None, poslednij_baza=last_b[1] if last_b else None)
-        if (vhod / (imya + NEDOSTUPEN)).exists() or (zs == 'D05' and not f.exists()) or (not f.exists() and prinyat):
+        if zs in DO_PERVOGO_PRIYOMA and not prinyat and (not f.exists() or (vhod / (imya + NEDOSTUPEN)).exists()):
+            r['status'] = 'net_u_bota'                              # Z166 п. 3: бот ещё ни разу не писал журнал (router 27.12) — видно, но не стоп платного и передачи
+        elif (vhod / (imya + NEDOSTUPEN)).exists() or (zs == 'D05' and not f.exists()) or (not f.exists() and prinyat):
             r['status'] = 'nedostupen'
         elif not f.exists():
             r['status'] = 'net_v_srese'

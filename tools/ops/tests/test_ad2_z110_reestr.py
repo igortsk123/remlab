@@ -57,8 +57,6 @@ def test_7_i_8_poley_oba_chitayutsya_vos_moe_hranitsya():
     ('Z1\ta\tb\t101\tc\t1\tg', 'процент'),
     ('Z1\ta\tb\t-5\tc\t1\tg', 'процент'),
     ('Z1\ta\tb\t٥\tc\t1\tg', 'процент'),                                 # арабская цифра — не цифра реестра
-    ('Z1\ta\tb\t5\tc\t\tg', 'TG'),
-    ('Z1\ta\tb\t5\tc\t-\tg', 'TG'),
     ('Z1\ta\tb\t5\tc\t12a\tg', 'TG'),
     ('Z1\ta\tb\t5\tc\t1,,2\tg', 'TG'),
     ('Z1\ta\tb\t5\tc\t9-3\tg', 'диапазон'),
@@ -67,6 +65,19 @@ def test_7_i_8_poley_oba_chitayutsya_vos_moe_hranitsya():
 def test_oshibochnye_stroki_s_prichinoj(line, chast):
     with pytest.raises(rst.OshibkaStroki, match=chast):
         rst.stroka(line)
+
+
+Z147 = ('Z147\tCI\tЧинка плавающих тестов CI: test_loop5 (часы) и tests_qa_night\t60\tr9: f8aff8f8f в main, 2c03f15f1 на приёмке\t\t'
+        'remlab-logs/T-20261225-proverka/m-r9.txt\t\t1')                    # живая строка 27.12: TG пустое (задача директора, слова владельца нет)
+
+
+@pytest.mark.parametrize('tg', ['', '-', '—', ' '])
+def test_z166_pustoe_tg_zadacha_bez_slova_vladelca_ne_teryaetsya(tg):
+    """Z166 п. 5 (Astra ошибка №5): Z147 выпадала из базы строкой «TG-ссылка не разобрана» — задачу в учёте было не видно."""
+    x = rst.stroka(Z147.replace('приёмке\t\t', f'приёмке\t{tg}\t'))
+    assert x['z'] == 'Z147' and x['pct'] == '60' and x['tg_nomera'] == set()
+    vse = rst.razobrat(Z1 + '\n' + Z147 + '\n')
+    assert [v['z'] for v in vse if v['vid'] == 'zadacha'] == ['Z1', 'Z147'] and not [v for v in vse if v['vid'] == 'oshibka']
 
 
 def test_diapazony_i_povtor_zadachi():

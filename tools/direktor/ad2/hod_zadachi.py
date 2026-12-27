@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 HERE = os.path.dirname(os.path.abspath(__file__))
 LONDON = ZoneInfo('Europe/London')
 OKNO_KOMMITOV_CH = 48
-ISTOCHNIKI_ZHURNALA = ('D05', 'D05p', 'D05c')
+ISTOCHNIKI_ZHURNALA = ('D05', 'D05p', 'D05c', 'D05r')      # D05r — бот router (Z166 п. 3)
 IMENA = {'hod': 'hod.txt', 'sob': 'окно рабочего', 'reestr': 'реестр', 'kommit': 'коммит', 'zhurnal': 'журнал владельца', 'zz': 'журнал задач'}
 ZZ_NE_HOD = ('NOVAYA', 'OCHERED')          # импорт из реестра и очередь — не ход: время такой записи ничего не говорит о работе
 RX_REESTR = re.compile(r'^\s*(\d{1,2})\.(\d{2})\s+(\d{1,2}):(\d{2})(?!\d)')

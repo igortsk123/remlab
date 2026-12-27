@@ -16,6 +16,8 @@ import subprocess
 
 SESSIYA = 'рабочие'
 SESSII = ('рабочие', 'rabochie')       # Z127: на pakardev с 25.12 13:16 сессия рабочих названа латиницей — под одним кириллическим именем AD2 не видел НИ ОДНОГО из её окон (12 рабочих)
+REMLAB = r'remlab-[a-z]\d+'            # Z166 п. 1: algor — окна remlab-a1…a4, remlab-d1 общей сессии «work», common — remlab-cN; КОПИЯ правила okna_imena (узел идёт по ssh одним файлом), тест сверяет
+SOVETNIK = ('sovetnik', 'совет')
 HVOST_B = 16_000_000                   # первое чтение записи без позиции — хвост; поручение старше — propusk (видно директору), не молча
 MAKS_B = 32_000_000                    # за один опрос — не больше; остальное — со следующей позиции
 ZHURNAL = '~/.local/state/remlab/owner-journal/journal.jsonl'
@@ -338,10 +340,19 @@ def priznaki_teksta(t):
     return r
 
 
+def okno_rabochego(sessiya, okno):
+    """Копия okna_imena.okno_rabochego: сессия рабочих — любое окно, кроме советника; другая сессия — только окно remlab-<буква><номер>."""
+    okno = okno or ''
+    if any(x in okno for x in SOVETNIK):
+        return False
+    return sessiya in SESSII or bool(re.fullmatch(REMLAB, okno))
+
+
 def v_sessii_rabochih(tm, p, paneli):
-    """Запись реестра Claude Code (`tmux` = «сессия:@окно.%панель») → это панель сессии рабочих (любое из имён SESSII), и tmux её видит под тем же именем."""
+    """Запись реестра Claude Code (`tmux` = «сессия:@окно.%панель») → это панель окна рабочего (okno_rabochego: сессия SESSII или имя remlab-…),
+    и tmux её видит под тем же именем сессии."""
     sess = tm.split(':', 1)[0] if ':' in tm else ''
-    return sess in SESSII and p in paneli and paneli[p][0] == sess
+    return bool(sess) and p in paneli and paneli[p][0] == sess and okno_rabochego(sess, paneli[p][1])
 
 
 def zhiv(pid):
@@ -352,8 +363,30 @@ def zhiv(pid):
         return False
 
 
+LIMIT_TEKST = '~/.local/bin/limit-tekst'
+
+
+def uchetka(put=LIMIT_TEKST, run=subprocess.run):
+    """Z166 п. 2: лимит учётки Claude ЭТОЙ машины — та же команда, что у limity-mashin (`limit-tekst --chisla` → «п5 сброс5 п7 сброс7», целые; 0 — нет данных).
+    Учётка на 100 % недели — её окна стоят, хоть экран и пишет «в ходе» (pakardev 26–27.12: 100 % до чт 31.12, а сводка считала рабочих «в работе»).
+    → dict(p5, sbros5, p7, sbros7) | None — команды нет; ответ не разобран — исключение (узел пишет «не прочитан», а не «лимита нет»)."""
+    put = os.path.expanduser(put)
+    if not os.path.isfile(put):
+        return None
+    r = run([put, '--chisla'], capture_output=True, text=True, timeout=20)
+    ch = (r.stdout or '').split()
+    if r.returncode != 0 or len(ch) != 4 or not all(x.isdigit() for x in ch):
+        raise ValueError('ответ limit-tekst не разобран')
+    p5, s5, p7, s7 = map(int, ch)
+    return dict(p5=p5, sbros5=s5, p7=p7, sbros7=s7)
+
+
 def glavnaya(POZ):
-    out = dict(okna=None, zhurnal=None, oshibki=[])
+    out = dict(okna=None, zhurnal=None, oshibki=[], uchetka=None)
+    try:
+        out['uchetka'] = uchetka()          # нет команды — None без строки ошибки (машина без счётчика лимита; «стоит: лимит» тогда только по экрану)
+    except Exception as e:  # noqa: BLE001
+        out['oshibki'].append(f'лимит учётки не прочитан: {type(e).__name__}')
     try:                                                       # журнал — только если спросили (машины ботов владельца); -1 — позиции нет
         if 'zhurnal' in POZ:
             out['zhurnal'] = zhurnal(None if POZ['zhurnal'] is None or POZ['zhurnal'] < 0 else POZ['zhurnal'])
@@ -384,8 +417,6 @@ def glavnaya(POZ):
         if not v_sessii_rabochih(tm, p, paneli) or not zhiv(int(s.get('pid') or 0)):
             continue
         imya = paneli[p][1]
-        if 'sovetnik' in imya or 'совет' in imya:
-            continue
         sid = str(s.get('sessionId') or '')
         try:
             z = zapis(s.get('cwd') or '', sid, POZ.get(sid), bool(POZ.get(f'{sid}:golova')), POZ.get(f'{sid}:ozhid'))

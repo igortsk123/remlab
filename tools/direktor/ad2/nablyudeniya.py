@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE, os.path.dirname(HERE)]
 from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 import kto  # noqa: E402  — список машин (tools/direktor/kto.py)
+import okna_imena  # noqa: E402  — правило окна рабочего (Z166 п. 1)
 import sqlite_vybor  # noqa: E402,F401  — до store
 import dispatcher as d  # noqa: E402
 import store as s  # noqa: E402
@@ -49,14 +50,17 @@ MASHINY = tuple((imya, ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', 
 # «контекст 0%» без «esc to interrupt» = сессия очищена, задачи нет). Нет строки «контекст» (другой статусбар) — окно считается. Имя не «рабочий …» → «рабочий <имя>» (ключ в таблице workers).
 # Z127 (25.12, ошибка в сводке «Работников: 8 · router — 8», а рабочие все на pakardev): смотрим ОБЕ сессии — «рабочие» (кириллица, common/router) и «rabochie» (pakardev с 25.12) —
 # и считаем только окна с ЖИВЫМ claude (сам процесс окна или его дочерний — «claude» по имени процесса): на router осталась старая сессия «рабочие» с 8 окнами без claude.
-OKNA = ("for S in рабочие rabochie; do tmux has-session -t \"=$S\" 2>/dev/null || continue; "
-        "tmux list-windows -t \"$S\" -F '#{window_index}|#{window_name}|#{pane_pid}' 2>/dev/null | while IFS='|' read -r i n pp; do "
-        "case \"$n\" in *sovetnik*|*совет*) continue;; esac; "
+# Z166 п. 1 (Astra 27.12, ошибка №1): рабочие algor — окна remlab-a1…a4/remlab-d1 общей сессии «work», common — remlab-cN: сессия «work» в список не входила,
+# сводка 09:09 писала «pakardev — 13» без algor. Теперь — все окна всех сессий (`list-windows -a`) по правилу okna_imena.okno_rabochego: сессия рабочих — любое окно,
+# кроме советника; другая сессия — только окно remlab-<буква><номер>. Сессии и шаблон берутся из okna_imena (один источник), не пишутся здесь заново.
+OKNA = ("tmux list-windows -a -F '#{session_name}|#{window_index}|#{window_name}|#{pane_pid}' 2>/dev/null | while IFS='|' read -r S i n pp; do "
+        "case \"$n\" in " + '|'.join(f'*{x}*' for x in okna_imena.SOVETNIK) + ") continue;; esac; "
+        "case \"$S\" in " + '|'.join(okna_imena.SESSII) + ") ;; *) printf '%s\\n' \"$n\" | grep -qxE '" + okna_imena.REMLAB.replace('\\d', '[0-9]') + "' || continue;; esac; "
         "{ ps -o comm= -p \"$pp\"; ps -o comm= --ppid \"$pp\"; } 2>/dev/null | grep -qx claude || continue; "      # claude — сам процесс окна (exec: common, algor) или дочерний shell-у (pakardev)
         "p=$(tmux capture-pane -p -t \"$S:$i\" 2>/dev/null | tail -12); "
         "if printf '%s\\n' \"$p\" | grep -q 'esc to interrupt'; then :; "
         "elif printf '%s\\n' \"$p\" | grep -q 'контекст 0%'; then continue; fi; "
-        "case \"$n\" in рабочий*) echo \"$n\";; *) echo \"рабочий $n\";; esac; done; done | awk '!s[$0]++'")
+        "case \"$n\" in рабочий*) echo \"$n\";; *) echo \"рабочий $n\";; esac; done | awk '!s[$0]++'")
 
 
 def papka(gde):
