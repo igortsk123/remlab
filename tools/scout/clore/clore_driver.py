@@ -187,7 +187,9 @@ def data_london() -> str:
     return datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
 
 
-ZAGOLOVKI = {CHERNYJ: '# сервер\tкогда\tпочему\tзаказ — эти серверы не брать\n',
+SNYATO = 'snyato-spisok.txt'                                           # журнал: кого и почему сняли с чёрного/карантина после подъёма (`snyat_so_spiskov`); замок и отбор его не читают
+ZAGOLOVKI = {SNYATO: '# сервер\tкогда\tснята: поднялась <дата> заказ N; из какого списка: прежняя запись\tзаказ\n',
+             CHERNYJ: '# сервер\tкогда\tпочему\tзаказ — эти серверы не брать\n',
              CA.KARANTIN_FAYL: '# сервер\tкогда\tпочему\tзаказ — карантин: берём, только если чистых под отбор нет\n'}
 
 
@@ -321,6 +323,29 @@ def srok_po_vhodu_s(server: dict, obraz_gib: float | None, n: dict | None = None
     if t is None:
         return None
     return min(n['zagruzka_verh_min'] * 60.0, max(n['zagruzka_min_min'] * 60.0, n['zagruzka_koef'] * t + n['zagruzka_zapas_min'] * 60.0))
+
+
+def snyat_so_spiskov(papka: str, server_id: int, zakaz=None) -> list:
+    """Машина поднялась и карта проверена — она доказала, что рабочая: снимаем с чёрного (оба файла) и карантина, иначе замок `Clore.ne_belyj` откажет в её же повторном заказе
+    (владелец TG 6732, директор 27.12: 124009 и 118273 висели в чёрном/карантине с ghcr-времён, а сами подняли заказы). Перед правкой — копия `.bak-snyato-<дата>`; причина не теряется:
+    строка «снята: поднялась <дата> заказ N; из <файл>: <прежняя запись>» идёт в `snyato-spisok.txt` СНАЧАЛА (обрыв посередине машину не теряет). Возвращает имена файлов, откуда сняли."""
+    with zamok(papka):
+        nashli = []
+        for imya in (*CA.CHERNYE_FAYLY, CA.KARANTIN_FAYL):
+            path = os.path.join(papka, imya)
+            try:
+                with open(path, encoding='utf-8', errors='replace') as f:
+                    stroki = f.read().splitlines()
+            except OSError:
+                continue
+            chuzhie = [s for s in stroki if nomer_v_stroke(s) != server_id]
+            if len(chuzhie) != len(stroki):
+                nashli.append((imya, path, stroki, chuzhie, [s for s in stroki if nomer_v_stroke(s) == server_id]))
+        for imya, path, stroki, chuzhie, svoi in nashli:
+            _dopisat(papka, SNYATO, server_id, f'снята: поднялась {data_london()} заказ {zakaz}; из {imya}: {" | ".join(" ".join(s.split()) for s in svoi)}', zakaz)
+            shutil.copy2(path, f'{path}.bak-snyato-{datetime.now(ZoneInfo("Europe/London")).strftime("%d%m-%H%M%S")}')
+            _perepisat(path, chuzhie)
+        return [n[0] for n in nashli]
 
 
 def v_belyj(papka: str, server_id: int, minut: float) -> None:
@@ -1362,6 +1387,13 @@ class CloreMashina:
             if not self.proverit_kartu():
                 return False
             self.karta_ok = True
+            try:
+                snyato = snyat_so_spiskov(self.papka, self.server['id'], self.oid)
+            except OSError as e:                                          # списки не вышло поправить — подъём из-за этого не рвём
+                snyato = []
+                self.say(f'не смог снять машину {self.server["id"]} с чёрного/карантина: {e}')
+            if snyato:
+                self.say(f'машина {self.server["id"]} поднялась — снята с {", ".join(snyato)} (причина в {SNYATO})')
             if not self.prikreplen and self.minut_vhoda <= nastrojki()['belyj_do_min']:
                 v_belyj(self.papka, self.server['id'], self.minut_vhoda)
         try:

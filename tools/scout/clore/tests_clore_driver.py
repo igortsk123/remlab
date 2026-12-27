@@ -65,9 +65,13 @@ def make_inputs(tmp):
     json.dump({'a:1': {'input_png_sha256': hashlib.sha256(png).hexdigest(), 'origin': T.CORIGIN.example(), 'role': 'диван'}}, open(os.path.join(tmp, 'inputs.json'), 'w'))
 
 
-def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=False, srv=None, gib=GIB, smi='NVIDIA GeForce RTX 5090, 580.95.05', max_min=240, obraz_gib=None, **ck):
+def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=False, srv=None, gib=GIB, smi='NVIDIA GeForce RTX 5090, 580.95.05', max_min=240, obraz_gib=None, spiski_do=None, **ck):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
+    for imya, tekst in (spiski_do or {}).items():                  # списки, какими они были до запуска (имя файла → текст)
+        os.makedirs(os.path.join(tmp, 'clore'), exist_ok=True)
+        with open(os.path.join(tmp, 'clore', imya), 'w', encoding='utf-8') as f:
+            f.write(tekst)
     k = Chasy()
     c = FakeClore(k, **ck)
     ssh = FakeSSH(c, smert_s=smert_s, port_zanyat=port_zanyat, obryv_tunnelya=obryv_tunnelya, smi=smi)
@@ -201,6 +205,24 @@ ok('не развернулось за предел от заказа (45 мин
 r = go()
 ok('развернулась быстро — в белый список с минутами', list(D.chitat_spisok(r.m.papka, D.BELYJ)) == [7] and float(D.chitat_spisok(r.m.papka, D.BELYJ)[7][0]) <= 10
    and not D.chitat_spisok(r.m.papka, D.CHERNYJ), str(D.chitat_spisok(r.m.papka, D.BELYJ)))
+CH_TXT = '# сервер\tкогда\tпочему\tзаказ\n7\t26.12 14:04\tне поднялась за 45.0 мин\t11\n8\t26.12 15:00\tчужая\t12\n'
+CH_TSV = '7\t20.12 10:00\tстарая запись\n'
+KA_TXT = '# сервер\tкогда\tпочему\tзаказ\n7\t27.12 07:47\tне поднялась за 30.0 мин\t13\n'
+r = go(spiski_do={'chernyj-spisok.txt': CH_TXT, 'chernyj-spisok.tsv': CH_TSV, 'karantin-spisok.txt': KA_TXT})
+papka = r.m.papka
+snyato = open(os.path.join(papka, D.SNYATO), encoding='utf-8').read() if os.path.exists(os.path.join(papka, D.SNYATO)) else ''
+ok('поднялась — снята с чёрного (оба файла) и карантина, чужие строки на месте', r.rc == 0 and 7 not in CA.chernyj_spisok(papka) and 7 not in CA.karantin_spisok(papka)
+   and 8 in CA.chernyj_spisok(papka) and '# сервер' in open(os.path.join(papka, 'chernyj-spisok.txt'), encoding='utf-8').read(), f'{r.rc} {sorted(CA.chernyj_spisok(papka))}')
+ok('причина не теряется: «снята: поднялась <дата> заказ 501; из файла: прежняя запись» — по строке на файл', snyato.count('\n7\t') == 3 and 'снята: поднялась' in snyato and 'заказ 501' in snyato
+   and 'не поднялась за 45.0 мин' in snyato and 'не поднялась за 30.0 мин' in snyato and 'старая запись' in snyato and 'chernyj-spisok.tsv' in snyato and 'karantin-spisok.txt' in snyato, snyato[:300])
+ok('перед правкой — копии .bak-snyato (по файлу); замок Clore.ne_belyj её снова пропускает (быстрый подъём — она ещё и в белом)', len(glob.glob(os.path.join(papka, '*.bak-snyato-*'))) == 3
+   and CA.Clore('k', papka_spiskov=papka).ne_belyj({'renting_server': 7}) is None, str(os.listdir(papka)))
+r = go(spiski_do={'chernyj-spisok.txt': CH_TXT.replace('7\t26.12', '9\t26.12')})
+ok('в чёрном другая машина, наша чистая — списки не тронуты, журнала и копий нет', r.rc == 0 and 8 in CA.chernyj_spisok(r.m.papka) and 9 in CA.chernyj_spisok(r.m.papka)
+   and not os.path.exists(os.path.join(r.m.papka, D.SNYATO)) and not glob.glob(os.path.join(r.m.papka, '*.bak-snyato-*')))
+r = go(zagruzka_s=10 ** 9, spiski_do={'karantin-spisok.txt': KA_TXT})
+ok('НЕ поднялась (образ не скачан) — ни снятия, ни журнала «снята» (новый сбой: из карантина в чёрный, как раньше)', r.rc == 1 and 7 in CA.chernyj_spisok(r.m.papka)
+   and not os.path.exists(os.path.join(r.m.papka, D.SNYATO)) and not glob.glob(os.path.join(r.m.papka, '*.bak-snyato-*')), f'{r.rc}')
 r = go(zagruzka_s=10 ** 9, status_s=300)
 ok('Clore уже пишет «запущен», а контейнер молчит — всё равно ждём весь предел (живость по отклику)', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and PREDEL - 0.5 < r.min < PREDEL + 2,
    f'{r.s.get("stopped_by")} {r.min:.1f}')
@@ -932,7 +954,11 @@ def odna(zagruzka_s):
 r = odna(10 ** 9)
 ok('первый сбой — карантин', r.servery == [7] and list(kar(r_kar)) == [7] and not cherny(r_kar), f'{r.servery} {kar(r_kar)}')
 r = odna(300)
-ok('из карантина взяли (чистых нет), отработала — остаётся в карантине, не в чёрном', r.rc == 0 and r.servery == [7] and list(kar(r_kar)) == [7] and not cherny(r_kar), f'{r.rc} {r.servery}')
+ok('из карантина взяли (чистых нет), отработала — с 27.12 СНЯТА с карантина (доказала подъём), не в чёрном; причина в snyato-spisok.txt', r.rc == 0 and r.servery == [7] and not kar(r_kar) and not cherny(r_kar)
+   and 'из karantin-spisok.txt' in open(os.path.join(r_kar, D.SNYATO), encoding='utf-8').read(), f'{r.rc} {r.servery} {kar(r_kar)}')
+kk.t += 1
+r = odna(10 ** 9)
+ok('после снятия новый сбой — снова «первый»: в карантин, не в чёрный', r.servery == [7] and list(kar(r_kar)) == [7] and not cherny(r_kar), f'{r.servery} {kar(r_kar)} {cherny(r_kar)}')
 kk.t += 1
 r = odna(10 ** 9)
 ok('из карантина сбой снова — сразу в чёрный «повтор после карантина», из карантина убрана', r.servery == [7] and list(cherny(r_kar)) == [7]
