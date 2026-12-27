@@ -62,6 +62,17 @@ def poziciya(c, istochnik='D05'):
     return len(t), s.sha(t), len(lines)
 
 
+def razbor_ustarel(c, t03):
+    """Текст реестра тот же, а правило разбора (reestr.py) другое: строки, отмеченные в базе ошибочными, ≠ ошибочные по нынешнему правилу → версию реестра
+    переписать. Иначе сверка после дозаписи (proverit_c, по нынешнему правилу) откатывает КАЖДУЮ дозапись (27.12 12:54: пустой TG у Z147 стал исправным
+    в 81238fded, в базе Z147 оставалась отметкой «error» — «реестр 156 ≠ последняя версия в базе 155: ['Z147']»)."""
+    b = posl_batch(c, 'D03')
+    if not b:
+        return False
+    v_baze = {i for (i,) in c.execute("SELECT line FROM legacy WHERE batch=? AND source='D03' AND ref=?", (b, rst.OSHIBKA))}
+    return v_baze != {x['i'] for x in rst.razobrat(t03) if x['vid'] == 'oshibka'}
+
+
 def versiya(c, source):
     """Текст последней версии файла в базе (строки legacy последнего среза с этим источником) или None."""
     b = posl_batch(c, source)
@@ -247,8 +258,11 @@ def dozapis(db, vhod, tolko_zhurnaly=False):
 
         # реестр
         t03 = raw[3].decode()
-        if not tolko_zhurnaly and t03.rstrip('\n') != (versiya(c, 'D03') or '').rstrip('\n'):
+        pravilo_novoe = not tolko_zhurnaly and razbor_ustarel(c, t03)
+        if not tolko_zhurnaly and (t03.rstrip('\n') != (versiya(c, 'D03') or '').rstrip('\n') or pravilo_novoe):
             stats['reestr_izmenen'] = 1
+            if pravilo_novoe:
+                stats['reestr_pravilo_razbora'] = 1
             b_old = posl_batch(c, 'D03')
             staroe = {ref: line.split('\t') for ref, line in c.execute(
                 "SELECT ref,raw FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (b_old,))}
