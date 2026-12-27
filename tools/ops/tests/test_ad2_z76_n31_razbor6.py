@@ -191,3 +191,47 @@ def test_cli_razbor_po_6_pri_vkl(tmp_path, monkeypatch, capsys):
     rz.main([str(db), '--seychas', mn(1).isoformat(), '--rabochie', str(tmp_path / 'rabochie.sqlite'), '--oshibki', str(tmp_path / 'net.tsv'), '--podrobno'])
     assert 'покраска моделей' not in capsys.readouterr().out                                                              # не vkl — по-старому
     assert rz.napr6_iz_bazy(sqlite3.connect(':memory:')) == (None, None)                                                   # база без данных — не падает
+
+
+# ── 5. по совету a4 (Z76-n31): % направления — round от дробного среднего; naznach доходит до результата razbor() ─────────────────────────────────────────────────
+ZZ_DROB = [zad(1, 80, '2'), zad(2, 80, '2'), zad(3, 79, '2')]                                                           # среднее (80 + 80 + 79) / 3 = 79,67
+REE_DROB = {z['id']: z['pr'] for z in ZZ_DROB}
+
+
+def test_pct_napravleniya_okruglyaetsya_a_ne_otbrasyvaetsya_srednee_79_67_to_80():
+    """Среднее % задач направления — round, не int: 79,67 → 80 (int дал бы 79 и строка выпуска разошлась бы с разбором на единицу).
+    Порча: n6.pct считает int(...) — красный."""
+    assert n6.pct(ZZ_DROB) == 80 and n6.pct([zad(1, 1), zad(2, 0), zad(3, 0)]) == 0                                    # 0,33 → 0 (вниз тоже честно)
+    assert n6.blok(2, 'покраска моделей', ZZ_DROB, podrobno=True)[0][0].startswith('2. покраска моделей — 80% ')       # строка блока «по 6»
+    assert rz.sost_po_6(ШЕСТЬ, ZZ_DROB)['napravleniya'][1]['pct'](REE_DROB) == 80                                      # тот же % в разборе обходов
+
+
+def test_razbor_pokazyvaet_tot_zhe_okruglyonnyj_procent_v_nahodke(tmp_path, monkeypatch, rab):
+    from test_ad2_napravleniya import sostav_dict
+    from test_ad2_napravleniya_vid import baza
+    db = baza(tmp_path, monkeypatch, sostav_dict())
+    for m in (-90, -60, -30, 0):
+        vypusk(db, m, reestr=REE_DROB)
+    monkeypatch.setenv('AD2_OSHIBKI_DIREKTORA', str(tmp_path / 'net.tsv'))
+    with s.tx(db, True) as c:
+        r = rz.razbor(c, rab, mn(1), sost=sostav_dict(), reestr=REE_DROB, napr6=ШЕСТЬ, zz=ZZ_DROB)
+    assert [x['kratko'].split(' с ')[0] for x in r['oshibki']] == ['«покраска моделей» 80%'], r['oshibki']              # не 79%
+
+
+def test_razbor_naznach_dohodit_do_rezultata_seychas_naznacheny_idet(tmp_path, monkeypatch, rab):
+    """razbor(…, naznach=…) → находка по направлению: «идёт, но не двигается» и «сейчас назначены: algor», а без naznach — «никто не делает».
+    Порча: razbor не передаёт naznach в nayti_dvizhenie (или передаёт None) — красный."""
+    from test_ad2_napravleniya import sostav_dict
+    from test_ad2_napravleniya_vid import baza
+    db = baza(tmp_path, monkeypatch, sostav_dict())
+    for m in (-90, -60, -30, 0):
+        vypusk(db, m, reestr=REE)
+    monkeypatch.setenv('AD2_OSHIBKI_DIREKTORA', str(tmp_path / 'net.tsv'))
+    with s.tx(db, True) as c:
+        bez = rz.razbor(c, rab, mn(1), sost=sostav_dict(), reestr=REE, napr6=ШЕСТЬ, zz=ZZ)
+        so = rz.razbor(c, rab, mn(1), sost=sostav_dict(), reestr=REE, napr6=ШЕСТЬ, zz=ZZ, naznach={'Z2': {'algor': 1}, 'Z9': {'router': 1}})
+    assert {x['klyuch']: x['vid'] for x in bez['oshibki']} == {'n2': 'nikto_ne_delaet', 'n5': 'nikto_ne_delaet'}
+    assert {x['klyuch']: x['vid'] for x in so['oshibki']} == {'n2': 'ne_dvizhetsya', 'n5': 'nikto_ne_delaet'}               # Z9 — чужая: n5 по-прежнему никто
+    n2 = next(x for x in so['oshibki'] if x['klyuch'] == 'n2')
+    assert 'идёт, но не двигается' in n2['kratko'] and 'сейчас назначены: algor' in n2['podrobno'] and 'router' not in n2['podrobno']
+    assert any('сейчас назначены: algor' in l for l in rz.stroki(so, podrobno=True))                                    # и в строках для директора / /plan
