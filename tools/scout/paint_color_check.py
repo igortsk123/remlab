@@ -421,7 +421,7 @@ def ne_vidno_na_foto(final: dict, rules: dict, rol: str = '', kamery=()) -> np.n
     niz = (n[:, 1] <= -c['normal_y']) & (h >= c['h_min_m']) & (h <= c['h_max_m'])
     if not kamery:
         return niz
-    return niz | ~(_kosinusy(n, kamery) > 0)
+    return niz | ~(_kosinusy(n, kamery) > float(c.get('kos_min', 0.0)))
 
 
 def _kosinusy(n: np.ndarray, kamery) -> np.ndarray:
@@ -455,11 +455,13 @@ def _excluded(name: str, rules: dict) -> bool:
 
 
 def chuzhie_grani(final: dict, lab: np.ndarray, area: np.ndarray, photo_px: np.ndarray, rules: dict, excl: np.ndarray, rol: str = '', kamery=(),
-                  predmet_px: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+                  predmet_px: np.ndarray | None = None, tyl_ne_meryaem: bool = True) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """«Цвет, которого нет на фото» по граням — ОДНО место для проверки (`measure`) и для правки краски (`konveyer/kraska_ochistka.py`, Г1 Z116): что мерка считает чужим,
-    то правка и перекрашивает. → (доля площади ВСЕЙ модели на грань, «чужая» грань, тёмное невидимое не сверяли, сверяемые грани). `excl` — стекло/зеркало (не считаем)."""
+    то правка и перекрашивает. `tyl_ne_meryaem` (Z167-n5): камера фото известна — тыл/дальний бок/дно любого цвета не сверяем (фото их не показывает); мерка (`measure`) так и зовёт, правка краски (`kraska_ochistka`) — False: выдуманный генератором цвет сзади она по-прежнему перекрашивает (тур крутит модель). → (доля площади ВСЕЙ модели на грань, «чужая» грань, тёмное невидимое не сверяли, сверяемые грани). `excl` — стекло/зеркало (не считаем)."""
     tot = float(area.sum()) or 1.0
-    skryto = ne_vidno_na_foto(final, rules, rol, kamery) & (lab[:, 0] < rules['dark']['l_below']) & ~excl
+    skryto = ne_vidno_na_foto(final, rules, rol, kamery) & ~excl
+    if not (tyl_ne_meryaem and kamery and (rules['color_excess'].get('nevidimoe') or {}).get('vse_cveta')):
+        skryto &= lab[:, 0] < rules['dark']['l_below']             # камеры фото нет — тыл неизвестен: прячем только почти чёрное (генератор красит невидимое чёрным)
     sub = ~excl & ~skryto
     ex = np.zeros(len(lab))
     alien = np.zeros(len(lab), dtype=bool)

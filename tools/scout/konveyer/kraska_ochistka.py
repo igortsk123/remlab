@@ -502,7 +502,7 @@ def izmerit(g: dict, foto_px: np.ndarray, kamery, rules: dict, metki: np.ndarray
     lab = PCC.srgb_to_lab(CF.face_colors(tex, g['uvc']))
     final = {'verts': g['V'], 'faces': g['F']}
     excl = np.zeros(len(lab), dtype=bool)
-    ex, alien, _sk, _sub = PCC.chuzhie_grani(final, lab, g['area'], foto_px, rules, excl, '', kamery)
+    ex, alien, _sk, _sub = PCC.chuzhie_grani(final, lab, g['area'], foto_px, rules, excl, '', kamery, tyl_ne_meryaem=False)
     H, W = tex.shape[:2]
     vse = rastr_granej(g['uv'], g['F'], np.ones(len(g['F']), dtype=bool), H, W)
     L = svetlota(tex)
@@ -550,7 +550,7 @@ def vypolnit(glb: str, foto: str, out_glb: str | None, g1: bool = True, g3: bool
     H, W = tex.shape[:2]
     if g1:
         final = {'verts': g['V'], 'faces': g['F']}
-        _ex, alien, _sk, _sub = PCC.chuzhie_grani(final, g['lab'], g['area'], foto_px, rules, np.zeros(len(g['lab']), dtype=bool), '', kamery)
+        _ex, alien, _sk, _sub = PCC.chuzhie_grani(final, g['lab'], g['area'], foto_px, rules, np.zeros(len(g['lab']), dtype=bool), '', kamery, tyl_ne_meryaem=False)
         kos = kosinus_k_kamere(g['V'], g['F'], kamery)
         cel, tbl, celi_k = vybrat_celi(g, kos, alien, metki, P)
         rep['г1'] = {'части': tbl, 'граней_перекрашено_доля': round(float(g['area'][cel].sum() / max(float(g['area'].sum()), 1e-12)), 4)}

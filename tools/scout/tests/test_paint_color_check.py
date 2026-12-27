@@ -479,9 +479,37 @@ def test_dark_on_sides_the_photo_does_not_show_is_not_a_reject():
     assert _excess(_komod_meas(black))                                      # камера неизвестна — тыл сверяем
     assert _excess(_komod_meas(black, rol='люстра', kamery=cam))
     assert _excess(_komod_meas(_komod(pered=BOTTOM), kamery=cam))
-    assert _excess(_komod_meas(_komod(zad=GREY), kamery=cam))
+    assert not _excess(_komod_meas(_komod(zad=GREY), kamery=cam))           # Z167-n5: серый тыл при известной камере фото не сверяем (фото его не показывает)
+    assert _excess(_komod_meas(_komod(zad=GREY)))                           # камеры нет — тыл неизвестен: серый непокрас сверяем, как раньше
     assert _excess(_komod_meas(black, kamery=[(200.0, 15.0, 0.0)]))         # камера сзади — тот же тыл виден
     assert _excess(_komod_meas(black, kamery=cam + [(200.0, 15.0, 0.0)]))   # виден хоть на одном фото
+
+
+RED = (190, 60, 70)
+
+
+def test_z167n5_tyl_i_dno_lyubogo_cveta_ne_meryaem_kogda_kamera_izvestna():
+    """Z167-n5: на 41 модели у 24 из 26 «не прошла» цвет спереди совпал, а брак давали тыл и низ — их фото не показывает. Камера известна: тыл/низ ЛЮБОГО цвета
+    (серый, красный) не сверяем; перёд (виден камере) — сверяем; камеры нет — как раньше."""
+    cam = [(20.0, 15.0, 0.0)]
+    for zad in (GREY, RED):
+        m = _komod_meas(_komod(zad=zad), kamery=cam)
+        assert not _excess(m) and m['чужой_цвет']['доля_площади'] < 0.02 and m['чужой_цвет']['тёмное_невидимое_не_сверяли'] > 0.1, (zad, m['чужой_цвет'])
+        assert _excess(_komod_meas(_komod(zad=zad))), zad                           # камеры нет — тыл сверяем
+        assert not _excess(_komod_meas(_komod(zad=zad), kamery=[(20.0, 15.0, 0.0), (-25.0, 10.0, 0.0)]))   # два ракурса: тыл не виден ни на одном
+    assert _excess(_komod_meas(_komod(pered=GREY), kamery=cam))                    # серый ПЕРЁД виден — сверяем
+    assert _excess(_komod_meas(_komod(pered=RED), kamery=cam))
+    assert _excess(_komod_meas(_komod(zad=GREY), kamery=cam, rol='люстра'))         # висящий: виден и снизу, и сзади — сверяем всё
+    assert _excess(_komod_meas(_komod(zad=GREY), kamery=[(200.0, 15.0, 0.0)]))      # камера сзади — тыл виден
+
+
+def test_z167n5_mutant_tyl_snova_schitaetsya():
+    """Мутант: правило vse_cveta выключено (мерка снова считает тыл) — серый и красный тыл дают ложный брак; тест выше на нём красный."""
+    cam = [(20.0, 15.0, 0.0)]
+    off = dict(RULES, color_excess=dict(RULES['color_excess'], nevidimoe=dict(RULES['color_excess']['nevidimoe'], vse_cveta=False)))
+    for zad in (GREY, RED):
+        assert _excess(_komod_meas(_komod(zad=zad), kamery=cam, rules=off)), zad
+        assert not _excess(_komod_meas(_komod(zad=zad), kamery=cam)), zad
 
 
 def test_no_part_labels_is_said_plainly():
