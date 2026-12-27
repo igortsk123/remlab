@@ -26,6 +26,7 @@
 файл не называют. Комментарии и docstring связью не считаются; глубина — один шаг от читателя (вся цепочка импортов — сотни скриптов), дальше — CI.
 Сторож окружения конвейера (22.12): тест, чей код зовёт `env_gaps(` (test_paint_run_all_card.py, test_rules_label.py), берётся при правке ЛЮБОГО .py, который он обходит;
 список — `rules_label.conveyor_files` из проверяемой копии (рецепт + env_extra + импорты), своего списка здесь нет. Список не прочитан — берётся при правке любого .py в tools/.
+Образ запасного рендера (27.12, красный main c37065975): правка tools/scout/*.py, infra/*/Dockerfile* или services/planner-solver/planner/ — test_draft_image_rules.py (СОП↔COPY, импорты образа).
 Конвейер 75 (22.12): правка любого файла в tools/scout/konveyer/ (кроме доков) — ВСЕ тесты tools/scout/konveyer/tests/ из pytest-шага CI.
 Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI. Исключения: правка в `tools/scout/flat215-demo/` — ВСЕ
 vitest из tests/unit, читающие изменённый файл (вместо `pnpm test`), обязательной проверкой (13.12); правка любого .ts/.tsx/.mts, tsconfig*.json или package.json —
@@ -137,6 +138,11 @@ ENV_SCAN_CFG = 'tools/scout/rules/rules-label.json'
 # файл он не называет: тест обходит все модули tools/scout сам). Правка любого .py под tools/, где в коде есть tempfile или selftest, берёт этот тест (он скрипт в шаге CI, не pytest)
 TMP_HYGIENE_TEST = 'tools/scout/tests/test_tmp_hygiene.py'
 TMP_SIGN = re.compile(r'\btempfile\b|\b_?selftest\b')
+# образ запасного рендера (красный CI main c37065975, 27.12, Z167-n21: tools/scout/mesh_render.py стал импортировать glb_teksturi.py, а в COPY/белый список infra/draft образа его
+# не внесли; test_draft_image_rules.py обходит импорты модулей образа сам и файл-новичок не называет — prepush его не брал, prepush cpu1 прошёл, main покраснел).
+# Идёт при правке любого модуля tools/scout/*.py, любого infra/<папка>/Dockerfile* (в том числе .dockerignore) и пакета планировщика services/planner-solver/planner/ (скрипт в шаге CI, не pytest; ~3 с)
+DRAFT_IMAGE_TEST = 'tools/scout/tests/test_draft_image_rules.py'
+DRAFT_IMAGE_SIGN = re.compile(r'^(tools/scout/[^/]+\.py|infra/[^/]+/Dockerfile[^/]*|services/planner-solver/planner/.+\.py)$')
 # конвейер 75 (красный CI main 22.12, 7bfcbace6: новый konveyer/forma_razmery.py в шаге forma — упали test_otpechatok «zavisit.json неполон» и test_shag_kak_v_boyu,
 # а prepush взял 8 тестов из 110: эти двое изменённых файлов не называют — один обходит импорты всех шагов, другой запускает шаг целиком). Правка любого файла
 # под KONVEYER_PAPKA (кроме доков) берёт ВСЕ тесты KONVEYER_TESTY из pytest-шага CI, где они есть, с его опциями
@@ -562,6 +568,9 @@ def select(units: list, changed: list, root: str) -> list:
                 code[f] = code_only(f, src(f))
         return [f for f in py if f.startswith('tools/') and TMP_SIGN.search(code[f])]
 
+    def draft_hit(p):
+        return [f for f in changed if DRAFT_IMAGE_SIGN.match(f)] if p == DRAFT_IMAGE_TEST else []
+
     konv = sorted(f for f in changed if f.startswith(KONVEYER_PAPKA) and not TOLKO_DOKI.search(f))
 
     def konv_hit(t):
@@ -603,6 +612,7 @@ def select(units: list, changed: list, root: str) -> list:
         why += [f for p in u['paths'] for f in via_readers(p)]
         why += [f for p in u['paths'] for f in env_hit(p)]
         why += [f for p in u['paths'] for f in tmp_hit(p)]
+        why += [f for p in u['paths'] for f in draft_hit(p)]
         if why:
             indirect.append(dict(u, why=sorted(set(why))))
     always.sort(key=lambda u: ALWAYS.index(u['cmd']))     # порядок ALWAYS, не ci.yml (страж заморозки в ci.yml выше реестра конвейера)
@@ -1763,6 +1773,14 @@ jobs:
     for f in ('tools/floorplan/etazhi/steny_core.py', 'tools/ops/rem-lab-matrix-check.py', 'README.md'):
         s = [u['cmd'] for u in select(real, [f], ROOT_DEFAULT)]
         check(not any('test_ad2_g_otkat' in x for x in s), f'(−) правка {f} вне tools/direktor/ test_ad2_g_otkat не тянет', s[:8])
+    # 27.12 (красный CI main c37065975): образ запасного рендера — test_draft_image_rules.py берётся при правке любого tools/scout/*.py и Dockerfile* образа, хотя файл-новичок он не называет
+    for f in ('tools/scout/mesh_render.py', 'tools/scout/glb_teksturi.py', 'tools/scout/novyj_modul_proba.py', 'infra/draft/Dockerfile', 'infra/draft/Dockerfile.dockerignore',
+              'infra/server/Dockerfile.proba', 'services/planner-solver/planner/geometry.py'):
+        s = [u['cmd'] for u in select(real, [f], ROOT_DEFAULT)]
+        check(any('python tools/scout/tests/test_draft_image_rules.py' in x for x in s), f'настоящий ci.yml: правка {f} тянет test_draft_image_rules (27.12, красный main c37065975)', s[:8])
+    for f in ('tools/scout/konveyer/shag_put.py', 'tools/scout/tests/test_glb_teksturi.py', 'tools/ops/prepush_check.py', 'README.md', 'infra/draft/README.md.proba'):
+        s = [u['cmd'] for u in select(real, [f], ROOT_DEFAULT)]
+        check(not any('test_draft_image_rules' in x for x in s), f'(−) правка {f} вне tools/scout/*.py и Dockerfile* образа test_draft_image_rules не тянет', s[:8])
     # список ведётся по признаку: тест в tools/ops/tests со сканом настоящего репозитория обязан быть в REPO_SCAN_TESTS (иначе новый страж молча выпадет из prepush)
     tdir = os.path.join(ROOT_DEFAULT, 'tools/ops/tests')
     skan = sorted('tools/ops/tests/' + n for n in os.listdir(tdir) if n.startswith('test_') and n.endswith('.py')
