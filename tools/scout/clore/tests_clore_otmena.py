@@ -27,12 +27,18 @@ class Birzha:
     """Подмена транспорта: заказы, журнал путей; cancel_order убирает заказ."""
 
     def __init__(self, *nomera):
-        self.orders = [{'id': n, 'si': 100 + n, 'ct': T0 - 3600, 'status': 'running'} for n in nomera]
+        self.orders = [{'id': n, 'si': 100 + n, 'ct': T0 - 3600, 'et': T0 + 3 * 3600, 'status': 'running'} for n in nomera]    # срок 4 ч: от T0-1ч до T0+3ч
         self.paths = []
+        self.set_calls = []
+        self.no_et = False                                          # my_orders без поля конца срока
 
     def __call__(self, method, url, headers, body, timeout):
         path = url.split('/v1/')[1].split('?')[0]
         self.paths.append(path)
+        if path.startswith('set_order'):
+            self.set_calls.append(body)
+        if path == 'my_orders' and self.no_et:
+            return 200, {'code': 0, 'orders': [{k: v for k, v in o.items() if k != 'et'} for o in self.orders]}
         if path == 'my_orders':
             return 200, {'code': 0, 'orders': list(self.orders)}
         if path == 'cancel_order':
@@ -52,9 +58,14 @@ class Sreda:
         self.b = Birzha(*nomera)
         self.c = CA.Clore('KEY', transport=self.b, sleep=self._spi, clock=lambda: self.t)
         self.c.otmena_fayl, self.c.otmena_zhurnal = self.fayl, self.log
+        self.c.zashchita_fayl = os.path.join(self.dir, 'zashchishcheno')
 
     def _spi(self, s):
         self.t += s
+
+    def zashchitit(self, *stroki):
+        with open(self.c.zashchita_fayl, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(stroki) + '\n')
 
     def razreshit(self, stroka):
         with open(self.fayl, 'w', encoding='utf-8') as f:
@@ -228,6 +239,97 @@ def test_mashina_prichina_otmeny_po_pravilam():
     assert f(derzhat=True) == 'srok_derzhaniya' and f() == 'konec_progona'
     for kw in ({'gotov': False}, {'prichina': D.PRICHINA_POTOLOK}, {'prichina': 'mashina_mertva'}, {'derzhat': True}, {}):
         assert f(**kw) in CA.PRICHINY_DRAJVERA
+
+
+# ——— защита идущих заказов (Z163-n9): файл «номер до_UTC» — отмену не снимает ни правило драйвера, ни слово директора; срок не сократить ———
+def zashchita_otkaz(fn):
+    try:
+        fn()
+    except CA.CloreError as e:
+        assert CA.ZASHCHITA_OTKAZ.split(':')[0] in str(e) or 'под защитой' in str(e), str(e)
+        return str(e)
+    raise AssertionError('вызов прошёл, а заказ под защитой')
+
+
+def test_zashchita_otmena_otkaz_dazhe_s_razresheniem_i_pravilom():
+    s = Sreda(2665206, 7)
+    s.zashchitit(f'2665206 {T0 + 7200}')
+    s.razreshit(f'2665206 {T0 + 600}')                                # слово директора защиту не снимает
+    zashchita_otkaz(lambda: s.c.cancel_order(2665206))
+    for p in sorted(CA.PRICHINY_DRAJVERA):                            # правило драйвера (из чужого скрипта) тоже
+        zashchita_otkaz(lambda p=p: s.c.cancel_order(2665206, prichina=p))
+    zashchita_otkaz(lambda: s.c.call('POST', 'cancel_order', {'id': 2665206}))
+    zashchita_otkaz(lambda: s.c.call('POST', 'cancel_order', {'id': 2665206}, _otmena=CA._OTMENA))     # и «изнутри» мимо cancel_order
+    assert s.b.otmen() == 0 and 'cancel_order' not in s.b.paths
+    z = s.zhurnal()
+    assert z and all('ОТКАЗ-ЗАЩИТА\t2665206' in x for x in z), z
+    s.razreshit(f'7 {T0 + 600}')                                       # соседний, не защищённый, по слову директора снимается как раньше
+    s.c.cancel_order(7)
+    assert s.b.otmen() == 1 and [o['id'] for o in s.b.orders] == [2665206]
+
+
+def test_zashchita_drajver_s_pravilom_sosed_ne_snimaet_zashchishchennyj():
+    s = Sreda(5, 6)
+    s.zashchitit(f'5 {T0 + 7200}')
+    papka = tempfile.mkdtemp()
+    D.zapisat_json(os.path.join(papka, 'zakaz-trial-x-s1-1.json'), {'order_id': 5, 'server': 105, 't0': T0 - 3600})
+    D.zapisat_json(os.path.join(papka, 'zakaz-trial-x-s2-1.json'), {'order_id': 6, 'server': 106, 't0': T0 - 3600})
+    D.snyat_po_imeni('trial-x', papka, s.klient, clock=lambda: s.t)    # правило драйвера «gashenie_progona»
+    assert [o['id'] for o in s.b.orders] == [5], 'защищённый 5 остался, соседний 6 снят правилом'
+    z = '\n'.join(s.zhurnal())
+    assert 'ОТКАЗ-ЗАЩИТА\t5\tgashenie_progona' in z and 'ПРАВИЛО-ДРАЙВЕРА\t6\tgashenie_progona' in z, z
+
+
+def test_zashchita_srok_vyshel_i_format():
+    s = Sreda(8)
+    s.zashchitit(f'8 {T0 - 1}')                                        # срок защиты вышел — защиты нет, дальше обычные правила (без слова директора — отказ)
+    assert 'под защитой' not in otkaz(lambda: s.c.cancel_order(8))
+    iso = datetime.datetime.fromtimestamp(T0 + 60, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    s.zashchitit(f'8 {iso}')
+    s.razreshit(f'8 {T0 + 60}')
+    zashchita_otkaz(lambda: s.c.cancel_order(8))                       # ISO-срок работает
+    for stroka in ('8', '8 мусор', '  8   ', '8 ' + str(T0 + 1)):      # без срока / мусор — бессрочно; пока срок не вышел — тоже
+        s.zashchitit(stroka)
+        zashchita_otkaz(lambda: s.c.cancel_order(8))
+    s.razreshit('')                                                     # слово директора убрано — дальше проверяем только «защиты нет»
+    for chuzhoe in ('88 %d' % (T0 + 600), '# 8 %d' % (T0 + 600), '', 'abc'):    # чужой номер, комментарий, пусто — не защита
+        s.zashchitit(chuzhoe)
+        assert 'под защитой' not in otkaz(lambda: s.c.cancel_order(8))
+    assert s.b.otmen() == 0
+
+
+def test_zashchita_fajl_est_no_ne_chitaetsya_zashchishcheny_vse():
+    s = Sreda(8)
+    s.c.zashchita_fayl = s.dir                                          # каталог вместо файла: OSError (не «нет файла»)
+    zashchita_otkaz(lambda: s.c.cancel_order(8))
+    s.c.zashchita_fayl = os.path.join(s.dir, 'net-takogo')              # файла нет — защиты нет
+    assert 'под защитой' not in otkaz(lambda: s.c.cancel_order(8))
+
+
+def test_zashchita_srok_ne_sokrashchat():
+    s = Sreda(9, 10)
+    s.zashchitit(f'9 {T0 + 7200}')
+    # срок заказа 4 ч (ct = T0−1ч, et = T0+3ч)
+    zashchita_otkaz(lambda: s.c.set_order_hours(9, 3))                  # короче текущего
+    zashchita_otkaz(lambda: s.c.set_order_hours(9, 1))
+    zashchita_otkaz(lambda: s.c.call('POST', 'set_order_auto_renew', {'order_id': 9, 'rental_hours': 2}))
+    assert s.b.set_calls == [], 'на биржу сокращение не ушло'
+    assert 'ОТКАЗ-ЗАЩИТА-СРОК\t9' in '\n'.join(s.zhurnal())
+    s.c.set_order_hours(9, 4)                                           # тот же срок — можно
+    s.c.set_order_hours(9, 6)                                           # продлить — можно
+    s.c.set_order_hours(10, 1)                                          # незащищённый — как раньше
+    assert [b['rental_hours'] for b in s.b.set_calls] == [4, 6, 1]
+
+
+def test_zashchita_srok_neizvesten_znachit_ne_trogaem():
+    s = Sreda(9)
+    s.zashchitit(f'9 {T0 + 7200}')
+    s.b.no_et = True                                                    # my_orders без конца срока — защищённый заказ не меняем
+    zashchita_otkaz(lambda: s.c.set_order_hours(9, 99))
+    s.b.no_et = False
+    s.b.orders = []                                                     # заказа в my_orders нет
+    zashchita_otkaz(lambda: s.c.set_order_hours(9, 99))
+    assert s.b.set_calls == []
 
 
 if __name__ == '__main__':

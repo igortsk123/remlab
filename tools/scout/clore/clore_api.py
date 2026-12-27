@@ -34,6 +34,12 @@ SVOI_VYZOV = ('clore_driver.py', 'clore_driver.py')                     # (фа�
 VYZOV_ISKLYUCHENIYA = {'proba_svoj_zakaz': ('clore_proba.py', None), 'render_svoj_zakaz': ('clore_driver.py', 'clore_render.py')}
 _OTMENA = object()
 
+# ——— защита идущих заказов (директор 27.12, Z163-n9: видеокарты Z167 не потерять) ———
+# Файл заводит директор: строки «номер_заказа до_UTC» (unix-секунды или ISO). Пока срок не вышел — заказ НЕЛЬЗЯ отменить НИКАК: ни по правилу драйвера, ни с разрешением
+# директора (снять защиту — только убрать строку), и нельзя сократить срок (set_order_* меньше текущего конца). Строка без срока или с мусором вместо срока — защита бессрочная.
+ZASHCHISHCHENO = '~/.local/state/remlab/clore-zashchishcheno'
+ZASHCHITA_OTKAZ = 'заказ под защитой (clore-zashchishcheno): отмена и сокращение срока запрещены'
+
 
 class CloreError(RuntimeError):
     pass
@@ -101,6 +107,7 @@ class Clore:
         self.papka_spiskov = papka_spiskov                                    # где белый/чёрный списки и карантин: замок `create_order` читает их КАЖДЫЙ раз
         self.min_gap_s, self.order_gap_s, self._last, self._last_order = min_gap_s, order_gap_s, 0.0, 0.0
         self.otmena_fayl, self.otmena_zhurnal = OTMENA_RAZRESHENA, OTMENA_ZHURNAL
+        self.zashchita_fayl = ZASHCHISHCHENO
 
     def __repr__(self):
         return 'Clore(key=<скрыт>)'
@@ -112,6 +119,14 @@ class Clore:
             otkaz = self.ne_belyj(body)
             if otkaz:
                 raise CloreError(f'create_order: {otkaz}')
+        if path == 'cancel_order' and self._zashchishchen((body or {}).get('id')):           # защита выше правила драйвера и слова директора: проверка и тут, чтобы не обошли прямым call
+            self._zhurnal_otmeny('ОТКАЗ-ЗАЩИТА', (body or {}).get('id'), 'прямой call', '<-'.join(str(x) for x in _vyzov(2)))
+            raise CloreError(f'cancel_order: {ZASHCHITA_OTKAZ}')
+        if path.startswith('set_order') and isinstance(body, dict) and 'rental_hours' in body:
+            otkaz = self._ne_sokrashchat(body)
+            if otkaz:
+                self._zhurnal_otmeny('ОТКАЗ-ЗАЩИТА-СРОК', body.get('order_id', body.get('id')), f'{path} {body.get("rental_hours")} ч', '<-'.join(str(x) for x in _vyzov(2)))
+                raise CloreError(f'{path}: {otkaz}')
         if path == 'cancel_order' and _otmena is not _OTMENA:
             self._zhurnal_otmeny('ОТКАЗ', (body or {}).get('id'), 'прямой call', '<-'.join(str(x) for x in _vyzov(2)))
             raise CloreError(f'cancel_order: {OTMENA_OTKAZ} (прямой вызов call)')
@@ -175,6 +190,9 @@ class Clore:
         (б) директор записал номер заказа в `OTMENA_RAZRESHENA` со сроком ≤ 15 мин. Иначе — отказ и строка в `OTMENA_ZHURNAL`."""
         vyzov = _vyzov(2)
         kto = '<-'.join(str(x) for x in vyzov)
+        if self._zashchishchen(order_id):                                     # выше всего: ни правило драйвера, ни разрешение директора защиту не снимают
+            self._zhurnal_otmeny('ОТКАЗ-ЗАЩИТА', order_id, prichina, kto)
+            raise CloreError(f'cancel_order: {ZASHCHITA_OTKAZ}')
         if self._razresheno_direktorom(order_id):
             self._zhurnal_otmeny('РАЗРЕШЕНО-ДИРЕКТОРОМ', order_id, prichina, kto)
         elif _po_pravilu(prichina, vyzov):
@@ -183,6 +201,41 @@ class Clore:
             self._zhurnal_otmeny('ОТКАЗ', order_id, prichina, kto)
             raise CloreError(f'cancel_order: {OTMENA_OTKAZ}')
         return self.call('POST', 'cancel_order', {'id': order_id}, _otmena=_OTMENA)
+
+    def _zashchishchen(self, order_id) -> bool:
+        """Заказ в файле защиты и срок не вышел (или срока нет / не читается). Файла нет — не защищён; файл есть, но не читается — защищены ВСЕ (лучше отказать, чем потерять карту)."""
+        try:
+            with open(os.path.expanduser(self.zashchita_fayl), encoding='utf-8') as f:
+                stroki = f.read().splitlines()
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        now = self.clock()
+        for st in stroki:
+            m = re.match(r'\s*(\d+)(?:\s+(\S+))?', st)
+            if not m or m[1] != str(order_id).strip():
+                continue
+            srok = _srok(m[2]) if m[2] else None
+            if srok is None or now < srok:
+                return True
+        return False
+
+    def _ne_sokrashchat(self, body) -> str | None:
+        """Причина отказа, если заказ защищён и новый срок (`rental_hours` от начала заказа) короче текущего конца; иначе None. Текущий конец — `et`, начало — `ct` из my_orders;
+        не нашли заказ / нет `et` или `ct` / my_orders не ответил — для защищённого отказ (не знаем, что сокращаем — не трогаем)."""
+        oid = body.get('order_id', body.get('id'))
+        if not self._zashchishchen(oid):
+            return None
+        try:
+            chasy = float(body['rental_hours'])
+            zakaz = next((o for o in self.call('GET', 'my_orders').get('orders', []) if str(o.get('id')) == str(oid).strip()), None)
+            ct, et = float(zakaz['ct']), float(zakaz['et'])
+        except (CloreError, TypeError, ValueError, KeyError):
+            return f'{ZASHCHITA_OTKAZ}; текущий срок заказа неизвестен — не меняю'
+        if ct + chasy * 3600 < et:
+            return f'{ZASHCHITA_OTKAZ}: {chasy:g} ч короче текущего срока ({(et - ct) / 3600:.2f} ч)'
+        return None
 
     def _razresheno_direktorom(self, order_id) -> bool:
         try:
