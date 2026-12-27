@@ -1,9 +1,9 @@
-# Реестр сессий менеджеров направлений (Z166 этап 4). Поля через табуляцию:
-# N · метка (первая строка ответа владельцу) · машина (algor|router|pakardev|…) · tmux-окно (сессия work) · состояние (net|zhivoj) · поколение
-# Машину менеджера даёт распределитель — меняется только эта строка. Состояние и поколение обновляет napr-otpravit.
-1	🤖 ИИ директор	algor	menedzher-1	net	0
-2	🎨 Покраска	algor	menedzher-2	net	0
-3	👤 ЛК	algor	menedzher-3	net	0
-4	🔌 API	algor	menedzher-4	net	0
-5	🏠 Новый try	algor	menedzher-5	net	0
-6	💰 Azure	algor	menedzher-6	net	0
+# Реестр сессий менеджеров направлений (Z166 этап 4) — ТОЛЬКО постоянное. Поля через табуляцию: N · машина (algor|router|pakardev|…) · tmux-окно (сессия work).
+# Метка направления — не здесь, а в napr_kartochka.METKI (один источник). Состояние и поколение меняются при доставке и лежат вне git:
+# ~/.local/state/remlab/napravleniya/sostoyanie.tsv (NAPR_STATE_DIR). Машину менеджера даёт распределитель — меняется только эта строка.
+1	algor	menedzher-1
+2	algor	menedzher-2
+3	algor	menedzher-3
+4	algor	menedzher-4
+5	algor	menedzher-5
+6	algor	menedzher-6

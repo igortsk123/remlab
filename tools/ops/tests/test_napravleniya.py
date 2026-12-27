@@ -21,6 +21,15 @@ remlab_tmp.use('test_napravleniya')
 import tempfile  # noqa: E402
 
 KOD = os.environ.get('NAPR_KOD_TEST') or os.path.join(ROOT, 'tools', 'direktor', 'napravleniya')
+sys.path.insert(0, KOD)
+import napr_kartochka as NK  # noqa: E402 — единственный источник меток направлений (a5)
+sys.path.remove(KOD)
+M = NK.METKI
+import hashlib  # noqa: E402
+
+
+def sha_fajla(p):
+    return hashlib.sha1(open(p, 'rb').read()).hexdigest()
 PY = sys.executable
 
 FAKE_SSH = r'''import json, os, sys
@@ -170,6 +179,8 @@ class Suite:
             f.write('ПРОМПТ-МЕНЕДЖЕРА-2\n')
         self.reestr = os.path.join(tmp, 'sessii.tsv')
         shutil.copy(os.path.join(kod, 'sessii.tsv'), self.reestr)
+        self.state_dir = os.path.join(tmp, 'state')
+        self.sostoyanie = os.path.join(self.state_dir, 'sostoyanie.tsv')
         self.ssh_log = os.path.join(tmp, 'ssh.log')
         self.tmux_state = os.path.join(tmp, 'tmux.json')
         self.meminfo = os.path.join(tmp, 'meminfo')
@@ -193,7 +204,7 @@ class Suite:
         e.update({
             'NAPR_SSH': os.path.join(self.polka, 'fake-ssh'), 'FAKE_SSH_LOG': self.ssh_log,
             'NAPR_TMUX': f'{PY} {os.path.join(self.polka, "fake-tmux")}', 'FAKE_TMUX_STATE': self.tmux_state,
-            'NAPR_REESTR': self.reestr, 'NAPR_ZHURNAL': self.zhurnal, 'NAPR_VHOD': self.vhod, 'NAPR_PROMPT_DIR': self.prompty,
+            'NAPR_REESTR': self.reestr, 'NAPR_STATE_DIR': self.state_dir, 'NAPR_ZHURNAL': self.zhurnal, 'NAPR_VHOD': self.vhod, 'NAPR_PROMPT_DIR': self.prompty,
             'NAPR_MEMINFO': self.meminfo, 'NAPR_PAUSE': '0', 'NAPR_WAIT_BUSY': '0', 'NAPR_PROEKT': self.tmp,
             'NAPR_CLAUDE': 'fake-claude', 'NAPR_KANAL': self.kanal, 'NAPR_API_URL': f'http://127.0.0.1:{self.srv.server_port}',
             'NAPR_PRIJOM_PUT': os.path.join(self.kod, 'napr-prijom'), 'NAPR_BOT_PUT': "'" + os.path.join(self.kod, 'napr-bot-send') + "'",
@@ -245,12 +256,24 @@ class Suite:
         return [json.loads(x) for x in open(self.ssh_log, encoding='utf-8')] if os.path.exists(self.ssh_log) else []
 
 
+def state_stroka(s, n):
+    try:
+        for ln in open(s.sostoyanie, encoding='utf-8'):
+            p = ln.rstrip('\n').split('\t')
+            if p[0] == str(n):
+                return p
+    except OSError:
+        pass
+    return None
+
+
 def proverki(kod, tmp, token='tok-7f3a91c2-SEKRET-xyz'):
     s = Suite(kod, tmp, token)
     ok = s.ok
     Api.schetchik[0] = 100
     Api.rezhim = 'normal'
     Api.zaprosy.clear()
+    sha0, sha_repo0 = sha_fajla(s.reestr), sha_fajla(os.path.join(kod, 'sessii.tsv'))
     try:
         # ── A. доставка менеджеру: окно живое и свободное
         s.tmux_zadat()
@@ -271,8 +294,10 @@ def proverki(kod, tmp, token='tok-7f3a91c2-SEKRET-xyz'):
         z = s.zhurnal_stroki(2)
         ok(len(z) == 1 and z[0]['kto'] == 'direktor' and z[0]['k'] == 1 and z[0]['itog'] == 'dostavleno', f'A7 журнал: {z}')
         ok(all('Покажи' not in json.dumps(x, ensure_ascii=False) for x in z) and z and len(z[0].get('sha1', '')) == 40, 'A8 в журнале нет текста, есть sha1')
-        ok(next(r for r in open(s.reestr, encoding='utf-8') if r.startswith('2\t')).rstrip().split('\t')[4:] == ['zhivoj', '0'], 'A9 реестр: живой, поколение прежнее')
-        ok(open(s.reestr, encoding='utf-8').read().startswith('# Реестр'), 'A10 комментарии реестра сохранены')
+        ok(state_stroka(s, 2) == ['2', 'zhivoj', '0'], f'A9 состояние (вне репозитория): живой, поколение прежнее ({state_stroka(s, 2)})')
+        ok(sha_fajla(s.reestr) == sha0 and sha_fajla(os.path.join(kod, 'sessii.tsv')) == sha_repo0,
+           'A10 доставка не меняет sessii.tsv (ни рабочую копию реестра, ни файл в репозитории)')
+        ok(f'{M[2]} №1' in out, f'A10б метка в ответе — из napr_kartochka.METKI: {out!r}')
         s.tmux_ostyt()
         s.zapusk('napr-otpravit', ['2', s.fayl('Второе.')])
         ok((s.zhurnal_stroki(2) or [{}])[-1].get('k') == 2, 'A11 №2 у второго сообщения')
@@ -308,8 +333,8 @@ def proverki(kod, tmp, token='tok-7f3a91c2-SEKRET-xyz'):
         st = open(os.path.join(s.vhod, stfiles[0]), encoding='utf-8').read() if stfiles else ''
         ok('ПРОМПТ-МЕНЕДЖЕРА-2' in st and 'Поднимись и займись покраской.' in st and 'napr-otvet' in st, 'C3 стартовый файл: промпт + первое сообщение')
         ok(not t.get('pasted'), 'C4 при подъёме вставки нет (сообщение — в стартовом промпте)')
-        r2 = next(r for r in open(s.reestr, encoding='utf-8') if r.startswith('2\t')).rstrip().split('\t')
-        ok(r2[4:] == ['zhivoj', '1'], f'C5 реестр: поколение +1 ({r2[4:]})')
+        ok(state_stroka(s, 2) == ['2', 'zhivoj', '1'], f'C5 состояние: поколение +1 ({state_stroka(s, 2)})')
+        ok(sha_fajla(s.reestr) == sha0, 'C5б подъём не меняет sessii.tsv')
         s.tmux_zadat([{'name': 'claude'}])
         rc, out, err = s.zapusk('napr-otpravit', ['3', s.fayl('Нет промпта.')])
         ok(rc == 10 and not [x for x in s.tmux()['log'] if x[0] == 'new-window'], f'C6 нет промпта menedzher-3.txt: rc={rc}, окно не создано')
@@ -352,7 +377,7 @@ def proverki(kod, tmp, token='tok-7f3a91c2-SEKRET-xyz'):
         rc, out, err = s.zapusk('napr-otvet', ['3', s.fayl('С BADMD разметкой')], NAPR_SELF='algor')
         z = Api.zaprosy
         ok(rc == 0 and len(z) == 2 and z[0]['body'].get('parse_mode') and 'parse_mode' not in z[1]['body'], f'E9 ошибка разметки → тот же текст без разметки: rc={rc} n={len(z)}')
-        ok(len(z) == 2 and z[1]['body']['text'].startswith('👤 ЛК\n\nС BADMD'), f'E10 запасной текст с меткой: {z[1]["body"]["text"][:30]!r}' if len(z) == 2 else 'E10')
+        ok(len(z) == 2 and z[1]['body']['text'].startswith(f'{M[3]}\n\nС BADMD'), f'E10 запасной текст с меткой: {z[1]["body"]["text"][:30]!r}' if len(z) == 2 else 'E10')
         ok(s.zhurnal_stroki(3)[-1]['format'] == 'text', 'E11 журнал: format text')
         Api.zaprosy.clear()
         dlinno = '\n\n'.join(f'Абзац {i}: ' + 'слово ' * 150 for i in range(12))
@@ -393,6 +418,7 @@ def proverki(kod, tmp, token='tok-7f3a91c2-SEKRET-xyz'):
         ok('TELEGRAM_BOT_TOKEN' not in src and 'curl' not in bot and 'subprocess' not in bot, 'G1 токен только в napr-bot-send, без curl и подпроцессов')
         ok(all(w not in src + bot for w in ('sudo', 'runuser', 'root@')), 'G2 ни sudo, ни runuser, ни root@ в коде')
         ok("'router': 'common@192.168.0.195'" in src, 'G3 router — только common@192.168.0.195')
+        ok("'~/.local/state/remlab/napravleniya'" in src, 'G4 состояние по умолчанию — ~/.local/state/remlab/napravleniya')
         # ── H. разметка (юнит)
         ldr = importlib.machinery.SourceFileLoader('napr_bot_send_t', os.path.join(kod, 'napr-bot-send'))
         sp = importlib.util.spec_from_loader('napr_bot_send_t', ldr)
@@ -407,10 +433,19 @@ def proverki(kod, tmp, token='tok-7f3a91c2-SEKRET-xyz'):
         # ── I. реестр
         sys.path.insert(0, kod)
         os.environ['NAPR_REESTR'] = s.reestr
+        os.environ['NAPR_STATE_DIR'] = s.state_dir
         import napr as nn  # noqa: E402
+        st2 = state_stroka(s, 2)
         nn.reestr_obnovit(4, sostoyanie='zhivoj', pokolenie=7)
         r4 = nn.reestr_stroka(4)
-        ok(r4 and r4['sostoyanie'] == 'zhivoj' and r4['pokolenie'] == '7' and nn.reestr_stroka(5)['sostoyanie'] == 'net', 'I1 обновление одной строки реестра')
+        ok(r4 and r4['sostoyanie'] == 'zhivoj' and r4['pokolenie'] == '7' and nn.reestr_stroka(5)['sostoyanie'] == 'net', 'I1 обновление состояния одного направления')
+        ok(sha_fajla(s.reestr) == sha0 and state_stroka(s, 4) == ['4', 'zhivoj', '7'] and state_stroka(s, 2) == st2 and st2, 'I1б состояние — в своём файле, чужие строки целы, sessii.tsv не тронут')
+        # ── R. реестр в git — только постоянное; метки — один источник
+        rep = [ln.split('\t') for ln in open(os.path.join(kod, 'sessii.tsv'), encoding='utf-8') if ln.strip() and not ln.startswith('#')]
+        ok(rep and all(len(p) == 3 for p in rep), f'R1 sessii.tsv в git: ровно 3 поля (N, машина, окно): {rep[:1]}')
+        ok('zhivoj' not in open(os.path.join(kod, 'sessii.tsv'), encoding='utf-8').read(), 'R2 в sessii.tsv нет состояния')
+        ok(all(nn.reestr_stroka(p[0])['metka'] == M[int(p[0])] for p in rep), 'R3 метка каждого направления — napr_kartochka.METKI')
+        ok('METKI' not in open(os.path.join(kod, 'napr-bot-send'), encoding='utf-8').read() and "'🎨" not in src + bot, 'R5 своих списков меток в коде нет')
         ok(nn.tsepochka('algor', 'router') == ['pakar@192.168.0.44', 'algor@192.168.0.33'] and nn.tsepochka('algor', 'algor') == [] and nn.tsepochka('router', 'algor') == ['pakar@192.168.0.44', 'common@192.168.0.195'] and nn.tsepochka('pakardev', 'algor') == ['pakar@192.168.0.44'] and nn.tsepochka('algor', 'pakardev') == ['algor@192.168.0.33'],
            'I2 цепочки прыжков')
     finally:
@@ -438,7 +473,10 @@ MUTANTY = [
     ('napr.py', "if svobodno_mb() < nuzhno:", "if False:", 'память не проверяется'),
     ('napr.py', "MODEL = 'claude-sonnet-5-5'", "MODEL = 'claude-opus-5-5'", 'не та модель менеджера'),
     ('napr.py', "'sha1': sha1(t), 'itog': itog,", "'sha1': sha1(t), 'tekst': t, 'itog': itog,", 'текст в журнале'),
-    ('napr.py', "reestr_obnovit(n, sostoyanie='zhivoj', pokolenie=gen)", "pass", 'реестр не обновляется'),
+    ('napr.py', "reestr_obnovit(n, sostoyanie='zhivoj', pokolenie=gen)", "pass", 'состояние не обновляется'),
+    ('napr.py', "    put = sostoyanie_put()\n    os.makedirs", "    put = reestr_put()\n    os.makedirs", 'состояние пишется в sessii.tsv (репозиторий)'),
+    ('napr.py', "return nk.METKI.get(int(n))", "return {2: 'СВОЯ', 3: 'СВОЯ'}.get(int(n))", 'своя метка вместо napr_kartochka.METKI'),
+    ('napr.py', "'~/.local/state/remlab/napravleniya'", "'~/napravleniya-sostoyanie-v-repo'", 'состояние не там, где велено'),
     ('napr.py', "    k = 0\n    try:", "    k = 1\n    try:", '№ с двойки'),
     ('napr.py', "if popytka == 0:", "if popytka == 99:", 'нет повтора Enter'),
     ('napr.py', "txt.rstrip().splitlines()[-15:]", "txt.splitlines()[-15:]", 'пустые строки панели прячут «esc to interrupt»'),
@@ -451,7 +489,8 @@ MUTANTY = [
 def main():
     ploho = 0
     with tempfile.TemporaryDirectory(prefix='napr-') as tmp:
-        bad = proverki(KOD, os.path.join(tmp, 'osnova'))
+        os.symlink(os.path.join(os.path.dirname(KOD), 'ad2'), os.path.join(tmp, 'ad2'))   # napr_kartochka ищет ../ad2 — копии мутантов лежат в tmp
+        bad =proverki(KOD, os.path.join(tmp, 'osnova'))
         print(f'основа: {"ok" if not bad else "FAIL"}')
         for b in bad:
             print('  FAIL', b)

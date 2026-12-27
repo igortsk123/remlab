@@ -13,7 +13,8 @@
 
 Путь: router(common) → pakardev → algor (router→algor напрямую нет, проверено 27.12); на router только common@192.168.0.195.
 Журнал переписки — N-perepiska.jsonl рядом с кодом (время, кто, куда, №, message_id, длина, sha1; текста и токена нет) — для
-квитанций AD2. Окружение для проб: NAPR_SELF, NAPR_SSH, NAPR_TMUX, NAPR_CLAUDE, NAPR_REESTR, NAPR_ZHURNAL, NAPR_VHOD, NAPR_PROMPT_DIR,
+квитанций AD2. Окружение для проб: NAPR_SELF, NAPR_SSH, NAPR_TMUX, NAPR_CLAUDE, NAPR_REESTR (sessii.tsv: N · машина · окно — в git), NAPR_STATE_DIR (состояние и поколение — вне git,
+по умолчанию ~/.local/state/remlab/napravleniya; метки — только napr_kartochka.METKI), NAPR_ZHURNAL, NAPR_VHOD, NAPR_PROMPT_DIR,
 NAPR_MEMINFO, NAPR_PROEKT, NAPR_PRIJOM_PUT, NAPR_BOT_PUT, NAPR_OTVET_KOM, NAPR_WAIT_BUSY, NAPR_PAUSE.
 Коды napr-otpravit/napr-prijom: 0 доставлено; 2 неверный вызов/нет направления; 10 нет промпта менеджера; 11 менеджер занят;
 12 вставка не отправлена; 13 в окне диалог; 14 нет памяти для подъёма; 15 менеджер не поднялся; 20 нет связи с машиной."""
@@ -56,22 +57,54 @@ def pauza(s):
 
 
 # ───────────────────────────── реестр ─────────────────────────────
-POLYA = ('n', 'metka', 'mashina', 'okno', 'sostoyanie', 'pokolenie')
+POLYA = ('n', 'mashina', 'okno')                 # sessii.tsv в git — только постоянное
+POLYA_SOST = ('n', 'sostoyanie', 'pokolenie')    # изменяемое — вне репозитория (sostoyanie.tsv)
 
 
 def reestr_put():
     return okr('NAPR_REESTR', os.path.join(HERE, 'sessii.tsv'))
 
 
+def sostoyanie_put():
+    return os.path.join(okr('NAPR_STATE_DIR', os.path.expanduser('~/.local/state/remlab/napravleniya')), 'sostoyanie.tsv')
+
+
+def metka_napravleniya(n):
+    """Метка направления — ОДИН источник: napr_kartochka.METKI (a5). Нет модуля или номера — None (вызов откажет понятной строкой)."""
+    try:
+        import napr_kartochka as nk
+    except Exception as e:  # noqa: BLE001 — любой сбой импорта → отказ с причиной, а не своя метка
+        print(f'метки направлений не прочитаны (napr_kartochka: {type(e).__name__})', file=sys.stderr)
+        return None
+    return nk.METKI.get(int(n))
+
+
+def _tsv(put):
+    try:
+        for ln in open(put, encoding='utf-8'):
+            if ln.strip() and not ln.lstrip().startswith('#'):
+                yield ln.rstrip('\n').split('\t')
+    except FileNotFoundError:
+        return
+
+
+def sostoyaniya():
+    return {p[0]: dict(zip(POLYA_SOST, p[:3])) for p in _tsv(sostoyanie_put()) if len(p) >= 3}
+
+
 def reestr_chitat():
+    """Строки реестра: постоянное из sessii.tsv + метка из napr_kartochka.METKI + состояние из sostoyanie.tsv (нет — net/0)."""
+    sost = sostoyaniya()
     rows = []
-    for ln in open(reestr_put(), encoding='utf-8'):
-        if not ln.strip() or ln.lstrip().startswith('#'):
+    for p in _tsv(reestr_put()):
+        if len(p) < 3:
             continue
-        p = ln.rstrip('\n').split('\t')
-        if len(p) < 6:
-            continue
-        rows.append(dict(zip(POLYA, p[:6])))
+        r = dict(zip(POLYA, p[:3]))
+        r['metka'] = metka_napravleniya(r['n'])
+        s = sost.get(r['n'], {})
+        r['sostoyanie'] = s.get('sostoyanie', 'net')
+        r['pokolenie'] = s.get('pokolenie', '0')
+        rows.append(r)
     return rows
 
 
@@ -83,19 +116,16 @@ def reestr_stroka(n):
 
 
 def reestr_obnovit(n, **kw):
-    """Меняет поля одной строки; комментарии и порядок сохраняются; запись атомарная (временный файл → rename)."""
-    put = reestr_put()
-    out = []
-    for ln in open(put, encoding='utf-8'):
-        p = ln.rstrip('\n').split('\t')
-        if len(p) >= 6 and not ln.lstrip().startswith('#') and p[0] == str(n):
-            row = dict(zip(POLYA, p[:6]))
-            row.update({k: str(v) for k, v in kw.items()})
-            ln = '\t'.join(row[k] for k in POLYA) + '\n'
-        out.append(ln)
+    """Меняет состояние/поколение направления в sostoyanie.tsv (вне git); запись атомарная (временный файл → rename)."""
+    sost = sostoyaniya()
+    sost.setdefault(str(n), {'n': str(n), 'sostoyanie': 'net', 'pokolenie': '0'}).update({k: str(v) for k, v in kw.items()})
+    put = sostoyanie_put()
+    os.makedirs(os.path.dirname(put), exist_ok=True)
     tmp = put + f'.tmp{os.getpid()}'
     with open(tmp, 'w', encoding='utf-8') as f:
-        f.writelines(out)
+        f.write('# изменяемое состояние менеджеров (не в git): N · состояние · поколение\n')
+        for k in sorted(sost, key=int):
+            f.write('\t'.join(sost[k][c] for c in POLYA_SOST) + '\n')
     os.replace(tmp, put)
 
 
@@ -175,6 +205,9 @@ def metka_ili_oshibka(n):
     r = reestr_stroka(n)
     if not r:
         print(f'нет направления {n} в реестре {reestr_put()}', file=sys.stderr)
+    elif not r['metka']:
+        print(f'у направления {n} нет метки в napr_kartochka.METKI', file=sys.stderr)
+        return None
     return r
 
 
@@ -396,7 +429,7 @@ def cmd_otvet(args):
 
 def cmd_spisok(_args):
     for r in reestr_chitat():
-        print('\t'.join(r[k] for k in POLYA))
+        print('\t'.join(str(r[k]) for k in ('n', 'metka', 'mashina', 'okno', 'sostoyanie', 'pokolenie')))
     return 0
 
 
