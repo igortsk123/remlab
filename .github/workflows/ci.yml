@@ -700,6 +700,8 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/tests/test_paint_color_check.py   # автопроверка цвета готовых моделей (T-20261211-cvet-check): чужой цвет, пары частей, цвет части против фото; синтетика, пороги в rules/paint-color-check.json, ID нет (numpy, pillow, scipy)
       - if: matrix.part == 1
+        run: python tools/scout/tests/test_glb_4karty.py   # Z167-n21 § 9 плана ночи: GLB с четырьмя картами (альбедо/sheen — AVIF, normal/MR — PNG): карты данных не в AVIF, общая картинка не меняется на месте, KHR_texture_transform/KHR_materials_sheen/meshopt после gltfpack целы
+      - if: matrix.part == 1
         run: python tools/scout/tests/test_glb_teksturi.py   # Z167-n21 AVIF/WebP-текстуры GLB (рецепт Astra): общий glb_teksturi (источник картинки, совместимая копия PNG для trimesh, замена картинки в упакованном GLB со смещениями meshopt), ночной сторож scene_artifacts, служба фото mesh_render; 17 мутантов красные; нужны numpy/pillow(AVIF, WebP)/trimesh
       - if: matrix.part == 1
         run: python tools/scout/tests/test_paint_check.py && python tools/scout/tests_plan09.py   # сбор входа 09 plan09 (T-20261123-30): источник этапа по происхождению пакета, запасной поиск — с пометкой «по поиску»; этап 9 «проверка» пути покраски (T-20261121-169/4): пропущенный этап → не готов; мягкий провал → готов с пометкой; охват reject → не готов; таблица прогона; ID и дубли порогов в правилах нет (Pillow; охват подменён)

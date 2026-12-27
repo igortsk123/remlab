@@ -225,7 +225,30 @@ def _est_alfa(raw: bytes) -> bool:
         return im.mode in ('RGBA', 'LA', 'PA') or 'transparency' in im.info
 
 
-def s_kartinkoj(data: bytes, raw: bytes, rasshirenie: str | None = None, tekstura: int | None = None) -> bytes:
+# Карты материала: цветовые (sRGB) и линейные (данные). Рецепт Astra § 9 (план ночи 27→28.12): normal и MR (и прочие карты данных) — пока PNG, AVIF/WebP — только цветовым
+# (альбедо, sheenColor, emissive, specularColor): сжатие с потерями портит направления нормалей и пары «шероховатость/металл».
+CVETOVYE_KARTY = ('baseColorTexture', 'emissiveTexture', 'sheenColorTexture', 'specularColorTexture', 'diffuseTexture')
+
+
+def roli_tekstury(js: dict, tekstura: int) -> set:
+    """Имена полей материалов (`baseColorTexture`, `normalTexture`, `metallicRoughnessTexture`, `sheenColorTexture` …), которые ссылаются на текстуру `tekstura`."""
+    out = set()
+
+    def hod(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k.endswith('Texture') and isinstance(v, dict) and v.get('index') == tekstura:
+                    out.add(k)
+                else:
+                    hod(v)
+        elif isinstance(node, list):
+            for v in node:
+                hod(v)
+    hod(js.get('materials') or [])
+    return out
+
+
+def s_kartinkoj(data: bytes, raw: bytes, rasshirenie: str | None = None, tekstura: int | None = None, linejnaya: bool = False) -> bytes:
     """GLB, у которого цветовая картинка (`baseColorTexture` материала 0, либо текстура `tekstura`) заменена на `raw`.
     `rasshirenie` — 'EXT_texture_avif' | 'EXT_texture_webp' | None (обычная PNG/JPEG в `source`). Для AVIF/WebP: `source` у текстуры убирается, расширение
     пишется в extensionsUsed и extensionsRequired (запасной картинки нет — рецепт Astra §5.5), mimeType по расширению. Старая картинка остаётся в бинарном чанке
@@ -239,6 +262,9 @@ def s_kartinkoj(data: bytes, raw: bytes, rasshirenie: str | None = None, tekstur
     texs = js.get('textures') or []
     if not isinstance(tekstura, int) or tekstura >= len(texs):
         raise ValueError('в GLB нет цветовой текстуры, картинку менять не на чем')
+    nelinejnye = sorted(r for r in roli_tekstury(js, tekstura) if r not in CVETOVYE_KARTY)
+    if rasshirenie and nelinejnye and not linejnaya:
+        raise ValueError(f'текстура {tekstura} — карта данных ({", ".join(nelinejnye)}): AVIF/WebP с потерями ей не кладём (PNG; явно — linejnaya=True)')
     fmt = format_po_bajtam(raw)
     ozhid = {AVIF: 'avif', WEBP: 'webp'}.get(rasshirenie)
     if ozhid and fmt != ozhid:
@@ -250,7 +276,8 @@ def s_kartinkoj(data: bytes, raw: bytes, rasshirenie: str | None = None, tekstur
     t = texs[tekstura]
     old = istochnik(t)
     imgs = js.get('images') or []
-    if isinstance(old, int) and old < len(imgs) and 'bufferView' in imgs[old]:
+    obshchaya = any(i != tekstura and istochnik(t2) == old for i, t2 in enumerate(texs))          # ту же картинку читает другая текстура — на месте не меняем (у неё нет расширения)
+    if isinstance(old, int) and old < len(imgs) and 'bufferView' in imgs[old] and not obshchaya:
         idx = old                                           # картинка лежит в бинарном чанке — меняем её байты НА МЕСТЕ, чанк пересобирается без старой (вес падает)
         imgs[idx].pop('uri', None)
         imgs[idx]['mimeType'] = mime
