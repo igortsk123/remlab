@@ -12,7 +12,8 @@
   • sto_v_reestre  — 100 % в реестре, в журнале не закрыта;
   • net_v_reestre  — открыта в журнале, строки в реестре нет;
   • oshibki_reestra — строка реестра не читается (задача в учёт не попадает);
-  • zadacha_net    — на машине директора нет команды zadacha (причина пропаж, ошибка №3).
+  • zadacha_net    — на машине директора нет команды zadacha (причина пропаж, ошибка №3);
+  • boevaya        — копия кода AD2 (откуда запущен обход) позади origin/main дольше часа (Z166 п. 5, 27.12: 16 коммитов, «Работников: 2» вместо 10).
 Восстановить связи — директор сам: `python3 tools/direktor/bin/zadacha import --tsv ~/.local/share/remlab/zadachi.tsv --dt @<ключ>` (создаёт NOVAYA
 для открытых без записи; спорные — списком, сами не закрываются). Сверка в журнал не пишет.
 
@@ -113,17 +114,58 @@ def zadacha_na_mashine(imya, run=subprocess.run):
     return True if r.returncode == 0 else False if r.returncode == 1 else None
 
 
-def obhod(baza, srez, now=None, esli_staree=None, st=None, run=subprocess.run):
-    """Сверка из среза → dict(ts, povtor, itog, stroki), итог — в sverka-ucheta.json рядом с базой. Свежий итог (моложе esli_staree мин) — не пересчитывается, строк нет."""
+OTSTAVANIE_MIN = 60          # Z166 п. 5 (27.12: боевая копия AD2 стояла на 8749ba6d9, 16 коммитов позади main — сводка писала «Работников: 2» вместо 10)
+
+
+def kopiya_koda(put=HERE, run=subprocess.run):
+    """Корень git-копии, из которой идёт код AD2 (боевая копия ~/remlab-wt/ad2-boevaya); выпуск (не git) или сбой — None."""
+    try:
+        r = run(['git', '-C', put, 'rev-parse', '--show-toplevel'], capture_output=True, text=True, timeout=20)
+    except Exception:  # noqa: BLE001
+        return None
+    return (r.stdout.strip() or None) if r.returncode == 0 else None
+
+
+def otstavanie(put, run=subprocess.run):
+    """На сколько коммитов копия put позади origin/main (локальная ссылка: её обновляют fetch/пуш директора; сеть не трогаем). Сбой — None."""
+    try:
+        r = run(['git', '-C', put, 'rev-list', '--count', 'HEAD..origin/main'], capture_output=True, text=True, timeout=20)
+        return int(r.stdout.strip()) if r.returncode == 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def boevaya(prezh, now, put, run=subprocess.run):
+    """→ (состояние для файла, строки). Позади main > 0 дольше OTSTAVANIE_MIN (с первого замера отставания) — ❗ директору; догнала — счёт заново."""
+    if not put:
+        return dict(put=None, pozadi=None, s=None), []
+    n = otstavanie(put, run)
+    if not n:
+        return dict(put=put, pozadi=n, s=None), []
+    s = (prezh or {}).get('s') if (prezh or {}).get('pozadi') and (prezh or {}).get('put') == put else None
+    s = s or now.isoformat(timespec='seconds')
+    mn = int((now - datetime.fromisoformat(s)).total_seconds() // 60)
+    st = dict(put=put, pozadi=n, s=s)
+    if mn < OTSTAVANIE_MIN:
+        return st, []
+    return st, [f'❗ AD2: боевая копия {put} позади origin/main на {n} коммит(ов) уже {mn} мин — сводка, сторож и будильник идут на старом коде '
+                f'(27.12 так сводка писала «Работников: 2» вместо 10). Обновить: git -C {put} rev-parse HEAD > ~/remlab-logs/ad2-boevaya-do-$(date +%m%d).txt '
+                f'&& git -C {put} checkout -q --detach origin/main']
+
+
+def obhod(baza, srez, now=None, esli_staree=None, st=None, run=subprocess.run, kod=None, git_run=subprocess.run):
+    """Сверка из среза → dict(ts, povtor, itog, stroki), итог — в sverka-ucheta.json рядом с базой. Свежий итог (моложе esli_staree мин) — не пересчитывается, строк нет.
+    kod — корень копии кода AD2 (по умолчанию — та, из которой запущен этот файл); её отставание от main — строкой (Z166 п. 5); git_run — git (run — ssh)."""
     now = now or datetime.now(timezone.utc)
     put = os.path.join(os.path.dirname(os.path.abspath(baza)), FAYL)
-    if esli_staree is not None and os.path.isfile(put):
+    prezh = None
+    if os.path.isfile(put):
         try:
             prezh = json.load(open(put, encoding='utf-8'))
-            if (now - datetime.fromisoformat(prezh['ts'])).total_seconds() < esli_staree * 60:
+            if esli_staree is not None and (now - datetime.fromisoformat(prezh['ts'])).total_seconds() < esli_staree * 60:
                 return dict(prezh, povtor=True, stroki=[])
         except (ValueError, KeyError, TypeError, OSError):
-            pass
+            prezh = None
     if st is None:
         import zhurnal_zadach as ZZ
         st, _ = ZZ.sostoyanie()
@@ -131,8 +173,9 @@ def obhod(baza, srez, now=None, esli_staree=None, st=None, run=subprocess.run):
     itog = sverit(tekst, st)
     d = direktor_iz_plana(srez)
     est = zadacha_na_mashine(d, run)
+    bv, bv_stroki = boevaya((prezh or {}).get('boevaya'), now, kod if kod is not None else kopiya_koda(run=git_run), git_run)
     res = dict(ts=now.isoformat(timespec='seconds'), srez=os.path.basename(os.path.abspath(srez)), direktor=d, zadacha_est=est, itog=itog,
-               stroki=stroki(itog, d, est), povtor=False)
+               stroki=stroki(itog, d, est) + bv_stroki, povtor=False, boevaya=bv)
     tmp = put + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(res, f, ensure_ascii=False, indent=1)

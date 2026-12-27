@@ -340,11 +340,12 @@ def test_import_sverka_obe_storony(d, tmp_path):
     D('novaya', d, 'Z5', 'e5', 0, tekst='есть в журнале, строки в tsv нет')
     D('novaya', d, 'Z2', 'e2', 0, tekst='в tsv 100 %, закрытия нет')
     r = ZZ.import_tsv(str(tsv), dict(dt=DT, kto='import'), d, NOW)
-    assert r['otkrytyh_do'] == 3 and r['otkrytyh_posle'] == 5 and r['sozdano'] == ['Z1', 'Z3']
-    assert sorted((x['Z'], x['chto']) for x in r['spornye']) == [('Z2', '100 % в zadachi.tsv, в журнале не закрыта'), ('Z5', 'в журнале есть, в zadachi.tsv строки нет')]
+    # Z166 п. 2: Z2 — 100 % в реестре, в журнале без поручения (НОВАЯ) → ЗАКРЫТ импортом (раньше — спорная и висела «новой»)
+    assert r['otkrytyh_do'] == 3 and r['otkrytyh_posle'] == 4 and r['sozdano'] == ['Z1', 'Z3'] and r['zakryto'] == ['Z2'] and r['v_ochered'] == ['Z1', 'Z3']
+    assert sorted((x['Z'], x['chto']) for x in r['spornye']) == [('Z5', 'в журнале есть, в zadachi.tsv строки нет')]
     r2 = ZZ.import_tsv(str(tsv), dict(dt=DT, kto='import'), d, NOW)                     # повтор — ничего нового, спорные не закрыты сами
-    assert r2['sozdano'] == [] and r2['otkrytyh_posle'] == 5 and len(r2['spornye']) == 2
-    assert ZZ.sostoyanie(d)[0]['z']['Z2']['status'] == 'NOVAYA'
+    assert r2['sozdano'] == r2['zakryto'] == [] and r2['otkrytyh_posle'] == 4 and len(r2['spornye']) == 1
+    assert ZZ.sostoyanie(d)[0]['z']['Z2']['status'] == 'ZAKRYT' and ZZ.proverit(d) == []          # закрытая импортом без СДАЛ — не «повреждение журнала»
     assert 'Z6' not in ZZ.sostoyanie(d)[0]['z']                            # готовая (100 %) без записи в журнале — не заводится открытой
 
 

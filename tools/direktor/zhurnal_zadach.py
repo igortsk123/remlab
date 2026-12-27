@@ -10,7 +10,7 @@
 Файлы (каталог ZHURNAL_ZADACH_DIR или ~/.local/state/remlab/zhurnal-zadach): zhurnal.jsonl (события), indeks.jsonl (номер, хеш), brify/<поручение>.md (точный бриф), zhurnal.lock.
 Сроки — полное время UTC «2026-12-24T03:30Z». Результат СДАЛ — неизменяемый: SHA коммита (40 hex) или sha256 файла (64 hex); ЗАКРЫТ сверяет тот же хеш.
 
-  novaya Z «текст» [--tg М/БОТ/ID/REV]     ochered Z [--mesto N]      naznacheno Z --okno «М/окно» --brief Ф      prinyal Z --poruchenie П --otpechatok Х
+  novaya Z «текст» [--tg М/БОТ/ID/REV]     ochered Z [--mesto N] [--prover-do ВРЕМЯ]      naznacheno Z --okno «М/окно» --brief Ф      prinyal Z --poruchenie П --otpechatok Х
   hod Z «что → дальше»      zhdu Z --kogo «…» --do ВРЕМЯ «…»      sdal Z --sha Х «…»      stop Z «…»      zakryt Z --sha Х --proverka «CI: … · живое: …» (у каждой метки — что проверено или N/A: причина)
   otmenena Z (--tg … | «не задача: причина»)      vozvrat Z «…»      pauza Z --tg …      osvobodil Z --prover-do ВРЕМЯ «…»      privyazat Z --tg …      ne-zadacha --tg … «причина»
   ekran-limita [E…] (строки экрана, давшие тревогу «лимит»)
@@ -38,19 +38,25 @@ ZHDU_MAKS_CH = 4                         # «ЖДУ до» — не дальше
 OSVOBODIL_MAKS_CH = 24
 TEKST_MAKS = 300
 RAB = ('prinyal', 'hod', 'zhdu', 'sdal', 'stop')
-DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'priemka', 'pomoshch', 'perenos', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen', 'obeshchal', 'obeshchanie_sdelano')
+DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'priemka', 'pomoshch', 'perenos', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen', 'obeshchal', 'obeshchanie_sdelano', 'import_zakryt')
 OBESHCHANIE_UMOLCH_MIN = 60                  # Z127: срок обещания по умолчанию — через час (--do не задан)
 OBESHCHANIE_MAKS_CH = 48                     # дальше — не обещание, а задача
-STATUS_CMD = ('novaya', 'import_novaya', 'ochered', 'naznacheno', 'prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil')   # события, что меняют статус Z
+STATUS_CMD = ('novaya', 'import_novaya', 'ochered', 'naznacheno', 'prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'import_zakryt')   # события, что меняют статус Z
 IMENA = dict(novaya='НОВАЯ', ochered='ОЧЕРЕДЬ', naznacheno='НАЗНАЧЕНА', prinyal='ПРИНЯЛ', hod='ХОД', zhdu='ЖДУ', sdal='СДАЛ', stop='СТОП', zakryt='ЗАКРЫТ',
              otmenena='ОТМЕНЕНА', vozvrat='ВОЗВРАТ', pauza='ПАУЗА ВЛАДЕЛЬЦА', osvobodil='ОСВОБОДИЛ', privyazat='ПРИВЯЗКА', priemka='ПРИЁМКА', pomoshch='ПОМОЩЬ', perenos='ПЕРЕНОС', ne_zadacha='НЕ-ЗАДАЧА', smena_dt='СМЕНА ДИРЕКТОРА',
-             nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)', otvet='ОТВЕТ ДИРЕКТОРА', otvet_vstavlen='ОТВЕТ ВСТАВЛЕН', obeshchal='ОБЕЩАНИЕ', obeshchanie_sdelano='ОБЕЩАНИЕ ВЫПОЛНЕНО')
+             nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)', otvet='ОТВЕТ ДИРЕКТОРА', otvet_vstavlen='ОТВЕТ ВСТАВЛЕН', obeshchal='ОБЕЩАНИЕ', obeshchanie_sdelano='ОБЕЩАНИЕ ВЫПОЛНЕНО',
+             import_zakryt='ЗАКРЫТ (импорт: сделано до журнала)')
 STATUSY = dict(novaya='NOVAYA', ochered='OCHERED', naznacheno='NAZNACHENA', prinyal='PRINYAL', hod='HOD', zhdu='ZHDU', sdal='SDAL', stop='STOP', zakryt='ZAKRYT', otmenena='OTMENENA')
 ZAKRYTYE = ('ZAKRYT', 'OTMENENA')
 RABOCHIE = ('PRINYAL', 'HOD', 'ZHDU')
 OKNO_ZANYATO = ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP', 'PAUZA')       # окно держит задача в этих статусах
 OKNO_DERZHIT = ('NAZNACHENA', 'PRINYAL', 'HOD', 'STOP', 'PAUZA')                     # Z76 (Astra к1 п.2, слово владельца: ожидание не блокирует рабочего): ЖДУ и СДАЛ окно не держат — новая НАЗНАЧЕНА/ПЕРЕНОС в него проходит; прежняя Z остаётся за окном
 RX_SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})')
+# Z166 п. 4: ключи с данными — какие берёт каждая команда; ключ, который команда не берёт, — ОТКАЗ (раньше молча терялся). --id/--dt/--nz/--ver/--kto/--poruchenie — у всех.
+DANNYE = ('tg', 'okno', 'brief', 'otpechatok', 'sha', 'proverka', 'kogo', 'do', 'prover_do', 'mesto', 'novyj', 'ne_dubl', 'obeshchanie')
+KLYUCHI_KOMANDY = dict(novaya=('tg', 'ne_dubl'), ochered=('mesto', 'prover_do'), naznacheno=('okno', 'brief'), prinyal=('otpechatok',), hod=(), zhdu=('kogo', 'do'), sdal=('sha',),
+                       stop=(), zakryt=('sha', 'proverka'), otmenena=('tg',), vozvrat=(), pauza=('tg',), osvobodil=('prover_do',), privyazat=('tg',), ne_zadacha=('tg',),
+                       perenos=('okno',), priemka=('okno', 'sha'), pomoshch=('okno',), obeshchal=('kogo', 'do'), obeshchanie_sdelano=('obeshchanie',), nachat=('novyj',), smena_dt=('novyj',))
 
 
 PROVERKA_PRIMER = '--proverka "CI: зелёный на SHA · живое: открыл страницу, увидел X" (нечего проверять — «CI: N/A: причина», «живое: N/A: причина»)'
@@ -137,7 +143,7 @@ def chitat(d=None):
 
 def novoe_z(e=None):
     return dict(status=None, ver=0, por=None, otp=None, nz_h=None, okno=None, sha=None, do_utc=None, kogo=None, tg=[], ts=None, vozvrat=0, prover_do=None, mesto=None, nazn=0,
-                tekst='', pered_pauzoj=None, pered_do=None, pered_kogo=None, proshlye=[], tg_ne_zadacha=[], priemki={}, okno_bylo=None, obesh={})
+                tekst='', pered_pauzoj=None, pered_do=None, pered_kogo=None, proshlye=[], tg_ne_zadacha=[], priemki={}, okno_bylo=None, obesh={}, zakryt_importom=False)
 
 
 def primenit(st, e):
@@ -157,11 +163,15 @@ def primenit(st, e):
         zs['tg'].append(e['tg'])
         st['tg'][e['tg']] = z
     if cmd in ('novaya', 'import_novaya'):
-        zs.update(status='NOVAYA', tekst=e.get('tekst', ''), por=None, nz_h=None, okno=None, sha=None, do_utc=None, kogo=None, prover_do=None)
+        zs.update(status='NOVAYA', tekst=e.get('tekst', ''), por=None, nz_h=None, okno=None, sha=None, do_utc=None, kogo=None, prover_do=None, zakryt_importom=False)
     elif cmd == 'ochered':
         zs.update(status='OCHERED', mesto=e.get('mesto', zs['mesto']))
+        if e.get('prover_do'):                                                   # Z166 п. 4: директор переносит срок перепроверки задачи в очереди (раньше --prover-do у ochered молча терялся)
+            zs['prover_do'] = e['prover_do']
+    elif cmd == 'import_zakryt':                                                 # Z166 п. 2: сделано до журнала (реестр 100 %, в журнале без поручения) — закрыта импортом; результат — в тексте
+        zs.update(status='ZAKRYT', zakryt_importom=True, prover_do=None, do_utc=None, kogo=None)
     elif cmd == 'naznacheno':
-        zs.update(status='NAZNACHENA', por=e['poruchenie'], otp=e['otpechatok'], nz_h=e['nz_h'], okno=e['okno'], nazn=zs['nazn'] + 1, sha=None, do_utc=None, kogo=None, prover_do=None)
+        zs.update(status='NAZNACHENA', por=e['poruchenie'], otp=e['otpechatok'], nz_h=e['nz_h'], okno=e['okno'], nazn=max(zs['nazn'] + 1, int(e['poruchenie'].rsplit('-n', 1)[1])), sha=None, do_utc=None, kogo=None, prover_do=None)
     elif cmd in ('prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena'):
         zs['status'] = STATUSY[cmd]
         zs['do_utc'] = e.get('do_utc') if cmd == 'zhdu' else None
@@ -326,20 +336,36 @@ def perehod(st, cmd, a, z, now, d):
             raise Otkaz(f'ОЧЕРЕДЬ только из НОВАЯ/ОЧЕРЕДЬ, а {z} — {s_}')
         if a.get('mesto') is not None:
             e['mesto'] = int(a['mesto'])
+        if a.get('prover_do'):                                                            # Z166 п. 4 (Z102 27.12: срок 06:30Z прошёл, тревога каждые 2 мин): перенос срока перепроверки в очереди
+            t = razobrat_utc(a['prover_do'], '--prover-do')
+            if not now < t <= now + timedelta(hours=OSVOBODIL_MAKS_CH):
+                raise Otkaz(f'срок перепроверки — позже сейчас и не дальше {OSVOBODIL_MAKS_CH} ч')
+            e['prover_do'] = a['prover_do']
+    elif cmd == 'import_zakryt':
+        if s_ not in ('NOVAYA', 'OCHERED'):
+            raise Otkaz(f'ЗАКРЫТ импортом — только задача без поручения (НОВАЯ/ОЧЕРЕДЬ), а {z} — {s_}: её закрывает приёмка (СДАЛ → ЗАКРЫТ)')
+        if len(a.get('tekst') or '') < 10:
+            raise Otkaz('ЗАКРЫТ импортом: в тексте — чем сделано (строка реестра «кто»), не короче 10 знаков')
     elif cmd == 'naznacheno':
         if s_ not in ('NOVAYA', 'OCHERED'):
             raise Otkaz(f'НАЗНАЧЕНА только из НОВАЯ/ОЧЕРЕДЬ, а {z} — {s_}')
-        nuzhen(a, 'okno', 'brief')
+        if not a.get('brief_tekst'):                                                     # brief_tekst — только из import_tsv (носитель: строка реестра), в командной строке его нет
+            nuzhen(a, 'okno', 'brief')
+        nuzhen(a, 'okno')
         for z2, zs2 in st['z'].items():                                                   # окно освобождается только событием ОСВОБОДИЛ (план § 3)
             if zs2['okno'] == a['okno'] and zs2['status'] in OKNO_DERZHIT:
                 raise Otkaz(f"окно {a['okno']} занято {z2} ({zs2['status']}): сперва ОСВОБОДИЛ/СДАЛ→ЗАКРЫТ той задачи")
-        try:
-            b = open(a['brief'], 'rb').read()
-        except OSError as ex:
-            raise Otkaz(f'бриф не прочитался: {ex}') from ex
+        if a.get('brief_tekst'):
+            b = a['brief_tekst'].encode('utf-8')
+        else:
+            try:
+                b = open(a['brief'], 'rb').read()
+            except OSError as ex:
+                raise Otkaz(f'бриф не прочитался: {ex}') from ex
         if not b.strip():
             raise Otkaz('бриф пустой')
-        por = f'{z}-n{zs["nazn"] + 1}'
+        nomer = int(a.get('nomer') or 0)                                                  # Z166 п. 1: номер поручения из реестра («Z165-n2»), не меньше следующего
+        por = f'{z}-n{max(zs["nazn"] + 1, nomer)}'
         e.update(poruchenie=por, otpechatok=sha(b), okno=a['okno'], nz_h=sha(nz_dlya(a['dt'], por)), brif_b=b)
     elif cmd == 'perenos':                                                            # окно задачи сменилось: ПЕРЕНОС Z --okno «новое»; без него переезд окна даёт ложную «окно пропало»
         if s_ not in OKNO_ZANYATO:
@@ -483,7 +509,7 @@ def perehod(st, cmd, a, z, now, d):
         pass
     else:
         raise Otkaz(f'неизвестная команда {cmd}')
-    if cmd in RAB or cmd in ('zakryt', 'vozvrat', 'osvobodil', 'otmenena', 'pauza', 'ochered'):
+    if cmd in RAB or cmd in ('zakryt', 'vozvrat', 'osvobodil', 'otmenena', 'pauza', 'ochered', 'import_zakryt'):
         e.setdefault('tekst', tekst_ok(a))
     return e
 
@@ -628,7 +654,7 @@ def proverit(d=None):
             bad.append(dict(n=n, chto='в индексе есть событие, которого нет в журнале (удалена строка)'))
     st = svernut(ev)
     for z, zs in st['z'].items():
-        if zs['status'] == 'ZAKRYT' and not zs['sha']:
+        if zs['status'] == 'ZAKRYT' and not zs['sha'] and not zs.get('zakryt_importom'):          # закрыта импортом (сделано до журнала) — без СДАЛ по правилу, не повреждение
             bad.append(dict(n=None, chto=f'{z}: закрыто без приёмки (нет СДАЛ с результатом)'))
     return bad
 
@@ -663,33 +689,89 @@ def spisok(st):
     return out
 
 
-def razbor_tsv(path):
-    """zadachi.tsv: {Z: % } по строкам «Zn<TAB>…<TAB>…<TAB>%…» (столбец 4 — %)."""
+def stroki_tsv(path):
+    """zadachi.tsv: {Z: dict(pct, kto, stroka)} по строкам «Zn<TAB>раздел<TAB>суть<TAB>%<TAB>кто…» (столбец 4 — %, 5 — «кто/что сейчас»)."""
     out = {}
     for ln in open(path, encoding='utf-8'):
         f = ln.rstrip('\n').split('\t')
         if f and RX_Z.fullmatch(f[0]) and len(f) > 3:
             try:
-                out[f[0]] = int(re.sub(r'\D', '', f[3]) or 0)
+                out[f[0]] = dict(pct=int(re.sub(r'\D', '', f[3]) or 0), kto=f[4] if len(f) > 4 else '', stroka=ln.rstrip('\n'))
             except ValueError:
                 continue
     return out
 
 
+def razbor_tsv(path):
+    """zadachi.tsv: {Z: % }."""
+    return {z: x['pct'] for z, x in stroki_tsv(path).items()}
+
+
+MASHINY_IMEN = ('pakardev', 'algor', 'common', 'router')                     # = kto.MASHINY (тест сверяет: один список машин)
+RX_OKNA_DIAPAZON = re.compile(r'(?<![\w])(?:rab|[acdpr])\d{1,2}\s*[–—-]\s*(?:rab|[acdpr])?\d{1,2}(?![\w])')
+RX_OKNO_KTO = re.compile(r'(?<![\w–—-])((?:rab|[acdpr])\d{1,2})(?![\w–—-])')     # окно рабочего в «кто»: r12, a4, c6, d1, rab2 (не «a1–a4», не «Z135-n1», не хеш)
+
+
+def okno_iz_kto(z, kto):
+    """«кто» строки реестра → (окно «машина/имя», номер поручения, причина). Окно — только когда в тексте ровно одно окно и ровно одна машина;
+    иначе окна нет, а причина — для директора (спорное). Номер поручения — «Zn-nN» из того же текста (нет — 0)."""
+    kto = kto or ''
+    nomer = re.search(rf'(?<![\w]){re.escape(z)}-n(\d+)', kto)
+    nomer = int(nomer[1]) if nomer else 0
+    okna = sorted(set(RX_OKNO_KTO.findall(kto)))
+    mashiny = sorted(m for m in MASHINY_IMEN if re.search(rf'(?<![\w]){m}(?![\w])', kto))
+    dia = RX_OKNA_DIAPAZON.search(kto)
+    if dia:                                                                       # «раздано algor a1–a4» — несколько окон: одно не выбираем
+        return None, nomer, f'«кто» реестра: несколько окон ({dia[0]}) — назначь главное сам (naznacheno), остальным — pomoshch'
+    if not okna:
+        return None, nomer, None
+    if len(okna) > 1 or len(mashiny) != 1:
+        return None, nomer, f'«кто» реестра: окно не определено однозначно (окна {", ".join(okna)}; машины {", ".join(mashiny) or "не названа"}) — назначь сам'
+    return f'{mashiny[0]}/{okna[0]}', nomer, None
+
+
+def _ver(d, z):
+    zs = sostoyanie(d)[0]['z'].get(z)
+    return zs['ver'] if zs else 0
+
+
 def import_tsv(path, a, d=None, now=None):
-    """Сверка с паспортами в обе стороны. Открытая (< 100 %) Z без записи в журнале — НОВАЯ (импорт); спорные — списком, сами не закрываются."""
-    tsv = razbor_tsv(path)
+    """Сверка с паспортами в обе стороны (Z166 п. 1–3 — импорт не плодит тревог «новая»):
+    открытая (< 100 %) Z без записи в журнале — заводится и СРАЗУ получает решение: «кто» реестра называет одно окно на одной машине и окно
+    свободно → НАЗНАЧЕНА + ПРИНЯЛ (носитель брифа — строка реестра; ключ поручения выводится из ключа директора, как у naznacheno), иначе ОЧЕРЕДЬ;
+    сделанная до журнала (реестр 100 %, в журнале НОВАЯ/ОЧЕРЕДЬ без поручения) — ЗАКРЫТ импортом; в работе со 100 % и прочее спорное — списком."""
+    tsv = stroki_tsv(path)
     st, _ = sostoyanie(d)
     do = len(spisok_ploskij(st))
-    sozdano = []
+    sozdano, naznacheno, v_ochered, zakryto, spornye = [], [], [], [], []
     for z in sorted(tsv, key=lambda x: int(re.search(r'\d+', x)[0])):
-        if tsv[z] < 100 and z not in st['z']:
+        x = tsv[z]
+        if x['pct'] < 100 and z not in st['z']:
             vypolnit('import_novaya', dict(a, Z=z, id=f'import-{z}', ver=0, tekst='импорт из zadachi.tsv'), d, now)
             sozdano.append(z)
+            okno, nomer, pochemu = okno_iz_kto(z, x['kto'])
+            if pochemu:
+                spornye.append(dict(Z=z, chto=pochemu))
+            if okno:
+                try:
+                    o = vypolnit('naznacheno', dict(a, Z=z, id=f'import-naz-{z}', ver=_ver(d, z), okno=okno, nomer=nomer or None,
+                                                    brief_tekst=f'импорт из zadachi.tsv: поручение уже у окна {okno} по реестру\n{x["stroka"]}\n'), d, now)
+                    vypolnit('prinyal', dict(Z=z, id=f'import-prin-{z}', poruchenie=o['poruchenie'], nz=nz_dlya(a['dt'], o['poruchenie']),
+                                             otpechatok=o['otpechatok'][:16], kto='import', tekst=f'по реестру: {x["kto"]}'[:TEKST_MAKS]), d, now)
+                    naznacheno.append(dict(Z=z, okno=okno, poruchenie=o['poruchenie']))
+                    continue
+                except Otkaz as ex:
+                    spornye.append(dict(Z=z, chto=f'окно {okno} по «кто» не назначено: {ex}'))
+            vypolnit('ochered', dict(a, Z=z, id=f'import-och-{z}', ver=_ver(d, z), tekst='импорт: в очередь (окна по реестру нет)'), d, now)
+            v_ochered.append(z)
+        elif x['pct'] >= 100 and z in st['z'] and st['z'][z]['status'] in ('NOVAYA', 'OCHERED'):
+            vypolnit('import_zakryt', dict(a, Z=z, id=f'import-zak-{z}', ver=_ver(d, z), tekst=f'в реестре 100 %: {x["kto"]}'[:TEKST_MAKS]), d, now)
+            zakryto.append(z)
     st, _ = sostoyanie(d)
-    spornye = [dict(Z=z, chto='100 % в zadachi.tsv, в журнале не закрыта') for z in sorted(tsv) if tsv[z] >= 100 and z in st['z'] and st['z'][z]['status'] not in ZAKRYTYE]
+    spornye += [dict(Z=z, chto=f'100 % в zadachi.tsv, в журнале не закрыта ({st["z"][z]["status"]}: закрывает приёмка — СДАЛ → ЗАКРЫТ)')
+                for z in sorted(tsv) if tsv[z]['pct'] >= 100 and z in st['z'] and st['z'][z]['status'] not in ZAKRYTYE]
     spornye += [dict(Z=z, chto='в журнале есть, в zadachi.tsv строки нет') for z in sorted(st['z']) if z not in tsv and st['z'][z]['status'] not in ZAKRYTYE]
-    return dict(otkrytyh_do=do, otkrytyh_posle=len(spisok_ploskij(st)), sozdano=sozdano, spornye=spornye)
+    return dict(otkrytyh_do=do, otkrytyh_posle=len(spisok_ploskij(st)), sozdano=sozdano, naznacheno=naznacheno, v_ochered=v_ochered, zakryto=zakryto, spornye=spornye)
 
 
 def spisok_ploskij(st):
@@ -710,7 +792,7 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
     ap.add_argument('pos', nargs='*')
     for k in ('id', 'dt', 'nz', 'ver', 'kto', 'tg', 'okno', 'brief', 'poruchenie', 'otpechatok', 'sha', 'proverka', 'kogo', 'do', 'prover_do', 'mesto', 'novyj', 'tsv', 'papka', 'dni', 'ne_dubl', 'obeshchanie'):
         ap.add_argument('--' + k.replace('_', '-'), dest=k)
-    x = ap.parse_args(argv)
+    x = ap.parse_intermixed_args(argv)          # Z166 п. 4 (27.12: «sdal Z137 --sha X «текст»» → unrecognized arguments): текст может стоять и после ключей
     for k in ('dt', 'nz', 'novyj'):                                   # «@путь» — ключ из файла: в командной строке (ps, история) его не видно; «@env:ИМЯ» — из окружения (так приходит по ssh)
         v = getattr(x, k)
         if v and v.startswith('@env:'):
@@ -753,6 +835,10 @@ def main(argv=None, d=None, now=None, out=None, vhod=None, vhod_primenit=None, e
         a = dict(Z=z, tekst=tekst, id=x.id, dt=x.dt and x.dt.strip(), nz=x.nz, ver=x.ver, kto=x.kto, tg=x.tg, okno=x.okno, brief=x.brief, poruchenie=x.poruchenie, otpechatok=x.otpechatok,
                  sha=x.sha, proverka=x.proverka, kogo=x.kogo, do=x.do, prover_do=x.prover_do, mesto=x.mesto, novyj=x.novyj, ne_dubl=x.ne_dubl, obeshchanie=x.obeshchanie)
         a = {k: v for k, v in a.items() if v is not None}
+        lishnie = [k for k in DANNYE if k in a and k not in KLYUCHI_KOMANDY.get(cmd, DANNYE)]
+        if lishnie:                                                       # Z166 п. 4 (27.12: «ochered Z102 --prover-do …» прошёл, а срок молча потерялся)
+            raise Otkaz(f'{cmd.replace("_", "-")} не использует {", ".join("--" + k.replace("_", "-") for k in lishnie)} — ключ потерялся бы молча; '
+                        f'у {cmd.replace("_", "-")}: {", ".join("--" + k.replace("_", "-") for k in KLYUCHI_KOMANDY[cmd]) or "только --id/--ver/--dt/--nz/--kto/--poruchenie"}')
         otv = vypolnit(cmd, a, d, now, otkuda=f"{os.uname().nodename}:{os.environ.get('TMUX_PANE', '')}")
         if a.get('tg') and cmd in ('novaya', 'privyazat', 'otmenena', 'ne_zadacha'):          # решение уже в журнале; теперь — закрыть строку владельца (сверка доделает, если не вышло)
             adres = f'разобрано {a["tekst"]}' if cmd == 'ne_zadacha' else f'задача {a["Z"]}' if cmd != 'otmenena' else None
