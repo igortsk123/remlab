@@ -244,6 +244,115 @@ def test_stend_obnovit_caddy_force_recreate(tmp_path):
     calls = [ln.split(" --env-file ")[1].split(" ", 1)[1] for ln in log.read_text().splitlines()]
     assert calls == ["up -d --no-deps app", "up -d --no-deps --force-recreate caddy"], calls
 
+
+# ── Z87 (27.12): zapusk поднимает воркеры стенда после health 200, stop гасит, status показывает ───────────────────────────────────────────
+# Случай 26.12 21:42: `systemctl stop remlab-test-docker` погасил remlab-stend-worker/-papi (PartOf), `stend.sh zapusk` поднял контейнеры, а воркер остался
+# выключенным — очередь /try никто не брал. Подставные docker и systemctl (журнал вызовов в файле), настоящий stend.sh.
+def _vorkery_sreda(tmp_path, ustanovleny=("remlab-stend-worker", "remlab-stend-papi"), aktivny=(), prava=True, zdorov_posle=0):
+    """zdorov_posle=N: первые N вызовов `exec` (health) падают, дальше 200; 999 — не здоров никогда."""
+    fb = tmp_path / "fakebin"
+    fb.mkdir()
+    log, units, active, schet, prava_f = (tmp_path / "vyzovy.log", tmp_path / "units", tmp_path / "active", tmp_path / "schet", tmp_path / "prava")
+    units.write_text("".join(u + "\n" for u in ustanovleny))
+    active.write_text("".join(u + "\n" for u in aktivny))
+    schet.write_text("0")
+    if prava:
+        prava_f.write_text("1")
+    (fb / "docker").write_text(
+        f"""#!/bin/sh
+echo "docker $*" >> {log}
+case " $* " in *" exec "*) n=$(cat {schet}); echo $((n+1)) > {schet}; [ "$n" -ge {zdorov_posle} ] && exit 0 || exit 1;; esac
+exit 0
+""")
+    (fb / "systemctl").write_text(
+        f"""#!/bin/sh
+echo "systemctl $*" >> {log}
+case "$1" in
+  cat) u="${{2%.service}}"; grep -qx "$u" {units};;
+  is-active) q=0; [ "$2" = --quiet ] && q=1 && u="$3" || u="$2"
+    if grep -qx "$u" {active}; then [ $q = 1 ] || echo active; exit 0; else [ $q = 1 ] || echo inactive; exit 3; fi;;
+  --no-ask-password) [ -f {prava_f} ] || exit 1
+    if [ "$2" = start ]; then echo "$3" >> {active}; else grep -vx "$3" {active} > {active}.n; mv {active}.n {active}; fi;;
+  *) exit 2;;
+esac
+""")
+    for f in ("docker", "systemctl"):
+        (fb / f).chmod(0o755)
+    return {"PATH": f"{fb}:{os.environ['PATH']}", "STEND_ZDOROVE_PAUZA": "0", "STEND_ZDOROVE_S": "0" if zdorov_posle >= 999 else "50"}, log
+
+
+def _vyzovy(log):
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_stend_zapusk_podnimaet_vorkery_posle_health(tmp_path):
+    env, log = _vorkery_sreda(tmp_path)
+    r = stend(tmp_path, "zapusk", env_extra=env)
+    assert r.returncode == 0, r.stderr
+    v = _vyzovy(log)
+    up = next(i for i, x in enumerate(v) if "up -d --remove-orphans" in x)
+    health = next(i for i, x in enumerate(v) if " exec " in x and "api/health" in x)
+    st_w = v.index("systemctl --no-ask-password start remlab-stend-worker")
+    st_p = v.index("systemctl --no-ask-password start remlab-stend-papi")
+    assert up < health < st_w < st_p, v
+    assert "воркер remlab-stend-worker: запущен" in r.stdout and "воркер remlab-stend-papi: запущен" in r.stdout
+
+
+def test_stend_zapusk_zhdet_health_prezhde_chem_vorkery(tmp_path):
+    env, log = _vorkery_sreda(tmp_path, zdorov_posle=3)           # первые 3 проверки — не здоров
+    r = stend(tmp_path, "zapusk", env_extra=env)
+    v = _vyzovy(log)
+    assert r.returncode == 0 and sum(1 for x in v if " exec " in x) == 4, v
+    assert max(i for i, x in enumerate(v) if " exec " in x) < v.index("systemctl --no-ask-password start remlab-stend-worker")
+
+
+def test_stend_zapusk_ne_zdorov_vorkery_ne_podnimaet(tmp_path):
+    env, log = _vorkery_sreda(tmp_path, zdorov_posle=999)
+    r = stend(tmp_path, "zapusk", env_extra=env)
+    assert r.returncode == 0                                       # стенд поднят как раньше, код не меняем
+    assert not [x for x in _vyzovy(log) if "start" in x and "systemctl" in x]
+    assert "❗ воркеры стенда НЕ подняты" in r.stderr and "sudo systemctl start remlab-stend-worker remlab-stend-papi" in r.stderr
+
+
+def test_stend_zapusk_yunita_net_propusk_i_uzhe_rabotaet(tmp_path):
+    env, log = _vorkery_sreda(tmp_path, ustanovleny=("remlab-stend-worker",), aktivny=("remlab-stend-worker",))
+    r = stend(tmp_path, "zapusk", env_extra=env)
+    assert r.returncode == 0, r.stderr
+    assert "воркер remlab-stend-worker: уже работает" in r.stdout and "воркер remlab-stend-papi: юнита нет — пропуск" in r.stdout
+    assert not [x for x in _vyzovy(log) if "systemctl --no-ask-password" in x]
+
+
+def test_stend_zapusk_bez_prav_pechataet_komandu_root_i_kod_nol(tmp_path):
+    env, log = _vorkery_sreda(tmp_path, prava=False)
+    r = stend(tmp_path, "zapusk", env_extra=env)
+    assert r.returncode == 0
+    assert "❗ воркер remlab-stend-worker НЕ запущен" in r.stderr and "sudo systemctl start remlab-stend-worker" in r.stderr
+    assert "стенд запущен" in r.stdout
+
+
+def test_stend_stop_gasit_vorkery_do_kontejnerov(tmp_path):
+    env, log = _vorkery_sreda(tmp_path, aktivny=("remlab-stend-worker", "remlab-stend-papi"))
+    r = stend(tmp_path, "stop", env_extra=env)
+    assert r.returncode == 0, r.stderr
+    v = _vyzovy(log)
+    assert v.index("systemctl --no-ask-password stop remlab-stend-worker") < v.index("systemctl --no-ask-password stop remlab-stend-papi") < next(i for i, x in enumerate(v) if x.endswith(" stop"))
+    assert "воркер remlab-stend-worker: остановлен" in r.stdout
+
+
+def test_stend_stop_bez_prav_kontejnery_vse_ravno_ostanovleny(tmp_path):
+    env, log = _vorkery_sreda(tmp_path, aktivny=("remlab-stend-worker",), prava=False)
+    r = stend(tmp_path, "stop", env_extra=env)
+    assert r.returncode == 0 and "❗ воркер remlab-stend-worker НЕ остановлен" in r.stderr
+    assert any(x.endswith(" stop") and x.startswith("docker compose") for x in _vyzovy(log))
+
+
+def test_stend_status_pokazyvaet_vorkery_strokoj(tmp_path):
+    env, log = _vorkery_sreda(tmp_path, ustanovleny=("remlab-stend-worker",), aktivny=("remlab-stend-worker",))
+    r = stend(tmp_path, "status", env_extra=env)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip().splitlines()[-1] == "воркеры стенда: remlab-stend-worker=active remlab-stend-papi=нет-юнита", r.stdout
+
+
 # ── А1/А2/А4/А5/А8: compose ───────────────────────────────────────────────────────────────────────────────────────────────
 ENV = {"REMLAB_IMAGE": f"ghcr.io/o/remlab-app@{DIG}", "APP_VERSION": SHA1, "POSTGRES_PASSWORD": "x", "TEST_ACCESS_TOKEN": TOKEN, "TEST_ACCESS_EXPIRES": "9999999999", "AI_PROVIDER": "gateway", "EXTRACT_MODEL": "m"}
 FORBID_PORTS = [*range(3001, 3011), 8600, 8791, 5433, *range(18700, 18800)]
