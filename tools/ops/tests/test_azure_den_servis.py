@@ -209,3 +209,42 @@ def test_trevoga_staryj_nizkij_vid_ne_trevozhit():
 
 def test_porog_i_chislo_vidov_po_resheniyu_z171():
     assert D.PORYADOK == 1.3 and D.NUZHNO_SERVISOV == 7 and D.NUZHNO_DNEJ == 60
+
+
+def test_trevoga_rovno_na_poroge_ne_trevozhit_i_schitaetsya_vidom():
+    vidy = {f'S{i}': 2.0 for i in range(7)}
+    vidy['S3'] = 1.3                                                # ровно порог = «хватает» (как в серии)
+    assert D.trevoga(sem_dnej(d26=vidy), VCH) == []
+
+
+def test_trevoga_vid_byl_rovno_na_poroge_a_vchera_upal():
+    vidy = {f'S{i}': 2.0 for i in range(7)}
+    t = sem_dnej(d26=dict(vidy, S3=0.5), d25=dict(vidy, S3=1.3), d24=dict(vidy, S3=0.5), d23=dict(vidy, S3=0.5), d22=dict(vidy, S3=0.5))
+    assert any(x.startswith('❗ «S3»') for x in D.trevoga(t, VCH))   # «было ≥ порога» включает ровно порог
+
+
+def test_trevoga_okno_semi_dnej_vklyuchaet_sedmoj_i_ne_vosmoj():
+    vidy = {f'S{i}': 2.0 for i in range(7)}
+    nizko = dict(vidy, S3=0.5)
+
+    def t(den_vysokij):
+        d = {f'2026-12-{n}': dict(nizko) for n in range(21, 27)}     # 21–26.12: S3 низкий
+        d['2026-12-19'] = dict(nizko); d['2026-12-18'] = dict(nizko)
+        d[f'2026-12-{den_vysokij}'] = dict(vidy)
+        return d
+    assert any('«S3»' in x for x in D.trevoga(t(19), VCH))           # 7-й день назад (19.12) → тревога
+    assert not any('«S3»' in x for x in D.trevoga(t(18), VCH))       # 8-й (18.12) → вне окна
+
+
+def test_trevoga_beryot_maksimum_za_okno_a_ne_poslednee_znachenie():
+    vidy = {f'S{i}': 2.0 for i in range(7)}
+    t = sem_dnej(d26=dict(vidy, S3=0.5), d25=dict(vidy, S3=2.0), d24=dict(vidy, S3=0.5), d23=dict(vidy, S3=0.5), d22=dict(vidy, S3=0.5))
+    d = {k: dict(v) for k, v in t.items()}
+    d['2026-12-20'] = dict(vidy, S3=0.5)
+    assert any('«S3»' in x for x in D.trevoga(d, VCH))               # высокий день в середине окна, самый ранний — низкий
+
+
+def test_main_pechataet_stroki_trevogi_v_vyvod():
+    out = []
+    assert D.main(['--state', '/nonexistent-z171', '--proba'], Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP'], [2.0, 20261226, 'GPT', 'GBP']]))), SUB, SEG, out.append) == 4
+    assert any(x.startswith('❗ ') and 'только 1 из 7' in x for x in out)   # сторож в systemd берёт из вывода строки с ❗
