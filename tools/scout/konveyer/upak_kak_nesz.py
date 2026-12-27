@@ -47,6 +47,37 @@ def jpeg_iz_png(png: bytes, q: int) -> bytes:
     return b.getvalue()
 
 
+# КОДЕК КАРТИНКИ (Z167-n21, рецепт Astra §3–5; владелец ❓443): по умолчанию JPEG, как раньше. 'avif' / 'webp' — картинка кодируется из ИСХОДНОГО PNG один раз и кладётся В УЖЕ УПАКОВАННЫЙ
+# GLB (gltfpack AVIF/WebP не читает и выкидывает): расширение EXT_texture_avif/webp, запасной картинки нет. Качество — своя лестница (JPEG-q95 для AVIF не годится).
+KODEKI = {'jpeg': LESTNICA, 'avif': (85,), 'webp': (95,)}
+RASSHIRENIE = {'avif': 'EXT_texture_avif', 'webp': 'EXT_texture_webp'}
+
+
+def kartinka_iz_png(png: bytes, kodek: str, q: int) -> bytes:
+    """Картинка атласа из исходного PNG: 'jpeg' — `jpeg_iz_png` (как было); 'avif' — q, 4:4:4, speed 5 (≈ effort 4 у sharp); 'webp' — q, method 5. Атласы непрозрачные: RGB."""
+    if kodek == 'jpeg':
+        return jpeg_iz_png(png, q)
+    if kodek not in RASSHIRENIE:
+        raise ValueError(f'кодек {kodek!r}: ждали один из {sorted(KODEKI)}')
+    from PIL import Image
+    im = Image.open(io.BytesIO(png)).convert('RGB')
+    b = io.BytesIO()
+    if kodek == 'avif':
+        im.save(b, 'AVIF', quality=int(q), subsampling='4:4:4', speed=5)
+    else:
+        im.save(b, 'WEBP', quality=int(q), method=5)
+    return b.getvalue()
+
+
+def kartinka_v_vyhode_obshchaya(glb: str) -> bytes | None:
+    """Байты цветовой картинки готового GLB любого кодека (AVIF/WebP — через расширение текстуры; `a1_tone.base_color_image` их не знает)."""
+    import glb_teksturi as GT
+    j, b = GT.razobrat(open(glb, 'rb').read())
+    ti = ((j['materials'][0].get('pbrMetallicRoughness') or {}).get('baseColorTexture') or {}).get('index')
+    src = GT.istochnik(j['textures'][ti]) if isinstance(ti, int) else None
+    return GT.bajty_kartinki(j['images'][src], j, b) if src is not None else None
+
+
 def glb_s_jpeg(j: dict, binc: bytes, jpg: bytes):
     """GLB с атласом, замененным байтами JPEG (картинка одна, остальное — те же байты)."""
     import a1_tone as A
@@ -71,8 +102,10 @@ def jpeg_v_vyhode(glb: str) -> bytes | None:
     return A.image_bytes(j, b, A.base_color_image(j))
 
 
-def szhat(syroj: str, papka: str, celi=CELI, lestnica=LESTNICA, predel: int = PREDEL, gltfpack: str = GLTFPACK, zapusk=None) -> dict:
-    """→ {'syroj', 'granej_vhod', 'varianty': {цель: {status, put, bajt, granej, q, jpeg_bez_perekodirovki, ...}}}. `zapusk(cmd)->(rc, log)` подменяется в тестах."""
+def szhat(syroj: str, papka: str, celi=CELI, lestnica=None, predel: int = PREDEL, gltfpack: str = GLTFPACK, zapusk=None, kodek: str = 'jpeg') -> dict:
+    """→ {'syroj', 'granej_vhod', 'varianty': {цель: {status, put, bajt, granej, q, jpeg_bez_perekodirovki, ...}}}. `zapusk(cmd)->(rc, log)` подменяется в тестах.
+    `kodek` ('jpeg' | 'avif' | 'webp'; по умолчанию как раньше): не-JPEG — gltfpack упаковывает GLB с исходным PNG, потом картинка заменяется на AVIF/WebP в готовом файле
+    (`glb_teksturi.s_kartinkoj`); `lestnica` по умолчанию — своя у кодека (`KODEKI`)."""
     import a1_tone as A
     zapusk = zapusk or _zapusk
     os.makedirs(papka, exist_ok=True)
@@ -80,15 +113,18 @@ def szhat(syroj: str, papka: str, celi=CELI, lestnica=LESTNICA, predel: int = PR
     ii = A.base_color_image(j)
     png = A.image_bytes(j, binc, ii)
     n0 = chislo_granej(j)
-    rez = {'syroj': os.path.abspath(syroj), 'granej_vhod': n0, 'predel_bajt': predel, 'gltfpack': gltfpack, 'lestnica_q': list(lestnica), 'varianty': {}}
+    if kodek not in KODEKI:
+        raise ValueError(f'кодек {kodek!r}: ждали один из {sorted(KODEKI)}')
+    lestnica = tuple(lestnica) if lestnica is not None else KODEKI[kodek]
+    rez = {'syroj': os.path.abspath(syroj), 'granej_vhod': n0, 'predel_bajt': predel, 'gltfpack': gltfpack, 'lestnica_q': list(lestnica), 'varianty': {}, **({'kodek': kodek} if kodek != 'jpeg' else {})}
     jpgs: dict = {}
     for cel in celi:
         imya = os.path.join(papka, f'szhatyj-{cel // 1000}k.glb' if cel >= 1000 else f'szhatyj-{cel}.glb')
         info = {'cel_granej': cel, 'put': imya, 'popytki': []}
         for q in lestnica:
             if q not in jpgs:
-                jpgs[q] = jpeg_iz_png(png, q)
-            nj, nb = glb_s_jpeg(j, binc, jpgs[q])
+                jpgs[q] = kartinka_iz_png(png, kodek, q)
+            nj, nb = glb_s_jpeg(j, binc, jpgs[q]) if kodek == 'jpeg' else (j, binc)      # не-JPEG: gltfpack получает исходный GLB с PNG (его он не трогает), картинку меняем после
             with tempfile.TemporaryDirectory(prefix='upak-nesz-', dir=papka) as td:
                 vh = os.path.join(td, 'vhod.glb')
                 A.write_glb(vh, nj, nb)
@@ -97,11 +133,17 @@ def szhat(syroj: str, papka: str, celi=CELI, lestnica=LESTNICA, predel: int = PR
                 info['popytki'].append({'q': q, 'rc': rc, 'log': log[-200:]})
                 info.update(status='ne_proshla', prichina='gltfpack_upal')
                 break
+            if kodek != 'jpeg':
+                import glb_teksturi as GT
+                with open(imya, 'rb') as f:
+                    upak = f.read()
+                with open(imya, 'wb') as f:
+                    f.write(GT.s_kartinkoj(upak, jpgs[q], RASSHIRENIE[kodek]))
             ves = os.path.getsize(imya)
             info['popytki'].append({'q': q, 'bajt': ves})
             if ves <= predel:
-                same = jpeg_v_vyhode(imya) == jpgs[q]
-                info.update(status='proshla', bajt=ves, q=q, granej=granej_v_vyhode(log), jpeg_bez_perekodirovki=bool(same), jpeg_bajt=len(jpgs[q]))
+                same = (jpeg_v_vyhode(imya) if kodek == 'jpeg' else kartinka_v_vyhode_obshchaya(imya)) == jpgs[q]
+                info.update(status='proshla', bajt=ves, q=q, granej=granej_v_vyhode(log), jpeg_bez_perekodirovki=bool(same), jpeg_bajt=len(jpgs[q]), **({'kodek': kodek} if kodek != 'jpeg' else {}))
                 break
         else:
             info.update(status='ne_proshla', prichina='bolshe_predela', bajt=info['popytki'][-1]['bajt'])
@@ -127,7 +169,7 @@ def _brat(imya: str):
     return importlib.import_module(imya)
 
 
-def upakovat(src: str, dst: str, limit: int = PREDEL, phone=None, kadr=None, szhat_f=None, priemka_f=None, rab=None) -> dict:
+def upakovat(src: str, dst: str, limit: int = PREDEL, phone=None, kadr=None, szhat_f=None, priemka_f=None, rab=None, kodek: str = 'jpeg') -> dict:
     """ШАГ УПАКОВКИ конвейера (dop `upak_kak_nesz`, Z167-n13; вместо `shag_upak.upakovat`): src (форма + краска как есть, БЕЗ правки цвета) → три цели по граням
     (`szhat`) → автоприёмка против src (`upak_priemka.priemka`: 9 кадров + 2 крупных) → самый лёгкий прошедший → dst. Возврат — как у `shag_upak.upakovat`:
     {status, prichina, chisla{}, vyhod{glb[, glb_tel]}, popytki[], detali[]}. Нет ни одного прошедшего — `ne_proshla` (файлов нет); приёмку не снять (нет рендера) — `ne_provereno`
@@ -144,8 +186,8 @@ def upakovat(src: str, dst: str, limit: int = PREDEL, phone=None, kadr=None, szh
     szhat_f = szhat_f or szhat
     with tempfile.TemporaryDirectory(prefix='upak-nesz-', dir=os.environ.get('SLIM_TMP') or None) as td:
         papka = os.path.join(td, 'n')
-        z = szhat_f(src, papka, predel=limit)
-        res['chisla'].update(bytes_vhod=os.path.getsize(src), granej_vhod=z.get('granej_vhod'), predel_bajt=limit, rezhim='kak_nesz')
+        z = szhat_f(src, papka, predel=limit, **({'kodek': kodek} if kodek != 'jpeg' else {}))        # JPEG — вызов как раньше (подмены тестов без параметра кодека работают)
+        res['chisla'].update(bytes_vhod=os.path.getsize(src), granej_vhod=z.get('granej_vhod'), predel_bajt=limit, rezhim='kak_nesz', **({'kodek': kodek} if kodek != 'jpeg' else {}))
         varianty = z.get('varianty') or {}
         for i, (cel, v) in enumerate(sorted(varianty.items(), key=lambda kv: -int(kv[0])), 1):
             row = {'stupen': i, 'cel_granej': int(cel), 'storona': 4096, 'kachestvo': v.get('q'), 'dolya_granej': round(min(1.0, int(cel) / max(1, z.get('granej_vhod') or 1)), 3), 'ok': v.get('status') == PROSHLA, 'bayt': v.get('bajt')}

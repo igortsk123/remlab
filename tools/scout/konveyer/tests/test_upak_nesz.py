@@ -245,7 +245,7 @@ MUTANTY_U = [
     ("LESTNICA = (95, 94, 92)", "LESTNICA = (92, 94, 95)"),
     ("            if ves <= predel:", "            if ves < predel:"),
     ("    nj['images'][A.base_color_image(nj)]['mimeType'] = 'image/jpeg'\n", ""),
-    ("            if q not in jpgs:\n                jpgs[q] = jpeg_iz_png(png, q)", "            jpgs[q] = jpeg_iz_png(png, 80)"),
+    ("            if q not in jpgs:\n                jpgs[q] = kartinka_iz_png(png, kodek, q)", "            jpgs[q] = kartinka_iz_png(png, kodek, 80)"),
     ("            info.update(status='ne_proshla', prichina='bolshe_predela', bajt=info['popytki'][-1]['bajt'])", "            info.update(status='proshla', bajt=info['popytki'][-1]['bajt'])"),
     ("rc, log = zapusk(komanda(vh, imya, cel / n0, gltfpack))", "rc, log = zapusk(komanda(vh, imya, cel / n0 / 2, gltfpack))"),
 ]

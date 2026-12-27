@@ -320,7 +320,14 @@ def dop_vhod(tovar, kontekst):
     if kak_nesz(kontekst):                                  # другой способ упаковки — другой результат: готовое прежним способом не берётся
         from . import upak_kak_nesz as UN  # noqa: PLC0415
         d = {**(d or {}), 'upak_kak_nesz': UN.VERSIYA}
+        if kodek_nesz(kontekst) != 'jpeg':                  # другой кодек картинки — другой результат; у JPEG хеш прежний (готовое не пересчитывается)
+            d['upak_kodek'] = kodek_nesz(kontekst)
     return d
+
+
+def kodek_nesz(kontekst) -> str:
+    """Кодек картинки упаковки «как несжатый»: настройка конвейера `upak_kodek` ('jpeg' по умолчанию | 'avif' | 'webp'; Z167-n21). Неизвестное значение — ошибка в `upak_kak_nesz.szhat`."""
+    return str((getattr(kontekst, 'dop', None) or {}).get('upak_kodek') or 'jpeg').lower()
 
 
 def kak_nesz(kontekst) -> bool:
@@ -439,7 +446,7 @@ def run(tovar, kontekst=None):
             return K.ne_provereno(pochemu)
         if kak_nesz(kontekst):
             from . import upak_kak_nesz as UN  # noqa: PLC0415
-            r = UN.upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI)
+            r = UN.upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, **({'kodek': kodek_nesz(kontekst)} if kodek_nesz(kontekst) != 'jpeg' else {}))
         else:
             r = upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
         if vhod != src:
