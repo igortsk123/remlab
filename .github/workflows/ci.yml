@@ -944,6 +944,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/tests/test_merka_reglamenta.py   # мерка регламента числами (T-20261127-175 (Б)): шесть строк со знаменателем, «источник сломан» (нет реестра/журнала, битый журнал/счётчик) — строка говорит причину и код 3, «нет источника» (строка 6) — не ноль и код 0, счёт сроков = счёт аудита реестра, команда только читает; без ~/remlab-logs и с пустым HOME
       - if: matrix.part == 3
+        run: python tools/scout/tests/test_brak_istochnik.py   # источник брака модели (Z168-n1): синтетика по 5 случаям (форма / вид k / запекание / упаковка / нормали), чистая, порядок главного, камеры не подобраны, 20 мутантов; подсказывает, бракует человек
+      - if: matrix.part == 3
         run: python tools/ops/rule_switch_guard.py --check   # выключатели правил покраски/конвейера — в реестре или в списке «обычных настроек» (switch-settings.json); порог switch-guard-threshold.json только вниз
       - if: matrix.part == 3
         run: python tools/ops/heavy_slot_guard.py   # крон-шаги (refresh_daily, infra/dev/crontab) с playwright/chromium — только через heavy-slot (T-20261127-175/demo-live-slot); исключения «ДОЛГ» с причиной — tools/scout/rules/heavy-slot-guard.json
