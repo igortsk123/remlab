@@ -165,3 +165,82 @@ def test_g_skvoznoj_pokraska_algor_4_i_router_1(tmp_path, monkeypatch, zhurnal):
     monkeypatch.setattr(shb, 'tsikl', lambda c, now: (None, True))
     with s.tx(str(akt), True) as c:
         assert shb.rabotniki_napravleniya(c, now, ['Z167']) == {'algor': 4, 'router': 1}
+
+
+# ── правка по приёмке a4 (27.12 20:08): пересылки между рабочими «[a2 → a4] …» и «[d1–d6]» в тексте — НЕ поручение окну ──
+
+PROBA_A4 = [
+    ('[a2 → a4] Z171 · приёмка ветки a2/z171, коммит fd4302035', None),
+    ('[a2 → a4] Z171-n3 · правка по CHANGES REQUIRED: ветка a2/z171-n3, SHA c6c9122f4 (поверх df27ea8f4). Перепроверь, пожалуйста.', None),
+    ('[a3 → a4] Z167-n21 AVIF в конвейер — на приёмку; полный отчёт — строка в hod.txt', None),
+    ('[a3 → a4] Z167-n21 правка по твоему CHANGES REQUIRED — перепроверь оба SHA.', None),
+    ('[a1 → a4] Z76-n31 ответ: сделано, SHA abc', None),
+    ('[директор → a4] Z135 · СНЯТО с тебя: я закрыл Z135', ['brif', 'Z135', []]),
+    ('[директор → a4] очередь приёмки: (1) a7/z167-razmery 683a0917c (Z167-n25)', ['slovo', None, []]),
+    ('[директор → a4] Z167-n9 · поправка: принимай SHA f704cb7a0', ['brif', 'Z167', []]),
+    ('[директор] Z152 стоп', ['slovo', 'Z152', []]),
+    ('Результат: см. [d1–d6] и [a1] в таблице', None),
+    ('[рабочий 2 router] Z5 · фаза', ['brif', 'Z5', []]),
+]
+
+
+@pytest.mark.parametrize('tekst, ozhid', PROBA_A4)
+def test_d_proba_a4_11_strok(tekst, ozhid):
+    assert U.poruchenie(tekst) == ozhid
+
+
+def test_d_peresylka_mezhdu_rabochimi_ne_poruchenie_i_ne_rol():
+    assert U.poruchenie('[a2 → a4] Z171 · правка') is None
+    assert U.poruchenie('[a3 → a4] Z167-n21 приёмка вашего коммита') is None                     # даже со словом «приёмка» — не rol
+    assert U.poruchenie('[d1 → a2] Z5 · помощь по тестам') is None
+    assert U.SHAPKA.search('[a2 → a4] Z171') is None
+    assert U.ROL.search('[a3 → a4] Z167-n21 приёмка') is None
+
+
+def test_d_upominanie_okon_v_tekste_ne_poruchenie():
+    assert U.poruchenie('см. [d1–d6] и [a1] в тексте') is None
+    assert U.poruchenie('окна [a1], [a2], [d3] заняты') is None
+    assert U.SHAPKA.search('[d1–d6]') is None and U.SHAPKA.search('[a1]') is None
+
+
+def test_d_direktor_okno_rabotaet_vse_formy():
+    assert U.poruchenie('[директор → a1] Z167-n24 · задача') == ['brif', 'Z167', []]
+    assert U.poruchenie('[директор -> a1] Z167-n24 · задача') == ['brif', 'Z167', []]
+    assert U.poruchenie('[директор → d1] Z171 · задача') == ['brif', 'Z171', []]
+    assert U.poruchenie('[директор → a1] Z171 · приёмка') == ['rol', 'Z171', []]
+
+
+def test_d_neskolko_okon_odna_shapka():
+    """«[директор → a2 a3 a5] Z167 …» — одна шапка на несколько окон: brif Z167 (группа шапки несёт весь список окон, класс окна для директора не сужается);
+    без номера — slovo; «[директор → a2, a3]» (запятая) — то же."""
+    assert U.poruchenie('[директор → a2 a3 a5] Z167 · общая задача') == ['brif', 'Z167', []]
+    assert U.poruchenie('[директор → a2, a3] Z167 · общая задача') == ['brif', 'Z167', []]
+    assert U.poruchenie('[директор → a2 a3 a5] всем: стоп') == ['slovo', None, []]
+
+
+def test_d_okna_algor_tolko_s_pometkoj_algor():
+    assert U.poruchenie('[a3 algor] Z167 · сделай') == ['brif', 'Z167', []]
+    assert U.poruchenie('[d1 algor] Z167 · сделай') == ['brif', 'Z167', []]
+    assert U.poruchenie('[a3] Z167 · сделай') is None                                           # без «algor» и без директора — не шапка
+    assert U.poruchenie('[a3 algor] Z167 · приёмка') == ['rol', 'Z167', []]
+
+
+def test_d_golova_pre_ne_ptoyadnee_shapki():
+    """Дешёвый отсев (голова записи) не шире шапки: «[a2 → a4]» и «[d1–d6]» отсеиваются, «[a3 algor]» и «[директор → a1]» — нет."""
+    for s in ('[a2 → a4] Z171', '[a3 → a4] Z167-n21', 'см. [d1–d6] и [a1]', '[a1]'):
+        assert not U.GOLOVA_PRE.search(s.encode()), s
+    for s in ('[a3 algor] Z1', '[d1 algor] Z1', '[директор → a1] Z1', '[директор → a2 a3 a5] Z1'):
+        assert U.GOLOVA_PRE.search(s.encode()), s
+
+
+def test_d_povtor_peresylka_ne_porucheniye_i_direktor_stop_est(tmp_path):
+    """Сквозь rabochie_povtor_uzel: пересылка «[a2 → a4] …» не попадает в поручения окна, «[директор → a4] Z135 …» — попадает."""
+    import json
+    src = os.path.join(os.path.dirname(R.__file__), 'rabochie_povtor_uzel.py')
+    ns = {'UZEL': open(os.path.join(os.path.dirname(R.__file__), 'rabochie_uzel.py'), encoding='utf-8').read(), '__name__': 'povtor_test'}
+    exec(compile(open(src, encoding='utf-8').read(), src, 'exec'), ns)      # noqa: S102 — код узла, как его запускает rabochie_povtor
+    f = tmp_path / 's.jsonl'
+    teksty = ['[a2 → a4] Z171-n3 · правка', '[a3 → a4] Z167-n21 приёмка', 'см. [d1–d6] и [a1]', '[директор → a4] Z135 · задача']
+    f.write_text('\n'.join(json.dumps({'type': 'user', 'timestamp': f'2026-12-27T10:0{k}:00Z', 'message': {'content': t}}) for k, t in enumerate(teksty)), encoding='utf-8')
+    por = ns['sessiya'](str(f), '2026-12-27T00:00:00Z', '2026-12-27T23:00:00Z')['poruch']
+    assert [(p[1], p[2]) for p in por] == [('brif', 'Z135')]
