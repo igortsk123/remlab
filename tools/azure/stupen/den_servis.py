@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Z113 — таблица «день × сервис Azure» и серия дней для ступени 25 000 (Microsoft for Startups). Только чтение.
+"""Z113/Z171 — таблица «день × сервис Azure» и серия дней для ступени 50 000 (Microsoft for Startups). Только чтение.
 
-Условие Microsoft: минимум 5 разных сервисов, каждый ≥ 1 долл. в КАЖДЫЙ из 60 дней подряд. Скрипт раз в сутки читает расход Cost Management
+Условие Microsoft: минимум 7 разных сервисов (25 000 — 5), каждый ≥ 1 долл. в КАЖДЫЙ из 60 дней подряд; у нас порог с запасом 30 % — 1,3 долл. в сутки (владелец TG 6987, Z171). Скрипт раз в сутки читает расход Cost Management
 по подписке (по дням и сервисам, доллары `CostUSD`), дописывает таблицу `den_servis.json` / `den_servis.csv` и считает:
   • по каждому сервису — сколько дней подряд (до вчера) он тратит ≥ порога;
-  • серию «ступени»: сколько последних дней подряд ≥ 5 сервисов (каждый) были ≥ порога = 5-я по величине серия сервисов (нужно 60).
+  • серию «ступени»: сколько последних дней подряд ≥ 7 сервисов (каждый) были ≥ порога = 7-я по величине серия сервисов (нужно 60);
+  • тревогу ❗ (`trevoga`): вид, бывший ≥ порога в последние 7 дней, а вчера упавший ниже; либо вчера ≥ порога меньше 7 видов.
 Сегодняшний день не считается (счёт опаздывает); день без строки сервиса = 0 долл. (серия рвётся). Не прочиталось — код 3, таблица не меняется.
 Ничего не шлёт и не создаёт в Azure; ключ читается из окружения и не печатается. Запуск: `set -a; . ~/.config/remlab-azure/azure.env; set +a; python3 -I -B den_servis.py`.
-Коды возврата: 0 — готово, 3 — Azure не прочитался (таблица прежняя).
+Коды возврата: 0 — готово, 3 — Azure не прочитался (таблица прежняя), 4 — тревога ❗ (текст тревоги — в выводе, строки с «❗»).
 """
 import argparse
 import csv
@@ -20,8 +21,8 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
 NACHALO = date(2026, 12, 21)          # старт кредита (владелец, TG 5929/5930)
-PORYADOK = 1.0                        # долл. в день на сервис
-NUZHNO_SERVISOV = 5
+PORYADOK = 1.3                        # долл. в день на сервис: 1 долл. Microsoft + запас 30 % (Z171)
+NUZHNO_SERVISOV = 7
 NUZHNO_DNEJ = 60
 OKNO_PEREZAPISI = 10                  # последние дни читаем заново: счёт Azure дописывается задним числом
 COST_API = '2024-08-01'
@@ -108,7 +109,7 @@ def stupen(serii_sluzhb: dict, nuzhno_servisov: int = NUZHNO_SERVISOV) -> int:
 def tekst(tablica: dict, vchera: date, porog: float = PORYADOK) -> str:
     sr = serii(tablica, vchera, porog)
     n = stupen(sr)
-    st = [f'Ступень 25 000: серия {n} из {NUZHNO_DNEJ} дней (нужно ≥ {NUZHNO_SERVISOV} сервисов по ≥ {porog:g} долл. каждый день подряд), до {vchera.strftime("%d.%m")} включительно.']
+    st = [f'Ступень 50 000: серия {n} из {NUZHNO_DNEJ} дней (нужно ≥ {NUZHNO_SERVISOV} сервисов по ≥ {porog:g} долл. каждый день подряд), до {vchera.strftime("%d.%m")} включительно.']
     rabot = sorted(((k, v) for k, v in sr.items() if v > 0), key=lambda kv: -kv[1])
     st.append('Сейчас ≥ порога: ' + ('; '.join(f'{k} — {v} дн.' for k, v in rabot) if rabot else 'нет ни одного сервиса'))
     nedost = NUZHNO_SERVISOV - len(rabot)
@@ -118,6 +119,23 @@ def tekst(tablica: dict, vchera: date, porog: float = PORYADOK) -> str:
     if pod:
         st.append('Вчера ниже порога: ' + '; '.join(f'{k} {v}' for k, v in pod))
     return '\n'.join(st)
+
+
+def trevoga(tablica: dict, vchera: date, porog: float = PORYADOK, nuzhno: int = NUZHNO_SERVISOV, okno: int = 7) -> list:
+    """Строки ❗ (пустой список — всё хорошо). Вид «упал»: за последние `okno` дней до вчера был ≥ порога, вчера ниже. Видов ≥ порога вчера меньше `nuzhno` — отдельная строка."""
+    vch = tablica.get(vchera.isoformat(), {})
+    itog = []
+    ranshe = {}
+    for i in range(1, okno + 1):
+        for k, v in tablica.get((vchera - timedelta(days=i)).isoformat(), {}).items():
+            ranshe[k] = max(ranshe.get(k, 0.0), v)
+    for k in sorted(ranshe):
+        if ranshe[k] >= porog and vch.get(k, 0.0) < porog:
+            itog.append(f'❗ «{k}» за {vchera.strftime("%d.%m")}: {vch.get(k, 0.0):.2f} долл. < {porog:g} (до этого было {ranshe[k]:.2f}) — серия 60 дней рвётся')
+    rabot = sum(1 for v in vch.values() if v >= porog)
+    if rabot < nuzhno:
+        itog.append(f'❗ за {vchera.strftime("%d.%m")} видов ≥ {porog:g} долл. только {rabot} из {nuzhno}')
+    return itog
 
 
 def zapisat(papka: str, tablica: dict) -> None:
@@ -188,7 +206,10 @@ def main(argv=None, post=None, sub=None, segodnya=None, pechat=print) -> int:
     if not a.proba:
         zapisat(a.state, tablica)
     pechat(tekst(tablica, vchera))
-    return 0
+    tr = trevoga(tablica, vchera)
+    for x in tr:
+        pechat(x)
+    return 4 if tr else 0
 
 
 if __name__ == '__main__':

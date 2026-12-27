@@ -89,8 +89,8 @@ def test_obnovit_zamenyaet_okno_i_den_bez_strok_pustoj_ostalnye_ne_trogaet():
 
 
 def test_serii_dni_podryad_do_vchera_porog_vklyuchaetsya():
-    t = tabl(d22={'GPT': 1.0}, d23={'GPT': 0.99}, d24={'GPT': 1.0, 'VM': 1.0}, d25={'GPT': 2.5, 'VM': 1.0}, d26={'GPT': 1.0, 'VM': 0.4})
-    assert D.serii(t, VCH) == {'GPT': 3, 'VM': 0}                  # ровно 1,00 считается; VM вчера ниже порога → серия 0
+    t = tabl(d22={'GPT': 1.3}, d23={'GPT': 1.29}, d24={'GPT': 1.3, 'VM': 1.3}, d25={'GPT': 2.5, 'VM': 1.3}, d26={'GPT': 1.3, 'VM': 0.4})
+    assert D.serii(t, VCH) == {'GPT': 3, 'VM': 0}                  # ровно 1,30 считается; VM вчера ниже порога → серия 0
 
 
 def test_serii_propushchennyj_den_rvet_i_den_do_nachala_ne_schitaetsya():
@@ -100,16 +100,16 @@ def test_serii_propushchennyj_den_rvet_i_den_do_nachala_ne_schitaetsya():
     assert D.serii(t2, VCH)['GPT'] == 6                            # 20.12 раньше старта кредита (21.12) не берём
 
 
-def test_stupen_pyataya_po_velichine_seriya():
-    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7, 'e': 6, 'f': 1}) == 6
-    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7}) == 0        # меньше пяти сервисов
-    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7, 'e': 0}) == 0  # пятый сервис не дотянул
+def test_stupen_sedmaya_po_velichine_seriya():
+    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7, 'e': 6, 'f': 5, 'g': 4, 'h': 1}) == 4
+    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7, 'e': 6, 'f': 5}) == 0        # меньше семи сервисов
+    assert D.stupen({'a': 10, 'b': 9, 'c': 8, 'd': 7, 'e': 6, 'f': 5, 'g': 0}) == 0  # седьмой сервис не дотянул
 
 
 def test_tekst_pokazyvaet_seriyu_rabotayushchie_i_chego_ne_hvataet():
     t = tabl(d24={'Foundry Models': 2.75, 'Storage': 0.01}, d25={'Foundry Models': 5.01, 'Storage': 0.01}, d26={'Foundry Models': 3.0, 'Storage': 0.5, 'Virtual Machines': 0.3})
     s = D.tekst(t, VCH)
-    assert 'серия 0 из 60' in s and 'Foundry Models — 3 дн.' in s and 'Не хватает сервисов: 4 (работает 1 из 5).' in s
+    assert 'серия 0 из 60' in s and 'Foundry Models — 3 дн.' in s and 'Не хватает сервисов: 6 (работает 1 из 7).' in s
     assert 'Вчера ниже порога:' in s and 'Storage 0.5' in s and 'Virtual Machines 0.3' in s
     assert 'долл. каждый день подряд), до 26.12 включительно' in s
 
@@ -129,13 +129,13 @@ def test_zapisat_json_i_csv_atomarno_bez_tmp(tmp_path):
 def test_main_pervyj_zapusk_chitaet_s_nachala_potom_tolko_okno(tmp_path):
     out = []
     p1 = Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP']])))
-    assert D.main(['--state', str(tmp_path)], p1, SUB, SEG, out.append) == 0
+    assert D.main(['--state', str(tmp_path)], p1, SUB, SEG, out.append) == 4     # видов ≥ порога меньше 7 → тревога
     assert p1.vyzovy[0][2]['timePeriod']['from'] == '2026-12-21T00:00:00Z' and 'GPT' in json.load(open(tmp_path / 'den_servis.json'))['2026-12-24']
     p2 = Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP'], [3.0, 20261226, 'GPT', 'GBP']])))
-    assert D.main(['--state', str(tmp_path)], p2, SUB, date(2026, 12, 27), out.append) == 0
+    assert D.main(['--state', str(tmp_path)], p2, SUB, date(2026, 12, 27), out.append) == 4
     assert p2.vyzovy[0][2]['timePeriod']['from'] == '2026-12-21T00:00:00Z'      # окно 10 дней упирается в старт кредита
     p3 = Post((200, otvet([])))
-    assert D.main(['--state', str(tmp_path)], p3, SUB, date(2027, 1, 20), out.append) == 0
+    assert D.main(['--state', str(tmp_path)], p3, SUB, date(2027, 1, 20), out.append) == 4
     assert p3.vyzovy[0][2]['timePeriod']['from'] == '2027-01-10T00:00:00Z'      # потом — только последние 10 дней
     t = json.load(open(tmp_path / 'den_servis.json'))
     assert t['2026-12-24'] == {'GPT': 2.0} and t['2026-12-26'] == {'GPT': 3.0}  # старые дни целы
@@ -151,7 +151,7 @@ def test_main_azure_ne_prochitalsya_kod_3_tablica_ne_menyaetsya(tmp_path):
 
 def test_main_proba_ne_pishet(tmp_path):
     out = []
-    assert D.main(['--state', str(tmp_path), '--proba'], Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP']]))), SUB, SEG, out.append) == 0
+    assert D.main(['--state', str(tmp_path), '--proba'], Post((200, otvet([[2.0, 20261224, 'GPT', 'GBP']]))), SUB, SEG, out.append) == 4
     assert os.listdir(tmp_path) == [] and 'серия' in out[0]
 
 
@@ -166,3 +166,46 @@ def test_isklyuchenij_s_klyuchom_net_v_tekste():
     s = D.tekst(tabl(d26={'GPT': 5.0}), VCH)
     for zapret in ('secret', 'token', 'Bearer', '@'):
         assert zapret not in s
+
+
+def sem_dnej(**izm):
+    """Семь видов по 2 долл. во все дни 22–26.12; `izm` — {'d26': {...}} подменяет день."""
+    vidy = {f'S{i}': 2.0 for i in range(7)}
+    t = tabl(d22=dict(vidy), d23=dict(vidy), d24=dict(vidy), d25=dict(vidy), d26=dict(vidy))
+    for k, v in izm.items():
+        t[f'2026-12-{k[1:]}'] = v
+    return t
+
+
+def test_trevoga_net_kogda_sem_vidov_vyshe_poroga():
+    assert D.trevoga(sem_dnej(), VCH) == []
+
+
+def test_trevoga_vid_upal_nizhe_poroga_vchera():
+    vidy = {f'S{i}': 2.0 for i in range(7)}
+    vidy['S3'] = 1.29
+    r = D.trevoga(sem_dnej(d26=vidy), VCH)
+    assert len(r) == 2 and r[0].startswith('❗ «S3» за 26.12: 1.29') and 'только 6 из 7' in r[1]
+
+
+def test_trevoga_ne_hvataet_vidov_dazhe_esli_nikto_ne_upal():
+    t = tabl(d25={'GPT': 5.0}, d26={'GPT': 5.0})
+    r = D.trevoga(t, VCH)
+    assert r == ['❗ за 26.12 видов ≥ 1.3 долл. только 1 из 7']
+
+
+def test_trevoga_vid_vypal_iz_tablicy_schitaetsya_nulem():
+    vidy = {f'S{i}': 2.0 for i in range(7)}
+    del vidy['S0']
+    r = D.trevoga(sem_dnej(d26=vidy), VCH)
+    assert r[0].startswith('❗ «S0» за 26.12: 0.00')
+
+
+def test_trevoga_staryj_nizkij_vid_ne_trevozhit():
+    vidy = {f'S{i}': 2.0 for i in range(7)}
+    t = sem_dnej(d26=dict(vidy, Mal=0.2), d25=dict(vidy, Mal=0.2))
+    assert D.trevoga(t, VCH) == []                                   # Mal и раньше был ниже порога — он не из «семи»
+
+
+def test_porog_i_chislo_vidov_po_resheniyu_z171():
+    assert D.PORYADOK == 1.3 and D.NUZHNO_SERVISOV == 7 and D.NUZHNO_DNEJ == 60
