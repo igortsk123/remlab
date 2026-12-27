@@ -243,6 +243,40 @@ def test_qa_bitaya_kartinka_fail():
     assert 'tekstura_1_kartinka' in _imena(qa, 'fail'), qa
 
 
+def test_qa_karta_clearcoat_v_avif_fail():
+    """Список «не цветовая» берётся из glb_teksturi (CVETOVYE_KARTY), а не из своего: clearcoat/sheenRoughness в AVIF — fail, в JPEG — review."""
+    js, b = GT.razobrat(glb_4karty())
+    b = bytearray(b)
+    i = GT._dobavit_kartinku(js, b, PNG[1], 'image/png')
+    js['textures'].append({'source': i})
+    js['materials'][0]['extensions']['KHR_materials_clearcoat'] = {'clearcoatTexture': {'index': len(js['textures']) - 1}}
+    js['extensionsUsed'].append('KHR_materials_clearcoat')
+    d = GT.sobrat(js, bytes(b))
+    nomer = len(js['textures']) - 1
+    qa = M.qa_glb(GT.s_kartinkoj(d, avif(1), GT.AVIF, tekstura=nomer, linejnaya=True))
+    assert f'tekstura_{nomer}_karta_dannyh' in _imena(qa, 'fail') and qa['status'] == 'fail', qa
+    qa = M.qa_glb(GT.s_kartinkoj(d, F.kodirovat(F.kartinka(128, 5), 'JPEG'), None, tekstura=nomer, linejnaya=True))
+    assert f'tekstura_{nomer}_karta_dannyh' in _imena(qa, 'review') and qa['status'] == 'review', qa
+
+
+def test_qa_karta_dannyh_v_webp_fail():
+    qa = M.qa_glb(GT.s_kartinkoj(glb_4karty(), F.kodirovat(F.kartinka(128, 6), 'WEBP'), GT.WEBP, tekstura=1, linejnaya=True))
+    assert 'tekstura_1_karta_dannyh' in _imena(qa, 'fail') and qa['status'] == 'fail', qa
+
+
+def test_qa_obrezannyj_glb_fail():
+    d = _kandidat()
+    qa = M.qa_glb(d[:len(d) // 2])
+    assert qa['status'] == 'fail' and ('glb_chitaetsya' in _imena(qa, 'fail') or any(n.endswith('_kartinka') for n in _imena(qa, 'fail'))), qa      # обрезан контейнер ИЛИ картинки в нём
+
+
+def test_qa_fail_i_review_vmeste_fail():
+    js_glb = GT.s_kartinkoj(glb_4karty(), F.kodirovat(F.kartinka(128, 5), 'JPEG'), None, tekstura=1, linejnaya=True)       # review: normal в JPEG
+    assert M.qa_glb(js_glb)['status'] == 'review'
+    qa = M.qa_glb(js_glb, limit=100)                                                                                         # + fail: размер
+    assert qa['status'] == 'fail' and 'razmer' in _imena(qa, 'fail') and 'tekstura_1_karta_dannyh' in _imena(qa, 'review'), qa
+
+
 def test_qa_ne_glb_fail_bez_padeniya():
     qa = M.qa_glb(b'not a glb at all')
     assert qa['status'] == 'fail' and 'glb_chitaetsya' in _imena(qa, 'fail'), qa

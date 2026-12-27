@@ -26,7 +26,6 @@ DOLYA_NERAZMECHENO_REVIEW = 0.05            # больше — предупре�
 DOLYA_NERAZMECHENO_FAIL = 0.30              # больше — разметка негодна
 DOLYA_ODNOGO_KLASSA = 0.95                  # часть должна почти целиком иметь один класс a2 (cls)
 POLYA_GRUPPY = ('material_id', 'part_ids', 'istochnik', 'sposob', 'alternativy', 'masshtab', 'povorot', 'parametry', 'prichina_otkata')
-LINEJNYE_ROLI = ('normalTexture', 'metallicRoughnessTexture', 'occlusionTexture')       # карты данных — не AVIF/WebP с потерями
 
 
 def vklyuchen(nastroiki: dict | None) -> bool:
@@ -188,10 +187,11 @@ def qa_glb(kandidat: bytes, original_sha_ozhid: str | None = None, original_bajt
             add(f'tekstura_{i}_kartinka', 'pass', f'{fmt}, {len(raw)} байт')
         except Exception as e:  # noqa: BLE001
             add(f'tekstura_{i}_kartinka', 'fail', f'картинка не открывается: {e}')
-        if fmt in ('avif', 'webp') and any(r in LINEJNYE_ROLI for r in rol):
-            add(f'tekstura_{i}_karta_dannyh', 'fail', f'карта данных ({", ".join(r for r in rol if r in LINEJNYE_ROLI)}) в {fmt} с потерями — должна быть PNG')
-        if fmt == 'jpeg' and any(r in LINEJNYE_ROLI for r in rol):
-            add(f'tekstura_{i}_karta_dannyh', 'review', 'карта данных в JPEG — проверить потери на нормалях')
+        nelinejnye = [r for r in rol if r not in GT.CVETOVYE_KARTY]                       # «не цветовая» = всё, чего нет в списке цветовых карт glb_teksturi (clearcoat, sheenRoughness… тоже)
+        if fmt in ('avif', 'webp') and nelinejnye:
+            add(f'tekstura_{i}_karta_dannyh', 'fail', f'карта данных ({", ".join(nelinejnye)}) в {fmt} с потерями — должна быть PNG')
+        if fmt == 'jpeg' and nelinejnye:
+            add(f'tekstura_{i}_karta_dannyh', 'review', f'карта данных ({", ".join(nelinejnye)}) в JPEG — проверить потери')
     return _itog(pr, len(kandidat), tekstury, vremya_sek, vram_mb, stoimost)
 
 
