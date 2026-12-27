@@ -10,7 +10,7 @@
 | `zhurnal-strazh` | algor `~/.local/bin/`, таймер `zhurnal-strazh.timer` (10 мин) | 17.12 15:46 | тревога и дозапись журнала слов владельца из записей разговора |
 | `obhod-strazh-remlab` | algor `~/.local/bin/`, таймер `obhod-strazh-remlab.timer` (:09/:24/:39/:54, 07–20) | 17.12 11:54 | толчок обхода в окно директора, если `/plan` старше 20 мин |
 | `obhod-rabochie-remlab` | algor `~/.local/bin/` (зовёт хук `obhod-napominanie`) | 10.12 20:34 | таблица всех рабочих по окнам tmux |
-| `push-direktora.sh` | pakardev `~/remlab-logs/` | 17.12 00:35 | пуш директора: метки конфликта → CI → prepush → push |
+| `push-direktora.sh` | pakardev `~/remlab-logs/` | 17.12 00:35 | пуш директора: метки конфликта → CI → prepush → push → ff основной копии (27.12, Z161б: отказ — ❗ в hod, код возврата прежний 0) |
 | `push-ochered.py` (в `tools/direktor/`, в репозитории) | — | 23.12 | очередь пушей в файле: CI красный → ветка ждёт, не выпадает; конфликт — свой статус; переживает перезапуск; не ждёт себя и предков; нагрузка по памяти/диску (Z76 п.6) |
 | `obhod-shablon` | pakardev `~/.local/bin/` (через `r`) | 14.12 10:49 | шаблон обхода: числа конвейеров, Salad, рабочие |
 | `obhod-problema` | pakardev `~/.local/bin/` (через `r`) | 14.12 10:33 | прогнозы задач, журнал `problemy.jsonl` |
