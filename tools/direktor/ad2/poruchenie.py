@@ -48,8 +48,8 @@ def proverit_poruchenie(tekst, z=None, *, novoe=True):
     novoe=False — ввод в окно идущей задачи: слово директора без Z («[директор] …», продолжение прежней) и обычный ответ на ❓ проходят; а шапка НОВОГО брифа без Z — нет.
     Общего хука на tmux нет нарочно: он заблокировал бы ответы на ❓ и продолжение задачи; проверка стоит только там, где рождается поручение (`vydat`)."""
     pervaya = next((x for x in (tekst or '').lstrip('\ufeff').splitlines() if x.strip()), '')
-    sh = U.SHAPKA.search(pervaya)
-    brif = bool(sh) and sh[1] != 'директор'
+    p = U.poruchenie(pervaya)
+    brif = bool(p) and p[0] in ('brif', 'rol')                       # Z76-n31: «[директор → окно] Zn · …» с номером — тоже бриф; без номера и «[директор]» — слово директора
     if not novoe and not brif:
         return
     s.check(brif, 'бриф без шапки: первая строка должна быть «[рабочий N машина] Z… · фаза» (P-071)')

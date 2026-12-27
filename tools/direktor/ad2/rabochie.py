@@ -519,7 +519,7 @@ def dlya_svodki(ad2, now, env=None):
                 except (TypeError, ValueError):
                     pass
             naznach = naznacheniya(ved)
-            if budilnik_vkl():                                           # при vkl истина — журнал задач; окна дополняют только Z, которых журнал не знает
+            if budilnik_vkl():                                           # при vkl истина — журнал задач; окна дополняют Z, которых журнал не знает, и добавляют машины к Z журнала (Z76-n31: объединение, по машине max)
                 naznach, hod = iz_zhurnala_naznach(naznach, hod)
             lim = limit_uchetok(c, now)
             stoyat = {x[0] for x in lim}                                 # Z166 п. 2: машина на 100 % недели — не исполнитель, даже если журнал задач пишет её окно
@@ -803,7 +803,9 @@ ZHIVYE_ZZ = ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP', 'PAUZA')
 
 def iz_zhurnala_naznach(naznach_okon, hod_sob, d=None):
     """(naznach, hod) для сводки из журнала задач: {Z: {машина: 1}} по полю окна живых задач журнала, ход — время последнего события Z в журнале
-    (новее из журнала и событий рабочего); Z, которых в журнале нет совсем, — как в окнах. Журнал не начат/не читается — аргументы как были."""
+    (новее из журнала и событий рабочего); Z, которых в журнале нет совсем, — как в окнах. Z журнала, живая и с окнами в снимках (Z76-n31) — ОБЪЕДИНЕНИЕ:
+    машина журнала ≥ 1 плюс окна этой Z на других машинах, по машине max(журнал, окна) (журнал знает одно окно задачи, а красят несколько).
+    Журнал не начат/не читается — аргументы как были."""
     try:
         sys.path[:0] = [os.path.dirname(HERE)]
         import zhurnal_zadach as ZZ
@@ -814,6 +816,8 @@ def iz_zhurnala_naznach(naznach_okon, hod_sob, d=None):
         for z, v in naznach_okon.items():
             if z not in st['z']:
                 naz[z] = v
+            elif z in naz:                                                          # Z76-n31: Z журнала — объединение: машина журнала ≥ 1 + окна этой Z на других машинах; по машине — max(журнал, окна)
+                naz[z] = {m: max(naz[z].get(m, 0), v.get(m, 0)) for m in {*naz[z], *v}}
         hod = dict(hod_sob)
         for z, zs in st['z'].items():
             osvobozhdena = zs['status'] == 'OCHERED' and zs['prover_do']          # Z104 п. 3: ОСВОБОДИЛ (проверка до …) — тоже ход, иначе «стоит N ч» по окну рабочего

@@ -22,7 +22,7 @@ HVOST_B = 16_000_000                   # первое чтение записи 
 MAKS_B = 32_000_000                    # за один опрос — не больше; остальное — со следующей позиции
 ZHURNAL = '~/.local/state/remlab/owner-journal/journal.jsonl'
 
-SHAPKA = re.compile(r'\[(директор|рабочий[^\]]*|[рrcс]\d+[^\]]*|rab\d+[^\]]*)\]')   # [директор] — слово директора; [рабочий 2 router] · [р3 common] · [c6 pakardev] · [rab2 pakardev] — бриф (P-071; Z127: окна cN/rabN pakardev)
+SHAPKA = re.compile(r'\[(директор(?:\s*(?:→|->)[^\]]*)?|рабочий[^\]]*|[рrcсad]\d+[^\]]*|rab\d+[^\]]*)\]')   # [директор] — слово директора; [директор → a1] Z167-n24 · … — шапка брифа директора окну (Z76-n31; без номера Z за шапкой — слово, см. poruchenie); [рабочий 2 router] · [р3 common] · [c6 pakardev] · [rab2 pakardev] · [a3 algor] · [d1 algor] — бриф (P-071; Z127: окна cN/rabN pakardev; Z76-n31: aN/dN algor)
 ROL = re.compile(SHAPKA.pattern + r'(?:[^\n]{0,160}?(?:приёмк|приемк)|[\s·—–:,-]*(?:Z\d+)?[\s·—–:,-]*(?:помощ|помога))', re.I)   # метка роли: «приёмк…» в строке шапки; «помощь» — только сразу за шапкой/номером («[рабочий N] Zn · помощь …»); «помощи» где-то в теме брифа исполнителя — не роль (r7 25.12)
 SHAPKA_Z = re.compile(SHAPKA.pattern + r'[^\n.:;]{0,30}?\bZ(\d+)\b')   # номер сразу за шапкой (до «:.;») — этой задачи, не упомянутой дальше
 PAPKA = re.compile(r'(?<![\w-])(T-\d{8}-[\w.-]*[\w])(?=[/\s`\'",):;]|$)')
@@ -119,13 +119,16 @@ def h(x):
 
 def poruchenie(t):
     """Ввод → [вид, Z|None, [папки]] или None (не поручение). вид: brif — шапка брифа (новая задача: нет номера — задачи нет),
-    slovo — слово директора (нет номера — та же задача, что была)."""
+    slovo — слово директора (нет номера — та же задача, что была). «[директор → окно] Zn · …» с номером сразу за шапкой — brif (новая задача), без номера — slovo (Z76-n31)."""
     m = SHAPKA.search(t)
     papki = sorted(set(PAPKA.findall(t)))
     if not m and not papki:
         return None
     mz = SHAPKA_Z.search(t)
-    vid = 'slovo' if m and m[1] == 'директор' else ('brif' if m else 'papka')
+    if m and m[1].startswith('директор'):
+        vid = 'brif' if (mz and m[1] != 'директор') else 'slovo'
+    else:
+        vid = 'brif' if m else 'papka'
     if vid == 'brif' and ROL.match(t[m.start():]):
         vid = 'rol'                                                   # «[рабочий N] Zn · приёмка …» — участник, не исполнитель: «назначение не подтверждено» и «журнал о назначении не знает» ему не про него
     return [vid, ('Z' + mz[2]) if mz else None, papki]
@@ -171,7 +174,7 @@ def chitat(put, poz):
 
 GOLOVA_MAKS_B = 400_000_000            # голову записи читаем ради одних поручений; длиннее — propusk остаётся
 GOLOVA_SROK_S = 20
-GOLOVA_PRE = re.compile('\\[(?:директор|рабочий|[рr]\\d)|T-\\d{8}-'.encode())   # дешёвый отсев: строка без шапки и без папки задачи поручением быть не может
+GOLOVA_PRE = re.compile('\\[(?:директор|рабочий|(?:[rcad]|р|с)\\d)|T-\\d{8}-'.encode())   # дешёвый отсев: строка без шапки и без папки задачи поручением быть не может
 
 
 def golova(put, do_b, srok=GOLOVA_SROK_S):
