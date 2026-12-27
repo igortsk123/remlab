@@ -1455,11 +1455,14 @@ def _selftest() -> int:
     import remlab_tmp
     remlab_tmp.use('prepush-check')
     bad = []
+    bad_full = []      # Z165 27.12: prepush показывает только последние 15 строк упавшей проверки, а FAIL тонул среди сотни «OK» — упавшие повторяются перед итогом
 
     def check(cond, msg, got=None):
-        print(('OK   ' if cond else 'FAIL ') + msg + ('' if cond else f': {got!r}'))
+        line = ('OK   ' if cond else 'FAIL ') + msg + ('' if cond else f': {got!r}')
+        print(line)
         if not cond:
             bad.append(msg)
+            bad_full.append(line)
 
     # подставной репозиторий: ci.yml и скрипты, которые он запускает
     root = tempfile.mkdtemp(prefix='prepush-repo-')
@@ -2190,6 +2193,8 @@ jobs:
         g('checkout', '-q', c2)      # копия с меткой: проход возможен только если читан протокол
         r = huk(f'refs/heads/x {c1} refs/heads/main {net}\n')
         check(r.returncode == 0 and '⚠' not in r.stdout, '(−) метки: неизвестный удалённый sha, дерево чистое — проход без ⚠', (r.returncode, r.stdout, r.stderr))
+    for line in bad_full:
+        print('selftest УПАЛО → ' + line[:600])
     print(f'prepush_check selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 
