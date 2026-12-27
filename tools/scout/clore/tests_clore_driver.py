@@ -1038,5 +1038,11 @@ ok('только белые: в наличии одна белая, и та в �
 ok('без флага: чистая есть — карантин не берём; чистых нет — карантин как прежде', ids(D.vybrat_servery([s3, s4], 3, papka=pb, tolko_belye=False)) == [4] and ids(D.vybrat_servery([s3], 3, papka=pb, tolko_belye=False)) == [3])
 ok('не белая (id 9) при «только белые» отсеяна, даже дешёвая', D.vybrat_servery([server(9, cena=1)], 3, papka=pb, tolko_belye=True) == [])
 
+print('[Z116] предел «нода не вышла в running» у trellis_trial на Clore = предел заказа + 10 мин, не вшитый час')
+_mg75 = D.CloreMG(types.SimpleNamespace(predel_s=75 * 60.0), None)
+_mg45 = D.CloreMG(types.SimpleNamespace(predel_s=45 * 60.0), None)
+ok('заказ с пределом 75 мин → 5100 с; с 45 мин → не меньше часа', _mg75.predel_do_running_s == 5100.0 and _mg45.predel_do_running_s == 3600.0, f'{_mg75.predel_do_running_s} {_mg45.predel_do_running_s}')
+ok('trellis_trial берёт его у площадки (Clore 75 → 5100), Salad без свойства — 3600', T.predel_do_running_s(_mg75) == 5100.0 and T.predel_do_running_s(object()) == 3600.0)
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

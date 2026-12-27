@@ -1486,6 +1486,11 @@ class CloreMG:
             karta, tier = tarif
             self.gpu_items = lambda: [{'name': karta, 'id': 'clore', 'prices': [{'priority': tier, 'price': m.cena_h}]}]
 
+    @property
+    def predel_do_running_s(self) -> float:
+        """Сколько `trellis_trial` ждёт running, с: предел развёртывания этого заказа (`zagruzka_svoj` или общий, `predel_s`) + 10 мин, не меньше часа — раньше срабатывает предел заказа, а не вшитый час прогона."""
+        return max(3600.0, float(self.m.predel_s) + 600.0)
+
     def env_from_file(self) -> None:
         self.base.env_from_file()
         os.environ.setdefault('SALAD_API_KEY', 'clore-bez-klyucha')      # run() читает переменную; на Clore она никуда не уходит

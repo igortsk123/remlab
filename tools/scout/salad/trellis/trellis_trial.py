@@ -827,6 +827,17 @@ def live_price_usd_h(MG, class_name: str, tier: str, items=_UNSET) -> float | No
     return parse_live_price(items or [], class_name, tier)
 
 
+def predel_do_running_s(MG=None) -> float:
+    """Сколько ждать running, с (после последней пересадки), прежде чем гасить: Salad — 3600; Clore — свой предел заказа, который отдаёт площадка (`CloreMG.predel_do_running_s`:
+    предел развёртывания заказа — `zagruzka_svoj` или общий — + 10 мин запаса, не меньше часа), чтобы раньше срабатывал предел драйвера, а не вшитый час
+    (27.12: заказ 2663901 с пределом 75 снят прогоном на 60-й минуте, образ 32,75 ГиБ не успели дождаться). Площадка не отдаёт / не число — час."""
+    try:
+        v = float(getattr(MG, 'predel_do_running_s', 3600.0))
+    except (TypeError, ValueError):
+        return 3600.0
+    return v if v > 0 else 3600.0
+
+
 def tekst_deneg_do_running(na_clore: bool) -> str:
     """Что писать про деньги, пока машина не running. Salad до running не списывает; Clore списывает с самого заказа (22.12: 45 мин ожидания образа = 0,37 долл. аренды + 0,10 комиссии)."""
     return 'Clore списывает с заказа: комиссия 0,10 долл. + аренда по минутам' if na_clore else 'деньги $0 до running'
@@ -1762,7 +1773,11 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                 say(f'!! за {wait_min:g} мин Salad не выдал машину — гашу (платили 0)')
                 summary['stopped_by'] = 'no_machine'
                 break
-            if run_since is None and (t - held_t) > 3600:
+            if run_since is None and (t - held_t) > predel_do_running_s(MG):
+                if getattr(MG, 'svoy_predel', False):                   # Clore: машина была, образ не скачался за предел заказа — это не «Salad не выдал машину»
+                    say(f'!! Clore: за {(t - held_t) / 60:.0f} мин контейнер не вышел в running (образ не скачан) — гашу')
+                    summary['stopped_by'] = 'pull_slow'
+                    break
                 say('!! за час нода не вышла в running — гашу (платили 0)')
                 summary['stopped_by'] = 'no_machine'
                 break

@@ -643,6 +643,26 @@ rc, mg, br, s = go(d3, suffix='h4', hold_after=1, hold_file=None, hold_max_min=5
 ok('--hold-after без --hold-file → отказ до группы (код 2, денег 0)', rc == 2 and ('POST', '') not in mg.calls and br.stops == [])
 rc, mg, br, s = go(d, suffix='t5', br=FakeBR(running_after=10 ** 6))
 ok('нода не вышла в running за час → стоп (платили 0)', s['stopped_by'] == 'no_machine' and s['cost_usd_est'] == 0.0)
+print('[Z116] предел «нода не вышла в running» — Clore: свой предел заказа, Salad: час')
+ok('Salad (площадка не отдаёт предел) — 3600 с', T.predel_do_running_s(FakeMG()) == 3600.0 and T.predel_do_running_s() == 3600.0)
+
+
+class FakeCloreMG(FakeMG):
+    svoy_predel = True
+
+    def __init__(self, predel_s):
+        super().__init__()
+        self.predel_do_running_s = max(3600.0, predel_s + 600.0)
+
+
+ok('Clore с пределом 75 мин → 5100 с; с пределом 45 → не меньше часа', T.predel_do_running_s(FakeCloreMG(4500.0)) == 5100.0 and T.predel_do_running_s(FakeCloreMG(2700.0)) == 3600.0)
+ok('мусор вместо числа → час', T.predel_do_running_s(type('X', (), {'predel_do_running_s': 'abc'})()) == 3600.0)
+rc, mg, br60, s60 = go(d, suffix='t5y', br=FakeBR(running_after=10 ** 6, pull=lambda n: 0.5))                     # Salad: экземпляр качает образ, running нет → стоп за час
+n_chas = br60.n
+ok('Salad: образ качается, running нет → стоп на 60-й минуте, причина прежняя no_machine', s60['stopped_by'] == 'no_machine')
+rc, mg, br75, s75 = go(d, suffix='t5z', mg=FakeCloreMG(4500.0), br=FakeBR(running_after=10 ** 6, pull=lambda n: 0.5))
+ok('Clore с пределом 75: на 61-й минуте НЕ гасится (опросов больше, чем у Salad на часе), гасится позже', br75.n > n_chas * 1.3, f'{br75.n} против {n_chas}')
+ok('Clore: причина — честная pull_slow (образ не скачан), не «Salad не выдал машину» (no_machine)', s75['stopped_by'] == 'pull_slow')
 polls = br.n
 rc, mg, br, s = go(d, suffix='t5b', br=FakeBR(running_after=10 ** 6), node_wait_min=30)
 ok('--node-wait-min 30, машины нет → стоп вдвое раньше часа (платили 0)', s['stopped_by'] == 'no_machine' and s['cost_usd_est'] == 0.0 and br.n < 0.6 * polls)
