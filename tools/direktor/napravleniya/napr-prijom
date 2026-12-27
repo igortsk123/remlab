@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""napr-prijom N [--queue] < сообщение — приём на машине менеджера: вставка в окно menedzher-N или подъём (подробно — napr.py)."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import napr  # noqa: E402
+
+sys.exit(napr.main('prijom'))

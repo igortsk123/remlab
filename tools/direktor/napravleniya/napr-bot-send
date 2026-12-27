@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""napr-bot-send — отправка ответа менеджера направления владельцу через Bot API бота router (Z166, этап 4).
+
+Работает ТОЛЬКО на router под пользователем common (там токен: ~/.claude/channels/tg-remlab/.env). Файл самодостаточный
+(только стандартная библиотека): кладётся на router отдельно, ничего больше с репозитория ему не нужно.
+
+    napr-bot-send --napr N --metka "🎨 Покраска"      (текст ответа — со стандартного ввода)
+
+Что делает: первой строкой — метка направления жирным, дальше текст; разметка markdownv2 (экранирование делает код: `код` и
+*жирный* на одной строке сохраняются, остальное экранируется); Telegram не принял разметку (400 «can't parse») — ТОТ ЖЕ текст
+без разметки; длиннее ~3800 знаков — режет по абзацам (метка в каждой части, «(i/n)»). На выходе одна строка JSON:
+{"ok": true, "message_ids": [..], "format": "markdownv2"|"text", "chat": "<id>"} — номера сообщений для журнала.
+
+Токен: читается внутрь переменной процесса и НИГДЕ не печатается и не пишется (запрос — urllib внутри процесса, не внешней программой: в списке
+процессов его нет; любой текст ошибки перед выводом очищается от токена). Окружение (для проб): NAPR_KANAL — папка с .env и
+access.json (по умолчанию ~/.claude/channels/tg-remlab), NAPR_API_URL — адрес API (по умолчанию https://api.telegram.org).
+Код возврата: 0 отправлено; 2 нет настройки/пустой текст; 3 Telegram или сеть не приняли."""
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+PREDEL = 3800                      # знаков текста в одном сообщении (лимит Telegram 4096 — запас на метку)
+SPEC = r'_*[]()~`>#+-=|{}.!\\'
+RX_KOD = re.compile(r'`([^`\n]+)`')
+RX_ZHIR = re.compile(r'\*([^*\n]+)\*')
+
+
+def ekran(s):
+    return ''.join('\\' + c if c in SPEC else c for c in s)
+
+
+def ekran_kod(s):
+    return s.replace('\\', '\\\\').replace('`', '\\`')
+
+
+def _zhir(seg):
+    out, i = [], 0
+    for m in RX_ZHIR.finditer(seg):
+        out.append(ekran(seg[i:m.start()]))
+        out.append('*' + ekran(m.group(1)) + '*')
+        i = m.end()
+    out.append(ekran(seg[i:]))
+    return ''.join(out)
+
+
+def stroka_md(line):
+    """Одна строка простого текста → markdownv2: `код`, *жирный*, «- » в начале → «• »; всё остальное экранируется."""
+    if line.startswith('- '):
+        line = '• ' + line[2:]
+    out, i = [], 0
+    for m in RX_KOD.finditer(line):
+        out.append(_zhir(line[i:m.start()]))
+        out.append('`' + ekran_kod(m.group(1)) + '`')
+        i = m.end()
+    out.append(_zhir(line[i:]))
+    return ''.join(out)
+
+
+def tekst_md(text):
+    return '\n'.join(stroka_md(x) for x in text.split('\n'))
+
+
+def chasti(text, predel=PREDEL):
+    """Режет по абзацам, затем по строкам, затем жёстко; пустого не отдаёт."""
+    text = text.strip('\n')
+    if len(text) <= predel:
+        return [text]
+    kuski, tek = [], ''
+    for abz in text.split('\n\n'):
+        for p in _rezat(abz, predel):
+            if tek and len(tek) + 2 + len(p) > predel:
+                kuski.append(tek)
+                tek = p
+            else:
+                tek = (tek + '\n\n' + p) if tek else p
+    if tek:
+        kuski.append(tek)
+    return kuski
+
+
+def _rezat(abz, predel):
+    if len(abz) <= predel:
+        return [abz]
+    out, tek = [], ''
+    for ln in abz.split('\n'):
+        while len(ln) > predel:
+            if tek:
+                out.append(tek)
+                tek = ''
+            out.append(ln[:predel])
+            ln = ln[predel:]
+        if tek and len(tek) + 1 + len(ln) > predel:
+            out.append(tek)
+            tek = ln
+        else:
+            tek = (tek + '\n' + ln) if tek else ln
+    if tek:
+        out.append(tek)
+    return out
+
+
+def sobrat(metka, text):
+    """→ список (текст_md, текст_простой) по частям."""
+    ch = chasti(text)
+    n = len(ch)
+    res = []
+    for i, c in enumerate(ch, 1):
+        sufiks = f' ({i}/{n})' if n > 1 else ''
+        res.append((f'*{ekran(metka + sufiks)}*\n\n{tekst_md(c)}', f'{metka}{sufiks}\n\n{c}'))
+    return res
+
+
+def chitat_token(kanal):
+    p = os.path.join(kanal, '.env')
+    try:
+        for ln in open(p, encoding='utf-8'):
+            ln = ln.strip()
+            if ln.startswith('TELEGRAM_BOT_TOKEN='):
+                t = ln.split('=', 1)[1].strip().strip('"\'')
+                if t:
+                    return t
+    except OSError:
+        pass
+    return None
+
+
+def chitat_chat(kanal):
+    try:
+        d = json.load(open(os.path.join(kanal, 'access.json'), encoding='utf-8'))
+        a = d.get('allowFrom') or []
+        return str(a[0]) if a else None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def vyzov(baza, token, metod, dannye):
+    """→ (код_http, словарь_ответа). Сетевые сбои — (0, {'description': …}); токен в тексте не остаётся."""
+    req = urllib.request.Request(f'{baza}/bot{token}/{metod}', data=json.dumps(dannye).encode('utf-8'),
+                                 headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, json.loads(r.read().decode('utf-8') or '{}')
+    except urllib.error.HTTPError as e:
+        try:
+            body = json.loads(e.read().decode('utf-8') or '{}')
+        except ValueError:
+            body = {}
+        return e.code, body
+    except Exception as e:  # noqa: BLE001 — любой сбой сети → понятная строка без токена
+        return 0, {'description': type(e).__name__}
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    napr = metka = None
+    i = 0
+    while i < len(argv):
+        if argv[i] == '--napr' and i + 1 < len(argv):
+            napr = argv[i + 1]
+            i += 2
+        elif argv[i] == '--metka' and i + 1 < len(argv):
+            metka = argv[i + 1]
+            i += 2
+        else:
+            print('использование: napr-bot-send --napr N --metka "🎨 Покраска" < текст', file=sys.stderr)
+            return 2
+    if not metka or not napr:
+        print('нужны --napr и --metka', file=sys.stderr)
+        return 2
+    text = sys.stdin.read().strip()
+    if not text:
+        print('пустой текст', file=sys.stderr)
+        return 2
+    kanal = os.environ.get('NAPR_KANAL') or os.path.expanduser('~/.claude/channels/tg-remlab')
+    baza = (os.environ.get('NAPR_API_URL') or 'https://api.telegram.org').rstrip('/')
+    token = chitat_token(kanal)
+    chat = chitat_chat(kanal)
+    if not token or not chat:
+        print('нет токена или владельца в папке бота (запуск не на router?)', file=sys.stderr)
+        return 2
+
+    def chisto(s):
+        return str(s).replace(token, '***')
+
+    ids, fmt = [], 'markdownv2'
+    for md, plain in sobrat(metka, text):
+        kod, ans = vyzov(baza, token, 'sendMessage', {'chat_id': chat, 'text': md, 'parse_mode': 'MarkdownV2'})
+        if kod == 429:
+            time.sleep(min(int((ans.get('parameters') or {}).get('retry_after', 2)), 30))
+            kod, ans = vyzov(baza, token, 'sendMessage', {'chat_id': chat, 'text': md, 'parse_mode': 'MarkdownV2'})
+        if kod == 400 and 'parse' in str(ans.get('description', '')).lower():
+            fmt = 'text'
+            kod, ans = vyzov(baza, token, 'sendMessage', {'chat_id': chat, 'text': plain})
+        if kod != 200 or not ans.get('ok'):
+            print(chisto(f'Telegram не принял: http {kod} {ans.get("description", "")}'), file=sys.stderr)
+            if ids:
+                print(json.dumps({'ok': False, 'message_ids': ids, 'format': fmt}), file=sys.stdout)
+            return 3
+        ids.append((ans.get('result') or {}).get('message_id'))
+    print(json.dumps({'ok': True, 'message_ids': ids, 'format': fmt, 'chat': chat}))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

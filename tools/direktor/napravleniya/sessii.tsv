@@ -1,0 +1,9 @@
+# Реестр сессий менеджеров направлений (Z166 этап 4). Поля через табуляцию:
+# N · метка (первая строка ответа владельцу) · машина (algor|router|pakardev|…) · tmux-окно (сессия work) · состояние (net|zhivoj) · поколение
+# Машину менеджера даёт распределитель — меняется только эта строка. Состояние и поколение обновляет napr-otpravit.
+1	🤖 ИИ директор	algor	menedzher-1	net	0
+2	🎨 Покраска	algor	menedzher-2	net	0
+3	👤 ЛК	algor	menedzher-3	net	0
+4	🔌 API	algor	menedzher-4	net	0
+5	🏠 Новый try	algor	menedzher-5	net	0
+6	💰 Azure	algor	menedzher-6	net	0
