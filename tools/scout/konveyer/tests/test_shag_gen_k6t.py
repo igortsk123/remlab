@@ -94,9 +94,9 @@ def test_fajl_shagov_k6t_kak_k6_krome_gen():
     assert k6t['pometka_vmesto_braka_s'] == 'cvet' and 'pometka_vmesto_braka_s' not in k6     # Z116 25.12: отказ проверки цвета — пометка глазу (у к6 шага цвета нет)
     assert k6t['poryadok'].index('chasti') == k6t['poryadok'].index('forma') + 1 and 'chasti' not in k6t['obyazatelnye']     # Z116 v2 шаг 5: части на форме до цвета, шаг не обязательный
     bez_cveta = {k: ([s for s in v if s not in ('cvet', 'chasti')] if k in ('poryadok', 'obyazatelnye') else v) for k, v in k6t.items()
-                 if k not in ('_about', 'shagi', 'konvejer', 'dop', 'pometka_vmesto_braka_s', '_pometka_vmesto_braka_s')}
-    assert bez_cveta == {k: v for k, v in k6.items() if k not in ('_about', 'shagi', 'konvejer')}
-    assert k6t['dop'] == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'cvet_ochistka_posle': True, 'cvet_ochistka_setka': True, 'cvet_ochistka_vidimoe': False, 'forma_razmery_v_post': True} and 'dop' not in k6
+                 if k not in ('_about', 'shagi', 'konvejer', 'dop', '_dop_about', 'pometka_vmesto_braka_s', '_pometka_vmesto_braka_s')}
+    assert bez_cveta == {k: v for k, v in k6.items() if k not in ('_about', 'shagi', 'konvejer', 'dop', '_dop_about')}
+    assert k6t['dop'] == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'cvet_ochistka_posle': True, 'cvet_ochistka_setka': True, 'cvet_ochistka_vidimoe': False, 'forma_razmery_v_post': True} and set(k6['dop']) == {'upak_kak_nesz', 'cvet_ne_menyat'}     # dop к6 — только настройки упаковки/цвета n13; у к6т они сверх (dop выше)
     assert k6t['poryadok'][k6t['poryadok'].index('chasti') + 1] == 'cvet' and k6t['obyazatelnye'][k6t['obyazatelnye'].index('forma') + 1] == 'cvet'
     cv = k6t['shagi']['cvet']
     assert cv['modul'] == 'tools.scout.konveyer.shag_cvet' and not cv['mashina'] and cv['ocenka_dollary'] == 0.0 and not cv.get('popytka')
