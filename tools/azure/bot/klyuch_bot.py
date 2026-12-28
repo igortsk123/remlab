@@ -109,7 +109,8 @@ KNOPKA_SERVISY = '🧾 Сервисы'
 KNOPKA_STATISTIKA = '📊 Статистика'   # неделя и месяц по сервисам, порог «1,3 долл. в день» (Z172, владелец TG 7399)
 ZHURNAL_RASHODA = os.environ.get('GUARD_ZHURNAL_RASHODA', '/home/pakar/remlab-logs/T-20261222-azure/rashod-azure.tsv')   # GPT за сегодня — точно по нашим вызовам
 STUPEN_PAPKA = os.environ.get('REMLAB_STUPEN_DIR') or os.path.expanduser('~/.local/state/remlab-stupen')   # den_servis.json — расход по дням и сервисам (только чтение)
-ZAPUSHCHENO_KESH_S = 300   # экран «Что запущено» и его «Подробнее» — из одного чтения, не чаще раза в 5 минут (Cost Management ограничивает частоту)
+ZAPUSHCHENO_KESH_S = 300
+ZAPUSHCHENO_KESH_FAJL = os.path.join(STATE_DIR, 'zapushcheno-kesh.json')   # последнее удачное чтение расхода за сегодня (если Azure ответит 429)   # экран «Что запущено» и его «Подробнее» — из одного чтения, не чаще раза в 5 минут (Cost Management ограничивает частоту)
 SERVISY_KESH_S = 900  # счёт Azure по сервисам — не чаще раза в 15 минут (схема d1): Cost Management ограничивает частоту, а данные и так опаздывают
 KOMANDY = ('/servisy', KNOPKA_SERVISY, '/statistika', KNOPKA_STATISTIKA, '/start', '/menu', '/klyuch', KNOPKA, KNOPKA_STARAYA, '/zapushcheno', KNOPKA_ZAPUSHCHENO, '/status', KNOPKA_STATUS,
            '/stop', KNOPKA_STOP, '/help', KNOPKA_POMOSHCH, '/cancel', '/storozh', KNOPKA_STORAZH, '/trevogi', KNOPKA_TREVOGI,
@@ -1417,10 +1418,16 @@ class Bot:
         try:
             london = sejchas.astimezone(_LONDON or timezone.utc)
             tabl = CZ.chitat_tablicu(STUPEN_PAPKA)
+            try:
+                tv = datetime.fromtimestamp(os.stat(os.path.join(STUPEN_PAPKA, 'den_servis.json')).st_mtime, london.tzinfo).strftime('%H:%M')
+            except OSError:
+                tv = None
             ekr, podr = CZ.ekran_i_podrobnee(az, sub, 'подписка' if uz['read'] == 'subscription' else 'группы RemLab', oblast, london,
-                                             CZ.gpt_za_den(ZHURNAL_RASHODA, london.date()), tabl.get((london.date() - timedelta(days=1)).isoformat()))
+                                             CZ.gpt_za_den(ZHURNAL_RASHODA, london.date()), tabl.get((london.date() - timedelta(days=1)).isoformat()),
+                                             ZAPUSHCHENO_KESH_FAJL, tabl, tv)
             ekr, podr = skryt(ekr, self._sekrety), skryt(podr, self._sekrety)
-            self._zp_kesh = (sejchas.timestamp(), ekr, podr)
+            if '(сейчас не ответил)' not in ekr:       # запасной экран пять минут не держим: следующее нажатие снова спросит Azure
+                self._zp_kesh = (sejchas.timestamp(), ekr, podr)
             return ekr, podr
         except (Otkaz, CZ.NeChitaetsya) as e:
             t = skryt('❗ Не смог посмотреть: ' + str(e), self._sekrety)

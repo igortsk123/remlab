@@ -14,7 +14,10 @@
 from __future__ import annotations
 
 import html
+import json
+import os
 import re
+import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
@@ -181,9 +184,31 @@ def vremya_starta(az, r: dict, sejchas: datetime) -> str | None:
     return r.get('sozdan') or None
 
 
+POVTOR_PAUZY_S = (4, 8)    # пауза перед 2-й и 3-й попыткой; Retry-After наш http не отдаёт, поэтому пауза фиксированная
+POVTOR_VSEGO_S = 20        # на все попытки одного запроса, с паузами
+
+
+def povtor(zapros, spat, chasy=time.monotonic):
+    """Запрос чтения с повтором: 408/429/5xx → до 3 попыток, паузы 4 и 8 с, всего не дольше 20 с. Возвращает последний (код, ответ)."""
+    t0 = chasy()
+    for i in range(len(POVTOR_PAUZY_S) + 1):
+        st, d = zapros()
+        if not (st in (408, 429) or st >= 500) or i == len(POVTOR_PAUZY_S):
+            return st, d
+        if chasy() - t0 + POVTOR_PAUZY_S[i] > POVTOR_VSEGO_S:
+            return st, d
+        spat(POVTOR_PAUZY_S[i])
+    return st, d
+
+
 def rashody(az, oblast: str, sejchas: datetime) -> dict:
     """Cost Management (только чтение): сегодня по сервисам, с начала месяца всего и по ресурсам. Данные Azure опаздывают до суток."""
+    spat = getattr(az, 'spat', None) or time.sleep
+
     def q(grupp):
+        return povtor(lambda: _q(grupp), spat)
+
+    def _q(grupp):
         return az.zapros('POST', ARM, f'{oblast}/providers/Microsoft.CostManagement/query?api-version=2024-08-01',
                          {'type': 'ActualCost', 'timeframe': 'MonthToDate', 'dataset': {
                              'granularity': 'Daily', 'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'},
@@ -194,6 +219,9 @@ def rashody(az, oblast: str, sejchas: datetime) -> dict:
     for grupp in ('ServiceName', 'ResourceId'):
         st, d = q(grupp)
         if st != 200:
+            if grupp == 'ResourceId' and out['segodnya']:
+                out['resursy_ne_otvetili'] = st     # суммы по сервисам есть — экран строим; в «Подробнее» цены лежащего не видны
+                return out
             out['oshibka'] = f'расходы не читаются (код {st})'
             return out
         cols = [c['name'] for c in (d.get('properties') or {}).get('columns') or []]
@@ -558,7 +586,10 @@ def ekran_segodnya(r: dict, sejchas: datetime, gpt_zhurnal: float | None, vchera
     vchera = vchera or {}
     seg = segodnya_stroki(r, gpt_zhurnal)
     a = po_imenam(seg)
-    L = [f'{sejchas.day}.{sejchas.month:02d} — по нашему счёту на {sejchas.strftime("%H:%M")}, в долларах']
+    if r.get('kesh_vremya'):
+        L = [f'{sejchas.day}.{sejchas.month:02d} — счёт Azure на {r["kesh_vremya"]} (сейчас не ответил), в долларах']
+    else:
+        L = [f'{sejchas.day}.{sejchas.month:02d} — по нашему счёту на {sejchas.strftime("%H:%M")}, в долларах']
     for n, v in sorted(((n, v) for n, v in a.items() if v >= 0.005), key=lambda kv: -kv[1]):
         L.append(f'• {n} — {den_dolly(v)}')
     nuli = sorted(n for n, v in a.items() if v < 0.005)
@@ -572,7 +603,7 @@ def ekran_segodnya(r: dict, sejchas: datetime, gpt_zhurnal: float | None, vchera
         L.append('Azure ещё не досчитал сегодняшний день: цифр пока нет')
     elif ne_dosch:
         L.append(f'Azure ещё не досчитал: {", ".join(ne_dosch)} (вчера были, сегодня строк пока нет)')
-    nepolno = bool(prichina or ne_dosch or not r.get('segodnya'))
+    nepolno = bool(prichina or ne_dosch or not r.get('segodnya') or r.get('kesh_vremya'))
     proshli = sum(1 for v in a.values() if v >= POROG_USD)
     L.append(f'Порог «{POROG_TEKST} в день» прошли {"пока " if nepolno else ""}{"только " if proshli < NUZHNO_SERVISOV else ""}{proshli}')
     p = prognoz(sejchas, seg, vchera)
@@ -590,6 +621,9 @@ def podrobnee_segodnya(r: dict, sejchas: datetime, gpt_zhurnal: float | None, vc
          '• Сумма сегодня — по счёту Azure (он опаздывает до суток, поэтому сегодняшние цифры неполные); GPT — по нашему журналу вызовов.']
     if gpt_zhurnal is not None and (r.get('segodnya') or {}).get(GPT_SLUZHBA) is not None:
         L.append(f'• GPT: в журнале {den_dolly(gpt_zhurnal)}, у Azure за сегодня {den_dolly((r["segodnya"] or {}).get(GPT_SLUZHBA, 0))}.')
+    if r.get('kesh_vremya'):
+        L.append(f'• Azure сейчас не ответил ({r.get("kesh_prichina") or "сбой"}) даже после повторов (3 попытки, не дольше 20 с): показаны цифры из источника «{r.get("kesh_istochnik")}», '
+                 f'снятые в {r["kesh_vremya"]}; с тех пор расход вырос. GPT — всё равно по свежему журналу вызовов.')
     if (r.get('valyuta') or 'USD') != 'USD':
         L.append('• Azure не отдал суммы в долларах (CostUSD): показаны в его валюте, не пересчитаны.')
     L.append('• Прогноз: берём БОЛЬШЕЕ из двух чисел. Первое: набрано сегодня + темп × часов до полуночи по Лондону (темп = набрано / прошедшие часы, не меньше часа). '
@@ -678,11 +712,60 @@ def podrobnee_statistiki(tablica: dict) -> str:
         'Названия простыми словами берутся из одного словаря; незнакомые службы Azure показаны как есть.'])
 
 
-def ekran_i_podrobnee(az, sub: str, vidit: str, oblast_rashodov: str, sejchas: datetime, gpt_zhurnal: float | None, vchera: dict | None) -> tuple[str, str]:
-    """Один проход чтения (Resource Graph + Cost Management) → (экран, «Подробнее»). Только чтение."""
+def kesh_zapisat(put: str | None, r: dict, sejchas: datetime) -> None:
+    """Последнее удачное чтение за сегодня — в файл состояния бота (права службы, 0600). Пустое или с ошибкой не пишем. Сбой записи экран не ломает."""
+    if not put or r.get('oshibka') or not r.get('segodnya'):
+        return
+    tmp = put + '.tmp'
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump({'den': sejchas.date().isoformat(), 'vremya': sejchas.strftime('%H:%M'), 'segodnya': r['segodnya'], 'mesyac': r.get('mesyac', 0.0),
+                       'po_resursam': r.get('po_resursam') or {}}, f, ensure_ascii=False)
+        os.replace(tmp, put)
+    except OSError:
+        pass
+
+
+def kesh_prochitat(put: str | None, sejchas: datetime) -> dict | None:
+    """Кэш, снятый СЕГОДНЯ (вчерашний за сегодняшний не выдаём); нет файла, негоден или чужой день — None."""
+    if not put:
+        return None
+    try:
+        with open(put, encoding='utf-8') as f:
+            k = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(k, dict) or k.get('den') != sejchas.date().isoformat() or not isinstance(k.get('segodnya'), dict) or not k['segodnya']:
+        return None
+    return k
+
+
+def zapasnoj_schet(r: dict, sejchas: datetime, kesh_put: str | None, tabl: dict | None, tabl_vremya: str | None) -> dict:
+    """Azure не ответил (429/сбой) → показываем последнее известное, с пометкой. Сперва кэш бота за сегодня, потом строки за сегодня из den_servis.json;
+    нет ни того ни другого — r как есть (экран честно скажет «Azure ещё не досчитал: …»)."""
+    k = kesh_prochitat(kesh_put, sejchas)
+    if k:
+        return dict(r, segodnya={str(a): float(b) for a, b in k['segodnya'].items()}, mesyac=float(k.get('mesyac') or 0.0),
+                    po_resursam=k.get('po_resursam') or {}, oshibka=None, kesh_vremya=str(k.get('vremya') or '?'), kesh_prichina=r.get('oshibka'), kesh_istochnik='кэш бота')
+    row = (tabl or {}).get(sejchas.date().isoformat())
+    if isinstance(row, dict) and row:
+        return dict(r, segodnya={str(a): float(b) for a, b in row.items()}, oshibka=None, kesh_vremya=tabl_vremya or '?',
+                    kesh_prichina=r.get('oshibka'), kesh_istochnik='таблица ступени (den_servis.json)')
+    return r
+
+
+def ekran_i_podrobnee(az, sub: str, vidit: str, oblast_rashodov: str, sejchas: datetime, gpt_zhurnal: float | None, vchera: dict | None,
+                      kesh_put: str | None = None, tabl: dict | None = None, tabl_vremya: str | None = None) -> tuple[str, str]:
+    """Один проход чтения (Resource Graph + Cost Management) → (экран, «Подробнее»). Только чтение. Cost Management ответил — запоминаем в `kesh_put`;
+    не ответил (429/сбой после повторов) — показываем кэш или строки таблицы за сегодня с пометкой «счёт Azure на ЧЧ:ММ (сейчас не ответил)»."""
     rs = resursy(az, sub)
     dop = dochitat(az, rs, sub, sejchas)
     r = rashody(az, oblast_rashodov, sejchas)
+    if r.get('oshibka'):
+        r = zapasnoj_schet(r, sejchas, kesh_put, tabl, tabl_vremya)
+    else:
+        kesh_zapisat(kesh_put, r, sejchas)
     return (ekran_segodnya(r, sejchas, gpt_zhurnal, vchera),
             podrobnee_segodnya(r, sejchas, gpt_zhurnal, vchera, otchet(rs, dop, r, sejchas, vidit)))
 
