@@ -46,7 +46,7 @@ def report(V, params: dict | None, R: dict, role: str | None = None) -> dict:
     a, b, h = model_dims(V)
     if min(a, b, h) <= 1e-9:
         return {'проверяли': False, 'не_проверено': 'габарит модели вырожден'}
-    L, G, H = cm
+    L, G, H = max(cm[0], cm[1]), min(cm[0], cm[1]), cm[2]   # Z167-n25: card_dims_flat отдаёт Ш,Г как в карточке (Г > Ш бывает); модель мерим a ≥ b — пару упорядочиваем
     mod = {'глубина': b / a, 'высота': h / a}
     crd = {'глубина': G / L, 'высота': H / L}
     dev = {k: max(mod[k] / crd[k], crd[k] / mod[k]) for k in mod}
