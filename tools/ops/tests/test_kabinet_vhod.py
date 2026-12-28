@@ -25,7 +25,7 @@ PUBLICHNYE = {  # путь ручки → почему без входа
     "lk/exit/route.ts": "выход: только стирает cookie",
 }
 VNE_KARKASA = {  # страница кабинета вне `(kabinet)` → (почему, что обязано стоять в ней до показа)
-    "lk/page.tsx": ("корень кабинета: только переадресация — вошёл → /lk/limit, нет → /lk/vhod", "redirect((await partnerSession())"),
+    "lk/page.tsx": ("корень кабинета: только переадресация — вошёл → /lk/limit, нет → /lk/vhod", "redirect((await partnerSession("),   # partnerSession(true) — остановленный тоже входит (Z134), всё равно проверка входа до показа
     "lk/vhod/page.tsx": ("страница входа: её смотрят как раз без входа", "export default"),
     "lk/dokumentaciya/page.tsx": ("«Документация API» (Z119, 76daa8409): не вошёл — переадресация на открытую /partner/api с тем же текстом; "
                                   "каркас отправил бы программиста партнёра на вход", "if (!partner) redirect(PUBLIC_DOCS_HREF)"),
@@ -83,7 +83,8 @@ def test_publichnye_ruchki_ne_razroslis():
 
 def test_karkasy_trebuyut_vhoda_a_stranicy_ne_chitayut_bazu():
     assert "requireAdmin()" in (APP / "admin/(kabinet)/layout.tsx").read_text(encoding="utf-8")
-    assert "requirePartner()" in (APP / "lk/(kabinet)/layout.tsx").read_text(encoding="utf-8")
+    # каркас кабинета обязан звать requirePartner (с аргументом или без: requirePartner(true) — остановленный входит и только читает, Z134)
+    assert re.search(r"await requirePartner\(", (APP / "lk/(kabinet)/layout.tsx").read_text(encoding="utf-8")), "каркас кабинета не требует входа: нет await requirePartner("
     stranicy = sorted(APP.glob("admin/**/page.tsx")) + sorted(APP.glob("lk/**/page.tsx"))
     assert len(stranicy) >= 9, stranicy
     for p in stranicy:
