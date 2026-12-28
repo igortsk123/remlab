@@ -15,7 +15,7 @@ export const RATE10_MAX = 1_000_000;
 
 /** Что хранится у партнёра: `null` — «по умолчанию» (порог «за 10 минут»: выключен). */
 export type PredelyOwn = { concurrent: number | null; keys: number | null; rate10: number | null };
-export type PredelyInfo = { ok: true; own: PredelyOwn; now: { concurrent: number; keys: number; rate10: number | null }; defaults: typeof PREDELY_DEFAULT; activeKeys: number };
+export type PredelyInfo = { ok: true; own: PredelyOwn; now: { concurrent: number; keys: number; rate10: number | null }; defaults: typeof PREDELY_DEFAULT; activeKeys: number; /** Действующих ключей, выданных как тестовые, у партнёра в боевом режиме: они работают как боевые (Z130 №8). */ testKeysInLive: number };
 export type PredelyError = "not_found" | "bad_value";
 export type PredelyFail = { ok: false; error: PredelyError };
 
@@ -24,12 +24,13 @@ const audit = (partnerId: string, detail: Record<string, unknown>, actor: string
 const ownOf = (r: PredelyRow): PredelyOwn => ({ concurrent: r.api_concurrent, keys: r.api_keys_max, rate10: r.api_rate10 });
 
 export async function predelyInfo(partnerId: string): Promise<PredelyInfo | PredelyFail> {
-  const [p] = await q<PredelyRow & { active_keys: number }>(db(), sql`
+  const [p] = await q<PredelyRow & { active_keys: number; test_in_live: number }>(db(), sql`
     select api_concurrent, api_keys_max, api_rate10,
-      (select count(*)::int from partner_keys k where k.partner_id = p.id and k.active and ${API_SCOPE} = any(k.scopes)) as active_keys
+      (select count(*)::int from partner_keys k where k.partner_id = p.id and k.active and ${API_SCOPE} = any(k.scopes)) as active_keys,
+      (select count(*)::int from partner_keys k where k.partner_id = p.id and p.mode = 'live' and k.active and ${API_SCOPE} = any(k.scopes) and left(k.hint, 8) = 'rl_test_') as test_in_live
     from partners p where p.id = ${partnerId}`);
   if (!p) return { ok: false, error: "not_found" };
-  return { ok: true, own: ownOf(p), now: predelyOf(p), defaults: PREDELY_DEFAULT, activeKeys: p.active_keys };
+  return { ok: true, own: ownOf(p), now: predelyOf(p), defaults: PREDELY_DEFAULT, activeKeys: p.active_keys, testKeysInLive: p.test_in_live };
 }
 
 /** Сохранить пределы целиком: каждое поле — число или `null` («по умолчанию»); не число/дробь/ноль/больше потолка — `bad_value`, ничего не меняется. */

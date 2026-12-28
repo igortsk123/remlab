@@ -16,6 +16,7 @@ type Info = {
   now: { concurrent: number; keys: number; rate10: number | null };
   defaults: { concurrent: number; keys: number; rate10: number | null };
   activeKeys: number;
+  testKeysInLive?: number;
 };
 
 const ERRORS: Record<string, string> = {
@@ -137,7 +138,7 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
             label="Действующих ключей"
             inputMode="numeric"
             placeholder={String(info.defaults.keys)}
-            hint={`Сколько рабочих ключей может быть сразу. Сейчас: ${info.now.keys}${info.own.keys === null ? " (по умолчанию)" : ""}; создано действующих: ${info.activeKeys}.`}
+            hint={`Сколько рабочих ключей может быть сразу. Сейчас: ${info.now.keys}${info.own.keys === null ? " (по умолчанию)" : ""}; создано действующих: ${info.activeKeys}.${info.testKeysInLive ? ` Из них выданных как тестовые при боевом режиме: ${info.testKeysInLive} — они работают как боевые.` : ""}`}
             value={f.keys}
             onChange={set("keys")}
           />

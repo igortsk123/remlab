@@ -4,13 +4,15 @@
 import type { lookup as dnsLookup } from "node:dns";
 import { sql } from "drizzle-orm";
 import { iso, rows } from "@/lib/trial/sql";
-import { API_SCOPE, hintOf, newApiKey } from "@/lib/partner-api/keys";
+import { API_SCOPE, hintOf, isTestKeyHint, newApiKey } from "@/lib/partner-api/keys";
 import { internalAllowed, nameLeadsInside, setWebhook, urlAllowed } from "@/lib/partner-api/webhook";
 import { KEY_DEFAULT_LABEL } from "@/lib/lk/keys-view";
 import { predelyOf, type PredelyRow } from "@/lib/partner-api/predely";
 
 /** `label` — null, если название не вводили (экран назовёт «Ключ от 24.12, 19:32»); `hint` — «rl_test_vh8V…W1BU» (у старых ключей null). */
-export type KeyItem = { id: string; label: string | null; hint: string | null; createdAt: string; active: boolean };
+export type KeyItem = { id: string; label: string | null; hint: string | null; createdAt: string; active: boolean;
+  /** Действующий ключ выдан как тестовый, а партнёр уже в боевом режиме: ключ работает как боевой (Z130 №8). Только пометка — ключ не отзываем. */
+  testInLive: boolean };
 export type KeysData = {
   keys: KeyItem[];
   /** Сколько действующих ключей можно держать (предел партнёра, по умолчанию 10; меняет админ). */
@@ -23,8 +25,8 @@ export const keyId = (hash: string): string => hash.slice(0, 16);
 export const validKeyId = (id: string): boolean => /^[0-9a-f]{16}$/.test(id);
 
 export async function lkKeys(partnerId: string): Promise<KeysData | null> {
-  const [p] = await rows<{ url: string | null; has_secret: boolean; hint: string | null; at: string | null; prev_until: string | null } & PredelyRow>(sql`
-    select api_concurrent, api_keys_max, api_rate10, webhook_url as url, webhook_secret_enc is not null as has_secret, webhook_secret_hint as hint, ${iso(sql`webhook_secret_at`)} as at,
+  const [p] = await rows<{ url: string | null; has_secret: boolean; mode: string; hint: string | null; at: string | null; prev_until: string | null } & PredelyRow>(sql`
+    select mode, api_concurrent, api_keys_max, api_rate10, webhook_url as url, webhook_secret_enc is not null as has_secret, webhook_secret_hint as hint, ${iso(sql`webhook_secret_at`)} as at,
       case when webhook_secret_prev_until > now() then ${iso(sql`webhook_secret_prev_until`)} end as prev_until
     from partners where id = ${partnerId}`);
   if (!p) return null;
@@ -33,7 +35,7 @@ export async function lkKeys(partnerId: string): Promise<KeysData | null> {
     where partner_id = ${partnerId} and ${API_SCOPE} = any(scopes) order by active desc, created_at desc, key_hash limit 50`);
   return {
     keysMax: predelyOf(p).keys,
-    keys: ks.map((k) => ({ id: keyId(k.key_hash), label: k.label && k.label !== KEY_DEFAULT_LABEL ? k.label : null, hint: k.hint, createdAt: k.created_at, active: k.active })),
+    keys: ks.map((k) => ({ id: keyId(k.key_hash), label: k.label && k.label !== KEY_DEFAULT_LABEL ? k.label : null, hint: k.hint, createdAt: k.created_at, active: k.active, testInLive: k.active && p.mode === "live" && isTestKeyHint(k.hint) })),
     webhook: { url: p.url, hasSecret: p.has_secret, secretHint: p.has_secret ? p.hint : null, secretAt: p.has_secret ? p.at : null, prevUntil: p.prev_until },
   };
 }

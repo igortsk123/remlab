@@ -18,6 +18,9 @@ export const apiKeyHash = (key: string): string => createHash("sha256").update(k
 /** Как узнать ключ или секрет в списке, не раскрывая его: начало и конец («rl_test_vh8V…W1BU»); середины не храним. */
 export const hintOf = (secret: string, head: number): string => `${secret.slice(0, head)}…${secret.slice(-4)}`;
 
+/** Ключ выдан как тестовый (`rl_test_…`)? Вид ключа в базе отдельно не хранится — он виден по началу подсказки; у старых ключей без подсказки — неизвестно (false). */
+export const isTestKeyHint = (hint: string | null | undefined): boolean => typeof hint === "string" && hint.startsWith("rl_test_");
+
 /** Новый ключ: сам ключ (отдать один раз) и его хеш (в базу). */
 export function newApiKey(kind: "live" | "test", gen: (n: number) => Buffer = randomBytes): { key: string; hash: string } {
   const key = `rl_${kind}_${gen(32).toString("base64url")}`;
