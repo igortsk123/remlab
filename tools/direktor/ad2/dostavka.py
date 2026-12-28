@@ -29,6 +29,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -41,6 +42,7 @@ import bulletin  # noqa: E402
 import d_repeticiya as rep  # noqa: E402
 import dispatcher as d  # noqa: E402
 import nablyudeniya as nab  # noqa: E402
+import otvety as ot  # noqa: E402
 import pokazano as pk  # noqa: E402
 import resheniya as rs  # noqa: E402
 import sostav as sg  # noqa: E402
@@ -85,7 +87,7 @@ def bez_tihih_chasov(vkl):
         d.publication = staraya
 
 
-def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=None, po_prosbe=None):
+def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=None, po_prosbe=None, slova=None):
     """po_prosbe — номер TG просьбы владельца (Z76 п. 1): выпуск в любое время, тихие часы не режут; основание — в журнал (ad2.vypusk_po_prosbe).
     Без ключа — как раньше: до quiet_from и не раньше resume."""
     if po_prosbe is not None:
@@ -104,7 +106,7 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         proch = {}
         sost_, sha_, prichina_ = sg.zagruzit()
         sg.zapomnit(c, sha_, sost_, prichina_)                          # смена файла состава (весов) — событие ad2.sostav
-        voprosy, k_zapisi, zametki_q = vp.rasschitat(c, list(voprosy), now)        # Z110 п. 6: открытые вопросы идут в каждый выпуск, пока не отвечены; запись — когда выпуск создан
+        voprosy, k_zapisi, zametki_q = vp.rasschitat(c, list(voprosy), now, slova=ot.prochitat() if slova is None else slova)        # Z110 п. 6: открытые вопросы идут в каждый выпуск, пока не отвечены; запись — когда выпуск создан
         gotovoe = rs.rezhimy()['svodka_gotovoe']
         gotovoe = gotovoe if gotovoe in ('off', 'vkl') else 'ten'                   # Z76 (Astra к1 п.7, A23): off — выпуск без тени (раньше off превращался в ten и писал строку тени); всё прочее — ten, как раньше. Пункт svodka_gotovoe (pokazano.py): ten — текст прежний, считается и пишется в журнал; vkl — готовое один раз
         pokaz = {}
@@ -112,6 +114,11 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         # полное — в /plan: тот же снимок, свой состав и своё подтверждение (plan-zapisan); чтение /plan — не уведомление
         snimok = s.sha(s.encode([slot, nab.posl_batch(c, 'D03')]))[:8]
         eshche_q = proch['voprosy_plan'] + proch['voprosy_ne_po_formatu']
+        if proch['voprosy_plan']:                                   # Z165-n3 (28.12 11:02: ❓467–470 директор подал, в сообщение они не вошли — места заняли открытые 454/460/461, а директору ни слова)
+            nom = lambda L: ', '.join(re.findall(r'❓\s*(\d+)', ' '.join(L)))     # noqa: E731
+            v_soobshch = [x for x in tekst.replace('\\', '').splitlines() if x.startswith('❓')]
+            zametki_q = list(zametki_q) + [f'❓ {nom(proch["voprosy_plan"])} владельцу в сообщение НЕ вошли — только в /plan: в сообщении не больше {sv.MAKS_VOPROSOV} вопросов, с меньшими '
+                                           f'номерами (сейчас {nom(v_soobshch)}, они ещё без ответа). Чтобы показать новые — закрой старые (dostavka.py vopros-snyat) или дождись ответа владельца с номером']
         polnyj = '\n'.join(sv.kratkaya_iz_bazy(c, now, voprosy, proch={}, poluchatel=d.TARGET, shablon='plan')       # тот же вид + «как считается»…
                           + [''] + sv.sobrat(c, now, md=True, schetchiki=False, poluchatel=d.TARGET)                        # …и все задачи по разделам (по ним сверяет c_obhod.sverka)
                           + ([sv.esc('❓ ещё вопросы владельцу (в сообщение не вошли):', True)] + [sv.esc(x, True) for x in eshche_q] if eshche_q else [])

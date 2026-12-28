@@ -311,9 +311,45 @@ def postavit_orientir(put, kto, tekst, sessiya, now):
     return d['napravleniya'][i]
 
 
+def postavit_prioritet(put, tekst, sessiya, now):
+    """«🎯 Главный приоритет» сводки (Z165-n3, 28.12: стоял приоритет ночи 27→28.12): поле `prioritet` файла состава, атомарно, права файла сохраняются, файл после правки
+    разбирается заново. Пустой текст — отказ; «-» — убрать поле (тогда приоритет берётся из последнего списка приоритетов директора). Событие `ad2.sostav` AD2 запишет сам."""
+    if not (sessiya or '').strip():
+        raise sg.Oshibka('нужна --sessiya: кто поставил приоритет')
+    tekst = ' '.join((tekst or '').split())
+    if not tekst:
+        raise sg.Oshibka('приоритет не может быть пустым (убрать — «-»)')
+    try:
+        d = json.loads(open(put, encoding='utf-8').read())
+    except (OSError, ValueError) as e:
+        raise sg.Oshibka(f'файл состава не прочитан ({e.__class__.__name__})') from e
+    if tekst == '-':
+        d.pop('prioritet', None)
+        d.pop('prioritet_kem', None)
+    else:
+        d['prioritet'] = tekst[:160]
+        d['prioritet_kem'] = dict(kem=sessiya.strip(), postavil=hranit(_utc(now)))
+    sg.razobrat(json.dumps(d, ensure_ascii=False))
+    mode = os.stat(put).st_mode & 0o777
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(put) or '.', prefix='.sostav-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(d, ensure_ascii=False, indent=1) + '\n')
+        os.chmod(tmp, mode)
+        os.replace(tmp, put)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return d.get('prioritet')
+
+
 def main(argv=None, now=None):
-    ap = argparse.ArgumentParser(prog='sostav.py', description='направления владельца: ориентир и вывод napravleniya.md')
+    ap = argparse.ArgumentParser(prog='sostav.py', description='направления владельца: ориентир, главный приоритет и вывод napravleniya.md')
     sub = ap.add_subparsers(dest='cmd', required=True)
+    pr = sub.add_parser('prioritet', help='поставить «Главный приоритет» сводки (одна фраза ≤160 знаков; «-» — убрать)')
+    pr.add_argument('tekst')
+    pr.add_argument('--sessiya', required=True)
+    pr.add_argument('--sostav', default=None, help='файл состава (по умолчанию AD2_SOSTAV или ~/.local/state/remlab/ad2/sostav-proekta.json)')
     o = sub.add_parser('orientir', help='поставить ориентир направлению')
     o.add_argument('kto', help='№ (с 1) или id направления')
     o.add_argument('kogda', help='«24.12 18:00», «сегодня 17:00», «завтра 09:30» (Лондон)')
@@ -326,6 +362,10 @@ def main(argv=None, now=None):
     a = ap.parse_args(argv)
     now = now or datetime.now(timezone.utc)
     try:
+        if a.cmd == 'prioritet':
+            p = postavit_prioritet(a.sostav or sg.put(), a.tekst, a.sessiya, now)
+            print(f'главный приоритет: {p}' if p else 'приоритет убран из состава (берётся из списка приоритетов директора)')
+            return 0
         if a.cmd == 'orientir':
             n = postavit_orientir(a.sostav or sg.put(), a.kto, a.kogda, a.sessiya, now)
             print(f"ориентир «{n['nazvanie']}»: {n['orientir']['kogda']} (Лондон), поставил {n['orientir']['kem']}")

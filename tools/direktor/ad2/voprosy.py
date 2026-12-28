@@ -62,11 +62,18 @@ def sostoyanie(c):
     return reg
 
 
-def rasschitat(c, voprosy, now=None):
-    """→ (строки к выпуску: открытые по номерам + не по формату как есть, что записать при выпуске, заметки директору). Ничего не пишет."""
+def rasschitat(c, voprosy, now=None, slova=None):
+    """→ (строки к выпуску: открытые по номерам + не по формату как есть, что записать при выпуске, заметки директору). Ничего не пишет.
+    slova — слова владельца (otvety.prochitat): ответ с номером ❓ («461 ок», «❓465 да», пометка учёта «(❓464)») закрывает открытый вопрос — он не идёт в выпуск, а при выпуске
+    снимается событием ad2.vopros_snyat (Z165-n3: ответ на ❓460/❓461 не закрывал вопрос, сводка 28.12 10:39 показывала их снова)."""
     import vladelec
     reg = sostoyanie(c)
     zakryto = vladelec.voprosy_zakrytye(c, now.isoformat() if getattr(now, 'tzinfo', None) else None)
+    otvety = {}
+    if slova:
+        import otvety as ot
+        otvety = ot.zakryvayut(slova, [n for n, x in reg.items() if not x['snyat'] and n not in zakryto])
+        zakryto = set(zakryto) | set(otvety)
     po_sha = {x['sha']: n for n, x in reg.items()}
     dannye = [razobrat(x) for x in voprosy if x.strip()]
     sleduyushchij = max([0, *reg, *zakryto, *(r[0] for r in dannye if r and r[0] is not None)]) + 1       # и номера, названные директором в этом же вызове
@@ -109,6 +116,9 @@ def rasschitat(c, voprosy, now=None):
             zametki.append(f'вопрос {n}: текст изменён, номер прежний')
         novye[n] = dict(vopros=vopros, sovet=sovet, sha=sha, snyat=False)
         zapisat.append(dict(nomer=n, vopros=vopros, sovet=sovet, sha=sha, izmenen=n in vse))
+    for n, osn in sorted(otvety.items()):
+        zapisat.append(dict(nomer=n, snyat=True, osnovanie=osn))
+        zametki.append(f'вопрос {n} закрыт: {osn[:110]}')
     itog = {**{n: x for n, x in reg.items()}, **novye}
     otkrytye = [stroka(n, x['vopros'], x['sovet']) for n, x in sorted(itog.items()) if not x['snyat'] and n not in zakryto]
     return otkrytye + plohie, zapisat, zametki
@@ -116,4 +126,7 @@ def rasschitat(c, voprosy, now=None):
 
 def zapisat(c, sobytiya):
     for e in sobytiya:
-        s.audit(c, 'ad2.vopros', f"vopros-{e['nomer']}", **e)
+        if e.get('snyat'):                                         # ответ владельца закрыл вопрос (otvety.py) — как команда директора vopros-snyat
+            s.audit(c, 'ad2.vopros_snyat', f"vopros-{e['nomer']}", nomer=e['nomer'], osnovanie=e['osnovanie'][:300])
+        else:
+            s.audit(c, 'ad2.vopros', f"vopros-{e['nomer']}", **e)

@@ -181,7 +181,7 @@ def zapomnit(c, sha, sost, prichina):
     s.audit(c, 'ad2.sostav', sha[:16], sha=sha, utverzhdeno=sost['utverzhdeno'] if sost else None, prichina=prichina, vesa=vesa)
 
 
-if __name__ == "__main__":                                         # `sostav.py orientir <№|id> "24.12 18:00" --sessiya …` · `sostav.py md [--v файл]` (napravleniya.py)
+if __name__ == "__main__":                                         # `sostav.py orientir <№|id> "24.12 18:00" --sessiya …` · `sostav.py prioritet "фраза" --sessiya …` (Z165-n3) · `sostav.py md [--v файл]` (napravleniya.py)
     import sys
     import napravleniya
     sys.exit(napravleniya.main())

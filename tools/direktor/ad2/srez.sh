@@ -70,6 +70,12 @@ if ! vzyat "$ZHURNAL" "$ROUTER" journal-router.jsonl 2> "$D/journal-router.jsonl
 else
   rm -f "$D/journal-router.jsonl.nedostupen"
 fi
+# слова владельца (Z165-n3): файл учёта директора — ответ на ❓ («461 ок») закрывает вопрос в сводке (otvety.py). Необязательный: берётся так же, как остальное (vzyat — только чтение,
+# с машины в папку среза), а читает AD2 копию в своём состоянии (~/.local/state/remlab/ad2/slova-uchet-direktora.txt, заменяется целиком). Не достали — прежняя копия остаётся, срез идёт дальше.
+SLOVA="$HOME/.local/state/remlab/ad2/slova-uchet-direktora.txt"
+if [ -n "$DIREKTOR" ] && vzyat .local/state/remlab/slova-uchet.txt "$DIREKTOR" slova-uchet.txt 2>/dev/null; then
+  cp -p "$D/slova-uchet.txt" "$SLOVA.tmp" && mv -f "$SLOVA.tmp" "$SLOVA"
+else echo "слова владельца не взяты — ответы на ❓ не закроют вопросы до следующего среза" >&2; fi
 cp -p "$REPO/.memory_bank/plan-zadach.md" "$D/"
 tail -300 "$HOME/.local/state/remlab/obhod-direktora.log" > "$D/obhod-direktora-posl-300.log"
 cp -p "$REPO/.memory_bank/_intake/session-scratch.md" "$D/"
