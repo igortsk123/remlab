@@ -235,6 +235,9 @@ def tekst_otcheta(agr: list[dict], u: dict[str, int], top: int = 30) -> str:
     L += ['', '## По стилям'] + [f"- {x['stil']}: {x['dostupno']} / {x['s_modelyu']} / **{x['nedostaet']}**" for x in sgruppirovat(agr, 'stil')]
     L += ['', '## По городам (наличие не подтверждено — в «доступно» не входит: у hoff.ru в базе у ВСЕХ товаров `unknown`, поэтому по Москве «доступно» 0)']
     L += [f"- {x['gorod']}: {x['dostupno']} / {x['s_modelyu']} / **{x['nedostaet']}** · не подтверждено {x['ne_podtverzhdeno']}" for x in sgruppirovat(agr, 'gorod')]
+    for x in sgruppirovat(agr, 'gorod'):
+        if x['dostupno'] == 0 and x['ne_podtverzhdeno'] > 0:
+            L.append(f"- {x['gorod'].capitalize()}: подтверждено 0, не подтверждено {x['ne_podtverzhdeno']} — решает Z189 (это дыра наличия, а не дефицит моделей)")
     L += ['', f'## Без стиля (отдельно, не в измеримом дефиците): сочетаний {len(bez)}, доступно {sum(d["dostupno"] for d in bez)}, с моделью {sum(d["s_modelyu"] for d in bez)}, '
               f'недостаёт {sum(d["nedostaet"] for d in bez)}']
     return '\n'.join(L) + '\n'
