@@ -1,0 +1,7 @@
+{
+ "_about": "why: реестр городов наличия (Z189, №7, Astra 28.12): наличие хранится по паре товар×город (product_city_availability), «в наличии» без города — не подтверждено | provenance: слово директора/ведущего №7 a5 28.12 «hoff — только Москва, не распространять; старые карточки — город неизвестен»; город hoff — feed-sources.json (TG 3160); TTL — недельный перепроверочный срок stock_check.TTL_HOURS (alive/oos/gone = WEEK_HOURS) | checked_at: 2026-12-28",
+ "evidence_ttl_hours": 168,
+ "cities": {
+  "moskva": {"name": "Москва", "aliases": ["moskva", "moscow", "москва"]}
+ }
+}

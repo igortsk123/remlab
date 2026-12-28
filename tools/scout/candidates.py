@@ -12,6 +12,8 @@
 в комплект только потому, что подошла по размеру.
 
   ~/venvs/scout/bin/python candidates.py --build     # собрать и сохранить индекс
+  CANDIDATES_CITY=moskva ~/venvs/scout/bin/python candidates.py --build   # индекс ТОЛЬКО по подтверждённому в городе наличию (Z189), файл candidates-index-moskva.json;
+                                                     # без города — всё как прежде. Таблицы наличия по городам нет → СТОП, а не «всё в наличии»
   ~/venvs/scout/bin/python candidates.py --funnel столик    # воронка отбора по роли
 """
 import json
@@ -60,7 +62,14 @@ def _photo_ok(url) -> bool:
         return True
 
 
-def build() -> dict:
+def build(city: str | None = None) -> dict:
+    city = (city or os.environ.get('CANDIDATES_CITY', '')).strip() or None
+    ok_skus = None
+    if city:
+        import city_availability as CA   # Z189: решение «подтверждено в городе» — одно, там
+        city = CA.known_city(city)
+        ok_skus, why = CA.confirmed_skus(city)
+        print(f'город {city}: подтверждено наличие у {len(ok_skus)} товаров; строки города по причинам: {why}')
     data = rows(f"""
       select e.shop_mid, e.external_id, p.name, p.price_rub, p.shop,
              coalesce(p.w_cm,0), coalesce(p.d_cm,0), coalesce(p.h_cm,0), coalesce(p.dia_cm,0),
@@ -76,6 +85,10 @@ def build() -> dict:
          and p.in_stock  -- мёртвые карточки (health.py) не должны попадать в комплекты (А2)
          and p.cat_role is not null  -- роль снята каталогом (детское по названию или картинке, demo-05 17.10) — не кандидат
     """)
+    if ok_skus is not None:
+        n0 = len(data)
+        data = [r for r in data if f'{r[0]}:{r[1]}' in ok_skus]
+        print(f'отбор по городу {city}: из {n0} кандидатов осталось {len(data)} (остальные: город неизвестен, нет данных, просрочено или нет в наличии)')
     idx: dict[str, list] = {}
     items: dict[str, dict] = {}
     dead_photo = 0
@@ -108,7 +121,7 @@ def build() -> dict:
     # ценовые ступени — ВНУТРИ роли («комфортный» торшер и «комфортный» диван — разные деньги): диапазон отдаёт `price_tiers.tier_band`
     # при выборе (`candidates`), в индексе его не храним — иначе правило границ читалось бы устаревшей копией
     out = {'items': items, 'index': idx, 'min_quality': MIN_QUALITY}
-    json.dump(out, open(INDEX, 'w'), ensure_ascii=False)
+    json.dump(out, open(INDEX if not city else INDEX.replace('.json', f'-{city}.json'), 'w'), ensure_ascii=False)   # свой файл на город: общий индекс не подменяем
     print(f'товаров в индексе: {len(items)}; ключей: {len(idx)}')
     print(f'самые населённые ключи:')
     for k, v in sorted(idx.items(), key=lambda kv: -len(kv[1]))[:8]:

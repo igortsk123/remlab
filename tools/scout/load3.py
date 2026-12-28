@@ -41,7 +41,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 FEEDS = os.environ.get('SCOUT_FEEDS_DIR') or os.path.join(HERE, 'feeds2')
 ROLES_PATH = os.environ.get('SCOUT_ROLES_PATH') or os.path.join(HERE, 'category-roles.json')
-FRESH_PATH = os.path.join(HERE, 'feed-freshness.json')
+FRESH_PATH = os.environ.get('SCOUT_FRESH_PATH') or os.path.join(HERE, 'feed-freshness.json')
 REPORT_PATH = os.environ.get('SCOUT_FEED_REPORT_PATH') or os.path.join(HERE, 'feed-report.json')   # Z186: дубли с разными значениями и неизвестные категории, по прогону
 PSQL = shlex.split(os.environ.get('SCOUT_PSQL_CMD') or '') or [
     "docker", "exec", "-i", "remlab-devdb", "psql", "-U", "remlab", "-d", "remlab", "-q", "-v", "ON_ERROR_STOP=1"]
