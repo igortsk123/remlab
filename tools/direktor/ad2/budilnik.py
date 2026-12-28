@@ -165,7 +165,16 @@ def dostavka_shag(now, otpr, zh=None, **kw):
     if KOD not in sys.path:
         sys.path.append(KOD)
     import dostavka_storozh as DS
-    return len(DS.obnovit(zh or DS.Zhurnal(), now=now, otpr=otpr, **kw))
+    zh = zh or DS.Zhurnal()
+    stend = kw.pop('stend', None) or DS.stend_tekushchij()                           # версия стенда читается один раз на проход: и для тревог, и для блока сводки
+    svodka_put = kw.pop('svodka_put', None)
+    n = len(DS.obnovit(zh, now=now, otpr=otpr, stend=stend, **kw))
+    try:                                                                           # Z150-n7: «дорога сдач» — блок сводки владельцу (svodka_iz_bazy.stroki_dostavki его читает); сбой блока тревоги не гасит
+        import dostavka_svodka as DSV
+        DSV.zapisat(zh, now, put=svodka_put, stend=stend, repo=kw.get('repo', DS.REPO))
+    except Exception as e:  # noqa: BLE001
+        print(f'❗ блок «дорога сдач» не записан: {type(e).__name__}: {e}'[:300], file=sys.stderr)
+    return n
 
 
 def shag_zhurnala(now, run=subprocess.run, otpr=None, shag=None, most=False):

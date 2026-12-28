@@ -206,7 +206,7 @@ def zagolovok_gotovnosti(g):
     return f'*Готовность направлений: {g["obshchaya"]}%' + (f' (вне состава открыто {n} {slovo})' if n else '') + '*'
 
 
-def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
+def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, dostavka=(), rab, prinyatye, sut_v_baze, sost, sha, prichina, prior, ne_vidno, soobshch,
              c=None, podrobno=False, nepolnye=(), pokaz=None, po_napr=False, razbor=(), v_hode=None, svobodno=None, svobodnye_stroka=None, napr6=None, napr6_oshibka=None, prostoi=None, rab_voprosy=None):
     """Сводка по образцу (чистая; c — только для назначений по направлениям). → список строк (до экранирования).
     pokaz (pokazano.py, пункт svodka_gotovoe) — словарь-приёмник: на входе `rezhim` ('vkl' — готовое показывается один раз и убирается; иначе текст прежний, только запись),
@@ -257,6 +257,8 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
     if ne_vidno:
         mesh.append(f'{NET_DANNYH.capitalize()}: ' + ', '.join(ne_vidno))
     out += mesh + (['Ничего не мешает.'] if len(mesh) == 1 else []) + ['']
+    if dostavka:                                                    # Z150-n7: путь сдач до тест-сайта (dostavka_svodka.py) — отдельным блоком, не «мешает»
+        out += list(dostavka) + ['']
     if voprosy:
         out += list(voprosy) + ['']
     if prior:

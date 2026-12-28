@@ -40,6 +40,7 @@ PUT = '~/.local/state/remlab/dostavka.json'
 REPO = '~/igor/remlab'
 KORNI = ['~/remlab-logs']
 OCHERED = '~/.local/state/remlab/push-ochered.json'
+STEND_STATE = '/mnt/test-sreda/stend/state'                  # папка состояния стенда (applied.json, last_result.json, zelenyj/) — читается без docker
 BEZ_OCHEREDI_MIN = 5
 BEZ_RESHENIYA_MIN = 15
 STEND_MIN = 15
@@ -157,9 +158,22 @@ def stend_iz_otveta(repo=REPO, run=subprocess.run):
     return ver if re.fullmatch(r'[0-9a-f]{8,40}', ver) else None
 
 
+def papka_stenda(papka=None):
+    return os.path.expanduser(papka or os.environ.get('DOSTAVKA_STEND_STATE') or STEND_STATE)
+
+
+def sostoyanie_stenda(papka=None):
+    """`state/applied.json` стенда (ставит test_env_update.py после выкладки версии) → {sha, at, image} | None. Читается без docker: когда стенд не отвечает (нет сокета), версия всё равно известна."""
+    try:
+        d = json.load(open(os.path.join(papka_stenda(papka), 'applied.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and re.fullmatch(r'[0-9a-f]{40}', str(d.get('sha', ''))) else None
+
+
 def stend_tekushchij(repo=REPO, run=subprocess.run):
-    """Ответ стенда, а если он молчит — файл, который кладёт выкладка (`chitat_stend`); оба молчат — None."""
-    return stend_iz_otveta(repo, run) or chitat_stend()
+    """Версия стенда: ответ стенда → `applied.json` (что выложено на стенд) → файл `chitat_stend`; все молчат — None."""
+    return stend_iz_otveta(repo, run) or (sostoyanie_stenda() or {}).get('sha') or chitat_stend()
 
 
 def chitat_stend(put=None):
@@ -169,6 +183,22 @@ def chitat_stend(put=None):
     except OSError:
         return None
     return s if re.fullmatch(r'[0-9a-f]{8,40}', s) else None
+
+
+def nomera_ocheredi(put=None):
+    """{sha и sha_posle: №} — место среди ждущих записей очереди пушей (1 — первая; в файле по порядку; ушедшие/остановленные номера не имеют)."""
+    try:
+        d = json.load(open(os.path.expanduser(put or os.environ.get('PUSH_OCHERED') or OCHERED), encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    r, n = {}, 0
+    for z in d.get('zapisi', []) if isinstance(d, dict) else []:
+        if z.get('status') in ('zhdet', 'v_rabote', 'zhdet_ci', 'nagruzka'):
+            n += 1
+            for k in ('sha', 'sha_posle'):
+                if z.get(k):
+                    r[z[k]] = n
+    return r
 
 
 def _otpr(otpr, msg):
@@ -236,11 +266,12 @@ def _soobshit(zp, kinds, now, otpr, novye):
         novye.append(msg)
 
 
-def obnovit(zh, korni=None, repo=REPO, now=None, run=subprocess.run, ochered=None, stend=None, hod=None, otpr=None):
+def obnovit(zh, korni=None, repo=REPO, now=None, run=subprocess.run, ochered=None, stend=None, hod=None, otpr=None, trevogi=True, nomera=None):
     """Один проход: hod → журнал; считает состояния. → список тревог, ДОСТАВЛЕННЫХ директору (без повторов раньше POVTOR_CH).
     otpr(msg) → '' — вставлено, иначе причина: тревога, которую не удалось отправить, НЕ запоминается и уйдёт на следующем проходе (отказ API/окна не теряет запись). Без otpr — только вернуть список."""
     now = now or seichas()
     och = ochered if ochered is not None else zapisi_ocheredi()
+    nom = nomera if nomera is not None else (nomera_ocheredi() if ochered is None else {})
     sobytiya = hod if hod is not None else chitat_hod(korni or KORNI)
     stend = stend or stend_tekushchij(repo, run)
     novye = []
@@ -268,7 +299,15 @@ def obnovit(zh, korni=None, repo=REPO, now=None, run=subprocess.run, ochered=Non
         for sha, zp in zz.items():
             t = datetime.fromisoformat(zp['ready'])
             vozrast = now - t
-            if not RX40.fullmatch(sha) and not zp.get('ne_najden'):       # запись «стоп очереди» без SHA (сдача с ненайденным SHA — ниже)
+            if zp.get('ne_najden'):                                       # SHA назван сдачей, а коммита нет ни в репо, ни в копиях: пропал или опечатка — сразу видно, не молчим
+                kinds = []
+                if not zp['pometka'] and vozrast > timedelta(minutes=BEZ_OCHEREDI_MIN):
+                    kinds.append(('ne-najden', f"❗ сдача {zp['z']}: коммита {zp['sha'][:12]} нет ни в репо, ни в копиях remlab-wt — пропал или опечатка в SHA; {vozrast.total_seconds() / 3600:.1f} ч"))
+                _soobshit(zp, kinds, now, otpr, novye)
+                continue
+            if not RX40.fullmatch(sha):                                   # запись «стоп очереди» без SHA
+                if not trevogi:
+                    continue
                 if zp.get('stop') and now - datetime.fromisoformat(zp['stop_ts']) > timedelta(0):
                     posl = zp['soobshcheno'].get('stop')
                     if not posl or now - datetime.fromisoformat(posl) >= timedelta(hours=POVTOR_CH):
@@ -277,22 +316,18 @@ def obnovit(zh, korni=None, repo=REPO, now=None, run=subprocess.run, ochered=Non
                             zp['soobshcheno']['stop'] = now.isoformat()
                             novye.append(msg)
                 continue
-            if zp.get('ne_najden'):                                       # SHA назван сдачей, а коммита нет ни в репо, ни в копиях: пропал или опечатка — сразу видно, не молчим
-                kinds = []
-                if not zp['pometka'] and vozrast > timedelta(minutes=BEZ_OCHEREDI_MIN):
-                    kinds.append(('ne-najden', f"❗ сдача {zp['z']}: коммита {zp['sha'][:12]} нет ни в репо, ни в копиях remlab-wt — пропал или опечатка в SHA; {vozrast.total_seconds() / 3600:.1f} ч"))
-                _soobshit(zp, kinds, now, otpr, novye)
-                continue
             zp['v_main'] = v_main(repo, sha, run=run)
             if zp['v_main'] and not zp.get('main_ts'):
                 zp['main_ts'] = now.isoformat()                            # когда сторож впервые увидел сдачу в main: от него считаются 15 мин «появился на стенде»
             oc = _prefiks(sha, och)
             zp['ochered'] = oc[0] if oc else ''
+            zp['och_prichina'] = oc[1] if oc else ''
+            zp['och_nomer'] = _prefiks(sha, nom) or 0
             sv = stend_soderzhit(repo, sha, stend, run=run) if zp['v_main'] else None
             zp['na_stende'] = sv
             if sv:
                 zp['stend'], zp['stend_ts'] = stend, zp.get('stend_ts') or now.isoformat()
-            if zp['pometka'] or (zp['v_main'] and sv):
+            if not trevogi or zp['pometka'] or (zp['v_main'] and sv):                # trevogi=False — только свежие факты в журнал (блок сводки), ничего не отправляем и «сообщено» не ставим
                 continue
             kinds = []
             if zp.get('stop') and not zp['v_main']:
@@ -351,8 +386,10 @@ def main(argv=None):
     o = sub.add_parser('obnovit'); o.add_argument('--korni', nargs='*', default=None)
     sub.add_parser('stroka')
     sub.add_parser('status')
+    sub.add_parser('svodka')
     st = sub.add_parser('stop'); st.add_argument('sha'); st.add_argument('tekst')
     p = sub.add_parser('pomet'); p.add_argument('sha'); p.add_argument('chto', choices=['zamenen', 'otkaz']); p.add_argument('tekst', nargs='?', default='')
+    argv = ['svodka' if t == '--svodka' else t for t in (sys.argv[1:] if argv is None else argv)]
     x = a.parse_args(argv)
     zh = Zhurnal()
     if x.cmd == 'obnovit':
@@ -360,6 +397,10 @@ def main(argv=None):
     elif x.cmd == 'stroka':
         obnovit(zh)
         print(stroka_obhoda(zh))
+    elif x.cmd == 'svodka':
+        sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+        import dostavka_svodka as DSV
+        return DSV.main(['pokazat'])
     elif x.cmd == 'stop':
         print(stop(zh, x.sha, x.tekst))
     elif x.cmd == 'pomet':

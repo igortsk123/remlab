@@ -32,6 +32,7 @@ from nablyudeniya import MASHINY, k5_papka, oshibki_reestra, papka, posl_batch, 
 LONDON = ZoneInfo('Europe/London')
 SPEC = '_*[]()~`>#+-=|{}.!\\'
 SVEZHO_CH = 3
+SVEZHO_DOSTAVKI_CH = 1
 DNI = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
 
 
@@ -64,6 +65,22 @@ def stroka_deneg(c, na=None):
     except Exception as e:  # noqa: BLE001
         pod = f'🔎 подозрения по брифам: ? не прочитаны ({type(e).__name__})'
     return '\n'.join(x for x in (osn, pod) if x)
+
+
+def stroki_dostavki(now):
+    """Z150-n7: «дорога сдач» — 5–7 строк (этап каждой готовой сдачи: очередь → main → тест-сайт → «тест зелёный» → основной; ❗ с причиной, если застряла).
+    Блок считает сторож доставки (dostavka_svodka.py, раз в 10 мин из будильника) и кладёт в файл; здесь только читаем. Файла нет — []; старше SVEZHO_DOSTAVKI_CH — одна строка «нет данных с …»."""
+    if os.environ.get('AD2_BEZ_SETI') == '1':
+        return []
+    f = os.environ.get('AD2_DOSTAVKA_SVODKA') or os.path.expanduser('~/.local/state/remlab/ad2/dostavka-svodka.json')
+    try:
+        z = json.load(open(f, encoding='utf-8'))
+        t, stroki = datetime.fromisoformat(z['vremya']), [str(x) for x in z['stroki']]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    if (now - t).total_seconds() / 3600 > SVEZHO_DOSTAVKI_CH:
+        return [f'🚚 Дорога сдач: ? нет данных с {t.astimezone(LONDON):%d.%m %H:%M} — сторож доставки не писал']
+    return stroki
 
 
 def stroka_vykladki(now):
@@ -597,6 +614,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
     except Exception as e:  # noqa: BLE001
         napr = [f'❗ AD2: строки сбоев не собраны ({type(e).__name__})']      # молчать нельзя: так 20.12 потерялся NameError
     dop = []
+    dostavka = stroki_dostavki(now)                                # Z150-n7: путь каждой сдачи до тест-сайта (читаем файл сторожа доставки)
     v = stroka_vykladki(now)                                       # выкладка владельцу — только пока идёт или красная; в покое — директору
     vykladka_vladeltsu = None
     if v and (v.startswith('❗ Выкладка') or v.startswith('🚀 Выкладка: ⏳')):
@@ -620,7 +638,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
         sost, sha, prichina = sg.zagruzit()
         napr6, napr6_prichina = napravleniya6_dlya_vypuska(c)
         kw = dict(voprosy=v_text, dengi=d, vykladka=vykladka_vladeltsu, rab=shb.rabotniki(c, now), prinyatye=pri['prinyatye'],
-                  sut_v_baze={z['id'] for z in zz}, sost=sost, sha=sha, prichina=prichina, prior=shb.prioritet(c, sost),
+                  dostavka=dostavka, sut_v_baze={z['id'] for z in zz}, sost=sost, sha=sha, prichina=prichina, prior=shb.prioritet(c, sost),
                   ne_vidno=[x for x in p['ne_vidno'] if not x.startswith('рабочие ')], soobshch=soobshcheny(c), c=c, podrobno=shablon == 'plan',
                   nepolnye=[x for x in dop if x.startswith('❗ Не видно рабочих')], po_napr=rezhim_po_napravleniyam(),
                   v_hode=okna.get('okna_zanyato', len(okna['zanyaty'])) if okna else None, svobodno=okna.get('okna_svobodno') if okna else None,
@@ -647,6 +665,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True, proch=None, poluchatel=None, s
                 novyj = shb.kratkaya(zz, prezhde, stoit, now, pokaz=dict(pk_, rezhim='vkl'), **kw)
                 pokaz['ten'] = dict(bylo=len(t), stalo=len(novyj), skryto=[x for x in t if x not in novyj], dobavleno=[x for x in novyj if x not in t])
     else:
+        dop += [x for x in dostavka if x.startswith('❗')][:2]            # прежний короткий вид тесный: только самое срочное, остальное — в виде по образцу и /plan
         t = kratkaya(zz, prezhde, stoit, now, v_text, dop=dop, soobshch=soobshcheny(c))
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
 

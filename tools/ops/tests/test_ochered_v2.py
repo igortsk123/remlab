@@ -23,6 +23,14 @@ def g(cwd, *a):
     return subprocess.run(['git', '-C', str(cwd), *a], capture_output=True, text=True, check=True, env=ENV).stdout.strip()
 
 
+@pytest.fixture(autouse=True)
+def _izolyaciya(tmp_path, monkeypatch):
+    """Z150-n7: живое состояние стенда (applied.json), журнал и файл блока сводки тесты не видят."""
+    monkeypatch.setenv('DOSTAVKA_STEND_STATE', str(tmp_path / 'net-sostoyaniya'))
+    monkeypatch.setenv('DOSTAVKA_STEND', str(tmp_path / 'net-stenda'))
+    monkeypatch.setenv('AD2_DOSTAVKA_SVODKA', str(tmp_path / 'blok.json'))
+
+
 @pytest.fixture
 def mir(tmp_path):
     org = tmp_path / 'o.git'

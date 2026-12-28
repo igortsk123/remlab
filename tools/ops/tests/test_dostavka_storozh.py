@@ -57,6 +57,8 @@ def _izolyaciya(tmp_path, monkeypatch):
     monkeypatch.setenv('DOSTAVKA_STEND', str(tmp_path / 'net-stenda'))
     monkeypatch.setenv('PUSH_OCHERED', str(tmp_path / 'net-ocheredi.json'))
     monkeypatch.setenv('SDACHI_WT', str(tmp_path / 'net-kopij'))                  # поиск SHA по отдельным копиям — не по живым ~/remlab-wt
+    monkeypatch.setenv('DOSTAVKA_STEND_STATE', str(tmp_path / 'net-sostoyaniya'))             # Z150-n7: состояние стенда на диске pakardev тесты не читают
+    monkeypatch.setenv('AD2_DOSTAVKA_SVODKA', str(tmp_path / 'blok.json'))
 
 
 @pytest.fixture
