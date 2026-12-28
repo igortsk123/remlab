@@ -724,6 +724,29 @@ def test_stranger_gets_403_everywhere(caddy):
     assert st == 403, "кука с похожим именем не подходит"
 
 
+def test_render_has_catch_all_for_foreign_host():
+    # Z130 №13: на порту каждого адреса стенда — блок без имени, отвечающий 421 (иначе Caddy отдаёт пустой 200 на чужой Host)
+    out = R.render()
+    assert 'https://:8443 {\n\ttls /certs/cert.pem /certs/key.pem\n\theader Cache-Control "no-store"\n\trespond "Не тот адрес" 421\n}' in out
+    assert out.count("respond \"Не тот адрес\" 421") == 1, "оба адреса стенда на одном порту — блок один"
+    two = R.render(["https://127.0.0.1:18443", "https://10.0.0.1:18444"])
+    assert "https://:18443 {" in two and "https://:18444 {" in two
+    assert out.index("import test_gate") < out.index("Не тот адрес"), "блок «чужой Host» — после основного сайта"
+
+
+@needs_caddy
+def test_foreign_host_gets_421_not_empty_200(caddy):
+    # настоящий Host (адрес стенда) работает как раньше; чужое имя — 421 без тела приложения, с кукой ворот и без неё (Z130 №13)
+    st, _, _ = caddy.ask("GET", "/try")
+    assert st == 403, "свой адрес без ссылки — ворота"
+    for path in ("/", "/try", "/api/health", "/api/trial/worker/next"):
+        for hdrs in ({"Host": "evil.example"}, {"Host": "evil.example", **COOKIE}, {"Host": "rem-lab.online"}):
+            st, h, body = caddy.ask("GET", path, headers=hdrs)
+            assert st == 421 and "UP:" not in body and "x-upstream" not in h, (path, hdrs, st)
+    st, _, _ = caddy.ask("GET", "/try", headers=COOKIE)
+    assert st != 421, "свой адрес с кукой — обычный ответ, не заглушка"
+
+
 @needs_caddy
 def test_health_get_open_for_worker_fuse(caddy):
     # предохранитель воркера (worker.py health_ok) — GET /api/health без токена и ссылки (Z101 23.12: иначе «prod_health» навсегда)

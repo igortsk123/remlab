@@ -8,6 +8,7 @@
      (`/srv/stubs/<МЕТОД>/<путь>.json`; записи нет → 404 «нет записи», платного чтения нет);
   4. «ворота» личной ссылки (А6/Г1): без ссылки или куки — 403 на всё (страницы, API, файлы); ссылка `?k=<токен>` ставит куку и убирается из адреса;
   5. CSP стенда `connect-src/img-src 'self'` (А4 г): страница не может обратиться к чужому хосту.
+  6. чужой `Host` (Z130 №13): на порту стенда запрос с именем, которого нет в списке адресов, получает 421 «Не тот адрес», а не пустой 200 — проверка, принявшая пустой 200 за успех, больше не обманывается.
 Секретов в файле нет: токен и срок читаются Caddy из окружения (`{$TEST_ACCESS_TOKEN}`, `{$TEST_ACCESS_EXPIRES}`).
 
   python3 infra/test-env/render_caddyfile.py > Caddyfile.test
@@ -136,10 +137,14 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
     # можно назначить адрес, с которого приходит запрос (его видно в журнале Caddy как remote_ip) — и проверить код адреса посетителя целиком (dlya-vykladki.md, «проверка на тесте до прода»).
     glob = ("{\n\tadmin off\n\tauto_https disable_redirects\n\tskip_install_trust\n\tdefault_sni " + sni + "\n"
             "\tservers {\n\t\ttrusted_proxies static {$TAUCLOUD_NODES:192.0.2.1/32}\n\t}\n}\n")
+    # чужой Host на портах стенда (Z130 №13): без этого блока Caddy отвечает пустым 200 — проверки могли принять его за «стенд жив». Блок без имени, только порт: берёт всё, что не совпало с адресами сайта выше.
+    ports = sorted({urlsplit(a).port or 443 for a in (adresa or ADRESA)})
+    chuzhoj = "".join(f"https://:{p} {{\n\ttls {cert} {key}\n\theader Cache-Control \"no-store\"\n\trespond \"Не тот адрес\" 421\n}}\n\n" for p in ports)
     out = [
         "# СОБРАНО infra/test-env/render_caddyfile.py из caddy/Caddyfile.rem-lab — руками не править (тест = тот же файл, объявленные отличия — в шапке скрипта).\n",
         glob, "\n", "".join(s + "\n" for s in sn), STUB, "\n", GATE, "\n",
         f"{addr} {{\n\ttls {cert} {key}\n\timport test_gate\n", body, "}\n",
+        "\n", chuzhoj,
     ]
     # draft_stub использован в сниппетах до объявления — Caddy это допускает (сниппеты собираются до разбора сайтов)
     return "".join(out)
