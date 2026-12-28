@@ -17,32 +17,39 @@
 ```
 export API=https://remont-lab.online/api/partner/v1
 export KEY=rl_test_…
-curl "$API/limit" -H "Authorization: Bearer $KEY"
+curl "$API/limit" \
+  -H "Authorization: Bearer $KEY"
 ```
 
 Если ключ верный, придёт `200` и остаток планировок. В тестовом режиме их обычно 10:
 
 ```json
-{ "mode": "test", "remaining": 10, "total": 10, "reserved": 0, "nextExpiry": { "at": "2027-12-24T09:41:12Z", "qty": 10 } }
+{ "mode": "test", "remaining": 10,
+  "total": 10, "reserved": 0,
+  "nextExpiry": { "at": "2027-12-24T09:41:12Z", "qty": 10 } }
 ```
 
 **Шаг 3. Отправьте планировку.** Файл и свой номер этой планировки (`externalRef`, любой, но без личных данных):
 
 ```
-curl -X POST "$API/plans" -H "Authorization: Bearer $KEY" \
-  -F externalRef=flat-1024 -F file=@plan.pdf
+curl -X POST "$API/plans" \
+  -H "Authorization: Bearer $KEY" \
+  -F externalRef=flat-1024 \
+  -F file=@plan.pdf
 ```
 
 Мы сразу отвечаем `201`: планировка принята и стоит в очереди. Запомните поле `id`, оно понадобится дальше (в примерах ниже это `$ID`):
 
 ```json
-{ "id": "…", "externalRef": "flat-1024", "status": "queued", "remaining": 9 }
+{ "id": "…", "externalRef": "flat-1024",
+  "status": "queued", "remaining": 9 }
 ```
 
 **Шаг 4. Дождитесь результата.** Обычно это несколько минут. Лучше всего принимать сообщение `plan.ready` на ваш адрес (адрес вы задаёте в кабинете, см. «Сообщения на ваш адрес»). Пока адреса нет, спрашивайте статус не чаще раза в 30 секунд:
 
 ```
-curl "$API/plans/$ID" -H "Authorization: Bearer $KEY"
+curl "$API/plans/$ID" \
+  -H "Authorization: Bearer $KEY"
 ```
 
 Когда в ответе `"status": "ready"`, всё готово. В поле `tourUrl` лежит ссылка на 3D-тур для вашего покупателя.
@@ -50,7 +57,9 @@ curl "$API/plans/$ID" -H "Authorization: Bearer $KEY"
 **Шаг 5. Заберите чертёж.**
 
 ```
-curl "$API/plans/$ID/vector" -H "Authorization: Bearer $KEY" -o plan.json
+curl "$API/plans/$ID/vector" \
+  -H "Authorization: Bearer $KEY" \
+  -o plan.json
 ```
 
 В файле стены, двери и окна, комнаты с площадями. Тот же чертёж картинкой: добавьте `?format=svg`.
@@ -97,13 +106,7 @@ curl "$API/plans/$ID/vector" -H "Authorization: Bearer $KEY" -o plan.json
 Authorization: Bearer rl_live_…
 ```
 
-Проверить ключ можно запросом лимита. В примерах ниже `$API` это адрес API, `$KEY` это ваш ключ, а `$ID` это номер планировки из ответа на `POST /plans`:
-
-```
-export API=https://remont-lab.online/api/partner/v1
-export KEY=rl_test_…
-curl "$API/limit" -H "Authorization: Bearer $KEY"
-```
+Проверить ключ можно запросом `GET /limit` (шаг 2 быстрого старта). В примерах `$API` это адрес API, `$KEY` это ваш ключ, а `$ID` это номер планировки из ответа на `POST /plans`.
 
 Ответы приходят в JSON в кодировке UTF-8 (кроме чертежа в SVG) и не кэшируются. Номера планировок и элементов чертежа это служебные идентификаторы: не разбирайте их, просто храните как строки.
 Все числовые ограничения собраны в одной таблице, в разделе «Лимит и ограничения».
