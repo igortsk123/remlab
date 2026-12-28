@@ -48,6 +48,7 @@ IMENA = dict(novaya='НОВАЯ', ochered='ОЧЕРЕДЬ', naznacheno='НАЗН
              import_zakryt='ЗАКРЫТ (импорт: сделано до журнала)')
 STATUSY = dict(novaya='NOVAYA', ochered='OCHERED', naznacheno='NAZNACHENA', prinyal='PRINYAL', hod='HOD', zhdu='ZHDU', sdal='SDAL', stop='STOP', zakryt='ZAKRYT', otmenena='OTMENENA')
 ZAKRYTYE = ('ZAKRYT', 'OTMENENA')
+ISTORIYA = (*RAB, 'naznacheno', 'vozvrat', 'osvobodil', 'zakryt', 'perenos')               # Z166-n1: события, после которых задача уже не «сделана до журнала» (счётчик `rabota`)
 RABOCHIE = ('PRINYAL', 'HOD', 'ZHDU')
 OKNO_ZANYATO = ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP', 'PAUZA')       # окно держит задача в этих статусах
 OKNO_DERZHIT = ('NAZNACHENA', 'PRINYAL', 'HOD', 'STOP', 'PAUZA')                     # Z76 (Astra к1 п.2, слово владельца: ожидание не блокирует рабочего): ЖДУ и СДАЛ окно не держат — новая НАЗНАЧЕНА/ПЕРЕНОС в него проходит; прежняя Z остаётся за окном
@@ -143,7 +144,7 @@ def chitat(d=None):
 
 def novoe_z(e=None):
     return dict(status=None, ver=0, por=None, otp=None, nz_h=None, okno=None, sha=None, do_utc=None, kogo=None, tg=[], ts=None, vozvrat=0, prover_do=None, mesto=None, nazn=0,
-                tekst='', pered_pauzoj=None, pered_do=None, pered_kogo=None, proshlye=[], tg_ne_zadacha=[], priemki={}, okno_bylo=None, obesh={}, zakryt_importom=False)
+                tekst='', pered_pauzoj=None, pered_do=None, pered_kogo=None, proshlye=[], tg_ne_zadacha=[], priemki={}, okno_bylo=None, obesh={}, zakryt_importom=False, rabota=0, zakryta_ranshe=False)
 
 
 def primenit(st, e):
@@ -159,6 +160,10 @@ def primenit(st, e):
     zs = st['z'].setdefault(z, novoe_z())
     zs['ver'] += 1
     zs['ts'] = e['ts']
+    if cmd in ISTORIYA:                                                          # Z166-n1 (28.12, Z131: возврат + 3 ХОД + ОСВОБОДИЛ, а импорт закрыл «сделано до журнала»)
+        zs['rabota'] = zs.get('rabota', 0) + 1
+    if cmd in ('zakryt', 'import_zakryt'):
+        zs['zakryta_ranshe'] = True                                              # закрывалась — открытой её сделал возврат/новая; закрыть снова по реестру нельзя
     if e.get('tg') and e['tg'] not in zs['tg']:
         zs['tg'].append(e['tg'])
         st['tg'][e['tg']] = z
@@ -346,6 +351,11 @@ def perehod(st, cmd, a, z, now, d):
             raise Otkaz(f'ЗАКРЫТ импортом — только задача без поручения (НОВАЯ/ОЧЕРЕДЬ), а {z} — {s_}: её закрывает приёмка (СДАЛ → ЗАКРЫТ)')
         if len(a.get('tekst') or '') < 10:
             raise Otkaz('ЗАКРЫТ импортом: в тексте — чем сделано (строка реестра «кто»), не короче 10 знаков')
+        if zs.get('rabota') or zs.get('zakryta_ranshe'):
+            raise Otkaz(f'ЗАКРЫТ импортом: по {z} в журнале уже есть работа или закрытие — это не «сделано до журнала», реестр отстал: верни % в реестре, '
+                        'закрывает приёмка (СДАЛ → ЗАКРЫТ) или `zadacha zakryt`')
+        if 'журнал задач' in (a.get('tekst') or '').lower():
+            raise Otkaz('ЗАКРЫТ импортом: «кто» реестра ссылается на журнал задач — основание круговое (журнал закрывает по реестру, реестр — по журналу); нужно настоящее «чем сделано»')
     elif cmd == 'naznacheno':
         if s_ not in ('NOVAYA', 'OCHERED'):
             raise Otkaz(f'НАЗНАЧЕНА только из НОВАЯ/ОЧЕРЕДЬ, а {z} — {s_}')
@@ -765,11 +775,15 @@ def import_tsv(path, a, d=None, now=None):
             vypolnit('ochered', dict(a, Z=z, id=f'import-och-{z}', ver=_ver(d, z), tekst='импорт: в очередь (окна по реестру нет)'), d, now)
             v_ochered.append(z)
         elif x['pct'] >= 100 and z in st['z'] and st['z'][z]['status'] in ('NOVAYA', 'OCHERED'):
-            vypolnit('import_zakryt', dict(a, Z=z, id=f'import-zak-{z}', ver=_ver(d, z), tekst=f'в реестре 100 %: {x["kto"]}'[:TEKST_MAKS]), d, now)
-            zakryto.append(z)
+            try:
+                vypolnit('import_zakryt', dict(a, Z=z, id=f'import-zak-{z}', ver=_ver(d, z), tekst=f'в реестре 100 %: {x["kto"]}'[:TEKST_MAKS]), d, now)
+                zakryto.append(z)
+            except Otkaz as ex:                                                  # Z166-n1: история в журнале / круговое основание — не закрываем, спорное директору
+                spornye.append(dict(Z=z, chto=f'100 % в zadachi.tsv, но импортом не закрыта: {ex}'))
     st, _ = sostoyanie(d)
+    uzhe = {x['Z'] for x in spornye}
     spornye += [dict(Z=z, chto=f'100 % в zadachi.tsv, в журнале не закрыта ({st["z"][z]["status"]}: закрывает приёмка — СДАЛ → ЗАКРЫТ)')
-                for z in sorted(tsv) if tsv[z]['pct'] >= 100 and z in st['z'] and st['z'][z]['status'] not in ZAKRYTYE]
+                for z in sorted(tsv) if tsv[z]['pct'] >= 100 and z in st['z'] and st['z'][z]['status'] not in ZAKRYTYE and z not in uzhe]
     spornye += [dict(Z=z, chto='в журнале есть, в zadachi.tsv строки нет') for z in sorted(st['z']) if z not in tsv and st['z'][z]['status'] not in ZAKRYTYE]
     return dict(otkrytyh_do=do, otkrytyh_posle=len(spisok_ploskij(st)), sozdano=sozdano, naznacheno=naznacheno, v_ochered=v_ochered, zakryto=zakryto, spornye=spornye)
 

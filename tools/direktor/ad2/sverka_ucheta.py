@@ -10,6 +10,7 @@
   • bez_statusa    — в журнале есть события, но нет `novaya` (статус None: назначить нельзя — случай Z163);
   • zakryta_v_zhurnale — открыта в реестре, а в журнале закрыта/отменена;
   • sto_v_reestre  — 100 % в реестре, в журнале не закрыта;
+  • reestr_otstal  — 100 % в реестре, а журнал её открыл ПОСЛЕ закрытия (возврат) или освободил с историей работы (Z131, 28.12): реестр отстал, `import` её не закроет;
   • net_v_reestre  — открыта в журнале, строки в реестре нет;
   • oshibki_reestra — строка реестра не читается (задача в учёт не попадает);
   • zadacha_net    — на машине директора нет команды zadacha (причина пропаж, ошибка №3);
@@ -51,12 +52,15 @@ def sverit(reestr_tekst, st, zakrytye=('ZAKRYT', 'OTMENENA')):
     def status(z):
         return (zz.get(z) or {}).get('status')
     otkr = sorted((z for z, p in zad.items() if p < 100), key=nomer)
+    sto = sorted((z for z, p in zad.items() if p >= 100 and z in zz and status(z) and status(z) not in zakrytye), key=nomer)
+    otstal = [z for z in sto if zz[z].get('zakryta_ranshe') or (status(z) == 'OCHERED' and zz[z].get('rabota'))]
     out = dict(
         otkrytyh_v_reestre=len(otkr),
         net_v_zhurnale=[z for z in otkr if z not in zz],
         bez_statusa=[z for z in otkr if z in zz and not status(z)],
         zakryta_v_zhurnale=[z for z in otkr if status(z) in zakrytye],
-        sto_v_reestre=sorted((z for z, p in zad.items() if p >= 100 and z in zz and status(z) and status(z) not in zakrytye), key=nomer),
+        sto_v_reestre=[z for z in sto if z not in otstal],
+        reestr_otstal=otstal,
         net_v_reestre=sorted((z for z in zz if z not in zad and status(z) and status(z) not in zakrytye), key=nomer),
         oshibki_reestra=[dict(stroka=x['i'], z=x.get('z'), prichina=x['prichina']) for x in razbor if x['vid'] == 'oshibka'],
     )
@@ -80,8 +84,9 @@ def stroki(itog, direktor=None, zadacha_est=None):
     if bs:
         out.append(f'❗ учёт: в журнале задач без «novaya» (статус пуст, назначить нельзя): {_sp(bs)} — ошибка учёта; восстановить тем же import')
     for k, tx in (('zakryta_v_zhurnale', 'открыты в реестре, закрыты в журнале'), ('sto_v_reestre', '100 % в реестре, в журнале не закрыты'),
+                  ('reestr_otstal', 'реестр отстал от журнала (в журнале открыты после закрытия или с историей работы, в реестре 100 %): верни % в реестре на pakardev и запусти zadachi-zerkalo; import их не закроет'),
                   ('net_v_reestre', 'открыты в журнале, в реестре строки нет')):
-        if itog[k]:
+        if itog.get(k):
             out.append(f'❗ учёт: {tx}: {_sp(itog[k])}')
     for o in itog['oshibki_reestra'][:5]:
         out.append(f"❗ учёт: строка реестра {o['stroka']}{' (' + o['z'] + ')' if o['z'] else ''} не читается — {o['prichina']}; задачи в учёте нет")
