@@ -1,5 +1,5 @@
 """Z154 (охранник, слово владельца TG 6418/6420/6422/6434): CPU-машина remlab-cpu1 (метка remlab-servis «2:…») работает постоянно — срок жизни, «нет в заказах», «простой»
-к ней не применяются; у каждого сервиса плана — суточный потолок (CPU 10, база 1,5, прочие — месячный ÷ 30 × 3); CPU при превышении — только ❗; расход за сутки читается
+к ней не применяются; у каждого сервиса плана — суточный потолок (CPU — по размеру машины: D16 → 20, база 1,5, прочие — месячный ÷ 30 × 3); CPU при превышении — только ❗; расход за сутки читается
 из того же запроса Cost Management, что и месяц."""
 import os
 import sys
@@ -10,7 +10,7 @@ from test_azure_storozh import G, POROGI, T0, g, vm  # noqa: E402,F401
 from test_azure_storozh_boevoj import AZ, ENV, OBL, s  # noqa: E402,F401
 from test_azure_storozh_boevoj import T0 as T0_STEND  # noqa: E402
 
-CPU = dict(sku='Standard_D8as_v5', nomer=2, teg_job='cpu-z154', teg_servis='2:cpu-mashina', spot=False)
+CPU = dict(sku='Standard_D16as_v5', nomer=2, teg_job='cpu-z154', teg_servis='2:cpu-mashina', spot=False)   # с 28.12 remlab-cpu1 — D16 (потолок 20)
 
 
 def prichiny(r):
@@ -40,6 +40,42 @@ def test_sutochnyj_potolok_cpu_20_tolko_trevoga(g):
     assert g.tik(T0, [a], servisy_schet=dict(ok=True, mesyac={2: 90.0}, sutki={2: 19.99}))['novye'] == []
     r = g.tik(T0 + timedelta(minutes=1), [a], servisy_schet=dict(ok=True, mesyac={2: 90.0}, sutki={2: 20.0}))
     assert prichiny(r) == [('суточный потолок сервиса «CPU-машина»', 'не трогать, ❗')]
+
+
+def test_sutochnyj_potolok_cpu_po_razmeru_mashiny(g):
+    """Z171-n8: потолок и цена часа — от ФАКТИЧЕСКОГО размера ВМ (одна таблица CPU_RAZMERY), а не числом в коде."""
+    for razmer, potolok in (('Standard_D8as_v5', 10.0), ('Standard_D16as_v5', 20.0), ('Standard_D32as_v5', 40.0)):
+        a = vm('cpu-' + razmer, **{**CPU, 'sku': razmer})                                 # у каждого размера свой ресурс: повторная тревога по одному ресурсу не шлётся
+        assert g.tik(T0, [a], servisy_schet=dict(ok=True, mesyac={2: 1.0}, sutki={2: potolok - 0.01}))['novye'] == [], razmer
+        r = g.tik(T0 + timedelta(minutes=1), [a], servisy_schet=dict(ok=True, mesyac={2: 1.0}, sutki={2: potolok}))
+        assert prichiny(r) == [('суточный потолок сервиса «CPU-машина»', 'не трогать, ❗')], razmer
+
+
+def test_cpu_tablica_razmerov_cena_potolok_nedelya():
+    assert G.CPU_RAZMERY == {'Standard_D8as_v5': 0.368, 'Standard_D16as_v5': 0.736, 'Standard_D32as_v5': 1.472}
+    assert [G.cpu_cena_chasa(x) for x in ('Standard_D8as_v5', 'Standard_D16as_v5', 'Standard_D32as_v5')] == [0.368, 0.736, 1.472]
+    assert [G.cpu_predel_sutki(x) for x in ('Standard_D8as_v5', 'Standard_D16as_v5', 'Standard_D32as_v5')] == [10.0, 20.0, 40.0]
+    assert [G.cpu_predel_nedeli(x) for x in ('Standard_D8as_v5', 'Standard_D16as_v5', 'Standard_D32as_v5')] == [65.0, 130.0, 260.0]
+    for x, c in G.CPU_RAZMERY.items():                                   # потолок покрывает круглые сутки работы с запасом на диск и адрес
+        assert G.cpu_predel_sutki(x) >= 24 * c + G.CPU_PRIBAVKA
+
+
+def test_razmery_cpu_mashiny_izvestny_storozhu(g):
+    """Размер remlab-cpu1 (D8/D16/D32) не должен попадать под «размер не из списка → освободить»."""
+    for razmer in G.CPU_RAZMERY:
+        assert razmer in G.RAZMERY and G.VCPU[razmer] == int(razmer.split('D')[1].split('as')[0])
+        a = vm('cpu1', **{**CPU, 'sku': razmer})
+        assert not [n for n in g.tik(T0, [a])['novye'] if 'не из списка' in n['prichina']], razmer
+
+
+def test_cpu_razmer_ne_v_tablice_ili_ne_prochitan_berem_samyj_dorogoj(g):
+    assert G.cpu_cena_chasa(None) == G.cpu_cena_chasa('Standard_D64as_v5') == 1.472
+    assert G.cpu_predel_sutki(None) == G.cpu_predel_sutki('Standard_D64as_v5') == 40.0
+    a = vm('cpu1', **{**CPU, 'sku': 'Standard_D64as_v5'})                    # размера нет и в списке сторожа — освободит; нас интересует только потолок
+    r = g.tik(T0, [a], servisy_schet=dict(ok=True, mesyac={2: 1.0}, sutki={2: 39.99}))
+    assert [x for x in prichiny(r) if x[0].startswith('суточный потолок')] == []
+    r = g.tik(T0 + timedelta(minutes=1), [a], servisy_schet=dict(ok=True, mesyac={2: 1.0}, sutki={2: 40.0}))
+    assert ('суточный потолок сервиса «CPU-машина»', 'не трогать, ❗') in prichiny(r)
 
 
 def test_sutochnyj_potolok_bazy_1_5_i_prochih_mesyac_na_30_na_3(g):

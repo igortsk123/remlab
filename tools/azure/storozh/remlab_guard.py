@@ -11,6 +11,7 @@
 """
 import argparse
 import hashlib
+import math
 import json
 import os
 import re
@@ -26,7 +27,8 @@ IZVESTNYE = VYCHISLITELNYE | {'blob', 'acr', 'servicebus', 'monitor', 'keyvault'
 GPU_KLASS = {'Standard_NC24ads_A100_v4': 'a100', 'Standard_NC48ads_A100_v4': 'a100', 'Standard_NV18ads_A10_v5': 'a10',
              'Standard_NV36ads_A10_v5': 'a10', 'Standard_NC4as_T4_v3': 't4'}
 VCPU = {'Standard_NC24ads_A100_v4': 24, 'Standard_NC48ads_A100_v4': 48, 'Standard_NV18ads_A10_v5': 18, 'Standard_NV36ads_A10_v5': 36,
-        'Standard_NC4as_T4_v3': 4, 'Standard_D8as_v5': 8, 'Standard_D4as_v5': 4}
+        'Standard_NC4as_T4_v3': 4, 'Standard_D8as_v5': 8, 'Standard_D4as_v5': 4,
+        'Standard_D16as_v5': 16, 'Standard_D32as_v5': 32}      # D16/D32 — размеры remlab-cpu1 (Z165): без них «размер не из списка» освободил бы её
 RAZMERY = set(VCPU)
 # Пределы сторожа по ресурсам (§3а, §5) — кроме тех, что в файле порогов (parallel, zhizn_ch и денежные).
 PROSTOJ_MIN, PROSTOJ_CPU, PROSTOJ_SET_MB = 20, 5, 1
@@ -56,18 +58,43 @@ SERVISY_STOROZHA = {
 TIPY_SERVISOV = {t_ for sp in SERVISY_STOROZHA.values() for t_ in sp['tipy']}
 
 # CPU-машина Azure (Z154, владелец TG 6418/6420/6422): метка remlab-servis «2:…», размер не видеокарта — работает ПОСТОЯННО, платится кредитами; срок жизни «≤ N ч», «нет в заказах контроллера»
-# и «простой» к ней не применяются. Её сдерживает суточный потолок (20 долл./день, с 27.12) — при превышении только ❗, гасить её сторож не вправе (решение владельца).
+# и «простой» к ней не применяются. Её сдерживает суточный потолок по размеру машины (`CPU_RAZMERY`: D16 → 20 долл./день, D32 → 40, D8 → 10) — при превышении только ❗, гасить её сторож не вправе (решение владельца).
 POSTOYANNYJ_NOMER = 2
 # Суточный потолок сервиса, долл.: свой для CPU и базы (слово владельца TG 6442: 1,5/день), у остальных — месячный потолок из файла порогов ÷ 30 × SUTKI_ZAPAS (запас на неровный расход).
-SUTKI_FIKS = {2: 20.0, 12: 1.5}   # CPU 10 → 20 долл./день: D16as_v5 0,736 долл./ч (Z165, владелец TG 6677, одобрил ~18/сут)
+SUTKI_FIKS = {12: 1.5}            # база (слово владельца TG 6442); у CPU-машины (№ 2) потолок — по её ФАКТИЧЕСКОМУ размеру, таблица ниже
 SUTKI_ZAPAS = 3
+
+# CPU-машина remlab-cpu1: цена часа обычной (не Spot) D-серии AS v5 в Sweden Central, долл. — ОДНА таблица на сторожа и на скрипт CPU-машины (`azure_z154_cpu.py` читает её отсюда).
+# Размер меняется «Z165» (D8 → D16 → D32 → D16): числа в коде больше не правят, а дописывают строку сюда. Потолок в сутки = 24 ч работы + прочее (диск, адрес,
+# CPU_PRIBAVKA ≈ 0,6 долл.), вверх до 5 долл.: D8 → 10, D16 → 20 (владелец TG 6677), D32 → 40 (TG 6804). Размера нет в таблице (или не прочитан) — берём САМЫЙ ДОРОГОЙ
+# известный: сторож не недосчитает расход, лишнее ❗ лучше молчания (тот же принцип, что «нет цены машины → максимум класса», `tsena_dlya_scheta`).
+CPU_RAZMERY = {'Standard_D8as_v5': 0.368, 'Standard_D16as_v5': 0.736, 'Standard_D32as_v5': 1.472}
+CPU_PRIBAVKA = 0.6
+CPU_SHAG_POTOLKA = 5
+CPU_NEDEL_V_DNYAH = 6.5       # недельный потолок = суточный × 6,5 (20 → 130, как у владельца Z165)
+
+
+def cpu_cena_chasa(razmer):
+    """Цена часа CPU-машины данного размера; размера нет в таблице — самая дорогая известная."""
+    return CPU_RAZMERY.get(razmer, max(CPU_RAZMERY.values()))
+
+
+def cpu_predel_sutki(razmer):
+    """Суточный потолок CPU-машины, долл.: (24 ч × цена часа + прочее), вверх до кратного 5."""
+    return float(math.ceil((24 * cpu_cena_chasa(razmer) + CPU_PRIBAVKA) / CPU_SHAG_POTOLKA) * CPU_SHAG_POTOLKA)
+
+
+def cpu_predel_nedeli(razmer):
+    return round(cpu_predel_sutki(razmer) * CPU_NEDEL_V_DNYAH, 1)
 
 
 def postoyannaya(r):
     return r.get('tip') == 'vm' and r.get('nomer') == POSTOYANNYJ_NOMER and r.get('sku') not in GPU_KLASS
 
 
-def potolok_sutok(n, porogi):
+def potolok_sutok(n, porogi, razmer=None):
+    if n == POSTOYANNYJ_NOMER:
+        return cpu_predel_sutki(razmer)
     if n in SUTKI_FIKS:
         return SUTKI_FIKS[n]
     sp = SERVISY_STOROZHA.get(n)
@@ -87,7 +114,7 @@ def sutki_nad_potolkom(snimok, porogi):
         sp = SERVISY_STOROZHA.get(n)
         if not (postoyannaya(r) or (sp and r['tip'] in sp['tipy'])):
             continue
-        potolok = potolok_sutok(n, porogi)
+        potolok = potolok_sutok(n, porogi, r.get('sku'))
         if potolok is not None and sutki.get(n, 0.0) >= potolok:
             out.append((r, n, sutki[n], potolok))
     return out
