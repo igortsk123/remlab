@@ -22,6 +22,8 @@
         Получатель «auto» — по настройке gruppa-temy.tsv (gruppa.py); в группе короткий выпуск идёт БЕЗ «Детально» (общее сообщение), блоки направлений — файлами <слот>-tema-N.md, ответ vydat содержит gruppa.
     dostavka.py plan-zapisan БАЗА ВЫПУСК ФАЙЛ_ПЛАНА КУДА — полный план того же снимка в файл кнопки /plan (свой канал, не уведомление).
     dostavka.py ne-doshlo  БАЗА ВЫПУСК --osnovanie «…» — ответа транспорта так и нет: закрыть НЕподтверждённым (failed), завершения пойдут снова.
+    dostavka.py ne-doshlo  БАЗА ВЫПУСК|poslednij --po-slovu-vladelca TG   — выпуск по слову владельца не отправляли: закрыть как «не доставлен» (queued/inflight/unknown), следующий выйдет;
+                           без слова владельца — только unknown и --osnovanie «…».
     dostavka.py poteryan   БАЗА ВЫПУСК     — отправка была, ответа нет (unknown): новый выпуск не создаётся до квитанции.
     dostavka.py plan       БАЗА            — /plan = текст последнего ПОДТВЕРЖДЁННОГО выпуска (dispatcher.plan).
 
@@ -364,11 +366,33 @@ def plan_zapisan(db, rid, iz, kuda):
     return dict(snimok=sn['snimok'], put=str(kuda))
 
 
-def ne_doshlo(db, rid, osnovanie):
-    s.check(osnovanie.strip(), 'нужно основание')
+def ne_doshlo(db, rid, osnovanie='', po_slovu=None):
+    """Закрыть выпуск как НЕ доставленный (state failed), чтобы следующий мог выйти.
+    Обычно: только unknown (ответа Telegram нет) и нужно своё основание. Z180-n10 `po_slovu` — номер TG слова владельца («сводку в личку не слать»): выпуск, который по его слову
+    не отправляли, закрывается в любом из queued / inflight / unknown (раньше inflight сперва переводили в unknown командой poteryan, а зависший unknown закрывался только с основанием
+    вручную); основание по умолчанию — «не отправлен по слову владельца TG N», событие `ad2.zakryt_po_slovu_vladelca` с номером TG. `rid` = «poslednij» — последний незакрытый выпуск
+    (сам вернёт его номер). Подтверждённый (confirmed) не закрывается никогда. Возвращает номер выпуска."""
+    if po_slovu is not None:
+        po_slovu = str(po_slovu).strip()
+        s.check(po_slovu.isdigit() and len(po_slovu) <= 12, 'номер TG слова владельца — число')
+        osnovanie = osnovanie.strip() or f'не отправлен по слову владельца TG {po_slovu}'
+        sostoyaniya = ('queued', 'inflight', 'unknown')
+    else:
+        s.check(osnovanie.strip(), 'нужно основание')
+        sostoyaniya = ('unknown',)
+    q = ','.join('?' * len(sostoyaniya))
     with s.tx(db) as c:
-        s.check(c.execute("UPDATE deliveries SET state='failed' WHERE report=? AND state='unknown'", (rid,)).rowcount == 1, 'закрывать можно только unknown')
-        s.audit(c, 'ad2.zakryt_nepodtverzhdennym', rid, osnovanie=osnovanie[:300])
+        if rid == 'poslednij':
+            r = c.execute(f'SELECT report FROM deliveries WHERE state IN ({q}) ORDER BY rowid DESC LIMIT 1', sostoyaniya).fetchone()
+            s.check(r, 'незакрытых выпусков нет')
+            rid = r[0]
+        s.check(c.execute(f"UPDATE deliveries SET state='failed' WHERE report=? AND state IN ({q})", (rid, *sostoyaniya)).rowcount == 1,
+                'закрывать можно только ' + ' / '.join(sostoyaniya) + (' (подтверждённый не закрывается)' if po_slovu is not None else ''))
+        if po_slovu is not None:
+            s.audit(c, 'ad2.zakryt_po_slovu_vladelca', rid, tg=po_slovu, osnovanie=osnovanie[:300])
+        else:
+            s.audit(c, 'ad2.zakryt_nepodtverzhdennym', rid, osnovanie=osnovanie[:300])
+    return rid
 
 
 def vopros_snyat(db, sessiya, nomer, osnovanie):
@@ -403,7 +427,8 @@ def main(argv=None):
     for q in (k, po):
         q.add_argument('--poluchatel', required=True); q.add_argument('--transport', help='вывод transport.py sobrat с машины директора')
     z = sub.add_parser('plan-zapisan'); z.add_argument('db'); z.add_argument('rid'); z.add_argument('fayl_plan'); z.add_argument('kuda')
-    n = sub.add_parser('ne-doshlo'); n.add_argument('db'); n.add_argument('rid'); n.add_argument('--osnovanie', required=True)
+    n = sub.add_parser('ne-doshlo'); n.add_argument('db'); n.add_argument('rid', help='номер выпуска или «poslednij» — последний незакрытый'); n.add_argument('--osnovanie', default='')
+    n.add_argument('--po-slovu-vladelca', dest='po_slovu', metavar='TG', help='выпуск не отправляли по слову владельца (номер TG): закрывается и в queued/inflight/unknown')
     p = sub.add_parser('poteryan'); p.add_argument('db'); p.add_argument('rid')
     vs = sub.add_parser('vopros-snyat'); vs.add_argument('db'); vs.add_argument('nomer', type=int); vs.add_argument('--sessiya', required=True); vs.add_argument('--osnovanie', required=True)
     pl = sub.add_parser('plan'); pl.add_argument('db')
@@ -444,7 +469,7 @@ def main(argv=None):
     elif x.cmd == 'plan-zapisan':
         print(json.dumps(plan_zapisan(x.db, x.rid, x.fayl_plan, x.kuda), ensure_ascii=False))
     elif x.cmd == 'ne-doshlo':
-        ne_doshlo(x.db, x.rid, x.osnovanie)
+        print(json.dumps(dict(vypusk=ne_doshlo(x.db, x.rid, x.osnovanie, x.po_slovu), state='failed'), ensure_ascii=False))
     elif x.cmd == 'poteryan':
         poteryan(x.db, x.rid)
     elif x.cmd == 'vopros-snyat':

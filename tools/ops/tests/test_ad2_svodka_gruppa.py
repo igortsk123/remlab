@@ -30,8 +30,13 @@ def zz_iz(tekst):
 
 
 def zh(**kw):
-    """{Zn: {status, okno}}"""
-    return {k: dict(status=v[0], okno=v[1]) for k, v in kw.items()}
+    """{Zn: dict(status, kto=[окна], hod)} как отдаёт zhurnal_zadach_chitat; значение — (status, окно 'машина/имя' | None[, последняя строка ХОД])."""
+    return {k: dict(status=v[0], kto=([sg.okno_korotko(v[1])] if sg.okno_korotko(v[1]) else []), hod=(v[2] if len(v) > 2 else None)) for k, v in kw.items()}
+
+
+@pytest.fixture(autouse=True)
+def bez_faila_direktora(monkeypatch, tmp_path):
+    monkeypatch.setenv('AD2_KTO_NAPR', str(tmp_path / 'net-kto.tsv'))                  # настоящий файл директора на машине тесты не читают
 
 
 def stroka(t, n):
@@ -183,3 +188,74 @@ def test_nastoyashij_fajl_napravlenij_dayot_semy():
         assert n6.kanon_spisok() == SPISOK
     finally:
         os.environ.pop('AD2_NAPRAVLENIYA')
+
+
+# ── Z180-n10: «кто» — выдачи и ходы за 6 ч, «что» — последняя строка ХОД ─────────────────────────────────────────────────────────────────────
+
+def test_avtor_hoda_strogo_okno_i_nomer_etoj_zadachi():
+    assert sg.avtor_hoda('[19:30] c1 Z172-n7 ХОД: typecheck', 'Z172') == 'c1'
+    assert sg.avtor_hoda('Mon 28.12 19:20 a2: Z167-n56 КРУГ ПО РОЛЯМ ГОТОВ', 'Z167') == 'a2'
+    assert sg.avtor_hoda('14:31 a5: Z149-n1 ШАГ 5', 'Z149') == 'a5'
+    assert sg.avtor_hoda('[19:22] a5 №7 ПОПРАВКА 19:22 УЧТЕНА', 'Z167') is None            # ведущий пишет о задаче, но не «окно + номер задачи»
+    assert sg.avtor_hoda('[19:30] c1 Z172-n7 ХОД', 'Z17') is None                          # Z17 ≠ Z172
+    assert sg.avtor_hoda('[19:30] c1 Z172-n7 ХОД', 'Z150') is None                         # строка о другой задаче
+    assert sg.avtor_hoda('[19:30] c1 Z172-n7 ХОД') == 'c1'                                 # без номера — первое окно в начале
+
+
+def test_hod_koroko_bez_vremeni_nomera_heshej_i_putej():
+    t = '[19:30] c1 Z172-n7 ХОД: typecheck (tsc --noEmit) на пересборке c1-z172-r f21cb88b5bc8b588dfb8e8bac7cae1e09a85edd1 — rc=0. Полный tools/ops/tests ещё идёт (≈40%%).'
+    k = sg.hod_koroko(t, 80)
+    assert k.startswith('typecheck (tsc --noEmit) на пересборке') and 'f21cb' not in k and '19:30' not in k and 'Z172' not in k and 'Полный' not in k
+    assert sg.hod_koroko('[19:09] ХОД Z130 a6 Z130-n7 ИТОГ (ЧАСТИЧНО): таблица itog.md', 80) == 'ИТОГ (ЧАСТИЧНО): таблица itog.md'
+    assert sg.hod_koroko('d1: ❗ pakardev без памяти (своп 13,9/14 ГБ)', 80) == '❗ pakardev без памяти (своп 13,9/14 ГБ)'
+    assert sg.hod_koroko('Mon 28.12 19:20 a2: Z167-n56 КРУГ ГОТОВ ~/remlab-logs/x/y.md (платного 0)', 80) == 'КРУГ ГОТОВ (платного 0)'
+    assert sg.hod_koroko(None) == '' and sg.hod_koroko('') == ''
+
+
+def test_chto_beretsya_iz_posledney_stroki_hod_a_ne_iz_opisaniya_z():
+    zz = zz_iz(reestr(strokareestra(1, 10, 1, sut='Старое описание задачи', dop='старое «что делаем»')))
+    t = sg.tekst(zz, SPISOK, zh(Z1=('HOD', 'pakardev/r13', '[19:40] r13 Z1-n3 ХОД: шаг три готов')))
+    assert 'шаг три готов (r13)' in stroka(t, 1) and 'Старое' not in t and 'старое' not in t
+    t2 = sg.tekst(zz, SPISOK, zh(Z1=('HOD', 'pakardev/r13', None)))                       # ХОДа нет — «что делаем» из реестра
+    assert 'старое «что делаем» (r13)' in stroka(t2, 1)
+
+
+def test_zhurnal_kto_za_6_chasov_vydachi_i_hody(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import zhurnal_zadach as j
+    now = datetime(2026, 12, 28, 20, 0, tzinfo=timezone.utc)
+    ts = lambda ch: (now - timedelta(hours=ch)).strftime('%Y-%m-%dT%H:%M:%SZ')               # noqa: E731
+    ev = [
+        dict(Z='Z1', cmd='naznacheno', okno='algor/remlab-a2', ts=ts(1)),                                       # выдача 1 ч назад → a2
+        dict(Z='Z1', cmd='naznacheno', okno='common/remlab-c9', ts=ts(8)),                                      # 8 ч назад — не в счёт
+        dict(Z='Z1', cmd='prinyal', kto='most-hod', ts=ts(1)),                                                  # мост, не рабочий
+        dict(Z='Z1', cmd='hod', tekst='[19:50] c4 Z1-n2 ХОД: делаю', ts=ts(0.5)),                               # автор c4
+        dict(Z='Z1', cmd='hod', tekst='[19:55] a5 №7 ПОПРАВКА', ts=ts(0.2)),                                    # не «окно + Z1»
+        dict(Z='Z2', cmd='hod', tekst='[05:00] r9 Z2-n1 ХОД: давно', ts=ts(15)),                               # старый ход: «что» есть, «кто» нет
+    ]
+    monkeypatch.setattr(j, 'chitat', lambda d=None: (ev, None))
+    monkeypatch.setattr(j, 'sostoyanie', lambda d=None: ({'z': {'Z1': dict(status='HOD'), 'Z2': dict(status='OCHERED')}}, None))
+    r = sg.zhurnal_zadach_chitat(now)
+    assert r['Z1']['kto'] == ['a2', 'c4'] and r['Z1']['hod'] == '[19:55] a5 №7 ПОПРАВКА' and r['Z1']['status'] == 'HOD'
+    assert r['Z2']['kto'] == [] and r['Z2']['hod'].startswith('[05:00] r9')
+    monkeypatch.setattr(j, 'chitat', lambda d=None: (_ for _ in ()).throw(OSError('нет')))
+    assert sg.zhurnal_zadach_chitat(now) is None                                           # журнал не читается — None, а не «никого нет»
+
+
+def test_kto_iz_reestra_kogda_v_zhurnale_pusto():
+    z = zz_iz(reestr(strokareestra(1, 5, 5, kto='волна 1 контракты к 16:30: c2 В (common), r12 Г (router), a5 З')))[0]
+    assert sg.kto_zadachi(z, {}) == ['c2', 'r12', 'a5']
+    z2 = zz_iz(reestr(strokareestra(2, 5, 5, kto='очередь')))[0]
+    assert sg.kto_zadachi(z2, {}) == []
+    assert sg.kto_zadachi(z, {'Z1': dict(status='HOD', kto=['a9'], hod=None)}) == ['a9']   # журнал сильнее реестра
+
+
+def test_slovo_direktora_silnee_rascheta(tmp_path):
+    f = tmp_path / 'kto.tsv'
+    f.write_text('# кто сейчас\n1\tr13\n2\ta2 a7 c4 плохое\n3\n', encoding='utf-8')
+    assert sg.kto_slovo(str(f)) == {1: ['r13'], 2: ['a2', 'a7', 'c4']}
+    assert sg.kto_slovo(str(tmp_path / 'net')) == {}
+    zz = zz_iz(reestr(strokareestra(1, 10, 2, dop='идёт')))
+    t = sg.tekst(zz, SPISOK, zh(Z1=('OCHERED', None)), slovo={2: ['a2', 'a7', 'c4']})
+    assert '(a2 a7 c4)' in stroka(t, 2) and '❗' not in stroka(t, 2)                       # слово директора снимает «стоит без рабочего»
+    assert '(в очереди) ❗ стоит без рабочего' in sg.tekst(zz, SPISOK, zh(Z1=('OCHERED', None)))
