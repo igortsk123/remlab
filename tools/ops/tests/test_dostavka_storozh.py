@@ -169,9 +169,10 @@ def test_stend_ne_soderzhit_pravku(repo, zh):
     sha = kommit(repo, 'b.txt', 'b\n', 'Z144')
     g(repo, 'push', '-q', 'origin', 'HEAD:main')
     g(repo, 'fetch', '-q', 'origin')
-    out = pr(zh, repo, [hod_sobytie(sha, minut_nazad=30)], stend=base)
+    assert pr(zh, repo, [hod_sobytie(sha, minut_nazad=30)], stend=base) == []                      # впервые увидели в main — 15 мин ещё не прошло
+    out = pr(zh, repo, [hod_sobytie(sha, minut_nazad=30)], now=NOW + timedelta(minutes=16), stend=base)
     assert any('не на стенде' in m for m in out)
-    assert pr(zh, repo, [hod_sobytie(sha, minut_nazad=30)], stend=sha) == []
+    assert pr(zh, repo, [hod_sobytie(sha, minut_nazad=30)], now=NOW + timedelta(minutes=17), stend=sha) == []
     assert DS.stend_soderzhit(str(repo), sha, None) is None
 
 

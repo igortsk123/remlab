@@ -351,6 +351,7 @@ def main(argv=None):
     i = sub.add_parser('idti'); i.add_argument('--zhdat-pid', type=int, default=0); i.add_argument('--chasov', type=float, default=6.0)
     sub.add_parser('status')
     s = sub.add_parser('snyat'); s.add_argument('wt')
+    q = sub.add_parser('zapis'); q.add_argument('wt'); q.add_argument('--posle', default=''); q.add_argument('--status', default=''); q.add_argument('--prichina', default='')
     x = a.parse_args(argv)
     och = Ochered()
     if x.cmd == 'dobavit':
@@ -358,6 +359,13 @@ def main(argv=None):
             print(('поставлено: ' if och.dobavit(w, x.chinka) else 'уже в очереди: ') + w)
     elif x.cmd == 'snyat':
         och.snyat(x.wt)
+    elif x.cmd == 'zapis':                                          # для ochered-shablon-v2.sh: sha_posle и итог по ЭТОЙ записи (sha → sha_posle → статус)
+        wt = os.path.abspath(os.path.expanduser(x.wt))
+        och.dobavit(wt)
+        if x.posle:
+            och.dop(wt, sha_posle=x.posle)
+        if x.status:
+            och.otmetit(wt, x.status, x.prichina)
     elif x.cmd == 'status':
         print('\n'.join(tablica(och)) or 'очередь пуста')
         print('\n'.join('НУЖНА РУКА · ' + t for t in trebuet_ruki(och)))
