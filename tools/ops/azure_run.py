@@ -646,7 +646,11 @@ def komanda_cpu1(cmd: str, kor: str, podpapka: str = '') -> str:
     skript = (f'cd {kq} || exit 126; {snimok}s0=$(snimok); bash -c {shlex.quote(cmd)}; rc=$?; '
               f's1=$(snimok); if [ "$s0" != "$s1" ]; then '
               f'echo "azure_run: ❗ команда изменила файлы в копии на cpu1 ({kor}) — в рабочую копию они НЕ вернутся:" >&2; '
-              f'printf "%s\\n" "$s1" | grep -vxF -f <(printf "%s\\n" "$s0") | head -20 >&2; fi; exit $rc')
+              f'printf "%s\\n" "$s1" | grep -vxF -f <(printf "%s\\n" "$s0") | head -20 >&2; fi; '
+              f'me=$$; ost=$(for p in /proc/[0-9]*; do n=${{p#/proc/}}; {{ [ "$n" = "$me" ] || [ "$n" = "$BASHPID" ]; }} && continue; '
+              f'c=$(readlink "$p/cwd" 2>/dev/null) || continue; case "$c" in {kq}|{kq}/*) echo "$n $(tr "\\0" " " < "$p/cmdline" | cut -c1-80)";; esac; done); '
+              f'[ -z "$ost" ] || {{ echo "azure_run: ❗ после команды в копии на cpu1 остались процессы (сервер стенда не остановлен?) — остановите их сами:" >&2; '
+              f'printf "%s\\n" "$ost" | head -10 >&2; }}; exit $rc')
     return 'bash -c ' + shlex.quote(skript)
 
 

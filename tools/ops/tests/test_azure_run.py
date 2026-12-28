@@ -323,6 +323,10 @@ def test_na_cpu1_kod_vozvrata_cd_i_preduprezhdenie_o_pravke(mir, capfd):
     d = sorted((kor / 'jobs' / 'o2').iterdir())[0]
     assert (d / 'tools' / 'gde.txt').read_text().strip() == str(d / 'tools')            # команда шла в подпапке копии
     assert not (rep / 'tools' / 'gde.txt').exists()
+    assert A.na_cpu1('nohup sleep 4 >/dev/null 2>&1 &', 'o3', str(rep)) == 0              # фоновый «сервер» пережил команду
+    err = capfd.readouterr().err
+    assert 'остались процессы' in err and 'sleep 4' in err
+    assert A.na_cpu1('timeout 1 sleep 3 & wait $!', 'o3', str(rep)) == 124 and 'остались' not in capfd.readouterr().err
 
 
 def test_dva_okna_dve_papki(mir):
