@@ -1,0 +1,12 @@
+[Unit]
+Description=remlab: сторож темпа падения диска — «до заполнения < 2 ч» → строка директору с главным писателем (Z150-n4)
+Documentation=file:%h/igor/remlab/tools/ops/disk_tempo.py
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/igor/remlab
+# только читает df, /proc/*/io, docker stats и имена файлов в наших папках; ничего не удаляет и не останавливает; нет секции tempo в dev-disk.json — выходит сразу
+ExecStart=/usr/bin/python3 %h/igor/remlab/tools/ops/disk_tempo.py
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3min

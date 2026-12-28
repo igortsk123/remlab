@@ -1,0 +1,15 @@
+# remlab-disk-tempo.timer — сторож темпа падения диска, раз в 5 минут (Z150-n4). 28.12 диск упал с 38 до 17,6 ГБ за 55 мин (37 ГБ/ч), сторож роста логов молчал: он считает только ~/remlab-logs раз в час.
+# ВКЛЮЧАЕТ ТОЛЬКО ДИРЕКТОР (после слияния и сухого прогона `python3 tools/ops/disk_tempo.py --dry`):
+#   cp infra/server/dev-disk/remlab-disk-tempo.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now remlab-disk-tempo.timer
+# Откат: systemctl --user disable --now remlab-disk-tempo.timer
+[Unit]
+Description=remlab: сторож темпа падения диска раз в 5 минут
+
+[Timer]
+OnCalendar=*:0/5
+RandomizedDelaySec=20
+Persistent=false
+
+[Install]
+WantedBy=timers.target
