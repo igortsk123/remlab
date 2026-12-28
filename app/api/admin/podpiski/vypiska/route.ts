@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 const MAX_BYTES = 5 * 1024 * 1024;
 
 export async function POST(req: Request): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   if (foreignOrigin(req)) return Response.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (declared > MAX_BYTES) return Response.json({ error: "too_big" }, { status: 413, headers: NO_STORE });

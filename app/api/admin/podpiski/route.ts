@@ -21,7 +21,7 @@ const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const positive = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null);
 
 export async function GET(req: Request): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   try {
     return json(await adminOverview());
   } catch {
@@ -30,7 +30,7 @@ export async function GET(req: Request): Promise<Response> {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  if (!isAdminRequest(req)) return notFound();
+  if (!(await isAdminRequest(req))) return notFound();
   if (foreignOrigin(req)) return json({ error: "forbidden" }, 403);
   const b = await readJson(req);
   if (!b) return json({ error: "bad_request" }, 400);
