@@ -3,7 +3,7 @@ tier: 1
 topic: access-and-integrations
 scope: Интеграции, доступы
 tier2: "../domain/integrations.md"
-updated: 2026-12-27
+updated: 2026-12-28
 importance: high
 source: manual
 status: working
@@ -37,5 +37,5 @@ review_after: 2027-01-09
 - **Гдеслон (03.09):** фиды первичны, API — комиссия; связь по `article` (id округлён) — ADR-0171.
 - **Telegram `@remlabservice_bot`:** токен в `tools/scout/.env.alert` (+ сторож каталога на сервере); клиентский бот, UptimeRobot — Tier 2.
 - **Hetzner API, бот выкладки, DNS (21.12, ADR-0571)** — ключи на common → Tier 2 § Прод. DNS с 23.12 — Taucloud; запись русского имени — только через замок `tools/ops/rf_whitelist.py zapis` → Tier 2 § Taucloud.
-- **Azure (и ACR), стенд Z101, GitHub (ADR-0575…0577)** — Tier 2.
+- **Azure (cpu1, Blob), стенд, GitHub (ADR-0575…0577)** — Tier 2.
 - **Tectly** — не покупать; **etagi.com** — Tier 2.

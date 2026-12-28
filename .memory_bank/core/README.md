@@ -12,7 +12,7 @@
 
 | Файл | topic | Когда читать (scope) | Tier 2 | updated |
 |------|-------|----------------------|--------|---------|
-| `access-and-integrations.md` | access-and-integrations | Интеграции, доступы | `../domain/integrations.md` | 2026-12-27 |
+| `access-and-integrations.md` | access-and-integrations | Интеграции, доступы | `../domain/integrations.md` | 2026-12-28 |
 | `agent-trial.md` | agent-trial | Проба агента (UK) — воркер, стадии, тур /try | `../plans/MASTER-agent-trial.md` | 2026-12-25 |
 | `apartment-configurator.md` | apartment-configurator | 3D-конфигуратор квартиры | `../domain/flat3d-configurator.md` | 2026-12-10 |
 | `architecture.md` | architecture | Стек, модули, деплой | `../../docs/tech-spec-ts-stack.md` | 2026-12-18 |
@@ -27,7 +27,7 @@
 | `knowledge-db.md` | knowledge-db | Source-KB из книг — спека, KB0–KB9 | `../../remlab_knowledge_db_v1/spec/SPEC_source_kb_v1.md` | 2026-11-06 |
 | `layout.md` | layout | Расстановка: правила, зоны, прод-ядро | `../domain/occupancy-rules.md` | 2026-12-04 |
 | `leads.md` | leads | Лид-канал — заявка, TG-бот | — | 2026-10-18 |
-| `lessons.md` | lessons | Уроки перед планированием — что НЕ сработало | `../lessons/README.md` | 2026-12-27 |
+| `lessons.md` | lessons | Уроки перед планированием — что НЕ сработало | `../lessons/README.md` | 2026-12-28 |
 | `lr-composition.md` | lr-composition | Композиция гостиной — доли | `../domain/lr-composition-guide.md` | 2026-11-18 |
 | `manager-links.md` | manager-links | Ссылка менеджера покупателю | `../domain/manager-links.md` | 2026-12-14 |
 | `market.md` | market | Рынок RU/UK — спрос, монетизация | `../domain/market-research.md` | 2026-12-25 |
@@ -45,8 +45,8 @@
 | `regression-net.md` | regression-net | Регресс-защита — тесты, CI, гардрейлы | `../../docs/tech-spec-ts-stack.md` | 2026-12-24 |
 | `room-measurement.md` | room-measurement | Замер комнаты по фото | `../domain/room-measurement.md` | 2026-11-18 |
 | `room-templates.md` | room-templates | Шаблоны комнат — порядок, паспорт, листы | `../domain/room-templates.md` | 2026-12-11 |
-| `stablegen-paint.md` | stablegen-paint | Покраска мешей v3 — этапы, код, статус | `../plans/paint-photo-fill-01.md` | 2026-12-27 |
-| `stock-and-dims.md` | stock-and-dims | Размеры: наличие, честность, парсер, footprint | `../domain/stock-and-dims.md` | 2026-12-25 |
+| `stablegen-paint.md` | stablegen-paint | Покраска мешей v3 — этапы, код, статус | `../plans/paint-photo-fill-01.md` | 2026-12-28 |
+| `stock-and-dims.md` | stock-and-dims | Размеры: наличие, честность, парсер, footprint | `../domain/stock-and-dims.md` | 2026-12-28 |
 | `styles.md` | styles | Стили — паспорта, скоринг, сеты | `../domain/interior-styles.md` | 2026-11-18 |
 | `trial-ramka.md` | trial-ramka | Правка рамкой /try (Z44) | `../plans/etazhi-dorabotka-01.md` | 2026-12-18 |
 | `try-isklyucheniya.md` | try-isklyucheniya | Исключения /try | `../domain/try-isklyucheniya.md` | 2026-12-24 |

@@ -3,7 +3,7 @@ tier: 1
 topic: stablegen-paint
 scope: Покраска мешей v3 — этапы, код, статус
 tier2: "../plans/paint-photo-fill-01.md"
-updated: 2026-12-27
+updated: 2026-12-28
 importance: high
 source: manual
 status: working
@@ -32,7 +32,7 @@ review_after: 2027-01-09
 
 ## Конвейеры к6 / к6т
 к6/к6т — граф владельца: форма (Pixal3D / TRELLIS.2) → UltraTex → запекание; цвет к фото, пиксели не переносим. Канон — `plans/k6-trellis-01.md`.
-Опыты 27.12: пятна — от шага цвета, главный дефект — цвет; дальше Ц7 (там же § «Опыты пятен»).
+27.12: гибрид UltraTex/1.1, AVIF (ADR-0583), материалы (ADR-0584); ночь 67 — `~/remlab-logs/T-20261227-noch67/plan-astra.md`, Е1–Е18 — `sistemnye-pravila.md` (§ «Ночь 67»).
 
 ## Деньги и узкие места
 06+07 — Salad CPU ≈$0,0003/товар; форма ≈$0,007; UltraTex ≈$0,01. Узкое место — наши ядра → P-072: каждая задача сперва

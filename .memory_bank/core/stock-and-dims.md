@@ -3,7 +3,7 @@ tier: 1
 topic: stock-and-dims
 scope: Размеры: наличие, честность, парсер, footprint
 tier2: "../domain/stock-and-dims.md"
-updated: 2026-12-25
+updated: 2026-12-28
 importance: high
 source: manual
 status: working
@@ -12,7 +12,7 @@ last_verified: 2026-12-09
 review_after: 2027-01-09
 ---
 
-# Наличие и размеры честно — Tier 1 (план `stock-and-dims-honesty`, 03.09)
+# Наличие и размеры честно — Tier 1
 
 **Правила владельца:** размер не придумывается; `available` API не собираем; антибот не дёргаем — «неизвестно»;
 404 и сбои сайта ≠ «нет в наличии».
@@ -34,4 +34,4 @@ review_after: 2027-01-09
 
 **Отрицательно:** глубина из меша по одному фото как каталожная (`mesh_dims.py`; угловые — 62 % в 10 %), `available` API, семейный приор высоты ламп.
 
-**Tier 2:** `../domain/stock-and-dims.md` (правила, числа, замеры) · `completed_plans/stock-and-dims-honesty.md`.
+**Tier 2:** `../domain/stock-and-dims.md` (правила, числа, замеры; оси Ш/Г карточек — 27.12) · `completed_plans/stock-and-dims-honesty.md`.
