@@ -60,8 +60,9 @@
   .header .wrap { gap: 6px; }
   .root .header .logo { gap: 6px; font-size: 16px; }
   .logo i { width: 28px; height: 28px; }
-  .headRight { gap: 2px; }
-  .root .header .cabinet { padding: 6px 8px; font-size: 13px; }
+  /* Z131 п.1: между кнопкой кабинета и «Русский · English» — зазор (раньше 2px — слипались), кнопка ниже шапки: 40px при шапке 60px */
+  .headRight { gap: 8px; }
+  .root .header .cabinet { min-height: 40px; padding: 6px 12px; font-size: 13px; }
   .header .lang { font-size: 12px; }
   .header .lang i { padding: 0 2px; }
   .header .lang a, .header .lang b { padding: 12px 1px; }
@@ -267,6 +268,8 @@
 .one .area input { display: block; width: 100%; min-height: 46px; box-sizing: border-box; font: inherit; font-size: 15px; color: var(--color-text-primary);
   background: var(--color-bg-primary_alt); border: 1px solid var(--color-border-primary); border-radius: var(--radius); padding: 0 44px 0 14px; }
 .one .area input::placeholder { color: var(--color-text-quaternary); }
+/* Z131 п.2: на телефоне 375 подсказка «Общая площадь квартиры · необязательно» обрезалась («необязате…») — шрифт и отступ справа меньше, текст прежний */
+@media (max-width: 420px) { .one .area input { padding-right: 40px; } .one .area input::placeholder { font-size: 13px; } }
 .one .area input:focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
 .one .area span { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-size: 15px; color: var(--color-text-tertiary); pointer-events: none; }
 .one .err { text-align: center; }
