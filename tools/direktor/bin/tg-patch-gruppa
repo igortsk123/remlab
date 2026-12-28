@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""tg-patch-gruppa — патч плагина Telegram для групп с темами (Z165-n4, слово владельца TG 7512–7516, 28.12).
+
+Что добавляет в server.ts плагина (кэш ~/.claude/plugins/cache/claude-plugins-official/telegram/*/server.ts):
+  (а) во входящем <channel …> — атрибут message_thread_id (только у настоящей темы форум-группы: is_topic_message);
+  (б) инструмент reply принимает message_thread_id (текст, фото, документы уходят в тему); edit_message принимает его же и игнорирует
+      (Telegram правит сообщение по message_id, тема не нужна) — чтобы вызов с темой не падал на схеме.
+Общая тема General — без message_thread_id, как и раньше. Личные чаты не затронуты.
+
+    tg-patch-gruppa --proba [--server ПУТЬ]     только проба: патч на КОПИИ во временной папке, проверки, исходный файл не трогается
+    tg-patch-gruppa --primenit [--server ПУТЬ]  проба на копии → копия server.ts.bak-gruppa-<время> рядом → запись; уже применён — «уже есть», файл не пишется
+    tg-patch-gruppa --otkat [--server ПУТЬ]     вернуть последнюю копию server.ts.bak-gruppa-*
+
+Идемпотентно (каждая часть — по метке «gruppa-tema»); якорь не найден или найден не один раз — отказ с именем части, файл не меняется (плагин обновился: патч вручную).
+Применяется при следующем запуске сервера плагина (перезапуск сессии tg-*). Подключить к подъёму бота — строкой после tg-patch-limit в start-tg.
+Коды возврата: 0 — ок; 1 — отказ (якорь/проверка); 2 — нет файла плагина."""
+import argparse
+import glob
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+METKA = 'gruppa-tema'
+SERVER = '~/.claude/plugins/cache/claude-plugins-official/telegram/*/server.ts'
+
+ЧАСТИ = [
+    ('входящие: message_thread_id в <channel>',
+     "        chat_id,\n        ...(msgId != null ? { message_id: String(msgId) } : {}),\n",
+     "        chat_id,\n        ...(msgId != null ? { message_id: String(msgId) } : {}),\n"
+     "        ...((ctx.message as any)?.is_topic_message && (ctx.message as any)?.message_thread_id != null ? { message_thread_id: String((ctx.message as any).message_thread_id) } : {}), // gruppa-tema\n"),
+    ('схема reply: message_thread_id',
+     "          chat_id: { type: 'string' },\n          text: { type: 'string' },\n          reply_to: {\n",
+     "          chat_id: { type: 'string' },\n          text: { type: 'string' },\n"
+     "          message_thread_id: { type: 'string', description: 'Forum topic id (message_thread_id from the inbound <channel> block). Omit for the General topic and for non-forum chats.' }, // gruppa-tema\n"
+     "          reply_to: {\n"),
+    ('схема edit_message: message_thread_id (принимается и игнорируется)',
+     "          chat_id: { type: 'string' },\n          message_id: { type: 'string' },\n          text: { type: 'string' },\n          format: {\n",
+     "          chat_id: { type: 'string' },\n          message_id: { type: 'string' },\n          text: { type: 'string' },\n"
+     "          message_thread_id: { type: 'string', description: 'Accepted for symmetry with reply and ignored: Telegram edits by message_id.' }, // gruppa-tema\n"
+     "          format: {\n"),
+    ('reply: разбор message_thread_id',
+     "        const reply_to = args.reply_to != null ? Number(args.reply_to) : undefined\n",
+     "        const reply_to = args.reply_to != null ? Number(args.reply_to) : undefined\n"
+     "        const thread_id = args.message_thread_id != null && args.message_thread_id !== '' ? Number(args.message_thread_id) : undefined // gruppa-tema\n"
+     "        if (thread_id != null && !Number.isInteger(thread_id)) throw new Error('message_thread_id must be an integer') // gruppa-tema\n"),
+    ('reply: sendMessage в тему',
+     "              ...(shouldReplyTo ? { reply_parameters: { message_id: reply_to } } : {}),\n              ...(parseMode ? { parse_mode: parseMode } : {}),\n",
+     "              ...(shouldReplyTo ? { reply_parameters: { message_id: reply_to } } : {}),\n"
+     "              ...(thread_id != null ? { message_thread_id: thread_id } : {}), // gruppa-tema\n"
+     "              ...(parseMode ? { parse_mode: parseMode } : {}),\n"),
+    ('reply: файлы в тему',
+     "          const opts = reply_to != null && replyMode !== 'off'\n            ? { reply_parameters: { message_id: reply_to } }\n            : undefined\n",
+     "          const opts = (reply_to != null && replyMode !== 'off') || thread_id != null // gruppa-tema\n"
+     "            ? {\n"
+     "                ...(reply_to != null && replyMode !== 'off' ? { reply_parameters: { message_id: reply_to } } : {}),\n"
+     "                ...(thread_id != null ? { message_thread_id: thread_id } : {}),\n"
+     "              }\n"
+     "            : undefined\n"),
+]
+
+
+class Otkaz(Exception):
+    pass
+
+
+def balans(s):
+    return tuple(s.count(c) for c in '{}()[]')
+
+
+def primenit(s):
+    """server.ts → (новый текст, список частей, что поставлены). Часть уже стоит — по её новому тексту целиком."""
+    sdelano = []
+    for imya, staroe, novoe in ЧАСТИ:
+        if novoe in s:
+            continue
+        n = s.count(staroe)
+        if n != 1:
+            raise Otkaz(f'часть «{imya}»: якорь найден {n} раз (нужен ровно один) — плагин изменился, патч вручную')
+        s = s.replace(staroe, novoe)
+        sdelano.append(imya)
+    return s, sdelano
+
+
+def proverit(bylo, stalo):
+    """Проверки результата: все части на месте, повторное применение — без изменений, скобки сошлись на добавленное."""
+    again, eshche = primenit(stalo)
+    if eshche or again != stalo:
+        raise Otkaz('повторное применение что-то меняет — патч не идемпотентен')
+    for imya, staroe, novoe in ЧАСТИ:
+        if novoe not in stalo:
+            raise Otkaz(f'после патча нет части «{imya}»')
+    if stalo.count(METKA) < len(ЧАСТИ) - 1:
+        raise Otkaz('меток gruppa-tema меньше ожидаемого')
+    dob = tuple(a - b for a, b in zip(balans(stalo), balans(bylo)))
+    ozhid = tuple(sum(n.count(c) - s_.count(c) for _, s_, n in ЧАСТИ if n not in bylo) for c in '{}()[]')
+    if dob != ozhid:
+        raise Otkaz(f'скобки после патча не сходятся с добавленным: {dob} против {ozhid}')
+
+
+def fayly(server):
+    return sorted(glob.glob(os.path.expanduser(server or SERVER)))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog='tg-patch-gruppa')
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument('--proba', action='store_true')
+    g.add_argument('--primenit', action='store_true')
+    g.add_argument('--otkat', action='store_true')
+    ap.add_argument('--server', help='путь к server.ts (по умолчанию — плагин в кэше Claude)')
+    x = ap.parse_args(argv)
+    fl = fayly(x.server)
+    if not fl:
+        print(f'server.ts плагина не найден: {x.server or SERVER}', file=sys.stderr)
+        return 2
+    kod = 0
+    for p in fl:
+        try:
+            if x.otkat:
+                kopii = sorted(glob.glob(p + '.bak-gruppa-*'))
+                if not kopii:
+                    raise Otkaz('копии .bak-gruppa-* нет — откатывать нечего')
+                shutil.copy2(kopii[-1], p)
+                print(f'откат: {kopii[-1]} → {p}')
+                continue
+            with open(p, encoding='utf-8') as fh:
+                bylo = fh.read()
+            stalo, sdelano = primenit(bylo)
+            with tempfile.TemporaryDirectory(prefix='tg-patch-gruppa-') as tmp:         # проба — на копии
+                kp = os.path.join(tmp, 'server.ts')
+                with open(kp, 'w', encoding='utf-8') as fh:
+                    fh.write(stalo)
+                with open(kp, encoding='utf-8') as fh:
+                    proverit(bylo, fh.read())
+            if not sdelano:
+                print(f'уже есть (message_thread_id в reply и во входящих): {p}')
+            elif x.proba:
+                print(f"ПРОБА ок: добавил бы {len(sdelano)} частей ({'; '.join(sdelano)}): {p}")
+            else:
+                shutil.copy2(p, f"{p}.bak-gruppa-{time.strftime('%Y%m%d-%H%M%S')}")
+                with open(p, 'w', encoding='utf-8') as fh:
+                    fh.write(stalo)
+                print(f'добавлено {len(sdelano)} частей: {p}; действует после перезапуска сервера плагина (перезапуск сессии tg-*)')
+        except Otkaz as e:
+            print(f'{p}: ОТКАЗ — {e}', file=sys.stderr)
+            kod = 1
+    return kod
+
+
+if __name__ == '__main__':
+    sys.exit(main())

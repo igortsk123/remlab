@@ -9,12 +9,16 @@ set -uo pipefail   # AD2-5 п. 4: шаги — по отдельности (ни
 AD2="$(cd "$(dirname "$0")" && pwd -P)"   # Z140: настоящий каталог выпуска, не указатель current — переключение посреди обхода не смешает код двух выпусков
 PY="${AD2_PY:-$HOME/venvs/ci-ops/bin/python}"
 if [ "${1:-}" = kvitanciya ]; then
-  exec "$PY" -B "$AD2/dostavka.py" kvitanciya "$2" "$3" "$4" --poluchatel "$5" ${6:+--transport "$6"}
+  exec "$PY" -B "$AD2/dostavka.py" kvitanciya "$2" "$3" "$4" --poluchatel "$5" ${6:+--transport "$6"}   # «auto» вместо бот/чат dostavka.py разворачивает сам (gruppa.py)
+fi
+if [ "${1:-}" = temy ]; then   # ad2-obhod.sh temy <манифест из ответа vydat: gruppa.manifest> [файл transport]  — Z165-n4: сверка сообщений в темы группы
+  exec "$PY" -B "$AD2/dostavka.py" temy-kvitanciya "$2" ${3:+--transport "$3"}
 fi
 if [ "${1:-}" = plan ]; then   # ad2-obhod.sh plan <база> <выпуск> <fayl_plan> <файл кнопки /plan>
   exec "$PY" -B "$AD2/dostavka.py" plan-zapisan "$2" "$3" "$4" "$5"
 fi
 BAZA="$1"; PAPKA="$2"; SESSIYA="$3"; POLUCHATEL="$4"; shift 4
+case "$POLUCHATEL" in auto|gruppa) POLUCHATEL=$("$PY" -B "$AD2/gruppa.py" adresat) || { echo "адрес «auto»: gruppa.py adresat не ответил" >&2; exit 2; } ;; esac   # Z165-n4: группа или запасной адрес — по настройке
 E="$PAPKA/ad2-5"; mkdir -p "$E"
 sboj() {  # AD2-5 п. 4: строка о сбое шага → ❗ в сводке следующего выпуска (vosstanovlenie.stroki_svodki)
   "$PY" -B "$AD2/vosstanovlenie.py" sboj "$1" "$2" --hvost "$(tail -c 300 "$E/$1.err" 2>/dev/null)" > /dev/null 2>&1 || true

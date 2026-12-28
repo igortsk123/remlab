@@ -17,6 +17,9 @@
         ФАЙЛ — вывод `transport.py sobrat` с машины директора, если сессия не на этой машине.
     dostavka.py popravka   БАЗА ВЫПУСК --poluchatel БОТ/ЧАТ [--transport ФАЙЛ]
         прежняя квитанция с неверным номером: строка доставки остаётся, верный номер — отдельным событием ad2.popravka_kvitancii.
+    dostavka.py temy-kvitanciya МАНИФЕСТ [--transport ФАЙЛ]
+        Z165-n4 (группа): сверка сообщений в темы (чат + message_thread_id + текст) по записи разговора; подтверждённое запоминается — блок, что не менялся, в тему повторно не идёт.
+        Получатель «auto» — по настройке gruppa-temy.tsv (gruppa.py); в группе короткий выпуск идёт БЕЗ «Детально» (общее сообщение), блоки направлений — файлами <слот>-tema-N.md, ответ vydat содержит gruppa.
     dostavka.py plan-zapisan БАЗА ВЫПУСК ФАЙЛ_ПЛАНА КУДА — полный план того же снимка в файл кнопки /plan (свой канал, не уведомление).
     dostavka.py ne-doshlo  БАЗА ВЫПУСК --osnovanie «…» — ответа транспорта так и нет: закрыть НЕподтверждённым (failed), завершения пойдут снова.
     dostavka.py poteryan   БАЗА ВЫПУСК     — отправка была, ответа нет (unknown): новый выпуск не создаётся до квитанции.
@@ -37,6 +40,7 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
+import gruppa as gr  # noqa: E402
 import sqlite_vybor  # noqa: E402,F401  — до store
 import bulletin  # noqa: E402
 import d_repeticiya as rep  # noqa: E402
@@ -61,6 +65,7 @@ CHTO_DELAT = {
 
 
 def poluchatel(p):
+    p = gr.razreshit(p)                                              # Z165-n4: «auto» — адрес по настройке (группа или запасной, личка)
     s.check(p and '/' in p and p != 'demo-bot/demo-owner' or os.environ.get('AD2_IMITATOR') == '1', 'получатель БОТ/ЧАТ; имитатор — только в тестах')
     d.TARGET = p
 
@@ -123,6 +128,10 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
                           + [''] + sv.sobrat(c, now, md=True, schetchiki=False, poluchatel=d.TARGET)                        # …и все задачи по разделам (по ним сверяет c_obhod.sverka)
                           + ([sv.esc('❓ ещё вопросы владельцу (в сообщение не вошли):', True)] + [sv.esc(x, True) for x in eshche_q] if eshche_q else [])
                           + [sv.esc(f'снимок {now.astimezone(sv.LONDON):%d.%m %H:%M} · {snimok}', True)]) + '\n'
+        nastr = gr.prochitat()
+        gs = gr.sobrat(tekst, polnyj, str(papka), nastr) if gr.eto_gruppa(d.TARGET, nastr) else None      # Z165-n4: получатель — группа: общее без «Детально», блоки направлений — по темам
+        if gs:
+            tekst = gs['obshchee']
         sostav = dict(snimok=snimok, gotovye=sorted(sv.gotovye_v_tekste(tekst)), plan_sha=s.sha(polnyj), plan_gotovye=sorted(sv.gotovye_v_tekste(polnyj)),
                       schet=proch['plan'],                                  # счётчики плана дня — в снимок выпуска (аудит), не в текст
                       pokazano=pokaz.get('vyvedeny', []) if gotovoe == 'vkl' else [],   # «готовое один раз»: что ВОШЛО в текст (показанным станет по квитанции)
@@ -149,12 +158,13 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         fayl.write_text(tekst + '\n', encoding='utf-8')
         fayl_plan = Path(papka) / (slot.replace(':', '') + '-plan.md')
         fayl_plan.write_text(polnyj, encoding='utf-8')
+        v_gruppu = gr.zapisat_temy(str(papka), slot, rid, now.isoformat(), gs, nastr) if gs else None
         with bez_tihih_chasov(po_prosbe):
             s.check(d.claim_report(c, t, rid, now), 'выпуск просрочен')
     napr = list(proch['direktoru']) + zametki_q + [f'вопрос не по формату «❓ N · вопрос — советую …» (номер, без номера задачи): владельцу не ушёл (он в /plan): {x[:90]}'
                                                   for x in proch['voprosy_ne_po_formatu']]
     return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()), fayl_plan=str(fayl_plan), proshlyj=proshlyj,
-                schetchiki=proch['plan'], direktoru=napr, voprosov_v_plan=len(eshche_q))
+                schetchiki=proch['plan'], direktoru=napr, voprosov_v_plan=len(eshche_q), **({'gruppa': v_gruppu} if v_gruppu else {}))
 
 
 def zhurnal_teni(t, now, rid, put=None):
@@ -316,6 +326,26 @@ def tr_nomer(c, rid, receipt):
     return json.loads(p[0])['fakt'] if p else (json.loads(receipt)[1] if receipt else None)
 
 
+def temy_kvitanciya(manifest, zapisi=None):
+    """Z165-n4: сообщения в темы группы — сверка с записью разговора (чат + message_thread_id + тот же текст). Подтверждённый блок запоминается
+    (gruppa-sostoyanie.json рядом с выпуском): следующий выпуск шлёт тему, только если блок изменился. База не меняется. → список dict(n, thread_id, ishod, nomera)."""
+    with open(manifest, encoding='utf-8') as fh:
+        m = json.load(fh)
+    papka = os.path.dirname(os.path.abspath(manifest))
+    ot = tr.t(m['vremya'])
+    zap = tr.sobrat(ot) if zapisi is None else zapisi
+    itog = []
+    for x in m['temy']:
+        if not x['izmenilos'] or not x['fayl']:
+            continue
+        with open(x['fayl'], encoding='utf-8') as fh:
+            r = tr.reshit_temu(fh.read(), m['chat_id'], str(x['thread_id']), zap, ot)
+        if r['ishod'] == 'confirmed':
+            gr.zapomnit(papka, x['n'], x['sha'], m['rid'])
+        itog.append(dict(n=x['n'], thread_id=x['thread_id'], ishod=r['ishod'], nomera=(r['zapis'] or {}).get('nomera', [])))
+    return itog
+
+
 def plan_zapisan(db, rid, iz, kuda):
     """Полный план выпуска — в файл кнопки /plan: только тот, чей отпечаток в снимке. Событие своего канала; уведомлением не считается."""
     data = Path(iz).read_bytes()
@@ -375,6 +405,7 @@ def main(argv=None):
     p = sub.add_parser('poteryan'); p.add_argument('db'); p.add_argument('rid')
     vs = sub.add_parser('vopros-snyat'); vs.add_argument('db'); vs.add_argument('nomer', type=int); vs.add_argument('--sessiya', required=True); vs.add_argument('--osnovanie', required=True)
     pl = sub.add_parser('plan'); pl.add_argument('db')
+    tk = sub.add_parser('temy-kvitanciya'); tk.add_argument('manifest', help='<слот>-temy.json из ответа vydat (gruppa.manifest)'); tk.add_argument('--transport', help='вывод transport.py sobrat')
     x = a.parse_args(argv)
     if x.cmd == 'vydat':
         poluchatel(x.poluchatel)
@@ -397,6 +428,13 @@ def main(argv=None):
             print(f"❗ номер в команде {r['peredan']}, а бот вернул {r['nomer']} — записан номер бота", file=sys.stderr)
         if r['state'] != 'confirmed':
             print('❗ НЕ подтверждено: ' + CHTO_DELAT[r['ishod']], file=sys.stderr)
+            return 4
+    elif x.cmd == 'temy-kvitanciya':
+        r = temy_kvitanciya(x.manifest, tr.iz_fajla(x.transport) if x.transport else None)
+        print(json.dumps(r, ensure_ascii=False))
+        ne = [y['n'] for y in r if y['ishod'] != 'confirmed']
+        if ne:
+            print(f'❗ в темы {ne} отправка не подтверждена: проверить глазами и повторить temy-kvitanciya; не подтверждённая тема уйдёт в следующем выпуске снова', file=sys.stderr)
             return 4
     elif x.cmd == 'popravka':
         poluchatel(x.poluchatel)

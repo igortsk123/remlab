@@ -46,6 +46,12 @@ def eto_shapka(pervaya):
     return 'Обход' in pervaya[:12] or bool(SHAPKA_OBRAZCA.search(pervaya[:40]))
 
 
+def tema_otpravki(i):
+    """Z165-n4: тема группы (message_thread_id) вызова отправки; None — без темы (личка или общее сообщение группы)."""
+    v = i.get('message_thread_id')
+    return None if v in (None, '') else str(v)
+
+
 def otpechatok(tekst):
     """Отпечаток текста. Z110 п. 2 (№5771, №5776): `sha` — именно ОТПРАВЛЕННОГО текста (параметр вызова бота), плюс размеры до и после разметки (`bajty`, `bajty_vid`),
     чтобы расхождение «выпуск ≠ отправлено» разбиралось по числам, а не по памяти. Записи транспорта, снятые раньше, этих полей не имеют (None)."""
@@ -111,7 +117,7 @@ def sobrat(ot, do=None, shablon=None):
                         continue
                     if b.get('type') == 'tool_use' and re.search(r'telegram.*__reply$', b.get('name', '')):
                         i = b.get('input') or {}
-                        vyz[b['id']] = dict(otkuda, vid='otpravka', popytka=b['id'], vremya=o['timestamp'], chat=str(i.get('chat_id')),
+                        vyz[b['id']] = dict(otkuda, vid='otpravka', popytka=b['id'], vremya=o['timestamp'], chat=str(i.get('chat_id')), tema=tema_otpravki(i),
                                             ishod='net_otveta', nomera=[], **otpechatok(str(i.get('text') or '')))
                         out.append(vyz[b['id']])
                     elif b.get('type') == 'tool_result' and b.get('tool_use_id') in vyz:
@@ -138,11 +144,25 @@ def sravnit(nash, z):
     return 'drugoj' if z['shapka'] or est * 2 >= len(nash['stroki']) else None
 
 
-def reshit(rid, tekst, chat, zapisi, ot, do=None):
-    """→ dict(ishod, zapis, sovpalo, povtory). Время попытки — между выдачей выпуска (ot) и выдачей следующего (do)."""
+def reshit_temu(tekst, chat, tema, zapisi, ot, do=None):
+    """Z165-n4: сообщение в тему группы (tema — message_thread_id строкой): confirmed — ушёл ровно этот текст в этот чат и тему; unknown — ответа нет/неясно; otkaz; ne_otpravlen."""
+    nash = otpechatok(tekst)
+    est = [z for z in zapisi if z['vid'] == 'otpravka' and z['chat'] == chat and z.get('tema') == tema and t(z['vremya']) >= ot and (do is None or t(z['vremya']) < do)
+           and sravnit(nash, z) == 'tochno']
+    for z in est:
+        if z['ishod'] == 'sent':
+            return dict(ishod='confirmed', zapis=z)
+    if est:
+        return dict(ishod='unknown' if est[-1]['ishod'] in ('neizvestno', 'net_otveta') else 'otkaz', zapis=est[-1])
+    return dict(ishod='ne_otpravlen', zapis=None)
+
+
+def reshit(rid, tekst, chat, zapisi, ot, do=None, tema=None):
+    """→ dict(ishod, zapis, sovpalo, povtory). Время попытки — между выдачей выпуска (ot) и выдачей следующего (do).
+    tema — тема группы (message_thread_id строкой); None — сообщение без темы (личка, общее сообщение группы): отправки в темы выпуск не подтверждают (Z165-n4)."""
     nash = otpechatok(tekst)
     v_okne = [z for z in zapisi if t(z['vremya']) >= ot and (do is None or t(z['vremya']) < do)]
-    po = [(sravnit(nash, z), z) for z in v_okne if z['vid'] == 'otpravka' and z['chat'] == chat]
+    po = [(sravnit(nash, z), z) for z in v_okne if z['vid'] == 'otpravka' and z['chat'] == chat and z.get('tema') == tema]
     svoi = [(k, z) for k, z in po if k in ('tochno', 'dobavleno')]
     ushli = [(k, z) for k, z in svoi if z['ishod'] == 'sent']
     if ushli:
