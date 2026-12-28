@@ -105,6 +105,7 @@ paid-gate	tools/scout/paid_gate_census.py
 planwalk-src/repo	tools/ops/make_snapshot_sha_base.tsv;tools/ops/make_snapshot_sha_pravki.py
 planwalk-src/skill-2dp	tools/ops/make_snapshot_sha_base.tsv;tools/ops/make_snapshot_sha_pravki.py
 privyazat.sh	tools/direktor/ad2/epizody.py
+push-chain.sh	tools/direktor/ochered-shablon-v2.sh
 push-direktora.sh	tools/direktor/push_ochered.py
 qa-night	sys:remlab-qa-night.service;tools/ops/systemd/remlab-qa-night.service;tools/scout/render_gpu/qa_night.py
 rab-podtyazhka	tools/floorplan/etazhi/stend_v2/stend_v2.json
