@@ -31,6 +31,7 @@ T-20261226-pyatna	tools/ops/tests/test_ad2_z176_okno_zadacha.py;tools/ops/tests/
 T-20261227-astra-direktor	tools/direktor/napravleniya/README.md
 T-20261227-astra-kvota	sys:remlab-den-servis.service;sys:remlab-katalog-kopiya.service
 T-20261227-di	sys:remlab-di-pachka.service
+T-20261227-n28	tools/scout/konveyer/razmery_istochniki.py
 T-20261227-z165	tools/ops/tests/test_ad2_z176_okno_zadacha.py
 _k-ubore	sys:tourwarm.conf;tools/ops/prompt_swap.py;tools/ops/worker-install.sh
 algor-director	tools/scout/rules/rule-registry.json
