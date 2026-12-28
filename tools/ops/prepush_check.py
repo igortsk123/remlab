@@ -53,6 +53,7 @@ Fable 28.11): при любой правке, в порядке `ALWAYS`;
 Код выхода: 1 — какая-то проверка упала (пуш остановить); 0 — все прошли или не успели в потолок (это не стоп, их проверит CI)."""
 import ast
 import concurrent.futures
+import functools
 import hashlib
 import io
 import json
@@ -328,6 +329,23 @@ def _repo_files(root: str) -> list:
     return out
 
 
+# Z172: `mentions` зовётся сотнями тысяч раз (изменённый файл × файл репозитория), а шаблоны зависят только от ИМЕНИ файла — без кэша `re` держит 512 штук и пересобирает
+# остальные заново (профиль --dry на ветке в 285 файлов: 674 тыс. сборок, 276 из 312 с — тут; selftest «пайп висит > 180 с»). Один раз на имя — результат тот же.
+@functools.lru_cache(maxsize=None)
+def _rx_parent_base(parent: str, base: str):
+    return re.compile(r'[\'"]' + re.escape(parent) + r'[\'"]\s*,\s*[\'"]' + re.escape(base) + r'[\'"]')
+
+
+@functools.lru_cache(maxsize=None)
+def _rx_unique_base(base: str):
+    return re.compile(r'(?<![\w.-])' + re.escape(base) + r'(?![\w-])')
+
+
+@functools.lru_cache(maxsize=None)
+def _rx_py_import(stem: str):
+    return re.compile(r'^\s*(from\s+(\S+\.)?' + stem + r'\s+import\b|import\s+([\w., ]+,\s*)?' + stem + r'\b)', re.M)
+
+
 def mentions(src_path: str, src: str, f: str, unique_base: bool) -> bool:
     """Исходник `src_path` (путь от корня) ссылается на файл `f` (путь от корня)?"""
     if f in src:
@@ -338,13 +356,12 @@ def mentions(src_path: str, src: str, f: str, unique_base: bool) -> bool:
     base, parent = os.path.basename(f), os.path.basename(os.path.dirname(f))
     # «папка/файл» строкой или по частям (`os.path.join(HERE, '..', 'flat215-demo', 'index.html')` — test_img_fallback, 07.11)
     if parent and (f'{parent}/{base}' in src
-                   or re.search(r'[\'"]' + re.escape(parent) + r'[\'"]\s*,\s*[\'"]' + re.escape(base) + r'[\'"]', src)):
+                   or _rx_parent_base(parent, base).search(src)):
         return True
-    if unique_base and re.search(r'(?<![\w.-])' + re.escape(base) + r'(?![\w-])', src):
+    if unique_base and _rx_unique_base(base).search(src):
         return True
     if f.endswith('.py'):
-        stem = re.escape(base[:-3])
-        if re.search(r'^\s*(from\s+(\S+\.)?' + stem + r'\s+import\b|import\s+([\w., ]+,\s*)?' + stem + r'\b)', src, re.M):
+        if _rx_py_import(re.escape(base[:-3])).search(src):
             return True
     return False
 
