@@ -1,0 +1,8 @@
+# Деление на 7 направлений: 6 по ответу Astra 28.12 (~/remlab-logs/T-20261228-astra-napr/otvet.md) + №7 «Конвейер товаров» (владелец TG 7634, 28.12 15:30); №2 сужено до 3D-моделей. Названия — как у тем группы (gruppa-temy.tsv, директор 28.12). Принято директором (Z180-n1). Поля: N · название · задачи реестра (Z-номера, диапазоны через «–») · основные пути кода. Правит директор.
+1	ИИ директор	Z76, Z104, Z135, Z140, Z166, Z180	tools/direktor/, tools/direktor/ad2/
+2	3D-модели	Z60, Z99, Z103, Z116, Z167, Z168	tools/scout/, tools/scout/konveyer/, tools/scout/salad/, tools/assets/
+3	ЛК и API партнёра	Z130, Z131, Z134, Z139, Z143–Z145, Z148, Z149, Z152, Z173, Z177, Z179	app/lk/, app/admin/, app/api/partner/, lib/lk/, lib/admin/, lib/partner-api/, components/lk/
+4	Инфраструктура и выкладка	Z102, Z117, Z118, Z121, Z122, Z133, Z138, Z146, Z147, Z150, Z172, Z174–Z176	.github/workflows/, infra/server/, infra/test-env/, infra/vorota/, tools/ops/, deploy.sh, caddy/
+5	Новый try	Z87, Z115, Z120, Z178	app/try/, app/api/trial/, components/trial/, lib/trial/, tools/floorplan/, services/planner-solver/
+6	Azure расходы	Z113, Z141, Z151, Z153, Z154, Z163–Z165	tools/azure/, infra/azure-guard/, infra/ci-runner/, tools/ops/salad_*
+7	Конвейер товаров	Z136, Z142	tools/scout/ (фиды, обогащение, размеры, наличие), db/init/ (таблицы каталога); пути уточнит ведущий №7
