@@ -38,7 +38,7 @@ def hod_v(spisok):
     return f
 
 
-def prog(tmp_path, now, *gruppy, hod, clore=None, padaet=False, cena=0.5):
+def prog(tmp_path, now, *gruppy, hod, clore=None, padaet=False, cena=0.1):
     return N.tik(now=now, d=str(tmp_path), rules=RULES, get=api(*gruppy, padaet=padaet), clore=clore or (lambda: {'ok': False, 'prichina': 'нет'}), hod=hod,
                  price_rules=lambda name: cena)
 
@@ -48,7 +48,7 @@ def test_odna_mashina_tiho_i_fajl_zapisan(tmp_path):
     r = prog(tmp_path, T0, gruppa('g1'), hod=hod_v(hod))
     assert r['itog']['vorota'] == {} and hod == []
     d = json.load(open(tmp_path / 'salad-clore.json', encoding='utf-8'))
-    assert d['salad']['machines'] == 1 and d['salad']['running'] == 1 and abs(d['salad']['usd_h'] - 0.5) < 1e-9 and d['v'] == 1
+    assert d['salad']['machines'] == 1 and d['salad']['running'] == 1 and abs(d["salad"]["usd_h"] - 0.1) < 1e-9 and d['v'] == 1
 
 
 def test_vtoraya_zhivaya_mashina_trevoga_v_hod_i_fajl_povtor_raz_v_2_chasa(tmp_path):
@@ -79,6 +79,34 @@ def test_bolshe_5_dollarov_za_sutki(tmp_path):
     r = prog(tmp_path, T0, gruppa('g1'), hod=hod_v(hod), cena=0.9)
     assert 'sutki' in r['itog']['vorota'] and 'при пороге 5 $/сутки' in hod[0]
     assert 'mashin' not in r['itog']['vorota']
+
+
+def test_temp_bolshe_5_dollarov_v_sutki_trevoga_srazu_bez_istorii(tmp_path):
+    """Одна машина, истории нет (за сутки 0), цена 0,3 $/ч = 7,2 $/сутки > 5 → ❗ в первом же тике, не через 17 часов; 0,2 $/ч = 4,8 — тихо."""
+    hod = []
+    r = prog(tmp_path, T0, gruppa('g1'), hod=hod_v(hod), cena=0.3)
+    assert 'tempo' in r['itog']['vorota'] and 'sutki' not in r['itog']['vorota'] and len(hod) == 1
+    assert '7.20 $/сутки при пороге 5' in hod[0] and 'Ничего не гашу' in hod[0]
+    prog(tmp_path, T0 + 600, gruppa('g1'), hod=hod_v(hod), cena=0.3)
+    assert len(hod) == 1                                                       # не чаще раза в 2 ч
+    prog(tmp_path, T0 + 1200, gruppa('g1'), hod=hod_v(hod), cena=0.2)
+    assert 'tempo' not in json.load(open(tmp_path / 'salad-clore.json', encoding='utf-8'))['vorota']   # цена упала — в норму, сброс
+    r2 = prog(tmp_path, T0 + 1800, gruppa('g1'), hod=hod_v(hod), cena=0.3)
+    assert 'tempo' in r2['itog']['vorota'] and len(hod) == 2                   # новая беда — сразу
+    hod2 = []
+    r3 = prog(tmp_path / 'ok', T0, gruppa('g1'), hod=hod_v(hod2), cena=0.2)
+    assert r3['itog']['vorota'] == {} and hod2 == []                           # 4,8 $/сутки ≤ 5 — тихо
+
+
+def test_temp_ne_dublirujet_sutki_i_vtoruyu_mashinu_ne_zameshchaet(tmp_path):
+    hod = []
+    for i in range(144):
+        S.add_row({'at': T0 - 86400 + i * 600, 'usd_h': 0.9, 'ok': True, 'machines': 1}, str(tmp_path))
+    r = prog(tmp_path, T0, gruppa('g1'), hod=hod_v(hod), cena=0.9)
+    assert 'sutki' in r['itog']['vorota'] and 'tempo' not in r['itog']['vorota']
+    hod2 = []
+    r2 = prog(tmp_path / 'b', T0, gruppa('g1'), gruppa('g2'), hod=hod_v(hod2), cena=0.1)
+    assert set(r2['itog']['vorota']) == {'mashin'} and len(hod2) == 1          # две дешёвые машины (4,8 $/сутки): вторая — ❗, темп молчит
 
 
 def test_api_ne_otvetil_ne_vydaem_lozhnyh_mashin_a_slepota_cherez_3_tika(tmp_path):
