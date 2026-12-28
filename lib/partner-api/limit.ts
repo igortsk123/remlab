@@ -75,8 +75,11 @@ export async function reserve(tx: Exec, partnerId: string, jobId: string): Promi
   return { ok: true, remaining: before - 1, low };
 }
 
+/** Окно повтора продления (Z130 №4): второй такой же запрос на тот же тур за столько секунд — тот же ответ, вторая планировка не списывается. */
+export const EXTEND_REPLAY_SEC = 120;
+
 export type ExtendResult =
-  | { ok: true; expiresAt: string; remaining: number; days: number }
+  | { ok: true; expiresAt: string; remaining: number; days: number; replayed?: true }
   | { ok: false; error: "not_found" | "not_done" | "limit_exhausted" | "stopped" | "changed" };
 
 /**
@@ -84,8 +87,10 @@ export type ExtendResult =
  * Одна транзакция: блокировка партнёра и задания → остаток ≥ 1 → строка журнала `extend` (−1, на это задание) → срок задания + 365 дней от ТЕКУЩЕГО конца
  * (не от «сейчас»: продление заранее ничего не теряет). Только готовое, не снятое и ещё не просроченное задание; нет планировок — отказ без изменений.
  * `expectedUntil` — защита от двойного нажатия и повтора запроса: срок задания уже не тот, что человек видел, — `changed`, ничего не списано.
+ * Срок необязателен (Z130 №4, контракт API не меняется). Повтор без срока: тот же `idemKey` (заголовок `Idempotency-Key`) или, без ключа, продление этого же
+ * тура за последние `EXTEND_REPLAY_SEC` секунд — не списывает вторую планировку, отдаёт текущий срок (`replayed`).
  */
-export async function extendTour(partnerId: string, jobId: string, expectedUntil?: string): Promise<ExtendResult> {
+export async function extendTour(partnerId: string, jobId: string, expectedUntil?: string, idemKey?: string): Promise<ExtendResult> {
   const days = partnerTourDays();
   return db().transaction(async (tx): Promise<ExtendResult> => {
     const [p] = await q<{ stopped: boolean }>(tx, sql`select stopped from partners where id = ${partnerId} for update`);
@@ -95,13 +100,22 @@ export async function extendTour(partnerId: string, jobId: string, expectedUntil
         ${expectedUntil === undefined ? sql`true` : sql`coalesce(date_trunc('second', result_expires_at) = date_trunc('second', ${expectedUntil}::timestamptz), false)`} as same
       from trial_jobs where id = ${jobId} and partner_id = ${partnerId} for update`);
     if (!j) return { ok: false, error: "not_found" };
+    // повтор уже выполненного продления — под той же блокировкой партнёра, поэтому два одновременных запроса не пройдут оба
+    const [again] = await q<{ until: string }>(tx, sql`
+      select to_char(t.result_expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as until
+      from partner_limit_ledger l join trial_jobs t on t.id = l.job_id
+      where l.partner_id = ${partnerId} and l.kind = 'extend' and l.job_id = ${jobId}
+        and ${idemKey !== undefined ? sql`l.idem_key = ${idemKey}`
+          : expectedUntil === undefined ? sql`l.created_at > now() - make_interval(secs => ${EXTEND_REPLAY_SEC}::int)` : sql`false`}
+      order by l.id desc limit 1`);
+    if (again) return { ok: true, expiresAt: again.until, remaining: (await q<{ n: number }>(tx, BALANCE(partnerId)))[0]!.n, days, replayed: true };
     if (j.status !== "done" || j.revoked || !j.alive) return { ok: false, error: "not_done" };
     if (!j.same) return { ok: false, error: "changed" };
     if (p.stopped) return { ok: false, error: "stopped" };
     await burnExpired(tx, partnerId);
     const before = (await q<{ n: number }>(tx, BALANCE(partnerId)))[0]!.n;
     if (before < 1) return { ok: false, error: "limit_exhausted" };
-    await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id, note) values (${partnerId}, 'extend', -1, ${jobId}, ${`продление тура на ${days} дн.`})`);
+    await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id, note, idem_key) values (${partnerId}, 'extend', -1, ${jobId}, ${`продление тура на ${days} дн.`}, ${idemKey ?? null})`);
     const [u] = await q<{ until: string }>(tx, sql`update trial_jobs set result_expires_at = result_expires_at + make_interval(days => ${days}::int),
         expires_at = coalesce(expires_at, result_expires_at) + make_interval(days => ${days}::int)
       where id = ${jobId} and partner_id = ${partnerId}

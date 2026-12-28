@@ -6,12 +6,16 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // Продлить тур на 365 дней (договор п. 3.4; владелец 25.12, TG 5551): тур хранится 365 дней с готовности, ещё 365 — за ОДНУ планировку из пакета.
+// Заголовок `Idempotency-Key` (до 64 знаков) и срок необязательны: повтор запроса с тем же ключом, а без ключа — того же тура за 2 минуты, не спишет вторую планировку.
 // Тело необязательно: `{ "expiresAt": "<срок из GET /plans/{id}>" }` — продлить, только если срок всё ещё этот (повтор запроса второй раз не спишет).
 // Чужая и несуществующая планировка — 404; не готова, снята или срок уже вышел — 409 `not_done`; нет планировок в пакете — 402 `limit_exhausted`, ничего не списано.
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   const who = await partnerOf(req);
   if ("res" in who) return who.res;
   const { id } = await ctx.params;
+  // необязательный `Idempotency-Key`: повтор с тем же ключом не спишет вторую планировку (Z130 №4); без него — окно повтора на тот же тур
+  const rawKey = req.headers.get("idempotency-key");
+  if (rawKey !== null && !/^[A-Za-z0-9_.:-]{1,64}$/.test(rawKey)) return papiFail(400, "bad_body");
   let expectedUntil: string | undefined;
   const text = await req.text();
   if (text.trim() !== "") {
@@ -28,7 +32,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     }
   }
   if (!validId(id)) return papiFail(404, "not_found");
-  const r = await extendTour(who.partner.partnerId, id, expectedUntil);
+  const r = await extendTour(who.partner.partnerId, id, expectedUntil, rawKey ?? undefined);
   if (r.ok) return papiJson({ id, expiresAt: r.expiresAt, remaining: r.remaining, extendedDays: r.days });
   switch (r.error) {
     case "not_found": return papiFail(404, "not_found");

@@ -178,8 +178,12 @@ describe.skipIf(!URL)("продление тура на 365 дней (real postg
     expect(again.status).toBe(409);
     expect(((await again.json()) as { error: string }).error).toBe("expires_changed");
     expect(await balance(a.id)).toBe(4);
-    const noBody = await apiExtend(ka, j.id);   // без тела — продлевает ещё на год
+    const noBody = await apiExtend(ka, j.id);   // без тела сразу после продления — повтор (Z130 №4): тот же срок, вторая планировка не списана
     expect(noBody.status).toBe(200);
+    expect(((await noBody.json()) as { expiresAt: string }).expiresAt).toBe(body.expiresAt);
+    expect(await balance(a.id)).toBe(4);
+    await pg`update partner_limit_ledger set created_at = now() - interval '1 hour' where partner_id = ${a.id} and kind = 'extend'`;
+    expect((await apiExtend(ka, j.id)).status).toBe(200);   // а спустя окно повтора — новое продление ещё на год
     expect(await balance(a.id)).toBe(3);
   });
 
