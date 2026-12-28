@@ -615,6 +615,49 @@ try:
     check('заготовка: кадры лежат — не хватает 0', missing_in(DATA) == set())
     check('заготовка: ПОСЛЕ ВЫКЛАДКИ правил экрана (метка, photo-pick, quiz, цены) — не пересчитывает ни одной комнаты', missing_in(mut(screen_only)) == set())
     check('заготовка: правка одной комнаты — пересчёт только её вариантов', missing_in(mut(lambda d: d['rooms_geo'][R0].__setitem__('height_cm', 321))) == users(R0))
+
+    # ЗАКАЗ ФОТО ТУРА ПОСЛЕ ПРАВКИ ОДНОЙ КОМНАТЫ (Z87 п.1, a4 28.12): `EtazhiEdit._tour` → `Worker.tour_foto` → `render_foto.zakaz_kadrov` отдают в `render_tour.TourWarmer.ingest`
+    # данные ВСЕГО тура (фильтра «только правленые комнаты» в заказе нет), но каждый вариант получает ключ кадра по отпечатку СВОЕЙ комнаты, а уже лежащий в кэше ключ в очередь не идёт
+    # (`render_tour._ingest`: `store.cached(key)` → «уже готово»). Здесь — этот самый путь `ingest` с поддельной очередью: правка одной комнаты ставит в очередь кадры только её вариантов.
+    import render_tour as RT
+    have_before_tour = set(st.have)
+    st.have = set()
+
+    class TourQueue:
+        def __init__(self):
+            self.store, self.sent = st, []
+
+        def submit(self, snap, key, **kw):
+            self.sent.append(key)
+            st.have.add(key)                       # поставленный кадр «дорисовался» — как после настоящего заказа
+            return {}
+    tq = TourQueue()
+    tw = RT.TourWarmer.__new__(RT.TourWarmer)
+    tw.q, tw.versions, tw.legacy_fn, tw.keys, tw.log = tq, ver, (lambda snap: None), {}, (lambda *a, **k: None)
+    tw.cap_reached = lambda: False
+
+    def tour_order(data):
+        d = copy.deepcopy(data)
+        d['apartment_rooms'] = [{'id': r, 'photo_ok': True} for r in rooms]
+        p = os.path.join(TMP, 'tour-bundle.json')
+        wj(p, d)
+        tq.sent.clear()
+        res = tw.ingest('Tz87p1', p, 60.0, 80)
+        return res, dict(tw.keys['Tz87p1']), list(tq.sent)
+    res0, keys0, sent0 = tour_order(DATA)
+    check('заказ тура: первый заказ — в очередь встают кадры всех вариантов', res0['queued'] == len(VIDS) and len(sent0) == len(VIDS) and set(keys0) == set(VIDS))
+    res1, keys1, sent1 = tour_order(DATA)
+    check('заказ тура: тот же тур второй раз (правок нет) — в очередь не идёт ни один кадр', res1['queued'] == 0 and res1['have'] == len(VIDS) and not sent1 and keys1 == keys0)
+    res2, keys2, sent2 = tour_order(mut(lambda d: d['rooms_geo'][R0].__setitem__('height_cm', 321)))
+    changed2 = {v for v in VIDS if keys2[v] != keys0[v]}
+    check('заказ тура: правка одной комнаты (высота) — ключи сменились ровно у вариантов этой комнаты', changed2 == users(R0))
+    check('заказ тура: правка одной комнаты — в очередь ушли кадры только её вариантов, остальные «уже готово»',
+          res2['queued'] == len(users(R0)) and set(sent2) == {keys2[v] for v in users(R0)} and res2['have'] == len(VIDS) - len(users(R0)))
+    V0 = next(v['id'] for v in DATA['variants'] if ROOM_OF[v['id']] == R0)
+    res3, keys3, sent3 = tour_order(mut(lambda d: next(v for v in d['variants'] if v['id'] == V0)['items'][0].__setitem__('x', 77)))
+    check('заказ тура: сдвинут один предмет одного варианта — в очередь уходит один кадр этого варианта, соседний вариант той же комнаты и другие комнаты — нет',
+          sent3 == [keys3[V0]] and res3['queued'] == 1 and {v for v in VIDS if keys3[v] != keys0[v]} == {V0})
+    st.have = have_before_tour
     os.environ['RENDER_KEY_V2'] = '0'
     ver0 = RX.render_version('/opt/blender-5.3.0-linux-x64/blender')
     s0 = RS.canonicalize(DATA, {'v': 1, 'variant_id': VIDS[0]})
