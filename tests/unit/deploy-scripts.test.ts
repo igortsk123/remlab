@@ -103,7 +103,8 @@ describe("ветка test и сборка для теста (Z172-n5)", () => {
   });
 
   it("--sborka: deploy=true при любом состоянии прода (сайт молчит, прод новее, прод не здоров)", () => {
-    for (const env of [{}, { HEALTH_JSON: "", DRAFT_JSON: "" }, { HEALTH_JSON: `{"ok":true,"version":"${"b".repeat(40)}"}` }, { HEALTH_JSON: '{"ok":false}' }]) {
+    const sostoyaniya: Record<string, string>[] = [{}, { HEALTH_JSON: "", DRAFT_JSON: "" }, { HEALTH_JSON: `{"ok":true,"version":"${"b".repeat(40)}"}` }, { HEALTH_JSON: '{"ok":false}' }];
+    for (const env of sostoyaniya) {
       const r = need(["--sborka", SHA], env);
       expect(r.code, JSON.stringify(env)).toBe(0);
       expect(r.out.trim()).toBe("deploy=true");
