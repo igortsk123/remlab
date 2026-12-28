@@ -933,6 +933,43 @@ def puls_dopolnit(puls_put, **polya):
         pass
 
 
+POROGI_ETC = '/etc/remlab-guard.d/porogi.json'          # путь порогов у всех читателей (сторож, контроллер, ворота GPT, сводка) — на машине это ССЫЛКА
+POROGI_CEL = '/etc/remlab-guard-porogi/porogi.json'     # куда она ведёт: там пишет бот (ReadWritePaths юнита) — единственное место правки порогов
+POROGI_POVTOR_S = 6 * 3600                              # пока ссылка не цела — напоминать раз в 6 часов
+
+
+def porogi_ssylka_ne_cela(put, cel=None):
+    """Z181 (директор 28.12): `sed -i` по ссылке порогов превращает её в обычный файл — бот пишет в одну копию, сторож и контроллер читают другую
+    («из 30» при 100, cpu 600 против 800). None — всё как задумано (put — символическая ссылка на cel); иначе причина текстом."""
+    cel = cel or POROGI_CEL
+    if not os.path.lexists(put):
+        return 'файла нет'
+    if not os.path.islink(put):
+        return 'это обычный файл, а не ссылка (его могли переписать командой sed -i)'
+    if os.path.realpath(put) != os.path.realpath(cel):
+        return f'ссылка ведёт не туда: {os.path.realpath(put)}'
+    return None
+
+
+def ssylka_porogov_stroki(c, now, put):
+    """К3 «защита не та, что задумана»: ссылка порогов не цела → одна ❗-строка (потом раз в 6 ч), когда починят — одно «снова ссылка». Проверяется ТОЛЬКО боевой
+    путь POROGI_ETC (пробы и тесты читают другие файлы). Состояние — ключ `porogi_ssylka_ts` (когда сказали последний раз)."""
+    if os.path.abspath(put) != POROGI_ETC:
+        return []
+    prichina = porogi_ssylka_ne_cela(put)
+    skazano = sost(c, 'porogi_ssylka_ts')
+    if prichina:
+        if skazano and (now - utc(skazano)).total_seconds() < POROGI_POVTOR_S:
+            return []
+        sost_zapisat(c, 'porogi_ssylka_ts', now.isoformat())
+        return [Stroka(f'❗ файл порогов {put}: {prichina}; должна быть ссылка на {POROGI_CEL}, пороги правятся ТОЛЬКО там или кнопкой в боте '
+                       f'(иначе сторож, контроллер и бот видят разные числа)', 'К3')]
+    if skazano:
+        sost_zapisat(c, 'porogi_ssylka_ts', None)
+        return [Stroka(f'файл порогов {put} снова ссылка на {POROGI_CEL}', 'К3')]
+    return []
+
+
 def chitat_rezhim(put):
     """proba | chitat | boevoj из файла root; нет файла, пусто, мусор — proba (безопаснее всего: сеть и ключ не нужны)."""
     try:
@@ -1037,8 +1074,9 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
     sv_zhurnal, sv_chat = [], []
     if az and uch:                                            # суточная сверка расхода GPT со счётом Azure (свой учёт, слово владельца 25.12)
         sv_zhurnal, sv_chat = sverka_sutok(c, AZ, az, f'/subscriptions/{sub}/resourceGroups/{x.grupa}', uch, now, kurs_zhivoj, (ceny or {}).get('gpt_1m'))
+    sv_chat = list(sv_chat) + ssylka_porogov_stroki(c, now, x.porogi)     # Z181: ссылка порогов не цела — ❗ в чат (К3) и в alerts.log
     zakazy_ = chitat(x.zakazy)
-    if x.zakazy:                                              # файл заказов подключён, а не читается — защита «не из заказов контроллера» не работает: К3 (шаг 10 совета)
+    if x.zakazy:                                            # файл заказов подключён, а не читается — защита «не из заказов контроллера» не работает: К3 (шаг 10 совета)
         snimok['zakazy_schet'] = dict(ok=isinstance(zakazy_, dict) and zakazy_zhiv(zakazy_, now),
                                       oshibka='файл заказов не читается или не обновляется; защита «ресурс не из заказов контроллера» не работает')
     r = tik(c, now, snimok, ceny, porogi_, zakazy_, x.puls, x.zhurnal, rezhim)
