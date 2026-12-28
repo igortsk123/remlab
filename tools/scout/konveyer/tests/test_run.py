@@ -1005,6 +1005,36 @@ def main():
     return 1 if bad else 0
 
 
+
+def test_bez_platnyh_platnyj_shag_ne_zovetsya_tovar_ne_trogaetsya():
+    """Z116 25.12: пересчёт местного шага cvet у …947901 сам ушёл в платный gen — висящая попытка переделки в `popytki` меняет хеш входа gen,
+    а `--skolko-peresschet` её не видит. С --bez-platnyh (dop.bez_platnyh) шаг с машиной не зовётся никогда: товар, которому он нужен, пропущен без записи;
+    остальные досчитываются, бесплатный шаг пересчитывается; переделок нет."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1, N2], kont(d), CFG, mk_shagi(), log=tihij)
+        p1 = K.papka_tovara(d, N1)
+        pas = P.Pasport.otkryt(p1, N1)
+        pas.d['popytki'].append({'prichina': 'висящая попытка', 'parametry': {'seed_formy_plus': 1}})   # как у …947901: ключ попытки шага gen
+        pas.zapisat()
+        bylo = _slepok_papki(p1)
+        cfg = copy.deepcopy(CFG)
+        cfg['shagi']['forma']['versiya'] = '2'                                         # сменилась бесплатная форма — её местный пересчёт и нужен
+        shagi = {**mk_shagi(), 'forma': (mk_shagi()['forma'][0], '2')}
+        for k in CHISLO:
+            CHISLO[k] = 0
+        s = R.vypolnit([N1, N2], kont(d, dop={'bez_platnyh': True}), cfg, shagi, log=tihij)
+        assert CHISLO['gen'] == 0, 'шаг с машиной не вызывался'
+        assert '--bez-platnyh' in s['tovary'][N1]['prichina'] and s['tovary'][N1]['itog'] == 'ne_provereno', s['tovary'][N1]
+        assert _slepok_papki(p1) == bylo, sorted(set(_slepok_papki(p1).items()) ^ set(bylo.items()))
+        assert s['tovary'][N2]['itog'] == 'gotovo' and CHISLO['forma'] == 1, (s['tovary'][N2], CHISLO)   # без висящей попытки: форма пересчитана местно
+        assert not [p for p in ZM._tovary if p.startswith(os.path.realpath(d))], 'замки пачки отпущены'
+        assert R.reshenie_o_peredelke(pas, kont(d, dop={'bez_platnyh': True}), None)[:3:2] == (None, False), 'переделок нет'
+        for k in CHISLO:
+            CHISLO[k] = 0
+        R.vypolnit([N1], kont(d), cfg, shagi, log=tihij)
+        assert CHISLO['gen'] == 1, 'контроль: без флага та же папка зовёт платный gen — тест ловит настоящий случай'
+
+
 if __name__ == '__main__':
     sys.exit(main())
 
@@ -1388,3 +1418,4 @@ def test_brak_pri_pereschete_i_novaya_model_ne_otkatyvayutsya(status, prichina):
         p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
         assert p.zapis('forma')['status'] == status and p.zapis('upak')['status'] == 'ne_provereno'
         assert not os.path.exists(os.path.join(K.papka_tovara(d, N1), 'prezhnyaya'))
+

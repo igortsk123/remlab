@@ -38,7 +38,7 @@
     кладёт `parametry` в `tovar.popytka` и идёт снова. Платная новая генерация — решает run.py по порядку шагов (возврат на gen или раньше; повтор задания — нет).
     Лимиты run.py держит сам, не доверяя reshit: ≤ 3 генераций и ≤ 0,35 долл. на товар (с оценкой следующего прохода), ≤ 8 переделок, то же предложение дважды — стоп,
     тот же отказ (шаг + код + рычаг) дважды подряд — стоп страховкой run.py (`dop['otkaz_dvazhdy']`: 'otpechatok' — умолчание, 'kod' — грубее, без рычага, 'net' — только отпечаток повтора), ≤ 6 проходов за запуск;
-    потрачено в папке ≥ 12 долл. — переделки выключены (первые попытки идут; 14 — стоп всего, --potolok); --suho и `dop.peredelka=false` — без переделок.
+    потрачено в папке ≥ 12 долл. — переделки выключены (первые попытки идут; 14 — стоп всего, --potolok); --suho и `dop.peredelka=false` — без переделок. `--bez-platnyh` — только местный пересчёт: шаг с машиной не зовётся, товар, которому он нужен, пропускается без записи.
     Не лечится / лимит — «не годен: причина; попыток N» (`itog.ne_godem = true`); не пробовали (--suho, 12 долл.) — «отказ без переделки», ne_godem = false.
 Итог `готово` — `kontrakt.schitat_itog` по sha итогового GLB на диске. Сводка прогона — `svodka.json` рядом с товарами.
 • Временное: TMPDIR и SLIM_TMP, не заданные снаружи, на время прогона → `<папка прогона>/.tmp` (`vremennoe_progona`): /tmp — маленький tmpfs, при упаковке обрезал GLB.
@@ -462,6 +462,20 @@ def _po_otpechatku(st: Sostoyanie, imya: str, z: dict, cfg: dict, kontekst: K.Ko
     return pochemu
 
 
+def bez_platnyh(kontekst: K.Kontekst) -> bool:
+    """--bez-platnyh (или `dop.bez_platnyh`): пересчёт только бесплатных местных шагов, шаг с машиной не вызывается никогда."""
+    return bool((kontekst.dop or {}).get('bez_platnyh'))
+
+
+def _propustit_bez_platnyh(st: Sostoyanie, imya: str) -> None:
+    """Товару нужен шаг с машиной (сменился вход, висящая попытка переделки в `popytki` меняет хеш gen и т.п.), а прогон — только местный:
+    товар пропускается целиком — паспорт не пишется, шаги после этого не вызываются, денег нет, прежний результат на месте.
+    Z116 25.12 (рабочий 7): пересчёт cvet у …947901 сам ушёл в платный gen из попытки «pereschet_chastej»; `--skolko-peresschet` её не видит."""
+    st.pas.konflikt = f'нужен платный шаг {imya} (--bez-platnyh) — товар пропущен: шаг не вызывался, паспорт не записан'
+    st.tolko_chtenie = st.pas.tolko_chtenie = True
+    st.godnaya = None
+
+
 def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
     """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
     imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
@@ -518,7 +532,10 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
     mashina = nuzhna_mashina(R, tovar, kontekst)
     if kontekst.suho and mashina:
         return 'rez', K.ne_provereno('нужна машина (--suho): шаг не вызывался'), vsha
-    clore = imya == 'gen' and kontekst.clore_platno                             # на Clore только шаг gen; Salad внутри него (форма к3) режет сам шаг
+    if mashina and bez_platnyh(kontekst):
+        _propustit_bez_platnyh(st, imya)
+        return 'propusk', None, vsha
+    clore =imya == 'gen' and kontekst.clore_platno                             # на Clore только шаг gen; Salad внутри него (форма к3) режет сам шаг
     if mashina and not clore and not kontekst.mozhno_potratit(float(sh.get('ocenka_dollary', 0)) + rezerv):
         return 'rez', K.ne_provereno(f'{K.PRICHINA_POTOLOK}: потрачено {kontekst.potracheno:.3f} из {kontekst.potolok:.2f} долл., шагу нужно ≈ {sh.get("ocenka_dollary", 0)}'
                                      + (f' (+ {rezerv:.2f} отложено на пачку)' if rezerv else '')), vsha
@@ -830,6 +847,8 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: di
     dop = kontekst.dop or {}
     if kontekst.suho:
         return None, 'переделка в --suho не запускается', False
+    if bez_platnyh(kontekst):
+        return None, 'переделка с --bez-platnyh не запускается (только местный пересчёт)', False
     if not dop.get('peredelka', True):
         return None, 'переделки выключены (dop.peredelka = false)', False
     if sum(1 for p in pas.d['popytki'] if 'parametry' in p) >= MAKS_POPYTOK:
@@ -1274,6 +1293,7 @@ def main(argv=None) -> int:
     ap.add_argument('--shagi', default=SHAGI_JSON, help='порядок шагов (по умолчанию shagi.json пакета)')
     ap.add_argument('--dop', help='файл JSON с настройками шагов → kontekst.dop (папки вырезок/входов mv, обход ворот, образ, скрипт mv)')
     ap.add_argument('--vorota', action='store_true', help='ворота «первая модель»: после первой модели ждать <папка>/vorota-otvet.txt («годна» / «брак: …»)')
+    ap.add_argument('--bez-platnyh', action='store_true', help='только местный пересчёт: шаг с машиной не вызывается никогда; товар, которому он нужен (в т.ч. из висящей попытки переделки), пропускается без записи паспорта; переделок нет')
     ap.add_argument('--skolko-peresschet', action='store_true', help='только посчитать по паспортам --papka, что пересчитается по отпечатку зависимостей: ничего не зовёт и не пишет')
     ap.add_argument('--primenit-pometki', action='store_true', help='бесплатно: прежние отказы с шага pometka_vmesto_braka_s → пометка глазу (K.v_pometku) и итог; шаги не зовёт (primenit_pometki.py)')
     a = ap.parse_args(argv)
@@ -1294,6 +1314,8 @@ def main(argv=None) -> int:
         if pochemu := proba_v_boevuyu(a.papka, a.potolok, dop):
             print('ОТКАЗ:', pochemu, file=sys.stderr)
             return 2
+        if a.bez_platnyh:
+            dop['bez_platnyh'] = True
         dop['put_shagov'] = str(a.shagi or '')                      # по нему шаг формы берёт решения человека своего конвейера
     except (K.KontraktError, K.NomerError, OSError, json.JSONDecodeError) as e:
         print('ОШИБКА:', e, file=sys.stderr)
