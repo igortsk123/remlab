@@ -27,6 +27,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import env_keys  # noqa: E402
+import paid_control as PC  # noqa: E402
 SPEND_LOG = env_keys.shared('openai-spend.jsonl', HERE)
 PRICES = os.path.join(HERE, 'rules', 'openai_prices.json')
 
@@ -94,11 +95,28 @@ def spent_today() -> float:
                      for r in _rows(0) if r.get('ts', '')[:10] == today), 4)
 
 
-def allow(model: str, n_req: int, batch: bool = False, note: str = '') -> bool:
+def spent_today_step(step: str) -> float:
+    """Потрачено сегодня шагом (по первому слову примечания учёта) — для `cap_usd_day` шага в `rules/paid-steps.json`."""
+    today = _dt.date.today().isoformat()
+    return round(sum((r.get('cost_usd') if r.get('cost_usd') is not None else (r.get('est_usd') or 0.0))
+                     for r in _rows(0) if r.get('ts', '')[:10] == today and PC.step_of(r.get('note', '')) == step), 4)
+
+
+def allow(model: str, n_req: int, batch: bool = False, note: str = '', step: str | None = None, key: str | None = None) -> bool:
+    """Ворота ПЕРЕД платной отправкой: единый контроль `paid_control` (рубильник openai.off, шаг в реестре, повтор того же `key`, лимиты). False — не отправлять.
+    Шаг — `step` или первое слово `note`; `key` (необязательный) — отпечаток партии: тот же ключ сегодня второй раз не пройдёт."""
     cap = float(_cfg().get('daily_cap_usd') or 5.0)
     spent = spent_today()
     plan = round(estimate_request(model, batch) * max(1, n_req), 4)
-    if spent + plan > cap:
+    st = PC.step_of(note, step)
+    d = PC.check(st, plan, key=key, spent_today=spent, daily_cap=cap, step_spent_today=spent_today_step(st))
+    if not d.allowed and d.reason != 'daily_cap':
+        print(f'платный шаг «{st}» ({n_req} запр., {model}): {d.reason} — {d.detail} — ОТПРАВКА ОТМЕНЕНА')
+        with open(SPEND_LOG, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'ts': time.strftime('%Y-%m-%d %H:%M'), 'model': model, 'n': 0, 'blocked': True,
+                                'reason': d.reason, 'planned_usd': plan, 'note': note}, ensure_ascii=False) + '\n')
+        return False
+    if not d.allowed:
         msg = (f'OpenAI дневной лимит ${cap:.2f}: потрачено ${spent:.2f}, партия {note or model} '
                f'({n_req} запр., {model}{", batch" if batch else ""}) ≈ ${plan:.2f} — ОТПРАВКА ОТМЕНЕНА')
         print(msg)

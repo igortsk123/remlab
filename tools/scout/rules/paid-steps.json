@@ -1,0 +1,30 @@
+{
+ "_about": "why: единый реестр платных шагов конвейера товаров (Z184, №7): шаг без записи или с allowed=false не отправляет ни одного платного запроса (tools/scout/paid_control.py, вызывает openai_budget.allow). Нынешние шаги внесены как были — они и так шли под дневным лимитом 5 долл. (владелец 17.08); новый платный шаг — только записью сюда и словом владельца в owner_word. | provenance: internal: список шагов — note= у всех allow() в tools/scout на 28.12 (grep «allow(»), решения владельца — openai_prices.json и ответ Astra 28.12 (astra-napr7-dyry/otvet.md, «Отдельно — деньги») | checked_at: 2026-12-28",
+ "steps": {
+  "enrich":         {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "enrich_judge":   {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "judge":          {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "style_score":    {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08); свой предел оценки стиля в style_score.py", "cap_usd_day": null},
+  "pack_qty":       {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "orient":         {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "pered":          {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "zerkalo":        {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "bedroom_enrich": {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "bedroom_golden": {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "improve_probe":  {"allowed": true, "kind": "image", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "check":          {"allowed": true, "kind": "dry_run", "owner_word": "только проверка `openai_budget.py --check`: ничего не отправляет", "cap_usd_day": null}
+ },
+ "own_gate": {
+  "salad":  {"gate": "tools/scout/salad/salad_ceiling.py", "money": "tools/scout/salad/money_guard.py", "prefix": "salad/", "rule": "одна машина, предел живых машин — rules/loop5.json (владелец TG 1754/2626/6589)"},
+  "clore":  {"gate": "tools/scout/clore/clore_api.py", "money": "tools/scout/clore/clore_driver.py", "prefix": "clore/", "rule": "только белый список, нет белой — одна Salad (владелец TG 6732)"},
+  "runpod": {"gate": "tools/scout/salad/money_guard.py", "money": "tools/scout/salad/money_guard.py", "prefix": "runpod/", "rule": "проба по слову владельца с потолком"}
+ },
+ "infrastructure": ["llm_gateway.py", "env_keys.py", "openai_budget.py", "paid_control.py", "refresh_daily.sh", "konveyer/otpechatok.py"],
+ "ungated_legacy": [
+  "draft_render.py", "drawing_dims.py", "fixone.py", "golden_label.py", "judge_layout.py", "measure_angle.py",
+  "pipeline.py", "pipeline2.py", "rug_kids.py", "style_bench.py", "style_model_bench.py",
+  "viz10.py", "viz11.py", "viz5.py", "viz7.py", "viz8.py", "viz9.py", "viz_frame.py", "viz_objects.py", "viz_plan.py", "viz_qa.py",
+  "salad/render/vlm_judge.py"
+ ],
+ "_ungated_why": "why: места с прямым адресом LLM или llm_gateway без openai_budget.allow на 28.12 — долг, список только УМЕНЬШАЕТСЯ: новое место сюда не добавляется (тест test_paid_control.py), исправленное — вычёркивается. Решение по каждому (закрыть воротами или удалить) — ведущий №7 и владелец; сам ничего не удалял."
+}
