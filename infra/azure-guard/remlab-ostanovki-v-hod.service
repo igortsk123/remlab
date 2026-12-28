@@ -1,0 +1,13 @@
+# Z182-n3 · каждая настоящая остановка сторожа расходов — строкой в ХОД директору (tools/azure/ostanovki_v_hod.py).
+# Пользовательская служба pakar, только чтение журнала /var/log/remlab-guard/ostanovki.log и дописывание строки в ХОД. Ключей не знает.
+# Установка: cp в ~/.config/systemd/user/; systemctl --user daemon-reload; systemctl --user enable --now remlab-ostanovki-v-hod.timer
+# Откат: systemctl --user disable --now remlab-ostanovki-v-hod.timer
+[Unit]
+Description=remlab: остановки сторожа расходов -> ХОД (Z182-n3)
+
+[Service]
+Type=oneshot
+UMask=0022
+ExecStart=/usr/bin/python3 -I -B /home/pakar/remlab-wt/c3-z182-run/tools/azure/ostanovki_v_hod.py
+TimeoutStartSec=30s
+Nice=10

@@ -139,6 +139,9 @@ def test_na_ekrane_porogov_tolko_ispolnyaemye_i_podpisi_ne_vrut():
         if put.startswith(B.SERVIS_PREFIKS):                                                     # Z182: переключатель сервиса, не число — его исполняют контроллер и сторож (servis_vklyuchen)
             assert put[len(B.SERVIS_PREFIKS):] in P.SERVISY_IMENA, put
             continue
+        if put in B.FLAGI:                                                                           # Z182-n3: флаги боевой остановки — тоже не числа; исполняет сторож
+            assert put in (P.BOEVOJ_OSTANOVKA, P.CPU_VO_PROGON) and ('"' + put + '"' in kod_bez_kommentariev("storozh/remlab_guard.py") or "'" + put + "'" in kod_bez_kommentariev("storozh/remlab_guard.py")), put
+            continue
         assert put not in NE_ISPOLNYAETSYA, put
         assert put in set(listya(P.PO_UMOLCHANIYU)), put                                         # на экране нет порога, которого нет в файле
     assert "Остаток кредита не обновляли дольше" in B.PODPISI_POROGOV["balans_blok_dnej"][0]    # подпись совпадает с делом: кода «хватит меньше» нет, есть «баланс устарел»

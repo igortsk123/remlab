@@ -77,8 +77,13 @@ KREDIT_KONEC = 'kredit_konec'
 # его не заказывает (отказ «сервис выключен владельцем»), сторож выключает то, что всё же появилось (то же действие, что при потолке). Имена — ключи `potolki`
 # (gpu, cpu, gpt, ci, docint, blob, kopii, acr, ochered, monitor, sejf, funkcii, postgres). Включить обратно бот применяет через 15 минут (как ослабление порога).
 SERVISY_VKL = 'servisy_vkl'
+# boevoj_ostanovka — Z182-n3 (владелец, ❓472 «да»): true — сторож БОЕВОЙ только для остановки выключенного владельцем сервиса (`servisy_vkl`), даже когда файл режима /etc/remlab-guard.d/rezhim
+# говорит «chitat»: сервисы плана №4–12 и CPU-машина. Остальное (видеокарты, GPT, лестница тревог, роль контроллера) по-прежнему только в полном боевом режиме. Нет ключа или не true — не боевой.
+# Откат — false (или удалить ключ). cpu_vo_progon — true: CPU-машину можно остановить, даже когда на ней идёт прогон (ставит владелец кнопкой «Всё равно остановить»).
+BOEVOJ_OSTANOVKA = 'boevoj_ostanovka'
+CPU_VO_PROGON = 'cpu_vo_progon'
 SERVISY_IMENA = frozenset(k for k in PO_UMOLCHANIYU['potolki'] if k not in ('gpu_a100', 'gpu_a10', 'diski'))
-DOP_KLYUCHI = frozenset(NEOBYAZATELNYE) | {KREDIT_DATA, KURS_DATA, KREDIT_KONEC, SERVISY_VKL}
+DOP_KLYUCHI = frozenset(NEOBYAZATELNYE) | {KREDIT_DATA, KURS_DATA, KREDIT_KONEC, SERVISY_VKL, BOEVOJ_OSTANOVKA, CPU_VO_PROGON}
 
 
 def proverit(p):
@@ -97,6 +102,9 @@ def proverit(p):
         v = p[SERVISY_VKL]
         if not isinstance(v, dict) or set(v) - SERVISY_IMENA or not all(isinstance(x, bool) for x in v.values()):
             osh.append(f'{SERVISY_VKL}: нужен словарь {{имя сервиса: true/false}}, имена из {sorted(SERVISY_IMENA)}')
+    for fl in (BOEVOJ_OSTANOVKA, CPU_VO_PROGON):
+        if fl in p and not isinstance(p[fl], bool):
+            osh.append(f'{fl}: нужно true или false')
     if KURS_DATA in p and 'kurs_gbp' not in p:
         osh.append('kurs_data — только вместе с kurs_gbp')
     elif KURS_DATA in p and kurs_data(p) is None:
@@ -142,6 +150,16 @@ def servis_vklyuchen(p, imya):
     """Сервис включён? Нет ключа `servisy_vkl`, нет сервиса в нём или значение не true/false — включён: выключает только явное false владельца."""
     v = (p or {}).get(SERVISY_VKL)
     return not (isinstance(v, dict) and v.get(imya) is False)
+
+
+def boevoj_ostanovka(p):
+    """Боевая остановка выключенных сервисов включена? Только явное true: нет ключа, мусор, 1, «true» — нет."""
+    return (p or {}).get(BOEVOJ_OSTANOVKA) is True
+
+
+def cpu_vo_progon(p):
+    """Владелец разрешил остановить CPU-машину во время прогона? Только явное true."""
+    return (p or {}).get(CPU_VO_PROGON) is True
 
 
 def kredit(p):

@@ -390,6 +390,21 @@ def servis_vklyuchen(porogi, imya):
     return not (isinstance(v, dict) and v.get(imya) is False)
 
 
+def boevoj_ostanovka(porogi):
+    """Копия `kontroller/porogi.boevoj_ostanovka` (сторож в /opt автономен; согласие держит тест): только явное true."""
+    return (porogi or {}).get('boevoj_ostanovka') is True
+
+
+def cpu_vo_progon(porogi):
+    return (porogi or {}).get('cpu_vo_progon') is True
+
+
+def zashchishchen(r):
+    """Ресурс, который сторож не гасит НИКОГДА (владелец 28.12, ❓472): метка `remlab-zashchita` на ресурсе (так помечают прод-сайт и всё защищённое) или метка сервиса prod…/sajt….
+    Закреплённая машина Salad — не ресурс Azure: этот код её не видит и не касается."""
+    return bool(r.get('zashchita')) or str(r.get('teg_servis') or '').lower().startswith(('prod', 'sajt', 'site'))
+
+
 def servisy_vykl(snimok, porogi):
     """[(ресурс, № сервиса)] — ресурсы с меткой сервиса плана, который владелец ВЫКЛЮЧИЛ (`servisy_vkl`). Чтение счёта не нужно: ресурса быть не должно вообще."""
     out = []
@@ -563,6 +578,19 @@ def denezhnyj_predel(c, now, snimok, porogi, sroki):
 
 
 PREFIKS = {'proba': '[проба: сделал бы] ', 'chitat': '[чтение: сделал бы] ', 'boevoj': ''}
+OSTANOVKI_LOG = 'ostanovki.log'      # Z182-n3: рядом с alerts.log (папка читается всем): строка JSON на КАЖДУЮ остановку, её переносит в ХОД пользовательская служба pakar
+UZKIJ_MAKS_POPYTOK, UZKIJ_PAUZA_S, UZKIJ_PREDUPR_S = 3, 90, 6 * 3600
+
+
+def ostanovka_zapisat(zhurnal_put, now, servis, resurs, chto, prichina):
+    """Одна строка на каждую настоящую остановку: время, сервис, ресурс (только имя), что сделано и почему. Ни ключей, ни тел ответов Azure. Нельзя записать — молча: остановка важнее журнала (её видно в alerts.log и в чате)."""
+    try:
+        put = os.path.join(os.path.dirname(os.path.abspath(zhurnal_put)), OSTANOVKI_LOG)
+        fd = os.open(put, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        with os.fdopen(fd, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(dict(ts=now.isoformat(), servis=servis, resurs=str(resurs).rsplit('/', 1)[-1][:80], chto=chto, prichina=prichina), ensure_ascii=False) + '\n')
+    except OSError:
+        pass
 
 
 def prichina_ru(oshibka):
@@ -1029,6 +1057,69 @@ def sverka_sutok(c, AZ, az, oblast, uch, now, kurs_fn, ceny_gpt):
     return [zh], [Stroka(f'Защита не работает: расчёт расхода GPT не сходится со счётом Azure за {den.strftime("%d.%m")} — потолок GPT может быть неточным', 'К3')]
 
 
+def uzkie_ostanovki(c, x, now, snimok, porogi, isp):
+    """Z182-n3. Узкий боевой режим (`boevoj_ostanovka` в файле порогов при режиме chitat): сторож останавливает ТОЛЬКО то, что владелец выключил кнопкой «⛔ Остановить сервис»
+    (`servisy_vkl`): сервисы плана №4–12 (то же действие, что при потолке) и CPU-машину (освободить, не удалять). Видеокарты, GPT, лестница, роль контроллера — не здесь.
+    Не гасит никогда: ресурс с меткой защиты (прод-сайт); CPU-машину, пока на ней идёт прогон (загрузка процессора за 20 минут ≥ порога простоя или метрик нет), — только после
+    `cpu_vo_progon` (его ставит владелец кнопкой «Всё равно остановить»). Закреплённая Salad — не Azure, сюда не попадает. Возвращает (строки владельцу, прогон_ждёт: dict|None)."""
+    stroki, zhdet, celi = [], None, []
+    for r_, nm in servisy_vykl(snimok, porogi):
+        if SERVISY_STOROZHA[nm]['glagol'] == 'не трогать, ❗':
+            continue
+        if zashchishchen(r_):
+            continue                                                    # защищённое не гасим и в цели не берём (строка о защите — ниже, раз в 6 часов)
+        celi.append(dict(id=r_['id']))
+    zash = [r_ for r_, nm in servisy_vykl(snimok, porogi) if zashchishchen(r_)] + [r_ for r_ in snimok.get('resursy', []) if postoyannaya(r_) and r_.get('rabotaet') and zashchishchen(r_)
+                                                                                    and not servis_vklyuchen(porogi, 'cpu')]
+    zs = sost(c, 'uzkij_zashchita', {})
+    for r_ in zash:
+        if not zs.get(r_['id']) or (now - utc(zs[r_['id']])).total_seconds() >= UZKIJ_PREDUPR_S:
+            zs[r_['id']] = now.isoformat()
+            stroki.append(Stroka(f"⛔ {r_['id'].rsplit('/', 1)[-1]}: сервис выключен, но у ресурса метка защиты — не останавливаю никогда.", 'К3'))
+    sost_zapisat(c, 'uzkij_zashchita', zs)
+    gas = sost(c, 'gas_servisy_uzk', {})
+    st_s, gas, snyato = isp.primenit_servisy(snimok, celi, now, gas)
+    sost_zapisat(c, 'gas_servisy_uzk', gas)
+    for sn_ in snyato:
+        nm_ = sn_.get('nomer')
+        imya_ = SERVISY_STOROZHA[nm_]['imya'] if nm_ in SERVISY_STOROZHA else str(sn_.get('tip'))
+        ostanovka_zapisat(x.zhurnal, now, imya_, sn_['resurs'], sn_['chto'], 'выключатель владельца в боте')
+        stroki.append(Stroka(f"⛔ Остановка по вашей кнопке: {imya_} — {sn_['resurs'].rsplit('/', 1)[-1]} ({sn_['chto']}). Данные и диски не удаляются.", 'К1'))
+    stroki += [Stroka(s_, 'К4' if s_.startswith('❗ не удалось') or s_.startswith('❗ не гаснет') else None) for s_ in st_s if s_.startswith('❗')]
+    if not servis_vklyuchen(porogi, 'cpu'):
+        cs = sost(c, 'cpu_ost', {})
+        for r_ in snimok.get('resursy', []):
+            if not (postoyannaya(r_) and r_.get('rabotaet') and snimok.get('azure_ok')) or zashchishchen(r_):
+                continue
+            imya_ = r_['id'].rsplit('/', 1)[-1]
+            cp = r_.get('cpu_pct')
+            zanyata = cp is None or cp >= PROSTOJ_CPU                      # метрик нет — не знаем, что там: считаем занятой (безопаснее)
+            g = cs.setdefault(r_['id'], {})
+            if zanyata and not cpu_vo_progon(porogi):
+                zhdet = dict(resurs=imya_, cpu_pct=cp)
+                if not g.get('predupr') or (now - utc(g['predupr'])).total_seconds() >= UZKIJ_PREDUPR_S:
+                    g['predupr'] = now.isoformat()
+                    stroki.append(Stroka(f"❗ {imya_}: вы остановили CPU-машину, но на ней идёт прогон (процессор до {'?' if cp is None else f'{cp:.0f}'} % за 20 минут). "
+                                         'Не останавливаю без вашего слова — в «⛔ Остановить сервис» есть кнопка «Всё равно остановить».', 'К3'))
+                continue
+            if g.get('popytok', 0) >= UZKIJ_MAKS_POPYTOK or (g.get('ts') and (now - utc(g['ts'])).total_seconds() < UZKIJ_PAUZA_S):
+                continue
+            g['popytok'] = g.get('popytok', 0) + 1
+            g['ts'] = now.isoformat()
+            try:
+                kod = isp.ostanovit_cpu(r_)
+            except Exception as e:  # noqa: BLE001 — запись не вышла: строка К4, повторим через 90 с (до трёх попыток)
+                stroki.append(Stroka(f'❗ не удалось остановить {imya_}: {str(e)[:80]}', 'К4'))
+                continue
+            if kod in (200, 201, 202, 204, 404):
+                ostanovka_zapisat(x.zhurnal, now, 'CPU-машина', r_['id'], 'освобождаю (deallocate)', 'выключатель владельца в боте' + (', вопреки прогону' if zanyata else ''))
+                stroki.append(Stroka(f"⛔ Остановка по вашей кнопке: CPU-машина {imya_} освобождена (диск остаётся){' — вопреки идущему прогону, как вы разрешили' if zanyata else ''}.", 'К1'))
+            else:
+                stroki.append(Stroka(f'❗ не удалось остановить {imya_}: код {kod}', 'К4'))
+        sost_zapisat(c, 'cpu_ost', {k_: v_ for k_, v_ in cs.items() if any(r2['id'] == k_ and r2.get('rabotaet') for r2 in snimok.get('resursy', []))})   # остановилась — запись снимается
+    return stroki, zhdet
+
+
 def azure_tik(c, x, now, http=None, kurs_fetch=None):
     """chitat/boevoj: свежее чтение Azure → тик → (боевой) действия. Возвращает (итог тика, строки действий). Ключ — из окружения службы."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1039,9 +1130,10 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
             raise az_mod.Oshibka('нет сети (тест)')
         return f
     rezhim = chitat_rezhim(x.rezhim_fajl)
+    uzkij = rezhim == 'chitat' and boevoj_ostanovka(chitat(x.porogi))      # Z182-n3: «боевая остановка» флагом в файле порогов; клиенту Azure разрешена запись, но зовёт её только uzkie_ostanovki
     az, sub = None, None
     try:
-        az, sub = AZ.iz_okruzheniya(os.environ, rezhim, http)    # ключ — из окружения службы (EnvironmentFile), здесь его не называем
+        az, sub = AZ.iz_okruzheniya(os.environ, 'boevoj' if uzkij else rezhim, http)    # ключ — из окружения службы (EnvironmentFile), здесь его не называем
         snimok, videl = AZ.snimok(az, sub, x.grupa, now, sost(c, 'videl', {}))
     except AZ.Oshibka as e:
         snimok, videl = dict(azure_ok=False, oshibka=str(e)), sost(c, 'videl', {})
@@ -1102,6 +1194,12 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
                     sost_zapisat(c, 'servisy_snyato', (sost(c, 'servisy_snyato', []) + snyato)[-200:])
                 deistviya = deistviya + st_s
             zhurnal_dopisat(x.zhurnal, now, rezhim, deistviya)
+    uzkie, progon_zhdet = [], None
+    if uzkij and az and snimok.get('azure_ok'):
+        isp = AZ.Ispolnitel(az, sub, x.grupa, AZ.kontroller_id(x.kontroller_fajl))
+        uzkie, progon_zhdet = uzkie_ostanovki(c, x, now, snimok, porogi_, isp)
+        if uzkie:
+            zhurnal_dopisat(x.zhurnal, now, 'boevoj', [str(s_) for s_ in uzkie], prefiks=False)
     deistviya = [metka_deistviya(d) for d in deistviya]
     stroki_tika, podtv, nepodtv = r['stroki'], [], []
     if rezhim == 'boevoj':                                 # К1/К2 — только по подтверждённому чтением Azure результату (совет 25.12, шаг 1)
@@ -1117,7 +1215,9 @@ def azure_tik(c, x, now, http=None, kurs_fetch=None):
             vse = [s for s in vse if not s.startswith('Azure не читается')]
         else:
             sost_zapisat(c, 'outbox_azure_ts', now.isoformat())
-    outbox_dopisat(x.outbox, now, [Stroka(('' if s.k == 'К5' else PREFIKS.get(rezhim, '')) + s, s.k) for s in vse])
+    vse = [Stroka(('' if s.k == 'К5' else PREFIKS.get(rezhim, '')) + s, s.k) for s in vse] + [s_ for s_ in uzkie if s_.k]      # остановки по кнопке — без «[чтение: сделал бы]»: они настоящие
+    outbox_dopisat(x.outbox, now, vse)
+    puls_dopolnit(x.puls, ostanovki='boevye' if uzkij else 'net', progon_zhdet=progon_zhdet)
     puls_dopolnit(x.puls, outbox_zhdet_min=outbox_zhdet_min(x.outbox, os.path.join(os.path.dirname(os.path.abspath(x.baza)), 'bot-state.json'), now))
     return dict(r, deistviya=deistviya, rezhim=rezhim)
 

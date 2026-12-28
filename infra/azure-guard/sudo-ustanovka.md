@@ -133,6 +133,33 @@ TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f i
 Нет файла — экран честно пишет «данных ещё нет» (не ноль). Ошибка Azure в обходе — на экране прежние данные и причина, не молчание.
 Откат: `sudo systemctl disable --now remlab-snimok-raskhoda.timer`, прежний код из `~/remlab-logs/_k-ubore/` + `sudo systemctl restart remlab-guard-bot.service`; без снимка «Статистика» скажет, что данных нет.
 
+## Блок Z182-n3 — боевая остановка сервисов по кнопке «⛔ Остановить сервис» (рабочий c3, 28.12; ставит директор, sudo; слово владельца ❓472 «да»; после блока Z182)
+Зачем: владелец сказал «да» боевому режиму: остановка в боте должна ВЫКЛЮЧАТЬ, а не только закрывать новые заказы. Файл режима `/etc/remlab-guard.d/rezhim` остаётся `chitat` (его владелец/директор не трогает) —
+вместо этого новый флаг `boevoj_ostanovka` в файле порогов включает «узкий боевой» режим: сторож останавливает ТОЛЬКО выключенное кнопкой (сервисы плана №4–12 и CPU-машину; освободить, не удалять).
+Видеокарты, GPT, лестницу тревог и роль контроллера этот флаг НЕ трогает. Не гасит никогда: ресурс с меткой `remlab-zashchita` (поставить на прод-сайт, если он в этой группе) и CPU-машину во время прогона без кнопки «Всё равно остановить»; Salad — не Azure.
+Откат: флаг `false` в боте (кнопка «↩️ Выключить боевую остановку») или удалить ключ из файла порогов. Каждая остановка — строка в `/var/log/remlab-guard/ostanovki.log`, сообщение владельцу и строка в ХОД директору.
+Порядок важен: СНАЧАЛА код (старый `porogi.py` считает неизвестный ключ ошибкой файла), ПОТОМ флаг. `C` — SHA в main после приёмки.
+
+```bash
+# 1) код сторожа и бота (4 файла) — сверка sha256 как в блоке Z172; перезапуск бота; сторож подхватит на ближайшем тике (раз в минуту)
+TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f in tools/azure/kontroller/porogi.py:/opt/remlab-guard/porogi.py tools/azure/storozh/remlab_guard.py:/opt/remlab-guard/remlab_guard.py \
+         tools/azure/storozh/azure_storozh.py:/opt/remlab-guard/azure_storozh.py tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py; do
+    git -C ~/igor/remlab cat-file -e "$C:${f%%:*}" || { echo "нет ${f%%:*} в $C — ОСТАНОВКА"; exit 1; }
+    git -C ~/igor/remlab show "$C:${f%%:*}" > "$TMP/f" && sudo install -o root -g root -m 644 "$TMP/f" "${f#*:}" || { echo "не поставил ${f#*:} — ОСТАНОВКА"; exit 1; }
+    [ "$(git -C ~/igor/remlab show "$C:${f%%:*}" | sha256sum)" = "$(sudo cat "${f#*:}" | sha256sum)" ] && echo "ok ${f#*:}" || { echo "НЕ СОВПАЛ ${f#*:} — ОСТАНОВКА"; exit 1; }
+  done ) && sudo systemctl restart remlab-guard-bot.service && echo "код поставлен; флаг ещё НЕ включён"
+```
+```bash
+# 2) мост «остановка → ХОД» (под учёткой pakar, БЕЗ sudo; читает только журнал остановок и дописывает строку в ХОД)
+cp ~/remlab-wt/c3-z182-run/infra/azure-guard/remlab-ostanovki-v-hod.service ~/remlab-wt/c3-z182-run/infra/azure-guard/remlab-ostanovki-v-hod.timer ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now remlab-ostanovki-v-hod.timer
+```
+Проверка кода: `sudo -u remlab-guard python3 -I -B -c "import sys; sys.path.insert(0,'/opt/remlab-guard'); import porogi as P; print(P.BOEVOJ_OSTANOVKA, P.CPU_VO_PROGON)"` → `boevoj_ostanovka cpu_vo_progon`;
+пульс сторожа `cat /run/remlab-guard/heartbeat` → поле `"ostanovki": "net"` (флага нет). Бот: «⛔ Остановить сервис» → внизу «🛡 Включить боевую остановку».
+**Включение — только со слова директора (проба на одном недорогом сервисе):** владелец в боте нажимает «🛡 Включить боевую остановку» → «✅ Подтвердить» (вступает сразу); в пульсе станет `"ostanovki": "boevye"`.
+Проба: остановить в боте ОДИН недорогой сервис из тех, что сторож умеет выключать (База Postgres, Функции, Blob Hot/Cool; Key Vault, реестр образов, очередь — только ❗, не годятся для пробы) → сообщение «⛔ Остановка по вашей кнопке …», строка в `ostanovki.log` и в ХОД;
+вернуть: «▶️ сервис» (вступит через 15 минут) и, если нужно, поднять ресурс вручную — сторож ресурсы НЕ запускает. CPU-машина после остановки включается вручную (Azure → remlab-cpu1 → Start); «▶️ Обычные машины» только снова разрешает заказы.
+Откат: «↩️ Выключить боевую остановку» в боте (сразу) → сторож снова только читает; `systemctl --user disable --now remlab-ostanovki-v-hod.timer`; прежний код из `~/remlab-logs/_k-ubore/`.
+
 ## Блок 3 — директор теряет доступ (сразу после блока 1, ДО токена и ключа Azure; слово владельца)
 Цель владельца (TG 4741/4742): директор и агенты не читают токен и ключ сторожа. Файлы и так 400/600 у `remlab-guard`; остаётся одно —
 **широкий `sudo` у учёток директора**: с `(ALL) ALL` любой файл читается через `sudo cat`, и никакие права файлов этого не закрывают

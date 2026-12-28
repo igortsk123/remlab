@@ -298,6 +298,7 @@ def _snimok(az, sub, grupa, now, videl):
         if tip == 'openai' and str(x.get('kind') or '').lower() in ('formrecognizer', 'documentintelligence'):
             tip = 'docint'                                   # Document Intelligence — не OpenAI: развёртываний нет, свой потолок
         r = dict(id=id_, tip=tip, nomer=nomer_metki((x.get('tags') or {}).get('remlab-servis')), teg_job=(x.get('tags') or {}).get('job'), teg_servis=(x.get('tags') or {}).get('remlab-servis'),
+                 zashchita=any(str(k_).lower() == 'remlab-zashchita' for k_ in (x.get('tags') or {})),     # Z182-n3: метка «не гасить никогда» (прод-сайт и всё, что владелец защитил)
                  teg_do=(x.get('tags') or {}).get('remlab-do'),
                  rabotaet=False, loc=x.get('location'))
         if tip == 'vm':
@@ -745,6 +746,12 @@ class Ispolnitel:
             return self.az.zapis('POST', f"{i}/stop?api-version={API['job']}")
         sts = [self.az.zapis('DELETE', f"{d}?api-version={API['oai']}") for d in r.get('razv', []) if d.lower().startswith(i.lower() + '/deployments/') and self.svoj(d)]
         return next((s for s in sts if s not in (200, 202, 204, 404)), sts[0] if sts else 204)
+
+    def ostanovit_cpu(self, r):
+        """Z182-n3: освободить CPU-машину (deallocate, не удаление; диск остаётся). Только свою машину группы; код ответа Azure или Oshibka."""
+        if r.get('tip') != 'vm' or not self.svoj(r['id']):
+            raise Oshibka('не своя машина')
+        return self.az.zapis('POST', f"{r['id']}/deallocate?api-version={API['vm']}")
 
     def dejstvie_servisa(self, r):
         """Что сделать с ресурсом сервиса: (слово, метод, адрес, тело) или None. Решает номер метки И тип ресурса; не сошлись — None (ничего не делаем)."""

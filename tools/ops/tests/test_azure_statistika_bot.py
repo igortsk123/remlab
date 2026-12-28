@@ -84,7 +84,7 @@ def test_ostanovit_servis_ot_knopki_do_zapisi(tmp_path):
     b, pf, _zh = T.bot_porogi(tmp_path, mir)
     b.obrabotat(T.cb('ostanovit'))
     ds = [k['callback_data'] for r in T.ekran_knopki(mir) for k in r]
-    assert {'sv:gpt', 'sv:cpu', 'stop', 'menu'} <= set(ds) and len(ds) == 13 + 2 and 'Остановленных сервисов нет' in T.ekran(mir)
+    assert {'sv:gpt', 'sv:cpu', 'stop', 'menu'} <= set(ds) and len(ds) == 13 + 2 + 1 and 'fl:boevoj_ostanovka' in ds and 'fl:cpu_vo_progon' not in ds and 'Остановленных сервисов нет' in T.ekran(mir)
     b.obrabotat(T.cb('sv:gpt', n=2))
     assert 'Остановить: Сервис «GPT»' in T.ekran(mir) and _vkl(pf) == {}                  # вопрос показан, файл ещё не тронут
     tok = T.zapros_id(mir)
@@ -197,3 +197,89 @@ def test_salad_api_ne_prochitan_ne_nol(tmp_path, monkeypatch):
     b, _ = T.bot(tmp_path, mir)
     b.obrabotat(T.upd('/statistika'))
     assert 'API Salad не прочитан' in T.otvety(mir)[-1]
+
+
+# ── Z182-n3: флаги «боевая остановка» и «CPU во время прогона» ──
+def _porogi_i_puls(tmp_path, mir, **puls):
+    pf_dir = tmp_path / 'porogi-dir'
+    pf_dir.mkdir(exist_ok=True)
+    pf = pf_dir / 'porogi.json'
+    pf.write_text(json.dumps(PG.PO_UMOLCHANIYU))
+    b, _ = T.bot(tmp_path, mir, porogi_file=str(pf), porogi_log=str(tmp_path / 'porogi-pravki.log'), puls_file=str(T.puls_fajl(tmp_path, **puls)))
+    return b, pf
+
+
+def _flag(pf, k):
+    return json.loads(pf.read_text()).get(k)
+
+
+def test_boevaya_ostanovka_vklyuchaetsya_srazu_posle_podtverzhdeniya_i_otkatyvaetsya(tmp_path):
+    mir = T.Mir()
+    b, pf = _porogi_i_puls(tmp_path, mir)
+    b.obrabotat(T.cb('ostanovit'))
+    assert 'fl:boevoj_ostanovka' in [k['callback_data'] for r in T.ekran_knopki(mir) for k in r] and 'Включить боевую остановку' in ' '.join(k['text'] for r in T.ekran_knopki(mir) for k in r)
+    assert 'только читает' in T.ekran(mir) and 'Включить боевую остановку' in T.ekran(mir)
+    b.obrabotat(T.cb('fl:boevoj_ostanovka', n=2))
+    assert 'Боевая остановка сервисов: включить?' in T.ekran(mir) and 'НАСТОЯЩИМИ' in T.ekran(mir) and 'Вступит сразу' in T.ekran(mir) and _flag(pf, 'boevoj_ostanovka') is None
+    b.obrabotat(T.cb('pg_da:' + T.zapros_id(mir), n=3))
+    assert _flag(pf, 'boevoj_ostanovka') is True and 'теперь включено' in T.ekran(mir)             # без 15 минут ожидания: это не ослабление
+    assert PG.proverit(json.loads(pf.read_text())) == [] and PG.boevoj_ostanovka(json.loads(pf.read_text()))
+    b.obrabotat(T.cb('fl:boevoj_ostanovka', n=4))                                                    # откат тем же путём
+    assert 'выключить' in T.ekran(mir)
+    b.obrabotat(T.cb('pg_da:' + T.zapros_id(mir), n=5))
+    assert _flag(pf, 'boevoj_ostanovka') is False and 'Сторож снова только читает' in T.ekran(mir)
+    assert [m for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []
+
+
+def test_ekran_ostanovki_govorit_pravdu_pro_boevoj_rezhim_po_pulsu(tmp_path):
+    mir = T.Mir()
+    b, pf = _porogi_i_puls(tmp_path, mir, ostanovki='boevye')
+    p = json.loads(pf.read_text())
+    p['boevoj_ostanovka'] = True
+    pf.write_text(json.dumps(p))
+    b.obrabotat(T.cb('ostanovit'))
+    t = T.ekran(mir)
+    assert 'Боевая остановка ВКЛЮЧЕНА' in t and 'Прод-сайт и закреплённая Salad не гасятся никогда' in t and 'только читает' not in t
+    assert 'Выключить боевую остановку' in ' '.join(k['text'] for r in T.ekran_knopki(mir) for k in r)
+    b.obrabotat(T.cb('sv:cpu', n=2))
+    assert 'остановит и то, что уже работает' in T.ekran(mir) and 'Всё равно остановить' in T.ekran(mir)
+
+
+def test_knopka_vse_ravno_ostanovit_cpu_tolko_kogda_storozh_zhdet_progon_i_cpu_ostanovlena(tmp_path):
+    mir = T.Mir()
+    b, pf = _porogi_i_puls(tmp_path, mir, ostanovki='boevye', progon_zhdet={'resurs': 'remlab-cpu1', 'cpu_pct': 40.0})
+    b.obrabotat(T.cb('ostanovit'))
+    assert 'fl:cpu_vo_progon' not in [k['callback_data'] for r in T.ekran_knopki(mir) for k in r]    # CPU не остановлена кнопкой — «всё равно» не нужно
+    p = json.loads(pf.read_text())
+    p['servisy_vkl'] = {'cpu': False}
+    pf.write_text(json.dumps(p))
+    b.obrabotat(T.cb('ostanovit', n=2))
+    assert 'fl:cpu_vo_progon' in [k['callback_data'] for r in T.ekran_knopki(mir) for k in r] and 'идёт прогон' in T.ekran(mir)
+    b.obrabotat(T.cb('fl:cpu_vo_progon', n=3))
+    assert 'посреди прогона' in T.ekran(mir)
+    b.obrabotat(T.cb('pg_da:' + T.zapros_id(mir), n=4))
+    assert _flag(pf, 'cpu_vo_progon') is True
+    b.obrabotat(T.cb('ostanovit', n=5))
+    assert 'fl:cpu_vo_progon' not in [k['callback_data'] for r in T.ekran_knopki(mir) for k in r]    # разрешено — кнопку убираем
+
+
+def test_vklyuchenie_cpu_obratno_sbrasyvaet_slovo_pro_progon(tmp_path):
+    mir = T.Mir()
+    b, pf = _porogi_i_puls(tmp_path, mir)
+    p = json.loads(pf.read_text())
+    p.update(servisy_vkl={'cpu': False}, cpu_vo_progon=True)
+    pf.write_text(json.dumps(p))
+    b._primenit_porog(p, B.SERVIS_PREFIKS + 'cpu', False, True, posle_ozhidaniya=True)
+    r = json.loads(pf.read_text())
+    assert r['servisy_vkl'] == {'cpu': True} and 'cpu_vo_progon' not in r and PG.proverit(r) == []
+
+
+def test_flagi_ne_menyayutsya_cherez_set_i_pg(tmp_path):
+    mir = T.Mir()
+    b, pf = _porogi_i_puls(tmp_path, mir)
+    do = pf.read_text()
+    b.obrabotat(T.upd('/set boevoj_ostanovka 1'))
+    assert 'Как менять порог' in T.otvety(mir)[-1] and 'boevoj_ostanovka' not in T.otvety(mir)[-1] and pf.read_text() == do
+    for dannye in ('pg:boevoj_ostanovka', 'pg:cpu_vo_progon', 'fl:chto_to_drugoe', 'fl:'):
+        b.obrabotat(T.cb(dannye, n=7))
+    assert pf.read_text() == do
