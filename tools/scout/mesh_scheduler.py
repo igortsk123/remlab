@@ -33,6 +33,7 @@ from mesh_queue import PIPELINE_VERSION, db, q, passport_observe, passport_repor
 from render_strategy import asset_ready, base_role, strategy  # noqa: E402
 from mesh_ready import revision_current_sql  # noqa: E402
 import pool_gate as PG  # noqa: E402 — условие «обогащение актуально» (Z186)
+import deficit_style  # noqa: E402  (Z190: приоритет хвоста по дефициту, за выключателем)
 
 SETS = os.path.join(HERE, 'sets3.json')
 DAILY = int(os.environ.get('MESH_DAILY_BATCH', '10'))
@@ -129,10 +130,11 @@ def tiers() -> list[tuple[int, str, str]]:
         if role in bad and _needs_mesh(sku, role):
             take(3, sku, f'проблемная роль «{role}»')
 
-    # 4 — хвост
-    for sku, role in sorted(q_.items()):
-        if _needs_mesh(sku, role):
-            take(4, sku, 'общая очередь')
+    # 4 — хвост. Z190: где покупателю недостаёт больше моделей («город × стиль × тип»), тот товар раньше — ТОЛЬКО за выключателем
+    # `rules/deficit-style.json:vklyucheno` (по умолчанию false; включает директор/владелец); выключен или сбой — прежний порядок по SKU.
+    hvost = [(sku, role) for sku, role in sorted(q_.items()) if _needs_mesh(sku, role)]
+    for sku, role in deficit_style.uporyadochit_hvost(hvost):
+        take(4, sku, 'общая очередь')
     return out
 
 
