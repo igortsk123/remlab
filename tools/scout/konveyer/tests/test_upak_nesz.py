@@ -298,6 +298,47 @@ def check_status_i_vybor_review(P):
     assert P.vybrat(v) == {'vybran': '200k', 'status': 'proshla', 'na_review': ['100k']}, 'лёгкий не измеренный не выбран вместо проверенного'
 
 
+def _priemka_sintetika(P, kadr_f):
+    """priemka() целиком без Chromium: съёмка и чтение кадров подменены синтетикой (kadr_f(tag, name) → RGBA); один вариант 100k."""
+    star_snyat, star_kadr = P.snyat, P.kadr
+    P.snyat = lambda rab, modeli, vidy, **kw: {'kamera': None, 'oshibki': []}
+    P.kadr = lambda rab, tag, name: kadr_f(tag, name)
+    try:
+        with remlab_tmp.tmpdir('upak-priemka-') as d:
+            open(os.path.join(d, 'syroj.glb'), 'wb').write(b'g' * 100)
+            open(os.path.join(d, 'szhatyj-100k.glb'), 'wb').write(b'z' * 50)
+            return P.priemka(os.path.join(d, 'syroj.glb'), d, rab=os.path.join(d, 'rab'))
+    finally:
+        P.snyat, P.kadr = star_snyat, star_kadr
+
+
+def check_priemka_review_celikom(P):
+    """a4 (приёмка n32): сборка варианта в priemka() — полоса тоньше окна SSIM на всех кадрах → вариант review, НЕ «все кадры прошли», vybor review, ничего не выбрано."""
+    def kadr_f(tag, name):
+        if name.startswith('krupno'):
+            k = np.zeros((P.KRUPNO, P.KRUPNO, 4), np.uint8)
+            k[..., :3] = 140
+            k[500:510, 500:540, 3] = 255
+            return k
+        return _polosa(10, 40)
+    res = _priemka_sintetika(P, kadr_f)
+    v = res['varianty']['100k']
+    assert v['status'] == 'review' and v['vse_kadry_prochli'] is False, ('не измеренный вариант — не «прошёл»', v['status'], v['vse_kadry_prochli'])
+    assert v['ne_izmereno_kadry'] and all(x.endswith(':ssim') for x in v['ne_izmereno_kadry']) and v['plohie_kadry'] == [], v['ne_izmereno_kadry'][:4]
+    assert v['tonkie_detali'] == {'iou_maski_min': 1.0, 'kadry_nizhe_poroga': []}, v['tonkie_detali']
+    assert res['vybor'] == {'vybran': None, 'status': 'review', 'na_review': ['100k']}, res['vybor']
+
+
+def check_priemka_ok_celikom(P):
+    """Контроль: тот же путь, предмет — круг (все мерки измерены, кадры одинаковые) → ok, выбран 100k."""
+    def kadr_f(tag, name):
+        return _kadr(P.KRUPNO) if name.startswith('krupno') else _kadr()
+    res = _priemka_sintetika(P, kadr_f)
+    v = res['varianty']['100k']
+    assert v['status'] == 'ok' and v['vse_kadry_prochli'] is True and not v['ne_izmereno_kadry'], (v['status'], v['ne_izmereno_kadry'][:4], v['plohie_kadry'][:4])
+    assert res['vybor'] == {'vybran': '100k', 'status': 'proshla'}, res['vybor']
+
+
 def check_okno_i_goryachee(P):
     y0, y1, x0, x1 = P.okno(5, 2040, 2048)
     assert (y0, x1) == (0, 2048) and y1 - y0 == 1024 and x1 - x0 == 1024, 'окно целиком внутри кадра'
@@ -320,7 +361,7 @@ def check_pyatno_size(P):
 PROVERKI_U = [check_komanda, check_jpeg]
 PROVERKI_UT = [check_szhat_prostoj, check_lestnica, check_cvet_ne_trogaem, check_upakovat_review]
 PROVERKI_P = [check_deltae, check_merka_odinakovye, check_merka_pyatno, check_merka_cvet_i_kontur, check_vybor, check_okno_i_goryachee, check_pyatno_size,
-              check_ne_izmereno_ssim, check_ne_izmereno_tonkij, check_ocenit_nan, check_status_i_vybor_review]
+              check_ne_izmereno_ssim, check_ne_izmereno_tonkij, check_ocenit_nan, check_status_i_vybor_review, check_priemka_review_celikom, check_priemka_ok_celikom]
 
 MUTANTY_U = [
     ("KLJUCHI = ['-cc', '-sv', '-slb', '-se', '0.0015', '-vp', '14', '-vt', '16', '-vn', '12']", "KLJUCHI = ['-cc', '-sv', '-se', '0.0015', '-vp', '14', '-vt', '12', '-vn', '12']"),
@@ -348,6 +389,9 @@ MUTANTY_P = [
     ("    return STATUS_NE if STATUS_NE in st or not kadry else (STATUS_REVIEW if STATUS_REVIEW in st else STATUS_OK)", "    return STATUS_NE if STATUS_NE in st or not kadry else STATUS_OK"),
     ("        return {'vybran': None, 'status': STATUS_REVIEW if na_review else 'ne_proshla', **dop}", "        return {'vybran': None, 'status': 'ne_proshla', **dop}"),
     ("    r['tonkie_detali'] = dict(iou_maski=round(iou, 5), porog=P['iou'], status=STATUS_OK if iou >= P['iou'] else STATUS_NE)", "    r['tonkie_detali'] = dict(iou_maski=round(iou, 5), porog=P['iou'], status=STATUS_OK)"),
+    # a4 (приёмка n32): сборка варианта в priemka() — review не должен стать «все кадры прошли»
+    ("vse_kadry_prochli=st == STATUS_OK", "vse_kadry_prochli=st != STATUS_NE"),
+    ("        st = status_varianta(kadry)", "        st = STATUS_OK if all(c['prochla'] or c.get('status') == STATUS_REVIEW for c in kadry.values()) else STATUS_NE"),
     ("    return {'vybran': min(proshli)[2], 'status': 'proshla', **dop}", "    return {'vybran': min((v['bajt'], k) for k, v in varianty.items())[1], 'status': 'proshla', **dop}"),
     ("    y0 = int(min(max(cy - okno_px // 2, 0), razmer - okno_px))", "    y0 = int(max(cy - okno_px // 2, 0))"),
     ("    cy, cx = np.unravel_index(int(np.argmax(sm)), sm.shape)", "    cy, cx = np.unravel_index(int(np.argmin(sm)), sm.shape)"),
