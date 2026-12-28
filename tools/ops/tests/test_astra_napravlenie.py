@@ -67,7 +67,7 @@ def mir(tmp_path):
     for imya, tekst in (('zadachi.tsv', ZADACHI), ('glavnye-zadachi.txt', SHAPKA), ('slova-uchet.txt', SLOVA)):
         (tmp_path / imya).write_text(tekst, encoding='utf-8')
     env = dict(os.environ, ASTRA_D=str(d), ASTRA_ENVF=str(envf), ASTRA_KONTEKST=str(kont), ASTRA_PAPKI=str(papki), HOME=str(tmp_path),
-               ASTRA_ZADACHI=str(tmp_path / 'zadachi.tsv'), ASTRA_SHAPKA=str(tmp_path / 'glavnye-zadachi.txt'), ASTRA_SLOVA=str(tmp_path / 'slova-uchet.txt'))
+               ASTRA_ZADACHI=str(tmp_path / 'zadachi.tsv'), ASTRA_SHAPKA=str(tmp_path / 'glavnye-zadachi.txt'), ASTRA_SLOVA=str(tmp_path / 'slova-uchet.txt'), ASTRA_DELENIE='')
     return dict(d=d, kont=kont, v=v, papki=papki, env=env, tmp=tmp_path)
 
 
@@ -148,7 +148,7 @@ def test_papka_po_umolchaniyu_i_plohoj_nomer(mir):
     assert zapusk(mir, '5', str(mir['v'])).returncode == 0
     papki = list((mir['papki'] / 'astra-napr5').iterdir())
     assert len(papki) == 1 and re.fullmatch(r'\d{4}-\d{4}', papki[0].name) and (papki[0] / 'otvet.md').is_file()
-    for plohoj in ('0', '12', 'x'):
+    for plohoj in ('10', '12', 'x'):
         r = zapusk(mir, plohoj, str(mir['v']))
         assert r.returncode == 1 and 'использование' in r.stderr
     assert zapusk(mir, '1', str(mir['tmp'] / 'net-takogo.md')).returncode == 1

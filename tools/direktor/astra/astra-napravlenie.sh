@@ -1,6 +1,6 @@
 #!/bin/bash
 # Z180-n1 (TG 7616/7617): вопрос советнику Astra по НАПРАВЛЕНИЮ N — у каждого направления своя постоянная сессия «napr<N>» (помнит только своё).
-# Использование:  astra-napravlenie.sh [--proba] <N 1..9> <файл-вопроса.md> [папка-результата]
+# Использование:  astra-napravlenie.sh [--proba] <N 0..9; 0 — общая сессия директора> <файл-вопроса.md> [папка-результата]
 #   сессия:   napr<N> — id в <codex-azure>/sessii/napr<N>.id (astra-codex.py: первый вызов создаёт, дальше `codex exec resume`)
 #   замок:    свой на направление — <codex-azure>/.zamok-napr<N>; разные N идут одновременно, второй вопрос того же N — «СТОП» (не ждёт).
 #             Общий замок .zamok (sprosit-astra.sh) НЕ берётся и не мешает. Деньги — прежние: общий суточный/месячный потолок и ворота GPT
@@ -17,11 +17,11 @@ D=${ASTRA_D:-/home/pakar/remlab-logs/T-20261224-ad2-astra/codex-azure}
 ENVF=${ASTRA_ENVF:-/home/pakar/.config/remlab-azure/azure.env}
 KONT=${ASTRA_KONTEKST:-$D/kontekst}
 PY=${ASTRA_PY:-python3}
-usage() { echo "использование: astra-napravlenie.sh [--proba] <N 1..9> <файл-вопроса.md> [папка-результата]" >&2; exit 1; }
+usage() { echo "использование: astra-napravlenie.sh [--proba] <N 0..9; 0 — общая сессия директора> <файл-вопроса.md> [папка-результата]" >&2; exit 1; }
 PROBA=0
 [ "${1:-}" = --proba ] && { PROBA=1; shift; }
 N=${1:-}; V=${2:-}
-[[ "$N" =~ ^[1-9]$ ]] || usage
+[[ "$N" =~ ^[0-9]$ ]] || usage
 [ -n "$V" ] && [ -f "$V" ] || { echo "нет файла вопроса: ${V:-<не указан>}" >&2; usage; }
 V=$(readlink -f "$V")
 SESS=napr$N
@@ -56,7 +56,8 @@ mkdir -p "$OUT" || exit 1
 Q=$OUT/vopros.md
 if [ "$PERVYJ" = 1 ]; then
   if [ ! -s "$KF" ]; then
-    ASTRA_KARTOCHKI=${ASTRA_KARTOCHKI:-$HOME/.local/share/remlab/napravleniya} $PY -I "$HERE/kontekst_napravleniya.py" "$N" --vyhod "$KF" || { echo "СТОП: контекст направления $N не собран"; exit 1; }
+    DEL=${ASTRA_DELENIE-$HERE/delenie-astra-1228.tsv}; DELARG=(); [ -n "$DEL" ] && DELARG=(--delenie "$DEL")
+    ASTRA_KARTOCHKI=${ASTRA_KARTOCHKI:-$HOME/.local/share/remlab/napravleniya} $PY -I "$HERE/kontekst_napravleniya.py" "$N" "${DELARG[@]}" --vyhod "$KF" || { echo "СТОП: контекст направления $N не собран"; exit 1; }
   fi
   { cat "$KF"; printf '\n\n---\n## Вопрос\n\n'; cat "$V"; } > "$Q" || exit 1
   echo "первый вопрос направления $N: контекст вставлен из $KF"

@@ -82,3 +82,19 @@ def test_kontekst_po_delenyu_beret_zadachi_iz_tablicy():
     assert 'Слова владельца' not in t
     with pytest.raises(ValueError):
         K.sobrat(5, ZAD, '', '', '', d)
+
+
+def test_obshchaya_sessiya_direktora_znaet_vse_napravleniya():
+    d = DL.chitat(TSV)
+    t = K.sobrat(0, ZAD, '', '', '', d, 'СКВОЗНЫЕ', 'КАРТОЧКА-ОБЩАЯ', bez_slov=True)
+    assert '№1 Альфа' in t and '№2 Бета' in t and 'СКВОЗНЫЕ' in t and 'КАРТОЧКА-ОБЩАЯ' in t
+    with pytest.raises(ValueError):
+        K.sobrat(0, ZAD, '', '', '')                      # без деления общей сессии не собрать
+
+
+def test_nazvaniya_i_nomera_tem_gruppy_sovpadayut_s_delenijem():
+    """Названия направлений в делении = названия тем группы (gruppa-temy.tsv, 28.12); файл темы — рядом, если есть."""
+    d = DL.chitat(open(os.path.join(ASTRA, 'delenie-astra-1228.tsv'), encoding='utf-8').read())
+    assert [x['n'] for x in d] == [1, 2, 3, 4, 5, 6, 7]
+    assert {x['n']: x['nazv'] for x in d}[7] == 'Конвейер товаров' and {x['n']: x['nazv'] for x in d}[5] == 'Новый try'
+    assert {'Z136', 'Z142'} == set(next(x for x in d if x['n'] == 7)['z'])
