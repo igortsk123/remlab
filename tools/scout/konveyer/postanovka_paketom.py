@@ -132,8 +132,9 @@ def odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K, shagi=('forma',)):
         if any(v not in fayly for v in sh['vhod']):
             break                                                  # предыдущий шаг файла не отдал
         rj = put_rezultata(d, shag)
+        vs = None if sh.get('versiya') is None else str(sh['versiya'])     # версия шага графа: сменилась — шаг заново (Z167-n2: upak v2 — нормали, 4096/q92)
         s_vh = sha(fayly[glavnyj])
-        if gotov(rj, s_vh):
+        if gotov(rj, s_vh, vs):
             z = json.load(open(rj, encoding='utf-8'))
             if not z.get('vyhod') or os.path.isfile(z['vyhod']):
                 fayly.update({k: v for k, v in (z.get('vyhod_vse') or {GLAVNYJ_VYHOD[shag]: z.get('vyhod')}).items() if v and os.path.isfile(v)})
@@ -147,7 +148,7 @@ def odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K, shagi=('forma',)):
             rez = K.Rezultat(status='ne_provereno', prichina=f'шаг упал: {type(e).__name__}: {str(e)[:200]}')
         vse = {k: v for k, v in (rez.vyhod or {}).items() if v and os.path.isfile(v)}
         vyh = vse.get(GLAVNYJ_VYHOD[shag])
-        z = dict(id=iid, nomer=nomer, shag=shag, modul=sh['modul'], graf=imya_grafa, versiya_koda=vk, vhod=fayly[glavnyj], sha_vhoda=s_vh, foto=foto,
+        z = dict(id=iid, nomer=nomer, shag=shag, modul=sh['modul'], graf=imya_grafa, versiya_koda=vk, versiya_shaga=vs, vhod=fayly[glavnyj], sha_vhoda=s_vh, foto=foto,
                  status=rez.status, prichina=rez.prichina, chisla=rez.chisla, vyhod=vyh, vyhod_vse=vse,
                  sha_vyhoda=sha(vyh) if vyh else None, vremya_s=round(time.time() - t0, 1))
         zapisat_atomno(rj, z)
@@ -156,10 +157,11 @@ def odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K, shagi=('forma',)):
     return novye or None
 
 
-def gotov(rj, s_vh):
+def gotov(rj, s_vh, versiya=None):
     """Есть целый rezultat.json того же входа. Недописанный/битый (машину остановили на записи) — не готов: считаем заново."""
     try:
-        return json.load(open(rj, encoding='utf-8')).get('sha_vhoda') == s_vh
+        z = json.load(open(rj, encoding='utf-8'))
+        return z.get('sha_vhoda') == s_vh and (versiya is None or z.get('versiya_shaga', versiya) == versiya)   # запись до 27.12 без версии — как была
     except (OSError, ValueError, AttributeError):
         return False
 

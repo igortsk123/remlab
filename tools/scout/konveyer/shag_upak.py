@@ -444,6 +444,15 @@ def run(tovar, kontekst=None):
             return K.ne_provereno(f'не вышло поставить по размеру карточки: {type(e).__name__}: {str(e)[:160]}')
         if not vhod:
             return K.ne_provereno(pochemu)
+        po_kartochke = vhod != src
+        dop = getattr(kontekst, 'dop', None) or {}
+        nm = None
+        if dop.get('upak_normali_izlom'):                        # Z167-n2: сглаженные нормали до сжатия (у сетки TRELLIS их нет — плоские грани «царапинами»)
+            from . import normali as NM  # noqa: PLC0415
+            b, nm = NM.dobavit(open(vhod, 'rb').read(), float(dop['upak_normali_izlom']))
+            if nm['dobavleno']:
+                vhod = os.path.join(td, 'normali.glb')
+                open(vhod, 'wb').write(b)
         kontrol = _kontrol_vhoda(vhod)                                   # sha и длинная сторона входа упаковки — для обязательного QA в конце (materialy_modul.qa_glb)
         if kak_nesz(kontekst):
             from . import upak_kak_nesz as UN  # noqa: PLC0415
@@ -451,7 +460,9 @@ def run(tovar, kontekst=None):
         else:
             r = upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
         kontrol['sha_posle'] = _sha_ili_none(vhod)
-        if vhod != src:
+        if nm is not None:
+            r['chisla']['normali'] = nm
+        if po_kartochke:
             r['chisla']['поставлена_по_карточке'] = True
             if razmer := razmer_v_fajle(vhod):
                 r['chisla']['razmer_mcp'] = razmer               # подпись на странице

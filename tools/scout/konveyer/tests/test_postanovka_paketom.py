@@ -205,6 +205,30 @@ def test_zapis_s_chuzhim_putem_shag_zanovo(tmp_path):
     assert [s[0] for s in sob] == ['forma', 'cvet', 'upak'] and (out / 'm_0' / 'rezultat-upak.json').exists()
 
 
+def test_versiya_shaga_smenilas_shag_zanovo(tmp_path):
+    """Z167-n2: upak v2 (нормали, 4096/q92) — записи upak v1 на тех же входах не «готовы»: upak заново, forma и cvet — нет.
+    Запись без версии (до 27.12) — как была."""
+    import copy
+    stroki, sob = _vhody(tmp_path, 1), []
+    out = tmp_path / 'o'
+    sh = ('forma', 'cvet', 'upak')
+    c1 = copy.deepcopy(CFG3)
+    c1['shagi']['upak']['versiya'] = '1'
+    PP.progon(stroki, str(out), c1, 'g', 'v', _cepochka(sob), K, svobodno=lambda: 9.0, shagi=sh, **TIHO)
+    assert json.load(open(out / 'm_0' / 'rezultat-upak.json', encoding='utf-8'))['versiya_shaga'] == '1'
+    c2 = copy.deepcopy(c1)
+    c2['shagi']['upak']['versiya'] = '2'
+    sob.clear()
+    assert PP.progon(stroki, str(out), c2, 'g', 'v', _cepochka(sob), K, svobodno=lambda: 9.0, shagi=sh, **TIHO) == 1
+    assert [s[0] for s in sob] == ['upak']
+    rj = out / 'm_0' / 'rezultat-upak.json'
+    z = json.load(open(rj, encoding='utf-8'))
+    z.pop('versiya_shaga')
+    rj.write_text(json.dumps(z), encoding='utf-8')
+    sob.clear()
+    assert PP.progon(stroki, str(out), c2, 'g', 'v', _cepochka(sob), K, svobodno=lambda: 9.0, shagi=sh, **TIHO) == 0 and sob == []
+
+
 def test_cvet_ne_otdal_fayl_upak_ne_idyot(tmp_path):
     stroki, sob = _vhody(tmp_path, 1), []
     PP.progon(stroki, str(tmp_path / 'o'), CFG3, 'g', 'v', _cepochka(sob, cvet_otdaet=False), K, svobodno=lambda: 9.0, shagi=('forma', 'cvet', 'upak'), **TIHO)
