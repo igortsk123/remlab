@@ -9,6 +9,11 @@
                                    машине менеджера; окна нет — менеджер поднимается (промпт menedzher-N.txt + это сообщение).
   napr-prijom   N [--queue]        принимает сообщение со стандартного ввода НА машине менеджера (зовёт napr-otpravit по ssh).
   napr-otvet    N файл             менеджер → владелец, с меткой направления первой строкой (через napr-bot-send на router).
+  napr-prinyal  N k                менеджер отмечает приём сообщения №k (команда стоит в конце сообщения директора); napr-otpravit ждёт отметку
+                                   NAPR_ACK_WAIT с (180) и без неё выходит с кодом 17 «приём не подтверждён»; napr-neprinyatye [N] — список таких сообщений.
+  napr-marshrut --thread T --msg ID [--chat C] [--ot КТО] [--vlozhenie П] файл   сообщение владельца из темы группы → направление по gruppa-temy.tsv → napr-otpravit
+                                   с записью <состояние>/vhod-vladelca/<чат>_<№>.json ДО доставки; General/чужой чат/lichka → код 3 (остаётся директору);
+                                   повтор того же сообщения не дублируется; napr-marshrut --povtor — добить очередь, --spisok — что не принято.
   napr-nanyat [--proba] N машина имя бриф.md   ведущий направления N нанимает рабочего (Z180-n2): квота ≤ 2 живых на направление, на машине —
                                    память ≥ 1 ГБ, окно 5 ч < 80 %, неделя < 97 %; окно rab-<имя> в сессии рабочих (pakardev — rabochie, иначе work);
                                    след — nanyatye.tsv (состояние, вне git), строка в hod. Первая строка брифа: «[рабочий <имя> <машина>] Zn · …».
@@ -19,7 +24,7 @@
 квитанций AD2. Окружение для проб: NAPR_SELF, NAPR_SSH, NAPR_TMUX, NAPR_CLAUDE, NAPR_REESTR (sessii.tsv: N · машина · окно — в git), NAPR_STATE_DIR (состояние и поколение — вне git,
 по умолчанию ~/.local/state/remlab/napravleniya; метки — только napr_kartochka.METKI), NAPR_ZHURNAL, NAPR_VHOD, NAPR_PROMPT_DIR,
 NAPR_MEMINFO, NAPR_PROEKT, NAPR_PRIJOM_PUT, NAPR_BOT_PUT, NAPR_OTVET_KOM, NAPR_WAIT_BUSY, NAPR_PAUSE,
-найм: NAPR_NANYAT_PUT, NAPR_KVOTA, NAPR_LIMIT_CMD, NAPR_RAB_SESSIYA, NAPR_HOD, NAPR_MEM_MIN_MB.
+приём: NAPR_PRINYAL_PUT, NAPR_ACK_WAIT; маршрут: NAPR_GRUPPA_TEMY; найм: NAPR_NANYAT_PUT, NAPR_KVOTA, NAPR_LIMIT_CMD, NAPR_RAB_SESSIYA, NAPR_HOD, NAPR_MEM_MIN_MB.
 Коды napr-otpravit/napr-prijom: 0 доставлено; 2 неверный вызов/нет направления; 10 нет промпта менеджера; 11 менеджер занят;
 12 вставка не отправлена; 13 в окне диалог; 14 нет памяти для подъёма; 15 менеджер не поднялся; 20 нет связи с машиной."""
 import hashlib
@@ -37,6 +42,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MASHINY = {'pakardev': 'pakar@192.168.0.44', 'algor': 'algor@192.168.0.33', 'router': 'common@192.168.0.195', 'common': 'common@192.168.0.45'}   # common — Z180-n2 (ведущие 1/3/5/7); с router — только через pakardev (прямого ssh нет)
 PROEKT = '/home/pakar/igor/remlab'
 PRIJOM_PUT = PROEKT + '/tools/direktor/napravleniya/napr-prijom'
+PRINYAL_PUT = PROEKT + '/tools/direktor/napravleniya/napr-prinyal'
+STATE_UMOLCH = '~/.local/state/remlab/napravleniya'         # состояние вне git (на каждой машине своё)
 BOT_PUT = '"$HOME/.local/bin/napr-bot-send"'
 OTVET_KOM = 'python3 ' + PROEKT + '/tools/direktor/napravleniya/napr-otvet'
 MODEL = 'claude-sonnet-5-5'
@@ -71,7 +78,7 @@ def reestr_put():
 
 
 def sostoyanie_put():
-    return os.path.join(okr('NAPR_STATE_DIR', os.path.expanduser('~/.local/state/remlab/napravleniya')), 'sostoyanie.tsv')
+    return os.path.join(okr('NAPR_STATE_DIR', os.path.expanduser(STATE_UMOLCH)), 'sostoyanie.tsv')
 
 
 def metka_napravleniya(n):
@@ -242,7 +249,8 @@ def cmd_otpravit(args):
         return 2
     k = nomer_soobscheniya(n)
     soobschenie = (f'[директор → {r["metka"]} · №{k}]\n{t}\n\n'
-                   f'(ответ владельцу — только так: {okr("NAPR_OTVET_KOM", OTVET_KOM)} {n} <файл с текстом>)')
+                   f'(ответ владельцу — только так: {okr("NAPR_OTVET_KOM", OTVET_KOM)} {n} <файл с текстом>)\n'
+                   f'(ПЕРВЫМ ДЕЛОМ, до работы, подтверди приём №{k}: python3 {okr("NAPR_PRINYAL_PUT", PRINYAL_PUT)} {n} {k})')
     komanda = f'python3 {shlex.quote(okr("NAPR_PRIJOM_PUT", PRIJOM_PUT))} {n}' + (' --queue' if queue else '')
     rc, out, err = zapusk(r['mashina'], komanda, soobschenie)
     podnyat = 'NAPR-ITOG podnyat' in out
@@ -256,10 +264,20 @@ def cmd_otpravit(args):
         except OSError as e:
             print(f'внимание: реестр не обновлён ({e.strerror})', file=sys.stderr)
         print(f'доставлено: {r["metka"]} №{k}' + (' (менеджер поднят заново)' if podnyat else ''))
-        return 0
+        zhdat = int(okr('NAPR_ACK_WAIT', '180'))
+        if zhdat < 0:                                      # -1 — приём не проверять (только для проб и разовых случаев; по умолчанию проверяется)
+            return 0
+        if prinyato_li(r['mashina'], n, k, zhdat):
+            zhurnal_bezopasno(n, {'kto': f'menedzher-{n}', 'kuda': 'direktor', 'k': k, 'itog': 'prinyato'})
+            print(f'приём подтверждён менеджером: №{k}')
+            return 0
+        zhurnal_bezopasno(n, {'kto': 'napr', 'kuda': 'direktor', 'k': k, 'itog': 'ne-podtverzhdeno', 'zhdali_s': zhdat})
+        print(f'ПРИЁМ №{k} НЕ ПОДТВЕРЖДЁН: окно получило текст, но менеджер за {zhdat} с не отметил приём — не считать прочитанным; '
+              f'повторять не надо, смотри `napr-neprinyatye`', file=sys.stderr)
+        return 17
     prichiny = {10: 'нет промпта менеджера (menedzher-N.txt)', 11: 'менеджер занят — повторить позже или с --queue',
                 12: 'вставка не отправлена', 13: 'в окне менеджера диалог Claude — нужен человек', 14: 'не хватает памяти для подъёма',
-                15: 'менеджер не поднялся', 20: 'нет связи с машиной ' + r['mashina']}
+                15: 'менеджер не поднялся', 17: 'приём не подтверждён менеджером', 20: 'нет связи с машиной ' + r['mashina']}
     print(f'НЕ доставлено ({r["metka"]}): {prichiny.get(rc, "код " + str(rc))}', file=sys.stderr)
     if err.strip():
         print(err.strip()[-400:], file=sys.stderr)
@@ -401,6 +419,81 @@ def cmd_prijom(args):
     if rc == 0:
         print('NAPR-ITOG dostavleno')
     return rc
+
+
+# ───────────────────────────── подтверждение приёма конкретного сообщения (Z180-n2, приёмка Astra P1) ─────────────────────────────
+# Окно и «занят» не доказывают, что менеджер прочёл именно это сообщение: в конце каждого сообщения стоит команда napr-prinyal N k,
+# менеджер выполняет её первым делом, она пишет строку «k · время» в prinyato-N.tsv НА его машине. Отправитель после вставки ждёт эту строку.
+def prinyato_lokalno(n):
+    return os.path.join(os.path.dirname(sostoyanie_put()), f'prinyato-{n}.tsv')
+
+
+def prinyato_udalyonno(n):
+    """Путь prinyato-N.tsv для команды на машине менеджера (домашняя папка — ЕЁ, не отправителя)."""
+    p = okr('NAPR_STATE_DIR', STATE_UMOLCH).rstrip('/') + f'/prinyato-{n}.tsv'
+    return '"$HOME"' + shlex.quote(p[1:]) if p.startswith('~') else shlex.quote(p)
+
+
+def prinyatye(mashina, n):
+    """→ (множество принятых №, связь есть)."""
+    rc, out, _ = zapusk(mashina, f'cut -f1 {prinyato_udalyonno(n)} 2>/dev/null; true', taimaut=60)
+    return (set(out.split()) if rc == 0 else set()), rc == 0
+
+
+def prinyato_li(mashina, n, k, zhdat):
+    for popytka in range(zhdat // 5 + 1):
+        if popytka:
+            pauza(5)
+        if str(k) in prinyatye(mashina, n)[0]:
+            return True
+    return False
+
+
+def cmd_prinyal(args):
+    """napr-prinyal N k — менеджер отмечает, что прочёл сообщение №k директора (запускается НА машине менеджера)."""
+    if len(args) != 2 or not args[0].isdigit() or not args[1].isdigit():
+        print('использование: napr-prinyal N k', file=sys.stderr)
+        return 2
+    put = prinyato_lokalno(args[0])
+    try:
+        os.makedirs(os.path.dirname(put), exist_ok=True)
+        with open(put, 'a', encoding='utf-8') as f:
+            f.write(f'{args[1]}\t{seychas()}\n')
+    except OSError as e:
+        print(f'приём не записан: {e.strerror}', file=sys.stderr)
+        return 1
+    print(f'принято №{args[1]} (направление {args[0]})')
+    return 0
+
+
+def cmd_neprinyatye(args):
+    """napr-neprinyatye [N] — сообщения директора, доставленные в окно, но не отмеченные менеджером (по журналу и prinyato-N.tsv машины)."""
+    nn = [a for a in args if a.isdigit()]
+    est = False
+    for r in reestr_chitat():
+        if nn and r['n'] not in nn:
+            continue
+        dostavleno, prinyato = {}, set()
+        try:
+            for ln in open(zhurnal_put(r['n']), encoding='utf-8'):
+                try:
+                    z = json.loads(ln)
+                except ValueError:
+                    continue
+                if z.get('kto') == 'direktor' and z.get('itog') == 'dostavleno':
+                    dostavleno[str(z.get('k'))] = z.get('t', '')
+                elif z.get('itog') == 'prinyato':
+                    prinyato.add(str(z.get('k')))
+        except OSError:
+            continue
+        udalyonnye, svyaz = prinyatye(r['mashina'], r['n'])
+        for k, t in dostavleno.items():
+            if k not in prinyato and k not in udalyonnye:
+                est = True
+                print(f'{r["metka"]} №{k} — доставлено {t}, приём не подтверждён' + ('' if svyaz else ' (связи с машиной нет — не проверено)'))
+    if not est:
+        print('неподтверждённых нет')
+    return 0
 
 
 # ───────────────────────────── менеджер → владелец ─────────────────────────────
@@ -599,6 +692,161 @@ def cmd_nanyat(args):
     return 0
 
 
+# ───────────────────────────── авто-маршрут сообщения владельца из темы группы (Z180-n2, К4) ─────────────────────────────
+# Цепочка из приёмки Astra: сообщение Telegram (чат + № + тема) → постоянная запись → ведущий направления → отметка приёма → ответ в ту же тему.
+# Запись лежит в <состояние>/vhod-vladelca/<чат>_<№>.json ДО доставки; пока приём не отмечен, она остаётся в очереди (--povtor, --spisok).
+STATUSY_OTKRYTYE = ('ozhidaet', 'bez-priema')
+
+
+def gruppa_chitat():
+    """gruppa-temy.tsv → dict(rezhim, chat_id, temy={thread: N}); файла нет — режим lichka."""
+    put = os.path.expanduser(okr('NAPR_GRUPPA_TEMY', '~/.local/state/remlab/gruppa-temy.tsv'))
+    g = dict(rezhim='lichka', chat_id='', temy={})
+    try:
+        for ln in open(put, encoding='utf-8'):
+            ln = ln.rstrip('\n')
+            if ln.startswith('#'):
+                k, _, v = ln[1:].strip().partition('\t')
+                if k.strip() == 'rezhim':
+                    g['rezhim'] = v.strip()
+                elif k.strip() == 'chat_id':
+                    g['chat_id'] = v.strip()
+                continue
+            p = ln.split('\t')
+            if len(p) >= 2 and p[0].isdigit() and p[1].lstrip('-').isdigit():
+                g['temy'][p[1]] = p[0]
+    except OSError:
+        pass
+    return g
+
+
+def vhod_papka():
+    return os.path.join(os.path.dirname(sostoyanie_put()), 'vhod-vladelca')
+
+
+def vhod_put(chat, msg):
+    return os.path.join(vhod_papka(), f'{chat}_{msg}.json'.replace('/', '_'))
+
+
+def vhod_chitat(put):
+    try:
+        return json.load(open(put, encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def vhod_zapisat(put, z):
+    os.makedirs(os.path.dirname(put), exist_ok=True)
+    tmp = put + f'.tmp{os.getpid()}'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(z, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, put)
+
+
+def dostavit_vhod(put, z, queue=False):
+    """Одна попытка: запись z → ведущему (napr-otpravit внутри). Обновляет файл записи. → код."""
+    n = z['n']
+    k = nomer_soobscheniya(n)
+    zagolovok = (f'[из Telegram: чат {z["chat"]}, сообщение {z["msg"]}, тема {z["thread"]}, от {z.get("ot") or "владелец"}, {z["vremya"]}]'
+                 f'\n(ответить владельцу — в ту же тему: napr-otvet {n} <файл>)')
+    vl = ''.join(f'\n📎 вложение: {v}' for v in z.get('vlozheniya') or [])
+    tmp = sohranit_vhod(n, f'{zagolovok}\n{z["tekst"]}{vl}', '-marshrut')
+    rc = cmd_otpravit([n, tmp] + (['--queue'] if queue else []))
+    z['popytok'] = z.get('popytok', 0) + 1
+    if rc == 0:
+        z.update(status='prinyato', k=k)
+    elif rc == 17:
+        z.update(status='bez-priema', k=k)
+    else:
+        z['status'], z['posledniy_kod'] = 'ozhidaet', rc
+    vhod_zapisat(put, z)
+    zhurnal_bezopasno(n, {'kto': 'marshrut', 'kuda': f'menedzher-{n}', 'chat': z['chat'], 'msg': z['msg'], 'thread': z['thread'], 'k': k, 'itog': z['status']})
+    return rc
+
+
+def proverit_priem(put, z):
+    """Запись уже доставлена, приём не отмечен: смотрим отметку менеджера (повторно НЕ отправляем). → код."""
+    r = reestr_stroka(z['n'])
+    if r and z.get('k') and str(z['k']) in prinyatye(r['mashina'], z['n'])[0]:
+        z['status'] = 'prinyato'
+        vhod_zapisat(put, z)
+        return 0
+    return 17
+
+
+def cmd_marshrut(args):
+    """napr-marshrut [--chat C] --thread T --msg ID [--ot КТО] [--vlozhenie ПУТЬ]... [--queue] файл | --povtor | --spisok."""
+    queue = '--queue' in args
+    args = [a for a in args if a != '--queue']
+    if args[:1] == ['--spisok']:
+        est = False
+        for imya in sorted(os.listdir(vhod_papka())) if os.path.isdir(vhod_papka()) else []:
+            z = vhod_chitat(os.path.join(vhod_papka(), imya))
+            if z and z.get('status') in STATUSY_OTKRYTYE:
+                est = True
+                print(f'{z["chat"]}/{z["msg"]} · направление {z["n"]} · {z["status"]} · попыток {z.get("popytok", 0)} · {z["vremya"]}')
+        if not est:
+            print('неподтверждённых сообщений владельца нет')
+        return 0
+    if args[:1] == ['--povtor']:
+        ostalos = 0
+        for imya in sorted(os.listdir(vhod_papka())) if os.path.isdir(vhod_papka()) else []:
+            put = os.path.join(vhod_papka(), imya)
+            z = vhod_chitat(put)
+            if not z or z.get('status') not in STATUSY_OTKRYTYE:
+                continue
+            rc = proverit_priem(put, z) if z['status'] == 'bez-priema' else dostavit_vhod(put, z, queue)
+            if rc != 0:
+                ostalos += 1
+        print(f'осталось в очереди: {ostalos}')
+        return 0 if ostalos == 0 else 1
+    chat, thread, msg, ot, vl, fayl = '', '', '', '', [], None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ('--chat', '--thread', '--msg', '--ot', '--vlozhenie') and i + 1 < len(args):
+            v = args[i + 1]
+            if a == '--chat':
+                chat = v
+            elif a == '--thread':
+                thread = v
+            elif a == '--msg':
+                msg = v
+            elif a == '--ot':
+                ot = v
+            else:
+                vl.append(v)
+            i += 2
+        elif fayl is None and not a.startswith('--'):
+            fayl, i = a, i + 1
+        else:
+            print('использование: napr-marshrut [--chat C] --thread T --msg ID [--ot КТО] [--vlozhenie ПУТЬ]... [--queue] файл | --povtor | --spisok', file=sys.stderr)
+            return 2
+    if not msg.lstrip('-').isdigit() or fayl is None:
+        print('нужны --msg <число> и файл с текстом сообщения', file=sys.stderr)
+        return 2
+    g = gruppa_chitat()
+    n = g['temy'].get(thread) if g['rezhim'] == 'gruppa' and thread and thread != '0' else None
+    if n is None or (chat and g['chat_id'] and chat != g['chat_id']):
+        print('не направление: сообщение без темы направления (General, чужой чат, режим личных сообщений или тема не в таблице) — остаётся директору', file=sys.stderr)
+        return 3
+    chat = chat or g['chat_id']
+    put = vhod_put(chat, msg)
+    z = vhod_chitat(put)
+    if z and z.get('status') == 'prinyato':
+        print(f'уже принято: {chat}/{msg} (№{z.get("k")}) — повторно не отправляю')
+        return 0
+    if z and z.get('status') == 'bez-priema':
+        print(f'уже доставлено, приём не отмечен: {chat}/{msg} (№{z.get("k")}) — повторно не отправляю, проверяю отметку')
+        return proverit_priem(put, z)
+    t = prochitat(fayl)
+    if t is None:
+        return 2
+    z = z or dict(chat=chat, msg=msg, thread=thread, n=n, ot=ot, vremya=seychas(), tekst=t, vlozheniya=vl, status='ozhidaet', popytok=0)
+    vhod_zapisat(put, z)                                     # запись ДО доставки: сбой не теряет сообщение
+    return dostavit_vhod(put, z, queue)
+
+
 def cmd_spisok(_args):
     for r in reestr_chitat():
         print('\t'.join(str(r[k]) for k in ('n', 'metka', 'mashina', 'okno', 'sostoyanie', 'pokolenie')))
@@ -607,9 +855,9 @@ def cmd_spisok(_args):
 
 def main(rol, argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    f = {'otpravit': cmd_otpravit, 'prijom': cmd_prijom, 'otvet': cmd_otvet, 'nanyat': cmd_nanyat, 'spisok': cmd_spisok}.get(rol)
+    f = {'otpravit': cmd_otpravit, 'prijom': cmd_prijom, 'otvet': cmd_otvet, 'nanyat': cmd_nanyat, 'prinyal': cmd_prinyal, 'neprinyatye': cmd_neprinyatye, 'marshrut': cmd_marshrut, 'spisok': cmd_spisok}.get(rol)
     if not f:
-        print('роли: otpravit | prijom | otvet | nanyat | spisok', file=sys.stderr)
+        print('роли: otpravit | prijom | otvet | nanyat | prinyal | neprinyatye | marshrut | spisok', file=sys.stderr)
         return 2
     return f(argv)
 

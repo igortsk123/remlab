@@ -210,7 +210,7 @@ class Suite:
             'NAPR_SSH': os.path.join(self.polka, 'fake-ssh'), 'FAKE_SSH_LOG': self.ssh_log,
             'NAPR_TMUX': f'{PY} {os.path.join(self.polka, "fake-tmux")}', 'FAKE_TMUX_STATE': self.tmux_state,
             'NAPR_REESTR': self.reestr, 'NAPR_STATE_DIR': self.state_dir, 'NAPR_ZHURNAL': self.zhurnal, 'NAPR_VHOD': self.vhod, 'NAPR_PROMPT_DIR': self.prompty,
-            'NAPR_MEMINFO': self.meminfo, 'NAPR_PAUSE': '0', 'NAPR_WAIT_BUSY': '0', 'NAPR_PROEKT': self.tmp,
+            'NAPR_MEMINFO': self.meminfo, 'NAPR_PAUSE': '0', 'NAPR_WAIT_BUSY': '0', 'NAPR_ACK_WAIT': '-1', 'NAPR_PROEKT': self.tmp,
             'NAPR_CLAUDE': 'fake-claude', 'NAPR_KANAL': self.kanal, 'NAPR_API_URL': f'http://127.0.0.1:{self.srv.server_port}',
             'NAPR_PRIJOM_PUT': os.path.join(self.kod, 'napr-prijom'), 'NAPR_BOT_PUT': "'" + os.path.join(self.kod, 'napr-bot-send') + "'",
             'NAPR_SELF': 'router', 'HOME': self.tmp,
