@@ -1,0 +1,7 @@
+[Unit]
+Description=Z172-n15 сторож памяти pakardev (подкачка > 6 ГБ или доступно < 2 ГБ → строка в ХОД)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/remlab-logs/pamyat-storozh/pamyat_storozh.py
+Nice=10

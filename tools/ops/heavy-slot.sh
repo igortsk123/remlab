@@ -14,6 +14,7 @@
 #
 #   tools/ops/heavy-slot.sh <метка> [--min-gb N] [--cores N] [--long|--short] [--timeout S] [--prio 0|1|2] [--no-slot] \
 #       -- <команда…>                                                                     rc; 124 — не дождался
+#   (Z172-n15: на pakardev next start/dev, playwright, vitest, pytest -n, prepush — отказ rc 126 «запусти на cpu1»; --na-pakardev — только директор)
 #   tools/ops/heavy-slot.sh --status                                                       кто держит, кто ждёт, память, ядра
 #   tools/ops/heavy-slot.sh --cancel <метка|pid|номер билета>                              снять СВОЙ билет без kill (T-20261125-74): ожидающий
 #                                  сам выходит с rc 125; ждущий память — слот вернётся; идущий с командой — отказ. Билет живого, но не
@@ -30,4 +31,13 @@
 # Пример: tools/ops/heavy-slot.sh t36-vlm --min-gb 7 -- ~/venvs/scout/bin/python launch.py keys.txt 8
 # Журнал «взял/отпустил/сколько ждал» — ~/remlab-logs/heavy-slot.log.
 set -uo pipefail
-exec python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/heavy_slot.py" "$@"
+# Z172-n15 (владелец 28.12): тяжёлое на pakardev не стартует — подсказка «запусти на cpu1» (pakardev_vorota.py; --na-pakardev — только директор, REMLAB_ROLE=директор).
+D="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NA=""; ARGS=(); PRED=1
+for a in "$@"; do
+  [ "$a" = "--" ] && PRED=0
+  if [ "$PRED" = 1 ] && [ "$a" = "--na-pakardev" ]; then NA="--na-pakardev"; continue; fi
+  ARGS+=("$a")
+done
+python3 "$D/pakardev_vorota.py" ${NA:+"$NA"} "${ARGS[@]}" || exit $?
+exec python3 "$D/heavy_slot.py" "${ARGS[@]}"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Z172-n15 сторож памяти pakardev раз в 5 минут
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
