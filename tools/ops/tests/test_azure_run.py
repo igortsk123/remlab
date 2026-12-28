@@ -66,7 +66,7 @@ def test_main_proba_i_otkaz(monkeypatch, capsys, tmp_path):
 
 def test_cpu1_nedostupen_ne_vozvrashchaet_na_pakardev(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(A, 'OTKAZY', str(tmp_path / 'otk.log'))
-    monkeypatch.setattr(A, 'dostavit', lambda okno: (_ for _ in ()).throw(RuntimeError('нет связи')))
+    monkeypatch.setattr(A, 'dostavit', lambda okno, koren=None: (_ for _ in ()).throw(RuntimeError('нет связи')))
     called = []
     monkeypatch.setattr(A, 'lokalno', lambda c, v=True: called.append(c) or 0)
     assert A.main(['--', 'pnpm test']) == 125
@@ -156,3 +156,169 @@ def test_isklyucheniya_sekrety_i_kesh():
         assert K.isklyuchen(plohoe), plohoe
     for horoshee in ('a.txt', 'tools/x.py', 'env_example.md', 'docs/keys.md'):
         assert K.isklyuchen(horoshee) is None, horoshee
+
+
+# ── свежий глаз a1 (28.12): ловушки разбора команды ─────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize('cmd', [
+    'git commit -m "fix; pnpm test later"',          # «;» и «pnpm test» в тексте коммита: коммит уходил на cpu1 и терялся
+    "git commit -q -m 'Z172: vitest и pytest -n 4 — починка'",
+    'git log --format="%h;%s" -3',                    # «;» в кавычках резал команду, «%s"» — «незнакомая» → cpu1
+    'grep -E "foo|bar" app/x.ts',                     # «|» в кавычках
+    'grep -n "Остановлен; ключ" lib/lk/gate.ts | head -3',
+    'cat a.txt 2>/dev/null | wc -l',
+    'FOO=1 BAR="a b" git status',
+    'python3 /tmp/a1-pravka.py',                      # скрипт вне репозитория: на cpu1 его нет — pakardev в группе памяти
+    'python3 -c "print(1)"',
+    'node -e "console.log(1)"',
+    'pnpm memory:project-audit',                      # скрипт package.json → node tools/memory-project-audit.mjs → лёгкое
+    'pnpm -v',
+    'docker ps --format "{{.Names}}"',
+    'docker exec a1-z177-pg psql -U remlab -c "select 1"',
+    'psql postgres://x@127.0.0.1:55813/remlab -c "select 1"',
+    'env | grep -c PATH',
+    "echo 'a && pnpm test' > /dev/null",
+    'git status && printf "%s\\n" "строка; с | символами" >> hod.txt',
+    'ls $(git rev-parse --show-toplevel)/tools',
+    'printf "%s\\n" "$((1 + 2))"',
+])
+def test_lovushki_legkoe(cmd):
+    assert A.reshit(cmd) == ('pakardev', ''), cmd
+
+
+@pytest.mark.parametrize('cmd', [
+    'timeout 600 python3 tools/scout/x.py',           # было: «timeout» в LEGKIE → тяжёлое на pakardev
+    'env CI=1 python3 tools/x.py',                    # было: «env» в LEGKIE
+    'nice -n 10 node tools/x.mjs',
+    'nohup python3 tools/x.py',
+    'cat $(python3 tools/gen.py)',                    # было: подстановку не смотрели → pakardev
+    'echo `node tools/x.mjs`',
+    'diff <(python3 tools/a.py) b.txt',
+    'ls tools | xargs -n1 python3 tools/x.py',        # было: «xargs» в LEGKIE
+    'find tools -name "*.py" -exec python3 {} \\;',
+    'bash -c "pnpm -s typecheck"',
+    'bash -lc "cd tools && pytest ops/tests"',
+    'pnpm typecheck', 'pnpm run e2e', 'pnpm vitest run tests/unit/a', 'pnpm --filter x test', 'npm test', 'npm ci',
+    'TEST_DATABASE_URL=postgres://x npx vitest run tests/unit/access-db',
+    '/home/pakar/venvs/ci-ops/bin/python -m pytest tools/ops/tests -q',
+    'python3 -m pytest tools/ops/tests -q',
+    'pnpm test 2>&1 | tail -20',
+    'pnpm test > /tmp/a1.log 2>&1; grep -c FAIL /tmp/a1.log',
+    'pnpm test | tee /tmp/a1.log',                    # лог в /tmp — не правка рабочей копии (было: отказ из-за tee)
+    'docker compose up -d',
+    'cd tools && pytest ops/tests',
+])
+def test_lovushki_tyazheloe(cmd):
+    assert A.reshit(cmd)[0] == 'cpu1', cmd
+
+
+@pytest.mark.parametrize('cmd', [
+    'git add -A && python3 tools/build.py',           # было: целиком на cpu1 — git add в копии cpu1
+    'python3 /tmp/a1-pravka.py && pnpm test',
+    'python3 -c "open(\'x\',\'w\').write(\'1\')" && pnpm -s typecheck',
+    'echo x >> hod.txt; npx vitest run',
+    'printf "%s\\n" x >> ~/remlab-logs/T/hod.txt && pnpm test',    # журнал pakardev не должен писаться на cpu1
+    'pnpm test | tee test-log.txt',
+    'sed -ni s/a/b/ f.ts && pnpm test',
+    'rm -f x.txt && strangetool',
+    'git commit -m "x" && pnpm test',
+])
+def test_lovushki_otkaz_smeshannoe(cmd):
+    k, p = A.reshit(cmd)
+    assert k == 'otkaz' and 'раздели' in p, (cmd, p)
+
+
+def test_neponyatnye_kavychki_otkaz():
+    k, p = A.reshit('grep "abc file && pnpm test')
+    assert k == 'otkaz' and 'кавычк' in p
+
+
+def test_leksemy_kavychki_napravleniya_podstanovki():
+    lx, podst = A.leksemy("a 'b;c' \"d|e\" 2>/dev/null >&2 $(f g) `h` x\\;y")
+    assert [z for v, z, _ in lx if v == 'w'] == ['a', 'b;c', 'd|e', '/dev/null', '2', 'PODSTANOVKA', 'PODSTANOVKA', 'x;y']
+    assert podst == ['f g', 'h']
+    assert A.leksemy("echo '$(rm x)'")[1] == []                      # в одинарных кавычках — не подстановка
+    assert A.leksemy('echo "$(pytest)"')[1] == ['pytest']
+    segs, _ = A.segmenty_l('echo a > f.txt 2>&1 && cat < in.txt')
+    assert segs == [(['echo', 'a'], ['f.txt']), (['cat'], [])]
+
+
+def test_bez_obertok():
+    assert A.bez_obertok(['timeout', '-k', '5', '600', 'python3', 'x.py']) == ['python3', 'x.py']
+    assert A.bez_obertok(['A=1', 'env', '-u', 'X', 'B=2', 'nice', '-n', '5', 'node', 'y']) == ['node', 'y']
+    assert A.bez_obertok(['xargs', '-I', '{}', '-P', '4', 'pytest', '{}']) == ['pytest', '{}']
+    assert A.bez_obertok(['env']) == []
+
+
+def test_skript_iz_drugoj_kopii_otkaz(tmp_path):
+    drug = tmp_path / 'drug'
+    (drug / 'tools').mkdir(parents=True)
+    (drug / '.git').write_text('gitdir: /x\n')                       # копия-worktree: .git — файл
+    k, p = A.reshit(f'python3 {drug}/tools/x.py', koren=str(tmp_path / 'svoya'))
+    assert k == 'otkaz' and f'cd {drug} && python3 tools/x.py' in p
+    assert A.reshit(f'python3 {drug}/tools/x.py', koren=str(drug))[0] == 'cpu1'
+
+
+def test_dlya_cpu1_vedushchij_cd_i_podpapka(tmp_path):
+    rep = tmp_path / 'rep'
+    (rep / 'tools' / 'ops').mkdir(parents=True)
+    (rep / '.git').mkdir()
+    assert A.dlya_cpu1(f'cd {rep} && pnpm test', cwd=str(tmp_path)) == (str(rep), '', 'pnpm test')
+    assert A.dlya_cpu1(f"cd '{rep}/tools' ; pytest ops", cwd=str(tmp_path)) == (str(rep), 'tools', 'pytest ops')
+    assert A.dlya_cpu1('pytest ops/tests', cwd=str(rep / 'tools')) == (str(rep), 'tools', 'pytest ops/tests')     # r из подпапки — та же подпапка на cpu1
+    assert A.dlya_cpu1('cd ops && pytest tests', cwd=str(rep / 'tools')) == (str(rep), 'tools/ops', 'pytest tests')
+    for plohaya in (f'pnpm test && cd {tmp_path} && pytest', 'pnpm test; cd ~ ; pytest', 'pnpm test && cd - && x'):
+        with pytest.raises(A.Otkaz, match='посреди команды'):
+            A.dlya_cpu1(plohaya, cwd=str(rep))
+    with pytest.raises(A.Otkaz, match='не копия git'):
+        A.dlya_cpu1(f'cd {tmp_path} && pnpm test', cwd=str(rep))
+    with pytest.raises(A.Otkaz, match='нет на pakardev'):
+        A.dlya_cpu1(f'cd {tmp_path}/net && pnpm test', cwd=str(rep))
+
+
+def test_main_pustaya_dlinnaya_bez_znacheniya(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(A, 'OTKAZY', str(tmp_path / 'otk.log'))
+    called = []
+    monkeypatch.setattr(A, 'lokalno', lambda c, v=True: called.append(c) or 0)
+    assert A.main(['--']) == 127 and A.main(['--', '  ']) == 127                       # было: пустая команда → bash -c '' → 0
+    assert A.main(['--okno', '--', 'git status']) == 127                               # было: IndexError
+    assert A.main(['--', 'echo ' + 'я' * 40_000]) == 126 and 'файл' in capsys.readouterr().err
+    assert not called
+
+
+def test_main_ne_git_papka_otkaz_126_a_ne_125(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(A, 'OTKAZY', str(tmp_path / 'otk.log'))
+    monkeypatch.setattr(A, 'CPU1', ['/nonexistent-ssh'])
+    monkeypatch.chdir(tmp_path)
+    assert A.main(['--', 'pnpm test']) == 126 and 'не копия git' in capsys.readouterr().err
+
+
+def test_cpu1_nedostupen_nastoyashchij_ssh_125(mir, monkeypatch, capsys):
+    rep, kor, scratch = mir
+    monkeypatch.setattr(A, 'OTKAZY', str(scratch.parent / 'otk.log'))
+    monkeypatch.setattr(A, 'CPU1', ['false'])                                          # как AZURE_RUN_HOST=неверный: ssh не дошёл
+    called = []
+    monkeypatch.setattr(A, 'lokalno', lambda c, v=True: called.append(c) or 0)
+    assert A.main(['--okno', 'o1', '--', 'pnpm test']) == 125
+    assert not called and 'НЕ возвращается' in capsys.readouterr().err
+
+
+def test_na_cpu1_kod_vozvrata_cd_i_preduprezhdenie_o_pravke(mir, capfd):
+    rep, kor, scratch = mir
+    (rep / 'tools').mkdir()
+    (rep / 'tools' / 't.txt').write_text('t\n')
+    assert A.na_cpu1('exit 3', 'o1', str(rep)) == 3
+    assert A.na_cpu1('cd / && test -d /proc', 'o1', str(rep)) == 0                       # cd внутри команды не ломает проверку после
+    assert 'изменила файлы' not in capfd.readouterr().err
+    assert A.na_cpu1('pwd > gde.txt && echo x >> t.txt', 'o2', str(rep), 'tools') == 0
+    err = capfd.readouterr().err
+    assert 'изменила файлы' in err and 'НЕ вернутся' in err and 'gde.txt' in err and 't.txt' in err
+    d = sorted((kor / 'jobs' / 'o2').iterdir())[0]
+    assert (d / 'tools' / 'gde.txt').read_text().strip() == str(d / 'tools')            # команда шла в подпапке копии
+    assert not (rep / 'tools' / 'gde.txt').exists()
+
+
+def test_dva_okna_dve_papki(mir):
+    rep, kor, scratch = mir
+    k1, k2 = A.dostavit('a1-okno', str(rep)), A.dostavit('d1-okno', str(rep))
+    assert k1.startswith(str(kor / 'jobs' / 'a1-okno') + '/') and k2.startswith(str(kor / 'jobs' / 'd1-okno') + '/')
+    assert _git(kor / 'base.git', 'worktree', 'list').count('\n') == 2

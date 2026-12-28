@@ -4,11 +4,15 @@
   --proba          только сказать, куда пойдёт команда и почему (ничего не запускает)
   --azure          принудительно на cpu1
   --local-heavy    тяжёлое на pakardev — ТОЛЬКО директору/ведущему (REMLAB_ROLE=директор|ведущий), с причиной, с записью и при свободной памяти
-Коды: 0.. — код команды; 126 — отказ (тяжёлое без права / смешанная команда); 125 — cpu1 недоступен (на pakardev НЕ возвращаемся); 127 — нет команды.
+Коды: 0.. — код команды; 126 — отказ (тяжёлое без права / смешанная команда / cd или скрипт не той копии / не git); 125 — cpu1 недоступен (на pakardev НЕ возвращаемся); 127 — нет команды.
 Решение — по `pakardev_vorota.vid()` (один источник «что тяжёлое») + разрешительный список лёгкого. Незнакомое — на cpu1, смешение правки и тяжёлого — отказ с подсказкой разделить.
+Разбор команды (a1, 28.12) — как у bash: кавычки, $(…)/`…`/<(…), 2>/dev/null, VAR=x, обёртки env/timeout/nice/xargs, bash -c, find -exec, скрипты package.json;
+скрипт вне репозитория и код в строке (python -c, node -e) — на pakardev (в группе памяти), на cpu1 их нет; ведущий `cd КОПИЯ &&` — на cpu1 едет эта копия.
+Команда на cpu1 изменила файлы копии — предупреждение (в рабочую копию они не вернутся).
 Доставка кода на cpu1 — функция `dostavit()` (рабочая копия на задание по SHA, План Astra § 2 — задача C); git bundle с уникальными именами + git diff --binary HEAD (без секретов/кешей, `cpu_kopiya.py`) + tar новых файлов."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -36,55 +40,472 @@ LEGKIE = {'git', 'ls', 'cat', 'head', 'tail', 'grep', 'rg', 'sed', 'awk', 'wc', 
           'gh', 'curl', 'ssh', 'scp', 'systemctl', 'journalctl', 'zhurnal-vladeltsa'}
 LEGKIE_PY = ('memory-audit', 'memory_audit', 'project-audit', 'conveyor_check', 'conveyor_ids', 'test_tmp_hygiene', 'zhurnal', 'push-direktora', 'deploy-need',
              'prepush_check.py --dry', 'prepush_check.py --help', 'rules_json', 'memory-conflicts', 'check_ci')
-PRAVKA = re.compile(r'(^|\s)(sed\s+-i|tee\b|mv\b|cp\b|touch\b|mkdir\b|ln\b|chmod\b|git\s+(add|commit|checkout|switch|apply|am|merge|rebase|cherry-pick|reset|stash|restore|rm|mv))|[^<>|&]>{1,2}[^&]')
+PRAVKA_SLOVA = {'tee', 'mv', 'cp', 'touch', 'mkdir', 'ln', 'chmod', 'chown', 'rm', 'rmdir', 'truncate', 'install', 'patch', 'unzip', 'tar'}
+GIT_PRAVKA = {'add', 'commit', 'checkout', 'switch', 'apply', 'am', 'merge', 'rebase', 'cherry-pick', 'reset', 'stash', 'restore', 'rm', 'mv',
+              'pull', 'revert', 'clean', 'worktree', 'tag', 'notes'}
+TYAZH_RX = re.compile(r'\b(tsc|tsx|next\s+(build|start|dev|lint)|docker\s+(build|buildx|run|pull|compose\s+(up|build|run))|pip3?\s+install|pytest|playwright|vitest|jest|eslint)\b')
+SUKHO_RX = re.compile(r'prepush[-_]check\S*\s.*--(dry|help)\b')
+PYTHON_RX = re.compile(r'python3?(\.\d+)?')
+DOCKER_LEGKO = {'ps', 'logs', 'inspect', 'stats', 'images', 'version', 'info', 'port', 'top', 'exec', 'start', 'stop', 'restart'}
+PNPM_LEGKO = {'list', 'ls', 'why', 'outdated', 'store', 'config', 'root', 'bin', 'licenses'}
+PNPM_TYAZH = {'install', 'i', 'add', 'ci', 'update', 'up', 'remove', 'rm', 'rebuild', 'prune', 'fetch'}
+SKRIPTY_PO_UMOLCHANIYU = {'dev': 'next dev', 'build': 'next build', 'start': 'next start', 'lint': 'next lint', 'typecheck': 'tsc --noEmit',
+                          'test': 'vitest run', 'e2e': 'playwright test'}         # нет package.json рядом — как в нашем (тяжёлое не уйдёт в «лёгкое»)
+# обёртки: имя → (опции со значением, сколько позиционных до команды)
+OBERTKI = {'env': ({'-u', '--unset', '-C', '--chdir'}, 0), 'timeout': ({'-s', '--signal', '-k', '--kill-after'}, 1), 'nice': ({'-n', '--adjustment'}, 0),
+           'ionice': ({'-c', '--class', '-n', '--classdata'}, 0), 'nohup': (set(), 0), 'setsid': (set(), 0), 'command': (set(), 0), 'exec': ({'-a'}, 0),
+           'time': ({'-f', '-o', '--format', '--output'}, 0), 'stdbuf': ({'-i', '-o', '-e'}, 0), 'flock': ({'-w', '-E', '--timeout'}, 1),
+           'xargs': ({'-I', '-n', '-P', '-d', '-L', '-s', '-a', '-E', '--max-args', '--max-procs', '--delimiter', '--arg-file', '--replace'}, 0),
+           'taskset': (set(), 1), 'chrt': (set(), 1)}
+VAR_RX = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
+RAZDEL = {'&&', '||', '|', '|&', ';', ';;', '&', '\n', '(', ')'}
+ZAPIS = {'>', '>>', '>|', '&>', '&>>'}
+NAPRAVL = ZAPIS | {'<', '<<', '<<<', '<>', '>&', '<&'}
+OPS = sorted(RAZDEL | NAPRAVL, key=len, reverse=True)
+MAKS_KOMANDA = 60_000                                                       # байт: длиннее — в файл (у bash -c / ssh предел одного аргумента 128 КБ)
 
 
-def segmenty(cmd: str) -> list[str]:
-    return [s.strip() for s in re.split(r'&&|\|\||;|\||\n', cmd) if s.strip()]
+class Otkaz(RuntimeError):
+    """Отказ по самой команде/папке (не cpu1): код 126, не 125."""
 
 
-def pervoe_slovo(seg: str) -> str:
-    for w in seg.split():
-        if '=' in w and not w.startswith(('-', '/')):
-            continue  # VAR=значение перед командой
-        return os.path.basename(w.strip('"\'(){}'))
-    return ''
-
-
-def klass(cmd: str) -> tuple[str, str]:
-    """('legkoe'|'tyazheloe'|'smeshannoe'|'neizvestnoe', подсказка)."""
-    v = V.vid(cmd)
-    sukho = bool(re.search(r'prepush[-_]check\S*\s.*--(dry|help)\b', cmd))
-    if sukho:
-        v = None
-    if not sukho and re.search(r'\b(tsc|tsx|next\s+build|pnpm\s+(-\S+\s+)*(run\s+)?(build|typecheck|lint|install|i|test|e2e)\b|prepush[-_]check\b|npm\s+(ci|install|test|run)\b|docker\s+(build|buildx|compose\s+up)\b|pip\s+install|pytest|playwright|vitest)\b', cmd):
-        v = v or 'сборка/тесты'
-    if v:
-        pravka = any(PRAVKA.search(s) for s in segmenty(cmd) if not V.vid(s) and pervoe_slovo(s) in LEGKIE)
-        if pravka:
-            return 'smeshannoe', f'«{v}» (тяжёлое) вместе с правкой файлов в одной команде — раздели: правку — отдельным `r`, тяжёлое — отдельным'
-        return 'tyazheloe', v
-    heavy_py = False
-    for s in segmenty(cmd):
-        w = pervoe_slovo(s)
-        if w in LEGKIE:
+def _konec(cmd: str, i: int) -> int:
+    """Индекс «)», закрывающей «(» на месте i (кавычки внутри учитываются)."""
+    d, j, n = 0, i, len(cmd)
+    while j < n:
+        c = cmd[j]
+        if c == '\\':
+            j += 2
             continue
-        if re.fullmatch(r'python3?(\.\d+)?', w) or w.endswith('.py') or w in ('node', 'pnpm', 'npm', 'npx', 'bash', 'sh'):
-            if any(k in s for k in LEGKIE_PY):
+        if c == "'":
+            k = cmd.find("'", j + 1)
+            if k < 0:
+                raise ValueError('нет закрывающей кавычки «\'»')
+            j = k + 1
+            continue
+        if c == '"':
+            j = _konec_dq(cmd, j)
+            continue
+        if c == '(':
+            d += 1
+        elif c == ')':
+            d -= 1
+            if d == 0:
+                return j
+        j += 1
+    raise ValueError('нет закрывающей скобки «)»')
+
+
+def _konec_dq(cmd: str, i: int) -> int:
+    """Индекс за закрывающей «"» (i — открывающая)."""
+    j, n = i + 1, len(cmd)
+    while j < n:
+        c = cmd[j]
+        if c == '\\':
+            j += 2
+            continue
+        if c == '"':
+            return j + 1
+        if c == '$' and cmd[j + 1:j + 2] == '(':
+            j = _konec(cmd, j + 1) + 1
+            continue
+        if c == '`':
+            k = cmd.find('`', j + 1)
+            if k < 0:
+                raise ValueError('нет закрывающей «`»')
+            j = k + 1
+            continue
+        j += 1
+    raise ValueError('нет закрывающей кавычки «"»')
+
+
+def leksemy(cmd: str) -> tuple[list[tuple[str, str, int]], list[str]]:
+    """Слова и операторы как у bash (упрощённо): кавычки снимаются, «;», «|», «>» в кавычках — часть слова.
+    Возврат: ([(вид 'w'|'o', значение, конец в cmd)], [тексты подстановок $(…), `…`, <(…), >(…) — вне одинарных кавычек])."""
+    out: list[tuple[str, str, int]] = []
+    podst: list[str] = []
+    buf: list[str] = []
+    est = False
+    i, n = 0, len(cmd)
+
+    def slovo(konec: int) -> None:
+        nonlocal buf, est
+        if est:
+            out.append(('w', ''.join(buf), konec))
+        buf, est = [], False
+
+    def zamena(j: int) -> int:                      # j — на «$(» / «<(» / «>(»: вынуть подстановку, вернуть индекс за ней
+        if cmd[j + 1:j + 3] == '((':                # $(( … )) — арифметика, не команда
+            k = _konec(cmd, j + 1)
+            buf.append(cmd[j:k + 1])
+            return k + 1
+        k = _konec(cmd, j + 1)
+        podst.append(cmd[j + 2:k])
+        buf.append('PODSTANOVKA')
+        return k + 1
+
+    while i < n:
+        c = cmd[i]
+        if c == '\\':
+            if cmd[i + 1:i + 2] == '\n':
+                i += 2
                 continue
-            heavy_py = True
+            buf.append(cmd[i + 1:i + 2])
+            est, i = True, i + 2
             continue
-        return 'neizvestnoe', f'незнакомая команда «{w}» — на cpu1; нужна на pakardev — добавь в LEGKIE (tools/ops/azure_run.py) или --local-heavy (директору)'
-    if heavy_py:
-        return 'tyazheloe', 'вычисления python/node/pnpm'
+        if c == "'":
+            k = cmd.find("'", i + 1)
+            if k < 0:
+                raise ValueError('нет закрывающей кавычки «\'»')
+            buf.append(cmd[i + 1:k])
+            est, i = True, k + 1
+            continue
+        if c == '"':
+            k = _konec_dq(cmd, i)
+            vnutri = cmd[i + 1:k - 1]
+            j = 0
+            while j < len(vnutri):                  # подстановки в двойных кавычках — тоже команды
+                if vnutri[j] == '\\':
+                    j += 2
+                    continue
+                if vnutri[j] == '$' and vnutri[j + 1:j + 2] == '(' and vnutri[j + 2:j + 3] != '(':
+                    e = _konec(vnutri, j + 1)
+                    podst.append(vnutri[j + 2:e])
+                    j = e + 1
+                    continue
+                if vnutri[j] == '`':
+                    e = vnutri.find('`', j + 1)
+                    podst.append(vnutri[j + 1:e])
+                    j = e + 1
+                    continue
+                j += 1
+            buf.append(vnutri)
+            est, i = True, k
+            continue
+        if c == '$' and cmd[i + 1:i + 2] == '(':
+            i, est = zamena(i), True
+            continue
+        if c == '`':
+            k = cmd.find('`', i + 1)
+            if k < 0:
+                raise ValueError('нет закрывающей «`»')
+            podst.append(cmd[i + 1:k])
+            buf.append('PODSTANOVKA')
+            est, i = True, k + 1
+            continue
+        if c in ('<', '>') and cmd[i + 1:i + 2] == '(':
+            i, est = zamena(i), True
+            continue
+        if c in ' \t':
+            slovo(i)
+            i += 1
+            continue
+        op = next((o for o in OPS if cmd.startswith(o, i)), None)
+        if op:
+            if op in NAPRAVL and est and ''.join(buf).isdigit():   # 2>файл: «2» — номер потока, не слово
+                buf, est = [], False
+            slovo(i)
+            out.append(('o', op, i + len(op)))
+            i += len(op)
+            continue
+        buf.append(c)
+        est, i = True, i + 1
+    slovo(n)
+    return out, podst
+
+
+def segmenty_l(cmd: str) -> tuple[list[tuple[list[str], list[str]]], list[str]]:
+    """[(слова, куда пишет)] по простым командам + подстановки."""
+    lx, podst = leksemy(cmd)
+    segs: list[tuple[list[str], list[str]]] = []
+    slova: list[str] = []
+    zapis: list[str] = []
+    k = 0
+    while k < len(lx):
+        vid_, z, _ = lx[k]
+        if vid_ == 'o' and z in RAZDEL:
+            if slova or zapis:
+                segs.append((slova, zapis))
+            slova, zapis = [], []
+        elif vid_ == 'o':
+            cel = lx[k + 1][1] if k + 1 < len(lx) and lx[k + 1][0] == 'w' else ''
+            if z in ZAPIS or (z == '>&' and not re.fullmatch(r'\d+|-', cel)):
+                zapis.append(cel)
+            k += 1                                  # цель направления — не слово команды
+        else:
+            slova.append(z)
+        k += 1
+    if slova or zapis:
+        segs.append((slova, zapis))
+    return segs, podst
+
+
+def bez_obertok(slova: list[str]) -> list[str]:
+    """Снять VAR=…, env/timeout/nice/xargs/… с их опциями — вернуть настоящую команду с аргументами."""
+    i = 0
+    while True:
+        while i < len(slova) and VAR_RX.match(slova[i]):
+            i += 1
+        if i >= len(slova):
+            return []
+        w = os.path.basename(slova[i])
+        if w not in OBERTKI:
+            return slova[i:]
+        s_znach, npos = OBERTKI[w]
+        i += 1
+        while i < len(slova) and slova[i].startswith('-') and slova[i] != '-':
+            o = slova[i]
+            i += 1
+            if o == '--':
+                break
+            if o in s_znach:
+                i += 1
+        i += npos
+
+
+def _ne_opciya(a: list[str], s_znach: set[str]) -> tuple[str | None, list[str]]:
+    """Первое слово-не-опция (подкоманда) и всё после него."""
+    i = 0
+    while i < len(a):
+        if a[i] in s_znach:
+            i += 2
+            continue
+        if a[i].startswith('-'):
+            i += 1
+            continue
+        return a[i], a[i + 1:]
+    return None, []
+
+
+def koren_git(put: str) -> str | None:
+    """Корень копии git (папка с .git — каталог или файл worktree) для пути на pakardev, или None."""
+    p = os.path.abspath(os.path.expanduser(os.path.expandvars(put)))
+    while True:
+        if os.path.exists(os.path.join(p, '.git')):
+            return p
+        verh = os.path.dirname(p)
+        if verh == p:
+            return None
+        p = verh
+
+
+def skripty_paketa(koren: str | None) -> dict:
+    p = os.path.join(koren or os.getcwd(), 'package.json')
+    try:
+        with open(p, encoding='utf-8') as f:
+            return dict(json.load(f).get('scripts') or {})
+    except (OSError, ValueError):
+        return dict(SKRIPTY_PO_UMOLCHANIYU)
+
+
+class Razbor:
+    def __init__(self) -> None:
+        self.tyazh: list[str] = []      # тяжёлое → cpu1
+        self.neizv: list[str] = []      # незнакомое → cpu1
+        self.pravka: list[str] = []     # правка рабочей копии/журналов pakardev
+        self.lokal: list[str] = []      # можно только на pakardev (скрипт вне репозитория, код в строке)
+        self.otkaz: str = ''
+
+    def __iadd__(self, o: 'Razbor') -> 'Razbor':
+        self.tyazh += o.tyazh
+        self.neizv += o.neizv
+        self.pravka += o.pravka
+        self.lokal += o.lokal
+        self.otkaz = self.otkaz or o.otkaz
+        return self
+
+
+def _skript(w: str, a: list[str], koren: str | None) -> Razbor:
+    r = Razbor()
+    vse = ' '.join([w, *a])
+    if any(k in vse for k in LEGKIE_PY) and (SUKHO_RX.search(vse) or not V.vid(vse)):
+        return r
+    py = bool(PYTHON_RX.fullmatch(w))
+    inline = {'-c'} if py else {'-e', '--eval', '-p', '--print'}
+    s_znach = {'-X', '-W', '-Q'} if py else {'-r', '--require', '--import', '--loader', '--env-file'}
+    i = 0
+    while i < len(a):
+        x = a[i]
+        if x in inline:
+            r.lokal.append(f'{w} {x} (код в строке)')
+            r.pravka.append(f'{w} {x}')                # код в строке может править файлы — с тяжёлым в одной команде нельзя
+            return r
+        if py and x == '-m':
+            mod = a[i + 1] if i + 1 < len(a) else ''
+            r.tyazh.append(V.vid(vse) or ('pytest' if mod == 'pytest' else f'{w} -m {mod}'))
+            return r
+        if x in s_znach:
+            i += 2
+            continue
+        if x.startswith('-') and x != '-':
+            i += 1
+            continue
+        break
+    if i >= len(a) or a[i] == '-':
+        r.lokal.append(f'{w} со скриптом из stdin')
+        r.pravka.append(f'{w} -')
+        return r
+    if V.vid(vse):
+        r.tyazh.append(V.vid(vse) or '')
+        return r
+    put = a[i]
+    if put.startswith('~') or os.path.isabs(os.path.expandvars(put)):
+        kg = koren_git(put)
+        if kg is None:
+            r.lokal.append(f'скрипт вне репозитория {put}')
+            r.pravka.append(f'скрипт вне репозитория {put}')
+            return r
+        if koren is None or os.path.realpath(kg) != os.path.realpath(koren):
+            rel = os.path.relpath(os.path.abspath(os.path.expanduser(os.path.expandvars(put))), kg)
+            r.otkaz = f'скрипт из другой копии git ({kg}) — на cpu1 едет только текущая; запусти «cd {kg} && {w} {rel}»'
+            return r
+    r.tyazh.append('вычисления python/node')
+    return r
+
+
+def _paket(w: str, a: list[str], d: int, koren: str | None) -> Razbor:
+    r = Razbor()
+    if w in ('npx', 'pnpx'):
+        i = 0
+        while i < len(a) and a[i].startswith('-'):
+            i += 2 if a[i] in ('-p', '--package') else 1
+        if i < len(a):
+            r += _segment(a[i:], [], d + 1, koren)
+        return r
+    if w == 'yarn':
+        r.tyazh.append('yarn')
+        return r
+    sub, ost = _ne_opciya(a, {'-C', '--dir', '--filter', '-F', '--prefix', '--workspace'})
+    if sub is None:
+        return r                                     # pnpm -v / --version / --help
+    if sub in ('run', 'run-script'):
+        sub, ost = _ne_opciya(ost, set())
+        if sub is None:
+            return r                                 # pnpm run — список скриптов
+    elif w == 'npm' and sub in ('test', 't'):
+        sub = 'test'
+    if sub in PNPM_TYAZH or (w == 'npm' and sub in ('ci', 'install', 'i')):
+        r.tyazh.append(f'{w} {sub}')
+        return r
+    if sub in ('exec', 'dlx'):
+        r += _segment(ost, [], d + 1, koren)
+        return r
+    sk = skripty_paketa(koren)
+    if sub in sk:
+        r += razbor(sk[sub] + (' ' + shlex.join(ost) if ost else ''), d + 1, koren)
+        return r
+    if sub in PNPM_LEGKO:
+        return r
+    r += _segment([sub, *ost], [], d + 1, koren)        # pnpm vitest … — как pnpm exec vitest …
+    return r
+
+
+def _segment(slova: list[str], zapis: list[str], d: int, koren: str | None) -> Razbor:
+    r = Razbor()
+    for cel in zapis:
+        if not cel.startswith(('/dev/', '/tmp/')):
+            r.pravka.append(f'запись в {cel or "?"}')
+    s = bez_obertok(slova)
+    if not s:
+        return r
+    w, a = os.path.basename(s[0]), s[1:]
+    vse = ' '.join(s)
+    if w in ('bash', 'sh', 'dash', 'zsh'):
+        c = next((k for k, x in enumerate(a) if re.fullmatch(r'-[a-z]*c[a-z]*', x)), None)
+        if c is not None and c + 1 < len(a):
+            r += razbor(a[c + 1], d + 1, koren)
+        else:
+            r.tyazh.append(f'скрипт {w}')
+        return r
+    if w in ('cd', 'pushd', 'popd'):
+        return r
+    if w == 'git':
+        sub, _ = _ne_opciya(a, {'-C', '-c', '--git-dir', '--work-tree', '--namespace'})
+        if sub in GIT_PRAVKA:
+            r.pravka.append(f'git {sub}')
+        return r
+    if w == 'find':
+        for k, x in enumerate(a):
+            if x in ('-exec', '-execdir', '-ok', '-okdir'):
+                r += _segment([y for y in a[k + 1:] if y not in (';', '+')], [], d + 1, koren)
+            elif x == '-delete':
+                r.pravka.append('find -delete')
+        return r
+    if w == 'sed':
+        if any(re.fullmatch(r'-[nrEsuz]*i.*', x) or x.startswith('--in-place') for x in a):
+            r.pravka.append('sed -i')
+        return r
+    if w in PRAVKA_SLOVA:
+        celi = [x for x in a if not x.startswith('-')]
+        if w != 'tee' or any(not x.startswith(('/dev/', '/tmp/')) for x in celi):
+            r.pravka.append(w)
+        if w in LEGKIE:
+            return r
+    if w in LEGKIE or w in ('psql', 'pg_isready'):
+        return r
+    if SUKHO_RX.search(vse):
+        return r
+    if w == 'docker':
+        sub, ost = _ne_opciya(a, {'-H', '--host', '-c', '--context', '--config', '-l', '--log-level'})
+        if sub in DOCKER_LEGKO or (sub == 'compose' and _ne_opciya(ost, {'-f', '--file', '-p', '--project-name'})[0] in ('ps', 'logs', 'config', 'ls', 'top')):
+            return r
+        r.tyazh.append(f'docker {sub}')
+        return r
+    if PYTHON_RX.fullmatch(w) or w == 'node':
+        r += _skript(w, a, koren)
+        return r
+    if w in ('pnpm', 'npm', 'npx', 'pnpx', 'yarn'):
+        if d > 4:
+            r.neizv.append(w)
+            return r
+        r += _paket(w, a, d, koren)
+        return r
+    v = V.vid(vse) or (TYAZH_RX.search(vse) and 'сборка/тесты')
+    if v or w.endswith('.py') or w.endswith('.sh'):
+        r.tyazh.append(v or f'скрипт {w}')
+        return r
+    r.neizv.append(w)
+    return r
+
+
+def razbor(cmd: str, d: int = 0, koren: str | None = None) -> Razbor:
+    r = Razbor()
+    if d > 6:
+        r.neizv.append('слишком глубокая вложенность')
+        return r
+    segs, podst = segmenty_l(cmd)
+    for slova, zapis in segs:
+        r += _segment(slova, zapis, d, koren)
+    for p in podst:
+        r += razbor(p, d + 1, koren)
+    return r
+
+
+def klass(cmd: str, koren: str | None = None) -> tuple[str, str]:
+    """('legkoe'|'tyazheloe'|'smeshannoe'|'neizvestnoe'|'otkaz', подсказка)."""
+    try:
+        r = razbor(cmd, 0, koren if koren is not None else koren_git(os.getcwd()))
+    except ValueError as x:
+        return 'otkaz', f'не разобрал команду ({x}) — проверь кавычки и скобки'
+    if r.otkaz:
+        return 'otkaz', r.otkaz
+    if r.tyazh or r.neizv:
+        chto = r.tyazh[0] if r.tyazh else f'незнакомая команда «{r.neizv[0]}»'
+        if r.pravka or r.lokal:
+            s = (r.pravka or r.lokal)[0]
+            return 'smeshannoe', (f'«{chto}» (уйдёт на cpu1) вместе с «{s}» (правка/скрипт pakardev) в одной команде — раздели: правку — отдельным `r`, '
+                                  f'тяжёлое — отдельным (иначе правка ушла бы в копию на cpu1, а не в рабочую)')
+        if r.tyazh:
+            return 'tyazheloe', chto
+        return 'neizvestnoe', f'{chto} — на cpu1; нужна на pakardev — добавь в LEGKIE (tools/ops/azure_run.py) или --local-heavy (директору)'
     return 'legkoe', ''
 
 
 def reshit(argv_cmd: str, *, azure: bool = False, local_heavy: bool = False, reason: str = '', role: str = '', host: str = 'pakardev',
-           mem_avail_gb: float = 99.0, swap_used_gb: float = 0.0) -> tuple[str, str]:
-    """('pakardev'|'cpu1'|'otkaz', почему)."""
-    k, podskazka = klass(argv_cmd)
-    if k == 'smeshannoe':
+           mem_avail_gb: float = 99.0, swap_used_gb: float = 0.0, koren: str | None = None) -> tuple[str, str]:
+    """('pakardev'|'cpu1'|'otkaz'|'pakardev-tyazheloe', почему)."""
+    k, podskazka = klass(argv_cmd, koren)
+    if k in ('smeshannoe', 'otkaz'):
         return 'otkaz', podskazka
     if azure or k in ('tyazheloe', 'neizvestnoe'):
         if local_heavy:
@@ -97,6 +518,30 @@ def reshit(argv_cmd: str, *, azure: bool = False, local_heavy: bool = False, rea
             return 'pakardev-tyazheloe', reason.strip()
         return 'cpu1', podskazka or 'тяжёлое'
     return 'pakardev', ''
+
+
+def dlya_cpu1(cmd: str, cwd: str | None = None) -> tuple[str, str, str]:
+    """(корень копии git на pakardev, подпапка внутри неё, команда для cpu1). Ведущий `cd ПАПКА &&` — копией становится ПАПКА
+    (r 'cd ~/remlab-wt/x && pnpm test' проверяет именно x). cd посреди команды в абсолютный путь — отказ: на cpu1 этой папки нет."""
+    cwd = cwd or os.getcwd()
+    lx, _ = leksemy(cmd)
+    ostatok, kuda = cmd, cwd
+    if len(lx) >= 3 and lx[0][:2] == ('w', 'cd') and lx[1][0] == 'w' and lx[2][0] == 'o' and lx[2][1] in ('&&', ';'):
+        kuda = os.path.join(cwd, os.path.expanduser(os.path.expandvars(lx[1][1])))
+        ostatok = cmd[lx[2][2]:].strip()
+        lx = lx[3:]
+    for k, (vid_, z, _) in enumerate(lx):
+        if vid_ == 'w' and z in ('cd', 'pushd') and (k == 0 or lx[k - 1][0] == 'o'):
+            cel = lx[k + 1][1] if k + 1 < len(lx) and lx[k + 1][0] == 'w' else '~'
+            if cel.startswith(('/', '~', '$', '-')):
+                raise Otkaz(f'«cd {cel}» посреди команды — на cpu1 этой папки нет; начни команду с «cd {cel} &&» или раздели')
+    if not os.path.isdir(kuda):
+        raise Otkaz(f'папки {kuda} нет на pakardev')
+    kg = koren_git(kuda)
+    if kg is None:
+        raise Otkaz(f'{kuda} — не копия git: на cpu1 едет только код из git (по SHA)')
+    pod = os.path.relpath(os.path.realpath(kuda), os.path.realpath(kg))
+    return kg, '' if pod == '.' else pod, ostatok or 'true'
 
 
 def pamyat() -> tuple[float, float]:
@@ -138,16 +583,17 @@ def _tmp_dir() -> str | None:
     return None
 
 
-def dostavit(okno: str) -> str:
+def dostavit(okno: str, koren: str | None = None) -> str:
     """Рабочая копия на cpu1 по SHA: <КОРЕНЬ>/jobs/<окно>/<job>/. Возвращает путь на cpu1 или бросает RuntimeError (cpu1 недоступен/нет места).
     Уникальны имя bundle, ссылка и job-id (два окна с одним SHA в одну секунду не столкнутся); правки без секретов/кешей; новые файлы едут (tar);
     при сбое после создания копия снимается."""
     if not K.IMYA_RX.match(okno or ''):
-        raise RuntimeError(f'окно «{okno}»: только буквы, цифры, «.», «_», «-», до 48 знаков')
-    koren = sh(['git', 'rev-parse', '--show-toplevel']).stdout.strip() or '.'
-    sha = sh(['git', 'rev-parse', 'HEAD']).stdout.strip()
+        raise Otkaz(f'окно «{okno}»: только буквы, цифры, «.», «_», «-», до 48 знаков')
+    koren = koren or sh(['git', 'rev-parse', '--show-toplevel']).stdout.strip() or '.'
+    G = ['git', '-C', koren]
+    sha = sh([*G, 'rev-parse', 'HEAD']).stdout.strip()
     if not re.fullmatch(r'[0-9a-f]{40}', sha):
-        raise RuntimeError('не git-папка')
+        raise Otkaz(f'{koren}: не git-папка (нет HEAD)')
     job = f'{sha[:10]}-{int(time.time())}-{secrets.token_hex(3)}'
     kor = f'{KOREN}/jobs/{okno}/{job}'
     kq = shlex.quote(kor)
@@ -163,12 +609,12 @@ def dostavit(okno: str) -> str:
         b = os.path.join(tmp, nb)
         pravki = K.pravki(koren)
         tar, _, _ = K.novye(koren, tmp)
-        om = sh(['git', 'merge-base', 'HEAD', 'origin/main']).stdout.strip()                    # общая точка: её cpu1 уже знает (refs/known), если брала раньше
+        om = sh([*G, 'merge-base', 'HEAD', 'origin/main']).stdout.strip()                    # общая точка: её cpu1 уже знает (refs/known), если брала раньше
         est = sh(CPU1 + [f'git -C {bq} rev-parse -q --verify refs/known^{{commit}} 2>/dev/null || true']).stdout.strip()
-        ot = ['--not', est] if re.fullmatch(r'[0-9a-f]{40}', est) and sh(['git', 'cat-file', '-e', est + '^{commit}']).returncode == 0 else []
-        uzhe = bool(ot) and sh(['git', 'merge-base', '--is-ancestor', 'HEAD', est]).returncode == 0     # SHA уже внутри известной cpu1 истории
+        ot = ['--not', est] if re.fullmatch(r'[0-9a-f]{40}', est) and sh([*G, 'cat-file', '-e', est + '^{commit}']).returncode == 0 else []
+        uzhe = bool(ot) and sh([*G, 'merge-base', '--is-ancestor', 'HEAD', est]).returncode == 0     # SHA уже внутри известной cpu1 истории
         if not uzhe:
-            if sh(['git', 'bundle', 'create', b, 'HEAD', *ot]).returncode:
+            if sh([*G, 'bundle', 'create', b, 'HEAD', *ot]).returncode:
                 raise RuntimeError('не получилось собрать bundle (git ошибся)')
             with open(b, 'rb') as f:
                 if subprocess.run(CPU1 + [f'cat > {bu}'], stdin=f, capture_output=True, timeout=900).returncode:
@@ -202,15 +648,38 @@ def dostavit(okno: str) -> str:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def na_cpu1(cmd: str, okno: str) -> int:
+def na_cpu1(cmd: str, okno: str, koren: str | None = None, podpapka: str = '') -> int:
     try:
-        kor = dostavit(okno)
+        kor = dostavit(okno, koren)
+    except Otkaz as x:
+        print(f'azure_run: отказ — {x}', file=sys.stderr)
+        zapisat(f'отказ: {x}')
+        return 126
     except (RuntimeError, subprocess.TimeoutExpired, OSError) as x:
         print(f'azure_run: cpu1 недоступен — {x}. На pakardev тяжёлое НЕ возвращается; повтори позже.', file=sys.stderr)
         zapisat(f'cpu1 недоступен: {x}')
         return 125
     print(f'azure_run: cpu1 {kor}', file=sys.stderr)
-    return subprocess.call(CPU1 + [f'cd {shlex.quote(kor)} && {cmd}'])
+    return subprocess.call(CPU1 + [komanda_cpu1(cmd, kor, podpapka)])
+
+
+def komanda_cpu1(cmd: str, kor: str, podpapka: str = '') -> str:
+    """Строка для ssh: команда — отдельным `bash -c` (её cd/exit/set -e не ломают проверку), до и после — снимок (git status -uall, numstat, md5 новых):
+    команда изменила файлы в копии cpu1 — сказать, что в рабочую копию они НЕ вернутся (генератор, правка скриптом, отчёты)."""
+    kq = shlex.quote(kor + ('/' + podpapka if podpapka else ''))
+    snimok = 'snimok() { git status --porcelain -uall; git diff HEAD --numstat; git ls-files -o --exclude-standard -z | xargs -0 -r md5sum; } 2>/dev/null; '
+    skript = (f'cd {kq} || exit 126; {snimok}s0=$(snimok); bash -c {shlex.quote(cmd)}; rc=$?; '
+              f's1=$(snimok); if [ "$s0" != "$s1" ]; then '
+              f'echo "azure_run: ❗ команда изменила файлы в копии на cpu1 ({kor}) — в рабочую копию они НЕ вернутся:" >&2; '
+              f'printf "%s\\n" "$s1" | grep -vxF -f <(printf "%s\\n" "$s0") | head -20 >&2; fi; exit $rc')
+    return 'bash -c ' + shlex.quote(skript)
+
+
+def _znachenie(fl: list[str], imya: str) -> str | None:
+    if imya not in fl:
+        return ''
+    i = fl.index(imya)
+    return fl[i + 1] if i + 1 < len(fl) and not fl[i + 1].startswith('--') else None
 
 
 def main(argv: list[str]) -> int:
@@ -219,8 +688,14 @@ def main(argv: list[str]) -> int:
         return 127
     fl, rest = argv[:argv.index('--')], argv[argv.index('--') + 1:]
     cmd = rest[0] if len(rest) == 1 else shlex.join(rest)       # одна строка (r 'a && b') — как есть; несколько слов — с кавычками
-    okno = fl[fl.index('--okno') + 1] if '--okno' in fl else os.path.basename(os.getcwd())
-    reason = fl[fl.index('--reason') + 1] if '--reason' in fl else ''
+    okno, reason = _znachenie(fl, '--okno'), _znachenie(fl, '--reason')
+    if not cmd.strip() or okno is None or reason is None:
+        print('azure_run: нет команды (или у --okno/--reason нет значения)\n' + (__doc__ or ''), file=sys.stderr)
+        return 127
+    if len(cmd.encode('utf-8')) > MAKS_KOMANDA:
+        print(f'azure_run: отказ — команда длиннее {MAKS_KOMANDA // 1000} КБ: положи её в файл и запусти файлом', file=sys.stderr)
+        return 126
+    okno = okno or os.path.basename(os.getcwd())
     m, sw = pamyat()
     kuda, pochemu = reshit(cmd, azure='--azure' in fl, local_heavy='--local-heavy' in fl, reason=reason,
                            role=os.environ.get('REMLAB_ROLE', ''), host=socket.gethostname(), mem_avail_gb=m, swap_used_gb=sw)
@@ -235,7 +710,13 @@ def main(argv: list[str]) -> int:
         zapisat(f'--local-heavy ({os.environ.get("REMLAB_ROLE")}) причина «{pochemu}»; память {m:.1f} ГБ, подкачка {sw:.1f} :: {cmd}')
         return lokalno(cmd)
     if kuda == 'cpu1':
-        return na_cpu1(cmd, okno)
+        try:
+            kg, pod, ost = dlya_cpu1(cmd)
+        except Otkaz as x:
+            print(f'azure_run: отказ — {x}', file=sys.stderr)
+            zapisat(f'отказ: {x} :: {cmd}')
+            return 126
+        return na_cpu1(ost, okno, kg, pod)
     return lokalno(cmd)
 
 
