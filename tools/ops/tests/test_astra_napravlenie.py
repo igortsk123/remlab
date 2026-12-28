@@ -175,6 +175,17 @@ def test_kontekst_tolko_svoi_zadachi_i_slova():
     assert '🟢' in t and '🔴' in t and 'ТОЛЬКО это направление' in t
 
 
+def test_kontekst_beret_iz_kartochki_tolko_nuzhnye_razdely():
+    kart = ('# карточка\n## ❗ Требует внимания\n❗ Z20 — без рабочего\n## Открытые задачи (1)\nКАРТОЧКА-ЗАДАЧА\n## Рабочие сейчас\nr3 — Z20\n'
+            '## Ход: последние 10 строк hod\nСТРОКА-ХОДА\n## Решения и разрешения владельца (по TG)\nTG 7000 решение-владельца\n'
+            '## Открытые ❓ направления (из реестра)\n❓ 261 — Z20 вопрос\n## Память менеджера\nпамять\n')
+    t = K.sobrat(2, ZADACHI, SHAPKA, SLOVA, kart)
+    assert 'Z20 — без рабочего' in t and 'r3 — Z20' in t and 'решение-владельца' in t and '❓ 261' in t
+    assert 'СТРОКА-ХОДА' not in t and 'память\n' not in t and 'КАРТОЧКА-ЗАДАЧА' not in t
+    assert t.index('## Из карточки') < t.index('## Слова владельца')                          # карточка раньше слов: обрезка слов её не заденет
+    assert '## Из карточки' not in K.sobrat(2, ZADACHI, SHAPKA, SLOVA)
+
+
 def test_kontekst_nomer_ne_iz_shapki_i_pustoe_napravlenie():
     with pytest.raises(ValueError):
         K.sobrat(9, ZADACHI, SHAPKA, SLOVA)

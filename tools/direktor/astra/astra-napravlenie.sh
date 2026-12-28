@@ -56,7 +56,7 @@ mkdir -p "$OUT" || exit 1
 Q=$OUT/vopros.md
 if [ "$PERVYJ" = 1 ]; then
   if [ ! -s "$KF" ]; then
-    $PY -I "$HERE/kontekst_napravleniya.py" "$N" --vyhod "$KF" || { echo "СТОП: контекст направления $N не собран"; exit 1; }
+    ASTRA_KARTOCHKI=${ASTRA_KARTOCHKI:-$HOME/.local/share/remlab/napravleniya} $PY -I "$HERE/kontekst_napravleniya.py" "$N" --vyhod "$KF" || { echo "СТОП: контекст направления $N не собран"; exit 1; }
   fi
   { cat "$KF"; printf '\n\n---\n## Вопрос\n\n'; cat "$V"; } > "$Q" || exit 1
   echo "первый вопрос направления $N: контекст вставлен из $KF"

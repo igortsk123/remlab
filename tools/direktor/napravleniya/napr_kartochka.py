@@ -141,6 +141,7 @@ def fakty_napravleniya(fakty, zadachi_n):
         tgs |= z.get('tg_nomera') or set()
     out = []
     for f in fakty:
+        f = tuple(f) + ('',) * (3 - len(f))                    # Z180: строка из двух столбцов («дата · TG nnnn: текст») — третий пустой
         tekst = ' '.join(f[:3])
         tg = {int(x) for x in TG_FAKT.findall(f[1] + ' ' + f[2])}
         zt = set(re.findall(r'Z[0-9]+', tekst))

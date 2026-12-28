@@ -68,8 +68,23 @@ def slova_po_zadacham(tekst, nomera, maks=MAKS_SLOV):
     return out[-maks:]
 
 
-def sobrat(n, zadachi_tekst, shapka_tekst, slova_tekst):
-    """→ текст контекста. Номер не из шапки — ValueError (по-русски)."""
+RAZDELY_KARTOCHKI = ('❗ Требует внимания', 'Рабочие сейчас', 'Решения и разрешения владельца', 'Открытые ❓')   # начала заголовков «## …» карточки napr_kartochka.py
+
+
+def iz_kartochki(tekst):
+    """Из карточки направления (napr_kartochka.py N → N.md) берём разделы RAZDELY_KARTOCHKI как есть: ❗, рабочие, решения владельца, открытые ❓.
+    Задачи и ход не берём (задачи уже в контексте полнее, ход — не для постоянной памяти). → список строк (пустой, если карточки нет)."""
+    out, brat = [], False
+    for ln in (tekst or '').splitlines():
+        if ln.startswith('## '):
+            brat = ln[3:].startswith(RAZDELY_KARTOCHKI)
+        if brat:
+            out.append(ln)
+    return out
+
+
+def sobrat(n, zadachi_tekst, shapka_tekst, slova_tekst, kartochka_tekst=''):
+    """→ текст контекста. Номер не из шапки — ValueError (по-русски). kartochka_tekst — карточка направления (необязательно): ❗, рабочие, решения, открытые ❓."""
     spisok = N6.spisok_iz_shapki(shapka_tekst)
     nazv = dict(spisok).get(n)
     if nazv is None:
@@ -88,6 +103,11 @@ def sobrat(n, zadachi_tekst, shapka_tekst, slova_tekst):
     if zakr:
         chasti.append(f'Закрытые (последние {len(zakr)}): ' + '; '.join(f'{z["id"]} {_obr(z["sut"] or z["chto"], 70)}' for z in zakr))
     chasti.append('')
+    kk = iz_kartochki(kartochka_tekst)
+    if kk:
+        chasti.append('## Из карточки направления (состояние на момент сборки: ❗, кто работает, решения владельца, открытые ❓)')
+        chasti.extend(x.replace('## ', '### ', 1) if x.startswith('## ') else x for x in kk)
+        chasti.append('')
     sl = slova_po_zadacham(slova_tekst, nomera) if slova_tekst else []
     chasti.append(f'## Слова владельца по задачам направления (учёт слов «N · что · куда», последние {len(sl)}; это записи директора, не стенограмма)')
     chasti.extend(sl if sl else ['Записей по задачам направления в учёте слов не найдено.'])
@@ -115,9 +135,14 @@ def main(argv=None):
     ap.add_argument('--zadachi', default=os.environ.get('ASTRA_ZADACHI', ZADACHI))
     ap.add_argument('--slova', default=os.environ.get('ASTRA_SLOVA', SLOVA))
     ap.add_argument('--shapka', default=os.environ.get('ASTRA_SHAPKA', SHAPKA))
+    ap.add_argument('--kartochka',
+                    help='карточка направления N.md (napr_kartochka.py); по умолчанию — ASTRA_KARTOCHKI/N.md, если такая есть')
     a = ap.parse_args(argv)
+    kart = a.kartochka
+    if not kart and os.environ.get('ASTRA_KARTOCHKI'):
+        kart = os.path.join(os.environ['ASTRA_KARTOCHKI'], f'{a.n}.md')
     try:
-        t = sobrat(a.n, _chitat(a.zadachi, True), _chitat(a.shapka, True), _chitat(a.slova, False))
+        t = sobrat(a.n, _chitat(a.zadachi, True), _chitat(a.shapka, True), _chitat(a.slova, False), _chitat(kart, False) if kart else '')
     except (ValueError, N6.Oshibka) as e:
         raise SystemExit(f'контекст не собран: {e}')
     if a.vyhod:
