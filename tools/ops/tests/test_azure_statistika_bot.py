@@ -129,3 +129,71 @@ def test_ostanovit_bez_fajla_porogov_chestno_i_stop_vsyo_ostayotsya(tmp_path):
     b.obrabotat(T.cb('ostanovit'))
     ds = [k['callback_data'] for r in T.ekran_knopki(mir) for k in r]
     assert ds == ['stop', 'menu'] and 'Файл порогов не прочитал' in T.ekran(mir)
+
+
+# ── Z163-n1 / Z182 этап Д: Salad и Clore из файла счётчика + ❗ ворот в бот ──
+def salad_fajl(tmp_path, monkeypatch, vozrast_s=0, vorota=None, ok=True, machines=1):
+    d = {'v': 1, 'at': T.T0.timestamp() - vozrast_s,
+         'salad': {'ok': ok, 'machines': machines, 'running': 1, 'usd_h': 0.5, 'za_chas': 0.5, 'za_sutki': 3.1, 'hvatit_h': None, 'ostatok': None, 'groups': []},
+         'clore': {'ok': True, 'zakazov': 0, 'balans_usd': 19.07, 'usd_sutki': None, 'cena_chitaetsya': True}, 'vorota': vorota or {}}
+    p = tmp_path / 'salad-clore.json'
+    p.write_text(json.dumps(d, ensure_ascii=False))
+    monkeypatch.setenv('GUARD_SALAD_CLORE', str(p))
+    return p
+
+
+def test_statistika_pokazyvaet_salad_i_clore_iz_fajla(tmp_path, monkeypatch):
+    snimok(tmp_path, monkeypatch)
+    salad_fajl(tmp_path, monkeypatch, vozrast_s=300)
+    mir = T.Mir()
+    b, _ = T.bot(tmp_path, mir)
+    b.obrabotat(T.upd('/statistika'))
+    o = T.otvety(mir)[-1]
+    assert 'Salad — за 24 ч ≈3,10 · сейчас ≈0,50 $/ч · машин 1 (работают 1)' in o and 'Clore — заказов 0 · баланс 19,07 $' in o and '❗' not in o
+    assert [m for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []
+
+
+def test_vorota_salad_naverhu_i_odno_soobshchenie_raz_v_2_chasa(tmp_path, monkeypatch):
+    snimok(tmp_path, monkeypatch)
+    tekst = '❗ Salad: живых машин 2 при допустимых 1'
+    salad_fajl(tmp_path, monkeypatch, vorota={'mashin': tekst}, machines=2)
+    mir = T.Mir()
+    b, _ = T.bot(tmp_path, mir)
+    b.obrabotat(T.upd('/statistika'))
+    assert T.otvety(mir)[-1].startswith(tekst)
+    st = {}
+    b.napominanie_salad(st)
+    b.napominanie_salad(st)
+    assert T.otvety(mir).count(tekst) == 1 and len(st['salad_vorota']) == 1       # сообщением — один раз, не два
+    st['salad_vorota']['mashin'] -= 3 * 3600                                       # прошло 3 часа — повтор
+    b.napominanie_salad(st)
+    assert T.otvety(mir).count(tekst) == 2
+    salad_fajl(tmp_path, monkeypatch)                                              # вернулось в норму — сброс
+    b.napominanie_salad(st)
+    assert st['salad_vorota'] == {}
+
+
+def test_schetchik_salad_molchit_i_net_fajla(tmp_path, monkeypatch):
+    snimok(tmp_path, monkeypatch)
+    salad_fajl(tmp_path, monkeypatch, vozrast_s=3 * 3600)
+    mir = T.Mir()
+    b, _ = T.bot(tmp_path, mir)
+    st = {}
+    b.napominanie_salad(st)
+    assert 'Счётчик Salad молчит' in T.otvety(mir)[-1]
+    b.obrabotat(T.upd('/statistika'))
+    assert 'данные устарели' in T.otvety(mir)[-1]
+    monkeypatch.setenv('GUARD_SALAD_CLORE', str(tmp_path / 'net.json'))
+    n = len(T.otvety(mir))
+    b.napominanie_salad({})
+    b.obrabotat(T.upd('/statistika'))
+    assert len(T.otvety(mir)) == n + 1 and 'Salad — нет данных' in T.otvety(mir)[-1]      # молчим про отсутствие файла, но экран честно «нет данных»
+
+
+def test_salad_api_ne_prochitan_ne_nol(tmp_path, monkeypatch):
+    snimok(tmp_path, monkeypatch)
+    salad_fajl(tmp_path, monkeypatch, ok=False)
+    mir = T.Mir()
+    b, _ = T.bot(tmp_path, mir)
+    b.obrabotat(T.upd('/statistika'))
+    assert 'API Salad не прочитан' in T.otvety(mir)[-1]

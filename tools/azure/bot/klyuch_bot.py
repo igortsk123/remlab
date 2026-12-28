@@ -113,6 +113,8 @@ KNOPKA_STUPEN = '📈 Ступень Microsoft'   # прежняя «Стати�
 KNOPKA_STOP_SERVISA = '⛔ Остановить сервис'   # Z182: выбрать сервис и остановить его; «Остановить всё» — красной кнопкой внутри
 KNOPKA_ESCHE = '⋯ Ещё'   # ключ, сторож, тревоги, проверка ключа, ступень Microsoft, помощь
 SNIMOK_FAJL = SR.SNIMOK_FAJL
+SALAD_FAJL_NAME = 'salad-clore.json'   # Z163-n1: итог счётчика и ворот Salad/Clore (раз в 10 минут); копия лежит рядом с den_servis.json (STUPEN_PAPKA), её кладёт remlab-dannye-bota
+SALAD_POVTOR_S = 2 * 3600            # одно и то же ❗ про Salad — не чаще раза в 2 часа; прошло в норму — сбрасывается
 ZHURNAL_RASHODA = os.environ.get('GUARD_ZHURNAL_RASHODA', '/home/pakar/remlab-logs/T-20261222-azure/rashod-azure.tsv')   # GPT за сегодня — точно по нашим вызовам
 STUPEN_PAPKA = os.environ.get('REMLAB_STUPEN_DIR') or os.path.expanduser('~/.local/state/remlab-stupen')   # den_servis.json — расход по дням и сервисам (только чтение)
 ZAPUSHCHENO_KESH_S = 300
@@ -1492,15 +1494,42 @@ class Bot:
         """«📊 Статистика» (Z182): ТОЛЬКО файл снимка расхода (его раз в час пишет сторож-читатель), в Azure не ходит. `imya` — карточка одного сервиса."""
         sejchas = self.sejchas()
         sn = SR.chitat(SNIMOK_FAJL)
+        vnesh = ST.chitat_vnesh(self._salad_fajl())
         if imya is None:
-            t, mk = ST.ekran(sn, sejchas), ST.knopki(sn)
+            t, mk = ST.ekran(sn, sejchas, vnesh), ST.knopki(sn)
         else:
-            t, mk = (ST.kartochka(sn, imya, sejchas), ST.knopki_kartochki()) if sn else (ST.ekran(None, sejchas), ST.knopki(None))
+            t, mk = (ST.kartochka(sn, imya, sejchas), ST.knopki_kartochki()) if sn else (ST.ekran(None, sejchas, vnesh), ST.knopki(None))
         t = CZ.v_html(skryt(t, self._sekrety))
         if cq is None:
             self.otvet(t, parse_mode='HTML', disable_web_page_preview=True, reply_markup=mk)
         else:
             self.pravit(cq, t, mk)
+
+    @staticmethod
+    def _salad_fajl() -> str:
+        return os.environ.get('GUARD_SALAD_CLORE') or os.path.join(STUPEN_PAPKA, SALAD_FAJL_NAME)
+
+    def napominanie_salad(self, state: dict) -> None:
+        """Z163-n1: ❗ ворот Salad (вторая живая машина, расход за сутки выше порога, остаток, слепота API) — владельцу в этот бот; не чаще раза в 2 часа на вид,
+        прошло в норму — сбрасывается. Плюс «счётчик молчит»: файл есть, но старше 40 минут. Бот сам Salad не читает — только файл счётчика; нет файла — молчим."""
+        vnesh = ST.chitat_vnesh(self._salad_fajl())
+        if not vnesh:
+            return
+        sejchas = self.sejchas()
+        _t, staryj = ST.vnesh_vozrast(vnesh, sejchas)
+        aktivnye = {k: v for k, v in (vnesh.get('vorota') or {}).items() if isinstance(v, str)} if not staryj else {}
+        if staryj:
+            aktivnye['schetchik_molchit'] = (f'❗ Счётчик Salad молчит: последний тик {ST.kogda(_t)} (Лондон). Сколько машин Salad и денег идёт сейчас — не знаю. '
+                                             'Скажите директору: таймер remlab-salad-nochnoj на pakardev.')
+        bylo = state.setdefault('salad_vorota', {})
+        t = sejchas.timestamp()
+        for k in list(bylo):
+            if k not in aktivnye:
+                del bylo[k]
+        for k, tekst in aktivnye.items():
+            if t - float(bylo.get(k, 0)) >= SALAD_POVTOR_S:
+                if self.otvet(skryt(tekst, self._sekrety), reply_markup={'inline_keyboard': [[{'text': KNOPKA_STATISTIKA, 'callback_data': 'statistika'}]]}):
+                    bylo[k] = t
 
     def pokazat_esche(self, cq: dict | None) -> None:
         """«⋯ Ещё»: редкие кнопки одним экраном."""
@@ -3202,6 +3231,8 @@ class Bot:
             self.napominanie_kredita(state)
         with contextlib.suppress(Exception):
             self.napominanie_ostatka(state)
+        with contextlib.suppress(Exception):  # ❗ ворот Salad ночью — файл счётчика, не Azure и не Salad
+            self.napominanie_salad(state)
 
     def _dolg(self, mid, dobavit: bool, strogo: bool = False) -> None:
         """Список `dolg_udalit` в состоянии: сообщения с секретом, удаление которых Telegram ещё не подтвердил. Номера, не тексты."""

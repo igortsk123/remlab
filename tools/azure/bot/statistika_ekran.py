@@ -5,6 +5,7 @@
 данные старше 2 ч 10 мин — красная строка «устарели» с причиной; файла нет — честное «данных ещё нет», не нули."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -77,13 +78,14 @@ def shapka(sn: dict, sejchas: datetime) -> list[str]:
     return s
 
 
-def ekran(sn: dict | None, sejchas: datetime) -> str:
+def ekran(sn: dict | None, sejchas: datetime, vnesh: dict | None = None) -> str:
     if not sn or not sn.get('sobrano'):
-        return ('📊 Статистика расхода\n'
-                'Данных ещё нет: снимок расхода сторож собирает раз в час, первого пока не было. Подождите до следующего часа или скажите директору.')
+        return '\n'.join(vorota_stroki(vnesh, sejchas) + ['📊 Статистика расхода',
+                'Данных ещё нет: снимок расхода сторож собирает раз в час, первого пока не было. Подождите до следующего часа или скажите директору.']
+                         + ([''] + ['Salad — ' + salad_stroka(vnesh, sejchas), 'Clore — ' + clore_stroka(vnesh, sejchas)] if vnesh else []))
     dni = sn.get('dni') or []
     seg, vch = (dni[-1] if dni else None), (dni[-2] if len(dni) > 1 else None)
-    strok = shapka(sn, sejchas) + ['']
+    strok = vorota_stroki(vnesh, sejchas) + shapka(sn, sejchas) + ['']
     rab = sn.get('rabotaet') or []
     strok.append('Сейчас работает:')
     if rab:
@@ -108,7 +110,7 @@ def ekran(sn: dict | None, sejchas: datetime) -> str:
     if nuli:
         strok.append(f'(без расхода за 7 дней: {nuli})')
     strok.append(f'Всего — ≈{vseg:.0f} · ≈{vvch:.0f} · ≈{vnedelya:.0f}')
-    strok += ['', 'Salad — ' + _vneshnij(sn.get('salad')), 'Clore — ' + _vneshnij(sn.get('clore'))]
+    strok += ['', 'Salad — ' + salad_stroka(vnesh, sejchas), 'Clore — ' + clore_stroka(vnesh, sejchas), '(Salad и Clore считает отдельный счётчик раз в 10 минут; в «Всего» выше они не входят)']
     a = sn.get('azure') or {}
     strok += ['', 'Счёт Azure (опаздывает до суток) за сегодня: ' + f'{float(sn.get("schet_azure_segodnya") or 0):.2f}'.replace('.', ',')
               + ' — для сверки, не главное число.']
@@ -119,12 +121,71 @@ def ekran(sn: dict | None, sejchas: datetime) -> str:
     return '\n'.join(strok)
 
 
-def _vneshnij(x) -> str:
-    """Salad/Clore: пока нет счётчика — честное «нет данных» (не ноль)."""
-    if not x:
-        return 'нет данных (счётчик ещё не подключён)'
-    t = london(x.get('sobrano')) if isinstance(x, dict) else None
-    return f'сегодня ≈{float(x.get("segodnya") or 0):.1f}, вчера ≈{float(x.get("vchera") or 0):.1f}' + (f' (на {kogda(t)})' if t else '')
+VNESH_STAROST_S = 40 * 60          # файл счётчика Salad/Clore старше 40 минут (тик раз в 10) — «устарели»
+
+
+def d2(x) -> str:
+    return f'{float(x):.2f}'.replace('.', ',')
+
+
+def vnesh_vozrast(vnesh: dict | None, sejchas: datetime) -> tuple[datetime | None, bool]:
+    """(когда записан файл счётчика, устарел ли он)."""
+    try:
+        t = datetime.fromtimestamp(float(vnesh['at']), timezone.utc)
+    except (TypeError, ValueError, KeyError, OSError, OverflowError):
+        return None, True
+    return t.astimezone(LONDON), (sejchas.astimezone(timezone.utc) - t).total_seconds() > VNESH_STAROST_S
+
+
+def salad_stroka(vnesh: dict | None, sejchas: datetime) -> str:
+    """Salad из файла счётчика: за 24 часа и сейчас — по нашему журналу тиков (оценка, «≈»); нет файла — честное «нет данных», не ноль."""
+    s = (vnesh or {}).get('salad')
+    if not isinstance(s, dict):
+        return 'нет данных (счётчик Salad не писал файл)'
+    t, staryj = vnesh_vozrast(vnesh, sejchas)
+    if staryj:
+        return f'❗ данные устарели (последний тик {kogda(t)}) — счётчик молчит'
+    if not s.get('ok'):
+        return f'❗ API Salad не прочитан (на {kogda(t)}) — сколько машин и денег, неизвестно'
+    return (f'за 24 ч ≈{d2(s.get("za_sutki") or 0)} · сейчас ≈{d2(s.get("usd_h") or 0)} $/ч · машин {s.get("machines", 0)} (работают {s.get("running", 0)})'
+            + (f' · остаток ≈{d2(s["ostatok"])} (оценка)' if s.get('ostatok') is not None else '') + f' (на {kogda(t)})')
+
+
+def clore_stroka(vnesh: dict | None, sejchas: datetime) -> str:
+    c = (vnesh or {}).get('clore')
+    if not isinstance(c, dict):
+        return 'нет данных (счётчик не писал файл)'
+    t, staryj = vnesh_vozrast(vnesh, sejchas)
+    if staryj:
+        return f'данные устарели (последний тик {kogda(t)})'
+    if not c.get('ok'):
+        return f'нет данных ({c.get("prichina") or "Clore не прочитан"}) (на {kogda(t)})'
+    tekst = f'заказов {c.get("zakazov", 0)}'
+    if c.get('usd_sutki') is not None:
+        tekst += f' · по цене заказов ≈{d2(c["usd_sutki"])} $/сутки'
+    elif c.get('zakazov') and not c.get('cena_chitaetsya'):
+        tekst += ' · цену заказов Clore не отдаёт — деньги не считаю'
+    if c.get('balans_usd') is not None:
+        tekst += f' · баланс {d2(c["balans_usd"])} $'
+    return tekst + f' (на {kogda(t)})'
+
+
+def vorota_stroki(vnesh: dict | None, sejchas: datetime) -> list[str]:
+    """❗ ворот Salad в начало «Статистики», пока они в силе (вторая живая машина, расход за сутки выше порога, остаток, слепота); пусто — строк нет."""
+    if not isinstance(vnesh, dict) or not isinstance(vnesh.get('vorota'), dict) or not vnesh['vorota']:
+        return []
+    _t, staryj = vnesh_vozrast(vnesh, sejchas)
+    return [t for t in vnesh['vorota'].values() if isinstance(t, str)] + ([] if not staryj else ['(данные ворот устарели — счётчик молчит)']) + ['']
+
+
+def chitat_vnesh(path: str) -> dict | None:
+    """Файл счётчика Salad/Clore (копия в /var/lib/remlab-dannye); нет или не читается — None."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 def kartochka(sn: dict, imya: str, sejchas: datetime) -> str:
