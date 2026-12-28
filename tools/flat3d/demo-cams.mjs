@@ -27,6 +27,9 @@ const opt = (k) => { const i = argv.indexOf(k); if (i < 0) return null; const v 
 const UNITS = argv.includes("--units");
 if (UNITS) argv.splice(argv.indexOf("--units"), 1);
 const ONLY = opt("--only"), PART = opt("--part");
+// --render: пара для кадра рендера (ракурсы тура /try, `cams_par.py`): блок страницы берёт строгую ступень отбора без сравнения по ступени подбора (`D.cam_for_render`, Z87-n3)
+const RENDER = argv.includes("--render");
+if (RENDER) argv.splice(argv.indexOf("--render"), 1);
 const file = argv[0];
 if (!file) {
   console.error("нужен путь к demo-data.json");
@@ -66,7 +69,7 @@ if (UNITS) {
 D.cams_shared = false;
 for (const [rid, { geo, list }] of groups) {
 // блок страницы читает D.room (двери для правила «не у двери», высота потолка) — отдаём комнату этой группы вариантов
-const api = new Function("D", `${block}\n;return {camPair, camPairAll, camAng, camZ, camLiveBigCut, camIsMain, camRole, POSE_VER};`)({ ...D, room: geo });
+const api = new Function("D", `${block}\n;return {camPair, camPairAll, camAng, camZ, camLiveBigCut, camIsMain, camRole, POSE_VER};`)({ ...D, room: geo, cam_for_render: RENDER });
 const W = geo.w;
 const H = geo.d;
 const corners = [{ x: p, y: p }, { x: W - p, y: p }, { x: W - p, y: H - p }, { x: p, y: H - p }];

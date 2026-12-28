@@ -378,3 +378,20 @@ def test_kamera_odna_komnata_iz_dvuh_ostalnaya_zakazyvaetsya(tmp_path):
     sent = rt.calls[1][2]
     assert [v['id'] for v in sent['variants']] == ['opus-bedroom-1'] and {r['id']: r['photo_ok'] for r in sent['apartment_rooms']} == {'living': False, 'bedroom-1': True}
     assert set(json.loads((tmp_path / 'foto-kamery.json').read_text(encoding='utf-8'))['rooms']) == {'living'}
+
+
+# ——— Z87-n3: «подмена» — только то, что рендер реально переставит; тесная комната (переставить некуда) заказ не снимает
+
+def test_z87n3_tesnaya_vannaya_ne_podmena_kadr_zakazyvaetsya(tmp_path):
+    """Тур 25.12: ванные и кухню сторож назвал «подменёнными» (камера не проходит правила кадра), но во всей комнате нет точки не ближе 30 см к стене и 60 см к мебели —
+    рендер (`shell_geom.pick_view`) возвращает None и камеру не двигает: кадр снят оттуда, где окно 3D. Раньше такие комнаты убирались из заказа; теперь — строка «тесно», заказ идёт."""
+    bath = {'w': 81.6, 'd': 163.2}
+    toilet = {'role': 'унитаз', 'x': 42.1, 'y': 42.9, 'w': 40, 'd': 65, 'rot': 0, 'h': 80}
+    cams = [{'name': 'C1', 'x': 25, 'y': 138, 'rot': 15, 'fov': 110, 'pose': 3}, {'name': 'C2', 'x': 57, 'y': 138, 'rot': 315, 'fov': 110, 'pose': 3}]
+    data = {'room': bath, 'variants': [{'id': 'b1', 'room_id': 'living', 'items': [toilet], 'cams': cams}]}
+    lines = []
+    found = RF.storozh_kamer(data, log=lines.append)
+    assert found == []
+    assert not any('❗' in x for x in lines) and sum('тесно' in x for x in lines) == 2, lines
+    prep, net = RF.kamery_otkaz(data, found)
+    assert net == {} and [v['id'] for v in prep['variants']] == ['b1']

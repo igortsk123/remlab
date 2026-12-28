@@ -5,6 +5,7 @@
 Тогда кадр снят не оттуда и не туда, что окно 3D страницы и план: «кровати нет в кадре», «в кадре ТВ, а в 3D диван» (живой тур 23.12). Сторожу кадра это не видно — предметы
 в кадре есть. Здесь та же проверка (те же функции `shell_geom`, а не копия чисел) делается ДО заказа кадра: по данным варианта — комната, предметы, пара камер.
 
+Подмена — только то, что рендер РЕАЛЬНО переставит (`fit_pair`/`substituted`, Z87-n3); «не прошла cam_ok, но переставить некуда» — строка «тесно», не подмена.
 Ничего не рендерит и не меняет: только список подмен. Зовёт `etazhi/render_foto.zakaz_kadrov` (строка в журнал воркера, заказ не блокирует) и тест `tests/test_cam_guard.py`.
 Модуль нарочно ВНЕ программы рендера (`render_cycles.py` его не импортирует): ключ кадров от него не зависит.
 
@@ -81,20 +82,72 @@ def replaced(room: dict, items: list, cams: list) -> list:
     return out
 
 
+def fit_pair(room: dict, items: list, cams: list) -> list:
+    """Z87-n3: пара так, как её ПОСТАВИТ рендер — тот же `shell_geom.fit_cams`, что у `render_cycles.shell_cam` (оба вида разом: второй уходит от первого; контур — прямоугольник
+    комнаты). → [{**камера, 'moved', 'ok'}]: `x, y, rot` — уже куда рендер её поставит (целые, как в данных), `moved` — рендер её переставил, `ok` — `cam_ok` там, где она стоит
+    (False у переставленной — значит, во всей комнате нет точки, что прошла бы `cam_ok`: тесная комната, рендер берёт «наименее плохую»). Пустая пара — []."""
+    w, d = float(room['w']), float(room['d'])
+    poly = [(0.0, 0.0), (w, 0.0), (w, d), (0.0, d)]
+    obs = obs_of(items)
+    req = []
+    for c in cams or []:
+        eye, pitch = pose_of(c.get('pose', 3))
+        ang = math.atan2(-math.cos(math.radians(float(c['rot']))), math.sin(math.radians(float(c['rot']))))
+        req.append({'name': c.get('name') or '?', 'x': float(c['x']), 'y': float(c['y']), 'ang': ang, 'hfov': float(c['fov']), 'aspect': ASPECT,
+                    'eye_h': eye, 'pitch': -math.radians(pitch)})
+    out = []
+    for c, g in zip(cams or [], SG.fit_cams(poly, req, obs)):
+        n = dict(c)
+        if g['moved']:
+            n['x'], n['y'] = round(g['x']), round(g['y'])
+            n['rot'] = round(math.degrees(math.atan2(math.cos(g['ang']), -math.sin(g['ang']))))
+        n['moved'] = bool(g['moved'])
+        n['ok'] = bool(SG.cam_ok(poly, g['x'], g['y'], g['ang'], g['hfov'], ASPECT, obs, eye_h=g['eye_h'], pitch=g['pitch']))
+        out.append(n)
+    return out
+
+
+MOVE_TOL_CM = 2.0          # переставлена меньше чем на это (и меньше TURN_TOL_DEG) — не расхождение: округление до целых в данных
+TURN_TOL_DEG = 2.0
+
+
+def diverges(room: dict, items: list, cams: list) -> list:
+    """Z87-n3: камеры пары, которые рендер всё ещё переставит дальше допуска — кадр снят не оттуда, где данные (в отличие от `replaced`: там — не прошла `cam_ok`, даже если
+    в комнате нет точки, что проходит). После `fit_pair` → [] (рендер ставит ровно её). → [{'name', 'dx', 'turn'}]."""
+    out = []
+    for c, f in zip(cams or [], fit_pair(room, items, cams)):
+        if not f['moved']:
+            continue
+        dx = math.hypot(float(f['x']) - float(c['x']), float(f['y']) - float(c['y']))
+        turn = abs((float(f['rot']) - float(c['rot']) + 180) % 360 - 180)
+        if dx > MOVE_TOL_CM or turn > TURN_TOL_DEG:
+            out.append({'name': c.get('name') or '?', 'dx': round(dx), 'turn': round(turn)})
+    return out
+
+
 def room_of(data: dict, variant: dict) -> dict:
     """Комната варианта: как `render_snapshot.room_of` — по `room_id` из `rooms_geo`, иначе `room` данных."""
     rid = variant.get('room_id') or 'living'
     return (data.get('rooms_geo') or {}).get(rid) or data.get('room') or {}
 
 
-def check_data(data: dict) -> list:
-    """Все варианты данных с предметами и парой камер → [{'variant', 'name', 'why'}] (пусто — камеры рендер не тронет). Нет комнаты/размеров — вариант пропущен (не наш отказ)."""
+def substituted(room: dict, items: list, cams: list) -> list:
+    """Z87-n3: что рендер РЕАЛЬНО подменит — камеры из `replaced`, которые `fit_pair` переставляет дальше допуска (`diverges`). Не прошла `cam_ok`, но переставить некуда (тесная
+    комната: ни одной точки не ближе 30 см к стене и 60 см к мебели — `shell_geom.pick_view` возвращает None, и камера остаётся как в данных) — подменой не считается: кадр снят
+    оттуда, где окно 3D. Тур 25.12: так «подменёнными» назвали ванные и кухню, где рендер ничего не двигал (расчётом по тому же `fit_cams`; живого кадра этих комнат не было)."""
+    moved = {d['name'] for d in diverges(room, items, cams)}
+    return [r for r in replaced(room, items, cams) if r['name'] in moved]
+
+
+def check_data(data: dict, strict: bool = False) -> list:
+    """Все варианты данных с предметами и парой камер → [{'variant', 'name', 'why', 'kind'}] (пусто — камеры рендер не тронет). Нет комнаты/размеров — вариант пропущен (не наш отказ).
+    `strict=True` — по правилу кадра `replaced` (не прошла `cam_ok`, переставит рендер или нет); по умолчанию — только то, что рендер реально переставит (`substituted`)."""
     out = []
     for v in data.get('variants') or []:
         room = room_of(data, v)
         if not v.get('items') or not v.get('cams') or not room.get('w') or not room.get('d'):
             continue
-        for r in replaced(room, v['items'], v['cams']):
+        for r in (replaced if strict else substituted)(room, v['items'], v['cams']):
             out.append({'variant': v.get('id'), **r})
     return out
 
@@ -103,11 +156,14 @@ def log_data(data: dict, log=print) -> list:
     """`check_data` + строки в журнал: «сторож камер: …». Сбой проверки — строка, не исключение (заказ кадров не блокируем)."""
     try:
         found = check_data(data)
+        tight = [f for f in check_data(data, strict=True) if (f['variant'], f['name']) not in {(x['variant'], x['name']) for x in found}]
     except Exception as e:  # noqa: BLE001 — сторож не роняет заказ
         log(f'  сторож камер: не проверено ({e!r})')
         return []
     for f in found:
         log(f'  ❗ сторож камер: {f["variant"]} {f["name"]} — рендер подменит камеру ({f["why"]}): кадр снят не оттуда, где окно 3D')
+    for f in tight:      # не ❗: переставить некуда — кадр как в окне 3D, но тесный (Z87-n3)
+        log(f'  сторож камер: {f["variant"]} {f["name"]} — тесно ({f["why"]}), но рендеру переставить некуда: кадр как в окне 3D')
     return found
 
 

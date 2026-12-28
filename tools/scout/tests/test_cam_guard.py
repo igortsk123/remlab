@@ -29,6 +29,7 @@ FIXTURES = ['demo-bedroom-1-1105', 'demo-bedroom-1-one-1107', 'demo-bedroom-2-on
 MAX_CLEAR = 13      # ПОТОЛОК, не цель: «мебель ближе 60 см» на камерах первых вариантов 11 фикстур (23.12 Z87: 13 из 22, с правилом страницы и без него одинаково).
                     # Жёсткий фильтр 60 см (36→22 камер из 50 по трём вариантам) ломает правила владельца: вид 1 в прихожей ≤100 см от двери (demo-cams-hall, 3 теста),
                     # «стол целиком» в гостиной и кровать в спальне 1 (demo-cams-v2 — 11 тестов, demo-cams-pair — 1) → страница берёт 60 см, только пока не хуже по ступени. Цель 0 — после решения ❓6.
+MAX_REAL_RENDER = 12    # ПОТОЛОК-храповик Z87-n3: подмен, которые рендер реально сделает, на камерах /demo-фикстур в режиме для рендера (замер 28.12: 12 из 22 камер; страница без флага — 15)
 MAX_VIEW = 2        # ПОТОЛОК-храповик (директор 23.12 ❓7: вниз можно, вверх нельзя): «в кадре стена/предмет ближе 0,8 м или ≥20 % кадра» на камерах первых вариантов 11 фикстур.
                     # 23.12: 2 из 22 (и 2 из 50 по трём вариантам) — с правилом страницы и без него одинаково; страница камеру в упор не берёт, если есть не худшая по ступени, но
                     # такая нашлась не везде. Лишний фильтр по 60 см без этого правила загонял камеры В упор к стене (7 → 15 подмен) — поэтому оба фильтра идут вместе.
@@ -99,6 +100,23 @@ ok('fit_cams двигает ту же камеру', SG.fit_cams(poly, req, CG.o
 ok('check_data: вариант без пары камер не проверяется', CG.check_data({'room': room, 'variants': [{'id': 'v', 'items': [wardrobe]}]}) == [])
 ok('check_data: вариант с подменой назван по id', [x['variant'] for x in CG.check_data({'room': room, 'variants': [{'id': 'v1', 'items': [wardrobe], 'cams': [cam_near]}]})] == ['v1'])
 
+# ---- 2б. Z87-n3: подмена = то, что рендер РЕАЛЬНО переставит (`fit_pair`); тесная комната, где переставить некуда, — не подмена
+bath = {'w': 81.6, 'd': 163.2}
+toilet = {'role': 'унитаз', 'x': 42.1, 'y': 42.9, 'w': 40, 'd': 65, 'rot': 0, 'h': 80}
+bath_cams = [{'name': 'C1', 'x': 25, 'y': 138, 'rot': 15, 'fov': 110, 'pose': 3}, {'name': 'C2', 'x': 57, 'y': 138, 'rot': 315, 'fov': 110, 'pose': 3}]
+ok('тесная ванная: по правилу кадра камеры не годятся (`replaced`)', len(CG.replaced(bath, [toilet], bath_cams)) == 2)
+ok('тесная ванная: рендеру переставить некуда — не подмена (`substituted`, `diverges` пусты)', CG.substituted(bath, [toilet], bath_cams) == [] and CG.diverges(bath, [toilet], bath_cams) == [])
+ok('check_data: тесная ванная — подмен нет, `strict=True` — две', CG.check_data({'room': bath, 'variants': [{'id': 'b', 'items': [toilet], 'cams': bath_cams}]}) == []
+   and len(CG.check_data({'room': bath, 'variants': [{'id': 'b', 'items': [toilet], 'cams': bath_cams}]}, strict=True)) == 2)
+ok('log_data: тесная ванная — строка «тесно», не ❗', (lambda ls: not any('❗' in x for x in ls) and sum('тесно' in x for x in ls) == 2)(
+    [x for x in (lambda out: (CG.log_data({'room': bath, 'variants': [{'id': 'b', 'items': [toilet], 'cams': bath_cams}]}, out.append), out)[1])([])]))
+big_cams = [{'name': 'C1', 'x': 75, 'y': 80 + 30 + 26, 'rot': 180, 'fov': 78, 'pose': 3}, {'name': 'C2', 'x': 225, 'y': 60, 'rot': 180, 'fov': 72, 'pose': 3}]
+sub_big = CG.substituted(room, [wardrobe], big_cams)
+ok('большая комната: шкаф в 26 см — рендер переставит (`substituted` называет C1)', [x['name'] for x in sub_big] == ['C1'], str(sub_big))
+fit = CG.fit_pair(room, [wardrobe], big_cams)
+ok('fit_pair: C1 переставлена в точку, где `cam_ok` держится; C2 цела', fit[0]['moved'] and fit[0]['ok'] and not fit[1]['moved'], str(fit))
+ok('после приведения (`fit_pair`) расхождения нет: рендер ставит ровно её', CG.diverges(room, [wardrobe], [{k: c[k] for k in ('name', 'x', 'y', 'rot', 'fov', 'pose')} for c in fit]) == [])
+
 # ---- 3. CAMFIT страницы по фикстурам
 JS = r'''
 import { readFileSync } from "node:fs";
@@ -109,7 +127,7 @@ const [out, ...files] = process.argv.slice(2);
 const rows = [];
 for (const f of files) {
   const fx = JSON.parse(readFileSync(f, "utf8"));
-  const api = new Function("D", `${block};return {camPairAll,camItemH,camRole};`)({ room: fx.room });
+  const api = new Function("D", `${block};return {camPairAll,camItemH,camRole};`)({ room: fx.room, cam_for_render: !!process.env.FOR_RENDER });
   const W = fx.room.w, H = fx.room.d;
   const cs = [{ x: 3, y: 3 }, { x: W - 3, y: 3 }, { x: W - 3, y: H - 3 }, { x: 3, y: H - 3 }];
   for (const v of fx.variants.slice(0, 1)) {
@@ -125,27 +143,30 @@ process.stdout.write(JSON.stringify(rows));
 '''
 with tempfile.NamedTemporaryFile('w', suffix='.mjs', delete=False, encoding='utf-8') as t:
     t.write(JS)
-def run_page(off):
+def run_page(off, render=False):
     return subprocess.run(['node', t.name, 'x'] + [f'tests/fixtures/{n}.json' for n in FIXTURES], cwd=REPO, capture_output=True, text=True, timeout=900,
-                          env={**os.environ, **({'CLR_OFF': '1'} if off else {})})
+                          env={**os.environ, **({'CLR_OFF': '1'} if off else {}), **({'FOR_RENDER': '1'} if render else {})})
 def count(p):
     rows = json.loads(p.stdout)
-    n_clear = n_all = n_view = 0
+    n_clear = n_all = n_view = n_real = 0
     for r in rows:
         got = CG.replaced({'w': r['W'], 'd': r['H']}, r['items'], r['cams'])
         n_all += len(got)
         n_clear += sum(1 for g in got if 'ближе' in g['why'])
         n_view += sum(1 for g in got if 'в кадре' in g['why'])
-    return rows, n_all, n_clear, n_view
+        n_real += len(CG.substituted({'w': r['W'], 'd': r['H']}, r['items'], r['cams']))
+    return rows, n_all, n_clear, n_view, n_real
 try:
     p = run_page(False)
     p_off = run_page(True)
+    p_rd = run_page(False, render=True)
 finally:
     os.unlink(t.name)
-ok('CAMFIT по фикстурам отработал', p.returncode == 0 and p.stdout.strip().startswith('[') and p_off.returncode == 0, (p.stderr or '')[-300:])
-if p.returncode == 0 and p_off.returncode == 0:
-    rows, n_all, n_clear, n_view = count(p)
-    _, n_all_off, n_clear_off, n_view_off = count(p_off)
+ok('CAMFIT по фикстурам отработал', p.returncode == 0 and p.stdout.strip().startswith('[') and p_off.returncode == 0 and p_rd.returncode == 0, (p.stderr or p_rd.stderr or '')[-300:])
+if p.returncode == 0 and p_off.returncode == 0 and p_rd.returncode == 0:
+    rows, n_all, n_clear, n_view, n_real = count(p)
+    _, n_all_off, n_clear_off, n_view_off, _n = count(p_off)
+    rows_rd, n_all_rd, n_clear_rd, n_view_rd, n_real_rd = count(p_rd)
     n_cam = sum(len(r['cams']) for r in rows)
     ok('ракурсы есть у каждого варианта', len(rows) == len(FIXTURES) and all(len(r['cams']) == 2 for r in rows), f'{len(rows)} вариантов')
     print(f'  камер {n_cam}: подмена рендером {n_all}, из них «мебель ближе 60 см» {n_clear}, «в кадре стена/предмет близко» {n_view} (без правил страницы: {n_all_off} / {n_clear_off} / {n_view_off})')
@@ -153,6 +174,12 @@ if p.returncode == 0 and p_off.returncode == 0:
     ok('потолок MAX_VIEW (храповик: вниз можно, вверх нельзя)', n_view <= MAX_VIEW, f'{n_view}')
     ok('правило страницы не ухудшает: «мебель ближе 60 см» не больше, чем без него', n_clear <= n_clear_off, f'{n_clear} против {n_clear_off}')
     ok('потолок MAX_CLEAR (не цель — см. комментарий у константы)', n_clear <= MAX_CLEAR, f'{n_clear}')
+    # Z87-n3: пара для кадра рендера (`D.cam_for_render`, ракурсы тура /try): строгая ступень отбора без сравнения по ступени подбора
+    print(f'  для кадра рендера: подмена по правилу кадра {n_all_rd}, «ближе 60 см» {n_clear_rd}, «в кадре» {n_view_rd}; реально переставит рендер: {n_real_rd} (страница как была: {n_real})')
+    ok('для рендера: ракурсы есть у каждого варианта', len(rows_rd) == len(FIXTURES) and all(len(r['cams']) == 2 for r in rows_rd))
+    ok('для рендера: «мебель ближе 60 см» не больше, чем у страницы без флага', n_clear_rd <= n_clear, f'{n_clear_rd} против {n_clear}')
+    ok('для рендера: реальных подмен не больше, чем у страницы без флага', n_real_rd <= n_real, f'{n_real_rd} против {n_real}')
+    ok('потолок MAX_REAL_RENDER (храповик: вниз можно, вверх нельзя)', n_real_rd <= MAX_REAL_RENDER, f'{n_real_rd}')
 
 print('\nИТОГ:', 'ВСЁ ЗЕЛЁНОЕ' if not fails else f'ПРОВАЛ: {fails}')
 sys.exit(1 if fails else 0)

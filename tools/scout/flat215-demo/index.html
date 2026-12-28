@@ -9239,10 +9239,14 @@ function camPairV2k(L,W,H,cs,opt){
   // ступени отбора, от самой строгой: «ни помехи, ни упора» → «без помехи» → все точки; берётся первая, что не хуже по ступени подбора, чем уже найденная
   // (строго лучшая — всегда; равная на `CAM_V2_ANY` — менее отфильтрованная: «любая пара» ничем не держится, лишний фильтр даёт лишь худший кадр — спальня 1: кровать срезана на 0,39)
   const stages=[Cview,Cclear,Cfull].filter((s,i,a)=>a.findIndex(q=>q[0]===s[0]&&q[1]===s[1])===i);
+  // Z87-n3 (28.12): пара для КАДРА РЕНДЕРА (`D.cam_for_render`, ставит `demo-cams.mjs --render` — ракурсы тура /try; витрина и страница без флага) берётся с первой ступени отбора,
+  // где пара есть: рендер всё равно переставит камеру, что не прошла `cam_ok`, и покрытие «не срезано» у такой пары — обещание, которого кадр не выполнит (тур 25.12: из 6 комнат
+  // 4 подменены, у спальни 2 и гостиной годные точки были — строгая ступень проигрывала по ступени подбора). Прихожая — как была: правило владельца «≤100 см от двери» важнее.
+  const forRender=!!D.cam_for_render&&camZ()!==CAM_ZONES.hall;
   let pick=null, relax=0, stage=-1;
   for(let i=0;i<stages.length;i++){C[0]=stages[i][0]; C[1]=stages[i][1]; const r=ladder();
-   if(r.pick&&(!pick||r.relax<relax||(r.relax===relax&&relax>=CAM_V2_ANY))){pick=r.pick; relax=r.relax; stage=i;}
-   if(pick&&relax<=CAM_V2_LADDER[0])break;}
+   if(r.pick&&(!pick||(!forRender&&(r.relax<relax||(r.relax===relax&&relax>=CAM_V2_ANY))))){pick=r.pick; relax=r.relax; stage=i;}
+   if(pick&&(forRender||relax<=CAM_V2_LADDER[0]))break;}
   if(pick){C[0]=stages[stage][0]; C[1]=stages[stage][1];}
   if(!pick)return KEEP?null:fail('no_pair');
   if(c2Note)warns.push(`view=C2 relax=${relax} ${c2Note}`);

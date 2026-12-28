@@ -116,7 +116,7 @@ def cams(root: str, path: str, jobs: int, budget_s: float, units: list | None = 
         units = units if units is not None else units_of(root, path)
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
         return f'WARN:trial_cams: куски ракурсов не получены — ракурсы считает страница: {type(e).__name__}: {str(e)[:160]}'
-    cmd_of = cmd_of or (lambda ids, part: node_cmd(root, path, '--only', ','.join(ids), '--part', part))
+    cmd_of = cmd_of or (lambda ids, part: node_cmd(root, path, '--only', ','.join(ids), '--part', part, '--render'))
     jobs = max(1, min(jobs, len(units) or 1))
     with tempfile.TemporaryDirectory(prefix='cams-par-', dir=os.path.dirname(os.path.abspath(path))) as tmp:
         got, shared, errs = run_units(units, jobs, t0 + budget_s, cmd_of, tmp, clock=clock)

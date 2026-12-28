@@ -97,3 +97,19 @@ def test_units_failure_is_warn(tmp_path):
         pass
     else:
         raise AssertionError('ожидали исключение')
+
+
+def test_z87n3_pieces_ask_for_render_pair(tmp_path, monkeypatch):
+    """Z87-n3: куски ракурсов тура /try считаются «для кадра рендера» (`demo-cams.mjs --render` → `D.cam_for_render`): рендер всё равно переставит камеру, что не прошла
+    `cam_ok`, поэтому пара берётся с первой строгой ступени отбора. Витрина (`flat215_demo.py`) зовёт demo-cams без флага — её пара прежняя."""
+    _, data = _setup(tmp_path, ['a'])
+    seen = {}
+
+    def fake_run_units(units, jobs, deadline, cmd_of, tmp, **kw):
+        seen['cmd'] = cmd_of(['a'], '/p/part.json')
+        return {}, [], []
+    monkeypatch.setattr(CP, 'run_units', fake_run_units)
+    CP.cams('/root', data, 1, 5.0, units=[['a']])
+    joined = ' '.join(seen['cmd'])
+    assert '"--only" "a"' in joined and '"--part" "/p/part.json"' in joined and '"--render"' in joined, joined
+    assert '--render' not in ' '.join(CP.node_cmd('/root', data, '--units'))
