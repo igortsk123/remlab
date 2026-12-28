@@ -103,6 +103,45 @@ def test_karkasy_trebuyut_vhoda_a_stranicy_ne_chitayut_bazu():
     assert not BAZA.search(docs) and 'PUBLIC_DOCS_HREF = "/partner/api"' in docs, "документация API: без входа — открытый текст без базы"
 
 
+# Страницы вне `(kabinet)`, которым меню не нужно или которые ставят каркас сами (причина — в VNE_KARKASA / здесь): форма входа «Админ».
+BEZ_MENYU_ADMIN = {"admin/vhod/page.tsx": "форма входа владельца: её смотрят как раз без входа, меню у неё быть не может"}
+
+
+def test_kazhdyj_punkt_menyu_otkryvaetsya_v_karkase_s_menyu():
+    """Владелец 28.12 (TG 7538/7539): «в Счета перехожу — меню пропадает». Страницы «Счета», «Подписки» и «Начисления» лежали вне
+    `app/admin/(kabinet)` (там layout с LkShell) и открывались голыми. Правило общее: КАЖДЫЙ пункт `components/lk/menu.ts` (обе области)
+    открывается страницей внутри `(kabinet)` своей области (каркас с меню) либо страницей, что сама ставит `<LkShell area="…">`
+    (список VNE_KARKASA); вложенные страницы разделов (`partners/[id]`, `uploads/[id]`) — тоже в `(kabinet)`. Новая страница без меню роняет тест."""
+    menu = (ROOT / "components/lk/menu.ts").read_text(encoding="utf-8")
+    for area, const in (("lk", "LK_ITEMS"), ("admin", "ADMIN_ITEMS")):
+        m = re.search(r"export const " + const + r": MenuItem\[\] = \[(.*?)\n\];", menu, re.S)
+        assert m, f"в menu.ts нет списка {const}"
+        hrefs = re.findall(r'href: "(/[^"]+)"', m.group(1))
+        assert len(hrefs) >= 5, (const, hrefs)
+        for href in hrefs:
+            assert href.startswith(f"/{area}/"), f"{href}: пункт {const} ведёт не в «{area}»"
+            rel = href[1:]
+            v_karkase = APP / area / "(kabinet)" / rel[len(area) + 1:] / "page.tsx"
+            sama = APP / rel / "page.tsx"
+            if v_karkase.exists():
+                assert not sama.exists(), f"{href}: страница в двух местах"
+                continue
+            assert sama.exists(), f"{href}: пункт меню без страницы (нет ни app/{area}/(kabinet)/…, ни app/{rel}/page.tsx)"
+            assert f"{area}/{rel[len(area) + 1:]}/page.tsx" in VNE_KARKASA, f"{href}: страница вне каркаса `(kabinet)` — меню пропадёт; перенести в app/{area}/(kabinet)/"
+            t = sama.read_text(encoding="utf-8")
+            assert "<LkShell" in t and f'area="{area}"' in t, f"{href}: вне каркаса и без своего <LkShell area=\"{area}\"> — страница без меню"
+    for area in ("admin", "lk"):
+        layout = (APP / area / "(kabinet)" / "layout.tsx").read_text(encoding="utf-8")
+        assert "<LkShell" in layout and f'area="{area}"' in layout, f"каркас {area}: нет <LkShell area=\"{area}\">"
+    for p in sorted(APP.glob("admin/**/page.tsx")):
+        rel = p.relative_to(APP).as_posix()
+        assert rel.startswith("admin/(kabinet)/") or rel in BEZ_MENYU_ADMIN, f"{rel}: страница «Админ» вне каркаса с меню — перенести в app/admin/(kabinet)/ (или строкой в BEZ_MENYU_ADMIN с причиной)"
+    # у каждой страницы кабинета (вложенные тоже) каркас с меню — через layout группы; ни одной вне группы, кроме списка с причиной
+    for p in sorted(APP.glob("lk/**/page.tsx")):
+        rel = p.relative_to(APP).as_posix()
+        assert rel.startswith("lk/(kabinet)/") or rel in VNE_KARKASA, f"{rel}: страница кабинета вне каркаса с меню"
+
+
 def test_isadminrequest_vsegda_s_await():
     """Z130 (CI 25.12, c9aeea63f): isAdminRequest стала async (отозванные сессии, дыра 9), а ручки Z134 звали её без await — `!Promise` всегда ложь, ручка пускала всех без входа (200 вместо 404)." 
     Любой вызов — только `await isAdminRequest(`; сам `export const isAdminRequest` и упоминания в комментариях не считаются."""

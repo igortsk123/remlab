@@ -12,7 +12,7 @@ export default async function LkApiDocsPage() {
   const partner = await partnerSession();
   if (!partner) redirect(PUBLIC_DOCS_HREF);
   return (
-    <LkShell area="lk" account={{ name: partner.name, hint: "кабинет партнёра" }} exitAction="/lk/exit">
+    <LkShell area="lk" account={{ name: partner.name, hint: "кабинет партнёра", role: partner.role }} exitAction="/lk/exit">
       <ApiDocs share />
     </LkShell>
   );
