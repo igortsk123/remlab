@@ -6,7 +6,8 @@
 Защита машины (27.12 09:33–10:00 pakardev не пускал по ssh: три копии по ~2,2 ГБ при заявке 2,0 — подкачка 13,8 из 14 ГБ):
 • ОДИН поток на машину — замок `~/.local/state/remlab/postanovka-paketom.lock`; вторая копия отказывает сразу (код 3), частей/потоков нет;
 • перед КАЖДОЙ моделью — свободная память (MemAvailable) не ниже `--min-svobodno` (2 ГБ); меньше — ждёт, пишет раз в 5 мин;
-• весь прогон — под heavy-slot с заявкой шага из графа (`pamyat_gb`), 2 ядра.
+• весь прогон — под heavy-slot с заявкой шага из графа (`pamyat_gb`), 2 ядра;
+• на pakardev не стартует вовсе (код 4; владелец 27.12, TG 6641/6645/6646: тяжёлые прогоны — на Azure remlab-cpu1).
 Вход — TSV: id, glb, фото (rgba; рядом с фото — pasport.json товара с размерами карточки). Товар с готовым rezultat.json того же входа — пропуск.
 Старые файлы не трогает. Запуск: python3 -m tools.scout.konveyer.postanovka_paketom --vhod spisok.tsv --out papka [--tolko id,id]."""
 import argparse
@@ -15,6 +16,7 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -23,10 +25,17 @@ KOREN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.
 ZAMOK = os.path.expanduser('~/.local/state/remlab/postanovka-paketom.lock')
 MODUL = 'tools.scout.konveyer.shag_forma_post'
 MIN_SVOBODNO_GB = 2.0
+ZAPRET_MASHIN = frozenset({'pakardev'})       # здесь директор, боты и рабочие — пачкой не грузить (TG 6641/6645/6646)
 
 
 class Zanyato(Exception):
     """Постановка пачкой уже идёт на этой машине — второй поток не запускаем."""
+
+
+def zapret_mashiny(imya=None):
+    """'' — на этой машине можно; иначе причина отказа."""
+    imya = (imya if imya is not None else socket.gethostname()).split('.')[0].lower()
+    return f'постановка пачкой на {imya} запрещена (владелец TG 6641/6645/6646) — запускать на Azure remlab-cpu1' if imya in ZAPRET_MASHIN else ''
 
 
 def zamok(put=None):
@@ -134,6 +143,9 @@ def main(argv=None):
     a.add_argument('--tolko', default='')
     a.add_argument('--min-svobodno', type=float, default=MIN_SVOBODNO_GB)
     x = a.parse_args(argv)
+    if (pr := zapret_mashiny()):
+        print('ОТКАЗ:', pr, file=sys.stderr)
+        return 4
     try:
         zf = zamok()
     except Zanyato as e:

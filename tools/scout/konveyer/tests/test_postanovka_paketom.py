@@ -27,6 +27,7 @@ def test_zayavka_formy_ne_menshe_pika():
 def test_vtoroj_potok_otkaz(tmp_path, monkeypatch, capsys):
     z = tmp_path / 'z.lock'
     monkeypatch.setattr(PP, 'ZAMOK', str(z))
+    monkeypatch.setattr(PP.socket, 'gethostname', lambda: 'remlab-cpu1')
     with PP.zamok():
         with pytest.raises(PP.Zanyato):
             PP.zamok()
@@ -83,3 +84,12 @@ def test_pamyat_pered_kazhdoj_modelyu(tmp_path):
     sobytiya.clear()
     assert PP.progon(stroki, str(tmp_path / 'o'), cfg, 'shagi-k6t.json', 'abc', run_shaga, K, svobodno=lambda: 3.0, spat=lambda s: None, say=lambda s: None) == 0
     assert not [s for s in sobytiya if s[0] == 'shag']
+
+
+def test_na_pakardev_ne_startuet(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(PP, 'ZAMOK', str(tmp_path / 'z.lock'))
+    monkeypatch.setattr(PP.socket, 'gethostname', lambda: 'pakardev')
+    assert PP.main(['--vhod', str(tmp_path / 'net.tsv'), '--out', str(tmp_path / 'o')]) == 4
+    assert 'pakardev' in capsys.readouterr().err
+    assert not (tmp_path / 'o').exists() and not (tmp_path / 'z.lock').exists()      # отказ раньше замка и папок
+    assert PP.zapret_mashiny('PAKARDEV.local') and not PP.zapret_mashiny('remlab-cpu1')
