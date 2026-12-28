@@ -36,8 +36,9 @@ ZAPROS = """resources
          start = tostring(tags['remlab-start']),
          vid = tolower(tostring(kind)),
          dostup = tolower(tostring(properties.accessTier)),
-         zadanie = tostring(tags['job'])
-| project id, name, type = tolower(type), resourceGroup, location, razmer, tir, sost, kolvo, min_repl, gb, sozdan, start, vid, dostup, zadanie"""
+         zadanie = tostring(tags['job']),
+         tegi = tolower(tostring(tags))
+| project id, name, type = tolower(type), resourceGroup, location, razmer, tir, sost, kolvo, min_repl, gb, sozdan, start, vid, dostup, zadanie, tegi"""
 
 GPU_PREFIKSY = ('standard_n',)  # NC, ND, NV, NG — все GPU-серии Azure начинаются на N
 

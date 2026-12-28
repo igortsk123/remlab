@@ -1240,6 +1240,24 @@ def chitat_pole(path: str, imya: str) -> str | None:
     return None
 
 
+def zashchishchen(r: dict) -> bool:
+    """Ресурс, который «Остановить ВСЁ» не гасит НИКОГДА (владелец 28.12, ❓472; celi-napr6 п.3 «сайт не гасится никогда»): метка `remlab-zashchita` (любое значение) или метка
+    `remlab-servis` на prod/sajt/site — то же правило, что у сторожа (`remlab_guard.zashchishchen`). Метки пришли строкой JSON в нижнем регистре (`tegi`); строка есть, но не разбирается —
+    считаем защищённым (не гасим то, чего не поняли); поля нет вовсе (старый ответ) — прежнее поведение."""
+    if 'tegi' not in r:
+        return False
+    raw = r.get('tegi')
+    if raw in (None, ''):
+        return False
+    try:
+        tegi = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(tegi, dict):
+            return True
+        return any(str(k).lower() == 'remlab-zashchita' for k in tegi) or str(tegi.get('remlab-servis') or '').lower().startswith(('prod', 'sajt', 'site'))
+    except (ValueError, TypeError):
+        return True
+
+
 def uzkij_iz_fajla(path: str) -> dict | None:
     """Узкий ключ сторожа из своего файла — только внутри процесса бота (учётка remlab-guard), наружу не отдаётся."""
     try:
@@ -2028,7 +2046,7 @@ class Bot:
             return
         dostavleno = self.otvet('⛔ Остановить всё?\nЯ сделаю два шага: (1) сниму у контроллера «remlab-controller» право создавать новое '
                                 '(роль Contributor) — вернуть её сможете только вы в портале; (2) выключу все машины и остановлю задачи '
-                                'в группе RemLab. Данные и диски не удаляются.\nПодтверждение действует 5 минут и работает один раз.',
+                                'в группе RemLab. Данные и диски не удаляются. Прод-сайт и всё с меткой «remlab-zashchita» не гасится никогда.\nПодтверждение действует 5 минут и работает один раз.',
                                 reply_markup={'inline_keyboard': [[{'text': '⛔ Да, остановить', 'callback_data': 'stop_da:' + zapros['id']},
                                                                    {'text': 'Отмена', 'callback_data': 'otmena:' + zapros['id']}]]})
         if not dostavleno:
@@ -3123,12 +3141,16 @@ class Bot:
                         + ('' if snyato or uzhe or plohoe else ' (у контроллера уже нет Contributor в группах)'))
             ostanovleno = {'vm': 0, 'job': 0}
             spali = 0
+            zashchishcheno: list[str] = []
             for r in CZ.resursy(az, uz['sub']):
                 if str(r.get('resourceGroup', '')).lower() not in gruppy:
                     continue
                 t, rid = r.get('type', ''), str(r.get('id', ''))
                 if not rid.lower().startswith(f'/subscriptions/{sub}/resourcegroups/{str(r.get("resourceGroup", "")).lower()}/'.lower()):
                     continue  # id не из своей подписки и группы — не трогаем (Codex r6)
+                if t in ('microsoft.compute/virtualmachines', 'microsoft.compute/virtualmachinescalesets', 'microsoft.app/jobs') and zashchishchen(r):
+                    zashchishcheno.append(str(r.get('name', '?'))[:40])        # прод-сайт и всё с меткой защиты — не гасим никогда, говорим владельцу
+                    continue
                 if t in ('microsoft.compute/virtualmachines', 'microsoft.compute/virtualmachinescalesets'):
                     if str(r.get('sost') or '').lower() in ('powerstate/deallocated', 'powerstate/deallocating'):
                         spali += 1
@@ -3148,6 +3170,8 @@ class Bot:
                     plohoe.append(f'«{r.get("name", "?")}»: нет ответа — проверьте «{KNOPKA_ZAPUSHCHENO}»')
             itog.append(f'• Запросов на выключение машин принято: {ostanovleno["vm"]}' + (f' (ещё {spali} уже спали)' if spali else '')
                         + f'; запросов на остановку задач принято: {ostanovleno["job"]}')
+            if zashchishcheno:
+                itog.append('• 🛡 Не гашу, защищено меткой (прод-сайт и всё с «remlab-zashchita»): ' + ', '.join(zashchishcheno[:10]) + (f' и ещё {len(zashchishcheno) - 10}' if len(zashchishcheno) > 10 else ''))
         except (Otkaz, CZ.NeChitaetsya) as e:
             plohoe.append(str(e))
         except Exception as e:  # noqa: BLE001
