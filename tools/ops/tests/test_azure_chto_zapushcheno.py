@@ -182,7 +182,7 @@ def test_knopka_v_bote_uzkim_klyuchom(tmp_path):
     assert 'Работает' not in t and 'GPU' not in t   # ресурсы и подробности — за кнопкой «ℹ️ Подробнее» (Z172)
     assert 'client_id=app-uz' in logins[0]  # вход именно узким ключом сторожа
     nadpisi = [k['text'] for ryad in sent[-1]['reply_markup']['inline_keyboard'] for k in ryad]
-    assert 'ℹ️ Подробнее' in nadpisi and B.KNOPKA_STATISTIKA in nadpisi  # под экраном: подробности и статистика
+    assert 'ℹ️ Подробнее' in nadpisi and B.KNOPKA_STUPEN in nadpisi  # под экраном: подробности и ступень Microsoft (прежняя «Статистика», Z182 перенесла её в «Ещё»)
     # «ℹ️ Подробнее» правит то же сообщение и показывает то, что раньше было на экране
     b.obrabotat({'update_id': 3, 'callback_query': {'id': 'c1', 'from': {'id': B.VLADELEC}, 'data': 'zapushcheno_inf',
                                                     'message': {'message_id': 77, 'chat': {'id': B.VLADELEC, 'type': 'private'}}}})

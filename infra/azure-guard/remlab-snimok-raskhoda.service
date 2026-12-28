@@ -1,0 +1,48 @@
+# Z182 · снимок расхода Azure раз в час: ЕДИНСТВЕННЫЙ читатель Azure для экрана «📊 Статистика» (план ~/remlab-logs/T-20261228-z182/plan-bot.md).
+# Два запроса к Azure за запуск (список ресурсов + счёт по сервисам за 8 дней), результат — файл /var/lib/remlab-guard/raskhod-snimok.json.
+# Бот @RemLab_Azure_bot Azure для этого экрана НЕ читает — только этот файл (иначе 429 «слишком часто», урок 27.12).
+# Под тем же пользователем и той же ключ-папкой, что бот; без записи куда-либо, кроме своей папки состояния. Ставит директор (sudo) — infra/azure-guard/sudo-ustanovka.md, блок Z182.
+[Unit]
+Description=remlab-guard: снимок расхода Azure раз в час (Z182)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=remlab-guard
+Group=remlab-guard
+ExecStart=/usr/bin/python3 -I -B /opt/remlab-guard/snimok_raskhoda.py --once
+Environment=GUARD_ENV=/etc/remlab-guard/guard.env
+Environment=GUARD_STATE=/var/lib/remlab-guard
+Environment=GUARD_GROUPS=RemLab
+Environment=GUARD_ZHURNAL_RASHODA=/var/lib/remlab-dannye/rashod-azure.tsv
+UMask=0077
+TimeoutStartSec=300
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/remlab-guard
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=150M
+TasksMax=16

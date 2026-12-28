@@ -1,0 +1,169 @@
+"""Z182-n2 · экран «📊 Статистика» нового бота расходов: только чтение файла `raskhod-snimok.json` (его раз в час пишет snimok_raskhoda.py).
+Бот при нажатии в Azure НЕ ходит (владелец, тема №6, 28.12, TG 19:28 «489–491 ок»). Макет — ~/remlab-logs/T-20261228-z182/plan-bot.md § 2.1.
+
+Правила экрана: первая строка всегда «по состоянию на ДД.ММ ЧЧ:ММ» (Лондон); число с «≈» — наш расчёт (журнал, часы×цена, ставка дня), без «≈» — счёт Azure;
+данные старше 2 ч 10 мин — красная строка «устарели» с причиной; файла нет — честное «данных ещё нет», не нули."""
+from __future__ import annotations
+
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chto_zapushcheno as CZ  # noqa: E402
+import snimok_raskhoda as SN  # noqa: E402
+
+try:
+    from zoneinfo import ZoneInfo
+    LONDON = ZoneInfo('Europe/London')
+except Exception:  # noqa: BLE001
+    LONDON = timezone.utc
+
+DNI = ('пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс')
+KNOPKA_SERVISOV_V_RYADU = 2
+MAKS_KNOPOK_SERVISOV = 8
+CB_SERVIS = 'st:'          # callback_data карточки сервиса: «st:<служба Azure>»
+
+
+def london(s: str | None) -> datetime | None:
+    if not s:
+        return None
+    try:
+        return SN.utc_iz(s).astimezone(LONDON)
+    except ValueError:
+        return None
+
+
+def kogda(t: datetime | None) -> str:
+    return t.strftime('%d.%m %H:%M') if t else '—'
+
+
+def chislo(x: float | None, metod: str | None) -> str:
+    """Деньги: «≈31» (наш расчёт) или «31,2» (счёт); меньше цента — «0»."""
+    if x is None:
+        return '—'
+    if x < 0.005:
+        return '0'
+    sheta = (metod or '') == 'schet'
+    if sheta:
+        return f'{x:.2f}'.replace('.', ',')
+    return '≈' + (f'{x:.0f}' if x >= 10 else f'{x:.1f}'.replace('.', ','))
+
+
+def summa_dnej(sv: dict, dni: list[str]) -> float:
+    return sum(float((sv['dni'].get(d) or {}).get('usd') or 0) for d in dni)
+
+
+def porjadok(sn: dict) -> list[tuple[str, dict]]:
+    """Сервисы по убыванию расхода за 7 дней; нулевые за 7 дней — в конце."""
+    dni = sn.get('dni') or []
+    return sorted((sn.get('servisy') or {}).items(), key=lambda kv: -summa_dnej(kv[1], dni))
+
+
+def ustarel(sn: dict, sejchas: datetime) -> bool:
+    t = SN.utc_iz(sn['sobrano']) if sn.get('sobrano') else None
+    return t is None or (sejchas.astimezone(timezone.utc) - t).total_seconds() > SN.STAROST_DANNYH_S
+
+
+def shapka(sn: dict, sejchas: datetime) -> list[str]:
+    t = london(sn.get('sobrano'))
+    s = [f'📊 Статистика расхода', f'по состоянию на {kogda(t)} (Лондон) · обновляется раз в час']
+    if ustarel(sn, sejchas):
+        pr = london(sn.get('popytka'))
+        s.append(f'❗ Данные устарели: последний успешный сбор {kogda(t)}; последняя попытка {kogda(pr)}'
+                 + (f' — {sn["oshibka"]}' if sn.get('oshibka') else ' — молчит') + '. Скажите директору.')
+    elif sn.get('oshibka'):
+        s.append(f'ℹ️ Последняя попытка обновить ({kogda(london(sn.get("popytka")))}) не удалась: {sn["oshibka"]}. Показываю прежние данные.')
+    return s
+
+
+def ekran(sn: dict | None, sejchas: datetime) -> str:
+    if not sn or not sn.get('sobrano'):
+        return ('📊 Статистика расхода\n'
+                'Данных ещё нет: снимок расхода сторож собирает раз в час, первого пока не было. Подождите до следующего часа или скажите директору.')
+    dni = sn.get('dni') or []
+    seg, vch = (dni[-1] if dni else None), (dni[-2] if len(dni) > 1 else None)
+    strok = shapka(sn, sejchas) + ['']
+    rab = sn.get('rabotaet') or []
+    strok.append('Сейчас работает:')
+    if rab:
+        for r in rab[:8]:
+            strok.append(f'• {r.get("podpis") or r.get("tip")}: {r.get("imya")}' + (f' ({r["razmer"]})' if r.get('razmer') else ''))
+        if len(rab) > 8:
+            strok.append(f'• и ещё {len(rab) - 8}')
+    else:
+        strok.append('• ничего платного по часам не идёт')
+    strok += ['', 'Расход, долл.: сегодня · вчера · 7 дней  (≈ — наш расчёт, без ≈ — счёт Azure)']
+    vseg = vvch = vnedelya = 0.0
+    nuli = 0
+    for imya, sv in porjadok(sn):
+        z, v, n = sv['dni'].get(seg) or {}, sv['dni'].get(vch) or {}, summa_dnej(sv, dni)
+        vseg += float(z.get('usd') or 0)
+        vvch += float(v.get('usd') or 0)
+        vnedelya += n
+        if n < 0.005:
+            nuli += 1
+            continue
+        strok.append(f'{sv["nazvanie"]} — {chislo(z.get("usd"), z.get("metod"))} · {chislo(v.get("usd"), v.get("metod"))} · {chislo(n, "raschet")}')
+    if nuli:
+        strok.append(f'(без расхода за 7 дней: {nuli})')
+    strok.append(f'Всего — ≈{vseg:.0f} · ≈{vvch:.0f} · ≈{vnedelya:.0f}')
+    strok += ['', 'Salad — ' + _vneshnij(sn.get('salad')), 'Clore — ' + _vneshnij(sn.get('clore'))]
+    a = sn.get('azure') or {}
+    strok += ['', 'Счёт Azure (опаздывает до суток) за сегодня: ' + f'{float(sn.get("schet_azure_segodnya") or 0):.2f}'.replace('.', ',')
+              + ' — для сверки, не главное число.']
+    if a:
+        strok.append(f'Запросов к Azure в последнем обходе: {a.get("zaprosov", 0)}, ответов «слишком часто»: {a.get("r429", 0)}.')
+    if sn.get('mashiny_bez_ceny'):
+        strok.append('Цены часа нет у машин: ' + ', '.join(sn['mashiny_bez_ceny'][:4]) + ' — их считаю по счёту.')
+    return '\n'.join(strok)
+
+
+def _vneshnij(x) -> str:
+    """Salad/Clore: пока нет счётчика — честное «нет данных» (не ноль)."""
+    if not x:
+        return 'нет данных (счётчик ещё не подключён)'
+    t = london(x.get('sobrano')) if isinstance(x, dict) else None
+    return f'сегодня ≈{float(x.get("segodnya") or 0):.1f}, вчера ≈{float(x.get("vchera") or 0):.1f}' + (f' (на {kogda(t)})' if t else '')
+
+
+def kartochka(sn: dict, imya: str, sejchas: datetime) -> str:
+    sv = (sn.get('servisy') or {}).get(imya)
+    if not sv:
+        return '📊 Сервис не найден в последнем снимке. Нажмите «📊 Статистика» ещё раз.'
+    t = london(sn.get('sobrano'))
+    s = [f'📊 {sv["nazvanie"]}', f'по состоянию на {kogda(t)} (Лондон)']
+    if ustarel(sn, sejchas):
+        s.append('❗ Данные устарели — см. «📊 Статистика».')
+    s.append('')
+    dni = sn.get('dni') or []
+    for d in reversed(dni):
+        z = sv['dni'].get(d)
+        den = datetime.strptime(d, '%Y-%m-%d')
+        zn = f'{DNI[den.weekday()]} {den.strftime("%d.%m")}'
+        if z:
+            s.append(f'{zn} — {chislo(z["usd"], z["metod"])} ({SN.METOD_PODPISI.get(z["metod"], z["metod"])})')
+        else:
+            s.append(f'{zn} — нет данных')
+    s.append('')
+    s.append(f'Итого за 7 дней: ≈{summa_dnej(sv, dni):.1f}'.replace('.', ',', 1))
+    return '\n'.join(s)
+
+
+def knopki(sn: dict | None) -> dict:
+    ryady, ryad = [], []
+    for imya, sv in porjadok(sn or {})[:MAKS_KNOPOK_SERVISOV]:
+        if summa_dnej(sv, (sn or {}).get('dni') or []) < 0.005:
+            continue
+        ryad.append({'text': sv['nazvanie'][:28], 'callback_data': (CB_SERVIS + imya)[:60]})
+        if len(ryad) == KNOPKA_SERVISOV_V_RYADU:
+            ryady.append(ryad)
+            ryad = []
+    if ryad:
+        ryady.append(ryad)
+    ryady.append([{'text': '🏠 Меню', 'callback_data': 'menu'}])
+    return {'inline_keyboard': ryady}
+
+
+def knopki_kartochki() -> dict:
+    return {'inline_keyboard': [[{'text': '← Статистика', 'callback_data': 'statistika'}, {'text': '🏠 Меню', 'callback_data': 'menu'}]]}

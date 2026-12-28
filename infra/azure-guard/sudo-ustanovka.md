@@ -110,6 +110,29 @@ TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f i
 «Что запущено» → «🔄 Обновить» — строка прогноза; `sudo ls -l /var/lib/remlab-guard/zapushcheno-kesh.json` появляется после первого удачного чтения, права `-rw-------`, хозяин `remlab-guard`.
 Откат: прежние файлы из `~/remlab-logs/_k-ubore/` + `sudo systemctl daemon-reload && sudo systemctl restart remlab-guard-bot.service`; без этих двух строк в юните экран «Что запущено» продолжит работать, «Статистика» скажет, что данных нет.
 
+## Блок Z182 — «📊 Статистика» из часового снимка + новое меню бота (рабочий c3, 28.12; ставит директор, sudo; после Z172, до блока 3 или тем, у кого ещё есть sudo)
+Зачем: владелец (тема №6, 28.12) просит экран «какие сервисы работают, сколько сегодня / вчера / за 7 дней, расчёт, обновление раз в час, по состоянию на …».
+Чтобы не ловить 429 от Azure, читает Azure ОДНА служба раз в час (два запроса: список ресурсов + счёт по сервисам), результат — файл `/var/lib/remlab-guard/raskhod-snimok.json`;
+бот при нажатии кнопок в Azure не ходит, только читает файл (папка `/var/lib/remlab-guard` бота уже в `ReadWritePaths`, юнит бота менять НЕ нужно).
+Платного нет, права Azure прежние (ключ сторожа, только чтение). `C` — SHA коммита в main (после приёмки). Нужен блок Z172 (копия журнала GPT в `/var/lib/remlab-dannye`).
+
+```bash
+# код (4 файла) + юниты службы и таймера; сверка sha256 как в блоке Z172; daemon-reload и перезапуск — только если всё совпало
+TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py \
+         tools/azure/bot/snimok_raskhoda.py:/opt/remlab-guard/snimok_raskhoda.py tools/azure/bot/statistika_ekran.py:/opt/remlab-guard/statistika_ekran.py \
+         infra/azure-guard/remlab-snimok-raskhoda.service:/etc/systemd/system/remlab-snimok-raskhoda.service infra/azure-guard/remlab-snimok-raskhoda.timer:/etc/systemd/system/remlab-snimok-raskhoda.timer; do
+    git -C ~/igor/remlab cat-file -e "$C:${f%%:*}" || { echo "нет ${f%%:*} в $C — ОСТАНОВКА"; exit 1; }
+    git -C ~/igor/remlab show "$C:${f%%:*}" > "$TMP/f" && sudo install -o root -g root -m 644 "$TMP/f" "${f#*:}" || { echo "не поставил ${f#*:} — ОСТАНОВКА"; exit 1; }
+    [ "$(git -C ~/igor/remlab show "$C:${f%%:*}" | sha256sum)" = "$(sudo cat "${f#*:}" | sha256sum)" ] && echo "ok ${f#*:}" || { echo "НЕ СОВПАЛ ${f#*:} — ОСТАНОВКА"; exit 1; }
+  done ) && sudo systemctl daemon-reload && sudo systemctl start remlab-snimok-raskhoda.service && sudo systemctl enable --now remlab-snimok-raskhoda.timer && sudo systemctl restart remlab-guard-bot.service && echo "снимок и бот запущены"
+```
+Проверка:
+`sudo journalctl -u remlab-snimok-raskhoda.service -n 3 --no-pager` — строка `snimok: sobrano=… popytka=… zaprosov=2 r429=0 oshibka=-` (запросов к Azure за обход — 2, 429 — 0);
+`sudo ls -l /var/lib/remlab-guard/raskhod-snimok.json` — `-rw-------`, хозяин `remlab-guard`; `systemctl list-timers remlab-snimok-raskhoda.timer` — следующий запуск в :02 ближайшего часа;
+в боте «/start» → три кнопки «📊 Статистика / 💰 Пороги денег / ⛔ Остановить сервис» и «⋯ Ещё»; «📊 Статистика» → «по состоянию на ЧЧ:ММ (Лондон)», сервисы с «сегодня · вчера · 7 дней».
+Нет файла — экран честно пишет «данных ещё нет» (не ноль). Ошибка Azure в обходе — на экране прежние данные и причина, не молчание.
+Откат: `sudo systemctl disable --now remlab-snimok-raskhoda.timer`, прежний код из `~/remlab-logs/_k-ubore/` + `sudo systemctl restart remlab-guard-bot.service`; без снимка «Статистика» скажет, что данных нет.
+
 ## Блок 3 — директор теряет доступ (сразу после блока 1, ДО токена и ключа Azure; слово владельца)
 Цель владельца (TG 4741/4742): директор и агенты не читают токен и ключ сторожа. Файлы и так 400/600 у `remlab-guard`; остаётся одно —
 **широкий `sudo` у учёток директора**: с `(ALL) ALL` любой файл читается через `sudo cat`, и никакие права файлов этого не закрывают

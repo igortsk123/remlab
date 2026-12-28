@@ -1,0 +1,12 @@
+# Z182 · раз в час, в :02 (после смены часа Azure успевает дописать счёт); если машина была выключена — догоняет при включении (см. remlab-snimok-raskhoda.service)
+[Unit]
+Description=remlab: снимок расхода Azure, раз в час (Z182)
+
+[Timer]
+OnCalendar=*-*-* *:02:00 Europe/London
+Persistent=true
+RandomizedDelaySec=20s
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

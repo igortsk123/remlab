@@ -433,7 +433,7 @@ def cb(data, ot=B.VLADELEC, chat=None, tip='private', n=1):
                                                 'message': {'message_id': 100, 'chat': {'id': chat or ot, 'type': tip}}}}
 
 
-GLAVNYE_KNOPKI = ['klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'servisy', 'porogi', 'proverka', 'statistika', 'stop', 'help']   # главное меню под сообщением
+GLAVNYE_KNOPKI = ['statistika', 'porogi', 'ostanovit', 'esche']   # главное меню под сообщением (Z182: три кнопки + «Ещё», владелец тема №6 28.12, ❓489–491)
 KNOPKI_POROGOV_DANNYE = ['pg:' + k for k in B.KNOPKI_POROGOV] + ['pg_kr', 'pg_ist', 'menu']   # экран порогов: кнопки порогов, «Остаток кредита», «История правок», «Меню»
 
 
@@ -461,13 +461,12 @@ def test_start_pokazyvaet_knopki_i_menyu_komand(tmp_path):
     assert [m for m, _ in mir.tg][:2] == ['setMyCommands', 'setChatMenuButton']
     cmd = mir.tg[0][1]
     assert cmd['scope'] == {'type': 'chat', 'chat_id': B.VLADELEC}
-    assert [c['command'] for c in cmd['commands']] == ['start', 'klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'servisy', 'statistika', 'proverka',
-                                                       'stop', 'help', 'cancel']
+    assert [c['command'] for c in cmd['commands']] == ['start', 'statistika', 'porogi', 'ostanovit', 'esche', 'help', 'cancel']
     assert knopki_dannye(mir) == GLAVNYE_KNOPKI
     tekst = otvety(mir)[0]
     assert 'Сторож Azure' in tekst and 'удаляю' in tekst
     nadpisi = [k['text'] for ryad in mir.tg[-1][1]['reply_markup']['inline_keyboard'] for k in ryad]
-    assert nadpisi[0] == '🔑 Вставить данные Azure' and '📊 Состояние' in nadpisi and '⛔ Остановить всё' in nadpisi and 'ℹ️ Помощь' in nadpisi
+    assert nadpisi == ['📊 Статистика', '💰 Пороги денег', '⛔ Остановить сервис', '⋯ Ещё']   # Z182: ключ, помощь и прочее — внутри «Ещё»
 
 
 @pytest.mark.parametrize('c', [cb('klyuch', ot=12345), cb('stop_da', chat=-100500, tip='group'), cb('status', ot=1, chat=95903801)])
@@ -1858,7 +1857,8 @@ def test_tolko_stdlib_i_net_print_klyucha():
     mods = {n.names[0].name.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import)}
     mods |= {n.module.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom) and n.module}
     assert mods <= {'__future__', 'json', 'os', 're', 'stat', 'sys', 'time', 'urllib', 'uuid', 'datetime', 'chto_zapushcheno', 'base64', 'remlab_guard',
-                    'contextlib', 'fcntl', 'secrets', 'zoneinfo', 'copy', 'math', 'porogi', 'azure_storozh', 'servisy_ekran', 'trevogi_ekran'}
+                    'contextlib', 'fcntl', 'secrets', 'zoneinfo', 'copy', 'math', 'porogi', 'azure_storozh', 'servisy_ekran', 'trevogi_ekran',
+                    'snimok_raskhoda', 'statistika_ekran'}
     assert 'print(' not in src.replace("print('проба: '", '')  # печать только в --proba, без ключей
 
 
@@ -3180,7 +3180,7 @@ def test_otmena_knopkoj_pod_kazhdym_shagom_mastera(tmp_path):
 def test_spravka_opisyvaet_vse_knopki():
     b = B.Bot(TOKEN, net=lambda *a, **k: (200, {'ok': True}), spat=lambda s: None)
     t = b.spravka()
-    for k in (B.KNOPKA, B.KNOPKA_STATUS, B.KNOPKA_STORAZH, B.KNOPKA_ZAPUSHCHENO, B.KNOPKA_STATISTIKA, B.KNOPKA_TREVOGI, B.KNOPKA_POROGI, B.KNOPKA_PROVERKA, B.KNOPKA_STOP):
+    for k in (B.KNOPKA, B.KNOPKA_STORAZH, B.KNOPKA_STATISTIKA, B.KNOPKA_TREVOGI, B.KNOPKA_POROGI, B.KNOPKA_PROVERKA, B.KNOPKA_STOP, B.KNOPKA_STOP_SERVISA, B.KNOPKA_ESCHE, B.KNOPKA_STUPEN):
         assert k in t, k
 
 

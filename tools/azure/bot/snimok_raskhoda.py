@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Z182-n2 · снимок расхода: ОДИН читатель Azure раз в час, бот читает только файл (владелец, тема №6, 28.12: «синхронизация раз в час,
+по состоянию на такое-то время, без ошибок частых запросов»; план ~/remlab-logs/T-20261228-z182/plan-bot.md).
+
+ЧТО ДЕЛАЕТ. Раз в час (таймер `remlab-snimok-raskhoda.timer`, пользователь `remlab-guard`, ключ сторожа — только чтение) делает ДВА запроса к Azure:
+Resource Graph (что запущено) и Cost Management (счёт по дням и сервисам за 8 суток), плюс по одному чтению времени старта работающей машины.
+Складывает всё в `raskhod-snimok.json` (рядом с состоянием бота) атомарно. Бот при нажатии кнопок в Azure НЕ ходит — берёт файл и пишет «по состоянию на ЧЧ:ММ».
+
+РАСЧЁТНЫЙ расход (не счёт Azure, который опаздывает до суток):
+  • GPT («Foundry Models») — наш журнал вызовов (токены × цены), как у сторожа: точно;
+  • машины — часы работы (от 00:00 UTC или от старта) × цена часа из таблицы сторожа; не меньше того, что уже виден в счёте;
+  • остальные сервисы — СТАВКА последнего закрытого дня из счёта × доля суток, не меньше уже виденного в счёте (фиксированные по времени сервисы стоят каждый
+    день одинаково; по объёму — приближённо, это помечено в файле как `stavka`);
+  • прошлые дни — наш расчёт на конец того дня, если он у нас записан (`dni_raschet`), иначе строка счёта Azure (`schet`).
+Каждое число в файле несёт `metod` — экран его показывает, ничего не выдаётся за точное, чем не является.
+Ошибка Azure (429 и др.) — прежние данные остаются, `sobrano` не меняется, пишутся `popytka`, `oshibka` и счётчики запросов.
+
+  python3 snimok_raskhoda.py --once      # один обход (таймер); печатает одну строку итога, секретов не печатает
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+from datetime import date, datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'storozh'))
+import chto_zapushcheno as CZ  # noqa: E402
+
+SNIMOK_FAJL = os.environ.get('GUARD_SNIMOK') or os.path.join(os.environ.get('GUARD_STATE') or '/var/lib/remlab-guard', 'raskhod-snimok.json')
+VERSIYA = 1
+DNEJ = 7                    # сегодня + 6 прошлых — «7 дней» на экране
+DNEJ_ZAPROSA = 8            # счёт читаем за 8 суток: запас на смену дня
+HRANIM_DNEJ = 21            # наш расчёт прошлых дней храним столько суток
+STAROST_DANNYH_S = 2 * 3600 + 600   # старше — экран пишет «данные устарели»
+ARM = CZ.ARM
+
+# цена часа машины, долл.; размеры CPU — один источник со сторожем (remlab_guard.CPU_RAZMERY); прочие размеры — не считаем сами (ставка по счёту)
+try:
+    import remlab_guard as _RG
+    CENA_CHASA = dict(_RG.CPU_RAZMERY)
+except Exception:  # noqa: BLE001 — без сторожа рядом (тест вне /opt) — свой короткий список
+    CENA_CHASA = {'Standard_D8as_v5': 0.368, 'Standard_D16as_v5': 0.736, 'Standard_D32as_v5': 1.472}
+
+METOD_PODPISI = {'zhurnal': 'по нашему журналу', 'chasy': 'часы × цена', 'stavka': 'по ставке последнего дня', 'raschet': 'наш расчёт',
+                 'schet': 'по счёту Azure', 'net': 'нет данных'}
+
+
+def utc_iz(s: str) -> datetime:
+    return datetime.strptime(s, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+
+
+def utc_stroka(t: datetime) -> str:
+    return t.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+# ── чтение Azure: Cost Management по дням ───────────────────────────────────────────────────────────────────────────
+def schet_po_dnyam(az, oblast: str, now: datetime) -> dict:
+    """{ГГГГ-ММ-ДД: {служба Azure: долл. CostUSD}} за последние 8 суток (UTC). Один запрос, при 429 — повторы CZ.povtor (3 попытки, ≤20 с).
+    Не 200 → CZ.NeChitaetsya с кодом."""
+    spat = getattr(az, 'spat', None) or __import__('time').sleep
+    nachalo = (now.astimezone(timezone.utc) - timedelta(days=DNEJ_ZAPROSA - 1)).strftime('%Y-%m-%dT00:00:00Z')
+    konec = now.astimezone(timezone.utc).strftime('%Y-%m-%dT23:59:59Z')
+    telo = {'type': 'ActualCost', 'timeframe': 'Custom', 'timePeriod': {'from': nachalo, 'to': konec},
+            'dataset': {'granularity': 'Daily',
+                        'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}, 'usd': {'name': 'CostUSD', 'function': 'Sum'}},
+                        'grouping': [{'type': 'Dimension', 'name': 'ServiceName'}]}}
+    st, d = CZ.povtor(lambda: az.zapros('POST', ARM, f'{oblast}/providers/Microsoft.CostManagement/query?api-version=2024-08-01', telo), spat)
+    if st != 200:
+        raise CZ.NeChitaetsya(f'счёт Azure не ответил (код {st})')
+    cols = [c['name'] for c in (d.get('properties') or {}).get('columns') or []]
+    out: dict = {}
+    for row in (d.get('properties') or {}).get('rows') or []:
+        z = dict(zip(cols, row))
+        usd = z.get('CostUSD')
+        cena = float(usd if usd is not None else (z.get('Cost') or z.get('PreTaxCost') or 0))
+        u = str(int(z.get('UsageDate') or 0))
+        if len(u) != 8:
+            continue
+        den = f'{u[:4]}-{u[4:6]}-{u[6:]}'
+        sl = out.setdefault(den, {})
+        sl[z.get('ServiceName') or '?'] = sl.get(z.get('ServiceName') or '?', 0.0) + cena
+    return out
+
+
+# ── расчёт ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+def chasy_mashiny(r: dict, now: datetime) -> float:
+    """Часов работы машины СЕГОДНЯ (UTC): от 00:00 или от старта, если он позже. Старт неизвестен — с 00:00 (в сторону «не меньше»)."""
+    nach = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    s = r.get('s') or r.get('start')
+    if s:
+        try:
+            t = datetime.fromisoformat(str(s).replace('Z', '+00:00')).astimezone(timezone.utc)
+            nach = max(nach, t)
+        except ValueError:
+            pass
+    return max((now.astimezone(timezone.utc) - nach).total_seconds() / 3600.0, 0.0)
+
+
+def raschet_mashin(resursy: list[dict], now: datetime) -> tuple[float | None, list[str]]:
+    """(сумма за сегодня по РАБОТАЮЩИМ сейчас машинам с известной ценой часа, названия машин без известной цены). Нет ни одной — (None, [...])."""
+    summa, est, bez = 0.0, False, []
+    for r in resursy:
+        if r.get('type') != 'microsoft.compute/virtualmachines' or CZ.razryad(r) != 'rabotaet':
+            continue
+        cena = CENA_CHASA.get(r.get('razmer') or '')
+        if cena is None:
+            bez.append(r.get('name') or '?')
+            continue
+        est = True
+        summa += cena * chasy_mashiny(r, now)
+    return (summa if est else None), bez
+
+
+def stavka_poslednego_dnya(schet: dict, imya: str, segodnya: str) -> float | None:
+    """Ставка = счёт Azure за ближайший к сегодняшнему закрытый день, где сервис есть (и день не нулевой). Нет такого — None."""
+    for d in sorted((x for x in schet if x < segodnya), reverse=True):
+        v = (schet[d] or {}).get(imya)
+        if v is not None and v > 0.005:
+            return float(v)
+    return None
+
+
+def sobrat(prev: dict | None, schet: dict, resursy: list[dict], gpt_po_dnyam: dict, now: datetime) -> dict:
+    """Чистая сборка снимка. `gpt_po_dnyam` — {ГГГГ-ММ-ДД: долл. или None} по нашему журналу; `prev` — прошлый снимок (для нашего расчёта прошлых дней)."""
+    segodnya = now.astimezone(timezone.utc).strftime('%Y-%m-%d')
+    dni = [(now.astimezone(timezone.utc).date() - timedelta(days=i)).isoformat() for i in range(DNEJ - 1, -1, -1)]
+    dolya = (now.astimezone(timezone.utc).hour + now.astimezone(timezone.utc).minute / 60.0) / 24.0
+    prev_raschet = dict((prev or {}).get('dni_raschet') or {})
+    mash, mash_bez = raschet_mashin(resursy, now)
+    imena = sorted({k for d in schet.values() for k in d} | {CZ.GPT_SLUZHBA}, key=lambda x: x)
+    servisy: dict = {}
+    for imya in imena:
+        po_dnyam: dict = {}
+        for d in dni:
+            sch = (schet.get(d) or {}).get(imya)
+            if d == segodnya:
+                if imya == CZ.GPT_SLUZHBA and gpt_po_dnyam.get(d) is not None:
+                    po_dnyam[d] = {'usd': round(float(gpt_po_dnyam[d]), 4), 'metod': 'zhurnal'}
+                    continue
+                if imya == 'Virtual Machines' and mash is not None:
+                    po_dnyam[d] = {'usd': round(max(mash, float(sch or 0)), 4), 'metod': 'chasy'}
+                    continue
+                st = stavka_poslednego_dnya(schet, imya, segodnya)
+                if st is not None:
+                    po_dnyam[d] = {'usd': round(max(st * dolya, float(sch or 0)), 4), 'metod': 'stavka'}
+                elif sch is not None:
+                    po_dnyam[d] = {'usd': round(float(sch), 4), 'metod': 'schet'}
+                continue
+            if imya == CZ.GPT_SLUZHBA and gpt_po_dnyam.get(d):
+                po_dnyam[d] = {'usd': round(float(gpt_po_dnyam[d]), 4), 'metod': 'zhurnal'}
+                continue
+            moj = (prev_raschet.get(d) or {}).get(imya)
+            if moj is not None:
+                po_dnyam[d] = {'usd': round(float(moj), 4), 'metod': 'raschet'}
+            elif sch is not None:
+                po_dnyam[d] = {'usd': round(float(sch), 4), 'metod': 'schet'}
+        if po_dnyam:
+            servisy[imya] = {'nazvanie': CZ.imya_servisa(imya), 'dni': po_dnyam}
+    # наш расчёт сегодняшнего дня — в историю (последняя запись дня остаётся итогом дня)
+    prev_raschet[segodnya] = {k: v['dni'][segodnya]['usd'] for k, v in servisy.items() if segodnya in v['dni']}
+    for d in sorted(prev_raschet)[:-HRANIM_DNEJ]:
+        prev_raschet.pop(d, None)
+    rabotaet = []
+    for r in resursy:
+        if CZ.razryad(r) != 'rabotaet':
+            continue
+        t = r.get('type', '')
+        rabotaet.append({'imya': r.get('name') or '?', 'tip': t, 'podpis': (CZ.RABOTAET.get(t) or ('', ()))[0] or t,
+                         'razmer': r.get('razmer') or '', 'kolvo': r.get('kolvo') or 1, 'usd_chas': CENA_CHASA.get(r.get('razmer') or '')})
+    return {'v': VERSIYA, 'sobrano': utc_stroka(now), 'dni': dni, 'segodnya': segodnya, 'servisy': servisy, 'rabotaet': rabotaet,
+            'mashiny_bez_ceny': mash_bez, 'dni_raschet': prev_raschet,
+            'schet_azure_segodnya': round(sum(float(v) for v in (schet.get(segodnya) or {}).values()), 4),
+            'popytka': utc_stroka(now), 'oshibka': None}
+
+
+def obnovit(az, sub: str, oblast: str, now: datetime, prev: dict | None, zhurnal_gpt: str | None, chitat_resursy=None) -> dict:
+    """Один обход: Resource Graph + время старта работающих машин + счёт по дням. При сбое — прежний снимок с отметкой ошибки (данные не стираем)."""
+    schetchik = {'zaprosov': 0, 'r429': 0, 'oshibok': 0}
+    obernut = _SchetchikAzure(az, schetchik)
+    try:
+        rs = (chitat_resursy or CZ.resursy)(obernut, sub)
+        CZ.dochitat(obernut, rs, sub, now)           # время старта работающих машин (чтение журнала действий); остальное — как в «Что запущено»
+        schet = schet_po_dnyam(obernut, oblast, now)
+        gpt = {}
+        if zhurnal_gpt:
+            for i in range(DNEJ):
+                d = now.astimezone(timezone.utc).date() - timedelta(days=i)
+                gpt[d.isoformat()] = CZ.gpt_za_den(zhurnal_gpt, d)
+        sn = sobrat(prev, schet, rs, gpt, now)
+        sn['azure'] = schetchik
+        return sn
+    except (CZ.NeChitaetsya, OSError, ValueError, KeyError) as e:
+        sn = dict(prev or {'v': VERSIYA, 'sobrano': None, 'servisy': {}, 'rabotaet': [], 'dni': [], 'dni_raschet': {}})
+        sn['popytka'] = utc_stroka(now)
+        sn['oshibka'] = str(e)[:200]
+        sn['azure'] = schetchik
+        return sn
+
+
+class _SchetchikAzure:
+    """Обёртка клиента: считает запросы и ответы 429 (для файла и экрана), остальное пробрасывает как есть."""
+
+    def __init__(self, az, schetchik: dict):
+        self._az, self._s = az, schetchik
+        self.spat = getattr(az, 'spat', None)
+
+    def zapros(self, method, base, path, body=None):
+        st, d = self._az.zapros(method, base, path, body)
+        self._s['zaprosov'] += 1
+        if st == 429:
+            self._s['r429'] += 1
+        elif st >= 400:
+            self._s['oshibok'] += 1
+        return st, d
+
+    def __getattr__(self, name):
+        return getattr(self._az, name)
+
+
+# ── файл ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def chitat(put: str = SNIMOK_FAJL) -> dict | None:
+    try:
+        with open(put, encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and d.get('v') == VERSIYA else None
+
+
+def zapisat(put: str, sn: dict) -> None:
+    papka = os.path.dirname(put) or '.'
+    fd, tmp = tempfile.mkstemp(prefix='.raskhod-', suffix='.tmp', dir=papka)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(sn, f, ensure_ascii=False, indent=1, sort_keys=True)
+        os.replace(tmp, put)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if '--once' not in argv:
+        print(__doc__)
+        return 0
+    import klyuch_bot as B       # ключ и клиент Azure — те же, что у бота: чтение узким ключом сторожа
+    uz = B.uzkij_iz_fajla(B.KLYUCH_FILE)
+    if not uz:
+        print('ключа у сторожа нет — снимок не обновлён')
+        return 2
+    az = B.Azure(uz['tenant'], uz['client'], uz['secret'], B.http, __import__('time').sleep)
+    sub = uz['sub']
+    oblast = f'/subscriptions/{sub}' if uz['cost'] == 'subscription' else f'/subscriptions/{sub}/resourceGroups/{B.os.environ.get("GUARD_GROUPS", "RemLab").split(",")[0]}'
+    now = datetime.now(timezone.utc)
+    sn = obnovit(az, sub, oblast, now, chitat(SNIMOK_FAJL), B.ZHURNAL_RASHODA)
+    zapisat(SNIMOK_FAJL, sn)
+    print('snimok: sobrano=%s popytka=%s zaprosov=%s r429=%s oshibka=%s' % (sn.get('sobrano'), sn.get('popytka'), (sn.get('azure') or {}).get('zaprosov'),
+                                                                        (sn.get('azure') or {}).get('r429'), sn.get('oshibka') or '-'))
+    return 0 if not sn.get('oshibka') else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
