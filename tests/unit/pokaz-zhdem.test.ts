@@ -83,6 +83,7 @@ describe("страница: опрос, пока фото делаются", () 
     const n = s.loads.length; vi.advanceTimersByTime(60000); expect(s.loads).toHaveLength(n);
   });
   it("число берётся из `/photos` при загрузке готовых фото", () => {
-    expect(html).toContain("fotoZhdemSeen(j&&j.pending);");
+    expect(html).toContain("fotoZhdemSeen(Math.max(+(j&&j.pending)||0, zhdutSt));");   // Z87-n3 шаг 4: к числу автофото — комнаты «заказано, ещё делается» из статуса
+    expect(html).toContain("const zhdutSt=fotoStatusSeen(j&&j.status);");
   });
 });
