@@ -122,10 +122,10 @@ TMUX = ('#!/bin/sh\ncase "$1" in list-panes) printf "%%3\\tрабочие\\tr3\\
 def test_skript_uzla_bez_syrogo_teksta(tmp_path):
     """Сессия своего окна «рабочие» — да, советник и чужая tmux-сессия — мимо; поручение и отчёт — только номера; маркер секрета наружу не выходит."""
     dom, env = uzel_dom(tmp_path, TMUX)
-    proj = dom / '.claude' / 'projects' / '-home-x-remlab'
+    proj = dom / '.claude' / 'projects' / '-home-pakar-igor-remlab'
     proj.mkdir(parents=True)
     for panel, sid in (('рабочие:@3.%3', 'aaa'), ('рабочие:@4.%4', 'bbb'), ('common:@1.%1', 'ccc')):
-        (dom / '.claude' / 'sessions' / f'{sid}.json').write_text(json.dumps(dict(pid=os.getpid(), tmux=panel, sessionId=sid, cwd='/home/x/remlab',
+        (dom / '.claude' / 'sessions' / f'{sid}.json').write_text(json.dumps(dict(pid=os.getpid(), tmux=panel, sessionId=sid, cwd='/home/pakar/igor/remlab',
                                                                                      status='busy', statusUpdatedAt=1)), encoding='utf-8')
     zz = [dict(type='user', timestamp='2026-12-22T14:00:00Z', message=dict(content=f'[директор] r3, Z71 — чини, токен {MARKER}')),
           dict(type='user', timestamp='2026-12-22T14:01:00Z', message=dict(content=[dict(type='tool_result', content='SHA aaaaaaaaa')])),

@@ -53,7 +53,10 @@ MASHINY = tuple((imya, ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', 
 # Z166 п. 1 (Astra 27.12, ошибка №1): рабочие algor — окна remlab-a1…a4/remlab-d1 общей сессии «work», common — remlab-cN: сессия «work» в список не входила,
 # сводка 09:09 писала «pakardev — 13» без algor. Теперь — все окна всех сессий (`list-windows -a`) по правилу okna_imena.okno_rabochego: сессия рабочих — любое окно,
 # кроме советника; другая сессия — только окно remlab-<буква><номер>. Сессии и шаблон берутся из okna_imena (один источник), не пишутся здесь заново.
-OKNA = ("tmux list-windows -a -F '#{session_name}|#{window_index}|#{window_name}|#{pane_pid}' 2>/dev/null | while IFS='|' read -r S i n pp; do "
+# Z165-n2: пятое поле — папка панели; окно с папкой НЕ remlab (чужой проект: «engine рабочий» common) — мимо; папки нет (пусто) — как раньше. Правило — okna_imena.KORNI_REMLAB.
+_PAPKI_SH = '|'.join([f'{k}|{k}/*' for k in okna_imena.KORNI_REMLAB] + [okna_imena.PREFIKS_KOPIJ + '*'])
+OKNA = ("tmux list-windows -a -F '#{session_name}|#{window_index}|#{window_name}|#{pane_pid}|#{pane_current_path}' 2>/dev/null | while IFS='|' read -r S i n pp pc; do "
+        "case \"$pc\" in '') ;; " + _PAPKI_SH + ") ;; *) continue;; esac; "
         "case \"$n\" in " + '|'.join(f'*{x}*' for x in okna_imena.SOVETNIK) + ") continue;; esac; "
         "case \"$S\" in " + '|'.join(okna_imena.SESSII) + ") ;; *) printf '%s\\n' \"$n\" | grep -qxE '" + okna_imena.REMLAB.replace('\\d', '[0-9]') + "' || continue;; esac; "
         "{ ps -o comm= -p \"$pp\"; ps -o comm= --ppid \"$pp\"; } 2>/dev/null | grep -qx claude || continue; "      # claude — сам процесс окна (exec: common, algor) или дочерний shell-у (pakardev)

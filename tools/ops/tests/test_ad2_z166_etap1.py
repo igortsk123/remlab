@@ -56,7 +56,7 @@ def test_uzel_vidit_okna_remlab_v_sessii_work(tmp_path):
     """algor 27.12: окна remlab-a1/remlab-d1 сессии «work» — рабочие; окно «claude» той же сессии (другой проект) и советник — нет."""
     dom, env = uzel_dom(tmp_path, TMUX_ALGOR)
     for panel, sid in (('work:@5.%5', 'a1'), ('work:@6.%6', 'cl'), ('work:@7.%7', 'd1'), ('рабочие:@8.%8', 'sv')):
-        (dom / '.claude' / 'sessions' / f'{sid}.json').write_text(json.dumps(dict(pid=os.getpid(), tmux=panel, sessionId=sid, cwd='/home/x/remlab',
+        (dom / '.claude' / 'sessions' / f'{sid}.json').write_text(json.dumps(dict(pid=os.getpid(), tmux=panel, sessionId=sid, cwd='/home/pakar/igor/remlab',
                                                                                      status='busy', statusUpdatedAt=1)), encoding='utf-8')
     r = zapusk_uzla(env, {})
     assert r.returncode == 0, r.stderr

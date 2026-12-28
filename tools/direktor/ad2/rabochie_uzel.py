@@ -18,6 +18,8 @@ SESSIYA = 'рабочие'
 SESSII = ('рабочие', 'rabochie')       # Z127: на pakardev с 25.12 13:16 сессия рабочих названа латиницей — под одним кириллическим именем AD2 не видел НИ ОДНОГО из её окон (12 рабочих)
 REMLAB = r'remlab-[a-z]\d+'            # Z166 п. 1: algor — окна remlab-a1…a4, remlab-d1 общей сессии «work», common — remlab-cN; КОПИЯ правила okna_imena (узел идёт по ssh одним файлом), тест сверяет
 SOVETNIK = ('sovetnik', 'совет')
+KORNI_REMLAB = ('/home/pakar/igor/remlab', '/home/pakar/remlab-wt')   # КОПИЯ okna_imena (Z165-n2): проект и копии git; тест сверяет
+PREFIKS_KOPIJ = '/home/pakar/igor/remlab-'
 HVOST_B = 16_000_000                   # первое чтение записи без позиции — хвост; поручение старше — propusk (видно директору), не молча
 MAKS_B = 32_000_000                    # за один опрос — не больше; остальное — со следующей позиции
 ZHURNAL = '~/.local/state/remlab/owner-journal/journal.jsonl'
@@ -343,19 +345,30 @@ def priznaki_teksta(t):
     return r
 
 
-def okno_rabochego(sessiya, okno):
-    """Копия okna_imena.okno_rabochego: сессия рабочих — любое окно, кроме советника; другая сессия — только окно remlab-<буква><номер>."""
+def papka_remlab(cwd):
+    """Копия okna_imena.papka_remlab: True/False; None — папка не прочитана."""
+    c = cwd.strip() if isinstance(cwd, str) else ''
+    if not c.startswith('/'):
+        return None
+    c = c.rstrip('/')
+    return any(c == k or c.startswith(k + '/') for k in KORNI_REMLAB) or c.startswith(PREFIKS_KOPIJ)
+
+
+def okno_rabochego(sessiya, okno, cwd=None):
+    """Копия okna_imena.okno_rabochego: сессия рабочих — любое окно, кроме советника; другая сессия — только окно remlab-<буква><номер>; папка известна и не remlab — не рабочий."""
     okno = okno or ''
     if any(x in okno for x in SOVETNIK):
+        return False
+    if papka_remlab(cwd) is False:
         return False
     return sessiya in SESSII or bool(re.fullmatch(REMLAB, okno))
 
 
-def v_sessii_rabochih(tm, p, paneli):
+def v_sessii_rabochih(tm, p, paneli, cwd=None):
     """Запись реестра Claude Code (`tmux` = «сессия:@окно.%панель») → это панель окна рабочего (okno_rabochego: сессия SESSII или имя remlab-…),
     и tmux её видит под тем же именем сессии."""
     sess = tm.split(':', 1)[0] if ':' in tm else ''
-    return bool(sess) and p in paneli and paneli[p][0] == sess and okno_rabochego(sess, paneli[p][1])
+    return bool(sess) and p in paneli and paneli[p][0] == sess and okno_rabochego(sess, paneli[p][1], cwd)
 
 
 def zhiv(pid):
@@ -417,7 +430,7 @@ def glavnaya(POZ):
             continue
         tm = str(s.get('tmux') or '')
         p = tm.split('.')[-1]
-        if not v_sessii_rabochih(tm, p, paneli) or not zhiv(int(s.get('pid') or 0)):
+        if not v_sessii_rabochih(tm, p, paneli, s.get('cwd')) or not zhiv(int(s.get('pid') or 0)):
             continue
         imya = paneli[p][1]
         sid = str(s.get('sessionId') or '')
@@ -426,7 +439,10 @@ def glavnaya(POZ):
         except Exception as e:  # noqa: BLE001
             z = None
             out['oshibki'].append(f'запись {imya}: {type(e).__name__}')
-        okna.append(dict(panel=p, okno=imya, sessiya=sid, status=s.get('status'), status_ms=s.get('statusUpdatedAt'), ekran=priznaki(p), zapis=z))
+        okno_d = dict(panel=p, okno=imya, sessiya=sid, status=s.get('status'), status_ms=s.get('statusUpdatedAt'), ekran=priznaki(p), zapis=z)
+        if papka_remlab(s.get('cwd')) is None:                  # Z165-n2: папка окна не прочитана — считаем рабочим, как раньше, но с пометкой
+            okno_d['pometka'] = 'рабочая папка не прочитана — окно считается рабочим по имени'
+        okna.append(okno_d)
     out['okna'] = okna
     return out
 

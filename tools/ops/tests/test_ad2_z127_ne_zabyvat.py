@@ -40,7 +40,7 @@ def test_uzel_vidit_okna_sessii_rabochie(tmp_path, monkeypatch):
     sess = tmp_path / '.claude' / 'sessions'
     sess.mkdir(parents=True)
     for i, (tm, pane) in enumerate((('rabochie:@30.%30', '%30'), ('pakardev:@0.%0', '%0'))):
-        (sess / f'{i}.json').write_text(f'{{"tmux": "{tm}", "pid": {os.getpid()}, "sessionId": "s{i}", "cwd": "/x", "status": "busy", "statusUpdatedAt": 1}}', encoding='utf-8')
+        (sess / f'{i}.json').write_text(f'{{"tmux": "{tm}", "pid": {os.getpid()}, "sessionId": "s{i}", "cwd": "/home/pakar/igor/remlab", "status": "busy", "statusUpdatedAt": 1}}', encoding='utf-8')
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setattr(U, 'tmux', lambda *a, **k: '%30\trabochie\tc3\n%0\tpakardev\ttg-remlab')
     monkeypatch.setattr(U, 'zapis', lambda *a, **k: None)
