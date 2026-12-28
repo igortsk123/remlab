@@ -132,3 +132,46 @@ def test_require_slot_refuses_on_low_disk(env, monkeypatch):
     assert '❗' in str(ei.value)
     # тестовый вызов с подставным env диск не трогает
     KD.require_slot(env={'HEAVY_SLOT_HELD': str(pid)}, proc_root=str(env / 'proc'))
+
+
+# ——— Z87 (28.12): строка диска /try для обхода директора, тревога раньше отказа старта
+
+def test_obhod_line_quiet_when_plenty(env):
+    alarm, line = dg.obhod_line(free_fn=lambda p: 40.0)
+    assert not alarm and line.startswith('диск /try: свободно 40.0') and '❗' not in line
+
+
+def test_obhod_line_alarm_below_20_before_start_refusal(env):
+    alarm, line = dg.obhod_line(free_fn=lambda p: 17.0)          # 17 ≥ 15: старт ещё идёт, но обход уже кричит
+    assert alarm and line.startswith('❗ диск /try') and '17.0' in line and 'logs_archive' in line
+    assert dg.check('x', free_fn=lambda p: 17.0, notify=lambda t: True)[0]
+
+
+def test_obhod_line_boundary_and_unreadable(env):
+    assert not dg.obhod_line(free_fn=lambda p: 20.0)[0]
+    assert dg.obhod_line(free_fn=lambda p: 19.9)[0]
+
+    def boom(p):
+        raise OSError('нет доступа')
+    alarm, line = dg.obhod_line(free_fn=boom)
+    assert alarm and '❗' in line
+
+
+def test_obhod_line_threshold_comes_from_rules(env, monkeypatch):
+    (env / 'rules2.json').write_text(json.dumps({'start_min_free_gb': 15, 'start_guard_path': '/', 'obhod_alarm_free_gb': 30}))
+    monkeypatch.setenv('DISK_GUARD_RULES', str(env / 'rules2.json'))
+    assert dg.obhod_line(free_fn=lambda p: 25.0)[0] and not dg.obhod_line(free_fn=lambda p: 31.0)[0]
+
+
+def test_obhod_cli_prints_one_line_and_sends_nothing(env, monkeypatch):
+    monkeypatch.setenv('DISK_GUARD_ALERT', '/bin/false')           # попытка слать в Telegram дала бы rc 1 в журнале — не должно быть вызова
+    r = subprocess.run([sys.executable, str(OPS / 'disk_guard.py'), '--obhod'], capture_output=True, text=True, env=os.environ.copy())
+    assert r.returncode in (0, 1) and len(r.stdout.strip().splitlines()) == 1 and 'диск /try' in r.stdout
+    assert not (env / 'disk-guard.log').exists() and not (env / 'state').exists()
+
+
+def test_obhod_threshold_in_repo_rules_and_memo():
+    r = json.loads((ROOT / 'tools' / 'scout' / 'rules' / 'dev-disk.json').read_text(encoding='utf-8'))
+    assert r['obhod_alarm_free_gb'] > r['start_min_free_gb']
+    memo = (ROOT / '.memory_bank' / 'guides' / 'pamyatka-obhoda.md').read_text(encoding='utf-8')
+    assert 'disk_guard.py --obhod' in memo, 'строка диска должна стоять в памятке обхода'

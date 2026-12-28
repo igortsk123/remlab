@@ -9,6 +9,8 @@
  "_start_why": "T-20261123-35 (владелец TG 2227/2230, P-072): свободно на start_guard_path меньше стольких ГБ — heavy-slot и платные старты (kit_driver.require_slot: stage_trial, loop5, sg_salad, runpod_trial) НЕ стартуют, ❗ в журнал ~/remlab-logs/disk-guard.log и в Telegram через alert.sh (канал красного CI), код 3. 23.11 диск дошёл до 0: платный 09 упал на записи результатов уже после оплаты. DISK_GUARD=0 в окружении — осознанное отключение (уборка/перенос на HDD)",
  "start_guard_path": "/",
  "alert_every_min": 30,
+ "obhod_alarm_free_gb": 20,
+ "_obhod_why": "Z87 (директор 28.12): /try падает на первом шаге при свободном < start_min_free_gb (26.12 — 5 заданий из 5, DiskLow на 9,9 ГБ). Строка в обходе: свободно < этого числа → ❗ заранее, с запасом 5 ГБ до отказа. disk_guard.py --obhod",
  "archive": {
   "src": "~/remlab-logs",
   "dst": "/mnt/hdd/remlab-logs-arhiv",

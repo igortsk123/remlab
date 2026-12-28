@@ -14,6 +14,7 @@ device»), часть результатов потеряна, а заплаче
 
   python3 tools/ops/disk_guard.py [--label МЕТКА] [--quiet]    # rc 0 — места хватает, 3 — отказ (с ❗)
   python3 tools/ops/disk_guard.py --status                       # свободно, порог, rc 0
+  python3 tools/ops/disk_guard.py --obhod                        # СТРОКА ДЛЯ ОБХОДА (Z87): «диск /try: свободно N ГБ» или ❗ при N < obhod_alarm_free_gb (20), rc 0/1; без Telegram и журнала
 Переопределения для проверки: DISK_GUARD_RULES (файл правил), DISK_GUARD_STATE (папка состояния), DISK_GUARD_LOG (файл журнала), DISK_GUARD_ALERT (скрипт оповещения)."""
 from __future__ import annotations
 
@@ -116,6 +117,26 @@ def check(label: str = '', free_fn=None, notify=None, now: float | None = None) 
     return False, msg
 
 
+def obhod_line(free_fn=None) -> tuple[bool, str]:
+    """Строка в обход директора (Z87, 28.12): (тревога, текст). Диск /try — тот, что меряет сторож старта: упал ниже `start_min_free_gb` — /try встаёт на первом шаге
+    (26.12: 5 заданий из 5, свободно 9,9 ГБ). Тревога раньше отказа — при свободном < `obhod_alarm_free_gb` (20). Ничего никуда не шлёт: строку читает обход."""
+    r = rules()
+    try:
+        alarm = float(json.load(open(os.environ.get('DISK_GUARD_RULES') or RULES_PATH, encoding='utf-8')).get('obhod_alarm_free_gb', 20))
+    except (OSError, ValueError):
+        alarm = 20.0
+    path, stop = str(r['start_guard_path']), float(r['start_min_free_gb'])
+    try:
+        free = (free_fn or free_gb)(path)
+    except OSError as e:
+        return True, f'❗ диск /try: свободное место на {path} не узнать ({e})'
+    if free < alarm:
+        host = os.uname().nodename
+        return True, (f'❗ диск /try ({host}): свободно {free:.1f} ГБ на {path} — меньше {alarm:g}; при {stop:g} /try встаёт на первом шаге (DiskLow). '
+                      f'Освободить: python3 tools/ops/logs_archive.py (перенос старых папок на HDD)')
+    return False, f'диск /try: свободно {free:.1f} ГБ на {path} (тревога < {alarm:g}, отказ < {stop:g})'
+
+
 def require(label: str = '') -> None:
     ok, msg = check(label)
     if not ok:
@@ -127,6 +148,10 @@ def main(argv: list) -> int:
         r = rules()
         print(f'свободно {free_gb(str(r["start_guard_path"])):.1f} ГБ на {r["start_guard_path"]}, порог {float(r["start_min_free_gb"]):g} ГБ')
         return 0
+    if '--obhod' in argv:
+        alarm, line = obhod_line()
+        print(line)
+        return 1 if alarm else 0
     label = ''
     if '--label' in argv and argv.index('--label') + 1 < len(argv):
         label = argv[argv.index('--label') + 1]
