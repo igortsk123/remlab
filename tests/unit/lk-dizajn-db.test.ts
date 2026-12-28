@@ -405,7 +405,7 @@ describe.skipIf(!URL)("дизайн кабинета: загрузка, черт
     const stop = await dostup(a.id, { stopped: true, reason: "договор расторгнут" });
     expect([stop.status, await stop.json()]).toEqual([200, { ok: true, stopped: true, changed: true }]);
     expect(await pg`select stopped, stop_reason from partners where id = ${a.id}`).toMatchObject([{ stopped: true, stop_reason: "договор расторгнут" }]);
-    expect((await vec(a.cookie, done)).status).toBe(401);                                          // кабинет закрыт
+    expect((await vec(a.cookie, done)).status).toBe(200);                                          // Z134 (❓2): остановленный читает готовый чертёж; остальное закрыто
     expect((await hist(a.cookie)).status).toBe(401);
     expect((await upload(a.cookie)).status).toBe(401);
     expect((await apiVec()).status).toBe(200);                                                     // API читает готовое до конца срока
