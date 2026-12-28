@@ -652,6 +652,11 @@ class TlsCaddy:
         (tmp / "stubs" / "POST" / "api" / "render").mkdir(parents=True)
         (tmp / "stubs" / "GET" / "api" / "job.json").write_text('{"status":"done","zapis":true}')
         (tmp / "stubs" / "POST" / "api" / "render" / "frame.json").write_text('{"frame":"zapis"}')
+        # папки старого Try (Z183) и чужая папка рядом: стенд отдаёт только две первые
+        for papka, metka in (('try-pokaz', 'STARYJ-POKAZ'), ('try-klassifajdy', 'STARYJ-KLASSIFAJDY'), ('drugaya', 'SEKRET-DRUGOJ-PAPKI')):
+            (tmp / 'test' / papka).mkdir(parents=True)
+            (tmp / 'test' / papka / 'index.html').write_text(f'<html>{metka}</html>')
+        (tmp / 'test' / 'try-pokaz' / 'pokaz.json').write_text('{"ok":1}')
         assert run(["bash", str(TE / "gen-cert.sh"), str(tmp / "certs"), *ip]).returncode == 0
         for p in (tmp / "certs").iterdir():
             # внутри контейнера Caddy читает от другого uid; ТОЛЬКО файлам: каталоги ca/ и proba/ с 0644 теряли `x` — в них не зайти и не удалить (24.12)
@@ -666,7 +671,7 @@ class TlsCaddy:
     def start(self):
         t = self.tmp
         r = run(["docker", "run", "-d", "--rm", "--name", self.name, "--network", "host", "-e", f"TEST_ACCESS_TOKEN={self.token}", "-e", f"TEST_ACCESS_EXPIRES={self.expires}",
-                 "-v", f"{t}/Caddyfile:/etc/caddy/Caddyfile:ro", "-v", f"{t}/certs:/certs:ro", "-v", f"{t}/stubs:/srv/stubs:ro", STAND.IMAGE,
+                 "-v", f"{t}/Caddyfile:/etc/caddy/Caddyfile:ro", "-v", f"{t}/certs:/certs:ro", "-v", f"{t}/stubs:/srv/stubs:ro", "-v", f"{t}/test:/srv/test:ro", STAND.IMAGE,
                  "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"])
         assert r.returncode == 0, r.stderr
         for _ in range(100):
@@ -1568,3 +1573,29 @@ def test_nl_povtor_digest_itoga(tmp_path):
         j[pole] += NL
         p.write_text(json.dumps(j))
     assert "digest итога ≠ образу" in f.povtor_g1()
+
+
+# ── Z183 (цели №5): старый Try — две папки /test на стенде ────────────────────────────────────────────────────────────────
+def test_render_old_try_pages_two_folders_behind_gate():
+    code = "\n".join(l for l in R.render().splitlines() if not l.lstrip().startswith("#"))
+    for papka in ("try-pokaz", "try-klassifajdy"):
+        assert f"handle_path /test/{papka}/* {{" in code and f"root * /srv/test/{papka}\n" in code, papka
+        assert code.index("import test_gate") < code.index(f"/test/{papka}/*"), "обработчик старого Try — только после ворот"
+    assert "browse" not in code and "root * /srv/test\n" not in code, "ни списка папки, ни всего /test/ целиком"
+    assert code.count("handle_path /test/") == 2 and "X-Robots-Tag" in code
+
+
+@needs_caddy
+def test_old_try_pages_gate_two_folders_only(caddy):
+    for p in ("/test/try-pokaz/", "/test/try-klassifajdy/index.html", "/test/try-pokaz"):
+        assert caddy.ask("GET", p)[0] == 403, p                                   # без ссылки и куки — закрыто, как всё на стенде
+    st, h, body = caddy.ask("GET", "/test/try-pokaz/", headers=COOKIE)
+    assert st == 200 and "STARYJ-POKAZ" in body and h.get("x-robots-tag") == "noindex, nofollow"
+    st, _, body = caddy.ask("GET", "/test/try-klassifajdy/", headers=COOKIE)
+    assert st == 200 and "STARYJ-KLASSIFAJDY" in body
+    assert caddy.ask("GET", "/test/try-pokaz/pokaz.json", headers=COOKIE)[0] == 200
+    st, h, _ = caddy.ask("GET", "/test/try-klassifajdy?ru=&lang=ru", headers=COOKIE)
+    assert st == 308 and h["location"].startswith("/test/try-klassifajdy/"), (st, h.get("location"))
+    for p in ("/test/drugaya/index.html", "/test/drugaya/", "/test/try-pokaz/../drugaya/index.html", "/test/"):
+        st, _, body = caddy.ask("GET", p, headers=COOKIE)
+        assert "SEKRET-DRUGOJ-PAPKI" not in body and st != 200, (p, st)           # соседняя папка и корень /test/ не отдаются

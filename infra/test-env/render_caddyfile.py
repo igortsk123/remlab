@@ -9,6 +9,9 @@
   4. «ворота» личной ссылки (А6/Г1): без ссылки или куки — 403 на всё (страницы, API, файлы); ссылка `?k=<токен>` ставит куку и убирается из адреса;
   5. CSP стенда `connect-src/img-src 'self'` (А4 г): страница не может обратиться к чужому хосту.
   6. чужой `Host` (Z130 №13): на порту стенда запрос с именем, которого нет в списке адресов, получает 421 «Не тот адрес», а не пустой 200 — проверка, принявшая пустой 200 за успех, больше не обманывается.
+  7. старый Try (Z183, цели №5): две папки `/srv/test/try-pokaz` и `/srv/test/try-klassifajdy` (показ и «классифайды» — одна оболочка) отдаются как `/test/try-pokaz/` и
+     `/test/try-klassifajdy/` — ПОСЛЕ ворот, только эти две папки (остальное `/test/` на стенд не переносим: compose, А5), без списка папки. Файлы кладут в
+     `${TEST_ENV_DIR}/test/<папка>/` руками (sudo, слово владельца); на сайте `remont-lab.online/test/…` старые страницы остаются как есть.
 Секретов в файле нет: токен и срок читаются Caddy из окружения (`{$TEST_ACCESS_TOKEN}`, `{$TEST_ACCESS_EXPIRES}`).
 
   python3 infra/test-env/render_caddyfile.py > Caddyfile.test
@@ -43,6 +46,16 @@ STUB = """(draft_stub) {
 	}
 }
 """
+
+# старый Try на стенде (Z183): имена папок под `/srv/test` — те же, что на сайте в `/test/`; без «/» на конце — переход на адрес со «/» (страница берёт файлы по относительным адресам)
+STARYJ_TRY_PAPKI = ("try-pokaz", "try-klassifajdy")
+STARYJ_TRY = (
+    "\t# старый Try (Z183): показ и «классифайды» — только эти две папки, после ворот; прочее /test/ на стенде не отдаётся\n"
+    "\t@staryj_try_bez_kosoj path " + " ".join(f"/test/{p}" for p in STARYJ_TRY_PAPKI) + "\n"
+    "\thandle @staryj_try_bez_kosoj {\n\t\tredir * {http.request.uri.path}/?{http.request.uri.query} 308\n\t}\n"
+    + "".join(f"\thandle_path /test/{p}/* {{\n\t\troot * /srv/test/{p}\n\t\theader X-Robots-Tag \"noindex, nofollow\"\n"
+                   f"\t\theader Cache-Control \"no-cache\"\n\t\tfile_server\n\t}}\n" for p in STARYJ_TRY_PAPKI)
+)
 
 # ворота личной ссылки (А6, Г1): ключ в адресе → кука → редирект без ключа; без куки — 403 на всё; срок — {$TEST_ACCESS_EXPIRES} (секунды Unix)
 GATE = """(test_gate) {
@@ -143,7 +156,7 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
     out = [
         "# СОБРАНО infra/test-env/render_caddyfile.py из caddy/Caddyfile.rem-lab — руками не править (тест = тот же файл, объявленные отличия — в шапке скрипта).\n",
         glob, "\n", "".join(s + "\n" for s in sn), STUB, "\n", GATE, "\n",
-        f"{addr} {{\n\ttls {cert} {key}\n\timport test_gate\n", body, "}\n",
+        f"{addr} {{\n\ttls {cert} {key}\n\timport test_gate\n", STARYJ_TRY, body, "}\n",
         "\n", chuzhoj,
     ]
     # draft_stub использован в сниппетах до объявления — Caddy это допускает (сниппеты собираются до разбора сайтов)
