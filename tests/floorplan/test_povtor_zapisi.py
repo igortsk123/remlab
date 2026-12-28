@@ -506,10 +506,21 @@ def test_vkl_vorker_bez_mebeli_i_foto(monkeypatch):
         assert (c.etazhi_furnish, c.etazhi_nejroset) == (False, False)          # мебели в записи нет — подтверждение без мебели
     with pytest.raises(ValueError, match='только на пути Этажей'):
         wk.Cfg.from_env({wk.POVTOR: '/zapisi'})                                  # прежний путь зовёт нейросеть — не запускаемся
-    monkeypatch.setenv('TRIAL_TOUR_WARM', '1')
-    monkeypatch.setenv(wk.POVTOR, '/zapisi')
-    assert wk.Worker._tour_mod(None) is None                                     # платная машина фото не включается
     assert wk.POVTOR == PZ.PEREM
+
+
+def test_z87n3_s7_povtor_zapisi_foto_zakazyvayutsya_tolko_pri_yavnom_vklyuchenii(monkeypatch):
+    """Стенд (повтор записи) тоже заказывает фото тура, но только при явном `TRIAL_TOUR_WARM=1`: без него — как было (машины нет); воркер партнёров фото не берёт и в повторе."""
+    from types import SimpleNamespace as NS
+    monkeypatch.setenv(wk.POVTOR, '/zapisi')
+    monkeypatch.setenv('TRIAL_TOUR_WARM', '0')
+    assert wk.Worker._tour_mod(NS(cfg=NS(lane='try'))) is None                   # стенд без выключателя — платной машины нет
+    monkeypatch.setenv('TRIAL_TOUR_WARM', '1')
+    rt = wk.Worker._tour_mod(NS(cfg=NS(lane='try')))
+    assert rt is not None and callable(rt.publish) and callable(rt.begin), 'повтор записи + WARM=1 — модуль фото тура отдан'
+    assert wk.Worker._tour_mod(NS(cfg=NS(lane='partner'))) is None               # партнёрам фото тура нет и в повторе
+    monkeypatch.delenv(wk.POVTOR)
+    assert wk.Worker._tour_mod(NS(cfg=NS(lane='try'))) is rt, 'без повтора записи — как раньше'
 
 
 def test_vkl_fon_vykl_i_vsem_detyam_zaglushka(monkeypatch):

@@ -148,6 +148,44 @@ def kamery_otkaz(prep: dict, found: list) -> tuple:
     return out, net
 
 
+def bez_modelej_otkaz(prep: dict, log=print) -> tuple:
+    """Z87-n3 шаг 7 (директор 28.12, живая проба шагов 6): комната, где НИ У ОДНОГО предмета нет модели (все — коробки габарита, `render_snapshot.is_box_item`), снималась
+    как «готова», а на кадре голая стена и дверь (ванные тура 25.12). Такой вариант НЕ заказываем: убирается из данных заказа, комната получает статус со своим кодом `no_models`
+    и текстом с именами предметов. Хоть у одного предмета модель есть — вариант идёт как был (недостающие страница называет списком «без модели»). Правило общее, по предметам.
+    → (данные без этих вариантов, {комната: {'variants', 'code', 'ru', 'en', 'names'}}). Нет таких — данные те же, пусто. Сбой проверки — не отказываем (кадр честнее отказа)."""
+    try:
+        sc = os.path.join(REPO, 'tools', 'scout')
+        if sc not in sys.path:
+            sys.path.append(sc)
+        import render_snapshot as RS
+        bad = [v for v in prep.get('variants') or [] if v.get('items') and all(RS.is_box_item(it) for it in v['items'])]
+    except Exception as e:  # noqa: BLE001 — проверка не роняет заказ
+        log(f'  проверка «есть ли модели в комнате»: недоступна ({e!r})')
+        return prep, {}
+    if not bad:
+        return prep, {}
+    titles = {str(r.get('id')): r for r in prep.get('apartment_rooms') or [] if isinstance(r, dict)}
+    net: dict = {}
+    for v in bad:
+        room = str(v.get('room_id') or 'living')
+        e = net.setdefault(room, {'variants': [], 'code': 'no_models', 'ru': '', 'en': '', 'names': []})
+        e['variants'].append(v['id'])
+        for it in v['items']:
+            n = str(it.get('role') or '').strip()[:60]
+            if n and n not in e['names']:
+                e['names'].append(n)
+    for room, e in net.items():
+        t = titles.get(room) or {}
+        names = ', '.join(e['names'][:8])
+        ru_t, en_t = str(t.get('titleRu') or '').strip(), str(t.get('titleEn') or '').strip()
+        e['ru'] = (f'Для комнаты «{ru_t}»' if ru_t else 'Для этой комнаты') + f' пока нет 3D-моделей: {names}.'
+        e['en'] = (f'No 3D models yet for the room "{en_t}"' if en_t else 'No 3D models yet for this room') + f': {names}.'
+    out = dict(prep)
+    gone = {v['id'] for v in bad}
+    out['variants'] = [v for v in prep.get('variants') or [] if v.get('id') not in gone]
+    return out, net
+
+
 def kamery_status_zapisat(jid: str, net: dict, rt, log=print, status_dir: str | None = None) -> None:
     """Статус «фото комнаты нет — камера» рядом с заданием: `<TRIAL_WORK_DIR>/<задание>/foto-kamery.json` (страница читает его в шаге 4). Сбой записи — строка, не исключение."""
     try:
@@ -271,14 +309,25 @@ def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, l
     prep, bez = dopisat_rakursy(prep, log)                 # до включения машины: без пары снимок не принят — машину не греем зря
     net: dict = {}
     wrote = False
+    prep, nomod = bez_modelej_otkaz(prep, log)             # Z87-n3 шаг 7: комната, где нет модели ни у одного предмета, — кадров не заказываем (голая стена), статус `no_models`
+    if nomod:
+        net = nomod
+        have = photo_ok_po_predmetam(prep)
+        status_komnat_zapisat(jid, prep, net, rt, log)
+        wrote = True
+        log(f'{jid}: фото не заказано — в комнате нет моделей: ' + '; '.join(f'{k}: {v["names"]}' for k, v in nomod.items()))
+        if not have:
+            log(f'{jid}: автофото не заказано: ни в одной комнате нет моделей — вместо кадров статус людям')
+            return 0
     found = storozh_kamer(prep, log)                       # Z87 (23.12): рендер подменит камеру — кадр не оттуда, где окно 3D; ❗ строкой в журнал
     if found and str(r.get('kamery_podmena', 'ne_pokazyvat')) == 'ne_pokazyvat':      # директор 28.12: подменённую камеру не показываем (`kak_est` — прежнее: заказ идёт)
-        prep, net = kamery_otkaz(prep, found)
-        kamery_status_zapisat(jid, net, rt, log, status_dir)
+        prep, net_kam = kamery_otkaz(prep, found)
+        net = {**nomod, **net_kam}                         # комната и без моделей, и с подменой камеры у другого варианта — причина камеры (её можно исправить)
+        kamery_status_zapisat(jid, net_kam, rt, log, status_dir)
         have = photo_ok_po_predmetam(prep)                 # комнаты, где остались варианты с предметами
         status_komnat_zapisat(jid, prep, net, rt, log)     # шаг 4: страница скажет «готово N из M» и причину (в т.ч. когда заказывать нечего)
         wrote = True
-        log(f'{jid}: ❗ фото не заказано по камере (рендер подменил бы): ' + '; '.join(f'{k}: {v["variants"]} {v["cams"]}' for k, v in net.items()))
+        log(f'{jid}: ❗ фото не заказано по камере (рендер подменил бы): ' + '; '.join(f'{k}: {v["variants"]} {v["cams"]}' for k, v in net_kam.items()))
         if not have:
             log(f'{jid}: автофото не заказано: камера в каждой комнате не там, где окно 3D (сторож камер) — вместо кадров статус людям')
             return 0

@@ -489,3 +489,82 @@ def test_z87n3_status_ruchka_servisa_tolko_s_vnutrennim_klyuchom():
     assert '_internal_ok(self.headers.get(' in body and body.index('_internal_ok') < body.index('tour-status?trial='), 'сперва ключ, потом чтение'
     assert "_cy_proxy('GET', '/tour-status?trial=' + jid)" in body, 'прод передаёт DEV, как остальные ручки рендера'
     assert '^[A-Za-z0-9_-]{22}$' in body
+
+
+# ——— Z87-n3 шаг 7: комната, где НИ У ОДНОГО предмета нет модели, не заказывается (статус `no_models`); часть без модели — комната как была
+
+def _predmet(role, x, *, model):
+    """Предмет варианта: model=False — коробка габарита (`strategy: opus_box`, у `sku` нет ни `sid`, ни `pid`, ни `msid`), True — товар каталога."""
+    it = {'role': role, 'x': x, 'y': 40, 'w': 30, 'd': 30, 'h': 80, 'rot': 0}
+    it.update({'sku': {'sid': 's-' + role}} if model else {'strategy': 'opus_box', 'sku': {'name': role.capitalize() + ' · 30×30 см'}})
+    return it
+
+
+def _kvartira_bez_modelej():
+    """Три комнаты по 400×300: ванная (все предметы без модели), кухня (часть без модели), спальня (все с моделями). Камеры далеко от мебели — сторож камер молчит."""
+    cams = _s_kameroj(tesno=False)['variants'][0]['cams']
+    rooms = [('bathroom-1', 'Ванная', 'Bathroom', [('унитаз', False), ('ванна', False), ('раковина', False)]),
+             ('kitchen-1', 'Кухня', 'Kitchen', [('кухня-ряд', False), ('стол', True)]),
+             ('bedroom-1', 'Спальня', 'Bedroom', [('кровать', True)])]
+    return {'apartment_rooms': [{'id': i, 'titleRu': ru, 'titleEn': en} for i, ru, en, _ in rooms],
+            'rooms_geo': {i: {'w': 400, 'd': 300} for i, *_ in rooms}, 'room': {'w': 400, 'd': 300},
+            'variants': [{'id': 'opus-' + i, 'room_id': i, 'cams': cams, 'items': [_predmet(r, 330 - 60 * n, model=m) for n, (r, m) in enumerate(its)]} for i, _, _, its in rooms]}
+
+
+def test_z87n3_s7_komnata_bez_modelej_ne_zakazyvaetsya_status_s_imenami(tmp_path):
+    d = _kvartira_bez_modelej()
+    d['apartment_rooms'], d['variants'] = d['apartment_rooms'][:1], d['variants'][:1]
+    rt, logs = _RTS(), []
+    n = RF.zakaz_kadrov('K' * 22, d, rt, 'py', RULES, log=logs.append, status_dir=str(tmp_path))
+    assert n == 0 and rt.calls == [], 'заказывать нечего — машину не будим'
+    r = rt.status[1]['bathroom-1']
+    assert r['variants'] == [] and r['refused']['variants'] == ['opus-bathroom-1'] and r['refused']['code'] == 'no_models'
+    assert r['refused']['ru'] == 'Для комнаты «Ванная» пока нет 3D-моделей: унитаз, ванна, раковина.'
+    assert r['refused']['en'] == 'No 3D models yet for the room "Bathroom": унитаз, ванна, раковина.'
+    assert any('нет моделей' in x for x in logs)
+
+
+def test_z87n3_s7_chast_bez_modelej_komnata_ostayotsya_i_sosedi_zakazyvayutsya(tmp_path):
+    d = _kvartira_bez_modelej()
+    rt = _RTS()
+    n = RF.zakaz_kadrov('K' * 22, d, rt, 'py', RULES, log=lambda *a: None, status_dir=str(tmp_path))
+    assert n == 2
+    sent = rt.calls[1][2]
+    assert sorted(v['id'] for v in sent['variants']) == ['opus-bedroom-1', 'opus-kitchen-1'], 'кухня с одной коробкой — в заказе как была'
+    assert {r['id']: r['photo_ok'] for r in sent['apartment_rooms']} == {'bathroom-1': False, 'kitchen-1': True, 'bedroom-1': True}
+    rooms = rt.status[1]
+    assert rooms['kitchen-1'] == {'variants': ['opus-kitchen-1']} and rooms['bedroom-1'] == {'variants': ['opus-bedroom-1']}
+    assert rooms['bathroom-1']['variants'] == [] and rooms['bathroom-1']['refused']['code'] == 'no_models'
+    pub = RTR.status_public({'rooms': rooms}, {'opus-kitchen-1': True, 'opus-bedroom-1': False}, {'opus-kitchen-1': ['кухня-ряд']})
+    by = {x['room']: x for x in pub['rooms']}
+    assert (by['bathroom-1']['state'], by['bathroom-1']['code']) == ('refused', 'no_models') and by['bathroom-1']['ru'].startswith('Для комнаты «Ванная»')
+    assert by['kitchen-1']['state'] == 'ready' and by['kitchen-1']['no_model'] == ['кухня-ряд'] and by['bedroom-1']['state'] == 'waiting'
+    assert (pub['total'], pub['ready']) == (3, 1)
+
+
+def test_z87n3_s7_bez_modelej_odna_komnata_dva_varianta_i_obshchee_pravilo():
+    d = _kvartira_bez_modelej()
+    kuh = d['variants'][1]
+    d['variants'].append({**kuh, 'id': 'opus-kitchen-1-b', 'items': [_predmet('холодильник', 330, model=False)]})
+    prep, net = RF.bez_modelej_otkaz(d)
+    assert sorted(net) == ['bathroom-1', 'kitchen-1'] and net['kitchen-1']['variants'] == ['opus-kitchen-1-b']
+    assert 'opus-kitchen-1' in [v['id'] for v in prep['variants']] and 'opus-kitchen-1-b' not in [v['id'] for v in prep['variants']], 'вариант с моделью остаётся'
+    full = _s_kameroj(tesno=False)
+    same, none = RF.bez_modelej_otkaz(full)
+    assert same is full and none == {}, 'все с моделями — данные те же'
+    ps, n2 = RF.bez_modelej_otkaz({'apartment_rooms': [], 'variants': [{'id': 'v', 'room_id': 'x', 'items': [_predmet('шкаф', 10, model=False)]}]})
+    assert n2['x']['ru'] == 'Для этой комнаты пока нет 3D-моделей: шкаф.' and ps['variants'] == []
+    src = (ROOT / 'tools' / 'floorplan' / 'etazhi' / 'render_foto.py').read_text(encoding='utf-8')
+    i = src.index('def bez_modelej_otkaz')
+    body = src[i:src.index('\ndef ', i + 5)]
+    assert not re.search(r"bathroom|kitchen|ванн|кухн", body.split('"""', 2)[2]), 'правило общее: имён комнат в коде нет'
+
+
+def test_z87n3_s7_komnata_i_bez_modelej_i_kamera_prichina_kamery(tmp_path):
+    d = _s_kameroj(tesno=True)
+    d['apartment_rooms'] = [{'id': 'living', 'titleRu': 'Гостиная', 'titleEn': 'Living'}]
+    d['variants'].append({**d['variants'][0], 'id': 'opus-living-b', 'items': [_predmet('диван', 330, model=False)]})
+    rt = _RTS()
+    n = RF.zakaz_kadrov('K' * 22, d, rt, 'py', RULES, log=lambda *a: None, status_dir=str(tmp_path))
+    assert n == 0 and rt.calls == []
+    assert rt.status[1]['living']['refused']['code'].startswith('camera_'), 'причину, которую можно исправить (камера), не прячем за «нет моделей»'

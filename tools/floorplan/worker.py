@@ -215,7 +215,7 @@ class Cfg:
         partner_mebel = lane == 'partner' and (env.get('TRIAL_PARTNER_MEBEL') or '').strip() == '1' and not (env.get(POVTOR) or '').strip()
         if partner_mebel and (reader != 'etazhi' or env.get('TRIAL_ETAZHI_FURNISH', '1') != '2'):
             raise ValueError('TRIAL_PARTNER_MEBEL=1 нужен TRIAL_READER=etazhi и TRIAL_ETAZHI_FURNISH=2: иначе мебель не соберётся и каждое задание партнёра вернёт планировку')
-        povtor = bool((env.get(POVTOR) or '').strip())          # повтор записи стенда (Z101): только путь Этажей, без мебели и фото тура — денег 0
+        povtor = bool((env.get(POVTOR) or '').strip())          # повтор записи стенда (Z101): только путь Этажей, без мебели; фото тура — только при явном TRIAL_TOUR_WARM=1
         if povtor and reader != 'etazhi':
             raise ValueError(f'{POVTOR} задана, а TRIAL_READER={reader!r}: повтор записи — только на пути Этажей (прежний путь зовёт нейросеть)')
         return cls(url=env.get('TRIAL_API_URL', 'https://remont-lab.online').rstrip('/'),
@@ -923,7 +923,7 @@ class Worker:
     # ── фото тура (T-20261118-20/13/2): крючки воркера для `tools/scout/render_tour.py` — машина фото включается, как только задание взято, рендеры комнат ставятся по принятым версиям.
     # Любой сбой — строка в журнал: разбор и сборка тура от фото не зависят. ПО УМОЛЧАНИЮ ВЫКЛ (инцидент 28.11: тестовый воркер включил общую платную машину рендера); включить: `TRIAL_TOUR_WARM=1` (юнит remlab-trial-worker.service ставит её сам; любое другое значение и отсутствие — выкл); правила и срок жизни — `render_machine.tour` (salad-groups.json)
     def _tour_mod(self):
-        if os.environ.get('TRIAL_TOUR_WARM', '0') != '1' or (os.environ.get(POVTOR) or '').strip():   # повтор записи стенда: платной машины фото нет
+        if os.environ.get('TRIAL_TOUR_WARM', '0') != '1':                           # Z87-n3 шаг 7: и в повторе записи стенда фото заказываются — выключатель один, `TRIAL_TOUR_WARM=1`
             return None
         if self.cfg.lane == 'partner':                                               # воркер партнёров: фото тура на ступени 1 нет (партнёру — чертёж)
             return None
@@ -973,7 +973,6 @@ class Worker:
             rt = self._tour_mod()
             if rt is None:
                 self.foto_ne_zakazano(jid, 'TRIAL_TOUR_WARM≠1 у службы воркера (крючки фото тура выключены)' if os.environ.get('TRIAL_TOUR_WARM', '0') != '1'
-                                      else 'повтор записи стенда — фото тура не заказываем' if (os.environ.get(POVTOR) or '').strip()
                                       else 'воркер партнёров — фото тура на ступени 1 нет' if self.cfg.lane == 'partner'
                                       else 'модуль фото тура не загружен')
                 return 0
