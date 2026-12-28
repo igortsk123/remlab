@@ -25,7 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OPS = os.path.abspath(os.path.join(HERE, '..', '..', 'ops'))
 HEAVY = os.path.join(OPS, 'heavy-slot.sh')
 # замер 12.12 на модели 50 МБ: форма 0,35 ГБ, упаковка 0,95 ГБ на товар; запас — под большие модели и Chromium листа
-PO_UMOLCHANIYU = {'tools.scout.konveyer.shag_forma': 2.0, 'tools.scout.konveyer.shag_cvet': 2.0,
+PO_UMOLCHANIYU = {'tools.scout.konveyer.shag_forma': 2.0, 'tools.scout.konveyer.shag_forma_post': 2.6,   # forma_post: пик 2,2 ГБ (Z116-n7, 27.12) + запас
+                  'tools.scout.konveyer.shag_cvet': 2.0,
                   'tools.scout.konveyer.shag_upak': 2.0, 'tools.scout.konveyer.list': 2.0}
 DRAJVER_GB = 0.3
 # Ожидание НАШИХ ядер за прогон (директор 14.12: довод к1 — 1 ч 55 мин очереди из 2 ч 48 мин, никто не заметил). Порог — rules/konvejery-75.json `slot`.

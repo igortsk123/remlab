@@ -1,0 +1,85 @@
+"""Z116-n7 (27.12): постановка пачкой не топит машину — один поток на машину, память перед каждой моделью; заявка памяти шага forma = пик + запас.
+Повод: 09:33–10:00 pakardev не пускал по ssh — три копии a1-orient.py по ~2,2 ГБ при заявке шага 2,0 ГБ, подкачка 13,8 из 14 ГБ."""
+import glob
+import json
+import os
+
+import pytest
+
+from tools.scout.konveyer import kontrakt as K
+from tools.scout.konveyer import pamyat as PM
+from tools.scout.konveyer import postanovka_paketom as PP
+
+PIK_FORMA_GB = 2.2          # замер 27.12: RSS процесса шага forma (shag_forma_post) на покрашенной модели Л100
+ZAPAS_GB = 0.4
+
+
+def test_zayavka_formy_ne_menshe_pika():
+    grafy = [p for p in glob.glob(os.path.join(PP.KOREN, 'tools/scout/konveyer/shagi*.json'))
+             if json.load(open(p, encoding='utf-8'))['shagi'].get('forma', {}).get('modul') == PP.MODUL]
+    assert grafy, 'нет графов с shag_forma_post'
+    for p in grafy:
+        gb = json.load(open(p, encoding='utf-8'))['shagi']['forma'].get('pamyat_gb')
+        assert gb is not None and gb >= PIK_FORMA_GB + ZAPAS_GB, f'{os.path.basename(p)}: forma pamyat_gb={gb} < пик {PIK_FORMA_GB} + запас {ZAPAS_GB}'
+    assert PM.PO_UMOLCHANIYU.get(PP.MODUL, 0) >= PIK_FORMA_GB + ZAPAS_GB
+
+
+def test_vtoroj_potok_otkaz(tmp_path, monkeypatch, capsys):
+    z = tmp_path / 'z.lock'
+    monkeypatch.setattr(PP, 'ZAMOK', str(z))
+    with PP.zamok():
+        with pytest.raises(PP.Zanyato):
+            PP.zamok()
+        assert PP.main(['--vhod', str(tmp_path / 'net.tsv'), '--out', str(tmp_path / 'o')]) == 3
+    assert 'ОТКАЗ' in capsys.readouterr().err
+    assert not (tmp_path / 'o').exists()
+    with PP.zamok():                # отпустили — снова можно
+        pass
+
+
+def test_chastej_net(tmp_path):
+    with pytest.raises(SystemExit):
+        PP.main(['--vhod', 'x', '--out', str(tmp_path), '--chast', '1/3'])
+
+
+def test_zhdat_pamyat():
+    ryad, sny, log = iter([1.0, 1.9, 2.5]), [], []
+    assert PP.zhdat_pamyat(2.0, svobodno=lambda: next(ryad), spat=sny.append, say=log.append) == 60
+    assert sny == [30.0, 30.0] and len(log) == 1 and 'жду память' in log[0]
+    assert PP.zhdat_pamyat(2.0, svobodno=lambda: 3.0, spat=sny.append, say=log.append) == 0
+
+
+def test_pamyat_pered_kazhdoj_modelyu(tmp_path):
+    sobytiya, stroki = [], []
+    for i in range(3):
+        g = tmp_path / f'v{i}.glb'
+        g.write_bytes(b'glb%d' % i)
+        f = tmp_path / f'f{i}' / 'rgba.png'
+        f.parent.mkdir()
+        f.write_bytes(b'png')
+        (f.parent / 'pasport.json').write_text('{"vhod": {"razmery": {"sh": 50, "g": 50, "v": 80}}}', encoding='utf-8')
+        stroki.append([f'm_{i}', str(g), str(f)])
+    svob = iter([3.0, 1.0, 3.0, 3.0])        # перед второй моделью памяти мало — ждём, потом считаем
+
+    def svobodno():
+        v = next(svob)
+        sobytiya.append(('pamyat', v))
+        return v
+
+    def run_shaga(tv, kt):
+        sobytiya.append(('shag', tv.nomer))
+        vy = os.path.join(tv.papka, 'glb_forma.glb')
+        open(vy, 'wb').write(b'post')
+        return K.Rezultat(status='proshla', vyhod={'glb_forma': vy}, chisla={'povernuto_postanovkoj': True})
+
+    cfg = {'shagi': {'forma': {'modul': PP.MODUL, 'vhod': ['glb_syroy', 'rgba'], 'pamyat_gb': 2.6}}, 'dop': {}}
+    n = PP.progon(stroki, str(tmp_path / 'o'), cfg, 'shagi-k6t.json', 'abc', run_shaga, K, svobodno=svobodno, spat=lambda s: None, say=lambda s: None)
+    assert n == 3
+    assert sobytiya == [('pamyat', 3.0), ('shag', 'm:0'), ('pamyat', 1.0), ('pamyat', 3.0), ('shag', 'm:1'), ('pamyat', 3.0), ('shag', 'm:2')]
+    z = json.load(open(tmp_path / 'o' / 'm_1' / 'rezultat.json', encoding='utf-8'))
+    assert z['shag'] == 'forma' and z['modul'] == PP.MODUL and z['sha_vyhoda'] == PP.sha(z['vyhod'])
+    assert (tmp_path / 'o' / 'm_1' / 'pasport.json').is_file()
+    # повтор — тот же вход уже поставлен: шаг не зовём
+    sobytiya.clear()
+    assert PP.progon(stroki, str(tmp_path / 'o'), cfg, 'shagi-k6t.json', 'abc', run_shaga, K, svobodno=lambda: 3.0, spat=lambda s: None, say=lambda s: None) == 0
+    assert not [s for s in sobytiya if s[0] == 'shag']

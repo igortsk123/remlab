@@ -9,7 +9,7 @@
  "shagi": {
   "put": {"modul": "tools.scout.konveyer.shag_put", "vhod": [], "popytka": ["put", "foto_glavnoe"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},
   "gen": {"modul": "tools.scout.konveyer.shag_gen_k6", "vhod": ["rgba"], "popytka": ["put", "foto_glavnoe", "seed_formy_plus", "seed_tekstury_plus"], "mashina": true, "ocenka_dollary": 0.15, "versiya": "1"},
-  "forma": {"modul": "tools.scout.konveyer.shag_forma_post", "vhod": ["glb_syroy", "rgba"], "popytka": ["povorot_kodom"], "mashina": false, "pamyat_gb": 2.0, "ocenka_dollary": 0.0, "versiya": "1"},
+  "forma": {"modul": "tools.scout.konveyer.shag_forma_post", "vhod": ["glb_syroy", "rgba"], "popytka": ["povorot_kodom"], "mashina": false, "pamyat_gb": 2.6, "ocenka_dollary": 0.0, "versiya": "1"},
   "upak": {"modul": "tools.scout.konveyer.shag_upak", "vhod": ["glb_cvet"], "popytka": ["stupen_upak"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},
   "list": {"modul": "tools.scout.konveyer.list", "vhod": ["glb", "rgba"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"}
  }
