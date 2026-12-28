@@ -56,6 +56,7 @@ def _izolyaciya(tmp_path, monkeypatch):
     monkeypatch.setenv('DOSTAVKA_ZHURNAL', str(tmp_path / 'zhivoj-dz.json'))
     monkeypatch.setenv('DOSTAVKA_STEND', str(tmp_path / 'net-stenda'))
     monkeypatch.setenv('PUSH_OCHERED', str(tmp_path / 'net-ocheredi.json'))
+    monkeypatch.setenv('SDACHI_WT', str(tmp_path / 'net-kopij'))                  # поиск SHA по отдельным копиям — не по живым ~/remlab-wt
 
 
 @pytest.fixture
@@ -184,8 +185,9 @@ def test_chitat_hod_tolko_ready_s_sha(tmp_path):
     assert len(ev) == 1 and ev[0][3] == ['5c14f1b3e5d0'] and ev[0][4] == 'Z144'
 
 
-def test_neizvestnyj_sha_ne_valit(repo, zh):
-    assert pr(zh, repo, [hod_sobytie('deadbeef1234')]) == []
+def test_neizvestnyj_sha_ne_valit_a_dayot_trevogu(repo, zh):
+    out = pr(zh, repo, [hod_sobytie('deadbeef1234')])                              # Z172-n4: раньше молча терялся — теперь «не найден» (sdachi.py)
+    assert len(out) == 1 and 'нет ни в репо, ни в копиях' in out[0]
 
 
 # ── очередь пушей: SHA, повторная сдача, проверка origin/main ──
