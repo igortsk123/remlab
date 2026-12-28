@@ -19,6 +19,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import glb_teksturi as GT  # noqa: E402
+import mesh_c_glb as MG  # noqa: E402
 
 FLAG = 'materialy_modul'
 LIMIT_GLB = 5_000_000                       # задание владельца §8: стартовый предел, пока проект не задал другой
@@ -174,17 +175,18 @@ def qa_glb(kandidat: bytes, original_sha_ozhid: str | None = None, original_bajt
     add('glb_chitaetsya', 'pass', 'контейнер разобран')
     dlinnaya = None
     try:
-        gab = masshtab_glb(js)
+        gab, istochnik = _gabarit(js, binb)
         dlinnaya = round(max(gab), 4) if gab else None
     except Exception:  # noqa: BLE001 — не измерили: ниже review, не падение
-        gab = None
+        gab, istochnik = None, None
     if masshtab_ozhid:
         if not dlinnaya:
             add('masshtab', 'review', 'масштаб не измерен: у позиций нет min/max или нет геометрии')
         else:
             d = abs(dlinnaya - masshtab_ozhid) / masshtab_ozhid
             add('masshtab', 'pass' if d <= dopusk_masshtaba else 'fail',
-                f'длинная сторона {dlinnaya} м, ожидалась {round(masshtab_ozhid, 4)} м (расхождение {d:.1%}, допуск {dopusk_masshtaba:.0%})')
+                f'длинная сторона {dlinnaya} м ({"по вершинам" if istochnik == "vershiny" else "по заявленным min/max: вершины не прочитать"}), '
+                f'ожидалась {round(masshtab_ozhid, 4)} м (расхождение {d:.1%}, допуск {dopusk_masshtaba:.0%})')
     objav = set(js.get('extensionsUsed') or [])
     ispolzovano = _ispolzovannye_rasshireniya(js)
     net = sorted(ispolzovano - objav)
@@ -215,10 +217,27 @@ def qa_glb(kandidat: bytes, original_sha_ozhid: str | None = None, original_bajt
             add(f'tekstura_{i}_karta_dannyh', 'fail', f'карта данных ({", ".join(nelinejnye)}) в {fmt} с потерями — должна быть PNG')
         if fmt == 'jpeg' and nelinejnye:
             add(f'tekstura_{i}_karta_dannyh', 'review', f'карта данных ({", ".join(nelinejnye)}) в JPEG — проверить потери')
-    return {**_itog(pr, len(kandidat), tekstury, vremya_sek, vram_mb, stoimost), 'sha256': sha_k, 'masshtab_dlinnaya_m': dlinnaya}
+    return {**_itog(pr, len(kandidat), tekstury, vremya_sek, vram_mb, stoimost), 'sha256': sha_k, 'masshtab_dlinnaya_m': dlinnaya, 'masshtab_istochnik': istochnik}
 
 
-def masshtab_glb(js: dict) -> list | None:
+def _gabarit(js: dict, binb: bytes | None) -> tuple:
+    """([dx, dy, dz] м | None, источник): 'vershiny' — по самим вершинам (с матрицами узлов), 'zayavleno' — по заявленным min/max (вершины не прочитать:
+    сжатие meshopt/draco, нет бинарной части), None — не измерено."""
+    if binb is not None:
+        g = MG.granicy_vershin(js, binb)
+        if g is not None:
+            return [float(x) for x in g[1] - g[0]], 'vershiny'
+    gab = _po_zayavlennym(js)
+    return gab, ('zayavleno' if gab else None)
+
+
+def masshtab_glb(js: dict, binb: bytes | None = None) -> list | None:
+    """Габарит сцены в метрах [dx, dy, dz]: по самим вершинам (есть бинарная часть `binb` и она читается), иначе по заявленным min/max позиций.
+    Заявленные min/max после чистки геометрии бывают устаревшими (Неста №6, 28.12: 34,3 см вместо 23,5) — вершинам верим больше. None — не измерено."""
+    return _gabarit(js, binb)[0]
+
+
+def _po_zayavlennym(js: dict) -> list | None:
     """Габарит сцены в метрах [dx, dy, dz] по min/max позиций (accessor) с матрицами узлов: масштабы узлов и квантование gltfpack (KHR_mesh_quantization)
     учтены, декодировать меш не надо. Нет геометрии или у POSITION нет min/max (спецификация требует) — None («не измерено»)."""
     import numpy as np
@@ -273,14 +292,13 @@ def masshtab_glb(js: dict) -> list | None:
 
 
 def masshtab_fajla(put: str) -> float | None:
-    """Длинная сторона габарита GLB-файла в метрах (None — не измерить). Читает только JSON-часть, не весь файл."""
+    """Длинная сторона габарита GLB-файла в метрах (None — не измерить): по самим вершинам, а сжатую копию — по заявленным min/max."""
     with open(put, 'rb') as f:
-        zag = f.read(20)
-        if len(zag) < 20 or zag[:4] != b'glTF':
-            return None
-        ln = int.from_bytes(zag[12:16], 'little')
-        import json
-        gab = masshtab_glb(json.loads(f.read(ln).decode('utf-8')))
+        dannye = f.read()
+    if dannye[:4] != b'glTF':
+        return None
+    js, binb = GT.razobrat(dannye)
+    gab = masshtab_glb(js, binb)
     return round(max(gab), 4) if gab else None
 
 

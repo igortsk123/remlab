@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Общий разбор GLB для правил конвейера С (этапы 6–7, план mesh-variant-c-pixal3d-01.md § Ш6): читает и пишет JSON-часть GLB,
-не трогая бинарную; читает несжатые акцессоры (полная модель); габарит модели в мировой рамке по min/max POSITION
-(работает и для лёгких копий со сжатием meshopt и квантованием — акцессоры несут min/max)."""
+не трогая бинарную; читает несжатые акцессоры (полная модель); габарит модели в мировой рамке по самим вершинам POSITION
+(`granicy_vershin`), а где вершины не прочитать (сжатие meshopt/draco) — по заявленным min/max акцессоров (`extent`)."""
 import io
 import json
 import struct
@@ -67,8 +67,49 @@ def _local(nd):
     return M
 
 
-def extent(j):
-    """Габарит (X, Y, Z) всей сцены в мировой рамке, единицы модели; по min/max POSITION с учётом квантования и узлов."""
+def granicy_vershin(j, bin_):
+    """Габарит сцены по САМИМ вершинам POSITION в мировой рамке (матрицы узлов, квантование): (lo, hi) или None — вершины не прочитать
+    (сжатие meshopt/draco, нет буфера, битый акцессор). Заявленные min/max акцессора после правки геометрии (чистка осколков, обрезка) бывают
+    устаревшими: Неста №6, 28.12 — 34,3 см вместо реальных 23,5, и k по нему вышел неверным; размер и k считаем по вершинам."""
+    lo = hi = None
+
+    def walk(i, P):
+        nonlocal lo, hi
+        nd = j['nodes'][i]
+        M = P @ _local(nd)
+        if 'mesh' in nd:
+            for pr in j['meshes'][nd['mesh']]['primitives']:
+                if 'KHR_draco_mesh_compression' in (pr.get('extensions') or {}):
+                    raise ValueError('draco')
+                v = accessor(j, bin_, pr['attributes']['POSITION'])
+                if v.ndim != 2 or v.shape[1] < 3:
+                    raise ValueError('POSITION не VEC3')
+                if not len(v):
+                    continue
+                w = v[:, :3] @ M[:3, :3].T + M[:3, 3]
+                a, b = w.min(0), w.max(0)
+                lo = a if lo is None else np.minimum(lo, a)
+                hi = b if hi is None else np.maximum(hi, b)
+        for c in nd.get('children', []):
+            walk(c, M)
+
+    try:
+        for r in j['scenes'][j.get('scene', 0)]['nodes']:
+            walk(r, np.eye(4))
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):                                   # RecursionError — цикл узлов
+        return None
+    if lo is None or not (np.isfinite(lo).all() and np.isfinite(hi).all()):
+        return None
+    return lo, hi
+
+
+def extent(j, bin_=None):
+    """Габарит (X, Y, Z) всей сцены в мировой рамке, единицы модели. Есть `bin_` и вершины читаются — по вершинам; иначе по заявленным min/max
+    POSITION с учётом квантования и узлов (у сжатой копии они задаются самим файлом)."""
+    if bin_ is not None:
+        g = granicy_vershin(j, bin_)
+        if g is not None:
+            return tuple(float(v) for v in g[1] - g[0])
     pts = []
 
     def walk(i, P):

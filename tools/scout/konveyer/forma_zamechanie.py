@@ -107,36 +107,12 @@ def _uzel(n: dict) -> np.ndarray:
 
 
 def gabarit_glb(path: str) -> list[float]:
-    """Размах меша (x, y, z) по границам POSITION и преобразованиям узлов — вершины не читаются (у сжатого meshopt/квантованного GLB границы заданы в самом JSON)."""
-    with open(path, 'rb') as f:
-        hdr = f.read(20)
-        magic, _ver, _ln = struct.unpack('<4sII', hdr[:12])
-        if magic != b'glTF':
-            raise ValueError('не GLB')
-        n, t = struct.unpack('<I4s', hdr[12:20])
-        if t != b'JSON':
-            raise ValueError('нет JSON в начале GLB')
-        j = json.loads(f.read(n))
-    lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
-
-    def obhod(i: int, M: np.ndarray) -> None:
-        nonlocal lo, hi
-        u = j['nodes'][i]
-        M2 = M @ _uzel(u)
-        if 'mesh' in u:
-            for p in j['meshes'][u['mesh']]['primitives']:
-                a = j['accessors'][p['attributes']['POSITION']]
-                mn, mx = a['min'], a['max']
-                for c in itertools.product((mn[0], mx[0]), (mn[1], mx[1]), (mn[2], mx[2])):
-                    v = (M2 @ np.array([*c, 1.0]))[:3]
-                    lo, hi = np.minimum(lo, v), np.maximum(hi, v)
-        for c in u.get('children', []):
-            obhod(c, M2)
-    for sc in j.get('scenes', [])[:1]:
-        for i in sc['nodes']:
-            obhod(i, np.eye(4))
-    if not np.isfinite(lo).all():
-        raise ValueError('в GLB нет вершин')
+    """Размах меша (x, y, z) по самим вершинам с преобразованиями узлов; сжатая копия — через gltfpack, не вышло — по заявленным min/max POSITION."""
+    try:
+        from . import na_polu as NP  # noqa: PLC0415
+    except ImportError:                                                              # запуск файла скриптом
+        import na_polu as NP  # noqa: PLC0415
+    lo, hi = NP.granicy_fakt(path)
     return [float(x) for x in hi - lo]
 
 

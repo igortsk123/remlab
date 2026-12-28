@@ -336,10 +336,14 @@ def _glb_s_uzlom(**uzel) -> bytes:
     return GT.sobrat(js, bytes(b))
 
 
-def _glb_bez_minmax() -> bytes:
+def _glb_bez_minmax(szhatyj: bool = True) -> bytes:
+    """У POSITION нет min/max. `szhatyj` — вершины в сжатом виде (читать нечего): габарит не измерить совсем; иначе вершины читаются."""
     js, b = GT.razobrat(F.kvadrat_glb(PNG[0]))
     js['accessors'][0].pop('min')
     js['accessors'][0].pop('max')
+    if szhatyj:
+        js['bufferViews'][js['accessors'][0]['bufferView']]['extensions'] = {'EXT_meshopt_compression': {}}
+        js['extensionsUsed'] = sorted({*(js.get('extensionsUsed') or []), 'EXT_meshopt_compression'})
     return GT.sobrat(js, bytes(b))
 
 
@@ -389,7 +393,7 @@ def test_masshtab_ne_izmerim_bez_minmax_i_bez_geometrii():
     assert M.masshtab_glb(js) is None
 
 
-def test_masshtab_fajla_chitaet_tolko_json():
+def test_masshtab_fajla_chitaet_fajl():
     with remlab_tmp.tmpdir('mm-') as d:
         p = os.path.join(d, 'a.glb')
         open(p, 'wb').write(_glb_s_uzlom(scale=[3, 3, 3]))
@@ -397,6 +401,34 @@ def test_masshtab_fajla_chitaet_tolko_json():
         q = os.path.join(d, 'ne.glb')
         open(q, 'wb').write(b'n' * 40)
         assert M.masshtab_fajla(q) is None
+
+
+def _glb_ustarevshij(dlinnaya_zayavlena: float) -> bytes:
+    """Квадрат 1×1 м (вершины в бинарной части настоящие), а в JSON заявлена другая длина по Y — как после чистки осколков (Неста №6)."""
+    js, b = GT.razobrat(F.kvadrat_glb(PNG[0]))
+    a = js['accessors'][0]
+    a['max'] = [v * dlinnaya_zayavlena for v in a['max']]
+    return GT.sobrat(js, bytes(b))
+
+
+def test_masshtab_po_vershinam_a_ne_po_ustarevshim_minmax():
+    js, b = GT.razobrat(F.kvadrat_glb(PNG[0]))
+    real = max(M.masshtab_glb(js, bytes(b)))
+    zayavlen = _glb_ustarevshij(1.0)
+    assert real == 1.0 and M.masshtab_glb(GT.razobrat(zayavlen)[0]) is not None
+    stale = _glb_ustarevshij(2.0)
+    js2, b2 = GT.razobrat(stale)
+    assert max(M.masshtab_glb(js2)) > 1.2, 'заявленные min/max врут: без бинарной части габарит завышен'
+    assert max(M.masshtab_glb(js2, bytes(b2))) == 1.0, 'по вершинам — реальные 1,0 м'
+
+
+def test_qa_masshtab_ustarevshij_minmax_ne_vliyaet():
+    qa = M.qa_glb(_glb_ustarevshij(2.0), masshtab_ozhid=1.0)
+    assert qa['status'] == 'pass' and qa['masshtab_dlinnaya_m'] == 1.0 and qa['masshtab_istochnik'] == 'vershiny', qa
+    with remlab_tmp.tmpdir('mm-') as d:
+        p = os.path.join(d, 'u.glb')
+        open(p, 'wb').write(_glb_ustarevshij(2.0))
+        assert M.masshtab_fajla(p) == 1.0
 
 
 def test_qa_masshtab_sovpal_pass_i_otvet_nesyot_sha_i_dlinnuyu():
@@ -417,6 +449,11 @@ def test_qa_masshtab_ne_tot_fail():
 def test_qa_masshtab_ne_izmeren_review_ne_pass():
     qa = M.qa_glb(_glb_bez_minmax(), masshtab_ozhid=1.0)
     assert qa['status'] == 'review' and 'masshtab' in _imena(qa, 'review') and qa['masshtab_dlinnaya_m'] is None, ('не измерено ≠ прошёл (урок 923)', qa)
+
+
+def test_qa_masshtab_bez_minmax_no_vershiny_chitayutsya_pass():
+    qa = M.qa_glb(_glb_bez_minmax(szhatyj=False), masshtab_ozhid=1.0)
+    assert qa['status'] == 'pass' and qa['masshtab_dlinnaya_m'] == 1.0 and qa['masshtab_istochnik'] == 'vershiny', qa
 
 
 def test_qa_hash_finalnoj():

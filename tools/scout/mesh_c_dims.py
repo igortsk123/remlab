@@ -104,7 +104,7 @@ def scales(ext, cm):
 def apply(src, dst, cm):
     """Пишет dst с внешним узлом scale. -> {'status','было','стало','scale','ok'}; габариты в метрах (X, Y, Z)."""
     j, rest = G.read_glb(src)
-    ext = G.extent(j)
+    ext = G.extent(j, G.bin_chunk(rest))
     s = scales(ext, cm)
     ratio = max(s) / min(s)
     if ratio > MAX_STRETCH:
@@ -116,7 +116,8 @@ def apply(src, dst, cm):
     j['nodes'].append({'name': 'proporcii-kartochki', 'scale': [round(v, 6) for v in s], 'children': list(sc['nodes'])})
     sc['nodes'] = [len(j['nodes']) - 1]
     G.write_glb(dst, j, rest)
-    after = G.extent(G.read_glb(dst)[0])
+    j2, rest2 = G.read_glb(dst)
+    after = G.extent(j2, G.bin_chunk(rest2))
     L, D, H = [v / 100 for v in cm]
     want = (L, H, D) if ext[0] >= ext[2] else (D, H, L)
     ok = all(abs(a - w) / w <= TOL for a, w in zip(after, want))

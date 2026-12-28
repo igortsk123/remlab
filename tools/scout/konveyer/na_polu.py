@@ -15,6 +15,7 @@ import numpy as np
 
 UZEL = 'na-polu'
 POROG = 3.0                                                                          # градусы: больше — «низ не выровнен»
+GLUBINA_UZLOV = 64                                                                   # глубже — считаем циклом
 ROVNO = 'remlab_rovno'                                                               # узел с поворотом конвейера в самом файле
 OPORA_MAX = 41.0                                                                     # круче этого грань опорой не считаем (как rules/postavit.json)
 SERYJ = {'name': 'forma-seraya', 'pbrMetallicRoughness': {'baseColorFactor': [0.6, 0.6, 0.62, 1.0], 'metallicFactor': 0.0, 'roughnessFactor': 0.8}, 'doubleSided': True}
@@ -55,12 +56,14 @@ def _korni(j: dict) -> list:
 
 def _primitivy(j: dict):
     """(номер POSITION-аксессора, матрица в мир) по всем узлам сцены."""
-    stek = [(i, np.eye(4)) for i in _korni(j)]
+    stek = [(i, np.eye(4), 0) for i in _korni(j)]
     while stek:
-        i, roditel = stek.pop()
+        i, roditel, glub = stek.pop()
+        if glub > GLUBINA_UZLOV:
+            raise ValueError('цикл узлов или слишком глубокое дерево')                   # битый GLB: без этого обход не кончается
         uzel = j['nodes'][i]
         m = roditel @ _matrica(uzel)
-        stek += [(c, m) for c in uzel.get('children', [])]
+        stek += [(c, m, glub + 1) for c in uzel.get('children', [])]
         if 'mesh' in uzel:
             for pr in j['meshes'][uzel['mesh']]['primitives']:
                 yield pr['attributes']['POSITION'], m
@@ -77,6 +80,15 @@ def granicy(j: dict) -> tuple[np.ndarray, np.ndarray]:
         tochki.append((ugly @ m.T)[:, :3])
     vse = np.vstack(tochki)
     return vse.min(0), vse.max(0)
+
+
+def granicy_fakt(put: str) -> tuple[np.ndarray, np.ndarray]:
+    """Габарит сцены файла по САМИМ вершинам (сжатую копию разжимает gltfpack); вершин не прочитать — по заявленным min/max (`granicy`).
+    Заявленные min/max после чистки геометрии бывают устаревшими (Неста №6, 28.12: 34,3 см вместо 23,5) — для размера и k берём это, не `granicy`."""
+    v = vershiny(put)
+    if v is not None:
+        return v.min(0), v.max(0)
+    return granicy(_chitat(put)[0])
 
 
 def _seryj(j: dict) -> bool:

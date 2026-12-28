@@ -176,7 +176,7 @@ def proverka_net_proshedshego(U, UN):
 
 
 def _mini_glb(d, imya, k=1.0, minmax=True):
-    """Настоящий минимальный GLB: отрезок длиной 1 м (min/max позиций), на узле масштаб k."""
+    """Настоящий минимальный GLB: отрезок длиной 1 м (min/max позиций и настоящие вершины), на узле масштаб k; minmax=False — границ нет и вершины сжаты."""
     import struct
     acc = {'bufferView': 0, 'componentType': 5126, 'count': 2, 'type': 'VEC3'}
     if minmax:
@@ -184,6 +184,9 @@ def _mini_glb(d, imya, k=1.0, minmax=True):
     js = {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0, 'scale': [k, k, k]}],
           'meshes': [{'primitives': [{'attributes': {'POSITION': 0}}]}], 'accessors': [acc],
           'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 24}], 'buffers': [{'byteLength': 24}]}
+    if not minmax:                                                               # вершины тоже не прочитать (сжатые): габарит не измерить совсем
+        js['bufferViews'][0]['extensions'] = {'EXT_meshopt_compression': {}}
+        js['extensionsUsed'] = ['EXT_meshopt_compression']
     j = json.dumps(js).encode()
     j += b' ' * (-len(j) % 4)
     b = struct.pack('<6f', 0, 0, 0, 1, 0, 0)
