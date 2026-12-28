@@ -34,6 +34,14 @@
 ФОТО — вырезка магазина `rgba.png` → квадрат ≤300 КБ.
 ЗАМЕЧАНИЕ ПРОВЕРКИ — причина шага gen, если он не прошёл, кратко.
 
+ПОСТАНОВКА (Z116-n7, владелец TG 6618 «многие стоят не ровно, определение сторон же было в конвейере»): модель ПОКРАСКИ — только после шага
+  конвейера `forma` (графы к6/к6т: `shag_forma_post`, постановка `postanovka.py` — низ, поворот, перёд к камере фото, размер по карточке).
+  Покраска — флаг --pokraska или файл выхода машины покраски (`POKRASKA_IMENA`: model.glb, model-bake2.glb, glb_cvet.glb) в ручной строке.
+  Отметка — рядом с моделью: `rezultat.json` шага (shag «forma», модуль из `FORMA_MODULI`, sha_vyhoda = sha файла) или `pasport.json` прогона, где после
+  записи forma (proshla / ne_proshla) есть выход с тем же sha. Нет отметки — сборка отказывает целиком (код 3, список «id: файл: почему»), страница не пишется;
+  `publish` отказывает странице, чей status.json не подтверждает проверку постановки. Сырой выход gen намеренно (сравнение способов) —
+  --bez-postanovki «причина»: причина пишется в status.json.
+
 Запуск (тяжёлое — только так):
     tools/ops/heavy-slot.sh demo-modeli --prio 0 -- nice -n 19 ~/venvs/scout/bin/python tools/ops/demo_modeli_page.py \\
         --iz-skriptov '~/remlab-logs/T-20261220-salad-noch/a-noch-*.sh' --name demo-modeli-1221 --publish
@@ -64,6 +72,57 @@ NET_MODELI = "нет модели Pixal3D"
 PODPIS = "Модель Pixal3D, без переноса фото"      # подпись под моделью по умолчанию; у ручной строки списка свой 6-й столбец
 PODPIS_K6 = "к6: Pixal3D + Direct3D-V3, покраска UltraTex"   # флаг --k6: граф владельца put-c-k6.json (TG 4572); «без переноса фото» — старый способ (Z98), к к6 не относится
 SHAPKA = "с моделью Pixal3D"                       # слова в шапке страницы; другой набор — --shapka
+
+FORMA_MODULI = ("tools.scout.konveyer.shag_forma_post", "tools.scout.konveyer.shag_forma")
+POKRASKA_IMENA = ("model.glb", "model-bake2.glb", "glb_cvet.glb")     # выход машины покраски (задание /generate, bake2) и шага cvet
+BEZ_OTMETKI = "нет отметки шага конвейера «forma» (постановка: ровно, перёд к фото) для этого файла"
+
+
+class BezPostanovki(Exception):
+    """Модели покраски без отметки шага постановки — страница не собирается."""
+
+
+def sha256_fayla(p: str) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def otmetka_postanovki(glb: str) -> str:
+    """'' — файл прошёл шаг конвейера forma (рядом rezultat.json шага или pasport.json прогона с тем же sha выхода); иначе — почему нет."""
+    if not os.path.isfile(glb):
+        return "файла нет"
+    d, s = os.path.dirname(glb), sha256_fayla(glb)
+    try:
+        z = json.load(open(os.path.join(d, "rezultat.json"), encoding="utf-8"))
+        if isinstance(z, dict) and z.get("shag") == "forma" and z.get("modul") in FORMA_MODULI and z.get("sha_vyhoda") == s:
+            return ""
+    except (OSError, ValueError):
+        pass
+    try:
+        shagi = json.load(open(os.path.join(d, "pasport.json"), encoding="utf-8")).get("shagi") or []
+        i = next(n for n, x in enumerate(shagi) if isinstance(x, dict) and x.get("imya") == "forma" and x.get("status") in ("proshla", "ne_proshla"))
+        if any(isinstance(v, list) and len(v) > 1 and v[1] == s for x in shagi[i:] if isinstance(x, dict) for v in (x.get("vyhod") or {}).values()):
+            return ""
+    except (OSError, ValueError, AttributeError, StopIteration):
+        pass
+    return BEZ_OTMETKI
+
+
+def otkazy_postanovki(items: list[dict], pokraska: bool) -> list[str]:
+    """Модели покраски (флаг или имя файла выхода покраски) без отметки шага forma → строки «id: файл: почему»."""
+    out = []
+    for e in items:
+        puti = [e.get("glb"), e.get("posle_glb")] + [p for _, p in e.get("varianty") or []]
+        for p in dict.fromkeys(x for x in puti if x):
+            if pokraska or os.path.basename(p) in POKRASKA_IMENA:
+                why = otmetka_postanovki(os.path.expanduser(p))
+                if why:
+                    out.append(f"{e['id']}: {p}: {why}")
+    return out
+
 
 # причина шага gen → кратко для человека (первое совпадение). Не нашлось — первые слова самой причины.
 KRATKO = [
@@ -329,6 +388,10 @@ def sobrat(a, imena=None) -> dict:
     except Exception:  # noqa: BLE001
         cache = {}
     items = zapisi(a)
+    bez = (getattr(a, "bez_postanovki", None) or "").strip()
+    otk = [] if bez else otkazy_postanovki(items, bool(getattr(a, "pokraska", False)))
+    if otk:
+        raise BezPostanovki(otk)
     for e in items:
         e.setdefault("podpis_foto", getattr(a, "podpis_foto", None) or "Фото магазина")
         if getattr(a, "k6", False) and not e.get("podpis") and not getattr(a, "podpis", None):   # подпись к6 — карточкам без своей (6-й столбец и явный --podpis главнее)
@@ -377,6 +440,7 @@ def sobrat(a, imena=None) -> dict:
             "bez_modeli": len(items) - s_modelyu, "s_zamechaniem": sum(1 for e in items if e["zamechanie"]),
             "otkazy": [{"id": e["id"], "why": e["otkaz"]} for e in items if e["otkaz"]],
             "max_model": max([e["model"]["size"] for e in items if e["model"]] or [0]),
+            "postanovka": {"provereno": not bez, "bez_postanovki": bez, "pokraska": bool(getattr(a, "pokraska", False))},
             "items": [{"id": e["id"], "name": e["name"], "model": bool(e["model"]), "zamechanie": e["zamechanie"]} for e in items]}
     json.dump(stat, open(os.path.join(out, "status.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     return stat
@@ -563,6 +627,12 @@ PAGE = """<!doctype html>
 
 def publish(out: str, name: str) -> str:
     out = os.path.expanduser(out)
+    try:
+        pst = json.load(open(os.path.join(out, "status.json"), encoding="utf-8")).get("postanovka")
+    except (OSError, ValueError, AttributeError):
+        pst = None
+    if not isinstance(pst, dict) or not (pst.get("provereno") or (pst.get("bez_postanovki") or "").strip()):   # собрано до проверки постановки — пересобрать
+        raise BezPostanovki([f"{out}: страница собрана без проверки шага постановки (status.json) — пересобрать этой же командой"])
     rd = f"{REMOTE_ROOT}/{name}"
     sh = lambda *c: subprocess.run(c, check=True)  # noqa: E731
     sh("ssh", "-o", "BatchMode=yes", REMOTE, f"mkdir -p {rd}/m")
@@ -589,17 +659,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="куда собрать страницу (по умолчанию ~/remlab-logs/demo-modeli/<name>)")
     ap.add_argument("--name", default="demo-modeli", help="папка на проде: /opt/remlab/test/<name>/ (латиница, цифры, дефис); он же имя страницы в записи «Брак»")
     ap.add_argument("--publish", action="store_true")
+    ap.add_argument("--pokraska", action="store_true", help="страница покраски: каждая модель — только с отметкой шага конвейера forma (Z116-n7)")
+    ap.add_argument("--bez-postanovki", default=None, help="сырой выход gen намеренно (сравнение способов): причина — в status.json; отметка постановки не требуется")
     a = ap.parse_args(argv)
     if not re.fullmatch(NAME_RE, a.name):
         ap.error("--name: латиница, цифры, дефис")
     if not (a.vhod or a.spisok or a.iz_skriptov):
         ap.error("нужен вход: --vhod, --spisok или --iz-skriptov")
     a.out = a.out or os.path.join(HOME, "remlab-logs", "demo-modeli", a.name)
-    st = sobrat(a)
+    try:
+        st = sobrat(a)
+    except BezPostanovki as e:
+        print(f"ОТКАЗ: модели покраски без шага постановки ({len(e.args[0])}) — страница не собрана:", *e.args[0], sep="\n  ", file=sys.stderr)
+        return 3
     print(f"всего {st['total']}: с моделью Pixal3D {st['s_modelyu']}, без модели {st['bez_modeli']}, с замечанием проверки {st['s_zamechaniem']}; "
           f"отказов {len(st['otkazy'])}, самая большая модель {st['max_model']/1e6:.1f} МБ; страница {a.out}/index.html")
     if a.publish and st["total"]:
-        print("выложено:", publish(a.out, a.name))
+        try:
+            print("выложено:", publish(a.out, a.name))
+        except BezPostanovki as e:
+            print("ОТКАЗ выкладки:", *e.args[0], sep="\n  ", file=sys.stderr)
+            return 3
     return 0
 
 
