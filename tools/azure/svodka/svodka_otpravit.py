@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timezone
@@ -95,18 +96,26 @@ def sobrat_tekst(den, papka, azure):
     return S.tekst(sv, azure, md2=True), S.tekst(sv, azure, md2=False)
 
 
-def otpravit(net, token, tekst_md, tekst_plain, chat=VLADELEC):
-    """sendMessage: сперва markdownv2, при ошибке разметки — тот же текст простым (telegram-style). True — доставлено (ok=true)."""
-    for parse, tx in (('MarkdownV2', tekst_md), (None, tekst_plain)):
-        telo = {'chat_id': chat, 'text': tx}
-        if parse:
-            telo['parse_mode'] = parse
-        try:
-            st, d = net(f'https://api.telegram.org/bot{token}/sendMessage', telo)
-        except Exception:  # noqa: BLE001
-            continue
-        if st == 200 and isinstance(d, dict) and d.get('ok') is True:
-            return True
+def otpravit(net, token, tekst_md, tekst_plain, chat=VLADELEC, popytok=3, spat=time.sleep):
+    """sendMessage: сперва markdownv2, при ошибке разметки — тот же текст простым (telegram-style). True — доставлено (ok=true).
+    Отказ Telegram (429, 5xx, сеть) — до popytok кругов с паузой 5, 15, 45 с (или retry_after от Telegram, не больше 120 с); после последнего — False."""
+    for krug in range(popytok):
+        pauza = None
+        for parse, tx in (('MarkdownV2', tekst_md), (None, tekst_plain)):
+            telo = {'chat_id': chat, 'text': tx}
+            if parse:
+                telo['parse_mode'] = parse
+            try:
+                st, d = net(f'https://api.telegram.org/bot{token}/sendMessage', telo)
+            except Exception:  # noqa: BLE001
+                continue
+            if st == 200 and isinstance(d, dict) and d.get('ok') is True:
+                return True
+            ra = ((d or {}).get('parameters') or {}).get('retry_after') if isinstance(d, dict) else None
+            if isinstance(ra, (int, float)) and not isinstance(ra, bool) and ra > 0:
+                pauza = min(float(ra), 120.0)
+        if krug < popytok - 1:
+            spat(pauza if pauza is not None else 5 * 3 ** krug)
     return False
 
 
@@ -116,10 +125,13 @@ def net_urllib(url, telo):
         with urllib.request.urlopen(r, timeout=20) as o:
             return o.status, json.loads(o.read().decode())
     except urllib.error.HTTPError as e:
-        return e.code, {}
+        try:
+            return e.code, json.loads(e.read().decode())
+        except (ValueError, OSError):
+            return e.code, {}
 
 
-def main(argv=None, net=net_urllib, az_mod=None):
+def main(argv=None, net=net_urllib, az_mod=None, spat=time.sleep):
     ap = argparse.ArgumentParser(description='Утренняя сводка Azure владельцу (Z141)')
     ap.add_argument('--den', help='ГГГГ-ММ-ДД по Лондону; по умолчанию вчера')
     ap.add_argument('--papka', default=PAPKA)
@@ -146,7 +158,7 @@ def main(argv=None, net=net_urllib, az_mod=None):
         print(t[1])
         return rc
     token = open(TOKEN_FILE, encoding='utf-8').read().strip()
-    ok = otpravit(net, token, t[0], t[1])
+    ok = otpravit(net, token, t[0], t[1], spat=spat)
     if not ok:
         print('не доставлено', file=sys.stderr)
         return 2

@@ -2,7 +2,7 @@
 # Z141: установка утренней сводки расхода Azure. Запускает директор (нужен sudo).
 #   bash ustanovit-svodku.sh proba      — ничего не меняет: проверки и пробный расчёт/текст (sudo не нужен)
 #   sudo bash ustanovit-svodku.sh vypolnit  — ставит папку, скрипты, юниты, включает два таймера (07:50 расчёт, 08:00 отправка, Лондон)
-#   sudo bash ustanovit-svodku.sh otkat     — выключает таймеры и убирает юниты и скрипты (папка с готовыми сводками остаётся)
+#   sudo bash ustanovit-svodku.sh otkat     — выключает таймеры и переносит юниты и скрипты в /var/lib/remlab-svodka-otkat/<время>/ (папка с готовыми сводками остаётся)
 # Режим сторожа и его файлы не трогаются; ключи и токен нигде не печатаются.
 set -u
 ODIN=$(cd "$(dirname "$0")" && pwd)
@@ -47,10 +47,11 @@ vypolnit)
 otkat)
   [ "$(id -u)" = 0 ] || stop "нужен sudo"
   systemctl disable --now remlab-svodka-raschet.timer remlab-svodka-otpravit.timer 2>/dev/null
-  for u in $UNITY; do rm -f "/etc/systemd/system/$u"; done
-  for s in $SKRIPTY; do rm -f "$OPT/$s"; done
+  KORZINA=/var/lib/remlab-svodka-otkat/$(date +%Y%m%d-%H%M%S); mkdir -p "$KORZINA" || stop "не создалась $KORZINA"
+  for u in $UNITY; do [ -f "/etc/systemd/system/$u" ] && mv "/etc/systemd/system/$u" "$KORZINA/"; done
+  for s in $SKRIPTY; do [ -f "$OPT/$s" ] && mv "$OPT/$s" "$KORZINA/"; done
   systemctl daemon-reload
-  echo "готово: откат (папка $DANNYE и метки отправки оставлены)"
+  echo "готово: откат; файлы лежат в $KORZINA, папка $DANNYE и метки отправки оставлены"
   ;;
 *)
   echo "использование: ustanovit-svodku.sh proba | vypolnit | otkat"; exit 2 ;;

@@ -184,3 +184,12 @@ def test_cli_pishet_md_i_json(tmp_path, capsys):
     assert (out / '2026-12-25.md').exists()
     d = json.loads((out / '2026-12-25.json').read_text())
     assert d['den'] == '2026-12-25' and d['azure']['summa'] == 3.0 and d['servisy'][1]['vchera'] == 1.0
+
+
+def test_mesyac_do_dnya_ne_beryot_zapisi_posle_etogo_dnya(tmp_path):
+    """r10: «месяц» — с 1-го числа ДО отчётного дня включительно; записи 26–27.12 в сводку за 25.12 не входят, прошлый месяц тоже."""
+    sv = schet(tmp_path, [stroka('2026-11-30 10:00', 'gpt', 1000, 100, '100.0000'), stroka('2026-12-01 10:00', 'gpt', 1000, 100, '1.0000'),
+                          stroka('2026-12-25 23:59', 'gpt', 1000, 100, '2.0000'), stroka('2026-12-26 00:00', 'gpt', 1000, 100, '40.0000'),
+                          stroka('2026-12-27 10:00', 'gpt', 1000, 100, '50.0000')])
+    g = servis(sv, 'GPT')
+    assert g['mesyac'] == 3.0 and g['vchera'] == 2.0 and g['pct_mesyac'] == 0.3
