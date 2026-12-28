@@ -79,3 +79,80 @@ def test_lokalno_v_gruppe(monkeypatch):
     monkeypatch.setattr(A.os.path, 'exists', lambda p: True)
     A.lokalno('git status')
     assert seen['a'][:4] == ['systemd-run', '--user', '--scope', '-q'] and 'MemoryMax=3G' in seen['a'] and 'MemorySwapMax=512M' in seen['a']
+
+
+# ── доставка кода на cpu1 (Z172-n18): «cpu1» = локальная папка, ssh подменён на bash ───────────────────────────────────────────────────
+import subprocess  # noqa: E402
+
+
+def _git(p, *a):
+    return subprocess.run(['git', '-C', str(p), *a], capture_output=True, text=True, check=True,
+                          env=dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')).stdout.strip()
+
+
+@pytest.fixture
+def mir(tmp_path, monkeypatch):
+    fake = tmp_path / 'fakessh'
+    fake.write_text('#!/bin/bash\nexec bash -c "${@: -1}"\n')
+    fake.chmod(0o755)
+    kor = tmp_path / 'cpu1'
+    kor.mkdir()
+    scratch = tmp_path / 'scratch'
+    scratch.mkdir()
+    monkeypatch.setattr(A, 'CPU1', [str(fake), '-i', 'k', 'h'])
+    monkeypatch.setattr(A, 'KOREN', str(kor))
+    monkeypatch.setattr(A, 'MIN_SVOBODNO_GB', 0)
+    monkeypatch.setenv('CPU_ZADANIE_TMP', str(scratch))
+    rep = tmp_path / 'rep'
+    rep.mkdir()
+    _git(rep, 'init', '-q', '-b', 'main')
+    (rep / 'a.txt').write_text('a1\n')
+    (rep / 'b.txt').write_text('b1\n')
+    (rep / '.env').write_text('S=1\n')
+    _git(rep, 'add', '-f', '-A')
+    _git(rep, 'commit', '-q', '-m', 'm1')
+    _git(rep, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    monkeypatch.chdir(rep)
+    return rep, kor, scratch
+
+
+def test_dostavka_unikalnye_papki_pravki_udaleniya_novye_bez_sekretov(mir):
+    rep, kor, scratch = mir
+    (rep / 'a.txt').write_text('a2\n')
+    os.remove(rep / 'b.txt')
+    (rep / '.env').write_text('S=2-novoe\n')                  # правка отслеживаемого секрета — не едет
+    (rep / '.env.local').write_text('T=1\n')
+    (rep / 'node_modules').mkdir()
+    (rep / 'node_modules' / 'x.js').write_text('x\n')
+    (rep / 'novyj.py').write_text('print(1)\n')
+    k1, k2 = A.dostavit('okno1'), A.dostavit('okno1')
+    assert k1 != k2 and k1.startswith(str(kor / 'jobs' / 'okno1') + '/')
+    for k in (k1, k2):
+        d = kor / 'jobs' / 'okno1' / os.path.basename(k)
+        assert (d / 'a.txt').read_text() == 'a2\n' and not (d / 'b.txt').exists() and (d / 'novyj.py').read_text() == 'print(1)\n'
+        assert (d / '.env').read_text() == 'S=1\n' and not (d / '.env.local').exists() and not (d / 'node_modules').exists()
+    assert not list(kor.glob('jobs-in-*')) and not list(scratch.iterdir())              # bundle на cpu1 и временное у pakardev убраны
+
+
+def test_dostavka_plohoe_okno_do_obrashcheniya_k_cpu1(mir, monkeypatch):
+    monkeypatch.setattr(A, 'CPU1', ['/nonexistent-ssh'])
+    for okno in ('../x', 'a b', ';rm -rf /', '', '-x', 'a' * 49):
+        with pytest.raises(RuntimeError, match='окно'):
+            A.dostavit(okno)
+
+
+def test_dostavka_sboj_nalozheniya_snimaet_kopiyu(mir, monkeypatch):
+    rep, kor, scratch = mir
+    monkeypatch.setattr(A.K, 'pravki', lambda koren: b'garbage not a patch\n')
+    with pytest.raises(RuntimeError, match='не наложились'):
+        A.dostavit('okno1')
+    assert not list((kor / 'jobs' / 'okno1').iterdir()) and not list(kor.glob('jobs-in-*')) and not list(scratch.iterdir())
+    assert _git(kor / 'base.git', 'for-each-ref', 'refs/jobs/') == '' and '\n' not in _git(kor / 'base.git', 'worktree', 'list')
+
+
+def test_isklyucheniya_sekrety_i_kesh():
+    K = A.K
+    for plohoe in ('.env', 'a/.env.local', 'x/k.pem', 'a/node_modules/x.js', 'venv-x/z', 'a/.cache/y', 'id_rsa', '.claude/settings.json', 'app/prod.env'):
+        assert K.isklyuchen(plohoe), plohoe
+    for horoshee in ('a.txt', 'tools/x.py', 'env_example.md', 'docs/keys.md'):
+        assert K.isklyuchen(horoshee) is None, horoshee

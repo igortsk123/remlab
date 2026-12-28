@@ -6,21 +6,27 @@
   --local-heavy    тяжёлое на pakardev — ТОЛЬКО директору/ведущему (REMLAB_ROLE=директор|ведущий), с причиной, с записью и при свободной памяти
 Коды: 0.. — код команды; 126 — отказ (тяжёлое без права / смешанная команда); 125 — cpu1 недоступен (на pakardev НЕ возвращаемся); 127 — нет команды.
 Решение — по `pakardev_vorota.vid()` (один источник «что тяжёлое») + разрешительный список лёгкого. Незнакомое — на cpu1, смешение правки и тяжёлого — отказ с подсказкой разделить.
-Доставка кода на cpu1 — функция `dostavit()` (рабочая копия на задание по SHA, План Astra § 2 — задача C); здесь простой вариант: git bundle + git diff --binary HEAD."""
+Доставка кода на cpu1 — функция `dostavit()` (рабочая копия на задание по SHA, План Astra § 2 — задача C); git bundle с уникальными именами + git diff --binary HEAD (без секретов/кешей, `cpu_kopiya.py`) + tar новых файлов."""
 from __future__ import annotations
 
 import os
 import re
+import secrets
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pakardev_vorota as V  # noqa: E402
+import cpu_kopiya as K  # noqa: E402
 
 CPU1_HOST = os.environ.get('AZURE_RUN_HOST', 'remlab@51.12.86.134')      # в тестах/пробе недоступности — другой адрес
+KOREN = os.environ.get('AZURE_RUN_KOREN', '/home/remlab')                  # корень на cpu1; в тестах — временная папка
+MIN_SVOBODNO_GB = 15
 CPU1 = ['ssh', '-i', os.path.expanduser('~/.ssh/remlab_azure'), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', CPU1_HOST]
 OTKAZY = os.path.expanduser('~/remlab-logs/heavy-slot-otkazy.log')
 GRUPPA = ['-p', 'MemoryHigh=2G', '-p', 'MemoryMax=3G', '-p', 'MemorySwapMax=512M']   # План Astra § 1: стартовые пределы, суммарно на команду
@@ -124,42 +130,76 @@ def sh(args: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run(args, capture_output=True, text=True, **kw)
 
 
+def _tmp_dir() -> str | None:
+    """Где собирать bundle/патч на pakardev: у pakar на /tmp квота, bundle всей истории туда не лезет (Z172-n18, живой прогон)."""
+    for k in (os.environ.get('CPU_ZADANIE_TMP'), os.path.expanduser('~/remlab-scratch')):
+        if k and os.path.isdir(k):
+            return k
+    return None
+
+
 def dostavit(okno: str) -> str:
-    """Рабочая копия на cpu1 по SHA: /home/remlab/jobs/<окно>/<job>/. Возвращает путь на cpu1 или бросает RuntimeError (cpu1 недоступен/нет места)."""
+    """Рабочая копия на cpu1 по SHA: <КОРЕНЬ>/jobs/<окно>/<job>/. Возвращает путь на cpu1 или бросает RuntimeError (cpu1 недоступен/нет места).
+    Уникальны имя bundle, ссылка и job-id (два окна с одним SHA в одну секунду не столкнутся); правки без секретов/кешей; новые файлы едут (tar);
+    при сбое после создания копия снимается."""
+    if not K.IMYA_RX.match(okno or ''):
+        raise RuntimeError(f'окно «{okno}»: только буквы, цифры, «.», «_», «-», до 48 знаков')
+    koren = sh(['git', 'rev-parse', '--show-toplevel']).stdout.strip() or '.'
     sha = sh(['git', 'rev-parse', 'HEAD']).stdout.strip()
     if not re.fullmatch(r'[0-9a-f]{40}', sha):
         raise RuntimeError('не git-папка')
-    job = f'{sha[:10]}-{int(time.time())}'
-    kor = f'/home/remlab/jobs/{okno}/{job}'
-    r = sh(CPU1 + ['df -BG --output=avail /home | tail -1'], timeout=60)
-    if r.returncode or int(re.sub(r'\D', '', r.stdout) or 0) < 15:
-        raise RuntimeError(f'cpu1: свободно меньше 15 ГБ или нет связи ({r.stdout.strip()} {r.stderr.strip()[:80]})')
-    b = f'/tmp/azure-run-{os.getpid()}.bundle'
-    om = sh(['git', 'merge-base', 'HEAD', 'origin/main']).stdout.strip()                      # общая точка: её cpu1 уже знает (refs/known), если брала раньше
-    est = sh(CPU1 + ['git -C /home/remlab/base.git rev-parse -q --verify refs/known^{commit} 2>/dev/null || true']).stdout.strip()
-    ot = ['--not', est] if re.fullmatch(r'[0-9a-f]{40}', est) and sh(['git', 'cat-file', '-e', est + '^{commit}']).returncode == 0 else []
-    uzhe = bool(ot) and sh(['git', 'merge-base', '--is-ancestor', 'HEAD', est]).returncode == 0     # SHA уже внутри известной cpu1 истории
-    if not uzhe:
-        if sh(['git', 'bundle', 'create', b, 'HEAD', *ot]).returncode:
-            raise RuntimeError('не получилось собрать bundle (git ошибся)')
-        if sh(['scp', '-q', '-i', CPU1[2], b, f'{CPU1_HOST}:/tmp/{os.path.basename(b)}']).returncode:
-            raise RuntimeError('cpu1: не доехал bundle')
-    fetch = '' if uzhe else f'git -C $B fetch -q /tmp/{os.path.basename(b)} HEAD:refs/jobs/{job}; '
-    cmd = (f'set -e; B=/home/remlab/base.git; [ -d $B ] || git init -q --bare $B; {fetch}'
-           f'git -C $B worktree add -q --detach {kor} {sha}; rm -f /tmp/{os.path.basename(b)}'
-           + (f'; git -C $B update-ref refs/known {om}' if re.fullmatch(r'[0-9a-f]{40}', om) else ''))
-    r = sh(CPU1 + [cmd], timeout=900)
-    os.remove(b) if os.path.exists(b) else None
-    if r.returncode:
-        raise RuntimeError(f'cpu1: worktree не создан: {r.stderr.strip()[:200]}')
-    # зависимости: общий node_modules cpu1 (/home/remlab/repo) — только если lock-файл тот же; иначе `pnpm install --frozen-lockfile` делает сама команда рабочего
-    sh(CPU1 + [f'cd {kor} && [ -d /home/remlab/repo/node_modules ] && cmp -s pnpm-lock.yaml /home/remlab/repo/pnpm-lock.yaml && ln -s /home/remlab/repo/node_modules node_modules || true'], timeout=60)
-    diff = subprocess.run(['git', 'diff', '--binary', 'HEAD'], capture_output=True).stdout
-    if diff:
-        r = subprocess.run(CPU1 + [f'cd {kor} && git apply --whitespace=nowarn -'], input=diff, capture_output=True, timeout=300)
+    job = f'{sha[:10]}-{int(time.time())}-{secrets.token_hex(3)}'
+    kor = f'{KOREN}/jobs/{okno}/{job}'
+    kq = shlex.quote(kor)
+    bq = shlex.quote(f'{KOREN}/base.git')
+    r = sh(CPU1 + [f'df -BG --output=avail {shlex.quote(KOREN)} | tail -1'], timeout=60)
+    if r.returncode or int(re.sub(r'\D', '', r.stdout) or 0) < MIN_SVOBODNO_GB:
+        raise RuntimeError(f'cpu1: свободно меньше {MIN_SVOBODNO_GB} ГБ или нет связи ({r.stdout.strip()} {r.stderr.strip()[:80]})')
+    tmp = tempfile.mkdtemp(prefix='azure-run-', dir=_tmp_dir())
+    nb = f'azure-run-{okno}-{job}.bundle'                                                       # уникальное имя и на pakardev, и на cpu1
+    bu = shlex.quote(f'{KOREN}/jobs-in-{nb}')
+    sozdan = False
+    try:
+        b = os.path.join(tmp, nb)
+        pravki = K.pravki(koren)
+        tar, _, _ = K.novye(koren, tmp)
+        om = sh(['git', 'merge-base', 'HEAD', 'origin/main']).stdout.strip()                    # общая точка: её cpu1 уже знает (refs/known), если брала раньше
+        est = sh(CPU1 + [f'git -C {bq} rev-parse -q --verify refs/known^{{commit}} 2>/dev/null || true']).stdout.strip()
+        ot = ['--not', est] if re.fullmatch(r'[0-9a-f]{40}', est) and sh(['git', 'cat-file', '-e', est + '^{commit}']).returncode == 0 else []
+        uzhe = bool(ot) and sh(['git', 'merge-base', '--is-ancestor', 'HEAD', est]).returncode == 0     # SHA уже внутри известной cpu1 истории
+        if not uzhe:
+            if sh(['git', 'bundle', 'create', b, 'HEAD', *ot]).returncode:
+                raise RuntimeError('не получилось собрать bundle (git ошибся)')
+            with open(b, 'rb') as f:
+                if subprocess.run(CPU1 + [f'cat > {bu}'], stdin=f, capture_output=True, timeout=900).returncode:
+                    raise RuntimeError('cpu1: не доехал bundle')
+        ref = shlex.quote(f'refs/jobs/{okno}/{job}')
+        fetch = '' if uzhe else f'git -C {bq} fetch -q {bu} HEAD:{ref}; '
+        cmd = (f'set -e; [ -d {bq} ] || git init -q --bare {bq}; {fetch}mkdir -p {shlex.quote(f"{KOREN}/jobs/{okno}")}; '
+               f'git -C {bq} worktree add -q --detach {kq} {sha}; rm -f {bu}'
+               + (f'; git -C {bq} update-ref refs/known {om}' if re.fullmatch(r'[0-9a-f]{40}', om) else ''))
+        r = sh(CPU1 + [cmd], timeout=900)
         if r.returncode:
-            raise RuntimeError('cpu1: незакоммиченные правки не наложились')
-    return kor
+            raise RuntimeError(f'cpu1: worktree не создан: {r.stderr.strip()[:200]}')
+        sozdan = True
+        # зависимости: общий node_modules cpu1 (<КОРЕНЬ>/repo) — только если lock-файл тот же; иначе `pnpm install --frozen-lockfile` делает сама команда рабочего
+        rp = shlex.quote(f'{KOREN}/repo')
+        sh(CPU1 + [f'cd {kq} && [ -d {rp}/node_modules ] && cmp -s pnpm-lock.yaml {rp}/pnpm-lock.yaml && ln -s {rp}/node_modules node_modules || true'], timeout=60)
+        if pravki:
+            r = subprocess.run(CPU1 + [f'cd {kq} && git apply --whitespace=nowarn -'], input=pravki, capture_output=True, timeout=300)
+            if r.returncode:
+                raise RuntimeError('cpu1: незакоммиченные правки не наложились')
+        if tar:
+            with open(tar, 'rb') as f:
+                r = subprocess.run(CPU1 + [f'tar -xf - -C {kq}'], stdin=f, capture_output=True, timeout=300)
+            if r.returncode:
+                raise RuntimeError('cpu1: новые файлы не распаковались')
+        return kor
+    except BaseException:
+        sh(CPU1 + [f'rm -f {bu}; ' + (f'git -C {bq} worktree remove --force {kq} 2>/dev/null; git -C {bq} update-ref -d refs/jobs/{okno}/{job} 2>/dev/null; ' if sozdan else '') + 'true'], timeout=120)
+        raise
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def na_cpu1(cmd: str, okno: str) -> int:
