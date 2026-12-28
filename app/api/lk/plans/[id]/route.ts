@@ -3,24 +3,26 @@
 // Чужой Origin — 403; нет сессии — 401; остановленная компания — 403 `company_stopped`; чужое и несуществующее задание — одинаково 404; частота — 60 правок и 20 снятий за 10 минут на партнёра.
 
 import { NextResponse } from "next/server";
-import { foreignOrigin } from "@/lib/http/origin";
-import { lkWriter } from "@/lib/lk/gate";
+import { requirePerm } from "@/lib/access/guard";
+import { jobAccess } from "@/lib/access/jobs";
+import type { Perm } from "@/lib/access/roles";
 import { revokePlan, setLabel } from "@/lib/lk/plans";
 import { cleanLabel } from "@/lib/lk/plans-view";
-import { checkLimits } from "@/lib/ratelimit";
 import { validId } from "@/lib/trial/http";
 
 export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store" };
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}): Response => NextResponse.json(body, { status, headers: { ...NO_STORE, ...extra } });
 
-async function gate(req: Request, key: string, limit: number): Promise<{ id: string } | Response> {
-  if (foreignOrigin(req)) return json({ error: "forbidden" }, 403);
-  const p = await lkWriter(req);   // нет сессии — 401, остановленная компания — 403 company_stopped (Р2)
-  if (p instanceof Response) return p;
-  const rate = await checkLimits({ paid: false, rules: [{ key: `${key}:${p.id}`, limit, windowSec: 600 }] });
-  if (!rate.ok) return json({ error: "rate" }, 429, { "Retry-After": String(Math.max(1, rate.retryAfterSec ?? 60)) });
-  return { id: p.id };
+// Право на ручку (`plans.edit` — «Ваш номер»; `plans.revoke` — «Снять»: бухгалтер и агент — 403 `forbidden_perm`) и на ЭТО задание (`jobAccess`: агент правит только своё).
+// Чужая компания и несуществующее — 404; остановленная — 403 `company_stopped`; чужой Origin — 403; частота — на компанию.
+async function gate(req: Request, key: string, limit: number, perm: Perm, id: string): Promise<{ id: string } | Response> {
+  const a = await requirePerm(req, perm, { rate: [key, limit] });
+  if (a instanceof Response) return a;
+  if (!validId(id)) return json({ error: "not_found" }, 404);
+  const j = await jobAccess(a, id, "edit");
+  if (!j.ok) return json({ error: j.error }, j.status);
+  return { id: a.partnerId };
 }
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
@@ -33,17 +35,17 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
   const clean = cleanLabel(label);
   if (clean === undefined) return json({ error: "bad_label" }, 400);      // кривой текст — отказ без счёта попыток
-  const g = await gate(req, "lk-plan-label", 60);
+  const g = await gate(req, "lk-plan-label", 60, "plans.edit", id);
   if (g instanceof Response) return g;
-  if (!validId(id) || !(await setLabel(g.id, id, clean))) return json({ error: "not_found" }, 404);
+  if (!(await setLabel(g.id, id, clean))) return json({ error: "not_found" }, 404);
   return json({ ok: true, label: clean });
 }
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   const { id } = await ctx.params;
-  const g = await gate(req, "lk-plan-revoke", 20);
+  const g = await gate(req, "lk-plan-revoke", 20, "plans.revoke", id);
   if (g instanceof Response) return g;
-  const r = validId(id) ? await revokePlan(g.id, id) : "not_found";
+  const r = await revokePlan(g.id, id);
   if (r === "not_found") return json({ error: "not_found" }, 404);
   if (r === "not_done") return json({ error: "not_done" }, 409);
   return json({ ok: true });

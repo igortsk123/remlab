@@ -248,7 +248,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                     <Table.Head id="tour" label="Тур действует до" className="px-3" />
                     <Table.Head id="act" label="" className="px-3" />
                   </Table.Header>
-                  <Table.Body items={data.items}>
+                  <Table.Body items={data.items} dependencies={[copiedId, who, perms, data.readOnly]}>
                     {(p) => {
                       const a = rowActions(perms, p, data.readOnly);
                       return (
@@ -262,9 +262,9 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                         <Table.Cell className="px-3"><Tour p={p} wrap={who} left={who} /></Table.Cell>
                         <Table.Cell className="min-w-[200px] px-3 pr-4 text-right">
                           <span className="inline-flex flex-col items-end gap-1">
-                            {(p.canVector || a.editor || p.buyerUrl) && (
+                            {p.buyerUrl && <Button size="sm" color="secondary" iconLeading={Copy01} onPress={() => void copyBuyer(p)} aria-label={`Скопировать ссылку покупателя ${p.short}`}>{copiedId === p.id ? "Скопировано" : "Ссылка покупателя"}</Button>}
+                            {(p.canVector || a.editor) && (
                               <span className="inline-flex items-center justify-end gap-2">
-                                {p.buyerUrl && <Button size="sm" color="secondary" iconLeading={Copy01} onPress={() => void copyBuyer(p)} aria-label={`Скопировать ссылку покупателя ${p.short}`}>{copiedId === p.id ? "Скопировано" : "Ссылка покупателя"}</Button>}
                                 {p.canVector && <Button size="sm" color="primary" onPress={() => openVector(p)} aria-label={`Чертёж ${p.short}`}>Чертёж</Button>}
                                 {a.editor && <Button size="sm" color="secondary" href={editorHref(p.id)} aria-label={`Открыть редактор ${p.short}`}>Редактор</Button>}
                               </span>

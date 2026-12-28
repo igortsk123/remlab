@@ -2,7 +2,9 @@
 // Чужих заданий, файлов, ключей и текста объявления в ответе нет.
 
 import { NextResponse } from "next/server";
-import { partnerOfRequest } from "@/lib/lk/auth";
+import { actorFromRequest } from "@/lib/access/actor";
+import { jobScopeSql } from "@/lib/access/jobs";
+import { can } from "@/lib/access/roles";
 import { listPlans } from "@/lib/lk/plans";
 import { tourOrigin } from "@/lib/http/origin";
 import { parseQuery } from "@/lib/lk/plans-view";
@@ -24,8 +26,10 @@ export async function POST(req: Request): Promise<Response> {
 }
 
 export async function GET(req: Request): Promise<Response> {
-  const p = await partnerOfRequest(req, Date.now(), true);   // остановленный читает список готового
-  if (!p) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: NO_STORE });
+  const a = await actorFromRequest(req);   // остановленная компания читает список готового (readOnly), остановленный сотрудник — нет
+  if (!a) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: NO_STORE });
+  if (!can(a, "plans.view.all") && !can(a, "plans.view.own")) return NextResponse.json({ error: "forbidden_perm" }, { status: 403, headers: NO_STORE });
   const q = parseQuery(new URL(req.url).searchParams);
-  return NextResponse.json(await listPlans(p.id, q, p.stopped, tourOrigin(req)), { headers: NO_STORE });
+  // администратор и бухгалтер видят все задания компании, агент — только свои (`jobScopeSql`)
+  return NextResponse.json(await listPlans(a.partnerId, q, a.readOnly, tourOrigin(req), jobScopeSql(a, "j")), { headers: NO_STORE });
 }

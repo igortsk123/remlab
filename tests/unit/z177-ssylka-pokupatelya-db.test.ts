@@ -50,6 +50,10 @@ describe("«Задания»: кнопка на экране", () => {
     expect(src.match(/p\.buyerWaits &&/g)?.length).toBeGreaterThanOrEqual(2);
     expect(src).toContain("Подтвердить планировку");
   });
+  it("ПК: строки таблицы кэшируются — «Скопировано» зависит от copiedId (d1, n24: на ПК надпись не менялась); кнопка в своей строке, не в ряду «Чертёж/Редактор»", () => {
+    expect(src).toContain("dependencies={[copiedId,");
+    expect(src).toMatch(/\{p\.buyerUrl && <Button size="sm"[^\n]*\n\s*\{\(p\.canVector \|\| a\.editor\) && \(/);
+  });
   it("не зависит от прав на деньги и ключи: кнопка не завёрнута в rowActions", () => {
     expect(src).not.toMatch(/a\.\w+ && <Button[^>]*Скопировать ссылку покупателя/);
   });

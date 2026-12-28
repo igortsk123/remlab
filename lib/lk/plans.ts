@@ -75,8 +75,8 @@ type Raw = {
   channel: string | null; staff_name: string | null; staff_phone: string | null; staff_id: string | null; confirmed: boolean;
 };
 
-function where(partnerId: string, q: PlansQuery, withFilter: boolean): SQL {
-  const c: SQL[] = [sql`j.partner_id = ${partnerId}`];
+function where(partnerId: string, q: PlansQuery, withFilter: boolean, scope: SQL): SQL {
+  const c: SQL[] = [sql`j.partner_id = ${partnerId}`, scope];
   const f = withFilter ? FILTER_SQL[q.filter] : null;
   if (f) c.push(f);
   // поиск: начало нашего номера или кусок «Вашего номера» (свой текст или номер из API), без учёта регистра; без LIKE — спецзнаки не нужны
@@ -86,8 +86,9 @@ function where(partnerId: string, q: PlansQuery, withFilter: boolean): SQL {
   return sql`where ${sql.join(c, sql` and `)}`;
 }
 
-export async function listPlans(partnerId: string, q: PlansQuery, readOnly = false, origin = ""): Promise<PlansResult> {
-  const w = where(partnerId, q, true);
+/** `scope` — какие задания видит действующий (`lib/access/jobs.ts:jobScopeSql(actor, "j")`): администратор и бухгалтер — все задания компании, агент — только созданные им. */
+export async function listPlans(partnerId: string, q: PlansQuery, readOnly = false, origin = "", scope: SQL = sql`true`): Promise<PlansResult> {
+  const w = where(partnerId, q, true, scope);
   const [{ n } = { n: 0 }] = await rows<{ n: number }>(sql`select count(*)::int as n from trial_jobs j ${w}`);
   const pages = Math.max(1, Math.ceil(n / PER_PAGE));
   const page = Math.min(q.page, pages);
@@ -102,7 +103,7 @@ export async function listPlans(partnerId: string, q: PlansQuery, readOnly = fal
         count(*) filter (where j.status in ('queued', 'running') and j.partner_revoked_at is null)::int as "busy",
         count(*) filter (where j.status = 'failed' and j.partner_revoked_at is null)::int as "failed",
         count(*) filter (where ${STATUS} = 'expired')::int as "expired"
-      from trial_jobs j where j.partner_id = ${partnerId}`),
+      from trial_jobs j where j.partner_id = ${partnerId} and ${scope}`),
     rows<{ remaining: number; total: number }>(sql`select coalesce(sum(qty), 0)::int as remaining,
         coalesce(sum(qty) filter (where kind in ${TOPUP_KINDS}), 0)::int as total from partner_limit_ledger where partner_id = ${partnerId}`),
   ]);
