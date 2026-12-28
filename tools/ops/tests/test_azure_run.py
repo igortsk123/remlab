@@ -131,7 +131,8 @@ def test_dostavka_unikalnye_papki_pravki_udaleniya_novye_bez_sekretov(mir):
         d = kor / 'jobs' / 'okno1' / os.path.basename(k)
         assert (d / 'a.txt').read_text() == 'a2\n' and not (d / 'b.txt').exists() and (d / 'novyj.py').read_text() == 'print(1)\n'
         assert (d / '.env').read_text() == 'S=1\n' and not (d / '.env.local').exists() and not (d / 'node_modules').exists()
-    assert not list(kor.glob('jobs-in-*')) and not list(scratch.iterdir())              # bundle на cpu1 и временное у pakardev убраны
+    assert not list((kor / 'jobs-in').iterdir()) and not list(scratch.iterdir())        # вход на cpu1 и временное у pakardev убраны
+    assert len(list((kor / 'jobs' / '.reestr').glob('okno1__*.json'))) == 2                # обе копии — в реестре cpu_zadanie (по нему уборка)
 
 
 def test_dostavka_plohoe_okno_do_obrashcheniya_k_cpu1(mir, monkeypatch):
@@ -143,15 +144,22 @@ def test_dostavka_plohoe_okno_do_obrashcheniya_k_cpu1(mir, monkeypatch):
 
 def test_dostavka_sboj_nalozheniya_snimaet_kopiyu(mir, monkeypatch):
     rep, kor, scratch = mir
-    monkeypatch.setattr(A.K, 'pravki', lambda koren: b'garbage not a patch\n')
-    with pytest.raises(RuntimeError, match='не наложились'):
+    orig = A.Z._git
+    monkeypatch.setattr(A.Z, '_git', lambda papka, *a, **kw: b'garbage not a patch\n' if a[:1] == ('diff',) else orig(papka, *a, **kw))
+    with pytest.raises(RuntimeError, match='не легли'):
         A.dostavit('okno1')
-    assert not list((kor / 'jobs' / 'okno1').iterdir()) and not list(kor.glob('jobs-in-*')) and not list(scratch.iterdir())
-    assert _git(kor / 'base.git', 'for-each-ref', 'refs/jobs/') == '' and '\n' not in _git(kor / 'base.git', 'worktree', 'list')
+    assert not list((kor / 'jobs' / 'okno1').iterdir()) and not list((kor / 'jobs-in').iterdir()) and not list(scratch.iterdir())
+    assert not list((kor / 'jobs' / '.reestr').iterdir())
+    assert _git(kor / 'jobs-baza.git', 'for-each-ref', 'refs/jobs/') == '' and '\n' not in _git(kor / 'jobs-baza.git', 'worktree', 'list')
+
+
+def test_cpu_kopiya_tot_zhe_istochnik():
+    import cpu_kopiya
+    assert cpu_kopiya.isklyuchen is A.Z.isklyuchen and cpu_kopiya.IMYA_RX is A.Z.IMYA_RX      # правила «что не едет» — одни (cpu_zadanie)
 
 
 def test_isklyucheniya_sekrety_i_kesh():
-    K = A.K
+    K = A.Z
     for plohoe in ('.env', 'a/.env.local', 'x/k.pem', 'a/node_modules/x.js', 'venv-x/z', 'a/.cache/y', 'id_rsa', '.claude/settings.json', 'app/prod.env'):
         assert K.isklyuchen(plohoe), plohoe
     for horoshee in ('a.txt', 'tools/x.py', 'env_example.md', 'docs/keys.md'):
@@ -321,4 +329,4 @@ def test_dva_okna_dve_papki(mir):
     rep, kor, scratch = mir
     k1, k2 = A.dostavit('a1-okno', str(rep)), A.dostavit('d1-okno', str(rep))
     assert k1.startswith(str(kor / 'jobs' / 'a1-okno') + '/') and k2.startswith(str(kor / 'jobs' / 'd1-okno') + '/')
-    assert _git(kor / 'base.git', 'worktree', 'list').count('\n') == 2
+    assert _git(kor / 'jobs-baza.git', 'worktree', 'list').count('\n') == 2

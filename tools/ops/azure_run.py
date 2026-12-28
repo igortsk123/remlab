@@ -9,7 +9,8 @@
 Разбор команды (a1, 28.12) — как у bash: кавычки, $(…)/`…`/<(…), 2>/dev/null, VAR=x, обёртки env/timeout/nice/xargs, bash -c, find -exec, скрипты package.json;
 скрипт вне репозитория и код в строке (python -c, node -e) — на pakardev (в группе памяти), на cpu1 их нет; ведущий `cd КОПИЯ &&` — на cpu1 едет эта копия.
 Команда на cpu1 изменила файлы копии — предупреждение (в рабочую копию они не вернутся).
-Доставка кода на cpu1 — функция `dostavit()` (рабочая копия на задание по SHA, План Astra § 2 — задача C); git bundle с уникальными именами + git diff --binary HEAD (без секретов/кешей, `cpu_kopiya.py`) + tar новых файлов."""
+Доставка кода на cpu1 — функция `dostavit()` → `tools/azure/cpu/cpu_zadanie.py:podgotovit` (c3; один источник: копия на задание по SHA,
+реестр <КОРЕНЬ>/jobs/.reestr, без секретов/кешей, новые файлы — tar); уборка — `cpu_zadanie.py ubrat-starye` (crontab на cpu1, старше 24 ч)."""
 from __future__ import annotations
 
 import json
@@ -17,16 +18,16 @@ import os
 import re
 import secrets
 import shlex
-import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pakardev_vorota as V  # noqa: E402
-import cpu_kopiya as K  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'azure', 'cpu'))
+import cpu_zadanie as Z  # noqa: E402
 
 CPU1_HOST = os.environ.get('AZURE_RUN_HOST', 'remlab@51.12.86.134')      # в тестах/пробе недоступности — другой адрес
 KOREN = os.environ.get('AZURE_RUN_KOREN', '/home/remlab')                  # корень на cpu1; в тестах — временная папка
@@ -583,69 +584,43 @@ def _tmp_dir() -> str | None:
     return None
 
 
+class _Cpu1:
+    """Транспорт для cpu_zadanie: те же ssh-параметры, что у диспетчера (CPU1, AZURE_RUN_HOST); файл — через stdin ssh."""
+
+    def run(self, cmd: str, timeout: int = 900) -> tuple[int, str]:
+        r = subprocess.run(CPU1 + [cmd], capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout + r.stderr
+
+    def put(self, lokalno: str, udalenno: str) -> None:
+        with open(lokalno, 'rb') as f:
+            r = subprocess.run(CPU1 + [f'cat > {shlex.quote(udalenno)}'], stdin=f, capture_output=True, timeout=900)
+        if r.returncode:
+            raise Z.Oshibka('не передал файл на cpu1: ' + r.stderr.decode('utf-8', 'replace').strip()[:200])
+
+
 def dostavit(okno: str, koren: str | None = None) -> str:
-    """Рабочая копия на cpu1 по SHA: <КОРЕНЬ>/jobs/<окно>/<job>/. Возвращает путь на cpu1 или бросает RuntimeError (cpu1 недоступен/нет места).
-    Уникальны имя bundle, ссылка и job-id (два окна с одним SHA в одну секунду не столкнутся); правки без секретов/кешей; новые файлы едут (tar);
-    при сбое после создания копия снимается."""
-    if not K.IMYA_RX.match(okno or ''):
+    """Рабочая копия на cpu1 по SHA (HEAD копии `koren`) с её незакоммиченным: <КОРЕНЬ>/jobs/<окно>/<job>/ — `cpu_zadanie.podgotovit` (c3).
+    Отказ по окну/папке — Otkaz (126); cpu1 не ответила/нет места/не легло — RuntimeError (125, на pakardev не возвращаемся)."""
+    if not Z.IMYA_RX.match(okno or ''):
         raise Otkaz(f'окно «{okno}»: только буквы, цифры, «.», «_», «-», до 48 знаков')
     koren = koren or sh(['git', 'rev-parse', '--show-toplevel']).stdout.strip() or '.'
-    G = ['git', '-C', koren]
-    sha = sh([*G, 'rev-parse', 'HEAD']).stdout.strip()
+    sha = sh(['git', '-C', koren, 'rev-parse', 'HEAD']).stdout.strip()
     if not re.fullmatch(r'[0-9a-f]{40}', sha):
         raise Otkaz(f'{koren}: не git-папка (нет HEAD)')
     job = f'{sha[:10]}-{int(time.time())}-{secrets.token_hex(3)}'
-    kor = f'{KOREN}/jobs/{okno}/{job}'
-    kq = shlex.quote(kor)
-    bq = shlex.quote(f'{KOREN}/base.git')
-    r = sh(CPU1 + [f'df -BG --output=avail {shlex.quote(KOREN)} | tail -1'], timeout=60)
-    if r.returncode or int(re.sub(r'\D', '', r.stdout) or 0) < MIN_SVOBODNO_GB:
-        raise RuntimeError(f'cpu1: свободно меньше {MIN_SVOBODNO_GB} ГБ или нет связи ({r.stdout.strip()} {r.stderr.strip()[:80]})')
-    tmp = tempfile.mkdtemp(prefix='azure-run-', dir=_tmp_dir())
-    nb = f'azure-run-{okno}-{job}.bundle'                                                       # уникальное имя и на pakardev, и на cpu1
-    bu = shlex.quote(f'{KOREN}/jobs-in-{nb}')
-    sozdan = False
+    byl = Z.KOREN
+    Z.KOREN = KOREN                                    # корень на cpu1 (в тестах — временная папка)
     try:
-        b = os.path.join(tmp, nb)
-        pravki = K.pravki(koren)
-        tar, _, _ = K.novye(koren, tmp)
-        om = sh([*G, 'merge-base', 'HEAD', 'origin/main']).stdout.strip()                    # общая точка: её cpu1 уже знает (refs/known), если брала раньше
-        est = sh(CPU1 + [f'git -C {bq} rev-parse -q --verify refs/known^{{commit}} 2>/dev/null || true']).stdout.strip()
-        ot = ['--not', est] if re.fullmatch(r'[0-9a-f]{40}', est) and sh([*G, 'cat-file', '-e', est + '^{commit}']).returncode == 0 else []
-        uzhe = bool(ot) and sh([*G, 'merge-base', '--is-ancestor', 'HEAD', est]).returncode == 0     # SHA уже внутри известной cpu1 истории
-        if not uzhe:
-            if sh([*G, 'bundle', 'create', b, 'HEAD', *ot]).returncode:
-                raise RuntimeError('не получилось собрать bundle (git ошибся)')
-            with open(b, 'rb') as f:
-                if subprocess.run(CPU1 + [f'cat > {bu}'], stdin=f, capture_output=True, timeout=900).returncode:
-                    raise RuntimeError('cpu1: не доехал bundle')
-        ref = shlex.quote(f'refs/jobs/{okno}/{job}')
-        fetch = '' if uzhe else f'git -C {bq} fetch -q {bu} HEAD:{ref}; '
-        cmd = (f'set -e; [ -d {bq} ] || git init -q --bare {bq}; {fetch}mkdir -p {shlex.quote(f"{KOREN}/jobs/{okno}")}; '
-               f'git -C {bq} worktree add -q --detach {kq} {sha}; rm -f {bu}'
-               + (f'; git -C {bq} update-ref refs/known {om}' if re.fullmatch(r'[0-9a-f]{40}', om) else ''))
-        r = sh(CPU1 + [cmd], timeout=900)
-        if r.returncode:
-            raise RuntimeError(f'cpu1: worktree не создан: {r.stderr.strip()[:200]}')
-        sozdan = True
-        # зависимости: общий node_modules cpu1 (<КОРЕНЬ>/repo) — только если lock-файл тот же; иначе `pnpm install --frozen-lockfile` делает сама команда рабочего
-        rp = shlex.quote(f'{KOREN}/repo')
-        sh(CPU1 + [f'cd {kq} && [ -d {rp}/node_modules ] && cmp -s pnpm-lock.yaml {rp}/pnpm-lock.yaml && ln -s {rp}/node_modules node_modules || true'], timeout=60)
-        if pravki:
-            r = subprocess.run(CPU1 + [f'cd {kq} && git apply --whitespace=nowarn -'], input=pravki, capture_output=True, timeout=300)
-            if r.returncode:
-                raise RuntimeError('cpu1: незакоммиченные правки не наложились')
-        if tar:
-            with open(tar, 'rb') as f:
-                r = subprocess.run(CPU1 + [f'tar -xf - -C {kq}'], stdin=f, capture_output=True, timeout=300)
-            if r.returncode:
-                raise RuntimeError('cpu1: новые файлы не распаковались')
-        return kor
-    except BaseException:
-        sh(CPU1 + [f'rm -f {bu}; ' + (f'git -C {bq} worktree remove --force {kq} 2>/dev/null; git -C {bq} update-ref -d refs/jobs/{okno}/{job} 2>/dev/null; ' if sozdan else '') + 'true'], timeout=120)
-        raise
+        plan = Z.podgotovit(okno, job, None, koren, _Cpu1(), kto=('azure_run ' + os.environ.get('REMLAB_ROLE', '')).strip())
+    except Z.Oshibka as x:
+        raise RuntimeError(str(x)) from x
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        Z.KOREN = byl
+    kor = plan['put']
+    # зависимости: общий node_modules cpu1 (<КОРЕНЬ>/repo) — только если lock-файл тот же; иначе `pnpm install --frozen-lockfile` делает сама команда
+    kq, rp = shlex.quote(kor), shlex.quote(f'{KOREN}/repo')
+    sh(CPU1 + [f'cd {kq} && [ -d {rp}/node_modules ] && cmp -s pnpm-lock.yaml {rp}/pnpm-lock.yaml && ln -s {rp}/node_modules node_modules || true'], timeout=60)
+    return kor
 
 
 def na_cpu1(cmd: str, okno: str, koren: str | None = None, podpapka: str = '') -> int:

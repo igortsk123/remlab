@@ -254,3 +254,76 @@ def test_ochistit_snimaet_kopiyu_ssylki_reestr_i_ne_trogaet_zanyatuyu(mir):
 def test_v_kode_net_obshchego_checkout():
     src = open(os.path.join(KORNI, 'tools', 'azure', 'cpu', 'cpu_zadanie.py'), encoding='utf-8').read()
     assert "'checkout'" not in src and '"checkout"' not in src and ' checkout ' not in src.split('"""')[2]
+
+
+# ── a1 (28.12): суточная уборка, копии старого диспетчера, установка на cpu1 ──────────────────────────────────────────────────────
+def _data(kor, okno, job, kogda):
+    f = kor / 'jobs' / '.reestr' / f'{okno}__{job}.json'
+    z = __import__('json').loads(f.read_text())
+    z['sozdano'] = kogda
+    f.write_text(__import__('json').dumps(z) + '\n')
+
+
+def test_ubrat_starye_tolko_starshe_sutok_i_bez_processov(mir):
+    rep, kor = mir
+    tr = Lokalno()
+    for okno, job in (('w1', 'staroe'), ('w1', 'svezhee'), ('w2', 'zanyato'), ('w2', 'bitoe')):
+        CZ.podgotovit(okno, job, None, str(rep), tr)
+    _data(kor, 'w1', 'staroe', '2026-01-01T00:00:00Z')
+    _data(kor, 'w2', 'zanyato', '2026-01-01T00:00:00Z')
+    _data(kor, 'w2', 'bitoe', 'вчера')
+    p = subprocess.Popen(['sleep', '4'], cwd=kopiya(kor, 'w2', 'zanyato'))
+    try:
+        itog = CZ.ubrat_starye(tr, 24)
+    finally:
+        p.wait()
+    assert itog['snyato'] == ['w1/staroe']
+    assert any(x.startswith('w2/zanyato') and 'процессы' in x for x in itog['ostavleno']) and any(x.startswith('w2/bitoe') and 'даты' in x for x in itog['ostavleno'])
+    assert not kopiya(kor, 'w1', 'staroe').exists() and kopiya(kor, 'w1', 'svezhee').is_dir() and kopiya(kor, 'w2', 'zanyato').is_dir()
+    assert not (kor / 'jobs' / '.reestr' / 'w1__staroe.json').exists()
+    assert CZ.ubrat_starye(tr, 24)['snyato'] == ['w2/zanyato']                     # процесс ушёл — снимается в следующий раз
+
+
+def test_ochistit_kopiyu_starogo_dispetchera_bez_reestra(mir):
+    rep, kor = mir
+    tr = Lokalno()
+    sha = sh(rep, 'rev-parse', 'HEAD')
+    sh(kor, 'init', '-q', '--bare', 'base.git')
+    sh(kor / 'base.git', 'fetch', '-q', str(rep), 'HEAD:refs/jobs/old/j1')
+    (kor / 'jobs' / 'old').mkdir(parents=True)
+    sh(kor / 'base.git', 'worktree', 'add', '-q', '--detach', str(kopiya(kor, 'old', 'j1')), sha)
+    with pytest.raises(CZ.Oshibka, match='нет в реестре'):
+        CZ.ochistit('old', 'j1', tr)                                                # без явного слова — не трогаем
+    with pytest.raises(CZ.Oshibka, match='нет в базе'):
+        CZ.ochistit('old', 'j2', tr, baza='base.git', bez_reestra=True)
+    with pytest.raises(CZ.Oshibka, match='база'):
+        CZ.ochistit('old', 'j1', tr, baza='../x', bez_reestra=True)
+    assert CZ.ochistit('old', 'j1', tr, baza='base.git', bez_reestra=True)['snyato']
+    assert not kopiya(kor, 'old', 'j1').exists() and sh(kor / 'base.git', 'for-each-ref', 'refs/jobs/') == ''
+    assert '\n' not in sh(kor / 'base.git', 'worktree', 'list')
+    assert CZ.main(['ochistit', '--okno', 'old', '--job', 'j1', '--lokalno', '--baza', 'base.git']) == 2      # --baza без --bez-reestra
+
+
+def test_ustanovit_uborku_odna_stroka_crona_chuzhie_ne_trogaet(mir, tmp_path, monkeypatch):
+    rep, kor = mir
+    b = tmp_path / 'bin'
+    b.mkdir()
+    (b / 'crontab').write_text('#!/bin/bash\nif [ "$1" = "-l" ]; then cat "$CRONTAB_F" 2>/dev/null || exit 1; elif [ "$1" = "-" ]; then t=$(cat); printf "%s\\n" "$t" > "$CRONTAB_F"; fi\n')
+    (b / 'crontab').chmod(0o755)
+    monkeypatch.setenv('PATH', f'{b}:{os.environ["PATH"]}')
+    monkeypatch.setenv('CRONTAB_F', str(tmp_path / 'cron.txt'))
+    (tmp_path / 'cron.txt').write_text('*/5 * * * * /home/remlab/zagruzka-zapis.sh\n')
+    tr = Lokalno()
+    CZ.ustanovit_uborku(tr)
+    CZ.ustanovit_uborku(tr, 12)                                                     # повтор — строка заменяется, не добавляется
+    t = (tmp_path / 'cron.txt').read_text().splitlines()
+    assert t[0] == '*/5 * * * * /home/remlab/zagruzka-zapis.sh' and len(t) == 2
+    assert 'ubrat-starye --lokalno --chasov 12' in t[1] and t[1].endswith(CZ.CRON_METKA) and str(kor / 'bin' / 'cpu_zadanie.py') in t[1]
+    assert (kor / 'bin' / 'cpu_zadanie.py').read_bytes() == open(CZ.__file__, 'rb').read()
+
+
+def test_main_ubrat_starye_lokalno_json(mir, capsys):
+    rep, kor = mir
+    CZ.podgotovit('w1', 'j', None, str(rep), Lokalno())
+    assert CZ.main(['ubrat-starye', '--lokalno', '--json']) == 0
+    assert __import__('json').loads(capsys.readouterr().out) == {'snyato': [], 'ostavleno': []}

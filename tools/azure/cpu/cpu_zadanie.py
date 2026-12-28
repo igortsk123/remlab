@@ -11,6 +11,9 @@
   4. На cpu1: проверка места (≥ 15 ГБ, как `start_min_free_gb` в dev-disk.json), `git worktree add --detach`, наложение правок; ошибка наложения — копия снимается, следов не остаётся.
   5. Запись в реестр `/home/remlab/jobs/.reestr/<окно>__<job-id>.json` (когда, SHA, кто) — по нему чистят.
 `ochistit` снимает копию, только если в ней не работает ни один процесс (cwd), и удаляет ссылку и запись реестра. `spisok` — что лежит. `--proba` — только план: ничего не отправляет.
+`ubrat-starye` (a1, 28.12) — снять всё из реестра старше --chasov (24) без живых процессов; на самой cpu1 — `--lokalno` (раз в сутки из crontab,
+ставит `ustanovit-uborku`: у remlab нет Linger — таймер systemd --user без входа не сработает, а crontab работает без sudo).
+`ochistit --baza base.git --bez-reestra` — снять копию старого диспетчера (до реестра; только для явно названных окна и job).
 
 Зависимости на cpu1 (venv, node_modules) — по lock-файлу, отдельно: `/home/remlab/venv-scout`; код тут их не копирует. Результаты назад — отдельно (разрешённые артефакты).
 Секреты и боевые адреса: `.env*`, `*.env`, ключи, `.claude/` не едут; тестовые настройки cpu1 — свои, права 0600.
@@ -18,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import calendar
 import json
 import os
 import re
@@ -97,6 +101,19 @@ def proverit_imya(x: str, chto: str) -> str:
 
 
 # ── транспорт ────────────────────────────────────────────────────────────────────────────────────────────────────────
+class Lokalno:
+    """Транспорт «на самой cpu1» (уборка из crontab): команды — локальным bash, файлы — копией."""
+
+    def run(self, cmd: str, timeout: int = 900) -> tuple[int, str]:
+        r = subprocess.run(['bash', '-c', cmd], capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout + r.stderr)
+
+    def put(self, lokalno: str, udalenno: str) -> None:
+        r = subprocess.run(['cp', '--', lokalno, udalenno], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Oshibka('не скопировал файл: ' + r.stderr.strip()[:200])
+
+
 class Ssh:
     def __init__(self, adres: str, klyuch: str = KLYUCH, polzovatel: str = 'remlab'):
         self.adres, self.klyuch, self.u = adres, klyuch, polzovatel
@@ -284,21 +301,27 @@ def podgotovit(okno: str, job: str, sha: str | None = None, rabota: str = '.', t
     return plan
 
 
-def ochistit(okno: str, job: str, transport, _posle_sboya: bool = False) -> dict:
+def ochistit(okno: str, job: str, transport, _posle_sboya: bool = False, baza: str | None = None, bez_reestra: bool = False) -> dict:
+    """baza/bez_reestra — только для копий старого диспетчера (base.git, до реестра): снимаются по явному окну и job, с той же проверкой процессов."""
     proverit_imya(okno, 'окно')
     proverit_imya(job, 'job-id')
-    D, B, R = _q(put_zadaniya(okno, job)), _q(_p(BAZA)), _q(_reestr(okno, job))
+    if baza is not None and not IMYA_RX.match(baza):
+        raise Oshibka(f'база: только имя папки в {KOREN} (получено: {baza!r})')
+    D, B, R = _q(put_zadaniya(okno, job)), _q(_p(baza or BAZA)), _q(_reestr(okno, job))
     dp = _q(put_zadaniya(okno, job))
-    reg = '' if _posle_sboya else f'[ -f {R} ] || {{ echo NET_V_REESTRE; exit 3; }}; '
+    reg = '' if (_posle_sboya or bez_reestra) else f'[ -f {R} ] || {{ echo NET_V_REESTRE; exit 3; }}; '
+    if bez_reestra:
+        reg = f'git -C {B} worktree list --porcelain | grep -qxF "worktree "{dp} || {{ echo NET_V_BAZE; exit 3; }}; '
     zan = '' if _posle_sboya else (f'busy=$(for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || true; case "$c" in {dp}|{dp}/*) echo x;; esac; done | wc -l); '
                                    '[ "${busy:-0}" = 0 ] || { echo "ZANYATO $busy"; exit 5; }; ')
     rc, out = transport.run(
         f'set -e; {reg}{zan}'
         f'git -C {B} worktree remove --force {D}; '
         f'for r in $(git -C {B} for-each-ref --format="%(refname)" refs/jobs/{okno}/{job}/); do git -C {B} update-ref -d "$r"; done; '
-        f'rm -f -- {R}; echo ok')
+        + (f'git -C {B} update-ref -d refs/jobs/{okno}/{job} 2>/dev/null || true; ' if bez_reestra else '')   # у старого диспетчера ссылка — сам refs/jobs/<окно>/<job>
+        + f'rm -f -- {R}; echo ok')
     if rc == 3:
-        raise Oshibka(f'{okno}/{job} нет в реестре — чужое или уже снято, не трогаю')
+        raise Oshibka(f'{okno}/{job} нет в ' + ('базе ' + str(baza) if bez_reestra else 'реестре') + ' — чужое или уже снято, не трогаю')
     if rc == 5:
         raise Oshibka(f'в копии {okno}/{job} работают процессы ({out.strip().splitlines()[-1]}) — не снимаю')
     if rc != 0 and not _posle_sboya:
@@ -317,14 +340,57 @@ def spisok(transport) -> list[dict]:
     return itog
 
 
+def ubrat_starye(transport, chasov: float = 24, seichas: float | None = None) -> dict:
+    """Снять копии из реестра старше `chasov`; занятые процессами и битые записи — оставить (с причиной). Чужое без записи не трогает."""
+    gran = (time.time() if seichas is None else seichas) - chasov * 3600
+    itog: dict = {'snyato': [], 'ostavleno': []}
+    for z in spisok(transport):
+        okno, job = str(z.get('okno', '')), str(z.get('job', ''))
+        try:
+            kogda = calendar.timegm(time.strptime(str(z.get('sozdano', '')), '%Y-%m-%dT%H:%M:%SZ'))
+        except ValueError:
+            itog['ostavleno'].append(f'{okno}/{job}: нет даты')
+            continue
+        if kogda > gran:
+            continue
+        try:
+            ochistit(okno, job, transport)
+            itog['snyato'].append(f'{okno}/{job}')
+        except Oshibka as e:
+            itog['ostavleno'].append(f'{okno}/{job}: {e}')
+    return itog
+
+
+CRON_METKA = '# remlab cpu_zadanie ubrat-starye (Z172-n18)'
+
+
+def stroka_crona(chasov: float = 24) -> str:
+    """Раз в сутки (03:17 UTC) на самой cpu1; журнал — jobs/.ubrat.log."""
+    return (f'17 3 * * * python3 {_q(_p("bin", "cpu_zadanie.py"))} ubrat-starye --lokalno --chasov {chasov:g} --json '
+            f'>> {_q(_p(JOBS, ".ubrat.log"))} 2>&1 {CRON_METKA}')
+
+
+def ustanovit_uborku(transport, chasov: float = 24) -> dict:
+    """Положить этот файл в <KOREN>/bin/ и строку в crontab remlab (одну: прежняя с меткой заменяется, чужие строки не трогаются)."""
+    transport.run(f'mkdir -p {_q(_p("bin"))} {_q(_p(JOBS))}')
+    transport.put(os.path.abspath(__file__), _p('bin', 'cpu_zadanie.py'))
+    rc, out = transport.run(f'{{ crontab -l 2>/dev/null | grep -vF {_q(CRON_METKA)}; echo {_q(stroka_crona(chasov))}; }} | crontab - && crontab -l | grep -cF {_q(CRON_METKA)}')
+    if rc != 0 or out.strip().splitlines()[-1:] != ['1']:
+        raise Oshibka('crontab не обновился: ' + out.strip()[-200:])
+    return {'ustanovleno': _p('bin', 'cpu_zadanie.py'), 'cron': stroka_crona(chasov)}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sp = ap.add_subparsers(dest='k', required=True)
-    for k in ('podgotovit', 'ochistit', 'spisok'):
+    for k in ('podgotovit', 'ochistit', 'spisok', 'ubrat-starye', 'ustanovit-uborku'):
         s = sp.add_parser(k)
         s.add_argument('--adres')
         s.add_argument('--json', action='store_true')
-        if k != 'spisok':
+        s.add_argument('--lokalno', action='store_true', help='на самой cpu1 (без ssh)')
+        if k in ('ubrat-starye', 'ustanovit-uborku'):
+            s.add_argument('--chasov', type=float, default=24)
+        if k in ('podgotovit', 'ochistit'):
             s.add_argument('--okno', required=True)
             s.add_argument('--job', required=True)
     p = sp.choices['podgotovit']
@@ -332,15 +398,26 @@ def main(argv=None) -> int:
     p.add_argument('--rabota', default='.')
     p.add_argument('--proba', action='store_true')
     p.add_argument('--kto', default='')
+    sp.choices['ochistit'].add_argument('--baza', help='база старого диспетчера, напр. base.git (только с --bez-reestra)')
+    sp.choices['ochistit'].add_argument('--bez-reestra', action='store_true')
     a = ap.parse_args(argv)
+    if a.k == 'ochistit' and bool(a.baza) != a.bez_reestra:
+        print('ОШИБКА: --baza и --bez-reestra — только вместе', file=sys.stderr)
+        return 2
+
+    def tr():
+        return Lokalno() if a.lokalno else Ssh(adres_cpu1(a.adres))
     try:
         if a.k == 'podgotovit':
-            tr = None if a.proba else Ssh(adres_cpu1(a.adres))
-            res = podgotovit(a.okno, a.job, a.sha, a.rabota, tr, a.proba, a.kto)
+            res = podgotovit(a.okno, a.job, a.sha, a.rabota, None if a.proba else tr(), a.proba, a.kto)
         elif a.k == 'ochistit':
-            res = ochistit(a.okno, a.job, Ssh(adres_cpu1(a.adres)))
+            res = ochistit(a.okno, a.job, tr(), baza=a.baza, bez_reestra=a.bez_reestra)
+        elif a.k == 'ubrat-starye':
+            res = ubrat_starye(tr(), a.chasov)
+        elif a.k == 'ustanovit-uborku':
+            res = ustanovit_uborku(tr(), a.chasov)
         else:
-            res = spisok(Ssh(adres_cpu1(a.adres)))
+            res = spisok(tr())
     except Oshibka as e:
         print('ОШИБКА:', e, file=sys.stderr)
         return 2
