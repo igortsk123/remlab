@@ -116,6 +116,11 @@ def kartochka(tovar, kontekst) -> dict:
         out.update(card_cm=[float(x) for x in rz], istochnik='kontekst.razmery_sm')
         return out
     if out['params']:
+        from . import razmery_istochniki as RI0
+        krug = RI0.krug_karta(out['params'])                                       # круглое: Ш = Г = диаметр (Z167-n30), высота — своя
+        if krug:
+            out.update(card_cm=krug, istochnik='kontekst.params (круглая: Ш = Г = диаметр)')
+            return out
         try:
             import mesh_c_dims as D
             # плоские поля «Длина/Ширина/Глубина/Высота» (нет «Размеры: …габаритная») разбирает card_dims_flat: Дл = наибольшая горизонталь → ширина;

@@ -2,7 +2,8 @@
 
   1. вторая таблица каталога (`room_catalog`);
   2. MCP divan.ru — по новому адресу товара, если старый пуст (`mcp_adres.py`);
-  3. страница товара магазина (чертёж или строка «Габариты»), с адресом в источнике.
+  3. страница товара магазина (чертёж или строка «Габариты»), с адресом в источнике;
+  4. две меры из НАЗВАНИЯ — только divan.ru и только для типов, где порядок подтверждён (Z167-n30, `dve_mery_iz_nazvaniya`).
 Заполняются только недостающие меры; уже известную меру не перебивают. Исключение — карточка неполная И спорит с источником, где есть все три меры
 (в каталоге ширина лежит в поле глубины): тогда тройка берётся из этого источника целиком.
 И одно число не считается дважды: источник дал ширину, равную «глубине» неполной карточки, а глубины не знает — это та же ширина, глубина неизвестна. Выдуманных и «типичных» значений здесь нет: не нашлось — мера остаётся пустой,
@@ -14,7 +15,78 @@ from __future__ import annotations
 import re
 
 OSI = ('sh', 'g', 'v')
-PORYADOK = (('razmery_vtoraya', 'вторая таблица каталога'), ('razmery_mcp', 'MCP divan.ru'), ('razmery_stranicy', 'страница товара магазина'))
+PORYADOK = (('razmery_vtoraya', 'вторая таблица каталога'), ('razmery_mcp', 'MCP divan.ru'), ('razmery_stranicy', 'страница товара магазина'),
+           ('razmery_nazvanie', 'название товара (divan.ru, порядок по типу)'))
+
+# --- Две меры из названия (Z167-n30; разбор a3 «размеры 67», ~/remlab-logs/T-20261227-n28/otchet.md §2: выгрузка a1 27.12, меры products из `param`, не из названия) ---
+# Только divan.ru (merchant 112923): число пар «NxM» в названии и мера карточки сходятся по ТИПУ, а не по магазину. Доля подтверждения — меры products `param:3`, n в скобках:
+#   Ш×В: комод 98 % (729), шкаф 98 % (722), тв-тумба 95 % (570), стеллаж 99 % (358), витрина 100 % (74), зеркало 100 % (47);
+#   Ш×Г: стол обеденный 100 % (124), стул 100 % (12; мало — но 100 % и без исключений).
+# hoff / tvoydom / ormatek — НЕ берём: у hoff и tvoydom меры products выведены из того же названия (кругом, доказательства нет), у ormatek Ш×Г лишь 56 % и диван 83 % «не сходится».
+# Типы без строки (консоль, обувница, вешалка, тумба, полка 84 %, диван, кресло…) — не берём: доли ≥ 95 % нет. Пара — всего две меры: третью даёт карточка, паспорт или модель; одной парой напольный товар не пускаем.
+MAGAZIN_NAZVANIE = '112923'
+NAZVANIE_PO_TIPU = {'комод': 'v', 'шкаф': 'v', 'тв-тумба': 'v', 'стеллаж': 'v', 'витрина': 'v', 'зеркало': 'v', 'стол обеденный': 'g', 'стул': 'g'}
+_CHISLO = r'(\d{2,3}(?:[.,]\d)?)'
+# пара «NxM»: не часть тройки «NxMxK», перед числом нет цифры/запятой/точки/«x» («Трейвис 2-58x114» → 58x114; «Кейн 6-75x75» → 75x75)
+_PARA = re.compile(r'(?<![\d.,x×хХX*])' + _CHISLO + r'\s*[xхXХ×]\s*' + _CHISLO + r'(?!\d|\s*[xхXХ×]\s*\d)')
+
+
+def dve_mery_iz_nazvaniya(nomer: str, rol, name) -> dict | None:
+    """→ {'sh': N, 'v' | 'g': M, 'istochnik': {...}} из пары «NxM» в названии, либо None (не divan.ru, типа нет в `NAZVANIE_PO_TIPU`, пары нет или это тройка).
+    Первое число — ширина, второе — высота (шкаф, комод, тв-тумба, стеллаж, витрина, зеркало) или глубина (стол обеденный, стул). Нужны оба числа в разумных пределах (10–400 см)."""
+    if str(nomer or '').split(':')[0] != MAGAZIN_NAZVANIE:
+        return None
+    os_ = NAZVANIE_PO_TIPU.get(str(rol or '').strip().lower())
+    m = _PARA.search(str(name or ''))
+    if not os_ or not m:
+        return None
+    a, b = (float(x.replace(',', '.')) for x in m.groups())
+    if not (10 <= a <= 400 and 10 <= b <= 400):
+        return None
+    tekst = f'название «{m.group(0)}»: Ш×{"В" if os_ == "v" else "Г"} по типу «{str(rol).strip().lower()}» (divan.ru)'
+    return {'sh': a, os_: b, 'istochnik': {'sh': tekst, os_: tekst}}
+
+
+def _iz_nazvaniya(nomer: str, dop: dict) -> dict | None:
+    k = (dop.get('kartochki') or {}).get(nomer) or {}
+    return dve_mery_iz_nazvaniya(nomer, k.get('role') or (dop.get('roli') or {}).get(nomer), k.get('name'))
+
+
+# --- Круглые: «Форма: Круглая» → ширина = глубина = диаметр (Z167-n30; в карточках divan.ru диаметра нет — Длина = Ширина) ---
+KRUGLYE_ROLI = ('ваза', 'кашпо', 'лампа', 'торшер', 'стол журнальный', 'столик')       # Ш≈Г законно (a1 pravila.md): правило «Ш > Г» к ним и к «Форма: Круглая» не применяется
+_VELICHINA = re.compile(r'\d+(?:[.,]\d+)?')
+
+
+def _sm(x) -> float:
+    m = _VELICHINA.search(str(x or ''))
+    if not m:
+        return 0.0
+    v = float(m.group(0).replace(',', '.'))
+    return v / 10 if re.search(r'\d\s*мм', str(x)) else v
+
+
+def krugloe(params) -> bool:
+    return any(str(k).strip().lower() == 'форма' and 'кругл' in str(v).lower() for k, v in (params or {}).items())
+
+
+def krug_karta(params) -> list | None:
+    """[Ш, В, Г] круглого товара (`Форма: Круглая`): Ш = Г = диаметр — поле «Диаметр», иначе Длина = Ширина (разошлись больше 10 % — не круг, None); высота нужна. Не круглый — None."""
+    if not krugloe(params):
+        return None
+    pol = {str(k).strip().lower().split(':')[-1].strip(): _sm(v) for k, v in params.items()}
+    d = pol.get('диаметр') or pol.get('диаметр габаритный') or 0.0
+    if not d:
+        dl, sh = pol.get('длина') or pol.get('длина габаритная') or 0.0, pol.get('ширина') or pol.get('ширина габаритная') or 0.0
+        if not (dl and sh and abs(dl - sh) <= 0.1 * max(dl, sh)):
+            return None
+        d = max(dl, sh)
+    v = pol.get('высота') or pol.get('высота габаритная') or 0.0
+    return [d, v, d] if d and v else None
+
+
+def sh_bolshe_g_primenimo(rol, params=None) -> bool:
+    """Правило типов a1 «Ш > Г» (подозрительная карточка — на проверку): круглым и квадратным по природе (`KRUGLYE_ROLI`, `Форма: Круглая`) не применяется."""
+    return not (krugloe(params) or str(rol or '').strip().lower() in KRUGLYE_ROLI)
 
 
 # «кровать» отдельным словом (не «диван-кровать», не «прикроватная», не «под/на/в кровать»), матрас, наматрасник, топпер, основание; адрес divan.ru
@@ -119,7 +191,7 @@ def dobrat(rz: dict | None, nomer: str, dop: dict) -> dict:
     rz = dict(rz or {})
     dobavleno = {}
     for klyuch, nazvanie in PORYADOK:
-        z = (dop.get(klyuch) or {}).get(nomer) or {}
+        z = (dop.get(klyuch) or {}).get(nomer) or (_iz_nazvaniya(nomer, dop) if klyuch == 'razmery_nazvanie' else None) or {}
         nepolnaya = not all(_mera(rz.get(x)) for x in OSI)
         dubl = not _mera(rz.get('sh')) and not _mera(z.get('g')) and _mera(z.get('sh')) and _mera(rz.get('g')) == _mera(z.get('sh'))
         spor = nepolnaya and all(_mera(z.get(x)) for x in OSI) and any(_mera(rz.get(x)) and _mera(rz[x]) != _mera(z[x]) for x in OSI)
