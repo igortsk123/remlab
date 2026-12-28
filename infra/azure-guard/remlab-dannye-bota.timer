@@ -1,0 +1,11 @@
+# Z172 · раз в минуту: свежие копии для бота Azure (см. remlab-dannye-bota.service)
+[Unit]
+Description=remlab: копии для бота Azure, каждую минуту (Z172)
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

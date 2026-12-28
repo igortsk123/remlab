@@ -75,6 +75,35 @@ sudo install -d -o remlab-guard -g remlab-guard -m 755 /etc/remlab-guard-porogi 
 Зачем: файл порогов один на сторож и контроллер (их отпечаток должен совпасть); лежит в папке бота `/etc/remlab-guard-porogi` (755, файл 644, хозяин `remlab-guard`): менять пороги может только владелец кнопкой «✅ Подтвердить» в боте (TG 4440), директор и контроллер файл только читают; старый путь `/etc/remlab-guard.d/porogi.json` — ссылка на него, юниты и контроллер не меняются; проверка юнитов и один пробный тик — до включения таймера; таймер включается только если все шаги прошли.
 Ждём: `сторож (проба) запущен`; `/run/remlab-guard/heartbeat` с правами `-rw-r--r--`; через 2–3 минуты время файла обновляется. Пульс покажет `azure_ok=false` (снимка Azure нет — сторож пока в пробе; контроллер при этом отказывает в новых заявках, так и надо). Откат: `sudo systemctl disable --now remlab-guard.timer`, затем файл порогов `sudo mv` в `_k-ubore`. Подробности и проверки — `~/remlab-logs/T-20261222-azure/list-ustanovki-remlab-guard.md`.
 
+## Блок Z172 — данные для «Что запущено» и «Статистика» (до блока 3, либо тем, у кого ещё есть sudo; рабочий 7, 28.12)
+Зачем: у бота `ProtectHome=yes`, а дом `pakar` закрыт для `remlab-guard` (750) — файлы `~/.local/state/remlab-stupen/den_servis.json` (расход по дням для «Статистики» и прогноза)
+и `~/remlab-logs/T-20261222-azure/rashod-azure.tsv` (GPT за сегодня) бот не видит. Решение без ослабления защиты: папка-«почтовый ящик» `/var/lib/remlab-dannye`
+(хозяин `pakar`, 755) и служба `pakar`, раз в минуту кладущая туда копии: `den_servis.json` как есть и журнал GPT только первых 7 колонок (без текста вопросов и ответов). Бот читает их через `REMLAB_STUPEN_DIR`
+и `GUARD_ZHURNAL_RASHODA` из юнита. Кэш «последнего удачного чтения» бот пишет сам в `/var/lib/remlab-guard/zapushcheno-kesh.json` (`GUARD_STATE`, уже в `ReadWritePaths`, хозяин `remlab-guard`, 0600) — отдельных прав не нужно.
+Ни одного вызова Azure этот блок не делает. `C` — SHA коммита в main.
+
+```bash
+sudo install -d -o pakar -g pakar -m 755 /var/lib/remlab-dannye
+mkdir -p ~/.config/systemd/user && ( set -e; for f in remlab-dannye-bota.service remlab-dannye-bota.timer; do git -C ~/igor/remlab show "$C:infra/azure-guard/$f" > ~/.config/systemd/user/$f; done ) && echo "юниты скопированы"
+systemctl --user daemon-reload && systemctl --user enable --now remlab-dannye-bota.timer && systemctl --user start remlab-dannye-bota.service && ls -l /var/lib/remlab-dannye
+```
+Ждём: два файла `den_servis.json` и `rashod-azure.tsv`, права `-rw-r--r--`, хозяин `pakar`; `systemctl --user list-timers remlab-dannye-bota.timer` — следующий запуск через ≤1 мин.
+Откат: `systemctl --user disable --now remlab-dannye-bota.timer`, файлы юнитов в `~/remlab-logs/_k-ubore/`, `sudo rmdir /var/lib/remlab-dannye` после очистки.
+
+```bash
+# новый код бота + юнит (из этого же коммита), с той же сверкой sha256, что в блоке 1; daemon-reload и перезапуск — только если всё совпало
+TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py \
+         infra/azure-guard/remlab-guard-bot.service:/etc/systemd/system/remlab-guard-bot.service; do
+    git -C ~/igor/remlab cat-file -e "$C:${f%%:*}" || { echo "нет ${f%%:*} в $C — ОСТАНОВКА"; exit 1; }
+    git -C ~/igor/remlab show "$C:${f%%:*}" > "$TMP/f" && sudo install -o root -g root -m 644 "$TMP/f" "${f#*:}" || { echo "не поставил ${f#*:} — ОСТАНОВКА"; exit 1; }
+    [ "$(git -C ~/igor/remlab show "$C:${f%%:*}" | sha256sum)" = "$(sudo cat "${f#*:}" | sha256sum)" ] && echo "ok ${f#*:}" || { echo "НЕ СОВПАЛ ${f#*:} — ОСТАНОВКА"; exit 1; }
+  done ) && sudo systemctl daemon-reload && sudo systemctl restart remlab-guard-bot.service && echo "бот перезапущен"
+```
+Проверка (бот увидит данные — под `remlab-guard`, не под `pakar`): `sudo -u remlab-guard head -c 60 /var/lib/remlab-dannye/den_servis.json; echo` — начало JSON (`{"2026-12-…`);
+`sudo systemctl show remlab-guard-bot.service -p Environment --value | tr ' ' '\n' | grep -c 'dannye'` → 2; в боте «📊 Статистика» показывает недели и порог по дням (не «Статистики пока нет»);
+«Что запущено» → «🔄 Обновить» — строка прогноза; `sudo ls -l /var/lib/remlab-guard/zapushcheno-kesh.json` появляется после первого удачного чтения, права `-rw-------`, хозяин `remlab-guard`.
+Откат: прежние файлы из `~/remlab-logs/_k-ubore/` + `sudo systemctl daemon-reload && sudo systemctl restart remlab-guard-bot.service`; без этих двух строк в юните экран «Что запущено» продолжит работать, «Статистика» скажет, что данных нет.
+
 ## Блок 3 — директор теряет доступ (сразу после блока 1, ДО токена и ключа Azure; слово владельца)
 Цель владельца (TG 4741/4742): директор и агенты не читают токен и ключ сторожа. Файлы и так 400/600 у `remlab-guard`; остаётся одно —
 **широкий `sudo` у учёток директора**: с `(ALL) ALL` любой файл читается через `sudo cat`, и никакие права файлов этого не закрывают

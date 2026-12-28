@@ -17,6 +17,9 @@ Environment=GUARD_ENV=/etc/remlab-guard/guard.env
 Environment=GUARD_STATE=/var/lib/remlab-guard
 Environment=GUARD_GROUPS=RemLab
 Environment=GUARD_PULS=/run/remlab-guard/heartbeat
+# Z172: «Что запущено» и «Статистика» читают копии (дом pakar закрыт ProtectHome): расход по дням и журнал вызовов GPT; копии кладёт remlab-dannye-bota.timer
+Environment=REMLAB_STUPEN_DIR=/var/lib/remlab-dannye
+Environment=GUARD_ZHURNAL_RASHODA=/var/lib/remlab-dannye/rashod-azure.tsv
 Restart=always
 RestartSec=10s
 UMask=0077

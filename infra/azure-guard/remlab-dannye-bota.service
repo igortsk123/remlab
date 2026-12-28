@@ -1,0 +1,10 @@
+# Z172 · копии для бота @RemLab_Azure_bot (он под remlab-guard, дом pakar ему закрыт). Пользовательская служба pakar, раз в минуту; только чтение источников.
+# В /var/lib/remlab-dannye (хозяин pakar, 755): den_servis.json — как есть; rashod-azure.tsv — первые 7 колонок (время, сервис, модель, токены, доллары), без текста вопросов и ответов.
+[Unit]
+Description=remlab: копии расхода по дням и журнала GPT для бота Azure (Z172)
+
+[Service]
+Type=oneshot
+UMask=0022
+ExecStart=/bin/sh -c 'set -e; cut -f1-7 /home/pakar/remlab-logs/T-20261222-azure/rashod-azure.tsv > /var/lib/remlab-dannye/.rashod.tmp; mv /var/lib/remlab-dannye/.rashod.tmp /var/lib/remlab-dannye/rashod-azure.tsv; cp /home/pakar/.local/state/remlab-stupen/den_servis.json /var/lib/remlab-dannye/.den.tmp; mv /var/lib/remlab-dannye/.den.tmp /var/lib/remlab-dannye/den_servis.json'
+TimeoutStartSec=30s
