@@ -46,3 +46,6 @@ services/knowledge-db
 !tools/etazhi-stranica/pokaz-sloy.json
 # lib/trial/tour-page.ts (и fon-save.ts Ф8) импортирует выключатели «фона» /try — без строки next build в образе упал бы (conveyor_check docker_context, prepush 17.12)
 !tools/floorplan/etazhi/rules/fon-try.json
+# Z177 зона Е: lib/trial/fon-switch.ts (выключатель очереди сайта) и lib/trial/foto-prichiny.ts (единый словарь причин) импортируют эти правила — без строк next build в образе упал бы (conveyor_check docker_context)
+!tools/floorplan/etazhi/rules/render-foto.json
+!tools/floorplan/etazhi/rules/foto-prichiny.json

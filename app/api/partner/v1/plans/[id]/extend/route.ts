@@ -25,7 +25,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     } catch {
       return papiFail(400, "bad_body");
     }
-    const v = (body as { expiresAt?: unknown } | null)?.expiresAt;
+    // DEF-2812-002: тело, где нет срока, но есть что-то другое (`{"foo":1}`, массив, число, null), — не «продлить по умолчанию», а 400, и ничего не списано.
+    // Продлить без срока можно только пустым телом или `{}`.
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return papiFail(400, "bad_body");
+    const v = (body as { expiresAt?: unknown }).expiresAt;
+    if (v === undefined && Object.keys(body).length > 0) return papiFail(400, "bad_body");
     if (v !== undefined) {
       if (typeof v !== "string" || !Number.isFinite(Date.parse(v))) return papiFail(400, "bad_body");
       expectedUntil = new Date(Date.parse(v)).toISOString();
@@ -39,6 +43,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     case "not_done": return papiFail(409, "not_done");
     case "changed": return papiFail(409, "expires_changed");
     case "limit_exhausted": return papiFail(402, "limit_exhausted");
-    default: return papiFail(401, "unauthorized", { "WWW-Authenticate": "Bearer" });   // stopped: ключ остановленного партнёра и так не проходит `partnerOf`
+    default: return papiFail(403, "company_stopped");   // stopped: остановили между проверкой ключа и списанием (Р2)
   }
 }

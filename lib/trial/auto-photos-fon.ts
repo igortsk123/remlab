@@ -20,9 +20,13 @@ const num = (v: unknown, d: number): number => (typeof v === "number" && Number.
  *  число — потолок в рублях; нет поля или кривое значение — 0 (ничего не тратит: ошибка в файле не открывает расход). */
 const cap = (v: unknown): number => (v === null ? Number.POSITIVE_INFINITY : num(v, 0));
 
-/** Правила постановки «фото сразу»: те же, что у подтверждения, но потолки и число комнат — свои. */
+/** Число комнат «фото сразу»: `null` — без лимита (решение директора 28.12, Z177: все пригодные комнаты); число — не больше, чем у подтверждения; нет поля или кривое — 3, как было. */
+const fonMaxRooms = (base: AutoRules): number =>
+  base.fon_max_rooms === null ? Number.POSITIVE_INFINITY : Math.min(base.max_rooms, Math.max(0, Math.floor(num(base.fon_max_rooms, 3))));
+
+/** Правила постановки «фото сразу»: те же, что у подтверждения, но потолки, число комнат и виды комнат — свои. */
 export function fonRules(base: AutoRules = AUTO_RULES): AutoRules {
-  return { ...base, tour_cap_rub: cap(base.fon_tour_cap_rub), daily_cap_rub: cap(base.fon_daily_cap_rub), max_rooms: Math.min(base.max_rooms, Math.max(0, Math.floor(num(base.fon_max_rooms, 3)))) };
+  return { ...base, tour_cap_rub: cap(base.fon_tour_cap_rub), daily_cap_rub: cap(base.fon_daily_cap_rub), max_rooms: fonMaxRooms(base), all_kinds: base.fon_all_kinds === true };
 }
 
 /** Окно пульса страницы, секунды (правило `fon_pulse_s`); кривое — 0 (пульс не считается свежим никогда). */
@@ -36,12 +40,12 @@ export async function pageIsOpen(tx: Tx, jobId: string, windowS: number): Promis
 }
 
 export type FonSkip = "off" | "not_furnished" | "page_closed" | "bad_bundle";
-export type FonOpts = { reader?: string; file?: Record<string, unknown>; rules?: AutoRules };
+export type FonOpts = { reader?: string; file?: Record<string, unknown>; rules?: AutoRules; /** правила `render-foto.json` (выключатель очереди сайта `ochered_sajta`, Z177); тесты подменяют */ render?: Record<string, unknown> };
 export type FonResult = { queued: AutoQueued | "failed" } | { skipped: FonSkip };
 
 /** Версия данных опубликована воркером (`publishBundle`, внутри его транзакции): ставим фото, если всё выше сошлось. `rebuildId` партии — `fon-<тур>-<версия>`: одна партия на версию. */
 export async function enqueueFonPhotos(tx: Tx, a: { jobId: string; version: number; json: string }, o: FonOpts = {}): Promise<FonResult> {
-  if (!fonFotoOn(o.reader, o.file)) return { skipped: "off" };
+  if (!fonFotoOn(o.reader, o.file, o.render)) return { skipped: "off" };
   let bundle: unknown;
   try { bundle = JSON.parse(a.json); } catch { return { skipped: "bad_bundle" }; }
   if (!furnishedVersion(bundle)) return { skipped: "not_furnished" };

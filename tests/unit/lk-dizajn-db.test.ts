@@ -88,6 +88,7 @@ describe.skipIf(!URL)("дизайн кабинета: загрузка, черт
     process.env.TRIAL_DIR = DIR;
     process.env.TRIAL_OWN_KEY = KEY;
     process.env.PARTNER_API = "1";
+    process.env.TRIAL_KEY_SECRET = Buffer.alloc(32, 7).toString("base64");   // Z177: приём из кабинета сохраняет ключ правки (канал lk редактируемый) — нужен секрет
     const postgres = (await import("postgres")).default;
     pg = postgres(URL!, { max: 4, onnotice: () => undefined });
     const initDir = path.join(process.cwd(), "db/init");
@@ -148,13 +149,13 @@ describe.skipIf(!URL)("дизайн кабинета: загрузка, черт
     expect(Number((await pg`select coalesce(sum(qty),0)::int as n from partner_limit_ledger where partner_id = ${a.id}`)[0]!.n)).toBe(2);
   });
 
-  it("пакет кончился — 402 и ничего не списано; остановленный партнёр не загружает — 401", async () => {
+  it("пакет кончился — 402 и ничего не списано; остановленный партнёр не загружает — 403 company_stopped (Р2)", async () => {
     const a = await make("А", { size: 0 });
     const r = await upload(a.cookie);
     expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([402, "limit_exhausted"]);
     expect((await pg`select id from trial_jobs where partner_id = ${a.id}`).length).toBe(0);
     const s = await make("С", { size: 5, stopped: true });
-    expect((await upload(s.cookie)).status).toBe(401);
+    expect((await upload(s.cookie)).status).toBe(403);   // Р2 (28.12): остановленная компания — чтение 200, изменение 403 company_stopped
     expect((await pg`select id from trial_jobs where partner_id = ${s.id}`).length).toBe(0);
   });
 
@@ -251,17 +252,17 @@ describe.skipIf(!URL)("дизайн кабинета: загрузка, черт
     expect(t).not.toMatch(/Владелец|Кабинет|API|система/);
   });
 
-  it("загрузка из кабинета: остановленному партнёру отказ 401 и на втором рубеже (прямой вызов, когда сессия ещё жива), задание и списание не создаются", async () => {
+  it("загрузка из кабинета: остановленному партнёру отказ 403 company_stopped (Р2) и на втором рубеже (прямой вызов, когда сессия ещё жива), задание и списание не создаются", async () => {
     const s = await make("С", { size: 5, stopped: true });
     const fd = new FormData();
     fd.append("file", new Blob([new Uint8Array(png(2048))]), "plan.png");
     const res = await L.cabUpload.cabinetUpload(new Request("https://x.test/api/lk/plans", { method: "POST", body: fd, headers: { origin: "https://x.test" } }), s.id);
-    expect([res.status, res.body]).toEqual([401, { error: "unauthorized" }]);
-    // отказ — ДО чтения файла: даже «не картинка» получает 401, а не 415 (иначе остановленный тратил бы наш разбор файла)
+    expect([res.status, res.body]).toEqual([403, { error: "company_stopped" }]);
+    // отказ — ДО чтения файла: даже «не картинка» получает 403, а не 415 (иначе остановленный тратил бы наш разбор файла)
     const bad = new FormData();
     bad.append("file", new Blob([new Uint8Array(Buffer.from("это не картинка"))]), "x.txt");
     const res2 = await L.cabUpload.cabinetUpload(new Request("https://x.test/api/lk/plans", { method: "POST", body: bad, headers: { origin: "https://x.test" } }), s.id);
-    expect([res2.status, res2.body]).toEqual([401, { error: "unauthorized" }]);
+    expect([res2.status, res2.body]).toEqual([403, { error: "company_stopped" }]);
     expect((await pg`select id from trial_jobs where partner_id = ${s.id}`).length).toBe(0);
     expect((await pg`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${s.id}`)[0]!.n).toBe(5);
   });
@@ -405,9 +406,9 @@ describe.skipIf(!URL)("дизайн кабинета: загрузка, черт
     const stop = await dostup(a.id, { stopped: true, reason: "договор расторгнут" });
     expect([stop.status, await stop.json()]).toEqual([200, { ok: true, stopped: true, changed: true }]);
     expect(await pg`select stopped, stop_reason from partners where id = ${a.id}`).toMatchObject([{ stopped: true, stop_reason: "договор расторгнут" }]);
-    expect((await vec(a.cookie, done)).status).toBe(200);                                          // Z134 (❓2): остановленный читает готовый чертёж; остальное закрыто
-    expect((await hist(a.cookie)).status).toBe(401);
-    expect((await upload(a.cookie)).status).toBe(401);
+    expect((await vec(a.cookie, done)).status).toBe(200);                                          // Z134 (❓2): остановленный читает готовый чертёж; Р2: читает всё, изменения — 403
+    expect((await hist(a.cookie)).status).toBe(200);   // Р2 (28.12): остановленная компания — чтение 200, изменение 403 company_stopped
+    expect((await upload(a.cookie)).status).toBe(403);
     expect((await apiVec()).status).toBe(200);                                                     // API читает готовое до конца срока
     const again = await dostup(a.id, { stopped: true, reason: "ещё раз" });
     expect(await again.json()).toEqual({ ok: true, stopped: true, changed: false });

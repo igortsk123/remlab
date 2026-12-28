@@ -13,9 +13,10 @@ export const STAFF_NAME_MAX = 60;
 /** Сколько человек может входить в кабинет одной компании (с остановленными). */
 export const STAFF_MAX = 20;
 
-export type StaffRole = "admin" | "accountant";
-export const ROLE_LABEL: Record<StaffRole, string> = { admin: "Администратор", accountant: "Бухгалтер" };
-export const isRole = (v: unknown): v is StaffRole => v === "admin" || v === "accountant";
+// Z177 зона А: роль агента; таблица ролей и права — `lib/access/roles.ts` (здесь — то же множество для экранов «Компания»).
+export type StaffRole = "admin" | "accountant" | "agent";
+export const ROLE_LABEL: Record<StaffRole, string> = { admin: "Администратор", accountant: "Бухгалтер", agent: "Агент" };
+export const isRole = (v: unknown): v is StaffRole => v === "admin" || v === "accountant" || v === "agent";
 
 /** ОГРН: 13 цифр (организация: первые 12 по модулю 11) или 15 (ИП: первые 14 по модулю 13); последняя цифра — контрольная. */
 export function ogrnValid(ogrn: string): boolean {

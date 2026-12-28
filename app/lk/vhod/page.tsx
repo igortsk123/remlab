@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/lk/LoginForm";
 import { partnerSession } from "@/lib/lk/auth";
+import { safeNext } from "@/lib/lk/next";
 import { lkTgLink } from "@/lib/lk/tg-bot";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,10 @@ const contact = (): string | null => {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : null;
 };
 
-export default async function LkLogin() {
-  if (await partnerSession(true)) redirect("/lk/limit");
-  return <LoginForm contact={contact()} botLink={lkTgLink()} />;
+// `?next=` — куда вернуть после входа (`/try`, `/try/<id>/open`, страницы `/lk/…`); чужое и неизвестное отбрасывает `safeNext`.
+export default async function LkLogin({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
+  const sp = await searchParams;
+  const next = safeNext(Array.isArray(sp.next) ? sp.next[0] : sp.next);
+  if (await partnerSession(true)) redirect(next ?? "/lk/limit");
+  return <LoginForm contact={contact()} botLink={lkTgLink()} next={next} />;
 }

@@ -4,6 +4,7 @@ import { TRIAL_HEADERS } from "@/lib/trial/config";
 import { fail, trialJson } from "@/lib/trial/http";
 import { jobResult } from "@/lib/trial/repo-public";
 import { openTrialId } from "@/lib/trial/open-id";
+import { editorGateForKey } from "@/lib/trial/editor-gate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,7 +15,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  const r = (await openTrialId(id)) ? await jobResult(id) : undefined;
+  const open = await openTrialId(id);
+  const denied = open ? await editorGateForKey(req, id) : null;      // Z177: агент (с ключом) — только по сессии; покупатель (без ключа) — ворота ниже
+  if (denied) return denied;
+  const r = open ? await jobResult(id) : undefined;
   if (!r) return fail(404, "not_found");
   if (r === "expired") return fail(410, "expired");
   if (r === "not_ready") return fail(404, "not_ready");

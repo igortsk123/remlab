@@ -7,7 +7,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { sql, type SQL } from "drizzle-orm";
 import type { db } from "@/lib/db";
-import { TRIAL_STALE_HOURS, TRIAL_TOMBSTONE_DAYS, trialDir, trialFileHours, trialKeepSourceForTour, trialResultDays } from "@/lib/trial/config";
+import { TRIAL_ABANDON_HOURS, TRIAL_STALE_HOURS, TRIAL_TOMBSTONE_DAYS, trialDir, trialFileHours, trialKeepSourceForTour, trialResultDays } from "@/lib/trial/config";
 import { accessLogDays, accessLogOn } from "@/lib/trial/access-log";
 import { removeBundles } from "@/lib/trial/bundle";
 import { settleIfOn } from "@/lib/partner-api/settle";
@@ -98,6 +98,12 @@ export async function trialRetention(tx: Tx, now: Date, env = process.env, rm: t
       and coalesce(komnaty_at, created_at) < ${new Date(now.getTime() - TRIAL_STALE_HOURS * 3_600_000).toISOString()}
     returning id`);
   if (stale.length) await settleIfOn(tx, sql.join(stale.map((r) => sql`${r.id}`), sql`, `));   // задание партнёра API — возврат резерва
+  // брошенное ожидание «Далее» у задания партнёра (кабинет, /try за входом): 72 ч от загрузки → failed/abandoned, резерв возвращается (Z177, зона В)
+  const abandoned = await q<{ id: string }>(tx, sql`update trial_jobs set status = 'failed', error_code = 'abandoned', komnaty_state = null, ${terminalSet(env)}
+    where status in ('queued', 'running') and komnaty_state = 'wait' and partner_id is not null
+      and created_at < ${new Date(now.getTime() - TRIAL_ABANDON_HOURS * 3_600_000).toISOString()}
+    returning id`);
+  if (abandoned.length) await settleIfOn(tx, sql.join(abandoned.map((r) => sql`${r.id}`), sql`, `));
   const f = await files(tx, now, dir, rm, trialKeepSourceForTour(env));
   const results = await q<{ id: string }>(tx, sql`update trial_jobs set status = 'expired', result = null, result_hash = null,
       listing_text = null, preview_path = null, uluchsh_path = null, zadaniya = null, input_hash = null, error_detail = null, lease_token = null, bundle_version = 0, bundle_hash = null,

@@ -925,7 +925,7 @@ class Worker:
     def _tour_mod(self):
         if os.environ.get('TRIAL_TOUR_WARM', '0') != '1':                           # Z87-n3 шаг 7: и в повторе записи стенда фото заказываются — выключатель один, `TRIAL_TOUR_WARM=1`
             return None
-        if self.cfg.lane == 'partner':                                               # воркер партнёров: фото тура на ступени 1 нет (партнёру — чертёж)
+        if self.cfg.lane == 'partner' and os.environ.get('TRIAL_PARTNER_FOTO') != '1':   # воркер партнёров: фото тура — только при TRIAL_PARTNER_FOTO=1 (Z177 Д3; иначе партнёру — чертёж)
             return None
         try:
             sc = str(HERE.parent / 'scout')
@@ -973,7 +973,7 @@ class Worker:
             rt = self._tour_mod()
             if rt is None:
                 self.foto_ne_zakazano(jid, 'TRIAL_TOUR_WARM≠1 у службы воркера (крючки фото тура выключены)' if os.environ.get('TRIAL_TOUR_WARM', '0') != '1'
-                                      else 'воркер партнёров — фото тура на ступени 1 нет' if self.cfg.lane == 'partner'
+                                      else 'воркер партнёров — фото тура только при TRIAL_PARTNER_FOTO=1' if self.cfg.lane == 'partner'
                                       else 'модуль фото тура не загружен')
                 return 0
             ef = str(HERE / 'etazhi')
@@ -1296,9 +1296,11 @@ class Worker:
 
     def rebuild_skills(self) -> dict:
         """Что воркер умеет из пересборок (claim): прежний путь с мебелью — всё; путь Этажей — только `edit` (окна и двери владельца, С4)."""
-        if self.cfg.lane == 'partner':
-            return {}                                                                # воркер партнёров: пересборок на ступени 1 нет
         oblast = {'rebuilds': True, 'oblast': True} if os.environ.get('TRIAL_DORABOTKA') == '1' else {}   # «Поправить рамкой» (Z44 К5в): только при флаге
+        if self.cfg.lane == 'partner':                                               # воркер партнёров (Z177 Д1): по умолчанию пересборок нет; правки агента (edit, «Сохранить» фоном, «Поправить рамкой») —
+            if os.environ.get('TRIAL_PARTNER_REBUILDS') == '1' and self.cfg.reader == 'etazhi':   # только при TRIAL_PARTNER_REBUILDS=1 и на пути Этажей; listing/reparse/furnish партнёру сервер не отдаёт
+                return {'rebuilds': True, 'edit': True, 'fon': True, **oblast}
+            return {}
         if self.cfg.furnish:
             return {'rebuilds': True, 'listing': True, 'edit': True, 'reparse': True, **({'fon': True} if self.cfg.reader == 'etazhi' else {}), **oblast}
         if self.cfg.reader == 'etazhi':

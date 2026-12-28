@@ -6,10 +6,11 @@ import { rows } from "@/lib/trial/sql";
 import { listPayments, type PaymentRow } from "@/lib/subscription/repo-pay";
 import { subNumber } from "@/lib/subscription/mail";
 import { rlCode } from "@/lib/subscription/naznachenie";
+import { dogovorOf } from "@/lib/partner/dogovor";
 
 export type AdminSub = {
   partnerId: string; partnerName: string; code: string; subscriptionId: number | null; number: string | null; status: "active" | "cancelled" | null;
-  confirmed: boolean; qty: number | null; day: number | null; email: string | null; edo: string | null; contract: string | null; advanceKop: number;
+  confirmed: boolean; qty: number | null; day: number | null; email: string | null; edo: string | null; contract: string | null; /** Договора нет — месячный счёт не выписывается, пока номер не внесён (Z179). */ noContract: boolean; advanceKop: number;
   openInvoices: { no: string; date: string; sumKop: number; paidKop: number }[];
 };
 export type AdminOverview = { subs: AdminSub[]; payments: PaymentRow[]; partners: { id: string; name: string }[] };
@@ -35,6 +36,7 @@ export async function adminOverview(): Promise<AdminOverview> {
     partnerId: r.id, partnerName: r.name, code: rlCode(r.id), subscriptionId: r.sid ? Number(r.sid) : null, number: r.sid ? subNumber(Number(r.sid)) : null, status: r.status,
     confirmed: r.confirmed_at !== null, qty: r.qty, day: r.day, email: r.email, edo: [r.edo_operator, r.edo_id].filter(Boolean).join(", ") || null,
     contract: r.contract_no ? `№ ${r.contract_no}${r.cd ? ` от ${r.cd}` : ""}` : null, advanceKop: Math.max(0, Number(r.adv)), openInvoices: byPartner.get(r.id) ?? [],
+    noContract: dogovorOf(r.contract_no, r.cd) === null,
   }));
   return { subs, payments: await listPayments(), partners: rs.map((r) => ({ id: r.id, name: r.name })) };
 }

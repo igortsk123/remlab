@@ -1,14 +1,9 @@
-import { promises as fs } from "node:fs";
-import { EXTERNAL_REF_RE, OFFICE_RE, PARTNER_API_ERRORS, partnerStatus, type PartnerApiError } from "@/contracts/partner-api";
+import { PARTNER_API_ERRORS, partnerStatus, type PartnerApiError } from "@/contracts/partner-api";
 import { publicOrigin } from "@/lib/http/origin";
-import { papiFail, papiJson, partnerOf } from "@/lib/partner-api/http";
-import type { ApiPartner } from "@/lib/partner-api/keys";
-import { acceptPartnerUpload, partnerJob, type Accept } from "@/lib/partner-api/repo";
-import { StripFailed, stripFile } from "@/lib/partner-api/strip";
-import { takeUploadSlot, UPLOAD_RETRY_SEC } from "@/lib/partner-api/uploads";
-import { randomJobId } from "@/lib/token";
-import { trialDir } from "@/lib/trial/config";
-import { receiveUpload } from "@/lib/trial/upload";
+import { papiFail, papiJson } from "@/lib/partner-api/http";
+import { actorFromApiKey } from "@/lib/access/actor";
+import { prinyatZadanie } from "@/lib/partner-api/prinyat";
+import { partnerJob } from "@/lib/partner-api/repo";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,60 +17,33 @@ export const dynamic = "force-dynamic";
 // лишняя — 429 `too_many_uploads`, файл не читаем.
 // EXIF и метаданные PDF срезаем до записи в базу (`lib/partner-api/strip.ts`, § «Защита»: ПДн не берём); не разобрать устройство —
 // 415 `file_damaged`, файл не храним. Повтор номера сверяется по исходному файлу (отпечаток — до среза).
+// Z177: сам приём — общий для API, кабинета и /try за входом (`lib/partner-api/prinyat.ts`); тут только вид ответа.
 export async function POST(req: Request): Promise<Response> {
-  const who = await partnerOf(req);
+  // Автор — из `lib/access` (зона А): сотрудник-агент у личного ключа, null у ключа компании; номер ключа — `left(key_hash, 16)`. Личный ключ агента без права API — 401.
+  // Ключ остановленной компании не «неверный»: читает готовое, а приём отказывает 403 `company_stopped` (решение директора Р2).
+  const who = await actorFromApiKey(req, { readStopped: true });
   if ("res" in who) return who.res;
-  const release = takeUploadSlot(who.partner.partnerId, who.partner.concurrent);
-  if (!release) return papiFail(429, "too_many_uploads", { "Retry-After": String(UPLOAD_RETRY_SEC) });
-  try {
-    return await accept(req, who.partner);
-  } finally {
-    release();
-  }
-}
-
-async function accept(req: Request, partner: ApiPartner): Promise<Response> {
-  const id = randomJobId();
-  const dir = trialDir();
-  const up = await receiveUpload(req, dir, id, { partner: true });
-  if (!up.ok) {                                                     // закрытый список с фразой; чужой код /try (согласие и т. п.) — как обрыв
-    return up.error in PARTNER_API_ERRORS ? papiFail(up.status, up.error as PartnerApiError) : papiFail(400, "upload_aborted");
-  }
-  const ref = up.externalRef ?? "";
-  if (!EXTERNAL_REF_RE.test(ref)) {
-    await fs.rm(up.partPath, { force: true }).catch(() => undefined);
-    return papiFail(400, "bad_ref");
-  }
-  if (up.office && !OFFICE_RE.test(up.office)) {                      // код офиса необязателен; есть, но не того вида — отказ, файл не храним
-    await fs.rm(up.partPath, { force: true }).catch(() => undefined);
-    return papiFail(400, "bad_office");
-  }
-  try {
-    up.bytes = await stripFile(up.partPath, up.mime);
-  } catch (e) {
-    await fs.rm(up.partPath, { force: true }).catch(() => undefined);
-    await fs.rm(`${up.partPath}.strip`, { force: true }).catch(() => undefined);
-    if (!(e instanceof StripFailed)) return papiFail(500, "internal");
-    console.warn(`[partner-api] срез метаданных: ${e.message}`);                   // устройство файла, без содержимого
-    return papiFail(415, "file_damaged");
-  }
-  let a: Accept;
-  try {
-    a = await acceptPartnerUpload(up, id, dir, partner, ref);
-  } catch {
-    return papiFail(500, "internal");
-  }
+  const { actor, partner } = who;
+  const a = await prinyatZadanie(req, { partner, author: { staffId: actor.staffId, channel: "api", keyId: actor.keyId } });
+  const seeBalance = actor.role === "company_key" || actor.role === "admin";             // агенту числовой остаток не показываем — «можно / пакет кончился» (Astra, ответ 3 § 1)
   switch (a.kind) {
-    case "new": return papiJson({ id: a.id, externalRef: ref, status: "queued", remaining: a.remaining }, 201);
+    case "new": return papiJson({ id: a.id, externalRef: a.ref, status: "queued", remaining: seeBalance ? a.remaining : null, ...(seeBalance ? {} : { available: a.remaining > 0 }) }, 201);
     case "same": {
       const j = await partnerJob(partner.partnerId, a.id);
-      return papiJson({ id: a.id, externalRef: ref, status: partnerStatus(j?.status ?? "queued"), remaining: null }, 200);
+      return papiJson({ id: a.id, externalRef: a.ref, status: partnerStatus(j?.status ?? "queued"), remaining: null }, 200);
     }
-    case "ref_conflict": return papiFail(422, "ref_conflict");
-    // `buyerUrl` — страница для покупателя («сейчас не получится», /try/later, кадр 4в ЛК): партнёр может отправить покупателя на неё; без слов про пакет и лимит. Поле необязательное.
-    case "limit_exhausted": return papiJson({ error: "limit_exhausted", message: PARTNER_API_ERRORS.limit_exhausted, buyerUrl: `${publicOrigin(req)}/try/later?p=${partner.partnerId}` }, 402);
-    case "stopped": return papiFail(401, "unauthorized");
-    case "busy": return papiFail(503, "busy", { "Retry-After": "120" });
-    case "queue_full": return papiFail(429, "queue_full", { "Retry-After": "60" });
+    case "bad_file": return papiFail(a.status, a.error as PartnerApiError);
+    case "internal": return papiFail(500, "internal");
+    case "refuse":
+      switch (a.why) {
+        case "too_many_uploads": return papiFail(429, "too_many_uploads", { "Retry-After": String(a.retryAfter ?? 30) });
+        case "ref_conflict": return papiFail(422, "ref_conflict");
+        // `buyerUrl` — страница для покупателя («сейчас не получится», /try/later, кадр 4в ЛК): партнёр может отправить покупателя на неё; без слов про пакет и лимит. Поле необязательное.
+        case "limit_exhausted": return papiJson({ error: "limit_exhausted", message: PARTNER_API_ERRORS.limit_exhausted, buyerUrl: `${publicOrigin(req)}/try/later?p=${partner.partnerId}` }, 402);
+        case "stopped": return papiFail(403, "company_stopped");
+        case "busy": return papiFail(503, "busy", { "Retry-After": "120" });
+        case "queue_full": return papiFail(429, "queue_full", { "Retry-After": "60" });
+        default: return papiFail(500, "internal");           // keys_not_configured — только lk/try
+      }
   }
 }

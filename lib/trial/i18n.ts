@@ -1,20 +1,23 @@
 // Язык страниц пробы `/try*` (план agent-trial-08, задача П; владелец 09.11, TG 486–488): русский и английский.
 // Выбор — как у живого `/demo` (`tools/scout/flat215-demo/index.html`, `LANG`): `?lang=ru|en` → сохранённый выбор
-// (`localStorage['remlab-lang']`, тот же ключ) → язык браузера (у нас — заголовок Accept-Language) → язык рынка (UK — EN).
+// (`localStorage['remlab-lang']`, тот же ключ) → язык браузера (у нас — заголовок Accept-Language) → браузер языка не сообщил — русский (рынок РФ первым,
+// директор 28.12, DEF-2812-003); сообщил только неизвестные языки — английский.
 // Сохранённый выбор сервер не видит: его проверяет ранний скрипт оболочки (`components/trial/TryShell.tsx`).
 // Здесь же — все строки формы, ожидания и лендинга; тексты шагов и ошибок берёт `lib/trial/steps.ts`.
 
 export type TrialLang = "ru" | "en";
 export const TRIAL_LANGS: readonly (readonly [TrialLang, string])[] = [["ru", "Русский"], ["en", "English"]];
 export const LANG_KEY = "remlab-lang";
-/** Язык рынка пробы (агенты UK) — для языков браузера без перевода. */
-export const MARKET_LANG: TrialLang = "en";
+/** Язык по умолчанию — когда браузер языка не сообщил (рынок РФ первым; директор 28.12, DEF-2812-003). */
+export const MARKET_LANG: TrialLang = "ru";
+/** Браузер сообщил языки, но ни одного из наших (de, fr…): английский понятнее всего. */
+export const FOREIGN_LANG: TrialLang = "en";
 
 export function parseLang(v: unknown): TrialLang | null {
   return v === "ru" || v === "en" ? v : null;
 }
 
-/** Первый поддерживаемый язык из Accept-Language (по весу q, при равном — по порядку); иначе язык рынка. */
+/** Первый поддерживаемый язык из Accept-Language (по весу q, при равном — по порядку); заголовка нет или он пуст — язык по умолчанию (русский); только чужие — английский. */
 export function langFromAccept(header: string | null | undefined): TrialLang {
   const want = (header ?? "").split(",").map((part, i) => {
     const [tag = "", ...params] = part.trim().split(";");
@@ -22,7 +25,7 @@ export function langFromAccept(header: string | null | undefined): TrialLang {
     return { code: tag.trim().slice(0, 2).toLowerCase(), q: q ? Number(q.slice(2)) || 0 : 1, i };
   }).filter((x) => x.code && x.q > 0).sort((a, b) => b.q - a.q || a.i - b.i);
   for (const w of want) { const l = parseLang(w.code); if (l) return l; }
-  return MARKET_LANG;
+  return (header ?? "").trim() ? FOREIGN_LANG : MARKET_LANG;
 }
 
 /** Адрес с языком: остальное (путь, другие параметры, якорь) сохраняется. */

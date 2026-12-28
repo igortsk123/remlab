@@ -5612,8 +5612,11 @@ function tcfTick(){
     e.textContent=(e.getAttribute('data-tcf-pre')||'')+t;});
   document.querySelectorAll('.tcf-bar-p').forEach(tcfProg);
   tcfRoomOv();
-  if(TCF.st==='done'&&(!tcfNext()||TRP.auto)&&!tcfIn3D()&&!document.querySelector('.tr-ed-back')&&Date.now()-TCF.doneAt>3000)tcfReload();   // «Далее» — только по кнопке
+  // Z177 Ж2: готово — страница подменяется сама; в открытой 3D — когда сцену не трогали TCF_IDLE_MS (иначе остаётся тихая кнопка «Показать»)
+  if(TCF.st==='done'&&(!tcfNext()||TRP.auto)&&!document.querySelector('.tr-ed-back')&&Date.now()-TCF.doneAt>3000&&(!tcfIn3D()||(Date.now()-TCF.doneAt>TCF_IDLE_MS&&Date.now()-TCF_ACT>TCF_IDLE_MS)))tcfReload();   // «Далее» — только по кнопке
 }
+const TCF_IDLE_MS=6000; let TCF_ACT=0;
+['pointerdown','keydown','wheel','touchstart'].forEach(n=>addEventListener(n,()=>{TCF_ACT=Date.now();},{passive:true,capture:true}));
 function tcfReload(){ clearInterval(TCF.tick); TCF.tick=0; trSave(null); location.reload(); }
 function tcfGoNext(){ try{ if(location.hash==='#plan')history.replaceState(history.state,'',location.pathname+location.search); }catch(e){} tcfReload(); }
 function tcfProg(p){
@@ -5742,7 +5745,7 @@ function tcfBarHtml(ob){
       `<div class="tcf-pr"><div class="tcf-bar-p" aria-hidden="true"><i></i></div><span class="tcf-eta" data-tcf-eta="*">${tcfEtaTxt(tcfLeftOf('*'),TR_EN())}</span></div></div></div>`;}
   if(TCF.st==='done')return `<div class="tcf-run tcf-done" data-tcf="done" role="status"><span class="tcf-tick" aria-hidden="true">✓</span><div class="tcf-tx"><b>${T('Готово','Done')}</b>`+
     `<div class="tcf-st">${T('Комнаты пересчитаны','Rooms recalculated')}</div></div><button class="btn cta" type="button" data-tcf-act="reload">${T('Обновить','Refresh')}</button></div>`;
-  if(TCF.st==='fail')return `<div class="tcf-run tcf-fail" data-tcf="fail" data-code="${escHtml((TCF.m||{}).err||'')}" role="status"><div class="tcf-tx"><b>${T('Не получилось пересчитать','Couldn’t recalculate')}</b>`+
+  if(TCF.st==='fail')return `<div class="tcf-run tcf-fail" data-tcf="fail" data-code="${escHtml((TCF.m||{}).err||'')}" role="status"><div class="tcf-tx"><b>${T('Не удалось обновить комнату. Сохранена предыдущая версия','We couldn’t update the room. The previous version is kept')}</b>`+
     `<div class="tcf-st">${T('Правки сохранены. Попробуйте ещё раз','Your edits are saved. Please try again')}</div></div><button class="btn" type="button" data-tcf-act="open">${T('Ещё раз','Try again')}</button></div>`;
   if(!trEditable())return ob?`<div class="tr-op-open">${ob}</div>`:'';
   const n=tcfCount(), ok=!n&&!!(TCF.ed&&TCF.ed.confirmedAt);
@@ -5807,9 +5810,10 @@ function tcfRoomOv(){
   if(!want||st.querySelector('.tcf-in,.tcf-toast'))return;
   const T=tcfT, p=document.createElement('div'); p.setAttribute('role','status'); p.setAttribute('data-tcf-ov',want+'|'+id);
   if(want==='done'){p.className='tcf-toast';
-    p.innerHTML=`<span><b>✓ ${T('Готово','Done')}</b></span>${tcfDoneBtn()}`;}
+    // Z177 Ж2: «Комната обновлена»; страница подменяется сама, когда сцену не трогают (`tcfTick`), иначе тихая кнопка «Показать»
+    p.innerHTML=`<span><b>✓ ${T('Комната обновлена','The room is updated')}</b></span>`+(tcfNext()?tcfDoneBtn():`<button class="btn cta" type="button" data-tcf-act="reload">${T('Показать','Show')}</button>`);}
   else{p.className='tcf-in';
-    const txt=want==='ready'?T('Комната пересчитана, ждём остальные','Room ready, finishing the rest'):want==='queued'?T('Комната в очереди на пересчёт','Room is queued'):T('Пересчитываем комнату','Updating this room');
+    const txt=want==='ready'?T('Комната пересчитана, ждём остальные','Room ready, finishing the rest'):want==='queued'?T('Комната в очереди на пересчёт','The room is queued for an update'):T('Пожалуйста, подождите. Комната пересчитывается после корректировок','Please wait. The room is being updated after your edits');
     p.innerHTML=(want==='building'?'<i class="tr-spin" aria-hidden="true"></i>':'')+`<span>${txt}`+(want==='ready'?'':` <b data-tcf-eta="${escHtml(id)}">${tcfEtaTxt(tcfLeftOf(id),TR_EN())}</b>`)+`</span>`;}
   st.appendChild(p); p.style.top=tcfFreeTop(st)+'px';
 }
@@ -16910,7 +16914,7 @@ function fonLineUi(){
   if(!host||!(fonOn()&&(fonWait()||(FON.pre&&MC.running)))){ if(e)e.remove(); return; }
   if(!e){e=document.createElement('p'); e.id='fonLine'; e.setAttribute('role','status');}
   const EN=LANG==='en';
-  e.textContent=EN?'Preparing 3D in the background — you can keep checking the plan':'3D готовим в фоне — план можно проверять';
+  e.textContent=EN?'We’re preparing your 3D tour. You can keep checking the layout':'Готовим 3D-тур. Вы можете продолжать проверку планировки';
   if(e.parentNode!==host)host.appendChild(e);
 }
 function mcFon(){

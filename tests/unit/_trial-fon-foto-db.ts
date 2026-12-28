@@ -61,7 +61,7 @@ export function fonFotoDbTests(c: () => Ctx): void {
     const RULES: AutoRules = { ...AUTO_RULES, fon_tour_cap_rub: 30, fon_daily_cap_rub: 300, fon_max_rooms: 3, fon_pulse_s: 120 };
     const enq = async (id: string, version: number, json: string, rules: AutoRules = RULES) => {
       const { enqueueFonPhotos } = await import("@/lib/trial/auto-photos-fon");
-      return withTx((tx) => enqueueFonPhotos(tx, { jobId: id, version, json }, { reader: "etazhi", file: { foto_srazu: true }, rules }));
+      return withTx((tx) => enqueueFonPhotos(tx, { jobId: id, version, json }, { reader: "etazhi", file: { foto_srazu: true }, rules, render: { ochered_sajta: 1 } }));
     };
 
     it("миграция 057 повторяется; пульс: чужой ключ 403, нет задания 404, свой — знак ставится, чаще 15 секунд не пишется; ручка `…/pulse`", async () => {
@@ -122,7 +122,7 @@ export function fonFotoDbTests(c: () => Ctx): void {
     });
 
     it("включён, пульс свежий, мебель готова, потолки в файле правил — null (без потолка, TG 6356): партия `queued`, три задачи-резерва, отказов нет; повтор того же файла — без второй партии", async () => {
-      expect(AUTO_RULES).toMatchObject({ fon_tour_cap_rub: null, fon_daily_cap_rub: null, fon_max_rooms: 3 });
+      expect(AUTO_RULES).toMatchObject({ fon_tour_cap_rub: null, fon_daily_cap_rub: null, fon_max_rooms: null });     // Z177: лимит 3 комнаты снят — все пригодные
       flag(true);
       try {
         const j = await job();
@@ -176,8 +176,9 @@ export function fonFotoDbTests(c: () => Ctx): void {
       const j = await job();
       await seen(j.id, "1 second");
       const { enqueueFonPhotos } = await import("@/lib/trial/auto-photos-fon");
-      expect(await withTx((tx) => enqueueFonPhotos(tx, { jobId: j.id, version: 1, json: furnished(j.id) }, { reader: "legacy", file: { foto_srazu: true }, rules: RULES }))).toEqual({ skipped: "off" });
-      expect(await withTx((tx) => enqueueFonPhotos(tx, { jobId: j.id, version: 1, json: furnished(j.id) }, { reader: "etazhi", file: { foto_srazu: false }, rules: RULES }))).toEqual({ skipped: "off" });
+      expect(await withTx((tx) => enqueueFonPhotos(tx, { jobId: j.id, version: 1, json: furnished(j.id) }, { reader: "legacy", file: { foto_srazu: true }, rules: RULES, render: { ochered_sajta: 1 } }))).toEqual({ skipped: "off" });
+      expect(await withTx((tx) => enqueueFonPhotos(tx, { jobId: j.id, version: 1, json: furnished(j.id) }, { reader: "etazhi", file: { foto_srazu: false }, rules: RULES, render: { ochered_sajta: 1 } }))).toEqual({ skipped: "off" });
+      expect(await withTx((tx) => enqueueFonPhotos(tx, { jobId: j.id, version: 1, json: furnished(j.id) }, { reader: "etazhi", file: { foto_srazu: true }, rules: RULES, render: { ochered_sajta: 0 } }))).toEqual({ skipped: "off" });   // Z177: очередь сайта выключена — не ставит
       expect(await batches(j.id)).toHaveLength(0);
     });
 

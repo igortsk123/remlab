@@ -158,7 +158,8 @@ function Packages({ list }: { list: PackageLeft[] }) {
   );
 }
 
-export function LimitView() {
+/** `readOnly` — компания остановлена (Р2): остаток и тарифы видны, «Пополнить» и счёт скрыты. */
+export function LimitView({ readOnly = false }: { readOnly?: boolean } = {}) {
   const [d, setD] = useState<LimitData | null>(null);
   const [failed, setFailed] = useState(false);
   const [dialog, setDialog] = useState<number | null>(null);
@@ -229,8 +230,8 @@ export function LimitView() {
 
   return (
     <div className="flex flex-col gap-6">
-      {header(open)}
-      <Banner d={d} onTopup={open} />
+      {header(readOnly ? undefined : open)}
+      {readOnly ? <p role="status" className="note" data-testid="lk-readonly">Работа с вашей компанией остановлена: остаток виден, пополнить лимит нельзя. Напишите менеджеру.</p> : <Banner d={d} onTopup={open} />}
 
       <section className="card flex flex-col gap-4" aria-label="Пакет">
         <div>
@@ -240,7 +241,7 @@ export function LimitView() {
           </p>
         </div>
         {empty ? (
-          <p className="note">Планировки ещё не выданы. Нажмите «Пополнить» — выставим счёт на оплату.</p>
+          <p className="note">{readOnly ? "Планировки ещё не выданы." : "Планировки ещё не выданы. Нажмите «Пополнить» — выставим счёт на оплату."}</p>
         ) : (
           <>
             <Summary state={d.state} remaining={d.remaining} size={d.size} />
@@ -273,13 +274,17 @@ export function LimitView() {
 
       <Packages list={d.packages} />
 
-      <Prices onPick={setDialog} />
+      {!readOnly && (
+        <>
+          <Prices onPick={setDialog} />
 
-      <Button size="md" color="primary" onPress={open} className="w-full md:hidden">
-        Пополнить
-      </Button>
+          <Button size="md" color="primary" onPress={open} className="w-full md:hidden">
+            Пополнить
+          </Button>
 
-      <TopupDialog open={dialog !== null} initialQty={dialog ?? 10} buyer={d.buyer} onClose={() => setDialog(null)} onSent={sent} />
+          <TopupDialog open={dialog !== null} initialQty={dialog ?? 10} buyer={d.buyer} onClose={() => setDialog(null)} onSent={sent} />
+        </>
+      )}
     </div>
   );
 }

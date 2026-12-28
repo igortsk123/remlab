@@ -15,7 +15,9 @@ export type AutoRules = { max_rooms: number; shots_per_room: number; kind_order:
   /** тариф фото (`tools/scout/rules/photo-tariffs.json`), фиксируется в задаче при постановке (T-20261117-03); нет поля — standard */
   photo_tariff?: string;
   /** Z30 Ф6 «фото сразу» (`auto-photos-fon.ts`): свои потолки (число — рубли; `null` — без потолка, владелец TG 6356; нет поля — 0, ничего не тратит), число комнат и окно пульса страницы, секунды */
-  fon_tour_cap_rub?: number | null; fon_daily_cap_rub?: number | null; fon_max_rooms?: number; fon_pulse_s?: number };
+  fon_tour_cap_rub?: number | null; fon_daily_cap_rub?: number | null; fon_max_rooms?: number | null; fon_pulse_s?: number;
+  /** Z177 «все пригодные комнаты»: true — подходят комнаты ЛЮБОГО вида (порядок по `kind_order`, прочие следом), не только из `kind_order`; `fon_all_kinds` — то же для «фото сразу» */
+  all_kinds?: boolean; fon_all_kinds?: boolean };
 export const AUTO_RULES = RULES as AutoRules;
 
 const TARIFF_RE = /^[a-z][a-z0-9_]{0,20}$/;
@@ -56,6 +58,9 @@ function activeVariant(variants: Obj[], fb: Obj, roomId: string, style0: string)
   return find(style0) ?? arr(obj(fb[roomId])[style0]).map(str).map(find).find(Boolean);
 }
 
+/** Место вида комнаты в порядке съёмки: по `kind_order`, прочие (при `all_kinds`) — после всех. */
+const rank = (rules: AutoRules, kind: string): number => { const i = rules.kind_order.indexOf(kind); return i < 0 ? rules.kind_order.length : i; };
+
 export function pickAutoRooms(bundle: unknown, rules: AutoRules = AUTO_RULES): { picks: AutoPick[]; refused: AutoRefusal[] } {
   const b = obj(bundle), geo = obj(b.rooms_geo), fb = obj(b.room_style_fallback);
   const variants = arr(b.variants).map(obj).filter((v) => !v.mine && !v.cid && styleOf(v) && geo[str(v.room_id)]);
@@ -66,9 +71,9 @@ export function pickAutoRooms(bundle: unknown, rules: AutoRules = AUTO_RULES): {
     if (typeof o.areaM2 === "number") area.set(str(o.id), o.areaM2);
   }
   const rooms = arr(b.apartment_rooms).map(obj)
-    .filter((r) => r.photo_ok === true && r.furniture_state === "ready" && rules.kind_order.includes(str(r.kind)))
+    .filter((r) => r.photo_ok === true && r.furniture_state === "ready" && (rules.all_kinds === true || rules.kind_order.includes(str(r.kind))))
     .map((r, i) => ({ id: str(r.id), kind: str(r.kind), area: area.get(str(r.id)) ?? null, i }))
-    .sort((a, b2) => rules.kind_order.indexOf(a.kind) - rules.kind_order.indexOf(b2.kind) || (b2.area ?? 0) - (a.area ?? 0) || a.i - b2.i);
+    .sort((a, b2) => rank(rules, a.kind) - rank(rules, b2.kind) || (b2.area ?? 0) - (a.area ?? 0) || a.i - b2.i);
   const picks: AutoPick[] = [], refused: AutoRefusal[] = [];
   for (const r of rooms) {
     const v = activeVariant(variants, fb, r.id, style0);

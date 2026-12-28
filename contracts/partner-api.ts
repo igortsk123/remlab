@@ -91,6 +91,8 @@ export const partnerAcceptView = z.object({
   externalRef: z.string(),
   status: partnerPlanStatus,
   remaining: z.number().int().nullable(),
+  /** Только при личном ключе сотрудника-агента: числа остатка у него нет (`remaining: null`), есть «можно отправлять / пакет кончился». */
+  available: z.boolean().optional(),
 }).strict();
 
 /** Ключ отозван партнёром: код тот же, `unauthorized` (программы партнёров разбирают код), фраза — своя: «ключ отозван» вместо подсказки про заголовок (Z130 r8). */
@@ -107,6 +109,7 @@ export const PARTNER_API_ERRORS = {
   busy: "очередь партнёров полна, повторите позже",
   queue_full: "у вас уже много планировок ждут обработки — дождитесь, пока часть будет готова (Retry-After)",
   stopped: "доступ партнёра остановлен",
+  company_stopped: "доступ компании остановлен: читать можно, отправлять и продлевать нельзя",   // Р2 (28.12): изменение по ключу остановленной компании — 403
   not_ready: "чертежа ещё нет: планировка не готова (статус — GET /plans/{id})",
   // приём файла (`lib/trial/upload.ts`) — те же коды, что у /try, с фразой (П4: раньше уходил голый код без фразы)
   multipart_required: "нужен multipart/form-data: поля file и externalRef",

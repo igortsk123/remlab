@@ -146,6 +146,7 @@ export async function createPartner(input: CreateInput, actor: string): Promise<
     let id = base;
     for (let i = 2; (await q<{ n: number }>(tx, sql`select count(*)::int as n from partners where id = ${id}`))[0]!.n > 0; i++) id = `${base}-${i}`;
     await tx.execute(sql`insert into partners (id, name, mode, email, low_mail, phone) values (${id}, ${name}, 'test', ${email || null}, ${input.lowMail}, ${phone})`);
+    if (phone) await tx.execute(sql`insert into partner_staff (partner_id, phone, role) values (${id}, ${phone}, 'admin')`);   // a6 C08: без строки администратора окно «Вход в кабинет» не давало «Выдать код» (раньше строку создавал первый вход по телефону)
     await topup(id, vid, size, undefined, "первый пакет", tx);
     await tx.execute(audit("partner.create", id, { size, kind: vid, lowMail: input.lowMail, hasEmail: !!email, hasPhone: !!phone }, actor));
     return { ok: true, id, size, remaining: size, kind: vid, delta: size };

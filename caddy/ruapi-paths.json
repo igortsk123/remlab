@@ -51,6 +51,14 @@
   "app/api/admin/partners/[id]/package": {
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
+  "app/api/admin/partners/[id]/dogovor": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/partners/[id]/dogovor/[scanId]": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
   "app/api/admin/partners/[id]/nachisleniya": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
@@ -234,6 +242,12 @@
   "app/api/lk/staff/[id]": {
    "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
+  "app/api/lk/staff/[id]/code": {
+   "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
+  "app/api/lk/me": {
+   "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
+  },
   "app/api/lk/keys": {
    "GET": "closed: кабинет партнёра (cookie входа): не для рамки",
    "POST": "closed: кабинет партнёра (cookie входа): не для рамки"
@@ -364,6 +378,9 @@
   "app/api/trial/[id]": {
    "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
   },
+  "app/api/trial/[id]/agent-link": {
+   "POST": "closed: кабинет партнёра (cookie входа), ссылка редактора агента: не для рамки"
+  },
   "app/api/trial/[id]/areas": {
    "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
   },
@@ -464,6 +481,9 @@
   "app/api/trial/worker/fail": {
    "POST": "closed: служебная: воркер DEV (Bearer-токен)"
   },
+  "app/api/trial/worker/foto-status": {
+   "POST": "closed: служебная: воркер DEV (Bearer-токен), Z177 зона Е"
+  },
   "app/api/trial/worker/heartbeat": {
    "POST": "closed: служебная: воркер DEV (Bearer-токен)"
   },
@@ -533,6 +553,15 @@
   "app/api/trial/worker/trace": {
    "POST": "closed: служебная: воркер DEV (Bearer-токен)"
   },
+  "app/api/usage/agent": {
+   "POST": "closed: аналитика использования (Z177, зона З): маяк страницы тура; русский вход их не вызывает, откроется решением"
+  },
+  "app/api/usage/buyer": {
+   "POST": "closed: аналитика использования (Z177, зона З): маяк страницы тура; русский вход их не вызывает, откроется решением"
+  },
+  "app/api/usage/partner": {
+   "GET": "closed: отчёт использования для кабинета компании (Z177, зона З): по сессии кабинета; русский вход не вызывает"
+  },
   "app/embed/[partner]/[flat]": {
    "GET": "open"
   },
@@ -544,6 +573,9 @@
   },
   "app/partner/api/primer.mjs": {
    "GET": "closed: пример программы со страницы «Документация API» (/partner/api), рамке не нужен"
+  },
+  "app/try/[id]/open": {
+   "GET": "closed: кабинет партнёра (cookie входа), ссылка редактора агента: не для рамки"
   },
   "app/try/[id]/tour/[[...path]]": {
    "GET": "open"

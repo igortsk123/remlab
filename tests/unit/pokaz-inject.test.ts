@@ -9,7 +9,7 @@ describe("слой показа /try", () => {
   it("листание «Фото»: полоска суммы переезжает только вместе с комнатой; спрятанная страница 3D её не двигает", () => {
     const stroka = (s: string) => c.skript.split("\n").find((l) => l.startsWith(s))!;
     const funkciya = (s: string) => c.skript.slice(c.skript.indexOf(s), c.skript.indexOf("\n}\n", c.skript.indexOf(s)) + 3);
-    const kod = [stroka("const fotos ="), stroka("const vseFoto ="), funkciya("function plashka("), funkciya("function go("), funkciya("function komnataIzTriDe(")].join("\n");
+    const kod = [stroka("const fotoSost ="), stroka("const fotoObnovl ="), stroka("const fotoSkryt ="), stroka("const fotos ="), stroka("const vseFoto ="), funkciya("function plashka("), funkciya("function go("), funkciya("function komnataIzTriDe(")].join("\n");
     const tut = { style: { left: "", width: "" }, before: () => {} };
     const bar = { dataset: {}, querySelector: () => tut, querySelectorAll: () => [] };
     const plate = { querySelector: () => bar, children: [{}, {}, bar, {}] };
@@ -18,8 +18,8 @@ describe("слой показа /try", () => {
     const items = (k: { cena: number }) => [k.cena];
     const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
     let risovat = () => {};
-    const api = new Function("D", "S", "$", "el", "t", "money", "cena", "sum", "items", "room", "draw", "PROD", `${kod}\nreturn {go, plashka, komnataIzTriDe};`)(
-      D, S, () => plate, () => ({}), (k: string) => k, String, (v: number) => (v > 0 ? String(v) : ""), sum, items, () => D.komnaty[S.room], () => risovat(), null,
+    const api = new Function("D", "S", "$", "el", "t", "money", "cena", "sum", "items", "room", "draw", "PROD", "K", "AGENT", `${kod}\nreturn {go, plashka, komnataIzTriDe};`)(
+      D, S, () => plate, () => ({}), (k: string) => k, String, (v: number) => (v > 0 ? String(v) : ""), sum, items, () => D.komnaty[S.room], () => risovat(), null, null, false,
     ) as { go: (n: number) => void; plashka: (all: number[]) => void; komnataIzTriDe: (d: { id: string }) => void };
     risovat = () => api.plashka(D.komnaty.flatMap(items));
     risovat();
@@ -892,7 +892,9 @@ describe("слой показа /try", () => {
     expect(slovar.ru.fotosozd).toBe("Подождите, фотографии создаются");
     expect(slovar.en.fotosozd).toBe("Please wait, the photos are being created");
     const i = c.skript.indexOf("const fotoTekst = "), kod = c.skript.slice(i, c.skript.indexOf("\n", i));
-    const tekst = (prod: boolean, sn: unknown, komnata: string) => (new Function("PROD", "sn", "room", `${kod}; return fotoTekst();`)(prod, sn, () => ({ id: komnata })) as string);
+    const tekst = (prod: boolean, sn: unknown, komnata: string, obnovl = false, bylo = true) => (new Function("PROD", "sn", "room", "fotoObnovl", "fotoBylo", `${kod}; return fotoTekst();`)(prod, sn, () => ({ id: komnata }), () => obnovl, () => bylo) as string);
+    expect(tekst(true, null, "living", true)).toBe("fotoobnovl");                                  // Z177: сервер сказал «комната обновляется» — не «ещё нет»
+    expect(tekst(false, null, "living", true)).toBe("nofoto");                                     // на стенде показа этих слов сервера нет
     expect(tekst(false, { st: "hod", komnata: "living" }, "living")).toBe("fotosozd");
     expect(tekst(false, { st: "hod", komnata: "kitchen" }, "living")).toBe("nofoto");              // заказ на другую комнату — этой «ещё нет»
     expect(tekst(false, { st: "gotovo", komnata: "living" }, "living")).toBe("nofoto");

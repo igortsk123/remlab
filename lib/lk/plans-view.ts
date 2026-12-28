@@ -1,6 +1,9 @@
 // Экран «Задания» кабинета партнёра (макет T-20261223-lk-dizajn, кадры 2–2г): подписи, фильтры, срок тура словами, «Ваш номер».
 // Чистые функции без базы — файл уходит и в браузер, и на сервер (тест `tests/unit/lk-partner-plans.test.ts`).
 
+import { CHANNEL_LABEL, type JobChannel } from "@/lib/admin/uploads-view";
+import type { Perm } from "@/lib/access/roles";
+
 export type PlanStatus = "done" | "running" | "queued" | "failed" | "cancelled" | "expired" | "revoked";
 export type PlanFilter = "all" | "done" | "busy" | "failed" | "expired";
 
@@ -9,7 +12,7 @@ export const LABEL_MAX = 64;
 
 export const STATUS_LABEL: Record<PlanStatus, string> = {
   done: "Готово",
-  running: "Читается",
+  running: "В работе",
   queued: "В очереди",
   failed: "Ошибка",
   cancelled: "Отменено",
@@ -78,3 +81,46 @@ export function leftText(daysLeft: number | null): string | null {
 }
 
 export { fmtCreated, fmtDate, fmtStamp } from "@/lib/lk/dates";
+
+/** Поля задания от зоны А/В (c2 добавляет их в `/api/lk/plans`): пока их нет в ответе, экран живёт на прочерках и закрытых кнопках. */
+export type PlanWho = {
+  /** Имя сотрудника, загрузившего задание; нет — по каналу («Ключ компании», «Посетитель сайта»); до миграции 095 — null. */
+  authorName?: string | null;
+  channel?: JobChannel | null;
+  /** Задание до агентов (миграция 095): редактор открывает только администратор компании. */
+  legacy?: boolean;
+  /** Агент нажал «Подтвердить планировку» (ссылка покупателя работает). */
+  confirmed?: boolean;
+};
+
+export const channelText = (c: JobChannel | null | undefined): string | null => (c ? CHANNEL_LABEL[c] : null);
+
+/** Столбец «Автор»: имя; без имени — по каналу; неизвестно (старое задание) — null (на экране прочерк). */
+export function authorText(w: Pick<PlanWho, "authorName" | "channel">): string | null {
+  if (w.authorName) return w.authorName;
+  if (w.channel === "api") return "Ключ компании";
+  if (w.channel === "try" || w.channel === "public") return "Посетитель сайта";
+  return null;
+}
+
+/** Кнопки строки «Заданий» — по правам вошедшего (контракт Б § 3). `canExtend`/`canRevoke` с сервера — состояние задания (готово, не снято, компания не остановлена). */
+export type RowActions = { editor: boolean; label: boolean; extend: boolean; revoke: boolean };
+export function rowActions(perms: readonly Perm[], p: { status: PlanStatus; legacy?: boolean; canExtend: boolean; canRevoke: boolean }, readOnly: boolean): RowActions {
+  const has = (x: Perm) => perms.includes(x);
+  return {
+    // «Открыть редактор»: право plans.edit (агент — только своё, список у него и так свой); старое задание — только в кабинете администратора компании
+    editor: !readOnly && p.status === "done" && has("plans.edit") && (!p.legacy || has("company.manage")),
+    label: !readOnly && has("plans.edit"),
+    extend: p.canExtend && has("plans.extend"),
+    revoke: p.canRevoke && has("plans.revoke"),
+  };
+}
+
+/** Показывать ли «Загрузить планировку»: право на загрузку в кабинете, компания не остановлена. */
+export const canUploadHere = (perms: readonly Perm[], readOnly: boolean): boolean => !readOnly && perms.includes("plans.create.lk");
+
+/** «Автор» и «Канал» нужны тому, кто видит чужие задания (администратор, бухгалтер); у агента — только свои. */
+export const showWho = (perms: readonly Perm[]): boolean => perms.includes("plans.view.all");
+
+/** Куда ведёт «Открыть редактор» (зона Г). */
+export const editorHref = (id: string): string => `/try/${encodeURIComponent(id)}/open`;

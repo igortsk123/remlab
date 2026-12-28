@@ -7,4 +7,13 @@
 // в течение минуты — его зовёт таймер сигналов `app/api/internal/signals/flush`),
 // а их номера откроются публичными ручками /try, как любое задание. Поэтому сначала задания партнёров завершить или снять.
 
-export const partnerApiOn = (env: NodeJS.ProcessEnv = process.env): boolean => env.PARTNER_API === "1";
+
+// Z177 (решение директора 28.12, расхождение 1): ВХОД на /try — отдельный переключатель `TRY_LOGIN=1`, ручки `/api/partner/v1/**` — `PARTNER_API=1`; четыре сочетания двух флагов.
+// Но обвязка заданий партнёров (резерв и расчёт, своя очередь воркера, закрытые публичные ручки, письма) нужна, если включён ЛЮБОЙ из них: иначе при одном `TRY_LOGIN=1`
+// задание с резервом никто не рассчитает и не возьмёт воркер. Поэтому `partnerApiOn` — «обвязка партнёров включена» (любой флаг), а 404 у ручек v1 даёт только `partnerRoutesOn`.
+/** Ручки партнёрского API v1 открыты (только `PARTNER_API=1`). */
+export const partnerRoutesOn = (env: Record<string, string | undefined> = process.env): boolean => env.PARTNER_API === "1";
+/** /try за входом (только `TRY_LOGIN=1`; единственный переключатель входа). */
+export const tryLoginOn = (env: Record<string, string | undefined> = process.env): boolean => env.TRY_LOGIN === "1";
+/** Обвязка заданий партнёров включена: резерв, расчёт, своя очередь воркера, закрытие публичных ручек партнёрских заданий. Любой из двух флагов. */
+export const partnerApiOn = (env: Record<string, string | undefined> = process.env): boolean => partnerRoutesOn(env) || tryLoginOn(env);

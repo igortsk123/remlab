@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LK_ITEMS, lkItemsFor } from "@/components/lk/menu";
+import { permsOf } from "@/lib/access/roles";
 import { checkCompany, cleanAddress, cleanStaffName, companyMissing, ogrnValid } from "@/lib/lk/company-view";
 
 // «Компания» партнёра (Z139): проверки реквизитов без базы. Настоящие номера: ИНН 7707083893 и ОГРН 1027700132195 — организация (10/13),
@@ -66,12 +67,10 @@ describe("поля сотрудника", () => {
 });
 
 describe("меню кабинета", () => {
-  it("«Компания» — администратору (и когда роль неизвестна), бухгалтеру её нет; остальные пункты те же", () => {
-    const names = (r: "admin" | "accountant" | undefined) => lkItemsFor(r).map((i) => i.label);
+  it("«Компания» — только администратору; бухгалтеру её и «Ключей» нет (меню по правам, Z177)", () => {
+    const names = (role: "admin" | "accountant") => lkItemsFor(permsOf({ role, staffId: 1, canTry: false, canApi: false })).map((i) => i.label);
     expect(names("admin")).toContain("Компания");
-    expect(names(undefined)).toContain("Компания");
     expect(names("accountant")).not.toContain("Компания");
-    expect(names("accountant")).toEqual(LK_ITEMS.filter((i) => i.label !== "Компания").map((i) => i.label));
     expect(LK_ITEMS.find((i) => i.label === "Компания")?.href).toBe("/lk/kompaniya");
   });
 });

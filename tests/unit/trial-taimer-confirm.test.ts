@@ -146,7 +146,7 @@ describe("страница: список шагов после «Подтвер�
   });
   it("«не получилось» (fail) — как было, шагов нет", () => {
     const h = world({ st: "fail", m: { st: "fail", err: "edit_failed" } }).api.tcfBarHtml("");
-    expect(h).toContain("Не получилось пересчитать");
+    expect(h).toContain("Не удалось обновить комнату");
     expect(h).not.toContain("data-tcf-step");
   });
 });
@@ -316,7 +316,7 @@ describe("«Далее» после расстановки (T-20261130-tur-mebel
     expect(at("function tcfTick(){", "\n}\n")).toContain("!tcfNext()");
     expect(html).toContain("else if(a==='next')tcfGoNext()");
     expect(at("function tcfGoNext(){", "\n")).toContain("tcfReload()");
-    expect(html).toContain("</b></span>${tcfDoneBtn()}`;}");
+    expect(html).toContain("</b></span>`+(tcfNext()?tcfDoneBtn():`<button class=\"btn cta\" type=\"button\" data-tcf-act=\"reload\">${T('Показать','Show')}</button>`);}");   // Z177: «Комната обновлена» + «Показать»; сама страница подменяется в `tcfTick`
     // вкладки «Интерьер» нет, пока страница держит данные без мебели (до перезагрузки по «Далее»)
     expect(at("function trTabsSync(){", "\n}\n")).toContain("trNoInterior()");
   });

@@ -11,7 +11,7 @@ export const EXPORT_MAX = 5000;
 
 export const STATUS_LABEL: Record<UploadStatus, string> = {
   done: "Готово",
-  running: "Читается",
+  running: "В работе",
   queued: "В очереди",
   failed: "Ошибка",
   cancelled: "Отменено",
@@ -24,6 +24,19 @@ export const TEST_REF_RE = "^(z[0-9]+|test|proba|probe|stend)[-_ ]";
 
 /** Как называется в админке задание, которое человек сам загрузил на странице /try (без партнёра и без ключа API). Одно место: список, карточка, журнал, выгрузка. */
 export const FREE_PROBE = "Сайт /try (без партнёра)";
+/** Канал, которым пришло задание (`trial_jobs.source_channel`, Z177): ключ API / загрузка в кабинете / /try со входом / /try без входа. */
+export type JobChannel = "api" | "lk" | "try" | "public";
+export const CHANNEL_LABEL: Record<JobChannel, string> = { api: "API", lk: "Кабинет", try: "Сайт /try", public: "Сайт /try" };
+export const isChannel = (v: unknown): v is JobChannel => v === "api" || v === "lk" || v === "try" || v === "public";
+
+/** Кто загрузил: сотрудник (имя, нет имени — номер), ключ компании (API без сотрудника), посетитель сайта; задание до миграции (канала нет) — null (прочерк). */
+export function authorOf(channel: JobChannel | null, staff: { id: number | null; name: string | null; phone: string | null }): string | null {
+  if (staff.id !== null) return staff.name ?? staff.phone ?? `сотрудник №${staff.id}`;
+  if (channel === "api") return "Ключ компании";
+  if (channel === "public" || channel === "try") return "Посетитель сайта";
+  return null;
+}
+
 export const BUYER_NOT_ACTIVE = "Ссылка покупателя не активирована — агент ещё не нажал «Подтвердить планировку».";
 export const PERIOD_LABEL: Record<Period, string> = { today: "Сегодня", "7d": "7 дней", "30d": "30 дней", all: "Всё время" };
 

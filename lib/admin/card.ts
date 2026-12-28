@@ -12,6 +12,7 @@ import { ACTIVATED_AT, iso } from "@/lib/admin/uploads";
 import { accessFor } from "@/lib/admin/uploads-access";
 import { auditInsert } from "@/lib/admin/audit";
 import { TEST_REF_RE, browserLabel, shortId, type Activation, type UploadStatus } from "@/lib/admin/uploads-view";
+import { AUTHOR_COLS, AUTHOR_JOIN, authorFields, type AuthorRaw } from "@/lib/admin/uploads";
 import {
   JOURNAL_PER_PAGE, dbAction, viewAction,
   type AgentLink, type CardData, type JournalItem, type JournalQuery, type JournalResult, type Step, type ViewAction, type ViewRow,
@@ -26,7 +27,7 @@ type Raw = {
   id: string; status: UploadStatus; partner_id: string | null; partner_name: string | null; partner_ref: string | null;
   created_at: string; started_at: string | null; komnaty_at: string | null; finished_at: string | null; expires_at: string | null;
   is_test: boolean; test_auto: boolean; days_left: number | null; no_key: boolean; saved: boolean; past_term: boolean; activation: Activation; activated_at: string | null;
-};
+} & AuthorRaw;
 
 /** Запись в журнал просмотров. `dedupeSec` — не писать то же действие по той же загрузке чаще, чем раз в N секунд (обновление страницы). */
 export async function logView(action: ViewAction, jobId: string | null, partnerId: string | null, seen: Seen, actor: string, o: { dedupeSec?: number; rows?: number } = {}): Promise<void> {
@@ -71,8 +72,8 @@ export async function getCard(id: string, origin: string, seen: Seen, actor: str
       floor(extract(epoch from (j.result_expires_at - now())) / 86400)::int as days_left,
       j.edit_key_hash is null as no_key, j.edit_key_enc is not null as saved, coalesce(j.result_expires_at < now(), false) as past_term,
       case when j.edit_key_hash is null then 'open' when ${CONFIRMED_SQL} then 'yes' else 'no' end as activation,
-      ${iso(ACTIVATED_AT)} as activated_at
-    from trial_jobs j left join partners p on p.id = j.partner_id where j.id = ${id}`);
+      ${iso(ACTIVATED_AT)} as activated_at, ${AUTHOR_COLS}
+    from trial_jobs j left join partners p on p.id = j.partner_id ${AUTHOR_JOIN} where j.id = ${id}`);
   if (!r) return null;
   await logView("open", id, r.partner_id, seen, actor, { dedupeSec: 60 });
   const [acc, views, upAt] = await Promise.all([
@@ -91,6 +92,7 @@ export async function getCard(id: string, origin: string, seen: Seen, actor: str
     partnerId: r.partner_id,
     partnerName: r.partner_name,
     partnerRef: r.partner_ref,
+    ...authorFields(r),
     isTest: r.is_test,
     testAuto: r.test_auto,
     status: r.status,

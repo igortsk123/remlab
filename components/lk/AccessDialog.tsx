@@ -1,6 +1,6 @@
 "use client";
 
-// Окно «Вход в кабинет» у партнёра (админ): телефон для входа, подключён ли Телеграм-бот, постоянный код (6 цифр, виден один раз).
+// Окно «Вход в кабинет» у партнёра (админ): телефон для входа, подключён ли Телеграм-бот, постоянный код (6 цифр, виден один раз) — любому сотруднику компании, с отзывом (Z177).
 // Код показываем только сразу после выдачи — повторно его не увидеть (в базе только подпись); закрыл окно — потерял, выдайте новый.
 
 import { CloseButton } from "@/components/base/buttons/close-button";
@@ -10,9 +10,11 @@ import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import type { PartnerItem } from "@/lib/admin/partners";
+import type { AccessStaff } from "@/lib/admin/login-access";
+import { fmtDate } from "@/lib/lk/dates";
 import { LK_BOT_LABEL } from "@/lib/lk/bot-name";
 
-type Info = { phone: string | null; tgBound: boolean; hasCode: boolean; codeAt: string | null };
+type Info = { phone: string | null; tgBound: boolean; hasCode: boolean; codeAt: string | null; staff: AccessStaff[] };
 
 const ERRORS: Record<string, string> = {
   bad_phone: "Проверьте номер: он должен быть вида +7 900 123-45-67.",
@@ -20,6 +22,8 @@ const ERRORS: Record<string, string> = {
   no_phone: "Сначала сохраните телефон.",
   not_found: "Такого партнёра больше нет — обновите список.",
   no_key: "На сервере нет ключа подписи кодов. Скажите разработчику.",
+  bad_staff: "Такого сотрудника в этой компании нет — обновите окно.",
+  inactive: "Вход сотрудника остановлен: сначала верните вход в «Компания».",
   server: "Не получилось. Попробуйте ещё раз.",
 };
 
@@ -38,10 +42,11 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
   const [info, setInfo] = useState<Info | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [phone, setPhone] = useState("");
-  const [busy, setBusy] = useState<"phone" | "code" | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [code, setCode] = useState<string | null>(null);
+  const [code, setCode] = useState<{ staffId: number; who: string; value: string } | null>(null);
+  const [revoked, setRevoked] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   async function load() {
@@ -88,20 +93,38 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
       setPhone(next.phone ?? "");
       setSaved(true);
       setCode(null);
+      setRevoked(null);
       onChanged();
     }
     setBusy(null);
   }
 
-  async function issue() {
+  const whoIs = (m: AccessStaff) => m.name ?? m.phone ?? `сотрудник №${m.id}`;
+
+  async function issue(m: AccessStaff) {
     if (busy) return;
-    setBusy("code");
+    setBusy(`code:${m.id}`);
     setSaved(false);
-    const j = await post({ action: "code" });
+    setRevoked(null);
+    const j = await post({ action: "code", staffId: m.id });
     if (j && typeof j.code === "string") {
-      setCode(j.code);
+      setCode({ staffId: m.id, who: whoIs(m), value: j.code });
       setCopied(false);
-      setInfo((i) => (i ? { ...i, hasCode: true } : i));
+      await load();
+      onChanged();
+    }
+    setBusy(null);
+  }
+
+  async function revoke(m: AccessStaff) {
+    if (busy) return;
+    setBusy(`revoke:${m.id}`);
+    setSaved(false);
+    const j = await post({ action: "revoke", staffId: m.id });
+    if (j) {
+      setCode((c) => (c && c.staffId === m.id ? null : c));
+      setRevoked(`Код сотрудника ${whoIs(m)} отозван: прежние входы закрыты. Вход кодом из бота остаётся.`);
+      await load();
       onChanged();
     }
     setBusy(null);
@@ -172,36 +195,62 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
                 ? info.tgBound
                   ? "Код для входа придёт человеку в Телеграм."
                   : `Человек один раз открывает бота ${LK_BOT_LABEL}, жмёт «Start» и «Поделиться номером» — после этого коды приходят в Телеграм. До этого — только постоянный код.`
-                : "Укажите телефон — тогда можно подключить бота и выдать постоянный код."}
+                : "Укажите телефон администратора — тогда можно подключить бота. Постоянный код сотрудникам — ниже."}
             </p>
           </div>
 
           <div className="flex flex-col gap-3">
             <div>
-              <p className="text-sm font-semibold text-primary">Постоянный код (6 цифр)</p>
+              <p className="text-sm font-semibold text-primary">Постоянный код (6 цифр) — по сотрудникам</p>
               <p className="mt-0.5 text-sm text-tertiary">
-                {info.hasCode ? "Выдан. Новый код отменит прежний." : "Не выдан. Нужен, пока бот не подключён, или как второй способ входа."}
-                {" "}Показывается один раз — сразу передайте его человеку.
+                Нужен, пока у человека не подключён бот, или как второй способ входа. Новый код отменяет прежний. Показывается один раз — сразу передайте его человеку.
               </p>
             </div>
             {code && (
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-secondary bg-secondary px-4 py-3" role="status">
-                <span className="flex h-10 items-center font-mono text-display-xs font-semibold tracking-[0.3em] text-primary" aria-label={`Код ${code.split("").join(" ")}`}>{code}</span>
-                <Button
-                  type="button"
-                  size="md"
-                  color="secondary"
-                  onPress={() => {
-                    void navigator.clipboard?.writeText(code).then(() => setCopied(true), () => undefined);
-                  }}
-                >
-                  {copied ? "Скопировано" : "Копировать"}
-                </Button>
+              <div className="flex flex-col gap-2 rounded-lg border border-secondary bg-secondary px-4 py-3" role="status">
+                <p className="text-sm text-tertiary">Код для {code.who}</p>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="flex h-10 items-center font-mono text-display-xs font-semibold tracking-[0.3em] text-primary" aria-label={`Код ${code.value.split("").join(" ")}`}>{code.value}</span>
+                  <Button
+                    type="button"
+                    size="md"
+                    color="secondary"
+                    onPress={() => {
+                      void navigator.clipboard?.writeText(code.value).then(() => setCopied(true), () => undefined);
+                    }}
+                  >
+                    {copied ? "Скопировано" : "Копировать"}
+                  </Button>
+                </div>
               </div>
             )}
-            <Button type="button" size="md" color="secondary" onPress={() => void issue()} isLoading={busy === "code"} isDisabled={!info.phone || phoneChanged || busy !== null} className="w-full sm:w-auto sm:self-start">
-              {info.hasCode ? "Выдать новый код" : "Выдать постоянный код"}
-            </Button>
+            {revoked && <p role="status" className="text-sm font-medium text-success-primary">{revoked}</p>}
+            {info.staff.length === 0 ? (
+              <p className="text-sm text-tertiary">В компании пока нет сотрудников — укажите телефон администратора выше.</p>
+            ) : (
+              <ul className="flex flex-col divide-y divide-secondary rounded-lg border border-secondary">
+                {info.staff.map((m) => (
+                  <li key={m.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-primary">{whoIs(m)}{!m.active && <span className="ml-2 font-normal text-tertiary">остановлен</span>}</p>
+                      <p className="text-sm text-tertiary">
+                        {m.roleLabel}{m.phone && m.name ? ` · ${m.phone}` : ""} · {m.hasCode ? `код выдан ${m.codeAt ? fmtDate(m.codeAt) : ""}`.trim() : "кода нет"}{!m.phone ? " · нет телефона" : ""}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" size="sm" color="secondary" onPress={() => void issue(m)} isLoading={busy === `code:${m.id}`} isDisabled={!m.phone || !m.active || phoneChanged || busy !== null} aria-label={`${m.hasCode ? "Выдать новый код" : "Выдать код"}: ${whoIs(m)}`}>
+                        {m.hasCode ? "Новый код" : "Выдать код"}
+                      </Button>
+                      {m.hasCode && (
+                        <Button type="button" size="sm" color="link-destructive" onPress={() => void revoke(m)} isLoading={busy === `revoke:${m.id}`} isDisabled={busy !== null} aria-label={`Отозвать код: ${whoIs(m)}`}>
+                          Отозвать
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
             {phoneChanged && info.phone && <p className="text-sm text-tertiary">Сначала сохраните новый телефон.</p>}
           </div>
         </>

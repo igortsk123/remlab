@@ -9,7 +9,8 @@
 
 import { okOwnerKey } from "@/lib/trial/owner-check";
 import { useRouter } from "next/navigation";
-import { useState, type DragEvent, type FormEvent } from "react";
+import { useRef, useState, type DragEvent, type FormEvent } from "react";
+import { agentUploadError, newClientRef } from "@/components/trial/agent-text";
 import l from "@/components/trial/landing.module.css";
 import { rememberFileName } from "@/components/trial/useTrialJob";
 import { listingText, parseArea } from "@/lib/trial/area-field";
@@ -46,7 +47,7 @@ const UploadIcon = () => (
   </svg>
 );
 
-export function UploadForm({ lang }: { lang: TrialLang }) {
+export function UploadForm({ lang, signedIn = false }: { lang: TrialLang; signedIn?: boolean }) {
   const t = textOf(lang).form;
   const router = useRouter();
   const [link, setLink] = useState(""); // скрытое `listing`: ссылка Этажей из имени файла или пусто (React сбрасывает `defaultValue` у скрытого поля — держим в состоянии)
@@ -54,6 +55,7 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [over, setOver] = useState(false);
+  const clientRef = useRef("");   // Z177: номер отправки для вошедшего (зона В: повтор того же номера — то же задание); новый — при смене файла и после отказа
 
   const choose = (f: File | undefined) => {
     setError(null);
@@ -61,6 +63,7 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
     if (!TYPES.test(f.name)) { setFile(null); setError(uploadErrorText("unsupported_type", lang)); return; }
     if (f.size > MAX_BYTES) { setFile(null); setError(uploadErrorText("too_large", lang)); return; }
     setFile(f);
+    clientRef.current = "";
     // имя `<город>-<номер>` — ссылка Этажей в скрытом поле объявления; другое имя — поле пустое (человек ничего сюда не пишет)
     setLink(etagiLink(f.name) ?? "");
   };
@@ -76,6 +79,7 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
     data.set("listing", listingText(String(fd.get("listing") ?? ""), a.m2, lang)); // скрытое поле (ссылка из имени файла; тесты кладут значение туда) + строка площади
     // TODO(legal): строка согласия — решение владельца
     data.set("consent", "yes");
+    if (signedIn) { clientRef.current ||= newClientRef(); data.set("clientRef", clientRef.current); }
     data.set("file", file);
     setError(null);
     setProgress(0);
@@ -89,7 +93,8 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
         router.push(o && okOwnerKey(o) ? `${to}${to.includes("?") ? "&" : "?"}o=${o}` : to);
         return;
       }
-      setError(uploadErrorText(r.body.error, lang, r.retryAfterSec));
+      clientRef.current = "";                                                   // отказ — следующая попытка получит новый номер
+      setError((signedIn ? agentUploadError(r.body.error, lang) : null) ?? uploadErrorText(r.body.error, lang, r.retryAfterSec));
     } catch {
       setError(uploadErrorText(undefined, lang));
     }

@@ -31,9 +31,10 @@ let dbLock: TrialDbLock | undefined;
 let n = 0;
 const ip = () => `203.0.113.${1 + Math.floor(Math.random() * 250)}`;
 
-async function make(withBuyer = true): Promise<{ id: string; cookie: string }> {
+async function make(withBuyer = true, withContract = true): Promise<{ id: string; cookie: string }> {
   const id = `${P}${Date.now().toString(36)}${++n}`;
-  await pg`insert into partners (id, name, mode, email, legal_name, inn) values (${id}, ${"Этажи " + id}, 'live', ${id + "@lksub.test"}, ${withBuyer ? "ООО «Этажи»" : null}, ${withBuyer ? "7202106387" : null})`;
+  // договор в карточке есть по умолчанию: подписку без него не оформляем (Z179)
+  await pg`insert into partners (id, name, mode, email, legal_name, inn, contract_no, contract_date) values (${id}, ${"Этажи " + id}, 'live', ${id + "@lksub.test"}, ${withBuyer ? "ООО «Этажи»" : null}, ${withBuyer ? "7202106387" : null}, ${withContract ? "ЭТ-2/26" : null}, ${withContract ? "2026-12-20" : null})`;
   const [s] = await pg`insert into partner_staff (partner_id, email, role) values (${id}, ${id + "@lksub.test"}, 'admin') returning id`;
   return { id, cookie: `${L.lk.LK_COOKIE}=${L.lk.signLkToken(Number(s!.id), Date.now())!}` };
 }
@@ -117,6 +118,21 @@ describe.skipIf(!URL)("кабинет партнёра: подписка (real p
     const again = await call("POST", a.cookie, FORM);
     expect(again.status).toBe(400);
     expect(await again.json()).toEqual({ error: "exists" });
+  });
+
+  it("без договора подписку не оформить: 409 no_contract, строки нет; номер из тела кабинета не записывается; внесли договор — как обычно", async () => {
+    const a = await make(true, false);
+    for (const body of [FORM, { ...FORM, contractNo: "САМ-1", contractDate: "2026-12-20" }]) {
+      const r = await call("POST", a.cookie, body);
+      expect([r.status, await r.json()]).toEqual([409, { error: "no_contract" }]);
+    }
+    expect(Number((await pg`select count(*)::int as n from partner_subscriptions where partner_id = ${a.id}`)[0]!.n)).toBe(0);
+    expect((await pg`select contract_no from partners where id = ${a.id}`)[0]!.contract_no).toBeNull();
+    expect(mails.length).toBe(0);
+    await pg`update partners set contract_no = 'ЭТ-4/26', contract_date = '2026-12-20' where id = ${a.id}`;
+    const ok = await call("POST", a.cookie, FORM);
+    expect(ok.status).toBe(200);
+    expect(Number((await pg`select count(*)::int as n from partner_subscriptions where partner_id = ${a.id}`)[0]!.n)).toBe(1);
   });
 
   it("партнёр без данных покупателя: без названия и ИНН — отказ; с ними — подписка, данные сохранены в карточке", async () => {

@@ -20,6 +20,9 @@ export const KEY_ERRORS: Record<string, string> = {
   unauthorized: "Сессия закончилась — войдите снова.",
   forbidden_role: "Ключи и секрет меняет только администратор кабинета.",
   not_found: "Такого ключа уже нет. Обновите страницу.",
+  bad_staff: "Личный ключ можно выдать только действующему агенту с правом «API».",
+  forbidden_perm: "Это действие вам не разрешено.",
+  company_stopped: "Работа с вашей компанией остановлена: изменения недоступны.",
   server: "Не получилось. Попробуйте ещё раз.",
 };
 
@@ -86,18 +89,21 @@ export function ShownDialog({ shown, onClose }: { shown: Shown | null; onClose: 
   );
 }
 
-export function NewKeyDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (key: string) => void }) {
+/** `staff` — личный ключ агента с правом API (Z177): ключ привязан к человеку, действует, пока он действующий агент с API. */
+export type KeyOwner = { id: number; name: string };
+
+export function NewKeyDialog({ open, onClose, onCreated, staff = null }: { open: boolean; onClose: () => void; onCreated: (key: string) => void; staff?: KeyOwner | null }) {
   return (
     <ModalOverlay isOpen={open} isDismissable={false} onOpenChange={(o) => !o && onClose()}>
       <Modal className="max-w-[480px]">
-        <Dialog aria-label="Новый ключ">{open && <NewKeyForm onClose={onClose} onCreated={onCreated} />}</Dialog>
+        <Dialog aria-label={staff ? "Личный ключ агента" : "Новый ключ"}>{open && <NewKeyForm onClose={onClose} onCreated={onCreated} staff={staff} />}</Dialog>
       </Modal>
     </ModalOverlay>
   );
 }
 
-function NewKeyForm({ onClose, onCreated }: { onClose: () => void; onCreated: (key: string) => void }) {
-  const [text, setText] = useState("");
+function NewKeyForm({ onClose, onCreated, staff }: { onClose: () => void; onCreated: (key: string) => void; staff: KeyOwner | null }) {
+  const [text, setText] = useState(staff ? `API · ${staff.name}`.slice(0, KEY_LABEL_MAX) : "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setError(null), [text]);
@@ -107,7 +113,7 @@ function NewKeyForm({ onClose, onCreated }: { onClose: () => void; onCreated: (k
     if (clean === undefined) return;
     setSaving(true);
     setError(null);
-    const r = await call<{ key: string }>("/api/lk/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: clean }) });
+    const r = await call<{ key: string }>("/api/lk/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: clean, ...(staff ? { staffId: staff.id } : {}) }) });
     if (!r.ok) {
       setError(r.error);
       setSaving(false);
@@ -125,7 +131,10 @@ function NewKeyForm({ onClose, onCreated }: { onClose: () => void; onCreated: (k
       }}
     >
       <div className="flex items-start justify-between gap-4">
-        <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Новый ключ</div>
+        <div>
+          <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">{staff ? "Личный ключ агента" : "Новый ключ"}</div>
+          {staff && <p className="mt-0.5 text-sm text-tertiary">Для {staff.name}. Загрузки по этому ключу запишутся на него; остановите агента или уберите «API» — ключ перестанет работать сразу.</p>}
+        </div>
         <Close onClick={onClose} />
       </div>
       <Input label="Название" placeholder="Например, сайт" value={text} onChange={setText} isInvalid={!!problem} hint={problem ?? "Чтобы потом узнать ключ в списке. Можно оставить пустым."} />

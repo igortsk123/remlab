@@ -529,7 +529,7 @@ jobs:
           PYTEST_POTOKI: -n auto
           FLOORPLAN_SHARD: ${{ matrix.shard }}/5
         if: matrix.shard != 6
-      - run: python -m pytest tests/floorplan/test_render_foto.py -q -p no:cacheprovider   # фото обставленных комнат тура этажей заранее (T-20261209-04 п.3): выключатель, пачки, ключ кадра из записей службы; Blender/служба не нужны (папка выше его тоже берёт)
+      - run: python -m pytest tests/floorplan/test_render_foto.py tests/floorplan/test_render_foto_zona_e.py -q -p no:cacheprovider   # фото обставленных комнат тура этажей заранее (T-20261209-04 п.3): выключатель, пачки, ключ кадра из записей службы; Blender/служба не нужны (папка выше его тоже берёт)
         if: matrix.shard == 6
       - run: python -m pytest -p no:randomly tests/floorplan/test_etazhi_nejroset.py tests/floorplan/test_fon_try.py tests/floorplan/test_fon_kamery.py tests/floorplan/test_opus_bez_korobok.py tests/floorplan/test_worker.py -q -p no:cacheprovider   # фон Z30: мебель сразу после стен; мебель /try по ответу нейросети (T-20261209-04, TRIAL_ETAZHI_FURNISH=2): режим 2, откат 1/0, запасной путь без мебели; ПОРЯДОК — этим файлом вперёд: после него `import pipeline` в test_worker брал tools/scout/pipeline.py (читает .env, шлёт в OpenAI) — тест берёт модуль воркера явно
         if: matrix.shard == 6

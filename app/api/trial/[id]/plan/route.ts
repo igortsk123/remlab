@@ -9,6 +9,7 @@ import { planForWalk } from "@/lib/trial/plan-current";
 import { latestBundle } from "@/lib/trial/repo-bundle";
 import { readPlan } from "@/lib/trial/repo-plan";
 import { openTrialId } from "@/lib/trial/open-id";
+import { editorGate } from "@/lib/trial/editor-gate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +25,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (limited) return limited;
   const { id } = await ctx.params;
   if (!(await openTrialId(id))) return fail(404, "not_found");
+  const denied = await editorGate(req, id);                         // Z177: права сотрудника при каждом обращении (TRY_LOGIN=1; иначе ничего)
+  if (denied) return denied;
   const viaTour = !isOwnerRequest(req);
   if (viaTour) {
     // кнопка «Пройтись в 3D» в туре агента (T-try-podbiraem, владелец TG 2368; директор 29.11): тот же план — по ключу правки `?k=` ЭТОГО задания

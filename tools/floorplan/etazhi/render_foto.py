@@ -295,17 +295,23 @@ def copy_frames(name: str, digs: dict, skip: dict, results: str, out: str, jobs_
     return rec
 
 
-def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, log=print, status_dir: str | None = None) -> int:
+def zakaz_kadrov_ex(jid: str, data: dict, rt, python: str, r: dict | None = None, log=print, status_dir: str | None = None, report=None, only_rooms=None, cause: str = '') -> dict:
     """ОДНО МЕСТО ЗАКАЗА ФОТО КОМНАТ (владелец 18.12, TG 7276/7281): расстановка комнат принята → кадры C1/C2 каждой комнаты с предметами ставятся в очередь Salad.
     Зовут и воркер /try (после версии с мебелью, `Worker.tour_foto`), и пакет/сотня (`main`) — второго пути нет. Машина включается ТОЛЬКО здесь и только если есть что снимать.
     Выключатели `rules/render-foto.json`: `enabled` (шаг целиком) и `posle_rasstanovki` (заказ из воркера; у `main` не проверяется). `rt` — `render_tour` (None — крючки выключены).
-    → число комнат с предметами, по которым заказ ушёл (0 — не заказывали)."""
+    Z177 зона Е: возвращает решение по комнатам — `{'ordered': число комнат с предметами, по которым заказ ушёл (0 — не заказывали), 'rooms': {комната: {'state': queued|refused|failed, 'code', 'variants',
+    'frame_keys', 'reused'}}}`; `report` (если дан, `reporter(...)`) получает `rooms` и шлёт сайту (`POST /api/trial/worker/foto-status`) — сбой отчёта заказ не ломает. Прежняя `zakaz_kadrov` → число.
+    `only_rooms` (id комнат, что пересобраны — подсказка зоны Д) и `cause` (upload|edit_room|edit_opening|recompute|confirm|fon|edit) принимаются под сигнатуру `Worker.tour_foto` (kontrakt-d), заказ ими НЕ сужается:
+    ключ кадра считается по содержимому сцены, неизменённая комната берётся из кэша службы, а изменённая, которой нет в подсказке, иначе осталась бы без нового кадра. Причина уходит в журнал."""
     r = r or rules()
+    itog = {'ordered': 0, 'rooms': {}}
+    if cause or only_rooms:
+        log(f'{jid}: заказ фото комнат — причина {cause or "—"}, затронуты {sorted(only_rooms) if only_rooms else "не указаны"} (подсказка; заказ — по подписям сцены)')
     if rt is None or not int(r['enabled']):
-        return 0
+        return itog
     prep, have = prepare(data, r)
     if not have:
-        return 0
+        return itog
     prep, bez = dopisat_rakursy(prep, log)                 # до включения машины: без пары снимок не принят — машину не греем зря
     net: dict = {}
     wrote = False
@@ -318,7 +324,7 @@ def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, l
         log(f'{jid}: фото не заказано — в комнате нет моделей: ' + '; '.join(f'{k}: {v["names"]}' for k, v in nomod.items()))
         if not have:
             log(f'{jid}: автофото не заказано: ни в одной комнате нет моделей — вместо кадров статус людям')
-            return 0
+            return _itog(itog, jid, prep, net, 0, report, log, ok=True)   # Z177-Е: функция отдаёт dict (`zakaz_kadrov` берёт ['ordered']); Z87-n3 шаг 7 вернул тут int
     found = storozh_kamer(prep, log)                       # Z87 (23.12): рендер подменит камеру — кадр не оттуда, где окно 3D; ❗ строкой в журнал
     if found and str(r.get('kamery_podmena', 'ne_pokazyvat')) == 'ne_pokazyvat':      # директор 28.12: подменённую камеру не показываем (`kak_est` — прежнее: заказ идёт)
         prep, net_kam = kamery_otkaz(prep, found)
@@ -330,17 +336,119 @@ def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, l
         log(f'{jid}: ❗ фото не заказано по камере (рендер подменил бы): ' + '; '.join(f'{k}: {v["variants"]} {v["cams"]}' for k, v in net_kam.items()))
         if not have:
             log(f'{jid}: автофото не заказано: камера в каждой комнате не там, где окно 3D (сторож камер) — вместо кадров статус людям')
-            return 0
+            return _itog(itog, jid, prep, net, 0, report, log, ok=True)
     if bez and not any(v.get('items') and v.get('cams') for v in prep.get('variants') or []):      # ни у одного — заказывать нечего; у части — остальные снимок отсеет сам, строкой
         log(f'{jid}: автофото не заказано: нет ракурсов у {bez} вариантов с предметами (снимок кадра без пары C1/C2 не принимается)')
-        return 0
+        return _itog(itog, jid, prep, net, 0, report, log, ok=True)
     if not wrote:
         status_komnat_zapisat(jid, prep, net, rt, log)
     rt.begin(jid, python, log)
     if not rt.publish(jid, json.dumps(prep, ensure_ascii=False).encode('utf-8'), 'etazhi', log):
-        return 0
+        return _itog(itog, jid, prep, net, 0, report, log, ok=False)
     log(f'фото комнат: заказ кадров {jid} — комнат с предметами {len(have)}, машина Salad')
-    return len(have)
+    return _itog(itog, jid, prep, net, len(have), report, log, ok=True)
+
+
+def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, log=print, status_dir: str | None = None) -> int:
+    """Прежний вход заказа (воркер, пакет, сотня, тесты): число комнат с предметами, по которым заказ ушёл (0 — не заказывали). Само решение — `zakaz_kadrov_ex`."""
+    return zakaz_kadrov_ex(jid, data, rt, python, r, log, status_dir)['ordered']
+
+
+def _kod_propuska(why: str) -> str:
+    """Причина пропуска листа (`frames_of`) → код словаря `rules/foto-prichiny.json`."""
+    return 'inputs_missing' if str(why).startswith('inputs_missing') else 'bad_item'
+
+
+def sostoyanie_komnat(prep: dict, net: dict, ok: bool = True) -> dict:
+    """Решение по комнатам для сайта (Z177 Е): {комната: {'state': queued | refused | failed, 'code', 'variants'}}. queued — есть вариант с предметами и парой C1/C2 (после отказа по камере);
+    refused — камера (`net`, коды `camera_*`) или нет ракурсов (`no_cams`); failed (`render_failed`) — службе кадров заказ положить не удалось (`ok=False`)."""
+    out = {}
+    for room, e in komnaty_status(prep, net).items():
+        if e.get('variants'):
+            out[room] = {'state': 'queued' if ok else 'failed', 'code': '' if ok else 'render_failed', 'variants': list(e['variants'])}
+        else:
+            out[room] = {'state': 'refused', 'code': str((e.get('refused') or {}).get('code') or 'camera_view'), 'variants': []}
+    for v in prep.get('variants') or []:
+        room = str(v.get('room_id') or 'living')
+        if v.get('items') and not v.get('cams') and room not in out:
+            out[room] = {'state': 'refused', 'code': 'no_cams', 'variants': []}
+    return out
+
+
+def dopolnit_kadrami(jid: str, prep: dict, rooms: dict, log=print, results: str | None = None, jobs_path: str | None = None) -> None:
+    """Ключи кадров и «уже в кэше» по заказанным комнатам: `frame_keys` (ключ кадра службы по отпечатку сцены), `reused` — все кадры комнаты уже лежат в кэше (пересчёта не будет). Правит `rooms` на месте.
+    Не посчиталось (нет модулей, службы, файла) — полей нет: сайт не считает кадры готовыми по умолчанию. Заодно отсев снимка (`bad_item`, `inputs_missing`): комната без единого принятого варианта — refused."""
+    try:
+        digs, skip = frames_of(prep, jid, log)
+        results = results or os.environ.get('RENDER_RESULTS') or os.path.expanduser('~/scout-scenes/render-cycles')
+        jobs_path = jobs_path or os.environ.get('RENDER_JOBS') or os.path.expanduser('~/scout-scenes/render-jobs.json')
+        got = ready_keys(digs, results, jobs_path)
+        for room, e in rooms.items():
+            if e['state'] != 'queued':
+                continue
+            mine = [v for v in e['variants'] if v in digs]
+            if not mine:
+                bad = [skip[v] for v in e['variants'] if v in skip]
+                e.update(state='refused', code=_kod_propuska(bad[0]) if bad else 'inputs_missing')
+                continue
+            e['frame_keys'] = [k for k in (key_of_digest(digs[v], jobs_path) for v in mine) if k]
+            e['reused'] = all(v in got for v in mine)
+    except Exception as ex:  # noqa: BLE001 — отчёт о кэше не должен ронять заказ
+        log(f'{jid}: кэш кадров для отчёта не посчитан ({ex!r}) — «готово» сайту не говорим')
+
+
+def _itog(itog: dict, jid: str, prep: dict, net: dict, ordered: int, report, log, ok: bool) -> dict:
+    """Собрать решение по комнатам, отправить сайту (если дан `report`), вернуть итог заказа."""
+    itog['ordered'] = ordered
+    itog['rooms'] = sostoyanie_komnat(prep, net, ok)
+    if report is not None:
+        if ok and ordered:
+            dopolnit_kadrami(jid, prep, itog['rooms'], log)
+        try:
+            report(itog['rooms'])
+        except Exception as e:  # noqa: BLE001 — отчёт сайту не роняет заказ
+            log(f'{jid}: отчёт сайту о фото комнат не ушёл ({e!r})')
+    return itog
+
+
+def reporter(jid: str, bundle: bytes, post, cause: str = '', log=print):
+    """Отчёт сайту: `post(тело)` — POST `/api/trial/worker/foto-status` (у воркера: `lambda b: self._post('/api/trial/worker/foto-status', b, tries=2)`). Тело — `{id, bundleSha, cause, rooms}`;
+    `bundleSha` — sha256 точных байтов версии, по которой заказывали (сайт применяет отчёт только к текущей версии). → функция `report(rooms)`."""
+    sha = hashlib.sha256(bundle).hexdigest()
+
+    def report(rooms: dict) -> None:
+        body_rooms = []
+        for room, e in sorted(rooms.items()):
+            item = {'room': str(room)[:40], 'state': e['state']}
+            if e.get('code'):
+                item['code'] = e['code']
+            if e.get('variants'):
+                item['variants'] = [str(v)[:80] for v in e['variants']][:20]
+            if e.get('frame_keys'):
+                item['frameKeys'] = [str(k)[:80] for k in e['frame_keys']][:20]
+            if 'reused' in e:
+                item['reused'] = bool(e['reused'])
+            body_rooms.append(item)
+        if not body_rooms:
+            return
+        body = {'id': jid, 'bundleSha': sha, 'rooms': body_rooms[:40]}
+        if cause:
+            body['cause'] = cause
+        st = post(body)
+        if st not in (200, None):
+            log(f'{jid}: отчёт сайту о фото комнат — ответ {st}')
+    return report
+
+
+def prichina(code: str, path: str | None = None) -> dict:
+    """Причина «кадра нет» по коду из ЕДИНОГО словаря `rules/foto-prichiny.json` (его же читает сайт: `lib/trial/foto-prichiny.ts`) → {'code','ru','en'}. Нет кода — `unknown`."""
+    try:
+        d = json.load(open(path or os.path.join(HERE, 'rules', 'foto-prichiny.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        d = {}
+    c = code if isinstance(code, str) and isinstance(d.get(code), dict) else 'unknown'
+    e = d.get(c) or {}
+    return {'code': c, 'ru': str(e.get('ru') or ''), 'en': str(e.get('en') or '')}
 
 
 def foto_net(data: dict, rec: dict) -> dict:

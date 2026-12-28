@@ -980,10 +980,9 @@ class EditRebuild(Rebuild):
         self.confirm = bool(confirm)
         self.prog: dict | None = None                # ход по комнатам страницы (после версии стен — по ней id страницы)
         self.prog_kind: dict = {}                    # id страницы → 'living' (главная гостиная) | 'bedroom' | 'other'
-        import opening_edits as OE
-        import room_edits
-        # правленые комнаты и комнаты, чьих стен коснулись окна и двери агента (обе стороны стены, T-20261110-39)
-        self.dirty = room_edits.dirty_keys(self.applied) | OE.dirty_rooms(self.result, self.applied_ops)
+        import affected_rooms as AR
+        # правленые комнаты и комнаты, чьих стен коснулись окна и двери агента (обе стороны стены, T-20261110-39) — одно место, `affected_rooms.py` (Z177 Д2)
+        self.dirty = AR.dirty_keys(self.applied, self.applied_ops, self.result)
 
     # ── ход по комнатам (T-20261111-16) ──
     def _progress_write(self) -> None:
@@ -1000,16 +999,24 @@ class EditRebuild(Rebuild):
         (они готовы с итоговой версией)."""
         if self.prog is not None or self.cur is None:
             return
+        import affected_rooms as AR
         self.prog, self.prog_kind = {}, {}
-        page_kind = {a.get('id'): a.get('kind') for a in self.cur.get('apartment_rooms') or []}   # вид — и по списку комнат страницы
-        for p in (self.cur.get('trial') or {}).get('panels') or []:
-            for r in p.get('rooms') or []:
-                if (p.get('id'), str(r.get('src_id'))) not in self.dirty or not r.get('id'):
-                    continue
-                kind = 'living' if r['id'] == 'living' else 'bedroom' if (r.get('kind') or page_kind.get(r['id'])) == BEDROOM else 'other'
-                self.prog_kind[r['id']] = kind
-                self.prog[r['id']] = 'building' if kind == 'other' else 'queued'
+        for rid, kind in AR.page_rooms(self.dirty, self.cur, BEDROOM).items():     # id страницы → вид (прежний цикл по панелям — теперь в affected_rooms)
+            self.prog_kind[rid] = kind
+            self.prog[rid] = 'building' if kind == 'other' else 'queued'
         self._progress_write()
+
+    def publish_extra(self) -> dict:
+        """Z177 Д: что вызвало версию (`cause`) и какие комнаты страницы пересобраны (`affectedRooms`, id страницы): правленые, обе стороны стены с проёмом
+        и комнаты хода (мебель после «Подтвердить»). Сервер кладёт их в ход пересборки; старый сервер лишних полей не знает — схема их пропускает как необязательные."""
+        import affected_rooms as AR
+        try:
+            a = AR.affected(self.result, self.applied, self.applied_ops, cur=self.cur, confirm=self.confirm, bedroom_kind=BEDROOM)
+        except Exception as e:  # noqa: BLE001 — подсказка не должна ронять публикацию
+            self.log(f'affected_rooms: не посчитано ({e!r}) — версия уходит без cause/affectedRooms')
+            return super().publish_extra()
+        rooms = sorted(set(a['rooms'] or []) | set((self.prog or {}).keys()))
+        return {**super().publish_extra(), 'cause': a['cause'], **({'affectedRooms': rooms} if a['rooms'] is not None else {})}
 
     def _progress_mark(self, kind: str, state: str) -> None:
         if self.prog is None:

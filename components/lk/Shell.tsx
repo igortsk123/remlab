@@ -12,16 +12,17 @@ import { Button } from "@/components/base/buttons/button";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { cx } from "@/utils/cx";
 import { BrandMark } from "@/components/lk/BrandMark";
-import { ADMIN_ITEMS, LK_ITEMS_READONLY, isActive, lkItemsFor, type MenuSection } from "@/components/lk/menu";
+import type { Perm } from "@/lib/access/roles";
+import { ADMIN_ITEMS, isActive, lkItemsFor, type MenuSection } from "@/components/lk/menu";
 
-export type ShellAccount = { name: string; hint: string; /** Роль вошедшего: бухгалтеру пункты «только администратору» не показываются. */ role?: "admin" | "accountant" };
+export type ShellAccount = { name: string; hint: string; /** Права вошедшего (`permsOf`): меню ЛК строится по ним; не переданы — пунктов ЛК нет (закрыто по умолчанию). */ perms?: Perm[] };
 
 // Из серверного макета в каркас идут только строки: иконки — функции, через границу сервер/браузер они не проходят (тест `lk-admin-partners`).
 // Пункты ЛК партнёра (`LK_ITEMS`) — для области "lk": партнёр видит только свои разделы, раздела «Админ» у него нет.
-type Props = { area: "admin" | "lk"; account: ShellAccount; exitAction: string; children: ReactNode; /** Партнёр остановлен: в меню только «Задания» и «Отчёт». */ readOnly?: boolean };
+type Props = { area: "admin" | "lk"; account: ShellAccount; exitAction: string; children: ReactNode; /** Компания остановлена: в меню только пункты `readOnlyOk` («Задания», «Отчёт»). */ readOnly?: boolean };
 
-const sectionsOf = (area: Props["area"], role: ShellAccount["role"] | undefined, readOnly: boolean): MenuSection[] =>
-  area === "admin" ? [{ title: "Админ", items: ADMIN_ITEMS }] : [{ items: readOnly ? LK_ITEMS_READONLY : lkItemsFor(role) }];
+const sectionsOf = (area: Props["area"], perms: Perm[] | undefined, readOnly: boolean): MenuSection[] =>
+  area === "admin" ? [{ title: "Админ", items: ADMIN_ITEMS }] : [{ items: lkItemsFor(perms ?? [], readOnly) }];
 
 function Brand() {
   return (
@@ -90,7 +91,7 @@ function Account({ account, exitAction }: { account: ShellAccount; exitAction: s
 }
 
 export function LkShell({ area, account, exitAction, children, readOnly = false }: Props) {
-  const sections = sectionsOf(area, account.role, readOnly);
+  const sections = sectionsOf(area, account.perms, readOnly);
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const flat = sections.flatMap((s) => s.items);

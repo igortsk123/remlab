@@ -72,7 +72,7 @@ shag python -m pytest services/planner-solver/tests/ -q
 shag python -m pytest tests/floorplan -q -p no:cacheprovider $PYTEST_POTOKI
 shag python -m pytest tests/floorplan/test_opus_bez_povtorov.py -q -p no:cacheprovider
 shag python -m pytest tests/floorplan/test_opus_pustye_komnaty.py -q -p no:cacheprovider
-shag python -m pytest tests/floorplan/test_render_foto.py -q -p no:cacheprovider
+shag python -m pytest tests/floorplan/test_render_foto.py tests/floorplan/test_render_foto_zona_e.py -q -p no:cache
 shag python -m pytest tests/floorplan/test_sboi_try.py -q -p no:cacheprovider
 shag python -m pytest tools/floorplan/etazhi/tests/test_imena_v3.py -q -p no:cacheprovider
 shag python -m pytest tools/floorplan/etazhi/tests/test_neutral_names_dogadki.py -q -p no:cacheprovider

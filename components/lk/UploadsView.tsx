@@ -20,7 +20,7 @@ import type { UploadItem, UploadsResult } from "@/lib/admin/uploads";
 import { num } from "@/lib/admin/partners-view";
 import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
 import { copyAgentLink } from "@/components/lk/agent-link";
-import { ACTIVATION_LABEL, DEFAULT_QUERY, FREE_PROBE, PERIOD_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
+import { ACTIVATION_LABEL, DEFAULT_QUERY, FREE_PROBE, PERIOD_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type UploadStatus, type UploadsQuery, CHANNEL_LABEL } from "@/lib/admin/uploads-view";
 
 const STATUS_OPTIONS = [{ label: "Все статусы", value: "all" }, ...(Object.keys(STATUS_LABEL) as UploadStatus[]).map((v) => ({ label: STATUS_LABEL[v], value: v }))];
 const PERIOD_OPTIONS = (Object.keys(PERIOD_LABEL) as (keyof typeof PERIOD_LABEL)[]).map((v) => ({ label: PERIOD_LABEL[v], value: v }));
@@ -253,6 +253,8 @@ export function UploadsView({ cardBase }: Props) {
                   <Table.Header>
                     <Table.Head id="date" isRowHeader label="Дата" />
                     <Table.Head id="partner" label="Партнёр" className="px-3" />
+                    <Table.Head id="author" label="Автор" className="px-2" />
+                    <Table.Head id="channel" label="Канал" className="px-2" />
                     <Table.Head id="num" label="Номер" className="px-3" />
                     <Table.Head id="status" label="Статус" className="px-3" />
                     <Table.Head id="buyer" label="Ссылка покупателя" className="px-3" />
@@ -265,6 +267,11 @@ export function UploadsView({ cardBase }: Props) {
                       <Table.Row id={u.id} onAction={hrefFor ? () => openRow(u) : undefined} className={hrefFor ? "cursor-pointer" : undefined}>
                         <Table.Cell className="whitespace-nowrap text-tertiary">{fmtDateTime(u.createdAt)}</Table.Cell>
                         <Table.Cell className="px-3 text-secondary"><PartnerCell u={u} /></Table.Cell>
+                        <Table.Cell className="px-2 text-secondary">{dash(u.author)}</Table.Cell>
+                        <Table.Cell className="px-2 text-secondary">
+                          {u.channel ? CHANNEL_LABEL[u.channel] : "—"}
+                          {u.keyId && <span className="block break-all font-mono text-xs text-tertiary" title="ID ключа API">{u.keyId}</span>}
+                        </Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 font-semibold text-primary">{u.short}</Table.Cell>
                         <Table.Cell className="px-3"><Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill></Table.Cell>
                         <Table.Cell className="px-3"><Activated u={u} /></Table.Cell>
@@ -272,7 +279,7 @@ export function UploadsView({ cardBase }: Props) {
                         <Table.Cell className="whitespace-nowrap px-3 text-secondary">{dash(u.browser)}</Table.Cell>
                         {hrefFor ? (<Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
                           <Button size="sm" color="secondary" iconLeading={Copy01} onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
-                            <span className="hidden min-[1440px]:inline">Скопировать ссылку агента</span>
+                            <span className="hidden min-[1600px]:inline">Скопировать ссылку агента</span>
                           </Button>
                         </Table.Cell>) : null}
                       </Table.Row>
@@ -302,6 +309,9 @@ export function UploadsView({ cardBase }: Props) {
               {u.activatedAt && <Row k="Активирована" v={fmtDateTime(u.activatedAt)} />}
               <Row k="Дата" v={fmtDateTime(u.createdAt)} />
               <Row k="Партнёр" v={partnerOf(u) + (u.isTest ? " · тест" : "")} />
+              <Row k="Автор" v={dash(u.author)} />
+              <Row k="Канал" v={u.channel ? CHANNEL_LABEL[u.channel] : "—"} />
+              {u.keyId && <Row k="ID ключа" v={u.keyId} />}
               <Row k="IP загрузки" v={dash(u.uploadIp)} />
               <Row k="Браузер" v={dash(u.browser)} />
               <div className="mt-2 flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>

@@ -169,6 +169,25 @@ export function fonSaveDbTests(c: () => Ctx): void {
       });
     });
 
+    it("Z177 Д6: три быстрых «Сохранить» (одно до сборки, два во время) — публикуются две версии, промежуточное (470) не строится никогда; последнее (490) — в версии", async () => {
+      await withFon(async () => {
+        const id = await doneJob();
+        await draft(id, { w_cm: 450 });
+        const g1 = (await (await W()).claimRebuild("w1", SKILLS))!;               // идёт с 450
+        await draft(id, { w_cm: 470 });
+        await draft(id, { w_cm: 490 });
+        expect(await rebuilds(id)).toHaveLength(1);                              // вторая и третья строку не ставят: некому строить, пока идёт первая
+        const v0 = await resultVersion(id);
+        await publish(g1, id, 2);
+        const g2 = (await (await W()).claimRebuild("w1", SKILLS))!;
+        expect(g2.edits).toMatchObject([{ srcId: "r2", wCm: 490 }]);              // следующая берёт ПОСЛЕДНЕЕ значение, 470 не видно нигде
+        await publish(g2, id, 3);
+        expect((await rebuilds(id)).map((x) => x.status)).toEqual(["done", "done"]);
+        expect(await version(id)).toBe(v0 + 2);                                  // две версии, не три
+        expect(await (await W()).claimRebuild("w1", SKILLS)).toBeNull();         // цепочка кончилась: свежее уже собрано
+      });
+    });
+
     it("«Подтвердить» над ждущей фоновой: её снимает (superseded) и считает само, как раньше; черновики подтверждены под неё", async () => {
       await withFon(async () => {
         const id = await doneJob();

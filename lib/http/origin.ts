@@ -30,6 +30,33 @@ export function mainOrigin(req: Request): string {
   return SITE_ORIGIN;
 }
 
+/** Боевые имена сайта (основное и зеркало, с поддоменами): для них ссылку тура строит `mainOrigin`, остальное (стенд, разработка) — своё. */
+const PROD_HOST = /(^|\.)(rem-lab|remont-lab)\.online$/i;
+
+/** Разбор адреса сайта из окружения: только `http(s)://хост[:порт]` без пути; иначе null (как «не задано»). */
+function parseBase(v: string | undefined): string | null {
+  if (!v) return null;
+  try {
+    const u = new URL(v.trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.pathname !== "/" || u.search || u.hash || u.username || u.password) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Адрес для ссылки на ТУР, которую сервер отдаёт наружу (`tourUrl` API, «Скопировать ссылку» в кабинете; Z177, P0 №1: со стенда никаких переходов на прод).
+ *  1) `TOUR_PUBLIC_BASE_URL`, если задан; 2) `APP_URL`, если его хост НЕ боевой (стенд, разработка); 3) иначе `mainOrigin` — основное имя сайта, как раньше.
+ *  Боевой `APP_URL` по-прежнему игнорируется (зеркало дало бы лишний 301). */
+export function tourOrigin(req: Request): string {
+  const own = parseBase(process.env.TOUR_PUBLIC_BASE_URL);
+  if (own) return own;
+  const app = parseBase(process.env.APP_URL);
+  if (app && !PROD_HOST.test(new URL(app).hostname)) return app;
+  return mainOrigin(req);
+}
+
 /** true — запрос пришёл из браузера с ЧУЖОГО источника (Origin есть и его хост не наш). */
 export function foreignOrigin(req: Request): boolean {
   const origin = req.headers.get("origin");

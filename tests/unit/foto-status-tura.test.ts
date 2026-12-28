@@ -49,7 +49,7 @@ describe("оболочка пишет статус комнаты строкой
   function stend(st: unknown, komnata: string, opts: { lang?: string; zhdem?: boolean } = {}) {
     const slovar = JSON.parse(c.i18n) as Record<string, Record<string, string>>;
     const lang = opts.lang ?? "ru";
-    const a = c.skript.indexOf("const mebelStavitsya"), b = c.skript.indexOf("\n}\n", c.skript.indexOf("function snimokUi()")) + 3;
+    const a = c.skript.indexOf("const fotoSost"), b = c.skript.indexOf("\n}\n", c.skript.indexOf("function snimokUi()")) + 3;
     const els: Record<string, { hidden: boolean; textContent: string; dataset: Record<string, string> }> = {};
     const $ = (id: string) => (els[id] ??= { hidden: true, textContent: "", dataset: {} });
     const S = { tab: "interyer", lang };
@@ -74,7 +74,7 @@ describe("оболочка пишет статус комнаты строкой
     for (const zhdem of [false, true]) {
       const o = stend(OK, "kitchen", { zhdem });
       expect(o.hidden).toBe(false);
-      expect(o.textContent).toBe("Фото готовится… Готово 1 из 3.");
+      expect(o.textContent).toBe("Готовим фотографии. Готово 1 из 3.");
       expect(o.dataset.st).toBe("hod");
     }
   });
@@ -87,7 +87,7 @@ describe("оболочка пишет статус комнаты строкой
   it("статуса нет или комнаты в нём нет — строка как раньше (ничего, либо общее «Фото готовится…»)", () => {
     expect(stend(null, "living").hidden).toBe(true);
     expect(stend({ total: 1, ready: 0, rooms: [] }, "living").hidden).toBe(true);
-    expect(stend(null, "living", { zhdem: true }).textContent).toBe("Фото готовится…");
+    expect(stend(null, "living", { zhdem: true }).textContent).toBe("Готовим фотографии.");
     expect(stend({ ...OK, rooms: [{ ...OK.rooms[0]!, no_model: [] }] }, "living").hidden).toBe(true);
   });
 

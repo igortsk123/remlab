@@ -4,7 +4,8 @@ import { fail, trialJson } from "@/lib/trial/http";
 import { bundleInfo } from "@/lib/trial/repo-bundle";
 import { tourFotoStatus } from "@/lib/trial/foto-status";
 import { tourPhotos, tourPhotosPending } from "@/lib/trial/repo-photo-done";
-import { openTrialId } from "@/lib/trial/open-id";
+import { openTourId, openTrialId } from "@/lib/trial/open-id";
+import { editorGateForKey } from "@/lib/trial/editor-gate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,11 +19,17 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  const info = (await openTrialId(id)) ? await bundleInfo(id) : undefined;
+  const open = await openTrialId(id);
+  // DEF-2812-005: страница тура открывается и у задания партнёра, которое /try не открывает (канал api, TRY_LOGIN выключен): она спрашивает /photos и получала 404.
+  // Живой тур (`openTourId`) — те же ворота покупателя ниже; причины «фото нет» (`status`) покупателю партнёра не отдаём — только готовые кадры и число ожидающих.
+  const tourOnly = !open && (await openTourId(id));
+  const denied = open ? await editorGateForKey(req, id) : null;      // Z177: агент (с ключом) — только по сессии; покупатель (без ключа) — ворота ниже
+  if (denied) return denied;
+  const info = open || tourOnly ? await bundleInfo(id) : undefined;
   if (!info) return fail(404, "not_found");
   if (info === "expired") return fail(410, "expired");
   if (!(await apiOpen(req, id))) return fail(403, "not_active");
   const ready = info !== "not_ready";
-  const [shots, pending, status] = ready ? await Promise.all([tourPhotos(id), tourPhotosPending(id), tourFotoStatus(id)]) : [[], 0, null];
+  const [shots, pending, status] = ready ? await Promise.all([tourPhotos(id), tourPhotosPending(id), tourOnly ? null : tourFotoStatus(id)]) : [[], 0, null];
   return trialJson({ ok: true, shots, pending, status });
 }

@@ -3,6 +3,7 @@ import { editKeyParam } from "@/lib/trial/edit-key";
 import { fail, trialJson } from "@/lib/trial/http";
 import { stampPulse } from "@/lib/trial/repo-pulse";
 import { openTrialId } from "@/lib/trial/open-id";
+import { editorGate } from "@/lib/trial/editor-gate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,6 +15,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (limited) return limited;
   const { id } = await ctx.params;
   if (!(await openTrialId(id))) return fail(404, "not_found");
+  const denied = await editorGate(req, id);                         // Z177: права сотрудника при каждом обращении (TRY_LOGIN=1; иначе ничего)
+  if (denied) return denied;
   const k = editKeyParam(req);
   if (k === null) return fail(403, "forbidden");
   const r = await stampPulse(id, k);

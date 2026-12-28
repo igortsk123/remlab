@@ -47,6 +47,8 @@
   "TRIAL_POOL_MB_NA_LIST": {"tip": "chislo", "min": 1, "pusto": 600, "chto": "ОЗУ на один лист в пуле, МБ: новое задание берётся, пока свободно сверх TRIAL_MEM_MIN_GB хватает на все идущие и новое"},
   "TRIAL_POOL_PCT_NA_CHTENIE": {"tip": "chislo", "min": 0.5, "pusto": 3, "chto": "% пятичасового окна учётки на одно чтение агентом — по нему считается, сколько чтений учётки ещё выдержат"},
   "TRIAL_PARTNER_MEBEL": {"tip": "odno_iz", "znacheniya": ["0", "1"], "pusto": "0", "chto": "только у воркера партнёров (TRIAL_WORKER_LANE=partner): тур с мебелью гостиной и спален; нужен TRIAL_READER=etazhi и TRIAL_ETAZHI_FURNISH=2, иначе ValueError при старте; код: только 1 — вкл (Z152)"},
+  "TRIAL_PARTNER_REBUILDS": {"tip": "odno_iz", "znacheniya": ["0", "1"], "pusto": "0", "chto": "только у воркера партнёров (TRIAL_WORKER_LANE=partner): пересборки правок агента (edit, «Сохранить» фоном, «Поправить рамкой»); нужен TRIAL_READER=etazhi; код: только 1 — вкл, иначе пересборок нет (Z177 Д1)"},
+  "TRIAL_PARTNER_FOTO": {"tip": "odno_iz", "znacheniya": ["0", "1"], "pusto": "0", "chto": "только у воркера партнёров (TRIAL_WORKER_LANE=partner): фото тура (машина рендера) для заданий партнёров; нужен ещё TRIAL_TOUR_WARM=1; код: только 1 — вкл, иначе партнёру чертёж (Z177 зона Е, Д3)"},
   "TRIAL_READER": {"tip": "odno_iz", "znacheniya": ["legacy", "etazhi"], "pusto": "legacy", "chto": "какой путь читает план (код: иное — ValueError при старте)"},
   "TRIAL_SCENES_ROOT": {"tip": "put", "chto": "папка сцен тура"},
   "TRIAL_TREVOGA_FILE": {"tip": "put", "chto": "журнал тревог директору (сторож суточного потолка пишет сюда); пусто — ~/remlab-logs/trevogi-direktora.log"},

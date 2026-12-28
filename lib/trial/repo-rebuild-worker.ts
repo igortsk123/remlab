@@ -11,6 +11,7 @@ import type {
 } from "@/contracts/trial";
 import type { TrialReparseMap } from "@/contracts/trial-bundle";
 import { db } from "@/lib/db";
+import type { Lane } from "@/lib/partner-api/lane";
 import { randomToken } from "@/lib/token";
 import { fonFotoOn, fonRules } from "@/lib/trial/auto-photos-fon";
 import { enqueueAutoPhotosSafe } from "@/lib/trial/auto-photos-queue";
@@ -19,6 +20,10 @@ import { TRIAL_LEASE_SEC, trialDir, trialReader, trialRebuildQuota } from "@/lib
 import { KEEP_VERSIONS, pinAfterPublish, type Published } from "@/lib/trial/repo-bundle";
 import { chainFon, editsSig, loadEdits } from "@/lib/trial/fon-save";
 import { applyReparseMap } from "@/lib/trial/repo-reparse-map";
+import { rebuildStopReason } from "@/lib/trial/rebuild-access";
+import { rebuildEvent } from "@/lib/trial/rebuild-events";
+import { rebuildErr } from "@/lib/trial/rebuild-kody";
+import { rebuildLane } from "@/lib/trial/rebuild-lane";
 import { claimable, iso, jsonOf, rows } from "@/lib/trial/sql";
 import { laneFilter } from "@/lib/partner-api/lane";
 import { repinCurrentRelease } from "@/lib/trial/tour-bundle";
@@ -31,9 +36,11 @@ const fenceRBeat = (f: TrialRebuildLease) => sql`id = ${f.id} and status = 'runn
 // конец пересборки: текст агента (`listing`) больше не нужен — не храним
 const doneSet = sql`finished_at = now(), lease_until = null, listing_text = null`;
 /** Ход на публикации: все комнаты хода посчитаны (`done = total`), замеры стадий — для оценки следующих пересборок (`rebuild-eta.ts`). */
-const progressDone = (timings?: Record<string, number>): SQL => sql`(select p || jsonb_build_object('done', coalesce(p->'total', '0'::jsonb),
+const progressDone = (timings?: Record<string, number>, meta?: { cause?: string; affectedRooms?: string[] }): SQL => sql`(select p || jsonb_build_object('done', coalesce(p->'total', '0'::jsonb),
     'rooms', coalesce((select jsonb_object_agg(k, to_jsonb('ready'::text)) from jsonb_object_keys(coalesce(p->'rooms', '{}'::jsonb)) k), '{}'::jsonb))
     ${timings ? sql`|| jsonb_build_object('timings', ${JSON.stringify(timings)}::jsonb)` : sql``}
+    ${meta?.cause ? sql`|| jsonb_build_object('cause', ${meta.cause}::text)` : sql``}
+    ${meta?.affectedRooms ? sql`|| jsonb_build_object('affected_rooms', ${JSON.stringify(meta.affectedRooms)}::jsonb)` : sql``}
   from (select coalesce(progress, '{}'::jsonb) as p) x)`;
 const union = (a: unknown, b: unknown): string[] => [...new Set([...jsonOf<string[]>(a ?? []), ...jsonOf<string[]>(b ?? [])])];
 
@@ -100,7 +107,8 @@ export async function openingEditsOf(jobId: string, drafts = false): Promise<Tri
  *  Старый воркер пересборок по тексту и правок не получает. У `listing`, `edit` и `reparse` база версии при claim — ТЕКУЩАЯ версия данных
  *  (поколение после `done`): текст приняли на v1, задание дошло до v3 — это не «устарело»; перевыпуск между постановкой `reparse` и claim —
  *  тоже не отказ (сверяет публикация). `reparse` получает ИСХОДНЫЙ текст объявления задания и точные байты версии `baseVersion`. */
-export async function claimRebuild(workerId: string, skills: RebuildSkills = false, dir = trialDir()): Promise<TrialRebuildClaimed | null> {
+/** `lane` (Z177 Д1): при включённом API воркер партнёров видит только пересборки заданий с `partner_id` (и только `edit`/`oblast`), воркер /try — только без него; API выключен — как раньше. */
+export async function claimRebuild(workerId: string, skills: RebuildSkills = false, dir = trialDir(), lane: Lane = "try"): Promise<TrialRebuildClaimed | null> {
   const listing = skills === true || (typeof skills === "object" && skills.listing === true);
   const edit = typeof skills === "object" && skills.edit === true;
   const reparse = edit && typeof skills === "object" && skills.reparse === true;
@@ -114,7 +122,7 @@ export async function claimRebuild(workerId: string, skills: RebuildSkills = fal
       base_version = case when r.kind in ('listing', 'edit', 'reparse') then (select j.bundle_version from trial_jobs j where j.id = r.job_id)
         else r.base_version end
     where r.id = (select x.id from trial_rebuilds x join trial_jobs j on j.id = x.job_id
-      where (x.status = 'queued' or (x.status = 'running' and x.lease_until < now())) and x.attempt < x.max_attempts and j.status = 'done'
+      where (x.status = 'queued' or (x.status = 'running' and x.lease_until < now())) and x.attempt < x.max_attempts and j.status = 'done'${rebuildLane(lane)}
         and (x.kind = 'furnish' or (x.kind = 'listing' and ${listing}) or (x.kind = 'edit' and ${edit} and (${fon} or not coalesce((x.progress->>'fon')::boolean, false))) or (x.kind = 'reparse' and ${reparse})
           or (x.kind = 'oblast' and ${oblast} and j.bundle_version = x.base_version))
       order by x.created_at, x.id for update of x skip locked limit 1)
@@ -123,6 +131,14 @@ export async function claimRebuild(workerId: string, skills: RebuildSkills = fal
       r.progress->>'source' as source,
       (select d.nomer from trial_dorabotki d where d.rebuild_id = r.id) as nomer, (select d.oblasti from trial_dorabotki d where d.rebuild_id = r.id) as oblasti`);
   if (!r) return null;
+  // Z177 Д-6: сотрудник или компания остановлены ПОСЛЕ постановки пересборки — не берём (пакет и резерв не трогаем, пересборка их и так не тратит)
+  const stop = await rebuildStopReason(r.job_id);
+  if (stop) {
+    await db().execute(sql`update trial_rebuilds set status = 'failed', error_code = 'stopped', error_detail = ${stop}, ${doneSet} where id = ${r.id}`);
+    rebuildEvent("rebuild.failed", { jobId: r.job_id, rebuildId: r.id, code: "stopped" });
+    return null;
+  }
+  rebuildEvent("rebuild.started", { jobId: r.job_id, rebuildId: r.id, kind: r.kind, attempt: r.attempt });
   // фоновый «Сохранить» (Ф8): воркер получает правки вместе с черновиками самые свежие на момент взятия («последний побеждает»); их подпись — в ход строки (по ней «Подтвердить» узнаёт, что версия уже собрана)
   const fonEdits = edit && r.kind === "edit" && r.fon ? await loadEdits(async <T>(s: SQL) => rows<T>(s), r.job_id, true) : null;
   if (fonEdits) {
@@ -185,7 +201,7 @@ type PublishOut = Published | "lease_lost" | "stale" | "result_unexpected";
  *  «Та же версия» — только если совпали ОБА хэша (страница и `result`): новый канон при тех же байтах страницы — всё равно новая версия.
  *  `map` (только `reparse`): снятые комнаты новыми id страницы (заменяют накопленные) и правки агента на новые номера комнат/проёмов. */
 export async function publishRebuild(
-  f: TrialRebuildLease & { jobId: string; timings?: Record<string, number> }, json: string, hash: string, dir = trialDir(),
+  f: TrialRebuildLease & { jobId: string; timings?: Record<string, number>; cause?: string; affectedRooms?: string[] }, json: string, hash: string, dir = trialDir(),
   pin = repinCurrentRelease, result?: NewResult, map?: TrialReparseMap,
 ): Promise<PublishOut> {
   const out = await db().transaction(async (tx): Promise<PublishOut> => {
@@ -213,7 +229,7 @@ export async function publishRebuild(
         ${same ? sql`` : sql`, result_version = ${next}, bundle_version = ${next}, bundle_hash = ${hash}`}
         ${result ? sql`, result = ${result.json}::jsonb, result_hash = ${result.hash}` : sql``} where id = ${cur.job_id}`);
     await tx.execute(sql`update trial_rebuilds set status = 'done', bundle_hash = ${hash}, result_version = ${next}, ${doneSet},
-        progress = ${progressDone(f.timings)} where id = ${f.id}`);
+        progress = ${progressDone(f.timings, f)} where id = ${f.id}`);
     if (map) {
       const dropped = await applyReparseMap(tx, cur.job_id, map);
       if (dropped.length) {
@@ -239,7 +255,11 @@ export async function publishRebuild(
     }
     return { version: next, repeated: same };
   });
-  if (out === "lease_lost" || out === "stale" || out === "result_unexpected") return out;
+  if (out === "lease_lost" || out === "stale" || out === "result_unexpected") {
+    if (out === "stale") rebuildEvent("rebuild.failed", { jobId: f.jobId, rebuildId: f.id, code: "stale" });
+    return out;
+  }
+  if (!out.repeated) rebuildEvent("rebuild.done", { jobId: f.jobId, rebuildId: f.id, version: out.version, cause: f.cause, affectedRooms: f.affectedRooms, durationMs: f.timings ? Math.round(Object.values(f.timings).reduce((a, b) => a + b, 0) * 1000) : undefined });
   if (!out.repeated) await pruneBundles(dir, f.jobId, out.version - KEEP_VERSIONS + 1).catch(() => undefined);
   // витрина — ТЕКУЩАЯ (T-20261112-92): пересборка агента после выкладки не оставляет новые данные на старой странице
   return { ...out, release: await pinAfterPublish(f.jobId, dir, pin) };
@@ -263,6 +283,10 @@ export async function failRebuild(f: TrialRebuildFailIn): Promise<"queued" | "fa
           error_detail = ${detail} where id = ${f.id}`
       : sql`update trial_rebuilds set status = 'failed', error_code = ${f.code === "waiting_capacity" ? "timeout" : f.code}, error_detail = ${detail}, ${doneSet}
           where id = ${f.id}`);
+    if (!requeue) rebuildEvent("rebuild.failed", { jobId: await jobOfRebuild(tx, f.id), rebuildId: f.id, code: rebuildErr(f.code) });
     return requeue ? "queued" : "failed";
   });
 }
+
+const jobOfRebuild = async (tx: { execute: (q: SQL) => Promise<unknown> }, id: string): Promise<string | undefined> =>
+  ((await tx.execute(sql`select job_id from trial_rebuilds where id = ${id}`)) as unknown as { job_id: string }[])[0]?.job_id;

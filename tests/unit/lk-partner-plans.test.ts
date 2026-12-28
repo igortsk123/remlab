@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_QUERY, LABEL_MAX, STATUS_LABEL, cleanLabel, daysWord, fmtCreated, fmtDate, fmtStamp, isFiltered, leftText, parseQuery, shortId, toParams } from "@/lib/lk/plans-view";
+import { DEFAULT_QUERY, FILTER_LABEL, LABEL_MAX, STATUS_LABEL, cleanLabel, daysWord, fmtCreated, fmtDate, fmtStamp, isFiltered, leftText, parseQuery, shortId, toParams } from "@/lib/lk/plans-view";
 
 // Экран «Задания» кабинета партнёра — чистые функции (T-20261223-lk-dizajn, правки 2 и 3 владельца, TG 5225): подписи, фильтры, «Ваш номер», срок тура словами.
 
 describe("«Номер задания» и подписи", () => {
   it("номер задания — первые 6 знаков нашего номера; слова статусов — по макету", () => {
     expect(shortId("a9F3k2Zq81LmPx0RtUvWyB")).toBe("a9F3k2");
-    expect(STATUS_LABEL).toMatchObject({ done: "Готово", running: "Читается", queued: "В очереди", failed: "Ошибка", expired: "Истёк срок", revoked: "Снято" });
+    expect(STATUS_LABEL).toMatchObject({ done: "Готово", running: "В работе", queued: "В очереди", failed: "Ошибка", expired: "Истёк срок", revoked: "Снято" });
+  });
+});
+
+describe("DEF-2812-006: одно слово на одно состояние в обоих кабинетах", () => {
+  it("«идёт чтение» везде «В работе»: кабинет партнёра (подпись и фильтр) и «Админ» совпадают", async () => {
+    const admin = await import("@/lib/admin/uploads-view");
+    expect(STATUS_LABEL.running).toBe("В работе");
+    expect(FILTER_LABEL.busy).toBe(STATUS_LABEL.running);
+    expect(admin.STATUS_LABEL.running).toBe(STATUS_LABEL.running);
+    for (const k of ["done", "queued", "failed", "cancelled", "expired"] as const) expect(admin.STATUS_LABEL[k]).toBe(STATUS_LABEL[k]);
   });
 });
 

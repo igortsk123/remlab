@@ -5,6 +5,8 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { iso, rows } from "@/lib/trial/sql";
 import { TOPUP_KINDS } from "@/lib/partner-api/limit";
+import { CONFIRMED_SQL } from "@/lib/trial/buyer-gate";
+import { authorOf } from "@/lib/admin/uploads-view";
 import { PER_PAGE, shortId, type PlanFilter, type PlanStatus, type PlansQuery } from "@/lib/lk/plans-view";
 
 export type PlanItem = {
@@ -25,6 +27,14 @@ export type PlanItem = {
   canExtend: boolean;
   /** Готовое и не снятое: «Чертёж» (SVG и JSON) открывается в кабинете (`/api/lk/plans/<id>/vector`). «Открыть тур» появится вместе с воротами тура для кабинета (Z124). */
   canVector: boolean;
+  /** Старое задание кабинета (до миграции зоны А, `trial_jobs.legacy`): правится только из сессии кабинета; ссылка покупателя и «Изменить номер» работают как прежде. */
+  legacy: boolean;
+  /** Кто создал задание (имя сотрудника, иначе телефон; у ключа компании — «Ключ компании»); null — автор неизвестен (старое задание). */
+  authorName: string | null;
+  /** Откуда создано: `lk` (кабинет), `try` (/try за входом), `api`; null — старое задание без канала. */
+  channel: "lk" | "try" | "api" | null;
+  /** Агент подтвердил планировку («Подтвердить планировку»): после этого покупателю открывается ссылка тура у ручных каналов. */
+  confirmed: boolean;
 };
 
 export type PlansResult = {
@@ -55,7 +65,8 @@ const FILTER_SQL: Record<PlanFilter, SQL | null> = {
 };
 
 type Raw = {
-  id: string; label: string | null; ref: string; created_at: string; status: PlanStatus; until: string | null; days_left: number | null;
+  id: string; label: string | null; ref: string; created_at: string; status: PlanStatus; until: string | null; days_left: number | null; legacy: boolean;
+  channel: string | null; staff_name: string | null; staff_phone: string | null; staff_id: string | null; confirmed: boolean;
 };
 
 function where(partnerId: string, q: PlansQuery, withFilter: boolean): SQL {
@@ -75,10 +86,11 @@ export async function listPlans(partnerId: string, q: PlansQuery, readOnly = fal
   const pages = Math.max(1, Math.ceil(n / PER_PAGE));
   const page = Math.min(q.page, pages);
   const [list, cnt, lim] = await Promise.all([
-    rows<Raw>(sql`select j.id, j.partner_label as label, coalesce(j.partner_ref, '') as ref, ${iso(sql`j.created_at`)} as created_at, ${STATUS} as status,
+    rows<Raw>(sql`select j.id, j.partner_label as label, coalesce(j.partner_ref, '') as ref, ${iso(sql`j.created_at`)} as created_at, ${STATUS} as status, j.legacy as legacy,
+        j.source_channel as channel, nullif(trim(coalesce(s.name, '')), '') as staff_name, s.phone as staff_phone, j.created_by_staff_id as staff_id, ${CONFIRMED_SQL} as confirmed,
         case when ${STATUS} in ('done', 'expired') then ${iso(sql`j.result_expires_at`)} end as until,
         case when ${STATUS} = 'done' then ceil(extract(epoch from (j.result_expires_at - now())) / 86400)::int end as days_left
-      from trial_jobs j ${w} order by j.created_at desc, j.id limit ${PER_PAGE} offset ${(page - 1) * PER_PAGE}`),
+      from trial_jobs j left join partner_staff s on s.id = j.created_by_staff_id ${w} order by j.created_at desc, j.id limit ${PER_PAGE} offset ${(page - 1) * PER_PAGE}`),
     rows<Record<PlanFilter, number>>(sql`select count(*)::int as "all",
         count(*) filter (where ${STATUS} = 'done')::int as "done",
         count(*) filter (where j.status in ('queued', 'running') and j.partner_revoked_at is null)::int as "busy",
@@ -100,6 +112,10 @@ export async function listPlans(partnerId: string, q: PlansQuery, readOnly = fal
     canRevoke: !readOnly && x.status === "done",
     canExtend: !readOnly && x.status === "done",
     canVector: x.status === "done",
+    legacy: x.legacy === true,
+    channel: x.channel === "lk" || x.channel === "try" || x.channel === "api" ? x.channel : null,
+    authorName: authorOf(x.channel === "api" ? "api" : x.channel === "try" ? "try" : null, { id: x.staff_id === null ? null : Number(x.staff_id), name: x.staff_name, phone: x.staff_phone }),
+    confirmed: x.confirmed === true,
   }));
   return {
     items,

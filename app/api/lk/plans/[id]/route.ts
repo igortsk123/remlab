@@ -1,10 +1,10 @@
 // Одно задание кабинета: PATCH `{ label }` — «Ваш номер» (пусто или null — вернуть номер из API); DELETE — «Снять публикацию» (только готовое).
 // Продление тура на 365 дней — соседняя ручка `extend/route.ts`.
-// Чужой Origin — 403; нет сессии — 401; чужое и несуществующее задание — одинаково 404; частота — 60 правок и 20 снятий за 10 минут на партнёра.
+// Чужой Origin — 403; нет сессии — 401; остановленная компания — 403 `company_stopped`; чужое и несуществующее задание — одинаково 404; частота — 60 правок и 20 снятий за 10 минут на партнёра.
 
 import { NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/http/origin";
-import { partnerOfRequest } from "@/lib/lk/auth";
+import { lkWriter } from "@/lib/lk/gate";
 import { revokePlan, setLabel } from "@/lib/lk/plans";
 import { cleanLabel } from "@/lib/lk/plans-view";
 import { checkLimits } from "@/lib/ratelimit";
@@ -16,8 +16,8 @@ const json = (body: unknown, status = 200, extra: Record<string, string> = {}): 
 
 async function gate(req: Request, key: string, limit: number): Promise<{ id: string } | Response> {
   if (foreignOrigin(req)) return json({ error: "forbidden" }, 403);
-  const p = await partnerOfRequest(req);
-  if (!p) return json({ error: "unauthorized" }, 401);
+  const p = await lkWriter(req);   // нет сессии — 401, остановленная компания — 403 company_stopped (Р2)
+  if (p instanceof Response) return p;
   const rate = await checkLimits({ paid: false, rules: [{ key: `${key}:${p.id}`, limit, windowSec: 600 }] });
   if (!rate.ok) return json({ error: "rate" }, 429, { "Retry-After": String(Math.max(1, rate.retryAfterSec ?? 60)) });
   return { id: p.id };

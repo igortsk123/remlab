@@ -12,6 +12,8 @@ import { randomToken } from "@/lib/token";
 import { readBundle } from "@/lib/trial/bundle";
 import { trialDir } from "@/lib/trial/config";
 import { logAccess, type Seen } from "@/lib/trial/access-log";
+import { CONFIRMED_SQL } from "@/lib/trial/buyer-gate";
+import { rows } from "@/lib/trial/sql";
 import { editKeyMatches } from "@/lib/trial/edit-key";
 import { pageRooms, roomByKey, roomsAtOpening, type PageRoom } from "@/lib/trial/plan-rooms";
 import { etaOf, stageEstimate } from "@/lib/trial/rebuild-eta";
@@ -85,6 +87,14 @@ export async function askConfirm(id: string, inp: TrialConfirmIn, dir = trialDir
     await tx.execute(sql`update trial_rebuilds set progress = ${JSON.stringify(progress)}::jsonb where id = ${rid}`);
     return { ok: true, repeated: false, rebuild: { id: rid, status: "queued" }, confirmed: counts };
   });
+}
+
+/** Z177: подтверждена ли планировка агентом (есть строка подтверждения в `trial_rebuilds`) — тот же признак, что открывает ворота покупателя (`CONFIRMED_SQL`).
+ *  Читают зона Б (статус «Ссылка покупателю» в «Заданиях») и зона З (воронка). Ни денег, ни резерва здесь нет: подтверждение и правки партнёрского задания
+ *  не пишут в `partner_limit_ledger` (расчёт ведёт только `settle.ts`). */
+export async function isConfirmed(id: string): Promise<boolean> {
+  const [r] = await rows<{ c: boolean }>(sql`select ${CONFIRMED_SQL} as c from trial_jobs j where j.id = ${id}`);
+  return Boolean(r?.c);
 }
 
 export { furnishedVersion };

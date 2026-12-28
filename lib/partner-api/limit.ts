@@ -60,17 +60,28 @@ export async function limitView(partnerId: string): Promise<LimitView | null> {
   return r ? { ...r, nextExpiry: await nextExpiry(partnerId) } : null;
 }
 
+// Колонка автора в журнале (миграция 096): проверяем один раз за жизнь процесса; нет — приём lk/try и продление с автором отказывают 503 not_migrated.
+let ledgerStaff: Promise<boolean> | null = null;
+export function hasLedgerStaff(): Promise<boolean> {
+  ledgerStaff ??= rows<{ n: number }>(sql`select count(*)::int as n from information_schema.columns where table_name = 'partner_limit_ledger' and column_name = 'staff_id'`)
+    .then((r) => (r[0]?.n ?? 0) === 1, () => false);
+  return ledgerStaff;
+}
+/** Только для тестов: забыть кэш. */
+export const resetLedgerStaff = (): void => { ledgerStaff = null; };
+
 export type Reserve = { ok: true; remaining: number; low: boolean } | { ok: false; error: "limit_exhausted" | "stopped" };
 
 /** Резерв одной генерации под задание — внутри транзакции приёма (`tx`), строка партнёра блокируется до конца транзакции. */
-export async function reserve(tx: Exec, partnerId: string, jobId: string): Promise<Reserve> {
+export async function reserve(tx: Exec, partnerId: string, jobId: string, staffId?: number | null): Promise<Reserve> {
   const [p] = await q<{ stopped: boolean }>(tx, sql`select stopped from partners where id = ${partnerId} for update`);
   if (!p || p.stopped) return { ok: false, error: "stopped" };
   await burnExpired(tx, partnerId);   // срок вышел — пакет сгорел новой строкой до проверки остатка
   const before = (await q<{ n: number }>(tx, BALANCE(partnerId)))[0]!.n;
   if (before < 1) return { ok: false, error: "limit_exhausted" };
   // из какого пакета списано (ближайшее сгорание первым) — ставит триггер журнала `partner_limit_ledger_srok` (084), правило одно на все записи
-  await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values (${partnerId}, 'reserve', -1, ${jobId})`);
+  if (staffId === undefined) await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values (${partnerId}, 'reserve', -1, ${jobId})`);
+  else await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id, staff_id) values (${partnerId}, 'reserve', -1, ${jobId}, ${staffId})`);   // автор: сотрудник или null (ключ API)
   const low = await lowEvents(tx, partnerId, jobId, before);
   return { ok: true, remaining: before - 1, low };
 }
@@ -80,7 +91,7 @@ export const EXTEND_REPLAY_SEC = 120;
 
 export type ExtendResult =
   | { ok: true; expiresAt: string; remaining: number; days: number; replayed?: true }
-  | { ok: false; error: "not_found" | "not_done" | "limit_exhausted" | "stopped" | "changed" };
+  | { ok: false; error: "not_found" | "not_done" | "limit_exhausted" | "stopped" | "changed" | "not_migrated" };
 
 /**
  * Продление тура на 365 дней (п. 3.4 договора; владелец 25.12, TG 5551): тур хранится 365 дней с готовности, ещё 365 — за 1 планировку из пакета.
@@ -90,8 +101,9 @@ export type ExtendResult =
  * Срок необязателен (Z130 №4, контракт API не меняется). Повтор без срока: тот же `idemKey` (заголовок `Idempotency-Key`) или, без ключа, продление этого же
  * тура за последние `EXTEND_REPLAY_SEC` секунд — не списывает вторую планировку, отдаёт текущий срок (`replayed`).
  */
-export async function extendTour(partnerId: string, jobId: string, expectedUntil?: string, idemKey?: string): Promise<ExtendResult> {
+export async function extendTour(partnerId: string, jobId: string, expectedUntil?: string, idemKey?: string, staffId?: number | null): Promise<ExtendResult> {
   const days = partnerTourDays();
+  if (staffId != null && !(await hasLedgerStaff())) return { ok: false, error: "not_migrated" };   // автор продления пишется в журнал (096); без колонки — отказ до списания
   return db().transaction(async (tx): Promise<ExtendResult> => {
     const [p] = await q<{ stopped: boolean }>(tx, sql`select stopped from partners where id = ${partnerId} for update`);
     if (!p) return { ok: false, error: "not_found" };
@@ -115,7 +127,9 @@ export async function extendTour(partnerId: string, jobId: string, expectedUntil
     await burnExpired(tx, partnerId);
     const before = (await q<{ n: number }>(tx, BALANCE(partnerId)))[0]!.n;
     if (before < 1) return { ok: false, error: "limit_exhausted" };
-    await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id, note, idem_key) values (${partnerId}, 'extend', -1, ${jobId}, ${`продление тура на ${days} дн.`}, ${idemKey ?? null})`);
+    const note = `продление тура на ${days} дн.`;
+    if (staffId != null) await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id, note, idem_key, staff_id) values (${partnerId}, 'extend', -1, ${jobId}, ${note}, ${idemKey ?? null}, ${staffId})`);
+    else await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id, note, idem_key) values (${partnerId}, 'extend', -1, ${jobId}, ${note}, ${idemKey ?? null})`);
     const [u] = await q<{ until: string }>(tx, sql`update trial_jobs set result_expires_at = result_expires_at + make_interval(days => ${days}::int),
         expires_at = coalesce(expires_at, result_expires_at) + make_interval(days => ${days}::int)
       where id = ${jobId} and partner_id = ${partnerId}

@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { PARTNER_API_ERRORS, PARTNER_API_KEY_REVOKED_MESSAGE, type PartnerApiError } from "@/contracts/partner-api";
 import { apiKeyHash, apiKeyKnown, apiKeyRevoked, bearerKey, partnerByApiKey, type ApiPartner } from "@/lib/partner-api/keys";
 import PREDELY from "@/lib/partner-api/predely.json";
-import { partnerApiOn } from "@/lib/partner-api/switch";
+import { partnerRoutesOn } from "@/lib/partner-api/switch";
 import { checkLimits, PRESETS, type Rule } from "@/lib/ratelimit";
 import { isRuEntry, limitResponse, rulesFor } from "@/lib/ratelimit/http";
 
@@ -33,7 +33,7 @@ export function partnerRules(h: Headers, key: string | null, env = process.env):
  *  считаем запрос в лимит частоты адреса (`partnerRules`, 600 за 10 минут: защита от перебора ключей) → 429/503, иначе 401 (без подсказки, что именно); отозванный ключ → 401 с фразой «ключ отозван»
  *  (код тот же `unauthorized`; Z130 r8: партнёр с отозванным ключом не должен искать ошибку в заголовке). */
 export async function partnerOf(req: Request, opts: { readStopped?: boolean } = {}): Promise<{ partner: ApiPartner } | { res: Response }> {
-  if (!partnerApiOn()) return { res: papiFail(404, "not_found") };
+  if (!partnerRoutesOn()) return { res: papiFail(404, "not_found") };
   const key = bearerKey(req.headers);
   const unknown = key ? keyMiss.has(key) : false;                                // этого выдуманного ключа в базе нет — только что проверяли, второй раз не ходим (Z130 №5)
   const partner = key && !unknown ? await partnerByApiKey(key, opts.readStopped === true) : null;
@@ -47,7 +47,10 @@ export async function partnerOf(req: Request, opts: { readStopped?: boolean } = 
   const lim = await checkLimits({ paid: false, rules: partnerRules(req.headers, key) });   // неверный/чужой ключ или без ключа: 600 за 10 минут с адреса (защита от перебора), Z139
   if (!lim.ok) return { res: limitResponse(lim) };
   const revoked = key && !unknown ? await apiKeyRevoked(key) : false;
-  if (key && !unknown && !revoked && !(await apiKeyKnown(key))) keyMiss.put(key);   // в таблице ключей нет вообще: запомнить (остановленный партнёр и отозванный ключ — настоящие, их не запоминаем)
+  const known = key && !unknown && !revoked ? await apiKeyKnown(key) : false;
+  if (key && !unknown && !revoked && !known) keyMiss.put(key);   // в таблице ключей нет вообще: запомнить (остановленный партнёр и отозванный ключ — настоящие, их не запоминаем)
+  // Р2 (28.12): ключ настоящий, компания остановлена, ручка — изменение (без readStopped) — 403 company_stopped, не 401. Выдуманный ключ сюда не доходит (known — false).
+  if (key && known && !opts.readStopped && (await partnerByApiKey(key, true))) return { res: papiFail(403, "company_stopped") };
   if (revoked) {                                                                  // отозван — своя фраза, код тот же (Z130 r8)
     return { res: papiJson({ error: "unauthorized", message: PARTNER_API_KEY_REVOKED_MESSAGE }, 401, { "WWW-Authenticate": "Bearer" }) };
   }

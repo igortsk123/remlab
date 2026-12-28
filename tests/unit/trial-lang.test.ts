@@ -22,15 +22,17 @@ describe("выбор языка", () => {
     expect(parseLang(undefined)).toBeNull();
   });
 
-  it("браузер: первый поддерживаемый по весу; неизвестный — язык рынка (EN)", () => {
+  it("браузер: первый поддерживаемый по весу; чужие языки — EN; языка нет — русский (DEF-2812-003)", () => {
     expect(langFromAccept("ru-RU,ru;q=0.9,en-US;q=0.8")).toBe("ru");
     expect(langFromAccept("en-GB,en;q=0.9,ru;q=0.8")).toBe("en");
     expect(langFromAccept("de-DE,ru;q=0.7,en;q=0.5")).toBe("ru");
     expect(langFromAccept("en;q=0.4,ru;q=0.8")).toBe("ru");
     expect(langFromAccept("de-DE,fr")).toBe("en");
     expect(langFromAccept("ru;q=0")).toBe("en");
-    expect(langFromAccept(null)).toBe("en");
-    expect(langFromAccept("")).toBe("en");
+    expect(langFromAccept(null)).toBe("ru");
+    expect(langFromAccept(undefined)).toBe("ru");
+    expect(langFromAccept("")).toBe("ru");
+    expect(langFromAccept("  ")).toBe("ru");
   });
 });
 

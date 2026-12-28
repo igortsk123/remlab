@@ -18,7 +18,7 @@ async function probaLimited(partnerId: string): Promise<Response | null> {
 }
 
 export async function GET(req: Request): Promise<Response> {
-  const who = await partnerOf(req);
+  const who = await partnerOf(req, { readStopped: true });   // Р2 (28.12): остановленная компания — чтение 200, изменение 403 company_stopped
   if ("res" in who) return who.res;
   const mb = Number(new URL(req.url).searchParams.get("mb"));
   if (!PROBA_SIZES_MB.includes(mb)) return papiFail(400, "bad_size");

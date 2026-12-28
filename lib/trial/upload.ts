@@ -15,7 +15,7 @@ import { LISTING_REQUIRED, listingFilled } from "@/lib/trial/listing-rule";
 import { HeicUnreadable, heicToJpeg, isHeic, readHead } from "@/lib/trial/heic";
 import { sniffMime, type TrialMime } from "@/lib/trial/storage";
 
-export type Staged = { partPath: string; mime: TrialMime; bytes: number; inputHash: string; listing: string | null; externalRef?: string; office?: string };
+export type Staged = { partPath: string; mime: TrialMime; bytes: number; inputHash: string; listing: string | null; externalRef?: string; office?: string; clientRef?: string };
 /** Приём от партнёра по ключу API (план partner-api-01 § «Ручки v1»): согласие — договором, а не галочкой; текст объявления необязателен;
  *  номер партнёра — поле `externalRef` (проверка вида — у ручки). Файл, лимиты и сигнатура — те же, что у человека. */
 export type UploadMode = { partner?: boolean };
@@ -117,7 +117,8 @@ export async function receiveUpload(req: Request, dir: string, id: string, mode:
     if (!mode.partner && !listingFilled(listing)) throw new Reject(400, LISTING_REQUIRED);   // текст обязателен (TG 2725): обход формы не пройдёт
     const fileSha = hash.digest("hex");
     const inputHash = createHash("sha256").update(`${fileSha}\n${listing}`).digest("hex");
-    const ref = mode.partner ? { externalRef: fields.get("externalRef") ?? "", office: (fields.get("office") ?? "").trim() } : {};
+    // `clientRef` — случайный номер одной отправки формы (кабинет и /try за входом, Z177): повтор клика = то же задание; вид проверяет приём (`prinyat.ts`)
+    const ref = mode.partner ? { externalRef: fields.get("externalRef") ?? "", office: (fields.get("office") ?? "").trim(), clientRef: fields.get("clientRef") ?? "" } : {};
     return { ok: true, partPath, mime, bytes: st.bytes, inputHash, listing: listing || null, ...ref };
   } catch (e) {
     st.dead = true;

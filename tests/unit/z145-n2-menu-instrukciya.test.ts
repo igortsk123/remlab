@@ -4,6 +4,7 @@ import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ADMIN_ITEMS, LK_ITEMS, lkItemsFor } from "@/components/lk/menu";
+import { permsOf } from "@/lib/access/roles";
 import { LK_DOCS_HREF, PUBLIC_DOCS_HREF } from "@/components/partner-docs/ApiDocs";
 
 (globalThis as { React?: unknown }).React = React;
@@ -28,8 +29,8 @@ describe("меню: документация API и инструкция", () =>
 
   it("кабинет партнёра: «Документация API» ведёт на страницу кабинета и видна и администратору, и бухгалтеру", () => {
     expect(LK_ITEMS.find((i) => i.label === "Документация API")?.href).toBe(LK_DOCS_HREF);
-    expect(lkItemsFor("admin").map((i) => i.label)).toContain("Документация API");
-    expect(lkItemsFor("accountant").map((i) => i.label)).toContain("Документация API");
+    expect(lkItemsFor(permsOf({ role: "admin", staffId: 1, canTry: false, canApi: false })).map((i) => i.label)).toContain("Документация API");
+    expect(lkItemsFor(permsOf({ role: "accountant", staffId: 2, canTry: false, canApi: false })).map((i) => i.label)).toContain("Документация API");
     expect(existsSync(path.join(ROOT, "app/lk/dokumentaciya/page.tsx"))).toBe(true);
     expect(existsSync(path.join(ROOT, "app/partner/api/page.tsx"))).toBe(true);
     expect(PUBLIC_DOCS_HREF).toBe("/partner/api");
@@ -60,7 +61,7 @@ describe("инструкция «Как завести партнёра»: на�
     ["Договор партнёра", "components/lk/PackageDialog.tsx"],
     ["Вход в кабинет", "components/lk/PartnersView.tsx"],
     ["Телефон для входа", "components/lk/AccessDialog.tsx"],
-    ["Выдать постоянный код", "components/lk/AccessDialog.tsx"],
+    ["Выдать код", "components/lk/AccessDialog.tsx"],
     ["Копировать", "components/lk/AccessDialog.tsx"],
     ["Получить код в Телеграме", "components/lk/LoginForm.tsx"],
     ["Войти постоянным кодом", "components/lk/LoginForm.tsx"],

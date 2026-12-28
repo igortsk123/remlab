@@ -143,7 +143,7 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
     expect(j.remaining).toBe(250 - 11);
   });
 
-  it("нет сессии, чужой cookie, остановленный партнёр — 401; два партнёра видят только своё", async () => {
+  it("нет сессии, чужой cookie — 401; остановленный партнёр читает (Р2); два партнёра видят только своё", async () => {
     const a = await make("Первый", 10);
     const b = await make("Второй", 100);
     await spend(a.id, 4);
@@ -152,7 +152,7 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
     expect(((await (await get(a.cookie)).json()) as { name: string; remaining: number })).toMatchObject({ name: "Первый", remaining: 6 });
     expect(((await (await get(b.cookie)).json()) as { name: string; remaining: number })).toMatchObject({ name: "Второй", remaining: 100 });
     await pg`update partners set stopped = true where id = ${a.id}`;
-    expect((await get(a.cookie)).status).toBe(401);
+    expect((await get(a.cookie)).status).toBe(200);   // Р2 (28.12): остановленная компания — чтение 200, изменение 403 company_stopped
   });
 
   it("«Пополнить»: 250 × 120 = 30 000 считает сервер и сразу выставляет счёт; админу — сообщение с номером и расчётом; на экране — открытый счёт", async () => {

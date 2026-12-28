@@ -40,7 +40,7 @@ const upload = (bytes: Uint8Array, cookie: string | null = owner()) =>
 
 async function partner(): Promise<string> {
   const id = `${P}${Date.now().toString(36)}${++n}`;
-  await pg`insert into partners (id, name, mode, email, legal_name, inn) values (${id}, ${"Этажи " + id}, 'live', ${id + "@x.test"}, 'ООО «Этажи»', '7202106387')`;
+  await pg`insert into partners (id, name, mode, email, legal_name, inn, contract_no, contract_date) values (${id}, ${"Этажи " + id}, 'live', ${id + "@x.test"}, 'ООО «Этажи»', '7202106387', 'ЭТ-3/26', '2026-12-20')`;
   return id;
 }
 const FORM = (partnerId: string, extra: Record<string, unknown> = {}) => ({ action: "create", partnerId, qty: 100, day: 10, firstMonth: "2027-02", invoiceEmail: "buh@x.test", ...extra });
@@ -114,9 +114,14 @@ describe.skipIf(!URL)("«Админ → Подписки» (real postgres)", () 
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ ok: true, firstInvoice: "2027-02-10", mailed: true });
     expect(mails.map((m) => m.to)).toEqual(["buh@x.test"]);
-    const o = (await (await get()).json()) as { subs: { partnerId: string; qty: number; edo: string; contract: string; status: string; confirmed: boolean; code: string }[]; partners: { id: string }[] };
+    const o = (await (await get()).json()) as { subs: { partnerId: string; qty: number; edo: string; contract: string; noContract: boolean; status: string; confirmed: boolean; code: string }[]; partners: { id: string }[] };
     const s = o.subs.find((x) => x.partnerId === id)!;
     expect(s).toMatchObject({ qty: 100, status: "active", confirmed: true, edo: "Диадок, 2AL-1", contract: "№ ЭТ-17 от 2027-01-12", code: `RL-${id}` });
+    expect(s.noContract).toBe(false);
+    await pg`update partners set contract_no = null, contract_date = null where id = ${id}`;   // номер сняли — в окне «Подписки» метка «договора нет» (Z179)
+    const o2 = (await (await get()).json()) as { subs: { partnerId: string; noContract: boolean }[] };
+    expect(o2.subs.find((x) => x.partnerId === id)!.noContract).toBe(true);
+    await pg`update partners set contract_no = 'ЭТ-17', contract_date = '2027-01-12' where id = ${id}`;
     expect(o.partners.some((x) => x.id === id)).toBe(true);
     expect(((await (await post(FORM(id))).json()) as { error: string }).error).toBe("exists");
     for (const bad of [{ qty: 0 }, { day: 31 }, { invoiceEmail: "нет" }, { firstMonth: "2020-01" }, { contractDate: "2027-01-12" }]) {

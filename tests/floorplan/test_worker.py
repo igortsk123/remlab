@@ -444,6 +444,20 @@ def test_partner_lane_claim_tolko_svoya_ochered(prod, mk, tmp_path, monkeypatch)
     monkeypatch.setenv('TRIAL_TOUR_WARM', '1')
     assert pe._tour_mod() is None                                                  # фото тура у партнёров нет и при включённых крючках
     monkeypatch.delenv('TRIAL_TOUR_WARM')
+    # Z177 Д1/Д3: допуск воркера партнёров к пересборкам и к фото — только по своим флагам, по умолчанию выкл
+    monkeypatch.setenv('TRIAL_PARTNER_REBUILDS', '1')
+    assert pe.rebuild_skills() == {'rebuilds': True, 'edit': True, 'fon': True}   # только edit/fon (и oblast при TRIAL_DORABOTKA); listing/reparse партнёру нет
+    pf = wk.Worker(wk.Cfg(base=tmp_path / 'pf', reader='scout', lane='partner', worker_id='papi-y'), api=object())
+    assert pf.rebuild_skills() == {}                                               # не путь Этажей — пересборок нет и при флаге
+    monkeypatch.delenv('TRIAL_PARTNER_REBUILDS')
+    assert pe.rebuild_skills() == {}
+    monkeypatch.setenv('TRIAL_TOUR_WARM', '1')
+    monkeypatch.setenv('TRIAL_PARTNER_FOTO', '1')
+    assert pe._tour_mod() is not None                                              # TRIAL_PARTNER_FOTO=1 + TRIAL_TOUR_WARM=1 — фото тура у воркера партнёров включены
+    assert te._tour_mod() is not None                                              # воркер /try — как был
+    monkeypatch.delenv('TRIAL_TOUR_WARM')
+    assert pe._tour_mod() is None                                                  # одного TRIAL_PARTNER_FOTO мало: машина фото греется только при TRIAL_TOUR_WARM=1
+    monkeypatch.delenv('TRIAL_PARTNER_FOTO')
     prod.add_job()
     w = mk(worker_id='papi-test', lane='partner')
     w.loop(max_iter=1)

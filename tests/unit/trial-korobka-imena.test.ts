@@ -88,7 +88,7 @@ describe("у каждой коробки в списке — «подходящ�
   it("оболочка получает подпись в данных списка и пишет её под названием", () => {
     expect(vid).toContain("nota: typeof trKorobkaNota === 'function' ? trKorobkaNota(it) : ''");
     expect(vid).toContain("tip: tipRu(rol)");
-    expect(obo).toContain("podpisPredmeta(L(x, 'tip'), hideShops() ? '' : x.shop, x.sht, x.nota)");
+    expect(obo).toContain("podpisPredmeta(L(x, 'tip'), hideShops() ? '' : x.shop, x.sht, x.nota ? t('netmodeli') : '')");
   });
 });
 

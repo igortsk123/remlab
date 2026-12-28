@@ -15,6 +15,7 @@ import { createHmac } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { safeEqual } from "@/lib/safe-equal";
 import { workerAuth } from "@/lib/trial/auth";
+import { tryLoginOn } from "@/lib/trial/agent-switch";
 import { editKeyMatches } from "@/lib/trial/edit-key";
 import { rows } from "@/lib/trial/sql";
 import { TOKEN_RE } from "@/lib/token";
@@ -34,6 +35,12 @@ export const CONFIRMED_SQL = sql`exists (select 1 from trial_rebuilds r where r.
 /** Задание партнёра API — без ключа агента: править и подтверждать некому (ключ случайный и никому не выдаётся), поэтому тур открыт всем, у кого есть ссылка;
  *  «живое ли задание» решает маршрут (`open-id.ts:openTourId`). */
 export async function tourAccess(id: string): Promise<TourAccess | undefined> {
+  if (tryLoginOn()) {
+    // Z177: редактируемое партнёрское задание (канал `lk`/`try`) — с настоящим ключом агента: ворота ждут «Подтвердить планировку»; `api` и без канала — без ключа
+    const [e] = await rows<{ edit_key_hash: string | null; confirmed: boolean }>(sql`select case when j.partner_id is not null and (coalesce(j.source_channel, '') not in ('lk', 'try') or coalesce(j.legacy, false)) then null
+        else j.edit_key_hash end as edit_key_hash, ${CONFIRMED_SQL} as confirmed from trial_jobs j where j.id = ${id}`);
+    return e ? { keyHash: e.edit_key_hash, confirmed: e.confirmed } : undefined;
+  }
   const [r] = await rows<{ edit_key_hash: string | null; confirmed: boolean }>(sql`select case when j.partner_id is not null then null else j.edit_key_hash end as edit_key_hash, ${CONFIRMED_SQL} as confirmed
       from trial_jobs j where j.id = ${id}`);
   return r ? { keyHash: r.edit_key_hash, confirmed: r.confirmed } : undefined;

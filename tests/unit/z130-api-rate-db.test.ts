@@ -104,7 +104,8 @@ describe.skipIf(!URL)("Z130 №5: предел частоты рабочего �
     const a = await partner(P + "e");
     expect((await call(a)).status).toBe(200);
     await pg`update partners set stopped = true where id = ${P + "e"}`;
-    expect((await call(a)).status).toBe(401);
+    expect((await call(a)).status).toBe(200);   // Р2 (28.12): остановленная компания — чтение 200, изменение 403 company_stopped (лимит — чтение)
+    expect(L.http.keyMiss.has(a)).toBe(false);
     await pg`update partners set stopped = false where id = ${P + "e"}`;
     expect((await call(a)).status).toBe(200);            // сразу, не через 30 с
     await pg`update partner_keys set active = false where partner_id = ${P + "e"}`;

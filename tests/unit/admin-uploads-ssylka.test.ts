@@ -62,8 +62,8 @@ describe("страница «Все загрузки»", () => {
 
   it("кнопка «Открыть» заменена на «Скопировать ссылку агента» в каждой строке; клик по строке ведёт в подробности", () => {
     expect(view).not.toMatch(/>\s*Открыть\s*</);
-    expect((view.match(/>\s*Скопировать ссылку агента\s*</g) ?? []).length).toBe(2); // ПК-таблица (от 1440, ниже — короче или значок) и карточка на телефоне
-    expect(view).toContain('min-[1440px]:inline">Скопировать ссылку агента<');
+    expect((view.match(/>\s*Скопировать ссылку агента\s*</g) ?? []).length).toBe(2); // ПК-таблица (подпись — от 1600; ниже — значок: в таблице теперь Автор и Канал) и карточка на телефоне
+    expect(view).toContain('min-[1600px]:inline">Скопировать ссылку агента<');
     expect(view).toMatch(/className="mt-2 flex flex-col gap-2"/); // на телефоне кнопки одна под другой, не за краем карточки
     expect(view).toContain("onAction={hrefFor ?");
     expect(view).toContain("router.push(hrefFor(u))");

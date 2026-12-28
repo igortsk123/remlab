@@ -9,7 +9,7 @@ import { CONFIRMED_SQL } from "@/lib/trial/buyer-gate";
 import { accessFor, accessLogOn, jobsByIp } from "@/lib/admin/uploads-access";
 import { auditInsert } from "@/lib/admin/audit";
 import { buildXlsx } from "@/lib/admin/xlsx";
-import { EXPORT_MAX, PER_PAGE, ACTIVATION_LABEL, FREE_PROBE, STATUS_LABEL, TEST_REF_RE, browserLabel, shortId, toParams, type Activation, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
+import { EXPORT_MAX, PER_PAGE, ACTIVATION_LABEL, CHANNEL_LABEL, FREE_PROBE, STATUS_LABEL, TEST_REF_RE, authorOf, browserLabel, isChannel, shortId, toParams, type Activation, type JobChannel, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
 
 export type UploadItem = {
   id: string;
@@ -26,6 +26,10 @@ export type UploadItem = {
   browser: string | null;
   confirmIp: string | null;
   confirmBrowser: string | null;
+  /** Z177: кто загрузил и каким путём; null — задание до миграции 095. `keyId` — номер ключа API (только у канала API). */
+  author: string | null;
+  channel: JobChannel | null;
+  keyId: string | null;
 };
 
 export type UploadStats = { n30: number; today: number; activated30: number; busy: number; queued: number; failed30: number };
@@ -67,12 +71,21 @@ async function where(q: UploadsQuery): Promise<SQL> {
   return c.length ? sql`where ${sql.join(c, sql` and `)}` : sql``;
 }
 
+/** Автор и канал задания (Z177, колонки 095): сотрудник — из `partner_staff`, остальное — из самого задания. Общий кусок для списка и карточки. */
+export const AUTHOR_COLS = sql`j.source_channel as channel, j.api_key_id as key_id, j.created_by_staff_id as staff_id, nullif(trim(coalesce(s.name, '')), '') as staff_name, s.phone as staff_phone`;
+export const AUTHOR_JOIN = sql`left join partner_staff s on s.id = j.created_by_staff_id`;
+export type AuthorRaw = { channel: string | null; key_id: string | null; staff_id: string | null; staff_name: string | null; staff_phone: string | null };
+export function authorFields(r: AuthorRaw): { author: string | null; channel: JobChannel | null; keyId: string | null } {
+  const channel = isChannel(r.channel) ? r.channel : null;
+  return { author: authorOf(channel, { id: r.staff_id === null ? null : Number(r.staff_id), name: r.staff_name, phone: r.staff_phone }), channel, keyId: channel === "api" ? r.key_id : null };
+}
+
 const SELECT = sql`select j.id, ${iso(sql`j.created_at`)} as created_at, j.partner_id, p.name as partner_name, (coalesce(p.mode, '') = 'test' or j.is_test or coalesce(j.partner_ref, '') ~* ${TEST_REF_RE}) as is_test, j.status,
     case when j.edit_key_hash is null then 'open' when ${CONFIRMED_SQL} then 'yes' else 'no' end as activation,
-    ${iso(ACTIVATED_AT)} as activated_at
-  from trial_jobs j left join partners p on p.id = j.partner_id`;
+    ${iso(ACTIVATED_AT)} as activated_at, ${AUTHOR_COLS}
+  from trial_jobs j left join partners p on p.id = j.partner_id ${AUTHOR_JOIN}`;
 
-type Raw = { id: string; created_at: string; partner_id: string | null; partner_name: string | null; is_test: boolean; status: UploadStatus; activation: Activation; activated_at: string | null };
+type Raw = { id: string; created_at: string; partner_id: string | null; partner_name: string | null; is_test: boolean; status: UploadStatus; activation: Activation; activated_at: string | null } & AuthorRaw;
 
 async function fetchRows(w: SQL, tail: SQL): Promise<UploadItem[]> {
   const r = await rows<Raw>(sql`${SELECT} ${w} order by j.created_at desc, j.id ${tail}`);
@@ -93,6 +106,7 @@ async function fetchRows(w: SQL, tail: SQL): Promise<UploadItem[]> {
       browser: browserLabel(a?.uploadUa),
       confirmIp: a?.confirmIp ?? null,
       confirmBrowser: browserLabel(a?.confirmUa),
+      ...authorFields(x),
     };
   });
 }
@@ -128,10 +142,13 @@ export async function exportUploads(q: UploadsQuery, actor: string): Promise<{ x
   const items = await fetchRows(w, sql`limit ${EXPORT_MAX}`);
   const xlsx = buildXlsx({
     sheet: "Загрузки",
-    head: ["Дата", "Партнёр", "Тест", "Номер", "Статус", "Ссылка покупателя", "Когда активирована", "IP загрузки", "Браузер загрузки", "IP подтверждения", "Браузер подтверждения"],
+    head: ["Дата", "Партнёр", "Автор", "Канал", "ID ключа", "Тест", "Номер", "Статус", "Ссылка покупателя", "Когда активирована", "IP загрузки", "Браузер загрузки", "IP подтверждения", "Браузер подтверждения"],
     rows: items.map((i) => [
       new Date(i.createdAt),
       i.partnerName ?? FREE_PROBE,
+      i.author,
+      i.channel ? CHANNEL_LABEL[i.channel] : null,
+      i.keyId,
       i.isTest ? "тест" : "",
       i.short,
       STATUS_LABEL[i.status],

@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 APP = ROOT / "app"
-STRAZHI = {"admin": ("isAdminRequest(", "isAdmin("), "lk": ("partnerOfRequest(", "gate(")}
+STRAZHI = {"admin": ("isAdminRequest(", "isAdmin("), "lk": ("partnerOfRequest(", "gate(", "requirePerm(", "actorFromRequest(", "lkWriter(")}
 PUBLICHNYE = {  # путь ручки → почему без входа
     "api/lk/login/route.ts": "вход по телефону: шлёт код, частота по адресу и номеру",
     "api/lk/login/verify/route.ts": "проверка кода входа: выдаёт cookie, частота по адресу",

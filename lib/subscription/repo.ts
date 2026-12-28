@@ -8,7 +8,8 @@ import { rows } from "@/lib/trial/sql";
 import { sendLeadEmail } from "@/lib/leads/mailer";
 import { MAX_SIZE, num } from "@/lib/admin/partners-view";
 import { uslugaName } from "@/lib/lk/limit-view";
-import { osnovanieDogovora } from "@/lib/lk/limit";
+import { NO_CONTRACT, dogovorOf } from "@/lib/partner/dogovor";
+import { ADMIN_TG_CHAT, ADMIN_TG_TOKEN, tgSend } from "@/lib/leads/tg";
 import { checkBuyer, type Buyer, type BuyerError } from "@/lib/lk/buyer";
 import { addDays, addMonths, invoiceDate, moscowToday, monthOf, shiftBusinessDays, validDate } from "@/lib/subscription/calendar";
 import { subPrice } from "@/lib/subscription/price";
@@ -65,7 +66,7 @@ export type RequestIn = {
   source: Source; staffId?: number | null; buyer?: { name?: unknown; inn?: unknown; kpp?: unknown } | null;
   contractNo?: unknown; contractDate?: unknown; now?: Date;
 };
-export type SubError = "not_found" | "bad_qty" | "bad_day" | "bad_month" | "bad_email" | "bad_edo" | "first_in_past" | "exists" | "buyer_required" | "bad_contract" | BuyerError;
+export type SubError = "not_found" | "bad_qty" | "bad_day" | "bad_month" | "bad_email" | "bad_edo" | "first_in_past" | "exists" | "buyer_required" | "bad_contract" | typeof NO_CONTRACT | BuyerError;
 
 const cleanEdo = (v: unknown): string | null | undefined => {
   if (v == null || v === "") return null;
@@ -100,12 +101,16 @@ export async function requestSubscription(i: RequestIn): Promise<{ ok: true; id:
     if (!b.ok) return { ok: false, error: b.error };
     buyer = b.buyer;
   }
-  const cno = typeof i.contractNo === "string" ? i.contractNo.trim() : "";
-  const cdate = typeof i.contractDate === "string" ? i.contractDate.trim() : "";
+  // номер договора партнёр в кабинете не пишет (Z179, ❓19): из заявки кабинета он игнорируется; вносит админ или разбор подписанного договора
+  const cno = i.source !== "cabinet" && typeof i.contractNo === "string" ? i.contractNo.trim() : "";
+  const cdate = i.source !== "cabinet" && typeof i.contractDate === "string" ? i.contractDate.trim() : "";
   if ((cno && (cno.length > 40 || /[\u0000-\u001f<>]/.test(cno))) || (cdate && !validDate(cdate)) || (cdate && !cno)) return { ok: false, error: "bad_contract" };
   return db().transaction(async (tx) => {
-    const [p] = await q<{ legal_name: string | null; inn: string | null }>(tx, sql`select legal_name, inn from partners where id = ${i.partnerId} for update`);
+    const [p] = await q<{ legal_name: string | null; inn: string | null; contract_no: string | null; contract_date: string | null }>(tx,
+      sql`select legal_name, inn, contract_no, to_char(contract_date, 'YYYY-MM-DD') as contract_date from partners where id = ${i.partnerId} for update`);
     if (!p) return { ok: false as const, error: "not_found" as const };
+    // Подписка — только по договору (Z179, ❓467): правило одно, `lib/partner/dogovor.ts`; номер из письма админа (cno) считается до записи
+    if (!(cno ? dogovorOf(cno, cdate || null) : dogovorOf(p.contract_no, p.contract_date))) return { ok: false as const, error: NO_CONTRACT };
     if (!buyer && !(p.legal_name && p.inn)) return { ok: false as const, error: "buyer_required" as const };
     const [live] = await q<{ n: number }>(tx, sql`select count(*)::int as n from partner_subscriptions where partner_id = ${i.partnerId} and status = 'active'`);
     if (live!.n > 0) return { ok: false as const, error: "exists" as const };
@@ -179,7 +184,7 @@ export type Buyerish = { name: string; inn: string; kpp: string | null };
 type Issued = { id: number; subscriptionId: number; partnerName: string; email: string; invoiceNo: string; invoiceDate: string; qty: number; sumKop: number; advanceKop: number; purpose: string; credited: boolean };
 
 /** Счёт подписки на месяц `month` (транзакция вызывающего держит строку подписки). null — не пора, уже выставлен, отменена или нет данных покупателя. */
-async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<Issued | "no_buyer" | null> {
+async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<Issued | "no_buyer" | typeof NO_CONTRACT | null> {
   const changes = await q<Change>(tx, sql`select ${CH_COLS} from partner_subscription_changes where subscription_id = ${s.id}`);
   const p = paramsFor(s, changes, month);
   if (p.cancelled || month < s.first_month) return null;
@@ -189,6 +194,9 @@ async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<I
   const [pt] = await q<{ name: string; legal_name: string | null; inn: string | null; kpp: string | null; contract_no: string | null; contract_date: string | null }>(tx,
     sql`select name, legal_name, inn, kpp, contract_no, to_char(contract_date, 'YYYY-MM-DD') as contract_date from partners where id = ${s.partner_id}`);
   if (!pt || !pt.legal_name || !pt.inn) return "no_buyer";
+  // Месячный счёт без договора не выписываем (Z179, ❓20): ничего не пишем — как только номер внесут, ближайший запуск выпишет; админу — ❗ (см. runSubscriptions)
+  const dogovor = dogovorOf(pt.contract_no, pt.contract_date);
+  if (!dogovor) return NO_CONTRACT;
   const { unit, sum } = subPrice(p.qty);
   const grossKop = sum * 100;
   const [adv] = await q<{ n: string }>(tx, sql`select coalesce(sum(amount_kop), 0)::text as n from partner_advance where partner_id = ${s.partner_id}`);
@@ -199,7 +207,7 @@ async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<I
   const poryadkovyj = nastrojkiScheta().nomer.nachalo - 1 + seq!.n;
   const nomer = nomerScheta(poryadkovyj, today);
   const purpose = paymentPurpose({ invoiceNo: nomer, invoiceDate: today, contractNo: pt.contract_no, contractDate: pt.contract_date, partnerId: s.partner_id, qty: p.qty });
-  const osnovanie = osnovanieDogovora(pt.contract_no, pt.contract_date);
+  const osnovanie = dogovor.osnovanie;
   const usluga = uslugaName(p.qty);   // одно название на разовый счёт, счёт подписки и УПД (usloviya.json)
   const pdf = await schetPartneru({
     poryadkovyj, data: today,
@@ -207,7 +215,7 @@ async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<I
     pozicii: advanceKop > 0
       ? [{ nazvanie: `${usluga}: ${p.qty} шт. по ${unit} ₽, за вычетом аванса ${num(advanceKop / 100)} ₽`, kolvo: 1, ed: "усл", cena: sumKop / 100 }]
       : [{ nazvanie: usluga, kolvo: p.qty, ed: "шт", cena: unit }],
-    ...(osnovanie ? { osnovanie } : {}),   // тот же текст и формат даты, что у разового счёта («Договор № 12 от 25 декабря 2026 г.»)
+    osnovanie,   // тот же текст и формат даты, что у разового счёта («Договор № 12 от 25 декабря 2026 г.»)
     usloviya: [`Подписка ${subNumber(s.id)}. Оплатить в течение ${SUB_TERMS.payBusinessDays} рабочих дней.`, `Назначение платежа: ${purpose}`, `Код партнёра: ${rlCode(s.partner_id)}`],
   });
   const [row] = await q<{ id: string }>(tx, sql`insert into partner_sub_invoices (subscription_id, partner_id, month, qty, unit_rub, gross_kop, advance_kop, sum_kop, invoice_no, invoice_date, purpose, invoice_pdf)
@@ -223,14 +231,21 @@ async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<I
   return { id, subscriptionId: s.id, partnerName: pt.name, email: p.email, invoiceNo: nomer, invoiceDate: today, qty: p.qty, sumKop, advanceKop, purpose, credited };
 }
 
-export type RunResult = { cancelled: number; issued: number; noBuyer: number; mailed: number; mailFailed: number };
+/** ❗ про подписки без договора — раз в сутки (Москва, 9:00–9:09; таймер зовёт раз в 10 минут), а не каждые 10 минут. */
+const alertWindow = (now: Date): boolean => {
+  const t = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  return t.startsWith("09:0");
+};
+
+export type RunResult = { cancelled: number; issued: number; noBuyer: number; noContract: number; mailed: number; mailFailed: number };
 
 /** Суточный запуск (таймер сигналов): отмены, вступившие в силу; счета тем, у кого сегодня число (или оно было в выходной); повтор писем. Повторный запуск в тот же день второй счёт не создаёт. */
-export async function runSubscriptions(o: { now?: Date; send?: Mailer } = {}): Promise<RunResult> {
+export async function runSubscriptions(o: { now?: Date; send?: Mailer; alert?: boolean; notify?: (text: string) => unknown } = {}): Promise<RunResult> {
   const now = o.now ?? new Date();
   const today = moscowToday(now);
   const send = o.send ?? sendLeadEmail;
-  const r: RunResult = { cancelled: 0, issued: 0, noBuyer: 0, mailed: 0, mailFailed: 0 };
+  const r: RunResult = { cancelled: 0, issued: 0, noBuyer: 0, noContract: 0, mailed: 0, mailFailed: 0 };
+  const noContract = new Set<string>();
   const cancelled = await rows<{ id: string }>(sql`update partner_subscriptions s set status = 'cancelled', cancelled_from = c.fm
     from (select subscription_id, min(from_month) as fm from partner_subscription_changes where cancel group by 1) c
     where s.id = c.subscription_id and s.status = 'active' and c.fm <= ${monthOf(today)}::date returning s.id`);
@@ -243,8 +258,15 @@ export async function runSubscriptions(o: { now?: Date; send?: Mailer } = {}): P
         return s && s.status === "active" ? issueOne(tx, s, month, today) : null;
       });
       if (got === "no_buyer") r.noBuyer++;
+      else if (got === NO_CONTRACT) { r.noContract++; noContract.add(sub.partner_id); }
       else if (got) r.issued++;
     }
+  }
+  // ❗ админу: у этих партнёров подписка есть, а договора нет — счёт не выписан (раз в сутки, без повтора каждые 10 минут)
+  if (noContract.size > 0 && (o.alert ?? alertWindow(now))) {
+    const names = await rows<{ name: string }>(sql`select name from partners where id in (${sql.join([...noContract].map((id) => sql`${id}`), sql`, `)}) order by name`);
+    const text = `❗ Подписка без договора — месячный счёт не выписан: ${names.map((x) => x.name).join(", ")}.\nВнесите номер договора: «Админ → Партнёры → Пакет» или «Договор…» в карточке партнёра — счёт выпишется при ближайшем запуске.`;
+    await Promise.resolve((o.notify ?? ((t: string) => tgSend(ADMIN_TG_TOKEN(), ADMIN_TG_CHAT(), t)))(text)).catch(() => undefined);
   }
   // письма со счетами: новые и не дошедшие в течение 3 суток
   const due = await rows<{ id: string; sid: string; name: string; invoice_no: string; invoice_date: string; qty: number; sum_kop: string; advance_kop: string; purpose: string; email: string }>(sql`

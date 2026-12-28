@@ -16,18 +16,22 @@ import { ExtendDialog, LabelDialog, RevokeDialog } from "@/components/lk/PlanDia
 import { UploadPlanDialog, VectorDialog, type VectorTarget } from "@/components/lk/PlanUploadDialogs";
 import { Pill, type Color } from "@/components/lk/upload-bits";
 import { num } from "@/lib/admin/partners-view";
-import type { PlanItem, PlansResult } from "@/lib/lk/plans";
-import { DEFAULT_QUERY, FILTERS, FILTER_LABEL, STATUS_LABEL, fmtCreated, fmtDate, isFiltered, leftText, toParams, type PlanStatus, type PlansQuery } from "@/lib/lk/plans-view";
+import type { Perm } from "@/lib/access/roles";
+import type { PlanItem as PlanItemBase, PlansResult as PlansResultBase } from "@/lib/lk/plans";
+import { DEFAULT_QUERY, FILTERS, FILTER_LABEL, STATUS_LABEL, authorText, canUploadHere, channelText, editorHref, fmtCreated, fmtDate, isFiltered, leftText, rowActions, showWho, toParams, type PlanStatus, type PlanWho, type PlansQuery } from "@/lib/lk/plans-view";
+
+type PlanItem = PlanItemBase & PlanWho;
+type PlansResult = Omit<PlansResultBase, "items"> & { items: PlanItem[] };
 
 const COLOR: Record<PlanStatus, Color> = { done: "success", running: "warning", queued: "gray", failed: "error", cancelled: "gray", expired: "warning", revoked: "gray" };
 
-function Tour({ p, wrap = false }: { p: PlanItem; wrap?: boolean }) {
+function Tour({ p, wrap = false, left: alignLeft = false }: { p: PlanItem; wrap?: boolean; left?: boolean }) {
   if (!p.tourUntil) return <span className="text-tertiary">—</span>;
   const left = leftText(p.daysLeft) ?? (p.status === "expired" ? "срок вышел" : null);
   // Телефон (wrap): дата, под ней серым «осталось …», без точки; ПК: одна строка «дата · осталось …» (whitespace-nowrap).
   if (wrap) {
     return (
-      <span className="flex flex-col items-end tabular-nums" title={left ?? undefined}>
+      <span className={`flex flex-col tabular-nums ${alignLeft ? "items-start" : "items-end"}`} title={left ?? undefined}>
         <span className="whitespace-nowrap text-primary">{fmtDate(p.tourUntil)}</span>
         {left && <span className="whitespace-nowrap font-normal text-tertiary">{left}</span>}
       </span>
@@ -54,7 +58,7 @@ function Banner() {
   );
 }
 
-export function PlansView() {
+export function PlansView({ perms }: { perms: readonly Perm[] }) {
   const [query, setQuery] = useState<PlansQuery>(DEFAULT_QUERY);
   const [text, setText] = useState("");
   const [data, setData] = useState<PlansResult | null>(null);
@@ -67,6 +71,7 @@ export function PlansView() {
   const [upload, setUpload] = useState(false);
   const [vector, setVector] = useState<VectorTarget | null>(null);
   const seq = useRef(0);
+  const who = showWho(perms);
 
   const load = useCallback(async (q: PlansQuery) => {
     const my = ++seq.current;
@@ -116,7 +121,7 @@ export function PlansView() {
   const headerUp = (
     <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
       {title}
-      <Button size="md" color="primary" iconLeading={Plus} className="w-full md:w-auto" onPress={() => setUpload(true)}>Загрузить планировку</Button>
+      {data && canUploadHere(perms, data.readOnly) && <Button size="md" color="primary" iconLeading={Plus} className="w-full md:w-auto" onPress={() => setUpload(true)}>Загрузить планировку</Button>}
     </div>
   );
   const openVector = (p: PlanItem) => setVector({ id: p.id, short: p.short, yourNumber: p.yourNumber });
@@ -223,29 +228,45 @@ export function PlansView() {
                   <Table.Header>
                     <Table.Head id="short" isRowHeader label="Номер задания" />
                     <Table.Head id="mine" label="Ваш номер" className="px-3" />
+                    {who && <Table.Head id="author" label="Автор" className="px-3" />}
+                    {who && <Table.Head id="channel" label="Канал" className="px-3" />}
                     <Table.Head id="at" label="Создано" className="px-3" />
                     <Table.Head id="status" label="Статус" className="px-3" />
                     <Table.Head id="tour" label="Тур действует до" className="px-3" />
                     <Table.Head id="act" label="" className="px-3" />
                   </Table.Header>
                   <Table.Body items={data.items}>
-                    {(p) => (
+                    {(p) => {
+                      const a = rowActions(perms, p, data.readOnly);
+                      return (
                       <Table.Row id={p.id}>
                         <Table.Cell className="whitespace-nowrap font-semibold text-primary">{p.short}</Table.Cell>
                         <Table.Cell className="px-3 text-secondary">{p.yourNumber || "—"}</Table.Cell>
+                        {who && <Table.Cell className="px-3 text-secondary">{authorText(p) ?? "—"}</Table.Cell>}
+                        {who && <Table.Cell className="whitespace-nowrap px-3 text-secondary">{channelText(p.channel) ?? "—"}</Table.Cell>}
                         <Table.Cell className="whitespace-nowrap px-3 text-tertiary">{fmtCreated(p.createdAt)}</Table.Cell>
                         <Table.Cell className="px-3"><Pill color={COLOR[p.status]}>{STATUS_LABEL[p.status]}</Pill></Table.Cell>
-                        <Table.Cell className="px-3"><Tour p={p} /></Table.Cell>
-                        <Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
-                          <span className="inline-flex gap-4">
-                            {p.canVector && <Button size="sm" color="primary" onPress={() => openVector(p)} aria-label={`Чертёж ${p.short}`}>Чертёж</Button>}
-                            {!data.readOnly && <Button size="sm" color="link-color" onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить</Button>}
-                            {p.canExtend && <Button size="sm" color="link-color" onPress={() => setExtend(p)} aria-label={`Продлить тур ${p.short} на 365 дней`}>Продлить тур</Button>}
-                            {p.canRevoke && <Button size="sm" color="link-color" onPress={() => setRevoke(p)} aria-label={`Снять публикацию ${p.short}`}>Снять</Button>}
+                        <Table.Cell className="px-3"><Tour p={p} wrap={who} left={who} /></Table.Cell>
+                        <Table.Cell className="min-w-[200px] px-3 pr-4 text-right">
+                          <span className="inline-flex flex-col items-end gap-1">
+                            {(p.canVector || a.editor) && (
+                              <span className="inline-flex items-center justify-end gap-2">
+                                {p.canVector && <Button size="sm" color="primary" onPress={() => openVector(p)} aria-label={`Чертёж ${p.short}`}>Чертёж</Button>}
+                                {a.editor && <Button size="sm" color="secondary" href={editorHref(p.id)} aria-label={`Открыть редактор ${p.short}`}>Редактор</Button>}
+                              </span>
+                            )}
+                            {(a.label || a.extend || a.revoke) && (
+                              <span className="inline-flex items-center justify-end gap-x-3">
+                                {a.label && <Button size="sm" color="link-color" onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить</Button>}
+                                {a.extend && <Button size="sm" color="link-color" onPress={() => setExtend(p)} aria-label={`Продлить тур ${p.short} на 365 дней`}>Продлить</Button>}
+                                {a.revoke && <Button size="sm" color="link-color" onPress={() => setRevoke(p)} aria-label={`Снять публикацию ${p.short}`}>Снять</Button>}
+                              </span>
+                            )}
                           </span>
                         </Table.Cell>
                       </Table.Row>
-                    )}
+                      );
+                    }}
                   </Table.Body>
                 </Table>
                 <p className="px-5 pt-3 text-sm text-tertiary">{`Показано ${num(from)}–${num(from + data.items.length - 1)} из ${num(data.total)}`}</p>
@@ -262,13 +283,17 @@ export function PlansView() {
         {/* Телефон: карточки */}
         <div className="mt-4 flex flex-col gap-4 md:hidden">
           {none && <div className="rounded-xl bg-primary ring-1 ring-inset ring-primary">{empty}</div>}
-          {data.items.map((p) => (
+          {data.items.map((p) => {
+            const a = rowActions(perms, p, data.readOnly);
+            return (
             <section key={p.id} aria-label={`Задание ${p.short}`} className="card flex flex-col gap-2">
               <div className="flex items-center justify-between gap-3">
                 <div role="heading" aria-level={2} className="text-md font-semibold text-primary">{p.short}</div>
                 <Pill color={COLOR[p.status]}>{STATUS_LABEL[p.status]}</Pill>
               </div>
               <Row k="Ваш номер" v={p.yourNumber || "—"} />
+              {who && <Row k="Автор" v={authorText(p) ?? "—"} />}
+              {who && <Row k="Канал" v={channelText(p.channel) ?? "—"} />}
               <Row k="Создано" v={fmtCreated(p.createdAt)} />
               <div className="flex items-start justify-between gap-3 text-sm">
                 <span className="shrink-0 text-tertiary">Тур до</span>
@@ -276,12 +301,14 @@ export function PlansView() {
               </div>
               <div className="mt-2 flex flex-col gap-2">
                 {p.canVector && <Button size="md" color="primary" className="w-full" onPress={() => openVector(p)}>Чертёж</Button>}
-                {!data.readOnly && <Button size="md" color="secondary" className="w-full" onPress={() => setRename(p)}>Изменить номер</Button>}
-                {p.canExtend && <Button size="md" color="secondary" className="w-full" onPress={() => setExtend(p)}>Продлить тур на 365 дней</Button>}
-                {p.canRevoke && <Button size="md" color="secondary" className="w-full" onPress={() => setRevoke(p)}>Снять публикацию</Button>}
+                {a.editor && <Button size="md" color="secondary" className="w-full" href={editorHref(p.id)}>Открыть редактор</Button>}
+                {a.label && <Button size="md" color="secondary" className="w-full" onPress={() => setRename(p)}>Изменить номер</Button>}
+                {a.extend && <Button size="md" color="secondary" className="w-full" onPress={() => setExtend(p)}>Продлить тур на 365 дней</Button>}
+                {a.revoke && <Button size="md" color="secondary" className="w-full" onPress={() => setRevoke(p)}>Снять публикацию</Button>}
               </div>
             </section>
-          ))}
+            );
+          })}
           {data.pages > 1 && <PaginationPageMinimalCenter page={data.page} total={data.pages} onPageChange={(p) => setQuery((q) => ({ ...q, page: p }))} />}
           {!none && <p className="text-center text-sm text-tertiary">{`Показано ${num(from)}–${num(from + data.items.length - 1)} из ${num(data.total)}`}</p>}
         </div>

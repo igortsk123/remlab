@@ -34,6 +34,13 @@ export function verifyLkToken(token: string | null | undefined, now: number, env
   return Number(m[2]) > now ? Number(m[1]) : null;
 }
 
+/** То же, что `verifyLkToken`, плюс когда вход открыт (мс): по нему `auth.ts` гасит входы, открытые до отзыва постоянного кода (Z177, `sessions_after`). */
+export function verifyLkSession(token: string | null | undefined, now: number, env: NodeJS.ProcessEnv = process.env): { staffId: number; issuedAt: number } | null {
+  const staffId = verifyLkToken(token, now, env);
+  if (staffId === null) return null;
+  return { staffId, issuedAt: Number(token!.split(".")[1]) - LK_TTL_MS };
+}
+
 /** Значение cookie `lk_partner` из заголовка `Cookie` запроса. */
 export function lkCookieFromHeader(header: string | null): string | null {
   if (!header) return null;

@@ -4,6 +4,7 @@
 // Частота с одного адреса: 30 попыток за 10 минут. Чужой Origin — 403.
 
 import { NextResponse } from "next/server";
+import { safeNext } from "@/lib/lk/next";
 import { foreignOrigin } from "@/lib/http/origin";
 import { adminPhones, verifyAdminCode } from "@/lib/admin/login";
 import { adminSetCookie, signAdminToken } from "@/lib/admin/session";
@@ -22,7 +23,7 @@ export async function POST(req: Request): Promise<Response> {
   if (foreignOrigin(req)) return NextResponse.json({ error: "forbidden" }, { status: 403, headers: H });
   const lim = await checkLimits({ paid: false, rules: [{ key: `lk-verify:ip:${clientIp(req.headers)}`, limit: 30, windowSec: 600 }] });
   if (!lim.ok) return NextResponse.json({ error: "rate", retryAfterSec: lim.retryAfterSec }, { status: 429, headers: { ...H, "Retry-After": String(lim.retryAfterSec) } });
-  const b = (await req.json().catch(() => null)) as { phone?: unknown; code?: unknown; kind?: unknown } | null;
+  const b = (await req.json().catch(() => null)) as { phone?: unknown; code?: unknown; kind?: unknown; next?: unknown } | null;
   const kind = b?.kind === "perm" ? "perm" : b?.kind === "tg" ? "tg" : null;
   if (!kind) return NextResponse.json({ error: "bad" }, { status: 400, headers: H });
   const ip = clientIp(req.headers);
@@ -43,5 +44,5 @@ export async function POST(req: Request): Promise<Response> {
   const cookie = signLkToken(r.staffId, Date.now());
   if (!cookie) return NextResponse.json({ error: "server" }, { status: 500, headers: H });
   await markLogin(r.staffId);   // «последний вход» в списке сотрудников компании (Z139)
-  return NextResponse.json({ ok: true, next: "/lk/limit" }, { headers: { ...H, "Set-Cookie": lkSetCookie(cookie) } });
+  return NextResponse.json({ ok: true, next: safeNext(b?.next) ?? "/lk/limit" }, { headers: { ...H, "Set-Cookie": lkSetCookie(cookie) } });
 }

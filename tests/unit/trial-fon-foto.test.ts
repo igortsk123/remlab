@@ -13,18 +13,20 @@ describe("фото сразу: выключатель и правила", () => 
   it("в файле выключатель ВКЛ и потолки null — без потолка (владелец TG 6356), три комнаты, окно пульса 120 с", () => {
     const file = JSON.parse(readFileSync("tools/floorplan/etazhi/rules/fon-try.json", "utf8")) as Record<string, unknown>;
     expect(file.foto_srazu).toBe(true);
-    expect(fonFotoOn("etazhi")).toBe(true);
-    expect(fonFotoOn("legacy")).toBe(false);          // путь не Этажей — по-прежнему не работает
-    expect(AUTO_RULES).toMatchObject({ fon_tour_cap_rub: null, fon_daily_cap_rub: null, fon_max_rooms: 3, fon_pulse_s: 120 });
-    expect(fonRules()).toMatchObject({ tour_cap_rub: Number.POSITIVE_INFINITY, daily_cap_rub: Number.POSITIVE_INFINITY, max_rooms: 3 });
+    expect(fonFotoOn("etazhi")).toBe(false);          // Z177: очередь сайта — запасной путь, в файле `ochered_sajta: 0` (основной — Salad у воркера); с 1 ниже — работает как раньше
+    expect(fonFotoOn("etazhi", file, { ochered_sajta: 1 })).toBe(true);
+    expect(fonFotoOn("legacy", file, { ochered_sajta: 1 })).toBe(false);          // путь не Этажей — по-прежнему не работает
+    expect(AUTO_RULES).toMatchObject({ fon_tour_cap_rub: null, fon_daily_cap_rub: null, fon_max_rooms: null, fon_all_kinds: true, fon_pulse_s: 120 });   // Z177: все пригодные комнаты, лимит 3 снят
+    expect(fonRules()).toMatchObject({ tour_cap_rub: Number.POSITIVE_INFINITY, daily_cap_rub: Number.POSITIVE_INFINITY, max_rooms: Number.POSITIVE_INFINITY, all_kinds: true });
     expect(AUTO_RULES).toMatchObject({ tour_cap_rub: 50, daily_cap_rub: 500 });   // потолки обычного пути не тронуты
     expect(pulseWindowS()).toBe(120);
   });
   it("включён только при `true` в файле И пути Этажей; прочее — выкл", () => {
-    expect(fonFotoOn("etazhi", { foto_srazu: true })).toBe(true);
-    expect(fonFotoOn("legacy", { foto_srazu: true })).toBe(false);
-    for (const v of [false, "true", 1, null, undefined]) expect(fonFotoOn("etazhi", { foto_srazu: v })).toBe(false);
-    expect(fonFotoOn("etazhi", {})).toBe(false);
+    const Q = { ochered_sajta: 1 };                    // очередь сайта включена (Z177: запасной путь за выключателем)
+    expect(fonFotoOn("etazhi", { foto_srazu: true }, Q)).toBe(true);
+    expect(fonFotoOn("legacy", { foto_srazu: true }, Q)).toBe(false);
+    for (const v of [false, "true", 1, null, undefined]) expect(fonFotoOn("etazhi", { foto_srazu: v }, Q)).toBe(false);
+    expect(fonFotoOn("etazhi", {}, Q)).toBe(false);
   });
   it("правила постановки: свои потолки и число комнат поверх обычных; кривое или отрицательное — 0 (тратить нельзя); комнат не больше, чем у подтверждения", () => {
     const r = fonRules({ ...AUTO_RULES, fon_tour_cap_rub: 20, fon_daily_cap_rub: 300, fon_max_rooms: 3 });

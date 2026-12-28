@@ -167,6 +167,28 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect((await enter(phone, code, "tg")).status).toBe(401);   // одноразовый
   });
 
+  it("Z177-Б: вход с `next` ведёт на свой путь (/try, /try/<id>/open, /lk/…); чужой адрес и петля — «домой» /lk/limit", async () => {
+    const chat = newChat();
+    const phone = newPhone();
+    await partner(P + "nx", "Сайт «Возврат»", phone);
+    await share(phone, chat);
+    const goNext = async (next: unknown): Promise<unknown> => {
+      expect((await ask(phone)).status).toBe(200);
+      const r = await post(L.verify, "https://x.test/api/lk/login/verify", { phone, code: codeSentTo(chat), kind: "tg", next }, {}, ip());
+      expect(r.status).toBe(200);
+      return ((await r.json()) as { next: string }).next;
+    };
+    expect(await goNext("/try")).toBe("/try");
+    await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;   // код в бота — не чаще раза в минуту
+    expect(await goNext("/try/abc123/open")).toBe("/try/abc123/open");
+    await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
+    expect(await goNext("https://evil.example/try")).toBe("/lk/limit");
+    await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
+    expect(await goNext("//evil.example")).toBe("/lk/limit");
+    await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
+    expect(await goNext("/lk/vhod")).toBe("/lk/limit");
+  });
+
   it("новый код гасит прежний; просроченный (больше 10 минут) не входит", async () => {
     const phone = newPhone();
     const chat = newChat();
@@ -355,14 +377,14 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect((await pg`select last_login_at from partner_staff where phone = ${phone}`)[0]!.last_login_at).not.toBeNull();
   });
 
-  it("остановленный партнёр входит только читать (ручки действий — 401), выключенный сотрудник не входит; вошедший вылетает сразу", async () => {
+  it("остановленный партнёр входит и читает (Р2: чтение 200, изменения 403), выключенный сотрудник не входит; вошедший вылетает сразу", async () => {
     const phone = newPhone();
     await partner(P + "g", "Стоп", phone);
     const code = ((await L.access.issueAccessCode(P + "g", "t")) as { code: string }).code;
     const cookie = cookieOf(await enter(phone, code, "perm"))!;
     expect((await whoami(cookie)).status).toBe(200);
     await pg`update partners set stopped = true where id = ${P + "g"}`;
-    expect((await whoami(cookie)).status).toBe(401);                     // «кто вошёл» — ручка действий: остановленному закрыта
+    expect((await whoami(cookie)).status).toBe(200);   // Р2 (28.12): остановленная компания — чтение 200, изменение 403 company_stopped
     expect((await enter(phone, code, "perm")).status).toBe(200);        // но войти и смотреть готовое он может (Z134, ❓2)
     await pg`update partners set stopped = false where id = ${P + "g"}`;
     await pg`update partner_staff set active = false where phone = ${phone}`;
@@ -443,5 +465,42 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect((await enter(next, code.code, "perm")).status).toBe(401);
     expect(await L.access.setAccessPhone(id, "5", "t")).toEqual({ ok: false, error: "bad_phone" });
     expect(await L.access.setAccessPhone("lklg-net", next, "t")).toEqual({ ok: false, error: "not_found" });
+  });
+
+  it("Z177-Б: «Админ → Вход в кабинет» — постоянный код ЛЮБОМУ сотруднику и отзыв; список «у кого код»; чужой, без телефона и остановленный — отказ", async () => {
+    const phone = newPhone();
+    const made = await L.pkg.createPartner({ name: "Агентство lklg", email: "", size: 10, lowMail: false, vid: "test", phone: pretty(phone) }, "t");
+    const id = (made as { id: string }).id;
+    const other = await L.pkg.createPartner({ name: "Чужая lklg", email: "", size: 10, lowMail: false, vid: "test", phone: pretty(newPhone()) }, "t");
+    const otherId = (other as { id: string }).id;
+    const agentPhone = newPhone();
+    const [ag] = await pg`insert into partner_staff (partner_id, phone, name, role, can_try) values (${id}, ${agentPhone}, 'Иван Агентов', 'agent', true) returning id`;
+    const [nop] = await pg`insert into partner_staff (partner_id, phone, name, role) values (${id}, null, 'Без телефона', 'accountant') returning id`;
+    const [off] = await pg`insert into partner_staff (partner_id, phone, name, role, active) values (${id}, ${newPhone()}, 'Остановленный', 'accountant', false) returning id`;
+    const [alien] = await pg`insert into partner_staff (partner_id, phone, name, role) values (${otherId}, ${newPhone()}, 'Чужой', 'accountant') returning id`;
+    const agentId = Number(ag!.id);
+
+    const info0 = (await L.access.accessInfo(id)) as { ok: true; staff: { id: number; role: string; roleLabel: string; hasCode: boolean; codeAt: string | null }[] };
+    expect(info0.staff.map((x) => [x.role, x.hasCode])).toEqual(expect.arrayContaining([["agent", false], ["accountant", false]]));
+    expect(info0.staff.find((x) => x.id === agentId)).toMatchObject({ roleLabel: "Агент", hasCode: false, codeAt: null });
+
+    const got = (await L.access.issueAccessCode(id, "t", agentId)) as { ok: true; code: string };
+    expect(got.ok).toBe(true);
+    expect((await enter(agentPhone, got.code, "perm")).status).toBe(200);            // агент входит своим постоянным кодом
+    const info1 = (await L.access.accessInfo(id)) as { ok: true; staff: { id: number; hasCode: boolean; codeAt: string | null }[] };
+    expect(info1.staff.find((x) => x.id === agentId)).toMatchObject({ hasCode: true });
+    expect(info1.staff.find((x) => x.id === agentId)!.codeAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+
+    expect(await L.access.issueAccessCode(id, "t", Number(alien!.id))).toEqual({ ok: false, error: "bad_staff" });   // сотрудник другой компании
+    expect(await L.access.issueAccessCode(id, "t", Number(nop!.id))).toEqual({ ok: false, error: "no_phone" });
+    expect(await L.access.issueAccessCode(id, "t", Number(off!.id))).toEqual({ ok: false, error: "inactive" });
+    expect(await L.access.issueAccessCode(id, "t", Number.NaN)).toEqual({ ok: false, error: "bad_staff" });
+
+    expect(await L.access.revokeAccessCode(otherId, agentId, "t")).toEqual({ ok: false, error: "bad_staff" });   // чужую компанию не трогаем
+    expect(await L.access.revokeAccessCode(id, agentId, "t")).toEqual({ ok: true, had: true });
+    expect((await enter(agentPhone, got.code, "perm")).status).toBe(401);            // код больше не подходит
+    expect(await L.access.revokeAccessCode(id, agentId, "t")).toEqual({ ok: true, had: false });   // повторный отзыв — не ошибка
+    const [log] = await pg`select count(*)::int as n from admin_audit_log where action in ('partner.code', 'partner.code_revoke') and partner_id = ${id}`;
+    expect(Number(log!.n)).toBe(3);                                                  // выдача + два отзыва записаны
   });
 });

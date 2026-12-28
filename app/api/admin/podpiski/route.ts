@@ -41,7 +41,7 @@ export async function POST(req: Request): Promise<Response> {
           partnerId: str(b.partnerId), qty: b.qty, day: b.day, firstMonth: b.firstMonth, invoiceEmail: b.invoiceEmail, edoOperator: b.edoOperator, edoId: b.edoId,
           source: "email", buyer: b.name || b.inn ? { name: b.name, inn: b.inn, kpp: b.kpp } : null, contractNo: b.contractNo, contractDate: b.contractDate,
         });
-        if (!r.ok) return json({ error: r.error }, r.error === "not_found" ? 404 : 400);
+        if (!r.ok) return json({ error: r.error }, r.error === "not_found" ? 404 : r.error === "no_contract" ? 409 : 400);
         const c = await confirmSubscription(r.id);
         return c.ok ? json({ ok: true, id: r.id, firstInvoice: c.firstInvoice, mailed: c.mailed }) : serverError();
       }

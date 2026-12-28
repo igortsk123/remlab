@@ -4,6 +4,7 @@ import { guard } from "@/lib/ratelimit/http";
 import { fail, parseBody, trialJson } from "@/lib/trial/http";
 import { askOpeningEdit } from "@/lib/trial/repo-opening-edit";
 import { openTrialId } from "@/lib/trial/open-id";
+import { editorGate } from "@/lib/trial/editor-gate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,6 +22,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (limited) return limited;
   const { id } = await ctx.params;
   if (!(await openTrialId(id))) return fail(404, "not_found");
+  const denied = await editorGate(req, id);                         // Z177: права сотрудника при каждом обращении (TRY_LOGIN=1; иначе ничего)
+  if (denied) return denied;
   const body = await parseBody(req, trialOpeningEditIn, 16 * 1024);
   if (body instanceof Response) return body;
   const r = await askOpeningEdit(id, body);

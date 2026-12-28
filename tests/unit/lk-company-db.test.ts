@@ -198,11 +198,12 @@ describe.skipIf(!URL)("кабинет партнёра: «Компания» —
     expect((await staffOf(a.id)).filter((s) => s.active && s.role === "admin")).toHaveLength(1);
   });
 
-  it("остановленный партнёр: кабинет закрыт целиком, раздел «Компания» тоже", async () => {
+  it("остановленный партнёр (Р2): «Компания» читается, сотрудника не добавить — 403 company_stopped", async () => {
     const a = await make();
     await pg`update partners set stopped = true where id = ${a.id}`;
-    expect((await getCo(a.cookie)).status).toBe(401);
-    expect((await addSt(a.cookie, { phone: "+7 913 000-00-09", role: "admin" })).status).toBe(401);
+    expect((await getCo(a.cookie)).status).toBe(200);   // Р2 (28.12): остановленная компания — чтение 200, изменение 403 company_stopped
+    const r = await addSt(a.cookie, { phone: "+7 913 000-00-09", role: "admin" });   // Р2 (сборка c2, 28.12): изменение остановленной компании — 403 company_stopped
+    expect([r.status, ((await r.json()) as { error?: string }).error]).toEqual([403, "company_stopped"]);
   });
 
   it("«последний вход»: отметка времени пишется при входе и видна в списке", async () => {

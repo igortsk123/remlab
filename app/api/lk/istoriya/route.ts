@@ -3,7 +3,7 @@
 // Кто и откуда сделал строку (`who`, `basis`) партнёру не отдаётся.
 
 import { NextResponse } from "next/server";
-import { partnerOfRequest } from "@/lib/lk/auth";
+import { gate } from "@/lib/lk/gate";
 import { ledgerOf } from "@/lib/lk/ledger";
 import { PAGE_MAX, ledgerCsv, parseLedgerQuery } from "@/lib/lk/ledger-view";
 
@@ -11,8 +11,9 @@ export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store" };
 
 export async function GET(req: Request): Promise<Response> {
-  const p = await partnerOfRequest(req);
-  if (!p) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: NO_STORE });
+  const g = await gate(req, "lk-istoriya", 120, { perm: "finance.view", readStopped: true });   // Р2: остановленная компания читает; a6 C15: деньги — только с правом finance.view (агенту нет)
+  if (g instanceof Response) return g;
+  const p = { id: g.id };
   const url = new URL(req.url);
   const q = parseLedgerQuery(url.searchParams);
   if (url.searchParams.get("format") === "csv") {

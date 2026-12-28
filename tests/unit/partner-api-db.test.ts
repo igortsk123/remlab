@@ -124,7 +124,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     delete process.env.PARTNER_API;
   });
 
-  it("ключ: нет / чужого вида / отозван / без права api / партнёр остановлен → 401; задание не создаётся, файл не остаётся", async () => {
+  it("ключ: нет / чужого вида / отозван / без права api / партнёр остановлен → 401 (остановленный — 403 company_stopped, Р2); задание не создаётся, файл не остаётся", async () => {
     const key = await partner("p-one");
     const msg = async (r: Response) => ((await r.json()) as { error: string; message: string });
     const NEED = "нужен ключ API: заголовок Authorization: Bearer <ключ>";
@@ -134,7 +134,9 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await pg`insert into partner_keys (key_hash, partner_id) values (${report.hash}, 'p-one')`;    // старый ключ отчёта: scopes = {report}
     expect((await post(report.key, "r1")).status).toBe(401);
     await pg`update partners set stopped = true where id = 'p-one'`;
-    expect(await msg(await post(key, "r1"))).toEqual({ error: "unauthorized", message: NEED });    // остановленный — без подробностей
+    const stp = await post(key, "r1");
+    expect(stp.status).toBe(403);                                                                    // Р2 (директор 28.12): ключ верный, компания остановлена — отказ изменению, не «не вошёл»
+    expect((await msg(stp)).error).toBe("company_stopped");
     await pg`update partners set stopped = false where id = 'p-one'`;
     await pg`update partner_keys set active = false where partner_id = 'p-one'`;
     const r = await post(key, "r1");
@@ -1053,7 +1055,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect((await limit(key)).remaining).toBe(8);                                                    // и планировка не зарезервирована
   });
 
-  it("остановленный партнёр (Z134, договор: готовое хранится 365 дней): статус и чертёж ГОТОВОЙ планировки читаются; лимит и новый приём — 401; отозванный ключ — 401", async () => {
+  it("остановленный партнёр (Z134, договор: готовое хранится 365 дней): статус и чертёж ГОТОВОЙ планировки читаются; лимит читается (200), новый приём — 403 company_stopped (Р2); отозванный ключ — 401", async () => {
     const key = await partner("p-b1", 5);
     const id = ((await (await post(key, "b1")).json()) as { id: string }).id;
     const c = await L.repo.claim("papi-b1", "partner");
@@ -1065,8 +1067,8 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect([st.status, ((await st.json()) as { status: string }).status]).toEqual([200, "ready"]);     // готовое видно до срока
     expect((await L.vec.GET(new Request("http://app/x", authed), { params: Promise.resolve({ id }) })).status).toBe(200);
     expect((await L.vec.GET(new Request("http://app/x?format=svg", authed), { params: Promise.resolve({ id }) })).status).toBe(200);
-    expect((await L.lim.GET(new Request("http://app/x", authed))).status).toBe(401);                  // закрыто: лимит и новый приём
-    expect((await post(key, "b2")).status).toBe(401);
+    expect((await L.lim.GET(new Request("http://app/x", authed))).status).toBe(200);                  // Р2: остановленная читает и остаток; закрыт только новый приём (403 ниже)
+    expect((await post(key, "b2")).status).toBe(403);                                                 // Р2: новый приём остановленной — 403 company_stopped
     await pg`update partner_keys set active = false where partner_id = 'p-b1'`;                         // отозванный ключ не читает и у остановленного
     expect((await get(key, id)).status).toBe(401);
   });

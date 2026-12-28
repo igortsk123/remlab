@@ -106,7 +106,8 @@ function Form({ d, mode, onDone, onCancel }: { d: SubView; mode: "new" | "edit";
   );
 }
 
-export function PodpiskaView() {
+/** `readOnly` — компания остановлена (Р2): подписка видна, оформить, изменить и отменить нельзя. */
+export function PodpiskaView({ readOnly = false }: { readOnly?: boolean } = {}) {
   const [d, setD] = useState<SubView | null>(null);
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -165,7 +166,8 @@ export function PodpiskaView() {
       {note && <p role="status" className="rounded-lg bg-secondary px-4 py-3 text-sm font-medium text-primary">{note}</p>}
 
       <section className="card flex flex-col gap-4" aria-label="Подписка">
-        {!live && !editing && (
+        {!live && !editing && readOnly && <p className="note" role="status" data-testid="lk-readonly">Работа с вашей компанией остановлена: оформить подписку нельзя.</p>}
+        {!live && !editing && !readOnly && (
           <>
             <p className="text-sm text-tertiary">
               Подписка не обязывает платить: неоплаченный счёт ничего не меняет, планировки зачисляются только после оплаты. Отменить можно в любой момент.
@@ -178,7 +180,7 @@ export function PodpiskaView() {
           <>
             <div className="flex flex-col gap-1">
               <div className="text-md font-semibold text-primary">Подписка {s.number}{s.confirmed_at ? "" : " (ждёт подтверждения)"}</div>
-              <p className="text-sm text-tertiary">Действует. Отменить или изменить можно ниже.</p>
+              <p className="text-sm text-tertiary">{readOnly ? "Действует. Компания остановлена — менять нельзя." : "Действует. Отменить или изменить можно ниже."}</p>
             </div>
             <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
               <div><dt className="text-tertiary">Пакет в месяц</dt><dd className="font-semibold text-primary">{num(s.qty)} × {s.unit}&nbsp;₽ = {rub(s.sum)}</dd></div>
@@ -194,12 +196,12 @@ export function PodpiskaView() {
                 ))}
               </ul>
             )}
-            <div className="flex flex-col gap-3 sm:flex-row">
+            {!readOnly && <div className="flex flex-col gap-3 sm:flex-row">
               <Button size="md" color="secondary" onPress={() => { setNote(null); setEditing(true); }} isDisabled={busy}>Изменить</Button>
               <Button size="md" color="secondary-destructive" isLoading={busy} onPress={() => { if (window.confirm("Отменить подписку? Новые счета выставляться не будут, оплаченные пакеты сохранятся.")) void patch({ cancel: true }, (j) => `Заявка принята: счета перестанут выставляться с ${ruDate(j.effectiveDate ?? "")}.`); }}>
                 Отменить подписку
               </Button>
-            </div>
+            </div>}
           </>
         )}
         {live && editing && (

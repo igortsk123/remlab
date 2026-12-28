@@ -10,9 +10,11 @@ import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
 import { Input } from "@/components/base/input/input";
 import { Dropdown } from "@/components/base/dropdown/dropdown";
+import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { ROLE_LABEL, STAFF_NAME_MAX, type Company, type StaffRole } from "@/lib/lk/company-view";
+import { NewKeyDialog, ShownDialog, call, type KeyOwner, type Shown } from "@/components/lk/KeyDialogs";
 import type { CompanyData, StaffItem } from "@/lib/lk/company";
 import { fmtStamp } from "@/lib/lk/plans-view";
 
@@ -31,6 +33,8 @@ const ERRORS: Record<string, string> = {
   self: "Себя остановить нельзя — попросите другого администратора.",
   last_admin: "Это последний администратор: сначала назначьте другого.",
   forbidden_role: "Раздел «Компания» — только для администратора.",
+  forbidden_perm: "Это действие вам не разрешено.",
+  company_stopped: "Работа с вашей компанией остановлена: изменения недоступны.",
   rate: "Слишком часто. Подождите немного.",
   server: "Не получилось. Попробуйте ещё раз.",
 };
@@ -55,6 +59,8 @@ export function CompanyView() {
   const [denied, setDenied] = useState(false);
   const [edit, setEdit] = useState(false);
   const [add, setAdd] = useState(false);
+  const [keyFor, setKeyFor] = useState<KeyOwner | null>(null);
+  const [shown, setShown] = useState<Shown | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -157,15 +163,22 @@ export function CompanyView() {
         </div>
         <ul className="flex flex-col divide-y divide-secondary rounded-lg border border-secondary">
           {data.staff.map((s) => (
-            <StaffRow key={s.id} s={s} me={s.id === data.meId} onChanged={(d, t) => done(d, t)} onError={(e) => setNote({ ok: false, text: ERRORS[e] ?? ERRORS.server! })} active={active} />
+            <StaffRow key={s.id} s={s} me={s.id === data.meId} onChanged={(d, t) => done(d, t)} onError={(e) => setNote({ ok: false, text: ERRORS[e] ?? ERRORS.server! })} onNote={(text) => setNote({ ok: true, text })} onKey={() => setKeyFor({ id: s.id, name: s.name ?? s.phone ?? "агент" })} active={active} />
           ))}
         </ul>
         <p className="text-sm text-tertiary">
-          <b className="font-semibold text-secondary">Администратор</b> — всё, включая ключи и сотрудников. <b className="font-semibold text-secondary">Бухгалтер</b> — только счета и историю.
+          <b className="font-semibold text-secondary">Администратор</b> — всё, включая ключи и сотрудников. <b className="font-semibold text-secondary">Бухгалтер</b> — только счета и историю. <b className="font-semibold text-secondary">Агент</b> — загружает планировки и видит только свои задания; денег и ключей компании не видит.
         </p>
       </section>
 
       <EditDialog open={edit} company={c} onClose={() => setEdit(false)} onSaved={(d) => { setEdit(false); done(d, "Реквизиты сохранены."); }} />
+      <NewKeyDialog
+        open={keyFor !== null}
+        staff={keyFor}
+        onClose={() => setKeyFor(null)}
+        onCreated={(key) => { setKeyFor(null); setShown({ kind: "key", value: key }); }}
+      />
+      <ShownDialog shown={shown} onClose={() => setShown(null)} />
       <AddDialog open={add} onClose={() => setAdd(false)} onAdded={(d) => { setAdd(false); done(d, "Сотрудник добавлен: он войдёт по своему номеру."); }} />
     </div>
   );
@@ -180,12 +193,20 @@ function Fact({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
   );
 }
 
-function StaffRow({ s, me, active, onChanged, onError }: { s: StaffItem; me: boolean; active: number; onChanged: (d: Data, text: string) => void; onError: (e: string) => void }) {
-  const other: StaffRole = s.role === "admin" ? "accountant" : "admin";
+/** Что агенту разрешено — одной строкой под именем. */
+const agentCan = (s: StaffItem): string => (s.canTry || s.canApi ? [s.canTry && "загрузка на сайте и в кабинете", s.canApi && "API личным ключом"].filter(Boolean).join(", ") : "загрузка выключена");
+
+function StaffRow({ s, me, active, onChanged, onError, onNote, onKey }: { s: StaffItem; me: boolean; active: number; onChanged: (d: Data, text: string) => void; onError: (e: string) => void; onNote: (text: string) => void; onKey: () => void }) {
+  const others = (["admin", "accountant", "agent"] as const).filter((r) => r !== s.role);
   async function act(body: Record<string, unknown>, text: string) {
     const r = await send(`/api/lk/staff/${s.id}`, body);
     if ("data" in r) onChanged(r.data, text);
     else onError(r.error);
+  }
+  async function revokeCode() {
+    const r = await call<{ had: boolean }>(`/api/lk/staff/${s.id}/code`, { method: "POST" });
+    if (!r.ok) onError(r.error);
+    else onNote(r.data.had ? "Постоянный код отозван: прежние входы закрыты, вход кодом из бота остаётся." : "Постоянного кода у сотрудника не было.");
   }
   return (
     <li className="flex items-center justify-between gap-3 p-4">
@@ -198,13 +219,22 @@ function StaffRow({ s, me, active, onChanged, onError }: { s: StaffItem; me: boo
         <p className="mt-0.5 text-sm text-tertiary">
           {s.name ? `${s.phone ?? ""} · ` : ""}{ROLE_LABEL[s.role]}
           {s.active && s.lastLogin ? ` · вход ${fmtStamp(s.lastLogin)}` : ""}
+          {s.role === "agent" && <span className="block">{agentCan(s)}</span>}
         </p>
       </div>
       <Dropdown.Root>
         <Dropdown.DotsButton className="flex size-11 items-center justify-center md:size-8" />
-        <Dropdown.Popover className="w-64" placement="bottom end">
+        <Dropdown.Popover className="w-72" placement="bottom end">
           <Dropdown.Menu aria-label={`Действия: ${s.name ?? s.phone ?? "сотрудник"}`}>
-            {s.active && <Dropdown.Item onAction={() => void act({ role: other }, `Роль изменена: ${ROLE_LABEL[other]}.`)}>Сменить роль на «{ROLE_LABEL[other]}»</Dropdown.Item>}
+            {s.active && others.map((r) => <Dropdown.Item key={r} onAction={() => void act({ role: r }, `Роль изменена: ${ROLE_LABEL[r]}.`)}>Сменить роль на «{ROLE_LABEL[r]}»</Dropdown.Item>)}
+            {s.active && s.role === "agent" && (
+              <Dropdown.Item onAction={() => void act({ canTry: !s.canTry }, s.canTry ? "Загрузка выключена." : "Загрузка разрешена.")}>{s.canTry ? "Запретить загрузку планировок" : "Разрешить загрузку планировок"}</Dropdown.Item>
+            )}
+            {s.active && s.role === "agent" && (
+              <Dropdown.Item onAction={() => void act({ canApi: !s.canApi }, s.canApi ? "API выключен: личные ключи не работают." : "API разрешён: можно выдать личный ключ.")}>{s.canApi ? "Запретить API" : "Разрешить API"}</Dropdown.Item>
+            )}
+            {s.active && s.role === "agent" && s.canApi && <Dropdown.Item onAction={onKey}>Выдать личный ключ API</Dropdown.Item>}
+            {s.active && <Dropdown.Item onAction={() => void revokeCode()}>Отозвать постоянный код</Dropdown.Item>}
             {s.active ? (
               <Dropdown.Item onAction={() => void act({ active: false }, "Вход остановлен.")}>
                 <span className={me || (s.role === "admin" && active < 2) ? "" : "text-error-primary"}>Остановить вход</span>
@@ -291,11 +321,13 @@ function AddForm({ onClose, onAdded }: { onClose: () => void; onAdded: (d: Data)
   const [phone, setPhone] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState<StaffRole>("accountant");
+  const [canTry, setCanTry] = useState(true);
+  const [canApi, setCanApi] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function save() {
     setBusy(true);
-    const r = await send("/api/lk/staff", { phone, name, role });
+    const r = await send("/api/lk/staff", { phone, name, role, ...(role === "agent" ? { canTry, canApi } : {}) });
     setBusy(false);
     if ("data" in r) onAdded(r.data);
     else setError(r.error);
@@ -307,14 +339,21 @@ function AddForm({ onClose, onAdded }: { onClose: () => void; onAdded: (d: Data)
       <Input label="Имя (необязательно)" placeholder="Как к нему обращаться" maxLength={STAFF_NAME_MAX} value={name} onChange={(v) => { setName(v); setError(null); }} isInvalid={error === "bad_name"} hint={error === "bad_name" ? "Имя — до 60 знаков, без значков." : undefined} />
       <fieldset className="flex flex-col gap-2">
         <legend className="text-sm font-medium text-secondary">Роль</legend>
-        <div role="group" aria-label="Роль" className="grid grid-cols-2 gap-2">
-          {(["admin", "accountant"] as const).map((r) => (
+        <div role="group" aria-label="Роль" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {(["admin", "accountant", "agent"] as const).map((r) => (
             <Button key={r} size="md" color={role === r ? "primary" : "secondary"} aria-pressed={role === r} onPress={() => setRole(r)}>
               {ROLE_LABEL[r]}
             </Button>
           ))}
         </div>
       </fieldset>
+      {role === "agent" && (
+        <fieldset className="flex flex-col gap-3 rounded-lg border border-secondary p-3">
+          <legend className="px-1 text-sm font-medium text-secondary">Что агенту разрешено</legend>
+          <Checkbox size="md" isSelected={canTry} onChange={setCanTry} label="Загружать планировки" hint="На сайте /try и в кабинете. Видит только свои задания." />
+          <Checkbox size="md" isSelected={canApi} onChange={setCanApi} label="Работать через API" hint="Личный ключ вы выдадите после добавления — в меню сотрудника." />
+        </fieldset>
+      )}
       {error && !phoneErr && error !== "bad_name" && <p role="alert" className="text-sm font-medium text-error-primary">{ERRORS[error] ?? ERRORS.server}</p>}
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Отмена</Button>

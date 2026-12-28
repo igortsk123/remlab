@@ -9,7 +9,7 @@ import { ChevronLeft } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
-import { ACTIVATION_LABEL, BUYER_NOT_ACTIVE, FREE_PROBE, STATUS_LABEL, fmtDateTime } from "@/lib/admin/uploads-view";
+import { ACTIVATION_LABEL, BUYER_NOT_ACTIVE, FREE_PROBE, STATUS_LABEL, fmtDateTime, CHANNEL_LABEL } from "@/lib/admin/uploads-view";
 import { VIEW_LABEL, daysLeftLabel, fmtDate, type CardData, type ClientEvent } from "@/lib/admin/card-view";
 
 const MASK = "••••••••••••";
@@ -248,6 +248,9 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
             <dl className="divide-y divide-secondary">
               <Row label="Дата и время">{fmtDateTime(c.createdAt)}</Row>
               <Row label="Партнёр">{c.partnerName ?? FREE_PROBE}</Row>
+              <Row label="Автор">{c.author ?? "—"}</Row>
+              <Row label="Канал">{c.channel ? CHANNEL_LABEL[c.channel] : "—"}</Row>
+              {c.keyId && <Row label="ID ключа"><span className="font-mono">{c.keyId}</span></Row>}
               <Row label="Метка «тест»">
                 {c.isTest ? "Есть" : "Нет"}
                 {c.testAuto ? " · стоит сама (тестовый партнёр или номер объявления)" : (

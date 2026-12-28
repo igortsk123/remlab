@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
+import { AgentGate } from "@/components/trial/AgentGate";
 import { LandingHero } from "@/components/trial/LandingHero";
 import { TryShell } from "@/components/trial/TryShell";
+import { agentActorOfSession } from "@/lib/trial/agent-actor";
+import { tryLoginOn } from "@/lib/trial/agent-switch";
 import { textOf } from "@/lib/trial/i18n";
 import { pageLang } from "@/lib/trial/page-lang";
 
@@ -17,9 +20,14 @@ export async function generateMetadata({ searchParams }: { searchParams: Search 
 
 export default async function TryPage({ searchParams }: { searchParams: Search }) {
   const { lang, explicit } = await pageLang(await searchParams);
+  // Z177 (зона Г): при TRY_LOGIN=1 загрузка — только для вошедшего в кабинет; выключено — экран ровно прежний (тест `try-kak-bylo`)
+  const login = tryLoginOn();
+  const actor = login ? await agentActorOfSession() : null;
   return (
     <TryShell lang={lang} explicit={explicit} path="/try" fill cabinet>
-      <LandingHero lang={lang} />
+      {login && !actor ? <AgentGate lang={lang} kind="login" />
+        : login && actor?.role === "accountant" ? <AgentGate lang={lang} kind="noright" />
+        : <LandingHero lang={lang} signedIn={login} />}
     </TryShell>
   );
 }

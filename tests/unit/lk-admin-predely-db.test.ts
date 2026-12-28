@@ -40,6 +40,7 @@ describe.skipIf(!URL)("админка: пределы API партнёра (real
     process.env.DATABASE_URL = URL;
     process.env.TRIAL_OWN_KEY = KEY;
     process.env.PARTNER_API = "1";
+    process.env.TRIAL_KEY_SECRET = Buffer.alloc(32, 7).toString("base64");   // Z177: приём из кабинета сохраняет ключ правки (канал lk редактируемый) — нужен секрет
     const postgres = (await import("postgres")).default;
     pg = postgres(URL!, { max: 4, onnotice: () => undefined });
     const initDir = path.join(process.cwd(), "db/init");

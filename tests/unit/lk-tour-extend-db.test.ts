@@ -168,7 +168,14 @@ describe.skipIf(!URL)("продление тура на 365 дней (real postg
     expect((await apiExtend(kb, j.id)).status).toBe(404);
     expect((await apiExtend(ka, j.id, "не json")).status).toBe(400);
     expect((await apiExtend(ka, j.id, JSON.stringify({ expiresAt: "завтра" }))).status).toBe(400);
+    // DEF-2812-002: тело без срока, но с чужим содержимым, — 400 bad_body и ни одной списанной единицы (раньше продлевало и списывало)
+    for (const junk of [{ foo: 1 }, { expires: j.until }, [], [j.until], 5, "x", null, { foo: 1, expiresAt: undefined }]) {
+      const r = await apiExtend(ka, j.id, JSON.stringify(junk));
+      expect(r.status, JSON.stringify(junk)).toBe(400);
+      expect(((await r.json()) as { error: string }).error).toBe("bad_body");
+    }
     expect(await balance(a.id)).toBe(5);
+    expect(await pg`select 1 from partner_limit_ledger where job_id = ${j.id} and kind = 'extend'`).toHaveLength(0);   // строки «продление» нет
     const r = await apiExtend(ka, j.id, JSON.stringify({ expiresAt: j.until }));
     expect(r.status).toBe(200);
     const body = (await r.json()) as { expiresAt: string; remaining: number; extendedDays: number };
@@ -185,6 +192,11 @@ describe.skipIf(!URL)("продление тура на 365 дней (real postg
     await pg`update partner_limit_ledger set created_at = now() - interval '1 hour' where partner_id = ${a.id} and kind = 'extend'`;
     expect((await apiExtend(ka, j.id)).status).toBe(200);   // а спустя окно повтора — новое продление ещё на год
     expect(await balance(a.id)).toBe(3);
+    expect((await apiExtend(ka, j.id, "{}")).status).toBe(200);   // пустой объект = без тела: сразу после продления это повтор (окно 120 с, replayed) — вторая единица не списывается
+    expect(await balance(a.id)).toBe(3);
+    await pg`update partner_limit_ledger set created_at = now() - interval '1 hour' where partner_id = ${a.id} and kind = 'extend'`;
+    expect((await apiExtend(ka, j.id, "{}")).status).toBe(200);   // спустя окно «{}» продлевает, как и пустое тело: одна единица
+    expect(await balance(a.id)).toBe(2);
   });
 
   it("последняя планировка: после продления остаток 0 — одно сообщение «пакет исчерпан»; остановленный партнёр — отказ", async () => {

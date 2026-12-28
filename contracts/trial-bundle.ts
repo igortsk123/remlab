@@ -157,6 +157,9 @@ export const trialRebuildPublishIn = z.object({
   ...lease, jobId: z.string().regex(/^[A-Za-z0-9_-]{22}$/), bundle: z.string().min(2), sha256: z.string().regex(/^[0-9a-f]{64}$/),
   ...oblastPublishFields,   // `oblast` (Z44 К10): plan версии и заметки слияния
   spentUsd: z.number().nonnegative().max(100).optional(), result: z.unknown().optional(),
+  /** Z177 Д (`kontrakt-d.md` § 2): что вызвало версию и какие комнаты страницы пересобраны (id страницы). Необязательны — старый воркер их не шлёт; подсказка, истина — подпись сцены у Е. */
+  cause: z.enum(["upload", "edit_room", "edit_opening", "recompute"]).optional(),
+  affectedRooms: z.array(z.string().min(1).max(60)).max(60).optional(),   // id страницы не сужаем регуляркой: чужой формат id не должен ронять публикацию
   /** Замеры стадий конвейера, с (`conveyor.py:timings`): хранятся в `trial_rebuilds.progress.timings` — по ним оценка следующих (T-20261111-16). */
   timings: z.record(z.string().max(40), z.number().nonnegative().max(86_400)).refine((t) => Object.keys(t).length <= 30).optional(),
   /** Только `reparse` (T-20261111-02): карта перечитанного плана — снятые комнаты новыми id страницы (ЗАМЕНЯЮТ накопленные) и правки

@@ -153,6 +153,7 @@ export function KeysView() {
                     <p className="mt-0.5 break-words text-sm text-tertiary">
                       {k.hint && <span className="font-mono">{k.hint}<span aria-hidden> · </span></span>}
                       {k.hint ? "создан" : "Создан"} {fmtDate(k.createdAt)}
+                      {k.staffId !== null && <span className="ml-2 inline-block"><Pill color="gray">{`Личный ключ${k.staffName ? ` · ${k.staffName}` : ""}`}</Pill></span>}
                       {k.testInLive && <span className="ml-2 inline-block"><Pill color="warning">Боевой, выдан как тестовый</Pill></span>}
                     </p>
                   </div>

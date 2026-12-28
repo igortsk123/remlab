@@ -17,6 +17,7 @@ type Lib = {
   list: typeof import("@/app/api/admin/uploads/route");
   exp: typeof import("@/app/api/admin/uploads/export/route");
   mark: typeof import("@/app/api/admin/uploads/[id]/test/route");
+  card: typeof import("@/app/api/admin/uploads/[id]/route");
   session: typeof import("@/lib/admin/session");
 };
 let L: Lib;
@@ -28,10 +29,10 @@ const get = (qs = "", cookie: string | null = owner()) => L.list.GET(new Request
 const body = async (qs = "") => (await get(qs)).json() as Promise<{ items: { id: string; short: string; partnerName: string | null; status: string; activation: string; activatedAt: string | null; createdAt: string }[]; total: number; page: number; pages: number; stats: Record<string, number>; partners: { id: string; name: string }[]; access: boolean }>;
 const csv = (qs = "") => L.exp.GET(new Request(`https://x.test/api/admin/uploads/export?${qs}`, { headers: { cookie: owner() } }));
 
-type J = { status?: string; partner?: string | null; key?: boolean; confirmed?: boolean; ago?: string; listing?: string; ref?: string | null; isTest?: boolean };
+type J = { status?: string; partner?: string | null; key?: boolean; confirmed?: boolean; ago?: string; listing?: string; ref?: string | null; isTest?: boolean; channel?: string | null; staff?: number | null; keyId?: string | null };
 async function job(id: string, o: J = {}) {
-  await pg`insert into trial_jobs (id, status, partner_id, edit_key_hash, input_mime, input_bytes, listing_text, created_at, partner_ref, is_test)
-    values (${P + id}, ${o.status ?? "done"}, ${o.partner ?? null}, ${o.key === false ? null : "h".repeat(64)}, 'image/png', 10, ${o.listing ?? null}, now() - ${o.ago ?? "1 second"}::interval, ${o.ref ?? null}, ${o.isTest ?? false})`;
+  await pg`insert into trial_jobs (id, status, partner_id, edit_key_hash, input_mime, input_bytes, listing_text, created_at, partner_ref, is_test, source_channel, created_by_staff_id, api_key_id)
+    values (${P + id}, ${o.status ?? "done"}, ${o.partner ?? null}, ${o.key === false ? null : "h".repeat(64)}, 'image/png', 10, ${o.listing ?? null}, now() - ${o.ago ?? "1 second"}::interval, ${o.ref ?? null}, ${o.isTest ?? false}, ${o.channel ?? null}, ${o.staff ?? null}, ${o.keyId ?? null})`;
   if (o.confirmed) {
     await pg`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, status, kind, progress, created_at)
       values (${P + id + "-r"}, ${P + id}, ${"req-" + id + "-12345"}, '["*"]'::jsonb, 1, 'done', 'edit', '{"confirm": true}'::jsonb, now() - ${o.ago ?? "1 second"}::interval + interval '2 minutes')`;
@@ -57,6 +58,7 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
       list: await import("@/app/api/admin/uploads/route"),
       exp: await import("@/app/api/admin/uploads/export/route"),
       mark: await import("@/app/api/admin/uploads/[id]/test/route"),
+      card: await import("@/app/api/admin/uploads/[id]/route"),
       session: await import("@/lib/admin/session"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
@@ -65,6 +67,7 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
     await pg`delete from trial_access_log where job_id like ${P + "%"}`;
     await pg`delete from trial_rebuilds where job_id like ${P + "%"}`;
     await pg`delete from trial_jobs where id like ${P + "%"}`;
+    await pg`delete from partner_staff where partner_id like ${P + "%"}`;
     await pg`delete from partners where id like ${P + "%"}`;
     await pg`delete from admin_audit_log where action = 'uploads.export'`;
   };
@@ -228,6 +231,28 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
     expect(c!.isTest).toBe(true);
   });
 
+  it("Z177: «Автор», «Канал», «ID ключа» — сотрудник по имени, ключ компании, посетитель сайта, задание до миграции — прочерк; номер ключа только у API", async () => {
+    const pa = await partner("a", "Агентство");
+    const [st] = await pg`insert into partner_staff (partner_id, phone, name, role) values (${pa}, '79990009999', 'Иван Агентов', 'agent') returning id`;
+    const sid = Number(st!.id);
+    await job("a1", { partner: pa, channel: "lk", staff: sid, ago: "1 minute" });
+    await job("a2", { partner: pa, channel: "api", keyId: "0123456789abcdef", ago: "2 minutes" });
+    await job("a3", { partner: pa, channel: "api", staff: sid, keyId: "fedcba9876543210", ago: "3 minutes" });
+    await job("a4", { partner: null, channel: "public", ago: "4 minutes" });
+    await job("a5", { partner: pa, ago: "5 minutes" });
+    const r = await body(`q=${P}a&period=all`);   // один запрос: общий счётчик частоты на все файлы с этой базой
+    const by = new Map((r.items as unknown as { id: string; author: string | null; channel: string | null; keyId: string | null }[]).map((i) => [i.id.slice(P.length), i]));
+    expect(by.get("a1")).toMatchObject({ author: "Иван Агентов", channel: "lk", keyId: null });
+    expect(by.get("a2")).toMatchObject({ author: "Ключ компании", channel: "api", keyId: "0123456789abcdef" });
+    expect(by.get("a3")).toMatchObject({ author: "Иван Агентов", channel: "api", keyId: "fedcba9876543210" });
+    expect(by.get("a5")).toMatchObject({ author: null, channel: null, keyId: null });
+    expect(by.get("a4")).toMatchObject({ author: "Посетитель сайта", channel: "public" });
+    const card = await (await L.card.GET(new Request(`https://x.test/api/admin/uploads/${P}a3`, { headers: { cookie: owner() } }), { params: Promise.resolve({ id: P + "a3" }) })).json();
+    expect(card).toMatchObject({ author: "Иван Агентов", channel: "api", keyId: "fedcba9876543210" });
+    await pg`delete from trial_jobs where id like ${P + "a%"}`;
+    await pg`delete from partner_staff where id = ${sid}`;
+  });
+
   it("выгрузка: настоящий .xlsx, те же фильтры, строки совпадают со списком, метка «тест», факт выгрузки — в журнале", async () => {
     const pa = await partner("a", "Сайт; «Квартиры»");
     await pg`update partners set mode = 'test' where id = ${pa}`;
@@ -255,7 +280,8 @@ describe.skipIf(!URL)("админка: все загрузки (real postgres)",
     expect(sheet).toContain(">тест</t>");
     expect(sheet).toContain(">Готово</t>");
     expect(sheet).toContain(">Активирована</t>");
-    expect(sheet).toContain('<autoFilter ref="A1:K2"/>');
+    for (const h of ["Автор", "Канал", "ID ключа"]) expect(sheet).toContain(`<t xml:space="preserve">${h}</t>`);
+    expect(sheet).toContain('<autoFilter ref="A1:N2"/>');
     expect(sheet).not.toContain("hhhhhhhh");
     const [a] = await pg`select detail from admin_audit_log where action = 'uploads.export'`;
     expect(a!.detail).toMatchObject({ rows: 1, filters: { partner: pa, status: "done" } });

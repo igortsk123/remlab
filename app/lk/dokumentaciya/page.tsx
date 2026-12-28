@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { ApiDocs, PUBLIC_DOCS_HREF } from "@/components/partner-docs/ApiDocs";
 import { LkShell } from "@/components/lk/Shell";
 import { partnerSession } from "@/lib/lk/auth";
+import { homeOfPartner, permsOfPartner } from "@/lib/lk/menu-access";
 
 export const metadata = { title: "Документация API · RemLab ЛК" };
 
@@ -11,8 +12,10 @@ export const metadata = { title: "Документация API · RemLab ЛК" }
 export default async function LkApiDocsPage() {
   const partner = await partnerSession();
   if (!partner) redirect(PUBLIC_DOCS_HREF);
+  const perms = permsOfPartner(partner);
+  if (!perms.includes("docs.view")) redirect(homeOfPartner(partner));   // агенту без API документация не нужна
   return (
-    <LkShell area="lk" account={{ name: partner.name, hint: "кабинет партнёра", role: partner.role }} exitAction="/lk/exit">
+    <LkShell area="lk" account={{ name: partner.name, hint: "кабинет партнёра", perms }} exitAction="/lk/exit">
       <ApiDocs share />
     </LkShell>
   );

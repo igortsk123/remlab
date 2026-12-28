@@ -42,12 +42,12 @@ function stand(o: Opt = {}) {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("выключатель «модели заранее»", () => {
-  it("в поставляемом файле «модели заранее» выкл, мебель сразу вкл, страница получает оба значения (`__TOUR_EKRAN`)", () => {
-    expect(FON_TRY.prefetch_srazu).toBe(false);
-    expect(fonEkran()).toEqual({ fon_mebel: true, fon_prefetch: false });   // мебель сразу включена владельцем (TG 6475 №49)
+  it("в поставляемом файле «модели заранее» вкл (Z177), мебель сразу вкл, страница получает оба значения (`__TOUR_EKRAN`)", () => {
+    expect(FON_TRY.prefetch_srazu).toBe(true);
+    expect(fonEkran()).toEqual({ fon_mebel: true, fon_prefetch: true });   // мебель сразу включена владельцем (TG 6475 №49)
     const page = injectTour("<html><head></head><body></body></html>", "t1t1t1t1t1t1t1t1t1t1t1", 0);
     const got = JSON.parse(page.match(/window\.__TOUR_EKRAN=(\{[^;]*\});/)![1]!);
-    expect(got.fon_prefetch).toBe(false);
+    expect(got.fon_prefetch).toBe(true);
     expect(got.fon_mebel).toBe(true);
   });
   it("выкл / iPhone / без ключа агента / во встроенной рамке — страница ничего не делает", () => {
@@ -68,14 +68,14 @@ describe("очередь моделей по публикации мебели",
     s.fonStart(); expect(s.calls).toEqual([]);   // не в тот же миг: сперва страница рисуется
     vi.advanceTimersByTime(2000);
     expect(s.calls).toEqual([true]);
-    expect(s.el.parentNode).not.toBeNull(); expect(s.el.textContent).toBe("3D готовим в фоне — план можно проверять");
+    expect(s.el.parentNode).not.toBeNull(); expect(s.el.textContent).toBe("Готовим 3D-тур. Вы можете продолжать проверку планировки");
     s.finish(); await Promise.resolve(); await Promise.resolve();
     expect(s.el.parentNode).toBeNull();
   });
   it("английская страница — английская строка", () => {
     const s = stand({ items: true, en: true });
     s.FON.pre = true; s.env.MC.running = true; s.fonLineUi();
-    expect(s.el.textContent).toBe("Preparing 3D in the background — you can keep checking the plan");
+    expect(s.el.textContent).toBe("We’re preparing your 3D tour. You can keep checking the layout");
   });
   it("мебели ещё нет (стены) — очередь не стартует, строка есть: ждём мебель", () => {
     vi.useFakeTimers();

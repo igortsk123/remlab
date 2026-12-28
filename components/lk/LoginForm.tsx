@@ -55,7 +55,7 @@ function StepNo({ n }: { n: number }) {
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
-export function LoginForm({ contact, botLink, admin = false }: { contact: string | null; botLink: string | null; admin?: boolean }) {
+export function LoginForm({ contact, botLink, admin = false, next = null }: { contact: string | null; botLink: string | null; admin?: boolean; /** Проверенный путь возврата после входа партнёра (`safeNext`); у «Админ» не используется. */ next?: string | null }) {
   const [step, setStep] = useState<Step>("phone");
   const [phoneText, setPhoneText] = useState("");
   const [code, setCode] = useState("");
@@ -147,7 +147,7 @@ export function LoginForm({ contact, botLink, admin = false }: { contact: string
     try {
       const { status, json } = admin
         ? await post("/admin/enter", { action: "verify", phone: phoneText, code: c, kind })
-        : await post("/api/lk/login/verify", { phone: phoneText, code: c, kind });
+        : await post("/api/lk/login/verify", { phone: phoneText, code: c, kind, ...(next ? { next } : {}) });
       if (status === 200 && typeof json.next === "string") {
         window.location.assign(json.next);
         return;

@@ -536,5 +536,50 @@ export function confirmDbTests(c: () => Ctx): void {
       expect(await edits(id)).toEqual([]);
       expect(await post("confirm", id, confirm())).toMatchObject({ status: 202, body: { confirmed: { rooms: 0, openings: TRIAL_ROOM_EDIT_LIMITS.drafts } } });
     });
+
+    it("Z177: партнёрское задание (канал try, TRY_LOGIN=1) — черновик, подтверждение и повтор не трогают журнал лимитов; событие «ссылка открыта» — один раз", async () => {
+      const id = await doneJob();
+      const pid = "z177-g-ledger";
+      await c().pg`insert into partners (id, name) values (${pid}, ${pid}) on conflict do nothing`;
+      await c().pg`alter table trial_jobs add column if not exists source_channel text`;
+      await c().pg`alter table trial_jobs add column if not exists created_by_staff_id bigint`;
+      await c().pg`update trial_jobs set partner_id = ${pid}, source_channel = 'try' where id = ${id}`;
+      await c().pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values (${pid}, 'reserve', -1, ${id})`;
+      const ledger = () => c().pg`select kind, qty, job_id from partner_limit_ledger where partner_id = ${pid} order by id`;
+      const before = await ledger();
+      const events: string[] = [];
+      const { setAgentEventSink } = await import("@/lib/trial/agent-events");
+      setAgentEventSink((name, f) => { events.push(`${name}:${f.jobId}:${String(f.detail?.by)}`); });
+      const was = { own: process.env.TRIAL_OWN_KEY, login: process.env.TRY_LOGIN };
+      process.env.TRIAL_OWN_KEY = "z177-test-owner-key-" + "0123456789".repeat(3);
+      process.env.TRY_LOGIN = "1";                                              // один переключатель входа; PARTNER_API не нужен (решение директора №2, п. 1)
+      const { LK_COOKIE, signLkToken } = await import("@/lib/lk/session");
+      const [staff] = await c().pg`insert into partner_staff (partner_id, email, role) values (${pid}, 'confirm-led@z177.test', 'admin') returning id`;
+      const cookie = `${LK_COOKIE}=${signLkToken(Number(staff!.id), Date.now())!}`;     // права проверяются при каждой правке: нужен вход
+      const call = async (route: "room-edit" | "confirm", b: Record<string, unknown>) => {
+        const mod = route === "room-edit" ? await import("@/app/api/trial/[id]/room-edit/route") : await import("@/app/api/trial/[id]/confirm/route");
+        const r = await mod.POST(new Request(`http://app/api/trial/${id}/${route}`, { method: "POST", body: JSON.stringify(b), headers: { cookie } }), { params: Promise.resolve({ id }) });
+        return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+      };
+      try {
+        expect(await call("room-edit", draft())).toMatchObject({ status: 200, body: { ok: true, draft: true } });
+        const b = confirm();
+        expect(await call("confirm", b)).toMatchObject({ status: 202, body: { ok: true, repeated: false } });
+        expect(await call("confirm", b)).toMatchObject({ status: 202, body: { ok: true, repeated: true } });
+        expect(await call("room-edit", draft({ room: "living", name: "Гостиная", request_id: rq() }))).toMatchObject({ status: 200 });
+        const { isConfirmed } = await import("@/lib/trial/repo-confirm");
+        expect(await isConfirmed(id)).toBe(true);
+        expect(await isConfirmed("NoSuchJob0000000000000")).toBe(false);
+        expect(await ledger()).toEqual(before);                                   // ни копейки: правки и подтверждение денег не трогают
+        expect(events).toEqual([`tour.published:${id}:confirm`]);                  // повтор того же request_id события не даёт
+      } finally {
+        setAgentEventSink(null);
+        for (const [k, v] of [["TRIAL_OWN_KEY", was.own], ["TRY_LOGIN", was.login]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+        await c().pg`delete from partner_staff where email = 'confirm-led@z177.test'`;
+        await c().pg`delete from partner_limit_ledger where partner_id = ${pid}`;
+        await c().pg`update trial_jobs set partner_id = null, source_channel = null where id = ${id}`;
+        await c().pg`delete from partners where id = ${pid}`;
+      }
+    });
   });
 }

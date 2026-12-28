@@ -3,6 +3,7 @@ import { isPartnerWorkerId } from "@/lib/partner-api/lane";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { workerBound, workerGuard, workerInstanceConflict, workerInstanceRequired, workerInstanceSec, workerSingleOn } from "@/lib/trial/auth";
 import { fail, parseBody, trialJson } from "@/lib/trial/http";
+import { partnerRebuildsOn } from "@/lib/trial/rebuild-lane";
 import { claimRebuild, rebuildFirst } from "@/lib/trial/repo-rebuild-worker";
 import { claim, touchWorker, touchWorkerSingle } from "@/lib/trial/repo-worker";
 
@@ -34,7 +35,14 @@ export async function POST(req: Request): Promise<Response> {
     await touchWorker(body.workerId, body.version, pausedReason);
   }
   if (body.paused) return trialJson({ ok: true, job: null });
-  if (partnerLane) return trialJson({ ok: true, job: await claim(body.workerId, "partner") });   // пересборок у партнёров на ступени 1 нет
+  if (partnerLane) {
+    // Z177 Д1: пересборки партнёрских заданий (правка агента, «Сохранить», «Подтвердить», рамка) — только за флагом `PARTNER_REBUILDS=1`; listing/reparse/furnish партнёру не отдаются
+    if (partnerRebuildsOn() && body.rebuilds) {
+      const rebuild = await claimRebuild(body.workerId, { edit: body.edit === true, fon: body.fon === true, oblast: body.oblast === true }, undefined, "partner");
+      if (rebuild) return trialJson({ ok: true, job: null, rebuild });
+    }
+    return trialJson({ ok: true, job: await claim(body.workerId, "partner") });
+  }
   if (!body.rebuilds) return trialJson({ ok: true, job: await claim(body.workerId) });
   const first = await rebuildFirst();
   // пересборки по тексту агента (Р2-текст), правки комнат (T-20261110-36) и «перечитать планировку» оператора (T-20261111-02) —

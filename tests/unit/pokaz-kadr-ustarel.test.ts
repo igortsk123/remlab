@@ -20,7 +20,7 @@ const mozhno = (PROD: boolean, items: (r: unknown) => unknown[], snimokVkl: () =
 describe("подсказка «Фотографии устарели» + «Обновить» на вкладке «Фото»", () => {
   it("показывается только на «Фото» со снимком, когда комнату меняли, и пока не занято статусом заказа", () => {
     const f = ustarelUi(obol);
-    expect(f).toContain("S.tab === 'foto' && fotos().length > 0 && !!menyali[r.id] && $('snimok').hidden && fotoMozhno(r)");
+    expect(f).toContain("S.tab === 'foto' && fotos().length > 0 && !!menyali[r.id] && $('snimok').hidden && !fotoObnovl(r.id) && fotoMozhno(r)");
     expect(f).toContain("b.hidden = !est");
   });
 

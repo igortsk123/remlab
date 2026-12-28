@@ -7,6 +7,7 @@ import { vectorFixture } from "./_partner-vector-fixture";
 
 // Z134 (❓2 владельца): остановленный партнёр в кабинете только ЧИТАЕТ — входит, видит список, смотрит и скачивает готовый чертёж до конца срока
 // (и отчёт для акта); всё остальное (пакет, ключи, сотрудники, продление, снятие, правка номера) закрыто. На НАСТОЯЩЕЙ Postgres, только при TEST_DATABASE_URL.
+// Р2 (директор, 28.12, сборка c2): одно правило на весь кабинет — чтение остановленной компании 200, любое изменение 403 `company_stopped`, 401 — только без сессии.
 
 const URL = process.env.TEST_DATABASE_URL;
 const OWN = "o".repeat(40);
@@ -26,6 +27,12 @@ type Lib = {
   keys: typeof import("@/app/api/lk/keys/route");
   company: typeof import("@/app/api/lk/company/route");
   otchet: typeof import("@/app/api/lk/otchet/route");
+  istoriya: typeof import("@/app/api/lk/istoriya/route");
+  session: typeof import("@/app/api/lk/session/route");
+  podpiska: typeof import("@/app/api/lk/podpiska/route");
+  topup: typeof import("@/app/api/lk/limit/request/route");
+  staff: typeof import("@/app/api/lk/staff/route");
+  webhook: typeof import("@/app/api/lk/webhook/route");
   lk: typeof import("@/lib/lk/session");
   code: typeof import("@/lib/lk/login-code");
   auth: typeof import("@/lib/lk/auth");
@@ -82,6 +89,12 @@ describe.skipIf(!URL)("остановленный партнёр в кабине
       keys: await import("@/app/api/lk/keys/route"),
       company: await import("@/app/api/lk/company/route"),
       otchet: await import("@/app/api/lk/otchet/route"),
+      istoriya: await import("@/app/api/lk/istoriya/route"),
+      session: await import("@/app/api/lk/session/route"),
+      podpiska: await import("@/app/api/lk/podpiska/route"),
+      topup: await import("@/app/api/lk/limit/request/route"),
+      staff: await import("@/app/api/lk/staff/route"),
+      webhook: await import("@/app/api/lk/webhook/route"),
       lk: await import("@/lib/lk/session"),
       code: await import("@/lib/lk/login-code"),
       auth: await import("@/lib/lk/auth"),
@@ -156,23 +169,39 @@ describe.skipIf(!URL)("остановленный партнёр в кабине
     expect((await vec(a.cookie, "../x")).status).toBe(404);
   });
 
-  it("всё остальное закрыто (401): пакет, ключи, сотрудники, продление, снятие, правка номера; отчёт для акта — открыт", async () => {
+  it("Р2: чтение остановленной — 200 (лимит, ключи, компания, история, подписка, сессия, отчёт); любое изменение — 403 company_stopped, ничего не меняется; без сессии — 401", async () => {
     const a = await make("Стоп", { stopped: true });
     const id = await job(a.id);
-    const get = (f: (r: Request) => Promise<Response>, u: string) => f(new Request(`https://x.test${u}`, { headers: h(a.cookie) }));
-    expect((await get(L.limit.GET, "/api/lk/limit")).status).toBe(401);
-    expect((await get(L.keys.GET, "/api/lk/keys")).status).toBe(401);
-    expect((await get(L.company.GET, "/api/lk/company")).status).toBe(401);
-    const send = (m: "PATCH" | "DELETE", body?: unknown) => L.one[m](new Request(`https://x.test/api/lk/plans/${id}`, { method: m, headers: h(a.cookie), ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), ctx(id));
-    expect((await send("PATCH", { label: "x" })).status).toBe(401);
-    expect((await send("DELETE")).status).toBe(401);
-    const ext = await L.ext.POST(new Request(`https://x.test/api/lk/plans/${id}/extend`, { method: "POST", headers: h(a.cookie), body: JSON.stringify({ expectedUntil: new Date().toISOString() }) }), ctx(id));
-    expect(ext.status).toBe(401);
+    const get = (f: (r: Request) => Promise<Response>, u: string, cookie: string | null = a.cookie) => f(new Request(`https://x.test${u}`, { headers: h(cookie) }));
+    for (const [f, u] of [[L.limit.GET, "/api/lk/limit"], [L.keys.GET, "/api/lk/keys"], [L.company.GET, "/api/lk/company"], [L.istoriya.GET, "/api/lk/istoriya"],
+      [L.podpiska.GET, "/api/lk/podpiska"], [L.session.GET, "/api/lk/session"], [L.otchet.GET, "/api/lk/otchet"], [L.list.GET, "/api/lk/plans"]] as const) {
+      expect([u, (await get(f, u)).status]).toEqual([u, 200]);
+      expect([u, (await get(f, u, null)).status]).toEqual([u, 401]);
+    }
+    const stoppedOf = async (r: Response) => [r.status, ((await r.json()) as { error?: string }).error];
+    const body = (m: string, u: string, b: unknown, cookie: string | null = a.cookie) => new Request(`https://x.test${u}`, { method: m, headers: h(cookie), body: JSON.stringify(b) });
+    const send = (m: "PATCH" | "DELETE", b?: unknown) => L.one[m](new Request(`https://x.test/api/lk/plans/${id}`, { method: m, headers: h(a.cookie), ...(b === undefined ? {} : { body: JSON.stringify(b) }) }), ctx(id));
+    const changes: Array<[string, Promise<Response>]> = [
+      ["правка номера", send("PATCH", { label: "x" })],
+      ["снятие", send("DELETE")],
+      ["продление", L.ext.POST(body("POST", `/api/lk/plans/${id}/extend`, { expiresAt: new Date().toISOString() }), ctx(id))],
+      ["загрузка", L.list.POST(new Request("https://x.test/api/lk/plans", { method: "POST", headers: { cookie: a.cookie, "x-forwarded-for": ip() }, body: new FormData() }))],
+      ["счёт на пакет", L.topup.POST(body("POST", "/api/lk/limit/request", { qty: 10, name: "ООО Ромашка", inn: "7707083893" }))],
+      ["подписка: заявка", L.podpiska.POST(body("POST", "/api/lk/podpiska", { qty: 10, day: 5 }))],
+      ["подписка: правка", L.podpiska.PATCH(body("PATCH", "/api/lk/podpiska", { lowMail: false }))],
+      ["сотрудник", L.staff.POST(body("POST", "/api/lk/staff", { phone: "+7 913 000-00-55", role: "admin" }))],
+      ["ключ", L.keys.POST(body("POST", "/api/lk/keys", { label: "x" }))],
+      ["адрес сообщений", L.webhook.PUT(body("PUT", "/api/lk/webhook", { url: "https://example.com/hook" }))],
+      ["реквизиты", L.company.POST(body("POST", "/api/lk/company", { name: "Новое имя" }))],
+    ];
+    for (const [what, r] of changes) expect([what, ...(await stoppedOf(await r))]).toEqual([what, 403, "company_stopped"]);
     expect(Number((await pg`select count(*)::int as n from partner_limit_ledger where partner_id = ${a.id} and kind = 'extend'`)[0]!.n)).toBe(0);
     expect((await pg`select partner_label, partner_revoked_at from trial_jobs where id = ${id}`)[0]).toMatchObject({ partner_label: null, partner_revoked_at: null });
-    expect((await get(L.otchet.GET, "/api/lk/otchet")).status).toBe(200);
+    expect(Number((await pg`select count(*)::int as n from partner_staff where partner_id = ${a.id}`)[0]!.n)).toBe(1);
+    expect(Number((await pg`select count(*)::int as n from trial_jobs where partner_id = ${a.id}`)[0]!.n)).toBe(1);
+    expect(await stoppedOf(await L.one.PATCH(body("PATCH", `/api/lk/plans/${id}`, { label: "x" }, null), ctx(id)))).toEqual([401, "unauthorized"]);   // без сессии — 401
     await stop(a.id, false);                                                   // сняли остановку — то же самое открывается
-    expect((await get(L.limit.GET, "/api/lk/limit")).status).toBe(200);
+    expect((await send("PATCH", { label: "x" })).status).toBe(200);
   });
 
   it("страницы: «Лимит», «Ключи», «Сотрудники» отправляют остановленного на «Задания»; действующего пускают; без входа — на вход; индекс и «вход» ведут вошедшего дальше", async () => {

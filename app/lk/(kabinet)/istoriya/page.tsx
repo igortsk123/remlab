@@ -1,9 +1,9 @@
-import { requireActivePartner } from "@/lib/lk/auth";
+import { requireLkPerm } from "@/lib/lk/menu-access";
 import { IstoriyaView } from "@/components/lk/IstoriyaView";
 
 export const metadata = { title: "История · RemLab ЛК" };
 
 export default async function IstoriyaPage() {
-  await requireActivePartner();   // остановленному — только «Задания» и «Отчёт» (Z134)
+  await requireLkPerm(["finance.view"], { readStopped: true });   // Р2: остановленная компания читает историю
   return <IstoriyaView />;
 }

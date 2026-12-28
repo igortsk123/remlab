@@ -20,6 +20,8 @@ import { ownerS4DbTests } from "./_trial-owner-s4-db";
 import { listingDbTests } from "./_trial-listing-db";
 import { photoDbTests } from "./_trial-photo-db";
 import { rebuildDbTests } from "./_trial-rebuild-db";
+import { laneRebuildDbTests } from "./_trial-lane-rebuild-db";
+import { rebuildMetaDbTests } from "./_trial-rebuild-meta-db";
 import { reissueDbTests } from "./_trial-reissue-db";
 import { reparseDbTests } from "./_trial-reparse-db";
 import { openingEditDbTests } from "./_trial-opening-edit-db";
@@ -559,6 +561,8 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
 
   bundleDbTests(() => ({ pg, repo: L.repo, seed, row, expire, dir: DIR, token: TOKEN }));
   rebuildDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));
+  laneRebuildDbTests(() => ({ pg, seed, dir: DIR, token: TOKEN }));
+  rebuildMetaDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR }));
   photoDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR }));
   listingDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));
   reissueDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));

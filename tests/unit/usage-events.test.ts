@@ -1,0 +1,228 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { agentIn, buyerIn, buyerTrackOn, recordAgent, recordBuyer } from "@/lib/usage/buyer";
+import { dedupOf, usageEvent, usageStats } from "@/lib/usage/emit";
+import { EVENTS, MAX_ROWS_PER_VISIT } from "@/lib/usage/events";
+import { purgeUsage } from "@/lib/usage/retention";
+import { editKeyHash } from "@/lib/trial/edit-key";
+import { MemoryUsageStore, type JobInfo } from "@/lib/usage/store";
+
+// Z177, зона З: журнал событий использования на памяти процесса (Postgres — `usage-db.test.ts`). Без настоящих распознаваний.
+
+const JOB = "J".repeat(22);
+const OTHER = "O".repeat(22);
+const SID = "sidsidsid12345";
+const KEY = "K".repeat(22);
+const T0 = new Date("2026-12-28T12:00:00Z");
+const jobInfo = (o: Partial<JobInfo> = {}): JobInfo => ({ partnerId: "p1", isTest: false, staffId: 7, channel: "lk", status: "done", editKeyHash: null, open: true, ...o });
+const ENV_ON = { USAGE_BUYER_TRACK: "all" };
+
+let store: MemoryUsageStore;
+beforeEach(() => {
+  store = new MemoryUsageStore();
+  (globalThis as unknown as { __remlabUsage?: unknown }).__remlabUsage = store;
+  store.jobs.set(JOB, jobInfo());
+  usageStats.failed = 0; usageStats.written = 0; usageStats.lastError = "";
+});
+
+const buy = (o: Record<string, unknown>, ua: string | null = null, at = T0, env: Record<string, string | undefined> = ENV_ON) =>
+  recordBuyer(buyerIn.parse({ job: JOB, sid: SID, ev: "open", ...o }), ua, at, env);
+
+describe("usageEvent", () => {
+  it("пишет строку: компания, автор, канал и «тест» берутся из задания; день — в сводку", async () => {
+    store.jobs.set(JOB, jobInfo({ isTest: true }));
+    await usageEvent("tour.published", { jobId: JOB, detail: { by: "confirm" }, at: T0 });
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0]).toMatchObject({ event: "tour.published", jobId: JOB, partnerId: "p1", staffId: 7, channel: "lk", isTest: true, meta: { by: "confirm" } });
+    expect([...store.daily.values()]).toEqual([{ day: "2026-12-28", partnerId: "p1", staffId: 7, channel: "lk", event: "tour.published", isTest: true, n: 1 }]);
+  });
+
+  it("явные поля сильнее задания; день считается по Лондону", async () => {
+    await usageEvent("intake.rejected", { partnerId: "p2", staffId: 3, channel: "api", why: "no_limit", at: new Date("2026-12-28T23:30:00Z") });
+    await usageEvent("intake.rejected", { partnerId: "p2", staffId: 3, channel: "api", why: "no_limit", at: new Date("2026-06-28T23:30:00Z") });
+    expect([...store.daily.values()].map((d) => d.day).sort()).toEqual(["2026-06-29", "2026-12-28"]);   // летом UTC+1 — уже следующий день
+    expect(store.rows[0]).toMatchObject({ partnerId: "p2", staffId: 3, channel: "api", jobId: null });
+  });
+
+  it("не бросает: неизвестное имя и неверные поля считаются в failed, строки нет; лишние поля отсекаются", async () => {
+    await expect(usageEvent("nope.nope")).resolves.toBeUndefined();
+    await usageEvent("tour.published", { detail: { by: "someone" } });
+    await usageEvent("login.success", { partnerId: "p1", detail: { password: "x", target_staff_id: 4 } });
+    expect(usageStats.failed).toBe(2);
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0]!.meta).toEqual({});   // target_staff_id у login.success не предусмотрен, пароль тем более
+    store.put = async () => { throw new Error("boom"); };
+    await expect(usageEvent("login.success", { partnerId: "p1" })).resolves.toBeUndefined();
+    expect(usageStats.failed).toBe(3);
+  });
+
+  it("защита от дублей: открытие визита один раз, комната/товар — один раз на визит, переход в магазин — раз в минуту на товар", async () => {
+    const f = { jobId: JOB, sid: SID, channel: "buyer" as const, partnerId: "p1", staffId: null };
+    await usageEvent("buyer.open", { ...f, at: T0 }); await usageEvent("buyer.open", { ...f, at: T0 });
+    await usageEvent("buyer.room_view", { ...f, roomKey: "kitchen", at: T0 }); await usageEvent("buyer.room_view", { ...f, roomKey: "kitchen", at: T0 });
+    await usageEvent("buyer.room_view", { ...f, roomKey: "bed", at: T0 });
+    const click = { ...f, itemId: "sku-1", detail: { host: "shop.example" } };
+    await usageEvent("shop.click", { ...click, at: T0 }); await usageEvent("shop.click", { ...click, at: new Date(T0.getTime() + 20_000) });
+    await usageEvent("shop.click", { ...click, at: new Date(T0.getTime() + 61_000) });
+    expect(store.rows.map((r) => r.event)).toEqual(["buyer.open", "buyer.room_view", "buyer.room_view", "shop.click", "shop.click"]);
+    expect([...store.daily.values()].find((d) => d.event === "shop.click")?.n).toBe(2);   // сводка = число записанных строк
+    expect(dedupOf("login.success", {}, T0)).toBeNull();
+    expect(dedupOf("render.ready", { dedup: "own" }, T0)).toBe("own");
+  });
+
+  it("пульс — одна строка на визит с наибольшими секундами, в дневную сводку не входит, потолок 3 часа", async () => {
+    const f = { jobId: JOB, sid: SID, channel: "buyer" as const, partnerId: "p1", staffId: null };
+    await usageEvent("buyer.pulse", { ...f, detail: { activeSec: 60 }, at: T0 });
+    await usageEvent("buyer.pulse", { ...f, detail: { activeSec: 180 }, at: T0 });
+    await usageEvent("buyer.pulse", { ...f, detail: { activeSec: 120 }, at: T0 });
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0]!.meta.activeSec).toBe(180);
+    expect(store.daily.size).toBe(0);
+    expect(EVENTS["buyer.pulse"].safeParse({ activeSec: 99_999 }).success).toBe(false);
+  });
+
+  it("каждое событие имеет схему; нет полей про IP и User-Agent", () => {
+    const text = readFileSync(path.join(process.cwd(), "lib/usage/events.ts"), "utf8") + readFileSync(path.join(process.cwd(), "db/init/097-usage.sql"), "utf8");
+    expect(text).not.toMatch(/\b(ip|ip_addr|user_agent|ua)\b\s+(text|inet|varchar)/i);
+    expect(Object.keys(EVENTS).length).toBeGreaterThan(20);
+  });
+});
+
+describe("события покупателя", () => {
+  it("выключатель: пусто — не пишем; all — пишем; список компаний — только своим", async () => {
+    expect(await buy({}, null, T0, {})).toBe("skipped");
+    expect(store.rows).toHaveLength(0);
+    expect(await buy({}, null, T0, { USAGE_BUYER_TRACK: "p9, p1" })).toBe("written");
+    expect(await buy({ ev: "view3d" }, null, T0, { USAGE_BUYER_TRACK: "p9" })).toBe("skipped");
+    expect(buyerTrackOn(null, { USAGE_BUYER_TRACK: "p1" })).toBe(false);
+    expect(buyerTrackOn(null, { USAGE_BUYER_TRACK: "all" })).toBe(true);
+  });
+
+  it("нет задания или тур закрыт (не готов, снят, не подтверждён) — молча, без записи", async () => {
+    expect(await recordBuyer(buyerIn.parse({ job: OTHER, sid: SID, ev: "open" }), null, T0, ENV_ON)).toBe("skipped");
+    store.jobs.set(JOB, jobInfo({ open: false }));
+    expect(await buy({})).toBe("skipped");
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it("класс устройства из User-Agent; сам User-Agent, IP и имена в строке не хранятся", async () => {
+    const ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
+    await buy({ lang: "en" }, ua);   // staff_id у строки покупателя = автор задания (чтобы срез «по агентам» видел визиты), сам покупатель анонимен
+    const row = store.rows[0]!;
+    expect(row).toMatchObject({ event: "buyer.open", device: "mobile", channel: "buyer", staffId: 7, partnerId: "p1", meta: { lang: "en" } });
+    expect(JSON.stringify(row)).not.toContain("iPhone");
+    expect(JSON.stringify(row)).not.toContain("Mozilla");
+  });
+
+  it("поля по событиям: комната, товар, домен магазина; без обязательного поля — пропуск", async () => {
+    expect(await buy({ ev: "room" })).toBe("skipped");
+    expect(await buy({ ev: "shop", item: "sku-1" })).toBe("skipped");      // нет домена
+    expect(await buy({ ev: "product" })).toBe("skipped");                   // нет товара
+    expect(await buy({ ev: "room", room: "kitchen" })).toBe("written");
+    expect(await buy({ ev: "photo", room: "kitchen", n: 2 })).toBe("written");
+    expect(await buy({ ev: "shop", item: "sku-1", host: "shop.example" })).toBe("written");
+    expect(await buy({ ev: "replace", item: "sku-2", from: "sku-1" })).toBe("written");
+    expect(store.rows.map((r) => [r.event, r.roomKey, r.itemId, r.meta])).toEqual([
+      ["buyer.room_view", "kitchen", null, {}], ["buyer.photo_view", "kitchen", null, { n: 2 }],
+      ["shop.click", null, "sku-1", { host: "shop.example" }], ["product.replace", null, "sku-2", { from: "sku-1" }],
+    ]);
+    expect(buyerIn.safeParse({ job: JOB, sid: SID, ev: "shop", item: "sku", host: "https://shop.example/x?y=1" }).success).toBe(false);   // адрес целиком не принимаем
+    expect(buyerIn.safeParse({ job: JOB, sid: SID, ev: "hack" }).success).toBe(false);
+  });
+
+  it("активное время: не больше реально прошедшего с открытия (+запас) и не больше 3 часов", async () => {
+    await buy({}, null, T0);
+    await buy({ ev: "pulse", activeSec: 10_000 }, null, new Date(T0.getTime() + 60_000));
+    expect(store.rows.find((r) => r.event === "buyer.pulse")!.meta.activeSec).toBe(150);   // 60 с + запас 90 с
+    await buy({ ev: "pulse", activeSec: 140 }, null, new Date(T0.getTime() + 600_000));
+    expect(store.rows.find((r) => r.event === "buyer.pulse")!.meta.activeSec).toBe(150);   // меньшее не затирает большее
+  });
+
+  it("потолок строк на визит: сверх — молча отбрасываем", async () => {
+    for (let i = 0; i < MAX_ROWS_PER_VISIT + 20; i++) await buy({ ev: "product", item: `sku-${i}` });
+    expect(store.rows).toHaveLength(MAX_ROWS_PER_VISIT);
+    expect(await buy({ ev: "room", room: "late" })).toBe("skipped");
+  });
+});
+
+describe("события агента", () => {
+  it("ключ правки: чужой — 403, нет задания — 404, срок вышел — 410, свой — запись с автором из задания", async () => {
+    store.jobs.set(JOB, jobInfo({ editKeyHash: editKeyHash(KEY) }));
+    const a = (k: string, job = JOB) => recordAgent(agentIn.parse({ job, k, ev: "copied" }), T0);
+    expect(await a("X".repeat(22))).toBe(403);
+    expect(await a(KEY, OTHER)).toBe(404);
+    expect(store.rows).toHaveLength(0);
+    expect(await a(KEY)).toBe(204);
+    expect(store.rows[0]).toMatchObject({ event: "tour.link_copied", staffId: 7, partnerId: "p1" });
+    store.jobs.set(JOB, jobInfo({ editKeyHash: editKeyHash(KEY), status: "expired" }));
+    expect(await a(KEY)).toBe(410);
+  });
+});
+
+describe("срок хранения", () => {
+  it("события старше 365 дней и сводка старше 730 уходят, свежее остаётся; сроки из env", async () => {
+    const day = (d: number) => new Date(T0.getTime() - d * 86_400_000);
+    await usageEvent("login.success", { partnerId: "p1", at: day(400) });
+    await usageEvent("login.success", { partnerId: "p1", at: day(10) });
+    await usageEvent("login.success", { partnerId: "p1", at: day(800) });
+    const r = await purgeUsage(undefined, T0, {});
+    expect(r).toEqual([{ kind: "usage_events", days: 365, deleted: 2 }, { kind: "usage_daily", days: 730, deleted: 1 }]);
+    expect(store.rows).toHaveLength(1);
+    expect(store.daily.size).toBe(2);   // сводка за 400 и 10 дней назад осталась, за 800 — ушла
+    expect((await purgeUsage(undefined, T0, { USAGE_EVENTS_DAYS: "5", USAGE_DAILY_DAYS: "bad" }))[0]).toEqual({ kind: "usage_events", days: 5, deleted: 1 });
+  });
+});
+
+describe("маяк beacon.js (в песочнице без браузера)", () => {
+  type Sent = { url: string; body: Record<string, unknown> };
+  type Api = { init: (o: unknown) => void; room: (k: string) => void; copied: () => void };
+  const run = (opts: Record<string, unknown>, session: Record<string, string> = {}) => {
+    const sent: Sent[] = [];
+    const listeners: Record<string, ((e: unknown) => void)[]> = {};
+    const timers: (() => void)[] = [];
+    const doc = { documentElement: { lang: "en" }, visibilityState: "visible", addEventListener: (t: string, f: (e: unknown) => void) => { (listeners[t] ??= []).push(f); } };
+    const w: Record<string, unknown> = {
+      document: doc, location: { href: "https://tour.example/try/abc/tour" }, crypto: { getRandomValues: (b: Uint8Array) => b.fill(7) },
+      sessionStorage: { getItem: (k: string) => session[k] ?? null, setItem: (k: string, v: string) => { session[k] = v; } },
+      navigator: { sendBeacon: (url: string, blob: Blob) => { sent.push({ url, body: JSON.parse((blob as unknown as { _t: string })._t) }); return true; } },
+      addEventListener: (t: string, f: (e: unknown) => void) => { (listeners[t] ??= []).push(f); }, setInterval: (f: () => void) => { timers.push(f); return 1; },
+    };
+    const ctx = vm.createContext({ ...w, window: w, Blob: class { _t: string; constructor(p: string[]) { this._t = p.join(""); } }, URL });
+    vm.runInContext(readFileSync(path.join(process.cwd(), "components/usage/beacon.js"), "utf8"), ctx);
+    const api = ((w as { RemlabUsage?: Api }).RemlabUsage ?? (ctx as { RemlabUsage: Api }).RemlabUsage);
+    api.init(opts);
+    return { sent, api, listeners, timers, session };
+  };
+
+  it("покупатель: «открыл» с языком, пульс по таймеру, клик по товару — только домен магазина", () => {
+    const r = run({ job: JOB });
+    expect(r.sent[0]).toMatchObject({ url: "/api/usage/buyer", body: { job: JOB, ev: "open", lang: "en" } });
+    expect(String(r.sent[0]!.body.sid)).toMatch(/^[A-Za-z0-9_-]{8,24}$/);
+    expect(r.session.rlu_sid).toBe(r.sent[0]!.body.sid);
+    r.timers[0]!();
+    expect(r.sent[1]!.body).toMatchObject({ ev: "pulse" });
+    const a = { getAttribute: (n: string) => ({ "data-item": "sku-9", href: "https://Shop.Example/p/1?utm=secret" })[n] ?? null };
+    r.listeners.click![0]!({ target: { closest: () => a } });
+    expect(r.sent.at(-1)!.body).toMatchObject({ ev: "shop", item: "sku-9", host: "shop.example" });
+    expect(JSON.stringify(r.sent)).not.toContain("secret");
+    r.api.room("kitchen");
+    expect(r.sent.at(-1)!.body).toMatchObject({ ev: "room", room: "kitchen" });
+  });
+
+  it("просмотр агентом или владельцем (preview) и неверный номер задания — ничего не шлёт", () => {
+    expect(run({ job: JOB, preview: true }).sent).toEqual([]);
+    expect(run({ job: "bad" }).sent).toEqual([]);
+    const p = run({ job: JOB, preview: true }); p.api.room("x");
+    expect(p.sent).toEqual([]);
+  });
+
+  it("агент: «ссылка скопирована» уходит на ручку агента с ключом; покупательских событий нет", () => {
+    const r = run({ job: JOB, k: KEY, agent: true });
+    expect(r.sent).toEqual([]);
+    r.api.copied();
+    expect(r.sent).toEqual([{ url: "/api/usage/agent", body: { job: JOB, k: KEY, ev: "copied" } }]);
+  });
+});

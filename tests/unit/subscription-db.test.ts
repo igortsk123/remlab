@@ -22,9 +22,10 @@ let n = 0;
 let mails: { to: string; subject: string; text: string }[] = [];
 const send = async (to: string, subject: string, text: string) => { mails.push({ to, subject, text }); return true; };
 
-async function partner(o: { inn?: string | null; legal?: boolean } = {}): Promise<string> {
+async function partner(o: { inn?: string | null; legal?: boolean; contract?: boolean } = {}): Promise<string> {
   const id = `${P}${Date.now().toString(36)}${++n}`;
-  await pg`insert into partners (id, name, mode, email, legal_name, inn) values (${id}, ${"Этажи " + id}, 'live', ${id + "@x.test"}, ${o.legal === false ? null : "ООО «Этажи»"}, ${o.legal === false ? null : (o.inn ?? "7202106387")})`;
+  // договор в карточке есть по умолчанию: подписку без него не оформляем (Z179)
+  await pg`insert into partners (id, name, mode, email, legal_name, inn, contract_no, contract_date) values (${id}, ${"Этажи " + id}, 'live', ${id + "@x.test"}, ${o.legal === false ? null : "ООО «Этажи»"}, ${o.legal === false ? null : (o.inn ?? "7202106387")}, ${o.contract === false ? null : "ЭТ-1/26"}, ${o.contract === false ? null : "2026-12-20"})`;
   return id;
 }
 const paidQty = async (id: string): Promise<number> => Number((await pg`select coalesce(sum(qty), 0) as n from partner_limit_ledger where partner_id = ${id} and kind = 'paid'`)[0]!.n);
@@ -164,6 +165,55 @@ describe.skipIf(!URL)("подписка: заявка, ежемесячный с
     const ok = await R.requestSubscription({ partnerId: bare, qty: 10, day: 1, firstMonth: "2027-02", invoiceEmail: "b@x.test", source: "admin", now: at("2027-01-20"), buyer: { name: "ООО «Этажи»", inn: "7202106387", kpp: "720301001" }, contractNo: "ЭТ-12/26", contractDate: "2026-12-20" });
     expect(ok.ok).toBe(true);
     expect((await pg`select legal_name, inn, kpp, contract_no, to_char(contract_date, 'YYYY-MM-DD') as cd from partners where id = ${bare}`)[0]).toMatchObject({ legal_name: "ООО «Этажи»", inn: "7202106387", kpp: "720301001", contract_no: "ЭТ-12/26", cd: "2026-12-20" });
+  });
+
+  // ---------- 1а. без договора подписки нет (Z179, ❓467) ----------
+  it("подписка без договора: отказ no_contract с любого пути, строки подписки нет, карточка не тронута; с договором — оформляется", async () => {
+    const pid = await partner({ contract: false });
+    const base = { partnerId: pid, qty: 100, day: 10, firstMonth: "2027-02", invoiceEmail: "b@x.test", now: at("2027-01-20") };
+    for (const source of ["admin", "email", "cabinet"] as const) {
+      expect(await R.requestSubscription({ ...base, source })).toEqual({ ok: false, error: "no_contract" });
+    }
+    for (const no of ["", "   "]) {
+      await pg`update partners set contract_no = ${no}, contract_date = null where id = ${pid}`;
+      expect(await R.requestSubscription({ ...base, source: "admin" })).toEqual({ ok: false, error: "no_contract" });
+    }
+    expect(Number((await pg`select count(*)::int as n from partner_subscriptions where partner_id = ${pid}`)[0]!.n)).toBe(0);
+    await pg`update partners set contract_no = '7/2026', contract_date = '2026-12-21' where id = ${pid}`;
+    expect((await R.requestSubscription({ ...base, source: "cabinet" })).ok).toBe(true);
+  });
+
+  it("номер договора из заявки кабинета игнорируется (пишет админ или разбор договора); из письма админа — принимается и подписка оформляется", async () => {
+    const pid = await partner({ contract: false });
+    const base = { partnerId: pid, qty: 100, day: 10, firstMonth: "2027-02", invoiceEmail: "b@x.test", now: at("2027-01-20") };
+    expect(await R.requestSubscription({ ...base, source: "cabinet", contractNo: "САМ-1", contractDate: "2026-12-20" })).toEqual({ ok: false, error: "no_contract" });
+    expect((await pg`select contract_no, contract_date from partners where id = ${pid}`)[0]).toMatchObject({ contract_no: null, contract_date: null });
+    expect((await R.requestSubscription({ ...base, source: "admin", contractNo: "ЭТ-9/26", contractDate: "2026-12-20" })).ok).toBe(true);
+    expect((await pg`select contract_no from partners where id = ${pid}`)[0]!.contract_no).toBe("ЭТ-9/26");
+  });
+
+  it("месячный счёт без договора не выписывается (строки счёта нет, номер из очереди не берётся), админу ❗ раз в сутки; внесли номер — выписывается ближайшим запуском, с «Основание»", async () => {
+    const pid = await partner();
+    await sub(pid, { day: 15 });
+    await pg`update partners set contract_no = null, contract_date = null where id = ${pid}`;
+    const last = async () => Number((await pg`select last_value::int as n from partner_invoice_seq`)[0]!.n);
+    const seq0 = await last();
+    const told: string[] = [];
+    const run = (alert: boolean) => R.runSubscriptions({ now: at("2027-02-15"), send, alert, notify: (t) => { told.push(t); } });
+    expect(await run(true)).toMatchObject({ issued: 0, noContract: 1 });
+    expect((await invoices(pid)).length).toBe(0);
+    expect(await last()).toBe(seq0);
+    expect(told.length).toBe(1);
+    expect(told[0]).toContain("❗");
+    expect(told[0]).toContain("Этажи " + pid);
+    await run(false);   // вне окна «раз в сутки» — молчит
+    expect(told.length).toBe(1);
+    await pg`update partners set contract_no = 'ЭТ-1/26', contract_date = '2026-12-20' where id = ${pid}`;
+    expect(await run(true)).toMatchObject({ issued: 1, noContract: 0 });
+    const inv = await invoices(pid);
+    expect(inv.length).toBe(1);
+    expect(inv[0]!.purpose).toContain("ЭТ-1/26");
+    expect(told.length).toBe(1);
   });
 
   // ---------- 2. письмо подтверждения ----------

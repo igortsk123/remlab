@@ -66,7 +66,13 @@ function zamenit3d(x) {                                    // то же в 3D; �
   if (!m.msid) return;
   S.zam[m.komnata + '|' + m.tip] = m; vStsenu(m); menyal(m.komnata);
 }
-const fotos = () => ((D.vidy && D.vidy.foto) || []).filter(f => f.komnata === room().id);
+// Z177 Ж3/Ж4: «фото устарело» — слово сервера (`foto_status.rooms[]`: `stale`/`state` stale|queued|building), а не память браузера. Агент (есть `?k=`) кадр видит и с подписью;
+// покупатель прежний кадр, пока комната обновляется, не видит вовсе — вместо него «Фотография обновляется после ваших изменений». Нет полей — как раньше.
+const AGENT = !!(PROD && q.get('k'));
+if (AGENT || q.get('o')) window.__USAGE_OFF = true;   // маяк магазина (зона З) не шлёт ничего, когда страницу открыл агент или владелец — только покупатель
+// Состояния фото задаёт Е: none|queued|shooting|ready|stale|failed (решение директора 28.12, п. 7) — покупателю только `ready` актуальной версии; комнаты нет в статусе — как раньше (кадр виден)
+const fotoSkryt = id => { const x = !!PROD && !AGENT && fotoSost(id); return !!x && !(x.state === 'ready' && x.stale !== true); };
+const fotos = () => ((D.vidy && D.vidy.foto) || []).filter(f => f.komnata === room().id && !fotoSkryt(f.komnata));
 const tabs = () => ['foto', 'interyer', 'plan', 'tur'];                                              // четыре вкладки — как в кадре владельца
 
 function src3d(pre) {
@@ -165,6 +171,9 @@ function podskazkaSnimka() {                               // подсказка
 }
 // Z30 Ф7 «ЧТО ЕЩЁ ГРУЗИТСЯ»: страница тура сообщает, что мебель комнаты ещё ставится (`predmety` пуст, `mebel_zhdem`) и что автофото ещё делаются (`foto_zhdem`) —
 // оболочка пишет это словами вместо пустоты и «предметов нет»; пропадает само, когда данные пришли (страница тура шлёт состав заново)
+const fotoSost = id => { const st = K && K.foto_status, x = st && Array.isArray(st.rooms) && st.rooms.find(y => y && y.room === id); return x || null; };   // Z177: статус комнаты от сервера
+const fotoObnovl = id => { const x = fotoSost(id); return !!x && (x.stale === true || x.state === 'stale' || x.state === 'queued' || x.state === 'shooting' || x.state === 'building'); };   // комната обновляется — прежний кадр устарел
+const fotoBylo = id => ((D && D.vidy && D.vidy.foto) || []).some(f => f.komnata === id);   // у комнаты кадр уже был (в данных, до скрытия для покупателя)
 const mebelStavitsya = r => !!r && !!r.mebel_zhdem && !items(r).length;
 const zhdemChto = () => (!D ? '' : mebelStavitsya(room()) ? 'mebelstavim' : K && K.foto_zhdem ? 'fotogotovitsya' : '');
 // Z87-n3 шаг 4: статус комнат тура от сервера (`foto_status`: total, ready, rooms[{room, state: ready|waiting|refused, ru, en, no_model}]) — строка хода на «Интерьере»:
@@ -175,8 +184,9 @@ function fotoStatusTekst() {
   const names = Array.isArray(x.no_model) ? x.no_model.slice(0, 8).map(String) : [];
   const nm = names.length ? ' ' + t('bezmodeli') + ' ' + names.join(', ') + '.' : '';
   const cnt = t('fotoNizM').replace('{n}', +st.ready || 0).replace('{m}', +st.total || 0);
-  if (x.state === 'refused') return {st: 'oshibka', text: (S.lang === 'en' ? x.en : x.ru) || t('nofoto')};
-  if (x.state === 'waiting') return {st: 'hod', text: t('fotogotovitsya') + ' ' + cnt + nm};
+  if (fotoObnovl(x.room) && fotoBylo(x.room)) return S.tab === 'foto' ? {st: 'hod', text: t('fotoobnovl')} : null;   // Z177 Ж3: комнату пересчитали — кадр обновляется сам, платной кнопки нет; говорим на «Фото», где кадр
+  if (x.state === 'refused' || x.state === 'failed') return {st: 'oshibka', text: (S.lang === 'en' ? x.en : x.ru) || t('nofoto')};
+  if (x.state === 'waiting' || x.state === 'queued' || x.state === 'shooting' || x.state === 'building') return {st: 'hod', text: t('fotogotovitsya') + ' ' + cnt + nm};
   return nm ? {st: 'hod', text: cnt + nm} : null;
 }
 // Z87 (25.12, живая проба): заказ фото ведёт страница 3D, а в оболочке на «Интерьере» её окно скрыто — отказ («Расстановка не принята», «Снимок сейчас сделать не получается») человек не видел,
@@ -192,7 +202,7 @@ function fotoBedaPrinyat(d) { fotoBeda = d && d.text ? {komnata: String(d.komnat
 const fotoMozhno = r => PROD ? !!r.foto_mozhno && items(r).length > 0 : snimokVkl() && !!izm[r.id] && !!izm[r.id].mozhno;
 function ustarelUi() {
   const b = $('ustarel'), r = D && room();
-  const est = !!r && S.tab === 'foto' && fotos().length > 0 && !!menyali[r.id] && $('snimok').hidden && fotoMozhno(r);
+  const est = !!r && S.tab === 'foto' && fotos().length > 0 && !!menyali[r.id] && $('snimok').hidden && !fotoObnovl(r.id) && fotoMozhno(r);
   if (est) { $('ustareltext').textContent = t('ustarel'); $('obnovit').textContent = t('obnovit'); }
   b.hidden = !est;
 }
@@ -218,7 +228,7 @@ function snimokUi1() {
     const zhdem = zhdemChto();
     const beda = zhdem ? '' : fotoBedaTekst();
     const fs = zhdem === 'mebelstavim' ? null : fotoStatusTekst();      // «ставим мебель» важнее; иначе статус комнаты (шаг 4) — вместо общего «Фото готовится…»
-    $('snimok').hidden = (!zhdem && !beda && !fs) || S.tab === 'plan';
+    $('snimok').hidden = (!zhdem && !beda && !fs) || S.tab === 'plan' || (S.tab === 'foto' && !fotos().length && !zhdem && !beda && fotoObnovl(room().id) && fotoBylo(room().id));   // кадр скрыт (покупатель) — ту же фразу уже пишет пустая вкладка
     if (fs && !beda) { $('snimok').textContent = fs.text; $('snimok').dataset.st = fs.st; }
     else if (zhdem) { $('snimok').textContent = t(zhdem); $('snimok').dataset.st = 'hod'; }
     else if (beda) { $('snimok').textContent = beda; $('snimok').dataset.st = 'oshibka'; }
@@ -237,7 +247,7 @@ function snimokUi1() {
   $('snimok').dataset.st = sn.st;
 }
 // вместо «Фото этой комнаты ещё нет»: заказ на фото этой комнаты идёт (фотографии создаются, владелец TG 5909)
-const fotoTekst = () => (!PROD && sn && sn.st === 'hod' && sn.komnata === room().id ? 'fotosozd' : 'nofoto');
+const fotoTekst = () => (PROD && fotoObnovl(room().id) ? (fotoBylo(room().id) ? 'fotoobnovl' : 'fotogotovitsya') : !PROD && sn && sn.st === 'hod' && sn.komnata === room().id ? 'fotosozd' : 'nofoto');
 function pokazatSnimok() { Foto.zoom(sn.url, [{url: sn.url}], {en: S.lang === 'en'}); }
 function zakazat(komnata, body) {
   const beda = j => { sn = {komnata, st: 'oshibka', text: j && (S.lang === 'en' ? j.error_en : j.error)}; snimokUi(); };
@@ -387,7 +397,7 @@ function predSoon() {   // WebGL-контекст здесь не создаём
   }, 700);
 }
 
-const vseFoto = () => ((D.vidy && D.vidy.foto) || []).filter(f => D.komnaty.some(x => x.id === f.komnata));
+const vseFoto = () => ((D.vidy && D.vidy.foto) || []).filter(f => D.komnaty.some(x => x.id === f.komnata) && !fotoSkryt(f.komnata));
 function go(step) {                      // следующий снимок; кончились в комнате — снимки следующей
   const all = vseFoto();
   if (all.length < 2) return;
@@ -473,11 +483,13 @@ function itemRow(x) {
   const dots = swatches(x);
   const swap = (PROD ? x.podbor : (x.zamena || []).length) ? el('button', {text: t('swap'), onclick: () => otkrytPodbor(x)}) : null;
   const url = /^(\/go\/|https:\/\/)/.test(x.url || '') ? x.url : null;
-  const link = url ? el('a', {class: 'go', href: url, target: '_blank', rel: 'noopener', text: t('shop') + ' ↗'}) : null;                  // «В магазин» — всегда явной кнопкой (TG 3435)
-  const vMagazin = (...kids) => url ? el('a', {class: 'tovar', href: url, target: '_blank', rel: 'noopener'}, ...kids) : kids[0];   // название и картинка — сразу в магазин
+  // Z177 Ж10/Ж11: у товара и ссылки — метки для маяка магазина (`components/usage/beacon.js`, зона З): `data-item` = id товара каталога (`msid` — ключ товара, у товара без него — название), `data-shop` = домен
+  const metka = {'data-item': x.msid ? String(x.msid).slice(0, 80) : null, 'data-shop': /^https:\/\//.test(url || '') ? new URL(url).hostname : null};
+  const link = url ? el('a', {class: 'go', href: url, target: '_blank', rel: 'noopener', text: t('shop') + ' ↗', ...metka}) : null;                  // «В магазин» — всегда явной кнопкой (TG 3435)
+  const vMagazin = (...kids) => url ? el('a', {class: 'tovar', href: url, target: '_blank', rel: 'noopener', ...metka}, ...kids) : kids[0];   // название и картинка — сразу в магазин
   const pic = x.img ? el('img', {src: x.img, alt: '', loading: 'lazy', onerror: ev => ev.target.replaceWith(el('span', {class: 'bez'}))}) : el('span', {class: 'bez'});   // фото не открылось (плитки нет) — как «нет фото», не битая картинка
   return el('article', {class: 'item'}, vMagazin(pic),
-    el('div', {}, el('h3', {}, vMagazin(el('span', {text: L(x, 'name')}))), el('div', {class: 'line'}, el('span', {text: podpisPredmeta(L(x, 'tip'), hideShops() ? '' : x.shop, x.sht, x.nota)}), el('b', {text: x.price ? money(cost(x)) : ''})),
+    el('div', {}, el('h3', {}, vMagazin(el('span', {text: L(x, 'name')}))), el('div', {class: 'line'}, el('span', {text: podpisPredmeta(L(x, 'tip'), hideShops() ? '' : x.shop, x.sht, x.nota ? t('netmodeli') : '')}), el('b', {text: x.price ? money(cost(x)) : ''})),
       dots, el('div', {class: 'acts'}, swap || el('span'), link)));
 }
 
@@ -589,6 +601,7 @@ function draw() {
   agentu();
   $('room').hidden = $('style').hidden = false;
   spisok('room', D.komnaty.map(x => L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')), S.room, setRoom);
+  [...$('room').lastElementChild.children].forEach((li, i) => D.komnaty[i] && li.setAttribute('data-usage', 'room:' + String(D.komnaty[i].id).slice(0, 34)));   // метки маяка (зона З): комната
   spisok('style', [t('scandi')], 0, () => {});
   const f = K.kvartira, rooms = f.komnat || D.komnaty.filter(x => /^(living|bedroom|room)/.test(x.id)).length;
   const area = f.area_m2 || D.komnaty.reduce((a, x) => a + (+x.area_m2 || 0), 0);
@@ -615,7 +628,7 @@ function naEkran(ekran) {             // «было | стало» и обрат
 }
 $('res3d').onclick = () => { S.tab = 'interyer'; S.snova = true; naEkran('3d'); };
 function staryj(plan, sam) {              // прежний тур со всеми инструментами: правка, подтверждение, свои кнопки; туда же — если новая оболочка не поднялась
-  const u = new URL(location.href); u.searchParams.set('staryj', '1'); if (sam) u.searchParams.set('otkat', '1'); if (plan === true) u.hash = 'plan'; location.replace(u.href);
+  const u = new URL(location.href); u.searchParams.set('staryj', '1'); try { const rm = D && room(); if (rm && rm.id) u.searchParams.set('komnata', String(rm.id).slice(0, 80)); } catch (e) {}   /* Z177 Ж8: возврат из правки — на ту же комнату; ключ агента k остаётся в адресе */ if (sam) u.searchParams.set('otkat', '1'); if (plan === true) u.hash = 'plan'; location.replace(u.href);
 }
 $('prav').onclick = () => staryj(true);
 addEventListener('popstate', () => { if (!D) return; S.ekran = new URLSearchParams(location.search).get('ekran') === 'rezultat' ? 'rezultat' : '3d'; draw(); });
@@ -671,8 +684,9 @@ function ssylka() {                  // ссылка покупателя: бе�
 $('ssyl').onclick = async () => {   // агенту: ссылка для покупателя — без ключа правки
   const b = $('ssyl'), url = ssylka();
   try {
-    if (navigator.share && matchMedia('(pointer:coarse)').matches) return await navigator.share({title: document.title, url});
+    if (navigator.share && matchMedia('(pointer:coarse)').matches) { await navigator.share({title: document.title, url}); if (window.usage && typeof window.usage.copied === 'function') window.usage.copied(); return; }
     await navigator.clipboard.writeText(url);
+    if (window.usage && typeof window.usage.copied === 'function') window.usage.copied();   // маяк (зона З): «ссылка покупателю скопирована» → `tour.link_copied`
     b.textContent = t('copied'); setTimeout(() => { b.textContent = t('ssylka'); }, 2200);
   } catch (e) { if (e.name !== 'AbortError') window.prompt(t('ssylka'), url); }
 };

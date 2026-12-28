@@ -9,7 +9,7 @@ import { companyData, saveCompany } from "@/lib/lk/company";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
-  const p = await partnerOfRequest(req);
+  const p = await partnerOfRequest(req, Date.now(), true);   // Р2: остановленная компания читает (200)
   if (!p) return json({ error: "unauthorized" }, 401);
   if (p.role !== "admin") return json({ error: "forbidden_role" }, 403);
   const data = await companyData(p.id);
@@ -22,6 +22,6 @@ export async function POST(req: Request): Promise<Response> {
   if (g instanceof Response) return g;
   const r = await saveCompany(g.id, { name: b.name, inn: b.inn, kpp: b.kpp, ogrn: b.ogrn, address: b.address }, g.staffId);
   if (!r.ok) return json({ error: r.error }, r.error === "not_found" ? 401 : 400);
-  const p = await partnerOfRequest(req);
+  const p = await partnerOfRequest(req, Date.now(), true);   // Р2: остановленная компания читает (200)
   return json({ ...r.data, meId: p?.staffId ?? null });
 }

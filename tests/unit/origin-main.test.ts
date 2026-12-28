@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { SITE_ORIGIN, mainOrigin, publicOrigin } from "@/lib/http/origin";
+import { SITE_ORIGIN, mainOrigin, publicOrigin, tourOrigin } from "@/lib/http/origin";
 
 // Адрес ссылки на тур в API (`tourUrl`, Z134): основное имя сайта `rem-lab.online`, а не зеркало `remont-lab.online` (301) и не `api.` (страниц не отдаёт).
 const req = (h: Record<string, string> = {}) => new Request("http://0.0.0.0:3000/x", { headers: h });
@@ -20,6 +20,31 @@ describe("основной адрес сайта для ссылок наруж�
       expect(mainOrigin(req({ "x-forwarded-host": host })), host).toBe("https://rem-lab.online");
     }
     expect(mainOrigin(req())).toBe("https://rem-lab.online");
+  });
+
+  it("tourOrigin: боевой APP_URL (и его отсутствие) — основное имя, как mainOrigin", () => {
+    for (const app of [undefined, "https://remont-lab.online", "https://rem-lab.online", "https://www.rem-lab.online/", "https://api.remont-lab.online"]) {
+      process.env = { ...ENV, APP_URL: app, TOUR_PUBLIC_BASE_URL: undefined };
+      if (app === undefined) delete process.env.APP_URL;
+      expect(tourOrigin(req({ "x-forwarded-host": "evil.example" })), String(app)).toBe("https://rem-lab.online");
+    }
+  });
+
+  it("tourOrigin: на стенде ссылка остаётся на стенде (APP_URL не боевой), в production тоже", () => {
+    process.env = { ...ENV, NODE_ENV: "production", APP_URL: "https://192.168.0.44:8443" };
+    delete process.env.TOUR_PUBLIC_BASE_URL;
+    expect(tourOrigin(req({ "x-forwarded-host": "rem-lab.online" }))).toBe("https://192.168.0.44:8443");
+    process.env.APP_URL = "https://stend.example:8443/";
+    expect(tourOrigin(req())).toBe("https://stend.example:8443");
+  });
+
+  it("tourOrigin: TOUR_PUBLIC_BASE_URL главнее APP_URL; кривое значение — как не задано", () => {
+    process.env = { ...ENV, APP_URL: "https://192.168.0.44:8443", TOUR_PUBLIC_BASE_URL: "https://tour.stend.example" };
+    expect(tourOrigin(req())).toBe("https://tour.stend.example");
+    for (const bad of ["tour.stend.example", "ftp://x.example", "https://x.example/путь", "https://u:p@x.example", "https://x.example/?q=1", ""]) {
+      process.env.TOUR_PUBLIC_BASE_URL = bad;
+      expect(tourOrigin(req()), bad).toBe("https://192.168.0.44:8443");
+    }
   });
 
   it("вне production на localhost — свой адрес (стенд, тесты); в production — основное имя", () => {

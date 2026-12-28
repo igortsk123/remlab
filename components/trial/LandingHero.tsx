@@ -8,14 +8,14 @@ import { UploadForm } from "@/components/trial/UploadForm";
 import l from "@/components/trial/landing.module.css";
 import type { TrialLang } from "@/lib/trial/i18n";
 
-export function LandingHero({ lang }: { lang: TrialLang }) {
+export function LandingHero({ lang, signedIn = false }: { lang: TrialLang; signedIn?: boolean }) {
   const t = landingText(lang).hero;
   return (
     <section className={l.one} id="top">
       <div className={l.oneBox}>
         <h1>{t.h1}</h1>
         <p className={l.lead}>{t.lead}</p>
-        <UploadForm lang={lang} />
+        <UploadForm lang={lang} signedIn={signedIn} />
         <a className={l.exLink} href={`/demo/?lang=${lang}&quiz=0`} data-testid="try-example">{t.example}</a>
         <details className={l.how1} data-testid="try-how">
           <summary><b>{t.howTitle}</b> <span>{t.howLine}</span></summary>
