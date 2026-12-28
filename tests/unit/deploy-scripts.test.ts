@@ -84,9 +84,8 @@ describe("ветка test и сборка для теста (Z172-n5)", () => {
 
   it("ci.yml: push в main и test; образы собираются на обеих ветках и только на push", () => {
     expect(ci).toMatch(/^on:\s*\n\s+push:\s*\n\s+branches: \[main, test\]/m);
-    const guards = ci.match(/if: \$\{\{ github\.event_name == 'push' && contains\(fromJSON\('\["refs\/heads\/main","refs\/heads\/test"\]'\), github\.ref\) \}\}/g);
+    const guards = ci.match(/if: \$\{\{ github\.event_name == .push. && \(github\.ref == .refs\/heads\/main. \|\| github\.ref == .refs\/heads\/test.\) \}\}/g);
     expect(guards?.length, "image и image-amd64").toBe(2);
-    expect(ci).not.toMatch(/github\.ref == 'refs\/heads\/main'/);
   });
 
   it("push в test прод не трогает: ключа входа на прод в ci.yml нет, `latest` не ставится", () => {
@@ -95,11 +94,11 @@ describe("ветка test и сборка для теста (Z172-n5)", () => {
     expect(ci).not.toMatch(/deploy\.sh|workflow_dispatch:\s*\n\s+inputs:\s*\n\s+podtverzhdenie/);
   });
 
-  it("сборка образов — `deploy-need.sh --sborka` (прод не смотрим); решение о проде в ci.yml не вызывается", () => {
+  it("сборка образов — `deploy-need.sh --obraz` (Z172-n3, прод не смотрим); решение о проде (без аргумента) в ci.yml не вызывается", () => {
     const calls = [...ci.matchAll(/deploy-need\.sh\s+(\S+)/g)].map((m) => m[1]);
-    expect(calls.filter((c) => c === "--sborka").length, "image и image-amd64").toBe(2);
+    expect(calls.filter((c) => c === "--obraz").length, "image и image-amd64").toBe(2);
     expect(calls.filter((c) => c === "--selftest").length).toBe(1);
-    expect(calls.filter((c) => c !== "--sborka" && c !== "--selftest")).toEqual([]);
+    expect(calls.filter((c) => c !== "--obraz" && c !== "--selftest")).toEqual([]);
   });
 
   it("--sborka: deploy=true при любом состоянии прода (сайт молчит, прод новее, прод не здоров)", () => {
