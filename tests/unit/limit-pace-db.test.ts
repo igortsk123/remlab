@@ -7,7 +7,7 @@ import { daysLeft, paceEvent } from "@/lib/partner-api/pace";
 import { SUB_TERMS } from "@/lib/subscription/terms";
 
 // Z134 п. 9 Приложения № 2: уведомления об остатке «по темпу» вместо «15 %». Темп — расход за последние 30 дней в сутки; письмо, когда остатка хватит
-// менее чем на 14 суток и менее чем на 3 суток; ноль — «исчерпан»; не больше 2 писем в календарный месяц; выключено — писем нет; темп 0 — писем нет.
+// менее чем на 14 суток и менее чем на 3 суток; ноль — «исчерпан»; не больше 3 писем в календарный месяц (лицензионный договор, Приложение № 2, п. 9); выключено — писем нет; темп 0 — писем нет.
 
 describe("paceEvent: переходы порогов (чистая функция)", () => {
   it("темп 0 (нет расхода) — писем нет, сколько бы ни осталось; остаток растёт — тоже нет", () => {
@@ -31,7 +31,7 @@ describe("paceEvent: переходы порогов (чистая функци�
   });
 
   it("константы — те же, что в договоре (одно место: SUB_TERMS)", () => {
-    expect([SUB_TERMS.lowDays, SUB_TERMS.criticalDays, SUB_TERMS.paceWindowDays, SUB_TERMS.mailsPerMonth]).toEqual([14, 3, 30, 2]);
+    expect([SUB_TERMS.lowDays, SUB_TERMS.criticalDays, SUB_TERMS.paceWindowDays, SUB_TERMS.mailsPerMonth]).toEqual([14, 3, 30, 3]);
   });
 });
 
@@ -92,27 +92,28 @@ describe.skipIf(!URL)("уведомления об остатке по темп�
     expect(await events(id)).toEqual([]);
   });
 
-  it("не больше 2 писем в календарный месяц: третье не уходит (off), в следующем месяце — снова", async () => {
+  it("не больше 3 писем в календарный месяц: четвёртое не уходит (off), в следующем месяце — снова", async () => {
     const id = await partner("c", { size: 30 });
     const ins = (ev: string, type: string, at: string) => pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload, mail_status, created_at)
       values (${ev}, ${id}, ${type}, ${pg.json({ remaining: 3, lastTopup: 30, thresholdDays: 14, perDay: 1 })}, 'pending', ${at}::timestamptz)`;
     await ins("pace-c1", "limit.low", "2027-03-03T10:00:00+03:00");
     await ins("pace-c2", "limit.low", "2027-03-10T10:00:00+03:00");
     await ins("pace-c3", "limit.exhausted", "2027-03-20T10:00:00+03:00");
+    await ins("pace-c5", "limit.low", "2027-03-25T10:00:00+03:00");
     await ins("pace-c4", "limit.low", "2027-04-02T10:00:00+03:00");
     const sent: string[] = [];
     await flush(sent);
-    expect(sent).toHaveLength(3);                                    // два в марте и один в апреле; третье мартовское не ушло
+    expect(sent).toHaveLength(4);                                    // три в марте и один в апреле; четвёртое мартовское не ушло
     const st = await pg`select event_id, mail_status from partner_webhook_outbox where partner_id = ${id} order by event_id`;
-    expect(st.map((r) => [r.event_id, r.mail_status])).toEqual([["pace-c1", "sent"], ["pace-c2", "sent"], ["pace-c3", "off"], ["pace-c4", "sent"]]);
+    expect(st.map((r) => [r.event_id, r.mail_status])).toEqual([["pace-c1", "sent"], ["pace-c2", "sent"], ["pace-c3", "sent"], ["pace-c4", "sent"], ["pace-c5", "off"]]);
     expect(sent[0]).toContain("хватит менее чем на 14 дн.");
   });
 
-  it("уже отправленные в этом месяце считаются: два письма до сегодняшнего запуска — новое не уходит", async () => {
+  it("уже отправленные в этом месяце считаются: три письма до сегодняшнего запуска — новое не уходит", async () => {
     const id = await partner("d", { size: 30 });
     const m = "2027-05";
     await pg`insert into partner_webhook_outbox (event_id, partner_id, type, payload, mail_status, created_at) values
-      ('pace-d1', ${id}, 'limit.low', '{}', 'sent', ${m + "-02T10:00:00+03:00"}::timestamptz), ('pace-d2', ${id}, 'limit.exhausted', '{}', 'sent', ${m + "-05T10:00:00+03:00"}::timestamptz),
+      ('pace-d1', ${id}, 'limit.low', '{}', 'sent', ${m + "-02T10:00:00+03:00"}::timestamptz), ('pace-d2', ${id}, 'limit.exhausted', '{}', 'sent', ${m + "-05T10:00:00+03:00"}::timestamptz), ('pace-d0', ${id}, 'limit.low', '{}', 'sent', ${m + "-04T10:00:00+03:00"}::timestamptz),
       ('pace-d3', ${id}, 'limit.low', ${pg.json({ remaining: 1, lastTopup: 30, thresholdDays: 3, perDay: 2 })}, 'pending', ${m + "-09T10:00:00+03:00"}::timestamptz)`;
     const sent: string[] = [];
     await flush(sent);
@@ -126,8 +127,8 @@ describe.skipIf(!URL)("уведомления об остатке по темп�
     for (let k = 1; k <= 30; k++) { await reserve(off, `e${k}`); await reserve(on, `f${k}`); }
     const sent: string[] = [];
     await flush(sent);
-    expect(sent).toHaveLength(2);                                    // у «f»: «14 суток» и «3 суток»; «исчерпан» — третье за месяц, не уходит; у «e» — ни одного
-    expect((await pg`select type, mail_status from partner_webhook_outbox where partner_id = ${on} order by id`).map((r) => [r.type, r.mail_status])).toEqual([["limit.low", "sent"], ["limit.low", "sent"], ["limit.exhausted", "off"]]);
+    expect(sent).toHaveLength(3);                                    // у «f»: «14 суток», «3 суток» и «исчерпан» — три за месяц (договор: не более 3); у «e» — ни одного
+    expect((await pg`select type, mail_status from partner_webhook_outbox where partner_id = ${on} order by id`).map((r) => [r.type, r.mail_status])).toEqual([["limit.low", "sent"], ["limit.low", "sent"], ["limit.exhausted", "sent"]]);
     expect((await pg`select distinct mail_status from partner_webhook_outbox where partner_id = ${off}`).map((r) => r.mail_status)).toEqual(["off"]);
   });
 });

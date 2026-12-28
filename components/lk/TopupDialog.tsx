@@ -10,6 +10,7 @@ import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { num, parseSize } from "@/lib/admin/partners-view";
+import USLOVIYA from "@/lib/lk/usloviya.json";
 import { MAX_SIZE, QUICK, plan, quote } from "@/lib/lk/limit-view";
 import { checkBuyer, digits, type Buyer } from "@/lib/lk/buyer";
 
@@ -123,7 +124,7 @@ function Form({ initialQty, buyer, onClose, onSent }: Omit<Props, "open">) {
           {plan(sent.qty)} × {sent.unit}&nbsp;₽ = {num(sent.sum)}&nbsp;₽
         </p>
         <p className="text-sm text-tertiary">
-          Оплатите по реквизитам из счёта в течение 5 рабочих дней. В назначении платежа укажите номер счёта. Планировки появятся в лимите, как только оплата придёт.
+          Оплатите по реквизитам из счёта в течение {USLOVIYA.oplataRabDnej} рабочих дней. В назначении платежа укажите номер счёта. Планировки появятся в лимите, как только оплата придёт.
         </p>
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Button size="md" color="secondary" onPress={() => onSent(sent)} className="w-full sm:w-auto">

@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
 import { sendLeadEmail } from "@/lib/leads/mailer";
 import { MAX_SIZE, num } from "@/lib/admin/partners-view";
+import { uslugaName } from "@/lib/lk/limit-view";
 import { checkBuyer, type Buyer, type BuyerError } from "@/lib/lk/buyer";
 import { addDays, addMonths, invoiceDate, moscowToday, monthOf, ruDate, shiftBusinessDays, validDate } from "@/lib/subscription/calendar";
 import { subPrice } from "@/lib/subscription/price";
@@ -197,7 +198,7 @@ async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<I
   const poryadkovyj = nastrojkiScheta().nomer.nachalo - 1 + seq!.n;
   const nomer = nomerScheta(poryadkovyj, today);
   const purpose = paymentPurpose({ invoiceNo: nomer, invoiceDate: today, contractNo: pt.contract_no, contractDate: pt.contract_date, partnerId: s.partner_id, qty: p.qty });
-  const usluga = `Распознавание планировки по фото в векторный чертёж (Пакет ${num(p.qty)} шт.)`;
+  const usluga = uslugaName(p.qty);   // одно название на разовый счёт, счёт подписки и УПД (usloviya.json)
   const pdf = await schetPartneru({
     poryadkovyj, data: today,
     pokupatel: { nazvanie: pt.legal_name, inn: pt.inn, ...(pt.kpp ? { kpp: pt.kpp } : {}) },

@@ -1,8 +1,9 @@
 // Назначение платежа и код партнёра (Приложение № 2, п. 5): по нему банк и мы связываем платёж со счётом.
-// «Оплата по счёту № [номер] от [дд.мм.гггг] по договору № [номер] от [дд.мм.гггг], код партнёра [код]. Распознавание планировок, Пакет [N] шт. НДС не облагается»
+// «Оплата по счёту № [номер] от [дд.мм.гггг] по договору № [номер] от [дд.мм.гггг], код партнёра [код]. Лицензионное вознаграждение, Пакет [N] шт. НДС не облагается»
 
 import { PURPOSE_MAX, RL_PREFIX } from "@/lib/subscription/terms";
 import { ruDate } from "@/lib/subscription/calendar";
+import USLOVIYA from "@/lib/lk/usloviya.json";
 
 /** Код партнёра для платёжки: постоянный `partners.id` с префиксом `RL-`. */
 export const rlCode = (partnerId: string): string => `${RL_PREFIX}${partnerId}`;
@@ -20,7 +21,7 @@ export type PurposeIn = {
 
 export function paymentPurpose(v: PurposeIn): string {
   const contract = v.contractNo ? ` по договору № ${v.contractNo}${v.contractDate ? ` от ${ruDate(v.contractDate)}` : ""}` : "";
-  const text = `Оплата по счёту № ${v.invoiceNo} от ${ruDate(v.invoiceDate)}${contract}, код партнёра ${rlCode(v.partnerId)}. Распознавание планировок, Пакет ${v.qty} шт. НДС не облагается`;
+  const text = `Оплата по счёту № ${v.invoiceNo} от ${ruDate(v.invoiceDate)}${contract}, код партнёра ${rlCode(v.partnerId)}. ${USLOVIYA.usluga}, Пакет ${v.qty} шт. НДС не облагается`;
   if (text.length > PURPOSE_MAX) throw new Error("purpose_too_long");
   return text;
 }

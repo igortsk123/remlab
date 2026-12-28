@@ -196,7 +196,7 @@ describe.skipIf(!URL)("подписка: заявка, ежемесячный с
     expect(i).toMatchObject({ qty: 250, unit_rub: 120, gross: 3000000, adv: 0, sum: 3000000, status: "open", invoice_date: "2027-03-22" });
     expect(i!.purpose).toContain(`№ ${i!.invoice_no} от 22.03.2027`);
     expect(i!.purpose).toContain(`RL-${pid}`);
-    expect(i!.purpose).toContain("НДС не облагается");
+    expect(i!.purpose).toContain("Лицензионное вознаграждение, Пакет 250 шт. НДС не облагается");
     expect(String(i!.purpose).length).toBeLessThanOrEqual(210);
     const mail = mails.at(-1)!;
     expect(mail.to).toBe(`${pid}@buh.test`);

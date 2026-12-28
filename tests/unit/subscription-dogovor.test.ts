@@ -2,20 +2,24 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import PAKETY from "@/lib/partner-api/pakety.json";
+import USLOVIYA from "@/lib/lk/usloviya.json";
 import { paymentPurpose } from "@/lib/subscription/naznachenie";
 import { RL_PREFIX, SUB_TERMS } from "@/lib/subscription/terms";
 
-// Z134 п. 9 подписки: «сетка = договор». Сроки, пороги и цены Приложения № 2 к договору с ГК «Этажи» — в генераторе договора
-// (docs/dogovor-etazhi/sobrat_dogovor.py); в коде они в одном месте (SUB_TERMS и pakety.json). Тест сверяет текст договора с кодом:
-// поменяли число в коде, а договор не тронули (или наоборот) — красный.
+// Z134 п. 9 подписки: «сетка = договор». Договор — ЛИЦЕНЗИОННЫЙ (владелец 28.12, TG 7309, ❓457). Сроки, пороги и название позиции Приложения № 2
+// и п. 4.4 — в генераторе договора (docs/dogovor-etazhi/sobrat_licenziya_v2.py); в коде они в одном месте (SUB_TERMS, lib/lk/usloviya.json
+// и pakety.json). Тест сверяет текст договора с кодом: поменяли число в коде, а договор не тронули (или наоборот) — красный.
+// Таблица цен в лицензионном генераторе переносится из файла владельца целиком (не текстом питона), поэтому цены сверяются
+// с таблицей `PRICES` прежнего генератора (sobrat_dogovor.py): цены в обоих договорах одни.
 
-const SRC = readFileSync(path.join(process.cwd(), "docs/dogovor-etazhi/sobrat_dogovor.py"), "utf8");
+const SRC = readFileSync(path.join(process.cwd(), "docs/dogovor-etazhi/sobrat_licenziya_v2.py"), "utf8");
+const PRICE_SRC = readFileSync(path.join(process.cwd(), "docs/dogovor-etazhi/sobrat_dogovor.py"), "utf8");
 /** Текст договора одной строкой: куски соседних строк питона ('…' '…') склеены, пробелы сжаты. */
 const TEXT = SRC.replace(/'\s*\n\s*'/g, "").replace(/[\u00a0\u202f]/g, " ").replace(/\s+/g, " ");
 
 /** Число прописью в скобках — так в договоре (одно слово на число; нового числа нет — тест просит добавить). */
 const WORDS: Record<number, { nom: string; gen: string }> = {
-  1: { nom: "один", gen: "одного" }, 2: { nom: "два", gen: "двух" }, 5: { nom: "пять", gen: "пяти" }, 10: { nom: "десять", gen: "десяти" },
+  1: { nom: "один", gen: "одного" }, 2: { nom: "два", gen: "двух" }, 3: { nom: "три", gen: "трёх" }, 5: { nom: "пять", gen: "пяти" }, 10: { nom: "десять", gen: "десяти" },
 };
 const w = (n: number, key: "nom" | "gen"): string => {
   const x = WORDS[n];
@@ -30,9 +34,8 @@ describe("договор ↔ код: сроки и пороги Приложен
   it("правка за N рабочих дней до счёта действует с него, позже — со следующего", () => {
     expect(TEXT).toContain(`не позднее чем за ${SUB_TERMS.changeBusinessDays} (${w(SUB_TERMS.changeBusinessDays, "nom")}) рабочих дней до ближайшего числа выставления`);
   });
-  it("зачисление — не позднее N рабочего дня с поступления; возврат аванса — в течение N рабочих дней", () => {
+  it("зачисление — не позднее N рабочего дня с поступления", () => {
     expect(TEXT).toContain(`не позднее ${SUB_TERMS.creditBusinessDays} (${w(SUB_TERMS.creditBusinessDays, "gen")}) рабочего дня с даты поступления`);
-    expect(TEXT).toContain(`в течение ${SUB_TERMS.refundBusinessDays} (${w(SUB_TERMS.refundBusinessDays, "gen")}) рабочих дней`);
   });
   it("уведомления: окно темпа 30 дней, пороги 14 и 3 дня, не более 2 в месяц", () => {
     expect(TEXT).toContain(`при среднем расходе за последние ${SUB_TERMS.paceWindowDays} дней`);
@@ -40,8 +43,9 @@ describe("договор ↔ код: сроки и пороги Приложен
     expect(TEXT).toContain(`менее чем на ${SUB_TERMS.criticalDays} дня`);
     expect(TEXT).toContain(`не более ${SUB_TERMS.mailsPerMonth} (${w(SUB_TERMS.mailsPerMonth, "gen")}) уведомлений в календарный месяц`);
   });
-  it("счёт оплачивается в течение N рабочих дней с даты выставления", () => {
-    expect(TEXT).toContain(`в течение ${SUB_TERMS.payBusinessDays} (${w(SUB_TERMS.payBusinessDays, "gen")}) рабочих дней с даты выставления счёта`);
+  it("счёт действителен для оплаты N рабочих дней с даты выставления (п. 4.4) — число из usloviya.json, одно с разовым счётом кабинета", () => {
+    expect(SUB_TERMS.payBusinessDays).toBe(USLOVIYA.oplataRabDnej);
+    expect(TEXT).toContain(`Счёт действителен для оплаты в течение ${USLOVIYA.oplataRabDnej} (${w(USLOVIYA.oplataRabDnej, "gen")}) рабочих дней с даты его выставления`);
   });
   it("число выставления — с 1-го по 28-е", () => {
     expect(TEXT).toContain(`(с ${SUB_TERMS.dayMin}-го по ${SUB_TERMS.dayMax}-е)`);
@@ -49,6 +53,12 @@ describe("договор ↔ код: сроки и пороги Приложен
 });
 
 describe("договор ↔ код: назначение платежа и сетка цен", () => {
+  it("название позиции — «Лицензионное вознаграждение, Пакет N шт.» из usloviya.json, не «Распознавание планировок»", () => {
+    expect(TEXT).toContain(`${USLOVIYA.usluga}, Пакет [N] шт. НДС не облагается`);
+    expect(TEXT).not.toContain("Распознавание планировок, Пакет");
+    expect(paymentPurpose({ invoiceNo: "1", invoiceDate: "2027-03-22", partnerId: "abc", qty: 5 })).toContain(`${USLOVIYA.usluga}, Пакет 5 шт.`);
+  });
+
   it("шаблон назначения платежа в договоре — тот же, что строит код", () => {
     const m = /Назначение платежа: «([^»]+)»/.exec(TEXT);
     expect(m, "в договоре нет шаблона назначения платежа").not.toBeNull();
@@ -58,7 +68,7 @@ describe("договор ↔ код: назначение платежа и се
   });
 
   it("таблица цен договора — ступени и цены pakety.json (без лишних и пропавших)", () => {
-    const body = /PRICES = \[([\s\S]*?)\]\n/.exec(SRC)![1]!;
+    const body = /PRICES = \[([\s\S]*?)\]\n/.exec(PRICE_SRC)![1]!;
     const rows = [...body.matchAll(/\('([^']+)', '(\d+)'\)/g)].map((x) => ({ range: x[1]!.replace(/[\u00a0\u202f]/g, " "), rub: Number(x[2]) }));
     const tiers = [...PAKETY.ot].sort((a, b) => a.ot - b.ot);
     expect(rows.length).toBe(tiers.length);
