@@ -20,7 +20,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pakardev_vorota as V  # noqa: E402
 
-CPU1 = ['ssh', '-i', os.path.expanduser('~/.ssh/remlab_azure'), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', 'remlab@51.12.86.134']
+CPU1_HOST = os.environ.get('AZURE_RUN_HOST', 'remlab@51.12.86.134')      # в тестах/пробе недоступности — другой адрес
+CPU1 = ['ssh', '-i', os.path.expanduser('~/.ssh/remlab_azure'), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', CPU1_HOST]
 OTKAZY = os.path.expanduser('~/remlab-logs/heavy-slot-otkazy.log')
 GRUPPA = ['-p', 'MemoryHigh=2G', '-p', 'MemoryMax=3G', '-p', 'MemorySwapMax=512M']   # План Astra § 1: стартовые пределы, суммарно на команду
 LEGKIE = {'git', 'ls', 'cat', 'head', 'tail', 'grep', 'rg', 'sed', 'awk', 'wc', 'sort', 'uniq', 'cut', 'tr', 'echo', 'printf', 'test', '[', 'true', 'false',
@@ -141,7 +142,7 @@ def dostavit(okno: str) -> str:
     if not uzhe:
         if sh(['git', 'bundle', 'create', b, 'HEAD', *ot]).returncode:
             raise RuntimeError('не получилось собрать bundle (git ошибся)')
-        if sh(['scp', '-q', '-i', CPU1[2], b, f'remlab@51.12.86.134:/tmp/{os.path.basename(b)}']).returncode:
+        if sh(['scp', '-q', '-i', CPU1[2], b, f'{CPU1_HOST}:/tmp/{os.path.basename(b)}']).returncode:
             raise RuntimeError('cpu1: не доехал bundle')
     fetch = '' if uzhe else f'git -C $B fetch -q /tmp/{os.path.basename(b)} HEAD:refs/jobs/{job}; '
     cmd = (f'set -e; B=/home/remlab/base.git; [ -d $B ] || git init -q --bare $B; {fetch}'
