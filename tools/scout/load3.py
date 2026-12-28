@@ -42,6 +42,7 @@ sys.path.insert(0, HERE)
 FEEDS = os.environ.get('SCOUT_FEEDS_DIR') or os.path.join(HERE, 'feeds2')
 ROLES_PATH = os.environ.get('SCOUT_ROLES_PATH') or os.path.join(HERE, 'category-roles.json')
 FRESH_PATH = os.path.join(HERE, 'feed-freshness.json')
+REPORT_PATH = os.environ.get('SCOUT_FEED_REPORT_PATH') or os.path.join(HERE, 'feed-report.json')   # Z186: дубли с разными значениями и неизвестные категории, по прогону
 PSQL = shlex.split(os.environ.get('SCOUT_PSQL_CMD') or '') or [
     "docker", "exec", "-i", "remlab-devdb", "psql", "-U", "remlab", "-d", "remlab", "-q", "-v", "ON_ERROR_STOP=1"]
 HASH_VERSION = 10         # 1 — четыре хеша по фидовым полям; 2 — эффективное описание + attrs + hd; 3 — оси по магазину/роли; 4 — tvoydom оси перевёрнуты по замеру + тройка в названии (03.09); 5 — пороги правдоподобия по роли: плоский свет, ваза-шар, роль света по «Тип» (catalog-holes-bank, 23.10); 6 — трансформеры Орматек: собранные Ш×Г×В по спальному месту (Н3, 23.10); 7 — поля вылета люстры drop_min/max/adj в evidence (Н2в этап 2, 23.10); 8 — глубина диванов/кресел divan.ru из «Размеры: Глубина габаритная» (conv-14, 04.11); 9 — глубина диванов mnogomebeli/divanboss с чертежа из кэша `drawing_dims` (conv-15, 04.11); 10 — картины/зеркала divan.ru «Размеры» Ш×В, толщина плоских от 0,5 см, лицо+толщина зеркал tvoydom, «Длина» gipfel → d, одна горизонталь у круглого декора tvoydom, «Длина» ковра tvoydom → d (T-20261107-22, 07.11)
@@ -134,6 +135,62 @@ def attrs_hash(params: dict) -> str:
     return _h(json.dumps(canon_params(params), ensure_ascii=False, separators=(',', ':')))
 
 
+# --- отчёт по фидам (Z186) -----------------------------------------------------------------------
+# Раньше дубль (mid, id) молча терял вторую строку, а неизвестная категория давала одну цифру на магазин. Теперь — список с ответственным:
+# кто должен решить (источник отдаёт две разные строки с одним id — магазин/фид; категории нет в карте — разметка `category-roles.json`).
+CONFLICT_FIELDS = ('name', 'brand', 'url', 'pic', 'pic_hd', 'price', 'oldprice', 'cid', 'article', 'params')
+OWNER_DUP = 'источник (магазин/фид): две разные строки с одним id'
+OWNER_CAT = 'карта категорий category-roles.json: роль не размечена (директор каталога)'
+
+
+def _val(o: dict, f: str):
+    return canon_params(o.get(f)) if f == 'params' else o.get(f)
+
+
+def dedupe_conflicts(offers: list[dict]) -> list[dict]:
+    """Повторы (mid, eid) с РАЗНЫМИ значениями полей `CONFLICT_FIELDS`. Одинаковые повторы — не конфликт (их считает `dedupe`).
+    Чистая функция: не меняет `offers`. Побеждает по-прежнему первая строка — но теперь это видно в отчёте, с полями и ответственным."""
+    first, out = {}, {}
+    for o in offers:
+        k = (o['mid'], o['eid'])
+        if k not in first:
+            first[k] = o
+            continue
+        diff = [f for f in CONFLICT_FIELDS if _val(first[k], f) != _val(o, f)]
+        if not diff:
+            continue
+        e = out.setdefault(k, {'mid': o['mid'], 'eid': o['eid'], 'shop': o['shop'], 'fields': [], 'rows': 1,
+                               'first': {f: first[k].get(f) for f in CONFLICT_FIELDS if f != 'params'}, 'owner': OWNER_DUP})
+        e['rows'] += 1
+        e['fields'] = sorted(set(e['fields']) | set(diff))
+    return list(out.values())
+
+
+def unknown_categories(offers: list[dict], mixed: set) -> list[dict]:
+    """Категории, которых нет в карте ролей (ни размеченных, ни осознанный null), по (mid, cid) — с числом офферов и ответственным."""
+    acc: dict = {}
+    for o in offers:
+        if o['accepted'] or o['known'] or f'{o["mid"]}:{o["cid"]}' in mixed:
+            continue
+        e = acc.setdefault((o['mid'], o['cid']), {'mid': o['mid'], 'cid': o['cid'], 'shop': o['shop'], 'cat_path': o['cat_path'],
+                                                  'offers': 0, 'owner': OWNER_CAT})
+        e['offers'] += 1
+    return sorted(acc.values(), key=lambda e: -e['offers'])
+
+
+def write_report(conflicts: list[dict], unknown: list[dict], feed_of_mid: dict, blocked: list[dict], path: str | None = None) -> str:
+    """Отчёт прогона в JSON (атомарно: во временный файл и переименование). Перед переименованием читается обратно."""
+    path = path or REPORT_PATH
+    for e in conflicts + unknown:
+        e['feed'] = (feed_of_mid.get(e['mid']) or '')[:12]
+    doc = {'dublikaty_s_raznymi_znacheniyami': conflicts, 'neizvestnye_kategorii': unknown, 'istochniki_zablokirovany': blocked}
+    tmp = path + '.tmp'
+    json.dump(doc, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    json.load(open(tmp, encoding='utf-8'))
+    os.replace(tmp, path)
+    return path
+
+
 # --- карты ---------------------------------------------------------------------------------------
 def load_roles(path: str = ROLES_PATH) -> tuple[dict, set]:
     """(mid, cid) → роль; множество размеченных категорий (включая осознанный null)."""
@@ -146,11 +203,28 @@ def load_roles(path: str = ROLES_PATH) -> tuple[dict, set]:
     return catrole, known
 
 
-def load_fresh(path: str = FRESH_PATH) -> dict:
+def load_fresh(path: str = FRESH_PATH) -> dict | None:
+    """Реестр свежести фидов (`feed_guard.py`). НЕТ файла / битый JSON / не словарь → None: ни один источник не грузится (Z186; раньше {} = «карантина нет,
+    грузим всё» — Astra 28.12, `load3.py:149–153`). Решение по каждому источнику — `feed_block_reason`."""
     try:
-        return json.load(open(path, encoding='utf-8'))
-    except Exception:  # noqa: BLE001 — нет файла/битый JSON: карантина нет, грузим всё
-        return {}
+        d = json.load(open(path, encoding='utf-8'))
+    except Exception:  # noqa: BLE001 — нет файла/битый JSON: источники блокируются, а не пускаются
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def feed_block_reason(fresh: dict | None, fh: str, zip_ok: bool = True) -> str | None:
+    """Почему источник нельзя грузить (None — можно). Пускает только ЯВНОЕ `state == 'fresh'` в записи фида: нет реестра, нет записи, битая запись,
+    broken/stale/empty — блок. Одно правило для `load3`, `room_catalog`, `hall_extra_roles`."""
+    if not zip_ok:
+        return 'не zip'
+    if fresh is None:
+        return 'нет реестра свежести (feed-freshness.json отсутствует или сломан)'
+    e = fresh.get(fh)
+    if not isinstance(e, dict):
+        return 'нет записи о фиде в реестре свежести'
+    st = e.get('state')
+    return None if st == 'fresh' else f'состояние «{st}»'
 
 
 # --- разбор оффера (чистая функция, без БД) ---------------------------------------------------------
@@ -411,14 +485,15 @@ def main() -> int:
     fresh = load_fresh()
     mixed = getattr(category_map, 'MIXED', set())
 
-    offers, raw_by_mid, feed_of_mid = [], {}, {}
+    offers, raw_by_mid, feed_of_mid, blocked = [], {}, {}, []
     for z in sorted(glob.glob(os.path.join(FEEDS, '*.zip'))):
         fh = os.path.basename(z).split('.')[0]
-        fst = (fresh.get(fh) or {}).get('state')
-        if fst in ('broken', 'stale', 'empty') or not zipfile.is_zipfile(z):
+        why = feed_block_reason(fresh, fh, zipfile.is_zipfile(z))
+        if why:
+            blocked.append({'feed': fh[:12], 'reason': why})
             # карантин источника: старый архив каждый день ставил бы свежий last_seen товарам
-            # исчезнувшего магазина (Codex 16.08)
-            print(f'ФИД {fh[:12]} ПРОПУЩЕН: {fst or "не zip"} — товары магазина остаются как есть (карантин источника)', flush=True)
+            # исчезнувшего магазина (Codex 16.08); сломанный или пропавший реестр свежести — тоже блок (Z186)
+            print(f'ФИД {fh[:12]} ПРОПУЩЕН: {why} — товары магазина остаются как есть (карантин источника)', flush=True)
             continue
         offs, raw = parse_feed(z, catrole, known)
         offers.extend(offs)
@@ -464,6 +539,8 @@ def main() -> int:
         else:
             k = (o['mid'], o['cat_path'] or o['cid'])
             dropped_known[k] = dropped_known.get(k, 0) + 1
+    conflicts = dedupe_conflicts(accepted)
+    unknown = unknown_categories(offers, mixed)
     accepted, dups = dedupe(accepted)
     per_shop = {}
     for o in accepted:
@@ -479,6 +556,19 @@ def main() -> int:
     print('строк с description:', sum(1 for o in accepted if o['desc']), flush=True)
     for mid, n in dups.items():
         print(f'WARN:dedupe: mid={mid} повторов (mid, id) в фиде: {n} — взята первая строка', flush=True)
+    try:
+        rp = write_report(conflicts, unknown, feed_of_mid, blocked)
+    except Exception as e:  # noqa: BLE001 — отчёт не должен ронять загрузку: сбой виден строкой
+        rp = f'не записан ({type(e).__name__}: {str(e)[:80]})'
+    if conflicts:
+        by_shop: dict = {}
+        for c in conflicts:
+            by_shop[c['shop']] = by_shop.get(c['shop'], 0) + 1
+        print(f'WARN:dedupe_conflict: {len(conflicts)} id с повторами и РАЗНЫМИ значениями ({by_shop}); побеждает первая строка; '
+              f'список и ответственный — {rp}', flush=True)
+    if unknown:
+        print(f'WARN:unknown_category: {len(unknown)} неизвестных категорий, {sum(u["offers"] for u in unknown)} офферов; '
+              f'ответственный — разметка category-roles.json; список — {rp}', flush=True)
     if dropped_unknown:
         for m, n in sorted(dropped_unknown.items(), key=lambda kv: -kv[1]):
             print(f'БЕЗ РОЛИ: mid={m} выброшено {n} офферов (категории нет в карте)', flush=True)

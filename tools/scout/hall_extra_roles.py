@@ -49,8 +49,7 @@ def main():
     hits = defaultdict(dict)
     for z in sorted(glob.glob(os.path.join(L.FEEDS, '*.zip'))):
         fh = os.path.basename(z).split('.')[0]
-        st = (fresh.get(fh) or {}).get('state')
-        if st in ('broken', 'stale', 'empty') or not zipfile.is_zipfile(z):
+        if L.feed_block_reason(fresh, fh, zipfile.is_zipfile(z)):
             continue
         offs, _raw = L.parse_feed(z, catrole, known)
         for o in offs:

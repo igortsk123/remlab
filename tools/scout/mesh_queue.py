@@ -456,6 +456,25 @@ def photo_gate(want: dict) -> dict:
         return want
 
 
+def enrichment_gate(want: dict) -> dict:
+    """Z186: в НОВЫЙ спрос не идёт товар с устаревшим (stale), ещё не сделанным (pending) или отсутствующим обогащением — за 3D по старому описанию
+    не платим. Выпавший отсюда уходит в not_required (как и прочие выпавшие), а когда обогащение станет current — вернётся в `wanted` сам;
+    готовые меши и ревизии не трогаем. Не смогли спросить базу — спрос не меняем, строка в лог (как у `photo_gate`)."""
+    if not want:
+        return want
+    try:
+        lst = ','.join(q(s) for s in want)
+        cur = {r[0] for r in db("select e.shop_mid||':'||e.external_id from product_enrichment e "
+                                f"where {PG.enrichment_current()} and e.shop_mid||':'||e.external_id in ({lst})") if r}
+    except Exception as e:  # noqa: BLE001 — сбой запроса не должен обнулить спрос; без фильтра хуже не стало, чем было
+        print(f'[mesh_queue] ПРЕДУПРЕЖДЕНИЕ: фильтр обогащения не отработал ({type(e).__name__}: {str(e)[:80]}) — спрос не меняется', flush=True)
+        return want
+    keep, held = PG.current_skus(want, cur)
+    if held:
+        print(f'[mesh_queue] обогащение не актуально (stale/pending/нет) — в новый спрос не идут: {len(held)} (примеры: {sorted(held)[:5]})', flush=True)
+    return keep
+
+
 def run() -> None:
     db(SCHEMA)
     # Приоритет 1 — то, что уже стоит в комплектах: их видно на витрине сегодня.
@@ -487,6 +506,7 @@ def run() -> None:
     want = dict(_VG.gate_jobs(list(want.items()), lambda kv: kv[0], say=lambda m: print(f'[mesh_queue] {m}', flush=True), who=' (mesh_queue)'))
     want = prefer_hd(want)
     want = photo_gate(want)
+    want = enrichment_gate(want)
     passport_observe({sku: v['role'] for sku, v in want.items()})     # фаза 1 «тень»: гейт спроса в observe, только счётчик
     for sku, v in want.items():
         db(f"""insert into mesh_demand (sku, role, priority, image_url, dims, name)
@@ -545,6 +565,7 @@ def export(path: str) -> None:
                         coalesce(a.verdict, 'unknown'), coalesce(a.assessor_version, '')
                    from mesh_jobs j
                    join mesh_demand d using (sku)
+                   join product_enrichment e on e.shop_mid||':'||e.external_id = j.sku and """ + PG.enrichment_current('e.enrichment_status') + """
                    left join product_photo_current c on c.sku = d.sku
                    left join photo_assessment a on a.source_sha = c.source_sha
                         and a.assessor_version = """ + q(ASSESSOR_VERSION) + """

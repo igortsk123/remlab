@@ -32,6 +32,7 @@ sys.path.insert(0, HERE)
 from mesh_queue import PIPELINE_VERSION, db, q, passport_observe, passport_report  # noqa: E402
 from render_strategy import asset_ready, base_role, strategy  # noqa: E402
 from mesh_ready import revision_current_sql  # noqa: E402
+import pool_gate as PG  # noqa: E402 — условие «обогащение актуально» (Z186)
 
 SETS = os.path.join(HERE, 'sets3.json')
 DAILY = int(os.environ.get('MESH_DAILY_BATCH', '10'))
@@ -153,6 +154,9 @@ def main() -> int:
         r = db("insert into mesh_jobs (job_key, sku) "
                f"select d.sku||'|'||d.source_sha||'|'||{q(PIPELINE_VERSION)}, d.sku "
                f"  from mesh_demand d where d.sku={q(sku)} and d.source_sha is not null "
+               # Z186: обогащение устарело (stale/pending) — нового задания на платную генерацию не ставим; вернётся, когда станет current
+               "   and exists (select 1 from product_enrichment e where e.shop_mid||':'||e.external_id = d.sku and "
+               + PG.enrichment_current('e.enrichment_status') + ") "
                "on conflict (job_key) do nothing returning job_key")
         new_keys = [x[0] for x in r if x and x[0]]
         made += len(new_keys)

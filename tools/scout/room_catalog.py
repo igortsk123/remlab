@@ -334,9 +334,9 @@ def collect(R: dict) -> tuple:
     offers, seen_mids = [], set()
     for z in sorted(glob.glob(os.path.join(L.FEEDS, '*.zip'))):
         fh = os.path.basename(z).split('.')[0]
-        st = (fresh.get(fh) or {}).get('state')
-        if st in ('broken', 'stale', 'empty') or not zipfile.is_zipfile(z):
-            print(f'ФИД {fh[:12]} ПРОПУЩЕН: {st or "не zip"} — товары магазина остаются как есть', flush=True)
+        why = L.feed_block_reason(fresh, fh, zipfile.is_zipfile(z))
+        if why:
+            print(f'ФИД {fh[:12]} ПРОПУЩЕН: {why} — товары магазина остаются как есть', flush=True)
             continue
         offs, raw = L.parse_feed(z, catrole, known)
         seen_mids |= set(raw)

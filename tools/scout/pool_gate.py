@@ -19,6 +19,19 @@ def quality_ok(col: str = 'e.quality') -> str:
     return f'round({col}::numeric, 2) >= {MIN_QUALITY}'
 
 
+def enrichment_current(col: str = 'e.enrichment_status') -> str:
+    """SQL-условие «обогащение актуально» (Z186). `stale` (сменились текст/размеры/фото/параметры) и `pending` (ещё не обогащали) — НЕ актуально,
+    как и нет строки обогащения. Нужна НОВОЙ генерации (спрос мешей, задания, выдача на Salad): платить за 3D по старому описанию нельзя.
+    В `POOL_SQL` (вырезка, хеширование фото) не входит — они читают фото, а не обогащение, и должны идти и пока обогащение переделывается."""
+    return f"coalesce({col}, 'none') = 'current'"
+
+
+def current_skus(rows: dict, current: set) -> tuple[dict, dict]:
+    """Разбор спроса: {sku: v} → (оставить, отложено); отложены те, кого нет в `current`. Чистая функция — для теста без базы."""
+    keep = {k: v for k, v in rows.items() if k in current}
+    return keep, {k: v for k, v in rows.items() if k not in current}
+
+
 # Пул подбора: всё, что ТЕОРЕТИЧЕСКИ может попасть в сет (роль, активен, в наличии, фото и цена, активное обогащение
 # с качеством не ниже порога). Его режет вырезка (`cutout_sync`), его считает воронка (`pipeline_funnel`).
 POOL_SQL = (" from products p join product_enrichment e using (shop_mid, external_id)"
