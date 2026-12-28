@@ -1149,7 +1149,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect((await post(b, "b2", png(3202))).status).toBe(429);
   });
 
-  it("дыра 6: повтор того же externalRef при полной очереди партнёра и при исчерпанном суточном потолке — 200 и тот же заказ, места не занимает", async () => {
+  it("дыра 6: повтор того же externalRef при полной очереди партнёра (суточного потолка нет) — 200 и тот же заказ, места не занимает", async () => {
     const key = await partner("p-rep6", 30);
     process.env.PARTNER_QUEUE_MAX = "50";
     process.env.PARTNER_QUEUE_PER_PARTNER = "2";
@@ -1159,11 +1159,11 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const again = await post(key, "r0", png(3300));
     expect(again.status).toBe(200);
     expect(((await again.json()) as { id: string }).id).toBe(first.id);
-    await pg`update partners set daily_cap = 2 where id = 'p-rep6'`;
+    await pg`update partners set daily_cap = 2 where id = 'p-rep6'`;                      // старое число в базе: Z152-n2 его больше не читает — потолка нет
     process.env.PARTNER_QUEUE_PER_PARTNER = "50";
-    expect((await post(key, "r3", png(3303))).status).toBe(429);                          // суточный потолок исчерпан
+    expect((await post(key, "r3", png(3303))).status).toBe(201);                          // принят, суточного отказа нет
     expect((await post(key, "r1", png(3301))).status).toBe(200);
-    expect((await pg`select count(*)::int as n from trial_jobs where partner_id = 'p-rep6'`)[0]!.n).toBe(2);
+    expect((await pg`select count(*)::int as n from trial_jobs where partner_id = 'p-rep6'`)[0]!.n).toBe(3);
   });
 
   it("дыра 6: общая очередь ≥ 80 % — принимаем только партнёров с пустой своей; полная — всем 503", async () => {
@@ -1175,26 +1175,14 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect((await post(c, "c0", png(3412))).status).toBe(503);                             // очередь полна (5 из 5) — всем
   });
 
-  it("дыра 6: суточный потолок — после N заданий 429 daily_cap, limit.unusual на 80 % ровно одно, на следующие сутки снова принимает", async () => {
+  it("Z152-n2 (директор 28.12, ❓43): старое число daily_cap в базе больше не действует — ни отказа 429 daily_cap, ни сообщения limit.unusual; задание сверх старого числа принято", async () => {
     const key = await partner("p-day", 30);
     process.env.PARTNER_QUEUE_MAX = "50";
     process.env.PARTNER_QUEUE_PER_PARTNER = "50";
-    await pg`update partners set daily_cap = 5 where id = 'p-day'`;
-    const unusual = () => pg`select payload from partner_webhook_outbox where partner_id = 'p-day' and type = 'limit.unusual'`;
-    for (let i = 0; i < 3; i++) expect((await post(key, `d${i}`, png(3500 + i))).status).toBe(201);
-    expect(await unusual()).toHaveLength(0);                                               // 3 из 5 — меньше 80 %
-    expect((await post(key, "d3", png(3503))).status).toBe(201);                           // 4 из 5 = 80 %
-    expect(await unusual()).toEqual([{ payload: { usedToday: 4, dailyCap: 5 } }]);
-    expect((await post(key, "d4", png(3504))).status).toBe(201);
-    expect(await unusual()).toHaveLength(1);                                               // в сутки одно
-    const over = await post(key, "d5", png(3505));
-    expect(over.status).toBe(429);
-    expect(await over.json()).toMatchObject({ error: "daily_cap" });
-    expect(Number(over.headers.get("retry-after"))).toBeGreaterThanOrEqual(60);
-    expect(Number(over.headers.get("retry-after"))).toBeLessThanOrEqual(86400);
-    expect((await limit(key)).remaining).toBe(25);                                         // отказ резерва не берёт
-    await pg`update partner_limit_ledger set created_at = created_at - interval '1 day' where partner_id = 'p-day'`;   // «наступили следующие сутки»
-    expect((await post(key, "d5", png(3505))).status).toBe(201);
+    await pg`update partners set daily_cap = 5 where id = 'p-day'`;                       // остаток прежнего потолка, поставленного руками до Z152
+    for (let i = 0; i < 8; i++) expect((await post(key, `d${i}`, png(3500 + i))).status, `задание ${i}`).toBe(201);
+    expect(await pg`select 1 from partner_webhook_outbox where partner_id = 'p-day' and type = 'limit.unusual'`).toHaveLength(0);
+    expect((await limit(key)).remaining).toBe(22);                                         // списано по одному на задание, предел — только остаток
   });
 
   it("Z152: потолок не задан — потолка нет: 25 заданий подряд (больше прежних 20) приняты, ни одного daily_cap и ни одного limit.unusual; пределом остаётся остаток пакета", async () => {

@@ -128,36 +128,17 @@ const limitEventSql = (partnerId: string, jobId: string, type: "limit.low" | "li
     and o.created_at >= coalesce((select max(created_at) from partner_limit_ledger t where t.partner_id = ${partnerId} and t.kind in ('test', 'paid')), '-infinity'))
   on conflict do nothing`;
 
-/** Суточный потолок (дыра 6, Z130): сколько генераций партнёр может принять за сутки по Москве. Не задан владельцем — **потолка нет** (владелец 26.12, TG 6329: «дневного потолка нет, ни в коем случае»); единственный предел — остаток пакета. */
-export const UNUSUAL_SHARE = 0.8;
+/** Сколько заданий партнёр принял сегодня (сутки по Москве): резервы без возврата, не получившееся не считаем. Суточного потолка НЕТ (владелец 26.12, TG 6329: «ни в коем случае»; Z152-n2 снёс отказ 429 и письмо
+ *  «80 % потолка»); единственный предел — остаток пакета. Число нужно только сигналу директору (`bigDaySignal`). Зовёт приём под блокировкой очереди, до резерва. */
 export { mskDayStart };
-
-/** `cap` — потолок, заданный владельцем; `null` — потолка нет (`over` всегда ложь). */
-export type DailyCap = { over: boolean; retryAfter: number; cap: number | null; used: number; dayStart: Date };
-
-/** Принято сегодня (резервы без возврата — не получившееся не съедает потолок) против потолка. Зовёт приём под блокировкой очереди, до резерва. */
-export async function dailyCapState(tx: Exec, partnerId: string, now: Date): Promise<DailyCap> {
+export type DaySpent = { used: number; dayStart: Date };
+export async function daySpent(tx: Exec, partnerId: string, now: Date): Promise<DaySpent> {
   const start = mskDayStart(now);
   const end = new Date(start.getTime() + DAY_MS);
-  const [r] = await q<{ stopped: boolean; daily_cap: number | null; used: number }>(tx, sql`select p.stopped, p.daily_cap,
-      (select count(*)::int from partner_limit_ledger r where r.partner_id = p.id and r.kind = 'reserve'
-        and r.created_at >= ${start.toISOString()} and r.created_at < ${end.toISOString()}
-        and not exists (select 1 from partner_limit_ledger f where f.job_id = r.job_id and f.kind = 'refund')) as used
-    from partners p where p.id = ${partnerId}`);
-  const cap = r?.daily_cap ?? null;
-  const used = r?.used ?? 0;
-  // остановленного партнёра отсекает резерв (401), не потолок; потолок не задан — не отказываем никогда
-  const over = !!r && !r.stopped && cap !== null && used >= cap;
-  return { over, retryAfter: Math.max(60, Math.ceil((end.getTime() - now.getTime()) / 1000)), cap, used, dayStart: start };
-}
-
-/** Сегодня израсходовано 80 % потолка (с этим заданием) — одно сообщение `limit.unusual` в сутки партнёру: вебхук и письмо. Зовёт приём сразу после резерва. */
-export async function unusualSpend(tx: Exec, partnerId: string, jobId: string, c: DailyCap): Promise<void> {
-  if (c.cap === null || c.used + 1 < Math.ceil(c.cap * UNUSUAL_SHARE)) return;   // потолка нет — и предупреждать не о чем
-  await tx.execute(sql`insert into partner_webhook_outbox (event_id, partner_id, type, job_id, payload, mail_status)
-    select ${EVENT_ID}, ${partnerId}, 'limit.unusual', ${jobId}, jsonb_build_object('usedToday', ${c.used + 1}::int, 'dailyCap', ${c.cap}::int), 'pending'
-    where not exists (select 1 from partner_webhook_outbox o where o.partner_id = ${partnerId} and o.type = 'limit.unusual' and o.created_at >= ${c.dayStart.toISOString()})
-    on conflict do nothing`);
+  const [r] = await q<{ used: number }>(tx, sql`select (select count(*)::int from partner_limit_ledger r where r.partner_id = ${partnerId} and r.kind = 'reserve'
+      and r.created_at >= ${start.toISOString()} and r.created_at < ${end.toISOString()}
+      and not exists (select 1 from partner_limit_ledger f where f.job_id = r.job_id and f.kind = 'refund')) as used`);
+  return { used: r?.used ?? 0, dayStart: start };
 }
 
 /** Z152-n2 (директор 28.12, ❓41): «партнёр за сутки принял больше N» — СИГНАЛ директору, не ограничение: приём идёт как шёл (потолка денег нет, владелец 26.12, TG 6329).

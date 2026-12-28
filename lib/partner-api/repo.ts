@@ -8,7 +8,7 @@ import path from "node:path";
 import { sql } from "drizzle-orm";
 import { TOUR_LIVE_SQL } from "@/lib/trial/open-id";
 import { db } from "@/lib/db";
-import { bigDaySignal, dailyCapState, reserve, unusualSpend } from "@/lib/partner-api/limit";
+import { bigDaySignal, daySpent, reserve } from "@/lib/partner-api/limit";
 import type { ApiPartner } from "@/lib/partner-api/keys";
 import { iso, rows } from "@/lib/trial/sql";
 import { inputName } from "@/lib/trial/storage";
@@ -38,7 +38,6 @@ export type Accept =
   | { kind: "new"; id: string; remaining: number; low: boolean }
   | { kind: "same"; id: string }
   | { kind: "queue_full" }
-  | { kind: "daily_cap"; retryAfter: number }
   | { kind: "ref_conflict" | "limit_exhausted" | "stopped" | "busy" };
 
 type Q = <T>(s: ReturnType<typeof sql>) => Promise<T[]>;
@@ -62,12 +61,10 @@ export async function acceptPartnerUpload(
       const all = c?.n ?? 0, mine = c?.mine ?? 0, max = partnerQueueMax(env);
       if (mine >= partnerQueuePerPartner(env)) return { kind: "queue_full" };                // свой потолок — раньше общего: чужим «занято» не видно
       if (all >= max || (all >= Math.ceil(max * FAIR_SHARE_FROM) && mine > 0)) return { kind: "busy" };   // общая очередь ≥ 80 % — только тем, у кого своей очереди нет
-      const cap = await dailyCapState(tx, partner.partnerId, now);
-      if (cap.over) return { kind: "daily_cap", retryAfter: cap.retryAfter };
+      const day = await daySpent(tx, partner.partnerId, now);                  // суточного потолка нет (владелец 26.12, TG 6329): считаем только для сигнала директору
       const r = await reserve(tx, partner.partnerId, id);
       if (!r.ok) return { kind: r.error };
-      await unusualSpend(tx, partner.partnerId, id, cap);
-      await bigDaySignal(tx, partner.partnerId, cap.used + 1, cap.dayStart);   // Z152-n2: только сигнал директору, приём не ограничивает
+      await bigDaySignal(tx, partner.partnerId, day.used + 1, day.dayStart);   // Z152-n2: только сигнал директору, приём не ограничивает
       // ключ правки — случайный и нигде не отдаётся: страница /try этого задания закрыта для всех (окна партнёра — ступень 2, К7/К8)
       await tx.execute(sql`insert into trial_jobs (id, input_hash, input_path, input_mime, input_bytes, listing_text, edit_key_hash, by_machine,
           partner_id, partner_ref, partner_speed)
