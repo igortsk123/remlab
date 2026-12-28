@@ -26,6 +26,7 @@ T-20261223-ad2-napravleniya	tools/direktor/ad2/razbor_obhodov.py
 T-20261223-ci-minuty	.github/workflows/ci.yml
 T-20261223-taucloud	tools/ops/taucloud.py;tools/ops/taucloud_zapis.py
 T-20261223-zhurnal-budilnik	tools/direktor/ad2/vkl_ochered.py
+T-20261224-ad2-astra	tools/direktor/astra/astra-napravlenie.sh
 T-20261225-proverka	tools/ops/tests/test_ad2_z166_dozapis_pravilo.py
 T-20261226-pyatna	tools/ops/tests/test_ad2_z176_okno_zadacha.py;tools/ops/tests/test_ad2_z76_n31_napr.py
 T-20261227-astra-direktor	tools/direktor/napravleniya/README.md
@@ -33,6 +34,8 @@ T-20261227-astra-kvota	sys:remlab-den-servis.service;sys:remlab-katalog-kopiya.s
 T-20261227-di	sys:remlab-di-pachka.service
 T-20261227-n28	tools/scout/konveyer/razmery_istochniki.py
 T-20261227-z165	tools/ops/tests/test_ad2_z176_okno_zadacha.py
+T-20261228-astra-napr	tools/direktor/astra/delenie-astra-1228.tsv
+T-20261228-napravleniya	tools/direktor/astra/kontekst_napravleniya.py
 _k-ubore	sys:tourwarm.conf;tools/ops/prompt_swap.py;tools/ops/worker-install.sh
 algor-director	tools/scout/rules/rule-registry.json
 algor-manager	tools/floorplan/etazhi/rules/vypryamlenie.json;tools/scout/rules/rule-registry.json
