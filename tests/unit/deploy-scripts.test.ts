@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -60,6 +61,68 @@ describe("прод меняется только по слову владель�
       const has = readFileSync(`.github/workflows/${f}`, "utf8").includes("DEPLOY_SSH_KEY");
       expect(has, f).toBe(f === "deploy.yml");
     }
+  });
+});
+
+// Z172-n5 (шаги 7 и 8 плана Astra): ветка `test` обновляет ТОЛЬКО стенд; сборка образа для теста не зависит от состояния прода.
+describe("ветка test и сборка для теста (Z172-n5)", () => {
+  const ci = bezKomment(".github/workflows/ci.yml");
+  const SHA = "a".repeat(40);
+  const need = (args: string[], env: Record<string, string> = {}) => {
+    try {
+      const out = execFileSync("bash", ["tools/ops/deploy-need.sh", ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, SITE: "http://127.0.0.1:9", ...env },
+      });
+      return { code: 0, out };
+    } catch (e) {
+      const err = e as { status: number; stdout: string };
+      return { code: err.status, out: err.stdout };
+    }
+  };
+
+  it("ci.yml: push в main и test; образы собираются на обеих ветках и только на push", () => {
+    expect(ci).toMatch(/^on:\s*\n\s+push:\s*\n\s+branches: \[main, test\]/m);
+    const guards = ci.match(/if: \$\{\{ github\.event_name == 'push' && contains\(fromJSON\('\["refs\/heads\/main","refs\/heads\/test"\]'\), github\.ref\) \}\}/g);
+    expect(guards?.length, "image и image-amd64").toBe(2);
+    expect(ci).not.toMatch(/github\.ref == 'refs\/heads\/main'/);
+  });
+
+  it("push в test прод не трогает: ключа входа на прод в ci.yml нет, `latest` не ставится", () => {
+    expect(ci).not.toContain("DEPLOY_SSH_KEY");
+    expect(ci).not.toMatch(/:latest\b/);
+    expect(ci).not.toMatch(/deploy\.sh|workflow_dispatch:\s*\n\s+inputs:\s*\n\s+podtverzhdenie/);
+  });
+
+  it("сборка образов — `deploy-need.sh --sborka` (прод не смотрим); решение о проде в ci.yml не вызывается", () => {
+    const calls = [...ci.matchAll(/deploy-need\.sh\s+(\S+)/g)].map((m) => m[1]);
+    expect(calls.filter((c) => c === "--sborka").length, "image и image-amd64").toBe(2);
+    expect(calls.filter((c) => c === "--selftest").length).toBe(1);
+    expect(calls.filter((c) => c !== "--sborka" && c !== "--selftest")).toEqual([]);
+  });
+
+  it("--sborka: deploy=true при любом состоянии прода (сайт молчит, прод новее, прод не здоров)", () => {
+    for (const env of [{}, { HEALTH_JSON: "", DRAFT_JSON: "" }, { HEALTH_JSON: `{"ok":true,"version":"${"b".repeat(40)}"}` }, { HEALTH_JSON: '{"ok":false}' }]) {
+      const r = need(["--sborka", SHA], env);
+      expect(r.code, JSON.stringify(env)).toBe(0);
+      expect(r.out.trim()).toBe("deploy=true");
+    }
+  });
+
+  it("--sborka: не-коммит (пусто, короткий, мусор) — deploy=false и код 2, образ не собирается", () => {
+    for (const bad of [[], ["xyz"], ["a".repeat(39)], ["../etc"]]) {
+      const r = need(["--sborka", ...bad]);
+      expect(r.code, bad.join(" ")).toBe(2);
+      expect(r.out.trim()).toBe("deploy=false");
+    }
+  });
+
+  it("режимы раздельны: решение о проде (deploy-need.sh <SHA>) читает прод, а --sborka при том же состоянии прода — всегда true", () => {
+    const prod = "b".repeat(40);
+    const env = { HEALTH_JSON: `{"ok":true,"version":"${prod}"}`, DRAFT_JSON: `{"ok":true,"version":"${prod}"}` };
+    expect(need([SHA], env).out.trim()).toMatch(/^deploy=(true|false)$/); // зависит от прода (нет такого коммита в репо — «deploy»); главное — режимы раздельны
+    expect(need(["--sborka", SHA], env).out.trim()).toBe("deploy=true");
   });
 });
 

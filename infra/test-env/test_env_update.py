@@ -43,6 +43,11 @@ import g1_proverki as G1  # noqa: E402 — Г1: env прод↔тест, схе�
 REPO = os.environ.get("TEST_ENV_REPO", "igortsk123/remlab")
 IMAGE_REPO = os.environ.get("TEST_ENV_IMAGE_REPO", f"ghcr.io/{REPO.split('/')[0]}/remlab-app")
 WORKFLOW = "ci.yml"
+# Z172-n5 (шаг 7 плана Astra): ветка, чьи зелёные выпуски берёт стенд. Сейчас main (по умолчанию); когда в origin появится `test` — TEST_ENV_BRANCH=test в юните: тогда push в main стенд НЕ трогает, а push в test обновляет ТОЛЬКО стенд.
+VETKA = os.environ.get("TEST_ENV_BRANCH", "main")
+VETKA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,60}$")
+if not VETKA_RE.fullmatch(VETKA) or ".." in VETKA:   # не assert: под `python -O` он бы пропал
+    raise SystemExit(f"TEST_ENV_BRANCH={VETKA!r}: недопустимое имя ветки")
 LONDON = ZoneInfo("Europe/London")
 WINDOW = (dtime(1, 10), dtime(5, 10))  # А7/А8: ночные работы
 NEED_PLATFORM = "linux/amd64"
@@ -56,11 +61,11 @@ def v_okne(now: datetime | None = None) -> bool:
     return WINDOW[0] <= t < WINDOW[1]
 
 
-def vybrat_vypusk(runs: list[dict], primenen: str | None, vperedi) -> dict | None:
+def vybrat_vypusk(runs: list[dict], primenen: str | None, vperedi, vetka: str | None = None) -> dict | None:
     """Последний успешный `ci.yml` main (push), строго впереди применённого. None — обновлять нечего.
     `vperedi(base, head)` → True, если head строго впереди base по порядку коммитов (GitHub compare: status == ahead)."""
     ok = [r for r in runs if r.get("conclusion") == "success" and r.get("status", "completed") == "completed"
-          and r.get("event") == "push" and r.get("head_branch") == "main" and SHA_RE.fullmatch(r.get("head_sha", ""))]
+          and r.get("event") == "push" and r.get("head_branch") == (vetka or VETKA) and SHA_RE.fullmatch(r.get("head_sha", ""))]
     ok.sort(key=lambda r: r.get("created_at", ""), reverse=True)
     for r in ok:
         sha = r["head_sha"]
@@ -134,7 +139,7 @@ class Obnovlenie:
 
     # --- шаги ---
     def spisok_zapuskov(self) -> list[dict]:
-        j = self.http_json(f"https://api.github.com/repos/{REPO}/actions/workflows/{WORKFLOW}/runs?branch=main&event=push&status=success&per_page=30")
+        j = self.http_json(f"https://api.github.com/repos/{REPO}/actions/workflows/{WORKFLOW}/runs?branch={VETKA}&event=push&status=success&per_page=30")
         return j.get("workflow_runs", [])
 
     def vperedi(self, base: str, head: str) -> bool:
@@ -183,7 +188,7 @@ class Obnovlenie:
             r = self.sh(["git", "clone", "--bare", "--quiet", f"https://github.com/{REPO}.git", str(mirror)], timeout=300)
             if r.returncode:
                 raise RuntimeError("зеркало репозитория не склонировалось")
-        self.sh(["git", "--git-dir", str(mirror), "fetch", "--quiet", "origin", "+refs/heads/main:refs/heads/main"], timeout=300)
+        self.sh(["git", "--git-dir", str(mirror), "fetch", "--quiet", "origin", f"+refs/heads/{VETKA}:refs/heads/{VETKA}"], timeout=300)
         dst.mkdir(parents=True, exist_ok=True)
         a = self.sh(["git", "--git-dir", str(mirror), "archive", sha, "db/init", "tools/apply-db-init.sh", "caddy/Caddyfile.rem-lab", "infra/test-env"])
         if a.returncode:

@@ -2,7 +2,7 @@ name: CI gate
 
 on:
   push:
-    branches: [main]
+    branches: [main, test]   # Z172-n5 (шаг 7 плана Astra): ветка `test` — «технически принятое»; push в неё собирает образ ТОЛЬКО для тестового стенда. Прод от push не меняется никак (deploy.yml — лишь workflow_dispatch)
   pull_request:
   workflow_dispatch:   # ручной запуск на ветке без PR: `gh workflow run ci.yml --ref <ветка>` (push вне main CI не запускает; T-20261130-r1-ci-bystree)
 
@@ -1130,11 +1130,12 @@ jobs:
     # Образы сайта и сервиса кадров собираются ПАРАЛЛЕЛЬНО тестам (T-20261217-ci-uskorenie, владелец TG 7092/7239: от пуша до сайта ≈10–12 мин): раньше их собирал Deploy
     # после зелёного CI (≈ 3 мин). Здесь — только сборка и push в GHCR, БЕЗ `latest`; на сервер уезжает только то, что Deploy выкатит после зелёного «CI gate»
     # (deploy.yml проверяет, что образ с этим SHA есть, ставит `latest` и выкатывает; нет образа — собирает как раньше). Только push в main: PR и ручные запуски образ не трогают.
-    # Выкладка не нужна (только доки; цель старше прода) — сборки нет: тот же шаг deploy-need.sh, что в Deploy. Упавшая сборка сайта краснит CI (раньше — Deploy после зелёного);
+    # Z172-n5 (шаг 8 плана Astra): сборка образа для ТЕСТА не зависит от прода — `deploy-need.sh --sborka` не читает сайт (раньше «цель старше прода» или «только доки» оставляли стенд без образа, и он стоял).
+    # Решение «катить ли на ПРОД» (`deploy-need.sh <SHA>`) осталось у выкладки (deploy.yml/ворота) и выпуску на тест не мешает. Упавшая сборка сайта краснит CI (раньше — Deploy после зелёного);
     # сбой образа кадров CI не краснит (как в Deploy — `continue-on-error`): Deploy соберёт его сам или оставит закреплённый.
     # Z101 А2: образ сайта — ОДИН мультиархитектурный (arm64 для прода + amd64 для тестового стенда на pakardev). Эта job собирает arm64 под тегом `<SHA>-arm64`,
     # job `image-amd64` — amd64 под `<SHA>-amd64` (оба нативно, без QEMU), job `image-manifest` склеивает их в общий манифест под тегом = SHA: прод и тест берут ОДИН digest.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'push' && contains(fromJSON('["refs/heads/main","refs/heads/test"]'), github.ref) }}
     runs-on: ubuntu-24.04-arm   # нативный arm64 (репо публичный — бесплатно): без QEMU, как в Deploy
     outputs:
       ready: ${{ steps.gate.outputs.ready }}
@@ -1149,7 +1150,7 @@ jobs:
       - name: Нужна ли выкладка
         id: need
         continue-on-error: true
-        run: bash tools/ops/deploy-need.sh "$TARGET_SHA"
+        run: bash tools/ops/deploy-need.sh --sborka "$TARGET_SHA"
       - name: Сборка нужна?
         id: gate
         run: |
@@ -1199,9 +1200,9 @@ jobs:
   image-amd64:
     # Z101 А2: та же сборка сайта под amd64 — для тестового стенда на pakardev (он amd64; прод — arm64). Нативный amd64-раннер, без QEMU.
     # Z172-n1 (план Astra, шаг 6): job БЛОКИРУЮЩАЯ — без `continue-on-error`. Раньше упавший amd64 CI не краснил, и «зелёный» выпуск не доезжал до стенда (в манифесте нет linux/amd64);
-    # теперь выпуск приложения зелёный, только если собраны ОБЕ архитектуры и общий манифест (image-manifest). «Выкладка не нужна» (только доки) — сборки нет, job зелёная, как job `image`.
+    # теперь выпуск приложения зелёный, только если собраны ОБЕ архитектуры и общий манифест (image-manifest). Сборка для теста от прода не зависит (Z172-n5, `deploy-need.sh --sborka`): образ есть у КАЖДОГО зелёного выпуска main/test.
     # Сторож — tools/ops/tests/test_ci_image_multiarch.py.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'push' && contains(fromJSON('["refs/heads/main","refs/heads/test"]'), github.ref) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1214,7 +1215,7 @@ jobs:
       - name: Нужна ли выкладка
         id: need
         continue-on-error: true
-        run: bash tools/ops/deploy-need.sh "$TARGET_SHA"
+        run: bash tools/ops/deploy-need.sh --sborka "$TARGET_SHA"
       - name: Сборка нужна?
         id: gate
         run: |

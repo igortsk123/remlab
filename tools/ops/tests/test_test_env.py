@@ -890,6 +890,44 @@ def test_pick_newest_and_monotonic():
     assert U.vybrat_vypusk(div, SHA1, only2)["head_sha"] == SHA2
 
 
+def test_vetka_test_stend_beryot_tolko_svoyu_vetku(monkeypatch):
+    """Z172-n5 (шаг 7): push в test обновляет ТОЛЬКО стенд, push в main стенд не трогает (когда он следует за test) — и наоборот. Ветку выбирает TEST_ENV_BRANCH, по умолчанию main."""
+    ahead = lambda b, h: True  # noqa: E731
+    r_main = run_(SHA1, "2026-12-22T10:00:00Z", branch="main")
+    r_test = run_(SHA2, "2026-12-22T09:00:00Z", branch="test")
+    assert U.VETKA == "main"
+    assert U.vybrat_vypusk([r_main, r_test], None, ahead)["head_sha"] == SHA1, "по умолчанию — main, как было"
+    assert U.vybrat_vypusk([r_main], None, ahead, vetka="test") is None, "стенд на test: зелёный main не берётся"
+    assert U.vybrat_vypusk([r_main, r_test], None, ahead, vetka="test")["head_sha"] == SHA2
+    monkeypatch.setattr(U, "VETKA", "test")
+    assert U.vybrat_vypusk([r_main], None, ahead) is None and U.vybrat_vypusk([r_test], None, ahead)["head_sha"] == SHA2
+    assert U.vybrat_vypusk([run_(SHA1, "2026-12-22T10:00:00Z", branch="test-x")], None, ahead) is None, "похожее имя ветки не берётся"
+
+
+def test_vetka_test_zapros_ci_i_zerkalo_idut_po_etoj_vetke(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "VETKA", "test")
+    f = Fake(env_dir(tmp_path))
+    url = []
+    f.http_json = lambda u: url.append(u) or {"workflow_runs": []}
+    U.Obnovlenie.spisok_zapuskov(f)
+    assert "branch=test&" in url[0] and "branch=main" not in url[0]
+    U.Obnovlenie.razlozhit_vypusk(f, SHA2)
+    fetch = [c for c in f.calls if " fetch " in c]
+    assert fetch and "+refs/heads/test:refs/heads/test" in fetch[0] and "refs/heads/main" not in fetch[0]
+
+
+@pytest.mark.parametrize("imya", ["x; rm -rf /", "../main", "a b", "", "-v", "a" * 70])
+def test_vetka_plohoe_imya_otkaz(imya):
+    r = subprocess.run([sys.executable, U.__file__, "--v-okne"], capture_output=True, text=True, env={**os.environ, "TEST_ENV_BRANCH": imya}, timeout=60)
+    assert r.returncode != 0 and "TEST_ENV_BRANCH" in r.stderr
+
+
+def test_vetka_yunit_dokumentiruet_pereklyuchenie():
+    s = (ROOT / "infra/test-env/remlab-test-update.service").read_text(encoding="utf-8")
+    assert "#Environment=TEST_ENV_BRANCH=test" in s, "переключение — закомментированной строкой, включает владелец"
+    assert not re.search(r"^Environment=TEST_ENV_BRANCH", s, re.M), "по умолчанию стенд остаётся на main: ветки test в origin пока нет"
+
+
 def test_digest_is_sha256_of_manifest_and_platforms():
     raw = json.dumps({"manifests": [{"platform": {"os": "linux", "architecture": "arm64"}}, {"platform": {"os": "linux", "architecture": "amd64"}}]}).encode()
     d, plats = U.digest_i_platformy(raw)

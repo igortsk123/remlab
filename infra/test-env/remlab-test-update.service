@@ -13,6 +13,9 @@ Group=remlab-test
 Environment=HOME=/mnt/test-sreda/home
 Environment=TMPDIR=/mnt/test-sreda/tmp
 Environment=TEST_ENV_DIR=/mnt/test-sreda/stend
+# Z172-n5 (шаг 7): стенд следует за веткой main. Когда в origin появится ветка `test` и владелец решит переключить — раскомментировать строку ниже и `systemctl daemon-reload`:
+# push в test тогда обновляет ТОЛЬКО стенд, push в main стенд не трогает. Без строки — main, как было.
+#Environment=TEST_ENV_BRANCH=test
 ExecStart=/usr/bin/python3 /opt/remlab-test/infra/test-env/test_env_update.py
 TimeoutStartSec=1500
 Nice=10

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 PAPKA = ROOT / "infra" / "ci-runner"
 WF = ROOT / ".github" / "workflows"
 BEZOPASNYE_SOBYTIYA = {"push", "workflow_dispatch"}          # на них свой раннер разрешён
+RAZRESHENNYE_VETKI = {"main", "test"}                      # Z172-n5: ветки origin, куда пишут только участники с правом записи (форки в них не пушат); без масок `**`/`*`
 RAZRESHENNYE_METKI = {"self-hosted", "linux", "x64", "azure-spot", "azure-regular"}
 # выражение runs-on: contains(fromJSON('[...]'), github.event_name) && <свой раннер> || '<раннер GitHub>'
 RX_STRAZH = re.compile(r"^\$\{\{\s*contains\(fromJSON\('(?P<spisok>\[[^']*\])'\),\s*github\.event_name\)\s*&&\s*(?P<svoj>.+?)\s*\|\|\s*'(?P<github>[A-Za-z0-9._-]+)'\s*\}\}$", re.S)
@@ -62,8 +63,8 @@ def _proverit_runs_on(runs_on, sobytiya: set, push_vetki=None) -> str | None:
     """None — можно; иначе причина. runs_on — значение из yaml; push_vetki — `on.push.branches` этого workflow (None — не задано)."""
     if not _mozhet_byt_svoim(runs_on):
         return None
-    if "push" in sobytiya and push_vetki != ["main"]:
-        return f"свой раннер возможен на push вне main (`push.branches` = {push_vetki!r}, нужно [main])"
+    if "push" in sobytiya and not (isinstance(push_vetki, list) and push_vetki and set(push_vetki) <= RAZRESHENNYE_VETKI):
+        return f"свой раннер возможен на push вне main/test (`push.branches` = {push_vetki!r}, нужно подмножество {sorted(RAZRESHENNYE_VETKI)}, без масок)"
     if not (sobytiya - BEZOPASNYE_SOBYTIYA):
         return None                              # только push в main и/или workflow_dispatch — условие по событию не нужно
     if not isinstance(runs_on, str):
@@ -118,6 +119,9 @@ ON_PR_PUSH = {"pull_request": None, "push": {"branches": ["main"]}}
     (ON_PR_PUSH, "azure-spot"),
     ({"push": None}, "azure-spot"),                                      # push на любые ветки
     ({"push": {"branches": ["main", "**"]}}, GUARD),
+    ({"push": {"branches": ["main", "test*"]}}, "azure-spot"),                      # маска — нельзя (test-evil, test/чужая)
+    ({"push": {"branches": ["main", "release"]}}, "azure-spot"),
+    ({"push": {"branches": []}}, "azure-spot"),
     ({"push": {"branches-ignore": ["x"]}}, "azure-spot"),
     ({"workflow_run": {"workflows": ["CI gate"]}}, "azure-spot"),
     ({"schedule": [{"cron": "0 3 * * *"}]}, GUARD.replace("RUNNER_OPS", "RUNNER_X").replace('"push",', '"schedule",')),
@@ -133,6 +137,8 @@ def test_a_novyj_ili_chuzhoj_workflow_so_svoim_ranerom_krasnyj(on, runs_on):
     (ON_PR_PUSH, GUARD),
     (ON_PR_PUSH, "windows-latest"),
     ({"push": {"branches": ["main"]}, "workflow_dispatch": None}, "azure-spot"),     # только main и ручной запуск — свой раннер можно
+    ({"push": {"branches": ["main", "test"]}}, "azure-spot"),                         # Z172-n5: main и test — свой раннер можно
+    ({"push": {"branches": ["test"]}}, "azure-spot"),
     ({"workflow_dispatch": None}, ["self-hosted", "azure-spot"]),
 ])
 def test_a_dopustimye_formy_ne_krasnye(on, runs_on):
@@ -150,7 +156,7 @@ def test_a_pull_request_target_i_forki_svoih_ranerov_ne_imeyut():
 
 def test_a_ci_yml_push_tolko_main():
     sob = _sobytiya(_yaml(WF / "ci.yml"))
-    assert sob["push"]["branches"] == ["main"], "push вне main запустил бы job на своём раннере с чужой ветки"
+    assert sob["push"]["branches"] == ["main", "test"], "push вне main/test запустил бы job на своём раннере с чужой ветки (Z172-n5: test — ветка стенда)"
 
 
 @pytest.mark.parametrize("vyrazhenie, ozhid", [

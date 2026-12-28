@@ -16,6 +16,8 @@
 #
 #   deploy-need.sh <TARGET_SHA>   — решение для deploy.yml: stdout «deploy=true|false», причина — в stderr;
 #                                   в CI дописывает $GITHUB_OUTPUT и $GITHUB_STEP_SUMMARY
+#   deploy-need.sh --sborka <SHA> — СБОРКА ОБРАЗА ДЛЯ ТЕСТА (Z172-n5, шаг 8 плана Astra): всегда «deploy=true», состояние прода НЕ читается (ни /api/health, ни сравнение деревьев).
+#                                   Стенд берёт самый новый зелёный выпуск и без образа этого SHA стоит («образа нет»): решение «катить ли на ПРОД» (режим <SHA> выше) выпуску на тест не мешает.
 #   deploy-need.sh --status       — прод позади main? (сверка вместо «version == HEAD main»: после пропуска
 #                                   прод законно стоит на последнем КОДОВОМ коммите)
 #   deploy-need.sh --selftest     — сухой прогон на списках путей и временном репозитории (CI)
@@ -87,6 +89,13 @@ decide() {
   FIRST_CODE=""
   if docs_only <<<"$files"; then echo "skip $app"; return; fi
   echo "deploy изменён код: $FIRST_CODE$tail"
+}
+
+# Сборка образа для теста: решение НЕ зависит от прода (Z172-n5). Единственное условие — валидный SHA (40 hex): иначе образ собрать не из чего.
+# stdout: «true <причина>» | «false <причина>». Прод не читается вовсе — даже если сайт молчит, ответил «старее» или «только документы».
+sborka() {
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || { echo "false SHA «${1:-}» не похож на коммит (40 hex)"; return; }
+  echo "true образ для тестового стенда собирается всегда, состояние прода не смотрим"
 }
 
 selftest() {
@@ -163,12 +172,28 @@ selftest() {
   r=$(runin "$s/c" 100 "$c2" "$c4")
   [ "$r" = "deploy изменён код: app/x.ts" ] && ok_ "мелкий клон: цель новее (история прода до корня, без «не доказан») → $r" \
     || bad "мелкий клон: цель новее → «$r», ждали ровно «deploy изменён код: app/x.ts»"
+  # СБОРКА ДЛЯ ТЕСТА (Z172-n5): ответ один и тот же при любом состоянии прода — старее прода, только документы, сайт молчит, не здоров
+  expect "$(run "$(h "$c4")" "$(dj "$c4")" "$c3")" "old $c4" "(для сверки) решение о проде: цель старше"
+  expect "$(cd "$t" && HEALTH_JSON=$(h "$c4") DRAFT_JSON=$(dj "$c4") sborka "$c3")" "true " "сборка для теста: цель старше прода — собираем"
+  expect "$(cd "$t" && HEALTH_JSON=$(h "$c1") DRAFT_JSON=$(dj "$c1") sborka "$c2")" "true " "сборка для теста: на проде отличаются только документы — собираем"
+  expect "$(cd "$t" && HEALTH_JSON='' DRAFT_JSON='' sborka "$c4")" "true " "сборка для теста: сайт молчит — собираем"
+  expect "$(cd "$t" && HEALTH_JSON='{"ok":false}' DRAFT_JSON='' sborka "$c4")" "true " "сборка для теста: прод не здоров — собираем"
+  expect "$(sborka "")" "false " "сборка для теста: SHA пустой — нечего собирать"
+  expect "$(sborka "abc")" "false " "сборка для теста: SHA короткий — нечего собирать"
   [ "$fail" = 0 ] && { echo "deploy-need selftest ok"; return 0; }
   echo "deploy-need selftest FAIL" >&2; return 1
 }
 
 case "${1:-}" in
   --selftest) selftest; exit $? ;;
+  --sborka)
+    d=$(sborka "${2:-}")
+    need=${d%% *}; why=${d#* }
+    echo "deploy=$need"; echo "сборка для теста: $need — $why" >&2
+    [ -n "${GITHUB_OUTPUT:-}" ] && echo "deploy=$need" >> "$GITHUB_OUTPUT"
+    [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "**Сборка для теста: $need** — $why" >> "$GITHUB_STEP_SUMMARY"
+    [ "$need" = true ] || exit 2
+    exit 0 ;;
   --status)
     git fetch -q origin main 2>/dev/null || true
     main=$(git rev-parse origin/main 2>/dev/null) || { echo "нет origin/main"; exit 2; }
@@ -179,7 +204,7 @@ case "${1:-}" in
       "old "*) echo "прод ВПЕРЕДИ main: на ${d#old }, а main ${main:0:12} — его предок (main откатили?)"; exit 1 ;;
       *) echo "прод ПОЗАДИ main ${main:0:12}: ${d#deploy }"; exit 1 ;;
     esac ;;
-  ""|-*) echo "usage: deploy-need.sh <TARGET_SHA> | --status | --selftest" >&2; exit 2 ;;
+  ""|-*) echo "usage: deploy-need.sh <TARGET_SHA> | --sborka <SHA> | --status | --selftest" >&2; exit 2 ;;
   *)
     d=$(decide "$1")
     case "$d" in
