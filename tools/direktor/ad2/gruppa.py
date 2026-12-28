@@ -8,6 +8,7 @@
     # chat_id   -1005835219050         чат группы
     # bot       tg-remlab              бот-отправитель в адресе «бот/чат»
     # zapasnoj  tg-remlab/95903801     старый адрес владельца: в режиме lichka, и если группа не настроена
+    # vedushchie 4,1 | vse | net       (Z180-n13) какие темы направлений отвечают/маршрутизируются ДО общего включения: пилот одной темы без смены адреса auto; строки нет — по режиму
 
 Адрес «auto» вместо «бот/чат» (ad2-obhod.sh, dostavka.py) — по режиму; переключение группа ↔ личка — одна строка `gruppa.py nastroit --rezhim …`.
 
@@ -16,7 +17,7 @@
   • блок направления N — в тему N отдельным сообщением, ТОЛЬКО если он изменился с последней ПОДТВЕРЖДЁННОЙ отправки (`temy-kvitanciya`);
     текст — из полного вида (/plan: с процентами и номерами задач), файлы <слот>-tema-N.md и манифест <слот>-temy.json рядом с выпуском.
 
-    gruppa.py adresat | pokazat | nastroit --rezhim R [--chat ID] [--bot B] [--zapasnoj A] | direktor МАШИНА [--primenit]
+    gruppa.py adresat | pokazat | nastroit --rezhim R [--chat ID] [--bot B] [--zapasnoj A] [--vedushchie 4,1|vse|net|-] | direktor МАШИНА [--primenit]
 """
 import argparse
 import hashlib
@@ -27,7 +28,7 @@ import subprocess
 import sys
 
 TSV = '~/.local/state/remlab/gruppa-temy.tsv'
-UMOLCHANIE = dict(rezhim='lichka', chat_id=None, bot='tg-remlab', zapasnoj='tg-remlab/95903801')
+UMOLCHANIE = dict(rezhim='lichka', chat_id=None, bot='tg-remlab', zapasnoj='tg-remlab/95903801', vedushchie=None)
 REZHIMY = ('gruppa', 'lichka')
 ZAGOLOVOK = 'Детально:'
 VMESTO = 'Детально — в темах группы'
@@ -58,7 +59,7 @@ def prochitat(p=None):
         if st.startswith('#'):
             k, _, v = st[1:].strip().partition('\t')
             k, v = k.strip(), v.strip()
-            if k in ('rezhim', 'chat_id', 'bot', 'zapasnoj') and v:
+            if k in ('rezhim', 'chat_id', 'bot', 'zapasnoj', 'vedushchie') and v:
                 r[k] = v
             continue
         ch = st.split('\t')
@@ -196,7 +197,7 @@ def zapisat_temy(papka, slot, rid, vremya, gs, n=None):
 
 # ── настройка и переключение директора ────────────────────────────────────────────────────────────────────────────────────────────────
 
-def nastroit(rezhim=None, chat=None, bot=None, zapasnoj=None, p=None):
+def nastroit(rezhim=None, chat=None, bot=None, zapasnoj=None, p=None, vedushchie=None):
     """Меняет строки «#» файла настроек (таблица тем не трогается). Атомарно, копия .bak-gruppa рядом."""
     pp = put(p)
     try:
@@ -204,7 +205,9 @@ def nastroit(rezhim=None, chat=None, bot=None, zapasnoj=None, p=None):
             stroki = fh.read().split('\n')
     except OSError:
         stroki = ['napravlenie\tmessage_thread_id\timya']
-    nov = dict(rezhim=rezhim, chat_id=chat, bot=bot, zapasnoj=zapasnoj)
+    if vedushchie is not None and vedushchie != '-' and vedushchie not in ('vse', 'net') and not re.fullmatch(r'[1-7](,[1-7])*', vedushchie):
+        raise SystemExit('vedushchie: номера тем через запятую (например 4 или 4,1), vse, net или - (убрать строку: темы — по режиму)')
+    nov = dict(rezhim=rezhim, chat_id=chat, bot=bot, zapasnoj=zapasnoj, vedushchie=vedushchie if vedushchie != '-' else None)
     if rezhim and rezhim not in REZHIMY:
         raise SystemExit('режим: gruppa или lichka')
     if chat and not re.fullmatch(r'-?\d{5,20}', chat):
@@ -213,9 +216,12 @@ def nastroit(rezhim=None, chat=None, bot=None, zapasnoj=None, p=None):
     for i, st in enumerate(stroki):
         if st.startswith('#'):
             k = st[1:].strip().partition('\t')[0].strip()
-            if nov.get(k):
+            if k == 'vedushchie' and vedushchie == '-':
+                stroki[i] = None                                  # «-» — убрать строку: темы снова по режиму
+            elif nov.get(k):
                 stroki[i] = f'# {k}\t{nov[k]}'
                 est.add(k)
+    stroki = [x for x in stroki if x is not None]
     shapka = [f'# {k}\t{v}' for k, v in nov.items() if v and k not in est]
     stroki = shapka + stroki if shapka else stroki
     tmp = pp + '.tmp'
@@ -279,6 +285,7 @@ def main(argv=None):
     q.add_argument('--chat')
     q.add_argument('--bot')
     q.add_argument('--zapasnoj')
+    q.add_argument('--vedushchie')
     dd = sub.add_parser('direktor')
     dd.add_argument('mashina')
     dd.add_argument('--primenit', action='store_true')
@@ -288,7 +295,7 @@ def main(argv=None):
     elif x.cmd == 'pokazat':
         print(json.dumps(prochitat(), ensure_ascii=False, indent=1))
     elif x.cmd == 'nastroit':
-        print(json.dumps(nastroit(x.rezhim, x.chat, x.bot, x.zapasnoj), ensure_ascii=False))
+        print(json.dumps(nastroit(x.rezhim, x.chat, x.bot, x.zapasnoj, vedushchie=x.vedushchie), ensure_ascii=False))
     elif x.cmd == 'direktor':
         plan = plan_direktora(x.mashina)
         if not x.primenit:

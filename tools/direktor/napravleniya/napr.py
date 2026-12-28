@@ -209,7 +209,7 @@ def argv_tsepochki(cel, komanda):
 def zapusk(cel, komanda, vhod='', taimaut=240):
     """→ (код, stdout, stderr). Код 255 ssh = нет связи → 20."""
     try:
-        p = subprocess.run(argv_tsepochki(cel, komanda), input=vhod.encode('utf-8'), capture_output=True, timeout=taimaut)
+        p = subprocess.run(argv_tsepochki(cel, komanda), input=vhod if isinstance(vhod, bytes) else vhod.encode('utf-8'), capture_output=True, timeout=taimaut)
     except subprocess.TimeoutExpired:
         return 20, '', f'таймаут {taimaut} с на {cel}'
     rc = 20 if p.returncode == 255 else p.returncode
@@ -314,7 +314,7 @@ def cmd_otpravit(args):
         return 17
     prichiny = {10: 'нет промпта менеджера (menedzher-N.txt)', 11: 'менеджер занят — повторить позже или с --queue',
                 12: 'вставка не отправлена', 13: 'в окне менеджера диалог Claude — нужен человек', 14: 'не хватает памяти для подъёма',
-                15: 'менеджер не поднялся', 17: 'приём не подтверждён менеджером', 20: 'нет связи с машиной ' + r['mashina']}
+                15: 'менеджер не поднялся', 16: 'окно ведущего не найдено на его машине', 17: 'приём не подтверждён менеджером', 20: 'нет связи с машиной ' + r['mashina']}
     print(f'НЕ доставлено ({r["metka"]}): {prichiny.get(rc, "код " + str(rc))}', file=sys.stderr)
     if err.strip():
         print(err.strip()[-400:], file=sys.stderr)
@@ -328,8 +328,8 @@ def tmux(*a, vhod=None):
     return p.returncode, p.stdout
 
 
-def okno_id(nazvanie):
-    rc, out = tmux('list-windows', '-t', SESSIYA, '-F', '#{window_id} #{window_name}')
+def okno_id(nazvanie, sessiya=None):
+    rc, out = tmux('list-windows', '-t', sessiya or SESSIYA, '-F', '#{window_id} #{window_name}')
     if rc != 0:
         return None
     for ln in out.splitlines():
@@ -477,6 +477,17 @@ def cmd_prijom(args):
 
 def prijom_vstavit(n, text, queue):
     put = sohranit_vhod(n, text)
+    r = reestr_stroka(n)
+    if r and ':' in r['okno']:                              # Z180-n13: ведущий — уже живое окно (common:remlab-c1), менеджера menedzher-N не заводим
+        ses, _, nazv = r['okno'].partition(':')
+        okno = okno_id(nazv, ses)
+        if okno is None:
+            print(f'окно ведущего {r["okno"]} на этой машине не найдено — ничего не поднимаю', file=sys.stderr)
+            return 16
+        rc = vstavit(okno, put, queue)
+        if rc == 0:
+            print('NAPR-ITOG dostavleno')
+        return rc
     nazv = f'menedzher-{n}'
     okno = okno_id(nazv)
     if okno is None:
@@ -770,7 +781,7 @@ STATUSY_OTKRYTYE = ('ozhidaet', 'peredaetsya', 'bez-priema')      # peredaetsya 
 def gruppa_chitat():
     """gruppa-temy.tsv → dict(rezhim, chat_id, temy={thread: N}); файла нет — режим lichka."""
     put = os.path.expanduser(okr('NAPR_GRUPPA_TEMY', '~/.local/state/remlab/gruppa-temy.tsv'))
-    g = dict(rezhim='lichka', chat_id='', temy={})
+    g = dict(rezhim='lichka', chat_id='', temy={}, vedushchie='')
     try:
         for ln in open(put, encoding='utf-8'):
             ln = ln.rstrip('\n')
@@ -780,6 +791,8 @@ def gruppa_chitat():
                     g['rezhim'] = v.strip()
                 elif k.strip() == 'chat_id':
                     g['chat_id'] = v.strip()
+                elif k.strip() == 'vedushchie':
+                    g['vedushchie'] = v.strip()
                 continue
             p = ln.split('\t')
             if len(p) >= 2 and p[0].isdigit() and p[1].lstrip('-').isdigit():
@@ -787,6 +800,18 @@ def gruppa_chitat():
     except OSError:
         pass
     return g
+
+
+def tema_vklyuchena(g, n):
+    """Тема направления n ведёт к ведущему? «# vedushchie» (4,5 | vse | net) главнее режима; строки нет — по режиму gruppa (как до Z180-n13)."""
+    v = (g.get('vedushchie') or '').strip().lower()
+    if not v:
+        return g['rezhim'] == 'gruppa'
+    if v == 'net':
+        return False
+    if v == 'vse':
+        return True
+    return str(n) in {x.strip() for x in v.split(',')}
 
 
 def vhod_papka():
@@ -812,6 +837,15 @@ def vhod_zapisat(put, z):
     os.replace(tmp, put)
 
 
+def reakciya_prinyato(z):
+    """Реакция 👀 на слово владельца = «ведущий принял» (Telegram setMessageReaction через router). Не получилось — не беда: слово доставлено, пишем итог в запись."""
+    if okr('NAPR_REAKCIYA', '1') == '0' or not str(z.get('msg', '')).isdigit():
+        return
+    komanda = f'python3 {okr("NAPR_BOT_PUT", BOT_PUT)} --reakciya {shlex.quote(str(z["chat"]))} {shlex.quote(str(z["msg"]))}'
+    rc, _, _ = zapusk('router', komanda, '', taimaut=60)
+    z['reakciya'] = 'ok' if rc == 0 else f'kod-{rc}'
+
+
 def dostavit_vhod(put, z, queue=False):
     """Одна попытка: запись z → ведущему (napr-otpravit внутри). Обновляет файл записи. → код."""
     n = z['n']
@@ -826,6 +860,7 @@ def dostavit_vhod(put, z, queue=False):
     rc = cmd_otpravit([n, tmp, '--id', idv, '--k', str(k)] + (['--queue'] if queue else []))
     if rc == 0:
         z.update(status='prinyato', k=k)
+        reakciya_prinyato(z)
     elif rc == 17:
         z.update(status='bez-priema', k=k)
     else:
@@ -897,7 +932,9 @@ def cmd_marshrut(args):
         print('нужны --msg <число> и файл с текстом сообщения', file=sys.stderr)
         return 2
     g = gruppa_chitat()
-    n = g['temy'].get(thread) if g['rezhim'] == 'gruppa' and thread and thread != '0' else None
+    n = g['temy'].get(thread) if thread and thread != '0' else None
+    if n is not None and not tema_vklyuchena(g, n):
+        n = None
     if n is None or (chat and g['chat_id'] and chat != g['chat_id']):
         print('не направление: сообщение без темы направления (General, чужой чат, режим личных сообщений или тема не в таблице) — остаётся директору', file=sys.stderr)
         return 3
@@ -918,6 +955,91 @@ def cmd_marshrut(args):
     return dostavit_vhod(put, z, queue)
 
 
+STT_UMOLCH = '~/.local/bin/stt'
+VLOZHENIE_MAKS = 20 * 1024 * 1024
+RX_IMYA_FAILA = re.compile(r'[^\w.-]+', re.UNICODE)
+
+
+def kopiya_vlozheniya(n, chat, msg, lokalnyj):
+    """Файл владельца (фото, документ) → на машину ведущего: ~/napravleniya/vlozheniya/ЧАТ_СООБЩЕНИЕ-имя. → путь НА ЕГО МАШИНЕ или None."""
+    try:
+        if os.path.getsize(lokalnyj) > VLOZHENIE_MAKS:
+            print(f'вложение больше {VLOZHENIE_MAKS // 1048576} МБ: {lokalnyj}', file=sys.stderr)
+            return None
+        dannye = open(lokalnyj, 'rb').read()
+    except OSError as e:
+        print(f'вложение не читается: {lokalnyj}: {e.strerror}', file=sys.stderr)
+        return None
+    r = reestr_stroka(n)
+    if not r:
+        return None
+    imya = RX_IMYA_FAILA.sub('_', f'{chat}_{msg}-{os.path.basename(lokalnyj)}')
+    rc, _, err = zapusk(r['mashina'], f'mkdir -p "$HOME/napravleniya/vlozheniya" && cat > "$HOME/napravleniya/vlozheniya/{imya}"', dannye, taimaut=120)
+    if rc != 0:
+        print(f'вложение не скопировано на {r["mashina"]} (код {rc}) {err.strip()[-200:]}', file=sys.stderr)
+        return None
+    return f'~/napravleniya/vlozheniya/{imya}'
+
+
+def raspoznat_golos(fayl):
+    """Голос → текст через stt; не вышло — None (слово всё равно доставляется, с пометкой)."""
+    stt = os.path.expanduser(okr('NAPR_STT', STT_UMOLCH))
+    try:
+        p = subprocess.run([stt, fayl], capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    t = (p.stdout or '').strip()
+    return t if p.returncode == 0 and t else None
+
+
+def cmd_vhod(args):
+    """napr-vhod [--chat C] --thread T --msg ID [--ot КТО] [--tekst СЛОВА] [--golos ФАЙЛ] [--foto ФАЙЛ]... [--queue] — слово владельца из темы одной командой."""
+    kakie = {'--chat': 'chat', '--thread': 'thread', '--msg': 'msg', '--ot': 'ot', '--tekst': 'tekst', '--golos': 'golos'}
+    d, fotki, queue, i = {}, [], False, 0
+    while i < len(args):
+        a = args[i]
+        if a == '--queue':
+            queue, i = True, i + 1
+        elif a == '--foto' and i + 1 < len(args):
+            fotki.append(args[i + 1])
+            i += 2
+        elif a in kakie and i + 1 < len(args):
+            d[kakie[a]] = args[i + 1]
+            i += 2
+        else:
+            print('использование: napr-vhod [--chat C] --thread T --msg ID [--ot КТО] [--tekst СЛОВА] [--golos ФАЙЛ] [--foto ФАЙЛ]... [--queue]', file=sys.stderr)
+            return 2
+    thread, msg = d.get('thread', ''), d.get('msg', '')
+    if not msg.lstrip('-').isdigit() or not (d.get('tekst') or d.get('golos') or fotki):
+        print('нужны --msg <число> и хотя бы одно из --tekst / --golos / --foto', file=sys.stderr)
+        return 2
+    g = gruppa_chitat()
+    n = g['temy'].get(thread) if thread and thread != '0' else None
+    if n is None or not tema_vklyuchena(g, n) or (d.get('chat') and g['chat_id'] and d['chat'] != g['chat_id']):
+        print('не направление: сообщение без включённой темы направления — остаётся директору', file=sys.stderr)
+        return 3
+    chat = d.get('chat') or g['chat_id']
+    chasti, vl = [], []
+    if d.get('tekst'):
+        chasti.append(d['tekst'].strip())
+    if d.get('golos'):
+        t = raspoznat_golos(d['golos'])
+        chasti.append(f'🎤 {t}' if t else '🎤 (голосовое сообщение, расшифровать не удалось — файл во вложении)')
+        if not t:
+            fotki.append(d['golos'])
+    for f in fotki:
+        v = kopiya_vlozheniya(n, chat, msg, f)
+        if v is None:
+            chasti.append(f'⚠ вложение {os.path.basename(f)} до тебя не дошло — скажи директору, пусть пришлёт снова')
+        else:
+            vl.append(v)
+    tmp = sohranit_vhod(n, '\n'.join(x for x in chasti if x) or '(без текста)', '-vhod')
+    a = ['--chat', chat, '--thread', thread, '--msg', msg, '--ot', d.get('ot') or 'владелец']
+    for v in vl:
+        a += ['--vlozhenie', v]
+    return cmd_marshrut(a + [tmp] + (['--queue'] if queue else []))
+
+
 def cmd_spisok(_args):
     for r in reestr_chitat():
         print('\t'.join(str(r[k]) for k in ('n', 'metka', 'mashina', 'okno', 'sostoyanie', 'pokolenie')))
@@ -926,9 +1048,9 @@ def cmd_spisok(_args):
 
 def main(rol, argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    f = {'otpravit': cmd_otpravit, 'prijom': cmd_prijom, 'otvet': cmd_otvet, 'nanyat': cmd_nanyat, 'prinyal': cmd_prinyal, 'neprinyatye': cmd_neprinyatye, 'marshrut': cmd_marshrut, 'spisok': cmd_spisok}.get(rol)
+    f = {'otpravit': cmd_otpravit, 'prijom': cmd_prijom, 'otvet': cmd_otvet, 'nanyat': cmd_nanyat, 'prinyal': cmd_prinyal, 'neprinyatye': cmd_neprinyatye, 'marshrut': cmd_marshrut, 'vhod': cmd_vhod, 'spisok': cmd_spisok}.get(rol)
     if not f:
-        print('роли: otpravit | prijom | otvet | nanyat | prinyal | neprinyatye | marshrut | spisok', file=sys.stderr)
+        print('роли: otpravit | prijom | otvet | nanyat | prinyal | neprinyatye | marshrut | vhod | spisok', file=sys.stderr)
         return 2
     return f(argv)
 

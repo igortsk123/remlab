@@ -19,6 +19,9 @@
 Токен: читается внутрь переменной процесса и НИГДЕ не печатается и не пишется (запрос — urllib внутри процесса, не внешней программой: в списке
 процессов его нет; любой текст ошибки перед выводом очищается от токена). Окружение (для проб): NAPR_KANAL — папка с .env и
 access.json (по умолчанию ~/.claude/channels/tg-remlab), NAPR_API_URL — адрес API (по умолчанию https://api.telegram.org).
+Z180-n13: строка «# vedushchie» в gruppa-temy.tsv (4,5 | vse | net) включает ТЕМЫ по одной: тема N с ведущим из списка отвечает в группу даже при режиме lichka
+(пилот одной темы); строки нет — как раньше, по режиму gruppa. Список «net» — группа выключена для всех тем.
+    napr-bot-send --reakciya ЧАТ СООБЩЕНИЕ [ЭМОДЗИ]   — реакция (по умолчанию 👀) на сообщение владельца: «принято ведущим», без нового сообщения в теме.
 Код возврата: 0 отправлено; 2 нет настройки/пустой текст; 3 Telegram или сеть не приняли."""
 import json
 import os
@@ -145,7 +148,7 @@ def chitat_chat(kanal):
 def chitat_gruppu(put=None):
     """gruppa-temy.tsv → dict(rezhim, chat_id, temy={N: thread}). Нет файла — режим lichka (прежнее поведение). Свой разбор: файл самодостаточный."""
     put = os.path.expanduser(put or os.environ.get('NAPR_GRUPPA_TEMY') or '~/.local/state/remlab/gruppa-temy.tsv')
-    r = {'rezhim': 'lichka', 'chat_id': None, 'temy': {}}
+    r = {'rezhim': 'lichka', 'chat_id': None, 'temy': {}, 'vedushchie': None}
     try:
         tekst = open(put, encoding='utf-8').read()
     except OSError:
@@ -155,6 +158,8 @@ def chitat_gruppu(put=None):
             k, _, v = st[1:].strip().partition('\t')
             if k.strip() in ('rezhim', 'chat_id') and v.strip():
                 r[k.strip()] = v.strip()
+            elif k.strip() == 'vedushchie' and v.strip():
+                r['vedushchie'] = v.strip()
             continue
         ch = st.split('\t')
         if len(ch) >= 2 and ch[0].strip().isdigit() and ch[1].strip().isdigit():
@@ -162,6 +167,18 @@ def chitat_gruppu(put=None):
     if r['rezhim'] not in ('gruppa', 'lichka'):
         r['rezhim'] = 'lichka'
     return r
+
+
+def tema_vklyuchena(g, tema):
+    """Z180-n13: тема отвечает в группу? «# vedushchie» (4,5 | vse | net) главнее режима; строки нет — по режиму gruppa (как до n13)."""
+    v = (g.get('vedushchie') or '').strip().lower()
+    if not v:
+        return g['rezhim'] == 'gruppa'
+    if v == 'net':
+        return False
+    if v == 'vse':
+        return True
+    return str(tema) in {x.strip() for x in v.split(',')}
 
 
 def vyzov(baza, token, metod, dannye):
@@ -181,8 +198,30 @@ def vyzov(baza, token, metod, dannye):
         return 0, {'description': type(e).__name__}
 
 
+def reakciya(argv):
+    """--reakciya ЧАТ СООБЩЕНИЕ [ЭМОДЗИ]: «принято ведущим» — реакция на слово владельца, не новое сообщение в теме. → код."""
+    if len(argv) not in (2, 3) or not re.fullmatch(r'-?\d{5,20}', argv[0]) or not argv[1].isdigit():
+        print('использование: napr-bot-send --reakciya ЧАТ СООБЩЕНИЕ [ЭМОДЗИ]', file=sys.stderr)
+        return 2
+    kanal = os.environ.get('NAPR_KANAL') or os.path.expanduser('~/.claude/channels/tg-remlab')
+    baza = (os.environ.get('NAPR_API_URL') or 'https://api.telegram.org').rstrip('/')
+    token = chitat_token(kanal)
+    if not token:
+        print('нет токена в папке бота (запуск не на router?)', file=sys.stderr)
+        return 2
+    emodzi = argv[2] if len(argv) == 3 else '👀'
+    kod, ans = vyzov(baza, token, 'setMessageReaction', {'chat_id': argv[0], 'message_id': int(argv[1]), 'reaction': [{'type': 'emoji', 'emoji': emodzi}]})
+    if kod != 200 or not ans.get('ok'):
+        print(f'Telegram не принял реакцию: http {kod} {str(ans.get("description", "")).replace(token, "***")}', file=sys.stderr)
+        return 3
+    print(json.dumps({'ok': True, 'chat': argv[0], 'message_id': int(argv[1]), 'emoji': emodzi}, ensure_ascii=False))
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == '--reakciya':
+        return reakciya(argv[1:])
     napr = metka = tema = None
     i = 0
     while i < len(argv):
@@ -219,7 +258,7 @@ def main(argv=None):
     adres, potok = 'lichka', None
     if tema is not None:
         g = chitat_gruppu()
-        if g['rezhim'] == 'gruppa' and g['chat_id']:
+        if tema_vklyuchena(g, tema) and g['chat_id']:
             if tema not in g['temy']:
                 print(f'в группе нет темы направления {tema} (gruppa-temy.tsv) — ответ не отправлен', file=sys.stderr)
                 return 2
