@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, test, type BrowserContextOptions, type Frame, type Page } from "@playwright/test";
+import { devices, expect, test, type BrowserContextOptions, type Frame, type Page } from "@playwright/test";
 
 import { LIVE_CHECK_HEADERS } from "./browser";
 
@@ -22,7 +22,18 @@ const say = (...a: unknown[]) => console.log("  ·", ...a);
 const URLS = (process.env.LIVE_TUR_URLS || "/demo/?live=force&quiz=0|/test/try-pokaz/?ru=&lang=ru").split("|").map((s) => s.trim()).filter(Boolean);
 const LOCAL = process.env.LIVE_LOOK_LOCAL === "1";
 const SHOTS = process.env.LIVE_SHOTS_DIR || "";
-const phone: BrowserContextOptions = { viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: "ru-RU" };
+// Профиль устройства (Z183, цели №5): LIVE_DEVICE="Pixel 7" — Android (Chromium, настоящее касание по CDP); LIVE_DEVICE="iPhone 13" + LIVE_WEBKIT=1 — iPhone (WebKit).
+// Размер окна остаётся 375×667. В WebKit нет CDP: палец — события указателя `pointerType: "touch"`, посланные в рамку тура (`palecSint`), то есть проверяется движок и код
+// страницы в Safari, а не аппаратное касание.
+const DEVICE = process.env.LIVE_DEVICE || "";
+const profil = (): BrowserContextOptions => {
+  if (!DEVICE) return {};
+  const d = devices[DEVICE];
+  if (!d) throw new Error("нет профиля устройства: " + DEVICE);
+  const { defaultBrowserType: _t, ...ostalnoe } = d;
+  return ostalnoe;
+};
+const phone: BrowserContextOptions = { ...profil(), viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: "ru-RU" };
 
 // три места вызова `.look(` у страницы, как на проде (до правки) → как в копии (после): тип указателя — третьим аргументом
 const PAIRS: [string, string, boolean][] = [
@@ -44,6 +55,8 @@ test.beforeAll(() => {
 async function otkryt(browser: import("@playwright/test").Browser, url: string): Promise<{ page: Page; tour: Frame; close: () => Promise<void>; patched: () => number }> {
   const ctx = await browser.newContext({ ...phone, extraHTTPHeaders: LIVE_CHECK_HEADERS });
   const page = await ctx.newPage();
+  // WebKit: события пальца шлёт `palecSint` не от настоящего указателя — захват указателя страницей (`setPointerCapture`) на таком id падает; в движке он для жеста не нужен
+  if (browser.browserType().name() !== "chromium") await page.addInitScript(() => { Element.prototype.setPointerCapture = () => {}; Element.prototype.releasePointerCapture = () => {}; });
   let patched = 0;
   await page.route(/\/api\/events/, (r) => r.fulfill({ status: 204, body: "" }));
   if (LOCAL) {
@@ -95,13 +108,34 @@ async function polotno(page: Page, tour: Frame) {
   for (const fx of [0.5, 0.42, 0.58, 0.35, 0.65]) for (const fy0 of [0.22, 0.18, 0.28, 0.14]) {
     const x = r.x + fx * r.w, y0 = r.y + fy0 * r.h, y1 = y0 + 110;
     const ok = (await tour.evaluate(`(()=>{const a=document.elementFromPoint(${x},${y0}), b=document.elementFromPoint(${x},${y1}), c=document.elementFromPoint(${x},${(y0 + y1) / 2});return a===LIVE.canvas&&b===LIVE.canvas&&c===LIVE.canvas})()`)) as boolean;
-    if (ok) return { x: ox + x, y: oy + y0, h: 110, cx: ox + r.x + 0.5 * r.w, cy: oy + r.y + 0.35 * r.h, w: r.w };
+    if (ok) return { x: ox + x, y: oy + y0, h: 110, cx: ox + r.x + 0.5 * r.w, cy: oy + r.y + 0.35 * r.h, w: r.w, ox, oy };
   }
   throw new Error("не нашёл на холсте отрезок без кнопок под пальцем");
 }
 
 /** Палец: касание → движение шагами → отпускание (у `touchscreen` в Playwright только tap). */
+/** Не Chromium (WebKit): рамка тура и сдвиг рамки в окне — палец идёт событиями указателя внутри рамки. */
+let SINT: { tour: Frame; ox: number; oy: number } | null = null;
+
+/** Палец без CDP: pointerdown → pointermove шагами → pointerup на холсте сцены, `pointerType: "touch"`; координаты окна страницы переводятся в координаты рамки. */
+async function palecSint(page: Page, s: { tour: Frame; ox: number; oy: number }, from: [number, number], to: [number, number], steps: number) {
+  await s.tour.evaluate(({ f, t, n }: { f: [number, number]; t: [number, number]; n: number }) => new Promise<void>((ok) => {
+    const cv = (window as unknown as { LIVE: { canvas: HTMLElement } }).LIVE.canvas;
+    const ev = (type: string, x: number, y: number) => new PointerEvent(type, { pointerId: 7, pointerType: "touch", isPrimary: true, clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1 });
+    cv.dispatchEvent(ev("pointerdown", f[0], f[1]));
+    let i = 0;
+    const step = (): void => {
+      i++;
+      cv.dispatchEvent(ev("pointermove", f[0] + ((t[0] - f[0]) * i) / n, f[1] + ((t[1] - f[1]) * i) / n));
+      if (i < n) requestAnimationFrame(step); else { cv.dispatchEvent(ev("pointerup", t[0], t[1])); ok(); }
+    };
+    requestAnimationFrame(step);
+  }), { f: [from[0] - s.ox, from[1] - s.oy] as [number, number], t: [to[0] - s.ox, to[1] - s.oy] as [number, number], n: steps });
+  await page.waitForTimeout(400);
+}
+
 async function palec(page: Page, from: [number, number], to: [number, number], steps = 10) {
+  if (SINT) return palecSint(page, SINT, from, to, steps);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from[0], y: from[1] }] });
   for (let i = 1; i <= steps; i++) {
@@ -133,12 +167,13 @@ function sdvig(a: { i: number; x: number; y: number }[], b: { i: number; x: numb
 for (const url of URLS) {
   test.describe(`взгляд пальцем: ${url}`, () => {
     test.describe.configure({ mode: "serial" });
-    test("палец вниз — взгляд вверх (картинка за пальцем); горизонталь — за пальцем; мышь — как была", async ({ browser }) => {
+    test("палец вниз — взгляд вверх (картинка за пальцем); горизонталь — за пальцем; мышь — как была", async ({ browser, browserName }) => {
       test.setTimeout(240_000);
       const { page, tour, close, patched } = await otkryt(browser, url);
       try {
         if (LOCAL) { expect(patched(), "в HTML страницы не нашлось вызовов .look(") .toBeGreaterThan(0); say("подменено мест:", patched()); }
         const t = await polotno(page, tour);
+        SINT = browserName === "chromium" ? null : { tour, ox: t.ox, oy: t.oy };
         const tag = url.replace(/[^a-z0-9]+/gi, "_").slice(0, 40);
         if (SHOTS) await page.screenshot({ path: `${SHOTS}/${tag}-1-nachalo.png` });
         const p0 = await poza(tour), m0 = await metki(tour);
