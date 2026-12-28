@@ -193,7 +193,7 @@ describe.skipIf(!URL)("вход партнёра: номер администр�
   it("партнёр входит как прежде своим кодом (cookie партнёра); номер, которого нет в ADMIN_PHONES, администратором не становится", async () => {
     const phone = newPhone();
     await partner(P + "c", "Постоянный", phone);
-    const code = ((await L.access.issueAccessCode(P + "c")) as { code: string }).code;
+    const code = ((await L.access.issueAccessCode(P + "c", "t")) as { code: string }).code;
     admins([newPhone()]);
     const ok = await enter(phone, code, "perm");
     expect(ok.status).toBe(200);

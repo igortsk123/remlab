@@ -6,6 +6,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { API_SCOPE } from "@/lib/partner-api/keys";
 import { PREDELY_DEFAULT, cleanPredel, predelyOf, type PredelyRow } from "@/lib/partner-api/predely";
+import { auditInsert } from "@/lib/admin/audit";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 const q = async <T>(ex: Pick<Tx, "execute">, s: SQL): Promise<T[]> => (await ex.execute(s)) as unknown as T[];
@@ -18,8 +19,7 @@ export type PredelyInfo = { ok: true; own: PredelyOwn; now: { concurrent: number
 export type PredelyError = "not_found" | "bad_value";
 export type PredelyFail = { ok: false; error: PredelyError };
 
-const audit = (partnerId: string, detail: Record<string, unknown>) =>
-  sql`insert into admin_audit_log (action, partner_id, detail) values ('partner.predely', ${partnerId}, ${JSON.stringify(detail)}::jsonb)`;
+const audit = (partnerId: string, detail: Record<string, unknown>, actor: string) => auditInsert("partner.predely", partnerId, detail, actor);
 
 const ownOf = (r: PredelyRow): PredelyOwn => ({ concurrent: r.api_concurrent, keys: r.api_keys_max, rate10: r.api_rate10 });
 
@@ -33,7 +33,8 @@ export async function predelyInfo(partnerId: string): Promise<PredelyInfo | Pred
 }
 
 /** Сохранить пределы целиком: каждое поле — число или `null` («по умолчанию»); не число/дробь/ноль/больше потолка — `bad_value`, ничего не меняется. */
-export async function setPredely(partnerId: string, input: { concurrent: unknown; keys: unknown; rate10: unknown }): Promise<PredelyInfo | PredelyFail> {
+export async function setPredely(partnerId: string, input: { concurrent: unknown; keys: unknown; rate10: unknown }, actor: string): Promise<PredelyInfo | PredelyFail> {
+  if (!actor) throw new Error("setPredely: нужен actor — кто сделал");
   const concurrent = cleanPredel(input.concurrent);
   const keys = cleanPredel(input.keys);
   const rate10 = cleanPredel(input.rate10, RATE10_MAX);
@@ -45,7 +46,7 @@ export async function setPredely(partnerId: string, input: { concurrent: unknown
     const after: PredelyOwn = { concurrent, keys, rate10 };
     if (JSON.stringify(before) !== JSON.stringify(after)) {
       await tx.execute(sql`update partners set api_concurrent = ${concurrent}::int, api_keys_max = ${keys}::int, api_rate10 = ${rate10}::int where id = ${partnerId}`);
-      await tx.execute(audit(partnerId, { before, after }));
+      await tx.execute(audit(partnerId, { before, after }, actor));
     }
     return { before };
   });

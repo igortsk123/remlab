@@ -35,6 +35,8 @@ async function partner(id: string, o: { size: number; used?: number; mode?: "tes
   await pg`insert into partner_limit_ledger (partner_id, kind, qty, price_rub) values (${id}, ${o.mode === "live" ? "paid" : "test"}, ${o.size}, ${o.mode === "live" ? 120 : null})`;
   if (o.used) await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) select ${id}, 'reserve', -1, ${id + "-j"} || g from generate_series(1, ${o.used}) g`;
 }
+// Z130: «оплачено» зачитывается только по счёту партнёра — заводим открытый счёт на qty планировок по unit ₽
+const invoice = async (id: string, qty: number, unit: number) => Number((await pg`insert into partner_topup_requests (partner_id, qty, unit_rub, sum_rub, invoice_no) values (${id}, ${qty}, ${unit}, ${qty * unit}, ${"Т-" + qty}) returning id`)[0]!.id);
 const ledger = (id: string) => pg`select kind, qty, price_rub::float as price, note from partner_limit_ledger where partner_id = ${id} order by id`;
 const sum = async (id: string) => Number((await pg`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${id}`)[0]!.n);
 
@@ -67,6 +69,7 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     const ids = (await pg`select id from partners where name like ${N + "%"}`).map((r) => r.id as string);
     if (!ids.length) return;
     await pg`delete from admin_audit_log where partner_id = any(${ids})`;
+    await pg`delete from partner_topup_requests where partner_id = any(${ids})`;
     await pg`delete from partner_webhook_outbox where partner_id = any(${ids})`;
     await pg`delete from partner_limit_ledger where partner_id = any(${ids})`;
     await pg`delete from partners where id = any(${ids})`;
@@ -102,11 +105,12 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
 
   it("8б: тест 10, использовано 3 → размер 250: в журнал одна запись на разницу (240, платная, цена по объёму добавки — 130), остаток 247, партнёр — боевой, запись в журнале действий", async () => {
     await partner("lkt-b", { size: 10, used: 3 });
-    const r = await setPack("lkt-b", { size: 250, lowMail: true, vid: "paid" });
+    const inv = await invoice("lkt-b", 240, 130);
+    const r = await setPack("lkt-b", { size: 250, lowMail: true, vid: "paid", invoiceId: inv });
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ ok: true, size: 250, remaining: 247, kind: "paid", delta: 240 });
     const rowsL = await ledger("lkt-b");
-    expect(rowsL.filter((x) => x.kind === "paid")).toEqual([{ kind: "paid", qty: 240, price: 130, note: "оплачено, +240" }]);
+    expect(rowsL.filter((x) => x.kind === "paid")).toEqual([{ kind: "paid", qty: 240, price: 130, note: "по счёту № Т-240, +240" }]);
     expect(await sum("lkt-b")).toBe(247);
     expect((await pg`select mode from partners where id = 'lkt-b'`)[0]!.mode).toBe("live");
     const a = await pg`select action, detail from admin_audit_log where partner_id = 'lkt-b'`;
@@ -129,7 +133,8 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
 
   it("двойной клик: два запроса одновременно на тот же размер — одно пополнение", async () => {
     await partner("lkt-c", { size: 10, used: 2 });
-    const [r1, r2] = await Promise.all([setPack("lkt-c", { size: 100, vid: "paid" }), setPack("lkt-c", { size: 100, vid: "paid" })]);
+    const inv = await invoice("lkt-c", 90, 130);
+    const [r1, r2] = await Promise.all([setPack("lkt-c", { size: 100, vid: "paid", invoiceId: inv }), setPack("lkt-c", { size: 100, vid: "paid", invoiceId: inv })]);
     expect([r1.status, r2.status]).toEqual([200, 200]);
     expect((await ledger("lkt-c")).filter((x) => x.kind === "paid")).toHaveLength(1);
     expect(await sum("lkt-c")).toBe(98);   // 100 − 2 использовано
@@ -168,7 +173,7 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     await reserve("f10");                                                                                       // 1 → 0: «лимит истёк»; «мало» (при расходе 7 за 30 дней остаток 3 — менее чем на 14 суток) ушло на 7-м
     const types = async () => (await pg`select type from partner_webhook_outbox where partner_id = 'lkt-f' order by type`).map((x) => x.type);
     expect(await types()).toEqual(["limit.exhausted", "limit.low"]);
-    await setPack("lkt-f", { size: 200, vid: "paid" });   // +190, остаток 190
+    await setPack("lkt-f", { size: 200, vid: "paid", invoiceId: await invoice("lkt-f", 190, 130) });   // +190, остаток 190
     await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) select 'lkt-f', 'reserve', -1, 'bulk' || g from generate_series(1, 126) g`;   // 190 → 64; расход за 30 дней 136
     await reserve("f11");   // 64 → 63: при расходе 137 за 30 дней хватит уже менее чем на 14 суток (было 64/4,57 ≥ 14)
     await reserve("f12");   // 63 → 62: уже ниже — второго сообщения на этот порог нет
@@ -183,11 +188,16 @@ describe.skipIf(!URL)("админка: пакет партнёра (real postgre
     expect(ja.id).toMatch(/^lkt-studiya-loft$/);
     const rowA = (await pg`select mode, email, low_mail from partners where id = ${ja.id}`)[0]!;
     expect(rowA).toEqual({ mode: "test", email: "loft@example.ru", low_mail: true });
-    const b = await add({ name: N + "Платный", size: 250, lowMail: false, vid: "paid" });
+    // Z130 №1: у нового партнёра счетов нет — «оплачено» при создании отказ, партнёр не создаётся
+    const noPay = await add({ name: N + "Платный", size: 250, lowMail: false, vid: "paid" });
+    expect(noPay.status).toBe(400);
+    expect(await noPay.json()).toEqual({ error: "invoice_required" });
+    expect(await pg`select 1 from partners where name = ${N + "Платный"}`).toHaveLength(0);
+    const b = await add({ name: N + "Компенсация", size: 250, lowMail: false, vid: "comp" });
     const jb = await b.json();
-    expect(jb).toMatchObject({ kind: "paid", remaining: 250 });
-    expect((await pg`select mode, email, low_mail from partners where id = ${jb.id}`)[0]).toEqual({ mode: "live", email: null, low_mail: false });
-    expect((await ledger(jb.id)).filter((x) => x.kind === "paid")).toEqual([{ kind: "paid", qty: 250, price: 120, note: "первый пакет" }]);
+    expect(jb).toMatchObject({ kind: "comp", remaining: 250 });
+    expect((await pg`select mode, email, low_mail from partners where id = ${jb.id}`)[0]).toEqual({ mode: "test", email: null, low_mail: false });
+    expect((await ledger(jb.id)).filter((x) => x.kind === "comp")).toEqual([{ kind: "comp", qty: 250, price: null, note: "первый пакет" }]);
     const log = JSON.stringify(await pg`select detail from admin_audit_log where partner_id in (${ja.id}, ${jb.id})`);
     expect(log).not.toContain("@");
     expect(log).toContain('"hasEmail":true');

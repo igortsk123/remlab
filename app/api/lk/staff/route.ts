@@ -11,7 +11,7 @@ export async function POST(req: Request): Promise<Response> {
   const b = await bodyOf(req);
   const g = await gate(req, "lk-staff", 30, { role: "admin" });
   if (g instanceof Response) return g;
-  const r = await addStaff(g.id, { phone: b.phone, name: b.name, role: b.role });
+  const r = await addStaff(g.id, { phone: b.phone, name: b.name, role: b.role }, g.staffId);
   if (!r.ok) return json({ error: r.error }, STATUS[r.error]);
   const p = await partnerOfRequest(req);
   const data = await companyData(g.id);

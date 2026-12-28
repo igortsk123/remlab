@@ -6,6 +6,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
 import { formatPhone, normalizePhone } from "@/lib/lk/phone";
+import { auditInsert } from "@/lib/admin/audit";
 import { STAFF_MAX, checkCompany, cleanStaffName, companyMissing, isRole, type Company, type CompanyError, type StaffRole } from "@/lib/lk/company-view";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
@@ -23,8 +24,8 @@ export const STAFF_STATUS: Record<StaffError, number> = {
   not_found: 404, bad_phone: 400, bad_name: 400, bad_role: 400, bad_change: 400, phone_taken: 409, too_many: 409, self: 409, last_admin: 409,
 };
 
-const audit = (action: string, partnerId: string, detail: Record<string, unknown>) =>
-  sql`insert into admin_audit_log (action, partner_id, detail) values (${action}, ${partnerId}, ${JSON.stringify(detail)}::jsonb)`;
+const audit = (action: string, partnerId: string, detail: Record<string, unknown>, staffId: number) =>
+  auditInsert(action, partnerId, detail, `кабинет: сотрудник ${staffId}`);
 
 type CompanyRow = { id: string; legal_name: string | null; inn: string | null; kpp: string | null; ogrn: string | null; address: string | null };
 const companyOf = (r: CompanyRow): Company => ({ name: r.legal_name ?? "", inn: r.inn ?? "", kpp: r.kpp ?? "", ogrn: r.ogrn ?? "", address: r.address ?? "" });
@@ -45,7 +46,7 @@ export async function companyData(partnerId: string): Promise<CompanyData | null
 }
 
 /** Сохранить реквизиты целиком (пустые КПП/ОГРН/адрес — очистить). Что было → что стало — в журнал. */
-export async function saveCompany(partnerId: string, input: Partial<Record<keyof Company, unknown>>): Promise<({ ok: true } & { data: CompanyData }) | CompanyFail> {
+export async function saveCompany(partnerId: string, input: Partial<Record<keyof Company, unknown>>, staffId: number): Promise<({ ok: true } & { data: CompanyData }) | CompanyFail> {
   const c = checkCompany(input);
   if (!c.ok) return c;
   const done = await db().transaction(async (tx) => {
@@ -55,7 +56,7 @@ export async function saveCompany(partnerId: string, input: Partial<Record<keyof
     const after = c.company;
     if (JSON.stringify(before) !== JSON.stringify(after)) {
       await tx.execute(sql`update partners set legal_name = ${after.name}, inn = ${after.inn}, kpp = ${after.kpp || null}, ogrn = ${after.ogrn || null}, address = ${after.address || null} where id = ${partnerId}`);
-      await tx.execute(audit("lk.company", partnerId, { before, after }));
+      await tx.execute(audit("lk.company", partnerId, { before, after }, staffId));
     }
     return true;
   });
@@ -64,7 +65,7 @@ export async function saveCompany(partnerId: string, input: Partial<Record<keyof
 }
 
 /** Добавить сотрудника: телефон (обязателен), имя (необязательно), роль. Телефон уже у другой компании (сотрудник или телефон партнёра в «Админ») — `phone_taken`. */
-export async function addStaff(partnerId: string, input: { phone: unknown; name: unknown; role: unknown }): Promise<{ ok: true; id: number } | StaffFail> {
+export async function addStaff(partnerId: string, input: { phone: unknown; name: unknown; role: unknown }, staffId: number): Promise<{ ok: true; id: number } | StaffFail> {
   const phone = normalizePhone(input.phone);
   if (!phone) return { ok: false, error: "bad_phone" };
   const name = cleanStaffName(input.name);
@@ -79,7 +80,7 @@ export async function addStaff(partnerId: string, input: { phone: unknown; name:
     const [t] = await q<{ n: number }>(tx, sql`select (select count(*) from partner_staff where phone = ${phone}) + (select count(*) from partners where phone = ${phone} and id <> ${partnerId}) as n`);
     if (Number(t?.n ?? 0) > 0) return { ok: false, error: "phone_taken" };
     const [made] = await q<{ id: string }>(tx, sql`insert into partner_staff (partner_id, phone, name, role) values (${partnerId}, ${phone}, ${name}, ${role}) returning id`);
-    await tx.execute(audit("lk.staff.add", partnerId, { staffId: Number(made!.id), role }));
+    await tx.execute(audit("lk.staff.add", partnerId, { staffId: Number(made!.id), role }, staffId));
     return { ok: true, id: Number(made!.id) };
   });
 }
@@ -108,7 +109,7 @@ export async function changeStaff(partnerId: string, staffId: number, actorStaff
       if ((o?.n ?? 0) < 1) return { ok: false, error: "last_admin" };
     }
     await tx.execute(sql`update partner_staff set role = ${nextRole}, active = ${nextActive}, name = ${name === undefined ? sql`name` : name} where id = ${staffId}`);
-    await tx.execute(audit("lk.staff.change", partnerId, { staffId, before: { role: s.role, active: s.active }, after: { role: nextRole, active: nextActive } }));
+    await tx.execute(audit("lk.staff.change", partnerId, { staffId, before: { role: s.role, active: s.active }, after: { role: nextRole, active: nextActive } }, actorStaffId));
     return { ok: true };
   });
 }

@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
 import { CONFIRMED_SQL } from "@/lib/trial/buyer-gate";
 import { accessFor, accessLogOn, jobsByIp } from "@/lib/admin/uploads-access";
+import { auditInsert } from "@/lib/admin/audit";
 import { EXPORT_MAX, PER_PAGE, ACTIVATION_LABEL, STATUS_LABEL, browserLabel, fmtDateTime, shortId, toCsv, toParams, type Activation, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
 
 export type UploadItem = {
@@ -118,7 +119,7 @@ export async function listUploads(q: UploadsQuery): Promise<UploadsResult> {
 }
 
 /** Выгрузка для Excel: те же фильтры, без страниц, не больше EXPORT_MAX строк; факт выгрузки (с фильтрами и числом строк) — в журнал. */
-export async function exportUploads(q: UploadsQuery): Promise<{ csv: string; count: number }> {
+export async function exportUploads(q: UploadsQuery, actor: string): Promise<{ csv: string; count: number }> {
   const w = await where(q);
   const items = await fetchRows(w, sql`limit ${EXPORT_MAX}`);
   const csv = toCsv(
@@ -136,6 +137,6 @@ export async function exportUploads(q: UploadsQuery): Promise<{ csv: string; cou
       i.confirmBrowser,
     ]),
   );
-  await db().execute(sql`insert into admin_audit_log (action, detail) values ('uploads.export', ${JSON.stringify({ filters: Object.fromEntries(toParams(q, false)), rows: items.length })}::jsonb)`);
+  await db().execute(auditInsert("uploads.export", null, { filters: Object.fromEntries(toParams(q, false)), rows: items.length }, actor));
   return { csv, count: items.length };
 }

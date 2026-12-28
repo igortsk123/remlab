@@ -9,6 +9,7 @@ import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Toggle } from "@/components/base/toggle/toggle";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
+import { dailyText } from "@/components/lk/NachisleniyaDialogs";
 import type { PartnerItem } from "@/lib/admin/partners";
 import { QUICK_SIZES, MAX_SIZE, VIDY, VID_LABEL, chargeOf, num, parseSize, remainingAfter, type Vid } from "@/lib/admin/partners-view";
 
@@ -23,6 +24,7 @@ const ERRORS: Record<string, string> = {
   bad_size: `Введите размер пакета: целое число от 1 до ${num(MAX_SIZE)}.`,
   name_taken: "Партнёр с таким названием уже есть.",
   bad_vid: "Выберите, что это за пополнение: оплачено, тест или компенсация.",
+  invoice_required: "«Оплачено» зачитывается только по счёту партнёра: выберите счёт из списка. Нет счёта — выберите «тест» или «компенсация», либо пусть партнёр выставит счёт в кабинете.",
   bad_contract: "Проверьте договор: номер до 40 знаков, дата — настоящий день.",
   invoice_not_found: "Такого счёта у партнёра нет — обновите список.",
   invoice_used: "Этот счёт уже зачтён в пакет.",
@@ -82,8 +84,12 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
   const invoice = vid === "paid" && invoiceId !== null ? (edit?.invoices.find((i) => i.id === invoiceId) ?? null) : null;
   const invoiceMismatch = invoice !== null && delta > 0 && invoice.qty !== delta;
   const vidNeeded = delta > 0 && vid === null;
+  // «Оплачено» — только по найденному неоплаченному счёту (Z130, находка 1): без выбранного счёта не сохранить, сервер тоже откажет (`invoice_required`)
+  const paidNoInvoice = delta > 0 && vid === "paid" && invoiceId === null;
   // Кнопка «Добавить партнёра» всегда активна: без названия она не молчит, а говорит, чего не хватает (правка дизайнера C6).
-  const canSave = size !== null && !tooSmall && !vidNeeded && !invoiceMismatch && !saving;
+  const canSave = size !== null && !tooSmall && !vidNeeded && !paidNoInvoice && !invoiceMismatch && !saving;
+  // У нового партнёра счетов ещё нет, у существующего без счетов зачесть нечего: «Оплачено» в списке видов не показываем
+  const vidList = VIDY.filter((v) => v !== "paid" || (edit !== null && edit.invoices.length > 0));
   // Письмо без адреса уйдёт в никуда: у нового партнёра без почты переключатель выключен и недоступен (B5, C7).
   const hasEmail = edit !== null || email.trim() !== "";
   const mailOn = lowMail && hasEmail;
@@ -106,7 +112,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
             : { name, email, phone, size, lowMail: mailOn, vid },
         ),
       });
-      const j = (await r.json().catch(() => ({}))) as { error?: string; issued?: number; expected?: number; id?: string; remaining?: number };
+      const j = (await r.json().catch(() => ({}))) as { error?: string; issued?: number; expected?: number; id?: string; remaining?: number; used?: number; max?: number };
       if (!r.ok) {
         if (j.error === "bad_name") setNameProblem(ERRORS.bad_name!);
         setError(
@@ -114,7 +120,9 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
             ? `Нельзя поставить меньше уже выданного: сейчас ${num(j.issued ?? issued)}.`
             : j.error === "invoice_qty"
               ? `В выбранном счёте ${num(j.expected ?? 0)} планировок — добавка должна быть такой же.`
-              : (ERRORS[j.error ?? "server"] ?? ERRORS.server!),
+              : j.error === "daily_limit"
+                ? dailyText(j.used, j.max)
+                : (ERRORS[j.error ?? "server"] ?? ERRORS.server!),
         );
         setSaving(false);
         return;
@@ -207,7 +215,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
       <fieldset className="flex flex-col gap-2 text-sm" disabled={saving}>
         <legend className="mb-1 font-semibold text-primary">Что это за пополнение</legend>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Вид пополнения">
-          {VIDY.map((v) => (
+          {vidList.map((v) => (
             <button
               key={v}
               type="button"
@@ -225,11 +233,7 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
             </button>
           ))}
         </div>
-        {vid === "paid" && edit && edit.invoices.length > 0 && (
-          <button type="button" className="self-start text-left text-sm text-tertiary underline outline-focus-ring focus-visible:outline-2" onClick={() => setInvoiceId(null)}>
-            {invoiceId === null ? "Оплата вне счетов кабинета — цена по сетке" : "Снять выбор счёта: оплата вне кабинета"}
-          </button>
-        )}
+        {paidNoInvoice && <p className="font-medium text-error-primary">{ERRORS.invoice_required}</p>}
         {vidNeeded && <p className="text-tertiary">Размер вырос — выберите вид пополнения, без него не сохранится.</p>}
         {invoiceMismatch && invoice && <p className="font-medium text-error-primary">В счёте № {invoice.nomer} {num(invoice.qty)} планировок, а добавка — {num(delta)}. Поставьте {num(issued + invoice.qty)}.</p>}
       </fieldset>

@@ -15,6 +15,7 @@ import { DAY_FAILS_MAX, DAY_LOCK_MINUTES, clearPair, ipKey, isLocked, newCode, r
 import { safeEqual } from "@/lib/safe-equal";
 import { codeKey } from "@/lib/secret-derive";
 import { rows } from "@/lib/trial/sql";
+import { auditInsert } from "@/lib/admin/audit";
 
 const LIST = /[,;\n]+/;   // телефон может быть с пробелами и скобками, поэтому делим только запятой, точкой с запятой и переводом строки
 
@@ -53,9 +54,9 @@ const whoOf = (isAdmin: boolean, phone: string): string => `${isAdmin ? "a" : "q
 export type AdminCheck = { ok: true; phone: string } | { ok: false; reason: "bad" | "locked" };
 
 /** Запись в журнал «Админ»: кто вошёл (номер без середины) и как; сбой записи входу не мешает. */
-async function audit(action: string, detail: Record<string, unknown>): Promise<void> {
+async function audit(action: string, detail: Record<string, unknown>, actor: string): Promise<void> {
   try {
-    await rows(sql`insert into admin_audit_log (action, partner_id, detail) values (${action}, null, ${JSON.stringify(detail)}::jsonb)`);
+    await db().execute(auditInsert(action, null, detail, actor));
   } catch {
     /* журнал не должен ронять вход */
   }
@@ -93,12 +94,12 @@ export async function verifyAdminCode(
   }
   if (ok) {
     await clearPair(who, ipk, kind);
-    await audit("admin.login", { phone: maskPhone(phone), kind });
+    await audit("admin.login", { phone: maskPhone(phone), kind }, maskPhone(phone));
     return { ok: true, phone };
   }
   const pairLocked = await recordFail(who, ipk, kind);
   const dayLocked = isAdmin
-    ? await recordDay(who, () => audit("admin.login.flood", { phone: maskPhone(phone), fails: DAY_FAILS_MAX, lockMinutes: DAY_LOCK_MINUTES }))
+    ? await recordDay(who, () => audit("admin.login.flood", { phone: maskPhone(phone), fails: DAY_FAILS_MAX, lockMinutes: DAY_LOCK_MINUTES }, maskPhone(phone)))
     : false;
   return { ok: false, reason: pairLocked || dayLocked ? "locked" : "bad" };
 }

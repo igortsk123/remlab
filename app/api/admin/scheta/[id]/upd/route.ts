@@ -3,7 +3,7 @@
 //  POST `{ nomer?, data?, format: "xml" | "pdf" }` — скачать файл (XML ФНС 5.03 в windows-1251 или PDF); запись в журнал выгрузок.
 // Ошибки: 404 `not_found`, 409 `not_paid` (счёт не оплачен), 400 `bad_no` / `bad_date` / `bad_format`, 409 `not_ready` + `missing` (реквизитов не хватает).
 
-import { isAdminRequest } from "@/lib/admin/session";
+import { adminActorOfRequest, isAdminRequest } from "@/lib/admin/session";
 import { foreignOrigin } from "@/lib/http/origin";
 import { updBuild, updPreview, type UpdFail } from "@/lib/admin/upd";
 import { NO_STORE, notFound, readJson, serverError } from "@/lib/admin/http";
@@ -32,7 +32,7 @@ export async function POST(req: Request, ctx: Ctx): Promise<Response> {
   const b = await readJson(req);
   if (!b) return Response.json({ error: "bad_format" }, { status: 400, headers: NO_STORE });
   try {
-    const r = await updBuild(await idOf(ctx), { nomer: b.nomer, data: b.data, format: b.format });
+    const r = await updBuild(await idOf(ctx), { nomer: b.nomer, data: b.data, format: b.format }, adminActorOfRequest(req));
     if (!r.ok) return fail(r);
     return new Response(new Uint8Array(r.bajty), {
       headers: { "Content-Type": r.tip, "Content-Disposition": `attachment; filename="${r.imya}"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },

@@ -1,7 +1,7 @@
 // GET /api/admin/partners — список партнёров с остатком (кадр 8); POST — новый партнёр (кадр 8в: название, почта, размер пакета, письмо при 15 %).
 // Только владелец, вошедший в «Админ»; иначе «нет такой» (404), без намёка, что ручка есть.
 
-import { isAdminRequest } from "@/lib/admin/session";
+import { adminActorOfRequest, isAdminRequest } from "@/lib/admin/session";
 import { foreignOrigin } from "@/lib/http/origin";
 import { listPartners } from "@/lib/admin/partners";
 import { createPartner } from "@/lib/admin/package";
@@ -31,7 +31,7 @@ export async function POST(req: Request): Promise<Response> {
       size: typeof b.size === "number" ? b.size : NaN,
       lowMail: b.lowMail !== false,
       vid: b.vid,
-    });
+    }, adminActorOfRequest(req));
     return r.ok ? Response.json(r, { status: 201, headers: NO_STORE }) : failResponse(r);
   } catch {
     return serverError();

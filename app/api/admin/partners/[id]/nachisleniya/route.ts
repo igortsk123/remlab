@@ -2,7 +2,7 @@
 // (`?filter=all|buy|use|refund&month=ГГГГ-ММ&limit=N`; `?format=csv` — выгрузка для Excel). POST `{ action: "paid", invoiceId, paidOn, payNo }` — «Оплата пришла»;
 // `{ action: "adjust", qty, reason }` — «Корректировка». Только владелец, вошедший в «Админ»; иначе «нет такой» (404).
 
-import { isAdminRequest } from "@/lib/admin/session";
+import { adminActorOfRequest, isAdminRequest } from "@/lib/admin/session";
 import { foreignOrigin } from "@/lib/http/origin";
 import { NO_STORE, notFound, readJson, serverError } from "@/lib/admin/http";
 import { addAdjust, markPaid, summaryOf } from "@/lib/admin/nachisleniya";
@@ -43,11 +43,11 @@ export async function POST(req: Request, { params }: Ctx): Promise<Response> {
   const id = (await params).id;
   try {
     if (b.action === "paid") {
-      const r = await markPaid(id, b.invoiceId, b.paidOn, b.payNo);
+      const r = await markPaid(id, b.invoiceId, b.paidOn, b.payNo, adminActorOfRequest(req));
       return r.ok ? Response.json(r, { headers: NO_STORE }) : nachFail(r);
     }
     if (b.action === "adjust") {
-      const r = await addAdjust(id, b.qty, b.reason);
+      const r = await addAdjust(id, b.qty, b.reason, adminActorOfRequest(req));
       return r.ok ? Response.json(r, { headers: NO_STORE }) : nachFail(r);
     }
     return Response.json({ error: "bad_state" }, { status: 400, headers: NO_STORE });

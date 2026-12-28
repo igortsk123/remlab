@@ -12,6 +12,7 @@ import { updNeHvataet, uchastnikNeHvataet, type UpdVhod } from "@/lib/partner/up
 import { updPdf } from "@/lib/partner/upd/pdf";
 import { updXml } from "@/lib/partner/upd/xml";
 import { todayMsk } from "@/lib/admin/nachisleniya";
+import { auditInsert } from "@/lib/admin/audit";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 const q = async <T>(ex: Pick<Tx, "execute">, s: SQL): Promise<T[]> => (await ex.execute(s)) as unknown as T[];
@@ -98,7 +99,8 @@ const hhmmss = (now: Date): string =>
 const bezRusskih = (s: string): string => s.replace(/[^0-9A-Za-z_.-]/g, "_");
 
 /** Собрать и отдать файл; удачная выгрузка — строка в журнале и в `admin_audit_log` (в одной транзакции со сборкой, чтобы «скачан» без записи не бывало). */
-export async function updBuild(invoiceId: number, input: { nomer?: unknown; data?: unknown; format?: unknown }, now = new Date()): Promise<UpdFile | UpdFail> {
+export async function updBuild(invoiceId: number, input: { nomer?: unknown; data?: unknown; format?: unknown }, actor: string, now = new Date()): Promise<UpdFile | UpdFail> {
+  if (!actor) throw new Error("updBuild: нужен actor — кто сделал");
   const format = input.format;
   if (format !== "xml" && format !== "pdf") return { ok: false, error: "bad_format" };
   const today = todayMsk(now);
@@ -122,7 +124,7 @@ export async function updBuild(invoiceId: number, input: { nomer?: unknown; data
       f = { imya: `upd-${bezRusskih(nomer)}-${data}.pdf`, tip: "application/pdf", bajty: await updPdf(v, schet) };
     }
     await tx.execute(sql`insert into partner_upd_exports (topup_id, partner_id, upd_no, upd_date, format, file_name) values (${z.topupId}, ${z.partnerId}, ${nomer}, ${data}::date, ${format}, ${f.imya})`);
-    await tx.execute(sql`insert into admin_audit_log (action, partner_id, detail) values ('partner.upd', ${z.partnerId}, ${JSON.stringify({ invoiceId: z.topupId, invoiceNo: z.nomer, updNo: nomer, updDate: data, format, file: f.imya })}::jsonb)`);
+    await tx.execute(auditInsert("partner.upd", z.partnerId, { invoiceId: z.topupId, invoiceNo: z.nomer, updNo: nomer, updDate: data, format, file: f.imya }, actor));
     return { ok: true, ...f };
   });
 }

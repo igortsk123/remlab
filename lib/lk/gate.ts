@@ -9,14 +9,14 @@ import { checkLimits } from "@/lib/ratelimit";
 const NO_STORE = { "Cache-Control": "no-store" };
 export const json = (body: unknown, status = 200, extra: Record<string, string> = {}): Response => NextResponse.json(body, { status, headers: { ...NO_STORE, ...extra } });
 
-export async function gate(req: Request, key: string, limit: number, opts: { role?: LkRole; readStopped?: boolean } = {}): Promise<{ id: string } | Response> {
+export async function gate(req: Request, key: string, limit: number, opts: { role?: LkRole; readStopped?: boolean } = {}): Promise<{ id: string; staffId: number } | Response> {
   if (foreignOrigin(req)) return json({ error: "forbidden" }, 403);
   const p = await partnerOfRequest(req, Date.now(), opts.readStopped === true);   // остановленный: только ручки, что просят readStopped (чтение готового); остальным — как не вошёл
   if (!p) return json({ error: "unauthorized" }, 401);
   if (opts.role && p.role !== opts.role) return json({ error: "forbidden_role" }, 403);
   const rate = await checkLimits({ paid: false, rules: [{ key: `${key}:${p.id}`, limit, windowSec: 600 }] });
   if (!rate.ok) return json({ error: "rate" }, 429, { "Retry-After": String(Math.max(1, rate.retryAfterSec ?? 60)) });
-  return { id: p.id };
+  return { id: p.id, staffId: p.staffId };
 }
 
 /** Тело запроса как объект (кривое или пустое — `{}`). */

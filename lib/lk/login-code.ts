@@ -66,8 +66,8 @@ export type CheckResult = { ok: true; staffId: number } | { ok: false; reason: "
 /** Общий потолок сотрудника за сутки (ядро — `lib/login/engine.ts`); закрыли — запись в журнал «Админ» по партнёру. */
 const recordDay = (staffId: number): Promise<boolean> =>
   recordDayFor("s:" + staffId, async () => {
-    await rows(sql`insert into admin_audit_log (action, partner_id, detail)
-    select 'login.flood', partner_id, ${JSON.stringify({ staff: staffId, fails: DAY_FAILS_MAX, lockMinutes: DAY_LOCK_MINUTES })}::jsonb from partner_staff where id = ${staffId}`);
+    await rows(sql`insert into admin_audit_log (action, partner_id, detail, actor)
+    select 'login.flood', partner_id, ${JSON.stringify({ staff: staffId, fails: DAY_FAILS_MAX, lockMinutes: DAY_LOCK_MINUTES })}::jsonb, ${`кабинет: сотрудник ${staffId}`} from partner_staff where id = ${staffId}`);
   });
 
 /** Проверка кода: `kind` — постоянный (`perm`) или из бота (`tg`); `ip` — адрес клиента (счёт ошибок по паре с ним). Верный код из бота гасится сразу. */

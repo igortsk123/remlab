@@ -2,7 +2,7 @@
 // POST `{ concurrent, keys, rate10 }` — сохранить: число или `null` («по умолчанию»; у порога «за 10 минут» — «выключен»).
 // Только владелец, вошедший в «Админ»; иначе «нет такой» (404). Ошибки: 400 `bad_value`, 404 `not_found`.
 
-import { isAdminRequest } from "@/lib/admin/session";
+import { adminActorOfRequest, isAdminRequest } from "@/lib/admin/session";
 import { foreignOrigin } from "@/lib/http/origin";
 import { predelyInfo, setPredely, type PredelyFail } from "@/lib/admin/predely";
 import { NO_STORE, notFound, readJson, serverError } from "@/lib/admin/http";
@@ -30,7 +30,7 @@ export async function POST(req: Request, { params }: Ctx): Promise<Response> {
   const b = await readJson(req);
   if (!b) return Response.json({ error: "bad_value" }, { status: 400, headers: NO_STORE });
   try {
-    const r = await setPredely((await params).id, { concurrent: b.concurrent, keys: b.keys, rate10: b.rate10 });
+    const r = await setPredely((await params).id, { concurrent: b.concurrent, keys: b.keys, rate10: b.rate10 }, adminActorOfRequest(req));
     return r.ok ? Response.json(r, { headers: NO_STORE }) : fail(r);
   } catch {
     return serverError();

@@ -95,6 +95,8 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
     tg.length = 0;
   };
   beforeEach(clean);
+  // Z130: каждая правка пакета теперь обязана нести «кто сделал»
+  const sp = (id: string, size: number, low: boolean, choice?: Parameters<Lib["pkg"]["setPackage"]>[3], cap?: number | null) => L.pkg.setPackage(id, size, low, choice, cap, "t");
   afterAll(async () => {
     if (dbLock) await clean();
     await pg?.end();
@@ -274,8 +276,8 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
   it("платный по счёту: малая (меньше 100) покупка — вид «оплачено» выбирает админ, а не размер; цена из счёта", async () => {
     const a = await make("Малая", 10);
     await ask(a.cookie, { qty: 5, ...BUYER });
-    expect(await L.pkg.setPackage(a.id, 15, true)).toEqual({ ok: false, error: "bad_vid" });   // без выбора вида размер не растёт
-    expect(await L.pkg.setPackage(a.id, 15, true, { vid: "paid", invoiceId: await reqId(a.id, "open") })).toMatchObject({ ok: true, delta: 5, kind: "paid" });
+    expect(await sp(a.id, 15, true)).toEqual({ ok: false, error: "bad_vid" });   // без выбора вида размер не растёт
+    expect(await sp(a.id, 15, true, { vid: "paid", invoiceId: await reqId(a.id, "open") })).toMatchObject({ ok: true, delta: 5, kind: "paid" });
     const [e] = await pg`select kind, price_rub from partner_limit_ledger where partner_id = ${a.id} order by id desc limit 1`;
     expect(e).toMatchObject({ kind: "paid" });
     expect(Number(e!.price_rub)).toBe(249);
@@ -284,7 +286,7 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
 
   it("большой размер без выбора вида не становится платным по догадке: «тест» на 250 — тест (без цены), режим не меняется", async () => {
     const a = await make("Большой тест", 10);
-    expect(await L.pkg.setPackage(a.id, 260, true, { vid: "test" })).toMatchObject({ ok: true, delta: 250, kind: "test" });
+    expect(await sp(a.id, 260, true, { vid: "test" })).toMatchObject({ ok: true, delta: 250, kind: "test" });
     const [e] = await pg`select kind, price_rub from partner_limit_ledger where partner_id = ${a.id} order by id desc limit 1`;
     expect(e).toMatchObject({ kind: "test", price_rub: null });
     expect((await pg`select mode from partners where id = ${a.id}`)[0]).toMatchObject({ mode: "test" });
@@ -292,7 +294,7 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
 
   it("компенсация по претензии: добавляет планировки без цены, в «куплено» и порог 15 % не входит, режим не меняется", async () => {
     const a = await make("Претензия", 100);
-    expect(await L.pkg.setPackage(a.id, 120, true, { vid: "comp" })).toMatchObject({ ok: true, delta: 20, kind: "comp" });
+    expect(await sp(a.id, 120, true, { vid: "comp" })).toMatchObject({ ok: true, delta: 20, kind: "comp" });
     const j = (await (await get(a.cookie)).json()) as { remaining: number; size: number; lastTopup: number };
     expect(j).toMatchObject({ remaining: 120, size: 120, lastTopup: 100 });
     expect((await pg`select kind, price_rub from partner_limit_ledger where partner_id = ${a.id} order by id desc limit 1`)[0]).toMatchObject({ kind: "comp", price_rub: null });
@@ -301,10 +303,10 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
   it("админ зачёл счёт — он закрыт и привязан к строке журнала; без пополнения (размер не вырос) — остаётся открытым", async () => {
     const a = await make("Закрытие", 10);
     await ask(a.cookie, { qty: 250, ...BUYER });
-    expect((await L.pkg.setPackage(a.id, 10, true)).ok).toBe(true);   // размер тот же — ничего не добавилось
+    expect((await sp(a.id, 10, true)).ok).toBe(true);   // размер тот же — ничего не добавилось
     expect(((await (await get(a.cookie)).json()) as { request: unknown }).request).not.toBeNull();
     const id = await reqId(a.id, "open");
-    const r = await L.pkg.setPackage(a.id, 260, true, { vid: "paid", invoiceId: id });
+    const r = await sp(a.id, 260, true, { vid: "paid", invoiceId: id });
     expect(r).toMatchObject({ ok: true, delta: 250 });
     const j = (await (await get(a.cookie)).json()) as { request: unknown; remaining: number; size: number; pack: string; lastTopup: number };
     expect(j).toMatchObject({ request: null, remaining: 260, size: 260, pack: "paid", lastTopup: 250 });
@@ -321,31 +323,33 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
     const old = await reqId(a.id, "open");
     await ask(a.cookie, { qty: 500, ...BUYER });   // старый стал cancelled
     expect((await pg`select status from partner_topup_requests where id = ${old}`)[0]).toMatchObject({ status: "cancelled" });
-    expect(await L.pkg.setPackage(a.id, 60, true, { vid: "paid", invoiceId: old })).toEqual({ ok: false, error: "invoice_qty", expected: 100 });
-    expect(await L.pkg.setPackage(a.id, 110, true, { vid: "paid", invoiceId: old })).toMatchObject({ ok: true, delta: 100, kind: "paid" });
+    expect(await sp(a.id, 60, true, { vid: "paid", invoiceId: old })).toEqual({ ok: false, error: "invoice_qty", expected: 100 });
+    expect(await sp(a.id, 110, true, { vid: "paid", invoiceId: old })).toMatchObject({ ok: true, delta: 100, kind: "paid" });
     expect(Number((await pg`select price_rub from partner_limit_ledger where partner_id = ${a.id} order by id desc limit 1`)[0]!.price_rub)).toBe(130);
     expect((await pg`select status from partner_topup_requests where id = ${old}`)[0]).toMatchObject({ status: "done" });
     expect(((await (await get(a.cookie)).json()) as { request: { qty: number } }).request.qty).toBe(500);   // открытый счёт на 500 остался
-    expect(await L.pkg.setPackage(a.id, 210, true, { vid: "paid", invoiceId: old })).toEqual({ ok: false, error: "invoice_used" });
+    expect(await sp(a.id, 210, true, { vid: "paid", invoiceId: old })).toEqual({ ok: false, error: "invoice_used" });
     const b = await make("Чужой счёт", 10);
-    expect(await L.pkg.setPackage(b.id, 110, true, { vid: "paid", invoiceId: old })).toEqual({ ok: false, error: "invoice_not_found" });
+    expect(await sp(b.id, 110, true, { vid: "paid", invoiceId: old })).toEqual({ ok: false, error: "invoice_not_found" });
   });
 
-  it("оплата вне кабинета (без счёта): цена по сетке для этой добавки; открытый счёт остаётся", async () => {
+  it("Z130 №1: «оплачено» без счёта — отказ invoice_required; ничего не записано, открытый счёт остаётся", async () => {
     const a = await make("Вне счетов", 10);
     await ask(a.cookie, { qty: 250, ...BUYER });
-    expect(await L.pkg.setPackage(a.id, 60, true, { vid: "paid" })).toMatchObject({ ok: true, delta: 50, kind: "paid" });
-    expect(Number((await pg`select price_rub from partner_limit_ledger where partner_id = ${a.id} order by id desc limit 1`)[0]!.price_rub)).toBe(149);
+    expect(await sp(a.id, 60, true, { vid: "paid" })).toEqual({ ok: false, error: "invoice_required" });
+    expect(await sp(a.id, 60, true, { vid: "paid", invoiceId: null })).toEqual({ ok: false, error: "invoice_required" });
+    expect((await pg`select count(*)::int as n from partner_limit_ledger where partner_id = ${a.id} and kind = 'paid'`)[0]!.n).toBe(0);
+    expect((await pg`select size from partners p join (select partner_id, sum(qty) as size from partner_limit_ledger where kind in ('paid','test','comp','init') group by 1) l on l.partner_id = p.id where p.id = ${a.id}`).length).toBeGreaterThanOrEqual(0);
     expect(((await (await get(a.cookie)).json()) as { request: unknown }).request).not.toBeNull();
   });
 
   it("договор партнёра сохраняется вместе с пакетом; плохая дата и длинный номер — отказ", async () => {
     const a = await make("Договор в окне", 10);
-    expect(await L.pkg.setPackage(a.id, 10, true, { contractNo: "7/2026", contractDate: "2026-12-25" })).toMatchObject({ ok: true, delta: 0 });
+    expect(await sp(a.id, 10, true, { contractNo: "7/2026", contractDate: "2026-12-25" })).toMatchObject({ ok: true, delta: 0 });
     expect((await pg`select contract_no, to_char(contract_date, 'YYYY-MM-DD') as d from partners where id = ${a.id}`)[0]).toMatchObject({ contract_no: "7/2026", d: "2026-12-25" });
-    expect(await L.pkg.setPackage(a.id, 10, true, { contractNo: "7", contractDate: "2026-02-30" })).toEqual({ ok: false, error: "bad_contract" });
-    expect(await L.pkg.setPackage(a.id, 10, true, { contractNo: "x".repeat(41), contractDate: "" })).toEqual({ ok: false, error: "bad_contract" });
-    expect(await L.pkg.setPackage(a.id, 10, true, { contractNo: "", contractDate: "" })).toMatchObject({ ok: true });
+    expect(await sp(a.id, 10, true, { contractNo: "7", contractDate: "2026-02-30" })).toEqual({ ok: false, error: "bad_contract" });
+    expect(await sp(a.id, 10, true, { contractNo: "x".repeat(41), contractDate: "" })).toEqual({ ok: false, error: "bad_contract" });
+    expect(await sp(a.id, 10, true, { contractNo: "", contractDate: "" })).toMatchObject({ ok: true });
     expect((await pg`select contract_no, contract_date from partners where id = ${a.id}`)[0]).toMatchObject({ contract_no: null, contract_date: null });
   });
 

@@ -225,7 +225,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     const phone = newPhone();
     await partner(P + "e", "Постоянный", phone);
     bot(false);   // бота нет — постоянный код работает
-    const g1 = await L.access.issueAccessCode(P + "e");
+    const g1 = await L.access.issueAccessCode(P + "e", "t");
     expect(g1.ok).toBe(true);
     const code = (g1 as { code: string }).code;
     expect(code).toMatch(/^\d{6}$/);
@@ -236,8 +236,8 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect(go.status).toBe(200);
     expect(((await (await whoami(cookieOf(go))).json()) as { partner: { id: string } }).partner.id).toBe(P + "e");
     expect((await enter(phone, code, "tg")).status).toBe(401);   // постоянный код не годится как код из бота
-    let g2 = (await L.access.issueAccessCode(P + "e")) as { code: string };
-    while (g2.code === code) g2 = (await L.access.issueAccessCode(P + "e")) as { code: string };   // раз в миллион выпадет тот же
+    let g2 = (await L.access.issueAccessCode(P + "e", "t")) as { code: string };
+    while (g2.code === code) g2 = (await L.access.issueAccessCode(P + "e", "t")) as { code: string };   // раз в миллион выпадет тот же
     expect((await enter(phone, code, "perm")).status).toBe(401);
     expect((await enter(phone, g2.code, "perm")).status).toBe(200);
     const audit = await pg`select detail::text as d from admin_audit_log where partner_id = ${P + "e"} and action = 'partner.code'`;
@@ -248,7 +248,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
   it("пять неверных подряд закрывают вход на 15 минут, даже верный код не пускает; потом работает; чужой телефон — тот же ответ «неверно»", async () => {
     const phone = newPhone();
     await partner(P + "f", "Перебор", phone);
-    const code = ((await L.access.issueAccessCode(P + "f")) as { code: string }).code;
+    const code = ((await L.access.issueAccessCode(P + "f", "t")) as { code: string }).code;
     const wrong = code === "000000" ? "111111" : "000000";
     const A = "198.51.100.7";
     for (let i = 0; i < 4; i++) expect((await enter(phone, wrong, "perm", {}, A)).status).toBe(401);
@@ -269,7 +269,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
   it("с адреса A пять неверных закрывают вход адресу A, а с адреса B верный код входит (раньше закрывалось всем)", async () => {
     const phone = newPhone();
     await partner(P + "j", "Чужой перебор", phone);
-    const code = ((await L.access.issueAccessCode(P + "j")) as { code: string }).code;
+    const code = ((await L.access.issueAccessCode(P + "j", "t")) as { code: string }).code;
     const wrong = code === "000000" ? "111111" : "000000";
     const A = "198.51.100.11";
     const B = "198.51.100.12";
@@ -286,7 +286,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     const real = newPhone();
     const ghost = newPhone();
     await partner(P + "k", "Настоящий", real);
-    const code = ((await L.access.issueAccessCode(P + "k")) as { code: string }).code;
+    const code = ((await L.access.issueAccessCode(P + "k", "t")) as { code: string }).code;
     const wrong = code === "000000" ? "111111" : "000000";
     const trace = async (phone: string, addr: string) => {
       const out: Array<{ status: number; body: unknown }> = [];
@@ -319,7 +319,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     const chat = newChat();
     await partner(P + "m", "Два способа", phone);
     await share(phone, chat);
-    const perm = ((await L.access.issueAccessCode(P + "m")) as { code: string }).code;
+    const perm = ((await L.access.issueAccessCode(P + "m", "t")) as { code: string }).code;
     const wrong = perm === "000000" ? "111111" : "000000";
     const A = "198.51.100.41";
     for (let i = 0; i < 5; i++) await enter(phone, wrong, "perm", {}, A);
@@ -332,7 +332,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
   it("суточный потолок сотрудника: 50 неверных с разных адресов закрывают вход всем на час, запись login.flood; новый код от владельца снимает", async () => {
     const phone = newPhone();
     await partner(P + "n", "Распределённый перебор", phone);
-    const code = ((await L.access.issueAccessCode(P + "n")) as { code: string }).code;
+    const code = ((await L.access.issueAccessCode(P + "n", "t")) as { code: string }).code;
     const wrong = code === "000000" ? "111111" : "000000";
     for (let i = 0; i < 49; i++) expect((await enter(phone, wrong, "perm", {}, `203.0.113.${i + 1}`)).status).toBe(401);
     expect((await enter(phone, code, "perm", {}, "203.0.113.200")).status).toBe(200);   // 49 — потолок ещё не достигнут
@@ -341,14 +341,14 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect((await enter(phone, code, "perm", {}, "203.0.113.201")).status).toBe(429);   // закрыто всем адресам
     const log = await pg`select detail from admin_audit_log where partner_id = ${P + "n"} and action = 'login.flood'`;
     expect(log).toHaveLength(1);
-    const fresh = ((await L.access.issueAccessCode(P + "n")) as { code: string }).code;
+    const fresh = ((await L.access.issueAccessCode(P + "n", "t")) as { code: string }).code;
     expect((await enter(phone, fresh, "perm", {}, "203.0.113.202")).status).toBe(200);
   });
 
   it("Z139: успешный вход ставит «последний вход» сотрудника; неверный код — нет", async () => {
     const phone = newPhone();
     await partner(P + "ll", "Последний вход", phone);
-    const code = ((await L.access.issueAccessCode(P + "ll")) as { code: string }).code;
+    const code = ((await L.access.issueAccessCode(P + "ll", "t")) as { code: string }).code;
     expect((await enter(phone, "000000" === code ? "111111" : "000000", "perm")).status).toBe(401);
     expect((await pg`select last_login_at from partner_staff where phone = ${phone}`)[0]!.last_login_at).toBeNull();
     expect((await enter(phone, code, "perm")).status).toBe(200);
@@ -358,7 +358,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
   it("остановленный партнёр входит только читать (ручки действий — 401), выключенный сотрудник не входит; вошедший вылетает сразу", async () => {
     const phone = newPhone();
     await partner(P + "g", "Стоп", phone);
-    const code = ((await L.access.issueAccessCode(P + "g")) as { code: string }).code;
+    const code = ((await L.access.issueAccessCode(P + "g", "t")) as { code: string }).code;
     const cookie = cookieOf(await enter(phone, code, "perm"))!;
     expect((await whoami(cookie)).status).toBe(200);
     await pg`update partners set stopped = true where id = ${P + "g"}`;
@@ -426,22 +426,22 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
 
   it("админ: телефон при создании (плохой — bad_phone, занятый — phone_taken), смена и снятие телефона; без телефона код не выдаётся", async () => {
     const phone = newPhone();
-    const made = await L.pkg.createPartner({ name: "Лофт lklg", email: "", size: 10, lowMail: false, vid: "test", phone: pretty(phone) });
+    const made = await L.pkg.createPartner({ name: "Лофт lklg", email: "", size: 10, lowMail: false, vid: "test", phone: pretty(phone) }, "t");
     expect(made.ok).toBe(true);
     const id = (made as { id: string }).id;
     expect((await pg`select phone from partners where id = ${id}`)[0]!.phone).toBe(phone);
-    expect(await L.pkg.createPartner({ name: "Другой lklg", email: "", size: 10, lowMail: false, vid: "test", phone: "12" })).toMatchObject({ ok: false, error: "bad_phone" });
-    expect(await L.pkg.createPartner({ name: "Третий lklg", email: "", size: 10, lowMail: false, vid: "test", phone })).toMatchObject({ ok: false, error: "phone_taken" });
+    expect(await L.pkg.createPartner({ name: "Другой lklg", email: "", size: 10, lowMail: false, vid: "test", phone: "12" }, "t")).toMatchObject({ ok: false, error: "bad_phone" });
+    expect(await L.pkg.createPartner({ name: "Третий lklg", email: "", size: 10, lowMail: false, vid: "test", phone }, "t")).toMatchObject({ ok: false, error: "phone_taken" });
     expect(await L.access.accessInfo(id)).toMatchObject({ ok: true, phone: pretty(phone), tgBound: false, hasCode: false });
-    const code = (await L.access.issueAccessCode(id)) as { ok: true; code: string };
+    const code = (await L.access.issueAccessCode(id, "t")) as { ok: true; code: string };
     const next = newPhone();
-    expect(await L.access.setAccessPhone(id, next)).toEqual({ ok: true });
+    expect(await L.access.setAccessPhone(id, next, "t")).toEqual({ ok: true });
     expect((await enter(phone, code.code, "perm")).status).toBe(401);   // старый номер больше не входит
     expect((await enter(next, code.code, "perm")).status).toBe(200);    // код остался за человеком
-    expect(await L.access.setAccessPhone(id, "")).toEqual({ ok: true });
-    expect(await L.access.issueAccessCode(id)).toEqual({ ok: false, error: "no_phone" });
+    expect(await L.access.setAccessPhone(id, "", "t")).toEqual({ ok: true });
+    expect(await L.access.issueAccessCode(id, "t")).toEqual({ ok: false, error: "no_phone" });
     expect((await enter(next, code.code, "perm")).status).toBe(401);
-    expect(await L.access.setAccessPhone(id, "5")).toEqual({ ok: false, error: "bad_phone" });
-    expect(await L.access.setAccessPhone("lklg-net", next)).toEqual({ ok: false, error: "not_found" });
+    expect(await L.access.setAccessPhone(id, "5", "t")).toEqual({ ok: false, error: "bad_phone" });
+    expect(await L.access.setAccessPhone("lklg-net", next, "t")).toEqual({ ok: false, error: "not_found" });
   });
 });

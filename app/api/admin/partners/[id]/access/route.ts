@@ -2,7 +2,7 @@
 // POST `{ action: "phone", phone }` — поставить/сменить телефон (пустой — убрать); `{ action: "code" }` — выдать новый постоянный код (виден один раз).
 // Только владелец, вошедший в «Админ»; иначе «нет такой» (404).
 
-import { isAdminRequest } from "@/lib/admin/session";
+import { adminActorOfRequest, isAdminRequest } from "@/lib/admin/session";
 import { foreignOrigin } from "@/lib/http/origin";
 import { accessInfo, issueAccessCode, setAccessPhone, type AccessFail } from "@/lib/admin/login-access";
 import { NO_STORE, notFound, readJson, serverError } from "@/lib/admin/http";
@@ -32,12 +32,12 @@ export async function POST(req: Request, { params }: Ctx): Promise<Response> {
   const id = (await params).id;
   try {
     if (b.action === "phone") {
-      const r = await setAccessPhone(id, typeof b.phone === "string" ? b.phone : "");
+      const r = await setAccessPhone(id, typeof b.phone === "string" ? b.phone : "", adminActorOfRequest(req));
       if (!r.ok) return fail(r);
       return Response.json(await accessInfo(id), { headers: NO_STORE });
     }
     if (b.action === "code") {
-      const r = await issueAccessCode(id);
+      const r = await issueAccessCode(id, adminActorOfRequest(req));
       return r.ok ? Response.json({ ok: true, code: r.code }, { headers: NO_STORE }) : fail(r);
     }
     return Response.json({ error: "bad_phone" }, { status: 400, headers: NO_STORE });

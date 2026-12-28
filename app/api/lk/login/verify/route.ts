@@ -32,7 +32,7 @@ export async function POST(req: Request): Promise<Response> {
   if (phone && adminPhones().has(phone)) {
     const a = await verifyAdminCode(b?.phone, b?.code, kind, ip);
     if (a.ok) {
-      const token = signAdminToken(Date.now());
+      const token = signAdminToken(Date.now(), process.env, a.phone);   // маска телефона — в cookie: журнал `admin_audit_log` пишет «кто сделал»
       if (!token) return NextResponse.json({ error: "server" }, { status: 500, headers: H });
       return NextResponse.json({ ok: true, next: "/admin/partners" }, { headers: { ...H, "Set-Cookie": adminSetCookie(token) } });
     }

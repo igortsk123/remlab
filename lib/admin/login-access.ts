@@ -6,6 +6,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { formatPhone, normalizePhone } from "@/lib/lk/phone";
 import { issuePermanentCode, staffByPhone } from "@/lib/lk/login-code";
+import { auditInsert } from "@/lib/admin/audit";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 const q = async <T>(ex: Pick<Tx, "execute">, s: SQL): Promise<T[]> => (await ex.execute(s)) as unknown as T[];
@@ -14,8 +15,7 @@ export type AccessInfo = { phone: string | null; tgBound: boolean; hasCode: bool
 export type AccessError = "not_found" | "bad_phone" | "phone_taken" | "no_phone" | "no_key";
 export type AccessFail = { ok: false; error: AccessError };
 
-const audit = (action: string, partnerId: string, detail: Record<string, unknown>) =>
-  sql`insert into admin_audit_log (action, partner_id, detail) values (${action}, ${partnerId}, ${JSON.stringify(detail)}::jsonb)`;
+const audit = (action: string, partnerId: string, detail: Record<string, unknown>, actor: string) => auditInsert(action, partnerId, detail, actor);
 
 export async function accessInfo(partnerId: string): Promise<(AccessInfo & { ok: true }) | AccessFail> {
   const [p] = await q<{ phone: string | null; tg: boolean; has_code: boolean; code_at: string | null }>(db(), sql`
@@ -29,7 +29,8 @@ export async function accessInfo(partnerId: string): Promise<(AccessInfo & { ok:
 }
 
 /** Поставить или сменить телефон входа. Пустой — убрать (вход этого телефона закрывается). */
-export async function setAccessPhone(partnerId: string, raw: string): Promise<{ ok: true } | AccessFail> {
+export async function setAccessPhone(partnerId: string, raw: string, actor: string): Promise<{ ok: true } | AccessFail> {
+  if (!actor) throw new Error("setAccessPhone: нужен actor — кто сделал");
   const text = raw.trim();
   const phone = text ? normalizePhone(text) : null;
   if (text && !phone) return { ok: false, error: "bad_phone" };
@@ -47,13 +48,14 @@ export async function setAccessPhone(partnerId: string, raw: string): Promise<{ 
       if (phone) await tx.execute(sql`update partner_staff set phone = ${phone} where partner_id = ${partnerId} and phone = ${p.phone}`);
       else await tx.execute(sql`update partner_staff set phone = null where partner_id = ${partnerId} and phone = ${p.phone}`);
     }
-    await tx.execute(audit("partner.phone", partnerId, { set: !!phone }));
+    await tx.execute(audit("partner.phone", partnerId, { set: !!phone }, actor));
     return { ok: true };
   });
 }
 
 /** Выдать постоянный код администратору партнёра (старый перестаёт работать). Код возвращается один раз. */
-export async function issueAccessCode(partnerId: string): Promise<{ ok: true; code: string } | AccessFail> {
+export async function issueAccessCode(partnerId: string, actor: string): Promise<{ ok: true; code: string } | AccessFail> {
+  if (!actor) throw new Error("issueAccessCode: нужен actor — кто сделал");
   const [p] = await q<{ phone: string | null }>(db(), sql`select phone from partners where id = ${partnerId}`);
   if (!p) return { ok: false, error: "not_found" };
   if (!p.phone) return { ok: false, error: "no_phone" };
@@ -61,6 +63,6 @@ export async function issueAccessCode(partnerId: string): Promise<{ ok: true; co
   if (!staff || staff.partnerId !== partnerId) return { ok: false, error: "no_phone" };
   const code = await issuePermanentCode(staff.id);
   if (!code) return { ok: false, error: "no_key" };
-  await db().execute(audit("partner.code", partnerId, { staffId: staff.id }));
+  await db().execute(audit("partner.code", partnerId, { staffId: staff.id }, actor));
   return { ok: true, code };
 }

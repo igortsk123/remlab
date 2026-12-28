@@ -26,11 +26,16 @@ const ERRORS: Record<string, string> = {
   server: "Не получилось. Попробуйте ещё раз.",
 };
 
+/** Суточный потолок ручных начислений (`lib/admin/porogi.json`): понятная надпись с числами. */
+export const dailyText = (used?: number, max?: number): string =>
+  `Суточный потолок ручных начислений: за последние 24 часа уже ${(used ?? 0).toLocaleString("ru-RU")} из ${(max ?? 0).toLocaleString("ru-RU")} планировок. Больше — только по слову владельца.`;
+
 async function post(url: string, body: unknown): Promise<string | null> {
   try {
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
     if (r.ok) return null;
-    const j = (await r.json().catch(() => ({}))) as { error?: string };
+    const j = (await r.json().catch(() => ({}))) as { error?: string; used?: number; max?: number };
+    if (j.error === "daily_limit") return dailyText(j.used, j.max);
     return ERRORS[j.error ?? "server"] ?? ERRORS.server!;
   } catch {
     return ERRORS.server!;

@@ -1,6 +1,6 @@
 // «Админ → карточка загрузки» (кадры 6, 6б): всё про одну загрузку /try одним ответом — ссылки, откуда и когда загружено, подтверждение,
 // путь задания, последние просмотры. Ключ правки агента сюда НЕ попадает: он отдаётся только по кнопке «Показать» (`revealAgent`), и каждый показ идёт в журнал.
-// Журнал просмотров — таблица `admin_audit_log` (действия `uploads.*`): владелец один, поэтому «кто» в журнале всегда «Владелец».
+// Журнал просмотров — таблица `admin_audit_log` (действия `uploads.*`): «кто» — колонка `actor` (маска телефона входа, Z130).
 
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -10,6 +10,7 @@ import { accessLogDays, type Seen } from "@/lib/trial/access-log";
 import { adminFlags, revealAgentLink, type Reveal } from "@/lib/trial/admin";
 import { ACTIVATED_AT, iso } from "@/lib/admin/uploads";
 import { accessFor } from "@/lib/admin/uploads-access";
+import { auditInsert } from "@/lib/admin/audit";
 import { browserLabel, shortId, type Activation, type UploadStatus } from "@/lib/admin/uploads-view";
 import {
   JOURNAL_PER_PAGE, dbAction, viewAction,
@@ -28,7 +29,7 @@ type Raw = {
 };
 
 /** Запись в журнал просмотров. `dedupeSec` — не писать то же действие по той же загрузке чаще, чем раз в N секунд (обновление страницы). */
-export async function logView(action: ViewAction, jobId: string | null, partnerId: string | null, seen: Seen, o: { dedupeSec?: number; rows?: number } = {}): Promise<void> {
+export async function logView(action: ViewAction, jobId: string | null, partnerId: string | null, seen: Seen, actor: string, o: { dedupeSec?: number; rows?: number } = {}): Promise<void> {
   const act = dbAction(action);
   if (o.dedupeSec && jobId) {
     const [d] = await rows<{ n: number }>(sql`select count(*)::int as n from admin_audit_log
@@ -36,7 +37,7 @@ export async function logView(action: ViewAction, jobId: string | null, partnerI
     if (d && d.n > 0) return;
   }
   const detail = { ...(jobId ? { job: jobId } : {}), ip: seen.ip, ...(seen.ua ? { ua: seen.ua.slice(0, 200) } : {}), ...(o.rows !== undefined ? { rows: o.rows } : {}) };
-  await db().execute(sql`insert into admin_audit_log (action, partner_id, detail) values (${act}, ${partnerId}, ${JSON.stringify(detail)}::jsonb)`);
+  await db().execute(auditInsert(act, partnerId, detail, actor));
 }
 
 async function viewsOf(id: string): Promise<ViewRow[]> {
@@ -60,7 +61,7 @@ function stepsOf(r: Raw): Step[] {
 }
 
 /** Карточка одной загрузки; нет такого задания — null. Открытие карточки пишется в журнал просмотров. */
-export async function getCard(id: string, origin: string, seen: Seen): Promise<CardData | null> {
+export async function getCard(id: string, origin: string, seen: Seen, actor: string): Promise<CardData | null> {
   if (!validJobId(id)) return null;
   const [r] = await rows<Raw>(sql`select j.id, j.status, j.partner_id, p.name as partner_name, j.partner_ref,
       ${iso(sql`j.created_at`)} as created_at, ${iso(sql`j.started_at`)} as started_at, ${iso(sql`j.komnaty_at`)} as komnaty_at,
@@ -71,7 +72,7 @@ export async function getCard(id: string, origin: string, seen: Seen): Promise<C
       ${iso(ACTIVATED_AT)} as activated_at
     from trial_jobs j left join partners p on p.id = j.partner_id where j.id = ${id}`);
   if (!r) return null;
-  await logView("open", id, r.partner_id, seen, { dedupeSec: 60 });
+  await logView("open", id, r.partner_id, seen, actor, { dedupeSec: 60 });
   const [acc, views, upAt] = await Promise.all([
     accessFor([id]),
     viewsOf(id),
@@ -111,20 +112,20 @@ export async function getCard(id: string, origin: string, seen: Seen): Promise<C
 export type RevealOut = { ok: true; agentUrl: string } | { ok: false; status: number; error: string };
 
 /** Ссылка агента по кнопке «Показать»: ключ расшифровывает модуль рабочего 1 (строка `key_view` в `trial_access_log`), у нас — запись в журнал просмотров. */
-export async function revealAgent(id: string, origin: string, seen: Seen): Promise<RevealOut> {
+export async function revealAgent(id: string, origin: string, seen: Seen, actor: string): Promise<RevealOut> {
   const [j] = await rows<{ partner_id: string | null }>(sql`select partner_id from trial_jobs where id = ${id}`);
   if (!j) return { ok: false, status: 404, error: "not_found" };
   const r: Reveal = await revealAgentLink(id, seen);
   if (!r.ok) return { ok: false, status: r.status, error: r.error };
-  await logView("key_show", id, j.partner_id, seen);
+  await logView("key_show", id, j.partner_id, seen, actor);
   return { ok: true, agentUrl: origin + r.agentUrl };
 }
 
 /** Действие, о котором сообщил браузер (скопировал, открыл ссылку покупателя). Нет такого задания — false. */
-export async function noteEvent(id: string, action: ViewAction, seen: Seen): Promise<boolean> {
+export async function noteEvent(id: string, action: ViewAction, seen: Seen, actor: string): Promise<boolean> {
   const [j] = await rows<{ partner_id: string | null }>(sql`select partner_id from trial_jobs where id = ${id}`);
   if (!j) return false;
-  await logView(action, id, j.partner_id, seen);
+  await logView(action, id, j.partner_id, seen, actor);
   return true;
 }
 

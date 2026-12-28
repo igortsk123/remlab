@@ -7,11 +7,12 @@ import { db } from "@/lib/db";
 import { topup } from "@/lib/partner-api/limit";
 import { rows } from "@/lib/trial/sql";
 import { ADJUST_MAX, REASON_MAX, REASON_MIN, ruDay } from "@/lib/lk/ledger-view";
+import { auditInsert } from "@/lib/admin/audit";
+import { dailyOver, notifyBig } from "@/lib/admin/dengi";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 const q = async <T>(ex: Pick<Tx, "execute">, s: SQL): Promise<T[]> => (await ex.execute(s)) as unknown as T[];
-const audit = (action: string, partnerId: string, detail: Record<string, unknown>) =>
-  sql`insert into admin_audit_log (action, partner_id, detail) values (${action}, ${partnerId}, ${JSON.stringify(detail)}::jsonb)`;
+const audit = (action: string, partnerId: string, detail: Record<string, unknown>, actor: string) => auditInsert(action, partnerId, detail, actor);
 
 /** Сегодня по Москве, ГГГГ-ММ-ДД (дата «оплата пришла» не может быть в будущем). */
 export const todayMsk = (now = new Date()): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow" }).format(now);
@@ -19,19 +20,23 @@ export const todayMsk = (now = new Date()): string => new Intl.DateTimeFormat("e
 const realDay = (d: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
 const clean = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max + 1) : "");
 
-export type NachFail = { ok: false; error: "not_found" | "invoice_not_found" | "invoice_used" | "bad_date" | "bad_pay_no" | "bad_qty" | "bad_reason" | "below_zero" | "bad_state" };
+/** `daily_limit` — суточный потолок ручных начислений (`lib/admin/porogi.json`), `used`/`max` — сколько уже и какой потолок. */
+export type NachFail = { ok: false; error: "not_found" | "invoice_not_found" | "invoice_used" | "bad_date" | "bad_pay_no" | "bad_qty" | "bad_reason" | "below_zero" | "bad_state" | "daily_limit"; used?: number; max?: number };
 
 export type PaidOk = { ok: true; qty: number; balance: number; invoiceNo: string };
 
-/** «Оплата пришла»: зачесть счёт партнёра — +N планировок по цене счёта, дата и № платёжки в журнал. Зачесть можно и счёт, который заменили новым (партнёр оплатил старый). */
-export async function markPaid(partnerId: string, invoiceId: unknown, paidOn: unknown, payNoIn: unknown, today = todayMsk()): Promise<PaidOk | NachFail> {
+/** «Оплата пришла»: зачесть счёт партнёра — +N планировок по цене счёта, дата и № платёжки в журнал. Зачесть можно и счёт, который заменили новым (партнёр оплатил старый).
+ *  Счёт обязателен (нет `invoiceId` или счёт не найден — отказ): «оплачено» без найденного неоплаченного счёта не бывает. `actor` — кто сделал (маска телефона входа). */
+export async function markPaid(partnerId: string, invoiceId: unknown, paidOn: unknown, payNoIn: unknown, actor: string, today = todayMsk()): Promise<PaidOk | NachFail> {
+  if (!actor) throw new Error("markPaid: нужен actor — кто сделал");
   const day = typeof paidOn === "string" ? paidOn.trim() : "";
   if (!realDay(day) || day > today) return { ok: false, error: "bad_date" };
   const payNo = clean(payNoIn, 40);
   if (payNo.length < 1 || payNo.length > 40) return { ok: false, error: "bad_pay_no" };
   const id = typeof invoiceId === "number" && Number.isSafeInteger(invoiceId) ? invoiceId : -1;
-  return db().transaction(async (tx): Promise<PaidOk | NachFail> => {
-    const [p] = await q<{ id: string }>(tx, sql`select id from partners where id = ${partnerId} for update`);
+  let big: { partner: string; qty: number } | null = null;
+  const res = await db().transaction(async (tx): Promise<PaidOk | NachFail> => {
+    const [p] = await q<{ id: string; name: string }>(tx, sql`select id, name from partners where id = ${partnerId} for update`);
     if (!p) return { ok: false, error: "not_found" };
     const [r] = await q<{ invoice_no: string; qty: number; unit_rub: number; topup_ledger_id: string | null; invoice_date: string | null }>(tx, sql`
       select invoice_no, qty, unit_rub, topup_ledger_id, to_char(invoice_date, 'YYYY-MM-DD') as invoice_date from partner_topup_requests
@@ -45,34 +50,47 @@ export async function markPaid(partnerId: string, invoiceId: unknown, paidOn: un
     await tx.execute(sql`update partner_topup_requests set status = 'done', closed_at = coalesce(closed_at, now()), topup_ledger_id = ${l!.id}::bigint,
       paid_on = ${day}::date, pay_no = ${payNo} where id = ${id}`);
     await tx.execute(sql`update partners set mode = 'live' where id = ${partnerId}`);   // платное — боевой режим (как в окне «Пакет»)
-    await tx.execute(audit("partner.paid", partnerId, { invoiceId: id, invoiceNo: r.invoice_no, qty: r.qty, payNo, paidOn: day }));
+    await tx.execute(audit("partner.paid", partnerId, { invoiceId: id, invoiceNo: r.invoice_no, qty: r.qty, payNo, paidOn: day }, actor));
+    big = { partner: p.name, qty: r.qty };
     return { ok: true, qty: r.qty, balance, invoiceNo: r.invoice_no };
   });
+  const b = big as { partner: string; qty: number } | null;
+  if (res.ok && b) notifyBig({ actor, what: "пакет", partner: b.partner, qty: b.qty, note: `оплата по счёту № ${res.invoiceNo}` });
+  return res;
 }
 
 export type AdjustOk = { ok: true; qty: number; balance: number };
 
 /** «Корректировка»: новая строка ± N с причиной; прежние строки не меняются. Остаток не уходит ниже нуля. */
-export async function addAdjust(partnerId: string, qtyIn: unknown, reasonIn: unknown): Promise<AdjustOk | NachFail> {
+export async function addAdjust(partnerId: string, qtyIn: unknown, reasonIn: unknown, actor: string): Promise<AdjustOk | NachFail> {
+  if (!actor) throw new Error("addAdjust: нужен actor — кто сделал");
   if (typeof qtyIn !== "number" || !Number.isInteger(qtyIn) || qtyIn === 0 || Math.abs(qtyIn) > ADJUST_MAX) return { ok: false, error: "bad_qty" };
   const reason = clean(reasonIn, REASON_MAX);
   if (reason.length < REASON_MIN || reason.length > REASON_MAX) return { ok: false, error: "bad_reason" };
-  return db().transaction(async (tx): Promise<AdjustOk | NachFail> => {
-    const [p] = await q<{ id: string }>(tx, sql`select id from partners where id = ${partnerId} for update`);
+  let name = "";
+  const res = await db().transaction(async (tx): Promise<AdjustOk | NachFail> => {
+    const [p] = await q<{ id: string; name: string }>(tx, sql`select id, name from partners where id = ${partnerId} for update`);
     if (!p) return { ok: false, error: "not_found" };
     const [b] = await q<{ n: number }>(tx, sql`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${partnerId}`);
     if (b!.n + qtyIn < 0) return { ok: false, error: "below_zero" };
+    // Суточный потолок ручных начислений (Z130, находка 1): корректировка вверх считается вместе с «тестом» и «компенсацией»; вниз потолок не трогает
+    const over = await dailyOver(tx, qtyIn);
+    if (over) return { ok: false, error: "daily_limit", used: over.used, max: over.max };
     await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, note) values (${partnerId}, 'adjust', ${qtyIn}, ${reason})`);
-    await tx.execute(audit("partner.adjust", partnerId, { qty: qtyIn, reason }));
+    await tx.execute(audit("partner.adjust", partnerId, { qty: qtyIn, reason }, actor));
+    name = p.name;
     return { ok: true, qty: qtyIn, balance: b!.n + qtyIn };
   });
+  if (res.ok) notifyBig({ actor, what: "корректировка", partner: name, qty: qtyIn, note: `Причина: ${reason}` });
+  return res;
 }
 
 export type AccessOk = { ok: true; stopped: boolean; changed: boolean };
 
 /** Остановить доступ (причина обязательна) или вернуть. Остановленный не входит в кабинет и не принимает новые планировки; готовое по API читает до конца срока,
  *  туры покупателей остаются (решение владельца ❓9). Повтор того же состояния — без изменений и без записи. */
-export async function setAccess(partnerId: string, stopped: unknown, reasonIn: unknown): Promise<AccessOk | NachFail> {
+export async function setAccess(partnerId: string, stopped: unknown, reasonIn: unknown, actor: string): Promise<AccessOk | NachFail> {
+  if (!actor) throw new Error("setAccess: нужен actor — кто сделал");
   if (typeof stopped !== "boolean") return { ok: false, error: "bad_state" };
   const reason = clean(reasonIn, REASON_MAX);
   if (stopped && (reason.length < REASON_MIN || reason.length > REASON_MAX)) return { ok: false, error: "bad_reason" };
@@ -83,7 +101,7 @@ export async function setAccess(partnerId: string, stopped: unknown, reasonIn: u
     await tx.execute(stopped
       ? sql`update partners set stopped = true, stop_reason = ${reason}, stopped_at = now() where id = ${partnerId}`
       : sql`update partners set stopped = false, stop_reason = null, stopped_at = null where id = ${partnerId}`);
-    await tx.execute(audit(stopped ? "partner.stop" : "partner.resume", partnerId, stopped ? { reason } : {}));
+    await tx.execute(audit(stopped ? "partner.stop" : "partner.resume", partnerId, stopped ? { reason } : {}, actor));
     return { ok: true, stopped, changed: true };
   });
 }

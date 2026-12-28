@@ -63,7 +63,7 @@ export async function POST(req: Request): Promise<Response> {
     if (!lim.ok) return rate(lim.retryAfterSec);
     const r = await verifyAdminCode(body.phone, body.code, kind, ip);
     if (!r.ok) return NextResponse.json({ error: r.reason }, { status: r.reason === "locked" ? 429 : 401, headers: H });
-    const token = signAdminToken(Date.now());
+    const token = signAdminToken(Date.now(), process.env, r.phone);   // маска телефона — в cookie: журнал `admin_audit_log` пишет «кто сделал»
     if (!token) return NextResponse.json({ error: "server" }, { status: 500, headers: H });
     return NextResponse.json({ ok: true, next: NEXT }, { headers: { ...H, "Set-Cookie": adminSetCookie(token) } });
   }

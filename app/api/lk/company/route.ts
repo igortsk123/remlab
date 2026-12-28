@@ -20,7 +20,7 @@ export async function POST(req: Request): Promise<Response> {
   const b = await bodyOf(req);
   const g = await gate(req, "lk-company", 30, { role: "admin" });
   if (g instanceof Response) return g;
-  const r = await saveCompany(g.id, { name: b.name, inn: b.inn, kpp: b.kpp, ogrn: b.ogrn, address: b.address });
+  const r = await saveCompany(g.id, { name: b.name, inn: b.inn, kpp: b.kpp, ogrn: b.ogrn, address: b.address }, g.staffId);
   if (!r.ok) return json({ error: r.error }, r.error === "not_found" ? 401 : 400);
   const p = await partnerOfRequest(req);
   return json({ ...r.data, meId: p?.staffId ?? null });
