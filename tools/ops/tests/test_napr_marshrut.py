@@ -81,9 +81,9 @@ def test_ne_dostavleno_ostayotsya_v_ocheredi_i_povtor_dobivaet(mir):
     assert r.returncode == 20 and zapis(mir)['status'] == 'ozhidaet' and zapis(mir)['popytok'] == 1     # запись есть, потери нет
     assert '501' in zapusti(mir, 'napr-marshrut', '--spisok').stdout
     sozdat(ssh, rabochij)
-    zapusti(mir, 'napr-prinyal', '3', '2')                                           # неудачная попытка заняла №1 — следующая доставка получит №2
+    zapusti(mir, 'napr-prinyal', '3', '1')                                           # № закреплён за сообщением (Z180-n6): повтор идёт с тем же №1, а не со следующим
     r2 = zapusti(mir, 'napr-marshrut', '--povtor', '--queue')
-    assert r2.returncode == 0 and 'осталось в очереди: 0' in r2.stdout and zapis(mir)['status'] == 'prinyato' and zapis(mir)['popytok'] == 2 and zapis(mir)['k'] == 2
+    assert r2.returncode == 0 and 'осталось в очереди: 0' in r2.stdout and zapis(mir)['status'] == 'prinyato' and zapis(mir)['popytok'] == 2 and zapis(mir)['k'] == 1
     assert 'нет' in zapusti(mir, 'napr-marshrut', '--spisok').stdout
 
 

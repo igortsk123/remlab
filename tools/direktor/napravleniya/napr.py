@@ -7,7 +7,9 @@
 
   napr-otpravit N файл [--queue]   директор → менеджер направления N (реестр sessii.tsv): доставка в tmux-окно menedzher-N на
                                    машине менеджера; окна нет — менеджер поднимается (промпт menedzher-N.txt + это сообщение).
-  napr-prijom   N [--queue]        принимает сообщение со стандартного ввода НА машине менеджера (зовёт napr-otpravit по ssh).
+  napr-prijom   N [--queue] [--id ЧАТ_СООБЩЕНИЕ]   принимает сообщение со стандартного ввода НА машине менеджера (зовёт napr-otpravit по ssh);
+                                   с --id (постоянный идентификатор «чат+сообщение» Telegram) повтор того же сообщения в окно НЕ вставляется:
+                                   журнал доставленных dostavleno-N.tsv на машине менеджера, ответ NAPR-ITOG povtor (Z180-n6, дубль при перезапуске).
   napr-otvet    N файл             менеджер → владелец, с меткой направления первой строкой (через napr-bot-send на router).
   napr-prinyal  N k                менеджер отмечает приём сообщения №k (команда стоит в конце сообщения директора); napr-otpravit ждёт отметку
                                    NAPR_ACK_WAIT с (180) и без неё выходит с кодом 17 «приём не подтверждён»; napr-neprinyatye [N] — список таких сообщений.
@@ -27,6 +29,7 @@ NAPR_MEMINFO, NAPR_PROEKT, NAPR_PRIJOM_PUT, NAPR_BOT_PUT, NAPR_OTVET_KOM, NAPR_W
 приём: NAPR_PRINYAL_PUT, NAPR_ACK_WAIT; маршрут: NAPR_GRUPPA_TEMY; найм: NAPR_NANYAT_PUT, NAPR_KVOTA, NAPR_LIMIT_CMD, NAPR_RAB_SESSIYA, NAPR_HOD, NAPR_MEM_MIN_MB.
 Коды napr-otpravit/napr-prijom: 0 доставлено; 2 неверный вызов/нет направления; 10 нет промпта менеджера; 11 менеджер занят;
 12 вставка не отправлена; 13 в окне диалог; 14 нет памяти для подъёма; 15 менеджер не поднялся; 20 нет связи с машиной."""
+import fcntl
 import hashlib
 import json
 import os
@@ -236,34 +239,68 @@ def prochitat(put):
 
 
 # ───────────────────────────── директор → менеджер ─────────────────────────────
+RX_ID = re.compile(r'^-?[0-9A-Za-z_.\-]{1,80}$')
+
+
+def vyrezat_parametr(args, imya):
+    """['--id', 'X', …] → (значение|None, остальные args); значение без аргумента — (False, args)."""
+    if imya not in args:
+        return None, args
+    i = args.index(imya)
+    if i + 1 >= len(args):
+        return False, args
+    return args[i + 1], args[:i] + args[i + 2:]
+
+
+def zhurnal_est_k(n, k):
+    """В журнале уже есть отправка директора №k (значит № потрачен и повторная запись его не удвоит)."""
+    try:
+        for ln in open(zhurnal_put(n), encoding='utf-8'):
+            try:
+                z = json.loads(ln)
+            except ValueError:
+                continue
+            if z.get('kto') == 'direktor' and z.get('k') == k:
+                return True
+    except OSError:
+        pass
+    return False
+
+
 def cmd_otpravit(args):
     queue = '--queue' in args
     args = [a for a in args if a != '--queue']
-    if len(args) != 2 or not args[0].isdigit():
-        print('использование: napr-otpravit N файл [--queue]', file=sys.stderr)
+    id_soobsch, args = vyrezat_parametr(args, '--id')
+    k_zadan, args = vyrezat_parametr(args, '--k')
+    if len(args) != 2 or not args[0].isdigit() or id_soobsch is False or k_zadan is False or (id_soobsch and not RX_ID.match(id_soobsch)) or (k_zadan and not k_zadan.isdigit()):
+        print('использование: napr-otpravit N файл [--queue] [--id ЧАТ_СООБЩЕНИЕ] [--k №]', file=sys.stderr)
         return 2
     n = args[0]
     r = metka_ili_oshibka(n)
     t = prochitat(args[1]) if r else None
     if not r or t is None:
         return 2
-    k = nomer_soobscheniya(n)
+    k = int(k_zadan) if k_zadan else nomer_soobscheniya(n)           # № закреплён за сообщением при повторе (Z180-n6): тот же №, а не следующий
     soobschenie = (f'[директор → {r["metka"]} · №{k}]\n{t}\n\n'
                    f'(ответ владельцу — только так: {okr("NAPR_OTVET_KOM", OTVET_KOM)} {n} <файл с текстом>)\n'
                    f'(ПЕРВЫМ ДЕЛОМ, до работы, подтверди приём №{k}: python3 {okr("NAPR_PRINYAL_PUT", PRINYAL_PUT)} {n} {k})')
-    komanda = f'python3 {shlex.quote(okr("NAPR_PRIJOM_PUT", PRIJOM_PUT))} {n}' + (' --queue' if queue else '')
+    komanda = f'python3 {shlex.quote(okr("NAPR_PRIJOM_PUT", PRIJOM_PUT))} {n}' + (' --queue' if queue else '') + (f' --id {shlex.quote(id_soobsch)}' if id_soobsch else '')
     rc, out, err = zapusk(r['mashina'], komanda, soobschenie)
     podnyat = 'NAPR-ITOG podnyat' in out
-    itog = 'dostavleno' if rc == 0 else f'oshibka-{rc}'
-    zhurnal_bezopasno(n, {'kto': 'direktor', 'kuda': f'menedzher-{n}', 'k': k, 'dlina': len(t), 'sha1': sha1(t), 'itog': itog,
-                          'podnyat': podnyat, 'mashina': r['mashina']})
+    povtor = rc == 0 and 'NAPR-ITOG povtor' in out                     # получатель уже вставлял это сообщение: второго раза нет
+    itog = ('dostavleno-ranee' if povtor else 'dostavleno') if rc == 0 else f'oshibka-{rc}'
+    if povtor and zhurnal_est_k(n, k):
+        zhurnal_bezopasno(n, {'kto': 'napr', 'kuda': 'direktor', 'k': k, 'itog': 'povtor-ne-vstavlen', 'id': id_soobsch})     # № уже потрачен: не «direktor», чтобы не удвоить счёт
+    else:
+        zhurnal_bezopasno(n, {'kto': 'direktor', 'kuda': f'menedzher-{n}', 'k': k, 'dlina': len(t), 'sha1': sha1(t), 'itog': itog,
+                              'podnyat': podnyat, 'mashina': r['mashina'], **({'id': id_soobsch} if id_soobsch else {})})
     if rc == 0:
         try:
             gen = int(r['pokolenie'] or 0) + (1 if podnyat else 0)
             reestr_obnovit(n, sostoyanie='zhivoj', pokolenie=gen)
         except OSError as e:
             print(f'внимание: реестр не обновлён ({e.strerror})', file=sys.stderr)
-        print(f'доставлено: {r["metka"]} №{k}' + (' (менеджер поднят заново)' if podnyat else ''))
+        print(f'доставлено: {r["metka"]} №{k}' + (' (менеджер поднят заново)' if podnyat else '') + (' — повтор, второй раз в окно НЕ вставлен' if povtor else ''))
         zhdat = int(okr('NAPR_ACK_WAIT', '180'))
         if zhdat < 0:                                      # -1 — приём не проверять (только для проб и разовых случаев; по умолчанию проверяется)
             return 0
@@ -396,17 +433,49 @@ def vstavit(okno, put, queue):
     return 12
 
 
+def dostavleno_lokalno(n):
+    return os.path.join(os.path.dirname(sostoyanie_put()), f'dostavleno-{n}.tsv')
+
+
 def cmd_prijom(args):
     queue = '--queue' in args
     args = [a for a in args if a != '--queue']
-    if len(args) != 1 or not args[0].isdigit():
-        print('использование: napr-prijom N [--queue] < сообщение', file=sys.stderr)
+    id_soobsch, args = vyrezat_parametr(args, '--id')
+    if len(args) != 1 or not args[0].isdigit() or id_soobsch is False or (id_soobsch and not RX_ID.match(id_soobsch)):
+        print('использование: napr-prijom N [--queue] [--id ЧАТ_СООБЩЕНИЕ] < сообщение', file=sys.stderr)
         return 2
     n = args[0]
     text = sys.stdin.read().strip()
     if not text:
         print('пустое сообщение', file=sys.stderr)
         return 2
+    if not id_soobsch:
+        return prijom_vstavit(n, text, queue)
+    # Защита от дубля (Z180-n6): постоянный идентификатор «чат+сообщение» на стороне ПОЛУЧАТЕЛЯ. Отправитель мог упасть после вставки и до подтверждения —
+    # его повтор приходит с тем же id: уже вставлено — в окно второй раз не кладём. Проверка и вставка — под замком (два повтора разом не вставят дважды),
+    # запись в журнал — сразу после успешной вставки (сбой вставки id не записывает: такое сообщение можно доставить заново).
+    try:
+        put_zh = dostavleno_lokalno(n)
+        os.makedirs(os.path.dirname(put_zh), exist_ok=True)
+        zh = open(put_zh, 'a+', encoding='utf-8')
+    except OSError as e:
+        print(f'журнал доставленных не открыт ({e.strerror}) — доставка не начата, чтобы не задвоить', file=sys.stderr)
+        return 2
+    with zh:
+        fcntl.flock(zh, fcntl.LOCK_EX)
+        zh.seek(0)
+        if id_soobsch in {ln.split('\t')[0] for ln in zh.read().splitlines()}:
+            print('NAPR-ITOG povtor')
+            return 0
+        rc = prijom_vstavit(n, text, queue)
+        if rc == 0:
+            zh.write(f'{id_soobsch}\t{seychas()}\n')
+            zh.flush()
+            os.fsync(zh.fileno())
+        return rc
+
+
+def prijom_vstavit(n, text, queue):
     put = sohranit_vhod(n, text)
     nazv = f'menedzher-{n}'
     okno = okno_id(nazv)
@@ -695,7 +764,7 @@ def cmd_nanyat(args):
 # ───────────────────────────── авто-маршрут сообщения владельца из темы группы (Z180-n2, К4) ─────────────────────────────
 # Цепочка из приёмки Astra: сообщение Telegram (чат + № + тема) → постоянная запись → ведущий направления → отметка приёма → ответ в ту же тему.
 # Запись лежит в <состояние>/vhod-vladelca/<чат>_<№>.json ДО доставки; пока приём не отмечен, она остаётся в очереди (--povtor, --spisok).
-STATUSY_OTKRYTYE = ('ozhidaet', 'bez-priema')
+STATUSY_OTKRYTYE = ('ozhidaet', 'peredaetsya', 'bez-priema')      # peredaetsya — «передано» записано ДО отправки (Z180-n6): итог неизвестен, повтор безопасен (получатель не вставит второй раз)
 
 
 def gruppa_chitat():
@@ -746,13 +815,15 @@ def vhod_zapisat(put, z):
 def dostavit_vhod(put, z, queue=False):
     """Одна попытка: запись z → ведущему (napr-otpravit внутри). Обновляет файл записи. → код."""
     n = z['n']
-    k = nomer_soobscheniya(n)
+    k = z.get('k') or nomer_soobscheniya(n)                # № закреплён за сообщением владельца: повтор после падения идёт с тем же №
+    idv = f'{z["chat"]}_{z["msg"]}'
+    z.update(status='peredaetsya', k=k, id=idv, popytok=z.get('popytok', 0) + 1)
+    vhod_zapisat(put, z)                                   # «передано» — ДО отправки: упали после вставки в окно, но до записи итога — повтор опознает запись
     zagolovok = (f'[из Telegram: чат {z["chat"]}, сообщение {z["msg"]}, тема {z["thread"]}, от {z.get("ot") or "владелец"}, {z["vremya"]}]'
                  f'\n(ответить владельцу — в ту же тему: napr-otvet {n} <файл>)')
     vl = ''.join(f'\n📎 вложение: {v}' for v in z.get('vlozheniya') or [])
     tmp = sohranit_vhod(n, f'{zagolovok}\n{z["tekst"]}{vl}', '-marshrut')
-    rc = cmd_otpravit([n, tmp] + (['--queue'] if queue else []))
-    z['popytok'] = z.get('popytok', 0) + 1
+    rc = cmd_otpravit([n, tmp, '--id', idv, '--k', str(k)] + (['--queue'] if queue else []))
     if rc == 0:
         z.update(status='prinyato', k=k)
     elif rc == 17:
