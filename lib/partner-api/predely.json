@@ -3,5 +3,6 @@
   "concurrent": 40,
   "keys": 10,
   "rate10": null,
+  "unusualPerDay": 100,
   "max": 1000
 }

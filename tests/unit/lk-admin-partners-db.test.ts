@@ -122,15 +122,14 @@ describe.skipIf(!URL)("админка: партнёры (real postgres)", () => 
     expect((await pg`select mail_status from partner_webhook_outbox where partner_id = ${P + "u"}`)[0]!.mail_status).toBe("sent");
   });
 
-  it("Z152: в списке видно суточный потолок только заданный владельцем руками; не задан — null, потолка нет (никакого «по умолчанию»)", async () => {
+  it("Z152-n2: в списке партнёров суточного потолка нет совсем — ни поля dailyCap, ни числа «по умолчанию» (владелец: потолка денег нет, ни в коем случае)", async () => {
     await partner("c1", { size: 500 });
-    await partner("c2", { size: 10 });
-    await pg`update partners set daily_cap = 7 where id = ${P + "c1"}`;
-    const j = (await (await ask(owner())).json()) as { partners: { id: string; dailyCap: number | null; dailyDefault?: number }[] };
-    const by = Object.fromEntries(j.partners.map((x) => [x.id, x]));
-    expect(by[P + "c1"]).toMatchObject({ dailyCap: 7 });
-    expect(by[P + "c2"]!.dailyCap).toBeNull();
-    expect(by[P + "c2"]).not.toHaveProperty("dailyDefault");   // числа «по умолчанию» больше нет
+    await pg`update partners set daily_cap = 7 where id = ${P + "c1"}`;   // даже если в базе осталось старое число — админке оно не показывается
+    const j = (await (await ask(owner())).json()) as { partners: { id: string }[] };
+    const c1 = j.partners.find((x) => x.id === P + "c1");
+    expect(c1).toBeDefined();
+    expect(c1).not.toHaveProperty("dailyCap");
+    expect(c1).not.toHaveProperty("dailyDefault");
   });
 
   it("заявка партнёра на пополнение видна в списке, пока открыта; закрытая не показывается", async () => {

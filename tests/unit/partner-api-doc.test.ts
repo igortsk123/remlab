@@ -61,7 +61,8 @@ describe("инструкция партнёру ↔ код", () => {
   it("в инструкции и примере нет служебных слов и следов способа", () => {
     const out = DOC + PRIMER_SRC;                                                     // целым словом: timingSafeEqual — не timings
     const word = (w: string) => new RegExp(`(?<![\\p{L}\\p{N}_])${w.replace(/[/.]/g, (c) => "\\" + c)}(?![\\p{L}\\p{N}_])`, "iu");
-    for (const w of [...SLED, "openai", "anthropic", "vercel", "salad", "/try"]) expect(out, w).not.toMatch(word(w));
+    // `furniture` — теперь публичное поле ответа и сообщения `plan.ready` (Z152-n2, директор 28.12 ❓39): в документации оно есть; в чертёж (`vector`) оно по-прежнему не попадает (там SLED проверяет сама фикстура)
+    for (const w of [...SLED.filter((s) => s !== "furniture"), "openai", "anthropic", "vercel", "salad", "/try"]) expect(out, w).not.toMatch(word(w));
     expect("timingSafeEqual").not.toMatch(word("timings"));
     expect("есть Диван тут").toMatch(word("диван"));
   });

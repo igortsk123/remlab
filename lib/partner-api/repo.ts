@@ -8,7 +8,7 @@ import path from "node:path";
 import { sql } from "drizzle-orm";
 import { TOUR_LIVE_SQL } from "@/lib/trial/open-id";
 import { db } from "@/lib/db";
-import { dailyCapState, reserve, unusualSpend } from "@/lib/partner-api/limit";
+import { bigDaySignal, dailyCapState, reserve, unusualSpend } from "@/lib/partner-api/limit";
 import type { ApiPartner } from "@/lib/partner-api/keys";
 import { iso, rows } from "@/lib/trial/sql";
 import { inputName } from "@/lib/trial/storage";
@@ -67,6 +67,7 @@ export async function acceptPartnerUpload(
       const r = await reserve(tx, partner.partnerId, id);
       if (!r.ok) return { kind: r.error };
       await unusualSpend(tx, partner.partnerId, id, cap);
+      await bigDaySignal(tx, partner.partnerId, cap.used + 1, cap.dayStart);   // Z152-n2: только сигнал директору, приём не ограничивает
       // ключ правки — случайный и нигде не отдаётся: страница /try этого задания закрыта для всех (окна партнёра — ступень 2, К7/К8)
       await tx.execute(sql`insert into trial_jobs (id, input_hash, input_path, input_mime, input_bytes, listing_text, edit_key_hash, by_machine,
           partner_id, partner_ref, partner_speed)

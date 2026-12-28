@@ -1,6 +1,6 @@
 import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type postgresT from "postgres";
 import type { TransactionSql } from "postgres";
 import type { SQL } from "drizzle-orm";
@@ -360,7 +360,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values ('p-one', 'refund', 1, ${okId}) on conflict do nothing`;
     expect((await ledger(okId)).length).toBe(2);                                           // (−) второй расчёт того же задания отброшен индексом
     const v = (await (await get(key, npId)).json()) as Record<string, unknown>;
-    expect(v).toEqual({ id: npId, externalRef: "np", status: "failed", error: "not_plan", tourUrl: null, createdAt: expect.any(String),
+    expect(v).toEqual({ id: npId, externalRef: "np", status: "failed", error: "not_plan", tourUrl: null, furniture: null, createdAt: expect.any(String),
       finishedAt: expect.any(String), expiresAt: expect.any(String) });
     expect(JSON.stringify(v)).not.toContain("Gemini");
     expect(((await (await get(key, okId)).json()) as { status: string }).status).toBe("ready");
@@ -384,12 +384,13 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(await L.repo.acceptResult({ ...lease, furniture: false }, JSON.stringify({ version: 1 }), "a".repeat(64))).toBe("ok");
     expect(await ledger(a.id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);        // не charge: мебель не вышла — планировка не списана
     expect((await limit(key)).remaining).toBe(5);
-    const v = (await (await get(key, a.id)).json()) as { status: string; error: unknown };
+    const v = (await (await get(key, a.id)).json()) as { status: string; error: unknown; furniture: unknown };
     expect(v.status).toBe("ready");                                                                       // тур есть: для партнёра это «готово», не «ошибка»
     expect(v.error).toBeNull();
+    expect(v.furniture).toBe(false);                                                                       // Z152-n2: партнёр видит, что тур пустой и планировка возвращена
     const ev = await pg`select type, payload from partner_webhook_outbox where job_id = ${a.id}`;
     expect(ev.map((r) => r.type)).toEqual(["plan.ready"]);
-    expect(ev[0]!.payload).toEqual({ planId: a.id, externalRef: "nofurn", status: "ready" });             // без `reason`: ошибки нет
+    expect(ev[0]!.payload).toEqual({ planId: a.id, externalRef: "nofurn", status: "ready", furniture: false });   // без `reason`: ошибки нет; furniture — Z152-n2
     expect(await L.repo.acceptResult({ ...lease, furniture: false }, JSON.stringify({ version: 1 }), "a".repeat(64))).toBe("again");   // повтор — без второго расчёта
     expect((await ledger(a.id)).length).toBe(2);
     // догоняющий расчёт (первый не дошёл) читает метку из базы и возвращает так же, а не списывает
@@ -402,7 +403,18 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect(await L.repo.acceptResult({ id: b.id, attempt: b.attempt, leaseToken: b.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "b".repeat(64))).toBe("ok");
     expect(await ledger(b.id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }]);
     expect((await limit(key)).remaining).toBe(4);
-    expect((await pg`select error_code from trial_jobs where id = ${b.id}`)[0]!.error_code).toBeNull();
+    expect((await pg`select error_code from trial_jobs where id = ${b.id}`)[0]!.error_code).toBe("furniture");   // отметка «мебель есть» (Z152-n2); расчёт её не читает
+    expect(((await (await get(key, b.id)).json()) as { furniture: unknown }).furniture).toBe(true);
+    expect((await pg`select payload from partner_webhook_outbox where job_id = ${b.id}`)[0]!.payload).toEqual({ planId: b.id, externalRef: "withfurn", status: "ready", furniture: true });
+    // воркер без отметки (старый или /try): мебель не угадываем — null, расчёт прежний (charge)
+    const c = await mk("nomark");
+    expect(await L.repo.acceptResult({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken }, JSON.stringify({ version: 1 }), "c".repeat(64))).toBe("ok");
+    expect(await ledger(c.id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }]);
+    expect(((await (await get(key, c.id)).json()) as { furniture: unknown }).furniture).toBeNull();
+    expect((await pg`select payload from partner_webhook_outbox where job_id = ${c.id}`)[0]!.payload).toEqual({ planId: c.id, externalRef: "nomark", status: "ready", furniture: null });
+    // не готово — null
+    const d = (await (await post(key, "queued-one")).json()) as { id: string };
+    expect(((await (await get(key, d.id)).json()) as { furniture: unknown }).furniture).toBeNull();
   });
 
   it("воркер: claim несёт `partner`; таблицу комнат партнёра система проводит сама — и когда квартиру выбрал бы человек", async () => {
@@ -1197,6 +1209,29 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const out = await post(key, "n26", png(3726));
     expect(out.status).toBe(402);                                                          // остаток 0 — единственный предел
     expect(await out.json()).toMatchObject({ error: "limit_exhausted" });
+  });
+
+  it("Z152-n2: сигнал «за сутки принято больше N» — только строка в журнале «Админ» и ТРЕВОГА в логе; одна на партнёра и сутки по Москве; ниже порога и на пороге — нет; приём не ограничивает", async () => {
+    const { db } = await import("@/lib/db");
+    const { UNUSUAL_PER_DAY } = await import("@/lib/partner-api/predely");
+    expect(UNUSUAL_PER_DAY).toBe(100);                                                      // умолчание директора 28.12 (❓41), число — из predely.json
+    await partner("p-big", 5);
+    await pg`delete from admin_audit_log where partner_id = 'p-big'`;                         // журнал «Админ» между прогонами не чистится
+    const day = L.limit.mskDayStart(new Date());
+    const rowsOf = () => pg`select detail from admin_audit_log where action = 'partner.big_day' and partner_id = 'p-big' order by id`;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      expect(await L.limit.bigDaySignal(db(), "p-big", 3, day, 3)).toBe(false);             // ровно N — ещё не «больше»
+      expect(await rowsOf()).toHaveLength(0);
+      expect(await L.limit.bigDaySignal(db(), "p-big", 4, day, 3)).toBe(true);
+      expect(await L.limit.bigDaySignal(db(), "p-big", 5, day, 3)).toBe(false);             // сегодня уже писали
+      expect((await rowsOf()).map((r) => r.detail)).toEqual([{ usedToday: 4, threshold: 3 }]);
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes("ТРЕВОГА"))).toHaveLength(1);
+      expect(await L.limit.bigDaySignal(db(), "p-big", 4, new Date(day.getTime() + 24 * 3600 * 1000), 3)).toBe(true);   // следующие сутки — снова
+      expect(await rowsOf()).toHaveLength(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("дыра 6: сутки потолка — по Москве", () => {

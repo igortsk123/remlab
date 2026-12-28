@@ -24,6 +24,8 @@ export const partnerPlanView = z.object({
   expiresAt: z.string().nullable(),
   /** Ссылка на 3D-тур для покупателя (договор п. 1.2): есть, пока планировка готова, не снята и срок не вышел; иначе `null`. Открывается без входа. */
   tourUrl: z.string().nullable(),
+  /** Z152-n2: расставлена ли в туре мебель. `true` — да (планировка списана); `false` — тур отдан без мебели, планировка вам возвращена; `null` — ещё не готово или у задания нет такой отметки. */
+  furniture: z.boolean().nullable(),
 }).strict();
 export type PartnerPlanView = z.infer<typeof partnerPlanView>;
 
@@ -173,6 +175,16 @@ export function partnerStatus(trialStatus: string): PartnerPlanStatus {
     case "expired": return "expired";
     default: return "failed";
   }
+}
+
+/** Отметка воркера о мебели в туре у `done`-задания (`error_code`, миграции нет): `no_furniture` — без мебели (возврат), `furniture` — с мебелью. Живёт здесь, чтобы сервер, расчёт и ответ API читали одни слова. */
+export const FURNITURE_MARK = "furniture";
+export const NO_FURNITURE_MARK = "no_furniture";
+
+/** `furniture` в ответе и в `plan.ready`: только у готового (`ready`) и только если воркер отметил мебель; иначе `null` — не угадываем (старые задания и воркер без мебели отметки не ставили). */
+export function partnerFurniture(status: PartnerPlanStatus, code: string | null): boolean | null {
+  if (status !== "ready") return null;
+  return code === FURNITURE_MARK ? true : code === NO_FURNITURE_MARK ? false : null;
 }
 
 /** Наш код → слово партнёра, где смысл тот же: `stale` (ждало мощности дольше потолка или сутки не взято) для партнёра — «не успели прочитать,

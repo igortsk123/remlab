@@ -9,7 +9,7 @@ import { ruDay, rubles, type LedgerFilter, type LedgerKind, type LedgerQuery, ty
 
 type Raw = {
   id: string; kind: LedgerKind; qty: number; note: string | null; job_id: string | null; at: string; balance: number; total: number;
-  partner_ref: string | null; partner_label: string | null; invoice_no: string | null; sum_rub: number | null; pay_no: string | null; paid_on: string | null;
+  partner_ref: string | null; partner_label: string | null; job_status?: string | null; job_error?: string | null; invoice_no: string | null; sum_rub: number | null; pay_no: string | null; paid_on: string | null;
 };
 
 const FILTER_SQL: Record<LedgerFilter, SQL | null> = {
@@ -20,6 +20,15 @@ const FILTER_SQL: Record<LedgerFilter, SQL | null> = {
 };
 
 const fromCabinet = (ref: string | null): boolean => (ref ?? "").startsWith("lk-");
+
+/** Почему вернули планировку — по итогу задания (Z152-n2, директор 28.12: «не план» только когда это правда). `done` + `no_furniture` — тур отдан, но без мебели (Z152, владелец TG 6329 ❓42). */
+export function refundWhy(status: string | null | undefined, code: string | null | undefined): { title: string; sub: string } {
+  if (status === "done" && code === "no_furniture") return { title: "тур без мебели — возврат", sub: "Тур вам отдан, но мебель в нём не получилась, поэтому планировка возвращена" };
+  if (code === "not_plan" || code === "no_plan") return { title: "не план — возврат", sub: "На файле нет планировки квартиры" };
+  if (status === "expired") return { title: "срок задания вышел — возврат", sub: "Задание не успели выполнить, планировка возвращена" };
+  if (status === "cancelled") return { title: "задание отменено — возврат", sub: "" };
+  return { title: "не получилось — возврат", sub: "Планировка возвращена: файл не удалось обработать или у нас сбой" };
+}
 
 /** Слова строки. Партнёру — «что» и подробности; админу к ним добавляются «Основание» и «Кто». */
 export function describe(x: Raw): Pick<LedgerRow, "title" | "label" | "sub" | "who" | "basis"> {
@@ -41,7 +50,7 @@ export function describe(x: Raw): Pick<LedgerRow, "title" | "label" | "sub" | "w
     case "comp": return { title: "Компенсация по претензии", label: "Компенсация", sub: "", who: "Владелец", basis: "по претензии" };
     case "adjust": return { title: "Корректировка", label: "Корректировка", sub: x.note ?? "", who: "Владелец", basis: x.note ?? "" };
     case "reserve": return { title: `Планировка ${plan}`, label: "Списание", sub: "", who: fromCabinet(x.partner_ref) ? "Кабинет" : "API", basis: plan };
-    case "refund": return { title: `Планировка ${short} · не план — возврат`, label: "Возврат", sub: "", who: "система", basis: `${plan} · возврат` };
+    case "refund": { const why = refundWhy(x.job_status, x.job_error); return { title: `Планировка ${short} · ${why.title}`, label: "Возврат", sub: why.sub, who: "система", basis: `${plan} · возврат` }; }
     // Сгорание пакета (Z134, п. 2.5.1): строку пишет код `partner-api/srok.ts`, в `note` уже «Сгорело N (пакет от ДД.ММ.ГГГГ)»; задания у строки нет, остаток «после» сходится (минус входит в сумму).
     case "expire": return { title: x.note || `Сгорело ${Math.abs(x.qty)}`, label: "Сгорание", sub: "срок пакета истёк", who: "система", basis: "срок пакета истёк" };
     case "extend": return { title: `Продление тура ${plan}`, label: "Продление", sub: "на 365 дней", who: "Партнёр", basis: plan };
@@ -60,7 +69,7 @@ export async function ledgerOf(partnerId: string, q: LedgerQuery): Promise<Ledge
         from partner_limit_ledger where partner_id = ${partnerId} and kind <> 'charge')
       select l.id::text as id, l.kind, l.qty, l.note, l.job_id, l.balance, count(*) over ()::int as total,
         to_char(l.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at,
-        j.partner_ref, j.partner_label, r.invoice_no, r.sum_rub, r.pay_no, to_char(r.paid_on, 'YYYY-MM-DD') as paid_on
+        j.partner_ref, j.partner_label, j.status as job_status, j.error_code as job_error, r.invoice_no, r.sum_rub, r.pay_no, to_char(r.paid_on, 'YYYY-MM-DD') as paid_on
       from l left join trial_jobs j on j.id = l.job_id
         left join partner_topup_requests r on r.topup_ledger_id = l.id and l.kind = 'paid'
       ${where} order by l.id desc limit ${q.limit}`),

@@ -159,8 +159,10 @@ curl "$API/plans/$ID" -H "Authorization: Bearer $KEY"
 ```json
 { "id": "…", "externalRef": "flat-1024", "status": "ready", "error": null,
   "createdAt": "2026-12-24T09:30:00.000Z", "finishedAt": "2026-12-24T09:41:12.000Z", "expiresAt": "2027-01-23T09:41:12.000Z",
-  "tourUrl": "https://rem-lab.online/try/…/tour?quiz=1" }
+  "tourUrl": "https://rem-lab.online/try/…/tour?quiz=1", "furniture": true }
 ```
+
+Поле `furniture` показывает, расставлена ли в туре мебель. `true`: мебель есть, планировка списана. `false`: тур вам отдан без мебели, а планировка возвращена в ваш остаток. `null`: планировка ещё не готова (или не получилась). То же значение приходит в сообщении `plan.ready`.
 
 В поле `tourUrl` лежит ссылка на 3D-тур этой планировки для вашего покупателя, с мебелью в гостиной и спальнях. Если мебель по какой-то причине не получилась, мы всё равно отдаём тур, но без мебели, и планировку не списываем: она сразу вернётся в ваш остаток (статус остаётся `ready`, сообщение `plan.ready`). Она открывается в браузере без входа и работает, пока планировка в статусе `ready`, вы её не сняли и не вышел срок `expiresAt`.
 В остальных случаях там `null`. Тур хранится столько же, сколько чертёж.
@@ -243,12 +245,12 @@ SVG это тот же чертёж картинкой (`image/svg+xml`, без 
 
 ```json
 { "type": "plan.ready", "timestamp": "2026-12-24T09:41:12.000Z",
-  "data": { "planId": "…", "externalRef": "flat-1024", "status": "ready" } }
+  "data": { "planId": "…", "externalRef": "flat-1024", "status": "ready", "furniture": true } }
 ```
 
 | `type` | Когда приходит | Что в `data` |
 |---|---|---|
-| `plan.ready` | Планировка готова | `planId`, `externalRef`, `status: "ready"` |
+| `plan.ready` | Планировка готова | `planId`, `externalRef`, `status: "ready"`, `furniture` (`true` с мебелью, `false` без мебели и планировка возвращена, `null` отметки нет) |
 | `plan.failed` | Не получилось | `planId`, `externalRef`, `status` (`failed` или `expired`), `reason`: `not_plan` (нет планировки), `expired`, `cancelled`, `error` (наш сбой) |
 | `limit.low` | Осталось 15 % последнего пополнения | `remaining`, `lastTopup` |
 | `limit.exhausted` | Лимит кончился | `remaining: 0`, `lastTopup` |

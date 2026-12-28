@@ -8,6 +8,8 @@ export type PredelyRow = { api_concurrent: number | null; api_keys_max: number |
 
 export const PREDELY_DEFAULT: Predely = { concurrent: PREDELY.concurrent, keys: PREDELY.keys, rate10: PREDELY.rate10 };
 export const PREDELY_MAX: number = PREDELY.max;
+/** Сигнал директору «партнёр за сутки принял больше N» (Z152-n2, ❓41): приём не ограничивает (`limit.ts:bigDaySignal`). Общее число для всех партнёров. */
+export const UNUSUAL_PER_DAY: number = PREDELY.unusualPerDay;
 
 /** Предел партнёра из строки `partners`: своё число, а нет — умолчание. */
 export function predelyOf(r: Partial<PredelyRow> | null | undefined): Predely {

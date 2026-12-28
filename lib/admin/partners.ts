@@ -18,8 +18,6 @@ export type PartnerItem = {
   left: string;
   mail: string;
   lowMail: boolean;
-  /** Суточный потолок приёма, заданный владельцем руками; null — потолка нет (владелец 26.12, TG 6329). */
-  dailyCap: number | null;
   /** Телефон для входа («+7 999 123-45-67») или null; постоянный код — выдан ли; бот — подключил ли человек Телеграм. */
   phone: string | null;
   hasCode: boolean;
@@ -36,7 +34,7 @@ export type PartnerItem = {
 export type InvoiceItem = { id: number; nomer: string; qty: number; unit: number; sum: number; status: "open" | "cancelled"; at: string };
 
 type Raw = {
-  id: string; name: string; mode: "test" | "live"; stopped: boolean; low_mail: boolean; daily_cap: number | null;
+  id: string; name: string; mode: "test" | "live"; stopped: boolean; low_mail: boolean;
   remaining: number; total: number; last_topup: number | null; used14: number; mail_sent_at: string | null;
   rq_qty: number | null; rq_sum: number | null; rq_at: string | null; rq_no: string | null;
   phone: string | null; has_code: boolean; tg_bound: boolean; contract_no: string | null; contract_date: string | null;
@@ -44,7 +42,7 @@ type Raw = {
 
 export async function listPartners(): Promise<PartnerItem[]> {
   const r = await rows<Raw>(sql`
-    select p.id, p.name, p.mode, p.stopped, p.low_mail, p.phone, p.daily_cap, p.contract_no, to_char(p.contract_date, 'YYYY-MM-DD') as contract_date,
+    select p.id, p.name, p.mode, p.stopped, p.low_mail, p.phone, p.contract_no, to_char(p.contract_date, 'YYYY-MM-DD') as contract_date,
       exists (select 1 from partner_staff s where s.partner_id = p.id and s.code_hash is not null and s.active) as has_code,
       (p.phone is not null and exists (select 1 from lk_tg_contacts c where c.phone = p.phone)) as tg_bound,
       coalesce(sum(l.qty), 0)::int as remaining,
@@ -80,7 +78,6 @@ export async function listPartners(): Promise<PartnerItem[]> {
     left: leftLabel(x.remaining, x.used14),
     mail: mailLabel(x.low_mail, x.mail_sent_at),
     lowMail: x.low_mail,
-    dailyCap: x.daily_cap,
     phone: x.phone ? formatPhone(x.phone) : null,
     hasCode: x.has_code,
     tgBound: x.tg_bound,

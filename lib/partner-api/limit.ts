@@ -11,6 +11,7 @@ import PAKETY from "@/lib/partner-api/pakety.json";
 import { unitPrice } from "@/lib/admin/partners-view";
 import { EVENT_ID, planEventsSql, settleSql } from "@/lib/partner-api/settle";
 import { DAY_MS, mskDayStart } from "@/lib/partner-api/daily-cap";
+import { UNUSUAL_PER_DAY } from "@/lib/partner-api/predely";
 import { burnExpired, burnExpiredFor, nextExpiry } from "@/lib/partner-api/srok";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
@@ -157,6 +158,19 @@ export async function unusualSpend(tx: Exec, partnerId: string, jobId: string, c
     select ${EVENT_ID}, ${partnerId}, 'limit.unusual', ${jobId}, jsonb_build_object('usedToday', ${c.used + 1}::int, 'dailyCap', ${c.cap}::int), 'pending'
     where not exists (select 1 from partner_webhook_outbox o where o.partner_id = ${partnerId} and o.type = 'limit.unusual' and o.created_at >= ${c.dayStart.toISOString()})
     on conflict do nothing`);
+}
+
+/** Z152-n2 (директор 28.12, ❓41): «партнёр за сутки принял больше N» — СИГНАЛ директору, не ограничение: приём идёт как шёл (потолка денег нет, владелец 26.12, TG 6329).
+ *  N — `predely.json → unusualPerDay` (100). Строка в журнале «Админ» (`admin_audit_log`, `partner.big_day`) — одна на партнёра и сутки по Москве, плюс строка в журнале службы
+ *  («ТРЕВОГА …»). Зовёт приём сразу после резерва, в той же транзакции; `usedToday` — принято сегодня вместе с этим заданием. Вернуло true — строку записали сейчас. */
+export async function bigDaySignal(tx: Exec, partnerId: string, usedToday: number, dayStart: Date, threshold: number = UNUSUAL_PER_DAY): Promise<boolean> {
+  if (usedToday <= threshold) return false;
+  const r = await q<{ id: string }>(tx, sql`insert into admin_audit_log (action, partner_id, detail)
+    select 'partner.big_day', ${partnerId}, jsonb_build_object('usedToday', ${usedToday}::int, 'threshold', ${threshold}::int)
+    where not exists (select 1 from admin_audit_log a where a.action = 'partner.big_day' and a.partner_id = ${partnerId} and a.at >= ${dayStart.toISOString()})
+    returning id::text`);
+  if (r.length > 0) console.warn(`[partner-api] ТРЕВОГА: партнёр ${partnerId} за сутки (по Москве) принял ${usedToday} планировок, порог ${threshold}; приём не ограничен, это только сигнал`);
+  return r.length > 0;
 }
 
 /** Цена за штуку годна для `price_rub numeric(10, 2)`: больше нуля, в копейках, меньше 10⁸ (приёмка a1 З3). */

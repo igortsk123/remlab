@@ -1,4 +1,4 @@
-import { partnerError, partnerStatus, type PartnerPlanView } from "@/contracts/partner-api";
+import { partnerError, partnerFurniture, partnerStatus, type PartnerPlanView } from "@/contracts/partner-api";
 import { mainOrigin } from "@/lib/http/origin";
 import { papiFail, papiJson, partnerOf } from "@/lib/partner-api/http";
 import { partnerJob } from "@/lib/partner-api/repo";
@@ -20,6 +20,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     id: j.id, externalRef: j.partner_ref, status, error: partnerError(status, j.error_code),
     createdAt: j.created_at, finishedAt: j.finished_at, expiresAt: j.result_expires_at,
     tourUrl: j.tour_live ? `${mainOrigin(req)}/try/${j.id}/tour?quiz=1` : null,
+    furniture: partnerFurniture(status, j.error_code),
   };
   return papiJson(view);
 }

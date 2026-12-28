@@ -9,7 +9,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { type TrialClaimedS1, type TrialFailIn, type TrialHeartbeatIn, type TrialKomnatyPravka } from "@/contracts/trial";
 import { db } from "@/lib/db";
 import { type Lane, laneFilter, laneOrder, lanePick } from "@/lib/partner-api/lane";
-import { NO_FURNITURE, settleIfOn, type SettleEx } from "@/lib/partner-api/settle";
+import { NO_FURNITURE, WITH_FURNITURE, settleIfOn, type SettleEx } from "@/lib/partner-api/settle";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { randomToken } from "@/lib/token";
 import { TRIAL_LEASE_SEC, TRIAL_WAIT_CAP_QUEUE_MIN, trialWaitCapMin } from "@/lib/trial/config";
@@ -117,7 +117,7 @@ export async function acceptResult(
 ): Promise<"ok" | "again" | "lease_lost"> {
   const done = await settling(async (ex) => {
     const r = await exRows<{ id: string }>(ex, sql`update trial_jobs set status = 'done', stage = 'done', stages = ${stagePush("done")},
-        result = ${json}::jsonb, result_hash = ${hash}, result_version = result_version + 1, error_code = ${f.furniture === false ? NO_FURNITURE : null},
+        result = ${json}::jsonb, result_hash = ${hash}, result_version = result_version + 1, error_code = ${f.furniture === false ? NO_FURNITURE : f.furniture === true ? WITH_FURNITURE : null},
         ${spentSet(f.spentUsd)}, ${terminalSet()}
       where ${fence(f)} returning id`);
     if (r.length) await settleIfOn(ex, sql`${f.id}`);   // задание партнёра API — списание резерва: планировка получилась (план partner-api-01 § «Как идёт»)

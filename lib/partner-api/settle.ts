@@ -9,10 +9,14 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { db } from "@/lib/db";
 import { partnerApiOn } from "@/lib/partner-api/switch";
+import { FURNITURE_MARK, NO_FURNITURE_MARK } from "@/contracts/partner-api";
 
 /** Z152 (владелец TG 6329, ❓42): воркер партнёров сдал тур БЕЗ мебели — задание `done` (тур и `plan.ready` партнёр получает), но планировка не списывается: в журнале refund.
  *  Метка — `error_code` у done-задания (его пишет `acceptResult`); сверка в SQL, поэтому догоняющий `settleAll` решает так же, как первый расчёт. */
-export const NO_FURNITURE = "no_furniture";
+export const NO_FURNITURE = NO_FURNITURE_MARK;
+/** Отметка «мебель в туре есть» (Z152-n2): воркер партнёров сдал `furniture: true`. Расчёт её не меняет — списание как раньше; нужна ответу API и `plan.ready`. */
+export const WITH_FURNITURE = FURNITURE_MARK;
+const FURNITURE_JSON = sql`case when j.error_code = ${WITH_FURNITURE} then 'true'::jsonb when j.error_code = ${NO_FURNITURE} then 'false'::jsonb else 'null'::jsonb end`;
 const CHARGED = sql`(j.status = 'done' and j.error_code is distinct from ${NO_FURNITURE})`;
 
 /** `ids` — список номеров (`sql.join`) или подзапрос, дающий номера заданий. */
@@ -38,7 +42,7 @@ const PARTNER_STATUS = sql`case when j.status = 'done' then 'ready' when j.statu
  *  подробности партнёр берёт ручкой `GET /plans/{id}` (закрытый список полей). */
 export const planEventsSql = (ids: SQL): SQL => sql`insert into partner_webhook_outbox (event_id, partner_id, type, job_id, payload)
   select ${EVENT_ID}, l.partner_id, case when j.status = 'done' then 'plan.ready' else 'plan.failed' end, l.job_id,
-    case when j.status = 'done' then jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', ${PARTNER_STATUS})
+    case when j.status = 'done' then jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', ${PARTNER_STATUS}, 'furniture', ${FURNITURE_JSON})
       else jsonb_build_object('planId', l.job_id, 'externalRef', j.partner_ref, 'status', ${PARTNER_STATUS}, 'reason', ${FAIL_REASON}) end
   from partner_limit_ledger l join trial_jobs j on j.id = l.job_id
   where l.job_id in (${ids}) and l.kind in ('charge', 'refund')
