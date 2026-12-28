@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Z172-n18 п.5 · отдельная копия git на cpu1 на КАЖДОЕ задание (план Astra «тяжёлое на Azure» § 2, ~/remlab-logs/T-20261228-azure-prioritet/otvet.md).
+
+Зачем. `azure_z154_cpu.py sinhr` делает общий bundle, общую ссылку и `git checkout -f` в ОДНУ папку `/home/remlab/repo`: два рабочих затирают код друг друга.
+Здесь у каждого задания своя папка `/home/remlab/jobs/<окно>/<job-id>/` — отдельный `git worktree --detach` на одной общей базе `/home/remlab/jobs-baza.git`; `checkout -f` нигде нет.
+
+Что делает `podgotovit` (код, который читает pakardev, ходит на cpu1 по ssh, Azure API не нужен):
+  1. SHA задания (по умолчанию HEAD рабочей копии) и история `origin/main`; сколько истории уже есть на cpu1 (`refs/mirror/main` в базе) — столько в bundle не кладём.
+  2. Bundle с УНИКАЛЬНЫМИ именем файла и ссылкой (`refs/jobs/<окно>/<job-id>/code`, суффикс случайный) — чужой bundle/ссылку перезаписать нельзя.
+  3. Незакоммиченное: `git diff --binary <sha>` (правки, удаления, двоичные) + tar новых файлов; секреты, кеши, `.git`, `.next`, `node_modules`, виртуальные окружения, ссылки, крупные файлы — НЕ едут (названия пропущенного — в ответе, содержимое никогда).
+  4. На cpu1: проверка места (≥ 15 ГБ, как `start_min_free_gb` в dev-disk.json), `git worktree add --detach`, наложение правок; ошибка наложения — копия снимается, следов не остаётся.
+  5. Запись в реестр `/home/remlab/jobs/.reestr/<окно>__<job-id>.json` (когда, SHA, кто) — по нему чистят.
+`ochistit` снимает копию, только если в ней не работает ни один процесс (cwd), и удаляет ссылку и запись реестра. `spisok` — что лежит. `--proba` — только план: ничего не отправляет.
+
+Зависимости на cpu1 (venv, node_modules) — по lock-файлу, отдельно: `/home/remlab/venv-scout`; код тут их не копирует. Результаты назад — отдельно (разрешённые артефакты).
+Секреты и боевые адреса: `.env*`, `*.env`, ключи, `.claude/` не едут; тестовые настройки cpu1 — свои, права 0600.
+Адрес cpu1 — `--adres` / переменная `CPU1_ADRES`; иначе спросит Azure через azure_z154_cpu.adres() (нужен ключ чтения из окружения)."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+KOREN = '/home/remlab'
+BAZA = 'jobs-baza.git'
+JOBS = 'jobs'
+VHOD = 'jobs-in'
+REESTR = 'jobs/.reestr'
+KLYUCH = os.path.expanduser('~/.ssh/remlab_azure')
+MIN_SVOBODNO_GB = 15                      # как start_min_free_gb в tools/scout/rules/dev-disk.json
+MAKS_PRAVOK_MB = 50
+MAKS_FAJL_MB = 10
+MAKS_NOVYH_MB = 50
+IMYA_RX = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$')
+SHA_RX = re.compile(r'^[0-9a-f]{40}$')
+
+# что НЕ едет на cpu1: каталоги — по имени на любом уровне; файлы — по маске имени
+KATALOGI = ('.git', '.next', 'node_modules', '.venv', 'venv', '__pycache__', '.cache', '.pytest_cache', '.claude', 'secrets', '.ruff_cache', '.mypy_cache')
+MASKI = ('.env', '.env.*', '*.env', '*.pem', '*.key', 'id_rsa*', 'id_ed25519*', '*.pyc', '*.token', '.npmrc', '.netrc')
+
+
+class Oshibka(Exception):
+    pass
+
+
+# ── что исключаем ────────────────────────────────────────────────────────────────────────────────────────────────────
+def _maska_v_re(m: str) -> re.Pattern:
+    return re.compile('^' + re.escape(m).replace(r'\*', '.*') + '$')
+
+
+_MASKI_RE = [_maska_v_re(m) for m in MASKI]
+
+
+def isklyuchen(put: str) -> str | None:
+    """Причина, по которой файл не едет на cpu1, или None. `put` — относительный, через «/»."""
+    chasti = [c for c in put.split('/') if c]
+    for c in chasti[:-1]:
+        if c in KATALOGI or c.startswith('venv-'):
+            return 'каталог ' + c
+    imya = chasti[-1] if chasti else ''
+    if imya in KATALOGI:
+        return 'каталог ' + imya
+    if any(r.match(imya) for r in _MASKI_RE):
+        return 'секрет/кеш по имени'
+    return None
+
+
+def pathspec_isklyuchenij() -> list[str]:
+    """Те же правила — для `git diff` (отслеживаемые файлы с секретами в правки не попадают)."""
+    return [f':(exclude,glob)**/{k}/**' for k in KATALOGI] + [f':(exclude,glob)**/{m}' for m in MASKI] + [':(exclude,glob)**/venv-*/**']
+
+
+# ── git ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def _git(papka: str, *a: str, vhod: bytes | None = None, ok=(0,)) -> bytes:
+    r = subprocess.run(['git', '-C', papka, *a], input=vhod, capture_output=True)
+    if r.returncode not in ok:
+        raise Oshibka(f'git {a[0]} не прошёл: ' + r.stderr.decode('utf-8', 'replace').strip()[:200])
+    return r.stdout
+
+
+def _git_kod(papka: str, *a: str) -> int:
+    return subprocess.run(['git', '-C', papka, *a], capture_output=True).returncode
+
+
+def proverit_imya(x: str, chto: str) -> str:
+    if not IMYA_RX.match(x or ''):
+        raise Oshibka(f'{chto}: только буквы, цифры, «.», «_», «-», до 48 знаков, первая — буква или цифра (получено: {x!r})')
+    return x
+
+
+# ── транспорт ────────────────────────────────────────────────────────────────────────────────────────────────────────
+class Ssh:
+    def __init__(self, adres: str, klyuch: str = KLYUCH, polzovatel: str = 'remlab'):
+        self.adres, self.klyuch, self.u = adres, klyuch, polzovatel
+        self.opts = ['-i', klyuch, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10']
+
+    def run(self, cmd: str, timeout: int = 900) -> tuple[int, str]:
+        r = subprocess.run(['ssh', *self.opts, f'{self.u}@{self.adres}', cmd], capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout + r.stderr)
+
+    def put(self, lokalno: str, udalenno: str) -> None:
+        r = subprocess.run(['scp', '-q', *self.opts, lokalno, f'{self.u}@{self.adres}:{udalenno}'], capture_output=True, text=True, timeout=900)
+        if r.returncode != 0:
+            raise Oshibka('не передал файл на cpu1: ' + r.stderr.strip()[:200])
+
+
+def adres_cpu1(yavno: str | None = None) -> str:
+    a = yavno or os.environ.get('CPU1_ADRES')
+    if a:
+        return a
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import azure_z154_cpu as Z       # noqa: PLC0415 — только если адрес не дали: нужен ключ чтения Azure в окружении
+    a = Z.adres()
+    if not a:
+        raise Oshibka('адрес cpu1 не получен (машина остановлена?)')
+    return a
+
+
+# ── пути на cpu1 ─────────────────────────────────────────────────────────────────────────────────────────────────────
+def _p(*chasti: str) -> str:
+    return '/'.join([KOREN, *chasti])
+
+
+def put_zadaniya(okno: str, job: str) -> str:
+    return _p(JOBS, okno, job)
+
+
+def _reestr(okno: str, job: str) -> str:
+    return _p(REESTR, f'{okno}__{job}.json')
+
+
+def _q(x: str) -> str:
+    return shlex.quote(x)
+
+
+def _tmp_koren() -> str | None:
+    """Где собирать bundle/патч: CPU_ZADANIE_TMP, иначе ~/remlab-scratch (на /tmp у pakar квота — bundle всей истории туда не лезет), иначе системная."""
+    for k in (os.environ.get('CPU_ZADANIE_TMP'), os.path.expanduser('~/remlab-scratch')):
+        if k and os.path.isdir(k):
+            return k
+    return None
+
+
+# ── подготовка ───────────────────────────────────────────────────────────────────────────────────────────────────────
+def sobrat_novye(koren: str, tmp: str) -> tuple[str | None, int, dict]:
+    """tar новых (неотслеживаемых и не игнорируемых) файлов. Возврат (путь tar или None, число файлов, {причина: сколько})."""
+    sp = _git(koren, 'ls-files', '--others', '--exclude-standard', '-z').decode('utf-8', 'surrogateescape').split('\0')
+    propusk: dict = {}
+    vzyali, summa = [], 0
+    for rel in (x for x in sp if x):
+        pr = isklyuchen(rel)
+        if pr is None:
+            p = os.path.join(koren, rel)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if os.path.islink(p):
+                pr = 'ссылка'
+            elif not os.path.isfile(p):
+                pr = 'не файл'
+            elif st.st_size > MAKS_FAJL_MB * 1024 * 1024:
+                pr = f'файл больше {MAKS_FAJL_MB} МБ'
+            elif summa + st.st_size > MAKS_NOVYH_MB * 1024 * 1024:
+                pr = f'новых файлов больше {MAKS_NOVYH_MB} МБ'
+            else:
+                summa += st.st_size
+        if pr:
+            propusk[pr] = propusk.get(pr, 0) + 1
+            continue
+        vzyali.append(rel)
+    if not vzyali:
+        return None, 0, propusk
+    tar = os.path.join(tmp, 'novye.tar')
+    with tarfile.open(tar, 'w') as t:
+        for rel in vzyali:
+            t.add(os.path.join(koren, rel), arcname=rel, recursive=False)
+    return tar, len(vzyali), propusk
+
+
+def podgotovit(okno: str, job: str, sha: str | None = None, rabota: str = '.', transport=None, proba: bool = False, kto: str = '') -> dict:
+    proverit_imya(okno, 'окно')
+    proverit_imya(job, 'job-id')
+    koren = _git(rabota, 'rev-parse', '--show-toplevel').decode().strip()
+    sha = _git(koren, 'rev-parse', '--verify', f'{sha or "HEAD"}^{{commit}}').decode().strip()
+    if not SHA_RX.match(sha):
+        raise Oshibka('SHA не разобрался')
+    glav = _git(koren, 'rev-parse', '-q', '--verify', 'refs/remotes/origin/main^{commit}', ok=(0, 1)).decode().strip() or None
+    plan = {'okno': okno, 'job': job, 'sha': sha, 'main': glav, 'put': put_zadaniya(okno, job)}
+    with tempfile.TemporaryDirectory(prefix='cpu-zadanie-', dir=_tmp_koren()) as tmp:
+        # незакоммиченное принадлежит HEAD рабочей копии: на другой SHA его накладывать нельзя (в diff попали бы чужие коммиты)
+        s_pravkami = sha == _git(koren, 'rev-parse', 'HEAD').decode().strip()
+        patch = _git(koren, 'diff', '--binary', sha, '--', '.', *pathspec_isklyuchenij()) if s_pravkami else b''
+        if len(patch) > MAKS_PRAVOK_MB * 1024 * 1024:
+            raise Oshibka(f'правки больше {MAKS_PRAVOK_MB} МБ — закоммитьте или уберите лишнее')
+        tar, n_novyh, propusk = sobrat_novye(koren, tmp) if s_pravkami else (None, 0, {})
+        plan['pravki'] = 'с копии HEAD' if s_pravkami else 'не взяты: SHA не равен HEAD рабочей копии (код чисто по SHA)'
+        plan.update(patch_bajt=len(patch), novyh_failov=n_novyh, propushcheno=propusk)
+        if proba:
+            plan['proba'] = True
+            return plan
+        if transport is None:
+            raise Oshibka('нет транспорта (ssh) — только --proba без него')
+        ud = _p(VHOD, f'{okno}__{job}__{sha[:12]}__{secrets.token_hex(3)}')       # уникальный каталог входа: чужое не перезапишешь
+        try:
+            rc, out = transport.run(
+                f'set -e; B={_q(_p(BAZA))}; [ -d "$B" ] || git init --bare -q "$B"; mkdir -p {_q(_p(JOBS, okno))} {_q(_p(REESTR))} {_q(_p(VHOD))} {_q(ud)}; '
+                f'[ ! -e {_q(put_zadaniya(okno, job))} ] || {{ echo EXISTS; exit 3; }}; '
+                f'free=$(df --output=avail -BG {_q(KOREN)} | tail -1 | tr -dc 0-9); [ "${{free:-0}}" -ge {MIN_SVOBODNO_GB} ] || {{ echo "DISK $free"; exit 4; }}; '
+                f'echo "MIRROR $(git -C "$B" rev-parse -q --verify refs/mirror/main || echo -)"')
+            if rc == 3:
+                raise Oshibka(f'задание {okno}/{job} уже есть на cpu1 — возьмите новый job-id или снимите старое: ochistit')
+            if rc == 4:
+                raise Oshibka('на cpu1 мало места (' + out.strip().splitlines()[-1] + f' ГБ свободно, нужно ≥ {MIN_SVOBODNO_GB}) — копия не сделана')
+            if rc != 0:
+                raise Oshibka('cpu1 не ответила: ' + out.strip()[-200:])
+            zerkalo = next((x.split()[1] for x in out.splitlines() if x.startswith('MIRROR ')), '-')
+            ukaz = f'refs/jobs/{okno}/{job}/{secrets.token_hex(3)}'                  # локальные временные ссылки: уникальные, снимаем в finally
+            refs = {f'{ukaz}/code': sha, **({f'{ukaz}/main': glav} if glav else {})}
+            vyhod_nuzhna = zerkalo == '-' or _git_kod(koren, 'cat-file', '-e', zerkalo + '^{commit}') != 0
+            prer = [] if vyhod_nuzhna else [f'^{zerkalo}']
+            ostalos = int(_git(koren, 'rev-list', '--count', sha, *prer).decode().strip() or 0) + (int(_git(koren, 'rev-list', '--count', glav, *prer).decode().strip() or 0) if glav else 0)
+            bundle = None
+            if ostalos:
+                for r, h in refs.items():
+                    _git(koren, 'update-ref', r, h)
+                try:
+                    bundle = os.path.join(tmp, 'kod.bundle')
+                    _git(koren, 'bundle', 'create', bundle, *refs, *prer)
+                finally:
+                    for r in refs:
+                        _git_kod(koren, 'update-ref', '-d', r)
+                transport.put(bundle, f'{ud}/kod.bundle')
+                plan['bundle_bajt'] = os.path.getsize(bundle)
+            plan['bundle_polnyj'] = bool(bundle) and vyhod_nuzhna
+            if patch:
+                pf = os.path.join(tmp, 'pravki.patch')
+                with open(pf, 'wb') as f:
+                    f.write(patch)
+                transport.put(pf, f'{ud}/pravki.patch')
+            if tar:
+                transport.put(tar, f'{ud}/novye.tar')
+            zapis = os.path.join(tmp, 'reestr.json')
+            with open(zapis, 'w', encoding='utf-8') as f:
+                json.dump({'okno': okno, 'job': job, 'sha': sha, 'put': plan['put'], 'sozdano': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'kto': kto}, f, ensure_ascii=False)
+                f.write('\n')
+            transport.put(zapis, f'{ud}/reestr.json')
+            D, B = _q(plan['put']), _q(_p(BAZA))
+            fetch = ''
+            if bundle:
+                est = {x.split()[1] for x in _git(koren, 'bundle', 'list-heads', bundle).decode().splitlines() if len(x.split()) > 1}
+                specs = [f'{r}:refs/jobs/{okno}/{job}/{r.rsplit("/", 1)[1]}' for r in refs if r in est]
+                fetch = f'git -C {B} fetch -q {_q(ud + "/kod.bundle")} ' + ' '.join(_q(s) for s in specs) + '; '
+            mirror = f'git -C {B} update-ref refs/mirror/main {glav}; ' if glav else ''
+            rc, out = transport.run(f'set -e; {fetch}git -C {B} worktree add -q --detach {D} {sha}; git -C {B} update-ref refs/jobs/{okno}/{job}/code {sha}; {mirror}echo ok')
+            if rc != 0:
+                transport.run(f'rm -rf -- {_q(ud)}')
+                raise Oshibka('копия не создана: ' + out.strip()[-300:])
+            nalozhit = ''
+            if patch:
+                nalozhit += f'git -C {D} apply --binary --whitespace=nowarn {_q(ud + "/pravki.patch")}; '
+            if tar:
+                nalozhit += f'tar -xf {_q(ud + "/novye.tar")} -C {D}; '
+            rc, out = transport.run(f'set -e; {nalozhit}cp {_q(ud + "/reestr.json")} {_q(_reestr(okno, job))}; rm -rf -- {_q(ud)}; echo "HEAD $(git -C {D} rev-parse HEAD)"; echo "IZM $(git -C {D} status --porcelain | wc -l)"')
+            if rc != 0:
+                ochistit(okno, job, transport, _posle_sboya=True)
+                transport.run(f'rm -rf -- {_q(ud)}')
+                raise Oshibka('правки не легли на копию, копия снята: ' + out.strip()[-300:])
+            plan['head'] = next((x.split()[1] for x in out.splitlines() if x.startswith('HEAD ')), None)
+            plan['izmeneno_na_cpu1'] = int(next((x.split()[1] for x in out.splitlines() if x.startswith('IZM ')), '0'))
+            if plan['head'] != sha:
+                raise Oshibka(f'на cpu1 HEAD {plan["head"]} ≠ ожидаемому {sha} — копию не использовать')
+        except BaseException:
+            transport.run(f'rm -rf -- {_q(ud)}')            # сбой на любом шаге: каталог входа не оставляем сиротой
+            raise
+    return plan
+
+
+def ochistit(okno: str, job: str, transport, _posle_sboya: bool = False) -> dict:
+    proverit_imya(okno, 'окно')
+    proverit_imya(job, 'job-id')
+    D, B, R = _q(put_zadaniya(okno, job)), _q(_p(BAZA)), _q(_reestr(okno, job))
+    dp = _q(put_zadaniya(okno, job))
+    reg = '' if _posle_sboya else f'[ -f {R} ] || {{ echo NET_V_REESTRE; exit 3; }}; '
+    zan = '' if _posle_sboya else (f'busy=$(for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || true; case "$c" in {dp}|{dp}/*) echo x;; esac; done | wc -l); '
+                                   '[ "${busy:-0}" = 0 ] || { echo "ZANYATO $busy"; exit 5; }; ')
+    rc, out = transport.run(
+        f'set -e; {reg}{zan}'
+        f'git -C {B} worktree remove --force {D}; '
+        f'for r in $(git -C {B} for-each-ref --format="%(refname)" refs/jobs/{okno}/{job}/); do git -C {B} update-ref -d "$r"; done; '
+        f'rm -f -- {R}; echo ok')
+    if rc == 3:
+        raise Oshibka(f'{okno}/{job} нет в реестре — чужое или уже снято, не трогаю')
+    if rc == 5:
+        raise Oshibka(f'в копии {okno}/{job} работают процессы ({out.strip().splitlines()[-1]}) — не снимаю')
+    if rc != 0 and not _posle_sboya:
+        raise Oshibka('снять не вышло: ' + out.strip()[-300:])
+    return {'okno': okno, 'job': job, 'snyato': rc == 0}
+
+
+def spisok(transport) -> list[dict]:
+    rc, out = transport.run(f'for f in {_q(_p(REESTR))}/*.json; do [ -f "$f" ] && cat "$f"; done; true')
+    itog = []
+    for s in out.splitlines():
+        try:
+            itog.append(json.loads(s))
+        except ValueError:
+            pass
+    return itog
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    sp = ap.add_subparsers(dest='k', required=True)
+    for k in ('podgotovit', 'ochistit', 'spisok'):
+        s = sp.add_parser(k)
+        s.add_argument('--adres')
+        s.add_argument('--json', action='store_true')
+        if k != 'spisok':
+            s.add_argument('--okno', required=True)
+            s.add_argument('--job', required=True)
+    p = sp.choices['podgotovit']
+    p.add_argument('--sha')
+    p.add_argument('--rabota', default='.')
+    p.add_argument('--proba', action='store_true')
+    p.add_argument('--kto', default='')
+    a = ap.parse_args(argv)
+    try:
+        if a.k == 'podgotovit':
+            tr = None if a.proba else Ssh(adres_cpu1(a.adres))
+            res = podgotovit(a.okno, a.job, a.sha, a.rabota, tr, a.proba, a.kto)
+        elif a.k == 'ochistit':
+            res = ochistit(a.okno, a.job, Ssh(adres_cpu1(a.adres)))
+        else:
+            res = spisok(Ssh(adres_cpu1(a.adres)))
+    except Oshibka as e:
+        print('ОШИБКА:', e, file=sys.stderr)
+        return 2
+    print(json.dumps(res, ensure_ascii=False, indent=None if a.json else 1))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

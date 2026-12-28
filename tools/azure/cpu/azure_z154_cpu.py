@@ -358,6 +358,7 @@ def status() -> None:
 
 
 def sinhr(sha: str, papka: str) -> None:
+    print("ВНИМАНИЕ: sinhr кладёт код в ОДНУ общую папку (checkout -f) и затирает чужое. Для заданий рабочих — cpu_zadanie.py podgotovit (своя папка на задание).", file=sys.stderr)
     a = adres()
     if not a:
         S.fail('нет адреса')
