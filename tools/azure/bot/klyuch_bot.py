@@ -66,9 +66,11 @@ KNOPKA_STATUS = '📊 Состояние'
 KNOPKA_STOP = '⛔ Остановить всё'
 KNOPKA_POMOSHCH = 'ℹ️ Помощь'
 PULS_FILE = os.environ.get('GUARD_PULS', '/var/lib/remlab-guard/puls.json')          # пульс сторожа (его пишет remlab_guard.py --puls)
-# файл порогов: общий со сторожем и контроллером (оба только читают); пишет ТОЛЬКО бот по кнопке «✅ Подтвердить» владельца — поэтому папка
-# `/etc/remlab-guard-porogi` принадлежит remlab-guard (755, файл 644): директор, рабочие и контроллер его не меняют (владелец TG 4440)
-POROGI_FILE = os.environ.get('GUARD_POROGI', '/etc/remlab-guard-porogi/porogi.json')
+# файл порогов: ОДИН путь на всех — `/etc/remlab-guard.d/porogi.json` (его читают сторож, контроллер, ворота GPT, сводка и бот; Z181, директор 28.12:
+# два разных файла дали «из 30» и cpu 600 против 800). Пишет ТОЛЬКО бот по кнопке «✅ Подтвердить» владельца: на машине этот путь — ссылка на файл
+# в папке бота (папка принадлежит remlab-guard, 755/644: директор, рабочие и контроллер её не меняют, владелец TG 4440); запись идёт в файл
+# по ссылке (`os.path.realpath`), сама ссылка остаётся. Ссылки нет (обычный файл в папке root) — запись упадёт с понятным отказом, не разведёт два файла.
+POROGI_FILE = os.environ.get('GUARD_POROGI', '/etc/remlab-guard.d/porogi.json')
 POROGI_ZHURNAL = os.environ.get('GUARD_POROGI_LOG', '/var/lib/remlab-guard/porogi-pravki.log')  # кто что менял: «было → стало» (JSON по строке)
 OUTBOX = os.environ.get('GUARD_OUTBOX', '/var/log/remlab-guard/outbox')               # тревоги сторожа владельцу: по файлу JSON {ts, tekst}
 MASTER_ZHIVET_S = 900     # мастер ввода данных: 15 минут молчания — начать заново
@@ -1168,6 +1170,7 @@ def pokazat_chislo(x) -> str:
 def zapisat_porogi(path: str, p: dict) -> None:
     """Файл порогов — атомарно: временный файл в той же папке → fsync → os.replace → fsync папки. Права 644: читают сторож и контроллер."""
     tekst = json.dumps(p, ensure_ascii=False, sort_keys=True)
+    path = os.path.realpath(path)        # путь порогов — ссылка на файл в папке бота: пишем в файл, ссылка цела (Z181)
     tmp = path + '.tmp'
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     try:
