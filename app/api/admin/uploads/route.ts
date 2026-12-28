@@ -4,12 +4,15 @@
 import { isAdminRequest } from "@/lib/admin/session";
 import { listUploads } from "@/lib/admin/uploads";
 import { parseQuery } from "@/lib/admin/uploads-view";
+import { guard } from "@/lib/ratelimit/http";
 import { NO_STORE, notFound, serverError } from "@/lib/admin/http";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
   if (!(await isAdminRequest(req))) return notFound();
+  const limited = await guard(req, "admin");
+  if (limited) return limited;
   try {
     return Response.json(await listUploads(parseQuery(new URL(req.url).searchParams)), { headers: NO_STORE });
   } catch {

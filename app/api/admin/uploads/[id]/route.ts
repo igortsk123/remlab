@@ -2,6 +2,7 @@
 // Ключа агента в ответе нет: он — только по кнопке (`…/link`).
 
 import { adminActorOfRequest, isAdminRequest } from "@/lib/admin/session";
+import { guard } from "@/lib/ratelimit/http";
 import { NO_STORE, notFound, serverError } from "@/lib/admin/http";
 import { getCard } from "@/lib/admin/card";
 import { publicOrigin } from "@/lib/http/origin";
@@ -11,6 +12,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   if (!(await isAdminRequest(req))) return notFound();
+  const limited = await guard(req, "admin");
+  if (limited) return limited;
   const { id } = await ctx.params;
   try {
     const c = await getCard(id, publicOrigin(req), seenOf(req.headers), adminActorOfRequest(req));

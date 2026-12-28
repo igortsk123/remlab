@@ -3,6 +3,7 @@
 // `{ action: "adjust", qty, reason }` — «Корректировка». Только владелец, вошедший в «Админ»; иначе «нет такой» (404).
 
 import { adminActorOfRequest, isAdminRequest } from "@/lib/admin/session";
+import { guard } from "@/lib/ratelimit/http";
 import { foreignOrigin } from "@/lib/http/origin";
 import { NO_STORE, notFound, readJson, serverError } from "@/lib/admin/http";
 import { addAdjust, markPaid, summaryOf } from "@/lib/admin/nachisleniya";
@@ -16,6 +17,8 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(req: Request, { params }: Ctx): Promise<Response> {
   if (!(await isAdminRequest(req))) return notFound();
+  const limited = await guard(req, new URL(req.url).searchParams.get("format") === "csv" ? "adminExport" : "admin");
+  if (limited) return limited;
   const id = (await params).id;
   try {
     const sum = await summaryOf(id);

@@ -48,6 +48,14 @@ export const planEventsSql = (ids: SQL): SQL => sql`insert into partner_webhook_
   where l.job_id in (${ids}) and l.kind in ('charge', 'refund')
   on conflict do nothing`;
 
+/** Код ошибки для журнала вместо её текста (у ошибок базы — SQLSTATE `code`, иначе имя). */
+export const errTag = (e: unknown): string => {
+  const o = (e && typeof e === "object" ? e : {}) as { code?: unknown; name?: unknown };
+  const code = typeof o.code === "string" && /^[A-Za-z0-9_]{1,12}$/.test(o.code) ? o.code : "";
+  const name = typeof o.name === "string" && /^[A-Za-z0-9_]{1,40}$/.test(o.name) ? o.name : "Error";
+  return code ? `${code} ${name}` : name;
+};
+
 /** База или открытая транзакция смены статуса: у обеих есть `transaction` (у транзакции — точка сохранения). */
 export type SettleEx = Pick<ReturnType<typeof db>, "execute" | "transaction">;
 
@@ -64,7 +72,7 @@ export async function settleIfOn(ex: SettleEx, ids: SQL): Promise<boolean> {
     });
     return true;
   } catch (e) {
-    console.error(`[partner-api] расчёт генерации не записан, догонит таймер: ${e instanceof Error ? e.message : String(e)}`.slice(0, 500));
+    console.error(`[partner-api] расчёт генерации не записан, догонит таймер (${errTag(e)})`);   // код ошибки, не текст базы: в нём бывают куски запроса (Z130 №11)
     return false;
   }
 }

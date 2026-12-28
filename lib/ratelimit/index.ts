@@ -5,6 +5,7 @@
 
 import { counterStore, type CounterStore } from "@/lib/ratelimit/store";
 import { TRIAL_UPLOAD_LIMITS } from "@/lib/trial/upload-limits";
+import ADMIN_LIMITS from "@/lib/admin/porogi.json";
 
 export type Rule = { key: string; limit: number; windowSec: number };
 export type LimitResult =
@@ -57,7 +58,9 @@ export const PRESETS = {
   partnerProba: (partnerId: string) => ({ paid: false, rules: [{ key: `partner-api:proba:${partnerId}`, limit: 60, windowSec: 3600 }] }),
   partnerPing: (partnerId: string) => ({ paid: false, rules: [{ key: `partner-api:ping:${partnerId}`, limit: 10, windowSec: 3600 }] }),
   // админ: все загрузки и ссылка агента (T-20261223-admin-klyuchi; договор с ЛК — 60 в минуту)
-  admin: (ip: string) => ({ paid: false, rules: [{ key: `admin:ip:${ip}`, limit: 60, windowSec: 60 }] }),
+  admin: (ip: string) => ({ paid: false, rules: [{ key: `admin:ip:${ip}`, limit: ADMIN_LIMITS.listPerMin, windowSec: 60 }] }),
+  // Выгрузки «Админ» в Excel/CSV (Z130 №9): тяжёлые запросы к базе — свой тесный потолок, число в `lib/admin/porogi.json`.
+  adminExport: (ip: string) => ({ paid: false, rules: [{ key: `admin-export:ip:${ip}`, limit: ADMIN_LIMITS.exportPer10Min, windowSec: 600 }] }),
   // Проба для агентов (agent-trial-01): загрузка плана — платный VLM на DEV, поэтому при сбое лимитера закрыто.
   // Суточный потолок на весь сайт (TRIAL_DAILY_CAP, 300) считается по созданным заданиям под замком в
   // `lib/trial/repo-create.ts` — счётчик здесь съедал бы потолок отказами (полная очередь, битый файл).
