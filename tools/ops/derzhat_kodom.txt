@@ -1,6 +1,8 @@
 # Пути ~/remlab-logs, которые читает код (tools/, .github, хуки git, systemd --user, crontab). Чистка и удаление по списку их НЕ трогают.
 # Формат: путь от ~/remlab-logs <TAB> кто читает (до 3 файлов). Строка «-путь» — осознанно НЕ вход (код туда пишет или упоминает) и причина.
 # Новый путь в коде → строка сюда (тест test_derzhat_kodom.py краснеет, пока путь не внесён). Появился 28.12 после уборки 27.12 (Z167-n45).
+T-20261228-azure-prioritet	tools/azure/cpu/cpu_zadanie.py
+T-20261228-z172	tools/azure/cpu/cpu_porty.py
 -heavy-slot-otkazy.log	код только пишет отказы ворот (pakardev_vorota.py, azure_run.py), не читает
 -push-na-cpu1.sh	в pakardev_vorota.py — лишь подсказка в тексте отказа, не вход
 pamyat-storozh	tools/ops/pamyat-storozh.service
