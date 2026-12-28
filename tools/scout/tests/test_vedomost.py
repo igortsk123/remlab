@@ -75,3 +75,11 @@ def test_только_чтение_и_версия_оценки_фото_та_ж
     assert 'subprocess' not in body and 'requests' not in body and 'urllib' not in body          # платных и сетевых вызовов нет
     pre = (HERE.parent / 'salad' / 'preprocess.py').read_text(encoding='utf-8')
     assert re.search(rf"^ASSESSOR_VERSION = '{V.ASSESSOR_VERSION}'", pre, re.M)
+
+
+def test_воронка_считает_принятые_модели_по_настоящим_статусам():
+    """В asset_revisions нет статуса accepted (есть generated / owner_reject / failed / flat_shape / superseded, замер devdb 28.12):
+    строка воронки «мешей принято» с одним accepted всегда была 0. Считаем как asset_coverage и catalog_items — accepted и generated."""
+    f = (HERE.parent / 'pipeline_funnel.py').read_text(encoding='utf-8')
+    m = re.search(r"asset_revisions where status\s*(=|in)\s*([^\"]+)\"", f)
+    assert m and m.group(1) == 'in' and "'generated'" in m.group(2) and "'accepted'" in m.group(2), m and m.group(0)

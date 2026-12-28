@@ -85,8 +85,8 @@ def main() -> None:
     jobs = n("select count(*) from mesh_jobs where status in ('queued','submitted','running')")
     stage('6  ГЕНЕРАЦИЯ: дневная партия', jobs, None, 'планировщик, предел '
           + os.environ.get('MESH_DAILY_BATCH', '10'))
-    accepted = n("select count(distinct sku) from asset_revisions where status='accepted'")
-    stage('   мешей принято', accepted)
+    accepted = n("select count(distinct sku) from asset_revisions where status in ('accepted','generated')")
+    stage('   мешей принято', accepted, None, 'accepted+generated, как asset_coverage; отбраковка человеком не в счёте')
     sets = json.load(open(os.path.join(HERE, 'sets3.json')))
     stage('7  СЕТЫ: комплектов', len(sets))
     try:
