@@ -20,6 +20,8 @@ WF = ROOT / ".github" / "workflows"
 BEZOPASNYE_SOBYTIYA = {"push", "workflow_dispatch"}          # на них свой раннер разрешён
 RAZRESHENNYE_VETKI = {"main", "test"}                      # Z172-n5: ветки origin, куда пишут только участники с правом записи (форки в них не пушат); без масок `**`/`*`
 RAZRESHENNYE_METKI = {"self-hosted", "linux", "x64", "azure-spot", "azure-regular"}
+# Z172-n3 (план Astra, шаг 7): к main добавляется ветка `test` — «принято технически», в неё, как и в main, пушит только владелец репозитория/очередь директора (защита веток — у директора);
+# любые другие ветки, шаблоны (`*`, `feature/**`) и порядок/состав иначе — по-прежнему нарушение.
 # выражение runs-on: contains(fromJSON('[...]'), github.event_name) && <свой раннер> || '<раннер GitHub>'
 RX_STRAZH = re.compile(r"^\$\{\{\s*contains\(fromJSON\('(?P<spisok>\[[^']*\])'\),\s*github\.event_name\)\s*&&\s*(?P<svoj>.+?)\s*\|\|\s*'(?P<github>[A-Za-z0-9._-]+)'\s*\}\}$", re.S)
 
@@ -157,6 +159,16 @@ def test_a_pull_request_target_i_forki_svoih_ranerov_ne_imeyut():
 def test_a_ci_yml_push_tolko_main():
     sob = _sobytiya(_yaml(WF / "ci.yml"))
     assert sob["push"]["branches"] == ["main", "test"], "push вне main/test запустил бы job на своём раннере с чужой ветки (Z172-n5: test — ветка стенда)"
+
+
+@pytest.mark.parametrize("vetki, ozhid", [
+    (["main"], None), (["main", "test"], None), (["test"], None),
+    (["main", "test", "x"], "вне main/test"), (["*"], "вне main/test"), (["**"], "вне main/test"),
+    (["main", "feature/**"], "вне main/test"), (None, "вне main/test"),
+])
+def test_a_vetki_push_main_i_test_i_nichego_bolshe(vetki, ozhid):
+    r = _proverit_runs_on("self-hosted", {"push"}, vetki)
+    assert (r is None) if ozhid is None else (r is not None and ozhid in r), r
 
 
 @pytest.mark.parametrize("vyrazhenie, ozhid", [

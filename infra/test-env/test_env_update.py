@@ -61,8 +61,25 @@ def v_okne(now: datetime | None = None) -> bool:
     return WINDOW[0] <= t < WINDOW[1]
 
 
+VETKI = ("main", "test")
+
+
+def vetka(env_dir: Path | None = None) -> str:
+    """Z172-n3 (шаг 7 плана Astra): ветка, из которой стенд берёт выпуски. По умолчанию `main` — как было.
+    Переключатель (делает директор отдельно, когда ветка `test` и защита готовы): переменная `TEST_ENV_BRANCH` или файл `<env_dir>/vetka` (одно слово).
+    Что-то иное, чем main/test (опечатка, пустой файл), — `main`: сбой переключателя не должен посадить стенд на чужую ветку."""
+    v = os.environ.get("TEST_ENV_BRANCH", "").strip()
+    if not v and env_dir is not None:
+        try:
+            v = (Path(env_dir) / "vetka").read_text().strip()
+        except OSError:
+            v = ""
+    v = v or VETKA                                  # нет ни переменной, ни файла — VETKA модуля (она сама читает TEST_ENV_BRANCH при импорте)
+    return v if v in VETKI else "main"
+
+
 def vybrat_vypusk(runs: list[dict], primenen: str | None, vperedi, vetka: str | None = None) -> dict | None:
-    """Последний успешный `ci.yml` main (push), строго впереди применённого. None — обновлять нечего.
+    """Последний успешный `ci.yml` ветки стенда (по умолчанию VETKA = main; push), строго впереди применённого. None — обновлять нечего.
     `vperedi(base, head)` → True, если head строго впереди base по порядку коммитов (GitHub compare: status == ahead)."""
     ok = [r for r in runs if r.get("conclusion") == "success" and r.get("status", "completed") == "completed"
           and r.get("event") == "push" and r.get("head_branch") == (vetka or VETKA) and SHA_RE.fullmatch(r.get("head_sha", ""))]
@@ -89,8 +106,10 @@ def digest_i_platformy(raw: bytes) -> tuple[str, list[str]]:
     return d, plats
 
 
-def razbor_zdorovya(telo: str, ozhid_sha: str) -> dict[str, tuple[bool, str]]:
-    """Три отдельные проверки А7: `ok`, точная версия, `checks.showcase`."""
+def razbor_zdorovya(telo: str, ozhid_sha: str, ravnaya=None) -> dict[str, tuple[bool, str]]:
+    """Три отдельные проверки А7: `ok`, точная версия, `checks.showcase`.
+    `ravnaya(ver)` → True — версия НЕ равна SHA выпуска, но образ тот же (Z172-n3: выпуск «только доки» получил образ предка без пересборки, APP_VERSION = SHA предка;
+    решает `Obnovlenie.versiya_ravna_obrazu` по тому же белому списку, что и CI). Без неё — строго `версия == SHA`, как было."""
     try:
         h = json.loads(telo)
     except Exception:
@@ -98,9 +117,11 @@ def razbor_zdorovya(telo: str, ozhid_sha: str) -> dict[str, tuple[bool, str]]:
     ok = h.get("ok") is True
     ver = str(h.get("version", ""))
     show = (h.get("checks") or {}).get("showcase")
+    tochno = ver == ozhid_sha
+    predok = (not tochno) and bool(SHA_RE.fullmatch(ver)) and ravnaya is not None and bool(ravnaya(ver))
     return {
         "health": (ok, "ok" if ok else f"ok={h.get('ok')}"),
-        "versiya": (ver == ozhid_sha, f"версия {ver[:12] or 'нет'}" + ("" if ver == ozhid_sha else f", ждали {ozhid_sha[:12]}")),
+        "versiya": (tochno or predok, f"версия {ver[:12] or 'нет'}" + ("" if tochno else f" (образ предка: между {ver[:12]} и {ozhid_sha[:12]} только доки)" if predok else f", ждали {ozhid_sha[:12]}")),
         "vitrina": (show == "ok", f"showcase={show}"),
     }
 
@@ -113,6 +134,8 @@ class Obnovlenie:
         self.sreda = sreda
         self.state_dir = env_dir / "state"
         self.now = now or (lambda: datetime.now(tz=LONDON))
+        self.vetka = vetka(env_dir)
+        self.relizy: dict[str, Path] = {}      # sha выпуска → распаковка (для versiya_ravna_obrazu)
 
     # --- ввод-вывод (подменяется в тестах) ---
     def http_json(self, url: str):
@@ -139,7 +162,7 @@ class Obnovlenie:
 
     # --- шаги ---
     def spisok_zapuskov(self) -> list[dict]:
-        j = self.http_json(f"https://api.github.com/repos/{REPO}/actions/workflows/{WORKFLOW}/runs?branch={VETKA}&event=push&status=success&per_page=30")
+        j = self.http_json(f"https://api.github.com/repos/{REPO}/actions/workflows/{WORKFLOW}/runs?branch={self.vetka}&event=push&status=success&per_page=30")
         return j.get("workflow_runs", [])
 
     def vperedi(self, base: str, head: str) -> bool:
@@ -188,7 +211,7 @@ class Obnovlenie:
             r = self.sh(["git", "clone", "--bare", "--quiet", f"https://github.com/{REPO}.git", str(mirror)], timeout=300)
             if r.returncode:
                 raise RuntimeError("зеркало репозитория не склонировалось")
-        self.sh(["git", "--git-dir", str(mirror), "fetch", "--quiet", "origin", f"+refs/heads/{VETKA}:refs/heads/{VETKA}"], timeout=300)
+        self.sh(["git", "--git-dir", str(mirror), "fetch", "--quiet", "origin", f"+refs/heads/{self.vetka}:refs/heads/{self.vetka}"], timeout=300)
         dst.mkdir(parents=True, exist_ok=True)
         a = self.sh(["git", "--git-dir", str(mirror), "archive", sha, "db/init", "tools/apply-db-init.sh", "caddy/Caddyfile.rem-lab", "infra/test-env"])
         if a.returncode:
@@ -200,7 +223,23 @@ class Obnovlenie:
         b = self.sh(["git", "--git-dir", str(mirror), "archive", sha, *G1.FAJLY_BRAUZERA])
         if b.returncode == 0:
             self.sh(["tar", "-x", "-C", str(dst)], inp=b.stdout)
+        # Z172-n3: решение «образ предка» (только доки) — тем же скриптом, что в CI; в старых выпусках его нет (тогда строго версия == SHA)
+        n = self.sh(["git", "--git-dir", str(mirror), "archive", sha, "tools/ops/deploy-need.sh"])
+        if n.returncode == 0:
+            self.sh(["tar", "-x", "-C", str(dst)], inp=n.stdout)
+        self.relizy[sha] = dst
         return dst
+
+    def versiya_ravna_obrazu(self, sha: str, ver: str) -> bool:
+        """Z172-n3: стенд поднят на образе выпуска `sha`, а /api/health показывает версию `ver` ≠ sha. Это норма, только если от `ver` до `sha` менялись одни доки/память
+        (`deploy-need.sh --obraz ver sha` → reuse по белому списку путей, тот же, что у CI, когда он дал выпуску образ предка). Любое сомнение — False (версия красная)."""
+        rel = self.relizy.get(sha) or (self.env_dir / "release" / sha)
+        skript = rel / "tools/ops/deploy-need.sh"
+        mirror = self.env_dir / "repo.git"
+        if not (skript.exists() and mirror.exists() and SHA_RE.fullmatch(ver)):
+            return False
+        r = self.sh(["bash", str(skript), "--obraz", ver, sha], env={"GIT_DIR": str(mirror), "GITHUB_OUTPUT": "", "GITHUB_STEP_SUMMARY": ""}, timeout=120)
+        return r.returncode == 0 and r.stdout.decode().strip() == "mode=reuse"
 
     def primenit_vypusk(self, rel: Path, sha: str, image: str):
         """Caddyfile выпуска → стенд; db-init → каталог начальной схемы и живая база; новый digest → app."""
@@ -231,7 +270,7 @@ class Obnovlenie:
     def proverit(self, sha: str, popytki: int = 30, pauza: float = 6.0) -> dict[str, tuple[bool, str]]:
         res = {}
         for _ in range(popytki):
-            res = razbor_zdorovya(self.zdorove(), sha)
+            res = razbor_zdorovya(self.zdorove(), sha, lambda ver: self.versiya_ravna_obrazu(sha, ver))
             if all(ok for ok, _ in res.values()):
                 return res
             self.spit(pauza)
@@ -269,7 +308,7 @@ class Obnovlenie:
             if ck.returncode:
                 return "диск стенда не смонтирован — ничего не делаю"
             st = self.prochitat_sostoyanie()
-            vyp = vybrat_vypusk(self.spisok_zapuskov(), st.get("sha"), self.vperedi)
+            vyp = vybrat_vypusk(self.spisok_zapuskov(), st.get("sha"), self.vperedi, self.vetka)
             if vyp is None:
                 return "обновлять нечего: новее применённого зелёного выпуска нет"
             sha = vyp["head_sha"]

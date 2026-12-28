@@ -488,7 +488,7 @@ shag python3 tools/ops/photo-speed.py --selftest
 shag python3 tools/scout/tests/test_priced_3d_guard.py
 shag set +e; python tools/scout/tests/test_mesh_photo.py > mp.log 2>&1; rc=$?; cat mp.log
 shag Декодер gltfpack собирается и запускается на arm64
-shag Нужна ли выкладка
+shag Что с образом для теста
 shag Общий манифест <SHA> из <SHA>-arm64 и <SHA>-amd64 (обе обязательны)
 shag Повторное применение (прод делает это на каждом деплое)
 shag Сборка нужна?

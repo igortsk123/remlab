@@ -1462,8 +1462,9 @@ def test_g1_fajly_brauzera_v_vypuske(tmp_path):
     (f.env_dir / "repo.git").mkdir(parents=True, exist_ok=True)
     U.Obnovlenie.razlozhit_vypusk(f, SHA2)
     arh = [c for c in calls if "archive" in c]
-    assert len(arh) == 2 and arh[1][-len(U.G1.FAJLY_BRAUZERA):] == list(U.G1.FAJLY_BRAUZERA) and "infra/test-env" in arh[0]
-    assert len([c for c in calls if c[0] == "tar"]) == 2, "файлы браузера распакованы в выпуск"
+    assert len(arh) == 3 and arh[1][-len(U.G1.FAJLY_BRAUZERA):] == list(U.G1.FAJLY_BRAUZERA) and "infra/test-env" in arh[0]
+    assert arh[2][-1] == "tools/ops/deploy-need.sh", "Z172-n3: решение «образ предка» — тем же скриптом, что в CI (отдельным архивом: в старых выпусках его нет)"
+    assert len([c for c in calls if c[0] == "tar"]) == 3, "файлы выпуска, браузера и deploy-need.sh распакованы в выпуск"
 
 
 

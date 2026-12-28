@@ -1135,39 +1135,51 @@ jobs:
     # сбой образа кадров CI не краснит (как в Deploy — `continue-on-error`): Deploy соберёт его сам или оставит закреплённый.
     # Z101 А2: образ сайта — ОДИН мультиархитектурный (arm64 для прода + amd64 для тестового стенда на pakardev). Эта job собирает arm64 под тегом `<SHA>-arm64`,
     # job `image-amd64` — amd64 под `<SHA>-amd64` (оба нативно, без QEMU), job `image-manifest` склеивает их в общий манифест под тегом = SHA: прод и тест берут ОДИН digest.
-    if: ${{ github.event_name == 'push' && contains(fromJSON('["refs/heads/main","refs/heads/test"]'), github.ref) }}
+    # Z172-n3 (шаг 7–8 плана Astra): job идёт на push в main И в test (ветка test — за переключателем, см. infra/test-env/README.md). Образ для ТЕСТА собирается ВСЕГДА, независимо от
+    # состояния прода (раньше «выкладка не нужна» по сравнению с версией на проде оставляла коммит без образа, и стенд отказывал «образа нет»); решение о проде — отдельно (бот ворот, deploy.yml).
+    # Единственное исключение — от предыдущей вершины ветки (`github.event.before`) менялись только доки/память (белый список deploy-need.sh): тогда образ ПРЕДКА получает тег этого SHA
+    # (`tools/ops/obraz-predka.sh --sozdat`, пересборки нет, обе платформы проверены); нет образа предка или он неполный — сборка как обычно.
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test') }}
     runs-on: ubuntu-24.04-arm   # нативный arm64 (репо публичный — бесплатно): без QEMU, как в Deploy
     outputs:
-      ready: ${{ steps.gate.outputs.ready }}
+      ready: ${{ steps.gate.outputs.ready }}   # true = образ СОБИРАЕТСЯ этим прогоном (нужны image-amd64 и image-manifest); false = взят образ предка
     permissions:
       contents: read
       packages: write
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/remlab-app
       TARGET_SHA: ${{ github.sha }}
+      BEFORE_SHA: ${{ github.event.before }}
     steps:
       - uses: actions/checkout@v4
-      - name: Нужна ли выкладка
+      - name: Что с образом для теста
         id: need
         continue-on-error: true
-        run: bash tools/ops/deploy-need.sh --sborka "$TARGET_SHA"
-      - name: Сборка нужна?
-        id: gate
-        run: |
-          if [ "${{ steps.need.outputs.deploy }}" = "false" ]; then
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "выкладка не нужна — образы не собираем (причина — в шаге «Нужна ли выкладка»)"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.gate.outputs.ready == 'true'
-        uses: docker/setup-buildx-action@v3
-      - if: steps.gate.outputs.ready == 'true'
-        uses: docker/login-action@v3
+        run: bash tools/ops/deploy-need.sh --obraz "$BEFORE_SHA" "$TARGET_SHA"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Образ предка вместо сборки (только доки)
+        id: reuse
+        if: steps.need.outputs.mode == 'reuse'
+        continue-on-error: true
+        run: |
+          bash tools/ops/obraz-predka.sh "$IMAGE" "$BEFORE_SHA" "$TARGET_SHA" --sozdat
+          # образ кадров — тем же способом, мягко (нет образа предка — Deploy его соберёт или оставит закреплённый)
+          D="ghcr.io/${{ github.repository_owner }}/remlab-draft"
+          docker buildx imagetools create -t "${D}:${TARGET_SHA}" "${D}:${BEFORE_SHA}" > /dev/null 2>&1 || echo "::notice::образа кадров предка нет — не копируем"
+      - name: Сборка нужна?
+        id: gate
+        run: |
+          if [ "${{ steps.reuse.outcome }}" = "success" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "только доки/память — образ предка получил тег ${TARGET_SHA:0:12}, сборки нет (причина — в шаге «Что с образом для теста»)"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Сборка+push образа сайта (arm64, кэш слоёв; тег <SHA>-arm64, общий тег <SHA> ставит image-manifest)
         if: steps.gate.outputs.ready == 'true'
         uses: docker/build-push-action@v6
@@ -1202,7 +1214,8 @@ jobs:
     # Z172-n1 (план Astra, шаг 6): job БЛОКИРУЮЩАЯ — без `continue-on-error`. Раньше упавший amd64 CI не краснил, и «зелёный» выпуск не доезжал до стенда (в манифесте нет linux/amd64);
     # теперь выпуск приложения зелёный, только если собраны ОБЕ архитектуры и общий манифест (image-manifest). Сборка для теста от прода не зависит (Z172-n5, `deploy-need.sh --sborka`): образ есть у КАЖДОГО зелёного выпуска main/test.
     # Сторож — tools/ops/tests/test_ci_image_multiarch.py.
-    if: ${{ github.event_name == 'push' && contains(fromJSON('["refs/heads/main","refs/heads/test"]'), github.ref) }}
+    # Z172-n3: то же решение, что у job `image` (тот же `deploy-need.sh --obraz` и `obraz-predka.sh` без --sozdat — тег предка ставит job `image`): доки/память и образ предка полный — amd64 не собираем.
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1210,29 +1223,33 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/remlab-app
       TARGET_SHA: ${{ github.sha }}
+      BEFORE_SHA: ${{ github.event.before }}
     steps:
       - uses: actions/checkout@v4
-      - name: Нужна ли выкладка
+      - name: Что с образом для теста
         id: need
         continue-on-error: true
-        run: bash tools/ops/deploy-need.sh --sborka "$TARGET_SHA"
-      - name: Сборка нужна?
-        id: gate
-        run: |
-          if [ "${{ steps.need.outputs.deploy }}" = "false" ]; then
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "выкладка не нужна — образ amd64 не собираем"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.gate.outputs.ready == 'true'
-        uses: docker/setup-buildx-action@v3
-      - if: steps.gate.outputs.ready == 'true'
-        uses: docker/login-action@v3
+        run: bash tools/ops/deploy-need.sh --obraz "$BEFORE_SHA" "$TARGET_SHA"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Образ предка годится вместо сборки (только доки)
+        id: reuse
+        if: steps.need.outputs.mode == 'reuse'
+        continue-on-error: true
+        run: bash tools/ops/obraz-predka.sh "$IMAGE" "$BEFORE_SHA" "$TARGET_SHA"
+      - name: Сборка нужна?
+        id: gate
+        run: |
+          if [ "${{ steps.reuse.outcome }}" = "success" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "только доки/память, образ предка полный — образ amd64 не собираем"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Сборка+push образа сайта (amd64, кэш слоёв; тег <SHA>-amd64)
         if: steps.gate.outputs.ready == 'true'
         uses: docker/build-push-action@v6

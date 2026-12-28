@@ -150,7 +150,7 @@ def v_origin_main(wt, sha, run=subprocess.run):
     try:
         if run(['git', '-C', wt, 'fetch', '-q', 'origin'], capture_output=True, text=True, timeout=300).returncode != 0:
             return None
-        return run(['git', '-C', wt, 'merge-base', '--is-ancestor', sha, _vetka.origin()], capture_output=True, text=True, timeout=60).returncode == 0
+        return run(['git', '-C', wt, 'merge-base', '--is-ancestor', sha, f'origin/{vetka()}'], capture_output=True, text=True, timeout=60).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -250,17 +250,38 @@ class Ochered:
 
 # ── ход очереди ──
 
+VETKI = ('main', 'test')
+VETKA_FAJL = '~/.local/state/remlab/push-vetka'
+
+
+def vetka(env=None, fajl=VETKA_FAJL):
+    """Z172-n3 (шаг 7 плана Astra): ветка, в которую встают пуши очереди. По умолчанию `main` — как было.
+    Переключатель (делает директор отдельно): переменная `REMLAB_PUSH_VETKA` или файл `~/.local/state/remlab/push-vetka` (одно слово).
+    Любое значение, кроме main/test, — `main`: опечатка не должна увести пуши в чужую ветку. Сам push-direktora.sh получает ветку той же переменной."""
+    e = os.environ if env is None else env
+    v = (e.get('REMLAB_PUSH_VETKA') or e.get('REMLAB_VETKA') or '').strip()          # REMLAB_VETKA — имя из Z172-n5, то же значение
+    if not v:
+        try:
+            with open(os.path.expanduser(fajl), encoding='utf-8') as f:
+                v = f.read().strip()
+        except OSError:
+            v = ''
+    return v if v in VETKI else 'main'
+
+
 def ci_po_umolchaniyu(run=subprocess.run):
-    """'zelenyj' | 'krasnyj' | 'neizvestno' — по tools/ops/ci-status.sh (код 0 зелёный, 1 красный, 2 API не ответил)."""
-    r = run(['bash', os.path.join(os.path.expanduser(REPO), 'tools/ops/ci-status.sh')], capture_output=True, text=True, timeout=120)
+    """'zelenyj' | 'krasnyj' | 'neizvestno' — по tools/ops/ci-status.sh (код 0 зелёный, 1 красный, 2 API не ответил); `--branch` — только при ветке test (main — вызов как раньше)."""
+    b = vetka()
+    cmd = ['bash', os.path.join(os.path.expanduser(REPO), 'tools/ops/ci-status.sh')] + ([] if b == 'main' else ['--branch', b])
+    r = run(cmd, capture_output=True, text=True, timeout=120)
     return {0: 'zelenyj', 1: 'krasnyj'}.get(r.returncode, 'neizvestno')
 
 
 def rebase_po_umolchaniyu(wt, run=subprocess.run):
-    """→ True — ровно на origin/main; False — конфликт (rebase отменён, копия как была)."""
+    """→ True — ровно на origin/<ветка очереди> (main, пока директор не переключил на test); False — конфликт (rebase отменён, копия как была)."""
     if run(['git', '-C', wt, 'fetch', '-q', 'origin'], capture_output=True, text=True, timeout=300).returncode != 0:
         return None
-    if run(['git', '-C', wt, 'rebase', '-q', _vetka.origin()], capture_output=True, text=True, timeout=600).returncode == 0:
+    if run(['git', '-C', wt, 'rebase', '-q', f'origin/{vetka()}'], capture_output=True, text=True, timeout=600).returncode == 0:
         return True
     run(['git', '-C', wt, 'rebase', '--abort'], capture_output=True, text=True, timeout=60)
     return False
@@ -268,7 +289,7 @@ def rebase_po_umolchaniyu(wt, run=subprocess.run):
 
 def push_po_umolchaniyu(wt, chinka, run=subprocess.run):
     """→ (код, хвост вывода): прежний push-direktora.sh (метки → CI → prepush → push)."""
-    env = dict(os.environ, **({'CHINKA_CI': '1'} if chinka else {}))
+    env = dict(os.environ, **({'CHINKA_CI': '1'} if chinka else {}), REMLAB_PUSH_VETKA=vetka(), REMLAB_VETKA=vetka())
     log = os.path.expanduser(f'~/remlab-logs/push-ochered-{os.path.basename(wt)}.log')
     r = run(['bash', os.path.expanduser(PUSH_SH), wt], capture_output=True, text=True, env=env, timeout=3600)
     tekst = (r.stdout or '') + (r.stderr or '')

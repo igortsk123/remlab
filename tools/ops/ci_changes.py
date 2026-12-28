@@ -17,6 +17,7 @@ import subprocess
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+VETKI_PUSHA = ('refs/heads/main', 'refs/heads/test')   # Z172-n3: пропуск заметок — на пуше в main и в test (ветка test за переключателем, шаг 7 плана Astra); база сравнения — успешный прогон ТОЙ ЖЕ ветки
 
 # Заметки, которые читают тесты тяжёлых job: правка такой заметки пропуску не подлежит (сторож — selftest ниже)
 HEAVY_DOCS = frozenset({
@@ -79,7 +80,7 @@ def vybrat_bazu(runs, tek_id, predok):
 
 def reshenie(event, ref, runs, tek_id, predok, diff):
     """-> (heavy: bool, причина). diff(base) -> список путей или None при сбое git."""
-    if event != 'push' or ref != 'refs/heads/main':
+    if event != 'push' or ref not in VETKI_PUSHA:
         return True, f'событие {event or "?"} на {ref or "?"}: пропуск только для пуша в main'
     base = vybrat_bazu(runs, tek_id, predok)
     if not base:
@@ -98,7 +99,7 @@ def reshenie(event, ref, runs, tek_id, predok, diff):
 def reshenie_ts(event, ref, runs, tek_id, predok, diff):
     """Z117 п. Б. -> (ts: bool, причина): нужны ли TS-проверки — gate (pnpm install/typecheck/lint/vitest/opening_golden) и job e2e. Пропуск (False) — только на пуше в main при доказанном
     «от успешного предка менялись лишь заметки памяти и зоны ZONY»; всё остальное и любое сомнение (нет базы, нет API, git упал, пустая разница, не main) — True."""
-    if event != 'push' or ref != 'refs/heads/main':
+    if event != 'push' or ref not in VETKI_PUSHA:
         return True, f'событие {event or "?"} на {ref or "?"}: пропуск TS-проверок только для пуша в main'
     base = vybrat_bazu(runs, tek_id, predok)
     if not base:
@@ -122,9 +123,9 @@ def _main():
     runs = []
     event, ref = os.environ.get('GITHUB_EVENT_NAME', ''), os.environ.get('GITHUB_REF', '')
     tek = int(os.environ.get('GITHUB_RUN_ID') or 0)
-    if event == 'push' and ref == 'refs/heads/main':
+    if event == 'push' and ref in VETKI_PUSHA:
         try:
-            r = subprocess.run(['gh', 'api', f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=30',
+            r = subprocess.run(['gh', 'api', f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/workflows/ci.yml/runs?branch={ref.split("/")[-1]}&event=push&status=success&per_page=30',
                                 '--jq', '[.workflow_runs[] | {id, head_sha, conclusion}]'], capture_output=True, text=True, timeout=120)
             runs = json.loads(r.stdout) if r.returncode == 0 else []
         except Exception:
@@ -218,7 +219,13 @@ def _selftest():
     check(h is True, 'пустая разница (повтор) — идём')
     for ev, ref in (('pull_request', 'refs/pull/1/merge'), ('workflow_dispatch', 'refs/heads/main'), ('push', 'refs/heads/x'), ('', '')):
         h, _ = reshenie(ev, ref, runs, 0, lambda s: True, lambda b: docs)
-        check(h is True, f'{ev or "?"} {ref or "?"}: только пуш в main пропускает')
+        check(h is True, f'{ev or "?"} {ref or "?"}: только пуш в main или test пропускает')
+    h, _ = reshenie('push', 'refs/heads/test', runs, 0, lambda s: True, lambda b: docs)       # Z172-n3: ветка test — как main
+    check(h is False, 'пуш в test: одни заметки от успешного предка — пропуск, как в main')
+    h, _ = reshenie('push', 'refs/heads/test', runs, 0, lambda s: True, lambda b: docs + ['tools/a.py'])
+    check(h is True, 'пуш в test: есть код — идём')
+    h, _ = reshenie('push', 'refs/heads/test2', runs, 0, lambda s: True, lambda b: docs)
+    check(h is True, 'ветка с похожим именем (test2) — не test')
     # Z117 п. Б: TS-проверки (gate: vitest/typecheck/lint/сборка; e2e) — таблица «что изменилось → нужны ли»
     zona = ZONY[0] + 'shag_gen.py'
     for files, want_ts, name in [

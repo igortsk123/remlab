@@ -98,6 +98,25 @@ sborka() {
   echo "true образ для тестового стенда собирается всегда, состояние прода не смотрим"
 }
 
+# Z172-n3 (шаг 8 плана Astra): ОБРАЗ ДЛЯ ТЕСТА — отдельно от решения о проде. Раньше job `image` брал «выкладка нужна?» из decide() — сравнение с версией, что СЕЙЧАС на проде:
+# коммит с одной правкой доков (или «цель старше прода») образа не получал, а стенд берёт образ по тегу = SHA и отказывал («образа нет»). Состояние прода тесту не указ.
+# Теперь образ собирается ВСЕГДА, кроме одного случая: от предыдущей вершины ветки (before пуша) изменились только пути белого списка SKIP_RE — тогда образ предка
+# получает новый тег (docker buildx imagetools create, без пересборки; APP_VERSION задаётся средой запуска, образ от этого не зависит — compose.yml стенда и docker-compose.yml прода).
+# stdout: «reuse <before>» | «build <причина>». Любое сомнение (нет предка, нулевой SHA, коммит не найден, diff упал) — сборка. Есть ли образ предка в реестре — проверяет
+# tools/ops/obraz-predka.sh (нет образа — тоже сборка).
+obraz_testa() {
+  local before=$1 target=$2 files c
+  [[ "$before" =~ ^[0-9a-f]{40}$ ]] && ! [[ "$before" =~ ^0{40}$ ]] || { echo "build предыдущей вершины ветки нет"; return; }
+  [ "$before" != "$target" ] || { echo "build предыдущая вершина = цель (повторный запуск)"; return; }
+  for c in "$before" "$target"; do
+    git cat-file -e "$c^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$c" 2>/dev/null
+    git cat-file -e "$c^{commit}" 2>/dev/null || { echo "build коммит ${c:0:12} не найден"; return; }
+  done
+  files=$(git diff --no-renames --name-only "$before" "$target" 2>/dev/null) || { echo "build сравнение не удалось"; return; }
+  FIRST_CODE=""
+  if docs_only <<<"$files"; then echo "reuse $before"; else echo "build изменён код: $FIRST_CODE"; fi
+}
+
 selftest() {
   # из pre-push хука приходят GIT_DIR и др.: с ними «git -C временный» пишет в НАСТОЯЩИЙ репо (21.11 — ветка tgt)
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
@@ -180,6 +199,15 @@ selftest() {
   expect "$(cd "$t" && HEALTH_JSON='{"ok":false}' DRAFT_JSON='' sborka "$c4")" "true " "сборка для теста: прод не здоров — собираем"
   expect "$(sborka "")" "false " "сборка для теста: SHA пустой — нечего собирать"
   expect "$(sborka "abc")" "false " "сборка для теста: SHA короткий — нечего собирать"
+  # Z172-n3: образ для теста — от предыдущей вершины ветки (c1 → c2 только память; c2 → c3 перенос в docs/ с кодом; c3 → c4 код)
+  expect "$(cd "$t" && obraz_testa "$c1" "$c2")" "reuse $c1" "тест: только память — образ предка"
+  expect "$(cd "$t" && obraz_testa "$c1" "$c3")" "build изменён код: app/x.ts" "тест: перенос app→docs — сборка"
+  expect "$(cd "$t" && obraz_testa "$c3" "$c4")" "build изменён код: app/y.ts" "тест: код — сборка"
+  expect "$(cd "$t" && obraz_testa "$c2" "$c2")" "build предыдущая вершина = цель" "тест: повторный запуск — сборка"
+  expect "$(cd "$t" && obraz_testa "0000000000000000000000000000000000000000" "$c2")" "build предыдущей вершины" "тест: новая ветка (нулевой SHA) — сборка"
+  expect "$(cd "$t" && obraz_testa "" "$c2")" "build предыдущей вершины" "тест: before пуст — сборка"
+  expect "$(cd "$t" && obraz_testa "$(printf 'b%.0s' {1..40})" "$c2")" "build коммит" "тест: предка нет в клоне — сборка"
+  expect "$(cd "$t" && obraz_testa "$c2" "$c1")" "reuse $c2" "тест: откат памяти назад (разница — только доки) — образ вершины"
   [ "$fail" = 0 ] && { echo "deploy-need selftest ok"; return 0; }
   echo "deploy-need selftest FAIL" >&2; return 1
 }
@@ -193,6 +221,13 @@ case "${1:-}" in
     [ -n "${GITHUB_OUTPUT:-}" ] && echo "deploy=$need" >> "$GITHUB_OUTPUT"
     [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "**Сборка для теста: $need** — $why" >> "$GITHUB_STEP_SUMMARY"
     [ "$need" = true ] || exit 2
+    exit 0 ;;
+  --obraz)   # deploy-need.sh --obraz <BEFORE> <TARGET_SHA> — для job `image`/`image-amd64` ci.yml: stdout «mode=reuse|build», причина — в stderr, $GITHUB_OUTPUT дописывается
+    d=$(obraz_testa "${2:-}" "${3:-}")
+    mode=${d%% *}
+    echo "mode=$mode"; echo "образ для теста: $mode — ${d#* }" >&2
+    [ -n "${GITHUB_OUTPUT:-}" ] && echo "mode=$mode" >> "$GITHUB_OUTPUT"
+    [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "**Образ для теста: $mode** — ${d#* }" >> "$GITHUB_STEP_SUMMARY"
     exit 0 ;;
   --status)
     git fetch -q origin main 2>/dev/null || true
