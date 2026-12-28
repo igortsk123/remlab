@@ -8,14 +8,19 @@
 Только стандартная библиотека. Ничего не отправляет в Azure."""
 import fcntl
 import json
+import math
 import os
 import sys
 import tempfile
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-SUTKI = 30.0                  # долл. в сутки на службу gpt (владелец TG 5321/5322, как gpt_sutki в порогах)
-MESYAC = 1000.0               # долл. в месяц (как potolki.gpt)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from remlab_guard import chitat as chitat_porogi  # noqa: E402  — ТА ЖЕ функция чтения, что у сторожа (одна на оба; своей не пишем)
+
+POROGI = '/etc/remlab-guard.d/porogi.json'   # файл порогов сторожа (его правит директор); другой — env GUARD_POROGI или аргумент put
+SUTKI_PO_UMOLCHANIYU = 30.0   # долл. в сутки на службу gpt — ТОЛЬКО если порогов нет/не читаются (Z113-n9: источник — gpt_sutki в порогах, 28.12 владелец TG 7393: 50)
+MESYAC_PO_UMOLCHANIYU = 1000.0   # долл. в месяц — то же для potolki.gpt
 MAKS_PARALLEL = 4             # открытых резервов одновременно (Z113 2.4: лимит параллельности; число — рабочее, правится здесь)
 REZHIMY = ('schitaet', 'proverka', 'otkazy')
 PO_UMOLCHANIYU = 'schitaet'
@@ -24,6 +29,31 @@ LONDON = ZoneInfo('Europe/London')
 
 class Otkaz(Exception):
     """Ворота отказали (только в режиме «otkazy») или дело неисправно: журнал расхода не читается."""
+
+
+def _chislo(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0 else None
+
+
+def predely(put=None):
+    """(сутки, месяц, пометки) — из порогов сторожа: gpt_sutki и potolki.gpt. Нет файла / не JSON-словарь / нет поля / не положительное число — прежнее (30 и 1000) и пометка в `пометки`
+    (её печатает вызывающий). Читается при каждом вызове: пороги правит директор, перезапуск не нужен."""
+    put = put or os.environ.get('GUARD_POROGI') or POROGI
+    d = chitat_porogi(put, None)
+    pometki = []
+    if not isinstance(d, dict):
+        pometki.append(f'пороги не прочитаны ({put}) — суточный {SUTKI_PO_UMOLCHANIYU:.0f} и месячный {MESYAC_PO_UMOLCHANIYU:.0f} долл. по умолчанию')
+        return SUTKI_PO_UMOLCHANIYU, MESYAC_PO_UMOLCHANIYU, pometki
+    s = _chislo(d.get('gpt_sutki'))
+    if s is None:
+        pometki.append(f'в порогах нет gpt_sutki числом ({put}) — суточный {SUTKI_PO_UMOLCHANIYU:.0f} долл. по умолчанию')
+        s = SUTKI_PO_UMOLCHANIYU
+    p = d.get('potolki')
+    m = _chislo(p.get('gpt')) if isinstance(p, dict) else None
+    if m is None:
+        pometki.append(f'в порогах нет potolki.gpt числом ({put}) — месячный {MESYAC_PO_UMOLCHANIYU:.0f} долл. по умолчанию')
+        m = MESYAC_PO_UMOLCHANIYU
+    return s, m, pometki
 
 
 def _dir(put):
@@ -102,6 +132,7 @@ def _otkryto(d):
 
 def _tip_otkaza(summa, seg, mes, otkryto, summa_otkr):
     pr = []
+    SUTKI, MESYAC, _ = predely()
     if len(otkryto) >= MAKS_PARALLEL:
         pr.append(f'открытых запросов GPT уже {len(otkryto)} (не больше {MAKS_PARALLEL})')
     if seg + summa_otkr + summa > SUTKI:

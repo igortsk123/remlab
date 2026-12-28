@@ -75,3 +75,12 @@ def test_pered_stop_po_sutochnomu_potolku(tmp_path, monkeypatch, capsys):
     zh.write_text(f'{den} 10:00\tgpt\tgpt-6.3-astra\t1\t0\t1\t29.5000\tv\to\n')
     monkeypatch.setattr(R, 'ZHURNAL', str(zh))
     assert R.pered() == 1 and 'СТОП' in capsys.readouterr().out
+
+
+import pytest as _pytest_porogi  # noqa: E402
+
+
+@_pytest_porogi.fixture(autouse=True)
+def _porogov_net(monkeypatch):
+    """Z113-n9: потолки GPT берутся из /etc/remlab-guard.d/porogi.json; тест не должен зависеть от живого файла машины — порогов нет → прежние 30 и 1000."""
+    monkeypatch.setenv('GUARD_POROGI', '/nonexistent/porogi.json')

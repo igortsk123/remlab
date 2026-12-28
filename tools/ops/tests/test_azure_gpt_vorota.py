@@ -229,3 +229,12 @@ def test_staryj_potolok_ostayotsya_i_do_vorot(rr, tmp_path, monkeypatch, capsys)
 def test_otsenka_sverhu_idet_po_samoj_dorogoj_cene_bez_kesha():
     assert R.otsenka_sverhu(100_000, 0) == pytest.approx(1.0)
     assert R.otsenka_sverhu(100_000, 1_000) > R.otsenka_sverhu(100_000, 0)
+
+
+import pytest as _pytest_porogi  # noqa: E402
+
+
+@_pytest_porogi.fixture(autouse=True)
+def _porogov_net(monkeypatch):
+    """Z113-n9: потолки GPT берутся из /etc/remlab-guard.d/porogi.json; тест не должен зависеть от живого файла машины — порогов нет → прежние 30 и 1000."""
+    monkeypatch.setenv('GUARD_POROGI', '/nonexistent/porogi.json')

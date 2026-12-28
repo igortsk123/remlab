@@ -15,8 +15,6 @@ import gpt_vorota as V  # noqa: E402  — Z113 2.4: общий замок и р�
 
 ZHURNAL = '/home/pakar/remlab-logs/T-20261222-azure/rashod-azure.tsv'
 REZERVY = '/home/pakar/remlab-logs/T-20261222-azure/gpt-rezervy.json'   # резервы ворот (режим — рядом, файл `.rezhim`; нет файла — «schitaet»: только считает)
-SUTKI = 30.0          # долл. в сутки на службу gpt (владелец TG 5321/5322, 24.12) — как gpt_sutki в порогах
-MESYAC = 1000.0       # долл. в месяц на службу gpt — как potolki.gpt в порогах
 NA_ZAPROS = 1.0       # запас на один запрос: не начинать, если до потолка меньше
 MODEL = 'gpt-6.3-astra'
 
@@ -64,6 +62,9 @@ def vorota(id_, summa):
 def pered(id_=None, summa=None):
     s = za_segodnya()
     m = za_mesyac()
+    SUTKI, MESYAC, pometki = V.predely()                                     # потолки — из порогов сторожа (gpt_sutki, potolki.gpt), нет файла — 30 и 1000 с пометкой
+    for p in pometki:
+        print('ПОМЕТКА: ' + p)
     print(f'расход gpt за сегодня (по Лондону): {s:.2f} из {SUTKI:.0f} долл.; за месяц {m:.2f} из {MESYAC:.0f}')
     if s + NA_ZAPROS > SUTKI:
         print(f'СТОП: до суточного потолка {SUTKI:.0f} осталось меньше {NA_ZAPROS:.0f} долл. — запрос не делаю')
@@ -104,6 +105,9 @@ def posle(papka, vopros, id_=None):
     st = f'{seichas().strftime("%Y-%m-%d %H:%M")}\tgpt\t{MODEL}\t{vh}\t{ch}\t{vy}\t{doll:.4f}\t{vopros}\t{papka}/otvet.md' + ('' if ok else '\t(ответа нет)')
     with open(ZHURNAL, 'a', encoding='utf-8') as f:
         f.write(st + '\n')
+    SUTKI, _, pometki = V.predely()
+    for p in pometki:
+        print('ПОМЕТКА: ' + p)
     print(f'расход: вход {vh} (из кэша {ch}), выход {vy}, около {doll:.3f} долл.; за сегодня {za_segodnya():.2f} из {SUTKI:.0f}')
     if id_:                                                                 # строка расхода уже в журнале — закрываем резерв фактом, ровно раз
         try:
