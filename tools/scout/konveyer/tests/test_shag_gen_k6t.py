@@ -96,13 +96,15 @@ def test_fajl_shagov_k6t_kak_k6_krome_gen():
     bez_cveta = {k: ([s for s in v if s not in ('cvet', 'chasti')] if k in ('poryadok', 'obyazatelnye') else v) for k, v in k6t.items()
                  if k not in ('_about', 'shagi', 'konvejer', 'dop', '_dop_about', 'pometka_vmesto_braka_s', '_pometka_vmesto_braka_s')}
     assert bez_cveta == {k: v for k, v in k6.items() if k not in ('_about', 'shagi', 'konvejer', 'dop', '_dop_about')}
-    assert k6t['dop'] == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'cvet_ochistka_posle': True, 'cvet_ochistka_setka': True, 'cvet_ochistka_vidimoe': False, 'forma_razmery_v_post': True} and set(k6['dop']) == {'upak_kak_nesz', 'cvet_ne_menyat'}     # dop к6 — только настройки упаковки/цвета n13; у к6т они сверх (dop выше)
+    assert k6t['dop'] == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'cvet_ochistka_posle': True, 'cvet_ochistka_setka': True, 'cvet_ochistka_vidimoe': False, 'forma_razmery_v_post': True, 'upak_normali_izlom': 35, 'upak_stupeni': [[4096, 92], [2048, 82], [1536, 80]]} and set(k6['dop']) == {'upak_kak_nesz', 'cvet_ne_menyat'}     # dop к6 — только настройки упаковки/цвета n13; у к6т они сверх (dop выше)
     assert k6t['poryadok'][k6t['poryadok'].index('chasti') + 1] == 'cvet' and k6t['obyazatelnye'][k6t['obyazatelnye'].index('forma') + 1] == 'cvet'
     cv = k6t['shagi']['cvet']
     assert cv['modul'] == 'tools.scout.konveyer.shag_cvet' and not cv['mashina'] and cv['ocenka_dollary'] == 0.0 and not cv.get('popytka')
     ch = k6t['shagi']['chasti']
     assert ch['modul'] == 'tools.scout.konveyer.shag_chasti' and ch['vhod'] == ['glb_forma'] and ch['mashina'] and ch['ocenka_dollary'] == 0.02
     assert 'chasti_gruppa' not in k6t['dop'], 'новую группу Salad без слова директора не заводим: берётся группа по умолчанию rules/chasti.json'
-    assert {s: v for s, v in k6t['shagi'].items() if s not in ('gen', 'cvet', 'chasti')} == {s: v for s, v in k6['shagi'].items() if s != 'gen'}
+    up = {s: (v if s != 'upak' else {k: x for k, x in v.items() if k not in ('versiya', '_about')}) for s, v in k6t['shagi'].items()}
+    assert k6t['shagi']['upak']['versiya'] == '2' and k6['shagi']['upak']['versiya'] == '1'     # Z167-n2: upak v2 (нормали, 4096/q92) — только к6т; к6 — прежний
+    assert {s: v for s, v in up.items() if s not in ('gen', 'cvet', 'chasti')} == {s: (v if s != 'upak' else {k: x for k, x in v.items() if k not in ('versiya', '_about')}) for s, v in k6['shagi'].items() if s != 'gen'}
     assert {k: v for k, v in k6t['shagi']['gen'].items() if k != 'modul'} == {k: v for k, v in k6['shagi']['gen'].items() if k != 'modul'}
     assert not {'proekciya', 'dozalivka', 'shvy'} & set(k6t['shagi'])                            # краска — UltraTex графа; переноса пикселей фото нет (cvet лишь сдвигает цвет материала)
