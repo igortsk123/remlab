@@ -266,8 +266,57 @@ def test_v_origin_main_nastoyashchij(repo):
 
 def test_budilnik_podklyuchen_i_sbor_ne_ronyaet():
     s = (ROOT / 'tools/direktor/ad2/budilnik.py').read_text(encoding='utf-8')
-    assert 'def dostavka_shag' in s and 'dostavka_shag(now, otpravit)' in s and 'dostavka_storozh' in s
-    assert s.index('dostavka_shag(now, otpravit)') > s.index('def most_hoda')                      # идёт из моста, раз в 10 мин
+    assert 'def dostavka_shag' in s and 'dostavka_prohod(now, otpravit)' in s and 'dostavka_storozh' in s
+    assert s.index('dostavka_prohod(now, otpravit)') > s.index('def most_hoda')                     # боевой вход: сторож идёт вместе с мостом, но не зависит от него (finally)
+
+
+@pytest.fixture
+def budilnik(tmp_path, monkeypatch):
+    """Настоящий ad2/budilnik.py: метка сторожа и ключ директора — во временной папке, живых нет."""
+    monkeypatch.setenv('AD2_DOSTAVKA_METKA', str(tmp_path / 'metka'))
+    monkeypatch.setenv('AD2_KLYUCH_DIREKTORA', str(tmp_path / 'net-klyucha'))
+    monkeypatch.syspath_prepend(str(ROOT / 'tools' / 'direktor' / 'ad2'))
+    import importlib
+    import budilnik as b
+    importlib.reload(b)
+    return b
+
+
+def test_budilnik_poteryannyj_ready_nahoditsya_i_idyot_direktoru(repo, zh, budilnik, tmp_path):
+    """Z172-n5 шаг 5: искусственно потерянный READY (коммит только в рабочей ветке) через budilnik доходит строкой до директора."""
+    g(repo, 'checkout', '-q', '-b', 'rab')
+    sha = kommit(repo, 'b.txt', 'b\n', 'Z144: правка «Админ»')
+    ushlo = []
+    n = budilnik.dostavka_prohod(NOW, lambda m: ushlo.append(m) or '', metka=str(tmp_path / 'm1'), zh=zh, repo=str(repo),
+                                 hod=[hod_sobytie(sha)], ochered={}, stend=None)
+    assert n == len(ushlo) >= 1 and any('готово, но не в main' in m and sha[:9] in m for m in ushlo)
+
+
+def test_budilnik_storozh_idyot_bez_klyucha_direktora(budilnik, monkeypatch):
+    """Нет ключа директора → мост молчит (''), но сторож доставки всё равно вызван; сбой моста его не гасит."""
+    zvali = []
+    monkeypatch.setattr(budilnik, 'dostavka_prohod', lambda now, otpr, **kw: zvali.append(now))
+    assert budilnik.most_hoda(NOW) == '' and zvali == [NOW]
+    monkeypatch.setattr(budilnik, '_most_hoda', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('мост упал')))
+    with pytest.raises(RuntimeError):
+        budilnik.most_hoda(NOW)
+    assert zvali == [NOW, NOW]                                                                    # сторож вызван и при упавшем мосте; ошибку моста ловит shag_zhurnala
+    zvali.clear()
+    monkeypatch.setattr(budilnik, '_most_hoda', lambda *a, **k: '')
+    budilnik.most_hoda(NOW, korni=['/net/takoj'])                                                 # подставные папки тестов — живого сторожа не зовём
+    assert zvali == []
+
+
+def test_budilnik_storozh_svoj_otschyot_10_min_i_sboj_ne_valit(budilnik, tmp_path, monkeypatch):
+    zvali = []
+    monkeypatch.setattr(budilnik, 'dostavka_shag', lambda now, otpr, **kw: zvali.append(now) or 0)
+    m = str(tmp_path / 'm2')
+    assert budilnik.dostavka_prohod(NOW, None, metka=m) == 0 and len(zvali) == 1
+    assert budilnik.dostavka_prohod(NOW + timedelta(minutes=9), None, metka=m) == -1 and len(zvali) == 1       # рано
+    assert budilnik.dostavka_prohod(NOW + timedelta(minutes=10), None, metka=m) == 0 and len(zvali) == 2
+    monkeypatch.setattr(budilnik, 'dostavka_shag', lambda now, otpr, **kw: (_ for _ in ()).throw(ValueError('сломан')))
+    assert budilnik.dostavka_prohod(NOW + timedelta(minutes=30), None, metka=m) == -2                          # сбой наружу не идёт
+    assert budilnik.dostavka_prohod(NOW + timedelta(minutes=31), None, metka=m) == -1                          # и сразу не повторяется: отсчёт поставлен до прохода
 
 
 def test_zhurnal_json_validen_i_atomaren(repo, zh):

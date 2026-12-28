@@ -134,7 +134,41 @@ KLYUCH_DIREKTORA = os.environ.get('AD2_KLYUCH_DIREKTORA') or os.path.expanduser(
 HOD_KORNI = os.path.expanduser('~/remlab-logs')
 
 
+DOSTAVKA_MIN = 10                                                               # сторож доставки: не чаще раза в 10 мин, СВОЙ отсчёт (не от моста: нет ключа директора/мост упал — сторож всё равно идёт; Z172-n5, шаг 5 плана Astra)
+DOSTAVKA_METKA = os.environ.get('AD2_DOSTAVKA_METKA') or os.path.expanduser('~/.local/state/remlab/ad2/dostavka.metka')
+
+
 def most_hoda(now, klyuch=None, korni=None, d=None):
+    """Мост hod.txt (`_most_hoda`) + сторож доставки (`dostavka_prohod`): сторож идёт ВСЕГДА, даже если моста нет (нет ключа директора) или он упал. Только боевой вход (korni=None)."""
+    try:
+        return _most_hoda(now, klyuch, korni, d)
+    finally:
+        if korni is None:                                                            # подставные папки тестов — своя копия мира, живой журнал и окно директора не трогаем
+            dostavka_prohod(now, otpravit)
+
+
+def dostavka_prohod(now, otpr, metka=None, **kw):
+    """Сторож доставки (Z150-n5) раз в DOSTAVKA_MIN мин по своей метке (файл; время — по `now`). Сбой сторожа наружу не идёт (печать ❗), отсчёт ставится ДО прохода:
+    падающий сторож не долбит каждые 2 мин. → число отправленных строк | -1 (рано) | -2 (сбой)."""
+    metka = metka or DOSTAVKA_METKA
+    try:
+        posl = os.path.getmtime(metka)
+    except OSError:
+        posl = None
+    if posl is not None and 0 <= now.timestamp() - posl < DOSTAVKA_MIN * 60:
+        return -1
+    try:
+        os.makedirs(os.path.dirname(metka), exist_ok=True)
+        with open(metka, 'w') as f:
+            f.write(now.isoformat())
+        os.utime(metka, (now.timestamp(), now.timestamp()))
+        return dostavka_shag(now, otpr, **kw)
+    except Exception as e:  # noqa: BLE001
+        print(f'❗ сторож доставки упал: {type(e).__name__}: {e}'[:300], file=sys.stderr)
+        return -2
+
+
+def _most_hoda(now, klyuch=None, korni=None, d=None):
     """Проход моста hod.txt → ХОД/ПРИНЯЛ (tools/direktor/most_hod.py), когда с прошлого прохода прошло MOST_MIN мин. Ключ директора — из файла (не из аргументов).
     → строка итога | '' (рано/нет ключа) ; ошибка наружу не идёт — её видит вызывающий как текст «❗ …»."""
     sys.path.insert(0, KOD)
@@ -151,11 +185,6 @@ def most_hoda(now, klyuch=None, korni=None, d=None):
     if not dt:
         return ''
     itog = most_hod.projti(korni or [HOD_KORNI], dt, d, now)
-    try:                                                                             # сторож доставки (Z150-n5) идёт тем же проходом, раз в MOST_MIN: READY → очередь → main → стенд; сбой не гасит мост
-        if korni is None:                                                            # только боевой вход: подставные папки тестов — своя копия мира, живой журнал и окно директора не трогаем
-            dostavka_shag(now, otpravit)
-    except Exception as e:  # noqa: BLE001
-        print(f'❗ сторож доставки упал: {type(e).__name__}: {e}'[:300], file=sys.stderr)
     return f"мост hod.txt: ХОД {itog['hod']}, ПРИНЯЛ {itog['prinyal']}, повторов {itog['povtor']}, отказов {len(itog['otkazy'])}"
 
 
