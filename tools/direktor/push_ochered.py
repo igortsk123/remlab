@@ -129,6 +129,29 @@ def nagruzka_seichas():
     return razobrat_nagruzku(chtenie('/proc/meminfo'), chtenie('/proc/pressure/io'), chtenie('/proc/loadavg'), schet_d())
 
 
+# ── сданный SHA и проверка доставки (Z150-n5: запись очереди держит SHA, а не только папку; «ушло» — только если SHA правда в origin/main) ──
+
+def golova(wt, run=subprocess.run):
+    """SHA HEAD копии; '' — не git/не узнать (подставные копии тестов)."""
+    try:
+        r = run(['git', '-C', wt, 'rev-parse', '--verify', '-q', 'HEAD'], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return r.stdout.strip() if r.returncode == 0 else ''
+
+
+def v_origin_main(wt, sha, run=subprocess.run):
+    """True/False — SHA достижим из origin/main после fetch; None — проверить нельзя (нет SHA/не git/сеть): запись остаётся как есть, а не врёт «ушло» и не бракуется."""
+    if not sha:
+        return None
+    try:
+        if run(['git', '-C', wt, 'fetch', '-q', 'origin'], capture_output=True, text=True, timeout=300).returncode != 0:
+            return None
+        return run(['git', '-C', wt, 'merge-base', '--is-ancestor', sha, 'origin/main'], capture_output=True, text=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 # ── файл очереди ──
 
 class Ochered:
@@ -160,18 +183,32 @@ class Ochered:
     def zapisi(self):
         return self._chitat()
 
-    def dobavit(self, wt, chinka=False):
+    def dobavit(self, wt, chinka=False, sha=None):
         wt = os.path.abspath(os.path.expanduser(wt))
+        sha = golova(wt) if sha is None else sha
 
         def f(zz):
             for z in zz:
                 if z['wt'] == wt:
+                    novyj = bool(sha) and sha != z.get('sha') and z['status'] != V_RABOTE
+                    if novyj:                                                    # повторная сдача с ДРУГИМ SHA: старая запись не теряется молча — она заменена, статус заново
+                        z.setdefault('proshlye', []).append(dict(sha=z.get('sha', ''), status=z['status'], ts=z.get('ts', '')))
+                        z.update(sha=sha, sha_posle='', status=ZHDAT, popytok=0, prichina='повторная сдача с новым SHA', ts=seichas(), chinka=bool(chinka))
+                        return True
                     if z['status'] in (USHLO, KONFLIKT, NE_CHIST, NE_PROSHEL):
-                        z.update(status=ZHDAT, popytok=0, prichina='поставлено заново', ts=seichas(), chinka=bool(chinka))      # заново после правки ветки
+                        z.update(status=ZHDAT, popytok=0, prichina='поставлено заново', ts=seichas(), chinka=bool(chinka), **({'sha': sha} if sha else {}))      # заново после правки ветки
                     return False
-            zz.append(dict(wt=wt, status=ZHDAT, popytok=0, prichina='', ts=seichas(), chinka=bool(chinka)))
+            zz.append(dict(wt=wt, status=ZHDAT, popytok=0, prichina='', ts=seichas(), chinka=bool(chinka), sha=sha, sha_posle=''))
             return True
         return self._pravit(f)
+
+    def dop(self, wt, **polya):
+        """Дописать поля записи (sha_posle и т.п.), статус не трогать."""
+        def f(zz):
+            for z in zz:
+                if z['wt'] == wt:
+                    z.update(polya)
+        self._pravit(f)
 
     def otmetit(self, wt, status, prichina='', popytok=None):
         def f(zz):
@@ -238,7 +275,7 @@ def push_po_umolchaniyu(wt, chinka, run=subprocess.run):
 
 
 def idti(och, *, ci=ci_po_umolchaniyu, nagruzka=nagruzka_seichas, rebase=rebase_po_umolchaniyu, push=push_po_umolchaniyu, sleep=time.sleep,
-         chasov=6.0, chasy=time.monotonic, vyvod=print):
+         chasov=6.0, chasy=time.monotonic, vyvod=print, golova_f=golova, proverit=v_origin_main):
     """Обработать очередь по одной записи до пустой очереди или до срока. Запись, ждущая CI или нагрузку, остаётся в очереди (не выпадает) и берётся снова. → список записей."""
     och.vosstanovit()
     srok = chasy() + chasov * 3600
@@ -269,9 +306,15 @@ def idti(och, *, ci=ci_po_umolchaniyu, nagruzka=nagruzka_seichas, rebase=rebase_
             och.otmetit(wt, ZHDAT, 'не удалось получить origin (сеть) — повтор')
             sleep(POVTOR_NAGRUZKI_S)
             continue
+        posle = golova_f(wt)
+        if posle:
+            och.dop(wt, sha_posle=posle)                              # SHA после rebase: он, а не сданный, должен оказаться в origin/main
         rc, hvost = push(wt, bool(z.get('chinka')))
         n = int(z.get('popytok', 0)) + 1
         if rc == 0:
+            if proverit(wt, posle) is False:                           # push-direktora.sh вернул 0, но коммита в origin/main нет — «ушло» не пишем (Z144 терялась именно так: сдача без обязательства доставить)
+                och.otmetit(wt, NE_PROSHEL, f'push вернул 0, но {posle[:9]} нет в origin/main — проверить', n)
+                continue
             och.otmetit(wt, USHLO, 'запушено', n)
         elif rc == 7:
             och.otmetit(wt, ZHDET_CI, 'CI красный (push-direktora.sh код 7): повтор после зелёного', n - 1)

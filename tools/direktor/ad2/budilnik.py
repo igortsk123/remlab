@@ -151,7 +151,21 @@ def most_hoda(now, klyuch=None, korni=None, d=None):
     if not dt:
         return ''
     itog = most_hod.projti(korni or [HOD_KORNI], dt, d, now)
+    try:                                                                             # сторож доставки (Z150-n5) идёт тем же проходом, раз в MOST_MIN: READY → очередь → main → стенд; сбой не гасит мост
+        if korni is None:                                                            # только боевой вход: подставные папки тестов — своя копия мира, живой журнал и окно директора не трогаем
+            dostavka_shag(now, otpravit)
+    except Exception as e:  # noqa: BLE001
+        print(f'❗ сторож доставки упал: {type(e).__name__}: {e}'[:300], file=sys.stderr)
     return f"мост hod.txt: ХОД {itog['hod']}, ПРИНЯЛ {itog['prinyal']}, повторов {itog['povtor']}, отказов {len(itog['otkazy'])}"
+
+
+def dostavka_shag(now, otpr, zh=None, **kw):
+    """Сторож доставки (tools/direktor/dostavka_storozh.py, Z150-n5): READY без очереди/без main/без стенда → строка директору тем же путём, что другие тревоги.
+    Журнал постоянный (файл), повтор той же тревоги — не чаще раза в 3 ч; сбой сторожа не гасит остальное. → число отправленных строк."""
+    if KOD not in sys.path:
+        sys.path.append(KOD)
+    import dostavka_storozh as DS
+    return len(DS.obnovit(zh or DS.Zhurnal(), now=now, otpr=otpr, **kw))
 
 
 def shag_zhurnala(now, run=subprocess.run, otpr=None, shag=None, most=False):
