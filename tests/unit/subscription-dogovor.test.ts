@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import PAKETY from "@/lib/partner-api/pakety.json";
 import USLOVIYA from "@/lib/lk/usloviya.json";
+import CENY from "../../docs/dogovor-etazhi/ceny-licenziya.json";
 import { paymentPurpose } from "@/lib/subscription/naznachenie";
 import { RL_PREFIX, SUB_TERMS } from "@/lib/subscription/terms";
 
@@ -10,10 +11,9 @@ import { RL_PREFIX, SUB_TERMS } from "@/lib/subscription/terms";
 // и п. 4.4 — в генераторе договора (docs/dogovor-etazhi/sobrat_licenziya_v2.py); в коде они в одном месте (SUB_TERMS, lib/lk/usloviya.json
 // и pakety.json). Тест сверяет текст договора с кодом: поменяли число в коде, а договор не тронули (или наоборот) — красный.
 // Таблица цен в лицензионном генераторе переносится из файла владельца целиком (не текстом питона), поэтому цены сверяются
-// с таблицей `PRICES` прежнего генератора (sobrat_dogovor.py): цены в обоих договорах одни.
+// с `docs/dogovor-etazhi/ceny-licenziya.json` (та же таблица, сверена с docx). Прежний генератор `sobrat_dogovor.py` (договор услуг) — устаревший, не договор.
 
 const SRC = readFileSync(path.join(process.cwd(), "docs/dogovor-etazhi/sobrat_licenziya_v2.py"), "utf8");
-const PRICE_SRC = readFileSync(path.join(process.cwd(), "docs/dogovor-etazhi/sobrat_dogovor.py"), "utf8");
 /** Текст договора одной строкой: куски соседних строк питона ('…' '…') склеены, пробелы сжаты. */
 const TEXT = SRC.replace(/'\s*\n\s*'/g, "").replace(/[\u00a0\u202f]/g, " ").replace(/\s+/g, " ");
 
@@ -37,7 +37,7 @@ describe("договор ↔ код: сроки и пороги Приложен
   it("зачисление — не позднее N рабочего дня с поступления", () => {
     expect(TEXT).toContain(`не позднее ${SUB_TERMS.creditBusinessDays} (${w(SUB_TERMS.creditBusinessDays, "gen")}) рабочего дня с даты поступления`);
   });
-  it("уведомления: окно темпа 30 дней, пороги 14 и 3 дня, не более 2 в месяц", () => {
+  it("уведомления: окно темпа 30 дней, пороги 14 и 3 дня, не более 3 в месяц", () => {
     expect(TEXT).toContain(`при среднем расходе за последние ${SUB_TERMS.paceWindowDays} дней`);
     expect(TEXT).toContain(`менее чем на ${SUB_TERMS.lowDays} дней`);
     expect(TEXT).toContain(`менее чем на ${SUB_TERMS.criticalDays} дня`);
@@ -68,8 +68,7 @@ describe("договор ↔ код: назначение платежа и се
   });
 
   it("таблица цен договора — ступени и цены pakety.json (без лишних и пропавших)", () => {
-    const body = /PRICES = \[([\s\S]*?)\]\n/.exec(PRICE_SRC)![1]!;
-    const rows = [...body.matchAll(/\('([^']+)', '(\d+)'\)/g)].map((x) => ({ range: x[1]!.replace(/[\u00a0\u202f]/g, " "), rub: Number(x[2]) }));
+    const rows = CENY.ceny.map((x) => ({ range: x.range.replace(/[\u00a0\u202f]/g, " "), rub: x.rub }));
     const tiers = [...PAKETY.ot].sort((a, b) => a.ot - b.ot);
     expect(rows.length).toBe(tiers.length);
     rows.forEach((r, i) => {

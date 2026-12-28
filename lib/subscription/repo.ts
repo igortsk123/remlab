@@ -8,8 +8,9 @@ import { rows } from "@/lib/trial/sql";
 import { sendLeadEmail } from "@/lib/leads/mailer";
 import { MAX_SIZE, num } from "@/lib/admin/partners-view";
 import { uslugaName } from "@/lib/lk/limit-view";
+import { osnovanieDogovora } from "@/lib/lk/limit";
 import { checkBuyer, type Buyer, type BuyerError } from "@/lib/lk/buyer";
-import { addDays, addMonths, invoiceDate, moscowToday, monthOf, ruDate, shiftBusinessDays, validDate } from "@/lib/subscription/calendar";
+import { addDays, addMonths, invoiceDate, moscowToday, monthOf, shiftBusinessDays, validDate } from "@/lib/subscription/calendar";
 import { subPrice } from "@/lib/subscription/price";
 import { paymentPurpose, rlCode } from "@/lib/subscription/naznachenie";
 import { confirmationMail, invoiceMail, subNumber } from "@/lib/subscription/mail";
@@ -198,6 +199,7 @@ async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<I
   const poryadkovyj = nastrojkiScheta().nomer.nachalo - 1 + seq!.n;
   const nomer = nomerScheta(poryadkovyj, today);
   const purpose = paymentPurpose({ invoiceNo: nomer, invoiceDate: today, contractNo: pt.contract_no, contractDate: pt.contract_date, partnerId: s.partner_id, qty: p.qty });
+  const osnovanie = osnovanieDogovora(pt.contract_no, pt.contract_date);
   const usluga = uslugaName(p.qty);   // одно название на разовый счёт, счёт подписки и УПД (usloviya.json)
   const pdf = await schetPartneru({
     poryadkovyj, data: today,
@@ -205,7 +207,7 @@ async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<I
     pozicii: advanceKop > 0
       ? [{ nazvanie: `${usluga}: ${p.qty} шт. по ${unit} ₽, за вычетом аванса ${num(advanceKop / 100)} ₽`, kolvo: 1, ed: "усл", cena: sumKop / 100 }]
       : [{ nazvanie: usluga, kolvo: p.qty, ed: "шт", cena: unit }],
-    ...(pt.contract_no ? { osnovanie: `Договор № ${pt.contract_no}${pt.contract_date ? ` от ${ruDate(pt.contract_date)}` : ""}` } : {}),
+    ...(osnovanie ? { osnovanie } : {}),   // тот же текст и формат даты, что у разового счёта («Договор № 12 от 25 декабря 2026 г.»)
     usloviya: [`Подписка ${subNumber(s.id)}. Оплатить в течение ${SUB_TERMS.payBusinessDays} рабочих дней.`, `Назначение платежа: ${purpose}`, `Код партнёра: ${rlCode(s.partner_id)}`],
   });
   const [row] = await q<{ id: string }>(tx, sql`insert into partner_sub_invoices (subscription_id, partner_id, month, qty, unit_rub, gross_kop, advance_kop, sum_kop, invoice_no, invoice_date, purpose, invoice_pdf)

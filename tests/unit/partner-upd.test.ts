@@ -22,7 +22,7 @@ const VHOD_OOO: UpdVhod = {
   prodavec: PRODAVEC,
   pokupatel: { nazvanie: 'ООО "Этажи-Партнёр"', inn: "7707083893", kpp: "770701001", ogrn: "1027700132195", adres: "107078, г. Москва, ул. Мясницкая, д. 35, оф. 4" },
   dogovor: { nomer: "РЛ-17", data: "2026-12-10" },
-  pozicii: [{ nazvanie: "Распознавание планировки по фото в векторный чертёж (Пакет 50 шт.)", kolvo: 50, ed: "шт", okei: "796", cena: 149 }],
+  pozicii: [{ nazvanie: "Лицензионное вознаграждение, Пакет 50 шт.", kolvo: 50, ed: "шт", okei: "796", cena: 149 }],
 };
 const VHOD_IP: UpdVhod = {
   ...VHOD_OOO,
@@ -157,7 +157,7 @@ describe("УПД: PDF с теми же полями", () => {
     const t = razmetkaUpd(VHOD_OOO, await izmeritel(), SCHET).flatMap((o) => (o.t === "text" ? [o.s] : [])).join(" | ");
     for (const s of ["Универсальный | передаточный | документ", "Статус: | 2", "Счет-фактура № | 12 | от | 26 декабря 2026 г. | (1)", "ИП ШУБИНА ЮЛИЯ АЛЕКСАНДРОВНА | (2)", "ООО \"Этажи-Партнёр\" | (6)",
       "7707083893/770701001 | (6б)", "ОГРНИП 325420500121439", "Оплата по счёту № 12 от 20.12.2026", "Договор № РЛ-17 от 10.12.2026 | (8)", "Договор № РЛ-17 от 10.12.2026 | [9]",
-      "векторный чертёж (Пакет", "50 шт.)", "7 450,00", "без НДС", "Шубина Ю. А.", "не передан"]) {
+      "Лицензионное вознаграждение, Пакет 50", "7 450,00", "без НДС", "Шубина Ю. А.", "не передан"]) {
       expect(t, s).toContain(s);
     }
   });
@@ -194,7 +194,7 @@ describe("УПД: PDF с теми же полями", () => {
 
   it("ничего не вылезает за поля листа, у длинного названия — перенос строк", async () => {
     const { razmetkaUpd, LIST_UPD, POLE_UPD } = await import("@/lib/partner/upd/razmetka");
-    const dlinnoe = { ...VHOD_OOO, pozicii: [{ ...VHOD_OOO.pozicii[0]!, nazvanie: "Распознавание планировки по фото в векторный чертёж ".repeat(8) }] };
+    const dlinnoe = { ...VHOD_OOO, pozicii: [{ ...VHOD_OOO.pozicii[0]!, nazvanie: "Лицензионное вознаграждение, Пакет ".repeat(12) }] };
     const izm = await izmeritel();
     for (const v of [VHOD_OOO, VHOD_IP, dlinnoe]) {
       for (const o of razmetkaUpd(v, izm, SCHET)) {

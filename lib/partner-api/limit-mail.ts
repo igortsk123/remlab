@@ -1,5 +1,5 @@
 // Письма партнёру об остатке (план partner-api-01 § «Лимит — как считается»; П2; с Z134 — «по темпу», Приложение № 2 п. 9): когда при среднем расходе за 30 дней
-// остатка хватит менее чем на 14 и менее чем на 3 дня, письмо на почту партнёра; ноль — «лимит исчерпан». Не больше 2 писем в календарный месяц на партнёра.
+// остатка хватит менее чем на 14 и менее чем на 3 дня, письмо на почту партнёра; ноль — «лимит исчерпан». Не больше 3 писем в календарный месяц на партнёра (`SUB_TERMS.mailsPerMonth`).
 // Копия владельцу — `PARTNER_LIMIT_COPY_TO` (ответ 4851 на ❓309 — пока да).
 // Повод — строки `partner_webhook_outbox` (`limit.low` / `limit.exhausted`, ставит резерв в своей транзакции, `lib/partner-api/pace.ts`),
 // у них своя отметка письма `mail_status`: письмо и вебхук идут независимо, сбой одного не держит другое.
@@ -71,7 +71,7 @@ export async function flushPartnerMails(now = new Date(), send: Mailer = sendLea
       await mark(d.id, sql`mail_status = 'off'`);
       continue;
     }
-    if (d.month_sent + (sent.get(d.partner_id + d.month_key) ?? 0) >= SUB_TERMS.mailsPerMonth) {   // не больше 2 писем в календарный месяц на партнёра (Приложение № 2, п. 9)
+    if (d.month_sent + (sent.get(d.partner_id + d.month_key) ?? 0) >= SUB_TERMS.mailsPerMonth) {   // не больше 3 писем в календарный месяц на партнёра (Приложение № 2, п. 9; `SUB_TERMS.mailsPerMonth`)
       await mark(d.id, sql`mail_status = 'off'`);
       continue;
     }
