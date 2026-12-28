@@ -26,7 +26,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 function Section({ title, children, place = "" }: { title: string; children: React.ReactNode; place?: string }) {
   return (
-    <section className={`card flex flex-col gap-3 ${place}`}>
+    <section className={`card flex min-w-0 flex-col gap-3 ${place}`}>
       <div role="heading" aria-level={2} className="text-md font-semibold text-primary">{title}</div>
       {children}
     </section>
