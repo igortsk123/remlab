@@ -208,7 +208,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
       {msg && <p role="status" className="note">{msg}</p>}
 
       {/* Карточки одного ряда — одной высоты (владелец, TG 5181): на ПК пять карточек стоят рядами по две, на телефоне — одним столбцом. */}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="contents">
           <Section title="Ссылки" place="lg:col-start-1 lg:row-start-1">
             {c.agentLink === "saved" && (

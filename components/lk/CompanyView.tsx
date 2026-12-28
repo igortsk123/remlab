@@ -151,7 +151,7 @@ export function CompanyView() {
       </section>
 
       <section aria-label="Сотрудники" className="card flex flex-col gap-4">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-md font-semibold text-primary">Сотрудники · {data.staff.length}</h2>
           <Button size="md" color="primary" onPress={() => setAdd(true)}>Добавить сотрудника</Button>
         </div>
