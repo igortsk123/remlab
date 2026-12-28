@@ -4,7 +4,7 @@
 // Пустое поле — «по умолчанию» (40 / 10 / порог выключен). Каждое сохранение пишется в журнал «было → стало» (ручка `/api/admin/partners/<id>/predely`).
 
 import { useEffect, useState } from "react";
-import { XClose } from "@untitledui/icons";
+import { CloseButton } from "@/components/base/buttons/close-button";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
@@ -100,9 +100,7 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
           <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Пределы API</div>
           <p className="mt-0.5 text-sm text-tertiary">{partner.name}</p>
         </div>
-        <button type="button" aria-label="Закрыть" onClick={onClose} className="-mr-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg-quaternary outline-focus-ring hover:bg-primary_hover hover:text-fg-quaternary_hover">
-          <XClose className="size-5" />
-        </button>
+        <CloseButton size="md" label="Закрыть" slot={null} onPress={onClose} className="-mr-2 -mt-2 shrink-0" />
       </div>
 
       {!info && !loadError && (

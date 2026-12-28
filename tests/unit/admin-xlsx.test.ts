@@ -103,6 +103,6 @@ describe("«Выгрузить в Excel» подключена к ручке", (
     const lib = readFileSync("lib/admin/uploads.ts", "utf8");
     expect(lib).toContain("buildXlsx(");
     expect(lib).not.toContain("toCsv(");
-    expect(lib).toContain("'uploads.export'");
+    expect(lib).toMatch(/['"]uploads.export['"]/);
   });
 });

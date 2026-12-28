@@ -8,6 +8,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
+import { NativeSelect } from "@/components/base/select/select-native";
+import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num, parseSize } from "@/lib/admin/partners-view";
 import { checkBuyer } from "@/lib/lk/buyer";
@@ -76,12 +78,7 @@ function Form({ d, mode, onDone, onCancel }: { d: SubView; mode: "new" | "edit";
       <Input label={`Число месяца для счёта (${SUB_TERMS.dayMin}–${SUB_TERMS.dayMax})`} inputMode="numeric" value={f.day} onChange={set("day")} isInvalid={f.day !== "" && !dayOk}
         hint={dayOk ? "Если число выпало на выходной — счёт в ближайший рабочий день" : SUB_ERRORS.bad_day} />
       {mode === "new" && (
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-secondary">
-          Месяц первого счёта
-          <select value={first} onChange={(e) => set("first")(e.target.value)} className="min-h-11 rounded-lg border border-primary bg-primary px-3 text-md text-primary md:min-h-10">
-            {months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-          </select>
-        </label>
+        <NativeSelect label="Месяц первого счёта" value={first} onChange={(e) => set("first")(e.target.value)} options={months.map((m) => ({ label: m.label, value: m.value }))} />
       )}
       <Input label="Почта для счетов" type="email" value={f.email} onChange={set("email")} hint="Сюда придут счёт и подтверждение" />
       {mode === "new" && (
@@ -238,14 +235,14 @@ export function PodpiskaView() {
       </section>
 
       <section className="card flex flex-col gap-2" aria-label="Уведомления">
-        <label className="flex cursor-pointer items-start gap-3 text-sm text-secondary">
-          <input type="checkbox" className="mt-0.5 size-5" checked={d.lowMail} disabled={busy}
-            onChange={(e) => void patch({ lowMail: e.target.checked }, () => (e.target.checked ? "Уведомления об остатке включены." : "Уведомления об остатке выключены."))} />
-          <span>
-            <span className="font-semibold text-primary">Справочные уведомления об остатке</span>
-            <span className="block text-tertiary">Письмо, когда при вашем среднем расходе за {SUB_TERMS.paceWindowDays} дней остатка хватит менее чем на {SUB_TERMS.lowDays} дней и менее чем на {SUB_TERMS.criticalDays} дня, и когда остаток исчерпан. Не больше {SUB_TERMS.mailsPerMonth} в месяц.</span>
-          </span>
-        </label>
+        <Checkbox
+          size="md"
+          isSelected={d.lowMail}
+          isDisabled={busy}
+          onChange={(on) => void patch({ lowMail: on }, () => (on ? "Уведомления об остатке включены." : "Уведомления об остатке выключены."))}
+          label="Справочные уведомления об остатке"
+          hint={<>Письмо, когда при вашем среднем расходе за {SUB_TERMS.paceWindowDays} дней остатка хватит менее чем на {SUB_TERMS.lowDays} дней и менее чем на {SUB_TERMS.criticalDays} дня, и когда остаток исчерпан. Не больше {SUB_TERMS.mailsPerMonth} в месяц.</>}
+        />
       </section>
     </div>
   );

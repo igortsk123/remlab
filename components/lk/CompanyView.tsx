@@ -5,7 +5,7 @@
 // Бухгалтеру раздела нет (меню его скрывает; страница на прямой адрес — «только администратор»).
 
 import { useCallback, useEffect, useState } from "react";
-import { XClose } from "@untitledui/icons";
+import { CloseButton } from "@/components/base/buttons/close-button";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
 import { Input } from "@/components/base/input/input";
@@ -230,9 +230,7 @@ function Shellx({ open, title, sub, onClose, children }: { open: boolean; title:
                 <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">{title}</div>
                 {sub && <p className="mt-0.5 text-sm text-tertiary">{sub}</p>}
               </div>
-              <button type="button" aria-label="Закрыть" onClick={onClose} className="-mr-2 -mt-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg-quaternary outline-focus-ring hover:bg-primary_hover hover:text-fg-quaternary_hover">
-                <XClose className="size-5" />
-              </button>
+              <CloseButton size="md" label="Закрыть" slot={null} onPress={onClose} className="-mr-2 -mt-2 shrink-0" />
             </div>
             {children}
           </div>
@@ -309,11 +307,11 @@ function AddForm({ onClose, onAdded }: { onClose: () => void; onAdded: (d: Data)
       <Input label="Имя (необязательно)" placeholder="Как к нему обращаться" maxLength={STAFF_NAME_MAX} value={name} onChange={(v) => { setName(v); setError(null); }} isInvalid={error === "bad_name"} hint={error === "bad_name" ? "Имя — до 60 знаков, без значков." : undefined} />
       <fieldset className="flex flex-col gap-2">
         <legend className="text-sm font-medium text-secondary">Роль</legend>
-        <div role="radiogroup" aria-label="Роль" className="grid grid-cols-2 gap-2">
+        <div role="group" aria-label="Роль" className="grid grid-cols-2 gap-2">
           {(["admin", "accountant"] as const).map((r) => (
-            <button key={r} type="button" role="radio" aria-checked={role === r} onClick={() => setRole(r)} className={`min-h-11 cursor-pointer rounded-lg border px-3 text-sm font-semibold outline-focus-ring ${role === r ? "border-brand bg-brand-primary text-brand-secondary" : "border-secondary text-secondary hover:bg-primary_hover"}`}>
+            <Button key={r} size="md" color={role === r ? "primary" : "secondary"} aria-pressed={role === r} onPress={() => setRole(r)}>
               {ROLE_LABEL[r]}
-            </button>
+            </Button>
           ))}
         </div>
       </fieldset>

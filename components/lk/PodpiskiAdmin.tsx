@@ -5,7 +5,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { FileTrigger } from "react-aria-components";
 import { Input } from "@/components/base/input/input";
+import { NativeSelect } from "@/components/base/select/select-native";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num, parseSize } from "@/lib/admin/partners-view";
 import { moscowToday, ruDate } from "@/lib/subscription/calendar";
@@ -40,19 +42,10 @@ function CreateForm({ d, onDone }: { d: AdminOverview; onDone: (m: string) => vo
   return (
     <form noValidate className="card flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <div className="text-md font-semibold text-primary">Оформить подписку по письму клиента</div>
-      <label className="flex flex-col gap-1.5 text-sm font-medium text-secondary">Партнёр
-        <select value={f.partnerId} onChange={(e) => set("partnerId")(e.target.value)} className="min-h-11 rounded-lg border border-primary bg-primary px-3 text-md text-primary md:min-h-10">
-          <option value="">— выберите —</option>
-          {d.partners.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-      </label>
+      <NativeSelect label="Партнёр" value={f.partnerId} onChange={(e) => set("partnerId")(e.target.value)} options={[{ label: "— выберите —", value: "" }, ...d.partners.map((p) => ({ label: p.name, value: p.id }))]} />
       <Input label="Планировок в месяц" inputMode="numeric" value={f.qty} onChange={set("qty")} hint={qty ? `${num(qty)} × ${subQuote(qty).unit} ₽ = ${num(subQuote(qty).sum)} ₽ в месяц` : undefined} />
       <Input label="Число месяца (1–28)" inputMode="numeric" value={f.day} onChange={set("day")} />
-      <label className="flex flex-col gap-1.5 text-sm font-medium text-secondary">Месяц первого счёта
-        <select value={first} onChange={(e) => set("first")(e.target.value)} className="min-h-11 rounded-lg border border-primary bg-primary px-3 text-md text-primary md:min-h-10">
-          {months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-        </select>
-      </label>
+      <NativeSelect label="Месяц первого счёта" value={first} onChange={(e) => set("first")(e.target.value)} options={months.map((m) => ({ label: m.label, value: m.value }))} />
       <Input label="Почта для счетов" type="email" value={f.email} onChange={set("email")} />
       <div className="grid gap-3 sm:grid-cols-2">
         <Input label="ЭДО: оператор" value={f.edoOperator} onChange={set("edoOperator")} hint="Не обязательно" />
@@ -162,7 +155,9 @@ export function PodpiskiAdmin() {
       <section className="card flex flex-col gap-3" aria-label="Выписка банка">
         <div className="text-md font-semibold text-primary">Выписка банка</div>
         <p className="text-sm text-tertiary">Загрузите файл выписки для 1С (kl_to_1c.txt). Оплаты найдут свои счета по номеру, коду партнёра или ИНН; повторная загрузка того же файла ничего не зачислит второй раз.</p>
-        <input type="file" accept=".txt,text/plain" disabled={uploading} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} className="text-sm" aria-label="Файл выписки" />
+        <FileTrigger acceptedFileTypes={[".txt", "text/plain"]} onSelect={(list) => { void upload(list?.[0]); }}>
+          <Button size="md" color="secondary" isDisabled={uploading} aria-label="Файл выписки" className="self-start">Выбрать файл выписки</Button>
+        </FileTrigger>
       </section>
 
       <section className="card flex flex-col gap-3" aria-label="Платежи">
@@ -180,11 +175,10 @@ export function PodpiskiAdmin() {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                    <select aria-label="Счёт" value={pick[p.id] ?? ""} onChange={(e) => setPick({ ...pick, [p.id]: e.target.value })} className="min-h-11 rounded-lg border border-primary bg-primary px-3 text-sm text-primary md:min-h-9">
-                      <option value="">— счёт или партнёр —</option>
-                      <optgroup label="Счета, ждущие оплату">{openInvoices.map((i) => <option key={i.no} value={`i:${i.no}`}>№ {i.no} · {i.partner} · {rub(i.sumKop)}</option>)}</optgroup>
-                      <optgroup label="В аванс партнёру">{d.partners.map((x) => <option key={x.id} value={`p:${x.id}`}>{x.name}</option>)}</optgroup>
-                    </select>
+                    <NativeSelect aria-label="Счёт или аванс партнёру" size="sm" className="sm:w-auto" value={pick[p.id] ?? ""} onChange={(e) => setPick({ ...pick, [p.id]: e.target.value })}
+                      options={[{ label: "— счёт или партнёр —", value: "" },
+                        ...openInvoices.map((i) => ({ label: `Счёт № ${i.no} · ${i.partner} · ${rub(i.sumKop)}`, value: `i:${i.no}` })),
+                        ...d.partners.map((x) => ({ label: `В аванс партнёру: ${x.name}`, value: `p:${x.id}` }))]} />
                     <Button size="sm" color="primary" isDisabled={!pick[p.id]} onPress={async () => {
                       const v = pick[p.id] ?? "";
                       const r = v.startsWith("i:") ? await post({ action: "assign", paymentId: p.id, invoiceNo: v.slice(2) }) : await post({ action: "to-advance", paymentId: p.id, partnerId: v.slice(2) });
