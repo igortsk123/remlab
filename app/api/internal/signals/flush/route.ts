@@ -6,6 +6,7 @@ import { settleAll } from "@/lib/partner-api/limit";
 import { flushPartnerMails } from "@/lib/partner-api/limit-mail";
 import { burnAll } from "@/lib/partner-api/srok";
 import { flushSrokMails } from "@/lib/partner-api/srok-mail";
+import { flushTourMails } from "@/lib/partner-api/tour-mail";
 import { flushPartnerWebhooks } from "@/lib/partner-api/webhook";
 import { flushSignals } from "@/modules/sends/dispatch";
 
@@ -30,5 +31,6 @@ export async function POST(req: Request): Promise<Response> {
   const partnerMail = await flushPartnerMails().catch(err);
   const partnerBurned = await burnAll().catch(err);   // срок пакета 12 мес: сгорание и очередь писем за 30 дней (srok.ts)
   const partnerSrokMail = await flushSrokMails().catch(err);
-  return NextResponse.json({ ok: true, ...signals, partnerSettled, partner, partnerMail, partnerBurned, partnerSrokMail });
+  const partnerTourMail = await flushTourMails().catch(err);   // «тур закончится» за 14 и за 3 суток (usloviya.json)
+  return NextResponse.json({ ok: true, ...signals, partnerSettled, partner, partnerMail, partnerBurned, partnerSrokMail, partnerTourMail });
 }

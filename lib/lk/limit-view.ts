@@ -1,6 +1,7 @@
 // Экран «Лимит» (кабинет партнёра, кадры 4, 4а, 4б): подписи, цвет полосы, порог письма, столбики 14 дней — чистые функции без базы
 // (файл уходит в браузер; тест `tests/unit/lk-limit-view.test.ts`). Цифры и пороги — из тех же файлов, что у письма и у «Админ → Партнёры».
 
+import USLOVIYA from "@/lib/lk/usloviya.json";
 import { fmtDay } from "@/lib/lk/dates";
 import PAKETY from "@/lib/partner-api/pakety.json";
 import { MAX_SIZE, num, statusOf, unitPrice, type PackKind } from "@/lib/admin/partners-view";
@@ -104,7 +105,8 @@ export function quote(qty: number): Quote {
 export const QUICK = [10, 50, 100, 250, 500, 1000] as const;
 
 /** Название услуги в счёте, письмах и кабинете — по предмету договора (п. 1.1): без «генерации 3D» и без месяца. */
-export const uslugaName = (qty: number): string => `Распознавание планировки по фото в векторный чертёж (Пакет ${num(qty).replace(/\u00a0/g, " ")} шт.)`;
+/** Название позиции счёта и УПД — как в назначении платежа договора: «Лицензионное вознаграждение, Пакет N шт.» (название — `usloviya.json`). */
+export const uslugaName = (qty: number): string => `${USLOVIYA.usluga}, Пакет ${num(qty).replace(/\u00a0/g, " ")} шт.`;
 export { MAX_SIZE };
 
 /** «23 дек» — как везде в кабинете (`lib/lk/dates.ts`). */

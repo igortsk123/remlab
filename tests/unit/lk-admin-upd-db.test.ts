@@ -123,7 +123,7 @@ describe.skipIf(!URL)("админка: УПД к счёту (real postgres)", ()
     const id = await mk("upd-d", { company: true });
     const p = await (await get(id)).json();
     expect(p).toMatchObject({ ready: true, missingBuyer: [], missingSeller: [], qty: 150, sum: 18000 });
-    expect(p.line).toBe("Распознавание планировки по фото в векторный чертёж (Пакет 150 шт.) — 150 шт. × 120 ₽ = 18 000 ₽, без НДС");
+    expect(p.line).toBe("Лицензионное вознаграждение, Пакет 150 шт. — 150 шт. × 120 ₽ = 18 000 ₽, без НДС");
     const r = await post(id, { format: "xml", nomer: "2/1", data: today });
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("application/xml; charset=windows-1251");

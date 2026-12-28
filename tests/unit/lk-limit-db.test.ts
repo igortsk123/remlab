@@ -52,7 +52,7 @@ const dl = (cookie: string | null, id: number | string) =>
 /** Партнёр с пакетом `size`, сотрудником и cookie входа. */
 async function make(name: string, size: number): Promise<{ id: string; cookie: string }> {
   const id = `${P}${Date.now().toString(36)}${++n}`;   // счётчик частоты живёт в базе — у каждого прогона свои партнёры
-  await pg`insert into partners (id, name, mode, email) values (${id}, ${name}, ${size >= 100 ? "live" : "test"}, ${`${id}@lklm-test.example`})`;
+  await pg`insert into partners (id, name, mode, email, contract_no, contract_date) values (${id}, ${name}, ${size >= 100 ? "live" : "test"}, ${`${id}@lklm-test.example`}, ${`${n}/2026`}, '2026-12-25')`;   // счёт — только по договору (G1)
   if (size > 0) await pg`insert into partner_limit_ledger (partner_id, kind, qty, price_rub) values (${id}, ${size >= 100 ? "paid" : "test"}, ${size}, ${size >= 100 ? 130 : null})`;
   const [s] = await pg`insert into partner_staff (partner_id, email, role) values (${id}, ${`${id}@lklm-test.example`}, 'admin') returning id`;
   return { id, cookie: `${L.lk.LK_COOKIE}=${L.lk.signLkToken(Number(s!.id), Date.now())!}` };
@@ -232,17 +232,34 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
     expect(await (await ask(fresh.cookie, { qty: 5, ...BUYER })).json()).toMatchObject({ qty: 5, unit: 249, sum: 1245 });
   });
 
-  it("счёт: услуга по предмету договора, основание из карточки партнёра, срок оплаты 5 рабочих дней; нет договора — строки «Основание» нет", async () => {
+  it("счёт: услуга — по договору-лицензии (название и срок из usloviya.json), основание — номер и дата договора из карточки партнёра", async () => {
     const a = await make("Договорный", 10);
     invoices.length = 0;
-    await ask(a.cookie, { qty: 100, ...BUYER });   // договор не указан
-    expect(invoices.at(-1)).toMatchObject({ pozicii: [{ nazvanie: "Распознавание планировки по фото в векторный чертёж (Пакет 100 шт.)", kolvo: 100, cena: 130 }] });
-    expect(invoices.at(-1)).not.toHaveProperty("osnovanie");
-    expect(invoices.at(-1)!.usloviya).toContain("Оплатить в течение 5 рабочих дней с даты счёта.");
-    expect(JSON.stringify(invoices.at(-1))).not.toMatch(/3D|генерац|месяц/i);
     await pg`update partners set contract_no = '12/2026', contract_date = '2026-12-25' where id = ${a.id}`;
+    await ask(a.cookie, { qty: 100, ...BUYER });
+    expect(invoices.at(-1)).toMatchObject({ osnovanie: "Договор № 12/2026 от 25 декабря 2026 г.", pozicii: [{ nazvanie: "Лицензионное вознаграждение, Пакет 100 шт.", kolvo: 100, cena: 130 }] });
+    expect(invoices.at(-1)!.usloviya).toContain("Оплатить в течение 10 рабочих дней с даты счёта.");
+    expect(JSON.stringify(invoices.at(-1))).not.toMatch(/3D|генерац|месяц|5 рабочих/i);
     await ask(a.cookie, { qty: 1000, ...BUYER });
-    expect(invoices.at(-1)).toMatchObject({ osnovanie: "Договор № 12/2026 от 25 декабря 2026 г.", pozicii: [{ nazvanie: "Распознавание планировки по фото в векторный чертёж (Пакет 1 000 шт.)", cena: 100 }] });
+    expect(invoices.at(-1)).toMatchObject({ osnovanie: "Договор № 12/2026 от 25 декабря 2026 г.", pozicii: [{ nazvanie: "Лицензионное вознаграждение, Пакет 1 000 шт.", cena: 100 }] });
+  });
+
+  it("G1: номера договора нет (пусто, пробелы) — счёт не выписывается, заявка не создаётся, номер счёта из очереди не берётся; вписали номер — выписывается", async () => {
+    const a = await make("Без договора", 10);
+    for (const no of [null, "", "   "]) {
+      await pg`update partners set contract_no = ${no}, contract_date = null where id = ${a.id}`;
+      invoices.length = 0;
+      const last = ((await pg`select last_value::int as last from partner_invoice_seq`) as unknown as { last: number }[])[0]!.last;
+      const r = await ask(a.cookie, { qty: 100, ...BUYER });
+      expect([r.status, await r.json()]).toEqual([409, { error: "no_contract" }]);
+      expect(invoices.length).toBe(0);
+      expect(Number((await pg`select count(*)::int as n from partner_topup_requests where partner_id = ${a.id}`)[0]!.n)).toBe(0);
+      expect(((await pg`select last_value::int as last from partner_invoice_seq`) as unknown as { last: number }[])[0]!.last).toBe(last);
+    }
+    await pg`update partners set contract_no = '5/2026', contract_date = null where id = ${a.id}`;
+    const ok = await ask(a.cookie, { qty: 100, ...BUYER });
+    expect(ok.status).toBe(200);
+    expect(invoices.at(-1)).toMatchObject({ osnovanie: "Договор № 5/2026" });
   });
 
   it("данные покупателя запоминаются и подставляются в окно при следующем заходе", async () => {

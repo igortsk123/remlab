@@ -10,6 +10,7 @@ import { burnExpiredFor, nearestExpiry, packsOf } from "@/lib/partner-api/srok";
 import { num } from "@/lib/admin/partners-view";
 import { checkBuyer, type Buyer, type BuyerError } from "@/lib/lk/buyer";
 import { TOPUP_KINDS } from "@/lib/partner-api/limit";
+import USLOVIYA from "@/lib/lk/usloviya.json";
 
 type Raw = {
   name: string; low_mail: boolean; remaining: number; total: number; last_topup: number | null; issued_at: string | null; mail_sent: boolean;
@@ -63,13 +64,13 @@ export async function lkLimit(partnerId: string): Promise<LimitData | null> {
 
 export type RequestResult =
   | { ok: true; id: number; nomer: string; qty: number; sum: number; unit: number }
-  | { ok: false; error: "bad_qty" | "not_found" | BuyerError };
+  | { ok: false; error: "bad_qty" | "not_found" | "no_contract" | BuyerError };
 
 /** Число планировок в заявке: целое, от 1 до предела. */
 export const isQty = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_SIZE;
 
-/** Условия счёта (п. 2.4 договора): срок оплаты — 5 рабочих дней, предоплата 100 %. */
-export const CONDITIONS = ["Оплатить в течение 5 рабочих дней с даты счёта.", "В назначении платежа укажите номер счёта.", "Планировки зачисляются после поступления оплаты."];
+/** Условия счёта (п. 4.4 договора-лицензии): срок оплаты — `usloviya.json` (10 рабочих дней), предоплата 100 %. */
+export const CONDITIONS = [`Оплатить в течение ${USLOVIYA.oplataRabDnej} рабочих дней с даты счёта.`, "В назначении платежа укажите номер счёта.", "Планировки зачисляются после поступления оплаты."];
 
 /** «Основание» счёта из карточки партнёра: «Договор № 12 от 25 декабря 2026 г.»; номера нет — null (строки в счёте не будет). */
 export function osnovanieDogovora(no: string | null, dateIso: string | null): string | null {
@@ -95,18 +96,20 @@ export async function requestTopup(partnerId: string, staffId: number, qtyRaw: u
   const done = await db().transaction(async (tx) => {
     const own = (await tx.execute(sql`select name, contract_no, to_char(contract_date, 'YYYY-MM-DD') as contract_date from partners where id = ${partnerId} for update`)) as unknown as { name: string; contract_no: string | null; contract_date: string | null }[];
     if (!own[0]) return null;
+    // Счёт — только по договору (Z134, G1; директор 28.12): номера нет — счёт не выписываем и номер из очереди не берём; номер вносит админ в «Партнёры → Пакет»
+    if (!osnovanieDogovora(own[0].contract_no, own[0].contract_date)) return "no_contract" as const;
     const [today] = (await tx.execute(sql`select to_char(now() at time zone 'Europe/Moscow', 'YYYY-MM-DD') as day`)) as unknown as { day: string }[];
     const { unit, sum } = quote(qty);
     const [seq] = (await tx.execute(sql`select nextval('partner_invoice_seq')::int as n`)) as unknown as { n: number }[];
     const poryadkovyj = nastrojkiScheta().nomer.nachalo - 1 + seq!.n;
     const day = today!.day;
-    const osnovanie = osnovanieDogovora(own[0].contract_no, own[0].contract_date);
+    const osnovanie = osnovanieDogovora(own[0].contract_no, own[0].contract_date)!;
     const pdf = await schetPartneru({
       poryadkovyj,
       data: day,
       pokupatel: { nazvanie: buyer.name, inn: buyer.inn, ...(buyer.kpp ? { kpp: buyer.kpp } : {}) },
       pozicii: [{ nazvanie: uslugaName(qty), kolvo: qty, ed: "шт", cena: unit }],
-      ...(osnovanie ? { osnovanie } : {}),
+      osnovanie,
       usloviya: CONDITIONS,
     });
     const nomer = nomerScheta(poryadkovyj, day);
@@ -117,6 +120,7 @@ export async function requestTopup(partnerId: string, staffId: number, qtyRaw: u
     return { id: Number(row!.id), name: own[0].name, nomer, unit, sum };
   });
   if (done === null) return { ok: false, error: "not_found" };
+  if (done === "no_contract") return { ok: false, error: "no_contract" };
   // Администратору — в служебный бот с расчётом; без токена молча (заявка всё равно в базе и видна в журнале). Не ждём ответа Telegram.
   void tgSend(ADMIN_TG_TOKEN(), ADMIN_TG_CHAT(), `Счёт № ${done.nomer} на пополнение: ${done.name}\n${plan(qty)} × ${done.unit} ₽ = ${num(done.sum)} ₽\nКогда оплата придёт — «Админ → Партнёры → Пакет».`);
   return { ok: true, id: done.id, nomer: done.nomer, qty, sum: done.sum, unit: done.unit };

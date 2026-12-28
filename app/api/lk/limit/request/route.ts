@@ -28,6 +28,6 @@ export async function POST(req: Request): Promise<Response> {
   const rate = await checkLimits({ paid: false, rules: [{ key: `lk-topup:${p.id}`, limit: 5, windowSec: 600 }] });
   if (!rate.ok) return NextResponse.json({ error: "rate" }, { status: 429, headers: { ...NO_STORE, "Retry-After": String(Math.max(1, rate.retryAfterSec ?? 60)) } });
   const r = await requestTopup(p.id, p.staffId, body.qty, body);
-  if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.error === "not_found" ? 404 : 400, headers: NO_STORE });
+  if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.error === "not_found" ? 404 : r.error === "no_contract" ? 409 : 400, headers: NO_STORE });
   return NextResponse.json({ ok: true, id: r.id, nomer: r.nomer, qty: r.qty, sum: r.sum, unit: r.unit }, { headers: NO_STORE });
 }
