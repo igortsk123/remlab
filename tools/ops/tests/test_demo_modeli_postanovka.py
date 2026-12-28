@@ -40,7 +40,7 @@ def test_pokraska_bez_otmetki_otkaz_i_stranicy_net(tmp_path, capsys):
     _, sp = tovar(tmp_path)
     with pytest.raises(D.BezPostanovki) as e:
         D.sobrat(args(tmp_path, vhod=[sp]), imena=lambda mid: ("", ""))
-    assert len(e.value.args[0]) == 1 and "1_100" in e.value.args[0][0] and D.BEZ_OTMETKI in e.value.args[0][0]
+    assert len(e.value.args[0]) == 1 and "1_100" in e.value.args[0][0] and D.BEZ_CEPOCHKI in e.value.args[0][0]
     assert not (tmp_path / "out" / "index.html").exists()
     assert D.main(["--vhod", sp, "--name", "t-1", "--out", str(tmp_path / "out")]) == 3                 # командой — код 3 и список
     assert "ОТКАЗ: модели покраски без шага постановки (1)" in capsys.readouterr().err
@@ -48,8 +48,8 @@ def test_pokraska_bez_otmetki_otkaz_i_stranicy_net(tmp_path, capsys):
 
 def test_otmetka_shaga_s_tem_zhe_sha_proxodit(tmp_path):
     _, sp = tovar(tmp_path, otmetka="rez")
-    st = D.sobrat(args(tmp_path, vhod=[sp], pokraska=True), imena=lambda mid: ("", ""))
-    assert st["s_modelyu"] == 1 and st["postanovka"] == {"provereno": True, "bez_postanovki": "", "pokraska": True}
+    st = D.sobrat(args(tmp_path, vhod=[sp], pokraska=True, cepochka=("forma",)), imena=lambda mid: ("", ""))
+    assert st["s_modelyu"] == 1 and st["postanovka"] == {"provereno": True, "bez_postanovki": "", "pokraska": True, "cepochka": ["forma"]}
     assert (tmp_path / "out" / "index.html").exists()
 
 
@@ -76,6 +76,70 @@ def test_pasport_progona_forma_potom_vyhod(tmp_path):
     json.dump({"shagi": [{"imya": "cvet", "status": "proshla", "vyhod": {"glb_cvet": ["glb_cvet.glb", sha]}},
                          {"imya": "forma", "status": "proshla", "vyhod": {}}]}, open(ps, "w"))    # выход ДО постановки — не считается
     assert D.otmetka_postanovki(glb) == D.BEZ_OTMETKI
+
+
+def _sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def cepochka(tmp_path, est=("forma", "cvet", "upak"), slom=False):
+    """Папка товара как после postanovka_paketom --shagi forma,cvet,upak: rezultat.json (forma), rezultat-cvet.json, rezultat-upak.json, итог glb.glb."""
+    d = tmp_path / "c"
+    d.mkdir()
+    b = {"forma": b"glTF-forma", "cvet": b"glTF-cvet", "upak": b"glTF-upak"}
+    (d / "glb.glb").write_bytes(b["upak"])
+    from PIL import Image
+    Image.new("RGBA", (40, 30), (200, 10, 10, 255)).save(d / "rgba.png")
+    vh = {"forma": _sha(b"syroj"), "cvet": _sha(b["forma"]), "upak": _sha(b"chuzhoj" if slom else b["cvet"])}
+    for sh in est:
+        z = {"shag": sh, "modul": MODUL if sh == "forma" else f"tools.scout.konveyer.shag_{sh}", "sha_vhoda": vh[sh], "sha_vyhoda": _sha(b[sh])}
+        (d / ("rezultat.json" if sh == "forma" else f"rezultat-{sh}.json")).write_text(json.dumps(z), encoding="utf-8")
+    sp = tmp_path / "c.txt"
+    sp.write_text(f"1_200\t{d}/glb.glb\t{d}/rgba.png\t\tДиван\n", encoding="utf-8")
+    return str(d / "glb.glb"), str(sp)
+
+
+def test_cepochka_forma_cvet_upak_prohodit(tmp_path):
+    glb, sp = cepochka(tmp_path)
+    assert D.otmetka_cepochki(glb) == ""
+    st = D.sobrat(args(tmp_path, vhod=[sp], pokraska=True), imena=lambda mid: ("", ""))
+    assert st["s_modelyu"] == 1 and st["postanovka"]["cepochka"] == ["forma", "cvet", "upak"]
+
+
+def test_cikl_bez_shagov_otkaz(tmp_path, capsys):
+    """Z167-n2: цикл записал выход машины в model.glb мимо шагов — страница покраски не собирается (по умолчанию нужна вся цепочка)."""
+    _, sp = tovar(tmp_path)                                                                    # сырой model.glb, отметок нет
+    assert D.main(["--vhod", sp, "--name", "t-1", "--out", str(tmp_path / "out"), "--pokraska"]) == 3
+    assert D.BEZ_CEPOCHKI in capsys.readouterr().err and not (tmp_path / "out" / "index.html").exists()
+    t2 = tmp_path / "b"
+    t2.mkdir()
+    _, sp2 = tovar(t2, otmetka="rez")                                                          # только постановка (страница Z116-n7)
+    with pytest.raises(D.BezPostanovki) as e:
+        D.sobrat(args(t2, vhod=[sp2], pokraska=True), imena=lambda mid: ("", ""))
+    assert "нет шага cvet" in e.value.args[0][0]
+
+
+def test_cepochka_bez_shaga_ili_s_razryvom_otkaz(tmp_path):
+    t1, t2 = tmp_path / "1", tmp_path / "2"
+    t1.mkdir()
+    t2.mkdir()
+    glb, _ = cepochka(t1, est=("forma", "upak"))
+    assert "нет шага cvet" in D.otmetka_cepochki(glb)
+    glb, _ = cepochka(t2, slom=True)                                                          # upak взял не выход cvet
+    assert "вход шага upak" in D.otmetka_cepochki(glb)
+
+
+def test_cepochka_po_pasportu_progona(tmp_path):
+    glb, sp = tovar(tmp_path, imya="glb.glb")
+    s = _sha(open(glb, "rb").read())
+    ps = os.path.join(os.path.dirname(glb), "pasport.json")
+    sh = [{"imya": "forma", "status": "ne_proshla", "vyhod": {"glb_forma": ["glb_forma.glb", "2" * 64]}},
+          {"imya": "cvet", "status": "proshla", "vyhod": {"glb_cvet": ["glb_cvet.glb", "3" * 64]}},
+          {"imya": "upak", "status": "proshla", "vyhod": {"glb": ["glb.glb", s]}}]
+    json.dump({"shagi": sh}, open(ps, "w"))
+    assert D.otmetka_cepochki(glb) == ""
+    json.dump({"shagi": [sh[0], sh[2]]}, open(ps, "w"))                                          # прогон без cvet
+    assert D.otmetka_cepochki(glb).startswith(D.BEZ_CEPOCHKI)
 
 
 def test_bez_postanovki_s_prichinoj(tmp_path):

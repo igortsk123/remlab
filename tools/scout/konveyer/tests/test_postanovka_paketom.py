@@ -152,3 +152,56 @@ def test_na_pakardev_ne_startuet(tmp_path, monkeypatch, capsys):
     assert 'pakardev' in capsys.readouterr().err
     assert not (tmp_path / 'o').exists() and not (tmp_path / 'z.lock').exists()      # отказ раньше замка и папок
     assert PP.zapret_mashiny('PAKARDEV.local') and not PP.zapret_mashiny('remlab-cpu1')
+
+
+CFG3 = {'shagi': {'forma': {'modul': PP.MODUL, 'vhod': ['glb_syroy', 'rgba']}, 'cvet': {'modul': 'x.cvet', 'vhod': ['glb_forma', 'rgba']},
+                  'upak': {'modul': 'x.upak', 'vhod': ['glb_cvet']}}, 'dop': {}}
+
+
+def _cepochka(sob, cvet_otdaet=True):
+    def shag(imya, vhod, vyhod, otdaet=True):
+        def run(tv, kt):
+            sob.append((imya, open(tv.fayly[vhod], 'rb').read()))
+            if not otdaet:
+                return K.Rezultat(status='ne_provereno', prichina='нет меток частей')
+            p = os.path.join(tv.papka, vyhod + '.glb')
+            open(p, 'wb').write(open(tv.fayly[vhod], 'rb').read() + b'+' + imya.encode())
+            return K.Rezultat(status='proshla', vyhod={vyhod: p})
+        return run
+    return {'forma': shag('forma', 'glb_syroy', 'glb_forma'), 'cvet': shag('cvet', 'glb_forma', 'glb_cvet', cvet_otdaet), 'upak': shag('upak', 'glb_cvet', 'glb')}
+
+
+def test_cepochka_po_poryadku_vhod_ot_predydushchego(tmp_path):
+    """Z167-n2: forma → cvet → upak, вход шага — выход предыдущего; повтор — ничего; новая форма → cvet и upak заново."""
+    stroki, sob = _vhody(tmp_path, 1), []
+    out = tmp_path / 'o'
+    sh = ('forma', 'cvet', 'upak')
+    assert PP.progon(stroki, str(out), CFG3, 'g', 'v', _cepochka(sob), K, svobodno=lambda: 9.0, shagi=sh, **TIHO) == 1
+    assert sob == [('forma', b'glb0'), ('cvet', b'glb0+forma'), ('upak', b'glb0+forma+cvet')]
+    d = out / 'm_0'
+    zz = {s: json.load(open(PP.put_rezultata(str(d), s), encoding='utf-8')) for s in sh}
+    assert zz['upak']['sha_vhoda'] == zz['cvet']['sha_vyhoda'] and zz['cvet']['sha_vhoda'] == zz['forma']['sha_vyhoda']
+    assert zz['upak']['sha_vyhoda'] == PP.sha(str(d / 'glb.glb'))
+    sob.clear()
+    assert PP.progon(stroki, str(out), CFG3, 'g', 'v', _cepochka(sob), K, svobodno=lambda: 9.0, shagi=sh, **TIHO) == 0 and sob == []
+    (d / 'rezultat.json').write_text('{}', encoding='utf-8')         # форму пересчитать: дальше по цепочке — тоже заново
+    open(stroki[0][1], 'ab').write(b'!')
+    assert PP.progon(stroki, str(out), CFG3, 'g', 'v', _cepochka(sob), K, svobodno=lambda: 9.0, shagi=sh, **TIHO) == 1
+    assert [s[0] for s in sob] == ['forma', 'cvet', 'upak']
+
+
+def test_cvet_ne_otdal_fayl_upak_ne_idyot(tmp_path):
+    stroki, sob = _vhody(tmp_path, 1), []
+    PP.progon(stroki, str(tmp_path / 'o'), CFG3, 'g', 'v', _cepochka(sob, cvet_otdaet=False), K, svobodno=lambda: 9.0, shagi=('forma', 'cvet', 'upak'), **TIHO)
+    assert [s[0] for s in sob] == ['forma', 'cvet']
+    z = json.load(open(tmp_path / 'o' / 'm_0' / 'rezultat-cvet.json', encoding='utf-8'))
+    assert z['status'] == 'ne_provereno' and z['vyhod'] is None and not (tmp_path / 'o' / 'm_0' / 'rezultat-upak.json').exists()
+
+
+def test_shagi_tolko_po_poryadku_grafa(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(PP, 'ZAMOK', str(tmp_path / 'z.lock'))
+    monkeypatch.setattr(PP.socket, 'gethostname', lambda: 'remlab-cpu1')
+    (tmp_path / 'v.tsv').write_text('', encoding='utf-8')
+    for plohie in ('cvet,upak', 'forma,upak,x', 'upak', 'forma,upak'):
+        assert PP.main(['--vhod', str(tmp_path / 'v.tsv'), '--out', str(tmp_path / 'o'), '--shagi', plohie]) == 2
+    assert 'ОТКАЗ' in capsys.readouterr().err

@@ -97,32 +97,61 @@ def graf(imya):
     return cfg
 
 
-def odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K):
-    """Один товар через шаг forma. → запись rezultat.json или None (пропуск: тот же вход уже поставлен)."""
+GLAVNYJ_VYHOD = {'forma': 'glb_forma', 'cvet': 'glb_cvet', 'upak': 'glb'}      # что шаг отдаёт следующему (договор kontrakt.py)
+SHAGI_PO_PORYADKU = ('forma', 'cvet', 'upak')
+
+
+def put_rezultata(d, shag):
+    """forma — rezultat.json (отметка постановки, Z116-n7); остальные — rezultat-<шаг>.json."""
+    return os.path.join(d, 'rezultat.json' if shag == 'forma' else f'rezultat-{shag}.json')
+
+
+def zapustit_shag(shag, cfg, run_shaga):
+    if callable(run_shaga) and shag == 'forma':
+        return run_shaga
+    if isinstance(run_shaga, dict) and shag in run_shaga:
+        return run_shaga[shag]
+    import importlib
+    return importlib.import_module(cfg['shagi'][shag]['modul']).run
+
+
+def odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K, shagi=('forma',)):
+    """Один товар через шаги графа по порядку (forma → cvet → upak): вход шага — выход предыдущего, как в run.py.
+    → список новых записей шагов или None (всё уже сделано на тех же входах). Шаг не отдал файл дальше — цепочка обрывается (как конвейер)."""
     iid, glb, foto = r[0], r[1], r[2]
     d = os.path.join(out, iid)
     os.makedirs(d, exist_ok=True)
-    rj = os.path.join(d, 'rezultat.json')
-    s_vh = sha(glb)
-    if gotov(rj, s_vh):
-        return None
     pasp = os.path.join(os.path.dirname(foto), 'pasport.json')
     if os.path.isfile(pasp) and not os.path.isfile(os.path.join(d, 'pasport.json')):
         shutil.copyfile(pasp, os.path.join(d, 'pasport.json'))      # карточка размеров — как у прогона: vhod.razmery паспорта товара
     nomer = iid.replace('_', ':', 1)
-    sh = cfg['shagi']['forma']
-    tv = K.Tovar(nomer, d, {'glb_syroy': glb, 'rgba': foto}, razresheno=frozenset(sh['vhod']))
-    t0 = time.time()
-    try:
-        rez = run_shaga(tv, kt)
-    except Exception as e:  # noqa: BLE001
-        rez = K.Rezultat(status='ne_provereno', prichina=f'шаг упал: {type(e).__name__}: {str(e)[:200]}')
-    vyh = (rez.vyhod or {}).get('glb_forma')
-    z = dict(id=iid, nomer=nomer, shag='forma', modul=sh['modul'], graf=imya_grafa, versiya_koda=vk, vhod=glb, sha_vhoda=s_vh, foto=foto,
-             status=rez.status, prichina=rez.prichina, chisla=rez.chisla, vyhod=vyh,
-             sha_vyhoda=sha(vyh) if vyh and os.path.isfile(vyh) else None, vremya_s=round(time.time() - t0, 1))
-    zapisat_atomno(rj, z)
-    return z
+    fayly, novye = {'glb_syroy': glb, 'rgba': foto}, []
+    for shag in shagi:
+        sh = cfg['shagi'][shag]
+        glavnyj = next((v for v in sh['vhod'] if v.startswith('glb')), None)
+        if any(v not in fayly for v in sh['vhod']):
+            break                                                  # предыдущий шаг файла не отдал
+        rj = put_rezultata(d, shag)
+        s_vh = sha(fayly[glavnyj])
+        if gotov(rj, s_vh):
+            z = json.load(open(rj, encoding='utf-8'))
+            fayly.update({k: v for k, v in (z.get('vyhod_vse') or {GLAVNYJ_VYHOD[shag]: z.get('vyhod')}).items() if v and os.path.isfile(v)})
+            continue
+        tv = K.Tovar(nomer, d, dict(fayly), razresheno=frozenset(sh['vhod']))
+        t0 = time.time()
+        try:
+            rez = zapustit_shag(shag, cfg, run_shaga)(tv, kt)
+        except Exception as e:  # noqa: BLE001
+            rez = K.Rezultat(status='ne_provereno', prichina=f'шаг упал: {type(e).__name__}: {str(e)[:200]}')
+        vse = {k: v for k, v in (rez.vyhod or {}).items() if v and os.path.isfile(v)}
+        vyh = vse.get(GLAVNYJ_VYHOD[shag])
+        z = dict(id=iid, nomer=nomer, shag=shag, modul=sh['modul'], graf=imya_grafa, versiya_koda=vk, vhod=fayly[glavnyj], sha_vhoda=s_vh, foto=foto,
+                 status=rez.status, prichina=rez.prichina, chisla=rez.chisla, vyhod=vyh, vyhod_vse=vse,
+                 sha_vyhoda=sha(vyh) if vyh else None, vremya_s=round(time.time() - t0, 1))
+        zapisat_atomno(rj, z)
+        novye.append(z)
+        fayly.update(vse)
+    return novye or None
 
 
 def gotov(rj, s_vh):
@@ -142,12 +171,11 @@ def zapisat_atomno(put, z):
     os.replace(tmp, put)
 
 
-def odin_boevoj(r, out, cfg, kt, imya_grafa, vk):
-    """Для процесса пула: боевой шаг forma (импорт в самом процессе)."""
+def odin_boevoj(r, out, cfg, kt, imya_grafa, vk, shagi=('forma',)):
+    """Для процесса пула: боевые шаги графа (импорт в самом процессе)."""
     sys.path[:0] = [KOREN, os.path.join(KOREN, 'tools', 'ops')]
     from tools.scout.konveyer import kontrakt as K
-    from tools.scout.konveyer import shag_forma_post as SFP
-    return odin(r, out, cfg, kt, imya_grafa, vk, SFP.run, K)
+    return odin(r, out, cfg, kt, imya_grafa, vk, None, K, shagi=shagi)
 
 
 def predel_potokov(gb_shaga, yader=None, svobodno=svobodno_gb):
@@ -157,19 +185,20 @@ def predel_potokov(gb_shaga, yader=None, svobodno=svobodno_gb):
 
 
 def progon(stroki, out, cfg, imya_grafa, vk, run_shaga, K, min_gb=MIN_SVOBODNO_GB, svobodno=svobodno_gb, spat=time.sleep, say=print,
-           potoki=1, pul=None):
+           potoki=1, pul=None, shagi=('forma',)):
     """potoki=1 — по одной в этом процессе; >1 — пул процессов (pul — для тестов: свой исполнитель, тогда шаг — run_shaga)."""
     kt = K.Kontekst(papka_progona=out, versiya_koda=vk, dop=dict(cfg.get('dop') or {}))
     gotovo, n = 0, len(stroki)
 
-    def otchet(i, z):
-        pov = (z['chisla'] or {}).get('povernuto_postanovkoj')
-        say(f"{time.strftime('%H:%M:%S')} {i + 1}/{n} {z['id']} {z['status']} повёрнуто={pov} {z['vremya_s']} с · {(z['prichina'] or '')[:140]}")
+    def otchet(i, zz):
+        for z in zz:
+            pov = (z['chisla'] or {}).get('povernuto_postanovkoj')
+            say(f"{time.strftime('%H:%M:%S')} {i + 1}/{n} {z['id']} {z['shag']} {z['status']} повёрнуто={pov} {z['vremya_s']} с · {(z['prichina'] or '')[:140]}")
 
     if potoki <= 1:
         for i, r in enumerate(stroki):
             zhdat_pamyat(min_gb, svobodno=svobodno, spat=spat, say=say)      # перед КАЖДОЙ моделью, не раз на прогон
-            z = odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K)
+            z = odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K, shagi=shagi)
             if z is not None:
                 gotovo += 1
                 otchet(i, z)
@@ -180,7 +209,7 @@ def progon(stroki, out, cfg, imya_grafa, vk, run_shaga, K, min_gb=MIN_SVOBODNO_G
         pul, fn = CF.ProcessPoolExecutor(potoki, mp_context=multiprocessing.get_context('spawn')), odin_boevoj
     else:
         def fn(*a):
-            return odin(*a, run_shaga, K)
+            return odin(*a, run_shaga, K, shagi=shagi)
     v_rabote = {}
     try:
         for i, r in enumerate(stroki):
@@ -192,7 +221,7 @@ def progon(stroki, out, cfg, imya_grafa, vk, run_shaga, K, min_gb=MIN_SVOBODNO_G
                         gotovo += 1
                         otchet(j, z)
             zhdat_pamyat(min_gb, svobodno=svobodno, spat=spat, say=say)      # перед КАЖДОЙ моделью, не раз на прогон
-            v_rabote[pul.submit(fn, r, out, cfg, kt, imya_grafa, vk)] = i
+            v_rabote[pul.submit(fn, r, out, cfg, kt, imya_grafa, vk, shagi) if svoj else pul.submit(fn, r, out, cfg, kt, imya_grafa, vk)] = i
         for f in CF.as_completed(list(v_rabote)):
             if (z := f.result()) is not None:
                 gotovo += 1
@@ -211,6 +240,7 @@ def main(argv=None):
     a.add_argument('--tolko', default='')
     a.add_argument('--min-svobodno', type=float, default=MIN_SVOBODNO_GB)
     a.add_argument('--potoki', type=int, default=1)
+    a.add_argument('--shagi', default='forma', help='шаги графа по порядку, через запятую: forma | forma,cvet,upak')
     x = a.parse_args(argv)
     if (pr := zapret_mashiny()):
         print('ОТКАЗ:', pr, file=sys.stderr)
@@ -222,22 +252,26 @@ def main(argv=None):
         return 3
     with zf:
         cfg = graf(x.graf)
+        shagi = tuple(s for s in SHAGI_PO_PORYADKU if s in x.shagi.split(','))
+        if shagi != SHAGI_PO_PORYADKU[:len(shagi)] or not shagi or set(x.shagi.split(',')) - set(shagi):       # подряд с forma, без пропуска
+            print(f'ОТКАЗ: шаги {x.shagi!r} — только по порядку графа, с forma: {",".join(SHAGI_PO_PORYADKU)}', file=sys.stderr)
+            return 2
         tolko = set(filter(None, x.tolko.split(',')))
         stroki = [r for r in stroki_vhoda(x.vhod) if not tolko or r[0] in tolko]
         vk = subprocess.run(['git', '-C', KOREN, 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
         os.makedirs(x.out, exist_ok=True)
         sys.path[:0] = [KOREN, os.path.join(KOREN, 'tools', 'ops')]
         from tools.scout.konveyer import kontrakt as K
-        from tools.scout.konveyer import shag_forma_post as SFP
+        from tools.scout.konveyer import pamyat as PM
         import heavy_slot as HS
-        gb = float(cfg['shagi']['forma'].get('pamyat_gb') or 0) or MIN_SVOBODNO_GB
+        gb = max(PM.gb_shaga(cfg['shagi'][s]) for s in shagi) or MIN_SVOBODNO_GB
         p = max(1, min(x.potoki, predel_potokov(gb)))
         if p < x.potoki:
             print(f'потоков {p} вместо {x.potoki}: ядер {os.cpu_count()}, свободно {svobodno_gb():.1f} ГБ, шаг {gb:g} ГБ', flush=True)
         with HS.heavy_slot(f'postanovka-paketom-{os.getpid()}', min_gb=gb * p, cores=2 * p, say=print):
-            n = progon(stroki, x.out, cfg, x.graf, vk, SFP.run, K, min_gb=max(x.min_svobodno, gb if p > 1 else 0),
-                       say=lambda s: print(s, flush=True), potoki=p)
-        print(f'поставлено {n} из {len(stroki)} (остальные — уже были)')
+            n = progon(stroki, x.out, cfg, x.graf, vk, None, K, min_gb=max(x.min_svobodno, gb if p > 1 else 0),
+                       say=lambda s: print(s, flush=True), potoki=p, shagi=shagi)
+        print(f'посчитано {n} из {len(stroki)} (остальные — уже были), шаги {",".join(shagi)}')
     return 0
 
 

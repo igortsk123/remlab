@@ -76,6 +76,11 @@ SHAPKA = "с моделью Pixal3D"                       # слова в ша�
 FORMA_MODULI = ("tools.scout.konveyer.shag_forma_post", "tools.scout.konveyer.shag_forma")
 POKRASKA_IMENA = ("model.glb", "model-bake2.glb", "glb_cvet.glb")     # выход машины покраски (задание /generate, bake2) и шага cvet
 BEZ_OTMETKI = "нет отметки шага конвейера «forma» (постановка: ровно, перёд к фото) для этого файла"
+# Z167-n2 (владелец TG 6711): ночные модели шли мимо forma, cvet и upak — страница покраски берёт файл, только если он выход upak,
+# вход upak — выход cvet, вход cvet — выход forma (sha по цепочке; rezultat-<шаг>.json от tools/scout/konveyer/postanovka_paketom.py
+# или pasport.json прогона run.py). Свою цепочку — `--cepochka forma` (только постановка, страница Z116-n7).
+CEPOCHKA_POKRASKI = ("forma", "cvet", "upak")
+BEZ_CEPOCHKI = "нет цепочки шагов конвейера"
 
 
 class BezPostanovki(Exception):
@@ -111,14 +116,51 @@ def otmetka_postanovki(glb: str) -> str:
     return BEZ_OTMETKI
 
 
-def otkazy_postanovki(items: list[dict], pokraska: bool) -> list[str]:
-    """Модели покраски (флаг или имя файла выхода покраски) без отметки шага forma → строки «id: файл: почему»."""
+def _rez_shaga(d: str, shag: str) -> dict:
+    try:
+        z = json.load(open(os.path.join(d, "rezultat.json" if shag == "forma" else f"rezultat-{shag}.json"), encoding="utf-8"))
+        return z if isinstance(z, dict) and z.get("shag") == shag else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def otmetka_cepochki(glb: str, cepochka=CEPOCHKA_POKRASKI) -> str:
+    """'' — файл есть выход последнего шага цепочки, и каждый шаг взял выход предыдущего (sha); иначе — почему нет."""
+    cepochka = tuple(cepochka)
+    if cepochka == ("forma",):
+        return otmetka_postanovki(glb)
+    if not os.path.isfile(glb):
+        return "файла нет"
+    d, s = os.path.dirname(glb), sha256_fayla(glb)
+    zz = {sh: _rez_shaga(d, sh) for sh in cepochka}
+    if zz[cepochka[-1]].get("sha_vyhoda") == s and zz["forma"].get("modul") in FORMA_MODULI and all(zz.values()):
+        slom = next((b for a, b in zip(cepochka, cepochka[1:]) if not zz[a].get("sha_vyhoda") or zz[a]["sha_vyhoda"] != zz[b].get("sha_vhoda")), None)
+        if slom is None:
+            return ""
+        return f"{BEZ_CEPOCHKI} {'→'.join(cepochka)}: вход шага {slom} — не выход предыдущего"
+    try:
+        shagi = json.load(open(os.path.join(d, "pasport.json"), encoding="utf-8")).get("shagi") or []
+        idx, ot = [], 0
+        for sh in cepochka:
+            i = next(n for n in range(ot, len(shagi)) if isinstance(shagi[n], dict) and shagi[n].get("imya") == sh and (shagi[n].get("vyhod") or sh == "forma"))
+            idx.append(i)
+            ot = i + 1
+        if any(isinstance(v, list) and len(v) > 1 and v[1] == s for v in (shagi[idx[-1]].get("vyhod") or {}).values()):
+            return ""
+    except (OSError, ValueError, AttributeError, StopIteration):
+        pass
+    net = next((sh for sh in cepochka if not zz[sh]), cepochka[-1])
+    return f"{BEZ_CEPOCHKI} {'→'.join(cepochka)} для этого файла (нет шага {net})"
+
+
+def otkazy_postanovki(items: list[dict], pokraska: bool, cepochka=("forma",)) -> list[str]:
+    """Модели покраски (флаг или имя файла выхода покраски) без отметки шагов конвейера → строки «id: файл: почему»."""
     out = []
     for e in items:
         puti = [e.get("glb"), e.get("posle_glb")] + [p for _, p in e.get("varianty") or []]
         for p in dict.fromkeys(x for x in puti if x):
             if pokraska or os.path.basename(p) in POKRASKA_IMENA:
-                why = otmetka_postanovki(os.path.expanduser(p))
+                why = otmetka_cepochki(os.path.expanduser(p), cepochka)
                 if why:
                     out.append(f"{e['id']}: {p}: {why}")
     return out
@@ -389,7 +431,8 @@ def sobrat(a, imena=None) -> dict:
         cache = {}
     items = zapisi(a)
     bez = (getattr(a, "bez_postanovki", None) or "").strip()
-    otk = [] if bez else otkazy_postanovki(items, bool(getattr(a, "pokraska", False)))
+    cep = tuple(getattr(a, "cepochka", None) or CEPOCHKA_POKRASKI)
+    otk = [] if bez else otkazy_postanovki(items, bool(getattr(a, "pokraska", False)), cep)
     if otk:
         raise BezPostanovki(otk)
     for e in items:
@@ -440,7 +483,7 @@ def sobrat(a, imena=None) -> dict:
             "bez_modeli": len(items) - s_modelyu, "s_zamechaniem": sum(1 for e in items if e["zamechanie"]),
             "otkazy": [{"id": e["id"], "why": e["otkaz"]} for e in items if e["otkaz"]],
             "max_model": max([e["model"]["size"] for e in items if e["model"]] or [0]),
-            "postanovka": {"provereno": not bez, "bez_postanovki": bez, "pokraska": bool(getattr(a, "pokraska", False))},
+            "postanovka": {"provereno": not bez, "bez_postanovki": bez, "pokraska": bool(getattr(a, "pokraska", False)), "cepochka": list(cep)},
             "items": [{"id": e["id"], "name": e["name"], "model": bool(e["model"]), "zamechanie": e["zamechanie"]} for e in items]}
     json.dump(stat, open(os.path.join(out, "status.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     return stat
@@ -659,7 +702,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="куда собрать страницу (по умолчанию ~/remlab-logs/demo-modeli/<name>)")
     ap.add_argument("--name", default="demo-modeli", help="папка на проде: /opt/remlab/test/<name>/ (латиница, цифры, дефис); он же имя страницы в записи «Брак»")
     ap.add_argument("--publish", action="store_true")
-    ap.add_argument("--pokraska", action="store_true", help="страница покраски: каждая модель — только с отметкой шага конвейера forma (Z116-n7)")
+    ap.add_argument("--pokraska", action="store_true", help="страница покраски: каждая модель — только после шагов конвейера (--cepochka; Z116-n7, Z167-n2)")
+    ap.add_argument("--cepochka", type=lambda v: tuple(x for x in v.split(",") if x), default=CEPOCHKA_POKRASKI,
+                    help="шаги, которые модель покраски обязана пройти: forma,cvet,upak (по умолчанию) или forma")
     ap.add_argument("--bez-postanovki", default=None, help="сырой выход gen намеренно (сравнение способов): причина — в status.json; отметка постановки не требуется")
     a = ap.parse_args(argv)
     if not re.fullmatch(NAME_RE, a.name):
