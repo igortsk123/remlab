@@ -37,6 +37,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import logs_archive as LA  # noqa: E402  (общие: наблюдатели tail, держатели heavy-slot)
+import disk_guard as DG  # noqa: E402  (ОДИН замер свободного места на `/` — тот же, что у сторожа старта: путь start_guard_path из dev-disk.json)
 
 RULES_PATH = ROOT / "tools" / "scout" / "rules" / "dev-disk.json"
 DEFAULTS = {"days": 3.0, "base": "origin/main", "idle_h": 48.0, "unmerged_ok": True, "prune_expire": "3.days"}   # запасные значения, если файла правил нет; источник — dev-disk.json
@@ -49,11 +50,35 @@ def load_rules(path: Path) -> dict:
         r = d.get("worktree_prune", {})
         arch = d.get("archive") or {}
     except (OSError, ValueError, AttributeError):
-        r, arch = {}, {}
+        d, r, arch = {}, {}, {}
     out = {k: r.get(k, v) for k, v in DEFAULTS.items()}
+    out["idle_po_mestu"] = r.get("idle_h_po_mestu")                  # ступени «свободно < N ГБ → тишина M ч»; нет — idle_h всегда фиксированный
+    out["free_path"] = d.get("start_guard_path", "/") if isinstance(d, dict) else "/"   # где мерить место — тот же путь, что у disk_guard
     out["big_mb"] = (arch.get("worktrees") or {}).get("big_mb")     # один порог «крупного» с logs_archive --worktrees; нет — проверка выключена
     out["dst"] = os.path.expanduser(arch["dst"]) if arch.get("dst") else None   # HDD: без него `git worktree prune` не делаем
     return out
+
+
+def vybrat_idle_h(rules: dict, free_gb: float | None) -> tuple[float, str]:
+    """Тишина копии (часы) по свободному месту: ступени `worktree_prune.idle_h_po_mestu` = [{"free_lt_gb": N, "idle_h": M}, …] (dev-disk.json — единственное место порогов).
+    Берётся ступень с САМЫМ МАЛЫМ free_lt_gb, под которую подходит (как archive.adaptive); не подошла ни одна — обычный `idle_h`.
+    Место не измерено (None) или ступеней нет — обычный `idle_h`. → (часы, «режим»: строка для журнала). Условия защиты копии (правки, неотслеживаемые,
+    ссылки на HDD, процессы, осиротевшие, крупные игнорируемые) от места НЕ зависят — меняется только порог «моложе N ч»."""
+    base = float(rules["idle_h"])
+    steps = rules.get("idle_po_mestu") or []
+    if free_gb is None:
+        return base, f"место не измерено → обычный, тишина ≥ {base:g} ч"
+    best = None
+    for s in steps:
+        try:
+            lt, ih = float(s["free_lt_gb"]), float(s["idle_h"])
+        except (KeyError, TypeError, ValueError):
+            continue                                                   # битая ступень — пропуск, не отказ всей уборки
+        if free_gb < lt and (best is None or lt < best[0]):
+            best = (lt, ih)
+    if best is None:
+        return base, f"обычный, тишина ≥ {base:g} ч"
+    return best[1], f"срочный (< {best[0]:g} ГБ), тишина ≥ {best[1]:g} ч"
 
 
 def git(repo: str, *a: str, cwd: str | None = None) -> subprocess.CompletedProcess:
@@ -234,6 +259,8 @@ def prune(repo: str, apply: bool, rules: dict, fetch: bool, out=None, proc_root:
             todo.append(w["worktree"])
     say(f"[worktree-prune] {time.strftime('%Y-%m-%d %H:%M:%S')} {'--apply' if apply else 'сухо'}; копий {len(wts) - 1}, base {base}, тишина ≥ {float(rules['idle_h']):g} ч"
         + ("" if rules.get("unmerged_ok", True) else ", только влитые"))
+    if rules.get("rezhim_msg"):
+        say(rules["rezhim_msg"])
     say("оставляю: " + (", ".join(f"{k} {v}" for k, v in sorted(keeps.items(), key=lambda x: -x[1])) or "ничего"))
     for p, lst in bigs[:60]:
         say(f"  крупные игнорируемые в {p}: " + ", ".join(f"{n} {mb} МБ" for n, mb in lst[:4]) + (f" (+{len(lst) - 4})" if len(lst) > 4 else ""))
@@ -301,6 +328,14 @@ def main(argv=None) -> int:
         rules["base"] = a.base
     if a.idle_h is not None:
         rules["idle_h"] = a.idle_h
+        rules["rezhim_msg"] = f"режим: вручную (--idle-h {a.idle_h:g}), место не смотрю"
+    else:
+        try:
+            free = DG.free_gb(rules.get("free_path") or "/")
+        except OSError:
+            free = None
+        rules["idle_h"], rezhim = vybrat_idle_h(rules, free)
+        rules["rezhim_msg"] = f"свободно {'?' if free is None else format(free, '.1f')} ГБ → режим {rezhim}"
     if float(rules["days"]) < 0 or float(rules["idle_h"]) < 0:
         ap.error("--days/--idle-h: не меньше 0")
     repo = a.repo

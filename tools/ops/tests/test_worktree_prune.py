@@ -277,7 +277,7 @@ def test_threshold_from_config_and_cli(tmp_path, capsys):
     cfg.write_text(json.dumps({"worktree_prune": {"days": 3, "base": "main", "idle_h": 100000000}, "archive": {"worktrees": {"big_mb": 1}, "dst": str(tmp_path / "нет-hdd")}}), encoding="utf-8")
     r = wp.load_rules(cfg)
     assert r["idle_h"] == 100000000 and r["base"] == "main" and r["big_mb"] == 1 and r["unmerged_ok"] is True and r["prune_expire"] == "3.days" and r["dst"].endswith("нет-hdd")
-    assert wp.load_rules(tmp_path / "нет.json") == dict(wp.DEFAULTS, big_mb=None, dst=None)
+    assert wp.load_rules(tmp_path / "нет.json") == dict(wp.DEFAULTS, big_mb=None, dst=None, idle_po_mestu=None, free_path="/")
     assert wp.main(["--repo", str(repo), "--config", str(cfg), "--no-fetch"]) == 0
     assert "снял бы 0," in capsys.readouterr().out                 # тишина огромная — всё «моложе»
     assert wp.main(["--repo", str(repo), "--config", str(cfg), "--idle-h", "48", "--no-fetch"]) == 0
@@ -291,3 +291,83 @@ def test_real_rules_file_has_worktree_prune_keys():
     assert r["big_mb"] == 200 and r["dst"].startswith("/mnt/hdd")
     d = json.loads(wp.RULES_PATH.read_text(encoding="utf-8"))
     assert "T-20261125-89" in d["_worktree_prune_why"] and "TG 2769" in d["_worktree_prune_why"]
+
+
+# ---- Z150-n2: тишина копии зависит от свободного места (ступени в dev-disk.json → worktree_prune.idle_h_po_mestu)
+STEPS = [{"free_lt_gb": 20, "idle_h": 6}, {"free_lt_gb": 30, "idle_h": 24}]
+
+
+def test_idle_h_po_mestu_three_levels_and_edges():
+    r = {"idle_h": 48.0, "idle_po_mestu": STEPS}
+    assert wp.vybrat_idle_h(r, 45.0)[0] == 48.0                      # ≥ 30 ГБ — обычный
+    assert wp.vybrat_idle_h(r, 30.0)[0] == 48.0                      # ровно 30 — ещё обычный (граница «<»)
+    assert wp.vybrat_idle_h(r, 29.9)[0] == 24.0
+    assert wp.vybrat_idle_h(r, 20.0)[0] == 24.0                      # ровно 20 — ещё 24 ч
+    assert wp.vybrat_idle_h(r, 19.9)[0] == 6.0
+    assert wp.vybrat_idle_h(r, 0.0)[0] == 6.0
+    assert wp.vybrat_idle_h(r, None)[0] == 48.0                      # место не измерено — не ускоряем
+    assert wp.vybrat_idle_h({"idle_h": 48.0}, 1.0)[0] == 48.0        # ступеней нет — прежнее поведение
+    assert wp.vybrat_idle_h({"idle_h": 48.0, "idle_po_mestu": [{"free_lt_gb": "x"}, {"free_lt_gb": 20, "idle_h": 6}]}, 5.0)[0] == 6.0   # битая ступень — пропуск
+    assert "срочный" in wp.vybrat_idle_h(r, 5.0)[1] and "обычный" in wp.vybrat_idle_h(r, 50.0)[1]
+
+
+def test_real_rules_file_has_idle_h_po_mestu_steps():
+    r = wp.load_rules(wp.RULES_PATH)
+    assert r["idle_po_mestu"] == STEPS and r["free_path"] == "/" and r["idle_h"] == 48
+    assert [wp.vybrat_idle_h(r, f)[0] for f in (60, 25, 10)] == [48.0, 24.0, 6.0]
+
+
+def _cfg_po_mestu(tmp_path):
+    cfg = tmp_path / "dev-disk.json"
+    cfg.write_text(json.dumps({"worktree_prune": {"days": 3, "base": "main", "idle_h": 48, "idle_h_po_mestu": STEPS},
+                               "archive": {"worktrees": {"big_mb": 1}, "dst": str(tmp_path / "нет-hdd")}}), encoding="utf-8")
+    return cfg
+
+
+def _recent_copy(repo, wt, hours=10):
+    """Чистая копия на ветке, последняя запись и коммит — `hours` часов назад."""
+    p = wt / "recent"
+    when = time.time() - hours * 3600
+    g(repo, "worktree", "add", "-q", "-b", "wt-recent", str(p), "main")
+    commit(p, "recent.txt", time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(when)))
+    for dp, dn, fn in os.walk(p):
+        for n in fn + dn:
+            q = os.path.join(dp, n)
+            if not os.path.islink(q):                                    # и файл .git копии — его mtime тоже учитывается
+                os.utime(q, (when, when))
+    os.utime(p, (when, when))
+    return p
+
+
+@pytest.mark.parametrize("free,snyal,rezhim", [(50.0, 7, "обычный"), (25.0, 7, "24"), (5.0, 8, "срочный")])
+def test_free_space_picks_mode_and_logs_it(tmp_path, capsys, monkeypatch, free, snyal, rezhim):
+    repo, wt = make_repo(tmp_path)
+    _recent_copy(repo, wt, 10)
+    monkeypatch.setattr(wp.DG, "free_gb", lambda path="/": free)
+    assert wp.main(["--repo", str(repo), "--config", str(_cfg_po_mestu(tmp_path)), "--no-fetch"]) == 0
+    out = capsys.readouterr().out
+    assert f"свободно {free:.1f} ГБ → режим" in out and rezhim in out    # строка в журнал уборки
+    assert f"снял бы {snyal}," in out                                     # 10-часовая копия уходит только при < 20 ГБ
+
+
+def test_manual_idle_h_overrides_free_space(tmp_path, capsys, monkeypatch):
+    repo, wt = make_repo(tmp_path)
+    monkeypatch.setattr(wp.DG, "free_gb", lambda path="/": 1.0)
+    assert wp.main(["--repo", str(repo), "--config", str(_cfg_po_mestu(tmp_path)), "--idle-h", "48", "--no-fetch"]) == 0
+    assert "режим: вручную" in capsys.readouterr().out
+
+
+def test_protected_copies_survive_even_below_20gb(tmp_path, capsys, monkeypatch):
+    """При < 20 ГБ меняется только порог «моложе N ч»: правки, неотслеживаемые, осиротевшие, запертая, ссылка на HDD, крупные игнорируемые остаются; 10-часовая чистая уходит."""
+    repo, wt = make_repo(tmp_path)
+    recent = _recent_copy(repo, wt, 10)
+    monkeypatch.setattr(wp.DG, "free_gb", lambda path="/": 3.0)
+    assert wp.main(["--repo", str(repo), "--config", str(_cfg_po_mestu(tmp_path)), "--no-fetch", "--apply"]) in (0, 1)
+    out = capsys.readouterr().out
+    assert "режим срочный" in out
+    for keep in ("dirty", "untracked", "detached-orphan", "locked", "hdd-real", "big-ignored", "young"):
+        assert (wt / keep).exists(), keep
+    assert (wt / "dirty" / "a.txt").read_text(encoding="utf-8") == "правка не сохранена"
+    assert (wt / "untracked" / "scratch.txt").exists()
+    assert not recent.exists()                                            # 10 ч > 6 ч — снята; ветка осталась
+    assert "wt-recent" in g(repo, "branch", "--list", "wt-recent")
