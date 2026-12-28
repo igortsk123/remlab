@@ -120,7 +120,8 @@ let SINT: { tour: Frame; ox: number; oy: number } | null = null;
 /** Палец без CDP: pointerdown → pointermove шагами → pointerup на холсте сцены, `pointerType: "touch"`; координаты окна страницы переводятся в координаты рамки. */
 async function palecSint(page: Page, s: { tour: Frame; ox: number; oy: number }, from: [number, number], to: [number, number], steps: number) {
   await s.tour.evaluate(({ f, t, n }: { f: [number, number]; t: [number, number]; n: number }) => new Promise<void>((ok) => {
-    const cv = (window as unknown as { LIVE: { canvas: HTMLElement } }).LIVE.canvas;
+    // LIVE — `const` страницы тура (глобальная лексическая область, не свойство window): по имени, через eval
+    const cv = eval("LIVE.canvas") as HTMLElement;
     const ev = (type: string, x: number, y: number) => new PointerEvent(type, { pointerId: 7, pointerType: "touch", isPrimary: true, clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1 });
     cv.dispatchEvent(ev("pointerdown", f[0], f[1]));
     let i = 0;
