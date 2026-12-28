@@ -190,6 +190,21 @@ def test_cepochka_po_poryadku_vhod_ot_predydushchego(tmp_path):
     assert [s[0] for s in sob] == ['forma', 'cvet', 'upak']
 
 
+def test_zapis_s_chuzhim_putem_shag_zanovo(tmp_path):
+    """Z167-n2: запись forma с тем же входом, но путь выхода — другой машины (файла нет): forma заново, cvet и upak идут, а не обрыв молча."""
+    stroki, sob = _vhody(tmp_path, 1), []
+    out = tmp_path / 'o'
+    sh = ('forma', 'cvet', 'upak')
+    PP.progon(stroki, str(out), CFG, 'g', 'v', _cepochka(sob)['forma'], K, svobodno=lambda: 9.0, **TIHO)
+    rj = out / 'm_0' / 'rezultat.json'
+    z = json.load(open(rj, encoding='utf-8'))
+    z['vyhod'] = z['vyhod_vse']['glb_forma'] = '/home/drugaya-mashina/glb_forma.glb'
+    rj.write_text(json.dumps(z), encoding='utf-8')
+    sob.clear()
+    assert PP.progon(stroki, str(out), CFG3, 'g', 'v', _cepochka(sob), K, svobodno=lambda: 9.0, shagi=sh, **TIHO) == 1
+    assert [s[0] for s in sob] == ['forma', 'cvet', 'upak'] and (out / 'm_0' / 'rezultat-upak.json').exists()
+
+
 def test_cvet_ne_otdal_fayl_upak_ne_idyot(tmp_path):
     stroki, sob = _vhody(tmp_path, 1), []
     PP.progon(stroki, str(tmp_path / 'o'), CFG3, 'g', 'v', _cepochka(sob, cvet_otdaet=False), K, svobodno=lambda: 9.0, shagi=('forma', 'cvet', 'upak'), **TIHO)

@@ -135,8 +135,10 @@ def odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K, shagi=('forma',)):
         s_vh = sha(fayly[glavnyj])
         if gotov(rj, s_vh):
             z = json.load(open(rj, encoding='utf-8'))
-            fayly.update({k: v for k, v in (z.get('vyhod_vse') or {GLAVNYJ_VYHOD[shag]: z.get('vyhod')}).items() if v and os.path.isfile(v)})
-            continue
+            if not z.get('vyhod') or os.path.isfile(z['vyhod']):
+                fayly.update({k: v for k, v in (z.get('vyhod_vse') or {GLAVNYJ_VYHOD[shag]: z.get('vyhod')}).items() if v and os.path.isfile(v)})
+                continue
+            # выход записан, а файла по этому пути нет (запись перенесли с другой машины) — шаг заново, а не молчаливый обрыв цепочки
         tv = K.Tovar(nomer, d, dict(fayly), razresheno=frozenset(sh['vhod']))
         t0 = time.time()
         try:
