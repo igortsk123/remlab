@@ -2,9 +2,11 @@
 workstream: процесс-директора
 slug: pravila-kodom-01
 title: Правила директора — кодом (вливание одним скриптом, передача одной командой, пульс обхода, проверка сводки)
-status: in_progress
+status: partial
+pause_reason: "без движения с 13.12 (директор сменился 26.12); статус задач 1–7 в таблице не сверен с кодом"
+resume_trigger: "директор router сверяет таблицу с tools/direktor и доводит или закрывает"
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-28
 completed:
 ---
 

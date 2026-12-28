@@ -2,7 +2,7 @@
 tier: 2
 topic: orchestration
 scope: Роли и машины remlab на 24.11 — директор, менеджер, рабочие, как ставить задачу, токены и окна; история и снятое — orchestration-history.md
-updated: 2026-12-27
+updated: 2026-12-28
 source: manual
 importance: med
 status: working
@@ -19,6 +19,7 @@ last_verified: 2026-11-24
   сперва перечитав её (P-070, P-018).
 - **С 25.12 (владелец TG 5430/5435): ВСЕ рабочие — на pakardev** (tmux `rabochie`, окна r3–r11, rab2, c3, c6, c7; 13 окон), на common — только
   директор (`common:tg-remlab`) и советник (`common:sovetnik-remlab`, переехал с router); router — без рабочих. Строка выше про рабочих common/router/algor — история.
+  **Советник с 27.12 20:10 пишет директору router:** ответ — файл pakardev `~/remlab-logs/sovet-router/otvet-NNN-opus.md` + одна строка в `common:tg-remlab` на 192.168.0.195 (`tmux send-keys -l`); в `common:tg-remlab` на common не писать (там бот машины, не директор). Подсказки «сторожа свободных AD2» советник сверяет с окном рабочего: занят приёмкой без строки «Zn приёмка» в журнале — тревога ложная.
   **26.12 23:21 — недельный лимит Claude на pakardev 100 % до чт 31.12 11:00:** все окна `rabochie` встали; срочное — на algor
   `work:remlab-a1` (Opus: циклы покраски Salad, держатель групп), `a2` (Z162 ACR, разборы), `a3` (очередь Clore, приёмки); команды — через `r` на pakardev.
   Ночью (TG 5686, 25.12) ❓ владельца решает советник, кроме правок промптов /try.
