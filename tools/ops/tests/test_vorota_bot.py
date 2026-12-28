@@ -31,10 +31,12 @@ CHUZHOJ = 777
 
 class FakeApi:
     def __init__(self, webhook=""):
-        self.vyzovy, self.webhook, self.mid, self.obnovleniya = [], webhook, 100, []
+        self.vyzovy, self.webhook, self.mid, self.obnovleniya, self.url_otkaz = [], webhook, 100, [], False
 
     def __call__(self, metod, **par):
         self.vyzovy.append((metod, par))
+        if metod == "sendMessage" and self.url_otkaz and any("url" in b for r in (par.get("reply_markup") or {}).get("inline_keyboard", []) for b in r):
+            raise B.Sboj("Telegram sendMessage: Wrong HTTP URL")
         if metod == "sendMessage":
             self.mid += 1
             return {"message_id": self.mid}
@@ -47,6 +49,26 @@ class FakeApi:
 
     def tolko(self, metod):
         return [p for m, p in self.vyzovy if m == metod]
+
+
+class FakeGh:
+    """GitHub compare: без сети. По умолчанию кандидат — впереди на 1 коммит; `zadat(base, head, …)` — своё; `ruhnut` — GitHub не отвечает"""
+
+    def __init__(self):
+        self.otvety, self.vyzovy, self.ruhnut = {}, [], False
+
+    def zadat(self, base, head, status="ahead", kommity=("Z1-n1 тест",), fajly=(), ahead_by=None):
+        self.otvety[(base, head)] = {"status": status, "ahead_by": len(kommity) if ahead_by is None else ahead_by,
+                                     "commits": [{"sha": "c" * 40, "commit": {"message": m}} for m in kommity],
+                                     "files": [{"filename": f} for f in fajly]}
+
+    def __call__(self, base, head):
+        self.vyzovy.append((base, head))
+        if self.ruhnut:
+            raise B.Sboj("GitHub compare: HTTP 502")
+        if (base, head) not in self.otvety:
+            self.zadat(base, head)
+        return self.otvety[(base, head)]
 
 
 @pytest.fixture(scope="session")
@@ -67,8 +89,9 @@ def bot(vor, stend, tmp_path):
     k = {"token_fajl": "/nonexistent/token", "klyuch": str(vor["vorota"]["klyuch"]), "stend_allowed_signers": str(stend["allowed"]),
          "sostoyanie": str(S), "github": "owner/remlab", "chat_id": VLADELEC}
     chasy = {"t": 1_766_500_000.0}
-    b = B.Bot(k, FakeApi(), now=lambda: chasy["t"])
-    b.chasy, b.vor, b.stend = chasy, vor, stend
+    gh = FakeGh()
+    b = B.Bot(k, FakeApi(), now=lambda: chasy["t"], sravnit=gh)
+    b.chasy, b.vor, b.stend, b.gh = chasy, vor, stend, gh
     return b
 
 
@@ -124,11 +147,11 @@ def test_predlozhenie_pokazyvaet_chto_ujdet(bot):
     soobshchenie(bot, "/start seychas")
     m = bot.api.tolko("sendMessage")[-1]
     t = m["text"]
-    assert "сейчас" in t and DIG in t and f"digest {DIG[7:19]}…" in t and f"версия {SHA_NEW[:12]}" in t
-    assert f"https://github.com/owner/remlab/compare/{SHA_PREV}...{SHA_NEW}" in t and "тест зелёный: 2026-12-23T10:00:00Z" in t
+    assert "Выкладка: сейчас" in t and f"версия {SHA_NEW[:12]} · digest {DIG[7:19]}" in t and DIG not in t and "github.com" not in t
+    assert "тест зелёный: 2026-12-23T10:00:00Z" in t and "Проверки пройдены" in t
     assert NEW.split("/")[-1] in t and "тест /try зелёный" in t and "30 минут" in t
     kn = m["reply_markup"]["inline_keyboard"][0]
-    assert [x["text"] for x in kn] == ["Да, выложить", "Отмена"] and kn[0]["callback_data"][3:] == kn[1]["callback_data"][4:]
+    assert [x["text"] for x in kn] == ["Выложить сейчас", "Отмена"] and kn[0]["callback_data"][3:] == kn[1]["callback_data"][4:]
     nonce = kn[0]["callback_data"][3:]
     pr = json.loads((bot.S / "predlozheniya" / f"{nonce}.json").read_text())
     assert pr["message_id"] == bot.api.mid and pr["srok"] == int(bot.chasy["t"]) + 1800 and pr["rezhim"] == "seychas"
@@ -146,6 +169,7 @@ def test_predlagaet_tolko_zelenoe_svoego_stenda_i_novoe(bot, tmp_path):
     soobshchenie(bot, "/vylozhit_nochyu")
     t = bot.api.tolko("sendMessage")[-1]["text"]
     assert "ночью в 02:00 МСК" in t and "версия 444444444444" in t and "/try: без изменений" in t
+    assert bot.api.tolko("sendMessage")[-1]["reply_markup"]["inline_keyboard"][0][0]["text"] == "Выложить ночью (02:00 МСК)"
 
 
 def test_chuzhie_soobshcheniya_ignor(bot):
@@ -154,6 +178,324 @@ def test_chuzhie_soobshcheniya_ignor(bot):
     soobshchenie(bot, "/start seychas", chat=-100500, tip="group")
     assert bot.api.vyzovy == []
     assert (bot.S / "zhurnal.log").read_text().count("чужое сообщение") == 2
+
+
+# ── Z172-n2: выбор кандидата — только НОВЕЕ прода по порядку коммитов main ──
+
+SHA_3, SHA_4, SHA_5 = "3" * 40, "4" * 40, "5" * 40
+DIG_4, DIG_5 = "sha256:" + "cd" * 32, "sha256:" + "ef" * 32
+
+
+def poslednee(bot):
+    return bot.api.tolko("sendMessage")[-1]["text"]
+
+
+def test_uzhe_vylozheno_novogo_net(bot):
+    """прод уже на версии стенда — «нового нет», старая подписанная не предлагается, GitHub не спрашивали"""
+    vypushen(bot, SHA_NEW)
+    sajt_zelenyj(bot, sha=SHA_NEW)
+    soobshchenie(bot, "/vylozhit_seychas")
+    assert "нового нет" in poslednee(bot) and not (bot.S / "predlozheniya").exists() and bot.gh.vyzovy == []
+
+
+def test_novee_prodakshena_predlagaetsya(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    soobshchenie(bot, "/vylozhit_seychas")
+    assert bot.gh.vyzovy == [(SHA_PREV, SHA_NEW)] and f"версия {SHA_NEW[:12]}" in poslednee(bot) and "на сайте сейчас 111111111111" in poslednee(bot)
+
+
+@pytest.mark.parametrize("status", ["behind", "diverged", "identical"])
+def test_starshe_ili_razoshlos_ne_predlagaetsya(bot, status):
+    """подписанный выпуск старше прода (прод ушёл вперёд) или ветки разошлись — не «обновление»"""
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    bot.gh.zadat(SHA_PREV, SHA_NEW, status=status, kommity=())
+    soobshchenie(bot, "/vylozhit_seychas")
+    assert "нового нет" in poslednee(bot) and not (bot.S / "predlozheniya").exists()
+
+
+def test_iz_neskolkih_beretsya_samyj_daleko_vperedi(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot, sha=SHA_4, dig=DIG_4, at="2026-12-23T11:00:00Z")        # позже по времени, но впереди на 1
+    sajt_zelenyj(bot, sha=SHA_5, dig=DIG_5, at="2026-12-23T09:00:00Z")        # раньше по времени, впереди на 3
+    sajt_zelenyj(bot, sha=SHA_3, dig="sha256:" + "01" * 32, at="2026-12-23T12:00:00Z")   # позже всех, но старше прода
+    bot.gh.zadat(SHA_PREV, SHA_4, kommity=("Z1-n1 а",))
+    bot.gh.zadat(SHA_PREV, SHA_5, kommity=("Z1-n1 а", "Z2-n1 б", "Z3-n1 в"))
+    bot.gh.zadat(SHA_PREV, SHA_3, status="behind", kommity=())
+    soobshchenie(bot, "/vylozhit_seychas")
+    assert f"версия {SHA_5[:12]}" in poslednee(bot)
+
+
+def test_github_ne_otvechaet_ne_molchim_i_ne_predlagaem(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    bot.gh.ruhnut = True
+    soobshchenie(bot, "/vylozhit_seychas")
+    assert "Не смог проверить" in poslednee(bot) and "Ничего не выложено" in poslednee(bot) and not (bot.S / "predlozheniya").exists()
+    assert "порядок версий" in (bot.S / "zhurnal.log").read_text()
+    bot.gh.ruhnut = False
+    soobshchenie(bot, "/vylozhit_seychas")
+    assert f"версия {SHA_NEW[:12]}" in poslednee(bot)
+
+
+def test_nepoynyatnyj_otvet_github_eto_sboj(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    bot.sravnit = lambda b, h: {"message": "Not Found"}
+    soobshchenie(bot, "/vylozhit_seychas")
+    assert "Не смог проверить" in poslednee(bot)
+
+
+def test_prod_neizvesten_predlagaem_svezhee_bez_sravneniya(bot):
+    sajt_zelenyj(bot)
+    soobshchenie(bot, "/vylozhit_seychas")
+    t = poslednee(bot)
+    assert bot.gh.vyzovy == [] and f"версия {SHA_NEW[:12]}" in t and "определить не удалось" in t and "Обновление базы: не удалось определить" in t
+
+
+def test_proba_pokazyvaet_kandidata_tolko_vperedi(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    bot.gh.zadat(SHA_PREV, SHA_NEW, status="behind", kommity=())
+    assert bot.kandidat_sajt() is None
+    bot.gh.zadat(SHA_PREV, SHA_5, kommity=("Z1-n1 а",))                  # другой пар — свой ответ; кэш по паре не мешает
+    sajt_zelenyj(bot, sha=SHA_5, dig=DIG_5, at="2026-12-23T12:00:00Z")
+    assert bot.kandidat_sajt()[0]["sha"] == SHA_5
+
+
+# ── Z172-n2: текст для владельца ──
+
+REESTR = ("# Реестр задач\n"
+          "Z87\tФото\tфото-рендеры на try-pokaz автоматом после расстановки (TG 7231, 7269)\t92\t—\t7231\n"
+          "Z150\tПроцесс\tДиск pakardev: автоочистка сама при свободном < 20 ГБ\t0\t—\t6010\n"
+          "битая строка без табов\n")
+
+
+def bot_s_reestrom(bot, tmp_path):
+    p = tmp_path / "zadachi.tsv"
+    p.write_text(REESTR, encoding="utf-8")
+    bot.k["zadachi"] = str(p)
+    return bot
+
+
+def test_tekst_nazvaniya_zadach_i_zagolovki_kommitov(bot, tmp_path):
+    bot_s_reestrom(bot, tmp_path)
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    bot.gh.zadat(SHA_PREV, SHA_NEW, kommity=("Z87-n3 шаг 4: «готово N из M» на странице тура\n\nдлинное тело", "Z87-n3 шаг 4: тест pokaz-zhdem",
+                                              "Z150-n2: worktree_prune — тишина копии", "fix(ui): кнопка не видна на телефоне (TG 7000)",
+                                              "Merge pull request #5 from x/y", "Z999: починил выгрузку", "[c2] T-20261228-1 Z172-n2 unknown: x"),
+                 fajly=("app/page.tsx",))
+    soobshchenie(bot, "/vylozhit_seychas")
+    t = poslednee(bot)
+    assert t.startswith("На тесте 5 изменений, на основном сайте их ещё нет.\n")
+    assert "• фото-рендеры на try-pokaz автоматом после расстановки\n" in t and "TG" not in t       # одна строка на задачу Z87, без «(TG …)»
+    assert "• Диск pakardev: автоочистка сама при свободном < 20 ГБ\n" in t
+    assert "• Кнопка не видна на телефоне\n" in t and "• Починил выгрузку\n" in t and "Merge" not in t and "fix(" not in t
+    assert "• Unknown: x\n" in t and "Z172" not in t and "T-2026" not in t and "Z87-n3" not in t
+    assert "Проверки пройдены (7 из 7), тест зелёный: 2026-12-23T10:00:00Z" in t and "Обновление базы: нет" in t
+    assert t.rstrip().endswith(f"версия {SHA_NEW[:12]} · digest {DIG[7:19]} · на сайте сейчас {SHA_PREV[:12]}")
+    assert "SHA" not in t and "github.com" not in t
+
+
+def test_tekst_bez_reestra_zagolovki_kommitov(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    bot.gh.zadat(SHA_PREV, SHA_NEW, kommity=("Z87-n3 шаг 4: готово на странице", "Z87-n3: тест"))
+    soobshchenie(bot, "/vylozhit_seychas")
+    t = poslednee(bot)
+    assert t.startswith("На тесте 2 изменения,") and "• Готово на странице\n" in t and "• Тест\n" in t
+
+
+@pytest.mark.parametrize("fajly,ozhid", [(("db/init/090-x.sql", "app/a.ts"), "есть"), (("app/a.ts",), "нет"), ((), "нет"),
+                                         (tuple(f"app/f{i}.ts" for i in range(300)), "не удалось определить")])
+def test_tekst_obnovlenie_bazy(bot, fajly, ozhid):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    bot.gh.zadat(SHA_PREV, SHA_NEW, fajly=fajly)
+    soobshchenie(bot, "/vylozhit_seychas")
+    assert f"Обновление базы: {ozhid}\n" in poslednee(bot) + "\n"
+
+
+def test_tekst_mnogo_punktov_i_obrezanie_github(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    bot.gh.zadat(SHA_PREV, SHA_NEW, kommity=tuple(f"Z{i}: задача {i}" for i in range(1, 16)), ahead_by=300)
+    soobshchenie(bot, "/vylozhit_seychas")
+    t = poslednee(bot)
+    assert "На тесте 15 изменений," in t and "• Задача 12\n" in t and "• Задача 13" not in t and "• и ещё 3\n" in t
+    assert "GitHub показал не все" in t and len(t) < 4096
+
+
+def test_tekst_proverki_ne_projdeny(bot):
+    d = {"at": "t", "proverki": {"health": {"ok": True}, "g1_shema": {"ok": False}}}
+    assert B.Bot.proverki_stroka(d) == "❗ Проверки не пройдены: g1_shema"
+    assert B.Bot.proverki_stroka({"at": "t"}).startswith("❗ Проверки не пройдены")
+
+
+@pytest.mark.parametrize("n,s", [(1, "изменение"), (2, "изменения"), (4, "изменения"), (5, "изменений"), (11, "изменений"), (12, "изменений"),
+                                 (21, "изменение"), (22, "изменения"), (100, "изменений")])
+def test_mnogo(n, s):
+    assert B.mnogo(n) == s
+
+
+@pytest.mark.parametrize("vkh,vyh", [("Z150-n2: worktree_prune — тишина", "Worktree_prune — тишина"), ("feat(admin): меню", "Меню"),
+                                     ("[c2] T-20261228-3 Z5-n1 шаг 2 — правка", "Правка"), ("Z172-n2 unknown: x", "Unknown: x"), ("Z150ish: x", "Z150ish: x"), ("Z165-n3 (❓21 директора): ❓ в сообщении", "❓ в сообщении"),
+                                     ("просто текст `код` (TG 55)", "Просто текст код"), ("Fix: x", "X"), ("Z1", ""), ("", "")])
+def test_zagolovok_kommita(vkh, vyh):
+    assert B.zagolovok_kommita(vkh) == vyh
+
+
+def test_zagolovok_dlinnyj_rezhetsya():
+    t = B.zagolovok_kommita("слово " * 40)
+    assert len(t) <= B.DLINA_STROKI + 1 and t.endswith("…")
+
+
+def test_knopka_otkryt_test_i_otkaz_telegram(bot):
+    bot.k["test_url"] = "https://test.example:8443/"
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    soobshchenie(bot, "/vylozhit_seychas")
+    m = bot.api.tolko("sendMessage")[-1]
+    assert m["reply_markup"]["inline_keyboard"][1] == [{"text": "Открыть тест", "url": "https://test.example:8443/"}]
+    bot.api.url_otkaz = True
+    soobshchenie(bot, "/vylozhit_seychas")
+    m = bot.api.tolko("sendMessage")[-1]
+    assert len(m["reply_markup"]["inline_keyboard"]) == 1 and "Тест: https://test.example:8443/" in m["text"]
+    assert "без неё" in (bot.S / "zhurnal.log").read_text()
+
+
+def test_net_url_net_knopki_otkryt_test(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    soobshchenie(bot, "/vylozhit_seychas")
+    assert len(bot.api.tolko("sendMessage")[-1]["reply_markup"]["inline_keyboard"]) == 1
+
+
+@pytest.mark.parametrize("chto,plokho", [({"zadachi": "relativnyj/put"}, "zadachi"), ({"test_url": "ftp://x"}, "test_url"),
+                                         ({"test_url": 5}, "test_url"), ({"zadachi": "/abs/zadachi.tsv", "test_url": "https://t/"}, None),
+                                         ({"zadachi": "", "test_url": ""}, None)])
+def test_konfig_novye_polya(bot, tmp_path, chto, plokho):
+    k = dict(bot.k, **chto)
+    p = tmp_path / "bot.json"
+    for x in ("token_fajl", "klyuch", "stend_allowed_signers", "sostoyanie"):
+        k[x] = "/abs/" + x
+    p.write_text(json.dumps(k))
+    p.chmod(0o644)
+    if plokho:
+        with pytest.raises(B.Sboj, match=plokho):
+            B.konfig_chitat(str(p))
+    else:
+        assert B.konfig_chitat(str(p))["github"] == "owner/remlab"
+
+
+def test_github_sravnit_adres_i_oshibki(monkeypatch):
+    vidno = {}
+
+    class R(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def urlopen(req, timeout):
+        vidno.update(url=req.full_url, ua=req.get_header("User-agent"), t=timeout)
+        return R(json.dumps({"status": "ahead"}).encode())
+    monkeypatch.setattr(B.urllib.request, "urlopen", urlopen)
+    assert B.github_sravnit("owner/remlab")(SHA_PREV, SHA_NEW) == {"status": "ahead"}
+    assert vidno["url"] == f"https://api.github.com/repos/owner/remlab/compare/{SHA_PREV}...{SHA_NEW}" and vidno["t"] == 20
+    with pytest.raises(B.Sboj, match="40 hex"):
+        B.github_sravnit("owner/remlab")("main; rm -rf /", SHA_NEW)
+
+    def http404(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 404, "x", {}, io.BytesIO(b""))
+    monkeypatch.setattr(B.urllib.request, "urlopen", http404)
+    with pytest.raises(B.Sboj, match="HTTP 404"):
+        B.github_sravnit("owner/remlab")(SHA_PREV, SHA_NEW)
+
+
+# ── Z172-n2: кнопка одобряет ТОЛЬКО показанный digest ──
+
+def test_novaya_versiya_posle_pokaza_pokaz_ustarel(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    soobshchenie(bot, "/vylozhit_seychas")
+    sajt_zelenyj(bot, sha=SHA_4, dig=DIG_4, at="2026-12-23T11:00:00Z")           # тест обновился после показа
+    bot.gh.zadat(SHA_PREV, SHA_4, kommity=("Z1-n1 а", "Z2-n1 б"))
+    n1 = nazhat(bot)
+    assert itog(bot).startswith("⌛ Показ устарел: на тесте уже другая версия сайта. Ничего не выложено — ниже новый показ.")
+    assert resheniya(bot, "sajt") == [] and not (bot.S / "vypuski" / "sajt-soglasie.json").exists()
+    assert (bot.S / "ispolzovano" / f"{n1}.json").exists()
+    t = poslednee(bot)                                                          # новый показ — уже другой digest
+    assert f"версия {SHA_4[:12]} · digest {DIG_4[7:19]}" in t and "Выложить сейчас" in str(bot.api.tolko("sendMessage")[-1]["reply_markup"])
+    n2 = nazhat(bot)
+    assert n2 != n1 and itog(bot).startswith("✅ Принято: сайт 444444444444")
+    assert [json.loads(p.read_text())["digest"] for p in resheniya(bot, "sajt")] == [DIG_4]
+
+
+def test_prod_sdvinulsya_posle_pokaza_pokaz_ustarel(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    sajt_zelenyj(bot, sha=SHA_4, dig=DIG_4, at="2026-12-23T08:00:00Z")
+    bot.gh.zadat(SHA_PREV, SHA_NEW, kommity=("Z1-n1 а", "Z2-n1 б"))
+    soobshchenie(bot, "/vylozhit_seychas")
+    vypushen(bot, SHA_3)                                                        # кто-то выложил другое — показанное сравнение (с прежним продом) уже неверно
+    nazhat(bot)
+    assert "основной сайт уже обновили" in itog(bot) and resheniya(bot, "sajt") == []
+    assert f"на сайте сейчас {SHA_3[:12]}" in poslednee(bot)
+
+
+def test_pokazannoe_uzhe_vylozheno_ne_podpisyvaem(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    soobshchenie(bot, "/vylozhit_seychas")
+    vypushen(bot, SHA_NEW)                                                      # исполнитель выложил то, что было показано (другая кнопка)
+    nazhat(bot)
+    assert "основной сайт уже обновили" in itog(bot) and resheniya(bot, "sajt") == []
+    assert "нового нет" in poslednee(bot)
+
+
+def test_pokazannoe_tolko_pokazannoe_esli_novoe_ne_proverit(bot):
+    """после показа появилась новая запись, но GitHub не отвечает → кнопка выкладывает ровно показанный digest (он проверен), новую не трогает"""
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    soobshchenie(bot, "/vylozhit_seychas")
+    sajt_zelenyj(bot, sha=SHA_4, dig=DIG_4, at="2026-12-23T11:00:00Z")
+    bot.gh.ruhnut = True
+    nazhat(bot)
+    assert itog(bot).startswith("✅ Принято: сайт 222222222222")
+    d = json.loads(resheniya(bot, "sajt")[0].read_text())
+    assert d["digest"] == DIG and d["sha"] == SHA_NEW
+
+
+def test_pokaz_aktualen_nichego_ne_menyaetsya(bot):
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    soobshchenie(bot, "/vylozhit_seychas")
+    nazhat(bot)
+    assert itog(bot).startswith("✅ Принято") and len(bot.api.tolko("sendMessage")) == 1
+
+
+def test_try_novyj_snimok_posle_pokaza_pokaz_ustarel(bot):
+    try_zelenyj(bot)
+    soobshchenie(bot, "/vylozhit_seychas")
+    d = ZL.zapis_try("9" * 64, "/x/snimok-novyj", REPO_SHA, ["a.json"], None, {"zapisannye": (True, "12/12")}, "2026-12-24T10:00:00Z")
+    ZL.podpisat_try(d, bot.stend["klyuch"], bot.S / "vhod" / "try")
+    nazhat(bot)
+    assert "на тесте уже другой снимок /try" in itog(bot) and resheniya(bot, "zhivoy") == []
+    assert "snimok-novyj" in poslednee(bot)
+
+
+def test_proverka_aktualnosti_ne_proshla_ne_podpisyvaem(bot):
+    """прод сдвинулся, а GitHub не отвечает → «Не принято», ничего не подписано"""
+    vypushen(bot)
+    sajt_zelenyj(bot)
+    soobshchenie(bot, "/vylozhit_seychas")
+    vypushen(bot, SHA_3)
+    bot.gh.ruhnut = True
+    sajt_zelenyj(bot, sha=SHA_4, dig=DIG_4, at="2026-12-23T11:00:00Z")
+    nazhat(bot)
+    assert "основной сайт уже обновили" in itog(bot) and resheniya(bot, "sajt") == []
+    assert "Не смог проверить" in poslednee(bot)                                # новый показ собрать не вышло — GitHub молчит, ничего не предложено
 
 
 # ── нажатие ──

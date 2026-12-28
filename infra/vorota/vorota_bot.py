@@ -3,10 +3,16 @@
 Кодом, без модели. Решение выкладки принимает только он: по нажатию владельца подписывает решение ключом ворот; выкладывает не он, а
 исполнитель ворот (`vorota_exec.py`, отдельный пользователь) и приёмщик /try на pakardev (`tools/ops/zhivoy_prinyat.py`).
 
-  • `/start seychas|nochyu` (вход — кнопки /vylozhit_* в ботах проекта) от chat_id владельца в личном чате → сообщение «что уйдёт»:
-    сайт — версия и digest (полный и короткий), прошлая выкладка и ссылка на коммиты между ними, время зелёного теста;
-    /try — снимок и его отличия, время зелёного теста /try; режим (сейчас / 02:00 МСК); кнопки «Да, выложить» / «Отмена».
+  • `/start seychas|nochyu` (вход — кнопки /vylozhit_* в ботах проекта) от chat_id владельца в личном чате → сообщение «что уйдёт»
+    (Z172-n2, простыми словами): «На тесте N изменений, на основном сайте их ещё нет» + список (названия задач Z из реестра, если путь
+    `zadachi` есть в конфиге, иначе заголовки коммитов без технических префиксов), «Проверки пройдены / не пройдены», «Обновление базы:
+    есть / нет» (по файлам db/init между продом и кандидатом); версия и digest — одной строкой внизу. /try — снимок и его отличия, время
+    зелёного теста /try. Кнопки «Выложить сейчас|ночью» / «Отмена» (+ «Открыть тест», если в конфиге есть `test_url`).
     Предлагается только то, у чего есть запись «тест зелёный» с подписью ключа стенда (`zelenyj.py`); часть без новой версии — «без изменений».
+    Сайт — только выпуск, который СТРОГО НОВЕЕ действующего на проде по порядку коммитов main (GitHub compare: status ahead); прод уже на
+    этой версии, версия старше или ветки разошлись — не предлагается («нового нет»). Порядок не проверить — не предлагается, владельцу «не смог проверить».
+    Кнопка одобряет ТОЛЬКО показанный digest: если после показа на тесте появилась другая версия (или прод сдвинулся), «Да» ничего не
+    подписывает — «показ устарел», тут же новый показ.
   • Нажатие: только от chat_id владельца в его личном чате, на то самое сообщение (message_id), с nonce предложения, не позже 30 минут;
     предложение гасится один раз и атомарно (rename), включая «Отмена». Чужой id — игнор и строка в журнале.
     «Да» → записи теста проверяются заново (подпись и байты те же, что показаны) → решения с подписью ключом ворот:
@@ -49,6 +55,77 @@ POLYA_SAJT = ("deystvie", "rezhim", "sha", "digest", "image", "db_init_sha256", 
 REZHIMY = {"seychas": "сейчас", "nochyu": "ночью в 02:00 МСК"}
 MSK = ZoneInfo("Europe/Moscow")
 KLYUCHI = ("token_fajl", "klyuch", "stend_allowed_signers", "sostoyanie", "github")
+SHA40 = re.compile(r"[0-9a-f]{40}")
+Z_RE = re.compile(r"\bZ(\d{1,4})(?:-n\d+)?\b")
+Z_NACHALO = re.compile(r"^Z\d{1,4}(?:-n\d+)?(?![\w-])(?:\s*\([^)]*\))?\s*(?:шаг\s*\d+)?\s*[:—–-]?\s*")
+T_NACHALO = re.compile(r"^T-\d{8}[\w-]*\s*[:—–-]?\s*")
+PREFIKS = re.compile(r"^(?:feat|fix|chore|docs|test|tests|refactor|ci|build|perf|style|revert)(?:\([^)]*\))?!?:\s*", re.I)
+SKOBKI_TG = re.compile(r"\s*\((?:[^()]*\b)?TG\b[^()]*\)")
+DLINA_STROKI = 110
+MAKS_PUNKTOV = 12
+FAJLOV_V_SRAVNENII = 300          # GitHub compare отдаёт не больше 300 файлов и 250 коммитов
+KANDIDATOV_SRAVNIT = 5
+
+
+def mnogo(n: int) -> str:
+    """«1 изменение», «2 изменения», «5 изменений»"""
+    if n % 10 == 1 and n % 100 != 11:
+        return "изменение"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return "изменения"
+    return "изменений"
+
+
+def korotko(t: str) -> str:
+    t = re.sub(r"\s+", " ", t.replace("`", "")).strip()
+    if len(t) > DLINA_STROKI:
+        t = t[:DLINA_STROKI].rsplit(" ", 1)[0].rstrip(" ,;:—-") + "…"
+    return t
+
+
+def zagolovok_kommita(pervaya: str) -> str:
+    """первая строка коммита без технических префиксов ([роль], T-…, Z…-n…:, feat:) и хвоста «(TG …)»; пусто — нечего показать"""
+    t = pervaya.strip()
+    for _ in range(3):
+        t = re.sub(r"^\[[^\]]*\]\s*", "", t)
+        t = T_NACHALO.sub("", t)
+        t = Z_NACHALO.sub("", t)
+        t = PREFIKS.sub("", t)
+    t = korotko(SKOBKI_TG.sub("", t))
+    return t[:1].upper() + t[1:] if t else ""
+
+
+def reestr_zadach(put: str) -> dict:
+    """реестр задач (tsv: Z-номер, раздел, название, …) → {«Z87»: название}; нет файла — пусто (показываем заголовки коммитов)"""
+    if not put:
+        return {}
+    try:
+        tekst = Path(put).read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    out = {}
+    for ln in tekst.splitlines():
+        c = ln.split("\t")
+        if len(c) > 2 and re.fullmatch(r"Z\d{1,4}", c[0]) and c[2].strip():
+            out[c[0]] = korotko(SKOBKI_TG.sub("", c[2]))
+    return out
+
+
+def github_sravnit(repo: str):
+    """→ функция (base, head) → ответ GitHub compare; без токена (репозиторий открытый)"""
+    def sravnit(base: str, head: str) -> dict:
+        if not (SHA40.fullmatch(base or "") and SHA40.fullmatch(head or "")):
+            raise Sboj("версия — не 40 hex")
+        req = urllib.request.Request(f"https://api.github.com/repos/{repo}/compare/{base}...{head}",
+                                     headers={"Accept": "application/vnd.github+json", "User-Agent": "remlab-vorota-bot"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            raise Sboj(f"GitHub compare: HTTP {e.code}") from None
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise Sboj(f"GitHub compare: {type(e).__name__}") from None
+    return sravnit
 
 
 class Sboj(Exception):
@@ -94,6 +171,10 @@ def konfig_chitat(put: str) -> dict:
         raise Sboj("в конфиге бота нет: " + ", ".join(net + ([] if type(k.get("chat_id")) is int else ["chat_id (число)"])))
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", k["github"]):
         raise Sboj("github — «владелец/репо»")
+    if "zadachi" in k and not (isinstance(k["zadachi"], str) and (k["zadachi"] == "" or os.path.isabs(k["zadachi"]))):
+        raise Sboj("zadachi — абсолютный путь к реестру задач (или пусто)")
+    if "test_url" in k and not (isinstance(k["test_url"], str) and (k["test_url"] == "" or re.fullmatch(r"https?://\S+", k["test_url"]))):
+        raise Sboj("test_url — адрес теста https://… (или пусто)")
     return k
 
 
@@ -121,8 +202,10 @@ class Api:
 
 
 class Bot:
-    def __init__(self, k: dict, api, now=time.time):
+    def __init__(self, k: dict, api, now=time.time, sravnit=None):
         self.k, self.api, self.now = k, api, now
+        self.sravnit = sravnit or github_sravnit(k["github"])
+        self._sravn = {}                                  # (прод, кандидат) → ответ compare: пара коммитов не меняется, кэш вечный
         self.S = Path(k["sostoyanie"])
         self.vladelec = k["chat_id"]
 
@@ -176,10 +259,29 @@ class Bot:
                 continue
         return {}
 
-    def kandidat_sajt(self):
-        """→ (запись, байты) самого свежего «тест зелёный» с верной подписью стенда и версией ≠ действующей; иначе None"""
+    def sravnenie(self, base: str, head: str) -> dict:
+        """GitHub compare base...head (с кэшем): status ahead — head строго впереди base по порядку коммитов main"""
+        kl = (base, head)
+        if kl not in self._sravn:
+            d = self.sravnit(base, head)
+            if not isinstance(d, dict) or d.get("status") not in ("ahead", "behind", "identical", "diverged"):
+                raise Sboj("GitHub compare: непонятный ответ о порядке версий")
+            if len(self._sravn) > 200:
+                self._sravn.clear()
+            self._sravn[kl] = d
+        return self._sravn[kl]
+
+    def tekushchaya_versiya(self):
+        """версия прода (40 hex) или None, если её нет/не похожа на версию — тогда порядок сверить не с чем"""
         tek = self.dejstvuyushchij().get("sha")
-        luchshij = None
+        return tek if isinstance(tek, str) and SHA40.fullmatch(tek) else None
+
+    def kandidat_sajt(self):
+        """→ (запись, байты) «тест зелёный» с верной подписью стенда, СТРОГО НОВЕЕ версии на проде по порядку коммитов main (самый далёкий
+        впереди; при равных — позже по времени теста); иначе None. Прод неизвестен — самый свежий по времени теста (как раньше).
+        Прод уже на этой версии, версия старше или ветки разошлись — не кандидат. Порядок не проверить — Sboj (молча «нового нет» нельзя)."""
+        tek = self.tekushchaya_versiya()
+        godnye = []
         for p in sorted((self.S / "vhod" / "zelenyj").glob("*.json")):
             try:
                 b = p.read_bytes()
@@ -187,9 +289,28 @@ class Bot:
                 d = ZL.proverit(b, Path(str(p) + ".sig").read_bytes(), Path(self.k["stend_allowed_signers"]), digest)
             except (ZL.Otkaz, OSError):
                 continue
-            if d["sha"] != tek and (luchshij is None or d["at"] > luchshij[0]["at"]):
-                luchshij = (d, b)
-        return luchshij
+            if d["sha"] != self.dejstvuyushchij().get("sha"):
+                godnye.append((d, b))
+        godnye.sort(key=lambda x: x[0]["at"], reverse=True)
+        if tek is None:
+            return godnye[0] if godnye else None
+        luchshij, oshibka, proverili = None, None, 0
+        for d, b in godnye[:KANDIDATOV_SRAVNIT]:
+            try:
+                c = self.sravnenie(tek, d["sha"])
+            except Sboj as e:
+                oshibka = str(e)
+                self.zhurnal(f"порядок версий {tek[:12]}…{d['sha'][:12]}: {e}")
+                continue
+            proverili += 1
+            if c["status"] != "ahead":
+                continue
+            vperedi = c.get("ahead_by") if isinstance(c.get("ahead_by"), int) else len(c.get("commits") or [])
+            if luchshij is None or (vperedi, d["at"]) > (luchshij[2], luchshij[0]["at"]):
+                luchshij = (d, b, vperedi)
+        if luchshij is None and oshibka and not proverili:
+            raise Sboj("не смог проверить порядок версий на GitHub: " + oshibka)
+        return luchshij and luchshij[:2]
 
     def kandidat_try(self):
         tek = {}
@@ -208,15 +329,69 @@ class Bot:
                 luchshij = (d, b)
         return luchshij
 
+    def izmeneniya(self, prev: str, sha: str) -> dict:
+        """что изменилось между продом и кандидатом, простыми словами: {«elementy»: [строки], «baza»: True|False|None, «obrezano»: bool}.
+        Задача Z из реестра — её название (по одной строке на задачу); коммит без Z — заголовок без технических префиксов; merge — нет."""
+        c = self.sravnenie(prev, sha)
+        reestr = reestr_zadach(self.k.get("zadachi") or "")
+        elementy, videli = [], set()
+        kommity = c.get("commits") if isinstance(c.get("commits"), list) else []
+        for kom in kommity:
+            msg = str(((kom or {}).get("commit") or {}).get("message") or "").strip()
+            pervaya = msg.splitlines()[0] if msg else ""
+            if not pervaya or pervaya.startswith("Merge "):
+                continue
+            m = Z_RE.search(pervaya)
+            if m and f"Z{m.group(1)}" in reestr:
+                kl, tekst = f"Z{m.group(1)}", reestr[f"Z{m.group(1)}"]
+            else:
+                kl = tekst = zagolovok_kommita(pervaya)
+            if tekst and kl not in videli:
+                videli.add(kl)
+                elementy.append(tekst)
+        fajly = c.get("files")
+        if not isinstance(fajly, list):
+            baza = None
+        elif any(str((f or {}).get("filename") or "").startswith("db/init/") for f in fajly):
+            baza = True
+        else:
+            baza = None if len(fajly) >= FAJLOV_V_SRAVNENII else False
+        vperedi = c.get("ahead_by") if isinstance(c.get("ahead_by"), int) else len(kommity)
+        return {"elementy": elementy, "baza": baza, "obrezano": vperedi > len(kommity)}
+
+    @staticmethod
+    def proverki_stroka(d: dict) -> str:
+        pr = d.get("proverki") if isinstance(d.get("proverki"), dict) else {}
+        plohie = [k for k, v in pr.items() if not (isinstance(v, dict) and v.get("ok") is True)]
+        if plohie or not pr:
+            return "❗ Проверки не пройдены: " + (", ".join(plohie) or "записи о них нет")
+        return f"Проверки пройдены ({len(pr)} из {len(pr)}), тест зелёный: {d['at']}"
+
     def tekst_predlozheniya(self, rezhim, sajt, tr) -> str:
-        s = [f"Выкладка на прод — {REZHIMY[rezhim]}", ""]
+        s = []
+        prev = self.tekushchaya_versiya()
         if sajt:
             d = sajt[0]
-            prev = self.dejstvuyushchij().get("sha")
-            s += [f"Сайт: версия {d['sha'][:12]}, digest {d['digest'][7:19]}…", f"полный digest: {d['digest']}"]
+            izm = None
             if prev:
-                s.append(f"прошлая выкладка: {prev[:12]} · изменения: https://github.com/{self.k['github']}/compare/{prev}...{d['sha']}")
-            s.append(f"тест зелёный: {d['at']}")
+                try:
+                    izm = self.izmeneniya(prev, d["sha"])
+                except Sboj as e:
+                    self.zhurnal(f"что изменилось {prev[:12]}…{d['sha'][:12]}: {e}")
+            el = izm["elementy"] if izm else []
+            if el:
+                s += [f"На тесте {len(el)} {mnogo(len(el))}, на основном сайте их ещё нет.", ""]
+                s += ["• " + x for x in el[:MAKS_PUNKTOV]]
+                if len(el) > MAKS_PUNKTOV:
+                    s.append(f"• и ещё {len(el) - MAKS_PUNKTOV}")
+                if izm["obrezano"]:
+                    s.append("• и другие изменения (GitHub показал не все)")
+            else:
+                s.append("На тесте есть новая версия сайта, на основном сайте её ещё нет.")
+                s.append("Что именно изменилось, определить не удалось." if not izm else "Названий изменений в этом выпуске нет.")
+            s += ["", self.proverki_stroka(d)]
+            baza = izm["baza"] if izm else None
+            s.append("Обновление базы: " + ("есть" if baza is True else "нет" if baza is False else "не удалось определить"))
         else:
             s.append("Сайт: без изменений")
         s.append("")
@@ -228,8 +403,10 @@ class Bot:
                   f"тест /try зелёный: {d['at']}"]
         else:
             s.append("/try: без изменений")
-        s += ["", "Кнопка действует 30 минут."]
-        return "\n".join(s)
+        s += ["", f"Выкладка: {REZHIMY[rezhim]}. Кнопка действует 30 минут."]
+        if sajt:
+            s += ["", f"версия {sajt[0]['sha'][:12]} · digest {sajt[0]['digest'][7:19]}" + (f" · на сайте сейчас {prev[:12]}" if prev else "")]
+        return "\n".join(s)[:3900]
 
     # --- Telegram ---
     def vladelec_lichno(self, frm: dict, chat: dict) -> bool:
@@ -248,16 +425,32 @@ class Bot:
         self.predlozhit(mm.group(1) or mm.group(2))
 
     def predlozhit(self, rezhim: str):
-        sajt, tr = self.kandidat_sajt(), self.kandidat_try()
+        try:
+            sajt, tr = self.kandidat_sajt(), self.kandidat_try()
+        except Sboj as e:
+            self.zhurnal(f"предложение не собрано: {e}")
+            self.api("sendMessage", chat_id=self.vladelec,
+                     text="Не смог проверить, что на тесте новее основного сайта (GitHub не ответил). Ничего не выложено — попробуйте позже.")
+            return
         if not sajt and not tr:
             self.api("sendMessage", chat_id=self.vladelec,
-                     text="Выкладывать нечего: нет новой версии с зелёным тестом (ни сайта, ни /try).")
+                     text="Выкладывать нечего: нового нет — на тесте нет версии новее основного сайта с зелёным тестом (ни сайта, ни /try).")
             return
         nonce = secrets.token_hex(16)
-        r = self.api("sendMessage", chat_id=self.vladelec, text=self.tekst_predlozheniya(rezhim, sajt, tr),
-                     reply_markup={"inline_keyboard": [[{"text": "Да, выложить", "callback_data": "da:" + nonce},
-                                                        {"text": "Отмена", "callback_data": "net:" + nonce}]]})
+        ryad = [[{"text": "Выложить сейчас" if rezhim == "seychas" else "Выложить ночью (02:00 МСК)", "callback_data": "da:" + nonce},
+                 {"text": "Отмена", "callback_data": "net:" + nonce}]]
+        tekst = self.tekst_predlozheniya(rezhim, sajt, tr)
+        url = self.k.get("test_url")
+        try:
+            r = self.api("sendMessage", chat_id=self.vladelec, text=tekst,
+                         reply_markup={"inline_keyboard": ryad + ([[{"text": "Открыть тест", "url": url}]] if url else [])})
+        except Sboj:
+            if not url:
+                raise
+            self.zhurnal("Telegram не принял кнопку «Открыть тест» — шлю без неё")      # адрес стенда может быть закрытым — кнопки это не отменяет
+            r = self.api("sendMessage", chat_id=self.vladelec, text=tekst + f"\nТест: {url}", reply_markup={"inline_keyboard": ryad})
         pr = {"nonce": nonce, "message_id": r["message_id"], "rezhim": rezhim, "srok": int(self.now()) + SROK_KNOPKI,
+              "prev": self.dejstvuyushchij().get("sha"),
               "sajt": sajt and {"zapis": sajt[0], "sha256": sha256(sajt[1])}, "try": tr and {"zapis": tr[0], "sha256": sha256(tr[1])}}
         self.zapisat(self.S / "predlozheniya" / f"{nonce}.json", kanon(pr))
         self.zhurnal(f"предложение {nonce} ({rezhim}): сайт {sajt[0]['sha'][:12] if sajt else '—'}, /try {tr[0]['sha_snimka'][:12] if tr else '—'}")
@@ -294,10 +487,36 @@ class Bot:
         if not da:
             return otvet("❌ Отменено.", "отменено")
         try:
+            ustarelo = self.ustarel(pr)
+        except Sboj as e:
+            return otvet(f"❗ Не принято: не смог проверить, что показ ещё актуален ({e}). Нажмите /vylozhit_{pr['rezhim']} снова.", "не принято")
+        if ustarelo:
+            otvet(f"⌛ Показ устарел: {ustarelo} Ничего не выложено — ниже новый показ.", "показ устарел")
+            self.predlozhit(pr["rezhim"])
+            return
+        try:
             itog = self.prinyat(pr)
         except (ZL.Otkaz, Sboj, OSError) as e:
             return otvet(f"❗ Не принято: {e}", "не принято")
         return otvet("✅ " + itog, "принято")
+
+    def ustarel(self, pr: dict):
+        """показ устарел, если после него на тесте появилась ДРУГАЯ версия (или прод сдвинулся): → причина или None.
+        Не найденная/подпорченная запись показанного — не «устарел»: это ловит `prinyat` («Не принято: …»)"""
+        if pr["sajt"]:
+            if "prev" in pr and pr["prev"] != self.dejstvuyushchij().get("sha"):
+                return "основной сайт уже обновили."
+            sejchas = self.kandidat_sajt()
+            pokazan = pr["sajt"]["zapis"]
+            if sejchas and sejchas[0]["digest"] != pokazan["digest"]:
+                return "на тесте уже другая версия сайта."
+            if not sejchas and pokazan["sha"] == self.dejstvuyushchij().get("sha"):
+                return "эта версия уже на основном сайте."
+        if pr["try"]:
+            sejchas = self.kandidat_try()
+            if sejchas and sejchas[0]["sha_snimka"] != pr["try"]["zapis"]["sha_snimka"]:
+                return "на тесте уже другой снимок /try."
+        return None
 
     def prinyat(self, pr: dict) -> str:
         now = int(self.now())
