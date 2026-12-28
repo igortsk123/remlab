@@ -126,15 +126,32 @@ def sostoyanie(papka):
         return {}
 
 
-def zapomnit(papka, n, hesh, rid):
-    """Что ушло в тему N — после подтверждения отправки (temy-kvitanciya). Атомарно."""
+def zapomnit(papka, n, hesh, rid, thread=None, chat=None):
+    """Что ушло в тему N — после подтверждения отправки (temy-kvitanciya). Запоминаем и ТЕМУ с чатом: блок, неизменный по тексту, но
+    подтверждённый в другую тему (или другой чат), в новую тему всё равно уходит (приёмка Astra 28.12, P1). Атомарно."""
     s = sostoyanie(papka)
     s[str(n)] = dict(sha=hesh, rid=rid)
+    if thread is not None:
+        s[str(n)]['thread'] = str(thread)
+    if chat is not None:
+        s[str(n)]['chat'] = str(chat)
     os.makedirs(papka, exist_ok=True)
     tmp = os.path.join(papka, SOSTOYANIE + '.tmp')
     with open(tmp, 'w', encoding='utf-8') as fh:
         json.dump(s, fh, ensure_ascii=False, indent=1)
     os.replace(tmp, os.path.join(papka, SOSTOYANIE))
+
+
+def podtverzhdeno(prezhnee, k, hesh, thread, chat):
+    """Блок k уже подтверждён именно в эту тему этого чата с этим текстом? Старая запись без темы (до 28.12) — по тексту, как раньше."""
+    z = prezhnee.get(str(k)) or {}
+    if z.get('sha') != hesh:
+        return False
+    if 'thread' in z and z['thread'] != str(thread):
+        return False
+    if 'chat' in z and chat is not None and z['chat'] != str(chat):
+        return False
+    return True
 
 
 def sobrat(tekst, polnyj, papka, n=None):
@@ -147,12 +164,14 @@ def sobrat(tekst, polnyj, papka, n=None):
     temy, bez = [], []
     for k in sorted(bloki):
         tema = n['temy'].get(k)
-        if not tema:
+        if not tema:                                           # темы нет — блок НЕ пропадает: остаётся в общем сообщении (приёмка Astra 28.12, P0)
             bez.append(k)
+            obshchee += [''] + [f'*{bloki[k][0]}* — темы в группе нет, детально здесь:'] + bloki[k][1:]
             continue
         t = tekst_temy(bloki[k])
         h = sha(t)
-        temy.append(dict(n=k, thread=tema['thread'], imya=tema['imya'], tekst=t, sha=h, izmenilos=(prezhnee.get(str(k)) or {}).get('sha') != h))
+        temy.append(dict(n=k, thread=tema['thread'], imya=tema['imya'], tekst=t, sha=h,
+                         izmenilos=not podtverzhdeno(prezhnee, k, h, tema['thread'], n.get('chat_id'))))
     return dict(obshchee='\n'.join(obshchee), temy=temy, bez_temy=bez)
 
 
@@ -170,7 +189,7 @@ def zapisat_temy(papka, slot, rid, vremya, gs, n=None):
         spisok.append(dict(n=t['n'], thread_id=t['thread'], imya=t['imya'], fayl=fayl, sha=t['sha'], izmenilos=t['izmenilos']))
     manifest = os.path.join(papka, f"{slot.replace(':', '')}-temy.json")
     with open(manifest, 'w', encoding='utf-8') as fh:
-        json.dump(dict(rid=rid, chat_id=n['chat_id'], vremya=vremya, temy=spisok), fh, ensure_ascii=False, indent=1)
+        json.dump(dict(rid=rid, chat_id=n['chat_id'], vremya=vremya, temy=spisok, bez_temy=gs['bez_temy']), fh, ensure_ascii=False, indent=1)
     return dict(chat_id=n['chat_id'], obshchee_thread_id=None, manifest=manifest, temy=[x for x in spisok if x['izmenilos']],
                 bez_izmeneniya=[x['n'] for x in spisok if not x['izmenilos']], bez_temy=gs['bez_temy'])
 

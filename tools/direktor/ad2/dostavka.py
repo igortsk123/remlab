@@ -341,8 +341,10 @@ def temy_kvitanciya(manifest, zapisi=None):
         with open(x['fayl'], encoding='utf-8') as fh:
             r = tr.reshit_temu(fh.read(), m['chat_id'], str(x['thread_id']), zap, ot)
         if r['ishod'] == 'confirmed':
-            gr.zapomnit(papka, x['n'], x['sha'], m['rid'])
+            gr.zapomnit(papka, x['n'], x['sha'], m['rid'], thread=x['thread_id'], chat=m['chat_id'])
         itog.append(dict(n=x['n'], thread_id=x['thread_id'], ishod=r['ishod'], nomera=(r['zapis'] or {}).get('nomera', [])))
+    for k in m.get('bez_temy') or []:                      # направление без темы: блок ушёл в общем сообщении — в итоге оно видно, а не молча пропало
+        itog.append(dict(n=k, thread_id=None, ishod='v_obshchem', nomera=[]))
     return itog
 
 
