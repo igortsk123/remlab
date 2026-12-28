@@ -77,19 +77,17 @@ echo "==> [5/6] Запуск на сервере под замком (prev → �
 ssh "$SERVER" "flock -w 900 $REMOTE_DIR/.deploy.lock \
   env REMLAB_IMAGE=$IMAGE:$TAG APP_VERSION=$TAG $REMOTE_DIR/scripts/deploy-remote.sh"
 
-echo "==> [6/6] Smoke-test https://$DOMAIN"
-ok=0
-for i in $(seq 1 20); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "https://$DOMAIN/api/health" || true)
-  if [ "$code" = "200" ]; then ok=1; break; fi
-  echo "  ждём HTTPS/сертификат... ($i) code=$code"; sleep 6
-done
-if [ "$ok" = "1" ]; then
-  ver=$(curl -s --max-time 8 "https://$DOMAIN/api/health" | grep -o "\"version\":\"$TAG\"" || true)
-  echo "OK: https://$DOMAIN/api/health = 200 ${ver:+(version=$TAG подтверждён)}"
+echo "==> [6/6] Smoke-test https://$DOMAIN (версия $TAG обязательна)"
+# Z172-n4: 200 без совпадения версии — НЕ успех (раньше печаталось «OK» без «version=…» и код 0, а на проде оставалась старая версия): tools/ops/deploy-smoke.sh, код 0/1/2.
+smoke=0
+bash "$SCRIPT_DIR/tools/ops/deploy-smoke.sh" "$DOMAIN" "$TAG" || smoke=$?
+if [ "$smoke" = "0" ]; then
   # очистка: держим последние 2 тега, убираем dangling (scoped)
   ssh "$SERVER" "docker image prune -f >/dev/null 2>&1 || true"
   echo "DEPLOY DONE: $IMAGE:$TAG"
+elif [ "$smoke" = "1" ]; then
+  echo "DEPLOY NOT DONE: сайт жив, но версия не $TAG — откат не делаем (он сменил бы живую версию на более старую), нужен разбор" >&2
+  exit 1
 else
   echo "SMOKE FAILED -> откат на remlab-app:prev"
   ssh "$SERVER" "cd $REMOTE_DIR && flock -w 300 $REMOTE_DIR/.deploy.lock \

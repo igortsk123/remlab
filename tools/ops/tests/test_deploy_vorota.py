@@ -204,3 +204,67 @@ def test_deploy_sh_vorota_pervoj_komandoj():
         assert kod.index(cmd) > i_vorota, f"{cmd.strip()} раньше ворот"
     assert "proverit_ruchnoj.py" in kod and kod.index("proverit_ruchnoj.py") < kod.index("docker ")
     assert re.search(r"^set -euo pipefail$", kod, re.M)
+
+
+# ── Z172-n4: усиление запасного пути (deploy.yml) и обязательная версия в smoke ──
+
+@pytestmark_sh
+def test_reshenie_tolko_na_soglasovannyj_obraz(st):
+    """deploy.yml передаёт digest входа в проверку: решение на другой образ — отказ (код 3) ДО погашения nonce; верный digest — принято."""
+    p = st.reshenie()
+    sk = str(ROOT / "infra" / "vorota" / "proverit_ruchnoj.py")
+    r = subprocess.run(["python3", sk, str(p), str(st.signers), st.sha, str(st.nonce_log)], env=dict(os.environ, REMLAB_VOROTA_DIGEST="sha256:" + "cd" * 32),
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 3 and "согласованный образ" in r.stderr and not st.nonce_log.exists(), (r.stdout, r.stderr)
+    r = subprocess.run(["python3", sk, str(p), str(st.signers), st.sha, str(st.nonce_log)], env=dict(os.environ, REMLAB_VOROTA_DIGEST="sha256:" + "ab" * 32),
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "решение владельца принято" in r.stdout, (r.stdout, r.stderr)
+
+
+def test_deploy_yml_trebuet_podpisannoe_reshenie_vorot():
+    d = _yaml(WF / "deploy.yml")
+    vhody = (d.get(True) or d.get("on"))["workflow_dispatch"]["inputs"]
+    assert vhody["reshenie"]["required"] is True and vhody["podpis"]["required"] is True
+    shagi = d["jobs"]["deploy"]["steps"]
+    nazv = [s.get("name", "") for s in shagi]
+    i_proverka = next(i for i, n in enumerate(nazv) if n.startswith("Подписанное решение ворот"))
+    kod = shagi[i_proverka]["run"]
+    assert "proverit_ruchnoj.py" in kod and "REMLAB_VOROTA_DIGEST" in kod and "$TARGET_SHA" in kod and "vorota_allowed_signers" in kod
+    assert "set -euo pipefail" in kod and "test -s vorota-kod/infra/vorota/vorota_allowed_signers" in kod, "нет файла ключа — запуск закрыт, не пропущен"
+    pred = shagi[i_proverka - 1]
+    assert pred["uses"].startswith("actions/checkout") and pred["with"]["path"] == "vorota-kod" and "default_branch" in pred["with"]["ref"], \
+        "проверка — кодом ветки по умолчанию, не выкатываемого SHA"
+    for i, s in enumerate(shagi[:i_proverka]):          # до проверки решения нет ни секрета входа, ни docker, ни ssh
+        tekst = json.dumps(s, ensure_ascii=False)
+        assert "DEPLOY_SSH_KEY" not in tekst and "docker " not in tekst and "ssh " not in tekst, f"шаг {i} раньше проверки решения: {s.get('name')}"
+
+
+def _smoke(tmp_path, body, code, probe="1"):
+    bin_ = tmp_path / "bin"
+    bin_.mkdir(exist_ok=True)
+    c = bin_ / "curl"
+    c.write_text("#!/bin/sh\nprintf '%s\\n%s' \"$FAKE_BODY\" \"$FAKE_CODE\"\n")
+    c.chmod(0o755)
+    env = {"PATH": f"{bin_}:/usr/bin:/bin", "FAKE_BODY": body, "FAKE_CODE": code, "SMOKE_TRIES": probe, "SMOKE_SLEEP": "0"}
+    return subprocess.run(["bash", str(ROOT / "tools" / "ops" / "deploy-smoke.sh"), "example.test", "v-tag"], env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_smoke_versiya_obyazatelna(tmp_path):
+    r = _smoke(tmp_path, '{"ok":true,"version":"v-tag"}', "200")
+    assert r.returncode == 0 and "version=v-tag подтверждён" in r.stdout
+    r = _smoke(tmp_path, '{"ok":true,"version":"staraya"}', "200", probe="3")      # сайт жив, но на другой версии — НЕ успех
+    assert r.returncode == 1 and "ВЕРСИЯ НЕ СОВПАЛА" in r.stderr and "OK:" not in r.stdout
+    r = _smoke(tmp_path, '{"ok":true}', "200")                                      # версии в ответе нет — тоже не успех (раньше шло как «OK»)
+    assert r.returncode == 1
+    r = _smoke(tmp_path, '{"ok":false,"version":"v-tag"}', "200")                  # ok=false — не успех
+    assert r.returncode == 1
+    r = _smoke(tmp_path, "", "503")                                                 # не отвечает — код 2 (откат)
+    assert r.returncode == 2 and "САЙТ НЕ ОТВЕЧАЕТ" in r.stderr
+
+
+def test_deploy_sh_smoke_cherez_skript_bez_otkata_pri_chuzhoj_versii():
+    kod = _bez_komment(ROOT / "deploy.sh")
+    assert "tools/ops/deploy-smoke.sh" in kod and "ok=1; break" not in kod, "прежнего «200 = успех» быть не должно"
+    i1 = kod.index('"$smoke" = "1"')
+    i_otkat = kod.index("remlab-app:prev")
+    assert re.search(r'"\$smoke" = "1".*?exit 1', kod[i1:i_otkat + 10], re.S), "код 1 (чужая версия) — выход с ошибкой ДО отката"

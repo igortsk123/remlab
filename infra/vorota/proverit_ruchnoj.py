@@ -28,7 +28,7 @@ class Otkaz(Exception):
     pass
 
 
-def proverit(reshenie: Path, signers: Path, sha: str, zhurnal: Path, now: float | None = None) -> dict:
+def proverit(reshenie: Path, signers: Path, sha: str, zhurnal: Path, now: float | None = None, digest: str | None = None) -> dict:
     now = time.time() if now is None else now
     sig = Path(str(reshenie) + ".sig")
     try:
@@ -51,6 +51,8 @@ def proverit(reshenie: Path, signers: Path, sha: str, zhurnal: Path, now: float 
         raise Otkaz("срок решения дальше 36 ч")
     if str(d["sha"]) != sha:
         raise Otkaz(f"решение разрешает {str(d['sha'])[:12]}, а в рабочей копии {sha[:12]} — собирать можно только согласованное")
+    if digest and str(d["digest"]) != digest:           # Z172-n4 (deploy.yml): образ, который собираются выкатить, — ровно тот digest, что одобрил владелец
+        raise Otkaz(f"решение разрешает образ {str(d['digest'])[:19]}…, а запрошен {digest[:19]}… — выкатывать можно только согласованный образ")
     if not NONCE_RE.fullmatch(str(d["nonce"])):
         raise Otkaz("nonce решения не 32 hex")
     try:
@@ -75,7 +77,7 @@ def main(argv: list[str]) -> int:
         return 3
     zh = Path(argv[4]) if len(argv) == 5 else Path.home() / ".remlab-deploy-nonce.log"
     try:
-        d = proverit(Path(argv[1]), Path(argv[2]), argv[3], zh)
+        d = proverit(Path(argv[1]), Path(argv[2]), argv[3], zh, digest=os.environ.get("REMLAB_VOROTA_DIGEST") or None)
     except (Otkaz, ZL.Otkaz) as e:
         print(f"ОТКАЗ: {e}", file=sys.stderr)
         return 3

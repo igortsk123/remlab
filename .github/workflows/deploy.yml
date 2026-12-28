@@ -22,6 +22,14 @@ on:
         description: "Слово владельца: впишите vladelec-razreshil (без него запуск отказывает)"
         required: true
         type: string
+      reshenie:
+        description: "Решение ворот (reshenie.json от бота выкладки), закодированное base64 (base64 -w0). Без подписи ворот job не идёт дальше проверки"
+        required: true
+        type: string
+      podpis:
+        description: "Подпись решения (reshenie.json.sig), base64 (base64 -w0)"
+        required: true
+        type: string
 
 # Очередь НЕ хранит порядок: GitHub держит в группе лишь один ждущий прогон (новый заменяет ждущий), а запуски идут
 # по окончанию CI, не по истории git (10.11 так прод откатился на c42d62d0). Порядок защищает шаг «Нужна ли выкладка»
@@ -58,6 +66,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.sha }}
+
+      # Z172-n4 (ответ Astra по CI/CD, решение директора 28.12): слова «vladelec-razreshil» мало — его может вписать любой, у кого есть право запуска. Дальше идём только с РЕШЕНИЕМ ВОРОТ,
+      # подписанным ключом бота выкладки (то же решение, что исполняет `infra/vorota/vorota_exec.py`): подпись, срок ≤ 36 ч, SHA и digest решения = входам запуска.
+      # Код проверки и открытый ключ берутся из ВЕТКИ ПО УМОЛЧАНИЮ (отдельный каталог), а не из выкатываемого SHA: проверку нельзя ослабить в самом выкатываемом коммите.
+      # Нет файла открытого ключа — запуск невозможен (закрыто по умолчанию). Ограничение: журнал nonce на одноразовом раннере не переживает прогон — повтор того же решения
+      # в пределах срока выкатит ту же уже согласованную версию (не другую); одноразовость на уровне сервера — у ворот (`vorota_exec.py`), здесь не дублируется.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: vorota-kod
+          sparse-checkout: |
+            infra/vorota
+            infra/test-env
+      - name: Подписанное решение ворот (подпись, срок, SHA и digest = входам)
+        env:
+          RESHENIE_B64: ${{ inputs.reshenie }}
+          PODPIS_B64: ${{ inputs.podpis }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/vorota"; mkdir -p "$d"
+          printf '%s' "$RESHENIE_B64" | base64 -d > "$d/reshenie.json"
+          printf '%s' "$PODPIS_B64" | base64 -d > "$d/reshenie.json.sig"
+          test -s vorota-kod/infra/vorota/vorota_allowed_signers || { echo "::error::нет открытого ключа ворот infra/vorota/vorota_allowed_signers в ветке по умолчанию — запуск невозможен"; exit 1; }
+          REMLAB_VOROTA_DIGEST="$TARGET_DIGEST" python3 vorota-kod/infra/vorota/proverit_ruchnoj.py "$d/reshenie.json" vorota-kod/infra/vorota/vorota_allowed_signers "$TARGET_SHA" "$d/nonce.log"
 
       # Только память/доки с прошлой ВЫКАТАННОЙ версии → app и draft не пересоздаём (T-20261106-66: 60 перезапусков
       # с 502 за сутки). Белый список и проверки — tools/ops/deploy-need.sh; любое сомнение или сбой шага → выкладка.
