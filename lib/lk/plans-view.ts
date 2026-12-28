@@ -122,5 +122,15 @@ export const canUploadHere = (perms: readonly Perm[], readOnly: boolean): boolea
 /** «Автор» и «Канал» нужны тому, кто видит чужие задания (администратор, бухгалтер); у агента — только свои. */
 export const showWho = (perms: readonly Perm[]): boolean => perms.includes("plans.view.all");
 
+/** Ссылка покупателя у строки «Заданий»: ready — работает, можно копировать; waits — агент ещё не нажал «Подтвердить планировку»; none — задания нет в готовом виде.
+ *  Правило ворот тура (`lib/trial/buyer-gate.ts:tourAccess`): без входа по коду (`tryLogin` выключен), у канала API, у задания без канала и у старого задания тур открыт сразу;
+ *  у канала кабинета и /try (не старое) — после подтверждения. */
+export type BuyerLink = "ready" | "waits" | "none";
+export function buyerLink(p: { status: PlanStatus; channel: "lk" | "try" | "api" | null; legacy: boolean; confirmed: boolean }, tryLogin: boolean): BuyerLink {
+  if (p.status !== "done") return "none";
+  const gated = tryLogin && (p.channel === "lk" || p.channel === "try") && !p.legacy;
+  return !gated || p.confirmed ? "ready" : "waits";
+}
+
 /** Куда ведёт «Открыть редактор» (зона Г). */
 export const editorHref = (id: string): string => `/try/${encodeURIComponent(id)}/open`;

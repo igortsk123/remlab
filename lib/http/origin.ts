@@ -57,6 +57,9 @@ export function tourOrigin(req: Request): string {
   return mainOrigin(req);
 }
 
+/** Ссылка на тур задания для покупателя: одна и та же в API (`tourUrl`) и в кабинете («Скопировать ссылку покупателя»). */
+export const tourPageUrl = (origin: string, id: string): string => `${origin}/try/${id}/tour?quiz=1`;
+
 /** true — запрос пришёл из браузера с ЧУЖОГО источника (Origin есть и его хост не наш). */
 export function foreignOrigin(req: Request): boolean {
   const origin = req.headers.get("origin");

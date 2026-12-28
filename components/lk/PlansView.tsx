@@ -6,7 +6,7 @@
 
 import { FilterGroup } from "@/components/lk/FilterGroup";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Plus, SearchLg } from "@untitledui/icons";
+import { AlertTriangle, Copy01, Plus, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
@@ -70,6 +70,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
   const [extend, setExtend] = useState<PlanItem | null>(null);
   const [upload, setUpload] = useState(false);
   const [vector, setVector] = useState<VectorTarget | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const seq = useRef(0);
   const who = showWho(perms);
 
@@ -124,6 +125,18 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
       {data && canUploadHere(perms, data.readOnly) && <Button size="md" color="primary" iconLeading={Plus} className="w-full md:w-auto" onPress={() => setUpload(true)}>Загрузить планировку</Button>}
     </div>
   );
+  // Скопировать ссылку покупателя: успех — на самой кнопке («Скопировано» две секунды), отказ — плашкой над списком
+  const copyBuyer = async (p: PlanItem) => {
+    if (!p.buyerUrl) return;
+    try {
+      await navigator.clipboard.writeText(p.buyerUrl);
+      setCopiedId(p.id);
+      setNotice(null);
+      setTimeout(() => setCopiedId((c) => (c === p.id ? null : c)), 2000);
+    } catch {
+      setNotice(`Не получилось скопировать — вот ссылка: ${p.buyerUrl}`);
+    }
+  };
   const openVector = (p: PlanItem) => setVector({ id: p.id, short: p.short, yourNumber: p.yourNumber });
 
   if (failed && !data) {
@@ -249,12 +262,14 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                         <Table.Cell className="px-3"><Tour p={p} wrap={who} left={who} /></Table.Cell>
                         <Table.Cell className="min-w-[200px] px-3 pr-4 text-right">
                           <span className="inline-flex flex-col items-end gap-1">
-                            {(p.canVector || a.editor) && (
+                            {(p.canVector || a.editor || p.buyerUrl) && (
                               <span className="inline-flex items-center justify-end gap-2">
+                                {p.buyerUrl && <Button size="sm" color="secondary" iconLeading={Copy01} onPress={() => void copyBuyer(p)} aria-label={`Скопировать ссылку покупателя ${p.short}`}>{copiedId === p.id ? "Скопировано" : "Ссылка покупателя"}</Button>}
                                 {p.canVector && <Button size="sm" color="primary" onPress={() => openVector(p)} aria-label={`Чертёж ${p.short}`}>Чертёж</Button>}
                                 {a.editor && <Button size="sm" color="secondary" href={editorHref(p.id)} aria-label={`Открыть редактор ${p.short}`}>Редактор</Button>}
                               </span>
                             )}
+                            {p.buyerWaits && <span className="max-w-[220px] text-right text-xs text-tertiary">Ссылка покупателя — после «Подтвердить планировку»</span>}
                             {(a.label || a.extend || a.revoke) && (
                               <span className="inline-flex items-center justify-end gap-x-3">
                                 {a.label && <Button size="sm" color="link-color" onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить</Button>}
@@ -301,6 +316,8 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
               </div>
               <div className="mt-2 flex flex-col gap-2">
                 {p.canVector && <Button size="md" color="primary" className="w-full" onPress={() => openVector(p)}>Чертёж</Button>}
+                {p.buyerUrl && <Button size="md" color="secondary" iconLeading={Copy01} className="w-full" onPress={() => void copyBuyer(p)} aria-label={`Скопировать ссылку покупателя ${p.short}`}>{copiedId === p.id ? "Скопировано" : "Скопировать ссылку покупателя"}</Button>}
+                {p.buyerWaits && <p className="text-center text-xs text-tertiary">Ссылка покупателя заработает после «Подтвердить планировку»</p>}
                 {a.editor && <Button size="md" color="secondary" className="w-full" href={editorHref(p.id)}>Открыть редактор</Button>}
                 {a.label && <Button size="md" color="secondary" className="w-full" onPress={() => setRename(p)}>Изменить номер</Button>}
                 {a.extend && <Button size="md" color="secondary" className="w-full" onPress={() => setExtend(p)}>Продлить тур на 365 дней</Button>}

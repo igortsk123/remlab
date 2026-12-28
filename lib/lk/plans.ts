@@ -7,7 +7,9 @@ import { iso, rows } from "@/lib/trial/sql";
 import { TOPUP_KINDS } from "@/lib/partner-api/limit";
 import { CONFIRMED_SQL } from "@/lib/trial/buyer-gate";
 import { authorOf } from "@/lib/admin/uploads-view";
-import { PER_PAGE, shortId, type PlanFilter, type PlanStatus, type PlansQuery } from "@/lib/lk/plans-view";
+import { PER_PAGE, buyerLink, shortId, type PlanFilter, type PlanStatus, type PlansQuery } from "@/lib/lk/plans-view";
+import { tourPageUrl } from "@/lib/http/origin";
+import { tryLoginOn } from "@/lib/partner-api/switch";
 
 export type PlanItem = {
   id: string;
@@ -35,6 +37,10 @@ export type PlanItem = {
   channel: "lk" | "try" | "api" | null;
   /** Агент подтвердил планировку («Подтвердить планировку»): после этого покупателю открывается ссылка тура у ручных каналов. */
   confirmed: boolean;
+  /** Ссылка покупателя на тур (та же, что `tourUrl` в API) — только когда она уже работает; иначе null. */
+  buyerUrl: string | null;
+  /** Готовое задание, но агент ещё не нажал «Подтвердить планировку»: ссылка покупателя заработает после этого. */
+  buyerWaits: boolean;
 };
 
 export type PlansResult = {
@@ -80,7 +86,7 @@ function where(partnerId: string, q: PlansQuery, withFilter: boolean): SQL {
   return sql`where ${sql.join(c, sql` and `)}`;
 }
 
-export async function listPlans(partnerId: string, q: PlansQuery, readOnly = false): Promise<PlansResult> {
+export async function listPlans(partnerId: string, q: PlansQuery, readOnly = false, origin = ""): Promise<PlansResult> {
   const w = where(partnerId, q, true);
   const [{ n } = { n: 0 }] = await rows<{ n: number }>(sql`select count(*)::int as n from trial_jobs j ${w}`);
   const pages = Math.max(1, Math.ceil(n / PER_PAGE));
@@ -100,7 +106,11 @@ export async function listPlans(partnerId: string, q: PlansQuery, readOnly = fal
     rows<{ remaining: number; total: number }>(sql`select coalesce(sum(qty), 0)::int as remaining,
         coalesce(sum(qty) filter (where kind in ${TOPUP_KINDS}), 0)::int as total from partner_limit_ledger where partner_id = ${partnerId}`),
   ]);
-  const items = list.map((x): PlanItem => ({
+  const tryLogin = tryLoginOn();
+  const items = list.map((x): PlanItem => {
+    const channel = x.channel === "lk" || x.channel === "try" || x.channel === "api" ? x.channel : null;
+    const buyer = buyerLink({ status: x.status, channel, legacy: x.legacy === true, confirmed: x.confirmed === true }, tryLogin);
+    return {
     id: x.id,
     short: shortId(x.id),
     yourNumber: x.label ?? x.ref,
@@ -113,10 +123,13 @@ export async function listPlans(partnerId: string, q: PlansQuery, readOnly = fal
     canExtend: !readOnly && x.status === "done",
     canVector: x.status === "done",
     legacy: x.legacy === true,
-    channel: x.channel === "lk" || x.channel === "try" || x.channel === "api" ? x.channel : null,
+    channel,
     authorName: authorOf(x.channel === "api" ? "api" : x.channel === "try" ? "try" : null, { id: x.staff_id === null ? null : Number(x.staff_id), name: x.staff_name, phone: x.staff_phone }),
     confirmed: x.confirmed === true,
-  }));
+    buyerUrl: buyer === "ready" && origin ? tourPageUrl(origin, x.id) : null,
+    buyerWaits: buyer === "waits",
+  };
+  });
   return {
     items,
     total: n,

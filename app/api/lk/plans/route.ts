@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import { partnerOfRequest } from "@/lib/lk/auth";
 import { listPlans } from "@/lib/lk/plans";
+import { tourOrigin } from "@/lib/http/origin";
 import { parseQuery } from "@/lib/lk/plans-view";
 import { cabinetUpload } from "@/lib/lk/upload";
 import { requirePerm } from "@/lib/access/guard";
@@ -26,5 +27,5 @@ export async function GET(req: Request): Promise<Response> {
   const p = await partnerOfRequest(req, Date.now(), true);   // остановленный читает список готового
   if (!p) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: NO_STORE });
   const q = parseQuery(new URL(req.url).searchParams);
-  return NextResponse.json(await listPlans(p.id, q, p.stopped), { headers: NO_STORE });
+  return NextResponse.json(await listPlans(p.id, q, p.stopped, tourOrigin(req)), { headers: NO_STORE });
 }
