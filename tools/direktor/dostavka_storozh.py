@@ -36,6 +36,9 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import vetka as _vetka  # noqa: E402  (Z172-n5: целевая ветка — REMLAB_VETKA, по умолчанию main)
+
 PUT = '~/.local/state/remlab/dostavka.json'
 REPO = '~/igor/remlab'
 KORNI = ['~/remlab-logs']
@@ -65,10 +68,10 @@ def _git(repo, *a, run=subprocess.run):
 
 
 def v_main(repo, sha, run=subprocess.run):
-    """True — сданный коммит достижим из origin/main ИЛИ каждый его патч есть в main (git cherry: все строки «-»). Заголовок не смотрим."""
-    if _git(repo, 'merge-base', '--is-ancestor', sha, 'origin/main', run=run).returncode == 0:
+    """True — сданный коммит достижим из целевой ветки (origin/main; REMLAB_VETKA — иная) ИЛИ каждый его патч в ней есть (git cherry: все строки «-»). Заголовок не смотрим."""
+    if _git(repo, 'merge-base', '--is-ancestor', sha, _vetka.origin(), run=run).returncode == 0:
         return True
-    ch = _git(repo, 'cherry', 'origin/main', sha, run=run)
+    ch = _git(repo, 'cherry', _vetka.origin(), sha, run=run)
     stroki = [x for x in (ch.stdout or '').splitlines() if x.strip()]
     return ch.returncode == 0 and bool(stroki) and all(x.startswith('-') for x in stroki)
 

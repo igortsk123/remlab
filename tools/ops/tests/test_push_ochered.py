@@ -373,3 +373,78 @@ def test_nagruzka_seichas_chitaet_nastoyashchij_proc():
     r = PO.nagruzka_seichas()
     assert r is None or isinstance(r, str)                  # на любой машине отвечает без падения
     assert PO.schet_d() >= 0
+
+
+# ── Z172-n5 (шаг 7 плана Astra): целевая ветка доставки — REMLAB_VETKA; по умолчанию main, с test сдача идёт ТОЛЬКО в test ──
+import vetka as VK  # noqa: E402
+
+
+def _git(cwd, *a):
+    return subprocess.run(['git', '-C', str(cwd), *a], capture_output=True, text=True, check=True,
+                          env=dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')).stdout.strip()
+
+
+@pytest.fixture
+def dve_vetki(tmp_path):
+    """origin с main (A) и test (A→T); копия `w` на ветке `rab` (A→R). → (копия, SHA R, SHA T)."""
+    org = tmp_path / 'org.git'
+    subprocess.run(['git', 'init', '-q', '--bare', '-b', 'main', str(org)], check=True)
+    w = tmp_path / 'w'
+    subprocess.run(['git', 'clone', '-q', str(org), str(w)], check=True, capture_output=True)
+    (w / 'a').write_text('a\n'); _git(w, 'add', '.'); _git(w, 'commit', '-qm', 'A'); _git(w, 'push', '-q', 'origin', 'HEAD:main')
+    _git(w, 'checkout', '-qb', 'test'); (w / 't').write_text('t\n'); _git(w, 'add', '.'); _git(w, 'commit', '-qm', 'T'); _git(w, 'push', '-q', 'origin', 'HEAD:test')
+    t = _git(w, 'rev-parse', 'HEAD')
+    _git(w, 'checkout', '-q', 'main'); _git(w, 'checkout', '-qb', 'rab'); (w / 'r').write_text('r\n'); _git(w, 'add', '.'); _git(w, 'commit', '-qm', 'R')
+    return w, _git(w, 'rev-parse', 'HEAD'), t
+
+
+def test_vetka_po_umolchaniyu_main_i_proverka_imeni(monkeypatch):
+    monkeypatch.delenv('REMLAB_VETKA', raising=False)
+    assert VK.vetka() == 'main' and VK.origin() == 'origin/main'
+    assert VK.origin({'REMLAB_VETKA': 'test'}) == 'origin/test'
+    for plohoe in ('x; rm -rf /', '../main', 'a b', '-v', 'test/', 'x.lock', 'a' * 70):
+        with pytest.raises(ValueError):
+            VK.vetka({'REMLAB_VETKA': plohoe})
+
+
+def test_vetka_rebase_i_ushlo_idut_po_vybrannoj_vetke(dve_vetki, monkeypatch):
+    w, r, t = dve_vetki
+    for k, v in (('GIT_AUTHOR_NAME', 't'), ('GIT_AUTHOR_EMAIL', 't@t'), ('GIT_COMMITTER_NAME', 't'), ('GIT_COMMITTER_EMAIL', 't@t')):
+        monkeypatch.setenv(k, v)                                          # rebase переписывает коммит — нужна личность
+    monkeypatch.delenv('REMLAB_VETKA', raising=False)
+    assert PO.rebase_po_umolchaniyu(str(w)) is True                     # main: R поверх A, T в истории нет
+    assert _git(w, 'rev-list', '--count', 'HEAD').isdigit() and not (w / 't').exists()
+    _git(w, 'reset', '-q', '--hard', r)
+    monkeypatch.setenv('REMLAB_VETKA', 'test')
+    assert PO.rebase_po_umolchaniyu(str(w)) is True                     # test: R поверх T — файл t появился
+    assert (w / 't').exists() and _git(w, 'merge-base', '--is-ancestor', t, 'HEAD') == ''
+
+
+def test_vetka_ushlo_tolko_esli_sha_v_tselevoj_vetke(dve_vetki, monkeypatch):
+    w, r, t = dve_vetki
+    _git(w, 'push', '-q', 'origin', 'HEAD:refs/heads/test2')            # ещё одна ветка: R в origin есть, но не в main и не в test
+    monkeypatch.setenv('REMLAB_VETKA', 'test')
+    assert PO.v_origin_main(str(w), t) is True                          # T — в test
+    assert PO.v_origin_main(str(w), r) is False                         # R лежит в test2 — «ушло» не пишем
+    monkeypatch.setenv('REMLAB_VETKA', 'main')
+    assert PO.v_origin_main(str(w), t) is False                         # T в test, в main его нет
+    _git(w, 'push', '-q', 'origin', 'HEAD:main')
+    assert PO.v_origin_main(str(w), r) is True
+
+
+def test_vetka_plohoe_imya_ochered_otkazyvaet_srazu(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('REMLAB_VETKA', 'x; rm -rf /')
+    monkeypatch.setenv('PUSH_OCHERED', str(tmp_path / 'o.json'))
+    assert PO.main(['status']) == 2 and 'REMLAB_VETKA' in capsys.readouterr().err
+    assert not (tmp_path / 'o.json').exists()
+
+
+def test_vetka_push_direktora_po_umolchaniyu_main_i_otkaz_plohogo_imeni(tmp_path):
+    bin_ = ROOT / 'tools' / 'direktor' / 'bin' / 'push-direktora.sh'
+    s = bin_.read_text(encoding='utf-8')
+    assert 'VETKA=${REMLAB_VETKA:-main}' in s and 'git push origin "HEAD:$VETKA"' in s and '--base "origin/$VETKA"' in s
+    assert 'HEAD:main' not in s.replace('HEAD:$VETKA', ''), 'в push остался жёсткий main'
+    for plohoe in ('a b', '../x', 'x;y'):
+        r = subprocess.run(['bash', str(bin_), str(tmp_path)], capture_output=True, text=True, timeout=60,
+                           env={**os.environ, 'REMLAB_VETKA': plohoe, 'TMPDIR_PUSH': str(tmp_path / 'tmp'), 'PUSH_NAGRUZKA_OK': '1', 'PUSH_SUHO': '1'})
+        assert r.returncode == 2 and 'недопустимое имя ветки' in r.stdout, (plohoe, r.stdout[-200:])

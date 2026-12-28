@@ -16,7 +16,12 @@ if git grep -nE "^(<{7}|\|{7}|>{7})( |$)" -- . >/dev/null; then echo "МЕТКИ
 # Защита 18.12: 19eea4c37 — пуш ушёл, пока CI предыдущего коммита ещё шёл, но e2e в нём уже упал (последний ЗАВЕРШЁННЫЙ
 # был зелёным). Теперь смотрит ci-pered-pushem.py: последний прогон «CI gate» на main — завершён красным, ИЛИ идёт и в нём
 # уже упал джоб, ИЛИ идёт после красного → отказ; «не узнал» тоже отказ (раньше пускал). Один запрос к API (+ джобы, пока идёт).
-main_sha=$(git rev-parse origin/main 2>/dev/null)
+# Z172-n5 (шаг 7 плана Astra): целевая ветка — REMLAB_VETKA (по умолчанию main). С test сдача уходит в test (стенд), main не трогается. Ветку test скрипт НЕ создаёт: нет её в origin — fetch/push ответят сами.
+VETKA=${REMLAB_VETKA:-main}
+case "$VETKA" in *..*|*' '*|-*|*/|*.lock) echo "REMLAB_VETKA=$VETKA — недопустимое имя ветки"; exit 2;; esac
+[[ "$VETKA" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,60}$ ]] || { echo "REMLAB_VETKA=$VETKA — недопустимое имя ветки"; exit 2; }
+export CI_VETKA="$VETKA"   # ci-pered-pushem.py (вне репо, у директора) может читать: какую ветку проверять; без чтения — смотрит main, как раньше
+main_sha=$(git rev-parse "origin/$VETKA" 2>/dev/null)
 ci=$(python3 "$HOME/remlab-logs/ci-pered-pushem.py" "$main_sha" 2>&1)
 circ=$?
 case "$circ" in
@@ -33,7 +38,7 @@ if [ "${PUSH_SUHO:-0}" = 1 ]; then echo "сухая проба: проверки
 [ -e node_modules ] || ln -s "$HOME/igor/remlab/node_modules" node_modules
 log=/mnt/hdd/remlab-logs/prepush-$(git rev-parse --short HEAD).log
 B=${PREPUSH_BUDGET:-1200}  # 23.12 21:30: набор vitest страницы демо (117–150 файлов) при нагрузке >1200 с — поднимать PREPUSH_BUDGET, не обходить
-timeout $((B + 300)) python3 tools/ops/prepush_check.py --base origin/main --budget $B >"$log" 2>&1
+timeout $((B + 300)) python3 tools/ops/prepush_check.py --base "origin/$VETKA" --budget $B >"$log" 2>&1
 rc=$?
 tail -3 "$log"
 if [ "$rc" -ne 0 ] || ! grep -qE "упало 0, не успел 0" "$log"; then
@@ -42,7 +47,7 @@ if [ "$rc" -ne 0 ] || ! grep -qE "упало 0, не успел 0" "$log"; then
 fi
 # 23.12 22:40: крюк git push сам перегоняет prepush (vitest 16–20 мин) — бюджет крюка и timeout пуша от B; было timeout 900 → «пуш не прошёл» (разбор рабочего 2)
 GIT_SSH_COMMAND="ssh -i $HOME/.ssh/remlab_deploy_ed25519 -o IdentitiesOnly=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=60" \
-  PREPUSH_ALWAYS_BUDGET=$((B + 300)) timeout $((B + 1800)) git push origin HEAD:main 2>&1 | tail -3 || { echo "ПУШ НЕ ПРОШЁЛ"; exit 5; }
+  PREPUSH_ALWAYS_BUDGET=$((B + 300)) timeout $((B + 1800)) git push origin "HEAD:$VETKA" 2>&1 | tail -3 || { echo "ПУШ НЕ ПРОШЁЛ"; exit 5; }
 # --- ff основной копии (Z161б) ---
 # 25.12 21:49–27.12: ff молчал (мешали несохранённые правки памяти) — основная копия отстала на 221 коммит, кроны шли со старым кодом.
 # Теперь отказ — строка ❗ в hod и в вывод. Код возврата ПРЕЖНИЙ (0): пуш уже ушёл, а push_ochered.py любой код кроме 0/3/4/7 читает как «push не прошёл» и повторяет.

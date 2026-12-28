@@ -255,6 +255,23 @@ def test_posle_rebase_golova_ne_schitaetsya_sdvigom(repo, tmp_path):
     assert _idti(och, 0, lambda wt, s: True)[0]['status'] == PO.USHLO and sha
 
 
+def test_vetka_test_dostavleno_znachit_v_test(repo, zh, monkeypatch):
+    """Z172-n5 (шаг 7): при REMLAB_VETKA=test «доставлено» — достижимо из origin/test; коммит в origin/main, но не в test, тревогу даёт; main при этом не считается основой."""
+    g(repo, 'checkout', '-q', '-b', 'rab')
+    sha = kommit(repo, 'b.txt', 'b\n', 'Z144: правка')
+    g(repo, 'push', '-q', 'origin', 'HEAD:test')
+    g(repo, 'fetch', '-q', 'origin')
+    monkeypatch.delenv('REMLAB_VETKA', raising=False)
+    assert DS.v_main(str(repo), sha) is False                                   # по умолчанию основа main — сдачи там нет
+    monkeypatch.setenv('REMLAB_VETKA', 'test')
+    assert DS.v_main(str(repo), sha) is True
+    out = pr(zh, repo, [hod_sobytie(sha)])
+    assert not any('готово, но не в main' in m for m in out)                    # в test она есть — тревоги нет
+    monkeypatch.delenv('REMLAB_VETKA')
+    out = pr(zh, repo, [hod_sobytie(sha, z='Z145')])
+    assert any('готово, но не в main' in m and sha[:9] in m for m in out)       # основа main — потерянная
+
+
 def test_v_origin_main_nastoyashchij(repo):
     sha = g(repo, 'rev-parse', 'HEAD')
     assert PO.v_origin_main(str(repo), sha) is True

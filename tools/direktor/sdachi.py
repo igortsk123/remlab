@@ -17,6 +17,9 @@ import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import vetka as _vetka  # noqa: E402  (Z172-n5: целевая ветка — REMLAB_VETKA, по умолчанию main)
 from datetime import datetime, timezone
 
 REPO = '~/igor/remlab'
@@ -130,9 +133,9 @@ class Sdachi:
             return ''
         return ref
 
-    def ne_v_main(self, full, osnova='origin/main'):
+    def ne_v_main(self, full, osnova=None):
         """Сколько коммитов от `full` ещё не в основе (git cherry: «+» — нет ни коммита, ни эквивалента по patch-id). None — git не ответил."""
-        rc, out = self.git(['cherry', osnova, full])
+        rc, out = self.git(['cherry', osnova or _vetka.origin(), full])
         if rc != 0:
             return None
         return sum(1 for ln in out.splitlines() if ln.startswith('+'))
@@ -151,7 +154,7 @@ class Sdachi:
         rc, out = self.git(['for-each-ref', '--format=%(objectname) %(refname:short)', 'refs/heads', 'refs/remotes'])
         for ln in out.splitlines() if rc == 0 else []:
             h, _, n = ln.partition(' ')
-            if n in ('origin/main', 'origin/HEAD', 'origin'):
+            if n in (_vetka.origin(), 'origin/main', 'origin/HEAD', 'origin'):
                 continue
             d = res.setdefault(h, dict(imena=[], wt=[]))
             if n not in d['imena']:
@@ -165,7 +168,7 @@ class Sdachi:
         v_zhurnale = set(zh.chitat()) if zh else set()
         itog = []
         for tip, d in sorted(self.vershiny().items(), key=lambda kv: kv[1]['imena']):
-            rc, n = self.git(['rev-list', '--count', f'origin/main..{tip}'])
+            rc, n = self.git(['rev-list', '--count', f'{_vetka.origin()}..{tip}'])
             if rc != 0 or n == '0':
                 continue
             rc, ct = self.git(['log', '-1', '--format=%ct', tip])
@@ -216,7 +219,7 @@ def main(argv=None, out=None):
         for e in res:
             print(f"{datetime.fromtimestamp(e['ct'], timezone.utc):%m-%d %H:%M} {e['z'] or '—':<7} {e['tip'][:12]} +{e['novyh']:<3} {'закреплён' if e['zakrepleno'] else 'НЕ ЗАКРЕПЛЁН':<13} "
                   f"{','.join(e['imena'])[:40]} {('грязно: ' + ' '.join(os.path.basename(p) for p in e['gryazno'])) if e['gryazno'] else ''} {e['tema'][:60]}", file=out)
-        print(f'не доставлено в origin/main: {len(res)}', file=out)
+        print(f'не доставлено в {_vetka.origin()}: {len(res)}', file=out)
         return 0
     if x.cmd == 'zakrepit':
         nashli = S.razreshit(x.sha)

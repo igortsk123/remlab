@@ -34,6 +34,9 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import vetka as _vetka  # noqa: E402  (Z172-n5: целевая ветка — REMLAB_VETKA, по умолчанию main)
+
 PUT = '~/.local/state/remlab/push-ochered.json'
 PUSH_SH = '~/remlab-logs/push-direktora.sh'
 REPO = '~/igor/remlab'
@@ -141,13 +144,13 @@ def golova(wt, run=subprocess.run):
 
 
 def v_origin_main(wt, sha, run=subprocess.run):
-    """True/False — SHA достижим из origin/main после fetch; None — проверить нельзя (нет SHA/не git/сеть): запись остаётся как есть, а не врёт «ушло» и не бракуется."""
+    """True/False — SHA достижим из целевой ветки (origin/main; REMLAB_VETKA — иная) после fetch; None — проверить нельзя (нет SHA/не git/сеть): запись остаётся как есть, а не врёт «ушло» и не бракуется."""
     if not sha:
         return None
     try:
         if run(['git', '-C', wt, 'fetch', '-q', 'origin'], capture_output=True, text=True, timeout=300).returncode != 0:
             return None
-        return run(['git', '-C', wt, 'merge-base', '--is-ancestor', sha, 'origin/main'], capture_output=True, text=True, timeout=60).returncode == 0
+        return run(['git', '-C', wt, 'merge-base', '--is-ancestor', sha, _vetka.origin()], capture_output=True, text=True, timeout=60).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -257,7 +260,7 @@ def rebase_po_umolchaniyu(wt, run=subprocess.run):
     """→ True — ровно на origin/main; False — конфликт (rebase отменён, копия как была)."""
     if run(['git', '-C', wt, 'fetch', '-q', 'origin'], capture_output=True, text=True, timeout=300).returncode != 0:
         return None
-    if run(['git', '-C', wt, 'rebase', '-q', 'origin/main'], capture_output=True, text=True, timeout=600).returncode == 0:
+    if run(['git', '-C', wt, 'rebase', '-q', _vetka.origin()], capture_output=True, text=True, timeout=600).returncode == 0:
         return True
     run(['git', '-C', wt, 'rebase', '--abort'], capture_output=True, text=True, timeout=60)
     return False
@@ -349,6 +352,11 @@ def trebuet_ruki(och):
 
 
 def main(argv=None):
+    try:                                                      # Z172-n5: недопустимая REMLAB_VETKA — отказ сразу, а не пуш «не туда»
+        _vetka.vetka()
+    except ValueError as e:
+        print(f"❗ {e}", file=sys.stderr)
+        return 2
     a = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = a.add_subparsers(dest='cmd', required=True)
     d = sub.add_parser('dobavit'); d.add_argument('--chinka', action='store_true'); d.add_argument('wt', nargs='+')
