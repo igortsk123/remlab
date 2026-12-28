@@ -3,7 +3,7 @@ tier: 1
 topic: photo-render
 scope: Фото по кнопке — рендер
 tier2: "../domain/viz-fidelity-playbook.md"
-updated: 2026-12-16
+updated: 2026-12-28
 importance: high
 source: manual
 status: working
@@ -29,3 +29,5 @@ HDRI + портал, sheen, плетение, 28 мм `--lens-fit`, экспоз
 **Какое фото в окне (ADR-0434):** только снимок текущего состава — `tools/scout/flat215-demo/index.html:realPubPick` +
 `tools/scout/rules/demo-photo-pick.json`. Ключ кадра по комнате — `tools/scout/render_input.py`.
 **Сторож кадров:** `tools/scout/cycles_probe/frame_qa.py` (выкл `RENDER_QA_GATE=0`).
+
+**Фото комнат после расстановки на /try (Z87, 28.12):** `Conveyor._foto_posle_fona` → `Worker.tour_foto` → `etazhi/render_foto.zakaz_kadrov` → SPOOL → Salad 4090. Предмет без товара (`kit: box`) — «нет модели», комната считается; подменённая камера — кадр не заказывается, комнате текст; цена кадра ≈ 0,006 долл., сессия машины ≈ 0,12 долл. Ворота, числа, причины — tier2 § «Фото комнат после расстановки на /try».
