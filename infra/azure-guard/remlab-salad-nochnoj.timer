@@ -1,0 +1,11 @@
+# Z163-n1 · раз в 10 минут (см. remlab-salad-nochnoj.service); Persistent — после перезагрузки догоняет
+[Unit]
+Description=remlab: счётчик и ворота Salad/Clore, каждые 10 минут (Z163-n1)
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=10min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

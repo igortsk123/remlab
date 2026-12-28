@@ -1,0 +1,14 @@
+# Z163-n1 · ночной счётчик и ворота Salad (tools/scout/salad/salad_nochnoj.py): раз в 10 минут, только ЧТЕНИЕ API Salad и Clore, ничего не гасит.
+# Пользовательская служба pakar (как remlab-dannye-bota). Код — замороженная копия коммита (путь ниже), ключи — из scout-scenes (в вывод не попадают).
+# Результат: ~/scout-scenes/salad-schetchik/salad-clore.json (его копирует remlab-dannye-bota в /var/lib/remlab-dannye для бота расходов); ❗ — строкой в ХОД директору.
+[Unit]
+Description=remlab: счётчик и ворота Salad/Clore, каждые 10 минут (Z163-n1)
+
+[Service]
+Type=oneshot
+UMask=0077
+EnvironmentFile=/home/pakar/scout-scenes/salad.env
+EnvironmentFile=/home/pakar/scout-scenes/clore.env
+ExecStart=/usr/bin/python3 -I -B /home/pakar/remlab-wt/c3-z163-run/tools/scout/salad/salad_nochnoj.py
+TimeoutStartSec=120s
+Nice=10
