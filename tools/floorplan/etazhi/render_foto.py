@@ -137,7 +137,7 @@ def kamery_otkaz(prep: dict, found: list) -> tuple:
         kind = mine[0].get('kind') or 'view'
         ru, en = KAMERA_TEKST.get(kind, KAMERA_TEKST['view'])
         room = str(v.get('room_id') or 'living')
-        e = net.setdefault(room, {'variants': [], 'cams': [], 'why': [], 'ru': '', 'en': ''})
+        e = net.setdefault(room, {'variants': [], 'cams': [], 'why': [], 'code': 'camera_' + (kind if kind in KAMERA_TEKST else 'view'), 'ru': '', 'en': ''})
         e['variants'].append(v['id'])
         e['cams'] += [f['name'] for f in mine]
         e['why'] += [f['why'] for f in mine]
@@ -158,6 +158,24 @@ def kamery_status_zapisat(jid: str, net: dict, rt, log=print, status_dir: str | 
             json.dump({'ts': int(time.time()), 'rooms': net}, f, ensure_ascii=False)
     except OSError as e:
         log(f'{jid}: статус «камера» не записан ({e!r})')
+
+
+def komnaty_status(prep: dict, net: dict) -> dict:
+    """Z87-n3 шаг 4: что решено по комнатам тура — {комната: {'variants': [заказаны], 'refused': {'variants','code','ru','en'}}} (`render_tour.status_write`, страница: «готово N из M» и причина).
+    Заказаны — варианты с предметами и парой C1/C2 (после отказа по камере); `net` — комнаты/варианты, снятые по камере (`kamery_otkaz`)."""
+    rooms: dict = {}
+    for v in prep.get('variants') or []:
+        if v.get('items') and v.get('cams'):
+            rooms.setdefault(str(v.get('room_id') or 'living'), {'variants': []})['variants'].append(v['id'])
+    for room, e in (net or {}).items():
+        rooms.setdefault(room, {'variants': []})['refused'] = {k: e.get(k) for k in ('variants', 'code', 'ru', 'en')}
+    return rooms
+
+
+def status_komnat_zapisat(jid: str, prep: dict, net: dict, rt, log=print) -> None:
+    f = getattr(rt, 'status_write', None)
+    if callable(f):
+        f(jid, komnaty_status(prep, net), log=log)
 
 
 def frames_of(data: dict, name: str, log=print) -> tuple:
@@ -251,11 +269,15 @@ def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, l
     if not have:
         return 0
     prep, bez = dopisat_rakursy(prep, log)                 # до включения машины: без пары снимок не принят — машину не греем зря
+    net: dict = {}
+    wrote = False
     found = storozh_kamer(prep, log)                       # Z87 (23.12): рендер подменит камеру — кадр не оттуда, где окно 3D; ❗ строкой в журнал
     if found and str(r.get('kamery_podmena', 'ne_pokazyvat')) == 'ne_pokazyvat':      # директор 28.12: подменённую камеру не показываем (`kak_est` — прежнее: заказ идёт)
         prep, net = kamery_otkaz(prep, found)
         kamery_status_zapisat(jid, net, rt, log, status_dir)
         have = photo_ok_po_predmetam(prep)                 # комнаты, где остались варианты с предметами
+        status_komnat_zapisat(jid, prep, net, rt, log)     # шаг 4: страница скажет «готово N из M» и причину (в т.ч. когда заказывать нечего)
+        wrote = True
         log(f'{jid}: ❗ фото не заказано по камере (рендер подменил бы): ' + '; '.join(f'{k}: {v["variants"]} {v["cams"]}' for k, v in net.items()))
         if not have:
             log(f'{jid}: автофото не заказано: камера в каждой комнате не там, где окно 3D (сторож камер) — вместо кадров статус людям')
@@ -263,6 +285,8 @@ def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, l
     if bez and not any(v.get('items') and v.get('cams') for v in prep.get('variants') or []):      # ни у одного — заказывать нечего; у части — остальные снимок отсеет сам, строкой
         log(f'{jid}: автофото не заказано: нет ракурсов у {bez} вариантов с предметами (снимок кадра без пары C1/C2 не принимается)')
         return 0
+    if not wrote:
+        status_komnat_zapisat(jid, prep, net, rt, log)
     rt.begin(jid, python, log)
     if not rt.publish(jid, json.dumps(prep, ensure_ascii=False).encode('utf-8'), 'etazhi', log):
         return 0

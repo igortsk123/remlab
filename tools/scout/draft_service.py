@@ -173,6 +173,7 @@ _REG_LOCK = threading.Lock()
 #   GET  /job?id=  или  /render/cycles/job?id=                                   → ход (`kind: "render"`): queued/running/done/error, в done — frames[{camera,url,id,w,h}]
 #   GET  /render/cycles/frame/<ключ>/<C1|C2>.jpg                               → кадр (неизменяемый: ключ = содержимое + версии)
 #   GET  /render/cycles/stats                                                  → очередь, p50/p95, пределы, исполнитель
+#   GET  /render/cycles/tour-status?trial=<номер>  (только с внутренним ключом)  → «готово N из M» по комнатам тура, причины отказа, предметы без модели (Z87-n3 шаг 4)
 #   «Улучшить» — обычный заказ нейросети (`/render`, тур — `/api/trial/<id>/photo`) с `render_key` из `done`: сервис берёт состояние
 #   и кадры из рендера, а не из слов страницы (`_apply_render_order`); не совпало — отказ, тихого перехода на другой вход нет.
 _CY: dict = {}
@@ -759,6 +760,21 @@ class H(BaseHTTPRequestHandler):
             except OSError:
                 return self._send(404, {'error': 'кадр не найден', 'code': 'not_found'})
             return self._send_raw(200, 'image/jpeg', data, {'Cache-Control': 'public, max-age=31536000, immutable'})
+        if path == '/render/cycles/tour-status':
+            if not _internal_ok(self.headers.get('x-internal-token')):
+                return self._send(403, {'error': 'нет доступа', 'code': 'forbidden'})
+            jid = (parse_qs(urlparse(self.path).query).get('trial') or [''])[0]
+            if not re.match(r'^[A-Za-z0-9_-]{22}$', jid):
+                return self._send(400, {'error': 'нет номера тура', 'code': 'bad_trial'})
+            if _proxy_url():
+                return self._cy_proxy('GET', '/tour-status?trial=' + jid)
+            try:
+                import render_tour as RT
+                tw = getattr(_cy()['q'], 'tourwarm', None)
+                return self._send(200, tw.status_of(jid) if tw else RT.status_public(RT.status_read(jid)))
+            except Exception as e:  # noqa: BLE001
+                print(f'статус комнат тура не прочитан ({str(e)[:100]})', flush=True)
+                return self._send(200, {'total': 0, 'ready': 0, 'rooms': []})
         if path == '/render/cycles/stats':
             if _proxy_url():
                 return self._cy_proxy('GET', '/stats')

@@ -167,6 +167,18 @@ function podskazkaSnimka() {                               // подсказка
 // оболочка пишет это словами вместо пустоты и «предметов нет»; пропадает само, когда данные пришли (страница тура шлёт состав заново)
 const mebelStavitsya = r => !!r && !!r.mebel_zhdem && !items(r).length;
 const zhdemChto = () => (!D ? '' : mebelStavitsya(room()) ? 'mebelstavim' : K && K.foto_zhdem ? 'fotogotovitsya' : '');
+// Z87-n3 шаг 4: статус комнат тура от сервера (`foto_status`: total, ready, rooms[{room, state: ready|waiting|refused, ru, en, no_model}]) — строка хода на «Интерьере»:
+// «Фото готовится… Готово 1 из 3», причина, почему фото комнаты нет, и предметы без модели (на фото их нет). Нет статуса или комнаты в нём — null (строка как раньше).
+function fotoStatusTekst() {
+  const st = K && K.foto_status, r = D && room(), x = st && Array.isArray(st.rooms) && r && st.rooms.find(y => y && y.room === r.id);
+  if (!x) return null;
+  const names = Array.isArray(x.no_model) ? x.no_model.slice(0, 8).map(String) : [];
+  const nm = names.length ? ' ' + t('bezmodeli') + ' ' + names.join(', ') + '.' : '';
+  const cnt = t('fotoNizM').replace('{n}', +st.ready || 0).replace('{m}', +st.total || 0);
+  if (x.state === 'refused') return {st: 'oshibka', text: (S.lang === 'en' ? x.en : x.ru) || t('nofoto')};
+  if (x.state === 'waiting') return {st: 'hod', text: t('fotogotovitsya') + ' ' + cnt + nm};
+  return nm ? {st: 'hod', text: cnt + nm} : null;
+}
 // Z87 (25.12, живая проба): заказ фото ведёт страница 3D, а в оболочке на «Интерьере» её окно скрыто — отказ («Расстановка не принята», «Снимок сейчас сделать не получается») человек не видел,
 // кнопка просто пропадала. Страница шлёт `foto-beda` с текстом отказа (пусто — новый заказ, отказ снят); пишем его в строку хода на «Интерьере» этой комнаты, 📷 рядом — повторить.
 let fotoBeda = null;
@@ -205,8 +217,10 @@ function snimokUi1() {
     podskazkaSnimka();
     const zhdem = zhdemChto();
     const beda = zhdem ? '' : fotoBedaTekst();
-    $('snimok').hidden = (!zhdem && !beda) || S.tab === 'plan';
-    if (zhdem) { $('snimok').textContent = t(zhdem); $('snimok').dataset.st = 'hod'; }
+    const fs = zhdem === 'mebelstavim' ? null : fotoStatusTekst();      // «ставим мебель» важнее; иначе статус комнаты (шаг 4) — вместо общего «Фото готовится…»
+    $('snimok').hidden = (!zhdem && !beda && !fs) || S.tab === 'plan';
+    if (fs && !beda) { $('snimok').textContent = fs.text; $('snimok').dataset.st = fs.st; }
+    else if (zhdem) { $('snimok').textContent = t(zhdem); $('snimok').dataset.st = 'hod'; }
     else if (beda) { $('snimok').textContent = beda; $('snimok').dataset.st = 'oshibka'; }
     return;
   }

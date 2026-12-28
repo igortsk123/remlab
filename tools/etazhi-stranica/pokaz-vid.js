@@ -1105,7 +1105,7 @@
         foto_mozhno: typeof trPhotoOk === 'function' && trPhotoOk(r.id)};   // то же правило, что у страницы 3D (`photo_ok`): размерам не верим — кнопки «Сделать фото» нет
     });
     if (!komnaty.length) komnaty = vs.map(function (v) { var id = roomIdOf(v); return {id: id, title_ru: v.title || id, title_en: v.title || id, area_m2: 0, predmety: predmetyIz(v, false)}; });
-    return {komnaty: komnaty, foto_zhdem: typeof FZ === 'object' && FZ.n > 0, bez_magazinov_en: !!(typeof MASK === 'function' && MASK()), vidy: {foto: fotoKomnat(vs, komnaty)}, rieltor: null, kvartira: {
+    return {komnaty: komnaty, foto_zhdem: typeof FZ === 'object' && FZ.n > 0, foto_status: typeof FOTO_ST === 'object' && FOTO_ST ? FOTO_ST : null, bez_magazinov_en: !!(typeof MASK === 'function' && MASK()), vidy: {foto: fotoKomnat(vs, komnaty)}, rieltor: null, kvartira: {
       komnat: komnaty.filter(function (k) { return k.kind === 'living' || k.kind === 'bedroom'; }).length,
       area_m2: komnaty.reduce(function (a, k) { return a + k.area_m2; }, 0)}};
   }

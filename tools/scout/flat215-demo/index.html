@@ -10938,6 +10938,13 @@ async function loadServerShots(){
 // Z30 Ф7 «ЧТО ЕЩЁ ГРУЗИТСЯ»: сервер отдаёт вместе с готовыми фото число автофото, которые ещё делаются (`/photos` → `pending`). Оболочка (`pokaz-vid.js:dannye`)
 // пишет «Фото готовится…», пока `FZ.n>0`; страница спрашивает снова раз в 15 с (только на виду, не дольше 25 мин) — готовые подтянет тот же `loadShots`
 const FZ={n:0, t:0, t0:0};
+// Z87-n3 шаг 4: «готово N из M», причина «фото нет» и предметы без модели — `/photos` → `status` (сервер тура берёт у сервиса кадров, `lib/trial/foto-status.ts`); оболочка читает из `dannye()` (`foto_status`)
+let FOTO_ST=null;
+function fotoStatusSeen(st){
+  const ok=st&&typeof st==='object'&&Array.isArray(st.rooms)&&st.rooms.length;
+  FOTO_ST=ok?st:null;
+  return ok?st.rooms.filter(r=>r&&r.state==='waiting').length:0;
+}
 function fotoZhdemSeen(n){
   FZ.n=+n>0?Math.min(99,Math.floor(+n)):0; clearTimeout(FZ.t);
   if(FZ.n>0){ if(!FZ.t0)FZ.t0=Date.now(); FZ.t=setTimeout(fotoZhdemPoll,15000); } else FZ.t0=0;
@@ -10952,7 +10959,8 @@ async function loadTourShots(){
     const k=trKey(), r=await fetch('/api/trial/'+trJobId()+'/photos'+(k?'?k='+k:''),{cache:'no-store'});
     if(!r.ok)return [];
     const j=await r.json(); SHOTS_LOADED=Array.isArray(j&&j.shots);
-    fotoZhdemSeen(j&&j.pending);
+    const zhdutSt=fotoStatusSeen(j&&j.status);
+    fotoZhdemSeen(Math.max(+(j&&j.pending)||0, zhdutSt));
     return srvShotsOf(SHOTS_LOADED?j.shots:[]);
   }catch(e){ return []; }
 }

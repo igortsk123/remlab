@@ -395,3 +395,97 @@ def test_z87n3_tesnaya_vannaya_ne_podmena_kadr_zakazyvaetsya(tmp_path):
     assert not any('❗' in x for x in lines) and sum('тесно' in x for x in lines) == 2, lines
     prep, net = RF.kamery_otkaz(data, found)
     assert net == {} and [v['id'] for v in prep['variants']] == ['b1']
+
+
+# ——— Z87-n3 шаг 4: статус комнат тура для страницы («готово N из M», причина, предметы без модели)
+
+sys.path.insert(0, str(ROOT / 'tools' / 'scout'))
+import render_tour as RTR  # noqa: E402
+
+
+class _RTS(_RTK):
+    """Подставной `render_tour` со статусом комнат: что воркер записал для страницы."""
+    def __init__(self):
+        super().__init__()
+        self.status = None
+
+    def status_write(self, jid, rooms, spool=None, log=print):
+        self.status = (jid, rooms)
+        return True
+
+
+def test_z87n3_status_komnat_otkaz_zapisan_s_kodom_i_tekstom(tmp_path):
+    rt = _RTS()
+    n = RF.zakaz_kadrov('K' * 22, _s_kameroj(tesno=True), rt, 'py', RULES, log=lambda *a: None, status_dir=str(tmp_path))
+    assert n == 0 and rt.calls == []
+    jid, rooms = rt.status
+    assert jid == 'K' * 22 and list(rooms) == ['living']
+    r = rooms['living']
+    assert r['variants'] == [] and r['refused']['variants'] == ['opus-living']
+    assert re.match(r'^[a-z_]{1,40}$', r['refused']['code']) and r['refused']['code'] == 'camera_near_furniture'
+    assert r['refused']['ru'].startswith('Фото этой комнаты пока нет') and r['refused']['en'].startswith('No photo of this room yet')
+
+
+def test_z87n3_status_komnat_vse_zakazano_i_chast_otkazov(tmp_path):
+    ok = _RTS()
+    assert RF.zakaz_kadrov('K' * 22, _s_kameroj(tesno=False), ok, 'py', RULES, log=lambda *a: None, status_dir=str(tmp_path)) == 1
+    assert ok.status[1] == {'living': {'variants': ['opus-living']}}, 'ничего не снято — комната заказана, причин нет'
+    d = _s_kameroj(tesno=True)
+    cela = {**_s_kameroj(tesno=False)['variants'][0], 'id': 'opus-bedroom-1', 'room_id': 'bedroom-1'}
+    d['variants'].append(cela)
+    d['apartment_rooms'].append({'id': 'bedroom-1'})
+    d['rooms_geo'] = {'living': {'w': 400, 'd': 300}, 'bedroom-1': {'w': 400, 'd': 300}}
+    mix = _RTS()
+    assert RF.zakaz_kadrov('K' * 22, d, mix, 'py', RULES, log=lambda *a: None, status_dir=str(tmp_path)) == 1
+    rooms = mix.status[1]
+    assert rooms['bedroom-1'] == {'variants': ['opus-bedroom-1']} and rooms['living']['variants'] == [] and rooms['living']['refused']['code'].startswith('camera_')
+
+
+def test_z87n3_status_publichnyj_gotovo_n_iz_m_prichina_imena_bez_modeli(tmp_path):
+    jid = 'S' * 22
+    rooms = {
+        'living': {'variants': ['v1', 'v2']},
+        'kitchen': {'variants': ['v3']},
+        'bath': {'variants': [], 'refused': {'variants': ['v4'], 'code': 'camera_view', 'ru': 'нет фото', 'en': 'no photo'}},
+    }
+    assert RTR.status_write(jid, rooms, str(tmp_path)) and RTR.status_write('плохой номер', rooms, str(tmp_path)) is False
+    st = RTR.status_read(jid, str(tmp_path))
+    assert st and set(st['rooms']) == {'living', 'kitchen', 'bath'} and RTR.status_read('x' * 22, str(tmp_path)) is None
+    pub = RTR.status_public(st, {'v1': True, 'v3': False}, {'v1': ['Торшер', 'Торшер'], 'v2': ['Ковёр']})
+    by = {x['room']: x for x in pub['rooms']}
+    assert (pub['total'], pub['ready']) == (3, 1)
+    assert by['living']['state'] == 'ready' and by['living']['no_model'] == ['Торшер', 'Ковёр'], 'имена без повторов'
+    assert by['kitchen']['state'] == 'waiting' and by['bath']['state'] == 'refused'
+    assert by['bath']['code'] == 'camera_view' and by['bath']['ru'] == 'нет фото' and by['bath']['en'] == 'no photo'
+    assert RTR.status_public(None) == {'total': 0, 'ready': 0, 'rooms': []}
+    bad = RTR.status_public({'rooms': {'r': {'variants': [], 'refused': {'code': 'Плохой Код!', 'ru': 'x', 'en': 'y'}}}})
+    assert bad['rooms'][0]['code'] == 'camera_view', 'код вне ^[a-z_]{1,40}$ заменяется'
+    many = RTR.status_public({'rooms': {'r': {'variants': ['a']}}}, {'a': True}, {'a': [f'n{i}' for i in range(20)]})
+    assert len(many['rooms'][0]['no_model']) == RTR.NO_MODEL_MAX
+
+
+def test_z87n3_status_warmer_gotovo_po_kesh_i_net_zapisi(tmp_path):
+    class Store:
+        def cached(self, key):
+            return {'no_model': ['Торшер']} if key == 'k1' else ({} if key == 'k2' else None)
+
+    class Q:
+        store = Store()
+
+    w = RTR.TourWarmer(Q(), None, {}, None, None, spool=str(tmp_path), log=lambda *a: None)
+    jid = 'W' * 22
+    assert w.status_of(jid) == {'total': 0, 'ready': 0, 'rooms': []}, 'воркер ничего не записал — пусто, страница как раньше'
+    RTR.status_write(jid, {'a': {'variants': ['va']}, 'b': {'variants': ['vb']}, 'c': {'variants': ['vc']}}, str(tmp_path))
+    w.keys[jid] = {'va': 'k1', 'vb': 'k2', 'vc': 'k3'}
+    out = {x['room']: x for x in w.status_of(jid)['rooms']}
+    assert out['a']['state'] == 'ready' and out['a']['no_model'] == ['Торшер'] and out['b']['state'] == 'ready' and out['c']['state'] == 'waiting'
+    assert (w.status_of(jid)['total'], w.status_of(jid)['ready']) == (3, 2)
+
+
+def test_z87n3_status_ruchka_servisa_tolko_s_vnutrennim_klyuchom():
+    src = (ROOT / 'tools' / 'scout' / 'draft_service.py').read_text(encoding='utf-8')
+    i = src.index("if path == '/render/cycles/tour-status':")
+    body = src[i:src.index("if path == '/render/cycles/stats':", i)]
+    assert '_internal_ok(self.headers.get(' in body and body.index('_internal_ok') < body.index('tour-status?trial='), 'сперва ключ, потом чтение'
+    assert "_cy_proxy('GET', '/tour-status?trial=' + jid)" in body, 'прод передаёт DEV, как остальные ручки рендера'
+    assert '^[A-Za-z0-9_-]{22}$' in body

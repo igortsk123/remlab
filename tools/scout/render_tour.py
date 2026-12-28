@@ -134,6 +134,69 @@ def publish(jid: str, data: bytes, tag: str, log=print, spool: str = SPOOL, rule
         return False
 
 
+STATUS_SUFFIX = '.foto-status.json'
+
+
+def status_path(jid: str, spool: str = SPOOL) -> str:
+    return os.path.join(spool, f'{jid}{STATUS_SUFFIX}')
+
+
+def status_write(jid: str, rooms: dict, spool: str = SPOOL, log=print) -> bool:
+    """Z87-n3 шаг 4: что воркер решил по комнатам тура — {комната: {'variants': [...заказаны...], 'refused': {'variants','code','ru','en'} | нет}}. Лежит рядом с заказом (общая
+    файловая система воркера и сервиса кадров — оба на DEV), страница читает через `GET /render/cycles/tour-status`. Не бросает."""
+    try:
+        if not TOKEN_RE.match(str(jid)):
+            return False
+        os.makedirs(spool, exist_ok=True)
+        _atomic(status_path(jid, spool), json.dumps({'jid': jid, 'ts': round(time.time()), 'rooms': rooms}, ensure_ascii=False).encode('utf-8'))
+        return True
+    except OSError as e:
+        log(f'тур {jid}: статус комнат не записан ({e!r})')
+        return False
+
+
+def status_read(jid: str, spool: str = SPOOL) -> dict | None:
+    if not TOKEN_RE.match(str(jid or '')):
+        return None
+    try:
+        d = json.load(open(status_path(jid, spool), encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and isinstance(d.get('rooms'), dict) else None
+
+
+NO_MODEL_MAX = 8      # сколько имён предметов без модели показываем на комнату
+CODE_RE = re.compile(r'^[a-z_]{1,40}$')
+
+
+def status_public(st: dict | None, ready: dict | None = None, no_model: dict | None = None) -> dict:
+    """Ответ страницы: {'total': комнат с фото или причиной, 'ready': комнат с готовым кадром, 'rooms': [{'room','state','code','ru','en','no_model'}]}.
+    state: ready — есть готовый кадр; waiting — заказан, ещё делается; refused — не заказан (камера), причина в code/ru/en. Нет статуса — пусто (страница как раньше).
+    `ready` — {вариант: готов ли кадр}; `no_model` — {вариант: [имена предметов без модели]}."""
+    if not st:
+        return {'total': 0, 'ready': 0, 'rooms': []}
+    ready, no_model = ready or {}, no_model or {}
+    out = []
+    for room, e in sorted((st.get('rooms') or {}).items()):
+        if not isinstance(e, dict):
+            continue
+        ordered = [str(v) for v in e.get('variants') or []]
+        ref = e.get('refused') if isinstance(e.get('refused'), dict) else None
+        names = []
+        for v in ordered:
+            for n in no_model.get(v) or []:
+                if str(n) not in names:
+                    names.append(str(n)[:60])
+        item = {'room': str(room)[:40], 'state': 'refused', 'code': '', 'ru': '', 'en': '', 'no_model': names[:NO_MODEL_MAX]}
+        if ordered:
+            item['state'] = 'ready' if any(ready.get(v) for v in ordered) else 'waiting'
+        if ref and (not ordered or item['state'] != 'ready'):
+            code = str(ref.get('code') or '')
+            item.update(code=code if CODE_RE.match(code) else 'camera_view', ru=str(ref.get('ru') or '')[:240], en=str(ref.get('en') or '')[:240])
+        out.append(item)
+    return {'total': len(out), 'ready': sum(1 for x in out if x['state'] == 'ready'), 'rooms': out}
+
+
 def finish(jid: str, spool: str = SPOOL) -> None:
     """КРЮЧОК ③ — воркер закончил с заданием: метка «тур идёт» снимается (после неё поток вправе выключить машину, когда очередь пуста)."""
     try:
@@ -209,6 +272,7 @@ class TourWarmer:
         self.rules_fn = rules_fn or (lambda: tour_rules(self.m.rules()))
         self.stop = False
         self.status: dict = {}                 # jid → последний итог постановки (для журнала и статуса)
+        self.keys: dict = {}                   # jid → {вариант: ключ кадра} последней постановки (для «готово N из M», шаг 4)
 
     # ——— постановка
     def ingest(self, jid: str, bundle_path: str, ttl_s: float, limit: int) -> dict:
@@ -230,6 +294,7 @@ class TourWarmer:
             res['state'] = 'cap'
             self.log(f'тур {jid}: потолок дня на машине исчерпан — {len(snaps)} фото не ставлю (страница покажет 3D и «Сделать фото»)')
             return res
+        keys = self.keys[jid] = {}
         for label, snap in snaps:
             try:
                 key = RX.frame_key_of(snap, self.versions)
@@ -237,6 +302,7 @@ class TourWarmer:
                 res['skipped'] += 1
                 self.log(f'тур {label}: ключ кадра не получен ({e.code}) — не ставлю')
                 continue
+            keys[label.split('/')[-1]] = key
             if self.q.store.cached(key) is not None:
                 res['have'] += 1
                 continue
@@ -251,6 +317,20 @@ class TourWarmer:
                 self.log(f'тур {label}: не поставлена — {e!r}')
         self.log(f'тур {jid}: фото в заготовки — вариантов {res["variants"]}, уже готово/в очереди {res["have"]}, поставлено {res["queued"]}, пропущено {res["skipped"]}')
         return res
+
+    def status_of(self, jid: str) -> dict:
+        """«Готово N из M» для страницы (шаг 4): статус комнат воркера + что из кадров уже лежит в кэше (и имена предметов без модели из меты кадра). Нет статуса — пусто."""
+        st = status_read(jid, self.spool)
+        ready, no_model = {}, {}
+        for vid, key in (self.keys.get(jid) or {}).items():
+            try:
+                meta = self.q.store.cached(key)
+            except Exception:  # noqa: BLE001
+                meta = None
+            ready[vid] = meta is not None
+            if meta and meta.get('no_model'):
+                no_model[vid] = [str(x) for x in meta['no_model']]
+        return status_public(st, ready, no_model)
 
     def cap_reached(self) -> bool:
         try:
