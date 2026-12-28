@@ -3213,7 +3213,9 @@ def vne_telegram(mir):
 def test_smena_porogov_kazhdyj_klyuch_podpisan_i_v_koridore():
     """Подписи — на каждый порог, который бот может менять: имена из файла порогов, внутри коридора контроллера; остальное — правкой файла."""
     vse = set(PG.KORIDOR) | {f'{k}.{kk}' for k in PG.KORIDOR_VLOZH for kk in PG.PO_UMOLCHANIYU[k]}
-    assert set(B.PODPISI_POROGOV) == vse - PG.NE_ISPOLNYAETSYA                      # без порогов, которых никто не исполняет
+    chisla = {k for k in B.PODPISI_POROGOV if not k.startswith(B.SERVIS_PREFIKS)}
+    assert chisla == vse - PG.NE_ISPOLNYAETSYA                                      # без порогов, которых никто не исполняет
+    assert set(B.PODPISI_POROGOV) - chisla == {B.SERVIS_PREFIKS + k for k in PG.SERVISY_IMENA}   # Z182: плюс переключатели сервисов — ровно все из porogi.SERVISY_IMENA
     assert 'preduprezhdeniya' not in B.PODPISI_POROGOV and all(k in B.PODPISI_POROGOV for k in B.KNOPKI_POROGOV)
     assert set(B.KNOPKI_POROGOV_TEKST) == set(B.KNOPKI_POROGOV)
     for imya in vse:

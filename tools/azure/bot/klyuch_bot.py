@@ -1051,6 +1051,15 @@ PODPISI_POROGOV = {
     'ci_ca_maks.vcpu': ('Задача сборки: ядер не больше', 'шт.'), 'ci_ca_maks.gib': ('Задача сборки: памяти не больше', 'ГиБ'),
     'spot_maks.Standard_NC24ads_A100_v4': ('Цена A100 Spot не выше', 'долл./ч'),
 }
+# Z182 «⛔ Остановить сервис»: переключатель сервиса — `servisy_vkl.<имя>` в файле порогов (true/false). Идёт тем же путём, что число порога: «было → станет» →
+# «✅ Подтвердить» (2 минуты, один раз) → запись; остановить — сразу, включить обратно — через 15 минут (ослабление). Имена — `porogi.SERVISY_IMENA`.
+SERVIS_PREFIKS = 'servisy_vkl.'
+SV_CB = 'sv:'   # кнопка сервиса на экране «Остановить сервис»
+NAZVANIYA_PEREKLYUCHATELEJ = {'gpu': 'Видеокарты', 'cpu': 'Обычные машины', 'gpt': 'GPT', 'ci': 'Сборки', 'docint': 'Разбор документов', 'blob': 'Хранилище Blob',
+                              'kopii': 'Копии', 'acr': 'Реестр образов', 'ochered': 'Очереди', 'monitor': 'Мониторинг', 'sejf': 'Сейф ключей',
+                              'funkcii': 'Функции', 'postgres': 'База Postgres'}
+for _k, _n in NAZVANIYA_PEREKLYUCHATELEJ.items():
+    PODPISI_POROGOV[SERVIS_PREFIKS + _k] = (f'Сервис «{_n}»', '')
 # кнопки экрана «Пороги денег» (схема d1 § 5: по одной на порог, с текущим числом); прочие пороги — по имени через /set (тот же коридор и то же подтверждение)
 KNOPKI_POROGOV = ['mesyac', 'sutki_myagko', 'sutki_zhestko', 'chas', 'gpt_sutki', 'parallel.gpu']
 KNOPKI_POROGOV_TEKST = {'mesyac': 'Месяц', 'sutki_myagko': 'Сутки', 'sutki_zhestko': 'Сутки, всё стоп', 'chas': 'Час', 'gpt_sutki': 'GPT за сутки',
@@ -1085,6 +1094,8 @@ def oslablyaet(imya: str, bylo, stalo) -> bool:
 
 
 def poluchit_porog(p: dict, imya: str):
+    if imya.startswith(SERVIS_PREFIKS):            # нет ключа `servisy_vkl` или сервиса в нём — сервис включён (как у контроллера и сторожа)
+        return P.servis_vklyuchen(p, imya[len(SERVIS_PREFIKS):])
     uzel = p
     for chast in imya.split('.'):
         uzel = uzel[chast]
@@ -1095,7 +1106,7 @@ def postavit_porog(p: dict, imya: str, znachenie) -> None:
     chasti = imya.split('.')
     uzel = p
     for chast in chasti[:-1]:
-        uzel = uzel[chast]
+        uzel = uzel.setdefault(chast, {}) if imya.startswith(SERVIS_PREFIKS) else uzel[chast]
     uzel[chasti[-1]] = znachenie
 
 
@@ -1168,6 +1179,8 @@ def razobrat_kredit(tekst: str, segodnya):
 
 
 def pokazat_chislo(x) -> str:
+    if isinstance(x, bool):                        # переключатель сервиса (Z182)
+        return 'включён' if x else 'остановлен'
     return str(int(x)) if isinstance(x, float) and x == int(x) else str(x)
 
 
@@ -1506,9 +1519,63 @@ class Bot:
             self.pravit(cq, t, mk)
 
     def ekran_ostanovki(self) -> tuple[str, dict]:
-        t = ('⛔ Остановить сервис\nВыберите, что остановить. Каждая остановка — с подтверждением, данные и диски не удаляются.\n'
-             'Остановка отдельного сервиса скоро появится здесь; сейчас работает «Остановить всё».')
-        return t, {'inline_keyboard': [[{'text': '🛑 ' + KNOPKA_STOP, 'callback_data': 'stop'}], [{'text': '🏠 Меню', 'callback_data': 'menu'}]]}
+        """«⛔ Остановить сервис»: кнопка на каждый сервис (⛔ — остановить, ▶️ — включить обратно) и красная «Остановить ВСЁ» (прежнее подтверждение)."""
+        menyu = {'text': '🏠 Меню', 'callback_data': 'menu'}
+        vse = {'text': '🔴 Остановить ВСЁ', 'callback_data': 'stop'}
+        p, prichina = self._tekushchie_porogi()
+        if not p:
+            return (f'⛔ <b>Остановить сервис</b>\n❗ Файл порогов не прочитал: {SE.e(prichina)}. Остановить отдельный сервис не смогу — скажите директору. '
+                    'Кнопка «Остановить ВСЁ» работает отдельно.'), {'inline_keyboard': [[vse], [menyu]]}
+        stoyat = [k for k in NAZVANIYA_PEREKLYUCHATELEJ if not P.servis_vklyuchen(p, k)]
+        puls, _svezho = self._puls_svezhij()
+        rezhim = (puls or {}).get('rezhim')
+        stroki = ['⛔ <b>Остановить сервис</b>',
+                  'Нажмите сервис — спрошу подтверждение. Данные и диски не удаляются. Сколько сервис стоит — в «📊 Статистике».',
+                  ('Остановлены сейчас: ' + ', '.join(NAZVANIYA_PEREKLYUCHATELEJ[k] for k in stoyat) + ' (▶️ — включить обратно, вступит через 15 минут).') if stoyat
+                  else 'Остановленных сервисов нет.']
+        if rezhim == 'chitat':
+            stroki.append('⚠️ Сторож сейчас только читает: остановка закрывает НОВЫЕ заказы сервиса у контроллера, а то, что уже работает, сторож пока не выключает.')
+        elif rezhim is None:
+            stroki.append('⚠️ Режим сторожа не вижу — не знаю, выключит ли он то, что уже работает.')
+        z = self._ozhidayushchaya()
+        if z and str(z.get('imya', '')).startswith(SERVIS_PREFIKS):
+            stroki.append(f'⏳ Ждёт 15 минут: {SE.e(PODPISI_POROGOV[z["imya"]][0])} → {pokazat_chislo(z["stalo"])}, вступит в {self._hhmm(z["kogda"])}')
+        ryady, ryad = [], []
+        for k, n in NAZVANIYA_PEREKLYUCHATELEJ.items():
+            ryad.append({'text': (f'▶️ {n}' if k in stoyat else f'⛔ {n}'), 'callback_data': SV_CB + k})
+            if len(ryad) == 2:
+                ryady.append(ryad)
+                ryad = []
+        if ryad:
+            ryady.append(ryad)
+        ryady.append([vse])
+        ryady.append([menyu])
+        return '\n'.join(stroki), {'inline_keyboard': ryady}
+
+    def predlozhit_servis(self, sv: str, cq: dict | None) -> None:
+        """Кнопка сервиса: включён — предлагаем остановить, остановлен — включить; дальше обычное «было → станет» с подтверждением."""
+        if sv not in P.SERVISY_IMENA or sv not in NAZVANIYA_PEREKLYUCHATELEJ:
+            self._snyat_chasiki('Такого сервиса нет')
+            return
+        p, prichina = self._tekushchie_porogi()
+        if not p:
+            self.otvet(f'❗ Менять нечего: {prichina}. Скажите директору.', reply_markup=self.knopki())
+            return
+        self._kv_set('porog_vvod', None)
+        mid = ((cq or {}).get('message') or {}).get('message_id')
+        self.predlozhit_porog(SERVIS_PREFIKS + sv, not P.servis_vklyuchen(p, sv), mid=mid)
+
+    def _tekst_pravki_servisa(self, podpis: str, novoe) -> str:
+        """Вопрос под кнопкой «⛔ сервис»: что будет, если подтвердить; честно про режим сторожа."""
+        if novoe:
+            return (f'▶️ <b>Включить: {SE.e(podpis)}?</b>\nСервис снова можно будет заказывать. Это ослабляет защиту, поэтому вступит через 15 минут, '
+                    f'в {self._hhmm(self.sejchas().timestamp() + POROG_ZADERZHKA_S)}. До этого можно отменить.')
+        puls, _svezho = self._puls_svezhij()
+        rezhim = (puls or {}).get('rezhim')
+        kak = ('Сторож сейчас только читает — он не выключит то, что уже работает; закрою только новые заказы.' if rezhim == 'chitat' else
+               'Сторож выключит то, что от него уже работает.' if rezhim else 'Режим сторожа не вижу — не знаю, выключит ли он то, что уже работает.')
+        return (f'⛔ <b>Остановить: {SE.e(podpis)}?</b>\nКонтроллер перестанет принимать заказы этого сервиса. {kak} Данные и диски не удаляются. '
+                'Остановка вступит сразу; включить обратно можно здесь же — через 15 минут.')
 
     def pokazat_stupen(self, cq: dict | None, podrobno: bool = False) -> None:
         """«📈 Ступень Microsoft» (прежняя «Статистика», Z172): только чтение таблицы ступени (`den_servis.json`), в Azure не ходит."""
@@ -1792,7 +1859,9 @@ class Bot:
             self.pokazat_servisy(cq, int(d[7:]), vid='inf')
         elif d == 'menu':
             self.pokazat_menyu(cq)
-        elif d.startswith('pg:') and d[3:] in PODPISI_POROGOV:
+        elif d.startswith(SV_CB):
+            self.predlozhit_servis(d[len(SV_CB):], cq)
+        elif d.startswith('pg:') and d[3:] in PODPISI_POROGOV and not d[3:].startswith(SERVIS_PREFIKS):
             self.vybrat_porog(d[3:])
         elif d.startswith('pg_da:'):
             self.porog_podtverzhden(d.partition(':')[2])
@@ -2671,8 +2740,8 @@ class Bot:
     def komanda_set(self, t: str) -> None:
         """/set имя число — любой порог по имени (chas, parallel.vm, potolki.gpu …); без аргументов — подсказка со списком имён."""
         chasti = t.split()
-        if len(chasti) != 3 or chasti[1] not in PODPISI_POROGOV or chislo_iz_teksta(chasti[2]) is None:
-            imena = ', '.join(PODPISI_POROGOV)
+        if len(chasti) != 3 or chasti[1] not in PODPISI_POROGOV or chasti[1].startswith(SERVIS_PREFIKS) or chislo_iz_teksta(chasti[2]) is None:
+            imena = ', '.join(k for k in PODPISI_POROGOV if not k.startswith(SERVIS_PREFIKS))
             self.otvet('Как менять порог: /set имя число, например /set chas 8. Имена: ' + imena, reply_markup=self.knopki())
             return
         self._kv_set('porog_vvod', None)
@@ -2691,14 +2760,16 @@ class Bot:
         if ne_celoe(imya, novoe):
             self.otvet(f'❌ «{podpis}» — только целое число ({ed}); {pokazat_chislo(novoe)} не подходит. Ничего не изменено.', reply_markup=self.knopki())
             return
+        servis = imya.startswith(SERVIS_PREFIKS)
         if novoe == staroe:
-            self.otvet(f'«{podpis}» и так {pokazat_chislo(staroe)} {ed}. Ничего не меняю.'.replace('  ', ' '), reply_markup=self.knopki())
+            self.otvet((f'{podpis} и так {pokazat_chislo(staroe)}. Ничего не меняю.' if servis else
+                        f'«{podpis}» и так {pokazat_chislo(staroe)} {ed}. Ничего не меняю.'.replace('  ', ' ')), reply_markup=self.knopki())
             return
         if oslablyaet(imya, staroe, novoe) and self._ozhidayushchaya():
             self.otvet(f'Одна смена порога уже ждёт своих 15 минут — сперва дождитесь или отмените её в «{KNOPKA_POROGI}». Ужесточить порог можно сразу.',
                        reply_markup=self.knopki())
             return
-        if isinstance(novoe, (int, float)) and novoe > predel_porog(imya):
+        if not servis and isinstance(novoe, (int, float)) and novoe > predel_porog(imya):
             self.otvet(f'Можно до {pokazat_chislo(predel_porog(imya))}. Больше — только правкой кода, это решение владельца. Ничего не изменено.', reply_markup=self.knopki())
             return
         nov = copy.deepcopy(p)
@@ -2729,7 +2800,8 @@ class Bot:
         stalo = f'{pokazat_chislo(novoe)} {ed}'.strip() + SUFFIKS_POROGOV.get(imya, '')
         nazv = self._zagolovok(imya)
         dostavleno = self._ekran(
-            f'✏️ <b>{SE.e(nazv)}</b>\nБыло {pokazat_chislo(staroe)} → станет <b>{SE.e(stalo)}</b>{"" if stalo.endswith(".") else "."}\n{pochemu}',
+            (self._tekst_pravki_servisa(podpis, novoe) if servis else
+             f'✏️ <b>{SE.e(nazv)}</b>\nБыло {pokazat_chislo(staroe)} → станет <b>{SE.e(stalo)}</b>{"" if stalo.endswith(".") else "."}\n{pochemu}'),
             {'inline_keyboard': [[{'text': '✅ Подтвердить', 'callback_data': 'pg_da:' + zapros['id']},
                                   {'text': '✖️ Отмена', 'callback_data': 'pg_net:' + zapros['id']}]]}, mid=mid)
         if not dostavleno:
@@ -2806,6 +2878,13 @@ class Bot:
             f.write(json.dumps({'ts': self.sejchas().isoformat(), 'imya': imya, 'podpis': podpis, 'bylo': bylo, 'stalo': novoe,
                                 'sha_bylo': sha_bylo[:8], 'sha_stalo': sha_stalo[:8], 'zaderzhka': posle_ozhidaniya}, ensure_ascii=False) + '\n')
         self._zhurnal('porog', imya=imya, bylo=bylo, stalo=novoe)
+        if imya.startswith(SERVIS_PREFIKS):
+            kon = ('Контроллер не примет новых заказов этого сервиса; сторож подхватит в течение минуты.' if not novoe
+                   else 'Сервис снова можно заказывать.')
+            self._ekran(f'✅ {SE.e(podpis)}: теперь {pokazat_chislo(novoe)} (было {pokazat_chislo(bylo)})'
+                        + (' · вступил после 15 минут ожидания' if posle_ozhidaniya else '') + '\n' + kon,
+                        {'inline_keyboard': [[{'text': KNOPKA_STOP_SERVISA, 'callback_data': 'ostanovit'}, {'text': '🏠 Меню', 'callback_data': 'menu'}]]}, cq=cq)
+            return
         self._ekran(f'✅ Порог «{SE.e(self._nazvanie(imya))}» теперь {pokazat_chislo(novoe)} {ed}'.rstrip() + f' (было {pokazat_chislo(bylo)})'
                     + (' · вступил после 15 минут ожидания' if posle_ozhidaniya else '') + '\nСторож подхватит в течение минуты.',
                     {'inline_keyboard': [[{'text': KNOPKA_POROGI, 'callback_data': 'porogi'}, {'text': '🏠 Меню', 'callback_data': 'menu'}]]}, cq=cq)

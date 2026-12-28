@@ -136,6 +136,9 @@ def test_kazhdyj_porog_iz_fajla_ispolnyaetsya_kodom_kontrollera_ili_storozha():
 
 def test_na_ekrane_porogov_tolko_ispolnyaemye_i_podpisi_ne_vrut():
     for put in B.PODPISI_POROGOV:
+        if put.startswith(B.SERVIS_PREFIKS):                                                     # Z182: переключатель сервиса, не число — его исполняют контроллер и сторож (servis_vklyuchen)
+            assert put[len(B.SERVIS_PREFIKS):] in P.SERVISY_IMENA, put
+            continue
         assert put not in NE_ISPOLNYAETSYA, put
         assert put in set(listya(P.PO_UMOLCHANIYU)), put                                         # на экране нет порога, которого нет в файле
     assert "Остаток кредита не обновляли дольше" in B.PODPISI_POROGOV["balans_blok_dnej"][0]    # подпись совпадает с делом: кода «хватит меньше» нет, есть «баланс устарел»

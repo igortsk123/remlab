@@ -5,6 +5,7 @@ import json
 import test_azure_bot_klyuch as T
 
 B = T.B
+PG = T.PG
 SN = B.SR
 SE = B.ST
 
@@ -74,11 +75,57 @@ def test_staroe_dostupno_komandami_i_stupen_zhiva(tmp_path, monkeypatch):
     assert T.otvety(mir)                      # прежняя «Статистика» (ступень Microsoft) отвечает, как раньше
 
 
-def test_ostanovit_pokazyvaet_ostanovit_vse(tmp_path, monkeypatch):
-    snimok(tmp_path, monkeypatch)
+def _vkl(pf):
+    return json.loads(pf.read_text()).get('servisy_vkl', {})
+
+
+def test_ostanovit_servis_ot_knopki_do_zapisi(tmp_path):
     mir = T.Mir()
-    b, _ = T.bot(tmp_path, mir)
+    b, pf, _zh = T.bot_porogi(tmp_path, mir)
     b.obrabotat(T.cb('ostanovit'))
     ds = [k['callback_data'] for r in T.ekran_knopki(mir) for k in r]
-    assert 'stop' in ds and 'menu' in ds
-    assert json.dumps(mir.tg[-1][1], ensure_ascii=False).count('Остановить') >= 1
+    assert {'sv:gpt', 'sv:cpu', 'stop', 'menu'} <= set(ds) and len(ds) == 13 + 2 and 'Остановленных сервисов нет' in T.ekran(mir)
+    b.obrabotat(T.cb('sv:gpt', n=2))
+    assert 'Остановить: Сервис «GPT»' in T.ekran(mir) and _vkl(pf) == {}                  # вопрос показан, файл ещё не тронут
+    tok = T.zapros_id(mir)
+    b.obrabotat(T.cb('pg_da:' + tok, n=3))
+    assert _vkl(pf) == {'gpt': False} and 'остановлен' in T.ekran(mir) and 'Контроллер не примет' in T.ekran(mir)
+    assert PG.proverit(json.loads(pf.read_text())) == []                                    # файл по-прежнему годен для контроллера и сторожа
+    assert [m for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []
+    b.obrabotat(T.cb('ostanovit', n=4))
+    assert 'Остановлены сейчас: GPT' in T.ekran(mir) and '▶️ GPT' in [k['text'] for r in T.ekran_knopki(mir) for k in r]
+
+
+def test_vklyuchit_obratno_zhdet_15_minut_i_otmena_ne_trogaet(tmp_path):
+    mir = T.Mir()
+    b, pf, _zh = T.bot_porogi(tmp_path, mir)
+    p = json.loads(pf.read_text())
+    p['servisy_vkl'] = {'gpt': False}
+    pf.write_text(json.dumps(p))
+    b.obrabotat(T.cb('sv:gpt'))
+    assert 'Включить: Сервис «GPT»' in T.ekran(mir) and '15 минут' in T.ekran(mir)
+    b.obrabotat(T.cb('pg_da:' + T.zapros_id(mir), n=2))
+    assert _vkl(pf) == {'gpt': False} and 'Вступит в' in T.ekran(mir)                      # включение — только через 15 минут
+    b.obrabotat(T.cb('sv:cpu', n=3))
+    assert 'Остановить: Сервис «Обычные машины»' in T.ekran(mir)                           # остановка соседнего сервиса не ждёт
+    b.obrabotat(T.cb('pg_net:' + T.zapros_id(mir), n=4))
+    assert _vkl(pf) == {'gpt': False}
+
+
+def test_servis_cherez_set_i_chuzhoe_imya_ne_prohodyat(tmp_path):
+    mir = T.Mir()
+    b, pf, _zh = T.bot_porogi(tmp_path, mir)
+    do = pf.read_text()
+    b.obrabotat(T.upd('/set servisy_vkl.gpt 0'))
+    assert 'Как менять порог' in T.otvety(mir)[-1] and 'servisy_vkl' not in T.otvety(mir)[-1] and pf.read_text() == do
+    for dannye in ('sv:net_takogo', 'sv:', 'pg:servisy_vkl.gpt'):
+        b.obrabotat(T.cb(dannye, n=5))
+    assert pf.read_text() == do
+
+
+def test_ostanovit_bez_fajla_porogov_chestno_i_stop_vsyo_ostayotsya(tmp_path):
+    mir = T.Mir()
+    b, _ = T.bot(tmp_path, mir, porogi_file=str(tmp_path / 'net.json'))
+    b.obrabotat(T.cb('ostanovit'))
+    ds = [k['callback_data'] for r in T.ekran_knopki(mir) for k in r]
+    assert ds == ['stop', 'menu'] and 'Файл порогов не прочитал' in T.ekran(mir)
