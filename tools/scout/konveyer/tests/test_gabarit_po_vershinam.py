@@ -122,3 +122,28 @@ def test_granicy_vershin_sdvig_uzla_v_mirovoj_ramke(tmp_path):
     j, data = zapisat(str(tmp_path / 't.glb'), korobka(*REAL), USTAREVSHIJ, uzel={'translation': [1.0, 2.0, 3.0]})
     lo, hi = G.granicy_vershin(j, data)
     assert blizko(lo, (1 - REAL[0] / 2, 2 - REAL[1] / 2, 3 - REAL[2] / 2)) and blizko(hi, (1 + REAL[0] / 2, 2 + REAL[1] / 2, 3 + REAL[2] / 2)), (lo, hi)
+
+
+def test_granicy_vershin_vlozhennyj_uzel_roditel_masshtab_i_sdvig(tmp_path):
+    """Как корень proporcii-kartochki в mesh_c_dims: родитель с масштабом и сдвигом, меш — у ребёнка; матрицы перемножаются."""
+    j, data = zapisat(str(tmp_path / 'v.glb'), korobka(*REAL), USTAREVSHIJ)
+    j['nodes'] = [{'children': [1], 'scale': [2.0, 2.0, 2.0], 'translation': [5.0, 0.0, 0.0]}, {'mesh': 0, 'translation': [1.0, 0.0, 0.0]}]
+    lo, hi = G.granicy_vershin(j, data)
+    cx = 5.0 + 2.0 * 1.0                                                           # центр ребёнка: сдвиг родителя + масштаб × сдвиг ребёнка
+    assert blizko(lo, (cx - REAL[0], -REAL[1], -REAL[2])) and blizko(hi, (cx + REAL[0], REAL[1], REAL[2])), (lo, hi)
+
+
+def test_granicy_vershin_neskolko_meshej_obe_granicy(tmp_path):
+    """Три узла с мешем: крайние — первый (низ по X) и второй (верх по Y); последний узел внутри — не должен подменять ни низ, ни верх."""
+    j, data = zapisat(str(tmp_path / 'm.glb'), korobka(*REAL), USTAREVSHIJ)
+    j['nodes'] = [{'mesh': 0, 'translation': [-1.0, 0.0, 0.0]}, {'mesh': 0, 'translation': [1.0, 3.0, 0.0]}, {'mesh': 0, 'translation': [0.0, 1.0, 0.0]}]
+    j['scenes'] = [{'nodes': [0, 1, 2]}]
+    lo, hi = G.granicy_vershin(j, data)
+    assert blizko(lo, (-1 - REAL[0] / 2, -REAL[1] / 2, -REAL[2] / 2)) and blizko(hi, (1 + REAL[0] / 2, 3 + REAL[1] / 2, REAL[2] / 2)), (lo, hi)
+
+
+def test_draco_vershin_ne_prochitat(tmp_path):
+    j, data = zapisat(str(tmp_path / 'd.glb'), korobka(*REAL), USTAREVSHIJ)
+    j['meshes'][0]['primitives'][0]['extensions'] = {'KHR_draco_mesh_compression': {}}
+    assert G.granicy_vershin(j, data) is None
+    assert blizko(G.extent(j, data), USTAREVSHIJ), 'draco — читать нечего, берём заявленные'

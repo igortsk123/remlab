@@ -451,6 +451,18 @@ def test_qa_masshtab_ne_izmeren_review_ne_pass():
     assert qa['status'] == 'review' and 'masshtab' in _imena(qa, 'review') and qa['masshtab_dlinnaya_m'] is None, ('не измерено ≠ прошёл (урок 923)', qa)
 
 
+def test_qa_masshtab_istochnik_vershiny_ili_zayavleno_v_tekste_i_otvete():
+    qa = M.qa_glb(F.kvadrat_glb(PNG[0]), masshtab_ozhid=1.0)
+    tekst = next(p['tekst'] for p in qa['proverki'] if p['imya'] == 'masshtab')
+    assert qa['masshtab_istochnik'] == 'vershiny' and 'по вершинам' in tekst and 'заявленным' not in tekst, (qa['masshtab_istochnik'], tekst)
+    js, b = GT.razobrat(F.kvadrat_glb(PNG[0]))                                     # вершины сжаты (читать нечего), границы в JSON есть
+    js['bufferViews'][js['accessors'][0]['bufferView']]['extensions'] = {'EXT_meshopt_compression': {}}
+    js['extensionsUsed'] = sorted({*(js.get('extensionsUsed') or []), 'EXT_meshopt_compression'})
+    qa2 = M.qa_glb(GT.sobrat(js, bytes(b)), masshtab_ozhid=1.0)
+    tekst2 = next(p['tekst'] for p in qa2['proverki'] if p['imya'] == 'masshtab')
+    assert qa2['masshtab_istochnik'] == 'zayavleno' and 'по заявленным min/max' in tekst2 and 'по вершинам' not in tekst2, (qa2['masshtab_istochnik'], tekst2)
+
+
 def test_qa_masshtab_bez_minmax_no_vershiny_chitayutsya_pass():
     qa = M.qa_glb(_glb_bez_minmax(szhatyj=False), masshtab_ozhid=1.0)
     assert qa['status'] == 'pass' and qa['masshtab_dlinnaya_m'] == 1.0 and qa['masshtab_istochnik'] == 'vershiny', qa
