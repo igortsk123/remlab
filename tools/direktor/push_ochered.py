@@ -297,6 +297,10 @@ def idti(och, *, ci=ci_po_umolchaniyu, nagruzka=nagruzka_seichas, rebase=rebase_
             sleep(POVTOR_NAGRUZKI_S)
             continue
         wt = z['wt']
+        sdan, teper = z.get('sha') or '', golova_f(wt)
+        if sdan and teper and teper not in (sdan, z.get('sha_posle') or '-'):    # Z172-n4: пушим именно СДАННЫЙ коммит; копию сдвинули после сдачи — чужие, не принятые правки в push не идут
+            och.otmetit(wt, NE_CHIST, f'в копии уже {teper[:9]}, а сдан {sdan[:9]} — ветку сдвинули после сдачи; принять новый SHA и поставить заново (dobavit)', int(z.get('popytok', 0)))
+            continue
         och.otmetit(wt, V_RABOTE, 'rebase и push')
         rb = rebase(wt)
         if rb is False:

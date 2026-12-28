@@ -239,9 +239,36 @@ def status(repo: str, branch: str, workflow: str, now: datetime, wfile: str = 'c
     return line(v, steps, now, branch), {'green': 0, 'red': 1}.get(v['state'], 2)
 
 
+def status_commit(repo: str, sha: str, workflow: str = 'CI gate', wfile: str = 'ci.yml') -> tuple[str, int]:
+    """CI ОДНОГО КОММИТА (Z172-n4: «main зелёный» не доказывает, что именно этот коммит прошёл; очередь пушей ждала фиксированные 90 с и шла дальше).
+    Код 0 — прогон «CI gate» этого коммита завершён успешно; 1 — завершён красным; 2 — прогона нет, он идёт, отменён или API не ответил: ждать, зелёным не считать."""
+    if not re.fullmatch(r'[0-9a-f]{7,40}', sha or ''):
+        return f'CI коммита: неверный SHA {sha!r}', 2
+    try:
+        runs = fetch(f'/repos/{repo}/actions/workflows/{wfile}/runs?head_sha={sha}&per_page=20').get('workflow_runs') or []
+    except Exception as e:  # сеть, лимит API, плохой JSON — честное «неизвестно», не зелёный
+        return f'CI коммита {sha[:9]}: неизвестно — API GitHub не ответил ({type(e).__name__}: {str(e)[:80]})', 2
+    mine = sorted((r for r in runs if r.get('name') == workflow and str(r.get('head_sha') or '').startswith(sha)), key=lambda r: r.get('created_at') or '', reverse=True)
+    if not mine:
+        return f'CI коммита {sha[:9]}: прогона «{workflow}» ещё нет', 2
+    r = mine[0]
+    if r.get('status') != 'completed':
+        return f'CI коммита {sha[:9]}: идёт ({r.get("status")})', 2
+    if r.get('conclusion') == 'success':
+        return f'CI коммита {sha[:9]}: зелёный', 0
+    if r.get('conclusion') in DECISIVE:
+        return f'CI коммита {sha[:9]}: красный ({r.get("conclusion")})', 1
+    return f'CI коммита {sha[:9]}: прогон {r.get("conclusion")} — решения нет', 2
+
+
 def main(argv: list) -> int:
     if '--selftest' in argv:
         return _selftest()
+    if '--commit' in argv:                                          # CI одного коммита (очередь пушей, ochered-shablon.sh): bash tools/ops/ci-status.sh --commit <sha>
+        repo = argv[argv.index('--repo') + 1] if '--repo' in argv else repo_here()
+        text, rc = status_commit(repo, argv[argv.index('--commit') + 1] if len(argv) > argv.index('--commit') + 1 else '')
+        print(text)
+        return rc
     branch = argv[argv.index('--branch') + 1] if '--branch' in argv else 'main'
     workflow = argv[argv.index('--workflow') + 1] if '--workflow' in argv else 'CI gate'
     repo = argv[argv.index('--repo') + 1] if '--repo' in argv else repo_here()
@@ -471,6 +498,31 @@ def _selftest() -> int:
     pr = {'jobs': [{'name': 'e2e (5)', 'status': 'completed', 'conclusion': 'cancelled', 'steps': [
         {'name': 'a', 'conclusion': 'success'}, {'name': 'b', 'conclusion': 'skipped'}, {'name': 'Run pnpm e2e', 'conclusion': 'failure'}, {'name': 'Stop containers', 'conclusion': 'cancelled'}]}]}
     check(failed_steps(pr) == ['e2e (5): Run pnpm e2e'], 'skipped до упавшего шага не прячет настоящий failure в отменённом job', failed_steps(pr))
+    # Z172-n4: CI одного коммита — зелёный только его собственный прогон; «в работе», «нет прогона», отмена, ответ API не зелёные
+    glob3 = fetch
+    try:
+        def fc(runs_):
+            return lambda path: {'workflow_runs': runs_}
+        sha_ = 'abcdef0' * 5 + 'abcde'
+        for nm, rs_, ozhid in (
+                ('зелёный', [_run(2, 'abcdef0', 'success', '2026-12-28T10:00:00Z')], 0),
+                ('красный', [_run(2, 'abcdef0', 'failure', '2026-12-28T10:00:00Z')], 1),
+                ('идёт', [_run(2, 'abcdef0', None, '2026-12-28T10:00:00Z', status='in_progress')], 2),
+                ('отменён', [_run(2, 'abcdef0', 'cancelled', '2026-12-28T10:00:00Z')], 2),
+                ('нет прогона', [], 2),
+                ('чужой коммит зелёный не считается', [_run(2, 'ffffff0', 'success', '2026-12-28T10:00:00Z')], 2),
+                ('чужой workflow не считается', [_run(2, 'abcdef0', 'success', '2026-12-28T10:00:00Z', name='memory-audit')], 2),
+                ('новый красный важнее старого зелёного', [_run(3, 'abcdef0', 'failure', '2026-12-28T11:00:00Z'), _run(2, 'abcdef0', 'success', '2026-12-28T10:00:00Z')], 1)):
+            globals()['fetch'] = fc(rs_)
+            tx, rc_ = status_commit('o/r', sha_[:7])
+            check(rc_ == ozhid, f'status_commit: {nm} → код {ozhid}', (rc_, tx))
+
+        def boom(path):
+            raise OSError('сеть')
+        globals()['fetch'] = boom
+        check(status_commit('o/r', 'abcdef0')[1] == 2 and status_commit('o/r', 'zz')[1] == 2, 'status_commit: API не ответил / плохой SHA — код 2, не зелёный')
+    finally:
+        globals()['fetch'] = glob3
     os.environ.pop('CI_STATUS_CACHE', None)
     check(repo_of_remote('git@github.com:igortsk123/remlab.git') == 'igortsk123/remlab'
           and repo_of_remote('https://github.com/a-b/c.d') == 'a-b/c.d' and repo_of_remote('') == REPO_DEFAULT, 'репозиторий из origin')

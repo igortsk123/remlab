@@ -231,6 +231,28 @@ def test_ushlo_tolko_esli_sha_v_origin_main(repo, tmp_path):
     assert _idti(och3, 0, lambda wt, sha: None)[0]['status'] == PO.USHLO          # проверить нельзя — как раньше (не бракуем и не врём «нет»)
 
 
+def test_kopiyu_sdvinuli_posle_sdachi_ne_pushim(repo, tmp_path):
+    """Z172-n4: сдан SHA1, потом в копию добавили коммит — в push идёт только принятое: запись «нужна рука», push не вызывается."""
+    och = PO.Ochered(str(tmp_path / 'o.json'))
+    och.dobavit(str(repo))
+    kommit(repo, 'dop.txt', 'не принято\n', 'правка после сдачи')
+    vyzovy = []
+    z = PO.idti(och, ci=lambda: 'zelenyj', nagruzka=lambda: '', rebase=lambda wt: vyzovy.append('rebase') or True, push=lambda wt, c: vyzovy.append('push') or (0, ''),
+                sleep=lambda s: None, chasov=0.01, proverit=lambda wt, sha: True, vyvod=lambda *a: None)[0]
+    assert z['status'] == PO.NE_CHIST and 'ветку сдвинули после сдачи' in z['prichina'] and vyzovy == []
+    assert och.dobavit(str(repo)) is True                                          # поставить заново с новым SHA можно
+    assert _idti(och, 0, lambda wt, sha: True)[0]['status'] == PO.USHLO
+
+
+def test_posle_rebase_golova_ne_schitaetsya_sdvigom(repo, tmp_path):
+    """Повтор после «CI красный»: HEAD уже = sha_posle (rebase прошёл) — это не сдвиг."""
+    och = PO.Ochered(str(tmp_path / 'o.json'))
+    och.dobavit(str(repo))
+    sha = g(repo, 'rev-parse', 'HEAD')
+    och.dop(os.path.abspath(str(repo)), sha_posle=kommit(repo, 'r.txt', 'r\n', 'после rebase'))
+    assert _idti(och, 0, lambda wt, s: True)[0]['status'] == PO.USHLO and sha
+
+
 def test_v_origin_main_nastoyashchij(repo):
     sha = g(repo, 'rev-parse', 'HEAD')
     assert PO.v_origin_main(str(repo), sha) is True
