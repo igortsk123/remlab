@@ -186,6 +186,16 @@ def test_kontekst_beret_iz_kartochki_tolko_nuzhnye_razdely():
     assert '## Из карточки' not in K.sobrat(2, ZADACHI, SHAPKA, SLOVA)
 
 
+def test_kontekst_slova_bez_Z_po_klyuchevym_otdelno_i_pomecheny():
+    slova = SLOVA + ('28.12 11:00\tTG 9 владелец\t«текстуру велюра не видно» без номера задачи\n'
+                     '28.12 11:01\tTG 10 директор\tтекстура-директорская запись\n')
+    t = K.sobrat(2, ZADACHI, SHAPKA, slova)
+    zpz, _, vozm = t.partition('## Возможно по теме')
+    assert 'текстуру велюра' in vozm and 'текстуру велюра' not in zpz                      # без Z — только в «возможно», не в основном списке
+    assert 'директорская запись' not in t                                                  # запись не от владельца не берётся
+    assert 'текстуру велюра' not in K.sobrat(3, ZADACHI, SHAPKA, slova)                    # чужое направление её не получает
+
+
 def test_kontekst_nomer_ne_iz_shapki_i_pustoe_napravlenie():
     with pytest.raises(ValueError):
         K.sobrat(9, ZADACHI, SHAPKA, SLOVA)

@@ -33,6 +33,36 @@ PRAVILA = """Вы — советник Astra по направлению «{nazv
 - Помните прошлые вопросы этой сессии и свои ответы: ссылайтесь на них, не противоречьте без причины."""
 
 
+# Черновая раскладка слов владельца БЕЗ номера Z (в учёте слов у многих записей Z в «куда» нет): по ключевым словам названия направления.
+# Это подсказка директору при раскладке, а не истина: раздел в контексте помечен «возможно». Список правит директор.
+KLYUCHEVYE = {
+    1: r'AD2|директор|обход|сводк|будильник|страж|сторож|рабоч\w+ (стоят|простаив)|группа|тем[аеуы] групп',
+    2: r'покрас|текстур|фактур|материал|альбедо|VecShape|Direct3D|Hunyuan|Salad|меш|модел[ьи]|блик|пятн',
+    3: r'\bЛК\b|кабинет|партн[её]р|админк|договор|счёт|тариф',
+    4: r'\bAPI\b|\bапи\b|интеграци|ключ партн|документаци',
+    5: r'/try|\btry\b|тур\b|планировк|стенд|объявлени|рендер|комнат',
+    6: r'Azure|Clore|расход|долл\.|кредит|потолок|облако|cpu1|Startups',
+}
+MAKS_KLYUCH = 15
+
+
+def slova_po_klyuchevym(tekst, n, uzhe):
+    """Строки учёта слов от ВЛАДЕЛЬЦА, подходящие по ключевым словам направления n и не попавшие в «по Z» (uzhe); последние MAKS_KLYUCH."""
+    rx = KLYUCHEVYE.get(n)
+    if not rx:
+        return []
+    r = re.compile(rx, re.I)
+    est = set(uzhe)
+    out = []
+    for ln in tekst.splitlines():
+        if ln.startswith('#') or not ln.strip() or 'владел' not in ln.lower():
+            continue
+        s = _obr(ln, MAKS_STROKA_SLOV)
+        if s not in est and r.search(ln):
+            out.append(s)
+    return out[-MAKS_KLYUCH:]
+
+
 def razbor_zadach(tekst):
     """Строки реестра → список dict(id, razdel, sut, pr, chto, tg, gde, napr). Заголовки «#» и короткие строки пропускаются."""
     out = []
@@ -109,13 +139,26 @@ def sobrat(n, zadachi_tekst, shapka_tekst, slova_tekst, kartochka_tekst=''):
         chasti.extend(x.replace('## ', '### ', 1) if x.startswith('## ') else x for x in kk)
         chasti.append('')
     sl = slova_po_zadacham(slova_tekst, nomera) if slova_tekst else []
-    chasti.append(f'## Слова владельца по задачам направления (учёт слов «N · что · куда», последние {len(sl)}; это записи директора, не стенограмма)')
-    chasti.extend(sl if sl else ['Записей по задачам направления в учёте слов не найдено.'])
-    tekst = '\n'.join(chasti) + '\n'
-    while len(tekst.encode('utf-8')) > MAKS_BAJT and sl:
-        sl = sl[1:]                                                        # старые слова — первыми
-        i = tekst.index('## Слова владельца')
-        tekst = tekst[:i] + f'## Слова владельца по задачам направления (учёт слов, оставлены последние {len(sl)}; остальное обрезано по размеру)\n' + '\n'.join(sl) + '\n'
+    pk = slova_po_klyuchevym(slova_tekst, n, sl) if slova_tekst else []
+    nachalo = '\n'.join(chasti) + '\n'
+
+    def hvost(sl, pk, obrezano):
+        s = [f'## Слова владельца по задачам направления (учёт слов «N · что · куда», последние {len(sl)}; это записи директора, не стенограмма'
+             + ('; остальное обрезано по размеру)' if obrezano else ')')]
+        s.extend(sl if sl else ['Записей по задачам направления в учёте слов не найдено.'])
+        if pk:
+            s += ['', f'## Возможно по теме направления (отобрано по ключевым словам, не по номеру Z: могут быть лишние; последние {len(pk)})'] + pk
+        return '\n'.join(s) + '\n'
+
+    tekst = nachalo + hvost(sl, pk, False)
+    obr_ = False
+    while len(tekst.encode('utf-8')) > MAKS_BAJT and (sl or pk):
+        obr_ = True
+        if pk:
+            pk = pk[1:]                                                    # сперва уходят «возможно по теме», старые — первыми
+        else:
+            sl = sl[1:]
+        tekst = nachalo + hvost(sl, pk, obr_)
     return tekst
 
 
