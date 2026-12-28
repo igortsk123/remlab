@@ -233,6 +233,18 @@ def clore_stroka(vnesh: dict | None, sejchas: datetime) -> str:
     return tekst + f' (на {kogda(t)})'
 
 
+def porogi_stroki(vnesh: dict | None, sejchas: datetime) -> list[str]:
+    """Строки Salad и Clore для экрана «💰 Пороги денег» (Z182-n10, celi-napr6 п.1): пороги ворот Salad берём из файла счётчика (их там ставит директор в rules, бот их НЕ правит),
+    что сейчас — оттуда же; Clore порога не имеет — только смотрим. Файла нет — строк нет (там и «Статистика» честно пишет «нет данных»)."""
+    if not isinstance(vnesh, dict):
+        return []
+    p = vnesh.get('porogi') if isinstance(vnesh.get('porogi'), dict) else {}
+    m, u = p.get('mashin'), p.get('usd_sutki')
+    tekst = ('Salad: больше ' + (f'{m} живой машины' if m == 1 else f'{m} живых машин') + f' или больше {d2(u)} долл. за сутки — тревога сразу сюда'
+             if isinstance(m, int) and isinstance(u, (int, float)) and not isinstance(u, bool) else 'Salad: пороги тревоги счётчик в файл не записал — вижу только «Статистику»')
+    return [tekst + ' (меняет директор, не кнопка); сейчас — ' + salad_stroka(vnesh, sejchas), 'Clore: порога нет, только смотрю — ' + clore_stroka(vnesh, sejchas)]
+
+
 def vorota_stroki(vnesh: dict | None, sejchas: datetime) -> list[str]:
     """❗ ворот Salad в начало «Статистики», пока они в силе (вторая живая машина, расход за сутки выше порога, остаток, слепота); пусто — строк нет."""
     if not isinstance(vnesh, dict) or not isinstance(vnesh.get('vorota'), dict) or not vnesh['vorota']:

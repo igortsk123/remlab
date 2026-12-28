@@ -2397,6 +2397,7 @@ class Bot:
                   f'GPT за 24 часа: больше {ch(p["gpt_sutki"])} — снимаю развёртывания',
                   f'Видеокарты: не больше {gpu} {mashin} сразу (A100 — {a100})',
                   self._stroka_kredita(p)]
+        stroki += [SE.e(t) for t in ST.porogi_stroki(ST.chitat_vnesh(self._salad_fajl()), self.sejchas())]   # Z182-n10: Salad и Clore рядом с Azure
         z = self._ozhidayushchaya()
         if z:
             ed = PODPISI_POROGOV[z['imya']][1]
