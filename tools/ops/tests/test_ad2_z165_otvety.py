@@ -159,6 +159,29 @@ def test_prioritet_otkazy_i_ubrat(tmp_path):
     assert 'prioritet' not in d and 'prioritet_kem' not in d
 
 
+TG7484 = ('«454 сначала я жду результат по двум товарам потом по 10 а потом решу; 460 да; 461 что значит кабинет партнёра общий код и на тест сайт — '
+          'у нас должен быть единый тест и там всё лежать пока я не проверю и не скажу выкладывать» (❓454, ❓460, ❓461)')
+
+
+def test_z180_pometka_ne_zakryvaet_yavnyj_nomer_bez_otveta():
+    """TG 7484: директор приписал (❓454, ❓460, ❓461), но 454 — «жду результат» и 461 — «что значит» не ответы; закрывается только 460 («да»)."""
+    assert ot.nomera_v_slovah(TG7484) == ({460}, set())
+    slova = [('TG 7484', '28.12 11:56', TG7484)]
+    assert sorted(ot.zakryvayut(slova, {454, 460, 461})) == [460]
+    assert ot.zakryvayut([('TG 7500', '28.12 12:30', '«467 да»')], {467, 454}).keys() == {467}          # «467 да» — закрыт
+
+
+@pytest.mark.parametrize('slova, pryamo, pometka', [
+    ('«454 сначала жду результат» (❓454)', set(), set()),                       # явный номер без слова-ответа: пометка не закрывает
+    ('«454 да; 455 подожди» (❓454, ❓455)', {454}, set()),
+    ('«подними до 50» (❓454)', set(), {454}),                                  # номера в словах нет — пометка работает, как раньше
+    ('«467 да» (❓467)', {467}, set()),
+    ('«да; 455 подожди» (❓454, ❓455)', set(), {454}),                          # 455 назван явно (не ответ), 454 — без номера в словах
+])
+def test_z180_yavnyj_nomer_reshaet_pometka_tolko_dlya_ostalnyh(slova, pryamo, pometka):
+    assert ot.nomera_v_slovah(slova) == (pryamo, pometka)
+
+
 def test_prioritet_komanda(tmp_path, capsys):
     p = fajl(tmp_path)
     assert ng.main(['prioritet', 'довести покраску сотни', '--sessiya', 'router/директор', '--sostav', p], now=NOW) == 0
