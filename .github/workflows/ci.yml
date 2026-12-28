@@ -816,6 +816,8 @@ jobs:
       - if: matrix.part == 2
         run: python tools/scout/tests/test_live_cam_exec.py   # камера с экрана доходит до Blender строкой, кадр один, аргумент проходит проверку машины
       - if: matrix.part == 2
+        run: python tools/scout/tests/test_z87_kit_box.py   # предмет без товара (kit: box — кухня, ванная, туалет) не отказ items_missing: комната считается без него, имена в мете кадра
+      - if: matrix.part == 2
         run: python tools/scout/tests/test_scene_items_guard.py   # модель из галереи берётся; предмета нет в сцене — фото не снимаем и называем его
       - if: matrix.part == 2
         run: python tools/scout/tests/test_live_cam_snapshot.py   # заказ фото «как на экране»: live_cam — один кадр C1, в отпечатке, плохая камера — отказ (T-20261214)

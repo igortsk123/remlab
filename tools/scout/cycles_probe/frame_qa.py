@@ -290,6 +290,13 @@ def preflight(dump_dir: str, export_path: str, scene_dir: str, textile_path: str
                 continue
             add("error", "EXPORT_MISSING", slot, "оплачиваемая позиция есть в снимке, а в выгрузке сцены её нет")
             continue
+        ek = exp_kits.get(slot)
+        if ek and ek.get("kit") == "box" and not by_slot.get(slot):
+            # ПРЕДМЕТ БЕЗ ТОВАРА (`kit: box`, владелец 18.12 TG 7270): модели нет — коробка габарита лежит в выгрузке, но узла в demo_nodes.glb у неё не бывает по устройству.
+            # Это не потеря (Z87-n, a4 28.12: 37 отказов items_missing на кухне/ванной/туалете): комната считается с остальными предметами, слот помечен «нет модели».
+            exempt.append({"slot": slot, "why": "предмет без товара (коробка габарита): модели нет, узла в сцене не ждём", "box": True})
+            add("info", "BOX_NO_MODEL", slot, "предмет без товара (kit: box): на кадре его не будет — модели нет")
+            continue
         expect[slot] = cls
         role = s.get("role") or role_of(slot)
         nodes = by_slot.get(slot, [])

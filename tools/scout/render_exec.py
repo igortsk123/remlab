@@ -66,6 +66,16 @@ def lost_items(dump: str, scene_dir: str) -> list:
         return []
 
 
+def bez_modeli(dump: str, scene_dir: str) -> list:
+    """Предметы без товара (коробки габарита): кадр считается без них — названия для человека, в мету кадра (`no_model`). Сломалась проверка — пусто."""
+    try:
+        r = frame_qa_mod().preflight(dump, os.path.join(dump, 'scene-export.json'), scene_dir)
+        return sorted({e['slot'].split('#')[0] for e in r.get('exempt', []) if e.get('box')})
+    except Exception as e:  # noqa: BLE001
+        print(f'рендер: список «без модели» не собран ({e!r})', flush=True)
+        return []
+
+
 def floor_lost(dump: str, floor: dict | None) -> bool:
     """Заказ несёт пол с экрана, а собранная сцена положила другой (директор 14.12: на первом фото был пол по умолчанию)."""
     if not floor:
@@ -1256,6 +1266,9 @@ class SceneExecutor:
                 'executor': self.name, 'ts': int(time.time()), 'source': snap.get('source')}
         if snap.get('live_cam'):
             meta['cams'] = list(frame_cams(snap))
+        nm = bez_modeli(os.path.join(job, 'dump'), os.path.join(job, 'scene'))
+        if nm:
+            meta['no_model'] = nm             # предметы без товара: на кадре их нет (страница скажет человеку, Z87 шаг 4)
         if snap.get('scene_digest') and self.versions().get('space'):       # ключ v2: что лежит под ключом — отпечаток сцены и версии программы (сверка принятого кадра — этап 2)
             meta.update(space=self.versions()['space'], scene_digest=snap['scene_digest'])
         json.dump(meta, open(os.path.join(tmp, 'meta.json'), 'w', encoding='utf-8'), ensure_ascii=False)
