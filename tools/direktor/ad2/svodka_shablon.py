@@ -235,7 +235,11 @@ def kratkaya(zz, prezhde, stoit, now, *, voprosy, dengi, vykladka, rab, prinyaty
         pokaz.update(vyvedeny=gp['vyvedeny'], otkryto=gp['otkryto'], vse=gp['vse'], zakryto=gp['zakryto'], sdelano=gp['sdelano'], vozvrat=gp['vozvrat'], skryt=sorted(gp['skryt']))
         if pokaz.get('rezhim') != 'vkl':
             gp = None
-    if gp and gp['zakryto']:
+    if napr6 and zz is not None:                                                 # Z180-n2 К6: «из M» — число направлений владельца (napravleniya.tsv), а не этапов состава d1–d6
+        zak, vsego = n6.zakryto(zz, napr6)
+        if zak and not podrobno:
+            out.append(f'Закрыто направлений: {zak} из {vsego} — в /plan')
+    elif gp and gp['zakryto']:
         out.append(f"Закрыто направлений: {gp['zakryto']} из {len(g['napravleniya'])} — в /plan")
     out += [''] + stroki_rabotnikov(rab, v_hode, svobodno) + ([svobodnye_stroka] if svobodnye_stroka else []) + ['']      # Z137 (в): кто именно свободен и сколько минут
     mesh = ['⛔️ Что мешает работе']

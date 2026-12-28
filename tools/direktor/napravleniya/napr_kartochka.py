@@ -248,7 +248,7 @@ def zagruzit(baza, logs, out_dir):
     """Файлы → (zz, spisok, ctx без now/pamyat). Реестр читается reestr.razobrat: ошибочные строки пропускаются (их видит AD2), список направлений — из шапки."""
     zz = [x for x in reestr.razobrat(_chitat(os.path.join(baza, 'zadachi.tsv'))) if x['vid'] == 'zadacha']
     try:
-        spisok, preduprezhdenie = n6.spisok_iz_shapki(_chitat(os.path.join(baza, 'glavnye-zadachi.txt'))), None
+        spisok, preduprezhdenie = n6.kanon_spisok() or n6.spisok_iz_shapki(_chitat(os.path.join(baza, 'glavnye-zadachi.txt'))), None      # Z180-n2 К6: napravleniya.tsv, шапка — запасной
     except n6.Oshibka as e:                       # 27.12: на pakardev в glavnye-zadachi.txt строки «# НАПРАВЛЕНИЯ» нет (она только на algor) — карточки всё равно собираются, предупреждение в каждой
         spisok, preduprezhdenie = list(VSTROENNYJ_SPISOK), f'список направлений взят встроенный (в glavnye-zadachi.txt: {e})'
     fakty = []

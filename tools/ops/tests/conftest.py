@@ -45,7 +45,8 @@ def net_vneshnih_deystvij(request, monkeypatch, _papka_zaglushek):
 AD2_PUTI = dict(AD2_RESHENIYA='resheniya.jsonl', AD2_REZHIMY='rezhimy.json', AD2_PAUZA='pauza-do', AD2_VNESHNIJ='vneshnij.json', AD2_PROGRESS_PREDL='progress-predlozhenie.tsv',
                 AD2_SBOI='sboi.jsonl', AD2_SCHETCHIKI='obhod-schetchiki.jsonl', AD2_SVODKA_GOTOVOE_TEN='svodka-gotovoe-ten.jsonl', AD2_STROKI='stroki-direktoru.jsonl',
                 AD2_REZERV='rezerv', AD2_SOSTAV='sostav-proekta.json', AD2_VYKLADKA='vykladka.json', VHOD_REDAKCII_PAPKA='vhod-redakcii',
-                AD2_SLOVA_UCHET='slova-uchet.txt', AD2_GRUPPA_TEMY='gruppa-temy.tsv')
+                AD2_SLOVA_UCHET='slova-uchet.txt', AD2_GRUPPA_TEMY='gruppa-temy.tsv',
+                AD2_NAPRAVLENIYA='napravleniya.tsv')                  # Z180-n2 К6: нет файла — список из шапки, как в прежних тестах; настоящий — тест сам (monkeypatch)
 
 
 @pytest.fixture(autouse=True)

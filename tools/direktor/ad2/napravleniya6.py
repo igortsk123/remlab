@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """AD2 · ВЫПУСК СТРОГО ПО 6 НАПРАВЛЕНИЯМ ВЛАДЕЛЬЦА (TG 5830/5833–5835/5841; Z76 помощь, план r6-ad2-napravleniya-plan.md).
 
-Один источник списка — шапка `glavnye-zadachi.txt` (строка «# НАПРАВЛЕНИЯ сводки (…): 1 ИИ директор · 2 покраска моделей · …»):
+Один источник списка (Z180-n2 К6, 28.12) — `tools/direktor/napravleniya/napravleniya.tsv` («N<TAB>название»: семь направлений по делению Astra; тот же файл читают карточки
+направлений и проверки napravleniya). Шапка `glavnye-zadachi.txt` — только запасной источник, когда файла нет (старые копии, тесты); раньше список брался из неё
+и расходился с 9-м полем реестра. Прежний текст: «Один источник списка — шапка `glavnye-zadachi.txt` (строка «# НАПРАВЛЕНИЯ сводки (…): 1 ИИ директор · 2 покраска моделей · …»):
 номера и названия берёт код, не зашиты. Раскладка задач — 9-е необязательное поле реестра `zadachi.tsv` (номер из шапки); код её не угадывает:
 открытая задача без номера (или с номером, которого нет в шапке) — в строке «Без направления».
 Общая готовность проекта считается как прежде (`sostav.gotovnost`, веса), здесь — только «по 6». Модель не вызывается.
 
 Режим выдачи — пункт `napravleniya6` (resheniya.py): по умолчанию «vkl» (resheniya.PO_UMOLCHANIYU, с 26.12) — «Детально» по этим шести вместо прежних d1–d6; тень («ten», владельцу текст прежний) — записью `resheniya.py vklyuchit napravleniya6 ten «основание»`.
 Список не прочитался или сломан — выпуск остаётся прежним и в нём одна честная строка «❗ список направлений не прочитан: причина»."""
+import os
 import re
 
 SHAPKA = re.compile(r'^\s*#\s*НАПРАВЛЕНИЯ')
@@ -27,6 +30,41 @@ def srochnaya(z, srochnye=()):
 
 class Oshibka(ValueError):
     """Список направлений из шапки не разобран; текст — причина по-русски."""
+
+
+def kanon_put():
+    """Файл списка направлений: AD2_NAPRAVLENIYA или `../napravleniya/napravleniya.tsv` рядом с кодом AD2 (в копии проекта)."""
+    return os.environ.get('AD2_NAPRAVLENIYA') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'napravleniya', 'napravleniya.tsv')
+
+
+def proverit_spisok(out, kuda=''):
+    if len(out) < 2:
+        raise Oshibka(f'{kuda}в списке меньше двух направлений')
+    if [n for n, _ in out] != list(range(1, len(out) + 1)):
+        raise Oshibka(f'{kuda}номера направлений не 1…N подряд')
+    if len({nazv.lower() for _, nazv in out}) != len(out):
+        raise Oshibka(f'{kuda}название направления повторяется')
+
+
+def kanon_spisok(put=None):
+    """[(1, 'ИИ директор'), …] из napravleniya.tsv; файла нет — None (запасной источник — шапка); файл сломан — Oshibka с причиной (молча подменять нельзя)."""
+    put = put or kanon_put()
+    try:
+        tekst = open(put, encoding='utf-8').read()
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise Oshibka(f'файл направлений не читается: {e.strerror}')
+    out = []
+    for k, line in enumerate(tekst.splitlines(), 1):
+        if not line.strip() or line.startswith('#'):
+            continue
+        p = line.split('\t')
+        if len(p) != 2 or not p[0].isdigit() or not p[1].strip() or p[1] != p[1].strip():
+            raise Oshibka(f'napravleniya.tsv:{k}: нужно «N<TAB>название»')
+        out.append((int(p[0]), p[1]))
+    proverit_spisok(out, 'napravleniya.tsv: ')
+    return out
 
 
 def spisok_iz_shapki(tekst):
@@ -59,6 +97,9 @@ def spisok_iz_shapki(tekst):
 def iz_bazy(c):
     """Список из последней версии `glavnye-zadachi.txt` в базе AD2 (legacy D02) → (список|None, причина|None)."""
     try:
+        kanon = kanon_spisok()
+        if kanon:                                                      # Z180-n2 К6: единый список направлений (napravleniya.tsv); шапка — запасной
+            return kanon, None
         import nablyudeniya as nab
         b = nab.posl_batch(c, 'D02')
         if not b:
@@ -83,6 +124,12 @@ def raskladka(zz, spisok):
         elif z['pr'] < 100:
             bez.append(z)
     return po, bez
+
+
+def zakryto(zz, spisok):
+    """(K, M): M — направлений в списке, K — закрытых: у направления есть задачи (9-е поле реестра) и все на 100 %. Считает и «Закрыто направлений: K из M» в выпуске."""
+    po, _ = raskladka(zz, spisok)
+    return sum(1 for n, _ in spisok if po[n] and all(z['pr'] >= 100 for z in po[n])), len(spisok)
 
 
 def _obr(t, n):
