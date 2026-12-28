@@ -83,6 +83,10 @@ SEM_POROG_USD = 1.0
 ETAP_VYVODA = {'prostoj': '→ простаивает: можно меньше', 'ne_spravlyaetsya': '→ не справляется: нужно больше', 'norma': '→ в норме'}
 
 
+def yadra_slovo(n: int) -> str:
+    return 'ядро' if n % 10 == 1 and n % 100 != 11 else ('ядра' if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else 'ядер')
+
+
 def korotko_razmer(r: str | None) -> str:
     return (r or '?').replace('Standard_', '')
 
@@ -117,7 +121,7 @@ def nagruzka_stroki(sn: dict) -> list[str]:
     if not nl:
         s.append('• работающих машин сейчас нет — оценивать нечего')
     for z in nl:
-        nm = f'{z.get("imya")} ({korotko_razmer(z.get("razmer"))}' + (f', {z["yadra"]} ядер' if z.get('yadra') else '') + ')'
+        nm = f'{z.get("imya")} ({korotko_razmer(z.get("razmer"))}' + (f', {z["yadra"]} {yadra_slovo(z["yadra"])}' if z.get('yadra') else '') + ')'
         v = z.get('vyvod')
         if v in ('net', 'malo', 'ne_smotrel') or 'p95' not in z:
             prich = {'ne_smotrel': 'не смотрел (много машин)', 'net': 'метрик нет' + (f' ({z["oshibka"]})' if z.get('oshibka') else '')}.get(v, f'данных мало ({z.get("n", 0)} из 96 точек за сутки)')
@@ -130,7 +134,7 @@ def nagruzka_stroki(sn: dict) -> list[str]:
             t += (f' — {korotko_razmer(z["cel"])}: {d2(z["usd_chas_cel"])} долл./ч вместо {d2(z["usd_chas"])}'
                   f' (≈ {"−" if r < 0 else "+"}{d2(abs(r))} долл. в сутки при работе круглые сутки)')
         elif v in ('prostoj', 'ne_spravlyaetsya'):
-            t += ' — ступени ' + ('ниже' if v == 'prostoj' else 'выше') + ' в таблице цен нет'
+            t += (' — этого размера нет в таблице цен, цену и ступень не считаю' if z.get('usd_chas') is None else ' — ступени ' + ('ниже' if v == 'prostoj' else 'выше') + ' в таблице цен нет')
         s.append(t)
     s.append('Смотрю только процессор (память, диск, сеть — нет); размер сам не меняю, решает владелец.')
     return s

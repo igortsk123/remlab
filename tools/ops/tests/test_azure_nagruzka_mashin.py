@@ -124,6 +124,12 @@ def test_ekran_nagruzka_prostoj_i_cena():
     assert 'размер сам не меняю' in o
 
 
+def test_ekran_chuzhoj_razmer_i_slovo_yadra():
+    o = SE.ekran(snimok_s_nagruzkoj([NM.ocenit('stend', 'Standard_D2as_v5', NM.razbor(tochki(2.0, 8.0)), CENA)]), T0)
+    assert 'stend (D2as_v5, 2 ядра)' in o and 'этого размера нет в таблице цен, цену и ступень не считаю' in o
+    assert [SE.yadra_slovo(n) for n in (1, 2, 5, 11, 16, 21, 32)] == ['ядро', 'ядра', 'ядер', 'ядер', 'ядер', 'ядро', 'ядра']
+
+
 def test_ekran_nagruzka_ne_spravlyaetsya_malo_dannyh_i_staryj_snimok():
     nagr = [NM.ocenit('a', 'Standard_D16as_v5', NM.razbor(tochki(93.0, 100.0)), CENA), NM.ocenit('b', 'Standard_D16as_v5', NM.razbor(tochki(1.0, n=10)), CENA),
             NM.ocenit('c', 'Standard_D16as_v5', {'n': 0}, CENA)]
