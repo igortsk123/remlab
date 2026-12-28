@@ -30,7 +30,7 @@ print('codex rc = 0')
 '''
 RASHOD = '''import os, sys
 d = os.path.dirname(os.path.abspath(__file__))
-open(os.path.join(d, 'rashod.txt'), 'a').write(' '.join(sys.argv[1:2]) + '\\n')
+open(os.path.join(d, 'rashod.txt'), 'a').write(' '.join(sys.argv[1:]) + '\\n')
 if sys.argv[1:2] == ['pered'] and os.path.isfile(os.path.join(d, 'potolok')):
     print('СТОП: потолок (заглушка)')
     sys.exit(1)
@@ -147,8 +147,8 @@ def test_proba_nichego_ne_zovet_i_ne_pishet(mir):
 def test_papka_po_umolchaniyu_i_plohoj_nomer(mir):
     assert zapusk(mir, '5', str(mir['v'])).returncode == 0
     papki = list((mir['papki'] / 'astra-napr5').iterdir())
-    assert len(papki) == 1 and re.fullmatch(r'\d{4}-\d{4}', papki[0].name) and (papki[0] / 'otvet.md').is_file()
-    for plohoj in ('10', '12', 'x'):
+    assert len(papki) == 1 and re.fullmatch(r'\d{4}-\d{6}-\d+', papki[0].name) and (papki[0] / 'otvet.md').is_file()
+    for plohoj in ('8', '9', '10', '12', 'x'):                                         # сессий 8 и 9 нет: 0 — общая, 1..7 — направления
         r = zapusk(mir, plohoj, str(mir['v']))
         assert r.returncode == 1 and 'использование' in r.stderr
     assert zapusk(mir, '1', str(mir['tmp'] / 'net-takogo.md')).returncode == 1
@@ -161,6 +161,51 @@ def test_net_fajla_konteksta_sobiraetsya_iz_reestra(mir):
     assert (mir['kont'] / 'kontekst-napr3.md').is_file()
     q = (mir['d'] / 'vopros-napr3.txt').read_text(encoding='utf-8')
     assert 'Направление 3' in q and 'Z30' in q and 'Z20' not in q and 'СКАЖИ-ЧТО-ВИДИШЬ' in q
+
+
+def vopros_sessii(mir, n):
+    return (mir['d'] / f'vopros-napr{n}.txt').read_text(encoding='utf-8').split('=====\n')[:-1]
+
+
+def test_otkrytaya_sessiya_poluchaet_novyj_kontekst_odin_raz(mir):
+    (mir['d'] / 'sessii').mkdir()
+    (mir['d'] / 'sessii' / 'napr1.id').write_text('thread-staraya\n')                  # сессия создана ДО новой раскладки: отпечатка контекста у неё нет
+    assert zapusk(mir, '1', str(mir['v'])).returncode == 0
+    assert zapusk(mir, '1', str(mir['v'])).returncode == 0
+    (mir['kont'] / 'kontekst-napr1.md').write_text('KONTEKST-NOVYJ-1\n', encoding='utf-8')  # файл контекста пересобрали
+    r3 = zapusk(mir, '1', str(mir['v']))
+    assert 'обновлён в открытой сессии' in r3.stdout
+    q = vopros_sessii(mir, 1)
+    assert 'ОБНОВЛЕНИЕ КОНТЕКСТА' in q[0] and 'KONTEKST-NAPRAVLENIYA-1' in q[0] and q[0].index('ОБНОВЛЕНИЕ') < q[0].index('СКАЖИ-ЧТО-ВИДИШЬ')
+    assert 'KONTEKST' not in q[1] and 'ОБНОВЛЕНИЕ' not in q[1]                         # тот же контекст второй раз не шлём
+    assert 'KONTEKST-NOVYJ-1' in q[2] and 'ОБНОВЛЕНИЕ' in q[2]                          # изменился — снова целиком
+    assert (mir['d'] / 'vyzovy.txt').read_text().split().count('napr1') == 3          # во всех случаях — та же сессия (resume), не новая
+
+
+def test_proba_pokazyvaet_obnovlenie_i_nichego_ne_pishet(mir):
+    (mir['d'] / 'sessii').mkdir()
+    (mir['d'] / 'sessii' / 'napr1.id').write_text('thread-staraya\n')
+    o = zapusk(mir, '--proba', '1', str(mir['v'])).stdout
+    assert 'будет ОБНОВЛЁН' in o and 'резерв денег: номер napr1-' in o
+    assert not (mir['d'] / 'sessii' / 'napr1.kontekst-sha').exists() and not (mir['d'] / 'rashod.txt').exists()
+
+
+def test_rezerv_deneg_pod_svoim_nomerom_i_zakryvaetsya_tem_zhe(mir):
+    assert zapusk(mir, '1', str(mir['v'])).returncode == 0
+    assert zapusk(mir, '2', str(mir['v'])).returncode == 0
+    pered = [x.split() for x in (mir['d'] / 'rashod.txt').read_text().splitlines() if x.startswith('pered')]
+    posle = [x.split() for x in (mir['d'] / 'rashod.txt').read_text().splitlines() if x.startswith('posle')]
+    assert len(pered) == 2 and len(posle) == 2
+    assert pered[0][1].startswith('napr1-') and pered[1][1].startswith('napr2-') and pered[0][1] != pered[1][1]
+    assert [p[2:] for p in pered] == [p[2:] for p in pered] and all(len(p) == 4 and p[2].isdigit() and p[3].isdigit() for p in pered)   # вход и выход оценены числами
+    assert posle[0][-1] == pered[0][1] and posle[1][-1] == pered[1][1]                  # закрывается ровно тот резерв, что открыт
+
+
+def test_dva_voprosa_odnogo_napravleniya_v_raznye_papki(mir):
+    assert zapusk(mir, '1', str(mir['v'])).returncode == 0
+    assert zapusk(mir, '1', str(mir['v'])).returncode == 0
+    papki = list((mir['papki'] / 'astra-napr1').iterdir())
+    assert len(papki) == 2 and all((p / 'otvet.md').is_file() for p in papki)          # ответ второго не затёр первый
 
 
 def test_kontekst_tolko_svoi_zadachi_i_slova():
