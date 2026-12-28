@@ -172,8 +172,8 @@ def _brat(imya: str):
 def upakovat(src: str, dst: str, limit: int = PREDEL, phone=None, kadr=None, szhat_f=None, priemka_f=None, rab=None, kodek: str = 'jpeg') -> dict:
     """ШАГ УПАКОВКИ конвейера (dop `upak_kak_nesz`, Z167-n13; вместо `shag_upak.upakovat`): src (форма + краска как есть, БЕЗ правки цвета) → три цели по граням
     (`szhat`) → автоприёмка против src (`upak_priemka.priemka`: 9 кадров + 2 крупных) → самый лёгкий прошедший → dst. Возврат — как у `shag_upak.upakovat`:
-    {status, prichina, chisla{}, vyhod{glb[, glb_tel]}, popytki[], detali[]}. Нет ни одного прошедшего — `ne_proshla` (файлов нет); приёмку не снять (нет рендера) — `ne_provereno`
-    с причиной (договор: непроверенное не выглядит готовым). Подмены `szhat_f`, `priemka_f`, `phone`, `kadr` — для тестов. Телефонная копия — как у прежней упаковки."""
+    {status, prichina, chisla{}, vyhod{glb[, glb_tel]}, popytki[], detali[]}. Нет ни одного прошедшего — `ne_proshla` (файлов нет); приёмку не снять (нет рендера) или мерка
+    не измерена (`vybor.status = review`, Z167-n32) — `ne_provereno` с причиной (договор: непроверенное не выглядит готовым). Подмены `szhat_f`, `priemka_f`, `phone`, `kadr` — для тестов. Телефонная копия — как у прежней упаковки."""
     import shutil
     import tempfile
     import time
@@ -212,6 +212,14 @@ def upakovat(src: str, dst: str, limit: int = PREDEL, phone=None, kadr=None, szh
             if x['ok'] and k in m.get('varianty', {}):
                 x['kadry_prochli'] = bool(m['varianty'][k]['vse_kadry_prochli'])
                 x['plohie_kadry'] = m['varianty'][k]['plohie_kadry'][:4]
+                if m['varianty'][k].get('ne_izmereno_kadry'):
+                    x['ne_izmereno_kadry'] = m['varianty'][k]['ne_izmereno_kadry'][:4]
+        if not vyb and (m.get('vybor') or {}).get('status') == 'review':     # Z167-n32: не измерено ≠ прошло и ≠ «деталь потеряна» — на проверку человеку
+            ne_izm = sorted({p for x in res['popytki'] for p in x.get('ne_izmereno_kadry', [])})
+            res['prichina'] = 'не измерено: ' + (', '.join(sorted({p.split(':', 1)[-1] for p in ne_izm})) or '?')
+            res['detali'] = ne_izm[:6]
+            res['chisla']['vremya_s'] = round(time.time() - t0, 1)
+            return res
         if not vyb:
             res['status'] = NE_PROSHLA
             res['prichina'] = P_DETAL

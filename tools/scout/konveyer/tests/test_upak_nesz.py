@@ -2,7 +2,8 @@
 Упаковка: команда gltfpack как в совете; JPEG 4:4:4 один раз из PNG; лестница q95 → q94 → q92 при весе выше предела (предел включительно); доля упрощения = цель / граней, не больше 1;
 файл результата — тот же JPEG (перекодировки нет), цвет атласа почти не меняется; не влезло на последней ступени — «не прошла», не молча.
 Приёмка: ΔE2000 по таблице Sharma; тот же кадр — проходит; новое светлое/тёмное пятно, сдвиг силуэта, чужая яркость — красный; выбор самого лёгкого прошедшего; окно крупного плана внутри кадра;
-проблемное место — где СТАРОЕ дальше всего. Мутанты (правка кода → проверка краснеет).
+проблемное место — где СТАРОЕ дальше всего. Не измерено ≠ прошло (Z167-n32): SSIM/цвет None или NaN — review с причиной «не измерено: <мерка>», вариант не выбирается,
+шаг упаковки — ne_provereno; тонкие детали (IoU маски) — отдельной строкой. Мутанты (правка кода → проверка краснеет).
   python3 tools/scout/konveyer/tests/test_upak_nesz.py      (нужны numpy, scipy, PIL)"""
 from __future__ import annotations
 
@@ -162,6 +163,28 @@ def _kadr(s=200, L=None):
     return rgb
 
 
+def check_upakovat_review(U, tmp):
+    """Z167-n32: приёмка вернула review (мерка не измерена) — шаг упаковки `ne_provereno` с причиной «не измерено: ssim», файла нет; не proshla и не «деталь потеряна»."""
+    d = os.path.join(tmp, 'rv')
+    os.makedirs(d)
+    src, dst = os.path.join(d, 'syroj.glb'), os.path.join(d, 'vyhod.glb')
+    open(src, 'wb').write(b'g' * 100)
+
+    def szhat_f(s, papka, predel=0, **kw):
+        os.makedirs(papka, exist_ok=True)
+        put = os.path.join(papka, 'szhatyj-100k.glb')
+        open(put, 'wb').write(b'z' * 50)
+        return {'granej_vhod': 400000, 'varianty': {'100000': {'status': 'proshla', 'bajt': 50, 'q': 95, 'granej': 100000, 'put': put}}}
+
+    def priemka_f(s, papka, rab=None, **kw):
+        return {'varianty': {'100k': {'put': os.path.join(papka, 'szhatyj-100k.glb'), 'bajt': 50, 'status': 'review', 'vse_kadry_prochli': False, 'plohie_kadry': [],
+                                      'ne_izmereno_kadry': ['a000:ssim', 'sverhu:ssim']}},
+                'vybor': {'vybran': None, 'status': 'review', 'na_review': ['100k']}}
+    r = U.upakovat(src, dst, szhat_f=szhat_f, priemka_f=priemka_f, rab=os.path.join(d, 'rab'))
+    assert r['status'] == 'ne_provereno' and r['prichina'] == 'не измерено: ssim', ('не измерено — на проверку, не «прошла» и не «деталь потеряна»', r['status'], r['prichina'])
+    assert r['detali'] == ['a000:ssim', 'sverhu:ssim'] and not os.path.exists(dst), r
+
+
 def check_deltae(P):
     a = np.array([[50.0, 2.6772, -79.7751], [50.0, 2.5, 0.0], [50.0, 0.0, 0.0]])
     b = np.array([[50.0, 0.0, -82.7485], [73.0, 25.0, -18.0], [50.0, 0.0, 0.0]])
@@ -215,6 +238,66 @@ def check_vybor(P):
     assert P.vybrat({}) == {'vybran': None, 'status': 'ne_proshla'}
 
 
+def _polosa(h, w, s=200):
+    k = _kadr(s)
+    k[..., 3] = 0
+    y0, x0 = s // 2 - h // 2, s // 2 - w // 2
+    k[y0:y0 + h, x0:x0 + w, 3] = 255
+    return k
+
+
+def check_ne_izmereno_ssim(P):
+    """Z167-n32 (находка Astra, урок 923): SSIM=None — не «прошло». Полоса 10×40 px: цвет мерить есть где (после отступа 3 px ≥ 100 точек), окна SSIM 7×7 мало → None."""
+    k = _polosa(10, 40)
+    r = P.merka_pary(k, k.copy())
+    assert r['ssim'] is None and r['de_med'] == 0.0, ('полоса: SSIM не мерится, цвет мерится', r)
+    assert r['status'] == 'review' and r['prochla'] is False, ('не измерено ≠ прошло', r)
+    assert r['ne_izmereno'] == ['ssim'] and 'не измерено: ssim' in r['prichiny'] and r['plohie'] == [], r
+    assert r['tonkie_detali'] == {'iou_maski': 1.0, 'porog': 0.995, 'status': 'ok'}, ('тонкие детали — отдельной строкой', r['tonkie_detali'])
+
+
+def check_ne_izmereno_tonkij(P):
+    """Проволока 4 px: после отступа цвет мерить негде — все мерки цвета/пятен/SSIM «не измерено», статус review; сдвиг проволоки ловит IoU маски — красный."""
+    k = _kadr()
+    k[..., 3] = 0
+    k[40:44, 20:180, 3] = 255
+    k[20:180, 100:104, 3] = 255
+    r = P.merka_pary(k, k.copy())
+    assert r['status'] == 'review' and not r['prochla'], r
+    assert set(r['ne_izmereno']) == {'de_med', 'de_p95', 'ssim', 'svetloe_pyatno', 'temnoe_pyatno'}, r['ne_izmereno']
+    assert r['tonkie_detali']['status'] == 'ok', r['tonkie_detali']
+    c = np.zeros_like(k)
+    c[:, 6:] = k[:, :-6]
+    r2 = P.merka_pary(k, c)
+    assert r2['status'] == 'ne_proshla' and 'iou' in r2['plohie'] and r2['tonkie_detali']['status'] == 'ne_proshla', ('порог нарушен — красный главнее «не измерено»', r2)
+    pusto = np.zeros_like(k)
+    r3 = P.merka_pary(pusto, pusto.copy())
+    assert r3['status'] == 'ne_proshla' and r3['plohie'] == ['net_predmeta'], ('пустые кадры — «предмет не найден», не review', r3)
+
+
+def check_ocenit_nan(P):
+    zn = dict(iou=1.0, de_med=0.1, de_p95=0.5, ssim=0.99, svetloe_pyatno=0.0, temnoe_pyatno=0.0)
+    assert P.ocenit(zn)['status'] == 'ok'
+    for m in zn:
+        for plohoe in (None, float('nan'), float('inf')):
+            r = P.ocenit({**zn, m: plohoe})
+            assert r['status'] == 'review' and r['prochla'] is False and r['ne_izmereno'] == [m] and f'не измерено: {m}' in r['prichiny'], (m, plohoe, r)
+    r = P.ocenit({**zn, 'ssim': None, 'de_med': 5.0})
+    assert r['status'] == 'ne_proshla' and r['plohie'] == ['de_med'] and r['ne_izmereno'] == ['ssim'], ('красный главнее; «не измерено» всё равно в причинах', r)
+
+
+def check_status_i_vybor_review(P):
+    ok, rv, ne = {'status': 'ok', 'prochla': True}, {'status': 'review', 'prochla': False}, {'status': 'ne_proshla', 'prochla': False}
+    assert P.status_varianta({'a': ok, 'b': ok}) == 'ok'
+    assert P.status_varianta({'a': ok, 'b': rv}) == 'review', 'один не измеренный кадр — весь вариант на проверку'
+    assert P.status_varianta({'a': rv, 'b': ne}) == 'ne_proshla'
+    assert P.status_varianta({}) == 'ne_proshla', 'нет кадров — не проход'
+    v = {'100k': dict(bajt=1, vse_kadry_prochli=False, status='review')}
+    assert P.vybrat(v) == {'vybran': None, 'status': 'review', 'na_review': ['100k']}, 'review не выбирается и не выдаётся за «не прошла»'
+    v['200k'] = dict(bajt=9, vse_kadry_prochli=True, status='ok')
+    assert P.vybrat(v) == {'vybran': '200k', 'status': 'proshla', 'na_review': ['100k']}, 'лёгкий не измеренный не выбран вместо проверенного'
+
+
 def check_okno_i_goryachee(P):
     y0, y1, x0, x1 = P.okno(5, 2040, 2048)
     assert (y0, x1) == (0, 2048) and y1 - y0 == 1024 and x1 - x0 == 1024, 'окно целиком внутри кадра'
@@ -235,8 +318,9 @@ def check_pyatno_size(P):
 
 
 PROVERKI_U = [check_komanda, check_jpeg]
-PROVERKI_UT = [check_szhat_prostoj, check_lestnica, check_cvet_ne_trogaem]
-PROVERKI_P = [check_deltae, check_merka_odinakovye, check_merka_pyatno, check_merka_cvet_i_kontur, check_vybor, check_okno_i_goryachee, check_pyatno_size]
+PROVERKI_UT = [check_szhat_prostoj, check_lestnica, check_cvet_ne_trogaem, check_upakovat_review]
+PROVERKI_P = [check_deltae, check_merka_odinakovye, check_merka_pyatno, check_merka_cvet_i_kontur, check_vybor, check_okno_i_goryachee, check_pyatno_size,
+              check_ne_izmereno_ssim, check_ne_izmereno_tonkij, check_ocenit_nan, check_status_i_vybor_review]
 
 MUTANTY_U = [
     ("KLJUCHI = ['-cc', '-sv', '-slb', '-se', '0.0015', '-vp', '14', '-vt', '16', '-vn', '12']", "KLJUCHI = ['-cc', '-sv', '-se', '0.0015', '-vp', '14', '-vt', '12', '-vn', '12']"),
@@ -248,6 +332,7 @@ MUTANTY_U = [
     ("            if q not in jpgs:\n                jpgs[q] = kartinka_iz_png(png, kodek, q)", "            jpgs[q] = kartinka_iz_png(png, kodek, 80)"),
     ("            info.update(status='ne_proshla', prichina='bolshe_predela', bajt=info['popytki'][-1]['bajt'])", "            info.update(status='proshla', bajt=info['popytki'][-1]['bajt'])"),
     ("rc, log = zapusk(komanda(vh, imya, cel / n0, gltfpack))", "rc, log = zapusk(komanda(vh, imya, cel / n0 / 2, gltfpack))"),
+    ("        if not vyb and (m.get('vybor') or {}).get('status') == 'review':", "        if False:"),
 ]
 MUTANTY_P = [
     ("PORO = dict(ssim=0.985, de_med=1.0, de_p95=3.0, iou=0.995, pyatno=0.001, dl_pyatna=5.0,", "PORO = dict(ssim=0.985, de_med=1.0, de_p95=3.0, iou=0.995, pyatno=0.5, dl_pyatna=5.0,"),
@@ -255,8 +340,15 @@ MUTANTY_P = [
     ("PORO = dict(ssim=0.985, de_med=1.0, de_p95=3.0, iou=0.995, pyatno=0.001, dl_pyatna=5.0,", "PORO = dict(ssim=0.985, de_med=1.0, de_p95=3.0, iou=0.2, pyatno=0.001, dl_pyatna=5.0,"),
     ("    r['temnoe_pyatno'] = round(najbolshee_pyatno((dl < -P['dl_pyatna']) & vn) / predmet, 5)", "    r['temnoe_pyatno'] = 0.0"),
     ("    r['svetloe_pyatno'] = round(najbolshee_pyatno((dl > P['dl_pyatna']) & vn) / predmet, 5)", "    r['svetloe_pyatno'] = 0.0"),
-    ("    if vn.sum() < 100:", "    if False:"),
-    ("    return {'vybran': min(proshli)[2], 'status': 'proshla'}", "    return {'vybran': min((v['bajt'], k) for k, v in varianty.items())[1], 'status': 'proshla'}"),
+    ("    if (ur | uc).sum() < 100:", "    if False:"),
+    ("    if vn.sum() >= 100:", "    if True:"),
+    # Z167-n32: «не измерено» → ok (повтор урока 923) — каждый путь красный
+    ("    status = STATUS_NE if plohie else (STATUS_REVIEW if ne_izm else STATUS_OK)", "    status = STATUS_NE if plohie else STATUS_OK"),
+    ("        return x is not None and bool(np.isfinite(float(x)))", "        return x is not None"),
+    ("    return STATUS_NE if STATUS_NE in st or not kadry else (STATUS_REVIEW if STATUS_REVIEW in st else STATUS_OK)", "    return STATUS_NE if STATUS_NE in st or not kadry else STATUS_OK"),
+    ("        return {'vybran': None, 'status': STATUS_REVIEW if na_review else 'ne_proshla', **dop}", "        return {'vybran': None, 'status': 'ne_proshla', **dop}"),
+    ("    r['tonkie_detali'] = dict(iou_maski=round(iou, 5), porog=P['iou'], status=STATUS_OK if iou >= P['iou'] else STATUS_NE)", "    r['tonkie_detali'] = dict(iou_maski=round(iou, 5), porog=P['iou'], status=STATUS_OK)"),
+    ("    return {'vybran': min(proshli)[2], 'status': 'proshla', **dop}", "    return {'vybran': min((v['bajt'], k) for k, v in varianty.items())[1], 'status': 'proshla', **dop}"),
     ("    y0 = int(min(max(cy - okno_px // 2, 0), razmer - okno_px))", "    y0 = int(max(cy - okno_px // 2, 0))"),
     ("    cy, cx = np.unravel_index(int(np.argmax(sm)), sm.shape)", "    cy, cx = np.unravel_index(int(np.argmin(sm)), sm.shape)"),
     ("    Sl = 1 + 0.015 * (Lb - 50) ** 2 / np.sqrt(20 + (Lb - 50) ** 2)", "    Sl = 1.0"),

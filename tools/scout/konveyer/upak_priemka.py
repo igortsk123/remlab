@@ -6,6 +6,8 @@
 (нет старого — места по самому худшему кадру варианта). Пороги на КАЖДОМ кадре (стартовые, калибруются по замечаниям владельца; `PORO`):
   SSIM внутри силуэта ≥ 0,985 · медиана ΔE2000 ≤ 1,0 · P95 ≤ 3,0 · IoU силуэтов ≥ 0,995 · новое светлое/тёмное пятно (связная область |ΔL*| > 5 после размытия σ=2 px) ≤ 0,10 % предмета.
 Фон исключён, внешний контур отступлен на 3 px, внутренние швы остаются. Любой кадр красный — вариант не прошёл; из прошедших — самый лёгкий по байтам; нет прошедшего — «не принимать».
+Не измерено ≠ прошло (Z167-n32, урок 923): мерка None/NaN (SSIM у предмета тоньше окна, цвет у предмета тоньше отступа) — кадр `review` с причиной «не измерено: <мерка>», вариант не выбирается;
+нет ни одного ok, но есть review — `vybor.status = review`. Тонкие детали (IoU маски) — отдельной строкой `tonkie_detali` у кадра и варианта.
 Свет — страницы (нейтральный); режим «чистое альбедо» в просмотрщике не снять (нет безсветного режима) — отдельно меряется атлас (ΔE2000 JPEG ↔ PNG по пикселям атласа, `atlas`).
 Результат — `merki.json` рядом с вариантами. Бракует человек; мерка только подсказывает.
 
@@ -90,31 +92,63 @@ def merka_pary(ref_rgba: np.ndarray, cand_rgba: np.ndarray, P: dict | None = Non
     obshch = (ar > 250) & (ac > 250)
     vn = binary_erosion(obshch, iterations=int(P['otstup']))
     r = dict(iou=round(iou, 5), pikselej=int(vn.sum()))
-    if vn.sum() < 100:
-        r.update(prochla=False, prichina='предмет в кадре не найден')
+    r['tonkie_detali'] = dict(iou_maski=round(iou, 5), porog=P['iou'], status=STATUS_OK if iou >= P['iou'] else STATUS_NE)   # отдельной строкой: тонкое (ножки, проволока) видит только маска
+    if (ur | uc).sum() < 100:
+        r.update(status=STATUS_NE, prochla=False, plohie=['net_predmeta'], ne_izmereno=[], prichiny=['предмет в кадре не найден'], prichina='предмет в кадре не найден')
         return r
-    lr, lc = rgb_lab(ref_rgba[..., :3]), rgb_lab(cand_rgba[..., :3])
-    de = ciede2000(lr[vn], lc[vn])
-    r['de_med'], r['de_p95'], r['de_max'] = round(float(np.median(de)), 3), round(float(np.percentile(de, 95)), 3), round(float(de.max()), 2)
-    s = SU.ssim_vnutri(Image.fromarray(ref_rgba), Image.fromarray(cand_rgba))
-    r['ssim'] = s
-    dl = gaussian_filter(lc[..., 0], P['sigma']) - gaussian_filter(lr[..., 0], P['sigma'])
-    predmet = float(max(ur.sum(), 1))
-    r['svetloe_pyatno'] = round(najbolshee_pyatno((dl > P['dl_pyatna']) & vn) / predmet, 5)
-    r['temnoe_pyatno'] = round(najbolshee_pyatno((dl < -P['dl_pyatna']) & vn) / predmet, 5)
-    plohie = [k for k, ok in (('iou', iou >= P['iou']), ('de_med', r['de_med'] <= P['de_med']), ('de_p95', r['de_p95'] <= P['de_p95']),
-                              ('ssim', s is None or s >= P['ssim']), ('svetloe_pyatno', r['svetloe_pyatno'] <= P['pyatno']), ('temnoe_pyatno', r['temnoe_pyatno'] <= P['pyatno'])) if not ok]
-    r['prochla'] = not plohie
-    r['plohie'] = plohie
+    r.update(de_med=None, de_p95=None, de_max=None, ssim=None, svetloe_pyatno=None, temnoe_pyatno=None)
+    if vn.sum() >= 100:                     # меньше — предмет тоньше отступа: цвет и пятна не мерить, «не измерено», не «прошло»
+        lr, lc = rgb_lab(ref_rgba[..., :3]), rgb_lab(cand_rgba[..., :3])
+        de = ciede2000(lr[vn], lc[vn])
+        r['de_med'], r['de_p95'], r['de_max'] = round(float(np.median(de)), 3), round(float(np.percentile(de, 95)), 3), round(float(de.max()), 2)
+        r['ssim'] = SU.ssim_vnutri(Image.fromarray(ref_rgba), Image.fromarray(cand_rgba))
+        dl = gaussian_filter(lc[..., 0], P['sigma']) - gaussian_filter(lr[..., 0], P['sigma'])
+        predmet = float(max(ur.sum(), 1))
+        r['svetloe_pyatno'] = round(najbolshee_pyatno((dl > P['dl_pyatna']) & vn) / predmet, 5)
+        r['temnoe_pyatno'] = round(najbolshee_pyatno((dl < -P['dl_pyatna']) & vn) / predmet, 5)
+    r.update(ocenit({**r, 'iou': iou}, P))
+    r['prichina'] = '; '.join(r['prichiny'])
     return r
+
+
+STATUS_OK, STATUS_REVIEW, STATUS_NE = 'ok', 'review', 'ne_proshla'
+
+
+def izmereno(x) -> bool:
+    """Мерка есть: конечное число (не None, не NaN, не inf)."""
+    try:
+        return x is not None and bool(np.isfinite(float(x)))
+    except (TypeError, ValueError):
+        return False
+
+
+def ocenit(zn: dict, P: dict | None = None) -> dict:
+    """{мерка: значение} → {status ok|review|ne_proshla, prochla, plohie, ne_izmereno, prichiny}. Не измерено ≠ прошло (урок 923, находка Astra n32):
+    None/NaN по ЛЮБОЙ мерке — review с причиной «не измерено: <мерка>»; нарушен порог — ne_proshla (главнее review). prochla — только ok."""
+    P = {**PORO, **(P or {})}
+    usl = {'iou': lambda x: x >= P['iou'], 'de_med': lambda x: x <= P['de_med'], 'de_p95': lambda x: x <= P['de_p95'], 'ssim': lambda x: x >= P['ssim'],
+           'svetloe_pyatno': lambda x: x <= P['pyatno'], 'temnoe_pyatno': lambda x: x <= P['pyatno']}
+    ne_izm = [k for k in usl if not izmereno(zn.get(k))]
+    plohie = [k for k, f in usl.items() if k not in ne_izm and not f(float(zn[k]))]
+    status = STATUS_NE if plohie else (STATUS_REVIEW if ne_izm else STATUS_OK)
+    return dict(status=status, prochla=status == STATUS_OK, plohie=plohie, ne_izmereno=ne_izm,
+                prichiny=[f'не прошло: {k}' for k in plohie] + [f'не измерено: {k}' for k in ne_izm])
+
+
+def status_varianta(kadry: dict) -> str:
+    """Статусы кадров → статус варианта: любой красный — ne_proshla; иначе любой «не измерено» — review; все ok — ok."""
+    st = {c.get('status', STATUS_OK if c.get('prochla') else STATUS_NE) for c in kadry.values()}
+    return STATUS_NE if STATUS_NE in st or not kadry else (STATUS_REVIEW if STATUS_REVIEW in st else STATUS_OK)
 
 
 def vybrat(varianty: dict) -> dict:
     """{метка: {bajt, vse_kadry_prochli}} → {'vybran': метка самого лёгкого прошедшего | None, 'status': proshla|ne_proshla}. Равные байты — меньше граней (меньшая метка по числу)."""
     proshli = [(v['bajt'], int(''.join(c for c in k if c.isdigit()) or 0), k) for k, v in varianty.items() if v.get('vse_kadry_prochli')]
+    na_review = sorted(k for k, v in varianty.items() if v.get('status') == STATUS_REVIEW)
+    dop = {'na_review': na_review} if na_review else {}
     if not proshli:
-        return {'vybran': None, 'status': 'ne_proshla'}
-    return {'vybran': min(proshli)[2], 'status': 'proshla'}
+        return {'vybran': None, 'status': STATUS_REVIEW if na_review else 'ne_proshla', **dop}
+    return {'vybran': min(proshli)[2], 'status': 'proshla', **dop}
 
 
 def goryachee(ref_rgba: np.ndarray, old_rgba: np.ndarray, P: dict | None = None):
@@ -213,9 +247,14 @@ def priemka(syroj: str, papka: str, staroe: str | None = None, rab: str | None =
             kadry[nm] = merka_pary(a, b, P)
             lenta = np.concatenate([a[..., :3], b[..., :3]], 1)
             Image.fromarray(lenta).save(os.path.join(papka, f'krupno{i + 1}-{k}.png'))
-        prochli = all(c['prochla'] for c in kadry.values())
+        st = status_varianta(kadry)
         plohie = sorted({(n, x) for n, c in kadry.items() for x in c.get('plohie', ['net_predmeta'] if not c['prochla'] else [])})
-        res['varianty'][k] = dict(put=p, bajt=os.path.getsize(p), vse_kadry_prochli=prochli, plohie_kadry=[f'{n}:{x}' for n, x in plohie], kadry=kadry)
+        ne_izm = sorted({(n, x) for n, c in kadry.items() for x in c.get('ne_izmereno', [])})
+        tonk = {n: c['tonkie_detali'] for n, c in kadry.items() if 'tonkie_detali' in c}
+        res['varianty'][k] = dict(put=p, bajt=os.path.getsize(p), status=st, vse_kadry_prochli=st == STATUS_OK, plohie_kadry=[f'{n}:{x}' for n, x in plohie],
+                                  ne_izmereno_kadry=[f'{n}:{x}' for n, x in ne_izm], prichiny=sorted({f'не измерено: {x}' for _, x in ne_izm}),
+                                  tonkie_detali=dict(iou_maski_min=min((t['iou_maski'] for t in tonk.values()), default=None),
+                                                     kadry_nizhe_poroga=sorted(n for n, t in tonk.items() if t['status'] != STATUS_OK)), kadry=kadry)
     if staroe:
         res['staroe_dlya_sravneniya'] = {v['name']: merka_pary(ref_k[v['name']], kadr(rab, 'staroe', v['name']), P) for v in VIDY}
     res.update(vybor=vybrat(res['varianty']))
@@ -233,7 +272,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     r = priemka(a.syroj, a.papka, a.staroe, a.rab)
     for k, v in r['varianty'].items():
-        print(k, 'прошёл' if v['vse_kadry_prochli'] else 'НЕ прошёл', v['bajt'], v['plohie_kadry'][:6])
+        print(k, {STATUS_OK: 'прошёл', STATUS_REVIEW: 'НА ПРОВЕРКУ (не измерено)'}.get(v['status'], 'НЕ прошёл'), v['bajt'], v['plohie_kadry'][:6], v['ne_izmereno_kadry'][:6])
+        print(f"  тонкие детали (IoU маски): min {v['tonkie_detali']['iou_maski_min']} · ниже порога: {v['tonkie_detali']['kadry_nizhe_poroga'] or 'нет'}")
     print('выбран:', r['vybor'])
     return 0 if r['vybor']['status'] == 'proshla' else 1
 
