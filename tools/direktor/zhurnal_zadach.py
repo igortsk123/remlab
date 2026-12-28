@@ -12,6 +12,7 @@
 
   novaya Z «текст» [--tg М/БОТ/ID/REV]     ochered Z [--mesto N] [--prover-do ВРЕМЯ]      naznacheno Z --okno «М/окно» --brief Ф      prinyal Z --poruchenie П --otpechatok Х
   hod Z «что → дальше»      zhdu Z --kogo «…» --do ВРЕМЯ «…»      sdal Z --sha Х «…»      stop Z «…»      zakryt Z --sha Х --proverka «CI: … · живое: …» (у каждой метки — что проверено или N/A: причина)
+  zakryt-po-sha Z --sha Х --proverka «…»   (Z180: принятое работой, что уже в main: SHA — предок origin/main, проверяет git; только из НОВАЯ/ОЧЕРЕДЬ)
   otmenena Z (--tg … | «не задача: причина»)      vozvrat Z «…»      pauza Z --tg …      osvobodil Z --prover-do ВРЕМЯ «…»      privyazat Z --tg …      ne-zadacha --tg … «причина»
   ekran-limita [E…] (строки экрана, давшие тревогу «лимит»)
   perenos Z --okno «М/новое окно» (окно задачи сменилось: переезд; статус не меняет)
@@ -38,14 +39,14 @@ ZHDU_MAKS_CH = 4                         # «ЖДУ до» — не дальше
 OSVOBODIL_MAKS_CH = 24
 TEKST_MAKS = 300
 RAB = ('prinyal', 'hod', 'zhdu', 'sdal', 'stop')
-DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'priemka', 'pomoshch', 'perenos', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen', 'obeshchal', 'obeshchanie_sdelano', 'import_zakryt')
+DIREKTOR = ('novaya', 'ochered', 'naznacheno', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'privyazat', 'priemka', 'pomoshch', 'perenos', 'ne_zadacha', 'smena_dt', 'nachat', 'import_novaya', 'otvet', 'otvet_vstavlen', 'obeshchal', 'obeshchanie_sdelano', 'import_zakryt', 'zakryt_po_sha')
 OBESHCHANIE_UMOLCH_MIN = 60                  # Z127: срок обещания по умолчанию — через час (--do не задан)
 OBESHCHANIE_MAKS_CH = 48                     # дальше — не обещание, а задача
-STATUS_CMD = ('novaya', 'import_novaya', 'ochered', 'naznacheno', 'prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'import_zakryt')   # события, что меняют статус Z
+STATUS_CMD = ('novaya', 'import_novaya', 'ochered', 'naznacheno', 'prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena', 'vozvrat', 'pauza', 'osvobodil', 'import_zakryt', 'zakryt_po_sha')   # события, что меняют статус Z
 IMENA = dict(novaya='НОВАЯ', ochered='ОЧЕРЕДЬ', naznacheno='НАЗНАЧЕНА', prinyal='ПРИНЯЛ', hod='ХОД', zhdu='ЖДУ', sdal='СДАЛ', stop='СТОП', zakryt='ЗАКРЫТ',
              otmenena='ОТМЕНЕНА', vozvrat='ВОЗВРАТ', pauza='ПАУЗА ВЛАДЕЛЬЦА', osvobodil='ОСВОБОДИЛ', privyazat='ПРИВЯЗКА', priemka='ПРИЁМКА', pomoshch='ПОМОЩЬ', perenos='ПЕРЕНОС', ne_zadacha='НЕ-ЗАДАЧА', smena_dt='СМЕНА ДИРЕКТОРА',
              nachat='НАЧАЛО', import_novaya='НОВАЯ (импорт)', otvet='ОТВЕТ ДИРЕКТОРА', otvet_vstavlen='ОТВЕТ ВСТАВЛЕН', obeshchal='ОБЕЩАНИЕ', obeshchanie_sdelano='ОБЕЩАНИЕ ВЫПОЛНЕНО',
-             import_zakryt='ЗАКРЫТ (импорт: сделано до журнала)')
+             import_zakryt='ЗАКРЫТ (импорт: сделано до журнала)', zakryt_po_sha='ЗАКРЫТ (по SHA в main)')
 STATUSY = dict(novaya='NOVAYA', ochered='OCHERED', naznacheno='NAZNACHENA', prinyal='PRINYAL', hod='HOD', zhdu='ZHDU', sdal='SDAL', stop='STOP', zakryt='ZAKRYT', otmenena='OTMENENA')
 ZAKRYTYE = ('ZAKRYT', 'OTMENENA')
 ISTORIYA = (*RAB, 'naznacheno', 'vozvrat', 'osvobodil', 'zakryt', 'perenos')               # Z166-n1: события, после которых задача уже не «сделана до журнала» (счётчик `rabota`)
@@ -56,7 +57,7 @@ RX_SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})')
 # Z166 п. 4: ключи с данными — какие берёт каждая команда; ключ, который команда не берёт, — ОТКАЗ (раньше молча терялся). --id/--dt/--nz/--ver/--kto/--poruchenie — у всех.
 DANNYE = ('tg', 'okno', 'brief', 'otpechatok', 'sha', 'proverka', 'kogo', 'do', 'prover_do', 'mesto', 'novyj', 'ne_dubl', 'obeshchanie')
 KLYUCHI_KOMANDY = dict(novaya=('tg', 'ne_dubl'), ochered=('mesto', 'prover_do'), naznacheno=('okno', 'brief'), prinyal=('otpechatok',), hod=(), zhdu=('kogo', 'do'), sdal=('sha',),
-                       stop=(), zakryt=('sha', 'proverka'), otmenena=('tg',), vozvrat=(), pauza=('tg',), osvobodil=('prover_do',), privyazat=('tg',), ne_zadacha=('tg',),
+                       stop=(), zakryt=('sha', 'proverka'), zakryt_po_sha=('sha', 'proverka'), otmenena=('tg',), vozvrat=(), pauza=('tg',), osvobodil=('prover_do',), privyazat=('tg',), ne_zadacha=('tg',),
                        perenos=('okno',), priemka=('okno', 'sha'), pomoshch=('okno',), obeshchal=('kogo', 'do'), obeshchanie_sdelano=('obeshchanie',), nachat=('novyj',), smena_dt=('novyj',))
 
 
@@ -162,7 +163,7 @@ def primenit(st, e):
     zs['ts'] = e['ts']
     if cmd in ISTORIYA:                                                          # Z166-n1 (28.12, Z131: возврат + 3 ХОД + ОСВОБОДИЛ, а импорт закрыл «сделано до журнала»)
         zs['rabota'] = zs.get('rabota', 0) + 1
-    if cmd in ('zakryt', 'import_zakryt'):
+    if cmd in ('zakryt', 'import_zakryt', 'zakryt_po_sha'):
         zs['zakryta_ranshe'] = True                                              # закрывалась — открытой её сделал возврат/новая; закрыть снова по реестру нельзя
     if e.get('tg') and e['tg'] not in zs['tg']:
         zs['tg'].append(e['tg'])
@@ -175,6 +176,8 @@ def primenit(st, e):
             zs['prover_do'] = e['prover_do']
     elif cmd == 'import_zakryt':                                                 # Z166 п. 2: сделано до журнала (реестр 100 %, в журнале без поручения) — закрыта импортом; результат — в тексте
         zs.update(status='ZAKRYT', zakryt_importom=True, prover_do=None, do_utc=None, kogo=None)
+    elif cmd == 'zakryt_po_sha':                                                 # Z180: результат уже в main — закрыта с SHA (как после приёмки), без СДАЛ
+        zs.update(status='ZAKRYT', sha=e['sha'], prover_do=None, do_utc=None, kogo=None)
     elif cmd == 'naznacheno':
         zs.update(status='NAZNACHENA', por=e['poruchenie'], otp=e['otpechatok'], nz_h=e['nz_h'], okno=e['okno'], nazn=max(zs['nazn'] + 1, int(e['poruchenie'].rsplit('-n', 1)[1])), sha=None, do_utc=None, kogo=None, prover_do=None)
     elif cmd in ('prinyal', 'hod', 'zhdu', 'sdal', 'stop', 'zakryt', 'otmenena'):
@@ -214,7 +217,7 @@ def primenit(st, e):
         if zs['por']:
             zs['proshlye'].append(zs['por'])
         zs.update(status='OCHERED', por=None, nz_h=None, okno=None, sha=None, do_utc=None, kogo=None, prover_do=e['prover_do'])
-    if cmd in ('naznacheno', 'vozvrat', 'osvobodil', 'zakryt', 'otmenena'):      # новое поручение/возврат/конец — прежние приёмки не действуют
+    if cmd in ('naznacheno', 'vozvrat', 'osvobodil', 'zakryt', 'otmenena', 'zakryt_po_sha'):      # новое поручение/возврат/конец — прежние приёмки не действуют
         zs['priemki'] = {}
     return st
 
@@ -303,6 +306,32 @@ def _bez_dublya(st, a, z, d):
                     'другая задача — повтори с --ne-dubl «чем отличается»', 4)
 
 
+def vetka_main():
+    """Ветка, в которой должен лежать результат (Z180): ZHURNAL_ZADACH_MAIN, по умолчанию origin/main."""
+    return os.environ.get('ZHURNAL_ZADACH_MAIN') or 'origin/main'
+
+
+def v_main(sha_, vetka):
+    """SHA — предок ветки `vetka` в репозитории этих инструментов (ZHURNAL_ZADACH_REPO или копия, где лежит скрипт); иначе Otkaz. Сеть не трогает: свежесть origin/main — git fetch до команды."""
+    import subprocess
+    repo = os.environ.get('ZHURNAL_ZADACH_REPO') or os.path.dirname(os.path.abspath(__file__))
+
+    def git(*args):
+        try:
+            return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=60).returncode
+        except (OSError, subprocess.SubprocessError) as ex:
+            raise Otkaz(f'ЗАКРЫТ по SHA: git не ответил ({type(ex).__name__}) — SHA в {vetka} не проверен, ничего не записано', 7)
+    if git('rev-parse', '--verify', '--quiet', vetka + '^{commit}') != 0:
+        raise Otkaz(f'ЗАКРЫТ по SHA: в репозитории {repo} нет ветки {vetka} (git fetch?) — SHA не проверен, ничего не записано', 7)
+    if git('cat-file', '-e', sha_ + '^{commit}') != 0:
+        raise Otkaz(f'ЗАКРЫТ по SHA: коммита {sha_} в репозитории {repo} нет (git fetch?) — ничего не записано', 7)
+    rc = git('merge-base', '--is-ancestor', sha_, vetka)
+    if rc == 1:
+        raise Otkaz(f'ЗАКРЫТ по SHA: {sha_} НЕ в {vetka} — «принято» без вливания не закрываем (после вливания и git fetch — повтори)', 7)
+    if rc != 0:
+        raise Otkaz(f'ЗАКРЫТ по SHA: git merge-base вернул {rc} — ничего не записано', 7)
+
+
 def perehod(st, cmd, a, z, now, d):
     """Правила переходов; → поля события. Отказ — Otkaz. Состояние st не меняется (его меняет primenit уже по записанному событию)."""
     zs = st['z'].get(z) or novoe_z()
@@ -356,6 +385,20 @@ def perehod(st, cmd, a, z, now, d):
                         'закрывает приёмка (СДАЛ → ЗАКРЫТ) или `zadacha zakryt`')
         if 'журнал задач' in (a.get('tekst') or '').lower():
             raise Otkaz('ЗАКРЫТ импортом: «кто» реестра ссылается на журнал задач — основание круговое (журнал закрывает по реестру, реестр — по журналу); нужно настоящее «чем сделано»')
+    elif cmd == 'zakryt_po_sha':
+        if s_ not in ('NOVAYA', 'OCHERED'):
+            raise Otkaz(f'ЗАКРЫТ по SHA — только задача без поручения (НОВАЯ/ОЧЕРЕДЬ), а {z} — {s_}: сданную закрывает приёмка (СДАЛ → ЗАКРЫТ), занятую рабочим — сперва ОСВОБОДИЛ')
+        nuzhen(a, 'sha', 'proverka')
+        if not re.fullmatch(r'[0-9a-f]{40}', a['sha']):
+            raise Otkaz('ЗАКРЫТ по SHA: нужен SHA коммита, 40 hex (ветка и короткий хеш не годятся)')
+        if len(a['proverka']) < 10:
+            raise Otkaz('--proverka: что проверено и итог (не короче 10 знаков)')
+        pochemu_ = proverka_otkaz(a['proverka'])
+        if pochemu_:
+            raise Otkaz(pochemu_)
+        vetka = vetka_main()
+        v_main(a['sha'], vetka)
+        e.update(sha=a['sha'], proverka=a['proverka'][:TEKST_MAKS], vetka=vetka)
     elif cmd == 'naznacheno':
         if s_ not in ('NOVAYA', 'OCHERED'):
             raise Otkaz(f'НАЗНАЧЕНА только из НОВАЯ/ОЧЕРЕДЬ, а {z} — {s_}')
@@ -519,7 +562,7 @@ def perehod(st, cmd, a, z, now, d):
         pass
     else:
         raise Otkaz(f'неизвестная команда {cmd}')
-    if cmd in RAB or cmd in ('zakryt', 'vozvrat', 'osvobodil', 'otmenena', 'pauza', 'ochered', 'import_zakryt'):
+    if cmd in RAB or cmd in ('zakryt', 'vozvrat', 'osvobodil', 'otmenena', 'pauza', 'ochered', 'import_zakryt', 'zakryt_po_sha'):
         e.setdefault('tekst', tekst_ok(a))
     return e
 
