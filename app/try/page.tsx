@@ -24,7 +24,7 @@ export default async function TryPage({ searchParams }: { searchParams: Search }
   const login = tryLoginOn();
   const actor = login ? await agentActorOfSession() : null;
   return (
-    <TryShell lang={lang} explicit={explicit} path="/try" fill cabinet>
+    <TryShell lang={lang} explicit={explicit} path="/try" fill cabinet signedIn={actor !== null}>
       {login && !actor ? <AgentGate lang={lang} kind="login" />
         : login && actor?.role === "accountant" ? <AgentGate lang={lang} kind="noright" />
         : <LandingHero lang={lang} signedIn={login} />}

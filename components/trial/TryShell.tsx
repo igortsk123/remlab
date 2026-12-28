@@ -17,9 +17,9 @@ const savedLangJs = (current: TrialLang) =>
   `(function(){try{var s=localStorage.getItem(${JSON.stringify(LANG_KEY)});if((s==="ru"||s==="en")&&s!==${JSON.stringify(current)}){` +
   `var u=new URL(location.href);u.searchParams.set("lang",s);location.replace(u.toString());}}catch(e){}})();`;
 
-type Props = { lang: TrialLang; explicit: boolean; path: string; children: ReactNode; fill?: boolean; cabinet?: boolean };
+type Props = { lang: TrialLang; explicit: boolean; path: string; children: ReactNode; fill?: boolean; cabinet?: boolean; signedIn?: boolean };
 
-export function TryShell({ lang, explicit, path, children, fill, cabinet }: Props) {
+export function TryShell({ lang, explicit, path, children, fill, cabinet, signedIn }: Props) {
   const t = textOf(lang).shell;
   const home = withLang("/try", lang);
   return (
@@ -31,7 +31,8 @@ export function TryShell({ lang, explicit, path, children, fill, cabinet }: Prop
           <Link className={l.logo} href={home}><i>R</i>RemLab</Link>
           <div className={l.headRight}>
             {/* Партнёрам: вход в кабинет. Шапку сайта на /try прячет HIDE_SITE_CHROME, поэтому кнопка — здесь (владелец, TG 5225 п. 7 и 5762); только на самой /try, не на страницах покупателей */}
-            {cabinet ? <Link className={`${l.btn} ${l.btnPrimary} ${l.cabinet}`} href="/lk/vhod" data-testid="trial-cabinet">{t.cabinet}</Link> : null}
+            {cabinet && signedIn ? <Link className={`${l.btn} ${l.btnPrimary} ${l.cabinet}`} href="/lk/zadaniya" data-testid="trial-cabinet-in">{t.cabinetIn}</Link> : null}
+            {cabinet && !signedIn ? <Link className={`${l.btn} ${l.btnPrimary} ${l.cabinet}`} href="/lk/vhod" data-testid="trial-cabinet">{t.cabinet}</Link> : null}
             <LangSwitch lang={lang} path={path} label={t.langLabel} />
           </div>
         </div>
