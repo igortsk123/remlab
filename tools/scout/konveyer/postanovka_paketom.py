@@ -4,13 +4,17 @@
 «прошёл шаг постановки», без неё tools/ops/demo_modeli_page.py --pokraska страницу не соберёт.
 
 Защита машины (27.12 09:33–10:00 pakardev не пускал по ssh: три копии по ~2,2 ГБ при заявке 2,0 — подкачка 13,8 из 14 ГБ):
-• ОДИН поток на машину — замок `~/.local/state/remlab/postanovka-paketom.lock`; вторая копия отказывает сразу (код 3), частей/потоков нет;
-• перед КАЖДОЙ моделью — свободная память (MemAvailable) не ниже `--min-svobodno` (2 ГБ); меньше — ждёт, пишет раз в 5 мин;
-• весь прогон — под heavy-slot с заявкой шага из графа (`pamyat_gb`), 2 ядра;
+• ОДНА копия на машину — замок `~/.local/state/remlab/postanovka-paketom.lock`; вторая копия отказывает сразу (код 3), частей нет;
+  внутри копии — `--potoki N` процессов (по умолчанию 1; не больше ядер/2 и свободной памяти / заявку шага) — один раздатчик, товар не считается дважды;
+• перед КАЖДОЙ моделью — свободная память (MemAvailable) не ниже `--min-svobodno` (2 ГБ) и заявки шага; меньше — ждёт, пишет раз в 5 мин;
+• весь прогон — под heavy-slot: заявка шага из графа (`pamyat_gb`) × потоки, 2 ядра × потоки;
 • на pakardev не стартует вовсе (код 4; владелец 27.12, TG 6641/6645/6646: тяжёлые прогоны — на Azure remlab-cpu1).
-Вход — TSV: id, glb, фото (rgba; рядом с фото — pasport.json товара с размерами карточки). Товар с готовым rezultat.json того же входа — пропуск.
-Старые файлы не трогает. Запуск: python3 -m tools.scout.konveyer.postanovka_paketom --vhod spisok.tsv --out papka [--tolko id,id]."""
+Переживает остановку машины (Azure 16/64, директор 27.12): rezultat.json пишется атомарно (tmp → rename) последним, после выхода шага;
+при новом запуске — готовые того же входа пропускаются, недописанный/битый rezultat.json считается не сделанным, товар считается заново.
+Вход — TSV: id, glb, фото (rgba; рядом с фото — pasport.json товара с размерами карточки). Старые файлы не трогает.
+Запуск: python3 -m tools.scout.konveyer.postanovka_paketom --vhod spisok.tsv --out papka [--potoki N] [--tolko id,id]."""
 import argparse
+import concurrent.futures as CF
 import fcntl
 import hashlib
 import json
@@ -100,7 +104,7 @@ def odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K):
     os.makedirs(d, exist_ok=True)
     rj = os.path.join(d, 'rezultat.json')
     s_vh = sha(glb)
-    if os.path.isfile(rj) and json.load(open(rj, encoding='utf-8')).get('sha_vhoda') == s_vh:
+    if gotov(rj, s_vh):
         return None
     pasp = os.path.join(os.path.dirname(foto), 'pasport.json')
     if os.path.isfile(pasp) and not os.path.isfile(os.path.join(d, 'pasport.json')):
@@ -117,21 +121,85 @@ def odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K):
     z = dict(id=iid, nomer=nomer, shag='forma', modul=sh['modul'], graf=imya_grafa, versiya_koda=vk, vhod=glb, sha_vhoda=s_vh, foto=foto,
              status=rez.status, prichina=rez.prichina, chisla=rez.chisla, vyhod=vyh,
              sha_vyhoda=sha(vyh) if vyh and os.path.isfile(vyh) else None, vremya_s=round(time.time() - t0, 1))
-    json.dump(z, open(rj, 'w', encoding='utf-8'), ensure_ascii=False, indent=1, default=str)
+    zapisat_atomno(rj, z)
     return z
 
 
-def progon(stroki, out, cfg, imya_grafa, vk, run_shaga, K, min_gb=MIN_SVOBODNO_GB, svobodno=svobodno_gb, spat=time.sleep, say=print):
+def gotov(rj, s_vh):
+    """Есть целый rezultat.json того же входа. Недописанный/битый (машину остановили на записи) — не готов: считаем заново."""
+    try:
+        return json.load(open(rj, encoding='utf-8')).get('sha_vhoda') == s_vh
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def zapisat_atomno(put, z):
+    tmp = f'{put}.{os.getpid()}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(z, f, ensure_ascii=False, indent=1, default=str)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, put)
+
+
+def odin_boevoj(r, out, cfg, kt, imya_grafa, vk):
+    """Для процесса пула: боевой шаг forma (импорт в самом процессе)."""
+    sys.path[:0] = [KOREN, os.path.join(KOREN, 'tools', 'ops')]
+    from tools.scout.konveyer import kontrakt as K
+    from tools.scout.konveyer import shag_forma_post as SFP
+    return odin(r, out, cfg, kt, imya_grafa, vk, SFP.run, K)
+
+
+def predel_potokov(gb_shaga, yader=None, svobodno=svobodno_gb):
+    """Сколько процессов можно: шаг берёт 2 ядра и gb_shaga памяти."""
+    yader = yader or os.cpu_count() or 1
+    return max(1, min(yader // 2, int(svobodno() // max(gb_shaga, 0.1))))
+
+
+def progon(stroki, out, cfg, imya_grafa, vk, run_shaga, K, min_gb=MIN_SVOBODNO_GB, svobodno=svobodno_gb, spat=time.sleep, say=print,
+           potoki=1, pul=None):
+    """potoki=1 — по одной в этом процессе; >1 — пул процессов (pul — для тестов: свой исполнитель, тогда шаг — run_shaga)."""
     kt = K.Kontekst(papka_progona=out, versiya_koda=vk, dop=dict(cfg.get('dop') or {}))
-    gotovo = 0
-    for i, r in enumerate(stroki):
-        zhdat_pamyat(min_gb, svobodno=svobodno, spat=spat, say=say)      # перед КАЖДОЙ моделью, не раз на прогон
-        z = odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K)
-        if z is None:
-            continue
-        gotovo += 1
+    gotovo, n = 0, len(stroki)
+
+    def otchet(i, z):
         pov = (z['chisla'] or {}).get('povernuto_postanovkoj')
-        say(f"{time.strftime('%H:%M:%S')} {i + 1}/{len(stroki)} {z['id']} {z['status']} повёрнуто={pov} {z['vremya_s']} с · {(z['prichina'] or '')[:140]}")
+        say(f"{time.strftime('%H:%M:%S')} {i + 1}/{n} {z['id']} {z['status']} повёрнуто={pov} {z['vremya_s']} с · {(z['prichina'] or '')[:140]}")
+
+    if potoki <= 1:
+        for i, r in enumerate(stroki):
+            zhdat_pamyat(min_gb, svobodno=svobodno, spat=spat, say=say)      # перед КАЖДОЙ моделью, не раз на прогон
+            z = odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K)
+            if z is not None:
+                gotovo += 1
+                otchet(i, z)
+        return gotovo
+    svoj = pul is None
+    if svoj:
+        import multiprocessing
+        pul, fn = CF.ProcessPoolExecutor(potoki, mp_context=multiprocessing.get_context('spawn')), odin_boevoj
+    else:
+        def fn(*a):
+            return odin(*a, run_shaga, K)
+    v_rabote = {}
+    try:
+        for i, r in enumerate(stroki):
+            while len(v_rabote) >= potoki:
+                gotovye, _ = CF.wait(v_rabote, return_when=CF.FIRST_COMPLETED)
+                for f in gotovye:
+                    j = v_rabote.pop(f)
+                    if (z := f.result()) is not None:
+                        gotovo += 1
+                        otchet(j, z)
+            zhdat_pamyat(min_gb, svobodno=svobodno, spat=spat, say=say)      # перед КАЖДОЙ моделью, не раз на прогон
+            v_rabote[pul.submit(fn, r, out, cfg, kt, imya_grafa, vk)] = i
+        for f in CF.as_completed(list(v_rabote)):
+            if (z := f.result()) is not None:
+                gotovo += 1
+                otchet(v_rabote[f], z)
+    finally:
+        if svoj:
+            pul.shutdown(wait=True)
     return gotovo
 
 
@@ -142,6 +210,7 @@ def main(argv=None):
     a.add_argument('--graf', default='shagi-k6t.json')
     a.add_argument('--tolko', default='')
     a.add_argument('--min-svobodno', type=float, default=MIN_SVOBODNO_GB)
+    a.add_argument('--potoki', type=int, default=1)
     x = a.parse_args(argv)
     if (pr := zapret_mashiny()):
         print('ОТКАЗ:', pr, file=sys.stderr)
@@ -162,8 +231,12 @@ def main(argv=None):
         from tools.scout.konveyer import shag_forma_post as SFP
         import heavy_slot as HS
         gb = float(cfg['shagi']['forma'].get('pamyat_gb') or 0) or MIN_SVOBODNO_GB
-        with HS.heavy_slot(f'postanovka-paketom-{os.getpid()}', min_gb=gb, cores=2, say=print):
-            n = progon(stroki, x.out, cfg, x.graf, vk, SFP.run, K, min_gb=x.min_svobodno, say=lambda s: print(s, flush=True))
+        p = max(1, min(x.potoki, predel_potokov(gb)))
+        if p < x.potoki:
+            print(f'потоков {p} вместо {x.potoki}: ядер {os.cpu_count()}, свободно {svobodno_gb():.1f} ГБ, шаг {gb:g} ГБ', flush=True)
+        with HS.heavy_slot(f'postanovka-paketom-{os.getpid()}', min_gb=gb * p, cores=2 * p, say=print):
+            n = progon(stroki, x.out, cfg, x.graf, vk, SFP.run, K, min_gb=max(x.min_svobodno, gb if p > 1 else 0),
+                       say=lambda s: print(s, flush=True), potoki=p)
         print(f'поставлено {n} из {len(stroki)} (остальные — уже были)')
     return 0
 

@@ -50,6 +50,65 @@ def test_zhdat_pamyat():
     assert PP.zhdat_pamyat(2.0, svobodno=lambda: 3.0, spat=sny.append, say=log.append) == 0
 
 
+def _vhody(tmp_path, n):
+    stroki = []
+    for i in range(n):
+        g = tmp_path / f'v{i}.glb'
+        g.write_bytes(b'glb%d' % i)
+        f = tmp_path / f'f{i}' / 'rgba.png'
+        f.parent.mkdir()
+        f.write_bytes(b'png')
+        stroki.append([f'm_{i}', str(g), str(f)])
+    return stroki
+
+
+def _shag(sobytiya):
+    def run_shaga(tv, kt):
+        sobytiya.append(('shag', tv.nomer))
+        vy = os.path.join(tv.papka, 'glb_forma.glb')
+        open(vy, 'wb').write(b'post')
+        return K.Rezultat(status='proshla', vyhod={'glb_forma': vy}, chisla={'povernuto_postanovkoj': True})
+    return run_shaga
+
+
+CFG = {'shagi': {'forma': {'modul': PP.MODUL, 'vhod': ['glb_syroy', 'rgba'], 'pamyat_gb': 2.6}}, 'dop': {}}
+TIHO = dict(spat=lambda s: None, say=lambda s: None)
+
+
+def test_perezhivaet_ostanovku(tmp_path):
+    """Машину остановили посреди записи: битый rezultat.json — товар считается заново; целые — пропуск; временных файлов не остаётся."""
+    stroki, sob = _vhody(tmp_path, 3), []
+    out = tmp_path / 'o'
+    assert PP.progon(stroki[:2], str(out), CFG, 'g', 'v', _shag(sob), K, svobodno=lambda: 9.0, **TIHO) == 2
+    (out / 'm_1' / 'rezultat.json').write_text('{"id": "m_1", "sha_vh', encoding='utf-8')        # оборвано на записи
+    sob.clear()
+    assert PP.progon(stroki, str(out), CFG, 'g', 'v', _shag(sob), K, svobodno=lambda: 9.0, **TIHO) == 2
+    assert sob == [('shag', 'm:1'), ('shag', 'm:2')]
+    assert json.load(open(out / 'm_1' / 'rezultat.json', encoding='utf-8'))['status'] == 'proshla'
+    assert not list(out.rglob('*.tmp'))
+
+
+def test_potoki_kazhdyj_odin_raz_pamyat_pered_kazhdoj(tmp_path):
+    import concurrent.futures as CF
+    stroki, sob, zamery = _vhody(tmp_path, 7), [], []
+
+    def svobodno():
+        zamery.append(1)
+        return 9.0
+    with CF.ThreadPoolExecutor(3) as pul:
+        n = PP.progon(stroki, str(tmp_path / 'o'), CFG, 'g', 'v', _shag(sob), K, svobodno=svobodno, potoki=3, pul=pul, **TIHO)
+    assert n == 7 and sorted(sob) == sorted(('shag', f'm:{i}') for i in range(7)) and len(zamery) >= 7
+    with CF.ThreadPoolExecutor(3) as pul:          # повтор — ничего не считаем
+        assert PP.progon(stroki, str(tmp_path / 'o'), CFG, 'g', 'v', _shag(sob), K, svobodno=svobodno, potoki=3, pul=pul, **TIHO) == 0
+    assert len(sob) == 7
+
+
+def test_predel_potokov():
+    assert PP.predel_potokov(2.6, yader=16, svobodno=lambda: 60.0) == 8
+    assert PP.predel_potokov(2.6, yader=16, svobodno=lambda: 11.0) == 4
+    assert PP.predel_potokov(2.6, yader=8, svobodno=lambda: 1.0) == 1
+
+
 def test_pamyat_pered_kazhdoj_modelyu(tmp_path):
     sobytiya, stroki = [], []
     for i in range(3):
