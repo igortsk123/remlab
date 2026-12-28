@@ -178,6 +178,13 @@ def test_knopka_v_bote_uzkim_klyuchom(tmp_path):
     b.obrabotat({'update_id': 2, 'message': {'message_id': 2, 'from': {'id': B.VLADELEC}, 'chat': {'id': B.VLADELEC, 'type': 'private'},
                                              'text': '/zapushcheno'}})
     t = sent[-1]['text']
-    assert t.startswith('Работает: 1, из них GPU: 1') and 'uzkijSEKRETnasto123456' not in json.dumps(sent)
+    assert t.startswith('23.12 — по нашему счёту на 12:00') and 'uzkijSEKRETnasto123456' not in json.dumps(sent)
+    assert 'Работает' not in t and 'GPU' not in t   # ресурсы и подробности — за кнопкой «ℹ️ Подробнее» (Z172)
     assert 'client_id=app-uz' in logins[0]  # вход именно узким ключом сторожа
-    assert B.KNOPKA_ZAPUSHCHENO in [k['text'] for ryad in sent[-1]['reply_markup']['inline_keyboard'] for k in ryad]  # кнопки меню под ответом
+    nadpisi = [k['text'] for ryad in sent[-1]['reply_markup']['inline_keyboard'] for k in ryad]
+    assert 'ℹ️ Подробнее' in nadpisi and B.KNOPKA_STATISTIKA in nadpisi  # под экраном: подробности и статистика
+    # «ℹ️ Подробнее» правит то же сообщение и показывает то, что раньше было на экране
+    b.obrabotat({'update_id': 3, 'callback_query': {'id': 'c1', 'from': {'id': B.VLADELEC}, 'data': 'zapushcheno_inf',
+                                                    'message': {'message_id': 77, 'chat': {'id': B.VLADELEC, 'type': 'private'}}}})
+    pr = [x for x in sent if x.get('message_id') == 77 and 'text' in x][-1]['text']
+    assert pr.startswith('Работает: 1, из них GPU: 1') and '— Как считали —' in pr and 'uzkijSEKRETnasto123456' not in json.dumps(sent)

@@ -433,7 +433,7 @@ def cb(data, ot=B.VLADELEC, chat=None, tip='private', n=1):
                                                 'message': {'message_id': 100, 'chat': {'id': chat or ot, 'type': tip}}}}
 
 
-GLAVNYE_KNOPKI = ['klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'servisy', 'porogi', 'proverka', 'stop', 'help']   # главное меню под сообщением
+GLAVNYE_KNOPKI = ['klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'servisy', 'porogi', 'proverka', 'statistika', 'stop', 'help']   # главное меню под сообщением
 KNOPKI_POROGOV_DANNYE = ['pg:' + k for k in B.KNOPKI_POROGOV] + ['pg_kr', 'pg_ist', 'menu']   # экран порогов: кнопки порогов, «Остаток кредита», «История правок», «Меню»
 
 
@@ -461,7 +461,7 @@ def test_start_pokazyvaet_knopki_i_menyu_komand(tmp_path):
     assert [m for m, _ in mir.tg][:2] == ['setMyCommands', 'setChatMenuButton']
     cmd = mir.tg[0][1]
     assert cmd['scope'] == {'type': 'chat', 'chat_id': B.VLADELEC}
-    assert [c['command'] for c in cmd['commands']] == ['start', 'klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'servisy', 'proverka',
+    assert [c['command'] for c in cmd['commands']] == ['start', 'klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'servisy', 'statistika', 'proverka',
                                                        'stop', 'help', 'cancel']
     assert knopki_dannye(mir) == GLAVNYE_KNOPKI
     tekst = otvety(mir)[0]
@@ -3180,7 +3180,7 @@ def test_otmena_knopkoj_pod_kazhdym_shagom_mastera(tmp_path):
 def test_spravka_opisyvaet_vse_knopki():
     b = B.Bot(TOKEN, net=lambda *a, **k: (200, {'ok': True}), spat=lambda s: None)
     t = b.spravka()
-    for k in (B.KNOPKA, B.KNOPKA_STATUS, B.KNOPKA_STORAZH, B.KNOPKA_ZAPUSHCHENO, B.KNOPKA_TREVOGI, B.KNOPKA_POROGI, B.KNOPKA_PROVERKA, B.KNOPKA_STOP):
+    for k in (B.KNOPKA, B.KNOPKA_STATUS, B.KNOPKA_STORAZH, B.KNOPKA_ZAPUSHCHENO, B.KNOPKA_STATISTIKA, B.KNOPKA_TREVOGI, B.KNOPKA_POROGI, B.KNOPKA_PROVERKA, B.KNOPKA_STOP):
         assert k in t, k
 
 

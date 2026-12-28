@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import html
 import re
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -183,9 +184,10 @@ def vremya_starta(az, r: dict, sejchas: datetime) -> str | None:
 def rashody(az, oblast: str, sejchas: datetime) -> dict:
     """Cost Management (только чтение): сегодня по сервисам, с начала месяца всего и по ресурсам. Данные Azure опаздывают до суток."""
     def q(grupp):
-        return az.zapros('POST', ARM, f'{oblast}/providers/Microsoft.CostManagement/query?api-version=2023-03-01',
+        return az.zapros('POST', ARM, f'{oblast}/providers/Microsoft.CostManagement/query?api-version=2024-08-01',
                          {'type': 'ActualCost', 'timeframe': 'MonthToDate', 'dataset': {
-                             'granularity': 'Daily', 'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'}},
+                             'granularity': 'Daily', 'aggregation': {'totalCost': {'name': 'Cost', 'function': 'Sum'},
+                                                                    'usd': {'name': 'CostUSD', 'function': 'Sum'}},
                              'grouping': [{'type': 'Dimension', 'name': grupp}]}})
     segodnya = int(sejchas.strftime('%Y%m%d'))
     out = {'segodnya': {}, 'mesyac': 0.0, 'po_resursam': {}, 'valyuta': 'USD', 'oshibka': None}
@@ -197,8 +199,9 @@ def rashody(az, oblast: str, sejchas: datetime) -> dict:
         cols = [c['name'] for c in (d.get('properties') or {}).get('columns') or []]
         for row in (d.get('properties') or {}).get('rows') or []:
             z = dict(zip(cols, row))
-            cena = float(z.get('Cost') or z.get('PreTaxCost') or 0)
-            out['valyuta'] = z.get('Currency') or out['valyuta']
+            usd = z.get('CostUSD')   # доллары (Z172, владелец TG 7406): счёт в валюте подписки может быть в фунтах, суммы показываем в долларах
+            cena = float(usd if usd is not None else (z.get('Cost') or z.get('PreTaxCost') or 0))
+            out['valyuta'] = 'USD' if usd is not None else (z.get('Currency') or out['valyuta'])
             if grupp == 'ServiceName':
                 out['mesyac'] += cena
                 if int(z.get('UsageDate') or 0) == segodnya:
@@ -461,3 +464,249 @@ def provajdery(az, sub: str) -> dict[str, str] | None:
             return None
         put = str(nl)[len(ARM):]
     return out
+
+
+# ── Экран «Что запущено» по образцу владельца (Z172, TG 7396/7397/7399/7402) и «Статистика» ────────────────────────────────────────────────
+# Экран — только: дата и время, сервисы с суммой за СЕГОДНЯ по убыванию, нули одной строкой, строка про порог «1 долл. в день», строка-прогноз.
+# Всё прочее (ресурсы, подробности, запас 1,3, формула прогноза) — за кнопкой «ℹ️ Подробнее» (`otchet` ниже остаётся как было).
+POROG_USD = 1.3            # порог на ВСЕХ экранах: 1,3 долл. ≈ 1 фунт (владелец TG 7404/7406; так же считает ступень den_servis.PORYADOK); суммы — доллары CostUSD
+POROG_TEKST = '1,3 долл. ≈ 1 фунт'
+NUZHNO_SERVISOV = 10       # сколько видов нужно по плану ступени (den_servis.NUZHNO_SERVISOV)
+GPT_SLUZHBA = 'Foundry Models'   # так Azure называет Azure OpenAI в счёте; за сегодня точнее наш журнал вызовов (svodka_sutki)
+
+# Названия сервисов Azure простыми словами — ОДНО место (владелец: «как в образце»). Незнакомое имя показываем как есть, не придумываем.
+NAZVANIYA_SERVISOV = {
+    'Foundry Models': 'GPT (Astra и Luna)', 'Azure OpenAI': 'GPT (Astra и Luna)', 'Virtual Machines': 'машины (cpu1 и др.)',
+    'Storage': 'хранилище', 'Foundry Tools': 'чтение листов и ИИ-инструменты', 'Container Registry': 'образы (реестр)',
+    'Functions': 'функции', 'Azure Database for PostgreSQL': 'база PostgreSQL', 'Azure Cognitive Search': 'поиск',
+    'Redis Cache': 'быстрая память (Redis)', 'Azure App Service': 'сайты (App Service)', 'Azure Front Door Service': 'раздача сайта (Front Door)',
+    'Azure Container Apps': 'раннеры проверок (Container Apps)', 'API Management': 'шлюз API', 'Virtual Network': 'сеть',
+    'Bandwidth': 'трафик', 'Key Vault': 'ключи', 'Log Analytics': 'журналы', 'Service Bus': 'очередь',
+}
+
+
+def imya_servisa(sluzhba: str) -> str:
+    return NAZVANIYA_SERVISOV.get(sluzhba, sluzhba)
+
+
+def slovo_servis(n: int) -> str:
+    return 'сервис' if n % 10 == 1 and n % 100 != 11 else 'сервиса' if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else 'сервисов'
+
+
+def den_dolly(x: float) -> str:
+    """Деньги как в образце владельца: «29,22», ноль — «0» (десятичная запятая, без «долл.»)."""
+    return '0' if x < 0.005 else f'{x:.2f}'.replace('.', ',')
+
+
+def po_imenam(sluzhby: dict) -> dict:
+    """{служба Azure: сумма} → {название простыми словами: сумма} (одинаковые названия складываются)."""
+    out: dict = {}
+    for k, v in sluzhby.items():
+        n = imya_servisa(k)
+        out[n] = out.get(n, 0.0) + float(v or 0)
+    return out
+
+
+def chitat_tablicu(papka: str) -> dict:
+    """`den_servis.json` ступени (только чтение): {ГГГГ-ММ-ДД: {служба: долл. CostUSD}}; нет файла или негоден — {} (молча не подставляем)."""
+    import json
+    import os
+    try:
+        with open(os.path.join(papka, 'den_servis.json'), encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def segodnya_stroki(r: dict, gpt_zhurnal: float | None) -> dict:
+    """Сумма за сегодня по сервисам {служба Azure: долл.}. GPT за сегодня — по нашему журналу вызовов, если он есть (точнее счёта, который опаздывает);
+    тогда строку GPT из счёта Azure не берём, чтобы не считать дважды."""
+    seg = dict(r.get('segodnya') or {})
+    if gpt_zhurnal is not None:
+        for k in [k for k in seg if imya_servisa(k) == imya_servisa(GPT_SLUZHBA)]:
+            del seg[k]
+        seg[GPT_SLUZHBA] = float(gpt_zhurnal)
+    return seg
+
+
+def prognoz(sejchas: datetime, seg: dict, vchera: dict) -> dict:
+    """Прогноз на конец суток (Лондон) по каждому сервису: набрано за сегодня + темп × часов до полуночи.
+    Темп = набрано / прошедшие часы (не меньше 1 ч). Счёт ещё пуст (нет строки или 0) — вчерашний расход / 24 («цена в час» по факту вчера).
+    Возвращает {название: {'seichas': сумма, 'itog': прогноз, 'sposob': 'temp'|'vchera'|'net'}}. Почасовых цифр у Cost Management нет — это оценка."""
+    ostalos = 24.0 - (sejchas.hour + sejchas.minute / 60.0)
+    proshlo = max(sejchas.hour + sejchas.minute / 60.0, 1.0)
+    a, b = po_imenam(seg), po_imenam(vchera)
+    out: dict = {}
+    for n in sorted(set(a) | set(b)):
+        s = a.get(n, 0.0)
+        if s >= 0.005:
+            out[n] = {'seichas': s, 'itog': s + s / proshlo * ostalos, 'sposob': 'temp'}
+        elif b.get(n, 0.0) >= 0.005:
+            out[n] = {'seichas': s, 'itog': s + b[n] / 24.0 * ostalos, 'sposob': 'vchera'}
+        else:
+            out[n] = {'seichas': s, 'itog': 0.0, 'sposob': 'net'}
+    return out
+
+
+def ekran_segodnya(r: dict, sejchas: datetime, gpt_zhurnal: float | None, vchera: dict | None) -> str:
+    """Экран «Что запущено» ровно как в образце владельца. `r` — результат `rashody`, `gpt_zhurnal` — GPT за сегодня из журнала (или None),
+    `vchera` — вчерашний день из таблицы ступени ({служба: долл.}) — только чтобы сказать, чего Azure ещё не досчитал, и для прогноза."""
+    vchera = vchera or {}
+    seg = segodnya_stroki(r, gpt_zhurnal)
+    a = po_imenam(seg)
+    L = [f'{sejchas.day}.{sejchas.month:02d} — по нашему счёту на {sejchas.strftime("%H:%M")}, в долларах']
+    for n, v in sorted(((n, v) for n, v in a.items() if v >= 0.005), key=lambda kv: -kv[1]):
+        L.append(f'• {n} — {den_dolly(v)}')
+    nuli = sorted(n for n, v in a.items() if v < 0.005)
+    if nuli:
+        L.append(f'• {", ".join(nuli)} — 0')
+    ne_dosch = sorted(n for n, v in po_imenam(vchera).items() if v >= POROG_USD and n not in a)   # только те, что вчера были выше порога: мелочь экран не раздувает
+    prichina = r.get('oshibka')
+    if prichina:
+        L.append(f'Azure ещё не досчитал: {prichina}')
+    elif not r.get('segodnya') and gpt_zhurnal is None:
+        L.append('Azure ещё не досчитал сегодняшний день: цифр пока нет')
+    elif ne_dosch:
+        L.append(f'Azure ещё не досчитал: {", ".join(ne_dosch)} (вчера были, сегодня строк пока нет)')
+    nepolno = bool(prichina or ne_dosch or not r.get('segodnya'))
+    proshli = sum(1 for v in a.values() if v >= POROG_USD)
+    L.append(f'Порог «{POROG_TEKST} в день» прошли {"пока " if nepolno else ""}{"только " if proshli < NUZHNO_SERVISOV else ""}{proshli}')
+    p = prognoz(sejchas, seg, vchera)
+    k = sum(1 for x in p.values() if x['itog'] >= POROG_USD)
+    L.append(f'При текущем расходе до конца дня порог 1,3 долл. наберут {k} {slovo_servis(k)} из {NUZHNO_SERVISOV} (нужно {NUZHNO_SERVISOV})')
+    return '\n'.join(L)
+
+
+def podrobnee_segodnya(r: dict, sejchas: datetime, gpt_zhurnal: float | None, vchera: dict | None, polnyj_otchet: str) -> str:
+    """«ℹ️ Подробнее» под экраном: то, что раньше было на экране (ресурсы, что считает по часам, что лежит), плюс как считали порог, GPT и прогноз."""
+    seg = segodnya_stroki(r, gpt_zhurnal)
+    p = prognoz(sejchas, seg, vchera or {})
+    L = [polnyj_otchet, '', '— Как считали —',
+         f'• Порог: {POROG_TEKST} в день на сервис (у Microsoft условие 1 фунт; считаем с этим числом, как и ступень); нужно {NUZHNO_SERVISOV} сервисов 60 дней подряд.',
+         '• Сумма сегодня — по счёту Azure (он опаздывает до суток, поэтому сегодняшние цифры неполные); GPT — по нашему журналу вызовов.']
+    if gpt_zhurnal is not None and (r.get('segodnya') or {}).get(GPT_SLUZHBA) is not None:
+        L.append(f'• GPT: в журнале {den_dolly(gpt_zhurnal)}, у Azure за сегодня {den_dolly((r["segodnya"] or {}).get(GPT_SLUZHBA, 0))}.')
+    if (r.get('valyuta') or 'USD') != 'USD':
+        L.append('• Azure не отдал суммы в долларах (CostUSD): показаны в его валюте, не пересчитаны.')
+    L.append('• Прогноз: набрано сегодня + темп × часов до полуночи по Лондону; темп = набрано / прошедшие часы (не меньше часа); '
+             'если счёт по сервису ещё пуст, берём вчерашний расход / 24. Почасовых цифр у Azure нет, поэтому прогноз грубый и занижен, пока счёт опаздывает.')
+    for n, x in sorted(p.items(), key=lambda kv: -kv[1]['itog']):
+        if x['sposob'] == 'net':
+            continue
+        sp = 'по темпу сегодня' if x['sposob'] == 'temp' else 'по вчерашнему'
+        L.append(f'  – {n}: сейчас {den_dolly(x["seichas"])}, к концу дня около {den_dolly(x["itog"])} ({sp}){" ✅" if x["itog"] >= POROG_USD else ""}')
+    return '\n'.join(L)
+
+
+def _dni(tablica: dict) -> list:
+    return sorted(tablica)
+
+
+def _po_dnyam(tablica: dict) -> dict:
+    return {d: po_imenam(v) for d, v in tablica.items()}
+
+
+def seriya(po_dnyam: dict, imya: str, do: str, porog: float) -> int:
+    """Сколько дней подряд (по `do` включительно, назад) сервис тратит ≥ `porog`. День без строки сервиса = 0 (серия рвётся); дня нет в таблице — тоже."""
+    d = datetime.strptime(do, '%Y-%m-%d')
+    n = 0
+    while po_dnyam.get(d.strftime('%Y-%m-%d'), {}).get(imya, 0.0) >= porog:
+        n += 1
+        d -= timedelta(days=1)
+    return n
+
+
+def _sumy(po_dnyam: dict, dni: list) -> dict:
+    out: dict = {}
+    for d in dni:
+        for n, v in po_dnyam.get(d, {}).items():
+            out[n] = out.get(n, 0.0) + v
+    return out
+
+
+def _spisok_summ(s: dict) -> list:
+    L = [f'• {n} — {den_dolly(v)}' for n, v in sorted(s.items(), key=lambda kv: -kv[1]) if v >= 0.005]
+    nuli = sorted(n for n, v in s.items() if v < 0.005)
+    if nuli:
+        L.append(f'• {", ".join(nuli)} — 0')
+    return L
+
+
+def _dd(d: str) -> str:
+    return f'{int(d[8:10])}.{d[5:7]}'
+
+
+def ekran_statistiki(tablica: dict, sejchas: datetime) -> str:
+    """«📊 Статистика»: сумма по сервисам за неделю и месяц; порог «1 долл. в день»: по каждому дню — сколько сервисов прошли, по каждому сервису — сколько
+    дней подряд проходит. Источник — таблица ступени (`den_servis.json`, доллары CostUSD); сегодняшний день в неё не входит (счёт опаздывает)."""
+    if not tablica:
+        return 'Статистики пока нет: таблица расхода по дням не найдена (её раз в сутки пишет den_servis.py).'
+    pd = _po_dnyam(tablica)
+    dni = _dni(tablica)
+    posl = dni[-1]
+    nedelya = [d for d in dni if d > (datetime.strptime(posl, '%Y-%m-%d') - timedelta(days=7)).strftime('%Y-%m-%d')]
+    mesyac = [d for d in dni if d[:7] == posl[:7]]
+    L = [f'Статистика на {sejchas.day}.{sejchas.month:02d} {sejchas.strftime("%H:%M")}, в долларах (сегодня не входит: счёт Azure опаздывает)', '',
+         f'За неделю ({_dd(nedelya[0])}–{_dd(nedelya[-1])}, {len(nedelya)} дн.)'] + _spisok_summ(_sumy(pd, nedelya)) + [
+         '', f'За месяц (с {_dd(mesyac[0])} по {_dd(mesyac[-1])}, {len(mesyac)} дн.)'] + _spisok_summ(_sumy(pd, mesyac))
+    L += ['', f'Порог «{POROG_TEKST} в день»: сколько сервисов прошли по дням']
+    L.append(', '.join(f'{_dd(d)} — {sum(1 for v in pd[d].values() if v >= POROG_USD)}' for d in nedelya))
+    imena = sorted({n for d in nedelya for n in pd[d]})
+    ryady = sorted(((n, seriya(pd, n, posl, POROG_USD)) for n in imena), key=lambda x: -x[1])
+    L += ['', 'Сколько дней подряд сервис проходит порог']
+    L += [f'• {n} — {k}' for n, k in ryady if k > 0]
+    ne = [n for n, k in ryady if k == 0]
+    if ne:
+        L.append(f'• {", ".join(sorted(ne))} — 0')
+    return '\n'.join(L)
+
+
+def podrobnee_statistiki(tablica: dict) -> str:
+    """«ℹ️ Подробнее» к статистике: откуда цифры и как считали порог."""
+    if not tablica:
+        return 'Таблицы расхода по дням нет — подробностей нет.'
+    dni = _dni(tablica)
+    return '\n'.join([
+        f'Порог: {POROG_TEKST} в день на сервис (у Microsoft условие 1 фунт); нужно {NUZHNO_SERVISOV} сервисов 60 дней подряд. Считаем по 1,3 везде.',
+        f'Таблица: {_dd(dni[0])}–{_dd(dni[-1])} ({len(dni)} дн.), доллары (CostUSD) по счёту Azure; раньше {_dd(dni[0])} цифр нет, поэтому «за месяц» неполный, '
+        'если месяц начался раньше. День без строки сервиса считается нулём.',
+        'Названия простыми словами берутся из одного словаря; незнакомые службы Azure показаны как есть.'])
+
+
+def ekran_i_podrobnee(az, sub: str, vidit: str, oblast_rashodov: str, sejchas: datetime, gpt_zhurnal: float | None, vchera: dict | None) -> tuple[str, str]:
+    """Один проход чтения (Resource Graph + Cost Management) → (экран, «Подробнее»). Только чтение."""
+    rs = resursy(az, sub)
+    dop = dochitat(az, rs, sub, sejchas)
+    r = rashody(az, oblast_rashodov, sejchas)
+    return (ekran_segodnya(r, sejchas, gpt_zhurnal, vchera),
+            podrobnee_segodnya(r, sejchas, gpt_zhurnal, vchera, otchet(rs, dop, r, sejchas, vidit)))
+
+
+def v_html(tekst: str) -> str:
+    """Текст экрана для Telegram (parse_mode HTML): служебные знаки экранируются, остальное как есть."""
+    return html.escape(tekst, quote=False)
+
+
+def gpt_za_den(put: str, den) -> float | None:
+    """GPT за календарный день `den` (по Лондону) из нашего журнала вызовов `rashod-azure.tsv` (колонки: время, сервис, модель, вход, из кэша, выход, долл.).
+    Правила те же, что у svodka_sutki: считаем строки сервиса `gpt`, где есть доллары и токены; вызов без цифр в сумму не входит. Нет файла — None
+    (значит «из журнала не узнать», берём счёт Azure); файл есть, а вызовов за день не было — 0."""
+    pref = den.isoformat()
+    try:
+        f = open(put, encoding='utf-8')
+    except OSError:
+        return None
+    summa = 0.0
+    with f:
+        for ln in f:
+            c = ln.rstrip('\n').split('\t')
+            if len(c) < 7 or not c[0].startswith(pref) or c[1].strip() != 'gpt':
+                continue
+            try:
+                vhod, vyhod, usd = (float(x.strip().replace(',', '.') or 0) for x in (c[3], c[5], c[6]))
+            except ValueError:
+                continue
+            if vhod or vyhod:
+                summa += usd
+    return round(summa, 4)

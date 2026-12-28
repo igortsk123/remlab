@@ -106,8 +106,12 @@ KNOPKA_TREVOGI = '🔔 Тревоги'
 KNOPKA_POROGI = '💰 Пороги денег'    # то же слово в меню, на карточке GPT и в схеме d1 § 5
 KNOPKA_PROVERKA = '🔍 Проверить ключ'
 KNOPKA_SERVISY = '🧾 Сервисы'
+KNOPKA_STATISTIKA = '📊 Статистика'   # неделя и месяц по сервисам, порог «1,3 долл. в день» (Z172, владелец TG 7399)
+ZHURNAL_RASHODA = os.environ.get('GUARD_ZHURNAL_RASHODA', '/home/pakar/remlab-logs/T-20261222-azure/rashod-azure.tsv')   # GPT за сегодня — точно по нашим вызовам
+STUPEN_PAPKA = os.environ.get('REMLAB_STUPEN_DIR') or os.path.expanduser('~/.local/state/remlab-stupen')   # den_servis.json — расход по дням и сервисам (только чтение)
+ZAPUSHCHENO_KESH_S = 300   # экран «Что запущено» и его «Подробнее» — из одного чтения, не чаще раза в 5 минут (Cost Management ограничивает частоту)
 SERVISY_KESH_S = 900  # счёт Azure по сервисам — не чаще раза в 15 минут (схема d1): Cost Management ограничивает частоту, а данные и так опаздывают
-KOMANDY = ('/servisy', KNOPKA_SERVISY,'/start', '/menu', '/klyuch', KNOPKA, KNOPKA_STARAYA, '/zapushcheno', KNOPKA_ZAPUSHCHENO, '/status', KNOPKA_STATUS,
+KOMANDY = ('/servisy', KNOPKA_SERVISY, '/statistika', KNOPKA_STATISTIKA, '/start', '/menu', '/klyuch', KNOPKA, KNOPKA_STARAYA, '/zapushcheno', KNOPKA_ZAPUSHCHENO, '/status', KNOPKA_STATUS,
            '/stop', KNOPKA_STOP, '/help', KNOPKA_POMOSHCH, '/cancel', '/storozh', KNOPKA_STORAZH, '/trevogi', KNOPKA_TREVOGI,
            '/porogi', KNOPKA_POROGI, '/proverka', KNOPKA_PROVERKA)
 # журнал тревог сторожа (построчный JSON {ts, rezhim, stroka}): после установки боевого кода — /var/log/remlab-guard (755/644), в пробе — папка состояния
@@ -1339,7 +1343,7 @@ class Bot:
                    {'command': 'klyuch', 'description': KNOPKA}, {'command': 'status', 'description': KNOPKA_STATUS},
                    {'command': 'storozh', 'description': KNOPKA_STORAZH}, {'command': 'zapushcheno', 'description': KNOPKA_ZAPUSHCHENO},
                    {'command': 'trevogi', 'description': KNOPKA_TREVOGI}, {'command': 'porogi', 'description': KNOPKA_POROGI},
-                   {'command': 'servisy', 'description': KNOPKA_SERVISY},
+                   {'command': 'servisy', 'description': KNOPKA_SERVISY}, {'command': 'statistika', 'description': KNOPKA_STATISTIKA},
                    {'command': 'proverka', 'description': KNOPKA_PROVERKA}, {'command': 'stop', 'description': KNOPKA_STOP},
                    {'command': 'help', 'description': KNOPKA_POMOSHCH}, {'command': 'cancel', 'description': 'Отменить ввод данных'}]
         self.tg('setMyCommands', commands=komandy, scope={'type': 'chat', 'chat_id': VLADELEC})
@@ -1352,7 +1356,7 @@ class Bot:
                                     [{'text': KNOPKA_STATUS, 'callback_data': 'status'}, {'text': KNOPKA_STORAZH, 'callback_data': 'storozh'}],
                                     [{'text': KNOPKA_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}, {'text': KNOPKA_TREVOGI, 'callback_data': 'trevogi'}],
                                     [{'text': KNOPKA_SERVISY, 'callback_data': 'servisy'}, {'text': KNOPKA_POROGI, 'callback_data': 'porogi'}],
-                                    [{'text': KNOPKA_PROVERKA, 'callback_data': 'proverka'}],
+                                    [{'text': KNOPKA_PROVERKA, 'callback_data': 'proverka'}, {'text': KNOPKA_STATISTIKA, 'callback_data': 'statistika'}],
                                     [{'text': KNOPKA_STOP, 'callback_data': 'stop'}, {'text': KNOPKA_POMOSHCH, 'callback_data': 'help'}]]}
 
     @staticmethod
@@ -1395,26 +1399,77 @@ class Bot:
             return mst
         return None
 
-    def zapushcheno(self) -> str:
-        """Кнопка «Что запущено»: узким ключом сторожа, только чтение (Resource Graph + Cost Management)."""
+    def _zapushcheno_dva(self, obnovit: bool = False) -> tuple[str, str]:
+        """(экран, «Подробнее») кнопки «Что запущено»: узким ключом сторожа, только чтение (Resource Graph + Cost Management); GPT за сегодня — по журналу
+        вызовов, вчера и дни — из таблицы ступени. Одно чтение на оба текста, держим 5 минут."""
+        sejchas = self.sejchas()
+        k = getattr(self, '_zp_kesh', None)
+        if k and not obnovit and 0 <= sejchas.timestamp() - k[0] < ZAPUSHCHENO_KESH_S:
+            return k[1], k[2]
         uz = uzkij_iz_fajla(self.klyuch_file)
         if not uz:
-            return f'Ключа у сторожа нет — смотреть нечем. Нажмите «{KNOPKA}».'
+            t = f'Ключа у сторожа нет — смотреть нечем. Нажмите «{KNOPKA}».'
+            return t, t
         self._sekrety.append(uz['secret'])
         az = Azure(uz['tenant'], uz['client'], uz['secret'], self.net, self.spat)
         sub = uz['sub']
         oblast = f'/subscriptions/{sub}' if uz['cost'] == 'subscription' else f'/subscriptions/{sub}/resourceGroups/{self.gruppy[0]}'
         try:
-            return skryt(CZ.chto_zapushcheno(az, sub, 'подписка' if uz['read'] == 'subscription' else 'группы RemLab', oblast,
-                                             self.sejchas()), self._sekrety)
+            london = sejchas.astimezone(_LONDON or timezone.utc)
+            tabl = CZ.chitat_tablicu(STUPEN_PAPKA)
+            ekr, podr = CZ.ekran_i_podrobnee(az, sub, 'подписка' if uz['read'] == 'subscription' else 'группы RemLab', oblast, london,
+                                             CZ.gpt_za_den(ZHURNAL_RASHODA, london.date()), tabl.get((london.date() - timedelta(days=1)).isoformat()))
+            ekr, podr = skryt(ekr, self._sekrety), skryt(podr, self._sekrety)
+            self._zp_kesh = (sejchas.timestamp(), ekr, podr)
+            return ekr, podr
         except (Otkaz, CZ.NeChitaetsya) as e:
-            return skryt('❗ Не смог посмотреть: ' + str(e), self._sekrety)
+            t = skryt('❗ Не смог посмотреть: ' + str(e), self._sekrety)
+            return t, t
         except Exception as e:  # noqa: BLE001
             self._zhurnal('sboj', kod=type(e).__name__, shag='zapushcheno')
-            return '❗ Не смог посмотреть: сбой связи с Azure, попробуйте через минуту.'
+            t = '❗ Не смог посмотреть: сбой связи с Azure, попробуйте через минуту.'
+            return t, t
         finally:
             self._zabyt(uz['secret'])
             uz = az = None
+
+    def zapushcheno(self) -> str:
+        """Экран «Что запущено» (текст)."""
+        return self._zapushcheno_dva()[0]
+
+    @staticmethod
+    def knopki_zapushcheno(podrobno: bool) -> dict:
+        if podrobno:
+            return {'inline_keyboard': [[{'text': '← Назад', 'callback_data': 'zapushcheno'}, {'text': '🏠 Меню', 'callback_data': 'menu'}]]}
+        return {'inline_keyboard': [[{'text': 'ℹ️ Подробнее', 'callback_data': 'zapushcheno_inf'}, {'text': '🔄 Обновить', 'callback_data': 'zapushcheno_obn'}],
+                                    [{'text': KNOPKA_STATISTIKA, 'callback_data': 'statistika'}, {'text': '🏠 Меню', 'callback_data': 'menu'}]]}
+
+    @staticmethod
+    def knopki_statistiki(podrobno: bool) -> dict:
+        if podrobno:
+            return {'inline_keyboard': [[{'text': '← Назад', 'callback_data': 'statistika'}, {'text': '🏠 Меню', 'callback_data': 'menu'}]]}
+        return {'inline_keyboard': [[{'text': 'ℹ️ Подробнее', 'callback_data': 'statistika_inf'}, {'text': KNOPKA_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}],
+                                    [{'text': '🏠 Меню', 'callback_data': 'menu'}]]}
+
+    def pokazat_zapushcheno(self, cq: dict | None, podrobno: bool = False, obnovit: bool = False) -> None:
+        """Кнопка — правка того же сообщения, команда /zapushcheno — новое."""
+        ekr, podr = self._zapushcheno_dva(obnovit)
+        t, mk = CZ.v_html(podr if podrobno else ekr), self.knopki_zapushcheno(podrobno)
+        if cq is None:
+            self.otvet(t, parse_mode='HTML', disable_web_page_preview=True, reply_markup=mk)
+        else:
+            self.pravit(cq, t, mk)
+
+    def pokazat_statistiku(self, cq: dict | None, podrobno: bool = False) -> None:
+        """«📊 Статистика»: только чтение таблицы ступени (`den_servis.json`), в Azure не ходит."""
+        london = self.sejchas().astimezone(_LONDON or timezone.utc)
+        tabl = CZ.chitat_tablicu(STUPEN_PAPKA)
+        t = CZ.v_html(CZ.podrobnee_statistiki(tabl) if podrobno else CZ.ekran_statistiki(tabl, london))
+        mk = self.knopki_statistiki(podrobno)
+        if cq is None:
+            self.otvet(t, parse_mode='HTML', disable_web_page_preview=True, reply_markup=mk)
+        else:
+            self.pravit(cq, t, mk)
 
     @staticmethod
     def lichno_ot_vladelca(m: dict) -> bool:
@@ -1514,7 +1569,8 @@ class Bot:
                 f'• «{KNOPKA}» — бот по шагам спросит ID приложения, ID каталога и секрет. Каждое ваше сообщение удаляется сразу.\n'
                 f'• «{KNOPKA_STATUS}» — есть ли ключ у сторожа, что считает сторож, деньги за день и месяц, потолок.\n'
                 f'• «{KNOPKA_STORAZH}» — жив ли сторож, в каком он режиме, читает ли Azure и если нет — почему.\n'
-                f'• «{KNOPKA_ZAPUSHCHENO}» — что сейчас запущено в Azure и сколько стоит.\n'
+                f'• «{KNOPKA_ZAPUSHCHENO}» — сколько потрачено сегодня по каждому сервису (по убыванию) и сколько сервисов наберут порог «1,3 долл. в день» к концу суток; ресурсы и подробности — по «ℹ️ Подробнее».\n'
+                f'• «{KNOPKA_STATISTIKA}» — расход по сервисам за неделю и за месяц; по дням — сколько сервисов прошли порог, по сервисам — сколько дней подряд проходят.\n'
                 f'• «{KNOPKA_SERVISY}» — выберите один из сервисов плана (машины GPU и CPU, GPT, хранилище и др.): сколько он стоит сегодня, вчера и за месяц и какой у него потолок. Нет данных от Azure — так и написано, не ноль.\n'
                 f'• «{KNOPKA_TREVOGI}» — что сторож делал за 7 дней: выключил, остановил, не смог. Новые тревоги приходят сюда сами, со значком по тяжести: ⚠️ выключил одну вещь, 🛑 остановил всё, ⏰ срок, ❗ сам не смог.\n'
                 f'• «{KNOPKA_POROGI}» — на каких числах сторож гасит машины и снимает право. Здесь же меняются: нажмите порог, пришлите число, затем «✅ Подтвердить» (2 минуты, один раз); или /set имя число.\n'
@@ -1559,7 +1615,10 @@ class Bot:
             self.otmena_vvoda()
             return
         if t in ('/zapushcheno', KNOPKA_ZAPUSHCHENO):
-            self.otvet(self.zapushcheno(), reply_markup=self.knopki())
+            self.pokazat_zapushcheno(None)
+            return
+        if t in ('/statistika', KNOPKA_STATISTIKA):
+            self.pokazat_statistiku(None)
             return
         if t in ('/status', KNOPKA_STATUS):
             self.otvet(self.sostoyanie(), reply_markup=self.knopki())
@@ -1636,7 +1695,15 @@ class Bot:
         elif d == 'status':
             self.otvet(self.sostoyanie(), reply_markup=self.knopki())
         elif d == 'zapushcheno':
-            self.otvet(self.zapushcheno(), reply_markup=self.knopki())
+            self.pokazat_zapushcheno(cq)
+        elif d == 'zapushcheno_inf':
+            self.pokazat_zapushcheno(cq, podrobno=True)
+        elif d == 'zapushcheno_obn':
+            self.pokazat_zapushcheno(cq, obnovit=True)
+        elif d == 'statistika':
+            self.pokazat_statistiku(cq)
+        elif d == 'statistika_inf':
+            self.pokazat_statistiku(cq, podrobno=True)
         elif d == 'porogi':
             self.pokazat_porogi(cq)
         elif d == 'pg_ist':

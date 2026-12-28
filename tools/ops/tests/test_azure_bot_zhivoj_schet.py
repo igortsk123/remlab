@@ -29,7 +29,7 @@ PROCHEE_GBP = 0.0393 + 0.0165 + 0.0090 + 0.0078 + 0.0057 + 0.0033 + 0.0011 + 0.0
 VSEGO_GBP = sum(r[0] for r in ZHIVOJ_SCHET)
 KURS = 1.25
 
-KOMANDY_MENYU = ['start', 'klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'servisy', 'proverka', 'stop', 'help', 'cancel']
+KOMANDY_MENYU = ['start', 'klyuch', 'status', 'storozh', 'zapushcheno', 'trevogi', 'porogi', 'servisy', 'statistika', 'proverka', 'stop', 'help', 'cancel']
 
 
 def mir_s_schetom(valyuta='GBP'):
@@ -71,13 +71,13 @@ def test_servisy_berut_zhivoj_kurs_ecb_a_pri_sboe_zapasnoj(tmp_path):
 
 
 def test_menyu_bota_rovno_dvenadcat_komand(tmp_path):
-    """В меню Telegram (setMyCommands) — ровно эти 12 команд и все они в списке команд, на которые бот отвечает."""
+    """В меню Telegram (setMyCommands) — ровно эти 13 команд (с «Статистикой», Z172) и все они в списке команд, на которые бот отвечает."""
     mir = T.Mir()
     b, _ = T.bot(tmp_path, mir)
     b.menyu()
     zapros = next(d for m, d in mir.tg if m == 'setMyCommands')
     imena = [c['command'] for c in zapros['commands']]
-    assert sorted(imena) == sorted(KOMANDY_MENYU) and len(imena) == 12
+    assert sorted(imena) == sorted(KOMANDY_MENYU) and len(imena) == 13
     for im in imena:
         assert '/' + im in B.KOMANDY, im
 
