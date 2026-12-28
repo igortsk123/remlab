@@ -657,6 +657,9 @@ class TlsCaddy:
             (tmp / 'test' / papka).mkdir(parents=True)
             (tmp / 'test' / papka / 'index.html').write_text(f'<html>{metka}</html>')
         (tmp / 'test' / 'try-pokaz' / 'pokaz.json').write_text('{"ok":1}')
+        (tmp / 'test' / 'etazhi-sotnya-a6' / 'dimg').mkdir(parents=True)
+        (tmp / 'test' / 'etazhi-sotnya-a6' / 'dimg' / 'a.jpg').write_text('DIMG-OK')
+        (tmp / 'test' / 'etazhi-sotnya-a6' / 'sekret.json').write_text('SEKRET-A6')
         assert run(["bash", str(TE / "gen-cert.sh"), str(tmp / "certs"), *ip]).returncode == 0
         for p in (tmp / "certs").iterdir():
             # внутри контейнера Caddy читает от другого uid; ТОЛЬКО файлам: каталоги ca/ и proba/ с 0644 теряли `x` — в них не зайти и не удалить (24.12)
@@ -1578,11 +1581,12 @@ def test_nl_povtor_digest_itoga(tmp_path):
 # ── Z183 (цели №5): старый Try — две папки /test на стенде ────────────────────────────────────────────────────────────────
 def test_render_old_try_pages_two_folders_behind_gate():
     code = "\n".join(l for l in R.render().splitlines() if not l.lstrip().startswith("#"))
-    for papka in ("try-pokaz", "try-klassifajdy"):
+    for papka in ("try-pokaz", "try-klassifajdy", "etazhi-sotnya-a6/dimg"):
         assert f"handle_path /test/{papka}/* {{" in code and f"root * /srv/test/{papka}\n" in code, papka
         assert code.index("import test_gate") < code.index(f"/test/{papka}/*"), "обработчик старого Try — только после ворот"
     assert "browse" not in code and "root * /srv/test\n" not in code, "ни списка папки, ни всего /test/ целиком"
-    assert code.count("handle_path /test/") == 2 and "X-Robots-Tag" in code
+    assert code.count("handle_path /test/") == 3 and "X-Robots-Tag" in code
+    assert "/srv/test/etazhi-sotnya-a6\n" not in code, "из etazhi-sotnya-a6 — только dimg"
 
 
 @needs_caddy
@@ -1594,6 +1598,9 @@ def test_old_try_pages_gate_two_folders_only(caddy):
     st, _, body = caddy.ask("GET", "/test/try-klassifajdy/", headers=COOKIE)
     assert st == 200 and "STARYJ-KLASSIFAJDY" in body
     assert caddy.ask("GET", "/test/try-pokaz/pokaz.json", headers=COOKIE)[0] == 200
+    assert caddy.ask("GET", "/test/etazhi-sotnya-a6/dimg/a.jpg", headers=COOKIE)[2] == "DIMG-OK"
+    assert caddy.ask("GET", "/test/etazhi-sotnya-a6/dimg/a.jpg")[0] == 403
+    assert "SEKRET-A6" not in caddy.ask("GET", "/test/etazhi-sotnya-a6/sekret.json", headers=COOKIE)[2]
     st, h, _ = caddy.ask("GET", "/test/try-klassifajdy?ru=&lang=ru", headers=COOKIE)
     assert st == 308 and h["location"].startswith("/test/try-klassifajdy/"), (st, h.get("location"))
     for p in ("/test/drugaya/index.html", "/test/drugaya/", "/test/try-pokaz/../drugaya/index.html", "/test/"):
