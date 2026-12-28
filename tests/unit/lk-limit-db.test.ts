@@ -96,7 +96,7 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
   };
   beforeEach(clean);
   // Z130: каждая правка пакета теперь обязана нести «кто сделал»
-  const sp = (id: string, size: number, low: boolean, choice?: Parameters<Lib["pkg"]["setPackage"]>[3], cap?: number | null) => L.pkg.setPackage(id, size, low, choice, cap, "t");
+  const sp = (id: string, size: number, low: boolean, choice?: Parameters<Lib["pkg"]["setPackage"]>[3]) => L.pkg.setPackage(id, size, low, choice, "t");
   afterAll(async () => {
     if (dbLock) await clean();
     await pg?.end();
