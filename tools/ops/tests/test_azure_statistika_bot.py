@@ -149,7 +149,7 @@ def test_statistika_pokazyvaet_salad_i_clore_iz_fajla(tmp_path, monkeypatch):
     b, _ = T.bot(tmp_path, mir)
     b.obrabotat(T.upd('/statistika'))
     o = T.otvety(mir)[-1]
-    assert 'Salad — за 24 ч ≈3,10 · сейчас ≈0,50 $/ч · машин 1 (работают 1)' in o and 'Clore — заказов 0 · баланс 19,07 $' in o and '❗' not in o
+    assert 'Salad — за 24 ч ≈3,10 · сейчас ≈0,50 $/ч · машин 1 (работают 1)' in o and 'Clore — заказов 0 · баланс 19,07 $' in o and 'Salad: живых машин' not in o and 'ворот' not in o
     assert [m for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []
 
 

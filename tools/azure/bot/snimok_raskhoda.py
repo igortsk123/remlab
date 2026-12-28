@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'storozh'))
 import chto_zapushcheno as CZ  # noqa: E402
+import nagruzka_mashin as NM  # noqa: E402
 
 SNIMOK_FAJL = os.environ.get('GUARD_SNIMOK') or os.path.join(os.environ.get('GUARD_STATE') or '/var/lib/remlab-guard', 'raskhod-snimok.json')
 VERSIYA = 1
@@ -190,6 +191,8 @@ def obnovit(az, sub: str, oblast: str, now: datetime, prev: dict | None, zhurnal
                 d = now.astimezone(timezone.utc).date() - timedelta(days=i)
                 gpt[d.isoformat()] = CZ.gpt_za_den(zhurnal_gpt, d)
         sn = sobrat(prev, schet, rs, gpt, now)
+        sn['nagruzka'] = NM.sobrat(obernut, ARM, rs, now, CENA_CHASA, lambda r: CZ.razryad(r) == 'rabotaet')   # Z182-n4: процессор машин за сутки; размер не меняем
+        sn['nagruzka_sobrano'] = utc_stroka(now)
         sn['azure'] = schetchik
         return sn
     except (CZ.NeChitaetsya, OSError, ValueError, KeyError) as e:

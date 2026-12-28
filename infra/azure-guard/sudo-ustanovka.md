@@ -117,9 +117,10 @@ TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f i
 Платного нет, права Azure прежние (ключ сторожа, только чтение). `C` — SHA коммита в main (после приёмки). Нужен блок Z172 (копия журнала GPT в `/var/lib/remlab-dannye`).
 
 ```bash
-# код (4 файла) + юниты службы и таймера; сверка sha256 как в блоке Z172; daemon-reload и перезапуск — только если всё совпало
+# код (5 файлов; nagruzka_mashin.py — Z182-n4, без него снимок не стартует) + юниты службы и таймера; сверка sha256 как в блоке Z172; daemon-reload и перезапуск — только если всё совпало
 TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f in tools/azure/bot/klyuch_bot.py:/opt/remlab-guard/klyuch_bot.py tools/azure/bot/chto_zapushcheno.py:/opt/remlab-guard/chto_zapushcheno.py \
          tools/azure/bot/snimok_raskhoda.py:/opt/remlab-guard/snimok_raskhoda.py tools/azure/bot/statistika_ekran.py:/opt/remlab-guard/statistika_ekran.py \
+         tools/azure/bot/nagruzka_mashin.py:/opt/remlab-guard/nagruzka_mashin.py \
          infra/azure-guard/remlab-snimok-raskhoda.service:/etc/systemd/system/remlab-snimok-raskhoda.service infra/azure-guard/remlab-snimok-raskhoda.timer:/etc/systemd/system/remlab-snimok-raskhoda.timer; do
     git -C ~/igor/remlab cat-file -e "$C:${f%%:*}" || { echo "нет ${f%%:*} в $C — ОСТАНОВКА"; exit 1; }
     git -C ~/igor/remlab show "$C:${f%%:*}" > "$TMP/f" && sudo install -o root -g root -m 644 "$TMP/f" "${f#*:}" || { echo "не поставил ${f#*:} — ОСТАНОВКА"; exit 1; }
@@ -130,6 +131,7 @@ TMP=$(mktemp -d ~/remlab-scratch/ustanovka-XXXXXX) && ( set -o pipefail; for f i
 `sudo journalctl -u remlab-snimok-raskhoda.service -n 3 --no-pager` — строка `snimok: sobrano=… popytka=… zaprosov=2 r429=0 oshibka=-` (запросов к Azure за обход — 2, 429 — 0);
 `sudo ls -l /var/lib/remlab-guard/raskhod-snimok.json` — `-rw-------`, хозяин `remlab-guard`; `systemctl list-timers remlab-snimok-raskhoda.timer` — следующий запуск в :02 ближайшего часа;
 в боте «/start» → три кнопки «📊 Статистика / 💰 Пороги денег / ⛔ Остановить сервис» и «⋯ Ещё»; «📊 Статистика» → «по состоянию на ЧЧ:ММ (Лондон)», сервисы с «сегодня · вчера · 7 дней».
+Z182-n4: в обходе добавляется по ОДНОМУ чтению метрик на каждую работающую машину (`zaprosov=3` вместо 2 при одной машине; в экране — блок «⚙️ Машины по нагрузке» и строка «N из 7 ≥ 1 долл. за вчера»); права те же (чтение метрик у ключа сторожа есть; живьём не проверено — если метрик нет, на экране «метрик нет», остальное не страдает).
 Нет файла — экран честно пишет «данных ещё нет» (не ноль). Ошибка Azure в обходе — на экране прежние данные и причина, не молчание.
 Откат: `sudo systemctl disable --now remlab-snimok-raskhoda.timer`, прежний код из `~/remlab-logs/_k-ubore/` + `sudo systemctl restart remlab-guard-bot.service`; без снимка «Статистика» скажет, что данных нет.
 

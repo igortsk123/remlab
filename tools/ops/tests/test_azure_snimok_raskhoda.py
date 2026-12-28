@@ -47,6 +47,8 @@ class FakeAzure:
                 return kod, {'error': {'code': 'TooManyRequests'}}
             rows = [[v, int(d.replace('-', '')), s, v] for d, sl in SCHET.items() for s, v in sl.items()]
             return 200, {'properties': {'columns': [{'name': 'Cost'}, {'name': 'UsageDate'}, {'name': 'ServiceName'}, {'name': 'CostUSD'}], 'rows': rows}}
+        if 'microsoft.insights/metrics' in path:             # Z182-n4: нагрузка машины за сутки
+            return 200, {'value': [{'timeseries': [{'data': [{'average': 10.0, 'maximum': 20.0}] * 96}]}]}
         return 404, {}
 
 
@@ -84,8 +86,9 @@ def test_obnovit_dva_zaprosa_i_schetchik():
     az = FakeAzure()
     sn = SN.obnovit(az, SUB, f'/subscriptions/{SUB}', T0, None, None)
     assert sn['oshibka'] is None and sn['sobrano'] == '2026-12-28T18:00:00Z'
-    assert sn['azure'] == {'zaprosov': 2, 'r429': 0, 'oshibok': 0}                    # Resource Graph + Cost Management, больше ничего
-    assert [m for m, _ in az.vyzovy] == ['POST', 'POST']
+    assert sn['azure'] == {'zaprosov': 3, 'r429': 0, 'oshibok': 0}                    # Resource Graph + Cost Management + один GET метрик на работающую машину
+    assert [m for m, _ in az.vyzovy] == ['POST', 'POST', 'GET']
+    assert sn['nagruzka'][0]['imya'] == 'remlab-cpu1' and sn['nagruzka'][0]['vyvod'] == 'prostoj' and sn['nagruzka_sobrano'] == sn['sobrano']
 
 
 def test_429_povtory_schitayutsya_i_dannye_ne_teryayutsya():

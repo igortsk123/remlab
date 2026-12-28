@@ -78,6 +78,64 @@ def shapka(sn: dict, sejchas: datetime) -> list[str]:
     return s
 
 
+SEM_NUZHNO = 7             # Z182-n4 п.3: ступень Microsoft 50 000 — 7 разных сервисов, каждый ≥ 1 долл. КАЖДЫЙ день 60 дней подряд (владелец TG 6634/6987)
+SEM_POROG_USD = 1.0
+ETAP_VYVODA = {'prostoj': '→ простаивает: можно меньше', 'ne_spravlyaetsya': '→ не справляется: нужно больше', 'norma': '→ в норме'}
+
+
+def korotko_razmer(r: str | None) -> str:
+    return (r or '?').replace('Standard_', '')
+
+
+def sem_servisov_stroki(sn: dict) -> list[str]:
+    """«N из 7 ≥ 1 долл. за вчера»; меньше 7 — ❗ (память: feedback-azure-7-servisov). Вчера — наш расчёт на конец дня или счёт Azure (он опаздывает), по числу из снимка."""
+    dni = sn.get('dni') or []
+    if len(dni) < 2:
+        return []
+    vch = dni[-2]
+    est, nizhe = [], []
+    for _imya, sv in porjadok(sn):
+        z = sv['dni'].get(vch) or {}
+        if z.get('usd') is None:
+            continue
+        (est if float(z['usd']) >= SEM_POROG_USD else nizhe).append((sv['nazvanie'], float(z['usd'])))
+    n = len(est)
+    s = ['', f'{"✅" if n >= SEM_NUZHNO else "❗"} Сервисов Azure ≥ 1 долл. за вчера ({vch[8:10]}.{vch[5:7]}): {n} из {SEM_NUZHNO} (нужно {SEM_NUZHNO} каждый день — ступень 50 000)']
+    if est:
+        s.append('Есть: ' + ' · '.join(f'{nm} {d2(v)}' for nm, v in est))
+    if n < SEM_NUZHNO and nizhe:
+        s.append('Не дотянули (ближайшие): ' + ' · '.join(f'{nm} {d2(v)}' for nm, v in sorted(nizhe, key=lambda x: -x[1])[:3]))
+    return s
+
+
+def nagruzka_stroki(sn: dict) -> list[str]:
+    """Z182-n4 п.2: машины по нагрузке за сутки (процессор), «можно меньше / нужно больше» с ценой; размер сам не меняется. Старого снимка без поля — блока нет."""
+    nl = sn.get('nagruzka')
+    if nl is None:
+        return []
+    s = ['', '⚙️ Машины по нагрузке (процессор за сутки)']
+    if not nl:
+        s.append('• работающих машин сейчас нет — оценивать нечего')
+    for z in nl:
+        nm = f'{z.get("imya")} ({korotko_razmer(z.get("razmer"))}' + (f', {z["yadra"]} ядер' if z.get('yadra') else '') + ')'
+        v = z.get('vyvod')
+        if v in ('net', 'malo', 'ne_smotrel') or 'p95' not in z:
+            prich = {'ne_smotrel': 'не смотрел (много машин)', 'net': 'метрик нет' + (f' ({z["oshibka"]})' if z.get('oshibka') else '')}.get(v, f'данных мало ({z.get("n", 0)} из 96 точек за сутки)')
+            s.append(f'• {nm}: {prich} — вывода нет')
+            continue
+        s.append(f'• {nm}: в среднем {z["sred"]:.0f} %, 95 % времени не выше {z["p95"]:.0f} %, пик {z["pik"]:.0f} %')
+        t = '  ' + ETAP_VYVODA.get(v, '→ ?')
+        if z.get('cel') and z.get('usd_chas') is not None and z.get('usd_chas_cel') is not None:
+            r = z.get('raznica_usd_sutki') or 0.0
+            t += (f' — {korotko_razmer(z["cel"])}: {d2(z["usd_chas_cel"])} долл./ч вместо {d2(z["usd_chas"])}'
+                  f' (≈ {"−" if r < 0 else "+"}{d2(abs(r))} долл. в сутки при работе круглые сутки)')
+        elif v in ('prostoj', 'ne_spravlyaetsya'):
+            t += ' — ступени ' + ('ниже' if v == 'prostoj' else 'выше') + ' в таблице цен нет'
+        s.append(t)
+    s.append('Смотрю только процессор (память, диск, сеть — нет); размер сам не меняю, решает владелец.')
+    return s
+
+
 def ekran(sn: dict | None, sejchas: datetime, vnesh: dict | None = None) -> str:
     if not sn or not sn.get('sobrano'):
         return '\n'.join(vorota_stroki(vnesh, sejchas) + ['📊 Статистика расхода',
@@ -110,6 +168,7 @@ def ekran(sn: dict | None, sejchas: datetime, vnesh: dict | None = None) -> str:
     if nuli:
         strok.append(f'(без расхода за 7 дней: {nuli})')
     strok.append(f'Всего — ≈{vseg:.0f} · ≈{vvch:.0f} · ≈{vnedelya:.0f}')
+    strok += sem_servisov_stroki(sn) + nagruzka_stroki(sn)
     strok += ['', 'Salad — ' + salad_stroka(vnesh, sejchas), 'Clore — ' + clore_stroka(vnesh, sejchas), '(Salad и Clore считает отдельный счётчик раз в 10 минут; в «Всего» выше они не входят)']
     a = sn.get('azure') or {}
     strok += ['', 'Счёт Azure (опаздывает до суток) за сегодня: ' + f'{float(sn.get("schet_azure_segodnya") or 0):.2f}'.replace('.', ',')

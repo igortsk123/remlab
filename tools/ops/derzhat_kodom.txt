@@ -215,3 +215,4 @@ zhurnal-tovara	tools/scout/konveyer/zhurnal_tovara.py
 -etazhi-walls/otladka	dev-disk-clean.json: путь в правиле чистки, не вход
 -prompty-swap	prompt_swap.py пишет сюда по умолчанию (--rabota), входом не читает
 -t178-1121	salad_trial.py: только --out по умолчанию
+-T-20261228-z182	snimok_raskhoda.py, statistika_ekran.py: ссылка на план в докстроке, не вход
