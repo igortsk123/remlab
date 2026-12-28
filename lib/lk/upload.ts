@@ -24,7 +24,7 @@ export async function cabinetUpload(req: Request, partnerId: string): Promise<Ca
   const [p] = await rows<{ mode: "test" | "live"; speed: "online" | "queue" } & PredelyRow>(sql`select mode, speed, api_concurrent, api_keys_max, api_rate10 from partners where id = ${partnerId} and not stopped`);
   if (!p) return fail(401, "unauthorized");
   const lim = predelyOf(p);
-  const partner: ApiPartner = { partnerId, mode: p.mode, speed: p.speed, keyKind: p.mode, concurrent: lim.concurrent, rate10: lim.rate10 };
+  const partner: ApiPartner = { partnerId, mode: p.mode, speed: p.speed, keyKind: p.mode, concurrent: lim.concurrent, rate10: lim.rate10, keyHash: null };   // из кабинета ключа нет: в отчёте это «ключ не указан»
   const release = takeUploadSlot(partnerId, lim.concurrent);
   if (!release) return fail(429, "too_many_uploads", UPLOAD_RETRY_SEC);
   try {

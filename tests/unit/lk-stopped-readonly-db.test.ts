@@ -24,7 +24,7 @@ type Lib = {
   ext: typeof import("@/app/api/lk/plans/[id]/extend/route");
   limit: typeof import("@/app/api/lk/limit/route");
   keys: typeof import("@/app/api/lk/keys/route");
-  staff: typeof import("@/app/api/lk/staff/route");
+  company: typeof import("@/app/api/lk/company/route");
   otchet: typeof import("@/app/api/lk/otchet/route");
   lk: typeof import("@/lib/lk/session");
   code: typeof import("@/lib/lk/login-code");
@@ -80,7 +80,7 @@ describe.skipIf(!URL)("остановленный партнёр в кабине
       ext: await import("@/app/api/lk/plans/[id]/extend/route"),
       limit: await import("@/app/api/lk/limit/route"),
       keys: await import("@/app/api/lk/keys/route"),
-      staff: await import("@/app/api/lk/staff/route"),
+      company: await import("@/app/api/lk/company/route"),
       otchet: await import("@/app/api/lk/otchet/route"),
       lk: await import("@/lib/lk/session"),
       code: await import("@/lib/lk/login-code"),
@@ -120,12 +120,12 @@ describe.skipIf(!URL)("остановленный партнёр в кабине
     await job(act.id);
     const r = await L.list.GET(new Request("https://x.test/api/lk/plans", { headers: h(a.cookie) }));
     expect(r.status).toBe(200);
-    const v = (await r.json()) as { items: { id: string; status: string; canRevoke: boolean; canExtend: boolean; canDownload: boolean }[]; readOnly: boolean; exhausted: boolean };
+    const v = (await r.json()) as { items: { id: string; status: string; canRevoke: boolean; canExtend: boolean; canVector: boolean }[]; readOnly: boolean; exhausted: boolean };
     expect(v.readOnly).toBe(true);
     expect(v.exhausted).toBe(false);
     const by = Object.fromEntries(v.items.map((x) => [x.id, x]));
-    expect(by[done]).toMatchObject({ status: "done", canRevoke: false, canExtend: false, canDownload: true });
-    expect(by[expired]).toMatchObject({ status: "expired", canDownload: false });
+    expect(by[done]).toMatchObject({ status: "done", canRevoke: false, canExtend: false, canVector: true });
+    expect(by[expired]).toMatchObject({ status: "expired", canVector: false });
     expect(v.items.length).toBe(2);                                           // чужое задание не видно
     const live = (await (await L.list.GET(new Request("https://x.test/api/lk/plans", { headers: h(act.cookie) }))).json()) as { readOnly: boolean; items: { canRevoke: boolean; canExtend: boolean }[] };
     expect(live.readOnly).toBe(false);
@@ -162,7 +162,7 @@ describe.skipIf(!URL)("остановленный партнёр в кабине
     const get = (f: (r: Request) => Promise<Response>, u: string) => f(new Request(`https://x.test${u}`, { headers: h(a.cookie) }));
     expect((await get(L.limit.GET, "/api/lk/limit")).status).toBe(401);
     expect((await get(L.keys.GET, "/api/lk/keys")).status).toBe(401);
-    expect((await get(L.staff.GET, "/api/lk/staff")).status).toBe(401);
+    expect((await get(L.company.GET, "/api/lk/company")).status).toBe(401);
     const send = (m: "PATCH" | "DELETE", body?: unknown) => L.one[m](new Request(`https://x.test/api/lk/plans/${id}`, { method: m, headers: h(a.cookie), ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), ctx(id));
     expect((await send("PATCH", { label: "x" })).status).toBe(401);
     expect((await send("DELETE")).status).toBe(401);

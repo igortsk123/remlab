@@ -36,7 +36,6 @@ async function make(name: string, role: "admin" | "accountant" = "admin"): Promi
   const staffId = Number(s!.id);
   return { id, staffId, phone, cookie: `${L.lk.LK_COOKIE}=${L.lk.signLkToken(staffId, Date.now())!}` };
 }
-const cookieOf = (staffId: number) => `${L.lk.LK_COOKIE}=${L.lk.signLkToken(staffId, Date.now())!}`;
 
 /** Задание партнёра с офисом и ключом + строки журнала (charge/extend) на заданную дату по Москве (полдень). */
 async function spent(partner: string, o: { office?: string | null; key?: string | null; kind?: "charge" | "extend"; at: string }): Promise<void> {

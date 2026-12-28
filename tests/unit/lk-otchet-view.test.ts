@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildReport, csvOf, defaultPeriod, keyTitle, validDay, validPeriod, type ReportRow } from "@/lib/lk/otchet-view";
-import { STAFF_MAX } from "@/lib/lk/staff";
-import { STAFF_ERRORS, STAFF_MAX_VIEW } from "@/lib/lk/staff-view";
-import { STAFF_STATUS } from "@/lib/lk/staff";
 
-// Z134, этап 2: чистые функции отчёта (период по Москве, CSV для акта) и согласованность экрана «Сотрудники» с сервером. База не нужна.
+// Z134, этап 2: чистые функции отчёта (период по Москве, CSV для акта). База не нужна.
 
 const row = (o: Partial<ReportRow>): ReportRow => ({ office: "", key: "Ключ", keyActive: true, plans: 0, extends: 0, ...o });
 
@@ -47,13 +44,5 @@ describe("отчёт: период и выгрузка", () => {
       "Итого;;2;1;3",
       "",
     ]);
-  });
-});
-
-describe("сотрудники: экран и сервер согласованы", () => {
-  it("предел один и тот же; у каждого кода отказа ручки есть человеческий текст", () => {
-    expect(STAFF_MAX).toBe(STAFF_MAX_VIEW);
-    for (const code of Object.keys(STAFF_STATUS)) expect(STAFF_ERRORS[code], code).toBeTruthy();
-    for (const code of ["forbidden", "unauthorized", "rate", "server"]) expect(STAFF_ERRORS[code], code).toBeTruthy();
   });
 });

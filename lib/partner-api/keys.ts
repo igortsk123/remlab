@@ -11,7 +11,7 @@ export const API_SCOPE = "api";
 export const KEY_RE = /^rl_(live|test)_[A-Za-z0-9_-]{43}$/;
 
 /** `concurrent` — сколько запросов партнёра принимаем разом, `rate10` — порог «за 10 минут» (null — выключен): пределы партнёра, `lib/partner-api/predely.ts`. */
-export type ApiPartner = { partnerId: string; mode: "test" | "live"; speed: "online" | "queue"; keyKind: "live" | "test"; concurrent: number; rate10: number | null; keyHash: string };
+export type ApiPartner = { partnerId: string; mode: "test" | "live"; speed: "online" | "queue"; keyKind: "live" | "test"; concurrent: number; rate10: number | null; /** По какому ключу принято (для отчёта по ключам); из кабинета — null. */ keyHash: string | null };
 
 export const apiKeyHash = (key: string): string => createHash("sha256").update(key).digest("hex");
 
