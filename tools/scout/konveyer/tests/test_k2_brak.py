@@ -27,8 +27,8 @@ def _zap(put, tekst):
 def test_konfig_k2_chitaetsya():
     c = R.zagruzit_konfig(SHAGI_K2)
     assert c['ostanovka_posle_otkaza'] is False and c['shagi']['forma']['modul'].endswith('shag_forma_post')
-    # шага chasti (части PartLLM, З6) у к2 нет: его цвет (shag_cvet_k2) частями не пользуется — платить за них незачем; швы З15 (shvy) у к2 стоят между forma и cvet
-    assert c["poryadok"] == ["put", "gen", "forma", "shvy", "cvet", "upak", "list"]
+    # шага chasti (части PartLLM, З6) у к2 нет: его цвет (shag_cvet_k2) частями не пользуется — платить за них незачем
+    assert c["poryadok"] == ["put", "gen", "forma", "cvet", "upak", "list"]
 
 
 def test_posle_braka_idyom_s_predydushchim_fajlom(tmp_path):
@@ -197,7 +197,7 @@ def test_itog_i_peredelka(polosa, itog):
     assert (povtor.pervyj_otkaz({'shagi': list(zap.values())}) is None) == (polosa != 'brak')
 
 
-@pytest.mark.parametrize('imya', ['shvy', 'dozalivka', 'cvet', 'upak', 'list'])
+@pytest.mark.parametrize('imya', ['dozalivka', 'cvet', 'upak', 'list'])
 def test_brak_pozdnego_shaga_pri_neproverennom_rannem(imya):
     """Директор 13.12: найденный брак позднего шага — брак с причиной этого шага, и пересчёт формы «годна» его не снимает."""
     d = _pasport('ne_provereno', {'imya': imya, 'status': 'ne_proshla', 'prichina': 'брак: больше нормы'})

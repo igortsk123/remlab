@@ -21,9 +21,9 @@ def _cfg(imya):
         return json.load(f)
 
 
-def test_te_zhe_shagi_chto_v_k4_bez_shvy_chasti_cveta():
+def test_te_zhe_shagi_chto_v_k4_bez_chasti_cveta():
     a, b = _cfg('shagi-k4.json'), _cfg('shagi-k4-bez-chastej.json')
-    assert b['poryadok'] == [x for x in a['poryadok'] if x not in ('shvy', 'chasti', 'cvet')]
+    assert b['poryadok'] == [x for x in a['poryadok'] if x not in ('chasti', 'cvet')]
     for imya in b['poryadok']:
         assert a['shagi'][imya] == b['shagi'][imya], imya                                 # описание шага то же: правка в k4 переносится сюда
     assert set(b['shagi']) == set(b['poryadok'])

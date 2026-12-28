@@ -34,9 +34,9 @@ with open(os.path.join(HERE, '..', 'rules', 'model-ves.json'), encoding='utf-8')
 VIEWS = (1, 2, 3, 6)           # нижний ряд листа («свет сайта»): 0 фото, 1 перед, 2 три четверти, 3 бок, 4 зад, 5 другой бок, 6 верх
 MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_postavlen', 'glb_syroy')
 FAJL_MODELI = {'glb': 'glb.glb', 'glb_cvet': 'glb_cvet.glb', 'glb_forma': 'glb_forma.glb', 'glb_postavlen': 'glb_postavlen.glb', 'glb_syroy': 'glb_syroy.glb'}
-SHAG_RU = {'put': 'фото и размеры', 'gen': 'генерация', 'forma': 'форма', 'shvy': 'швы', 'chasti': 'части', 'dozalivka': 'докраска пустых мест',
+SHAG_RU = {'put': 'фото и размеры', 'gen': 'генерация', 'forma': 'форма', 'chasti': 'части', 'dozalivka': 'докраска пустых мест',
            'cvet': 'цвет', 'upak': 'сжатие', 'list': 'кадры'}
-POZDNIE = ('shvy', 'chasti', 'dozalivka', 'cvet', 'upak', 'list')                  # шаги после формы: «не прошла» на них — брак товара
+POZDNIE = ('chasti', 'dozalivka', 'cvet', 'upak', 'list')                  # шаги после формы: «не прошла» на них — брак товара
 KOD_FORMY = {
     'proporcii': 'пропорции не как у товара',
     'dyra': 'в модели дыра',

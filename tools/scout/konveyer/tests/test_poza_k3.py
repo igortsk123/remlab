@@ -620,28 +620,6 @@ def test_k3_mashinu_zhdem_ne_dolshe_sroka(tmp_path):
     assert komandy[0][komandy[0].index('--node-wait-min') + 1] == '30'
 
 
-def test_disk_polon_na_shvah_k3_ne_krasim(tmp_path, disk_polon):
-    """Отказ на прорезке швов читался как «не резали» (тот же код 3) — и неразрезанная форма уходила в платную покраску."""
-    hy = tmp_path / 'formy-hy'
-    hy.mkdir()
-    (hy / '1_11-1024-42-0.glb').write_bytes(b'f')
-    komandy = []
-
-    def zapusk(cmd, log, env, cwd):
-        komandy.append(list(cmd))
-        if cmd[1].endswith('shape_align.py'):
-            open(cmd[cmd.index('--out') + 1], 'wb').write(b'a')
-            open(cmd[cmd.index('--pose') + 1], 'w').write(json.dumps({'R': [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}))
-            return 0
-        return G.G.zapusk_po_umolchaniyu(cmd, log, env, cwd)
-
-    kontekst, sost = _k3_na_diske(tmp_path, k3_formy_hy=str(hy), zapusk=zapusk)
-    r = RUN._vyzvat_paket(G.run_paket, sost, kontekst)['1:11']
-    _zhdet(r)
-    assert 'fasad_shvy.py не запускался' in r.prichina
-    assert [os.path.basename(c[1]) for c in komandy] == ['shape_align.py', 'fasad_shvy.py'], 'в покраску не пошли'
-
-
 def test_proporcii_vidny_i_kamera_ne_uezzhaet_vverh(tmp_path):
     """Низкий длинный предмет, снятый спереди: при взгляде сверху он выше — это разные силуэты, и камера должна остаться спереди."""
     P, _ = Z._libs()

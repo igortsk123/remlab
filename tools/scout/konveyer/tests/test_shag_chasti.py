@@ -251,7 +251,7 @@ def test_shagi_json_chasti_pered_cvetom_i_ne_obyazatelnyj():
     cfg = json.load(open(os.path.join(HERE, '..', 'shagi-k4.json'), encoding='utf-8'))
     p = cfg['poryadok']
     assert p.index('forma') < p.index('chasti') < p.index('cvet')
-    assert 'chasti' not in cfg['obyazatelnye'] and cfg['shagi']['chasti']['mashina'] is True and cfg['shagi']['chasti']['vhod'] == ['glb_shvy' if 'shvy' in p else 'glb_forma']
+    assert 'chasti' not in cfg['obyazatelnye'] and cfg['shagi']['chasti']['mashina'] is True and cfg['shagi']['chasti']['vhod'] == ['glb_forma']
 
 
 def test_komanda_gruppa_reuse_v_zapuske_i_gashenii():
@@ -283,14 +283,13 @@ def test_k4_svoya_gruppa_chasti_iz_shagi_k4(tmp_path):
     assert start[start.index('--reuse') + 1] == g4 and stop[stop.index('--reuse') + 1] == g4
 
 
-@pytest.mark.parametrize('fajl, forma_est, shvy_est, iz_shaga', [
-    ('shagi-k3.json', True, False, 'glb_forma'),           # форма прошла проверки — части по ней
-    ('shagi-k3.json', False, False, 'glb_syroy'),          # «на глаз»: forma файла не дала — идёт форма генератора
-    ('shagi-k4.json', True, True, 'glb_shvy'),             # после швов кодом (З15)
-    ('shagi-k4.json', True, False, 'glb_forma'),           # шаг швов файла не дал
-    ('shagi-k4.json', False, False, 'glb_syroy'),
+@pytest.mark.parametrize('fajl, forma_est, iz_shaga', [
+    ('shagi-k3.json', True, 'glb_forma'),           # форма прошла проверки — части по ней
+    ('shagi-k3.json', False, 'glb_syroy'),          # «на глаз»: forma файла не дала — идёт форма генератора
+    ('shagi-k4.json', True, 'glb_forma'),
+    ('shagi-k4.json', False, 'glb_syroy'),
 ])
-def test_chasti_poluchaet_formu_ot_predydushchih_shagov(tmp_path, fajl, forma_est, shvy_est, iz_shaga):
+def test_chasti_poluchaet_formu_ot_predydushchih_shagov(tmp_path, fajl, forma_est, iz_shaga):
     nomer, fayly, pachka = '112923:777', {}, []
 
     def shag(klyuch, est=True, razmer=1):
@@ -317,8 +316,8 @@ def test_chasti_poluchaet_formu_ot_predydushchih_shagov(tmp_path, fajl, forma_es
         return zapusk(cmd, log, env, cwd)
 
     cfg = RUN.zagruzit_konfig(os.path.join(os.path.dirname(RUN.__file__), fajl))
-    cfg['poryadok'] = cfg['obyazatelnye'] = [i for i in cfg['poryadok'] if i in ('put', 'gen', 'forma', 'shvy', 'chasti')]
-    podmena = {'put': shag('rgba'), 'gen': shag('glb_syroy', razmer=2), 'forma': shag('glb_forma', forma_est, razmer=3), 'shvy': shag('glb_shvy', shvy_est, razmer=4)}
+    cfg['poryadok'] = cfg['obyazatelnye'] = [i for i in cfg['poryadok'] if i in ('put', 'gen', 'forma', 'chasti')]
+    podmena = {'put': shag('rgba'), 'gen': shag('glb_syroy', razmer=2), 'forma': shag('glb_forma', forma_est, razmer=3)}
     kontekst = _kont(tmp_path, chasti_zapusk=zapomnit, zamok_tovarov=False)
     r = RUN.vypolnit([nomer], kontekst, cfg, podmena, log=lambda s: None)
     assert pachka == [fayly[iz_shaga]], (r['po_shagam'], sorted(fayly))

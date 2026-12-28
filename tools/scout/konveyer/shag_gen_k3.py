@@ -2,7 +2,7 @@
 
 Внутри шага, пачкой (`run_paket`):
   1) форма Hunyuan 2.1 — готовая из `dop['k3_formy_hy']` (`<магазин_хеш>*.glb`), иначе один запуск `trellis_trial.py --model hunyuan21` на все товары без формы;
-  2) поза по фото (`shape_align.py`) → швы фасада кодом a1 (`fasad_shvy.py`; «не резали» — форма без изменений);
+  2) поза по фото (`shape_align.py`);
   3) постановка a1 (`postanovka.postanovka`, ровно: низ, поворот, перёд) — одна на все конвейеры;
   4) доворот под камеру фото и порог совмещения 0,90 (`poza.pod_kameru`; ниже — брак `sovmeshchenie`: в покраску не идёт (TG 5602), но модель остаётся —
      ровная форма без краски с пометкой брака (TG 5625/5646));
@@ -307,7 +307,7 @@ def _ustavit(kontekst, x: dict):
         _sled_v_zhurnal(x)
     gotovaya = os.path.join(papka, f'{x["k"]}-1024-{SEED_KRASKI}-0.clean.glb')
     if os.path.isfile(gotovaya) and os.path.isfile(gotovaya + '.poza.json') and os.path.getmtime(gotovaya) >= os.path.getmtime(x['hy']) and not _verh_smenyon(papka):
-        x['forma'], x['shvy'] = gotovaya, 'из прошлого запуска'
+        x['forma'] = gotovaya
         return _po_staroj_merke(x)
     log = os.path.join(papka, 'k3.log')
     py = _dop(kontekst).get('gen_python') or sys.executable
@@ -326,14 +326,9 @@ def _ustavit(kontekst, x: dict):
         _povernut_fayl(aligned)
         povorot_pozy = [[-v for v in povorot_pozy[0]], povorot_pozy[1], [-v for v in povorot_pozy[2]]]
     kar['v_kadre_kamery'] = True                    # сетка довёрнута под камеру фото: постановка не разворачивает перёд и меряет силуэт по итоговому телу
-    shvy, shvy_json = os.path.join(papka, x['k'] + '.shvy.glb'), os.path.join(papka, 'shvy.json')
-    cmd = [py, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fasad_shvy.py'), '--mesh', aligned, '--photo', x['rgba'], '--out', shvy, '--json', shvy_json]
-    rc = _kod(kontekst, cmd + (['--rol', kar['role']] if kar['role'] else []), log)
-    x['shvy'] = 'прорезаны' if rc == 0 and os.path.isfile(shvy) else ('не резали' if rc == 3 else f'не проверено (rc={rc})')
-    osnova = shvy if x['shvy'] == 'прорезаны' else aligned
     kar.setdefault('params', None)
     kar['params'] = kar['params'] or (F._fake_params(kar['card_cm']) if kar.get('card_cm') else {})
-    h = PS.postanovka(osnova, x['rgba'], kar)
+    h = PS.postanovka(aligned, x['rgba'], kar)
     rovno = os.path.join(papka, x['k'] + '.rovno.glb')
     P, _ = Z._libs()
     if h.get('telo') is not None:
@@ -364,7 +359,7 @@ def _brak_postanovki(x: dict, rovno: str, prichina: str):
     dst = x['tovar'].novyj_put('glb_syroy')
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(rovno, dst)
-    return _otkaz('ne_proshla', prichina, chisla={'shvy': x.get('shvy', ''), 'dollary': d}, dollary=d, vyhod={'glb_syroy': dst}, pasport=_pasport_bez_kraski(dst, 'брак постановки', x['seed']))
+    return _otkaz('ne_proshla', prichina, chisla={'dollary': d}, dollary=d, vyhod={'glb_syroy': dst}, pasport=_pasport_bez_kraski(dst, 'брак постановки', x['seed']))
 
 
 def _po_staroj_merke(x: dict):
@@ -651,7 +646,7 @@ def _v_komnatu(x: dict):
         d = round(x.get('dollary', 0.0), 4)
         return _model_bez_kraski(x, _otkaz('ne_proshla', 'возврат в комнату: ' + r['prichina'], chisla={**chisla, 'dollary': d}, dollary=d))
     d = round(x.get('dollary', 0.0), 4)
-    chisla.update(nevyazka_osej=r['nevyazka'], sha_glb_syroy=K.sha_fayla(dst)[:16], dollary=d, shvy=x.get('shvy', ''))
+    chisla.update(nevyazka_osej=r['nevyazka'], sha_glb_syroy=K.sha_fayla(dst)[:16], dollary=d)
     if x.get('postanovka'):
         chisla['postanovka'] = x['postanovka']
     gen = {'graf_sha': GRAF, 'vesa': 'TencentARC/Pixal3D', 'vetka': 'hunyuan-forma + pixal3d-mv-texturing', 'seed': 12345, 'kamera': 'mv-config', 'gpu': KARTA_PAINT,

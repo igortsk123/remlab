@@ -90,7 +90,7 @@ def test_platnyj_shag_po_forme_pri_neproverennom_vhod_ne_menyaet(tmp_path, monke
 
 @pytest.mark.parametrize('cfg, idut_bez_postavlen, s_postavlen', [
     ('shagi-k3.json', ['chasti'], ['dozalivka', 'cvet', 'upak', 'list']),
-    ('shagi-k4.json', ['shvy', 'chasti'], ['cvet', 'upak', 'list']),
+    ('shagi-k4.json', ['chasti'], ['cvet', 'upak', 'list']),
 ])
 def test_na_glaz_k3_k4_postavlen_est_klyuch_chasti_ne_menyaetsya(tmp_path, cfg, idut_bez_postavlen, s_postavlen):
     """6а: форма «не проверено» (на глаз) → у к3/к4 поставленный файл есть и идёт на страницу; шаги ДО платных частей и сами части читают прежний вход (ключ частей не меняется);
