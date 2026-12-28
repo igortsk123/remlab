@@ -71,13 +71,13 @@ def replaced(room: dict, items: list, cams: list) -> list:
         if SG.cam_ok(poly, x, y, ang, fov, ASPECT, obs, **kw):
             continue
         if not SG.inside(poly, x, y):
-            why = 'камера вне контура комнаты'
+            why, kind = 'камера вне контура комнаты', 'outside'
         elif not SG.clear_of(obs, x, y):
-            why = f'ближе {SG.CLEAR_CM:.0f} см к мебели выше {SG.OBS_MIN_CM:.0f} см'
+            why, kind = f'ближе {SG.CLEAR_CM:.0f} см к мебели выше {SG.OBS_MIN_CM:.0f} см', 'near_furniture'
         else:
             s = SG.view_stats(poly, x, y, ang, fov, ASPECT, obs=obs, **kw)
-            why = f'в кадре стена или предмет в {s["min_d"]:.0f} см, под ближним {100 * s["near_share"]:.0f} % кадра'
-        out.append({'name': c.get('name') or '?', 'why': why})
+            why, kind = f'в кадре стена или предмет в {s["min_d"]:.0f} см, под ближним {100 * s["near_share"]:.0f} % кадра', 'view'
+        out.append({'name': c.get('name') or '?', 'why': why, 'kind': kind})
     return out
 
 

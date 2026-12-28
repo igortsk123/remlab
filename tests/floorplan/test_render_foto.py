@@ -314,3 +314,67 @@ def test_zakaz_kadrov_storozh_do_vklyucheniya_mashiny():
     src = (ROOT / 'tools' / 'floorplan' / 'etazhi' / 'render_foto.py').read_text(encoding='utf-8')
     body = src[src.index('def zakaz_kadrov'):]
     assert body.index('dopisat_rakursy(') < body.index('storozh_kamer(') < body.index('rt.begin(')   # после пары, до машины; заказ не блокирует (возврат не проверяется)
+
+
+# ——— Z87 (директор 28.12): подменённую камеру не показываем — вместо кадра статус человеческим языком
+
+class _RTK:
+    """Подставной `render_tour`: что заказали — в списке; машину не трогаем."""
+    def __init__(self):
+        self.calls = []
+
+    def begin(self, jid, py, log=print):
+        self.calls.append(('begin', jid))
+
+    def publish(self, jid, data, tag, log=print):
+        self.calls.append(('publish', jid, json.loads(data.decode('utf-8') if isinstance(data, bytes) else data)))
+        return True
+
+
+def _s_kameroj(*, tesno: bool):
+    """Гостиная 400×300 с диваном. tesno=True: камера C1 стоит в 20 см от шкафа 200 см (рендер подменил бы), tesno=False — шкаф далеко."""
+    cams = [{'name': 'C1', 'x': 100, 'y': 150, 'rot': 90, 'fov': 70, 'pose': 3}, {'name': 'C2', 'x': 300, 'y': 150, 'rot': 270, 'fov': 70, 'pose': 3}]
+    shkaf = {'role': 'шкаф', 'x': 120 if tesno else 380, 'y': 150 if tesno else 40, 'w': 40, 'd': 40, 'h': 200, 'rot': 0, 'sku': {'sid': 's2'}}
+    return {'room': {'w': 400, 'd': 300}, 'apartment_rooms': [{'id': 'living'}],
+            'variants': [{'id': 'opus-living', 'room_id': 'living', 'items': [shkaf], 'cams': cams}]}
+
+
+def test_kamera_podmena_variant_ne_zakazyvaetsya_status_lyudyam(tmp_path):
+    rt, logs = _RTK(), []
+    n = RF.zakaz_kadrov('K' * 22, _s_kameroj(tesno=True), rt, 'py', RULES, log=logs.append, status_dir=str(tmp_path))
+    assert n == 0 and rt.calls == [], 'подмена камеры — кадр не заказан, машину не будим'
+    st = json.loads((tmp_path / 'foto-kamery.json').read_text(encoding='utf-8'))
+    room = st['rooms']['living']
+    assert room['variants'] == ['opus-living'] and 'C1' in room['cams']
+    assert room['ru'].startswith('Фото этой комнаты пока нет') and 'вплотную к мебели' in room['ru'] and 'opus' not in room['ru'] and 'C1' not in room['ru'], 'человеческим языком, без кодов'
+    assert room['en'].startswith('No photo of this room yet')
+    assert any('❗ фото не заказано по камере' in x for x in logs) and any('сторож камер' in x for x in logs)
+
+
+def test_kamera_cela_zakaz_idyot_kak_ranshe(tmp_path):
+    rt = _RTK()
+    n = RF.zakaz_kadrov('K' * 22, _s_kameroj(tesno=False), rt, 'py', RULES, log=lambda *a: None, status_dir=str(tmp_path))
+    assert n == 1 and [c[0] for c in rt.calls] == ['begin', 'publish']
+    assert not (tmp_path / 'foto-kamery.json').exists(), 'нет подмены — статуса нет'
+
+
+def test_kamera_vyklyuchatel_kak_est_vozvrashchaet_prezhnee(tmp_path):
+    rt = _RTK()
+    n = RF.zakaz_kadrov('K' * 22, _s_kameroj(tesno=True), rt, 'py', {**RULES, 'kamery_podmena': 'kak_est'}, log=lambda *a: None, status_dir=str(tmp_path))
+    assert n == 1 and len(rt.calls) == 2 and not (tmp_path / 'foto-kamery.json').exists()
+    assert json.loads((ROOT / 'tools' / 'floorplan' / 'etazhi' / 'rules' / 'render-foto.json').read_text(encoding='utf-8'))['kamery_podmena'] == 'ne_pokazyvat'
+
+
+def test_kamera_odna_komnata_iz_dvuh_ostalnaya_zakazyvaetsya(tmp_path):
+    d = _s_kameroj(tesno=True)
+    cela = _s_kameroj(tesno=False)['variants'][0]
+    cela = {**cela, 'id': 'opus-bedroom-1', 'room_id': 'bedroom-1'}
+    d['variants'].append(cela)
+    d['apartment_rooms'].append({'id': 'bedroom-1'})
+    d['rooms_geo'] = {'living': {'w': 400, 'd': 300}, 'bedroom-1': {'w': 400, 'd': 300}}
+    rt = _RTK()
+    n = RF.zakaz_kadrov('K' * 22, d, rt, 'py', RULES, log=lambda *a: None, status_dir=str(tmp_path))
+    assert n == 1
+    sent = rt.calls[1][2]
+    assert [v['id'] for v in sent['variants']] == ['opus-bedroom-1'] and {r['id']: r['photo_ok'] for r in sent['apartment_rooms']} == {'living': False, 'bedroom-1': True}
+    assert set(json.loads((tmp_path / 'foto-kamery.json').read_text(encoding='utf-8'))['rooms']) == {'living'}

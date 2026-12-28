@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 RULES = os.path.join(HERE, 'rules', 'render-foto.json')
 EXECUTOR = 'salad-gpu'      # фото комнат — только машина Salad; процессор DEV запасом не берём (владелец, TG 7257)
-DEFAULTS = {'enabled': 1, 'posle_rasstanovki': 0, 'img_remap': {}, 'max_frames': 400, 'batch_frames': 20, 'cap_usd': 3.0, 'wait_min': 25, 'poll_s': 30}
+DEFAULTS = {'enabled': 1, 'posle_rasstanovki': 0, 'kamery_podmena': 'ne_pokazyvat', 'img_remap': {}, 'max_frames': 400, 'batch_frames': 20, 'cap_usd': 3.0, 'wait_min': 25, 'poll_s': 30}
 
 
 def rules(path: str = RULES) -> dict:
@@ -115,6 +115,51 @@ def storozh_kamer(data: dict, log=print) -> list:
         return []
 
 
+KAMERA_TEKST = {      # Z87 (директор 28.12): подменённую камеру НЕ показываем — вместо кадра человеку этот текст (RU, EN); вид причины — `cam_guard.replaced`
+    'outside': ('камера оказалась бы за пределами комнаты', 'the camera would end up outside the room'),
+    'near_furniture': ('камера оказалась бы вплотную к мебели', 'the camera would end up right next to furniture'),
+    'view': ('в кадр попала бы стена или крупный предмет вплотную', 'a wall or a large item would fill the frame'),
+}
+
+
+def kamery_otkaz(prep: dict, found: list) -> tuple:
+    """Z87 (директор 28.12): рендер подменил бы камеру пары C1/C2 → кадр снят не оттуда, где окно 3D («кровати нет в кадре»). Такой кадр НЕ заказываем и не показываем: вариант
+    убирается из данных заказа (снимок принимает только ПАРУ), комната остаётся без фото со статусом человеческим языком. Другие варианты той же комнаты идут как были.
+    → (данные без этих вариантов, {комната: {'variants', 'cams', 'why', 'ru', 'en'}}). Нет подмен — данные те же, пусто."""
+    bad = {f['variant'] for f in found if f.get('variant')}
+    if not bad:
+        return prep, {}
+    net = {}
+    for v in prep.get('variants') or []:
+        if v.get('id') not in bad:
+            continue
+        mine = [f for f in found if f.get('variant') == v.get('id')]
+        kind = mine[0].get('kind') or 'view'
+        ru, en = KAMERA_TEKST.get(kind, KAMERA_TEKST['view'])
+        room = str(v.get('room_id') or 'living')
+        e = net.setdefault(room, {'variants': [], 'cams': [], 'why': [], 'ru': '', 'en': ''})
+        e['variants'].append(v['id'])
+        e['cams'] += [f['name'] for f in mine]
+        e['why'] += [f['why'] for f in mine]
+        e['ru'] = e['ru'] or f'Фото этой комнаты пока нет: {ru}, и снимок показал бы не то, что в 3D. Подвиньте мебель или расставьте комнату ещё раз.'
+        e['en'] = e['en'] or f'No photo of this room yet: {en}, so it would not match the 3D view. Move the furniture or lay the room out again.'
+    out = dict(prep)
+    out['variants'] = [v for v in prep.get('variants') or [] if v.get('id') not in bad]
+    return out, net
+
+
+def kamery_status_zapisat(jid: str, net: dict, rt, log=print, status_dir: str | None = None) -> None:
+    """Статус «фото комнаты нет — камера» рядом с заданием: `<TRIAL_WORK_DIR>/<задание>/foto-kamery.json` (страница читает его в шаге 4). Сбой записи — строка, не исключение."""
+    try:
+        base = status_dir or getattr(rt, 'TRIAL_ROOT', None) or os.environ.get('TRIAL_WORK_DIR') or os.path.expanduser('~/remlab-logs/trial')
+        d = os.path.join(base, jid) if not status_dir else status_dir
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'foto-kamery.json'), 'w', encoding='utf-8') as f:
+            json.dump({'ts': int(time.time()), 'rooms': net}, f, ensure_ascii=False)
+    except OSError as e:
+        log(f'{jid}: статус «камера» не записан ({e!r})')
+
+
 def frames_of(data: dict, name: str, log=print) -> tuple:
     """Какие кадры ждём: {вариант: отпечаток сцены} и {вариант: причина пропуска}. Тот же отбор, что у `TourWarmer` (`render_tour.eligible_snaps`) + «нет файла сцены».
     Ключ кадра здесь НЕ считается: службу кадров держат с версиями на момент её старта, а код в папке мог уйти вперёд (9.12: расчёт здесь дал другие ключи, чем у службы) —
@@ -194,7 +239,7 @@ def copy_frames(name: str, digs: dict, skip: dict, results: str, out: str, jobs_
     return rec
 
 
-def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, log=print) -> int:
+def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, log=print, status_dir: str | None = None) -> int:
     """ОДНО МЕСТО ЗАКАЗА ФОТО КОМНАТ (владелец 18.12, TG 7276/7281): расстановка комнат принята → кадры C1/C2 каждой комнаты с предметами ставятся в очередь Salad.
     Зовут и воркер /try (после версии с мебелью, `Worker.tour_foto`), и пакет/сотня (`main`) — второго пути нет. Машина включается ТОЛЬКО здесь и только если есть что снимать.
     Выключатели `rules/render-foto.json`: `enabled` (шаг целиком) и `posle_rasstanovki` (заказ из воркера; у `main` не проверяется). `rt` — `render_tour` (None — крючки выключены).
@@ -206,7 +251,15 @@ def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, l
     if not have:
         return 0
     prep, bez = dopisat_rakursy(prep, log)                 # до включения машины: без пары снимок не принят — машину не греем зря
-    storozh_kamer(prep, log)                               # Z87 (23.12): рендер подменит камеру — кадр не оттуда, где окно 3D; строкой, заказ не блокирует
+    found = storozh_kamer(prep, log)                       # Z87 (23.12): рендер подменит камеру — кадр не оттуда, где окно 3D; ❗ строкой в журнал
+    if found and str(r.get('kamery_podmena', 'ne_pokazyvat')) == 'ne_pokazyvat':      # директор 28.12: подменённую камеру не показываем (`kak_est` — прежнее: заказ идёт)
+        prep, net = kamery_otkaz(prep, found)
+        kamery_status_zapisat(jid, net, rt, log, status_dir)
+        have = photo_ok_po_predmetam(prep)                 # комнаты, где остались варианты с предметами
+        log(f'{jid}: ❗ фото не заказано по камере (рендер подменил бы): ' + '; '.join(f'{k}: {v["variants"]} {v["cams"]}' for k, v in net.items()))
+        if not have:
+            log(f'{jid}: автофото не заказано: камера в каждой комнате не там, где окно 3D (сторож камер) — вместо кадров статус людям')
+            return 0
     if bez and not any(v.get('items') and v.get('cams') for v in prep.get('variants') or []):      # ни у одного — заказывать нечего; у части — остальные снимок отсеет сам, строкой
         log(f'{jid}: автофото не заказано: нет ракурсов у {bez} вариантов с предметами (снимок кадра без пары C1/C2 не принимается)')
         return 0
