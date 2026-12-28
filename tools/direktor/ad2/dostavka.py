@@ -117,8 +117,8 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         if proch['voprosy_plan']:                                   # Z165-n3 (28.12 11:02: ❓467–470 директор подал, в сообщение они не вошли — места заняли открытые 454/460/461, а директору ни слова)
             nom = lambda L: ', '.join(re.findall(r'❓\s*(\d+)', ' '.join(L)))     # noqa: E731
             v_soobshch = [x for x in tekst.replace('\\', '').splitlines() if x.startswith('❓')]
-            zametki_q = list(zametki_q) + [f'❓ {nom(proch["voprosy_plan"])} владельцу в сообщение НЕ вошли — только в /plan: в сообщении не больше {sv.MAKS_VOPROSOV} вопросов, с меньшими '
-                                           f'номерами (сейчас {nom(v_soobshch)}, они ещё без ответа). Чтобы показать новые — закрой старые (dostavka.py vopros-snyat) или дождись ответа владельца с номером']
+            zametki_q = list(zametki_q) + [f'❓ {nom(proch["voprosy_plan"])} владельцу в сообщение НЕ вошли — только в /plan: в сообщении не больше {sv.MAKS_VOPROSOV} вопросов, новые '
+                                           f'(с большими номерами) первыми; сейчас в сообщении {nom(v_soobshch)}, а в /plan остались прежние. Чтобы вернуть их владельцу — закрой лишнее (dostavka.py vopros-snyat) или подай заново с новым номером']
         polnyj = '\n'.join(sv.kratkaya_iz_bazy(c, now, voprosy, proch={}, poluchatel=d.TARGET, shablon='plan')       # тот же вид + «как считается»…
                           + [''] + sv.sobrat(c, now, md=True, schetchiki=False, poluchatel=d.TARGET)                        # …и все задачи по разделам (по ним сверяет c_obhod.sverka)
                           + ([sv.esc('❓ ещё вопросы владельцу (в сообщение не вошли):', True)] + [sv.esc(x, True) for x in eshche_q] if eshche_q else [])

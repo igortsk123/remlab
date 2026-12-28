@@ -103,16 +103,18 @@ def test_bez_slov_vladeltsa_nichego_ne_zakryvaetsya(tmp_path, monkeypatch):
 
 
 def test_voprosy_ne_voshedshie_v_soobshchenie_direktoru_stroka(tmp_path, monkeypatch):
-    """28.12 11:02: директор подал ❓467–470, а в сообщении остались открытые 454/460/461 (лимит 3 с меньшими номерами) — новые молча ушли в /plan. Теперь директору — строка с номерами и что делать."""
+    """28.12 11:02: директор подал ❓467–470, а в сообщении остались открытые 454/460/461 (лимит 3 с меньшими номерами) — новые молча ушли в /plan. Теперь (слово директора по ❓21):
+    в сообщении — три НОВЫХ (большие номера), прежние неотвеченные — в /plan, и директору строка с номерами того, что не вошло."""
     monkeypatch.setenv('AD2_SLOVA_UCHET', str(tmp_path / 'net-faila.txt'))
     akt, dom = aktivnaya(tmp_path)
     r = vyd(akt, dom, tmp_path, '09:02', voprosy=['❓ 454 · старое — советую да', '❓ 460 · второе — советую да', '❓ 461 · третье — советую да',
                                                   '❓ 467 · новое — советую да', '❓ 468 · ещё новое — советую нет'])
-    assert [x[2:6] for x in voprosy_v(r)] == ['454 ', '460 ', '461 ']
+    assert [x[2:6] for x in voprosy_v(r)] == ['461 ', '467 ', '468 ']                                       # новые первыми
     zam = [x for x in r['direktoru'] if 'НЕ вошли' in x]
-    assert len(zam) == 1 and '467, 468' in zam[0] and '454, 460, 461' in zam[0] and 'vopros-snyat' in zam[0] and r['voprosov_v_plan'] == 2
+    assert len(zam) == 1 and '454, 460' in zam[0] and '461, 467, 468' in zam[0] and 'vopros-snyat' in zam[0] and r['voprosov_v_plan'] == 2
+    assert '❓ 454 ·' in open(r['fayl_plan'], encoding='utf-8').read().replace('\\', '')                       # старые — в /plan
     kvit(akt, r['vypusk'], '9206')
-    dv.vopros_snyat(akt, 'dir-A', 454, 'решено'), dv.vopros_snyat(akt, 'dir-A', 460, 'решено')              # старые закрыты — новые входят в сообщение, строки нет
+    dv.vopros_snyat(akt, 'dir-A', 454, 'решено'), dv.vopros_snyat(akt, 'dir-A', 460, 'решено')              # лишнее закрыто — всё влезает, строки нет
     r2 = vyd(akt, dom, tmp_path, '09:17')
     assert [x[2:6] for x in voprosy_v(r2)] == ['461 ', '467 ', '468 '] and not [x for x in r2['direktoru'] if 'НЕ вошли' in x]
 

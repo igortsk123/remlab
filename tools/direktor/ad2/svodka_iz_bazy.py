@@ -320,7 +320,7 @@ ZHDYOT = re.compile(r'выклад|в пачке|пачк|в main|жд[её]т|�
 MAKS_STROK_SHABLON = 45   # Z110 п. 4: сводка по образцу владельца (шапка, работники, ⛔️, ❓, 🎯, «Детально») длиннее строки на задачу; ещё и ≤ MAKS_ZNAKOV_SHABLON; /plan — без предела
 MAKS_ZNAKOV_SHABLON = 3800  # лимит Telegram 4096 с запасом на экранирование
 MAKS_STROK = 10         # Z104: строка на задачу; было 8 (владелец 18.12 «5–8 строк»); ❓14 директору — советую 10, лишнее «ещё N — в /plan»
-MAKS_VOPROSOV = 3       # ❓ в сообщении; остальные — в /plan
+MAKS_VOPROSOV = 3       # ❓ в сообщении — НОВЫЕ (с большими номерами) первыми, старые неотвеченные — в /plan (слово директора 28.12, ❓21: владелец старые уже видел)
 KTO_ZNAKOV = 55
 VOPROS = re.compile(r'^❓ \d+ · \S.* — советую \S.*$')   # Z110 п. 6: «❓ N · вопрос — советую …» — без номера задачи (владелец TG 4037); разбор и реестр — voprosy.py
 SUT_ZNAKOV = 60
@@ -383,7 +383,7 @@ def hvost_zadachi(z, stoit_ch):
 
 
 def razdelit_voprosy(voprosy):
-    """→ (в сообщение ≤ MAKS_VOPROSOV, в /plan, не по формату). Формат — «❓ N · вопрос — советую …» (старое «❓ N · ZNN · …» принимается, номер задачи убирается; без номера N
+    """→ (в сообщение ≤ MAKS_VOPROSOV — с БОЛЬШИМИ номерами, новые; в /plan — остальные; не по формату). Формат — «❓ N · вопрос — советую …» (старое «❓ N · ZNN · …» принимается, номер задачи убирается; без номера N
     или с номером задачи в тексте — не по формату); прочее владельцу не уходит."""
     import voprosy as vp
     horoshie, plohie = [], []
@@ -395,7 +395,8 @@ def razdelit_voprosy(voprosy):
             horoshie.append(vp.stroka(*r))
         else:
             plohie.append(x)
-    return horoshie[:MAKS_VOPROSOV], horoshie[MAKS_VOPROSOV:], plohie
+    horoshie.sort(key=lambda x: int(re.match(r'❓ (\d+)', x)[1]))              # по номеру; в сообщение — последние MAKS_VOPROSOV (новые), в /plan — прежние, старые первыми
+    return horoshie[-MAKS_VOPROSOV:], horoshie[:-MAKS_VOPROSOV], plohie
 
 
 def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, dop=(), soobshch=None, plan=None):

@@ -126,8 +126,8 @@ def test_net_vypuska_reestr_ne_menyaetsya(tmp_path):
     assert r['vypusk'] is None and sobytiya(akt) == []
 
 
-def test_v_soobshchenii_tri_s_menshimi_nomerami_ostalnye_v_plan(tmp_path):
+def test_v_soobshchenii_tri_novyh_ostalnye_v_plan(tmp_path):
     akt, dom = aktivnaya(tmp_path)
     r = vyd(akt, dom, tmp_path, '09:02', voprosy=[f'❓ {n} · вопрос {n} — советую да' for n in (9, 3, 7, 5)])
-    assert voprosy_v(r) == [f'❓ {n} · вопрос {n} — советую да' for n in (3, 5, 7)]
-    assert '❓ 9 · вопрос 9 — советую да' in open(r['fayl_plan'], encoding='utf-8').read().replace('\\', '')
+    assert voprosy_v(r) == [f'❓ {n} · вопрос {n} — советую да' for n in (5, 7, 9)]                    # слово директора 28.12: новые (большие номера) первыми
+    assert '❓ 3 · вопрос 3 — советую да' in open(r['fayl_plan'], encoding='utf-8').read().replace('\\', '')

@@ -124,7 +124,7 @@ def test_vopros_tolko_po_formatu():
     plohie = ['❓ 163, 175, 180–198 — у владельца', '❓ 9 · Z9 · вопрос без совета', '❓ вопрос без номера — советую да', '❓ 9 · делать Z9 — советую да', '❓ 9 · вопрос — советую влить Z9']
     for vh in (ok, staroe):
         v, v_plan, ne = sv.razdelit_voprosy(vh + plohie + ['  '])
-        assert v == ok[:3] and v_plan == ok[3:] and ne == plohie
+        assert v == ok[-3:] and v_plan == ok[:-3] and ne == plohie                  # в сообщение — три новых (большие номера), старые — в /plan
     assert all(sv.VOPROS.match(x) for x in ok) and not any(sv.VOPROS.match(x) for x in plohie[:3])
 
 
