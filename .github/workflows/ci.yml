@@ -1198,10 +1198,11 @@ jobs:
 
   image-amd64:
     # Z101 А2: та же сборка сайта под amd64 — для тестового стенда на pakardev (он amd64; прод — arm64). Нативный amd64-раннер, без QEMU.
-    # Не краснит CI (`continue-on-error`): прод amd64 не нужен; нет amd64 — стенд просто не обновится («в манифесте нет linux/amd64»), а прод выкатывается как раньше.
+    # Z172-n1 (план Astra, шаг 6): job БЛОКИРУЮЩАЯ — без `continue-on-error`. Раньше упавший amd64 CI не краснил, и «зелёный» выпуск не доезжал до стенда (в манифесте нет linux/amd64);
+    # теперь выпуск приложения зелёный, только если собраны ОБЕ архитектуры и общий манифест (image-manifest). «Выкладка не нужна» (только доки) — сборки нет, job зелёная, как job `image`.
+    # Сторож — tools/ops/tests/test_ci_image_multiarch.py.
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    continue-on-error: true
     permissions:
       contents: read
       packages: write
@@ -1246,12 +1247,12 @@ jobs:
           cache-to: type=gha,mode=max,scope=app-amd64
 
   image-manifest:
-    # Z101 А2: общий манифест образа сайта под тегом = SHA (его ищут Deploy и тестовый стенд). Всегда есть arm64 (иначе job не идёт); amd64 добавляется, если собрался.
-    # Нет общего тега (сбой этой job) — Deploy собирает образ сам, как раньше. Без `latest`: его ставит Deploy после зелёного CI.
+    # Z101 А2: общий манифест образа сайта под тегом = SHA (его ищут стенд и ворота). Z172-n1 (Astra, шаг 6): job БЛОКИРУЮЩАЯ и СТРОГАЯ — нужны ОБА образа (`-arm64` и `-amd64`),
+    # без любого из них — отказ (раньше при отсутствии amd64 ставился тег «только arm64» с предупреждением, и CI был зелёным); после склейки манифест проверяется на обе платформы.
+    # `always()` — чтобы упавший amd64 не «пропускал» эту job молча: она сама скажет, чего нет. Без `latest`: его ставит только согласованная выкладка.
     needs: [image, image-amd64]
     if: ${{ always() && needs.image.result == 'success' && needs.image.outputs.ready == 'true' }}
     runs-on: ubuntu-latest
-    continue-on-error: true
     permissions:
       contents: read
       packages: write
@@ -1265,17 +1266,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Общий манифест <SHA> из <SHA>-arm64 и (если есть) <SHA>-amd64
+      - name: Общий манифест <SHA> из <SHA>-arm64 и <SHA>-amd64 (обе обязательны)
         run: |
           set -e
-          srcs="${IMAGE}:${TARGET_SHA}-arm64"
-          if docker buildx imagetools inspect "${IMAGE}:${TARGET_SHA}-amd64" > /dev/null 2>&1; then
-            srcs="$srcs ${IMAGE}:${TARGET_SHA}-amd64"
-          else
-            echo "::warning::образ amd64 не собран — общий тег только arm64, тестовый стенд этот выпуск не возьмёт"
-          fi
-          docker buildx imagetools create -t "${IMAGE}:${TARGET_SHA}" $srcs
-          docker buildx imagetools inspect "${IMAGE}:${TARGET_SHA}"
+          for arch in arm64 amd64; do
+            docker buildx imagetools inspect "${IMAGE}:${TARGET_SHA}-${arch}" > /dev/null 2>&1 || { echo "::error::образ ${arch} не собран (${IMAGE}:${TARGET_SHA}-${arch}) — выпуск не зелёный"; exit 1; }
+          done
+          docker buildx imagetools create -t "${IMAGE}:${TARGET_SHA}" "${IMAGE}:${TARGET_SHA}-arm64" "${IMAGE}:${TARGET_SHA}-amd64"
+          docker buildx imagetools inspect "${IMAGE}:${TARGET_SHA}" | tee manifest.txt
+          for p in linux/arm64 linux/amd64; do
+            grep -Eq "Platform:[[:space:]]+${p}\$" manifest.txt || { echo "::error::в общем манифесте нет ${p} — выпуск не зелёный"; exit 1; }
+          done
 
   scout-orient:
     needs: changes

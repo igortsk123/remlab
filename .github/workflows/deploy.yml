@@ -1,14 +1,27 @@
 name: Deploy prod
 
-# Инкрементальный авто-деплой (по умолчанию): после зелёного «CI gate» на main.
-# Сборка arm64 идёт в GitHub-раннере с кэшем слоёв (быстрая пересборка) и пушится в GHCR;
-# сервер делает `docker compose pull` — тянет ТОЛЬКО изменённые слои (легко), у себя НЕ собирает.
-# VPN-нода не затрагивается. Нужен только секрет DEPLOY_SSH_KEY (без него — пропуск). Хост — публичный IP.
+# Z172-n1 (28.12, слово владельца TG 7549–7560: «на основной сайт — только когда я согласую»): АВТОЗАПУСКА НЕТ. Раньше workflow стартовал сам после зелёного «CI gate»
+# (`workflow_run`) — случайное включение workflow в GitHub выкатило бы прод без владельца. Теперь единственный триггер — ручной `workflow_dispatch`, и он
+# отказывает без трёх входов: полный SHA, digest образа (sha256:…, образ с этим SHA ОБЯЗАН уже стоять в GHCR — после согласия ничего не пересобирается) и слово
+# подтверждения владельца. Рабочий путь на прод — ворота (`infra/vorota`, кнопка бота выкладки); этот файл — запасной, GitHub-workflow при этом ВЫКЛЮЧЕН (disabled_manually) и не включается.
+# Сторож — tools/ops/tests/test_deploy_zapret_avtozapuska.py: в `on:` ровно workflow_dispatch, нет workflow_run/push/schedule.
+# Сборка образа — job `image` в ci.yml (arm64 + amd64 + общий манифест); сервер делает `docker compose pull` — тянет ТОЛЬКО изменённые слои, у себя НЕ собирает.
+# VPN-нода не затрагивается. Нужен секрет DEPLOY_SSH_KEY (без него — пропуск). Хост — публичный IP.
 on:
-  workflow_run:
-    workflows: ["CI gate"]
-    types: [completed]
   workflow_dispatch:
+    inputs:
+      sha:
+        description: "Полный SHA коммита (40 hex) — тот, что владелец согласовал на тесте"
+        required: true
+        type: string
+      digest:
+        description: "digest образа сайта sha256:… — ровно тот, что прошёл тест и показан владельцу"
+        required: true
+        type: string
+      podtverzhdenie:
+        description: "Слово владельца: впишите vladelec-razreshil (без него запуск отказывает)"
+        required: true
+        type: string
 
 # Очередь НЕ хранит порядок: GitHub держит в группе лишь один ждущий прогон (новый заменяет ждущий), а запуски идут
 # по окончанию CI, не по истории git (10.11 так прод откатился на c42d62d0). Порядок защищает шаг «Нужна ли выкладка»
@@ -23,11 +36,12 @@ env:
   # Выкатываем РОВНО тот коммит, который прошёл CI. Для события `workflow_run` `github.sha` — это
   # HEAD ветки по умолчанию на момент запуска, а не SHA проверенного прогона: пока чинился деплой,
   # успевал прилететь следующий пуш, и на сервер уехал бы непроверенный коммит (находка Codex 05.09).
-  TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  TARGET_SHA: ${{ inputs.sha }}
+  TARGET_DIGEST: ${{ inputs.digest }}
 
 jobs:
   deploy:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.podtverzhdenie == 'vladelec-razreshil' }}
     # Нативный arm64-раннер (repo PUBLIC → бесплатно): собираем БЕЗ QEMU-эмуляции.
     # Эмуляция arm64 крашила Next-SWC-воркер (qemu SIGILL). Нативная сборка стабильна и быстра.
     runs-on: ubuntu-24.04-arm
@@ -35,9 +49,15 @@ jobs:
       contents: read
       packages: write
     steps:
+      # Формат входов — ДО всего остального (в том числе до checkout): кривой SHA/digest не доходит ни до сборки, ни до сервера.
+      - name: Проверка входов (SHA 40 hex, digest sha256:64 hex)
+        run: |
+          printf '%s' "$TARGET_SHA" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::sha не 40 hex"; exit 1; }
+          printf '%s' "$TARGET_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo "::error::digest не sha256:64 hex"; exit 1; }
+
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ inputs.sha }}
 
       # Только память/доки с прошлой ВЫКАТАННОЙ версии → app и draft не пересоздаём (T-20261106-66: 60 перезапусков
       # с 502 за сутки). Белый список и проверки — tools/ops/deploy-need.sh; любое сомнение или сбой шага → выкладка.
@@ -77,32 +97,23 @@ jobs:
 
       # Образы собирает job `image` в ci.yml ПАРАЛЛЕЛЬНО тестам и кладёт в GHCR под тегом = SHA (T-20261217-ci-uskorenie, владелец TG 7092/7239); сюда мы приходим после ЗЕЛЁНОГО «CI gate».
       # Образ с этим SHA есть → сборки нет, только тег `latest` на тот же образ (≈ 10 с вместо ≈ 2 мин). Нет (ручной запуск, старый коммит, сбой job `image`) → собираем как раньше, ниже.
-      - name: Образ сайта уже собран в CI?
+      - name: Образ сайта из CI — ровно согласованный digest (пересборки нет)
         id: have
         if: steps.gate.outputs.ready == 'true'
         run: |
-          if docker buildx imagetools inspect "${IMAGE}:${TARGET_SHA}" > /dev/null 2>&1; then
-            echo "built=true" >> "$GITHUB_OUTPUT"
-            docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${TARGET_SHA}"
-            echo "образ ${IMAGE}:${TARGET_SHA} собран в CI — сборка пропущена, latest поставлен"
-          else
-            echo "built=false" >> "$GITHUB_OUTPUT"
-            echo "образа ${IMAGE}:${TARGET_SHA} нет — собираю здесь"
+          # Z172-n1: после согласия владельца образ НЕ пересобирается (план Astra, п. 6): нужен тот самый digest, что прошёл тест. Нет образа или digest другой — отказ.
+          if ! docker buildx imagetools inspect "${IMAGE}:${TARGET_SHA}" > /tmp/obraz.txt 2>&1; then
+            echo "::error::образа ${IMAGE}:${TARGET_SHA} нет — CI его не собрал; здесь не пересобираем"
+            exit 1
           fi
-
-      - name: Сборка+push (arm64, кэш слоёв)
-        if: steps.gate.outputs.ready == 'true' && steps.have.outputs.built != 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/arm64
-          push: true
-          provenance: false
-          sbom: false
-          build-args: APP_VERSION=${{ env.TARGET_SHA }}
-          tags: ${{ env.IMAGE }}:latest,${{ env.IMAGE }}:${{ env.TARGET_SHA }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          have=$(sed -n 's/^Digest:[[:space:]]*//p' /tmp/obraz.txt | head -1)
+          if [ "$have" != "$TARGET_DIGEST" ]; then
+            echo "::error::digest образа ${have} ≠ согласованному ${TARGET_DIGEST} — выкладка отменена"
+            exit 1
+          fi
+          echo "built=true" >> "$GITHUB_OUTPUT"
+          docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${TARGET_SHA}"
+          echo "образ ${IMAGE}:${TARGET_SHA} (${have}) собран в CI и совпал с согласованным — latest поставлен"
 
       # Сервис кадров (b2b-08, ADR-0278): свой образ arm64. Сбой сборки НЕ останавливает выкатку сайта — на сервере
       # остаётся закреплённый образ кадров.
@@ -173,7 +184,7 @@ jobs:
           ssh "$SRV" "echo '$GHCR_TOKEN' | docker login ghcr.io -u '$ACTOR' --password-stdin"
           # Весь выкат — под тем же замком: сторож диска не должен снимать теги между pull и up.
           ssh "$SRV" "flock -w 900 /opt/remlab/.deploy.lock \
-            env REMLAB_IMAGE='${IMAGE}:${TARGET_SHA}' APP_VERSION='${TARGET_SHA}' \
+            env REMLAB_IMAGE='${IMAGE}@${TARGET_DIGEST}' APP_VERSION='${TARGET_SHA}' \
             REMLAB_DRAFT_IMAGE='${{ (steps.draft.outcome == 'success' || steps.havedraft.outputs.built == 'true') && format('ghcr.io/{0}/remlab-draft:{1}', github.repository_owner, env.TARGET_SHA) || '' }}' \
             /opt/remlab/scripts/deploy-remote.sh"
 

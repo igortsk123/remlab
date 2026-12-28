@@ -1,7 +1,32 @@
 #!/usr/bin/env bash
 # remlab deploy: локальная сборка образа -> перенос на exit-fi -> compose up -> smoke -> откат при провале.
-# Использование: ./deploy.sh [tag]   (tag по умолчанию — короткая метка времени, передаётся аргументом)
+# Использование: REMLAB_VOROTA_RESHENIE=<решение.json> ./deploy.sh --vladelec-razreshil [tag]   (tag по умолчанию — короткая метка времени, передаётся аргументом)
+#
+# Z172-n1 (28.12, слово владельца TG 7549–7560: «на основной сайт — только когда я согласую»): ПРЯМОЙ выкладки на прод без владельца больше нет.
+# Скрипт отказывает (код 64/65), пока нет ОБОИХ: явного флага `--vladelec-razreshil` и решения, подписанного ключом ворот (то же решение, что исполняет
+# `infra/vorota/vorota_exec.py`; кнопка бота выкладки). Решение проверяется кодом ворот (`infra/vorota/proverit_ruchnoj.py`): подпись, срок, SHA = HEAD этой копии,
+# nonce не использован. Рабочее дерево (отслеживаемые файлы) должно быть чистым: собираем ровно согласованный коммит. Основной путь на прод — ворота, не этот файл.
+# Таблица путей на прод — `~/remlab-logs/T-20261228-z172/puti-na-prod.md`; сторож — tests/unit/deploy-scripts.test.ts, tools/ops/tests/test_deploy_vorota.py.
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "${1:-}" != "--vladelec-razreshil" ]; then
+  printf '%s\n' "ОТКАЗ: ручная выкладка на прод без слова владельца запрещена." \
+    "Прод выкладывается кнопкой бота выкладки (infra/vorota). Если владелец разрешил ручной путь: REMLAB_VOROTA_RESHENIE=<решение.json> ./deploy.sh --vladelec-razreshil [tag]" >&2
+  exit 64
+fi
+shift
+if [ -z "${REMLAB_VOROTA_RESHENIE:-}" ] || [ ! -r "${REMLAB_VOROTA_RESHENIE}" ] || [ ! -r "${REMLAB_VOROTA_RESHENIE}.sig" ]; then
+  printf '%s\n' "ОТКАЗ: нет подписанного решения ворот. Нужны REMLAB_VOROTA_RESHENIE=<файл.json> и рядом <файл.json>.sig (их выдаёт бот выкладки по кнопке владельца)." >&2
+  exit 65
+fi
+if [ -n "$(git -C "$SCRIPT_DIR" status --porcelain --untracked-files=no)" ]; then
+  printf '%s\n' "ОТКАЗ: в рабочей копии есть непринятые правки отслеживаемых файлов — выкладывается только согласованный коммит." >&2
+  exit 65
+fi
+HEAD_SHA="$(git -C "$SCRIPT_DIR" rev-parse HEAD)"
+python3 "$SCRIPT_DIR/infra/vorota/proverit_ruchnoj.py" "$REMLAB_VOROTA_RESHENIE" "${REMLAB_VOROTA_ALLOWED:-/etc/remlab-vorota/vorota_allowed_signers}" "$HEAD_SHA" \
+  "${REMLAB_VOROTA_NONCE_LOG:-$HOME/.remlab-deploy-nonce.log}" || exit 65
 
 SERVER="${REMLAB_SERVER:-root@89.167.127.0}"
 REMOTE_DIR="/opt/remlab"

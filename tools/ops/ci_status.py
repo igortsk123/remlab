@@ -23,8 +23,8 @@ from datetime import datetime, timezone
 API = 'https://api.github.com'
 REPO_DEFAULT = 'igortsk123/remlab'
 DECISIVE = {'success', 'failure', 'timed_out', 'startup_failure'}
-# Z122: мягкие job (в ci.yml job-уровня `continue-on-error: true`: plan-evidence, pyright, image-amd64, image-manifest) — их упавший шаг прогон не краснит, а GitHub шаг всё равно пишет «failure»; без пропуска отменённый новым пушем прогон ложно краснел. Список = такие job в ci.yml (сторож test_ci_minuty)
-MYAGKIE_JOB = {'plan-evidence', 'pyright', 'image-amd64', 'image-manifest'}
+# Z122: мягкие job (в ci.yml job-уровня `continue-on-error: true`: plan-evidence, pyright; image-amd64 и image-manifest с Z172-n1 блокирующие — выпуск зелёный только при обеих архитектурах) — их упавший шаг прогон не краснит, а GitHub шаг всё равно пишет «failure»; без пропуска отменённый новым пушем прогон ложно краснел. Список = такие job в ci.yml (сторож test_ci_minuty)
+MYAGKIE_JOB = {'plan-evidence', 'pyright'}
 
 
 def repo_of_remote(url: str) -> str:
