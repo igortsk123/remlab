@@ -59,7 +59,8 @@ async function where(q: UploadsQuery): Promise<SQL> {
   const c: SQL[] = [];
   const since = SINCE[q.period];
   if (since) c.push(sql`j.created_at >= ${since}`);
-  if (q.status !== "all") c.push(sql`j.status = ${q.status}`);
+  if (q.status === "revoked") c.push(sql`j.partner_revoked_at is not null`);
+  else if (q.status !== "all") c.push(sql`j.status = ${q.status} and j.partner_revoked_at is null`);
   if (q.partner === "none") c.push(sql`j.partner_id is null`);
   else if (q.partner !== "all") c.push(sql`j.partner_id = ${q.partner}`);
   if (q.act === "yes") c.push(sql`j.edit_key_hash is not null and ${CONFIRMED_SQL}`);
@@ -80,7 +81,8 @@ export function authorFields(r: AuthorRaw): { author: string | null; channel: Jo
   return { author: authorOf(channel, { id: r.staff_id === null ? null : Number(r.staff_id), name: r.staff_name, phone: r.staff_phone }), channel, keyId: channel === "api" ? r.key_id : null };
 }
 
-const SELECT = sql`select j.id, ${iso(sql`j.created_at`)} as created_at, j.partner_id, p.name as partner_name, (coalesce(p.mode, '') = 'test' or j.is_test or coalesce(j.partner_ref, '') ~* ${TEST_REF_RE}) as is_test, j.status,
+const SELECT = sql`select j.id, ${iso(sql`j.created_at`)} as created_at, j.partner_id, p.name as partner_name, (coalesce(p.mode, '') = 'test' or j.is_test or coalesce(j.partner_ref, '') ~* ${TEST_REF_RE}) as is_test,
+    (case when j.partner_revoked_at is not null then 'revoked' else j.status end) as status,
     case when j.edit_key_hash is null then 'open' when ${CONFIRMED_SQL} then 'yes' else 'no' end as activation,
     ${iso(ACTIVATED_AT)} as activated_at, ${AUTHOR_COLS}
   from trial_jobs j left join partners p on p.id = j.partner_id ${AUTHOR_JOIN}`;

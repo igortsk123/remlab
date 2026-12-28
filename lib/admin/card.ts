@@ -64,7 +64,7 @@ function stepsOf(r: Raw): Step[] {
 /** Карточка одной загрузки; нет такого задания — null. Открытие карточки пишется в журнал просмотров. */
 export async function getCard(id: string, origin: string, seen: Seen, actor: string): Promise<CardData | null> {
   if (!validJobId(id)) return null;
-  const [r] = await rows<Raw>(sql`select j.id, j.status, j.partner_id, p.name as partner_name, j.partner_ref,
+  const [r] = await rows<Raw>(sql`select j.id, (case when j.partner_revoked_at is not null then 'revoked' else j.status end) as status, j.partner_id, p.name as partner_name, j.partner_ref,
       ${iso(sql`j.created_at`)} as created_at, ${iso(sql`j.started_at`)} as started_at, ${iso(sql`j.komnaty_at`)} as komnaty_at,
       ${iso(sql`j.finished_at`)} as finished_at, ${iso(sql`j.result_expires_at`)} as expires_at,
       (coalesce(p.mode, '') = 'test' or j.is_test or coalesce(j.partner_ref, '') ~* ${TEST_REF_RE}) as is_test,

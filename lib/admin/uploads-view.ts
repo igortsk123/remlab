@@ -1,7 +1,8 @@
 // «Админ → Все загрузки» (макет T-20261223-lk-dizajn, кадры 5, 5б): подписи, разбор фильтров, «Chrome 131 · Windows», выгрузка.
 // Чистые функции без базы — файл уходит и в браузер, и на сервер (тест `tests/unit/lk-admin-uploads.test.ts`).
 
-export type UploadStatus = "queued" | "running" | "done" | "failed" | "cancelled" | "expired";
+/** `revoked` — партнёр снял публикацию (`trial_jobs.partner_revoked_at`): в базе статус остаётся `done`, а в админке задание — «Снято», как в «Заданиях» партнёра. */
+export type UploadStatus = "queued" | "running" | "done" | "failed" | "cancelled" | "expired" | "revoked";
 /** yes — агент нажал «Подтвердить планировку»; no — ждёт подтверждения; open — у задания нет ключа агента, ссылка покупателя открыта сразу. */
 export type Activation = "yes" | "no" | "open";
 export type Period = "today" | "7d" | "30d" | "all";
@@ -16,6 +17,7 @@ export const STATUS_LABEL: Record<UploadStatus, string> = {
   failed: "Ошибка",
   cancelled: "Отменено",
   expired: "Истёк срок",
+  revoked: "Снято",
 };
 export const ACTIVATION_LABEL: Record<Activation, string> = { yes: "Активирована", no: "Не активирована", open: "Открыта" };
 /** Что значит «Не активирована» простыми словами (карточка загрузки, владелец TG 6004): ссылка покупателя ещё не работает. */
