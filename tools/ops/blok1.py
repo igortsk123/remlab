@@ -27,6 +27,36 @@ PROTECT_SUBSTR = ('/scout-scenes', 'meshes-hunyuan', 'mesh-models', '/remlab-inp
                   'zamoroz', 'razmetk', 'brauzer-sbor', 'gdeslon_raw', '/.nightly-verify')
 PROTECT_RE = re.compile(r'(ru-plans[^/]*_raw|ru-plans[^/]*/_raw|(?<![0-9])75(?![0-9])|[-_/]k[1-4]([-_/.]|$))')
 PROTECT_TASKS = ('T-20261209-02', 'T-20261210-forma75', 'T-20261210-a3-c75', 'T-20261211-stranica75', 'T-20261210-a1-trapeciya', 'T-20261211-konveyer')   # модели 75 и их прогоны — до PASS
+DERZHAT_KODOM = os.environ.get("REMLAB_DERZHAT_KODOM") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "derzhat_kodom.txt")   # пути ~/remlab-logs, которые читает код (28.12, Z167-n45: уборка 27.12 опустошила списки заморозки)
+KORNI_LOGOV = ('~/remlab-logs', '/mnt/hdd/remlab-logs', '/mnt/hdd/remlab-logs-arhiv')
+_DK = {}
+
+def derzhat_kodom_spisok():
+    """Префиксы из derzhat_kodom.txt (без строк «-»); None — файл не читается (тогда любой путь под remlab-logs защищён: вслепую не удаляю)."""
+    if 'v' not in _DK:
+        try:
+            with open(DERZHAT_KODOM, encoding='utf-8') as h:
+                _DK['v'] = [ln.split('\t')[0].strip().rstrip('/') for ln in h if ln.strip() and not ln.startswith(('#', '-'))]
+        except (OSError, UnicodeDecodeError):
+            _DK['v'] = None
+    return _DK['v']
+
+def derzhat_kodom(path):
+    """Причина не трогать путь, который читает код (derzhat_kodom.txt), иначе None. Действует и на копии /mnt/hdd/remlab-logs[-arhiv]."""
+    sp = derzhat_kodom_spisok()
+    for p in (path, os.path.realpath(path)):
+        for k in KORNI_LOGOV:
+            for kk in {os.path.expanduser(k), os.path.realpath(os.path.expanduser(k))}:
+                if p == kk or not p.startswith(kk + '/'):
+                    continue
+                if sp is None:
+                    return 'защита: derzhat_kodom.txt не читается'
+                rel = p[len(kk) + 1:]
+                for x in sp:
+                    if rel == x or rel.startswith(x + '/'):
+                        return 'защита: читает код (derzhat_kodom.txt: ' + x + ')'
+    return None
+
 TOTAL = {}
 SKIPS = {}
 APPLY = False
@@ -177,7 +207,7 @@ def vnutri_vladelca(path):
 
 def protected(path, plan):
     rp = os.path.realpath(path)
-    why = vladelca(path)
+    why = vladelca(path) or derzhat_kodom(path)
     if why:
         return why
     for s in PROTECT_SUBSTR:
