@@ -432,7 +432,7 @@ def run(tovar, kontekst=None):
     from . import kontrakt as K  # noqa: PLC0415
     from . import proishozhdenie as PR  # noqa: PLC0415
     if KD.est(tovar):
-        return _s_metkoj(KD.upakovka(tovar, LIMIT_BYTES - PR.ZAPAS_METKI), tovar, kontekst)
+        return _qa_materialov(_s_metkoj(KD.upakovka(tovar, LIMIT_BYTES - PR.ZAPAS_METKI), tovar, kontekst), None)
     try:
         src = tovar.fayl('glb_cvet')
     except K.NetFayla as e:
@@ -444,11 +444,13 @@ def run(tovar, kontekst=None):
             return K.ne_provereno(f'не вышло поставить по размеру карточки: {type(e).__name__}: {str(e)[:160]}')
         if not vhod:
             return K.ne_provereno(pochemu)
+        kontrol = _kontrol_vhoda(vhod)                                   # sha и длинная сторона входа упаковки — для обязательного QA в конце (materialy_modul.qa_glb)
         if kak_nesz(kontekst):
             from . import upak_kak_nesz as UN  # noqa: PLC0415
             r = UN.upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, **({'kodek': kodek_nesz(kontekst)} if kodek_nesz(kontekst) != 'jpeg' else {}))
         else:
             r = upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
+        kontrol['sha_posle'] = _sha_ili_none(vhod)
         if vhod != src:
             r['chisla']['поставлена_по_карточке'] = True
             if razmer := razmer_v_fajle(vhod):
@@ -464,7 +466,72 @@ def run(tovar, kontekst=None):
     rez = K.Rezultat(status=r['status'], prichina=prichina, chisla=r['chisla'], vyhod=vyhod, vremya_s=r['chisla'].get('vremya_s', 0.0), dollary=0.0, popytki=popytki)
     if rez.vyhod:
         _rovno(rez, tovar, kontekst)
-    return _s_metkoj(rez, tovar, kontekst).proverit()
+    return _qa_materialov(_s_metkoj(rez, tovar, kontekst), kontrol).proverit()
+
+
+def _materialy_modul():
+    """`tools/scout/materialy_modul.py` (QA файла) — модуль лежит рядом с конвейером, не в пакете."""
+    scout = os.path.abspath(os.path.join(HERE, '..'))
+    if scout not in sys.path:
+        sys.path.insert(0, scout)
+    import materialy_modul as MM  # noqa: PLC0415
+    return MM
+
+
+def _sha_ili_none(put: str) -> str | None:
+    try:
+        return _materialy_modul().sha256_fajla(put)
+    except Exception:  # noqa: BLE001 — не посчитался: QA потом скажет «оригинал не проверен», шаг не падает здесь
+        return None
+
+
+def _kontrol_vhoda(vhod: str) -> dict:
+    """До упаковки: sha входного файла и его длинная сторона (метры) — с чем сверять результат."""
+    k = {'sha_do': _sha_ili_none(vhod), 'dlinnaya': None}
+    try:
+        k['dlinnaya'] = _materialy_modul().masshtab_fajla(vhod)
+    except Exception as e:  # noqa: BLE001
+        k['dlinnaya_oshibka'] = f'{type(e).__name__}: {str(e)[:100]}'
+    return k
+
+
+def _qa_materialov(rez, kontrol):
+    """ОБЯЗАТЕЛЬНЫЙ QA отданных файлов (Z167-ночь, директор 28.12; `materialy_modul.qa_glb`; флаг `materialy_modul` на него НЕ действует — он включает только разметку частей).
+    Проверяет каждый отдаваемый GLB (основной и телефонный): вес ≤ предела, оригинал/вход не изменён (sha до и после), GLB разбирается, расширения объявлены, картинки открываются,
+    карты данных не в AVIF/WebP, длинная сторона модели = длинной стороне входа упаковки (±3 %) и sha256 финального файла — в `chisla.qa_materialov` (его сверяют страница и манифест).
+    fail → `ne_proshla` без файлов; review (не измерено) → остаётся `proshla`, причина — в `chisla` и `popytki`; сам QA упал → `ne_provereno` без файлов (не «прошёл»).
+    Где входа нет (путь `kodom`) масштаб не сверяется — эталона нет."""
+    if not rez.vyhod:
+        return rez
+    kontrol = kontrol or {}
+    try:
+        MM = _materialy_modul()
+        fajly, tekst_fail, tekst_review = {}, [], []
+        for imya, put in sorted(rez.vyhod.items()):
+            if imya not in ('glb', 'glb_tel'):
+                continue
+            with open(put, 'rb') as f:
+                b = f.read()
+            q = MM.qa_glb(b, original_sha_ozhid=kontrol.get('sha_do'), original_sha_posle=kontrol.get('sha_posle'), limit=LIMIT_BYTES, masshtab_ozhid=kontrol.get('dlinnaya'))
+            fajly[imya] = {'status': q['status'], 'sha256': q['sha256'], 'razmer_bajt': q['razmer_bajt'], 'masshtab_dlinnaya_m': q['masshtab_dlinnaya_m']}
+            for p in q['proverki']:
+                if p['status'] == 'fail':
+                    tekst_fail.append(f"{imya}: {p['imya']} — {p['tekst']}")
+                elif p['status'] == 'review':
+                    tekst_review.append(f"{imya}: {p['imya']} — {p['tekst']}")
+        if kontrol.get('sha_do') and not kontrol.get('sha_posle'):
+            tekst_review.append('вход упаковки: sha после работы не посчитан — «оригинал не изменён» не проверено')
+    except Exception as e:  # noqa: BLE001 — QA обязателен: не отработал — не «прошёл»
+        rez.chisla['qa_materialov'] = {'status': 'ne_provereno', 'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
+        rez.status, rez.prichina, rez.vyhod = NE_PROVERENO, f'qa_materialov не отработал: {type(e).__name__}: {str(e)[:120]}', {}
+        return rez
+    status = 'fail' if tekst_fail else 'review' if tekst_review else 'pass'
+    rez.chisla['qa_materialov'] = {'status': status, 'fajly': fajly, 'masshtab_vhoda_m': kontrol.get('dlinnaya'), **({'fail': tekst_fail} if tekst_fail else {}), **({'review': tekst_review} if tekst_review else {})}
+    if status == 'fail':
+        rez.status, rez.prichina, rez.vyhod = NE_PROSHLA, ('qa_materialov: ' + '; '.join(tekst_fail))[:400], {}
+    elif status == 'review':
+        rez.popytki = [*rez.popytki, 'qa_materialov review: ' + '; '.join(tekst_review)]
+    return rez
 
 
 def _rovno(rez, tovar, kontekst) -> None:

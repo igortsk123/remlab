@@ -175,6 +175,100 @@ def proverka_net_proshedshego(U, UN):
         assert r['vyhod'] == {} and not os.path.exists(dst), r
 
 
+def _mini_glb(d, imya, k=1.0, minmax=True):
+    """Настоящий минимальный GLB: отрезок длиной 1 м (min/max позиций), на узле масштаб k."""
+    import struct
+    acc = {'bufferView': 0, 'componentType': 5126, 'count': 2, 'type': 'VEC3'}
+    if minmax:
+        acc.update(min=[0.0, 0.0, 0.0], max=[1.0, 0.0, 0.0])
+    js = {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0, 'scale': [k, k, k]}],
+          'meshes': [{'primitives': [{'attributes': {'POSITION': 0}}]}], 'accessors': [acc],
+          'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 24}], 'buffers': [{'byteLength': 24}]}
+    j = json.dumps(js).encode()
+    j += b' ' * (-len(j) % 4)
+    b = struct.pack('<6f', 0, 0, 0, 1, 0, 0)
+    p = os.path.join(d, imya)
+    open(p, 'wb').write(struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(j) + 8 + len(b)) + struct.pack('<II', len(j), 0x4E4F534A) + j + struct.pack('<II', len(b), 0x004E4942) + b)
+    return p
+
+
+def _rez(put, **kw):
+    return K.Rezultat(status='proshla', chisla={}, vyhod={'glb': put}, **kw)
+
+
+def proverka_qa_obyazatelen_v_run(U, UN):
+    """Обязательный QA (директор 28.12): шаг отдаёт файл только после materialy_modul.qa_glb; битый файл — ne_proshla без файлов, настоящий — proshla с sha256 в chisla."""
+    UNm = importlib.import_module(PAKET + '.upak_kak_nesz')
+
+    def pishet(chto):
+        def f(src, dst, **kw):
+            open(dst, 'wb').write(chto) if isinstance(chto, bytes) else open(dst, 'wb').write(open(chto, 'rb').read())
+            return {'status': 'proshla', 'prichina': '', 'chisla': {'bytes': 10}, 'vyhod': {'glb': [dst, K.sha_fayla(dst)]}, 'popytki': [], 'detali': []}
+        return f
+    old = UNm.upakovat
+    try:
+        with remlab_tmp.tmpdir('nesz-') as d, _Pod():
+            UNm.upakovat = pishet(b'n' * 10)
+            r = U.run(_tovar(d, glb_cvet=b'c'), K.Kontekst(d, dop={'upak_kak_nesz': True}))
+            assert r.status == 'ne_proshla' and r.prichina.startswith('qa_materialov') and r.vyhod == {}, ('битый файл не отдаётся', r)
+            UNm.upakovat = pishet(_mini_glb(d, 'ok.glb'))
+            r = U.run(_tovar(d, glb_cvet=b'c'), K.Kontekst(d, dop={'upak_kak_nesz': True}))
+            qa = r.chisla.get('qa_materialov') or {}
+            assert r.status == 'proshla' and qa.get('status') == 'pass' and 'glb' in r.vyhod, r
+            assert qa['fajly']['glb']['sha256'] == K.sha_fayla(r.vyhod['glb']), ('sha256 финального файла в chisla = sha файла на диске', qa)
+            vhod_1m = open(_mini_glb(d, 'vhod.glb'), 'rb').read()                                           # вход упаковки — настоящий GLB 1 м: масштаб и sha входа есть с чем сверять
+            UNm.upakovat = pishet(_mini_glb(d, 'x1000.glb', k=1000.0))
+            r = U.run(_tovar(d, glb_cvet=vhod_1m), K.Kontekst(d, dop={'upak_kak_nesz': True}))
+            assert r.status == 'ne_proshla' and 'masshtab' in r.prichina and r.vyhod == {}, ('упаковка вернула модель в 1000 раз больше входа — отказ', r)
+            gotov = open(_mini_glb(d, 'ok2.glb'), 'rb').read()
+
+            def portit_vhod(src, dst, **kw):
+                open(src, 'ab').write(b'xxxx')                                                           # упаковка тронула вход
+                open(dst, 'wb').write(gotov)
+                return {'status': 'proshla', 'prichina': '', 'chisla': {'bytes': 10}, 'vyhod': {'glb': [dst, K.sha_fayla(dst)]}, 'popytki': [], 'detali': []}
+            UNm.upakovat = portit_vhod
+            r = U.run(_tovar(d, glb_cvet=vhod_1m), K.Kontekst(d, dop={'upak_kak_nesz': True}))
+            assert r.status == 'ne_proshla' and 'original_ne_izmenen' in r.prichina, ('вход изменён — отказ', r)
+    finally:
+        UNm.upakovat = old
+
+
+def proverka_qa_masshtab_i_original(U, UN):
+    with remlab_tmp.tmpdir('nesz-') as d:
+        g = _mini_glb(d, 'a.glb')
+        r = U._qa_materialov(_rez(g), {'sha_do': 'a' * 64, 'sha_posle': 'a' * 64, 'dlinnaya': 1.0})
+        assert r.status == 'proshla' and r.chisla['qa_materialov']['status'] == 'pass' and r.chisla['qa_materialov']['masshtab_vhoda_m'] == 1.0, r
+        r = U._qa_materialov(_rez(_mini_glb(d, 'b.glb', k=1000.0)), {'sha_do': 'a' * 64, 'sha_posle': 'a' * 64, 'dlinnaya': 1.0})
+        assert r.status == 'ne_proshla' and r.vyhod == {} and 'masshtab' in r.prichina, ('масштаб ×1000 — отказ без файлов', r)
+        r = U._qa_materialov(_rez(g), {'sha_do': 'a' * 64, 'sha_posle': 'b' * 64, 'dlinnaya': 1.0})
+        assert r.status == 'ne_proshla' and r.vyhod == {} and 'original_ne_izmenen' in r.prichina, ('вход изменён упаковкой — отказ', r)
+        n = K.Rezultat(status='ne_proshla', prichina='x')
+        assert U._qa_materialov(n, {}) is n, 'нет файлов — QA нечего проверять'
+
+
+def proverka_qa_review_ne_pass(U, UN):
+    """Не измерено (нет min/max; sha входа после работы не посчитан) — файл остаётся, но это review в chisla и popytki, не молчаливое «прошёл» (урок 923)."""
+    with remlab_tmp.tmpdir('nesz-') as d:
+        r = U._qa_materialov(_rez(_mini_glb(d, 'c.glb', minmax=False)), {'sha_do': 'a' * 64, 'sha_posle': 'a' * 64, 'dlinnaya': 1.0})
+        assert r.status == 'proshla' and 'glb' in r.vyhod and r.chisla['qa_materialov']['status'] == 'review', r
+        assert any(p.startswith('qa_materialov review') and 'masshtab' in p for p in r.popytki), r.popytki
+        r2 = U._qa_materialov(_rez(_mini_glb(d, 'd.glb')), {'sha_do': 'a' * 64, 'sha_posle': None, 'dlinnaya': 1.0})
+        assert r2.chisla['qa_materialov']['status'] == 'review' and 'sha после работы не посчитан' in ' '.join(r2.popytki), r2.chisla
+
+
+def proverka_qa_upal_ne_provereno(U, UN):
+    old = U._materialy_modul
+    def upal():
+        raise RuntimeError('нет модуля')
+    U._materialy_modul = upal
+    try:
+        with remlab_tmp.tmpdir('nesz-') as d:
+            r = U._qa_materialov(_rez(_mini_glb(d, 'e.glb')), {})
+            assert r.status == 'ne_provereno' and r.vyhod == {} and r.chisla['qa_materialov']['status'] == 'ne_provereno' and 'RuntimeError' in r.prichina, ('QA обязателен: упал — не «прошёл»', r)
+    finally:
+        U._materialy_modul = old
+
+
 def proverka_net_vhoda(U, UN):
     r = UN.upakovat('/net/takogo.glb', '/net/dst.glb', 5_000_000, phone=_bez_telefona)
     assert r['status'] == 'ne_provereno' and r['prichina'] == 'net_vhoda' and r['vyhod'] == {}, r
@@ -197,7 +291,7 @@ def proverka_grafy(U, UN):
 
 
 PROVERKI = [proverka_pereklyuchatel, proverka_hesh_vhoda, proverka_run_novym_sposobom, proverka_vybor_legkogo, proverka_net_po_vesu, proverka_priemka_ne_snyata,
-            proverka_net_proshedshego, proverka_net_vhoda, proverka_telefon_obshchij, proverka_grafy]
+            proverka_net_proshedshego, proverka_net_vhoda, proverka_qa_obyazatelen_v_run, proverka_qa_masshtab_i_original, proverka_qa_review_ne_pass, proverka_qa_upal_ne_provereno, proverka_telefon_obshchij, proverka_grafy]
 
 # (файл, старое, новое): одно изменение исходника → хотя бы одна проверка красная
 MUTANTY = [
@@ -211,6 +305,17 @@ MUTANTY = [
     (PUT_UN, "        if not any(x['ok'] for x in res['popytki']):", "        if False:"),
     (PUT_UN, "    if not os.path.exists(src):\n        res['prichina'] = P_VHOD\n        return res\n    szhat_f", "    szhat_f"),
     (PUT_UN, "    SU._telefon(res, dst, phone, kadr)", "    pass"),
+    (PUT_U, "    return _qa_materialov(_s_metkoj(rez, tovar, kontekst), kontrol).proverit()", "    return _s_metkoj(rez, tovar, kontekst).proverit()"),
+    (PUT_U, "        rez.status, rez.prichina, rez.vyhod = NE_PROSHLA, ('qa_materialov: '", "        rez.status, rez.prichina, rez.vyhod = PROSHLA, ('qa_materialov: '"),
+    (PUT_U, "        rez.status, rez.prichina, rez.vyhod = NE_PROSHLA, ('qa_materialov: ' + '; '.join(tekst_fail))[:400], {}", "        rez.status, rez.prichina = NE_PROSHLA, ('qa_materialov: ' + '; '.join(tekst_fail))[:400]"),
+    (PUT_U, "    status = 'fail' if tekst_fail else 'review' if tekst_review else 'pass'", "    status = 'fail' if tekst_fail else 'pass'"),
+    (PUT_U, "        rez.status, rez.prichina, rez.vyhod = NE_PROVERENO, f'qa_materialov не отработал", "        rez.status, rez.prichina, rez.vyhod = PROSHLA, f'qa_materialov не отработал"),
+    (PUT_U, "limit=LIMIT_BYTES, masshtab_ozhid=kontrol.get('dlinnaya'))", "limit=LIMIT_BYTES)"),
+    (PUT_U, "        kontrol['sha_posle'] = _sha_ili_none(vhod)", "        kontrol['sha_posle'] = kontrol['sha_do']"),
+    (PUT_U, "        kontrol = _kontrol_vhoda(vhod) ", "        kontrol = {} "),
+    (PUT_U, "        rez.popytki = [*rez.popytki, 'qa_materialov review: ' + '; '.join(tekst_review)]", "        pass"),
+    (PUT_U, "        if kontrol.get('sha_do') and not kontrol.get('sha_posle'):", "        if False:"),
+
     (PUT_UN, "    res['vyhod']['glb'] = [dst, SU.sha256_file(dst)]", "    res['vyhod']['glb'] = [dst, '']"),
 ]
 

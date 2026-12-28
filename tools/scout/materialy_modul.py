@@ -25,6 +25,7 @@ LIMIT_GLB = 5_000_000                       # задание владельца 
 DOLYA_NERAZMECHENO_REVIEW = 0.05            # больше — предупреждение (часть граней без части)
 DOLYA_NERAZMECHENO_FAIL = 0.30              # больше — разметка негодна
 DOLYA_ODNOGO_KLASSA = 0.95                  # часть должна почти целиком иметь один класс a2 (cls)
+DOPUSK_MASSHTABA = 0.03                     # длинная сторона после упаковки/доворота: квантование и упрощение ≤0,5 %, доворот ровняет на градусы — 3 % с запасом
 POLYA_GRUPPY = ('material_id', 'part_ids', 'istochnik', 'sposob', 'alternativy', 'masshtab', 'povorot', 'parametry', 'prichina_otkata')
 
 
@@ -145,23 +146,45 @@ def proverit_manifest(m: dict) -> list[str]:
 
 # ───────────────────────────── QA ─────────────────────────────
 def qa_glb(kandidat: bytes, original_sha_ozhid: str | None = None, original_bajty: bytes | None = None, limit: int = LIMIT_GLB,
-           vremya_sek: dict | None = None, vram_mb: float | None = None, stoimost: float | None = None) -> dict:
-    """qa.json кандидата: `status` fail > review > pass; `proverki` — [{imya, status, tekst}]. Оригинал (если передан) — его sha против ожидаемого."""
+           vremya_sek: dict | None = None, vram_mb: float | None = None, stoimost: float | None = None,
+           original_sha_posle: str | None = None, sha_kandidata_ozhid: str | None = None, masshtab_ozhid: float | None = None, dopusk_masshtaba: float = DOPUSK_MASSHTABA) -> dict:
+    """qa.json кандидата: `status` fail > review > pass; `proverki` — [{imya, status, tekst}]. Оригинал (если передан) — его sha против ожидаемого
+    (`original_bajty` — сами байты, или `original_sha_posle` — sha, посчитанный вызывающим после работы: оригинал в память не тянем).
+    `sha_kandidata_ozhid` — sha файла, как его записал шаг: другой sha у файла на диске = подмена/порча после записи (fail).
+    `masshtab_ozhid` — длинная сторона модели в метрах (вход упаковки): у кандидата она должна совпасть в `dopusk_masshtaba`; не измерить (нет min/max) — review, не pass (урок 923).
+    В ответе всегда `sha256` и `masshtab_dlinnaya_m` кандидата."""
     pr: list[dict] = []
 
     def add(imya, status, tekst):
         pr.append({'imya': imya, 'status': status, 'tekst': tekst})
 
-    if original_bajty is not None and original_sha_ozhid:
-        ok = sha256_baytov(original_bajty) == original_sha_ozhid
+    if original_sha_ozhid and (original_bajty is not None or original_sha_posle):
+        ok = (sha256_baytov(original_bajty) if original_bajty is not None else original_sha_posle) == original_sha_ozhid
         add('original_ne_izmenen', 'pass' if ok else 'fail', 'sha оригинала совпал' if ok else 'sha оригинала НЕ совпал: оригинал перезаписан или подменён')
     add('razmer', 'pass' if len(kandidat) <= limit else 'fail', f'{len(kandidat)} байт, предел {limit}')
+    sha_k = sha256_baytov(kandidat)
+    if sha_kandidata_ozhid:
+        add('hash_finalnoj', 'pass' if sha_k == sha_kandidata_ozhid else 'fail',
+            f'sha256 файла {sha_k[:12]}… совпал с записанным шагом' if sha_k == sha_kandidata_ozhid else f'sha256 файла {sha_k[:12]}… ≠ записанного {sha_kandidata_ozhid[:12]}…: файл изменён после записи')
     try:
         js, binb = GT.razobrat(kandidat)
     except Exception as e:  # noqa: BLE001 — любая порча контейнера = fail, не падение QA
         add('glb_chitaetsya', 'fail', f'GLB не разбирается: {e}')
-        return _itog(pr, len(kandidat), [], vremya_sek, vram_mb, stoimost)
+        return {**_itog(pr, len(kandidat), [], vremya_sek, vram_mb, stoimost), 'sha256': sha_k, 'masshtab_dlinnaya_m': None}
     add('glb_chitaetsya', 'pass', 'контейнер разобран')
+    dlinnaya = None
+    try:
+        gab = masshtab_glb(js)
+        dlinnaya = round(max(gab), 4) if gab else None
+    except Exception:  # noqa: BLE001 — не измерили: ниже review, не падение
+        gab = None
+    if masshtab_ozhid:
+        if not dlinnaya:
+            add('masshtab', 'review', 'масштаб не измерен: у позиций нет min/max или нет геометрии')
+        else:
+            d = abs(dlinnaya - masshtab_ozhid) / masshtab_ozhid
+            add('masshtab', 'pass' if d <= dopusk_masshtaba else 'fail',
+                f'длинная сторона {dlinnaya} м, ожидалась {round(masshtab_ozhid, 4)} м (расхождение {d:.1%}, допуск {dopusk_masshtaba:.0%})')
     objav = set(js.get('extensionsUsed') or [])
     ispolzovano = _ispolzovannye_rasshireniya(js)
     net = sorted(ispolzovano - objav)
@@ -192,7 +215,73 @@ def qa_glb(kandidat: bytes, original_sha_ozhid: str | None = None, original_bajt
             add(f'tekstura_{i}_karta_dannyh', 'fail', f'карта данных ({", ".join(nelinejnye)}) в {fmt} с потерями — должна быть PNG')
         if fmt == 'jpeg' and nelinejnye:
             add(f'tekstura_{i}_karta_dannyh', 'review', f'карта данных ({", ".join(nelinejnye)}) в JPEG — проверить потери')
-    return _itog(pr, len(kandidat), tekstury, vremya_sek, vram_mb, stoimost)
+    return {**_itog(pr, len(kandidat), tekstury, vremya_sek, vram_mb, stoimost), 'sha256': sha_k, 'masshtab_dlinnaya_m': dlinnaya}
+
+
+def masshtab_glb(js: dict) -> list | None:
+    """Габарит сцены в метрах [dx, dy, dz] по min/max позиций (accessor) с матрицами узлов: масштабы узлов и квантование gltfpack (KHR_mesh_quantization)
+    учтены, декодировать меш не надо. Нет геометрии или у POSITION нет min/max (спецификация требует) — None («не измерено»)."""
+    import numpy as np
+    acc, meshes, nodes = js.get('accessors') or [], js.get('meshes') or [], js.get('nodes') or []
+    scena = (js.get('scenes') or [{}])[js.get('scene', 0)] if js.get('scenes') else {}
+    korni = scena.get('nodes')
+    if korni is None:
+        deti = {c for n in nodes for c in (n.get('children') or [])}
+        korni = [i for i in range(len(nodes)) if i not in deti]
+    tochki: list = []
+    nesmerili = [False]
+    NORM = {5120: 127.0, 5121: 255.0, 5122: 32767.0, 5123: 65535.0}
+
+    def matrica(n):
+        if n.get('matrix'):
+            return np.array(n['matrix'], float).reshape(4, 4).T
+        t, q, s = n.get('translation', [0, 0, 0]), n.get('rotation', [0, 0, 0, 1]), n.get('scale', [1, 1, 1])
+        x, y, z, w = q
+        R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+        M = np.eye(4)
+        M[:3, :3] = R * np.array(s)
+        M[:3, 3] = t
+        return M
+
+    def hod(i, M, glub=0):
+        if glub > 64 or not isinstance(i, int) or not 0 <= i < len(nodes):
+            return
+        n = nodes[i]
+        M = M @ matrica(n)
+        if isinstance(n.get('mesh'), int) and 0 <= n['mesh'] < len(meshes):
+            for pr in meshes[n['mesh']].get('primitives') or []:
+                ai = (pr.get('attributes') or {}).get('POSITION')
+                a = acc[ai] if isinstance(ai, int) and 0 <= ai < len(acc) else None
+                if not a or not a.get('min') or not a.get('max'):
+                    nesmerili[0] = True
+                    continue
+                k = NORM.get(a.get('componentType')) if a.get('normalized') else 1.0
+                lo, hi = np.array(a['min'][:3], float) / (k or 1.0), np.array(a['max'][:3], float) / (k or 1.0)
+                for dx in (lo[0], hi[0]):
+                    for dy in (lo[1], hi[1]):
+                        for dz in (lo[2], hi[2]):
+                            tochki.append((M @ np.array([dx, dy, dz, 1.0]))[:3])
+        for c in n.get('children') or []:
+            hod(c, M, glub + 1)
+    for r in korni:
+        hod(r, np.eye(4))
+    if nesmerili[0] or not tochki:
+        return None
+    p = np.array(tochki)
+    return [float(x) for x in (p.max(axis=0) - p.min(axis=0))]
+
+
+def masshtab_fajla(put: str) -> float | None:
+    """Длинная сторона габарита GLB-файла в метрах (None — не измерить). Читает только JSON-часть, не весь файл."""
+    with open(put, 'rb') as f:
+        zag = f.read(20)
+        if len(zag) < 20 or zag[:4] != b'glTF':
+            return None
+        ln = int.from_bytes(zag[12:16], 'little')
+        import json
+        gab = masshtab_glb(json.loads(f.read(ln).decode('utf-8')))
+    return round(max(gab), 4) if gab else None
 
 
 def _ispolzovannye_rasshireniya(js: dict) -> set:

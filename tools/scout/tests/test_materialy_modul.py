@@ -328,6 +328,123 @@ def test_predel_glb_zadanie_vladelca():
     assert M.LIMIT_GLB == 5_000_000                                  # задание владельца §8: стартовый предел, пока проект не задал другой
 
 
+# ── масштаб и хеш финальной версии (обязательный QA конвейера, директор 28.12) ──
+def _glb_s_uzlom(**uzel) -> bytes:
+    """Квадрат 1×1 м, на узел сцены навешено то, что передали (scale/matrix/translation)."""
+    js, b = GT.razobrat(F.kvadrat_glb(PNG[0]))
+    js['nodes'][0].update(uzel)
+    return GT.sobrat(js, bytes(b))
+
+
+def _glb_bez_minmax() -> bytes:
+    js, b = GT.razobrat(F.kvadrat_glb(PNG[0]))
+    js['accessors'][0].pop('min')
+    js['accessors'][0].pop('max')
+    return GT.sobrat(js, bytes(b))
+
+
+def _gab(glb: bytes):
+    return M.masshtab_glb(GT.razobrat(glb)[0])
+
+
+def test_masshtab_kvadrat_i_uzel():
+    assert [round(x, 4) for x in _gab(F.kvadrat_glb(PNG[0]))] == [1.0, 1.0, 0.0]
+    assert round(max(_gab(_glb_s_uzlom(scale=[2, 2, 2]))), 4) == 2.0, 'масштаб узла учтён'
+    assert round(max(_gab(_glb_s_uzlom(translation=[5, 5, 5]))), 4) == 1.0, 'сдвиг размера не меняет'
+    mat = [0.001, 0, 0, 0, 0, 0.001, 0, 0, 0, 0, 0.001, 0, 0, 0, 0, 1]
+    assert round(max(_gab(_glb_s_uzlom(matrix=mat))), 6) == 0.001, 'матрица узла учтена'
+    q = [0.0, 0.7071068, 0.0, 0.7071068]                                                           # поворот на 90° вокруг Y: квадрат 1×1×0 → 0×1×1, длинная сторона та же
+    assert round(max(_gab(_glb_s_uzlom(rotation=q))), 3) == 1.0
+
+
+def test_masshtab_kvantovannye_pozicii_kak_gltfpack():
+    """KHR_mesh_quantization: позиции int16 (min/max в целых), масштаб лежит на узле — габарит должен выйти тем же, что у float-версии."""
+    js, b = GT.razobrat(F.kvadrat_glb(PNG[0]))
+    js['accessors'][0].update(componentType=5122, min=[-500, -500, 0], max=[500, 500, 0])
+    js['nodes'][0]['scale'] = [0.001, 0.001, 0.001]
+    assert round(max(M.masshtab_glb(js)), 4) == 1.0
+    js['accessors'][0].update(normalized=True, min=[-32767, -32767, 0], max=[32767, 32767, 0])
+    js['nodes'][0]['scale'] = [1, 1, 1]
+    assert round(max(M.masshtab_glb(js)), 3) == 2.0, 'нормированные: делим на 32767 → [-1, 1] → габарит 2'
+
+
+def test_masshtab_matrica_uzla_stolbcami_kak_v_gltf():
+    """glTF хранит matrix по столбцам: x' = x + 2y, y' = y → квадрат 1×1 даёт 3×1 (транспонированная матрица дала бы 1×3)."""
+    mat = [1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    assert [round(x, 4) for x in _gab(_glb_s_uzlom(matrix=mat))] == [3.0, 1.0, 0.0]
+
+
+def test_masshtab_chast_geometrii_bez_minmax_ne_izmerim():
+    """Один примитив измерен, другой без min/max — габарит неполный, молча отдавать его нельзя."""
+    js, _b = GT.razobrat(F.kvadrat_glb(PNG[0]))
+    js['accessors'].append({'bufferView': 0, 'componentType': 5126, 'count': 4, 'type': 'VEC3'})
+    js['meshes'][0]['primitives'].append({'attributes': {'POSITION': 3}})
+    assert M.masshtab_glb(js) is None
+
+
+def test_masshtab_ne_izmerim_bez_minmax_i_bez_geometrii():
+    assert _gab(_glb_bez_minmax()) is None
+    js, _b = GT.razobrat(F.kvadrat_glb(PNG[0]))
+    js['nodes'] = [{}]
+    assert M.masshtab_glb(js) is None
+
+
+def test_masshtab_fajla_chitaet_tolko_json():
+    with remlab_tmp.tmpdir('mm-') as d:
+        p = os.path.join(d, 'a.glb')
+        open(p, 'wb').write(_glb_s_uzlom(scale=[3, 3, 3]))
+        assert M.masshtab_fajla(p) == 3.0
+        q = os.path.join(d, 'ne.glb')
+        open(q, 'wb').write(b'n' * 40)
+        assert M.masshtab_fajla(q) is None
+
+
+def test_qa_masshtab_sovpal_pass_i_otvet_nesyot_sha_i_dlinnuyu():
+    kand = F.kvadrat_glb(PNG[0])
+    qa = M.qa_glb(kand, masshtab_ozhid=1.0)
+    assert qa['status'] == 'pass' and 'masshtab' in {p['imya'] for p in qa['proverki'] if p['status'] == 'pass'}, qa
+    assert qa['sha256'] == M.sha256_baytov(kand) and qa['masshtab_dlinnaya_m'] == 1.0, qa
+    assert M.qa_glb(_glb_s_uzlom(scale=[1.02, 1.02, 1.02]), masshtab_ozhid=1.0)['status'] == 'pass', '2 % — в допуске'
+
+
+def test_qa_masshtab_ne_tot_fail():
+    for k in (1000.0, 0.001, 1.05):                                                                 # метры↔миллиметры и просто «не тот» размер
+        qa = M.qa_glb(_glb_s_uzlom(scale=[k, k, k]), masshtab_ozhid=1.0)
+        assert qa['status'] == 'fail' and 'masshtab' in _imena(qa, 'fail'), (k, qa)
+    assert M.qa_glb(_glb_s_uzlom(scale=[1000, 1000, 1000]))['status'] == 'pass', 'ожидаемого размера нет — масштаб не сверяем'
+
+
+def test_qa_masshtab_ne_izmeren_review_ne_pass():
+    qa = M.qa_glb(_glb_bez_minmax(), masshtab_ozhid=1.0)
+    assert qa['status'] == 'review' and 'masshtab' in _imena(qa, 'review') and qa['masshtab_dlinnaya_m'] is None, ('не измерено ≠ прошёл (урок 923)', qa)
+
+
+def test_qa_hash_finalnoj():
+    kand = F.kvadrat_glb(PNG[0])
+    assert M.qa_glb(kand, sha_kandidata_ozhid=M.sha256_baytov(kand))['status'] == 'pass'
+    qa = M.qa_glb(kand, sha_kandidata_ozhid='0' * 64)
+    assert qa['status'] == 'fail' and 'hash_finalnoj' in _imena(qa, 'fail'), qa
+    assert 'hash_finalnoj' not in {p['imya'] for p in M.qa_glb(kand)['proverki']}, 'не просили — не проверяем'
+
+
+def test_qa_original_po_sha_posle_bez_bajtov():
+    orig = glb_4karty()
+    sha = M.sha256_baytov(orig)
+    assert M.qa_glb(_kandidat(), original_sha_ozhid=sha, original_sha_posle=sha)['status'] == 'pass'
+    qa = M.qa_glb(_kandidat(), original_sha_ozhid=sha, original_sha_posle='1' * 64)
+    assert 'original_ne_izmenen' in _imena(qa, 'fail'), qa
+    assert 'original_ne_izmenen' not in {p['imya'] for p in M.qa_glb(_kandidat(), original_sha_ozhid=sha)['proverki']}, 'нечего сравнивать — не проверяем (как раньше)'
+
+
+def test_qa_ne_glb_otvet_s_sha256():
+    qa = M.qa_glb(b'n' * 30)
+    assert qa['status'] == 'fail' and qa['sha256'] == M.sha256_baytov(b'n' * 30) and qa['masshtab_dlinnaya_m'] is None
+
+
+def test_dopusk_masshtaba_zadan():
+    assert M.DOPUSK_MASSHTABA == 0.03
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
 
 if __name__ == '__main__':

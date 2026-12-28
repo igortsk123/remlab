@@ -72,14 +72,45 @@ def test_upak_proshla_imena_iz_dogovora(tmp_path, monkeypatch):
     assert metki[0] == metki[1] and metki[0]['tovar'] == NOMER and r.chisla['bytes'] == os.path.getsize(r.vyhod['glb'])
 
 
-def test_upak_ne_glb_bez_metki_idet_s_pometkoj(tmp_path, monkeypatch):
+def _mini_glb_bajty() -> bytes:
+    """Настоящий минимальный GLB (отрезок 1 м): проходит обязательный QA материалов."""
+    import json
+    import struct
+    js = {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0}], 'meshes': [{'primitives': [{'attributes': {'POSITION': 0}}]}],
+          'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 2, 'type': 'VEC3', 'min': [0.0, 0.0, 0.0], 'max': [1.0, 0.0, 0.0]}],
+          'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 24}], 'buffers': [{'byteLength': 24}]}
+    j = json.dumps(js).encode()
+    j += b' ' * (-len(j) % 4)
+    b = struct.pack('<6f', 0, 0, 0, 1, 0, 0)
+    return struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(j) + 8 + len(b)) + struct.pack('<II', len(j), 0x4E4F534A) + j + struct.pack('<II', len(b), 0x004E4942) + b
+
+
+def test_upak_metka_ne_legla_idet_s_pometkoj(tmp_path, monkeypatch):
+    """Метка не записалась (не метка ворота) — файл всё равно идёт с пометкой «без метки». Файл настоящий GLB: обязательный QA материалов его пропускает."""
+    PR = importlib.import_module('tools.scout.konveyer.proishozhdenie')
+    glb = _mini_glb_bajty()
+
+    def pishet(src, dst, **kw):
+        open(dst, 'wb').write(glb)
+        return {'status': U.PROSHLA, 'prichina': '', 'chisla': {'bytes': 0}, 'vyhod': {'glb': [dst, K.sha_fayla(dst)]}, 'popytki': [], 'detali': []}
+
+    def ne_legla(put, metka):
+        raise ValueError('метка не легла')
+    monkeypatch.setattr(U, 'upakovat', pishet)
+    monkeypatch.setattr(PR, 'postavit', ne_legla)
+    r = U.run(_tovar(tmp_path, glb_cvet=b'c'), K.Kontekst(str(tmp_path)))
+    assert r.status == 'proshla' and 'без метки' in r.prichina and r.chisla['метка'] == r.prichina, r
+    assert open(r.vyhod['glb'], 'rb').read() == glb and r.chisla['bytes'] == len(glb) and r.chisla['qa_materialov']['status'] == 'pass', r
+
+
+def test_upak_ne_glb_obyazatelnyj_qa_ne_otdaet_fajl(tmp_path, monkeypatch):
+    """Раньше «не GLB» шёл дальше с пометкой «без метки»; теперь обязательный QA материалов: файл, который не открывается как GLB, не отдаётся (ne_proshla, файлов нет)."""
     def ne_glb(src, dst, **kw):
         open(dst, 'wb').write(b'g' * 10)
         return {'status': U.PROSHLA, 'prichina': '', 'chisla': {'bytes': 0}, 'vyhod': {'glb': [dst, K.sha_fayla(dst)]}, 'popytki': [], 'detali': []}
     monkeypatch.setattr(U, 'upakovat', ne_glb)
     r = U.run(_tovar(tmp_path, glb_cvet=b'c'), K.Kontekst(str(tmp_path)))
-    assert r.status == 'proshla' and 'без метки' in r.prichina and r.chisla['метка'] == r.prichina
-    assert open(r.vyhod['glb'], 'rb').read() == b'g' * 10 and r.chisla['bytes'] == 10
+    assert r.status == 'ne_proshla' and r.prichina.startswith('qa_materialov') and 'glb_chitaetsya' in r.prichina and r.vyhod == {}, r
 
 
 def test_upak_stupeni_iz_konteksta_dohodyat_do_upakovat(tmp_path, monkeypatch):
