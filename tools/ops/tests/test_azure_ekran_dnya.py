@@ -31,7 +31,7 @@ OBRAZEC = '\n'.join([
     '• функции — 0,40',
     '• журналы, ключи, очередь, трафик — 0',
     'Порог «1,3 долл. ≈ 1 фунт в день» прошли только 2',
-    'При текущем расходе до конца дня порог 1,3 долл. наберут 3 сервиса из 10 (нужно 10)'])
+    'При текущем расходе до конца дня порог 1,3 долл. наберут 4 сервиса из 10 (нужно 10)'])
 
 
 def test_ekran_kak_v_obrazce_vladelca():
@@ -69,9 +69,9 @@ def test_chastichno_azure_pishem_chego_net():
 
 def test_prognoz_temp_i_vchera():
     p = CZ.prognoz(SEJCHAS, {'Virtual Machines': 12.1, 'Foundry Tools': 0.5}, {'Storage': 2.4, 'Container Registry': 1.0, 'Virtual Machines': 24.0})
-    assert round(p['машины (cpu1 и др.)']['itog'], 2) == 24.2 and p['машины (cpu1 и др.)']['sposob'] == 'temp'      # 12,10 за 12 ч → 24,20
-    assert round(p['чтение листов и ИИ-инструменты']['itog'], 2) == 1.0                                              # 0,50 за 12 ч → 1,00: порога не наберёт
-    assert round(p['хранилище']['itog'], 2) == 1.2 and p['хранилище']['sposob'] == 'vchera'                          # счёт пуст: 2,40 / 24 × 12
+    assert round(p['машины (cpu1 и др.)']['itog'], 2) == 24.2 and p['машины (cpu1 и др.)']['sposob'] == 'temp'      # 12,10 за 12 ч → 24,20, вчера 24,00: темп выше
+    assert round(p['чтение листов и ИИ-инструменты']['itog'], 2) == 1.0                                              # 0,50 за 12 ч → 1,00, вчера не было: порога не наберёт
+    assert round(p['хранилище']['itog'], 2) == 2.4 and p['хранилище']['sposob'] == 'vchera'                          # счёт пуст: вчерашний полный день 2,40
     vecher = datetime(2026, 12, 28, 18, 0, tzinfo=timezone.utc)
     p2 = CZ.prognoz(vecher, {'Storage': 1.0}, {'Storage': 1.0})
     assert round(p2['хранилище']['itog'], 2) == 1.33 and p2['хранилище']['itog'] >= CZ.POROG_USD                      # 1,00 за 18 ч → 1,33
@@ -142,3 +142,13 @@ def test_podrobnee_dopolnyaet_otchet_formuloj():
 
 def test_v_html_ekraniruet():
     assert CZ.v_html('a < b & c') == 'a &lt; b &amp; c'
+
+
+def test_prognoz_vchera_vyshe_tempa_schitaetsya():
+    """Счёт опаздывает: к 12:00 набрано 0,30 (темп дал бы 0,60), а вчера было 1,70 — итог 1,70, сервис считается в прогнозе (директор, 28.12)."""
+    p = CZ.prognoz(SEJCHAS, {'Storage': 0.30}, {'Storage': 1.70})
+    assert p['хранилище'] == {'seichas': 0.3, 'itog': 1.7, 'sposob': 'vchera'}
+    t = CZ.ekran_segodnya(dict(R, segodnya={'Storage': 0.30}), SEJCHAS, None, {'Storage': 1.70})
+    assert 'наберут 1 сервис из 10' in t
+    assert 'по вчерашнему (выше темпа)' in CZ.podrobnee_segodnya(dict(R, segodnya={'Storage': 0.30}), SEJCHAS, None, {'Storage': 1.70}, 'x')
+    assert CZ.prognoz(SEJCHAS, {'Storage': 0.30}, {'Storage': 0.20})['хранилище']['sposob'] == 'temp'   # вчера меньше темпа — берём темп

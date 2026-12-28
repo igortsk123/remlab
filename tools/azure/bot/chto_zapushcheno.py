@@ -480,7 +480,7 @@ NAZVANIYA_SERVISOV = {
     'Storage': 'хранилище', 'Foundry Tools': 'чтение листов и ИИ-инструменты', 'Container Registry': 'образы (реестр)',
     'Functions': 'функции', 'Azure Database for PostgreSQL': 'база PostgreSQL', 'Azure Cognitive Search': 'поиск',
     'Redis Cache': 'быстрая память (Redis)', 'Azure App Service': 'сайты (App Service)', 'Azure Front Door Service': 'раздача сайта (Front Door)',
-    'Azure Container Apps': 'раннеры проверок (Container Apps)', 'API Management': 'шлюз API', 'Virtual Network': 'сеть',
+    'Azure Container Apps': 'раннеры проверок (Container Apps)', 'API Management': 'шлюз API', 'Virtual Network': 'сеть', 'NAT Gateway': 'выход в интернет (NAT)',
     'Bandwidth': 'трафик', 'Key Vault': 'ключи', 'Log Analytics': 'журналы', 'Service Bus': 'очередь',
 }
 
@@ -531,21 +531,24 @@ def segodnya_stroki(r: dict, gpt_zhurnal: float | None) -> dict:
 
 
 def prognoz(sejchas: datetime, seg: dict, vchera: dict) -> dict:
-    """Прогноз на конец суток (Лондон) по каждому сервису: набрано за сегодня + темп × часов до полуночи.
-    Темп = набрано / прошедшие часы (не меньше 1 ч). Счёт ещё пуст (нет строки или 0) — вчерашний расход / 24 («цена в час» по факту вчера).
-    Возвращает {название: {'seichas': сумма, 'itog': прогноз, 'sposob': 'temp'|'vchera'|'net'}}. Почасовых цифр у Cost Management нет — это оценка."""
+    """Прогноз на конец суток (Лондон) по каждому сервису. Счёт Azure за сегодня опаздывает, поэтому темп по набранному занижает (за 12 часов набрано,
+    а досчитано, скажем, 6): итог = БОЛЬШЕЕ из «по темпу» и «вчерашний полный день» (если вчера сервис был).
+    По темпу: набрано сегодня + (набрано / прошедшие часы, не меньше 1 ч) × часов до полуночи. Сервиса вчера не было — только по темпу.
+    Возвращает {название: {'seichas': сумма, 'itog': прогноз, 'sposob': 'temp' | 'vchera' | 'net'}}. Почасовых цифр у Cost Management нет — это оценка."""
     ostalos = 24.0 - (sejchas.hour + sejchas.minute / 60.0)
     proshlo = max(sejchas.hour + sejchas.minute / 60.0, 1.0)
     a, b = po_imenam(seg), po_imenam(vchera)
     out: dict = {}
     for n in sorted(set(a) | set(b)):
         s = a.get(n, 0.0)
-        if s >= 0.005:
-            out[n] = {'seichas': s, 'itog': s + s / proshlo * ostalos, 'sposob': 'temp'}
-        elif b.get(n, 0.0) >= 0.005:
-            out[n] = {'seichas': s, 'itog': s + b[n] / 24.0 * ostalos, 'sposob': 'vchera'}
-        else:
+        po_tempu = s + s / proshlo * ostalos if s >= 0.005 else 0.0
+        vch = b.get(n, 0.0) if b.get(n, 0.0) >= 0.005 else 0.0
+        if po_tempu <= 0 and vch <= 0:
             out[n] = {'seichas': s, 'itog': 0.0, 'sposob': 'net'}
+        elif vch > po_tempu:
+            out[n] = {'seichas': s, 'itog': vch, 'sposob': 'vchera'}
+        else:
+            out[n] = {'seichas': s, 'itog': po_tempu, 'sposob': 'temp'}
     return out
 
 
@@ -589,12 +592,13 @@ def podrobnee_segodnya(r: dict, sejchas: datetime, gpt_zhurnal: float | None, vc
         L.append(f'• GPT: в журнале {den_dolly(gpt_zhurnal)}, у Azure за сегодня {den_dolly((r["segodnya"] or {}).get(GPT_SLUZHBA, 0))}.')
     if (r.get('valyuta') or 'USD') != 'USD':
         L.append('• Azure не отдал суммы в долларах (CostUSD): показаны в его валюте, не пересчитаны.')
-    L.append('• Прогноз: набрано сегодня + темп × часов до полуночи по Лондону; темп = набрано / прошедшие часы (не меньше часа); '
-             'если счёт по сервису ещё пуст, берём вчерашний расход / 24. Почасовых цифр у Azure нет, поэтому прогноз грубый и занижен, пока счёт опаздывает.')
+    L.append('• Прогноз: берём БОЛЬШЕЕ из двух чисел. Первое: набрано сегодня + темп × часов до полуночи по Лондону (темп = набрано / прошедшие часы, не меньше часа). '
+             'Второе: вчерашний полный день, если вчера сервис был. Так делаем потому, что счёт Azure за сегодня опаздывает и темп по нему занижает. '
+             'Почасовых цифр у Azure нет, поэтому прогноз грубый.')
     for n, x in sorted(p.items(), key=lambda kv: -kv[1]['itog']):
         if x['sposob'] == 'net':
             continue
-        sp = 'по темпу сегодня' if x['sposob'] == 'temp' else 'по вчерашнему'
+        sp = 'по темпу сегодня' if x['sposob'] == 'temp' else 'по вчерашнему (выше темпа)'
         L.append(f'  – {n}: сейчас {den_dolly(x["seichas"])}, к концу дня около {den_dolly(x["itog"])} ({sp}){" ✅" if x["itog"] >= POROG_USD else ""}')
     return '\n'.join(L)
 
