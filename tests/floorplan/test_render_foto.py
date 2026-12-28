@@ -11,12 +11,29 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
 import render_foto as RF  # noqa: E402
 
 RULES = json.loads((ROOT / 'tools' / 'floorplan' / 'etazhi' / 'rules' / 'render-foto.json').read_text(encoding='utf-8'))
 PREF = next(iter(RULES['img_remap']))
+
+
+@pytest.fixture(autouse=True)
+def _chistyj_import(monkeypatch):
+    """Z87-n3 шаг 7 (директор): `RF.main`, сторож камер и заказ добавляют в `sys.path` папки scout (`render_gpu`, `salad`, `cycles_probe`) и оставляют в `sys.modules` их модули —
+    `salad/pipeline.py` заслонял `tools/floorplan/pipeline.py`, и test_povtor_zapisi в одном запуске падал («module pipeline has no attribute prepare»; CI гоняет папку целиком).
+    Каждый тест получает копию `sys.path`; модули, загруженные из `tools/scout` внутри теста, после него выгружаются (те, что были до теста — например `render_tour` — остаются)."""
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+    before = set(sys.modules)
+    yield
+    scout = str(ROOT / 'tools' / 'scout')
+    for k in set(sys.modules) - before:
+        f = getattr(sys.modules.get(k), '__file__', None) or ''
+        if f.startswith(scout) or f.replace('/render_gpu/../', '/').startswith(scout):
+            sys.modules.pop(k, None)
 
 DATA = {
     'apartment_rooms': [{'id': 'living', 'photo_ok': False}, {'id': 'hall-1', 'photo_ok': False}, {'id': 'other-1', 'photo_ok': True}],
