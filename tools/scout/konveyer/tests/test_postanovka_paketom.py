@@ -244,3 +244,31 @@ def test_shagi_tolko_po_poryadku_grafa(tmp_path, monkeypatch, capsys):
     for plohie in ('cvet,upak', 'forma,upak,x', 'upak', 'forma,upak'):
         assert PP.main(['--vhod', str(tmp_path / 'v.tsv'), '--out', str(tmp_path / 'o'), '--shagi', plohie]) == 2
     assert 'ОТКАЗ' in capsys.readouterr().err
+
+
+def test_dop_zapuska_shag_s_tem_zhe_nachalom_zanovo(tmp_path):
+    """Z167-n2: --dop cvet_…=… — dop шага получает ключ, версия cvet «<версия>+ключ=…»: cvet заново (даже на записи без версии), forma — нет; upak пошёл."""
+    stroki, sob = _vhody(tmp_path, 1), []
+    out = tmp_path / 'o'
+    sh = ('forma', 'cvet', 'upak')
+    PP.progon(stroki, str(out), CFG3, 'g', 'v', _cepochka(sob, cvet_otdaet=False), K, svobodno=lambda: 9.0, shagi=sh, **TIHO)
+    rj = out / 'm_0' / 'rezultat-cvet.json'
+    z = json.load(open(rj, encoding='utf-8'))
+    z.pop('versiya_shaga', None)                                     # запись первого прохода (до версий шагов)
+    rj.write_text(json.dumps(z), encoding='utf-8')
+    c = PP.s_dop(CFG3, PP.razobrat_dop(['cvet_ne_provereno_dalshe=true']))
+    assert c['dop'] == {'cvet_ne_provereno_dalshe': True} and CFG3['dop'] == {}
+    assert c['shagi']['cvet']['versiya'] == '0+cvet_ne_provereno_dalshe=true' and 'versiya' not in c['shagi']['forma'] and 'versiya' not in c['shagi']['upak']
+    videl = []
+
+    def cvet(tv, kt):
+        videl.append(kt.dop.get('cvet_ne_provereno_dalshe'))
+        return _cepochka(sob)['cvet'](tv, kt)
+    sob.clear()
+    run = {**_cepochka(sob), 'cvet': cvet}
+    assert PP.progon(stroki, str(out), c, 'g', 'v', run, K, svobodno=lambda: 9.0, shagi=sh, **TIHO) == 1
+    assert [s[0] for s in sob] == ['cvet', 'upak'] and videl == [True]
+    sob.clear()
+    assert PP.progon(stroki, str(out), c, 'g', 'v', run, K, svobodno=lambda: 9.0, shagi=sh, **TIHO) == 0 and sob == []
+    with pytest.raises(ValueError):
+        PP.razobrat_dop(['bez_znaka'])

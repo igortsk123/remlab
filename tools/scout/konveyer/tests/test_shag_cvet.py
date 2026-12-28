@@ -830,3 +830,30 @@ if __name__ == '__main__':
                 print('FAIL', name, type(e).__name__, e)
     print(f'shag_cvet: {"FAIL" if fails else "OK"} ({fails} упало)')
     sys.exit(1 if fails else 0)
+
+
+def test_run_ne_provereno_dalshe_kraska_generatora_s_pometkoj():
+    """Z167-n2: ключ cvet_ne_provereno_dalshe — цвет не проверен, но модель идёт дальше копией входа: ne_proshla + polosa ne_provereno (na_proverke), без ключа — как было."""
+    import kontrakt as K
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('cvet-') as d:
+        glb = os.path.join(d, 'forma.glb')
+        _box_glb(glb, (150, 100, 80))
+        bad = os.path.join(d, 'x.png')
+        open(bad, 'wb').write(b'not a png')
+        pap = os.path.join(d, 'tovar')
+        os.makedirs(pap)
+        kont = _kont(d)
+        kont.dop = {'cvet_tolko_po_chastyam': True}
+        r0 = S.run(_tovar(pap, glb_forma=glb, rgba=bad), kont)
+        assert r0.status == 'ne_provereno' and r0.vyhod == {}
+        kont.dop = {'cvet_tolko_po_chastyam': True, S.KLYUCH_DALSHE: True}
+        r = S.run(_tovar(pap, glb_forma=glb, rgba=bad), kont)
+        assert r.status == 'ne_proshla' and r.chisla['polosa'] == 'ne_provereno' and r.chisla['bez_korrekcii']
+        assert K.na_proverke({'status': r.status, 'chisla': r.chisla}) and 'брак' not in r.prichina
+        assert r.prichina.startswith(S.POMETKA_DALSHE) and 'только по частям' in r.prichina
+        assert open(r.vyhod['glb_cvet'], 'rb').read() == open(glb, 'rb').read() and r.vyhod['glb_cvet'] != glb
+        r.proverit()
+        r2 = S.run(_tovar(pap, rgba=bad), kont)                       # входа нет — отдавать нечего, как без ключа
+        assert r2.status == 'ne_provereno' and r2.vyhod == {}

@@ -1166,7 +1166,32 @@ def _forma_vhod(tovar, K):
     raise K.NetFayla('нет файла формы (glb_forma / glb_shvy) от предыдущих шагов')
 
 
+KLYUCH_DALSHE = 'cvet_ne_provereno_dalshe'
+POMETKA_DALSHE = 'цвет не проверен — краска генератора без коррекции (временно, до исправленной)'
+
+
 def run(tovar, kontekst):
+    """Шаг «cvet» (сам шаг — `_run`). Ключ `cvet_ne_provereno_dalshe` в `kontekst.dop` (Z167-n2, совет Astra через директора 27.12): цвет не проверен, а модель
+    для просмотра нужна — дальше идёт краска генератора без коррекции (копия входа), статус ne_proshla и chisla.polosa = 'ne_provereno': по договору
+    (`kontrakt.na_proverke`) это «не проверено», файл идёт дальше, итог товара «готово» не получает. Нет входа или вход сжат — как без ключа: ne_provereno без файла."""
+    import shutil
+    K = _kontrakt()
+    r = _run(tovar, kontekst)
+    if r.status != NE_PROVERENO or not (getattr(kontekst, 'dop', None) or {}).get(KLYUCH_DALSHE):
+        return r
+    try:
+        glb = _forma_vhod(tovar, K)
+        if _szhatie_glb(glb):
+            return r
+    except Exception:  # noqa: BLE001 — входа нет или он не читается: отдавать нечего
+        return r
+    out = tovar.novyj_put('glb_cvet')
+    shutil.copyfile(glb, out)
+    return K.Rezultat(status=NE_PROSHLA, prichina=f'{POMETKA_DALSHE}: {r.prichina}'[:600], chisla={**(r.chisla or {}), 'polosa': 'ne_provereno', 'bez_korrekcii': True},
+                      vyhod={'glb_cvet': out}, vremya_s=r.vremya_s).proverit()
+
+
+def _run(tovar, kontekst):
     """Шаг «cvet» по договору `kontrakt.py`: вход — `glb_forma` и `rgba` от предыдущих шагов (нет файла → ne_provereno), выход — `glb_cvet` (Б), числа мерки — в паспорт.
     ne_provereno файлов не отдаёт (договор): Б при этом лежит рядом как `cvet-neproverennyj.glb` для глаза, но дальше по конвейеру не идёт.
     Доп. вход из `kontekst.dop`: `chasti` {номер: {mesh, faces, names}}, `views` {номер: [(фото, yaw, el)]}, `rx` {номер: градусы},

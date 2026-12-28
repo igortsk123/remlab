@@ -158,10 +158,12 @@ def odin(r, out, cfg, kt, imya_grafa, vk, run_shaga, K, shagi=('forma',)):
 
 
 def gotov(rj, s_vh, versiya=None):
-    """Есть целый rezultat.json того же входа. Недописанный/битый (машину остановили на записи) — не готов: считаем заново."""
+    """Есть целый rezultat.json того же входа. Недописанный/битый (машину остановили на записи) — не готов: считаем заново.
+    Запись без версии (до 27.12) годится к версии графа, но не к версии с ключами запуска («2+ключ=…», `--dop`)."""
     try:
         z = json.load(open(rj, encoding='utf-8'))
-        return z.get('sha_vhoda') == s_vh and (versiya is None or z.get('versiya_shaga', versiya) == versiya)   # запись до 27.12 без версии — как была
+        bez = None if versiya and '+' in versiya else versiya
+        return z.get('sha_vhoda') == s_vh and (versiya is None or z.get('versiya_shaga', bez) == versiya)
     except (OSError, ValueError, AttributeError):
         return False
 
@@ -180,6 +182,35 @@ def odin_boevoj(r, out, cfg, kt, imya_grafa, vk, shagi=('forma',)):
     sys.path[:0] = [KOREN, os.path.join(KOREN, 'tools', 'ops')]
     from tools.scout.konveyer import kontrakt as K
     return odin(r, out, cfg, kt, imya_grafa, vk, None, K, shagi=shagi)
+
+
+def razobrat_dop(pary):
+    """`--dop ключ=значение` → {ключ: значение}; значение — JSON (true, 35, [..]), иначе строка."""
+    out = {}
+    for p in pary or ():
+        k, est, v = str(p).partition('=')
+        if not est or not k.strip():
+            raise ValueError(f'--dop {p!r}: нужно ключ=значение')
+        try:
+            out[k.strip()] = json.loads(v)
+        except ValueError:
+            out[k.strip()] = v
+    return out
+
+
+def s_dop(cfg, dop):
+    """dop запуска поверх dop графа. Шаг, чьё имя — начало ключа (cvet_ne_provereno_dalshe → cvet), получает версию «<версия>+ключ=значение»:
+    его прежняя запись не годится — шаг заново; остальные шаги — как были (их записи годятся)."""
+    if not dop:
+        return cfg
+    import copy
+    cfg = copy.deepcopy(cfg)
+    cfg['dop'] = {**(cfg.get('dop') or {}), **dop}
+    for imya, sh in cfg['shagi'].items():
+        svoi = sorted(f'{k}={json.dumps(v, ensure_ascii=False)}' for k, v in dop.items() if k.startswith(imya + '_'))
+        if svoi:
+            sh['versiya'] = '+'.join([str(sh.get('versiya') or '0')] + svoi)
+    return cfg
 
 
 def predel_potokov(gb_shaga, yader=None, svobodno=svobodno_gb):
@@ -245,6 +276,7 @@ def main(argv=None):
     a.add_argument('--min-svobodno', type=float, default=MIN_SVOBODNO_GB)
     a.add_argument('--potoki', type=int, default=1)
     a.add_argument('--shagi', default='forma', help='шаги графа по порядку, через запятую: forma | forma,cvet,upak')
+    a.add_argument('--dop', action='append', default=[], help='ключ=значение поверх dop графа (напр. cvet_ne_provereno_dalshe=true); шаг с тем же началом имени — заново')
     x = a.parse_args(argv)
     if (pr := zapret_mashiny()):
         print('ОТКАЗ:', pr, file=sys.stderr)
@@ -255,7 +287,11 @@ def main(argv=None):
         print('ОТКАЗ:', e, file=sys.stderr)
         return 3
     with zf:
-        cfg = graf(x.graf)
+        try:
+            cfg = s_dop(graf(x.graf), razobrat_dop(x.dop))
+        except ValueError as e:
+            print('ОТКАЗ:', e, file=sys.stderr)
+            return 2
         shagi = tuple(s for s in SHAGI_PO_PORYADKU if s in x.shagi.split(','))
         if shagi != SHAGI_PO_PORYADKU[:len(shagi)] or not shagi or set(x.shagi.split(',')) - set(shagi):       # подряд с forma, без пропуска
             print(f'ОТКАЗ: шаги {x.shagi!r} — только по порядку графа, с forma: {",".join(SHAGI_PO_PORYADKU)}', file=sys.stderr)
