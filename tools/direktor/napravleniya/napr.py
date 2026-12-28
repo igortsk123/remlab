@@ -9,18 +9,23 @@
                                    машине менеджера; окна нет — менеджер поднимается (промпт menedzher-N.txt + это сообщение).
   napr-prijom   N [--queue]        принимает сообщение со стандартного ввода НА машине менеджера (зовёт napr-otpravit по ssh).
   napr-otvet    N файл             менеджер → владелец, с меткой направления первой строкой (через napr-bot-send на router).
+  napr-nanyat [--proba] N машина имя бриф.md   ведущий направления N нанимает рабочего (Z180-n2): квота ≤ 2 живых на направление, на машине —
+                                   память ≥ 1 ГБ, окно 5 ч < 80 %, неделя < 97 %; окно rab-<имя> в сессии рабочих (pakardev — rabochie, иначе work);
+                                   след — nanyatye.tsv (состояние, вне git), строка в hod. Первая строка брифа: «[рабочий <имя> <машина>] Zn · …».
   python3 napr.py spisok           реестр.
 
 Путь: router(common) → pakardev → algor (router→algor напрямую нет, проверено 27.12); на router только common@192.168.0.195.
 Журнал переписки — N-perepiska.jsonl рядом с кодом (время, кто, куда, №, message_id, длина, sha1; текста и токена нет) — для
 квитанций AD2. Окружение для проб: NAPR_SELF, NAPR_SSH, NAPR_TMUX, NAPR_CLAUDE, NAPR_REESTR (sessii.tsv: N · машина · окно — в git), NAPR_STATE_DIR (состояние и поколение — вне git,
 по умолчанию ~/.local/state/remlab/napravleniya; метки — только napr_kartochka.METKI), NAPR_ZHURNAL, NAPR_VHOD, NAPR_PROMPT_DIR,
-NAPR_MEMINFO, NAPR_PROEKT, NAPR_PRIJOM_PUT, NAPR_BOT_PUT, NAPR_OTVET_KOM, NAPR_WAIT_BUSY, NAPR_PAUSE.
+NAPR_MEMINFO, NAPR_PROEKT, NAPR_PRIJOM_PUT, NAPR_BOT_PUT, NAPR_OTVET_KOM, NAPR_WAIT_BUSY, NAPR_PAUSE,
+найм: NAPR_NANYAT_PUT, NAPR_KVOTA, NAPR_LIMIT_CMD, NAPR_RAB_SESSIYA, NAPR_HOD, NAPR_MEM_MIN_MB.
 Коды napr-otpravit/napr-prijom: 0 доставлено; 2 неверный вызов/нет направления; 10 нет промпта менеджера; 11 менеджер занят;
 12 вставка не отправлена; 13 в окне диалог; 14 нет памяти для подъёма; 15 менеджер не поднялся; 20 нет связи с машиной."""
 import hashlib
 import json
 import os
+import re
 import shlex
 import socket
 import subprocess
@@ -29,7 +34,7 @@ import time
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MASHINY = {'pakardev': 'pakar@192.168.0.44', 'algor': 'algor@192.168.0.33', 'router': 'common@192.168.0.195'}
+MASHINY = {'pakardev': 'pakar@192.168.0.44', 'algor': 'algor@192.168.0.33', 'router': 'common@192.168.0.195', 'common': 'common@192.168.0.45'}   # common — Z180-n2 (ведущие 1/3/5/7); с router — только через pakardev (прямого ssh нет)
 PROEKT = '/home/pakar/igor/remlab'
 PRIJOM_PUT = PROEKT + '/tools/direktor/napravleniya/napr-prijom'
 BOT_PUT = '"$HOME/.local/bin/napr-bot-send"'
@@ -408,23 +413,190 @@ def cmd_otvet(args):
     t = prochitat(args[1]) if r else None
     if not r or t is None:
         return 2
-    komanda = f'python3 {okr("NAPR_BOT_PUT", BOT_PUT)} --napr {n} --metka {shlex.quote(r["metka"])}'
+    komanda = f'python3 {okr("NAPR_BOT_PUT", BOT_PUT)} --napr {n} --metka {shlex.quote(r["metka"])} --tema {n}'      # тема группы — из gruppa-temy.tsv на router; нет группы — личный чат (Z180-n2 К1)
     rc, out, err = zapusk('router', komanda, t, taimaut=90)
-    ids, fmt = [], None
+    ids, fmt, adres, tema = [], None, None, None
     try:
         d = json.loads(out.strip().splitlines()[-1]) if out.strip() else {}
         ids, fmt = d.get('message_ids') or [], d.get('format')
+        adres, tema = d.get('adres'), d.get('tema')
     except ValueError:
         pass
-    zhurnal_bezopasno(n, {'kto': f'menedzher-{n}', 'kuda': 'vladelec', 'message_ids': ids, 'format': fmt, 'dlina': len(t), 'sha1': sha1(t),
+    zhurnal_bezopasno(n, {'kto': f'menedzher-{n}', 'kuda': 'vladelec', 'message_ids': ids, 'format': fmt, 'adres': adres, 'tema': tema, 'dlina': len(t), 'sha1': sha1(t),
                           'itog': 'dostavleno' if rc == 0 else f'oshibka-{rc}'})
     if rc == 0:
-        print(f'отправлено владельцу ({r["metka"]}): сообщения {", ".join(str(i) for i in ids)}' + (' — без разметки' if fmt == 'text' else ''))
+        print(f'отправлено владельцу ({r["metka"]}): сообщения {", ".join(str(i) for i in ids)}' + (f' в тему группы {tema}' if adres == 'gruppa' else ' в личный чат') +
+              (' — без разметки' if fmt == 'text' else ''))
         return 0
     print(f'НЕ отправлено владельцу ({r["metka"]}), код {rc}', file=sys.stderr)
     if err.strip():
         print(err.strip()[-400:], file=sys.stderr)
     return rc
+
+
+# ───────────────────────────── ведущий нанимает рабочего (Z180-n2, К3; слово владельца TG 7617) ─────────────────────────────
+NANYAT_PUT = PROEKT + '/tools/direktor/napravleniya/napr-nanyat'
+HOD_PUT = '~/remlab-logs/T-20261225-proverka/hod.txt'
+RAB_SESSII = {'pakardev': 'rabochie'}              # tmux-сессия рабочих; на остальных машинах — work (как окна ведущих)
+KVOTA = 2                                          # живых нанятых рабочих на одно направление (директор 28.12)
+OKNO_MAKS, NEDELYA_MAKS, MIN_MB = 80, 97, 1024     # окно 5 ч < 80 %, неделя < 97 %, свободно ≥ 1 ГБ — правила распределения нагрузки владельца
+RX_IMYA = re.compile(r'^[a-z][a-z0-9-]{1,19}$')
+RX_PERVAYA = re.compile(r'^\[рабочий (\S+) (\S+)\] (Z\d+) · \S')
+KODY_NANYAT = {2: 'неверный вызов', 14: 'не хватает памяти на машине', 15: 'рабочий не поднялся', 20: 'нет связи с машиной',
+               30: 'квота: у направления уже столько живых рабочих, сколько разрешено', 31: 'бриф не по формату (первая строка «[рабочий <имя> <машина>] Zn · …»)',
+               32: 'машина неизвестна', 33: 'окно 5 часов на машине ≥ 80 %', 34: 'неделя на машине ≥ 97 %', 35: 'лимит машины не прочитан',
+               36: 'окно с таким именем уже есть'}
+
+
+def nanyatye_put():
+    return os.path.join(os.path.dirname(sostoyanie_put()), 'nanyatye.tsv')
+
+
+def nanyatye_chitat():
+    """Нанятые рабочие (постоянный след, вне git): [dict(vremya, n, imya, mashina, okno, z)]. Нет файла — пусто."""
+    out = []
+    try:
+        for ln in open(nanyatye_put(), encoding='utf-8'):
+            p = ln.rstrip('\n').split('\t')
+            if len(p) >= 6 and p[1].isdigit():
+                out.append(dict(zip(('vremya', 'n', 'imya', 'mashina', 'okno', 'z'), p)))
+    except OSError:
+        pass
+    return out
+
+
+def okna_mashiny(mashina):
+    """Имена всех окон tmux на машине → (множество, ssh_ok). Нет связи — (пусто, False)."""
+    rc, out, _ = zapusk(mashina, 'tmux list-windows -a -F "#{window_name}" 2>/dev/null; true', taimaut=45)
+    return set(out.split()) if rc == 0 else set(), rc == 0
+
+
+def london_chm():
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo('Europe/London')).strftime('%H:%M')
+    except Exception:  # noqa: BLE001 — нет таблицы часовых поясов: UTC (зимой совпадает с Лондоном)
+        return datetime.now(timezone.utc).strftime('%H:%M')
+
+
+def limity_mashiny():
+    """На ЭТОЙ машине: limit-tekst → (окно 5 ч %, неделя %); не прочитано — None на месте числа."""
+    p = subprocess.run(['bash', '-c', okr('NAPR_LIMIT_CMD', '~/.local/bin/limit-tekst 2>/dev/null')], capture_output=True, text=True)
+    t = p.stdout
+    a, b = re.search(r'5 часов\D{1,6}(\d+)\s*%', t), re.search(r'неделя\D{1,6}(\d+)\s*%', t)
+    return (int(a[1]) if a else None), (int(b[1]) if b else None)
+
+
+def nanyat_na_mashine(n, imya, proba):
+    """Выполняется НА машине рабочего: бриф — со стандартного ввода. Проверки → окно `rab-<имя>` в сессии рабочих. → код."""
+    brif = sys.stdin.read().strip()
+    sessiya = okr('NAPR_RAB_SESSIYA') or RAB_SESSII.get(kto_ya(), SESSIYA)
+    nazv = f'rab-{imya}'
+    if not brif or not RX_PERVAYA.match(brif.splitlines()[0]) or not RX_IMYA.match(imya):
+        print('бриф не по формату', file=sys.stderr)
+        return 31
+    rc, out = tmux('list-windows', '-a', '-F', '#{window_name}')
+    if nazv in out.split():
+        print(f'окно {nazv} уже есть', file=sys.stderr)
+        return 36
+    svobodno, nuzhno = svobodno_mb(), int(okr('NAPR_MEM_MIN_MB', str(MIN_MB)))
+    if svobodno < nuzhno:
+        print(f'свободно {svobodno} МБ < {nuzhno} МБ — рабочего не поднимаю', file=sys.stderr)
+        return 14
+    okno5, nedelya = limity_mashiny()
+    if okno5 is None or nedelya is None:
+        print('лимит машины не прочитан (limit-tekst)', file=sys.stderr)
+        return 35
+    if okno5 >= OKNO_MAKS:
+        print(f'окно 5 часов {okno5} % ≥ {OKNO_MAKS} %', file=sys.stderr)
+        return 33
+    if nedelya >= NEDELYA_MAKS:
+        print(f'неделя {nedelya} % ≥ {NEDELYA_MAKS} %', file=sys.stderr)
+        return 34
+    if proba:
+        print(f'NAPR-ITOG proba ok память {svobodno} МБ окно5ч {okno5} % неделя {nedelya} %')
+        return 0
+    start = sohranit_vhod(n, brif, f'-rab-{imya}-start')
+    claude = shlex.join(shlex.split(okr('NAPR_CLAUDE', 'claude')) + ['--model', MODEL, '--effort', 'high', '--permission-mode', 'auto', '-n', imya])
+    shell = f'cd {shlex.quote(okr("NAPR_PROEKT", PROEKT))} || exit 1; exec env REMLAB_ROLE=рабочий {claude} "$(cat {shlex.quote(start)})"'
+    cmd = ['bash', '-c', shell]
+    if tmux('has-session', '-t', sessiya)[0] == 0:
+        rc, _ = tmux('new-window', '-d', '-t', sessiya + ':', '-n', nazv, *cmd)
+    else:
+        rc, _ = tmux('new-session', '-d', '-s', sessiya, '-n', nazv, '-x', '200', '-y', '50', *cmd)
+    if rc != 0:
+        return 15
+    for _ in range(20):
+        pauza(1)
+        if nazv in tmux('list-windows', '-a', '-F', '#{window_name}')[1].split():
+            tmux('set-window-option', '-t', f'{sessiya}:{nazv}', 'automatic-rename', 'off')
+            print(f'NAPR-ITOG nanyat {sessiya}:{nazv}')
+            return 0
+    return 15
+
+
+def cmd_nanyat(args):
+    """napr-nanyat [--proba] N машина имя бриф.md — ведущий направления N нанимает рабочего (проверки кодом, потом окно на машине)."""
+    proba = '--proba' in args
+    na_mashine = '--na-mashine' in args
+    args = [a for a in args if a not in ('--proba', '--na-mashine')]
+    if na_mashine:
+        if len(args) != 2 or not args[0].isdigit():
+            return 2
+        return nanyat_na_mashine(args[0], args[1], proba)
+    if len(args) != 4 or not args[0].isdigit():
+        print('использование: napr-nanyat [--proba] N машина имя бриф.md', file=sys.stderr)
+        return 2
+    n, mashina, imya, put = args
+    r = metka_ili_oshibka(n)
+    brif = prochitat(put) if r else None
+    if not r or brif is None:
+        return 2
+
+    def otkaz(rc, dop=''):
+        print(f'НЕ нанят ({r["metka"]}): {KODY_NANYAT.get(rc, "код " + str(rc))}' + (f' — {dop}' if dop else ''), file=sys.stderr)
+        zhurnal_bezopasno(n, {'kto': f'menedzher-{n}', 'kuda': 'nanyat', 'imya': imya, 'mashina': mashina, 'itog': f'oshibka-{rc}'})
+        return rc
+
+    if mashina not in MASHINY:
+        return otkaz(32, f'есть: {", ".join(MASHINY)}')
+    m = RX_PERVAYA.match(brif.splitlines()[0]) if RX_IMYA.match(imya) else None
+    if not m or m[1] != imya or m[2] != mashina:
+        return otkaz(31, f'ждали «[рабочий {imya} {mashina}] Zn · …»')
+    z = m[3]
+    kvota = int(okr('NAPR_KVOTA', str(KVOTA)))
+    zhivye, bez_svyazi = [], False
+    po_mashinam = {}
+    for row in (x for x in nanyatye_chitat() if x['n'] == n):
+        if row['mashina'] not in po_mashinam:
+            po_mashinam[row['mashina']] = okna_mashiny(row['mashina'])
+        okna, ok = po_mashinam[row['mashina']]
+        if row['okno'] in okna or not ok:
+            zhivye.append(row['imya'])
+            bez_svyazi = bez_svyazi or not ok
+    if len(zhivye) >= kvota:
+        return otkaz(30, f'живых {len(zhivye)} из {kvota}: {", ".join(zhivye)}' + (' (связи с машиной нет — считаю живыми)' if bez_svyazi else ''))
+    komanda = f'python3 {shlex.quote(okr("NAPR_NANYAT_PUT", NANYAT_PUT))} --na-mashine' + (' --proba' if proba else '') + f' {n} {shlex.quote(imya)}'
+    rc, out, err = zapusk(mashina, komanda, brif, taimaut=180)
+    if rc != 0:
+        if err.strip():
+            print(err.strip()[-300:], file=sys.stderr)
+        return otkaz(rc)
+    if proba:
+        print(f'проверки пройдены, рабочий не нанят (--proba): {out.strip().splitlines()[-1] if out.strip() else ""}')
+        return 0
+    okno = f'rab-{imya}'
+    try:
+        os.makedirs(os.path.dirname(nanyatye_put()), exist_ok=True)
+        with open(nanyatye_put(), 'a', encoding='utf-8') as f:
+            f.write('\t'.join([seychas(), n, imya, mashina, okno, z]) + '\n')
+    except OSError as e:
+        print(f'внимание: след найма не записан ({e.strerror})', file=sys.stderr)
+    stroka = f'[{london_chm()}] direktor-napr{n} НАНЯТ рабочий {imya} ({mashina}, окно {okno}) на {z}: ведущий {r["metka"]}; у направления живых {len(zhivye) + 1} из {kvota}'
+    zapusk('pakardev', f'printf "%s\\n" {shlex.quote(stroka)} >> {okr("NAPR_HOD", HOD_PUT)}', taimaut=60)
+    zhurnal_bezopasno(n, {'kto': f'menedzher-{n}', 'kuda': 'nanyat', 'imya': imya, 'mashina': mashina, 'z': z, 'itog': 'nanyat', 'zhivyh': len(zhivye) + 1})
+    print(f'нанят: {imya} на {mashina} ({okno}), {z}; у направления живых {len(zhivye) + 1} из {kvota}')
+    return 0
 
 
 def cmd_spisok(_args):
@@ -435,9 +607,9 @@ def cmd_spisok(_args):
 
 def main(rol, argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    f = {'otpravit': cmd_otpravit, 'prijom': cmd_prijom, 'otvet': cmd_otvet, 'spisok': cmd_spisok}.get(rol)
+    f = {'otpravit': cmd_otpravit, 'prijom': cmd_prijom, 'otvet': cmd_otvet, 'nanyat': cmd_nanyat, 'spisok': cmd_spisok}.get(rol)
     if not f:
-        print('роли: otpravit | prijom | otvet | spisok', file=sys.stderr)
+        print('роли: otpravit | prijom | otvet | nanyat | spisok', file=sys.stderr)
         return 2
     return f(argv)
 

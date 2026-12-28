@@ -204,8 +204,8 @@ def check_shapka(mod):
     bad = []
     if 'взят встроенный' not in f['2.md'] or 'взят встроенный' not in f['obshchij.md']:
         bad.append('сломанная шапка: нет предупреждения в карточке/у общего директора')
-    if sorted(x for x in f if x.endswith('.md')) != ['1.md', '2.md', '3.md', '4.md', '5.md', '6.md', 'obshchij.md']:
-        bad.append('с встроенным списком собраны не все шесть карточек и obshchij.md')
+    if sorted(x for x in f if x.endswith('.md')) != ['1.md', '2.md', '3.md', '4.md', '5.md', '6.md', '7.md', 'obshchij.md']:
+        bad.append('с встроенным списком собраны не все семь карточек и obshchij.md')
     return bad
 
 
@@ -238,8 +238,8 @@ def check_prompty():
     import napr_prompty as pr
     bad = []
     gotovye = pr.vse()
-    if sorted(gotovye) != [f'menedzher-{n}.txt' for n in range(1, 7)]:
-        bad.append('промптов не шесть')
+    if sorted(gotovye) != [f'menedzher-{n}.txt' for n in range(1, 8)]:
+        bad.append('промптов не семь')
     for imya, t in gotovye.items():
         n = imya.split('-')[1].split('.')[0]
         for marker in pr.MARKERY:
@@ -249,10 +249,10 @@ def check_prompty():
             bad.append(f'{imya}: нет путей карточки/памяти направления {n}')
         if len(t.splitlines()) > 60:
             bad.append(f'{imya}: длиннее 60 строк')
-        for obyazat in ('пушить в main', 'ЗАЯВКА', 'ДОПИСЫВАТЬ', 'через общий распределитель'):
+        for obyazat in ('пушить в main', 'ЗАЯВКА', 'ДОПИСЫВАТЬ', 'napr-nanyat'):
             if obyazat.lower() not in t.lower():
                 bad.append(f'{imya}: нет «{obyazat}»')
-    if '🎨 Покраска:' not in gotovye['menedzher-2.txt'] or '☁️ Azure:' not in gotovye['menedzher-6.txt']:
+    if f'{pr.nk.METKI[2]}:' not in gotovye['menedzher-2.txt'] or f'{pr.nk.METKI[7]}:' not in gotovye['menedzher-7.txt']:
         bad.append('метки направлений в промптах не те')
     for imya, t in gotovye.items():
         try:

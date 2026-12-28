@@ -1,9 +1,11 @@
-# Реестр сессий менеджеров направлений (Z166 этап 4) — ТОЛЬКО постоянное. Поля через табуляцию: N · машина (algor|router|pakardev|…) · tmux-окно (сессия work).
+# Реестр сессий менеджеров направлений (Z166 этап 4; 7 строк — Z180-n2, план ведущих 28.12) — ТОЛЬКО постоянное. Поля через табуляцию: N · машина (common|algor|router|pakardev) · tmux-окно (сессия work).
 # Метка направления — не здесь, а в napr_kartochka.METKI (один источник). Состояние и поколение меняются при доставке и лежат вне git:
 # ~/.local/state/remlab/napravleniya/sostoyanie.tsv (NAPR_STATE_DIR). Машину менеджера даёт распределитель — меняется только эта строка.
-1	algor	menedzher-1
+# Размещение (директор 28.12): common — 1, 3, 5, 7 (неделя почти пустая); algor — 2, 4, 6. Живых окон одновременно не больше трёх: остальные поднимаются первым сообщением из темы.
+1	common	menedzher-1
 2	algor	menedzher-2
-3	algor	menedzher-3
+3	common	menedzher-3
 4	algor	menedzher-4
-5	algor	menedzher-5
+5	common	menedzher-5
 6	algor	menedzher-6
+7	common	menedzher-7

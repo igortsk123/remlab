@@ -4,12 +4,17 @@
 Работает ТОЛЬКО на router под пользователем common (там токен: ~/.claude/channels/tg-remlab/.env). Файл самодостаточный
 (только стандартная библиотека): кладётся на router отдельно, ничего больше с репозитория ему не нужно.
 
-    napr-bot-send --napr N --metka "🎨 Покраска"      (текст ответа — со стандартного ввода)
+    napr-bot-send --napr N --metka "🎨 Покраска" [--tema N]   (текст ответа — со стандартного ввода)
+
+--tema N (Z180-n2, К1): ответ — в ТЕМУ N группы владельца. Адрес группы и номера тем — из gruppa-temy.tsv (NAPR_GRUPPA_TEMY, по умолчанию
+~/.local/state/remlab/gruppa-temy.tsv; те же строки, что читает AD2: «# rezhim gruppa», «# chat_id …», таблица «N<TAB>message_thread_id<TAB>имя»).
+Режим не «gruppa» или chat_id нет (файла нет) — прежнее поведение: личный чат владельца из access.json, без темы (в ответе "adres": "lichka").
+Режим «gruppa», а темы N в таблице нет — код 2 (в General молча не шлём).
 
 Что делает: первой строкой — метка направления жирным, дальше текст; разметка markdownv2 (экранирование делает код: `код` и
 *жирный* на одной строке сохраняются, остальное экранируется); Telegram не принял разметку (400 «can't parse») — ТОТ ЖЕ текст
 без разметки; длиннее ~3800 знаков — режет по абзацам (метка в каждой части, «(i/n)»). На выходе одна строка JSON:
-{"ok": true, "message_ids": [..], "format": "markdownv2"|"text", "chat": "<id>"} — номера сообщений для журнала.
+{"ok": true, "message_ids": [..], "format": "markdownv2"|"text", "chat": "<id>", "adres": "gruppa"|"lichka", "tema": <thread|null>} — для журнала.
 
 Токен: читается внутрь переменной процесса и НИГДЕ не печатается и не пишется (запрос — urllib внутри процесса, не внешней программой: в списке
 процессов его нет; любой текст ошибки перед выводом очищается от токена). Окружение (для проб): NAPR_KANAL — папка с .env и
@@ -137,6 +142,28 @@ def chitat_chat(kanal):
         return None
 
 
+def chitat_gruppu(put=None):
+    """gruppa-temy.tsv → dict(rezhim, chat_id, temy={N: thread}). Нет файла — режим lichka (прежнее поведение). Свой разбор: файл самодостаточный."""
+    put = os.path.expanduser(put or os.environ.get('NAPR_GRUPPA_TEMY') or '~/.local/state/remlab/gruppa-temy.tsv')
+    r = {'rezhim': 'lichka', 'chat_id': None, 'temy': {}}
+    try:
+        tekst = open(put, encoding='utf-8').read()
+    except OSError:
+        return r
+    for st in tekst.splitlines():
+        if st.startswith('#'):
+            k, _, v = st[1:].strip().partition('\t')
+            if k.strip() in ('rezhim', 'chat_id') and v.strip():
+                r[k.strip()] = v.strip()
+            continue
+        ch = st.split('\t')
+        if len(ch) >= 2 and ch[0].strip().isdigit() and ch[1].strip().isdigit():
+            r['temy'][int(ch[0])] = int(ch[1])
+    if r['rezhim'] not in ('gruppa', 'lichka'):
+        r['rezhim'] = 'lichka'
+    return r
+
+
 def vyzov(baza, token, metod, dannye):
     """→ (код_http, словарь_ответа). Сетевые сбои — (0, {'description': …}); токен в тексте не остаётся."""
     req = urllib.request.Request(f'{baza}/bot{token}/{metod}', data=json.dumps(dannye).encode('utf-8'),
@@ -156,7 +183,7 @@ def vyzov(baza, token, metod, dannye):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    napr = metka = None
+    napr = metka = tema = None
     i = 0
     while i < len(argv):
         if argv[i] == '--napr' and i + 1 < len(argv):
@@ -165,8 +192,11 @@ def main(argv=None):
         elif argv[i] == '--metka' and i + 1 < len(argv):
             metka = argv[i + 1]
             i += 2
+        elif argv[i] == '--tema' and i + 1 < len(argv) and argv[i + 1].isdigit():
+            tema = int(argv[i + 1])
+            i += 2
         else:
-            print('использование: napr-bot-send --napr N --metka "🎨 Покраска" < текст', file=sys.stderr)
+            print('использование: napr-bot-send --napr N --metka "🎨 Покраска" [--tema N] < текст', file=sys.stderr)
             return 2
     if not metka or not napr:
         print('нужны --napr и --metka', file=sys.stderr)
@@ -186,22 +216,32 @@ def main(argv=None):
     def chisto(s):
         return str(s).replace(token, '***')
 
+    adres, potok = 'lichka', None
+    if tema is not None:
+        g = chitat_gruppu()
+        if g['rezhim'] == 'gruppa' and g['chat_id']:
+            if tema not in g['temy']:
+                print(f'в группе нет темы направления {tema} (gruppa-temy.tsv) — ответ не отправлен', file=sys.stderr)
+                return 2
+            chat, potok, adres = g['chat_id'], g['temy'][tema], 'gruppa'
+    dop = {'message_thread_id': potok} if potok is not None else {}
+
     ids, fmt = [], 'markdownv2'
     for md, plain in sobrat(metka, text):
-        kod, ans = vyzov(baza, token, 'sendMessage', {'chat_id': chat, 'text': md, 'parse_mode': 'MarkdownV2'})
+        kod, ans = vyzov(baza, token, 'sendMessage', {'chat_id': chat, 'text': md, 'parse_mode': 'MarkdownV2', **dop})
         if kod == 429:
             time.sleep(min(int((ans.get('parameters') or {}).get('retry_after', 2)), 30))
-            kod, ans = vyzov(baza, token, 'sendMessage', {'chat_id': chat, 'text': md, 'parse_mode': 'MarkdownV2'})
+            kod, ans = vyzov(baza, token, 'sendMessage', {'chat_id': chat, 'text': md, 'parse_mode': 'MarkdownV2', **dop})
         if kod == 400 and 'parse' in str(ans.get('description', '')).lower():
             fmt = 'text'
-            kod, ans = vyzov(baza, token, 'sendMessage', {'chat_id': chat, 'text': plain})
+            kod, ans = vyzov(baza, token, 'sendMessage', {'chat_id': chat, 'text': plain, **dop})
         if kod != 200 or not ans.get('ok'):
             print(chisto(f'Telegram не принял: http {kod} {ans.get("description", "")}'), file=sys.stderr)
             if ids:
                 print(json.dumps({'ok': False, 'message_ids': ids, 'format': fmt}), file=sys.stdout)
             return 3
         ids.append((ans.get('result') or {}).get('message_id'))
-    print(json.dumps({'ok': True, 'message_ids': ids, 'format': fmt, 'chat': chat}))
+    print(json.dumps({'ok': True, 'message_ids': ids, 'format': fmt, 'chat': chat, 'adres': adres, 'tema': potok}))
     return 0
 
 

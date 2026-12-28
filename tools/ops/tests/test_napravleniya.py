@@ -25,6 +25,11 @@ sys.path.insert(0, KOD)
 import napr_kartochka as NK  # noqa: E402 — единственный источник меток направлений (a5)
 sys.path.remove(KOD)
 M = NK.METKI
+
+
+def ekr_md(t):
+    return "".join("\\" + c if c in "_*[]()~`>#+-=|{}.!\\" else c for c in t)
+
 import hashlib  # noqa: E402
 
 
@@ -278,10 +283,10 @@ def proverki(kod, tmp, token='tok-7f3a91c2-SEKRET-xyz'):
         # ── A. доставка менеджеру: окно живое и свободное
         s.tmux_zadat()
         rc, out, err = s.zapusk('napr-otpravit', ['2', s.fayl('Покажи вчерашнюю пятёрку.')])
-        ok(rc == 0 and '🎨 Покраска №1' in out, f'A1 доставка: rc={rc} out={out!r} err={err!r}')
+        ok(rc == 0 and f'{M[2]} №1' in out, f'A1 доставка: rc={rc} out={out!r} err={err!r}')
         t = s.tmux()
         cmds = [x[0] for x in t['log']]
-        ok(len(t.get('pasted', [])) == 1 and '[директор → 🎨 Покраска · №1]' in t['pasted'][0]['tekst'] and 'Покажи вчерашнюю пятёрку.' in t['pasted'][0]['tekst'],
+        ok(len(t.get('pasted', [])) == 1 and f'[директор → {M[2]} · №1]' in t['pasted'][0]['tekst'] and 'Покажи вчерашнюю пятёрку.' in t['pasted'][0]['tekst'],
            'A2 в окно вставлен текст с заголовком направления и №')
         ok(len(t.get('otpravleno', [])) == 1 and 'napr-otvet' in t['otpravleno'][0]['tekst'], 'A3 Enter отправил вставку; в тексте — как ответить')
         iu = next((i for i, x in enumerate(t['log']) if x[0] == 'send-keys' and 'C-u' in x), 999)
@@ -365,7 +370,7 @@ def proverki(kod, tmp, token='tok-7f3a91c2-SEKRET-xyz'):
         ok(rc == 0 and len(z) == 1, f'E1 ответ: rc={rc} err={err!r} запросов={len(z)}')
         b = z[0]['body'] if z else {}
         ok(b.get('chat_id') == '4242' and b.get('parse_mode') == 'MarkdownV2', f'E2 владелец и markdownv2: {b.get("chat_id")} {b.get("parse_mode")}')
-        ok(b.get('text', '').split('\n')[0] == '*🎨 Покраска*', f'E3 метка направления первой строкой: {b.get("text", "")[:40]!r}')
+        ok(b.get('text', '').split('\n')[0] == '*' + ekr_md(M[2]) + '*', f'E3 метка направления первой строкой: {b.get("text", "")[:40]!r}')
         ok('Готово: покраска *пятёрки* — `ok`\\. Дальше' in b.get('text', '') and '\\-' in b.get('text', ''), f'E4 экранирование: {b.get("text", "")!r}')
         hs = [h['host'] for h in s.ssh_stroki()[-2:]]
         ok(hs[0] == 'pakar@192.168.0.44' and 'common@192.168.0.195' in s.ssh_stroki()[-2]['cmd'], f'E5 путь algor→pakardev→router под common: {hs}')
@@ -384,7 +389,7 @@ def proverki(kod, tmp, token='tok-7f3a91c2-SEKRET-xyz'):
         rc, out, err = s.zapusk('napr-otvet', ['2', s.fayl(dlinno)], NAPR_SELF='algor')
         z = Api.zaprosy
         ok(rc == 0 and len(z) >= 3 and all(len(x['body']['text']) <= 4096 for x in z), f'E12 длинный текст режется (<=4096): n={len(z)}')
-        ok(all(x['body']['text'].startswith(f'*🎨 Покраска \\({i}/{len(z)}\\)*') for i, x in enumerate(z, 1)), 'E13 метка и (i/n) в каждой части')
+        ok(all(x['body']['text'].startswith(f'*{ekr_md(M[2])} \\({i}/{len(z)}\\)*') for i, x in enumerate(z, 1)), 'E13 метка и (i/n) в каждой части')
         ok(len(s.zhurnal_stroki(2)[-1]['message_ids']) == len(z), 'E14 в журнале все message_id частей')
 
         # ── F. токен: не утекает; ошибки Telegram очищаются
@@ -458,7 +463,7 @@ def proverki(kod, tmp, token='tok-7f3a91c2-SEKRET-xyz'):
 
 MUTANTY = [
     ('napr-bot-send', "return str(s).replace(token, '***')", "return str(s)", 'токен в тексте ошибки'),
-    ('napr-bot-send', "{'chat_id': chat, 'text': md, 'parse_mode': 'MarkdownV2'})\n        if kod == 429", "{'chat_id': chat, 'text': md})\n        if kod == 429", 'без markdownv2'),
+    ('napr-bot-send', "{'chat_id': chat, 'text': md, 'parse_mode': 'MarkdownV2', **dop})\n        if kod == 429", "{'chat_id': chat, 'text': md, **dop})\n        if kod == 429", 'без markdownv2'),
     ('napr-bot-send', "if kod == 400 and 'parse' in", "if kod == 999 and 'parse' in", 'нет запасного text'),
     ('napr-bot-send', "SPEC = r'_*[]()~`>#+-=|{}.!\\\\'", "SPEC = r'_*[]()~`>#+-=|{}!\\\\'", 'точка не экранируется'),
     ('napr-bot-send', 'PREDEL = 3800', 'PREDEL = 90000', 'нет нарезки'),

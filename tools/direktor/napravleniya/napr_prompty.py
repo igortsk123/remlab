@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Стартовые промпты менеджеров: menedzher-shablon.txt + номер, название и метка направления → menedzher-<N>.txt (Z166 этап 3).
-    napr_prompty.py            — записать menedzher-1…6.txt рядом с шаблоном
+    napr_prompty.py            — записать menedzher-1…7.txt рядом с шаблоном
     napr_prompty.py --proverit — проверить, что файлы в репо = то, что даёт шаблон (код возврата 1 — разошлись)
 Название — из napr_kartochka.VSTROENNYJ_SPISOK (тот же список, что в карточках), метка — napr_kartochka.METKI."""
 import os
