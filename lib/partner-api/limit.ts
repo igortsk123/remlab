@@ -166,8 +166,8 @@ export async function daySpent(tx: Exec, partnerId: string, now: Date): Promise<
  *  («ТРЕВОГА …»). Зовёт приём сразу после резерва, в той же транзакции; `usedToday` — принято сегодня вместе с этим заданием. Вернуло true — строку записали сейчас. */
 export async function bigDaySignal(tx: Exec, partnerId: string, usedToday: number, dayStart: Date, threshold: number = UNUSUAL_PER_DAY): Promise<boolean> {
   if (usedToday <= threshold) return false;
-  const r = await q<{ id: string }>(tx, sql`insert into admin_audit_log (action, partner_id, detail)
-    select 'partner.big_day', ${partnerId}, jsonb_build_object('usedToday', ${usedToday}::int, 'threshold', ${threshold}::int)
+  const r = await q<{ id: string }>(tx, sql`insert into admin_audit_log (action, partner_id, detail, actor)
+    select 'partner.big_day', ${partnerId}, jsonb_build_object('usedToday', ${usedToday}::int, 'threshold', ${threshold}::int), 'система'
     where not exists (select 1 from admin_audit_log a where a.action = 'partner.big_day' and a.partner_id = ${partnerId} and a.at >= ${dayStart.toISOString()})
     returning id::text`);
   if (r.length > 0) console.warn(`[partner-api] ТРЕВОГА: партнёр ${partnerId} за сутки (по Москве) принял ${usedToday} планировок, порог ${threshold}; приём не ограничен, это только сигнал`);

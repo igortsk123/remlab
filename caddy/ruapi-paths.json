@@ -80,6 +80,9 @@
   "app/api/admin/uploads/[id]/link": {
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
+  "app/api/admin/uploads/[id]/test": {
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
   "app/api/admin/uploads/export": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
