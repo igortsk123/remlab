@@ -319,8 +319,51 @@ def test_mutant_prompta_krasnyj():
         assert napr_prompty is nastoyashchij
 
 
+def proverit_celi(t, n):
+    """Z180-n12: промпт ведущего — цели читаются ПЕРВЫМ и при каждом старте/после сжатия; слово «цели» и «цели: …» в теме; правит только ведущий по слову владельца."""
+    bad = []
+    put = f'celi-napr{n}.md'
+    i_celi, i_kont = t.find(put), t.find(f'kontekst-napr{n}.md')
+    if i_celi < 0:
+        bad.append('нет файла целей celi-napr' + str(n) + '.md')
+    elif not 0 <= i_celi < i_kont:
+        bad.append('цели должны стоять раньше kontekst')
+    for chto in ('при КАЖДОМ старте', 'после каждого сжатия', '/T-20261228-napravleniya/celi/', 'ТОЛЬКО ты и ТОЛЬКО по слову владельца',
+                 '«цели»', '«цели: <поправка>»', 'версия K+1', f'napr-otvet {n}', 'celi-napr' + str(n) + ' vK+1', 'цели правит только владелец'):
+        if chto not in t:
+            bad.append(f'нет «{chto}»')
+    if 'kanal-otveta' in t:
+        bad.append('остался мёртвый канал kanal-otveta.txt: ведущий отвечает через napr-otvet')
+    return bad
+
+
+def test_celi_v_promptah():
+    import napr_prompty as pr
+    for imya, t in pr.vse().items():
+        n = imya.split('-')[1].split('.')[0]
+        assert not proverit_celi(t, n), imya + ': ' + '; '.join(proverit_celi(t, n))
+
+
+def test_celi_mutanty_krasnye():
+    import napr_prompty as pr
+    t = pr.vse()['menedzher-3.txt']
+    assert not proverit_celi(t, '3')
+    mutanty = [
+        ('цели убраны', t.replace('celi-napr3.md', 'drugoj.md')),
+        ('цели после контекста', t.replace('celi-napr3.md', 'XX').replace('kontekst-napr3.md', 'kontekst-napr3.md celi-napr3.md', 1)),
+        ('не при каждом старте', t.replace('при КАЖДОМ старте', 'при первом старте')),
+        ('правка не только владельцем', t.replace('ТОЛЬКО ты и ТОЛЬКО по слову владельца', 'по любому слову')),
+        ('нет разбора «цели: …»', t.replace('«цели: <поправка>»', '«цели»')),
+        ('нет строки ХОД', t.replace('celi-napr3 vK+1', 'celi')),
+        ('вернулся мёртвый канал', t + '\nКанал: kanal-otveta.txt'),
+        ('нет ответа в тему', t.replace('napr-otvet 3', 'отвечай')),
+    ]
+    zelenye = [imya for imya, tt in mutanty if not proverit_celi(tt, '3')]
+    assert not zelenye, 'мутанты остались зелёными: ' + ', '.join(zelenye)
+
+
 def main():
-    tests = [test_kartochki_zelenye, test_prompty, test_mutanty_krasnye, test_mutant_prompta_krasnyj]
+    tests = [test_kartochki_zelenye, test_prompty, test_mutanty_krasnye, test_mutant_prompta_krasnyj, test_celi_v_promptah, test_celi_mutanty_krasnye]
     kr = 0
     for t in tests:
         try:
