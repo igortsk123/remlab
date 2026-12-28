@@ -144,8 +144,8 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
           <Input
             label="Порог «запросов за 10 минут»"
             inputMode="numeric"
-            placeholder="выключен"
-            hint={`Пусто — порога нет (рабочий ключ не ограничен). Сейчас: ${info.now.rate10 === null ? "выключен" : info.now.rate10}.`}
+            placeholder={String(info.defaults.rate10 ?? "")}
+            hint={`Пусто — по умолчанию (${info.defaults.rate10 ?? "без порога"}). Сейчас: ${info.now.rate10 === null ? "порога нет" : info.now.rate10}${info.own.rate10 === null ? " (по умолчанию)" : ""}.`}
             value={f.rate10}
             onChange={set("rate10")}
           />

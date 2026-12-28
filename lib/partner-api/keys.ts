@@ -36,6 +36,12 @@ export async function apiKeyRevoked(key: string): Promise<boolean> {
   return Boolean(r);
 }
 
+/** Такой ключ есть в таблице ключей вообще (любой: рабочий, отозванный, старый ключ отчёта)? Нет — выдуманный: `partnerOf` запоминает его на `missKeySec` секунд (Z130 №5). */
+export async function apiKeyKnown(key: string): Promise<boolean> {
+  const [r] = await rows<{ n: number }>(sql`select 1 as n from partner_keys where key_hash = ${apiKeyHash(key)} limit 1`);
+  return Boolean(r);
+}
+
 /** Партнёр по ключу: ключ активен, есть право `api`, партнёр не остановлен. Иначе null (ответ — 401 без подробностей).
  *  `readStopped` (Z134, договор: готовое хранится 365 дней): ключ остановленного партнёра ещё читает готовые планировки и чертежи; принимать новые,
  *  продлевать и смотреть лимит он не может — они зовут без этого признака. */

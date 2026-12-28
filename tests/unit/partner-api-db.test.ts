@@ -864,7 +864,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await pg`delete from rate_limits where key like 'ru%'`;
     const viaRu = (k: string) => L.lim.GET(new Request("http://app/x", { headers: { host: "ruapi.rem-lab.online", "x-forwarded-for": "193.187.96.6", authorization: `Bearer ${k}` } }));
     expect((await viaRu(key)).status).toBe(200);
-    expect((await pg`select key from rate_limits where key like 'partner-api%' or key like 'ru%'`).length).toBe(0);   // рабочий ключ в счётчики не идёт (Z139)
+    expect((await pg`select key from rate_limits where key like 'partner-api%' or key like 'ru%'`).map((r) => r.key)).toEqual(["partner-api:rate10:p-ru"]);   // рабочий ключ — только свой счётчик партнёра (Z130 №5), ни адреса, ни ключа, ни корзин посетителей
     const wrong = `rl_test_${"q".repeat(43)}`;
     expect((await viaRu(wrong)).status).toBe(401);                                              // неверный ключ — считаем по ключу, не по корзине посетителей
     const hits = (await pg`select key from rate_limits where key like 'partner-api%' or key like 'ru%'`).map((r) => r.key as string);

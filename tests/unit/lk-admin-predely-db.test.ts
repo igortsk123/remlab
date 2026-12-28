@@ -75,12 +75,12 @@ describe.skipIf(!URL)("админка: пределы API партнёра (real
 
   const mk = (id: string) => pg`insert into partners (id, name, mode) values (${id}, ${N + id}, 'test')`;
 
-  it("по умолчанию: 40 одновременных, 10 ключей, порог «за 10 минут» выключен; свои значения пусты", async () => {
+  it("по умолчанию: 40 одновременных, 10 ключей, 600 запросов за 10 минут; свои значения пусты", async () => {
     await mk("prd-a");
     const r = await get("prd-a");
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({
-      ok: true, own: { concurrent: null, keys: null, rate10: null }, now: { concurrent: 40, keys: 10, rate10: null }, defaults: { concurrent: 40, keys: 10, rate10: null }, activeKeys: 0,
+      ok: true, own: { concurrent: null, keys: null, rate10: null }, now: { concurrent: 40, keys: 10, rate10: 600 }, defaults: { concurrent: 40, keys: 10, rate10: 600 }, activeKeys: 0,
     });
   });
 
@@ -107,7 +107,7 @@ describe.skipIf(!URL)("админка: пределы API партнёра (real
     expect((await post("prd-c", { concurrent: " 8 ", keys: "4", rate10: "" })).status).toBe(200);   // окно шлёт строки
     expect(await row("prd-c")).toEqual({ api_concurrent: 8, api_keys_max: 4, api_rate10: null });
     const back = await post("prd-c", { concurrent: null, keys: "", rate10: null });
-    expect(await back.json()).toMatchObject({ own: { concurrent: null, keys: null, rate10: null }, now: { concurrent: 40, keys: 10, rate10: null } });
+    expect(await back.json()).toMatchObject({ own: { concurrent: null, keys: null, rate10: null }, now: { concurrent: 40, keys: 10, rate10: 600 } });
     expect(await audit("prd-c")).toHaveLength(3);
   });
 

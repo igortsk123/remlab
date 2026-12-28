@@ -2,7 +2,7 @@
 // на российском входе (выдуманные «ключи» не плодят счётчики). Ответ всё равно 401, поэтому без этого теста ослабленная проверка вида не видна.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const seen = vi.hoisted(() => ({ lookups: [] as string[], revoked: [] as string[], rules: [] as string[][] }));
+const seen = vi.hoisted(() => ({ lookups: [] as string[], revoked: [] as string[], known: [] as string[], rules: [] as string[][] }));
 
 vi.mock("@/lib/partner-api/keys", async (orig) => {
   const real = await orig<typeof import("@/lib/partner-api/keys")>();
@@ -10,6 +10,7 @@ vi.mock("@/lib/partner-api/keys", async (orig) => {
     ...real,
     partnerByApiKey: async (key: string) => (seen.lookups.push(key), null),
     apiKeyRevoked: async (key: string) => (seen.revoked.push(key), false),       // Z130 r8: после отказа — «не отозван ли» (тоже база); неверный вид сюда не доходит
+    apiKeyKnown: async (key: string) => (seen.known.push(key), false),               // Z130 №5: выдуманный ключ (в таблице нет) — ещё один вопрос, потом запоминаем
   };
 });
 vi.mock("@/lib/ratelimit", async (orig) => {
@@ -17,7 +18,7 @@ vi.mock("@/lib/ratelimit", async (orig) => {
   return { ...real, checkLimits: async (set: { rules: { key: string }[] }) => (seen.rules.push(set.rules.map((r) => r.key)), { ok: true }) };
 });
 
-const { partnerOf } = await import("@/lib/partner-api/http");
+const { partnerOf, keyMiss } = await import("@/lib/partner-api/http");
 const { newApiKey } = await import("@/lib/partner-api/keys");
 
 const req = (auth: string, host = "ruapi.rem-lab.online") =>
@@ -28,6 +29,8 @@ describe("ключ не того вида — без запроса к базе 
     process.env.PARTNER_API = "1";
     seen.lookups.length = 0;
     seen.revoked.length = 0;
+    seen.known.length = 0;
+    keyMiss.clear();
     seen.rules.length = 0;
   });
   afterEach(() => {
@@ -40,6 +43,10 @@ describe("ключ не того вида — без запроса к базе 
     expect("res" in r && r.res.status).toBe(401);                                          // в базе его нет (подмена) — 401
     expect(seen.lookups).toEqual([key]);
     expect(seen.revoked).toEqual([key]);                                                   // не нашли — один вопрос «не отозван ли», больше базу не трогаем
+    expect(seen.known).toEqual([key]);
+    await partnerOf(req(`Bearer ${key}`));                                                 // повтор того же выдуманного ключа — в базу не ходим (Z130 №5)
+    expect(seen.lookups).toEqual([key]);
+    expect(seen.known).toEqual([key]);
     expect(seen.rules[0]!.some((k) => k.startsWith("partner-api:key:"))).toBe(true);
   });
 
@@ -59,6 +66,7 @@ describe("ключ не того вида — без запроса к базе 
     expect("res" in r && r.res.status).toBe(401);
     expect(seen.lookups).toEqual([]);
     expect(seen.revoked).toEqual([]);
+    expect(seen.known).toEqual([]);
     expect(seen.rules[0]!.length).toBeGreaterThan(0);
     expect(seen.rules[0]!.every((k) => k.startsWith("ru-agg:"))).toBe(true);
   });

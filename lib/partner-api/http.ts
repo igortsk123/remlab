@@ -2,7 +2,8 @@
 
 import { NextResponse } from "next/server";
 import { PARTNER_API_ERRORS, PARTNER_API_KEY_REVOKED_MESSAGE, type PartnerApiError } from "@/contracts/partner-api";
-import { apiKeyHash, apiKeyRevoked, bearerKey, partnerByApiKey, type ApiPartner } from "@/lib/partner-api/keys";
+import { apiKeyHash, apiKeyKnown, apiKeyRevoked, bearerKey, partnerByApiKey, type ApiPartner } from "@/lib/partner-api/keys";
+import PREDELY from "@/lib/partner-api/predely.json";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { checkLimits, PRESETS, type Rule } from "@/lib/ratelimit";
 import { isRuEntry, limitResponse, rulesFor } from "@/lib/ratelimit/http";
@@ -28,14 +29,15 @@ export function partnerRules(h: Headers, key: string | null, env = process.env):
 }
 
 /** Партнёр запроса или готовый отказ: API выключен (`switch.ts`) → 404, как будто ручки нет (без записи в лимит частоты);
- *  рабочий ключ — лимит частоты не считается (порог «за 10 минут» по партнёру — только если админ включил, `partners.api_rate10`); ключа нет/не тот/партнёр остановлен —
+ *  рабочий ключ — порог «за 10 минут» на партнёра (по умолчанию 600, `predely.json`; свой — админ, `partners.api_rate10`; Z130 №5); ключа нет/не тот/партнёр остановлен —
  *  считаем запрос в лимит частоты адреса (`partnerRules`, 600 за 10 минут: защита от перебора ключей) → 429/503, иначе 401 (без подсказки, что именно); отозванный ключ → 401 с фразой «ключ отозван»
  *  (код тот же `unauthorized`; Z130 r8: партнёр с отозванным ключом не должен искать ошибку в заголовке). */
 export async function partnerOf(req: Request, opts: { readStopped?: boolean } = {}): Promise<{ partner: ApiPartner } | { res: Response }> {
   if (!partnerApiOn()) return { res: papiFail(404, "not_found") };
   const key = bearerKey(req.headers);
-  const partner = key ? await partnerByApiKey(key, opts.readStopped === true) : null;
-  if (partner) {                                                                  // рабочий ключ: порог «за 10 минут» — только если админ его включил у партнёра
+  const unknown = key ? keyMiss.has(key) : false;                                // этого выдуманного ключа в базе нет — только что проверяли, второй раз не ходим (Z130 №5)
+  const partner = key && !unknown ? await partnerByApiKey(key, opts.readStopped === true) : null;
+  if (partner) {                                                                  // рабочий ключ: порог «за 10 минут» на партнёра (по умолчанию 600, `predely.json`; свой — админ)
     if (partner.rate10 !== null) {
       const own = await checkLimits({ paid: false, rules: [{ key: `partner-api:rate10:${partner.partnerId}`, limit: partner.rate10, windowSec: 600 }] });
       if (!own.ok) return { res: limitResponse(own) };
@@ -44,8 +46,32 @@ export async function partnerOf(req: Request, opts: { readStopped?: boolean } = 
   }
   const lim = await checkLimits({ paid: false, rules: partnerRules(req.headers, key) });   // неверный/чужой ключ или без ключа: 600 за 10 минут с адреса (защита от перебора), Z139
   if (!lim.ok) return { res: limitResponse(lim) };
-  if (key && await apiKeyRevoked(key)) {                                          // отозван — своя фраза, код тот же (Z130 r8)
+  const revoked = key && !unknown ? await apiKeyRevoked(key) : false;
+  if (key && !unknown && !revoked && !(await apiKeyKnown(key))) keyMiss.put(key);   // в таблице ключей нет вообще: запомнить (остановленный партнёр и отозванный ключ — настоящие, их не запоминаем)
+  if (revoked) {                                                                  // отозван — своя фраза, код тот же (Z130 r8)
     return { res: papiJson({ error: "unauthorized", message: PARTNER_API_KEY_REVOKED_MESSAGE }, 401, { "WWW-Authenticate": "Bearer" }) };
   }
   return { res: papiFail(401, "unauthorized", { "WWW-Authenticate": "Bearer" }) };
 }
+
+/** Память о выдуманных ключах (Z130 №5): ключа с таким отпечатком в таблице ключей нет — повтор не ходит в базу `missKeySec` секунд (перебор не грузит базу).
+ *  Только «в базе нет вообще»: отозванный ключ и ключ остановленного партнёра не запоминаются, поэтому «Возобновить» и новая фраза «ключ отозван» действуют сразу.
+ *  Хранится отпечаток sha256, не сам ключ; записей не больше `max` (при переполнении сбрасывается целиком — память не раздуть перебором). */
+export class KeyMiss {
+  private readonly m = new Map<string, number>();
+  constructor(private readonly ttlMs = PREDELY.missKeySec * 1000, private readonly max = 2000, private readonly now: () => number = Date.now) {}
+  has(key: string): boolean {
+    const k = apiKeyHash(key);
+    const until = this.m.get(k);
+    if (until === undefined) return false;
+    if (until <= this.now()) { this.m.delete(k); return false; }
+    return true;
+  }
+  put(key: string): void {
+    if (this.ttlMs <= 0) return;
+    if (this.m.size >= this.max) this.m.clear();
+    this.m.set(apiKeyHash(key), this.now() + this.ttlMs);
+  }
+  clear(): void { this.m.clear(); }
+}
+export const keyMiss = new KeyMiss();
