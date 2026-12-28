@@ -103,6 +103,47 @@ def test_upak_metka_ne_legla_idet_s_pometkoj(tmp_path, monkeypatch):
     assert open(r.vyhod['glb'], 'rb').read() == glb and r.chisla['bytes'] == len(glb) and r.chisla['qa_materialov']['status'] == 'pass', r
 
 
+def test_upak_plohaya_telefonnaya_kopiya_ne_otdaetsya(tmp_path, monkeypatch):
+    """Обязательный QA смотрит КАЖДЫЙ отдаваемый файл: основной хороший, телефонный не GLB → ne_proshla, файлов нет (a4: мутант «только glb» должен краснеть)."""
+    glb = _mini_glb_bajty()
+    t = _tovar(tmp_path, glb_cvet=b'c')
+
+    def pishet(src, dst, **kw):
+        tel = t.novyj_put('glb_tel')
+        os.makedirs(os.path.dirname(tel), exist_ok=True)
+        open(dst, 'wb').write(glb)
+        open(tel, 'wb').write(b'g' * 10)
+        return {'status': U.PROSHLA, 'prichina': '', 'chisla': {'bytes': 0}, 'vyhod': {'glb': [dst, K.sha_fayla(dst)], 'glb_tel': [tel, K.sha_fayla(tel)]}, 'popytki': [], 'detali': []}
+    monkeypatch.setattr(U, 'upakovat', pishet)
+    r = U.run(t, K.Kontekst(str(tmp_path)))
+    assert r.status == 'ne_proshla' and r.vyhod == {} and 'glb_tel' in r.prichina and 'glb_chitaetsya' in r.prichina, r
+    assert r.chisla['qa_materialov']['status'] == 'fail' and r.chisla['qa_materialov']['fajly']['glb']['status'] == 'pass', ('основной файл хороший, плох только телефонный', r.chisla)
+
+
+def _kodom_vklyuchen(monkeypatch):
+    KD = importlib.import_module('tools.scout.konveyer.kodom')
+    monkeypatch.setattr(KD, 'est', lambda tovar: True)
+    monkeypatch.setattr(KD, 'zapis', lambda tovar: {'role': 'test'})
+    return KD
+
+
+def test_upak_kodom_plohoj_glb_ne_otdaetsya(tmp_path, monkeypatch):
+    """Модель «из кода» (сжимать нечего) тоже проходит обязательный QA: файл не GLB → ne_proshla без файлов."""
+    _kodom_vklyuchen(monkeypatch)
+    r = U.run(_tovar(tmp_path, glb_cvet=b'g' * 10), K.Kontekst(str(tmp_path)))
+    assert r.status == 'ne_proshla' and r.vyhod == {} and r.prichina.startswith('qa_materialov') and 'glb_chitaetsya' in r.prichina, r
+
+
+def test_upak_kodom_horoshij_glb_qa_est_masshtab_ne_sveryaetsya(tmp_path, monkeypatch):
+    _kodom_vklyuchen(monkeypatch)
+    glb = _mini_glb_bajty()
+    r = U.run(_tovar(tmp_path, glb_cvet=glb), K.Kontekst(str(tmp_path)))
+    qa = r.chisla.get('qa_materialov') or {}
+    assert r.status == 'ne_primenyaetsya' and set(r.vyhod) == {'glb', 'glb_tel'}, r
+    assert qa.get('status') == 'pass' and qa['masshtab_vhoda_m'] is None and set(qa['fajly']) == {'glb', 'glb_tel'}, ('QA есть у обоих файлов; входа нет — масштаб не сверяется', qa)
+    assert all(f['sha256'] == K.sha_fayla(r.vyhod[i]) for i, f in qa['fajly'].items()), 'sha256 финала = sha файла на диске'
+
+
 def test_upak_ne_glb_obyazatelnyj_qa_ne_otdaet_fajl(tmp_path, monkeypatch):
     """Раньше «не GLB» шёл дальше с пометкой «без метки»; теперь обязательный QA материалов: файл, который не открывается как GLB, не отдаётся (ne_proshla, файлов нет)."""
     def ne_glb(src, dst, **kw):
