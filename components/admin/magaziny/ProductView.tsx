@@ -15,6 +15,8 @@ import { ExternalButton, Failed, Loading, PageHead, Pill, StageMark, useLoad } f
 import { Thumb } from "@/components/admin/magaziny/ProductsList";
 import { isNotFound, realApi, type Api } from "@/components/admin/magaziny/api";
 import { NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, STAGES, STIL_LABEL, dash, noteOf, rub, safeUrl, shopHref } from "@/components/admin/magaziny/model";
+import { ProverkaPanel } from "@/components/admin/magaziny/ProverkaPanel";
+import { statusOf, type Rol } from "@/components/admin/magaziny/proverka";
 import type { MagaziniOtvet, Stil, TovarKarta, TovarKartaOtvet } from "@/contracts/magaziny";
 
 const CATALOG: Record<TovarKarta["status_kataloga"], { label: string; color: "success" | "warning" | "gray" }> = {
@@ -141,7 +143,7 @@ export function Gallery({ t }: { t: TovarKarta }) {
   );
 }
 
-export function ProductPage({ shopMid, domain, t }: { shopMid: number; domain: string; t: TovarKarta }) {
+export function ProductPage({ shopMid, domain, t, rol = "sotrudnik", api = realApi }: { shopMid: number; domain: string; t: TovarKarta; rol?: Rol; api?: Api }) {
   const shop = safeUrl(t.ssylka_sait);
   const note = noteOf(t);
   const model = t.ssylka_3d;
@@ -160,6 +162,7 @@ export function ProductPage({ shopMid, domain, t }: { shopMid: number; domain: s
           </div>
           {note && t.sostoyanie === "model_est" && <p className="flex items-center gap-2 rounded-xl bg-secondary px-4 py-3 text-sm text-secondary"><span aria-hidden className="size-2 shrink-0 rounded-full bg-utility-neutral-500" /><span><strong className="font-semibold text-primary">Замечание:</strong> {note}</span></p>}
           {t.zamechaniya.filter((z) => z !== note).length > 0 && <div className="flex flex-wrap items-center gap-1.5" data-testid="ogrehi"><span className="text-sm text-tertiary">Замечания:</span>{t.zamechaniya.filter((z) => z !== note).map((z) => <Pill key={z} color="gray">{z}</Pill>)}</div>}
+          {t.sostoyanie === "model_est" && <ProverkaPanel key={t.id} mid={shopMid} id={t.id} status={statusOf(t)} rol={rol} api={api} />}
           <div className="flex items-center justify-between rounded-xl border border-secondary px-4 py-3"><span className="text-sm text-tertiary">Артикул</span><span className="text-sm font-semibold text-primary">{dash(t.artikul)}</span></div>
           <div className="flex flex-col gap-3 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0">
             {shop && <ExternalButton href={shop} color="primary">В магазине</ExternalButton>}
@@ -179,19 +182,19 @@ export function ProductPage({ shopMid, domain, t }: { shopMid: number; domain: s
 }
 
 /** Ошибка ручки · загрузка · «Товара нет» (404) · иначе карточка. Без своего состояния — отдельно проверяется тестом. */
-export function ProductBody({ mid, data, failed, onRetry }: { mid: number; data: { shops: MagaziniOtvet; card: TovarKartaOtvet | null } | null; failed: boolean; onRetry: () => void }) {
+export function ProductBody({ mid, data, failed, onRetry, rol, api }: { mid: number; data: { shops: MagaziniOtvet; card: TovarKartaOtvet | null } | null; failed: boolean; onRetry: () => void; rol?: Rol; api?: Api }) {
   const back = <PageHead back="Магазины" backHref="/admin/magaziny" title="Товар" />;
   if (failed && !data) return <div className="flex flex-col gap-6">{back}<Failed what="товар" onRetry={onRetry} /></div>;
   if (!data) return <div className="flex flex-col gap-6">{back}<Loading label="Загружаем товар…" /></div>;
   const shop = data.shops.magaziny.find((m) => m.id === mid);
   if (!data.card) return <div className="flex flex-col gap-6"><PageHead back={shop?.domain ?? "Магазины"} backHref={shop ? shopHref(mid) : "/admin/magaziny"} title="Товар" /><div className="card"><p className="text-md font-semibold text-primary">Товара нет</p><p className="mt-1 text-sm text-tertiary">Такого артикула нет в снимке магазина — возможно, ссылка устарела.</p></div></div>;
-  return <ProductPage shopMid={mid} domain={shop?.domain ?? "Магазин"} t={data.card.tovar} />;
+  return <ProductPage shopMid={mid} domain={shop?.domain ?? "Магазин"} t={data.card.tovar} rol={rol} api={api} />;
 }
 
-export function ProductView({ mid, id, api = realApi }: { mid: number; id: string; api?: Api }) {
+export function ProductView({ mid, id, api = realApi, rol = "sotrudnik" }: { mid: number; id: string; api?: Api; rol?: Rol }) {
   const { data, failed, reload } = useLoad(async () => ({
     shops: await api.magaziny(),
     card: await api.tovar(mid, id).catch((e: unknown) => { if (isNotFound(e)) return null; throw e; }),
   }), [api, mid, id]);
-  return <ProductBody mid={mid} data={data} failed={failed} onRetry={reload} />;
+  return <ProductBody mid={mid} data={data} failed={failed} onRetry={reload} rol={rol} api={api} />;
 }

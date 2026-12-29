@@ -6,7 +6,7 @@
 import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import { Failed, Freshness, Loading, PageHead, StampText, StatusPills, Stats, useLoad } from "@/components/admin/magaziny/bits";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
-import { num, shopHref, stampOf } from "@/components/admin/magaziny/model";
+import { num, prinyatoNote, shopHref, stampOf } from "@/components/admin/magaziny/model";
 import type { MagaziniOtvet } from "@/contracts/magaziny";
 
 
@@ -21,7 +21,7 @@ export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
       <Freshness iso={data.svezhest.fidy} staleAfterH={data.svezhest.fidy_stale_after_h} now={now} />
       <Stats items={[
         { label: "Товаров", value: figure(itogo.tovarov) },
-        { label: "Модель есть", value: figure(itogo.model_est) },
+        { label: "Модель есть", value: figure(itogo.model_est), note: noSnapshot ? undefined : prinyatoNote(itogo) },
         { label: "Требуют внимания", value: figure(itogo.trebuyut_vnimaniya), alert: !noSnapshot && itogo.trebuyut_vnimaniya > 0 },
       ]} />
 
@@ -56,7 +56,7 @@ export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
                       <Table.Cell className="text-right tabular-nums">{num(m.tovarov)}</Table.Cell>
                       <Table.Cell className="text-right tabular-nums">{num(m.aktivnyh)}</Table.Cell>
                       <Table.Cell className="text-right tabular-nums">{m.v_nalichii === null ? <span className="text-xs font-semibold text-quaternary">нет данных</span> : num(m.v_nalichii)}</Table.Cell>
-                      <Table.Cell className="text-right tabular-nums">{num(m.model_est)}</Table.Cell>
+                      <Table.Cell className="text-right tabular-nums">{num(m.model_est)}<span className="block text-xs text-tertiary">{prinyatoNote(m)}</span></Table.Cell>
                       <Table.Cell>{m.obnovlen ? <StampText stamp={stampOf(m.obnovlen)} /> : <span className="text-xs text-tertiary">нет успеха</span>}</Table.Cell>
                       <Table.Cell><StatusPills m={m} /></Table.Cell>
                     </Table.Row>
@@ -75,7 +75,7 @@ export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
                   <StatusPills m={m} />
                 </div>
                 <p className="flex items-center justify-between gap-2 text-xs text-tertiary">
-                  <span>{num(m.tovarov)} · модель есть {num(m.model_est)}</span>
+                  <span>{num(m.tovarov)} · модель есть {num(m.model_est)} · {prinyatoNote(m)}</span>
                   {m.obnovlen ? <StampText stamp={stampOf(m.obnovlen)} /> : <span className="text-xs text-tertiary">нет успеха</span>}
                 </p>
               </RowCard>

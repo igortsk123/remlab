@@ -10,22 +10,30 @@ import { LoadingIndicator } from "@/components/application/loading-indicator/loa
 import { Pill } from "@/components/lk/upload-bits";
 import { cx } from "@/utils/cx";
 import { FRESH_DOT, STAGES, STAGE_GLYPH, STAGE_LEGEND, STAGE_TONE, STAGE_WORD, STATUS_COLOR, snapshotState, snapshotTime, type Stamp } from "@/components/admin/magaziny/model";
+import { STATUS_COLOR as PROVERKA_COLOR, STATUS_LABEL, type StatusProverki } from "@/components/admin/magaziny/proverka";
 import type { Magazin, StadiyaStatus } from "@/contracts/magaziny";
 
 export { Pill };
 
 /** Числа-итоги в одной карточке с разделителями (правило «Д»: плитки — только числа). Красное число — то, что требует решения. */
-export function Stats({ items, className }: { items: { label: string; value: string; alert?: boolean }[]; className?: string }) {
+export function Stats({ items, className }: { items: { label: string; value: string; alert?: boolean; note?: string }[]; className?: string }) {
   return (
     <dl className={cx("grid overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs", items.length === 3 ? "grid-cols-3" : cx("grid-cols-2", items.length === 5 ? "md:grid-cols-5" : "md:grid-cols-4"), className)}>
       {items.map((s, i) => (
         <div key={s.label} className={cx("flex flex-col gap-1 px-4 py-4 md:px-5", items.length === 3 ? i > 0 && "border-l border-secondary" : cx(i % 2 === 1 && "border-l border-secondary md:border-l-0", i >= 2 && "border-t border-secondary md:border-t-0", i > 0 && "md:border-l md:border-secondary", items.length % 2 === 1 && i === items.length - 1 && "col-span-2 md:col-span-1"))}>
           <dt className="text-sm text-tertiary">{s.label}</dt>
           <dd className={cx("text-display-xs font-semibold tabular-nums", s.alert ? "text-error-primary" : "text-primary")}>{s.value}</dd>
+          {s.note && <dd className="text-xs text-tertiary" data-testid="stat-note">{s.note}</dd>}
         </div>
       ))}
     </dl>
   );
+}
+
+/** Плашка статуса проверки (только у «Модель есть»): нет данных — серая пометка «проверка: нет данных». */
+export function StatusPlashka({ status, className }: { status: StatusProverki | null; className?: string }) {
+  if (status === null) return <span className={cx("text-xs text-quaternary", className)} data-testid="status-net-dannyh">проверка: нет данных</span>;
+  return <span className={className} data-testid="status-proverki"><Pill color={PROVERKA_COLOR[status]}>{STATUS_LABEL[status]}</Pill></span>;
 }
 
 const TONE: Record<"success" | "error" | "warning" | "gray", string> = {

@@ -3,6 +3,7 @@
 
 import type { Fid, ItogFida, Nalichie, Sostoyanie, StadiyaStatus, StatusMagazina, TovaryZapros } from "@/contracts/magaziny";
 import { fmtDay } from "@/lib/admin/dates";
+import type { StatusProverki } from "@/components/admin/magaziny/proverka";
 
 /** Пять стадий пути товара в 3D — по порядку конвейера (владелец 29.12): выбор → загрузка → габариты → стили → модель. Порядок ключей — `STADII` контракта. */
 export const STAGES = ["Выбор", "Загрузка", "Габариты", "Стили", "Модель"] as const;
@@ -29,6 +30,9 @@ export const ITOG_COLOR: Record<ItogFida, "success" | "warning" | "error" | "gra
 export const ITOG_LABEL: Record<ItogFida, string> = { ok: "Успех", shrunk: "Карантин", stale: "Давно не обновлялся", empty: "Пусто", net_zapuskov: "Не запускался" };
 
 /** Число или «нет данных» (фид не отдаёт наличие — это не 0). */
+/** «из них принято» у числа «Модель есть» (владелец TG 870): принятые a5 ручка пока не отдаёт — тогда «нет данных». Поле — `model_prinyato` (имя предложено a14). */
+export const prinyatoNote = (src: object | null | undefined): string => `из них принято ${numOrNone((src as { model_prinyato?: number | null } | null | undefined)?.model_prinyato ?? null)}`;
+
 export const numOrNone = (n: number | null): string => (n === null ? "нет данных" : num(n));
 
 /** Что показать под «3D» у товара: «Модель есть» — замечание (не причина), остальным — причина. */
@@ -90,23 +94,25 @@ export function snapshotState(iso: string | null, staleAfterH: number, now: Date
 }
 
 /** Страница списка товаров → строка запроса ручки (пустые фильтры не шлём). */
-export function tovaryParams(q: Partial<TovaryZapros> & { page?: number }): string {
+export function tovaryParams(q: Partial<TovaryZapros> & { page?: number; status_proverki?: StatusProverki }): string {
   const p = new URLSearchParams();
   if (q.q?.trim()) p.set("q", q.q.trim());
   if (q.fid && q.fid !== "all") p.set("fid", q.fid);
   if (q.nalichie) p.set("nalichie", q.nalichie);
   if (q.sostoyanie) p.set("sostoyanie", q.sostoyanie);
+  if (q.status_proverki) p.set("status_proverki", q.status_proverki);
   p.set("page", String(q.page ?? 1));
   return p.toString();
 }
 
-export type ListQuery = { q: string; fid: string; nalichie: "all" | Nalichie; sostoyanie: "all" | Sostoyanie; page: number };
-export const DEFAULT_QUERY: ListQuery = { q: "", fid: "all", nalichie: "all", sostoyanie: "all", page: 1 };
-export const toZapros = (q: ListQuery): Partial<TovaryZapros> => ({
+export type ListQuery = { q: string; fid: string; nalichie: "all" | Nalichie; sostoyanie: "all" | Sostoyanie; proverka: "all" | StatusProverki; page: number };
+export const DEFAULT_QUERY: ListQuery = { q: "", fid: "all", nalichie: "all", sostoyanie: "all", proverka: "all", page: 1 };
+export const toZapros = (q: ListQuery): Partial<TovaryZapros> & { status_proverki?: StatusProverki } => ({
   q: q.q, fid: q.fid, nalichie: q.nalichie === "all" ? undefined : q.nalichie, sostoyanie: q.sostoyanie === "all" ? undefined : q.sostoyanie, page: q.page,
+  ...(q.proverka === "all" ? {} : { status_proverki: q.proverka }),   // фильтра по статусу проверки в контракте ещё нет: параметр уйдёт, когда a14 его примет
 });
 /** Есть что сбрасывать («Ничего не найдено» + «Сбросить фильтры» вместо «Товаров нет»). */
-export const isFiltered = (q: ListQuery): boolean => q.q.trim() !== "" || q.fid !== "all" || q.nalichie !== "all" || q.sostoyanie !== "all";
+export const isFiltered = (q: ListQuery): boolean => q.q.trim() !== "" || q.fid !== "all" || q.nalichie !== "all" || q.sostoyanie !== "all" || q.proverka !== "all";
 
 export const shopHref = (mid: number, tab?: "tovary" | "fidy"): string => `/admin/magaziny/${mid}${tab === "fidy" ? "?tab=fidy" : ""}`;
 export const productHref = (mid: number, id: string): string => `/admin/magaziny/${mid}/tovar/${encodeURIComponent(id)}`;

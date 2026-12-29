@@ -12,11 +12,12 @@ import { PaginationPageDefault } from "@/components/application/pagination/pagin
 import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import { FilterGroup } from "@/components/lk/FilterGroup";
 import { cx } from "@/utils/cx";
-import { Failed, Freshness, Loading, PathLegend, Pill, StageRow, useLoad } from "@/components/admin/magaziny/bits";
+import { Failed, Freshness, Loading, PathLegend, Pill, StageRow, StatusPlashka, useLoad } from "@/components/admin/magaziny/bits";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
 import {
   DEFAULT_QUERY, NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, SOST_ORDER, STAGES, feedName, isFiltered, noteOf, productHref, rangeText, rub, type ListQuery,
 } from "@/components/admin/magaziny/model";
+import { STATUS_LABEL, STATUS_ORDER, statusOf } from "@/components/admin/magaziny/proverka";
 import type { Fid, Nalichie, Sostoyanie, Tovar, TovaryOtvet } from "@/contracts/magaziny";
 
 const SOST_ITEMS: readonly { id: "all" | Sostoyanie; label: string }[] = [{ id: "all", label: "Все" }, ...SOST_ORDER.map((id) => ({ id, label: SOST_LABEL[id] }))];
@@ -69,7 +70,7 @@ export function ProductsTable({ mid, data, onPage, onMore, rows }: { mid: number
                 <Table.Cell><Pill color={NAL_COLOR[t.nalichie]}>{NAL_LABEL[t.nalichie]}</Pill></Table.Cell>
                 <Table.Cell><StageRow stages={t.put3d} /></Table.Cell>
                 <Table.Cell>
-                  <div className="flex flex-col items-start gap-0.5"><Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill><Reason t={t} /></div>
+                  <div className="flex flex-col items-start gap-0.5"><Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill><Reason t={t} />{t.sostoyanie === "model_est" && <StatusPlashka status={statusOf(t)} />}</div>
                 </Table.Cell>
               </Table.Row>
             )}
@@ -95,7 +96,7 @@ export function ProductsTable({ mid, data, onPage, onMore, rows }: { mid: number
               </div>
               <div className="flex items-center justify-between gap-2">
                 <StageRow stages={t.put3d} />
-                <div className="flex flex-col items-end gap-0.5"><Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill><Reason t={t} /></div>
+                <div className="flex flex-col items-end gap-0.5"><Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill><Reason t={t} />{t.sostoyanie === "model_est" && <StatusPlashka status={statusOf(t)} />}</div>
               </div>
             </RowCard>
           ))}
@@ -149,6 +150,7 @@ export function ProductsList({ mid, feeds, api = realApi, initialFid = "all", no
   const reset = () => { setText(""); setQuery(DEFAULT_QUERY); };
   const filtered = isFiltered(query);
   const feedOptions = [{ label: "Фид: все", value: "all" }, ...feeds.map((f, i) => ({ label: `Фид: ${feedName(i, feeds.length).toLowerCase()}`, value: f.id }))];
+  const proverkaOptions = [{ label: "Проверка: все", value: "all" }, ...STATUS_ORDER.map((v) => ({ label: `Проверка: ${STATUS_LABEL[v].toLowerCase()}`, value: v }))];
 
   const filters = (
     <div className="flex flex-col gap-3 md:px-5 md:pt-4">
@@ -157,6 +159,7 @@ export function ProductsList({ mid, feeds, api = realApi, initialFid = "all", no
         <div className="grid grid-cols-2 gap-3 md:flex">
           <NativeSelect selectClassName="pr-9" aria-label="Фид" size="md" value={query.fid} onChange={(e) => setQuery((p) => ({ ...p, fid: e.target.value, page: 1 }))} options={feedOptions} />
           <NativeSelect selectClassName="pr-9" aria-label="Наличие" size="md" value={query.nalichie} onChange={(e) => setQuery((p) => ({ ...p, nalichie: e.target.value as ListQuery["nalichie"], page: 1 }))} options={NAL_OPTIONS} />
+          <NativeSelect selectClassName="pr-9" aria-label="Проверка" size="md" value={query.proverka} onChange={(e) => setQuery((p) => ({ ...p, proverka: e.target.value as ListQuery["proverka"], page: 1 }))} options={proverkaOptions} />
         </div>
       </div>
       <FilterGroup label="Состояние" items={SOST_ITEMS} value={query.sostoyanie} onChange={(v) => setQuery((p) => ({ ...p, sostoyanie: v, page: 1 }))} />

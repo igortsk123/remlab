@@ -5,6 +5,7 @@ import type { Fid, Magazin, StadiyaStatus, Sostoyanie, Tovar, TovarKarta } from 
 import { STADII, TOVARY_PER_PAGE } from "@/contracts/magaziny";
 import { ApiError, type Api } from "@/components/admin/magaziny/api";
 import type { ListQuery } from "@/components/admin/magaziny/model";
+import { POSLE, type Deystvie, type StatusProverki } from "@/components/admin/magaziny/proverka";
 
 const NOW = new Date("2026-12-29T09:00:00Z");
 const iso = (hoursAgo: number): string => new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString();
@@ -52,6 +53,12 @@ function product(mid: number, i: number, feedCount: number, pool: Tpl[]): Tovar 
 }
 
 const cache = new Map<number, Tovar[]>();
+// Статус проверки (ручка a14 его пока не отдаёт): у «Модель есть» — по чётности номера, отметки владельца хранятся в памяти заглушки; у остальных статуса нет.
+const otmetki = new Map<string, StatusProverki>();
+const pered = new Map<string, StatusProverki>();
+const statusZ = (t: Tovar): StatusProverki | null => (t.sostoyanie !== "model_est" ? null : (otmetki.get(t.id) ?? (Number(t.id.split("_")[1]) % 2 === 0 ? "zhdet_proverki" : "proveren")));
+const withStatus = <T extends Tovar>(t: T): T => ({ ...t, status_proverki: statusZ(t) });
+
 const all = (mid: number): Tovar[] => {
   const hit = cache.get(mid);
   if (hit) return hit;
@@ -87,7 +94,7 @@ export function karta(mid: number, id: string): TovarKarta | null {
   if (!t) return null;
   const bad = t.sostoyanie === "ne_goden";
   return {
-    ...t, put3d: t.put3d.map((s, k) => ({ ...s, tekst: s.status === "ok" ? (TEXT[k] ?? null) : k === 4 ? t.prichina : null })),
+    ...withStatus(t), put3d: t.put3d.map((s, k) => ({ ...s, tekst: s.status === "ok" ? (TEXT[k] ?? null) : k === 4 ? t.prichina : null })),
     tip: "диван", gabarity: { w: 280, d: 175, h: 86 }, zamechaniya: t.sostoyanie === "model_est" && t.zamechanie ? [t.zamechanie] : [], etap: bad ? 4 : null, kod: bad ? "orientation_review_pending" : null,
     stil: t.sostoyanie === "ne_nuzhna" ? null : "sovremennyj",
     // Баллы — как в макете, только у «годен»/«модель есть» с «нет данных» у остальных: конвейер баллов пока не отдаёт (честная пометка)
@@ -101,11 +108,12 @@ export function karta(mid: number, id: string): TovarKarta | null {
 export function queryTovary(mid: number, q: ListQuery) {
   const needle = q.q.trim().toLowerCase();
   const found = all(mid).filter((t) => (!needle || t.nazvanie.toLowerCase().includes(needle) || (t.artikul ?? "").includes(needle))
-    && (q.fid === "all" || t.fid === q.fid) && (q.nalichie === "all" || t.nalichie === q.nalichie) && (q.sostoyanie === "all" || t.sostoyanie === q.sostoyanie));
+    && (q.fid === "all" || t.fid === q.fid) && (q.nalichie === "all" || t.nalichie === q.nalichie) && (q.sostoyanie === "all" || t.sostoyanie === q.sostoyanie)
+    && (q.proverka === "all" || statusZ(t) === q.proverka));
   const pages = Math.max(1, Math.ceil(found.length / TOVARY_PER_PAGE));
   return {
     svezhest, magazin: { id: mid, domain: SHOPS.find((s) => s.id === mid)?.domain ?? "" }, naideno: found.length, vsego: all(mid).length, page: q.page,
-    per_page: TOVARY_PER_PAGE, stranic: pages, items: found.slice((q.page - 1) * TOVARY_PER_PAGE, q.page * TOVARY_PER_PAGE),
+    per_page: TOVARY_PER_PAGE, stranic: pages, items: found.slice((q.page - 1) * TOVARY_PER_PAGE, q.page * TOVARY_PER_PAGE).map(withStatus),
   };
 }
 
@@ -115,6 +123,13 @@ export const zaglushkiApi: Api = {
   }),
   tovary: async (mid, q) => queryTovary(mid, q),
   fidy: async (mid) => ({ svezhest, fidy: fidy(mid) }),
+  otmetka: async (_mid: number, id: string, d: Deystvie) => {
+    const t = Object.values(Object.fromEntries(SHOPS.flatMap((m) => all(m.id).map((x) => [x.id, x] as const)))).find((x) => x.id === id);
+    if (!t || t.sostoyanie !== "model_est") throw new ApiError(404);
+    const now = statusZ(t);
+    if (d === "otkat") { const back = pered.get(id); if (back) { otmetki.set(id, back); pered.delete(id); } } else if (now) { pered.set(id, now); otmetki.set(id, POSLE[d]); }
+    return { status_proverki: statusZ(t) };
+  },
   tovar: async (mid, id) => {
     const k = karta(mid, id);
     if (!k) throw new ApiError(404);

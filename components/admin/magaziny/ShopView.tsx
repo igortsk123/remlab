@@ -10,16 +10,20 @@ import { ExternalButton, Failed, Freshness, Loading, PageHead, Pill, StampText, 
 import { ProductsList } from "@/components/admin/magaziny/ProductsList";
 import { isNotFound, realApi, type Api } from "@/components/admin/magaziny/api";
 import { noCatalogSnapshot } from "@/components/admin/magaziny/ShopsView";
-import { ITOG_COLOR, ITOG_LABEL, SHOPS_HREF, feedHref, feedName, num, numOrNone, runStamp, safeUrl, stampOf } from "@/components/admin/magaziny/model";
+import { ITOG_COLOR, ITOG_LABEL, SHOPS_HREF, feedHref, feedName, num, numOrNone, prinyatoNote, runStamp, safeUrl, stampOf } from "@/components/admin/magaziny/model";
 import type { FidyOtvet, Magazin, MagaziniOtvet, Svezhest } from "@/contracts/magaziny";
 
 export type ShopTab = "tovary" | "fidy";
 
+/** Одна строка вместо кнопки «Принять всё равно» (владелец TG 872): чтобы никто не искал кнопку. */
+const FEED_RULE = "Неполный фид берём сразу, что читается; пропавшие товары не удаляем";
+
 export function FeedsList({ mid, feeds }: { mid: number; feeds: FidyOtvet["fidy"] }) {
-  if (feeds.length === 0) return <div className="card"><p className="text-md font-semibold text-primary">Фидов нет</p></div>;
+  if (feeds.length === 0) return <div className="flex flex-col gap-3"><p className="text-sm text-tertiary" data-testid="fid-pravilo">{FEED_RULE}</p><div className="card"><p className="text-md font-semibold text-primary">Фидов нет</p></div></div>;
   const label = (i: number) => feedName(i, feeds.length);
   return (
     <>
+      <p className="mb-3 text-sm text-tertiary" data-testid="fid-pravilo">{FEED_RULE}</p>
       <div className="hidden md:block">
         <TableCard.Root size="sm">
           <Table aria-label="Фиды магазина" size="sm">
@@ -79,7 +83,7 @@ export function ShopPage({ shop, feeds, tab, onTab, api, svezhest, now, initialF
         { label: "В наличии", value: numOrNone(shop.v_nalichii) },
       ]} />
       <Stats items={[
-        { label: "Модель есть", value: num(shop.sostoyaniya.model_est) },
+        { label: "Модель есть", value: num(shop.sostoyaniya.model_est), note: prinyatoNote(shop.sostoyaniya) },
         { label: "Годен", value: num(shop.sostoyaniya.goden) },
         { label: "Не годен", value: num(shop.sostoyaniya.ne_goden) },
         { label: "Не нужна", value: num(shop.sostoyaniya.ne_nuzhna) },

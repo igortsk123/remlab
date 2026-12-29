@@ -1,9 +1,8 @@
 "use client";
 
-// Карточка фида: итог последнего забора, сколько принято от нормы (карантин — каталог не тронут); «Принять всё равно» пока выключена с пометкой «скоро» (ручки действия нет, владелец TG 735: ничего не убираем);
+// Карточка фида: итог последнего забора, сколько принято от нормы (карантин — каталог не тронут); (кнопки «Принять всё равно» нет: владелец TG 870 — не включать).
 // адрес и последний успешный запуск, график «принято по дням» за 30 дней. Зачем: понять, почему каталог магазина не обновился, и решить, принимать ли урезанный фид.
 
-import { Button } from "@/components/base/buttons/button";
 import { ChevronRight } from "@untitledui/icons";
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -70,12 +69,6 @@ export function FeedPage({ mid, domain, feed, index, total, svezhest, now, nalic
       <PageHead
         back={domain} backHref={shopHref(mid, "fidy")} title={name}
         tags={<><Pill color={ITOG_COLOR[feed.itog]}>{status}</Pill><Pill color="gray">{runStamp(feed.zagruzhen)}</Pill><span className="inline-block max-w-full whitespace-normal break-words rounded-2xl bg-utility-neutral-50 px-2 py-0.5 text-xs font-medium text-utility-neutral-700 ring-1 ring-inset ring-utility-neutral-200" data-testid="raspisanie"><span className="mr-1 inline-block size-1.5 rounded-full bg-utility-neutral-500 align-middle" aria-hidden="true" />{feed.raspisanie ?? "расписание: нет данных"}</span></>}
-        action={feed.karantin ? (
-          <div className="flex items-center gap-2">
-            <Button size="md" color="secondary" isDisabled aria-describedby="prinyat-hint">Принять всё равно</Button>
-            <span id="prinyat-hint" className="rounded-md px-2 py-0.5 text-xs font-semibold text-quaternary ring-1 ring-inset ring-primary" title="Действие пока недоступно: запуск — только по слову владельца">скоро</span>
-          </div>
-        ) : undefined}
       />
       {svezhest && <Freshness iso={svezhest.fidy} staleAfterH={svezhest.fidy_stale_after_h} now={now} />}
       {line && <p role="status" className="note">{line}</p>}
